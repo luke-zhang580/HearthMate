@@ -145,7 +145,10 @@ export function renderMatchCharts(recs: MatchRecord[], summary?: MatchSummary): 
 
   const byClass = new Map<string, MatchRecord[]>();
   const vsClass = new Map<string, MatchRecord[]>();
-  for (const m of recs) {
+  // IR-H2-04：分职业 / 对阵职业 / 按时长只统计非战棋局（与宿主摘要同口径）——战棋没有职业、
+  // 前四记 WON，旧实现全落「未知」并混进按时长；战棋另有战棋统计卡
+  const constructed = recs.filter((m) => !isBattlegroundsMatch(m));
+  for (const m of constructed) {
     const mine = m.myClass || '_';
     const opp = m.oppClass || '_';
     if (!byClass.has(mine)) byClass.set(mine, []);
@@ -174,7 +177,7 @@ export function renderMatchCharts(recs: MatchRecord[], summary?: MatchSummary): 
     renderBarStats(host.$('#stats-vs-class'), vsClass, labelClass, (key) => key);
     const byCoin = new Map<string, MatchRecord[]>();
     const byDuration = new Map<string, MatchRecord[]>();
-    for (const m of recs) {
+    for (const m of constructed) {
       if (m.coinPlay === 'coin' || m.coinPlay === 'play') {
         if (!byCoin.has(m.coinPlay)) byCoin.set(m.coinPlay, []);
         byCoin.get(m.coinPlay)!.push(m);

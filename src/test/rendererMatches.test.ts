@@ -322,3 +322,26 @@ test('D1-17：「加载更早」翻出的旧记录与展开行在 matchesRevisio
     assert.equal(st.matchesCache.length, 0);
   });
 });
+
+test('IR-H2-04：战棋局的「我方」列写英雄名，不再是「未知」职业', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const cache = fakeMatches(1);
+    cache.push({
+      ts: Date.UTC(2026, 0, 2),
+      sourceKey: 'bg-1',
+      gameType: 'GT_BATTLEGROUNDS',
+      result: 'WON',
+      turns: 12,
+      durationSec: 900,
+      bgPlace: 3,
+      bgHeroName: '雷诺',
+    });
+    const { matches } = await setupMatches(doc, cache, 20);
+    matches.renderMatches();
+    const bgRow = rowsOf(doc).find((r) => r.dataset.matchKey?.includes('bg-1'));
+    assert.ok(bgRow, '战棋行要画出来');
+    assert.equal(bgRow.querySelectorAll('td')[2]?.textContent, '雷诺');
+    const ranked = rowsOf(doc).find((r) => !r.dataset.matchKey?.includes('bg-1'));
+    assert.equal(ranked?.querySelectorAll('td')[2]?.textContent, 'class.MAGE', '构筑行照旧写职业');
+  });
+});

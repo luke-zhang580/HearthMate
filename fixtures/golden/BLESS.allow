@@ -12,17 +12,15 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 本轮：IR 第二波（int/p2wave，r4 门禁后由编排者 bless）
+# 本轮：r5-data IR-H2-04（战绩汇总的分职业 / 对阵职业 / 按时长三个分项不再统计战棋局）
 #
-# ── PE IR-A2-02（log/power.rs 的玩家实体标签转发表补 TEMP_RESOURCES：硬币 / 激活后的临时水晶）
-# 解析器多转发一种玩家标签，三个 power case 的 events.jsonl 只多出
-# {"type":"playerTag","tag":"TEMP_RESOURCES"} 事件（置 1 / 回 0 各一条），其余事件逐条不变：
-#   real-arena-underground-2026-09-10  +2（953 → 955，首个差异在第 327 条，幸运币 REV_COIN2 打出前）
-#   real-bg-139963-combat              +2（641 → 643，首个差异在第 297 条，playerId 5）
-#   real-bg-139963-shop                +4（1877 → 1881，同上 + 第二次临时金币）
-# 输入里的 TEMP_RESOURCES 行数与增量一一对上（GameState 行各 1 条；竞技场 case 另有 PowerTaskList 重复行）。
-# vm.json / records.json 不变（r4 门禁 tracker_vm bless 后工作区干净）。events.jsonl 是 JSONL，不在
-# JSON 逐路径比对范围，走 raw（PC IR-G-01 的 strict 口径只收紧「修改过的可比对 JSON」，不影响这里）。
-raw power/real-arena-underground-2026-09-10/events.jsonl
-raw power/real-bg-139963-combat/events.jsonl
-raw power/real-bg-139963-shop/events.jsonl
+# 手工改写（实现代理不跑 cargo；测试代理核对 `cargo test -p hm-golden --test matches` 通过即可，无需再 bless）：
+# mixed-modes-for-filters 里唯一一局战棋（GT_BATTLEGROUNDS，myClass 缺省、oppClass ROGUE、LOST、300 s）
+# 退出三个分项——byClass 删掉 `_` 桶、vsClass.ROGUE 与 byDuration.mid 各少 1 场 1 负；w / l / total、
+# months、facets、bg 桶、summary_ranked（筛天梯本来就不含战棋）都不变。
+matches changed+removed:summary.byClass._
+matches changed:summary.vsClass.ROGUE
+matches changed:summary.byDuration.mid
+matches changed+removed:summary_with_archive.byClass._
+matches changed:summary_with_archive.vsClass.ROGUE
+matches changed:summary_with_archive.byDuration.mid

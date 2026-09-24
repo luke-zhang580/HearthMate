@@ -386,10 +386,13 @@ function buildMatchRow(m: MatchRecord): HTMLTableRowElement {
     ? t('matches.bgLobby')
     : `${tEnum('class', m.oppClass)}${m.oppName ? ` (${m.oppName.split('#')[0]})` : ''}`;
 
+  // IR-H2-04：战棋局没有职业，「我方」列写英雄名（旧实现 tEnum 缺职业 →「未知」）
+  const mineText = isBg && m.bgHeroName ? m.bgHeroName : tEnum('class', m.myClass);
+
   const cells: string[] = [
     fmtTime(m.ts),
     tEnum('gt', m.gameType),
-    tEnum('class', m.myClass),
+    mineText,
     oppText,
     '', // 结果列单独填（形状 / 颜色 / 星）
     String(m.turns),

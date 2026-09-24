@@ -1205,24 +1205,30 @@ impl MatchStore {
             add_summary_result_top(&mut out, &record.result);
             out.first_ts = Some(out.first_ts.map_or(record.ts, |v| v.min(record.ts)));
             out.last_ts = Some(out.last_ts.map_or(record.ts, |v| v.max(record.ts)));
-            let mine = record
-                .my_class
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("_");
-            let opp = record
-                .opp_class
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("_");
-            add_summary_result(
-                out.by_class.entry(mine.to_string()).or_default(),
-                &record.result,
-            );
-            add_summary_result(
-                out.vs_class.entry(opp.to_string()).or_default(),
-                &record.result,
-            );
+            // IR-H2-04：战棋局没有我方 / 对手职业，`result` 又是「前四记 WON」——旧实现把它们一律记进
+            // `_`（界面叫「未知」），分职业 / 对阵职业各多一行「未知 2-1」，按时长也混进前四率。
+            // 这三个构筑向的分项只统计非战棋局；战棋另有 `bg` / `bgDuo` 两个桶。
+            let battlegrounds = is_battlegrounds_type(record.game_type.as_deref());
+            if !battlegrounds {
+                let mine = record
+                    .my_class
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("_");
+                let opp = record
+                    .opp_class
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("_");
+                add_summary_result(
+                    out.by_class.entry(mine.to_string()).or_default(),
+                    &record.result,
+                );
+                add_summary_result(
+                    out.vs_class.entry(opp.to_string()).or_default(),
+                    &record.result,
+                );
+            }
             let month = match_month_key(record.ts, tz);
             add_summary_result(out.months.entry(month).or_default(), &record.result);
             if let Some(coin) = record.coin_play {
@@ -1235,13 +1241,13 @@ impl MatchStore {
                     &record.result,
                 );
             }
-            add_summary_result(
-                out.by_duration
-                    .entry(match_duration_bucket(record.duration_sec).to_string())
-                    .or_default(),
-                &record.result,
-            );
-            if !is_battlegrounds_type(record.game_type.as_deref()) {
+            if !battlegrounds {
+                add_summary_result(
+                    out.by_duration
+                        .entry(match_duration_bucket(record.duration_sec).to_string())
+                        .or_default(),
+                    &record.result,
+                );
                 continue;
             }
             // B3-11：Duo（4 队、名次 1–4）与单人分桶，前四率 / 场均名次不再混算
@@ -2720,6 +2726,50 @@ mod tests {
             Some("TB_BaconShop_HERO_49_SKIN_A"),
             "战绩保留原 id"
         );
+    }
+
+    /// IR-H2-04：战棋局不进分职业 / 对阵职业 / 按时长三个构筑向分项——旧实现全落 `_`（界面「未知」），
+    /// 前四按 WON 混进按时长的胜负。总场次照常含战棋，战棋桶照常统计；缺职业的构筑局仍记 `_`。
+    #[test]
+    fn summary_class_and_duration_breakdowns_exclude_battlegrounds() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = MatchStore::open(&dir.path().join("matches.json"), opts());
+        let mut ranked = rec_json(1);
+        ranked["myClass"] = json!("MAGE");
+        ranked["oppClass"] = json!("DRUID");
+        store.append(&ranked).expect("构筑");
+        store.append(&rec_json(2)).expect("缺职业的构筑局");
+        store
+            .append(&bg_json(3, "GT_BATTLEGROUNDS", "TB_BaconShop_HERO_49", 2))
+            .expect("战棋");
+        store
+            .append(&bg_json(
+                4,
+                "GT_BATTLEGROUNDS_DUO",
+                "TB_BaconShop_HERO_15",
+                1,
+            ))
+            .expect("Duo");
+        let summary = store.summary(None, false);
+        assert_eq!(summary.total, 4, "总场次照常含战棋");
+        assert_eq!(summary.by_class.get("MAGE").map(|b| b.total), Some(1));
+        assert_eq!(
+            summary.by_class.get("_").map(|b| b.total),
+            Some(1),
+            "「未知」只剩缺职业的构筑局，不再装战棋：{:?}",
+            summary.by_class
+        );
+        assert_eq!(summary.vs_class.get("_").map(|b| b.total), Some(1));
+        let by_class_total: i64 = summary.by_class.values().map(|b| b.total).sum();
+        let vs_class_total: i64 = summary.vs_class.values().map(|b| b.total).sum();
+        let duration_total: i64 = summary.by_duration.values().map(|b| b.total).sum();
+        assert_eq!(
+            (by_class_total, vs_class_total, duration_total),
+            (2, 2, 2),
+            "三个分项只数两局构筑"
+        );
+        assert_eq!(summary.bg.games, 1);
+        assert_eq!(summary.bg_duo.as_ref().map(|b| b.games), Some(1));
     }
 
     /// B3-11：Duo（名次 1–4）与单人分桶，前四率 / 场均名次不再混算；Duo 以前二为胜。
