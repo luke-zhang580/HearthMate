@@ -17,7 +17,8 @@
 //!   matches.archive.jsonl           滚动归档（append-only JSONL，批次前置换行）
 //!   matches.archive.index.json      归档按月聚合索引（v1；size 即指纹）
 //!   matches.clear-journal.json      clearAll 事务日志（崩溃后启动时回滚）
-//!   matches.pre-clear-<ts>.json     清除前备份（用户改名即可恢复）
+//!   matches.pre-clear-<ts>.json     旧版清除前备份（IR2-I-06 起只在无标准包时写；已有的不动）
+//!   backups/hearthmate-backup-<stamp>-pre-clear/  清除前标准备份包（「撤销」恢复它，保留最近 3 份）
 //!   pending-matches.json            落库失败的受控重试队列（v1）
 //!   decks.json / decks.json.wal     卡组库快照 + 增量
 //!   arena.json                      竞技场轮次（{ runs: [...] }；旧版裸数组也读）
