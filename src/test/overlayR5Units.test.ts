@@ -247,8 +247,26 @@ test('IR-F-17：独立竞技场窗的列表复用舞台的五档原因（不再�
 });
 
 test('IR-F-14：竞技场「推荐」胶囊只在一处定义，高度随 vh 字号走（不再钉 18px，4K 下字高溢出底色）', () => {
-  const comp = read('src/renderer/styles/components-overlay.css').replace(/\/\*[\s\S]*?\*\//g, '');
-  const ovl = read('src/renderer/styles/overlay.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  // 只看常规层：@media（forced-colors 兜底）里的同名选择器是有意的条件覆盖
+  const topLevel = (rel: string): string => {
+    let src = read(rel).replace(/\/\*[\s\S]*?\*\//g, '');
+    for (;;) {
+      const at = src.search(/@(?:media|supports)[^{]*\{/);
+      if (at < 0) return src;
+      let i = src.indexOf('{', at);
+      let depth = 0;
+      for (; i < src.length; i += 1) {
+        if (src[i] === '{') depth += 1;
+        else if (src[i] === '}') {
+          depth -= 1;
+          if (depth === 0) break;
+        }
+      }
+      src = src.slice(0, at) + src.slice(i + 1);
+    }
+  };
+  const comp = topLevel('src/renderer/styles/components-overlay.css');
+  const ovl = topLevel('src/renderer/styles/overlay.css');
   const heads = (css: string): number =>
     [...css.matchAll(/(^|[},]\s*)\.arena-draft-card-badge\s*[,{]/g)].length;
   assert.equal(
