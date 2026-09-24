@@ -70,13 +70,13 @@ export function hotkeyRowId(key: string | undefined): string {
 }
 
 /** 设置键 → 那一行的标签（「切换悬浮层全局热键」「显隐：对手面板」…）；认不出的键原样返回 */
-export function hotkeyRowLabel(key: string | undefined): string {
+function hotkeyRowLabel(key: string | undefined): string {
   const labelKey = SETTING_ROWS.find((row) => row.key === key)?.labelKey;
   return labelKey ? t(labelKey) : (key ?? '');
 }
 
 /** 宿主判定为「与本应用另一项热键同一组合」的失败（IR2-J-12） */
-export function isDuplicateHotkey(f: HotkeyRegisterFailure): boolean {
+function isDuplicateHotkey(f: HotkeyRegisterFailure): boolean {
   return f.reason === 'duplicate';
 }
 
