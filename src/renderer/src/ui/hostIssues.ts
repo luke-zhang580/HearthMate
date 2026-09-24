@@ -1,5 +1,5 @@
 /**
- * 宿主结构化问题的本地化文案（IR-E-05 / IR-E-08 / IR-H-10）。
+ * 宿主结构化问题的本地化文案（IR-E-05 / IR-E-08 / IR-H-10 / IR2-J-12）。
  *
  * 宿主此前下发拼好的展示串：日志摄入是 watcher 英文串 + 解析器英文串 + 竞技场积压中文串
  * （全角分号）拼成的一句，内存侧车失败是英文常量 `sidecar error`，热键注册失败只给第一个失败的
@@ -8,7 +8,7 @@
  */
 import { SETTING_ROWS } from '../../../shared/settingsMeta.js';
 import type { HotkeyRegisterFailure, HsVM, IngestIssue } from '../../../shared/contract/index.js';
-import { fmtPlural, t } from '../shared/i18n.js';
+import { fmt, fmtPlural, t } from '../shared/i18n.js';
 
 /** 一条日志摄入故障 → 本地化短句（原始诊断 `detail` 不进正文，见 {@link ingestTip}） */
 function ingestIssueText(issue: IngestIssue): string {
@@ -67,4 +67,43 @@ export function hotkeyFailuresOf(
 /** 设置键 → 设置页那一行的控件 id（深链锚点）；登记面外的键回落到「显示 / 隐藏悬浮层」 */
 export function hotkeyRowId(key: string | undefined): string {
   return SETTING_ROWS.find((row) => row.key === key)?.id ?? 'set-hotkey';
+}
+
+/** 设置键 → 那一行的标签（「切换悬浮层全局热键」「显隐：对手面板」…）；认不出的键原样返回 */
+function hotkeyRowLabel(key: string | undefined): string {
+  const labelKey = SETTING_ROWS.find((row) => row.key === key)?.labelKey;
+  return labelKey ? t(labelKey) : (key ?? '');
+}
+
+/** 宿主判定为「与本应用另一项热键同一组合」的失败（IR2-J-12） */
+function isDuplicateHotkey(f: HotkeyRegisterFailure): boolean {
+  return f.reason === 'duplicate';
+}
+
+/**
+ * 状态页热键行的正文（IR2-J-12）：系统拒绝注册的（多为被其它程序占用）与本应用内重复的分开说——
+ * 此前一律「可能被其它程序占用」，自家两项撞了同一组合，用户去找别的程序。
+ */
+export function hotkeyStatusText(failures: readonly HotkeyRegisterFailure[]): string {
+  const accels = (list: readonly HotkeyRegisterFailure[]): string =>
+    list.map((f) => f.accel).join(t('list.sep'));
+  const dup = failures.filter(isDuplicateHotkey);
+  const other = failures.filter((f) => !isDuplicateHotkey(f));
+  const parts: string[] = [];
+  if (other.length) parts.push(fmt('status.hotkeyRegisterFailed', { accel: accels(other) }));
+  if (dup.length) parts.push(fmt('status.hotkeyDuplicate', { accel: accels(dup) }));
+  return parts.join(t('list.sepClause'));
+}
+
+/**
+ * 设置页某一行热键的错误文案：重复的点名先占用这个组合的那一行（与录制时的就地预检同一句
+ * `settings.hotkeyDuplicate`），其余按「注册失败（可能被其它程序占用）」说。
+ */
+export function hotkeyRowErrorText(f: HotkeyRegisterFailure): string {
+  if (isDuplicateHotkey(f))
+    return fmt('settings.hotkeyDuplicate', {
+      accel: f.accel,
+      name: hotkeyRowLabel(f.conflictsWith),
+    });
+  return fmt('status.hotkeyRegisterFailed', { accel: f.accel });
 }

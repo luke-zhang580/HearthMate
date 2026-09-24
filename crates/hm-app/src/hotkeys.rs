@@ -3,8 +3,16 @@
 //! 七个键：整层开关 `hotkeyToggleOverlay` + [`crate::policy::OVERLAY_HOTKEY_BINDINGS`] 的六个。
 //! 任一热键改动都要**整组重注册**（逐个注销上一轮注册成功的键，再逐个注册这一轮的）。
 //!
-//! 失败（被别的程序占用）只记第一个失败的加速键给状态页，其余照常注册——
+//! 失败（被别的程序占用）逐个记下给状态页 / 设置页（IR-E-08），其余照常注册——
 //! 一个键被占用不该把整组热键都废掉。
+//!
+//! # 本应用内的重复组合（IR2-J-12）
+//!
+//! 注册前按**解析后的组合**去重（[`hotkey_plan`]：修饰键顺序 / 大小写不同也算同一组合）：先出现的
+//! 那一项（顺序 = 整层开关在前，其余按 [`OVERLAY_HOTKEY_BINDINGS`]）照常注册，后出现的不再去注册，
+//! 记 `reason: duplicate` + `conflictsWith: <先占用的设置键>`。此前后一项照样去注册、撞上自家的注册，
+//! 状态页说「可能被其它程序占用」，用户去找别的程序。出厂不设任何全局热键（全新安装由
+//! `settings::first_run_overrides` 置空整层开关热键）。
 //!
 //! # 线程（IR2-J-01 / IR2-J-11）
 //!
@@ -37,7 +45,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager as _};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt as _, Shortcut, ShortcutState};
 
-use hm_core::types::HotkeyRegisterFailure;
+use hm_core::types::{HotkeyFailureReason, HotkeyRegisterFailure};
 
 use crate::context::AppContext;
 use crate::policy::{self, OverlayHotkeyAction, OverlayHotkeyPayload, OVERLAY_HOTKEY_BINDINGS};
@@ -68,13 +76,20 @@ pub(crate) enum PlannedHotkey {
     },
     /// 解析不了：直接记失败，不进主线程
     Unparsable(HotkeyRegisterFailure),
+    /// 与前面某一项同一组合（IR2-J-12）：不去注册，直接记 `duplicate`，不进主线程
+    Duplicate(HotkeyRegisterFailure),
 }
 
 /// 设置里的七个热键（设置键, 原始串, 动作）。
 type WantedHotkey = (&'static str, String, Option<OverlayHotkeyPayload>);
 
 /// 设置 → 注册清单（纯函数，顺序即设置顺序；空白串 = 未配置，跳过）。
+///
+/// 同一组合只注册先出现的那一项（IR2-J-12）：按解析后的键（`Shortcut::id`，修饰键顺序 / 大小写
+/// 无关）比较，后出现的记 [`PlannedHotkey::Duplicate`]，点名先占用的设置键。
 pub(crate) fn hotkey_plan(wanted: Vec<WantedHotkey>) -> Vec<PlannedHotkey> {
+    // 已排进注册清单的（设置键, 组合）
+    let mut taken: Vec<(&'static str, Shortcut)> = Vec::new();
     wanted
         .into_iter()
         .filter_map(|(key, raw, payload)| {
@@ -82,20 +97,33 @@ pub(crate) fn hotkey_plan(wanted: Vec<WantedHotkey>) -> Vec<PlannedHotkey> {
             if accel.is_empty() {
                 return None;
             }
-            Some(match parse_accelerator(&accel) {
-                Some(shortcut) => PlannedHotkey::Register {
-                    key,
+            let Some(shortcut) = parse_accelerator(&accel) else {
+                tracing::warn!("[hotkey] 无法解析加速键：{accel}");
+                return Some(PlannedHotkey::Unparsable(HotkeyRegisterFailure {
+                    key: key.to_string(),
                     accel,
-                    shortcut,
-                    payload,
-                },
-                None => {
-                    tracing::warn!("[hotkey] 无法解析加速键：{accel}");
-                    PlannedHotkey::Unparsable(HotkeyRegisterFailure {
-                        key: key.to_string(),
-                        accel,
-                    })
-                }
+                    ..HotkeyRegisterFailure::default()
+                }));
+            };
+            let first = taken
+                .iter()
+                .find(|(_, s)| s.id() == shortcut.id())
+                .map(|&(k, _)| k);
+            if let Some(first) = first {
+                tracing::warn!("[hotkey] {key} 与 {first} 同为 {accel}，不重复注册");
+                return Some(PlannedHotkey::Duplicate(HotkeyRegisterFailure {
+                    key: key.to_string(),
+                    accel,
+                    reason: Some(HotkeyFailureReason::Duplicate),
+                    conflicts_with: Some(first.to_string()),
+                }));
+            }
+            taken.push((key, shortcut));
+            Some(PlannedHotkey::Register {
+                key,
+                accel,
+                shortcut,
+                payload,
             })
         })
         .collect()
@@ -182,7 +210,7 @@ fn apply_on_main<B: HotkeyBackend>(
     let mut failed = Vec::new();
     for item in plan {
         match item {
-            PlannedHotkey::Unparsable(f) => failed.push(f),
+            PlannedHotkey::Unparsable(f) | PlannedHotkey::Duplicate(f) => failed.push(f),
             PlannedHotkey::Register {
                 key,
                 accel,
@@ -195,6 +223,7 @@ fn apply_on_main<B: HotkeyBackend>(
                     failed.push(HotkeyRegisterFailure {
                         key: key.to_string(),
                         accel,
+                        ..HotkeyRegisterFailure::default()
                     });
                 }
             },
@@ -524,10 +553,12 @@ mod tests {
             HotkeyRegisterFailure {
                 key: "hotkeyToggleLock".to_string(),
                 accel: "Ctrl+L".to_string(),
+                ..HotkeyRegisterFailure::default()
             },
             HotkeyRegisterFailure {
                 key: "hotkeyNextDeck".to_string(),
                 accel: "Ctrl+N".to_string(),
+                ..HotkeyRegisterFailure::default()
             },
         ];
         assert!(app.with(|c| super::note_hotkey_register_failures(c, failed.clone())));
@@ -648,7 +679,7 @@ mod lock_order_tests {
     use std::thread::ThreadId;
     use std::time::Duration;
 
-    use hm_core::types::HotkeyRegisterFailure;
+    use hm_core::types::{HotkeyFailureReason, HotkeyRegisterFailure};
     use tauri_plugin_global_shortcut::Shortcut;
 
     use super::{
@@ -965,13 +996,80 @@ mod lock_order_tests {
                 HotkeyRegisterFailure {
                     key: "hotkeyNextDeck".to_string(),
                     accel: "NotAKey+++".to_string(),
+                    ..HotkeyRegisterFailure::default()
                 },
                 HotkeyRegisterFailure {
                     key: "hotkeyToggleLock".to_string(),
                     accel: "Ctrl+L".to_string(),
+                    ..HotkeyRegisterFailure::default()
                 },
             ]]
         );
         assert_eq!(fake.0.registry.snapshot(), vec![sc("Alt+H")]);
+    }
+
+    /// IR2-J-12：本应用两项设置填了同一组合——注册前去重，后出现的那一项不去注册，记 `duplicate`
+    /// 并点名先占用的设置键；组合按解析后的键比较（大小写 / 修饰键顺序不同也算同一组合）。
+    /// 修前第二项照样去注册、撞上自家的注册，报的是不带原因的失败（界面说「可能被其它程序占用」）。
+    #[test]
+    fn same_combo_twice_is_reported_as_duplicate_and_registered_once() {
+        let fake = FakePlugin::spawn(Duration::from_secs(2));
+        schedule_apply(
+            &fake,
+            plan(&[
+                ("hotkeyToggleOverlay", "Alt+H"),
+                ("hotkeyPanelOpp", "alt+h"),
+                ("hotkeyNextDeck", "Ctrl+Alt+N"),
+                ("hotkeyToggleLock", "Alt+Ctrl+N"),
+            ]),
+        )
+        .expect("排进主线程");
+        fake.drain();
+        assert_eq!(
+            fake.reports(),
+            vec![vec![
+                HotkeyRegisterFailure {
+                    key: "hotkeyPanelOpp".to_string(),
+                    accel: "alt+h".to_string(),
+                    reason: Some(HotkeyFailureReason::Duplicate),
+                    conflicts_with: Some("hotkeyToggleOverlay".to_string()),
+                },
+                HotkeyRegisterFailure {
+                    key: "hotkeyToggleLock".to_string(),
+                    accel: "Alt+Ctrl+N".to_string(),
+                    reason: Some(HotkeyFailureReason::Duplicate),
+                    conflicts_with: Some("hotkeyNextDeck".to_string()),
+                },
+            ]]
+        );
+        let mut want = vec![sc("Alt+H").id(), sc("Ctrl+Alt+N").id()];
+        want.sort_unstable();
+        assert_eq!(fake.registered_ids(), want, "重复的那一项不去注册");
+        assert_eq!(fake.0.registry.snapshot().len(), 2, "登记表里没有重复项");
+    }
+
+    /// IR2-J-12：去重发生在命令线程算清单时（不进主线程）；被系统拒绝的那一项（先占用者）照旧不带原因。
+    #[test]
+    fn duplicate_is_planned_before_registration_and_rejected_first_keeps_no_reason() {
+        let planned = plan(&[
+            ("hotkeyToggleOverlay", "Ctrl+L"),
+            ("hotkeyNextDeck", "Ctrl+L"),
+        ]);
+        assert!(matches!(planned[0], PlannedHotkey::Register { .. }));
+        let PlannedHotkey::Duplicate(dup) = &planned[1] else {
+            panic!("第二项应记为重复：{:?}", planned[1]);
+        };
+        assert_eq!(dup.conflicts_with.as_deref(), Some("hotkeyToggleOverlay"));
+        let fake = FakePlugin::spawn(Duration::from_secs(2));
+        lock(&fake.0.rejected).push(sc("Ctrl+L").id());
+        schedule_apply(&fake, planned).expect("排进主线程");
+        fake.drain();
+        let reports = fake.reports();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].len(), 2);
+        assert_eq!(reports[0][0].key, "hotkeyToggleOverlay");
+        assert_eq!(reports[0][0].reason, None, "被系统拒绝的不是「重复」");
+        assert_eq!(reports[0][1].reason, Some(HotkeyFailureReason::Duplicate));
+        assert!(fake.registered_ids().is_empty());
     }
 }

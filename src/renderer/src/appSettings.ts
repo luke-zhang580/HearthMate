@@ -20,7 +20,7 @@ import { confirmByKey, confirmModal, promptModal } from './ui/modal.js';
 import { setButtonLoading, toast, toastErr, toastOk, withButtonLoading } from './ui/toast.js';
 import { openBackupsFolder, runBackupData, runRestoreData } from './ui/backup.js';
 import { setTip } from './ui/tip.js';
-import { hotkeyFailuresOf } from './ui/hostIssues.js';
+import { hotkeyFailuresOf, hotkeyRowErrorText } from './ui/hostIssues.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import {
   applySkinFromSettings,
@@ -52,8 +52,13 @@ import {
   snapshotFitsLimit,
 } from '../../shared/settingsMeta.js';
 import { fillAllSettingRows } from './settingsRows.js';
-import { initSettingsCounters, syncCounterModesUi } from './settingsCounters.js';
-import { UI_MODE_SHOW_KEYS, type UiMode } from '../../shared/uiMode.js';
+import { counterModeValue, initSettingsCounters, syncCounterModesUi } from './settingsCounters.js';
+import {
+  UI_MODE_SHOW_KEYS,
+  uiModeCounterModes,
+  uiModeShowPatch,
+  type UiMode,
+} from '../../shared/uiMode.js';
 
 interface AppSettingsHost {
   $(sel: string): HTMLElement;
@@ -2405,7 +2410,7 @@ async function confirmHotkeyClear(
 }
 
 /**
- * 注册失败（被别的程序占用）：失败的那一行挂 `.setting-error-msg` + `i-err-f`。
+ * 注册失败（被别的程序占用 / 与本应用另一项重复，IR2-J-12）：失败的那一行挂 `.setting-error-msg` + `i-err-f`。
  * IR-E-08：按设置键挂到各自那一行——此前只挂在「显示 / 隐藏悬浮层」行，把「锁定」设成被占用的
  * 组合，变红的却是好好的 Alt+H，而真正失败的那一行（普通模式下还不可见）什么都不说。
  */
@@ -2416,7 +2421,8 @@ function syncHotkeyUi(): void {
     const failed = failures.find((f) => f.key === key);
     const dup = hotkeyDupErrors.get(key) ?? '';
     input.classList.toggle('is-invalid', !!failed || !!dup);
-    setRowError(input, failed ? fmt('status.hotkeyRegisterFailed', { accel: failed.accel }) : dup);
+    // IR2-J-12：宿主判为本应用内重复的，点名先占用这个组合的那一行（不说「被其它程序占用」）
+    setRowError(input, failed ? hotkeyRowErrorText(failed) : dup);
     // IR2-E-37：没设置的行「清除」不可点（此前照样可点，还弹「清空热键」确认）；
     // 依赖未开（悬浮层关着）时仍由 syncDepDisabled 的结论说了算
     const clear = document.querySelector<HTMLButtonElement>(
@@ -2582,28 +2588,35 @@ function syncProxyUrlUi(s: AppSettings): void {
 /* ═══════════════════ 引导小节：界面模式 / 重新显示 / 恢复上次 ═══════════════════ */
 
 /**
- * 模式 → 设置补丁：**只有 `uiMode` 本身**（IR2-G-03）。引导第 5 步（app.ts）与设置页开关都调它。
+ * 模式 → 设置补丁。口径单源在 shared/uiMode.ts，包装也只此一份（IR-E-22）：引导第 5 步
+ * （app.ts）与设置页开关都调它。此前两处各包一层，一处叠计数器的待确认层、一处不叠——
+ * 这里统一按 settingsCounters.counterModeValue（state ⊕ 待确认层）读。
  *
- * 模式开关只管界面复杂度——设置页平铺 / 分组、侧栏页、悬浮层里由渲染层按 `uiMode` 直接不出的
- * 助手类区块（关键牌 / 奥秘候选 / 对手手牌推测 / 调度助手 / 抽牌概率，见 overlayConstructed）。
- * 此前每次切换都把 12 个 `show*` 与 57×2 个计数器模式按模式整张改写：专家用户切一次普通再切回，
- * 自己关掉的回合计时 / 持续物回来、设成「从不」的计数器变成「始终」，单槽快照随之被覆盖、
- * 无从找回。现在模块开关与计数器表只由用户在「模块开关」「计数器」「显示内容」里亲手改。
- * 已有设置原样读（R2）：不迁移、不重写任何模块键。
+ * IR2-G-03（用户裁决 09-24：恢复一键开启）：切到专家仍一键打开持续物 / 入场顺序 / 发现助手 /
+ * 计数器等全部模块、计数器 `auto` 抬成 `always`（用户手调的 `never` 保留）；切回普通回到
+ * `uiModeShowPatch('normal')` 与全 `auto`。接受覆盖逐项设置——被改动键的旧值进「恢复上次设置」
+ * 的 `mode` 快照（writeUiMode），开关说明（settings.uiModeHint）写明会一并改模块开关。
  */
 export function uiModePatch(mode: UiMode): Partial<AppSettings> {
-  return { uiMode: mode };
+  const s = liveState()?.settings;
+  return {
+    uiMode: mode,
+    ...uiModeShowPatch(mode),
+    counterModes: uiModeCounterModes(mode, (id, side) => counterModeValue(s, id, side)),
+  } as Partial<AppSettings>;
 }
 
-/** 设置页里每次切换只写 `uiMode`，改写前先把旧值刷新进 prevSettingsSnapshot（§5.7，「恢复上次设置」回退的就是模式本身） */
+/** 设置页里每次切换都改写，且改写前先把被改动键刷新进 prevSettingsSnapshot（§5.7） */
 function writeUiMode(mode: UiMode): void {
   const s = liveState()?.settings;
   if (!s) return;
   const patch = uiModePatch(mode);
   patch.prevSettingsSnapshot = snapshotOf(s, Object.keys(patch), 'mode');
   void writeSettings(patch);
+  const next = { ...s, ...patch } as AppSettings;
+  syncCounterModesUi(next);
   // 切模式立刻重排成对应形态，不等 IPC 往返；写失败时下一轮 renderSettings 会按真实 state 扳回来
-  applyUiModeLayout({ ...s, ...patch } as AppSettings);
+  applyUiModeLayout(next);
 }
 
 function bindGuideEvents(): void {
@@ -2641,7 +2654,7 @@ function syncGuideUi(s: AppSettings): void {
 /**
  * 「显示内容」档位收编的 13 个 show* 开关 = SHOW_KEYS 去掉 showSession。
  * showSession 同时管状态页的今日会话摘要，不只是悬浮层信息量，档位不碰它
- *（与 shared/uiMode.uiModeShowPatch 里普通不给 showSession 同一理由）。
+ *（与 uiModePatch 里「普通特意不动 showSession」同一理由）。
  */
 const DETAIL_KEYS: readonly string[] = UI_MODE_SHOW_KEYS.filter((key) => key !== 'showSession');
 
@@ -2772,9 +2785,10 @@ const NORMAL_HOST_ID = 'settings-normal';
 /**
  * 只在专家模式露出、却在普通模式照常生效的高影响设置：键、出厂值（与 Rust `AppSettings::default()`
  * 一致，mainR7aDom.test.ts 对拍 ts-default-settings.json）、设置行锚点。
- * 模式开关不回收这些键（IR2-G-03 起连模块开关也不改写），用户切回普通模式后游戏画面上没有面板
- * （都在独立面板窗里）、对手名一直被遮，普通设置页却找不到开关——所以在平铺页上明说
- * 「有 N 项专家设置正在生效」，并给一个就地露出这些行的「查看」。
+ * 模式开关不回收前 11 项（切回普通只把模块开关 show* 按普通口径改写，IR2-G-03），用户切回普通模式后
+ * 游戏画面上没有面板（都在独立面板窗里）、对手名一直被遮，普通设置页却找不到开关——所以在平铺页上明说
+ * 「有 N 项专家设置正在生效」，并给一个就地露出这些行的「查看」。末 4 项模块开关切普通时会被关掉，
+ * 只在旧数据 / 模式写入失败等情形下偏离，留在表里兜底。
  */
 const EXPERT_ACTIVE: readonly { key: keyof AppSettings; factory: boolean; anchor: string }[] = [
   { key: 'extraWindows', factory: false, anchor: 'set-extra-windows' },

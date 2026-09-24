@@ -2441,6 +2441,17 @@ contract! {
     }
 }
 
+/// `HotkeyRegisterFailure.reason`（IR2-J-12）。缺省（`None`）= 系统拒绝注册（多为被其它程序占用，
+/// 或加速键解析不了）；`duplicate` = 本应用另一项热键已用了同一组合——宿主注册前按组合去重，
+/// 后出现的那一项不再去注册（此前它照样去注册、撞上自家的注册后报「可能被其它程序占用」）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum HotkeyFailureReason {
+    #[default]
+    #[serde(rename = "duplicate")]
+    Duplicate,
+}
+
 contract! {
     /// 一个注册失败的全局热键（`HsVM.hotkeyRegisterFailures`，IR-E-08）。
     pub struct HotkeyRegisterFailure {
@@ -2448,6 +2459,13 @@ contract! {
         pub key: String,
         /// 加速键串（如 `Alt+H`）
         pub accel: String,
+        /// 失败原因（IR2-J-12）：缺省 = 系统拒绝注册（多为被其它程序占用）；`duplicate` = 与本应用
+        /// 另一项热键同一组合（见 `conflictsWith`）。i18n: status.hotkeyDuplicate / settings.hotkeyDuplicate
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub reason: Option<HotkeyFailureReason>,
+        /// `reason = duplicate` 时先用了这个组合的那一项设置键（设置页据此点名那一行）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub conflicts_with: Option<String>,
     }
 }
 
@@ -3305,6 +3323,8 @@ impl Default for AppSettings {
             overlay_size_opp: OverlaySize { w: 280.0, h: -1.0 },
             overlay_hide_when_unfocused: true,
             notify_turn_flash: true,
+            // 读老文件缺键时回落的冻结出厂值；全新安装由 hm-app `first_run_overrides` 置空（IR2-J-12：
+            // 出厂不设任何全局热键，Alt+H 会吞掉 Office / 浏览器的同名快捷键）
             hotkey_toggle_overlay: "Alt+H".to_string(),
             // 热键组（O5）：除整层开关外默认全空——全局热键会抢占系统按键
             hotkey_toggle_lock: String::new(),

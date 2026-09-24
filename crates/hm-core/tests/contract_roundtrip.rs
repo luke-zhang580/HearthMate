@@ -515,6 +515,8 @@ fn literal_enums_roundtrip_every_value() {
         &["last-patch", "past-seven", "past-three"],
     );
     check(&[BgMmrSlice::Mmr100], &["mmr-100"]);
+    // IR2-J-12：热键注册失败的原因（缺省 = 系统拒绝，只有「与本应用另一项重复」写出）
+    check(&[HotkeyFailureReason::Duplicate], &["duplicate"]);
     check(
         &[
             BgTimeSlice::LastPatch,

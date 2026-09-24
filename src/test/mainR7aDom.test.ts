@@ -1,7 +1,7 @@
 /**
  * r7-ui-a（IR2 第二轮审阅 G / D 组）的主窗 DOM 用例（createMainApp + 假桥，真 index.html）。
  *
- * 覆盖：IR2-G-02（联网增强失败按 warn 计、并入「网络」一行）、IR2-G-03（模式开关不改写模块键）、
+ * 覆盖：IR2-G-02（联网增强失败按 warn 计、并入「网络」一行）、IR2-G-03（模式开关一键开启模块，用户裁决）、
  * IR2-G-05（数据与备份一行）、IR2-G-07（清除热键确认框点名）、IR2-G-08（剪贴板导入反馈）、
  * IR2-G-10（撤销清除的文案）、IR2-G-11（第 5 步不预选 / 不重复「我已重启」）、
  * IR2-G-12（总开关关着时预览）、IR2-G-13（关窗进托盘的一次性提示）、IR2-G-14（错误行修复动作）、
@@ -22,6 +22,7 @@ import {
   type FakeBridge,
 } from './fixtures/entry';
 import type { AppSettings, AppState } from '../shared/contract/index.js';
+import { UI_MODE_SHOW_KEYS, uiModeShowPatch } from '../shared/uiMode.js';
 
 interface MainAppModule {
   createMainApp(api: unknown): { start(): Promise<void>; render(): void };
@@ -116,7 +117,22 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
     await t.test(
       'IR2-G-07：清除热键的确认框点名是哪一行，7 行不再一律说「显示 / 隐藏悬浮层」',
       async () => {
-        h.show(baseState({ settings: { uiMode: 'expert' } }));
+        // 7 行都先录上各不相同的组合：没设置的行「清除」置灰、也不弹确认（IR2-E-37），
+        // 出厂又不设任何全局热键（IR2-J-12）——空值场景测不到确认框
+        h.show(
+          baseState({
+            settings: {
+              uiMode: 'expert',
+              hotkeyToggleOverlay: 'Alt+H',
+              hotkeyToggleLock: 'Ctrl+Alt+L',
+              hotkeyPanelDeck: 'Ctrl+Alt+1',
+              hotkeyPanelOpp: 'Ctrl+Alt+2',
+              hotkeyPanelBg: 'Ctrl+Alt+3',
+              hotkeyPanelArena: 'Ctrl+Alt+4',
+              hotkeyNextDeck: 'Ctrl+Alt+N',
+            },
+          }),
+        );
         h.tab('settings');
         const rows: [string, string][] = [
           ['btn-hotkey-clear', 'modal.hotkeyClear.actionOverlay'],
@@ -437,7 +453,7 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
     );
 
     await t.test(
-      'IR2-G-05：普通模式设置页同一行可达备份 / 恢复 / 打开备份目录；备份成功说出目录；备份与恢复图标不同',
+      'IR2-G-05：普通模式设置页同一行可达备份 / 恢复 / 打开备份目录；战绩页页头不再有备份（用户裁决）；备份成功说出目录；备份与恢复图标不同',
       async () => {
         h.show(baseState({ settings: { uiMode: 'normal' } }));
         h.tab('settings');
@@ -449,16 +465,24 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
         );
         const iconOf = (sel: string): string =>
           h.el(sel).querySelector('use')?.getAttribute('href') ?? '';
-        assert.notEqual(
-          iconOf('#btn-backup'),
-          iconOf('#btn-restore-data'),
-          '战绩页备份与恢复同一枚图标',
+        // 用户裁决：备份 / 恢复只留设置页——战绩页页头只剩导出与分享
+        assert.equal(h.ctx.document.getElementById('btn-backup'), null, '战绩页页头仍有备份按钮');
+        assert.deepEqual(
+          [...h.ctx.document.querySelectorAll('#tab-matches .page-tools button')].map((b) => b.id),
+          ['btn-export-csv', 'btn-share-image'],
+          '战绩页页头只该留导出与分享',
         );
         assert.notEqual(iconOf('#btn-settings-backup'), iconOf('#btn-settings-restore'));
+        // 状态页结论条也不再放「打开备份目录 / 从备份恢复」（同一裁决：只留设置页）
         assert.equal(
-          iconOf('#btn-settings-backup'),
-          iconOf('#btn-backup'),
-          '两处「备份」图标应一致',
+          h.ctx.document.getElementById('btn-open-backups'),
+          null,
+          '状态页仍有打开备份目录',
+        );
+        assert.equal(
+          h.ctx.document.getElementById('btn-restore-data'),
+          null,
+          '状态页仍有从备份恢复',
         );
 
         const dir = 'C:\\Users\\me\\AppData\\Roaming\\HearthMate\\backups\\hearthmate-backup-2026';
@@ -534,7 +558,7 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
     );
 
     await t.test(
-      'IR2-G-03：普通 ↔ 专家开关只写 uiMode，往返一次后逐项设置（回合计时关、计数器「从不」）原样；引导第 5 步同口径',
+      'IR2-G-03（用户裁决：恢复一键开启）：切专家一键打开全部模块 / 计数器，切普通回到普通口径；被改写的逐项设置进「恢复上次设置」；引导第 5 步首次选档同口径',
       async () => {
         const base = defaultSettings();
         const counterModes: AppSettings['counterModes'] = {
@@ -551,60 +575,69 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
         h.show(baseState({ settings: s }));
         h.tab('settings');
         const box = h.el('#set-ui-mode') as unknown as HTMLElement & { checked: boolean };
-        const before = h.patches().length;
-        // 专家 → 普通 → 专家；每一步都像宿主一样把补丁合并回 state 再推一帧
-        for (const expert of [false, true]) {
+        // 每一步都像宿主一样把补丁合并回 state 再推一帧
+        const toggle = async (expert: boolean): Promise<Record<string, unknown>> => {
           box.checked = expert;
           dispatch(h.ctx, box, 'change');
           await flush();
           const patch = h.lastPatchWith('uiMode')!;
           s = { ...s, ...(patch as Partial<AppSettings>) };
           h.show(baseState({ settings: s }));
-        }
-        const modePatches = h
-          .patches()
-          .slice(before)
-          .filter((p) => 'uiMode' in p);
-        assert.equal(modePatches.length, 2, '两次切换应各写一次');
-        // 往返期间没有任何一次写入碰模块键 / 计数器表
-        for (const p of h.patches().slice(before))
-          assert.ok(
-            !Object.keys(p).some((k) => k.startsWith('show') || k === 'counterModes'),
-            `模式往返期间写了模块键：${Object.keys(p)}`,
-          );
-        for (const p of modePatches) {
-          // 审阅验收：writeUiMode 的补丁键集 = {uiMode, prevSettingsSnapshot}
-          assert.deepEqual(Object.keys(p).sort(), ['prevSettingsSnapshot', 'uiMode']);
-        }
-        assert.equal(s.uiMode, 'expert');
-        assert.equal(s.showTimer, false, '往返后自己关掉的回合计时又回来了');
-        assert.equal(s.showEffects, true);
-        assert.equal(s.showCounters, true);
-        assert.deepEqual(s.counterModes.spells, { mine: 'never', opp: 'always' }, '「从不」被改写');
-        // 「恢复上次设置」回退的是模式本身，不再牵动模块键
+          return patch;
+        };
+        type Slot = { mode?: Record<string, unknown> };
+
+        // 专家 → 普通：模块开关回到普通口径（uiModeShowPatch('normal')），计数器表一律 auto
+        const toNormal = await toggle(false);
+        assert.equal(toNormal.uiMode, 'normal');
+        for (const [key, on] of Object.entries(uiModeShowPatch('normal')))
+          assert.equal(toNormal[key], on, `切普通没把 ${key} 放回普通口径`);
+        assert.equal(s.showEffects, false);
+        assert.equal(s.showCounters, false);
+        assert.equal(s.showTimer, true);
+        assert.deepEqual(s.counterModes.spells, { mine: 'auto', opp: 'auto' });
+        // 接受覆盖逐项设置，但被改写的旧值进「恢复上次设置」的 mode 快照
+        const snapNormal = JSON.parse(String(toNormal.prevSettingsSnapshot)) as Slot;
+        assert.equal(snapNormal.mode?.showTimer, false, '快照没存切换前的回合计时');
+        assert.deepEqual(
+          (snapNormal.mode?.counterModes as AppSettings['counterModes']).spells,
+          { mine: 'never', opp: 'always' },
+          '快照没存切换前的计数器表',
+        );
+
+        // 普通 → 专家：一键打开 12 个模块（持续物 / 入场顺序 / 发现助手 / 计数器在内），计数器 auto 抬成 always
+        const toExpert = await toggle(true);
+        assert.equal(toExpert.uiMode, 'expert');
+        for (const key of UI_MODE_SHOW_KEYS)
+          assert.equal(toExpert[key], true, `切专家没有一键打开 ${key}`);
+        assert.equal(s.counterModes.spells.mine, 'always');
+
+        // 「恢复上次设置」退回最近一次切换前的整组值（普通态），模块键一并退回
         const restore = h.el('#btn-restore-prev') as unknown as HTMLElement & { disabled: boolean };
         assert.equal(restore.disabled, false);
         restore.click();
         await flush();
         const back = h.lastPatchWith('uiMode')!;
         assert.equal(back.uiMode, 'normal');
-        assert.ok(
-          !Object.keys(back).some((k) => k.startsWith('show') || k === 'counterModes'),
-          `恢复上次设置牵动了模块键：${Object.keys(back)}`,
-        );
+        assert.equal(back.showEffects, false, '恢复上次设置没退回模块开关');
+        assert.ok('counterModes' in back, '恢复上次设置没退回计数器表');
         h.tab('status');
 
-        // 引导第 5 步：只写 uiMode + onboardingStep（此前首次引导还整张改写 show* / 计数器）
+        // 引导第 5 步首次选档：同一份补丁（模块开关 + 计数器表）+ onboardingStep + mode 快照（回到 r7 前口径）
         h.show(
           baseState({
-            settings: { ...tuned, onboardingDone: false, onboardingStep: 0, uiMode: 'normal' },
+            settings: { ...base, onboardingDone: false, onboardingStep: 0, uiMode: 'normal' },
           }),
         );
         (h.el('#onboard-ui-mode [data-level="expert"]') as unknown as HTMLElement).click();
         await flush();
         const step5 = h.lastPatchWith('onboardingStep')!;
-        assert.deepEqual(Object.keys(step5).sort(), ['onboardingStep', 'uiMode']);
         assert.equal(step5.uiMode, 'expert');
+        for (const key of ['showEffects', 'showPlayOrder', 'showDiscover', 'showCounters'])
+          assert.equal(step5[key], true, `引导选专家没有一键打开 ${key}`);
+        assert.ok('counterModes' in step5, '引导选专家没带计数器表');
+        const snapStep5 = JSON.parse(String(step5.prevSettingsSnapshot)) as Slot;
+        assert.equal(snapStep5.mode?.showEffects, false, '引导选档没存切换前的模块开关');
         h.show(baseState());
       },
     );

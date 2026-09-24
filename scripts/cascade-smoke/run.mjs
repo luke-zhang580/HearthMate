@@ -613,8 +613,10 @@ const checks = [
                 const b = range.getBoundingClientRect();
                 return b.left + b.width / 2;
               };
+              // .cm-row 是 `display: contents`（行里三格直接落进小节的三列栅格），自身没有盒子，
+              // getBoundingClientRect() 恒为 0——按行里第一个下拉判可见（此前按行本身判，永远找不到行）
               const row = [...document.querySelectorAll('.counter-tone-rows .cm-row')].find(
-                (r) => r.getBoundingClientRect().height > 0,
+                (r) => (r.querySelector('select')?.getBoundingClientRect().height ?? 0) > 0,
               );
               const sels = row ? [...row.querySelectorAll('select')] : [];
               if (spans.length < 3 || sels.length < 2) return { missing: true };
@@ -702,8 +704,10 @@ const checks = [
   },
   {
     id: 'IR2-E-31',
+    // 审阅时「悬浮层不透明度 / 缩放 / 字号」在外观组、缩进挂在「强调色」下；IR2-G-23 起两种模式都归悬浮层组、
+    // 紧跟「启用游戏内悬浮层」（raw 验收的另一条路「挪到悬浮层组」），判据改为与同组依赖行同一起点
     title:
-      '依赖行缩进：外观组「悬浮层不透明度」与「强调色」行名同一起点；浏览器源地址键值行与同组依赖行同一起点',
+      '依赖行缩进：悬浮层不透明度归悬浮层组、与同组依赖行（独立面板窗）行名同一起点，外观组无依赖悬浮层开关的行；浏览器源地址键值行与同组依赖行同一起点',
     async run(browser, origin) {
       return withPage(
         browser,
@@ -714,26 +718,32 @@ const checks = [
           await gotoTab(page, 'settings');
           await settle(page, 300);
           const r = await page.evaluate(() => {
+            const rowOf = (id) => document.getElementById(id)?.closest('.setting-row') ?? null;
             const lblLeft = (id) =>
-              document
-                .getElementById(id)
-                ?.closest('.setting-row')
-                ?.querySelector('.lbl')
-                ?.getBoundingClientRect().left ?? null;
+              rowOf(id)?.querySelector('.lbl')?.getBoundingClientRect().left ?? null;
             const kv = document.querySelector('.kv.dep.dep-http .k');
             return {
+              opacityGroup:
+                rowOf('set-opacity')?.closest('.settings-fold')?.getAttribute('data-group') ?? null,
+              appearanceDepOverlay: document.querySelectorAll(
+                '.settings-fold[data-group="appearance"] .setting-row.dep-overlay',
+              ).length,
               opacity: lblLeft('set-opacity'),
-              accent: lblLeft('set-skin-accent'),
+              sibling: lblLeft('set-extra-windows'),
               kv: kv ? kv.getBoundingClientRect().left : null,
               port: lblLeft('set-http-overlay-port'),
             };
           });
           const near = (a, b) => a !== null && b !== null && Math.abs(a - b) <= 1;
           return {
-            pass: near(r.opacity, r.accent) && near(r.kv, r.port),
+            pass:
+              r.opacityGroup === 'overlay' &&
+              r.appearanceDepOverlay === 0 &&
+              near(r.opacity, r.sibling) &&
+              near(r.kv, r.port),
             detail: r,
             expect:
-              '|不透明度.lbl.left − 强调色.lbl.left| ≤ 1；|浏览器源地址.k.left − 端口.lbl.left| ≤ 1',
+              '不透明度行在悬浮层组；外观组 .dep-overlay 行数 = 0；|不透明度.lbl.left − 独立面板窗.lbl.left| ≤ 1；|浏览器源地址.k.left − 端口.lbl.left| ≤ 1',
           };
         },
       );

@@ -520,15 +520,21 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
         const body = h.text('#hm-info-body');
         assert.ok(body.includes(ZH['btn.restoreData']!), `说明没指向「从备份恢复」：${body}`);
         assert.doesNotMatch(body, /README|npm/);
-        // 「去状态页恢复」：关框并切到状态页
+        // 说明框里的「从备份恢复」：关框并走设置页同一份恢复动作（IR2-G-05：恢复只留设置页，不再跳状态页）
         const go = [...(dialog.querySelectorAll('button') as unknown as HTMLElement[])].find(
-          (b) => (b.textContent ?? '').trim() === ZH['settings.restoreGuide.goStatus'],
+          (b) => (b.textContent ?? '').trim() === ZH['btn.restoreData'],
         );
-        assert.ok(go, '缺「去状态页恢复」');
+        assert.ok(go, '说明框缺「从备份恢复」');
+        const restores = h.bridge.argsOf('restoreData').length;
         go.click();
         await flush();
         assert.equal(dialog.open, false);
-        assert.ok(h.el('#tab-status').classList.contains('active'));
+        assert.equal(
+          h.bridge.argsOf('restoreData').length,
+          restores + 1,
+          '说明框的「从备份恢复」没走恢复',
+        );
+        assert.ok(h.el('#tab-settings').classList.contains('active'), '不该再切去状态页');
       },
     );
 

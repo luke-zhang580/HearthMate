@@ -2079,6 +2079,10 @@ pub fn first_run_overrides() -> Map<String, Value> {
     let mut m = Map::new();
     // D-6：新用户首局不被面板挡住操作——锁定穿透；要看说明时按住 Alt 临时交互（D-12）
     m.insert("clickThroughLocked".to_string(), Value::Bool(true));
+    // IR2-J-12：出厂不设任何全局热键。整层开关的 Alt+H 驻留托盘期间对全系统生效，会吞掉 Office
+    // 功能区键提示 / 浏览器与编辑器的同名快捷键；老用户（文件已存在，含缺键的老文件）照旧回落 Alt+H，
+    // 不做迁移清空（用户裁决：只影响新装）
+    m.insert("hotkeyToggleOverlay".to_string(), Value::from(""));
     m
 }
 
@@ -3096,6 +3100,65 @@ mod tests {
         assert_eq!(
             super::first_run_overrides().get("clickThroughLocked"),
             Some(&json!(true))
+        );
+    }
+
+    /// IR2-J-12：全新安装不注册任何全局热键（整层开关热键首启为空并随首次回写落盘）；已有文件里的
+    /// 热键原样保留，缺键的老文件回落冻结出厂值 Alt+H（用户裁决：只影响新装，不做迁移清空）。
+    #[test]
+    fn fresh_install_has_no_global_hotkey_but_existing_files_keep_theirs() {
+        // 1. 全新安装：七个热键全空，且落盘（下次启动读的是用户值）
+        let fresh = tempfile::tempdir().expect("临时目录");
+        let s = store_in(fresh.path());
+        for key in super::SETTINGS_HOTKEY_KEYS {
+            assert_eq!(s.text(key), "", "全新安装不该预设全局热键：{key}");
+        }
+        let on_disk: Value = serde_json::from_str(
+            &std::fs::read_to_string(fresh.path().join("settings.json")).expect("已落盘"),
+        )
+        .expect("合法 JSON");
+        assert_eq!(on_disk["hotkeyToggleOverlay"], json!(""));
+        let mut again = store_in(fresh.path());
+        assert_eq!(again.text("hotkeyToggleOverlay"), "");
+        // 用户自己录了热键：重启后照旧，首启口径不再生效
+        again
+            .set(&patch(json!({"hotkeyToggleOverlay": "Ctrl+Alt+H"})))
+            .expect("写盘");
+        assert_eq!(
+            store_in(fresh.path()).text("hotkeyToggleOverlay"),
+            "Ctrl+Alt+H"
+        );
+
+        // 2. 老用户已存的 Alt+H：原样保留，不做迁移清空
+        let old = tempfile::tempdir().expect("临时目录");
+        std::fs::write(
+            old.path().join("settings.json"),
+            serde_json::to_string(&json!({
+                "settingsVersion": CURRENT_SETTINGS_VERSION,
+                "hotkeyToggleOverlay": "Alt+H",
+            }))
+            .expect("序列化"),
+        )
+        .expect("写夹具");
+        assert_eq!(store_in(old.path()).text("hotkeyToggleOverlay"), "Alt+H");
+
+        // 3. 缺键的老文件不是新安装：回落冻结出厂值（此前的行为）
+        let legacy = tempfile::tempdir().expect("临时目录");
+        std::fs::write(
+            legacy.path().join("settings.json"),
+            serde_json::to_string(&json!({"lang": "zh-CN"})).expect("序列化"),
+        )
+        .expect("写夹具");
+        assert_eq!(store_in(legacy.path()).text("hotkeyToggleOverlay"), "Alt+H");
+
+        // 4. 冻结出厂值本身不动（与 TS defaultSettings 对拍）；首启口径里置空
+        assert_eq!(
+            default_settings_map()["hotkeyToggleOverlay"],
+            json!("Alt+H")
+        );
+        assert_eq!(
+            super::first_run_overrides().get("hotkeyToggleOverlay"),
+            Some(&json!(""))
         );
     }
 

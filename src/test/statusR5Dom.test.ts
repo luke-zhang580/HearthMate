@@ -99,7 +99,7 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
         );
         assert.deepEqual(
           heroMenu(h).map((b) => b.id),
-          ['btn-open-backups', 'btn-export-diagnostics', 'btn-restore-data'],
+          ['btn-export-diagnostics'],
         );
         const more = h.el('#status-hero-more') as unknown as HTMLElement & { open: boolean };
         assert.equal(more.classList.contains('hidden'), false);
@@ -151,7 +151,7 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
           1,
           '同一行出现两颗 primary',
         );
-        assert.equal(heroMenu(h).length, 5);
+        assert.equal(heroMenu(h).length, 3);
         assert.ok(
           heroMenu(h).some((b) => b.id === 'btn-open-logs'),
           '挤出去的按钮应进「更多」',

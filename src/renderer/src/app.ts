@@ -3,7 +3,7 @@ import { btnLabel, focusHeading, onAsync, svgIcon } from './shared/dom.js';
 import { applyI18nAttrs, t, fmt, fmtOr, fmtPlural, tOr, isArenaGameType } from './shared/i18n.js';
 import { contentFpVolatile as contentFp, makeRenderScheduler } from './shared/schedule.js';
 import { sidebarStatusHsSlice } from './shared/statusFp.js';
-import { maskedHttpOverlayUrl } from '../../shared/settingsMeta.js';
+import { maskedHttpOverlayUrl, snapshotFitsLimit } from '../../shared/settingsMeta.js';
 import { activeTileLoader } from './shared/tileLoader.js';
 import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/cardRow.js';
 import { createCardPop } from './shared/cardPop.js';
@@ -67,7 +67,13 @@ import {
   renderRestoreRow,
 } from './ui/statusRows.js';
 import { rankDetailText } from './ui/rankText.js';
-import { hotkeyFailuresOf, hotkeyRowId, ingestText, ingestTip } from './ui/hostIssues.js';
+import {
+  hotkeyFailuresOf,
+  hotkeyRowId,
+  hotkeyStatusText,
+  ingestText,
+  ingestTip,
+} from './ui/hostIssues.js';
 import { memBgRatingText, renderSessionStrip } from './ui/sessionStrip.js';
 import { cardsDownloadingText, cardsReadyRow } from './ui/cardsStatus.js';
 import { userErrText } from './ui/errText.js';
@@ -76,13 +82,13 @@ import { infoParagraph, showInfoDialog } from './ui/infoDialog.js';
 import { openAbout } from './ui/about.js';
 import { installTips, setTip } from './ui/tip.js';
 import { toast, withButtonLoading, type ToastKind } from './ui/toast.js';
-import { runRestoreData } from './ui/backup.js';
 import {
   initAppSettings,
   renderSettings,
   bindSettingsEvents,
   bindPrivacyEvents,
   clearRevealedSettingFolds,
+  composeSnapshot,
   hsPathRejectText,
   uiModePatch,
 } from './appSettings.js';
@@ -741,7 +747,8 @@ function renderStatusHero(health: HealthCounts, journey: JourneyInfo): void {
 
 /**
  * 结论条右侧常驻三颗（规范 §5.2「右三按钮」：预览 / 刷新卡牌数据 / 打开日志目录），
- * 其余（备份目录 / 导出诊断包 / 从备份恢复）进「更多」菜单（D2-30 #7：此前 6 颗平铺，1000 宽折两行）。
+ * 其余（导出诊断包）进「更多」菜单（D2-30 #7：此前 6 颗平铺，1000 宽折两行）。备份目录 / 从备份恢复
+ * 按用户裁决只留设置页「数据与备份」一行（IR2-G-05），结论条不再放。
  * 收成 3 颗后按钮行仍可能放不下（820 宽、英文、错误态长文案）：这时由 CSS 把按钮行整体折到第二行，
  * 文案保持完整（IR2-E-01，components-main.css `.status-hero`），不再压缩文案给按钮让位。
  */
@@ -749,9 +756,7 @@ const HERO_STATIC_IDS: readonly string[] = [
   'btn-preview',
   'btn-refresh-cards',
   'btn-open-logs',
-  'btn-open-backups',
   'btn-export-diagnostics',
-  'btn-restore-data',
 ];
 const HERO_MAX_ACTIONS = 3;
 
@@ -886,6 +891,19 @@ function syncUpdateBanner(): void {
 /* ---------- 就绪旅程 #onboard-card（§5.2「就绪旅程」） ---------- */
 
 /**
+ * 界面模式 → 设置补丁（§5.2 第 5 步）。口径单源在 shared/uiMode.ts，包装也只有一份
+ * （IR-E-22）：设置页那个开关与这里都吃 appSettings.uiModePatch——counterModes 以
+ * 「state ⊕ 待确认层」为底（settingsCounters.counterModeValue），此前这里叠待确认层、
+ * 设置页那份不叠。`uiMode` 本身由调用方另写，这里只取被改写的模块键。
+ * 助手类区块在普通模式下由渲染层直接不出，这里只把「模块」开关调到相称的位置
+ * （IR2-G-03 用户裁决：选专家即一键打开全部模块）。
+ */
+function uiModeSettings(mode: AppSettings['uiMode']): Partial<AppSettings> {
+  const { uiMode: _mode, ...changes } = uiModePatch(mode);
+  return changes;
+}
+
+/**
  * `onboardingStep` 里记两件互相独立的事（IR-E-06）：第 4 步「悬浮层预览」与第 5 步「选档」。
  * 此前两步共用一个递增计数（预览 = ≥4、选档 = 5），直接在第 5 步选档就写 5，第 4 步随之变绿、
  * 五步全绿后折叠——从没打开过预览。Rust 侧只把它夹在 0–5 的整数里，不解释含义，
@@ -910,9 +928,8 @@ function onboardStepValue(flags: { preview: boolean; mode: boolean }): number {
 }
 
 /**
- * 引导第 5 步写模式。补丁与设置页开关同一份（appSettings.uiModePatch，IR-E-22），只有 `uiMode`
- * 本身（IR2-G-03）：此前首次引导时还按模式整张改写 show* 与计数器表并存单槽快照——模式开关
- * 只管界面复杂度，模块开关由用户在设置里亲手改。
+ * 写模式；首次引导时才改写既有设置（模块开关 / 计数器表，与设置页开关同一份补丁），并把被改动键的
+ * 旧值存进 prevSettingsSnapshot 的 `mode` 一类（≤16KB）。IR2-G-03 用户裁决：回到 r7 之前的口径。
  */
 async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<void> {
   if (!state) return;
@@ -924,7 +941,27 @@ async function applyUiMode(raw: string, btn: HTMLButtonElement | null): Promise<
     preview: onboardFlags(settings.onboardingStep).preview || markedPreview,
     mode: true,
   });
-  const patch: Partial<AppSettings> = { ...uiModePatch(mode), onboardingStep };
+  const patch: Partial<AppSettings> = { uiMode: mode, onboardingStep };
+  if (!settings.onboardingDone) {
+    const changes = uiModeSettings(mode);
+    Object.assign(patch, changes);
+    // IR-E-02 → IR2-G-25：写进快照槽位的 `mode` 一类，皮肤画廊「恢复上一个」的 `skin` 一类原样保留
+    // （appSettings.composeSnapshot 单源）——此前单槽，选一次皮肤就把这里的快照冲掉
+    const snapshot: Record<string, unknown> = {};
+    for (const key of Object.keys(changes) as (keyof AppSettings)[]) snapshot[key] = settings[key];
+    const json = composeSnapshot(settings.prevSettingsSnapshot, 'mode', snapshot);
+    // 上限 16 KB，按 UTF-8 字节计、与 Rust 净化同口径（IR-G1c-09）；超了就不写，宁可不能回滚，
+    // 但要让用户知道「恢复上次设置」这次不可用
+    if (json !== null && snapshotFitsLimit(json)) patch.prevSettingsSnapshot = json;
+    else
+      toast(
+        'warn',
+        tOr(
+          'toast.snapshotTooLarge',
+          'Too many settings changed to keep an undo snapshot this time',
+        ),
+      );
+  }
   await withButtonLoading(btn, async () => {
     await writeSetting(patch);
   });
@@ -1713,7 +1750,9 @@ function renderStatus(): void {
   }
 
   // 热键/自启注册失败透出（D4）：失败才显示行，问题即诊断信息。
-  // IR-E-08：报全部失败的加速键，「去设置」深链到第一个失败的那一行（此前只认「显示 / 隐藏」）
+  // IR-E-08：报全部失败的加速键，「去设置」深链到第一个失败的那一行（此前只认「显示 / 隐藏」）。
+  // IR2-J-12：本应用两项同一组合的（宿主 reason = duplicate）说「与本应用另一项热键重复」，
+  // 不再一律「可能被其它程序占用」
   const hotkeyRow = $('#st-hotkey-row');
   const hotkeyFails = hotkeyFailuresOf(hs);
   if (hotkeyFails.length) {
@@ -1721,9 +1760,7 @@ function renderStatus(): void {
     const anchor = hotkeyRowId(hotkeyFails[0]?.key);
     setV(
       '#st-hotkey',
-      fmt('status.hotkeyRegisterFailed', {
-        accel: hotkeyFails.map((f) => f.accel).join(t('list.sep')),
-      }),
+      hotkeyStatusText(hotkeyFails),
       'err',
       // §5.2「hotkey 注册失败 → 去设置」
       { labelKey: 'act.goSettings', run: () => deepLink('settings', anchor) },
@@ -2100,8 +2137,6 @@ function syncActionButtons(): void {
   // IR2-A-01：分享图只画摘要（全量口径），摘要就绪前禁用，不把已加载页的局部数字当全量出图
   ($('#btn-share-image') as HTMLButtonElement).disabled =
     filteredMatches().length === 0 || !matchesSummaryReady();
-  // #btn-backup 不依赖战绩缓存：置灰/复位都由 io.ts 的点击处理器自己负责（R-03），
-  // 这里不碰它，避免请求在途时被一次 render 提前复位而重复点击
 }
 
 /** 当前激活 tab（nav 按钮 data-tab） */
@@ -2384,18 +2419,9 @@ function bindStatusEvents(): void {
       if (error) statusFail(logsBtn, error);
     });
   });
-  const backupsBtn = document.getElementById('btn-open-backups') as HTMLButtonElement | null;
-  onAsync(backupsBtn, 'click', async () => {
-    await withButtonLoading(backupsBtn, () => openBackupsDirectory(backupsBtn ?? undefined));
-  });
   // 导出诊断包（M1）：成功给出落地目录，失败走同一条 toast 通道
   const diagBtn = document.getElementById('btn-export-diagnostics') as HTMLButtonElement | null;
   onAsync(diagBtn, 'click', () => runExportDiagnostics(diagBtn));
-  // 从备份恢复（M8 / CR-44）：主进程只暂存备份并写标记，随即自动重启；
-  // 下次启动在任何 store 打开前换入（内存旧态的退出 flush 不会盖掉恢复结果）
-  // 与设置页「数据与备份」同一份动作（IR2-G-05，ui/backup.ts）
-  const restoreBtn = document.getElementById('btn-restore-data') as HTMLButtonElement | null;
-  onAsync(restoreBtn, 'click', () => runRestoreData(api, restoreBtn));
   // 结论条「更多」菜单（D2-30 #7）：点完一项即收起
   const heroMore = document.getElementById('status-hero-more') as HTMLDetailsElement | null;
   const heroMenu = heroMore?.querySelector('.menu');
@@ -2429,9 +2455,10 @@ function bindRestoreGuide(): void {
       actions: [
         { labelKey: 'btn.openBackups', run: () => openBackupsDirectory() },
         {
-          labelKey: 'settings.restoreGuide.goStatus',
+          // 同页「数据与备份」一行的同一颗按钮（IR2-G-05 用户裁决：恢复只留设置页，不再跳状态页）
+          labelKey: 'btn.restoreData',
           closes: true,
-          run: () => deepLink('status', 'btn-restore-data'),
+          run: () => document.getElementById('btn-settings-restore')?.click(),
         },
       ],
     });

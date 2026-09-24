@@ -1,5 +1,5 @@
 /**
- * 宿主结构化问题在主窗上的本地化（IR-H-10 / IR-E-05 / IR-E-08）。
+ * 宿主结构化问题在主窗上的本地化（IR-H-10 / IR-E-05 / IR-E-08 / IR2-J-12）。
  *
  * 宿主此前下发拼好的展示串：内存侧车失败是英文常量 `sidecar error`；日志摄入是 watcher 英文串 +
  * 解析器英文串 + 竞技场积压中文串（全角分号）拼成的一句；热键注册失败只给第一个失败的加速键，
@@ -69,22 +69,32 @@ test('宿主结构化问题：状态页 / 设置页按 i18n 说、挂到对的�
       assert.doesNotMatch(h.text('#status-hero-lead'), /sidecar error/);
     });
 
-    await t.test('IR-E-05：侧车行的场景按名字说，不再是裸场景号', () => {
-      // 合并后场景行取 r5-ui 口径（IR-H2-07）：`status.memReader.scene` =「场景：{scene}」填译名，
-      // 认不出的编号不上屏、原值只进悬停
-      h.show(baseState({ hs: { memReader: { attached: true, scene: 2 } } }));
-      const text = h.text('#st-mem');
-      assert.ok(
-        text.includes(fill(ZH['status.memReader.scene']!, { scene: ZH['scene.LOGIN']! })),
-        text,
-      );
-      assert.doesNotMatch(text, /场景 ?2|\{scene\}|\{n\}/, text);
-      assert.ok(tipOf(h.el('#st-mem')).includes('scene=2'), '原值应进悬停');
+    await t.test(
+      'IR-E-05 + IR2-G-21：侧车行不上屏裸场景号；内存场景与日志场景不一致时按译名进悬停',
+      () => {
+        // 场景按译名说（IR-H2-07：`status.memReader.scene` =「场景：{scene}」）。IR2-G-21 起内存场景不再与
+        // 「当前场景」（日志）并列上屏——一致时不重复，不一致时只进悬停；认不出的编号只留原值
+        h.show(baseState({ hs: { memReader: { attached: true, scene: 2 } } }));
+        const text = h.text('#st-mem');
+        const named = fill(ZH['status.memReader.scene']!, { scene: ZH['scene.LOGIN']! });
+        assert.ok(text.startsWith(ZH['status.memReader.attached']!), text);
+        assert.ok(!text.includes(named), `内存场景仍与日志场景并列上屏：${text}`);
+        assert.doesNotMatch(text, /场景 ?2|\{scene\}|\{n\}/, text);
+        const tip = tipOf(h.el('#st-mem'));
+        assert.ok(tip.includes(named), `与日志不一致的内存场景应按译名进悬停：${tip}`);
+        assert.ok(tip.includes('scene=2'), '原值应进悬停');
 
-      h.show(baseState({ hs: { memReader: { attached: true, scene: 99 } } }));
-      assert.doesNotMatch(h.text('#st-mem'), /99/, '认不出的场景号不上屏');
-      assert.ok(tipOf(h.el('#st-mem')).includes('scene=99'), '认不出的原值也进悬停');
-    });
+        // 与日志同一场景：悬停里不再复述译名，只留原值
+        h.show(baseState({ hs: { scene: 'LOGIN', memReader: { attached: true, scene: 2 } } }));
+        assert.ok(!h.text('#st-mem').includes(named));
+        assert.ok(!tipOf(h.el('#st-mem')).includes(named), '一致时悬停不该再复述场景');
+        assert.ok(tipOf(h.el('#st-mem')).includes('scene=2'));
+
+        h.show(baseState({ hs: { memReader: { attached: true, scene: 99 } } }));
+        assert.doesNotMatch(h.text('#st-mem'), /99/, '认不出的场景号不上屏');
+        assert.ok(tipOf(h.el('#st-mem')).includes('scene=99'), '认不出的原值也进悬停');
+      },
+    );
 
     const issues: IngestIssue[] = [
       { kind: 'read-failing', n: 3, file: 'Power.log', detail: 'os error 32' },
@@ -182,6 +192,63 @@ test('宿主结构化问题：状态页 / 设置页按 i18n 说、挂到对的�
         h.render();
         assert.equal(msg('set-hotkey-lock'), '');
         assert.equal(h.el('#set-hotkey-lock').classList.contains('is-invalid'), false);
+      },
+    );
+
+    await t.test(
+      'IR2-J-12：宿主判为本应用内重复的热键说「与本应用另一项热键重复」，不再归因于其它程序；设置页点名先占用的那一行',
+      () => {
+        h.show(
+          baseState({
+            settings: {
+              uiMode: 'expert',
+              hotkeyToggleOverlay: 'Alt+H',
+              hotkeyPanelOpp: 'Alt+H',
+              hotkeyToggleLock: 'Ctrl+L',
+            },
+            hs: {
+              hotkeyRegisterError: 'Ctrl+L',
+              hotkeyRegisterFailures: [
+                { key: 'hotkeyToggleLock', accel: 'Ctrl+L' },
+                {
+                  key: 'hotkeyPanelOpp',
+                  accel: 'Alt+H',
+                  reason: 'duplicate',
+                  conflictsWith: 'hotkeyToggleOverlay',
+                },
+              ],
+            },
+          }),
+        );
+        (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
+        h.render();
+        const status = h.text('#st-hotkey');
+        const occupied = (accel: string): string =>
+          fill(ZH['status.hotkeyRegisterFailed']!, { accel });
+        assert.ok(status.includes(occupied('Ctrl+L')), `系统拒绝的那一个照旧说：${status}`);
+        assert.ok(
+          status.includes(fill(ZH['status.hotkeyDuplicate']!, { accel: 'Alt+H' })),
+          `重复的没说「与本应用另一项热键重复」：${status}`,
+        );
+        assert.ok(!status.includes(occupied('Alt+H')), `重复的仍说「被其它程序占用」：${status}`);
+
+        (h.el('.nav-btn[data-tab="settings"]') as unknown as HTMLElement).click();
+        h.render();
+        const rowOf = (id: string): HTMLElement =>
+          h.el(`#${id}`).closest('.setting-row') as unknown as HTMLElement;
+        const msg = (id: string): string =>
+          (rowOf(id).querySelector('.setting-error-msg')?.textContent ?? '').trim();
+        assert.equal(
+          msg('set-hotkey-panel-opp'),
+          fill(ZH['settings.hotkeyDuplicate']!, { accel: 'Alt+H', name: ZH['settings.hotkey']! }),
+          '设置页没点名先占用这个组合的那一行',
+        );
+        assert.ok(h.el('#set-hotkey-panel-opp').classList.contains('is-invalid'));
+        assert.equal(msg('set-hotkey'), '', '先占用的那一行照常注册，不挂错误');
+        assert.equal(msg('set-hotkey-lock'), occupied('Ctrl+L'));
+        h.show(baseState({ settings: { uiMode: 'expert' } }));
+        (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
+        h.render();
       },
     );
   });

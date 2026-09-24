@@ -461,6 +461,12 @@
       {
         "key": "hotkeyToggleOverlay",
         "accel": "Alt+H"
+      },
+      {
+        "key": "hotkeyNextDeck",
+        "accel": "Alt+H",
+        "reason": "duplicate",
+        "conflictsWith": "hotkeyToggleOverlay"
       }
     ],
     "autoLaunchError": "denied",
