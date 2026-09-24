@@ -367,9 +367,9 @@ test('r5 悬浮层：面板显隐 / 告警出口 / 战棋头部等入口接线',
         'IR-G1c-07：工具条「不透明度」档位落在设置页滑杆的 step 栅格上（点选后设置页回显不再被吸附走样）',
         async () => {
           await host.push(() => constructed());
-          const row = SETTING_ROWS.find((r) => r.key === 'overlayOpacity');
-          assert.ok(row && row.control.kind === 'range', '设置页没有不透明度滑杆行');
-          const { min, max, step } = row.control;
+          const ctl = SETTING_ROWS.find((r) => r.key === 'overlayOpacity')?.control;
+          assert.ok(ctl && ctl.kind === 'range', '设置页没有不透明度滑杆行');
+          const { min, max, step } = ctl;
           const onGrid = (v: number): boolean => {
             const k = (v - min) / step;
             return v >= min - 1e-9 && v <= max + 1e-9 && Math.abs(k - Math.round(k)) < 1e-6;
