@@ -303,12 +303,20 @@ for (const which of ['main', 'overlay'] as const) {
 
 /* ═══════════════ 暴露面与调用形状 ═══════════════ */
 
-test('暴露面：主窗 62 个成员、悬浮层 15 个成员，特权面不下发悬浮层', async () => {
+test('暴露面：主窗 ≥62 个成员、悬浮层恰好 15 个成员，特权面不下发悬浮层', async () => {
   const mod = await loadApi();
   const main = Object.keys(mod.createTauriMainApi(fakeTauri().tauri));
   const overlay = Object.keys(mod.createTauriOverlayApi(fakeTauri().tauri));
-  assert.equal(main.length, 62, '主窗暴露面数目变了：同步 types.d.ts 的 MainApi 与本条');
+  // IR-G2-06：主窗这边改下限——多个包并行加新 IPC 命令时都会碰这个数字，
+  // 等值常量必然互相冲突；主窗本来就是全量 API 面，成员数只增不减不影响安全边界，
+  // 真正要卡紧的是下面悬浮层那条「不多不少」（特权面绝对不能漏下发到悬浮层）。
+  assert.ok(
+    main.length >= 62,
+    `主窗暴露面从 62 降到了 ${main.length}：同步 types.d.ts 的 MainApi 与本条`,
+  );
   // 14 个与归档 preload-overlay.ts 同名（D-5 删了 simulateBgBattle）+ WP-3A 的 onOverlayPeek（锁定态 Alt 临时交互，D-12）
+  // 悬浮层维持等值：这是安全边界（特权命令绝不能多下发到这个角色），比合并冲突更值得较真，
+  // 且这个面远比主窗稳定，历史上几乎不受其它包并行开发影响。
   assert.equal(overlay.length, 15, '悬浮层暴露面数目变了：同步 OverlayApi 与本条');
   assert.ok(overlay.includes('onOverlayPeek'));
   assert.equal(main.includes('onOverlayPeek'), false, 'Alt 临时交互只推给悬浮层');

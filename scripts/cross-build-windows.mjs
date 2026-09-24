@@ -117,10 +117,15 @@ function run(target, debug) {
 
 const args = parseArgs(process.argv.slice(2));
 
-// hm-app 的 tauri.conf.json 指定 frontendDist: ../../dist/renderer；
-// generate_context! 在编译期就要求这个目录存在，缺了报错很难懂，这里先给一句人话。
-if (!fs.existsSync(path.join(projectRoot, 'dist', 'renderer'))) {
-  fail('dist/renderer 不存在——先跑 `npm run build`（tauri.conf.json 的 frontendDist 指向它）');
+// IR-G2-07：hm-app 的 tauri.conf.json 指定 frontendDist: ../../dist/tauri（不是 dist/renderer——
+// dist/renderer 与 dist/shared 是 `npm run build` 直出的两棵并列树，`npm run stage:tauri`
+// 才把它们并成 dist/tauri/{renderer,shared} 这一棵，见 scripts/stage-tauri-frontend.mjs 头注释）。
+// generate_context! 在编译期就要求 frontendDist 指向的目录存在，缺了报错很难懂，这里先给一句人话。
+if (!fs.existsSync(path.join(projectRoot, 'dist', 'tauri', 'renderer', 'index.html'))) {
+  fail(
+    'dist/tauri/renderer/index.html 不存在——先跑 `npm run build && npm run stage:tauri`' +
+      '（tauri.conf.json 的 frontendDist 指向 dist/tauri，不是 npm run build 直出的 dist/renderer）',
+  );
 }
 if (!has('cargo')) fail('未找到 cargo（安装 rustup 后重试：https://rustup.rs）');
 
