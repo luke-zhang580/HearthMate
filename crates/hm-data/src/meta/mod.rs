@@ -255,26 +255,10 @@ impl MetaCardStats {
     }
 }
 
-/// 单条 meta 指标的来源。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum MetaMetricSource {
-    Sample,
-    Local,
-    Cloud,
-}
-
-/// 逐指标来源（`AppState.metaStatsSources` 的字段值）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MetaCardSources {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub wr: Option<MetaMetricSource>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mull_keep: Option<MetaMetricSource>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mull_wr: Option<MetaMetricSource>,
-}
+/// 单条 meta 指标的来源 / 逐指标来源（`AppState.metaStatsSources` 的值形状）：直接用契约类型
+/// （IR-G-12）。旧实现在这里另写了一份同形副本（`MetaMetricSource` / `MetaCardSources`）：
+/// `ts_contract` 护着的是 `hm_core::types` 里那份，生产下发的却是副本，改副本时所有契约门禁都绿。
+pub use hm_core::types::{MetaStatSource, MetaStatSourceEntry};
 
 /// 空库时返回 `None`（TS 的 `metaStatsOrNull`）。
 #[must_use]
@@ -349,8 +333,8 @@ pub fn sanitize_stats(v: &Value) -> Option<MetaCardStats> {
 struct LoadedMeta {
     signature: String,
     cards: IndexMap<String, MetaCardStats>,
-    provenance: IndexMap<String, MetaMetricSource>,
-    metric_sources: IndexMap<String, MetaCardSources>,
+    provenance: IndexMap<String, MetaStatSource>,
+    metric_sources: IndexMap<String, MetaStatSourceEntry>,
 }
 
 /// 本地 meta 表现库。
@@ -358,8 +342,8 @@ struct LoadedMeta {
 pub struct MetaStatsDb {
     cards: IndexMap<String, MetaCardStats>,
     /// 归一化 id → 数据来源；防止部分真实数据把残留样本伪装成真实。
-    provenance: IndexMap<String, MetaMetricSource>,
-    metric_sources: IndexMap<String, MetaCardSources>,
+    provenance: IndexMap<String, MetaStatSource>,
+    metric_sources: IndexMap<String, MetaStatSourceEntry>,
     last_loaded: Option<LoadedMeta>,
     /// 已合入的云端条目（归一化 id → 已清洗的统计，逐次 [`MetaStatsDb::merge_external`] 累积）。
     ///
@@ -463,8 +447,8 @@ impl MetaStatsDb {
             };
             let is_sample = raw.get("_sample").and_then(Value::as_bool) == Some(true);
             let mut next: IndexMap<String, MetaCardStats> = IndexMap::new();
-            let mut provenance: IndexMap<String, MetaMetricSource> = IndexMap::new();
-            let mut metric_sources: IndexMap<String, MetaCardSources> = IndexMap::new();
+            let mut provenance: IndexMap<String, MetaStatSource> = IndexMap::new();
+            let mut metric_sources: IndexMap<String, MetaStatSourceEntry> = IndexMap::new();
             let entries: Vec<(&String, &Value)> =
                 self.cap_entries(cards.iter().collect::<Vec<_>>(), &source.label);
             for (id, st) in entries {
@@ -484,15 +468,15 @@ impl MetaStatsDb {
                 provenance.insert(
                     normalized.clone(),
                     if is_sample {
-                        MetaMetricSource::Sample
+                        MetaStatSource::Sample
                     } else {
-                        MetaMetricSource::Local
+                        MetaStatSource::Local
                     },
                 );
                 let source_kind = if is_sample {
-                    MetaMetricSource::Sample
+                    MetaStatSource::Sample
                 } else {
-                    MetaMetricSource::Local
+                    MetaStatSource::Local
                 };
                 let sources_entry = metric_sources.entry(normalized).or_default();
                 if entry.wr.is_some() {
@@ -557,7 +541,7 @@ impl MetaStatsDb {
     fn restore_local(&mut self, loaded: &LoadedMeta) {
         // D5：演示模式关闭时 `_sample` 条目一律不进可见视图
         let hidden = |id: &str, loaded: &LoadedMeta| {
-            !self.demo_mode && loaded.provenance.get(id) == Some(&MetaMetricSource::Sample)
+            !self.demo_mode && loaded.provenance.get(id) == Some(&MetaStatSource::Sample)
         };
         self.cards = loaded
             .cards
@@ -593,14 +577,14 @@ impl MetaStatsDb {
     /// 按 cardId 查逐指标来源（归一化口径同 [`MetaStatsDb::get`]；WP-4B 调度建议快照用：
     /// 跨原型聚合只对云端来源的留牌率降级）。
     #[must_use]
-    pub fn sources_of(&self, card_id: &str) -> Option<MetaCardSources> {
+    pub fn sources_of(&self, card_id: &str) -> Option<MetaStatSourceEntry> {
         if card_id.is_empty() {
             return None;
         }
         self.metric_sources
             .get(crate::archetypes::normalize_card_id(card_id))
             .or_else(|| self.metric_sources.get(card_id))
-            .copied()
+            .cloned()
     }
 
     /// 无有效条目时为 `true`（功能应隐藏）。
@@ -614,7 +598,7 @@ impl MetaStatsDb {
     pub fn is_sample(&self) -> bool {
         self.provenance
             .values()
-            .any(|s| *s == MetaMetricSource::Sample)
+            .any(|s| *s == MetaStatSource::Sample)
     }
 
     /// 合入外部统计（如 Firestone 公开 API）。
@@ -669,7 +653,7 @@ impl MetaStatsDb {
     /// 把一批已清洗、已归一化的外部条目套到当前可见视图上。
     fn apply_external(&mut self, external: &IndexMap<String, MetaCardStats>) {
         for (id, entry) in external {
-            let was_sample = self.provenance.get(id) == Some(&MetaMetricSource::Sample);
+            let was_sample = self.provenance.get(id) == Some(&MetaStatSource::Sample);
             // 样本字段不能混进真实条目：样本命中时从空对象开始
             let mut cur = if was_sample {
                 MetaCardStats::default()
@@ -677,29 +661,29 @@ impl MetaStatsDb {
                 self.cards.get(id).cloned().unwrap_or_default()
             };
             let mut sources = if was_sample {
-                MetaCardSources::default()
+                MetaStatSourceEntry::default()
             } else {
-                self.metric_sources.get(id).copied().unwrap_or_default()
+                self.metric_sources.get(id).cloned().unwrap_or_default()
             };
             cur.replace_bundles(entry);
             if entry.wr.is_some() {
-                sources.wr = Some(MetaMetricSource::Cloud);
+                sources.wr = Some(MetaStatSource::Cloud);
             }
             if entry.mull_keep.is_some() {
-                sources.mull_keep = Some(MetaMetricSource::Cloud);
+                sources.mull_keep = Some(MetaStatSource::Cloud);
             }
             if entry.mull_wr.is_some() {
-                sources.mull_wr = Some(MetaMetricSource::Cloud);
+                sources.mull_wr = Some(MetaStatSource::Cloud);
             }
             self.cards.insert(id.clone(), cur);
-            self.provenance.insert(id.clone(), MetaMetricSource::Local);
+            self.provenance.insert(id.clone(), MetaStatSource::Local);
             self.metric_sources.insert(id.clone(), sources);
         }
         // 合入部分真实数据后清掉所有未覆盖样本
         let doomed: Vec<String> = self
             .provenance
             .iter()
-            .filter(|(_, s)| **s == MetaMetricSource::Sample)
+            .filter(|(_, s)| **s == MetaStatSource::Sample)
             .map(|(id, _)| id.clone())
             .collect();
         for id in doomed {
@@ -722,7 +706,7 @@ impl MetaStatsDb {
 
     /// 逐卡逐指标来源。
     #[must_use]
-    pub fn to_source_map(&self) -> IndexMap<String, MetaCardSources> {
+    pub fn to_source_map(&self) -> IndexMap<String, MetaStatSourceEntry> {
         self.metric_sources.clone()
     }
 
@@ -920,7 +904,7 @@ mod tests {
         assert_eq!(db.get("A").and_then(|s| s.wr), Some(60.0));
         assert_eq!(
             db.to_source_map().get("A").and_then(|s| s.wr),
-            Some(MetaMetricSource::Cloud)
+            Some(MetaStatSource::Cloud)
         );
         assert!(db.get("B").is_none(), "未覆盖的样本必须清掉");
         assert!(!db.is_sample());
@@ -952,7 +936,7 @@ mod tests {
         assert_eq!(db.get("A").and_then(|s| s.wr), Some(61.0), "换签名重载");
         assert_eq!(
             db.to_source_map().get("A").and_then(|s| s.wr),
-            Some(MetaMetricSource::Cloud)
+            Some(MetaStatSource::Cloud)
         );
     }
 

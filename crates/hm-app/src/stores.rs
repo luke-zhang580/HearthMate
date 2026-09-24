@@ -124,7 +124,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
 use std::sync::{Arc, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use indexmap::IndexMap;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use tauri::{AppHandle, Manager as _};
 
 use hm_core::log::arena::ArenaEvent as CoreArenaEvent;
@@ -2880,15 +2880,14 @@ impl Stores {
             if let Some(sources) = map.as_mut() {
                 for (id, src) in sources.iter_mut() {
                     src.wr = arena_wr_covered(table, id)
-                        .then_some(hm_data::meta::MetaMetricSource::Local);
+                        .then_some(hm_core::types::MetaStatSource::Local);
                 }
             }
             let overlay = arena_stats_as_meta(table);
             if !overlay.is_empty() {
                 let sources = map.get_or_insert_with(IndexMap::new);
                 for id in overlay.into_keys() {
-                    sources.entry(id).or_default().wr =
-                        Some(hm_data::meta::MetaMetricSource::Local);
+                    sources.entry(id).or_default().wr = Some(hm_core::types::MetaStatSource::Local);
                 }
             }
         }
@@ -2989,7 +2988,7 @@ impl Stores {
         attach_mulligan_advice(mulligan, |card_id| {
             let st = meta.get(card_id)?;
             let from_cloud = meta.sources_of(card_id).and_then(|s| s.mull_keep)
-                == Some(hm_data::meta::MetaMetricSource::Cloud);
+                == Some(hm_core::types::MetaStatSource::Cloud);
             mulligan_advice_for(&MulliganAdviceInput {
                 keep: st.mull_keep,
                 keep_n: st.mull_keep_n,
@@ -4068,13 +4067,30 @@ fn arena_lookup_info(
 
 /* ───────────────────────── cloud shard 构造 ───────────────────────── */
 
+/// `AppState.cloud` 分片的值：类型化构造（[`build_cloud_vm`]）再序列化；没有可挂的内容时 `null`。
 fn build_cloud_value(
     state: &CloudState,
     input: &CloudShardInput,
     archetypes: &ArchetypeDb,
 ) -> Value {
+    build_cloud_vm(state, input, archetypes).map_or(Value::Null, |vm| {
+        serde_json::to_value(vm).unwrap_or(Value::Null)
+    })
+}
+
+/// `AppState.cloud`（TS `buildCloudState`）按契约类型 [`hm_core::types::CloudVM`] 逐字段构造（IR-D-30）。
+///
+/// 旧实现用 `Map` + `json!` 手拼：契约类型零构造、键名与大小写只靠人眼对齐，改字段时静态守卫照不出
+/// （C2-05 的 rank / time 空串就出在这段）。现在字段集由类型决定，运行期键集另有对拍测试。
+/// 没有任何可挂的内容时返回 `None`（帧里是 `null`）。
+fn build_cloud_vm(
+    state: &CloudState,
+    input: &CloudShardInput,
+    archetypes: &ArchetypeDb,
+) -> Option<hm_core::types::CloudVM> {
+    use hm_core::types::{CloudArchetypeStat, CloudArenaClassRow, CloudArenaClassesVM, CloudVM};
     let enabled = input.enabled;
-    let mut cloud = Map::new();
+    let mut cloud = CloudVM::default();
     let mut attached = false;
     if hm_data::cloud::parse::cloud_state_should_attach(
         enabled,
@@ -4082,101 +4098,101 @@ fn build_cloud_value(
         state.constructed_loaded,
     ) {
         attached = true;
-        if let Some(map) = state.archetypes.as_ref().filter(|m| !m.is_empty()) {
-            let rows: IndexMap<String, Value> = map
-                .iter()
-                .map(|(k, v)| (k.clone(), json!({ "wr": v.wr, "n": v.n })))
-                .collect();
-            cloud.insert(
-                "archetypes".to_string(),
-                serde_json::to_value(rows).unwrap_or(Value::Null),
-            );
-        }
+        cloud.archetypes = state
+            .archetypes
+            .as_ref()
+            .filter(|m| !m.is_empty())
+            .map(|map| {
+                map.iter()
+                    .map(|(k, v)| {
+                        (
+                            k.clone(),
+                            CloudArchetypeStat {
+                                wr: v.wr,
+                                n: v.n as i64,
+                            },
+                        )
+                    })
+                    .collect()
+            });
         if state.constructed_loaded {
-            cloud.insert("constructed".to_string(), constructed_view(state, input));
+            cloud.constructed = Some(constructed_view(state, input));
         }
     }
     if enabled {
-        let ug = hm_data::cloud::parse::arena_class_ladder_of(state.arena_class_ug.as_ref());
-        let normal =
-            hm_data::cloud::parse::arena_class_ladder_of(state.arena_class_normal.as_ref());
+        let ladder =
+            |stats: Option<&IndexMap<String, ArenaClassCloudStat>>| -> Vec<CloudArenaClassRow> {
+                hm_data::cloud::parse::arena_class_ladder_of(stats)
+                    .into_iter()
+                    .map(|r| CloudArenaClassRow {
+                        player_class: r.player_class,
+                        games: r.games as i64,
+                        wins: r.wins as i64,
+                        wr: r.wr,
+                    })
+                    .collect()
+            };
+        let ug = ladder(state.arena_class_ug.as_ref());
+        let normal = ladder(state.arena_class_normal.as_ref());
         if !ug.is_empty() || !normal.is_empty() {
-            let mut classes = Map::new();
-            if !ug.is_empty() {
-                classes.insert(
-                    "underground".to_string(),
-                    serde_json::to_value(&ug).unwrap_or(Value::Null),
-                );
-            }
-            if !normal.is_empty() {
-                classes.insert(
-                    "normal".to_string(),
-                    serde_json::to_value(&normal).unwrap_or(Value::Null),
-                );
-            }
-            cloud.insert("arenaClasses".to_string(), Value::Object(classes));
+            cloud.arena_classes = Some(CloudArenaClassesVM {
+                underground: (!ug.is_empty()).then_some(ug),
+                normal: (!normal.is_empty()).then_some(normal),
+            });
             attached = true;
         }
     }
     if enabled && state.degraded {
-        cloud.insert("degraded".to_string(), json!(true));
+        cloud.degraded = Some(true);
         attached = true;
     }
     // D12：本地原型库补丁落后上游主版本即提示过期
     if archetypes.is_stale(state.upstream_constructed_patch.as_deref()) {
-        cloud.insert("archetypesStale".to_string(), json!(true));
-        if let Some(patch) = archetypes.patch_tag() {
-            cloud.insert("archetypesPatch".to_string(), json!(patch));
-        }
+        cloud.archetypes_stale = Some(true);
+        cloud.archetypes_patch = archetypes.patch_tag().map(str::to_string);
         attached = true;
     }
-    if attached {
-        Value::Object(cloud)
-    } else {
-        Value::Null
-    }
+    attached.then_some(cloud)
 }
 
-fn constructed_view(state: &CloudState, input: &CloudShardInput) -> Value {
-    let mut out = Map::new();
-    out.insert("source".to_string(), json!("Firestone"));
-    out.insert("format".to_string(), json!(state.constructed_format));
-    // TS `cloudConstructedView({ rank: settings.constructedRank, time: settings.constructedTime })`（C2-05）
-    out.insert("rank".to_string(), json!(input.constructed_rank));
-    out.insert("time".to_string(), json!(input.constructed_time));
-    if let Some(v) = state.stats_updated_at {
-        out.insert("updatedAt".to_string(), json!(v as i64));
+/// `AppState.cloud.constructed`（TS `cloudConstructedView`）。
+fn constructed_view(
+    state: &CloudState,
+    input: &CloudShardInput,
+) -> hm_core::types::CloudConstructedVM {
+    use hm_core::types::{CloudConstructedVM, CloudSource, CoinPlay};
+    let mut out = CloudConstructedVM {
+        source: CloudSource::Firestone,
+        format: state.constructed_format.clone(),
+        // TS `cloudConstructedView({ rank: settings.constructedRank, time: settings.constructedTime })`（C2-05）
+        rank: input.constructed_rank.clone(),
+        time: input.constructed_time.clone(),
+        updated_at: state.stats_updated_at.map(|v| v as i64),
+        fetched_at: state.stats_fetched_at.map(|v| v as i64),
+        aggregate: true,
+        ..CloudConstructedVM::default()
+    };
+    if let Some(ConstructedSelection::Archetype {
+        archetype_id,
+        archetype_name,
+        matched_cards,
+        coin_play,
+        opponent_class,
+    }) = &state.constructed_selection
+    {
+        out.aggregate = false;
+        out.archetype_id = Some(*archetype_id);
+        out.archetype_name = Some(archetype_name.clone());
+        out.matched_cards = Some(*matched_cards);
+        // 切片只收已核实的 coin / play（`constructed_mulligan_slice_from`）
+        out.coin_play = coin_play.as_deref().and_then(|cp| match cp {
+            "coin" => Some(CoinPlay::Coin),
+            "play" => Some(CoinPlay::Play),
+            _ => None,
+        });
+        out.opponent_class = opponent_class.clone();
     }
-    if let Some(v) = state.stats_fetched_at {
-        out.insert("fetchedAt".to_string(), json!(v as i64));
-    }
-    match &state.constructed_selection {
-        Some(ConstructedSelection::Archetype {
-            archetype_id,
-            archetype_name,
-            matched_cards,
-            coin_play,
-            opponent_class,
-        }) => {
-            out.insert("aggregate".to_string(), json!(false));
-            out.insert("archetypeId".to_string(), json!(archetype_id));
-            out.insert("archetypeName".to_string(), json!(archetype_name));
-            out.insert("matchedCards".to_string(), json!(matched_cards));
-            if let Some(cp) = coin_play {
-                out.insert(
-                    "coinPlay".to_string(),
-                    serde_json::to_value(cp).unwrap_or(Value::Null),
-                );
-            }
-            if let Some(c) = opponent_class {
-                out.insert("opponentClass".to_string(), json!(c));
-            }
-        }
-        _ => {
-            out.insert("aggregate".to_string(), json!(true));
-        }
-    }
-    Value::Object(out)
+    out
 }
 
 /* ───────────────────────── 取数客户端 ───────────────────────── */
@@ -6689,6 +6705,113 @@ exports.RELATED_CARDS_DATA = {
         let merged_off = s.meta_shard(Some(&off));
         assert!(merged_off.value["EX1_277"].get("wr").is_none());
         assert!(merged_off.value["EX1_277"].get("wrReliable").is_none());
+    }
+
+    /// IR-D-30 / IR-G-12：`cloud` 与 `metaStatsSources` 两片按契约类型构造——装满每个可选字段后，
+    /// 生产分片（含嵌套）的键集与生成物逐层一致。旧实现 `cloud` 手拼 `Map`、`metaStatsSources` 走
+    /// hm-data 的同形副本：改键名 / 大小写时 ts_contract 与 roundtrip 都绿，渲染层静默缺值。
+    #[test]
+    fn production_cloud_and_meta_sources_cover_every_ts_field() {
+        use hm_data::cloud::parse::{
+            ArenaClassCloudStat, ConstructedArchetypeCloudStat, ConstructedSelection,
+        };
+        use std::collections::BTreeSet;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        s.with_cloud_state_mut_for_test(|st| {
+            st.archetypes = Some(IndexMap::from([(
+                "pure-paladin".to_string(),
+                ConstructedArchetypeCloudStat {
+                    wr: 55.0,
+                    n: 1200.0,
+                },
+            )]));
+            st.constructed_loaded = true;
+            st.constructed_format = "standard".to_string();
+            st.stats_updated_at = Some(1_700_000_000_000.0);
+            st.stats_fetched_at = Some(1_700_000_100_000.0);
+            st.constructed_selection = Some(ConstructedSelection::Archetype {
+                archetype_id: 7,
+                archetype_name: "pure-paladin".to_string(),
+                matched_cards: 6,
+                coin_play: Some("coin".to_string()),
+                opponent_class: Some("mage".to_string()),
+            });
+            let row = |class: &str| ArenaClassCloudStat {
+                player_class: class.to_string(),
+                games: 100.0,
+                wins: 55.0,
+                wr: 55.0,
+            };
+            st.arena_class_normal = Some(IndexMap::from([("MAGE".to_string(), row("MAGE"))]));
+            st.arena_class_ug = Some(IndexMap::from([("ROGUE".to_string(), row("ROGUE"))]));
+            st.degraded = true;
+            // 随包原型库标注 36.x：上游主版本更高即过期（archetypesStale / archetypesPatch）
+            st.upstream_constructed_patch = Some("99.0".to_string());
+        });
+        let cloud = s.cloud_shard(&super::CloudShardInput {
+            enabled: true,
+            constructed_rank: "legend".to_string(),
+            constructed_time: "past-seven".to_string(),
+        });
+        let keys = |v: &serde_json::Value| -> BTreeSet<String> {
+            v.as_object()
+                .unwrap_or_else(|| panic!("应是对象：{v}"))
+                .keys()
+                .cloned()
+                .collect()
+        };
+        let fields = crate::test_support::ts_contract_fields;
+        let v = &cloud.value;
+        assert_eq!(keys(v), fields("CloudVM"), "cloud：{v}");
+        assert_eq!(keys(&v["constructed"]), fields("CloudConstructedVM"));
+        assert_eq!(keys(&v["arenaClasses"]), fields("CloudArenaClassesVM"));
+        assert_eq!(
+            keys(&v["arenaClasses"]["normal"][0]),
+            fields("CloudArenaClassRow")
+        );
+        assert_eq!(
+            keys(&v["archetypes"]["pure-paladin"]),
+            fields("CloudArchetypeStat")
+        );
+        assert_eq!(v["constructed"]["coinPlay"], json!("coin"));
+        assert_eq!(v["constructed"]["source"], json!("Firestone"));
+        assert_eq!(v["archetypes"]["pure-paladin"]["n"], json!(1200));
+        // 反序列化回契约类型也要成立（形状由类型决定，不靠手拼对齐）
+        let typed: hm_core::types::CloudVM =
+            serde_json::from_value((**v).clone()).expect("cloud 分片是 CloudVM");
+        assert_eq!(typed.degraded, Some(true));
+
+        let full = hm_data::meta::MetaCardStats {
+            wr: Some(55.0),
+            wr_n: Some(500.0),
+            wr_reliable: Some(true),
+            mull_keep: Some(40.0),
+            mull_keep_n: Some(300.0),
+            mull_keep_reliable: Some(true),
+            mull_wr: Some(52.0),
+            mull_wr_n: Some(300.0),
+            mull_wr_reliable: Some(true),
+            ..hm_data::meta::MetaCardStats::default()
+        };
+        super::write_or_recover(&s.meta)
+            .merge_external(&IndexMap::from([("CS2_029".to_string(), full)]));
+        s.revisions
+            .meta
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let sources = s.meta_sources_shard(None);
+        assert_eq!(
+            keys(&sources.value["CS2_029"]),
+            fields("MetaStatSourceEntry"),
+            "metaStatsSources：{}",
+            sources.value
+        );
+        let typed: IndexMap<String, hm_core::types::MetaStatSourceEntry> =
+            serde_json::from_value((*sources.value).clone()).expect("是 MetaStatSourceEntry 表");
+        assert_eq!(
+            typed["CS2_029"].wr,
+            Some(hm_core::types::MetaStatSource::Cloud)
+        );
     }
 
     #[test]
