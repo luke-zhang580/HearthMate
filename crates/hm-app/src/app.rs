@@ -2185,6 +2185,33 @@ async fn hs_process_check_tick(handle: &AppHandle) {
         changed |= note_hs_launch(c, pid, created_ms);
         (changed, exited)
     });
+    // 文件 IO（log.config 读改写、Logs 目录探测、安装目录候选与 product.db）与跨线程窗口 getter
+    // 整体进阻塞池（IR2-J-08）：断开的映射网络盘上 `exists` 可同步阻塞数十秒，不能占住与穿透轮询 /
+    // 集成共用的 tokio 工作线程。阻塞池里的 panic 原样续抛，交给外层 `tick_async` 记账重启（AR-05）
+    let io_handle = handle.clone();
+    match tauri::async_runtime::spawn_blocking(move || {
+        hs_process_io_tick(&io_handle, exited, smoke)
+    })
+    .await
+    {
+        Ok(changed) => should_broadcast |= changed,
+        Err(tauri::Error::JoinError(e)) if e.is_panic() => {
+            std::panic::resume_unwind(e.into_panic())
+        }
+        Err(e) => tracing::warn!("[hs-process] 探测 IO 未完成：{e}"),
+    }
+    if should_broadcast {
+        crate::clipboard::sync_clipboard_watch(handle);
+        broadcast(handle);
+    }
+}
+
+/// 进程探测一拍里的文件 IO 与显示器轮询（阻塞池里，IR2-J-08）；返回是否该广播。
+fn hs_process_io_tick(handle: &AppHandle, exited: bool, smoke: bool) -> bool {
+    let Some(ctx) = handle.try_state::<AppContext>() else {
+        return false;
+    };
+    let mut should_broadcast = false;
     // 炉石退出时会重写 log.config：刚退出就重跑一遍自检，下次启动前把配置补回来（F2-01）。
     // 读改写在 `Ctx` 锁外（C1-06），结论回锁落账
     if exited {
@@ -2202,10 +2229,7 @@ async fn hs_process_check_tick(handle: &AppHandle) {
     should_broadcast |= refresh_hs_install_dir(handle);
     // 显示器增删 / 缩放变化：Tauri 没有 screen 事件，随这一拍轮询（CR-54）
     crate::windows::refit_on_display_change(handle);
-    if should_broadcast {
-        crate::clipboard::sync_clipboard_watch(handle);
-        broadcast(handle);
-    }
+    should_broadcast
 }
 
 /// 进程探测一拍的结果写进 `Ctx`，返回是否该广播（TS `checkHsProcess` 的回调体）。
@@ -2327,7 +2351,11 @@ pub(crate) fn refresh_hs_install_dir_in(ctx: &AppContext) -> bool {
         Ok(dir) => (dir, None),
         Err(r) => (None, Some(r)),
     };
-    let candidates = crate::hs_path::hs_install_candidates(custom_dir.as_deref());
+    // 静态候选只探本地固定盘（IR2-J-08：空读卡器 / 断开的网络盘上 `exists` 会弹框或阻塞数十秒）
+    let candidates = crate::hs_path::hs_install_candidates_on_drives(
+        custom_dir.as_deref(),
+        crate::hs_path::probe_safe_drives(),
+    );
     let dir = crate::hs_path::pick_hs_install_dir(
         &candidates,
         &exists,
