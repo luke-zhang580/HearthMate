@@ -967,6 +967,40 @@ mod tests {
         );
     }
 
+    /// IR-D-22 接线守卫：面板几何「500 ms 防抖」必须是真防抖——每个面板只留一个待落盘定时器
+    /// （旧实现每个 Moved / Resized 事件各起一个任务、各自做三次跨线程 getter 加一次合并写，
+    /// 拖 3 s ≈ 180 个任务）；关面板（`CloseRequested`）时同步落一次几何（拖完 500 ms 内就关，
+    /// 最后的位置不再丢）。事件回调绑死 `AppHandle<Wry>`，只能在源码上钉住；防抖器本身的行为见
+    /// `bounds_save_debouncer_lands_once_per_burst`。
+    #[test]
+    fn panel_bounds_save_is_debounced_and_flushed_on_close() {
+        let src = include_str!("windows.rs");
+        let schedule = src
+            .split("fn schedule_save_bounds(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("schedule_save_bounds 的函数体");
+        assert!(
+            schedule.contains("BOUNDS_SAVE.note_event(panel)"),
+            "每个事件都起任务：不是防抖"
+        );
+        assert!(schedule.contains("BOUNDS_SAVE.settle(panel, seen)"));
+        let watcher = src
+            .split("fn attach_lost_window_watcher(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("attach_lost_window_watcher 的函数体");
+        let close = watcher
+            .split("tauri::WindowEvent::CloseRequested")
+            .nth(1)
+            .and_then(|s| s.split("tauri::WindowEvent::Destroyed").next())
+            .expect("CloseRequested 分支");
+        assert!(
+            close.contains("save_panel_bounds_now(&handle, p)"),
+            "关面板时没有同步落几何"
+        );
+    }
+
     fn wa() -> DipRect {
         DipRect {
             x: 0.0,
