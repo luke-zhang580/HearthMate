@@ -314,3 +314,51 @@ test('R-01：tsconfig.dts.json 保持 skipLibCheck=false 且只覆盖项目自�
   assert.equal(co.noEmit, true);
   assert.deepEqual((cfg as { include?: string[] }).include, ['src/**/*.d.ts']);
 });
+
+/** crates/hm-app/src 下全部 .rs（递归）。 */
+const hmAppSources = (): string[] => {
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) walk(full);
+      else if (ent.name.endsWith('.rs')) out.push(fs.readFileSync(full, 'utf8'));
+    }
+  };
+  walk(path.join(REPO_ROOT, 'crates', 'hm-app', 'src'));
+  return out;
+};
+
+test('IR2-A-09：docs/rust 的命令数 = IPC_COMMANDS 长度，事件清单 = 宿主实际发射的全部通道', () => {
+  const commands = readText('crates/hm-app/src/ipc/commands.rs');
+  const declared = Number(/IPC_COMMANDS:\s*\[&str;\s*(\d+)\]/.exec(commands)?.[1]);
+  const listed = commands.slice(commands.indexOf('IPC_COMMANDS')).match(/^\s*"[a-z_]+",/gm) ?? [];
+  assert.equal(listed.length, declared, 'IPC_COMMANDS 的声明长度与条目数不一致');
+  assert.ok(declared >= 60, `只数到 ${declared} 条命令，解析口径可能坏了`);
+
+  // docs/rust/02 §2：标题条数 = 表格各模块条数之和 = IPC_COMMANDS 长度
+  const assembly = readText('docs/rust/02-装配现状与出包.md');
+  assert.equal(Number(/^## 2\. (\d+) 条命令的落地状态$/m.exec(assembly)?.[1]), declared);
+  const section = assembly.slice(assembly.indexOf('## 2. '), assembly.indexOf('## 3. '));
+  const rows = [...section.matchAll(/^\| `ipc\/[a-z_]+\.rs`\s*\|\s*(\d+) \|/gm)];
+  assert.ok(rows.length >= 9, `§2 表格只解析出 ${rows.length} 行`);
+  assert.equal(
+    rows.reduce((n, m) => n + Number(m[1]), 0),
+    declared,
+    'docs/rust/02 §2 表格各模块条数之和应等于 IPC_COMMANDS 长度',
+  );
+  assert.match(section, new RegExp(`合计 ${declared} 条`));
+
+  // docs/rust/00 §2.2：主进程 → 渲染层事件清单覆盖宿主实际发射的每个通道
+  const emitted = new Set<string>();
+  for (const src of hmAppSources()) {
+    for (const m of src.matchAll(/pub const \w+_CHANNEL: &str = "([a-z-]+)";/g)) emitted.add(m[1]!);
+    for (const m of src.matchAll(/emit_to_window\([^;]*?"([a-z-]+)"/g)) emitted.add(m[1]!);
+  }
+  assert.ok(emitted.has('overlay-peek') && emitted.size >= 8, [...emitted].join(', '));
+  const arch = readText('docs/rust/00-架构与阶段.md');
+  const eventsLine = arch.split('\n').find((l) => l.startsWith('- 主进程→渲染层事件：')) ?? '';
+  for (const ch of emitted)
+    assert.ok(eventsLine.includes(`\`${ch}\``), `docs/rust/00 §2.2 缺事件 ${ch}`);
+  assert.match(eventsLine, new RegExp(`共 ${emitted.size} 条`));
+});
