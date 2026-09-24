@@ -50,7 +50,10 @@ import {
   turnTickDelayMs,
   turnTimerShouldRun,
   TURN_BUDGET_SEC,
+  bgSessionBucket,
+  sessionPillFace,
   type CounterBadgeItem,
+  type SessionPillFace,
   type TurnTimerTone,
 } from '../../shared/overlay.js';
 import { shouldShowCounter, counterSideAvailable } from '../../shared/counters.js';
@@ -1515,30 +1518,70 @@ export function patchFooterThink(foot: HTMLElement): void {
 }
 
 /**
+ * 「今日」胶囊的面文案（IR-H2-04）：有非战棋局写「今日 3-1」；当天只打了战棋时 W-L 走空态，
+ * 写「今日战棋 3.5 · 前四 60%」（Duo「今日 Duo 2.3 · 前二 67%」）。
+ */
+function sessionPillText(face: SessionPillFace): string {
+  if (face.kind === 'wl') return fmt('session.today', { w: face.w, l: face.l });
+  const avg = face.avg != null ? face.avg.toFixed(1) : '—';
+  const rate = face.rate != null ? `${face.rate}%` : '—';
+  return face.kind === 'duo'
+    ? fmt('session.todayDuo', { avg, rate })
+    : fmt('session.todayBg', { avg, rate });
+}
+
+const signedText = (n: number): string => `${n > 0 ? '+' : ''}${n}`;
+
+/**
  * §6.1 槽⑦「今日」胶囊：面上只放「今日 3-1」，
  * 战棋场均 / 吃鸡 / 前四 / 段位四项底栏放不下，一律进键值表提示。
+ *
+ * IR-H2-04：W-L 只算非战棋局（宿主 SessionRecapVM 已按新口径）；当天只打了战棋时面上改写战棋的
+ * 场均名次 + 前四率（sessionPillFace）。键值表按 bgSessionBucket 选单人 / Duo 桶，末尾补前四率
+ *（Duo 前二率）与样本局数。IR-F-13：今日会话在卡组面板里仍只有这一处出口。
  */
 export function sessionFootPill(): HTMLElement | null {
   const st = liveState();
   const session = st?.session;
   if (!st?.settings.showSession || !session) return null;
-  const pill = footPill(
-    'i-matches',
-    fmt('session.today', { w: session.wins, l: session.losses }),
-    'today',
-  );
+  const face = sessionPillFace(session, st.game.gameType);
+  if (!face) return null;
+  const faceText = sessionPillText(face);
+  const pill = footPill('i-matches', faceText, 'today');
   const rows: [string, string][] = [];
-  if (session.bgAvgPlace != null) rows.push([tLabel('session.bgAvg'), String(session.bgAvgPlace)]);
-  if (session.bgTop1 != null) rows.push([tLabel('session.bgTop1'), String(session.bgTop1)]);
-  if (session.bgTop4 != null) rows.push([tLabel('session.bgTop4'), String(session.bgTop4)]);
-  if (session.bgRatingDelta != null) {
-    rows.push([
-      tLabel('session.bgRating'),
-      `${session.bgRatingDelta > 0 ? '+' : ''}${session.bgRatingDelta}`,
-    ]);
+  const duo = bgSessionBucket(session, st.game.gameType) === 'duo';
+  if (duo) {
+    const games = session.bgDuoGames ?? 0;
+    if (session.bgDuoAvgPlace != null)
+      rows.push([tLabel('session.duoAvg'), String(session.bgDuoAvgPlace)]);
+    if (session.bgDuoTop1 != null)
+      rows.push([tLabel('session.duoTop1'), String(session.bgDuoTop1)]);
+    if (session.bgDuoTop2 != null) {
+      rows.push([tLabel('session.duoTop2'), String(session.bgDuoTop2)]);
+      if (games > 0)
+        rows.push([
+          t('session.metric.duoTop2'),
+          `${Math.round((session.bgDuoTop2 / games) * 100)}%`,
+        ]);
+    }
+    if (session.bgDuoRatingDelta != null)
+      rows.push([tLabel('session.duoRating'), signedText(session.bgDuoRatingDelta)]);
+    if (games > 0) rows.push([t('matches.bgGames'), String(games)]);
+  } else {
+    const games = session.bgGames ?? 0;
+    if (session.bgAvgPlace != null)
+      rows.push([tLabel('session.bgAvg'), String(session.bgAvgPlace)]);
+    if (session.bgTop1 != null) rows.push([tLabel('session.bgTop1'), String(session.bgTop1)]);
+    if (session.bgTop4 != null) {
+      rows.push([tLabel('session.bgTop4'), String(session.bgTop4)]);
+      if (games > 0)
+        rows.push([t('session.metric.bgTop4'), `${Math.round((session.bgTop4 / games) * 100)}%`]);
+    }
+    if (session.bgRatingDelta != null)
+      rows.push([tLabel('session.bgRating'), signedText(session.bgRatingDelta)]);
+    if (games > 0) rows.push([t('matches.bgGames'), String(games)]);
   }
-  if (rows.length)
-    setTipKv(pill, rows, fmt('session.today', { w: session.wins, l: session.losses }));
+  if (rows.length) setTipKv(pill, rows, faceText);
   return pill;
 }
 

@@ -252,3 +252,46 @@ test('今日会话回顾：胜负 + 连胜，单人 / Duo 各一组；开关关�
     assert.ok(card.classList.contains('hidden'), '今天还没对局不出空卡');
   });
 });
+
+test('IR-H2-04：只打了战棋的一天——会话回顾照样出卡，头部写「今日战棋 n 局，不计胜负」，只有战棋两组', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    // 宿主新口径：wins / losses / tied 只算非战棋，当天只打了战棋时三者全 0（旧口径会把前四记成胜）
+    const state = {
+      lang: 'zh-CN',
+      i18n: ZH,
+      settings: { showSession: true },
+      session: {
+        wins: 0,
+        losses: 0,
+        tied: 0,
+        bgGames: 2,
+        bgAvgPlace: 3.5,
+        bgPlaces: [1, 0, 0, 0, 0, 1, 0, 0],
+        bgTop1: 1,
+        bgTop4: 1,
+        bgRatingDelta: 86,
+        bgDuoGames: 1,
+        bgDuoAvgPlace: 2,
+        bgDuoTop1: 0,
+        bgDuoTop2: 1,
+        bgDuoPlaces: [0, 1, 0, 0],
+      } as Record<string, unknown>,
+    };
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => state);
+    const mod = await importRenderer<BgInsightsModule>('appMatches/bgInsights.js');
+    const card = doc.getElementById('matches-session') as unknown as HTMLElement;
+    mod.renderSessionReview();
+    assert.equal(
+      card.classList.contains('hidden'),
+      false,
+      '旧实现按 wins+losses+tied 判空，整卡消失',
+    );
+    assert.equal(
+      doc.getElementById('matches-session-record')?.textContent,
+      ZH['session.bgOnlyToday']!.replace('{n}', '3'),
+      '头部不写「0-0」，说明今天只打了战棋（单人 2 + Duo 1）',
+    );
+    assert.equal(doc.querySelectorAll('#matches-session-body .session-bucket').length, 2);
+  });
+});

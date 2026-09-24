@@ -100,6 +100,49 @@ export function bgSessionBucket(
   return duo > 0 ? 'duo' : null;
 }
 
+/**
+ * 悬浮层卡组面板底栏「今日」胶囊的面（IR-H2-04，用户拍板「战棋从总胜负里拆出来」）。
+ *
+ * 宿主 `SessionRecapVM` 的 wins / losses / tied 已只算非战棋局：今日有非战棋局（或一局没打）写 W-L；
+ * 当天只打了战棋时 W-L 走空态，改写战棋桶的场均名次 + 前四率（Duo 前二率）。桶的选法同
+ * {@link bgSessionBucket}（Duo 局里有 Duo 数据看 Duo，否则单人优先）。`rate` 是 0–100 的整数百分比。
+ */
+export type SessionPillFace =
+  | { kind: 'wl'; w: number; l: number }
+  | { kind: 'solo' | 'duo'; avg: number | null; rate: number | null };
+
+export function sessionPillFace(
+  session:
+    | {
+        wins: number;
+        losses: number;
+        tied: number;
+        bgGames?: number;
+        bgAvgPlace?: number;
+        bgTop4?: number;
+        bgDuoGames?: number;
+        bgDuoAvgPlace?: number;
+        bgDuoTop2?: number;
+      }
+    | null
+    | undefined,
+  gameType: string | undefined,
+): SessionPillFace | null {
+  if (!session) return null;
+  const decided = session.wins + session.losses + session.tied;
+  const bucket = decided > 0 ? null : bgSessionBucket(session, gameType);
+  if (!bucket) return { kind: 'wl', w: session.wins, l: session.losses };
+  const duo = bucket === 'duo';
+  const games = (duo ? session.bgDuoGames : session.bgGames) ?? 0;
+  const top = duo ? session.bgDuoTop2 : session.bgTop4;
+  const avg = duo ? session.bgDuoAvgPlace : session.bgAvgPlace;
+  return {
+    kind: bucket,
+    avg: avg ?? null,
+    rate: games > 0 && top != null ? Math.round((top / games) * 100) : null,
+  };
+}
+
 export function bgPanelShouldShow(hasBg: boolean, showBgPanel: boolean | undefined): boolean {
   return hasBg && showBgPanel !== false;
 }
