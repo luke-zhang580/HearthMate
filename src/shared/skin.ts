@@ -1255,6 +1255,10 @@ export function resolvedSurfaceTone(skin: SkinJson): SkinBase {
  * 悬浮层 / 独立面板窗：面板面 RGB 的明暗。宿主注入器把它写成 `html[data-tile-tone]`，
  * tokens.css 的浅面配方同时认 `data-base='light'` 与 `data-tile-tone='light'`（两者取并集：
  * 「浅基底 + 深面板」的石板浅色维持原样，不因面板面是深色而撤掉底片）。
+ *
+ * IR2-F-01 起它也是悬浮层宿主「面板面明暗」的唯一判据：skinToCssVars 的浮起面 / 线按它取，
+ * tokens.css `html[data-host='overlay'][data-tile-tone]` 两块按它切不进内联表的面板令牌
+ * （--hm-mark、薄叠加层、光晕、color-scheme）。
  */
 export function tileSurfaceTone(skin: SkinJson, host: SkinHost): SkinBase {
   if (host === 'main') return resolvedSurfaceTone(skin);
@@ -1291,11 +1295,22 @@ export function skinToCssVars(
      否则侧栏还是浅色调色板，而文字（见下）已按深底取了浅色，浅底浅字 1.05:1。
      面与底色不同档、线与底色同档时回落到默认调色板在该侧的值。 */
   const surfBase: SkinBase = luminance(bgRgb) < 0.5 ? 'dark' : 'light';
-  const surfaceOf = (c: SkinColor, fallback: SkinColor, lineLike: boolean): string => {
-    const v = resolveColor(c, surfBase, '');
+  /* 浮起面与线画在哪个面上，就按哪个面的明暗取（IR2-F-01）。主窗：主窗底色（surfBase）。
+     悬浮层 / 独立面板窗：工具弹层的选中档、校准标签、面板发丝线都画在面板面 overlay.surfaceRgb 上，
+     判据与 `html[data-tile-tone]` 同源（tileSurfaceTone），不另立一套。此前一律按主窗底色：
+     石板 + 浅色基底（含跟随系统 + 系统浅色）时悬浮层拿到浅色浮起面 #fff，压按面板面取的浅色正文
+     只有 1.12:1；象牙 + 深色基底反过来是深面压深字。侧栏只在主窗出现，仍按主窗底色。 */
+  const paintBase: SkinBase = host === 'main' ? surfBase : tileSurfaceTone(skin, host);
+  const surfaceOf = (
+    c: SkinColor,
+    fallback: SkinColor,
+    lineLike: boolean,
+    on: SkinBase = surfBase,
+  ): string => {
+    const v = resolveColor(c, on, '');
     const tone = v ? toneOf(v) : undefined;
-    const fits = tone !== undefined && (lineLike ? tone !== surfBase : tone === surfBase);
-    return fits ? v : resolveColor(fallback, surfBase, baseColor);
+    const fits = tone !== undefined && (lineLike ? tone !== on : tone === on);
+    return fits ? v : resolveColor(fallback, on, baseColor);
   };
   out['--hm-base-sidebar'] = surfaceOf(
     skin.surface.sidebarColor || baseColor,
@@ -1306,9 +1321,15 @@ export function skinToCssVars(
     skin.surface.elevatedColor,
     def.surface.elevatedColor,
     false,
+    paintBase,
   );
-  out['--hm-line'] = surfaceOf(skin.surface.line, def.surface.line, true);
-  out['--hm-line-strong'] = surfaceOf(skin.surface.lineStrong, def.surface.lineStrong, true);
+  out['--hm-line'] = surfaceOf(skin.surface.line, def.surface.line, true, paintBase);
+  out['--hm-line-strong'] = surfaceOf(
+    skin.surface.lineStrong,
+    def.surface.lineStrong,
+    true,
+    paintBase,
+  );
 
   /* ---- 表面 RGB：主窗用 surface.surfaceRgb，悬浮层 / solo 用 overlay.surfaceRgb ---- */
   const surfaceRgb = host === 'main' ? skin.surface.surfaceRgb : skin.overlay.surfaceRgb;

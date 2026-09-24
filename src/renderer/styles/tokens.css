@@ -317,6 +317,54 @@ html[data-base='light'],
 html[data-base='light'] body {
   color-scheme: light;
 }
+/* 悬浮层 / 独立面板窗：压在**面板面**上的薄叠加层、单色图标、光晕按面板面的明暗取（IR2-F-01）。
+   data-base 看的是主窗底色（shared/skin.resolvedSurfaceTone），面板面是 overlay.surfaceRgb，两者可以不同档：
+   · 石板等深面板预设 + 浅色基底（普通模式「外观 · 浅色」、跟随系统 + 系统浅色）：data-base=light 而面板仍深，
+     上面 B 段的深色标记 #3a3f52 压深面板 1.5–1.8:1（奥秘触发标签、手牌标记图标）→ 回深色值（= A 段）；
+   · 象牙 + 深色基底（跟随系统 + 系统深色）：data-base 不挂而面板仍浅 → 取浅色值（= B 段）。
+   判据与卡名底片同源：宿主注入器按面板面写 html[data-tile-tone]（shared/skin.tileSurfaceTone）。
+   只列不进皮肤内联表的令牌（其余由 skinToCssVars 按面板面算好写在 <html> 行内）；两块的值与 A / B 段
+   逐字相同，overlayPanelToneSkin.test 锁着。 */
+html[data-host='overlay']:not([data-tile-tone='light']) {
+  --hm-surface-1: rgba(255, 255, 255, 0.045);
+  --hm-surface-hover: rgba(255, 255, 255, 0.08);
+  --hm-surface-active: rgba(255, 255, 255, 0.12);
+  --hm-surface-3: rgba(0, 0, 0, 0.28);
+  --hm-scroll-thumb: rgba(255, 255, 255, 0.22);
+  --hm-skel: rgba(255, 255, 255, 0.06);
+  --hm-grid: rgba(255, 255, 255, 0.06);
+  --hm-track: rgba(255, 255, 255, 0.08);
+  --hm-on-tile-halo: rgba(0, 0, 0, 0.85);
+  --hm-text-halo: 0 0 2px rgba(0, 0, 0, 0.9), 0 0 4px rgba(0, 0, 0, 0.55);
+  --hm-mark: #cfd8ff;
+  --hm-tone-resource: #64d2ff;
+  --hm-tie: #8e8e93;
+  --hm-tie-text: #a1a1a6;
+}
+html[data-host='overlay'][data-tile-tone='light'] {
+  --hm-surface-1: rgba(0, 0, 0, 0.035);
+  --hm-surface-hover: rgba(0, 0, 0, 0.06);
+  --hm-surface-active: rgba(0, 0, 0, 0.09);
+  --hm-surface-3: rgba(0, 0, 0, 0.05);
+  --hm-scroll-thumb: rgba(0, 0, 0, 0.22);
+  --hm-skel: rgba(0, 0, 0, 0.07);
+  --hm-grid: rgba(0, 0, 0, 0.07);
+  --hm-track: rgba(0, 0, 0, 0.08);
+  --hm-on-tile-halo: rgba(255, 255, 255, 0.92);
+  --hm-text-halo: 0 0 2px rgba(255, 255, 255, 0.95), 0 0 4px rgba(255, 255, 255, 0.6);
+  --hm-mark: #3a3f52;
+  --hm-tone-resource: #1f7fa8;
+  --hm-tie: #6b6b70;
+  --hm-tie-text: #54545a;
+}
+html[data-host='overlay']:not([data-tile-tone='light']),
+html[data-host='overlay']:not([data-tile-tone='light']) body {
+  color-scheme: dark;
+}
+html[data-host='overlay'][data-tile-tone='light'],
+html[data-host='overlay'][data-tile-tone='light'] body {
+  color-scheme: light;
+}
 
 /* ---------------------------------------------------------------------
    C 段 · 旧名派生（已清空）

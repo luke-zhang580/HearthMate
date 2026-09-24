@@ -1973,6 +1973,9 @@ body.solo-panel .resize-grip {
   --hm-unknown: var(--hm-stage-unknown);
   --hm-unknown-text: var(--hm-stage-unknown-text);
   --hm-unknown-line: var(--hm-stage-unknown-line);
+  /* 浮起面（原因胶囊 .arena-draft-miss）同样垫舞台深底：--hm-base-elevated 按面板面取（IR2-F-01），
+     象牙面板下是 #fff，压舞台浅字读不出；舞台恒深，这里恒取舞台底 */
+  --hm-base-elevated: var(--hm-stage-bg);
 }
 
 /* ===== 2026-09 重设计：英雄 HUD 胶囊 / 页脚胶囊 / 手牌来源标记 =====

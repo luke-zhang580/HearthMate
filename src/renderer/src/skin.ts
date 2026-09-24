@@ -228,8 +228,11 @@ export function applySkinFromSettings(s: SkinApplyInput): SkinApplyResult {
   // 卡图行的浅面配方（卡名底片 / 行态底片 / 未知宝石白字）另按**卡图行所在面板面**的明暗挂
   // （IR-H2-02-r2）：悬浮层 / 独立面板窗的面板面是 overlay.surfaceRgb，可以与主窗底色不同档——
   // 「象牙」+ 深色基底时主窗深底、面板浅面，只看 data-base 会让白字卡名压浅底（1.22:1）。
+  // 悬浮层宿主里，不进内联表的面板令牌（--hm-mark / 薄叠加层 / 光晕 / color-scheme）也按它切
+  // （IR2-F-01，tokens.css `html[data-host='overlay'][data-tile-tone]` 两块）：石板 + 浅色基底时
+  // data-base=light 而面板仍深，只看 data-base 会让深色标记压深面板（1.5–1.8:1）。
   // 首屏预写（primeSkinFromCache）不预挂它：缓存是各宿主共用的一份，面板面明暗按宿主而异，
-  // 首帧 render 注入即更正。
+  // 首帧 render 注入即更正（悬浮层本来就不调首屏预写）。
   if (tileSurfaceTone(result.skin, currentHost()) === 'light') root.dataset.tileTone = 'light';
   else delete root.dataset.tileTone;
   root.dataset.classScheme = result.skin.semantic.classScheme;
@@ -240,11 +243,14 @@ export function applySkinFromSettings(s: SkinApplyInput): SkinApplyResult {
 
   applySkin(result.vars);
 
-  // 悬浮层 alpha 钳制：CSS 下限永远是字面 .4，浅色 / 高对比 / 主播干净的更高下限在这里生效
-  if (currentHost() !== 'main') {
+  // 悬浮层 alpha 钳制：CSS 下限永远是字面 .4，浅色 / 高对比 / 主播干净的更高下限在这里生效。
+  // 「浅色 ≥.55」护的是浅面板压游戏画面时的深字，按面板面明暗判（IR2-F-01，与 data-tile-tone 同源）：
+  // 象牙 + 深色基底的面板仍是浅面，此前按名义基底只钳到 .4；石板 + 浅色基底的面板是深面，照深色 .4
+  const host = currentHost();
+  if (host !== 'main') {
     root.style.setProperty(
       '--panel-alpha',
-      String(clampPanelAlpha(s.overlayOpacity, s.skinPreset, result.skin.base)),
+      String(clampPanelAlpha(s.overlayOpacity, s.skinPreset, tileSurfaceTone(result.skin, host))),
     );
   }
 
