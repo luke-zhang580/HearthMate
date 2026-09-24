@@ -1090,7 +1090,7 @@ impl MatchStore {
     }
 
     /// 锁外读归档的结果回写（IR2-H-11；与 [`MatchStore::all_records`] 同口径）：读失败记
-    /// `ArchiveReadFailed` 类 issue，成功清掉旧的那条。
+    /// 归档读失败的 issue（`ReadError`，detail 以 `archive` 起头），成功清掉旧的那条。
     pub fn note_export_archive_read(&mut self, error: Option<&std::io::Error>) {
         match error {
             Some(error) => self.note_archive_read_issue(error),
