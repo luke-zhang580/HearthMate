@@ -507,10 +507,19 @@ impl GenPoolTables {
         let gen_section = raw.and_then(|v| v.get("generated"));
         let man_section = raw.and_then(|v| v.get("manual"));
 
-        let generated =
-            loader.typed_record::<GenPoolFilter>(FILE, gen_section.and_then(|v| v.get("rules")));
-        let manual =
-            loader.typed_record::<GenPoolFilter>(FILE, man_section.and_then(|v| v.get("rules")));
+        // 段形态不对（整段不是对象）同样留痕（IR2-I2-07）
+        loader.object_section(FILE, "generated", gen_section);
+        loader.object_section(FILE, "manual", man_section);
+        let generated = loader.typed_record::<GenPoolFilter>(
+            FILE,
+            "generated.rules",
+            gen_section.and_then(|v| v.get("rules")),
+        );
+        let manual = loader.typed_record::<GenPoolFilter>(
+            FILE,
+            "manual.rules",
+            man_section.and_then(|v| v.get("rules")),
+        );
         // TS 的 `{ ...GENERATED_GENPOOL, ...MANUAL_GENPOOL }`：同 id 由手写段覆盖，
         // 键序为「生成段原序 + 手写段新增键」。
         let mut rules = generated.clone();

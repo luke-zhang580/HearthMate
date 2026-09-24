@@ -38,7 +38,7 @@ pub use crate::types::AffectKind;
 
 use crate::card_id::strip_set_prefix;
 
-use super::data::{object_record, RuleLoader};
+use super::data::RuleLoader;
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 use super::pools::{card_matches_draw_pool, DrawPoolCard, DrawPoolFilter, DRAW_POOL_FILTER_KEYS};
 
@@ -243,7 +243,10 @@ impl DeckAffectTables {
         // 有未知键的条目整条丢弃并留痕；`any` 子池是直接反序列化的 [`DrawPoolFilter`]，
         // 由它自己的 `deny_unknown_fields` 拒。
         let mut rules = IndexMap::new();
-        for (key, obj) in object_record(raw.and_then(|v| v.get("rules"))) {
+        // 非对象条目与整段形态错不再静默丢弃（IR2-I2-07）
+        for (key, obj) in
+            loader.object_record_noted(FILE, "rules", raw.and_then(|v| v.get("rules")))
+        {
             let unknown: Vec<String> = obj
                 .keys()
                 .filter(|k| {

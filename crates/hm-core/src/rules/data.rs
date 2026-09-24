@@ -10,6 +10,12 @@
 //! | `objectRecord` | [`object_record`] |
 //! | `stringSet` | [`string_set`] |
 //!
+//! 装表一律走上面四个函数的**留痕版**（[`RuleLoader::string_record_noted`] /
+//! [`RuleLoader::string_list_record_noted`] / [`RuleLoader::object_record_noted`] /
+//! [`RuleLoader::string_set_noted`]，外加取段的 [`RuleLoader::object_section`] /
+//! [`RuleLoader::array_section`]，IR2-I2-07）：段存在却形态不对、条目值类型不对都留痕，
+//! 丢弃口径不变。自由函数保留给不需要留痕的调用方。
+//!
 //! 失败策略照抄 TS：读不到 / 解析失败 / schema 不符一律**降级为空表并留痕**，
 //! 绝不用半份表继续跑——奥秘助手宁可什么都不排除，也不能按残表误排除。
 //!
@@ -223,14 +229,15 @@ impl RuleLoader {
         Some(parsed)
     }
 
-    /// `object_record` + 逐条类型化；反序列化失败的条目丢弃并留痕。
+    /// [`RuleLoader::object_record_noted`] + 逐条类型化；反序列化失败的条目丢弃并留痕。
     pub fn typed_record<T: DeserializeOwned>(
         &mut self,
         file_name: &str,
+        section: &str,
         raw: Option<&Value>,
     ) -> IndexMap<String, T> {
         let mut out = IndexMap::new();
-        for (key, value) in object_record(raw) {
+        for (key, value) in self.object_record_noted(file_name, section, raw) {
             match serde_json::from_value::<T>(Value::Object(value)) {
                 Ok(parsed) => {
                     out.insert(key, parsed);
@@ -239,6 +246,178 @@ impl RuleLoader {
             }
         }
         out
+    }
+
+    /* ── 段读取的留痕版（IR2-I2-07）──
+     *
+     * 下面四个自由函数（`string_record` 等）对「段存在但形态不对」与「条目值类型不对」一律静默
+     * 跳过：IR-A-07 声明的「装表前非法项一律留痕」只覆盖了条目级字段与键名。装表一律改走这组
+     * 方法——段缺席照旧按空表（不留痕，缺席由各表的计数锁兜），段存在却形态不对、条目值类型
+     * 不对都留痕后再按原口径丢弃。 */
+
+    /// 取对象段：缺席返回 `None`；存在却不是对象时留痕并返回 `None`（调用方按空表处理）。
+    pub fn object_section<'a>(
+        &mut self,
+        file: &str,
+        section: &str,
+        raw: Option<&'a Value>,
+    ) -> Option<&'a Map<String, Value>> {
+        match raw? {
+            Value::Object(map) => Some(map),
+            other => {
+                self.note(
+                    file,
+                    format!(
+                        "段 {section} 应是对象、实为 {}，整段按空表处理",
+                        json_kind(other)
+                    ),
+                );
+                None
+            }
+        }
+    }
+
+    /// 取数组段：缺席返回 `None`；存在却不是数组时留痕并返回 `None`。
+    pub fn array_section<'a>(
+        &mut self,
+        file: &str,
+        section: &str,
+        raw: Option<&'a Value>,
+    ) -> Option<&'a Vec<Value>> {
+        match raw? {
+            Value::Array(list) => Some(list),
+            other => {
+                self.note(
+                    file,
+                    format!(
+                        "段 {section} 应是数组、实为 {}，整段按空表处理",
+                        json_kind(other)
+                    ),
+                );
+                None
+            }
+        }
+    }
+
+    /// [`string_record`] 的留痕版：段不是对象、条目值不是非空字符串都留痕。
+    pub fn string_record_noted(
+        &mut self,
+        file: &str,
+        section: &str,
+        raw: Option<&Value>,
+    ) -> IndexMap<String, String> {
+        let mut out = IndexMap::new();
+        let Some(map) = self.object_section(file, section, raw) else {
+            return out;
+        };
+        for (k, v) in map {
+            match v.as_str().filter(|s| !s.is_empty()) {
+                Some(s) => {
+                    out.insert(k.clone(), s.to_owned());
+                }
+                None => self.note(
+                    file,
+                    format!("段 {section} 的条目 {k} 应是非空字符串（{v}），已丢弃"),
+                ),
+            }
+        }
+        out
+    }
+
+    /// [`string_list_record`] 的留痕版：段不是对象、条目值不是数组、数组里的非字符串项都留痕。
+    pub fn string_list_record_noted(
+        &mut self,
+        file: &str,
+        section: &str,
+        raw: Option<&Value>,
+    ) -> IndexMap<String, Vec<String>> {
+        let mut out = IndexMap::new();
+        let Some(map) = self.object_section(file, section, raw) else {
+            return out;
+        };
+        for (k, v) in map {
+            let Some(list) = v.as_array() else {
+                self.note(
+                    file,
+                    format!("段 {section} 的条目 {k} 应是字符串数组（{v}），已丢弃"),
+                );
+                continue;
+            };
+            let mut items = Vec::with_capacity(list.len());
+            for item in list {
+                match item.as_str() {
+                    Some(s) => items.push(s.to_owned()),
+                    None => self.note(
+                        file,
+                        format!("段 {section} 的条目 {k} 含非字符串项 {item}，已丢弃该项"),
+                    ),
+                }
+            }
+            out.insert(k.clone(), items);
+        }
+        out
+    }
+
+    /// [`object_record`] 的留痕版：段不是对象、条目值不是对象都留痕。
+    pub fn object_record_noted(
+        &mut self,
+        file: &str,
+        section: &str,
+        raw: Option<&Value>,
+    ) -> IndexMap<String, Map<String, Value>> {
+        let mut out = IndexMap::new();
+        let Some(map) = self.object_section(file, section, raw) else {
+            return out;
+        };
+        for (k, v) in map {
+            match v {
+                Value::Object(obj) => {
+                    out.insert(k.clone(), obj.clone());
+                }
+                other => self.note(
+                    file,
+                    format!(
+                        "段 {section} 的条目 {k} 应是对象、实为 {}，已丢弃",
+                        json_kind(other)
+                    ),
+                ),
+            }
+        }
+        out
+    }
+
+    /// [`string_set`] 的留痕版：段不是数组、数组里的非字符串项都留痕。
+    pub fn string_set_noted(
+        &mut self,
+        file: &str,
+        section: &str,
+        raw: Option<&Value>,
+    ) -> IndexSet<String> {
+        let mut out = IndexSet::new();
+        let Some(list) = self.array_section(file, section, raw) else {
+            return out;
+        };
+        for item in list {
+            match item.as_str() {
+                Some(s) => {
+                    out.insert(s.to_owned());
+                }
+                None => self.note(file, format!("段 {section} 含非字符串项 {item}，已丢弃")),
+            }
+        }
+        out
+    }
+}
+
+/// JSON 值的形态名（留痕用）。
+fn json_kind(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "布尔",
+        Value::Number(_) => "数值",
+        Value::String(_) => "字符串",
+        Value::Array(_) => "数组",
+        Value::Object(_) => "对象",
     }
 }
 
