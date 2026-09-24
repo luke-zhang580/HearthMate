@@ -1,7 +1,9 @@
 //! 存储层锁序的调试期断言（A2-04 = C1-02）。
 //!
-//! [`crate::stores::Stores`] 有 23 把锁，外加排在最前的引擎槽（S5：`AppContext` 上的
-//! [`crate::engine_host::EngineHost`]），锁序表在 `stores.rs` 模块头 §3。锁序只靠注释约束时，
+//! [`crate::stores::Stores`] 有 25 把锁（IR2-H-03 加了竞技场落盘闸），外加 `AppContext` 上的五把（IR2-A-08：设置命令串行闸、
+//! 广播锁、引擎槽排在最前；`Ctx` 与 FrameHub 发布槽是排在最后的叶子），锁序表在 `stores.rs`
+//! 模块头 §3。其余小锁（窗口几何缓存、补建闸门、壳层状态、渲染层日志闸、设置到达序等）都是
+//! 「只读 / 只换、持锁不取任何锁」的叶子，不进秩系统。锁序只靠注释约束时，
 //! 两处反序（memo ↔ cloud_state、cards ↔ cloud_state）各自潜伏了一个三方 / 四方死锁：
 //! std `RwLock` 写优先（有写者排队时挡住新读者），两个读者反序、再各来一个排队写者即成环。
 //!
@@ -16,11 +18,18 @@ use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-/// `Stores` 各锁（外加引擎槽）的秩：**声明顺序即取锁顺序**（先上后下），跨锁嵌套只许自上而下。
+/// `Stores` 各锁（外加 `AppContext` 上的五把）的秩：**声明顺序即取锁顺序**（先上后下），
+/// 跨锁嵌套只许自上而下。
 ///
 /// 每条嵌套边的出处见 `stores.rs` 模块头 §3 的锁序表。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LockRank {
+    /// 设置类命令的串行闸（`AppContext::settings_serial`，AR-01；IR2-A-08 入秩）：持着它跑设置副作用，
+    /// 其中 `StreamerFlush` 同步推帧（→ 广播锁 → 存储 / 引擎 / `Ctx`）
+    SettingsSerial,
+    /// 广播水位 + 串行化锁（`AppContext::broadcast`，AR-14；IR2-A-08 入秩）：帧装配持着它采数据面
+    /// （全部存储锁）、引擎、`Ctx`、FrameHub；**持着任何存储锁 / 引擎 / `Ctx` 都不得取它**
+    Broadcaster,
     /// 对局引擎（S5：[`crate::engine_host::EngineHost`] 的槽，在 `AppContext` 上、不在 `Stores` 里）：
     /// Tracker 持着它经桥取 `quality` / `archetypes`；**持着任何存储锁都不得取它**
     Engine,
@@ -35,6 +44,8 @@ pub enum LockRank {
     SidecarEnrich,
     /// 内存侧车牌集的去重状态（C1-10）：持着它取 `arena`，有变化时再取 `arena_frame_stats` 发布快照
     ArenaMemDeck,
+    /// 竞技场档案的落盘串行闸（IR2-H-03）：持着它短持 `arena` 取快照、锁外写盘、再短持 `arena` 记账
+    ArenaIo,
     /// 持 `arena` 时 `ArenaStore` 经稀有度桥读 `cards`
     Arena,
     DeckLib,
@@ -63,11 +74,19 @@ pub enum LockRank {
     IssueBoard,
     /// 分片记忆化：**叶子**，持着它不得再取任何锁（构建一律在锁外）
     Memo,
+    /// `AppContext` 的大锁（`Ctx`；IR2-A-08 入秩）：**叶子**——锁内不做 IO、不取任何存储锁 / 引擎 /
+    /// 广播锁（设置到达序那把内部小锁除外，它不进秩系统）
+    Ctx,
+    /// FrameHub 的发布槽（[`crate::engine_host::FrameHub`]；IR2-A-08 入秩）：**叶子**，只换 / 克隆 `Arc`。
+    /// 引擎锁内发布事实、`Ctx` 锁内读事实都是正序
+    FrameHub,
 }
 
 impl LockRank {
     /// 全部秩，按取锁顺序。
-    pub const ALL: [LockRank; 24] = [
+    pub const ALL: [LockRank; 29] = [
+        LockRank::SettingsSerial,
+        LockRank::Broadcaster,
         LockRank::Engine,
         LockRank::CardsLoadGate,
         LockRank::Matches,
@@ -75,6 +94,7 @@ impl LockRank {
         LockRank::Queue,
         LockRank::SidecarEnrich,
         LockRank::ArenaMemDeck,
+        LockRank::ArenaIo,
         LockRank::Arena,
         LockRank::DeckLib,
         LockRank::QualityIo,
@@ -92,12 +112,17 @@ impl LockRank {
         LockRank::ArenaFrameStats,
         LockRank::IssueBoard,
         LockRank::Memo,
+        LockRank::Ctx,
+        LockRank::FrameHub,
     ];
 
-    /// `Stores` 里对应的字段名（报错与锁序表共用；引擎槽是 `engine`）。
+    /// 对应的字段名（报错与锁序表共用；`Stores` 之外的五把：`settings_serial` / `broadcast` /
+    /// `engine` / `ctx`（`AppContext.inner`）/ `frame_hub`）。
     #[must_use]
     pub fn field(self) -> &'static str {
         match self {
+            LockRank::SettingsSerial => "settings_serial",
+            LockRank::Broadcaster => "broadcast",
             LockRank::Engine => "engine",
             LockRank::CardsLoadGate => "cards_load_gate",
             LockRank::Matches => "matches",
@@ -105,6 +130,7 @@ impl LockRank {
             LockRank::Queue => "queue",
             LockRank::SidecarEnrich => "sidecar_enrich",
             LockRank::ArenaMemDeck => "arena_mem_deck",
+            LockRank::ArenaIo => "arena_io",
             LockRank::Arena => "arena",
             LockRank::DeckLib => "deck_lib",
             LockRank::QualityIo => "quality_io",
@@ -122,6 +148,8 @@ impl LockRank {
             LockRank::ArenaFrameStats => "arena_frame_stats",
             LockRank::IssueBoard => "issue_board",
             LockRank::Memo => "memo",
+            LockRank::Ctx => "ctx",
+            LockRank::FrameHub => "frame_hub",
         }
     }
 }
@@ -228,6 +256,12 @@ impl<T> OrderedMutex<T> {
         }
     }
 
+    /// 探测此刻是否有人持着这把锁（测试断言「IO 时不持某把锁」用）：不记秩，拿得到就立刻放。
+    #[cfg(test)]
+    pub(crate) fn is_held(&self) -> bool {
+        self.inner.try_lock().is_err()
+    }
+
     pub fn lock(&self) -> Ranked<MutexGuard<'_, T>> {
         let token = RankToken::acquire(self.rank);
         let guard = self.inner.lock().unwrap_or_else(|p| {
@@ -331,7 +365,8 @@ mod tests {
         let mut fields: Vec<&str> = LockRank::ALL.iter().map(|r| r.field()).collect();
         fields.sort_unstable();
         fields.dedup();
-        assert_eq!(fields.len(), 24, "24 把锁各有一个字段名");
+        assert_eq!(fields.len(), LockRank::ALL.len(), "每把锁各有一个字段名");
+        assert_eq!(LockRank::ALL.len(), 29);
     }
 
     /// 锁序表（`stores.rs` 模块头 §3）与 [`LockRank::ALL`] 逐项一致：改了一边另一边要跟上。

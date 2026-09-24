@@ -42,41 +42,42 @@
 //! 可观察的收益（`Ctx` 不再等喂行、读者不取锁、seq 随引擎发布序）已经拿到。
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::Arc;
 
 use hm_core::types::{AppState, ArenaMode, DeckVM};
 
 use crate::engine::Engine;
-use crate::lock_order::{LockRank, OrderedMutex};
+use crate::lock_order::{LockRank, OrderedMutex, OrderedRwLock};
 
 /* ─────────────────────────── 发布槽 ─────────────────────────── */
 
 /// 发布槽：写者整份换新，读者克隆一个 `Arc`（FrameHub 的积木）。
 ///
-/// 读写锁只护着一个指针：持锁时间是一次 `Arc` 克隆 / 替换。**叶子**，不参与锁序，
-/// 持着它不取任何别的锁。
+/// 读写锁只护着一个指针：持锁时间是一次 `Arc` 克隆 / 替换。**叶子**，持着它不取任何别的锁；
+/// IR2-A-08 起带秩（[`LockRank::FrameHub`]，锁序最后）：引擎锁内发布、`Ctx` 锁内读都是正序，
+/// 持着它再取任何锁在 debug 构建里当场报出。
 #[derive(Debug)]
 pub struct Published<T> {
-    slot: RwLock<Arc<T>>,
+    slot: OrderedRwLock<Arc<T>>,
 }
 
 impl<T> Published<T> {
     #[must_use]
     pub fn new(value: T) -> Self {
         Self {
-            slot: RwLock::new(Arc::new(value)),
+            slot: OrderedRwLock::new(LockRank::FrameHub, Arc::new(value)),
         }
     }
 
     /// 当前值。
     #[must_use]
     pub fn load(&self) -> Arc<T> {
-        Arc::clone(&self.slot.read().unwrap_or_else(PoisonError::into_inner))
+        Arc::clone(&self.slot.read())
     }
 
     /// 整份换新。
     pub fn store(&self, value: T) {
-        *self.slot.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(value);
+        *self.slot.write() = Arc::new(value);
     }
 }
 

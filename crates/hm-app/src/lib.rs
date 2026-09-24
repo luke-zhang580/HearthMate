@@ -114,7 +114,7 @@ pub mod engine_host;
 pub mod hotkeys;
 pub mod hs_path;
 pub mod ipc;
-/// 存储层锁序的调试期断言（A2-04 = C1-02）：`Stores` 23 把锁 + 引擎槽各有一个秩，反序取锁在 debug 构建里直接 panic。
+/// 存储层锁序的调试期断言（A2-04 = C1-02）：`Stores` 25 把锁 + `AppContext` 上五把（设置串行闸 / 广播锁 / 引擎槽 / `Ctx` / FrameHub，IR2-A-08）各有一个秩，反序取锁在 debug 构建里直接 panic。
 pub mod lock_order;
 pub mod log_config;
 pub mod logging;
