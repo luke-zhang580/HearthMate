@@ -27,6 +27,7 @@
 //!    **不会**改用明文 `ws://`；`ws` 照旧明文、不尝试 TLS。旧实现没开 `tls`，`wss` 地址被悄悄
 //!    拼成 `ws://`，对端恰好也收明文时用户不知情地走了明文。
 //!    obs-websocket 自身只提供 `ws://`，`wss://` 只对 TLS 反向代理后面的 OBS 有意义。
+//!    TLS 用进程默认加密实现（aws-lc-rs），由 `run()` 启动时统一安装（IR2-J-07，见 [`crate::tls`]）。
 
 use std::{sync::Arc, time::Duration};
 
@@ -528,14 +529,15 @@ impl ObsIntegration {
 ///
 /// `timeout` 只喂给 `obws` 的 `connect_timeout`（TCP + TLS + WS 升级）；整个握手的超时由
 /// [`connect_or_shutdown`] 在外面罩（IR-D-13），TLS 路径同样被罩住、同样可被停机打断。
+///
+/// `wss` 走 tokio-websockets 的 `Connector::new()`（`ClientConfig::builder()`，取进程默认加密实现）：
+/// 进程默认由 [`crate::tls::install_process_crypto_provider`] 在 `run()` 启动时统一装好（IR2-J-07），
+/// 这里不再懒装——旧实现首连 wss 才装 ring，此后重建的 reqwest 客户端随之换栈。
 async fn connect_obs(
     endpoint: &ObsEndpoint,
     password: &str,
     timeout: Duration,
 ) -> Result<Client, obws::error::Error> {
-    if endpoint.tls {
-        ensure_tls_crypto_provider();
-    }
     Client::connect_with_config(obs_connect_config(endpoint, password, timeout)).await
 }
 
@@ -559,22 +561,6 @@ fn obs_connect_config<'a>(
             skip_studio_version_check: true,
             skip_websocket_version_check: true,
         }),
-    }
-}
-
-/// `wss` 连接前确保进程级 rustls `CryptoProvider` 已就位。
-///
-/// `obws` 走 tokio-websockets 的 `Connector::new()`，里面是 `ClientConfig::builder()`（取进程默认
-/// provider）。本进程的 rustls 同时开着 `ring`（Twitch 的 tokio-rustls）与 `aws-lc-rs`（reqwest 的
-/// `rustls` 特性），两者都开时 rustls 无法自动选定，**没人装默认就直接 panic**——OBS 任务会悄无声息
-/// 地死掉。这里在第一次 `wss` 连接前装上 ring（与 Twitch 同一实现）；已有默认（别处装过或并发抢先）
-/// 就沿用。副作用：此后新建的 reqwest 客户端也会按「已装的默认」用 ring（reqwest 优先取进程默认），
-/// 对 TLS 1.2 / 1.3 与 webpki / 平台校验没有功能差别。
-fn ensure_tls_crypto_provider() {
-    use tokio_rustls::rustls::crypto::{ring, CryptoProvider};
-    if CryptoProvider::get_default().is_none() {
-        // 并发时另一方可能先装好：返回 Err 只说明已有默认，结果同样可用
-        let _ = ring::default_provider().install_default();
     }
 }
 
@@ -1100,6 +1086,8 @@ mod tests {
     /// `start()` 对 `wss` 照常起任务（本机与 opt-in 的远程一样），不再回 `ObsBadUrl`。
     #[tokio::test]
     async fn wss_selects_tls_and_ws_stays_plaintext() {
+        // 生产由 run() 装进程默认加密实现（IR2-J-07）；单测进程没走 run()，要连 wss 的用例自己装
+        crate::tls::install_process_crypto_provider();
         let timeout = Duration::from_secs(7);
         let wss = parse_obs_endpoint("wss://obs.example.com:4455").expect("wss 可解析");
         let cfg = obs_connect_config(&wss, "pw", timeout);
@@ -1183,6 +1171,7 @@ mod tests {
     async fn wss_against_plaintext_server_fails_in_tls_without_plaintext_fallback() {
         use tokio::sync::{mpsc, watch};
         const REPLY: &[u8] = b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
+        crate::tls::install_process_crypto_provider();
         let (port, mut seen, server) = fake_server(Some(REPLY)).await;
         let limit = Duration::from_secs(10);
 
@@ -1283,6 +1272,7 @@ mod tests {
     #[tokio::test]
     async fn tls_handshake_is_bounded_and_interruptible() {
         use tokio::sync::{mpsc, watch};
+        crate::tls::install_process_crypto_provider();
         let (port, mut seen, server) = fake_server(None).await;
         let wss = ep("127.0.0.1", port, true);
 

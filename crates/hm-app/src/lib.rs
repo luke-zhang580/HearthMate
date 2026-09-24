@@ -131,6 +131,8 @@ pub mod state;
 pub mod stores;
 /// 常驻循环的 panic 隔离与退避重启（AR-05）。
 pub mod supervise;
+/// 进程级 rustls 加密实现（IR2-J-07）：`run()` 在一切出网之前统一安装。
+pub mod tls;
 pub mod tray;
 pub mod update;
 pub mod watcher;
@@ -165,6 +167,12 @@ pub fn run() {
     if logger.is_none() {
         eprintln!("[boot] 文件日志不可用，只有 stderr");
     }
+    // IR2-J-07：进程级 rustls 加密实现在任何出网 / wss 之前统一装好（旧实现首连 wss 才懒装 ring，
+    // 此后重建的 reqwest 客户端随之换栈）。日志之后装，好把结果记下来
+    tracing::info!(
+        "[boot] TLS 加密实现：{}",
+        tls::install_process_crypto_provider()
+    );
     let smoke_result = smoke::parse_smoke_result_file(&argv);
     // EN-06：冒烟判定要知道哪些窗口的页面真的跑到了 `renderer-ready`
     let smoke_probe = smoke::SmokeProbe::default();

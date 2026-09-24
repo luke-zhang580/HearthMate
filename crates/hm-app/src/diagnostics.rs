@@ -407,28 +407,59 @@ pub fn collect_environment(app: &AppHandle, iso: &str) -> DiagnosticsEnvironment
         // Tauri 版不再有侧车进程（规格 §2.4）
         memory_impl: "in-process (hm-memory lib)".to_string(),
         secret_backend: c.settings.secret_backend().to_string(),
-        versions: vec![
-            ("tauri".to_string(), tauri::VERSION.to_string()),
-            (
-                "updateRepo".to_string(),
-                if ctx.update_repo().is_empty() {
-                    "(unconfigured)".to_string()
-                } else {
-                    ctx.update_repo().to_string()
-                },
-            ),
-        ],
+        versions: environment_versions(ctx.update_repo()),
     })
+}
+
+/// 环境说明末尾的版本 / 实现行：tauri 版本、更新仓库、进程级 TLS 加密实现（IR2-J-07：出网与
+/// OBS `wss://` 用的是哪套 rustls 加密实现，排查中间盒握手问题时要看）。
+#[must_use]
+pub fn environment_versions(update_repo: &str) -> Vec<(String, String)> {
+    vec![
+        ("tauri".to_string(), tauri::VERSION.to_string()),
+        (
+            "updateRepo".to_string(),
+            if update_repo.is_empty() {
+                "(unconfigured)".to_string()
+            } else {
+                update_repo.to_string()
+            },
+        ),
+        (
+            "tlsProvider".to_string(),
+            crate::tls::process_crypto_provider_name().to_string(),
+        ),
+    ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         diagnostics_dir_name, diagnostics_environment_text, diagnostics_state_json,
-        mask_battle_tags, publish_diagnostics_dir, redact_state_value, write_diagnostics_payload,
-        DiagnosticsEnvironment, DiagnosticsState, BATTLE_TAG_PLACEHOLDER, NAME_PLACEHOLDER,
-        STATE_SNAPSHOT_FILE,
+        environment_versions, mask_battle_tags, publish_diagnostics_dir, redact_state_value,
+        write_diagnostics_payload, DiagnosticsEnvironment, DiagnosticsState,
+        BATTLE_TAG_PLACEHOLDER, NAME_PLACEHOLDER, STATE_SNAPSHOT_FILE,
     };
+
+    /// IR2-J-07：环境说明记进程级 TLS 加密实现（启动时装的 aws-lc-rs；没走 `run()` 时如实写 none /
+    /// preinstalled），且与 `tls` 模块报告的名字一致。
+    #[test]
+    fn environment_versions_record_tls_provider() {
+        let versions = environment_versions("");
+        let tls = versions
+            .iter()
+            .find(|(k, _)| k == "tlsProvider")
+            .map(|(_, v)| v.as_str());
+        assert_eq!(tls, Some(crate::tls::process_crypto_provider_name()));
+        assert!(versions
+            .iter()
+            .any(|(k, v)| k == "updateRepo" && v == "(unconfigured)"));
+        let text = diagnostics_environment_text(&DiagnosticsEnvironment {
+            versions,
+            ..DiagnosticsEnvironment::default()
+        });
+        assert!(text.contains("tlsProvider"), "{text}");
+    }
 
     #[test]
     fn dir_name_is_filesystem_safe() {
