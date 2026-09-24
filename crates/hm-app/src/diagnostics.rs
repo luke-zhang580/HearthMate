@@ -442,15 +442,17 @@ mod tests {
     };
 
     /// IR2-J-07：环境说明记进程级 TLS 加密实现（启动时装的 aws-lc-rs；没走 `run()` 时如实写 none /
-    /// preinstalled），且与 `tls` 模块报告的名字一致。
+    /// preinstalled）。先装一次，免得与并行的用例抢着装而读到中间态。
     #[test]
     fn environment_versions_record_tls_provider() {
+        let installed = crate::tls::install_process_crypto_provider();
         let versions = environment_versions("");
         let tls = versions
             .iter()
             .find(|(k, _)| k == "tlsProvider")
             .map(|(_, v)| v.as_str());
-        assert_eq!(tls, Some(crate::tls::process_crypto_provider_name()));
+        assert_eq!(tls, Some(installed));
+        assert_eq!(installed, crate::tls::TLS_PROVIDER_AWS_LC_RS);
         assert!(versions
             .iter()
             .any(|(k, v)| k == "updateRepo" && v == "(unconfigured)"));
