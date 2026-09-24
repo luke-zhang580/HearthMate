@@ -568,6 +568,12 @@ function scheduleMatchesRetry(): void {
   st.matchesRetryDelayMs = Math.min(30_000, delay * 2);
 }
 
+/** 战绩页重新可见：不可见期间攒下的刷新补拉一次（IR2-H-05）。 */
+export function refetchMatchesIfStale(): void {
+  if (!st.matchesStale) return;
+  void maybeRefetchMatches(true);
+}
+
 export async function maybeRefetchMatches(force = false): Promise<void> {
   const state = liveState();
   if (!state) return;
@@ -579,6 +585,13 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
   st.matchesLastRequestedStreamerMode = streamerMode;
   // 初始一次、主播模式切换一次、每局首次进入终局一次；清场/开局不再重复拉全量历史。
   if (!force && st.matchesLoaded && !modeChanged && !enteredTerminal) return;
+  // IR2-H-05：战绩页不可见（别的页签 / 主窗最小化到托盘）时，版本号与终局刷新只标脏——每局结束
+  // 整页 200 条完整记录（≈1.2 MB）+ 汇总 + 对阵矩阵 + 整表重建。首拉与隐私边界（主播模式切换）照常
+  if (st.matchesLoaded && !modeChanged && !(host.matchesVisible?.() ?? true)) {
+    st.matchesStale = true;
+    return;
+  }
+  st.matchesStale = false;
   const reason = force
     ? `force:${state.matchesRevision}`
     : !st.matchesLoaded

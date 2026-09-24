@@ -402,3 +402,92 @@ test('卡组分析：卡库查不到的牌（unknownCards）在分析面板里�
     assert.ok(warn!.textContent!.includes('analysis.unknownCards'));
   });
 });
+
+/**
+ * IR2-H-02：matchesRevision 变了（每局落库）卡组库照旧显示数字（不回骨架条、不重建），后台逐套重取；
+ * 回包与旧值相同的不触发重建，数字真变了的那一套才让整表重建一次。
+ * 旧实现：版本号一变清空统计 → 整表回骨架 → 每个回包各清一次指纹 → 反复整表重建。
+ */
+test('IR2-H-02：版本号变化后卡组库显示旧值，只在数字真变了时重建一次', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const live: Record<string, unknown> = {
+      i18n: I18N,
+      lang: 'zh-CN',
+      settings: {},
+      hs: {},
+      game: {},
+      matchesRevision: 1,
+    };
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => live);
+    const mod = await importRenderer<DeckLibModule>('appDeckLib.js', { fresh: true });
+    const calls: { code: string; resolve: (r: unknown) => void }[] = [];
+    mod.initAppDeckLib({
+      $: (sel: string) => doc.querySelector(sel),
+      api: {
+        deckLibList: () =>
+          Promise.resolve([
+            deck(),
+            deck({ id: 'd2', name: '奇迹贼', code: 'AAECAaIH', klass: 'ROGUE' }),
+            deck({ id: 'd3', name: '控制法', code: 'AAECAf0E', klass: 'MAGE' }),
+          ]),
+        getDeckStats: (code: string) =>
+          new Promise((resolve) => calls.push({ code, resolve: resolve as (r: unknown) => void })),
+        analyzeDeck: () => Promise.resolve(null),
+      },
+      scheduleRender: () => {},
+      syncActionButtons: () => {},
+    });
+    const stats = (w: number): unknown => ({
+      ok: true,
+      error: null,
+      stats: {
+        scope: 'active',
+        activeLimit: 2000,
+        listKey: 'k',
+        w,
+        l: 1,
+        tied: 0,
+        total: w + 1,
+        rate: 50,
+        byOpp: {},
+        byNameCount: 0,
+      },
+    });
+    const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 10));
+    const sameNodes = (a: HTMLElement[], b: HTMLElement[]): boolean =>
+      a.length === b.length && a.every((el, i) => el === b[i]);
+
+    await mod.reloadDeckLib({ force: true });
+    assert.equal(calls.length, 3, '三套卡组各取一次');
+    for (const c of calls.splice(0)) c.resolve(stats(5));
+    await settle();
+    mod.renderDeckLib();
+    const before = items(doc);
+    assert.equal(before.length, 3);
+    assert.equal(doc.querySelectorAll('#decklib-list .pill').length, 3, '三套都有数');
+
+    // 一局落库：版本号 +1
+    live.matchesRevision = 2;
+    mod.renderDeckLib();
+    assert.equal(calls.length, 3, '版本号变了逐套重取');
+    assert.ok(sameNodes(items(doc), before), '版本号变化本身不重建');
+    assert.equal(doc.querySelectorAll('#decklib-list .skel').length, 0, '重取期间不回骨架条');
+
+    // 两套回包数字没变、一套变了
+    const [a, b, c] = calls.splice(0);
+    a!.resolve(stats(5));
+    b!.resolve(stats(5));
+    await settle();
+    mod.renderDeckLib();
+    assert.ok(sameNodes(items(doc), before), '数字没变的回包不触发重建');
+    c!.resolve(stats(6));
+    await settle();
+    mod.renderDeckLib();
+    const after = items(doc);
+    assert.ok(!sameNodes(after, before), '数字变了重建一次');
+    mod.renderDeckLib();
+    assert.ok(sameNodes(items(doc), after), '之后不再重建');
+    assert.equal(calls.length, 0, '同一修订内不重复发');
+  });
+});

@@ -39,7 +39,7 @@
 //! [`SNIPPET_TOTAL_MAX_BYTES`] 的旧文件删除（[`prune_snippets`]）。冷启动追赶重放的旧局若片段已存在
 //! 就不重写（不刷新修改时间，淘汰顺序不被打乱）。
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -239,6 +239,13 @@ pub struct SnippetCapture {
     completed: VecDeque<CapturedSnippet>,
     raw_max: u64,
     gz_max: u64,
+    /// 冷启动追赶期间盘上已有片段的文件名主干（IR2-H-07）：这些局写盘时本就会被跳过
+    /// （[`save_snippet`] 同键不重写），开局时就不开流式压缩。追赶收口时清空。
+    existing: HashSet<String>,
+    /// 当前这一局因「片段已存在」没开段（同一局的断线重连也跟着跳过）。
+    skipping_existing: bool,
+    /// 因「片段已存在」跳过的局数（测试 / 诊断用）。
+    skipped_existing: u64,
 }
 
 impl Default for SnippetCapture {
@@ -263,7 +270,24 @@ impl SnippetCapture {
             completed: VecDeque::new(),
             raw_max,
             gz_max,
+            existing: HashSet::new(),
+            skipping_existing: false,
+            skipped_existing: 0,
         }
+    }
+
+    /// 冷启动追赶开始前交进来：盘上已有片段的文件名主干（[`existing_snippet_stems`]）。追赶期间
+    /// 这些局不开流式压缩（IR2-H-07：旧实现每行照样 gzip 进本局片段，收尾后写盘时才发现同键已存在）。
+    /// 追赶收口时传空集。
+    pub fn set_existing_stems(&mut self, stems: HashSet<String>) {
+        self.existing = stems;
+        self.skipping_existing = false;
+    }
+
+    /// 因「片段已存在」跳过压缩的局数（测试 / 诊断用）。
+    #[must_use]
+    pub fn skipped_existing(&self) -> u64 {
+        self.skipped_existing
     }
 
     /// 喂一行原文与**这一行**解析出的事件。`session_key` 是 Tracker 的 `log_session_key`；
@@ -339,13 +363,24 @@ impl SnippetCapture {
                 }
                 return;
             }
+            if self.skipping_existing {
+                // 这一局的片段已在盘上（IR2-H-07）：重连那一段同样不压
+                return;
+            }
         }
         // 新局：上一段没有结算就作废
         self.open = None;
+        self.skipping_existing = false;
         let Some(key) = log_time.and_then(|lt| match_source_key_for_session(session_key, lt))
         else {
             return;
         };
+        if !self.existing.is_empty() && self.existing.contains(&snippet_stem(&key)) {
+            // 追赶重放的旧局、片段已在盘上（写盘时本就不重写）：不开流式压缩（IR2-H-07）
+            self.skipping_existing = true;
+            self.skipped_existing += 1;
+            return;
+        }
         let mut seg = Segment::new(key, self.raw_max, self.gz_max);
         for line in head.iter().flatten() {
             seg.push(line);
@@ -354,6 +389,7 @@ impl SnippetCapture {
     }
 
     fn finish_open(&mut self) {
+        self.skipping_existing = false;
         let Some(seg) = self.open.take() else {
             return;
         };
@@ -375,6 +411,7 @@ impl SnippetCapture {
     pub fn reset(&mut self) {
         self.head = None;
         self.open = None;
+        self.skipping_existing = false;
     }
 
     /// 按战绩来源键取走已收尾的片段。
@@ -463,6 +500,23 @@ pub fn snippet_stem(source_key: &str) -> String {
     } else {
         hm_core::util::sha256_hex(source_key.as_bytes())
     }
+}
+
+/// 片段目录里现有片段的文件名主干（IR2-H-07：冷启动追赶据此跳过「片段已存在」的旧局的流式压缩）。
+/// 目录不存在 / 读不了返回空集（退回照常压缩、写盘时再按存在性跳过）。
+#[must_use]
+pub fn existing_snippet_stems(dir: &Path) -> HashSet<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return HashSet::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_str()?.to_string();
+            let stem = name.strip_suffix(SNIPPET_EXT)?;
+            (!stem.is_empty()).then(|| stem.to_string())
+        })
+        .collect()
 }
 
 /// 某个来源键的片段路径。
@@ -592,9 +646,9 @@ pub fn read_snippet(dir: &Path, source_key: &str) -> Result<SnippetText, Snippet
 #[cfg(test)]
 mod tests {
     use super::{
-        decode_snippet, is_create_game_line, prune_snippets, read_snippet, save_snippet,
-        snippet_dir, snippet_path, snippet_stem, CapturedSnippet, SnippetCapture, SnippetError,
-        SnippetSaved, COMPLETED_KEEP, SNIPPET_EXT,
+        decode_snippet, existing_snippet_stems, is_create_game_line, prune_snippets, read_snippet,
+        save_snippet, snippet_dir, snippet_path, snippet_stem, CapturedSnippet, SnippetCapture,
+        SnippetError, SnippetSaved, COMPLETED_KEEP, SNIPPET_EXT,
     };
     use hm_core::events::PowerEvent;
     use hm_core::tracker::match_::match_source_key_for_session;
@@ -765,6 +819,48 @@ mod tests {
         );
         let snip = cap.claim(&key(t0)).expect("首个 CREATE_GAME 的键");
         assert_eq!(snip.meta.lines, 8);
+    }
+
+    /// IR2-H-07：冷启动追赶期间，盘上已有片段的旧局不开流式压缩（连同它的断线重连那一段）；
+    /// 目录列出的主干与写盘用的主干同口径；收口传空集后照常截取。
+    #[test]
+    fn existing_snippets_are_not_recompressed_during_catchup() {
+        let tmp = tempfile::tempdir().expect("临时目录");
+        let dir = snippet_dir(tmp.path());
+        let t0 = "10:00:00.0000001";
+        std::fs::create_dir_all(&dir).expect("建目录");
+        std::fs::write(snippet_path(&dir, &key(t0)), b"x").expect("占位片段");
+        let stems = existing_snippet_stems(&dir);
+        assert!(stems.contains(&snippet_stem(&key(t0))), "{stems:?}");
+        let mut cap = SnippetCapture::new();
+        cap.set_existing_stems(stems);
+        let _ = feed_game(&mut cap, t0, 50);
+        assert_eq!(cap.completed_len(), 0, "片段已存在：不压、不产出");
+        assert_eq!(cap.skipped_existing(), 1);
+        // 同一局的断线重连也跟着跳过
+        let t1 = "10:05:00.0";
+        let _ = feed_game(&mut cap, "10:06:00.0", 3);
+        assert_eq!(cap.completed_len(), 1, "盘上没有的局照常截取");
+        cap.observe_line(&power(t0, "CREATE_GAME"), &[], SESSION);
+        cap.observe_line(
+            &power(t0, "    Player EntityID=2"),
+            &[start(t0, false)],
+            SESSION,
+        );
+        cap.observe_line(&power(t1, "CREATE_GAME"), &[], SESSION);
+        cap.observe_line(
+            &power(t1, "    Player EntityID=2"),
+            &[start(t1, true)],
+            SESSION,
+        );
+        cap.observe_line(&power(t1, "COMPLETE"), &[over()], SESSION);
+        assert!(!cap.has_open(), "重连段不另开");
+        assert_eq!(cap.completed_len(), 1, "只有前面那一局");
+        assert_eq!(cap.skipped_existing(), 2);
+        // 收口：空集之后同一局照常截取（写盘时再按存在性跳过）
+        cap.set_existing_stems(std::collections::HashSet::new());
+        let _ = feed_game(&mut cap, t0, 2);
+        assert_eq!(cap.completed_len(), 2);
     }
 
     /// 上一局没结算就开了新局：上一段作废；合成开局（崩溃重连）不留片段；无会话键什么都不做。

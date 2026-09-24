@@ -515,7 +515,8 @@ impl ClockCell {
 /// 进程内共享上下文。
 #[derive(Debug)]
 pub struct AppContext {
-    inner: Mutex<Ctx>,
+    /// 大锁（IR2-A-08：带秩的叶子，[`crate::lock_order::LockRank::Ctx`]）。
+    inner: crate::lock_order::OrderedMutex<Ctx>,
     /// 对局引擎（S5 / D-3：移出 `Ctx`；单写者 + 发布快照），见 [`crate::engine_host`]。
     /// 锁序：广播锁 → 引擎；`Ctx` → 引擎只允许经迁移期适配（[`Ctx::tracker`]），引擎锁内不得进 `Ctx`。
     engine: Arc<crate::engine_host::EngineHost>,
@@ -528,9 +529,10 @@ pub struct AppContext {
     /// 持锁 → 采数据面（[`crate::app::DataPlane`]）→ 进 `Ctx` 锁构建并**在那一刻**取 `seq` →
     /// 出 `Ctx` 锁序列化 → 投递 → 放锁。于是「seq 顺序 = 构建顺序 = 投递顺序」，不会再出现
     /// 「新 seq 带旧对局态 / 旧数据面」（C1-13：数据面原先在取本锁之前采）或旧帧的分片晚于新帧到达。
-    /// 锁序：本锁 → `Ctx` / `Stores` 各锁；**`Ctx` 锁内、任何存储锁内都不得取本锁**。
+    /// 锁序：本锁 → `Ctx` / `Stores` 各锁；**`Ctx` 锁内、任何存储锁内都不得取本锁**
+    /// （IR2-A-08 入秩：[`crate::lock_order::LockRank::Broadcaster`]，debug 构建断言）。
     /// 主线程不取本锁（窗口销毁时的按窗口清账已随 D-4 删除）。
-    broadcast: Mutex<Broadcaster>,
+    broadcast: crate::lock_order::OrderedMutex<Broadcaster>,
     /// 原进程级 static（AR-15）
     runtime: RuntimeFlags,
     /// 常驻循环的健康记账（AR-05，全原子、锁外）
@@ -553,7 +555,8 @@ pub struct AppContext {
     /// 数据层存储（**锁外**：每个存储调用都可能读写磁盘，见 [`crate::stores`] 的锁模型）
     stores: std::sync::Arc<crate::stores::Stores>,
     /// 设置类命令的命令级互斥（AR-01）：见 [`AppContext::settings_serial`]。
-    settings_serial: Mutex<()>,
+    /// IR2-A-08 入秩（[`crate::lock_order::LockRank::SettingsSerial`]，锁序第一）。
+    settings_serial: crate::lock_order::OrderedMutex<()>,
     /// 设置落盘的串行闸（C1-06）：见 [`AppContext::write_settings`]。
     settings_io: Mutex<()>,
     /// 悬浮层穿透上报的命令级互斥（AR-01）：见 [`AppContext::overlay_serial`]。
@@ -587,44 +590,50 @@ impl AppContext {
         // 引擎由 `app::install_engine` 随后装上（装配前宿主是空的，读者看到「未装配」）
         let engine = crate::engine_host::EngineHost::shared();
         AppContext {
-            inner: Mutex::new(Ctx {
-                settings,
-                i18n,
-                tracker: Arc::clone(&engine),
-                hs_process_running: false,
-                hs_process_detection_error: false,
-                hs_pid: None,
-                log_config_changed: false,
-                log_config_error: None,
-                log_ingest_error: None,
-                obs_awaiting_fresh_game_state: false,
-                watcher_logs_dir: None,
-                hs_install_dir: String::new(),
-                hs_window: None,
-                hs_window_vm: None,
-                hs_window_key: "\u{0}".to_string(),
-                is_quitting: false,
-                tray_present: false,
-                last_my_turn: false,
-                update_available: None,
-                update_check_error: None,
-                update_check_scheduled: false,
-                hotkey_register_error: None,
-                hotkey_register_failures: Vec::new(),
-                auto_launch_error: None,
-                last_clipboard_text: String::new(),
-                clipboard_watch: crate::clipboard::ClipboardWatch::default(),
-                // 建窗时就是忽略鼠标的（createOverlayWindow 里 setIgnoreMouseEvents(true)）
-                overlay_ignoring: true,
-                overlay_ignoring_applied: None,
-                overlay_rects: Vec::new(),
-                own_overlay_foreground: false,
-                onboard: OnboardDiag::default(),
-            }),
+            inner: crate::lock_order::OrderedMutex::new(
+                crate::lock_order::LockRank::Ctx,
+                Ctx {
+                    settings,
+                    i18n,
+                    tracker: Arc::clone(&engine),
+                    hs_process_running: false,
+                    hs_process_detection_error: false,
+                    hs_pid: None,
+                    log_config_changed: false,
+                    log_config_error: None,
+                    log_ingest_error: None,
+                    obs_awaiting_fresh_game_state: false,
+                    watcher_logs_dir: None,
+                    hs_install_dir: String::new(),
+                    hs_window: None,
+                    hs_window_vm: None,
+                    hs_window_key: "\u{0}".to_string(),
+                    is_quitting: false,
+                    tray_present: false,
+                    last_my_turn: false,
+                    update_available: None,
+                    update_check_error: None,
+                    update_check_scheduled: false,
+                    hotkey_register_error: None,
+                    hotkey_register_failures: Vec::new(),
+                    auto_launch_error: None,
+                    last_clipboard_text: String::new(),
+                    clipboard_watch: crate::clipboard::ClipboardWatch::default(),
+                    // 建窗时就是忽略鼠标的（createOverlayWindow 里 setIgnoreMouseEvents(true)）
+                    overlay_ignoring: true,
+                    overlay_ignoring_applied: None,
+                    overlay_rects: Vec::new(),
+                    own_overlay_foreground: false,
+                    onboard: OnboardDiag::default(),
+                },
+            ),
             engine,
             clock: ClockCell::default(),
             seq: AtomicI64::new(0),
-            broadcast: Mutex::new(Broadcaster::new()),
+            broadcast: crate::lock_order::OrderedMutex::new(
+                crate::lock_order::LockRank::Broadcaster,
+                Broadcaster::new(),
+            ),
             runtime: RuntimeFlags::default(),
             supervisor: crate::supervise::Supervisor::new(),
             overlay_geom: Mutex::new(None),
@@ -636,7 +645,10 @@ impl AppContext {
             update_repo,
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             stores,
-            settings_serial: Mutex::new(()),
+            settings_serial: crate::lock_order::OrderedMutex::new(
+                crate::lock_order::LockRank::SettingsSerial,
+                (),
+            ),
             settings_io: Mutex::new(()),
             overlay_serial: Mutex::new(()),
             shell: Mutex::new(ShellPlane::default()),
@@ -667,11 +679,9 @@ impl AppContext {
         f(&mut guard)
     }
 
-    fn lock(&self) -> MutexGuard<'_, Ctx> {
-        self.inner.lock().unwrap_or_else(|poisoned| {
-            tracing::error!("[ctx] 上下文锁曾被 panic 毒化，继续使用既有状态");
-            poisoned.into_inner()
-        })
+    /// 带秩取锁（IR2-A-08）；毒化时继续用既有状态（[`crate::lock_order::OrderedMutex::lock`] 记一条 error）。
+    fn lock(&self) -> crate::lock_order::Ranked<MutexGuard<'_, Ctx>> {
+        self.inner.lock()
     }
 
     /// 对局引擎的宿主（S5）。**在 [`AppContext::with`] 的闭包之外**用：写入走
@@ -705,11 +715,9 @@ impl AppContext {
     }
 
     /// 广播水位 + 串行化锁（见字段文档）。**不要在 [`AppContext::with`] 的闭包里调。**
-    pub fn broadcaster(&self) -> MutexGuard<'_, Broadcaster> {
-        self.broadcast.lock().unwrap_or_else(|poisoned| {
-            tracing::error!("[ctx] 广播锁曾被 panic 毒化，继续使用既有记账");
-            poisoned.into_inner()
-        })
+    /// IR2-A-08：带秩——持着任何存储锁 / 引擎 / `Ctx` 时取它，debug 构建当场 panic。
+    pub fn broadcaster(&self) -> crate::lock_order::Ranked<MutexGuard<'_, Broadcaster>> {
+        self.broadcast.lock()
     }
 
     /// 原进程级 static 的去处（AR-15）。
@@ -813,10 +821,8 @@ impl AppContext {
     /// 锁序：**先**取它、再进 `Ctx`；持有期间可以进出 `Ctx` 与各存储，但不得等 UI 主线程以外的
     /// 另一条命令（没有这种路径）。**只在命令线程上取**——托盘 / 窗口事件跑在主线程上，
     /// 而设置副作用会同步等主线程（建窗 / 托盘菜单 / 热键），主线程等这把锁会死锁。
-    pub fn settings_serial(&self) -> MutexGuard<'_, ()> {
-        self.settings_serial
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    pub fn settings_serial(&self) -> crate::lock_order::Ranked<MutexGuard<'_, ()>> {
+        self.settings_serial.lock()
     }
 
     /// 悬浮层穿透上报（`overlay-set-ignore`）的串行闸（AR-01）：矩形与穿透请求要按上报顺序生效，
@@ -1584,7 +1590,7 @@ mod tests {
             let (app, hits, held) = (Arc::clone(&app), Arc::clone(&hits), Arc::clone(&held));
             crate::settings::io_probe::set(Some(Box::new(move || {
                 hits.fetch_add(1, Ordering::SeqCst);
-                if app.inner.try_lock().is_err() {
+                if app.inner.is_held() {
                     held.fetch_add(1, Ordering::SeqCst);
                 }
             })));

@@ -7,15 +7,67 @@
  * 同时能拦住「误切成 offlineInstaller（+127 MB）」「把大文件打进 resources」这类失控。
  * 首批真机 / CI 出包实测后按实际体积收紧（CI 日志逐个打印体积）。
  *
+ * 收紧（IR2-H-16）：`scripts/installer-size-baseline.json` 登记最近一次实测（按安装包种类 `msi` / `nsis`），
+ * 有登记时该种类的上限 = 实测 × (1 + headroom)（缺省 20%），且不超过 40 MiB 总闸；日志逐个打印与基线的差值。
+ * 没有登记（首批实测之前）时仍按 40 MiB，并提示回填基线。
+ *
  * 用法：node scripts/check-installer-size.mjs [bundle 目录，缺省 target/release/bundle]
  * 找不到任何安装包也算失败（出包步骤悄悄没产物时不能静默放行）。
  */
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** 单个安装包的体积上限（字节）。 */
+/** 单个安装包的体积上限（字节）：总闸，登记了实测基线时再按基线收紧（见模块头）。 */
 export const INSTALLER_MAX_BYTES = 40 * 1024 * 1024;
+
+/** 实测基线文件（相对仓库根）。 */
+export const BASELINE_FILE = 'scripts/installer-size-baseline.json';
+
+/** 基线之上允许的增长比例（缺省 20%）。 */
+export const DEFAULT_HEADROOM = 0.2;
+
+/** 安装包文件名 → 种类（`msi` / `nsis`）；认不出返回 null。 */
+export function installerKind(file) {
+  const name = path.basename(String(file)).toLowerCase();
+  if (name.endsWith('.msi')) return 'msi';
+  if (name.endsWith('-setup.exe')) return 'nsis';
+  return null;
+}
+
+/**
+ * 解析基线 JSON（`{ "installers": { "msi": 字节, "nsis": 字节 }, "headroom"?: 0.2, "measuredAt"?: "…" }`）。
+ * 形状不对返回 null（按没有基线处理，不让一份坏文件把闸放宽或卡死）。
+ */
+export function parseBaseline(text) {
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const installers = raw?.installers;
+  if (!installers || typeof installers !== 'object') return null;
+  const out = {};
+  for (const kind of ['msi', 'nsis']) {
+    const bytes = installers[kind];
+    if (bytes === undefined) continue;
+    if (!Number.isSafeInteger(bytes) || bytes <= 0) return null;
+    out[kind] = bytes;
+  }
+  if (Object.keys(out).length === 0) return null;
+  const headroom = raw.headroom ?? DEFAULT_HEADROOM;
+  if (typeof headroom !== 'number' || !(headroom >= 0 && headroom <= 1)) return null;
+  return { installers: out, headroom, measuredAt: raw.measuredAt ?? null };
+}
+
+/** 某个安装包的上限：有该种类的基线时 = 基线 × (1 + headroom)（向下取整），且不超过总闸。 */
+export function installerLimit(file, baseline) {
+  const kind = installerKind(file);
+  const base = kind && baseline?.installers?.[kind];
+  if (!base) return INSTALLER_MAX_BYTES;
+  return Math.min(INSTALLER_MAX_BYTES, Math.floor(base * (1 + baseline.headroom)));
+}
 
 /** bundle 目录下认作安装包的文件：`msi/*.msi` 与 `nsis/*-setup.exe`（与 release.yml 收集口径一致）。 */
 export function listInstallers(bundleDir) {
@@ -35,9 +87,21 @@ export function listInstallers(bundleDir) {
   return out;
 }
 
-/** 超预算的安装包（纯函数，便于单测）。 */
-export function oversizedInstallers(installers, maxBytes = INSTALLER_MAX_BYTES) {
-  return installers.filter((i) => i.bytes > maxBytes);
+/**
+ * 超预算的安装包（纯函数，便于单测）。第二个参数给数字 = 统一上限；给基线对象（{@link parseBaseline}）
+ * = 按种类取上限（{@link installerLimit}）；缺省 = 总闸。
+ */
+export function oversizedInstallers(installers, limit = INSTALLER_MAX_BYTES) {
+  const limitOf = (i) =>
+    typeof limit === 'number' ? limit : installerLimit(i.file, limit ?? null);
+  return installers.filter((i) => i.bytes > limitOf(i));
+}
+
+/** 读仓库里的基线文件；缺失 / 形状不对返回 null。 */
+function readBaseline() {
+  const file = path.join(fileURLToPath(new URL('..', import.meta.url)), BASELINE_FILE);
+  if (!existsSync(file)) return null;
+  return parseBaseline(readFileSync(file, 'utf8'));
 }
 
 const mib = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
@@ -49,12 +113,26 @@ function main(argv) {
     console.error(`[installer-size] ${bundleDir} 下没有 msi / nsis 安装包`);
     return 1;
   }
-  for (const i of installers) {
+  const baseline = readBaseline();
+  if (!baseline) {
     console.log(
-      `[installer-size] ${path.basename(i.file)}：${mib(i.bytes)}（上限 ${mib(INSTALLER_MAX_BYTES)}）`,
+      `[installer-size] 未登记实测基线（${BASELINE_FILE}）：按总闸 ${mib(INSTALLER_MAX_BYTES)}；` +
+        '首批出包后把下面的字节数回填进基线即可收紧到「实测 + 20%」',
     );
   }
-  const over = oversizedInstallers(installers);
+  for (const i of installers) {
+    const kind = installerKind(i.file);
+    const base = kind ? baseline?.installers?.[kind] : undefined;
+    const delta = base
+      ? `，较基线 ${i.bytes >= base ? '+' : '-'}${mib(Math.abs(i.bytes - base))}` +
+        `（${(((i.bytes - base) / base) * 100).toFixed(1)}%）`
+      : '';
+    console.log(
+      `[installer-size] ${path.basename(i.file)}：${mib(i.bytes)}（${i.bytes} 字节；上限 ` +
+        `${mib(installerLimit(i.file, baseline))}${delta}）`,
+    );
+  }
+  const over = oversizedInstallers(installers, baseline);
   if (over.length > 0) {
     console.error(
       `[installer-size] 超出体积预算：${over.map((i) => `${path.basename(i.file)} ${mib(i.bytes)}`).join('，')}`,

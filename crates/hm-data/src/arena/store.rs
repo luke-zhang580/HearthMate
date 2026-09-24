@@ -168,6 +168,50 @@ struct ArenaFile<'a> {
     runs: &'a [ArenaRun],
 }
 
+/// 锁外落盘的一步（IR2-H-03，形状同 `QualityFlushStep`）：[`ArenaStore::begin_flush`] 的结论。
+#[derive(Debug)]
+pub enum ArenaFlushStep {
+    /// 轮次没有未落盘的改动
+    Clean,
+    /// 有脏数据却处于拒写模式（读失败 / 损坏档案没能留底，P2-15）
+    Blocked,
+    /// 待写：锁外 [`ArenaFlushJob::write`]，结论交回 [`ArenaStore::finish_flush`]
+    Write(ArenaFlushJob),
+}
+
+/// 一次 `arena.json` 落盘作业：锁内取的轮次快照 + 目标路径 + 这份快照对应的修订号。
+///
+/// 旧实现在 `arena` 锁内整档缩进序列化 + durable 写（500 轮约 2 MB、三次 fsync），选秀期每 250 ms
+/// 一次，帧装配要取 `arena` 锁的五处全排在写盘后面。
+#[derive(Debug)]
+pub struct ArenaFlushJob {
+    file: PathBuf,
+    runs: Vec<ArenaRun>,
+    rev: u64,
+}
+
+impl ArenaFlushJob {
+    /// 原子写（durable：轮次数据不可再生）。**在 `arena` 锁外调**。
+    ///
+    /// # Errors
+    ///
+    /// 原子写失败。
+    pub fn write(&self) -> Result<(), crate::fs::FsError> {
+        write_json_atomic(
+            &self.file,
+            &ArenaFile { runs: &self.runs },
+            Some(1),
+            AtomicWriteOptions::durable(),
+        )
+    }
+
+    /// 这份作业对应的修订号（交回 [`ArenaStore::finish_flush`]）。
+    #[must_use]
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+}
+
 fn clip(text: &str, max: usize) -> String {
     crate::matches::record::clip_utf16(text, max)
 }
@@ -404,6 +448,9 @@ pub struct ArenaStore {
     /// 相邻 `IN_REWARDS → NO_ACTIVE_DRAFT` 属于同一结束边沿，不能消费两个 run。
     last_mode_signal: Option<String>,
     dirty: bool,
+    /// 轮次内容修订号：每次标脏递增。锁外落盘写的是哪一版由它认（IR2-H-03：写盘期间又来的改动
+    /// 不能被「写成功」一并清掉脏标记）
+    rev: u64,
     load_failed: bool,
     snapshot_unprotected: bool,
     issue_list: Vec<StoreIssue>,
@@ -453,6 +500,7 @@ impl ArenaStore {
             mode_run_ids: Vec::new(),
             last_mode_signal: None,
             dirty: false,
+            rev: 0,
             load_failed: false,
             snapshot_unprotected: false,
             issue_list: Vec::new(),
@@ -1711,6 +1759,11 @@ impl ArenaStore {
         runs_ok && packages_ok
     }
 
+    /// 「传说 → 组卡」表落盘（小文件、防抖同本存储；[`ArenaStore::begin_flush`] 不管它）。
+    pub fn flush_packages(&mut self) -> bool {
+        self.packages.flush()
+    }
+
     /// 冲刷并释放（TS `dispose`）。Rust 侧 [`Drop`] 也会做同样的事。
     pub fn dispose(&mut self) {
         self.flush();
@@ -1731,6 +1784,7 @@ impl ArenaStore {
 
     fn persist(&mut self) {
         self.dirty = true;
+        self.rev = self.rev.wrapping_add(1);
         if self.persist_debounce_ms == 0 {
             self.write_now();
         }
@@ -1743,14 +1797,45 @@ impl ArenaStore {
         if self.load_failed || self.snapshot_unprotected {
             return false;
         }
-        match write_json_atomic(
+        let result = write_json_atomic(
             &self.file,
             &ArenaFile { runs: &self.runs },
             Some(1),
             AtomicWriteOptions::durable(),
-        ) {
+        );
+        let rev = self.rev;
+        self.finish_flush(rev, result)
+    }
+
+    /// 锁内那一半（IR2-H-03）：结算缓冲（传说团队预览、牌集快照），轮次有脏数据就取一份快照作
+    /// 落盘作业。写盘本身在调用方的 `arena` 锁外（[`ArenaFlushJob::write`]），结论交回
+    /// [`ArenaStore::finish_flush`]。「传说 → 组卡」表另走 [`ArenaStore::flush_packages`]。
+    ///
+    /// 快照是整份克隆（500 轮量级是一次内存拷贝，远小于缩进序列化 + 三次 fsync）。
+    pub fn begin_flush(&mut self) -> ArenaFlushStep {
+        self.commit_legendary_browse();
+        self.finish_contains();
+        if !self.dirty {
+            return ArenaFlushStep::Clean;
+        }
+        if self.load_failed || self.snapshot_unprotected {
+            return ArenaFlushStep::Blocked;
+        }
+        ArenaFlushStep::Write(ArenaFlushJob {
+            file: self.file.clone(),
+            runs: self.runs.clone(),
+            rev: self.rev,
+        })
+    }
+
+    /// 锁内记账（IR2-H-03）：`rev` 是作业写的那一版。成功时只有「写的就是当前这一版」才清脏标记
+    /// （锁外写盘期间又来的改动留给下一次）；失败记 issue（首次 warn）。返回这次写成了没有。
+    pub fn finish_flush(&mut self, rev: u64, result: Result<(), crate::fs::FsError>) -> bool {
+        match result {
             Ok(()) => {
-                self.dirty = false;
+                if self.rev == rev {
+                    self.dirty = false;
+                }
                 self.clear_issue(StoreIssueKind::PersistFailed);
                 self.persist_warned = false;
                 true
@@ -2469,5 +2554,37 @@ mod tests {
             Some(t1),
             "实时再开同一轮不改开始时刻"
         );
+    }
+
+    /// IR2-H-03：锁外落盘（`begin_flush` → 锁外 `write` → `finish_flush`）：写盘期间又来的改动
+    /// 不会被「写成功」一并清掉脏标记，下一次再写。
+    #[test]
+    fn out_of_lock_flush_keeps_changes_made_while_writing() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("arena.json");
+        let mut store = ArenaStore::open(
+            &file,
+            ArenaStoreOptions {
+                persist_debounce_ms: 250,
+                ..opts()
+            },
+        );
+        store.begin_run(Some("draft:1"), Some(1), false);
+        store.add_pick("AAA_1", "AAA_1", None);
+        let ArenaFlushStep::Write(job) = store.begin_flush() else {
+            panic!("有脏数据就要出落盘作业");
+        };
+        // 「锁外」写盘期间又选了一张
+        store.add_pick("BBB_2", "BBB_2", None);
+        let written = job.write();
+        assert!(store.finish_flush(job.rev(), written));
+        assert!(store.is_dirty(), "写盘期间的新选牌还没落盘");
+        let text = std::fs::read_to_string(&file).expect("读回");
+        assert!(text.contains("AAA_1") && !text.contains("BBB_2"), "{text}");
+        assert!(store.flush());
+        assert!(!store.is_dirty());
+        assert!(matches!(store.begin_flush(), ArenaFlushStep::Clean));
+        let text = std::fs::read_to_string(&file).expect("读回");
+        assert!(text.contains("BBB_2"), "{text}");
     }
 }

@@ -31,6 +31,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { forbiddenBundlePaths } from './lib/bundleGuard.mjs';
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 
@@ -212,6 +213,14 @@ function main() {
     throw new Error(
       `装配后仍有解析不到的相对 import（Tauri 资产协议会 404）:\n  ${missing.join('\n  ')}`,
     );
+  }
+
+  // 禁止进包（IR2-H-16）：frontendDist 整棵进安装包，测试夹具 / 测试文件 / sourcemap 混进来要在构建期红
+  const forbidden = forbiddenBundlePaths(
+    walk(nextRoot).map((f) => path.relative(nextRoot, f).replaceAll('\\', '/')),
+  );
+  if (forbidden.length) {
+    throw new Error(`dist/tauri 混进了不该进安装包的文件:\n  ${forbidden.join('\n  ')}`);
   }
 
   publishStage(nextRoot, stageRoot);

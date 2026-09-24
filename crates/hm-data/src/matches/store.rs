@@ -439,6 +439,102 @@ fn inherit_unknown_fields(target: &mut MatchRecord, existing: &MatchRecord) {
     }
 }
 
+/// 卡组战绩的整数化投影（IR2-H-02）：按修订号建一次（O(活动集)，每个卡组码只解一次指纹），
+/// 之后每套卡组的统计只剩整数比较。
+///
+/// 卡组库 200 套 × 活动集 2000 条：旧实现每套卡组一次 IPC、每次都在 matches 锁内全扫活动集，
+/// 逐行克隆卡组码与指纹串（O(D×M) 次小字符串分配），而一局落库就把 64 条的结果缓存整份清空。
+#[derive(Debug, Default)]
+struct DeckStatsIndex {
+    /// 牌表键（指纹，解不出时是卡组码原文）→ 编号（从 1 起；0 = 该局没有卡组码）
+    list_ids: std::collections::HashMap<String, u32>,
+    /// 卡组名（去首尾空白）→ 编号（从 1 起；0 = 没有名字）
+    name_ids: std::collections::HashMap<String, u32>,
+    /// 对手职业（缺省记 `_`）→ 编号；编号即 `opps` 的下标
+    opp_ids: std::collections::HashMap<String, u32>,
+    opps: Vec<String>,
+    /// 活动集里每条非战棋 / 佣兵记录，保持原顺序（`by_opp` 的插入序与逐行扫描一致）
+    rows: Vec<DeckStatsRow>,
+}
+
+/// [`DeckStatsIndex`] 的一行。
+#[derive(Debug, Clone, Copy)]
+struct DeckStatsRow {
+    list: u32,
+    name: u32,
+    opp: u32,
+    /// `WON` / `LOST` / `TIED` / 其它（只计总场次）
+    result: &'static str,
+}
+
+/// 一次「同名 ∪ 同牌表」聚合的结果。
+#[derive(Debug, Default)]
+struct DeckStatsAgg {
+    bucket: MatchSummaryBucket,
+    by_opp: IndexMap<String, MatchSummaryBucket>,
+    by_name_count: i64,
+}
+
+/// 字符串 → 从 1 起的编号（0 留给「没有」）。
+fn intern_deck_key(map: &mut std::collections::HashMap<String, u32>, key: String) -> u32 {
+    let next = u32::try_from(map.len() + 1).unwrap_or(u32::MAX);
+    *map.entry(key).or_insert(next)
+}
+
+/// 结果串归一到四种（与 [`add_summary_result`] 的分支一一对应）。
+fn deck_result_tag(result: &str) -> &'static str {
+    match result {
+        "WON" => "WON",
+        "LOST" => "LOST",
+        "TIED" => "TIED",
+        _ => "",
+    }
+}
+
+impl DeckStatsIndex {
+    fn opp_id(&mut self, opp: &str) -> u32 {
+        if let Some(id) = self.opp_ids.get(opp) {
+            return *id;
+        }
+        let id = u32::try_from(self.opps.len()).unwrap_or(u32::MAX);
+        self.opps.push(opp.to_string());
+        self.opp_ids.insert(opp.to_string(), id);
+        id
+    }
+
+    /// 「同名 ∪ 同牌表」聚合：语义逐条对齐旧的逐行扫描（同牌表优先；只靠名字命中的计入 `by_name_count`）。
+    fn query(&self, list_key: &str, name: &str) -> DeckStatsAgg {
+        let list = if list_key.is_empty() {
+            None
+        } else {
+            self.list_ids.get(list_key).copied()
+        };
+        let name = if name.is_empty() {
+            None
+        } else {
+            self.name_ids.get(name).copied()
+        };
+        let mut out = DeckStatsAgg::default();
+        if list.is_none() && name.is_none() {
+            return out;
+        }
+        for row in &self.rows {
+            let same_list = list.is_some_and(|id| row.list == id);
+            let same_name = name.is_some_and(|id| row.name == id);
+            if !same_list && !same_name {
+                continue;
+            }
+            if !same_list {
+                out.by_name_count += 1;
+            }
+            add_summary_result(&mut out.bucket, row.result);
+            let opp = self.opps.get(row.opp as usize).map_or("_", String::as_str);
+            add_summary_result(out.by_opp.entry(opp.to_string()).or_default(), row.result);
+        }
+        out
+    }
+}
+
 /// 范围里的一条：活动集下标或归档缓存下标（按引用筛选，只有结果页才克隆，B4-02）。
 #[derive(Debug, Clone, Copy)]
 enum Slot {
@@ -463,6 +559,10 @@ pub struct MatchStore {
     revision: u64,
     summary_cache: IndexMap<String, MatchSummary>,
     deck_stats_cache: IndexMap<String, DeckStats>,
+    /// 卡组战绩的整数化投影（IR2-H-02）：按修订号建一次，[`MatchStore::bump_revision`] 作废
+    deck_stats_index: Option<DeckStatsIndex>,
+    /// 投影真正建过几次（回归测试：一次修订内 200 套卡组只建一次）
+    deck_stats_index_builds: u64,
     archive_cache: Option<ArchiveCache>,
     archive_index_cache: Option<MatchArchiveIndex>,
     fingerprint_cache: IndexMap<String, Option<String>>,
@@ -611,6 +711,8 @@ impl MatchStore {
             revision: 0,
             summary_cache: IndexMap::new(),
             deck_stats_cache: IndexMap::new(),
+            deck_stats_index: None,
+            deck_stats_index_builds: 0,
             archive_cache: None,
             archive_index_cache: None,
             fingerprint_cache: IndexMap::new(),
@@ -753,6 +855,13 @@ impl MatchStore {
         }
     }
 
+    /// 内容修订号：任何一次写入（追加 / 合并 / 补录 / 笔记 / 回填 / 清空 / 归档滚动）都 +1。
+    /// hm-app 的派生视图（对阵矩阵，IR2-H-05）据此记忆化。
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// issues 的变更计数：没变就不必再克隆（hm-app 的存档问题快照据此发布，B4-02）。
     #[must_use]
     pub fn issues_revision(&self) -> u64 {
@@ -805,6 +914,7 @@ impl MatchStore {
         self.revision += 1;
         self.summary_cache.clear();
         self.deck_stats_cache.clear();
+        self.deck_stats_index = None;
         // 归档缓存按文件字节数自失效，这里不必清；清空战绩走 clear_all 显式重置
     }
 
@@ -1481,56 +1591,22 @@ impl MatchStore {
         if let Some(cached) = self.deck_stats_cache.get(&cache_key) {
             return cached.clone();
         }
-        let mut by_opp: IndexMap<String, MatchSummaryBucket> = IndexMap::new();
-        let mut bucket = MatchSummaryBucket::default();
-        let mut by_name_count = 0i64;
-        if !list_key.is_empty() || !name.is_empty() {
-            // 先把本次要用到的指纹算好（避免遍历时可变借用 self）
-            let codes: Vec<String> = self
-                .records
-                .iter()
-                .filter(|r| !hm_core::game_type::is_deckless_type(r.game_type.as_deref()))
-                .filter_map(|r| r.deck_code.clone())
-                .filter(|c| !c.is_empty())
-                .collect();
-            let mut resolved: IndexMap<String, String> = IndexMap::new();
-            for c in codes {
-                if !resolved.contains_key(&c) {
-                    let fp = self
-                        .deck_list_fingerprint_memo(&c)
-                        .unwrap_or_else(|| c.clone());
-                    resolved.insert(c, fp);
-                }
-            }
-            for record in &self.records {
-                // IR2-I-01：战棋 / 佣兵不用构筑卡组，旧记录里带的码 / 名是上一局构筑残留的
-                if hm_core::game_type::is_deckless_type(record.game_type.as_deref()) {
-                    continue;
-                }
-                let rec_key = record
-                    .deck_code
-                    .as_deref()
-                    .filter(|c| !c.is_empty())
-                    .and_then(|c| resolved.get(c).cloned())
-                    .unwrap_or_default();
-                let same_list = !list_key.is_empty() && rec_key == list_key;
-                let same_name =
-                    !name.is_empty() && record.deck_name.as_deref().unwrap_or("").trim() == name;
-                if !same_list && !same_name {
-                    continue;
-                }
-                if !same_list {
-                    by_name_count += 1;
-                }
-                add_summary_result(&mut bucket, &record.result);
-                let opp = record
-                    .opp_class
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("_");
-                add_summary_result(by_opp.entry(opp.to_string()).or_default(), &record.result);
-            }
-        }
+        // IR2-H-02：整数化投影按修订号建一次，之后每套卡组只剩整数比较（旧实现每套卡组都全扫活动集、
+        // 逐行克隆卡组码与指纹串）
+        let agg = if list_key.is_empty() && name.is_empty() {
+            DeckStatsAgg::default()
+        } else {
+            self.ensure_deck_stats_index();
+            self.deck_stats_index
+                .as_ref()
+                .map(|index| index.query(&list_key, &name))
+                .unwrap_or_default()
+        };
+        let DeckStatsAgg {
+            bucket,
+            by_opp,
+            by_name_count,
+        } = agg;
         let out = DeckStats {
             scope: "active",
             active_limit: MATCH_ACTIVE_RECORDS_MAX as i64,
@@ -1548,6 +1624,63 @@ impl MatchStore {
         }
         self.deck_stats_cache.insert(cache_key, out.clone());
         out
+    }
+
+    /// 建 [`DeckStatsIndex`]（本修订内还没建过时）。
+    fn ensure_deck_stats_index(&mut self) {
+        if self.deck_stats_index.is_some() {
+            return;
+        }
+        // 先投影出要用的列：卡组码要进指纹记忆化（可变借用 self），遍历记录时不能同时借
+        type Raw = (Option<String>, Option<String>, String, &'static str);
+        let raw: Vec<Raw> = self
+            .records
+            .iter()
+            // IR2-I-01：战棋 / 佣兵不用构筑卡组，旧记录里带的码 / 名是上一局构筑残留的
+            .filter(|r| !hm_core::game_type::is_deckless_type(r.game_type.as_deref()))
+            .map(|r| {
+                (
+                    r.deck_code.clone().filter(|c| !c.is_empty()),
+                    r.deck_name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|n| !n.is_empty())
+                        .map(str::to_owned),
+                    r.opp_class
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("_")
+                        .to_owned(),
+                    deck_result_tag(&r.result),
+                )
+            })
+            .collect();
+        let mut index = DeckStatsIndex::default();
+        for (code, name, opp, result) in raw {
+            let list = match code {
+                Some(code) => {
+                    let key = self.deck_list_fingerprint_memo(&code).unwrap_or(code);
+                    intern_deck_key(&mut index.list_ids, key)
+                }
+                None => 0,
+            };
+            let name = name.map_or(0, |n| intern_deck_key(&mut index.name_ids, n));
+            let opp = index.opp_id(&opp);
+            index.rows.push(DeckStatsRow {
+                list,
+                name,
+                opp,
+                result,
+            });
+        }
+        self.deck_stats_index = Some(index);
+        self.deck_stats_index_builds += 1;
+    }
+
+    /// 卡组战绩投影真正建过几次（IR2-H-02：一次修订内不论查多少套卡组都只建一次）。
+    #[must_use]
+    pub fn deck_stats_index_builds(&self) -> u64 {
+        self.deck_stats_index_builds
     }
 
     /* ─────────────────────────── 写 ─────────────────────────── */
@@ -2882,6 +3015,86 @@ mod tests {
         );
         assert_eq!(summary.bg.games, 1);
         assert_eq!(summary.bg_duo.as_ref().map(|b| b.games), Some(1));
+    }
+
+    /// 计数指纹器（IR2-H-02）：数一共解了几次卡组码。
+    #[derive(Debug, Default)]
+    struct CountingFingerprint(std::sync::atomic::AtomicUsize);
+
+    impl crate::matches::DeckFingerprint for CountingFingerprint {
+        fn fingerprint(&self, deck_code: &str) -> Option<String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(format!("fp:{deck_code}"))
+        }
+    }
+
+    /// IR2-H-02：卡组库 200 套——一次修订内只建一次整数化投影、每个卡组码只解一次指纹（旧实现每套
+    /// 卡组都全扫活动集、逐行克隆卡组码与指纹串）；口径与逐行扫描相同（同名 ∪ 同牌表、按对手职业分桶）。
+    /// 落库一局后投影作废、重建一次，已解过的码不再解。
+    #[test]
+    fn deck_stats_for_many_decks_build_one_index_per_revision() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let counter = Arc::new(CountingFingerprint::default());
+        let fingerprint: Arc<dyn crate::matches::DeckFingerprint> = counter.clone();
+        let mut store = MatchStore::open(
+            &dir.path().join("matches.json"),
+            MatchStoreOptions {
+                fingerprint: Some(fingerprint),
+                ..opts()
+            },
+        );
+        for i in 0..400_i64 {
+            let mut r = rec_json(i + 1);
+            r["deckCode"] = json!(format!("CODE{}", i % 200));
+            r["deckName"] = json!(format!("卡组{}", i % 200));
+            r["oppClass"] = json!(if i % 2 == 0 { "MAGE" } else { "DRUID" });
+            r["result"] = json!(if i % 3 == 0 { "LOST" } else { "WON" });
+            store.append(&r).expect("落库");
+        }
+        let builds = store.deck_stats_index_builds();
+        let all: Vec<DeckStats> = (0..200)
+            .map(|d| store.deck_stats(&format!("CODE{d}"), Some(&format!("卡组{d}"))))
+            .collect();
+        assert_eq!(
+            store.deck_stats_index_builds(),
+            builds + 1,
+            "200 套只建一次投影"
+        );
+        assert_eq!(
+            counter.0.load(std::sync::atomic::Ordering::Relaxed),
+            200,
+            "每个卡组码只解一次指纹"
+        );
+        assert_eq!(all.iter().map(|s| s.total).sum::<i64>(), 400);
+        // 第 0 套：i = 0（LOST）与 i = 200（WON），都对法师
+        assert_eq!(
+            (all[0].w, all[0].l, all[0].total, all[0].by_name_count),
+            (1, 1, 2, 0)
+        );
+        assert_eq!(all[0].by_opp.get("MAGE").map(|b| b.total), Some(2));
+        // 同名换了牌表：按名字并进来，计入 by_name_count
+        let mut renamed = rec_json(10_000);
+        renamed["deckCode"] = json!("CODE_OTHER");
+        renamed["deckName"] = json!("卡组1");
+        store.append(&renamed).expect("落库");
+        let d1 = store.deck_stats("CODE1", Some("卡组1"));
+        assert_eq!((d1.total, d1.by_name_count), (3, 1), "{d1:?}");
+        assert_eq!(
+            store.deck_stats_index_builds(),
+            builds + 2,
+            "落库一局重建一次"
+        );
+        let _ = store.deck_stats("CODE2", Some("卡组2"));
+        assert_eq!(
+            store.deck_stats_index_builds(),
+            builds + 2,
+            "同一修订内不再重建"
+        );
+        assert_eq!(
+            counter.0.load(std::sync::atomic::Ordering::Relaxed),
+            201,
+            "已解过的码不再解，只多了新码"
+        );
     }
 
     /// IR2-I-01：旧版本在「同一次启动先构筑后战棋」时，把上一局构筑的卡组码 / 卡组名写进了战棋记录

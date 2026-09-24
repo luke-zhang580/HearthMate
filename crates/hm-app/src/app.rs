@@ -612,6 +612,9 @@ fn spawn_drain_persister(app: &AppHandle) {
             // 5. 今日战绩切片 → session VM（只在这条线程上做，版本号判重不会乱序）
             let rows = sync_session_rows(&ctx, &after_stores);
             if changed || rows {
+                // 版本号刚跳：在持久化线程上、广播锁外把竞技场轮次视图与查表面建好，
+                // 80 ms 之后的那一帧只取现成的 `Arc`（IR2-H-01 / H-06）
+                prewarm_frame_memos(&ctx);
                 broadcast(&handle);
             }
         },
@@ -1959,7 +1962,9 @@ pub fn deliver_frame<R: tauri::Runtime>(
 /// [`serial_frame`] 的产物：广播锁仍持着（投递完再放），外加这一帧与字典。
 #[derive(Debug)]
 pub struct SerialFrame<'a> {
-    pub broadcaster: std::sync::MutexGuard<'a, crate::state::Broadcaster>,
+    /// 广播锁（带秩，IR2-A-08）
+    pub broadcaster:
+        crate::lock_order::Ranked<std::sync::MutexGuard<'a, crate::state::Broadcaster>>,
     pub frame: crate::state::StateFrame,
     /// 字典 JSON（`i18n` 事件载荷）
     pub i18n: std::sync::Arc<str>,
@@ -1969,8 +1974,12 @@ pub struct SerialFrame<'a> {
 
 /// 串行构建一帧（AR-14 / C1-13 / S5）。
 ///
+/// 0. 取锁**之前**先把按版本号记忆化的两份重视图（竞技场轮次视图、查表面）建好
+///    （[`crate::stores::Stores::prewarm_frame_memos`]，IR2-H-01 / H-06）：版本号刚跳时的 O(轮次) /
+///    O(活动集) 重建不再占着广播锁——早先 `get-state`、`renderer-ready` 补发与其它广播全排在它后面；
 /// 1. 取广播锁——所有取 `seq` 的路径都在这把锁上排队；
-/// 2. 锁内采数据面（`Ctx` 锁之外；C1-04 之后 `collect` 只剩记忆化命中，微秒级）；
+/// 2. 锁内采数据面（`Ctx` 锁之外；第 0 步之后只剩记忆化命中。极少数「预热之后、取锁之前版本号又跳了」
+///    的帧在锁内补建一次，换来的是 C1-13 的「新 seq 不带旧数据面」）；
 /// 3. 只取**引擎锁**采对局态（[`EngineFrameInput::collect`]：12 个 VM + `bgPool` 分片 + `hs` 四项）；
 /// 4. 进 `Ctx` 锁**只抄壳层字段并取 `seq`**（[`ShellFrameInput::collect`]，微秒级）；
 /// 5. 两把锁外叠查表、脱敏、序列化（[`compose_frame`]），并把这一帧发布进 FrameHub。
@@ -1985,6 +1994,7 @@ pub struct SerialFrame<'a> {
 ///
 /// 返回时广播锁仍持着：调用方在锁内 `flush` / 投递，投递顺序因此也与 seq 同序。
 pub fn serial_frame(ctx: &AppContext, want_dict: bool) -> SerialFrame<'_> {
+    prewarm_frame_memos(ctx);
     let broadcaster = ctx.broadcaster();
     let data = DataPlane::collect(ctx);
     let engine = EngineFrameInput::collect(ctx.engine());
@@ -2010,6 +2020,14 @@ pub fn serial_frame(ctx: &AppContext, want_dict: bool) -> SerialFrame<'_> {
         i18n,
         dict,
     }
+}
+
+/// 在广播锁外预热按版本号记忆化的重视图（IR2-H-01 / H-06）；命中时只是比一次键。
+///
+/// **不得在广播锁 / 存储锁 / `Ctx` 锁内调**（里头要进 `Ctx` 读开关、再取存储锁构建）。
+pub fn prewarm_frame_memos(ctx: &AppContext) {
+    let cloud_enabled = ctx.with(|c| c.settings.flag("cloudStatsEnabled"));
+    ctx.stores().prewarm_frame_memos(cloud_enabled);
 }
 
 /// `get-state` 的完整快照（含 i18n 字典），经同一条串行路径（AR-14）。
@@ -4396,6 +4414,77 @@ mod tests {
         drop(guard);
         let got = worker.join().expect("构建线程");
         assert_eq!(got, serde_json::json!(bumped), "新 seq 带旧数据面（C1-13）");
+    }
+
+    /// IR2-H-01 ③ / H-06：版本号跳变之后的竞技场轮次视图重建发生在**取广播锁之前**（预热），
+    /// 锁内的数据面只取现成的 `Arc`——旧实现在锁内整份重建，`get-state` / `renderer-ready` 补发 /
+    /// 其它广播全排在后面。计数断言：选秀五抓各重建一次，其中持着广播锁的 0 次。
+    #[test]
+    fn arena_view_rebuild_happens_outside_the_broadcast_lock() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let stores = ctx.stores();
+        stores.with_arena(|a| {
+            a.begin_run(
+                Some("draft:1"),
+                Some(hm_data::clock::system_now_ms()),
+                false,
+            );
+        });
+        stores.bump_arena_revision();
+        drop(super::serial_frame(&ctx, false));
+        let builds = stores.arena_runs_builds();
+        assert!(builds >= 1, "首帧建过一次");
+        for i in 0..5 {
+            stores.with_arena(|a| a.add_pick(&format!("CARD_{i}"), "x", None));
+            stores.bump_arena_revision();
+            drop(super::serial_frame(&ctx, false));
+        }
+        assert_eq!(stores.arena_runs_builds(), builds + 5, "每抓重建一次");
+        assert_eq!(
+            stores.arena_runs_builds_locked(),
+            0,
+            "O(轮次) 的重建不得在广播锁内"
+        );
+    }
+
+    /// IR2-A-08 ④：广播锁排在全部存储锁之前——持着任何存储锁再取广播锁（例如在存储方法里同步推帧），
+    /// debug 构建当场报反序，而不是等真撞上 `A → 广播锁 → A` 的环时整个进程挂死。
+    #[cfg(debug_assertions)]
+    #[test]
+    fn broadcast_lock_under_a_store_lock_panics_in_debug() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let stores = ctx.stores();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            stores.with_matches(|_| drop(ctx.broadcaster()));
+        }));
+        let msg = r
+            .expect_err("持 matches 再取广播锁必须报反序")
+            .downcast::<String>()
+            .map(|s| *s)
+            .unwrap_or_default();
+        assert!(
+            msg.contains("broadcast") && msg.contains("matches"),
+            "{msg}"
+        );
+        // 整条建帧路径同样拦得住（报在它碰到的第一把反序锁上）
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            stores.with_deck_lib(|_| drop(super::serial_frame(&ctx, false)));
+        }));
+        let msg = r
+            .expect_err("持存储锁调 serial_frame 必须报反序")
+            .downcast::<String>()
+            .map(|s| *s)
+            .unwrap_or_default();
+        assert!(msg.contains("[lock-order]"), "{msg}");
+        // 展开时守卫都析构了：记账复原，正序照常建帧
+        drop(super::serial_frame(&ctx, false));
+        // `Ctx` 是叶子：持着它取广播锁同样是反序
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ctx.with(|_| drop(ctx.broadcaster()));
+        }));
+        assert!(r.is_err(), "持 Ctx 取广播锁必须报反序");
     }
 
     fn hot_only_frame() -> crate::state::StateFrame {

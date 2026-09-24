@@ -72,10 +72,13 @@ pub fn pick_arena_cloud_map<'a, T>(
 }
 
 /// 一个模式下的全职业表 + 职业分表。
+///
+/// 两张表都是**借用**（IR2-H-01 / H-04）：旧实现 `by_class` 按值持有，调用方每帧 / 每次重建
+/// 都把「职业 → 卡表」整张深拷贝两份（每职业约 1500–3000 行），只为了选出其中一张。
 #[derive(Debug, Default)]
 pub struct ArenaStatBundle<'a, T> {
     pub global: Option<&'a IndexMap<String, T>>,
-    pub by_class: IndexMap<String, IndexMap<String, T>>,
+    pub by_class: Option<&'a IndexMap<String, IndexMap<String, T>>>,
 }
 
 /// [`pick_arena_stat_bundle`] 的结果。
@@ -116,7 +119,8 @@ pub fn pick_arena_stat_bundle<'a, T>(
     };
     if let Some(ctx) = arena_class_context(hero_class) {
         if let Some(class_map) = bundle
-            .and_then(|b| b.by_class.get(&ctx))
+            .and_then(|b| b.by_class)
+            .and_then(|by_class| by_class.get(&ctx))
             .filter(|m| !m.is_empty())
         {
             return ArenaStatPick {
@@ -1255,9 +1259,10 @@ mod tests {
     fn class_bundle_prefers_class_table() {
         let global = stats_of(&[("A", stat(50.0, 5000.0))]);
         let mage = stats_of(&[("A", stat(60.0, 5000.0))]);
+        let by_class = IndexMap::from([("mage".to_string(), mage)]);
         let ug = ArenaStatBundle {
             global: Some(&global),
-            by_class: IndexMap::from([("mage".to_string(), mage)]),
+            by_class: Some(&by_class),
         };
         let normal = ArenaStatBundle::default();
         let pick = pick_arena_stat_bundle(

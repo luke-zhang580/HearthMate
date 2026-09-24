@@ -8,12 +8,13 @@
 //! | --- | --- |
 //! | 回填 | `archetypes` 读锁里克隆一份原型表（放锁）→ `matches`（逐条判定 + 一次压缩落盘） |
 //! | 历史索引 | `archetypes` 读锁看水位（放锁）→ `matches` 锁内建索引（纯内存，放锁）→ `archetypes` 写锁换上 |
-//! | 对阵矩阵 | `archetypes` 读锁取名字表（放锁）→ `matches` |
+//! | 对阵矩阵 | `matches` 取修订号（放锁）→ `memo` 查（放锁）→ 未命中：`archetypes` 读锁取名字表（放锁）→ `matches` → `memo` 存 |
 //! | 刷新草稿 | `cloud_config` / `cloud` 短持取工作副本 → **锁外出网** → 读写文件都不持锁 |
 //! | 确认 / 撤销 | 锁外读写文件 → `archetypes` 写锁换库（只做 JSON 解析与编译，不做 IO） |
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use indexmap::IndexMap;
@@ -32,7 +33,9 @@ use hm_data::archetypes::refresh::{core_card_candidates, CoreCardCandidate};
 use hm_data::fs::{write_json_atomic, AtomicWriteOptions};
 use hm_data::matches::filter::MatchFilter;
 
-use super::{read_or_recover, read_text_lossy, write_or_recover, StorePaths, Stores};
+use super::{
+    lock_or_recover, read_or_recover, read_text_lossy, write_or_recover, StorePaths, Stores,
+};
 
 /// 刷新草稿里每个云端原型最多取几张核心卡候选（与旧 `npm run refresh-archetypes` 相同）。
 const DRAFT_CORE_LIMIT: usize = 8;
@@ -129,6 +132,9 @@ impl Stores {
     }
 
     /// `get-archetype-matrix` 的业务体：范围与筛选同战绩摘要，行名按当前原型库与界面语言解析。
+    ///
+    /// 记忆化（IR2-H-05 ④）：键 = 战绩存储修订号 + 原型库代际（换库会抬云数据代际）+ 筛选 + 范围 + 语言。
+    /// 每局结束主窗都会重拉一次矩阵，旧实现每次全范围重算（勾「含归档」时扫 1 万条），且在 matches 锁内。
     pub fn archetype_matrix(
         &self,
         filter: &MatchFilter,
@@ -136,6 +142,22 @@ impl Stores {
         lang: &str,
     ) -> ArchetypeMatrix {
         let short = archetype_lang(lang);
+        let key = format!(
+            "{}|{}|{}|{include_archived}|{short}",
+            self.with_matches(|m| m.revision()),
+            self.revisions.cloud_generation.load(Ordering::Relaxed),
+            filter.cache_key(),
+        );
+        let cached = {
+            let memo = lock_or_recover(&self.memo);
+            memo.archetype_matrix
+                .as_ref()
+                .filter(|(k, _)| *k == key)
+                .map(|(_, v)| v.clone())
+        };
+        if let Some(hit) = cached {
+            return hit;
+        }
         let (labels, library) = {
             let db = read_or_recover(&self.archetypes);
             let labels: HashMap<String, ArchetypeLabel> = db
@@ -154,7 +176,16 @@ impl Stores {
         let mut out =
             self.with_matches(|m| m.archetype_matrix(Some(filter), include_archived, &label_of));
         out.library = Some(library);
+        let mut memo = lock_or_recover(&self.memo);
+        memo.archetype_matrix = Some((key, out.clone()));
+        memo.archetype_matrix_builds += 1;
         out
+    }
+
+    /// 对阵矩阵真正重算的次数（IR2-H-05 回归）。
+    #[cfg(test)]
+    pub(crate) fn archetype_matrix_builds(&self) -> u64 {
+        lock_or_recover(&self.memo).archetype_matrix_builds
     }
 }
 
@@ -511,6 +542,30 @@ mod tests {
         assert!(library.count >= 12);
         let en = stores.archetype_matrix(&MatchFilter::default(), false, "en-US");
         assert_eq!(en.rows[0].name, "Attack Druid");
+    }
+
+    /// IR2-H-05 ④：对阵矩阵按（战绩修订号、原型库代际、筛选、范围、语言）记忆化——连续两次同参不重算；
+    /// 落一局、换语言、换范围各重算一次。旧实现每次全范围重算。
+    #[test]
+    fn matrix_is_memoized_until_matches_or_params_change() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        assert!(stores.on_match(&match_rec(1, &DRUID_CORE), true).appended);
+        let filter = MatchFilter::default();
+        let first = stores.archetype_matrix(&filter, false, "zh-CN");
+        let again = stores.archetype_matrix(&filter, false, "zh-CN");
+        assert_eq!(first, again);
+        assert_eq!(stores.archetype_matrix_builds(), 1, "同参第二次不重算");
+        assert!(stores.on_match(&match_rec(2, &["X"]), true).appended);
+        let after = stores.archetype_matrix(&filter, false, "zh-CN");
+        assert_eq!(after.total, 2, "落库后是新数据");
+        assert_eq!(stores.archetype_matrix_builds(), 2);
+        let _ = stores.archetype_matrix(&filter, false, "en-US");
+        assert_eq!(stores.archetype_matrix_builds(), 3, "换语言重算");
+        let _ = stores.archetype_matrix(&filter, true, "en-US");
+        assert_eq!(stores.archetype_matrix_builds(), 4, "换范围重算");
+        let _ = stores.archetype_matrix(&filter, true, "en-US");
+        assert_eq!(stores.archetype_matrix_builds(), 4);
     }
 
     /// 草稿文件 → 确认 → 撤销的整条文件路径（云端那一段在 hm-data 单测里用桩测）。

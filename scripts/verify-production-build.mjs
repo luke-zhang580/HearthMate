@@ -23,6 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readVersionSources, versionMismatches } from './check-versions.mjs';
 import { noticesProblems, THIRD_PARTY_NOTICES } from './gen-third-party-notices.mjs';
+import { forbiddenBundlePaths } from './lib/bundleGuard.mjs';
 import {
   BUILD_TREES,
   expectedProducts,
@@ -131,6 +132,22 @@ const resourceMap = Object.entries(resources).map(([src, dest]) => {
   assert.ok(existsSync(path.join(projectRoot, srcRel)), `bundle.resources 的源不存在: ${src}`);
   return { srcRel, dest: String(dest).replace(/\/+$/, '') };
 });
+// 禁止进包（IR2-H-16）：映射的源 / 包内路径、以及目录型资源下的每个文件，都不得是测试夹具、
+// 测试文件、测试目录或 sourcemap——体积闸只看总量，fixtures/ 误进 resources 时仍在上限以内
+{
+  const candidates = [];
+  for (const { srcRel, dest } of resourceMap) {
+    candidates.push(srcRel, dest);
+    const abs = path.join(projectRoot, srcRel);
+    if (statSync(abs).isDirectory()) candidates.push(...walk(abs).map(rel));
+  }
+  const forbidden = forbiddenBundlePaths(candidates);
+  assert.deepEqual(
+    forbidden,
+    [],
+    `bundle.resources 混进了不该进安装包的文件:\n  ${forbidden.join('\n  ')}`,
+  );
+}
 /** 仓库相对路径 → 打进包里的相对路径（未覆盖返回 null）。 */
 const bundledPathOf = (repoRel) => {
   for (const { srcRel, dest } of resourceMap) {

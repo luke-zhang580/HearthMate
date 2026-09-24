@@ -15,9 +15,10 @@
 //!
 //! 口径与 TS 完全一致：单文件 2 MB × 5 份、写失败连续 5 次即停写、落盘前脱敏。
 //! 与 TS 的差别只有一处并且是刻意的：TS 为了「崩溃时不丢最后几行」做了 300 ms 批量 +
-//! `appendFileSync`；Rust 这里每条直接 append（`std::fs::OpenOptions::append`
-//! 本来就是一次 write(2)，没有 Node 那层 JS↔C++ 往返），省掉批量队列也就没有
-//! 「在途缓冲」可丢。
+//! `appendFileSync`；Rust 这里每条直接写进**常驻的追加句柄**（无用户态缓冲，一条一次
+//! write(2)），省掉批量队列也就没有「在途缓冲」可丢。句柄只在首次写、轮转之后、写失败之后
+//! 重开（IR2-H-15：旧实现每条 `create_dir_all` + open + write + close，注释却写「一次 write(2)」；
+//! Windows 上杀软对每次 open / close 都要扫一遍）。
 
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -576,6 +577,11 @@ pub struct RollingFileLogger {
     clock: fn() -> i64,
     /// 折叠中的消息（按首条时刻从旧到新）
     repeats: Vec<RepeatSlot>,
+    /// 常驻的追加句柄（IR2-H-15）：首次写时打开；轮转 / 关闭 / 写失败时放掉，下次写再开。
+    /// 不套 `BufWriter`：每条仍是一次落到内核的 write，崩溃不丢已写的行。
+    out: Option<fs::File>,
+    /// 打开日志文件的次数（IR2-H-15 回归：连续写不应反复打开）
+    opens: u64,
 }
 
 impl RollingFileLogger {
@@ -608,6 +614,8 @@ impl RollingFileLogger {
             last_error: None,
             clock: now_ms,
             repeats: Vec::new(),
+            out: None,
+            opens: 0,
         }
     }
 
@@ -742,16 +750,37 @@ impl RollingFileLogger {
         }
     }
 
-    fn try_append(&self, bytes: &[u8]) -> std::io::Result<()> {
-        fs::create_dir_all(&self.dir)?;
-        let mut f = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.file())?;
-        f.write_all(bytes)
+    /// 写进常驻句柄；没有句柄（首次 / 轮转后 / 上次失败后）才建目录并打开（IR2-H-15）。
+    /// 写失败时放掉句柄：文件被外部删掉 / 换盘之后下一条重新打开，而不是一直写进旧句柄。
+    fn try_append(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        if self.out.is_none() {
+            fs::create_dir_all(&self.dir)?;
+            let f = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.file())?;
+            self.opens += 1;
+            self.out = Some(f);
+        }
+        let result = match self.out.as_mut() {
+            Some(f) => f.write_all(bytes),
+            None => Ok(()),
+        };
+        if result.is_err() {
+            self.out = None;
+        }
+        result
+    }
+
+    /// 打开过几次日志文件（IR2-H-15：常驻句柄只在首次 / 轮转后 / 写失败后重开）。
+    #[must_use]
+    pub fn opens(&self) -> u64 {
+        self.opens
     }
 
     fn rotate(&mut self) {
+        // 先放句柄：Windows 上开着的文件改不了名
+        self.out = None;
         let plan = rotation_plan(&self.file_name, self.keep);
         // 删不掉就让它被后续 rename 覆盖
         let _ = fs::remove_file(self.dir.join(&plan.drop));
@@ -769,6 +798,7 @@ impl RollingFileLogger {
             self.settle_repeats(now, true);
         }
         self.closed = true;
+        self.out = None;
     }
 
     /// 当前目录里属于本 appender 的文件（新→旧），诊断包据此收集（TS `files()`）。
@@ -1436,6 +1466,37 @@ mod tests {
             text.contains("line after poison"),
             "毒化后的日志行丢了：{text}"
         );
+    }
+
+    /// IR2-H-15：连续写 1000 条只打开一次文件（旧实现每条 `create_dir_all` + open + close）；
+    /// 轮转之后重开一次，写进去的内容照常可读（无用户态缓冲）。
+    #[test]
+    fn consecutive_writes_reuse_one_file_handle() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut lg = RollingFileLogger::with_options(dir.path(), "t.log", 1024 * 1024, 2);
+        assert_eq!(lg.opens(), 0, "构造时不打开");
+        for i in 0..1000 {
+            lg.write(LogLevel::Info, &format!("distinct line {i}"));
+        }
+        assert_eq!(lg.opens(), 1, "1000 条只开一次");
+        let text = std::fs::read_to_string(lg.file()).expect("读日志");
+        assert!(text.contains("distinct line 0") && text.contains("distinct line 999"));
+        // 轮转放掉句柄、下一条重开
+        let mut small = RollingFileLogger::with_options(dir.path(), "r.log", 1024, 2);
+        for i in 0..40 {
+            small.write(LogLevel::Info, &format!("rotate {i} {}", "z".repeat(40)));
+        }
+        let rotated = std::fs::read_dir(dir.path())
+            .expect("读目录")
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("r."))
+            .count();
+        assert!(rotated >= 2, "应已轮转出旧份");
+        // 40 条约 3.3 KB、每份 ≤ 1 KB：约 3 次轮转 → 4 次打开（旧实现 40 次）
+        assert!(small.opens() <= 6, "只在轮转后重开：{}", small.opens());
+        // 关闭后放掉句柄：目录可删
+        small.close();
+        lg.close();
     }
 
     #[test]

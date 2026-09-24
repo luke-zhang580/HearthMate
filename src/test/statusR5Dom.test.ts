@@ -407,6 +407,8 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
         h.show({ ...baseState(), matchesRevision: 7 } as AppState);
         await flush();
         (h.el('.nav-btn[data-tab="matches"]') as unknown as HTMLElement).click();
+        // IR2-H-05：停在别的页签时版本号刷新只标脏，切回战绩页才拉——等这次拉取（失败）落地
+        await flush();
         h.render();
         const variant = (v: string): HTMLElement =>
           h.el(`#matches-empty [data-variant="${v}"]`) as unknown as HTMLElement;

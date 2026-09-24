@@ -250,6 +250,33 @@ test('r6-archive：归档概览——真实调用与去重 / 无归档不占位 
       assert.deepEqual(monthRows(), []);
     });
 
+    await t.test(
+      'IR2-H-05：战绩页签不可见时版本号变化只标脏，不拉分页 / 汇总；切回战绩页补拉一次',
+      async () => {
+        const counts = (): { pages: number; summaries: number } => ({
+          pages: bridge.argsOf('getMatchPage').length,
+          summaries: bridge.argsOf('getMatchSummary').length,
+        });
+        ctx.query<HTMLElement>('.nav-btn[data-tab="status"]').click();
+        await flush();
+        app.render();
+        const before = counts();
+        await bump();
+        await bump();
+        assert.deepEqual(
+          counts(),
+          before,
+          '页签不可见：两次版本号变化都不拉（旧实现各拉一整页 + 汇总 + 矩阵）',
+        );
+        ctx.query<HTMLElement>('.nav-btn[data-tab="matches"]').click();
+        await flush();
+        app.render();
+        const after = counts();
+        assert.equal(after.pages, before.pages + 1, '切回战绩页补拉一次（只一次）');
+        assert.ok(after.summaries > before.summaries, '汇总跟着补');
+      },
+    );
+
     // 战绩摘要等拉取是异步的：关窗前让它们落地，免得回调打到已销毁的文档上
     await flush();
   });
