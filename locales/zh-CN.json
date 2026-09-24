@@ -1685,5 +1685,6 @@
   "session.duoTop1": "Duo 第一 {n}",
   "session.duoTop2": "前二 {n}",
   "session.duoRating": "Duo 分 {n}",
-  "bg.subTavern": "酒馆 {n}"
+  "bg.subTavern": "酒馆 {n}",
+  "arena.statsMissNoData": "暂无云端统计：拉取失败或本卡池还没有样本"
 }

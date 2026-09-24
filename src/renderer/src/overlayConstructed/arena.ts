@@ -32,8 +32,56 @@ function arenaDraftMissReason(state: AppState): string {
   return t('arena.offerWaiting');
 }
 
-/** 舞台只留一枚原因胶囊（`.arena-draft-miss`）：穿透、不占换牌区，配主窗参考榜指引 */
-function renderArenaDraftMiss(stage: HTMLElement, reason: string, fontScale: number): void {
+type ArenaOfferCardStats = {
+  drawnImpact?: number;
+  deckImpact?: number;
+  pickRate?: number;
+  pickRateHighWins?: number;
+  wr?: number;
+  rankScore?: number;
+  packageAvg?: number;
+};
+
+/**
+ * 候选的统计是不是全缺（IR-F-17）：舞台四格（抽到影响 / 对套牌影响 / 选取率 / 6+ 胜选取率）、
+ * 独立窗列表的胜率 / 评分、传说组整组分，一项都没有——云统计关着、拉取失败或本卡池还没有样本。
+ * 这时舞台照画三格全「—」等于什么都没说，改出一枚原因胶囊。
+ */
+function arenaOfferStatsMissing(cards: readonly ArenaOfferCardStats[]): boolean {
+  return (
+    cards.length > 0 &&
+    cards.every(
+      (c) =>
+        ![
+          c.drawnImpact,
+          c.deckImpact,
+          c.pickRate,
+          c.pickRateHighWins,
+          c.wr,
+          c.rankScore,
+          c.packageAvg,
+        ].some((v) => v != null && Number.isFinite(v)),
+    )
+  );
+}
+
+/** 统计全缺的原因：云统计关着 → 指向开关；开着 → 没拉到 / 本池无样本 */
+function arenaStatsMissReason(state: AppState): string {
+  return state.settings.cloudStatsEnabled === false
+    ? t('arena.offerNeedCloud')
+    : t('arena.statsMissNoData');
+}
+
+/**
+ * 舞台只留一枚原因胶囊（`.arena-draft-miss`）：穿透、不占换牌区。
+ * refHint：读不到候选时配主窗「高胜率选牌参考」指引；统计全缺时不配（那张参考榜也吃同一份云统计）。
+ */
+function renderArenaDraftMiss(
+  stage: HTMLElement,
+  reason: string,
+  fontScale: number,
+  refHint = true,
+): void {
   const options = document.getElementById('arena-draft-options');
   if (!options) return;
   ui.arenaDraftPanel?.classList.add('hidden');
@@ -47,7 +95,7 @@ function renderArenaDraftMiss(stage: HTMLElement, reason: string, fontScale: num
   pill.setAttribute('role', 'status');
   pill.append(icon('i-info-f'));
   const text = document.createElement('span');
-  text.textContent = `${reason} · ${t('arena.missRefHint')}`;
+  text.textContent = refHint ? `${reason} · ${t('arena.missRefHint')}` : reason;
   pill.append(text);
   options.append(pill);
 }
@@ -284,6 +332,12 @@ function renderArenaDraftUnderCards(
     options.innerHTML = '';
     return false;
   }
+  // 三张父卡的统计全缺：三格「—」不画了，与 F2-10 同位出一枚原因胶囊（IR-F-17）
+  const live = liveState();
+  if (live && arenaOfferStatsMissing(parents)) {
+    renderArenaDraftMiss(stage, arenaStatsMissReason(live), fontScale, false);
+    return true;
+  }
   ui.arenaDraftPanel?.classList.add('hidden');
   stage.classList.remove('hidden');
   stage.setAttribute('aria-hidden', 'false');
@@ -445,12 +499,19 @@ function renderArenaDraftListPanel(
     head.append(title);
     const status = document.createElement('div');
     status.className = 'state';
-    status.textContent = liveState()!.settings.memoryReaderEnabled
-      ? t('arena.offerWaiting')
-      : t('overlay.arenaDraftNeedMemory');
+    // 与全屏舞台同一套五档原因（IR-F-17）：此前只分「开内存读取 / 等待中」
+    status.textContent = arenaDraftMissReason(liveState()!);
     empty.append(head, status);
     body.append(empty);
     return;
+  }
+  // 候选读到了但统计全缺：牌照常列出（名字 / 费用有用），顶上一行说明为什么没有胜率（IR-F-17）
+  if (arenaOfferStatsMissing(offer.cards)) {
+    const note = document.createElement('div');
+    note.className = 'placeholder arena-draft-miss-note';
+    note.dataset.state = 'info';
+    note.textContent = arenaStatsMissReason(liveState()!);
+    body.append(note);
   }
   for (const p of offer.cards) {
     const row = ui.mkRow({
