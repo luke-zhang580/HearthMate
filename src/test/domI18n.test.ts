@@ -46,7 +46,8 @@ const locale = (lang: string): Record<string, string> =>
 // 及其 .one）= 1779，zh-CN / en-US 各 1779、键集合相同（node 直接数两个 locales 文件所得）。
 // 集成合入 FIX-r5b-rs（Twitch !wr 战棋名次 8 键）后再回填：int/r5 两语种各 1787、键集合相同。
 // FIX-r5c（IR2-G-01）新增 onboard.act.previewClose / onboard.hint.previewOn：两语种各 1789。
-export const EXPECTED_I18N_KEYS = 1789;
+// int/r6 合入 r5 终态后再回填：r6 六包 + r6-archive + r5 收尾修复，两语种各 1801、键集合相同。
+export const EXPECTED_I18N_KEYS = 1801;
 
 /* ───────────────────────── 1. data-i18n 节点无子元素 ───────────────────────── */
 
