@@ -52,9 +52,23 @@ impl Tracker {
     /// `created`：该奥秘有来源（CREATOR）。竞技场里生成的奥秘不一定出自本赛季竞技场池，放宽到狂野。
     #[must_use]
     pub fn secret_pool_format(&self, created: bool) -> CardPoolFormat {
+        self.card_pool_format(created)
+    }
+
+    /// 本局的卡池格式档（B2-05；奥秘池与生成 / 发现池共用一张分支表，IR2-I2-03）。
+    ///
+    /// | 局面 | `generated = false`（卡组里带来的） | `generated = true`（本局生成 / 发现的） |
+    /// | --- | --- | --- |
+    /// | 竞技场 / 地下竞技场 | 本赛季竞技场池 | 狂野（生成池是否也受竞技场池限制未证，⏳，宁多列不漏列） |
+    /// | 乱斗 | 狂野 | 狂野 |
+    /// | `FT_STANDARD` | 标准 | 标准 |
+    /// | `FT_CLASSIC` | 只取 `VANILLA` | 只取 `VANILLA` |
+    /// | 其余（狂野；幻变 `FT_TWIST` 已退役） | 狂野 | 狂野 |
+    #[must_use]
+    pub(crate) fn card_pool_format(&self, generated: bool) -> CardPoolFormat {
         let gt = self.cs.meta.game_type.as_deref();
         if crate::game_type::is_arena_type(gt) {
-            return if created {
+            return if generated {
                 CardPoolFormat::Wild
             } else {
                 CardPoolFormat::Arena

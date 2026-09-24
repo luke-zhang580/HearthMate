@@ -3357,18 +3357,15 @@ impl Tracker {
         self.quality.set(&key, dbf_id, premium);
     }
 
-    /// TS `constructedFormat`。
+    /// TS `constructedFormat`：生成 / 发现池（收藏池生成规则）的格式档。
+    ///
+    /// 与奥秘池共用 `Tracker::card_pool_format` 的分支表，按「本局生成的牌」取：B2-05 当初只改了
+    /// 奥秘池，这里仍把经典模式（`FT_CLASSIC`）当狂野，而狂野池恰好排除 `VANILLA`——经典局里收藏池
+    /// 生成牌的候选一张经典卡都没有（IR2-I2-03）。竞技场照旧放宽到狂野（与有来源奥秘同口径，
+    /// 竞技场生成 / 发现是否受当季竞技场池限制未证）。
     #[must_use]
     pub fn constructed_format(&self) -> CardPoolFormat {
-        let gt = self.cs.meta.game_type.as_deref();
-        if crate::game_type::is_arena_type(gt) || crate::game_type::GameType::TavernBrawl.is(gt) {
-            return CardPoolFormat::Wild;
-        }
-        if self.cs.game.format_type.as_deref() == Some("FT_STANDARD") {
-            CardPoolFormat::Standard
-        } else {
-            CardPoolFormat::Wild
-        }
+        self.card_pool_format(true)
     }
 
     /* ═══════════ Oracle 持有期 ═══════════ */
