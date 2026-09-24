@@ -52,8 +52,8 @@
 //! | `recordingIntentBlocked` | 195 | 退出收尾期拒新 `StartRecord`；改为 `stop()` 直接结束任务，任务结束后没有消费者 |
 //! | `recordingStarting` | 199 | `StartRecord` 响应可能随断线丢失时的「半所有权」；`obws` 的请求在断线时直接 `Err`。所有权与上下沿基准跨重连保留，重连后先按 `GetRecordStatus` 实况收敛所有权（IR-D-08），第一拍再按「此刻是否应在录」补断线期间错过的沿（IR2-J-04，TS 的 `desiredRecording` 收敛同口径） |
 //! | `recordingStartingStopAttempts` | 201 | 上条的有界收敛计数，随之消失 |
-//! | `recordingEndpoint` | 202 | 所有权绑端点；连接换端点时任务整个重启，所有权天然随之失效 |
-//! | `endpointMigration` + `deferConfiguration` + `deferredConfigureTimer` | 204 / 340 / 211 | 「把本应用的录像从旧端点迁到新端点」；改设置即重启任务，不做迁移 |
+//! | `recordingEndpoint` | 202 | 所有权绑端点：换端点时（`obs::apply_retarget`）所有权与上下沿基准清零 |
+//! | `endpointMigration` + `deferConfiguration` + `deferredConfigureTimer` | 204 / 340 / 211 | 「把本应用的录像从旧端点迁到新端点」不做。改设置（地址 / 密码）不重启任务、发 `Retarget` 给它：本端正在录就等这段录像停下再切（IR2-J-14，口径 ①「在录时推迟重建」），没在录立即切；只改「允许远程」连命令都不发 |
 //! | `configureChain` + `configureGeneration` | 209 / 210 | 串行化 configure 的链式 Promise；Rust 侧 configure 是发一条命令给单个任务，天然串行 |
 //! | `reconcilePromise` / `reconcileRequested` / `scheduleRecordingReconcile` | 206 / 207 / 208 | 重入保护与失败重试；对账改为任务主循环里固定节拍（[`obs::OBS_RECONCILE_TICK`]）的一次 `GetRecordStatus`，无重入可能 |
 //! | `settleAndDisconnect` / `orderedStop` | 454 / 467 | 退出前抢在 `StartRecord` 之后插入有序 `StopRecord`；改为 `stop()` 里一次 best-effort `StopRecord` + 超时 |
