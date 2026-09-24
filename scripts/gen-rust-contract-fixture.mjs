@@ -6,7 +6,10 @@
  * - `settings` 沿用夹具里已有的那一段（2026-09-22 之前由 TS `defaultSettings('en-US')` 生成；
  *   TS 主进程归档到 archive/electron-ts 后，设置默认值由 Rust `crates/hm-app/src/settings.rs`
  *   的 `AppSettings::default()` 独占，改动它时按 `cargo test -p hm-app settings` 的结果手工同步
- *   这一段，或直接用 `crates/hm-app/tests/fixtures/ts-default-settings.json` 替换）；
+ *   这一段，或直接用 `crates/hm-app/tests/fixtures/ts-default-settings.json` 替换），再经 `withAnchors`
+ *   给像素位置补上出厂值没有的 `anchor`（饱和覆盖用）。hm-core 的 `default_settings_match_ts` 因此拿
+ *   ts-default-settings.json 对照 Rust 出厂值，`sample_settings_are_defaults_plus_saturated_anchors`
+ *   锁「本段 = 出厂值 + anchor」；
  * - `counters` 由生成物 `src/shared/contract/constructed.ts` 的 `CountersVM` 逐字段铺满（D-1）；
  * - 其余各 VM 手写成「每个可选字段都有值」的饱和样本。
  *

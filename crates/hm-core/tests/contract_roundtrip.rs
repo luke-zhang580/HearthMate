@@ -3,8 +3,9 @@
 //! 两层保护：
 //!
 //! 1. **饱和样本往返**：`tests/fixtures/appstate.sample.json` 由 TS 侧
-//!    `node scripts/gen-rust-contract-fixture.mjs` 生成（`settings` 段直接取自真实的
-//!    `defaultSettings('en-US')`，`counters` 段由生成物 `src/shared/contract/constructed.ts` 的 `CountersVM`
+//!    `node scripts/gen-rust-contract-fixture.mjs` 生成（`settings` 段 = 真实的
+//!    `defaultSettings('en-US')` + 像素位置的可选 `anchor`（D-7，出厂值没有它，饱和样本补一个以覆盖
+//!    该路径，IR-G-11），`counters` 段由生成物 `src/shared/contract/constructed.ts` 的 `CountersVM`
 //!    逐字段铺满，其余 VM 手写成「每个可选字段都有值」）。
 //!    反序列化成 [`AppState`] 再序列化回来，必须与原 JSON **逐字段相等**——
 //!    字段名拼错会被 serde 当未知字段丢掉，往返比对随即变红。
@@ -15,6 +16,11 @@ use hm_core::types::*;
 use serde_json::Value;
 
 const SAMPLE: &str = include_str!("fixtures/appstate.sample.json");
+
+/// TS 侧 `defaultSettings('en-US')` 的冻结产物——与 hm-app `tests/settings_compat.rs` 同一份夹具
+///（生成方式与维护口径见那边的模块头）。
+const TS_DEFAULT_SETTINGS: &str =
+    include_str!("../../hm-app/tests/fixtures/ts-default-settings.json");
 
 /// canonical 比较：`1` 与 `1.0` 视为相等（规格 §2.3 的浮点口径）。
 fn json_eq(a: &Value, b: &Value, path: &str, diffs: &mut Vec<String>) {
@@ -152,11 +158,14 @@ fn counter_modes_cover_all_ids_in_order() {
 }
 
 /// 默认设置必须与 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings` 逐字段一致
-///（夹具里的 settings 段就是从那边导出来的；`lang` 依系统 locale 变化，单独排除）。
+///（`lang` 依系统 locale 变化，单独排除）。
+///
+/// 对照的是 TS 默认设置的冻结产物，不是饱和样本的 settings 段：样本为覆盖 D-7 的可选 `anchor`
+/// 给像素位置补了值（IR-G-11），而出厂值没有 anchor（Rust `anchor: None`、TS `{ x: -1, y: -1 }`，
+/// 首次在可信客户区渲染时才由渲染层迁移回写）。样本与出厂值的关系由下一个用例单独锁。
 #[test]
 fn default_settings_match_ts() {
-    let original: Value = serde_json::from_str(SAMPLE).expect("夹具");
-    let mut ts = original["settings"].clone();
+    let mut ts: Value = serde_json::from_str(TS_DEFAULT_SETTINGS).expect("TS 默认设置夹具");
     let mut rs = serde_json::to_value(AppSettings::default()).expect("序列化");
     // TS 夹具用 'en-US' 生成（defaultSettings 按 OS locale 选），Rust 的 Default 取 zh-CN
     ts["lang"] = Value::Null;
@@ -166,6 +175,36 @@ fn default_settings_match_ts() {
     assert!(
         diffs.is_empty(),
         "默认设置与 TS 不一致：\n{}",
+        diffs.join("\n")
+    );
+}
+
+/// 饱和样本的 settings 段 = 出厂值 + 像素位置的 `anchor`（`gen-rust-contract-fixture.mjs` 的
+/// `withAnchors`），除此之外一个值都不许漂：否则样本往返测的就不是用户真拿到的那套设置。
+#[test]
+fn sample_settings_are_defaults_plus_saturated_anchors() {
+    let original: Value = serde_json::from_str(SAMPLE).expect("夹具");
+    let mut sample = original["settings"].clone();
+    let mut anchored = Vec::new();
+    for (key, value) in sample.as_object_mut().expect("settings 段是对象") {
+        if let Some(pos) = value.as_object_mut() {
+            if pos.remove("anchor").is_some() {
+                anchored.push(key.clone());
+            }
+        }
+    }
+    assert!(
+        !anchored.is_empty(),
+        "饱和样本的像素位置一个 anchor 都没有：D-7 的可选字段没被往返覆盖"
+    );
+    let mut ts: Value = serde_json::from_str(TS_DEFAULT_SETTINGS).expect("TS 默认设置夹具");
+    ts["lang"] = Value::Null;
+    sample["lang"] = Value::Null;
+    let mut diffs = Vec::new();
+    json_eq(&ts, &sample, "settings", &mut diffs);
+    assert!(
+        diffs.is_empty(),
+        "饱和样本的 settings 段（剔除 {anchored:?} 的 anchor 后）与出厂值不一致：\n{}",
         diffs.join("\n")
     );
 }
