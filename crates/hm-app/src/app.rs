@@ -186,6 +186,8 @@ fn apply_fresh_install_lang(settings: &mut SettingsStore, os_locale: &str) {
 
 /// 启动主链路（TS `onAppReady`）。任何一步失败都降级，不 panic。
 pub fn boot(app: &AppHandle, smoke: bool) {
+    // 分段耗时进 `[boot]` 日志（IR2-H-09：setup 在事件循环之前同步跑，WebView2 要等它返回才开始导航）
+    let started = std::time::Instant::now();
     let paths = resolve_paths(app);
     // 1. 日志（`run()` 已在建 Builder 之前装好，EN-07；这里拿回同一个句柄）
     let logger = crate::logging::init_logging_once(Some(paths.logs.clone()));
@@ -224,10 +226,12 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     // 4. 数据层存储（bootStores 顺序；坏档走 .corrupt-* 并记进 hs.storeIssues）
     let user_data_for_integrations = paths.user_data.clone();
     let snapshot = crate::stores::SettingsSnapshot::of(&settings);
+    let stores_started = std::time::Instant::now();
     let stores = crate::stores::Stores::open(
         crate::stores::StorePaths::new(&paths.user_data, &bundled_data_dir(app)),
         &snapshot,
     );
+    let stores_ms = stores_started.elapsed().as_millis();
     if let Some(notice) = restore_notice {
         stores.set_restore_notice(notice);
     }
@@ -255,7 +259,9 @@ pub fn boot(app: &AppHandle, smoke: bool) {
 
     // 5.5 卡库与对局引擎（卡库本体在 `Stores`，这里只取一份快照）
     tracing::debug!("[boot] 对局引擎");
+    let engine_started = std::time::Instant::now();
     install_engine(app);
+    let engine_ms = engine_started.elapsed().as_millis();
     // 落库链的单一持久化线程（AR-08）：`--replay` 也要走它，故在重放之前起
     spawn_drain_persister(app);
     maybe_replay(app);
@@ -278,7 +284,10 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         tracing::warn!("[boot] 自启：{e}");
     }
     apply_start_visibility(app);
-    tracing::info!("[boot] 第一阶段就绪（窗口 / 托盘 / 热键 / 自启）");
+    tracing::info!(
+        "[boot] 第一阶段就绪（窗口 / 托盘 / 热键 / 自启），用时 {} ms（存储 {stores_ms} ms、卡库与引擎 {engine_ms} ms）",
+        started.elapsed().as_millis()
+    );
 }
 
 /// 第二阶段（`RunEvent::Ready`，即事件循环已经跑起来之后）：悬浮层、独立面板、常驻服务。
@@ -303,20 +312,13 @@ pub fn boot_runtime(app: &AppHandle) {
         return;
     }
 
-    // 6. 悬浮层与独立面板
+    let started = std::time::Instant::now();
+    // 6. 悬浮层（主线程上建，建完即可下发穿透态）
     tracing::debug!("[boot] 悬浮层");
     crate::overlay::update_overlay_visibility(app);
-    tracing::debug!("[boot] 独立面板");
-    if let Err(e) = crate::windows::sync_extra_windows(app) {
-        tracing::warn!("[boot] 独立面板：{e}");
-    }
 
-    // 7. 常驻服务
+    // 7. 常驻服务：这里只起线程 / 排任务（都是非阻塞的 spawn）
     tracing::debug!("[boot] 常驻服务");
-    // log.config 读改写在 `Ctx` 锁外，结论回锁落账（C1-06）
-    let log_config = crate::log_config::run_hs_log_config(smoke);
-    let now = crate::logging::now_ms();
-    ctx.with(|c| crate::log_config::apply_hs_log_config(c, log_config, now));
     // 日志轮询 / 内存读取 / 引擎定时器
     crate::watcher::spawn_log_watcher(app);
     crate::engine::spawn_engine_timers(app);
@@ -326,16 +328,18 @@ pub fn boot_runtime(app: &AppHandle) {
     crate::clipboard::sync_clipboard_watch(app);
     spawn_hs_process_check(app);
     crate::update::schedule_update_check(app);
-    // 上次退出时 spill 的战绩重投（`Stores::on_match` 的接线此刻已完成）
-    let replayed = ctx.stores().replay_pending_matches();
-    if replayed > 0 {
-        tracing::info!("[boot] 重投上次未落库的战绩 {replayed} 条");
-    }
+    // 上次退出时 spill 的战绩重投（`Stores::on_match` 的接线此刻已完成）：交持久化线程，与落库链
+    // 同一条 FIFO，投完由它广播（IR2-H-09：旧实现在这个回调里逐条 WAL fsync，主窗 / 托盘跟着卡住）
+    schedule_pending_replay(app);
     crate::stores::spawn_store_tasks(app);
-    if let Err(e) = crate::integrations::host::sync(app) {
-        tracing::warn!("[boot] 集成同步：{e}");
-    }
-    tracing::info!("[boot] 就绪");
+    // 文件 IO 与建窗挪出 Ready 回调（IR2-H-09）：log.config 读改写、独立面板建窗（每扇一个 webview）、
+    // 集成同步（读凭据管理器）都在阻塞池里做，事件循环先把主窗与悬浮层亮出来
+    let background = app.clone();
+    tauri::async_runtime::spawn_blocking(move || boot_runtime_background(&background, smoke));
+    tracing::info!(
+        "[boot] 就绪（Ready 回调用时 {} ms）",
+        started.elapsed().as_millis()
+    );
     broadcast(app);
     // 主窗在 tauri.conf 里 visible=false，等事件循环 Ready 后再 show：
     // 建窗阶段就 visible 会在 WebView 导航完成前闪一帧空白。
@@ -344,6 +348,59 @@ pub fn boot_runtime(app: &AppHandle) {
     if !start_hidden_now(&ctx) {
         crate::windows::show_main_window(app);
     }
+}
+
+/// 第二阶段里挪出事件循环主线程的那一半（IR2-H-09）：独立面板建窗（从阻塞线程建窗由 Tauri 转交
+/// 主线程，主线程此刻空着）、`log.config` 自检（读改写炉石配置）、三个集成的同步。做完广播一次。
+fn boot_runtime_background(app: &AppHandle, smoke: bool) {
+    let started = std::time::Instant::now();
+    tracing::debug!("[boot] 独立面板");
+    if let Err(e) = crate::windows::sync_extra_windows(app) {
+        tracing::warn!("[boot] 独立面板：{e}");
+    }
+    // log.config 读改写在 `Ctx` 锁外，结论回锁落账（C1-06）
+    let log_config = crate::log_config::run_hs_log_config(smoke);
+    let now = crate::logging::now_ms();
+    if let Some(ctx) = app.try_state::<AppContext>() {
+        ctx.with(|c| crate::log_config::apply_hs_log_config(c, log_config, now));
+    }
+    if let Err(e) = crate::integrations::host::sync(app) {
+        tracing::warn!("[boot] 集成同步：{e}");
+    }
+    tracing::info!(
+        "[boot] 后台启动项完成，用时 {} ms",
+        started.elapsed().as_millis()
+    );
+    broadcast(app);
+}
+
+/// 上次退出时 spill 的战绩重投（IR2-H-09）：排进持久化线程（与落库链同一条 FIFO，投完由它广播）；
+/// 线程不在时退到阻塞池。重投本身逐条 `append_unique` → WAL `sync_all`，不能在事件循环主线程上做。
+fn schedule_pending_replay(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let stores = ctx.stores();
+    let job: crate::drain::PersistJob = Box::new(move || {
+        let replayed = stores.replay_pending_matches();
+        if replayed > 0 {
+            tracing::info!("[boot] 重投上次未落库的战绩 {replayed} 条");
+        }
+        replayed > 0
+    });
+    let job = match app.try_state::<crate::drain::DrainPersister>() {
+        Some(persister) => match persister.run_job(job) {
+            Ok(()) => return,
+            Err(job) => job,
+        },
+        None => job,
+    };
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if job() {
+            broadcast(&handle);
+        }
+    });
 }
 
 /// 冷启动装卡库并把 [`crate::engine::Engine`] 换进上下文（TS `bootStores` + `bootTracker`）。
@@ -3127,6 +3184,54 @@ mod tests {
             "改回自动探测：拒绝原因消失"
         );
         assert_eq!(ctx.with(|c| c.onboard.hs_path_reject), None);
+    }
+
+    /// IR2-H-09 接线守卫：`RunEvent::Ready` 回调（事件循环主线程）里不再同步做待写队列重投（逐条
+    /// fsync）、`log.config` 读改写、独立面板建窗与集成同步——重投交持久化线程，其余进阻塞池；
+    /// `setup()` 里的分段耗时进日志。
+    #[test]
+    fn ready_callback_keeps_file_io_and_panel_creation_off_the_main_thread() {
+        let src = include_str!("app.rs");
+        let body = |head: &str| {
+            src.split(head)
+                .nth(1)
+                .and_then(|s| s.split("\n}\n").next())
+                .unwrap_or_else(|| panic!("找不到 {head}"))
+        };
+        let ready = body("pub fn boot_runtime(app: &AppHandle) {");
+        for forbidden in [
+            "replay_pending_matches(",
+            "run_hs_log_config(",
+            "sync_extra_windows(",
+            "integrations::host::sync(",
+        ] {
+            assert!(
+                !ready.contains(forbidden),
+                "Ready 回调里直接做了 {forbidden}"
+            );
+        }
+        assert!(ready.contains("schedule_pending_replay(app);"));
+        assert!(
+            ready.contains("spawn_blocking(move || boot_runtime_background(&background, smoke))")
+        );
+        let replay = body("fn schedule_pending_replay(app: &AppHandle) {");
+        assert!(
+            replay.contains("persister.run_job(job)"),
+            "重投要交持久化线程"
+        );
+        let background = body("fn boot_runtime_background(app: &AppHandle, smoke: bool) {");
+        for step in [
+            "crate::windows::sync_extra_windows(app)",
+            "crate::log_config::run_hs_log_config(smoke)",
+            "crate::integrations::host::sync(app)",
+        ] {
+            assert!(background.contains(step), "后台启动项缺 {step}");
+        }
+        let boot = body("pub fn boot(app: &AppHandle, smoke: bool) {");
+        assert!(
+            boot.contains("started.elapsed().as_millis()"),
+            "setup 分段耗时要进日志"
+        );
     }
 
     /// IR2-D-03：主窗收在托盘里（没有任务栏按钮）时「我方回合」改闪炉石窗口；主窗在任务栏上照旧闪主窗；
