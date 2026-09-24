@@ -11,6 +11,13 @@
 //!    [`no_bg_case_carries_simulation_keys`] 锁住金标与 Rust 产出两侧都不再出现 `sim*` 键。
 //! 2. **构筑上下文自己从事件流推。** 不读 `vm.json.game`——那会让对拍变成拿答案凑输入。
 //!    推导逻辑见 [`hm_golden::power::ConstructedStub`]，取舍写在那里。
+//!
+//! # 本文件对拍的是副本入口，不护生产（IR2-B-02 / C2-12 ①）
+//!
+//! 这里经 `ConstructedStub::feed` → `BgOps::handle_game_event` 喂事件；生产不走这条入口，
+//! 而是 `Tracker` 经 `bg/tracker_bridge.rs` 驱动同一个 `BgOps`。两条入口的事件分派与构筑上下文
+//! 都可能分叉——**生产的战棋 VM 以 `tests/tracker_vm.rs`（走真 `Tracker`）为准**，本文件红而
+//! `tracker_vm` 绿时先查副本入口，不要为了让本文件变绿去改生产。
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -127,72 +127,12 @@ type ArenaOfferCardVM = import('../../shared/contract/index.js').ArenaOfferCard;
 
 type ArenaOfferVM = import('../../shared/contract/index.js').ArenaOfferVM;
 
-interface ArenaPickVM {
-  cardId: string;
-  name: string;
-  cost: number;
-  wr?: number;
-  /** 当前 wr 指标的样本量（宿主序列化自 ArenaOfferCard.n） */
-  n?: number;
-  wrKind?: 'deck' | 'drawn';
-  wrLowerBound?: number;
-  deckAdj?: number;
-  rankScore?: number;
-  pickRate?: number;
-  synergies?: string[];
-}
+/* ---- IR2-A-04 / IR2-C-05：竞技场轮次行与卡组战绩改由 Rust 契约生成（此前这里手写，`statsContext` 已漂移） ---- */
+type ArenaPickVM = import('../../shared/contract/index.js').ArenaOfferCard;
 
-interface ArenaRunVM {
-  id: string;
-  startTs: number;
-  heroCardId?: string;
-  heroName?: string;
-  picks: ArenaPickVM[];
-  done?: boolean;
-  mode?: 'normal' | 'underground';
-  /** 赛制（D-15）：宿主按轮次模式 / 对局 gameType / 战绩定出的普通或地下，决定 W-L 判色与赛季分列 */
-  format?: 'normal' | 'underground';
-  /** 实际使用的云统计模式；缺失表示没有跨模式回退。 */
-  statsMode?: 'normal' | 'underground';
-  wins: number;
-  losses: number;
-  /** 本地三选一投影套分均值；无评分缺省 */
-  score?: number;
-  /** 地下竞技场重抽（redraft）进行中 */
-  redrafting?: boolean;
-  /** 权威卡组快照；旧存档可缺省。 */
-  deck?: { cardId: string; count: number }[];
-  /** 当前三选一评分（仅进行中且内存读到候选） */
-  offer?: ArenaOfferVM;
-  /** 进行中 run 的云端高胜率参考（职业+中立，按 wr 降序最多 30） */
-  refCards?: {
-    cardId: string;
-    name: string;
-    cost: number;
-    klass: string;
-    wr: number;
-    /** 当前 wr 指标的样本量 */
-    n: number;
-    /** 当前模式中被提供的次数（牌池合法性依据） */
-    offeredN: number;
-    pickRate?: number;
-    /** wr 取值来源：deckWr 优先于 drawnWr */
-    wrKind?: 'deck' | 'drawn';
-  }[];
-  /**
-   * 开局码里的备牌区（IR2-I-08）：只列主人仍在牌表里的条目；宿主已补卡名 / 费用 / 主人名。
-   * `mergeCopies` 只在「组卡时并入牌库」类（指挥官贝阿特丽克丝）出现：每张并入的份数
-   */
-  sideboards?: {
-    ownerCardId: string;
-    ownerName: string;
-    cardId: string;
-    name: string;
-    cost: number;
-    count: number;
-    mergeCopies?: number;
-  }[];
-}
+type ArenaRunVM = import('../../shared/contract/index.js').ArenaRunRow;
+
+type DeckStatsReply = import('../../shared/contract/index.js').DeckStatsReply;
 
 type AppState = import('../../shared/contract/index.js').AppState;
 
@@ -206,84 +146,20 @@ type SearchCardsReply = import('../../shared/contract/index.js').SearchCardsRepl
 type HeroDbfReply = import('../../shared/contract/index.js').HeroDbfReply;
 type ArchiveSummaryReply = import('../../shared/contract/index.js').ArchiveSummaryReply;
 
-/* ---- WP-4A（PR-02 / PR-01）：对阵矩阵与应用内刷新原型库（IPC 返回形状，定义在 hm-data） ---- */
+/* ---- WP-4A（PR-02 / PR-01）：对阵矩阵与应用内刷新原型库（IR2-C-05 起由 Rust 契约 `hm_core::ipc` 生成） ---- */
+type ArchetypeLibraryVM = import('../../shared/contract/index.js').ArchetypeLibraryInfo;
 
-/** 当前生效的原型库：来源（随包 / 用户手工 / 应用内刷新）、条目数、标注补丁号 */
-interface ArchetypeLibraryVM {
-  origin: 'none' | 'bundled' | 'user' | 'refreshed';
-  count: number;
-  patch?: string;
-}
+type ArchetypeMatrixDeckVM = import('../../shared/contract/index.js').ArchetypeMatrixDeck;
 
-/** 对阵矩阵的一列：我的卡组（同牌表合并）；`other` = 场次少的卡组合并列 */
-interface ArchetypeMatrixDeckVM {
-  key: string;
-  name?: string;
-  klass?: string;
-  games: number;
-  other?: boolean;
-}
+type ArchetypeMatrixRowVM = import('../../shared/contract/index.js').ArchetypeMatrixRow;
 
-/** 对阵矩阵的一行：对手原型；`id` 为空串 = 未识别 */
-interface ArchetypeMatrixRowVM {
-  id: string;
-  name: string;
-  klass?: string;
-  total: MatchSummaryBucket;
-  /** 与 decks 逐列对齐 */
-  cells: MatchSummaryBucket[];
-  /** 其中离线回填的局数 */
-  backfilled: number;
-  /** 其中判定存疑的局数 */
-  ambiguous: number;
-}
+type ArchetypeMatrixVM = import('../../shared/contract/index.js').ArchetypeMatrix;
 
-/** `get-archetype-matrix`（裸对象） */
-interface ArchetypeMatrixVM {
-  decks: ArchetypeMatrixDeckVM[];
-  rows: ArchetypeMatrixRowVM[];
-  /** 范围内命中筛选的构筑 PvP 对局数 */
-  total: number;
-  identified: number;
-  backfilled: number;
-  scope: string;
-  library?: ArchetypeLibraryVM;
-}
+type ArchetypeRefreshReportVM = import('../../shared/contract/index.js').ArchetypeRefreshReport;
 
-/** `refresh-archetypes { action: 'draft' }` 的报告（不含候选库本体） */
-interface ArchetypeRefreshReportVM {
-  ok: true;
-  draftId: string;
-  generatedAt: number;
-  source: string;
-  slice: { format: string; rank: string; time: string };
-  basePatch?: string;
-  upstreamPatch?: string;
-  localCount: number;
-  cloudCount: number;
-  report: {
-    likelyStale: { id: string; nameEn?: string }[];
-    missingLocally: { cloudId: number; name: string; totalGames: number }[];
-    unknownCoreCards: { archetypeId: string; cardId: string }[];
-  };
-  additions: {
-    id: string;
-    cloudId: number;
-    klass: string;
-    name: string;
-    coreCards: { id: string; name?: string; perGame: number }[];
-    totalGames: number;
-    winrate?: number;
-    droppedOverlap?: string[];
-  }[];
-  skipped: {
-    cloudId: number;
-    name: string;
-    totalGames: number;
-    reason: 'detail' | 'class' | 'cores' | 'invalid';
-  }[];
-  detailFailures: number[];
-}
+type ArchetypeRefreshApplied = import('../../shared/contract/index.js').ArchetypeRefreshApplied;
+
+type ArchetypeRefreshReverted = import('../../shared/contract/index.js').ArchetypeRefreshReverted;
 
 type ArchetypeRefreshFail = { ok: false; error: string };
 
@@ -430,26 +306,7 @@ interface MainApi {
   getDeckStats(
     deckCode: string,
     deckName?: string,
-  ): Promise<
-    | {
-        ok: true;
-        error: null;
-        stats: {
-          scope: 'active';
-          activeLimit: number;
-          listKey: string;
-          w: number;
-          l: number;
-          tied: number;
-          total: number;
-          rate: number;
-          byOpp: Record<string, { w: number; l: number; tied: number; total: number }>;
-          /** 有多少局是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配 */
-          byNameCount: number;
-        };
-      }
-    | { ok: false; error: string }
-  >;
+  ): Promise<DeckStatsReply | { ok: false; error: string }>;
   saveShareImage(dataURL: string): Promise<IpcSavedPath>;
   deckLibList(): Promise<SavedDeck[]>;
   /** 分析卡组码：曲线/类型/尘/符文；解析失败返回 null */
@@ -527,7 +384,8 @@ interface MainApi {
     payload: { action: 'draft' } | { action: 'apply'; draftId: string } | { action: 'revert' },
   ): Promise<
     | ArchetypeRefreshReportVM
-    | { ok: true; added?: number; count?: number; origin?: ArchetypeLibraryVM['origin'] }
+    | ArchetypeRefreshApplied
+    | ArchetypeRefreshReverted
     | ArchetypeRefreshFail
   >;
   /**

@@ -1564,7 +1564,9 @@ mod tests {
         assert!(copied.contains(&"settings.json") && copied.contains(&"decks.json"));
     }
 
-    /// 恢复：只搬白名单，空目录回 `empty`。
+    /// 恢复：只搬白名单，空目录回 `empty`。IR2-B-02（C2-12 ③）：原先打的是只在测试里用的
+    /// `backup::restore_user_data_files` 副本（拿掉生产 `stage_restore` 的白名单它照样绿）；
+    /// 改打生产入口 `restore_backup_blocking`（→ `stage_restore`）→ `apply_pending_restore`。
     #[test]
     fn restore_copies_whitelisted_files_only() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1575,27 +1577,62 @@ mod tests {
         let src = std::path::PathBuf::from(out["path"].as_str().expect("path"));
         std::fs::write(src.join("not-in-whitelist.json"), "{}").expect("写干扰文件");
         let target = tempfile::tempdir().expect("恢复目标");
-        let restored = hm_data::fs::backup::restore_user_data_files(
-            &hm_data::fs::backup::BACKUP_USER_DATA_FILES,
-            &src,
-            target.path(),
-        )
-        .expect("恢复");
+        let staged = super::restore_backup_blocking(&src, target.path());
+        assert_eq!(staged["ok"], json!(true), "{staged}");
+        let restored: Vec<String> =
+            serde_json::from_value(staged["restored"].clone()).expect("restored 是文件名列表");
         assert!(
             restored
                 .iter()
                 .any(|n| n == "matches.json.wal" || n == "matches.json"),
             "战绩文件必须被搬回：{restored:?}"
         );
+        assert!(
+            !restored.iter().any(|n| n == "not-in-whitelist.json"),
+            "白名单外的文件不暂存：{restored:?}"
+        );
+        assert!(matches!(
+            hm_data::fs::restore::apply_pending_restore(target.path()).expect("换入"),
+            hm_data::fs::restore::RestoreOutcome::Applied { .. }
+        ));
         assert!(!target.path().join("not-in-whitelist.json").exists());
         let empty = tempfile::tempdir().expect("空备份");
-        let none = hm_data::fs::backup::restore_user_data_files(
-            &hm_data::fs::backup::BACKUP_USER_DATA_FILES,
-            empty.path(),
-            target.path(),
-        )
-        .expect("空目录");
-        assert!(none.is_empty(), "空备份目录 → error:'empty'");
+        let none = super::restore_backup_blocking(empty.path(), target.path());
+        assert_eq!(
+            none,
+            json!({ "ok": false, "error": "empty" }),
+            "空备份目录 → error:'empty'"
+        );
+    }
+
+    /// IR2-D-04：战棋记录的 `bgLastCombat`（最后一战双方阵容）不随分页下发（IR-G1c-11），它唯一的出口是
+    /// 单局「导出回放」——按键取整条记录（`find_match_record`，活动集 / 归档都取完整行），导出件的
+    /// `record.bgLastCombat` 就是外部模拟器要粘的盘面。锁住「分页不带、整条记录带」：谁把整条记录也
+    /// 轻量化，这个每局都写的字段就彻底无人可读了。
+    #[test]
+    fn bg_last_combat_reaches_the_replay_export_but_not_the_page() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        let mut rec = record(1_700_000_000_000, "WON", "Carol#3");
+        rec["gameType"] = json!("GT_BATTLEGROUNDS");
+        rec["bgPlace"] = json!(1);
+        rec["bgLastCombat"] = json!({
+            "mine": [{ "cardId": "BG_TEST_1", "atk": 3, "health": 4 }],
+            "opp": [{ "cardId": "BG_TEST_2", "atk": 2, "health": 2 }],
+            "myHero": "TB_BaconShop_HERO_01",
+        });
+        assert!(s.on_match(&rec, false).appended);
+        let q = validate::parse_match_page_query(None);
+        let page = match_page_payload(&s, &q, false, None);
+        let row = &page["records"][0];
+        assert!(row.get("bgLastCombat").is_none(), "分页不下发盘面：{row}");
+        let key = row["recordKey"].as_str().expect("recordKey").to_string();
+        let full = find_match_record(&s, &key).expect("按键取整条记录");
+        let board = full
+            .bg_last_combat
+            .expect("导出回放取的整条记录带最后一战阵容");
+        assert_eq!((board.mine.len(), board.opp.len()), (1, 1));
+        assert_eq!(board.my_hero.as_deref(), Some("TB_BaconShop_HERO_01"));
     }
 
     /// CR-44：恢复只暂存 + 写标记，**不动** userData——内存里的旧 store 在重启前的任何回写

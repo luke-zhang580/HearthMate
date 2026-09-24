@@ -39,16 +39,21 @@ interface AuditedCommit {
   verdict: string;
   offenders: string[];
   via?: string;
+  waiver?: string;
+  waivedVerdict?: string;
 }
 interface AuditResult {
   bad: number;
   commits: AuditedCommit[];
   worktree: AuditedCommit | null;
   intro: string | null;
+  waiveErrors: string[];
 }
 interface GoldenDiffCheckLib {
   BLESS_ALLOW_FILE: string;
+  AUDIT_WAIVE_FILE: string;
   parseBlessAllow(text: string, opts?: { strict?: boolean }): BlessAllow;
+  parseAuditWaive(text: string): { waived: Map<string, string>; errors: string[] };
   planAudit(changes: Change[], allow: BlessAllow, opts?: { strict?: boolean }): AuditPlan;
   compileRule(text: string): Rule;
   diffPaths(
@@ -336,9 +341,19 @@ class TempRepo {
     fs.mkdirSync(path.dirname(full), { recursive: true });
     fs.writeFileSync(full, typeof content === 'string' ? content : `${JSON.stringify(content)}\n`);
   }
-  commit(message: string): string {
+  /** when：提交时间（Unix 秒，author 与 committer 同设）；缺省取当前时间。 */
+  commit(message: string, when?: number): string {
     this.git('add', '-A');
-    this.git('commit', '-q', '--no-verify', '-m', message);
+    const env =
+      when === undefined
+        ? GIT_ENV
+        : { ...GIT_ENV, GIT_AUTHOR_DATE: `@${when} +0000`, GIT_COMMITTER_DATE: `@${when} +0000` };
+    execFileSync('git', ['commit', '-q', '--no-verify', '-m', message], {
+      cwd: this.dir,
+      encoding: 'utf8',
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     return this.git('rev-parse', 'HEAD');
   }
   /** `git merge --no-ff`；有冲突时交给 resolve 写出解决结果再提交。 */
@@ -544,7 +559,7 @@ test('A3-01：清单没随提交改、清单引入后另起旧基线不带清单
   }
 });
 
-test('A3-01 / IR-G2-02：push（含首推）只审远端其它分支都还没有的提交，不按 before 取范围、不退到默认分支的 merge-base', async () => {
+test('A3-01 / IR-G2-02 / IR2-B-01：push（含首推）审全部历史——不按 before 取范围、不排除远端其它分支，feat 上早已推送的越界提交照样审到', async () => {
   const lib = await load();
   const origin = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-golden-origin-'));
   const repo = new TempRepo();
@@ -557,9 +572,9 @@ test('A3-01 / IR-G2-02：push（含首推）只审远端其它分支都还没有
     // feat 已推送：清单引入 + 一个当年 CI 红着推上去的越界提交
     repo.git('checkout', '-q', '-b', 'feat');
     repo.write(ALLOW, '# 当前：无金标变动\n');
-    repo.commit('引入清单');
+    const intro = repo.commit('引入清单');
     repo.write(VM_A, { counters: { x: 2 } });
-    repo.commit('feat 上的越界 bless');
+    const featBad = repo.commit('feat 上的越界 bless');
     repo.git('push', '-q', '--no-verify', 'origin', 'feat');
     // wp 从 feat 分出，这一轮 bless 合规
     repo.git('checkout', '-q', '-b', 'wp');
@@ -576,16 +591,20 @@ test('A3-01 / IR-G2-02：push（含首推）只审远端其它分支都还没有
       pushBefore: '0'.repeat(40),
       branch: 'wp',
     });
-    assert.deepEqual(first.excludes, ['refs/remotes/origin/feat', 'refs/remotes/origin/main']);
+    // IR2-B-01：原先排除 origin/feat、origin/main 上已有的提交，feat 上那个越界提交在 wp 的推送审计里
+    // 看不见（判 pass 洗绿）；现在审全部历史，它在任何一次推送里都红。
+    assert.deepEqual(first.excludes, []);
     const r = lib.auditHistory({ cwd: repo.dir, excludes: first.excludes, ...quiet });
-    assert.deepEqual(verdicts(r), [[wp1, 'pass']]);
-    // 旧口径（与默认分支 main 的 merge-base）会把 feat 上早已推送的提交卷进来
-    const legacy = lib.auditHistory({ cwd: repo.dir, excludes: [root], ...quiet });
-    assert.equal(legacy.bad, 1);
+    assert.deepEqual(verdicts(r), [
+      [root, 'historical'],
+      [intro, 'no-golden'],
+      [featBad, 'fail'],
+      [wp1, 'pass'],
+    ]);
+    assert.equal(r.bad, 1);
 
-    // IR-G2-02：普通推送不再按 before 取范围（不粘滞的口子已堵上）——不管 before 有效、无效
-    // 还是全 0，都和首推同一套「排除远端其它分支已有的提交」；PR 仍然用 base（PR diff 天然只
-    // 针对 base 之后的改动，且合并后进 push 事件时仍会被再审一遍）。
+    // IR-G2-02：普通推送不按 before 取范围——before 有效、失效还是全 0 都一样；PR 仍然只审 base
+    // 之后的提交（快速反馈），合并后目标分支的 push 事件再审全部历史。
     const pushed = lib.resolveAuditExcludes({ cwd: repo.dir, pushBefore: root, branch: 'wp' });
     assert.deepEqual(pushed.excludes, first.excludes);
     const gone = lib.resolveAuditExcludes({
@@ -595,20 +614,171 @@ test('A3-01 / IR-G2-02：push（含首推）只审远端其它分支都还没有
     });
     assert.deepEqual(gone.excludes, first.excludes);
     assert.deepEqual(lib.resolveAuditExcludes({ cwd: repo.dir, prBase: root }).excludes, [root]);
-
-    // 远端只有本分支：审全部历史（清单引入前的提交按历史 bless 跳过）
-    repo.git('update-ref', '-d', 'refs/remotes/origin/feat');
-    repo.git('update-ref', '-d', 'refs/remotes/origin/main');
-    repo.git('symbolic-ref', '-d', 'refs/remotes/origin/HEAD');
-    const alone = lib.resolveAuditExcludes({
-      cwd: repo.dir,
-      pushBefore: '0'.repeat(40),
-      branch: 'wp',
-    });
-    assert.deepEqual(alone.excludes, []);
   } finally {
     repo.dispose();
     removeQuietly(origin);
+  }
+});
+
+test('IR2-B-01：红测——越界提交先推到分支 X（红），再合进 Y（非快进 / 快进）推送，或别的远端分支也含它，推送审计仍判越界', async () => {
+  const lib = await load();
+  const origin = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-golden-origin-'));
+  const repo = new TempRepo();
+  try {
+    execFileSync('git', ['init', '-q', '--bare', origin], { env: GIT_ENV, stdio: 'ignore' });
+    repo.git('remote', 'add', 'origin', origin);
+    repo.write(VM_A, { counters: { x: 1 } });
+    repo.commit('金标首版');
+    repo.write(ALLOW, '# 当前：无金标变动\n');
+    repo.commit('引入清单');
+    repo.git('push', '-q', '--no-verify', 'origin', 'main');
+    // X：清单没随本次提交改的越界 bless，推上去（CI 红）
+    repo.git('checkout', '-q', '-b', 'x');
+    repo.write(VM_A, { counters: { x: 2 } });
+    const bad = repo.commit('越界 bless（清单没覆盖）');
+    repo.git('push', '-q', '--no-verify', 'origin', 'x');
+    const auditPush = (branch: string) => {
+      repo.git('fetch', '-q', 'origin');
+      const { excludes } = lib.resolveAuditExcludes({
+        cwd: repo.dir,
+        pushBefore: '0'.repeat(40),
+        branch,
+      });
+      return lib.auditHistory({ cwd: repo.dir, excludes, worktree: false, ...quiet });
+    };
+    const judged = (r: AuditResult) => r.commits.find((c) => c.sha === bad)?.verdict;
+    const onX = auditPush('x');
+    assert.equal(judged(onX), 'fail', 'X 自己的推送判越界');
+    assert.ok(onX.bad >= 1);
+
+    // Y：从 main 分出、非快进合并 X 再推送——合并提交的金标等于父提交 X（merge-inherited），
+    // 原先 Y 的范围又排除了 origin/x 已有的提交，越界 bless 在这里洗绿。
+    repo.git('checkout', '-q', '-b', 'y', 'main');
+    repo.merge('x', '合入 x（非快进）');
+    repo.git('push', '-q', '--no-verify', 'origin', 'y');
+    const onY = auditPush('y');
+    assert.equal(
+      judged(onY),
+      'fail',
+      `非快进合并后的推送仍要审到越界提交：${JSON.stringify(verdicts(onY))}`,
+    );
+    assert.ok(onY.bad >= 1);
+
+    // Z：快进合并——头就是越界提交本身，但它已在 origin/x（与 origin/y）上
+    repo.git('checkout', '-q', '-b', 'z', 'main');
+    repo.git('merge', '-q', '--ff-only', 'x');
+    repo.git('push', '-q', '--no-verify', 'origin', 'z');
+    const onZ = auditPush('z');
+    assert.equal(
+      judged(onZ),
+      'fail',
+      `快进合并后的推送仍要审到越界提交：${JSON.stringify(verdicts(onZ))}`,
+    );
+    assert.ok(onZ.bad >= 1);
+
+    // 不合并也能洗：有人从 X 分出 W 并推送，此后 X 自己的推送范围原先会排除 origin/w 已有的提交
+    repo.git('checkout', '-q', '-b', 'w', 'x');
+    repo.git('push', '-q', '--no-verify', 'origin', 'w');
+    repo.git('checkout', '-q', 'x');
+    const again = auditPush('x');
+    assert.equal(judged(again), 'fail', '别的远端分支也含它时，X 之后的推送仍红（粘滞）');
+  } finally {
+    repo.dispose();
+    removeQuietly(origin);
+  }
+});
+
+test('IR2-B-01：红测——strictSince 之前的旧基线分出的分支上、之后才写的 raw 不能放行 M 状态的 vm.json', async () => {
+  const lib = await load();
+  const repo = new TempRepo();
+  const T = 1_700_000_000;
+  try {
+    repo.write(VM_A, { counters: { x: 0 } });
+    repo.write(ALLOW, '# 当前：无金标变动\n');
+    const intro = repo.commit('引入清单 + 初版 vm.json', T);
+    // 旧基线分支：在新口径落地之前分出
+    repo.git('checkout', '-q', '-b', 'old');
+    repo.write(VM_A, { counters: { x: 1 } });
+    repo.write(ALLOW, 'raw power/case-a/**\n');
+    const legacy = repo.commit('新口径落地之前写的 raw bless（旧口径下合规）', T + 10);
+    // main：落地 IR-G-01 新口径（脚本源码里出现标记字符串的提交）
+    repo.git('checkout', '-q', 'main');
+    repo.write('scripts/golden-diff-check.mjs', '// IR-G-01:raw-strict-since\n');
+    repo.commit('落地 IR-G-01：raw 不再放行 M 状态可比对 JSON', T + 20);
+    // 旧基线分支上、新口径落地**之后**才写的 bless：拓扑上不是 strictSince 的后代
+    repo.git('checkout', '-q', 'old');
+    repo.write(VM_A, { counters: { x: 2 } });
+    repo.write(ALLOW, 'raw power/case-a/**\n# 本轮：旧基线上的新 bless\n');
+    const late = repo.commit('新口径落地之后在旧基线上写的 raw bless', T + 30);
+    repo.git('checkout', '-q', 'main');
+    repo.merge('old', '合入旧基线分支');
+
+    const r = lib.auditHistory({ cwd: repo.dir, excludes: [intro], worktree: false, ...quiet });
+    const byShaVerdict = new Map(verdicts(r) as [string, string][]);
+    assert.equal(byShaVerdict.get(legacy), 'pass', '落地之前写的历史 bless 仍按旧口径（不追溯）');
+    assert.equal(
+      byShaVerdict.get(late),
+      'fail',
+      '落地之后写的 bless 即便分自旧基线，raw 也不能放行 M 状态的 vm.json',
+    );
+  } finally {
+    repo.dispose();
+  }
+});
+
+test('IR2-B-01：AUDIT.waive——按完整提交号登记理由的越界提交判 waived、不计 bad；简写 / 缺理由报错并计 bad', async () => {
+  const lib = await load();
+  assert.equal(lib.AUDIT_WAIVE_FILE, 'fixtures/golden/AUDIT.waive');
+  const full = 'a'.repeat(40);
+  const parsed = lib.parseAuditWaive(
+    [
+      '# 注释',
+      '',
+      `${full}   已复核：只改了 counters.x`,
+      'abc1234 简写不认',
+      `${'b'.repeat(40)}`,
+    ].join('\n'),
+  );
+  assert.deepEqual([...parsed.waived.entries()], [[full, '已复核：只改了 counters.x']]);
+  assert.equal(parsed.errors.length, 2, parsed.errors.join(' / '));
+
+  const repo = new TempRepo();
+  try {
+    repo.write(VM_A, { counters: { x: 1 } });
+    repo.commit('金标首版');
+    repo.write(ALLOW, '# 当前：无金标变动\n');
+    const intro = repo.commit('引入清单');
+    repo.write(VM_A, { counters: { x: 2 } });
+    const bad = repo.commit('越界 bless');
+    const red = lib.auditHistory({ cwd: repo.dir, excludes: [intro], ...quiet });
+    assert.equal(red.bad, 1);
+
+    // 豁免清单本身不算金标变动（与 BLESS.allow / README 同列）
+    repo.write(
+      'fixtures/golden/AUDIT.waive',
+      `${bad} 已推送的越界 bless，逐字段复核无误（评审：x）\n`,
+    );
+    const waivedAt = repo.commit('登记豁免');
+    const ok = lib.auditHistory({ cwd: repo.dir, excludes: [intro], ...quiet });
+    assert.equal(ok.bad, 0, JSON.stringify(ok.commits, null, 1));
+    const entry = ok.commits.find((c) => c.sha === bad)!;
+    assert.equal(entry.verdict, 'waived');
+    assert.equal(entry.waivedVerdict, 'fail');
+    assert.match(entry.waiver ?? '', /逐字段复核/);
+    assert.equal(
+      ok.commits.find((c) => c.sha === waivedAt)?.verdict,
+      'no-golden',
+      '只改豁免清单的提交不算金标变动',
+    );
+
+    // 写错的豁免清单不能静默生效
+    repo.write('fixtures/golden/AUDIT.waive', `${bad.slice(0, 7)} 简写\n`);
+    repo.commit('豁免写成简写');
+    const broken = lib.auditHistory({ cwd: repo.dir, excludes: [intro], ...quiet });
+    assert.equal(broken.waiveErrors.length, 1);
+    assert.equal(broken.bad, 2, '越界提交不再被豁免 + 清单有误本身计一次');
+  } finally {
+    repo.dispose();
   }
 });
 

@@ -77,21 +77,6 @@ where
     rec.finish()
 }
 
-/// 重放并生成文字战报（[`replay_power_lines`] + [`replay_report`]）。
-#[must_use]
-pub fn replay_with_report<'a, I>(
-    lines: I,
-    cards: Box<dyn CardsDb>,
-    text: &dyn Fn(&str) -> Option<String>,
-) -> MatchReplayVM
-where
-    I: IntoIterator<Item = &'a str>,
-{
-    let mut vm = replay_power_lines(lines, cards);
-    vm.report = replay_report(&vm, text);
-    vm
-}
-
 /// 逐事件驱动 tracker 并在回合交接处取快照。
 struct Recorder {
     tracker: Tracker,

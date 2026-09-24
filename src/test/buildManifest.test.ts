@@ -26,6 +26,9 @@ interface BuildTreeLib {
 }
 interface RunTestsLib {
   TEST_ROOT: string;
+  MEASURED: { files: number; tests: number; at: string };
+  FLOOR_RATIO: number;
+  STALE_RATIO: number;
   MIN_TEST_FILES: number;
   MIN_TESTS: number;
   TEST_TIMEOUT_MS: number;
@@ -35,9 +38,11 @@ interface RunTestsLib {
     opts: { tapPath: string; timeoutMs?: number; lcovPath?: string },
   ): string[];
   collectTestFiles(root: string): string[];
+  countSourceTestFiles(root: string): number;
   parseTapCounts(tap: string): { tests: number | null; pass: number | null; fail: number | null };
   guardViolations(input: {
     fileCount: number;
+    sourceFileCount?: number;
     counts?: { tests: number | null; fail: number | null };
   }): string[];
 }
@@ -371,6 +376,56 @@ test('E-13：npm test 走用例数下限守卫，零匹配 / 零用例必须失�
   // 守卫在真实仓库里确实能收集到这批测试（路径 / 后缀口径没写错）
   assert.ok(
     guard.collectTestFiles(path.join(REPO_ROOT, guard.TEST_ROOT)).length >= guard.MIN_TEST_FILES,
+  );
+});
+
+test('IR2-B-11：用例数下限跟着实测走——下限 ≥ 实测 × 0.95、删 10% 用例 / 文件即红、下限落后实测 10% 以上本身即红、产物少于源文件即红', async () => {
+  const guard = await loadRunTests();
+  const { files, tests } = guard.MEASURED;
+  assert.equal(guard.FLOOR_RATIO, 0.95);
+  assert.equal(guard.STALE_RATIO, 0.9);
+  // 旧常量 80 / 550 对实测 111 / 813 只有 73% / 69%
+  assert.ok(
+    guard.MIN_TEST_FILES >= Math.floor(files * 0.95),
+    `MIN_TEST_FILES=${guard.MIN_TEST_FILES}`,
+  );
+  assert.ok(guard.MIN_TESTS >= Math.floor(tests * 0.95), `MIN_TESTS=${guard.MIN_TESTS}`);
+  assert.ok(guard.MIN_TEST_FILES <= files && guard.MIN_TESTS <= tests, '下限不得高于实测');
+  // 删 10% 的文件 / 用例即红
+  assert.notEqual(guard.guardViolations({ fileCount: Math.floor(files * 0.9) }).length, 0);
+  assert.notEqual(
+    guard.guardViolations({ fileCount: files, counts: { tests: Math.floor(tests * 0.9), fail: 0 } })
+      .length,
+    0,
+  );
+  // 实测本身放行
+  assert.deepEqual(
+    guard.guardViolations({ fileCount: files, sourceFileCount: files, counts: { tests, fail: 0 } }),
+    [],
+  );
+  // 源文件没编译出产物：只少一个也红（与常量无关）
+  assert.match(
+    guard.guardViolations({ fileCount: files - 1, sourceFileCount: files }).join('\n'),
+    /少于 src\/test/,
+  );
+  // 用例涨过 1/0.9 倍而常量没跟：门禁自己报出该调到多少
+  const grown = Math.ceil(guard.MIN_TESTS / 0.9) + 1;
+  assert.match(
+    guard.guardViolations({ fileCount: files, counts: { tests: grown, fail: 0 } }).join('\n'),
+    new RegExp(`用例数下限过时[\\s\\S]*MIN_TESTS 调到 ${Math.floor(grown * 0.95)}`),
+  );
+  assert.match(
+    guard.guardViolations({ fileCount: 200, sourceFileCount: 200 }).join('\n'),
+    /文件数下限过时/,
+  );
+  // 当前仓库：源文件数对得上下限（新加测试文件超过 1/0.9 倍而常量没跟时，这里先红）
+  const src = guard.countSourceTestFiles(path.join(REPO_ROOT, 'src', 'test'));
+  assert.ok(src >= guard.MIN_TEST_FILES, `src/test 只有 ${src} 个测试文件`);
+  assert.deepEqual(
+    guard
+      .guardViolations({ fileCount: src, sourceFileCount: src })
+      .filter((p) => p.includes('过时')),
+    [],
   );
 });
 

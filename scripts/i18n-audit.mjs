@@ -243,7 +243,8 @@ function staticCallKey(node) {
       ts.isIdentifier(callee.expression) &&
       /i18n/i.test(callee.expression.text));
   if (!recognizedReceiver) return null;
-  if (!['t', 'fmt', 'tOr', 'fmtOr', 'fmtPlural'].includes(name)) return null;
+  // `plural` 是按参数注入的 fmtPlural（ui/cardsStatus.ts 的 `plural: PluralInterpolate`，IR2-D-15）
+  if (!['t', 'fmt', 'tOr', 'fmtOr', 'fmtPlural', 'plural'].includes(name)) return null;
   const first = node.arguments[0];
   return first && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))
     ? first.text
@@ -253,7 +254,7 @@ function staticCallKey(node) {
 /** Intl.PluralRules 的非 other 类别：fmtPlural(key, n) 会按类别查 `<key>.<类别>` */
 const PLURAL_CATEGORIES = ['zero', 'one', 'two', 'few', 'many'];
 
-/** fmtPlural('<key>', …) 的字面键；其余调用返回 null */
+/** fmtPlural('<key>', …) / 注入的 plural('<key>', …) 的字面键；其余调用返回 null */
 function pluralCallKey(node) {
   if (!ts.isCallExpression(node)) return null;
   const callee = node.expression;
@@ -262,7 +263,7 @@ function pluralCallKey(node) {
     : ts.isPropertyAccessExpression(callee)
       ? callee.name.text
       : '';
-  if (name !== 'fmtPlural') return null;
+  if (name !== 'fmtPlural' && name !== 'plural') return null;
   const first = node.arguments[0];
   return first && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))
     ? first.text

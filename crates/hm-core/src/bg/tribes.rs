@@ -1,7 +1,8 @@
 //! 战棋可用种族（生产唯一一份；`src/shared/bgTribes.ts` 只留渲染层部落条，TS 映射副本 2026-09-23 C2-15 删除）。
 //!
-//! 日志 `BACON_SUBSET_*` 与内存 `TAG_RACE` 整型的白名单映射。未命中白名单一律丢弃
-//! （fail-close），不把未知枚举当部落展示。
+//! 内存 `TAG_RACE` 整型与部落名的白名单映射。未命中白名单一律丢弃（fail-close），不把未知枚举当
+//! 部落展示。日志里的 `BACON_SUBSET_*` 挂在随从上、不改本局种族（B3-07），本局种族只读内存；
+//! 原先按它增删部落的 `apply_bacon_subset_tag` 与标签解析只剩单测调用，IR2-B-02 / B-09 删除。
 //!
 //! **未移植**：`racesToValidTribes`（模拟引擎的 `validTribes` 入参）、
 //! `tribesForDisplay`（渲染层，`src/shared` 按规格 §0.2 保留 TS）。
@@ -51,29 +52,9 @@ pub const BG_TAG_RACE_INT: [(i64, &str); 11] = [
     (126, "ABERRATION"),
 ];
 
-/// `BACON_SUBSET_<KEY>` 的别名表（`MECHANICAL` → `MECH`、`PET` → `BEAST`）。
-/// B3-07：HearthDb 的真实标签名是 `BACON_SUBSET_ELEMENTALS` / `BACON_SUBSET_QUILLBOAR`，一并收。
-const SUBSET_ALIAS: [(&str, &str); 15] = [
-    ("ABERRATION", "ABERRATION"),
-    ("BEAST", "BEAST"),
-    ("PET", "BEAST"),
-    ("DEMON", "DEMON"),
-    ("DRAGON", "DRAGON"),
-    ("ELEMENTAL", "ELEMENTAL"),
-    ("ELEMENTALS", "ELEMENTAL"),
-    ("MECH", "MECH"),
-    ("MECHANICAL", "MECH"),
-    ("MURLOC", "MURLOC"),
-    ("NAGA", "NAGA"),
-    ("PIRATE", "PIRATE"),
-    ("QUILBOAR", "QUILBOAR"),
-    ("QUILLBOAR", "QUILBOAR"),
-    ("UNDEAD", "UNDEAD"),
-];
-
 /// 卡库 `races` 原样字符串 → 战棋部落口径（CR-16）。
 ///
-/// HearthstoneJSON 给机械是 `MECHANICAL`，`BACON_SUBSET_*` / 白名单用 `MECH`；比较、
+/// HearthstoneJSON 给机械是 `MECHANICAL`，白名单用 `MECH`；比较、
 /// 记「已见种族」前都要先过这里。其余名字原样返回。
 #[must_use]
 pub fn normalize_bg_race(raw: &str) -> &str {
@@ -81,30 +62,6 @@ pub fn normalize_bg_race(raw: &str) -> &str {
         "MECHANICAL" => "MECH",
         other => other,
     }
-}
-
-/// `BACON_SUBSET_MURLOC` / `BACON_SUBSET_MECHANICAL` → `MURLOC` / `MECH`；其它 `None`。
-///
-/// TS 的正则是 `/^BACON_SUBSET_([A-Z][A-Z0-9]*)$/i`：标签先 trim，再大小写不敏感匹配，
-/// 捕获段大写后查别名表。
-#[must_use]
-pub fn race_from_bacon_subset_tag(tag: &str) -> Option<&'static str> {
-    let trimmed = tag.trim();
-    let rest = strip_prefix_ascii_case(trimmed, "BACON_SUBSET_")?;
-    // `[A-Z][A-Z0-9]*`（i 标志）：首字符必须是字母，其余字母或数字，且不得为空
-    let mut chars = rest.chars();
-    let first = chars.next()?;
-    if !first.is_ascii_alphabetic() {
-        return None;
-    }
-    if !chars.all(|c| c.is_ascii_alphanumeric()) {
-        return None;
-    }
-    let key = rest.to_ascii_uppercase();
-    SUBSET_ALIAS
-        .iter()
-        .find(|(alias, _)| *alias == key)
-        .map(|(_, race)| *race)
 }
 
 /// 部落名列表 → 白名单部落集合（内存侧车 `bgRaces` 用，B3-07）：归一 `MECHANICAL` → `MECH`，
@@ -126,21 +83,6 @@ pub fn race_from_tag_race_int(n: i64) -> Option<&'static str> {
         .iter()
         .find(|(k, _)| *k == n)
         .map(|(_, race)| *race)
-}
-
-/// 按 `BACON_SUBSET_*` 标签增删可用部落；返回该标签是否被识别。
-///
-/// 对应 TS `applyBaconSubsetTag`：`value > 0` 加入，否则移除。
-pub fn apply_bacon_subset_tag(set: &mut BTreeSet<String>, tag: &str, value: i64) -> bool {
-    let Some(race) = race_from_bacon_subset_tag(tag) else {
-        return false;
-    };
-    if value > 0 {
-        set.insert(race.to_string());
-    } else {
-        set.remove(race);
-    }
-    true
 }
 
 /// 内存侧车上报的 `AvailableRaces` 整型数组 → 部落名，去重、按名字排序、上限
@@ -165,65 +107,9 @@ pub fn parse_mem_race_ints(raw: &[i64]) -> Vec<String> {
     out
 }
 
-/// TS 正则的 `i` 标志：前缀按 ASCII 大小写不敏感剥离。
-fn strip_prefix_ascii_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
-        Some(&s[prefix.len()..])
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn subset_tag_aliases() {
-        // B3-07：HearthDb 的真实标签名
-        assert_eq!(
-            race_from_bacon_subset_tag("BACON_SUBSET_ELEMENTALS"),
-            Some("ELEMENTAL")
-        );
-        assert_eq!(
-            race_from_bacon_subset_tag("BACON_SUBSET_QUILLBOAR"),
-            Some("QUILBOAR")
-        );
-        assert_eq!(
-            race_from_bacon_subset_tag("BACON_SUBSET_MURLOC"),
-            Some("MURLOC")
-        );
-        assert_eq!(
-            race_from_bacon_subset_tag("BACON_SUBSET_MECHANICAL"),
-            Some("MECH")
-        );
-        assert_eq!(
-            race_from_bacon_subset_tag("  bacon_subset_pet  "),
-            Some("BEAST")
-        );
-        assert_eq!(race_from_bacon_subset_tag("BACON_SUBSET_"), None);
-        assert_eq!(race_from_bacon_subset_tag("BACON_SUBSET_1MECH"), None);
-        assert_eq!(race_from_bacon_subset_tag("BACON_SUBSET_UNKNOWN"), None);
-        assert_eq!(race_from_bacon_subset_tag("NEXT_OPPONENT_PLAYER_ID"), None);
-    }
-
-    #[test]
-    fn apply_tag_adds_and_removes() {
-        let mut set = BTreeSet::new();
-        assert!(apply_bacon_subset_tag(&mut set, "BACON_SUBSET_NAGA", 1));
-        assert!(apply_bacon_subset_tag(
-            &mut set,
-            "BACON_SUBSET_MECHANICAL",
-            1
-        ));
-        assert_eq!(
-            set.iter().cloned().collect::<Vec<_>>(),
-            vec!["MECH", "NAGA"]
-        );
-        assert!(apply_bacon_subset_tag(&mut set, "BACON_SUBSET_NAGA", 0));
-        assert_eq!(set.iter().cloned().collect::<Vec<_>>(), vec!["MECH"]);
-        assert!(!apply_bacon_subset_tag(&mut set, "HEALTH", 1));
-    }
 
     /// CR-16：ABERRATION（畸变）在白名单内。`@firestone-hs/reference-data` 3.0.204 的 `Race`
     /// 枚举与 `GameTag` 都查不到它，`TAG_RACE` 整型与 `BACON_SUBSET_` 标签名只能按名字层
@@ -239,16 +125,9 @@ mod tests {
             "每个白名单部落要么有整型，要么登记在无整型表里"
         );
         assert_eq!(
-            race_from_bacon_subset_tag("BACON_SUBSET_ABERRATION"),
-            Some("ABERRATION")
+            bg_tribe_set(&["ABERRATION".to_string()]),
+            std::collections::BTreeSet::from(["ABERRATION".to_string()])
         );
-        let mut set = BTreeSet::new();
-        assert!(apply_bacon_subset_tag(
-            &mut set,
-            "BACON_SUBSET_ABERRATION",
-            1
-        ));
-        assert!(set.contains("ABERRATION"));
     }
 
     #[test]

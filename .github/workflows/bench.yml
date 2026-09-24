@@ -1,0 +1,53 @@
+# 性能基准（IR2-H-08）：`#[ignore]` 的体量 / 解析 / Tracker 端到端基准平时不进门禁（`cargo test` 不跑
+# ignored），此前 CI 里一份都不跑，热路径修好或被改坏都给不出数字。这里手动触发或每周跑一次，
+# 只打印数字（看 Actions 日志）；门槛在各基准自己的 release 断言里（先宽后收）。
+#
+# 不在 push / PR 上触发，所以**不进** release.yml 的 ci-gate 必需项（ci-gate 只认 ci.yml / rust.yml）。
+# 只编 hm-data / hm-golden（不编 hm-app，不需要前端产物与 Tauri 的 Linux 依赖）。
+#
+# E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号）。
+name: Bench
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 每周一 03:17 UTC
+    - cron: '17 3 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  bench:
+    name: ignored benchmarks (ubuntu, release)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: '. -> target'
+      # 2000 活动 + 1 万归档：打开、按渲染层单页 200 条分页、摘要（含带筛选）、原型矩阵、卡组库 200 套战绩、CSV
+      - name: Match store volume
+        run: cargo test --locked --release -p hm-data --test matches_volume -- --ignored --nocapture --test-threads=1
+      # 真实 11.5k 行日志只过解析器（release 门槛 200 ms）
+      - name: Power.log parse
+        run: cargo test --locked --release -p hm-golden --test power_events -- --ignored real_log_parse_benchmark --nocapture
+      # 同一份日志从解析、Tracker 结算到 11 个 VM 组装（release 门槛 2 s，跑出实测后收紧）
+      - name: Tracker end-to-end
+        run: cargo test --locked --release -p hm-golden --test tracker_vm -- --ignored tracker_end_to_end_benchmark --nocapture

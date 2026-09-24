@@ -502,9 +502,14 @@ export function appVersionLabel(raw: string): string {
   return `v${raw.replace(/^v/i, '')}`;
 }
 
-/** 回合提示音量：缺省 0.5，夹在 0.05–1 */
+/**
+ * 回合提示音量：缺省 0.5，夹在 0.1–1——与宿主 `SETTING_NUM_RANGES` 的 `turnSoundVolume` 同一范围
+ * （IR2-A-11：原先下沿写 0.05，宿主早把设置值夹到 ≥0.1，0.05 是死分支还误导读者；
+ * `toolchainConfig.test.ts` 读 settings.rs 对拍）。
+ */
+export const TURN_CHIME_VOLUME_MIN = 0.1;
 export function turnChimeVolume(raw: number | undefined): number {
-  return Math.min(1, Math.max(0.05, raw ?? 0.5));
+  return Math.min(1, Math.max(TURN_CHIME_VOLUME_MIN, raw ?? 0.5));
 }
 
 /* ---- 回合计时预算（renderer overlayMath 同口径） ---- */

@@ -107,6 +107,8 @@ interface TauriApiModule {
   IPC_ARG_NAMES: Record<string, readonly string[]>;
   ipcArgs(channel: string, args: readonly unknown[]): Record<string, unknown>;
   OVERLAY_RECT_SEL: string;
+  OVERLAY_SETTING_KEY_PREFIXES: readonly string[];
+  OVERLAY_INPANEL_KEYS: readonly string[];
   createTauriMainApi(g: FakeTauri): AnyApi;
   createTauriOverlayApi(g: FakeTauri): AnyApi;
 }
@@ -462,6 +464,39 @@ test('WP-4C：悬浮层 setSetting 放行战棋置顶三键（随从池里点选
       },
     },
   ]);
+});
+
+/** Rust `crates/hm-app/src/settings.rs` 里一张 `[&str; N]` 常量表（按源码文本读）。 */
+function rustSettingsStrTable(name: string): string[] {
+  const src = fs.readFileSync(path.join(ROOT, 'crates/hm-app/src/settings.rs'), 'utf8');
+  const m = new RegExp(`const ${name}: \\[&str; (\\d+)\\] = \\[([\\s\\S]*?)\\];`).exec(src);
+  assert.ok(m, `settings.rs 里找不到 ${name}`);
+  const items = [...m[2]!.matchAll(/"([A-Za-z]+)"/g)].map((x) => x[1]!);
+  assert.equal(items.length, Number(m[1]), `${name} 解析出的项数与声明长度不符`);
+  return items;
+}
+
+test('IR2-A-11：悬浮层 setSetting 的前端白名单与宿主 OVERLAY_SETTING_KEY_PREFIXES / OVERLAY_INPANEL_KEYS 逐项相同，宿主放行的键前端都放行', async () => {
+  const mod = await loadApi();
+  const prefixes = rustSettingsStrTable('OVERLAY_SETTING_KEY_PREFIXES');
+  const inPanel = rustSettingsStrTable('OVERLAY_INPANEL_KEYS');
+  assert.ok(inPanel.length >= 6, `只解析出 ${inPanel.length} 个就地键，扫描不作数`);
+  assert.deepEqual([...mod.OVERLAY_SETTING_KEY_PREFIXES], prefixes);
+  assert.deepEqual([...mod.OVERLAY_INPANEL_KEYS], inPanel);
+  // 行为：宿主认的每个就地键（与每个前缀下的一个键）经悬浮层 setSetting 真的发出去
+  const host = fakeTauri();
+  const api = mod.createTauriOverlayApi(host.tauri);
+  const patch: Record<string, unknown> = { cloudStatsEnabled: false };
+  for (const k of inPanel) patch[k] = true;
+  for (const p of prefixes) patch[`${p}Deck`] = { x: 1, y: 2 };
+  await call<Promise<unknown>>(api, 'setSetting', patch);
+  const sent = (host.invokes[0]?.args as { patch?: Record<string, unknown> } | undefined)?.patch;
+  assert.ok(sent, JSON.stringify(host.invokes));
+  assert.deepEqual(
+    Object.keys(sent).sort(),
+    [...inPanel, ...prefixes.map((p) => `${p}Deck`)].sort(),
+    '宿主放行的键前端一个不少，宿主不放行的（cloudStatsEnabled）前端也不放',
+  );
 });
 
 test('悬浮层：全部键被过滤掉时不发 IPC，直接 resolve undefined', async () => {

@@ -14,7 +14,8 @@
 )]
 use std::sync::Mutex;
 
-use serde_json::{json, Map, Value};
+use hm_core::ipc::{DeckStatsReply, IpcReply};
+use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager as _, State, Window};
 
 use crate::context::AppContext;
@@ -370,33 +371,33 @@ pub async fn get_deck_stats(
     app: AppHandle,
     window: Window,
     payload: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+) -> Result<IpcReply<DeckStatsReply>, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         get_deck_stats_blocking(window, app.state::<AppContext>(), payload)
     })
     .await
 }
 
+/// IR2-A-04 / IR2-C-05：回包是契约类型 `IpcReply<DeckStatsReply>`（成功 `{ ok: true, error: null, stats }`，
+/// 失败 `baddata` / `forbidden` 信封），此前手拼 `json!`、渲染层手写 `DeckStatsVM`。
 fn get_deck_stats_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     payload: Option<Value>,
-) -> Value {
-    guard!(window, "get-deck-stats");
+) -> IpcReply<DeckStatsReply> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-deck-stats") {
+        return IpcReply::Failed(denied);
+    }
     let q = validate::parse_deck_stats_query(payload.as_ref());
     let code = q["deckCode"].as_str().unwrap_or("").to_string();
     if code.is_empty() {
-        return reply::bad_data();
+        return IpcReply::failed("baddata");
     }
     let name = q["deckName"].as_str().unwrap_or("").to_string();
     let stats = ctx
         .stores()
         .with_matches(|m| m.deck_stats(&code, (!name.is_empty()).then_some(name.as_str())));
-    json!({
-        "ok": true,
-        "error": null,
-        "stats": serde_json::to_value(stats).unwrap_or(Value::Null),
-    })
+    IpcReply::Data(DeckStatsReply::of(stats))
 }
 
 #[cfg(test)]

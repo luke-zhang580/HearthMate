@@ -12,6 +12,11 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
+import { MATCH_ACTIVE_RECORDS_MAX } from '../shared/matches';
+import { BG_PINS_MAX } from '../shared/overlay/bg';
+import { TURN_CHIME_VOLUME_MIN, turnChimeVolume } from '../shared/overlay/panel';
+import { PREV_SETTINGS_SNAPSHOT_MAX_BYTES } from '../shared/settingsMeta';
+import { MAX_SKIN_JSON_BYTES } from '../shared/skin';
 
 const REPO_ROOT = path.join(__dirname, '..', '..');
 /**
@@ -313,4 +318,192 @@ test('R-01：tsconfig.dts.json 保持 skipLibCheck=false 且只覆盖项目自�
   assert.equal(co.skipLibCheck, false, '关掉 skipLibCheck 就是本门禁的全部意义');
   assert.equal(co.noEmit, true);
   assert.deepEqual((cfg as { include?: string[] }).include, ['src/**/*.d.ts']);
+});
+
+/** crates/hm-app/src 下全部 .rs（递归）。 */
+const hmAppSources = (): string[] => {
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) walk(full);
+      else if (ent.name.endsWith('.rs')) out.push(fs.readFileSync(full, 'utf8'));
+    }
+  };
+  walk(path.join(REPO_ROOT, 'crates', 'hm-app', 'src'));
+  return out;
+};
+
+test('IR2-A-09：docs/rust 的命令数 = IPC_COMMANDS 长度，事件清单 = 宿主实际发射的全部通道', () => {
+  const commands = readText('crates/hm-app/src/ipc/commands.rs');
+  const declared = Number(/IPC_COMMANDS:\s*\[&str;\s*(\d+)\]/.exec(commands)?.[1]);
+  const listed = commands.slice(commands.indexOf('IPC_COMMANDS')).match(/^\s*"[a-z_]+",/gm) ?? [];
+  assert.equal(listed.length, declared, 'IPC_COMMANDS 的声明长度与条目数不一致');
+  assert.ok(declared >= 60, `只数到 ${declared} 条命令，解析口径可能坏了`);
+
+  // docs/rust/02 §2：标题条数 = 表格各模块条数之和 = IPC_COMMANDS 长度
+  const assembly = readText('docs/rust/02-装配现状与出包.md');
+  assert.equal(Number(/^## 2\. (\d+) 条命令的落地状态$/m.exec(assembly)?.[1]), declared);
+  const section = assembly.slice(assembly.indexOf('## 2. '), assembly.indexOf('## 3. '));
+  const rows = [...section.matchAll(/^\| `ipc\/[a-z_]+\.rs`\s*\|\s*(\d+) \|/gm)];
+  assert.ok(rows.length >= 9, `§2 表格只解析出 ${rows.length} 行`);
+  assert.equal(
+    rows.reduce((n, m) => n + Number(m[1]), 0),
+    declared,
+    'docs/rust/02 §2 表格各模块条数之和应等于 IPC_COMMANDS 长度',
+  );
+  assert.match(section, new RegExp(`合计 ${declared} 条`));
+
+  // docs/rust/00 §2.2：主进程 → 渲染层事件清单覆盖宿主实际发射的每个通道
+  const emitted = new Set<string>();
+  for (const src of hmAppSources()) {
+    for (const m of src.matchAll(/pub const \w+_CHANNEL: &str = "([a-z-]+)";/g)) emitted.add(m[1]!);
+    for (const m of src.matchAll(/emit_to_window\([^;]*?"([a-z-]+)"/g)) emitted.add(m[1]!);
+  }
+  assert.ok(emitted.has('overlay-peek') && emitted.size >= 8, [...emitted].join(', '));
+  const arch = readText('docs/rust/00-架构与阶段.md');
+  const eventsLine = arch.split('\n').find((l) => l.startsWith('- 主进程→渲染层事件：')) ?? '';
+  for (const ch of emitted)
+    assert.ok(eventsLine.includes(`\`${ch}\``), `docs/rust/00 §2.2 缺事件 ${ch}`);
+  assert.match(eventsLine, new RegExp(`共 ${emitted.size} 条`));
+});
+
+test('IR2-D-06 / D-07 / D-09：README 与设置提示的功能声明跟实现同口径（计数器数、跟窗不依赖内存读取、独立窗不贴奥秘）', () => {
+  const readme = readText('README.md');
+  // D-07：计数器数 = SPECIAL_COUNTER_IDS 长度（中英两段各写一次）；09-15 已删的费用段徽章 / 法力曲线不再宣称
+  const counters = readText('src/shared/counters.ts');
+  const ids = counters.slice(
+    counters.indexOf('export const SPECIAL_COUNTER_IDS = ['),
+    counters.indexOf('] as const satisfies readonly SpecialCounterId[]'),
+  );
+  const n = (ids.match(/^\s*'[A-Za-z]+',$/gm) ?? []).length;
+  assert.ok(n >= 50, `SPECIAL_COUNTER_IDS 只解析出 ${n} 项`);
+  assert.match(readme, new RegExp(`\\*\\*机制计数器\\*\\*（${n} 项；`));
+  assert.match(readme, new RegExp(`\\b${n} mechanic counters\\b`));
+  assert.doesNotMatch(readme, /top-deck 概率徽章|法力曲线迷你图|draw odds and mana curve/);
+  // D-06：跟窗 / 失焦隐藏走 Win32 窗口 API，与内存读取开关无关（D-19）
+  assert.doesNotMatch(
+    readme,
+    /失焦隐藏随之失效|宿主据此实现真跟窗|memory-reader window rect drives/,
+  );
+  // D-09：独立面板窗只在专家模式可开，专家模式不画贴屏奥秘浮窗——提示不能说奥秘照常贴在游戏上
+  for (const lang of ['zh-CN', 'en-US']) {
+    const hint =
+      readJson<Record<string, string>>(`locales/${lang}.json`)['settings.extraWindowsHint'] ?? '';
+    assert.ok(hint.length > 0, `${lang} 缺 settings.extraWindowsHint`);
+    assert.doesNotMatch(hint, /奥秘提示|secret hints stay/, `${lang}：${hint}`);
+  }
+  assert.doesNotMatch(readme, /对手手牌标记与奥秘提示照常贴在游戏上/);
+});
+
+/** crates/ 下全部 .rs（递归，含 tests/）→ [相对路径, 内容]。 */
+const allRustSources = (): [string, string][] => {
+  const out: [string, string][] = [];
+  const walk = (dir: string) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) walk(full);
+      else if (ent.name.endsWith('.rs'))
+        out.push([path.relative(REPO_ROOT, full), fs.readFileSync(full, 'utf8')]);
+    }
+  };
+  walk(path.join(REPO_ROOT, 'crates'));
+  return out;
+};
+
+test('IR2-B-02：「生产走 A、单测护副本 B」的副本已删，计数器模式清洗只剩 hm-core 一份（金标对拍的就是生产那份）', () => {
+  const sources = allRustSources();
+  assert.ok(sources.length >= 150, `只扫到 ${sources.length} 个 .rs`);
+  const defs = (re: RegExp) => sources.filter(([, src]) => re.test(src)).map(([rel]) => rel);
+  assert.deepEqual(defs(/\bfn sanitize_counter_modes\b/), [
+    'crates/hm-core/src/counters.rs'.replace(/\//g, path.sep),
+  ]);
+  // C2-12 ② / ③ / ⑤ / ⑥：生产零调用、只被单测调用的副本
+  for (const re of [
+    /\bstruct HandEnchantState\b/,
+    /\bfn restore_user_data_files\b/,
+    /\bfn apply_bacon_subset_tag\b/,
+    /\bfn allows_host\b/,
+  ]) {
+    assert.deepEqual(defs(re), [], `${re} 又出现了`);
+  }
+  // hm-app 的设置净化调 hm-core 那份
+  const settings = fs.readFileSync(path.join(REPO_ROOT, 'crates/hm-app/src/settings.rs'), 'utf8');
+  assert.match(settings, /hm_core::counters::sanitize_counter_modes\(Some\(value\)\)/);
+  assert.match(settings, /SettingKind::CounterModes => counter_modes_setting_value\(value\)/);
+});
+
+/**
+ * IR2-A-04 / IR2-C-05：命令回包类型化的棘轮。仍返回 `Result<Value, ()>`（手拼 JSON、形状只在渲染层手写）的
+ * 命令只许减少；已改为具名回包类型（`IpcReply<T>` / `ArchetypeRefreshReply` 等，`hm_core::ipc`）的不许回退。
+ * 其余命令随 WASM 批 0（`hm-contract`）逐条类型化，每收一条就把下面的上限减一、名单加一。
+ */
+const UNTYPED_COMMANDS_MAX = 59;
+const TYPED_COMMANDS = ['get_archetype_matrix', 'get_deck_stats', 'refresh_archetypes'];
+
+test('IR2-A-04：命令回包类型化棘轮——`Result<Value, ()>` 只减不增，已类型化的命令不回退', () => {
+  const declared = Number(
+    /IPC_COMMANDS:\s*\[&str;\s*(\d+)\]/.exec(readText('crates/hm-app/src/ipc/commands.rs'))?.[1],
+  );
+  const dir = path.join(REPO_ROOT, 'crates', 'hm-app', 'src', 'ipc');
+  const untyped: string[] = [];
+  const typed: string[] = [];
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.rs'))) {
+    const src = fs.readFileSync(path.join(dir, file), 'utf8');
+    for (const m of src.matchAll(
+      /#\[tauri::command\]\s*pub async fn (\w+)\(([^)]*)\)\s*->\s*([^{]+?)\s*\{/g,
+    )) {
+      (m[3]!.replace(/\s+/g, '') === 'Result<Value,()>' ? untyped : typed).push(m[1]!);
+    }
+  }
+  assert.equal(untyped.length + typed.length, declared, '扫到的命令数与 IPC_COMMANDS 不一致');
+  for (const name of TYPED_COMMANDS) {
+    assert.ok(typed.includes(name), `${name} 的回包已类型化，不能退回 Result<Value, ()>`);
+  }
+  assert.ok(
+    untyped.length <= UNTYPED_COMMANDS_MAX,
+    `仍返回 Result<Value, ()> 的命令 ${untyped.length} 条，超过上限 ${UNTYPED_COMMANDS_MAX}：新命令请直接用具名回包类型`,
+  );
+  // renderer 的 types.d.ts 只手写宿主桥两张接口，IPC 载荷一律来自生成物（IR2-A-04 验收 ②）
+  const dts = readText('src/renderer/src/types.d.ts');
+  assert.deepEqual(
+    [...dts.matchAll(/^interface (\w+)/gm)].map((m) => m[1]),
+    ['MainApi', 'OverlayApi'],
+  );
+});
+
+test('IR2-A-11：渲染层抄的上限 / 范围常量与宿主同值（TS 在前先拦、Rust 在后净化，两边不同值就有一边是死分支）', () => {
+  const settings = readText('crates/hm-app/src/settings.rs');
+  // 回合提示音量：宿主 SETTING_NUM_RANGES 的 turnSoundVolume 下沿 / 上沿
+  const vol = /\("turnSoundVolume",\s*([\d.]+),\s*([\d.]+),/.exec(settings);
+  assert.ok(vol, 'settings.rs 里找不到 turnSoundVolume 的范围');
+  assert.equal(TURN_CHIME_VOLUME_MIN, Number(vol[1]));
+  assert.equal(turnChimeVolume(0), Number(vol[1]), '低于下沿夹到宿主下沿（原先 0.05 是死分支）');
+  assert.equal(turnChimeVolume(5), Number(vol[2]));
+  // 置顶名单上限 = 宿主 id 列表键的上限
+  assert.equal(
+    BG_PINS_MAX,
+    Number(/pub const MAX_SETTING_ID_LIST: usize = (\d+);/.exec(settings)?.[1]),
+  );
+  // 活动集上限
+  assert.equal(
+    MATCH_ACTIVE_RECORDS_MAX,
+    Number(
+      /pub const MATCH_ACTIVE_RECORDS_MAX: usize = (\d+);/.exec(
+        readText('crates/hm-data/src/matches/record.rs'),
+      )?.[1],
+    ),
+  );
+  // JSON 文本键体积上限：skinAdvancedJson 64 KB、其余（prevSettingsSnapshot）16 KB
+  const body = /fn setting_json_max_bytes\(key: &str\) -> usize \{([\s\S]*?)\n\}/.exec(
+    settings,
+  )?.[1];
+  assert.ok(body, 'settings.rs 里找不到 setting_json_max_bytes');
+  const kb = (re: RegExp) => {
+    const m = re.exec(body);
+    assert.ok(m, `setting_json_max_bytes 里找不到 ${re}`);
+    return Number(m[1]) * Number(m[2]);
+  };
+  assert.equal(MAX_SKIN_JSON_BYTES, kb(/"skinAdvancedJson" => (\d+) \* (\d+),/));
+  assert.equal(PREV_SETTINGS_SNAPSHOT_MAX_BYTES, kb(/_ => (\d+) \* (\d+),/));
 });

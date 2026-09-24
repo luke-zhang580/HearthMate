@@ -601,6 +601,29 @@ pub(crate) async fn blocking(
         .map_err(|e| tracing::error!("[ipc] 命令体异常退出：{e}"))
 }
 
+/// [`blocking`] 的类型化版本（IR2-A-04）：命令体返回具名回包类型 `T`（多为
+/// [`hm_core::ipc::IpcReply`]），`#[tauri::command]` 的返回类型随之是 `Result<T, ()>`——回包形状在
+/// 编译期落到契约类型上，不再是手拼的 `Value`。`Err(())` 的语义同 [`blocking`]（只在阻塞体 panic 时）。
+pub(crate) async fn blocking_reply<T: Send + 'static>(
+    app: tauri::AppHandle,
+    body: impl FnOnce(tauri::AppHandle) -> T + Send + 'static,
+) -> Result<T, ()> {
+    tauri::async_runtime::spawn_blocking(move || body(app))
+        .await
+        .map_err(|e| tracing::error!("[ipc] 命令体异常退出：{e}"))
+}
+
+/// [`deny`] 的类型化版本（IR2-A-04）：不放行时返回 `{ ok: false, error: "forbidden" }` 信封，由调用方包进
+/// 各自的回包类型（`IpcReply::Failed` 等）。口径与 [`deny`] 相同（未登记的通道同样 fail-close）。
+#[must_use]
+pub fn deny_reply(label: &str, channel: &str) -> Option<hm_core::ipc::IpcResult> {
+    if channel_allows(channel, role_of(label)) {
+        return None;
+    }
+    tracing::warn!("[ipc] 窗口 {label} 无权调用 {channel}");
+    Some(hm_core::ipc::IpcResult::failure("forbidden"))
+}
+
 /// 把 62 条命令交给 `tauri::Builder::invoke_handler`。
 ///
 /// 单独成函数是为了让 `generate_handler!` 的巨型展开只出现一次，

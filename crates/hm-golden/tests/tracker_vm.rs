@@ -535,6 +535,45 @@ const TZ_REQUIRED_CASES: &[&str] = &[
     "powerLog-964f6ac82ecd",
 ];
 
+/// IR2-H-08：Tracker 端到端基准（`#[ignore]`，手动或 `.github/workflows/bench.yml` 跑）：真实竞技场日志
+/// 从解析、Tracker 结算到 11 个 VM 组装的整段耗时。`power_events` 的解析基准只量解析器；追赶与版本号
+/// 跳变后的首帧，耗时主要在 Tracker 与 VM 组装。只打印每轮毫秒与每行微秒；release 下先设 2 s 的宽门槛，
+/// 跑出实测后按「实测 × 2」收紧（与解析基准同口径）。
+#[test]
+#[ignore = "基准：cargo test -p hm-golden --release --test tracker_vm -- --ignored tracker_end_to_end_benchmark --nocapture"]
+fn tracker_end_to_end_benchmark() {
+    let dir = hm_golden::require_golden()
+        .join("power")
+        .join("real-arena-underground-2026-09-10");
+    let meta = read_meta(&dir);
+    // 预热：规则表 / 快照卡库 / 正则的一次性初始化不计入
+    run_case(&dir, &meta).expect("预热重放");
+    let rounds: u32 = 3;
+    let started = std::time::Instant::now();
+    for _ in 0..rounds {
+        run_case(&dir, &meta).expect("重放");
+    }
+    let per = started.elapsed() / rounds;
+    let text = hm_golden::read_case_text(&dir, "input.log").expect("读 input.log");
+    let lines = split_log(&text).len();
+    println!(
+        "Tracker 端到端（解析 + 结算 + 11 个 VM）：{lines} 行，每轮 {:.2} ms（{:.2} µs/行，{}）",
+        per.as_secs_f64() * 1000.0,
+        per.as_secs_f64() * 1e6 / lines as f64,
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+    );
+    if !cfg!(debug_assertions) {
+        assert!(
+            per.as_millis() < 2_000,
+            "release 下 Tracker 端到端 {lines} 行每轮 {per:?}，超过 2 s 门槛"
+        );
+    }
+}
+
 /// EN-13b：同一份 `input.log` 在 UTC+8 下重放，战绩 `ts` 必须恰好早 8 h，其余字段逐字相等。
 ///
 /// 口径是「**同一墙钟时刻**」：UTC+8 这一轮的墙钟取 `nowMs − 8h`，于是两轮的本地墙钟

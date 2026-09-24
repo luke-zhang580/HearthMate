@@ -28,8 +28,8 @@
 //! | `isBackupDirName(name)` | [`is_backup_dir_name`] |
 //! | `backupCopyUserDataFiles` | [`backup_copy_user_data_files`] |
 //! | `backupCopyUserDataTree` | [`backup_copy_user_data_tree`] |
-//! | `restoreUserDataFiles` | [`restore_user_data_files`] |
-//! | `listCorruptBackups` | [`list_corrupt_backups`] / [`list_corrupt_backups_from`] |
+//! | `restoreUserDataFiles` | [`crate::fs::restore::stage_restore`]（暂存 + 重启前换入；IR2-B-02 删了只在测试里用的同名副本） |
+//! | `listCorruptBackups` | [`list_corrupt_backups_from`]（按文件名分组；读目录的磁盘版生产零调用，IR2-B-09 删除） |
 //! | `backupDigestOf` / `backupFileDigest` | [`BackupManifestEntry`]（sha256 由调用方提供，见下） |
 //! | `backupManifestJson` | [`backup_manifest_json`] |
 //! | `userDataFile` / `backupJoin` | [`user_data_file`] / [`backup_join`] |
@@ -219,20 +219,6 @@ pub fn backup_copy_user_data_files(
         copied.push((*name).to_string());
     }
     Ok(copied)
-}
-
-/// 从备份目录恢复到目标 userData（TS `restoreUserDataFiles`）：只拷白名单文件。
-///
-/// 旧版备份包里多出的文件（如已废弃的 `history-wiped-v1` 标记）一律不搬。
-///
-/// # Errors
-/// 同 [`backup_copy_user_data_files`]。
-pub fn restore_user_data_files(
-    names: &[&str],
-    backup_dir: &Path,
-    user_data: &Path,
-) -> Result<Vec<String>, FsError> {
-    backup_copy_user_data_files(names, backup_dir, user_data)
 }
 
 /// 复制 userData 下的一棵目录树（TS `backupCopyUserDataTree`）；返回 POSIX 相对路径。缺目录跳过。
@@ -515,19 +501,6 @@ pub fn list_corrupt_backups_from(names: &[String]) -> Vec<CorruptBackupGroup> {
         .collect();
     groups.sort_by(|a, b| a.target.cmp(&b.target));
     groups
-}
-
-/// [`list_corrupt_backups_from`] 的磁盘版；读目录失败返回空表。
-#[must_use]
-pub fn list_corrupt_backups(user_data: &Path) -> Vec<CorruptBackupGroup> {
-    let Ok(entries) = fs::read_dir(user_data) else {
-        return Vec::new();
-    };
-    let names: Vec<String> = entries
-        .flatten()
-        .filter_map(|e| e.file_name().to_str().map(str::to_string))
-        .collect();
-    list_corrupt_backups_from(&names)
 }
 
 #[cfg(test)]

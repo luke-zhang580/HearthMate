@@ -593,38 +593,22 @@ pub fn sanitize_setting_id_list(value: &Value) -> Option<Value> {
     Some(Value::from(out))
 }
 
-/// 计数器模式（TS `hs/specialCounters.sanitizeCounterModes`）。
+/// 计数器模式设置值的净化：缺省全 `auto`，逐 id 逐侧覆盖，未登记 id / 非法值忽略。
 ///
-/// 缺省全 `auto`；逐 id 逐侧覆盖，未登记 id / 非法值忽略。id 集合与合法值来自
-/// `hm_core::types::default_counter_modes()`，不在本 crate 里再抄一份。
+/// IR2-B-02：规则只在 [`hm_core::counters::sanitize_counter_modes`] 一份（`counters` 金标对拍的就是它），
+/// 这里只把它的结果序列化成设置值。原先本 crate 另抄了一份遍历 `default_counter_modes()` 序列化键的
+/// 实现，生产走这份、金标护那份，改哪一份另一份都照样绿。本构建不认识的 id 由
+/// [`collect_unknown_counter_modes`] / [`merge_unknown_counter_modes`] 侧存并回（IR-D-21，依赖盘面原始 JSON，
+/// 留在本 crate）。
 #[must_use]
-pub fn sanitize_counter_modes(value: &Value) -> Option<Value> {
-    if !value.is_object() {
-        return None;
-    }
-    let defaults = serde_json::to_value(hm_core::types::default_counter_modes()).ok()?;
-    let Value::Object(mut out) = defaults else {
-        return None;
-    };
-    const VIS: [&str; 3] = ["auto", "always", "never"];
-    for (id, row) in out.iter_mut() {
-        let Some(src) = value.get(id.as_str()).filter(|v| v.is_object()) else {
-            continue;
-        };
-        for side in ["mine", "opp"] {
-            if let Some(v) = src.get(side).and_then(Value::as_str) {
-                if VIS.contains(&v) {
-                    row[side] = Value::from(v);
-                }
-            }
-        }
-    }
-    Some(Value::Object(out))
+pub fn counter_modes_setting_value(value: &Value) -> Option<Value> {
+    let modes = hm_core::counters::sanitize_counter_modes(Some(value))?;
+    serde_json::to_value(modes).ok()
 }
 
 /// 盘上 `counterModes` 里本构建不认识的计数器 id（IR-D-21，B4-18 / D-14 的嵌套层）。
 ///
-/// [`sanitize_counter_modes`] 只遍历本构建的默认表，新版本新增的计数器 id 在旧构建里被丢掉，
+/// [`counter_modes_setting_value`] 只遍历本构建的默认表，新版本新增的计数器 id 在旧构建里被丢掉，
 /// 任何一次保存都会把它们删掉——用户在新版里把某个新计数器设成 never，回退旧版保存一次再升级
 /// 回来，该项被重置为 auto。`CounterModes` 以枚举为键、放不进内存数据，所以侧存在
 /// [`SettingsStore`] 里、落盘时并回（[`merge_unknown_counter_modes`]）。只收对象形态的项。
@@ -693,6 +677,13 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
                         .as_str()
                         .and_then(|s| list.iter().find(|v| **v == s))
                         .map(|s| Value::from(*s))
+                } else if SETTINGS_HOTKEY_KEYS.contains(&key.as_str()) {
+                    // IR2-C-02：旧捕获器按 Electron 语法写下的 `…+Return` 读盘 / 写入即改写成
+                    // global-hotkey 认的 `…+Enter`（落盘值迁移，与注册前的归一同一处）
+                    value
+                        .as_str()
+                        .filter(|s| s.len() <= MAX_SETTING_STR_LEN)
+                        .map(|s| Value::from(crate::policy::normalize_hotkey_accel(s)))
                 } else {
                     value
                         .as_str()
@@ -736,7 +727,7 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
                 }
                 _ => None,
             },
-            SettingKind::CounterModes => sanitize_counter_modes(value),
+            SettingKind::CounterModes => counter_modes_setting_value(value),
             SettingKind::Color => sanitize_setting_color(value),
             SettingKind::Enum => sanitize_setting_enum(key, value),
             SettingKind::Path => sanitize_skin_image_path(value),
@@ -2365,18 +2356,34 @@ mod tests {
 
     use super::{
         auto_launch_login_settings, auto_launch_needs_write, clamp_setting_num,
-        collect_unknown_settings, default_settings_map, hs_path_shape_valid,
-        migrate_stored_settings, normalize_lang, overlay_setting_key_writable,
+        collect_unknown_settings, counter_modes_setting_value, default_settings_map,
+        hs_path_shape_valid, migrate_stored_settings, normalize_lang, overlay_setting_key_writable,
         read_settings_version, redact_settings, restrict_settings_patch_to_overlay_keys,
-        sanitize_counter_modes, sanitize_hs_path, sanitize_ratio_pos, sanitize_settings_patch,
-        sanitize_stored_settings, settings_patch_is_geometry_only, win32_normalize,
-        FileSecretStore, LoginItemSettings, SecretIssueKind, SettingsStore,
-        CURRENT_SETTINGS_VERSION, SECRET_PLACEHOLDER, SETTING_SCHEMA,
+        sanitize_hs_path, sanitize_ratio_pos, sanitize_settings_patch, sanitize_stored_settings,
+        settings_patch_is_geometry_only, win32_normalize, FileSecretStore, LoginItemSettings,
+        SecretIssueKind, SettingsStore, CURRENT_SETTINGS_VERSION, SECRET_PLACEHOLDER,
+        SETTING_SCHEMA,
     };
     use serde_json::{json, Map, Value};
 
     fn patch(v: Value) -> Map<String, Value> {
         sanitize_settings_patch(&v)
+    }
+
+    /// IR2-C-02：旧热键捕获按 Electron 语法写下的 `…+Return`，global-hotkey 不认；写入与读盘都迁移成
+    /// `…+Enter`，其余热键串原样保留。
+    #[test]
+    fn hotkey_return_is_migrated_to_enter() {
+        let p = patch(json!({
+            "hotkeyToggleOverlay": "Ctrl+Return",
+            "hotkeyNextDeck": "Alt+H",
+            "hotkeyToggleLock": "",
+        }));
+        assert_eq!(p.get("hotkeyToggleOverlay"), Some(&json!("Ctrl+Enter")));
+        assert_eq!(p.get("hotkeyNextDeck"), Some(&json!("Alt+H")));
+        assert_eq!(p.get("hotkeyToggleLock"), Some(&json!("")));
+        let stored = sanitize_stored_settings(&json!({ "hotkeyPanelDeck": "Shift+Return" }));
+        assert_eq!(stored.get("hotkeyPanelDeck"), Some(&json!("Shift+Enter")));
     }
 
     #[test]
@@ -2591,15 +2598,15 @@ mod tests {
 
     #[test]
     fn counter_modes_defaults_then_overrides() {
-        let out = sanitize_counter_modes(&json!({})).expect("对象");
+        let out = counter_modes_setting_value(&json!({})).expect("对象");
         let obj = out.as_object().expect("对象");
         assert!(!obj.is_empty());
         let first = obj.keys().next().expect("至少一项").clone();
         assert_eq!(obj[&first], json!({"mine":"auto","opp":"auto"}));
-        let over = sanitize_counter_modes(&json!({ &first: {"mine":"always","opp":"bogus"} }))
+        let over = counter_modes_setting_value(&json!({ &first: {"mine":"always","opp":"bogus"} }))
             .expect("对象");
         assert_eq!(over[&first], json!({"mine":"always","opp":"auto"}));
-        assert!(sanitize_counter_modes(&json!([])).is_none());
+        assert!(counter_modes_setting_value(&json!([])).is_none());
     }
 
     #[test]
@@ -3744,7 +3751,7 @@ mod tests {
     fn unknown_counter_ids_survive_a_save_by_an_older_build() {
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("settings.json");
-        let known = sanitize_counter_modes(&json!({}))
+        let known = counter_modes_setting_value(&json!({}))
             .expect("对象")
             .as_object()
             .expect("对象")

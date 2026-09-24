@@ -1991,42 +1991,52 @@ function syncDepDisabled(s: AppSettings): void {
 
 let hotkeyCapturing = false;
 
-function mainKeyOf(e: KeyboardEvent): string {
+/**
+ * `KeyboardEvent.code` → 加速键主键名（IR2-C-02）。产出必须是 Rust `global-hotkey 0.8` 认的写法：
+ * 它不认 Electron 的 `Return`，回车只能写 `Enter`（旧写法让含回车的热键永远注册失败，还被误报成
+ * 「可能被其它程序占用」）。全部产出由 `src/test/hotkeyCapture.test.ts` 对拍 Rust
+ * `hotkeys::tests::CAPTURE_MAIN_KEYS`（那张表逐项断言可解析）。
+ */
+export function mainKeyOf(e: Pick<KeyboardEvent, 'code'>): string {
   const code = e.code;
   if (/^Key[A-Z]$/.test(code)) return code.slice(3);
   if (/^Digit\d$/.test(code)) return code.slice(5);
   if (/^Numpad\d$/.test(code)) return `num${code.slice(6)}`;
   if (/^F\d{1,2}$/.test(code)) return code;
-  const named: Record<string, string> = {
-    Space: 'Space',
-    Enter: 'Return',
-    Tab: 'Tab',
-    Backquote: '`',
-    Minus: '-',
-    Equal: '=',
-    BracketLeft: '[',
-    BracketRight: ']',
-    Backslash: '\\',
-    Semicolon: ';',
-    Quote: "'",
-    Comma: ',',
-    Period: '.',
-    Slash: '/',
-    ArrowUp: 'Up',
-    ArrowDown: 'Down',
-    ArrowLeft: 'Left',
-    ArrowRight: 'Right',
-    Home: 'Home',
-    End: 'End',
-    PageUp: 'PageUp',
-    PageDown: 'PageDown',
-    Insert: 'Insert',
-  };
-  return named[code] ?? '';
+  return HOTKEY_NAMED_KEYS[code] ?? '';
 }
 
+/** 具名键的 `code` → 主键名（字母 / 数字 / 小键盘数字 / F 键之外的全部可捕获键）。 */
+export const HOTKEY_NAMED_KEYS: Readonly<Record<string, string>> = {
+  Space: 'Space',
+  Enter: 'Enter',
+  Tab: 'Tab',
+  Backquote: '`',
+  Minus: '-',
+  Equal: '=',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  Semicolon: ';',
+  Quote: "'",
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+  ArrowUp: 'Up',
+  ArrowDown: 'Down',
+  ArrowLeft: 'Left',
+  ArrowRight: 'Right',
+  Home: 'Home',
+  End: 'End',
+  PageUp: 'PageUp',
+  PageDown: 'PageDown',
+  Insert: 'Insert',
+};
+
 /** KeyboardEvent → accelerator 字符串（Tauri global-shortcut 同一写法）；纯修饰键或裸字母（F 键除外）返回空串 */
-function accelFromEvent(e: KeyboardEvent): string {
+export function accelFromEvent(
+  e: Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey' | 'code'>,
+): string {
   const mods: string[] = [];
   if (e.ctrlKey) mods.push('Ctrl');
   if (e.altKey) mods.push('Alt');

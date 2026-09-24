@@ -2,19 +2,21 @@
 //!
 //! | 通道 | 入参 | 返回 |
 //! | --- | --- | --- |
-//! | `get-archetype-matrix` | `query`（同 `get-match-summary`：十项筛选 + `includeArchived`） | **裸** `ArchetypeMatrix`（`hm_data::archetypes::matrix`） |
-//! | `refresh-archetypes` | `payload`：`{ action: "draft" }` / `{ action: "apply", draftId }` / `{ action: "revert" }` | `{ ok, error? , … }` |
+//! | `get-archetype-matrix` | `query`（同 `get-match-summary`：十项筛选 + `includeArchived`） | **裸** `ArchetypeMatrix`（契约 `hm_core::ipc`，`IpcReply<ArchetypeMatrix>`） |
+//! | `refresh-archetypes` | `payload`：`{ action: "draft" }` / `{ action: "apply", draftId }` / `{ action: "revert" }` | `ArchetypeRefreshReply`（报告 / 已写入 / 已撤销 / 失败信封） |
 //!
 //! `refresh-archetypes` 的三步见 `crate::stores` 的 `archetype_ops`：生成草稿与差异报告（**不改原型库**，
 //! 云统计关着时 `cloudDisabled`、不出网）→ 用户在界面上看过报告后确认才写入 → 可撤销。
 //! 出网与读写文件都在阻塞线程池里跑（[`crate::ipc::blocking`]）。
 
-// 同 data.rs：Tauri 异步命令的 `Result<Value, ()>` 只是类型学噪声，失败一律走 `{ok:false,error}`。
+// 同 data.rs：Tauri 异步命令的 `Result<_, ()>` 只是类型学噪声，失败一律走 `{ok:false,error}`。
+// IR2-A-04：这两条命令的回包已类型化（`IpcReply<ArchetypeMatrix>` / `ArchetypeRefreshReply`）。
 #![expect(
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use serde_json::{json, Value};
+use hm_core::ipc::{ArchetypeMatrix, ArchetypeRefreshReply, IpcReply};
+use serde_json::Value;
 use tauri::{AppHandle, Manager as _, Window};
 
 use crate::context::AppContext;
@@ -52,25 +54,25 @@ pub fn parse_refresh_archetypes_payload(raw: Option<&Value>) -> Option<RefreshAc
     }
 }
 
-/// 通道 `get-archetype-matrix`（**裸对象**，无信封）。
+/// 通道 `get-archetype-matrix`（**裸对象**，无信封；越权时是 `forbidden` 信封）。
 #[tauri::command]
 pub async fn get_archetype_matrix(
     app: AppHandle,
     window: Window,
     query: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
-        if let Some(denied) = crate::ipc::deny(window.label(), "get-archetype-matrix") {
-            return denied;
+) -> Result<IpcReply<ArchetypeMatrix>, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
+        if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-archetype-matrix") {
+            return IpcReply::Failed(denied);
         }
         let ctx = app.state::<AppContext>();
         let filter = crate::ipc::data::filter_of(&validate::parse_match_filter(query.as_ref()));
         let include_archived = validate::parse_include_archived(query.as_ref());
         let lang = ctx.with(|c| c.i18n.lang().to_string());
-        let matrix = ctx
-            .stores()
-            .archetype_matrix(&filter, include_archived, &lang);
-        serde_json::to_value(matrix).unwrap_or(Value::Null)
+        IpcReply::Data(
+            ctx.stores()
+                .archetype_matrix(&filter, include_archived, &lang),
+        )
     })
     .await
 }
@@ -81,13 +83,13 @@ pub async fn refresh_archetypes(
     app: AppHandle,
     window: Window,
     payload: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
-        if let Some(denied) = crate::ipc::deny(window.label(), "refresh-archetypes") {
-            return denied;
+) -> Result<ArchetypeRefreshReply, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
+        if let Some(denied) = crate::ipc::deny_reply(window.label(), "refresh-archetypes") {
+            return ArchetypeRefreshReply::Failed(denied);
         }
         let Some(action) = parse_refresh_archetypes_payload(payload.as_ref()) else {
-            return json!({ "ok": false, "error": "invalid" });
+            return ArchetypeRefreshReply::failed("invalid");
         };
         let ctx = app.state::<AppContext>();
         let stores = ctx.stores();
@@ -97,7 +99,7 @@ pub async fn refresh_archetypes(
             }
             RefreshAction::Apply(id) => {
                 let out = crate::stores::apply_archetypes_draft(&stores, &id);
-                if out["ok"] == json!(true) {
+                if out.is_ok() {
                     // 新原型可能判得出以前「未识别」的历史战绩：再回填一轮（只补缺）
                     crate::stores::spawn_archetype_backfill(std::sync::Arc::clone(&stores));
                 }

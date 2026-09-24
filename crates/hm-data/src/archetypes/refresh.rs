@@ -270,43 +270,9 @@ pub fn local_archetypes_lite(json: &Value) -> Vec<LocalArchetypeLite> {
     out
 }
 
-/// 对账报告。
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ArchetypeDiffReport {
-    /// 本地条目在云端 top 中找不到同名者——环境版本可能已翻篇。
-    pub likely_stale: Vec<StaleLocal>,
-    /// 云端 top 中本地没有的原型——候选新增。
-    pub missing_locally: Vec<MissingLocal>,
-    /// 本地 `coreCards` 里 HSJSON 查不到的 id——多半是笔误或已轮换。
-    pub unknown_core_cards: Vec<UnknownCoreCard>,
-}
-
-/// [`ArchetypeDiffReport::likely_stale`] 的元素。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StaleLocal {
-    pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name_en: Option<String>,
-}
-
-/// [`ArchetypeDiffReport::missing_locally`] 的元素。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MissingLocal {
-    pub cloud_id: i64,
-    pub name: String,
-    pub total_games: f64,
-}
-
-/// [`ArchetypeDiffReport::unknown_core_cards`] 的元素。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UnknownCoreCard {
-    pub archetype_id: String,
-    pub card_id: String,
-}
+/// 对账报告及其三类元素是 IPC 契约（`refresh-archetypes` 草稿报告的 `report`），定义在
+/// `hm_core::ipc`（IR2-C-05），这里保留旧路径。
+pub use hm_core::ipc::{ArchetypeDiffReport, MissingLocal, StaleLocal, UnknownCoreCard};
 
 /// 三级匹配：`cloudId` 精确 → 规范名（含缩写展开）→ 核心卡重叠（≥3 张且领先次优 ≥2）。
 ///

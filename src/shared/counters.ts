@@ -80,7 +80,7 @@ export const SPECIAL_COUNTER_IDS_COMPLETE: [
 
 export type CounterModes = Record<SpecialCounterId, CounterSideModes>;
 
-/** 三态可见性：never 压过一切，always 显示 0，auto 交给协同判定。主进程与渲染层共用的唯一实现。 */
+/** 三态可见性：never 压过一切，always 显示 0，auto 交给协同判定。只在渲染层（悬浮层与设置页）用；宿主（Rust `hm-core::counters`）不实现这条判定（IR2-A-11：旧注释写「主进程与渲染层共用」，主进程早已不是 TS）。 */
 export function shouldShowCounter(mode: CounterVis | undefined, auto: boolean): boolean {
   if (mode === 'never') return false;
   if (mode === 'always') return true;

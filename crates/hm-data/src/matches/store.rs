@@ -196,31 +196,8 @@ pub struct MatchPage {
     pub archived: Option<i64>,
 }
 
-/// 一套卡组的战绩（TS `DeckStats`，`get-deck-stats` IPC）。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeckStats {
-    /// 始终基于活动集，不复用战绩页当前筛选。
-    pub scope: &'static str,
-    /// 活动集上限（前端据此解释 scope）。
-    pub active_limit: i64,
-    /// 牌表指纹；解不出时回退卡组码原文。
-    pub list_key: String,
-    /// 胜。
-    pub w: i64,
-    /// 负。
-    pub l: i64,
-    /// 平。
-    pub tied: i64,
-    /// 总场次。
-    pub total: i64,
-    /// 胜率（百分比整数）。
-    pub rate: i64,
-    /// 按对手职业分桶。
-    pub by_opp: IndexMap<String, MatchSummaryBucket>,
-    /// 命中记录里有多少是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配。
-    pub by_name_count: i64,
-}
+/// 一套卡组的战绩（`get-deck-stats` IPC）：契约类型，定义在 `hm_core::ipc`（IR2-C-05），这里保留旧路径。
+pub use hm_core::ipc::DeckStats;
 
 /// [`MatchStore::open`] 的可选参数（TS 的 `opts` + 金标注入点）。
 #[derive(Debug, Clone, Default)]
@@ -1608,7 +1585,7 @@ impl MatchStore {
             by_name_count,
         } = agg;
         let out = DeckStats {
-            scope: "active",
+            scope: "active".to_string(),
             active_limit: MATCH_ACTIVE_RECORDS_MAX as i64,
             list_key,
             w: bucket.w,

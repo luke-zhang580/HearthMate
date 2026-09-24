@@ -26,8 +26,10 @@
 //! # 加速键语法
 //!
 //! Electron 的 `globalShortcut` 用 `Alt+H` / `CommandOrControl+Shift+O`；
-//! Tauri 的 `tauri-plugin-global-shortcut` 用同一套（`Shortcut: FromStr`），
-//! 既有 settings.json 里的字符串**不用迁移**。解析不了的串按「未配置」处理
+//! Tauri 的 `tauri-plugin-global-shortcut`（解析器是 `global-hotkey 0.8` 的 `Shortcut: FromStr`）
+//! 基本是同一套，**唯一例外是回车**：Electron 认 `Return`，global-hotkey 只认 `Enter`
+//! （IR2-C-02）。所以注册前与设置净化都先过 [`crate::policy::normalize_hotkey_accel`]：
+//! 既有 settings.json 里的 `…+Return` 读盘即改写成 `…+Enter`。解析不了的串按「未配置」处理
 //! （[`parse_accelerator`]），不让一个手改坏的设置值把整组热键带崩。
 
 use std::sync::Mutex;
@@ -46,7 +48,7 @@ const TOGGLE_OVERLAY_KEY: &str = "hotkeyToggleOverlay";
 /// 解析加速键；空白与非法串都回 `None`（TS `overlayHotkeyAccel` + 注册失败兜底）。
 #[must_use]
 pub fn parse_accelerator(raw: &str) -> Option<Shortcut> {
-    let accel = policy::overlay_hotkey_accel(Some(raw));
+    let accel = policy::normalize_hotkey_accel(policy::overlay_hotkey_accel(Some(raw)));
     if accel.is_empty() {
         return None;
     }
@@ -407,7 +409,7 @@ pub(crate) fn note_hotkey_register_failures(
 #[cfg(test)]
 mod tests {
     use super::parse_accelerator;
-    use crate::policy::{overlay_hotkey_accel, OVERLAY_HOTKEY_BINDINGS};
+    use crate::policy::{normalize_hotkey_accel, overlay_hotkey_accel, OVERLAY_HOTKEY_BINDINGS};
 
     #[test]
     fn blank_accelerators_are_unconfigured() {
@@ -426,6 +428,53 @@ mod tests {
                 "{accel} 解析不了，老用户的热键会失效"
             );
         }
+    }
+
+    /// IR2-C-02：设置页热键捕获（`appSettings.ts` 的 `mainKeyOf`）能产出的全部主键名。
+    /// `src/test/hotkeyCapture.test.ts` 读这张表，断言捕获器的每个产出都在表里；
+    /// 这里断言表里每一项配上修饰键都能被 global-hotkey 解析。
+    const CAPTURE_MAIN_KEYS: &[&str] = &[
+        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R",
+        "S", "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+        "num0", "num1", "num2", "num3", "num4", "num5", "num6", "num7", "num8", "num9", "F1", "F2",
+        "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15", "F16",
+        "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24", "Space", "Enter", "Tab", "`", "-",
+        "=", "[", "]", "\\", ";", "'", ",", ".", "/", "Up", "Down", "Left", "Right", "Home", "End",
+        "PageUp", "PageDown", "Insert",
+    ];
+
+    #[test]
+    fn every_capturable_main_key_parses() {
+        for key in CAPTURE_MAIN_KEYS {
+            for accel in [format!("Ctrl+{key}"), format!("Ctrl+Alt+Shift+{key}")] {
+                assert!(
+                    parse_accelerator(&accel).is_some(),
+                    "设置页能捕获的 {accel} 在 global-hotkey 里解析不了，热键永远注册失败"
+                );
+            }
+        }
+    }
+
+    /// IR2-C-02 红测：旧捕获器写下的 `Return`（Electron 语法）也要能注册，且与 `Enter` 是同一个键。
+    #[test]
+    fn electron_return_is_enter() {
+        for (old, new) in [
+            ("Ctrl+Return", "Ctrl+Enter"),
+            ("Alt+return", "Alt+Enter"),
+            ("Shift+RETURN", "Shift+Enter"),
+        ] {
+            let parsed = parse_accelerator(old);
+            assert!(parsed.is_some(), "{old} 解析不了：含回车的热键永远注册失败");
+            assert_eq!(
+                parsed,
+                parse_accelerator(new),
+                "{old} 应与 {new} 是同一个键"
+            );
+        }
+        assert_eq!(normalize_hotkey_accel("  Ctrl+Return "), "Ctrl+Enter");
+        // 不是回车的段原样保留（含大小写），空白串仍是「未配置」
+        assert_eq!(normalize_hotkey_accel("Alt+h"), "Alt+h");
+        assert_eq!(normalize_hotkey_accel("   "), "");
     }
 
     #[test]

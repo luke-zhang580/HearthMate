@@ -17,8 +17,12 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+use hm_core::ipc::{
+    ArchetypeRefreshApplied, ArchetypeRefreshReply, ArchetypeRefreshReport,
+    ArchetypeRefreshReverted,
+};
 use indexmap::IndexMap;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use hm_data::archetypes::classify::{backfill_opp_archetype, classify_opp_archetype};
 use hm_data::archetypes::db::{ArchetypeDb, ArchetypeLabel, ArchetypeOrigin};
@@ -272,26 +276,36 @@ pub(super) fn match_with_guess(
 
 /* ───────────────────────── 应用内刷新（PR-01） ───────────────────────── */
 
-fn fail(code: &str) -> Value {
-    json!({ "ok": false, "error": code })
+fn fail(code: &str) -> ArchetypeRefreshReply {
+    ArchetypeRefreshReply::failed(code)
 }
 
-/// 草稿 → 回给界面的报告（去掉整份候选库，只留要看的）。
-fn draft_view(draft: &ArchetypeRefreshDraft) -> Value {
-    let mut v = serde_json::to_value(draft).unwrap_or(Value::Null);
-    if let Some(o) = v.as_object_mut() {
-        o.remove("library");
-        o.remove("_draft");
-        o.remove("_comment");
-        o.insert("ok".to_string(), json!(true));
-    }
-    v
+/// 草稿 → 回给界面的报告（去掉整份候选库与 `_draft` / `_comment` 文件内标记，只留要看的）。
+///
+/// IR2-C-05：形状由契约类型 [`ArchetypeRefreshReport`] 定义（此前序列化整份草稿再删键，渲染层手写
+/// `ArchetypeRefreshReportVM`）；逐字段构造，草稿加字段而报告没跟时这里不会悄悄多带。
+fn draft_view(draft: &ArchetypeRefreshDraft) -> ArchetypeRefreshReply {
+    ArchetypeRefreshReply::Report(ArchetypeRefreshReport {
+        ok: true,
+        draft_id: draft.draft_id.clone(),
+        generated_at: draft.generated_at,
+        source: draft.source.clone(),
+        slice: draft.slice.clone(),
+        base_patch: draft.base_patch.clone(),
+        upstream_patch: draft.upstream_patch.clone(),
+        local_count: draft.local_count,
+        cloud_count: draft.cloud_count,
+        report: draft.report.clone(),
+        additions: draft.additions.clone(),
+        skipped: draft.skipped.clone(),
+        detail_failures: draft.detail_failures.clone(),
+    })
 }
 
 /// `refresh-archetypes { action: "draft" }`：拉云端 → 生成草稿与差异报告 → 写 `archetypes.draft.json`。
 ///
 /// **不改原型库**；云统计关着时直接返回 `cloudDisabled`、不发请求（D-11）。
-pub fn refresh_archetypes_draft(stores: &Stores, now_ms: i64) -> Value {
+pub fn refresh_archetypes_draft(stores: &Stores, now_ms: i64) -> ArchetypeRefreshReply {
     let round = stores.cloud_working_copy();
     let mut service = round.service;
     if !service.enabled {
@@ -367,7 +381,7 @@ pub fn refresh_archetypes_draft(stores: &Stores, now_ms: i64) -> Value {
 /// `draftId` 必须与草稿文件、以及草稿里候选库重新算出的摘要都一致（界面看到的就是要写入的）。
 /// 旧用户库的备份口径：手工放的库备份成 `.bak`（撤销时还原它）；已是刷新生成的就保留更早那份备份；
 /// 原本没有用户库时清掉陈旧的 `.bak`（撤销 = 回到随包库）。
-pub fn apply_archetypes_draft(stores: &Stores, draft_id: &str) -> Value {
+pub fn apply_archetypes_draft(stores: &Stores, draft_id: &str) -> ArchetypeRefreshReply {
     let dir = &stores.paths.user_data;
     let draft_path = dir.join(DRAFT_FILE);
     let Some(draft) = read_text_lossy(&draft_path)
@@ -419,17 +433,17 @@ pub fn apply_archetypes_draft(stores: &Stores, draft_id: &str) -> Value {
     }
     let _ = std::fs::remove_file(&draft_path);
     stores.reload_archetypes();
-    json!({
-        "ok": true,
-        "added": draft.additions.len(),
-        "count": probe.len(),
+    ArchetypeRefreshReply::Applied(ArchetypeRefreshApplied {
+        ok: true,
+        added: draft.additions.len() as i64,
+        count: probe.len() as i64,
     })
 }
 
 /// `refresh-archetypes { action: "revert" }`：撤销应用内刷新（只动带刷新标记的用户库）。
 ///
 /// 有 `.bak` 就还原它（刷新前手工放的库），没有就删掉用户库（回到随包库）。
-pub fn revert_archetypes(stores: &Stores) -> Value {
+pub fn revert_archetypes(stores: &Stores) -> ArchetypeRefreshReply {
     let dir = &stores.paths.user_data;
     let lib_path = dir.join(LIBRARY_FILE);
     let bak_path = dir.join(LIBRARY_BACKUP_FILE);
@@ -447,7 +461,7 @@ pub fn revert_archetypes(stores: &Stores) -> Value {
     }
     stores.reload_archetypes();
     let origin = read_or_recover(&stores.archetypes).origin();
-    json!({ "ok": true, "origin": origin })
+    ArchetypeRefreshReply::Reverted(ArchetypeRefreshReverted { ok: true, origin })
 }
 
 #[cfg(test)]
@@ -455,6 +469,12 @@ mod tests {
     use super::*;
     use crate::stores::test_stores;
     use hm_data::archetypes::draft::REFRESH_SOURCE_MARK;
+    use serde_json::json;
+
+    /// 回包的线上 JSON（断言按渲染层看到的形状写）。
+    fn wire(r: ArchetypeRefreshReply) -> Value {
+        serde_json::to_value(r).expect("序列化回包")
+    }
 
     fn match_rec(ts: i64, opp: &[&str]) -> Value {
         json!({
@@ -623,15 +643,17 @@ mod tests {
 
         // 摘要对不上：拒绝，什么都不写
         assert_eq!(
-            apply_archetypes_draft(&stores, "deadbeef")["error"],
+            wire(apply_archetypes_draft(&stores, "deadbeef"))["error"],
             json!("stale")
         );
         assert!(draft_path.exists());
         assert_eq!(stores.with_archetypes(ArchetypeDb::len), before);
 
         // 确认：写入用户库、手工库留底、草稿删掉、内存库换新
-        let out = apply_archetypes_draft(&stores, &draft.draft_id);
+        let out = wire(apply_archetypes_draft(&stores, &draft.draft_id));
         assert_eq!(out["ok"], json!(true), "{out}");
+        assert_eq!(out["added"], json!(0), "草稿 additions 为空：{out}");
+        assert_eq!(out["count"], json!(before + 1), "{out}");
         assert!(!draft_path.exists());
         assert!(dir.path().join(LIBRARY_BACKUP_FILE).exists(), "手工库备份");
         assert_eq!(stores.with_archetypes(ArchetypeDb::len), before + 1);
@@ -640,19 +662,22 @@ mod tests {
             ArchetypeOrigin::Refreshed
         );
         assert_eq!(
-            apply_archetypes_draft(&stores, &draft.draft_id)["error"],
+            wire(apply_archetypes_draft(&stores, &draft.draft_id))["error"],
             json!("noDraft"),
             "草稿用过即删"
         );
 
         // 撤销：还原手工库
-        let out = revert_archetypes(&stores);
+        let out = wire(revert_archetypes(&stores));
         assert_eq!(out["ok"], json!(true), "{out}");
         assert_eq!(out["origin"], json!("user"));
         assert_eq!(stores.with_archetypes(ArchetypeDb::len), before);
         assert!(!dir.path().join(LIBRARY_BACKUP_FILE).exists());
         // 手工库不是刷新生成的：不许撤销
-        assert_eq!(revert_archetypes(&stores)["error"], json!("notRefreshed"));
+        assert_eq!(
+            wire(revert_archetypes(&stores))["error"],
+            json!("notRefreshed")
+        );
     }
 
     #[test]
@@ -664,8 +689,43 @@ mod tests {
             cloud_stats_enabled: false,
             ..crate::stores::SettingsSnapshot::default()
         });
-        let out = refresh_archetypes_draft(&stores, 1);
-        assert_eq!(out["error"], json!("cloudDisabled"));
+        let out = wire(refresh_archetypes_draft(&stores, 1));
+        assert_eq!(out, json!({ "ok": false, "error": "cloudDisabled" }));
         assert!(!dir.path().join(DRAFT_FILE).exists(), "关着就不产草稿");
+    }
+
+    /// IR2-C-05：草稿报告按契约类型逐字段构造——键集与「序列化整份草稿、删 library / _draft /
+    /// _comment、补 ok」的旧口径相同（线上字节不变），且不含候选库本体。
+    #[test]
+    fn draft_view_matches_the_old_hand_built_shape() {
+        let draft = ArchetypeRefreshDraft {
+            draft: true,
+            comment: "c".into(),
+            draft_id: "abc".into(),
+            generated_at: 7,
+            source: "Firestone".into(),
+            slice: hm_data::archetypes::draft::DraftSlice {
+                format: "standard".into(),
+                rank: "all".into(),
+                time: "past-7".into(),
+            },
+            base_patch: Some("36.4".into()),
+            upstream_patch: None,
+            local_count: 3,
+            cloud_count: 5,
+            report: Default::default(),
+            additions: Vec::new(),
+            skipped: Vec::new(),
+            detail_failures: vec![9],
+            library: json!({ "archetypes": [] }),
+        };
+        let mut old = serde_json::to_value(&draft).expect("序列化草稿");
+        if let Some(o) = old.as_object_mut() {
+            o.remove("library");
+            o.remove("_draft");
+            o.remove("_comment");
+            o.insert("ok".to_string(), json!(true));
+        }
+        assert_eq!(wire(draft_view(&draft)), old);
     }
 }

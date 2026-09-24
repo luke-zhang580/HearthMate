@@ -618,29 +618,9 @@ pub fn wilson_lower_bound(wr: f64, n: f64, z: f64) -> f64 {
 /// [`wilson_lower_bound`] 的 95% 默认 z 值。
 pub const WILSON_Z95: f64 = 1.96;
 
-/// 竞技场选牌参考条目（`wr` 已是 0–100）。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ArenaRefCard {
-    pub card_id: String,
-    pub name: String,
-    pub cost: f64,
-    pub klass: String,
-    pub wr: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pick_rate: Option<f64>,
-    /// `wr` 来自 `deckWr` 还是 `drawnWr`（deck 优先）。
-    pub wr_kind: String,
-    /// 当前 `wr` 对应的真实样本数。
-    pub n: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub deck_n: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub drawn_n: Option<f64>,
-    pub offered_n: f64,
-    /// 排序使用的 95% Wilson 下界（0–100）。
-    pub wr_lower_bound: f64,
-}
+/// 竞技场选牌参考条目（`wr` 已是 0–100）：`get-arena-runs` 轮次行的 `refCards` 元素，IPC 契约，
+/// 定义在 `hm_core::ipc`（IR2-C-05），这里保留旧路径。
+pub use hm_core::ipc::ArenaRefCard;
 
 /// [`top_arena_cards_for_class`] 的卡面查询结果。
 #[derive(Debug, Clone, Default, PartialEq)]

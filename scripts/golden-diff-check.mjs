@@ -38,6 +38,8 @@
  *   node scripts/golden-diff-check.mjs --audit --base <ref>
  *   # CI（rust.yml 的 golden-audit）：由脚本按事件推基线，见 resolveAuditExcludes
  *   node scripts/golden-diff-check.mjs --audit --pr-base <sha> --push-before <sha> --branch <name>
+ *   # IR2-B-01：全部历史（release.yml 发版前自己审一遍，与分支拓扑无关）
+ *   node scripts/golden-diff-check.mjs --audit --full
  *
  * 退出码：0 = 全部变动都在允许范围内（审计模式下「无变动」也是 0）；1 = 有越界变动（逐条打印路径）。
  */
@@ -51,8 +53,14 @@ const GOLDEN_ROOT = 'fixtures/golden';
 const POWER_DIR = `${GOLDEN_ROOT}/power`;
 /** 审计模式读的允许清单（相对仓库根）。 */
 export const BLESS_ALLOW_FILE = `${GOLDEN_ROOT}/BLESS.allow`;
-/** 不算「金标变动」的文件：允许清单本身与说明文档。 */
-const AUDIT_EXEMPT = new Set([BLESS_ALLOW_FILE, `${GOLDEN_ROOT}/README.md`]);
+/**
+ * 越界提交的豁免清单（IR2-B-01，相对仓库根）。审计范围改成全部历史后，一个越界提交会让之后每次
+ * 推送都红（这正是要的「粘滞」）；已推送的历史改不了，唯一的出路是在这里逐条登记它的完整提交号与
+ * 理由（一行 `<sha> <理由>`），由评审者签字。读的是被审 head 那一侧的版本，见 parseAuditWaive。
+ */
+export const AUDIT_WAIVE_FILE = `${GOLDEN_ROOT}/AUDIT.waive`;
+/** 不算「金标变动」的文件：允许清单、豁免清单本身与说明文档。 */
+const AUDIT_EXEMPT = new Set([BLESS_ALLOW_FILE, AUDIT_WAIVE_FILE, `${GOLDEN_ROOT}/README.md`]);
 
 /**
  * 指定仓库位置的环境变量。git 调钩子时会导出 GIT_DIR 等（scripts/pre-push.sh 里跑 npm test），
@@ -248,6 +256,27 @@ export function parseBlessAllow(text, { strict = true } = {}) {
     rules.get(dir).push(rule);
   });
   return { rules, raw, errors };
+}
+
+/**
+ * 解析 `AUDIT.waive`（IR2-B-01）：每行 `<完整提交号> <理由>`，空行与 `#` 起头的行忽略。
+ * 提交号必须是 40 / 64 位小写十六进制（不认简写：简写会随仓库变大而歧义）；理由不能为空。
+ * 返回 `{ waived: Map<sha, 理由>, errors: string[] }`；有错误时审计直接判失败（写错的豁免不能静默生效）。
+ */
+export function parseAuditWaive(text) {
+  const waived = new Map();
+  const errors = [];
+  text.split(/\r?\n/).forEach((line, i) => {
+    const body = line.trim();
+    if (!body || body.startsWith('#')) return;
+    const m = /^([0-9a-f]{40}|[0-9a-f]{64})\s+(\S.*)$/.exec(body);
+    if (!m) {
+      errors.push(`第 ${i + 1} 行：应为「<完整提交号> <理由>」，实际「${body}」`);
+      return;
+    }
+    waived.set(m[1], m[2].trim());
+  });
+  return { waived, errors };
 }
 
 /**
@@ -478,6 +507,27 @@ function isAncestor(cwd, a, b) {
   return tryGit(cwd, ['merge-base', '--is-ancestor', a, b]) != null;
 }
 
+/** 提交时间（committer time，Unix 秒）；rebase / cherry-pick 会刷新它。 */
+function commitTime(cwd, rev) {
+  return Number(gitIn(cwd, ['show', '-s', '--format=%ct', rev]).trim());
+}
+
+/**
+ * 这个已提交的 sha 是否按分界提交 `since`（提交时间 `sinceTime`）之后的新口径判：IR-G-01 的
+ * 「raw 不放行 M 状态可比对 JSON」（strictSince）与 IR2-B-08 的「逐下标求差 + 空路径规则判错」
+ * （diffSince）共用这一条判定。
+ *
+ * IR2-B-01：原先只看「是不是分界提交的后代」——从分界之前的旧基线分出的分支上、之后才写的
+ * bless 仍按旧口径判，`raw power/<case>/**` 照样能整份放行改过的 vm.json。现在后代**或**提交
+ * 时间晚于分界提交的提交都走新口径：「只对新提交生效」的「新」按时间算，不按拓扑算（rebase /
+ * cherry-pick 过的历史提交提交时间也会刷新，按新口径判正合适）。
+ */
+function isStrictCommit(cwd, since, sinceTime, sha) {
+  if (since == null) return false;
+  if (isAncestor(cwd, since, sha)) return true;
+  return commitTime(cwd, sha) > sinceTime;
+}
+
 /** 空树：根提交没有父提交时拿它当「之前」。 */
 function emptyTree(cwd) {
   return gitIn(cwd, ['hash-object', '-t', 'tree', '--stdin'], '').trim();
@@ -487,8 +537,10 @@ function emptyTree(cwd) {
  * 核对一份改动：from → to（to 为 null = 工作区），清单取 to 那一侧的 BLESS.allow。
  * 不打印，返回 `{ verdict, offenders, raw, summaries }`，verdict 取
  *   no-golden（只动了清单 / README）/ historical（清单引入之前）/ pass / fail。
+ * ctx = `{ intro, strictSince, strictSinceTime, diffSince, diffSinceTime }`（见 auditHistory）。
  */
-function judge(cwd, intro, strictSince, diffSince, { sha, from, to, changes }) {
+function judge(cwd, ctx, { sha, from, to, changes }) {
+  const { intro } = ctx;
   const result = (verdict, offenders = [], extra = {}) => ({
     verdict,
     offenders,
@@ -509,10 +561,9 @@ function judge(cwd, intro, strictSince, diffSince, { sha, from, to, changes }) {
   }
   // 工作区（sha == null）永远是最新的、走严格口径；已提交的历史按是否在分界提交之后判断
   // （IR-G-01：raw 不放行 M 状态的可比对 JSON；IR2-B-08：逐下标求差 + 空路径规则判错——
-  // 两条新规矩都只对新提交生效）。
-  const since = (marker) => sha == null || (marker != null && isAncestor(cwd, marker, sha));
-  const strict = since(strictSince);
-  const diffStrict = since(diffSince);
+  // 两条新规矩都只对新提交生效；IR2-B-01：「之后」按后代或提交时间算，见 isStrictCommit）。
+  const strict = sha == null || isStrictCommit(cwd, ctx.strictSince, ctx.strictSinceTime, sha);
+  const diffStrict = sha == null || isStrictCommit(cwd, ctx.diffSince, ctx.diffSinceTime, sha);
   const allow = parseBlessAllow(allowText, { strict: diffStrict });
   const plan = planAudit(changes, allow, { strict });
   const offenders = [...plan.offenders];
@@ -538,7 +589,7 @@ function judge(cwd, intro, strictSince, diffSince, { sha, from, to, changes }) {
  * 差异，合并结果就是可追溯的。两边都 bless 过同一份单行 JSON 时，常见做法是合并后重新 bless，
  * 清单写两边规则的并集。
  */
-function judgeMerge(cwd, intro, strictSince, diffSince, sha, parents) {
+function judgeMerge(cwd, ctx, sha, parents) {
   const perParent = parents.map((p) => nameStatus(cwd, p, sha));
   let own = null;
   for (const list of perParent) {
@@ -550,7 +601,7 @@ function judgeMerge(cwd, intro, strictSince, diffSince, sha, parents) {
   }
   const attempts = parents.map((parent, i) => ({
     parent,
-    ...judge(cwd, intro, strictSince, diffSince, {
+    ...judge(cwd, ctx, {
       sha,
       from: parent,
       to: sha,
@@ -584,6 +635,7 @@ const VERDICT_TEXT = {
   'merge-inherited': '合并：金标改动都来自父提交，由原提交审计',
   'merge-pass': '合并：解决冲突产生的改动被本提交清单放行',
   'merge-fail': '合并：解决冲突产生的改动越界',
+  waived: '越界，但已在 AUDIT.waive 登记豁免',
 };
 
 /**
@@ -593,7 +645,11 @@ const VERDICT_TEXT = {
  * 不做历史简化，侧枝上的提交照样列出）。每个提交 C 用 `C:BLESS.allow` 核对 `C^..C`；合并提交见
  * judgeMerge。worktree 为真且 head 是 HEAD 时，工作区里未提交的金标改动当作下一个提交一并核对。
  *
- * 返回 `{ bad, commits, worktree, intro }`，bad = 越界的提交数（含工作区）。
+ * IR2-B-01：越界（fail / merge-fail）的提交若在 head 那一侧的 `AUDIT.waive` 里按完整提交号登记了
+ * 理由，判 `waived`、照样打印越界明细，但不计入 bad；豁免清单写错（`parseAuditWaive` 报错）本身
+ * 计一次 bad。工作区条目没有提交号，不能豁免。
+ *
+ * 返回 `{ bad, commits, worktree, intro, waiveErrors }`，bad = 越界的提交数（含工作区）。
  */
 export function auditHistory({
   cwd = projectRoot,
@@ -605,6 +661,15 @@ export function auditHistory({
   const intro = manifestIntroCommit(cwd, head);
   const strictSince = markerSinceCommit(cwd, head, RAW_STRICT_MARKER);
   const diffSince = markerSinceCommit(cwd, head, DIFF_STRICT_MARKER);
+  const ctx = {
+    intro,
+    strictSince,
+    strictSinceTime: strictSince == null ? Infinity : commitTime(cwd, strictSince),
+    diffSince,
+    diffSinceTime: diffSince == null ? Infinity : commitTime(cwd, diffSince),
+  };
+  const useWorktree = worktree && head === 'HEAD';
+  const waive = parseAuditWaive(readAt(cwd, useWorktree ? null : head, AUDIT_WAIVE_FILE) ?? '');
   const args = ['rev-list', '--reverse', '--topo-order', '--full-history', head];
   if (excludes.length) args.push('--not', ...excludes);
   args.push('--', GOLDEN_ROOT);
@@ -619,6 +684,8 @@ export function auditHistory({
   };
   const commits = [];
   let bad = 0;
+  for (const e of waive.errors) log(`  [豁免清单有误] ${AUDIT_WAIVE_FILE} ${e}`);
+  if (waive.errors.length) bad++;
   for (const sha of shas) {
     const parents = gitIn(cwd, ['rev-list', '--parents', '-n', '1', sha])
       .trim()
@@ -627,87 +694,73 @@ export function auditHistory({
     const subject = gitIn(cwd, ['show', '-s', '--format=%s', sha]).trim();
     let r;
     if (parents.length > 1) {
-      r = judgeMerge(cwd, intro, strictSince, diffSince, sha, parents);
+      r = judgeMerge(cwd, ctx, sha, parents);
     } else {
       const from = parents[0] ?? emptyTree(cwd);
-      r = judge(cwd, intro, strictSince, diffSince, {
+      r = judge(cwd, ctx, {
         sha,
         from,
         to: sha,
         changes: nameStatus(cwd, from, sha),
       });
     }
-    const entry = { sha, subject, ...r };
+    const failed = r.verdict === 'fail' || r.verdict === 'merge-fail';
+    const waiver = failed ? waive.waived.get(sha) : undefined;
+    const entry =
+      waiver === undefined
+        ? { sha, subject, ...r }
+        : { sha, subject, ...r, verdict: 'waived', waiver, waivedVerdict: r.verdict };
     commits.push(entry);
     report(entry);
-    if (r.verdict === 'fail' || r.verdict === 'merge-fail') bad++;
+    if (waiver !== undefined) log(`      豁免理由：${waiver}`);
+    else if (failed) bad++;
   }
   let wt = null;
-  if (worktree && head === 'HEAD') {
+  if (useWorktree) {
     const changes = [...nameStatus(cwd, 'HEAD', null), ...untrackedGolden(cwd)];
     if (changes.length) {
       wt = {
         sha: null,
         subject: '工作区（未提交）',
-        ...judge(cwd, intro, strictSince, diffSince, {
-          sha: null,
-          from: 'HEAD',
-          to: null,
-          changes,
-        }),
+        ...judge(cwd, ctx, { sha: null, from: 'HEAD', to: null, changes }),
       };
       if (wt.verdict !== 'no-golden') report(wt);
       if (wt.verdict === 'fail') bad++;
     }
   }
-  return { bad, commits, worktree: wt, intro };
+  return { bad, commits, worktree: wt, intro, waiveErrors: waive.errors };
 }
 
 /**
- * CI 的审计范围（A3-01；IR-G2-02 起 push 改为恒定口径），返回 `{ excludes, reason }`，交给
- * `auditHistory` 的 `head --not excludes`：
+ * CI 的审计范围（A3-01；IR-G2-02 起 push 改为恒定口径；IR2-B-01 起 push 审全部历史），返回
+ * `{ excludes, reason }`，交给 `auditHistory` 的 `head --not excludes`：
  *
- * - PR：排除 base 分支的提交（检出的是 refs/pull/N/merge，差集正好是本 PR 的改动）；
- * - push（含首推）：排除**远端其它所有分支**已有的提交——只审「本分支相对其它分支」的全部
- *   历史，不看 `before`。不退到默认分支的 merge-base：wp/* 从 feat/rust-rewrite 分出，与
- *   master 的 merge-base 会把整段重构历史卷进来（A3 实测 2055 处）。远端没有其它分支（仓库
- *   首推）时审全部历史，清单引入之前的提交按历史 bless 跳过。
+ * - PR：排除 base 分支的提交（检出的是 refs/pull/N/merge，差集正好是本 PR 的改动）——只为给 PR
+ *   快速反馈；合并后目标分支的 push 事件会把全部历史再审一遍（下一条），PR 这里放过的不算数；
+ * - push（含首推）：**全部历史**（excludes 为空）。清单引入之前的提交按历史 bless 跳过，合并提交
+ *   只审自己产生的改动，所以不会把整段重构历史当成越界（本仓库实测 91 个改金标的提交 4 秒左右）。
  *
- *   IR-G2-02：此前普通推送排除 `before`（新分支首推 / before 失效才退到「远端其它分支」）—
- *   —不粘滞：`before` 那次推送若因 `cancel-in-progress` 被取消、或还没跑完就有了下一次推送，
- *   中间引入的越界提交会一直待在 `before` 的历史里，此后任何一次推送都排除它，永远审不到。
- *   `before` 现在只进 `reason` 的日志文本，不参与取范围。
+ *   IR2-B-01：IR-G2-02 之后 push 恒定排除「远端其它所有分支已有的提交」，只堵了按 `before` 取范围
+ *   那一半——越界提交先推到分支 X（红），再合进分支 Y 推送，Y 的审计范围把 `origin/X` 已有的提交
+ *   全部排除，合并提交的金标又等于父提交（merge-inherited），Y 由此变绿；快进合并、或任何一条别的
+ *   远端分支也含这个提交时同样洗绿。发版的 ci-gate 只看 tag 提交上最新一次检查，洗绿的越界 bless
+ *   就成了发版基线。审全部历史之后，越界提交在任何分支、任何一次推送里都会被审到（粘滞）；已推送
+ *   的越界提交只能在 `AUDIT.waive` 里登记豁免（见 parseAuditWaive）。`pushBefore` / `branch` 只进
+ *   `reason` 的日志文本，不参与取范围。
  *
- * 依赖检出里有 refs/remotes/<remote>/*（actions/checkout 的 fetch-depth: 0 会拉全部分支）。
+ * 依赖完整历史（actions/checkout 的 fetch-depth: 0）。
  */
-export function resolveAuditExcludes({
-  cwd = projectRoot,
-  prBase = '',
-  pushBefore = '',
-  branch = '',
-  remote = 'origin',
-} = {}) {
+export function resolveAuditExcludes({ prBase = '', pushBefore = '', branch = '' } = {}) {
   if (prBase) return { excludes: [prBase], reason: `PR base ${short(prBase)}` };
-  // push（含首推）：IR-G2-02——不再按 before 取范围。之前普通推送恒定排除 pushBefore 之前的
-  // 全部提交，不粘滞：before 那次推送若因为 CI 被 cancel-in-progress 取消、或还没跑完就有了
-  // 下一次推送，中间引入的越界提交会永远待在 before 的历史里，此后**任何一次**推送的审计范围
-  // 都排除它——它再也不会被审到。改为恒定按「远端其它分支已有的提交」排除（原先只有首推这么
-  // 做），让每次推送都把「本分支相对其它分支」的全部历史重新审一遍：cancel-in-progress 或某次
-  // 推送的 CI 没跑完时，下一次推送仍会连带审到。wp/* 这类从 feat/rust-rewrite 分出的分支不会
-  // 因此把整段重构历史卷进来——那些提交已经在 feat/rust-rewrite 这个「其它分支」的历史里。
-  // 代价是重新扫描的提交数变多，但仍然很小（实测同仓库 48 个提交 1.6s）。
-  const skip = new Set([`refs/remotes/${remote}/HEAD`, `refs/remotes/${remote}/${branch}`]);
-  const others = gitIn(cwd, ['for-each-ref', '--format=%(refname)', `refs/remotes/${remote}`])
-    .split('\n')
-    .filter((ref) => ref && !skip.has(ref));
-  // before 只进日志，不参与取范围（IR-G2-02）：留个痕迹方便排查「这次 CI 是哪次推送触发的」。
-  const beforeNote =
-    pushBefore && !/^0+$/.test(pushBefore) ? `（before ${short(pushBefore)} 仅供参考）` : '';
+  // push（含首推）：IR2-B-01——全部历史，不排除任何分支。before 与分支名只进日志，方便排查
+  // 「这次 CI 是哪次推送触发的」。
+  const notes = [
+    branch ? `分支 ${branch}` : '',
+    pushBefore && !/^0+$/.test(pushBefore) ? `before ${short(pushBefore)}` : '',
+  ].filter(Boolean);
   return {
-    excludes: others,
-    reason: others.length
-      ? `push：排除远端其它 ${others.length} 个分支已有的提交（恒定，不按 before 取范围，IR-G2-02）${beforeNote}`
-      : `push，远端没有其它分支：审全部历史${beforeNote}`,
+    excludes: [],
+    reason: `push：审全部历史（不按 before、不排除其它分支，IR2-B-01）${notes.length ? `（${notes.join('，')} 仅供参考）` : ''}`,
   };
 }
 
@@ -745,6 +798,7 @@ if (isMain) {
   let base = 'HEAD';
   let goldenDir = POWER_DIR;
   let audit = false;
+  let full = false;
   let ciMode = false;
   const ci = { prBase: '', pushBefore: '', branch: '' };
   const allowed = [];
@@ -761,6 +815,10 @@ if (isMain) {
       audit = true;
       continue;
     }
+    if (argv[i] === '--full') {
+      full = true;
+      continue;
+    }
     const ciFlag = { '--pr-base': 'prBase', '--push-before': 'pushBefore', '--branch': 'branch' }[
       argv[i]
     ];
@@ -772,9 +830,11 @@ if (isMain) {
     allowed.push(argv[i]);
   }
   if (audit) {
-    const { excludes, reason } = ciMode
-      ? resolveAuditExcludes(ci)
-      : { excludes: [base], reason: `${base}..HEAD 的提交 + 工作区` };
+    const { excludes, reason } = full
+      ? { excludes: [], reason: '全部历史 + 工作区（--full，IR2-B-01）' }
+      : ciMode
+        ? resolveAuditExcludes(ci)
+        : { excludes: [base], reason: `${base}..HEAD 的提交 + 工作区` };
     process.exitCode = runAudit(excludes, reason);
   } else {
     process.exitCode = runManual(base, goldenDir, allowed);
