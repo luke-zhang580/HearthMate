@@ -187,6 +187,9 @@ function assertPending(doc: Doc, rows: number): void {
   }
   assert.equal(text(doc, '#matches-games-sub'), ZH['matches.summaryLoading']);
   assert.equal(el(doc, '#matches-bg-stats').classList.contains('hidden'), true);
+  // IR2-E-23：只有战棋局时的战棋四格也只认摘要——摘要未到不出，构筑四格照常出「—」骨架
+  assert.equal(el(doc, '#matches-bg-metrics').classList.contains('hidden'), true);
+  assert.equal(el(doc, '#matches-metrics').classList.contains('hidden'), false);
   assert.equal(doc.querySelectorAll('#matches-body tr.match-row').length, rows);
 }
 
@@ -267,7 +270,20 @@ test('IR-H2-04：只有战棋局——胜率格空态并说明战棋按名次统
       assert.equal(text(doc, '#matches-bg-avg'), '3.3', `${label}：战棋场均照常`);
       assert.equal(text(doc, '#matches-bg-avg-sub'), fill('matches.bgAvgSub', { rate: 67, n: 3 }));
       assert.equal(el(doc, '#matches-bg-stats').classList.contains('hidden'), false, label);
+      // IR2-E-23（用户裁决）：上面那组构筑格此时恒「—」，整行收起；同一位置换成战棋四格
+      assert.equal(el(doc, '#matches-metrics').classList.contains('hidden'), true, label);
+      assert.equal(el(doc, '#matches-bg-metrics').classList.contains('hidden'), false, label);
+      assert.equal(text(doc, '#matches-bgm-games-label'), ZH['matches.metric.bgGames']);
+      assert.equal(text(doc, '#matches-bgm-games'), '3', `${label}：战棋局数`);
+      assert.equal(text(doc, '#matches-bgm-avg'), '3.3', `${label}：平均名次 (6+3+1)/3`);
+      assert.equal(text(doc, '#matches-bgm-rate-label'), ZH['matches.bgTop4']);
+      assert.equal(text(doc, '#matches-bgm-rate'), '67%', `${label}：前四率 2/3`);
+      assert.equal(text(doc, '#matches-bgm-best'), '1', `${label}：最佳名次（名次墙第一个非零档）`);
     }
+    // 回到混合范围：战棋四格收起、构筑四格回来（二选一）
+    show(h, MIXED, MIXED_SUMMARY, 5);
+    assert.equal(el(doc, '#matches-bg-metrics').classList.contains('hidden'), true);
+    assert.equal(el(doc, '#matches-metrics').classList.contains('hidden'), false);
   });
 });
 

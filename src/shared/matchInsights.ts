@@ -150,6 +150,22 @@ export interface BgPlaceHeadline {
 }
 
 /**
+ * 一个战棋桶的最佳名次（IR2-E-23：只有战棋局时顶部四格的第④格）：名次墙（`places`，索引 0 = 第 1 名，
+ * 宿主全量口径）里第一个非零档；没有名次墙时有第一名记 1，否则判不出（null，界面写「—」）。
+ */
+export function bgBestPlace(bucket: {
+  places?: readonly number[] | null;
+  top1: number;
+}): number | null {
+  const places = bucket.places;
+  if (Array.isArray(places) && places.length > 0) {
+    const at = places.findIndex((n) => n > 0);
+    return at >= 0 ? at + 1 : null;
+  }
+  return bucket.top1 > 0 ? 1 : null;
+}
+
+/**
  * 战绩页指标卡④ / 分享图的战棋一格：有单人名次看单人（前四率），只打 Duo 时看 Duo（前二率，
  * 与 B3-11 / IR-B-06 的 Duo 口径一致）；两桶都没有有名次的局时返回 null（写「—」）。
  */

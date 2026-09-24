@@ -32,7 +32,11 @@ import {
   refreshMatchSummary,
   refreshMatchFilters,
 } from './appMatches/filters.js';
-import { renderMatchCharts, isBattlegroundsMatch } from './appMatches/charts.js';
+import {
+  renderBgOnlyMetrics,
+  renderMatchCharts,
+  isBattlegroundsMatch,
+} from './appMatches/charts.js';
 import {
   matchesBaseFpInput,
   matchesContentFp,
@@ -358,11 +362,13 @@ function renderMatchesChrome(): MatchRecord[] | null {
   // 与「无对局」同形的四格「—」指标整行收起，首屏就读得出「读取失败」
   const loadFailed = st.matchesLoadError && st.matchesCache.length === 0;
   q('#matches-load-error')?.classList.toggle('hidden', !loadFailed);
-  // IR2-E-23：范围里只有战棋局（只打战棋，或筛到战棋 / Duo）——构筑四格恒「—」、原型对阵只统计构筑，
-  // 两块都收起；战棋的场次 / 场均 / 前四 / 第一在下面的战棋统计卡（此时它就是首屏第一组指标）。
-  // IR2-A-01：只认摘要——摘要缺席（在途 / 失败）时不判，四格照常出「—」骨架
+  // IR2-E-23（用户裁决）：范围里只有战棋局（只打战棋，或筛到战棋 / Duo）——构筑四格恒「—」，同一位置
+  // 换成战棋四格（局数 / 平均名次 / 前四率 / 最佳名次；只打 Duo 按 Duo 桶：前二率），两行二选一；
+  // 原型对阵只统计构筑，照旧收起。
+  // IR2-A-01：只认摘要——摘要缺席（在途 / 失败）时不判，构筑四格照常出「—」骨架、战棋四格不出
   const bgOnly = !!summary && !summary.total && summaryBgGames(summary) > 0;
   q('#matches-metrics')?.classList.toggle('hidden', loadFailed || bgOnly);
+  renderBgOnlyMetrics(bgOnly && !loadFailed ? summary : null);
   q('#matches-archetype-matrix')?.classList.toggle('hidden', bgOnly);
   renderMatchCharts(filtered, summary ?? undefined, { failed });
   // 留牌统计（F1-02）：只读服务端摘要（全量口径），摘要未到时整卡隐藏

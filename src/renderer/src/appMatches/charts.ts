@@ -10,7 +10,11 @@ import { isBattlegroundsType, matchRankScore } from '../../../shared/matches.js'
 import { host, st } from './state.js';
 import { buildSparkline } from './sparkline.js';
 import { buildPlaceWall, renderBgDuoOverview, renderBgRatingCurves } from './bgInsights.js';
-import { bgPlaceHeadline, type BgPlaceHeadline } from '../../../shared/matchInsights.js';
+import {
+  bgBestPlace,
+  bgPlaceHeadline,
+  type BgPlaceHeadline,
+} from '../../../shared/matchInsights.js';
 
 /** MatchRecord.rank 的结构（src/shared/types.RankMedal）；types.d.ts 未导出全局名，这里按结构复述 */
 type MatchRankMedal = NonNullable<MatchRecord['rank']>;
@@ -294,6 +298,78 @@ function renderBgAvgMetric(head: BgPlaceHeadline | null): void {
   el.className = `value shape ${placeShape(head.avg)}`;
   el.textContent = head.avg.toFixed(1);
   setTip(el, t(head.duo ? 'matches.bgAvgPlaceDuo' : 'matches.bgAvgPlace'));
+}
+
+/**
+ * IR2-E-23（用户裁决）：范围里只有战棋局（只打战棋，或筛到战棋 / Duo）时，顶部四格换成战棋口径——
+ * 局数 / 平均名次 / 前四率 / 最佳名次；只打 Duo 时按 Duo 桶（Duo 局数 / 平均名次 / 前二率 / 最佳名次）。
+ * 构筑四格（此时恒「—」）由 appMatches 收起，两行同一位置、二选一；原型对阵块照旧收起。
+ *
+ * 只读摘要（IR2-A-01，不按已加载记录现算）：`summary` 为 null（摘要缺席 / 范围里有构筑局 / 首拉失败）
+ * 时整行收起。两桶都有局时看单人桶（与指标卡④、分享图的 `bgPlaceHeadline` 同一取舍），局数副行注明
+ * 另有多少局 Duo，不让它们从首屏消失。
+ */
+export function renderBgOnlyMetrics(summary: MatchSummary | null): void {
+  const row = q('#matches-bg-metrics');
+  if (!row) return;
+  const solo = summary?.bg;
+  const duoBucket = summary?.bgDuo;
+  const duo = !(solo && solo.games > 0);
+  const bucket = duo ? duoBucket : solo;
+  if (!bucket || !(bucket.games > 0)) {
+    row.classList.add('hidden');
+    return;
+  }
+  row.classList.remove('hidden');
+  // 标签随桶换：data-i18n 一起改，切语言时 applyI18nAttrs 按当前口径重写
+  const setLabel = (sel: string, key: string): void => {
+    const el = q(sel);
+    if (!el) return;
+    el.dataset.i18n = key;
+    el.textContent = t(key);
+  };
+  setLabel(
+    '#matches-bgm-games-label',
+    duo ? 'matches.metric.bgDuoGames' : 'matches.metric.bgGames',
+  );
+  setLabel('#matches-bgm-rate-label', duo ? 'matches.bgTop2' : 'matches.bgTop4');
+
+  const games = q('#matches-bgm-games');
+  if (games) {
+    games.className = 'value';
+    games.textContent = String(bucket.games);
+  }
+  const gamesSub = q('#matches-bgm-games-sub');
+  const duoExtra = duo ? 0 : (duoBucket?.games ?? 0);
+  if (gamesSub)
+    gamesSub.textContent = duoExtra > 0 ? fmtPlural('matches.metric.bgDuoExtra', duoExtra) : '';
+
+  const n = bucket.placeN;
+  const avgEl = q('#matches-bgm-avg');
+  if (avgEl) {
+    if (n > 0) {
+      const avg = bucket.placeSum / n;
+      avgEl.className = `value shape ${placeShape(avg)}`;
+      avgEl.textContent = avg.toFixed(1);
+    } else {
+      avgEl.className = 'value empty';
+      avgEl.textContent = '—';
+    }
+    setTip(avgEl, n > 0 ? t(duo ? 'matches.bgAvgPlaceDuo' : 'matches.bgAvgPlace') : '');
+  }
+  const rateEl = q('#matches-bgm-rate');
+  if (rateEl) {
+    // 单人前四率 / Duo 前二率（Duo 以前二为胜，B3-11 / IR-B-06）
+    const top = duo ? (bucket.top2 ?? 0) : bucket.top4;
+    rateEl.className = n > 0 ? 'value' : 'value empty';
+    rateEl.textContent = n > 0 ? `${Math.round((top / n) * 100)}%` : '—';
+  }
+  const bestEl = q('#matches-bgm-best');
+  if (bestEl) {
+    const best = bgBestPlace(bucket);
+    bestEl.className = best != null ? 'value' : 'value empty';
+    bestEl.textContent = best != null ? String(best) : '—';
+  }
 }
 
 /**
