@@ -2710,7 +2710,7 @@ pub enum Lang {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum ProxyMode {
-    /// 跟随系统（默认）：系统设置 / 环境变量里的固定代理服务器；不认 PAC / WPAD（IR2-D-02）
+    /// 跟随系统（默认）：Windows 按 WinHTTP 逐地址解析 WPAD / PAC / 固定代理，其它平台认代理环境变量（IR2-D-02）
     #[default]
     #[serde(rename = "system")]
     System,
@@ -3162,9 +3162,10 @@ contract_custom_default! {
         /// /
         pub meta_demo_mode: bool,
         /// 出网代理（M4）：system=跟随系统（默认）；direct=不走代理；manual=用 proxyUrl。
-        /// 「跟随系统」= 系统设置（Windows 注册表 Internet Settings 的 ProxyEnable / ProxyServer /
-        /// ProxyOverride）或环境变量里的固定代理服务器（reqwest system-proxy）；不支持自动配置脚本
-        /// （PAC / WPAD，「使用设置脚本」「自动检测设置」），此类网络请选 manual（IR2-D-02）。
+        /// 「跟随系统」在 Windows 上按系统代理设置逐个请求地址取代理（WinHTTP，IR2-D-02）：自动检测（WPAD）→
+        /// 设置脚本（PAC）→ 固定代理（ProxyServer，按 ProxyOverride 绕过）→ 直连；自动来源成功即以脚本结果为准，
+        /// 全不可用才回落固定代理；本机地址恒直连。进程设了 HTTP(S)_PROXY / ALL_PROXY 时以环境变量为准；
+        /// 其它平台只认环境变量。仍连不上时选 manual。
         /// /
         pub proxy_mode: ProxyMode,
         /// 手动代理地址，如 http://127.0.0.1:7890 / socks5://127.0.0.1:1080；仅 proxyMode=manual 生效

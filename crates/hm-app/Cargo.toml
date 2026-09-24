@@ -103,9 +103,12 @@ tauri-plugin-single-instance.workspace = true
 # Win32_System_Diagnostics_Debug：进程最早处 SetErrorMode（IR2-J-08，lib.rs：空读卡器 / 无盘光驱不弹「没有磁盘」）。
 # Win32_Storage_FileSystem + Win32_System_WindowsProgramming：安装目录候选按盘符类型过滤
 #   GetLogicalDrives / GetDriveTypeW / DRIVE_FIXED（IR2-J-08，hs_path.rs）。
+# Win32_Networking_WinHttp：代理「跟随系统」按 PAC / WPAD 逐地址取代理——WinHttpGetIEProxyConfigForCurrentUser /
+#   WinHttpOpen / WinHttpGetProxyForUrl（IR2-D-02，system_proxy/winhttp.rs）。只加特性，Cargo.lock 不变。
 windows-sys = { workspace = true, features = [
   "Win32_Foundation",
   "Win32_Globalization",
+  "Win32_Networking_WinHttp",
   "Win32_Storage_FileSystem",
   "Win32_System_Diagnostics_Debug",
   "Win32_System_Threading",

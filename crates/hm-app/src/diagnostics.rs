@@ -412,7 +412,8 @@ pub fn collect_environment(app: &AppHandle, iso: &str) -> DiagnosticsEnvironment
 }
 
 /// 环境说明末尾的版本 / 实现行：tauri 版本、更新仓库、进程级 TLS 加密实现（IR2-J-07：出网与
-/// OBS `wss://` 用的是哪套 rustls 加密实现，排查中间盒握手问题时要看）。
+/// OBS `wss://` 用的是哪套 rustls 加密实现，排查中间盒握手问题时要看）、出网代理口径（IR2-D-02：
+/// 「跟随系统」这次走的是 WPAD、PAC、固定代理还是直连，见 [`crate::system_proxy::proxy_route_report`]）。
 #[must_use]
 pub fn environment_versions(update_repo: &str) -> Vec<(String, String)> {
     vec![
@@ -428,6 +429,10 @@ pub fn environment_versions(update_repo: &str) -> Vec<(String, String)> {
         (
             "tlsProvider".to_string(),
             crate::tls::process_crypto_provider_name().to_string(),
+        ),
+        (
+            "proxyRoute".to_string(),
+            crate::system_proxy::proxy_route_report(),
         ),
     ]
 }
@@ -461,6 +466,23 @@ mod tests {
             ..DiagnosticsEnvironment::default()
         });
         assert!(text.contains("tlsProvider"), "{text}");
+    }
+
+    /// IR2-D-02：环境说明带出网代理口径（真机排查「跟随系统」走了 PAC / WPAD / 固定代理 / 直连）。
+    #[test]
+    fn environment_versions_record_proxy_route() {
+        let versions = environment_versions("");
+        let route = versions
+            .iter()
+            .find(|(k, _)| k == "proxyRoute")
+            .map(|(_, v)| v.clone())
+            .expect("有 proxyRoute 行");
+        assert!(!route.is_empty());
+        let text = diagnostics_environment_text(&DiagnosticsEnvironment {
+            versions,
+            ..DiagnosticsEnvironment::default()
+        });
+        assert!(text.contains("proxyRoute"), "{text}");
     }
 
     #[test]

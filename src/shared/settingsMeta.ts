@@ -824,6 +824,8 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'system',
     labelKey: 'settings.proxyMode',
     hintKey: 'settings.proxyHint',
+    // IR2-G-20 / IR2-D-02：行内说明压到 ≤60 字；WPAD → PAC → 固定代理 → 直连的细节进「更多说明」
+    hintTipKey: 'settings.proxyHintMore',
     tag: 'label',
     control: {
       kind: 'select',

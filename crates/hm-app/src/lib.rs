@@ -131,6 +131,8 @@ pub mod state;
 pub mod stores;
 /// 常驻循环的 panic 隔离与退避重启（AR-05）。
 pub mod supervise;
+/// 代理「跟随系统」（IR2-D-02）：Windows 上按 WinHTTP 解析 PAC / WPAD、逐地址取代理；诊断摘要 `proxyRoute`。
+pub mod system_proxy;
 /// 进程级 rustls 加密实现（IR2-J-07）：`run()` 在一切出网之前统一安装。
 pub mod tls;
 pub mod tray;
