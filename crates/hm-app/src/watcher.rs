@@ -582,6 +582,35 @@ impl LogWatcher {
         (!parts.is_empty()).then(|| parts.join("; "))
     }
 
+    /// `hs.logIngestIssues` 的 watcher 那一半（IR-E-05）：与 [`LogWatcher::ingest_error`] 同源，
+    /// 但不拼句子——渲染层按 i18n 说，读失败原因（`os error N` 等）只进悬停提示。
+    #[must_use]
+    pub fn ingest_issues(&self) -> Vec<hm_core::types::IngestIssue> {
+        use hm_core::types::{IngestIssue, IngestIssueKind};
+        let mut out = Vec::new();
+        for s in &self.slots {
+            if s.degraded {
+                out.push(IngestIssue {
+                    kind: IngestIssueKind::CatchupSkipped,
+                    n: i64::from(s.failures),
+                    file: Some(s.name.to_string()),
+                    detail: s.last_error.clone(),
+                });
+            }
+        }
+        for (i, t) in self.tails.iter().enumerate() {
+            if t.failures >= INCREMENTAL_READ_ALERT_FAILURES {
+                out.push(IngestIssue {
+                    kind: IngestIssueKind::ReadFailing,
+                    n: i64::from(t.failures),
+                    file: TAIL_NAMES.get(i).map(|n| (*n).to_string()),
+                    detail: t.last_error.clone(),
+                });
+            }
+        }
+        out
+    }
+
     /// 追赶进度（`hs.catchup`）。
     #[must_use]
     pub fn progress(&self) -> Option<&CatchupVM> {
@@ -749,6 +778,7 @@ impl LogWatcher {
             self.last_growth_at = crate::logging::now_ms();
         }
         let watcher_error = self.ingest_error();
+        let watcher_issues = self.ingest_issues();
 
         // `set_log_anchor` 仍给 epoch；归并在墙钟帧里折日（CR-03，见 `merge_poll_batches`）
         let batches = merge_poll_batches(
@@ -769,6 +799,7 @@ impl LogWatcher {
             // 不只比同一拍前后——解析计数 / GAMEPLAY 无事件告警按时间到点的翻转也要推帧）
             let changed = with_engine(app, |e| {
                 e.set_watcher_error(watcher_error.clone());
+                e.set_watcher_issues(watcher_issues.clone());
                 e.take_ingest_changed_at(now)
             })
             .unwrap_or(false);
@@ -782,6 +813,7 @@ impl LogWatcher {
                 e.apply_truncation(resets);
             }
             e.set_watcher_error(watcher_error);
+            e.set_watcher_issues(watcher_issues);
             e.set_log_anchor(pa);
             if !arena_lines.is_empty() {
                 e.feed_arena(&arena_lines, false, now);
@@ -1051,6 +1083,7 @@ impl LogWatcher {
         self.pending_decks_anchor = 0;
         self.progress = None;
         let error = self.ingest_error();
+        let issues = self.ingest_issues();
         with_engine(app, |e| {
             if !rest.is_empty() {
                 e.feed_decks(&rest);
@@ -1060,6 +1093,7 @@ impl LogWatcher {
             }
             e.set_catchup(None);
             e.set_watcher_error(error);
+            e.set_watcher_issues(issues);
             e.finish_power_catchup();
         });
         // 追赶期攒下的战绩 / 竞技场事件一次投完（`catchup = true`，去重靠 sourceKey）
@@ -1648,6 +1682,17 @@ mod tests {
         let text = w.ingest_error().expect("有文案");
         assert!(text.contains("incremental read failing"), "{text}");
         assert!(text.contains("; "), "两段用分号连接：{text}");
+        // IR-E-05：同一组问题的结构化形态（渲染层按 i18n 拼句，读失败原因只进悬停）
+        use hm_core::types::IngestIssueKind;
+        let issues = w.ingest_issues();
+        assert_eq!(issues.len(), 2);
+        assert_eq!(issues[0].kind, IngestIssueKind::CatchupSkipped);
+        assert_eq!(issues[0].n, 5);
+        assert_eq!(issues[0].file.as_deref(), Some("Power.log"));
+        assert_eq!(issues[0].detail.as_deref(), Some("os error 13"));
+        assert_eq!(issues[1].kind, IngestIssueKind::ReadFailing);
+        assert_eq!(issues[1].n, 3);
+        assert_eq!(issues[1].detail.as_deref(), Some("os error 5"));
     }
 
     #[test]

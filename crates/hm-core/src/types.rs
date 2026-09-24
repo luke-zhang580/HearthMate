@@ -2362,6 +2362,58 @@ contract! {
         /// 一切正常时缺省。i18n: status.net.*
         #[serde(skip_serializing_if = "Option::is_none")]
         pub net_health: Option<NetHealthVM>,
+        /// 日志摄入故障的结构化形态（IR-E-05）：渲染层按 i18n 拼句；`logIngestError` 仍是同一组
+        /// 问题的英文诊断串（只进悬停提示）。正常时缺省。i18n: status.ingest.*
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub log_ingest_issues: Option<Vec<IngestIssue>>,
+        /// 注册失败的全部全局热键（IR-E-08）：设置页把错误挂到各自那一行；`hotkeyRegisterError`
+        /// 仍是第一个失败的加速键。全部成功时缺省。i18n: status.hotkeyRegisterFailed
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub hotkey_register_failures: Option<Vec<HotkeyRegisterFailure>>,
+    }
+}
+
+/// `IngestIssue.kind`（IR-E-05）：`catchup-skipped` 冷启动追赶读文件连续失败、已跳过追赶只做增量；
+/// `read-failing` 增量读连续失败；`parse-errors` 本局 Power.log 解析异常超阈值；`power-silent`
+/// 对局中 Power.log 有行无事件（日志格式可能变了）；`arena-dropped` 竞技场事件积压触顶、整份丢弃最旧的。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum IngestIssueKind {
+    #[default]
+    #[serde(rename = "catchup-skipped")]
+    CatchupSkipped,
+    #[serde(rename = "read-failing")]
+    ReadFailing,
+    #[serde(rename = "parse-errors")]
+    ParseErrors,
+    #[serde(rename = "power-silent")]
+    PowerSilent,
+    #[serde(rename = "arena-dropped")]
+    ArenaDropped,
+}
+
+contract! {
+    /// 一条日志摄入故障（`HsVM.logIngestIssues`，IR-E-05）。宿主不再下发拼好的中英混排句子。
+    pub struct IngestIssue {
+        pub kind: IngestIssueKind,
+        /// 次数 / 条数 / 行数：读失败次数、解析异常条数、无事件的行数、丢弃的事件数
+        pub n: i64,
+        /// 涉及的日志文件（`Power.log` / `LoadingScreen.log` / …）；与具体文件无关时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub file: Option<String>,
+        /// 原始诊断（`os error 32`、解析异常的原行片段），只进悬停提示
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub detail: Option<String>,
+    }
+}
+
+contract! {
+    /// 一个注册失败的全局热键（`HsVM.hotkeyRegisterFailures`，IR-E-08）。
+    pub struct HotkeyRegisterFailure {
+        /// 设置键（`hotkeyToggleOverlay` / `hotkeyToggleLock` / …）：设置页据此把错误挂到那一行
+        pub key: String,
+        /// 加速键串（如 `Alt+H`）
+        pub accel: String,
     }
 }
 

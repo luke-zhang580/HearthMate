@@ -156,6 +156,32 @@ slowSince?: number,
  */
 cnFallbackError?: string, };
 
+export type IngestIssueKind = "catchup-skipped" | "read-failing" | "parse-errors" | "power-silent" | "arena-dropped";
+
+export type IngestIssue = { kind: IngestIssueKind, 
+/**
+ * 次数 / 条数 / 行数：读失败次数、解析异常条数、无事件的行数、丢弃的事件数
+ */
+n: number, 
+/**
+ * 涉及的日志文件（`Power.log` / `LoadingScreen.log` / …）；与具体文件无关时缺省
+ */
+file?: string, 
+/**
+ * 原始诊断（`os error 32`、解析异常的原行片段），只进悬停提示
+ */
+detail?: string, };
+
+export type HotkeyRegisterFailure = { 
+/**
+ * 设置键（`hotkeyToggleOverlay` / `hotkeyToggleLock` / …）：设置页据此把错误挂到那一行
+ */
+key: string, 
+/**
+ * 加速键串（如 `Alt+H`）
+ */
+accel: string, };
+
 export type HsVM = { appVersion?: string, hsPath?: string, logsDir?: string, scene?: string, processRunning: boolean, 
 /**
  * 进程探测失败（权限/WMI 等）；成功探测后清掉
@@ -305,7 +331,17 @@ arenaRedraft?: ArenaRedraftVM,
  * 数据源网络状况（WP-4F / F1-08）：离线快照模式、国服官网卡库兜底不可用时下发，
  * 一切正常时缺省。i18n: status.net.*
  */
-netHealth?: NetHealthVM, };
+netHealth?: NetHealthVM, 
+/**
+ * 日志摄入故障的结构化形态（IR-E-05）：渲染层按 i18n 拼句；`logIngestError` 仍是同一组
+ * 问题的英文诊断串（只进悬停提示）。正常时缺省。i18n: status.ingest.*
+ */
+logIngestIssues?: Array<IngestIssue>, 
+/**
+ * 注册失败的全部全局热键（IR-E-08）：设置页把错误挂到各自那一行；`hotkeyRegisterError`
+ * 仍是第一个失败的加速键。全部成功时缺省。i18n: status.hotkeyRegisterFailed
+ */
+hotkeyRegisterFailures?: Array<HotkeyRegisterFailure>, };
 
 export type CardsDbStatus = "idle" | "downloading" | "ready" | "error";
 

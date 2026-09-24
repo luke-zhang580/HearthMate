@@ -210,6 +210,10 @@ fn modules() -> Vec<Module> {
                 CatchupVM,
                 // WP-4F（F1-08）：数据源网络状况
                 NetHealthVM,
+                // IR-E-05 / IR-E-08：日志摄入故障与热键注册失败的结构化形态
+                IngestIssueKind,
+                IngestIssue,
+                HotkeyRegisterFailure,
                 HsVM,
                 CardsDbStatus,
                 CardsDbSource,

@@ -389,6 +389,8 @@ pub struct Engine {
 
     /// `LogWatcher` 的追赶降级文案（`hs.logIngestError` 的前半段）。
     watcher_error: Option<String>,
+    /// 同一组 watcher 问题的结构化形态（`hs.logIngestIssues` 的前半段，IR-E-05）。
+    watcher_issues: Vec<hm_core::types::IngestIssue>,
     /// 冷启动追赶进度（`hs.catchup`）。
     catchup: Option<CatchupVM>,
     /// 内存读取快照（`hs.memReader`）。
@@ -625,6 +627,7 @@ impl Engine {
             cards_locale: locale.to_string(),
             signals,
             watcher_error: None,
+            watcher_issues: Vec::new(),
             catchup: None,
             mem: None,
             mem_arena_deck: None,
@@ -1138,17 +1141,65 @@ impl Engine {
         if self.arena_dropped == 0 {
             return text;
         }
-        // CR-29 的降级标记：竞技场事件积压触顶、整份丢过快照
+        // CR-29 的降级标记：竞技场事件积压触顶、整份丢过快照。与其余几段同为英文诊断串
+        // （IR-E-05：界面文案走 `hs.logIngestIssues` + i18n，这里只进悬停提示与日志）
         let note = format!(
-            "竞技场事件积压，已整份丢弃 {} 条最旧事件",
+            "Arena.log: event backlog full, dropped {} oldest events",
             self.arena_dropped
         );
-        Some(text.map_or_else(|| note.clone(), |t| format!("{t}；{note}")))
+        Some(text.map_or_else(|| note.clone(), |t| format!("{t}; {note}")))
+    }
+
+    /// `hs.logIngestIssues`：与 [`Engine::log_ingest_error`] 同一组问题的结构化形态（IR-E-05）。
+    #[must_use]
+    pub fn log_ingest_issues(&self) -> Vec<hm_core::types::IngestIssue> {
+        self.log_ingest_issues_at(hm_data::clock::system_now_ms())
+    }
+
+    /// [`Engine::log_ingest_issues`] 的可测版本（`now` 由调用方给）。
+    ///
+    /// 宿主不再拼句子：渲染层按 `kind` 取 i18n 模板、代入 `n` / `file`，`detail` 只进悬停提示。
+    /// 旧实现把 watcher 的英文串、解析器的英文串与竞技场积压的中文串（全角分号）拼成一句，
+    /// 两种语言的界面都会出现混语言长句。
+    #[must_use]
+    pub fn log_ingest_issues_at(&self, now: i64) -> Vec<hm_core::types::IngestIssue> {
+        use hm_core::types::{IngestIssue, IngestIssueKind};
+        let mut out = self.watcher_issues.clone();
+        if let Some(report) = lock_power(&self.power).parse_error_report() {
+            out.push(IngestIssue {
+                kind: IngestIssueKind::ParseErrors,
+                n: i64::from(report.count),
+                file: Some("Power.log".to_string()),
+                detail: Some(report.last.chars().take(120).collect()),
+            });
+        }
+        if let Some(lines) = self.power_silence.alert(now) {
+            out.push(IngestIssue {
+                kind: IngestIssueKind::PowerSilent,
+                n: i64::try_from(lines).unwrap_or(i64::MAX),
+                file: Some("Power.log".to_string()),
+                detail: None,
+            });
+        }
+        if self.arena_dropped > 0 {
+            out.push(IngestIssue {
+                kind: IngestIssueKind::ArenaDropped,
+                n: i64::try_from(self.arena_dropped).unwrap_or(i64::MAX),
+                file: Some("Arena.log".to_string()),
+                detail: None,
+            });
+        }
+        out
     }
 
     /// watcher 侧的降级文案。
     pub fn set_watcher_error(&mut self, text: Option<String>) {
         self.watcher_error = text;
+    }
+
+    /// watcher 侧的降级问题（结构化，IR-E-05；与 [`Engine::set_watcher_error`] 同源同时调用）。
+    pub fn set_watcher_issues(&mut self, issues: Vec<hm_core::types::IngestIssue>) {
+        self.watcher_issues = issues;
     }
 
     /// `hs.catchup`。
@@ -2203,6 +2254,58 @@ mod tests {
                 .to_string(),
         ]);
         assert!(f.log_ingest_error_at(later).is_none());
+    }
+
+    /// IR-E-05：日志摄入故障下发结构化形态（kind / n / file / detail），渲染层按 i18n 拼句；
+    /// 同一组问题的诊断串（`hs.logIngestError`，只进悬停）不再混进中文句子与全角分号。
+    #[test]
+    fn ingest_issues_are_structured_and_the_diagnostic_is_english_only() {
+        use hm_core::types::{IngestIssue, IngestIssueKind};
+        let now = hm_data::clock::system_now_ms();
+        let mut e = engine();
+        assert!(e.log_ingest_issues_at(now).is_empty());
+        e.set_watcher_error(Some(
+            "Power.log: os error 32 ×5, catchup skipped".to_string(),
+        ));
+        e.set_watcher_issues(vec![IngestIssue {
+            kind: IngestIssueKind::CatchupSkipped,
+            n: 5,
+            file: Some("Power.log".to_string()),
+            detail: Some("os error 32".to_string()),
+        }]);
+        e.arena_dropped = 7;
+        let mut lines = vec![
+            "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME".to_string(),
+            "D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1"
+                .to_string(),
+        ];
+        for i in 0..hm_core::log::power::PARSE_ERROR_ALERT_THRESHOLD {
+            lines.push(format!(
+                "D 10:00:01.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity:GameEntity tag:TURN value:{i}"
+            ));
+        }
+        e.feed_power(&lines, false);
+        let issues = e.log_ingest_issues_at(now);
+        let kinds: Vec<IngestIssueKind> = issues.iter().map(|i| i.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                IngestIssueKind::CatchupSkipped,
+                IngestIssueKind::ParseErrors,
+                IngestIssueKind::ArenaDropped,
+            ]
+        );
+        assert!(issues[1].n > 0);
+        assert_eq!(issues[1].file.as_deref(), Some("Power.log"));
+        assert!(issues[1].detail.is_some(), "解析异常的原行片段进悬停");
+        assert_eq!(issues[2].n, 7);
+        let text = e.log_ingest_error_at(now).expect("诊断串");
+        assert!(
+            !text
+                .chars()
+                .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c) || c == '；'),
+            "诊断串不得混中文：{text}"
+        );
     }
 
     /// IR-D-01：B1-13「GAMEPLAY 有行无事件」告警按时间到点成立——驱动方必须拿到广播信号。
