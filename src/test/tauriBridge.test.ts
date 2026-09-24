@@ -303,11 +303,14 @@ for (const which of ['main', 'overlay'] as const) {
 
 /* ═══════════════ 暴露面与调用形状 ═══════════════ */
 
-test('暴露面：主窗 62 个成员、悬浮层 15 个成员，特权面不下发悬浮层', async () => {
+test('暴露面：主窗 61 个成员、悬浮层 15 个成员，特权面不下发悬浮层', async () => {
   const mod = await loadApi();
   const main = Object.keys(mod.createTauriMainApi(fakeTauri().tauri));
   const overlay = Object.keys(mod.createTauriOverlayApi(fakeTauri().tauri));
-  assert.equal(main.length, 62, '主窗暴露面数目变了：同步 types.d.ts 的 MainApi 与本条');
+  assert.equal(main.length, 61, '主窗暴露面数目变了：同步 types.d.ts 的 MainApi 与本条');
+  // IR-G-15：穿透上报只属于全屏悬浮层（宿主 ACL 收窄为 overlay），主窗不再持有
+  assert.equal(main.includes('overlaySetIgnore'), false, 'overlaySetIgnore 不得出现在主窗暴露面');
+  assert.ok(overlay.includes('overlaySetIgnore'));
   // 14 个与归档 preload-overlay.ts 同名（D-5 删了 simulateBgBattle）+ WP-3A 的 onOverlayPeek（锁定态 Alt 临时交互，D-12）
   assert.equal(overlay.length, 15, '悬浮层暴露面数目变了：同步 OverlayApi 与本条');
   assert.ok(overlay.includes('onOverlayPeek'));

@@ -729,7 +729,7 @@ mod tests {
             ("deck-lib-update", true, false, false),
             ("deck-lib-delete", true, false, false),
             ("deck-lib-save-current", true, false, false),
-            ("overlay-set-ignore", true, true, true),
+            ("overlay-set-ignore", false, true, false),
             ("open-logs-dir", true, false, false),
             ("open-backups-dir", true, false, false),
             ("recheck-log-config", true, false, false),
