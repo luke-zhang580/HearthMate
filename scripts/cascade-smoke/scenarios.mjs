@@ -113,7 +113,7 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
 /**
- * IR2-E-01：健康态的宿主面。夹具是「每个可选字段都有值」的契约样本，照它渲染状态页
+ * IR2-E-01 / IR2-E-02：健康态的宿主面。夹具是「每个可选字段都有值」的契约样本，照它渲染状态页
  * 几乎每一行都是 err；这里只留健康态需要的字段（口径同审阅替身 hm-review-shots/D2/lib/scenarios.mjs
  * 的 healthyHs：炉石在跑、日志配置就绪、侧车已附加、无边框窗口在前台、云端数据刚拉取过）。
  */
@@ -153,6 +153,15 @@ function healthyHs(base, now, overrides = {}) {
   };
 }
 
+/** 竞技场职业梯队：11 个职业（hm-core 口径：playerClass 小写、wr 为百分数），按胜率降序 */
+function arenaLadder(seed) {
+  return CLASSES.map((klass, i) => {
+    const games = 20_000 + ((i * 7_919 + seed * 104_729) % 80_000);
+    const wr = 44 + ((i * 37 + seed * 11) % 120) / 10;
+    return { playerClass: klass.toLowerCase(), games, wins: Math.round((games * wr) / 100), wr };
+  }).sort((a, b) => b.wr - a.wr);
+}
+
 /**
  * 出厂用户的健康态 AppState：引导已走完、不在对局、可选集成（OBS / Twitch / 浏览器源）关闭，
  * 状态页全绿，结论条是「一切正常 · 等待对局」+ 常驻三颗主动作 +「更多」（D2-30 #7）。
@@ -188,13 +197,18 @@ function healthyState(base, state, lang, now) {
       firestone: db.firestone,
     },
     game: { inGame: false, turn: 0, myTurn: false, myThinkSec: 0, oppThinkSec: 0 },
-    cloud: { ...base.cloud, degraded: false, archetypesStale: false },
+    cloud: {
+      ...base.cloud,
+      degraded: false,
+      archetypesStale: false,
+      arenaClasses: { underground: arenaLadder(1), normal: arenaLadder(2) },
+    },
   };
 }
 
 /**
  * @param {string} name 场景名：modal | logconfig-error | matches-table | matches-bg | matches-export
- *   | status-ok | status-err-many
+ *   | status-ok | status-err-many | arena-ladder
  * @param {object} opts { repoRoot, lang }
  */
 export function scenario(name, opts) {
@@ -292,6 +306,18 @@ export function scenario(name, opts) {
         },
         matches: [],
         archived: [],
+      };
+    }
+    case 'arena-ladder': {
+      // IR2-E-02：竞技场右栏职业梯队（普通 / 地下各 11 行）。专家模式：竞技场页常驻侧栏，
+      // 不依赖「有竞技场上下文才出现」的普通模式口径
+      const healthy = healthyState(base, state, lang, now);
+      return {
+        label: 'main',
+        state: { ...healthy, settings: { ...healthy.settings, uiMode: 'expert' } },
+        matches: [],
+        archived: [],
+        arenaRuns: [],
       };
     }
     default:

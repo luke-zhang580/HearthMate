@@ -4,7 +4,7 @@
  * 用法（对齐审阅期间 `measure.mjs` 的调用形状，见独立审阅 raw/H.md、raw/E2.md 的复现命令）：
  *   node scripts/cascade-smoke/measure.mjs <scenario> <lang> <w> <h> <theme> '<js 表达式>' [actions]
  * scenario ∈ modal | logconfig-error | matches-table | matches-bg | matches-export
- *   | status-ok | status-err-many
+ *   | status-ok | status-err-many | arena-ladder
  * actions：用 `;;` 分隔的一串 `click::<selector>` / `eval::<js>`，开页后依次执行
  *
  * 例（IR-H-01，关于弹窗应居中）：

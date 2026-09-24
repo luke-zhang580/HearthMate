@@ -274,7 +274,7 @@ test('D2-30 #1+#8：卡组 / 竞技场 / 设置三页的两列断点降到 780�
   );
 });
 
-test('D2-30（780 口径）：窄栏里的定宽件放开——设置行说明另起一行，竞技场职业榜细条可让位', () => {
+test('D2-30（780 口径）/ IR2-E-02：窄栏里的定宽件放开——设置行说明另起一行，竞技场职业榜只让细条让位、职业名不截断', () => {
   const main = read('src/renderer/styles/main.css');
   // 设置页正文 ≤1099 时只剩约 500–820px：说明（flex:1、min-width:0）夹在不折行标签与 240px 下拉
   // 之间会被挤成几十像素宽的竖条，必须允许换行、说明占满整行；列式行本就竖排，不在此列
@@ -298,12 +298,22 @@ test('D2-30（780 口径）：窄栏里的定宽件放开——设置行说明�
   const rule = (sel: string): string => {
     const at = main.indexOf(`\n${sel} {`);
     assert.ok(at >= 0, `main.css 缺 ${sel}`);
-    return main.slice(at, main.indexOf('}', at));
+    return main.slice(at, main.indexOf('}', at)).replace(/\/\*[\s\S]*?\*\//g, '');
   };
   const track = rule('.arena-ladder-track');
   assert.doesNotMatch(track, /flex:\s*none|(?<!-)width:\s*100px/, '职业榜细条仍是不可收缩的 100px');
   assert.match(track, /min-width:\s*\d+px/, '职业榜细条收缩要有下限');
-  assert.match(rule('.arena-ladder-name'), /flex:\s*1 1 auto/, '职业名要按内容宽参与收缩');
+  assert.match(
+    track,
+    /flex:\s*0 [1-9]\d* 100px/,
+    '挤不下时由细条让宽（flex-shrink > 0，100px 为上限）',
+  );
+  // IR2-E-02：职业名原是 `1 1 auto`，与细条按「basis × shrink」分摊溢出量——每行少分 1px 就出省略号，
+  // 细条却还剩 47–87px（出厂 1000×700 下 11 行全截）。职业名必须不参与收缩，只让细条缩到下限。
+  // 真实排版下「职业名 scrollWidth <= clientWidth」由 scripts/cascade-smoke 的 IR2-E-02 兜底。
+  const name = rule('.arena-ladder-name');
+  assert.match(name, /flex:\s*1 0 auto/, 'IR2-E-02：职业名须按内容宽、不参与收缩（flex-shrink:0）');
+  assert.match(name, /white-space:\s*nowrap/, '职业名不得折行');
 });
 
 test('挂了 .is-sticky 的节点必须是 .tab 的直接子元素 —— 否则取消规则够不着它', () => {

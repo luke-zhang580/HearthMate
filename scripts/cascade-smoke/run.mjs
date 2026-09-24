@@ -7,7 +7,7 @@
  * 合入的层叠回归：
  *   H-01 模态框居中 / H-02 结论条不溢出 / E2-03 表头 sticky /
  *   E2-02 条形数值列右对齐 / E2-04 页头无横向溢出 /
- *   IR2-E-01 结论条文案可见（按钮行先折、文案最多两行）
+ *   IR2-E-01 结论条文案可见（按钮行先折、文案最多两行）/ IR2-E-02 竞技场职业梯队职业名不截断
  *
  * 用户硬性要求「实现代理不跑测试/编译」，所以这份套件只由 CI 的可选作业
  * （`.github/workflows/cascade-smoke.yml`）或人工本机执行，不在本仓库任何 `npm test` /
@@ -385,6 +385,77 @@ const checks = [
           '健康态：.lead scrollWidth<=clientWidth 且 scrollHeight<=clientHeight（文案完整）；' +
           '多错误态：文案完整，或可见字符 >=60% 且复述的错误原因（前 16 字）与「n 项错误」计数都在可见区域；' +
           '所有用例：可见行数 <=2、文案不越出卡片、图标与文案同一行（|icTop-leadTop|<=4）',
+      };
+    },
+  },
+  {
+    id: 'IR2-E-02',
+    title: '竞技场职业梯队职业名不截断（出厂 1000×700 / 最小 820×600 × 中英，普通 + 地下各 11 行）',
+    async run(browser, origin) {
+      const detail = [];
+      for (const lang of ['zh-CN', 'en-US']) {
+        for (const viewport of [
+          { width: 1000, height: 700 },
+          { width: 820, height: 600 },
+        ]) {
+          const r = await withPage(
+            browser,
+            origin,
+            'arena-ladder',
+            { viewport, lang },
+            async (page) => {
+              await gotoTab(page, 'arena');
+              await page.waitForFunction(
+                (n) =>
+                  document.querySelectorAll('#arena-class-ladder-host .arena-ladder-name').length >=
+                  n,
+                11,
+                { timeout: 10_000 },
+              );
+              await settle(page, 200);
+              return page.evaluate(() => {
+                const side = document.getElementById('arena-side');
+                const host = document.getElementById('arena-class-ladder-host');
+                const rows = [...host.querySelectorAll('.arena-ladder-row')].map((row) => {
+                  const name = row.querySelector('.arena-ladder-name');
+                  const track = row.querySelector('.arena-ladder-track');
+                  return {
+                    text: name.textContent,
+                    clientWidth: name.clientWidth,
+                    scrollWidth: name.scrollWidth,
+                    track: track ? Math.round(track.getBoundingClientRect().width) : null,
+                  };
+                });
+                return {
+                  rows,
+                  // IR2-E-12（另案，只记录不判定）：梯队卡是否越出右栏
+                  sideRight: side ? side.getBoundingClientRect().right : null,
+                  hostRight: host.getBoundingClientRect().right,
+                };
+              });
+            },
+          );
+          const truncated = r.rows.filter((x) => x.scrollWidth > x.clientWidth);
+          const tracks = r.rows.map((x) => x.track).filter((x) => x !== null);
+          detail.push({
+            lang,
+            viewport: `${viewport.width}x${viewport.height}`,
+            pass: r.rows.length >= 11 && truncated.length === 0,
+            rows: r.rows.length,
+            truncated,
+            trackMin: tracks.length ? Math.min(...tracks) : null,
+            trackMax: tracks.length ? Math.max(...tracks) : null,
+            sideRight: r.sideRight,
+            hostRight: r.hostRight,
+          });
+        }
+      }
+      return {
+        pass: detail.length === 4 && detail.every((d) => d.pass),
+        detail,
+        expect:
+          '每个 .arena-ladder-name scrollWidth<=clientWidth（职业名不出省略号；挤不下时由细条让宽到下限），' +
+          '且每个用例至少量到 11 行',
       };
     },
   },
