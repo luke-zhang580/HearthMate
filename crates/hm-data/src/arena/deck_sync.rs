@@ -94,8 +94,9 @@ pub struct ArenaDeckDecode {
 
 /// 竞技场开局码 → cardId × 张数（TS `decodeArenaDeckstring`，C2-03）。
 ///
-/// 解不开的码与空码都给「不完整」（不抛错）；只看主牌区，与 TS 同。36.0 起竞技场可以选到带备牌区
-/// 的卡（改进计划 §3.5），备牌区不进权威牌集——它们本来就不在牌库里，按主牌区替换不会少算。
+/// 解不开的码与空码都给「不完整」（不抛错）；只看主牌区，与 TS 同。注意 36.0 起竞技场可以选到带
+/// 备牌区的卡（改进计划 §3.5），这里不解备牌区——备牌区的牌是否进牌库按类型而定（见 hm-core
+/// `rules::deck_model` 的 merge / attached / separate），并入权威牌集要另做。
 #[must_use]
 pub fn decode_arena_deckstring(
     code: &str,
