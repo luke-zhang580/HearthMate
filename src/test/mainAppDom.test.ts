@@ -82,10 +82,18 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
     await t.test('warn：只数可见行；结论条 / 组标题 / 胶囊同一个计数', () => {
       h.show(baseState({ hs: { logConfigChanged: true } }));
       assert.ok(h.el('.status-hero').classList.contains('warn'));
-      assert.equal(h.text('#status-hero-lead'), fill(ZH['status.hero.warn.one']!, { n: 1 }));
+      // IR2-E-18：warn 态结论条与 err 态同式复述那一行（此前只给「有 1 项需要处理」），
+      // 组头写「1 项待处理」（此前 err 与 warn 一律「N 项注意」）
+      const logRow = (
+        h.el('#st-logconfig').closest('.kv')?.querySelector('.k')?.textContent ?? ''
+      ).trim();
+      assert.equal(
+        h.text('#status-hero-lead'),
+        fill(ZH['status.hero.errRow']!, { row: logRow, reason: ZH['logConfig.changed']! }),
+      );
       assert.equal(
         h.text('.st-group[data-group="game"] h2 .normal'),
-        fill(ZH['status.attention']!, { n: 1 }),
+        fill(ZH['status.health.pending']!, { n: 1 }),
       );
       assert.equal(h.text('#health-pill .txt'), fill(ZH['status.health.pending']!, { n: 1 }));
       // 隐藏行不计数：OBS 关着时它的认证错误不进汇总
@@ -477,7 +485,11 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
       // 修前：value 是「衍生关系刷新失败：…」，与行首的「衍生关系」标签拼在一起变成
       // 「衍生关系：衍生关系刷新失败：…」——同一个词出现两次
       assert.ok(!value.includes(ZH['status.related']!), `一行里 label 与 value 重复：${value}`);
-      assert.ok(value.includes('getaddrinfo ENOTFOUND'));
+      // IR2-E-35：宿主原文（getaddrinfo ENOTFOUND …）不上屏，换成短因；原文进悬停
+      assert.ok(value.includes(ZH['err.kind.net']!), value);
+      assert.ok(
+        (h.el('#st-related').getAttribute('data-tip') ?? '').includes('getaddrinfo ENOTFOUND'),
+      );
       h.show(baseState());
     });
 
@@ -670,7 +682,7 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
     });
 
     await t.test(
-      'IR-E-16：「清除手动卡组」只在真是手动卡组时可点；空态「保存当前卡组」按钮同步禁用态',
+      'IR-E-16：「清除手动卡组」只在真是手动卡组时可点；空态不再放重复的「保存当前卡组」（IR2-E-36）',
       () => {
         // 卡组页真的会渲染这份卡组（下面 IR-H2-14 要看卡组页的卡片），必填字段给全
         const withDeck = (source: 'auto' | 'manual', code: string): AppState =>
@@ -695,8 +707,8 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
           h.el('#btn-clear-manual') as unknown as HTMLElement & { disabled: boolean };
         const saveBtn = () =>
           h.el('#btn-decklib-save-current') as unknown as HTMLElement & { disabled: boolean };
-        const emptySaveBtn = () =>
-          h.el('#btn-decklib-empty-save-current') as unknown as HTMLElement & { disabled: boolean };
+        // IR2-E-36：空态只留「新增卡组」，「保存当前卡组」只在右侧表单里（此前空态两颗与表单重复）
+        assert.equal(h.ctx.document.getElementById('btn-decklib-empty-save-current'), null);
 
         // IR-H2-14 的断言看的是卡组页的「本套对阵」卡：renderActivePanels 只渲染当前 tab，
         // 不切过去 renderDeck / toggleDeckEmpty 根本不跑，卡片停在 index.html 的初始态
@@ -705,7 +717,6 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
         h.show(withDeck('auto', 'AAECAR8AAAA='));
         assert.equal(clearBtn().disabled, true, '自动识别的卡组下「清除手动卡组」不该可点');
         assert.equal(saveBtn().disabled, false);
-        assert.equal(emptySaveBtn().disabled, false, '空态保存按钮应跟着 save-current 同步');
         // IR-H2-14：有卡组时「本套对阵」卡应该在
         assert.ok(h.el('#tab-deck').classList.contains('active'), '前提：卡组页是当前页');
         assert.equal(h.el('#deck-matchup-card').classList.contains('hidden'), false);
@@ -718,11 +729,6 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
         h.show({ ...baseState(), deck: null, seq: h.bridge.state.seq + 1 } as AppState);
         assert.equal(clearBtn().disabled, true);
         assert.equal(saveBtn().disabled, true);
-        assert.equal(
-          emptySaveBtn().disabled,
-          true,
-          '没有当前卡组时，空态「保存当前卡组」点了也不该有反应',
-        );
         // IR-H2-14：D2-20 只处理了「有卡组、无对局」的空态，无卡组时「本套对阵」卡
         // 之前只清了内容、卡片本身还在，变成一张只剩标题的空卡——现在应整卡收起
         assert.equal(

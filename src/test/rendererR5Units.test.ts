@@ -230,11 +230,12 @@ function refNote(doc: Doc): { tone: string; text: string; act: string } {
 test('IR-H2-09：参考榜为空按原因分文案 —— 云统计关 / 拉取失败 / 该职业无数据 / 未选模式 / 拉取中', async () => {
   const cases: [string, Record<string, unknown>, Record<string, unknown>, string, string][] = [
     [
-      '云统计关着 → 开启',
+      // IR2-E-39：按钮只是跳到设置行，文案写「去设置」而不是「重新启用」
+      '云统计关着 → 去设置',
       { settings: { cloudStatsEnabled: false } },
       {},
       'arena.refEmpty.cloudOff',
-      'act.enable',
+      'act.goSettings',
     ],
     [
       '云端降级 → 失败 + 重试',
@@ -250,13 +251,15 @@ test('IR-H2-09：参考榜为空按原因分文案 —— 云统计关 / 拉取�
       'arena.refEmpty.noClassData',
       '',
     ],
-    ['没选模式 → 指向下拉', {}, {}, 'arena.refEmpty.noMode', ''],
+    // IR2-G-24：模式未定是「首局后自动确定」，不是待处理的警告
+    ['没选模式 → 首局后自动确定', {}, {}, 'arena.refEmpty.autoMode', ''],
     [
-      '已开云统计、已选模式、表还没到 → 拉取中 + 重试',
+      // IR2-E-39：拉取中不再同时给「重试」（真失败走云端降级那一支）
+      '已开云统计、已选模式、表还没到 → 拉取中',
       {},
       { mode: 'underground' },
       'arena.refEmpty.loading',
-      'act.retry',
+      '',
     ],
   ];
   for (const [name, statePatch, runPatch, text, act] of cases) {

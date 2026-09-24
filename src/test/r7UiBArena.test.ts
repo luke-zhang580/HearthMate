@@ -1,0 +1,188 @@
+/**
+ * r7-ui-b · 竞技场页（模块级用例，不起主窗入口）：
+ *   · IR2-G-24：模式未定是「自动（首局后确定）」，不是警告；已选张数不复述下拉里的统计口径；
+ *     参考榜按回落口径显示并注明「首局后自动校正」；
+ *   · IR2-E-39：参考榜「拉取中」不同时给「重试」；只跳设置行的按钮写「去设置」；
+ *   · IR2-E-40：已结束的轮次默认折叠成一行摘要，点「选牌 N 张」才铺开卡图行。
+ *
+ * 文案字典按键名回显（断言直接比键）。appArena 是模块级单例：每条用例换一个轮次 id，
+ * maybeRefetchArena 每次都自增修订号，指纹必变、必重画。
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { Element, HTMLElement } from 'happy-dom';
+import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
+
+type Doc = DomContext['document'];
+
+interface ArenaModule {
+  initAppArena(host: Record<string, unknown>): void;
+  maybeRefetchArena(force?: boolean): Promise<void>;
+}
+
+interface CardRowModule {
+  buildCardRow(
+    style: { rowClass: string; premiumNameTitle: (n: string, q: string) => string },
+    opts: Record<string, unknown>,
+  ): HTMLElement;
+}
+
+/** 键名即文案 */
+const KEYS = new Proxy({} as Record<string, string>, {
+  get: (_t, key: string) => (key === 'cloud.wr' ? '{n}%' : key),
+});
+
+const REF_CARD = {
+  cardId: 'EX1_002',
+  name: '火球术',
+  cost: 4,
+  klass: 'MAGE',
+  wr: 54,
+  wrKind: 'deck' as const,
+  n: 2400,
+  offeredN: 9800,
+  pickRate: 48,
+};
+
+const PICKS = [
+  { cardId: 'CS2_029', name: '火球术', cost: 4, wr: 55.2, wrKind: 'deck', n: 1234 },
+  { cardId: 'CS2_023', name: '奥术智慧', cost: 3, wr: 51.0, wrKind: 'deck', n: 999 },
+];
+
+function run(patch: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: 'r1',
+    done: false,
+    wins: 3,
+    losses: 1,
+    picks: [],
+    deck: [],
+    heroCardId: 'HERO_08',
+    startTs: Date.UTC(2026, 0, 1),
+    ...patch,
+  };
+}
+
+function arenaState(patch: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    lang: 'zh-CN',
+    i18n: KEYS,
+    settings: { memoryReaderEnabled: true, cloudStatsEnabled: true },
+    game: { inGame: false },
+    hs: {},
+    cloud: {},
+    ...patch,
+  };
+}
+
+async function setupArena(
+  doc: Doc,
+  state: Record<string, unknown>,
+  runs: Record<string, unknown>[],
+): Promise<ArenaModule> {
+  const ctx = await importRenderer<{ initSharedState(g: () => unknown): void }>(
+    'shared/context.js',
+  );
+  ctx.initSharedState(() => state);
+  const cardRow = await importRenderer<CardRowModule>('shared/cardRow.js');
+  const arena = await importRenderer<ArenaModule>('appArena.js');
+  arena.initAppArena({
+    $: (sel: string) => doc.querySelector(sel),
+    api: { getArenaRuns: () => Promise.resolve(runs) },
+    mkDeckRow: (opts: Record<string, unknown>) =>
+      cardRow.buildCardRow({ rowClass: 'deck-row', premiumNameTitle: (n: string) => n }, opts),
+    reconcileMainCardPop: () => {},
+  });
+  return arena;
+}
+
+const text = (el: Element | null | undefined): string => (el?.textContent ?? '').trim();
+
+test('IR2-G-24：模式未定显示「自动（首局后确定）」且无警告；已选张数不复述口径；参考榜注明回落口径', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(doc, arenaState(), [
+      run({
+        id: 'g24',
+        mode: undefined,
+        statsMode: 'underground',
+        picks: PICKS,
+        refCards: [REF_CARD],
+      }),
+    ]);
+    await arena.maybeRefetchArena(true);
+    const card = doc.querySelector('[data-run-id="g24"]') as HTMLElement | null;
+    assert.ok(card, '进行中的轮次没画出来');
+    const wrap = card.querySelector('.arena-mode-wrap') as HTMLElement | null;
+    assert.ok(wrap);
+    assert.equal(wrap.classList.contains('warn'), false, '会自己确定的状态被画成警告');
+    assert.equal(wrap.querySelector('use[href="#i-warn-f"]'), null);
+    assert.equal(text(wrap.querySelector('.arena-mode-label')), 'arena.mode.label');
+    const select = wrap.querySelector('.arena-mode-select') as unknown as {
+      options: ArrayLike<{ textContent: string | null; value: string; selected: boolean }>;
+    };
+    assert.equal(select.options[0]!.value, '');
+    assert.equal(select.options[0]!.textContent, 'arena.mode.auto');
+    assert.equal(select.options[0]!.selected, true);
+    assert.equal(
+      text(card.querySelector('.arena-picked')),
+      'arena.picked',
+      '已选张数又复述了统计口径',
+    );
+    const notes = [...card.querySelectorAll('.arena-ref-body .note')].map(text);
+    assert.ok(
+      notes.includes('arena.ref.autoModeNote'),
+      `参考榜没注明回落口径：${notes.join(' | ')}`,
+    );
+    assert.ok(card.querySelector('.arena-ref-list .hm-cardrow'), '回落口径下参考榜照常显示');
+  });
+});
+
+test('IR2-E-39：参考榜「拉取中」不给「重试」；云统计关着时按钮写「去设置」', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(doc, arenaState(), [run({ id: 'e39a', mode: 'normal' })]);
+    await arena.maybeRefetchArena(true);
+    const note = doc.querySelector(
+      '[data-run-id="e39a"] .arena-ref-body .note',
+    ) as HTMLElement | null;
+    assert.ok(note);
+    assert.equal(text(note.querySelector('span')), 'arena.refEmpty.loading');
+    assert.equal(note.querySelector('button'), null, '拉取中同时给「重试」');
+  });
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(
+      doc,
+      arenaState({ settings: { memoryReaderEnabled: true, cloudStatsEnabled: false } }),
+      [run({ id: 'e39b', mode: 'normal' })],
+    );
+    await arena.maybeRefetchArena(true);
+    const btn = doc.querySelector('[data-run-id="e39b"] .arena-ref-body .note button');
+    assert.equal(text(btn), 'act.goSettings', '只跳设置行的按钮写成了「重新启用」');
+  });
+});
+
+test('IR2-E-40：已结束的轮次默认折叠成一行摘要，点「选牌 N 张」展开 / 收起；进行中的照常展开', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(doc, arenaState(), [
+      run({ id: 'e40-live', mode: 'normal', picks: PICKS }),
+      run({ id: 'e40-done', done: true, mode: 'normal', wins: 5, losses: 3, picks: PICKS }),
+    ]);
+    await arena.maybeRefetchArena(true);
+    const rows = (id: string): number =>
+      doc.querySelectorAll(`[data-run-id="${id}"] .arena-picks .hm-cardrow`).length;
+    assert.equal(rows('e40-live'), PICKS.length, '进行中的轮次也被折叠了');
+    assert.equal(rows('e40-done'), 0, '已结束的轮次仍整段展开');
+    const toggle = (): HTMLElement =>
+      doc.querySelector('[data-run-id="e40-done"] .arena-picks-toggle') as HTMLElement;
+    assert.ok(toggle(), '缺「选牌 N 张」开关');
+    assert.equal(toggle().getAttribute('aria-expanded'), 'false');
+    assert.ok(
+      doc.querySelector('[data-run-id="e40-done"] .arena-run-record .pill'),
+      '摘要行缺战绩',
+    );
+    toggle().click();
+    assert.equal(rows('e40-done'), PICKS.length, '点开后选牌没铺开');
+    assert.equal(toggle().getAttribute('aria-expanded'), 'true');
+    toggle().click();
+    assert.equal(rows('e40-done'), 0, '再点一次没收起');
+  });
+});
