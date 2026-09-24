@@ -352,6 +352,13 @@ select {
   background-position: right 8px center;
   background-size: 12px;
 }
+/* IR-E2-05-r1：下拉箭头是非文本 UI 元素（WCAG 1.4.11 ≥3:1）。data URI 里取不到 var()，按底色明暗
+   各给一档：深色 #999 叠输入框 6.3:1 起；浅色 #999 只有 2.1–2.3:1，换成与三级字叠输入框同档的
+   #636366（默认浅色 4.45:1 起，自定义浅底色如 #e8e0d0 最低 3.8:1）。data-base 已按真实底色
+   明暗定（IR-E2-06） */
+html[data-base='light'] select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23636366' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 8l5 5 5-5'/%3E%3C/svg%3E");
+}
 select option {
   background: var(--hm-base-elevated);
   color: var(--hm-text);
@@ -441,7 +448,10 @@ select option {
   height: 16px;
   border-radius: 50%;
   background: #fff;
-  border: 1px solid var(--hm-line-strong);
+  /* IR-E2-05-r1：thumb 是滑杆的取值指示（WCAG 1.4.11 ≥3:1）。浅色下白 thumb 对未填轨道 1.44、
+     对卡片 1.21，原 --hm-line-strong 描边也只有 1.44；改控件描边（半透明描边叠在 thumb 自己的白底上，
+     对卡片 4.55 / 对未填轨道 3.81:1；深色下白 thumb 本身已 ≥12:1） */
+  border: 1px solid var(--hm-control-stroke);
   box-shadow: var(--hm-shadow-1);
   transition: transform var(--hm-motion-fast) ease;
 }
@@ -694,15 +704,17 @@ select option {
   font: 600 11px/1 var(--hm-font);
   color: var(--hm-text-2);
 }
+/* IR-E2-05-r1：白色图标 / 数字压在实底上按文字算（≥4.5:1）；--hm-ok / --hm-err 本身压白字
+   深色只有 2.57 / 4.00:1，改走同色相加深一档的 -fill（tokens.css A 段 / skin.ts 按皮肤派生） */
 #onboard-card .step.done .num {
-  background: var(--hm-ok);
-  border-color: var(--hm-ok);
-  color: #fff;
+  background: var(--hm-ok-fill);
+  border-color: var(--hm-ok-fill);
+  color: var(--hm-text-on-accent);
 }
 #onboard-card .step.err .num {
-  background: var(--hm-err);
-  border-color: var(--hm-err);
-  color: #fff;
+  background: var(--hm-err-fill);
+  border-color: var(--hm-err-fill);
+  color: var(--hm-text-on-accent);
 }
 #onboard-card .step .title {
   font: 500 13px/1 var(--hm-font);

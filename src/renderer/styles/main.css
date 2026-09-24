@@ -1444,35 +1444,49 @@ tr.match-detail-row td {
 }
 
 /* ---------- 开关轨道 .switch-knob：静态 HTML 与 settingsRows 生成行同一套结构（IR-E-22，原 .track 一套已删） ---------- */
+/* IR-E2-05-r1（WCAG 1.4.11 非文本 ≥3:1）：关态轨道 rgba(120,120,128,.36) 叠卡片只有 1.49–1.57:1、
+   浅色下白 knob 对关态轨道 1.80:1，开关整件与状态都靠不住。改为：
+     · 轨道一圈 1px 控件描边（--hm-control-stroke，叠在轨道底上后对卡片 ≥5.6:1）；
+     · 关态 knob 用二级字色（对关态轨道 ≥4.8:1），开态换白——位置之外再多一条明暗线索；
+     · 开态轨道走 accent-fill（与 primary 按钮同一档：白 knob ≥4.5、对卡片 ≥3.4:1）：原 --hm-accent
+       在默认浅色（skinAccent #3b8de0）下对卡片只有 2.87:1，金 / 青强调色上白 knob 只有 2.0–2.6:1。
+   描边占 1px，knob 的 top / left 相应收 1px，外沿到 knob 仍是 2px（36×20 外框不变） */
 .switch-knob {
   display: block;
   position: absolute;
   inset: 0;
   border-radius: var(--hm-radius-pill);
   background: rgba(120, 120, 128, 0.36);
+  border: 1px solid var(--hm-control-stroke);
   pointer-events: none;
-  transition: background var(--hm-motion-fast) ease;
+  transition:
+    background var(--hm-motion-fast) ease,
+    border-color var(--hm-motion-fast) ease;
 }
 
 .switch-knob::after {
   content: '';
   position: absolute;
-  top: 2px;
-  left: 2px;
+  top: 1px;
+  left: 1px;
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--hm-text-2);
   box-shadow: var(--hm-shadow-1);
-  transition: transform var(--hm-motion-fast) ease;
+  transition:
+    transform var(--hm-motion-fast) ease,
+    background var(--hm-motion-fast) ease;
 }
 
 .switch input:checked + .switch-knob {
-  background: var(--hm-accent);
+  background: var(--hm-accent-fill);
+  border-color: var(--hm-accent-fill);
 }
 
 .switch input:checked + .switch-knob::after {
   transform: translateX(16px);
+  background: var(--hm-text-on-accent);
 }
 
 .switch input:focus-visible + .switch-knob {
