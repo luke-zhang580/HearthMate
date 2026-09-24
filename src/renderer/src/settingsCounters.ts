@@ -7,9 +7,8 @@
  * IR-E-04 / D2-30 #3：行按 tone 分进 index.html 里现成的五个 `details.fold[data-tone]`
  * （回合 / 对局 / 资源 / 部落 / 卡牌，规范 §5.7；此前五个折叠全仓无人填充、展开是空的，
  * 57 行全部平铺在 `#counter-modes`）。默认只展开含「已改动」项的小节——
- * 「已改动」= 既不是出厂的 `auto`，也不是旧版界面模式开关批量写过的值
- * （shared/uiMode.uiModeCounterModes：普通 = auto、专家 = always；IR2-G-03 起模式开关不再写计数器，
- * 这条基线只为不把旧数据里被批量抬成 always 的格子算成手调），即用户逐项手调出来的值。
+ * 「已改动」= 既不是出厂的 `auto`，也不是当前界面模式的开关会写的值
+ * （shared/uiMode.uiModeCounterModes：普通 = auto、专家 = always），即用户逐项手调出来的值。
  */
 import { currentState as liveState } from './shared/context.js';
 import { fmt, fmtPlural, t, tOr } from './shared/i18n.js';
