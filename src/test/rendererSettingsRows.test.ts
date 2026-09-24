@@ -725,6 +725,70 @@ test('D1-03：「复位悬浮层布局」补丁覆盖全部 overlayPos* / overla
   });
 });
 
+test('IR-G1c-06：SETTING_ROWS 的 min/max 与选项值域，与 Rust SETTING_NUM_RANGES / 枚举 / 白名单逐键对拍', () => {
+  // 此前 settingsMeta.ts 的头注释指向已归档的 settingsSchema.test（IR-G1c-06），
+  // 两侧的范围 / 值域改一边忘一边没有任何测试能拦住。这里按 rendererSettingsRows.test.ts
+  // 已有的「TS 读 Rust 源码文本」惯例（见上面 D1-03 用例），对 SETTING_ROWS 里
+  // range/number/select/seg 这几类控件与 Rust 的三张表逐键对拍。
+  const rust = fs.readFileSync(path.join(REPO, 'crates/hm-app/src/settings.rs'), 'utf8');
+
+  const numRangesBody =
+    /SETTING_NUM_RANGES: &\[[^\]]*\] = &\[([\s\S]*?)\n\];/.exec(rust)?.[1] ?? '';
+  const numRanges = new Map<string, { min: number; max: number }>();
+  for (const m of numRangesBody.matchAll(
+    /\("(\w+)",\s*([\d.]+),\s*([\d.]+),\s*(?:true|false)\)/g,
+  )) {
+    numRanges.set(m[1]!, { min: Number(m[2]), max: Number(m[3]) });
+  }
+  assert.ok(numRanges.size >= 5, `只从 settings.rs 解析出 ${numRanges.size} 条 SETTING_NUM_RANGES`);
+
+  /** `fn <name>` 的函数体里 `"key" => &[...]` 这类 match 分支，取出 key → 值列表。 */
+  function parseMatchArms(fnName: string): Map<string, string[]> {
+    const body = new RegExp(`fn ${fnName}\\b[\\s\\S]*?\\{([\\s\\S]*?)\\n\\}`).exec(rust)?.[1] ?? '';
+    const out = new Map<string, string[]>();
+    for (const m of body.matchAll(/"([\w-]+)"\s*=>\s*&\[([\s\S]*?)\]/g)) {
+      out.set(
+        m[1]!,
+        [...m[2]!.matchAll(/"([\w-]+)"/g)].map((v) => v[1]!),
+      );
+    }
+    return out;
+  }
+  const enumValues = parseMatchArms('setting_enum_values');
+  const whitelist = parseMatchArms('str_whitelist');
+  assert.ok(enumValues.size >= 5, `只从 settings.rs 解析出 ${enumValues.size} 条 enum 值域`);
+  assert.ok(whitelist.size >= 3, `只从 settings.rs 解析出 ${whitelist.size} 条白名单`);
+
+  // 不是每个 Rust 侧的键都在设置页有一行控件（如 uiMode / onboardingStep 与云统计切片键
+  // 是内部状态，不是用户可改的设置行），所以只对拍两边都有的键；扫描面本身另外断言非空，
+  // 防止改动把交集悄悄清零。
+  let numChecked = 0;
+  let enumChecked = 0;
+  for (const row of SETTING_ROWS) {
+    if (!row.key) continue;
+    const c = row.control;
+    if ((c.kind === 'range' || c.kind === 'number') && numRanges.has(row.key)) {
+      const expect = numRanges.get(row.key)!;
+      assert.equal(c.min, expect.min, `${row.key} 的 min 与 Rust SETTING_NUM_RANGES 不一致`);
+      assert.equal(c.max, expect.max, `${row.key} 的 max 与 Rust SETTING_NUM_RANGES 不一致`);
+      numChecked++;
+    }
+    if (c.kind === 'select' || c.kind === 'seg') {
+      const expect = enumValues.get(row.key) ?? whitelist.get(row.key);
+      if (!expect) continue;
+      const actual = c.options.map((o) => o.value);
+      assert.deepEqual(
+        [...actual].sort(),
+        [...expect].sort(),
+        `${row.key} 的选项值域与 Rust 不一致：TS=[${actual.join(',')}] Rust=[${expect.join(',')}]`,
+      );
+      enumChecked++;
+    }
+  }
+  assert.ok(numChecked >= 5, `实际对拍到的数值范围键只有 ${numChecked} 个，扫描面可能坏了`);
+  assert.ok(enumChecked >= 5, `实际对拍到的枚举值域键只有 ${enumChecked} 个，扫描面可能坏了`);
+});
+
 test('D1-06：每个 [data-setting] 原生控件都有可访问名（label 祖先 / aria-label / aria-labelledby / label[for]）', async () => {
   await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
     const { fillAllSettingRows } = await loadRows();

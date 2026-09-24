@@ -27,14 +27,31 @@ const rel = (file) => path.relative(projectRoot, file).replaceAll('\\', '/');
  */
 export const DYNAMIC_I18N_FAMILIES = [
   { prefix: 'arena.synergy.', source: 'src/shared/overlay/panel.ts' },
-  { prefix: 'bg.poolRemainingDoubt.', source: 'src/renderer/src/overlayBg/pool.ts' },
+  {
+    prefix: 'bg.poolRemainingDoubt.',
+    source: 'src/renderer/src/overlayBg/pool.ts',
+    domain: bgPoolRemainingDoubtDomain,
+  },
   { prefix: 'class.', source: 'src/renderer/src/appBuilder.ts' },
-  { prefix: 'counter.', source: 'src/renderer/src/app.ts' },
+  // r5-ui 把计数器表从 app.ts 搬到了 settingsCounters.ts；两边并行开发期间用「任一存在
+  // 即可」的候选列表（见上面 source 校验逻辑），不用卡着搬迁提交同步这一行。
+  {
+    prefix: 'counter.',
+    source: ['src/renderer/src/app.ts', 'src/renderer/src/settingsCounters.ts'],
+  },
   { prefix: 'counterTip.', source: 'src/renderer/src/overlayHud.ts' },
   { prefix: 'ft.', source: 'src/renderer/src/appDeck.ts' },
   { prefix: 'grave.pool.', source: 'src/renderer/src/overlayHud.ts' },
   { prefix: 'gt.', source: 'src/renderer/src/appMatches.ts' },
-  { prefix: 'marker.', source: 'crates/hm-core/src/markers.rs' },
+  {
+    // IR-G1c-12：此前 source 登记的是 crates/hm-core/src/markers.rs——那是 TrackedMechanic
+    // 枚举定义在 Rust 单源的说明文件，里面从来没有 `marker.` 字面量构造，门禁只查「source
+    // 文件存在」，从不检查它是否真的构造过这个前缀，这条登记一直是错的也没被发现过。
+    // 真正构造 `marker.${TrackedMechanic}` 字典的是 shared/cardMarkers.ts 的 MARKER_I18N。
+    prefix: 'marker.',
+    source: 'src/shared/cardMarkers.ts',
+    domain: markerDomain,
+  },
   { prefix: 'modal.', source: 'src/renderer/src/ui/modal.ts' },
   { prefix: 'onboard.uiMode.', source: 'src/renderer/src/app.ts' },
   { prefix: 'overlay.unsupported.', source: 'src/renderer/src/overlayConstructed/deck.ts' },
@@ -46,7 +63,10 @@ export const DYNAMIC_I18N_FAMILIES = [
   { prefix: 'scene.', source: 'src/shared/overlay/panel.ts' },
   { prefix: 'school.', source: 'src/renderer/src/overlayHud.ts' },
   { prefix: 'secretTrig.', source: 'src/renderer/src/overlayHud.ts' },
-  { prefix: 'settings.counter.', source: 'src/renderer/src/app.ts' },
+  {
+    prefix: 'settings.counter.',
+    source: ['src/renderer/src/app.ts', 'src/renderer/src/settingsCounters.ts'],
+  },
   { prefix: 'settings.hsPath.reject.', source: 'src/renderer/src/appSettings.ts' },
   { prefix: 'rank.', source: 'src/renderer/src/ui/rankText.ts', domain: rankTierDomain },
   {
@@ -72,19 +92,54 @@ function constStringArray(file, name) {
 function rankTierDomain() {
   return constStringArray('src/shared/matches.ts', 'RANK_TIERS');
 }
+
+/**
+ * Rust `enum <name> { #[serde(rename = "a")] A, ... }` 的 rename 值域（IR-G1c-12：给
+ * `bg.poolRemainingDoubt.` 补 domain，此前这族没有登记 domain，族前缀本身就能遮蔽孤儿——
+ * 键在不在实际值域里都被当「已使用」放过）。按枚举定义读，而不是按运行期是否会产出：
+ * `Duo` 这个变体当前没有任何代码路径会产出（D-16 核对后两种模式份数表相同），但契约里
+ * 仍保留它（R2 兼容），键理应留着，不该被判成孤儿——domain 的意义是「值域声明」而不是
+ * 「运行期覆盖率」。
+ */
+function bgPoolRemainingDoubtDomain() {
+  const text = readFileSync(path.join(projectRoot, 'crates/hm-core/src/types.rs'), 'utf8');
+  const body = /enum BgPoolRemainingDoubt \{([\s\S]*?)\n\}/.exec(text)?.[1] ?? '';
+  return [...body.matchAll(/rename\s*=\s*"([^"]+)"/g)].map((m) => m[1]);
+}
 /** skin.issue.<code>：shared/skin.SKIN_ISSUE_CODES */
 function skinIssueDomain() {
   return constStringArray('src/shared/skin.ts', 'SKIN_ISSUE_CODES');
 }
+/** marker.<mechanic>：shared/cardMarkers.TRACKED_MECHANICS（IR-G1c-12） */
+function markerDomain() {
+  return constStringArray('src/shared/cardMarkers.ts', 'TRACKED_MECHANICS');
+}
 
-const isTestFile = (file) => {
+/**
+ * 整份文件都是测试代码、但靠 `#[cfg(any(test, feature = "test-support"))]` 挡住生产构建的
+ * 模块（IR-G1c-12②）——这条 cfg 写在 `lib.rs` 的 `pub mod x;` 声明上，不在文件自己头部，
+ * 门禁按文件名或文件自身内容都识别不到，只能像 `DYNAMIC_I18N_FAMILIES` 那样显式登记
+ * （与本文件「用显式登记表覆盖」的一贯做法一致）。
+ */
+const TEST_SUPPORT_GATED_FILES = ['crates/hm-core/src/test_support.rs'];
+
+/** 导出供 src/test/i18nAudit.test.ts 直接单测（IR-G1c-12），而不是只能靠整仓扫描间接验证。 */
+export const isTestFile = (file) => {
   const name = rel(file);
-  return (
+  if (
     /(^|\/)(test|tests)\//.test(name) ||
     /\.test\.[cm]?[jt]s$/.test(name) ||
     // 金标 harness 整个 crate 都是测试基建（C2-18：此前算作生产引用）
-    name.startsWith('crates/hm-golden/')
-  );
+    name.startsWith('crates/hm-golden/') ||
+    TEST_SUPPORT_GATED_FILES.includes(name)
+  ) {
+    return true;
+  }
+  // IR-G1c-12①：`#[path = "foo_tests.rs"]` 从生产模块挂进来的整份测试文件（.rs 专属命名
+  // 惯例，如 stores_lock_tests.rs、wiring_tests.rs、app_drain_tests.rs、
+  // store_archetype_tests.rs），文件名不落在 test/tests/ 目录、也不是 `.test.` 后缀
+  // （那条规则是给 TS 用的）；按后缀识别，不用逐个列名字，以后新增同类文件自动覆盖。
+  return /_tests\.rs$/.test(name);
 };
 
 /**
@@ -328,10 +383,13 @@ export function analyzeI18n() {
 
   const invalidFamilies = [];
   const familyReport = DYNAMIC_I18N_FAMILIES.map((family) => {
-    const source = path.join(projectRoot, family.source);
+    // `source` 可以是一个路径，也可以是「任一存在即可」的一组候选路径——多个渲染层文件
+    // 分工重排时（如某族的构造代码从一个文件搬到新文件），改成数组能让门禁在新旧两种
+    // 布局下都不红，不用卡着某一次具体的搬迁提交才能同步。
+    const sources = Array.isArray(family.source) ? family.source : [family.source];
     const keys = familyKeys(family, zhKeys);
-    if (!existsSync(source))
-      invalidFamilies.push(`${family.prefix}: source 不存在 ${family.source}`);
+    if (!sources.some((s) => existsSync(path.join(projectRoot, s))))
+      invalidFamilies.push(`${family.prefix}: source 都不存在 ${sources.join(' / ')}`);
     if (keys.length === 0) invalidFamilies.push(`${family.prefix}: locales 中没有匹配键`);
     if (family.keys) {
       const missing = family.keys.filter((key) => !localeKeySet.has(key));

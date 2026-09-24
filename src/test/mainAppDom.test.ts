@@ -487,7 +487,10 @@ test('主窗入口：createMainApp 带假桥可起、状态页汇总 / 就绪旅
         h.show(baseState({ settings: { uiMode: 'expert' } }));
         (h.el('.nav-btn[data-tab="settings"]') as unknown as HTMLElement).click();
         h.render();
-        for (const key of ['settings.clearMatchesHint', 'settings.clearMatchesHint3']) {
+        // IR-G1c-12：原来这里连同已经不用的 'settings.clearMatchesHint'（无后缀）一起断言——
+        // 生产早已拆成 clearMatchesHint1/2/3 三段（index.html 的三个 data-i18n），无后缀那个
+        // 键零生产引用，只被这条断言自己钉住，改成断言真正渲染的 clearMatchesHint1
+        for (const key of ['settings.clearMatchesHint1', 'settings.clearMatchesHint3']) {
           assert.doesNotMatch(ZH[key]!, /README|npm/, `${key} 仍叫终端用户看 README / 跑 npm`);
         }
         h.el('#btn-restore-doc').click();

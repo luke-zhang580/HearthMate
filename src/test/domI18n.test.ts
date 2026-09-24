@@ -37,7 +37,10 @@ const locale = (lang: string): Record<string, string> =>
  * 通过下限判断），只有键数量明显下降（漏合并 / 误删一大片）才会红。调低这个数字
  * 仍然必须是一次有意的、写进提交信息的决定。
  */
-export const EXPECTED_I18N_KEYS = 1686;
+// IR-G1c-12 / IR-G3-04：本轮净减 2（删 3 个孤儿键 skin.group / state.sample /
+// settings.clearMatchesHint，新增 1 个 about.licensesDir），有意调低下限——按本文件头的
+// 注释，调低是一次有意的决定，写在这里：改进计划 r5-infra 包的提交信息里有完整理由。
+export const EXPECTED_I18N_KEYS = 1684;
 
 /* ───────────────────────── 1. data-i18n 节点无子元素 ───────────────────────── */
 
@@ -236,7 +239,9 @@ test('UI 升级新增的文案分组都在（每组抽查，防整组漏收）',
     'tools.adjust',
     'tools.lockedToast',
     'legend.title',
-    'skin.group',
+    // IR-G1c-12：原来这里的 'skin.group' 已被 'settings.group.appearance' 取代（同一句
+    // 「外观」），生产代码零引用，只有这份抽样表自己在钉住它、掩盖它其实已经是孤儿——
+    // 删这一行后随之从两份 locales 删掉那个键，'skin.*' 前缀仍有下面两条覆盖
     'skin.preset.slate.name',
     'toast.imported',
     'modal.confirm',
@@ -250,7 +255,8 @@ test('UI 升级新增的文案分组都在（每组抽查，防整组漏收）',
     'deck.matchupTitle',
     'arena.loadMoreRuns',
     'overlay.secretHint',
-    'state.sample',
+    // IR-G1c-12：同理，'state.sample' 生产零引用（生产用的是带 {n} 的 'state.sampleN'），
+    // 只被这份抽样表自己钉住，一并删掉键；'state.*' 前缀仍有下面这条覆盖
     'state.lowSample',
     'settings.group.appearance',
     'settings.hotkeyCapture',

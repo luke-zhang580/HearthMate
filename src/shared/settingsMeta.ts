@@ -1,11 +1,18 @@
 /**
  * 设置项的展示侧元数据与口径助手（主进程与渲染层共用）。
  *
- * 主进程 `settingsSchema.SETTING_SCHEMA` 只说每个键「是什么类型」（83 项 kind），
+ * Rust 宿主 `crates/hm-app/src/settings.rs` 的 `SETTING_SCHEMA` 只说每个键「是什么类型」，
  * 设置页此前把「叫什么、归哪组、用什么控件」全写死在 index.html 里，于是同一条规则在
  * 两边各有一份：安装目录的合法形状、密钥占位符、浏览器源地址的脱敏方式……
- * 这个模块存放那些**两侧都要用到、且与宿主 / DOM 无关**的口径，
- * 由 settingsSchema.test 锁定它与 SETTING_SCHEMA 的一致性。
+ * 这个模块存放那些**两侧都要用到、且与宿主 / DOM 无关**的口径。
+ *
+ * IR-G1c-06：此前这里写的是「由 settingsSchema.test 锁定」——那是已归档的 Electron 主进程
+ * 测试（`archive/electron-ts:src/main/test/settingsSchema.test.ts`），不是当前锁定面。
+ * 现在的对拍分散在几处：`SETTING_ROWS` 里 range/number/select/seg 控件的 min/max/选项值域
+ * 与 Rust `SETTING_NUM_RANGES` / `setting_enum_values` / `str_whitelist` 的对拍见
+ * `src/test/rendererSettingsRows.test.ts`；皮肤出厂值与 `AppSettings::default()` 的对拍见
+ * `crates/hm-app/tests/settings_compat.rs`；`OVERLAY_LAYOUT_RESET_PATCH` 覆盖全部布局键的
+ * 对拍也在 `rendererSettingsRows.test.ts`（D1-03）。
  */
 
 import type {
