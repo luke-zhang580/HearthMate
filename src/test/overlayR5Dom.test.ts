@@ -466,6 +466,61 @@ test('r5 悬浮层：面板显隐 / 告警出口 / 战棋头部等入口接线',
         },
       );
 
+      await t.test(
+        'IR-F-17：三选一舞台统计全缺（云统计关 / 拉取失败）时出一枚原因胶囊，不再画三格全「—」',
+        async () => {
+          const bare = [
+            { cardId: 'CS2_029', name: '火球术', cost: 4 },
+            { cardId: 'CS2_033', name: '水元素', cost: 4 },
+            { cardId: 'LOOT_062', name: '狗头人地卜师', cost: 2 },
+          ];
+          const drafting = (cloudStatsEnabled: boolean, cards: object[]): AppState => {
+            const base = baseOverlayState({ memoryReaderEnabled: true, cloudStatsEnabled });
+            return {
+              ...base,
+              hs: {
+                ...base.hs,
+                scene: 'DRAFT',
+                arenaOffer: { source: 'memory', statsMode: 'normal', cards },
+              },
+            } as unknown as AppState;
+          };
+          const miss = (): HTMLElement | null =>
+            document.querySelector('#arena-draft-options .arena-draft-miss') as HTMLElement | null;
+          const widgets = (): number =>
+            document.querySelectorAll('#arena-draft-options .arena-draft-card-widget').length;
+          // ① 云统计关着：原因胶囊指向开关，三格「—」不再画
+          await host.push(() => drafting(false, bare));
+          assert.equal(hidden('#arena-draft-stage'), false, '前置：选秀舞台在屏上');
+          assert.ok(miss(), '统计全缺时舞台没有原因胶囊（只有三格横杠）');
+          assert.ok(
+            (miss()!.textContent ?? '').includes(ZH['arena.offerNeedCloud']!),
+            miss()!.textContent ?? '',
+          );
+          assert.equal(widgets(), 0, '统计全缺时不该再画三格全「—」');
+          // ② 云统计开着但没拉到 / 本池无样本：换一句原因
+          await host.push(() => drafting(true, bare));
+          assert.ok(miss(), '云统计开着但无数据时舞台没有原因胶囊');
+          assert.ok(
+            (miss()!.textContent ?? '').includes(fill('arena.statsMissNoData')),
+            miss()!.textContent ?? '',
+          );
+          assert.equal(widgets(), 0);
+          // ③ 有统计：照常三格评分，不挂原因胶囊
+          const scored = bare.map((c, i) => ({
+            ...c,
+            n: 1200,
+            drawnImpact: 0.5 - i,
+            pickRate: 40 + i,
+          }));
+          await host.push(() => drafting(true, scored));
+          assert.equal(widgets(), 3, '有统计时三格评分没回来');
+          assert.equal(miss(), null, '有统计时不该挂原因胶囊');
+          await host.push(() => constructed());
+          assert.ok(hidden('#arena-draft-stage'));
+        },
+      );
+
       assert.deepEqual(host.errors, [], `入口报错：\n${host.errors.join('\n')}`);
     } finally {
       host.dispose();

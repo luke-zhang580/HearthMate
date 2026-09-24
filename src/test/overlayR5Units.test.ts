@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { HTMLElement } from 'happy-dom';
-import { importRenderer, withDom } from './fixtures/dom';
+import { hostBodyHtml, importRenderer, withDom } from './fixtures/dom';
 
 const ROOT = path.resolve(__dirname, '../..');
 const read = (rel: string): string => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -178,4 +178,70 @@ test('IR-F-11：竞技场局奥秘标题不再写「(全卡池)」——B2-05 �
   assert.match(en, /arena/i);
   // 注释同步：不再说「竞技场未建模轮换池，助手用狂野全集」
   assert.doesNotMatch(read('src/renderer/src/overlayHud.ts'), /狂野全集/);
+});
+
+interface ContextModule {
+  initSharedState(getter: () => unknown): void;
+}
+interface ConstructedModule {
+  initOverlayConstructed(host: Record<string, unknown>): void;
+  renderArenaDraftPanel(): { drafting: boolean; dirty: boolean };
+}
+
+test('IR-F-17：独立竞技场窗的列表复用舞台的五档原因（不再只有「开内存读取 / 等待中」），统计全缺时列表顶出原因', async () => {
+  const zh = locale('zh-CN');
+  await withDom(hostBodyHtml('overlay'), async ({ document }) => {
+    let state: Record<string, unknown> = {
+      lang: 'zh-CN',
+      i18n: zh,
+      settings: { memoryReaderEnabled: true, cloudStatsEnabled: true },
+      game: { inGame: false },
+      hs: { scene: 'DRAFT', memReader: { attached: true, accessDenied: true } },
+    };
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => state);
+    const constructed = await importRenderer<ConstructedModule>('overlayConstructed.js');
+    const rows = await importRenderer<CardRowModule>('shared/cardRow.js');
+    constructed.initOverlayConstructed({
+      soloPanel: 'arena',
+      deckPanel: document.getElementById('deck-panel'),
+      oppPanel: document.getElementById('opp-panel'),
+      bgPanel: document.getElementById('bg-panel'),
+      arenaDraftPanel: document.getElementById('arena-draft-panel'),
+      arenaDraftStage: document.getElementById('arena-draft-stage'),
+      $: (sel: string) => document.querySelector(sel),
+      mkRow: (opts: Record<string, unknown>) =>
+        rows.buildCardRow({ rowClass: 'row', premiumNameTitle: (n: string) => n }, opts),
+    });
+    // ① 还没读到候选：列表等待卡写的是舞台同一套原因（这里：无权读取炉石进程）
+    assert.equal(constructed.renderArenaDraftPanel().drafting, true);
+    const waitState = document.querySelector('#arena-draft-body > .waiting-card .state');
+    assert.equal(
+      waitState?.textContent,
+      zh['arena.missAccessDenied'],
+      '独立窗等待原因与舞台口径不一',
+    );
+    // ② 读到三张候选但统计全缺（云统计关）：列表照常列牌，顶上一行说明为什么没有胜率
+    state = {
+      ...state,
+      settings: { memoryReaderEnabled: true, cloudStatsEnabled: false },
+      hs: {
+        scene: 'DRAFT',
+        arenaOffer: {
+          source: 'memory',
+          cards: [
+            { cardId: 'CS2_029', name: '火球术', cost: 4 },
+            { cardId: 'CS2_033', name: '水元素', cost: 4 },
+            { cardId: 'LOOT_062', name: '狗头人地卜师', cost: 2 },
+          ],
+        },
+      },
+    };
+    constructed.renderArenaDraftPanel();
+    const body = document.querySelector('#arena-draft-body');
+    assert.equal(body?.querySelectorAll('.row').length, 3, '前置：三张候选照常成行');
+    const note = body?.querySelector('.arena-draft-miss-note');
+    assert.ok(note, '统计全缺时列表没有原因说明');
+    assert.equal(note.textContent, zh['arena.offerNeedCloud']);
+  });
 });
