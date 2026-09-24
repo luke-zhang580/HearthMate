@@ -117,7 +117,25 @@ fn deck_cards() -> Vec<CardData> {
         with_class(card("BT_011", 931, "正义圣契", 1, "SPELL"), "PALADIN"),
         // IR-A2-05：洗进牌库的已知法术（职业不是法师，免得混进 CORE_EDR_001 那条法师法术池）
         with_class(card("S_2", 202, "洗入的法术", 3, "SPELL"), "PRIEST"),
+        // IR-A2-06：双职业牌。跨越时空的 END_* 在快照里 cardClass 为空、只有 classes；
+        // 通灵学园等系列是 cardClass = 其一、classes = 两个
+        with_classes(
+            card("END_X", 940, "双职业牌（牧师/术士）", 3, "MINION"),
+            None,
+            &["PRIEST", "WARLOCK"],
+        ),
+        with_classes(
+            card("SCH_X", 941, "双职业牌（潜行者/法师）", 4, "MINION"),
+            Some("ROGUE"),
+            &["ROGUE", "MAGE"],
+        ),
     ]
+}
+
+fn with_classes(mut c: CardData, card_class: Option<&str>, classes: &[&str]) -> CardData {
+    c.card_class = card_class.map(str::to_owned);
+    c.classes = Some(classes.iter().map(|s| (*s).to_owned()).collect());
+    c
 }
 
 /// 把若干 dbfId 组成卡组码并手动导入（= TS 的 `importDeck`）。
@@ -386,9 +404,10 @@ fn rev246_lists_gained_foreign_cards_in_hand_and_deck() {
     assert_eq!(vm.affect_kind, Some(AffectKind::CostReduce));
     assert_eq!(
         names(&vm),
-        vec!["COPY_M", "P_1", "P_2"],
-        "同职业的敌方复制靠来源账进来，异职业靠启发式；\
-         自己牌库抽到的 M_1 与中立的 N_1 都不算"
+        vec!["COPY_M"],
+        "只认来源确定的敌方复制（IR-A2-06：「从对手复制」与「另一职业」是两个谓词）——\
+         凭空进手的牧师牌 P_1（发现 / 生成）与没有来源证据的洗入牌 P_2 都不是从对手复制来的；\
+         自己牌库抽到的 M_1 与中立的 N_1 也不算"
     );
     assert_eq!(
         vm.unknown_count,
@@ -412,7 +431,11 @@ fn jail434_stays_inside_the_hand() {
 
     let vm = t.dynamic_related("JAIL_434").expect("应出受影响列表");
     assert_eq!(vm.affect_kind, Some(AffectKind::CostReduce));
-    assert_eq!(names(&vm), vec!["COPY_M", "P_1"], "牌库里的复制不算");
+    assert_eq!(
+        names(&vm),
+        vec!["COPY_M"],
+        "牌库里的复制不算；发现来的他职业牌 P_1 不是从对手复制的（IR-A2-06）"
+    );
     assert_eq!(vm.unknown_count, None, "只看手牌的卡不谈牌库未知数");
 }
 
@@ -458,8 +481,46 @@ fn foreign_only_rules_ignore_provenance() {
             .unwrap_or_else(|| panic!("{id} 应出列表"));
         assert_eq!(
             names(&vm),
-            vec!["COPY_M", "P_1"],
-            "{id}：中立的 N_1 不是「其他职业」，自己牌库的 M_1 也不是"
+            vec!["P_1"],
+            "{id}：同职业的敌方复制 COPY_M 不是「其他职业」（IR-A2-06）；\
+             中立的 N_1、自己牌库的 M_1 也不是"
+        );
+    }
+}
+
+/// IR-A2-06：「另一职业」与 tess 同一个职业判定——多职业卡看 `classes`（含我方职业即不算
+/// 他职业），单职业卡才看 `cardClass`。旧实现只看 `cardClass`：`END_*` 双职业牌（`cardClass`
+/// 为空）永远判不成他职业，`cardClass=ROGUE, classes=[ROGUE, MAGE]` 在法师手里却被判成他职业。
+#[test]
+fn other_class_uses_the_classes_list_like_tess() {
+    let mut t = tracker();
+    start(&mut t);
+    t.feed_power_events(
+        &[PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_08".into(),
+        }],
+        false,
+        true,
+    );
+    import_deck(&mut t, &[(101, 2)]);
+    t.feed_power_events(
+        &[
+            zone(11, "M_1", 1, "DECK", "HAND"),
+            zone(21, "END_X", 1, "", "HAND"),
+            zone(22, "SCH_X", 1, "", "HAND"),
+        ],
+        false,
+        true,
+    );
+    for id in ["KAR_070", "VAC_463"] {
+        let vm = t
+            .dynamic_related(id)
+            .unwrap_or_else(|| panic!("{id} 应出列表"));
+        assert_eq!(
+            names(&vm),
+            vec!["END_X"],
+            "{id}：牧师/术士双职业牌是他职业；潜行者/法师双职业牌对法师不是"
         );
     }
 }
