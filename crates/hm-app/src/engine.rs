@@ -386,7 +386,8 @@ pub struct Engine {
     /// 冷启动追赶期按日志时间插进 Power 回放的场景切换（IR-A-02-r1）：独立的一份解析器，只为
     /// 观战兜底推算「上一个场景」，不碰 [`Engine::loading`] 与 Tracker 的场景。
     catchup_scenes: LoadingScreenParser,
-    /// 本轮追赶是否已经喂过回放区间的 Power 行：之前到的场景切换早于回放起点，不喂兜底。
+    /// 本轮追赶是否已经收到过 Power 批次（含 watcher 的空边界批次，IR-A-02-r2 / r3）：之前到的场景
+    /// 切换早于「观战状态已确认」的起点，不喂兜底。
     catchup_scenes_live: bool,
     cards: Arc<hm_data::cards::CardsDb>,
     cards_locale: String,
@@ -767,14 +768,22 @@ impl Engine {
     /// IR-A-02 的兜底原先只挂在实时路径上：追赶时 LoadingScreen 先于 Power 整段回放，兜底跑完了
     /// 观战标记才回放出来，追赶窗口内「陈旧观战 → 自己排队」的对局仍按观战拦下。
     ///
-    /// 回放区间第一批 Power 行到来之前的场景切换早于回放起点，只推进场景状态、不喂兜底，并把
-    /// 此前（`replay_spectate_marker`）单独重放的观战标记记为「已见过」：那一行在时间上早于回放起点，
-    /// 却是在这些切换之前喂进去的——按到达顺序喂兜底，会把真实观战前更早的「对战模式 → 对局」
-    /// 当成陈旧观战的证据，把被观战的那一局落成自己的战绩。
+    /// 第一个 Power 批次（可以是**空**批次）之前的场景切换早于「观战状态已确认」的起点，只推进场景
+    /// 状态、不喂兜底，也不动观战标记的「见过」水位。起点由 watcher 按日志时间定（IR-A-02-r2 / r3，
+    /// 见 [`crate::watcher::CatchupScenes::boundary`]）：反扫重放了观战标记时是那一行、挂追赶守卫时是
+    /// 反扫窗口下界那一行——watcher 先发排在它之前的场景切换，再发一个空 Power 批次作信号；没有边界
+    /// 时就是回放区间的第一行 Power。
+    ///
+    /// 为什么不按到达顺序：观战标记行是在这些切换之前单独重放的（`replay_spectate_marker`），时间上
+    /// 却晚于其中一部分。把更早的「对战模式 → 对局」当成标记之后的切换喂兜底，会把真实的观战当成
+    /// 陈旧的清掉；反过来把标记之后、回放起点之前的切换一律挡掉（r1 的写法），窗口内第一局自己的
+    /// 对局仍被拦。标记之前的切换也不能记成「见过标记」：否则标记之后的第一次切换（在竞技场界面点开
+    /// 观战后进入对局）看不出标记是新的，被观战的一局会落成自己的战绩。
     pub fn feed_catchup_batches(&mut self, batches: &[LineBatch]) {
         for b in batches {
             match b.kind {
                 LogKind::Power => {
+                    // 空批次（场景交错的时间边界）没有行要喂，`feed_power` 直接返回
                     self.feed_power(&b.lines, true);
                     self.catchup_scenes_live = true;
                 }
@@ -784,19 +793,20 @@ impl Engine {
         }
     }
 
-    /// 追赶期插进来的场景切换只喂观战兜底（见 [`Engine::feed_catchup_batches`]）。
+    /// 追赶期插进来的场景切换只喂观战兜底（见 [`Engine::feed_catchup_batches`]）：清陈旧的观战
+    /// 标志，或撤掉追赶守卫（IR-A-02-r3）。
     fn note_catchup_scenes(&mut self, lines: &[String]) {
         for line in lines {
             let prev = self.catchup_scenes.scene().map(str::to_owned);
             let Some(scene) = self.catchup_scenes.handle_line(line) else {
                 continue;
             };
-            let mut p = lock_power(&self.power);
             if !self.catchup_scenes_live {
-                p.settle_spectate_marks();
-            } else if p.on_scene_change(prev.as_deref(), &scene) {
+                continue;
+            }
+            if lock_power(&self.power).on_scene_change(prev.as_deref(), &scene) {
                 tracing::info!(
-                    "[power] 追赶：{} → GAMEPLAY 且没有新的观战标记，按自己的对局处理（清陈旧观战标志）",
+                    "[power] 追赶：{} → GAMEPLAY 且没有新的观战标记，按自己的对局处理（清陈旧观战标志 / 撤追赶守卫）",
                     prev.as_deref().unwrap_or("?")
                 );
             }
@@ -853,7 +863,8 @@ impl Engine {
     /// TS `spectate-guard`（L-08：Begin/End 必须配对）。
     ///
     /// 走解析器独立的 `catchup_guard` 而不是 `set_spectating`（CR-06）：收口撤销守卫时
-    /// 不能冲掉追赶回放里真实读到的「正在观战」。
+    /// 不能冲掉追赶回放里真实读到的「正在观战」。回放中晚于反扫窗口下界的「自己排队 → 对局」
+    /// 会提前撤掉它（IR-A-02-r3，见 [`Engine::feed_catchup_batches`]）。
     pub fn set_spectate_guard(&mut self, begin: bool) {
         lock_power(&self.power).set_catchup_guard(begin);
     }

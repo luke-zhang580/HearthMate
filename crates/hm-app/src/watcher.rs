@@ -19,7 +19,7 @@
 //! | `runInitialCatchup()` | `LogWatcher::run_catchup`：**顺序**decks（只读不发）→ loading → arena → power；loading 的场景切换行另留一份，Power 回放时按日志时间插进去、只喂观战兜底（IR-A-02-r1，TS 无此步） |
 //! | `catchupPowerLog()` | `LogWatcher::catchup_power`：scan `CREATE_GAME`（取窗口内**最早**一局）→ 回退 `GameEntity` → 都没有就跳到文件尾 |
 //! | `streamCatchupPower()` | `LogWatcher::replay_power`：`plan_chunks` 64 KiB，每块 `yield_now`，Decks 行按日志时间交错插入 |
-//! | `replaySpectateMarker()` | `LogWatcher::replay_spectate_marker`：回放前一次反扫 Begin/End，`finally` 无条件配对（L-08） |
+//! | `replaySpectateMarker()` | `LogWatcher::replay_spectate_marker`：回放前一次反扫 Begin/End，`finally` 无条件配对（L-08）；交回场景交错的时间边界（IR-A-02-r2 / r3，TS 无此步） |
 //! | `noteCatchupFailure()` | `Slot::note_failure`：5 次或 8 s 用完 → 跳到文件尾、`degraded=true`、只做增量 |
 //! | `catchupProgress` | `LogWatcher::publish_progress`：`scan` / `replay` 两相，200 ms 节流 |
 //! | `ingestError` | [`LogWatcher::ingest_error`] → `Engine::set_watcher_error` |
@@ -986,8 +986,10 @@ impl LogWatcher {
             return self.skip_power(app, size);
         };
 
-        // 观战守卫：回放前一次反扫观战标记（L-08：finally 无条件配对）
-        self.replay_spectate_marker(app, &mut file, line_start)
+        // 观战守卫：回放前一次反扫观战标记（L-08：finally 无条件配对）；
+        // 交回场景交错的时间边界（IR-A-02-r2 / r3）
+        let scene_boundary = self
+            .replay_spectate_marker(app, &mut file, line_start)
             .await?;
 
         tracing::info!(
@@ -999,7 +1001,16 @@ impl LogWatcher {
         self.begin_phase(CatchupPhase::Replay, size - line_start);
         self.publish_progress(app, true);
         let boundary = self
-            .replay_power(app, &mut file, line_start, size, power_anchor)
+            .replay_power(
+                app,
+                &mut file,
+                ReplayRange {
+                    start: line_start,
+                    end: size,
+                },
+                power_anchor,
+                scene_boundary.as_deref(),
+            )
             .await?;
         self.tail(POWER).seek_to(boundary.max(line_start));
         self.finish_catchup(app);
@@ -1014,13 +1025,15 @@ impl LogWatcher {
     }
 
     /// TS `streamCatchupPower`：64 KiB 分块回放，Decks 行按日志时间插进去。
+    ///
+    /// `scene_boundary`：场景交错的时间边界（[`CatchupScenes::boundary`]，IR-A-02-r2 / r3）。
     async fn replay_power(
         &mut self,
         app: &AppHandle,
         file: &mut File,
-        start: u64,
-        end: u64,
+        range: ReplayRange,
         power_anchor: i64,
+        scene_boundary: Option<&str>,
     ) -> Result<u64, CatchupError> {
         let mut decks: Vec<String> = std::mem::take(&mut self.pending_decks);
         // 场景行借出来（回调要可变借 self 报进度）；失败重试还要用，回放完原样放回
@@ -1028,11 +1041,12 @@ impl LogWatcher {
         let scenes = CatchupScenes {
             lines: &scene_lines,
             anchor: self.pending_scenes_anchor,
+            boundary: scene_boundary,
         };
         let tz = self.tz.clone();
         let result = replay_power_stream_with_scenes(
             file,
-            ReplayRange { start, end },
+            range,
             &mut decks,
             scenes,
             ReplayClock {
@@ -1072,28 +1086,50 @@ impl LogWatcher {
 
     /// TS `replaySpectateMarker`：回放起点之前最近的观战标记（口径见 `tail::plan_catchup_spectate`：
     /// B1-01 反扫窗口以回放起点为准、B1-02 按 hslog token 判进出）。
+    ///
+    /// 返回场景交错的时间边界（[`CatchupScenes::boundary`]，IR-A-02-r2 / r3）：重放了观战标记时是
+    /// 那一行；挂守卫时是反扫窗口下界之后的第一行（窗口里确认过没有观战标记，此后从自己排队的界面
+    /// 进对局即可撤守卫）；照常补记（`Clear`）时不需要。
     async fn replay_spectate_marker(
         &mut self,
         app: &AppHandle,
         file: &mut File,
         line_start: u64,
-    ) -> Result<(), CatchupError> {
+    ) -> Result<Option<String>, CatchupError> {
         let plan = tail::plan_catchup_spectate(file, line_start, MAX_REVERSE_SCAN_BYTES)
             .map_err(CatchupError::Scan)?;
         tokio::task::yield_now().await;
-        match plan {
-            tail::CatchupSpectate::Clear => {}
+        Ok(match plan {
+            tail::CatchupSpectate::Clear => None,
             tail::CatchupSpectate::Guard => {
-                // 更老的观战状态无法在有界窗口内确认：只禁用本次 catchup 记战绩
+                // 更老的观战状态无法在有界窗口内确认：禁用本次 catchup 记战绩，直到窗口之内
+                // 从自己排队的界面进对局（IR-A-02-r3）
                 self.spectate_guard = true;
                 with_engine(app, |e| e.set_spectate_guard(true));
+                let (floor, _) = tail::catchup_spectate_window(line_start, MAX_REVERSE_SCAN_BYTES);
+                // 边界读不到只是退回「首批 Power」为界（照旧整次不补记），不值得让追赶失败重来
+                let boundary =
+                    first_timed_line_after(file, floor, line_start).unwrap_or_else(|e| {
+                        tracing::debug!("[watcher] 读反扫窗口下界那一行失败：{}", error_label(&e));
+                        None
+                    });
+                tracing::info!(
+                    "[watcher] 冷启动追赶：回放起点之前 {} MiB 内没有观战标记，挂追赶守卫（{}）",
+                    MAX_REVERSE_SCAN_BYTES / (1024 * 1024),
+                    if boundary.is_some() {
+                        "窗口之内自己排队进的对局照常补记"
+                    } else {
+                        "窗口下界读不到时间，本次追赶不补记"
+                    }
+                );
+                boundary
             }
             tail::CatchupSpectate::Replay(line) => {
                 // 真实观战进入行：作为追赶的**开头**重放一行
-                with_engine(app, |e| e.feed_power(&[line], true));
+                with_engine(app, |e| e.feed_power(std::slice::from_ref(&line), true));
+                Some(line)
             }
-        }
-        Ok(())
+        })
     }
 
     /// 追赶收口（TS `power-catchup-end` + 守卫配对 + 进度清空）。
@@ -1164,6 +1200,15 @@ pub struct CatchupScenes<'a> {
     pub lines: &'a [String],
     /// LoadingScreen.log 的 mtime（**epoch**；按 [`ReplayClock::tz`] 换进墙钟帧）
     pub anchor: i64,
+    /// 回放起点之前「观战状态已确认」的起点那一行（IR-A-02-r2 / r3）：反扫重放的观战标记行，或挂
+    /// 追赶守卫时反扫窗口下界之后的第一行。按日志时间排在它之前的场景切换先发、随后一个**空**
+    /// Power 批次作信号（[`crate::engine::Engine::feed_catchup_batches`] 此后才喂观战兜底），其余
+    /// 照常插进回放。r1 一律以回放区间第一行 Power 为界：观战标记与「自己排队 → 对局」都早于回放
+    /// 起点时，窗口内第一局照样被拦。
+    ///
+    /// 只作时间边界，**不喂解析器**（观战标记行由 `replay_spectate_marker` 另行重放）；不带时间的行
+    /// 不采用，没有场景行时也用不上。`None` 退回「首批 Power」为界。
+    pub boundary: Option<&'a str>,
 }
 
 /// 一拍读出的三路行（Arena 不参与归并）。
@@ -1218,6 +1263,7 @@ pub async fn replay_power_stream<R: std::io::Read + std::io::Seek>(
     let scenes = CatchupScenes {
         lines: &[],
         anchor: 0,
+        boundary: None,
     };
     replay_power_stream_with_scenes(reader, range, decks, scenes, clock, feed, on_chunk).await
 }
@@ -1228,6 +1274,10 @@ pub async fn replay_power_stream<R: std::io::Read + std::io::Seek>(
 ///
 /// 场景行与 Decks 走同一套「文件尾锚定 + 前向展开」（复用 [`tail::CatchupDeckInterleave`]，
 /// 交出的批次改标 `Loading`）；最后一行 Power 之后的场景切换在收尾一次补发。
+///
+/// 有时间边界（[`CatchupScenes::boundary`]）时，第一块之前先发排在边界之前的场景切换与一个空
+/// Power 批次（IR-A-02-r2 / r3）。边界行排在回放区间之前、可能隔着午夜：场景交错的前向展开把它
+/// 算进回退计数，从它所在的那一天起算（Decks 交错与起始日提示不受影响）。
 pub async fn replay_power_stream_with_scenes<R: std::io::Read + std::io::Seek>(
     reader: &mut R,
     range: ReplayRange,
@@ -1240,7 +1290,10 @@ pub async fn replay_power_stream_with_scenes<R: std::io::Read + std::io::Seek>(
     let ReplayRange { start, end } = range;
     let decks_anchor = clock.tz.anchor_to_wall(clock.decks_anchor);
     let power_anchor = clock.tz.anchor_to_wall(clock.power_anchor);
-    let power_scan = scan_power_rollbacks(reader, start, end).await?;
+    let boundary = scenes
+        .boundary
+        .filter(|b| !scenes.lines.is_empty() && hm_core::log::time::log_time_ticks(b).is_some());
+    let (power_scan, scene_scan) = scan_power_rollbacks(reader, start, end, boundary).await?;
     feed(ReplayOut::DayHint(power_scan.day_hint(power_anchor)));
     let mut interleave = tail::CatchupDeckInterleave::new(
         std::mem::take(decks),
@@ -1253,9 +1306,12 @@ pub async fn replay_power_stream_with_scenes<R: std::io::Read + std::io::Seek>(
             scenes.lines.to_vec(),
             clock.tz.anchor_to_wall(scenes.anchor),
             power_anchor,
-            Some(&power_scan),
+            Some(&scene_scan),
         )
     });
+    if let (Some(line), Some(s)) = (boundary, scene_interleave.as_mut()) {
+        feed(ReplayOut::Batches(boundary_batches(s, line)));
+    }
     let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
     for plan in tail::plan_chunks(start, end) {
         let len = usize::try_from(plan.len()).unwrap_or(0);
@@ -1325,6 +1381,66 @@ fn interleave_chunk(
     out
 }
 
+/// 场景交错的时间边界（IR-A-02-r2 / r3，[`CatchupScenes::boundary`]）→ 按日志时间排在它之前的场景
+/// 切换（批次改标 `Loading`）+ 一个**空的** Power 批次。边界行只推进场景交错器的时钟，不交出去：
+/// 空 Power 批次只告诉 [`crate::engine::Engine::feed_catchup_batches`]「Power 的时间已走到边界」。
+fn boundary_batches(scenes: &mut tail::CatchupDeckInterleave, boundary: &str) -> Vec<LineBatch> {
+    let mut out: Vec<LineBatch> = scenes
+        .interleave(vec![boundary.to_owned()])
+        .into_iter()
+        .filter(|b| b.kind != tail::LogKind::Power)
+        .map(|b| LineBatch {
+            kind: tail::LogKind::Loading,
+            lines: b.lines,
+        })
+        .collect();
+    out.push(LineBatch {
+        kind: tail::LogKind::Power,
+        lines: Vec::new(),
+    });
+    out
+}
+
+/// 挂追赶守卫时场景交错的时间边界（IR-A-02-r3）：反扫窗口下界 `floor` 之后第一整行带时间的行。
+///
+/// `floor` 落在行中时那半行不算（恰在行首时也跳过一行：边界晚一点只会更保守）；只探一个
+/// [`tail::CATCHUP_CHUNK`]、不越过 `end`（回放起点），末尾没读到换行的半行不要。探不到返回 `None`。
+///
+/// 那半行若是观战标记（`plan_catchup_spectate` 因标记的行首出了窗口而挂守卫）也返回 `None`：
+/// 标记紧挨着边界，边界之后的第一次切换可能正是进入被观战的对局，不能据此撤守卫。
+fn first_timed_line_after<R: std::io::Read + std::io::Seek>(
+    reader: &mut R,
+    floor: u64,
+    end: u64,
+) -> std::io::Result<Option<String>> {
+    let stop = end.min(floor.saturating_add(tail::CATCHUP_CHUNK));
+    if stop <= floor {
+        return Ok(None);
+    }
+    let buf = read_chunk(
+        reader,
+        tail::ChunkPlan {
+            start: floor,
+            end: stop,
+        },
+    )?;
+    let text = String::from_utf8_lossy(&buf);
+    let mut parts: Vec<&str> = text.split('\n').collect();
+    parts.pop();
+    if parts
+        .first()
+        .is_some_and(|half| tail::SPECTATE_MARKS.iter().any(|m| half.contains(*m)))
+    {
+        return Ok(None);
+    }
+    Ok(parts
+        .into_iter()
+        .skip(1)
+        .map(|l| l.trim_end_matches('\r'))
+        .find(|l| hm_core::log::time::log_time_ticks(l).is_some())
+        .map(str::to_owned))
+}
+
 /// 读满一个追赶分块（B1-11）：一次 `read` 读不满不代表 EOF（网络盘 / 杀软扫描常见短读），
 /// 读到 0 字节才算到头（TS `logWatcher` 同口径）。返回可能短于分块长度——那才是真 EOF。
 fn read_chunk<R: std::io::Read + std::io::Seek>(
@@ -1348,26 +1464,36 @@ fn read_chunk<R: std::io::Read + std::io::Seek>(
 }
 
 /// 预扫回放区间里 Power 行的日内时刻回退（与回放同一个切行器，行序逐一对应）。
+///
+/// 交回两份计数：第一份只数回放区间（Decks 交错与起始日提示用）；第二份在最前面多数一行 `lead`
+/// （场景交错的时间边界，IR-A-02-r2 / r3），供场景交错从边界所在的那一天起算。没有 `lead` 时两份相同。
 async fn scan_power_rollbacks<R: std::io::Read + std::io::Seek>(
     reader: &mut R,
     start: u64,
     end: u64,
-) -> Result<tail::TickRollbackCounter, CatchupError> {
+    lead: Option<&str>,
+) -> Result<(tail::TickRollbackCounter, tail::TickRollbackCounter), CatchupError> {
     let mut counter = tail::TickRollbackCounter::new();
+    let mut led = tail::TickRollbackCounter::new();
+    if let Some(line) = lead {
+        led.push(hm_core::log::time::log_time_ticks(line));
+    }
     let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
     for plan in tail::plan_chunks(start, end) {
         let len = usize::try_from(plan.len()).unwrap_or(0);
         let buf = read_chunk(reader, plan).map_err(CatchupError::Read)?;
         let read = buf.len();
         for line in splitter.push(plan.start, &buf) {
-            counter.push(hm_core::log::time::log_time_ticks(&line));
+            let ticks = hm_core::log::time::log_time_ticks(&line);
+            counter.push(ticks);
+            led.push(ticks);
         }
         tokio::task::yield_now().await;
         if read < len {
             break;
         }
     }
-    Ok(counter)
+    Ok((counter, led))
 }
 
 /* ─────────────────────────── 驱动 ─────────────────────────── */
@@ -2005,10 +2131,31 @@ mod tests {
             .all(|o| !matches!(o, super::ReplayOut::DayHint(_))));
     }
 
-    /// IR-A-02-r1 用例的驱动：照 `LogWatcher::run_catchup` 的顺序跑一遍冷启动追赶——LoadingScreen
-    /// 整批交给 Tracker（第 2 步）→ 回放起点之前的观战标记作为追赶开头重放（`replay_spectate_marker`）
-    /// → Power 分块回放（场景行按日志时间插进去）→ 收口。返回追赶补记的战绩数。
+    /// 回放起点之前的观战判定（`tail::plan_catchup_spectate` 的三种结论），驱动里直接给出。
+    #[derive(Debug, Clone, Copy)]
+    enum Head<'a> {
+        /// 窗口内最近的是退出标记，或窗口已到文件头：照常补记
+        Clear,
+        /// 反扫命中的「进入观战」行：作为追赶的开头重放
+        Replay(&'a str),
+        /// 窗口内没有观战标记：挂追赶守卫。`floor` 是反扫窗口下界之后的第一行（读不到为 `None`）
+        Guard { floor: Option<&'a str> },
+    }
+
+    /// IR-A-02-r1 用例的驱动（`marker` = 反扫重放的观战标记，没有即 `Head::Clear`）。
     async fn catchup_matches(power_text: &str, loading: &[String], marker: Option<&str>) -> usize {
+        catchup_matches_with(
+            power_text,
+            loading,
+            marker.map_or(Head::Clear, Head::Replay),
+        )
+        .await
+    }
+
+    /// 照 `LogWatcher::run_catchup` 的顺序跑一遍冷启动追赶——LoadingScreen 整批交给 Tracker（第 2 步）
+    /// → 回放起点之前的观战判定（`replay_spectate_marker`：重放标记行 / 挂守卫）→ Power 分块回放
+    /// （场景行按日志时间插进去）→ 撤守卫、收口（`finish_catchup`）。返回追赶补记的战绩数。
+    async fn catchup_matches_with(power_text: &str, loading: &[String], head: Head<'_>) -> usize {
         // 2026-09-10 21:45（UTC，引擎按 UTC 折日：epoch 与墙钟同值）
         const MTIME: i64 = 1_789_076_700_000;
         let dir = tempfile::tempdir().expect("临时目录");
@@ -2030,9 +2177,18 @@ mod tests {
             hm_core::log::arena::SessionAnchor::default(),
         );
         e.feed_loading(loading);
-        if let Some(line) = marker {
-            e.feed_power(&[line.to_string()], true);
-        }
+        // `replay_spectate_marker`：重放标记行 / 挂守卫，交回场景交错的时间边界（IR-A-02-r2 / r3）
+        let (guarded, boundary) = match head {
+            Head::Clear => (false, None),
+            Head::Replay(line) => {
+                e.feed_power(&[line.to_string()], true);
+                (false, Some(line))
+            }
+            Head::Guard { floor } => {
+                e.set_spectate_guard(true);
+                (true, floor)
+            }
+        };
         let tz = e.local_offset().clone();
         let size = power_text.len() as u64;
         let mut reader = std::io::Cursor::new(power_text.as_bytes().to_vec());
@@ -2047,6 +2203,7 @@ mod tests {
             super::CatchupScenes {
                 lines: loading,
                 anchor: MTIME,
+                boundary,
             },
             super::ReplayClock {
                 tz: &tz,
@@ -2065,6 +2222,9 @@ mod tests {
         )
         .await
         .expect("回放");
+        if guarded {
+            e.set_spectate_guard(false);
+        }
         e.finish_power_catchup();
         e.take_matches().len()
     }
@@ -2190,6 +2350,97 @@ mod tests {
         );
     }
 
+    /// IR-A-02-r2：观战那一局整段早于回放起点（它的 CREATE_GAME 不在 64 MiB 窗口里，窗口内最早的一局
+    /// 就是自己排队的这一局）时，反扫只重放 `Begin Spectating`，其后「回主界面 → 竞技场 → 自己排队」的
+    /// 场景切换也全都早于回放起点。r1 以「回放区间第一批 Power 行」为界，这些切换一律只推进场景状态、
+    /// 不喂兜底，窗口内第一局仍按观战拦下。修后按日志时间、以重放的观战标记为界：晚于标记的切换照常喂兜底。
+    /// 对照：在竞技场界面点开好友观战、标记同样早于回放起点——标记之后的第一次切换看到的是「新」标记，
+    /// 不得清（只按时间判「活」、却把标记之前的切换也记成「见过标记」的写法会在这里把观战落成战绩）。
+    #[tokio::test]
+    async fn catchup_first_own_game_after_pre_replay_spectating_is_recorded() {
+        let game = own_arena_game();
+        let loading = [
+            scene("20:59:58", "HUB", "GAMEPLAY"),
+            scene("21:20:05", "GAMEPLAY", "HUB"),
+            scene("21:30:00", "HUB", "DRAFT"),
+            scene("21:37:30", "DRAFT", "GAMEPLAY"),
+        ];
+        assert_eq!(
+            catchup_matches(
+                &game,
+                &loading,
+                Some(&mark("21:00:00", "Begin Spectating 1st player")),
+            )
+            .await,
+            1,
+            "观战标记与自己排队的场景切换都早于回放起点：窗口内第一局是自己的，必须补记"
+        );
+
+        // 对照 4：竞技场界面点开好友观战，标记与两次切换都早于回放起点（被观战的那局即窗口内第一局）
+        let draft_loading = [
+            scene("21:30:00", "HUB", "DRAFT"),
+            scene("21:37:30", "DRAFT", "GAMEPLAY"),
+        ];
+        assert_eq!(
+            catchup_matches(
+                &game,
+                &draft_loading,
+                Some(&mark("21:37:29", "Begin Spectating 2nd player")),
+            )
+            .await,
+            0,
+            "回放起点之前刚点开的观战不得被兜底清掉"
+        );
+    }
+
+    /// IR-A-02-r3：回放起点之前 64 MiB 内找不到任何观战标记（窗口又没到文件头）时挂追赶守卫，整次追赶
+    /// 一律不补记——自己排队进的对局也拦。守卫是「无法确认」，比「确知在观战」更弱：反扫窗口之内（按日志
+    /// 时间晚于窗口下界那一行）从自己排队的界面进对局、其间没有观战标记，此后的对局就是自己的，撤守卫照常补记。
+    /// 对照：早于窗口下界的「自己排队 → 对局」不能撤（它与窗口下界之间可能有没扫到的观战标记）；
+    /// 读不到窗口下界那一行时退回「首批 Power」为界，照旧不补记。
+    #[tokio::test]
+    async fn catchup_guard_is_released_by_a_self_queued_game_inside_the_scanned_window() {
+        let game = own_arena_game();
+        let floor = "D 21:00:00.0000000 PowerTaskList.DebugPrintPower() - BLOCK_END";
+        let queued = [
+            scene("21:30:00", "HUB", "DRAFT"),
+            scene("21:37:30", "DRAFT", "GAMEPLAY"),
+        ];
+        assert_eq!(
+            catchup_matches_with(&game, &queued, Head::Guard { floor: Some(floor) }).await,
+            1,
+            "反扫窗口之内自己排队进的对局不是观战，必须补记"
+        );
+
+        // 对照 5：「自己排队 → 对局」早于窗口下界（21:35），此后从主界面被拉进对局
+        let late_floor = "D 21:35:00.0000000 PowerTaskList.DebugPrintPower() - BLOCK_END";
+        let old_queue = [
+            scene("21:00:00", "HUB", "DRAFT"),
+            scene("21:30:00", "DRAFT", "GAMEPLAY"),
+            scene("21:36:00", "GAMEPLAY", "HUB"),
+            scene("21:37:30", "HUB", "GAMEPLAY"),
+        ];
+        assert_eq!(
+            catchup_matches_with(
+                &game,
+                &old_queue,
+                Head::Guard {
+                    floor: Some(late_floor)
+                },
+            )
+            .await,
+            0,
+            "早于反扫窗口的自己排队不能撤守卫"
+        );
+
+        // 对照 6：读不到窗口下界那一行
+        assert_eq!(
+            catchup_matches_with(&game, &queued, Head::Guard { floor: None }).await,
+            0,
+            "无法确认边界时照旧不补记"
+        );
+    }
+
     /// IR-A-02-r1：场景切换按日志时间插进 Power 回放（批次标 Loading）：回放起点之前的排在最前、
     /// 两行 Power 之间的插在中间、最后一行 Power 之后的收尾补发；没有场景行时批次与只插 Decks 相同。
     #[tokio::test]
@@ -2214,6 +2465,7 @@ mod tests {
                 super::CatchupScenes {
                     lines: &scene_lines,
                     anchor: MTIME,
+                    boundary: None,
                 },
                 super::ReplayClock {
                     tz: &utc,
@@ -2247,6 +2499,151 @@ mod tests {
             ]
         );
         assert_eq!(run(Vec::new()).await, vec![(LogKind::Power, 2)]);
+    }
+
+    /// IR-A-02-r2 / r3：时间边界把场景切换分成两段——排在边界之前的先发（Loading），随后一个空 Power
+    /// 批次作信号，其余照常按时间插进 Power 回放；边界行本身不交出去。边界隔着午夜（23:50 → 次日
+    /// 00:10）时，场景交错的前向展开要从边界那一天起算：只按回放区间起算会把边界折到次日 23:50，
+    /// 三次切换全被排到边界之前、回放区间再整体晚一天。不带时间的边界不采用。
+    #[tokio::test]
+    async fn catchup_scene_boundary_splits_scene_lines_by_log_time() {
+        use hm_core::log::tail::LogKind;
+        const MTIME: i64 = 1_789_086_600_000; // 2026-09-11 00:30（UTC）
+        let text = "D 00:10:00.0000000 GameState.DebugPrintPower() - CREATE_GAME\n\
+                    D 00:20:00.0000000 GameState.DebugPrintPower() - A\n";
+        let size = text.len() as u64;
+        let scene_lines = vec![
+            scene("23:40:00", "HUB", "TOURNAMENT"),
+            scene("23:55:00", "TOURNAMENT", "GAMEPLAY"),
+            scene("00:15:00", "GAMEPLAY", "HUB"),
+        ];
+        let run = |boundary: Option<&'static str>| {
+            let scene_lines = scene_lines.clone();
+            async move {
+                let mut reader = std::io::Cursor::new(text.as_bytes().to_vec());
+                let mut decks: Vec<String> = Vec::new();
+                let utc = super::LocalOffset::utc();
+                let mut kinds: Vec<(LogKind, usize)> = Vec::new();
+                super::replay_power_stream_with_scenes(
+                    &mut reader,
+                    super::ReplayRange {
+                        start: 0,
+                        end: size,
+                    },
+                    &mut decks,
+                    super::CatchupScenes {
+                        lines: &scene_lines,
+                        anchor: MTIME,
+                        boundary,
+                    },
+                    super::ReplayClock {
+                        tz: &utc,
+                        decks_anchor: 0,
+                        power_anchor: MTIME,
+                    },
+                    &mut |out| {
+                        if let super::ReplayOut::Batches(b) = out {
+                            kinds.extend(b.into_iter().map(|x| (x.kind, x.lines.len())));
+                        }
+                    },
+                    &mut |_| {},
+                )
+                .await
+                .expect("回放");
+                kinds
+            }
+        };
+        assert_eq!(
+            run(Some(
+                "D 23:50:00.0000000 GameState.DebugPrintPower() - floor"
+            ))
+            .await,
+            vec![
+                (LogKind::Loading, 1),
+                (LogKind::Power, 0),
+                (LogKind::Loading, 1),
+                (LogKind::Power, 1),
+                (LogKind::Loading, 1),
+                (LogKind::Power, 1),
+            ]
+        );
+        let unbounded = vec![
+            (LogKind::Loading, 2),
+            (LogKind::Power, 1),
+            (LogKind::Loading, 1),
+            (LogKind::Power, 1),
+        ];
+        assert_eq!(run(None).await, unbounded);
+        assert_eq!(
+            run(Some("no timestamp here")).await,
+            unbounded,
+            "不带时间的边界不采用"
+        );
+    }
+
+    /// IR-A-02-r3：挂守卫时的时间边界取反扫窗口下界之后第一整行带时间的行——下界落在行中时那半行
+    /// 不算、不带时间的行跳过；探测范围内没有完整的带时间行给 `None`。
+    #[test]
+    fn guard_boundary_is_the_first_timed_line_after_the_window_floor() {
+        let text = "D 20:59:59.0000000 GameState.DebugPrintPower() - half\n\
+                    not a log line\r\n\
+                    D 21:00:00.0000000 GameState.DebugPrintPower() - floor\r\n\
+                    D 21:00:01.0000000 GameState.DebugPrintPower() - next\n";
+        let size = text.len() as u64;
+        let mut cur = std::io::Cursor::new(text.as_bytes().to_vec());
+        assert_eq!(
+            super::first_timed_line_after(&mut cur, 5, size).expect("读"),
+            Some("D 21:00:00.0000000 GameState.DebugPrintPower() - floor".to_string())
+        );
+        // 探测范围里第二行没读完：只剩半行，不采用
+        let first_nl = text.find('\n').expect("换行") as u64;
+        assert_eq!(
+            super::first_timed_line_after(&mut cur, 5, first_nl + 3).expect("读"),
+            None
+        );
+        assert_eq!(
+            super::first_timed_line_after(&mut cur, size, size).expect("读"),
+            None
+        );
+        // 下界落在一行观战标记中间：标记紧挨着边界，不给边界
+        let straddle = "D 20:59:59.0000000 ================== Begin Spectating 1st player ==================\n\
+                        D 21:00:00.0000000 GameState.DebugPrintPower() - floor\n";
+        let mut cur = std::io::Cursor::new(straddle.as_bytes().to_vec());
+        assert_eq!(
+            super::first_timed_line_after(&mut cur, 5, straddle.len() as u64).expect("读"),
+            None
+        );
+    }
+
+    /// IR-A-02-r2 / r3 接线：`replay_spectate_marker` 交回场景交错的时间边界（重放的标记行 / 挂守卫时
+    /// 反扫窗口下界那一行），`catchup_power` 原样交给回放。这几个方法绑死 `AppHandle<Wry>` 起不了单测，
+    /// 只能在源码上钉住；边界的行为由 `catchup_first_own_game_after_pre_replay_spectating_is_recorded` /
+    /// `catchup_guard_is_released_by_a_self_queued_game_inside_the_scanned_window`（驱动与生产同序）锁住。
+    #[test]
+    fn catchup_hands_the_spectate_boundary_to_the_replay() {
+        let src = include_str!("watcher.rs");
+        let method = |head: &str| -> String {
+            src.split(head)
+                .nth(1)
+                .and_then(|s| s.split("\n    }\n").next())
+                .unwrap_or_else(|| panic!("找不到 {head}"))
+                .to_string()
+        };
+        let marker = method("async fn replay_spectate_marker(");
+        assert!(marker.contains("Result<Option<String>, CatchupError>"));
+        assert!(
+            marker.contains("first_timed_line_after(file, floor, line_start)"),
+            "挂守卫：取反扫窗口下界那一行"
+        );
+        assert!(marker.contains("Some(line)"), "重放的观战标记行即边界");
+        let power = method("async fn catchup_power(");
+        assert!(power.contains("let scene_boundary = self"));
+        assert!(
+            power.contains("scene_boundary.as_deref()"),
+            "边界原样交给回放"
+        );
+        let replay = method("async fn replay_power(");
+        assert!(replay.contains("boundary: scene_boundary"));
     }
 
     /// B1-14（CR-03 那一半）：mtime 是 epoch、行内时刻是本地墙钟。UTC+8 下 mtime = 本地 22:31，

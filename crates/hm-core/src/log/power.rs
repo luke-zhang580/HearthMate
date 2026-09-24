@@ -649,14 +649,21 @@ impl PowerLogParser {
     /// （或该行随断线丢失），本次炉石会话内自己的全部对局都会被当成观战、战绩静默不记。
     /// 「标记新不新鲜」挡住在这些界面里点开好友观战的情形（观战标记先于场景切换到达）；
     /// 连看同一好友时下一局从主界面（HUB）被拉进对局，不在兜底范围内。
+    ///
+    /// 冷启动追赶的守卫（`catchup_guard`，「无法确认是否在观战」，比确知在观战更弱）同样按此撤掉
+    /// （IR-A-02-r3）：追赶期插进回放的场景切换只有晚于反扫窗口下界的才喂到这里
+    /// （宿主 `Engine::feed_catchup_batches`），窗口里没有观战标记，此后的对局就是自己的。
+    /// 实时路径上守卫恒为关（追赶收口时已撤），不受影响。
     pub fn on_scene_change(&mut self, prev: Option<&str>, next: &str) -> bool {
         let fresh_mark = self.spectate_marks != self.spectate_marks_at_scene;
         self.spectate_marks_at_scene = self.spectate_marks;
         let self_queued = prev.is_some_and(|p| SELF_QUEUE_SCENES.contains(&p));
-        if next != "GAMEPLAY" || !self.spectating || fresh_mark || !self_queued {
+        let blocked = self.spectating || self.catchup_guard;
+        if next != "GAMEPLAY" || !blocked || fresh_mark || !self_queued {
             return false;
         }
         self.spectating = false;
+        self.catchup_guard = false;
         true
     }
 
