@@ -416,15 +416,140 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
           (variant('error').querySelector('.title')?.textContent ?? '').trim(),
           ZH['matches.empty.loadFailed'],
         );
+        // IR2-E-08：页顶还有一条错误横幅 +「重试」（页底那份在出厂 1000×700 首屏之外），
+        // 与「无对局」同形的四格「—」指标整行收起
+        const banner = h.el('#matches-load-error') as unknown as HTMLElement;
+        assert.equal(banner.classList.contains('hidden'), false, '拉取失败时页顶没有错误横幅');
+        assert.equal(
+          (banner.querySelector('.txt')?.textContent ?? '').trim(),
+          ZH['matches.empty.loadFailed'],
+        );
+        const metrics = h.el('#matches-metrics') as unknown as HTMLElement;
+        assert.ok(metrics.classList.contains('hidden'), '拉取失败时四格「—」指标应收起');
+        const tab = h.el('#tab-matches') as unknown as HTMLElement;
+        assert.ok(
+          [...tab.children].indexOf(banner as never) < [...tab.children].indexOf(metrics as never),
+          '错误横幅应在指标行之上（页顶）',
+        );
         // 「重试」立即重拉；这次成功（确实没有记录）→ 回到「还没有对局记录」
         h.bridge.reply('getMatchPage', () => Promise.resolve({ records: [], total: 0 }));
         const before = h.bridge.argsOf('getMatchPage').length;
-        h.el('#btn-matches-empty-retry').click();
+        h.el('#btn-matches-load-retry').click();
         await flush();
         h.render();
-        assert.ok(h.bridge.argsOf('getMatchPage').length > before, '「重试」没有重拉');
+        assert.ok(h.bridge.argsOf('getMatchPage').length > before, '页顶「重试」没有重拉');
         assert.ok(variant('error').classList.contains('hidden'));
         assert.equal(variant('none').classList.contains('hidden'), false);
+        assert.ok(banner.classList.contains('hidden'), '拉到以后错误横幅应收起');
+        assert.equal(metrics.classList.contains('hidden'), false, '拉到以后指标行回来');
+        (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
+      },
+    );
+
+    await t.test(
+      'IR2-E-23：范围里只有战棋局时收起构筑四格与原型对阵（战棋四格在战棋统计卡），有构筑局时照常',
+      async () => {
+        const bgRec = (i: number, place: number): Record<string, unknown> => ({
+          ts: 1_758_500_000_000 + i * 60_000,
+          sourceKey: `bg-${i}`,
+          gameType: 'GT_BATTLEGROUNDS',
+          result: place <= 4 ? 'WON' : 'LOST',
+          turns: 12,
+          durationSec: 1200,
+          bgPlace: place,
+          bgHeroCardId: 'TB_BaconShop_HERO_56',
+          bgHeroName: 'Hero',
+        });
+        const bgOnly = [bgRec(1, 6), bgRec(2, 3), bgRec(3, 1)];
+        h.bridge.reply('getMatchPage', () => Promise.resolve({ records: bgOnly, total: 3 }));
+        h.bridge.reply('getMatchSummary', () =>
+          Promise.resolve({
+            w: 0,
+            l: 0,
+            tied: 0,
+            total: 0,
+            byClass: {},
+            vsClass: {},
+            months: {},
+            byCoin: {},
+            byDuration: {},
+            facets: { gameTypes: [], myClasses: [], formatTypes: [], months: [], oppClasses: [] },
+            bg: {
+              games: 3,
+              placeN: 3,
+              placeSum: 10,
+              top4: 2,
+              top1: 1,
+              places: [1, 0, 1, 0, 0, 1, 0, 0],
+              heroes: {},
+            },
+            scope: 'active',
+          }),
+        );
+        h.show({ ...baseState(), matchesRevision: 8 } as AppState);
+        await flush();
+        (h.el('.nav-btn[data-tab="matches"]') as unknown as HTMLElement).click();
+        await flush();
+        h.render();
+        const metrics = h.el('#matches-metrics') as unknown as HTMLElement;
+        const matrix = h.el('#matches-archetype-matrix') as unknown as HTMLElement;
+        const bgCard = h.el('#matches-bg-stats') as unknown as HTMLElement;
+        assert.ok(metrics.classList.contains('hidden'), '只有战棋局时构筑四格（恒「—」）应收起');
+        assert.ok(matrix.classList.contains('hidden'), '只有战棋局时原型对阵（只统计构筑）应收起');
+        assert.equal(bgCard.classList.contains('hidden'), false, '战棋统计卡照常');
+        assert.equal(
+          (h.el('#matches-load-error') as unknown as HTMLElement).classList.contains('hidden'),
+          true,
+        );
+        // 回到有构筑局的范围：两块都回来
+        h.bridge.reply('getMatchPage', () =>
+          Promise.resolve({
+            records: [
+              ...bgOnly,
+              {
+                ts: 1_758_500_900_000,
+                sourceKey: 'r-1',
+                gameType: 'GT_RANKED',
+                result: 'WON',
+                myClass: 'MAGE',
+                oppClass: 'DRUID',
+                turns: 8,
+              },
+            ],
+            total: 4,
+          }),
+        );
+        h.bridge.reply('getMatchSummary', () =>
+          Promise.resolve({
+            w: 1,
+            l: 0,
+            tied: 0,
+            total: 1,
+            byClass: { MAGE: { w: 1, l: 0, tied: 0, total: 1 } },
+            vsClass: { DRUID: { w: 1, l: 0, tied: 0, total: 1 } },
+            months: {},
+            byCoin: {},
+            byDuration: {},
+            facets: { gameTypes: [], myClasses: [], formatTypes: [], months: [], oppClasses: [] },
+            bg: {
+              games: 3,
+              placeN: 3,
+              placeSum: 10,
+              top4: 2,
+              top1: 1,
+              places: [1, 0, 1, 0, 0, 1, 0, 0],
+              heroes: {},
+            },
+            scope: 'active',
+          }),
+        );
+        h.show({ ...baseState(), matchesRevision: 9 } as AppState);
+        await flush();
+        h.render();
+        await flush();
+        h.render();
+        assert.equal(metrics.classList.contains('hidden'), false, '有构筑局时四格照常');
+        assert.equal(matrix.classList.contains('hidden'), false, '有构筑局时原型对阵照常');
         (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
       },
     );
