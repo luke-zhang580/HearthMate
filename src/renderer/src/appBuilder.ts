@@ -313,6 +313,27 @@ function applyBuilderStatus(): void {
 
 let builderSearchSeq = 0;
 
+/** 当前搜索结果是按哪门界面语言 / 哪份卡库语言画的（IR-E-11） */
+let builderResultsLangKey = '';
+
+function builderLangKey(): string {
+  const st = liveState();
+  return `${st?.lang ?? ''}|${st?.cardsDb.locale ?? ''}`;
+}
+
+/**
+ * 切语言后重画搜索结果（IR-E-11 未完成的那一半）：结果行的卡名来自宿主卡库、职业后缀来自 i18n，
+ * 都跟着语言走；列表却只在输入 / 筛选变化时重建，切语言后停在旧语言。卡库按新语言重载完
+ * （cardsDb.locale 变了）要再查一次卡名才换过来，所以按「界面语言 | 卡库语言」判。
+ * 没有结果行（没搜过 / 空结果）时什么都不做。
+ */
+export function refreshBuilderSearchForLang(): void {
+  const results = document.getElementById('builder-results');
+  if (!results?.querySelector('[data-card-id]')) return;
+  if (builderResultsLangKey === builderLangKey()) return;
+  void runBuilderSearch();
+}
+
 /** 上一次搜索留下的提示：新搜索开跑与回包时都清，不让过时的「无结果」挂着 */
 function clearSearchMsg(): void {
   if (builderMsgFromSearch) setBuilderMsg('');
@@ -352,6 +373,7 @@ async function runBuilderSearch(): Promise<void> {
     return;
   }
   showSearchLoading(results);
+  builderResultsLangKey = builderLangKey();
   let reply: Awaited<ReturnType<MainApi['searchCards']>>;
   try {
     reply = await ui.api.searchCards({ query, cardClass, rarity, type, cost, format });

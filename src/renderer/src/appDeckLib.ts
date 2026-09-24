@@ -152,6 +152,14 @@ export function mkMetric(label: string, value: string | HTMLElement, sub?: strin
   return box;
 }
 
+/**
+ * 导入卡组码失败的文案按宿主原因码分（IR-E-15）：引擎还没装上时宿主回 `unavailable`，
+ * 此前也显示「无法识别卡组码」，让用户去检查一个本来正确的卡组码。
+ */
+export function deckImportErrText(error?: string | null): string {
+  return error === 'unavailable' ? t('deck.import.unavailable') : t('deck.import.err');
+}
+
 /** `.note` 单行提示（§4.1 六态）：16px 状态图标 + 12px 文字，可挂一个动作按钮 */
 export function mkNote(
   tone: 'ok' | 'warn' | 'err' | 'info' | 'sample' | 'unknown',
@@ -731,9 +739,9 @@ function rebuildDeckLibList(list: HTMLElement, empty: HTMLElement | null): void 
     onAsync(btnUse, 'click', async () => {
       try {
         const res = await ui.api.importDeck(d.code);
-        setDeckLibMsg(res.ok, res.ok ? t('decklib.used') : t('deck.import.err'));
+        setDeckLibMsg(res.ok, res.ok ? t('decklib.used') : deckImportErrText(res.error));
         if (res.ok) toast('ok', t('decklib.used'));
-        else toast('err', t('deck.import.err'));
+        else toast('err', deckImportErrText(res.error));
       } catch {
         setDeckLibMsg(false, t('deck.import.err'));
         toast('err', t('deck.import.err'));
@@ -747,8 +755,9 @@ function rebuildDeckLibList(list: HTMLElement, empty: HTMLElement | null): void 
         setDeckLibMsg(true, t('decklib.copied'));
         toast('ok', t('toast.copied'));
       } catch {
-        setDeckLibMsg(false, t('decklib.err'));
-        toast('err', t('decklib.err'));
+        // IR-E-15：复制失败是剪贴板的事，此前报「保存失败」
+        setDeckLibMsg(false, t('decklib.err.copy'));
+        toast('err', t('decklib.err.copy'));
       }
     });
 
@@ -796,13 +805,14 @@ function rebuildDeckLibList(list: HTMLElement, empty: HTMLElement | null): void 
       try {
         const res = await ui.api.deckLibDelete(d.id);
         if (!res.ok) {
-          setDeckLibMsg(false, t('decklib.err'));
-          toast('err', t('decklib.err'));
+          setDeckLibMsg(false, t('decklib.err.delete'));
+          toast('err', t('decklib.err.delete'));
           return;
         }
       } catch {
-        setDeckLibMsg(false, t('decklib.err'));
-        toast('err', t('decklib.err'));
+        // IR-E-15：删除失败此前报「保存失败」
+        setDeckLibMsg(false, t('decklib.err.delete'));
+        toast('err', t('decklib.err.delete'));
         return;
       }
       toast('ok', t('toast.cleared'));

@@ -1725,5 +1725,9 @@
   "matches.rankTrendOtherFormats": "只画最近一局所在赛制（{format}）的段位；另有 {n} 局在其他赛制，按「赛制」筛选可看各自曲线",
   "matches.rankTrendOtherFormats.one": "只画最近一局所在赛制（{format}）的段位；另有 {n} 局在其他赛制，按「赛制」筛选可看各自曲线",
   "matches.empty.loadFailed": "战绩读取失败 · 正在自动重试",
-  "matches.empty.loadFailedDesc": "读取本地战绩库时出错，这不代表没有对局记录；稍后会自动重试，也可以现在重试"
+  "matches.empty.loadFailedDesc": "读取本地战绩库时出错，这不代表没有对局记录；稍后会自动重试，也可以现在重试",
+  "deck.import.unavailable": "追踪引擎还没就绪，请稍后再试",
+  "deck.clear.err": "清除手动卡组失败",
+  "decklib.err.delete": "删除卡组失败",
+  "decklib.err.copy": "复制卡组码失败（剪贴板不可用）"
 }

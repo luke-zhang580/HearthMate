@@ -26,6 +26,7 @@ import {
   mkKlassTile,
   mkRuneChips,
   wrShapeClass,
+  deckImportErrText,
 } from './appDeckLib.js';
 import { getMatchesRev, getMatchesSummaryKey } from './appMatches.js';
 
@@ -369,8 +370,12 @@ export function bindDeckEvents(): void {
     setButtonLoading(btn, true);
     try {
       const res = await ui.api.importDeck(ta.value);
-      setFormMsg('#import-msg', res.ok, res.ok ? t('deck.import.ok') : t('deck.import.err'));
-      toast(res.ok ? 'ok' : 'err', res.ok ? t('toast.imported') : t('deck.import.err'));
+      setFormMsg(
+        '#import-msg',
+        res.ok,
+        res.ok ? t('deck.import.ok') : deckImportErrText(res.error),
+      );
+      toast(res.ok ? 'ok' : 'err', res.ok ? t('toast.imported') : deckImportErrText(res.error));
       if (res.ok) ta.value = '';
     } catch {
       setFormMsg('#import-msg', false, t('deck.import.err'));
@@ -387,8 +392,9 @@ export function bindDeckEvents(): void {
       await ui.api.clearDeck();
       toast('ok', t('toast.cleared'));
     } catch {
-      setFormMsg('#import-msg', false, t('deck.import.err'));
-      toast('err', t('deck.import.err'));
+      // IR-E-15：清除失败此前报「无法识别卡组码」——这一步根本没有卡组码
+      setFormMsg('#import-msg', false, t('deck.clear.err'));
+      toast('err', t('deck.clear.err'));
     }
   });
 

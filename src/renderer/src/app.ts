@@ -37,11 +37,13 @@ import {
   reloadDeckLib,
   isDeckLibLoaded,
   deckLibLoadState,
+  deckImportErrText,
 } from './appDeckLib.js';
 import {
   initAppBuilder,
   bindBuilderEvents,
   fillBuilderHeroSelect,
+  refreshBuilderSearchForLang,
   renderBuilderList,
   renderBuilderStandardStaleHint,
 } from './appBuilder.js';
@@ -242,6 +244,8 @@ function applyI18n(): void {
   // IR-E-11：组卡器草稿计数「0 / 30」、曲线标题与草稿行卡名（「移除」可访问名）走的是
   // 事件触发的重建，不在常规的按 state 渲染循环里，语言切换不会自动碰到它们
   renderBuilderList();
+  // 搜索结果列表同理（卡名 / 职业后缀）：按新语言重查一次
+  refreshBuilderSearchForLang();
 }
 
 /* ---------- 六态 / 图标 / 深链（FINAL-SPEC §4.1–4.3） ---------- */
@@ -1883,6 +1887,8 @@ function renderActivePanels(): void {
       if (isDeckLibLoaded()) renderDeckLib();
       // 组卡器与卡组库同页：哨兵状态随 state 推送变化，不依赖卡组库是否已加载（X-07）
       renderBuilderStandardStaleHint();
+      // 切语言后卡库按新语言重载完才轮到这里（cardsDb.locale 变了）：搜索结果再按新卡名查一次（IR-E-11）
+      refreshBuilderSearchForLang();
       // 环境卡组区跟着云统计开关变（WP-4E / D-11），同样不依赖卡组库是否已加载
       renderMetaDecks();
       break;
@@ -2245,13 +2251,13 @@ async function main(): Promise<void> {
     try {
       const res = await api.importDeck(code);
       const msg = $('#import-msg');
-      msg.textContent = res.ok ? t('deck.import.ok') : t('deck.import.err');
+      msg.textContent = res.ok ? t('deck.import.ok') : deckImportErrText(res.error);
       msg.className = 'form-msg ' + (res.ok ? 'ok' : 'err');
       if (res.ok) {
         hideClipboardBanner();
       } else {
-        // 导入失败：保留 banner 并就地给出失败提示，避免无反馈
-        $('#clipboard-banner-text').textContent = t('deck.import.err');
+        // 导入失败：保留 banner 并就地给出失败提示，避免无反馈（原因码见 deckImportErrText）
+        $('#clipboard-banner-text').textContent = deckImportErrText(res.error);
       }
     } catch {
       // IPC 拒绝同样就地提示（R-07）
