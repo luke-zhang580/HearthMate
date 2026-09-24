@@ -100,6 +100,12 @@ fn deck_cards() -> Vec<CardData> {
         with_class(card("P_1", 302, "牧师的牌", 5, "MINION"), "PRIEST"),
         with_class(card("N_1", 303, "中立的牌", 2, "MINION"), "NEUTRAL"),
         with_class(card("P_2", 304, "牌库里的牧师牌", 7, "MINION"), "PRIEST"),
+        // IR-A2-06-r1：洗进牌库、带「复制对手牌」CREATOR 证据的两张
+        with_class(card("P_3", 305, "洗入的敌方复制", 4, "MINION"), "PRIEST"),
+        with_class(
+            card("P_4", 306, "后补来源的敌方复制", 6, "MINION"),
+            "PRIEST",
+        ),
         // 我方英雄（决定 classOfPlayer，异职业启发式靠它）
         with_class(card("HERO_08", 637, "吉安娜", 0, "HERO"), "MAGE"),
         // IR-A2-01：EDR_001（满怀希望的树妖，中立）与 CORE_EDR_001（呓语魔橱，法师）
@@ -639,6 +645,59 @@ fn hand_copies_are_recognized_by_their_creator() {
     // 「另一职业」只看职业，不看来源
     let vm = t.dynamic_related("KAR_070").expect("应出受影响列表");
     assert_eq!(names(&vm), vec!["P_1", "P_2"]);
+}
+
+/// IR-A2-06-r1：牌库侧的已知洗入牌（`created`）只按 cardId 记张数、没有逐张来源，r5 起一律
+/// 不算「从对手复制」——大主教本尼迪塔斯（`ICC_215`）洗进来的对手牌库复制在神秘访客（卡文不限
+/// 区域，`includeDeck`）的列表里一张都不出。改为按实体记下牌库里的 CREATOR：有「复制对手牌」
+/// 证据的逐张认出（CREATOR 在入库之后才补到的也算）；没有证据的洗入牌（`P_2`）照旧不列。
+#[test]
+fn rev246_lists_known_shuffled_copies_with_creator_evidence() {
+    let mut t = tracker();
+    seed_mixed_hand(&mut t);
+    t.feed_power_events(
+        &[
+            // 大主教本尼迪塔斯：把对手牌库的复制洗进我的牌库（身份可见）
+            zone_created_by(16, "P_3", "", "DECK", Some("ICC_215"), None),
+            // 创建者标签在入库之后才补到（块外 TAG_CHANGE CREATOR → CreatorUpdate），核心系列变体
+            zone(17, "P_4", 1, "", "DECK"),
+            PowerEvent::CreatorUpdate {
+                entity_id: 17,
+                controller: 1,
+                zone: "DECK".into(),
+                creator_card_id: Some("CORE_ICC_215".into()),
+                creator_dbf_id: None,
+            },
+        ],
+        false,
+        true,
+    );
+    let vm = t.dynamic_related("REV_246").expect("应出受影响列表");
+    assert_eq!(
+        names(&vm),
+        vec!["COPY_M", "P_3", "P_4"],
+        "牌库里带复制证据的已知洗入牌逐张列出；没有证据的 P_2 不列"
+    );
+    let vm = t.dynamic_related("JAIL_434").expect("应出受影响列表");
+    assert_eq!(names(&vm), vec!["COPY_M"], "只看手牌的卡不列牌库里的复制");
+
+    // 抽到手里：牌库侧不再计这张，手牌侧接上（它仍是从对手复制来的）
+    t.feed_power_events(
+        &[zone_created_by(
+            16,
+            "P_3",
+            "DECK",
+            "HAND",
+            Some("ICC_215"),
+            None,
+        )],
+        false,
+        true,
+    );
+    let vm = t.dynamic_related("JAIL_434").expect("应出受影响列表");
+    assert_eq!(names(&vm), vec!["COPY_M", "P_3"]);
+    let vm = t.dynamic_related("REV_246").expect("应出受影响列表");
+    assert_eq!(names(&vm), vec!["COPY_M", "P_3", "P_4"]);
 }
 
 /// 手牌与获得账都空时整块隐藏——包括神秘访客（未知复制数为 0 时没得可说）。
