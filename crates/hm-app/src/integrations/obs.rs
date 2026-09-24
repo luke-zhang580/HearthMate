@@ -1194,8 +1194,8 @@ mod tests {
         ObsConfig, ObsEndpoint, ObsIntegration, ObsRecordAction, ObsStatus, ObsTarget,
         ObsTaskState, ObsTimings, OBS_AUTH_FAILED_I18N, OBS_CLOSE_ALREADY_IDENTIFIED,
         OBS_CLOSE_AUTHENTICATION_FAILED, OBS_DEFAULT_PORT, OBS_EVENT_SUBSCRIPTIONS,
-        OBS_HANDSHAKE_TIMEOUT_MS, OBS_RECONNECT_MAX_MS, OBS_RECONNECT_MIN_MS, OBS_SETTLE_QUIT_MS,
-        OBS_STOP_DELAY_MS,
+        OBS_HANDSHAKE_TIMEOUT_MS, OBS_RECONNECT_MAX_MS, OBS_RECONNECT_MIN_MS,
+        OBS_REQUEST_TIMEOUT_MS, OBS_SETTLE_QUIT_MS, OBS_STOP_DELAY_MS,
     };
 
     /// `obsAuth.test.ts:41` —— 简单向量（期望值由 node:crypto 预计算）。
@@ -2400,5 +2400,8 @@ mod tests {
         assert_eq!(OBS_STOP_DELAY_MS, 3_000);
         assert_eq!(OBS_SETTLE_QUIT_MS, 5_500);
         assert_eq!(OBS_EVENT_SUBSCRIPTIONS, 0);
+        // 计划外（请求应答超时）：TS `REQUEST_TIMEOUT_MS`；退出收尾的等待正是它 + 500 ms
+        assert_eq!(OBS_REQUEST_TIMEOUT_MS, 5_000);
+        assert_eq!(OBS_SETTLE_QUIT_MS, OBS_REQUEST_TIMEOUT_MS + 500);
     }
 }
