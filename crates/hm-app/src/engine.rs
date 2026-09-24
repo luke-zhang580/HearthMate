@@ -1472,7 +1472,25 @@ pub fn frame_to_mem_reader(
             vm.bg_races = Some(names);
         }
     }
+    if vm.offsets_suspect == Some(true) {
+        drop_untrusted_reads(&mut vm);
+    }
     vm
+}
+
+/// 偏移失准（`offsetsSuspect`）时不采信 mono 里读出的卡 id（IR-B-10）：竞技场候选 / 礼包 / 弹层、
+/// 战棋商店、悬停卡一律丢掉。
+///
+/// 上面的形状校验（C2-14）与侧车源端 `looks_like_card_id` 同一谓词，挡不住偏移失准时读到的字段名 /
+/// 枚举名（`Default`、`m_minions` 都「长得像 id」）；宿主这一层手里没有卡库，能做的只有「疑点期
+/// 不采信」。场景 / 段位 / 战棋分 / 部落不是卡 id，照常下发（状态页要靠它们判断偏移是否恢复）。
+/// 锁存的疑点（后续帧不再带 `diag`）由 [`crate::memory`] 的读取线程同样调用本函数。
+pub(crate) fn drop_untrusted_reads(vm: &mut MemReaderVM) {
+    vm.arena_choices = None;
+    vm.arena_packages = None;
+    vm.arena_package_popup = None;
+    vm.bg_shop = None;
+    vm.hover_card_id = None;
 }
 
 /// TS `formatRank`：`标准段X★Y / 狂野传奇#N`。

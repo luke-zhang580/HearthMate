@@ -343,6 +343,8 @@ pub(crate) fn mem_reader_vm(
     let mut vm = crate::engine::frame_to_mem_reader(frame, schema, source);
     if frame.ok && frame.attached && suspect_latched {
         vm.offsets_suspect = Some(true);
+        // 疑点锁存期间读出的卡 id 同样不采信（IR-B-10）
+        crate::engine::drop_untrusted_reads(&mut vm);
     }
     vm
 }
