@@ -128,7 +128,7 @@ export const COUNTER_TONES: readonly CounterTone[] = ['turn', 'match', 'resource
 
 /**
  * 每个计数器归哪一节。键集由 `Record<SpecialCounterId, …>` 在编译期锁齐（少一项编不过）；
- * 取值与悬浮层 COUNTER_SPECS 的 `tone` 逐项一致（`game` ≡ `match`），由 settingsCountersDom.test 对拍。
+ * 取值与悬浮层 COUNTER_SPECS 的 `tone` 逐项一致（`game` ≡ `match`），由 rendererR5Units.test「IR-E-04」对拍。
  */
 export const SPECIAL_COUNTER_TONE: Readonly<Record<SpecialCounterId, CounterTone>> = {
   fatigue: 'resource',

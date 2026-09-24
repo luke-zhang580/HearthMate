@@ -757,8 +757,9 @@ interface CounterCtx {
 }
 
 /**
- * 计数徽章规格（表驱动）。id 与 SPECIAL_COUNTER_IDS 同表——specialCounters.test 源码锁
- * 扫描每个 `id: 'x'` 字面量。value 返回 null = 该侧无数据（连 Always 也隐藏）。
+ * 计数徽章规格（表驱动）。id 与 SPECIAL_COUNTER_IDS 同表——src/test/sharedModules.test「IR-G3-02 ②」
+ * 扫描每个 `id: 'x'` 字面量与 cardCounter / synergyCounter 首参，要求每个 id 恰好登记一次；
+ * tone 与设置页分节由 rendererR5Units.test「IR-E-04」对拍。value 返回 null = 该侧无数据（连 Always 也隐藏）。
  * auto 直接调用 shared/overlay 的纯函数（fatigueAutoVisible / cardSpecificCounterAuto /
  * synergyOnlyAuto / elementalStreakAuto …），不再手抄。
  */

@@ -617,7 +617,7 @@ test('2026-09 扩充计数器 Auto 口径与徽章文案', () => {
   assert.equal(nagaGiantCost(25), 0);
   assert.equal(overloadLabel(2, 0), '2');
   assert.equal(overloadLabel(2, 3), '2/3');
-  // 对手侧不可得计数器的唯一来源已收敛到 shared/counters（C-22），断言见 specialCounters.test.ts
+  // 对手侧不可得计数器的唯一来源已收敛到 shared/counters（C-22），断言见 sharedModules.test「IR-G3-02 ①」
 });
 
 test('回合计时预算：75 秒拉绳、最后 20 秒预警、进度封顶', () => {

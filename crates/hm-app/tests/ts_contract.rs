@@ -520,19 +520,25 @@ fn render_index(mods: &[Module]) -> String {
     out
 }
 
-/// C1-11：渲染层复刻的展示口径函数（`src/shared/matches.ts` / `cardId.ts` / `arena.ts` / `cardArt.ts`）的对拍向量。
+/// C1-11：渲染层复刻的展示口径函数（`src/shared/matches.ts` / `cardId.ts` / `arena.ts` / `cardArt.ts` /
+/// `curve.ts` / `settingsMeta.ts`）的对拍向量。
 ///
 /// 口径源是 Rust（`hm_data::matches::record`、`hm_core::card_id`、`hm_core::game_type`、
-/// `hm_data::arena::season`、`hm_data::art::url`）：这里用 Rust 实现把一组输入算成期望值，生成到
+/// `hm_data::arena::season`、`hm_data::art::url`、`hm_data::cards::analysis`、`hm_app::settings`）：
+/// 这里用 Rust 实现把一组输入算成期望值，生成到
 /// `src/shared/contract/vectors.ts`（运行期常量，不进 `index.ts` 的类型出口）；
 /// `src/test/contractVectors.test.ts` 用同一组输入跑 TS 复刻逐条比对。任一侧改口径、另一侧没跟，
 /// 不是这里的门禁红（Rust 变了没重新生成），就是那边的 TS 用例红（TS 变了）——此前两边只靠
 /// 「TS 注释写着单源、Rust 注释写着照抄 TS」维持一致，没有任何测试把它们连起来。
 fn render_vectors() -> String {
+    use hm_app::settings::hs_path_shape_valid;
     use hm_core::card_id::{card_id_lookup_keys, is_the_coin, strip_set_prefix};
     use hm_core::game_type::is_battlegrounds_type;
     use hm_data::arena::season::{arena_high_wins_threshold, arena_run_format};
-    use hm_data::art::url::{card_art_upstream_urls, normalize_card_art, CardArtKind};
+    use hm_data::art::url::{
+        card_art_cache_key, card_art_upstream_urls, normalize_card_art, CardArtKind,
+    };
+    use hm_data::cards::analysis::mana_curve_bucket;
     use hm_data::clock::LocalTz;
     use hm_data::matches::record::{
         match_duration_bucket, match_month_key, match_opp_name_hits, match_rate_from_wl,
@@ -659,8 +665,9 @@ fn render_vectors() -> String {
         .collect();
     // IR-G3-10：卡图回源链。渲染层 `<img>` 回退链（shared/cardArt.cardArtUpstreamUrls，
     // renderer shared/dom.ts 与 cardPop 都经它）与宿主 `card-art` 协议未命中时的回源同一口径；
-    // 第 7、8 条是非法品质 / 语言 / 尺寸与 tile 忽略维度的归一
-    let art: Vec<Value> = [
+    // IR-G3-02：同一组输入的缓存键（shared/cardArt.cardArtCacheKey ↔ card_art_cache_key）。
+    // 第 7–10 条是非法品质 / 语言 / 尺寸、tile 忽略维度、首尾空白与非法 cardId 的归一
+    let art_inputs: [(&str, CardArtKind, Option<i64>, Option<&str>, Option<i64>); 10] = [
         ("CS2_029", CardArtKind::Tile, None, None, None),
         (
             "CS2_029",
@@ -711,15 +718,58 @@ fn render_vectors() -> String {
             Some("enUS"),
             Some(512),
         ),
+        (
+            "  CS2_029  ",
+            CardArtKind::Render,
+            Some(1),
+            Some("enUS"),
+            Some(512),
+        ),
+        ("bad id", CardArtKind::Tile, None, None, None),
+    ];
+    let art: Vec<Value> = art_inputs
+        .iter()
+        .map(|&(id, kind, premium, locale, size)| {
+            let urls = normalize_card_art(id, kind, premium, locale, size)
+                .map(|a| card_art_upstream_urls(&a))
+                .unwrap_or_default();
+            json!([id, kind, premium, locale, size, urls])
+        })
+        .collect();
+    let art_keys: Vec<Value> = art_inputs
+        .iter()
+        .map(|&(id, kind, premium, locale, size)| {
+            let key =
+                normalize_card_art(id, kind, premium, locale, size).map(|a| card_art_cache_key(&a));
+            json!([id, kind, premium, locale, size, key])
+        })
+        .collect();
+    // IR-G3-02：设置页安装目录的即时形状校验（shared/settingsMeta.hsPathShapeValid）与宿主
+    // settings::hs_path_shape_valid 同口径（U+FEFF 这类 JS / Rust trim 口径不同的输入不收进来）
+    let hs_path: Vec<Value> = [
+        "",
+        "   ",
+        "C:\\Games\\Hearthstone",
+        "c:/Games/Hearthstone",
+        "D:\\",
+        "  E:\\Hearthstone  ",
+        "\\\\server\\share\\Hearthstone",
+        "//server/share",
+        "\\\\?\\C:\\Hearthstone",
+        "C:Games",
+        "Games\\Hearthstone",
+        "/usr/games/hs",
+        "C:\\bad\0path",
+        "1:\\x",
     ]
     .into_iter()
-    .map(|(id, kind, premium, locale, size)| {
-        let urls = normalize_card_art(id, kind, premium, locale, size)
-            .map(|a| card_art_upstream_urls(&a))
-            .unwrap_or_default();
-        json!([id, kind, premium, locale, size, urls])
-    })
+    .map(|p| json!([p, hs_path_shape_valid(p)]))
     .collect();
+    // IR-G3-02：法力曲线分桶（shared/curve.manaCurveBucket ↔ cards::analysis::mana_curve_bucket）
+    let curve: Vec<Value> = [-1.0, 0.0, 0.5, 1.0, 3.0, 6.9, 7.0, 12.0]
+        .into_iter()
+        .map(|cost: f64| json!([cost, mana_curve_bucket(cost)]))
+        .collect();
     let vectors = json!({
         "matchRateFromWl": rate,
         "matchWlOf": wl,
@@ -733,6 +783,9 @@ fn render_vectors() -> String {
         "arenaRunFormat": format,
         "arenaHighWinsThreshold": threshold,
         "cardArtUpstreamUrls": art,
+        "cardArtCacheKey": art_keys,
+        "hsPathShapeValid": hs_path,
+        "manaCurveBucket": curve,
     });
     let mut out = String::new();
     out.push_str(HEADER);

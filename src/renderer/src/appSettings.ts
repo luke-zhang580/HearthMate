@@ -1184,7 +1184,7 @@ const SKIN_KEYS = [
   'skinAdvancedJson',
 ] as const;
 
-/** 12 个 skin* 键的出厂值。单源：shared/skin.SKIN_SETTING_DEFAULTS（主进程 defaultSettings 吃同一份） */
+/** 12 个 skin* 键的出厂值：shared/skin.SKIN_SETTING_DEFAULTS（与 Rust AppSettings::default 同值，sharedModules.test「IR-G3-02 ③」+ settings_compat 闭环） */
 const SKIN_DEFAULTS: Pick<AppSettings, (typeof SKIN_KEYS)[number]> = SKIN_SETTING_DEFAULTS;
 
 function skinInput(s: AppSettings): SkinApplyInput {
