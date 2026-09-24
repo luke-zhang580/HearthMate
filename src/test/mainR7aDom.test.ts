@@ -117,7 +117,22 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
     await t.test(
       'IR2-G-07：清除热键的确认框点名是哪一行，7 行不再一律说「显示 / 隐藏悬浮层」',
       async () => {
-        h.show(baseState({ settings: { uiMode: 'expert' } }));
+        // 7 行都先录上各不相同的组合：没设置的行「清除」置灰、也不弹确认（IR2-E-37），
+        // 出厂又不设任何全局热键（IR2-J-12）——空值场景测不到确认框
+        h.show(
+          baseState({
+            settings: {
+              uiMode: 'expert',
+              hotkeyToggleOverlay: 'Alt+H',
+              hotkeyToggleLock: 'Ctrl+Alt+L',
+              hotkeyPanelDeck: 'Ctrl+Alt+1',
+              hotkeyPanelOpp: 'Ctrl+Alt+2',
+              hotkeyPanelBg: 'Ctrl+Alt+3',
+              hotkeyPanelArena: 'Ctrl+Alt+4',
+              hotkeyNextDeck: 'Ctrl+Alt+N',
+            },
+          }),
+        );
         h.tab('settings');
         const rows: [string, string][] = [
           ['btn-hotkey-clear', 'modal.hotkeyClear.actionOverlay'],
