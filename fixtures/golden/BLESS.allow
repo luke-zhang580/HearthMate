@@ -12,17 +12,11 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 本轮：IR 第二波（int/p2wave，r4 门禁后由编排者 bless）
+# 本轮：r5-core IR-A-05（星舰零件计数金标恢复正向断言）
 #
-# ── PE IR-A2-02（log/power.rs 的玩家实体标签转发表补 TEMP_RESOURCES：硬币 / 激活后的临时水晶）
-# 解析器多转发一种玩家标签，三个 power case 的 events.jsonl 只多出
-# {"type":"playerTag","tag":"TEMP_RESOURCES"} 事件（置 1 / 回 0 各一条），其余事件逐条不变：
-#   real-arena-underground-2026-09-10  +2（953 → 955，首个差异在第 327 条，幸运币 REV_COIN2 打出前）
-#   real-bg-139963-combat              +2（641 → 643，首个差异在第 297 条，playerId 5）
-#   real-bg-139963-shop                +4（1877 → 1881，同上 + 第二次临时金币）
-# 输入里的 TEMP_RESOURCES 行数与增量一一对上（GameState 行各 1 条；竞技场 case 另有 PowerTaskList 重复行）。
-# vm.json / records.json 不变（r4 门禁 tracker_vm bless 后工作区干净）。events.jsonl 是 JSONL，不在
-# JSON 逐路径比对范围，走 raw（PC IR-G-01 的 strict 口径只收紧「修改过的可比对 JSON」，不影响这里）。
-raw power/real-arena-underground-2026-09-10/events.jsonl
-raw power/real-bg-139963-combat/events.jsonl
-raw power/real-bg-139963-shop/events.jsonl
+# counters-890dadc5a7dd「奥秘打出 / 神圣法术 / 场上星舰零件」：4bbcc1b 把零件改判 STARSHIP_PIECE 后
+# 没改夹具，而是把期望 bless 成 0。本轮改夹具卡 SC_403a 的 mechanics（STARSHIP → STARSHIP_PIECE，
+# 与 HSJSON 零件同口径），期望 counters.myStarshipPieces 0 → 1；输入日志 / 事件流不变。
+# cards.json 是夹具卡库（非 bless 产物，JSON 比对管不到），走 raw。
+changed:counters.myStarshipPieces
+raw power/counters-890dadc5a7dd/cards.json

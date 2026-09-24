@@ -53,3 +53,29 @@ fn power_cases_have_required_files() {
 //   deckstring/ + rules/ → tests/deckstring.rs / tests/rules.rs
 //   cloud/       → tests/cloud_parse.rs
 //   matches/ + arena/ → tests/matches.rs / tests/arena.rs
+
+/// IR-A-05：口径改了之后把期望 bless 成 0，会让一个计数器在金标层失去全部正向断言——
+/// 以后改坏它，336 份金标照样全绿。这里列出的计数器，至少要有一份 case 的 `vm.json` 里是非零值。
+///
+/// `counters-890dadc5a7dd`（「场上星舰零件」）的夹具卡已改回 `STARSHIP_PIECE`，`myStarshipPieces = 1`。
+#[test]
+fn watched_counters_keep_a_positive_golden_case() {
+    const WATCHED: [&str; 1] = ["myStarshipPieces"];
+    let dir = hm_golden::require_golden().join("power");
+    let mut hits = [0usize; WATCHED.len()];
+    for entry in std::fs::read_dir(&dir).expect("读 fixtures/golden/power 失败") {
+        let case = entry.expect("读目录项失败").path();
+        let Ok(text) = hm_golden::read_case_text(&case, "vm.json") else {
+            continue;
+        };
+        let vm: serde_json::Value = serde_json::from_str(&text).expect("vm.json 不是合法 JSON");
+        for (i, key) in WATCHED.iter().enumerate() {
+            if vm["counters"][*key].as_i64().is_some_and(|n| n != 0) {
+                hits[i] += 1;
+            }
+        }
+    }
+    for (key, n) in WATCHED.iter().zip(hits) {
+        assert!(n > 0, "金标里 counters.{key} 非零的 case 一份都没有（正向断言丢失）");
+    }
+}
