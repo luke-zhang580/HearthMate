@@ -6,23 +6,12 @@ import { rankText } from '../ui/rankText.js';
 import { tEnum, wrTone } from '../shared/format.js';
 import { setTip, setTipKv } from '../ui/tip.js';
 import { SAMPLE_MIN, icon, placeShape, q, wrShape } from './ui.js';
-import {
-  isBattlegroundsType,
-  matchDurationBucket,
-  matchRankScore,
-} from '../../../shared/matches.js';
+import { isBattlegroundsType, matchRankScore } from '../../../shared/matches.js';
 import { bgPlaceBarHeightPx } from '../../../shared/overlay.js';
 import { host, st } from './state.js';
-import { wlOf, monthKey } from './filters.js';
 import { buildSparkline } from './sparkline.js';
 import { renderBgDuoOverview, renderBgRatingCurves } from './bgInsights.js';
-import {
-  bgBucketFromRecords,
-  bgPlaceHeadline,
-  isBattlegroundsDuoType,
-  wlMatches,
-  type BgPlaceHeadline,
-} from '../../../shared/matchInsights.js';
+import { bgPlaceHeadline, type BgPlaceHeadline } from '../../../shared/matchInsights.js';
 
 /** MatchRecord.rank 的结构（src/shared/types.RankMedal）；types.d.ts 未导出全局名，这里按结构复述 */
 type MatchRankMedal = NonNullable<MatchRecord['rank']>;
@@ -80,26 +69,6 @@ function appendNoStats(container: HTMLElement): void {
   container.append(hint);
 }
 
-/** 记录数组直出的横条榜（战绩页四宫格内部用） */
-function renderBarStats(
-  container: HTMLElement,
-  groups: Map<string, { result: string }[]>,
-  labelOf: (k: string) => string,
-  klassOf?: (key: string) => string | undefined,
-): void {
-  if (!container) return;
-  container.innerHTML = '';
-  const entries = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
-  if (!entries.length) {
-    appendNoStats(container);
-    return;
-  }
-  for (const [key, recs] of entries) {
-    const { w, l, rate, total } = wlOf(recs);
-    appendBarRow(container, labelOf(key), { w, l, rate, total }, klassOf?.(key));
-  }
-}
-
 /**
  * 桶直出的横条榜（卡组库对阵分布也用它）：调用方手里已经是 { w, l, tied, total }，
  * 不必先摊成 n 条假记录再数一遍——一套 2000 局的卡组会摊出 2000 个一次性对象。
@@ -114,6 +83,8 @@ export function renderBarSummary(
 ): void {
   if (!container) return;
   container.innerHTML = '';
+  // 摘要到了：撤掉加载骨架留下的忙碌标记（IR2-A-01）
+  container.removeAttribute('aria-busy');
   const entries = Object.entries(groups);
   if (!keepOrder) entries.sort((a, b) => b[1].total - a[1].total);
   if (!entries.length) {
@@ -137,15 +108,109 @@ export function renderBarSummary(
   }
 }
 
-export function renderMatchCharts(recs: MatchRecord[], summary?: MatchSummary): void {
+/** 摘要缺席时指标卡 / 四宫格的说明文案（IR2-A-01）：请求在途写「加载中」，失败退避中写「暂不可用」 */
+function summaryPendingText(failed: boolean): string {
+  return t(failed ? 'matches.summaryUnavailable' : 'matches.summaryLoading');
+}
+
+/**
+ * 摘要缺席时的统计块占位（IR2-A-01）：加载中给三行骨架（容器 `aria-busy`），失败给一行说明。
+ * `skeleton = false` 时加载中也写一行说明（趋势柱图是横排的列容器，骨架行放不进去）。
+ */
+function fillStatsPending(box: HTMLElement, failed: boolean, skeleton = true): void {
+  box.innerHTML = '';
+  if (failed) box.removeAttribute('aria-busy');
+  else box.setAttribute('aria-busy', 'true');
+  if (failed || !skeleton) {
+    const hint = document.createElement('p');
+    hint.className = 'hint';
+    hint.textContent = summaryPendingText(failed);
+    box.append(hint);
+    return;
+  }
+  for (let i = 0; i < 3; i++) {
+    const row = document.createElement('div');
+    row.className = 'skel-row';
+    row.setAttribute('aria-hidden', 'true');
+    box.append(row);
+  }
+}
+
+/**
+ * 摘要缺席（请求在途 / 失败退避中）时的指标卡③④ 与图表（IR2-A-01 / IR2-C-03）。
+ *
+ * 不在「已加载页」上现算任何汇总：本地缓存只是最近 200 × 已翻页数局（上限 2000），与 Rust
+ * 全量摘要口径、输入域都不同，界面又没有任何「局部」标示；连胜回退还把「结果」筛选算了进去
+ *（筛「只看负」先闪出「连败 = 已加载败局数」，C-03）。改为：连胜 / 战棋场均写「—」带加载态，
+ * 四宫格与趋势柱给骨架（失败时一行「统计暂不可用」），战棋统计卡收起。段位折线本来就是逐局
+ * 序列（标明「显示最近 n 局」），照常按已加载记录画。
+ */
+function renderChartsPending(
+  recs: MatchRecord[],
+  failed: boolean,
+  trendCard: HTMLElement | null,
+  statsGrid: HTMLElement | null,
+): void {
+  const note = summaryPendingText(failed);
+  const streakN = q('#matches-streak-n');
+  const streakBadge = q('#matches-streak');
+  if (streakN && streakBadge) {
+    renderStreakMetric(streakN, streakBadge, null);
+    streakN.classList.add('loading');
+    setTip(streakN, note);
+  }
+  renderBgAvgMetric(null);
+  const bgAvg = q('#matches-bg-avg');
+  if (bgAvg) {
+    bgAvg.classList.add('loading');
+    setTip(bgAvg, note);
+  }
+  (host.$('#matches-bg-stats') as HTMLElement | null)?.classList.add('hidden');
+  // 已加载页里有非战棋局才留着趋势卡 / 四宫格的位置（骨架），摘要一到不整页跳动；
+  // 只有战棋局（或还没有记录）时与「摘要 total = 0」一样收起
+  const hasConstructed = recs.some((m) => !isBattlegroundsType(m.gameType));
+  if (trendCard) trendCard.style.display = hasConstructed ? '' : 'none';
+  if (statsGrid) statsGrid.style.display = hasConstructed ? '' : 'none';
+  if (!hasConstructed) return;
+  for (const sel of [
+    '#stats-by-class',
+    '#stats-vs-class',
+    '#stats-by-coin',
+    '#stats-by-duration',
+  ]) {
+    const box = host.$(sel) as HTMLElement | null;
+    if (box) fillStatsPending(box, failed);
+  }
+  const chart = q('#matches-trend-chart');
+  if (chart) {
+    fillStatsPending(chart, failed, false);
+    chart.removeAttribute('role');
+    chart.removeAttribute('aria-label');
+    q('#matches-trend-ticks')?.replaceChildren();
+  }
+  renderRankSparkline(recs);
+}
+
+/**
+ * 指标卡③④、四宫格、趋势与战棋统计。**摘要是唯一数据源**（IR2-A-01）：缺席时走
+ * [`renderChartsPending`] 的骨架，不再按已加载记录现算。`opts.failed`：摘要请求失败、退避重试中。
+ */
+export function renderMatchCharts(
+  recs: MatchRecord[],
+  summary?: MatchSummary,
+  opts: { failed?: boolean } = {},
+): void {
   // 0 记录：整体隐藏趋势/职业图表空壳，避免只剩标题框
   const trendCard = document.querySelector('.matches-trend') as HTMLElement | null;
   const statsGrid = document.querySelector('.stats-grid') as HTMLElement | null;
+  if (!summary) {
+    renderChartsPending(recs, opts.failed === true, trendCard, statsGrid);
+    return;
+  }
   // IR-H2-04（用户拍板：战棋拆出总胜负）：趋势 / 连胜 / 分职业 / 对阵职业 / 先后手 / 按时长只算非战棋局
-  //（与宿主摘要同口径：摘要的 total 已不含战棋）；只有战棋局或筛到「只看战棋」时这两块整体隐藏，
+  //（宿主摘要的 total 已不含战棋）；只有战棋局或筛到「只看战棋」时这两块整体隐藏，
   // 战棋看指标卡④ 与战棋统计卡
-  const constructed = wlMatches(recs);
-  if (!(summary?.total ?? constructed.length)) {
+  if (!summary.total) {
     if (trendCard) trendCard.style.display = 'none';
     if (statsGrid) statsGrid.style.display = 'none';
     // 趋势卡整块隐藏，但指标卡③④ 还在页面上：写空值态而不是留旧值
@@ -158,18 +223,6 @@ export function renderMatchCharts(recs: MatchRecord[], summary?: MatchSummary): 
   if (trendCard) trendCard.style.display = '';
   if (statsGrid) statsGrid.style.display = '';
 
-  const byClass = new Map<string, MatchRecord[]>();
-  const vsClass = new Map<string, MatchRecord[]>();
-  // IR-H2-04：分职业 / 对阵职业 / 按时长只统计非战棋局（与宿主摘要同口径）——战棋没有职业、
-  // 前四记 WON，旧实现全落「未知」并混进按时长；战棋另有战棋统计卡
-  for (const m of constructed) {
-    const mine = m.myClass || '_';
-    const opp = m.oppClass || '_';
-    if (!byClass.has(mine)) byClass.set(mine, []);
-    byClass.get(mine)!.push(m);
-    if (!vsClass.has(opp)) vsClass.set(opp, []);
-    vsClass.get(opp)!.push(m);
-  }
   const labelClass = (key: string) => (key === '_' ? t('misc.unknown') : tEnum('class', key));
   const labelCoin = (key: string) =>
     key === 'play' ? t('matches.filter.play') : key === 'coin' ? t('matches.filter.coin') : key;
@@ -181,42 +234,12 @@ export function renderMatchCharts(recs: MatchRecord[], summary?: MatchSummary): 
         : key === 'long'
           ? t('matches.filter.durLong')
           : key;
-  if (summary) {
-    renderBarSummary(host.$('#stats-by-class'), summary.byClass, labelClass, (key) => key);
-    renderBarSummary(host.$('#stats-vs-class'), summary.vsClass, labelClass, (key) => key);
-    renderBarSummary(host.$('#stats-by-coin'), summary.byCoin ?? {}, labelCoin);
-    renderBarSummary(host.$('#stats-by-duration'), summary.byDuration ?? {}, labelDuration);
-  } else {
-    renderBarStats(host.$('#stats-by-class'), byClass, labelClass, (key) => key);
-    renderBarStats(host.$('#stats-vs-class'), vsClass, labelClass, (key) => key);
-    const byCoin = new Map<string, MatchRecord[]>();
-    const byDuration = new Map<string, MatchRecord[]>();
-    for (const m of constructed) {
-      if (m.coinPlay === 'coin' || m.coinPlay === 'play') {
-        if (!byCoin.has(m.coinPlay)) byCoin.set(m.coinPlay, []);
-        byCoin.get(m.coinPlay)!.push(m);
-      }
-      // 分桶单源 src/shared/matches.matchDurationBucket：0 秒进 short，不丢（R-14）
-      if (typeof m.durationSec === 'number' && Number.isFinite(m.durationSec)) {
-        const bucket = matchDurationBucket(m.durationSec);
-        if (!byDuration.has(bucket)) byDuration.set(bucket, []);
-        byDuration.get(bucket)!.push(m);
-      }
-    }
-    renderBarStats(host.$('#stats-by-coin'), byCoin, labelCoin);
-    renderBarStats(host.$('#stats-by-duration'), byDuration, labelDuration);
-  }
+  renderBarSummary(host.$('#stats-by-class'), summary.byClass, labelClass, (key) => key);
+  renderBarSummary(host.$('#stats-vs-class'), summary.vsClass, labelClass, (key) => key);
+  renderBarSummary(host.$('#stats-by-coin'), summary.byCoin ?? {}, labelCoin);
+  renderBarSummary(host.$('#stats-by-duration'), summary.byDuration ?? {}, labelDuration);
   renderMatchTrend(recs, summary);
   renderBgStats(recs, summary);
-}
-
-function bgPlacesFromRecords(recs: readonly MatchRecord[]): number[] {
-  const wall = [0, 0, 0, 0, 0, 0, 0, 0];
-  for (const m of recs) {
-    if (m.bgPlace == null || m.bgPlace < 1) continue;
-    wall[Math.min(8, Math.floor(m.bgPlace)) - 1]++;
-  }
-  return wall;
 }
 
 export function isBattlegroundsMatch(m: MatchRecord): boolean {
@@ -256,30 +279,24 @@ function renderBgAvgMetric(head: BgPlaceHeadline | null): void {
   setTip(el, t(head.duo ? 'matches.bgAvgPlaceDuo' : 'matches.bgAvgPlace'));
 }
 
-/** 战棋总览 + 按英雄表现；无战棋局或筛到非战棋模式时隐藏（指标卡④ 仍写空值态） */
-function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
+/**
+ * 战棋总览 + 按英雄表现；无战棋局或筛到非战棋模式时隐藏（指标卡④ 仍写空值态）。
+ * 单人 / Duo 两桶（B3-11）、名次墙、英雄表全部只读摘要（IR2-A-01）；MMR 曲线是逐局序列，按已加载记录画。
+ */
+function renderBgStats(filtered: MatchRecord[], summary: MatchSummary): void {
   const wrap = host.$('#matches-bg-stats') as HTMLElement | null;
   const mode = (host.$('#match-filter-mode') as HTMLSelectElement | null)?.value ?? '';
   const allBgRecs = filtered.filter(isBattlegroundsMatch);
-  // B3-11：单人 / Duo 分桶（摘要已分；本地回退同口径，Duo 局不混进单人的名次墙与英雄表）
-  const bgRecs = allBgRecs.filter((m) => !isBattlegroundsDuoType(m.gameType));
-  const bgSummary = summary?.bg;
-  const bgGames = bgSummary?.games ?? bgRecs.length;
-  // IR-B-06：Duo 桶——摘要有就用摘要（全量），摘要未到时按本地已加载的 Duo 记录算
-  const duoBucket = summary
-    ? summary.bgDuo
-    : bgBucketFromRecords(
-        allBgRecs.filter((m) => isBattlegroundsDuoType(m.gameType)),
-        4,
-      );
+  const bgSummary: MatchSummary['bg'] | undefined = summary.bg;
+  const bgGames = bgSummary?.games ?? 0;
+  const duoBucket = summary.bgDuo;
   const duoGames = duoBucket?.games ?? 0;
   const modeIsNonBg = !!mode && !isBattlegroundsType(mode); // bgStatsShouldShow
-  const withPlace = bgRecs.filter((m) => m.bgPlace != null);
-  const n = bgSummary?.placeN ?? withPlace.length;
-  const placeSum = bgSummary?.placeSum ?? withPlace.reduce((s, m) => s + (m.bgPlace ?? 0), 0);
+  const n = bgSummary?.placeN ?? 0;
+  const placeSum = bgSummary?.placeSum ?? 0;
   const avgPlace = n ? placeSum / n : 0;
-  const top4 = bgSummary?.top4 ?? (n ? withPlace.filter((m) => (m.bgPlace ?? 99) <= 4).length : 0);
-  const top1 = bgSummary?.top1 ?? (n ? withPlace.filter((m) => m.bgPlace === 1).length : 0);
+  const top4 = bgSummary?.top4 ?? 0;
+  const top1 = bgSummary?.top1 ?? 0;
   // 指标卡④：有单人局写单人场均；只打 Duo 时写 Duo 场均（提示里注明，IR-B-06），不再恒「—」；
   // IR-H2-04：副行带前四率（Duo 前二率）与样本局数
   renderBgAvgMetric(
@@ -319,21 +336,16 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
     overview.append(cell);
   }
 
-  // 名次墙：摘要带 places 时用服务端全量，否则退回本地已加载记录，并在 title 标明口径（R-18）
+  // 名次墙：只读摘要的全量 places（IR2-A-01：不再退回本地已加载记录）
   const summaryPlaces = bgSummary?.places;
-  const wallFromSummary = Array.isArray(summaryPlaces) && summaryPlaces.length === 8;
-  const wallCounts = wallFromSummary
-    ? summaryPlaces.map((n) => Math.max(0, n))
-    : bgPlacesFromRecords(bgRecs);
+  const wallCounts =
+    Array.isArray(summaryPlaces) && summaryPlaces.length === 8
+      ? summaryPlaces.map((n) => Math.max(0, n))
+      : [];
   if (wallCounts.some((n) => n > 0)) {
     const wall = document.createElement('div');
     wall.className = 'bg-place-wall';
-    setTip(
-      wall,
-      wallFromSummary
-        ? t('matches.bgPlaceWall')
-        : `${t('matches.bgPlaceWall')} · ${fmtPlural('matches.showingLatest', bgGames, { n: bgRecs.length, total: bgGames })}`,
-    );
+    setTip(wall, t('matches.bgPlaceWall'));
     const max = Math.max(1, ...wallCounts);
     wallCounts.forEach((count, i) => {
       const col = document.createElement('span');
@@ -361,42 +373,21 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
   }
   heroWrap?.classList.remove('hidden');
 
-  // 按英雄聚合
-  const byHero = new Map<string, { name: string; recs: MatchRecord[] }>();
-  for (const m of bgRecs) {
-    const id = m.bgHeroCardId;
-    if (!id) continue;
-    if (!byHero.has(id)) byHero.set(id, { name: m.bgHeroName || id, recs: [] });
-    byHero.get(id)!.recs.push(m);
-  }
+  // 按英雄（摘要已按基础英雄聚合，B3-10）
   const heroBody = host.$('#matches-bg-heroes-body');
   heroBody.innerHTML = '';
-  const rows = bgSummary
-    ? Object.entries(bgSummary.heroes)
-        .map(([cardId, hero]) => ({
-          cardId,
-          name: hero.name,
-          games: hero.games,
-          placeN: hero.placeN,
-          placeSum: hero.placeSum,
-          top4: hero.top4,
-          top1: hero.top1,
-        }))
-        .sort((a, b) => b.games - a.games)
-    : [...byHero.entries()]
-        .map(([cardId, hero]) => {
-          const places = hero.recs.filter((m) => m.bgPlace != null);
-          return {
-            cardId,
-            name: hero.name,
-            games: hero.recs.length,
-            placeN: places.length,
-            placeSum: places.reduce((sum, match) => sum + (match.bgPlace ?? 0), 0),
-            top4: places.filter((match) => (match.bgPlace ?? 99) <= 4).length,
-            top1: places.filter((match) => match.bgPlace === 1).length,
-          };
-        })
-        .sort((a, b) => b.games - a.games);
+  const heroes: MatchSummary['bg']['heroes'] = bgSummary?.heroes ?? {};
+  const rows = Object.entries(heroes)
+    .map(([cardId, hero]) => ({
+      cardId,
+      name: hero.name,
+      games: hero.games,
+      placeN: hero.placeN,
+      placeSum: hero.placeSum,
+      top4: hero.top4,
+      top1: hero.top1,
+    }))
+    .sort((a, b) => b.games - a.games);
   if (!rows.length) {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
@@ -435,20 +426,6 @@ function renderBgStats(filtered: MatchRecord[], summary?: MatchSummary): void {
     );
     heroBody.append(tr);
   }
-}
-
-/** 从最新记录往回数同结果（WON/LOST）次数（与 matchRecord.matchStreakFrom 同口径） */
-function computeStreak(recs: MatchRecord[]): { kind: 'WON' | 'LOST'; n: number } | null {
-  const sorted = [...recs].sort((a, b) => b.ts - a.ts);
-  if (!sorted.length) return null;
-  const first = sorted[0]!.result;
-  if (first !== 'WON' && first !== 'LOST') return null;
-  let n = 0;
-  for (const m of sorted) {
-    if (m.result !== first) break;
-    n++;
-  }
-  return n > 0 ? { kind: first, n } : null;
 }
 
 /**
@@ -539,56 +516,41 @@ function renderStreakMetric(
 
 /**
  * 按月柱状趋势：柱高=场次，柱内绿/平/红比例=胜负构成。
- * IR-H2-04：月份与连胜只算非战棋局（摘要同口径；本地回退先滤掉战棋）；段位折线照常吃全部已加载记录。
+ * IR-H2-04：月份与连胜只算非战棋局（摘要同口径）；段位折线照常吃全部已加载记录。
+ * IR2-A-01 / C-03：月份与连胜只读摘要（摘要缺席走骨架，见 renderChartsPending）。
  */
-function renderMatchTrend(recs: MatchRecord[], summary?: MatchSummary): void {
+function renderMatchTrend(recs: MatchRecord[], summary: MatchSummary): void {
   const chart = q('#matches-trend-chart');
   const streakN = q('#matches-streak-n');
   const streakBadge = q('#matches-streak');
-  const wlRecs = wlMatches(recs);
-  // 摘要到了就只认摘要：它的 streak 缺省 = 非战棋局里没有连串，不回退本地（本地会把战棋前四算成连胜）
-  const streak = summary
-    ? summary.streak
-      ? { kind: summary.streak.result, n: summary.streak.count }
-      : null
-    : computeStreak(wlRecs);
+  // 连胜只认摘要：Rust 摘要剔除「结果」筛选与战棋，缺省 = 非战棋局里没有连串（C-03）
+  const streak = summary.streak ? { kind: summary.streak.result, n: summary.streak.count } : null;
   // 连胜指标卡不依赖柱图节点是否存在（独立面板窗可能只有指标卡）
   if (streakN && streakBadge) renderStreakMetric(streakN, streakBadge, streak);
   if (!chart) return;
   chart.innerHTML = '';
+  chart.removeAttribute('aria-busy');
   // 空态 / 重建：上一轮的文字替代作废，有数据时在末尾重写
   chart.removeAttribute('role');
   chart.removeAttribute('aria-label');
 
-  const byMonth = new Map<string, MatchRecord[]>();
-  for (const m of wlRecs) {
-    const k = monthKey(m.ts);
-    if (!byMonth.has(k)) byMonth.set(k, []);
-    byMonth.get(k)!.push(m);
-  }
-  const months = summary ? Object.keys(summary.months).sort() : [...byMonth.keys()].sort();
+  const months = Object.keys(summary.months).sort();
   if (!months.length) {
     appendNoStats(chart);
     q('#matches-trend-ticks')?.replaceChildren();
     return;
   }
 
-  const maxN = Math.max(
-    ...months.map((key) => summary?.months[key]?.total ?? byMonth.get(key)?.length ?? 0),
-    1,
-  );
+  const maxN = Math.max(...months.map((key) => summary.months[key]?.total ?? 0), 1);
   let lastYear = '';
   /** 图表的文字替代（UI-17）：每月一句「2026-08：47场 59%」，读屏整段念 */
   const ariaParts: string[] = [];
   for (const ym of months) {
-    const list = byMonth.get(ym) ?? [];
-    const bucket = summary?.months[ym];
-    // 无摘要时同一列表只算一次 wlOf（R-10）
-    const local = bucket ? null : wlOf(list);
-    const w = bucket?.w ?? local!.w;
-    const l = bucket?.l ?? local!.l;
-    const tied = bucket?.tied ?? local!.tied;
-    const total = bucket?.total ?? list.length;
+    const bucket = summary.months[ym];
+    const w = bucket?.w ?? 0;
+    const l = bucket?.l ?? 0;
+    const tied = bucket?.tied ?? 0;
+    const total = bucket?.total ?? 0;
     const decided = w + l;
     const rate = decided ? Math.round((w / decided) * 100) : 0;
     const col = document.createElement('div');

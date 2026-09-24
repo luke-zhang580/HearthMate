@@ -662,19 +662,51 @@ test('战绩战棋总览：四格使用 .metric.mini 结构', async () => {
       }>('appMatches/state.js');
       state.setHost({ $: (sel: string) => doc.querySelector(sel) });
       const charts = await importRenderer<{
-        renderMatchCharts(records: Record<string, unknown>[]): void;
+        renderMatchCharts(records: Record<string, unknown>[], summary?: unknown): void;
       }>('appMatches/charts.js');
-      charts.renderMatchCharts([
+      // IR2-A-01：战棋总览只读摘要（摘要未到时整卡收起）
+      charts.renderMatchCharts(
+        [
+          {
+            sourceKey: 'bg-1',
+            ts: 1,
+            result: 'WON',
+            gameType: 'GT_BATTLEGROUNDS',
+            bgPlace: 2,
+            bgHeroCardId: 'TB_BaconShop_HERO_01',
+            bgHeroName: '英雄',
+          },
+        ],
         {
-          sourceKey: 'bg-1',
-          ts: 1,
-          result: 'WON',
-          gameType: 'GT_BATTLEGROUNDS',
-          bgPlace: 2,
-          bgHeroCardId: 'TB_BaconShop_HERO_01',
-          bgHeroName: '英雄',
+          w: 0,
+          l: 0,
+          tied: 0,
+          total: 0,
+          byClass: {},
+          vsClass: {},
+          months: {},
+          byCoin: {},
+          byDuration: {},
+          bg: {
+            games: 1,
+            placeN: 1,
+            placeSum: 2,
+            top4: 1,
+            top1: 0,
+            places: [0, 1, 0, 0, 0, 0, 0, 0],
+            heroes: {
+              TB_BaconShop_HERO_01: {
+                name: '英雄',
+                games: 1,
+                placeN: 1,
+                placeSum: 2,
+                top4: 1,
+                top1: 0,
+              },
+            },
+          },
         },
-      ]);
+      );
       assert.equal(doc.querySelectorAll('#matches-bg-overview > .metric.mini').length, 4);
       assert.equal(doc.querySelectorAll('#matches-bg-overview .metric > .label').length, 4);
       assert.equal(doc.querySelectorAll('#matches-bg-overview .metric > .value').length, 4);

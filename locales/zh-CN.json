@@ -176,6 +176,8 @@
   "matches.byDuration": "按时长",
   "matches.barLine": "{w}-{l} ({rate}%)",
   "matches.noStats": "暂无统计数据",
+  "matches.summaryLoading": "统计加载中…",
+  "matches.summaryUnavailable": "统计暂不可用，正在重试",
   "matches.trend": "趋势",
   "matches.streakWin": "连胜 {n}",
   "matches.streakLoss": "连败 {n}",

@@ -6,7 +6,8 @@
  * 新口径：总胜负 / 场次 / 月份 / 连胜只算非战棋（1-1 · 50% · 2 场 · 连败 1），战棋单独给场均名次 +
  * 前四率（样本局数一起给出）；只有战棋局时胜负格走空态并说明「战棋按名次统计」。
  *
- * 摘要（宿主 `get-match-summary`，Rust 已按新口径汇总）与本地回退（摘要未到）两条路都要对。
+ * 摘要（宿主 `get-match-summary`，Rust 已按新口径汇总）是唯一数据源（IR2-A-01）：摘要未到时指标卡写
+ * 「—」带加载态，不再在已加载页上现算一套本地回退。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -178,15 +179,25 @@ const text = (doc: Doc, sel: string): string =>
   ((doc.querySelector(sel) as HTMLElement | null)?.textContent ?? '').trim();
 const el = (doc: Doc, sel: string): HTMLElement => doc.querySelector(sel) as unknown as HTMLElement;
 
+/** 摘要未到（IR2-A-01）：指标卡四格都是「—」带加载态，战棋统计卡收起；表格照常列出已加载的局 */
+function assertPending(doc: Doc, rows: number): void {
+  for (const sel of ['#winrate', '#matches-games', '#matches-streak-n', '#matches-bg-avg']) {
+    assert.equal(text(doc, sel), '—', `${sel}：摘要未到不现算`);
+    assert.ok(el(doc, sel).classList.contains('loading'), `${sel}：带加载态`);
+  }
+  assert.equal(text(doc, '#matches-games-sub'), ZH['matches.summaryLoading']);
+  assert.equal(el(doc, '#matches-bg-stats').classList.contains('hidden'), true);
+  assert.equal(doc.querySelectorAll('#matches-body tr.match-row').length, rows);
+}
+
 test('IR-H2-04：战绩页总胜负 / 场次 / 趋势 / 连胜只算非战棋，战棋局另计并在指标卡④ 给场均名次 + 前四率', async () => {
   await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
     const h = await setup(doc);
-    // 摘要到了（全量口径）与摘要未到（本地回退）两条路口径一致
-    for (const [label, summary] of [
-      ['摘要', MIXED_SUMMARY],
-      ['本地回退', null],
-    ] as const) {
-      show(h, MIXED, summary, label === '摘要' ? 1 : 2);
+    // IR2-A-01：摘要未到时是骨架，不再有「本地回退」一条路
+    show(h, MIXED, null, 2);
+    assertPending(doc, 5);
+    for (const [label, summary] of [['摘要', MIXED_SUMMARY]] as const) {
+      show(h, MIXED, summary, 1);
       assert.equal(text(doc, '#winrate'), '50.0%', `${label}：胜率只算两局构筑（旧 60%）`);
       assert.match(text(doc, '#winrate-sub'), /^1-1/, `${label}：战绩 1-1（旧 3-2）`);
       assert.equal(text(doc, '#matches-games'), '2', `${label}：场次只数构筑（旧 5）`);
@@ -223,11 +234,15 @@ test('IR-H2-04：战绩页总胜负 / 场次 / 趋势 / 连胜只算非战棋，
 test('IR-H2-04：只有战棋局——胜率格空态并说明战棋按名次统计，场次「—」，趋势 / 分项隐藏，战棋指标照常', async () => {
   await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
     const h = await setup(doc);
-    for (const [label, summary] of [
-      ['摘要', BG_ONLY_SUMMARY],
-      ['本地回退', null],
-    ] as const) {
-      show(h, BG_ONLY, summary, label === '摘要' ? 3 : 4);
+    show(h, BG_ONLY, null, 4);
+    assertPending(doc, 3);
+    assert.equal(
+      (doc.querySelector('.matches-trend') as HTMLElement | null)?.style.display,
+      'none',
+      '摘要未到且没有非战棋局：趋势卡收起',
+    );
+    for (const [label, summary] of [['摘要', BG_ONLY_SUMMARY]] as const) {
+      show(h, BG_ONLY, summary, 3);
       const wr = el(doc, '#winrate');
       assert.equal(wr.textContent, '—', `${label}：胜率空态（旧 67%）`);
       assert.ok(wr.classList.contains('empty'), label);
@@ -259,7 +274,7 @@ test('IR-H2-04：只有战棋局——胜率格空态并说明战棋按名次统
 /* ───────────────────────── 分享图 ───────────────────────── */
 
 interface ShareModule {
-  buildShareImageDataUrl(recs: unknown[], summary?: unknown): string;
+  buildShareImageDataUrl(summary: unknown): string;
 }
 interface Op {
   op: string;
@@ -287,8 +302,7 @@ function fakeContext(ops: Op[]): Record<string, unknown> {
 
 async function shareTexts(
   win: DomContext['window'],
-  recs: unknown[],
-  summary?: unknown,
+  summary: unknown,
 ): Promise<{ text: string; font: string }[]> {
   const share = await importRenderer<ShareModule>('appMatches/share.js');
   const ops: Op[] = [];
@@ -297,7 +311,7 @@ async function shareTexts(
   proto.getContext = () => fakeContext(ops);
   proto.toDataURL = () => 'data:image/png;base64,';
   try {
-    share.buildShareImageDataUrl(recs, summary);
+    share.buildShareImageDataUrl(summary);
   } finally {
     Object.assign(proto, orig);
   }
@@ -310,11 +324,9 @@ test('IR-H2-04：分享图的场次 / 胜率 / 月度趋势只算非战棋，另
   await withDom('<div></div>', async ({ window: win }) => {
     const ctx = await importRenderer<ContextModule>('shared/context.js');
     ctx.initSharedState(() => ({ lang: 'zh-CN', i18n: ZH }));
-    for (const [label, summary] of [
-      ['摘要', MIXED_SUMMARY],
-      ['本地回退', undefined],
-    ] as const) {
-      const texts = await shareTexts(win, MIXED, summary);
+    // IR2-A-01：分享图只画摘要（摘要就绪前按钮禁用），不再有本地回退一条路
+    for (const [label, summary] of [['摘要', MIXED_SUMMARY]] as const) {
+      const texts = await shareTexts(win, summary);
       const big = texts.filter((x) => /^600 40px /.test(x.font)).map((x) => x.text);
       assert.deepEqual(
         big,
@@ -332,13 +344,16 @@ test('IR-H2-04：分享图的场次 / 胜率 / 月度趋势只算非战棋，另
     }
 
     // 只有战棋：胜负两块写「—」，不画战绩；战棋块照常
-    const bgOnly = await shareTexts(win, BG_ONLY, BG_ONLY_SUMMARY);
+    const bgOnly = await shareTexts(win, BG_ONLY_SUMMARY);
     const big = bgOnly.filter((x) => /^600 40px /.test(x.font)).map((x) => x.text);
     assert.deepEqual(big, ['—', '—', '3.3']);
     assert.ok(!bgOnly.some((x) => /^\d+-\d+/.test(x.text)), '只有战棋时不画「0-0」战绩');
 
     // 没有战棋局：不画战棋块，场次标签仍是「总场次」
-    const noBg = await shareTexts(win, [ranked(1, 'WON'), ranked(2, 'LOST')]);
+    const noBg = await shareTexts(win, {
+      ...MIXED_SUMMARY,
+      bg: { ...BG_BUCKET, games: 0, placeN: 0, placeSum: 0, top4: 0, top1: 0, heroes: {} },
+    });
     const labels = noBg.map((x) => x.text);
     assert.ok(labels.includes(ZH['share.games']!));
     assert.ok(!labels.includes(ZH['share.bg']!), '没有战棋局不画战棋块');

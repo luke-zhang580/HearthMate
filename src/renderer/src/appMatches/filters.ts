@@ -104,6 +104,19 @@ export function matchFilterKey(): string {
   return `${query.gameType}\0${query.myClass}\0${query.result}\0${query.oppName}\0${query.formatType}\0${query.month}\0${query.oppClass}\0${query.note}\0${query.coinPlay}\0${query.duration}\0${includeArchivedSelected() ? 'all' : 'active'}`;
 }
 
+/**
+ * 当前筛选键对应的摘要（IR2-A-01）：战绩页指标卡 / 图表 / 分享图的唯一数据源；
+ * 筛选刚变、请求在途或失败退避中返回 null（界面走骨架，不在已加载页上现算）。
+ */
+export function readyMatchSummary(): MatchSummary | null {
+  return st.matchesSummaryKey === matchFilterKey() ? st.matchesSummary : null;
+}
+
+/** 当前筛选键的摘要请求失败、正在退避重试（界面写「统计暂不可用」而不是「加载中」） */
+export function matchSummaryFailed(): boolean {
+  return st.matchesSummaryFailedKey !== '' && st.matchesSummaryFailedKey === matchFilterKey();
+}
+
 export function cancelMatchSummaryRetry(): void {
   if (st.matchesSummaryRetryTimer != null) {
     window.clearTimeout(st.matchesSummaryRetryTimer);
@@ -134,15 +147,23 @@ export async function refreshMatchSummary(): Promise<void> {
     if (!acceptMatchSummaryReq(st, seq, key, matchFilterKey())) return;
     st.matchesSummary = summary;
     st.matchesSummaryKey = key;
+    st.matchesSummaryFailedKey = '';
     cancelMatchSummaryRetry();
     st.matchesSummaryRetryDelayMs = 1000;
     st.matchesRev++;
     hooks.renderMatches();
     host.renderDeckLibIfLoaded();
+    // 「分享」按钮只在摘要就绪后可用（IR2-A-01）：摘要一到就刷新按钮态
+    host.syncActionButtons();
   } catch {
     if (acceptMatchSummaryReq(st, seq, key, matchFilterKey())) {
       // 保留上一份同键有效摘要，瞬时 IPC 失败按筛选键退避重试。
       scheduleMatchSummaryRetry(key);
+      // 没有同键摘要时界面从「加载中」换成「统计暂不可用，正在重试」（IR2-A-01；失败键进指纹）
+      if (st.matchesSummaryFailedKey !== key) {
+        st.matchesSummaryFailedKey = key;
+        hooks.renderMatches();
+      }
     }
   } finally {
     settleMatchSummaryReq(st, seq);

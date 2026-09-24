@@ -176,6 +176,8 @@
   "matches.byDuration": "Win rate by duration",
   "matches.barLine": "{w}-{l} ({rate}%)",
   "matches.noStats": "No stats yet",
+  "matches.summaryLoading": "Loading statistics…",
+  "matches.summaryUnavailable": "Statistics unavailable — retrying",
   "matches.trend": "Trend",
   "matches.streakWin": "{n}-win streak",
   "matches.streakLoss": "{n}-loss streak",
