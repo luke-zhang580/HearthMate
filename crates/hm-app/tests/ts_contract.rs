@@ -520,7 +520,7 @@ fn render_index(mods: &[Module]) -> String {
     out
 }
 
-/// C1-11：渲染层复刻的展示口径函数（`src/shared/matches.ts` / `cardId.ts` / `arena.ts`）的对拍向量。
+/// C1-11：渲染层复刻的展示口径函数（`src/shared/matches.ts` / `cardId.ts` / `arena.ts` / `cardArt.ts`）的对拍向量。
 ///
 /// 口径源是 Rust（`hm_data::matches::record`、`hm_core::card_id`、`hm_core::game_type`、
 /// `hm_data::arena::season`）：这里用 Rust 实现把一组输入算成期望值，生成到
@@ -532,6 +532,7 @@ fn render_vectors() -> String {
     use hm_core::card_id::{card_id_lookup_keys, is_the_coin, strip_set_prefix};
     use hm_core::game_type::is_battlegrounds_type;
     use hm_data::arena::season::{arena_high_wins_threshold, arena_run_format};
+    use hm_data::art::url::{card_art_upstream_urls, normalize_card_art, CardArtKind};
     use hm_data::clock::LocalTz;
     use hm_data::matches::record::{
         match_duration_bucket, match_month_key, match_opp_name_hits, match_rate_from_wl,
@@ -656,6 +657,69 @@ fn render_vectors() -> String {
         .into_iter()
         .map(|mode| json!([mode, arena_high_wins_threshold(mode)]))
         .collect();
+    // IR-G3-10：卡图回源链。渲染层 `<img>` 回退链（shared/cardArt.cardArtUpstreamUrls，
+    // renderer shared/dom.ts 与 cardPop 都经它）与宿主 `card-art` 协议未命中时的回源同一口径；
+    // 第 7、8 条是非法品质 / 语言 / 尺寸与 tile 忽略维度的归一
+    let art: Vec<Value> = [
+        ("CS2_029", CardArtKind::Tile, None, None, None),
+        (
+            "CS2_029",
+            CardArtKind::Render,
+            Some(0),
+            Some("zhCN"),
+            Some(256),
+        ),
+        (
+            "EX1_145",
+            CardArtKind::Render,
+            Some(0),
+            Some("enUS"),
+            Some(512),
+        ),
+        (
+            "EX1_145",
+            CardArtKind::Render,
+            Some(1),
+            Some("zhCN"),
+            Some(512),
+        ),
+        (
+            "EX1_145",
+            CardArtKind::Render,
+            Some(2),
+            Some("enUS"),
+            Some(256),
+        ),
+        (
+            "EX1_145",
+            CardArtKind::Render,
+            Some(3),
+            Some("zhCN"),
+            Some(512),
+        ),
+        (
+            "EX1_145",
+            CardArtKind::Render,
+            Some(9),
+            Some("frFR"),
+            Some(128),
+        ),
+        (
+            "CS2_029",
+            CardArtKind::Tile,
+            Some(1),
+            Some("enUS"),
+            Some(512),
+        ),
+    ]
+    .into_iter()
+    .map(|(id, kind, premium, locale, size)| {
+        let urls = normalize_card_art(id, kind, premium, locale, size)
+            .map(|a| card_art_upstream_urls(&a))
+            .unwrap_or_default();
+        json!([id, kind, premium, locale, size, urls])
+    })
+    .collect();
     let vectors = json!({
         "matchRateFromWl": rate,
         "matchWlOf": wl,
@@ -668,6 +732,7 @@ fn render_vectors() -> String {
         "isTheCoin": coin,
         "arenaRunFormat": format,
         "arenaHighWinsThreshold": threshold,
+        "cardArtUpstreamUrls": art,
     });
     let mut out = String::new();
     out.push_str(HEADER);

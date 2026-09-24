@@ -20,6 +20,7 @@ import {
 } from '../shared/matches.js';
 import { cardIdLookupKeys, isTheCoin, stripSetPrefix } from '../shared/cardId.js';
 import { arenaHighWinsThreshold, arenaRunFormat, type ArenaFormat } from '../shared/arena.js';
+import { cardArtUpstreamUrls, normalizeCardArt } from '../shared/cardArt.js';
 
 /** 生成物是 JSON 字面量，推断出的类型是宽泛的联合数组；这里给出逐项的元组视图。 */
 interface Vectors {
@@ -37,6 +38,15 @@ interface Vectors {
   isTheCoin: [string, boolean][];
   arenaRunFormat: [ArenaFormat | null, number, number, ArenaFormat][];
   arenaHighWinsThreshold: [ArenaFormat, number][];
+  /** [cardId, kind, premium, locale, size, Rust card_art_upstream_urls 的回源链] */
+  cardArtUpstreamUrls: [
+    string,
+    'tile' | 'render',
+    number | null,
+    string | null,
+    number | null,
+    string[],
+  ][];
 }
 const V = CONTRACT_VECTORS as unknown as Vectors;
 
@@ -102,5 +112,23 @@ test('C1-11：arena.ts 的赛制推断与高胜门槛与 Rust hm_data::arena::se
   }
   for (const [format, threshold] of V.arenaHighWinsThreshold) {
     assert.equal(arenaHighWinsThreshold(format), threshold, `arenaHighWinsThreshold(${format})`);
+  }
+});
+
+test('IR-G3-10：cardArt.ts 的卡图回源链与 Rust hm_data::art::url::card_art_upstream_urls 逐条一致', () => {
+  for (const [cardId, kind, premium, locale, size, urls] of V.cardArtUpstreamUrls) {
+    const art = normalizeCardArt({
+      cardId,
+      kind,
+      premium: premium ?? undefined,
+      locale: locale ?? undefined,
+      size: size ?? undefined,
+    });
+    assert.ok(art, `normalizeCardArt(${cardId}) 不该拒掉合法 id`);
+    assert.deepEqual(
+      cardArtUpstreamUrls(art),
+      urls,
+      `cardArtUpstreamUrls(${cardId}, ${kind}, ${premium}, ${locale}, ${size})`,
+    );
   }
 });

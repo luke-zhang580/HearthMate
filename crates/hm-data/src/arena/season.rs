@@ -376,6 +376,31 @@ mod tests {
         assert_eq!(arena_patch_date_ms(None, now), None);
     }
 
+    /// IR-G3-10：补丁日带非 Z 偏移时，赛季起点与云统计时间戳（`payload_source_updated_at`）
+    /// 必须按同一口径解析——此前赛季这份解析器忽略偏移，`+08:00` 的补丁日晚算 8 小时，
+    /// 补丁日当天窗口边界附近的轮次归属与云统计对不上。
+    #[test]
+    fn patch_date_honours_utc_offset_like_cloud_timestamps() {
+        let now = 1_789_819_200_000; // 2026-09-19T12:00:00Z
+        let midnight_utc = 1_788_220_800_000; // 2026-09-01T00:00:00Z
+        for (text, expected) in [
+            ("2026-09-01T00:00:00+08:00", midnight_utc - 8 * 3_600_000),
+            ("2026-08-31T19:00:00-05:00", midnight_utc),
+            ("2026-09-01T05:30:00.000+05:30", midnight_utc),
+            ("2026-09-01T00:00:00Z", midnight_utc),
+        ] {
+            assert_eq!(
+                arena_patch_date_ms(Some(text), now),
+                Some(expected),
+                "赛季补丁日 {text}"
+            );
+            let cloud = crate::cloud::parse::payload_source_updated_at(
+                &serde_json::json!({ "lastUpdated": text }),
+            );
+            assert_eq!(cloud, Some(expected as f64), "云统计时间戳 {text}");
+        }
+    }
+
     #[test]
     fn season_start_falls_back_to_thirty_days() {
         let now = 1_789_819_200_000;
