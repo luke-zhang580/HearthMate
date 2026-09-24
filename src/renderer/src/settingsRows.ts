@@ -133,7 +133,9 @@ function appendControl(meta: SettingRowMeta, ctl: SettingControl, host: HTMLElem
       input.spellcheck = false;
       // 只读：值只能由捕获逻辑写，手打进去的字符串不是合法 accelerator
       input.readOnly = true;
-      input.placeholder = ctl.placeholder;
+      // 空值行的占位说清「未设置 · 点击后按组合键」（IR2-E-37）；走 data-i18n-placeholder，换语言跟着变
+      input.dataset.i18nPlaceholder = ctl.placeholderKey;
+      input.placeholder = t(ctl.placeholderKey);
       // 捕获与清除的绑定面按属性选（appSettings.bindHotkeyCapture）：新增一行热键只加元数据
       input.dataset.hotkeyCapture = '';
       const clear = iconButton(ctl.clearId, 'i-close', ctl.clearLabelKey, 'btn ghost');
@@ -253,6 +255,22 @@ function labelNativeControl(meta: SettingRowMeta, lbl: HTMLElement, ctl: HTMLEle
   control.setAttribute('aria-labelledby', lbl.id);
 }
 
+/**
+ * 「更多说明」ⓘ（IR2-G-20）：行内说明压到 ≤60 字，其余细节进这里——悬停出 tip，读屏读
+ * aria-label（同一段全文）。不做进 `.hnt` 里：`.hnt` 带 data-i18n，切语言时 textContent 整体重写，
+ * 子节点会被抹掉（domI18n 锁住「data-i18n 节点内无子元素」）。
+ */
+function hintMoreButton(key: string): HTMLButtonElement {
+  const btn = el('button', 'btn ghost icon xs hnt-more');
+  btn.type = 'button';
+  btn.dataset.i18nTip = key;
+  btn.dataset.i18nAria = key;
+  btn.setAttribute('data-tip', t(key));
+  btn.setAttribute('aria-label', t(key));
+  btn.append(svgIcon('i-info'));
+  return btn;
+}
+
 /** 生成一行（不含 before / after 的夹带节点） */
 export function buildSettingRow(meta: SettingRowMeta): HTMLElement {
   const row = el(meta.tag, ['setting-row', 'row', meta.rowClass].filter(Boolean).join(' '));
@@ -271,6 +289,9 @@ export function buildSettingRow(meta: SettingRowMeta): HTMLElement {
   row.append(lbl);
 
   if (meta.badgeKey) row.append(i18nSpan('badge sample', meta.badgeKey));
+  // 「新」角标（IR2-G-16）：默认藏着，设置页按应用版本只给 newIn == 当前版本的行露出
+  // （appSettings.syncNewInUi）；此前被标记的行上没有任何可见标记
+  if (meta.newIn) row.append(i18nSpan('badge info new-in hidden', 'settings.newBadge'));
 
   if (meta.hintKey || meta.hintId) {
     const hnt = el('span', ['hnt', meta.hintClass].filter(Boolean).join(' '));
@@ -285,6 +306,8 @@ export function buildSettingRow(meta: SettingRowMeta): HTMLElement {
   const ctl = el('span', 'ctl');
   appendControl(meta, meta.control, ctl);
   labelNativeControl(meta, lbl, ctl);
+  // ⓘ 放进 `.ctl` 打头（控件左边）：行的子节点仍是 lbl / hnt / ctl / save-dot 四件，栅格不变
+  if (meta.hintTipKey) ctl.prepend(hintMoreButton(meta.hintTipKey));
   row.append(ctl, el('span', 'save-dot'));
   return row;
 }
