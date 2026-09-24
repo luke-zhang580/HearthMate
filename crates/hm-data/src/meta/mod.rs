@@ -559,7 +559,7 @@ impl MetaStatsDb {
             .metric_sources
             .iter()
             .filter(|(id, _)| !hidden(id, loaded))
-            .map(|(id, s)| (id.clone(), *s))
+            .map(|(id, s)| (id.clone(), s.clone()))
             .collect();
     }
 

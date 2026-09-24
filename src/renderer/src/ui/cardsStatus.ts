@@ -54,7 +54,7 @@ function clockText(ms: number, lang: string | undefined): string {
 export function cardsReadyRow(
   db: CardsDbVM,
   lang: string | undefined,
-  t: Translate,
+  _t: Translate,
   fmt: Interpolate,
 ): CardsReadyRow {
   const next = db.catchupNextAt
