@@ -336,6 +336,24 @@ test('IR-H2-04：分享图的场次 / 胜率 / 月度趋势只算非战棋，另
     const big = bgOnly.filter((x) => /^600 40px /.test(x.font)).map((x) => x.text);
     assert.deepEqual(big, ['—', '—', '3.3']);
     assert.ok(!bgOnly.some((x) => /^\d+-\d+/.test(x.text)), '只有战棋时不画「0-0」战绩');
+    // IR2-E-22：下半幅换成战棋内容——英雄前四率 + 名次墙，图上不再出现「暂无对局数据」
+    const bgTexts = bgOnly.map((x) => x.text);
+    assert.ok(!bgTexts.includes(ZH['share.noData']!), '只有战棋时下半幅不该写「暂无对局数据」');
+    assert.ok(!bgTexts.includes(ZH['share.byClass']!), '只有战棋时不画「分职业胜率」');
+    assert.ok(!bgTexts.includes(ZH['share.trend']!), '只有战棋时不画「月度趋势」');
+    assert.ok(bgTexts.includes(ZH['share.bgHeroes']!), '英雄前四率块');
+    assert.ok(bgTexts.includes('英雄甲'), '英雄名');
+    assert.ok(
+      bgTexts.includes(fill('share.bgHeroLine', { avg: '3.3', rate: 67 })),
+      '场均 · 前四率',
+    );
+    assert.ok(bgTexts.includes(ZH['matches.bgPlaceWall']!), '名次墙块');
+    for (const place of ['1', '2', '3', '4', '5', '6', '7', '8'])
+      assert.ok(bgTexts.includes(place), `名次墙缺第 ${place} 档标签`);
+    // 本地回退（摘要未到）同样换成战棋内容
+    const bgLocal = (await shareTexts(win, BG_ONLY)).map((x) => x.text);
+    assert.ok(!bgLocal.includes(ZH['share.noData']!), '本地回退：不该写「暂无对局数据」');
+    assert.ok(bgLocal.includes(ZH['matches.bgPlaceWall']!), '本地回退：名次墙块');
 
     // 没有战棋局：不画战棋块，场次标签仍是「总场次」
     const noBg = await shareTexts(win, [ranked(1, 'WON'), ranked(2, 'LOST')]);
