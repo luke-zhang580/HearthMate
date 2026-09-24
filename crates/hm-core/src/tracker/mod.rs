@@ -887,6 +887,9 @@ impl Tracker {
                 .copied()
                 .filter(|eid| self.cs.my_hand.contains_key(eid))
                 .collect();
+            // 场上随从 / 对手奥秘（连排除集）/ 持续物 / 我方奥秘与手牌同样以快照为准重建：断线期间
+            // 离场的实体只会以 CREATED→GRAVEYARD 之类重放，收不到 from:'PLAY' / 'SECRET'（IR2-I2-02）
+            self.begin_reconnect_board_replay();
             return;
         }
         let synthesized = *synthesized == Some(true);

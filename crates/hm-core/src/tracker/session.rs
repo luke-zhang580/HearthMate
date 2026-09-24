@@ -99,6 +99,59 @@ pub struct MinionInPlay {
     pub seq: i64,
 }
 
+/// 重连快照重放期间「断线前」在场 / 在手的基线（IR2-I2-02 / I2-04，Rust 新增）。
+///
+/// 重连快照把整局状态以 `CREATED→<当前区>`（`synthesized_snapshot`）重放一遍。断线期间离场的
+/// 实体只会以 `CREATED→GRAVEYARD` 之类出现（或根本不出现），收不到任何 `from:'PLAY'` /
+/// `from:'SECRET'` 的事件——在场集合若原样保留，它们就成了幽灵。所以：
+///
+/// * **客户端内重连**：重放开始前把在场随从 / 对手奥秘（连同自动排除集）/ 持续物 / 我方奥秘与
+///   手牌整体移进这里（`Tracker::begin_reconnect_board_replay`），重放命中即还原（保留场序、排除集、
+///   持续物状态），未命中的不再回到在场集合；原在场、重放成 `CREATED→GRAVEYARD` 的随从 / 武器按
+///   「断线期间阵亡」补记墓地与阵亡数；
+/// * **离场后重连 / 崩溃重连**：会话已清空，只有快照 history 组带回来的对手奥秘排除集
+///   （I2-04）与我方手牌基线落在这里，命中口径同上。
+///
+/// 第一条非快照的区移动到达即收尾（未命中的整体丢弃），见 `Tracker::apply_reconnect_replay`。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ReconnectBoardReplay {
+    /// 断线前在场的随从（实体 → 登记，含场序 `seq`）。
+    pub minions: IndexMap<i64, MinionInPlay>,
+    /// 断线前在场的对手奥秘 → 已累积的自动排除集（`active_secrets` 的值）。
+    pub secrets: IndexMap<i64, IndexSet<String>>,
+    /// 对手奥秘的来源（`secret_creators`）。
+    pub secret_creators: IndexMap<i64, String>,
+    /// 身份已知的对手奥秘（`opp_known_secrets`）。
+    pub opp_known_secrets: IndexMap<i64, String>,
+    /// 奥秘职业（`secret_classes`；重放的奥秘入区标签会再报一次，这里只防标签缺席）。
+    pub secret_classes: IndexMap<i64, String>,
+    /// 锁定中的奥秘（`secret_locked`，同上）。
+    pub secret_locked: IndexSet<i64>,
+    /// 我方在场奥秘（`my_secret_cards`）。
+    pub my_secret_cards: IndexMap<i64, String>,
+    /// 断线前在场的持续物（武器 / 地标在 PLAY，任务在 SECRET）。
+    pub effects: IndexMap<i64, EffectEntry>,
+    /// 断线时在我方手里的实体。重放里在手、却不在这里、没有创建者、也没扣过牌库账的，是断线期间
+    /// 从牌库抽到的——补扣卡组条目。`None` = 没有可信基线（战棋、卡组组没恢复、没有快照），不补扣。
+    pub hand_baseline: Option<IndexSet<i64>>,
+}
+
+impl ReconnectBoardReplay {
+    /// 没有进行中的重放（常态）。
+    #[must_use]
+    pub fn is_idle(&self) -> bool {
+        self.hand_baseline.is_none()
+            && self.minions.is_empty()
+            && self.secrets.is_empty()
+            && self.secret_creators.is_empty()
+            && self.opp_known_secrets.is_empty()
+            && self.secret_classes.is_empty()
+            && self.secret_locked.is_empty()
+            && self.my_secret_cards.is_empty()
+            && self.effects.is_empty()
+    }
+}
+
 /// 构筑英雄血甲（TS `{ health?: number; damage: number; armor: number }`）。
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct HeroVitals {
@@ -262,6 +315,8 @@ pub struct ConstructedSession {
     pub reconnect_opp_hand_replay: IndexMap<i64, OppHandRec>,
     /// 合成重连时我方手牌「获得」快照（T-01）。
     pub reconnect_my_hand_gained_replay: IndexMap<i64, HandGained>,
+    /// 重连快照重放期间「断线前」在场 / 在手的基线（IR2-I2-02 / I2-04）。
+    pub reconnect_board_replay: ReconnectBoardReplay,
     /// 本局 localPlayer 由 tracker 弱启发解析（L-23）。
     pub local_heuristic: bool,
     /// 弱启发结论与解析器随后给出的 localPlayer 不一致（L-23）。

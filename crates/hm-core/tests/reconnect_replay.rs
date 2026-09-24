@@ -12,6 +12,7 @@ use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::Tracker;
+use hm_core::types::GraveKind;
 
 /* ─────────────── 替身 ─────────────── */
 
@@ -190,6 +191,39 @@ fn my_turn_mid_game() -> Tracker {
     t
 }
 
+/// 开局到第 3 回合、轮到我方（本地 = 1、对手 = 2）。
+fn started(cards: Vec<CardData>) -> Tracker {
+    let mut t = tracker(cards);
+    feed(&mut t, &[game_start(None), local_player(), turn(3, 1)]);
+    t
+}
+
+/// 标成重连快照重放的一条（解析器在 `reset_game` 后对整局实体发 `CREATED→<当前区>`）。
+fn snap(mut ev: PowerEvent) -> PowerEvent {
+    if let PowerEvent::Zone {
+        synthesized_snapshot,
+        ..
+    } = &mut ev
+    {
+        *synthesized_snapshot = Some(true);
+    }
+    ev
+}
+
+/// 某侧墓地里某张牌的「阵亡」张数。
+fn died(t: &Tracker, mine: bool, card_id: &str) -> i64 {
+    let grave = if mine {
+        &t.cs.my_grave
+    } else {
+        &t.cs.opp_grave
+    };
+    grave
+        .values()
+        .filter(|g| g.card_id == card_id && g.kind == GraveKind::Died)
+        .map(|g| g.count)
+        .sum()
+}
+
 /* ─────────────── 日志行工具 ─────────────── */
 
 const P: &str = "D 10:00:00.0000000 GameState.DebugPrintPower() - ";
@@ -351,5 +385,252 @@ fn ir2_i2_01_reconnect_after_leave_keeps_opp_turn_history() {
         t.cs.opp_kindred.races_last_turn.contains("BEAST"),
         "对手延系「上回合」不被清空：{:?}",
         t.cs.opp_kindred
+    );
+}
+
+/* ─────────────── IR2-I2-02：客户端内重连以快照为准重建在场集合 ─────────────── */
+
+/// IR2-I2-02：客户端内重连后，断线期间离场的随从 / 奥秘不留幽灵；原在场、重放成
+/// `CREATED→GRAVEYARD` 的随从按「断线期间阵亡」进墓地、计阵亡数；仍在场的保留场序。
+#[test]
+fn ir2_i2_02_in_client_reconnect_rebuilds_the_board_from_the_snapshot() {
+    let mut t = started(vec![
+        card("A", 11, "MINION"),
+        card("B", 12, "MINION"),
+        card("C", 13, "MINION"),
+    ]);
+    feed(
+        &mut t,
+        &[
+            zone(60, "B", 2, "CREATED", "PLAY"),
+            zone(61, "C", 2, "CREATED", "PLAY"),
+            zone(50, "", 2, "HAND", "SECRET"),
+            zone(70, "A", 1, "DECK", "HAND"),
+            played(70, "A", 1, "PLAY"),
+        ],
+    );
+    let seq_61 = t.cs.minions_in_play.get(&61).map(|m| m.seq);
+    assert!(seq_61.is_some(), "前置：C 在场");
+    assert!(t.cs.minions_in_play.contains_key(&60) && t.cs.minions_in_play.contains_key(&70));
+    assert!(t.cs.active_secrets.contains_key(&50), "前置：对手奥秘在场");
+    assert_eq!((t.cs.my_minions_died, t.cs.opp_minions_died), (0, 0));
+
+    feed(
+        &mut t,
+        &[
+            game_start(Some(true)),
+            snap(zone(60, "B", 2, "CREATED", "GRAVEYARD")),
+            snap(zone(61, "C", 2, "CREATED", "PLAY")),
+            snap(zone(50, "S1", 2, "CREATED", "GRAVEYARD")),
+            snap(zone(70, "A", 1, "CREATED", "GRAVEYARD")),
+        ],
+    );
+    assert!(
+        !t.cs.minions_in_play.contains_key(&60),
+        "断线期间阵亡的对手随从不留幽灵"
+    );
+    assert!(
+        !t.cs.minions_in_play.contains_key(&70),
+        "断线期间阵亡的我方随从不留幽灵"
+    );
+    assert_eq!(
+        t.cs.minions_in_play.get(&61).map(|m| m.seq),
+        seq_61,
+        "仍在场的随从保留断线前的场序"
+    );
+    assert!(t.cs.active_secrets.is_empty(), "断线期间离场的奥秘不留幽灵");
+    assert!(t.secrets_vm().is_none(), "奥秘面板不再多一个");
+    assert_eq!(died(&t, false, "B"), 1, "对手随从按断线期间阵亡进墓地");
+    assert_eq!(died(&t, true, "A"), 1, "我方随从按断线期间阵亡进墓地");
+    assert_eq!(t.cs.opp_minions_died, 1);
+    assert_eq!(t.cs.my_minions_died, 1);
+}
+
+/// IR2-I2-02：快照里根本没重放的在场实体（持续物 / 随从 / 我方手牌）也不留幽灵——
+/// 第一条非快照的区移动到达即收尾。
+#[test]
+fn ir2_i2_02_entities_missing_from_the_snapshot_are_dropped() {
+    let mut t = started(vec![
+        card("A", 11, "MINION"),
+        card("B", 12, "MINION"),
+        card("W", 15, "WEAPON"),
+        card("F", 16, "SPELL"),
+    ]);
+    feed(
+        &mut t,
+        &[
+            zone(60, "B", 2, "CREATED", "PLAY"),
+            zone(62, "W", 2, "CREATED", "PLAY"),
+            zone(20, "F", 1, "DECK", "HAND"),
+        ],
+    );
+    assert!(t.effects_vm().is_some(), "前置：对手武器在场");
+    assert!(t.cs.my_hand.contains_key(&20), "前置：F 在手");
+    feed(
+        &mut t,
+        &[
+            game_start(Some(true)),
+            // 快照里只剩一张与此无关的我方手牌；随后是常规日志
+            snap(zone(21, "A", 1, "CREATED", "HAND")),
+            zone(22, "A", 1, "DECK", "HAND"),
+        ],
+    );
+    assert!(t.cs.minions_in_play.is_empty(), "没重放的随从不回到场上");
+    assert!(t.effects_vm().is_none(), "没重放的武器不回到持续物面板");
+    assert!(!t.cs.my_hand.contains_key(&20), "没重放的手牌不回到手里");
+    assert!(t.cs.reconnect_board_replay.is_idle(), "收尾后基线清空");
+}
+
+/// IR2-I2-02：断线跨过我方抽牌——那张原卡组牌以 `CREATED→HAND` 重放，牌库侧等不到
+/// `from:'DECK'` 的扣账。按手牌基线补扣卡组条目并计一次抽牌；断线前就在手的不重复扣。
+#[test]
+fn ir2_i2_02_draw_while_disconnected_is_debited_from_the_deck() {
+    let mut t = started(vec![card("A", 11, "MINION"), card("D", 14, "MINION")]);
+    t.deck.add(11, 2);
+    t.deck.add(14, 2);
+    feed(&mut t, &[zone(20, "A", 1, "DECK", "HAND")]);
+    assert_eq!(
+        t.deck.get(11).map(|e| e.remaining),
+        Some(1),
+        "前置：A 抽到已扣"
+    );
+    let drawn = t.cs.my_cards_drawn;
+    feed(
+        &mut t,
+        &[
+            game_start(Some(true)),
+            snap(zone(20, "A", 1, "CREATED", "HAND")),
+            snap(zone(21, "D", 1, "CREATED", "HAND")),
+        ],
+    );
+    assert_eq!(
+        t.deck.get(14).map(|e| e.remaining),
+        Some(1),
+        "断线期间抽到的 D 补扣"
+    );
+    assert_eq!(
+        t.deck.get(11).map(|e| e.remaining),
+        Some(1),
+        "断线前就在手的 A 不重复扣"
+    );
+    assert_eq!(t.cs.my_cards_drawn, drawn + 1, "补计一次抽牌");
+    assert!(t.cs.my_hand.contains_key(&20) && t.cs.my_hand.contains_key(&21));
+    assert!(
+        !t.cs.my_hand_gained.contains_key(&21),
+        "原卡组牌不是「获得」"
+    );
+}
+
+/// IR2-I2-02：有创建者的（断线期间生成进手）不是从牌库抽的，不扣卡组。
+#[test]
+fn ir2_i2_02_generated_card_in_the_snapshot_is_not_debited() {
+    let mut t = started(vec![card("D", 14, "MINION")]);
+    t.deck.add(14, 2);
+    let mut generated = snap(zone(21, "D", 1, "CREATED", "HAND"));
+    if let PowerEvent::Zone {
+        creator_card_id, ..
+    } = &mut generated
+    {
+        *creator_card_id = Some("GEN".into());
+    }
+    feed(&mut t, &[game_start(Some(true)), generated]);
+    assert_eq!(t.deck.get(14).map(|e| e.remaining), Some(2));
+}
+
+/// IR2-I2-02：同一路径经真实解析器——重连快照里墓地实体、场上实体、手牌逐个 `FULL_ENTITY`；
+/// 断线期间对手奥秘已触发（快照里没有），我方回合已结束（`Turn{9,0}` → `Turn{9,2}`）。
+#[test]
+fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
+    let mut t = started(vec![
+        card("A", 11, "MINION"),
+        card("B", 12, "MINION"),
+        card("C", 13, "MINION"),
+        card("D", 14, "MINION"),
+    ]);
+    t.deck.add(14, 1);
+    feed(
+        &mut t,
+        &[
+            zone(60, "B", 2, "CREATED", "PLAY"),
+            zone(61, "C", 2, "CREATED", "PLAY"),
+            zone(50, "", 2, "HAND", "SECRET"),
+            zone(80, "A", 1, "DECK", "HAND"),
+        ],
+    );
+    let drawn = t.cs.my_cards_drawn;
+    let mut lines = reconnect_head(9, 2);
+    lines.extend(snapshot_entity(60, "B", "GRAVEYARD", 2, "MINION"));
+    lines.extend(snapshot_entity(61, "C", "PLAY", 2, "MINION"));
+    lines.extend(snapshot_entity(80, "A", "HAND", 1, "MINION"));
+    lines.extend(snapshot_entity(81, "D", "HAND", 1, "MINION"));
+    lines.push(after_snapshot());
+    let evs = parse(&lines);
+    feed(&mut t, &evs);
+    assert!(!t.cs.game.my_turn, "断线期间我方回合已结束");
+    assert_eq!(
+        t.cs.minions_in_play.keys().copied().collect::<Vec<_>>(),
+        vec![61],
+        "场上只剩快照里在场的 C"
+    );
+    assert!(t.cs.active_secrets.is_empty(), "已触发的奥秘不留幽灵");
+    assert_eq!(died(&t, false, "B"), 1, "B 断线期间阵亡");
+    assert_eq!(
+        t.deck.get(14).map(|e| e.remaining),
+        Some(0),
+        "断线期间抽到的 D 补扣"
+    );
+    assert_eq!(t.cs.my_cards_drawn, drawn + 1);
+    assert!(t.cs.my_hand.contains_key(&80) && t.cs.my_hand.contains_key(&81));
+}
+
+/* ─────────────── IR2-I2-04：离场后重连保留对手奥秘的自动排除 ─────────────── */
+
+/// IR2-I2-04：「断线回主界面再重连」——对手奥秘此前累积的自动排除随快照回来（只回填给重放
+/// 命中的奥秘）；断线期间离场的奥秘不留幽灵。
+#[test]
+fn ir2_i2_04_reconnect_after_leave_keeps_secret_eliminations() {
+    let mut t = tracker(vec![card("A", 11, "MINION")]);
+    t.on_scene(Some("GAMEPLAY".into()));
+    feed(
+        &mut t,
+        &[
+            game_start(None),
+            local_player(),
+            turn(7, 1),
+            zone(50, "", 2, "HAND", "SECRET"),
+            // 我方回合结束：单奥秘立即落账
+            turn(8, 2),
+            zone(51, "", 2, "HAND", "SECRET"),
+        ],
+    );
+    assert!(
+        t.cs.active_secrets[&50].contains(END_TURN_SECRET),
+        "前置：50 已按「我方回合结束」排除"
+    );
+    assert!(t.cs.active_secrets.contains_key(&51), "前置：51 在场");
+
+    t.on_scene(Some("HUB".into()));
+    assert!(!t.cs.game.in_game, "前置：离场即清场");
+    t.on_scene(Some("GAMEPLAY".into()));
+    feed(
+        &mut t,
+        &[
+            game_start(Some(true)),
+            local_player(),
+            turn(8, 0),
+            turn(8, 2),
+            snap(zone(50, "", 2, "CREATED", "SECRET")),
+        ],
+    );
+    assert!(
+        t.cs.active_secrets
+            .get(&50)
+            .is_some_and(|s| s.contains(END_TURN_SECRET)),
+        "排除集随快照回来：{:?}",
+        t.cs.active_secrets
+    );
+    assert!(
+        !t.cs.active_secrets.contains_key(&51),
+        "快照里没有的奥秘不留幽灵"
     );
 }

@@ -14,6 +14,10 @@
 //!
 //! `oppHand` / `myHandGained` **不整表还原**（断线期间离手的牌不会再有 `from:'HAND'` 事件，
 //! 整表还原会留幽灵条目）：改放 `reconnect_*_replay`，由合成重放逐张命中时恢复。
+//! 对手奥秘的自动排除集 / 来源 / 已知身份（IR2-I2-04）同理：全量实体快照只能重建「对手有几个
+//! 奥秘在场」，重建不了「哪些已被排除」，放进 `reconnect_board_replay`，重放命中的奥秘才回填。
+//! 顶层另收两位：断线时是否轮到我方（`my_turn`，IR2-I2-01）与我方在手实体（`my_hand_entities`，
+//! 断线期间抽牌的补扣基线，IR2-I2-02）。
 //!
 //! **新增 `ConstructedSession` 字段必须同步本文件**（IR-A-03）：测试
 //! `tests::every_session_field_is_classified_for_reconnect` 对 `ConstructedSession` 做穷尽解构，
@@ -65,6 +69,10 @@ pub struct ReconnectSnapshot {
     /// 这一位不能：快照重放的 `CURRENT_PLAYER` 只会把「当前玩家」再报一遍，清场后的 `my_turn = false`
     /// 会把它当成一次回合翻转，把刚恢复的对手元素连击 / 延系「上回合」滚掉。
     pub my_turn: bool,
+    /// 断线时我方在手的实体（`cs.my_hand` 的键，IR2-I2-02）。手牌本身由快照重放重建；这份基线
+    /// 只用来认出「断线期间从牌库抽到」的牌（重放成 `CREATED→HAND`，牌库侧的扣账等不到），
+    /// 且只在卡组组命中时启用（否则牌库扣账本来就对不上）。
+    pub my_hand_entities: IndexSet<i64>,
 }
 
 /// history 组（TS `RECONNECT_HISTORY_*_KEYS` 四张表合起来的 41 个字段，外加 IR-A-03 补收的批 1 字段）。
@@ -149,6 +157,15 @@ pub struct ReconnectHistory {
     /// 本局双方思考时长累计（`GameVM.*ThinkSec`）。
     pub my_think_ms: i64,
     pub opp_think_ms: i64,
+    // ── IR2-I2-04：对手奥秘的推断历史（不整表还原、走合成重放逐张命中）──
+    /// 在场对手奥秘 → 已累积的自动排除集。排除是「我做了动作而奥秘没触发」的推断，不是日志里的
+    /// 实体状态，全量实体快照重建不出来；恢复时放进 `reconnect_board_replay`，只给重放命中的实体
+    /// 回填（断线期间离场的奥秘不留幽灵）。
+    pub active_secrets: IndexMap<i64, IndexSet<String>>,
+    /// 对手奥秘的来源（竞技场里决定候选池放宽到狂野；隐藏奥秘的 FULL_ENTITY 带不带 CREATOR 未证）。
+    pub secret_creators: IndexMap<i64, String>,
+    /// 身份已知的对手奥秘（被偷的我方奥秘等；快照里对手奥秘一律隐藏身份）。
+    pub opp_known_secrets: IndexMap<i64, String>,
 }
 
 /// oracle 组（TS `RECONNECT_ORACLE_KEYS`）。
@@ -256,6 +273,9 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         play_timeline_truncated: cs.play_timeline_truncated,
         my_think_ms: cs.my_think_ms,
         opp_think_ms: cs.opp_think_ms,
+        active_secrets: cs.active_secrets.clone(),
+        secret_creators: cs.secret_creators.clone(),
+        opp_known_secrets: cs.opp_known_secrets.clone(),
     }
 }
 
@@ -331,6 +351,10 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     cs.play_timeline_truncated = h.play_timeline_truncated;
     cs.my_think_ms = h.my_think_ms;
     cs.opp_think_ms = h.opp_think_ms;
+    // IR2-I2-04：对手奥秘的推断历史不整表还原——放进重放基线，合成重放命中的奥秘才回填
+    cs.reconnect_board_replay.secrets = h.active_secrets.clone();
+    cs.reconnect_board_replay.secret_creators = h.secret_creators.clone();
+    cs.reconnect_board_replay.opp_known_secrets = h.opp_known_secrets.clone();
 }
 
 /// TS `cloneOracle`。
@@ -393,6 +417,7 @@ pub fn capture_reconnect_snapshot(
         game_start_log_ts: None,
         game_start_wall: 0,
         my_turn: cs.game.my_turn,
+        my_hand_entities: cs.my_hand.keys().copied().collect(),
     }
 }
 
@@ -417,6 +442,8 @@ pub fn restore_reconnect_snapshot(
             cs.my_deck_generated = deck.state.my_deck_generated.clone();
             cs.pending_deck_exit = deck.state.pending_deck_exit.clone();
             cs.my_deck_creator = deck.state.my_deck_creator.clone();
+            // 牌库扣账与卡组条目一起回来了：断线期间的抽牌才能按手牌基线补扣（IR2-I2-02）
+            cs.reconnect_board_replay.hand_baseline = Some(snapshot.my_hand_entities.clone());
         }
     }
     cs.my_played = snapshot.oracle.my_played.clone();
@@ -503,8 +530,9 @@ mod tests {
             my_hand_enter_turn: _, my_countered_played: _, opp_countered_played: _,
             my_kindred: _, opp_kindred: _, opp_prepared: _, faceless_enigma: _,
             my_unresolved_draws: _, play_timeline_truncated: _, my_think_ms: _, opp_think_ms: _,
-            // ── history 组里「不整表还原、走合成重放逐张命中」的两张（见模块头）──
-            opp_hand: _, my_hand_gained: _,
+            // ── history 组里「不整表还原、走合成重放逐张命中」的（见模块头；奥秘三张 IR2-I2-04）──
+            opp_hand: _, my_hand_gained: _, active_secrets: _, secret_creators: _,
+            opp_known_secrets: _,
             // ── oracle 组（无条件恢复）──
             my_played: _, opp_played: _, play_timeline: _, held_spell_casts: _,
             fizzle_snapshot: _, last_battlecry_card_id: _, mulligan_capture: _,
@@ -515,12 +543,12 @@ mod tests {
             opp_deck_model_tainted: _, my_deck_model_tainted: _,
             // ── 恢复的落点（由快照写入，本身不被采集）与派生缓存 ──
             reconnect_held_replay: _, reconnect_opp_hand_replay: _,
-            reconnect_my_hand_gained_replay: _, opp_dbf_by_card_id: _,
+            reconnect_my_hand_gained_replay: _, reconnect_board_replay: _, opp_dbf_by_card_id: _,
             // ── 不进快照：重连的全量实体快照会把实体 / 玩家标签与区位重放一遍，由它重建 ──
-            // （`game.my_turn` 例外：快照顶层单独收，见 `ReconnectSnapshot::my_turn`，IR2-I2-01）
+            // （`game.my_turn` 例外：快照顶层单独收，见 `ReconnectSnapshot::my_turn`，IR2-I2-01；
+            // `my_hand` 只收实体集合作抽牌基线，见 `ReconnectSnapshot::my_hand_entities`，IR2-I2-02）
             my_player_id: _, entity_pos: _, my_hand: _, heroes: _, counts: _, game: _, meta: _,
-            my_name: _, opp_name: _, player_names: _, active_secrets: _, secret_creators: _,
-            opp_known_secrets: _, my_secret_cards: _, minions_in_play: _,
+            my_name: _, opp_name: _, player_names: _, my_secret_cards: _, minions_in_play: _,
             unknown_type_in_play: _, board: _, mana: _, mana_used: _, temp_mana: _, hero_atk: _,
             spell_power: _, weapon_atk: _, entity_cost: _, hero_vitals: _, hero_entity_id: _,
             overload_owed: _, overload_locked: _, overload_this_game: _, corpses: _,
