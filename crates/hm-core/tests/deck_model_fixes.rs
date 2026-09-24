@@ -1161,7 +1161,11 @@ fn b2_18_zilliax_modules_follow_owner_and_cost_is_sum() {
 /// 打「模型已污染」标记，界面降级而不是给错数。
 #[test]
 fn b2_16_deck_transform_cards_taint_my_deck_model() {
-    for taint in ["EDR_873", "JAIL_719"] {
+    // IR-A2-10：B2-16 只收了计划点名的两张标准卡；卡文「Transform … in your deck」的狂野同效卡
+    // （龙眠净化者 / 利亚姆王子 / 普瑞斯托女士 / 愚人套牌）同样让逐张剩余不可信
+    for taint in [
+        "EDR_873", "JAIL_719", "DRG_062", "GIL_694", "SW_078", "DMF_108",
+    ] {
         let mut t = bound(
             vec![card("A", 11, "MINION"), card(taint, 116495, "MINION")],
             DecodedDeck {
