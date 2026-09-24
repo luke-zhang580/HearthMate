@@ -274,7 +274,7 @@ test('D2-30 #1+#8：卡组 / 竞技场 / 设置三页的两列断点降到 780�
   );
 });
 
-test('D2-30（780 口径）：窄栏里的定宽件放开——设置行说明另起一行，竞技场职业榜细条可让位', () => {
+test('D2-30（780 口径）/ IR2-E-02：窄栏里的定宽件放开——设置行说明另起一行，竞技场职业榜只让细条让位、职业名不截断', () => {
   const main = read('src/renderer/styles/main.css');
   // 设置页正文 ≤1099 时只剩约 500–820px：说明（flex:1、min-width:0）夹在不折行标签与 240px 下拉
   // 之间会被挤成几十像素宽的竖条，必须允许换行、说明占满整行；列式行本就竖排，不在此列
@@ -298,12 +298,22 @@ test('D2-30（780 口径）：窄栏里的定宽件放开——设置行说明�
   const rule = (sel: string): string => {
     const at = main.indexOf(`\n${sel} {`);
     assert.ok(at >= 0, `main.css 缺 ${sel}`);
-    return main.slice(at, main.indexOf('}', at));
+    return main.slice(at, main.indexOf('}', at)).replace(/\/\*[\s\S]*?\*\//g, '');
   };
   const track = rule('.arena-ladder-track');
   assert.doesNotMatch(track, /flex:\s*none|(?<!-)width:\s*100px/, '职业榜细条仍是不可收缩的 100px');
   assert.match(track, /min-width:\s*\d+px/, '职业榜细条收缩要有下限');
-  assert.match(rule('.arena-ladder-name'), /flex:\s*1 1 auto/, '职业名要按内容宽参与收缩');
+  assert.match(
+    track,
+    /flex:\s*0 [1-9]\d* 100px/,
+    '挤不下时由细条让宽（flex-shrink > 0，100px 为上限）',
+  );
+  // IR2-E-02：职业名原是 `1 1 auto`，与细条按「basis × shrink」分摊溢出量——每行少分 1px 就出省略号，
+  // 细条却还剩 47–87px（出厂 1000×700 下 11 行全截）。职业名必须不参与收缩，只让细条缩到下限。
+  // 真实排版下「职业名 scrollWidth <= clientWidth」由 scripts/cascade-smoke 的 IR2-E-02 兜底。
+  const name = rule('.arena-ladder-name');
+  assert.match(name, /flex:\s*1 0 auto/, 'IR2-E-02：职业名须按内容宽、不参与收缩（flex-shrink:0）');
+  assert.match(name, /white-space:\s*nowrap/, '职业名不得折行');
 });
 
 test('挂了 .is-sticky 的节点必须是 .tab 的直接子元素 —— 否则取消规则够不着它', () => {
@@ -382,32 +392,54 @@ test('卡图按行高等比贴右 + .shade 咬住 art 左缘（Firestone 认牌�
   assert.match(drShadeBlock, /--art-w:\s*100%/, '主窗卡组行 .shade 必须按整行宽淡出');
 });
 
-test('状态页结论条文案保持横向，不被按钮挤成竖排；超长时收缩省略而不是溢出卡片（IR-H-02）', () => {
+test('状态页结论条：放不下时按钮行先折到第二行，文案按真实宽度参与换行、不被挤成竖排，超长两行后省略（IR2-E-01 / IR-H-02）', () => {
+  // 这里只锁「换行判断按文案真实宽度做」的几条关键声明；真实排版下的行为（820×600 中文 /
+  // 1000×700 英文 / 多错误态中英：文案可见宽 ≥ 文本宽或 ≥60% 且错误原因与计数可见、最多两行、
+  // 图标与文案同一行）由 scripts/cascade-smoke 的 IR2-E-01 与 IR-H-02 两条兜底——happy-dom 不排版。
   const css = read('src/renderer/styles/components-main.css');
-  const at = css.indexOf('.status-hero .lead {');
-  assert.ok(at > 0, 'components-main.css 缺 .status-hero .lead');
-  const block = css.slice(at, css.indexOf('\n}', at));
-  assert.ok(block.length > 20, '.status-hero .lead 规则体扫空了，断言不作数');
-  assert.match(block, /white-space:\s*nowrap/, '结论文案必须 nowrap，否则中文会按单字竖折');
-  // IR-H-02 验收打回（r1）：flex-basis 必须是 0，不能是 auto——`.status-hero` 本身
-  // flex-wrap:wrap，换行判断按各项的「假想主尺寸」（flex-basis，basis:auto 时取内容宽度）
-  // 求和，长错误文案的内容宽度有 900+px，basis:auto 会让 .lead 自己在换行判断阶段就
-  // 超出剩余空间、被单独挤到下一行（图标留在第一行、文案独占第二行）。
-  // basis:0 让 .lead 的假想尺寸是 0，永远排得进第一行，再靠 flex-grow:1 撑满剩余空间、
-  // shrink:1 配 ellipsis 收超长文案。短文案（如「一切正常」）观感不受影响。
-  assert.match(
-    block,
-    /flex:\s*1 1 0;/,
-    'IR-H-02（r1）：flex-basis 必须是 0，否则长文案会在换行判断阶段把图标和文案拆成两行',
-  );
+  const rule = (sel: string): string => {
+    const at = css.indexOf(`\n${sel} {`);
+    assert.ok(at >= 0, `components-main.css 缺 ${sel}`);
+    const body = css.slice(at, css.indexOf('\n}', at)).replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.ok(body.length > 20, `${sel} 规则体扫空了，断言不作数`);
+    return body;
+  };
+  const hero = rule('.status-hero');
+  assert.match(hero, /flex-wrap:\s*wrap/, '结论条必须允许换行：放不下时按钮行整体折到第二行');
+  // 两行文案时图标对齐首行（配合图标 margin-top / 文案 padding-top 对到 32px 按钮中线）
+  assert.match(hero, /align-items:\s*flex-start/, '结论条各项须顶端对齐（两行文案时图标对齐首行）');
+
+  const lead = rule('.status-hero .lead');
+  // IR2-E-01：basis 0 让文案的假想宽度恒为 0——按钮行永远排得进第一行，代价全转给文案
+  // （820×600 中文只剩 15px、1000×700 英文 98px）。basis 必须是 auto（文案本身宽）。
   assert.doesNotMatch(
-    block,
-    /flex:\s*1 1 auto/,
-    'flex-basis 不得是 auto——那正是图标和文案被拆到两行的成因（IR-H-02 验收打回）',
+    lead,
+    /flex:\s*1 1 0(px)?\s*;/,
+    'IR2-E-01：flex-basis 不得是 0——换行判断看不到文案宽度，按钮行永远不折、文案被挤到只剩一个字',
   );
-  assert.match(block, /min-width:\s*0/, 'IR-H-02：min-width 必须能降到 0，否则 shrink 无效');
-  assert.match(block, /overflow:\s*hidden/, 'IR-H-02：缺 overflow:hidden，ellipsis 生效不了');
-  assert.match(block, /text-overflow:\s*ellipsis/, 'IR-H-02：缺 text-overflow:ellipsis');
+  assert.match(lead, /flex:\s*1 1 auto;/, 'IR2-E-01：文案须按真实宽度参与换行判断（basis:auto）');
+  // IR-H-02（r1）：长文案的假想宽度不能超过「行宽 − 图标 28 − 间距 12」，否则会被单独挤到第二行、
+  // 图标留在第一行。有了这个上限，文案的实际宽度下限 = min(文案本身宽, 行宽 − 40px)，不会被按钮挤成竖排。
+  assert.match(
+    lead,
+    /max-width:\s*calc\(100% - 40px\)/,
+    'IR-H-02（r1）：文案的假想宽度上限须为 行宽 − 图标 − 间距，保证与图标同在第一行',
+  );
+  assert.match(lead, /min-width:\s*0/, '文案须能在极窄时收缩，不把卡片撑出窗口');
+  // 超长：两行后省略（不是单行省略），长串（路径 / 技术串）可任意断开
+  assert.match(lead, /display:\s*-webkit-box/, '超长文案两行省略需要 display:-webkit-box');
+  assert.match(
+    lead,
+    /-webkit-box-orient:\s*vertical/,
+    '缺 -webkit-box-orient:vertical，行数截断不生效',
+  );
+  assert.match(lead, /-webkit-line-clamp:\s*2/, '超长文案须允许两行再省略（IR2-E-01）');
+  assert.match(lead, /overflow:\s*hidden/, '缺 overflow:hidden，第三行会露出来');
+  assert.match(lead, /overflow-wrap:\s*anywhere/, '长路径 / 技术串须可任意断开，不撑出卡片');
+  assert.doesNotMatch(lead, /white-space:\s*nowrap/, '文案不得 nowrap——那会退回单行截断');
+
+  // 折到第二行的按钮行靠右（§5.2「右三按钮」）；同一行时文案已撑满，margin-left:auto 为 0
+  assert.match(rule('.status-hero > .btn-row'), /margin-left:\s*auto/, '按钮行折到第二行时应靠右');
 });
 
 test('IR-H-03：toast 正文允许任意位置折行，不许无空格长串（备份路径）横向溢出压住撤销键', () => {
