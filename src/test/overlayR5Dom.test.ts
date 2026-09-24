@@ -521,6 +521,95 @@ test('r5 悬浮层：面板显隐 / 告警出口 / 战棋头部等入口接线',
         },
       );
 
+      await t.test(
+        'IR-F-21：奥秘候选行专家面板与普通模式浮窗同一套构建（触发 chip / 仅手动 / 条件型 / 已确认行说明逐项一致）',
+        async () => {
+          const secrets = {
+            count: 1,
+            known: [{ cardId: 'EX1_611', name: '冰冻陷阱', cost: 2 }],
+            candidates: [
+              {
+                cardId: 'EX1_287',
+                name: '法术反制',
+                cost: 3,
+                possible: true,
+                triggers: ['SPELL_PLAYED'],
+              },
+              {
+                cardId: 'EX1_294',
+                name: '镜像实体',
+                cost: 3,
+                possible: true,
+                triggers: ['MINION_PLAYED'],
+                conditional: true,
+              },
+              {
+                cardId: 'EX1_289',
+                name: '寒冰护体',
+                cost: 3,
+                possible: false,
+                manual: true,
+                manualOnly: true,
+              },
+            ],
+          };
+          // 换一个本局键：专家档新一局全展开（奥秘助手不被上一局的折叠态压住）
+          const at = MATCH_AT + 1_800_000;
+          const signature = (row: Element): Record<string, unknown> => ({
+            id: row.getAttribute('data-card-id'),
+            cls: row.className.split(/\s+/).filter(Boolean).sort().join(' '),
+            trigs: row.querySelector('.secret-trigs')?.outerHTML ?? '',
+            marks: [...row.querySelectorAll('.marks svg use')].map((u) => u.getAttribute('href')),
+            tip: row.getAttribute('data-tip') ?? '',
+            role: row.getAttribute('role'),
+          });
+          await host.push(() =>
+            constructed({
+              settings: { uiMode: 'expert' },
+              game: { matchStartedAt: at },
+              extra: { secrets } as Partial<AppState>,
+            }),
+          );
+          const panelRows = [...document.querySelectorAll('#opp-body .secret-block .secret-row')];
+          assert.equal(panelRows.length, 4, '前置：专家面板奥秘助手 1 行已确认 + 3 行候选');
+          await host.push(() =>
+            constructed({ game: { matchStartedAt: at }, extra: { secrets } as Partial<AppState> }),
+          );
+          assert.equal(hidden('#secret-cands'), false, '前置：普通模式贴屏奥秘浮窗在屏上');
+          const floatRows = [...document.querySelectorAll('#secret-cands .secret-row')];
+          assert.equal(floatRows.length, 4);
+          // 浮窗此前没有触发 chip、没有「仅手动」态、已确认行没有说明——两份实现已经漂移
+          assert.ok(
+            floatRows[1]!.querySelector('.secret-trigs .secret-trig'),
+            '浮窗候选行没有触发 chip',
+          );
+          assert.deepEqual(
+            floatRows.map(signature),
+            panelRows.map(signature),
+            '浮窗行与专家面板行构建不一致',
+          );
+          // 浮窗指纹含触发 / 条件 / 仅手动：只改触发条件也要重建
+          const changed = {
+            ...secrets,
+            candidates: [
+              { ...secrets.candidates[0]!, triggers: ['CARD_PLAYED'] },
+              ...secrets.candidates.slice(1),
+            ],
+          };
+          await host.push(() =>
+            constructed({
+              game: { matchStartedAt: at },
+              extra: { secrets: changed } as Partial<AppState>,
+            }),
+          );
+          const trig = document.querySelector(
+            '#secret-cands .secret-row[data-card-id="EX1_287"] .secret-trig',
+          );
+          assert.equal(trig?.textContent, ZH['secretTrig.CARD_PLAYED'], '只改触发条件时浮窗没重建');
+          await host.push(() => constructed());
+        },
+      );
+
       assert.deepEqual(host.errors, [], `入口报错：\n${host.errors.join('\n')}`);
     } finally {
       host.dispose();
