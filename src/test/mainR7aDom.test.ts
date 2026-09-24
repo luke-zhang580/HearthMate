@@ -74,6 +74,21 @@ async function bootMain(ctx: DomContext, initial: AppState): Promise<Harness> {
   };
 }
 
+/** 行上的修复动作按钮文案 */
+function rowActs(h: Harness, valueSel: string): string[] {
+  const row = h.el(valueSel).closest('.kv');
+  return [...(row?.querySelectorAll('.kv-act button') ?? [])].map((b) =>
+    (b.textContent ?? '').trim(),
+  );
+}
+
+/** 点行上的第 i 个修复动作 */
+function clickRowAct(h: Harness, valueSel: string, i = 0): void {
+  const btn = h.el(valueSel).closest('.kv')?.querySelectorAll('.kv-act button')[i];
+  assert.ok(btn, `${valueSel} 行没有第 ${i + 1} 个动作`);
+  (btn as unknown as HTMLElement).click();
+}
+
 test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 引导 / 数据与备份 / 模式开关 / 托盘提示', async (t) => {
   await withDom(hostBodyHtml('index'), async (ctx) => {
     const h = await bootMain(ctx, baseState());
@@ -146,6 +161,94 @@ test('主窗 r7-ui-a：热键确认 / 导入反馈 / 状态页判级与动作 / 
         );
         h.el('#clipboard-dismiss').click();
         h.bridge.reply('importDeck', () => Promise.resolve({ ok: true, error: null }));
+        h.ctx.document
+          .querySelectorAll('#toast-host .toast')
+          .forEach((n) => (n as unknown as HTMLElement).remove());
+      },
+    );
+
+    await t.test(
+      'IR2-G-14：状态页 err 行都有修复动作；「了解原因」不复述行内；OBS 没连上不叫人去填密码',
+      async () => {
+        h.show(
+          baseState({
+            settings: { obsEnabled: true, twitchEnabled: true, httpOverlayEnabled: true },
+            hs: {
+              autoLaunchError: 'registry write denied',
+              pendingMatchWrites: { retrying: 2, failed: 1, spillError: 'EACCES' },
+              twitchAuthError: 'Login authentication failed',
+              httpOverlayReady: false,
+              obsConnected: false,
+              loopHealth: { restarts: 3, loops: [] },
+              logIngestError: 'catch-up degraded',
+            },
+            cardsDb: { status: 'error', error: 'bad json' },
+            game: { localUnresolved: true },
+          }),
+        );
+        // 审阅列出的无动作 err 行：每行至少一个去向
+        assert.deepEqual(rowActs(h, '#st-autolaunch'), [ZH['act.goSettings']]);
+        assert.deepEqual(rowActs(h, '#st-pending-matches'), [ZH['act.openDataDir']]);
+        assert.deepEqual(rowActs(h, '#st-twitch'), [ZH['act.goSettings']]);
+        assert.deepEqual(rowActs(h, '#st-http-overlay'), [ZH['act.goSettings']]);
+        assert.deepEqual(rowActs(h, '#st-cards'), [ZH['act.retry']]);
+        assert.deepEqual(rowActs(h, '#st-ingest'), [ZH['btn.exportDiagnostics']]);
+        assert.deepEqual(rowActs(h, '#st-loops'), [ZH['btn.exportDiagnostics']]);
+        // OBS 只是没连上：看地址，不是去填密码
+        assert.deepEqual(rowActs(h, '#st-obs'), [ZH['act.checkObsAddress']]);
+
+        // 动作真的有去处
+        clickRowAct(h, '#st-pending-matches');
+        await flush();
+        assert.deepEqual(h.bridge.argsOf('openAppDir').at(-1), ['data']);
+        clickRowAct(h, '#st-loops');
+        await flush();
+        assert.equal(h.bridge.argsOf('exportDiagnostics').length >= 1, true, '导出键没导出');
+        const refreshes = h.bridge.argsOf('refreshCards').length;
+        clickRowAct(h, '#st-cards');
+        await flush();
+        assert.equal(h.bridge.argsOf('refreshCards').length, refreshes + 1);
+
+        // 「了解原因」给的是原因与去向，不是把行内那句再弹一遍
+        clickRowAct(h, '#st-local-unresolved');
+        const why = h.toasts().at(-1) ?? '';
+        assert.notEqual(
+          why,
+          h.text('#st-local-unresolved'),
+          '「了解原因」弹出与行内一字不差的句子',
+        );
+        assert.equal(why, ZH['status.localUnresolved.why']);
+
+        // IR2-E-27：第一条 err 行没有对应设置行（日志摄入）时，结论条不补「去设置」
+        h.show(baseState({ hs: { logIngestError: 'catch-up degraded' } }));
+        const hero = [...h.ctx.document.querySelectorAll('.status-hero > .btn-row > button')].map(
+          (b) => (b.textContent ?? '').trim(),
+        );
+        assert.ok(!hero.includes(ZH['act.goSettings']!), `结论条仍补了「去设置」：${hero}`);
+        assert.equal(hero[0], ZH['btn.exportDiagnostics'], '结论条应复用该行的「导出诊断包」');
+
+        // OBS 认证失败才「去填密码」；地址被拒去开远程开关
+        h.show(
+          baseState({
+            settings: { obsEnabled: true },
+            hs: { obsAuthError: 'auth', obsConnected: false },
+          }),
+        );
+        assert.deepEqual(rowActs(h, '#st-obs'), [ZH['act.fillPassword']]);
+        h.show(
+          baseState({
+            settings: { obsEnabled: true },
+            hs: { obsRemoteBlocked: true, obsConnected: false },
+          }),
+        );
+        assert.deepEqual(rowActs(h, '#st-obs'), [ZH['act.goSettings']]);
+        clickRowAct(h, '#st-obs');
+        await flush();
+        assert.ok(h.el('#tab-settings').classList.contains('active'));
+        h.tab('status');
+        h.show(baseState({ settings: { obsEnabled: true }, hs: { obsConnected: true } }));
+        assert.deepEqual(rowActs(h, '#st-obs'), [], '连上了就不给动作');
+        h.show(baseState());
         h.ctx.document
           .querySelectorAll('#toast-host .toast')
           .forEach((n) => (n as unknown as HTMLElement).remove());

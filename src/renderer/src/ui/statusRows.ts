@@ -103,6 +103,8 @@ export function renderLoopHealthRow(
   write: StatusRowWriter,
   i18n: Pick<StatusRowsI18n, 't' | 'fmt' | 'fmtPlural'>,
   input: { restarts: number },
+  /** 行尾动作：文案叫人「反复出现请导出诊断包反馈」，就给导出键（IR2-G-14） */
+  act?: StatusRowAct | null,
 ): void {
   const row = document.querySelector('#st-loops-row');
   if (!(input.restarts > 0)) {
@@ -111,7 +113,7 @@ export function renderLoopHealthRow(
   }
   row?.classList.remove('hidden');
   // 走复数（D1-10）：英文此前读作「restarted 1 times」
-  write('#st-loops', i18n.fmtPlural('status.loopRestarts', input.restarts), 'warn');
+  write('#st-loops', i18n.fmtPlural('status.loopRestarts', input.restarts), 'warn', act ?? null);
 }
 
 /** `HsVM.netHealth` 里状态页要用的两项（WP-4F / F1-08） */

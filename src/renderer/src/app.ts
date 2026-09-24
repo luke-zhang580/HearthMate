@@ -679,7 +679,7 @@ const HERO_STATIC_IDS: readonly string[] = [
 ];
 const HERO_MAX_ACTIONS = 3;
 
-/** err 行 → 「去设置」落到哪一行；没登记的只切到设置页 */
+/** err 行 → 「去设置」落到哪一行；没登记的（没有设置项可改）结论条不补「去设置」（IR2-E-27） */
 const ERR_SETTING_ANCHOR: Readonly<Record<string, string>> = {
   'st-hspath': 'set-hspath',
   'st-hotkey': 'set-hotkey',
@@ -697,7 +697,8 @@ const ERR_SETTING_ANCHOR: Readonly<Record<string, string>> = {
 
 /**
  * 结论条的主动作：最多 3 个，其余进「更多」（D2-30 #7）。
- * err 态：先放第一条 err 行自己的修复动作（行上已有的 act 复用，IR-H-07），再固定带「去设置」，
+ * err 态：先放第一条 err 行自己的修复动作（行上已有的 act 复用，IR-H-07），该行在
+ * ERR_SETTING_ANCHOR 里登记了设置行时再带「去设置」（IR2-E-27），
  * 剩下的名额才轮到常驻三颗；ok / warn 态就是常驻三颗。
  */
 function layoutHeroActions(health: HealthCounts): void {
@@ -710,8 +711,10 @@ function layoutHeroActions(health: HealthCounts): void {
   if (health.err) {
     const first = health.firstErr;
     const acts: KvAct[] = [...(first ? (rowActs.get(first.id) ?? []) : [])];
-    if (!acts.some((a) => a.labelKey === 'act.goSettings')) {
-      const anchor = first ? ERR_SETTING_ANCHOR[first.id] : undefined;
+    // 只有登记了对应设置行的错误才补「去设置」（IR2-E-27）：日志摄入、存档、追踪线程这类
+    // 没有设置项可改的错误，此前补一颗只会跳到设置页顶
+    const anchor = first ? ERR_SETTING_ANCHOR[first.id] : undefined;
+    if (anchor && !acts.some((a) => a.labelKey === 'act.goSettings')) {
       acts.push({ labelKey: 'act.goSettings', run: () => deepLink('settings', anchor) });
     }
     acts.forEach((act, i) => {
@@ -730,8 +733,9 @@ function layoutHeroActions(health: HealthCounts): void {
     btn.classList.toggle('item', inMenu);
     if (inMenu) btn.setAttribute('role', 'menuitem');
     else btn.removeAttribute('role');
-    // err 态的主按钮是修复动作：预览退回次要样式，免得同一行两颗 primary
-    if (health.err && !btn.dataset.heroFix && btn.classList.contains('primary')) {
+    // err 态的主按钮是修复动作：预览退回次要样式，免得同一行两颗 primary；
+    // 没有修复动作可放（IR2-E-27 不再硬补「去设置」）时预览照旧是主按钮
+    if (health.err && fixes.length && !btn.dataset.heroFix && btn.classList.contains('primary')) {
       btn.classList.remove('primary');
       btn.classList.add('secondary');
     }
@@ -1217,6 +1221,21 @@ function renderOverlaySwitchRow(setV: StatusRowSetter): void {
   });
 }
 
+/**
+ * OBS 行的修复动作（N14 + IR2-G-14）：只有密钥 / 认证问题才「去填密码」；地址被拒去开
+ * 「允许连接非本机 OBS 地址」那一行；只是没连上（OBS 没开 / 地址不对）去看地址。
+ * 此前后两种也给「去填密码」，跳到一个本来就填对了的密码框。
+ */
+function obsRowAct(hs: AppState['hs']): KvAct | null {
+  if (hs.obsSecretIssue || hs.obsAuthError)
+    return { labelKey: 'act.fillPassword', run: () => deepLink('settings', 'set-obs-password') };
+  if (hs.obsRemoteBlocked)
+    return { labelKey: 'act.goSettings', run: () => deepLink('settings', 'set-obs-allow-remote') };
+  if (!hs.obsConnected)
+    return { labelKey: 'act.checkObsAddress', run: () => deepLink('settings', 'set-obs-url') };
+  return null;
+}
+
 /** 字节 → MB（一位小数）：追赶进度行用 */
 function mbText(bytes: number): string {
   return (Math.max(0, bytes) / (1024 * 1024)).toFixed(1);
@@ -1418,7 +1437,11 @@ function renderStatus(): void {
   } else if (db.status === 'downloading')
     setV('#st-cards', cardsDownloadingText(db, state.lang, t, fmt), 'warn');
   else if (db.status === 'error')
-    setV('#st-cards', fmt('cards.error', { err: db.error ?? '?' }), 'err');
+    // 首启第 3 步同一错误有「重试」，状态行此前没有（IR2-G-14）
+    setV('#st-cards', fmt('cards.error', { err: db.error ?? '?' }), 'err', {
+      labelKey: 'act.retry',
+      run: runRefreshCards,
+    });
   else setV('#st-cards', t('cards.idle'));
 
   const relatedRow = $('#st-related-row');
@@ -1470,10 +1493,7 @@ function renderStatus(): void {
           : hs.obsConnected
             ? 'ok'
             : 'warn',
-      // N14「OBS 断开 / 认证失败」→ 深链设置页 OBS 密码行
-      hs.obsConnected && !hs.obsSecretIssue && !hs.obsAuthError && !hs.obsRemoteBlocked
-        ? null
-        : { labelKey: 'act.fillPassword', run: () => deepLink('settings', 'set-obs-password') },
+      obsRowAct(hs),
     );
   } else {
     // 可选集成统一口径（R-22）：关闭即整行隐藏，与 Twitch / HTTP / 侧车一致
@@ -1484,10 +1504,11 @@ function renderStatus(): void {
   const localUnresolvedRow = $('#st-local-unresolved-row');
   if (state.game.localUnresolved) {
     localUnresolvedRow.classList.remove('hidden');
-    // N14「本地玩家未识别」= unknown（不是 warn），动作是「了解原因」
+    // N14「本地玩家未识别」= unknown（不是 warn），动作是「了解原因」——给的是原因与去向，
+    // 不是把行内那句原样再弹一遍（IR2-G-14）
     setV('#st-local-unresolved', t('overlay.localUnresolved'), 'unknown', {
       labelKey: 'act.why',
-      run: () => toast('unknown', t('overlay.localUnresolved')),
+      run: () => toast('unknown', t('status.localUnresolved.why')),
     });
   } else {
     localUnresolvedRow.classList.add('hidden');
@@ -1525,6 +1546,10 @@ function renderStatus(): void {
                 ? t('status.twitch.connected')
                 : t('status.twitch.disconnected'),
       hs.twitchSecretIssue || hs.twitchAuthError ? 'err' : hs.twitchConnected ? 'ok' : 'warn',
+      // 登录失败 / 令牌读不出：去重填令牌（IR2-G-14：此前 err 行没有任何去向）
+      hs.twitchSecretIssue || hs.twitchAuthError
+        ? { labelKey: 'act.goSettings', run: () => deepLink('settings', 'set-twitch-oauth') }
+        : null,
     );
   } else {
     twitchRow.classList.add('hidden');
@@ -1534,7 +1559,11 @@ function renderStatus(): void {
   if (state.settings.httpOverlayEnabled) {
     httpRow.classList.remove('hidden');
     if (!hs.httpOverlayReady) {
-      setV('#st-http-overlay', t('status.httpOverlay.failed'), 'err');
+      // 启动失败多半是端口被占：去端口那一行（IR2-G-14）
+      setV('#st-http-overlay', t('status.httpOverlay.failed'), 'err', {
+        labelKey: 'act.goSettings',
+        run: () => deepLink('settings', 'set-http-overlay-port'),
+      });
     } else if (httpOverlayUrl) {
       setV('#st-http-overlay', maskedHttpOverlayUrl(httpOverlayUrl), 'ok');
     } else {
@@ -1579,7 +1608,11 @@ function renderStatus(): void {
   const autoLaunchRow = $('#st-autolaunch-row');
   if (hs.autoLaunchError) {
     autoLaunchRow.classList.remove('hidden');
-    setV('#st-autolaunch', t('status.autoLaunchFailed'), 'err');
+    // 文案说「可重试或改用手动方式」：去开关那一行重试（IR2-G-14）
+    setV('#st-autolaunch', t('status.autoLaunchFailed'), 'err', {
+      labelKey: 'act.goSettings',
+      run: () => deepLink('settings', 'set-autolaunch'),
+    });
   } else {
     autoLaunchRow.classList.add('hidden');
   }
@@ -1587,7 +1620,11 @@ function renderStatus(): void {
   const httpTokenRow = $('#st-http-token-row');
   if (hs.httpOverlayTokenReset) {
     httpTokenRow.classList.remove('hidden');
-    setV('#st-http-token', t('status.httpOverlay.tokenReset'), 'err');
+    // 旧地址已失效：去浏览器源那一行复制新地址（IR2-G-14）
+    setV('#st-http-token', t('status.httpOverlay.tokenReset'), 'err', {
+      labelKey: 'act.goSettings',
+      run: () => deepLink('settings', 'set-http-overlay'),
+    });
   } else {
     httpTokenRow.classList.add('hidden');
   }
@@ -1601,12 +1638,19 @@ function renderStatus(): void {
   ingestRow.classList.toggle('hidden', !ingest);
   if (ingest) {
     const shown = fmt('status.logIngestError', { err: ingest });
-    setV('#st-ingest', shown, 'err');
+    // 没有可改的设置项，能做的是导出诊断包反馈（IR2-G-14 / IR2-E-27）
+    setV('#st-ingest', shown, 'err', DIAGNOSTICS_ACT);
     setTip($('#st-ingest'), ingestTip(shown, hs));
   }
 
   // 常驻循环 panic 后被重启过（AR-05）：重启过才显示行，次数即诊断信息
-  renderLoopHealthRow(setV, { t, fmt, fmtPlural }, { restarts: hs.loopHealth?.restarts ?? 0 });
+  // 文案叫人「反复出现请导出诊断包反馈」，行上就给导出键（IR2-G-14）
+  renderLoopHealthRow(
+    setV,
+    { t, fmt, fmtPlural },
+    { restarts: hs.loopHealth?.restarts ?? 0 },
+    DIAGNOSTICS_ACT,
+  );
 
   // 离线快照模式 / 国服官网卡库兜底不可用（WP-4F / F1-08）：出事才显示行
   const net = hs.netHealth;
@@ -1637,6 +1681,8 @@ function renderStatus(): void {
         ? `${detail}; ${fmt('status.pendingMatchesSpillError', { err: pendingMatches.spillError })}`
         : detail,
       pendingMatches.failed || pendingMatches.spillError ? 'err' : 'warn',
+      // 文案指向 pending-matches.json：给打开数据目录的键（IR2-G-14）
+      { labelKey: 'act.openDataDir', run: () => void openDataDirectory() },
     );
   } else {
     pendingMatchesRow.classList.add('hidden');
@@ -2101,6 +2147,42 @@ function flashStatusButton(btn: HTMLElement, message: string): void {
   );
 }
 
+/** 打开数据目录（pending-matches.json 等所在的 userData；「关于」页同一条 IPC） */
+async function openDataDirectory(): Promise<void> {
+  let error = '';
+  try {
+    const res = await api.openAppDir('data');
+    if (!res.ok) error = tOr('status.openDataDirFailed', 'Could not open the data folder');
+  } catch (err) {
+    error = errorText(err);
+  }
+  if (error) statusFail(null, error);
+}
+
+/** 导出诊断包（M1）：成功给出落地目录，失败走同一条 toast 通道；结论条按钮与状态行动作共用 */
+async function runExportDiagnostics(btn?: HTMLButtonElement | null): Promise<void> {
+  const button =
+    btn ?? (document.getElementById('btn-export-diagnostics') as HTMLButtonElement | null);
+  await withButtonLoading(button, async () => {
+    let error = '';
+    try {
+      const res = await api.exportDiagnostics();
+      if (res.ok && res.path) toast('ok', fmt('status.diagnosticsSaved', { path: res.path }));
+      else if (res.error !== 'cancel')
+        error = tOr('status.diagnosticsFailed', 'Could not export diagnostics');
+    } catch (err) {
+      error = errorText(err);
+    }
+    if (error) statusFail(button, error);
+  });
+}
+
+/** 「反复出现请导出诊断包反馈」一类行的动作（IR2-G-14） */
+const DIAGNOSTICS_ACT: KvAct = {
+  labelKey: 'btn.exportDiagnostics',
+  run: () => void runExportDiagnostics(),
+};
+
 async function openBackupsDirectory(button?: HTMLElement): Promise<void> {
   let error = '';
   try {
@@ -2136,20 +2218,7 @@ function bindStatusEvents(): void {
   });
   // 导出诊断包（M1）：成功给出落地目录，失败走同一条 toast 通道
   const diagBtn = document.getElementById('btn-export-diagnostics') as HTMLButtonElement | null;
-  onAsync(diagBtn, 'click', async () => {
-    await withButtonLoading(diagBtn, async () => {
-      let error = '';
-      try {
-        const res = await api.exportDiagnostics();
-        if (res.ok && res.path) toast('ok', fmt('status.diagnosticsSaved', { path: res.path }));
-        else if (res.error !== 'cancel')
-          error = tOr('status.diagnosticsFailed', 'Could not export diagnostics');
-      } catch (err) {
-        error = errorText(err);
-      }
-      if (error) statusFail(diagBtn, error);
-    });
-  });
+  onAsync(diagBtn, 'click', () => runExportDiagnostics(diagBtn));
   // 从备份恢复（M8 / CR-44）：主进程只暂存备份并写标记，随即自动重启；
   // 下次启动在任何 store 打开前换入（内存旧态的退出 flush 不会盖掉恢复结果）
   const restoreBtn = document.getElementById('btn-restore-data') as HTMLButtonElement | null;

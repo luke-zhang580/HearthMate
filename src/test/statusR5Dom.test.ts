@@ -122,43 +122,50 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
     );
 
     await t.test(
-      '拍板 D2-30 #7：错误态固定带「去设置」，复用第一条 err 行的修复动作，主动作仍不超过 3 个',
+      '拍板 D2-30 #7 + IR2-E-27：错误态复用第一条 err 行的修复动作，登记了设置行的才带「去设置」，主动作仍不超过 3 个',
       async () => {
-        // 独占全屏：该行没有自带动作 →「去设置」打头，其余名额给预览 / 刷新
+        // 独占全屏：该行没有自带动作、也没有可改的设置项（IR2-E-27）→ 不补「去设置」，结论条就是常驻三颗
         h.show(baseState({ hs: { hsWindow: { ...fullscreenWin } } }));
         let main = heroMain(h);
-        assert.equal(main.length, 3);
-        assert.equal(label(main[0]!), ZH['act.goSettings'], '错误态缺「去设置」');
+        assert.ok(h.el('.status-hero').classList.contains('err'), '前提：结论条是 err 态');
+        assert.deepEqual(
+          main.map((b) => b.id),
+          ['btn-preview', 'btn-refresh-cards', 'btn-open-logs'],
+          '没有设置项可改的错误不该补一颗只跳到设置页顶的「去设置」',
+        );
+        assert.ok(!main.some((b) => label(b) === ZH['act.goSettings']));
+        assert.ok(
+          h.el('#btn-preview').classList.contains('primary'),
+          '没有修复动作时预览仍是主按钮（同一行至少一颗 primary）',
+        );
+
+        // 日志配置写失败：行上两个动作（重试 / 复制配置），没有对应设置行 → 不补「去设置」，第三个名额给预览
+        h.show(baseState({ hs: { logConfigError: 'EPERM' } }));
+        main = heroMain(h);
+        assert.deepEqual(main.slice(0, 2).map(label), [ZH['act.retry'], ZH['act.copyConfig']]);
+        assert.equal(main[2]!.id, 'btn-preview');
+        assert.ok(!main.some((b) => label(b) === ZH['act.goSettings']));
         assert.ok(main[0]!.classList.contains('primary'), '错误态的主按钮应是修复动作');
         assert.equal(
           main.filter((b) => b.classList.contains('primary')).length,
           1,
           '同一行出现两颗 primary',
         );
+        assert.equal(heroMenu(h).length, 5);
         assert.ok(
           heroMenu(h).some((b) => b.id === 'btn-open-logs'),
           '挤出去的按钮应进「更多」',
         );
-        main[0]!.click();
-        await flush();
-        assert.ok(h.el('#tab-settings').classList.contains('active'), '「去设置」没切到设置页');
-        (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
 
-        // 日志配置写失败：行上两个动作（重试 / 复制配置）+ 去设置 = 3，常驻按钮全进「更多」
-        h.show(baseState({ hs: { logConfigError: 'EPERM' } }));
-        main = heroMain(h);
-        assert.deepEqual(main.map(label), [
-          ZH['act.retry'],
-          ZH['act.copyConfig'],
-          ZH['act.goSettings'],
-        ]);
-        assert.equal(heroMenu(h).length, 6);
-
-        // 安装目录未找到：行上「手动指定」+「去设置」+ 预览
+        // 安装目录未找到：行上「手动指定」+「去设置」（登记了 set-hspath）+ 预览
         h.show(baseState({ hs: { hsPath: undefined } }));
         main = heroMain(h);
         assert.deepEqual(main.slice(0, 2).map(label), [ZH['act.manualPath'], ZH['act.goSettings']]);
         assert.equal(main.length, 3);
+        main[1]!.click();
+        await flush();
+        assert.ok(h.el('#tab-settings').classList.contains('active'), '「去设置」没切到设置页');
+        (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
         h.show(baseState());
         assert.deepEqual(
           heroMain(h).map((b) => b.id),
