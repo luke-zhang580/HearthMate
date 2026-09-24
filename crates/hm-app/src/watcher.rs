@@ -1429,7 +1429,7 @@ fn first_timed_line_after<R: std::io::Read + std::io::Seek>(
     parts.pop();
     if parts
         .first()
-        .is_some_and(|half| tail::SPECTATE_MARKS.iter().any(|m| half.contains(m)))
+        .is_some_and(|half| tail::SPECTATE_MARKS.iter().any(|m| half.contains(*m)))
     {
         return Ok(None);
     }
