@@ -317,6 +317,54 @@ html[data-base='light'],
 html[data-base='light'] body {
   color-scheme: light;
 }
+/* 悬浮层 / 独立面板窗：压在**面板面**上的薄叠加层、单色图标、光晕按面板面的明暗取（IR2-F-01）。
+   data-base 看的是主窗底色（shared/skin.resolvedSurfaceTone），面板面是 overlay.surfaceRgb，两者可以不同档：
+   · 石板等深面板预设 + 浅色基底（普通模式「外观 · 浅色」、跟随系统 + 系统浅色）：data-base=light 而面板仍深，
+     上面 B 段的深色标记 #3a3f52 压深面板 1.5–1.8:1（奥秘触发标签、手牌标记图标）→ 回深色值（= A 段）；
+   · 象牙 + 深色基底（跟随系统 + 系统深色）：data-base 不挂而面板仍浅 → 取浅色值（= B 段）。
+   判据与卡名底片同源：宿主注入器按面板面写 html[data-tile-tone]（shared/skin.tileSurfaceTone）。
+   只列不进皮肤内联表的令牌（其余由 skinToCssVars 按面板面算好写在 <html> 行内）；两块的值与 A / B 段
+   逐字相同，overlayPanelToneSkin.test 锁着。 */
+html[data-host='overlay']:not([data-tile-tone='light']) {
+  --hm-surface-1: rgba(255, 255, 255, 0.045);
+  --hm-surface-hover: rgba(255, 255, 255, 0.08);
+  --hm-surface-active: rgba(255, 255, 255, 0.12);
+  --hm-surface-3: rgba(0, 0, 0, 0.28);
+  --hm-scroll-thumb: rgba(255, 255, 255, 0.22);
+  --hm-skel: rgba(255, 255, 255, 0.06);
+  --hm-grid: rgba(255, 255, 255, 0.06);
+  --hm-track: rgba(255, 255, 255, 0.08);
+  --hm-on-tile-halo: rgba(0, 0, 0, 0.85);
+  --hm-text-halo: 0 0 2px rgba(0, 0, 0, 0.9), 0 0 4px rgba(0, 0, 0, 0.55);
+  --hm-mark: #cfd8ff;
+  --hm-tone-resource: #64d2ff;
+  --hm-tie: #8e8e93;
+  --hm-tie-text: #a1a1a6;
+}
+html[data-host='overlay'][data-tile-tone='light'] {
+  --hm-surface-1: rgba(0, 0, 0, 0.035);
+  --hm-surface-hover: rgba(0, 0, 0, 0.06);
+  --hm-surface-active: rgba(0, 0, 0, 0.09);
+  --hm-surface-3: rgba(0, 0, 0, 0.05);
+  --hm-scroll-thumb: rgba(0, 0, 0, 0.22);
+  --hm-skel: rgba(0, 0, 0, 0.07);
+  --hm-grid: rgba(0, 0, 0, 0.07);
+  --hm-track: rgba(0, 0, 0, 0.08);
+  --hm-on-tile-halo: rgba(255, 255, 255, 0.92);
+  --hm-text-halo: 0 0 2px rgba(255, 255, 255, 0.95), 0 0 4px rgba(255, 255, 255, 0.6);
+  --hm-mark: #3a3f52;
+  --hm-tone-resource: #1f7fa8;
+  --hm-tie: #6b6b70;
+  --hm-tie-text: #54545a;
+}
+html[data-host='overlay']:not([data-tile-tone='light']),
+html[data-host='overlay']:not([data-tile-tone='light']) body {
+  color-scheme: dark;
+}
+html[data-host='overlay'][data-tile-tone='light'],
+html[data-host='overlay'][data-tile-tone='light'] body {
+  color-scheme: light;
+}
 
 /* ---------------------------------------------------------------------
    C 段 · 旧名派生（已清空）
@@ -1424,17 +1472,36 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
 .match-timeline-play.current {
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
 }
-.row.depleted,
+/* 通道 ④ 主窗卡组行（main.css `.deck-row.depleted` 同值；主窗不在 IR2-F-08 范围） */
 .hm-cardrow.depleted {
   opacity: 0.5;
-} /* 通道 ④ */
+}
+/* 通道 ④ 悬浮层（IR2-F-08）：已用尽 / 已排除要一眼看出「淡了一档」，但卡名、宝石数字、剩余张数、
+   触发标签仍要 ≥3:1。此前整行 .5（已排除 .32）再叠三级字，合成后卡名 2.0–2.2、浅色宝石数字 1.1、
+   奥秘已排除行 1.5–2.9，全主题读不出。现在整行只淡到 .8，其余层级交给行内各自负责：
+   · 卡图：.shade 底下垫一层 .5 面板面色，原画淡出但认得出是哪张；
+   · 宝石：换成无稀有度的灰宝石（数字仍白字）——稀有度色本身就是「还抽得到」的信号；
+   · 卡名三级字 + 删除线（奥秘已排除行的触发标签同样降到三级字，见 overlay.css）。
+   合成口径（面板底透出黑 / 白游戏画面、卡图黑 / 白两端、面板不透明度出厂值与下限）与门槛
+   （≥3:1，且不高于同位置正常行的 0.8 倍）见 overlayDimRowsContrast.test，全部预设 × 深浅基底 × 两个宿主。 */
+.row.depleted,
+.row.excluded {
+  opacity: 0.8;
+}
+.row.depleted .shade,
+.row.excluded .shade {
+  background-color: rgba(var(--hm-shade-rgb) / 0.5);
+}
+.row.depleted .gem,
+.row.excluded .gem {
+  background: var(--hm-gem-unknown);
+}
 .row.depleted .name,
 .hm-cardrow.depleted .name {
   color: var(--hm-text-3);
   text-decoration: line-through;
 }
 .row.excluded {
-  opacity: 0.32;
   filter: grayscale(1);
 }
 .row.excluded .name {
