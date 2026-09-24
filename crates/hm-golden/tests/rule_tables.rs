@@ -563,3 +563,45 @@ fn gen_pool_filters_are_not_self_contradictory() {
     }
     assert!(bad.is_empty(), "生成池过滤器自相矛盾（IR-A2-01）：{bad:?}");
 }
+
+/// IR-A2-07：生成池分支页签按 `pop.pool_<label>` 取文案——同一张卡的两支同名（`EDR_872`
+/// 生命火花曾两支都叫 `spell`，页签显示两个「法术」）或 label 没有文案（退回原串）都算错。
+#[test]
+fn gen_pool_branch_labels_are_distinct_and_translated() {
+    let set = rules();
+    let locale = |lang: &str| -> serde_json::Value {
+        let path = repo_root().join("locales").join(format!("{lang}.json"));
+        let text = std::fs::read_to_string(&path).expect("读 locales");
+        serde_json::from_str(&text).expect("locales 不是合法 JSON")
+    };
+    let (zh, en) = (locale("zh-CN"), locale("en-US"));
+    let mut problems = Vec::new();
+    let mut branched = 0;
+    for (id, f) in set.gen_pool().rules() {
+        let Some(branches) = f.branches.as_deref() else {
+            continue;
+        };
+        branched += 1;
+        let mut seen = BTreeSet::new();
+        for b in branches {
+            if !seen.insert(b.label.as_str()) {
+                problems.push(format!("{id}：分支 label {} 重复", b.label));
+            }
+            let key = format!("pop.pool_{}", b.label);
+            for (lang, dict) in [("zh-CN", &zh), ("en-US", &en)] {
+                if dict.get(&key).and_then(serde_json::Value::as_str).is_none() {
+                    problems.push(format!("{id}：{lang} 缺文案 {key}"));
+                }
+            }
+        }
+    }
+    assert!(
+        branched >= 5,
+        "带分支的生成池规则只有 {branched} 条，扫描面塌了？"
+    );
+    assert!(
+        problems.is_empty(),
+        "生成池分支页签：\n{}",
+        problems.join("\n")
+    );
+}
