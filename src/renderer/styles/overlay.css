@@ -493,13 +493,19 @@ body.solo-panel .resize-grip {
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
 }
 
+/* 已排除：与 tokens.css `.row.excluded` 同值（IR2-F-08：整行 .8 + 灰度 + 删除线，卡图 / 宝石另压一档） */
 .row.secret-row.excluded {
-  opacity: 0.32;
+  opacity: 0.8;
   filter: grayscale(1);
 }
 
 .row.secret-row.excluded .name {
   text-decoration: line-through;
+}
+
+/* 已排除行的触发标签降到三级字：整行不再压到 .32，单色标记原样留着会比同列未排除的还亮（IR2-F-08） */
+.row.secret-row.excluded .secret-trig {
+  color: var(--hm-text-3);
 }
 
 .row.secret-row.secret-known {
@@ -881,6 +887,12 @@ body.solo-panel .resize-grip {
   font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
   color: var(--hm-text-2);
   font-variant-numeric: tabular-nums;
+  /* IR2-F-09：行尾整组（血量 / 酒馆等级 / 升本回合 / 场均）正落在英雄原画最亮的一段（遮罩右端 .06），
+     场均像素中位 2.1–2.9、最差 1.4。整组垫一块不透光胶囊（同卡牌行 .cnt 的 --hm-chip-bg-strong），
+     场均仍是二级字、升本回合仍是三级字：淡色层级不变，只是不再直接压在原画上 */
+  padding: 1px 5px;
+  border-radius: var(--hm-radius-pill);
+  background: var(--hm-chip-bg-strong);
 }
 
 /* 酒馆等级不是警告：胶囊字走 --hm-text 700（§6.11），不用 warn 色 */
