@@ -103,16 +103,19 @@ function renderBarStats(
 /**
  * 桶直出的横条榜（卡组库对阵分布也用它）：调用方手里已经是 { w, l, tied, total }，
  * 不必先摊成 n 条假记录再数一遍——一套 2000 局的卡组会摊出 2000 个一次性对象。
+ * 缺省按局数降序；`keepOrder` 时照调用方给的键序（归档概览的按月列表按时间排，r6-archive）。
  */
 export function renderBarSummary(
   container: HTMLElement,
   groups: Record<string, MatchSummaryBucket>,
   labelOf: (key: string) => string,
   klassOf?: (key: string) => string | undefined,
+  keepOrder = false,
 ): void {
   if (!container) return;
   container.innerHTML = '';
-  const entries = Object.entries(groups).sort((a, b) => b[1].total - a[1].total);
+  const entries = Object.entries(groups);
+  if (!keepOrder) entries.sort((a, b) => b[1].total - a[1].total);
   if (!entries.length) {
     appendNoStats(container);
     return;

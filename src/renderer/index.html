@@ -3147,6 +3147,18 @@
               </table>
             </div>
           </div>
+          <!-- 归档概览（r6-archive，IR2-D-05 / C2-11）：get-archive-summary 的摘要，只描述归档本身，
+               不随筛选与「含归档」变；没有归档时整卡隐藏。胜率 / 月份 / 按月只算非战棋，战棋只出局数 -->
+          <div id="matches-archive" class="card stats-card matches-archive col-12 hidden">
+            <h2 data-i18n="matches.archive.title"></h2>
+            <p class="hint" data-i18n="matches.archive.hint"></p>
+            <div id="matches-archive-overview" class="bg-overview metric-row"></div>
+            <div id="matches-archive-months-block" class="archive-months-block">
+              <h3 data-i18n="matches.archive.byMonth"></h3>
+              <div id="matches-archive-months" class="bar-stats"></div>
+            </div>
+            <p id="matches-archive-bgonly" class="hint hidden"></p>
+          </div>
           <div class="card col-12" id="matches-table-card">
             <div class="card-tools">
               <h2 data-i18n="matches.title"></h2>
