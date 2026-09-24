@@ -143,10 +143,6 @@ nav {
   .tab > .settings-nav .nav-btn {
     width: auto;
   }
-
-  .tab > .settings-nav .settings-nav-advanced {
-    margin-left: auto;
-  }
 }
 
 /* 窄内容区：padding 收到 16 20，页头不再 sticky（§5.1 / §2.3）。
@@ -1409,7 +1405,7 @@ tr.match-detail-row td {
   min-width: 0;
 }
 
-/* ---------- 开关：HTML 里的轨道是 .switch-knob（tokens.css 走的是 .track） ---------- */
+/* ---------- 开关轨道 .switch-knob：静态 HTML 与 settingsRows 生成行同一套结构（IR-E-22，原 .track 一套已删） ---------- */
 .switch-knob {
   display: block;
   position: absolute;
@@ -2092,21 +2088,6 @@ tr.match-detail-row td {
   font-variant-numeric: tabular-nums;
 }
 
-/* 设置页左导航底部的「高级」开关，与上方分组之间留一条线 */
-.settings-nav-advanced {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 8px;
-  padding: 10px 10px 0;
-  border-top: 1px solid var(--hm-line);
-}
-.settings-nav-advanced .lbl {
-  font: 400 12px/1 var(--hm-font);
-  color: var(--hm-text-2);
-}
-
 /* 搜索脚注：空态 /「另有 N 项在专家模式下 · 切换」。
    普通模式的过滤面只有平铺的 12 行，没有这一行的话搜「备份」「OBS」就是一片空白，
    等于让搜索假装那些设置不存在（由 appSettings.syncFilterNote 填内容）。 */
@@ -2141,13 +2122,27 @@ tr.match-detail-row td {
   background-repeat: no-repeat;
 }
 
-/* 计数器 tone 五小节的行容器：与 .counter-modes 同一套三列栅格 */
+/* 计数器 tone 五小节的行容器：与 .counter-modes 同一套三列栅格（行由 settingsCounters.ts 分进来） */
 .counter-tone-rows {
   display: grid;
   grid-template-columns: 1fr auto auto;
   gap: 4px 10px;
   align-items: center;
   padding: 4px 0 8px;
+}
+
+.counter-tone-rows .cm-row {
+  display: contents;
+}
+
+.counter-tone-rows .cm-label {
+  color: var(--hm-text-2);
+  font: 400 13px/18px var(--hm-font);
+}
+
+.counter-tone-rows select {
+  width: 88px;
+  min-width: 0;
 }
 
 /* 设置页搜索命中高亮：<mark> 的 UA 默认是亮黄底黑字，落在深色面板上极刺眼 */

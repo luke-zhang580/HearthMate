@@ -43,9 +43,9 @@ import {
   SKIN_PRESETS,
 } from '../../shared/skin.js';
 import type { PresetId, SkinIssue, SkinJson, UserSkinPreset } from '../../shared/skin.js';
-import { counterVisSelectValue } from '../../shared/counters.js';
 import { hsPathShapeValid, OVERLAY_LAYOUT_RESET_PATCH } from '../../shared/settingsMeta.js';
 import { fillAllSettingRows } from './settingsRows.js';
+import { counterModeValue, initSettingsCounters, syncCounterModesUi } from './settingsCounters.js';
 import {
   UI_MODE_SHOW_KEYS,
   uiModeCounterModes,
@@ -61,7 +61,6 @@ interface AppSettingsHost {
   setHttpOverlayUrl(url: string | null): void;
   clearHttpOverlayUrlKey(): void;
   maskedHttpOverlayUrl(url: string): string;
-  syncCounterModesUi(s: AppSettings): void;
   replaceState(next: AppState): void;
 }
 
@@ -72,6 +71,8 @@ let settingsChromeReady = false;
 
 export function initAppSettings(h: AppSettingsHost): void {
   ui = h;
+  // 计数器组（IR-E-22：原在 app.ts）走同一座宿主桥
+  initSettingsCounters({ api: h.api });
 }
 
 function setIfIdle(el: HTMLInputElement | HTMLSelectElement, value: string): void {
@@ -251,7 +252,7 @@ export function renderSettings(): void {
 
   // 语言不是 AppSettings 的 data-setting 键，走专用 setLang
   setIfIdle(ui.$('#set-lang') as HTMLSelectElement, s.lang);
-  ui.syncCounterModesUi(s);
+  syncCounterModesUi(s);
   // 更新源未配置时禁用更新检查开关并给出提示（checked 已由声明式回写）
   const updEl = ui.$('#set-updates') as HTMLInputElement;
   const updateSrcOk = !!liveState()!.hs.updateSourceConfigured;
@@ -952,6 +953,8 @@ export function bindPrivacyEvents(): void {
       onStreamerMatchesRollback();
       ui.scheduleRender();
       void maybeRefetchMatches(true);
+      // IR-E-14：此前只把勾取消、什么都不说——开关自己弹回去，用户不知道隐私保护没生效
+      notifyErr(t('settings.streamerMode.enableFailed'), input);
     };
     void ui.api
       .setSetting({ streamerMode: true })
@@ -1338,13 +1341,28 @@ function applyPreset(id: string): void {
 let userSkinPresets: UserSkinPreset[] = [];
 let userSkinPresetsLoaded = false;
 
+/**
+ * 外观组的皮肤 IPC 一律经这里：宿主拒绝（IPC 抛错 / 阻塞体 panic）按失败回 null。
+ * 此前预设选 / 改名 / 删 / 存、选图、导入导出都不接 catch，拒绝经 onAsync 落到全局
+ * unhandledrejection，顶部弹「Unexpected error」致命横幅（IR-E-14）。
+ */
+async function skinCall<T>(run: () => Promise<T>): Promise<T | null> {
+  try {
+    return await run();
+  } catch (err) {
+    console.warn('[settings] skin ipc failed', err);
+    return null;
+  }
+}
+
 async function reloadUserSkinPresets(): Promise<boolean> {
   const list = ui.api.skinPresetList;
   // 测试宿主的假 api 没有这条通道时，保留内置预设而不是让整个设置页报错。
   if (typeof list !== 'function') return false;
-  const res = await list.call(ui.api);
-  if (!res.ok) {
-    notifyErr(tOr('toast.settingFailed', 'Failed to load presets'));
+  const res = await skinCall(() => list.call(ui.api));
+  // 失败文案按动作各一句（IR-E-15：此前一律「设置保存失败」，而这里根本没在保存）
+  if (!res || !res.ok) {
+    notifyErr(t('skin.err.presetLoad'));
     return false;
   }
   userSkinPresets = res.presets;
@@ -1355,9 +1373,9 @@ async function reloadUserSkinPresets(): Promise<boolean> {
 }
 
 async function selectUserSkinPreset(id: string): Promise<void> {
-  const res = await ui.api.skinPresetSelect(id);
-  if (!res.ok) {
-    notifyErr(tOr('toast.settingFailed', 'Failed to select preset'));
+  const res = await skinCall(() => ui.api.skinPresetSelect(id));
+  if (!res || !res.ok) {
+    notifyErr(t('skin.err.presetSelect'));
     return;
   }
   const s = liveState()?.settings;
@@ -1380,9 +1398,9 @@ async function renameUserSkin(preset: UserSkinPreset): Promise<void> {
     maxLength: 64,
   });
   if (!name || name === preset.name) return;
-  const res = await ui.api.skinPresetRename({ id: preset.id, name });
-  if (!res.ok) {
-    notifyErr(tOr('toast.settingFailed', 'Failed to rename preset'));
+  const res = await skinCall(() => ui.api.skinPresetRename({ id: preset.id, name }));
+  if (!res || !res.ok) {
+    notifyErr(t('skin.err.presetRename'));
     return;
   }
   await reloadUserSkinPresets();
@@ -1397,9 +1415,9 @@ async function removeUserSkin(preset: UserSkinPreset): Promise<void> {
     }))
   )
     return;
-  const res = await ui.api.skinPresetDelete(preset.id);
-  if (!res.ok) {
-    notifyErr(tOr('toast.settingFailed', 'Failed to delete preset'));
+  const res = await skinCall(() => ui.api.skinPresetDelete(preset.id));
+  if (!res || !res.ok) {
+    notifyErr(t('skin.err.presetDelete'));
     return;
   }
   await reloadUserSkinPresets();
@@ -1508,8 +1526,7 @@ function syncAppearanceUi(s: AppSettings): void {
   syncSeg(byId('set-skin-base'), s.skinBase);
   syncSeg(byId('set-skin-bg-mode'), s.skinBgMode);
 
-  const hex = byId('skin-bg-hex');
-  if (hex) hex.textContent = s.skinBgColor;
+  syncEffectiveBgColorUi(s);
 
   const thumb = byId('skin-bg-thumb');
   if (thumb) {
@@ -1537,6 +1554,25 @@ function syncAppearanceUi(s: AppSettings): void {
   const json = byId<HTMLTextAreaElement>('set-skin-json');
   if (json && document.activeElement !== json && !settingWrites.pending.has('skinAdvancedJson')) {
     json.value = s.skinAdvancedJson || '{}';
+  }
+}
+
+/**
+ * 「纯色」取色器回显**实际生效**的底色（IR-H-09）：出厂底色与基底明暗相反时 deriveSimple
+ * 让位给基底（D2-01），页面已是浅底，控件却仍回显存盘的 #151517（黑）。让位时取色器与 hex
+ * 改显示生效底色，hex 旁标注「跟随基底」；用户自己挑的底色（不让位）照旧回显存盘值。
+ * 拖动取色器期间（控件持焦）不回写，免得把正在挑的颜色扳回去。
+ */
+function syncEffectiveBgColorUi(s: AppSettings): void {
+  const skin = deriveSimple(skinInput(s));
+  const effective = resolveColor(skin.surface.baseColor, skin.base, s.skinBgColor);
+  const yielded =
+    s.skinBgMode === 'color' && effective.toLowerCase() !== s.skinBgColor.toLowerCase();
+  const input = byId<HTMLInputElement>('set-skin-bg-color');
+  if (input && yielded && document.activeElement !== input) input.value = effective;
+  const hex = byId('skin-bg-hex');
+  if (hex) {
+    hex.textContent = yielded ? fmt('skin.bgFollowsBase', { color: effective }) : s.skinBgColor;
   }
 }
 
@@ -1577,7 +1613,8 @@ function validateAdvanced(save: boolean): boolean {
   if (res.warnings.length) {
     showSkinMsg('warn', fmtPlural('skin.msg.warn', res.warnings.length));
   } else {
-    showSkinMsg('ok', fmt('skin.msg.ok', { n: String(Object.keys(res.tokens).length) }));
+    // 带计数的键走复数（IR-H2-10：英文「Valid · 1 tokens overridden」）
+    showSkinMsg('ok', fmtPlural('skin.msg.ok', Object.keys(res.tokens).length));
   }
   renderSkinNotes(res.warnings, []);
   if (save) {
@@ -1617,14 +1654,16 @@ async function saveCurrentAsPreset(): Promise<void> {
     notifyErr(first ? skinIssueText(first) : tOr('settings.saveFailed', 'Failed to save setting'));
     return;
   }
-  const res = await ui.api.skinPresetSave({
-    ...(selected ? { id: selected.id } : {}),
-    name,
-    json,
-    image: s.skinBgImage,
-  });
-  if (!res.ok) {
-    notifyErr(tOr('settings.saveFailed', 'Failed to save setting'));
+  const res = await skinCall(() =>
+    ui.api.skinPresetSave({
+      ...(selected ? { id: selected.id } : {}),
+      name,
+      json,
+      image: s.skinBgImage,
+    }),
+  );
+  if (!res || !res.ok) {
+    notifyErr(t('skin.err.presetSave'));
     return;
   }
   await reloadUserSkinPresets();
@@ -1671,7 +1710,11 @@ function bindAppearanceEvents(): void {
 
   onAsync(byId('btn-skin-bg-pick'), 'click', async () => {
     const btn = byId<HTMLButtonElement>('btn-skin-bg-pick');
-    const res = await withButtonLoading(btn, () => ui.api.skinPickImage());
+    const res = await withButtonLoading(btn, () => skinCall(() => ui.api.skinPickImage()));
+    if (!res) {
+      notifyErr(skinImageErrText('imageFailed'), btn);
+      return;
+    }
     if (!res.ok) {
       if (res.error !== 'cancel') notifyErr(skinImageErrText(res.error), btn);
       return;
@@ -1683,9 +1726,9 @@ function bindAppearanceEvents(): void {
 
   onAsync(byId('btn-skin-bg-remove'), 'click', async () => {
     const btn = byId<HTMLButtonElement>('btn-skin-bg-remove');
-    const res = await withButtonLoading(btn, () => ui.api.skinRemoveImage());
-    if (!res.ok) {
-      notifyErr(skinImageErrText(res.error ?? 'imageFailed'), btn);
+    const res = await withButtonLoading(btn, () => skinCall(() => ui.api.skinRemoveImage()));
+    if (!res || !res.ok) {
+      notifyErr(skinImageErrText(res?.error ?? 'imageFailed'), btn);
       return;
     }
     const s = liveState()?.settings;
@@ -1718,9 +1761,13 @@ function bindAppearanceEvents(): void {
 
   onAsync(byId('btn-skin-import'), 'click', async () => {
     const btn = byId<HTMLButtonElement>('btn-skin-import');
-    const res = await withButtonLoading(btn, () => ui.api.skinImport());
-    if (!res.ok) {
-      if (res.error !== 'cancel') notifyErr(tOr('toast.settingFailed', 'Import failed'), btn);
+    const res = await withButtonLoading(btn, () => skinCall(() => ui.api.skinImport()));
+    if (!res || !res.ok) {
+      // 宿主给了原因码：`baddata` 是文件本身不对（不是 JSON / 超长 / 结构不对），其余是读文件失败
+      const code = res && !res.ok ? res.error : '';
+      if (code !== 'cancel') {
+        notifyErr(t(code === 'baddata' ? 'skin.err.importBadData' : 'skin.err.import'), btn);
+      }
       return;
     }
     const ta = byId<HTMLTextAreaElement>('set-skin-json');
@@ -1734,10 +1781,15 @@ function bindAppearanceEvents(): void {
     const btn = byId<HTMLButtonElement>('btn-skin-export');
     const skin = effectiveSkin(s);
     const res = await withButtonLoading(btn, () =>
-      ui.api.skinExport({ name: skin.name || s.skinPreset, json: JSON.stringify(skin, null, 2) }),
+      skinCall(() =>
+        ui.api.skinExport({
+          name: skin.name || s.skinPreset,
+          json: JSON.stringify(skin, null, 2),
+        }),
+      ),
     );
-    if (res.ok) toastOk(tOr('toast.exported', 'Exported'));
-    else if (res.error !== 'cancel') notifyErr(tOr('toast.settingFailed', 'Export failed'), btn);
+    if (res && res.ok) toastOk(tOr('toast.exported', 'Exported'));
+    else if (!res || res.error !== 'cancel') notifyErr(t('skin.err.export'), btn);
   });
 
   byId('btn-skin-generate')?.addEventListener('click', () => {
@@ -1861,21 +1913,38 @@ const DEP_RULES: { cls: string; on: (s: AppSettings) => boolean }[] = [
   { cls: 'dep-skin-image', on: (s) => s.skinBgMode === 'image' },
 ];
 
+/**
+ * 依赖联动：一行挂多个依赖类（如回合音量 `dep dep-turn-sound dep-overlay`）时取 AND——
+ * 此前按 DEP_RULES 顺序逐条写，后写覆盖前写（IR-G1c-08）：悬浮层关着、回合提示音开着时
+ * 回合音量被 dep-turn-sound 那条重新启用，键盘仍可改。依赖行套依赖行时内层还要叠外层的结论，
+ * 所以按文档顺序（外层在前）落 DOM，内层最后写、且已把祖先算进去。
+ */
 function syncDepDisabled(s: AppSettings): void {
+  const own = new Map<HTMLElement, boolean>();
   for (const rule of DEP_RULES) {
     const on = rule.on(s);
     document.querySelectorAll<HTMLElement>(`.${rule.cls}`).forEach((row) => {
-      row.classList.toggle('off', !on);
-      row.querySelectorAll<HTMLElement>('input, select, textarea, button').forEach((ctl) => {
-        if (
-          ctl instanceof HTMLInputElement ||
-          ctl instanceof HTMLSelectElement ||
-          ctl instanceof HTMLTextAreaElement ||
-          ctl instanceof HTMLButtonElement
-        ) {
-          ctl.disabled = !on;
-        }
-      });
+      own.set(row, (own.get(row) ?? true) && on);
+    });
+  }
+  const rows = [...own.keys()].sort((a, b) =>
+    a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+  );
+  for (const row of rows) {
+    let on = own.get(row) ?? true;
+    for (let p = row.parentElement; p && on; p = p.parentElement) {
+      if (own.get(p) === false) on = false;
+    }
+    row.classList.toggle('off', !on);
+    row.querySelectorAll<HTMLElement>('input, select, textarea, button').forEach((ctl) => {
+      if (
+        ctl instanceof HTMLInputElement ||
+        ctl instanceof HTMLSelectElement ||
+        ctl instanceof HTMLTextAreaElement ||
+        ctl instanceof HTMLButtonElement
+      ) {
+        ctl.disabled = !on;
+      }
     });
   }
 }
@@ -2148,17 +2217,16 @@ function syncHsPathUi(s: AppSettings): void {
 /* ═══════════════════ 引导小节：界面模式 / 重新显示 / 恢复上次 ═══════════════════ */
 
 /**
- * 模式 → 设置补丁。口径单源在 shared/uiMode.ts —— 引导第 5 步（app.ts）吃的是同一张表，
- * 此前两份各写各的，expert 分支已经分叉（一份保留用户手调的 never，一份全推平）。
+ * 模式 → 设置补丁。口径单源在 shared/uiMode.ts，包装也只此一份（IR-E-22）：引导第 5 步
+ * （app.ts）与设置页开关都调它。此前两处各包一层，一处叠计数器的待确认层、一处不叠——
+ * 这里统一按 settingsCounters.counterModeValue（state ⊕ 待确认层）读。
  */
-function uiModePatch(mode: UiMode): Partial<AppSettings> {
+export function uiModePatch(mode: UiMode): Partial<AppSettings> {
   const s = liveState()?.settings;
   return {
     uiMode: mode,
     ...uiModeShowPatch(mode),
-    counterModes: uiModeCounterModes(mode, (id, side) =>
-      counterVisSelectValue(s?.counterModes?.[id]?.[side] ?? ''),
-    ),
+    counterModes: uiModeCounterModes(mode, (id, side) => counterModeValue(s, id, side)),
   } as Partial<AppSettings>;
 }
 
@@ -2170,7 +2238,7 @@ function writeUiMode(mode: UiMode): void {
   patch.prevSettingsSnapshot = snapshotOf(s, Object.keys(patch), 'mode');
   void writeSettings(patch);
   const next = { ...s, ...patch } as AppSettings;
-  ui.syncCounterModesUi(next);
+  syncCounterModesUi(next);
   // 切模式立刻重排成对应形态，不等 IPC 往返；写失败时下一轮 renderSettings 会按真实 state 扳回来
   applyUiModeLayout(next);
 }
@@ -2226,9 +2294,12 @@ const DETAIL_EXPERT_ONLY: readonly string[] = [
 
 /**
  * 两档语义（累进；档位越高开的模块越多）：
- * · lite     我方卡组面板（含墓地）—— 其余 show* 关；墓地不藏进专家档，也不被简洁关掉；
- * · standard 加对手与战棋 —— 对手面板 / 奥秘 / 计时 / 牌库推算 / 战棋面板 / 战棋估算 开，
+ * · lite     我方卡组面板（含墓地）+ 战棋面板 + 对手手牌标记 —— 其余 show* 关。
+ *            墓地不藏进专家档；战棋面板与对手手牌标记是对局事实类（ROADMAP U2 / U10），
+ *            两档都显示（IR-E-17 拍板：此前简洁档把它们一并关掉，战棋玩家选「简洁」整块面板消失）；
+ * · standard 再加对手面板 / 奥秘 / 回合计时 / 牌库推算，
  *            持续物、入场顺序、发现助手、机制计数器 关（与 uiModeShowPatch('normal') 同口径）。
+ * 「显示内容」行的说明（settings.overlayDensityHint）逐项写出简洁档关掉的四项，改这里要同步改文案。
  *
  * **没有「全部」档**：普通模式下关键牌 / 奥秘候选 / 对手手牌推测 / 调度助手 / 抽牌概率
  * 由渲染层直接不进面板，开关再全开也不会回来——那种「全部」名不副实，比少一个选择更伤。
@@ -2238,7 +2309,7 @@ const DETAIL_EXPERT_ONLY: readonly string[] = [
  * 档位只决定「显不显示计数器区块」，越权覆盖会把人家调好的表冲掉。
  */
 const DETAIL_ON: Record<DetailLevel, readonly string[]> = {
-  lite: ['showGrave'],
+  lite: ['showGrave', 'showBgPanel', 'showOppHandMarkers'],
   standard: DETAIL_KEYS.filter((key) => !DETAIL_EXPERT_ONLY.includes(key)),
 };
 
@@ -2282,7 +2353,7 @@ function ensureDetailRow(): HTMLElement | null {
   lbl.className = 'lbl';
   lbl.dataset.i18n = 'settings.overlayDensity';
   lbl.textContent = t('settings.overlayDensity');
-  // 三档是累进的（标准 = 简洁 + 对手与奥秘），标题看不出来，补一行说明
+  // 两档是累进的（标准 = 简洁 + 对手面板 / 奥秘 / 回合计时 / 牌库推算），标题看不出来，补一行说明
   const hnt = document.createElement('span');
   hnt.className = 'hnt';
   hnt.dataset.i18n = 'settings.overlayDensityHint';

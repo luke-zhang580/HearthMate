@@ -9,12 +9,6 @@ import { buildCardRow, type CardRowOpts, type CardRowStyle } from './shared/card
 import { createCardPop } from './shared/cardPop.js';
 import { bindFatalHandlers, setRendererLogSink, showFatalBanner } from './shared/fatal.js';
 import {
-  SPECIAL_COUNTER_IDS,
-  counterSideAvailable,
-  counterVisSelectValue,
-} from '../../shared/counters.js';
-import { uiModeCounterModes, uiModeShowPatch } from '../../shared/uiMode.js';
-import {
   appVersionLabel,
   cardPopPosition,
   cloudStatusDegraded,
@@ -80,7 +74,9 @@ import {
   bindSettingsEvents,
   bindPrivacyEvents,
   clearRevealedSettingFolds,
+  uiModePatch,
 } from './appSettings.js';
+import { refreshCounterModesLabels } from './settingsCounters.js';
 
 let state: AppState | null = null;
 
@@ -150,169 +146,6 @@ function applyI18n(): void {
   // IR-E-11：组卡器草稿计数「0 / 30」、曲线标题与草稿行卡名（「移除」可访问名）走的是
   // 事件触发的重建，不在常规的按 state 渲染循环里，语言切换不会自动碰到它们
   renderBuilderList();
-}
-
-/** 计数器 id 表单源：src/shared/counters.SPECIAL_COUNTER_IDS（R-16；shared 新增 id 时设置页自动跟上） */
-const COUNTER_MODE_IDS = SPECIAL_COUNTER_IDS;
-
-/** dataset 回读时收窄为已知计数器 id */
-function isCounterModeId(id: string): id is SpecialCounterId {
-  return (COUNTER_MODE_IDS as readonly string[]).includes(id);
-}
-
-/**
- * 单格改动的本地待确认层（R-16）：主进程 counterModes 为全键 Record，每次提交都要重建全表；
- * 连续改两格时第二次若以尚未回流的 state 为底会把第一格改回旧值。
- * 待确认值在 state 追平（syncCounterModesUi 看到同值）或提交失败时清除。
- */
-const pendingCounterModes = new Map<string, CounterVis>();
-
-function counterModeKey(id: SpecialCounterId, side: 'mine' | 'opp'): string {
-  return `${id}.${side}`;
-}
-
-/** 当前生效值：待确认层优先于 state */
-function counterModeValue(
-  s: AppSettings | undefined,
-  id: SpecialCounterId,
-  side: 'mine' | 'opp',
-): CounterVis {
-  const pending = pendingCounterModes.get(counterModeKey(id, side));
-  if (pending) return pending;
-  return counterVisSelectValue(s?.counterModes?.[id]?.[side] ?? '');
-}
-
-function visSelect(id: SpecialCounterId, side: 'mine' | 'opp', value: string): HTMLSelectElement {
-  const sel = document.createElement('select');
-  sel.dataset.counterId = id;
-  sel.dataset.counterSide = side;
-  sel.setAttribute(
-    'aria-label',
-    `${t(`counter.${id}`)} ${t(side === 'mine' ? 'settings.counter.mine' : 'settings.counter.opp')}`,
-  );
-  for (const vis of ['auto', 'always', 'never'] as const) {
-    const opt = document.createElement('option');
-    opt.value = vis;
-    opt.textContent = t(`settings.counter.${vis}`);
-    sel.append(opt);
-  }
-  sel.value = counterVisSelectValue(value);
-  sel.addEventListener('change', () => {
-    const picked: CounterVis = counterVisSelectValue(sel.value);
-    const key = counterModeKey(id, side);
-    pendingCounterModes.set(key, picked);
-    // 以「state ⊕ 待确认层」为底重建全表：只有本格与其它未回流的改动是差量，其余沿用当前值
-    const next = {} as CounterModes;
-    for (const cid of COUNTER_MODE_IDS) {
-      next[cid] = {
-        mine: counterModeValue(state?.settings, cid, 'mine'),
-        opp: counterModeValue(state?.settings, cid, 'opp'),
-      };
-    }
-    api
-      .setSetting({ counterModes: next })
-      .then((res) => {
-        if (res.ok) return;
-        pendingCounterModes.delete(key);
-        if (state) syncCounterModesUi(state.settings);
-        counterModeSaveFailed(sel);
-      })
-      .catch(() => {
-        pendingCounterModes.delete(key);
-        if (state) syncCounterModesUi(state.settings);
-        counterModeSaveFailed(sel);
-      });
-  });
-  return sel;
-}
-
-/** 计数器格保存失败：toast 报错 + 就地留一条 tooltip（不再直写 .title，§0.1 #15） */
-function counterModeSaveFailed(sel: HTMLSelectElement): void {
-  const msg = tOr('settings.saveFailed', 'Failed to save setting');
-  setTip(sel, msg);
-  toast('err', msg);
-}
-
-function ensureCounterModesUi(): void {
-  const host = $('#counter-modes');
-  if (!host || host.childElementCount > 0) return;
-  const head = document.createElement('span');
-  head.className = 'cm-head';
-  host.append(head, document.createElement('span'), document.createElement('span'));
-  for (const id of COUNTER_MODE_IDS) {
-    const label = document.createElement('span');
-    label.className = 'cm-label';
-    label.dataset.counterLabel = id;
-    const rowId = `cm-label-${id}`;
-    label.id = rowId;
-    const mineSel = visSelect(id, 'mine', 'auto');
-    const oppSel = visSelect(id, 'opp', 'auto');
-    // 对手侧不可得 / 单例计数器：与悬浮层同表（shared/counters.counterSideAvailable，C-22）；
-    // `drawn` 的对手抽牌张数可得，此前设置页多禁了一项
-    if (!counterSideAvailable(id, 'opp')) oppSel.disabled = true;
-    const wrap = document.createElement('div');
-    wrap.className = 'cm-row';
-    wrap.dataset.counterRow = id;
-    wrap.append(label, mineSel, oppSel);
-    host.append(wrap);
-  }
-  const search = document.getElementById('counter-modes-search') as HTMLInputElement | null;
-  search?.addEventListener('input', () => {
-    const q = search.value.trim().toLowerCase();
-    host.querySelectorAll<HTMLElement>('[data-counter-row]').forEach((row) => {
-      const id = row.dataset.counterRow ?? '';
-      const name = t(`counter.${id}`).toLowerCase();
-      row.hidden = !!q && !name.includes(q) && !id.toLowerCase().includes(q);
-    });
-  });
-}
-
-function refreshCounterModesLabels(): void {
-  const host = $('#counter-modes');
-  if (!host) return;
-  const heads = host.querySelectorAll(
-    ':scope > .cm-head, :scope > span:nth-child(2), :scope > span:nth-child(3)',
-  );
-  if (heads[0]) heads[0].textContent = '';
-  if (heads[1]) heads[1].textContent = t('settings.counter.mine');
-  if (heads[2]) heads[2].textContent = t('settings.counter.opp');
-  host.querySelectorAll<HTMLElement>('[data-counter-label]').forEach((el) => {
-    el.textContent = t(`counter.${el.dataset.counterLabel}`);
-  });
-  host.querySelectorAll<HTMLSelectElement>('select[data-counter-id]').forEach((sel) => {
-    const id = sel.dataset.counterId ?? '';
-    const side = sel.dataset.counterSide === 'opp' ? 'opp' : 'mine';
-    sel.setAttribute(
-      'aria-label',
-      `${t(`counter.${id}`)} ${t(side === 'mine' ? 'settings.counter.mine' : 'settings.counter.opp')}`,
-    );
-  });
-  host.querySelectorAll('select option').forEach((opt) => {
-    opt.textContent = t(`settings.counter.${(opt as HTMLOptionElement).value}`);
-  });
-}
-
-function syncCounterModesUi(s: AppSettings): void {
-  ensureCounterModesUi();
-  refreshCounterModesLabels();
-  const host = $('#counter-modes');
-  if (!host) return;
-  host.querySelectorAll<HTMLSelectElement>('select[data-counter-id]').forEach((sel) => {
-    const id = sel.dataset.counterId ?? '';
-    const side = sel.dataset.counterSide === 'opp' ? 'opp' : 'mine';
-    if (!isCounterModeId(id)) {
-      sel.value = 'auto';
-      return;
-    }
-    // state 已追平待确认值 → 撤掉该格的本地层
-    const key = counterModeKey(id, side);
-    const pending = pendingCounterModes.get(key);
-    const fromState = s.counterModes?.[id]?.[side];
-    if (pending && counterVisSelectValue(fromState ?? '') === pending) {
-      pendingCounterModes.delete(key);
-    }
-    sel.value = counterModeValue(s, id, side);
-  });
 }
 
 /* ---------- 六态 / 图标 / 深链（FINAL-SPEC §4.1–4.3） ---------- */
@@ -757,18 +590,15 @@ function syncUpdateBanner(): void {
 /* ---------- 就绪旅程 #onboard-card（§5.2「就绪旅程」） ---------- */
 
 /**
- * 界面模式 → 设置补丁（§5.2 第 5 步）。口径单源在 shared/uiMode.ts —— 设置页那个开关
- * （appSettings.uiModePatch）吃的是同一张表。counterModes 以「state ⊕ 待确认层」为底
- * （与 visSelect 同口径），所以 read 走本地的 counterModeValue。
+ * 界面模式 → 设置补丁（§5.2 第 5 步）。口径单源在 shared/uiMode.ts，包装也只有一份
+ * （IR-E-22）：设置页那个开关与这里都吃 appSettings.uiModePatch——counterModes 以
+ * 「state ⊕ 待确认层」为底（settingsCounters.counterModeValue），此前这里叠待确认层、
+ * 设置页那份不叠。`uiMode` 本身由调用方另写，这里只取被改写的模块键。
  * 助手类区块在普通模式下由渲染层直接不出，这里只把「模块」开关调到相称的位置。
  */
 function uiModeSettings(mode: AppSettings['uiMode']): Partial<AppSettings> {
-  return {
-    ...uiModeShowPatch(mode),
-    counterModes: uiModeCounterModes(mode, (id, side) =>
-      counterModeValue(state?.settings, id, side),
-    ),
-  } as Partial<AppSettings>;
+  const { uiMode: _mode, ...changes } = uiModePatch(mode);
+  return changes;
 }
 
 /** 写模式；首次引导时才改写既有设置，并把被改动键的旧值存进 prevSettingsSnapshot（≤16KB） */
@@ -1859,7 +1689,6 @@ function initTabModules(): void {
       httpOverlayUrlKey = '';
     },
     maskedHttpOverlayUrl,
-    syncCounterModesUi,
     replaceState: (next) => {
       state = next;
     },

@@ -3280,13 +3280,6 @@
               <svg class="ic" aria-hidden="true"><use href="#i-folder"></use></svg
               ><span data-i18n="settings.group.data"></span>
             </button>
-            <div class="settings-nav-advanced">
-              <span class="lbl" data-i18n="settings.advanced"></span>
-              <label class="switch">
-                <input type="checkbox" id="set-advanced" />
-                <span class="track"></span>
-              </label>
-            </div>
           </nav>
           <div class="card settings col-8">
             <details class="settings-fold" data-group="appearance" open>
@@ -3386,6 +3379,8 @@
               </label>
               <fieldset class="counter-modes-wrap">
                 <legend data-i18n="settings.counterModes"></legend>
+                <!-- 表头在 #counter-modes；57 行按 tone 分进下面五个小节（settingsCounters.ts，IR-E-04） -->
+                <p class="hnt hint" id="counter-modes-changed"></p>
                 <div id="counter-modes" class="counter-modes"></div>
                 <details class="fold" data-tone="turn">
                   <summary data-i18n="settings.counterTone.turn"></summary>
@@ -3423,7 +3418,7 @@
                 <span class="ctl">
                   <label class="switch">
                     <input type="checkbox" id="set-ui-mode" />
-                    <span class="track"></span>
+                    <span class="switch-knob"></span>
                   </label>
                 </span>
                 <span class="save-dot"></span>
