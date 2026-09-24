@@ -242,6 +242,8 @@ pub struct RuntimeFlags {
     obs_quit_settled: AtomicBool,
     /// 显示器布局基线（CR-54：变了就重贴悬浮层、重排独立面板）
     pub display_watch: Mutex<crate::policy::DisplayWatch>,
+    /// 退出途中又被双击启动（IR2-J-13）：第二实例已把参数转交给本进程并退出，本进程收尾完要重启一次
+    restart_after_exit: AtomicBool,
 }
 
 impl Default for RuntimeFlags {
@@ -254,6 +256,7 @@ impl Default for RuntimeFlags {
             shutdown_done: AtomicBool::new(false),
             obs_quit_settled: AtomicBool::new(false),
             display_watch: Mutex::new(crate::policy::DisplayWatch::default()),
+            restart_after_exit: AtomicBool::new(false),
         }
     }
 }
@@ -292,6 +295,17 @@ impl RuntimeFlags {
     /// 退出清理的「只跑一次」：第一次调用返回 `true`。
     pub fn claim_shutdown(&self) -> bool {
         !self.shutdown_done.swap(true, Ordering::AcqRel)
+    }
+
+    /// 记下「收尾完重启一次」（IR2-J-13）。
+    pub fn note_restart_after_exit(&self) {
+        self.restart_after_exit.store(true, Ordering::Release);
+    }
+
+    /// 收尾完是否要重启（IR2-J-13）。
+    #[must_use]
+    pub fn restart_after_exit(&self) -> bool {
+        self.restart_after_exit.load(Ordering::Acquire)
     }
 }
 

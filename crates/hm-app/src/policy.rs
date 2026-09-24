@@ -747,6 +747,26 @@ pub fn exit_request_plan(input: ExitRequestInput) -> ExitRequestPlan {
     ExitRequestPlan::Shutdown
 }
 
+/// 第二个实例启动时本进程怎么办（单实例插件的回调，IR2-J-13）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecondInstancePlan {
+    /// 常态：把主窗拉到前台（Electron 版 `second-instance` 同语义）
+    ShowMain,
+    /// 本进程正在退出（托盘「退出」后等 OBS 收尾 / 同步清理中）：第二实例已把参数转交过来并自行退出，
+    /// 本进程收尾完就没有任何实例在跑了——记下来，`RunEvent::Exit` 收尾末尾重启一次
+    RestartAfterExit,
+}
+
+/// [`SecondInstancePlan`] 的判定（纯函数）。冒烟模式从不重启。
+#[must_use]
+pub fn second_instance_plan(is_quitting: bool, smoke: bool) -> SecondInstancePlan {
+    if is_quitting && !smoke {
+        SecondInstancePlan::RestartAfterExit
+    } else {
+        SecondInstancePlan::ShowMain
+    }
+}
+
 /// 关掉「最小化到托盘」时要不要把主窗拉回来（TS `trayDisabledShouldRevealMain`）。
 #[must_use]
 pub fn tray_disabled_should_reveal_main(window_open: bool, visible: bool, smoke: bool) -> bool {

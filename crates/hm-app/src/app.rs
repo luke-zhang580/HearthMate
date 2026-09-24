@@ -2412,6 +2412,39 @@ pub fn handle_exit_request(
     plan
 }
 
+/// 单实例插件的回调（第二个实例把参数转交过来并已自行退出，IR2-J-13）。
+///
+/// 常态把主窗拉到前台；本进程正在退出时（托盘「退出」后等 OBS 收尾 / 同步清理中）拉主窗没有意义——
+/// 收尾完就没有任何实例在跑了，所以改为记下「收尾完重启一次」（`lib.rs` 的 `RunEvent::Exit` 分支
+/// 在清理之后执行）。单实例互斥量在 `RunEvent::Exit` 里先由插件释放，重启出来的进程能拿到它。
+pub fn on_second_instance(app: &AppHandle) {
+    let plan = match app.try_state::<AppContext>() {
+        Some(ctx) => note_second_instance(&ctx),
+        None => crate::policy::SecondInstancePlan::ShowMain,
+    };
+    if plan == crate::policy::SecondInstancePlan::ShowMain {
+        crate::windows::show_main_window(app);
+    }
+}
+
+/// [`on_second_instance`] 的可测主体：按「是否正在退出」定去向；退出中记下「收尾完重启」。
+pub(crate) fn note_second_instance(ctx: &AppContext) -> crate::policy::SecondInstancePlan {
+    let quitting = ctx.with(|c| c.is_quitting);
+    let plan = crate::policy::second_instance_plan(quitting, ctx.smoke());
+    if plan == crate::policy::SecondInstancePlan::RestartAfterExit {
+        ctx.runtime().note_restart_after_exit();
+        tracing::info!("[shutdown] 退出途中又被启动：收尾完重启一次");
+    }
+    plan
+}
+
+/// `RunEvent::Exit` 清理之后要不要重启一次（IR2-J-13，见 [`on_second_instance`]）。
+#[must_use]
+pub fn restart_after_exit_requested<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<AppContext>()
+        .is_some_and(|ctx| ctx.runtime().restart_after_exit())
+}
+
 /// 生产的 [`ExitEffects`]：Tauri 的退出 API + 真的清理 / OBS 收尾。
 struct TauriExit<'a> {
     app: &'a AppHandle,
@@ -3036,6 +3069,41 @@ mod tests {
             "改回自动探测：拒绝原因消失"
         );
         assert_eq!(ctx.with(|c| c.onboard.hs_path_reject), None);
+    }
+
+    /// IR2-J-13：退出途中收到第二实例 → 计划为「收尾完重启」并记下标记；常态只拉主窗、不记标记；
+    /// 冒烟从不重启。接线（单实例回调 → `on_second_instance`，Exit 分支末尾按标记重启）在源码上钉住。
+    #[test]
+    fn second_instance_during_quit_restarts_after_exit() {
+        use crate::policy::SecondInstancePlan as P;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        assert_eq!(super::note_second_instance(&ctx), P::ShowMain);
+        assert!(!ctx.runtime().restart_after_exit(), "常态不记重启");
+        ctx.with(|c| c.is_quitting = true);
+        assert_eq!(super::note_second_instance(&ctx), P::RestartAfterExit);
+        assert!(
+            ctx.runtime().restart_after_exit(),
+            "退出中收到第二实例：收尾完重启"
+        );
+        assert_eq!(
+            crate::policy::second_instance_plan(true, true),
+            P::ShowMain,
+            "冒烟从不重启"
+        );
+        let lib = include_str!("lib.rs");
+        assert!(
+            lib.contains("supervise::guard_main(\"单实例回调\", || app::on_second_instance(app))")
+        );
+        let exit = lib
+            .split("tauri::RunEvent::Exit => {")
+            .nth(1)
+            .and_then(|s| s.split("\n        }\n").next())
+            .expect("Exit 分支");
+        let cleanup = exit.find("app::shutdown(app)").expect("先清理");
+        let restart = exit.find("tauri::process::restart(").expect("按标记重启");
+        assert!(cleanup < restart, "清理之后才重启");
+        assert!(exit.contains("app::restart_after_exit_requested(app)"));
     }
 
     /// IR2-J-09：进程探测在持安装目录缓存锁期间 panic 过（监督器已重启循环、锁已毒化），之后的重算

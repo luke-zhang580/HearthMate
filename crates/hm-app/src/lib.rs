@@ -175,8 +175,9 @@ pub fn run() {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            // 第二个实例：把主窗拉到前台（Electron 版 second-instance 同语义）
-            supervise::guard_main("单实例回调", || windows::show_main_window(app));
+            // 第二个实例：把主窗拉到前台（Electron 版 second-instance 同语义）；本进程正在退出时
+            // 改为收尾完重启一次（IR2-J-13，见 app::on_second_instance）
+            supervise::guard_main("单实例回调", || app::on_second_instance(app));
         }));
     }
 
@@ -251,6 +252,11 @@ pub fn run() {
                 if !smoke::remove_smoke_user_data_dir(dir, parent) {
                     eprintln!("[smoke] 临时 userData 未删净：{}", dir.display());
                 }
+            }
+            // 退出途中又被双击启动（IR2-J-13）：第二实例已转交参数并退出，这里收尾完重启一次。
+            // 单实例插件的 Exit 处理先于本回调执行（互斥量已释放），重启出来的进程是新的第一实例
+            if app::restart_after_exit_requested(app) {
+                tauri::process::restart(&tauri::Manager::env(app));
             }
         }
         _ => {}
