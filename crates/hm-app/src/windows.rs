@@ -1880,8 +1880,14 @@ mod tests {
         };
         assert_ne!(title(&before, ExtraPanel::Deck), "HearthMate — Deck (EN)");
         assert_eq!(title(&after, ExtraPanel::Deck), "HearthMate — Deck (EN)");
-        assert_ne!(title(&before, ExtraPanel::Bg), "HearthMate — Battlegrounds (EN)");
-        assert_eq!(title(&after, ExtraPanel::Bg), "HearthMate — Battlegrounds (EN)");
+        assert_ne!(
+            title(&before, ExtraPanel::Bg),
+            "HearthMate — Battlegrounds (EN)"
+        );
+        assert_eq!(
+            title(&after, ExtraPanel::Bg),
+            "HearthMate — Battlegrounds (EN)"
+        );
         assert_eq!(
             super::retitle_extra_panels(app.handle()),
             2,
