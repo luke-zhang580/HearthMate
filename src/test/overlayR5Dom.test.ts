@@ -680,6 +680,91 @@ test('r5 悬浮层：面板显隐 / 告警出口 / 战棋头部等入口接线',
         },
       );
 
+      await t.test(
+        'IR-G1c-04：卡组胜率回落到原型总表（wrSliced=false）时不再标「后手 · 对阵 X」，wrReliable=false 标样本少；留牌胜率按自己的切片标',
+        async () => {
+          const cloudConstructed = {
+            source: 'Firestone',
+            format: 'standard',
+            rank: 'legend-diamond',
+            time: 'last-patch',
+            aggregate: false,
+            archetypeName: 'Aggro Mage',
+            matchedCards: 8,
+            coinPlay: 'coin',
+            opponentClass: 'mage',
+            fetchedAt: MATCH_AT,
+          };
+          const coin = ZH['meta.cloudSliceCoin']!;
+          const vs = fill('meta.cloudSliceVs', { class: ZH['class.MAGE']! });
+          const deckWith = (meta: Record<string, unknown>): AppState =>
+            constructed({
+              extra: {
+                metaStats: { CS2_029: meta },
+                metaStatsSources: { CS2_029: { wr: 'cloud' } },
+                cloud: { constructed: cloudConstructed },
+              } as unknown as Partial<AppState>,
+            });
+          const pctTip = (): string => tipOf('#deck-body .row[data-card-id="CS2_029"] .pct');
+          // ① 切片命中（先后手 / 对阵职业都用上了）：提示照标切片
+          await host.push(() =>
+            deckWith({ wr: 55.5, wrN: 1200, wrSliced: true, wrReliable: true }),
+          );
+          assert.ok(
+            pctTip().includes(coin) && pctTip().includes(vs),
+            `切片命中却没标切片：${pctTip()}`,
+          );
+          // ② 从非切片总表补回（wrSliced=false）：不得再标「后手 · 对阵法师」
+          await host.push(() =>
+            deckWith({ wr: 54.1, wrN: 9000, wrSliced: false, wrReliable: true }),
+          );
+          assert.ok(pctTip().includes('Aggro Mage'), `前置：胜率来源行在：${pctTip()}`);
+          assert.ok(!pctTip().includes(coin), `回落总表的胜率仍标「${coin}」：${pctTip()}`);
+          assert.ok(!pctTip().includes(vs), `回落总表的胜率仍标「${vs}」：${pctTip()}`);
+          // ③ 样本不可信（wrReliable=false）：胜率行标「样本少」
+          await host.push(() => deckWith({ wr: 60, wrN: 12, wrSliced: true, wrReliable: false }));
+          assert.ok(pctTip().includes(ZH['state.lowSample']!), `不可信胜率没标样本少：${pctTip()}`);
+
+          // ④ 留牌格：留牌率走切片、留牌胜率是总表补回——这一行不能再按留牌率的切片标「后手」
+          const mullWith = (meta: Record<string, unknown>): AppState => {
+            const base = constructed({
+              game: { turn: 1, myTurn: false, duringMulligan: true, coinPlay: 'coin' },
+              extra: {
+                metaStats: { CS2_029: meta },
+                metaStatsSources: { CS2_029: { mullKeep: 'cloud', mullWr: 'cloud' } },
+                cloud: { constructed: cloudConstructed },
+              } as unknown as Partial<AppState>,
+            });
+            return {
+              ...base,
+              deck: {
+                ...base.deck!,
+                mulliganHand: [
+                  { cardId: 'CS2_029', name: '火球术', cost: 4, pos: 1 },
+                  { cardId: 'CS2_033', name: '水元素', cost: 4, pos: 2 },
+                  { cardId: 'LOOT_062', name: '狗头人地卜师', cost: 2, pos: 3 },
+                ],
+              } as unknown as DeckVM,
+            };
+          };
+          const mullTip = (): string =>
+            el('#mulligan-options .mulligan-card-widget[data-card-id="CS2_029"]').getAttribute(
+              'data-tip',
+            ) ?? '';
+          const keep = {
+            mullKeep: 70,
+            mullKeepN: 5200,
+            mullKeepReliable: true,
+            mullKeepSliced: true,
+          };
+          await host.push(() => mullWith({ ...keep, mullWr: 55, mullWrSliced: true }));
+          assert.ok(mullTip().includes(coin), `留牌两项都走切片却没标切片：${mullTip()}`);
+          await host.push(() => mullWith({ ...keep, mullWr: 56, mullWrSliced: false }));
+          assert.ok(!mullTip().includes(coin), `留牌胜率回落总表仍标「${coin}」：${mullTip()}`);
+          await host.push(() => constructed());
+        },
+      );
+
       assert.deepEqual(host.errors, [], `入口报错：\n${host.errors.join('\n')}`);
     } finally {
       host.dispose();
