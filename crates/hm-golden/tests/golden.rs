@@ -82,3 +82,49 @@ fn watched_counters_keep_a_positive_golden_case() {
         );
     }
 }
+
+/// 明文可以超过 [`hm_golden::GZIP_THRESHOLD_BYTES`] 的例外（IR2-B-05）：CI 的 Replay 步骤
+/// （`.github/workflows/rust.yml`）与 hm-app / hm-data 的端到端用例按明文路径直接复制 / 读取它。
+const PLAIN_OVERSIZE_ALLOWED: [&str; 1] = ["power/real-arena-underground-2026-09-10/input.log"];
+
+/// IR2-B-05：金标里超过阈值的文本文件一律以 `.gz` 入库（读取端 `read_case_text` 明文优先、否则
+/// 读 `<name>.gz`）。阈值原先 20 MiB，两份真实战棋日志（12 MB / 10 MB）与几份 1–3 MB 的合成大回归
+/// 一直以明文入库，clone / CI 的 `fetch-depth: 0` 每次都要拉这约 33 MB。
+#[test]
+fn oversize_golden_files_are_gzipped() {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).expect("读金标目录失败") {
+            let path = entry.expect("读目录项失败").path();
+            if path.is_dir() {
+                walk(&path, root, out);
+                continue;
+            }
+            let is_gz = path.extension().is_some_and(|e| e == "gz");
+            let len = std::fs::metadata(&path).map_or(0, |m| m.len());
+            let limit = u64::try_from(hm_golden::GZIP_THRESHOLD_BYTES).unwrap_or(u64::MAX);
+            if !is_gz && len > limit {
+                let rel = path
+                    .strip_prefix(root)
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default();
+                if !PLAIN_OVERSIZE_ALLOWED.contains(&rel.as_str()) {
+                    out.push(format!("{rel}（{len} 字节）"));
+                }
+            }
+        }
+    }
+    let root = hm_golden::require_golden();
+    let mut oversize = Vec::new();
+    walk(&root, &root, &mut oversize);
+    assert!(
+        oversize.is_empty(),
+        "超过 {} 字节的金标明文应改存 .gz（gzip -9n）：{oversize:?}",
+        hm_golden::GZIP_THRESHOLD_BYTES
+    );
+    for rel in PLAIN_OVERSIZE_ALLOWED {
+        assert!(
+            root.join(rel).is_file(),
+            "例外清单里的 {rel} 不存在（清单该同步删掉）"
+        );
+    }
+}

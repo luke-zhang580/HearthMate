@@ -67,7 +67,13 @@ pub fn require_file(path: &Path) {
 }
 
 /// 单个金标文件超过这个字节数就改存 `<name>.gz`（与 `MANIFEST.json` 的 `gzipThresholdBytes` 同值）。
-pub const GZIP_THRESHOLD_BYTES: usize = 20 * 1024 * 1024;
+///
+/// IR2-B-05：原先 20 MiB，两份真实战棋日志（12 MB / 10 MB）与几份 1–3 MB 的合成大回归一直以明文入库
+/// （约 33 MB，gzip 后约 1.5 MB）。改为 1 MiB 并把超阈值的现有文件一次性 `gzip -9n`。唯一例外是
+/// `power/real-arena-underground-2026-09-10/input.log`（1.4 MB）：CI 的 Replay 步骤与 hm-app / hm-data
+/// 的端到端用例按明文路径直接复制 / 读取它，保持明文；`tests/golden.rs` 的
+/// `oversize_golden_files_are_gzipped` 锁住这一口径。
+pub const GZIP_THRESHOLD_BYTES: usize = 1024 * 1024;
 
 /// case 目录里的文件是否存在（明文或 `.gz` 任一）。
 #[must_use]

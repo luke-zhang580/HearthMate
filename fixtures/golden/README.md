@@ -100,7 +100,7 @@ fixtures/golden/
   power/<case>/{decks.log,arena.log}
                                 该 case 还喂了这两份日志时才有（见 meta.inputs）
   power/<case>/records.json     meta.records = true 时才有：on_match 投出的战绩（真实战棋局，B3-18）
-  power/<case>/*.gz             单个文件超过 MANIFEST.gzipThresholdBytes（20 MiB）时改存 gzip（MTIME 0）
+  power/<case>/*.gz             单个文件超过 MANIFEST.gzipThresholdBytes（1 MiB，IR2-B-05）时改存 gzip（MTIME 0）
   cards/snapshot-zhCN-sample.json  随包卡库快照的 50 张确定性抽样（按 sha256(id) 升序）
   deckstring/{vectors,random-valid,invalid}.json
   rules/secrets.json            每条 DSL 条件 × ctx 矩阵的判定表 + 触发表派生查询
@@ -123,7 +123,11 @@ fixtures/golden/
   取自 `Tracker` 的同名 VM getter。值为 `null` 表示该 getter 返回 null（不是「字段缺省」）。
 - TS 侧 `undefined` 的可选字段在 JSON 里**不出现**；Rust 侧用
   `Option<T> + skip_serializing_if`，比对按「缺省 = 不存在」。
-- 总大小未超过 20 MiB，`events.jsonl` 与 `input.log` 以明文存放（超阈值时导出器会自动改存 `*.gz`）。
+- 单个文件超过 1 MiB（`hm_golden::GZIP_THRESHOLD_BYTES`，与 `MANIFEST.gzipThresholdBytes` 同值）的
+  `input.log` / `events.jsonl` 以 `gzip -9n` 存 `*.gz`（IR2-B-05：原阈值 20 MiB，约 33 MB 明文入库）；
+  读取端 `read_case_text` 明文优先、否则读 `.gz`，bless 的 `write_case_text` 沿用已有形态。唯一例外是
+  `power/real-arena-underground-2026-09-10/input.log`（1.4 MB）：CI 的 Replay 步骤与 hm-app / hm-data 的
+  端到端用例按明文路径复制 / 读取它。`tests/golden.rs` 的 `oversize_golden_files_are_gzipped` 锁住这一口径。
 
 ## 真实战棋日志（B3-18，2026-09-23）
 

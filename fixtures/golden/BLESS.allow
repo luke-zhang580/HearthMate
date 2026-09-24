@@ -3,31 +3,24 @@
 # 每个改了 fixtures/golden/**（本文件与 README.md 除外）的提交，都必须同提交改本文件；CI 逐提交用
 # 「该提交里的本文件」核对「该提交的改动」（`node scripts/golden-diff-check.mjs --audit`，A3-01）。
 # 每一轮 bless 覆盖重写本文件，只写这一轮的规则（历史看 git log）；规则与上一轮相同时写一行
-# `# 本轮：IR2-I-07（战绩金标的战棋行与 tracker 口径一致 + 补一局 Duo）
+# `# 本轮：IR2-B-05（金标超 1 MiB 的明文改存 .gz，阈值 20 MiB → 1 MiB）
 #
-# 手工改写（实现代理不跑 cargo；测试代理核对 `cargo test -p hm-golden --test matches` 通过即可，无需 bless）。
-# 起因：mixed-modes-for-filters 唯一的战棋行是「名次 2 却记 LOST」，与 tracker 口径（单人前四 / Duo 前二记 WON）
-# 矛盾，「战棋前四记胜被剔除出总胜负」在金标层零覆盖（修前口径下 summary.w 本就是 2，回归也不红）。
-# 本轮把该行改成 WON（与名次 2 一致），并在末尾追加一局 Duo（GT_BATTLEGROUNDS_DUO，名次 2 → WON，2026-01-20，
-# 最新一局）。修后：summary / summary_with_archive 的 w（2）/ l（2）/ total（4）/ months / streak 均不变——
-# 两局战棋都不进总胜负；bg.top4 = 1、新增 bgDuo.top2 = 1；lastTs 覆盖全部筛选后记录（含战棋）改为 Duo 那局；
-# facets.gameTypes 多出 GT_BATTLEGROUNDS_DUO；分页窗口（最新两局 / offset 1）随新局整体平移。逐条：
-matches changed:[2].result
-matches added:[5]
-matches changed:list[2].result
-matches added:list[5]
-matches changed+added+removed:page_0_2.records
-matches changed:page_0_2.total
-matches changed+added+removed:page_1_2.records
-matches changed:page_1_2.total
-matches changed:page_all_with_archive.records[2].result
-matches added:page_all_with_archive.records[5]
-matches changed:page_all_with_archive.total
-matches added:summary.bgDuo
-matches changed+added:summary.facets.gameTypes
-matches changed:summary.lastTs
-matches changed+added:summary_ranked.facets.gameTypes
-matches added:summary_with_archive.bgDuo
-matches changed+added:summary_with_archive.facets.gameTypes
-matches changed:summary_with_archive.lastTs
-matches changed:total
+# 只换存放形态、内容逐字节不变（gzip -9n，解压后 sha256 与原明文一致；读取端 read_case_text 明文优先、
+# 否则读 .gz）。7 份文件：两份真实战棋日志、real-bg-139963-shop 的切片、三份合成大回归（powerLog-cd1d
+# 的 input + events、controlFlow / reviewFixes12 的 input）。real-arena-underground-2026-09-10/input.log
+# 保持明文（CI Replay 与端到端用例按明文路径读）。MANIFEST.gzipThresholdBytes 同步改为 1048576。
+raw power/real-bg-36393/input.log
+raw power/real-bg-36393/input.log.gz
+raw power/real-bg-duo-206605/input.log
+raw power/real-bg-duo-206605/input.log.gz
+raw power/real-bg-139963-shop/input.log
+raw power/real-bg-139963-shop/input.log.gz
+raw power/powerLog-cd1dcd40bba6/input.log
+raw power/powerLog-cd1dcd40bba6/input.log.gz
+raw power/powerLog-cd1dcd40bba6/events.jsonl
+raw power/powerLog-cd1dcd40bba6/events.jsonl.gz
+raw power/controlFlow-939657a82002/input.log
+raw power/controlFlow-939657a82002/input.log.gz
+raw power/reviewFixes12-3886cf896c82/input.log
+raw power/reviewFixes12-3886cf896c82/input.log.gz
+raw MANIFEST.json
