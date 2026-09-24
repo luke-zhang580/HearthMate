@@ -2103,6 +2103,22 @@ function bindOneHotkeyInput(input: HTMLInputElement): void {
 }
 
 /**
+ * 确认框里点名的动作（IR2-G-07）：此前 7 行热键共用一句「将无法用快捷键显示 / 隐藏悬浮层」，
+ * 清「切换到下一套卡组」也这么说。整层开关那一行的标签带「（留空禁用）」，单给一句动作名；
+ * 其余行的标签本身就是动作（「锁定 / 解锁鼠标穿透」「显隐：对手面板」「切换到下一套卡组」）。
+ */
+const HOTKEY_ACTION_KEYS: Partial<Record<keyof AppSettings, string>> = {
+  hotkeyToggleOverlay: 'modal.hotkeyClear.actionOverlay',
+};
+
+function hotkeyActionLabel(input: HTMLInputElement | null, settingKey: keyof AppSettings): string {
+  const own = HOTKEY_ACTION_KEYS[settingKey];
+  if (own) return t(own);
+  const lbl = input?.closest('.setting-row')?.querySelector('.lbl')?.textContent?.trim();
+  return lbl || t('modal.hotkeyClear.actionOverlay');
+}
+
+/**
  * 清空热键前先确认。
  * 捕获框里 Backspace / Delete 原本当场落盘，而这个框是聚焦即进入捕获态的——
  * 想改键的人按退格是常见动作，一按就把唯一的键盘通道删了，且没有撤销入口。
@@ -2111,7 +2127,13 @@ async function confirmHotkeyClear(
   input: HTMLInputElement | null,
   settingKey: keyof AppSettings = 'hotkeyToggleOverlay',
 ): Promise<void> {
-  if (!(await confirmByKey('hotkeyClear'))) {
+  const confirmed = await confirmModal({
+    title: t('modal.hotkeyClear.title'),
+    body: fmt('modal.hotkeyClear.bodyFor', { action: hotkeyActionLabel(input, settingKey) }),
+    confirmLabel: tOr('modal.hotkeyClear.confirm', t('modal.confirm')),
+    danger: true,
+  });
+  if (!confirmed) {
     input?.focus();
     return;
   }
