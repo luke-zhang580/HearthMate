@@ -25,7 +25,9 @@
 //! - `set_ignore_cursor_events` 在 Windows 上对 `WS_EX_LAYERED` 透明窗的行为需真机确认。
 
 use hm_core::types::DipRect;
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager as _};
+use tauri::{
+    AppHandle, LogicalPosition, LogicalSize, Manager as _, PhysicalPosition, PhysicalSize,
+};
 
 use crate::context::AppContext;
 use crate::policy::{self, EXTRA_PANELS};
@@ -100,55 +102,131 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
     })
 }
 
+/// 跟窗目标怎么下发（IR-D-23）：跟窗成功就是炉石客户区的物理像素，否则回落主显示器工作区（逻辑）。
+fn overlay_placement_target(app: &AppHandle) -> policy::OverlayPlacement {
+    let fallback = crate::windows::primary_work_area(app);
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return policy::OverlayPlacement::Logical(fallback);
+    };
+    let now = crate::logging::now_ms();
+    ctx.with(|c| {
+        policy::overlay_placement(
+            c.hs_window_vm.as_ref(),
+            c.hs_window.as_ref(),
+            &fallback,
+            now,
+        )
+    })
+}
+
 /// 把全屏透明窗贴到炉石客户区（TS `applyOverlayGeometry`）。
 ///
 /// 此前 Electron 版贴的是显示器 workArea：窄边框全屏 + 可见任务栏时窗口比游戏矮约 40 px，
 /// 而留牌 / 竞技场舞台按窗口 `innerHeight` 算，卡位整体偏移。贴客户区之后舞台几何自然对齐。
+///
+/// 跟窗下发**物理**像素（IR-D-23）：炉石客户区本来就是物理像素；绕一圈逻辑坐标的话 tao 按悬浮层
+/// 当前所在屏的缩放换回物理，混合 DPI 下首次贴窗落错。几何缓存同样按物理外框比对。
+/// 移到另一块缩放不同的屏时 Windows 会发 `WM_DPICHANGED`、tao 按建议矩形再缩放一次：随后的
+/// Resized / ScaleFactorChanged 事件把真实几何写回缓存，下一拍比对不等就再按物理像素贴一次（同屏
+/// 内不再换 DPI，一拍收敛）。
 pub fn apply_overlay_geometry(app: &AppHandle) {
     let Some(win) = crate::windows::overlay_window(app) else {
         return;
     };
-    let target = overlay_bounds_target(app);
+    let placement = overlay_placement_target(app);
     let ctx = app.try_state::<AppContext>();
     // 先读几何缓存（AR-09），缓存缺失才问窗口（跨线程往返主线程）
     let cached = ctx.as_ref().and_then(|c| c.overlay_geom());
-    let current = cached
-        .and_then(|g| g.logical_bounds())
-        .or_else(|| current_logical_bounds(&win));
-    if current.is_some_and(|c| policy::overlay_bounds_match(&c, &target)) {
+    let current = cached.or_else(|| current_physical_geom(&win));
+    if current.is_some_and(|g| policy::overlay_placement_matches(&g, &placement)) {
         return;
     }
     // 显示器刚被拔掉 / 窗口正在销毁：保留上次几何，不要把异常抛回广播链
-    if let Err(e) = win.set_position(LogicalPosition::new(target.x, target.y)) {
-        tracing::warn!("[overlay] 跟窗移动失败：{e}");
-        return;
-    }
-    if let Err(e) = win.set_size(LogicalSize::new(target.width, target.height)) {
-        tracing::warn!("[overlay] 跟窗缩放失败：{e}");
+    let applied = match &placement {
+        policy::OverlayPlacement::Physical {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => win
+            .set_position(PhysicalPosition::new(*x, *y))
+            .map_err(|e| ("移动", e))
+            .and_then(|()| {
+                win.set_size(PhysicalSize::new(*width, *height))
+                    .map_err(|e| ("缩放", e))
+            }),
+        policy::OverlayPlacement::Logical(target) => win
+            .set_position(LogicalPosition::new(target.x, target.y))
+            .map_err(|e| ("移动", e))
+            .and_then(|()| {
+                win.set_size(LogicalSize::new(target.width, target.height))
+                    .map_err(|e| ("缩放", e))
+            }),
+    };
+    if let Err((what, e)) = applied {
+        tracing::warn!("[overlay] 跟窗{what}失败：{e}");
         return;
     }
     // 设完即写缓存（Moved / Resized 事件随后还会再校一次）
     if let Some(ctx) = ctx {
-        let scale = cached
+        // 缩放取「设几何之后」的缓存值：换屏时 ScaleFactorChanged 事件可能已在设几何期间写进来；
+        // 窗口 getter 在锁外问（它要往返主线程）
+        let fallback_scale = cached
             .map(|g| g.scale)
             .or_else(|| win.scale_factor().ok())
             .unwrap_or(1.0);
         let visible = cached.is_some_and(|g| g.visible);
         ctx.update_overlay_geom(|g| {
-            *g = Some(policy::OverlayGeom::from_logical(&target, scale, visible));
+            let scale = g
+                .as_ref()
+                .map(|cur| cur.scale)
+                .filter(|s| s.is_finite() && *s > 0.0)
+                .unwrap_or(fallback_scale);
+            *g = Some(overlay_geom_after(&placement, scale, visible));
         });
     }
 }
 
-fn current_logical_bounds(win: &tauri::WebviewWindow) -> Option<DipRect> {
+/// 设完几何后的缓存值：物理目标原样记物理外框；逻辑目标按 `scale` 换算（同 tao）。
+fn overlay_geom_after(
+    placement: &policy::OverlayPlacement,
+    scale: f64,
+    visible: bool,
+) -> policy::OverlayGeom {
+    match placement {
+        policy::OverlayPlacement::Physical {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => policy::OverlayGeom {
+            visible,
+            scale,
+            x: *x,
+            y: *y,
+            width: *width,
+            height: *height,
+        },
+        policy::OverlayPlacement::Logical(target) => {
+            policy::OverlayGeom::from_logical(target, scale, visible)
+        }
+    }
+}
+
+/// 窗口此刻的物理几何（建窗时与几何缓存缺失时用；要往返主线程）。
+pub(crate) fn current_physical_geom(win: &tauri::WebviewWindow) -> Option<policy::OverlayGeom> {
     let scale = win.scale_factor().ok()?;
     let pos = win.outer_position().ok()?;
     let size = win.inner_size().ok()?;
-    Some(DipRect {
-        x: f64::from(pos.x) / scale,
-        y: f64::from(pos.y) / scale,
-        width: f64::from(size.width) / scale,
-        height: f64::from(size.height) / scale,
+    Some(policy::OverlayGeom {
+        visible: false,
+        scale,
+        x: pos.x,
+        y: pos.y,
+        width: size.width,
+        height: size.height,
     })
 }
 
@@ -435,7 +513,7 @@ pub fn cursor_position() -> Option<(f64, f64)> {
     use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
     let mut pt = POINT { x: 0, y: 0 };
-    // SAFETY 前置条件：
+    // SAFETY: 前置条件——
     // - `pt` 是本函数栈上的有效 POINT，生命周期覆盖整个调用；
     // - GetCursorPos 只写这 8 个字节，不保存指针；
     // - 失败时返回 0 且不触碰 `pt`，我们据此回 None，不读未初始化值（POINT 已初始化为 0）。
@@ -464,7 +542,7 @@ pub fn cursor_position() -> Option<(f64, f64)> {
 pub fn alt_key_down() -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_MENU};
 
-    // SAFETY 前置条件：GetAsyncKeyState 只读一个虚拟键码的全局键态，不接收指针、
+    // SAFETY: GetAsyncKeyState 只读一个虚拟键码的全局键态，不接收指针、
     // 不保存状态，任何线程调用都安全；返回值为 i16，最高位（负数）表示此刻按下。
     let state = unsafe { GetAsyncKeyState(i32::from(VK_MENU)) };
     state < 0

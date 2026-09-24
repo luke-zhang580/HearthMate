@@ -27,7 +27,6 @@
     "allow-deck-lib-update",
     "allow-deck-lib-delete",
     "allow-deck-lib-save-current",
-    "allow-overlay-set-ignore",
     "allow-open-logs-dir",
     "allow-open-backups-dir",
     "allow-recheck-log-config",

@@ -19,6 +19,7 @@ import {
 import { confirmByKey, confirmModal, promptModal } from './ui/modal.js';
 import { setButtonLoading, toast, toastErr, toastOk, withButtonLoading } from './ui/toast.js';
 import { setTip } from './ui/tip.js';
+import { hotkeyFailuresOf } from './ui/hostIssues.js';
 import { bindSeg, labelSeg, syncSeg } from './ui/seg.js';
 import {
   applySkinFromSettings,
@@ -232,6 +233,7 @@ export function renderSettings(): void {
     httpUrl: ui.getHttpOverlayUrl(),
     updateSrc: liveState()!.hs.updateSourceConfigured ?? null,
     hotkeyErr: liveState()!.hs.hotkeyRegisterError ?? null,
+    hotkeyFails: liveState()!.hs.hotkeyRegisterFailures ?? null,
     hsPathRejected: liveState()!.hs.hsPathRejected ?? null,
     writes: settingWriteFingerprint(settingWrites),
   });
@@ -248,7 +250,7 @@ export function renderSettings(): void {
   syncDepDisabled(s);
   syncAppearanceUi(s);
   applyLiveSkin(s);
-  syncHotkeyUi(s);
+  syncHotkeyUi();
   syncSecretUi(s);
   syncHsPathUi(s);
   syncGuideUi(s);
@@ -2029,16 +2031,18 @@ async function confirmHotkeyClear(
   writeSetting(settingKey, '');
 }
 
-/** 注册失败（被别的程序占用）：行内 `.setting-error-msg` + `i-err-f` */
-function syncHotkeyUi(s: AppSettings): void {
-  const input = byId<HTMLInputElement>('set-hotkey');
-  if (!input) return;
-  const failed = liveState()?.hs.hotkeyRegisterError ?? '';
-  input.classList.toggle('is-invalid', !!failed);
-  setRowError(
-    input,
-    failed ? fmt('status.hotkeyRegisterFailed', { accel: failed || s.hotkeyToggleOverlay }) : '',
-  );
+/**
+ * 注册失败（被别的程序占用）：失败的那一行挂 `.setting-error-msg` + `i-err-f`。
+ * IR-E-08：按设置键挂到各自那一行——此前只挂在「显示 / 隐藏悬浮层」行，把「锁定」设成被占用的
+ * 组合，变红的却是好好的 Alt+H，而真正失败的那一行（普通模式下还不可见）什么都不说。
+ */
+function syncHotkeyUi(): void {
+  const failures = hotkeyFailuresOf(liveState()?.hs);
+  document.querySelectorAll<HTMLInputElement>('[data-hotkey-capture]').forEach((input) => {
+    const failed = failures.find((f) => f.key === input.dataset.setting);
+    input.classList.toggle('is-invalid', !!failed);
+    setRowError(input, failed ? fmt('status.hotkeyRegisterFailed', { accel: failed.accel }) : '');
+  });
 }
 
 /* ═══════════════════ 密钥显隐与已设置态（§5.7） ═══════════════════ */

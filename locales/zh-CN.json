@@ -1697,5 +1697,12 @@
   "pop.genPoolDiedEmpty": "本局还没有符合条件的随从阵亡",
   "pop.genPoolOppDiedEmpty": "对手本局还没有符合条件的随从阵亡",
   "pop.pool_mage": "法师",
-  "pop.pool_druid": "德鲁伊"
+  "pop.pool_druid": "德鲁伊",
+  "status.memReader.sidecarError": "内存读取出错（悬停查看诊断）",
+  "status.ingest.catchupSkipped": "{file} 冷启动追赶连续读取失败 {n} 次，已跳过追赶、只读新内容",
+  "status.ingest.readFailing": "{file} 连续 {n} 次读取失败",
+  "status.ingest.parseErrors": "{file} 本局有 {n} 行无法解析",
+  "status.ingest.powerSilent": "对局中读到 {n} 行 {file}，却没有识别出任何事件（日志格式可能变了）",
+  "status.ingest.arenaDropped": "竞技场事件积压，已丢弃 {n} 条最旧事件",
+  "status.ingest.unknown": "日志读取异常（悬停查看诊断）"
 }

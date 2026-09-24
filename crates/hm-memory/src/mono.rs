@@ -125,8 +125,8 @@ impl Classes {
 
 /// 从 `mono_get_root_domain` 的机器码解析根域指针：`48 8B 05 disp32; C3`（rip 相对）。
 pub fn root_domain<M: Mem>(mem: &M, root_domain_fn: u64) -> Option<u64> {
-    let disp = mem.read_i32(root_domain_fn + 3)? as i64;
-    let slot = (root_domain_fn as i64 + 7 + disp) as u64;
+    let disp = mem.read_i32(root_domain_fn.wrapping_add(3))? as i64;
+    let slot = root_domain_fn.wrapping_add(7).wrapping_add_signed(disp);
     mem.read_ptr_nz(slot)
 }
 
@@ -159,7 +159,7 @@ pub fn find_assembly_image<M: Mem>(
         };
         if assembly != 0 {
             assembly_count += 1;
-            if let Some(name_ptr) = mem.read_ptr(assembly + PTR_SIZE * 2) {
+            if let Some(name_ptr) = mem.read_ptr(assembly.wrapping_add(PTR_SIZE * 2)) {
                 if mem.read_ascii(name_ptr).as_deref() == Some(assembly_name) {
                     if let Some(image) =
                         mem.read_ptr_nz(assembly.wrapping_add(off.assembly_image as u64))
@@ -173,7 +173,7 @@ pub fn find_assembly_image<M: Mem>(
                 }
             }
         }
-        let Some(next) = mem.read_ptr(node + PTR_SIZE) else {
+        let Some(next) = mem.read_ptr(node.wrapping_add(PTR_SIZE)) else {
             break;
         };
         node = next;
@@ -209,7 +209,7 @@ pub fn load_classes<M: Mem>(mem: &M, image: u64, off: &MonoOffsets) -> Classes {
     let mut chain_warned = false;
     let mut seen: HashSet<u64> = HashSet::new();
     for i in 0..cache_size as u64 {
-        let Some(mut def) = mem.read_ptr(table + i * PTR_SIZE) else {
+        let Some(mut def) = mem.read_ptr(table.wrapping_add(i * PTR_SIZE)) else {
             continue;
         };
         seen.clear();
@@ -283,7 +283,7 @@ fn probe_fields<M: Mem>(mem: &M, def: u64, off: &MonoOffsets) -> Option<(i32, u6
             let Some(fp) = mem.read_ptr_nz(def.wrapping_add(f_off as u64)) else {
                 continue;
             };
-            let Some(name_probe) = mem.read_ptr(fp + PTR_SIZE) else {
+            let Some(name_probe) = mem.read_ptr(fp.wrapping_add(PTR_SIZE)) else {
                 continue;
             };
             let Some(probe) = mem.read_ascii(name_probe) else {
@@ -318,16 +318,16 @@ fn read_fields<M: Mem>(
                 }
             }
         };
-        let Some(fname_ptr) = mem.read_ptr(field_addr + PTR_SIZE) else {
+        let Some(fname_ptr) = mem.read_ptr(field_addr.wrapping_add(PTR_SIZE)) else {
             break;
         };
         let Some(fname) = mem.read_ascii_nonempty(fname_ptr) else {
             continue;
         };
-        let Some(foff) = mem.read_i32(field_addr + PTR_SIZE * 3) else {
+        let Some(foff) = mem.read_i32(field_addr.wrapping_add(PTR_SIZE * 3)) else {
             continue;
         };
-        let Some(attrs) = mem.read_u32(type_ptr + PTR_SIZE) else {
+        let Some(attrs) = mem.read_u32(type_ptr.wrapping_add(PTR_SIZE)) else {
             continue;
         };
         fields.push(FieldInfo {
@@ -521,11 +521,11 @@ pub fn read_mono_string<M: Mem>(mem: &M, obj: u64) -> Option<String> {
     if obj == 0 {
         return None;
     }
-    let len = mem.read_i32(obj + 0x10)?;
+    let len = mem.read_i32(obj.wrapping_add(0x10))?;
     if len <= 0 || len > 128 {
         return None;
     }
-    let bytes = mem.read_bytes(obj + 0x14, len as usize * 2)?;
+    let bytes = mem.read_bytes(obj.wrapping_add(0x14), len as usize * 2)?;
     let units: Vec<u16> = bytes
         .as_chunks::<2>()
         .0
@@ -618,23 +618,23 @@ pub fn list_contents<M: Mem>(
     // 2) 硬编码 Mono x64 List`1 布局回退：obj+0x10=_items, +0x18=_size
     //    （Firestone/HearthMirror 同布局；泛型 MonoClass 字段表经常扫不到）
     for (items_off, size_off) in [(0x10u64, 0x18u64), (0x08, 0x10), (0x18, 0x20)] {
-        let Some(sz) = mem.read_i32(list_obj + size_off) else {
+        let Some(sz) = mem.read_i32(list_obj.wrapping_add(size_off)) else {
             continue;
         };
         if sz < min_size || sz > max_size {
             continue;
         }
-        let Some(arr) = mem.read_ptr_nz(list_obj + items_off) else {
+        let Some(arr) = mem.read_ptr_nz(list_obj.wrapping_add(items_off)) else {
             continue;
         };
-        let Some(count) = mem.read_i32(arr + PTR_SIZE * 3) else {
+        let Some(count) = mem.read_i32(arr.wrapping_add(PTR_SIZE * 3)) else {
             continue;
         };
         if count < sz {
             continue;
         }
         return Some(ListContents {
-            items: arr + PTR_SIZE * 4,
+            items: arr.wrapping_add(PTR_SIZE * 4),
             size: sz,
         });
     }
@@ -662,14 +662,14 @@ fn list_contents_from_class<M: Mem>(
         let Some(arr) = read_instance_ptr_nz(mem, list_obj, list_ci, items_name) else {
             continue;
         };
-        let Some(count) = mem.read_i32(arr + PTR_SIZE * 3) else {
+        let Some(count) = mem.read_i32(arr.wrapping_add(PTR_SIZE * 3)) else {
             continue;
         };
         if count < size {
             continue;
         }
         return Some(ListContents {
-            items: arr + PTR_SIZE * 4,
+            items: arr.wrapping_add(PTR_SIZE * 4),
             size,
         });
     }
@@ -684,11 +684,11 @@ fn resolve_generic_definition<M: Mem>(
     off: &MonoOffsets,
 ) -> Option<Rc<ClassInfo>> {
     for g_off in [0xF0u64, 0xE8, 0x100, 0xD8] {
-        let Some(generic_class) = mem.read_ptr_nz(klass + g_off) else {
+        let Some(generic_class) = mem.read_ptr_nz(klass.wrapping_add(g_off)) else {
             continue;
         };
         for c_off in [0x0u64, 0x8] {
-            let Some(container) = mem.read_ptr_nz(generic_class + c_off) else {
+            let Some(container) = mem.read_ptr_nz(generic_class.wrapping_add(c_off)) else {
                 continue;
             };
             if container == klass {
@@ -725,16 +725,16 @@ pub fn read_int_list<M: Mem>(
     let c = list_contents(mem, classes, list_obj, off, min_size, max_size)?;
     let mut acc = Vec::with_capacity(c.size as usize);
     for i in 0..c.size as u64 {
-        if let Some(n) = mem.read_i32(c.items + i * 4) {
+        if let Some(n) = mem.read_i32(c.items.wrapping_add(i * 4)) {
             if n > 0 && n < 256 {
                 acc.push(n);
                 continue;
             }
         }
-        let Some(boxed) = mem.read_ptr_nz(c.items + i * PTR_SIZE) else {
+        let Some(boxed) = mem.read_ptr_nz(c.items.wrapping_add(i * PTR_SIZE)) else {
             continue;
         };
-        if let Some(n) = mem.read_i32(boxed + PTR_SIZE * 2) {
+        if let Some(n) = mem.read_i32(boxed.wrapping_add(PTR_SIZE * 2)) {
             if n > 0 && n < 256 {
                 acc.push(n);
             }
@@ -950,6 +950,31 @@ mod tests {
         mem3.put_u64(slot, 0);
         assert_eq!(root_domain(&mem3, fn_addr), None);
         assert_eq!(root_domain(&FakeMem::new(), fn_addr), None);
+    }
+
+    /// IR-D-26：目标进程里读出的指针值做地址运算必须回绕（`wrapping_add`）。字段值为 -1
+    /// （`u64::MAX`，或两个相邻 i32 的 -1）时，裸 `+` 在 dev / test 档溢出 panic，监督器随即
+    /// 重建 reader、重新附着扫类表，反复发生；修后读失败即返回 `None`。
+    #[test]
+    fn garbage_pointers_at_the_top_of_the_address_space_do_not_panic() {
+        let mem = FakeMem::new();
+        let classes = Classes::empty();
+        for p in [u64::MAX, u64::MAX - 8, u64::MAX - 0x13] {
+            assert_eq!(read_mono_string(&mem, p), None, "{p:#x}");
+            assert!(
+                list_contents(&mem, &classes, p, &OFF, 1, 7).is_none(),
+                "{p:#x}"
+            );
+            assert_eq!(read_int_list(&mem, &classes, p, &OFF, 1, 7), None, "{p:#x}");
+        }
+        assert_eq!(root_domain(&mem, u64::MAX - 2), None);
+        // List 对象本身正常、`_items` 指向地址空间顶端（数组头 + 3 个指针即溢出）
+        let mut h = Heap::new();
+        let list = h.alloc(0x40);
+        h.mem.put_u64(list + 0x10, u64::MAX - 8);
+        h.mem.put_i32(list + 0x18, 3);
+        assert!(list_contents(&h.mem, &classes, list, &OFF, 1, 7).is_none());
+        assert_eq!(read_int_list(&h.mem, &classes, list, &OFF, 1, 7), None);
     }
 
     #[test]

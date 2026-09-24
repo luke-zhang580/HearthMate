@@ -129,7 +129,7 @@ fn platform_locale() -> Option<String> {
     /// `LOCALE_NAME_MAX_LENGTH`（winnls.h，含结尾 NUL）。
     const LOCALE_NAME_MAX_LENGTH: usize = 85;
     let mut buf = [0u16; LOCALE_NAME_MAX_LENGTH];
-    // SAFETY 前置条件：
+    // SAFETY: 前置条件——
     // - `buf` 是本函数栈上的可写 u16 数组，长度如实传入（85 远小于 i32::MAX）；
     // - 该 API 只在返回前写入不超过 `cchlocalename` 个 WCHAR（含结尾 NUL），不保存指针；
     // - 返回值是写入的字符数（含 NUL），0 = 失败，此时不读 `buf`。
@@ -1141,15 +1141,19 @@ pub struct EngineHsInput {
     pub scene: Option<String>,
     /// `hs.logIngestError` 的引擎那一份（watcher 降级 + 本局解析异常 + GAMEPLAY 无事件 + 竞技场积压）
     pub log_ingest_error: Option<String>,
+    /// 同一组问题的结构化形态（`hs.logIngestIssues`，IR-E-05）
+    pub log_ingest_issues: Vec<hm_core::types::IngestIssue>,
     pub mem_reader: Option<hm_core::types::MemReaderVM>,
     pub catchup: Option<hm_core::types::CatchupVM>,
 }
 
 impl EngineHsInput {
     fn of(e: &crate::engine::Engine) -> Self {
+        let now = hm_data::clock::system_now_ms();
         EngineHsInput {
             scene: e.scene(),
-            log_ingest_error: e.log_ingest_error(),
+            log_ingest_error: e.log_ingest_error_at(now),
+            log_ingest_issues: e.log_ingest_issues_at(now),
             mem_reader: e.mem_reader().cloned(),
             catchup: e.catchup().cloned(),
         }
@@ -1765,6 +1769,12 @@ pub fn build_hs_vm_with(c: &Ctx, engine: &EngineHsInput, data: &DataPlane) -> hm
         arena_redraft: data.arena_redraft.clone(),
         // WP-4F / F1-08：离线快照模式 / 国服官网卡库兜底不可用（状态页「网络」行）
         net_health: data.net_health.clone(),
+        // IR-E-05：日志摄入故障的结构化形态（渲染层按 i18n 拼句，诊断串只进悬停）
+        log_ingest_issues: (!engine.log_ingest_issues.is_empty())
+            .then(|| engine.log_ingest_issues.clone()),
+        // IR-E-08：注册失败的全部热键（设置页挂到各自那一行）
+        hotkey_register_failures: (!c.hotkey_register_failures.is_empty())
+            .then(|| c.hotkey_register_failures.clone()),
     }
 }
 
@@ -2650,6 +2660,10 @@ mod tests {
         c.update_available = Some("v9.9.9".to_string());
         c.update_check_error = Some("offline".to_string());
         c.hotkey_register_error = Some("Alt+H".to_string());
+        c.hotkey_register_failures = vec![hm_core::types::HotkeyRegisterFailure {
+            key: "hotkeyToggleOverlay".to_string(),
+            accel: "Alt+H".to_string(),
+        }];
         c.auto_launch_error = Some("reg".to_string());
         c.hs_window_vm = Some(hm_core::types::HsWindowVM::default());
         c.onboard.hs_logs_silent = true;
@@ -2662,6 +2676,12 @@ mod tests {
         let mut engine = crate::engine::Engine::new(std::sync::Arc::new(db), "zhCN", &rules);
         engine.tracker_mut().scene = Some("GAMEPLAY".to_string());
         engine.set_watcher_error(Some("tail failed".to_string()));
+        engine.set_watcher_issues(vec![hm_core::types::IngestIssue {
+            kind: hm_core::types::IngestIssueKind::ReadFailing,
+            n: 3,
+            file: Some("Power.log".to_string()),
+            detail: Some("tail failed".to_string()),
+        }]);
         engine.set_catchup(Some(hm_core::types::CatchupVM {
             phase: hm_core::types::CatchupPhase::Replay,
             bytes_done: 1,
@@ -2755,6 +2775,7 @@ mod tests {
             update_check_error: None,
             update_check_scheduled: false,
             hotkey_register_error: None,
+            hotkey_register_failures: Vec::new(),
             auto_launch_error: None,
             last_clipboard_text: String::new(),
             clipboard_watch: crate::clipboard::ClipboardWatch::default(),

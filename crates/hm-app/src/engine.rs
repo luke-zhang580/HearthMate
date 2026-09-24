@@ -383,12 +383,19 @@ pub struct Engine {
     /// 本地偏移（Tracker / 竞技场解析器 / watcher 同源，[`Engine::local_offset`]）。
     local_offset: hm_core::log::time::LocalOffset,
     loading: LoadingScreenParser,
+    /// 冷启动追赶期按日志时间插进 Power 回放的场景切换（IR-A-02-r1）：独立的一份解析器，只为
+    /// 观战兜底推算「上一个场景」，不碰 [`Engine::loading`] 与 Tracker 的场景。
+    catchup_scenes: LoadingScreenParser,
+    /// 本轮追赶是否已经喂过回放区间的 Power 行：之前到的场景切换早于回放起点，不喂兜底。
+    catchup_scenes_live: bool,
     cards: Arc<hm_data::cards::CardsDb>,
     cards_locale: String,
     signals: Arc<Signals>,
 
     /// `LogWatcher` 的追赶降级文案（`hs.logIngestError` 的前半段）。
     watcher_error: Option<String>,
+    /// 同一组 watcher 问题的结构化形态（`hs.logIngestIssues` 的前半段，IR-E-05）。
+    watcher_issues: Vec<hm_core::types::IngestIssue>,
     /// 冷启动追赶进度（`hs.catchup`）。
     catchup: Option<CatchupVM>,
     /// 内存读取快照（`hs.memReader`）。
@@ -621,10 +628,13 @@ impl Engine {
             arena: ArenaLogParser::new().with_local_offset(local_offset.clone()),
             local_offset,
             loading: LoadingScreenParser::new(),
+            catchup_scenes: LoadingScreenParser::new(),
+            catchup_scenes_live: false,
             cards,
             cards_locale: locale.to_string(),
             signals,
             watcher_error: None,
+            watcher_issues: Vec::new(),
             catchup: None,
             mem: None,
             mem_arena_deck: None,
@@ -745,6 +755,58 @@ impl Engine {
         }
     }
 
+    /// 冷启动追赶 Power 回放的一批（watcher 的 `replay_power_stream_with_scenes` 交出的批次）。
+    ///
+    /// `Power` / `Decks` 同 `feed_batches(batches, true)`。`Loading` 是按日志时间插进来的场景切换
+    /// （IR-A-02-r1），**只喂观战兜底**（[`hm_core::log::power::PowerLogParser::on_scene_change`]）：
+    /// 场景本身在追赶第 2 步已整批交给 Tracker（TS 同序，离场事件先于对局回放），这里不重放，
+    /// 免得 Tracker 二次清场。
+    ///
+    /// IR-A-02 的兜底原先只挂在实时路径上：追赶时 LoadingScreen 先于 Power 整段回放，兜底跑完了
+    /// 观战标记才回放出来，追赶窗口内「陈旧观战 → 自己排队」的对局仍按观战拦下。
+    ///
+    /// 回放区间第一批 Power 行到来之前的场景切换早于回放起点，只推进场景状态、不喂兜底，并把
+    /// 此前（`replay_spectate_marker`）单独重放的观战标记记为「已见过」：那一行在时间上早于回放起点，
+    /// 却是在这些切换之前喂进去的——按到达顺序喂兜底，会把真实观战前更早的「对战模式 → 对局」
+    /// 当成陈旧观战的证据，把被观战的那一局落成自己的战绩。
+    pub fn feed_catchup_batches(&mut self, batches: &[LineBatch]) {
+        for b in batches {
+            match b.kind {
+                LogKind::Power => {
+                    self.feed_power(&b.lines, true);
+                    self.catchup_scenes_live = true;
+                }
+                LogKind::Loading => self.note_catchup_scenes(&b.lines),
+                LogKind::Decks => self.feed_decks(&b.lines),
+            }
+        }
+    }
+
+    /// 追赶期插进来的场景切换只喂观战兜底（见 [`Engine::feed_catchup_batches`]）。
+    fn note_catchup_scenes(&mut self, lines: &[String]) {
+        for line in lines {
+            let prev = self.catchup_scenes.scene().map(str::to_owned);
+            let Some(scene) = self.catchup_scenes.handle_line(line) else {
+                continue;
+            };
+            let mut p = lock_power(&self.power);
+            if !self.catchup_scenes_live {
+                p.settle_spectate_marks();
+            } else if p.on_scene_change(prev.as_deref(), &scene) {
+                tracing::info!(
+                    "[power] 追赶：{} → GAMEPLAY 且没有新的观战标记，按自己的对局处理（清陈旧观战标志）",
+                    prev.as_deref().unwrap_or("?")
+                );
+            }
+        }
+    }
+
+    /// 追赶期场景兜底的状态复位（新会话 / 重放 / 收口）。
+    fn reset_catchup_scenes(&mut self) {
+        self.catchup_scenes.reset();
+        self.catchup_scenes_live = false;
+    }
+
     /// TS `feedPower(lines, catchup, false)`。
     pub fn feed_power(&mut self, lines: &[String], catchup: bool) {
         if lines.is_empty() {
@@ -779,7 +841,9 @@ impl Engine {
     /// TS `power-catchup-end` → `tracker.finishPowerCatchup()`。
     pub fn finish_power_catchup(&mut self) {
         // IR-A-02：追赶期 LoadingScreen 先于 Power 整段回放，回放出的观战标记一律算旧的
+        // （追赶窗口内的场景切换已按时间插进回放喂过兜底，IR-A-02-r1）
         lock_power(&self.power).settle_spectate_marks();
+        self.reset_catchup_scenes();
         self.tracker.finish_power_catchup();
         self.arm_timers();
     }
@@ -872,6 +936,7 @@ impl Engine {
             p.reset_spectating();
         }
         self.loading.reset();
+        self.reset_catchup_scenes();
         self.power_silence = tail::PowerSilenceMonitor::default();
         self.arena.reset_with_anchor(Some(arena_anchor));
         self.arena_draft_mode = None;
@@ -887,6 +952,7 @@ impl Engine {
     pub fn restart_power_catchup(&mut self) {
         lock_power(&self.power).reset();
         lock_decks(&self.decks).reset();
+        self.reset_catchup_scenes();
         self.snippets.reset();
         self.tracker.restart_power_catchup();
         self.arm_timers();
@@ -1138,17 +1204,65 @@ impl Engine {
         if self.arena_dropped == 0 {
             return text;
         }
-        // CR-29 的降级标记：竞技场事件积压触顶、整份丢过快照
+        // CR-29 的降级标记：竞技场事件积压触顶、整份丢过快照。与其余几段同为英文诊断串
+        // （IR-E-05：界面文案走 `hs.logIngestIssues` + i18n，这里只进悬停提示与日志）
         let note = format!(
-            "竞技场事件积压，已整份丢弃 {} 条最旧事件",
+            "Arena.log: event backlog full, dropped {} oldest events",
             self.arena_dropped
         );
-        Some(text.map_or_else(|| note.clone(), |t| format!("{t}；{note}")))
+        Some(text.map_or_else(|| note.clone(), |t| format!("{t}; {note}")))
+    }
+
+    /// `hs.logIngestIssues`：与 [`Engine::log_ingest_error`] 同一组问题的结构化形态（IR-E-05）。
+    #[must_use]
+    pub fn log_ingest_issues(&self) -> Vec<hm_core::types::IngestIssue> {
+        self.log_ingest_issues_at(hm_data::clock::system_now_ms())
+    }
+
+    /// [`Engine::log_ingest_issues`] 的可测版本（`now` 由调用方给）。
+    ///
+    /// 宿主不再拼句子：渲染层按 `kind` 取 i18n 模板、代入 `n` / `file`，`detail` 只进悬停提示。
+    /// 旧实现把 watcher 的英文串、解析器的英文串与竞技场积压的中文串（全角分号）拼成一句，
+    /// 两种语言的界面都会出现混语言长句。
+    #[must_use]
+    pub fn log_ingest_issues_at(&self, now: i64) -> Vec<hm_core::types::IngestIssue> {
+        use hm_core::types::{IngestIssue, IngestIssueKind};
+        let mut out = self.watcher_issues.clone();
+        if let Some(report) = lock_power(&self.power).parse_error_report() {
+            out.push(IngestIssue {
+                kind: IngestIssueKind::ParseErrors,
+                n: i64::from(report.count),
+                file: Some("Power.log".to_string()),
+                detail: Some(report.last.chars().take(120).collect()),
+            });
+        }
+        if let Some(lines) = self.power_silence.alert(now) {
+            out.push(IngestIssue {
+                kind: IngestIssueKind::PowerSilent,
+                n: i64::try_from(lines).unwrap_or(i64::MAX),
+                file: Some("Power.log".to_string()),
+                detail: None,
+            });
+        }
+        if self.arena_dropped > 0 {
+            out.push(IngestIssue {
+                kind: IngestIssueKind::ArenaDropped,
+                n: i64::try_from(self.arena_dropped).unwrap_or(i64::MAX),
+                file: Some("Arena.log".to_string()),
+                detail: None,
+            });
+        }
+        out
     }
 
     /// watcher 侧的降级文案。
     pub fn set_watcher_error(&mut self, text: Option<String>) {
         self.watcher_error = text;
+    }
+
+    /// watcher 侧的降级问题（结构化，IR-E-05；与 [`Engine::set_watcher_error`] 同源同时调用）。
+    pub fn set_watcher_issues(&mut self, issues: Vec<hm_core::types::IngestIssue>) {
+        self.watcher_issues = issues;
     }
 
     /// `hs.catchup`。
@@ -1472,7 +1586,25 @@ pub fn frame_to_mem_reader(
             vm.bg_races = Some(names);
         }
     }
+    if vm.offsets_suspect == Some(true) {
+        drop_untrusted_reads(&mut vm);
+    }
     vm
+}
+
+/// 偏移失准（`offsetsSuspect`）时不采信 mono 里读出的卡 id（IR-B-10）：竞技场候选 / 礼包 / 弹层、
+/// 战棋商店、悬停卡一律丢掉。
+///
+/// 上面的形状校验（C2-14）与侧车源端 `looks_like_card_id` 同一谓词，挡不住偏移失准时读到的字段名 /
+/// 枚举名（`Default`、`m_minions` 都「长得像 id」）；宿主这一层手里没有卡库，能做的只有「疑点期
+/// 不采信」。场景 / 段位 / 战棋分 / 部落不是卡 id，照常下发（状态页要靠它们判断偏移是否恢复）。
+/// 锁存的疑点（后续帧不再带 `diag`）由 [`crate::memory`] 的读取线程同样调用本函数。
+pub(crate) fn drop_untrusted_reads(vm: &mut MemReaderVM) {
+    vm.arena_choices = None;
+    vm.arena_packages = None;
+    vm.arena_package_popup = None;
+    vm.bg_shop = None;
+    vm.hover_card_id = None;
 }
 
 /// TS `formatRank`：`标准段X★Y / 狂野传奇#N`。
@@ -1651,6 +1783,51 @@ mod tests {
         assert_eq!(vm.arena_choices.map(|c| c.len()), Some(3));
         assert_eq!(vm.arena_package_popup.map(|c| c.len()), Some(2));
         assert_eq!(vm.hover_card_id.as_deref(), Some("CS2_029"));
+    }
+
+    /// IR-B-10：C2-14 的卡 id 形状校验与侧车源端同一谓词，偏移失准时读到的字段名 / 枚举名这类
+    /// 「像 id」的串（`Default` / `m_minions`）照样过——这一层零增益。`offsetsSuspect` 的帧一律不采信
+    /// 候选 / 礼包 / 弹层 / 商店 / 悬停卡；合法 id（`TB_BaconShop_HERO_xx`、`BG31_xxx_G`、`CORE_xxx`、
+    /// `_t` 衍生）在正常帧里照样通过。
+    #[test]
+    fn offsets_suspect_frame_reads_are_not_trusted() {
+        use hm_memory::protocol::{ArenaDraft, Frame, DIAG_OFFSETS_SUSPECT};
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        let garbage = Frame {
+            attached: true,
+            diag: Some(DIAG_OFFSETS_SUSPECT),
+            arena_draft: Some(ArenaDraft {
+                choices: Some(s(&["Default", "m_actor", "CS2_029"])),
+                packages: Some(vec![s(&["Default"]), s(&["m_cards"]), s(&[])]),
+                package_popup: Some(s(&["m_entityDef"])),
+                ..Default::default()
+            }),
+            bg_shop: Some(s(&["Default", "m_minions"])),
+            hover_card: Some("m_cardId".to_string()),
+            ..Frame::default()
+        };
+        let vm = super::frame_to_mem_reader(&garbage, "schema", "source");
+        assert_eq!(vm.offsets_suspect, Some(true));
+        assert!(vm.bg_shop.is_none(), "{:?}", vm.bg_shop);
+        assert!(vm.arena_choices.is_none(), "{:?}", vm.arena_choices);
+        assert!(vm.arena_packages.is_none(), "{:?}", vm.arena_packages);
+        assert!(vm.arena_package_popup.is_none());
+        assert!(vm.hover_card_id.is_none());
+        // 对照：同样形状的合法 id 在正常帧里原样通过（审阅问题 5）
+        let ok = Frame {
+            attached: true,
+            arena_draft: Some(ArenaDraft {
+                choices: Some(s(&["CORE_CS2_029", "BG31_123_G", "CS2_024t"])),
+                ..Default::default()
+            }),
+            bg_shop: Some(s(&["TB_BaconShop_HERO_01", "BG31_123_G"])),
+            hover_card: Some("CORE_EX1_116".to_string()),
+            ..Frame::default()
+        };
+        let vm = super::frame_to_mem_reader(&ok, "schema", "source");
+        assert_eq!(vm.arena_choices.map(|c| c.len()), Some(3));
+        assert_eq!(vm.bg_shop.map(|c| c.len()), Some(2));
+        assert_eq!(vm.hover_card_id.as_deref(), Some("CORE_EX1_116"));
     }
 
     /// 真实日志开头一段（`CREATE_GAME` 起），喂进去必然建出一局。
@@ -2140,6 +2317,58 @@ mod tests {
                 .to_string(),
         ]);
         assert!(f.log_ingest_error_at(later).is_none());
+    }
+
+    /// IR-E-05：日志摄入故障下发结构化形态（kind / n / file / detail），渲染层按 i18n 拼句；
+    /// 同一组问题的诊断串（`hs.logIngestError`，只进悬停）不再混进中文句子与全角分号。
+    #[test]
+    fn ingest_issues_are_structured_and_the_diagnostic_is_english_only() {
+        use hm_core::types::{IngestIssue, IngestIssueKind};
+        let now = hm_data::clock::system_now_ms();
+        let mut e = engine();
+        assert!(e.log_ingest_issues_at(now).is_empty());
+        e.set_watcher_error(Some(
+            "Power.log: os error 32 ×5, catchup skipped".to_string(),
+        ));
+        e.set_watcher_issues(vec![IngestIssue {
+            kind: IngestIssueKind::CatchupSkipped,
+            n: 5,
+            file: Some("Power.log".to_string()),
+            detail: Some("os error 32".to_string()),
+        }]);
+        e.arena_dropped = 7;
+        let mut lines = vec![
+            "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME".to_string(),
+            "D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1"
+                .to_string(),
+        ];
+        for i in 0..hm_core::log::power::PARSE_ERROR_ALERT_THRESHOLD {
+            lines.push(format!(
+                "D 10:00:01.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity:GameEntity tag:TURN value:{i}"
+            ));
+        }
+        e.feed_power(&lines, false);
+        let issues = e.log_ingest_issues_at(now);
+        let kinds: Vec<IngestIssueKind> = issues.iter().map(|i| i.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                IngestIssueKind::CatchupSkipped,
+                IngestIssueKind::ParseErrors,
+                IngestIssueKind::ArenaDropped,
+            ]
+        );
+        assert!(issues[1].n > 0);
+        assert_eq!(issues[1].file.as_deref(), Some("Power.log"));
+        assert!(issues[1].detail.is_some(), "解析异常的原行片段进悬停");
+        assert_eq!(issues[2].n, 7);
+        let text = e.log_ingest_error_at(now).expect("诊断串");
+        assert!(
+            !text
+                .chars()
+                .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c) || c == '；'),
+            "诊断串不得混中文：{text}"
+        );
     }
 
     /// IR-D-01：B1-13「GAMEPLAY 有行无事件」告警按时间到点成立——驱动方必须拿到广播信号。

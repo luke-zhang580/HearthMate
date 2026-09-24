@@ -449,7 +449,6 @@ interface MainApi {
   }): Promise<IpcResult>;
   deckLibDelete(id: string): Promise<IpcResult>;
   deckLibSaveCurrent(): Promise<IpcResult>;
-  overlaySetIgnore(ignore: boolean): Promise<void>;
   openLogsDir(): Promise<IpcOpenResult>;
   openBackupsDir(): Promise<IpcOpenResult>;
   /** 导出诊断包（M1）：日志 + 脱敏设置 + 环境说明；ok 时 path 为落地目录 */

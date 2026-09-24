@@ -102,6 +102,40 @@ test('F2-17：卸载勾「删除应用程序数据」时补删 %APPDATA%\\Hearth
   assert.match(read('crates/hm-app/src/paths.rs'), /pub const PRODUCT_NAME: &str = "HearthMate";/);
 });
 
+test('IR-D-24：勾「删除应用程序数据」时一并删凭据管理器里的 HearthMate 凭据（OBS 密码 / Twitch 令牌 / 覆盖页 token）', () => {
+  const hooks = tauriConf().bundle.windows.nsis?.installerHooks;
+  assert.ok(hooks, '缺 bundle.windows.nsis.installerHooks');
+  const text = read(path.posix.join('crates/hm-app', hooks));
+  const body = /!macro NSIS_HOOK_POSTUNINSTALL\n([\s\S]*?)!macroend/.exec(text)?.[1] ?? '';
+  // 只在勾选且不是 /UPDATE 升级时删（与删 %APPDATA%\HearthMate 同一个条件块）
+  const guarded =
+    /\$\{If\} \$DeleteAppDataCheckboxState = 1\n\s*\$\{AndIf\} \$UpdateMode <> 1\n([\s\S]*?)\$\{EndIf\}/.exec(
+      body,
+    )?.[1] ?? '';
+  assert.ok(guarded, '找不到「勾选删除数据且非升级」的条件块');
+  // 目标名与宿主的写入端同源：keyring 3（windows-native）的 Target Name = `<键>.<服务名>`
+  const secrets = read('crates/hm-app/src/integrations/secrets.rs');
+  const service = /pub const KEYRING_SERVICE: &str = "([^"]+)";/.exec(secrets)?.[1];
+  assert.ok(service, '读不到 KEYRING_SERVICE');
+  const list = /pub const ALL_SECRET_KEYS: &\[&str\] = &\[([^\]]*)\];/.exec(secrets)?.[1] ?? '';
+  const keys = list
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((name) => {
+      const value = new RegExp(`pub const ${name}: &str = "([^"]+)";`).exec(secrets)?.[1];
+      assert.ok(value, `读不到 ${name}`);
+      return value;
+    });
+  assert.equal(keys.length, 3, 'ALL_SECRET_KEYS 应为三个密钥');
+  for (const key of keys) {
+    assert.ok(
+      guarded.includes(`System::Call 'advapi32::CredDeleteW(w "${key}.${service}", i 1, i 0)'`),
+      `卸载钩子没删凭据 ${key}.${service}`,
+    );
+  }
+});
+
 test('E1-16：交叉编译脚本不替开发者接受微软 SDK 许可', () => {
   const text = read('scripts/cross-build-windows.mjs');
   assert.doesNotMatch(

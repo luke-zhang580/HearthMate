@@ -49,6 +49,10 @@ fn renderer_ready_blocking(app: AppHandle, window: Window, ctx: State<'_, AppCon
     if deck_panel_changed {
         crate::app::broadcast(&app);
     }
+    // 主窗已订阅 clipboard-deck：补扫一次，订阅前发出即丢的卡组码此刻补发（IR-G-14）
+    if window.label() == crate::windows::MAIN_LABEL {
+        crate::clipboard::on_main_renderer_ready(&app);
+    }
     Value::Null
 }
 

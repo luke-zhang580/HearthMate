@@ -615,6 +615,24 @@ mod tests {
         assert_eq!(res.body(), &PNG.to_vec());
     }
 
+    /// IR-G3-06：百分号解码后是非 ASCII 的路径（`/tile/中文`）必须回 400，不得在阻塞池里 panic
+    /// （旧实现按字节切 `.png` 后缀，下标落在「中」内部；responder 没回包就被 drop）。
+    #[test]
+    fn non_ascii_art_path_is_a_bad_request() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        for path in [
+            "/tile/%E4%B8%AD%E6%96%87",
+            "/render/zhCN/256/%E5%8D%A1%E7%89%8C",
+        ] {
+            assert_eq!(
+                super::respond(Some(&stores), path).status(),
+                tauri::http::StatusCode::BAD_REQUEST,
+                "{path}"
+            );
+        }
+    }
+
     /// B4-06：上游全失败要记负缓存——旧实现每次重建都再排一次回源。
     #[test]
     fn upstream_failure_is_negatively_cached() {

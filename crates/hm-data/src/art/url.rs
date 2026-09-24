@@ -160,11 +160,15 @@ pub fn card_art_file_name(key: &str) -> String {
 #[must_use]
 pub fn parse_card_art_key(pathname: &str) -> Option<NormalizedCardArt> {
     let trimmed = pathname.trim_start_matches('/');
-    let trimmed = if trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".png")
+    // IR-G3-06：按字符边界取后缀——`get` 在下标不落在字符边界上时给 `None`（旧实现直接切片，
+    // 非 ASCII 结尾的路径 panic）；拿到了说明 `cut` 就是边界，前半段同样安全
+    let trimmed = match trimmed
+        .len()
+        .checked_sub(4)
+        .and_then(|cut| trimmed.get(cut..).map(|ext| (cut, ext)))
     {
-        &trimmed[..trimmed.len() - 4]
-    } else {
-        trimmed
+        Some((cut, ext)) if ext.eq_ignore_ascii_case(".png") => &trimmed[..cut],
+        _ => trimmed,
     };
     let parts: Vec<&str> = trimmed.split('/').collect();
     match parts.as_slice() {
@@ -324,6 +328,26 @@ mod tests {
         assert!(parse_card_art_key("/render/zhCN/1024/X.png").is_none());
         assert!(parse_card_art_key("/render/zhCN/256/../etc.png").is_none());
         assert!(parse_card_art_key("").is_none());
+    }
+
+    /// IR-G3-06：`.png` 后缀按字节切片，末 4 字节不在字符边界上时 panic（`tile/中文` 共 11 字节，
+    /// 下标 7 落在「中」内部）。协议处理器把百分号解码后的 UTF-8 原样交进来，webview 里任何代码
+    /// 请求一个非 ASCII 的卡图地址都能触发。修后按非法路径返回 `None`（协议层回 400），不 panic。
+    #[test]
+    fn protocol_path_with_non_ascii_tail_is_rejected_without_panicking() {
+        for path in [
+            "tile/中文",
+            "/tile/中文",
+            "tile/中",
+            "中",
+            "tile/x中.png",
+            "/render/zhCN/256/卡牌",
+            "/render/zhCN/256/CS2_029中",
+        ] {
+            assert!(parse_card_art_key(path).is_none(), "{path}");
+        }
+        // 合法 ASCII 路径不受影响；大小写不同的后缀照认
+        assert!(parse_card_art_key("/tile/CS2_029.PNG").is_some());
     }
 
     #[test]

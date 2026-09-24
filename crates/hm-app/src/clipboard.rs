@@ -90,6 +90,35 @@ pub fn poll_clipboard(app: &AppHandle) {
     }
 }
 
+/// 主窗渲染层就绪（`renderer-ready`，IR-G-14）：开着监听就忘掉上次记账的剪贴板文本、补扫一次。
+///
+/// `clipboard-deck` 是**单播**事件，主窗订阅之前发出即丢；而 [`poll_clipboard`] 发出前已把文本记进
+/// `last_clipboard_text`，此后同一段剪贴板不再提示。冷启动时轮询首拍立即触发，常常赶在渲染层订阅之前：
+/// 启动前就复制好的卡组码永远等不到导入横幅。渲染层在订阅之后才发 `renderer-ready`，此刻补扫一次。
+/// 页面刷新同样走这里（横幅是渲染层的内存态，刷新即丢，重弹一次正合适）。
+///
+/// 由 `renderer-ready` 命令在阻塞池里调用：读剪贴板在 Windows 上可能要等别的进程放手。
+pub fn on_main_renderer_ready(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let watching = ctx.with(|c| {
+        let on = c.settings.flag("clipboardWatch");
+        if on {
+            rearm_for_renderer_ready(&mut c.last_clipboard_text);
+        }
+        on
+    });
+    if watching {
+        poll_clipboard(app);
+    }
+}
+
+/// 渲染层（重新）就绪：忘掉上次记账的剪贴板文本，下一次扫描按「新内容」判定（IR-G-14）。
+pub(crate) fn rearm_for_renderer_ready(last_text: &mut String) {
+    last_text.clear();
+}
+
 /// 主窗显示之后（TS `mainWin.on('show')`，A2-12）：开着监听就立即扫一次，再按新的可见性重算节拍——
 /// 隐藏到托盘期间降到 8 s 的节拍，主窗回来后要回到 2 s；显示期间复制的卡组码也不用等下一拍。
 ///
@@ -204,6 +233,57 @@ mod tests {
         assert!(!w.is_current(a2));
         let a3 = w.retune(2_000).expect("重新打开");
         assert!(w.is_current(a3) && !w.is_current(a2));
+    }
+
+    /// IR-G-14 接线守卫：主窗渲染层就绪（`renderer-ready`）时补扫一次剪贴板。`clipboard-deck` 是
+    /// 单播事件，主窗订阅之前发出即丢，而发出前已记账——冷启动前复制好的卡组码永远等不到横幅。
+    /// 命令体绑死 `AppHandle<Wry>` 与真实剪贴板插件，只能在源码上钉住这一跳。
+    #[test]
+    fn main_renderer_ready_rescans_the_clipboard() {
+        let src = include_str!("ipc/core.rs");
+        let body = src
+            .split("fn renderer_ready_blocking(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("renderer_ready_blocking 的函数体");
+        assert!(
+            body.contains("crate::clipboard::on_main_renderer_ready(&app)"),
+            "主窗就绪后没有补扫剪贴板"
+        );
+        assert!(
+            body.contains("crate::windows::MAIN_LABEL"),
+            "只在主窗就绪时补扫（悬浮层 / 面板不收 clipboard-deck）"
+        );
+    }
+
+    /// IR-G-14：首拍扫到卡组码、通知却在主窗订阅前发出而丢失（文本已记账）——之后同一段剪贴板不再
+    /// 提示；渲染层就绪时忘掉记账再扫一次，同一个码照常通知。
+    #[test]
+    fn renderer_ready_rearms_a_code_whose_notice_was_lost() {
+        let first = clipboard_deck_if_changed(CODE, "", None);
+        assert_eq!(
+            first.notify.as_deref(),
+            Some(CODE),
+            "首拍扫到了（通知发出即丢）"
+        );
+        let mut last = first.last_text;
+        assert!(
+            clipboard_deck_if_changed(CODE, &last, None)
+                .notify
+                .is_none(),
+            "夹具：不重置的话同一段剪贴板永不再提示"
+        );
+        super::rearm_for_renderer_ready(&mut last);
+        assert_eq!(
+            clipboard_deck_if_changed(CODE, &last, None)
+                .notify
+                .as_deref(),
+            Some(CODE)
+        );
+        // 已经是当前卡组：照旧不提示
+        assert!(clipboard_deck_if_changed(CODE, &last, Some(CODE))
+            .notify
+            .is_none());
     }
 
     /// 形状对但解不开的串不通知——这正是本包原先自写的形状判定挡不住的那一类。

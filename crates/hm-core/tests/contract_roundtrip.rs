@@ -256,8 +256,12 @@ roundtrip_default!(
     GravePoolCardVM,
     GravePoolsVM,
     GraveVM,
+    // IR-E-08
+    HotkeyRegisterFailure,
     HsVM,
     HsWindowVM,
+    // IR-E-05
+    IngestIssue,
     MatchBgCombat,
     MatchBgCombatMinion,
     MatchPlayedCard,

@@ -151,23 +151,27 @@ pub fn process_image_path(pid: u32) -> Option<String> {
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
-    // SAFETY：`PROCESS_QUERY_LIMITED_INFORMATION` 只读查询；句柄非空才用、用完即关；
-    // 缓冲区长度经 `len` 传入，API 按码元数回写实际长度（不含结尾 NUL），不会越界。
-    unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if handle.is_null() {
-            return None;
-        }
-        let mut buf = vec![0u16; 1024];
-        let mut len = u32::try_from(buf.len()).unwrap_or(0);
-        let ok = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
-        CloseHandle(handle);
-        if ok == 0 {
-            return None;
-        }
-        buf.truncate(usize::try_from(len).unwrap_or(0));
-        Some(String::from_utf16_lossy(&buf))
+    // SAFETY: OpenProcess 只接收按值传入的访问掩码 / 继承标志 / pid，不涉及调用方内存；
+    // `PROCESS_QUERY_LIMITED_INFORMATION` 只读查询。失败返回空句柄，下面判空。
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return None;
     }
+    let mut buf = vec![0u16; 1024];
+    let mut len = u32::try_from(buf.len()).unwrap_or(0);
+    // SAFETY: `handle` 是上面判过非空的进程句柄（带 QUERY_LIMITED 权限，关闭前一直有效）；
+    // `buf` 可写、长度（码元数）经 `len` 如实传入，API 最多写这么多并按码元数回写实际长度
+    // （不含结尾 NUL）；`len` 是本栈帧上的 u32。
+    let ok = unsafe {
+        QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len)
+    };
+    // SAFETY: `handle` 由本函数的 OpenProcess 取得、只关闭这一次，关闭后不再使用。
+    unsafe { CloseHandle(handle) };
+    if ok == 0 {
+        return None;
+    }
+    buf.truncate(usize::try_from(len).unwrap_or(0));
+    Some(String::from_utf16_lossy(&buf))
 }
 
 /// `pid` 的映像完整路径。非 Windows 占位：没有炉石进程可查。

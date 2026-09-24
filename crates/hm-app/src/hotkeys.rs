@@ -16,8 +16,13 @@
 use tauri::{AppHandle, Manager as _};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt as _, Shortcut};
 
+use hm_core::types::HotkeyRegisterFailure;
+
 use crate::context::AppContext;
 use crate::policy::{self, OverlayHotkeyAction, OverlayHotkeyPayload, OVERLAY_HOTKEY_BINDINGS};
+
+/// 整层开关热键的设置键（其余六个在 [`OVERLAY_HOTKEY_BINDINGS`]）。
+const TOGGLE_OVERLAY_KEY: &str = "hotkeyToggleOverlay";
 
 /// 解析加速键；空白与非法串都回 `None`（TS `overlayHotkeyAccel` + 注册失败兜底）。
 #[must_use]
@@ -43,23 +48,32 @@ pub fn register_overlay_hotkeys(app: &AppHandle) -> Result<(), String> {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err("上下文未装配".to_string());
     };
-    let mut wanted: Vec<(String, Option<OverlayHotkeyPayload>)> = Vec::with_capacity(7);
+    let mut wanted: Vec<(&'static str, String, Option<OverlayHotkeyPayload>)> =
+        Vec::with_capacity(7);
     ctx.with(|c| {
-        wanted.push((c.settings.text("hotkeyToggleOverlay").to_string(), None));
+        wanted.push((
+            TOGGLE_OVERLAY_KEY,
+            c.settings.text(TOGGLE_OVERLAY_KEY).to_string(),
+            None,
+        ));
         for (key, payload) in OVERLAY_HOTKEY_BINDINGS {
-            wanted.push((c.settings.text(key).to_string(), Some(payload)));
+            wanted.push((key, c.settings.text(key).to_string(), Some(payload)));
         }
     });
 
-    let mut first_failed: Option<String> = None;
-    for (raw, payload) in wanted {
+    // 失败的每一个都记下（设置键 + 加速键，IR-E-08）：错误挂到对应那一行
+    let mut failed: Vec<HotkeyRegisterFailure> = Vec::new();
+    for (key, raw, payload) in wanted {
         let accel = policy::overlay_hotkey_accel(Some(&raw)).to_string();
         if accel.is_empty() {
             continue;
         }
         let Some(shortcut) = parse_accelerator(&accel) else {
             tracing::warn!("[hotkey] 无法解析加速键：{accel}");
-            first_failed.get_or_insert(accel);
+            failed.push(HotkeyRegisterFailure {
+                key: key.to_string(),
+                accel,
+            });
             continue;
         };
         let handle = app.clone();
@@ -75,10 +89,13 @@ pub fn register_overlay_hotkeys(app: &AppHandle) -> Result<(), String> {
         });
         if let Err(e) = registered {
             tracing::warn!("[hotkey] 注册失败 {accel}：{e}");
-            first_failed.get_or_insert(accel);
+            failed.push(HotkeyRegisterFailure {
+                key: key.to_string(),
+                accel,
+            });
         }
     }
-    set_hotkey_register_error(app, first_failed);
+    set_hotkey_register_failures(app, failed);
     Ok(())
 }
 
@@ -146,20 +163,31 @@ pub fn send_overlay_hotkey<R: tauri::Runtime>(app: &AppHandle<R>, payload: Overl
 }
 
 /// 状态页透出（D4）：仅在值变化时广播，避免设置保存路径上的重复推送。
-fn set_hotkey_register_error(app: &AppHandle, accel: Option<String>) {
+fn set_hotkey_register_failures(app: &AppHandle, failed: Vec<HotkeyRegisterFailure>) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let changed = ctx.with(|c| {
-        if c.hotkey_register_error == accel {
-            return false;
-        }
-        c.hotkey_register_error = accel;
-        true
-    });
-    if changed {
+    if ctx.with(|c| note_hotkey_register_failures(c, failed)) {
         crate::app::broadcast(app);
     }
+}
+
+/// 一轮注册的失败清单写进 `Ctx`；返回是否变了（变了才广播）。
+///
+/// 全部失败项进 `hotkey_register_failures`（IR-E-08：设置页按设置键挂到各自那一行，状态页深链到
+/// 第一个失败的行）；`hotkey_register_error` 仍是第一个失败的加速键（兼容字段）。旧实现只记第一个，
+/// 设置页又只挂在「显示 / 隐藏悬浮层」那一行：把「锁定」设成被占用的组合，变红的却是好好的 Alt+H。
+pub(crate) fn note_hotkey_register_failures(
+    c: &mut crate::context::Ctx,
+    failed: Vec<HotkeyRegisterFailure>,
+) -> bool {
+    let first = failed.first().map(|f| f.accel.clone());
+    if c.hotkey_register_failures == failed && c.hotkey_register_error == first {
+        return false;
+    }
+    c.hotkey_register_error = first;
+    c.hotkey_register_failures = failed;
+    true
 }
 
 #[cfg(test)]
@@ -220,6 +248,41 @@ mod tests {
             0,
             "主窗不在收件人里"
         );
+    }
+
+    /// IR-E-08：注册失败的每一个热键都按设置键记下（设置页挂到对应那一行）；兼容字段仍是第一个
+    /// 失败的加速键；同一份清单再写一次不算变化（不重复广播），全部成功后清空。
+    #[test]
+    fn every_failed_hotkey_is_recorded_by_setting_key() {
+        use hm_core::types::HotkeyRegisterFailure;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let app = crate::context::test_context(dir.path());
+        let failed = vec![
+            HotkeyRegisterFailure {
+                key: "hotkeyToggleLock".to_string(),
+                accel: "Ctrl+L".to_string(),
+            },
+            HotkeyRegisterFailure {
+                key: "hotkeyNextDeck".to_string(),
+                accel: "Ctrl+N".to_string(),
+            },
+        ];
+        assert!(app.with(|c| super::note_hotkey_register_failures(c, failed.clone())));
+        let (first, all) = app.with(|c| {
+            (
+                c.hotkey_register_error.clone(),
+                c.hotkey_register_failures.clone(),
+            )
+        });
+        assert_eq!(first.as_deref(), Some("Ctrl+L"), "兼容字段仍是第一个失败的");
+        assert_eq!(all, failed, "锁定 / 下一套两个失败都要记下，不只第一个");
+        assert!(
+            !app.with(|c| super::note_hotkey_register_failures(c, failed.clone())),
+            "清单没变不广播"
+        );
+        assert!(app.with(|c| super::note_hotkey_register_failures(c, Vec::new())));
+        assert!(app
+            .with(|c| c.hotkey_register_error.is_none() && c.hotkey_register_failures.is_empty()));
     }
 
     #[test]
