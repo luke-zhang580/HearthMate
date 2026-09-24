@@ -6,81 +6,32 @@
 //! 牵涉解析器转发的条目（CLASS / SECRET_LOCKED / COUNTER / PREPARE_REVEALED / 兆示 /
 //! 任务 TRIGGER）另走「日志行 → 解析器 → tracker」全链路。
 
-use hm_core::cards_db::{BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups};
+use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::Tracker;
-use indexmap::IndexMap;
 use serde_json::{json, Value};
 use std::path::PathBuf;
-
-/// 按格式裁剪奥秘池的卡库（口径同生产：职业匹配、`VANILLA` 只在经典出、竞技场按系列白名单）。
-#[derive(Debug, Default)]
-struct TinyDb {
-    by_id: IndexMap<String, CardData>,
-}
 
 const TEST_STANDARD_SETS: [&str; 2] = ["CORE", "TIME_TRAVEL"];
 const TEST_ARENA_SETS: [&str; 2] = ["CORE", "REVENDRETH"];
 
-impl CardsDb for TinyDb {
-    fn get(&self, card_id: &str) -> Option<&CardData> {
-        self.by_id.get(card_id)
-    }
-    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
-        self.by_id.get(card_id)
-    }
-    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
-        self.by_id.values().find(|c| c.dbf_id == dbf_id)
-    }
-    fn related_groups_of(&self, _card_id: &str) -> RelatedGroups {
-        RelatedGroups::default()
-    }
-    fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
-        self.by_id
-            .values()
-            .filter(|c| c.has_mechanic("SECRET") && c.card_class.as_deref() == Some(class))
-            .filter(|c| {
-                let set = c.set.as_deref().unwrap_or("");
-                if (set == "VANILLA") != (format == CardPoolFormat::Classic) {
-                    return false;
-                }
-                match format {
-                    CardPoolFormat::Standard => TEST_STANDARD_SETS.contains(&set),
-                    CardPoolFormat::Arena => TEST_ARENA_SETS.contains(&set),
-                    CardPoolFormat::Wild | CardPoolFormat::Classic => true,
-                    CardPoolFormat::None => false,
-                }
-            })
-            .cloned()
-            .collect()
-    }
-    fn collectible_pool(
-        &self,
-        _filter: &hm_core::rules::gen_pool::GenPoolFilter,
-        _format: CardPoolFormat,
-        _klass: Option<&str>,
-    ) -> Vec<CardData> {
-        Vec::new()
-    }
-    fn class_of(&self, card_id: &str) -> Option<String> {
-        self.by_id.get(card_id).and_then(|c| c.card_class.clone())
-    }
-    fn is_dark_gift(&self, _card_id: &str) -> bool {
-        false
-    }
-    fn pool_looks_like_dark_gifts(&self, _ids: &[&str]) -> bool {
-        false
-    }
-    fn special_pool_key(&self, _ids: &[&str]) -> Option<String> {
-        None
-    }
-    fn is_standard_set(&self, set: &str) -> bool {
-        TEST_STANDARD_SETS.contains(&set)
-    }
-    fn bg_minions_by_tier(&self) -> BgMinionPool {
-        BgMinionPool::default()
+/// IR-G2-05：手抄的 `TinyDb`（按格式裁剪奥秘池：职业匹配、`VANILLA` 只在经典出、竞技场按
+/// 系列白名单）改用共用替身 `hm_core::test_support::MapCardsDb`——`SecretPoolRule::ByClassAndFormat`
+/// 就是给这份逐职业 / 逐赛制的奥秘池过滤逻辑加的三态开关。其余方法用缺省值：`is_standard_set`
+/// 原逐 set 判定（只认 `TEST_STANDARD_SETS`）在 hm-core 内部没有任何调用点（唯二调用方
+/// `hm-app::engine` / `hm-golden` 都在别的 crate，不在本文件的测试路径上），改用缺省的
+/// 恒真不影响本文件任何断言。
+fn db_of(cards: impl IntoIterator<Item = CardData>) -> MapCardsDb {
+    MapCardsDb {
+        class_lookup: true,
+        secrets_by_mechanic: SecretPoolRule::ByClassAndFormat {
+            standard_sets: TEST_STANDARD_SETS.iter().map(|s| (*s).to_owned()).collect(),
+            arena_sets: TEST_ARENA_SETS.iter().map(|s| (*s).to_owned()).collect(),
+        },
+        ..MapCardsDb::from_cards(cards)
     }
 }
 
@@ -141,9 +92,7 @@ fn repo_rules() -> RuleSet {
 }
 
 fn tracker(cards: Vec<CardData>) -> Tracker {
-    let db = TinyDb {
-        by_id: cards.into_iter().map(|c| (c.id.clone(), c)).collect(),
-    };
+    let db = db_of(cards);
     Tracker::new(Box::new(db))
         .with_now(Box::new(|| 1_789_819_200_000))
         .with_rules(Box::new(repo_rules()))

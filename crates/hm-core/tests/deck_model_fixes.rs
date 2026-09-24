@@ -5,62 +5,24 @@
 //! - [`PowerEvent`] 直接喂 [`Tracker`]（断言会话字段或 VM，出问题时能直接指到分支）；
 //! - 原始日志行走「[`PowerLogParser`] → [`Tracker`]」全链路（解析器口径也一起锁住）。
 
-use hm_core::cards_db::{BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups};
+use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
+use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::Tracker;
 use indexmap::IndexMap;
 
-#[derive(Debug, Default)]
-struct TinyDb {
-    by_id: IndexMap<String, CardData>,
-}
-
-impl CardsDb for TinyDb {
-    fn get(&self, card_id: &str) -> Option<&CardData> {
-        self.by_id.get(card_id)
-    }
-    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
-        self.by_id.get(card_id)
-    }
-    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
-        self.by_id.values().find(|c| c.dbf_id == dbf_id)
-    }
-    fn related_groups_of(&self, _card_id: &str) -> RelatedGroups {
-        RelatedGroups::default()
-    }
-    fn secrets_of_class(&self, _class: &str, _format: CardPoolFormat) -> Vec<CardData> {
-        self.by_id
-            .values()
-            .filter(|c| c.has_mechanic("SECRET"))
-            .cloned()
-            .collect()
-    }
-    fn collectible_pool(
-        &self,
-        _filter: &hm_core::rules::gen_pool::GenPoolFilter,
-        _format: CardPoolFormat,
-        _klass: Option<&str>,
-    ) -> Vec<CardData> {
-        Vec::new()
-    }
-    fn class_of(&self, card_id: &str) -> Option<String> {
-        self.by_id.get(card_id).and_then(|c| c.card_class.clone())
-    }
-    fn is_dark_gift(&self, _card_id: &str) -> bool {
-        false
-    }
-    fn pool_looks_like_dark_gifts(&self, _ids: &[&str]) -> bool {
-        false
-    }
-    fn special_pool_key(&self, _ids: &[&str]) -> Option<String> {
-        None
-    }
-    fn is_standard_set(&self, _set: &str) -> bool {
-        true
-    }
-    fn bg_minions_by_tier(&self) -> BgMinionPool {
-        BgMinionPool::default()
+/// IR-G2-05：手抄的 `TinyDb`（13 个 `impl CardsDb` 方法）改用共用替身
+/// `hm_core::test_support::MapCardsDb`（C3-14）——`secrets_by_mechanic` / `class_lookup`
+/// 两个开关拼出与原 `TinyDb` 逐方法等价的行为（精确 id 查找、职业按 id 直查、奥秘池 =
+/// 卡库里全部带 SECRET 机制的牌），其余方法用 `MapCardsDb` 的缺省值（均与原 `TinyDb` 一致：
+/// `collectible_pool` / `is_dark_gift` / `special_pool_key` 空，`is_standard_set` 恒真，
+/// `bg_minions_by_tier` 恒空）。同一模式已在 `constructed_fixes.rs` 用过。
+fn db_of(cards: impl IntoIterator<Item = CardData>) -> MapCardsDb {
+    MapCardsDb {
+        class_lookup: true,
+        secrets_by_mechanic: SecretPoolRule::AllMechanic,
+        ..MapCardsDb::from_cards(cards)
     }
 }
 
@@ -77,9 +39,7 @@ fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
 }
 
 fn tracker(cards: Vec<CardData>) -> Tracker {
-    let db = TinyDb {
-        by_id: cards.into_iter().map(|c| (c.id.clone(), c)).collect(),
-    };
+    let db = db_of(cards);
     Tracker::new(Box::new(db)).with_now(Box::new(|| 1_789_819_200_000))
 }
 
@@ -1144,12 +1104,10 @@ fn b2_09_unknown_card_draw_is_unresolved_then_reconciled_after_cards_refresh() {
     );
 
     // 卡库刷新后收录了 NEW_X（dbf 99）
-    t.cards = Box::new(TinyDb {
-        by_id: [card("A", 11, "MINION"), card("NEW_X", 99, "MINION")]
-            .into_iter()
-            .map(|c| (c.id.clone(), c))
-            .collect(),
-    });
+    t.cards = Box::new(db_of([
+        card("A", 11, "MINION"),
+        card("NEW_X", 99, "MINION"),
+    ]));
     t.refresh_names();
     assert_eq!(
         t.deck.get(99).map(|e| e.remaining),
@@ -1168,16 +1126,11 @@ fn b2_09_reconciled_card_outside_the_deck_is_marked_foreign() {
     t.deck.add(11, 2);
     t.deck.add(99, 1);
     feed(&mut t, &[zone(10, "NEW_Y", 1, "DECK", "HAND")]);
-    t.cards = Box::new(TinyDb {
-        by_id: [
-            card("A", 11, "MINION"),
-            card("NEW_X", 99, "MINION"),
-            card("NEW_Y", 98, "MINION"),
-        ]
-        .into_iter()
-        .map(|c| (c.id.clone(), c))
-        .collect(),
-    });
+    t.cards = Box::new(db_of([
+        card("A", 11, "MINION"),
+        card("NEW_X", 99, "MINION"),
+        card("NEW_Y", 98, "MINION"),
+    ]));
     t.refresh_names();
     assert_eq!(t.deck.get(99).map(|e| e.remaining), Some(1));
     assert!(t.cs.my_hand_gained.get(&10).is_some_and(|g| g.foreign));

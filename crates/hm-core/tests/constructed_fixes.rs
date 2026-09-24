@@ -5,7 +5,7 @@
 
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
-use hm_core::test_support::MapCardsDb;
+use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::model::DeckEntry;
 use hm_core::tracker::Tracker;
 use hm_core::types::OppHandOrigin;
@@ -33,7 +33,7 @@ fn tracker(cards: Vec<CardData>) -> Tracker {
     // 共用替身（C3-14）：精确 id、职业按 id 取、奥秘池 = 卡库里全部带 SECRET 机制的牌
     let db = MapCardsDb {
         class_lookup: true,
-        secrets_by_mechanic: true,
+        secrets_by_mechanic: SecretPoolRule::AllMechanic,
         ..MapCardsDb::from_cards(cards)
     };
     Tracker::new(Box::new(db)).with_now(Box::new(|| 1_789_819_200_000))
