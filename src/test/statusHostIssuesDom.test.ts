@@ -69,22 +69,32 @@ test('宿主结构化问题：状态页 / 设置页按 i18n 说、挂到对的�
       assert.doesNotMatch(h.text('#status-hero-lead'), /sidecar error/);
     });
 
-    await t.test('IR-E-05：侧车行的场景按名字说，不再是裸场景号', () => {
-      // 合并后场景行取 r5-ui 口径（IR-H2-07）：`status.memReader.scene` =「场景：{scene}」填译名，
-      // 认不出的编号不上屏、原值只进悬停
-      h.show(baseState({ hs: { memReader: { attached: true, scene: 2 } } }));
-      const text = h.text('#st-mem');
-      assert.ok(
-        text.includes(fill(ZH['status.memReader.scene']!, { scene: ZH['scene.LOGIN']! })),
-        text,
-      );
-      assert.doesNotMatch(text, /场景 ?2|\{scene\}|\{n\}/, text);
-      assert.ok(tipOf(h.el('#st-mem')).includes('scene=2'), '原值应进悬停');
+    await t.test(
+      'IR-E-05 + IR2-G-21：侧车行不上屏裸场景号；内存场景与日志场景不一致时按译名进悬停',
+      () => {
+        // 场景按译名说（IR-H2-07：`status.memReader.scene` =「场景：{scene}」）。IR2-G-21 起内存场景不再与
+        // 「当前场景」（日志）并列上屏——一致时不重复，不一致时只进悬停；认不出的编号只留原值
+        h.show(baseState({ hs: { memReader: { attached: true, scene: 2 } } }));
+        const text = h.text('#st-mem');
+        const named = fill(ZH['status.memReader.scene']!, { scene: ZH['scene.LOGIN']! });
+        assert.ok(text.startsWith(ZH['status.memReader.attached']!), text);
+        assert.ok(!text.includes(named), `内存场景仍与日志场景并列上屏：${text}`);
+        assert.doesNotMatch(text, /场景 ?2|\{scene\}|\{n\}/, text);
+        const tip = tipOf(h.el('#st-mem'));
+        assert.ok(tip.includes(named), `与日志不一致的内存场景应按译名进悬停：${tip}`);
+        assert.ok(tip.includes('scene=2'), '原值应进悬停');
 
-      h.show(baseState({ hs: { memReader: { attached: true, scene: 99 } } }));
-      assert.doesNotMatch(h.text('#st-mem'), /99/, '认不出的场景号不上屏');
-      assert.ok(tipOf(h.el('#st-mem')).includes('scene=99'), '认不出的原值也进悬停');
-    });
+        // 与日志同一场景：悬停里不再复述译名，只留原值
+        h.show(baseState({ hs: { scene: 'LOGIN', memReader: { attached: true, scene: 2 } } }));
+        assert.ok(!h.text('#st-mem').includes(named));
+        assert.ok(!tipOf(h.el('#st-mem')).includes(named), '一致时悬停不该再复述场景');
+        assert.ok(tipOf(h.el('#st-mem')).includes('scene=2'));
+
+        h.show(baseState({ hs: { memReader: { attached: true, scene: 99 } } }));
+        assert.doesNotMatch(h.text('#st-mem'), /99/, '认不出的场景号不上屏');
+        assert.ok(tipOf(h.el('#st-mem')).includes('scene=99'), '认不出的原值也进悬停');
+      },
+    );
 
     const issues: IngestIssue[] = [
       { kind: 'read-failing', n: 3, file: 'Power.log', detail: 'os error 32' },
