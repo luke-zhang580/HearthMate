@@ -817,18 +817,33 @@ impl AppContext {
 
     /// 写一份设置补丁（C1-06）：`Ctx` 锁内只合并内存、备作业，文件 / 凭据 IO 在锁外。
     ///
+    /// 按「此刻到达」领号并记账（IR-D-17）：不在 invoke 包装层领号的写入（面板几何、
+    /// `pick-hs-install-dir` / `skin-pick-image` 这类带文件对话框的命令、`overlay-hint-shown` 计数）
+    /// 以前直接写、不记账——更早到达、命令体却排在后面的同键 `set-setting` 不会被
+    /// [`SettingsSequencer::drop_stale`] 剔除，会把这次写盖回去。号在落盘闸内领：同为「此刻到达」
+    /// 的写按落盘顺序递增，互相不剔除。
+    ///
     /// # Errors
     ///
-    /// 设置落盘失败（内存已逐键回滚）。
+    /// 设置落盘失败（内存已逐键回滚，记账已撤销）。
     pub fn write_settings(
         &self,
         patch: &Map<String, Value>,
     ) -> Result<(), crate::settings::SettingsError> {
+        let order = &self.settings_order;
         let _io = self.settings_io();
-        let job = self.with(|c| c.settings.stage_set(patch));
+        let seq = order.fresh();
+        let (job, before) = self.with(|c| {
+            let job = c.settings.stage_set(patch);
+            (job, order.mark_applied_undoable(patch.keys(), seq))
+        });
         let done = job.run();
         let now = crate::logging::now_ms();
-        self.with(|c| c.settings.finish_write(done, now))
+        if let Err(e) = self.with(|c| c.settings.finish_write(done, now)) {
+            order.unmark_applied(before, seq);
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// 把待写的几何合并结果落盘（C1-06；无待写时空操作，失败只记账）：IO 在 `Ctx` 锁外。
@@ -1435,6 +1450,49 @@ mod tests {
             c.toggle_setting_flag("overlayEnabled").expect("切换"),
             Some(before)
         );
+    }
+
+    /// IR-D-17：不在 invoke 包装层领号的设置写入（skin-* 的对话框命令、提示计数、面板几何……
+    /// 都走 `write_settings`）也要按「此刻到达」记账。复现：先到达的 `set-setting`（号 1）命令体
+    /// 排在后面，期间这类写先改了同一个键——旧实现不记账，`set-setting` 照写不误，最终留下的
+    /// 是更早那次点击的值。
+    #[test]
+    fn unsequenced_writes_are_recorded_so_earlier_arrivals_cannot_override_them() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = ctx(dir.path());
+        let fp = "set_setting|main|builtin".to_string();
+        c.settings_order().issue(fp.clone());
+        // 用户随后点的自定义预设先写完
+        c.write_settings(&patch(serde_json::json!({"skinPreset": "custom:x"})))
+            .expect("写入");
+        // 先到达的内置配色命令体这才跑到：skinPreset 已被更晚的写覆盖 → 剔除，整个补丁作废
+        let seq = c.settings_order().claim(&fp);
+        let mut builtin = patch(serde_json::json!({"skinPreset": "slate"}));
+        assert!(
+            !c.write_settings_ordered(&mut builtin, seq, false)
+                .expect("写入"),
+            "更早到达的同键写不得盖回去"
+        );
+        c.with(|x| assert_eq!(x.settings.text("skinPreset"), "custom:x"));
+        // 写盘失败时记账撤销：失败的那次写不挡之后才跑的更早到达的写
+        let fp2 = "set_setting|main|later".to_string();
+        c.settings_order().issue(fp2.clone());
+        let file = c.paths().settings_file.clone();
+        let _ = std::fs::remove_file(&file);
+        std::fs::create_dir(&file).expect("占位目录");
+        assert!(c
+            .write_settings(&patch(serde_json::json!({"overlayOpacity": 0.3})))
+            .is_err());
+        std::fs::remove_dir(&file).expect("移除占位");
+        let seq2 = c.settings_order().claim(&fp2);
+        let mut p = patch(serde_json::json!({"overlayOpacity": 0.7}));
+        assert!(c.write_settings_ordered(&mut p, seq2, false).expect("写入"));
+        c.with(|x| {
+            assert_eq!(
+                x.settings.get("overlayOpacity"),
+                Some(&serde_json::json!(0.7))
+            );
+        });
     }
 
     /// C1-06：设置写盘（凭据管理器 + 原子写）在 `Ctx` 锁外——落盘那一刻 `Ctx` 锁是空闲的。

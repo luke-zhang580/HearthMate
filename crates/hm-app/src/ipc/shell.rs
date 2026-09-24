@@ -17,6 +17,10 @@ use tauri_plugin_opener::OpenerExt as _;
 
 use crate::context::AppContext;
 use crate::guard;
+use crate::ipc::core::{
+    settings_invoke_fingerprint, SKIN_PRESET_DELETE_COMMAND, SKIN_PRESET_SELECT_COMMAND,
+    SKIN_REMOVE_IMAGE_COMMAND,
+};
 use crate::ipc::{reply, validate};
 
 /// 通道 `overlay-set-ignore`：上报可交互矩形并请求穿透状态。
@@ -454,19 +458,28 @@ pub async fn skin_remove_image(app: AppHandle, window: Window) -> Result<Value, 
 }
 
 fn skin_remove_image_blocking(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
+    // IR-D-17：先认领 invoke 到达序（被 guard 拒掉的也认领，免得号一直挂在待认领表里）
+    let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
+        SKIN_REMOVE_IMAGE_COMMAND,
+        window.label(),
+        None,
+    ));
     guard!(window, "skin-remove-image");
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let mut patch = serde_json::Map::new();
     patch.insert("skinBgImage".to_string(), Value::from(""));
     patch.insert("skinBgMode".to_string(), Value::from("color"));
-    if ctx.write_settings(&patch).is_err() {
+    if ctx.write_settings_ordered(&mut patch, seq, false).is_err() {
         return reply::write();
     }
-    cleanup_skins_except(
-        &crate::paths::skins_dir(&ctx.paths().user_data).join("current"),
-        None,
-    );
+    // 底图键已被更晚到达的写覆盖（例如随后又选了一张图）：那张图的文件归那次写，不能回收
+    if patch.contains_key("skinBgImage") {
+        cleanup_skins_except(
+            &crate::paths::skins_dir(&ctx.paths().user_data).join("current"),
+            None,
+        );
+    }
     crate::app::broadcast(&app);
     reply::ok_flag(true)
 }
@@ -581,10 +594,12 @@ fn preset_reply<T: serde::Serialize>(value: &T) -> Value {
     Value::Object(out)
 }
 
+/// 选中预设的设置写入：按 `skin-preset-select` 认领到的 invoke 到达序（IR-D-17）。
 fn select_preset_settings(
     ctx: &State<'_, AppContext>,
     id: &str,
     selection: &crate::skin_presets::UserSkinSelection,
+    seq: u64,
 ) -> Result<(), ()> {
     let mut patch = serde_json::Map::new();
     patch.insert(
@@ -607,7 +622,10 @@ fn select_preset_settings(
             "image"
         }),
     );
-    ctx.write_settings(&patch).map_err(|_| ())
+    // `Ok(false)`：这些键都已被更晚到达的写覆盖——用户最后一次点击为准，不算失败
+    ctx.write_settings_ordered(&mut patch, seq, false)
+        .map(|_| ())
+        .map_err(|_| ())
 }
 
 #[tauri::command]
@@ -740,6 +758,12 @@ fn skin_preset_select_blocking(
     ctx: State<'_, AppContext>,
     id: Option<Value>,
 ) -> Value {
+    // IR-D-17：先认领 invoke 到达序（被 guard 拒掉的也认领）
+    let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
+        SKIN_PRESET_SELECT_COMMAND,
+        window.label(),
+        id.as_ref(),
+    ));
     guard!(window, "skin-preset-select");
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
@@ -748,7 +772,7 @@ fn skin_preset_select_blocking(
     };
     match crate::skin_presets::read(&ctx.paths().user_data, &id) {
         Ok(selection) => {
-            if select_preset_settings(&ctx, &id, &selection).is_err() {
+            if select_preset_settings(&ctx, &id, &selection, seq).is_err() {
                 return reply::write();
             }
             crate::app::broadcast(&app);
@@ -776,6 +800,12 @@ fn skin_preset_delete_blocking(
     ctx: State<'_, AppContext>,
     id: Option<Value>,
 ) -> Value {
+    // IR-D-17：先认领 invoke 到达序（被 guard 拒掉的也认领）；复位与回滚两次写都用这个号
+    let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
+        SKIN_PRESET_DELETE_COMMAND,
+        window.label(),
+        id.as_ref(),
+    ));
     guard!(window, "skin-preset-delete");
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
@@ -797,13 +827,13 @@ fn skin_preset_delete_blocking(
         })
     });
     if selected {
-        let patch = serde_json::Map::from_iter([
+        let mut patch = serde_json::Map::from_iter([
             ("skinPreset".to_string(), Value::from("slate")),
             ("skinAdvancedJson".to_string(), Value::from("{}")),
             ("skinBgImage".to_string(), Value::from("")),
             ("skinBgMode".to_string(), Value::from("color")),
         ]);
-        if ctx.write_settings(&patch).is_err() {
+        if ctx.write_settings_ordered(&mut patch, seq, false).is_err() {
             return reply::write();
         }
     }
@@ -811,12 +841,13 @@ fn skin_preset_delete_blocking(
         crate::skin_presets::delete(&ctx.paths().user_data, &id, crate::logging::now_ms())
     {
         if let Some(previous) = previous {
-            let patch = serde_json::Map::from_iter(
+            // 同一个号回滚：期间更晚到达的写已经生效的键不动，只撤本命令写下的
+            let mut patch = serde_json::Map::from_iter(
                 previous
                     .into_iter()
                     .map(|(k, v)| (k.to_string(), Value::from(v))),
             );
-            if ctx.write_settings(&patch).is_err() {
+            if ctx.write_settings_ordered(&mut patch, seq, false).is_err() {
                 tracing::warn!("[skin] 删除失败后的设置回滚也失败");
             }
         }

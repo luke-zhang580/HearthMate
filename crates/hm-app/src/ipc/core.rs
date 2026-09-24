@@ -213,12 +213,27 @@ pub(crate) fn write_setting_patch<'a>(
 pub const SET_SETTING_COMMAND: &str = "set_setting";
 /// `set-lang` 的命令名。
 pub const SET_LANG_COMMAND: &str = "set_lang";
+/// `skin-remove-image` 的命令名（IR-D-17）。
+pub const SKIN_REMOVE_IMAGE_COMMAND: &str = "skin_remove_image";
+/// `skin-preset-select` 的命令名（IR-D-17）。
+pub const SKIN_PRESET_SELECT_COMMAND: &str = "skin_preset_select";
+/// `skin-preset-delete` 的命令名（IR-D-17）。
+pub const SKIN_PRESET_DELETE_COMMAND: &str = "skin_preset_delete";
 
-/// 设置类命令的参数名（A2-09 指纹只取这一个参数）；别的命令 `None`。
-fn settings_invoke_arg(command: &str) -> Option<&'static str> {
+/// 在 invoke 包装层领到达序的设置类命令（A2-09 / IR-D-17）→ 指纹取的那一个参数名
+/// （内层 `None` = 无参数，指纹只含命令与窗口）；别的命令 `None`。
+///
+/// 除 `set-setting` / `set-lang` 外，用户一点就改设置、会与同键 `set-setting` 竞速的 `skin-*`
+/// 也在这里领号（IR-D-17：先点内置配色、马上又点自定义预设，两条命令体的执行顺序不保证）。
+/// 不在这里领号的设置写入走 [`AppContext::write_settings`]，按「此刻到达」领号并记账：
+/// 带文件对话框的（`pick-hs-install-dir`、`skin-pick-image`，用户的决定发生在对话框关闭时）、
+/// 可交换的计数（`overlay-hint-shown`：按到达序剔除会丢掉并发的自增）与非 IPC 写入（面板几何）。
+fn settings_invoke_arg(command: &str) -> Option<Option<&'static str>> {
     match command {
-        SET_SETTING_COMMAND => Some("patch"),
-        SET_LANG_COMMAND => Some("lang"),
+        SET_SETTING_COMMAND => Some(Some("patch")),
+        SET_LANG_COMMAND => Some(Some("lang")),
+        SKIN_PRESET_SELECT_COMMAND | SKIN_PRESET_DELETE_COMMAND => Some(Some("id")),
+        SKIN_REMOVE_IMAGE_COMMAND => Some(None),
         _ => None,
     }
 }
@@ -249,7 +264,7 @@ pub fn note_settings_invoke<R: tauri::Runtime>(message: &tauri::ipc::InvokeMessa
     let fingerprint = settings_invoke_fingerprint(
         message.command(),
         webview.label(),
-        payload.get(arg).filter(|v| !v.is_null()),
+        arg.and_then(|a| payload.get(a)).filter(|v| !v.is_null()),
     );
     ctx.settings_order().issue(fingerprint);
 }
@@ -633,6 +648,89 @@ mod tests {
         assert!(
             helper.contains("(!geometry_only).then(|| ctx.settings_serial())"),
             "纯几何补丁不该排设置闸"
+        );
+    }
+
+    /// IR-D-17 接线守卫：`skin-remove-image` / `skin-preset-select` / `skin-preset-delete` 在 invoke
+    /// 包装层领号，命令体先认领（被 guard 拒掉的也认领）再按到达序写；不得再走「此刻到达」的
+    /// `ctx.write_settings(`。指纹取的参数名必须与渲染层登记面（`tauri/api.ts` 的 `IPC_ARG_NAMES`）
+    /// 一致，否则包装层与命令体的指纹对不上、号永远认领不到。
+    #[test]
+    fn skin_commands_are_sequenced_by_invoke_arrival() {
+        use super::{
+            settings_invoke_arg, SET_LANG_COMMAND, SET_SETTING_COMMAND, SKIN_PRESET_DELETE_COMMAND,
+            SKIN_PRESET_SELECT_COMMAND, SKIN_REMOVE_IMAGE_COMMAND,
+        };
+        assert_eq!(
+            settings_invoke_arg(SET_SETTING_COMMAND),
+            Some(Some("patch"))
+        );
+        assert_eq!(settings_invoke_arg(SET_LANG_COMMAND), Some(Some("lang")));
+        assert_eq!(
+            settings_invoke_arg(SKIN_PRESET_SELECT_COMMAND),
+            Some(Some("id"))
+        );
+        assert_eq!(
+            settings_invoke_arg(SKIN_PRESET_DELETE_COMMAND),
+            Some(Some("id"))
+        );
+        assert_eq!(settings_invoke_arg(SKIN_REMOVE_IMAGE_COMMAND), Some(None));
+        assert_eq!(settings_invoke_arg("skin_preset_list"), None);
+
+        let api = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../src/renderer/src/tauri/api.ts"),
+        )
+        .expect("读 api.ts");
+        for decl in [
+            "'skin-remove-image': [],",
+            "'skin-preset-select': ['id'],",
+            "'skin-preset-delete': ['id'],",
+        ] {
+            assert!(api.contains(decl), "渲染层参数登记变了：{decl}");
+        }
+
+        fn body_of<'s>(src: &'s str, head: &str) -> &'s str {
+            src.split(head)
+                .nth(1)
+                .and_then(|s| s.split("\n}\n").next())
+                .expect("函数体")
+        }
+        let shell = include_str!("shell.rs");
+        for (head, command) in [
+            (
+                "fn skin_remove_image_blocking(",
+                "SKIN_REMOVE_IMAGE_COMMAND",
+            ),
+            (
+                "fn skin_preset_select_blocking(",
+                "SKIN_PRESET_SELECT_COMMAND",
+            ),
+            (
+                "fn skin_preset_delete_blocking(",
+                "SKIN_PRESET_DELETE_COMMAND",
+            ),
+        ] {
+            let body = body_of(shell, head);
+            let claim = body.find("settings_order().claim(").expect("认领到达序");
+            let guard = body.find("guard!(").expect("guard");
+            assert!(claim < guard, "{head}：被拒的调用也要认领");
+            assert!(body.contains(command), "{head}：指纹要用本命令名");
+            assert!(
+                !body.contains("ctx.write_settings("),
+                "{head}：不得绕过到达序直接写"
+            );
+        }
+        let select = body_of(shell, "fn select_preset_settings(");
+        assert!(
+            select.contains("write_settings_ordered("),
+            "选预设要按到达序写"
+        );
+        assert!(
+            body_of(shell, "fn skin_remove_image_blocking(").contains("write_settings_ordered(")
+        );
+        assert!(
+            body_of(shell, "fn skin_preset_delete_blocking(").contains("write_settings_ordered(")
         );
     }
 
