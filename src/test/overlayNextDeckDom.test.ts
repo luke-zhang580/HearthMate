@@ -113,6 +113,9 @@ test('NEW-ui-css-05：「下一套」收到宿主 noOther 回包时给出提示�
       const tip = document.getElementById('deck-tool-tip') as HTMLElement;
       assert.equal(tip.classList.contains('hidden'), true, '前提：提示还没出现');
 
+      // 页级单例：上一条用例可能把弹层留开着——先收起再打开，与首条用例的 openPop 同口径
+      if (!pop().classList.contains('hidden'))
+        (document.getElementById('deck-tool-deck') as HTMLElement).click();
       (document.getElementById('deck-tool-deck') as HTMLElement).click();
       await host.settle();
       const next = rows()[0];
@@ -147,6 +150,9 @@ test('NEW-ui-css-05：「下一套」收到宿主 empty 回包时同样给出提
       const pop = (): HTMLElement => document.getElementById('deck-tools-pop') as HTMLElement;
       const rows = (): HTMLElement[] =>
         [...pop().querySelectorAll('.trow.clickable')] as unknown as HTMLElement[];
+      // 页级单例：上一条用例可能把弹层留开着——先收起再打开，与首条用例的 openPop 同口径
+      if (!pop().classList.contains('hidden'))
+        (document.getElementById('deck-tool-deck') as HTMLElement).click();
       (document.getElementById('deck-tool-deck') as HTMLElement).click();
       await host.settle();
       const next = rows()[0];
