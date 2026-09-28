@@ -340,6 +340,50 @@ test('IR2-F-10 / F-23：解锁态工具条 / 拉伸把手常显、回合计时�
   assert.ok(zh['overlay.unlockedTip'] && en['overlay.unlockedTip']);
 });
 
+test('NEW-overlay（HUD 图标对比度）：低透明度光晕（data-halo=on）下，无专属信号色的手牌/牌库/奥秘图标补描边；常态与有专属色的生命图标都不吃这条规则', async () => {
+  await cascade((doc, env) => {
+    const html = doc.documentElement as unknown as HTMLElement;
+    const sandbox = q(doc, '#r7-sandbox');
+    sandbox.insertAdjacentHTML(
+      'beforeend',
+      '<div class="hud-pill deck"><svg class="ic" id="deck-ic-probe"></svg></div>' +
+        '<div class="hud-pill hand"><svg class="ic" id="hand-ic-probe"></svg></div>' +
+        '<div class="hud-pill secret"><svg class="ic" id="secret-ic-probe"></svg></div>' +
+        '<div class="hud-pill hp"><svg class="ic" id="hp-ic-probe"></svg></div>',
+    );
+    const deckIc = q(doc, '#deck-ic-probe');
+    const handIc = q(doc, '#hand-ic-probe');
+    const secretIc = q(doc, '#secret-ic-probe');
+    const hpIc = q(doc, '#hp-ic-probe');
+    const three: [string, Element][] = [
+      ['deck', deckIc],
+      ['hand', handIc],
+      ['secret', secretIc],
+    ];
+    for (const [label, el] of [...three, ['hp', hpIc] as [string, Element]])
+      assert.equal(
+        usedValue(el, 'filter', env) ?? 'none',
+        'none',
+        `${label}：默认不透明度不该多描边`,
+      );
+    // 同一份文档里翻转祖先属性再复查（也是 NEW-overlay-03 缓存修复的一次真实场景验证）
+    html.dataset.halo = 'on';
+    for (const [label, el] of three) {
+      const filtered = usedValue(el, 'filter', env) ?? '';
+      assert.ok(filtered.includes('drop-shadow'), `${label}：低透明度下应补描边，实际 ${filtered}`);
+    }
+    // 生命胶囊已经用 --hm-err-text 这种专属信号色，选择器没有它，不该多一层描边
+    assert.equal(usedValue(hpIc, 'filter', env) ?? 'none', 'none', 'hp 不该吃这条兜底规则');
+    html.dataset.halo = 'off';
+    for (const [label, el] of three)
+      assert.equal(
+        usedValue(el, 'filter', env) ?? 'none',
+        'none',
+        `${label}：光晕关掉后描边应跟着撤掉`,
+      );
+  });
+});
+
 /** 皮肤注入表里的面板面 RGB（'15 16 22'）→ 颜色 */
 function surfaceOf(vars: Record<string, string>): { r: number; g: number; b: number; a: number } {
   const [r, g, b] = (vars['--hm-surface-rgb'] ?? '').split(' ').map(Number);
