@@ -3,7 +3,8 @@
  * 在 index.html 真 body（设置行由真生成器铺出）上求「谁赢了 / 解析成什么字面值」。尺寸与像素位置交给
  * scripts/cascade-smoke 与 D2 截图，这里只锁层叠结论，每条都能在修复回退时变红。
  *
- * 覆盖：NEW-ui-css-01（依赖未开启行的「更多说明 ⓘ」可悬停）、NEW-ui-css-04（主窗未知牌「?」对比度）。
+ * 覆盖：NEW-ui-css-01（依赖未开启行的「更多说明 ⓘ」可悬停）、NEW-ui-css-04（主窗未知牌「?」对比度）、
+ * NEW-ui-css-02（英文时间列放不下笔记标记）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,6 +16,7 @@ import {
   hostSheets,
   inheritedValue,
   loadRules,
+  usedValue,
   winning,
   type CascadeEnv,
 } from './fixtures/cssCascade';
@@ -151,4 +153,40 @@ test('NEW-ui-css-04：主窗未知牌「?」宝石用正文色——深色各预
   const t2 = parseColor(text2);
   assert.ok(t2 && t2.a < 1, `tokens.css 深色二级字不再是半透明：${text2}`);
   assert.ok(contrast(t2, stops[0]!) < 4.5, '反证不成立：二级字压上端已 ≥4.5');
+});
+
+test('NEW-ui-css-02：英文时间列放宽到 144px（中文维持 132px）；时间格内时间可收缩出省略号、笔记标记不收缩', async () => {
+  const rules = loadRules(hostSheets('index'));
+  await withDom(hostBodyHtml('index'), ({ document }) => {
+    // 与 appMatches.buildMatchRow 同构的时间格（结构本身由 rendererMatches 的整表用例锁）
+    const body = document.getElementById('matches-body')!;
+    body.innerHTML =
+      '<tr class="match-row"><td><span class="match-time-cell"><span class="match-time">12/23, 09:05 PM</span>' +
+      '<span class="match-note-mark"><svg class="ic sm"></svg></span></span></td>' +
+      '<td>x</td>'.repeat(6) +
+      '</tr>';
+    const env: CascadeEnv = { rules, containerWidth: 794 };
+    const ths = [...document.querySelectorAll('#matches-table thead th')];
+    assert.equal(ths.length, 7);
+    const widths = (): string[] => ths.map((th) => usedValue(th, 'width', env) ?? 'auto');
+    // 中文「12/23 21:05」约 75px + 标记 18px，132px 列（内容 112px）放得下：定宽与 E-24 相同
+    document.documentElement.setAttribute('lang', 'zh-CN');
+    assert.deepEqual(widths(), ['132px', '156px', 'auto', 'auto', '96px', '56px', '72px']);
+    // 英文 12 小时制 10–12 月「12/23, 09:05 PM」约 95px（Segoe UI；DejaVu 约 106px）+ 标记 18px：
+    // 修前 132px 列内容 112px 放不下（D2 实测 scrollWidth 135 > clientWidth 132），标记被省略号吞掉
+    document.documentElement.setAttribute('lang', 'en-US');
+    assert.deepEqual(widths(), ['144px', '156px', 'auto', 'auto', '96px', '56px', '72px']);
+    const cell = body.querySelector('.match-time-cell')!;
+    assert.equal(usedValue(cell, 'display', env), 'flex', '时间格不是弹性容器，标记仍在省略流里');
+    assert.equal(usedValue(cell, 'min-width', env), '0');
+    const time = body.querySelector('.match-time')!;
+    assert.equal(usedValue(time, 'min-width', env), '0', '时间文字不能收缩');
+    assert.equal(usedValue(time, 'overflow-x', env), 'hidden');
+    assert.equal(usedValue(time, 'text-overflow', env), 'ellipsis');
+    assert.equal(inheritedValue(time, 'white-space', env), 'nowrap', '时间文字会折行');
+    const mark = body.querySelector('.match-note-mark')!;
+    assert.equal(usedValue(mark, 'flex', env), 'none', '笔记标记会被压缩 / 挤掉');
+    // 标记占宽 = 4 + 14：144px 列内容 124px ≥ 95 + 18（Segoe）/ 106 + 18（DejaVu）
+    assert.equal(usedValue(mark, 'margin-left', env), '4px');
+  });
 });

@@ -890,6 +890,12 @@ td.loss {
 #matches-table th:nth-child(1) {
   width: 132px;
 }
+/* NEW-ui-css-02：英文时间是 12 小时制、月份 10–12 多一位（「12/23, 09:05 PM」），文字约 95px（Segoe UI 13px；
+   DejaVu 约 106px），再加笔记标记 18px（4 + 14）要约 113–124px，132px 列的内容宽只有 112px——时间列在英文下
+   放宽到 144px（内容 124px）。中文「12/23 21:05」约 75px，维持 132px，「我方 / 对方」两列不为此让宽 */
+html[lang^='en'] #matches-table th:nth-child(1) {
+  width: 144px;
+}
 #matches-table th:nth-child(2) {
   width: 156px;
 }
@@ -918,10 +924,27 @@ tr.match-row.expanded {
 
 .match-note-mark {
   display: inline-block;
-  margin-left: 6px;
+  margin-left: 4px;
   color: var(--hm-text-3);
   font-size: 12px;
   vertical-align: middle;
+}
+
+/* NEW-ui-css-02：时间格 = 时间文字 + 笔记标记。单元格整体 nowrap + ellipsis 时，放不下会连行尾的笔记图标
+   一起省略（CSS 规定省略号先隐去行尾的原子行内元素）；改为格内一个弹性容器：时间可收缩、出省略号，
+   标记不收缩，放不下时只截时间文字，「有笔记」标识恒可见 */
+#matches-table .match-time-cell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+#matches-table .match-time {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#matches-table .match-time-cell > .match-note-mark {
+  flex: none;
 }
 
 tr.match-detail-row td {

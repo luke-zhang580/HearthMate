@@ -855,6 +855,23 @@ const checks = [
             const content = document.getElementById('content');
             const more = document.getElementById('btn-filter-more').getBoundingClientRect();
             const clear = document.getElementById('btn-filter-clear').getBoundingClientRect();
+            // NEW-ui-css-02（r8-ui）：有笔记的行，时间格里的笔记标记整枚落在单元格内容区里（没被省略号吞掉）
+            const noteRows = rows.filter((tr) => tr.classList.contains('has-note'));
+            const noteMarks = noteRows.map((tr) => {
+              const td = tr.querySelector('td');
+              const mark = td.querySelector('.match-note-mark');
+              const cellRect = td.getBoundingClientRect();
+              const mr = mark ? mark.getBoundingClientRect() : { width: 0, right: 0 };
+              const pad = parseFloat(getComputedStyle(td).paddingRight) || 0;
+              return {
+                w: Math.round(mr.width),
+                slack: Math.round(cellRect.right - pad - mr.right),
+                timeCut: (() => {
+                  const t = td.querySelector('.match-time');
+                  return t ? t.scrollWidth > t.clientWidth : true;
+                })(),
+              };
+            });
             return {
               rows: rows.length,
               minH: Math.min(...hs),
@@ -863,18 +880,23 @@ const checks = [
               contentClient: content.clientWidth,
               moreTop: more.top,
               clearTop: clear.top,
+              noteRows: noteRows.length,
+              noteMarks,
             };
           });
           const pass =
             r.rows > 0 &&
             r.maxH - r.minH <= 1 &&
             r.contentScroll <= r.contentClient + 1 &&
-            Math.abs(r.moreTop - r.clearTop) <= 2;
+            Math.abs(r.moreTop - r.clearTop) <= 2 &&
+            r.noteRows > 0 &&
+            r.noteMarks.every((m) => m.w >= 12 && m.slack >= -1);
           return {
             pass,
             detail: r,
             expect:
-              '行高 max−min ≤1（修前战棋 / 地下竞技场行 48、其余 36）；#content 无横向溢出；两颗按钮 top 相差 ≤2',
+              '行高 max−min ≤1（修前战棋 / 地下竞技场行 48、其余 36）；#content 无横向溢出；两颗按钮 top 相差 ≤2；' +
+              '有笔记的行笔记标记宽 ≥12 且右缘不越过单元格内容区（NEW-ui-css-02；timeCut 只记录时间文字是否被截）',
           };
         },
       );
