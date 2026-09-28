@@ -5,27 +5,39 @@
 //!
 //! # 返回形状：不是所有命令都有 `{ok,error}` 信封
 //!
-//! 逐条对照 `mainIpcHandlers.ts`，下面四条**返回裸数据**，加信封会让既有 UI 分支全走错：
+//! 逐条对照 `mainIpcHandlers.ts`，下面几条**返回裸数据**，加信封会让既有 UI 分支全走错（越权时才是
+//! `forbidden` 信封，经 `IpcReply::Failed` 写出）：
 //!
 //! | 通道 | 返回 |
 //! | --- | --- |
+//! | `get-match-page` | `MatchPageReply`（`{ total, records, archived? }`） |
 //! | `get-match-summary` | `MatchSummary` 本体 |
 //! | `get-archive-summary` | `ArchiveSummaryReply`（`{ total, months, nonBgTotal, bgTotal, firstMonth?, lastMonth? }`） |
-//! | `get-arena-runs` | 轮次数组（倒序） |
+//! | `get-arena-runs` | 轮次数组（倒序，元素 `ArenaRunRow`） |
 //! | `set-match-note` | 裸 `bool` |
-//! | `set-arena-mode` | 裸三态串 `"ok" \| "unchanged" \| "notfound"` |
+//! | `set-arena-mode` | 裸三态串 `"ok" \| "unchanged" \| "notfound"`（`ArenaModeSetResult`） |
+//!
+//! 其余：`import-opp-from-match` 回 `IpcResult`；三条存盘（CSV / 回放 / 分享图）回 `IpcSavedPath`；
+//! `backup-data` / `clear-matches` 回 `IpcReply<BackupDataReply>` / `IpcReply<ClearMatchesReply>`；
+//! `restore-data` / `export-diagnostics` 回 `RestoreDataReply` / `DiagnosticsExportReply`。全部是契约类型
+//! （`hm_core::ipc`，WASM 批 0 ①，IR2-A-04），线上字节与原手拼相同（本模块用例对拍）。
 //!
 //! 带文件对话框的几条统一走 `pick_save_file` / `pick_folder`（本模块私有），
-//! 取消一律 [`reply::canceled`]。
+//! 取消一律 `{ ok: false, error: "cancel" }`。
 
 // Tauri 的**异步**命令一旦带上 `State<'_, _>` 这样的生命周期参数，返回类型就必须是
 // `Result<_, E>`（否则 `#[tauri::command]` 展开时借用活不过 future）。我们这几条命令
-// 从不返回 `Err`——失败一律走 `reply::*` 的 `{ok:false,error}` 形状，与同步命令一致。
-// 因此这里的 `Result<Value, ()>` 是纯粹的类型学噪声，显式豁免。
+// 从不返回 `Err`——失败一律走回包里的 `{ok:false,error}` 形状，与同步命令一致。
+// 因此这里的 `Result<_, ()>` 是纯粹的类型学噪声，显式豁免。
 #![expect(
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
+use hm_core::ipc::{
+    ArchiveSummaryReply, ArenaModeSetResult, ArenaRunRow, BackupDataReply, ClearMatchesReply,
+    DiagnosticsExportReply, IpcReply, IpcResult, IpcSavedPath, MatchPageReply, RestoreDataReply,
+};
+use hm_core::types::MatchSummary;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager as _, State, Window};
 use tauri_plugin_dialog::DialogExt as _;
@@ -33,8 +45,7 @@ use tauri_plugin_dialog::DialogExt as _;
 use hm_data::matches::filter::MatchFilter;
 
 use crate::context::AppContext;
-use crate::guard;
-use crate::ipc::{reply, validate};
+use crate::ipc::validate;
 
 /// `parse_match_filter` 的产物 → [`MatchFilter`]（空串 = 不筛）。`get-archetype-matrix` 共用（WP-4A）。
 pub(crate) fn filter_of(query: &Value) -> MatchFilter {
@@ -81,8 +92,8 @@ pub async fn get_match_page(
     app: AppHandle,
     window: Window,
     query: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+) -> Result<IpcReply<MatchPageReply>, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         get_match_page_blocking(window, app.state::<AppContext>(), query)
     })
     .await
@@ -92,16 +103,18 @@ fn get_match_page_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     query: Option<Value>,
-) -> Value {
-    guard!(window, "get-match-page");
+) -> IpcReply<MatchPageReply> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-match-page") {
+        return IpcReply::Failed(denied);
+    }
     let q = validate::parse_match_page_query(query.as_ref());
     let include_archived = validate::parse_include_archived(query.as_ref());
-    match_page_payload(
+    IpcReply::Data(match_page_payload(
         &ctx.stores(),
         &q,
         include_archived,
         mask_label(&ctx).as_deref(),
-    )
+    ))
 }
 
 /// `get-match-page` 的业务体（与命令分开，便于用真存储做行为测试）。
@@ -110,7 +123,7 @@ pub(crate) fn match_page_payload(
     q: &Value,
     include_archived: bool,
     mask: Option<&str>,
-) -> Value {
+) -> MatchPageReply {
     let filter = filter_of(q);
     let offset = q["offset"].as_i64().unwrap_or(0);
     let limit = q["limit"].as_i64().unwrap_or(500);
@@ -161,13 +174,12 @@ pub(crate) fn match_page_payload(
             }
         })
         .collect();
-    let reply = hm_core::ipc::MatchPageReply {
+    MatchPageReply {
         total: page.total,
         records,
         // 不含归档时才下发归档局数：「加载更早」据此判断后面还有没有东西可翻
         archived: page.archived,
-    };
-    serde_json::to_value(reply).unwrap_or(Value::Null)
+    }
 }
 
 /// 通道 `get-match-summary`（**裸 `MatchSummary`**，无信封）。
@@ -176,8 +188,8 @@ pub async fn get_match_summary(
     app: AppHandle,
     window: Window,
     query: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+) -> Result<IpcReply<MatchSummary>, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         get_match_summary_blocking(window, app.state::<AppContext>(), query)
     })
     .await
@@ -187,29 +199,39 @@ fn get_match_summary_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     query: Option<Value>,
-) -> Value {
-    guard!(window, "get-match-summary");
+) -> IpcReply<MatchSummary> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-match-summary") {
+        return IpcReply::Failed(denied);
+    }
     let f = filter_of(&validate::parse_match_filter(query.as_ref()));
     let include_archived = validate::parse_include_archived(query.as_ref());
-    let summary = ctx
-        .stores()
-        .with_matches(|m| m.summary(Some(&f), include_archived));
-    serde_json::to_value(summary).unwrap_or(Value::Null)
+    IpcReply::Data(
+        ctx.stores()
+            .with_matches(|m| m.summary(Some(&f), include_archived)),
+    )
 }
 
 /// 通道 `get-archive-summary`（**裸 [`hm_core::ipc::ArchiveSummaryReply`]**，无信封）：战绩页「归档概览」
 /// 的数据源（r6-archive，IR2-D-05 / C2-11）。
 #[tauri::command]
-pub async fn get_archive_summary(app: AppHandle, window: Window) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+pub async fn get_archive_summary(
+    app: AppHandle,
+    window: Window,
+) -> Result<IpcReply<ArchiveSummaryReply>, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         get_archive_summary_blocking(window, app.state::<AppContext>())
     })
     .await
 }
 
-fn get_archive_summary_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
-    guard!(window, "get-archive-summary");
-    archive_summary_payload(&ctx.stores())
+fn get_archive_summary_blocking(
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> IpcReply<ArchiveSummaryReply> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-archive-summary") {
+        return IpcReply::Failed(denied);
+    }
+    IpcReply::Data(archive_summary_payload(&ctx.stores()))
 }
 
 /// `get-archive-summary` 的业务体。
@@ -217,10 +239,9 @@ fn get_archive_summary_blocking(window: Window, ctx: State<'_, AppContext>) -> V
 /// 只读归档按月聚合索引（一次 `archive_index()`，命中内存 / 盘上索引就不重读归档）：`total` 含战棋、
 /// `months` 只算非战棋（IR-H2-04③），其余字段由这两项派生，形状由契约类型定义（IR2-C-05 一类收口）。
 /// 不接筛选、不看「含归档」开关：概览描述的是归档本身。
-pub(crate) fn archive_summary_payload(stores: &crate::stores::Stores) -> Value {
+pub(crate) fn archive_summary_payload(stores: &crate::stores::Stores) -> ArchiveSummaryReply {
     let index = stores.with_matches(|m| m.archive_index());
-    let reply = hm_core::ipc::archive_summary_from_index(index.total, index.months);
-    serde_json::to_value(reply).unwrap_or(Value::Null)
+    hm_core::ipc::archive_summary_from_index(index.total, index.months)
 }
 
 /// 通道 `set-match-note`（**裸 `bool`**）。
@@ -229,8 +250,8 @@ pub async fn set_match_note(
     app: AppHandle,
     window: Window,
     payload: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+) -> Result<IpcReply<bool>, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         set_match_note_blocking(window, app.state::<AppContext>(), payload)
     })
     .await
@@ -240,17 +261,19 @@ fn set_match_note_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     payload: Option<Value>,
-) -> Value {
-    guard!(window, "set-match-note");
+) -> IpcReply<bool> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "set-match-note") {
+        return IpcReply::Failed(denied);
+    }
     let Some(p) = validate::parse_match_note_payload(payload.as_ref()) else {
-        return Value::Bool(false);
+        return IpcReply::Data(false);
     };
     let key = p["key"].as_str().unwrap_or("").to_string();
     let note = p["note"].as_str().unwrap_or("").to_string();
     let ok = ctx
         .stores()
         .with_matches(|m| m.set_note(&key, &note).unwrap_or(false));
-    Value::Bool(ok)
+    IpcReply::Data(ok)
 }
 
 /// 按战绩键取一条整记录：活动集优先，查不到再查归档（IR-E-09）。
@@ -270,8 +293,8 @@ pub async fn import_opp_from_match(
     app: AppHandle,
     window: Window,
     key: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+) -> Result<IpcResult, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         import_opp_from_match_blocking(app.clone(), window, app.state::<AppContext>(), key)
     })
     .await
@@ -282,19 +305,38 @@ fn import_opp_from_match_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     key: Option<Value>,
-) -> Value {
-    guard!(window, "import-opp-from-match");
-    let key = validate::parse_match_key(key.as_ref());
-    if key.is_empty() {
-        return reply::not_found();
+) -> IpcResult {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "import-opp-from-match") {
+        return denied;
     }
-    let stores = ctx.stores();
-    let Some(record) = find_match_record(&stores, &key) else {
-        return reply::not_found();
+    let key = validate::parse_match_key(key.as_ref());
+    let code = match opp_deck_code_from_match(&ctx.stores(), &key) {
+        Ok(code) => code,
+        Err(failed) => return failed,
+    };
+    let err = ctx.engine().import_opponent_deck(&code);
+    if err.is_none() {
+        crate::app::broadcast(&app);
+    }
+    crate::ipc::deck::import_reply(err.as_deref())
+}
+
+/// `import-opp-from-match` 的前半（无引擎，便于用真存储测）：按战绩键取记录、由对手职业与打出过的牌拼一份
+/// 标准卡组码。失败时是回给渲染层的信封：键为空 / 记录不在 / 没有打出记录 `notfound`，职业反查不到英雄或
+/// 编码失败 `badcode`，打出的牌一张都查不到 `nodeck`。
+pub(crate) fn opp_deck_code_from_match(
+    stores: &crate::stores::Stores,
+    key: &str,
+) -> Result<String, IpcResult> {
+    if key.is_empty() {
+        return Err(IpcResult::failure("notfound"));
+    }
+    let Some(record) = find_match_record(stores, key) else {
+        return Err(IpcResult::failure("notfound"));
     };
     let played = record.opp_played.clone().unwrap_or_default();
     if played.is_empty() {
-        return reply::not_found();
+        return Err(IpcResult::failure("notfound"));
     }
     let hero = stores.with_cards(|db| {
         hm_core::deckstring::hero_dbf_for_class(record.opp_class.as_deref(), |id| {
@@ -302,7 +344,7 @@ fn import_opp_from_match_blocking(
         })
     });
     let Some(hero) = hero else {
-        return reply::bad_code();
+        return Err(IpcResult::failure("badcode"));
     };
     let cards = stores.with_cards(|db| {
         hm_core::deckstring::played_to_deck_cards(
@@ -311,7 +353,7 @@ fn import_opp_from_match_blocking(
         )
     });
     if cards.is_empty() {
-        return reply::no_deck();
+        return Err(IpcResult::failure("nodeck"));
     }
     let deck = hm_core::deckstring::DeckDefinition {
         format: 2,
@@ -319,66 +361,76 @@ fn import_opp_from_match_blocking(
         cards,
         sideboards: Vec::new(),
     };
-    let Ok(code) = hm_core::deckstring::encode_deckstring(&deck) else {
-        return reply::bad_code();
-    };
-    let err = ctx.engine().import_opponent_deck(&code);
-    if err.is_none() {
-        crate::app::broadcast(&app);
-    }
-    reply::import_result(err.as_deref())
+    hm_core::deckstring::encode_deckstring(&deck).map_err(|_| IpcResult::failure("badcode"))
 }
 
 /* ───────────────────────────── 竞技场 ───────────────────────────── */
 
-/// 通道 `get-arena-runs`（**裸数组**，倒序）。
+/// 通道 `get-arena-runs`（**裸数组**，倒序；元素是契约 [`ArenaRunRow`]）。
 ///
 /// 进行中的那一轮额外挂 `offer`（内存三选一候选 + `arena_pick_score` 评分）——
 /// 它随侧车每帧变，不进记忆化的轮次行，在这里按需附加（TS `arenaCurrentOffer`，M-08）。
 #[tauri::command]
-pub async fn get_arena_runs(app: AppHandle, window: Window) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+pub async fn get_arena_runs(
+    app: AppHandle,
+    window: Window,
+) -> Result<IpcReply<Vec<ArenaRunRow>>, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         get_arena_runs_blocking(window, app.state::<AppContext>())
     })
     .await
 }
 
-fn get_arena_runs_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
-    guard!(window, "get-arena-runs");
+fn get_arena_runs_blocking(
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> IpcReply<Vec<ArenaRunRow>> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-arena-runs") {
+        return IpcReply::Failed(denied);
+    }
     let cloud_enabled = ctx.with(|c| c.settings.flag("cloudStatsEnabled"));
     let stores = ctx.stores();
-    let rows = stores.arena_runs_payload(cloud_enabled);
+    let mut rows = arena_rows_of(stores.arena_runs_payload(cloud_enabled));
     let current_id = stores.with_arena(|a| a.current().map(|r| r.id.clone()));
     let Some(current_id) = current_id else {
-        return rows;
-    };
-    let Value::Array(rows) = rows else {
-        return rows;
+        return IpcReply::Data(rows);
     };
     // 只算一次：命中的行最多一条（进行中的那轮）
-    let mut offer: Option<Option<Value>> = None;
-    let out: Vec<Value> = rows
-        .into_iter()
-        .map(|mut row| {
-            let done = row.get("done").and_then(Value::as_bool).unwrap_or(false);
-            let id = row.get("id").and_then(Value::as_str).unwrap_or_default();
-            if done || id != current_id {
-                return row;
+    let mut offer: Option<Option<hm_core::types::ArenaOfferVM>> = None;
+    for row in rows
+        .iter_mut()
+        .filter(|row| !row.done.unwrap_or(false) && row.id == current_id)
+    {
+        let built = offer
+            .get_or_insert_with(|| {
+                stores.build_arena_offer(&crate::app::arena_offer_input(&ctx), cloud_enabled)
+            })
+            .clone();
+        if built.is_some() {
+            row.offer = built;
+        }
+    }
+    IpcReply::Data(rows)
+}
+
+/// 轮次行（`Stores::arena_runs_payload` 以 `Value` 拼装并记忆化，IR2-H-01）→ 契约 [`ArenaRunRow`]。
+///
+/// 行的形状以契约为准：`stores_lock_tests::arena_rows_conform_to_contract` 锁住真实构建出的行按
+/// [`ArenaRunRow`] 读回再写出逐键相等（构建处多一个契约没有的键、类型不符都红）。万一运行期仍有一行读不回
+/// （漏网的漂移），记错误日志、略过这一行，不让整页拿不到数据。
+pub(crate) fn arena_rows_of(payload: Value) -> Vec<ArenaRunRow> {
+    let Value::Array(rows) = payload else {
+        return Vec::new();
+    };
+    rows.into_iter()
+        .filter_map(|row| match serde_json::from_value::<ArenaRunRow>(row) {
+            Ok(typed) => Some(typed),
+            Err(e) => {
+                tracing::error!("[ipc] get-arena-runs：轮次行读不回契约 ArenaRunRow，略过：{e}");
+                None
             }
-            let built = offer
-                .get_or_insert_with(|| {
-                    stores
-                        .build_arena_offer(&crate::app::arena_offer_input(&ctx), cloud_enabled)
-                        .and_then(|o| serde_json::to_value(o).ok())
-                })
-                .clone();
-            if let (Some(o), Value::Object(m)) = (built, &mut row) {
-                m.insert("offer".to_string(), o);
-            }
-            row
         })
-        .collect();
-    Value::Array(out)
+        .collect()
 }
 
 /// 通道 `set-arena-mode`（**裸三态串**）：手工纠正某轮的普通 / 地下模式。
@@ -387,8 +439,8 @@ pub async fn set_arena_mode(
     app: AppHandle,
     window: Window,
     payload: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+) -> Result<IpcReply<ArenaModeSetResult>, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         set_arena_mode_blocking(app.clone(), window, app.state::<AppContext>(), payload)
     })
     .await
@@ -399,10 +451,12 @@ fn set_arena_mode_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     payload: Option<Value>,
-) -> Value {
-    guard!(window, "set-arena-mode");
+) -> IpcReply<ArenaModeSetResult> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "set-arena-mode") {
+        return IpcReply::Failed(denied);
+    }
     let Some(p) = validate::parse_arena_mode_payload(payload.as_ref()) else {
-        return Value::from("notfound");
+        return IpcReply::Data(ArenaModeSetResult::NotFound);
     };
     let run_id = p["runId"].as_str().unwrap_or("").to_string();
     let mode = match p["mode"].as_str() {
@@ -411,17 +465,21 @@ fn set_arena_mode_blocking(
     };
     let stores = ctx.stores();
     let result = stores.with_arena(|a| a.set_run_mode(&run_id, mode));
-    let text = match result {
-        hm_data::arena::store::SetRunModeResult::Ok => "ok",
-        hm_data::arena::store::SetRunModeResult::Unchanged => "unchanged",
-        hm_data::arena::store::SetRunModeResult::NotFound => "notfound",
-    };
     // 只有真的改了才抬版本号并广播（`unchanged` 不抬）
     if result == hm_data::arena::store::SetRunModeResult::Ok {
         stores.bump_arena_revision();
         crate::app::broadcast(&app);
     }
-    Value::from(text)
+    IpcReply::Data(arena_mode_reply(result))
+}
+
+/// 存储层的改模式结论 → 线上三态串（`ok` / `unchanged` / `notfound`）。
+fn arena_mode_reply(result: hm_data::arena::store::SetRunModeResult) -> ArenaModeSetResult {
+    match result {
+        hm_data::arena::store::SetRunModeResult::Ok => ArenaModeSetResult::Ok,
+        hm_data::arena::store::SetRunModeResult::Unchanged => ArenaModeSetResult::Unchanged,
+        hm_data::arena::store::SetRunModeResult::NotFound => ArenaModeSetResult::NotFound,
+    }
 }
 
 /* ─────────────────────────── 文件对话框 ─────────────────────────── */
@@ -474,9 +532,9 @@ pub async fn export_matches_csv(
     app: AppHandle,
     window: Window,
     opts: Option<Value>,
-) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "export-matches-csv") {
-        return Ok(denied);
+) -> Result<IpcSavedPath, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "export-matches-csv") {
+        return Ok(denied.into());
     }
     let parsed = validate::parse_csv_export_opts(opts.as_ref());
     let include_archived = parsed["includeArchived"] == Value::Bool(true);
@@ -486,10 +544,10 @@ pub async fn export_matches_csv(
     let Some(path) =
         pick_save_file(&app, validate::MATCHES_CSV_DEFAULT_NAME, "CSV", &["csv"]).await
     else {
-        return Ok(reply::canceled());
+        return Ok(IpcSavedPath::failure("cancel"));
     };
     // AR-01：读战绩 + 生成 CSV + 写盘在阻塞线程池里
-    crate::ipc::blocking(app, move |app| {
+    crate::ipc::blocking_reply(app, move |app| {
         let ctx = app.state::<AppContext>();
         write_matches_csv(
             &ctx,
@@ -533,7 +591,7 @@ fn write_matches_csv(
     filter: Option<&MatchFilter>,
     include_archived: bool,
     preserve_real_names: bool,
-) -> Value {
+) -> IpcSavedPath {
     // 先读 Ctx 再拿 Matches 锁，维持全局锁顺序；反过来会与 build_state 形成 ABBA。
     let export_mask = (!preserve_real_names).then(|| mask_label(ctx)).flatten();
     let stores = ctx.stores();
@@ -543,10 +601,10 @@ fn write_matches_csv(
         csv.as_bytes(),
         hm_data::fs::AtomicWriteOptions::fast(),
     ) {
-        Ok(()) => reply::saved_path(&path.to_string_lossy()),
+        Ok(()) => IpcSavedPath::saved(&path.to_string_lossy()),
         Err(e) => {
             tracing::warn!("[export] csv 写盘失败：{e}");
-            reply::write()
+            IpcSavedPath::failure("write")
         }
     }
 }
@@ -557,15 +615,15 @@ pub async fn export_match_replay(
     app: AppHandle,
     window: Window,
     payload: Option<Value>,
-) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "export-match-replay") {
-        return Ok(denied);
+) -> Result<IpcSavedPath, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "export-match-replay") {
+        return Ok(denied.into());
     }
     let parsed = validate::parse_replay_export_opts(payload.as_ref());
     let key = parsed["key"].as_str().unwrap_or_default().to_string();
     let preserve_real_names = parsed["preserveRealNames"] == Value::Bool(true);
     if key.is_empty() {
-        return Ok(reply::not_found());
+        return Ok(IpcSavedPath::failure("notfound"));
     }
     // AR-01：查战绩在阻塞线程池里（`Ctx` 锁 + matches 锁）
     let lookup_key = key.clone();
@@ -582,7 +640,7 @@ pub async fn export_match_replay(
     .ok()
     .flatten();
     let Some((mut record, export_mask)) = found else {
-        return Ok(reply::not_found());
+        return Ok(IpcSavedPath::failure("notfound"));
     };
     if let Some(label) = export_mask.as_deref() {
         crate::integrations::streamer::mask_match_opponent_names(
@@ -600,7 +658,7 @@ pub async fn export_match_replay(
         if safe.is_empty() { "match" } else { &safe }
     );
     let Some(path) = pick_save_file(&app, &name, "JSON", &["json"]).await else {
-        return Ok(reply::canceled());
+        return Ok(IpcSavedPath::failure("cancel"));
     };
     let body = json!({
         "version": 1,
@@ -608,16 +666,16 @@ pub async fn export_match_replay(
         "record": record,
     });
     let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| "{}".to_string());
-    crate::ipc::blocking(app, move |_app| {
+    crate::ipc::blocking_reply(app, move |_app| {
         match hm_data::fs::write_file_atomic(
             &path,
             text.as_bytes(),
             hm_data::fs::AtomicWriteOptions::fast(),
         ) {
-            Ok(()) => reply::saved_path(&path.to_string_lossy()),
+            Ok(()) => IpcSavedPath::saved(&path.to_string_lossy()),
             Err(e) => {
                 tracing::warn!("[export] replay 写盘失败：{e}");
-                reply::write()
+                IpcSavedPath::failure("write")
             }
         }
     })
@@ -648,33 +706,33 @@ pub async fn save_share_image(
     app: AppHandle,
     window: Window,
     data_url: Option<Value>,
-) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "save-share-image") {
-        return Ok(denied);
+) -> Result<IpcSavedPath, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "save-share-image") {
+        return Ok(denied.into());
     }
     let Some(b64) = validate::parse_share_image_data_url(data_url.as_ref()) else {
-        return Ok(reply::bad_data());
+        return Ok(IpcSavedPath::failure("baddata"));
     };
     let Some(png) = decode_base64(&b64) else {
-        return Ok(reply::bad_data());
+        return Ok(IpcSavedPath::failure("baddata"));
     };
     let Some((w, h)) = png_size(&png) else {
-        return Ok(reply::bad_data());
+        return Ok(IpcSavedPath::failure("baddata"));
     };
     if !validate::share_image_size_ok(w, h) {
-        return Ok(reply::bad_data());
+        return Ok(IpcSavedPath::failure("baddata"));
     }
     let name = validate::share_png_default_name(&crate::logging::iso_ms(crate::logging::now_ms()));
     let Some(path) = pick_save_file(&app, &name, "PNG", &["png"]).await else {
-        return Ok(reply::canceled());
+        return Ok(IpcSavedPath::failure("cancel"));
     };
-    crate::ipc::blocking(app, move |_app| {
+    crate::ipc::blocking_reply(app, move |_app| {
         match hm_data::fs::write_file_atomic(&path, &png, hm_data::fs::AtomicWriteOptions::fast()) {
-            Ok(()) => reply::saved_path(&path.to_string_lossy()),
+            Ok(()) => IpcSavedPath::saved(&path.to_string_lossy()),
             Err(e) => {
                 tracing::warn!("[share] 保存失败：{e}");
                 // TS 这一条的兜底码是 'error' 而不是 'write'
-                reply::err("error")
+                IpcSavedPath::failure("error")
             }
         }
     })
@@ -717,38 +775,38 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
 /// 顺序是硬要求：先冲刷（设置合并写 / 竞技场防抖 / 品质 / 重试队列），再复制；
 /// 复制走暂存目录 `.hearthmate-backup-<pid>-<ms>.tmp`，全部就绪后 `rename` 原子发布。
 #[tauri::command]
-pub async fn backup_data(app: AppHandle, window: Window) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "backup-data") {
-        return Ok(denied);
+pub async fn backup_data(app: AppHandle, window: Window) -> Result<IpcReply<BackupDataReply>, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "backup-data") {
+        return Ok(IpcReply::Failed(denied));
     }
     // AR-01：冲刷（设置 / 存储写盘）与复制都在阻塞线程池里
-    let out = crate::ipc::blocking(app, |app| {
+    let out = crate::ipc::blocking_reply(app, |app| {
         let ctx = app.state::<AppContext>();
         let stores = ctx.stores();
         ctx.flush_settings();
         stores.cancel_arena_contains();
         let user_data = ctx.paths().user_data.clone();
         let parent = hm_data::fs::backup::backups_dir(&user_data);
-        backup_stores_into(&stores, &parent, ctx.app_version())
+        backup_stores_reply(&stores, &parent, ctx.app_version())
     })
     .await
-    .unwrap_or_else(|()| json!({ "ok": false, "copied": [], "error": "write" }));
-    Ok(out)
+    .unwrap_or_else(|()| BackupDataReply::failed("write"));
+    Ok(IpcReply::Data(out))
 }
 
 /// `backup-data` 设置冲刷之后的业务体（便于用真存储测）：先冲刷存储（失败即 `write`，B4-10），
-/// 再在各自的锁内复制（B4-03）。
-pub(crate) fn backup_stores_into(
+/// 再在各自的锁内复制（B4-03）。成功 `{ ok: true, copied, path }`，失败 `{ ok: false, copied: [], error: "write" }`。
+pub(crate) fn backup_stores_reply(
     stores: &crate::stores::Stores,
     parent: &std::path::Path,
     version: &str,
-) -> Value {
+) -> BackupDataReply {
     if let Err(e) = stores.flush_for_backup() {
         tracing::warn!("[backup] 冲刷失败，放弃备份：{e}");
-        return json!({ "ok": false, "copied": [], "error": "write" });
+        return BackupDataReply::failed("write");
     }
     if std::fs::create_dir_all(parent).is_err() {
-        return json!({ "ok": false, "copied": [], "error": "write" });
+        return BackupDataReply::failed("write");
     }
     let user_data = stores.paths().user_data.clone();
     run_backup_with(parent, &user_data, version, |staging| {
@@ -756,12 +814,23 @@ pub(crate) fn backup_stores_into(
     })
 }
 
+/// [`backup_stores_reply`] 的线上形状（`Value`）：给只看 JSON 的用例（含 `stores` 模块的备份用例）用。
+#[cfg(test)]
+pub(crate) fn backup_stores_into(
+    stores: &crate::stores::Stores,
+    parent: &std::path::Path,
+    version: &str,
+) -> Value {
+    serde_json::to_value(backup_stores_reply(stores, parent, version)).expect("序列化")
+}
+
 #[cfg(test)]
 fn run_backup(parent: &std::path::Path, user_data: &std::path::Path, version: &str) -> Value {
     use hm_data::fs::backup as bk;
-    run_backup_with(parent, user_data, version, |staging| {
+    let out = run_backup_with(parent, user_data, version, |staging| {
         bk::backup_copy_user_data_files(&bk::BACKUP_USER_DATA_FILES, user_data, staging)
-    })
+    });
+    serde_json::to_value(out).expect("序列化")
 }
 
 /// 暂存目录 → 复制（`copy_files` 负责白名单文件）→ 目录树 → manifest → 原子改名发布。
@@ -770,16 +839,16 @@ fn run_backup_with(
     user_data: &std::path::Path,
     version: &str,
     copy_files: impl FnOnce(&std::path::Path) -> Result<Vec<String>, hm_data::fs::FsError>,
-) -> Value {
+) -> BackupDataReply {
     let now = crate::logging::now_ms();
     let iso = crate::logging::iso_ms(now);
     match hm_data::fs::backup::publish_backup(
         parent, user_data, version, &iso, now, "", true, copy_files,
     ) {
-        Ok((dir, copied)) => json!({ "ok": true, "copied": copied, "path": dir.to_string_lossy() }),
+        Ok((dir, copied)) => BackupDataReply::published(dir.to_string_lossy().into_owned(), copied),
         Err(e) => {
             tracing::warn!("[backup] 失败：{e}");
-            json!({ "ok": false, "copied": [], "error": "write" })
+            BackupDataReply::failed("write")
         }
     }
 }
@@ -799,21 +868,21 @@ pub async fn restore_data(
     window: Window,
     ctx: State<'_, AppContext>,
     opts: Option<Value>,
-) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "restore-data") {
-        return Ok(denied);
+) -> Result<RestoreDataReply, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "restore-data") {
+        return Ok(denied.into());
     }
     let user_data = ctx.paths().user_data.clone();
     let pre_clear = validate::parse_restore_opts(opts.as_ref());
     let dir = if pre_clear {
         match hm_data::fs::backup::latest_pre_clear_backup(&user_data) {
             Some(dir) => dir,
-            None => return Ok(json!({ "ok": false, "error": "empty" })),
+            None => return Ok(RestoreDataReply::failed("empty")),
         }
     } else {
         let start = hm_data::fs::backup::backup_restore_start_dir(&user_data);
         let Some(dir) = pick_folder_from(&app, Some(&start)).await else {
-            return Ok(reply::canceled());
+            return Ok(RestoreDataReply::failed("cancel"));
         };
         dir
     };
@@ -827,13 +896,13 @@ pub async fn restore_data(
         )
     });
     if !confirm_dialog(&app, &title, &message, &confirm, &cancel).await {
-        return Ok(reply::canceled());
+        return Ok(RestoreDataReply::failed("cancel"));
     }
     let out =
         tauri::async_runtime::spawn_blocking(move || restore_backup_blocking(&dir, &user_data))
             .await
-            .unwrap_or_else(|_| json!({ "ok": false, "error": "write" }));
-    if out["restarting"] == json!(true) {
+            .unwrap_or_else(|_| RestoreDataReply::failed("write"));
+    if out.restarting == Some(true) {
         // 先让这次回复回到渲染层（toast「即将重启」），再请求重启；
         // 退出流程照常 flush（写的是旧目录，换入在下次启动 store 打开之前）
         let handle = app.clone();
@@ -879,20 +948,20 @@ const RESTORE_RESTART_DELAY_MS: u64 = 1_500;
 /// `restore-data` 的落盘那一半（无 `AppHandle`，便于单测）：只暂存 + 写标记，不动 userData。
 ///
 /// 成功时 `restarting: true`（调用方据此请求重启）；失败时暂存与标记都已清掉。
-fn restore_backup_blocking(dir: &std::path::Path, user_data: &std::path::Path) -> Value {
+fn restore_backup_blocking(dir: &std::path::Path, user_data: &std::path::Path) -> RestoreDataReply {
     match hm_data::fs::restore::stage_restore(
         &hm_data::fs::backup::BACKUP_USER_DATA_FILES,
         dir,
         user_data,
     ) {
-        Ok(names) if names.is_empty() => json!({ "ok": false, "error": "empty" }),
+        Ok(names) if names.is_empty() => RestoreDataReply::failed("empty"),
         Ok(names) => {
             tracing::warn!("[restore] 已暂存备份 {} 个文件，等重启换入", names.len());
-            json!({ "ok": true, "restored": names, "restarting": true })
+            RestoreDataReply::staged(names)
         }
         Err(e) => {
             tracing::warn!("[restore] 失败：{e}");
-            json!({ "ok": false, "error": "write" })
+            RestoreDataReply::failed("write")
         }
     }
 }
@@ -931,9 +1000,9 @@ pub async fn clear_matches(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
-) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "clear-matches") {
-        return Ok(denied);
+) -> Result<IpcReply<ClearMatchesReply>, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "clear-matches") {
+        return Ok(IpcReply::Failed(denied));
     }
     let stores = ctx.stores();
     let handle = app.clone();
@@ -947,31 +1016,97 @@ pub async fn clear_matches(
     if out.ok {
         crate::app::broadcast(&handle);
     }
-    Ok(serde_json::to_value(out).unwrap_or(Value::Null))
+    Ok(IpcReply::Data(clear_matches_reply(out)))
+}
+
+/// hm-data 的清除结果 → 契约回包 [`ClearMatchesReply`]：字段逐个搬、键序同原 `serde_json::to_value(out)`。
+/// 失败原因取 `ClearMatchesError` 自己的 serde 名（`backup` / `write` / `flush`，与原序列化同串；存储层以后加
+/// 原因也不用改这里）；路径转成字符串（原先经 serde 的 `Path` 序列化，合法 UTF-8 时同字节）。
+pub(crate) fn clear_matches_reply(
+    out: hm_data::matches::clear::ClearMatchesResult,
+) -> ClearMatchesReply {
+    let path_text = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
+    ClearMatchesReply {
+        ok: out.ok,
+        cleared: out.cleared,
+        error: out
+            .error
+            .and_then(|e| serde_json::to_value(e).ok())
+            .and_then(|v| v.as_str().map(str::to_owned)),
+        backup_path: out.backup_path.map(path_text),
+        backups: out
+            .backups
+            .map(|list| list.into_iter().map(path_text).collect()),
+        steps: out.steps,
+        detail: out.detail,
+        undo_backup: out.undo_backup.map(path_text),
+    }
 }
 
 /// 通道 `export-diagnostics`：日志 + 脱敏设置 + 环境说明，用户选目录后落一个文件夹（M1）。
 #[tauri::command]
-pub async fn export_diagnostics(app: AppHandle, window: Window) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "export-diagnostics") {
-        return Ok(denied);
+pub async fn export_diagnostics(
+    app: AppHandle,
+    window: Window,
+) -> Result<DiagnosticsExportReply, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "export-diagnostics") {
+        return Ok(denied.into());
     }
     let Some(dir) = pick_folder(&app).await else {
-        return Ok(reply::canceled());
+        return Ok(DiagnosticsExportReply::failed("cancel"));
     };
     // AR-01：打包日志 / 快照要读写不少文件，放阻塞线程池
-    crate::ipc::blocking(app, move |app| crate::diagnostics::export(&app, &dir)).await
+    crate::ipc::blocking_reply(app, move |app| crate::diagnostics::export(&app, &dir)).await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        archive_summary_payload, decode_base64, filter_of, find_match_record, match_page_payload,
-        png_size, run_backup,
-    };
+    use super::{decode_base64, filter_of, find_match_record, png_size, run_backup};
     use crate::ipc::validate;
     use crate::stores::{test_stores, Stores};
+    use hm_core::ipc::{
+        ArchiveSummaryReply, ArenaModeSetResult, ArenaRunRow, BackupDataReply, ClearMatchesReply,
+        IpcReply, IpcSavedPath, MatchPageReply, RestoreDataReply,
+    };
     use serde_json::json;
+
+    /// 回包的线上形状（命令经 Tauri 序列化出去的就是它）。
+    fn wire<T: serde::Serialize>(x: &T) -> serde_json::Value {
+        serde_json::to_value(x).expect("序列化")
+    }
+
+    /// 线上字节（键序敏感）。
+    fn wire_text<T: serde::Serialize>(x: &T) -> String {
+        serde_json::to_string(x).expect("序列化")
+    }
+
+    fn keys(v: &serde_json::Value) -> Vec<&str> {
+        v.as_object()
+            .expect("对象")
+            .keys()
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// `get-match-page` 的线上形状（回包类型化后照旧按 JSON 断言）。
+    fn match_page_payload(
+        s: &Stores,
+        q: &serde_json::Value,
+        include_archived: bool,
+        mask: Option<&str>,
+    ) -> serde_json::Value {
+        wire(&super::match_page_payload(s, q, include_archived, mask))
+    }
+
+    /// `get-archive-summary` 的线上形状。
+    fn archive_summary_payload(s: &Stores) -> serde_json::Value {
+        wire(&super::archive_summary_payload(s))
+    }
+
+    /// `restore-data` 落盘那一半的线上形状。
+    fn restore_staged(dir: &std::path::Path, user_data: &std::path::Path) -> serde_json::Value {
+        wire(&super::restore_backup_blocking(dir, user_data))
+    }
 
     fn record(ts: i64, result: &str, opp: &str) -> serde_json::Value {
         json!({
@@ -1404,7 +1539,7 @@ mod tests {
         assert_eq!(s.with_matches(|m| m.len()), 0);
         s.shutdown();
         // 撤销 = 两段式恢复这个备份包：暂存 → 下次启动换入 → 两局回来
-        let staged = super::restore_backup_blocking(&undo, dir.path());
+        let staged = restore_staged(&undo, dir.path());
         assert_eq!(staged["ok"], json!(true), "{staged}");
         drop(s);
         hm_data::fs::restore::apply_pending_restore(dir.path()).expect("换入");
@@ -1455,7 +1590,7 @@ mod tests {
             "清除前备份包带着竞技场轮次档"
         );
         s.shutdown();
-        let staged = super::restore_backup_blocking(&undo, dir.path());
+        let staged = restore_staged(&undo, dir.path());
         assert_eq!(staged["ok"], json!(true), "{staged}");
         drop(s);
         hm_data::fs::restore::apply_pending_restore(dir.path()).expect("换入");
@@ -1654,7 +1789,7 @@ mod tests {
         let src = std::path::PathBuf::from(out["path"].as_str().expect("path"));
         std::fs::write(src.join("not-in-whitelist.json"), "{}").expect("写干扰文件");
         let target = tempfile::tempdir().expect("恢复目标");
-        let staged = super::restore_backup_blocking(&src, target.path());
+        let staged = restore_staged(&src, target.path());
         assert_eq!(staged["ok"], json!(true), "{staged}");
         let restored: Vec<String> =
             serde_json::from_value(staged["restored"].clone()).expect("restored 是文件名列表");
@@ -1674,7 +1809,7 @@ mod tests {
         ));
         assert!(!target.path().join("not-in-whitelist.json").exists());
         let empty = tempfile::tempdir().expect("空备份");
-        let none = super::restore_backup_blocking(empty.path(), target.path());
+        let none = restore_staged(empty.path(), target.path());
         assert_eq!(
             none,
             json!({ "ok": false, "error": "empty" }),
@@ -1723,7 +1858,7 @@ mod tests {
         std::fs::create_dir_all(&bk).expect("mkdir");
         std::fs::write(ud.join("arena.json"), "{\"current\":true}").expect("写当前");
         std::fs::write(bk.join("arena.json"), "{\"restored\":true}").expect("写备份");
-        let out = super::restore_backup_blocking(&bk, &ud);
+        let out = restore_staged(&bk, &ud);
         assert_eq!(out["ok"], json!(true), "{out}");
         assert_eq!(out["restored"], json!(["arena.json"]));
         assert_eq!(
@@ -1744,7 +1879,7 @@ mod tests {
         // 空目录：不暂存、不重启
         let empty = root.path().join("empty");
         std::fs::create_dir_all(&empty).expect("mkdir");
-        let out = super::restore_backup_blocking(&empty, &ud);
+        let out = restore_staged(&empty, &ud);
         assert_eq!(out, json!({ "ok": false, "error": "empty" }));
     }
 
@@ -1770,5 +1905,218 @@ mod tests {
         assert_eq!(plain[0].0, "dialog.restore.title");
         assert_eq!(plain[1].0, "dialog.restore.message");
         assert_eq!(plain[2].0, "dialog.restore.confirm");
+    }
+
+    /* ─────────── WASM 批 0 ①（w0-typed-a）：回包类型化后的线上形状对拍 ─────────── */
+
+    /// `get-match-page` / `get-match-summary` / `get-archive-summary`：回包 `IpcReply<契约类型>` 的 `Data` 与契约类型
+    /// 本体同字节（原命令就是 `to_value(契约类型)`），读回再写出不变。
+    #[test]
+    fn match_readers_reply_with_the_contract_types_unchanged() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        let page =
+            super::match_page_payload(&s, &validate::parse_match_page_query(None), false, None);
+        let text = wire_text(&page);
+        let reply = IpcReply::Data(page);
+        assert_eq!(wire_text(&reply), text);
+        let back: IpcReply<MatchPageReply> = serde_json::from_str(&text).expect("读回");
+        assert_eq!(back, reply);
+        assert_eq!(keys(&wire(&reply)), ["total", "records", "archived"]);
+
+        let summary = s.with_matches(|m| m.summary(None, false));
+        let legacy = wire_text(&wire(&summary));
+        let reply = IpcReply::Data(summary);
+        assert_eq!(wire_text(&reply), legacy, "与原 to_value(summary) 同字节");
+        let back: IpcReply<hm_core::types::MatchSummary> =
+            serde_json::from_str(&legacy).expect("读回");
+        assert_eq!(back, reply);
+
+        let archive = super::archive_summary_payload(&s);
+        let text = wire_text(&archive);
+        let reply = IpcReply::Data(archive);
+        assert_eq!(wire_text(&reply), text);
+        let back: IpcReply<ArchiveSummaryReply> = serde_json::from_str(&text).expect("读回");
+        assert_eq!(back, reply);
+        let failed: IpcReply<ArchiveSummaryReply> =
+            serde_json::from_str(r#"{"ok":false,"error":"forbidden"}"#).expect("读回");
+        assert_eq!(
+            failed,
+            IpcReply::failed("forbidden"),
+            "越权信封不会被读成数据"
+        );
+    }
+
+    /// `set-match-note` 的裸 `bool`、`set-arena-mode` 的裸三态串（`ok` / `unchanged` / `notfound`）。
+    #[test]
+    fn bare_value_replies_keep_their_wire_form() {
+        use hm_data::arena::store::SetRunModeResult as R;
+        assert_eq!(wire_text(&IpcReply::Data(true)), "true");
+        assert_eq!(wire_text(&IpcReply::Data(false)), "false");
+        for (result, text) in [
+            (R::Ok, r#""ok""#),
+            (R::Unchanged, r#""unchanged""#),
+            (R::NotFound, r#""notfound""#),
+        ] {
+            let reply = IpcReply::Data(super::arena_mode_reply(result));
+            assert_eq!(wire_text(&reply), text);
+            let back: IpcReply<ArenaModeSetResult> = serde_json::from_str(text).expect("读回");
+            assert_eq!(back, reply);
+        }
+    }
+
+    /// `get-arena-runs`：宿主拼的轮次行经 `arena_rows_of` 转成契约 `ArenaRunRow`，写出后与原行逐键相等
+    /// （契约没声明的键会被丢掉——这里与 `stores_lock_tests::arena_rows_conform_to_contract` 一起锁住不丢）。
+    #[test]
+    fn arena_rows_convert_to_the_contract_without_losing_keys() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        let now = hm_data::clock::system_now_ms();
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:1"), Some(now), false);
+            a.add_pick("CS2_029", "Fireball", Some(now));
+        });
+        s.bump_arena_revision();
+        let payload = s.arena_runs_payload(false);
+        let rows = payload.as_array().expect("数组");
+        assert!(!rows.is_empty(), "夹具里应有一轮：{payload}");
+        let typed = super::arena_rows_of(payload.clone());
+        assert_eq!(typed.len(), rows.len(), "一行都不能丢");
+        assert_eq!(wire(&typed), payload, "转契约后逐键相等");
+        let reply = IpcReply::Data(typed);
+        let back: IpcReply<Vec<ArenaRunRow>> = serde_json::from_value(wire(&reply)).expect("读回");
+        assert_eq!(back, reply);
+        assert!(
+            super::arena_rows_of(json!({ "not": "an array" })).is_empty(),
+            "不是数组时给空表"
+        );
+    }
+
+    /// `import-opp-from-match` 的前半：失败信封与原 `reply::not_found()` 同字节。
+    #[test]
+    fn opp_deck_from_match_failures_are_notfound_envelopes() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        let key = s.with_matches(|m| hm_data::matches::record::match_record_key(&m.list()[0]));
+        for k in ["", "no-such-key", key.as_str()] {
+            let err = super::opp_deck_code_from_match(&s, k).expect_err("拼不出卡组码");
+            assert_eq!(
+                wire_text(&err),
+                wire_text(&crate::ipc::reply::not_found()),
+                "{k:?}：没有对手打出记录也是 notfound"
+            );
+        }
+    }
+
+    /// 三条存盘命令的 `IpcSavedPath`：各分支与原 `reply::*` 同字节（成功不写 `error`，失败不写 `path`）。
+    #[test]
+    fn saved_path_replies_match_the_legacy_helpers() {
+        use crate::ipc::reply;
+        let cases = [
+            (
+                IpcSavedPath::saved("/tmp/a.csv"),
+                reply::saved_path("/tmp/a.csv"),
+            ),
+            (IpcSavedPath::failure("cancel"), reply::canceled()),
+            (IpcSavedPath::failure("write"), reply::write()),
+            (IpcSavedPath::failure("baddata"), reply::bad_data()),
+            (IpcSavedPath::failure("notfound"), reply::not_found()),
+            (IpcSavedPath::failure("error"), reply::err("error")),
+            (
+                IpcSavedPath::from(hm_core::ipc::IpcResult::failure("forbidden")),
+                reply::forbidden(),
+            ),
+        ];
+        for (typed, legacy) in cases {
+            assert_eq!(wire_text(&typed), wire_text(&legacy));
+            let back: IpcSavedPath = serde_json::from_value(legacy).expect("读回");
+            assert_eq!(back, typed);
+        }
+    }
+
+    /// `backup-data`：成功 `{ ok, copied, path }`、失败 `{ ok: false, copied: [], error: "write" }`，键序与原 `json!` 同。
+    #[test]
+    fn backup_reply_matches_the_hand_built_json() {
+        assert_eq!(
+            wire_text(&BackupDataReply::failed("write")),
+            wire_text(&json!({ "ok": false, "copied": [], "error": "write" }))
+        );
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = seeded(dir.path());
+        s.shutdown();
+        let out_dir = tempfile::tempdir().expect("目标目录");
+        let out = run_backup(out_dir.path(), dir.path(), "9.9.9");
+        assert_eq!(keys(&out), ["ok", "copied", "path"], "{out}");
+        let reply: IpcReply<BackupDataReply> = serde_json::from_value(out.clone()).expect("读回");
+        assert!(matches!(reply, IpcReply::Data(ref r) if r.ok), "{out}");
+        assert_eq!(wire(&reply), out);
+    }
+
+    /// `restore-data`：成功 `{ ok: true, restored, restarting: true }`、失败 `{ ok: false, error }`，键序与原 `json!` 同。
+    #[test]
+    fn restore_reply_matches_the_hand_built_json() {
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        std::fs::create_dir_all(&ud).expect("mkdir");
+        std::fs::create_dir_all(&bk).expect("mkdir");
+        std::fs::write(bk.join("arena.json"), "{}").expect("写备份");
+        let staged = super::restore_backup_blocking(&bk, &ud);
+        assert_eq!(
+            wire_text(&staged),
+            r#"{"ok":true,"restored":["arena.json"],"restarting":true}"#
+        );
+        let back: RestoreDataReply = serde_json::from_value(wire(&staged)).expect("读回");
+        assert_eq!(back, staged);
+        let empty = root.path().join("empty");
+        std::fs::create_dir_all(&empty).expect("mkdir");
+        assert_eq!(
+            wire_text(&super::restore_backup_blocking(&empty, &ud)),
+            wire_text(&json!({ "ok": false, "error": "empty" }))
+        );
+        assert_eq!(
+            wire_text(&RestoreDataReply::from(hm_core::ipc::IpcResult::failure(
+                "cancel"
+            ))),
+            wire_text(&crate::ipc::reply::canceled())
+        );
+    }
+
+    /// `clear-matches`：契约回包与原 `serde_json::to_value(ClearMatchesResult)` **逐字节**相同（成功 / 失败两种、
+    /// 每个可选字段都有值与都缺省两种）。
+    #[test]
+    fn clear_matches_reply_is_byte_identical_to_the_store_result() {
+        use hm_data::matches::clear::{ClearMatchesError, ClearMatchesResult};
+        // 以 `failed()` 打底：存储层给结果加字段时这里照样编得过，逐字节比对会因新键没搬进回包而红
+        let full = ClearMatchesResult {
+            backup_path: Some(std::path::PathBuf::from("/ud/backups/a")),
+            backups: Some(vec![
+                std::path::PathBuf::from("/ud/backups/a"),
+                std::path::PathBuf::from("/ud/matches.json.wal"),
+            ]),
+            steps: Some(vec!["backup".to_string(), "clear".to_string()]),
+            detail: Some("boom".to_string()),
+            undo_backup: Some(std::path::PathBuf::from("/ud/backups/a")),
+            ..ClearMatchesResult::failed(ClearMatchesError::Write)
+        };
+        let ok = ClearMatchesResult {
+            ok: true,
+            cleared: 2,
+            error: None,
+            ..ClearMatchesResult::failed(ClearMatchesError::Write)
+        };
+        let cases = [
+            full,
+            ok,
+            ClearMatchesResult::failed(ClearMatchesError::Backup),
+            ClearMatchesResult::failed(ClearMatchesError::Flush),
+        ];
+        for result in cases {
+            let legacy = wire_text(&result);
+            let reply = IpcReply::Data(super::clear_matches_reply(result));
+            assert_eq!(wire_text(&reply), legacy);
+            let back: IpcReply<ClearMatchesReply> = serde_json::from_str(&legacy).expect("读回");
+            assert_eq!(back, reply);
+        }
     }
 }

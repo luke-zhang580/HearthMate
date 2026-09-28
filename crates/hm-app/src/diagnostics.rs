@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager as _};
 
 use crate::context::AppContext;
-use crate::ipc::reply;
 
 /// 诊断目录名（TS `diagnosticsDirName`）：`hearthmate-diagnostics-<ISO 里的冒号点换成短横>`。
 #[must_use]
@@ -271,10 +270,11 @@ fn collect_state(ctx: &AppContext, iso: &str) -> Value {
 
 /// 导出到 `dest/<诊断目录名>/`（TS `export-diagnostics` 的主体）。
 ///
-/// 返回 IPC 形状：成功 `{ ok:true, path, files }`，失败 `{ ok:false, error:'write' }`。
-pub fn export(app: &AppHandle, dest: &std::path::Path) -> Value {
+/// 返回 IPC 回包（契约 `hm_core::ipc::DiagnosticsExportReply`，WASM 批 0 ①）：成功 `{ ok:true, path, files }`，
+/// 失败 `{ ok:false, error:'write' }`（宿主状态没装配好时 `unavailable`）。
+pub fn export(app: &AppHandle, dest: &std::path::Path) -> hm_core::ipc::DiagnosticsExportReply {
     let Some(ctx) = app.try_state::<AppContext>() else {
-        return reply::unavailable();
+        return hm_core::ipc::DiagnosticsExportReply::failed("unavailable");
     };
     let iso = crate::logging::iso_ms(crate::logging::now_ms());
     let final_name = diagnostics_dir_name(&iso);
@@ -302,14 +302,13 @@ pub fn export(app: &AppHandle, dest: &std::path::Path) -> Value {
     match publish_diagnostics_dir(dest, &final_name, |temp| {
         write_diagnostics_payload(temp, &logs, &redacted, &environment, &state)
     }) {
-        Ok((out_dir, files)) => serde_json::json!({
-            "ok": true,
-            "path": out_dir.to_string_lossy(),
-            "files": files,
-        }),
+        Ok((out_dir, files)) => hm_core::ipc::DiagnosticsExportReply::exported(
+            out_dir.to_string_lossy().into_owned(),
+            files,
+        ),
         Err(e) => {
             tracing::warn!("[diag] 导出失败：{e}");
-            reply::write()
+            hm_core::ipc::DiagnosticsExportReply::failed("write")
         }
     }
 }
