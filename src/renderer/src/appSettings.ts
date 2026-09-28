@@ -2327,7 +2327,7 @@ function bindOneHotkeyInput(input: HTMLInputElement): void {
       // 的那一行报「可能被其它程序占用」，用户去找别的程序
       const clash = hotkeyClashLabel(input, accel);
       if (clash !== null) {
-        hotkeyDupErrors.set(settingKey, fmt('settings.hotkeyDuplicate', { accel, name: clash }));
+        hotkeyDupErrors.set(settingKey, accel);
         syncHotkeyUi();
         stop();
         input.blur();
@@ -2343,8 +2343,24 @@ function bindOneHotkeyInput(input: HTMLInputElement): void {
   }
 }
 
-/** 本应用内的热键重复（IR2-G-22）：按设置键记，直到这一行录进一个不重复的组合或被清空 */
+/**
+ * 本应用内的热键重复（IR2-G-22）：按设置键记下被拒的组合（不是提示文案）。每次同步热键行都按各行当前值
+ * 重判——占用它的那一行改成别的组合或清空后，提示随之撤下（r8：此前只记文案，要等本行下次录制或清空才消失）；
+ * 仍冲突时按当前标签 / 语言重写提示。本行录进不重复的组合或被清空时直接删掉。
+ */
 const hotkeyDupErrors = new Map<string, string>();
+
+/** 本行被拒组合的提示文案：冲突已不存在时删掉记录、返回空串 */
+function hotkeyDupText(input: HTMLInputElement, key: string): string {
+  const rejected = hotkeyDupErrors.get(key);
+  if (!rejected) return '';
+  const clash = hotkeyClashLabel(input, rejected);
+  if (clash === null) {
+    hotkeyDupErrors.delete(key);
+    return '';
+  }
+  return fmt('settings.hotkeyDuplicate', { accel: rejected, name: clash });
+}
 
 /** 规范化加速键：修饰键排序 + 不分大小写（`Ctrl+Alt+H` 与 `alt+ctrl+h` 是同一组合） */
 function normAccel(accel: string): string {
@@ -2422,7 +2438,7 @@ function syncHotkeyUi(): void {
   document.querySelectorAll<HTMLInputElement>('[data-hotkey-capture]').forEach((input) => {
     const key = input.dataset.setting ?? '';
     const failed = failures.find((f) => f.key === key);
-    const dup = hotkeyDupErrors.get(key) ?? '';
+    const dup = hotkeyDupText(input, key);
     input.classList.toggle('is-invalid', !!failed || !!dup);
     // IR2-J-12：宿主判为本应用内重复的，点名先占用这个组合的那一行（不说「被其它程序占用」）
     setRowError(input, failed ? hotkeyRowErrorText(failed) : dup);
