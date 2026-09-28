@@ -94,3 +94,73 @@ test('IR2-C-06：工具条「下一套」走宿主 deck-lib-next（与热键同�
     }
   });
 });
+
+test('NEW-ui-css-05：「下一套」收到宿主 noOther 回包时给出提示，不再静默丢弃', async () => {
+  await withDom(hostBodyHtml('overlay'), async ({ window, document }) => {
+    const initial: AppState = baseOverlayState({ overlayPreview: true, overlayHintsSeen: 9 });
+    const host = await bootOverlay(window, initial);
+    try {
+      // 库里只有这一套（与当前同牌表）：宿主判定没有别的可换，回 noOther——按钮仍会渲染
+      // （弹层只在库**为空**时才不出「下一套」行），点击后不该像通道异常一样悄悄什么都不做
+      host.reply('deck_lib_list', [saved('d1', '冰法', 'AAECAR8AAAA=')]);
+      host.reply('deck_lib_next', { ok: false, error: 'noOther' });
+      await host.push((s) => ({ ...s, deck: null, game: inGame(2) }));
+      await host.settle();
+
+      const pop = (): HTMLElement => document.getElementById('deck-tools-pop') as HTMLElement;
+      const rows = (): HTMLElement[] =>
+        [...pop().querySelectorAll('.trow.clickable')] as unknown as HTMLElement[];
+      const tip = document.getElementById('deck-tool-tip') as HTMLElement;
+      assert.equal(tip.classList.contains('hidden'), true, '前提：提示还没出现');
+
+      (document.getElementById('deck-tool-deck') as HTMLElement).click();
+      await host.settle();
+      const next = rows()[0];
+      assert.ok(next, '弹层里没有「下一套」行');
+      assert.equal((next.textContent ?? '').trim(), ZH['tools.deckNext']);
+
+      next.click();
+      await host.settle();
+      assert.equal(host.count('deck_lib_next'), 1, '「下一套」没有交给宿主');
+      assert.equal(tip.classList.contains('hidden'), false, 'noOther 回包应给出提示，不能静默丢弃');
+      assert.equal(tip.textContent, ZH['tools.deckNextNoOther']);
+
+      assert.deepEqual(host.errors, [], `入口报错：\n${host.errors.join('\n')}`);
+    } finally {
+      host.dispose();
+    }
+  });
+});
+
+test('NEW-ui-css-05：「下一套」收到宿主 empty 回包时同样给出提示（复用弹层已有的那句文案）', async () => {
+  await withDom(hostBodyHtml('overlay'), async ({ window, document }) => {
+    const initial: AppState = baseOverlayState({ overlayPreview: true, overlayHintsSeen: 9 });
+    const host = await bootOverlay(window, initial);
+    try {
+      // 渲染弹层时库还非空（「下一套」行才会画出来），点击那一刻库被清空——宿主回 empty，
+      // 这条路径与 noOther 共用同一段兜底代码，只是取的文案键不同
+      host.reply('deck_lib_list', [saved('d1', '冰法', 'AAECAR8AAAA=')]);
+      host.reply('deck_lib_next', { ok: false, error: 'empty' });
+      await host.push((s) => ({ ...s, deck: null, game: inGame(2) }));
+      await host.settle();
+
+      const pop = (): HTMLElement => document.getElementById('deck-tools-pop') as HTMLElement;
+      const rows = (): HTMLElement[] =>
+        [...pop().querySelectorAll('.trow.clickable')] as unknown as HTMLElement[];
+      (document.getElementById('deck-tool-deck') as HTMLElement).click();
+      await host.settle();
+      const next = rows()[0];
+      assert.ok(next, '弹层里没有「下一套」行');
+
+      next.click();
+      await host.settle();
+      const tip = document.getElementById('deck-tool-tip') as HTMLElement;
+      assert.equal(tip.classList.contains('hidden'), false, 'empty 回包也不该静默丢弃');
+      assert.equal(tip.textContent, ZH['tools.deckLibEmpty']);
+
+      assert.deepEqual(host.errors, [], `入口报错：\n${host.errors.join('\n')}`);
+    } finally {
+      host.dispose();
+    }
+  });
+});

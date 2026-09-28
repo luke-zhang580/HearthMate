@@ -162,6 +162,16 @@ export function renderOppPanel(): boolean {
   const s = liveState()!.settings;
   const opp = liveState()!.opp;
   // 独立对手窗口始终显示本面板；全屏模式仍尊重 showOpponentPanel
+  //
+  // NEW-overlay-04（P4，纵深防御，随 WASM 一并处理，暂不改）：这一分支不看 `liveState()!.bg`——
+  // 与下面的 `oppPanelHiddenForBg` 唯一相反，宿主在战棋 / Duo 局会把独立对手窗整窗收起
+  // （crates/hm-app/src/policy.rs `panel-opp` 只在 `!battlegrounds` 时显示），当前不构成用户可见
+  // 缺陷（详见 `oppPanelHiddenForBg` 的文档注释）。但这一道防线只在宿主：万一宿主显隐时序出现
+  // 竞态（窗口还没来得及收起），本面板此刻构筑口径的 `opp.handSize` 取的其实是
+  // `tracker::resolve_opp_pid` 的战棋座位手牌数（`crates/hm-core/src/tracker/mod.rs`），会显示
+  // 一个看起来正常、实则文不对题的数字。不在本波改是因为“战棋局是否也要让独立窗整体收起 / 只清空
+  // 构筑字段”是产品取舍，不该在这里顺手定；真要修，最小改法是在这个分支也调一次
+  // `oppPanelHiddenForBg(!!liveState()!.bg, true)`（函数签名已经留了 `soloPanel` 形参）。
   if (ui.soloPanel === 'opp') {
     ui.oppPanel.classList.remove('hidden');
   } else if (ui.soloPanel) {

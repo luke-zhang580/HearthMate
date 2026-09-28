@@ -2516,6 +2516,20 @@ html[data-halo='on'] .panel:not(.streamer-mask) {
   text-shadow: var(--hm-text-halo);
 }
 
+/* UI-07 延伸（NEW-overlay：HUD 图标对比度）：上面那条只兜住文字——text-shadow 对 SVG 描边没有
+   任何效果。头部三枚没有专属信号色的胶囊（手牌 / 牌库 / 奥秘，.ic 只继承 --hm-text，不像生命 /
+   法力 / 攻击那样单独指定颜色）在同一个低不透明度场景下量出非文本对比度跌破 3:1（中文留牌场景对手
+   牌库图标实测 2.73、奥秘 2.85）：面板玻璃底被稀释、亮/暗游戏画面透出时纯色前景读不出，与上面文字
+   要兜的是同一件事。复用卡图图标同款描边 --hm-on-tile-halo（深色主题近黑 .85、浅色主题近白 .92，
+   随主题反转，见 tokens.css `.row .marks` 的同款用法）：这枚描边接近不透明，边缘对比不再由半透明面板
+   叠加值决定，而是描边色本身与紧邻像素的对比——它已经在扛住「任意卡图」这个比三种纯色测试背景更
+   苛刻的场景，同一激活条件下足以把这三枚图标钳到 ≥3:1。 */
+html[data-halo='on'] .hud-pill.hand .ic,
+html[data-halo='on'] .hud-pill.deck .ic,
+html[data-halo='on'] .hud-pill.secret .ic {
+  filter: drop-shadow(0 0 1.5px var(--hm-on-tile-halo));
+}
+
 /* ===== WP-3A · 布局校准层（UX-1 / UI-02） =====
    解锁态拖面板（html[data-dragging]，overlayFrame 打）或预览（html[data-calib='preview']）时画出
    结束回合 / 出牌历史 / 英雄簇 / 对手手牌的避让区虚线框（shared/overlay/geometry.overlayAvoidZones）。

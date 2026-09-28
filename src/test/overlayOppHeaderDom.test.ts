@@ -70,13 +70,14 @@ test('对手副标题窄宽时先删「疑似套路」与历史，职业 / 昵�
       // 完整信息仍在副标题的 tooltip 里
       assert.ok((sub.getAttribute('data-tip') ?? '').includes('奥秘法'));
 
-      // 第 1 行：标题在、胶囊按「生命 → 手牌 → 牌库 → 奥秘」排——放不下时 CSS 折行藏掉的是
-      // 队尾，也就是与奥秘框、底栏重复的奥秘数 / 牌库数，生命与手牌留到最后
+      // 第 1 行：标题在、胶囊按「生命 → 牌库 → 手牌 → 奥秘」排——放不下时 CSS 折行藏掉的是
+      // 队尾。奥秘数与奥秘框重复、手牌数还能数对手手牌标记的张数，两者先让；牌库数在底栏兜底被
+      // IR2-F-19 去掉之后没有别的可见出口，排到手牌前面（NEW-overlay-02）
       assert.equal(document.getElementById('opp-title')?.textContent, ZH['overlay.opponent']);
       const pills = [
         ...(document.querySelectorAll('#opp-hp .hud-pill') as unknown as HTMLElement[]),
       ].map((el) => el.className.replace('hud-pill ', ''));
-      assert.deepEqual(pills, ['hp', 'hand', 'deck', 'secret']);
+      assert.deepEqual(pills, ['hp', 'deck', 'hand', 'secret']);
       assert.deepEqual(host.errors, [], `入口报错：\n${host.errors.join('\n')}`);
     } finally {
       host.dispose();

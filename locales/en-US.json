@@ -1143,6 +1143,7 @@
   "tools.deckLoading": "Loading deck library…",
   "tools.deckLibEmpty": "Deck library is empty",
   "tools.deckLibOpen": "Open deck library",
+  "tools.deckNextNoOther": "No other deck in your library",
   "tools.lock": "Lock",
   "tools.legend": "Legend",
   "tools.opacity": "Opacity",

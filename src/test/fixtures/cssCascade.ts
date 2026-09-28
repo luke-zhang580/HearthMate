@@ -11,9 +11,35 @@
  * 刻意不做的：计算值换算（em / % / calc 不求值）、简写属性除 `overflow` 以外都不拆、
  * `@layer` / 级联层、`:hover` 这类状态伪类（happy-dom 一律判不中，正好当「常态」看）。
  * 用它的用例只断言「谁赢了 / 解析成什么字面值」，不要拿它量尺寸——尺寸请进 scripts/cascade-smoke。
+ *
+ * NEW-overlay-03（测试基建，2026-09-28）：`safeMatches()` 每次都先清本元素自己的 `matches()`
+ * 缓存（`el[PropertySymbol.clearCache]()`）再问 happy-dom，不依赖它的缓存失效——原因见下。
+ *
+ * happy-dom 20.14.5 的 `Element.matches(selector)` 按 `(元素, 选择器字符串)` 缓存结果
+ * （`query-selector/QuerySelector.ts` 的 `element[PropertySymbol.cache].matches`），只有
+ * `Node[PropertySymbol.clearCache]()` 清过的那份才会失效；这个方法只在**该元素自己**发生结构变动
+ * （`appendChild` / `removeChild` 等）或属性变动时由 `reportMutation` 触发，且只清「登记在这个
+ * 元素自己身上」的缓存项。对形如 `html[data-locked='false'] .unlock-badge` 这类跨层级的选择器，
+ * `matchSelector()` 在按 descendant 组合符向上找祖先时，只把 cachedItem 登记到**直接父元素**的
+ * `affectsCache`（`QuerySelector.ts:500-503`），继续往上爬到 `<html>` 才匹配成功的那一步
+ * （`selectorItems.length === 1` 直接返回）完全不登记——所以改 `<html data-locked>` 之后，
+ * 后代元素上关于这条选择器的缓存不会失效，同一份文档里先查一次再改祖先属性复查，读到的是陈旧结果：
+ * 可能是假红（该命中的没命中），也可能是假绿（不该命中的仍命中，此前一直隐藏没暴露的方向）。
+ * fix7-overlay 在 IR2-F-10/F-23 上踩过假红，当时绕开的办法是把锁定态另起一份全新文档来测
+ * （`overlayR7Units.test.ts`），而不是修缓存本身——那份文档没有陈旧缓存，但调用方得记得「不能在
+ * 同一份文档里翻转祖先状态复查」，这条限制没写进这个 fixture 的接口，容易被下一个用例踩到。
+ *
+ * 这里直接把限制拆掉：`el[PropertySymbol.clearCache]()` 是 happy-dom 从 `happy-dom` 包根导出的
+ * 公开符号（`PropertySymbol.clearCache`，`nodes/node/Node.ts` 的 `public` 方法），在
+ * `el.matches(selector)` 之前调用会清空这个元素自己的 `cache.matches`（连带清掉登记在它身上的
+ * `affectsCache` 项），迫使 happy-dom 对这一次调用重新走真实匹配、读取祖先链的当前属性——不再有
+ * 任何缓存能陈旧。调用方因此不再需要「另起文档」这种规避手法（继续这样写也不受影响，只是不再必须）。
+ * 代价是放弃了 happy-dom 这层缓存带来的性能收益，但这个 fixture 本来就只断言层叠胜出值、不用来
+ * 量尺寸（见上），量级可接受。
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { PropertySymbol } from 'happy-dom';
 import type { Element } from 'happy-dom';
 
 /** `.test-dist/test/fixtures` → 仓库根 */
@@ -281,6 +307,14 @@ function condHolds(cond: RuleCond, width: number): boolean {
 
 function safeMatches(el: Element, selector: string): boolean {
   if (selector.includes('::')) return false; // 伪元素规则落在伪元素上，不是这个元素
+  // NEW-overlay-03：先清本元素自己的 matches() 缓存再问，不依赖 happy-dom 的缓存失效——
+  // 祖先属性翻转不会让这条缓存失效（文件头注释有完整机制说明），每次强制重新求值就不会读到陈旧结果。
+  // `PropertySymbol.clearCache` 是 happy-dom 从包根导出的公开符号，`Node` 上是 `public` 方法
+  // （见文件头注释）；用一个只声明这一个计算键的桥接类型去转型，避免依赖 `Element` 类型定义本身
+  // 是否结构化暴露了这个符号成员。
+  (el as unknown as Record<typeof PropertySymbol.clearCache, () => void>)[
+    PropertySymbol.clearCache
+  ]();
   try {
     return el.matches(selector);
   } catch {
