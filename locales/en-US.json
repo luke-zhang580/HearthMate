@@ -1087,7 +1087,7 @@
   "onboard.uiMode.normalDesc": "Simple: keeps only what you use most; settings fit on one screen",
   "onboard.uiMode.expertDesc": "Expert: all settings, deck library, builder and counters",
   "settings.uiMode": "Expert mode",
-  "settings.uiModeHint": "Shows every setting, plus deck library, builder, counters, streamer tools and skin options. Switching also turns overlay modules and counters on or off; Restore previous settings undoes it.",
+  "settings.uiModeHint": "Shows every setting plus deck library, builder, counters and more. Switching also toggles overlay modules; Restore previous settings undoes it.",
   "settings.overlayDensity": "Overlay content",
   "settings.overlayDensityHint": "Minimal hides the opponent panel, secrets, turn timer and deck guess; graveyard, Battlegrounds panel and hand markers show in both",
   "settings.overlayDensity.lite": "Minimal",
@@ -1510,7 +1510,7 @@
   "about.feedbackHow": "Something wrong? Use “Export diagnostics” on the Status page (logs + redacted settings) and send it with the steps to reproduce; if a release source is configured you can also file an issue there.",
   "about.feedback": "Export diagnostics",
   "status.net": "Network",
-  "status.net.slow": "Offline snapshot mode: card data and art sources keep timing out or can’t be reached, so waits are shortened and card names and art come from the bundled snapshot and local cache. Try a proxy, or set mirrors in cloud-endpoints.json",
+  "status.net.slow": "Offline snapshot mode: card data and art sources keep timing out or can’t be reached, so waits are shortened and card names and art come from the bundled snapshot and local cache. Switch to a proxy in Settings, or point the data sources to a mirror in the data folder’s source config",
   "status.net.cnFallbackUnavailable": "China official card library unavailable ({err}); the Chinese card art fallback is not in effect",
   "settings.cnCardsFallback": "China official card art fallback",
   "settings.cnCardsFallback.tip": "When card art can’t be reached, fetch Chinese art by card name from the official China site; only the name is sent. Off by default.",
@@ -1846,5 +1846,6 @@
   "arena.refEmpty.autoMode": "The run mode is set automatically after the first game; once stats load they show as regular Arena",
   "arena.ref.autoModeNote": "Showing regular Arena stats; corrected automatically after the first game",
   "waiting.noDeckState": "Match in progress — the deck panel is empty for now",
-  "waiting.noDeckCoachLib": "Use the toolbar’s “Deck” to switch to a saved deck, or paste a deck code in the main window"
+  "waiting.noDeckCoachLib": "Use the toolbar’s “Deck” to switch to a saved deck, or paste a deck code in the main window",
+  "settings.uiModeHintMore": "Shows every setting and unlocks the deck library, deck builder, counters, streamer tools and skin customization. Switching also turns overlay modules on or off and adjusts how counters are shown; use Restore previous settings below to bring back the values the switch changed."
 }
