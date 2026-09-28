@@ -746,10 +746,11 @@ function renderStatusHero(health: HealthCounts, journey: JourneyInfo): void {
 }
 
 /**
- * 结论条右侧常驻三颗（规范 §5.2「右三按钮」：预览 / 刷新卡牌数据 / 打开日志目录），
- * 其余（导出诊断包）进「更多」菜单（D2-30 #7：此前 6 颗平铺，1000 宽折两行）。备份目录 / 从备份恢复
- * 按用户裁决只留设置页「数据与备份」一行（IR2-G-05），结论条不再放。
- * 收成 3 颗后按钮行仍可能放不下（820 宽、英文、错误态长文案）：这时由 CSS 把按钮行整体折到第二行，
+ * 结论条右侧常驻动作：预览 / 刷新卡牌数据 / 打开日志目录 / 导出诊断包（规范 §5.2「右三按钮」+ 诊断包）。
+ * 主动作最多 3 颗，溢出**不止一颗**时其余进「更多」菜单（D2-30 #7：此前 6 颗平铺，1000 宽折两行）；
+ * 只溢出一颗时直接平铺——G-05 把备份目录 / 从备份恢复移回设置页后，ok / warn 态只剩「导出诊断包」一颗溢出，
+ * 为一项动作开一个菜单只是多点一次（NEW-ui-flow-03）。
+ * 按钮行放不下（820 宽、英文、错误态长文案）时由 CSS 把按钮行整体折到第二行，
  * 文案保持完整（IR2-E-01，components-main.css `.status-hero`），不再压缩文案给按钮让位。
  */
 const HERO_STATIC_IDS: readonly string[] = [
@@ -774,10 +775,10 @@ const ERR_SETTING_ANCHOR: Readonly<Record<string, string>> = {
 };
 
 /**
- * 结论条的主动作：最多 3 个，其余进「更多」（D2-30 #7）。
+ * 结论条的主动作：最多 3 个，其余进「更多」（D2-30 #7）；只多出一个时不开菜单、直接平铺（NEW-ui-flow-03）。
  * err 态：先放复述的那条 err 行自己的修复动作（行上已有的 act 复用，IR-H-07），该行在
- * ERR_SETTING_ANCHOR 里登记了设置行时再补「去设置」（IR2-E-27），剩下的名额才轮到常驻三颗；
- * ok / warn 态（以及错误全在首启旅程卡上时）就是常驻三颗。
+ * ERR_SETTING_ANCHOR 里登记了设置行时再补「去设置」（IR2-E-27），剩下的名额才轮到常驻动作；
+ * ok / warn 态（以及错误全在首启旅程卡上时）就是常驻四颗平铺。
  * 「去设置」按目标去重（IR2-E-16）：行动作已经深链到同一设置行（「手动指定」= 设置页安装目录行）
  * 时不再补——此前「未找到炉石」态「手动指定」「去设置」两颗按钮跳到同一锚点。
  */
@@ -810,8 +811,10 @@ function layoutHeroActions(first: ErrRowSummary | null): void {
     (el): el is HTMLElement => !!el,
   );
   const ordered = [...fixes, ...statics];
+  // 只溢出一颗时平铺，不为一项动作开菜单（NEW-ui-flow-03）
+  const inline = ordered.length <= HERO_MAX_ACTIONS + 1 ? ordered.length : HERO_MAX_ACTIONS;
   ordered.forEach((btn, i) => {
-    const inMenu = i >= HERO_MAX_ACTIONS;
+    const inMenu = i >= inline;
     btn.classList.toggle('item', inMenu);
     if (inMenu) btn.setAttribute('role', 'menuitem');
     else btn.removeAttribute('role');
@@ -824,8 +827,9 @@ function layoutHeroActions(first: ErrRowSummary | null): void {
     if (inMenu) menu.append(btn);
     else row.insertBefore(btn, more);
   });
-  more.classList.toggle('hidden', ordered.length <= HERO_MAX_ACTIONS);
-  if (ordered.length <= HERO_MAX_ACTIONS) more.open = false;
+  const menuUsed = inline < ordered.length;
+  more.classList.toggle('hidden', !menuUsed);
+  if (!menuUsed) more.open = false;
 }
 
 /** 今日会话指标条（§5.2 ④）：首格 W-L 大数 + 副行场数，三个 mini 格无数据写「—」（ui/sessionStrip） */

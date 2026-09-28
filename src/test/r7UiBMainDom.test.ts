@@ -424,8 +424,11 @@ test('r7-ui-b 主窗：状态页口径 / 结论条 / 图标 / 设置页交互 / 
 
     await t.test('IR2-G-19：结论条「更多」点别处 / 按 Esc 收起，Esc 后焦点回到 summary', () => {
       const { Event, KeyboardEvent } = events(ctx);
-      h.show(baseState());
+      // NEW-ui-flow-03 起 ok 态只溢出一颗、直接平铺不再有菜单；「更多」只在溢出两颗及以上时出现
+      //（err 态行上两个修复动作 + 常驻四颗），用例改在这种状态下开菜单
+      h.show(baseState({ hs: { logConfigError: 'EPERM' } }));
       const more = h.el('#status-hero-more') as unknown as HTMLElement & { open: boolean };
+      assert.equal(more.classList.contains('hidden'), false, '前提：err 态结论条有「更多」');
       more.open = true;
       h.el('#content').dispatchEvent(new Event('pointerdown', { bubbles: true }) as never);
       assert.equal(more.open, false, '点页面别处菜单不收');
@@ -442,6 +445,7 @@ test('r7-ui-b 主窗：状态页口径 / 结论条 / 图标 / 设置页交互 / 
       );
       assert.equal(more.open, true);
       more.open = false;
+      h.show(baseState());
     });
 
     /* ───────────── 设置页（专家模式） ───────────── */
