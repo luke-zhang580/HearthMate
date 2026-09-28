@@ -187,20 +187,16 @@ impl Tracker {
 
     /// 「模块是主人一部分」的备牌区（Zilliax Deluxe 3000，B2-18）：主人的费用取备牌区各卡费用之和
     /// （外观款 0 费不影响）。不是这种主人 / 备牌区为空时返回 `None`。
+    /// 求和口径与组卡器载入卡组码共用 [`crate::rules::deck_model::attached_owner_cost`]（NEW-core-data-04）。
     fn attached_owner_cost(&self, owner_dbf: i64) -> Option<i64> {
         if self.sideboard_kind_of(owner_dbf) != Some(SideboardKind::Attached) {
             return None;
         }
         let parts = self.sideboards.get(&owner_dbf)?;
-        let sum: i64 = parts
-            .iter()
-            .map(|(dbf, n)| {
-                self.cards
-                    .get_by_dbf(*dbf)
-                    .map_or(0, |c| c.cost.max(0).saturating_mul(*n))
-            })
-            .sum();
-        (sum > 0).then_some(sum)
+        crate::rules::deck_model::attached_owner_cost(
+            parts.iter().map(|(dbf, n)| (*dbf, *n)),
+            |dbf| self.cards.get_by_dbf(dbf).map(|c| c.cost),
+        )
     }
 
     /// 过了调度：开局把自己拆掉的牌（`deckModel.json` 的 `consumedAtStart`，B2-16）剩余归零。

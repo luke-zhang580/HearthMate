@@ -180,7 +180,9 @@ test('载入卡组码：卡库没明细时按 dbfId 降级建行，而不是整�
     await setupBuilder(doc, harness);
     clickLoad(doc, 'AAEC');
     await settle();
-    assert.deepEqual(draftNames(doc), ['12345 ×2']);
+    // NEW-core-data-04：回退名与 Rust 卡组 VM（tracker/deck.rs `deck_vm` 的 `#{dbfId}`）同口径；
+    // 旧断言锁的是组卡器自己的裸数字写法，两边排序键 / 显示不一致
+    assert.deepEqual(draftNames(doc), ['#12345 ×2']);
   });
 });
 

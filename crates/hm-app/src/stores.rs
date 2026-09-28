@@ -2507,7 +2507,8 @@ impl Stores {
     }
 
     /// 随包卡组模型表（`rules/deckModel.json`，IR2-I-08）；读不到按空表（备牌区照样解出，只是不知道份数）。
-    fn arena_deck_model(&self) -> &hm_core::rules::deck_model::DeckModelTables {
+    /// 与引擎的规则表同一份文件；组卡器 `decode-deck` 也按它判 Zilliax 一类的费用（NEW-core-data-04）。
+    pub(crate) fn arena_deck_model(&self) -> &hm_core::rules::deck_model::DeckModelTables {
         self.arena_deck_model.get_or_init(|| {
             let file = self.paths.bundled_data.join("rules").join("deckModel.json");
             let value = std::fs::read_to_string(&file)
