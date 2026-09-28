@@ -1,0 +1,766 @@
+//! 主窗壳视图（M-00）：`#app`（侧栏 + 内容区：横幅栈 + 当前页）+ `#app` 之后的全局宿主节点
+//! （卡牌大图 / toast / tooltip / 说明框 / 确认框），DOM 结构与类名对照 `src/renderer/index.html`
+//! 与 `app.ts` 1:1（CSS 零改动，D2 截图对拍 TS 构建 vs WASM 构建）。
+//!
+//! 行为对照 `app.ts`：
+//! - 导航：`activateTab`（切页收起悬停大图、`#content` 滚回顶、`.active` / `aria-current` 同步、点击后
+//!   焦点落到新页 h1）、`syncNavVisibility`（普通 / 专家模式显隐；藏掉的正好是当前页时落回状态页；
+//!   竞技场 / 卡组库被点名即就地露出，本会话保留）；
+//! - 侧栏：版本号（`hs.appVersion`）、语言快捷切换（`set-lang`）、更新红点；
+//! - 横幅栈：致命横幅（`get-state` 失败 = 初始化失败）、剪贴板卡组横幅（`clipboard-deck` →
+//!   `import-deck`）、更新横幅（永久关闭写 `lastSeenVersion`）；
+//! - 宿主推送：`focus-main` 深链、`overlay-notify` → toast（锁定条自带「解锁」）、
+//!   `main-hidden-to-tray` → 一次性常驻提示；
+//! - `<html lang>` 与 `document.title` 随语言。
+//!
+//! 批 1 暂缺（在报告里登记）：侧栏健康胶囊 / 就绪进度（等 w1-host 的 `StatusVM.health` 与批 2 的
+//! 首启引导 VM，现为与 TS 相同的隐藏骨架）、关于对话框（批 2）、恢复通知 toast（随状态页批 2）、
+//! 剪贴板导入后写卡组页 `#import-msg`（卡组页归 w1-pages，这里只给 toast）。
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+use hm_contract::ipc::{IpcApplied, IpcResult};
+use hm_contract::types::UiMode;
+use leptos::prelude::*;
+use serde::Deserialize;
+use serde_json::json;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsCast;
+
+use super::{
+    app_version_label, clipboard_preview, delegates, has_arena_context, nav_tab_visible,
+    update_banner_version, AppCtx, Tab,
+};
+use crate::bridge;
+use crate::components::card_zoom::{hide_card_zoom, CardZoomHost};
+use crate::feedback::{self, InfoHost, ModalHost, ToastHost, ToastKind, ToastOpts};
+use crate::i18n::{I18n, Tr};
+use crate::pages::arena::ArenaPage;
+use crate::pages::deck::DeckPage;
+use crate::skin;
+use crate::state::{self, StateSignal};
+
+/// 导航显隐的输入：模式（整帧里只取这一位，Memo 挡住每帧的无关变化）+ 会话内只升不降的两面旗
+/// （TS `arenaTabSeen` / `decklibNamed`）。
+#[derive(Clone, Copy)]
+struct NavFlags {
+    expert: Memo<bool>,
+    arena_seen: RwSignal<bool>,
+    decklib_named: RwSignal<bool>,
+}
+
+impl NavFlags {
+    fn new(state: StateSignal) -> Self {
+        Self {
+            // 缺 state 时按普通（TS：`state ? uiMode !== 'expert' : true`）
+            expert: Memo::new(move |_| {
+                state.with(|s| {
+                    s.as_ref()
+                        .is_some_and(|s| s.settings.ui_mode == UiMode::Expert)
+                })
+            }),
+            arena_seen: RwSignal::new(false),
+            decklib_named: RwSignal::new(false),
+        }
+    }
+
+    /// 某页现在该不该出现在侧栏（订阅模式与两面旗）。
+    fn visible(self, tab: Tab) -> bool {
+        nav_tab_visible(
+            tab,
+            self.expert.get(),
+            self.arena_seen.get(),
+            self.decklib_named.get(),
+        )
+    }
+}
+
+thread_local! {
+    /// 下一次页签同步后把焦点落到新页 h1（只有导航点击要，UI-10）
+    static FOCUS_ON_SYNC: Cell<bool> = const { Cell::new(false) };
+    /// 下一次页签同步后要高亮的深链锚点
+    static PENDING_ANCHOR: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// 深链高亮的收尾计时器（连点同一个深链时先清旧的，动画才会重放）
+    static HIT_TIMER: RefCell<Option<(web_sys::Element, TimeoutHandle)>> = const { RefCell::new(None) };
+    /// 托盘提示本次运行只给一次
+    static TRAY_HINT_SHOWN: Cell<bool> = const { Cell::new(false) };
+}
+
+fn document() -> Option<web_sys::Document> {
+    web_sys::window().and_then(|w| w.document())
+}
+
+/// 切页（导航点击 / 深链 / 页面 `tab.set` 共用的入口）：先收起悬停大图——原页隐藏后不会触发
+/// mouseout，大图会残留在新页上。
+fn activate(ctx: AppCtx, tab: Tab) {
+    hide_card_zoom();
+    ctx.tab.set(tab);
+}
+
+/// 深链（TS `deepLink(tab, anchor)`）：切页，再滚到锚点并高亮 1.2 s。
+fn deep_link(ctx: AppCtx, tab: Tab, anchor: Option<String>) {
+    let anchor = anchor.or_else(|| tab.anchor().map(str::to_owned));
+    PENDING_ANCHOR.with_borrow_mut(|slot| *slot = anchor);
+    activate(ctx, tab);
+}
+
+/// `el.scrollIntoView({ block, behavior })`（web-sys 的选项对象要额外特性，这里经 Reflect）。
+fn scroll_into_view(el: &web_sys::Element, block: &str, smooth: bool) {
+    let opts = js_sys::Object::new();
+    let _b = js_sys::Reflect::set(
+        &opts,
+        &JsValue::from_str("block"),
+        &JsValue::from_str(block),
+    );
+    if smooth {
+        let _s = js_sys::Reflect::set(
+            &opts,
+            &JsValue::from_str("behavior"),
+            &JsValue::from_str("smooth"),
+        );
+    }
+    let opts: JsValue = opts.into();
+    let args = js_sys::Array::new();
+    args.push(&opts);
+    let _scrolled = bridge::call_js_method(el.as_ref(), "scrollIntoView", &args);
+}
+
+/// 滚到锚点并高亮（TS `highlightAnchor`）：命中宿主取最近的 `.setting-row / .kv / .fold / .card`。
+fn highlight_anchor(anchor: &str) {
+    let Some(el) = document().and_then(|d| d.get_element_by_id(anchor)) else {
+        return;
+    };
+    let hit = el
+        .closest(".setting-row, .kv, .fold, .card")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| el.clone());
+    scroll_into_view(&el, "center", false);
+    if let Some((_, handle)) = HIT_TIMER.with_borrow_mut(Option::take) {
+        handle.clear();
+    }
+    let classes = hit.class_list();
+    let _removed = classes.remove_1("deeplink-hit");
+    // 读一次布局强制回流：连点同一个深链时动画能重放
+    let _rect = hit.get_bounding_client_rect();
+    let _added = classes.add_1("deeplink-hit");
+    let target = hit.clone();
+    match set_timeout_with_handle(
+        move || {
+            HIT_TIMER.with_borrow_mut(|slot| *slot = None);
+            let _removed = target.class_list().remove_1("deeplink-hit");
+        },
+        Duration::from_millis(1200),
+    ) {
+        Ok(handle) => HIT_TIMER.with_borrow_mut(|slot| *slot = Some((hit, handle))),
+        Err(err) => leptos::logging::warn!("[hm-ui] 深链高亮计时失败：{err:?}"),
+    }
+}
+
+/// 页签上屏后的同步（rAF 里跑：Leptos 的渲染副作用都在微任务里，rAF 时新页 DOM 已就位、尚未绘制）：
+/// `.tab.active` 按 id 同步、`#content` 滚回顶、导航点击后焦点落到新页 h1、深链锚点高亮。
+fn sync_active_section(tab: Tab) {
+    let Some(doc) = document() else {
+        return;
+    };
+    let want = tab.section_id();
+    for nav in Tab::NAV {
+        let id = nav.section_id();
+        if let Some(section) = doc.get_element_by_id(id) {
+            let _toggled = section.class_list().toggle_with_force("active", id == want);
+        }
+    }
+    if let Some(content) = doc.get_element_by_id("content") {
+        content.set_scroll_top(0);
+    }
+    if FOCUS_ON_SYNC.replace(false) {
+        feedback::focus_active_heading();
+    }
+    if let Some(anchor) = PENDING_ANCHOR.with_borrow_mut(Option::take) {
+        highlight_anchor(&anchor);
+    }
+}
+
+fn save_failed(dict: &I18n) -> String {
+    dict.text_or("settings.saveFailed", "Failed to save setting")
+}
+
+/// 写一组设置（TS `writeSetting`）：失败给 err toast。
+fn write_setting(tr: Tr, patch: serde_json::Value) {
+    leptos::task::spawn_local(async move {
+        let res = bridge::cmd::<_, IpcApplied>("set-setting", &json!({ "patch": patch })).await;
+        if !matches!(res, Ok(ref r) if r.ok) {
+            feedback::toast(ToastKind::Err, save_failed(&tr.now()));
+        }
+    });
+}
+
+/// 悬浮层 notify 的 kind 收窄（IPC 来的是裸字符串；主窗 toast 只有四档，其余按 info）。
+fn toast_kind(kind: &str) -> ToastKind {
+    match kind {
+        "ok" => ToastKind::Ok,
+        "warn" => ToastKind::Warn,
+        "err" => ToastKind::Err,
+        _ => ToastKind::Info,
+    }
+}
+
+/// 导入失败原因码 → 文案（TS `deckImportErrText`）。
+fn deck_import_err_text(dict: &I18n, error: Option<&str>) -> String {
+    if error == Some("unavailable") {
+        dict.text("deck.import.unavailable")
+    } else {
+        dict.text("deck.import.err")
+    }
+}
+
+/// 关窗被拦成「藏进托盘」（IR2-G-13）：第一次给一条常驻提示（TS `maybeShowTrayHint`）。
+fn maybe_show_tray_hint(ctx: AppCtx) {
+    if TRAY_HINT_SHOWN.replace(true) {
+        return;
+    }
+    const KEY: &str = "hm.trayHintShown";
+    if bridge::storage_get(KEY).as_deref() == Some("1") {
+        return;
+    }
+    // 存储不可用时按本次运行只提示一次
+    let _stored = bridge::storage_set(KEY, "1");
+    let dict = ctx.tr.now();
+    let text = dict.format(
+        "tray.hint.stillRunning",
+        &[
+            ("quit", dict.text("tray.quit").as_str()),
+            ("setting", dict.text("settings.tray").as_str()),
+        ],
+    );
+    let go: Rc<dyn Fn()> =
+        Rc::new(move || deep_link(ctx, Tab::Settings, Some("set-tray".to_owned())));
+    feedback::toast_opts(
+        ToastKind::Info,
+        text,
+        Some((dict.text("act.goSettings"), go)),
+        ToastOpts {
+            sticky: true,
+            duration_ms: 0,
+        },
+    );
+}
+
+/// 剪贴板卡组横幅的状态（TS `pendingClipboardCode` + 横幅文案）。
+#[derive(Clone, Debug, PartialEq)]
+struct ClipBanner {
+    code: String,
+    /// 导入失败时横幅就地改成失败原因
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct FocusMainPayload {
+    tab: String,
+    #[serde(default)]
+    anchor: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OverlayNotifyPayload {
+    kind: String,
+    key: String,
+}
+
+/// 主窗专属的宿主推送（只收发给本窗口的）。
+fn bind_host_events(ctx: AppCtx, clip: RwSignal<Option<ClipBanner>>) {
+    let results = [
+        bridge::listen_event::<String>("clipboard-deck", move |code| {
+            clip.set(Some(ClipBanner { code, error: None }));
+        }),
+        // 悬浮层「更多设置…」深链（§6.1 工具 1 / §4.3）
+        bridge::listen_event::<FocusMainPayload>("focus-main", move |p| {
+            let tab = Tab::from_key(&p.tab).unwrap_or(Tab::Status);
+            deep_link(ctx, tab, p.anchor);
+        }),
+        // 悬浮层的次要提示统一落到主窗 toast（§6.1 工具 3）；锁定后工具条整体隐藏，锁定 toast 必须自带
+        // 「解锁」（F2-02）
+        bridge::listen_event::<OverlayNotifyPayload>("overlay-notify", move |n| {
+            let dict = ctx.tr.now();
+            let kind = toast_kind(&n.kind);
+            let text = dict.text(&n.key);
+            if n.key == "tools.lockedToast" {
+                let tr = ctx.tr;
+                feedback::toast_with_action(
+                    kind,
+                    text,
+                    dict.text("act.unlock"),
+                    move || write_setting(tr, json!({ "clickThroughLocked": false })),
+                    0,
+                );
+            } else {
+                feedback::toast(kind, text);
+            }
+        }),
+        bridge::listen_raw("main-hidden-to-tray", move |_| maybe_show_tray_hint(ctx)),
+    ];
+    for res in results {
+        if let Err(err) = res {
+            leptos::logging::warn!("[hm-ui] 订阅主窗事件失败：{err}");
+        }
+    }
+}
+
+/* ───────────────────────── 侧栏 ───────────────────────── */
+
+fn nav_button(ctx: AppCtx, flags: NavFlags, tab: Tab) -> impl IntoView {
+    let tr = ctx.tr;
+    let active = move || ctx.tab.get().page() == tab;
+    let hidden = move || !flags.visible(tab);
+    let key = tab.nav_key();
+    view! {
+        <button
+            type="button"
+            class="nav-btn"
+            class:active=active
+            class:hidden=hidden
+            data-tab=tab.key()
+            aria-current=move || active().then_some("page")
+            on:click=move |_| {
+                FOCUS_ON_SYNC.set(true);
+                activate(ctx, tab);
+            }
+        >
+            <svg class="ic" aria-hidden="true">
+                <use href=tab.icon()></use>
+            </svg>
+            <span data-i18n=key>{tr.t(key)}</span>
+        </button>
+    }
+}
+
+fn sidebar(
+    ctx: AppCtx,
+    flags: NavFlags,
+    update_version: Memo<Option<String>>,
+    banner_dismissed: RwSignal<bool>,
+) -> impl IntoView {
+    let tr = ctx.tr;
+    // 首帧前 / 宿主没给版本号时保持 index.html 的静态文案
+    let version = Memo::new(move |_| {
+        ctx.state
+            .with(|s| {
+                s.as_ref()
+                    .and_then(|s| s.hs.app_version.as_deref().map(app_version_label))
+            })
+            .unwrap_or_else(|| "v0.9.0".to_owned())
+    });
+    let update_label = move || {
+        update_version
+            .get()
+            .map(|v| tr.fmt("status.updateAvailable", &[("v", v.as_str())]))
+    };
+    let on_dot = move |_| {
+        if update_version.get_untracked().is_none() {
+            return;
+        }
+        banner_dismissed.set(false);
+        request_animation_frame(|| {
+            let banner = document()
+                .and_then(|d| d.get_element_by_id("update-banner"))
+                .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok());
+            if let Some(banner) = banner {
+                let _focused = banner.focus();
+                scroll_into_view(&banner, "nearest", true);
+            }
+        });
+    };
+    let on_lang = move |_| {
+        let next = if ctx
+            .state
+            .with_untracked(|s| s.as_ref().is_some_and(|s| s.lang == "en-US"))
+        {
+            "zh-CN"
+        } else {
+            "en-US"
+        };
+        leptos::task::spawn_local(async move {
+            let res = bridge::cmd::<_, IpcApplied>("set-lang", &json!({ "lang": next })).await;
+            if !matches!(res, Ok(ref r) if r.ok) {
+                feedback::toast(ToastKind::Err, save_failed(&tr.now()));
+            }
+        });
+    };
+    let nav = Tab::NAV
+        .into_iter()
+        .map(|tab| nav_button(ctx, flags, tab))
+        .collect_view();
+    view! {
+        <aside id="sidebar">
+            <div id="logo">
+                <div class="logo-gem">
+                    <svg class="ic" aria-hidden="true">
+                        <use href="#i-deck"></use>
+                    </svg>
+                </div>
+                <span data-i18n="app.title">{tr.t("app.title")}</span>
+            </div>
+            <nav>{nav}</nav>
+            // 健康胶囊 / 就绪进度：TS 由状态页汇总驱动；批 1 与 TS 首帧前一样保持隐藏骨架
+            // （w1-host 的 StatusVM.health 与批 2 的首启引导 VM 合入后接，见模块头）
+            <button type="button" id="health-pill" class="health-pill hidden">
+                <svg class="ic" aria-hidden="true">
+                    <use href="#i-ok-f"></use>
+                </svg>
+                <span class="txt"></span>
+            </button>
+            <div class="readiness hidden">
+                <span class="txt"></span>
+                <div class="readiness-bar">
+                    <i></i>
+                </div>
+            </div>
+            <div id="sidebar-footer">
+                <span class="version-wrap">
+                    // 点版本号打开「关于」（F2-14）：关于对话框随状态页批 2 迁移
+                    <button
+                        type="button"
+                        id="version"
+                        data-i18n-tip="about.versionTip"
+                        data-tip=tr.t("about.versionTip")
+                    >
+                        {move || version.get()}
+                    </button>
+                    <button
+                        type="button"
+                        id="btn-update-dot"
+                        class="update-dot"
+                        class:hidden=move || update_version.with(Option::is_none)
+                        aria-label=update_label
+                        data-tip=update_label
+                        title=update_label
+                        on:click=on_dot
+                    ></button>
+                </span>
+                <button
+                    type="button"
+                    id="btn-lang-quick"
+                    class="btn icon xs"
+                    data-i18n-aria="a11y.langSwitch"
+                    data-i18n-tip="a11y.langSwitch"
+                    aria-label=tr.t("a11y.langSwitch")
+                    data-tip=tr.t("a11y.langSwitch")
+                    on:click=on_lang
+                >
+                    <svg class="ic" aria-hidden="true">
+                        <use href="#i-globe"></use>
+                    </svg>
+                </button>
+            </div>
+        </aside>
+    }
+}
+
+/* ───────────────────────── 横幅栈 ───────────────────────── */
+
+fn fatal_banner(tr: Tr, fatal: RwSignal<Option<String>>) -> impl IntoView {
+    view! {
+        <div
+            id="fatal-banner"
+            class="fatal-banner"
+            class:hidden=move || fatal.with(Option::is_none)
+            role="alert"
+        >
+            <span id="fatal-banner-text">{move || fatal.get().unwrap_or_default()}</span>
+            <button
+                type="button"
+                id="fatal-banner-dismiss"
+                class="btn ghost"
+                on:click=move |_| fatal.set(None)
+            >
+                <svg class="ic" aria-hidden="true">
+                    <use href="#i-close"></use>
+                </svg>
+                <span data-i18n="fatal.dismiss">{tr.t("fatal.dismiss")}</span>
+            </button>
+        </div>
+    }
+}
+
+fn clipboard_banner(
+    tr: Tr,
+    clip: RwSignal<Option<ClipBanner>>,
+    busy: RwSignal<bool>,
+) -> impl IntoView {
+    let text = move || {
+        clip.with(|c| {
+            c.as_ref().map(|c| match &c.error {
+                Some(err) => err.clone(),
+                None => tr.fmt(
+                    "clipboard.banner",
+                    &[("code", clipboard_preview(&c.code).as_str())],
+                ),
+            })
+        })
+        .unwrap_or_default()
+    };
+    let on_import = move |_| {
+        let Some(code) = clip.with_untracked(|c| c.as_ref().map(|c| c.code.clone())) else {
+            return;
+        };
+        busy.set(true);
+        leptos::task::spawn_local(async move {
+            let res = bridge::cmd::<_, IpcResult>("import-deck", &json!({ "text": code })).await;
+            busy.set(false);
+            let dict = tr.now();
+            // 三个「导入为当前卡组」入口同一套反馈（IR2-G-08）：成功收横幅 + toast；失败横幅就地改成原因
+            let failure = match res {
+                Ok(r) if r.ok => {
+                    clip.set(None);
+                    feedback::toast(ToastKind::Ok, dict.text("decklib.used"));
+                    return;
+                }
+                Ok(r) => deck_import_err_text(&dict, r.error.as_deref()),
+                Err(_) => dict.text("deck.import.err"),
+            };
+            clip.update(|c| {
+                if let Some(c) = c {
+                    c.error = Some(failure.clone());
+                }
+            });
+            feedback::toast(ToastKind::Err, failure);
+        });
+    };
+    view! {
+        <div
+            id="clipboard-banner"
+            class="clipboard-banner"
+            class:hidden=move || clip.with(Option::is_none)
+            role="status"
+        >
+            <span id="clipboard-banner-text">{text}</span>
+            <div class="clipboard-banner-actions">
+                <button
+                    type="button"
+                    id="clipboard-import"
+                    class="btn primary"
+                    disabled=move || busy.get()
+                    on:click=on_import
+                >
+                    <svg class="ic" aria-hidden="true">
+                        <use href="#i-download"></use>
+                    </svg>
+                    <span data-i18n="clipboard.import">{tr.t("clipboard.import")}</span>
+                </button>
+                <button
+                    type="button"
+                    id="clipboard-dismiss"
+                    class="btn ghost"
+                    on:click=move |_| clip.set(None)
+                >
+                    <svg class="ic" aria-hidden="true">
+                        <use href="#i-close"></use>
+                    </svg>
+                    <span data-i18n="clipboard.dismiss">{tr.t("clipboard.dismiss")}</span>
+                </button>
+            </div>
+        </div>
+    }
+}
+
+fn update_banner(
+    tr: Tr,
+    update_version: Memo<Option<String>>,
+    dismissed: RwSignal<bool>,
+) -> impl IntoView {
+    let hidden = move || update_version.with(Option::is_none) || dismissed.get();
+    let text = move || {
+        update_version
+            .get()
+            .map(|v| tr.fmt("status.updateAvailable", &[("v", v.as_str())]))
+            .unwrap_or_default()
+    };
+    // 永久关闭：写 lastSeenVersion；先就地收起，不等设置回推
+    let on_dismiss = move |_| {
+        dismissed.set(true);
+        if let Some(version) = update_version.get_untracked() {
+            write_setting(tr, json!({ "lastSeenVersion": version }));
+        }
+    };
+    view! {
+        <div
+            id="update-banner"
+            class="banner info"
+            class:hidden=hidden
+            role="status"
+            tabindex="-1"
+        >
+            <svg class="ic" aria-hidden="true">
+                <use href="#i-info-f"></use>
+            </svg>
+            <span class="txt" id="update-banner-text">{text}</span>
+            // 打开的是应用内「关于」（IR-E-19）：关于对话框随状态页批 2 迁移
+            <button type="button" id="btn-update-view" class="btn secondary">
+                <svg class="ic" aria-hidden="true">
+                    <use href="#i-info"></use>
+                </svg>
+                <span data-i18n="banner.updateView">{tr.t("banner.updateView")}</span>
+            </button>
+            <button
+                type="button"
+                id="btn-update-dismiss"
+                class="btn ghost icon"
+                data-i18n-aria="a11y.updateDismiss"
+                data-i18n-tip="a11y.updateDismiss"
+                aria-label=tr.t("a11y.updateDismiss")
+                data-tip=tr.t("a11y.updateDismiss")
+                on:click=on_dismiss
+            >
+                <svg class="ic" aria-hidden="true">
+                    <use href="#i-close"></use>
+                </svg>
+            </button>
+        </div>
+    }
+}
+
+/* ───────────────────────── 页面 ───────────────────────── */
+
+/// 批 1 还没迁的页：沿用 TS 页容器（`section#tab-<key>.tab` + 页头），正文写明在哪一批迁移。
+fn placeholder_page(tab: Tab, tr: Tr) -> impl IntoView {
+    let batch = tab.pending_batch().unwrap_or_default();
+    let title_key = tab.title_key();
+    view! {
+        <section id=tab.section_id() class="tab">
+            <div class="page-head">
+                <h1 data-i18n=title_key>{tr.t(title_key)}</h1>
+                <div class="page-tools"></div>
+            </div>
+            <div class="empty-state col-12" data-hm-pending=batch.to_string()>
+                <svg class="ic" aria-hidden="true">
+                    <use href=tab.icon()></use>
+                </svg>
+                <div class="title">{format!("该页在批 {batch} 迁移")}</div>
+                <div class="desc">
+                    "WASM 重写进行中：批 1 只迁卡组页与竞技场页（ir2/raw/C.md §5.1），其余页暂用 TS 构建。"
+                </div>
+            </div>
+        </section>
+    }
+}
+
+/* ───────────────────────── 根组件 ───────────────────────── */
+
+/// 主窗根组件（`?page=main` / Tauri 窗口 label `main`）。`has_host` = 有 `window.__TAURI__`；
+/// `sample_lang` = 无宿主时读哪份字典。
+#[component]
+pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
+    let tr = Tr::default();
+    let state: StateSignal = RwSignal::new(None);
+    let tab = RwSignal::new(Tab::Status);
+    let ctx = AppCtx { state, tr, tab };
+    provide_context(ctx);
+    let flags = NavFlags::new(state);
+    let fatal = RwSignal::new(None::<String>);
+    let clip = RwSignal::new(None::<ClipBanner>);
+    let clip_busy = RwSignal::new(false);
+    let banner_dismissed = RwSignal::new(false);
+
+    // 读 state 之前先铺上次生效的 token，避免换肤后重启闪一帧旧色（§11-15）
+    skin::prime_from_cache();
+    skin::install(state);
+    delegates::install();
+    state::start_frames(state, tr, has_host, &sample_lang, move |err| {
+        let dict = tr.now();
+        fatal.set(Some(dict.format_or(
+            "fatal.init",
+            "HearthMate failed to initialize: {err}",
+            &[("err", err.as_str())],
+        )));
+    });
+    if has_host {
+        bind_host_events(ctx, clip);
+    }
+
+    let update_version = Memo::new(move |_| {
+        state.with(|s| {
+            s.as_ref().and_then(|s| {
+                update_banner_version(
+                    s.hs.update_available.as_deref(),
+                    &s.settings.last_seen_version,
+                )
+                .map(str::to_owned)
+            })
+        })
+    });
+
+    // 竞技场上下文一经出现就留到本次会话结束（只在普通模式下看，同 TS navTabVisible）
+    Effect::new(move |_| {
+        if flags.arena_seen.get_untracked() || flags.expert.get() {
+            return;
+        }
+        if state.with(|s| s.as_ref().is_some_and(|s| has_arena_context(s))) {
+            flags.arena_seen.set(true);
+        }
+    });
+
+    // 页签落在不可见的页上：刚切过去的（深链 / 页面点名）就地露出；模式变了把当前页藏掉的落回状态页
+    Effect::new(move |prev: Option<Tab>| {
+        let current = tab.get();
+        if flags.visible(current) {
+            return current;
+        }
+        let just_switched = prev != Some(current);
+        match current.page() {
+            Tab::Arena if just_switched => flags.arena_seen.set(true),
+            Tab::DeckLib if just_switched => flags.decklib_named.set(true),
+            _ => tab.set(Tab::Status),
+        }
+        current
+    });
+
+    // 页签变了（含同页再点）：上屏后同步 `.active`、滚动、焦点、深链锚点
+    Effect::new(move |_| {
+        let current = tab.get();
+        request_animation_frame(move || sync_active_section(current));
+    });
+
+    // `<html lang>` 与窗口标题随语言（TS applyI18n）
+    let lang = Memo::new(move |_| state.with(|s| s.as_ref().map(|s| s.lang.clone())));
+    Effect::new(move |_| {
+        let Some(lang) = lang.get() else {
+            return;
+        };
+        let title = tr.get("app.title");
+        if let Some(doc) = document() {
+            if let Some(root) = doc.document_element() {
+                let _set = root.set_attribute("lang", &lang);
+            }
+            doc.set_title(&title);
+        }
+    });
+
+    // 只在页本体变了时重建（同页再点 / 组卡器 ↔ 卡组库不重建）
+    let page = Memo::new(move |_| tab.get().page());
+    let route = move || match page.get() {
+        Tab::Deck => view! { <DeckPage/> }.into_any(),
+        Tab::Arena => view! { <ArenaPage/> }.into_any(),
+        other => placeholder_page(other, tr).into_any(),
+    };
+
+    view! {
+        <div id="app">
+            {sidebar(ctx, flags, update_version, banner_dismissed)}
+            <main id="content">
+                <div id="banner-stack">
+                    {fatal_banner(tr, fatal)}
+                    {clipboard_banner(tr, clip, clip_busy)}
+                    {update_banner(tr, update_version, banner_dismissed)}
+                </div>
+                {route}
+            </main>
+        </div>
+        <CardZoomHost/>
+        <ToastHost tr=tr/>
+        <div id="hm-tip" class="tip" role="tooltip" hidden></div>
+        <InfoHost tr=tr/>
+        <ModalHost tr=tr/>
+    }
+}

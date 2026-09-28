@@ -153,12 +153,7 @@ fn remove(id: u64) {
     }
 }
 
-fn push(
-    kind: ToastKind,
-    text: String,
-    action: Option<(String, Rc<dyn Fn()>)>,
-    opts: ToastOpts,
-) {
+fn push(kind: ToastKind, text: String, action: Option<(String, Rc<dyn Fn()>)>, opts: ToastOpts) {
     let id = NEXT_ID.get();
     NEXT_ID.set(id + 1);
     let Some(store) = STORE.get() else {

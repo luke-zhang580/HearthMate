@@ -1,9 +1,13 @@
 //! 启动：URL 参数、文档准备（`<html>` 属性 / 按页挂样式表 / 注入图标 sprite）、就绪闸门。
 //!
-//! 一个 trunk 入口承载两个 PoC 页面（`?page=overlay` 默认 / `?page=status`），两页的样式表互斥
-//! （overlay.css 与 main.css 都给 body 定样式），所以不在 index.html 里静态 `<link>`，而是由这里按页
-//! 插入——文件本身由 trunk 从 `src/renderer/styles/` 原样拷到 `dist/styles/`（CSS 零改动，DOM / 类名与
-//! TS 渲染层 1:1，才能截图对拍）。
+//! 入口按「主窗 main + 悬浮层 overlay」组织（台账 C.md §4.5）：一个 trunk 入口、一个 wasm，按页选根组件——
+//! `?page=` 优先，其次 Tauri 窗口 label（`main` → 主窗，其余窗口 → 悬浮层），都没有时是主窗。
+//! PoC 的状态页结论条（`?page=status`）保留作帧耗时打点页。§4.5 的「两个入口各出一个 wasm」等批 1
+//! 实测体积再定（PoC 合一包 gzip 135.8 KB，远低于 600 KB 预算，拆包收益不明）。
+//!
+//! 主窗与悬浮层的样式表互斥（overlay.css 与 main.css 都给 body 定样式），所以不在 index.html 里静态
+//! `<link>`，而是由这里按页插入——文件本身由 trunk 从 `src/renderer/styles/` 原样拷到 `dist/styles/`
+//! （CSS 零改动，DOM / 类名与 TS 渲染层 1:1，才能截图对拍）。
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -13,18 +17,21 @@ use wasm_bindgen::JsCast;
 
 use crate::bridge;
 
-/// PoC 页面。
+/// 根页面。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
-    /// 悬浮层卡组面板（`overlay.html` 的 `#deck-panel` 最小复刻）
+    /// 主窗（`index.html` 的 `#app`：侧栏 + 页签 + 反馈宿主），见 `app::MainApp`
+    Main,
+    /// 悬浮层卡组面板（`overlay.html` 的 `#deck-panel` 最小复刻；PoC，批 4 正式实现）
     Overlay,
-    /// 主窗状态页结论条（`index.html` 的 `.status-hero` 最小复刻）
+    /// 主窗状态页结论条（PoC 帧耗时打点页；正式状态页批 2 进主窗）
     Status,
 }
 
 impl Page {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Main => "main",
             Self::Overlay => "overlay",
             Self::Status => "status",
         }
@@ -34,7 +41,16 @@ impl Page {
     fn stylesheets(self) -> [&'static str; 3] {
         match self {
             Self::Overlay => ["tokens.css", "components-overlay.css", "overlay.css"],
-            Self::Status => ["tokens.css", "components-main.css", "main.css"],
+            Self::Main | Self::Status => ["tokens.css", "components-main.css", "main.css"],
+        }
+    }
+
+    /// 没写 `?page=` 时按窗口 label 选：`main` → 主窗；悬浮层 / 独立面板窗（`overlay`、`panel-*`）→
+    /// 悬浮层；取不到 label（普通浏览器 / 审阅替身）→ 主窗。
+    pub fn for_window(label: Option<&str>) -> Self {
+        match label {
+            None | Some("main") => Self::Main,
+            Some(_) => Self::Overlay,
         }
     }
 }
@@ -61,7 +77,7 @@ impl Mode {
 }
 
 /// URL 参数（全部可缺省）：
-/// `page=overlay|status`、`mode=fine|json|rebuild`、`frames=N`（计入统计的帧数，0 = 不开帧驱动，
+/// `page=main|overlay|status`（缺省按窗口 label，见 [`Page::for_window`]）、`mode=fine|json|rebuild`、`frames=N`（计入统计的帧数，0 = 不开帧驱动，
 /// 截图对拍用静态页）、`warmup=N`、`interval=毫秒`、`lang=zh-CN|en-US`（样例模式的字典）、
 /// `base=light`（浅色基底）、`art=cdn`（卡牌行背景走 HearthstoneJSON 小图，缺省不加载卡图）。
 #[derive(Clone, Debug)]
@@ -83,12 +99,13 @@ impl Params {
         let search = web_sys::window()
             .and_then(|w| w.location().search().ok())
             .unwrap_or_default();
-        Self::parse(&search, bridge::has_tauri())
+        let label = bridge::current_window_label();
+        Self::parse(&search, bridge::has_tauri(), label.as_deref())
     }
 
-    fn parse(search: &str, tauri: bool) -> Self {
+    fn parse(search: &str, tauri: bool, window_label: Option<&str>) -> Self {
         let mut p = Self {
-            page: Page::Overlay,
+            page: Page::for_window(window_label),
             mode: Mode::Fine,
             // 接宿主时默认不开合成帧驱动：真实帧与合成帧会互相覆盖
             frames: if tauri { 0 } else { 600 },
@@ -105,8 +122,13 @@ impl Params {
             }
             let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
             match key {
-                "page" if value == "status" => p.page = Page::Status,
-                "page" => p.page = Page::Overlay,
+                "page" => {
+                    p.page = match value {
+                        "status" => Page::Status,
+                        "overlay" => Page::Overlay,
+                        _ => Page::Main,
+                    }
+                }
                 "mode" => {
                     p.mode = match value {
                         "json" => Mode::Json,
@@ -281,4 +303,53 @@ fn inject_icons(ready: Rc<Ready>) {
         }
         ready.icons_done();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_defaults_follow_window_label() {
+        assert_eq!(Params::parse("", false, None).page, Page::Main);
+        assert_eq!(Params::parse("", true, Some("main")).page, Page::Main);
+        assert_eq!(Params::parse("", true, Some("overlay")).page, Page::Overlay);
+        assert_eq!(
+            Params::parse("", true, Some("panel-deck")).page,
+            Page::Overlay
+        );
+    }
+
+    #[test]
+    fn page_param_wins_over_label() {
+        assert_eq!(
+            Params::parse("?page=overlay", true, Some("main")).page,
+            Page::Overlay
+        );
+        assert_eq!(
+            Params::parse("?page=status", false, None).page,
+            Page::Status
+        );
+        assert_eq!(
+            Params::parse("?page=main", true, Some("overlay")).page,
+            Page::Main
+        );
+        assert_eq!(Params::parse("?page=bogus", false, None).page, Page::Main);
+    }
+
+    #[test]
+    fn frame_driver_defaults_depend_on_host() {
+        let no_host = Params::parse("", false, None);
+        assert_eq!(no_host.frames, 600, "无宿主：合成帧驱动");
+        let host = Params::parse("", true, Some("main"));
+        assert_eq!(host.frames, 0, "有宿主：不开合成帧");
+        let p = Params::parse(
+            "?frames=10&warmup=2&interval=0&lang=en-US&base=light",
+            false,
+            None,
+        );
+        assert_eq!((p.frames, p.warmup, p.interval_ms), (10, 2, 1));
+        assert_eq!(p.lang, "en-US");
+        assert!(p.light);
+    }
 }
