@@ -1,0 +1,497 @@
+//! 整帧状态入口（WASM-BRIEF-w1 §2）：宿主三条状态流 → 合帧 → `AppState` → `AppCtx.state` 信号。
+//!
+//! 合帧语义 [`FrameMerger`] 逐行复刻 TS `tauri/api.ts` 的 `createStateBridge`（主线由
+//! `src/test/tauriBridge.test.ts` 锁定，C3-02 / IR-G-05）：
+//! - `state` 热帧按 `seq` 单调去旧；热帧不带低频分片（[`SHARD_KEYS`]）与字典（M-04），交付前把最近
+//!   一份分片合回去；
+//! - `state-shard` / `i18n` 推送不带 seq：到达时按「已知最新 seq + 1」记数据年龄并挂起，随后那条
+//!   `state` 到了再确认成它的 seq；`get-state` 回包（完整快照）只在自己的 seq 不小于这个年龄时才覆盖
+//!   分片 / 字典——会话中迟到的旧回包不得把新分片盖回去；
+//! - 交付给订阅者的帧按 seq 去重（`deliveredSeq`）。
+//!
+//! 与 TS 的两处有意差异（行为等价，省拷贝）：
+//! 1. **字典不进 `AppState.i18n`**：交付的帧里 `i18n` 恒为空表，字典另走 [`crate::i18n::Tr`]（只在字典
+//!    真变了时换一次），免得每帧深拷贝几千条键值。页面取词一律用 `Tr`，不要读 `state.i18n`。
+//! 2. 字典恒取最新一份：TS 在「旧快照自带字典」时会让那一帧用快照里的旧字典、下一条热帧再换回
+//!    新字典；这里直接用新的。
+//!
+//! 帧来源经 [`crate::bridge::subscribe_frames`]（w0-channel 的每窗 Channel，替身 / 订阅失败时回落事件；
+//! 两条路给出同样的消息，合帧器不区分）。
+//! 无宿主（普通浏览器预览 / 截图）时读内置样例：`locales/<lang>.json` + `samples/appstate.sample.json`
+//! （即 `crates/hm-core/tests/fixtures/appstate.sample.json`，契约往返测试用的那份完整快照）。
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use hm_contract::types::AppState;
+use leptos::prelude::*;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+use crate::bridge::{self, FrameMsg};
+use crate::i18n::{I18n, Tr};
+
+/// 整帧状态信号（`AppCtx.state`）：首帧到达前为 `None`。
+pub type StateSignal = RwSignal<Option<Arc<AppState>>>;
+
+/// 低频分片键表，与 Rust `hm_contract::types::STATE_SHARD_KEYS` / TS `SHARD_KEYS` 一一对应。
+pub const SHARD_KEYS: [&str; 6] = [
+    "settings",
+    "metaStats",
+    "metaStatsSources",
+    "metaStatsSample",
+    "cloud",
+    "bgPool",
+];
+
+fn seq_of(v: &Value) -> i64 {
+    v.get("seq")
+        .and_then(|s| s.as_i64().or_else(|| s.as_f64().map(|f| f as i64)))
+        .unwrap_or(0)
+}
+
+/// 字典 JSON → 键值表（非字符串值丢弃）。
+fn dict_of(map: &Map<String, Value>) -> HashMap<String, String> {
+    map.iter()
+        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
+        .collect()
+}
+
+/// 一次合帧的产出：要交付的整帧（已合回分片、`i18n` 为空表）与变了的字典。
+#[derive(Debug, Default, PartialEq)]
+pub struct Delivery {
+    pub frame: Option<Value>,
+    pub dict: Option<HashMap<String, String>>,
+}
+
+/// 三条状态流的合帧器（纯逻辑，原生可测）。
+#[derive(Debug)]
+pub struct FrameMerger {
+    /// 已知最新的宿主快照（`lastPushed`，按 seq 单调；存时已摘掉 `i18n`）
+    last: Option<Map<String, Value>>,
+    /// `seqOf(lastPushed)`（未收到任何帧时为 0）
+    last_seq: i64,
+    /// 最近一份字典（`lastI18n`）及其数据年龄
+    dict: Option<Map<String, Value>>,
+    dict_seq: i64,
+    pending_dict: bool,
+    /// 字典自上次交付后是否换过
+    dict_dirty: bool,
+    shards: Map<String, Value>,
+    shard_seq: HashMap<&'static str, i64>,
+    pending_shards: Vec<&'static str>,
+    /// 已交付的最大 seq（`deliveredSeq`，初值 −1）
+    delivered_seq: i64,
+}
+
+impl Default for FrameMerger {
+    fn default() -> Self {
+        Self {
+            last: None,
+            last_seq: 0,
+            dict: None,
+            dict_seq: 0,
+            pending_dict: false,
+            dict_dirty: false,
+            shards: Map::new(),
+            shard_seq: HashMap::new(),
+            pending_shards: Vec::new(),
+            delivered_seq: -1,
+        }
+    }
+}
+
+impl FrameMerger {
+    fn next_seq(&self) -> i64 {
+        self.last_seq + 1
+    }
+
+    /// 一条流消息（`subscribe_frames` 的回调直接转进来）。
+    pub fn feed(&mut self, msg: FrameMsg) -> Delivery {
+        match msg {
+            FrameMsg::I18n(payload) => {
+                self.on_i18n(payload);
+                Delivery::default()
+            }
+            FrameMsg::Shard(payload) => {
+                self.on_shard(payload);
+                Delivery::default()
+            }
+            FrameMsg::State(payload) => self.on_state(payload),
+        }
+    }
+
+    /// `i18n` 推送：照收，年龄记下界并挂起（TS `listenOwn(I18N_CHANNEL)`）。
+    pub fn on_i18n(&mut self, payload: Value) {
+        if let Value::Object(map) = payload {
+            self.dict = Some(map);
+            self.dict_seq = self.next_seq();
+            self.pending_dict = true;
+            self.dict_dirty = true;
+        }
+    }
+
+    /// `state-shard` 推送：总是最新的，照收，年龄记下界并挂起（TS `adoptPushedShards`）。
+    pub fn on_shard(&mut self, payload: Value) {
+        let Value::Object(map) = payload else {
+            return;
+        };
+        let next = self.next_seq();
+        for key in SHARD_KEYS {
+            if let Some(v) = map.get(key) {
+                self.shards.insert(key.to_owned(), v.clone());
+                self.shard_seq.insert(key, next);
+                if !self.pending_shards.contains(&key) {
+                    self.pending_shards.push(key);
+                }
+            }
+        }
+    }
+
+    /// `state` 推送：确认挂起的年龄 → 收进快照 → 交付（TS `listenOwn(STATE_CHANNEL)` + `onState`）。
+    pub fn on_state(&mut self, payload: Value) -> Delivery {
+        self.confirm_pending(seq_of(&payload));
+        self.keep_newest(payload);
+        self.deliver()
+    }
+
+    /// `get-state` 回包（完整快照）：收进快照 → 交付（TS `getState`）。
+    pub fn on_snapshot(&mut self, payload: Value) -> Delivery {
+        self.keep_newest(payload);
+        self.deliver()
+    }
+
+    fn confirm_pending(&mut self, seq: i64) {
+        for key in self.pending_shards.drain(..) {
+            let entry = self.shard_seq.entry(key).or_insert(0);
+            *entry = (*entry).max(seq);
+        }
+        if self.pending_dict {
+            self.dict_seq = self.dict_seq.max(seq);
+            self.pending_dict = false;
+        }
+    }
+
+    /// TS `keepNewest`：快照自带的字典 / 分片只收不比缓存旧的；seq 不小于已知最新才替换快照。
+    fn keep_newest(&mut self, payload: Value) {
+        let seq = seq_of(&payload);
+        let Value::Object(mut map) = payload else {
+            return;
+        };
+        if let Some(Value::Object(dict)) = map.remove("i18n") {
+            if seq >= self.dict_seq {
+                self.dict = Some(dict);
+                self.dict_seq = seq;
+                self.dict_dirty = true;
+            }
+        }
+        for key in SHARD_KEYS {
+            let Some(v) = map.get(key) else {
+                continue;
+            };
+            if seq < self.shard_seq.get(key).copied().unwrap_or(0) {
+                continue;
+            }
+            self.shards.insert(key.to_owned(), v.clone());
+            self.shard_seq.insert(key, seq);
+        }
+        if seq >= self.last_seq {
+            self.last = Some(map);
+            self.last_seq = seq;
+        }
+    }
+
+    /// TS `withI18n`：快照里缺的分片合回去；`i18n` 置空表（字典另走 `Tr`，见模块头）。
+    fn compose(&self, last: &Map<String, Value>) -> Value {
+        let mut out = last.clone();
+        out.insert("i18n".to_owned(), Value::Object(Map::new()));
+        for key in SHARD_KEYS {
+            if out.contains_key(key) {
+                continue;
+            }
+            if let Some(v) = self.shards.get(key) {
+                out.insert(key.to_owned(), v.clone());
+            }
+        }
+        Value::Object(out)
+    }
+
+    fn deliver(&mut self) -> Delivery {
+        let frame = match &self.last {
+            Some(last) if self.last_seq > self.delivered_seq => {
+                let frame = self.compose(last);
+                self.delivered_seq = self.last_seq;
+                Some(frame)
+            }
+            _ => None,
+        };
+        let dict = if self.dict_dirty {
+            self.dict_dirty = false;
+            self.dict.as_ref().map(dict_of)
+        } else {
+            None
+        };
+        Delivery { frame, dict }
+    }
+}
+
+/// 合好的整帧 → 契约类型（`&Value` 直接当 Deserializer，不再拷一份）。
+pub fn decode_app_state(frame: &Value) -> Result<AppState, serde_json::Error> {
+    AppState::deserialize(frame)
+}
+
+/// 把一次合帧交付写进信号：先换字典 / 语言，再换整帧。
+fn apply_delivery(state: StateSignal, tr: Tr, delivery: Delivery) {
+    let Delivery { frame, dict } = delivery;
+    let Some(frame) = frame else {
+        if let Some(dict) = dict {
+            tr.set_dict(dict);
+        }
+        return;
+    };
+    match decode_app_state(&frame) {
+        Ok(app) => {
+            match dict {
+                Some(dict) => tr.set(I18n::new(app.lang.clone(), dict)),
+                None => tr.set_lang(&app.lang),
+            }
+            state.set(Some(Arc::new(app)));
+        }
+        Err(err) => {
+            // 首帧之前只收到热帧（分片还没到）时会走这里：等 get-state 的完整快照
+            leptos::logging::warn!("[hm-ui] 宿主帧不符合契约（等下一帧）：{err}");
+            if let Some(dict) = dict {
+                tr.set_dict(dict);
+            }
+        }
+    }
+}
+
+/// 接宿主（w0-channel §2 的顺序）：订阅三条流（每窗 Channel，失败回落事件）→ `get-state` 首帧 →
+/// `renderer-ready`（等订阅生效后再发：宿主据此把整份快照补发进这条订阅，防订阅窗口期漏帧）。
+/// `get-state` 失败即初始化失败（TS `main().catch(showFatalBanner(err, 'init'))`），交给 `on_init_error`
+/// 落致命横幅；订阅失败时不发 `renderer-ready`（同 TS：`ready` 拒绝则补发请求不出）。
+fn start_host(state: StateSignal, tr: Tr, on_init_error: Rc<dyn Fn(String)>) {
+    let merger = Rc::new(RefCell::new(FrameMerger::default()));
+    leptos::task::spawn_local(async move {
+        let feed = {
+            let merger = Rc::clone(&merger);
+            move |msg: FrameMsg| {
+                let delivery = merger.borrow_mut().feed(msg);
+                apply_delivery(state, tr, delivery);
+            }
+        };
+        let subscribed = match bridge::subscribe_frames(feed).await {
+            Ok(transport) => {
+                leptos::logging::log!("[hm-ui] 状态流经 {transport:?} 订阅");
+                true
+            }
+            Err(err) => {
+                leptos::logging::warn!("[hm-ui] 订阅状态流失败：{err}");
+                false
+            }
+        };
+        match bridge::cmd::<(), Value>("get-state", &()).await {
+            Ok(snapshot) => {
+                let delivery = merger.borrow_mut().on_snapshot(snapshot);
+                apply_delivery(state, tr, delivery);
+            }
+            Err(err) => {
+                leptos::logging::warn!("[hm-ui] get-state 失败：{err}");
+                on_init_error(err.to_string());
+            }
+        }
+        if subscribed {
+            bridge::fire("renderer-ready");
+        }
+    });
+}
+
+/// 无宿主：先读字典再读样例快照（字典先到，首帧不闪键名）；样例以 URL 的 `lang` 为准。
+fn start_sample(state: StateSignal, tr: Tr, lang: String) {
+    leptos::task::spawn_local(async move {
+        let dict = match bridge::fetch_text_async(&format!("./locales/{lang}.json")).await {
+            Ok(text) => serde_json::from_str::<Map<String, Value>>(&text).unwrap_or_else(|err| {
+                leptos::logging::warn!("[hm-ui] 字典解析失败：{err}");
+                Map::new()
+            }),
+            Err(err) => {
+                leptos::logging::warn!("[hm-ui] 读取字典失败：{err:?}");
+                Map::new()
+            }
+        };
+        let text = match bridge::fetch_text_async("./samples/appstate.sample.json").await {
+            Ok(text) => text,
+            Err(err) => {
+                leptos::logging::warn!("[hm-ui] 读取样例快照失败：{err:?}");
+                return;
+            }
+        };
+        let mut snapshot = match serde_json::from_str::<Value>(&text) {
+            Ok(Value::Object(map)) => map,
+            Ok(_) | Err(_) => {
+                leptos::logging::warn!("[hm-ui] 样例快照不是 JSON 对象");
+                return;
+            }
+        };
+        snapshot.insert("i18n".to_owned(), Value::Object(dict));
+        snapshot.insert("lang".to_owned(), Value::String(lang));
+        let delivery = FrameMerger::default().on_snapshot(Value::Object(snapshot));
+        apply_delivery(state, tr, delivery);
+    });
+}
+
+/// 启动帧来源：有宿主桥走 invoke / listen，否则读内置样例（`sample_lang` 为 URL 的 `lang`）。
+pub fn start_frames(
+    state: StateSignal,
+    tr: Tr,
+    has_host: bool,
+    sample_lang: &str,
+    on_init_error: impl Fn(String) + 'static,
+) {
+    if has_host {
+        start_host(state, tr, Rc::new(on_init_error));
+    } else {
+        start_sample(state, tr, sample_lang.to_owned());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const SAMPLE: &str = include_str!("../../hm-core/tests/fixtures/appstate.sample.json");
+
+    fn sample() -> Value {
+        serde_json::from_str(SAMPLE).expect("样例快照是合法 JSON")
+    }
+
+    /// 热帧 = 完整快照去掉分片与字典
+    fn hot(mut v: Value, seq: i64) -> Value {
+        let map = v.as_object_mut().expect("对象");
+        map.remove("i18n");
+        for key in SHARD_KEYS {
+            map.remove(key);
+        }
+        map.insert("seq".into(), json!(seq));
+        v
+    }
+
+    #[test]
+    fn sample_snapshot_decodes_into_contract() {
+        let mut m = FrameMerger::default();
+        let d = m.on_snapshot(sample());
+        let frame = d.frame.expect("首帧交付");
+        let app = decode_app_state(&frame).expect("契约反序列化");
+        assert_eq!(app.seq, 17);
+        assert!(app.i18n.is_empty(), "字典不进 AppState，另走 Tr");
+        let dict = d.dict.expect("首帧带字典");
+        assert_eq!(dict.get("status.title").map(String::as_str), Some("状态"));
+    }
+
+    #[test]
+    fn hot_frame_gets_shards_merged_back_and_decodes() {
+        let mut m = FrameMerger::default();
+        let _ = m.on_snapshot(sample());
+        let d = m.on_state(hot(sample(), 18));
+        let frame = d.frame.expect("新帧交付");
+        assert!(frame.get("settings").is_some(), "分片合回");
+        assert!(d.dict.is_none(), "字典没变就不重发");
+        let app = decode_app_state(&frame).expect("合帧后契约完整");
+        assert_eq!(app.seq, 18);
+    }
+
+    #[test]
+    fn hot_frame_before_any_shard_cannot_decode() {
+        let mut m = FrameMerger::default();
+        let d = m.on_state(hot(sample(), 5));
+        let frame = d.frame.expect("照样交付");
+        assert!(decode_app_state(&frame).is_err(), "缺 settings 等必填分片");
+    }
+
+    #[test]
+    fn stale_and_duplicate_frames_are_dropped() {
+        let mut m = FrameMerger::default();
+        let _ = m.on_snapshot(sample());
+        assert!(m.on_state(hot(sample(), 20)).frame.is_some());
+        assert!(m.on_state(hot(sample(), 19)).frame.is_none(), "乱序旧帧");
+        assert!(m.on_state(hot(sample(), 20)).frame.is_none(), "重复帧");
+        assert!(
+            m.on_snapshot(sample()).frame.is_none(),
+            "迟到的 get-state（seq 17）"
+        );
+    }
+
+    #[test]
+    fn pushed_shard_is_confirmed_by_next_state_and_survives_late_snapshot() {
+        let mut m = FrameMerger::default();
+        let _ = m.on_snapshot(sample()); // seq 17
+        m.on_shard(json!({ "metaStatsSample": true, "unrelated": 1 }));
+        let d = m.on_state(hot(sample(), 18));
+        let frame = d.frame.expect("交付");
+        assert_eq!(frame["metaStatsSample"], json!(true), "推送分片生效");
+        assert!(frame.get("unrelated").is_none(), "非分片键不收");
+        // 迟到的旧快照（seq 17 < 分片年龄 18）不得把分片盖回去
+        let mut late = sample();
+        late["metaStatsSample"] = json!(false);
+        let _ = m.on_snapshot(late);
+        let d = m.on_state(hot(sample(), 19));
+        assert_eq!(d.frame.expect("交付")["metaStatsSample"], json!(true));
+    }
+
+    #[test]
+    fn pushed_dict_is_delivered_with_next_frame_and_not_overwritten_by_old_snapshot() {
+        let mut m = FrameMerger::default();
+        let _ = m.on_snapshot(sample()); // seq 17，字典 2 条
+        m.on_i18n(json!({ "status.title": "Status" }));
+        let d = m.on_state(hot(sample(), 18));
+        let dict = d.dict.expect("新字典随下一帧交付");
+        assert_eq!(dict.get("status.title").map(String::as_str), Some("Status"));
+        // 旧快照（seq 17）自带的旧字典不收
+        let d = m.on_snapshot(sample());
+        assert!(d.dict.is_none());
+    }
+
+    #[test]
+    fn dict_only_update_is_delivered_without_frame() {
+        let mut m = FrameMerger::default();
+        let _ = m.on_snapshot(sample());
+        let _ = m.on_state(hot(sample(), 18));
+        // 同 seq 的快照带了更新的字典（seq 18 ≥ 字典年龄 17）：只交付字典
+        let mut snap = sample();
+        snap["seq"] = json!(18);
+        snap["i18n"] = json!({ "a.b": "c" });
+        let d = m.on_snapshot(snap);
+        assert!(d.frame.is_none());
+        assert_eq!(
+            d.dict.expect("字典").get("a.b").map(String::as_str),
+            Some("c")
+        );
+    }
+
+    #[test]
+    fn non_object_payloads_are_ignored() {
+        let mut m = FrameMerger::default();
+        m.on_i18n(json!("x"));
+        m.on_shard(json!(3));
+        assert_eq!(m.on_state(json!(null)), Delivery::default());
+    }
+
+    #[test]
+    fn feed_routes_messages() {
+        let mut m = FrameMerger::default();
+        assert_eq!(
+            m.feed(FrameMsg::I18n(json!({"k": "v"}))),
+            Delivery::default()
+        );
+        let d = m.feed(FrameMsg::State(hot(sample(), 3)));
+        assert!(d.frame.is_some());
+        assert_eq!(
+            d.dict.expect("字典").get("k").map(String::as_str),
+            Some("v")
+        );
+    }
+}

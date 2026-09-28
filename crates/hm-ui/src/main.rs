@@ -1,31 +1,45 @@
-//! hm-ui：HearthMate 渲染层 Rust→WASM 重写的 PoC 骨架（Leptos CSR，trunk 出包，编译目标
-//! wasm32-unknown-unknown）。IR2 台账 `ir2/raw/C.md` §4（选型：Leptos CSR + trunk + 手写 wasm-bindgen
-//! 桥、仍经 `window.__TAURI__`）与 §5.1 批 0 ⑤（骨架 + PoC 实测 §4 标 ⚑ 的数值）。
+//! hm-ui：HearthMate 渲染层 Rust→WASM 重写（Leptos CSR，trunk 出包，编译目标 wasm32-unknown-unknown）。
+//! IR2 台账 `ir2/raw/C.md` §4（选型：Leptos CSR + trunk + 手写 wasm-bindgen 桥、仍经 `window.__TAURI__`）
+//! 与 §5.1（批次）。批 1 期间出货的仍是 TS 主窗（批 3 末主窗整窗切换）；本 crate 被根工作区 `exclude`。
 //!
-//! **不接入现有构建、发布与 CI**：本 crate 被根工作区 `exclude`，产品行为零变化。
+//! 入口按「主窗 main + 悬浮层 overlay」组织（C.md §4.5），一个 wasm、按页选根组件（[`boot::Page`]）：
+//! - `main`（Tauri 窗口 `main` / 无 label 时的缺省）：主窗壳 [`app::MainApp`]——侧栏导航、页签路由
+//!   （卡组页 / 竞技场页 → `pages`，其余页签占位）、横幅栈、反馈宿主（[`feedback`]）、卡牌大图宿主；
+//! - `overlay`（悬浮层 / 独立面板窗）：悬浮层卡组面板 PoC（[`overlay`]，批 4 正式实现）；
+//! - `status`：状态页结论条 PoC（[`status`]，帧耗时打点页）。
 //!
-//! 两个 PoC 页面共用一个 trunk 入口（`index.html`），按 `?page=` 选根组件：
-//! - `overlay`（缺省）：悬浮层卡组面板（若干卡牌行 + 计数），见 [`overlay`]；
-//! - `status`：主窗状态页结论条，见 [`status`]。
-//!
-//! 帧驱动与打点见 [`perf`]；URL 参数见 [`boot::Params`]；实测命令见 `README.md`。
+//! 模块归属（WASM-BRIEF-w1 §2）：`app` / `state` / `bridge` / `i18n` / `skin` / `feedback` 归 w1-shell，
+//! `components`（公共卡牌行 + 卡牌大图）归 w1-cards，`pages`（卡组 / 竞技场 / 分享图）归 w1-pages；
+//! `overlay` / `status` / `perf` 是 PoC 与性能打点（批 2 / 4 再替换）。URL 参数见 [`boot::Params`]。
 
+mod app;
 mod boot;
 mod bridge;
-mod contract;
+mod components;
+mod feedback;
 mod i18n;
 mod overlay;
+mod pages;
 mod perf;
+mod skin;
+mod state;
 mod status;
 
 use leptos::prelude::*;
 
+use crate::app::MainApp;
+
 fn main() {
-    // panic 文本打到控制台（wasm 里默认只有 `unreachable`）；批 1 再经 `renderer-log` 命令转给宿主日志
+    // panic 文本打到控制台（wasm 里默认只有 `unreachable`）；批 2 再经 `renderer-log` 命令转给宿主日志
     console_error_panic_hook::set_once();
     let params = boot::Params::from_location();
     let ready = boot::prepare_document(&params);
     leptos::mount::mount_to_body(move || match params.page {
+        boot::Page::Main => {
+            let has_host = params.tauri;
+            let sample_lang = params.lang.clone();
+            view! { <MainApp has_host=has_host sample_lang=sample_lang/> }.into_any()
+        }
         boot::Page::Overlay => overlay::page(params, ready).into_any(),
         boot::Page::Status => status::page(params, ready).into_any(),
     });

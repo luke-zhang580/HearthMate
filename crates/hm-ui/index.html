@@ -2,17 +2,21 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <!-- hm-ui PoC 的 trunk 入口（r7-wasm0b；不接入产品构建）。
+    <!-- hm-ui 的 trunk 入口（不接入产品构建；批 3 末主窗整窗切换时接入 Tauri）。
+         一个入口、一个 wasm，按「主窗 main + 悬浮层 overlay」选根组件（C.md §4.5）：`?page=` 优先，
+         其次 Tauri 窗口 label（main → 主窗，其余 → 悬浮层），缺省主窗；PoC 打点页 `?page=status`。
+         页面 DOM 全由 wasm 挂到 <body>（主窗 `#app` 与其后的反馈宿主节点，悬浮层 `#deck-panel`）。
          CSP 与 src/renderer/{index,overlay}.html 的源码基线相同，只在 script-src 加 'wasm-unsafe-eval'
          （WebAssembly 编译所需，台账 C.md §4.2 CSP 行）。产品的 crates/hm-app/tauri.conf.json 不改：
-         批 1 接入 Tauri 时再由宿主 CSP 统一加这一项，并删掉这份源码里的第二份 CSP。
+         接入 Tauri 时（批 3 末主窗整窗切换）再由宿主 CSP 统一加这一项，并删掉这份源码里的第二份 CSP。
          trunk 默认注入的是内联 <script type="module">，会被 script-src 'self' 拦下，所以 Trunk.toml 用
          pattern_script 换成外链的 boot.js（同源）。 -->
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; img-src 'self' card-art: https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data:; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'self'; object-src 'none'; form-action 'none'"
     />
-    <title>HearthMate UI PoC</title>
+    <!-- 主窗首帧后由 wasm 按字典改成 app.title（同 TS applyI18n） -->
+    <title>HearthMate</title>
     <!-- 不发 /favicon.ico 请求（实测脚本把 4xx 记作页面错误） -->
     <link rel="icon" href="data:," />
 
@@ -35,8 +39,15 @@
     <!-- 字典：无宿主时读（有宿主时字典随 get_state 回包来） -->
     <link data-trunk rel="copy-file" href="../../locales/zh-CN.json" data-target-path="locales" />
     <link data-trunk rel="copy-file" href="../../locales/en-US.json" data-target-path="locales" />
-    <!-- 内置样例帧 -->
+    <!-- 内置样例帧（悬浮层 / 状态页 PoC） -->
     <link data-trunk rel="copy-dir" href="fixtures" />
+    <!-- 主窗无宿主时的样例整帧：契约往返测试用的那份完整 AppState（不另存副本，直接拷仓库里的夹具） -->
+    <link
+      data-trunk
+      rel="copy-file"
+      href="../hm-core/tests/fixtures/appstate.sample.json"
+      data-target-path="samples"
+    />
   </head>
   <body></body>
 </html>

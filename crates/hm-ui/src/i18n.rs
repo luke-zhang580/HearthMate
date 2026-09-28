@@ -1,11 +1,15 @@
-//! 取词（台账 §4.2 i18n 行）：字典由宿主整份推送（`get-state` 回包的 `i18n`），放进一个信号；
+//! 取词（台账 §4.2 i18n 行）：字典由宿主整份推送（`get-state` 回包 / `i18n` 事件），放进一个信号；
 //! 复数 zh / en 两档手写，不把 ICU 编进 wasm。
 //!
-//! 与 TS `renderer/src/shared/i18n.ts` 同口径：缺键显示键名；`{name}` 占位逐个替换；
-//! `fmt_plural` 在非 `other` 档且字典里有 `<key>.<cat>` 变体时用变体。
+//! 与 TS `renderer/src/shared/i18n.ts` 同口径：
+//! - `t` 缺键显示键名；`text_or` / `format_or` 缺键回退调用点给的英文文案（TS `tOr` / `fmtOr`）；
+//! - `{name}` 占位逐个替换（全部出现处）；
+//! - `fmt_plural` 在非 `other` 档且字典里有 `<key>.<cat>` 变体时用变体，`{n}` 自动注入、`vars` 里
+//!   再给 `n` 会覆盖它（TS `{ n, ...vars }`）；
+//! - `enum_or_empty` / `enum_text` 带前缀的枚举翻译（TS `tEnumOr`）：raw 缺失 → 空值文案，缺译 → 原文。
 //!
-//! 取词一律写成 `tr.t("键")`：根仓库的 `scripts/i18n-audit.mjs --check` 扫 `crates/**/*.rs` 里的
-//! `.t("…")` 调用并核对键在 locales 里存在，这样 hm-ui 的静态键也在门禁之内。
+//! 纯逻辑都在 [`I18n`] 上（原生 `cargo test` 可测），[`Tr`] 只是包一层信号；事件回调 / 异步任务里
+//! 取词用 [`Tr::now`] 拿一份不订阅的快照（`Arc` 克隆）。
 
 use leptos::prelude::*;
 use std::collections::HashMap;
@@ -18,6 +22,25 @@ pub struct I18n {
     dict: Arc<HashMap<String, String>>,
 }
 
+/// `{k}` → v 逐个替换（同 TS `fmt()`：按 vars 顺序，替换全部出现处）。
+fn fill(template: String, vars: &[(&str, &str)]) -> String {
+    let mut out = template;
+    for (k, v) in vars {
+        out = out.replace(&format!("{{{k}}}"), v);
+    }
+    out
+}
+
+/// 复数档：zh 恒为 other；en 只有 1 → one（台账 §4.2：两档手写，不引 ICU；与
+/// `Intl.PluralRules('en-US')` 对整数的结果一致）。
+pub fn plural_category(lang: &str, n: i64) -> &'static str {
+    if lang.starts_with("en") && n == 1 {
+        "one"
+    } else {
+        "other"
+    }
+}
+
 impl I18n {
     pub fn new(lang: String, dict: HashMap<String, String>) -> Self {
         Self {
@@ -27,33 +50,68 @@ impl I18n {
     }
 
     /// 缺键时回退键名本身（同 TS `t()`）。
-    fn text(&self, key: &str) -> String {
+    pub fn text(&self, key: &str) -> String {
         self.dict
             .get(key)
             .cloned()
             .unwrap_or_else(|| key.to_owned())
     }
 
-    fn has(&self, key: &str) -> bool {
+    /// 缺键时回退给定文案（同 TS `tOr()`）。
+    pub fn text_or(&self, key: &str, fallback: &str) -> String {
+        self.dict
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| fallback.to_owned())
+    }
+
+    pub fn has(&self, key: &str) -> bool {
         self.dict.contains_key(key)
     }
-}
 
-/// `{k}` → v 逐个替换（同 TS `fmt()`）。
-fn fill(template: String, vars: &[(&str, &str)]) -> String {
-    let mut out = template;
-    for (k, v) in vars {
-        out = out.replace(&format!("{{{k}}}"), v);
+    /// 同 TS `fmt()`。
+    pub fn format(&self, key: &str, vars: &[(&str, &str)]) -> String {
+        fill(self.text(key), vars)
     }
-    out
-}
 
-/// 复数档：zh 恒为 other；en 只有 1 → one（台账 §4.2：两档手写，不引 ICU）。
-fn plural_category(lang: &str, n: i64) -> &'static str {
-    if lang.starts_with("en") && n == 1 {
-        "one"
-    } else {
-        "other"
+    /// 同 TS `fmtOr()`。
+    pub fn format_or(&self, key: &str, fallback: &str, vars: &[(&str, &str)]) -> String {
+        fill(self.text_or(key, fallback), vars)
+    }
+
+    /// 复数选键：非 `other` 档且字典里有 `<key>.<cat>` 时用变体，否则 `key`。
+    pub fn plural_key(&self, key: &str, n: i64) -> String {
+        let cat = plural_category(&self.lang, n);
+        let variant = format!("{key}.{cat}");
+        if cat != "other" && self.has(&variant) {
+            variant
+        } else {
+            key.to_owned()
+        }
+    }
+
+    /// 同 TS `fmtPlural()`：`{n}` 自动注入；`vars` 里再给 `n` 时以 `vars` 为准。
+    pub fn format_plural(&self, key: &str, n: i64, vars: &[(&str, &str)]) -> String {
+        let n_text = n.to_string();
+        let mut all: Vec<(&str, &str)> = Vec::with_capacity(vars.len() + 1);
+        if !vars.iter().any(|(k, _)| *k == "n") {
+            all.push(("n", n_text.as_str()));
+        }
+        all.extend_from_slice(vars);
+        fill(self.text(&self.plural_key(key, n)), &all)
+    }
+
+    /// 同 TS `tEnumOr(prefix, raw, empty)`（口径单源 `shared/overlay.i18nEnumValue`）：
+    /// raw 缺失 / 空 → `empty`；有 `<prefix>.<raw>` → 译文；缺译 → 原文。
+    pub fn enum_text(&self, prefix: &str, raw: Option<&str>, empty: &str) -> String {
+        let Some(raw) = raw.filter(|r| !r.is_empty()) else {
+            return empty.to_owned();
+        };
+        let key = format!("{prefix}.{raw}");
+        self.dict
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| raw.to_owned())
     }
 }
 
@@ -96,40 +154,91 @@ impl Tr {
         self.0.with(|d| d.text(key))
     }
 
+    /// 当前字典的快照（不订阅；事件回调 / 异步任务里取词用，`Arc` 克隆是 O(1)）。
+    pub fn now(self) -> I18n {
+        self.0.get_untracked()
+    }
+
     /// 带前缀的枚举翻译（同 TS `tEnumOr(prefix, raw, '')`）：raw 缺失 → 空串；缺译 → 原文。
     pub fn enum_or_empty(self, prefix: &str, raw: Option<&str>) -> String {
-        let Some(raw) = raw.filter(|r| !r.is_empty()) else {
-            return String::new();
-        };
-        let key = format!("{prefix}.{raw}");
-        self.0.with(|d| {
-            if d.has(&key) {
-                d.text(&key)
-            } else {
-                raw.to_owned()
-            }
-        })
+        self.0.with(|d| d.enum_text(prefix, raw, ""))
     }
 
     /// 占位替换（同 TS `fmt()`）。
     pub fn fmt(self, key: &str, vars: &[(&str, &str)]) -> String {
-        fill(self.get(key), vars)
+        self.0.with(|d| d.format(key, vars))
     }
 
     /// 复数（同 TS `fmtPlural()`）：`n` 自动作为 `{n}` 填入。
     pub fn fmt_plural(self, key: &str, n: i64, vars: &[(&str, &str)]) -> String {
-        let n_text = n.to_string();
-        let mut all: Vec<(&str, &str)> = vec![("n", n_text.as_str())];
-        all.extend_from_slice(vars);
-        self.0.with(|d| {
-            let cat = plural_category(&d.lang, n);
-            let variant = format!("{key}.{cat}");
-            let chosen = if cat != "other" && d.has(&variant) {
-                variant.as_str()
-            } else {
-                key
-            };
-            fill(d.text(chosen), &all)
-        })
+        self.0.with(|d| d.format_plural(key, n, vars))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dict(lang: &str, pairs: &[(&str, &str)]) -> I18n {
+        I18n::new(
+            lang.to_owned(),
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn missing_key_falls_back_to_key_or_fallback() {
+        let d = dict("zh-CN", &[("a.b", "甲")]);
+        assert_eq!(d.text("a.b"), "甲");
+        assert_eq!(d.text("x.y"), "x.y");
+        assert_eq!(d.text_or("x.y", "Fallback"), "Fallback");
+        assert_eq!(d.text_or("a.b", "Fallback"), "甲");
+    }
+
+    #[test]
+    fn format_replaces_every_occurrence_in_var_order() {
+        let d = dict("zh-CN", &[("k", "{a}-{b}-{a}")]);
+        assert_eq!(d.format("k", &[("a", "1"), ("b", "2")]), "1-2-1");
+        assert_eq!(d.format_or("missing", "{v} left", &[("v", "3")]), "3 left");
+    }
+
+    #[test]
+    fn plural_category_zh_is_always_other_en_one_only_for_1() {
+        assert_eq!(plural_category("zh-CN", 1), "other");
+        assert_eq!(plural_category("en-US", 1), "one");
+        assert_eq!(plural_category("en-US", 0), "other");
+        assert_eq!(plural_category("en-US", 2), "other");
+    }
+
+    #[test]
+    fn format_plural_picks_variant_only_when_present() {
+        let en = dict("en-US", &[("c", "{n} cards"), ("c.one", "{n} card")]);
+        assert_eq!(en.format_plural("c", 1, &[]), "1 card");
+        assert_eq!(en.format_plural("c", 3, &[]), "3 cards");
+        let en_no_variant = dict("en-US", &[("c", "{n} cards")]);
+        assert_eq!(en_no_variant.format_plural("c", 1, &[]), "1 cards");
+        let zh = dict("zh-CN", &[("c", "{n} 张"), ("c.one", "不该用")]);
+        assert_eq!(zh.format_plural("c", 1, &[]), "1 张");
+    }
+
+    #[test]
+    fn format_plural_lets_vars_override_n() {
+        let en = dict("en-US", &[("c", "{n} games")]);
+        assert_eq!(
+            en.format_plural("c", 1200, &[("n", "1,200")]),
+            "1,200 games"
+        );
+    }
+
+    #[test]
+    fn enum_text_empty_raw_missing_translation() {
+        let d = dict("zh-CN", &[("class.MAGE", "法师")]);
+        assert_eq!(d.enum_text("class", Some("MAGE"), ""), "法师");
+        assert_eq!(d.enum_text("class", Some("DEMONHUNTER"), ""), "DEMONHUNTER");
+        assert_eq!(d.enum_text("class", None, "未知"), "未知");
+        assert_eq!(d.enum_text("class", Some(""), "未知"), "未知");
     }
 }

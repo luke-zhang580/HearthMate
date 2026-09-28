@@ -15,11 +15,57 @@ use std::rc::Rc;
 
 use leptos::prelude::*;
 
+use serde::{Deserialize, Serialize};
+
 use crate::boot::{Mode, Params, Ready};
 use crate::bridge;
-use crate::contract::{AppStateLite, HealthVM, RowSummary, StatusFrame};
 use crate::i18n::{I18n, Tr};
 use crate::perf::{self, FrameHooks};
+
+/* ───────────────────────── PoC 帧形状 ───────────────────────── */
+//
+// 健康汇总宿主暂无契约类型（台账 M-00 的 VM 缺口 `StatusVM.health`，w1-host 在补）。PoC 保留自己的
+// 样例帧形状；正式状态页（批 2）读宿主 VM。
+
+/// 结论条复述的那一行（对应 TS `app.ts` 的 `ErrRowSummary`：行名 + 短因）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct RowSummary {
+    row: String,
+    reason: String,
+}
+
+/// 状态页健康汇总（对应 TS `app.ts` 的 `HealthCounts`）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct HealthVM {
+    err: i64,
+    warn: i64,
+    unknown: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_err: Option<RowSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_unknown: Option<RowSummary>,
+}
+
+/// 状态页 PoC 的样例帧。`sampleErr` 只给帧驱动用：合成帧切到 err 态时复述这一行。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct StatusFrame {
+    seq: i64,
+    lang: String,
+    health: HealthVM,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sample_err: Option<RowSummary>,
+}
+
+/// `get_state` 回包里 PoC 只取语言与字典（宽松读，其余字段忽略）。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct DictFrame {
+    lang: String,
+    i18n: HashMap<String, String>,
+}
 
 /// 汇总档位（同 `app.ts` 的 `healthKind`：unknown 与 warn 同档）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,7 +209,7 @@ fn start_data(
             Ok(promise) => bridge::on_settle(&promise, move |res| {
                 let state = res.ok().and_then(|payload| {
                     let text = bridge::to_json_text(&payload)?;
-                    serde_json::from_str::<AppStateLite>(&text).ok()
+                    serde_json::from_str::<DictFrame>(&text).ok()
                 });
                 match state {
                     Some(state) if !state.i18n.is_empty() => {
