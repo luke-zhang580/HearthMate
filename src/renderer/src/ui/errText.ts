@@ -62,15 +62,7 @@ export function userErrText(raw: string, t: Translate): string {
   return SYSTEM_ERROR_SHAPE.test(text) ? t('err.kind.other') : text;
 }
 
-/**
- * 国服官网卡库兜底失败（`hs.netHealth.cnFallbackError`）→ 网络行上可见的短因（IR2-E-35 残留，r8）。
- *
- * 来源是宿主 `hm_data::cards::cn_official::CnCardsError` 的英文 Display，只有四种形态：接口回错误码、
- * 载荷不认识、熔断冷却中、传输失败（`cn cards request failed: <reqwest 原文 / HTTP 503>`）。此前原样填进
- * 「国服官网卡库暂不可用（{err}）」，中文界面夹整句英文，warn 态结论条复述时还会上屏。前三种换成本地化短因；
- * 传输失败去掉前缀后按通用短因认（超时 / 网络不可达…），`HTTP 503` 这类短码原样；仍认不出的英文句子不上屏，
- * 换成通用说法。原文由调用方放进悬停。
- */
+/** 国服兜底失败的三种非传输形态（宿主 `CnCardsError` 的 Display 前缀）→ 本地化短因键 */
 const CN_FALLBACK_KINDS: readonly { readonly test: RegExp; readonly key: string }[] = [
   { test: /fallback paused/i, key: 'status.net.cnReason.paused' },
   { test: /api returned code/i, key: 'status.net.cnReason.api' },
@@ -80,6 +72,15 @@ const CN_FALLBACK_KINDS: readonly { readonly test: RegExp; readonly key: string 
 /** HTTP 状态短码（`HTTP 503`）：本身就是用户看得懂的短因 */
 const HTTP_SHORT_CODE = /^HTTP \d{3}$/;
 
+/**
+ * 国服官网卡库兜底失败（`hs.netHealth.cnFallbackError`）→ 网络行上可见的短因（IR2-E-35 残留，r8）。
+ *
+ * 来源是宿主 `hm_data::cards::cn_official::CnCardsError` 的英文 Display，只有四种形态：接口回错误码、
+ * 载荷不认识、熔断冷却中、传输失败（`cn cards request failed: <reqwest 原文 / HTTP 503>`）。此前原样填进
+ * 「国服官网卡库暂不可用（{err}）」，中文界面夹整句英文，warn 态结论条复述时还会上屏。前三种换成本地化短因；
+ * 传输失败去掉前缀后按通用短因认（超时 / 网络不可达…），`HTTP 503` 这类短码原样；仍认不出的英文句子不上屏，
+ * 换成通用说法。原文由调用方放进悬停。
+ */
 export function cnFallbackErrText(raw: string, t: Translate): string {
   const text = raw.trim();
   if (!text) return text;
