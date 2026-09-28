@@ -1992,7 +1992,8 @@ mod tests {
         );
     }
 
-    /// `import-opp-from-match` 的前半：失败信封与原 `reply::not_found()` 同字节。
+    /// `import-opp-from-match` 的前半：失败信封与原 `reply::not_found()` 同字节（`{"ok":false,"error":"notfound"}`，
+    /// 该字面量由 `reply::tests::shapes_match_ts_exactly` 锁住）。
     #[test]
     fn opp_deck_from_match_failures_are_notfound_envelopes() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -2002,34 +2003,51 @@ mod tests {
             let err = super::opp_deck_code_from_match(&s, k).expect_err("拼不出卡组码");
             assert_eq!(
                 wire_text(&err),
-                wire_text(&crate::ipc::reply::not_found()),
+                r#"{"ok":false,"error":"notfound"}"#,
                 "{k:?}：没有对手打出记录也是 notfound"
             );
         }
     }
 
-    /// 三条存盘命令的 `IpcSavedPath`：各分支与原 `reply::*` 同字节（成功不写 `error`，失败不写 `path`）。
+    /// 三条存盘命令的 `IpcSavedPath`：各分支与原 `reply::saved_path` / `canceled` / `write` / `bad_data` /
+    /// `not_found` / `err("error")` / `forbidden` 同字节（成功不写 `error`，失败不写 `path`），读回不变。
+    /// 期望字面量即 `reply::tests::shapes_match_ts_exactly` 锁住的那几条（这里不再引用 `reply::*`，
+    /// 便于合并后删掉不再有生产调用的旧构造器）。
     #[test]
-    fn saved_path_replies_match_the_legacy_helpers() {
-        use crate::ipc::reply;
+    fn saved_path_replies_keep_the_legacy_bytes() {
         let cases = [
             (
                 IpcSavedPath::saved("/tmp/a.csv"),
-                reply::saved_path("/tmp/a.csv"),
+                r#"{"ok":true,"path":"/tmp/a.csv"}"#,
             ),
-            (IpcSavedPath::failure("cancel"), reply::canceled()),
-            (IpcSavedPath::failure("write"), reply::write()),
-            (IpcSavedPath::failure("baddata"), reply::bad_data()),
-            (IpcSavedPath::failure("notfound"), reply::not_found()),
-            (IpcSavedPath::failure("error"), reply::err("error")),
+            (
+                IpcSavedPath::failure("cancel"),
+                r#"{"ok":false,"error":"cancel"}"#,
+            ),
+            (
+                IpcSavedPath::failure("write"),
+                r#"{"ok":false,"error":"write"}"#,
+            ),
+            (
+                IpcSavedPath::failure("baddata"),
+                r#"{"ok":false,"error":"baddata"}"#,
+            ),
+            (
+                IpcSavedPath::failure("notfound"),
+                r#"{"ok":false,"error":"notfound"}"#,
+            ),
+            (
+                IpcSavedPath::failure("error"),
+                r#"{"ok":false,"error":"error"}"#,
+            ),
             (
                 IpcSavedPath::from(hm_core::ipc::IpcResult::failure("forbidden")),
-                reply::forbidden(),
+                r#"{"ok":false,"error":"forbidden"}"#,
             ),
         ];
         for (typed, legacy) in cases {
-            assert_eq!(wire_text(&typed), wire_text(&legacy));
-            let back: IpcSavedPath = serde_json::from_value(legacy).expect("读回");
+            assert_eq!(wire_text(&typed), legacy);
+            let back: IpcSavedPath = serde_json::from_str(legacy).expect("读回");
             assert_eq!(back, typed);
         }
     }
@@ -2074,11 +2092,12 @@ mod tests {
             wire_text(&super::restore_backup_blocking(&empty, &ud)),
             wire_text(&json!({ "ok": false, "error": "empty" }))
         );
+        // 取消 / 越权：原 `reply::canceled()` / `forbidden()` 的字节
         assert_eq!(
             wire_text(&RestoreDataReply::from(hm_core::ipc::IpcResult::failure(
                 "cancel"
             ))),
-            wire_text(&crate::ipc::reply::canceled())
+            r#"{"ok":false,"error":"cancel"}"#
         );
     }
 
