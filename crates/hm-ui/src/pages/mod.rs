@@ -20,8 +20,7 @@ pub mod deck;
 )]
 pub mod share;
 
-pub use arena::ArenaPage;
-pub use deck::DeckPage;
+// 壳（w1-shell `app/shell.rs`）按全路径 `pages::deck::DeckPage` / `pages::arena::ArenaPage` 路由，这里不再重导出
 
 use leptos::prelude::*;
 use serde::Serialize;
