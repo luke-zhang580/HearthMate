@@ -38,8 +38,10 @@ const projectRoot = fileURLToPath(new URL('..', import.meta.url));
  * `FixedClock::advance` 只有本 crate 单测用，改 `#[cfg(test)]` → 48。另：wasm0b 合入后扫描曾把根工作区 `exclude`
  * 的 `crates/hm-ui`（WASM PoC，从不进门禁编译）当生产引用来源，它的私有 `fn advance` 让 `FixedClock::advance`
  * 看起来有生产引用（一度压出 47 / 48 的假数），现已排除（{@link isOutsideWorkspace}）。
+ *
+ * r8：w1-host 把 `arena_ref_klass` 接进生产（竞技场轮次行 refKlass）→ 47。
  */
-export const DEAD_PUB_FN_MAX = 48;
+export const DEAD_PUB_FN_MAX = 47;
 
 /** 定义方：这三个 crate 的生产 `pub fn`（hm-app 是二进制装配层，另有 rustc 的死代码告警兜着）。 */
 const DEF_CRATES = new Set(['hm-core', 'hm-data', 'hm-memory']);

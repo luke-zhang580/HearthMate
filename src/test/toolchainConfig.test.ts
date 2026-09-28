@@ -445,7 +445,8 @@ test('IR2-B-02：「生产走 A、单测护副本 B」的副本已删，计数�
  * 命令只许减少；已改为具名回包类型（`IpcReply<T>` / `ArchetypeRefreshReply` 等，`hm_core::ipc`）的不许回退。
  * 其余命令随 WASM 批 0（`hm-contract`）逐条类型化，每收一条就把下面的上限减一、名单加一。
  */
-const UNTYPED_COMMANDS_MAX = 59;
+// WASM 批 0 ①（r8 w0-typed-a / b）：64 条命令已全部类型化——上限归零，新命令一律具名回包类型
+const UNTYPED_COMMANDS_MAX = 0;
 const TYPED_COMMANDS = [
   'get_archetype_matrix',
   'get_deck_stats',
