@@ -1308,6 +1308,8 @@ pub struct ShellFrameInput {
     lang: String,
     /// 脱敏后的设置分片（按修订号记忆化：命中时只克隆 `Arc`）
     settings: (u64, std::sync::Arc<Value>),
+    /// 状态页健康汇总要读的设置开关（WASM 批 1，`AppState.status`）
+    status_flags: crate::status::StatusFlags,
 }
 
 impl ShellFrameInput {
@@ -1329,6 +1331,7 @@ impl ShellFrameInput {
             lang: c.i18n.lang().to_string(),
             // 下发的设置永远是脱敏副本（按修订号记忆化）
             settings: c.settings.redacted_shard(),
+            status_flags: crate::status::StatusFlags::from_settings(&c.settings),
         }
     }
 }
@@ -1389,6 +1392,8 @@ pub fn compose_frame(
     snapshot.matches_revision = data.matches_revision;
     snapshot.arena_revision = data.arena_revision;
     snapshot.lang = shell.lang;
+    // WASM 批 1：主窗壳的宿主 VM（健康汇总 / 竞技场上下文）与 `game.isArena`，读的都是本帧已叠好的字段
+    attach_shell_vm(&mut snapshot, shell.status_flags, data);
     // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_json` 跳过
     let hot_json = crate::state::hot_frame_json(&snapshot).unwrap_or_else(|e| {
         tracing::warn!("[broadcast] 热帧序列化失败：{e}");
@@ -1416,6 +1421,35 @@ pub fn compose_frame(
     );
     frame.cloud_keys = Some(cloud_keys);
     frame
+}
+
+/// 主窗壳的宿主 VM（WASM 批 1）：`status`（状态页健康汇总 + 竞技场上下文，[`crate::status`]）与
+/// `game.isArena`。纯计算：`hs` / `cardsDb` / `game` 取本帧快照，`cloud` 两项读云统计分片原值
+/// （TS 读 `state.cloud?.degraded` / `archetypesStale`，关着时分片是 `null`），「活动集里有竞技场局」
+/// 读锁外查表面的战绩投影。
+fn attach_shell_vm(
+    snapshot: &mut hm_core::types::AppState,
+    flags: crate::status::StatusFlags,
+    data: &DataPlane,
+) {
+    let cloud: &Value = &data.cloud.value;
+    let cloud_flag = |key: &str| cloud.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let is_arena = hm_core::game_type::is_arena_type(snapshot.game.game_type.as_deref());
+    snapshot.game.is_arena = is_arena.then_some(true);
+    let status = crate::status::status_vm(&crate::status::StatusInput {
+        hs: &snapshot.hs,
+        cards_db: &snapshot.cards_db,
+        game: &snapshot.game,
+        flags,
+        cloud_degraded: cloud_flag("degraded"),
+        archetypes_stale: cloud_flag("archetypesStale"),
+        has_arena_match: data
+            .lookups
+            .matches
+            .iter()
+            .any(|m| hm_core::game_type::is_arena_type(m.game_type.as_deref())),
+    });
+    snapshot.status = Some(status);
 }
 
 /// 把 [`StoreLookups`] 叠到对局态快照上（TS `buildState` 里读 store 的那几处）。
@@ -1447,6 +1481,8 @@ fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLooku
                 w: wl.w,
                 l: wl.l,
                 rate: wl.rate as f64,
+                // WASM 批 1：卡组页战绩胶囊的形状通道（TS `wrShapeClass(deck.record.rate)`）
+                rate_tone: Some(hm_data::matches::record::wr_tone(wl.rate as f64)),
             });
         }
     }
@@ -3589,6 +3625,8 @@ mod tests {
             (record.rate - 67.0).abs() < 1e-9,
             "胜率是 0–100 的整数百分比"
         );
+        // WASM 批 1：战绩胶囊的形状通道随行下发（67 ≥ 56 → 高），渲染层不再 wrShapeClass
+        assert_eq!(record.rate_tone, Some(hm_core::types::WrTone::High));
     }
 
     #[test]
@@ -4099,8 +4137,18 @@ mod tests {
             .collect();
         // 字典另走 `i18n` 事件（M-04），热帧里刻意不带
         want.remove("i18n");
+        // WASM 批 1：`status` 在契约里是可选字段（缺省值不写出，TS 旧用例的 AppState 夹具不必补它），
+        // 生产装配每帧恒给
+        want.insert("status".to_string());
         let got: BTreeSet<String> = s.keys().cloned().collect();
         assert_eq!(got, want, "顶层键集合必须与 AppState 契约一致");
+        let health = &s["status"]["health"];
+        assert_eq!(
+            health["groups"].as_array().map(Vec::len),
+            Some(4),
+            "健康汇总四组恒在：{health}"
+        );
+        assert!(health["pill"]["key"].is_string(), "{health}");
 
         // 数据面逐字段落位
         assert_eq!(s["cardsDb"]["count"], serde_json::json!(0));
@@ -4110,6 +4158,48 @@ mod tests {
         assert_eq!(s["metaStatsSample"], serde_json::json!(true));
         assert_eq!(s["matchesRevision"], serde_json::json!(7));
         assert_eq!(s["arenaRevision"], serde_json::json!(9));
+    }
+
+    /// WASM 批 1：`status` 与 `game.isArena` 由帧装配叠上、进热帧——健康汇总读本帧的 `hs`（测试上下文
+    /// 没有安装目录 → 安装目录 err，胶囊说「未找到炉石」），竞技场上下文与 `isArena` 读本帧对局类型；
+    /// 非竞技场局 `isArena` 缺省（只写 `Some(true)`）。
+    #[test]
+    fn frame_carries_status_vm_and_is_arena() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let data = DataPlane::default();
+        let engine = |game_type: &str| super::EngineFrameInput {
+            snapshot: hm_core::types::AppState {
+                game: hm_core::types::GameVM {
+                    game_type: Some(game_type.to_string()),
+                    ..hm_core::types::GameVM::default()
+                },
+                ..hm_core::types::AppState::default()
+            },
+            ..super::EngineFrameInput::default()
+        };
+        let hot = super::build_frame_with(&mut c, engine("GT_ARENA"), 1, &data).hot_map();
+        assert_eq!(hot["game"]["isArena"], serde_json::json!(true));
+        assert_eq!(hot["status"]["arenaContext"], serde_json::json!(true));
+        let health = &hot["status"]["health"];
+        assert_eq!(health["kind"], serde_json::json!("err"), "{health}");
+        assert_eq!(
+            health["firstErr"],
+            serde_json::json!("st-hspath"),
+            "{health}"
+        );
+        assert_eq!(
+            health["pill"]["key"],
+            serde_json::json!("status.health.err"),
+            "{health}"
+        );
+        let ranked = super::build_frame_with(&mut c, engine("GT_RANKED"), 2, &data).hot_map();
+        assert!(
+            ranked["game"].get("isArena").is_none(),
+            "{}",
+            ranked["game"]
+        );
+        assert_eq!(ranked["status"]["arenaContext"], serde_json::json!(false));
     }
 
     /// 分片键必须全部在（否则渲染层第一帧拿不到 settings / metaStats）。

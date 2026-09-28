@@ -634,6 +634,10 @@ pub struct DeckStats {
     pub by_opp: IndexMap<String, MatchSummaryBucket>,
     /// 命中记录里有多少是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配。
     pub by_name_count: i64,
+    /// `byOpp` 的展示行（WASM 批 1，卡组页「本套对阵」分桶条）：按局数降序，胜率 / 色阶 / 低样本已算好。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub by_opp_rows: Option<Vec<crate::types::WlBarRowVM>>,
 }
 
 /// `get-deck-stats` 成功：`{ ok: true, error: null, stats }`（失败走 [`IpcReply::Failed`]：`baddata` / `forbidden`）。
@@ -675,6 +679,9 @@ pub struct ArenaRefCard {
     pub cost: f64,
     pub klass: String,
     pub wr: f64,
+    /// `wr` 的色阶（WASM 批 1，参考榜的胜率胶囊）；宿主恒给
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wr_tone: Option<crate::types::WrTone>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pick_rate: Option<f64>,
     /// `wr` 来自 `deckWr` 还是 `drawnWr`（deck 优先）：`deck` / `drawn`。
@@ -777,6 +784,37 @@ pub struct ArenaRunRow {
     /// 当前三选一评分（仅进行中且内存读到候选）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offer: Option<crate::types::ArenaOfferVM>,
+    // ── WASM 批 1（ir2/raw/C.md §5.1）：竞技场页此前在渲染层现算的口径，宿主算好随行下发 ──
+    /// W-L 胶囊判色（D-15）：普通满 5 胜 / 地下 ≥7 胜为 `ok`，已结束且普通 ≤1 胜 / 地下 ≤3 胜为 `err`，
+    /// 其余不上色（缺省）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<ArenaRecordTone>,
+    /// 已选牌法力曲线：8 档（0–6 各一档、7+ 一档），按本行 `picks` 的费用分桶；宿主恒给
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curve: Option<Vec<i64>>,
+    /// 标题「选牌 N 张」/「已选 N 张」的张数 = 牌表行数 = `picks` 张数（有权威牌集时含按份数并入的备牌区复制，
+    /// NEW-core-data-03）；宿主恒给
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_count: Option<i64>,
+    /// 参考副标题的职业：`refCards` 里第一张非中立牌的职业；全中立或没有参考榜时缺省
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ref_klass: Option<String>,
+    /// 在「高胜场次」列表里的名次（0 起；胜场降序、同胜场套分降序、再同按本列表顺序）；
+    /// 门槛与赛季摘要 `highWins` 相同（普通满 5 胜 / 地下 10 胜以上），未入选时缺省
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub high_win_rank: Option<i64>,
+}
+
+/// 竞技场轮次 W-L 胶囊的判色（[`ArenaRunRow::tone`]，WASM 批 1）：线上字面量即渲染层 `.pill` 的类名。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum ArenaRecordTone {
+    /// 好成绩（普通满 5 胜 / 地下 ≥7 胜回本）
+    #[serde(rename = "ok")]
+    Good,
+    /// 已结束的差成绩（普通 ≤1 胜 / 地下 ≤3 胜）
+    #[serde(rename = "err")]
+    Bad,
 }
 
 #[cfg(test)]
@@ -804,6 +842,7 @@ mod r7_infra_tests {
             rate: 100,
             by_opp: IndexMap::new(),
             by_name_count: 0,
+            by_opp_rows: None,
         };
         let ok: IpcReply<DeckStatsReply> = IpcReply::Data(DeckStatsReply::of(stats));
         let v = serde_json::to_value(&ok).expect("序列化");

@@ -12,6 +12,7 @@
 //! | [`pending`] | 落库失败的受控重试队列与退出前 spill |
 //! | [`insights`] | 战绩的二次统计：留牌统计（WP-4B，F1-02） |
 //! | [`snippet`] | 每局 Power.log 片段的截取、压缩存取与保留上限（WP-4E，新文件 `replays/`） |
+//! | [`view`] | 摘要的展示投影（WASM 批 1）：分桶条行、战棋名次指标、分享图数字 |
 //!
 //! # 卡组码 → 牌表指纹
 //!
@@ -30,6 +31,7 @@ pub mod pending;
 pub mod record;
 pub mod snippet;
 pub mod store;
+pub mod view;
 
 pub use archive::{
     append_match_archive, archive_index_from, decode_archive_index, match_archive_index_path,

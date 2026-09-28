@@ -1350,6 +1350,9 @@ impl MatchStore {
                 MatchSummaryScope::Active
             }),
             mulligan: None,
+            // 分享图数字由 `get-match-summary` 命令从本摘要派生后附上（`super::view::match_share_card`），
+            // 摘要本体不带（金标同口径）
+            share_card: None,
         };
         // WP-4B（F1-02）：留牌统计与其余汇总同一遍筛选
         let mut mulligan_scope: Vec<&MatchRecord> = Vec::new();
@@ -1586,6 +1589,8 @@ impl MatchStore {
             by_opp,
             by_name_count,
         } = agg;
+        // WASM 批 1：卡组页「本套对阵」分桶条的展示行（TS `renderBarSummary`：局数降序 + 胜率 / 色阶 / 低样本）
+        let by_opp_rows = Some(super::view::wl_bar_rows_by_total(&by_opp));
         let out = DeckStats {
             scope: "active".to_string(),
             active_limit: MATCH_ACTIVE_RECORDS_MAX as i64,
@@ -1597,6 +1602,7 @@ impl MatchStore {
             rate: match_rate_from_wl(bucket.w, bucket.l),
             by_opp,
             by_name_count,
+            by_opp_rows,
         };
         if self.deck_stats_cache.len() >= DECK_STATS_CACHE_MAX {
             self.deck_stats_cache.shift_remove_index(0);
@@ -3051,6 +3057,18 @@ mod tests {
             (1, 1, 2, 0)
         );
         assert_eq!(all[0].by_opp.get("MAGE").map(|b| b.total), Some(2));
+        // WASM 批 1：本套对阵的展示行随战绩下发（1 胜 1 负 → 50%、中档、2 局样本少）
+        let rows = all[0].by_opp_rows.as_deref().unwrap_or_default();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(
+            (
+                rows[0].key.as_str(),
+                rows[0].rate,
+                rows[0].rate_tone,
+                rows[0].low_sample
+            ),
+            ("MAGE", 50, hm_core::types::WrTone::Mid, true)
+        );
         // 同名换了牌表：按名字并进来，计入 by_name_count
         let mut renamed = rec_json(10_000);
         renamed["deckCode"] = json!("CODE_OTHER");

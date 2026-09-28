@@ -569,6 +569,9 @@ pub fn score_arena_offer(input: &ScoreArenaOfferInput<'_>) -> Vec<ArenaOfferCard
         };
         if let Some((wr, wr_kind, n)) = wr_row(st, OVERLAY_WR_MIN_N) {
             row.wr = Some(wr);
+            // WASM 批 1：色阶随行下发（选牌格 / 候选行的 pct 类名与形状），渲染层不再比阈值；
+            // `wr_row` 只放行有限值，与 TS `p.wr != null && Number.isFinite(p.wr)` 同一道门
+            row.wr_tone = Some(crate::matches::record::wr_tone(wr));
             row.wr_kind = Some(wr_kind);
             row.n = Some(n as i64);
             row.wr_lower_bound = Some(wilson_lower_bound(wr, n, WILSON_Z95));

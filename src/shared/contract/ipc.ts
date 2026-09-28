@@ -2,7 +2,7 @@
 // 重新生成：HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract（生成物与提交内容不一致时该测试失败）。
 // IPC 返回形状（宿主自己拼的那些；返回裸契约类型的命令直接用上面各模块的类型）
 
-import type { ArenaDeckEntry, ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaStatContext, ArenaStatsMode, MatchRecord, MatchSide, MatchSummaryBucket } from './records.js';
+import type { ArenaDeckEntry, ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaStatContext, ArenaStatsMode, MatchRecord, MatchSide, MatchSummaryBucket, WlBarRowVM, WrTone } from './records.js';
 
 export type IpcResult = { ok: boolean, error: string | null, };
 
@@ -417,7 +417,11 @@ byOpp: Record<string, MatchSummaryBucket>,
 /**
  * 命中记录里有多少是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配。
  */
-byNameCount: number, };
+byNameCount: number, 
+/**
+ * `byOpp` 的展示行（WASM 批 1，卡组页「本套对阵」分桶条）：按局数降序，胜率 / 色阶 / 低样本已算好。
+ */
+byOppRows?: Array<WlBarRowVM>, };
 
 export type DeckStatsReply = { 
 /**
@@ -429,7 +433,11 @@ ok: true,
  */
 error: null, stats: DeckStats, };
 
-export type ArenaRefCard = { cardId: string, name: string, cost: number, klass: string, wr: number, pickRate?: number, 
+export type ArenaRefCard = { cardId: string, name: string, cost: number, klass: string, wr: number, 
+/**
+ * `wr` 的色阶（WASM 批 1，参考榜的胜率胶囊）；宿主恒给
+ */
+wrTone?: WrTone, pickRate?: number, 
 /**
  * `wr` 来自 `deckWr` 还是 `drawnWr`（deck 优先）：`deck` / `drawn`。
  */
@@ -456,6 +464,8 @@ name: string, cost: number, count: number,
  * 「组卡时并入牌库」类（指挥官贝阿特丽克丝）每张并入的份数（已按份数并进本行 `picks`，只供写出处说明）；其余类型缺省
  */
 mergeCopies?: number, };
+
+export type ArenaRecordTone = "ok" | "err";
 
 export type ArenaRunRow = { id: string, 
 /**
@@ -517,7 +527,30 @@ sideboards?: Array<ArenaRunSideboardRow>,
 /**
  * 当前三选一评分（仅进行中且内存读到候选）
  */
-offer?: ArenaOfferVM, };
+offer?: ArenaOfferVM, 
+/**
+ * W-L 胶囊判色（D-15）：普通满 5 胜 / 地下 ≥7 胜为 `ok`，已结束且普通 ≤1 胜 / 地下 ≤3 胜为 `err`，
+ * 其余不上色（缺省）
+ */
+tone?: ArenaRecordTone, 
+/**
+ * 已选牌法力曲线：8 档（0–6 各一档、7+ 一档），按本行 `picks` 的费用分桶；宿主恒给
+ */
+curve?: Array<number>, 
+/**
+ * 标题「选牌 N 张」/「已选 N 张」的张数 = 牌表行数 = `picks` 张数（有权威牌集时含按份数并入的备牌区复制，
+ * NEW-core-data-03）；宿主恒给
+ */
+displayCount?: number, 
+/**
+ * 参考副标题的职业：`refCards` 里第一张非中立牌的职业；全中立或没有参考榜时缺省
+ */
+refKlass?: string, 
+/**
+ * 在「高胜场次」列表里的名次（0 起；胜场降序、同胜场套分降序、再同按本列表顺序）；
+ * 门槛与赛季摘要 `highWins` 相同（普通满 5 胜 / 地下 10 胜以上），未入选时缺省
+ */
+highWinRank?: number, };
 
 export type EncodeDeckReply = { ok: boolean, error: string | null, 
 /**

@@ -309,6 +309,11 @@ roundtrip_default!(
     MatchBgCombatMinion,
     MatchPlayedCard,
     MatchRecord,
+    // WASM 批 1：分享图数字 / 分桶条行
+    BgPlaceHeadlineVM,
+    MatchShareBgHeroVM,
+    MatchShareCardVM,
+    WlBarRowVM,
     MatchSummary,
     MatchSummaryBg,
     MatchSummaryBgHero,
@@ -341,6 +346,12 @@ roundtrip_default!(
     SessionRecapVM,
     SideboardGroupVM,
     SpellSchoolCountVM,
+    // WASM 批 1：主窗壳的宿主 VM
+    StatusGroupHealthVM,
+    StatusHealthRowVM,
+    StatusHealthVM,
+    StatusPillVM,
+    StatusVM,
     StoreIssue,
     StreakVM,
 );
@@ -574,6 +585,37 @@ fn literal_enums_roundtrip_every_value() {
         &["active", "all"],
     );
     check(&[ArenaWrKind::Deck, ArenaWrKind::Drawn], &["deck", "drawn"]);
+    // WASM 批 1：胜率色阶（字面量即渲染层 CSS 类名）
+    check(
+        &[WrTone::High, WrTone::Mid, WrTone::Low],
+        &["wr-high", "wr-mid", "wr-low"],
+    );
+    // WASM 批 1：状态页分组 / 行档位 / 汇总档位
+    check(
+        &[
+            StatusGroup::Game,
+            StatusGroup::Data,
+            StatusGroup::Integrations,
+            StatusGroup::System,
+        ],
+        &["game", "data", "integrations", "system"],
+    );
+    check(
+        &[
+            StatusRowKind::Err,
+            StatusRowKind::Warn,
+            StatusRowKind::Unknown,
+        ],
+        &["err", "warn", "unknown"],
+    );
+    check(
+        &[
+            StatusHealthKind::Ok,
+            StatusHealthKind::Warn,
+            StatusHealthKind::Err,
+        ],
+        &["ok", "warn", "err"],
+    );
     check(&[ArenaOfferSource::Memory], &["memory"]);
     check(
         &[ArenaStatsMode::Normal, ArenaStatsMode::Underground],

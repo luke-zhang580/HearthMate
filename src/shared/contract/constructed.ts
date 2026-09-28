@@ -499,7 +499,12 @@ matchStartedAt?: number,
  * TS 声明是字面量类型 `true`（不是 `boolean`）——Rust 没有字面量类型，
  * 用 `Option<bool>` 表达「缺省 / true」，写入方只许写 `Some(true)`。
  */
-playTimelineTruncated?: boolean, };
+playTimelineTruncated?: boolean, 
+/**
+ * 当前是竞技场局（`GT_ARENA` / `GT_UNDERGROUND_ARENA`，WASM 批 1；渲染层 `isArenaGameType` 的宿主版，
+ * 卡组名为空时按它回退到 `gt.<gameType>`）。帧装配时由 `hm-app` 叠上，只写 `Some(true)`，否则缺省
+ */
+isArena?: boolean, };
 
 export type DiscoverCardVM = { cardId: string, name: string, cost: number, 
 /**

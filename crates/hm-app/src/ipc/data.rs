@@ -205,10 +205,12 @@ fn get_match_summary_blocking(
     }
     let f = filter_of(&validate::parse_match_filter(query.as_ref()));
     let include_archived = validate::parse_include_archived(query.as_ref());
-    IpcReply::Data(
-        ctx.stores()
-            .with_matches(|m| m.summary(Some(&f), include_archived)),
-    )
+    let mut summary = ctx
+        .stores()
+        .with_matches(|m| m.summary(Some(&f), include_archived));
+    // WASM 批 1：分享图要画的数字由宿主从同一份摘要派生（摘要本体 / 金标不带，只在回包上附）
+    summary.share_card = Some(hm_data::matches::view::match_share_card(&summary));
+    IpcReply::Data(summary)
 }
 
 /// 通道 `get-archive-summary`（**裸 [`hm_core::ipc::ArchiveSummaryReply`]**，无信封）：战绩页「归档概览」

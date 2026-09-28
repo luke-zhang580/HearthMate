@@ -126,6 +126,8 @@ pub mod settings;
 pub mod skin_presets;
 pub mod smoke;
 pub mod state;
+/// 主窗壳的宿主 VM（`AppState.status`，WASM 批 1）：状态页健康汇总（不再扫 DOM）与竞技场上下文。
+pub mod status;
 /// 数据层装配与编排：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / 云统计 / 卡图缓存，
 /// 以及给引擎的落库链与竞技场事件入口。本体在 `src/stores.rs`。
 pub mod stores;

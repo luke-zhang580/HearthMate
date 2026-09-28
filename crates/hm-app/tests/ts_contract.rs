@@ -238,6 +238,15 @@ fn modules() -> Vec<Module> {
                 CloudArenaClassRow,
                 CloudArenaClassesVM,
                 CloudVM,
+                // WASM 批 1：主窗壳的宿主 VM（AppState.status：健康汇总 / 竞技场上下文）
+                StatusGroup,
+                StatusRowKind,
+                StatusHealthKind,
+                StatusHealthRowVM,
+                StatusGroupHealthVM,
+                StatusPillVM,
+                StatusHealthVM,
+                StatusVM,
                 AppState,
             ],
         },
@@ -301,9 +310,16 @@ fn modules() -> Vec<Module> {
                 MulliganCardStat,
                 MulliganGroupStat,
                 MulliganSummary,
+                // WASM 批 1：分桶条行与分享图数字（宿主从摘要派生）
+                WlBarRowVM,
+                BgPlaceHeadlineVM,
+                MatchShareBgHeroVM,
+                MatchShareCardVM,
                 MatchSummary,
                 SavedDeck,
                 ArenaWrKind,
+                // WASM 批 1：胜率色阶（选牌 / 参考榜 / 梯队 / 卡组战绩 / 战绩分桶条共用）
+                WrTone,
                 ArenaOfferCard,
                 ArenaOfferSource,
                 ArenaStatsMode,
@@ -368,6 +384,8 @@ fn modules() -> Vec<Module> {
                 DeckStatsReply,
                 ArenaRefCard,
                 ArenaRunSideboardRow,
+                // WASM 批 1：轮次行 W-L 判色（ArenaRunRow.tone）
+                ArenaRecordTone,
                 ArenaRunRow,
                 // w0-typed-a（WASM 批 0 ①）：ipc/{data,deck,cards,replay}.rs 其余命令的回包——组卡器
                 // 编解码、竞技场改模式、备份 / 恢复 / 清除 / 诊断包、回放与环境卡组的成功形状

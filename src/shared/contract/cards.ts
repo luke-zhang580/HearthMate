@@ -2,6 +2,8 @@
 // 重新生成：HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract（生成物与提交内容不一致时该测试失败）。
 // 卡牌与我方卡组：记牌器、手牌、卡组分析、卡面详情与动态关联
 
+import type { WrTone } from './records.js';
+
 export type CardVM = { cardId: string, dbfId?: number, name: string, cost: number, rarity?: string, initial: number, remaining: number, 
 /**
  * 品质：1 金色 / 2 钻石 / 3 异画（无则普通）
@@ -54,7 +56,11 @@ export type DeckRecord = { w: number, l: number,
 /**
  * 胜率百分数 0–100（TS `matchRateFromWl` 就是 `round(w / decided * 100)`）
  */
-rate: number, };
+rate: number, 
+/**
+ * `rate` 的色阶（WASM 批 1，卡组页战绩胶囊的形状通道）；宿主恒给
+ */
+rateTone?: WrTone, };
 
 export type DeckVM = { name: string, source: DeckSource, code?: string, totalRemaining: number, handSize: number, cards: Array<CardVM>, createdCards: Array<CreatedCardVM>, 
 /**

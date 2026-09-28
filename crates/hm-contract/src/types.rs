@@ -180,6 +180,9 @@ contract! {
         pub l: i64,
         /// 胜率百分数 0–100（TS `matchRateFromWl` 就是 `round(w / decided * 100)`）
         pub rate: f64,
+        /// `rate` 的色阶（WASM 批 1，卡组页战绩胶囊的形状通道）；宿主恒给
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub rate_tone: Option<WrTone>,
     }
 }
 
@@ -1835,6 +1838,10 @@ contract! {
         /// 用 `Option<bool>` 表达「缺省 / true」，写入方只许写 `Some(true)`。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub play_timeline_truncated: Option<bool>,
+        /// 当前是竞技场局（`GT_ARENA` / `GT_UNDERGROUND_ARENA`，WASM 批 1；渲染层 `isArenaGameType` 的宿主版，
+        /// 卡组名为空时按它回退到 `gt.<gameType>`）。帧装配时由 `hm-app` 叠上，只写 `Some(true)`，否则缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub is_arena: Option<bool>,
     }
 }
 
@@ -3604,6 +3611,81 @@ pub enum MatchSummaryScope {
     All,
 }
 
+/* ───────────── WASM 批 1：分桶条与分享图的展示投影（宿主从摘要派生） ───────────── */
+
+contract! {
+    /// 胜负分桶条的一行（WASM 批 1；TS `appMatches/charts.ts` 的 `renderBarSummary` / `appendBarRow`）：
+    /// 胜率、色阶、低样本标记由宿主算好，行序即展示顺序。
+    pub struct WlBarRowVM {
+        /// 桶键（对手职业 / 我方职业 / 月份 `YYYY-MM`；`_` = 未知）
+        pub key: String,
+        pub w: i64,
+        pub l: i64,
+        pub tied: i64,
+        pub total: i64,
+        /// 胜率百分数 0–100（平局不进分母，无胜负记 0）
+        pub rate: i64,
+        /// `rate` 的色阶（条的颜色与形状通道）
+        pub rate_tone: WrTone,
+        /// 样本少（0 < total < 200）：悬停说明补「样本少」一行
+        pub low_sample: bool,
+    }
+}
+
+contract! {
+    /// 战棋名次指标（TS `src/shared/matchInsights.ts` 的 `bgPlaceHeadline`）：单人桶有名次时取单人，
+    /// 否则取 Duo 桶。
+    pub struct BgPlaceHeadlineVM {
+        /// 场均名次
+        pub avg: f64,
+        /// 单人前四率 / Duo 前二率，0–100 整数
+        pub rate: i64,
+        /// 有名次的局数
+        pub n: i64,
+        pub duo: bool,
+    }
+}
+
+contract! {
+    /// 分享图下半幅（只有战棋局时）的一行英雄（TS `appMatches/share.ts` 的 `drawBgLowerHalf`）。
+    pub struct MatchShareBgHeroVM {
+        pub name: String,
+        pub games: i64,
+        /// 场均名次
+        pub avg: f64,
+        /// 前四率（Duo 前二率），0–100 整数
+        pub rate: i64,
+        /// 过半（≥50）画绿条，否则红条（分享图这一栏不设中档）
+        pub good: bool,
+    }
+}
+
+contract! {
+    /// 分享图（M-10，TS `appMatches/share.ts` 的 `buildShareImageDataUrl`）要画的数字，WASM 批 1 起由宿主
+    /// 从同一份摘要派生；渲染层只管绘制、日期格式与取词。
+    pub struct MatchShareCardVM {
+        /// 非战棋胜率 0–100（平局不进分母，无胜负记 0）
+        pub rate: i64,
+        /// 战棋局数（单人 + Duo）
+        pub bg_games: i64,
+        /// 只有战棋局（非战棋 0 局且战棋有局）：两块大数写「—」，下半幅换成战棋内容
+        pub bg_only: bool,
+        /// 战棋名次指标；单人、Duo 都没有名次时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_head: Option<BgPlaceHeadlineVM>,
+        /// 分职业前 5（按局数降序，同局数保持摘要顺序）
+        pub classes: Vec<WlBarRowVM>,
+        /// 最近 8 个月（月份升序）
+        pub months: Vec<WlBarRowVM>,
+        /// 只有战棋局时：英雄按局数前 5（只算有名次的英雄，桶随 `bgHead.duo` 取 Duo 或单人）；否则为空
+        pub bg_heroes: Vec<MatchShareBgHeroVM>,
+        /// 只有战棋局时：名次墙（单人 8 档 / Duo 4 档，缺档补 0）；否则为空
+        pub bg_places: Vec<i64>,
+        /// 名次墙的胜线（单人前四 = 4 / Duo 前二 = 2）：名次大于它的柱子画红
+        pub bg_win_cut: i64,
+    }
+}
+
 contract! {
     /// 战绩汇总（`get-match-summary` IPC）。
     ///
@@ -3646,6 +3728,10 @@ contract! {
         /// WP-4B（F1-02）：留牌统计（卡组 × 对阵职业）；筛选范围内没有带调度记录的对局时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub mulligan: Option<MulliganSummary>,
+        /// 分享图要画的数字（WASM 批 1）：`get-match-summary` 回包由宿主从本摘要派生附上；
+        /// 存储层的摘要本体（与金标）不带
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub share_card: Option<MatchShareCardVM>,
     }
 }
 
@@ -3797,6 +3883,22 @@ pub enum ArenaWrKind {
     Drawn,
 }
 
+/// 胜率色阶（WASM 批 1）：≥56 高 / ≥45 中 / 其余低，口径同 `src/shared/arena.ts` 的 `arenaOfferWrTone`
+/// （渲染层 `wrTone`）。线上字面量就是渲染层的 CSS 类名；形状通道一一对应（高 `good` / 中 `neutral` /
+/// 低 `bad`，即 `wrShapeClass`）。宿主由 `hm_data::matches::record::wr_tone` 算好随 VM 下发，
+/// 渲染层不再自己比阈值。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum WrTone {
+    #[serde(rename = "wr-high")]
+    High,
+    #[default]
+    #[serde(rename = "wr-mid")]
+    Mid,
+    #[serde(rename = "wr-low")]
+    Low,
+}
+
 contract! {
     /// 竞技场三选一里的一张候选牌。
     ///
@@ -3809,6 +3911,9 @@ contract! {
         pub wr: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub wr_kind: Option<ArenaWrKind>,
+        /// `wr` 的色阶（WASM 批 1）；`wr` 缺省时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub wr_tone: Option<WrTone>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub n: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -4283,6 +4388,9 @@ contract! {
         pub wins: i64,
         /// 胜率 0–100
         pub wr: f64,
+        /// `wr` 的色阶（WASM 批 1，职业梯队的胜率与细条）；宿主恒给
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub wr_tone: Option<WrTone>,
     }
 }
 
@@ -4315,6 +4423,125 @@ contract! {
         pub constructed: Option<CloudConstructedVM>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub arena_classes: Option<CloudArenaClassesVM>,
+    }
+}
+
+/* ═════════════════════════ 主窗壳 / 状态页健康汇总（WASM 批 1） ═════════════════════════ */
+
+/// 状态页分组（`#tab-status .st-group[data-group]`，页面顺序即枚举顺序）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum StatusGroup {
+    /// 游戏（安装目录 / 日志目录 / 进程 / 场景 / 日志配置 / 悬浮层开关）
+    #[default]
+    #[serde(rename = "game")]
+    Game,
+    /// 数据（卡库 / 更新 / 存档 / 落库队列 / 常驻循环 / 网络 / 追赶 / 摄入 / 本地玩家 / 恢复 / 原型库）
+    #[serde(rename = "data")]
+    Data,
+    /// 集成（OBS / Twitch / 浏览器源 / 云统计 / 内存侧车 / 跟窗）
+    #[serde(rename = "integrations")]
+    Integrations,
+    /// 系统（热键 / 开机自启）
+    #[serde(rename = "system")]
+    System,
+}
+
+/// 计入健康汇总的状态行档位（六态里只有这三态计入；`ok` / `info` / `sample` 行不下发）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum StatusRowKind {
+    #[default]
+    #[serde(rename = "err")]
+    Err,
+    #[serde(rename = "warn")]
+    Warn,
+    /// 与 warn 同档计入「待处理」（IR-E-12）
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+
+/// 健康汇总档位（同 `app.ts` 的 `healthKind`：有 err 即 err，有 warn / unknown 即 warn，否则 ok）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum StatusHealthKind {
+    #[default]
+    #[serde(rename = "ok")]
+    Ok,
+    #[serde(rename = "warn")]
+    Warn,
+    #[serde(rename = "err")]
+    Err,
+}
+
+contract! {
+    /// 一条计入健康汇总的状态行（`StatusHealthVM.rows` 的元素）。
+    pub struct StatusHealthRowVM {
+        /// 行 id：状态页该行 `.v` 的元素 id（如 `st-hspath`）
+        pub id: String,
+        pub group: StatusGroup,
+        pub kind: StatusRowKind,
+    }
+}
+
+contract! {
+    /// 状态页一组的计数（组标题 `.normal` 的文案输入，`app.ts` 的 `groupAttentionText`）。
+    pub struct StatusGroupHealthVM {
+        pub group: StatusGroup,
+        /// 本组 err 行数
+        pub err: i64,
+        /// 本组 warn + unknown 行数
+        pub pending: i64,
+    }
+}
+
+contract! {
+    /// 侧栏健康胶囊的文案（`app.ts` 的 `syncSidebarHealth` / `pillErrText`）：`plural` 为真时按 `n`
+    /// 取复数变体（`fmtPlural(key, n)`），否则 `n` 有值时 `fmt(key, { n })`、缺省时 `t(key)`。
+    pub struct StatusPillVM {
+        /// 文案键：`status.health.ok` / `status.health.pending` / `status.health.errors` / `status.health.err`
+        pub key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub n: Option<i64>,
+        pub plural: bool,
+    }
+}
+
+contract! {
+    /// 状态页健康汇总（`StatusVM.health`，WASM 批 1）。此前由 `app.ts` 的 `summarizeStatusRows` 扫描
+    /// 状态页 DOM 上 `.kv` 的 `err` / `warn` / `unknown` 类名得出；现在宿主按同一套行级判定
+    /// （`hm-app` 的 `status` 模块，逐行对照 `renderStatus`）算好下发。
+    pub struct StatusHealthVM {
+        pub kind: StatusHealthKind,
+        pub err: i64,
+        pub warn: i64,
+        pub unknown: i64,
+        /// 计入的行（err / warn / unknown），页面顺序
+        pub rows: Vec<StatusHealthRowVM>,
+        /// 四组各自的计数（页面顺序，恒四项）
+        pub groups: Vec<StatusGroupHealthVM>,
+        /// 结论条 / 侧栏胶囊复述的 err 行 id：安装目录 → 跟窗 → 日志配置 → 存档，其余按页面顺序（F2-03）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub first_err: Option<String>,
+        /// 第一条 warn 行 id（IR2-E-18）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub first_warn: Option<String>,
+        /// 第一条 unknown 行 id（IR-E-12）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub first_unknown: Option<String>,
+        /// 侧栏健康胶囊文案（首启旅程未完成时胶囊让位给就绪进度，由渲染层按 `settings.onboardingDone` 显隐）
+        pub pill: StatusPillVM,
+    }
+}
+
+contract! {
+    /// 主窗壳的宿主 VM（`AppState.status`，WASM 批 1；台账 `ir2/raw/C.md` §1.1 M-00）。
+    pub struct StatusVM {
+        pub health: StatusHealthVM,
+        /// 「这个人玩竞技场」的现成信号（`app.ts` 的 `hasArenaContext`，普通模式下竞技场页签的显隐依据）：
+        /// 全量轮次数 / 本赛季轮次数 / 三选一评分 / SetDraftMode / 侧车候选 / 当前是竞技场局 /
+        /// 活动集战绩里有竞技场局，任一即真。「一经出现本次会话不再隐藏」的粘滞由渲染层保留
+        pub arena_context: bool,
     }
 }
 
@@ -4372,6 +4599,9 @@ contract! {
         /// Firestone 公开云端统计摘要；未启用或无数据时为 null
         #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub cloud: Option<CloudVM>,
+        /// 主窗壳的宿主 VM（WASM 批 1：健康汇总 / 竞技场上下文）；宿主每帧恒给，热帧里（不是分片）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub status: Option<StatusVM>,
     }
 }
 
