@@ -21,11 +21,116 @@ use leptos::either::Either;
 use leptos::prelude::*;
 use wasm_bindgen::JsValue;
 
+use hm_contract::types::{CardVM, DeckRecord};
+use serde::{Deserialize, Serialize};
+
 use crate::boot::{self, Mode, Params, Ready};
 use crate::bridge;
-use crate::contract::{AppStateLite, CardVM, DeckRecord, OverlaySettings, StateShardLite};
 use crate::i18n::{I18n, Tr};
 use crate::perf::{self, FrameHooks};
+
+/* ───────────────────────── 帧形状（PoC 专用的宽松子集） ───────────────────────── */
+//
+// 卡牌 / 战绩直接用契约类型（`hm_contract::types::{CardVM, DeckRecord}`，字段与 serde 口径同宿主）。
+// 帧外壳不能直接用 `hm_contract::types::AppState`：契约类型的字段全部必填，而 PoC 的样例帧
+// （`fixtures/deck-frame.json`）与宿主热帧（不带低频分片 `settings`）都只是子集，`mode=json` 的每帧
+// 反序列化成本也要与 r7-wasm0b 的实测口径一致。所以这里保留 PoC 自己的宽松镜像（缺字段取缺省）；
+// 批 4 正式实现改走 `state.rs` 的合帧器 + `AppState`（主窗已经这么做）。
+
+/// 我方卡组面板（`DeckVM` 的子集）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct DeckLite {
+    name: String,
+    total_remaining: i64,
+    hand_size: i64,
+    cards: Vec<CardVM>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    record: Option<DeckRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_tainted: Option<bool>,
+}
+
+/// 对局信息（`GameVM` 的子集；`coinPlay` 按线上字面量读）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct GameLite {
+    in_game: bool,
+    turn: i64,
+    my_turn: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    game_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    my_class: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coin_play: Option<String>,
+}
+
+/// 面板尺寸（`OverlaySize`；`h <= 0` 表示自动高度）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct OverlaySizeLite {
+    w: f64,
+    h: f64,
+}
+
+impl Default for OverlaySizeLite {
+    fn default() -> Self {
+        Self { w: 280.0, h: -1.0 }
+    }
+}
+
+/// 悬浮层用到的设置子集（`AppSettings`；缺省值照抄宿主出厂值）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct OverlaySettings {
+    overlay_opacity: f64,
+    overlay_font_scale: f64,
+    overlay_scale: f64,
+    click_through_locked: bool,
+    overlay_show_drawn: bool,
+    overlay_draw_odds: bool,
+    overlay_size_deck: OverlaySizeLite,
+}
+
+impl Default for OverlaySettings {
+    fn default() -> Self {
+        Self {
+            overlay_opacity: 0.94,
+            overlay_font_scale: 1.0,
+            overlay_scale: 1.0,
+            click_through_locked: false,
+            overlay_show_drawn: true,
+            overlay_draw_odds: true,
+            overlay_size_deck: OverlaySizeLite::default(),
+        }
+    }
+}
+
+/// 宿主整帧（`AppState` 的子集）。`i18n` 只在 `get-state` 回包里是整字典（热帧不带，M-04）；
+/// `settings` 是低频分片，热帧里没有它，缺省时沿用上一份（新值从 `state-shard` 来）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct AppStateLite {
+    seq: i64,
+    lang: String,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    i18n: HashMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings: Option<OverlaySettings>,
+    game: GameLite,
+    deck: Option<DeckLite>,
+}
+
+/// `state-shard` 事件载荷（PoC 只关心 `settings`）。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct StateShardLite {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings: Option<OverlaySettings>,
+}
 
 /* ───────────────────────── 纯函数（与 TS 同口径） ───────────────────────── */
 
