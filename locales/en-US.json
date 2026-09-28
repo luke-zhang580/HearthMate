@@ -1847,5 +1847,9 @@
   "arena.ref.autoModeNote": "Showing regular Arena stats; corrected automatically after the first game",
   "waiting.noDeckState": "Match in progress — the deck panel is empty for now",
   "waiting.noDeckCoachLib": "Use the toolbar’s “Deck” to switch to a saved deck, or paste a deck code in the main window",
-  "settings.uiModeHintMore": "Shows every setting and unlocks the deck library, deck builder, counters, streamer tools and skin customization. Switching also turns overlay modules on or off and adjusts how counters are shown; use Restore previous settings below to bring back the values the switch changed."
+  "settings.uiModeHintMore": "Shows every setting and unlocks the deck library, deck builder, counters, streamer tools and skin customization. Switching also turns overlay modules on or off and adjusts how counters are shown; use Restore previous settings below to bring back the values the switch changed.",
+  "status.net.cnReason.paused": "paused after repeated failures",
+  "status.net.cnReason.api": "the official site returned an error",
+  "status.net.cnReason.payload": "the official site’s data format changed",
+  "status.restoreFailedWhy": "Restore failed: {err}"
 }

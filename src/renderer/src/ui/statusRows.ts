@@ -6,6 +6,7 @@
  * 什么色档、行显不显」的决定，六态写行仍由 app.ts 的 setV 完成（图标 / `.kv` 行类都在那儿）。
  */
 import { cloudStatusClock } from '../../../shared/overlay.js';
+import { cnFallbackErrText } from './errText.js';
 
 /** 行尾修复动作（与 app.ts 的 KvAct 同形） */
 interface StatusRowAct {
@@ -170,12 +171,20 @@ export function renderNetHealthRow(
   const parts: string[] = [];
   if (input.slow) parts.push(i18n.t('status.net.slow'));
   if (input.cnFallbackError) {
-    parts.push(i18n.fmt('status.net.cnFallbackUnavailable', { err: input.cnFallbackError }));
+    // IR2-E-35 残留（r8）：宿主给的是英文 Display 串（`cn cards request failed: error sending request …`），
+    // 正文只写短因，原文随返回值进悬停
+    parts.push(
+      i18n.fmt('status.net.cnFallbackUnavailable', {
+        err: cnFallbackErrText(input.cnFallbackError, (key) => i18n.t(key)),
+      }),
+    );
   }
   if (items.length)
     parts.push(i18n.fmt('status.net.enhancementsDown', { items: items.join(' / ') }));
   write('#st-net', parts.join(' · '), 'warn', act ?? null);
-  return [input.relatedError, input.updateCheckError].filter(Boolean).join('\n');
+  return [input.cnFallbackError, input.relatedError, input.updateCheckError]
+    .filter(Boolean)
+    .join('\n');
 }
 
 /** `HsVM.restoreNotice` 里状态页要用的部分（B4-08） */

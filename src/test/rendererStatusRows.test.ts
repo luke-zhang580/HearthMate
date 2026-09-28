@@ -235,6 +235,32 @@ test('网络行（WP-4F / F1-08 + IR2-G-02）：国服官网卡库不可用如�
   });
 });
 
+test('IR2-E-35 残留（r8）：国服兜底失败的宿主英文原文不进网络行正文（换短因），原文进悬停', async () => {
+  await withDom(hostBodyHtml('index'), async () => {
+    const mod = await importRenderer<StatusRowsModule>('ui/statusRows.js');
+    const raw =
+      'cn cards request failed: error sending request for url (https://hs.blizzard.cn/action/cards/query)';
+    const net = writer();
+    const tip = mod.renderNetHealthRow(net.write, I18N, { slow: false, cnFallbackError: raw });
+    // 修前：`status.net.cnFallbackUnavailable|err=cn cards request failed: error sending request …`
+    assert.deepEqual(net.calls, [
+      { sel: '#st-net', text: 'status.net.cnFallbackUnavailable|err=err.kind.net', cls: 'warn' },
+    ]);
+    assert.doesNotMatch(net.calls[0]!.text, /cn cards|error sending|https?:/);
+    assert.match(tip, /cn cards request failed: error sending request/, '原文没进悬停');
+    // 熔断冷却中：本地化短因
+    const paused = writer();
+    mod.renderNetHealthRow(paused.write, I18N, {
+      slow: true,
+      cnFallbackError: 'cn cards fallback paused after repeated failures',
+    });
+    assert.equal(
+      paused.calls[0]!.text,
+      'status.net.slow · status.net.cnFallbackUnavailable|err=status.net.cnReason.paused',
+    );
+  });
+});
+
 test('IR2-G-02：衍生关系 / 云统计 / 更新检查联网失败合并进「网络」一行按 warn 计，宿主原文只进悬停', async () => {
   await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
     const mod = await importRenderer<StatusRowsModule>('ui/statusRows.js');

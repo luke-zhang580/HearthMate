@@ -1,7 +1,8 @@
 /**
  * r8-ui（第六波）主窗 DOM 用例：createMainApp + 假桥 + 真 index.html。
  *
- * 覆盖：NEW-ui-css-01（依赖未开启行的「更多说明 ⓘ」不跟着置灰）。
+ * 覆盖：NEW-ui-css-01（依赖未开启行的「更多说明 ⓘ」不跟着置灰）、IR2-E-35 残留（打开日志目录 / 从备份恢复
+ * 失败的 toast 不带宿主原文）。
  *
  * 渲染层入口是页级单例：一个文件只建一次主窗，子用例按顺序推进（每条结束把 state 推回基态）。
  */
@@ -9,7 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
-import { baseState, fakeBridge, flush, type FakeBridge } from './fixtures/entry';
+import { baseState, fakeBridge, flush, ZH, type FakeBridge } from './fixtures/entry';
 import type { AppSettings, AppState } from '../shared/contract/index.js';
 
 interface MainAppModule {
@@ -59,7 +60,7 @@ function expertState(
   return baseState({ settings: { uiMode: 'expert', overlayEnabled: true, ...settings }, hs });
 }
 
-test('r8-ui 主窗：依赖行 ⓘ', async (t) => {
+test('r8-ui 主窗：依赖行 ⓘ / 失败 toast', async (t) => {
   await withDom(hostBodyHtml('index'), async (ctx) => {
     const h = await bootMain(ctx, expertState());
     await flush();
@@ -90,6 +91,41 @@ test('r8-ui 主窗：依赖行 ⓘ', async (t) => {
         const more = h.el('#set-obs-url').closest('.setting-row')!.querySelector('.hnt-more');
         assert.equal((more as unknown as Control).disabled, false);
         h.show(expertState());
+      },
+    );
+
+    await t.test(
+      'IR2-E-35 残留（r8）：打开日志目录失败时 toast 给本地化说法，不再弹宿主错误码「unavailable」',
+      async () => {
+        h.bridge.reply('openLogsDir', () => Promise.resolve({ ok: false, error: 'unavailable' }));
+        (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
+        h.el('#btn-open-logs').click();
+        await flush();
+        assert.equal(h.bridge.argsOf('openLogsDir').length, 1, '前提：点了「打开日志目录」');
+        const msg = h.lastToast();
+        assert.ok(msg.includes(ZH['status.openLogsFailed']!), `toast 不是本地化说法：${msg}`);
+        assert.doesNotMatch(msg, /unavailable/, '宿主错误码原样进了 toast');
+      },
+    );
+
+    await t.test(
+      'IR2-E-35 残留（r8）：从备份恢复的 IPC 异常原文（EBUSY: …）换成短因再进 toast',
+      async () => {
+        h.bridge.reply('restoreData', () =>
+          Promise.reject(new Error('EBUSY: resource busy or locked, rename matches.json')),
+        );
+        (h.el('.nav-btn[data-tab="settings"]') as unknown as HTMLElement).click();
+        h.render();
+        h.el('#btn-settings-restore').click();
+        await flush();
+        assert.equal(h.bridge.argsOf('restoreData').length, 1, '前提：点了「从备份恢复」');
+        const msg = h.lastToast();
+        assert.ok(
+          msg.includes(ZH['status.restoreFailedWhy']!.replace('{err}', ZH['err.kind.busy']!)),
+          `toast 没换成短因：${msg}`,
+        );
+        assert.doesNotMatch(msg, /EBUSY|matches\.json|resource busy/, '系统错误原文进了 toast');
+        (h.el('.nav-btn[data-tab="status"]') as unknown as HTMLElement).click();
       },
     );
   });

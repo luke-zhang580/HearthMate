@@ -21,6 +21,7 @@ const chars = (s: string): number => [...s].length;
 
 interface ErrTextModule {
   userErrText(raw: string, t: (key: string) => string): string;
+  cnFallbackErrText(raw: string, t: (key: string) => string): string;
 }
 
 test('IR2-E-35：宿主错误原文按原因换成短因；认不出的系统串给通用说法；已本地化的原样', async () => {
@@ -53,6 +54,41 @@ test('IR2-E-35：宿主错误原文按原因换成短因；认不出的系统串
   for (const kind of ['perm', 'busy', 'disk', 'timeout', 'net', 'missing', 'other']) {
     assert.ok(ZH[`err.kind.${kind}`], `zh-CN 缺 err.kind.${kind}`);
     assert.ok(EN[`err.kind.${kind}`], `en-US 缺 err.kind.${kind}`);
+  }
+});
+
+test('IR2-E-35 残留（r8）：国服官网卡库兜底失败的宿主英文 Display 串换成短因，认不出的英文句子不上屏', async () => {
+  const { cnFallbackErrText, userErrText } = await importRenderer<ErrTextModule>('ui/errText.js');
+  const t = (key: string): string => `<${key}>`;
+  // reqwest 的传输失败（无超时字样）按网络不可达认；带超时字样的仍是超时
+  assert.equal(
+    userErrText('error sending request for url (https://hs.blizzard.cn/action/cards/query)', t),
+    '<err.kind.net>',
+  );
+  // hm_data::cards::cn_official::CnCardsError 的四种 Display
+  const cases: [string, string][] = [
+    [
+      'cn cards request failed: error sending request for url (https://hs.blizzard.cn/action/cards/query)',
+      '<err.kind.net>',
+    ],
+    [
+      'cn cards request failed: error sending request for url (https://hs.blizzard.cn/x): operation timed out',
+      '<err.kind.timeout>',
+    ],
+    ['cn cards request failed: HTTP 503', 'HTTP 503'],
+    ['cn cards api returned code 1001: invalid params', '<status.net.cnReason.api>'],
+    ['unexpected cn cards payload (missing data.list)', '<status.net.cnReason.payload>'],
+    ['cn cards fallback paused after repeated failures', '<status.net.cnReason.paused>'],
+    // 认不出的英文句子：通用说法，不上屏原文
+    ['cn cards request failed: builder error: relative URL without a base', '<err.kind.other>'],
+    // 宿主将来给了本地化文字：原样
+    ['国服接口维护中', '国服接口维护中'],
+    ['', ''],
+  ];
+  for (const [raw, want] of cases) assert.equal(cnFallbackErrText(raw, t), want, raw);
+  for (const reason of ['paused', 'api', 'payload']) {
+    const key = `status.net.cnReason.${reason}`;
+    assert.ok(ZH[key] && EN[key], `缺 ${key}`);
   }
 });
 

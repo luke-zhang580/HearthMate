@@ -2415,8 +2415,9 @@ function bindStatusEvents(): void {
       let error = '';
       try {
         const res = await api.openLogsDir();
-        if (!res.ok)
-          error = res.error || tOr('status.openLogsFailed', 'Could not open logs folder');
+        // IR2-E-35 残留（r8）：宿主回的 error 是错误码（`unavailable`，原因只进宿主日志），此前原样进 toast——
+        // 中文界面弹一个英文单词。一律给本地化说法
+        if (!res.ok) error = tOr('status.openLogsFailed', 'Could not open logs folder');
       } catch (err) {
         error = errorText(err);
       }

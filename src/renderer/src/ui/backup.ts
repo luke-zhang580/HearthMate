@@ -6,7 +6,8 @@
  * 与「备份」同一枚上传图标。现在设置页那一行三个按钮并排（普通 / 专家两种形态都在），
  * 备份成功说出落在哪个目录、toast 直接带「打开备份目录」。
  */
-import { fmtPlural, t } from '../shared/i18n.js';
+import { fmt, fmtPlural, t } from '../shared/i18n.js';
+import { userErrText } from './errText.js';
 import { toast, toastErr, withButtonLoading } from './toast.js';
 
 type BackupApi = Pick<MainApi, 'backupData' | 'openBackupsDir' | 'restoreData'>;
@@ -71,7 +72,10 @@ export async function runRestoreData(api: BackupApi, btn: HTMLButtonElement | nu
       else if (res.error === 'empty') toastErr(t('status.restoreEmpty'));
       else if (res.error !== 'cancel') toastErr(t('status.restoreFailed'));
     } catch (err) {
-      toastErr(err instanceof Error && err.message ? err.message : t('status.restoreFailed'));
+      // IR2-E-35 残留（r8）：IPC 异常原文（`EBUSY: resource busy or locked, rename matches.json`）此前原样进 toast；
+      // 换成短因（权限 / 占用 / 磁盘…），认不出的系统串给通用说法
+      const why = err instanceof Error && err.message ? userErrText(err.message, t) : '';
+      toastErr(why ? fmt('status.restoreFailedWhy', { err: why }) : t('status.restoreFailed'));
     }
   });
 }

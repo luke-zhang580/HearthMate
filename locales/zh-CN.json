@@ -1847,5 +1847,9 @@
   "arena.ref.autoModeNote": "按普通竞技场统计显示，首局后自动校正",
   "waiting.noDeckState": "对局进行中，卡组面板暂时空着",
   "waiting.noDeckCoachLib": "用工具条「卡组」换上库里的卡组，或在主窗粘贴卡组码",
-  "settings.uiModeHintMore": "打开后显示全部设置，并开放卡组库、组卡器、计数器、主播工具与皮肤自定义。切换时会一并打开或收起悬浮层模块，并调整计数器的显示方式；被改写的逐项设置可用下方「恢复上次设置」退回切换前的值。"
+  "settings.uiModeHintMore": "打开后显示全部设置，并开放卡组库、组卡器、计数器、主播工具与皮肤自定义。切换时会一并打开或收起悬浮层模块，并调整计数器的显示方式；被改写的逐项设置可用下方「恢复上次设置」退回切换前的值。",
+  "status.net.cnReason.paused": "连续失败，暂停重试一段时间",
+  "status.net.cnReason.api": "官网接口返回错误",
+  "status.net.cnReason.payload": "官网数据格式有变",
+  "status.restoreFailedWhy": "恢复失败：{err}"
 }
