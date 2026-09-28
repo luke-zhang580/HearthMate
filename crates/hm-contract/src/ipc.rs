@@ -788,7 +788,8 @@ pub struct ArenaRunRow {
     /// 已选牌法力曲线：8 档（0–6 各一档、7+ 一档），按本行 `picks` 的费用分桶；宿主恒给
     #[serde(skip_serializing_if = "Option::is_none")]
     pub curve: Option<Vec<i64>>,
-    /// 标题「选牌 N 张」/「已选 N 张」的张数：`deck` 合计大于 0 时取它，否则取 `picks` 张数；宿主恒给
+    /// 标题「选牌 N 张」/「已选 N 张」的张数 = 牌表行数 = `picks` 张数（有权威牌集时含按份数并入的备牌区复制，
+    /// NEW-core-data-03）；宿主恒给
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_count: Option<i64>,
     /// 参考副标题的职业：`refCards` 里第一张非中立牌的职业；全中立或没有参考榜时缺省

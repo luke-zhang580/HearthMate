@@ -534,7 +534,8 @@ tone?: ArenaRecordTone,
  */
 curve?: Array<number>, 
 /**
- * 标题「选牌 N 张」/「已选 N 张」的张数：`deck` 合计大于 0 时取它，否则取 `picks` 张数；宿主恒给
+ * 标题「选牌 N 张」/「已选 N 张」的张数 = 牌表行数 = `picks` 张数（有权威牌集时含按份数并入的备牌区复制，
+ * NEW-core-data-03）；宿主恒给
  */
 displayCount?: number, 
 /**

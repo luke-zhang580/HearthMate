@@ -4558,7 +4558,9 @@ fn arena_run_row(
     }
     // WASM 批 1（C.md §5.1 批 1 行）：竞技场页此前在渲染层现算的口径，按行上同一批字段算好随行下发——
     // W-L 判色（TS `arenaRecordTone(arenaRunFormat(run), wins, done)`）、已选曲线（`picksToCurve(picks)`）、
-    // 标题张数（`arenaRunDisplayCount`：行上的 `deck` 合计 / `picks` 张数）
+    // 标题张数（`arenaRunDisplayCount`）。张数 = 牌表行数 = `picks` 张数（NEW-core-data-03，r8-data ae31d496）：
+    // 有权威牌集时 `picks` 就是按它逐张展开、「组卡时并入牌库」类备牌区按份数并入后的牌表，曲线也按它画；
+    // 此前 TS 取行上 `deck` 合计（并入前的主牌区），贝阿特丽克丝轮次标题 30、牌表 40
     if let Some(tone) =
         hm_data::arena::season::arena_record_tone(format, record.wins, run.done.unwrap_or(false))
     {
@@ -4573,13 +4575,7 @@ fn arena_run_row(
             picks.iter().map(|p| p.cost as f64)
         )),
     );
-    row.insert(
-        "displayCount".to_string(),
-        json!(runs_mod::arena_run_display_count(
-            run.deck.as_deref(),
-            picks.len()
-        )),
-    );
+    row.insert("displayCount".to_string(), json!(picks.len()));
     if picked.map.is_some() {
         if let Some(mode) = picked.stats_mode {
             let text = match mode {
@@ -8436,6 +8432,11 @@ exports.RELATED_CARDS_DATA = {
             Some(3),
             "行上的 deck 仍是并入前的主牌区"
         );
+        // WASM 批 1 + NEW-core-data-03：标题张数 = 牌表行数（含并入的 10 张），不是 deck 合计 4；
+        // 曲线按同一份牌表分桶（乐队经理 3、贝阿特丽克丝 5、火球 4 ×2、小随从 2 ×10）；进行中 0 胜不上色
+        assert_eq!(rows[0]["displayCount"], json!(14), "{}", rows[0]);
+        assert_eq!(rows[0]["curve"], json!([0, 0, 10, 1, 2, 1, 0, 0]));
+        assert!(rows[0].get("tone").is_none());
         let row_sideboards = rows[0]["sideboards"].as_array().expect("行上带备牌区");
         assert_eq!(row_sideboards.len(), 3);
         let mini = row_sideboards
