@@ -115,12 +115,14 @@ test('对手 HUD：生命 / 攻 / 法伤 / 法力与我方对称，奥秘只认�
     );
     assert.equal(opp.querySelector('.hud-pill.spell')?.textContent, '+2', '对手法伤没上 HUD');
     assert.equal(opp.querySelector('.hud-pill.mana')?.textContent, '7/10', '对手法力没上 HUD');
-    // 胶囊顺序与我方一致：生命 → 攻 → 法伤 → 法力 → 手牌 → 牌库 → 奥秘
+    // 胶囊顺序（生命 / 攻 / 法伤 / 法力与我方同一段代码）：生命 → 攻 → 法伤 → 法力 → 牌库 →
+    // 手牌 → 奥秘——牌库排到手牌前面（NEW-overlay-02）：头部挤满按队尾整枚让位，牌库数在
+    // IR2-F-19 去掉底栏兜底之后没有别的可见出口，手牌数还能数对手手牌标记的张数，先让手牌
     assert.deepEqual(
       [...opp.querySelectorAll('.hud-pill')].map((el) =>
         (el as unknown as HTMLElement).className.replace('hud-pill ', ''),
       ),
-      ['hp', 'atk', 'spell', 'mana', 'hand', 'deck', 'secret'],
+      ['hp', 'atk', 'spell', 'mana', 'deck', 'hand', 'secret'],
     );
   });
 });

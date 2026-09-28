@@ -425,15 +425,10 @@ export function patchHeroHp(): void {
         tip: [[t('overlay.hudMana'), manaText]],
       });
     }
-    if (opts.handSize != null) {
-      const text = `${t('overlay.handCount')} ${opts.handSize}`;
-      pills.push({
-        cls: 'hand',
-        iconId: 'i-hand',
-        text,
-        tip: [[t('overlay.handCount'), String(opts.handSize)]],
-      });
-    }
+    // NEW-overlay-02：牌库排在手牌前面（DOM 次序即让位次序，见 components-overlay.css 的
+    // `.hud-pills` 注释）——手牌数在悬浮层里还有一处备份（对手手牌标记数得出实际张数），放不下时
+    // 用户自己数得出来；牌库数在 IR2-F-19 去掉底栏兜底之后没有任何别的可见出口，头部一放不下
+    // 就彻底看不见，只剩胶囊组整体的键值表 tooltip。放不下时先让手牌让位。
     if (opts.deckCount != null) {
       const text = `${t('overlay.deckCount')} ${opts.deckCount}`;
       pills.push({
@@ -441,6 +436,15 @@ export function patchHeroHp(): void {
         iconId: 'i-deck',
         text,
         tip: [[t('overlay.deckCount'), String(opts.deckCount)]],
+      });
+    }
+    if (opts.handSize != null) {
+      const text = `${t('overlay.handCount')} ${opts.handSize}`;
+      pills.push({
+        cls: 'hand',
+        iconId: 'i-hand',
+        text,
+        tip: [[t('overlay.handCount'), String(opts.handSize)]],
       });
     }
     if (opts.secretCount != null) {
