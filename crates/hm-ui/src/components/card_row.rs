@@ -1,0 +1,580 @@
+//! 公共卡牌行：`src/renderer/src/shared/cardRow.ts` 的 `buildCardRow` 移植（WASM 批 1，w1-cards）。
+//!
+//! DOM 与 TS 逐节点一致，槽位按 FINAL-SPEC v1.1 §6.3 固定为
+//! `[.shade][.gem][.name > span][.marks][.cnt][.pct]`（`.marks` 只在有标记时出现，`.pct` 只在调用方要这一列
+//! 时出现）；样式表原样复用，卡图铺法全在 CSS（`tokens.css` 的 `.shade { --art-w }` 与贴右等比、主窗
+//! `main.css` 的 `.deck-row` 按行宽 cover），这里只写 `background-image`（CSSOM，CSP 安全）。
+//!
+//! 语义五通道（§6.5）的落位与 TS 相同：① 关联 `.linked` + `i-link` 标记；② 品质 `.q-N`（行与宝石）+
+//! marks 槽同色图标；③ 费用变化 `.gem.cost-down / .cost-up`；④ 不可用 `.depleted / .excluded / .guessSeen`、
+//! 概率不可靠 `.pct.unreliable`；⑤ 焦点 `.arena-offer-best` + `.cnt.best`。marks 槽优先级：
+//! 品质 > 关联 > 来源，超过两枚时只画 1 枚 + 「+n」（IR-H2-06）。
+//!
+//! 与 TS 的差异（报告里逐条列出）：卡图背景同步写入（TS 列表构建期可挂 IntersectionObserver 懒加载，
+//! hm-ui 的 web-sys 特性里没有 IntersectionObserver）；悬停卡牌大图不在行上绑定，由
+//! `card_zoom::CardZoomHost` 在 `#content` 上统一委托（同 TS `bindHoverContainer`）。
+
+use std::borrow::Cow;
+
+use leptos::prelude::*;
+
+use super::{card_art_tile_css, premium_tier};
+
+/// marks 槽里的一枚 14px 图标（TS `RowMark`）。
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct RowMark {
+    /// `icons.svg` 里的 symbol id，不带 `#`（如 `i-sparkle` / `i-gift` / `i-link`）
+    pub id: String,
+    /// 品质档 1 / 2 / 3：只有品质图标用 `--hm-q-*` 三色，其余单色
+    pub quality: Option<u8>,
+    /// 悬停说明（`data-tip` + `title`）
+    pub label: Option<String>,
+}
+
+/// 通道 ③ 费用变化（TS `costDelta: 'down' | 'up'`）：宝石数字色 + 角标，宝石底不换色。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "批 1 的主窗页面（卡组页 / 竞技场页）不用费用变化通道，TS 里只有悬浮层传 costDelta；批 4 悬浮层接入后删掉本属性"
+    )
+)]
+pub enum CostDelta {
+    /// 减费（`cost-down`）
+    Down,
+    /// 加费（`cost-up`）
+    Up,
+}
+
+/// 一行卡牌的数据（字段对照 TS `CardRowOpts`；`tip_title` / `tip_kv` 对照调用方事后挂的 `setTipKv(row, kv, title)`）。
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct CardRowData {
+    /// 宝石里的费用
+    pub cost: i32,
+    /// 卡名（进 `.name > span`）
+    pub name: String,
+    /// `.cnt` 文案（张数 / 评分 / 回合…）
+    pub right: String,
+    /// `.pct` 列：`None` 整列不造（34px 还给卡名），`Some("")` 造空槽保持列宽
+    pub pct: Option<String>,
+    /// `.pct` 附加 class（竞技场胜率着色等），空串不加
+    pub pct_class: String,
+    /// `.pct` 悬停提示
+    pub pct_title: Option<String>,
+    /// 通道 ④：概率不可靠 → `.pct.unreliable`
+    pub pct_unreliable: bool,
+    /// 有值（非空）才写 `data-card-id` 与卡图背景，也是卡牌大图的锚点
+    pub card_id: Option<String>,
+    /// 稀有度（白名单 FREE / COMMON / RARE / EPIC / LEGENDARY → `.gem.r-*`）
+    pub rarity: Option<String>,
+    /// 通道 ④：抽光
+    pub depleted: bool,
+    /// 品质 1 金色 / 2 钻石 / 3 异画（白名单外按普通卡）
+    pub premium: u8,
+    /// 通道 ①：关联 / 已知 → 左缘 accent 线 + `i-link` 标记
+    pub linked: bool,
+    /// 通道 ④：奥秘已排除
+    pub excluded: bool,
+    /// 通道 ④：对手牌库推算「已见」
+    pub guess_seen: bool,
+    /// 通道 ⑤：焦点行 → `.arena-offer-best` + `.cnt.best`
+    pub best: bool,
+    /// 通道 ③：费用变化
+    pub cost_delta: Option<CostDelta>,
+    /// `.cnt` 是不确定上界（`.cnt.upper`）
+    pub cnt_upper: bool,
+    /// 来源标记（品质 / 关联由本组件按优先级自动前置）
+    pub marks: Vec<RowMark>,
+    /// 行级键值 tip 的标题（`data-tip-title`；只在 `tip_kv` 非空时写）
+    pub tip_title: Option<String>,
+    /// 行级键值 tip（`data-tip-kv` JSON + 原生 `title` 降级文案）
+    pub tip_kv: Vec<(String, String)>,
+}
+
+/// 两窗 / 各页的差异（TS `CardRowStyle` + 调用方事后 `classList.add` 的规范类）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardRowStyle {
+    /// 行根 class（TS `rowClass`）：主窗 `deck-row`，悬浮层 `row`
+    pub row_class: Cow<'static, str>,
+    /// 行根末尾追加的 class（空格分隔）：卡组页 / 竞技场 `hm-cardrow`（34px 规范类），两行形态再加 `two-line` 等
+    pub extra_class: Cow<'static, str>,
+    /// 品质卡卡名 tooltip 的 i18n 键（TS `premiumNameTitle`：主窗 `deck.nameWithQuality`，悬浮层 `overlay.premiumName`）
+    pub premium_title_key: &'static str,
+    /// 上述键里卡名的占位名（两窗都是 `name`）
+    pub premium_name_var: &'static str,
+    /// 上述键里品质名的占位名（主窗 `q`，悬浮层 `quality`）
+    pub premium_quality_var: &'static str,
+}
+
+impl Default for CardRowStyle {
+    /// 主窗卡组页 / 竞技场的行：`deck-row` + `hm-cardrow`，品质卡名 `deck.nameWithQuality`。
+    fn default() -> Self {
+        Self {
+            row_class: Cow::Borrowed("deck-row"),
+            extra_class: Cow::Borrowed("hm-cardrow"),
+            premium_title_key: "deck.nameWithQuality",
+            premium_name_var: "name",
+            premium_quality_var: "q",
+        }
+    }
+}
+
+/* ───────────────────────── 纯函数（与 TS 同口径） ───────────────────────── */
+
+/// 稀有度白名单（TS `RARITY_CLASS`）：未知值不拼 class（fail-close）。
+const RARITIES: [&str; 5] = ["FREE", "COMMON", "RARE", "EPIC", "LEGENDARY"];
+
+/// 品质 → marks 槽图标（TS `QUALITY_ICON`）。
+fn quality_icon(premium: u8) -> &'static str {
+    match premium {
+        1 => "i-star-f",
+        2 => "i-diamond-f",
+        _ => "i-brush-f",
+    }
+}
+
+/// 空串按缺省处理（TS 里 `if (opts.cardId)` 这类 truthy 判断）。
+fn non_empty(value: Option<&str>) -> Option<&str> {
+    value.filter(|v| !v.is_empty())
+}
+
+/// 行根 class：`rowClass` + 通道 ④⑤① 状态类 + `q-N` + 调用方追加类（与 TS `classList.add` 的先后一致）。
+fn row_class(style_class: &str, extra: &str, d: &CardRowData) -> String {
+    let mut cls = String::from(style_class);
+    let flags = [
+        (d.depleted, "depleted"),
+        (d.excluded, "excluded"),
+        (d.guess_seen, "guessSeen"),
+        (d.linked, "linked"),
+        (d.best, "arena-offer-best"),
+    ];
+    for (on, name) in flags {
+        if on {
+            cls.push(' ');
+            cls.push_str(name);
+        }
+    }
+    let premium = premium_tier(i64::from(d.premium));
+    if premium > 0 {
+        cls.push_str(&format!(" q-{premium}"));
+    }
+    if !extra.is_empty() {
+        cls.push(' ');
+        cls.push_str(extra);
+    }
+    cls
+}
+
+/// `.gem` 的 class（TS：`'gem' + rarityClass + q-N + cost-down/up`）。
+fn gem_class(rarity: Option<&str>, premium: u8, cost_delta: Option<CostDelta>) -> String {
+    let mut cls = String::from("gem");
+    if let Some(r) = rarity.filter(|r| RARITIES.contains(r)) {
+        cls.push_str(" r-");
+        cls.push_str(&r.to_ascii_lowercase());
+    }
+    if premium > 0 {
+        cls.push_str(&format!(" q-{premium}"));
+    }
+    match cost_delta {
+        Some(CostDelta::Down) => cls.push_str(" cost-down"),
+        Some(CostDelta::Up) => cls.push_str(" cost-up"),
+        None => {}
+    }
+    cls
+}
+
+/// `.cnt` 的 class（TS：`cnt` + ` upper` + ` best`）。
+fn cnt_class(upper: bool, best: bool) -> String {
+    let mut cls = String::from("cnt");
+    if upper {
+        cls.push_str(" upper");
+    }
+    if best {
+        cls.push_str(" best");
+    }
+    cls
+}
+
+/// `.pct` 的 class（TS：`pct` + 调用方 class + ` unreliable`）。
+fn pct_class(extra: &str, unreliable: bool) -> String {
+    let mut cls = String::from("pct");
+    if !extra.is_empty() {
+        cls.push(' ');
+        cls.push_str(extra);
+    }
+    if unreliable {
+        cls.push_str(" unreliable");
+    }
+    cls
+}
+
+/// marks 槽的全部标记，按 §6.3 优先级：品质 > 关联 > 来源（TS `buildCardRow` 的前置逻辑）。
+fn merged_marks(
+    premium: u8,
+    quality_label: Option<String>,
+    linked_label: Option<String>,
+    extra: &[RowMark],
+) -> Vec<RowMark> {
+    let mut out = Vec::with_capacity(extra.len() + 2);
+    if premium > 0 {
+        out.push(RowMark {
+            id: quality_icon(premium).to_owned(),
+            quality: Some(premium),
+            label: quality_label,
+        });
+    }
+    if let Some(label) = linked_label {
+        out.push(RowMark {
+            id: "i-link".to_owned(),
+            quality: None,
+            label: Some(label),
+        });
+    }
+    out.extend_from_slice(extra);
+    out
+}
+
+/// marks 槽实际画几枚（TS `marksShownCount`）：≤2 原样，超过 2 只画 1 枚、其余合成「+n」。
+fn marks_shown_count(total: usize) -> usize {
+    if total <= 2 {
+        total
+    } else {
+        1
+    }
+}
+
+/// 「+n」徽标：文案与说明（收进去的标记 label 以 ` · ` 连接，全空时不挂说明）。
+fn more_badge(marks: &[RowMark], shown: usize) -> Option<(String, Option<String>)> {
+    let hidden = marks.get(shown..).unwrap_or_default();
+    if hidden.is_empty() {
+        return None;
+    }
+    let tip = hidden
+        .iter()
+        .filter_map(|m| non_empty(m.label.as_deref()))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Some((
+        format!("+{}", hidden.len()),
+        (!tip.is_empty()).then_some(tip),
+    ))
+}
+
+/// marks 槽图标的 class（品质图标 `ic q q-N`，其余 `ic`）。
+fn mark_icon_class(quality: Option<u8>) -> String {
+    match quality {
+        Some(q) if q > 0 => format!("ic q q-{q}"),
+        _ => "ic".to_owned(),
+    }
+}
+
+/// 行级键值 tip（TS `setTipKv(row, kv, title)`）：kv 为空时三个属性都不写。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct RowTip {
+    /// `data-tip-kv`：`[["键","值"],…]`
+    kv_json: Option<String>,
+    /// `data-tip-title`
+    title: Option<String>,
+    /// 原生 `title` 降级：`键 值` 逐行
+    native: Option<String>,
+}
+
+fn row_tip(kv: &[(String, String)], title: Option<&str>) -> RowTip {
+    if kv.is_empty() {
+        return RowTip::default();
+    }
+    RowTip {
+        kv_json: serde_json::to_string(kv).ok(),
+        title: non_empty(title).map(str::to_owned),
+        native: Some(
+            kv.iter()
+                .map(|(k, v)| format!("{k} {v}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+    }
+}
+
+/* ───────────────────────── 视图 ───────────────────────── */
+
+/// marks 槽（TS `buildMarks`）：`<div class="marks">` + ≤2 枚 `<svg class="ic…">` + 可选 `<span class="more">`。
+fn marks_slot(all: Vec<RowMark>) -> impl IntoView {
+    let shown = marks_shown_count(all.len());
+    let more = more_badge(&all, shown).map(|(text, tip)| {
+        view! { <span class="more" data-tip=tip.clone() title=tip>{text}</span> }
+    });
+    let icons = all
+        .into_iter()
+        .take(shown)
+        .map(|m| {
+            let label = m.label.filter(|l| !l.is_empty());
+            view! {
+                <svg class=mark_icon_class(m.quality) aria-hidden="true" data-tip=label.clone() title=label>
+                    <use href=format!("#{}", m.id)></use>
+                </svg>
+            }
+        })
+        .collect_view();
+    view! { <div class="marks">{icons}{more}</div> }
+}
+
+/// 一行卡牌（TS `buildCardRow`）。`data` 变了只改受影响的属性 / 文本；marks 槽与 pct 列按备忘值重建。
+#[component]
+pub fn CardRow(
+    /// 行数据（可以是 `RwSignal` / `Memo` / `Signal::derive`，也可以直接给值）
+    #[prop(into)]
+    data: Signal<CardRowData>,
+    /// 行根 class 与品质卡名 tooltip 口径；缺省为主窗卡组页 / 竞技场的 `deck-row hm-cardrow`
+    #[prop(optional)]
+    style: CardRowStyle,
+) -> impl IntoView {
+    let tr = crate::app::use_app().tr;
+    let CardRowStyle {
+        row_class: style_class,
+        extra_class,
+        premium_title_key,
+        premium_name_var,
+        premium_quality_var,
+    } = style;
+
+    let root_class = move || data.with(|d| row_class(&style_class, &extra_class, d));
+    let card_id = move || data.with(|d| non_empty(d.card_id.as_deref()).map(str::to_owned));
+    let background = move || data.with(|d| non_empty(d.card_id.as_deref()).map(card_art_tile_css));
+    let premium_attr = move || {
+        data.with(|d| {
+            let p = premium_tier(i64::from(d.premium));
+            (p > 0).then(|| p.to_string())
+        })
+    };
+    let tip = Memo::new(move |_| data.with(|d| row_tip(&d.tip_kv, d.tip_title.as_deref())));
+    let gem = move || {
+        data.with(|d| {
+            gem_class(
+                d.rarity.as_deref(),
+                premium_tier(i64::from(d.premium)),
+                d.cost_delta,
+            )
+        })
+    };
+    let cost = move || data.with(|d| d.cost.to_string());
+    let name = move || data.with(|d| d.name.clone());
+    // setTip(name, 卡名)；品质卡改挂「卡名（品质）」（两窗键不同，经 style 注入）
+    let name_tip = move || {
+        data.with(|d| {
+            let p = premium_tier(i64::from(d.premium));
+            if p > 0 {
+                let quality = tr.fmt(&format!("quality.{p}"), &[]);
+                Some(tr.fmt(
+                    premium_title_key,
+                    &[
+                        (premium_name_var, d.name.as_str()),
+                        (premium_quality_var, quality.as_str()),
+                    ],
+                ))
+            } else {
+                non_empty(Some(d.name.as_str())).map(str::to_owned)
+            }
+        })
+    };
+    let marks = Memo::new(move |_| {
+        data.with(|d| {
+            let p = premium_tier(i64::from(d.premium));
+            let quality_label = (p > 0).then(|| tr.fmt(&format!("quality.{p}"), &[]));
+            let linked_label = d.linked.then(|| tr.t("legend.mark.linked")());
+            merged_marks(p, quality_label, linked_label, &d.marks)
+        })
+    });
+    let marks_view = move || {
+        let all = marks.get();
+        (!all.is_empty()).then(|| marks_slot(all))
+    };
+    let cnt = move || data.with(|d| cnt_class(d.cnt_upper, d.best));
+    let right = move || data.with(|d| d.right.clone());
+    let pct = Memo::new(move |_| {
+        data.with(|d| {
+            d.pct.clone().map(|text| {
+                let cls = pct_class(&d.pct_class, d.pct_unreliable);
+                (
+                    text,
+                    cls,
+                    non_empty(d.pct_title.as_deref()).map(str::to_owned),
+                )
+            })
+        })
+    });
+    let pct_view = move || {
+        pct.get().map(|(text, cls, tip)| {
+            view! { <div class=cls data-tip=tip.clone() title=tip>{text}</div> }
+        })
+    };
+
+    view! {
+        <div
+            class=root_class
+            data-card-id=card_id
+            data-premium=premium_attr
+            data-tip-kv=move || tip.with(|t| t.kv_json.clone())
+            data-tip-title=move || tip.with(|t| t.title.clone())
+            title=move || tip.with(|t| t.native.clone())
+            style:background-image=background
+        >
+            <div class="shade"></div>
+            <div class=gem>{cost}</div>
+            <div class="name" data-tip=name_tip title=name_tip data-tip-overflow="">
+                <span>{name}</span>
+            </div>
+            {marks_view}
+            <div class=cnt>{right}</div>
+            {pct_view}
+        </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mark(id: &str, label: &str) -> RowMark {
+        RowMark {
+            id: id.to_owned(),
+            quality: None,
+            label: Some(label.to_owned()),
+        }
+    }
+
+    #[test]
+    fn row_class_follows_ts_order() {
+        let plain = CardRowData::default();
+        assert_eq!(
+            row_class("deck-row", "hm-cardrow", &plain),
+            "deck-row hm-cardrow"
+        );
+        let all = CardRowData {
+            depleted: true,
+            excluded: true,
+            guess_seen: true,
+            linked: true,
+            best: true,
+            premium: 2,
+            ..CardRowData::default()
+        };
+        assert_eq!(
+            row_class("row", "", &all),
+            "row depleted excluded guessSeen linked arena-offer-best q-2"
+        );
+        // 白名单外的品质不加 q-*
+        let bad = CardRowData {
+            premium: 7,
+            ..CardRowData::default()
+        };
+        assert_eq!(
+            row_class("deck-row", "hm-cardrow two-line", &bad),
+            "deck-row hm-cardrow two-line"
+        );
+    }
+
+    #[test]
+    fn gem_class_whitelists_rarity_and_adds_quality_and_cost_delta() {
+        assert_eq!(gem_class(None, 0, None), "gem");
+        // C2-17：拼小写 r-legendary（传说宝石星标的 CSS 只认小写）
+        assert_eq!(gem_class(Some("LEGENDARY"), 0, None), "gem r-legendary");
+        assert_eq!(gem_class(Some("MYTHIC"), 0, None), "gem");
+        assert_eq!(gem_class(Some("legendary"), 0, None), "gem");
+        assert_eq!(
+            gem_class(Some("EPIC"), 1, Some(CostDelta::Down)),
+            "gem r-epic q-1 cost-down"
+        );
+        assert_eq!(
+            gem_class(Some("FREE"), 0, Some(CostDelta::Up)),
+            "gem r-free cost-up"
+        );
+    }
+
+    #[test]
+    fn cnt_and_pct_classes() {
+        assert_eq!(cnt_class(false, false), "cnt");
+        assert_eq!(cnt_class(true, true), "cnt upper best");
+        assert_eq!(pct_class("", false), "pct");
+        assert_eq!(
+            pct_class("pos shape good", true),
+            "pct pos shape good unreliable"
+        );
+    }
+
+    #[test]
+    fn marks_priority_quality_then_linked_then_sources() {
+        let extra = vec![mark("i-sparkle", "生成")];
+        let all = merged_marks(1, Some("金色".into()), Some("关联".into()), &extra);
+        let ids: Vec<&str> = all.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["i-star-f", "i-link", "i-sparkle"]);
+        assert_eq!(all[0].quality, Some(1));
+        assert_eq!(all[1].quality, None);
+        // 三枚 → 只画品质那枚，其余进「+2」，说明列全
+        let shown = marks_shown_count(all.len());
+        assert_eq!(shown, 1);
+        assert_eq!(
+            more_badge(&all, shown),
+            Some(("+2".to_owned(), Some("关联 · 生成".to_owned())))
+        );
+        // 品质图标三档
+        assert_eq!(merged_marks(2, None, None, &[])[0].id, "i-diamond-f");
+        assert_eq!(merged_marks(3, None, None, &[])[0].id, "i-brush-f");
+        assert!(merged_marks(0, None, None, &[]).is_empty());
+    }
+
+    // overlayR5Units.test.ts「IR-H2-06：标记槽超过两枚时只放 1 枚图标 +「+n」」
+    #[test]
+    fn marks_overflow_matches_ir_h2_06() {
+        let three = vec![
+            mark("i-sparkle", "生成"),
+            mark("i-bolt", "已预备"),
+            mark("i-buff", "增益 ×1"),
+        ];
+        let shown = marks_shown_count(three.len());
+        assert_eq!(shown, 1);
+        assert_eq!(
+            more_badge(&three, shown),
+            Some(("+2".to_owned(), Some("已预备 · 增益 ×1".to_owned())))
+        );
+        let two = vec![mark("i-sparkle", "生成"), mark("i-gift", "礼物")];
+        assert_eq!(marks_shown_count(two.len()), 2);
+        assert_eq!(more_badge(&two, 2), None);
+        assert_eq!(marks_shown_count(0), 0);
+        // 收进去的标记都没有 label：只出「+n」不挂说明
+        let silent = vec![RowMark::default(), RowMark::default(), RowMark::default()];
+        assert_eq!(more_badge(&silent, 1), Some(("+2".to_owned(), None)));
+    }
+
+    #[test]
+    fn mark_icon_class_only_quality_is_tinted() {
+        assert_eq!(mark_icon_class(None), "ic");
+        assert_eq!(mark_icon_class(Some(3)), "ic q q-3");
+    }
+
+    #[test]
+    fn row_tip_matches_set_tip_kv() {
+        assert_eq!(row_tip(&[], Some("火球术")), RowTip::default());
+        let kv = vec![
+            ("胜率".to_owned(), "55%".to_owned()),
+            ("样本".to_owned(), "1\"2".to_owned()),
+        ];
+        let tip = row_tip(&kv, Some("火球术"));
+        assert_eq!(
+            tip.kv_json.as_deref(),
+            Some(r#"[["胜率","55%"],["样本","1\"2"]]"#)
+        );
+        assert_eq!(tip.title.as_deref(), Some("火球术"));
+        assert_eq!(tip.native.as_deref(), Some("胜率 55%\n样本 1\"2"));
+        assert_eq!(row_tip(&kv, Some("")).title, None);
+    }
+
+    #[test]
+    fn default_style_is_main_deck_row() {
+        let s = CardRowStyle::default();
+        assert_eq!(s.row_class, "deck-row");
+        assert_eq!(s.extra_class, "hm-cardrow");
+        assert_eq!(s.premium_title_key, "deck.nameWithQuality");
+        assert_eq!(s.premium_quality_var, "q");
+    }
+}
