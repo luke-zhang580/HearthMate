@@ -1087,6 +1087,12 @@ export const CONTRACT_VECTORS = {
     [
       "deck-lib-next",
       []
+    ],
+    [
+      "subscribe-state-stream",
+      [
+        "onFrame"
+      ]
     ]
   ],
   "contractTypeNames": [
