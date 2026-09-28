@@ -147,6 +147,17 @@ type SearchCardsReply = import('../../shared/contract/index.js').SearchCardsRepl
 type HeroDbfReply = import('../../shared/contract/index.js').HeroDbfReply;
 type ArchiveSummaryReply = import('../../shared/contract/index.js').ArchiveSummaryReply;
 
+/* ---- WASM 批 0 ①（w0-typed-a）：其余命令的回包改由 Rust 契约 `hm_core::ipc` 生成（此前这里内联手写） ---- */
+type EncodeDeckReply = import('../../shared/contract/index.js').EncodeDeckReply;
+type DecodeDeckReply = import('../../shared/contract/index.js').DecodeDeckReply;
+type ArenaModeSetResult = import('../../shared/contract/index.js').ArenaModeSetResult;
+type BackupDataReply = import('../../shared/contract/index.js').BackupDataReply;
+type RestoreDataReply = import('../../shared/contract/index.js').RestoreDataReply;
+type ClearMatchesReply = import('../../shared/contract/index.js').ClearMatchesReply;
+type DiagnosticsExportReply = import('../../shared/contract/index.js').DiagnosticsExportReply;
+type MatchReplayReply = import('../../shared/contract/index.js').MatchReplayReply;
+type MetaDecksReply = import('../../shared/contract/index.js').MetaDecksReply;
+
 /* ---- WP-4A（PR-02 / PR-01）：对阵矩阵与应用内刷新原型库（IR2-C-05 起由 Rust 契约 `hm_core::ipc` 生成） ---- */
 type ArchetypeLibraryVM = import('../../shared/contract/index.js').ArchetypeLibraryInfo;
 
@@ -224,10 +235,7 @@ interface MainApi {
   getArchiveSummary(): Promise<ArchiveSummaryReply>;
   getArenaRuns(): Promise<ArenaRunVM[]>;
   /** R-21：'ok' 已写入 / 'unchanged' 轮次在但值没变 / 'notfound' 轮次不存在（UI 回滚下拉） */
-  setArenaMode(
-    runId: string,
-    mode: 'normal' | 'underground',
-  ): Promise<'ok' | 'unchanged' | 'notfound'>;
+  setArenaMode(runId: string, mode: 'normal' | 'underground'): Promise<ArenaModeSetResult>;
   setMatchNote(key: string, note: string): Promise<boolean>;
   /** 主播模式下默认脱敏；只有 preserveRealNames === true 才保留真实名称。 */
   exportMatchesCsv(opts?: {
@@ -246,49 +254,26 @@ interface MainApi {
     includeArchived?: boolean;
     preserveRealNames?: boolean;
   }): Promise<IpcSavedPath>;
-  backupData(): Promise<{ ok: boolean; copied: string[]; path?: string; error?: string }>;
-  /** 手动清除全部战绩：主进程二次确认、先备份再清空；失败时带回已执行步骤与备份路径（N07） */
-  clearMatches(): Promise<{
-    ok: boolean;
-    cleared: number;
-    backupPath?: string;
-    backups?: string[];
-    steps?: string[];
-    detail?: string;
-    error?: string;
-    /** 清除前自动写的标准备份包（F2-13）；toast 的「撤销」恢复它 */
-    undoBackup?: string;
-  }>;
+  backupData(): Promise<BackupDataReply>;
+  /**
+   * 手动清除全部战绩：主进程二次确认、先备份再清空；失败时带回已执行步骤与备份路径（N07）。
+   * `undoBackup` 是清除前自动写的标准备份包（F2-13），toast 的「撤销」恢复它
+   */
+  clearMatches(): Promise<ClearMatchesReply>;
   /** 保存并复制战绩分享图（dataURL → PNG） */
   encodeDeck(payload: {
     format: number;
     heroes: number[];
     cards: [number, number][];
     sideboards?: { card: number; owner: number; count: number }[];
-  }): Promise<{ ok: boolean; code?: string; error?: string | null }>;
+  }): Promise<EncodeDeckReply>;
   /**
    * 组卡器载入已有卡组码（可含整段分享文本）；失败时 error 为原因。
    * cards 带卡牌明细：渲染层没有按 dbfId 反查卡库的通道，卡库未就绪时
    * cardId / name 为空串、cost 为 0，由调用方按 dbfId 降级显示。
    */
-  decodeDeck(text: string): Promise<{
-    ok: boolean;
-    format?: number;
-    heroes?: number[];
-    heroClass?: string;
-    cards?: {
-      dbfId: number;
-      count: number;
-      cardId: string;
-      name: string;
-      cost: number;
-      rarity?: string;
-      cardClass?: string;
-    }[];
-    sideboards?: { card: number; owner: number; count: number }[];
-    error?: string | null;
-  }>;
-  importOppFromMatch(key: string): Promise<{ ok: boolean; error?: string | null }>;
+  decodeDeck(text: string): Promise<DecodeDeckReply>;
+  importOppFromMatch(key: string): Promise<IpcResult>;
   exportMatchReplay(key: string, preserveRealNames?: boolean): Promise<IpcSavedPath>;
   searchCards(
     query:
@@ -327,22 +312,12 @@ interface MainApi {
   openLogsDir(): Promise<IpcOpenResult>;
   openBackupsDir(): Promise<IpcOpenResult>;
   /** 导出诊断包（M1）：日志 + 脱敏设置 + 环境说明；ok 时 path 为落地目录 */
-  exportDiagnostics(): Promise<{
-    ok: boolean;
-    path?: string;
-    files?: string[];
-    error?: string;
-  }>;
+  exportDiagnostics(): Promise<DiagnosticsExportReply>;
   /**
    * 从备份恢复（M8 / CR-44）：ok 时 restored 为已暂存的文件名，restarting 为真表示应用即将自动重启换入。
    * `{ preClear: true }`：不开目录选择器，直接恢复最新一份清除前备份（清除战绩的「撤销」，F2-13）
    */
-  restoreData(opts?: { preClear?: boolean }): Promise<{
-    ok: boolean;
-    restored?: string[];
-    restarting?: boolean;
-    error?: string;
-  }>;
+  restoreData(opts?: { preClear?: boolean }): Promise<RestoreDataReply>;
   /**
    * 当场探一次炉石进程并重跑 log.config 自检；`changed` 为真表示炉石仍需重启（进程创建早于写入，
    * F2-01）。`config` 是所需的最小配置全文、`path` 是 log.config 路径（写入失败时「复制配置」用）。
@@ -393,16 +368,12 @@ interface MainApi {
    * 战绩逐回合回放（WP-4E / F1-10）：本局保存的 Power.log 片段经 hm-core 重放出的快照 + 文字战报。
    * 失败 `error`：`notfound`（旧记录 / 没存下 / 已被淘汰）、`corrupt`（片段损坏）、`io`。
    */
-  getMatchReplay(
-    key: string,
-  ): Promise<{ ok: true; error: null; replay: MatchReplayVM } | { ok: false; error: string }>;
+  getMatchReplay(key: string): Promise<MatchReplayReply | { ok: false; error: string }>;
   /**
    * 环境卡组榜（WP-4E / PR-09；Firestone 公开统计，云统计开关下）。云统计关着回
    * `disabled` 且主进程不发任何请求（D-11）；取不到回 `unavailable`。
    */
-  getMetaDecks(
-    format: 'standard' | 'wild',
-  ): Promise<{ ok: true; error: null; data: MetaDecksVM } | { ok: false; error: string }>;
+  getMetaDecks(format: 'standard' | 'wild'): Promise<MetaDecksReply | { ok: false; error: string }>;
   /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗桥暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
   rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;

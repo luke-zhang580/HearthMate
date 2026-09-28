@@ -70,6 +70,8 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'BgOfferCandidateVM.statId': '宿主自用',
   'DeckStats.listKey': '宿主自用', // 统计缓存键
   'ArchetypeRefreshReport.generatedAt': '宿主自用',
+  // WASM 批 0 ①（w0-typed-a）：restore-data 回包的「即将重启」恒 true，宿主据此排定自动重启，渲染层只看 ok / restored
+  'RestoreDataReply.restarting': '宿主自用',
   'ArchetypeDiffReport.missingLocally': '宿主自用', // 候选新增另有 additions / skipped 两栏
   'MissingLocal.cloudId': '宿主自用',
   'DraftAddition.cloudId': '宿主自用',
