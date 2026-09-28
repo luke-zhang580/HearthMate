@@ -952,6 +952,10 @@ pub struct Stores {
     arena_frame_stats: OrderedMutex<Option<crate::memory::ArenaDeckFrameStats>>,
     /// `issue_board.matches` 对应的 [`MatchStore::issues_revision`]。
     matches_issue_rev: std::sync::atomic::AtomicU64,
+    /// 「清除全部战绩」的代次（NEW-core-data-01）：[`Stores::clear_matches`] 清零轮次胜负快照时，在同一段
+    /// `arena` 锁内加一；[`Stores::settle_arena_run_tallies`] 取活动集投影**之前**记下它，回 `arena` 锁写入时
+    /// 核对——变了就说明手里的投影可能是清除前的，整批作废。不是锁，不进锁序表。
+    matches_clear_epoch: std::sync::atomic::AtomicU64,
     memo: OrderedMutex<StateMemo>,
     revisions: Revisions,
     /// 竞技场 contains 静默窗到期时刻；0 = 没有在跑的窗口。
@@ -1390,6 +1394,7 @@ impl Stores {
             issue_board: OrderedMutex::new(LockRank::IssueBoard, issue_board),
             arena_frame_stats: OrderedMutex::new(LockRank::ArenaFrameStats, None),
             matches_issue_rev: std::sync::atomic::AtomicU64::new(matches_issue_rev),
+            matches_clear_epoch: std::sync::atomic::AtomicU64::new(0),
             memo: OrderedMutex::new(LockRank::Memo, StateMemo::default()),
             revisions: Revisions::default(),
             arena_contains_due: AtomicI64::new(0),
@@ -3548,8 +3553,19 @@ impl Stores {
     ///
     /// 锁序：先 `arena`（取轮次快照）后 `matches`（投影），各自取完即放，再回 `arena` 逐轮写，
     /// 不嵌套持锁。
+    ///
+    /// 与「清除全部战绩」的交错（NEW-core-data-01）：三段取锁之间没有串行，清除可以落在「取完投影」与
+    /// 「回 `arena` 写」之间——此时投影是清除前的全量战绩，轮次快照已被清零（`None`），按「只增不减」
+    /// 会把清除前的分账原样写回，战绩已空、竞技场页却仍是原 W-L（裁决 I-05 被悄悄抵消）。修法是代次校验：
+    /// 取投影**之前**记下 [`Stores::matches_clear_epoch`]，写入时在 `arena` 锁内核对，变了整批作废。
+    /// 清除在同一段 `arena` 锁里「加代次 + 清零」，所以只有两种结局：写在清零之前（随后被清掉），或写入时
+    /// 看得见新代次（作废）。若首次读到的已是新代次，清除的 `clear_all` 必然先于本次投影，投影就是清除后的。
+    /// 作废偶尔会连带丢掉一次合法的更新（投影恰好取在清除之后、代次却读在之前）：取数口径与现算取大，
+    /// 下一局竞技场落库会补写，不丢数据。
     fn settle_arena_run_tallies(&self) -> bool {
         use hm_data::arena::runs as runs_mod;
+        // 先记代次、再取轮次与投影，顺序不能反（见上）
+        let epoch = self.matches_clear_epoch.load(Ordering::SeqCst);
         let runs = self.with_arena(|a| runs_mod::sort_arena_runs_chronologically(a.list()));
         if runs.is_empty() {
             return false;
@@ -3566,10 +3582,23 @@ impl Stores {
         if updates.is_empty() {
             return false;
         }
-        self.with_arena(|a| {
-            updates.into_iter().fold(false, |changed, (id, tally)| {
+        #[cfg(test)]
+        tally_settle_probe::note();
+        let pending = updates.len();
+        // 代次核对与写入在同一段 `arena` 锁内（清除的「加代次 + 清零」也在一段 `arena` 锁内）
+        let written = self.with_arena(|a| {
+            if self.matches_clear_epoch.load(Ordering::SeqCst) != epoch {
+                return None;
+            }
+            Some(updates.into_iter().fold(false, |changed, (id, tally)| {
                 a.set_run_tally(&id, tally) || changed
-            })
+            }))
+        });
+        written.unwrap_or_else(|| {
+            tracing::info!(
+                "[arena] 取投影之后战绩被清除：本次 {pending} 轮胜负固化作废（不写回清除前的分账）"
+            );
+            false
         })
     }
 
@@ -3957,8 +3986,13 @@ impl Stores {
                         self.persist_queue();
                         // IR2-I-05（用户裁决）：轮次胜负固化快照一并清零——取数回到现算（活动集已空即
                         // 0-0）；撤销清除换回清除前备份包里的 arena.json，一并恢复。轮次行缓存的指纹含
-                        // 整个 ArenaRun（含 tally）与现算 W-L，下面抬 arenaRevision 后逐轮重建
-                        let tallies = self.with_arena(|a| a.clear_run_tallies());
+                        // 整个 ArenaRun（含 tally）与现算 W-L，下面抬 arenaRevision 后逐轮重建。
+                        // NEW-core-data-01：代次与清零在同一段 `arena` 锁内——落库线程若正拿着清除前的投影
+                        // 做固化（settle_arena_run_tallies），回 `arena` 锁写入时必然看到新代次而作废
+                        let tallies = self.with_arena(|a| {
+                            self.matches_clear_epoch.fetch_add(1, Ordering::SeqCst);
+                            a.clear_run_tallies()
+                        });
                         if tallies > 0 {
                             tracing::info!(
                                 "[matches] 清除战绩：{tallies} 个竞技场轮次的胜负一并清零"
@@ -4226,6 +4260,31 @@ impl Stores {
 /// 测试探针（C1-06）：品质档案真正写盘的那一刻回调，测试据此断言「此刻不持 `quality` 锁」。
 #[cfg(test)]
 pub(crate) mod quality_io_probe {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static PROBE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    }
+
+    /// 在本线程装一个探针（`None` 卸下）。
+    pub(crate) fn set(probe: Option<Box<dyn Fn()>>) {
+        PROBE.with(|p| *p.borrow_mut() = probe);
+    }
+
+    pub(super) fn note() {
+        PROBE.with(|p| {
+            if let Some(f) = p.borrow().as_ref() {
+                f();
+            }
+        });
+    }
+}
+
+/// 测试探针（NEW-core-data-01）：[`Stores::settle_arena_run_tallies`] 取完活动集投影、算好要写的分账、
+/// 回 `arena` 锁写入之前回调（此刻不持任何存储锁），测试在这里插入「清除全部战绩」，构造落库线程与清除
+/// 线程的交错时序。
+#[cfg(test)]
+pub(crate) mod tally_settle_probe {
     use std::cell::RefCell;
 
     thread_local! {
@@ -8736,6 +8795,76 @@ exports.RELATED_CARDS_DATA = {
             "赛制不被重判为普通竞技场"
         );
         assert!(rows[0].get("tally").is_none(), "行上只给合并后的胜负");
+    }
+
+    /// NEW-core-data-01：「清除全部战绩」落在竞技场落库固化步骤的中间——`settle_arena_run_tallies` 已取到
+    /// 清除前的活动集投影（4 局 → 3-1）、还没回 `arena` 锁写入——之后，清除前的分账不得被写回轮次。
+    /// 修前三段取锁之间无串行：清除把快照清成 `None`，settle 随即按「只增不减」写入 3-1，战绩已空、
+    /// 竞技场页该轮仍是 3-1（裁决 I-05 的「清零」被悄悄抵消）。交错用探针在同一线程里确定地构造。
+    #[test]
+    fn clearing_matches_mid_settle_does_not_write_back_pre_clear_tallies() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let now = hm_data::clock::system_now_ms();
+        let hour = 3_600_000;
+        let start = now - 3 * hour;
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:1"), Some(start), false);
+        });
+        // 同一轮（时间窗兜底归轮）的第 k 局竞技场
+        let arena_game = |k: i64, result: &str| {
+            let mut rec = record(start + (k + 1) * 60_000);
+            rec["gameType"] = json!("GT_ARENA");
+            rec["result"] = json!(result);
+            rec
+        };
+        for (k, result) in ["WON", "WON", "LOST"].into_iter().enumerate() {
+            assert!(s.on_match(&arena_game(k as i64, result), false).appended);
+        }
+        let wl = |s: &Arc<Stores>| {
+            s.with_arena(|a| {
+                a.list()
+                    .first()
+                    .and_then(|r| r.tally.as_ref())
+                    .map(|t| (t.normal_wins, t.normal_losses))
+            })
+        };
+        assert_eq!(wl(&s), Some((2, 1)), "前提：落库即固化 2-1");
+
+        // 第 4 局落库：settle 取完清除前的投影、算出 3-1、回 arena 锁写入之前，清除全部战绩
+        let fired = Arc::new(AtomicUsize::new(0));
+        {
+            let (inner, fired) = (Arc::clone(&s), Arc::clone(&fired));
+            super::tally_settle_probe::set(Some(Box::new(move || {
+                if fired.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let out = inner.clear_matches();
+                    assert!(out.ok, "{out:?}");
+                }
+            })));
+        }
+        let landed = s.on_match(&arena_game(3, "WON"), false);
+        super::tally_settle_probe::set(None);
+        assert!(landed.appended);
+        assert_eq!(
+            fired.load(Ordering::SeqCst),
+            1,
+            "前提：清除确实夹在 settle 的投影与写入之间"
+        );
+        assert_eq!(s.with_matches(|m| m.len()), 0, "战绩已清空（含第 4 局）");
+        assert_eq!(wl(&s), None, "清除前的 3-1 不得被写回轮次");
+        let rows = s.build_arena_run_rows(false, "", None).rows;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0]["wins"].clone(), rows[0]["losses"].clone()),
+            (json!(0), json!(0)),
+            "竞技场页该轮 0-0：{:?}",
+            rows[0]
+        );
+
+        // 代次只作废清除前取的那一批：清除之后新落库的竞技场局照常固化（不是「清过一次就不再写」）
+        assert!(s.on_match(&arena_game(4, "WON"), false).appended);
+        assert_eq!(wl(&s), Some((1, 0)), "清除后的新一局照常固化");
     }
 
     /// 20 轮（19 轮已结束 + 1 轮进行中）× 30 抓的竞技场存储。
