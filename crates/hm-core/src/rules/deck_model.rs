@@ -246,6 +246,25 @@ impl DeckModelTables {
     }
 }
 
+/// 「模块是主人一部分」类（[`SideboardKind::Attached`]，Zilliax Deluxe 3000，B2-18）主人的真实费用：
+/// 备牌区各卡费用之和（外观款 0 费不影响）。`parts` 是该主人名下的 `(dbfId, 张数)`，`cost_of` 按 dbfId
+/// 查卡库费用、查不到按 0；和为 0（没有模块 / 模块都查不到）返回 `None`，调用方回落卡库里本体的费用。
+///
+/// 卡组 VM（卡组页 / 悬浮层，`Tracker` 的 `attached_owner_cost`）与组卡器载入卡组码（hm-app `decode-deck`）
+/// 共用这一份口径（NEW-core-data-04：此前组卡器用卡库原费用 0，同一套牌 Zilliax 两边排序位置不同）。
+#[must_use]
+pub fn attached_owner_cost<I, F>(parts: I, cost_of: F) -> Option<i64>
+where
+    I: IntoIterator<Item = (i64, i64)>,
+    F: Fn(i64) -> Option<i64>,
+{
+    let sum: i64 = parts
+        .into_iter()
+        .map(|(dbf, n)| cost_of(dbf).map_or(0, |c| c.max(0).saturating_mul(n)))
+        .sum();
+    (sum > 0).then_some(sum)
+}
+
 /// 从一份 `deckModel.json` 文本直接装表（测试与嵌入式场景用）。
 #[must_use]
 pub fn from_value(value: &Value) -> DeckModelTables {
@@ -302,6 +321,34 @@ mod tests {
         assert!(t.taints_on_play("EDR_873"));
         assert!(!t.taints_on_play("EDR_874"));
         assert!(t.is_consumed_at_start("CATA_EVENT_110"));
+    }
+
+    /// NEW-core-data-04：Attached 主人的费用 = 模块费用 × 张数之和（外观 0 费、查不到的按 0、负费用按 0）；
+    /// 和为 0 时回落（`None`）。卡组 VM 与组卡器共用这一份。
+    #[test]
+    fn attached_owner_cost_sums_module_costs() {
+        let cost_of = |dbf: i64| match dbf {
+            1 => Some(2),
+            2 => Some(3),
+            3 => Some(0),
+            4 => Some(-1),
+            _ => None,
+        };
+        assert_eq!(
+            super::attached_owner_cost([(1, 1), (2, 1), (3, 1)], cost_of),
+            Some(5),
+            "两块模块 2 + 3，外观 0 不计"
+        );
+        assert_eq!(super::attached_owner_cost([(1, 2)], cost_of), Some(4));
+        assert_eq!(
+            super::attached_owner_cost([(3, 1), (4, 1), (99, 1)], cost_of),
+            None,
+            "外观 / 负费用 / 查不到都按 0，和为 0 回落卡库费用"
+        );
+        assert_eq!(
+            super::attached_owner_cost(std::iter::empty::<(i64, i64)>(), cost_of),
+            None
+        );
     }
 
     #[test]

@@ -513,3 +513,114 @@ test('IR2-I-08：并入牌库类按份数并进牌表（只写一行出处说明
     assert.match(notes[0]!.textContent ?? '', /arena\.sideboardMerge/);
   });
 });
+
+test('IR2-E-19：选牌行与三选一候选的宝石按宿主 rarity 着色（传说 r-legendary），缺省时不拼 r- 类', async () => {
+  // 修前宿主 ArenaOfferCard 没有 rarity，渲染层也不读：26 张选牌与三张候选的宝石一律普通卡灰底，传说无星标
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(
+      doc,
+      baseState({
+        hs: {
+          arenaOffer: {
+            cards: [
+              { ...OFFER_CARD, cardId: 'E19_OFFER_LEG', rarity: 'LEGENDARY' },
+              { ...OFFER_CARD, cardId: 'E19_OFFER_EPIC', rarity: 'EPIC' },
+              { ...OFFER_CARD, cardId: 'E19_OFFER_NONE' },
+            ],
+            source: 'memory',
+          },
+        },
+      }),
+      [
+        run({ id: 'e19-live' }),
+        run({
+          id: 'e19-done',
+          done: true,
+          startTs: Date.UTC(2025, 11, 1),
+          picks: [
+            { cardId: 'E19_PICK_LEG', name: '传说', cost: 8, rarity: 'LEGENDARY' },
+            { cardId: 'E19_PICK_RARE', name: '稀有', cost: 3, rarity: 'RARE' },
+            { cardId: 'E19_PICK_NONE', name: '未知', cost: 2 },
+          ],
+        }),
+      ],
+    );
+    await arena.maybeRefetchArena(true);
+    const gemClasses = (cardId: string): string[] => {
+      const gem = doc.querySelector(`[data-card-id="${cardId}"] .gem`) as HTMLElement | null;
+      assert.ok(gem, `${cardId} 的宝石没画出来`);
+      return [...gem.classList];
+    };
+    const rarityOf = (cardId: string): string[] =>
+      gemClasses(cardId).filter((c) => c.startsWith('r-'));
+
+    assert.deepEqual(rarityOf('E19_OFFER_LEG'), ['r-legendary'], '三选一候选：传说');
+    assert.deepEqual(rarityOf('E19_OFFER_EPIC'), ['r-epic'], '三选一候选：史诗');
+    assert.deepEqual(rarityOf('E19_OFFER_NONE'), [], '缺省稀有度不拼 r- 类');
+
+    // 已结束的轮次默认折叠（IR2-E-40），先展开
+    (doc.querySelector('[data-run-id="e19-done"] .arena-picks-toggle') as HTMLElement).click();
+    assert.deepEqual(rarityOf('E19_PICK_LEG'), ['r-legendary'], '选牌行：传说');
+    assert.deepEqual(rarityOf('E19_PICK_RARE'), ['r-rare'], '选牌行：稀有');
+    assert.deepEqual(rarityOf('E19_PICK_NONE'), []);
+  });
+});
+
+test('NEW-core-data-03：贝阿特丽克丝轮次的「选牌（N）」/「已选 N 张」取牌表行数（含并入的 10 张），与牌表、曲线同口径', async () => {
+  // 宿主口径（IR2-I-08）：`deck` 是并入前的主牌区（这里 2 张），`picks` 已按份数并入 10 张（12 行）。
+  // 旧实现标题取 `deck` 合计：写 2（真实轮次 30），下方牌表与法力曲线却是 12（40）
+  const i18n = new Proxy({} as Record<string, string>, {
+    get: (_t, key: string) =>
+      key === 'arena.picks' ? 'P{n}' : key === 'arena.picked' ? 'K{n}' : key,
+  });
+  const mini = { cardId: 'M1', name: '小随从', cost: 2 };
+  const beatrix = (patch: Record<string, unknown>): Record<string, unknown> =>
+    run({
+      deck: [
+        { cardId: 'JAIL_397', count: 1 },
+        { cardId: 'CS2_029', count: 1 },
+      ],
+      picks: [
+        { cardId: 'JAIL_397', name: '贝阿特丽克丝', cost: 5 },
+        { cardId: 'CS2_029', name: '火球术', cost: 4 },
+        ...Array.from({ length: 10 }, () => ({ ...mini })),
+      ],
+      sideboards: [
+        {
+          ownerCardId: 'JAIL_397',
+          ownerName: '贝阿特丽克丝',
+          cardId: 'M1',
+          name: '小随从',
+          cost: 2,
+          count: 1,
+          mergeCopies: 10,
+        },
+      ],
+      ...patch,
+    });
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(doc, baseState({ i18n }), [
+      beatrix({ id: 'bx-live' }),
+      beatrix({ id: 'bx-done', done: true, startTs: Date.UTC(2025, 11, 1) }),
+    ]);
+    await arena.maybeRefetchArena(true);
+    const live = doc.querySelector('[data-run-id="bx-live"]') as HTMLElement;
+    assert.equal(
+      live.querySelector('.arena-picked')?.textContent,
+      'K12',
+      '已选张数 = 牌表行数（旧口径取 deck 合计）',
+    );
+    assert.equal(live.querySelector('.arena-picks-title')?.textContent?.trim(), 'P12');
+    assert.equal(
+      live.querySelectorAll('.arena-picks:not(.arena-sideboard) .hm-cardrow').length,
+      12,
+      '前提：牌表 12 行',
+    );
+    const done = doc.querySelector('[data-run-id="bx-done"]') as HTMLElement;
+    assert.match(
+      done.querySelector('.arena-picks-toggle')?.textContent ?? '',
+      /P12/,
+      '已结束轮次的折叠开关同口径',
+    );
+  });
+});

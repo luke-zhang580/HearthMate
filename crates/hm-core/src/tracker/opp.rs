@@ -113,8 +113,17 @@ impl Tracker {
     }
 
     /// TS `oppVM`。
+    ///
+    /// 战棋局一律给空的 `OppVM`（NEW-core-data-02）：战棋没有构筑意义上的「对手」（L-21），日志里通常只有
+    /// 本地与酒馆座位两个 Player 实体。旧实现照构筑口径算：`on_counts` 的 `resolve_opp_pid` 在候选只剩
+    /// 酒馆座位时取它，Duo 真实日志的 `opp.handSize = 9` / `opp.hand` 是座位 10 HAND 区里酒馆强化生成的
+    /// 0 费牌；合成 case 里对手英雄选择卡、大厅玩家的起手占位也会进 `opp.hand`。这些都不是任何人的手牌，
+    /// 全屏层 / 独立对手窗在战棋局虽不上屏，VM 语义是错的（主播脱敏、诊断包、将来的读者都会读到它）。
     #[must_use]
     pub fn opp_vm(&self) -> OppVM {
+        if self.bg.bg_mode {
+            return OppVM::default();
+        }
         let mut played: Vec<OppCardVM> = self
             .cs
             .opp_played

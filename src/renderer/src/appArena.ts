@@ -147,13 +147,14 @@ function makeTwoLineRow(row: HTMLElement, line1Extra: HTMLElement[], stats: HTML
 }
 
 /* ---------- 竞技场页 ---------- */
-/** 展示张数：有权威 deck 用 deck 合计（Firestone DeckList），否则用 picks。 */
-function arenaRunDisplayCount(run: {
-  picks: readonly unknown[];
-  deck?: readonly { count: number }[];
-}): number {
-  const deckSum = (run.deck ?? []).reduce((n, d) => n + Math.max(0, d.count), 0);
-  return deckSum > 0 ? deckSum : run.picks.length;
+/**
+ * 「选牌（N）」/「已选 N 张」的张数 = 下方牌表的行数（NEW-core-data-03）。宿主的 `picks` 在有权威牌集时
+ * 就是按它逐张展开的（含「组卡时并入牌库」类备牌区按份数并入，IR2-I-08），法力曲线也按 `picks` 画；
+ * 没有权威牌集时是选牌流水。此前取 `deck` 合计（并入前的主牌区）：贝阿特丽克丝轮次标题写 30，
+ * 牌表与曲线却是 40。并入的那 10 张由牌表下方的出处说明交代来由。
+ */
+function arenaRunDisplayCount(run: { picks: readonly unknown[] }): number {
+  return run.picks.length;
 }
 
 /** 参考副标题职业：与 arenaPickScore.arenaRefKlass 同口径，全中立走 arena.refNeutral */
@@ -302,6 +303,8 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
       name: p.name || p.cardId,
       right: p.rankScore != null ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) }) : '',
       cardId: p.cardId,
+      // IR2-E-19：宝石按稀有度着色（宿主 ArenaOfferCard.rarity），此前三选一候选一律灰底、传说无星标
+      rarity: p.rarity,
     });
     // 通道 ⑤：推荐行整行 1px ok inset（CSS 已有），推荐胶囊占 pct 槽
     if (p.recommended) row.classList.add('arena-offer-best');
@@ -1037,6 +1040,8 @@ function renderArenaContent(state: AppState): void {
         pct,
         pctClass,
         cardId: p.cardId,
+        // IR2-E-19：选牌行宝石按稀有度着色（宿主逐抓评分行带 rarity），与卡组页 / 悬浮层同类行一致
+        rarity: p.rarity,
       });
       row.classList.add('hm-cardrow');
       // 原先挤在一个 title 里的十二段说明改键值表（§5.6）；右侧只剩数字后，有评分无胜率的行也要有悬停说明

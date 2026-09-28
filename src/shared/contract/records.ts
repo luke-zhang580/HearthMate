@@ -330,7 +330,11 @@ packageSize?: number,
 /**
  * 其中有评分的张数；小于 `packageSize` 时均值 / 最低只按有数据的几张算
  */
-packageScored?: number, };
+packageScored?: number, 
+/**
+ * 稀有度（卡库原值 `LEGENDARY` / `EPIC` / `RARE` / `COMMON` / `FREE`，IR2-E-19）：宝石按它着色；卡库查不到时缺省
+ */
+rarity?: string, };
 
 export type ArenaOfferSource = "memory";
 

@@ -487,7 +487,9 @@ async function loadBuilderCode(): Promise<void> {
   for (const c of res.cards) {
     builderCards.push({
       cardId: c.cardId || String(c.dbfId),
-      name: c.name || String(c.dbfId),
+      // 卡库缺这张时的回退名与 Rust 卡组 VM 同为「#dbfId」（NEW-core-data-04）：同一套牌在组卡器与
+      // 卡组页的排序键、显示一致（此前组卡器写裸数字，整理序里与「#」开头的位置不同）
+      name: c.name || `#${c.dbfId}`,
       cost: c.cost,
       dbfId: c.dbfId,
       count: c.count,

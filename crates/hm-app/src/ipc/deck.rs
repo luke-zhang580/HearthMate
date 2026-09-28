@@ -560,6 +560,7 @@ fn decode_deck_blocking(window: Window, ctx: State<'_, AppContext>, text: Option
     // 卡库没就绪时 `card` 字段留空，渲染层照常按 dbfId 建草稿行
     let db = cards_db(&ctx);
     let look = |dbf: i64| db.get_by_dbf(dbf);
+    let attached = attached_owner_costs(&def, ctx.stores().arena_deck_model(), &db);
     let cards: Vec<Value> = def
         .cards
         .iter()
@@ -576,7 +577,12 @@ fn decode_deck_blocking(window: Window, ctx: State<'_, AppContext>, text: Option
                 "name".into(),
                 Value::from(card.map_or("", |c| c.name.as_str())),
             );
-            m.insert("cost".into(), Value::from(card.map_or(0, |c| c.cost)));
+            // NEW-core-data-04：Zilliax 一类取模块费用之和（与卡组页 / 悬浮层的卡组 VM 同口径）
+            let cost = attached
+                .get(dbf_id)
+                .copied()
+                .unwrap_or_else(|| card.map_or(0, |c| c.cost));
+            m.insert("cost".into(), Value::from(cost));
             if let Some(r) = card
                 .and_then(|c| c.rarity.as_deref())
                 .filter(|r| !r.is_empty())
@@ -613,6 +619,39 @@ fn decode_deck_blocking(window: Window, ctx: State<'_, AppContext>, text: Option
         extra.push(("heroClass", Value::from(k)));
     }
     merge_ok(&extra)
+}
+
+/// 卡组码里「模块是主人一部分」类主人（Zilliax 一类，[`hm_core::rules::deck_model::SideboardKind::Attached`]）
+/// 的真实费用：主人 dbfId → 模块费用之和（NEW-core-data-04）。
+///
+/// 卡组页 / 悬浮层的卡组 VM 一直按模块之和给费用、按它排序；组卡器载入卡组码取卡库原费用（本体 0 费），
+/// 同一套牌 Zilliax 在组卡器排第一格、在卡组页排在模块和的位置。求和口径与卡组 VM 共用
+/// [`hm_core::rules::deck_model::attached_owner_cost`]；没带模块（和为 0）的主人不进表，回落卡库费用。
+fn attached_owner_costs(
+    def: &hm_core::deckstring::DeckDefinition,
+    model: &hm_core::rules::deck_model::DeckModelTables,
+    db: &hm_data::cards::CardsDb,
+) -> std::collections::HashMap<i64, i64> {
+    use hm_core::rules::deck_model::{attached_owner_cost, SideboardKind};
+    let mut owners: Vec<i64> = def.sideboards.iter().map(|sb| sb.owner).collect();
+    owners.sort_unstable();
+    owners.dedup();
+    owners
+        .into_iter()
+        .filter(|&owner| {
+            let owner_id = db.get_by_dbf(owner).map(|c| c.id.as_str());
+            model.sideboard_kind(owner_id, owner) == Some(SideboardKind::Attached)
+        })
+        .filter_map(|owner| {
+            let parts = def
+                .sideboards
+                .iter()
+                .filter(|sb| sb.owner == owner)
+                .map(|sb| (sb.card, sb.count));
+            attached_owner_cost(parts, |dbf| db.get_by_dbf(dbf).map(|c| c.cost))
+                .map(|cost| (owner, cost))
+        })
+        .collect()
 }
 
 /// `{ ...ipcOk(), ...extra }`：TS 的展开语法在 Rust 侧要手拼。
@@ -731,6 +770,72 @@ mod tests {
         assert_eq!(
             decklib_error_code(&DeckLibraryError::InvalidDeck),
             "invalid"
+        );
+    }
+
+    /// NEW-core-data-04：组卡器载入卡组码时，Zilliax 一类（备牌区是主人的组成部分，随包 deckModel.json
+    /// 里 `TOY_330` = attached）的费用取模块之和，与卡组页 / 悬浮层的卡组 VM 同口径；普通卡、没带模块的
+    /// Zilliax 不进表（回落卡库费用）。修前 decode-deck 一律回卡库原费用（本体 0 费），同一套牌 Zilliax
+    /// 在组卡器排第一格、在卡组页排在模块和的位置。
+    #[test]
+    fn decode_deck_costs_attached_owner_as_module_sum() {
+        use hm_core::deckstring::{DeckDefinition, SideboardCard};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        crate::stores::test_load_cards(
+            &stores,
+            &serde_json::json!([
+                { "id": "TOY_330", "dbfId": 102983, "name": "奇利亚斯豪华版3000型", "cost": 0, "rarity": "LEGENDARY" },
+                { "id": "TOY_330t5", "dbfId": 900101, "name": "模块甲", "cost": 2 },
+                { "id": "TOY_330t9", "dbfId": 900102, "name": "模块乙", "cost": 3 },
+                { "id": "TOY_330t12", "dbfId": 900103, "name": "外观", "cost": 0 },
+                { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4 },
+                { "id": "ETC_080", "dbfId": 90749, "name": "乐队经理", "cost": 3 },
+                { "id": "SB_DRUM", "dbfId": 900001, "name": "鼓手", "cost": 2 }
+            ]),
+        );
+        let def = DeckDefinition {
+            format: 2,
+            heroes: vec![637],
+            cards: vec![(102983, 1), (315, 2), (90749, 1)],
+            sideboards: vec![
+                SideboardCard {
+                    card: 900101,
+                    owner: 102983,
+                    count: 1,
+                },
+                SideboardCard {
+                    card: 900102,
+                    owner: 102983,
+                    count: 1,
+                },
+                SideboardCard {
+                    card: 900103,
+                    owner: 102983,
+                    count: 1,
+                },
+                SideboardCard {
+                    card: 900001,
+                    owner: 90749,
+                    count: 1,
+                },
+            ],
+        };
+        let db = stores.cards_snapshot();
+        let costs = super::attached_owner_costs(&def, stores.arena_deck_model(), &db);
+        assert_eq!(costs.get(&102983), Some(&5), "模块 2 + 3，外观 0 不计");
+        assert_eq!(
+            costs.len(),
+            1,
+            "只有 attached 类进表：E.T.C.（separate）与普通卡回落卡库费用：{costs:?}"
+        );
+        let bare = DeckDefinition {
+            sideboards: Vec::new(),
+            ..def
+        };
+        assert!(
+            super::attached_owner_costs(&bare, stores.arena_deck_model(), &db).is_empty(),
+            "没带模块的 Zilliax 回落卡库费用（与卡组 VM 同：和为 0 不覆盖）"
         );
     }
 }

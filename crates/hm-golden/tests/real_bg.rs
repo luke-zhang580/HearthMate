@@ -23,7 +23,7 @@ use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
-use hm_core::types::{BgOfferKind, BgPoolVM, BgVM, GameVM, MatchRecord};
+use hm_core::types::{BgOfferKind, BgPoolVM, BgVM, GameVM, MatchRecord, OppVM};
 use hm_golden::cards_fixture::{FixtureCardsDb, SharedCardsDb};
 
 /// 金标墙钟（`MANIFEST.nowMs`）。
@@ -140,6 +140,8 @@ struct Finished {
     pool: BgPoolVM,
     session: BgSession,
     records: Vec<MatchRecord>,
+    /// 构筑口径的对手 VM（NEW-core-data-02：战棋局应为空）
+    opp: OppVM,
 }
 
 impl Finished {
@@ -177,6 +179,7 @@ fn finished(case: &str) -> Arc<Finished> {
             pool: r.pool(),
             session: r.tracker.bg.clone(),
             records: r.records(),
+            opp: r.tracker.opp_vm(),
         })
     }))
 }
@@ -895,5 +898,27 @@ fn hp_curve_ends_with_the_final_combat() {
             .and_then(|curve| curve.last())
             .map(|p| p.mine);
         assert_eq!(last, Some(want), "{case}：血线末点与英雄表一致");
+    }
+}
+
+/// NEW-core-data-02：战棋局的构筑 `opp.*` 一律为空（战棋没有构筑意义上的「对手」，L-21）。Duo 日志只有本地 2
+/// 与酒馆座位 10 两个 Player 实体，修前 `on_counts` 的 `resolve_opp_pid` 在候选只剩座位 10 时取它：
+/// `opp.handSize = 9`、`opp.hand` 是座位 10 HAND 区里「战棋商店8玩家强化」生成的 9 张 0 费酒馆牌。
+/// 单人两份一并锁住（修前恰好为空，改法不得让它们多出东西）。
+#[test]
+fn battlegrounds_opp_vm_is_empty_not_the_tavern_seat() {
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
+    for case in ["real-bg-duo-206605", "real-bg-139963", "real-bg-36393"] {
+        let opp = &finished(case).opp;
+        assert_eq!(
+            opp.hand_size, 0,
+            "{case}：战棋局 opp.handSize 取到了酒馆座位"
+        );
+        assert!(
+            opp.hand.is_empty(),
+            "{case}：战棋局 opp.hand 不是任何人的手牌"
+        );
+        assert_eq!(*opp, OppVM::default(), "{case}：战棋局 opp.* 应整份为空");
     }
 }

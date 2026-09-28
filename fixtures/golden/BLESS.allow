@@ -3,9 +3,25 @@
 # 每个改了 fixtures/golden/**（本文件与 README.md 除外）的提交，都必须同提交改本文件；CI 逐提交用
 # 「该提交里的本文件」核对「该提交的改动」（`node scripts/golden-diff-check.mjs --audit`，A3-01）。
 # 每一轮 bless 覆盖重写本文件，只写这一轮的规则（历史看 git log）；规则与上一轮相同时写一行
-# `# 本轮：IR2-B-06（MANIFEST.json 只留可核对的字段并由 hm-golden 用例核对）
+# `# 本轮：<条目号>`，让本文件确实随本提交改过。流程见 README.md「重写（bless）流程」。
 #
-# 旧 MANIFEST 停在 2026-09-19（power 421 例 / 真实 1 例，实际 336 / 7），无代码读取或核对。
-# 现只保留 power.cases / realCases、domains（arena / cloud / matches 三个以目录为 case 的域）、
-# gzipThresholdBytes / nowMs / tz 与 cardsSnapshot；tests/golden.rs::manifest_counts_match_tree 逐项核对。
-raw MANIFEST.json
+# 语法（每行一条；空行与 # 之后的内容忽略）：
+#   <规则>                  作用于 power/<case>/vm.json，例：added:deck.hand
+#   <子目录> <规则>         作用于 <子目录>/** 下的 .json，例：deckstring changed:vectors[*].reencoded
+#   raw <glob>              放行 JSON 比对管不到的文件（input.log / events.jsonl / meta.json /
+#                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
+# <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
+#
+# 本轮：NEW-core-data-02（战棋局的构筑 opp.* 一律为空，不再取酒馆座位 / 大厅占位）
+#
+# 恢复标准头部（语法段在 r7 的 IR2-B-06 那一轮被覆盖丢失，ACCEPTANCE-LOG-r7 §6.2 订正项）。
+# 手工改写（实现代理不跑 cargo）：Tracker::opp_vm 在 bg_mode 下直接返回 OppVM::default()。23 个战棋 case
+# 里只有 3 个的 opp 原先不是空的，按 canonical JSON 就地把 opp.hand 换成 []、opp.handSize 换成 0，其余字节
+# 不动（与 bless 写回同形；测试代理跑 `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm` 后工作区
+# 应零差异）：
+#   - real-bg-duo-206605：opp.hand 9 张 → []、handSize 9 → 0（座位 10 HAND 区「战棋商店8玩家强化」生成的酒馆牌）；
+#   - bgRemediation12-d617cb3d3710：opp.hand 1 张 → []、handSize 1 → 0（对手的英雄选择卡 TB_BaconShop_HERO_02）；
+#   - powerLog-15e82123d27f：opp.hand 1 张 → []、handSize 1 → 0（大厅玩家起手占位 BG_XXX）。
+# 其余 20 个战棋 case 的 opp 本就是空的，不变；构筑 case 不受影响。
+removed:opp.hand
+changed:opp.handSize

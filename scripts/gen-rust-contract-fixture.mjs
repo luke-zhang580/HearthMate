@@ -262,6 +262,7 @@ const state = {
           packageMin: 51.25,
           packageSize: 3,
           packageScored: 2,
+          rarity: 'LEGENDARY',
         },
       ],
       source: 'memory',
