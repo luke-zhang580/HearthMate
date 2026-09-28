@@ -83,6 +83,46 @@ function toggleArenaRunPicks(runId: string): void {
 let arenaRev = 0;
 
 /**
+ * 参考榜「拉取中」的超时重试（IR2-E-39，r8）：r7 起拉取中不再同时给「重试」，带重试的只有宿主置了云端降级
+ * 那一支——拉取悄悄卡住、宿主又没置降级时用户没有任何手动出口（IR-H2-09 当初加重试正为此）。
+ * 进入「拉取中」按轮次记起点，持续这么久仍没表才补「重试」；拿到表或换成别的原因即清掉，点「重试」重新计时。
+ */
+const ARENA_REF_RETRY_AFTER_MS = 20_000;
+/** 参考榜落在「拉取中」的起点（轮次 id → ms） */
+const arenaRefLoadingSince = new Map<string, number>();
+/** 已超时、该露出「重试」的轮次（进指纹：到点那一帧必须重画） */
+const arenaRefStalled = new Set<string>();
+let arenaRefStallTimer: number | null = null;
+
+function clearArenaRefLoading(runId: string): void {
+  arenaRefLoadingSince.delete(runId);
+  arenaRefStalled.delete(runId);
+}
+
+/** 记下「拉取中」起点，返回是否已超时；未超时时定一个到点重画的定时器（到点只翻指纹里的超时集） */
+function arenaRefLoadingStalled(runId: string): boolean {
+  const now = Date.now();
+  const since = arenaRefLoadingSince.get(runId) ?? now;
+  arenaRefLoadingSince.set(runId, since);
+  const left = ARENA_REF_RETRY_AFTER_MS - (now - since);
+  if (left <= 0) {
+    arenaRefStalled.add(runId);
+    return true;
+  }
+  if (arenaRefStallTimer == null) {
+    arenaRefStallTimer = window.setTimeout(() => {
+      arenaRefStallTimer = null;
+      const at = Date.now();
+      for (const [id, t0] of arenaRefLoadingSince) {
+        if (at - t0 >= ARENA_REF_RETRY_AFTER_MS) arenaRefStalled.add(id);
+      }
+      renderArena();
+    }, left);
+  }
+  return false;
+}
+
+/**
  * 三选一候选行下行的 mini stat（§5.6）：11px tabular「标签 值」，
  * 正值 `.pos` / 负值 `.neg` + 形状。主窗没有这几个类的着色规则（只有悬浮层有），
  * 所以颜色就地写 token，形状仍是主通道（§3.8）。
@@ -538,13 +578,28 @@ function mkArenaRedraftPanel(redraft: ArenaRedraftVM): HTMLElement {
  * 顺序即优先级：云统计关 → 拉取失败 → 该职业无数据（宿主给了空表）→ 未选模式 → 还在拉取 / 未就绪。
  *
  * IR2-E-39：按钮文案与行为一致——云统计关着时那颗按钮只是跳到设置行（不替用户直接开联网），
- * 文案是「去设置」而不是「重新启用」；「拉取中」不再同时给「重试」（真失败有云端降级那一支，带重试）。
+ * 文案是「去设置」而不是「重新启用」；「拉取中」不再同时给「重试」（真失败有云端降级那一支，带重试），
+ * 但持续 ARENA_REF_RETRY_AFTER_MS 仍没表时补上（r8：拉取卡住而宿主没置降级时不能没有出口）。
  * IR2-G-24：模式未定是「首局后自动确定」，不是待处理的警告：宿主选秀期按普通竞技场统计回落，
  * 表还没拉到时说「拉取中」并注明回落口径。
  */
 function arenaRefEmptyReason(run: ArenaRunVM): { sub: string; note: () => HTMLElement } {
   const state = liveState();
   const retry = { label: t('act.retry'), onClick: () => void maybeRefetchArena(true) };
+  // 「拉取中」超时后补的重试（IR2-E-39 r8）：点了从头计时，免得刚点完又立刻挂着「重试」
+  const stalledRetry = (): { label: string; onClick: () => void } | undefined =>
+    arenaRefLoadingStalled(run.id)
+      ? {
+          label: t('act.retry'),
+          onClick: () => {
+            clearArenaRefLoading(run.id);
+            void maybeRefetchArena(true);
+          },
+        }
+      : undefined;
+  const loading =
+    run.refCards == null && !!state?.settings.cloudStatsEnabled && !state.cloud?.degraded;
+  if (!loading) clearArenaRefLoading(run.id);
   if (!state?.settings.cloudStatsEnabled) {
     return {
       sub: t('arena.refUnavailable'),
@@ -568,15 +623,17 @@ function arenaRefEmptyReason(run: ArenaRunVM): { sub: string; note: () => HTMLEl
       note: () => mkNote('unknown', t('arena.refEmpty.noClassData')),
     };
   }
+  // 以下两支都是「还在拉取」：超时才补「重试」（起点只记一次，sub / note 各调一次本函数不会重置它）
+  const act = stalledRetry();
   if (!run.mode) {
     return {
       sub: t('arena.refEmpty.loadingSub'),
-      note: () => mkNote('info', t('arena.refEmpty.autoMode')),
+      note: () => mkNote('info', t('arena.refEmpty.autoMode'), act),
     };
   }
   return {
     sub: t('arena.refEmpty.loadingSub'),
-    note: () => mkNote('info', t('arena.refEmpty.loading')),
+    note: () => mkNote('info', t('arena.refEmpty.loading'), act),
   };
 }
 
@@ -619,6 +676,7 @@ function mkArenaRefPanel(run: ArenaRunVM): HTMLElement {
   if (!cards || !cards.length) {
     body.append(arenaRefEmptyReason(run).note());
   } else {
+    clearArenaRefLoading(run.id);
     // IR2-G-24：模式还没定时，宿主按普通竞技场统计回落——注明口径与「首局后自动校正」
     if (!run.mode) body.append(mkNote('info', t('arena.ref.autoModeNote')));
     const list = document.createElement('div');
@@ -685,6 +743,8 @@ export function renderArena(): void {
     cloudDegraded: !!state.cloud?.degraded,
     // 历史轮次的展开集（IR2-E-40）
     expanded: [...expandedArenaRuns].sort().join(','),
+    // 参考榜「拉取中」超时的轮次（IR2-E-39 r8）：到点要重画出「重试」
+    refStalled: [...arenaRefStalled].sort().join(','),
   });
   if (fp === lastArenaFp) return;
   lastArenaFp = fp;
