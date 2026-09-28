@@ -12,6 +12,18 @@
 //! | `deck-lib-*` 五条 | `hm_data::decklib::DeckLibrary`（经 `Stores`） |
 //! | `deck-lib-next` | [`switch_to_next_deck`]（与热键共用，定位规则 `policy::next_deck_code`） |
 //!
+//! # 回包（WASM 批 0 ①，IR2-A-04）
+//!
+//! 全部命令回契约类型（`hm_core::ipc`），不再手拼 `Value`；线上字节与原手拼相同（本模块用例对拍）：
+//!
+//! | 通道 | 回包 |
+//! | --- | --- |
+//! | `import-deck` / `import-opp-deck` / `deck-lib-save` / `deck-lib-update` / `deck-lib-delete` / `deck-lib-save-current` / `deck-lib-next` | `IpcResult` |
+//! | `clear-deck` / `clear-opp-deck` | `IpcReply<()>`（`null`） |
+//! | `deck-lib-list` | `IpcReply<Vec<SavedDeck>>`（裸数组） |
+//! | `analyze-deck` | `IpcReply<Option<DeckAnalysis>>`（解码失败 `null`） |
+//! | `encode-deck` / `decode-deck` | `EncodeDeckReply` / `DecodeDeckReply`（`{ ok, error, … }`） |
+//!
 //! # 卡库的取法
 //!
 //! `Stores::cards()` 是 `Arc<RwLock<CardsDb>>`（load / refresh 要 `&mut`），而
@@ -19,20 +31,22 @@
 //! 的两条（`analyze-deck` / `decode-deck`）取的是
 //! [`crate::stores::Stores::cards_snapshot`] 给的**不可变快照 `Arc`**。
 
-// 命令返回 `Result<Value, ()>`：失败一律走 `reply::*` 的形状，`Err` 只在阻塞体 panic 时出现。
+// 命令返回 `Result<回包, ()>`：失败一律走回包里的 `{ ok: false, error }`，`Err` 只在阻塞体 panic 时出现。
 #![expect(
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
 use std::sync::Arc;
 
-use hm_core::ipc::IpcResult;
+use hm_core::ipc::{
+    DeckSideboardCard, DecodeDeckReply, DecodedDeckCard, EncodeDeckReply, IpcReply, IpcResult,
+};
+use hm_core::types::{DeckAnalysis, SavedDeck};
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
 
 use crate::context::AppContext;
-use crate::guard;
-use crate::ipc::{reply, validate};
+use crate::ipc::validate;
 
 /// 共享卡库的不可变快照（见模块头「卡库的取法」）。
 ///
@@ -55,10 +69,25 @@ pub fn deck_default_name(now_ms: i64, tz: hm_data::clock::LocalTz) -> String {
     )
 }
 
+/// 导入类命令的回包（原 `reply::import_result`，TS `ipcImportResult`）：引擎没回错误码即
+/// `{ ok: true, error: null }`，否则 `{ ok: false, error: <码> }`（码原样回传）。
+/// `import-deck` / `import-opp-deck` / `import-opp-from-match` 共用。
+#[must_use]
+pub(crate) fn import_reply(err: Option<&str>) -> IpcResult {
+    match err {
+        Some(code) => IpcResult::failure(code),
+        None => IpcResult::success(),
+    }
+}
+
 /// 通道 `import-deck`：手动导入我方卡组（悬浮层也可调，WP-G）。
 #[tauri::command]
-pub async fn import_deck(app: AppHandle, window: Window, text: Option<Value>) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+pub async fn import_deck(
+    app: AppHandle,
+    window: Window,
+    text: Option<Value>,
+) -> Result<IpcResult, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         import_deck_blocking(app.clone(), window, app.state::<AppContext>(), text)
     })
     .await
@@ -69,33 +98,37 @@ fn import_deck_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     text: Option<Value>,
-) -> Value {
-    guard!(window, "import-deck");
+) -> IpcResult {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "import-deck") {
+        return denied;
+    }
     let code = validate::parse_deck_text(text.as_ref());
 
     let err = ctx.engine().import_deck(&code);
     if err.is_none() {
         crate::app::broadcast(&app);
     }
-    reply::import_result(err.as_deref())
+    import_reply(err.as_deref())
 }
 
 /// 通道 `clear-deck`：清掉手动卡组，回到自动识别。
 #[tauri::command]
-pub async fn clear_deck(app: AppHandle, window: Window) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+pub async fn clear_deck(app: AppHandle, window: Window) -> Result<IpcReply<()>, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         clear_deck_blocking(app.clone(), window, app.state::<AppContext>())
     })
     .await
 }
 
-fn clear_deck_blocking(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
-    guard!(window, "clear-deck");
+fn clear_deck_blocking(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> IpcReply<()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "clear-deck") {
+        return IpcReply::Failed(denied);
+    }
 
     ctx.engine().clear_manual_deck();
     crate::app::broadcast(&app);
-    // TS handler 无返回值（undefined），这里是 null——JSON 上等价
-    Value::Null
+    // TS handler 无返回值（undefined），线上是 null（`()` 序列化即 null）——JSON 上等价
+    IpcReply::Data(())
 }
 
 /// 通道 `import-opp-deck`：手动导入对手卡组。
@@ -104,8 +137,8 @@ pub async fn import_opp_deck(
     app: AppHandle,
     window: Window,
     text: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+) -> Result<IpcResult, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         import_opp_deck_blocking(app.clone(), window, app.state::<AppContext>(), text)
     })
     .await
@@ -116,47 +149,56 @@ fn import_opp_deck_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     text: Option<Value>,
-) -> Value {
-    guard!(window, "import-opp-deck");
+) -> IpcResult {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "import-opp-deck") {
+        return denied;
+    }
     let code = validate::parse_deck_text(text.as_ref());
 
     let err = ctx.engine().import_opponent_deck(&code);
     if err.is_none() {
         crate::app::broadcast(&app);
     }
-    reply::import_result(err.as_deref())
+    import_reply(err.as_deref())
 }
 
 /// 通道 `clear-opp-deck`。
 #[tauri::command]
-pub async fn clear_opp_deck(app: AppHandle, window: Window) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+pub async fn clear_opp_deck(app: AppHandle, window: Window) -> Result<IpcReply<()>, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         clear_opp_deck_blocking(app.clone(), window, app.state::<AppContext>())
     })
     .await
 }
 
-fn clear_opp_deck_blocking(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
-    guard!(window, "clear-opp-deck");
+fn clear_opp_deck_blocking(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> IpcReply<()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "clear-opp-deck") {
+        return IpcReply::Failed(denied);
+    }
 
     ctx.engine().clear_opponent_deck();
     crate::app::broadcast(&app);
-    Value::Null
+    IpcReply::Data(())
 }
 
-/// 通道 `deck-lib-list`：卡组库列表（只读，悬浮层也可调，WP-G）。
+/// 通道 `deck-lib-list`：卡组库列表（只读，悬浮层也可调，WP-G；**裸数组**，越权时是 `forbidden` 信封）。
 #[tauri::command]
-pub async fn deck_lib_list(app: AppHandle, window: Window) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+pub async fn deck_lib_list(app: AppHandle, window: Window) -> Result<IpcReply<Vec<SavedDeck>>, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         deck_lib_list_blocking(window, app.state::<AppContext>())
     })
     .await
 }
 
-fn deck_lib_list_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
-    guard!(window, "deck-lib-list");
-    let decks = ctx.stores().with_deck_lib(|lib| lib.list());
-    serde_json::to_value(decks).unwrap_or_else(|_| Value::Array(Vec::new()))
+fn deck_lib_list_blocking(window: Window, ctx: State<'_, AppContext>) -> IpcReply<Vec<SavedDeck>> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "deck-lib-list") {
+        return IpcReply::Failed(denied);
+    }
+    IpcReply::Data(ctx.stores().with_deck_lib(|lib| lib.list()))
 }
 
 /// 「下一套卡组」的结果（IR2-C-06：热键与 `deck-lib-next` 共用 [`switch_to_next_deck`]）。
@@ -235,30 +277,41 @@ pub async fn analyze_deck(
     app: AppHandle,
     window: Window,
     code: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+) -> Result<IpcReply<Option<DeckAnalysis>>, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         analyze_deck_blocking(window, app.state::<AppContext>(), code)
     })
     .await
 }
 
-fn analyze_deck_blocking(window: Window, ctx: State<'_, AppContext>, code: Option<Value>) -> Value {
-    guard!(window, "analyze-deck");
-    let raw = validate::parse_deck_text(code.as_ref());
-    let extracted = hm_core::deckstring::preferred_deckstring(&raw);
-    if extracted.trim().is_empty() {
-        return Value::Null;
+fn analyze_deck_blocking(
+    window: Window,
+    ctx: State<'_, AppContext>,
+    code: Option<Value>,
+) -> IpcReply<Option<DeckAnalysis>> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "analyze-deck") {
+        return IpcReply::Failed(denied);
     }
-    let Ok(def) = hm_core::deckstring::decode_deckstring(&extracted) else {
-        return Value::Null;
-    };
+    let raw = validate::parse_deck_text(code.as_ref());
+    IpcReply::Data(deck_analysis_of(&raw, &cards_db(&ctx)))
+}
+
+/// `analyze-deck` 的业务体（与命令分开，便于用真卡库测线上形状）：抠码、解码、分析；抠不出 / 解不开
+/// 为 `None`（线上 `null`）。
+#[must_use]
+pub(crate) fn deck_analysis_of(raw: &str, db: &hm_data::cards::CardsDb) -> Option<DeckAnalysis> {
+    let extracted = hm_core::deckstring::preferred_deckstring(raw);
+    if extracted.trim().is_empty() {
+        return None;
+    }
+    let def = hm_core::deckstring::decode_deckstring(&extracted).ok()?;
     let like = hm_data::cards::analysis::DeckDefinitionLike {
         cards: def.cards.clone(),
         sideboards: def.sideboards.iter().map(|s| (s.card, s.count)).collect(),
     };
-    let db = cards_db(&ctx);
-    let analysis = hm_data::cards::analysis::analyze_deck(&like, |dbf| db.get_by_dbf(dbf));
-    serde_json::to_value(analysis).unwrap_or(Value::Null)
+    Some(hm_data::cards::analysis::analyze_deck(&like, |dbf| {
+        db.get_by_dbf(dbf)
+    }))
 }
 
 /// 通道 `deck-lib-save`：新增一条卡组库记录。
@@ -267,8 +320,8 @@ pub async fn deck_lib_save(
     app: AppHandle,
     window: Window,
     payload: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+) -> Result<IpcResult, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         deck_lib_save_blocking(window, app.state::<AppContext>(), payload)
     })
     .await
@@ -278,15 +331,17 @@ fn deck_lib_save_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     payload: Option<Value>,
-) -> Value {
-    guard!(window, "deck-lib-save");
+) -> IpcResult {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "deck-lib-save") {
+        return denied;
+    }
     // 载荷不合法与「抽不出卡组码」同归 badcode（卡组码不容半份）
     let Some(parsed) = validate::parse_deck_lib_save(payload.as_ref()) else {
-        return reply::bad_code();
+        return IpcResult::failure("badcode");
     };
     let raw = parsed["code"].as_str().unwrap_or("");
     let Some(code) = hm_core::deckstring::extract_deckstring(raw) else {
-        return reply::bad_code();
+        return IpcResult::failure("badcode");
     };
     let stores = ctx.stores();
     // 职业由卡组码里的英雄反查；解不出就留空（卡组照存）
@@ -311,9 +366,14 @@ fn deck_lib_save_blocking(
         notes: parsed["notes"].as_str().map(str::to_owned),
     };
     match stores.with_deck_lib(|lib| lib.save(&patch)) {
-        Ok(_) => reply::ok(),
-        Err(e) => reply::err(&decklib_error_code(&e)),
+        Ok(_) => IpcResult::success(),
+        Err(e) => decklib_failure(&e),
     }
+}
+
+/// 卡组库写失败的信封：`{ ok: false, error: <decklib_error_code> }`。
+fn decklib_failure(err: &hm_data::decklib::DeckLibraryError) -> IpcResult {
+    IpcResult::failure(&decklib_error_code(err))
 }
 
 /// `DeckLibraryError` → 面向渲染层的稳定错误码。
@@ -335,8 +395,8 @@ pub async fn deck_lib_update(
     app: AppHandle,
     window: Window,
     payload: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+) -> Result<IpcResult, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         deck_lib_update_blocking(window, app.state::<AppContext>(), payload)
     })
     .await
@@ -346,10 +406,12 @@ fn deck_lib_update_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     payload: Option<Value>,
-) -> Value {
-    guard!(window, "deck-lib-update");
+) -> IpcResult {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "deck-lib-update") {
+        return denied;
+    }
     let Some(parsed) = validate::parse_deck_lib_update(payload.as_ref()) else {
-        return reply::not_found();
+        return IpcResult::failure("notfound");
     };
     let id = parsed["id"].as_str().unwrap_or("").to_string();
     let p = &parsed["patch"];
@@ -366,8 +428,9 @@ fn deck_lib_update_blocking(
         notes: p.get("notes").and_then(Value::as_str).map(str::to_owned),
     };
     match ctx.stores().with_deck_lib(|lib| lib.update(&id, &patch)) {
-        Ok(updated) => reply::ok_or_not_found(updated.is_some()),
-        Err(e) => reply::err(&decklib_error_code(&e)),
+        Ok(Some(_)) => IpcResult::success(),
+        Ok(None) => IpcResult::failure("notfound"),
+        Err(e) => decklib_failure(&e),
     }
 }
 
@@ -377,8 +440,8 @@ pub async fn deck_lib_delete(
     app: AppHandle,
     window: Window,
     id: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+) -> Result<IpcResult, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         deck_lib_delete_blocking(window, app.state::<AppContext>(), id)
     })
     .await
@@ -388,27 +451,31 @@ fn deck_lib_delete_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     id: Option<Value>,
-) -> Value {
-    guard!(window, "deck-lib-delete");
+) -> IpcResult {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "deck-lib-delete") {
+        return denied;
+    }
     let id = validate::parse_card_id(id.as_ref());
     // 删不到也是 `{ ok:false, error:null }`（TS `ipcOkFlag`），与其它错误码不同构
     match ctx.stores().with_deck_lib(|lib| lib.remove(&id)) {
-        Ok(removed) => reply::ok_flag(removed),
-        Err(e) => reply::err(&decklib_error_code(&e)),
+        Ok(removed) => IpcResult::flag(removed),
+        Err(e) => decklib_failure(&e),
     }
 }
 
 /// 通道 `deck-lib-save-current`：把当前追踪到的卡组存进库。
 #[tauri::command]
-pub async fn deck_lib_save_current(app: AppHandle, window: Window) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+pub async fn deck_lib_save_current(app: AppHandle, window: Window) -> Result<IpcResult, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         deck_lib_save_current_blocking(window, app.state::<AppContext>())
     })
     .await
 }
 
-fn deck_lib_save_current_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
-    guard!(window, "deck-lib-save-current");
+fn deck_lib_save_current_blocking(window: Window, ctx: State<'_, AppContext>) -> IpcResult {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "deck-lib-save-current") {
+        return denied;
+    }
     // 当前没有卡组时 TS 回 ipcNoDeck。只取引擎锁、只算要用的两件 VM（S5 / C1-05：
     // 旧实现在 `Ctx` 锁内装整份 12 个 VM 的快照）
     let (raw_code, deck_name, my_class) = ctx
@@ -422,7 +489,7 @@ fn deck_lib_save_current_blocking(window: Window, ctx: State<'_, AppContext>) ->
         })
         .unwrap_or_default();
     let Some(raw_code) = raw_code.filter(|c| !c.is_empty()) else {
-        return reply::no_deck();
+        return IpcResult::failure("nodeck");
     };
     // 与 deck-lib-save 不同：这里抽不出卡组码时**不拒**，回退整段 trim（TS preferredDeckstring）
     let code = hm_core::deckstring::extract_deckstring(&raw_code)
@@ -447,8 +514,8 @@ fn deck_lib_save_current_blocking(window: Window, ctx: State<'_, AppContext>) ->
         notes: None,
     };
     match stores.with_deck_lib(|lib| lib.save(&patch)) {
-        Ok(_) => reply::ok(),
-        Err(e) => reply::err(&decklib_error_code(&e)),
+        Ok(_) => IpcResult::success(),
+        Err(e) => decklib_failure(&e),
     }
 }
 
@@ -458,33 +525,38 @@ pub async fn encode_deck(
     app: AppHandle,
     window: Window,
     payload: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
-        encode_deck_blocking(window, app.state::<AppContext>(), payload)
+) -> Result<EncodeDeckReply, ()> {
+    crate::ipc::blocking_reply(app, move |_app| {
+        encode_deck_blocking(&window, payload.as_ref())
     })
     .await
 }
 
-fn encode_deck_blocking(
-    window: Window,
-    _ctx: State<'_, AppContext>,
-    payload: Option<Value>,
-) -> Value {
-    guard!(window, "encode-deck");
-    let Some(parsed) = validate::parse_encode_deck(payload.as_ref()) else {
-        return reply::bad_data();
+fn encode_deck_blocking(window: &Window, payload: Option<&Value>) -> EncodeDeckReply {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "encode-deck") {
+        return denied.into();
+    }
+    encode_reply(payload)
+}
+
+/// `encode-deck` 的业务体（入参校验 + 编码；与命令分开，便于测线上形状）：成功 `{ ok: true, error: null, code }`，
+/// 载荷不合法 `baddata`，编码失败 `error`。
+#[must_use]
+pub(crate) fn encode_reply(payload: Option<&Value>) -> EncodeDeckReply {
+    let Some(parsed) = validate::parse_encode_deck(payload) else {
+        return EncodeDeckReply::failed("baddata");
     };
     let Some(def) = encode_input(&parsed) else {
-        return reply::bad_data();
+        return EncodeDeckReply::failed("baddata");
     };
     match hm_core::deckstring::encode_deckstring(&def) {
         // 编码失败绝不回传原始 message（M10）：deckstring 的错误文本不是 kebab 码，
         // TS `ipcCaughtError` 同样落到 fallback
         Err(e) => {
             tracing::warn!("[ipc] encode-deck 失败：{e}");
-            reply::err("error")
+            EncodeDeckReply::failed("error")
         }
-        Ok(code) => merge_ok(&[("code", Value::from(code))]),
+        Ok(code) => EncodeDeckReply::encoded(code),
     }
 }
 
@@ -536,102 +608,285 @@ fn encode_input(parsed: &Value) -> Option<hm_core::deckstring::DeckDefinition> {
 /// 让它为一份 30 张的卡组再发 30 次 IPC 不合算。卡库没就绪时 `card` 字段为空，
 /// 渲染层照常按 dbfId 建草稿行（只是显示不出名字与费用）。
 #[tauri::command]
-pub async fn decode_deck(app: AppHandle, window: Window, text: Option<Value>) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+pub async fn decode_deck(
+    app: AppHandle,
+    window: Window,
+    text: Option<Value>,
+) -> Result<DecodeDeckReply, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         decode_deck_blocking(window, app.state::<AppContext>(), text)
     })
     .await
 }
 
-fn decode_deck_blocking(window: Window, ctx: State<'_, AppContext>, text: Option<Value>) -> Value {
-    guard!(window, "decode-deck");
+fn decode_deck_blocking(
+    window: Window,
+    ctx: State<'_, AppContext>,
+    text: Option<Value>,
+) -> DecodeDeckReply {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "decode-deck") {
+        return denied.into();
+    }
     let text = validate::parse_deck_text(text.as_ref());
+    decode_reply(&text, &cards_db(&ctx))
+}
+
+/// `decode-deck` 的业务体（与命令分开，便于用真卡库测线上形状）。
+///
+/// 成功 `{ ok: true, error: null, format, heroes, cards, sideboards, heroClass? }`（键序同原 `{ ...ipcOk(), … }`
+/// 手拼）；抠不出卡组码 `baddata`，解码失败 `error`（不回传原始 message，M10）。
+#[must_use]
+pub(crate) fn decode_reply(text: &str, db: &hm_data::cards::CardsDb) -> DecodeDeckReply {
     // 允许粘贴整段分享文本：extract_deckstring 先把卡组码抠出来，再解码
-    let Some(extracted) = hm_core::deckstring::extract_deckstring(&text) else {
-        return reply::bad_data();
+    let Some(extracted) = hm_core::deckstring::extract_deckstring(text) else {
+        return DecodeDeckReply::failed("baddata");
     };
     let def = match hm_core::deckstring::decode_deckstring(&extracted) {
         Ok(d) => d,
         Err(e) => {
             tracing::warn!("[ipc] decode-deck 失败：{e}");
-            return reply::err("error");
+            return DecodeDeckReply::failed("error");
         }
     };
-    // 卡库没就绪时 `card` 字段留空，渲染层照常按 dbfId 建草稿行
-    let db = cards_db(&ctx);
-    let look = |dbf: i64| db.get_by_dbf(dbf);
-    let cards: Vec<Value> = def
+    // 卡库没就绪时明细留空（空串 / 0），渲染层照常按 dbfId 建草稿行
+    let cards: Vec<DecodedDeckCard> = def
         .cards
         .iter()
-        .map(|(dbf_id, count)| {
-            let card = look(*dbf_id);
-            let mut m = serde_json::Map::new();
-            m.insert("dbfId".into(), Value::from(*dbf_id));
-            m.insert("count".into(), Value::from(*count));
-            m.insert(
-                "cardId".into(),
-                Value::from(card.map_or("", |c| c.id.as_str())),
-            );
-            m.insert(
-                "name".into(),
-                Value::from(card.map_or("", |c| c.name.as_str())),
-            );
-            m.insert("cost".into(), Value::from(card.map_or(0, |c| c.cost)));
-            if let Some(r) = card
-                .and_then(|c| c.rarity.as_deref())
-                .filter(|r| !r.is_empty())
-            {
-                m.insert("rarity".into(), Value::from(r));
+        .map(|&(dbf_id, count)| {
+            let card = db.get_by_dbf(dbf_id);
+            DecodedDeckCard {
+                dbf_id,
+                count,
+                card_id: card.map_or_else(String::new, |c| c.id.clone()),
+                name: card.map_or_else(String::new, |c| c.name.clone()),
+                cost: card.map_or(0, |c| c.cost),
+                rarity: card
+                    .and_then(|c| c.rarity.clone())
+                    .filter(|r| !r.is_empty()),
+                card_class: card
+                    .and_then(|c| c.card_class.clone())
+                    .filter(|k| !k.is_empty()),
             }
-            if let Some(k) = card
-                .and_then(|c| c.card_class.as_deref())
-                .filter(|k| !k.is_empty())
-            {
-                m.insert("cardClass".into(), Value::from(k));
-            }
-            Value::Object(m)
         })
         .collect();
     let hero_class = def
         .heroes
         .first()
-        .and_then(|dbf| look(*dbf))
+        .and_then(|&dbf| db.get_by_dbf(dbf))
         .and_then(|c| c.card_class.clone());
-    let mut extra = vec![
-        ("format", Value::from(def.format)),
-        (
-            "heroes",
-            serde_json::to_value(&def.heroes).unwrap_or(Value::Null),
-        ),
-        ("cards", Value::Array(cards)),
-        (
-            "sideboards",
-            serde_json::to_value(&def.sideboards).unwrap_or_else(|_| Value::Array(Vec::new())),
-        ),
-    ];
-    if let Some(k) = hero_class {
-        extra.push(("heroClass", Value::from(k)));
+    let sideboards: Vec<DeckSideboardCard> = def
+        .sideboards
+        .iter()
+        .map(|s| DeckSideboardCard {
+            card: s.card,
+            owner: s.owner,
+            count: s.count,
+        })
+        .collect();
+    DecodeDeckReply {
+        ok: true,
+        error: None,
+        format: Some(def.format),
+        heroes: Some(def.heroes),
+        cards: Some(cards),
+        sideboards: Some(sideboards),
+        hero_class,
     }
-    merge_ok(&extra)
-}
-
-/// `{ ...ipcOk(), ...extra }`：TS 的展开语法在 Rust 侧要手拼。
-fn merge_ok(extra: &[(&str, Value)]) -> Value {
-    let mut m = match reply::ok() {
-        Value::Object(m) => m,
-        _ => serde_json::Map::new(),
-    };
-    for (k, v) in extra {
-        m.insert((*k).to_string(), v.clone());
-    }
-    Value::Object(m)
 }
 
 #[cfg(test)]
 mod tests {
     use super::decklib_error_code;
-    use crate::stores::test_stores;
+    use crate::stores::{test_load_cards, test_stores};
+    use hm_core::ipc::IpcReply;
+    use hm_core::types::{DeckAnalysis, SavedDeck};
     use hm_data::decklib::{DeckLibraryError, DeckPatch};
+    use serde_json::{json, Value};
+
+    fn wire<T: serde::Serialize>(x: &T) -> String {
+        serde_json::to_string(x).expect("序列化")
+    }
+
+    fn keys(v: &Value) -> Vec<&str> {
+        v.as_object()
+            .expect("对象")
+            .keys()
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// 火球术（法师，FREE）、稀有度 / 职业为空串的一张、基础法师英雄。
+    fn cards_fixture() -> Value {
+        json!([
+            { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "type": "SPELL",
+              "rarity": "FREE", "cardClass": "MAGE", "set": "CORE", "collectible": true },
+            { "id": "TST_001", "dbfId": 316, "name": "空白", "cost": 1, "type": "SPELL",
+              "rarity": "", "cardClass": "", "set": "CORE", "collectible": true },
+            { "id": "HERO_08", "dbfId": 637, "name": "吉安娜·普罗德摩尔", "cost": 0,
+              "type": "HERO", "cardClass": "MAGE", "set": "CORE", "collectible": true }
+        ])
+    }
+
+    /// 法师英雄 + 两张火球术 + 一张空白 + 一张卡库里没有的牌。
+    fn fixture_code() -> String {
+        hm_core::deckstring::encode_deckstring(&hm_core::deckstring::DeckDefinition {
+            format: 2,
+            heroes: vec![637],
+            cards: vec![(315, 2), (316, 1), (99_999, 1)],
+            sideboards: Vec::new(),
+        })
+        .expect("编码")
+    }
+
+    /// 导入 / 卡组库写入类命令回 `IpcResult`：与原 `reply::import_result` / `ok` / `err` / `ok_flag` 同字节。
+    #[test]
+    fn import_and_library_replies_keep_the_envelope_bytes() {
+        assert_eq!(
+            wire(&super::import_reply(None)),
+            r#"{"ok":true,"error":null}"#
+        );
+        assert_eq!(
+            wire(&super::import_reply(Some("badcode"))),
+            r#"{"ok":false,"error":"badcode"}"#
+        );
+        assert_eq!(
+            wire(&super::decklib_failure(&DeckLibraryError::LoadFailed)),
+            r#"{"ok":false,"error":"deck-library-load-failed"}"#
+        );
+        // 删不到：`{ ok: false, error: null }`（TS `ipcOkFlag`）
+        assert_eq!(
+            wire(&hm_core::ipc::IpcResult::flag(false)),
+            r#"{"ok":false,"error":null}"#
+        );
+    }
+
+    /// `deck-lib-list`：`IpcReply<Vec<SavedDeck>>` 写出的字节与原 `serde_json::to_value(decks)` 相同，读回不变。
+    #[test]
+    fn deck_lib_list_reply_is_the_bare_array() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        s.with_deck_lib(|lib| {
+            lib.save(&DeckPatch {
+                name: Some("甲".to_string()),
+                code: Some("AAECAQcGkAI=".to_string()),
+                klass: Some("MAGE".to_string()),
+                tags: Some(vec!["天梯".to_string()]),
+                notes: None,
+            })
+        })
+        .expect("保存");
+        let decks = s.with_deck_lib(|lib| lib.list());
+        let legacy = wire(&serde_json::to_value(&decks).expect("旧拼法"));
+        let reply: IpcReply<Vec<SavedDeck>> = IpcReply::Data(decks);
+        assert_eq!(wire(&reply), legacy);
+        assert!(legacy.starts_with("[{"), "裸数组：{legacy}");
+        let back: IpcReply<Vec<SavedDeck>> = serde_json::from_str(&legacy).expect("读回");
+        assert_eq!(back, reply);
+    }
+
+    /// `analyze-deck`：解不开 / 空入参是 `null`，解得开就是 `DeckAnalysis` 本体（与原 `to_value(analysis)` 同字节）。
+    #[test]
+    fn analyze_deck_reply_is_the_analysis_or_null() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        test_load_cards(&s, &cards_fixture());
+        let db = s.cards_snapshot();
+        for raw in ["", "   ", "不是卡组码"] {
+            let none: IpcReply<Option<DeckAnalysis>> =
+                IpcReply::Data(super::deck_analysis_of(raw, &db));
+            assert_eq!(wire(&none), "null", "{raw:?}");
+        }
+        let analysis = super::deck_analysis_of(&fixture_code(), &db).expect("解得开");
+        let legacy = wire(&serde_json::to_value(&analysis).expect("旧拼法"));
+        let reply = IpcReply::Data(Some(analysis));
+        assert_eq!(wire(&reply), legacy);
+        let back: IpcReply<Option<DeckAnalysis>> = serde_json::from_str(&legacy).expect("读回");
+        assert_eq!(back, reply);
+    }
+
+    /// `encode-deck`：成功 `{ ok: true, error: null, code }`（原 `{ ...ipcOk(), code }` 的键序），载荷不合法 `baddata`。
+    #[test]
+    fn encode_deck_reply_matches_the_hand_built_shape() {
+        let ok = super::encode_reply(Some(&json!({
+            "format": 2,
+            "heroes": [637],
+            "cards": [[315, 2], [316, 1]],
+        })));
+        let v = serde_json::to_value(&ok).expect("序列化");
+        assert_eq!(keys(&v), ["ok", "error", "code"]);
+        assert_eq!(v["ok"], json!(true));
+        assert_eq!(v["error"], Value::Null, "error 恒写出 null");
+        let code = v["code"].as_str().expect("code");
+        let decoded = hm_core::deckstring::decode_deckstring(code).expect("编出来的码解得开");
+        assert_eq!(decoded.heroes, vec![637]);
+        let back: hm_core::ipc::EncodeDeckReply = serde_json::from_value(v).expect("读回");
+        assert_eq!(back, ok);
+        for bad in [json!(null), json!("x"), json!({ "format": 2 })] {
+            assert_eq!(
+                wire(&super::encode_reply(Some(&bad))),
+                r#"{"ok":false,"error":"baddata"}"#,
+                "{bad}"
+            );
+        }
+    }
+
+    /// `decode-deck`：成功形状逐键、逐字段与原手拼相同（键序 `ok, error, format, heroes, cards, sideboards, heroClass`；
+    /// 牌行 `dbfId, count, cardId, name, cost, rarity?, cardClass?`，卡库查不到时空串 / 0、稀有度与职业为空时缺省）。
+    #[test]
+    fn decode_deck_reply_matches_the_hand_built_shape() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        test_load_cards(&s, &cards_fixture());
+        let db = s.cards_snapshot();
+        let reply = super::decode_reply(&format!("### 分享\n{}\n", fixture_code()), &db);
+        let v = serde_json::to_value(&reply).expect("序列化");
+        assert_eq!(
+            keys(&v),
+            [
+                "ok",
+                "error",
+                "format",
+                "heroes",
+                "cards",
+                "sideboards",
+                "heroClass"
+            ]
+        );
+        assert_eq!(v["ok"], json!(true));
+        assert_eq!(v["error"], Value::Null);
+        assert_eq!(v["format"], json!(2));
+        assert_eq!(v["heroes"], json!([637]));
+        assert_eq!(v["sideboards"], json!([]), "没有备牌区时是空数组");
+        assert_eq!(v["heroClass"], json!("MAGE"));
+        let cards = v["cards"].as_array().expect("cards");
+        assert_eq!(cards.len(), 3);
+        let row = |dbf: i64| {
+            cards
+                .iter()
+                .find(|c| c["dbfId"] == json!(dbf))
+                .unwrap_or_else(|| panic!("缺 {dbf}：{v}"))
+        };
+        assert_eq!(
+            wire(row(315)),
+            r#"{"dbfId":315,"count":2,"cardId":"CS2_029","name":"火球术","cost":4,"rarity":"FREE","cardClass":"MAGE"}"#
+        );
+        assert_eq!(
+            wire(row(316)),
+            r#"{"dbfId":316,"count":1,"cardId":"TST_001","name":"空白","cost":1}"#,
+            "稀有度 / 职业为空串时不写"
+        );
+        assert_eq!(
+            wire(row(99_999)),
+            r#"{"dbfId":99999,"count":1,"cardId":"","name":"","cost":0}"#,
+            "卡库查不到：空串 / 0"
+        );
+        let back: hm_core::ipc::DecodeDeckReply = serde_json::from_value(v).expect("读回");
+        assert_eq!(back, reply);
+        assert_eq!(
+            wire(&super::decode_reply("不是卡组码", &db)),
+            r#"{"ok":false,"error":"baddata"}"#
+        );
+    }
 
     /// A1-08：无名卡组的缺省名是本地时间（UTC+8 下 2026-09-23 01:23:45Z = 本地 09:23:45）。
     #[test]
