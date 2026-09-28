@@ -18,6 +18,7 @@
 //! （普通最多 5 胜）。摘要顶层保留合计（侧栏入口判断只看有没有），另按赛制分列；
 //! 赛制由 [`arena_run_format`] 定：轮次模式 → 对局 gameType → 战绩推断。
 
+use hm_core::ipc::ArenaRecordTone;
 use hm_core::types::ArenaMode;
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +48,58 @@ pub fn arena_high_wins_threshold(format: ArenaMode) -> i64 {
         ArenaMode::Normal => NORMAL_ARENA_MAX_WINS,
         ArenaMode::Underground => UNDERGROUND_HIGH_WINS,
     }
+}
+
+/// W-L 胶囊判色的（`ok` 下限, `err` 上限）胜场：普通满 5 胜 ok、结束且 ≤1 胜 err。
+const NORMAL_RECORD_TONE: (i64, i64) = (NORMAL_ARENA_MAX_WINS, 1);
+/// 地下 ≥7 胜（回本）ok、结束且 ≤3 胜 err。
+const UNDERGROUND_RECORD_TONE: (i64, i64) = (7, 3);
+
+/// 一轮 W-L 胶囊的判色（TS `src/shared/arena.ts` 的 `arenaRecordTone`，UI 规范 §5.6，D-15；
+/// WASM 批 1 起随 `get-arena-runs` 行下发 `tone`）：达到赛制的「好成绩」线即 `ok`；已结束且不高于
+/// 「差成绩」线即 `err`；进行中的轮次不标红；其余不上色（`None`，即 TS 的空串）。
+#[must_use]
+pub fn arena_record_tone(format: ArenaMode, wins: i64, done: bool) -> Option<ArenaRecordTone> {
+    let (ok, err) = match format {
+        ArenaMode::Normal => NORMAL_RECORD_TONE,
+        ArenaMode::Underground => UNDERGROUND_RECORD_TONE,
+    };
+    if wins >= ok {
+        Some(ArenaRecordTone::Good)
+    } else if done && wins <= err {
+        Some(ArenaRecordTone::Bad)
+    } else {
+        None
+    }
+}
+
+/// 「高胜场次」列表里每一轮的名次（TS `appArena.ts` 的
+/// `arenaHighWinRuns(visible).sort((a, b) => b.wins - a.wins || (b.score ?? 0) - (a.score ?? 0))`；
+/// WASM 批 1 起随 `get-arena-runs` 行下发 `highWinRank`）。
+///
+/// 入选门槛与赛季摘要 `highWins` 是同一个 [`arena_high_wins_threshold`]（按赛制，C1-11）；排序胜场降序、
+/// 同胜场套分降序（缺套分按 0），再相同保持输入顺序（JS `Array.prototype.sort` 是稳定排序）。
+/// 返回与输入等长，未入选的轮次是 `None`。`runs` 应是竞技场页的列表顺序（赛季内、新的在前）。
+#[must_use]
+pub fn arena_high_win_ranks(runs: &[ArenaSeasonRow]) -> Vec<Option<i64>> {
+    let mut picked: Vec<(usize, &ArenaSeasonRow)> = runs
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.wins >= arena_high_wins_threshold(r.format))
+        .collect();
+    picked.sort_by(|(_, a), (_, b)| {
+        b.wins.cmp(&a.wins).then_with(|| {
+            b.score
+                .unwrap_or(0.0)
+                .partial_cmp(&a.score.unwrap_or(0.0))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+    });
+    let mut out = vec![None; runs.len()];
+    for (rank, (i, _)) in (0_i64..).zip(picked) {
+        out[i] = Some(rank);
+    }
+    out
 }
 
 /// 赛季摘要里某一种赛制的分列。
@@ -302,6 +355,79 @@ mod tests {
         assert_eq!(recap.high_wins, 1);
         let only_normal = arena_season_recap(&[row(100, 2, 2, true, None)], 0);
         assert!(only_normal.normal.is_some() && only_normal.underground.is_none());
+    }
+
+    /// WASM 批 1：W-L 胶囊判色与 TS `arenaRecordTone` 同一组输入逐条对拍——`src/test/rendererArena.test.ts`
+    /// 「轮次 W-L 胶囊按赛制判色」的六轮（全部已结束），外加进行中不标红、TS 空串 = `None`。
+    #[test]
+    fn record_tone_matches_ts_arena_record_tone() {
+        use hm_core::ipc::ArenaRecordTone::{Bad, Good};
+        let normal = ArenaMode::Normal;
+        let ug = ArenaMode::Underground;
+        for (format, wins, done, want) in [
+            (normal, 5, true, Some(Good)), // n-5-0
+            (normal, 3, true, None),       // n-3-2：普通 3-2 不是差成绩
+            (normal, 1, true, Some(Bad)),  // n-1-2
+            (ug, 7, true, Some(Good)),     // u-7-3
+            (ug, 3, true, Some(Bad)),      // u-3-3
+            // legacy-9-3：旧宿主没给 format，按战绩推断为 12 胜赛制
+            (arena_run_format(None, 9, 3), 9, true, Some(Good)),
+            // 进行中的轮次不标红（TS `done && wins <= err`）
+            (normal, 0, false, None),
+            (ug, 3, false, None),
+            (ug, 4, true, None),
+            (normal, 2, true, None),
+        ] {
+            assert_eq!(
+                arena_record_tone(format, wins, done),
+                want,
+                "{format:?} {wins} 胜 done={done}"
+            );
+        }
+        assert_eq!(
+            serde_json::to_value([Good, Bad]).expect("序列化"),
+            serde_json::json!(["ok", "err"]),
+            "线上字面量即 `.pill` 的类名"
+        );
+    }
+
+    /// WASM 批 1：「高胜场次」入选与 TS `arenaHighWinRuns` 同一组输入（`src/test/rendererShared.test.ts`
+    /// 「arenaHighWinRuns：按赛制门槛筛」），名次按 `appArena.ts` 的排序（胜场降序、同胜场套分降序、
+    /// 缺套分按 0、再同保持原序）。
+    #[test]
+    fn high_win_ranks_match_ts_filter_and_sort() {
+        let mk =
+            |wins: i64, losses: i64, mode: Option<ArenaMode>, score: Option<f64>| ArenaSeasonRow {
+                format: arena_run_format(mode, wins, losses),
+                score,
+                ..row(0, wins, losses, true, None)
+            };
+        // TS 用例的五轮：normal-5 / normal-4 / ug-10 / ug-9 / legacy-11 → 入选 normal-5、ug-10、legacy-11
+        let runs = [
+            mk(5, 1, Some(ArenaMode::Normal), None),
+            mk(4, 2, Some(ArenaMode::Normal), None),
+            mk(10, 3, Some(ArenaMode::Underground), None),
+            mk(9, 3, Some(ArenaMode::Underground), None),
+            mk(11, 2, None, None),
+        ];
+        assert_eq!(
+            arena_high_win_ranks(&runs),
+            vec![Some(2), None, Some(1), None, Some(0)],
+            "入选同 TS；名次按胜场降序"
+        );
+        // 同胜场按套分降序、缺套分按 0；完全相同保持输入顺序（稳定）
+        let ties = [
+            mk(5, 0, Some(ArenaMode::Normal), Some(48.0)),
+            mk(5, 1, Some(ArenaMode::Normal), None),
+            mk(5, 2, Some(ArenaMode::Normal), Some(52.5)),
+            mk(5, 0, Some(ArenaMode::Normal), Some(48.0)),
+            mk(12, 1, Some(ArenaMode::Underground), Some(40.0)),
+        ];
+        assert_eq!(
+            arena_high_win_ranks(&ties),
+            vec![Some(2), Some(4), Some(1), Some(3), Some(0)]
+        );
+        assert!(arena_high_win_ranks(&[]).is_empty());
     }
 
     #[test]

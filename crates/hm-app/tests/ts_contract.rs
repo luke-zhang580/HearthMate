@@ -370,6 +370,8 @@ fn modules() -> Vec<Module> {
                 DeckStatsReply,
                 ArenaRefCard,
                 ArenaRunSideboardRow,
+                // WASM 批 1：轮次行 W-L 判色（ArenaRunRow.tone）
+                ArenaRecordTone,
                 ArenaRunRow,
             ],
         },

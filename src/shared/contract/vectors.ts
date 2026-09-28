@@ -1111,6 +1111,7 @@ export const CONTRACT_VECTORS = {
     "ArenaOfferVM",
     "ArenaPackageHintVM",
     "ArenaPick",
+    "ArenaRecordTone",
     "ArenaRedraftCardVM",
     "ArenaRedraftVM",
     "ArenaRefCard",

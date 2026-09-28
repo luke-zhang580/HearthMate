@@ -461,6 +461,8 @@ name: string, cost: number, count: number,
  */
 mergeCopies?: number, };
 
+export type ArenaRecordTone = "ok" | "err";
+
 export type ArenaRunRow = { id: string, 
 /**
  * Arena.log 派生的稳定键（宿主自用：轮次绑定；渲染层不读）
@@ -521,4 +523,26 @@ sideboards?: Array<ArenaRunSideboardRow>,
 /**
  * 当前三选一评分（仅进行中且内存读到候选）
  */
-offer?: ArenaOfferVM, };
+offer?: ArenaOfferVM, 
+/**
+ * W-L 胶囊判色（D-15）：普通满 5 胜 / 地下 ≥7 胜为 `ok`，已结束且普通 ≤1 胜 / 地下 ≤3 胜为 `err`，
+ * 其余不上色（缺省）
+ */
+tone?: ArenaRecordTone, 
+/**
+ * 已选牌法力曲线：8 档（0–6 各一档、7+ 一档），按本行 `picks` 的费用分桶；宿主恒给
+ */
+curve?: Array<number>, 
+/**
+ * 标题「选牌 N 张」/「已选 N 张」的张数：`deck` 合计大于 0 时取它，否则取 `picks` 张数；宿主恒给
+ */
+displayCount?: number, 
+/**
+ * 参考副标题的职业：`refCards` 里第一张非中立牌的职业；全中立或没有参考榜时缺省
+ */
+refKlass?: string, 
+/**
+ * 在「高胜场次」列表里的名次（0 起；胜场降序、同胜场套分降序、再同按本列表顺序）；
+ * 门槛与赛季摘要 `highWins` 相同（普通满 5 胜 / 地下 10 胜以上），未入选时缺省
+ */
+highWinRank?: number, };

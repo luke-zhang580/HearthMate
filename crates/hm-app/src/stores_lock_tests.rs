@@ -437,6 +437,21 @@ fn arena_rows_conform_to_contract() {
         Some(2),
         "逐抓评分覆盖到 picks：{payload}"
     );
+    // WASM 批 1：竞技场页此前现算的口径随行下发（曲线 8 档、合计即两抓；无 deck 取 picks 张数；
+    // 进行中 0 胜不上色、不进高胜列表）
+    let curve: Vec<i64> = first
+        .get("curve")
+        .and_then(|c| c.as_array())
+        .map(|c| c.iter().filter_map(serde_json::Value::as_i64).collect())
+        .unwrap_or_default();
+    assert_eq!(
+        (curve.len(), curve.iter().sum::<i64>()),
+        (8, 2),
+        "{payload}"
+    );
+    assert_eq!(first.get("displayCount"), Some(&serde_json::json!(2)));
+    assert!(first.get("tone").is_none(), "进行中 0 胜不上色：{payload}");
+    assert!(first.get("highWinRank").is_none());
 }
 
 /// A2-08 接线守卫：存储 flush 循环（写盘防抖 / 竞技场静默窗 / 重试队列）每拍经 supervisor

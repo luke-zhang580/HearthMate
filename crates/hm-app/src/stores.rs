@@ -3274,7 +3274,9 @@ impl Stores {
             &|r: &&Value| r["startTs"].as_i64().unwrap_or(0),
         );
         let newest_first = hm_data::arena::runs::arena_runs_newest_first(&visible);
-        Value::Array(newest_first.into_iter().cloned().collect())
+        let mut rows: Vec<Value> = newest_first.into_iter().cloned().collect();
+        attach_arena_high_win_ranks(&mut rows);
+        Value::Array(rows)
     }
 
     /// `hs.arenaSeason` / `hs.arenaRunsTotal`（与 [`Stores::arena_runs_payload`] 同一份记忆化）。
@@ -3394,18 +3396,7 @@ impl Stores {
         let season_rows: Vec<season_mod::ArenaSeasonRow> = built_rows
             .rows
             .iter()
-            .map(|r| season_mod::ArenaSeasonRow {
-                start_ts: r["startTs"].as_i64().unwrap_or(0),
-                wins: r["wins"].as_i64().unwrap_or(0),
-                losses: r["losses"].as_i64().unwrap_or(0),
-                done: r["done"].as_bool().unwrap_or(false),
-                score: r.get("score").and_then(Value::as_f64),
-                format: if r["format"] == "underground" {
-                    hm_core::types::ArenaMode::Underground
-                } else {
-                    hm_core::types::ArenaMode::Normal
-                },
-            })
+            .map(|r| arena_season_row_of(r))
             .collect();
         let season = season_mod::arena_season_recap(&season_rows, season_start);
         let ArenaRowsBuilt {
@@ -4401,6 +4392,37 @@ fn arena_class_wr(
     hm_data::cloud::parse::arena_class_winrate(overview, hero_class)
 }
 
+/// 轮次行（`get-arena-runs` 的一行）→ 赛季摘要 / 高胜名次的输入行：只取 `startTs` / `wins` / `losses` /
+/// `done` / `score` / `format` 六个键（缺键按 0 / 否 / 普通）。
+fn arena_season_row_of(r: &Value) -> hm_data::arena::season::ArenaSeasonRow {
+    hm_data::arena::season::ArenaSeasonRow {
+        start_ts: r["startTs"].as_i64().unwrap_or(0),
+        wins: r["wins"].as_i64().unwrap_or(0),
+        losses: r["losses"].as_i64().unwrap_or(0),
+        done: r["done"].as_bool().unwrap_or(false),
+        score: r.get("score").and_then(Value::as_f64),
+        format: if r["format"] == "underground" {
+            hm_core::types::ArenaMode::Underground
+        } else {
+            hm_core::types::ArenaMode::Normal
+        },
+    }
+}
+
+/// 「高胜场次」名次（WASM 批 1，[`hm_data::arena::season::arena_high_win_ranks`]；TS `appArena.ts` 在
+/// 渲染层按 `arenaHighWinRuns` 筛、按胜场 / 套分排）：`rows` 是竞技场页的列表顺序（赛季内、新的在前），
+/// 名次写进入选行的 `highWinRank`，未入选的行不写。
+fn attach_arena_high_win_ranks(rows: &mut [Value]) {
+    let season_rows: Vec<hm_data::arena::season::ArenaSeasonRow> =
+        rows.iter().map(arena_season_row_of).collect();
+    let ranks = hm_data::arena::season::arena_high_win_ranks(&season_rows);
+    for (row, rank) in rows.iter_mut().zip(ranks) {
+        if let (Some(rank), Value::Object(m)) = (rank, row) {
+            m.insert("highWinRank".to_string(), Value::from(rank));
+        }
+    }
+}
+
 /// 一轮的展示 / 打分行 + （进行中且重抽时）整副重抽排序。
 ///
 /// 每行：`ArenaRun` 的全部字段 + `heroName` / `picks`（**每抓评分**）/ `wins` / `losses` /
@@ -4534,6 +4556,30 @@ fn arena_run_row(
     if let Some(s) = score {
         row.insert("score".to_string(), json!(s));
     }
+    // WASM 批 1（C.md §5.1 批 1 行）：竞技场页此前在渲染层现算的口径，按行上同一批字段算好随行下发——
+    // W-L 判色（TS `arenaRecordTone(arenaRunFormat(run), wins, done)`）、已选曲线（`picksToCurve(picks)`）、
+    // 标题张数（`arenaRunDisplayCount`：行上的 `deck` 合计 / `picks` 张数）
+    if let Some(tone) =
+        hm_data::arena::season::arena_record_tone(format, record.wins, run.done.unwrap_or(false))
+    {
+        row.insert(
+            "tone".to_string(),
+            serde_json::to_value(tone).unwrap_or(Value::Null),
+        );
+    }
+    row.insert(
+        "curve".to_string(),
+        json!(hm_data::cards::analysis::mana_curve(
+            picks.iter().map(|p| p.cost as f64)
+        )),
+    );
+    row.insert(
+        "displayCount".to_string(),
+        json!(runs_mod::arena_run_display_count(
+            run.deck.as_deref(),
+            picks.len()
+        )),
+    );
     if picked.map.is_some() {
         if let Some(mode) = picked.stats_mode {
             let text = match mode {
@@ -4555,6 +4601,12 @@ fn arena_run_row(
                 Some(klass),
                 30,
             );
+            // WASM 批 1：参考副标题职业（TS `arenaRefKlassLabel`：第一张非中立），全中立不写
+            let klasses: Vec<Option<String>> =
+                ref_cards.iter().map(|c| Some(c.klass.clone())).collect();
+            if let Some(klass) = score_mod::arena_ref_klass(&klasses) {
+                row.insert("refKlass".to_string(), Value::from(klass));
+            }
             row.insert(
                 "refCards".to_string(),
                 serde_json::to_value(&ref_cards).unwrap_or(Value::Null),

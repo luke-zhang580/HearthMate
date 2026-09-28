@@ -362,6 +362,30 @@ pub fn arena_run_pick_rows(
     picks.to_vec()
 }
 
+/// 竞技场页标题「选牌 N 张」/「已选 N 张」的张数（TS `appArena.ts` 的 `arenaRunDisplayCount`；
+/// WASM 批 1 起随 `get-arena-runs` 行下发 `displayCount`）：权威牌集 `deck`（负份数按 0）合计大于 0
+/// 时取它，否则取展示行 `picks` 的张数。
+///
+/// `deck` 传行上的那一份（`ArenaRun.deck`，并入前的主牌区，IR2-I-08），`picks_len` 传行上 `picks`
+/// 的长度——与 TS 读的是同一对字段。「组卡时并入牌库」类备牌区（贝阿特丽克丝）会让两者不等
+/// （NEW-core-data-03 登记的「标题 30 张 vs 牌表 40 行」）：口径要改就改这一处，行上的字段跟着变。
+#[must_use]
+pub fn arena_run_display_count(
+    deck: Option<&[hm_core::types::ArenaDeckEntry]>,
+    picks_len: usize,
+) -> i64 {
+    let deck_sum: i64 = deck
+        .unwrap_or_default()
+        .iter()
+        .map(|d| d.count.max(0))
+        .sum();
+    if deck_sum > 0 {
+        deck_sum
+    } else {
+        i64::try_from(picks_len).unwrap_or(i64::MAX)
+    }
+}
+
 /// 展示名优先级：日志名 → 卡库名 → cardId（TS `arenaPickDisplayName`）。
 #[must_use]
 pub fn arena_pick_display_name(name_hint: &str, card_name: Option<&str>, card_id: &str) -> String {
@@ -571,5 +595,31 @@ mod tests {
         assert_eq!((shown.wins, shown.losses), (3, 1));
         // 旧存档没有快照：就是现算
         assert_eq!(arena_run_record_with_tally(None, partial, None), partial);
+    }
+
+    /// WASM 批 1：`displayCount` 与 TS `arenaRunDisplayCount` 同口径。第一组即 `src/test/rendererArena.test.ts`
+    /// 「IR2-I-08：并入牌库类按份数并进牌表」那一轮（`deck` 2 条、`picks` 12 行 → 标题 2 张，
+    /// 这正是 NEW-core-data-03 登记的「标题张数 vs 牌表行数」，口径改动交 r8-data，改后本用例随之改）。
+    #[test]
+    fn display_count_matches_ts_arena_run_display_count() {
+        use hm_core::types::ArenaDeckEntry;
+        let entry = |id: &str, count: i64| ArenaDeckEntry {
+            card_id: id.to_string(),
+            count,
+        };
+        let merged = [entry("ETC_080", 1), entry("JAIL_397", 1)];
+        assert_eq!(arena_run_display_count(Some(&merged[..]), 12), 2);
+        // 没有权威牌集：取选牌流水张数
+        assert_eq!(arena_run_display_count(None, 26), 26);
+        assert_eq!(arena_run_display_count(Some(&[][..]), 3), 3);
+        // 负份数按 0（`Math.max(0, d.count)`）；合计为 0 时退回 picks
+        assert_eq!(
+            arena_run_display_count(Some(&[entry("A", -2), entry("B", 0)][..]), 5),
+            5
+        );
+        assert_eq!(
+            arena_run_display_count(Some(&[entry("A", 2), entry("B", -1)][..]), 9),
+            2
+        );
     }
 }

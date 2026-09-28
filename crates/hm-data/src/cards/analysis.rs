@@ -54,6 +54,17 @@ pub fn mana_curve_bucket(cost: f64) -> usize {
     (cost.floor() as i64).clamp(0, 7) as usize
 }
 
+/// 一组费用 → 0–7+ 八档法力曲线（TS `src/shared/curve.ts` 的 `picksToCurve`，与卡组分析 `curve` 同桶
+/// [`mana_curve_bucket`]）。竞技场页已选牌曲线由宿主按它算好随行下发（WASM 批 1，`ArenaRunRow.curve`）。
+#[must_use]
+pub fn mana_curve(costs: impl IntoIterator<Item = f64>) -> Vec<i64> {
+    let mut curve = vec![0_i64; 8];
+    for cost in costs {
+        curve[mana_curve_bucket(cost)] += 1;
+    }
+    curve
+}
+
 fn dust_of(card: &CardData, rarity_key: &str) -> i64 {
     if card
         .set
@@ -241,5 +252,19 @@ mod tests {
         let out = analyze_deck(&def, |dbf| cards.iter().find(|c| c.dbf_id == dbf));
         assert_eq!(out.curve, vec![0; 8]);
         assert_eq!(out.dust, 0);
+    }
+
+    /// WASM 批 1：`mana_curve` 与 TS `picksToCurve` 同一组输入（`src/test/sharedModules.test.ts` 的法力曲线用例）。
+    #[test]
+    fn mana_curve_matches_ts_picks_to_curve() {
+        assert_eq!(
+            mana_curve([0.0, 1.0, 1.0, 6.0, 7.0, 25.0, -1.0]),
+            vec![2, 2, 0, 0, 0, 0, 1, 2]
+        );
+        assert_eq!(mana_curve(std::iter::empty()), vec![0; 8]);
+        assert_eq!(
+            mana_curve([f64::NAN, 7.5, 3.9]),
+            vec![1, 0, 0, 1, 0, 0, 0, 1]
+        );
     }
 }
