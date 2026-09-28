@@ -2441,8 +2441,8 @@ function bindStatusEvents(): void {
 
 /**
  * 设置「数据」组的「查看恢复说明」（F2-12）：此前 #btn-restore-doc 全仓无绑定，是死按钮；配套文案
- * 还叫安装包用户去看 README、跑 npm。现在弹内置说明，指向状态页真正可用的「从备份恢复」
- * （两段式自动重启）。绑在这里而不是 appSettings：要用深链切页，appSettings 引 deepLink 会成环。
+ * 还叫安装包用户去看 README、跑 npm。现在弹内置说明，说明框里的「从备份恢复」直接点同页「数据与备份」
+ * 一行的同一颗按钮（两段式自动重启；IR2-G-05 起恢复只留设置页，不再深链去状态页）。
  */
 function bindRestoreGuide(): void {
   document.getElementById('btn-restore-doc')?.addEventListener('click', () => {

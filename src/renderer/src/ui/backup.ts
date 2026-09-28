@@ -1,6 +1,6 @@
 /**
- * 备份 / 恢复 / 打开备份目录（IR2-G-05）：设置页「数据与备份」一行与状态页结论条「更多」共用这一份
- * 动作，反馈口径只有一套。战绩页页头的「备份数据」按钮已按用户裁决去掉（备份只留设置页）。
+ * 备份 / 恢复 / 打开备份目录（IR2-G-05）：设置页「数据与备份」一行的三个动作，反馈口径只有一套。
+ * 按用户裁决备份 / 恢复只留设置页：战绩页页头的「备份数据」、状态页结论条「更多」里的入口都已去掉。
  *
  * 此前「备份」只在战绩页页头、成功时只写一串文件名（不知道存在哪）；「恢复」藏在状态页「更多」里，
  * 与「备份」同一枚上传图标。现在设置页那一行三个按钮并排（普通 / 专家两种形态都在），
@@ -11,9 +11,6 @@ import { userErrText } from './errText.js';
 import { toast, toastErr, withButtonLoading } from './toast.js';
 
 type BackupApi = Pick<MainApi, 'backupData' | 'openBackupsDir' | 'restoreData'>;
-
-/** 行内结果槽（可选）；没有就只走 toast */
-type BackupReport = (kind: 'ok' | 'info' | 'err', text: string) => void;
 
 /** 打开 `userData/backups`；失败走错误 toast */
 export async function openBackupsFolder(api: BackupApi): Promise<void> {
@@ -30,32 +27,22 @@ export async function openBackupsFolder(api: BackupApi): Promise<void> {
  * 宿主回包的 `path` 就是这次发布的备份目录（`ipc/data.rs` `run_backup_with`）。
  * 自身吞掉一切异常：调用方不必再包 try。
  */
-export async function runBackupData(
-  api: BackupApi,
-  btn: HTMLButtonElement | null,
-  report?: BackupReport,
-): Promise<void> {
-  const say = (kind: 'ok' | 'info' | 'err', text: string): void => report?.(kind, text);
+export async function runBackupData(api: BackupApi, btn: HTMLButtonElement | null): Promise<void> {
   try {
     const res = await withButtonLoading(btn, () => api.backupData());
     if (res.ok && res.copied.length) {
       const text = fmtPlural('matches.backup.ok', res.copied.length, { path: res.path || '—' });
-      say('ok', text);
       toast('ok', text, {
         action: { label: t('btn.openBackups'), onClick: () => void openBackupsFolder(api) },
       });
     } else if (res.ok) {
-      say('info', t('matches.backup.empty'));
       toast('info', t('matches.backup.empty'));
     } else if (res.error === 'cancel') {
-      say('info', t('matches.backup.cancel'));
       toast('info', t('matches.backup.cancel'));
     } else {
-      say('err', t('matches.backup.err'));
       toastErr(t('matches.backup.err'));
     }
   } catch {
-    say('err', t('matches.backup.err'));
     toastErr(t('matches.backup.err'));
   }
 }

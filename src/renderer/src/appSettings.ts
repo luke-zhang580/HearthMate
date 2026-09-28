@@ -383,8 +383,8 @@ async function runClearMatches(): Promise<void> {
 }
 
 /**
- * 「数据与备份」一行（IR2-G-05）：立即备份 / 从备份恢复 / 打开备份目录，与战绩页页头、状态页
- * 「更多」共用 ui/backup.ts 的动作。普通模式平铺也带这一行（NORMAL_ROWS），不必再去三个页找。
+ * 「数据与备份」一行（IR2-G-05）：立即备份 / 从备份恢复 / 打开备份目录，动作在 ui/backup.ts。按用户裁决
+ * 备份 / 恢复只留这一处（战绩页页头、状态页结论条「更多」里的入口已去掉）；普通模式平铺也带这一行（NORMAL_ROWS）。
  */
 function bindDataBackupRow(): void {
   const backup = document.getElementById('btn-settings-backup') as HTMLButtonElement | null;
@@ -2387,7 +2387,8 @@ function hotkeyClashLabel(self: HTMLInputElement, accel: string): string | null 
 
 /**
  * 确认框里点名的动作（IR2-G-07）：此前 7 行热键共用一句「将无法用快捷键显示 / 隐藏悬浮层」，
- * 清「切换到下一套卡组」也这么说。整层开关那一行的标签带「（留空禁用）」，单给一句动作名；
+ * 清「切换到下一套卡组」也这么说。整层开关那一行的标签是「切换悬浮层全局热键」——说的是热键本身
+ *（E-37 起已不带「留空禁用」），读进确认框不成一句动作，单给一句动作名；
  * 其余行的标签本身就是动作（「锁定 / 解锁鼠标穿透」「显隐：对手面板」「切换到下一套卡组」）。
  */
 const HOTKEY_ACTION_KEYS: Partial<Record<keyof AppSettings, string>> = {

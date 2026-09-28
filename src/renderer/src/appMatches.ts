@@ -730,7 +730,7 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
   }
 }
 
-/** 战绩页：筛选 / 导出 / 备份 / 分享图 / 加载更早 */
+/** 战绩页：筛选 / 导出 / 分享图 / 加载更早（备份按 IR2-G-05 只留设置页） */
 export function bindMatchesEvents(): void {
   const bumpMatchFilters = () => {
     stopMatchReplayPlay();
