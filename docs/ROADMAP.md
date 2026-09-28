@@ -40,7 +40,7 @@
    - **批 2C（业务下沉，S6）用户决定顺延未开工**：约 2 800 行壳层代码下沉、C2-11/12/13、C3-08/13/20 等条目仍未做，不阻塞后续批次，待重新排期。
    - **批 3 视觉余项已由独立审阅第二波 PD 完成**（原移交 3B，3B 未开工）：D2-07（对手手牌拥挤态错层，阈值待真机）、UI-07（悬浮层去 backdrop-filter、低不透明度文字光晕）、UX-3（锁定角标）、UI-18（forced-colors 兜底；主窗专有组件未覆盖，登记 UI-18-r1）；D2-30（设计稿结构偏差）已逐项评估，8 项提请清单见 PD 报告 §7，待拍板。
    - 独立审阅（work-df，与编排会话互不隶属）在批 2–4 合并后复核 366 个提交，查实 194 条（P1 × 6，全部修复并正式验收通过；P2 × 39，两波全部处理，验收方分层抽查 16/39 全部通过并同意 `ab666e1` 推送，其中 IR-E2-08 部分完成），详见 [独立审阅-2026-09-23.md](独立审阅-2026-09-23.md)；102 条未覆盖（均为 P3），另有第二波登记的 7 条 r1 残留（P3）未修，留作后续排期。
-5. **第二轮完整独立审阅 IR2 + 第五波 r7**（2026-09-24）：批 0～4 合入后 15 条 r1/r2 残留与 §4「未覆盖」十组已由第三波 r5、第四波 r6 逐条收口（[REVIEW.md §1.8/§1.9](REVIEW.md)）；验收会话随后做 IR2（第二轮完整独立审阅），交付 180 条（P1 7 / P2 52 / P3 121，[独立审阅IR2-2026-09-24.md](独立审阅IR2-2026-09-24.md)）。P1 已随 r5 收尾包修复；P2/P3 交第五波 r7（12 包 + FIX-r7 五个修复包 + r7b-pac）处理，第 6 轮门禁 @ `ae7dcbc4` 全绿（cargo 2078/0、npm 973/972 仅 IR2-G-20、cascade-smoke 20/20），第 7 轮（终轮）门禁数字与推送**待补**；用户已就其中 11 条拍板最终口径（I-05/G-03/G-05/D-03/G-13/E-23/F-13/F-05/F-03/F-01/D-02/I-08/J-12），详见 [REVIEW.md §1.11](REVIEW.md)。用户裁决的渲染层 Rust→WASM 重写方向与 WASM 批 0 前置工程已同步起步，见本文 §6「WASM 重写批次概览」。
+5. **第二轮完整独立审阅 IR2 + 第五波 r7**（2026-09-24）：批 0～4 合入后 15 条 r1/r2 残留与 §4「未覆盖」十组已由第三波 r5、第四波 r6 逐条收口（[REVIEW.md §1.8/§1.9](REVIEW.md)）；验收会话随后做 IR2（第二轮完整独立审阅），交付 180 条（P1 7 / P2 52 / P3 121，[独立审阅IR2-2026-09-24.md](独立审阅IR2-2026-09-24.md)）。P1 已随 r5 收尾包修复；P2/P3 交第五波 r7（12 包 + FIX-r7 五个修复包 + r7b-pac）处理，第 6 轮门禁 @ `ae7dcbc4` 全绿（cargo 2078/0、npm 973/972 仅 IR2-G-20、cascade-smoke 20/20），第 8 轮（终轮，全清）@ `f92e8ae3` 全绿（cargo 2108/0/8、npm 976/976、clippy/winclippy 0、ts-bless/golden-bless 零差、cascade-smoke 20/20）；**work-f4 放行（ACCEPTANCE-LOG-r7），已推送 f92e8ae3**；用户已就其中 11 条拍板最终口径（I-05/G-03/G-05/D-03/G-13/E-23/F-13/F-05/F-03/F-01/D-02/I-08/J-12），详见 [REVIEW.md §1.11](REVIEW.md)。用户裁决的渲染层 Rust→WASM 重写方向与 WASM 批 0 前置工程已同步起步，见本文 §6「WASM 重写批次概览」。
 6. **§2 之后**：[REVIEW.md §2](REVIEW.md) 的未修复项与 §5 的界面待办按需排期，不阻塞上面两项。
 
 > 原第 3 项「决定是否删除 `src/main`」已于 2026-09-22 执行：出口条件（§4 在 Windows 真机跑通）
@@ -165,5 +165,7 @@ scripts/cascade-smoke/run.mjs`，最后 `node scripts/cascade-smoke/summarize.mj
   D-IR2-1/D-IR2-2）。**批 0 前置工程已随第五波 r7 起步**（r7-wasm0a/r7-wasm0b，基线 `b2bcb1a`）：新 crate
   `hm-contract`（`hm-core` `pub use` 重导出保持旧路径兼容，62 命令 3 条完成返回类型化）、Rust 侧 4 组契约向量脱离
   TS 源码、更新源改走 `Cargo.toml [package.metadata.hearthmate]` + build.rs；新 crate `hm-ui`（Leptos 0.8.20 CSR +
-  trunk，独立工作区 `exclude`、自带 `Cargo.lock`）搭好 overlay / status 两页 PoC，尚未接入现有构建与发布链，体积 /
-  帧耗时实测数字**留占位**待补。详见 [REVIEW.md §1.11](REVIEW.md)。
+  trunk，独立工作区 `exclude`、自带 `Cargo.lock`）搭好 overlay / status 两页 PoC，尚未接入现有构建与发布链，
+  **实测**：wasm gzip 135.8 KB（预算 ≤600 KB）、overlay `fine` 帧应用 p95 1.4–1.5 ms（预算 ≤2 ms）、`rebuild`
+  对照 p95 5.9–6.3 ms；每帧 DOM 变更数与 TS 现状的对比仍**待补**（需另跑 TS 版同场景 MutationObserver）。详见
+  [REVIEW.md §1.11](REVIEW.md)。
