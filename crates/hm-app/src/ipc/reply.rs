@@ -139,16 +139,18 @@ pub fn import_result(error: Option<&str>) -> Value {
 
 /// `open-logs-dir` 的三态（TS `ipcOpenDirResult`）：找到即 `{ok:true}`，
 /// 找不到时**不带** `error` 字段，只有真的打开失败才带。
+///
+/// WASM 批 0 ①（w0-typed-b）起直接回契约类型：三条打开目录命令的回包是 `IpcOpenResult` 本身。
 #[must_use]
-pub fn open_dir_result(found: bool, error: Option<&str>) -> Value {
-    to_json(&IpcOpenResult {
+pub fn open_dir_result(found: bool, error: Option<&str>) -> IpcOpenResult {
+    IpcOpenResult {
         ok: found,
         error: if found {
             None
         } else {
             error.map(str::to_owned)
         },
-    })
+    }
 }
 
 /// errno → 面向渲染层的稳定错误码（TS `IPC_ERRNO_CODES`）。
@@ -252,11 +254,17 @@ mod tests {
 
     #[test]
     fn open_dir_result_omits_error_when_absent() {
-        assert_eq!(open_dir_result(true, None), json!({"ok": true}));
-        assert_eq!(open_dir_result(false, None), json!({"ok": false}));
+        let wire = |x: &hm_core::ipc::IpcOpenResult| serde_json::to_string(x).expect("序列化");
+        assert_eq!(wire(&open_dir_result(true, None)), r#"{"ok":true}"#);
+        assert_eq!(wire(&open_dir_result(false, None)), r#"{"ok":false}"#);
         assert_eq!(
-            open_dir_result(false, Some("denied")),
-            json!({"ok": false, "error": "denied"})
+            wire(&open_dir_result(false, Some("denied"))),
+            r#"{"ok":false,"error":"denied"}"#
+        );
+        // 找到时即使给了错误串也不带（与 TS `ipcOpenDirResult` 同）
+        assert_eq!(
+            wire(&open_dir_result(true, Some("denied"))),
+            r#"{"ok":true}"#
         );
     }
 

@@ -595,7 +595,10 @@ macro_rules! guard {
 /// 现在每条命令都是 `async fn`，阻塞部分经这里进 `spawn_blocking`。
 ///
 /// 返回 `Err(())` 只在阻塞体 panic 时出现（渲染层拿到被拒的 promise），正常失败一律走
-/// `reply::*` 的形状。
+/// 回包里的 `{ ok: false, error }` 形状。
+///
+/// 命令体的返回类型 `T` 就是命令的回包类型（WASM 批 0 ①起泛型：类型化的命令回 `hm_core::ipc` 的契约
+/// 类型，如 `IpcReply<AboutInfo>` / `IpcApplied`；尚未类型化的仍回 `serde_json::Value`，调用处不用改）。
 ///
 /// # 顺序语义
 ///
@@ -603,25 +606,23 @@ macro_rules! guard {
 /// 设置副作用有先后依赖的那一批命令改为在命令体开头取 [`crate::context::AppContext::settings_serial`]；
 /// 悬浮层穿透上报取 [`crate::context::AppContext::overlay_serial`]。其余命令都是单次持锁的
 /// 原子操作，并行无害。
-pub(crate) async fn blocking(
-    app: tauri::AppHandle,
-    body: impl FnOnce(tauri::AppHandle) -> serde_json::Value + Send + 'static,
-) -> Result<serde_json::Value, ()> {
-    tauri::async_runtime::spawn_blocking(move || body(app))
-        .await
-        .map_err(|e| tracing::error!("[ipc] 命令体异常退出：{e}"))
-}
-
-/// [`blocking`] 的类型化版本（IR2-A-04）：命令体返回具名回包类型 `T`（多为
-/// [`hm_core::ipc::IpcReply`]），`#[tauri::command]` 的返回类型随之是 `Result<T, ()>`——回包形状在
-/// 编译期落到契约类型上，不再是手拼的 `Value`。`Err(())` 的语义同 [`blocking`]（只在阻塞体 panic 时）。
-pub(crate) async fn blocking_reply<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     app: tauri::AppHandle,
     body: impl FnOnce(tauri::AppHandle) -> T + Send + 'static,
 ) -> Result<T, ()> {
     tauri::async_runtime::spawn_blocking(move || body(app))
         .await
         .map_err(|e| tracing::error!("[ipc] 命令体异常退出：{e}"))
+}
+
+/// [`blocking`] 的类型化别名（IR2-A-04 起的名字，已类型化的命令用它）：命令体返回具名回包类型 `T`
+/// （多为 [`hm_core::ipc::IpcReply`]），`#[tauri::command]` 的返回类型随之是 `Result<T, ()>`——回包形状在
+/// 编译期落到契约类型上，不再是手拼的 `Value`。WASM 批 0 ①起 [`blocking`] 本身即泛型，两者等价。
+pub(crate) async fn blocking_reply<T: Send + 'static>(
+    app: tauri::AppHandle,
+    body: impl FnOnce(tauri::AppHandle) -> T + Send + 'static,
+) -> Result<T, ()> {
+    blocking(app, body).await
 }
 
 /// [`deny`] 的类型化版本（IR2-A-04）：不放行时返回 `{ ok: false, error: "forbidden" }` 信封，由调用方包进

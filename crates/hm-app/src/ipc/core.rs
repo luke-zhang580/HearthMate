@@ -661,7 +661,7 @@ mod tests {
     }
 
     /// IR-D-17 接线守卫：`skin-remove-image` / `skin-preset-select` / `skin-preset-delete` 在 invoke
-    /// 包装层领号，命令体先认领（被 guard 拒掉的也认领）再按到达序写；不得再走「此刻到达」的
+    /// 包装层领号，命令体先认领（被 ACL 拒掉的也认领）再按到达序写；不得再走「此刻到达」的
     /// `ctx.write_settings(`。指纹取的参数名必须与渲染层登记面（`tauri/api.ts` 的 `IPC_ARG_NAMES`）
     /// 一致，否则包装层与命令体的指纹对不上、号永远认领不到。
     #[test]
@@ -730,8 +730,9 @@ mod tests {
         ] {
             let body = body_of(shell, head);
             let claim = body.find("settings_order().claim(").expect("认领到达序");
-            let guard = body.find("guard!(").expect("guard");
-            assert!(claim < guard, "{head}：被拒的调用也要认领");
+            // ACL 自查（w0-typed-b 起命令体回类型化回包，`guard!` 换成 `deny_reply`）
+            let acl = body.find("crate::ipc::deny_reply(").expect("ACL 自查");
+            assert!(claim < acl, "{head}：被拒的调用也要认领");
             assert!(body.contains(command), "{head}：指纹要用本命令名");
             assert!(
                 !body.contains("ctx.write_settings("),
