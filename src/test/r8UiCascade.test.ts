@@ -211,8 +211,13 @@ test('NEW-ui-css-03：内容区 ≤949（出厂 1000 宽）选牌行胜率格只
       assert.equal(usedValue(pct('pick'), 'margin', at(w)), '0 2px');
       // 字号 0 的数字仍是零宽弹性项：间距不归零时 8px 形状会被挤出 12px 格（内距 2 + 2）
       assert.equal(usedValue(pct('pick'), 'gap', at(w)), '0');
-      // 评分照旧可见：收的只是胜率数字
-      assert.notEqual(usedValue(document.querySelector('#pick .cnt')!, 'display', at(w)), 'none');
+      // 评分照旧可见：收的只是胜率数字。happy-dom 的 `:empty` 把只有文本子节点的元素也判为空（真浏览器不会），
+      // `.deck-row .cnt:empty { display: none }` 在这里会误中；所以只核「没有别的规则按容器宽度把评分收起」
+      const cntWin = winning(document.querySelector('#pick .cnt')!, 'display', at(w));
+      assert.ok(
+        !cntWin || cntWin.value !== 'none' || /:empty\b/.test(cntWin.rule.selector),
+        `@${w}：评分被 ${cntWin?.rule.selector ?? '?'} 收起`,
+      );
       // 参考榜没有评分列，胜率是唯一的数字：不收
       assert.equal(usedValue(pct('ref'), 'width', at(w)), '40px', `@${w}：参考榜胜率格被误收`);
       assert.equal(usedValue(pct('ref'), 'font-size', at(w)), '11px');

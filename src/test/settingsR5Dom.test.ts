@@ -293,6 +293,9 @@ test('设置页 r5：计数器五小节 / 死控件清零 / 模式档位 / 依�
                   : '';
             assert.ok(sel, `认不出的 details：${el.outerHTML.slice(0, 80)}`);
             const live = ctx.query<HTMLElement>(sel);
+            // 整块隐藏的折叠不是「用户看得到的空展开」：结论条「更多」只溢出一颗动作时直接平铺、菜单收起
+            //（r8 NEW-ui-flow-03），留在 DOM 里的空菜单带 .hidden，不算
+            if (live.classList.contains('hidden')) continue;
             const filled = [...live.children].some(
               (c) =>
                 c.tagName !== 'SUMMARY' &&

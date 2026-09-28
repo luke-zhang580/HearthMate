@@ -77,6 +77,9 @@ test('r8-ui 主窗：依赖行 ⓘ / 失败 toast / 热键重复提示', async (
     await t.test(
       'NEW-ui-css-01：依赖未开启的行里控件停用，「更多说明 ⓘ」不置灰（总开关关着时仍能悬停 / 聚焦读启用前须知）',
       () => {
+        // 设置页只在当前页签时重渲染（依赖行的 .off / 控件停用由它同步）：先切到设置页，否则读到的是上一段的陈旧状态
+        (h.el('.nav-btn[data-tab="settings"]') as unknown as HTMLElement).click();
+        h.render();
         h.show(expertState({ obsEnabled: false, twitchEnabled: false, overlayEnabled: false }));
         for (const id of [
           'set-obs-url',
@@ -154,6 +157,9 @@ test('r8-ui 主窗：依赖行 ⓘ / 失败 toast / 热键重复提示', async (
             }) as never,
           );
         };
+        // 设置页只在当前页签时重渲染（依赖行的 .off / 控件停用由它同步）：先切到设置页，否则读到的是上一段的陈旧状态
+        (h.el('.nav-btn[data-tab="settings"]') as unknown as HTMLElement).click();
+        h.render();
         h.show(expertState({ hotkeyToggleOverlay: 'Alt+H', hotkeyPanelOpp: '' }));
         const overlay = h.ctl('#set-hotkey');
         const opp = h.ctl('#set-hotkey-panel-opp');
