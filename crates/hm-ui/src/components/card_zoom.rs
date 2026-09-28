@@ -39,8 +39,8 @@ use web_sys::{
 use super::{art_locale, card_art_pop_urls, card_art_render_urls, premium_tier};
 use crate::i18n::Tr;
 
-/// 弹层根（`index.html` 的 `<div id="main-card-pop" class="hidden">`，TS `mainCardPop`）。
-const POP_ID: &str = "main-card-pop";
+/// 弹层根的选择器（`index.html` 的 `<div id="main-card-pop" class="hidden">`，TS `mainCardPop`）；
+/// 元素本身经 `ZoomStore::pop_ref` 取，不按 id 查（壳若另留一个同 id 的静态节点也不会量错元素）。
 const POP_SEL: &str = "#main-card-pop";
 /// 能唤出大图的锚点（TS `CARD_POP_ANCHOR_SEL`）。
 const ANCHOR_SEL: &str = "[data-card-id],[data-possible-pool]";
@@ -491,6 +491,7 @@ enum Detail {
 /// 弹层的响应式状态（`Copy`，事件回调与异步任务里都能用）。
 #[derive(Clone, Copy)]
 struct ZoomStore {
+    pop_ref: NodeRef<leptos::html::Div>,
     shown: RwSignal<Option<Shown>>,
     detail: RwSignal<Detail>,
     pinned: RwSignal<bool>,
@@ -588,10 +589,11 @@ fn document() -> Option<web_sys::Document> {
 }
 
 fn pop_element() -> Option<HtmlElement> {
-    document()?
-        .get_element_by_id(POP_ID)?
-        .dyn_into::<HtmlElement>()
-        .ok()
+    store()?
+        .pop_ref
+        .try_get_untracked()
+        .flatten()
+        .map(HtmlElement::from)
 }
 
 fn content_root() -> Option<Element> {
@@ -1775,6 +1777,7 @@ fn main_view(st: ZoomStore) -> impl IntoView {
 pub fn CardZoomHost() -> impl IntoView {
     let app = crate::app::use_app();
     let st = ZoomStore {
+        pop_ref: NodeRef::new(),
         shown: RwSignal::new(None),
         detail: RwSignal::new(Detail::Pending),
         pinned: RwSignal::new(false),
@@ -1823,6 +1826,7 @@ pub fn CardZoomHost() -> impl IntoView {
     view! {
         <div
             id="main-card-pop"
+            node_ref=st.pop_ref
             class=pop_cls
             on:mouseleave=move |ev| on_pop_leave(&ev)
             on:click=move |ev| on_pop_click(&ev)
