@@ -460,6 +460,68 @@ archetypesPatch?: string,
  */
 archetypes?: Record<string, CloudArchetypeStat>, constructed?: CloudConstructedVM, arenaClasses?: CloudArenaClassesVM, };
 
+export type StatusGroup = "game" | "data" | "integrations" | "system";
+
+export type StatusRowKind = "err" | "warn" | "unknown";
+
+export type StatusHealthKind = "ok" | "warn" | "err";
+
+export type StatusHealthRowVM = { 
+/**
+ * 行 id：状态页该行 `.v` 的元素 id（如 `st-hspath`）
+ */
+id: string, group: StatusGroup, kind: StatusRowKind, };
+
+export type StatusGroupHealthVM = { group: StatusGroup, 
+/**
+ * 本组 err 行数
+ */
+err: number, 
+/**
+ * 本组 warn + unknown 行数
+ */
+pending: number, };
+
+export type StatusPillVM = { 
+/**
+ * 文案键：`status.health.ok` / `status.health.pending` / `status.health.errors` / `status.health.err`
+ */
+key: string, n?: number, plural: boolean, };
+
+export type StatusHealthVM = { kind: StatusHealthKind, err: number, warn: number, unknown: number, 
+/**
+ * 计入的行（err / warn / unknown），页面顺序
+ */
+rows: Array<StatusHealthRowVM>, 
+/**
+ * 四组各自的计数（页面顺序，恒四项）
+ */
+groups: Array<StatusGroupHealthVM>, 
+/**
+ * 结论条 / 侧栏胶囊复述的 err 行 id：安装目录 → 跟窗 → 日志配置 → 存档，其余按页面顺序（F2-03）
+ */
+firstErr?: string, 
+/**
+ * 第一条 warn 行 id（IR2-E-18）
+ */
+firstWarn?: string, 
+/**
+ * 第一条 unknown 行 id（IR-E-12）
+ */
+firstUnknown?: string, 
+/**
+ * 侧栏健康胶囊文案（首启旅程未完成时胶囊让位给就绪进度，由渲染层按 `settings.onboardingDone` 显隐）
+ */
+pill: StatusPillVM, };
+
+export type StatusVM = { health: StatusHealthVM, 
+/**
+ * 「这个人玩竞技场」的现成信号（`app.ts` 的 `hasArenaContext`，普通模式下竞技场页签的显隐依据）：
+ * 全量轮次数 / 本赛季轮次数 / 三选一评分 / SetDraftMode / 侧车候选 / 当前是竞技场局 /
+ * 活动集战绩里有竞技场局，任一即真。「一经出现本次会话不再隐藏」的粘滞由渲染层保留
+ */
+arenaContext: boolean, };
+
 export type AppState = { 
 /**
  * 单调递增序号：preload/渲染端据此丢弃乱序到达的旧快照
@@ -496,4 +558,8 @@ metaStatsSample: boolean,
 /**
  * Firestone 公开云端统计摘要；未启用或无数据时为 null
  */
-cloud: CloudVM | null, };
+cloud: CloudVM | null, 
+/**
+ * 主窗壳的宿主 VM（WASM 批 1：健康汇总 / 竞技场上下文）；宿主每帧恒给，热帧里（不是分片）
+ */
+status?: StatusVM, };

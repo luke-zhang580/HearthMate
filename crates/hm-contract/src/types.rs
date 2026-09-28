@@ -1836,6 +1836,10 @@ contract! {
         /// 用 `Option<bool>` 表达「缺省 / true」，写入方只许写 `Some(true)`。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub play_timeline_truncated: Option<bool>,
+        /// 当前是竞技场局（`GT_ARENA` / `GT_UNDERGROUND_ARENA`，WASM 批 1；渲染层 `isArenaGameType` 的宿主版，
+        /// 卡组名为空时按它回退到 `gt.<gameType>`）。帧装配时由 `hm-app` 叠上，只写 `Some(true)`，否则缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub is_arena: Option<bool>,
     }
 }
 
@@ -4337,6 +4341,125 @@ contract! {
     }
 }
 
+/* ═════════════════════════ 主窗壳 / 状态页健康汇总（WASM 批 1） ═════════════════════════ */
+
+/// 状态页分组（`#tab-status .st-group[data-group]`，页面顺序即枚举顺序）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum StatusGroup {
+    /// 游戏（安装目录 / 日志目录 / 进程 / 场景 / 日志配置 / 悬浮层开关）
+    #[default]
+    #[serde(rename = "game")]
+    Game,
+    /// 数据（卡库 / 更新 / 存档 / 落库队列 / 常驻循环 / 网络 / 追赶 / 摄入 / 本地玩家 / 恢复 / 原型库）
+    #[serde(rename = "data")]
+    Data,
+    /// 集成（OBS / Twitch / 浏览器源 / 云统计 / 内存侧车 / 跟窗）
+    #[serde(rename = "integrations")]
+    Integrations,
+    /// 系统（热键 / 开机自启）
+    #[serde(rename = "system")]
+    System,
+}
+
+/// 计入健康汇总的状态行档位（六态里只有这三态计入；`ok` / `info` / `sample` 行不下发）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum StatusRowKind {
+    #[default]
+    #[serde(rename = "err")]
+    Err,
+    #[serde(rename = "warn")]
+    Warn,
+    /// 与 warn 同档计入「待处理」（IR-E-12）
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+
+/// 健康汇总档位（同 `app.ts` 的 `healthKind`：有 err 即 err，有 warn / unknown 即 warn，否则 ok）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum StatusHealthKind {
+    #[default]
+    #[serde(rename = "ok")]
+    Ok,
+    #[serde(rename = "warn")]
+    Warn,
+    #[serde(rename = "err")]
+    Err,
+}
+
+contract! {
+    /// 一条计入健康汇总的状态行（`StatusHealthVM.rows` 的元素）。
+    pub struct StatusHealthRowVM {
+        /// 行 id：状态页该行 `.v` 的元素 id（如 `st-hspath`）
+        pub id: String,
+        pub group: StatusGroup,
+        pub kind: StatusRowKind,
+    }
+}
+
+contract! {
+    /// 状态页一组的计数（组标题 `.normal` 的文案输入，`app.ts` 的 `groupAttentionText`）。
+    pub struct StatusGroupHealthVM {
+        pub group: StatusGroup,
+        /// 本组 err 行数
+        pub err: i64,
+        /// 本组 warn + unknown 行数
+        pub pending: i64,
+    }
+}
+
+contract! {
+    /// 侧栏健康胶囊的文案（`app.ts` 的 `syncSidebarHealth` / `pillErrText`）：`plural` 为真时按 `n`
+    /// 取复数变体（`fmtPlural(key, n)`），否则 `n` 有值时 `fmt(key, { n })`、缺省时 `t(key)`。
+    pub struct StatusPillVM {
+        /// 文案键：`status.health.ok` / `status.health.pending` / `status.health.errors` / `status.health.err`
+        pub key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub n: Option<i64>,
+        pub plural: bool,
+    }
+}
+
+contract! {
+    /// 状态页健康汇总（`StatusVM.health`，WASM 批 1）。此前由 `app.ts` 的 `summarizeStatusRows` 扫描
+    /// 状态页 DOM 上 `.kv` 的 `err` / `warn` / `unknown` 类名得出；现在宿主按同一套行级判定
+    /// （`hm-app` 的 `status` 模块，逐行对照 `renderStatus`）算好下发。
+    pub struct StatusHealthVM {
+        pub kind: StatusHealthKind,
+        pub err: i64,
+        pub warn: i64,
+        pub unknown: i64,
+        /// 计入的行（err / warn / unknown），页面顺序
+        pub rows: Vec<StatusHealthRowVM>,
+        /// 四组各自的计数（页面顺序，恒四项）
+        pub groups: Vec<StatusGroupHealthVM>,
+        /// 结论条 / 侧栏胶囊复述的 err 行 id：安装目录 → 跟窗 → 日志配置 → 存档，其余按页面顺序（F2-03）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub first_err: Option<String>,
+        /// 第一条 warn 行 id（IR2-E-18）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub first_warn: Option<String>,
+        /// 第一条 unknown 行 id（IR-E-12）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub first_unknown: Option<String>,
+        /// 侧栏健康胶囊文案（首启旅程未完成时胶囊让位给就绪进度，由渲染层按 `settings.onboardingDone` 显隐）
+        pub pill: StatusPillVM,
+    }
+}
+
+contract! {
+    /// 主窗壳的宿主 VM（`AppState.status`，WASM 批 1；台账 `ir2/raw/C.md` §1.1 M-00）。
+    pub struct StatusVM {
+        pub health: StatusHealthVM,
+        /// 「这个人玩竞技场」的现成信号（`app.ts` 的 `hasArenaContext`，普通模式下竞技场页签的显隐依据）：
+        /// 全量轮次数 / 本赛季轮次数 / 三选一评分 / SetDraftMode / 侧车候选 / 当前是竞技场局 /
+        /// 活动集战绩里有竞技场局，任一即真。「一经出现本次会话不再隐藏」的粘滞由渲染层保留
+        pub arena_context: bool,
+    }
+}
+
 contract! {
     /// 主进程推给渲染层的整帧状态。
     ///
@@ -4391,6 +4514,9 @@ contract! {
         /// Firestone 公开云端统计摘要；未启用或无数据时为 null
         #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub cloud: Option<CloudVM>,
+        /// 主窗壳的宿主 VM（WASM 批 1：健康汇总 / 竞技场上下文）；宿主每帧恒给，热帧里（不是分片）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub status: Option<StatusVM>,
     }
 }
 

@@ -341,6 +341,12 @@ roundtrip_default!(
     SessionRecapVM,
     SideboardGroupVM,
     SpellSchoolCountVM,
+    // WASM 批 1：主窗壳的宿主 VM
+    StatusGroupHealthVM,
+    StatusHealthRowVM,
+    StatusHealthVM,
+    StatusPillVM,
+    StatusVM,
     StoreIssue,
     StreakVM,
 );
@@ -578,6 +584,32 @@ fn literal_enums_roundtrip_every_value() {
     check(
         &[WrTone::High, WrTone::Mid, WrTone::Low],
         &["wr-high", "wr-mid", "wr-low"],
+    );
+    // WASM 批 1：状态页分组 / 行档位 / 汇总档位
+    check(
+        &[
+            StatusGroup::Game,
+            StatusGroup::Data,
+            StatusGroup::Integrations,
+            StatusGroup::System,
+        ],
+        &["game", "data", "integrations", "system"],
+    );
+    check(
+        &[
+            StatusRowKind::Err,
+            StatusRowKind::Warn,
+            StatusRowKind::Unknown,
+        ],
+        &["err", "warn", "unknown"],
+    );
+    check(
+        &[
+            StatusHealthKind::Ok,
+            StatusHealthKind::Warn,
+            StatusHealthKind::Err,
+        ],
+        &["ok", "warn", "err"],
     );
     check(&[ArenaOfferSource::Memory], &["memory"]);
     check(
