@@ -180,6 +180,9 @@ contract! {
         pub l: i64,
         /// 胜率百分数 0–100（TS `matchRateFromWl` 就是 `round(w / decided * 100)`）
         pub rate: f64,
+        /// `rate` 的色阶（WASM 批 1，卡组页战绩胶囊的形状通道）；宿主恒给
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub rate_tone: Option<WrTone>,
     }
 }
 
@@ -3795,6 +3798,21 @@ pub enum ArenaWrKind {
     Drawn,
 }
 
+/// 胜率色阶（WASM 批 1）：≥56 高 / ≥45 中 / 其余低，口径同 `src/shared/arena.ts` 的 `arenaOfferWrTone`
+/// （渲染层 `wrTone`）。线上字面量就是渲染层的 CSS 类名；形状通道一一对应（高 `good` / 中 `neutral` /
+/// 低 `bad`，即 `wrShapeClass`）。宿主由 `hm_data::matches::record::wr_tone` 算好随 VM 下发，
+/// 渲染层不再自己比阈值。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum WrTone {
+    #[serde(rename = "wr-high")]
+    High,
+    #[serde(rename = "wr-mid")]
+    Mid,
+    #[serde(rename = "wr-low")]
+    Low,
+}
+
 contract! {
     /// 竞技场三选一里的一张候选牌。
     ///
@@ -3807,6 +3825,9 @@ contract! {
         pub wr: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub wr_kind: Option<ArenaWrKind>,
+        /// `wr` 的色阶（WASM 批 1）；`wr` 缺省时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub wr_tone: Option<WrTone>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub n: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -4278,6 +4299,9 @@ contract! {
         pub wins: i64,
         /// 胜率 0–100
         pub wr: f64,
+        /// `wr` 的色阶（WASM 批 1，职业梯队的胜率与细条）；宿主恒给
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub wr_tone: Option<WrTone>,
     }
 }
 

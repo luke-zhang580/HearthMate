@@ -304,6 +304,8 @@ fn modules() -> Vec<Module> {
                 MatchSummary,
                 SavedDeck,
                 ArenaWrKind,
+                // WASM 批 1：胜率色阶（选牌 / 参考榜 / 梯队 / 卡组战绩 / 战绩分桶条共用）
+                WrTone,
                 ArenaOfferCard,
                 ArenaOfferSource,
                 ArenaStatsMode,

@@ -4853,6 +4853,8 @@ fn build_cloud_vm(
                         player_class: r.player_class,
                         games: r.games as i64,
                         wins: r.wins as i64,
+                        // WASM 批 1：梯队胜率与细条的色阶随行下发（TS `wrTone(row.wr)`）
+                        wr_tone: Some(hm_data::matches::record::wr_tone(r.wr)),
                         wr: r.wr,
                     })
                     .collect()
@@ -7666,6 +7668,8 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(v["constructed"]["coinPlay"], json!("coin"));
         assert_eq!(v["constructed"]["source"], json!("Firestone"));
         assert_eq!(v["archetypes"]["pure-paladin"]["n"], json!(1200));
+        // WASM 批 1：梯队行的色阶随行下发（55 → 中档），渲染层不再 wrTone(row.wr)
+        assert_eq!(v["arenaClasses"]["normal"][0]["wrTone"], json!("wr-mid"));
         // 反序列化回契约类型也要成立（形状由类型决定，不靠手拼对齐）
         let typed: hm_core::types::CloudVM =
             serde_json::from_value((**v).clone()).expect("cloud 分片是 CloudVM");

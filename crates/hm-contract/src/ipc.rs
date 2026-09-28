@@ -675,6 +675,9 @@ pub struct ArenaRefCard {
     pub cost: f64,
     pub klass: String,
     pub wr: f64,
+    /// `wr` 的色阶（WASM 批 1，参考榜的胜率胶囊）；宿主恒给
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wr_tone: Option<crate::types::WrTone>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pick_rate: Option<f64>,
     /// `wr` 来自 `deckWr` 还是 `drawnWr`（deck 优先）：`deck` / `drawn`。

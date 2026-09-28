@@ -37,13 +37,14 @@
 //! | `matchMonthKey` / `matchDurationBucket` | [`match_month_key`] / [`match_duration_bucket`] |
 //! | `matchOppNameHits` / `matchNoteHits` | [`match_opp_name_hits`] / [`match_note_hits`] |
 //! | `matchRateFromWl` / `matchWlOf` | [`match_rate_from_wl`] / [`match_wl_of`] |
+//! | `arenaOfferWrTone`（渲染层 `wrTone`） | [`wr_tone`]（WASM 批 1：随 VM 下发） |
 //! | `matchStreakFrom` / `todayRecordFrom` | 连胜由 `hm-core` 的 `tracker::match_`（带「战棋不计连胜」过滤，IR-H2-04）与 [`streak_of_newest_first`] 计算；此处原有的 `match_streak_from` 不带战棋过滤、生产零调用，IR2-B-09 删除 / [`today_record_from`] |
 //! | `matchRankScore` | 只在渲染层（`shared/matches.ts`，段位折线） |
 
 use hm_core::types::{
     BgOfferKind, CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchBgOfferPick, MatchMulligan,
     MatchMulliganCard, MatchOppArchetype, MatchPlayedCard, MatchRecord, MatchSide,
-    MatchTimelinePlay, MulliganAdvice, RankMedal, StreakResult, StreakVM,
+    MatchTimelinePlay, MulliganAdvice, RankMedal, StreakResult, StreakVM, WrTone,
 };
 use serde_json::{json, Map, Value};
 
@@ -791,6 +792,27 @@ pub fn match_rate_from_wl(w: i64, l: i64) -> i64 {
     ((w as f64 / decided as f64) * 100.0).round() as i64
 }
 
+/// 胜率色阶的「高」下限（含）：≥56 高（TS `arenaOfferWrTone`）。
+pub const WR_TONE_HIGH_MIN: f64 = 56.0;
+/// 胜率色阶的「中」下限（含）：≥45 中，其余低。
+pub const WR_TONE_MID_MIN: f64 = 45.0;
+
+/// 胜率（0–100）→ 色阶（TS `src/shared/arena.ts` 的 `arenaOfferWrTone`，渲染层 `wrTone`，WASM 批 1）。
+///
+/// 竞技场选牌 / 参考榜 / 职业梯队、卡组战绩胶囊、战绩分桶条、分享图胜率条共用这一处阈值；
+/// 渲染层按 [`WrTone`] 的字面量直接挂类名，不再自己比 56 / 45。`NaN` 与 TS 一样落到「低」
+/// （两次比较都不成立）。
+#[must_use]
+pub fn wr_tone(wr: f64) -> WrTone {
+    if wr >= WR_TONE_HIGH_MIN {
+        WrTone::High
+    } else if wr >= WR_TONE_MID_MIN {
+        WrTone::Mid
+    } else {
+        WrTone::Low
+    }
+}
+
 /// 一组记录的战绩汇总（TS `matchWlOf`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MatchWl {
@@ -1530,5 +1552,31 @@ mod tests {
                 .expect("整条战绩不丢");
             assert!(rec.mulligan.is_none(), "{bad}");
         }
+    }
+
+    /// WASM 批 1：胜率色阶与 TS `arenaOfferWrTone` 同一组输入逐条对拍（`src/test/sharedModules.test.ts`
+    /// 「IR-G3-02：竞技场选牌胜率色阶」）；分享图胜率条的 56 / 55 / 45 / 44 四点
+    /// （`rendererShare.test.ts`，`shareRateColor` = 高 ok / 中 muted / 低 err）一并锁住。
+    #[test]
+    fn wr_tone_matches_ts_arena_offer_wr_tone() {
+        for (wr, tone) in [
+            (70.0, WrTone::High),
+            (56.0, WrTone::High),
+            (55.9, WrTone::Mid),
+            (45.0, WrTone::Mid),
+            (44.99, WrTone::Low),
+            (0.0, WrTone::Low),
+            (f64::NAN, WrTone::Low),
+            // shareRateColor 四点
+            (55.0, WrTone::Mid),
+            (44.0, WrTone::Low),
+        ] {
+            assert_eq!(wr_tone(wr), tone, "{wr}");
+        }
+        assert_eq!(
+            serde_json::to_value([WrTone::High, WrTone::Mid, WrTone::Low]).expect("序列化"),
+            json!(["wr-high", "wr-mid", "wr-low"]),
+            "线上字面量就是渲染层的类名"
+        );
     }
 }

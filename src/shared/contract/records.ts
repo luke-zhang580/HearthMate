@@ -286,7 +286,13 @@ export type SavedDeck = { id: string, name: string, code: string, klass?: string
 
 export type ArenaWrKind = "deck" | "drawn";
 
-export type ArenaOfferCard = { cardId: string, name: string, cost: number, wr?: number, wrKind?: ArenaWrKind, n?: number, pickRate?: number, pickRateHighWins?: number, 
+export type WrTone = "wr-high" | "wr-mid" | "wr-low";
+
+export type ArenaOfferCard = { cardId: string, name: string, cost: number, wr?: number, wrKind?: ArenaWrKind, 
+/**
+ * `wr` 的色阶（WASM 批 1）；`wr` 缺省时缺省
+ */
+wrTone?: WrTone, n?: number, pickRate?: number, pickRateHighWins?: number, 
 /**
  * Firestone pickRateImpact = 高胜选率 − 0 胜选率（百分点）
  */

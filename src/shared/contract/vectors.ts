@@ -1307,6 +1307,7 @@ export const CONTRACT_VECTORS = {
     "TrackedMechanic",
     "UiMode",
     "UnknownCoreCard",
-    "UnsupportedMode"
+    "UnsupportedMode",
+    "WrTone"
   ]
 };

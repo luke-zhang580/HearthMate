@@ -2,7 +2,7 @@
 // 重新生成：HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract（生成物与提交内容不一致时该测试失败）。
 // IPC 返回形状（宿主自己拼的那些；返回裸契约类型的命令直接用上面各模块的类型）
 
-import type { ArenaDeckEntry, ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaStatContext, ArenaStatsMode, MatchRecord, MatchSide, MatchSummaryBucket } from './records.js';
+import type { ArenaDeckEntry, ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaStatContext, ArenaStatsMode, MatchRecord, MatchSide, MatchSummaryBucket, WrTone } from './records.js';
 
 export type IpcResult = { ok: boolean, error: string | null, };
 
@@ -429,7 +429,11 @@ ok: true,
  */
 error: null, stats: DeckStats, };
 
-export type ArenaRefCard = { cardId: string, name: string, cost: number, klass: string, wr: number, pickRate?: number, 
+export type ArenaRefCard = { cardId: string, name: string, cost: number, klass: string, wr: number, 
+/**
+ * `wr` 的色阶（WASM 批 1，参考榜的胜率胶囊）；宿主恒给
+ */
+wrTone?: WrTone, pickRate?: number, 
 /**
  * `wr` 来自 `deckWr` 还是 `drawnWr`（deck 优先）：`deck` / `drawn`。
  */

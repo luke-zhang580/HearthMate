@@ -1459,6 +1459,8 @@ fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLooku
                 w: wl.w,
                 l: wl.l,
                 rate: wl.rate as f64,
+                // WASM 批 1：卡组页战绩胶囊的形状通道（TS `wrShapeClass(deck.record.rate)`）
+                rate_tone: Some(hm_data::matches::record::wr_tone(wl.rate as f64)),
             });
         }
     }
@@ -3508,6 +3510,8 @@ mod tests {
             (record.rate - 67.0).abs() < 1e-9,
             "胜率是 0–100 的整数百分比"
         );
+        // WASM 批 1：战绩胶囊的形状通道随行下发（67 ≥ 56 → 高），渲染层不再 wrShapeClass
+        assert_eq!(record.rate_tone, Some(hm_core::types::WrTone::High));
     }
 
     #[test]

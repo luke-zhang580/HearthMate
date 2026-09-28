@@ -574,6 +574,11 @@ fn literal_enums_roundtrip_every_value() {
         &["active", "all"],
     );
     check(&[ArenaWrKind::Deck, ArenaWrKind::Drawn], &["deck", "drawn"]);
+    // WASM 批 1：胜率色阶（字面量即渲染层 CSS 类名）
+    check(
+        &[WrTone::High, WrTone::Mid, WrTone::Low],
+        &["wr-high", "wr-mid", "wr-low"],
+    );
     check(&[ArenaOfferSource::Memory], &["memory"]);
     check(
         &[ArenaStatsMode::Normal, ArenaStatsMode::Underground],

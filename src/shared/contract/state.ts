@@ -5,7 +5,7 @@
 import type { BgPoolVM, BgVM } from './battlegrounds.js';
 import type { DeckVM } from './cards.js';
 import type { BoardVM, CoinPlay, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
-import type { ArenaOfferVM, ArenaRedraftVM } from './records.js';
+import type { ArenaOfferVM, ArenaRedraftVM, WrTone } from './records.js';
 import type { AppSettings } from './settings.js';
 
 export type StoreKind = "matches" | "decks" | "quality" | "arena" | "settings" | "restore" | "config";
@@ -434,7 +434,11 @@ export type CloudArenaClassRow = { playerClass: string, games: number, wins: num
 /**
  * 胜率 0–100
  */
-wr: number, };
+wr: number, 
+/**
+ * `wr` 的色阶（WASM 批 1，职业梯队的胜率与细条）；宿主恒给
+ */
+wrTone?: WrTone, };
 
 export type CloudArenaClassesVM = { underground?: Array<CloudArenaClassRow>, normal?: Array<CloudArenaClassRow>, };
 
