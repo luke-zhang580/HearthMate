@@ -1076,12 +1076,14 @@ mod tests {
         let map = old.as_object().expect("快照是对象");
         let keys: BTreeSet<&str> = map.keys().map(String::as_str).collect();
         let shape = serde_json::to_value(hm_core::types::AppState::default()).expect("序列化");
-        let want: BTreeSet<&str> = shape
+        let mut want: BTreeSet<&str> = shape
             .as_object()
             .expect("AppState 是对象")
             .keys()
             .map(String::as_str)
             .collect();
+        // `status`（WASM 批 1 w1-host 的 StatusVM）是 Option + skip_serializing_if：默认值不写出，快照里恒有
+        want.insert("status");
         assert_eq!(keys, want, "get-state 的顶层键集必须就是 AppState 的字段集");
         assert_eq!(map.keys().next().map(String::as_str), Some("seq"));
         assert_eq!(map.keys().next_back().map(String::as_str), Some("i18n"));

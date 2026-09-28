@@ -51,7 +51,7 @@ fn wl_bar_row(key: &str, bucket: &MatchSummaryBucket) -> WlBarRowVM {
 #[must_use]
 pub fn wl_bar_rows_by_total(groups: &IndexMap<String, MatchSummaryBucket>) -> Vec<WlBarRowVM> {
     let mut rows: Vec<WlBarRowVM> = groups.iter().map(|(k, b)| wl_bar_row(k, b)).collect();
-    rows.sort_by(|a, b| b.total.cmp(&a.total));
+    rows.sort_by_key(|r| std::cmp::Reverse(r.total));
     rows
 }
 
@@ -113,7 +113,7 @@ pub fn match_share_card(summary: &MatchSummary) -> MatchShareCardVM {
     let (bg_heroes, bg_places) = if bg_only {
         let bucket = if head_duo { duo.unwrap_or(solo) } else { solo };
         let mut heroes: Vec<_> = bucket.heroes.values().filter(|h| h.place_n > 0).collect();
-        heroes.sort_by(|a, b| b.games.cmp(&a.games));
+        heroes.sort_by_key(|h| std::cmp::Reverse(h.games));
         let heroes: Vec<MatchShareBgHeroVM> = heroes
             .into_iter()
             .take(SHARE_TOP_BG_HEROES)

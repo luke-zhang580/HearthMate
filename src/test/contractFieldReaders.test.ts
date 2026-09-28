@@ -18,10 +18,27 @@ import * as path from 'node:path';
 const REPO_ROOT = path.join(__dirname, '..', '..');
 
 type Category =
-  '宿主自用' | '诊断' | '导出件专用' | '宿主专用设置键' | '待接：界面缺提示' | '待接或删';
+  | '宿主自用'
+  | '诊断'
+  | '导出件专用'
+  | '宿主专用设置键'
+  | '待接：界面缺提示'
+  | '待接或删'
+  | 'WASM 页面读（TS 不读）';
 
 /** 渲染层零读取的契约字段 → 归类（`类型.字段`）。有了读点就从这里删掉。 */
 const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
+  // ── WASM 批 1（w1-host）：hm-ui 的卡组 / 竞技场 / 主窗壳 / 分享图读这些宿主口径；批 1 不切发布，TS 渲染层照旧自己算 ──
+  'DeckRecord.rateTone': 'WASM 页面读（TS 不读）',
+  'GameVM.isArena': 'WASM 页面读（TS 不读）',
+  'DeckStats.byOppRows': 'WASM 页面读（TS 不读）',
+  'ArenaRunRow.displayCount': 'WASM 页面读（TS 不读）',
+  'ArenaRunRow.refKlass': 'WASM 页面读（TS 不读）',
+  'ArenaRunRow.highWinRank': 'WASM 页面读（TS 不读）',
+  'WlBarRowVM.rateTone': 'WASM 页面读（TS 不读）',
+  'MatchShareCardVM.bgWinCut': 'WASM 页面读（TS 不读）',
+  'MatchSummary.shareCard': 'WASM 页面读（TS 不读）',
+  'StatusVM.arenaContext': 'WASM 页面读（TS 不读）',
   // ── 待接：界面少一条应有的提示（IR2-D-14 点名，归 UI / 悬浮层包） ──
   'MetaStatEntry.mullWrN': '待接：界面缺提示', // 调度留牌胜率不给样本量
   'MetaStatEntry.mullWrReliable': '待接：界面缺提示', // 调度留牌胜率不标「样本少」

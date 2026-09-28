@@ -240,6 +240,7 @@ const state = {
           cost: 4,
           wr: 56.5,
           wrKind: 'deck',
+          wrTone: 'wr-high',
           n: 1200,
           pickRate: 41.2,
           pickRateHighWins: 48.1,
@@ -367,7 +368,7 @@ const state = {
       },
     ],
     runes: { blood: 1, frost: 2, unholy: 0 },
-    record: { w: 7, l: 3, rate: 0.7 },
+    record: { w: 7, l: 3, rate: 0.7, rateTone: 'wr-high' },
     topKnown: [{ ...cardLite('CS2_032', '暴风雪', 6), source: 'dredge', position: 'top' }],
     bottomKnown: [{ ...cardLite('EX1_050', '狡诈的盗贼', 2), source: 'joust', position: 3 }],
     modelTainted: true,
@@ -456,6 +457,7 @@ const state = {
   },
   game: {
     inGame: true,
+    isArena: false,
     turn: 7,
     myTurn: true,
     gameType: 'GT_RANKED',
@@ -787,6 +789,22 @@ const state = {
   },
   metaStatsSources: { CS2_029: { wr: 'cloud', mullKeep: 'local', mullWr: 'sample' } },
   metaStatsSample: false,
+  // WASM 批 1（w1-host）：主窗健康胶囊 / 结论条的宿主口径（StatusVM）；饱和样本每条路径都给值
+  status: {
+    health: {
+      kind: 'err',
+      err: 1,
+      warn: 1,
+      unknown: 1,
+      rows: [{ id: 'st-hspath', group: 'game', kind: 'err' }],
+      groups: [{ group: 'game', err: 1, pending: 1 }],
+      firstErr: 'st-hspath',
+      firstWarn: 'st-cards',
+      firstUnknown: 'st-mem',
+      pill: { key: 'status.pill.err', n: 1, plural: false },
+    },
+    arenaContext: true,
+  },
   cloud: {
     degraded: true,
     archetypesStale: true,
@@ -807,8 +825,8 @@ const state = {
       opponentClass: 'mage',
     },
     arenaClasses: {
-      underground: [{ playerClass: 'mage', games: 120, wins: 480, wr: 55.5 }],
-      normal: [{ playerClass: 'rogue', games: 90, wins: 300, wr: 51.25 }],
+      underground: [{ playerClass: 'mage', games: 120, wins: 480, wr: 55.5, wrTone: 'wr-mid' }],
+      normal: [{ playerClass: 'rogue', games: 90, wins: 300, wr: 51.25, wrTone: 'wr-mid' }],
     },
   },
 };

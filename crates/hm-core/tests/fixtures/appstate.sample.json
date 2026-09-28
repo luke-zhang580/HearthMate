@@ -626,6 +626,7 @@
           "cost": 4,
           "wr": 56.5,
           "wrKind": "deck",
+          "wrTone": "wr-high",
           "n": 1200,
           "pickRate": 41.2,
           "pickRateHighWins": 48.1,
@@ -799,7 +800,8 @@
     "record": {
       "w": 7,
       "l": 3,
-      "rate": 0.7
+      "rate": 0.7,
+      "rateTone": "wr-high"
     },
     "topKnown": [
       {
@@ -1027,6 +1029,7 @@
   },
   "game": {
     "inGame": true,
+    "isArena": false,
     "turn": 7,
     "myTurn": true,
     "gameType": "GT_RANKED",
@@ -1817,6 +1820,37 @@
     }
   },
   "metaStatsSample": false,
+  "status": {
+    "health": {
+      "kind": "err",
+      "err": 1,
+      "warn": 1,
+      "unknown": 1,
+      "rows": [
+        {
+          "id": "st-hspath",
+          "group": "game",
+          "kind": "err"
+        }
+      ],
+      "groups": [
+        {
+          "group": "game",
+          "err": 1,
+          "pending": 1
+        }
+      ],
+      "firstErr": "st-hspath",
+      "firstWarn": "st-cards",
+      "firstUnknown": "st-mem",
+      "pill": {
+        "key": "status.pill.err",
+        "n": 1,
+        "plural": false
+      }
+    },
+    "arenaContext": true
+  },
   "cloud": {
     "degraded": true,
     "archetypesStale": true,
@@ -1847,7 +1881,8 @@
           "playerClass": "mage",
           "games": 120,
           "wins": 480,
-          "wr": 55.5
+          "wr": 55.5,
+          "wrTone": "wr-mid"
         }
       ],
       "normal": [
@@ -1855,7 +1890,8 @@
           "playerClass": "rogue",
           "games": 90,
           "wins": 300,
-          "wr": 51.25
+          "wr": 51.25,
+          "wrTone": "wr-mid"
         }
       ]
     }
