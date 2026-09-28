@@ -1,31 +1,47 @@
 //! 状态快照 / 就绪信号 / 语言 / 设置补丁（TS `mainIpcHandlers.registerCoreIpc`）。
+//!
+//! WASM 批 0 ①（w0-typed-b）：四条命令的回包已类型化（契约 `hm_core::ipc`，线上字节不变）——
+//! `get-state` → `IpcReply<AppStateSnapshot>`（原样携带快照那棵树，形状是 `AppState`）、
+//! `renderer-ready` → `IpcReply<()>`（成功 `null`）、`set-lang` / `set-setting` → `IpcApplied`。
 
-// 命令返回 `Result<Value, ()>`：失败一律走 `reply::*` 的形状，`Err` 只在阻塞体 panic 时出现。
+// 命令返回 `Result<_, ()>`：失败一律走回包里的 `{ ok: false, error }`，`Err` 只在阻塞体 panic 时出现。
 #![expect(
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
+use hm_core::ipc::{AppStateSnapshot, IpcApplied, IpcReply, IpcResult};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager, State, Window};
 
 use crate::context::AppContext;
-use crate::guard;
 use crate::ipc::reply;
 use crate::settings::{self, SettingsError};
 
 /// 通道 `get-state`：完整快照（含 i18n 字典），渲染层首帧用。
 #[tauri::command]
-pub async fn get_state(app: AppHandle, window: Window) -> Result<Value, ()> {
+pub async fn get_state(app: AppHandle, window: Window) -> Result<IpcReply<AppStateSnapshot>, ()> {
     crate::ipc::blocking(app, move |app| {
         get_state_blocking(window, app.state::<AppContext>())
     })
     .await
 }
 
-fn get_state_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
-    guard!(window, "get-state");
+fn get_state_blocking(window: Window, ctx: State<'_, AppContext>) -> IpcReply<AppStateSnapshot> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-state") {
+        return IpcReply::Failed(denied);
+    }
     // 与广播同一条串行路径：seq 在构建时才取（AR-14）
-    crate::app::state_snapshot(&ctx)
+    IpcReply::Data(snapshot_reply(crate::app::state_snapshot(&ctx)))
+}
+
+/// 快照 → `get-state` 的回包：原样携带那棵 JSON 树（`AppStateSnapshot` 是 `transparent`，线上字节不变）。
+///
+/// `state_snapshot` 恒回对象（`StateFrame::to_state_map` 加 `i18n`）；万一不是也不 panic，回空对象。
+fn snapshot_reply(snapshot: Value) -> AppStateSnapshot {
+    match snapshot {
+        Value::Object(map) => AppStateSnapshot(map),
+        _ => AppStateSnapshot::default(),
+    }
 }
 
 /// 通道 `renderer-ready`：渲染层就绪。
@@ -34,15 +50,21 @@ fn get_state_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
 /// 补发快照。Tauri 的 webview 没有等价事件，所以这里**常规运行下也补发**——
 /// 页面刷新 / 独立面板新建之后不靠下一次 broadcast 才有内容。
 #[tauri::command]
-pub async fn renderer_ready(app: AppHandle, window: Window) -> Result<Value, ()> {
+pub async fn renderer_ready(app: AppHandle, window: Window) -> Result<IpcReply<()>, ()> {
     crate::ipc::blocking(app, move |app| {
         renderer_ready_blocking(app.clone(), window, app.state::<AppContext>())
     })
     .await
 }
 
-fn renderer_ready_blocking(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
-    guard!(window, "renderer-ready");
+fn renderer_ready_blocking(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> IpcReply<()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "renderer-ready") {
+        return IpcReply::Failed(denied);
+    }
     // 独立卡组面板就绪（C2-02）：先记下，它自己的首帧就带上；再广播给全屏悬浮层让出提示音
     let deck_panel_changed = crate::app::note_extra_deck_window(&ctx, window.label(), true);
     crate::app::push_renderer_ready(&app, &ctx, window.label());
@@ -53,14 +75,18 @@ fn renderer_ready_blocking(app: AppHandle, window: Window, ctx: State<'_, AppCon
     if window.label() == crate::windows::MAIN_LABEL {
         crate::clipboard::on_main_renderer_ready(&app);
     }
-    Value::Null
+    IpcReply::Data(())
 }
 
 /// 通道 `set-lang`：切语言。
 ///
 /// 白名单归一化：非法值回退默认语言，不抛异常、不拼路径。
 #[tauri::command]
-pub async fn set_lang(app: AppHandle, window: Window, lang: Option<Value>) -> Result<Value, ()> {
+pub async fn set_lang(
+    app: AppHandle,
+    window: Window,
+    lang: Option<Value>,
+) -> Result<IpcApplied, ()> {
     crate::ipc::blocking(app, move |app| {
         set_lang_blocking(app.clone(), window, app.state::<AppContext>(), lang)
     })
@@ -72,14 +98,16 @@ fn set_lang_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     lang: Option<Value>,
-) -> Value {
-    // A2-09：先认领到达序（被 guard 拒掉的也认领，免得号一直挂在待认领表里）
+) -> IpcApplied {
+    // A2-09：先认领到达序（被 ACL 拒掉的也认领，免得号一直挂在待认领表里）
     let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
         SET_LANG_COMMAND,
         window.label(),
         lang.as_ref(),
     ));
-    guard!(window, "set-lang");
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "set-lang") {
+        return applied_from(denied);
+    }
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let safe = settings::normalize_lang(lang.as_ref());
@@ -92,7 +120,7 @@ fn set_lang_blocking(
         Err(e) => {
             // settings 读失败会话 / 密钥后端不可用时 set 会失败：不能让渲染层拿到未处理拒绝（M-07）
             tracing::warn!("[settings] set-lang 失败：{e}");
-            return reply::write();
+            return applied_failure("write");
         }
     }
     reply::ok_applied(&run_side_effects(
@@ -112,7 +140,7 @@ pub async fn set_setting(
     app: AppHandle,
     window: Window,
     patch: Option<Value>,
-) -> Result<Value, ()> {
+) -> Result<IpcApplied, ()> {
     crate::ipc::blocking(app, move |app| {
         set_setting_blocking(app.clone(), window, app.state::<AppContext>(), patch)
     })
@@ -124,14 +152,16 @@ fn set_setting_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     patch: Option<Value>,
-) -> Value {
-    // A2-09：先认领到达序（被 guard 拒掉的也认领，免得号一直挂在待认领表里）
+) -> IpcApplied {
+    // A2-09：先认领到达序（被 ACL 拒掉的也认领，免得号一直挂在待认领表里）
     let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
         SET_SETTING_COMMAND,
         window.label(),
         patch.as_ref(),
     ));
-    guard!(window, "set-setting");
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "set-setting") {
+        return applied_from(denied);
+    }
     let raw = patch.unwrap_or(Value::Null);
     // P1-7 纵深：主进程不信任前端——非主窗角色只允许写 overlayPos* / overlaySize* 与
     // 三个就地工具条键，其余（含密钥 / 集成开关）丢弃
@@ -142,7 +172,7 @@ fn set_setting_blocking(
     };
     let mut clean = settings::sanitize_settings_patch(&scoped);
     if clean.is_empty() {
-        return reply::invalid();
+        return applied_failure("invalid");
     }
 
     // AR-01：取串行闸 → 读旧热键 → 写，守卫持到副作用跑完（见 `write_setting_patch`）
@@ -159,7 +189,7 @@ fn set_setting_blocking(
         Err(e) => {
             tracing::warn!("[settings] 保存失败：{e}");
             return match e {
-                SettingsError::LoadFailed | SettingsError::Write(_) => reply::write(),
+                SettingsError::LoadFailed | SettingsError::Write(_) => applied_failure("write"),
             };
         }
     }
@@ -171,6 +201,21 @@ fn set_setting_blocking(
         &ctx,
         &side_effects_for(&clean, &prev_hotkey),
     ))
+}
+
+/// 设置写入失败（入参非法 `invalid` / 没写成 `write`）：与 `{ ok: false, error }` 同形（`applyErrors` 缺省）。
+fn applied_failure(code: &str) -> IpcApplied {
+    applied_from(IpcResult::failure(code))
+}
+
+/// `{ ok, error }` 信封 → 设置写入的回包（越权 `forbidden` 等）：字段一一对应、`applyErrors` 缺省，
+/// 线上字节与信封相同。
+fn applied_from(result: IpcResult) -> IpcApplied {
+    IpcApplied {
+        ok: result.ok,
+        error: result.error,
+        apply_errors: None,
+    }
 }
 
 /// [`write_setting_patch`] 的结论。
@@ -644,8 +689,9 @@ mod tests {
         ] {
             let body = body_of(src, head);
             let claim = body.find("settings_order().claim(").expect("认领到达序");
-            let guard = body.find("guard!(").expect("guard");
-            assert!(claim < guard, "{head}：被拒的调用也要认领");
+            // ACL 自查（w0-typed-b 起命令体回类型化回包，`guard!` 换成 `deny_reply`）
+            let acl = body.find("crate::ipc::deny_reply(").expect("ACL 自查");
+            assert!(claim < acl, "{head}：被拒的调用也要认领");
             assert!(body.contains(writer), "{head}：要按到达序写");
             assert!(
                 !body.contains("c.settings.set("),
@@ -960,6 +1006,89 @@ mod tests {
         assert_eq!(
             steps(json!({"clickThroughLocked": false}), "")[0],
             SideEffect::ClickThroughLocked(false)
+        );
+    }
+
+    /* ── WASM 批 0 ①（w0-typed-b）：类型化回包与改造前手拼的 JSON 逐字节对拍 ── */
+
+    fn wire<T: serde::Serialize>(x: &T) -> String {
+        serde_json::to_string(x).expect("序列化")
+    }
+
+    /// `renderer-ready` / `set-lang` / `set-setting`：每条出口的新回包与旧写法（`Value::Null` /
+    /// `reply::*`）逐字节相同，并能按同一类型读回。
+    #[test]
+    fn core_replies_match_the_hand_built_json() {
+        use super::{applied_failure, applied_from};
+        use crate::ipc::reply;
+        use hm_core::ipc::{IpcApplied, IpcReply, IpcResult};
+
+        // renderer-ready：成功 null；越权 forbidden 信封
+        let ready: IpcReply<()> = IpcReply::Data(());
+        assert_eq!(wire(&ready), wire(&serde_json::Value::Null));
+        let denied: IpcReply<()> = IpcReply::Failed(IpcResult::failure("forbidden"));
+        assert_eq!(wire(&denied), wire(&reply::forbidden()));
+        assert_eq!(
+            serde_json::from_str::<IpcReply<()>>(&wire(&ready)).expect("读回"),
+            ready
+        );
+        assert_eq!(
+            serde_json::from_str::<IpcReply<()>>(&wire(&denied)).expect("读回"),
+            denied
+        );
+
+        // set-lang / set-setting：成功（含部分副作用失败）、入参非法、没写成、越权
+        let cases: [(IpcApplied, serde_json::Value); 5] = [
+            (reply::ok_applied(&[]), json!({"ok": true, "error": null})),
+            (
+                reply::ok_applied(&["syncTray".to_string(), "syncObsClient".to_string()]),
+                json!({"ok": true, "error": null, "applyErrors": ["syncTray", "syncObsClient"]}),
+            ),
+            (applied_failure("invalid"), reply::invalid()),
+            (applied_failure("write"), reply::write()),
+            (
+                applied_from(IpcResult::failure("forbidden")),
+                reply::forbidden(),
+            ),
+        ];
+        for (typed, old) in cases {
+            assert_eq!(wire(&typed), wire(&old));
+            let back: IpcApplied = serde_json::from_str(&wire(&old)).expect("读回");
+            assert_eq!(back, typed);
+        }
+    }
+
+    /// `get-state`：回包原样携带快照那棵树（与改造前直接回 `Value` 逐字节相同），形状是 `AppState`
+    /// （顶层键集与 `AppState` 相同；首键 `seq`、末键 `i18n`，与广播同一条拼装路径）。
+    #[test]
+    fn get_state_snapshot_is_wire_transparent_and_app_state_shaped() {
+        use hm_core::ipc::{AppStateSnapshot, IpcReply};
+        use std::collections::BTreeSet;
+
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let old = crate::app::state_snapshot(&ctx);
+        let reply: IpcReply<AppStateSnapshot> = IpcReply::Data(super::snapshot_reply(old.clone()));
+        assert_eq!(wire(&reply), wire(&old), "线上字节必须与改造前相同");
+        let back: IpcReply<AppStateSnapshot> = serde_json::from_str(&wire(&reply)).expect("读回");
+        assert_eq!(back, reply);
+
+        let map = old.as_object().expect("快照是对象");
+        let keys: BTreeSet<&str> = map.keys().map(String::as_str).collect();
+        let shape = serde_json::to_value(hm_core::types::AppState::default()).expect("序列化");
+        let want: BTreeSet<&str> = shape
+            .as_object()
+            .expect("AppState 是对象")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, want, "get-state 的顶层键集必须就是 AppState 的字段集");
+        assert_eq!(map.keys().next().map(String::as_str), Some("seq"));
+        assert_eq!(map.keys().next_back().map(String::as_str), Some("i18n"));
+        // 不是对象（不会发生）时回空对象而不是 panic
+        assert_eq!(
+            super::snapshot_reply(serde_json::Value::Null),
+            AppStateSnapshot::default()
         );
     }
 }

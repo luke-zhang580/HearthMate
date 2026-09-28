@@ -46,13 +46,15 @@ pub fn err(code: &str) -> Value {
 }
 
 /// 设置已落盘，但部分副作用未生效（A05）。空列表与 [`ok`] 同形，避免调用方误判失败。
+///
+/// WASM 批 0 ①（w0-typed-b）起直接回契约类型：`set-lang` / `set-setting` 的回包是 `IpcApplied` 本身。
 #[must_use]
-pub fn ok_applied(failed: &[String]) -> Value {
-    to_json(&IpcApplied {
+pub fn ok_applied(failed: &[String]) -> IpcApplied {
+    IpcApplied {
         ok: true,
         error: None,
         apply_errors: (!failed.is_empty()).then(|| failed.to_vec()),
-    })
+    }
 }
 
 #[must_use]
@@ -236,10 +238,14 @@ mod tests {
 
     #[test]
     fn ok_applied_is_ok_shaped_when_nothing_failed() {
-        assert_eq!(ok_applied(&[]), ok());
+        let wire = |x: &hm_core::ipc::IpcApplied| serde_json::to_string(x).expect("序列化");
         assert_eq!(
-            ok_applied(&["syncTray".to_string()]),
-            json!({"ok": true, "error": null, "applyErrors": ["syncTray"]})
+            wire(&ok_applied(&[])),
+            serde_json::to_string(&ok()).expect("序列化")
+        );
+        assert_eq!(
+            wire(&ok_applied(&["syncTray".to_string()])),
+            r#"{"ok":true,"error":null,"applyErrors":["syncTray"]}"#
         );
     }
 
