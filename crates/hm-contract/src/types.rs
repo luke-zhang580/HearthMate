@@ -3609,6 +3609,81 @@ pub enum MatchSummaryScope {
     All,
 }
 
+/* ───────────── WASM 批 1：分桶条与分享图的展示投影（宿主从摘要派生） ───────────── */
+
+contract! {
+    /// 胜负分桶条的一行（WASM 批 1；TS `appMatches/charts.ts` 的 `renderBarSummary` / `appendBarRow`）：
+    /// 胜率、色阶、低样本标记由宿主算好，行序即展示顺序。
+    pub struct WlBarRowVM {
+        /// 桶键（对手职业 / 我方职业 / 月份 `YYYY-MM`；`_` = 未知）
+        pub key: String,
+        pub w: i64,
+        pub l: i64,
+        pub tied: i64,
+        pub total: i64,
+        /// 胜率百分数 0–100（平局不进分母，无胜负记 0）
+        pub rate: i64,
+        /// `rate` 的色阶（条的颜色与形状通道）
+        pub rate_tone: WrTone,
+        /// 样本少（0 < total < 200）：悬停说明补「样本少」一行
+        pub low_sample: bool,
+    }
+}
+
+contract! {
+    /// 战棋名次指标（TS `src/shared/matchInsights.ts` 的 `bgPlaceHeadline`）：单人桶有名次时取单人，
+    /// 否则取 Duo 桶。
+    pub struct BgPlaceHeadlineVM {
+        /// 场均名次
+        pub avg: f64,
+        /// 单人前四率 / Duo 前二率，0–100 整数
+        pub rate: i64,
+        /// 有名次的局数
+        pub n: i64,
+        pub duo: bool,
+    }
+}
+
+contract! {
+    /// 分享图下半幅（只有战棋局时）的一行英雄（TS `appMatches/share.ts` 的 `drawBgLowerHalf`）。
+    pub struct MatchShareBgHeroVM {
+        pub name: String,
+        pub games: i64,
+        /// 场均名次
+        pub avg: f64,
+        /// 前四率（Duo 前二率），0–100 整数
+        pub rate: i64,
+        /// 过半（≥50）画绿条，否则红条（分享图这一栏不设中档）
+        pub good: bool,
+    }
+}
+
+contract! {
+    /// 分享图（M-10，TS `appMatches/share.ts` 的 `buildShareImageDataUrl`）要画的数字，WASM 批 1 起由宿主
+    /// 从同一份摘要派生；渲染层只管绘制、日期格式与取词。
+    pub struct MatchShareCardVM {
+        /// 非战棋胜率 0–100（平局不进分母，无胜负记 0）
+        pub rate: i64,
+        /// 战棋局数（单人 + Duo）
+        pub bg_games: i64,
+        /// 只有战棋局（非战棋 0 局且战棋有局）：两块大数写「—」，下半幅换成战棋内容
+        pub bg_only: bool,
+        /// 战棋名次指标；单人、Duo 都没有名次时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_head: Option<BgPlaceHeadlineVM>,
+        /// 分职业前 5（按局数降序，同局数保持摘要顺序）
+        pub classes: Vec<WlBarRowVM>,
+        /// 最近 8 个月（月份升序）
+        pub months: Vec<WlBarRowVM>,
+        /// 只有战棋局时：英雄按局数前 5（只算有名次的英雄，桶随 `bgHead.duo` 取 Duo 或单人）；否则为空
+        pub bg_heroes: Vec<MatchShareBgHeroVM>,
+        /// 只有战棋局时：名次墙（单人 8 档 / Duo 4 档，缺档补 0）；否则为空
+        pub bg_places: Vec<i64>,
+        /// 名次墙的胜线（单人前四 = 4 / Duo 前二 = 2）：名次大于它的柱子画红
+        pub bg_win_cut: i64,
+    }
+}
+
 contract! {
     /// 战绩汇总（`get-match-summary` IPC）。
     ///
@@ -3651,6 +3726,10 @@ contract! {
         /// WP-4B（F1-02）：留牌统计（卡组 × 对阵职业）；筛选范围内没有带调度记录的对局时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub mulligan: Option<MulliganSummary>,
+        /// 分享图要画的数字（WASM 批 1）：`get-match-summary` 回包由宿主从本摘要派生附上；
+        /// 存储层的摘要本体（与金标）不带
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub share_card: Option<MatchShareCardVM>,
     }
 }
 
@@ -3806,11 +3885,12 @@ pub enum ArenaWrKind {
 /// （渲染层 `wrTone`）。线上字面量就是渲染层的 CSS 类名；形状通道一一对应（高 `good` / 中 `neutral` /
 /// 低 `bad`，即 `wrShapeClass`）。宿主由 `hm_data::matches::record::wr_tone` 算好随 VM 下发，
 /// 渲染层不再自己比阈值。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum WrTone {
     #[serde(rename = "wr-high")]
     High,
+    #[default]
     #[serde(rename = "wr-mid")]
     Mid,
     #[serde(rename = "wr-low")]

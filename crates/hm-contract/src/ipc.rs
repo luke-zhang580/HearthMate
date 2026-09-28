@@ -634,6 +634,10 @@ pub struct DeckStats {
     pub by_opp: IndexMap<String, MatchSummaryBucket>,
     /// 命中记录里有多少是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配。
     pub by_name_count: i64,
+    /// `byOpp` 的展示行（WASM 批 1，卡组页「本套对阵」分桶条）：按局数降序，胜率 / 色阶 / 低样本已算好。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub by_opp_rows: Option<Vec<crate::types::WlBarRowVM>>,
 }
 
 /// `get-deck-stats` 成功：`{ ok: true, error: null, stats }`（失败走 [`IpcReply::Failed`]：`baddata` / `forbidden`）。
@@ -838,6 +842,7 @@ mod r7_infra_tests {
             rate: 100,
             by_opp: IndexMap::new(),
             by_name_count: 0,
+            by_opp_rows: None,
         };
         let ok: IpcReply<DeckStatsReply> = IpcReply::Data(DeckStatsReply::of(stats));
         let v = serde_json::to_value(&ok).expect("序列化");

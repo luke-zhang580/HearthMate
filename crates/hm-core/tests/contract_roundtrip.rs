@@ -309,6 +309,11 @@ roundtrip_default!(
     MatchBgCombatMinion,
     MatchPlayedCard,
     MatchRecord,
+    // WASM 批 1：分享图数字 / 分桶条行
+    BgPlaceHeadlineVM,
+    MatchShareBgHeroVM,
+    MatchShareCardVM,
+    WlBarRowVM,
     MatchSummary,
     MatchSummaryBg,
     MatchSummaryBgHero,

@@ -255,6 +255,90 @@ minSample: number,
  */
 groups: Array<MulliganGroupStat>, };
 
+export type WlBarRowVM = { 
+/**
+ * 桶键（对手职业 / 我方职业 / 月份 `YYYY-MM`；`_` = 未知）
+ */
+key: string, w: number, l: number, tied: number, total: number, 
+/**
+ * 胜率百分数 0–100（平局不进分母，无胜负记 0）
+ */
+rate: number, 
+/**
+ * `rate` 的色阶（条的颜色与形状通道）
+ */
+rateTone: WrTone, 
+/**
+ * 样本少（0 < total < 200）：悬停说明补「样本少」一行
+ */
+lowSample: boolean, };
+
+export type BgPlaceHeadlineVM = { 
+/**
+ * 场均名次
+ */
+avg: number, 
+/**
+ * 单人前四率 / Duo 前二率，0–100 整数
+ */
+rate: number, 
+/**
+ * 有名次的局数
+ */
+n: number, duo: boolean, };
+
+export type MatchShareBgHeroVM = { name: string, games: number, 
+/**
+ * 场均名次
+ */
+avg: number, 
+/**
+ * 前四率（Duo 前二率），0–100 整数
+ */
+rate: number, 
+/**
+ * 过半（≥50）画绿条，否则红条（分享图这一栏不设中档）
+ */
+good: boolean, };
+
+export type MatchShareCardVM = { 
+/**
+ * 非战棋胜率 0–100（平局不进分母，无胜负记 0）
+ */
+rate: number, 
+/**
+ * 战棋局数（单人 + Duo）
+ */
+bgGames: number, 
+/**
+ * 只有战棋局（非战棋 0 局且战棋有局）：两块大数写「—」，下半幅换成战棋内容
+ */
+bgOnly: boolean, 
+/**
+ * 战棋名次指标；单人、Duo 都没有名次时缺省
+ */
+bgHead?: BgPlaceHeadlineVM, 
+/**
+ * 分职业前 5（按局数降序，同局数保持摘要顺序）
+ */
+classes: Array<WlBarRowVM>, 
+/**
+ * 最近 8 个月（月份升序）
+ */
+months: Array<WlBarRowVM>, 
+/**
+ * 只有战棋局时：英雄按局数前 5（只算有名次的英雄，桶随 `bgHead.duo` 取 Duo 或单人）；否则为空
+ */
+bgHeroes: Array<MatchShareBgHeroVM>, 
+/**
+ * 只有战棋局时：名次墙（单人 8 档 / Duo 4 档，缺档补 0）；否则为空
+ */
+bgPlaces: Array<number>, 
+/**
+ * 名次墙的胜线（单人前四 = 4 / Duo 前二 = 2）：名次大于它的柱子画红
+ */
+bgWinCut: number, };
+
 export type MatchSummary = { w: number, l: number, tied: number, total: number, byClass: Record<string, MatchSummaryBucket>, vsClass: Record<string, MatchSummaryBucket>, months: Record<string, MatchSummaryBucket>, 
 /**
  * 先后手（只计写入了 coinPlay 的记录）
@@ -280,7 +364,12 @@ scope?: MatchSummaryScope,
 /**
  * WP-4B（F1-02）：留牌统计（卡组 × 对阵职业）；筛选范围内没有带调度记录的对局时缺省
  */
-mulligan?: MulliganSummary, };
+mulligan?: MulliganSummary, 
+/**
+ * 分享图要画的数字（WASM 批 1）：`get-match-summary` 回包由宿主从本摘要派生附上；
+ * 存储层的摘要本体（与金标）不带
+ */
+shareCard?: MatchShareCardVM, };
 
 export type SavedDeck = { id: string, name: string, code: string, klass?: string, tags: Array<string>, notes: string, createdAt: number, updatedAt: number, };
 

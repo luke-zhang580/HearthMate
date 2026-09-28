@@ -310,6 +310,11 @@ fn modules() -> Vec<Module> {
                 MulliganCardStat,
                 MulliganGroupStat,
                 MulliganSummary,
+                // WASM 批 1：分桶条行与分享图数字（宿主从摘要派生）
+                WlBarRowVM,
+                BgPlaceHeadlineVM,
+                MatchShareBgHeroVM,
+                MatchShareCardVM,
                 MatchSummary,
                 SavedDeck,
                 ArenaWrKind,

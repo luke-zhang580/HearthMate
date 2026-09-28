@@ -2,7 +2,7 @@
 // 重新生成：HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract（生成物与提交内容不一致时该测试失败）。
 // IPC 返回形状（宿主自己拼的那些；返回裸契约类型的命令直接用上面各模块的类型）
 
-import type { ArenaDeckEntry, ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaStatContext, ArenaStatsMode, MatchRecord, MatchSide, MatchSummaryBucket, WrTone } from './records.js';
+import type { ArenaDeckEntry, ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaStatContext, ArenaStatsMode, MatchRecord, MatchSide, MatchSummaryBucket, WlBarRowVM, WrTone } from './records.js';
 
 export type IpcResult = { ok: boolean, error: string | null, };
 
@@ -417,7 +417,11 @@ byOpp: Record<string, MatchSummaryBucket>,
 /**
  * 命中记录里有多少是靠卡组名聚进来的（牌表指纹对不上）；0 表示纯精确匹配。
  */
-byNameCount: number, };
+byNameCount: number, 
+/**
+ * `byOpp` 的展示行（WASM 批 1，卡组页「本套对阵」分桶条）：按局数降序，胜率 / 色阶 / 低样本已算好。
+ */
+byOppRows?: Array<WlBarRowVM>, };
 
 export type DeckStatsReply = { 
 /**

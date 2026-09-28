@@ -1139,6 +1139,7 @@ export const CONTRACT_VECTORS = {
     "BgOfferKind",
     "BgOfferVM",
     "BgOppMmrVM",
+    "BgPlaceHeadlineVM",
     "BgPoolMinionVM",
     "BgPoolRemainingDoubt",
     "BgPoolTierVM",
@@ -1234,6 +1235,8 @@ export const CONTRACT_VECTORS = {
     "MatchPlayedCard",
     "MatchRecord",
     "MatchReplayVM",
+    "MatchShareBgHeroVM",
+    "MatchShareCardVM",
     "MatchSide",
     "MatchSummary",
     "MatchSummaryBg",
@@ -1317,6 +1320,7 @@ export const CONTRACT_VECTORS = {
     "UiMode",
     "UnknownCoreCard",
     "UnsupportedMode",
+    "WlBarRowVM",
     "WrTone"
   ]
 };

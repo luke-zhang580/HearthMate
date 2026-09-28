@@ -191,9 +191,11 @@ fn get_match_summary_blocking(
     guard!(window, "get-match-summary");
     let f = filter_of(&validate::parse_match_filter(query.as_ref()));
     let include_archived = validate::parse_include_archived(query.as_ref());
-    let summary = ctx
+    let mut summary = ctx
         .stores()
         .with_matches(|m| m.summary(Some(&f), include_archived));
+    // WASM 批 1：分享图要画的数字由宿主从同一份摘要派生（摘要本体 / 金标不带，只在回包上附）
+    summary.share_card = Some(hm_data::matches::view::match_share_card(&summary));
     serde_json::to_value(summary).unwrap_or(Value::Null)
 }
 
