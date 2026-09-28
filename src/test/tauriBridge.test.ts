@@ -11,6 +11,11 @@
  *
  * 伪造的是 `window.__TAURI__`（`withGlobalTauri: true` 注入的那一份）：`core.invoke` 记账并按编排
  * 返回，`event.listen` 把回调挂进本地表供 `emit()` 触发。
+ *
+ * w0-channel（WASM 批 0 ②）：`fakeTauri({ channel: true })` 另给 `core.Channel`，并像宿主那样接住
+ * `subscribe_state_stream` 登记本窗口的 Channel——之后 `emit()` 的三条状态流改为按宿主的帧格式（1 字节流标签 +
+ * JSON）写进最近登记的那条 Channel（宿主按窗口 label 一条、重载即替换）；事件照发（宿主的全局 emit 也照发），
+ * 只是 Channel 模式下桥不挂这三个事件的监听。状态流合并用例在两种传输下各跑一遍。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -33,37 +38,99 @@ interface TauriEnvelope {
 }
 type TauriListener = (e: TauriEnvelope) => void;
 
+/** 伪 `core.Channel` 实例（tauri 2.x 的同名类：`toJSON()` 序列化成 `__CHANNEL__:<id>`）。 */
+interface FakeChannel {
+  readonly id: number;
+  onmessage: (message: unknown) => void;
+  toJSON(): string;
+}
+
 interface FakeTauri {
   core: {
     invoke(cmd: string, args?: Record<string, unknown>): Promise<unknown>;
     convertFileSrc(filePath: string, protocol?: string): string;
+    Channel?: new () => FakeChannel;
   };
   event: { listen(event: string, handler: TauriListener, options?: unknown): Promise<() => void> };
 }
 
+/** 宿主写进 Channel 的消息形态：小 / 大消息都是 ArrayBuffer；IPC 退到 postMessage 时是数字数组。 */
+type FrameForm = 'buffer' | 'view' | 'array';
+
 interface FakeHost {
   tauri: FakeTauri;
+  /** 除状态流订阅以外的 invoke（老用例按它断言，订阅另记在 `subscribes`） */
   invokes: { cmd: string; args: Record<string, unknown> | undefined }[];
   /** 下一次 invoke 的返回值 */
   invokeResult: unknown;
+  /** 全部命令名，按调用顺序（含 `subscribe_state_stream`） */
+  commands: string[];
+  /** `subscribe_state_stream` 的入参（原样） */
+  subscribes: Record<string, unknown>[];
+  /** 订阅的回包（缺省成功；设成 Error 即 reject，也可以是一个晚些 resolve 的 Promise） */
+  subscribeReply: unknown;
+  /** 宿主是否登记订阅（宿主只在回成功时登记；回失败的用例置 false） */
+  acceptSubscribe: boolean;
+  /** 已登记的 Channel，按登记顺序；`emit()` 只写最后一条（宿主按窗口 label 一条，重订阅即替换） */
+  channels: FakeChannel[];
+  /** 写进 Channel 的消息形态 */
+  frameForm: FrameForm;
   emit(event: string, payload: unknown): void;
   listenerCount(event: string): number;
 }
 
-function fakeTauri(): FakeHost {
+/** 宿主的流标签（Rust `hm_contract::ipc::StreamKind::tag`，文件后面有对拍用例）。 */
+const FAKE_STREAM_TAGS: Record<string, number> = { i18n: 0x69, 'state-shard': 0x68, state: 0x73 };
+
+/** 按宿主的帧格式编一条状态流消息：1 字节流标签 + 载荷 JSON。 */
+function streamFrame(tag: number, payload: unknown, form: FrameForm): unknown {
+  const body = new TextEncoder().encode(JSON.stringify(payload));
+  const bytes = new Uint8Array(body.length + 1);
+  bytes[0] = tag;
+  bytes.set(body, 1);
+  if (form === 'view') return bytes;
+  if (form === 'array') return Array.from(bytes);
+  return bytes.buffer;
+}
+
+function fakeTauri(opts: { channel?: boolean } = {}): FakeHost {
   const listeners = new Map<string, TauriListener[]>();
   let nextId = 1;
+  let nextChannelId = 1;
+  class Channel implements FakeChannel {
+    readonly id = nextChannelId++;
+    onmessage: (message: unknown) => void = () => undefined;
+    toJSON(): string {
+      return `__CHANNEL__:${this.id}`;
+    }
+  }
   const host: FakeHost = {
     invokes: [],
     invokeResult: undefined,
+    commands: [],
+    subscribes: [],
+    subscribeReply: { ok: true, format: 1 },
+    acceptSubscribe: true,
+    channels: [],
+    frameForm: 'buffer',
     tauri: {
       core: {
         invoke: (cmd, args) => {
+          host.commands.push(cmd);
+          if (cmd === 'subscribe_state_stream') {
+            host.subscribes.push(args ?? {});
+            const channel = args?.onFrame;
+            if (host.acceptSubscribe && channel instanceof Channel) host.channels.push(channel);
+            return host.subscribeReply instanceof Error
+              ? Promise.reject(host.subscribeReply)
+              : Promise.resolve(host.subscribeReply);
+          }
           host.invokes.push({ cmd, args });
           return Promise.resolve(host.invokeResult);
         },
         convertFileSrc: (filePath, protocol = 'asset') =>
           `${protocol}://localhost/${encodeURIComponent(filePath)}`,
+        ...(opts.channel ? { Channel } : {}),
       },
       event: {
         listen: (event, handler) => {
@@ -78,6 +145,11 @@ function fakeTauri(): FakeHost {
       },
     },
     emit(event, payload) {
+      // 宿主两路都发（state.rs「每窗 Channel」）：订阅了的窗口经 Channel，事件照发给有监听的窗口
+      const tag = FAKE_STREAM_TAGS[event];
+      const channel = host.channels.at(-1);
+      if (tag !== undefined && channel)
+        channel.onmessage(streamFrame(tag, payload, host.frameForm));
       for (const fn of [...(listeners.get(event) ?? [])]) fn({ event, id: nextId++, payload });
     },
     listenerCount: (event) => (listeners.get(event) ?? []).length,
@@ -185,9 +257,15 @@ test('位置参数 → 具名参数：按登记名装箱，undefined 整键省�
   assert.throws(() => ipcArgs('no-such-channel', []), /未登记的 IPC 通道/);
 });
 
-/* ═══════════════ 状态流合并：主窗 / 悬浮层两套暴露面各跑一遍 ═══════════════ */
+/* ═══════════════ 状态流合并：主窗 / 悬浮层两套暴露面 × 事件 / Channel 两种传输各跑一遍 ═══════════════ */
 
-for (const which of ['main', 'overlay'] as const) {
+const STATE_CASES = (['event', 'channel'] as const).flatMap((transport) =>
+  (['main', 'overlay'] as const).map((which) => ({ transport, which })),
+);
+
+for (const { transport, which } of STATE_CASES) {
+  const title = `tauri/${which}（${transport === 'event' ? '事件' : 'Channel'}）`;
+  const newHost = (): FakeHost => fakeTauri({ channel: transport === 'channel' });
   const build = async (host: FakeHost): Promise<AnyApi> => {
     const mod = await loadApi();
     return which === 'main'
@@ -195,8 +273,8 @@ for (const which of ['main', 'overlay'] as const) {
       : mod.createTauriOverlayApi(host.tauri);
   };
 
-  test(`tauri/${which}：state 按 seq 单调交付，迟到的旧帧与重复帧都不回退渲染层`, async () => {
-    const host = fakeTauri();
+  test(`${title}：state 按 seq 单调交付，迟到的旧帧与重复帧都不回退渲染层`, async () => {
+    const host = newHost();
     const api = await build(host);
     const seen: number[] = [];
     call<() => void>(api, 'onState', (s: unknown) => seen.push((s as { seq: number }).seq));
@@ -207,8 +285,8 @@ for (const which of ['main', 'overlay'] as const) {
     assert.deepEqual(seen, [5, 6], 'seq 不大于已交付值的帧必须被丢弃（设置 / 统计闪回旧值）');
   });
 
-  test(`tauri/${which}：晚订阅回放的是 seq 最大的快照，而不是最后到的那帧`, async () => {
-    const host = fakeTauri();
+  test(`${title}：晚订阅回放的是 seq 最大的快照，而不是最后到的那帧`, async () => {
+    const host = newHost();
     const api = await build(host);
     host.emit('state', { seq: 7, lang: 'zh-CN' });
     host.emit('state', { seq: 4, lang: 'stale' });
@@ -217,8 +295,8 @@ for (const which of ['main', 'overlay'] as const) {
     assert.deepEqual(seen, [{ seq: 7, lang: 'zh-CN', i18n: {} }]);
   });
 
-  test(`tauri/${which}：getState 并入回放缓存——比推送更旧的结果不得盖掉新帧`, async () => {
-    const host = fakeTauri();
+  test(`${title}：getState 并入回放缓存——比推送更旧的结果不得盖掉新帧`, async () => {
+    const host = newHost();
     const api = await build(host);
     host.emit('state', { seq: 9, from: 'push' });
     host.invokeResult = { seq: 2, from: 'invoke' };
@@ -227,8 +305,8 @@ for (const which of ['main', 'overlay'] as const) {
     assert.deepEqual(state, { seq: 9, from: 'push', i18n: {} });
   });
 
-  test(`tauri/${which}：i18n 字典经 'i18n' 事件缓存并合回每个交付的 state`, async () => {
-    const host = fakeTauri();
+  test(`${title}：i18n 字典经 'i18n' 事件缓存并合回每个交付的 state`, async () => {
+    const host = newHost();
     const api = await build(host);
     const seen: unknown[] = [];
     host.emit('i18n', { hello: '你好' });
@@ -243,8 +321,8 @@ for (const which of ['main', 'overlay'] as const) {
     ]);
   });
 
-  test(`tauri/${which}：分片先到、热帧后到，渲染层拿到的仍是完整 AppState（键表对拍 Rust）`, async () => {
-    const host = fakeTauri();
+  test(`${title}：分片先到、热帧后到，渲染层拿到的仍是完整 AppState（键表对拍 Rust）`, async () => {
+    const host = newHost();
     const api = await build(host);
     const keys = rustShardKeys();
     const delta: Record<string, unknown> = {};
@@ -267,8 +345,8 @@ for (const which of ['main', 'overlay'] as const) {
     assert.deepEqual(seen[1]!.settings, { own: true });
   });
 
-  test(`tauri/${which}：get-state 的完整快照自带分片，并入缓存供之后的热帧合回`, async () => {
-    const host = fakeTauri();
+  test(`${title}：get-state 的完整快照自带分片，并入缓存供之后的热帧合回`, async () => {
+    const host = newHost();
     const api = await build(host);
     host.emit('state-shard', { settings: { overlayEnabled: true } });
     const own = { overlayEnabled: false };
@@ -282,8 +360,8 @@ for (const which of ['main', 'overlay'] as const) {
     assert.deepEqual(seen.at(-1)?.i18n, { a: 'b' });
   });
 
-  test(`tauri/${which}：迟到的旧 get-state 回包不得把新分片 / 新字典盖回去（IR-G-05）`, async () => {
-    const host = fakeTauri();
+  test(`${title}：迟到的旧 get-state 回包不得把新分片 / 新字典盖回去（IR-G-05）`, async () => {
+    const host = newHost();
     const api = await build(host);
     const seen: Record<string, unknown>[] = [];
     call<() => void>(api, 'onState', (s: unknown) => seen.push(s as Record<string, unknown>));
@@ -306,8 +384,8 @@ for (const which of ['main', 'overlay'] as const) {
     assert.deepEqual(newer.i18n, { k: 'newer' });
   });
 
-  test(`tauri/${which}：onState 的 unsubscribe 真的摘掉订阅，底层 listen 只挂一次`, async () => {
-    const host = fakeTauri();
+  test(`${title}：onState 的 unsubscribe 真的摘掉订阅，底层 listen 只挂一次`, async () => {
+    const host = newHost();
     const api = await build(host);
     const seen: number[] = [];
     const off = call<() => void>(api, 'onState', (s: unknown) =>
@@ -317,20 +395,234 @@ for (const which of ['main', 'overlay'] as const) {
     off();
     host.emit('state', { seq: 2 });
     assert.deepEqual(seen, [1]);
-    assert.equal(host.listenerCount('state'), 1);
+    // 底层订阅只挂一次：事件模式是一个 state 监听；Channel 模式不挂事件监听、只登记一条 Channel
+    assert.equal(host.listenerCount('state'), transport === 'event' ? 1 : 0);
+    assert.equal(host.channels.length, transport === 'event' ? 0 : 1);
   });
 
-  test(`tauri/${which}：rendererReady 排在三条状态流订阅之后（Tauri 的 listen 是异步的）`, async () => {
-    const host = fakeTauri();
+  test(`${title}：rendererReady 排在三条状态流订阅之后（Tauri 的 listen 是异步的）`, async () => {
+    const host = newHost();
     const api = await build(host);
     call<void>(api, 'rendererReady');
     assert.deepEqual(host.invokes, [], 'listen 尚未全部 resolve 前不得发 renderer-ready');
-    await tick();
+    // 事件模式与改造前逐 tick 相同；Channel 模式多等订阅回包那一跳
+    await tick(transport === 'event' ? 3 : 10);
     assert.deepEqual(host.invokes, [{ cmd: 'renderer_ready', args: {} }]);
     for (const channel of ['state', 'state-shard', 'i18n'])
-      assert.equal(host.listenerCount(channel), 1, `${channel} 必须在 renderer-ready 之前挂好`);
+      assert.equal(
+        host.listenerCount(channel),
+        transport === 'event' ? 1 : 0,
+        transport === 'event'
+          ? `${channel} 必须在 renderer-ready 之前挂好`
+          : `Channel 模式不挂 ${channel} 事件监听（否则 webview 仍要 eval 事件载荷）`,
+      );
+    if (transport === 'channel')
+      assert.deepEqual(host.commands, ['subscribe_state_stream', 'renderer_ready']);
   });
 }
+
+/* ═══════════════ 状态流的每窗 Channel（WASM 批 0 ②，w0-channel） ═══════════════ */
+
+interface ChannelApiModule extends TauriApiModule {
+  STATE_STREAM_FORMAT: number;
+  STATE_STREAM_TAGS: { i18n: number; shard: number; state: number };
+}
+
+const loadChannelApi = (): Promise<ChannelApiModule> =>
+  importRenderer<ChannelApiModule>('tauri/api.js', { fresh: true });
+
+/** 一个晚些才 resolve 的回包（订阅回包在路上时 rendererReady 必须等着）。 */
+function deferred(): { promise: Promise<unknown>; resolve: (v: unknown) => void } {
+  let resolve: (v: unknown) => void = () => undefined;
+  const promise = new Promise<unknown>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+test('w0-channel：帧格式与 Rust 同一张表（流标签 i / h / s、格式版本、订阅命令的入参名）', async () => {
+  const mod = await loadChannelApi();
+  const rs = fs.readFileSync(path.join(ROOT, 'crates/hm-contract/src/ipc.rs'), 'utf8');
+  const tagOf = (variant: string): number => {
+    const m = new RegExp(`StreamKind::${variant} => b'([a-z])'`).exec(rs);
+    assert.ok(m, `hm-contract ipc.rs 里找不到 StreamKind::${variant} 的标签`);
+    return m[1]!.charCodeAt(0);
+  };
+  assert.deepEqual(mod.STATE_STREAM_TAGS, {
+    i18n: tagOf('I18n'),
+    shard: tagOf('Shard'),
+    state: tagOf('State'),
+  });
+  assert.equal(
+    mod.STATE_STREAM_FORMAT,
+    Number(/pub const STATE_STREAM_FORMAT: u32 = (\d+);/.exec(rs)?.[1]),
+  );
+  // 本文件的伪宿主用的也是这张表
+  assert.deepEqual(FAKE_STREAM_TAGS, {
+    i18n: mod.STATE_STREAM_TAGS.i18n,
+    'state-shard': mod.STATE_STREAM_TAGS.shard,
+    state: mod.STATE_STREAM_TAGS.state,
+  });
+  assert.deepEqual(mod.IPC_ARG_NAMES['subscribe-state-stream'], ['onFrame']);
+});
+
+test('w0-channel：订阅走 subscribe_state_stream（onFrame 是 core.Channel），三个状态事件不挂监听；rendererReady 等订阅回包', async () => {
+  for (const which of ['main', 'overlay'] as const) {
+    const host = fakeTauri({ channel: true });
+    const reply = deferred();
+    host.subscribeReply = reply.promise;
+    const mod = await loadChannelApi();
+    const api =
+      which === 'main' ? mod.createTauriMainApi(host.tauri) : mod.createTauriOverlayApi(host.tauri);
+    assert.equal(host.subscribes.length, 1, `${which}：构造时即订阅`);
+    assert.equal(host.channels.length, 1);
+    assert.equal(host.subscribes[0]!.onFrame, host.channels[0], 'onFrame 就是那条 Channel');
+    assert.equal(
+      JSON.stringify(host.subscribes[0]),
+      `{"onFrame":"__CHANNEL__:${host.channels[0]!.id}"}`,
+      '经 IPC 序列化成 tauri 认的 __CHANNEL__:<id>',
+    );
+    call<void>(api, 'rendererReady');
+    await tick(10);
+    assert.deepEqual(host.invokes, [], `${which}：订阅回包到达之前不得发 renderer-ready`);
+    // 回包在路上时宿主已经可能往 Channel 写：照常交付（合并逻辑按 seq 去旧）
+    const seen: unknown[] = [];
+    call<() => void>(api, 'onState', (st: unknown) => seen.push(st));
+    host.emit('i18n', { hi: '你好' });
+    host.emit('state', { seq: 1 });
+    assert.deepEqual(seen, [{ seq: 1, i18n: { hi: '你好' } }]);
+    reply.resolve({ ok: true, format: 1 });
+    await waitFor(() => host.invokes.length > 0);
+    assert.deepEqual(host.commands, ['subscribe_state_stream', 'renderer_ready']);
+    for (const channel of ['state', 'state-shard', 'i18n'])
+      assert.equal(host.listenerCount(channel), 0, `${which}：Channel 模式不挂 ${channel} 监听`);
+  }
+});
+
+test('w0-channel：ArrayBuffer / 字节视图 / 数字数组（postMessage 回落）三种消息形态都解析；坏帧整条丢弃、不打断后续', async () => {
+  const host = fakeTauri({ channel: true });
+  const api = (await loadChannelApi()).createTauriMainApi(host.tauri);
+  const seen: Record<string, unknown>[] = [];
+  call<() => void>(api, 'onState', (st: unknown) => seen.push(st as Record<string, unknown>));
+  const forms: FrameForm[] = ['buffer', 'view', 'array'];
+  forms.forEach((form, i) => {
+    host.frameForm = form;
+    host.emit('state-shard', { settings: { form } });
+    host.emit('state', { seq: i + 1, name: '火球术' });
+  });
+  assert.deepEqual(
+    seen.map((st) => [st.seq, st.name, (st.settings as { form: string }).form]),
+    [
+      [1, '火球术', 'buffer'],
+      [2, '火球术', 'view'],
+      [3, '火球术', 'array'],
+    ],
+    'UTF-8 载荷逐形态解对',
+  );
+  const channel = host.channels[0]!;
+  const garbage: unknown[] = [
+    new ArrayBuffer(0),
+    Uint8Array.from([0x78, 0x7b, 0x7d]), // 未知标签 'x'
+    Uint8Array.from([0x73, 0x7b]), // 's' + 不完整的 JSON
+    'not bytes',
+    null,
+  ];
+  for (const g of garbage) assert.doesNotThrow(() => channel.onmessage(g));
+  assert.equal(seen.length, 3, '坏帧不交付');
+  host.frameForm = 'buffer';
+  host.emit('state', { seq: 9 });
+  assert.equal(seen.at(-1)?.seq, 9, '坏帧之后照常交付');
+});
+
+test('w0-channel：订阅被拒 / 失败信封 / 格式版本不认识 / 替身回 undefined → 退回事件路径，rendererReady 排在事件订阅之后', async () => {
+  const replies: [string, unknown][] = [
+    ['reject', new Error('mock: unknown command subscribe_state_stream')],
+    ['forbidden', { ok: false, error: 'forbidden' }],
+    ['format', { ok: true, format: 2 }],
+    ['undefined', undefined],
+  ];
+  for (const [name, reply] of replies) {
+    const host = fakeTauri({ channel: true });
+    host.subscribeReply = reply;
+    host.acceptSubscribe = false; // 宿主只在回成功时登记
+    const api = (await loadChannelApi()).createTauriOverlayApi(host.tauri);
+    call<void>(api, 'rendererReady');
+    await waitFor(() => host.invokes.length > 0);
+    assert.deepEqual(host.commands, ['subscribe_state_stream', 'renderer_ready'], name);
+    for (const channel of ['state', 'state-shard', 'i18n'])
+      assert.equal(host.listenerCount(channel), 1, `${name}：回落后 ${channel} 事件监听已挂好`);
+    const seen: Record<string, unknown>[] = [];
+    call<() => void>(api, 'onState', (st: unknown) => seen.push(st as Record<string, unknown>));
+    host.emit('state-shard', { settings: { v: 1 } });
+    host.emit('state', { seq: 1 });
+    assert.deepEqual(seen, [{ seq: 1, i18n: {}, settings: { v: 1 } }], `${name}：事件照常合并`);
+    // 失败的那条 Channel 回调已置空：真有迟到的消息也不与事件路径重复交付
+    const orphan = (host.subscribes[0]!.onFrame as FakeChannel).onmessage;
+    orphan(streamFrame(0x73, { seq: 5 }, 'buffer'));
+    assert.equal(seen.length, 1, `${name}：失败的 Channel 不交付`);
+  }
+});
+
+test('w0-channel：没有 core.Channel（审阅 / cascade 替身）时不发订阅命令，直接走事件', async () => {
+  const host = fakeTauri();
+  const api = (await loadChannelApi()).createTauriMainApi(host.tauri);
+  call<void>(api, 'rendererReady');
+  await tick();
+  assert.deepEqual(host.commands, ['renderer_ready']);
+  assert.equal(host.subscribes.length, 0);
+  assert.equal(host.listenerCount('state'), 1);
+});
+
+test('w0-channel：页面重载——新页面建新 Channel 重新订阅，宿主换成新的之后只交付给新页面', async () => {
+  const host = fakeTauri({ channel: true });
+  const mod = await loadChannelApi();
+  const before = mod.createTauriOverlayApi(host.tauri);
+  const old: number[] = [];
+  call<() => void>(before, 'onState', (st: unknown) => old.push((st as { seq: number }).seq));
+  host.emit('state', { seq: 1 });
+  // 重载：同一扇窗的新页面重新构造桥（宿主在 on_page_load Started 时已摘掉旧订阅）
+  const after = mod.createTauriOverlayApi(host.tauri);
+  assert.equal(host.channels.length, 2);
+  assert.notEqual(host.channels[0]!.id, host.channels[1]!.id, '新页面是一条新 Channel');
+  const fresh: number[] = [];
+  call<() => void>(after, 'onState', (st: unknown) => fresh.push((st as { seq: number }).seq));
+  call<void>(after, 'rendererReady');
+  await waitFor(() => host.invokes.length > 0);
+  host.emit('state', { seq: 2 });
+  assert.deepEqual(fresh, [2], '新页面收到重载之后的帧');
+  assert.deepEqual(old, [1], '旧页面的 Channel 不再收');
+});
+
+test('w0-channel：订阅者回调抛错不冒进 tauri 的 Channel（否则消息序号停住、本窗口再也收不到下一条），错误改到微任务重抛', async () => {
+  const host = fakeTauri({ channel: true });
+  const api = (await loadChannelApi()).createTauriMainApi(host.tauri);
+  const seen: number[] = [];
+  call<() => void>(api, 'onState', (st: unknown) => {
+    const seq = (st as { seq: number }).seq;
+    seen.push(seq);
+    if (seq === 1) throw new Error('render boom');
+  });
+  const rethrown: unknown[] = [];
+  // 桥在调用时按全局名取 queueMicrotask：换成同步执行并接住重抛的版本
+  const scope = globalThis as unknown as { queueMicrotask: (fn: () => void) => void };
+  const original = scope.queueMicrotask;
+  scope.queueMicrotask = (fn) => {
+    try {
+      fn();
+    } catch (err) {
+      rethrown.push(err);
+    }
+  };
+  try {
+    assert.doesNotThrow(() => host.emit('state', { seq: 1 }));
+    host.emit('state', { seq: 2 });
+  } finally {
+    scope.queueMicrotask = original;
+  }
+  assert.deepEqual(seen, [1, 2]);
+  assert.equal(rethrown.length, 1);
+  assert.equal((rethrown[0] as Error).message, 'render boom');
+});
 
 /* ═══════════════ 暴露面与调用形状 ═══════════════ */
 

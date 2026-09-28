@@ -15,7 +15,7 @@
 //! | `mainWindows.ts` + `windowBounds.ts` | [`windows`] | 主窗 / 悬浮层 / 四个独立面板 |
 //! | `overlayPolicy.ts` | [`policy`] + [`overlay`] | 纯判定 / 作用到窗口 |
 //! | `mainShell.ts` | [`tray`] + [`hotkeys`] + [`clipboard`] + [`update`] | 托盘 / 热键 / 剪贴板 / 更新检查 |
-//! | `mainIpc.ts` + `mainIpcHandlers.ts` + `ipcSchema.ts` | [`ipc`] | 63 命令（清单单源 `ipc/commands.rs`）、ACL、校验、返回形状 |
+//! | `mainIpc.ts` + `mainIpcHandlers.ts` + `ipcSchema.ts` | [`ipc`] | 64 命令（清单单源 `ipc/commands.rs`）、ACL、校验、返回形状 |
 //! | `stateShards.ts` | [`state`] | 分片与广播 |
 //! | `settings*.ts` + `shared/settingsMeta.ts` | [`settings`] | schema / 迁移 / 密钥 / 合并写 |
 //! | `logFile.ts` | [`logging`] + [`diagnostics`] | 滚动日志 + 诊断包 |
@@ -219,6 +219,15 @@ pub fn run() {
                 // 命令体（阻塞线程池里、起跑顺序不定）凭指纹认领，同键的旧值不会后落盘
                 ipc::core::note_settings_invoke(&invoke.message);
                 dispatch(invoke)
+            }
+        })
+        // 页面开始（重新）加载（F5 / 渲染进程崩溃后的 reload；WebView2 的 ContentLoading 先于新页面任何
+        // 脚本）：摘掉这扇窗旧页面的状态流 Channel，新页面自己重新订阅（w0-channel）
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                supervise::guard_main("页面加载", || {
+                    app::forget_frame_channel(tauri::Manager::app_handle(webview), webview.label());
+                });
             }
         })
         // 事件循环主线程上的入口一律经 guard_main 兜住 panic（IR2-J-10：tao 会把回调 panic 攒到
@@ -529,6 +538,7 @@ mod tests {
         for entry in [
             "supervise::guard_main(\"单实例回调\"",
             "supervise::guard_main(\"托盘菜单\"",
+            "supervise::guard_main(\"页面加载\"",
             "supervise::guard_main(\"RunEvent::Ready\"",
             "supervise::guard_main(\"RunEvent::ExitRequested\"",
             "supervise::guard_main(\"RunEvent::Exit\"",

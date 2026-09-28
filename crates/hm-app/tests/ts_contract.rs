@@ -394,6 +394,8 @@ fn modules() -> Vec<Module> {
                 SkinPresetListReply,
                 SkinPresetSelectionReply,
                 SkinPresetRenameReply,
+                // w0-channel（WASM 批 0 ②）：subscribe-state-stream 的成功回包
+                StateStreamSubscribed,
             ],
         },
     ]

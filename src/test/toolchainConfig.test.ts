@@ -513,6 +513,8 @@ const TYPED_COMMANDS = [
   'skin_preset_rename',
   'skin_preset_select',
   'skin_preset_delete',
+  // w0-channel（WASM 批 0 ②）：状态流订阅命令直接回契约类型 IpcReply<StateStreamSubscribed>
+  'subscribe_state_stream',
 ];
 
 test('IR2-A-04：命令回包类型化棘轮——`Result<Value, ()>` 只减不增，已类型化的命令不回退', () => {

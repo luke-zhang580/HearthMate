@@ -62,6 +62,7 @@
     "allow-get-archetype-matrix",
     "allow-refresh-archetypes",
     "allow-get-match-replay",
-    "allow-get-meta-decks"
+    "allow-get-meta-decks",
+    "allow-subscribe-state-stream"
   ]
 }

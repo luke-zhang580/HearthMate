@@ -10,7 +10,7 @@
  * 与原 preload 的三处结构性差异（行为等价，机制不同）：
  *
  * 1. **通道名 → 命令名**：Tauri 的 `#[tauri::command]` 命令名恒等于函数名，不能重命名
- *    （`rename_all` 改的是参数名），所以 63 条 kebab-case 通道名在这里统一做 `-`→`_`
+ *    （`rename_all` 改的是参数名），所以 64 条 kebab-case 通道名在这里统一做 `-`→`_`
  *    （见 `crates/hm-app/src/ipc/mod.rs` 头注释）。通道名字符集只有 `[a-z-]`，该映射是单射。
  * 2. **位置参数 → 具名参数**：`ipcRenderer.invoke(channel, a, b)` 是位置参数，
  *    Tauri 的 `invoke(cmd, args)` 是具名对象。`IPC_ARG_NAMES` 是这层映射的**唯一登记面**，
@@ -20,6 +20,12 @@
  * 3. **事件订阅是异步的**：`event.listen()` 要走一次 IPC 才真正挂上。因此本桥在**构造时**
  *    立刻发起三条状态流的订阅，并把 `rendererReady()` 排在订阅完成之后——Rust 宿主按
  *    `renderer-ready` 回推首帧，订阅窗口期内不会漏帧。原 preload 是同步注册，无此问题。
+ * 4. **状态流优先走每窗 Channel**（WASM 批 0 ②，w0-channel）：全局事件在每个有监听的 webview 里都要把
+ *    整份载荷当 JS 字面量 eval 一次；现在构造时先建一条 `core.Channel` 交给 `subscribe-state-stream`，
+ *    宿主只往本窗口的 Channel 写原始字节（1 字节流标签 + 与事件载荷逐字节相同的 JSON，Rust
+ *    `hm_contract::ipc::StreamKind`），这里解析后交给同一套合并逻辑，三个状态事件不再挂监听。
+ *    `core.Channel` 不存在（审阅 / cascade 替身、单测替身）或订阅被拒时退回事件路径，`rendererReady()`
+ *    排在最终生效的那条订阅之后（`subscribeStateStreams`）。
  *
  * 状态合并语义（`seq` 单调去旧 / `state-shard` 六片合回 / `i18n` 字典并回）逐行复刻
  * `archive/electron-ts:src/main/preload.ts:14-55`，主线由 `src/test/tauriBridge.test.ts` 锁定（C3-02）；参数名与 Rust
@@ -57,6 +63,12 @@ export interface TauriGlobal {
      * （tauri 2.11.5 `scripts/core.js:13-20`）。
      */
     convertFileSrc(filePath: string, protocol?: string): string;
+    /**
+     * IPC Channel 类（tauri 2.x `bundle.global.js` 的 `core.Channel`）：实例序列化成 `__CHANNEL__:<id>`
+     * 作为命令入参交给宿主，宿主写的每条消息按发出顺序回调 `onmessage`（tauri 按消息 index 重排）。
+     * 审阅 / cascade 替身与单测替身没有它——状态流据此退回事件路径（`subscribeStateStreams`）。
+     */
+    Channel?: new () => TauriChannel;
   };
   event: {
     /**
@@ -74,6 +86,11 @@ export interface TauriGlobal {
   webviewWindow?: {
     getCurrentWebviewWindow(): { label: string };
   };
+}
+
+/** `core.Channel` 实例里本桥用到的部分：宿主每写一条消息回调一次 `onmessage`。 */
+export interface TauriChannel {
+  onmessage: (message: unknown) => void;
 }
 
 /** `event.listen` 的目标（tauri `EventTarget` 的 JS 形状，本桥只用到这两种）。 */
@@ -135,7 +152,7 @@ export function ipcCommandName(channel: string): string {
 }
 
 /**
- * 63 条通道的**位置参数 → 具名参数**登记面，键集与参数名必须等于 Rust
+ * 64 条通道的**位置参数 → 具名参数**登记面，键集与参数名必须等于 Rust
  * `hm-app::ipc` 的通道登记（`src/test/tauriBridge.test.ts` 按对拍向量 `ipcArgNames` 逐条比对；TS 时代的对照面是
  * `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`）。数组下标 i 即第 i 个位置参数的名字。
  *
@@ -210,6 +227,8 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   'get-meta-decks': ['query'],
   // IR2-C-06：悬浮层工具条「下一套卡组」（宿主唯一实现，与热键同走）
   'deck-lib-next': [],
+  // WASM 批 0 ②（w0-channel）：状态流的每窗 Channel（入参是 core.Channel 实例，桥内部用，不在暴露面上）
+  'subscribe-state-stream': ['onFrame'],
 };
 
 /**
@@ -247,6 +266,150 @@ const SHARD_KEYS = [
 const STATE_CHANNEL = 'state';
 const STATE_SHARD_CHANNEL = 'state-shard';
 const I18N_CHANNEL = 'i18n';
+
+/* ═══════════════════════ 状态流的每窗 Channel（WASM 批 0 ②，w0-channel） ═══════════════════════ */
+
+/** 状态流订阅命令的通道名（Rust `hm-app::ipc::stream::subscribe_state_stream`）。 */
+const SUBSCRIBE_STATE_STREAM = 'subscribe-state-stream';
+
+/**
+ * 帧格式版本（Rust `hm_contract::ipc::STATE_STREAM_FORMAT`）：订阅回包里的 `format` 对不上就不用 Channel。
+ */
+export const STATE_STREAM_FORMAT = 1;
+
+/**
+ * 流标签 = 每条 Channel 消息的首字节（Rust `hm_contract::ipc::StreamKind::tag`，`tauriBridge.test.ts` 读 Rust
+ * 源码对拍）：`i` 字典 / `h` 分片 / `s` 热帧。其余字节是该流载荷的 UTF-8 JSON，与事件的 `payload` 逐字节相同。
+ */
+export const STATE_STREAM_TAGS = {
+  i18n: 0x69,
+  shard: 0x68,
+  state: 0x73,
+} as const;
+
+/** 三条状态流各自的收件处（事件路径与 Channel 路径共用同一套，合并逻辑只有一份）。 */
+interface StateSinks {
+  i18n: (payload: unknown) => void;
+  shard: (payload: unknown) => void;
+  state: (payload: unknown) => void;
+}
+
+let utf8: TextDecoder | undefined;
+
+/**
+ * Channel 消息 → 原始字节。tauri 按大小与 IPC 形态交来的有三种：小消息 eval 出的 `ArrayBuffer`、大消息经
+ * `plugin:__TAURI_CHANNEL__|fetch` 取回的 `ArrayBuffer`、IPC 退到 postMessage 时的数字数组；另认字节视图。
+ */
+function streamBytes(message: unknown): Uint8Array | undefined {
+  if (
+    message instanceof ArrayBuffer ||
+    Object.prototype.toString.call(message) === '[object ArrayBuffer]'
+  )
+    return new Uint8Array(message as ArrayBuffer);
+  if (ArrayBuffer.isView(message))
+    return new Uint8Array(message.buffer, message.byteOffset, message.byteLength);
+  if (Array.isArray(message)) return Uint8Array.from(message as number[]);
+  return undefined;
+}
+
+function streamSink(sinks: StateSinks, tag: number): ((payload: unknown) => void) | undefined {
+  switch (tag) {
+    case STATE_STREAM_TAGS.i18n:
+      return sinks.i18n;
+    case STATE_STREAM_TAGS.shard:
+      return sinks.shard;
+    case STATE_STREAM_TAGS.state:
+      return sinks.state;
+    default:
+      return undefined;
+  }
+}
+
+/** 一条 Channel 消息：按首字节分流、其余字节解析成载荷。认不出 / 解析不了的整条丢弃，不打断之后的交付。 */
+function routeStreamMessage(message: unknown, sinks: StateSinks): void {
+  const bytes = streamBytes(message);
+  if (!bytes || bytes.length === 0) return;
+  const sink = streamSink(sinks, bytes[0]);
+  if (!sink) return;
+  let payload: unknown;
+  try {
+    utf8 ??= new TextDecoder();
+    payload = JSON.parse(utf8.decode(bytes.subarray(1)));
+  } catch {
+    return;
+  }
+  sink(payload);
+}
+
+/** 订阅回包是否为「成功且帧格式是本桥认识的那一版」（Rust `IpcReply<StateStreamSubscribed>`）。 */
+function isStreamSubscribed(reply: unknown): boolean {
+  const r = reply as { ok?: unknown; format?: unknown } | null | undefined;
+  return r?.ok === true && r.format === STATE_STREAM_FORMAT;
+}
+
+/** 事件路径：三条状态流各挂一个本窗口监听（改造前的实现；Channel 不可用时的回落）。 */
+function listenStateEvents(g: TauriGlobal, sinks: StateSinks): Promise<unknown> {
+  return Promise.all([
+    listenOwn<unknown>(g, I18N_CHANNEL, (e) => sinks.i18n(e.payload)),
+    listenOwn<unknown>(g, STATE_SHARD_CHANNEL, (e) => sinks.shard(e.payload)),
+    listenOwn<unknown>(g, STATE_CHANNEL, (e) => sinks.state(e.payload)),
+  ]);
+}
+
+/** 建一条 `core.Channel`；宿主面没有这个类（替身宿主 / 单测）或构造抛错时返回 undefined。 */
+function newChannel(g: TauriGlobal): TauriChannel | undefined {
+  const Ctor = g.core.Channel;
+  if (typeof Ctor !== 'function') return undefined;
+  try {
+    return new Ctor();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 订阅三条状态流（文件头注释 4）：优先每窗 Channel，不可用时退回事件。返回的 Promise 在**最终生效的那条订阅**
+ * 挂好之后 resolve，`rendererReady()` 排在它后面（宿主的整份补发随之走同一条路）。
+ *
+ * - 没有 `core.Channel`（替身宿主 / 单测）：直接挂事件，时序与改造前逐 tick 相同；
+ * - 订阅被拒、回包不是 `{ ok: true, format: 1 }`：Channel 回调置空（真有迟到的消息也不与事件路径重复交付），
+ *   改挂事件。宿主只在回成功时登记订阅，失败的这条 Channel 不会被写。
+ *
+ * 订阅在 invoke 发出时就可能已被宿主登记：回包到达之前宿主写来的消息照常交给收件处（与事件监听在
+ * `Promise.all` 落定前就可能触发同理），合并逻辑按 `seq` 去旧。
+ */
+function subscribeStateStreams(g: TauriGlobal, sinks: StateSinks): Promise<unknown> {
+  const channel = newChannel(g);
+  if (!channel) return listenStateEvents(g, sinks);
+  channel.onmessage = (message: unknown) => {
+    try {
+      routeStreamMessage(message, sinks);
+    } catch (err) {
+      // 渲染层回调（onState 订阅者）抛的错不能冒进 tauri 的 Channel：它先调 onmessage、后推进消息序号，
+      // 抛出去之后序号停住，本窗口再也收不到下一条。改到微任务里重抛：照样进 window.onerror / 宿主日志，
+      // 与事件路径下监听器抛错的可见性相同
+      queueMicrotask(() => {
+        throw err;
+      });
+    }
+  };
+  const fallBack = (): Promise<unknown> => {
+    channel.onmessage = () => {
+      // 订阅没成：交付只走事件路径
+    };
+    return listenStateEvents(g, sinks);
+  };
+  let reply: Promise<unknown>;
+  try {
+    reply = g.core.invoke(
+      ipcCommandName(SUBSCRIBE_STATE_STREAM),
+      ipcArgs(SUBSCRIBE_STATE_STREAM, [channel]),
+    );
+  } catch {
+    return fallBack();
+  }
+  return reply.then((r) => (isStreamSubscribed(r) ? undefined : fallBack()), fallBack);
+}
 
 interface StateBridge {
   getState(): Promise<AppState>;
@@ -326,25 +489,27 @@ function createStateBridge(g: TauriGlobal): StateBridge {
     return out ?? s;
   };
 
-  // 三条状态流在构造时即订阅；Promise 用于把 rendererReady 排在订阅之后（见文件头注释 3）
-  const ready = Promise.all([
-    listenOwn<unknown>(g, I18N_CHANNEL, (e) => {
-      if (e.payload && typeof e.payload === 'object') {
-        lastI18n = e.payload as Record<string, string>;
+  const sinks: StateSinks = {
+    i18n: (payload) => {
+      if (payload && typeof payload === 'object') {
+        lastI18n = payload as Record<string, string>;
         i18nSeq = nextSeq();
         pendingI18n = true;
       }
-    }),
-    listenOwn<unknown>(g, STATE_SHARD_CHANNEL, (e) => {
-      adoptPushedShards(e.payload);
-    }),
-    listenOwn<unknown>(g, STATE_CHANNEL, (e) => {
-      confirmPending(seqOf(e.payload));
-      keepNewest(e.payload);
+    },
+    shard: (payload) => {
+      adoptPushedShards(payload);
+    },
+    state: (payload) => {
+      confirmPending(seqOf(payload));
+      keepNewest(payload);
       // 快照在 Set 上迭代期间可能被 unsubscribe 改写，先拷一份
       for (const fn of [...subscribers]) fn(lastPushed);
-    }),
-  ]);
+    },
+  };
+
+  // 三条状态流在构造时即订阅（Channel 优先、事件回落）；Promise 用于把 rendererReady 排在订阅之后（文件头注释 3 / 4）
+  const ready = subscribeStateStreams(g, sinks);
 
   return {
     getState: async (): Promise<AppState> => {

@@ -1087,6 +1087,12 @@ export const CONTRACT_VECTORS = {
     [
       "deck-lib-next",
       []
+    ],
+    [
+      "subscribe-state-stream",
+      [
+        "onFrame"
+      ]
     ]
   ],
   "contractTypeNames": [
@@ -1319,6 +1325,7 @@ export const CONTRACT_VECTORS = {
     "SpecialCounterId",
     "SpellSchoolCountVM",
     "StaleLocal",
+    "StateStreamSubscribed",
     "StoreIssue",
     "StoreIssueKind",
     "StoreKind",

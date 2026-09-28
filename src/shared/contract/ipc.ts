@@ -724,3 +724,5 @@ export type SkinPresetRenameReply = {
  * 恒 `true`
  */
 ok: true, preset: UserSkinPreset, };
+
+export type StateStreamSubscribed = { ok: boolean, format: number, };

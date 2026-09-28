@@ -1,9 +1,9 @@
 //! 存储层锁序的调试期断言（A2-04 = C1-02）。
 //!
-//! [`crate::stores::Stores`] 有 24 把锁（IR2-H-03 加了竞技场落盘闸），外加 `AppContext` 上的五把（IR2-A-08：设置命令串行闸、
-//! 广播锁、引擎槽排在最前；`Ctx` 与 FrameHub 发布槽是排在最后的叶子），锁序表在 `stores.rs`
-//! 模块头 §3。其余小锁（窗口几何缓存、补建闸门、壳层状态、渲染层日志闸、设置到达序等）都是
-//! 「只读 / 只换、持锁不取任何锁」的叶子，不进秩系统。锁序只靠注释约束时，
+//! [`crate::stores::Stores`] 有 24 把锁（IR2-H-03 加了竞技场落盘闸），外加 `AppContext` 上的六把（IR2-A-08：设置命令串行闸、
+//! 广播锁、引擎槽排在最前；`Ctx` 与 FrameHub 发布槽是排在最后的叶子；w0-channel 的状态流 Channel
+//! 订阅表排在全部存储锁之后、`Ctx` 之前），锁序表在 `stores.rs` 模块头 §3。其余小锁（窗口几何缓存、
+//! 补建闸门、壳层状态、渲染层日志闸、设置到达序等）都是「只读 / 只换、持锁不取任何锁」的叶子，不进秩系统。锁序只靠注释约束时，
 //! 两处反序（memo ↔ cloud_state、cards ↔ cloud_state）各自潜伏了一个三方 / 四方死锁：
 //! std `RwLock` 写优先（有写者排队时挡住新读者），两个读者反序、再各来一个排队写者即成环。
 //!
@@ -18,7 +18,7 @@ use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-/// `Stores` 各锁（外加 `AppContext` 上的五把）的秩：**声明顺序即取锁顺序**（先上后下），
+/// `Stores` 各锁（外加 `AppContext` 上的六把）的秩：**声明顺序即取锁顺序**（先上后下），
 /// 跨锁嵌套只许自上而下。
 ///
 /// 每条嵌套边的出处见 `stores.rs` 模块头 §3 的锁序表。
@@ -74,6 +74,10 @@ pub enum LockRank {
     IssueBoard,
     /// 分片记忆化：**叶子**，持着它不得再取任何锁（构建一律在锁外）
     Memo,
+    /// 状态流的每窗 Channel 订阅表（`AppContext::frame_channels`，w0-channel）：投递时持着广播锁取它
+    /// （正序），订阅 / 摘除时不持任何锁；**持着它只做 Channel 投递 / 换表项，不取任何带秩锁**。
+    /// 排在 `Ctx` 之前：`Ctx` 锁内碰订阅表在 debug 构建当场报反序
+    FrameChannels,
     /// `AppContext` 的大锁（`Ctx`；IR2-A-08 入秩）：**叶子**——锁内不做 IO、不取任何存储锁 / 引擎 /
     /// 广播锁（设置到达序那把内部小锁除外，它不进秩系统）
     Ctx,
@@ -84,7 +88,7 @@ pub enum LockRank {
 
 impl LockRank {
     /// 全部秩，按取锁顺序。
-    pub const ALL: [LockRank; 29] = [
+    pub const ALL: [LockRank; 30] = [
         LockRank::SettingsSerial,
         LockRank::Broadcaster,
         LockRank::Engine,
@@ -112,12 +116,13 @@ impl LockRank {
         LockRank::ArenaFrameStats,
         LockRank::IssueBoard,
         LockRank::Memo,
+        LockRank::FrameChannels,
         LockRank::Ctx,
         LockRank::FrameHub,
     ];
 
-    /// 对应的字段名（报错与锁序表共用；`Stores` 之外的五把：`settings_serial` / `broadcast` /
-    /// `engine` / `ctx`（`AppContext.inner`）/ `frame_hub`）。
+    /// 对应的字段名（报错与锁序表共用；`Stores` 之外的六把：`settings_serial` / `broadcast` /
+    /// `engine` / `frame_channels` / `ctx`（`AppContext.inner`）/ `frame_hub`）。
     #[must_use]
     pub fn field(self) -> &'static str {
         match self {
@@ -148,6 +153,7 @@ impl LockRank {
             LockRank::ArenaFrameStats => "arena_frame_stats",
             LockRank::IssueBoard => "issue_board",
             LockRank::Memo => "memo",
+            LockRank::FrameChannels => "frame_channels",
             LockRank::Ctx => "ctx",
             LockRank::FrameHub => "frame_hub",
         }
@@ -366,7 +372,7 @@ mod tests {
         fields.sort_unstable();
         fields.dedup();
         assert_eq!(fields.len(), LockRank::ALL.len(), "每把锁各有一个字段名");
-        assert_eq!(LockRank::ALL.len(), 29);
+        assert_eq!(LockRank::ALL.len(), 30);
     }
 
     /// 锁序表（`stores.rs` 模块头 §3）与 [`LockRank::ALL`] 逐项一致：改了一边另一边要跟上。
@@ -427,6 +433,46 @@ mod tests {
         // 展开时守卫都析构了：记账复原，正序照常可取
         let _s = state.read();
         let _m = memo.lock();
+    }
+
+    /// w0-channel：状态流订阅表排在广播锁与全部存储锁之后、`Ctx` 之前——投递（持广播锁）取它是正序，
+    /// `Ctx` 锁内取它是反序。
+    #[test]
+    fn frame_channels_rank_sits_after_the_stores_and_before_ctx() {
+        assert!(LockRank::Broadcaster < LockRank::FrameChannels);
+        assert!(LockRank::Engine < LockRank::FrameChannels);
+        assert!(LockRank::Memo < LockRank::FrameChannels);
+        assert!(LockRank::FrameChannels < LockRank::Ctx);
+        assert!(LockRank::FrameChannels < LockRank::FrameHub);
+        assert_eq!(LockRank::FrameChannels.field(), "frame_channels");
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn frame_channels_under_ctx_panics_but_under_broadcast_is_fine() {
+        let broadcast = OrderedMutex::new(LockRank::Broadcaster, ());
+        let table = OrderedMutex::new(LockRank::FrameChannels, ());
+        let ctx = OrderedMutex::new(LockRank::Ctx, ());
+        {
+            let _b = broadcast.lock();
+            let _t = table.lock(); // 投递：广播锁 → 订阅表（正序）
+        }
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _c = ctx.lock();
+            let _t = table.lock(); // `Ctx` 是叶子：锁内不得碰订阅表
+        }));
+        let msg = r
+            .expect_err("持 Ctx 再取订阅表必须报反序")
+            .downcast::<String>()
+            .map(|s| *s)
+            .unwrap_or_default();
+        assert!(
+            msg.contains("frame_channels") && msg.contains("ctx"),
+            "{msg}"
+        );
+        // 展开时守卫都析构了：正序照常可取
+        let _t = table.lock();
+        let _c = ctx.lock();
     }
 
     #[cfg(debug_assertions)]

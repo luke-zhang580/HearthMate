@@ -603,6 +603,8 @@ pub fn attach_main_window(app: &AppHandle) {
 /// 「`Destroyed` 事件 → 本函数」那一跳由 `windows::tests` 的源码守卫钉住
 /// （MockRuntime 不派发窗口事件）。
 pub(crate) fn on_main_window_closed<R: tauri::Runtime>(app: &AppHandle<R>) {
+    // 主窗的状态流 Channel 随窗口作废（w0-channel）；悬浮层 / 面板的各在自己的 Destroyed 里摘
+    crate::app::forget_frame_channel(app, MAIN_LABEL);
     if let Some(ctx) = app.try_state::<AppContext>() {
         // 守卫在销毁之前放掉：destroy 随后派发的 Destroyed 也要拿这把锁
         let mut recovery = ctx.recovery();
@@ -872,6 +874,8 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
                 }
             },
             tauri::WindowEvent::Destroyed => {
+                // 状态流 Channel 随窗口作废（w0-channel）：宿主不再往已死的 Channel 写
+                crate::app::forget_frame_channel(&handle, &label);
                 if let Some(ctx) = handle.try_state::<AppContext>() {
                     // 广播不再按窗口记账（D-4）：窗口销毁不必清账，主线程也不再碰广播锁
                     ctx.set_own_overlay_hwnd(&label, None);
