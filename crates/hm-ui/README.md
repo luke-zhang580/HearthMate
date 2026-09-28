@@ -192,5 +192,7 @@ HM_CHROMIUM=$HOME/.cache/ms-playwright/chromium-1228/chrome-linux/chrome \
   （`DomRect`、`HtmlDialogElement`）；`Storage` / `matchMedia` / `scrollIntoView(options)` 这类少数 API 经 `js_sys::Reflect`。
 - **dead_code**：hm-ui 是 bin crate，`pub` 不豁免未使用告警；`clippy -D warnings` 下没人调用的公开函数会报错。各包只导出
   确有调用方的接口（w1-shell 的 `feedback::confirm`、`use_app` 等由 w1-pages / w1-cards 调用，单独编本包会报未使用）。
-- **帧反序列化**：现在的 Tauri 事件载荷是 JS 对象，桥先 `JSON.stringify` 再 `serde_json`；w0-channel 把三条流改成每窗
-  Channel（原始字节）后只改 `bridge::subscribe_frames`。主窗每帧还要把合好的 JSON 反序列化进 `AppState`（完整契约类型）。
+- **状态流传输**：`bridge::subscribe_frames` 先走 w0-channel 的每窗 Channel（`subscribe-state-stream`，1 字节标签 + JSON
+  原始字节，wasm 内 `serde_json::from_slice`），没有 `core.Channel`（D2 / cascade 替身）或订阅失败时回落三个事件（JS 对象
+  先 `JSON.stringify`）。依赖 w0-channel 追加到 `hm-contract` 的帧格式段，合并时须先合 w0-channel。主窗每帧还要把合好的
+  JSON 反序列化进完整的 `AppState`。

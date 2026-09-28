@@ -15,7 +15,8 @@
 //! 2. 字典恒取最新一份：TS 在「旧快照自带字典」时会让那一帧用快照里的旧字典、下一条热帧再换回
 //!    新字典；这里直接用新的。
 //!
-//! 帧来源经 [`crate::bridge::subscribe_frames`]（先 event，w0-channel 的每窗 Channel 就绪后只改 bridge）。
+//! 帧来源经 [`crate::bridge::subscribe_frames`]（w0-channel 的每窗 Channel，替身 / 订阅失败时回落事件；
+//! 两条路给出同样的消息，合帧器不区分）。
 //! 无宿主（普通浏览器预览 / 截图）时读内置样例：`locales/<lang>.json` + `samples/appstate.sample.json`
 //! （即 `crates/hm-core/tests/fixtures/appstate.sample.json`，契约往返测试用的那份完整快照）。
 
@@ -268,24 +269,30 @@ fn apply_delivery(state: StateSignal, tr: Tr, delivery: Delivery) {
     }
 }
 
-/// 接宿主：订阅三条流（挂上后发 `renderer-ready`），同时取 `get-state` 首帧。`get-state` 失败即
-/// 初始化失败（TS `main().catch(showFatalBanner(err, 'init'))`），交给 `on_init_error` 落致命横幅。
+/// 接宿主（w0-channel §2 的顺序）：订阅三条流（每窗 Channel，失败回落事件）→ `get-state` 首帧 →
+/// `renderer-ready`（等订阅生效后再发：宿主据此把整份快照补发进这条订阅，防订阅窗口期漏帧）。
+/// `get-state` 失败即初始化失败（TS `main().catch(showFatalBanner(err, 'init'))`），交给 `on_init_error`
+/// 落致命横幅；订阅失败时不发 `renderer-ready`（同 TS：`ready` 拒绝则补发请求不出）。
 fn start_host(state: StateSignal, tr: Tr, on_init_error: Rc<dyn Fn(String)>) {
     let merger = Rc::new(RefCell::new(FrameMerger::default()));
-    {
-        let merger = Rc::clone(&merger);
-        leptos::task::spawn_local(async move {
-            let feed = move |msg: FrameMsg| {
+    leptos::task::spawn_local(async move {
+        let feed = {
+            let merger = Rc::clone(&merger);
+            move |msg: FrameMsg| {
                 let delivery = merger.borrow_mut().feed(msg);
                 apply_delivery(state, tr, delivery);
-            };
-            match bridge::subscribe_frames(feed).await {
-                Ok(()) => bridge::fire("renderer-ready"),
-                Err(err) => leptos::logging::warn!("[hm-ui] 订阅状态流失败：{err}"),
             }
-        });
-    }
-    leptos::task::spawn_local(async move {
+        };
+        let subscribed = match bridge::subscribe_frames(feed).await {
+            Ok(transport) => {
+                leptos::logging::log!("[hm-ui] 状态流经 {transport:?} 订阅");
+                true
+            }
+            Err(err) => {
+                leptos::logging::warn!("[hm-ui] 订阅状态流失败：{err}");
+                false
+            }
+        };
         match bridge::cmd::<(), Value>("get-state", &()).await {
             Ok(snapshot) => {
                 let delivery = merger.borrow_mut().on_snapshot(snapshot);
@@ -295,6 +302,9 @@ fn start_host(state: StateSignal, tr: Tr, on_init_error: Rc<dyn Fn(String)>) {
                 leptos::logging::warn!("[hm-ui] get-state 失败：{err}");
                 on_init_error(err.to_string());
             }
+        }
+        if subscribed {
+            bridge::fire("renderer-ready");
         }
     });
 }

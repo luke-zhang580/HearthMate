@@ -9,9 +9,9 @@
 //!   `ipcCommandName`），两种写法都收。
 //! - **状态流** [`subscribe_frames`]：`state` / `state-shard` / `i18n` 三条流的原始载荷（[`FrameMsg`]），
 //!   合帧语义在 `state.rs`（`FrameMerger`，逐行复刻 TS `tauri/api.ts` 的 `createStateBridge`）。
-//!   **w0-channel 合入后只改这一个函数**：三条流改成每窗 `tauri::ipc::Channel`（原始字节）时，把三个
-//!   `listen_own` 换成一次订阅命令 + `new __TAURI__.core.Channel()` 的 `onmessage`，按消息种类仍产出
-//!   同样的 [`FrameMsg`]（字节 → `serde_json::from_slice`），`state.rs` 与页面零改动。
+//!   先走 w0-channel 的每窗 `tauri::ipc::Channel`（`subscribe-state-stream`，1 字节流标签 + JSON 原始字节，
+//!   契约 `hm_contract::ipc::{decode_stream_message, StateStreamSubscribed, STATE_STREAM_FORMAT}`），
+//!   没有 `core.Channel` 或订阅失败时回落三个事件；两条路产出同样的 [`FrameMsg`]，`state.rs` 与页面不区分。
 //! - **单播事件** [`listen_event`] / [`listen_raw`]：`clipboard-deck` / `focus-main` / `overlay-notify` /
 //!   `main-hidden-to-tray`，一律只收发给本窗口的（同 TS `listenOwn`，AR-04）。
 //!
@@ -29,6 +29,9 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
+use hm_contract::ipc::{
+    decode_stream_message, IpcReply, StateStreamSubscribed, StreamKind, STATE_STREAM_FORMAT,
+};
 use js_sys::{Array, Function, Object, Promise, Reflect};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -419,37 +422,167 @@ pub enum FrameMsg {
     I18n(Value),
 }
 
+/// 三条流共用的收件处：解析好的消息交给调用方的回调（回调重入时丢这一条，绝不 panic）。
+type FrameSink = Rc<RefCell<Box<dyn FnMut(FrameMsg)>>>;
+
+fn deliver(sink: &FrameSink, msg: FrameMsg) {
+    match sink.try_borrow_mut() {
+        Ok(mut cb) => cb(msg),
+        Err(_) => leptos::logging::warn!("[hm-ui] 状态流回调重入，丢弃一条"),
+    }
+}
+
 fn frame_listener(
     event: &'static str,
     wrap: fn(Value) -> FrameMsg,
-    sink: Rc<RefCell<Box<dyn FnMut(FrameMsg)>>>,
+    sink: FrameSink,
 ) -> Result<Promise, BridgeError> {
     listen_raw(event, move |payload| {
         let Some(text) = json_text(&payload) else {
             return;
         };
-        let value = match serde_json::from_str::<Value>(&text) {
-            Ok(v) => v,
-            Err(err) => {
-                leptos::logging::warn!("[hm-ui] {event} 载荷解析失败：{err}");
-                return;
-            }
-        };
-        match sink.try_borrow_mut() {
-            Ok(mut cb) => cb(wrap(value)),
-            Err(_) => leptos::logging::warn!("[hm-ui] {event} 回调重入，丢弃一条"),
+        match serde_json::from_str::<Value>(&text) {
+            Ok(value) => deliver(&sink, wrap(value)),
+            Err(err) => leptos::logging::warn!("[hm-ui] {event} 载荷解析失败：{err}"),
         }
     })
 }
 
-/// 订阅三条状态流（WASM-BRIEF-w1 §2 `subscribe_frames(cb)`）。三条订阅同时发起，全部挂上后返回
-/// `Ok(())`——调用方随后发 `renderer-ready` 请宿主补发一帧（同 TS 桥的时序，防订阅窗口期漏帧）。
+/// 状态流实际走的传输（日志 / 报告用）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameTransport {
+    /// 每窗 `tauri::ipc::Channel`（w0-channel，`subscribe-state-stream`）
+    Channel,
+    /// 回落：`event.listen("state" | "state-shard" | "i18n")`（替身宿主没有 `core.Channel`、订阅被拒）
+    Events,
+}
+
+/// Channel 消息 → 字节。消息形态认三种（同 TS 桥）：`ArrayBuffer`（绝大多数）、字节视图（typed array /
+/// DataView）、数字数组（IPC 退到 postMessage 时 `Vec<u8>` 被写成数组）；认不出 / 数组里有非字节值返回 `None`。
+fn message_bytes(msg: &JsValue) -> Option<Vec<u8>> {
+    if let Some(buf) = msg.dyn_ref::<js_sys::ArrayBuffer>() {
+        return Some(js_sys::Uint8Array::new(buf).to_vec());
+    }
+    if let Some(view) = msg.dyn_ref::<js_sys::Uint8Array>() {
+        return Some(view.to_vec());
+    }
+    if js_sys::ArrayBuffer::is_view(msg) {
+        let num = |key: &str| {
+            Reflect::get(msg, &JsValue::from_str(key))
+                .ok()
+                .and_then(|v| v.as_f64())
+        };
+        let buffer = Reflect::get(msg, &JsValue::from_str("buffer")).ok()?;
+        let offset = num("byteOffset")? as u32;
+        let len = num("byteLength")? as u32;
+        return Some(
+            js_sys::Uint8Array::new_with_byte_offset_and_length(&buffer, offset, len).to_vec(),
+        );
+    }
+    if Array::is_array(msg) {
+        let arr: Array = msg.clone().unchecked_into();
+        return (0..arr.length())
+            .map(|i| byte_of(arr.get(i).as_f64()?))
+            .collect();
+    }
+    None
+}
+
+/// 数字 → 字节（0–255 的整数；其余视为坏帧）。
+fn byte_of(n: f64) -> Option<u8> {
+    (n.fract() == 0.0 && (0.0..=255.0).contains(&n)).then_some(n as u8)
+}
+
+/// 一条 Channel 字节消息 → [`FrameMsg`]（1 字节流标签 + 与事件载荷逐字节相同的 JSON，
+/// `hm_contract::ipc::decode_stream_message`）。空消息 / 未知标签 / 坏 JSON 返回 `None`（整条丢弃）。
+pub fn decode_frame_bytes(bytes: &[u8]) -> Option<FrameMsg> {
+    let (kind, body) = decode_stream_message(bytes)?;
+    let value = serde_json::from_slice::<Value>(body).ok()?;
+    Some(match kind {
+        StreamKind::I18n => FrameMsg::I18n(value),
+        StreamKind::Shard => FrameMsg::Shard(value),
+        StreamKind::State => FrameMsg::State(value),
+    })
+}
+
+/// 订阅回包是否可用：`{ ok: true, format: STATE_STREAM_FORMAT }` 才算（失败信封 / 版本不认识都退回事件）。
+fn channel_accepted(reply: &IpcReply<StateStreamSubscribed>) -> bool {
+    matches!(reply, IpcReply::Data(r) if r.ok && r.format == STATE_STREAM_FORMAT)
+}
+
+/// 走每窗 Channel 订阅（w0-channel）：`new __TAURI__.core.Channel()`，`onmessage` 按首字节分流，
+/// `invoke('subscribe_state_stream', { onFrame })`。成功返回 `true`；没有 `core.Channel` / 订阅失败返回
+/// `false`（Channel 回调就地停用，调用方改挂事件）。
 ///
-/// 现在走 `event.listen`（载荷是 JS 对象，先 `JSON.stringify` 再 `serde_json`）；w0-channel 合入后
-/// 本函数改成每窗 Channel 订阅（见模块头），签名与 [`FrameMsg`] 不变。
-pub async fn subscribe_frames(cb: impl FnMut(FrameMsg) + 'static) -> Result<(), BridgeError> {
-    let sink: Rc<RefCell<Box<dyn FnMut(FrameMsg)>>> = Rc::new(RefCell::new(Box::new(cb)));
-    // 与 TS createStateBridge 同序：i18n → state-shard → state
+/// `onmessage` 里**绝不能 panic 或抛 JS 异常**：tauri 的 JS Channel 先调回调再推进消息序号，抛出去序号停住，
+/// 这扇窗此后的消息全部卡在重排缓冲里。解码失败一律丢帧（`message_bytes` / `decode_frame_bytes` 都返回
+/// `Option`，收件处 `try_borrow_mut`）。
+async fn subscribe_channel(sink: &FrameSink) -> bool {
+    let Some(core) = tauri_namespace("core") else {
+        return false;
+    };
+    let Some(ctor) = Reflect::get(&core, &JsValue::from_str("Channel"))
+        .ok()
+        .and_then(|c| c.dyn_into::<Function>().ok())
+    else {
+        return false;
+    };
+    let Ok(channel) = Reflect::construct(&ctor, &Array::new()) else {
+        return false;
+    };
+    let active = Rc::new(std::cell::Cell::new(true));
+    let handler = {
+        let sink = Rc::clone(sink);
+        let active = Rc::clone(&active);
+        Closure::<dyn FnMut(JsValue)>::new(move |msg: JsValue| {
+            if !active.get() {
+                return;
+            }
+            match message_bytes(&msg).as_deref().and_then(decode_frame_bytes) {
+                Some(frame) => deliver(&sink, frame),
+                None => leptos::logging::warn!("[hm-ui] 状态流 Channel 收到坏帧，丢弃"),
+            }
+        })
+    };
+    if Reflect::set(&channel, &JsValue::from_str("onmessage"), handler.as_ref()).is_err() {
+        return false;
+    }
+    // Channel 伴随页面整个生命周期（重载时新页面重新订阅，宿主按窗口 label 替换）
+    handler.forget();
+    let args = Object::new();
+    if Reflect::set(&args, &JsValue::from_str("onFrame"), &channel).is_err() {
+        active.set(false);
+        return false;
+    }
+    let args: JsValue = args.into();
+    let reply = match invoke_with("subscribe_state_stream", Some(&args)) {
+        Ok(promise) => promise_future(&promise).await,
+        Err(err) => Err(JsValue::from_str(&err.to_string())),
+    };
+    let accepted = reply
+        .ok()
+        .and_then(|v| decode_value::<IpcReply<StateStreamSubscribed>>(&v).ok())
+        .is_some_and(|r| channel_accepted(&r));
+    if !accepted {
+        active.set(false);
+    }
+    accepted
+}
+
+/// 订阅三条状态流（WASM-BRIEF-w1 §2 `subscribe_frames(cb)`），挂上后返回实际传输——调用方随后
+/// `get-state`、再发 `renderer-ready`（w0-channel §2 的顺序：订阅 → get_state → renderer_ready）。
+///
+/// 先走每窗 Channel（原始字节 → `serde_json::from_slice`，不再过一遍 JS 对象）；没有 `core.Channel`
+/// （D2 / cascade 替身）或订阅失败时回落 `event.listen`（载荷是 JS 对象，先 `JSON.stringify` 再
+/// `serde_json`），与 TS `tauri/api.ts` 的 `subscribeStateStreams` 同口径。两条路产出同样的 [`FrameMsg`]。
+pub async fn subscribe_frames(
+    cb: impl FnMut(FrameMsg) + 'static,
+) -> Result<FrameTransport, BridgeError> {
+    let sink: FrameSink = Rc::new(RefCell::new(Box::new(cb)));
+    if subscribe_channel(&sink).await {
+        return Ok(FrameTransport::Channel);
+    }
+    // 回落：与 TS createStateBridge 同序 i18n → state-shard → state
     let pending = [
         frame_listener(I18N_CHANNEL, FrameMsg::I18n, Rc::clone(&sink))?,
         frame_listener(STATE_SHARD_CHANNEL, FrameMsg::Shard, Rc::clone(&sink))?,
@@ -460,7 +593,7 @@ pub async fn subscribe_frames(cb: impl FnMut(FrameMsg) + 'static) -> Result<(), 
             .await
             .map_err(|e| BridgeError::Rejected(js_error_text(&e)))?;
     }
-    Ok(())
+    Ok(FrameTransport::Events)
 }
 
 /* ───────────────────────── 浏览器杂项 ───────────────────────── */
@@ -578,6 +711,50 @@ mod tests {
         assert!(BridgeError::Decode("missing field".into())
             .to_string()
             .contains("missing field"));
+    }
+
+    #[test]
+    fn channel_frames_decode_by_tag() {
+        assert_eq!(
+            decode_frame_bytes(br#"s{"seq":3}"#),
+            Some(FrameMsg::State(serde_json::json!({ "seq": 3 })))
+        );
+        assert_eq!(
+            decode_frame_bytes(br#"h{"cloud":null}"#),
+            Some(FrameMsg::Shard(serde_json::json!({ "cloud": null })))
+        );
+        assert_eq!(
+            decode_frame_bytes(br#"i{"a.b":"c"}"#),
+            Some(FrameMsg::I18n(serde_json::json!({ "a.b": "c" })))
+        );
+        assert_eq!(decode_frame_bytes(b""), None, "空消息");
+        assert_eq!(decode_frame_bytes(br#"x{"seq":3}"#), None, "未知标签");
+        assert_eq!(decode_frame_bytes(b"s{not json"), None, "坏 JSON");
+    }
+
+    #[test]
+    fn channel_reply_needs_ok_and_known_format() {
+        let ok = IpcReply::Data(StateStreamSubscribed {
+            ok: true,
+            format: STATE_STREAM_FORMAT,
+        });
+        assert!(channel_accepted(&ok));
+        let future_format = IpcReply::Data(StateStreamSubscribed {
+            ok: true,
+            format: STATE_STREAM_FORMAT + 1,
+        });
+        assert!(!channel_accepted(&future_format));
+        assert!(!channel_accepted(&IpcReply::failed("forbidden")));
+    }
+
+    #[test]
+    fn number_array_bytes_must_be_integers_in_range() {
+        assert_eq!(byte_of(0.0), Some(0));
+        assert_eq!(byte_of(115.0), Some(b's'));
+        assert_eq!(byte_of(255.0), Some(255));
+        assert_eq!(byte_of(256.0), None);
+        assert_eq!(byte_of(-1.0), None);
+        assert_eq!(byte_of(1.5), None);
     }
 
     #[test]
