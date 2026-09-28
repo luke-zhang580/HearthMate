@@ -759,15 +759,7 @@ mod tests {
 
     #[test]
     fn oneshot_delivers_value_and_reports_drop() {
-        use std::sync::Arc;
-        use std::task::Wake;
-
-        struct Noop;
-        impl Wake for Noop {
-            fn wake(self: Arc<Self>) {}
-        }
-        let waker = Waker::from(Arc::new(Noop));
-        let mut cx = Context::from_waker(&waker);
+        let mut cx = Context::from_waker(Waker::noop());
 
         let (tx, mut rx) = oneshot::<u8>();
         assert_eq!(Pin::new(&mut rx).poll(&mut cx), Poll::Pending);

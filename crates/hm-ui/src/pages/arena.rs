@@ -965,7 +965,7 @@ fn sideboard_sections(
 ) -> (Vec<(String, Vec<CardRowData>)>, Vec<String>) {
     let merged = |e: &ArenaRunSideboardRow| e.merge_copies.is_some_and(|m| m != 0);
     let mut owners: Vec<&str> = Vec::new();
-    for e in entries.iter().filter(|e| !merged(*e)) {
+    for e in entries.iter().filter(|e| !merged(e)) {
         if !owners.contains(&e.owner_card_id.as_str()) {
             owners.push(&e.owner_card_id);
         }
@@ -975,7 +975,7 @@ fn sideboard_sections(
         .map(|owner| {
             let group: Vec<&ArenaRunSideboardRow> = entries
                 .iter()
-                .filter(|e| !merged(*e) && e.owner_card_id == owner)
+                .filter(|e| !merged(e) && e.owner_card_id == owner)
                 .collect();
             let owner_name = group
                 .first()
@@ -2605,7 +2605,6 @@ mod tests {
                 losses: 5,
                 avg_wins: Some(2.7),
                 high_wins: 1,
-                ..ArenaSeasonModeVM::default()
             }),
             underground: Some(ArenaSeasonModeVM {
                 games: 2,
@@ -2613,7 +2612,6 @@ mod tests {
                 losses: 6,
                 avg_wins: Some(6.0),
                 high_wins: 1,
-                ..ArenaSeasonModeVM::default()
             }),
             ..ArenaSeasonVM::default()
         };

@@ -338,7 +338,7 @@ fn draw_class_bars(c: &mut impl Canvas2d, env: &ShareEnv, summary: &MatchSummary
     c.fill_text(&tr.t("share.byClass")(), 48.0, 270.0);
 
     let mut classes: Vec<_> = summary.by_class.iter().collect();
-    classes.sort_by(|a, b| b.1.total.cmp(&a.1.total));
+    classes.sort_by_key(|a| std::cmp::Reverse(a.1.total));
     let mut y = 292.0;
     classes.truncate(5);
     for &(klass, bucket) in &classes {
@@ -447,7 +447,7 @@ fn draw_bg_lower_half(c: &mut impl Canvas2d, env: &ShareEnv, bucket: &MatchSumma
 
     let mut heroes: Vec<&MatchSummaryBgHero> =
         bucket.heroes.values().filter(|h| h.place_n > 0).collect();
-    heroes.sort_by(|a, b| b.games.cmp(&a.games));
+    heroes.sort_by_key(|a| std::cmp::Reverse(a.games));
     let mut y = 292.0;
     for h in heroes.into_iter().take(5) {
         let top = if duo { h.top2.unwrap_or(0) } else { h.top4 };

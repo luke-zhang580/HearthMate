@@ -624,7 +624,7 @@ fn bar_rows<'a>(
     groups: impl Iterator<Item = (&'a String, &'a MatchSummaryBucket)>,
 ) -> Vec<BarRow> {
     let mut entries: Vec<(&String, &MatchSummaryBucket)> = groups.collect();
-    entries.sort_by(|a, b| b.1.total.cmp(&a.1.total));
+    entries.sort_by_key(|a| std::cmp::Reverse(a.1.total));
     entries
         .into_iter()
         .map(|(key, bucket)| {

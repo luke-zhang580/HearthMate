@@ -84,6 +84,9 @@ struct PopPlacement {
     margin: f64,
 }
 
+/// 文档级事件名与处理函数（统一在 `document` 上接管悬停 / 聚焦 / 按键 / 滚动）。
+type DocHandler = (&'static str, fn(&Event));
+
 /// 卡牌弹窗坐标（TS `cardPopPosition`）：先放优先侧，放不下翻到另一侧，再夹进视口边距。
 fn card_pop_position(p: &PopPlacement) -> (f64, f64) {
     let mut x = if p.prefer_left {
@@ -456,7 +459,7 @@ fn pool_mech_chips(cards: &[CardLiteVM]) -> Vec<(String, usize)> {
             None => counts.push((mech.clone(), 1)),
         }
     }
-    counts.sort_by(|a, b| b.1.cmp(&a.1));
+    counts.sort_by_key(|a| std::cmp::Reverse(a.1));
     counts.truncate(8);
     counts
 }
@@ -1112,7 +1115,7 @@ fn install_listeners() {
     let Some(doc) = win.document() else {
         return;
     };
-    let document_handlers: [(&str, fn(&Event)); 7] = [
+    let document_handlers: [DocHandler; 7] = [
         ("mouseover", on_mouseover),
         ("mouseout", on_mouseout),
         ("focusin", on_focusin),

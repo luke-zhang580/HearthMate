@@ -2,7 +2,7 @@
 //!
 //! DOM：`#toast-host > .toast.<kind>[role=status][aria-live]` → `svg.ic.lg.f` 状态图标 + `span.txt`
 //! + 可选 `button.action` + 常驻条的 `button.close`（`svg.ic.sm` 关闭图标）；样式在
-//! `components-main.css`（CSS 零改动）。
+//!   `components-main.css`（CSS 零改动）。
 //!
 //! 规格：ok / info 4 s、warn 6 s、**err 常驻带关闭键**；hover 暂停（移开重新计满时长）；最多叠 3 条，
 //! 叠满时挤掉最旧的一条**可自动消失、无动作**的（IR2-G-09）——常驻条与带动作的条受保护（`data-keep`），
@@ -116,7 +116,6 @@ struct ToastItem {
 #[derive(Clone, Copy)]
 struct Store {
     items: RwSignal<Vec<ToastItem>>,
-    tr: Tr,
 }
 
 thread_local! {
@@ -301,7 +300,7 @@ fn toast_view(item: ToastItem, tr: Tr) -> impl IntoView {
 #[component]
 pub fn ToastHost(tr: Tr) -> impl IntoView {
     let items = RwSignal::new(Vec::<ToastItem>::new());
-    STORE.set(Some(Store { items, tr }));
+    STORE.set(Some(Store { items }));
     on_cleanup(|| {
         STORE.set(None);
         let timers: Vec<TimeoutHandle> =
