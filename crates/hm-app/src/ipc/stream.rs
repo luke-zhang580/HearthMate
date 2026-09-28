@@ -9,6 +9,10 @@
 //! 之前拒掉（渲染层据此退回事件路径，不需要我们的错误码）。回包是契约类型
 //! `IpcReply<StateStreamSubscribed>`：成功 `{ ok: true, format }`，未登记窗口 `forbidden`。
 
+#![expect(
+    clippy::result_unit_err,
+    reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
+)]
 use hm_core::ipc::{IpcReply, StateStreamSubscribed, STATE_STREAM_FORMAT};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, Window};
