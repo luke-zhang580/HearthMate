@@ -326,16 +326,11 @@ export function renderSettings(): void {
 }
 
 /** 设置页：语言、data-setting 驱动的声明式绑定、HTTP 浏览器源与复位按钮 */
-/** 清除战绩的结果文案（M-01）：成功带备份路径，各失败原因各自成句，绝不静默 */
-function clearMatchesResultText(res: {
-  ok: boolean;
-  cleared: number;
-  backupPath?: string;
-  backups?: string[];
-  steps?: string[];
-  detail?: string;
-  error?: string;
-}): string {
+/**
+ * 清除战绩的结果文案（M-01）：成功带备份路径，各失败原因各自成句，绝不静默。
+ * 入参是宿主回包的契约类型（`ClearMatchesReply`，Rust 生成；WASM 批 0 ①起不再在这里手写一份形状）
+ */
+function clearMatchesResultText(res: ClearMatchesReply): string {
   if (res.ok) {
     return res.backupPath
       ? fmtPlural('settings.clearMatches.ok', res.cleared, { path: res.backupPath })
