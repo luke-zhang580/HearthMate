@@ -598,7 +598,7 @@ function arenaRefEmptyReason(run: ArenaRunVM): { sub: string; note: () => HTMLEl
         }
       : undefined;
   const loading =
-    run.refCards == null && !!state?.settings.cloudStatsEnabled && !state.cloud?.degraded;
+    run.refCards == null && !!state && state.settings.cloudStatsEnabled && !state.cloud?.degraded;
   if (!loading) clearArenaRefLoading(run.id);
   if (!state?.settings.cloudStatsEnabled) {
     return {
