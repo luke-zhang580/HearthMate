@@ -2186,6 +2186,9 @@ function syncDepDisabled(s: AppSettings): void {
     }
     row.classList.toggle('off', !on);
     row.querySelectorAll<HTMLElement>('input, select, textarea, button').forEach((ctl) => {
+      // 「更多说明 ⓘ」（IR2-G-20）不是这一行的控件，是「启用前须知」的出口（Twitch 令牌怎么取、OBS wss 说明）：
+      // 总开关关着时恰恰最需要读它，不跟着置灰（NEW-ui-css-01；CSS 同步给它恢复指针事件）
+      if (ctl.classList.contains('hnt-more')) return;
       if (
         ctl instanceof HTMLInputElement ||
         ctl instanceof HTMLSelectElement ||
