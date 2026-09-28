@@ -147,13 +147,14 @@ function makeTwoLineRow(row: HTMLElement, line1Extra: HTMLElement[], stats: HTML
 }
 
 /* ---------- 竞技场页 ---------- */
-/** 展示张数：有权威 deck 用 deck 合计（Firestone DeckList），否则用 picks。 */
-function arenaRunDisplayCount(run: {
-  picks: readonly unknown[];
-  deck?: readonly { count: number }[];
-}): number {
-  const deckSum = (run.deck ?? []).reduce((n, d) => n + Math.max(0, d.count), 0);
-  return deckSum > 0 ? deckSum : run.picks.length;
+/**
+ * 「选牌（N）」/「已选 N 张」的张数 = 下方牌表的行数（NEW-core-data-03）。宿主的 `picks` 在有权威牌集时
+ * 就是按它逐张展开的（含「组卡时并入牌库」类备牌区按份数并入，IR2-I-08），法力曲线也按 `picks` 画；
+ * 没有权威牌集时是选牌流水。此前取 `deck` 合计（并入前的主牌区）：贝阿特丽克丝轮次标题写 30，
+ * 牌表与曲线却是 40。并入的那 10 张由牌表下方的出处说明交代来由。
+ */
+function arenaRunDisplayCount(run: { picks: readonly unknown[] }): number {
+  return run.picks.length;
 }
 
 /** 参考副标题职业：与 arenaPickScore.arenaRefKlass 同口径，全中立走 arena.refNeutral */

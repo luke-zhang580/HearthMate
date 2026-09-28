@@ -565,3 +565,62 @@ test('IR2-E-19：选牌行与三选一候选的宝石按宿主 rarity 着色（�
     assert.deepEqual(rarityOf('E19_PICK_NONE'), []);
   });
 });
+
+test('NEW-core-data-03：贝阿特丽克丝轮次的「选牌（N）」/「已选 N 张」取牌表行数（含并入的 10 张），与牌表、曲线同口径', async () => {
+  // 宿主口径（IR2-I-08）：`deck` 是并入前的主牌区（这里 2 张），`picks` 已按份数并入 10 张（12 行）。
+  // 旧实现标题取 `deck` 合计：写 2（真实轮次 30），下方牌表与法力曲线却是 12（40）
+  const i18n = new Proxy({} as Record<string, string>, {
+    get: (_t, key: string) =>
+      key === 'arena.picks' ? 'P{n}' : key === 'arena.picked' ? 'K{n}' : key,
+  });
+  const mini = { cardId: 'M1', name: '小随从', cost: 2 };
+  const beatrix = (patch: Record<string, unknown>): Record<string, unknown> =>
+    run({
+      deck: [
+        { cardId: 'JAIL_397', count: 1 },
+        { cardId: 'CS2_029', count: 1 },
+      ],
+      picks: [
+        { cardId: 'JAIL_397', name: '贝阿特丽克丝', cost: 5 },
+        { cardId: 'CS2_029', name: '火球术', cost: 4 },
+        ...Array.from({ length: 10 }, () => ({ ...mini })),
+      ],
+      sideboards: [
+        {
+          ownerCardId: 'JAIL_397',
+          ownerName: '贝阿特丽克丝',
+          cardId: 'M1',
+          name: '小随从',
+          cost: 2,
+          count: 1,
+          mergeCopies: 10,
+        },
+      ],
+      ...patch,
+    });
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(doc, baseState({ i18n }), [
+      beatrix({ id: 'bx-live' }),
+      beatrix({ id: 'bx-done', done: true, startTs: Date.UTC(2025, 11, 1) }),
+    ]);
+    await arena.maybeRefetchArena(true);
+    const live = doc.querySelector('[data-run-id="bx-live"]') as HTMLElement;
+    assert.equal(
+      live.querySelector('.arena-picked')?.textContent,
+      'K12',
+      '已选张数 = 牌表行数（旧口径取 deck 合计）',
+    );
+    assert.equal(live.querySelector('.arena-picks-title')?.textContent?.trim(), 'P12');
+    assert.equal(
+      live.querySelectorAll('.arena-picks:not(.arena-sideboard) .hm-cardrow').length,
+      12,
+      '前提：牌表 12 行',
+    );
+    const done = doc.querySelector('[data-run-id="bx-done"]') as HTMLElement;
+    assert.match(
+      done.querySelector('.arena-picks-toggle')?.textContent ?? '',
+      /P12/,
+      '已结束轮次的折叠开关同口径',
+    );
+  });
+});
