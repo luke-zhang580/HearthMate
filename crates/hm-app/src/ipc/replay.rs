@@ -2,25 +2,26 @@
 //!
 //! | 通道 | 入参 | 返回 |
 //! | --- | --- | --- |
-//! | `get-match-replay` | `key`：战绩键（`source:<sourceKey>`） | `{ ok: true, error: null, replay: MatchReplayVM }`；没有片段 `notfound`、片段损坏 `corrupt`、读盘失败 `io` |
-//! | `get-meta-decks` | `query`：`{ format: 'standard' \| 'wild' }` | `{ ok: true, error: null, data: MetaDecksVM }`；云统计关闭 `disabled`（**不出网**，D-11）、取不到 `unavailable` |
+//! | `get-match-replay` | `key`：战绩键（`source:<sourceKey>`） | `{ ok: true, error: null, replay: MatchReplayVM }`（`IpcReply<MatchReplayReply>`）；没有片段 `notfound`、片段损坏 `corrupt`、读盘失败 `io` |
+//! | `get-meta-decks` | `query`：`{ format: 'standard' \| 'wild' }` | `{ ok: true, error: null, data: MetaDecksVM }`（`IpcReply<MetaDecksReply>`）；云统计关闭 `disabled`（**不出网**，D-11）、取不到 `unavailable` |
 //!
 //! 两条都只读：片段由对局结束时的落库链写（`crate::app::deliver_drain`），这里只读回
 //! `<userData>/replays/` 并用 hm-core 重放；环境卡组的「一键导入」走既有 `deck-lib-save`
 //! （卡组码解码与卡组库存储不另起一套）。命令体都在阻塞线程池里跑，不持 `Ctx` 锁做 IO。
 
-// 命令返回 `Result<Value, ()>`：失败一律走 `reply::*` 的形状，`Err` 只在阻塞体 panic 时出现。
+// 命令返回 `Result<回包, ()>`：失败一律走 `IpcReply::Failed` 信封，`Err` 只在阻塞体 panic 时出现。
 #![expect(
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use serde_json::{json, Value};
+use hm_core::ipc::{IpcReply, MatchReplayReply, MetaDecksReply};
+use serde_json::Value;
 use tauri::{AppHandle, Manager as _, Window};
 
 use hm_data::matches::snippet::{read_snippet, snippet_dir, SnippetError};
 
 use crate::context::AppContext;
-use crate::ipc::{reply, validate};
+use crate::ipc::validate;
 use crate::stores::Stores;
 
 /// 通道 `get-match-replay`：按战绩键找回本局 Power.log 片段，重放出逐回合快照 + 文字战报。
@@ -29,12 +30,12 @@ pub async fn get_match_replay(
     app: AppHandle,
     window: Window,
     key: Option<Value>,
-) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "get-match-replay") {
-        return Ok(denied);
+) -> Result<IpcReply<MatchReplayReply>, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-match-replay") {
+        return Ok(IpcReply::Failed(denied));
     }
     let key = validate::parse_match_key(key.as_ref());
-    crate::ipc::blocking(app, move |app| {
+    crate::ipc::blocking_reply(app, move |app| {
         let ctx = app.state::<AppContext>();
         // 界面语言的整本字典：取一份就出锁，重放与写战报都在锁外
         let dict = ctx.with(|c| c.i18n.all());
@@ -46,22 +47,26 @@ pub async fn get_match_replay(
 /// `get-match-replay` 的业务体（与命令分开，便于用真存储做行为测试）。
 ///
 /// `dict` 是当前界面语言的 `locales` 字典（文字战报的模板来源）。
-pub(crate) fn match_replay_payload(stores: &Stores, dict: &Value, record_key: &str) -> Value {
+pub(crate) fn match_replay_payload(
+    stores: &Stores,
+    dict: &Value,
+    record_key: &str,
+) -> IpcReply<MatchReplayReply> {
     // 只有带来源键的战绩才可能有片段（旧记录的 `legacy:` / `ts:` 键没有）
     let Some(source_key) = record_key.strip_prefix("source:").filter(|k| !k.is_empty()) else {
-        return reply::not_found();
+        return IpcReply::failed("notfound");
     };
     let dir = snippet_dir(&stores.paths().user_data);
     let snippet = match read_snippet(&dir, source_key) {
         Ok(s) => s,
-        Err(SnippetError::NotFound) => return reply::not_found(),
+        Err(SnippetError::NotFound) => return IpcReply::failed("notfound"),
         Err(SnippetError::Corrupt(detail)) => {
             tracing::warn!("[replay] 片段损坏（{source_key}）：{detail}");
-            return reply::err("corrupt");
+            return IpcReply::failed("corrupt");
         }
         Err(SnippetError::Io(detail)) => {
             tracing::warn!("[replay] 读片段失败（{source_key}）：{detail}");
-            return reply::err("io");
+            return IpcReply::failed("io");
         }
     };
     let cards = crate::engine::SharedCards(stores.cards_snapshot());
@@ -69,7 +74,7 @@ pub(crate) fn match_replay_payload(stores: &Stores, dict: &Value, record_key: &s
     vm.truncated = snippet.meta.truncated.then_some(true);
     let template = |key: &str| dict.get(key).and_then(Value::as_str).map(str::to_owned);
     vm.report = hm_core::replay::replay_report(&vm, &template);
-    json!({ "ok": true, "error": null, "replay": vm })
+    IpcReply::Data(MatchReplayReply::of(vm))
 }
 
 /// 通道 `get-meta-decks`：环境卡组榜（Firestone 公开统计；云统计开关下，D-11）。
@@ -78,12 +83,12 @@ pub async fn get_meta_decks(
     app: AppHandle,
     window: Window,
     query: Option<Value>,
-) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "get-meta-decks") {
-        return Ok(denied);
+) -> Result<IpcReply<MetaDecksReply>, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-meta-decks") {
+        return Ok(IpcReply::Failed(denied));
     }
     let format = validate::parse_meta_decks_query(query.as_ref());
-    crate::ipc::blocking(app, move |app| {
+    crate::ipc::blocking_reply(app, move |app| {
         let ctx = app.state::<AppContext>();
         meta_decks_payload(&ctx.stores(), &format)
     })
@@ -93,14 +98,14 @@ pub async fn get_meta_decks(
 /// `get-meta-decks` 的业务体：取云服务工作副本（开关 / 切片按当前设置），锁外出网。
 ///
 /// 云统计关着直接回 `disabled`，**一个请求都不发**（D-11「关掉云统计即不请求」）。
-pub(crate) fn meta_decks_payload(stores: &Stores, format: &str) -> Value {
+pub(crate) fn meta_decks_payload(stores: &Stores, format: &str) -> IpcReply<MetaDecksReply> {
     let mut round = stores.cloud_working_copy();
     if !round.service.enabled {
-        return reply::err("disabled");
+        return IpcReply::failed("disabled");
     }
     let http = stores.http();
     let Some(load) = round.service.constructed_meta_decks(&*http, format) else {
-        return reply::unavailable();
+        return IpcReply::failed("unavailable");
     };
     let data = hm_core::types::MetaDecksVM {
         decks: load.decks,
@@ -112,17 +117,40 @@ pub(crate) fn meta_decks_payload(stores: &Stores, format: &str) -> Value {
         stale: !load.fresh,
         source: "firestone".to_string(),
     };
-    json!({ "ok": true, "error": null, "data": data })
+    IpcReply::Data(MetaDecksReply::of(data))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{match_replay_payload, meta_decks_payload};
-    use crate::stores::{test_stores, SettingsSnapshot};
+    use crate::stores::{test_stores, SettingsSnapshot, Stores};
+    use hm_core::ipc::{IpcReply, MatchReplayReply, MetaDecksReply};
     use hm_data::matches::snippet::{save_snippet, snippet_dir, snippet_path, SnippetCapture};
     use hm_data::net::http_client::StubHttpClient;
     use serde_json::Value;
     use std::sync::Arc;
+
+    /// 回包的线上形状（命令经 Tauri 序列化出去的就是它）。
+    fn wire<T: serde::Serialize>(x: &T) -> Value {
+        serde_json::to_value(x).expect("序列化")
+    }
+
+    /// `get-match-replay` 的线上形状（回包类型化后照旧按 JSON 断言）。
+    fn match_replay_payload(stores: &Stores, dict: &Value, record_key: &str) -> Value {
+        wire(&super::match_replay_payload(stores, dict, record_key))
+    }
+
+    /// `get-meta-decks` 的线上形状。
+    fn meta_decks_payload(stores: &Stores, format: &str) -> Value {
+        wire(&super::meta_decks_payload(stores, format))
+    }
+
+    fn keys(v: &Value) -> Vec<&str> {
+        v.as_object()
+            .expect("对象")
+            .keys()
+            .map(String::as_str)
+            .collect()
+    }
 
     const SESSION: &str = "Logs/Hearthstone_2026_09_10_21_35_00";
 
@@ -184,6 +212,12 @@ mod tests {
         assert_eq!(report.first().copied(), Some("第 1 回合 · 对手"));
         assert_eq!(report.last().copied(), Some("结果：胜利"));
         assert!(replay.get("truncated").is_none(), "没截断就不写这个键");
+        // 回包 `IpcReply<MatchReplayReply>`：键序 `ok, error, replay`（原 `json!` 同），`error` 恒写出 null，读回不变
+        assert_eq!(keys(&out), ["ok", "error", "replay"]);
+        assert_eq!(out["error"], Value::Null);
+        let back: IpcReply<MatchReplayReply> = serde_json::from_value(out.clone()).expect("读回");
+        assert_eq!(wire(&back), out);
+        assert!(matches!(back, IpcReply::Data(_)));
     }
 
     #[test]
@@ -213,6 +247,12 @@ mod tests {
             match_replay_payload(&stores, &dict, &format!("source:{missing}"))["error"],
             "corrupt"
         );
+        // 失败信封与原 `reply::err` / `not_found` 同字节
+        assert_eq!(
+            serde_json::to_string(&super::match_replay_payload(&stores, &dict, "legacy:abc"))
+                .expect("序列化"),
+            r#"{"ok":false,"error":"notfound"}"#
+        );
     }
 
     #[test]
@@ -241,6 +281,10 @@ mod tests {
         let off = meta_decks_payload(&stores, "standard");
         assert_eq!(off["ok"], Value::Bool(false));
         assert_eq!(off["error"], "disabled");
+        assert_eq!(
+            serde_json::to_string(&off).expect("序列化"),
+            r#"{"ok":false,"error":"disabled"}"#
+        );
         assert_eq!(stub.call_count(""), 0);
 
         let _ = stores.apply_cloud_settings(&SettingsSnapshot {
@@ -271,5 +315,10 @@ mod tests {
         assert_eq!(data["decks"].as_array().map(Vec::len), Some(8));
         assert_eq!(data["decks"][0]["klass"], "WARRIOR");
         assert!(data["updatedAt"].as_i64().is_some_and(|t| t > 0));
+        // 回包 `IpcReply<MetaDecksReply>`：键序 `ok, error, data`（原 `json!` 同），读回不变
+        assert_eq!(keys(&on), ["ok", "error", "data"]);
+        assert_eq!(on["error"], Value::Null);
+        let back: IpcReply<MetaDecksReply> = serde_json::from_value(on.clone()).expect("读回");
+        assert_eq!(wire(&back), on);
     }
 }
