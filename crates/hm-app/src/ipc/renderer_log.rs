@@ -9,18 +9,20 @@
 //! 闸住在 [`crate::context::AppContext::renderer_log_gate`]，C1-10），
 //! 超额只计数（`dropped`），下一条放行的日志尾部带上「此前丢弃 N 条」，
 //! 累计数进诊断包的 `state.redacted.json`。
+//!
+//! WASM 批 0 ①（w0-typed-b）：回包类型化为契约 `IpcResult`（`hm_core::ipc`，线上字节不变）。
 
-// 命令返回 `Result<Value, ()>`：失败一律走 `reply::*` 的形状，`Err` 只在阻塞体 panic 时出现。
+// 命令返回 `Result<_, ()>`：失败一律走回包里的 `{ ok: false, error }`，`Err` 只在阻塞体 panic 时出现。
 #![expect(
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
+use hm_core::ipc::IpcResult;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager as _, Window};
 
 use crate::context::AppContext;
-use crate::guard;
-use crate::ipc::{reply, validate::RateLimiter};
+use crate::ipc::validate::RateLimiter;
 
 /// 限流窗口。
 pub const RENDERER_LOG_WINDOW_MS: i64 = 1000;
@@ -125,20 +127,23 @@ pub fn renderer_log_stats(ctx: &AppContext) -> Value {
 
 /// 通道 `renderer-log`：渲染层异常 / 警告落主进程日志。
 ///
-/// 返回 `{ ok:true }`；被限流时 `{ ok:false, error:'rate' }`；入参不合法 `invalid`。
+/// 返回 `{ ok: true, error: null }`；被限流时 `{ ok: false, error: 'rate' }`；入参不合法 `invalid`
+/// （契约 `IpcResult`）。
 #[tauri::command]
 pub async fn renderer_log(
     app: AppHandle,
     window: Window,
     payload: Option<Value>,
-) -> Result<Value, ()> {
+) -> Result<IpcResult, ()> {
     crate::ipc::blocking(app, move |app| renderer_log_blocking(&app, window, payload)).await
 }
 
-fn renderer_log_blocking(app: &AppHandle, window: Window, payload: Option<Value>) -> Value {
-    guard!(window, "renderer-log");
+fn renderer_log_blocking(app: &AppHandle, window: Window, payload: Option<Value>) -> IpcResult {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "renderer-log") {
+        return denied;
+    }
     let Some(entry) = parse_renderer_log(payload.as_ref()) else {
-        return reply::invalid();
+        return IpcResult::failure("invalid");
     };
     let now = crate::logging::now_ms();
     // 上下文还没装配（极早期）时不限流：此刻不可能有渲染层在刷日志
@@ -146,7 +151,7 @@ fn renderer_log_blocking(app: &AppHandle, window: Window, payload: Option<Value>
         .try_state::<AppContext>()
         .map_or(Some(0), |ctx| ctx.renderer_log_gate(|g| g.admit(now)));
     let Some(skipped) = admitted else {
-        return reply::err("rate");
+        return IpcResult::failure("rate");
     };
     let label = window.label();
     let suffix = if skipped > 0 {
@@ -160,7 +165,7 @@ fn renderer_log_blocking(app: &AppHandle, window: Window, payload: Option<Value>
         RendererLogLevel::Warn => tracing::warn!("[renderer:{label}] {msg}{suffix}"),
         RendererLogLevel::Info => tracing::info!("[renderer:{label}] {msg}{suffix}"),
     }
-    reply::ok()
+    IpcResult::success()
 }
 
 #[cfg(test)]
@@ -232,5 +237,24 @@ mod tests {
         assert_eq!(g.admit(1_000 + RENDERER_LOG_WINDOW_MS + 1), Some(3));
         assert_eq!(g.admit(1_000 + RENDERER_LOG_WINDOW_MS + 2), Some(0));
         assert_eq!(g.stats()["dropped"], 3);
+    }
+
+    /// WASM 批 0 ①（w0-typed-b）：`renderer-log` 的三个出口（放行 / 限流 / 入参非法）与越权，类型化回包
+    /// （`IpcResult`）与改造前的 `reply::*` 逐字节相同，并能读回。
+    #[test]
+    fn renderer_log_replies_match_the_hand_built_json() {
+        use crate::ipc::reply;
+        use hm_core::ipc::IpcResult;
+        for (typed, old) in [
+            (IpcResult::success(), reply::ok()),
+            (IpcResult::failure("rate"), reply::err("rate")),
+            (IpcResult::failure("invalid"), reply::invalid()),
+            (IpcResult::failure("forbidden"), reply::forbidden()),
+        ] {
+            let typed_wire = serde_json::to_string(&typed).expect("序列化");
+            assert_eq!(typed_wire, serde_json::to_string(&old).expect("序列化"));
+            let back: IpcResult = serde_json::from_str(&typed_wire).expect("读回");
+            assert_eq!(back, typed);
+        }
     }
 }

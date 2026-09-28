@@ -1,22 +1,46 @@
 //! 悬浮层穿透 / 日志目录 / log.config / OBS 浏览器源 / 皮肤文件面。
 //!
 //! 对应 TS 的 `registerShellIpc` + `registerBgIpc` + `registerSkinIpc`。
+//!
+//! WASM 批 0 ①（w0-typed-b）：18 条命令的回包全部类型化（契约 `hm_core::ipc`，线上字节不变，
+//! 本模块 `tests` 里的 `*_replies_match_the_hand_built_json` 逐条对拍改造前的 `json!` / `reply::*`）：
+//!
+//! | 通道 | 回包 |
+//! | --- | --- |
+//! | `overlay-set-ignore` | `IpcReply<()>`（成功 `null`） |
+//! | `open-logs-dir` / `open-backups-dir` / `open-app-dir` | `IpcOpenResult` |
+//! | `recheck-log-config` | `IpcReply<RecheckLogConfigReply>` |
+//! | `pick-hs-install-dir` | `PickHsInstallDirReply`（成败同形） |
+//! | `get-about-info` | `IpcReply<AboutInfo>` |
+//! | `get-http-overlay-url` | `IpcReply<Option<String>>`（裸字符串或 `null`） |
+//! | `rotate-http-overlay-token` | `IpcReply<RotateHttpOverlayTokenReply>` |
+//! | `skin-pick-image` | `IpcReply<SkinPickImageReply>` |
+//! | `skin-remove-image` / `skin-preset-delete` | `IpcResult` |
+//! | `skin-export` | `IpcSavedPath` |
+//! | `skin-import` | `IpcReply<SkinImportReply>` |
+//! | `skin-preset-list` | `IpcReply<SkinPresetListReply>` |
+//! | `skin-preset-save` / `skin-preset-select` | `IpcReply<SkinPresetSelectionReply>` |
+//! | `skin-preset-rename` | `IpcReply<SkinPresetRenameReply>` |
 
 // Tauri 的**异步**命令一旦带上 `State<'_, _>` 这样的生命周期参数，返回类型就必须是
 // `Result<_, E>`（否则 `#[tauri::command]` 展开时借用活不过 future）。我们这几条命令
-// 从不返回 `Err`——失败一律走 `reply::*` 的 `{ok:false,error}` 形状，与同步命令一致。
-// 因此这里的 `Result<Value, ()>` 是纯粹的类型学噪声，显式豁免。
+// 从不返回 `Err`——失败一律走回包里的 `{ok:false,error}` 形状，与同步命令一致。
+// 因此这里的 `Result<_, ()>` 是纯粹的类型学噪声，显式豁免。
 #![expect(
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use serde_json::{json, Value};
+use hm_core::ipc::{
+    AboutInfo, IpcOpenResult, IpcReply, IpcResult, IpcSavedPath, PickHsInstallDirReply,
+    RecheckLogConfigReply, RotateHttpOverlayTokenReply, SkinImportReply, SkinPickImageReply,
+    SkinPresetListReply, SkinPresetRenameReply, SkinPresetSelectionReply,
+};
+use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
 use tauri_plugin_dialog::DialogExt as _;
 use tauri_plugin_opener::OpenerExt as _;
 
 use crate::context::AppContext;
-use crate::guard;
 use crate::ipc::core::{
     settings_invoke_fingerprint, SKIN_PRESET_DELETE_COMMAND, SKIN_PRESET_SELECT_COMMAND,
     SKIN_REMOVE_IMAGE_COMMAND,
@@ -38,7 +62,7 @@ pub async fn overlay_set_ignore(
     app: AppHandle,
     window: Window,
     payload: Option<Value>,
-) -> Result<Value, ()> {
+) -> Result<IpcReply<()>, ()> {
     crate::ipc::blocking(app, move |app| {
         overlay_set_ignore_blocking(app.clone(), window, app.state::<AppContext>(), payload)
     })
@@ -50,8 +74,10 @@ fn overlay_set_ignore_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     payload: Option<Value>,
-) -> Value {
-    guard!(window, "overlay-set-ignore");
+) -> IpcReply<()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "overlay-set-ignore") {
+        return IpcReply::Failed(denied);
+    }
     // AR-01：矩形与穿透请求按上报顺序生效（见 `AppContext::overlay_serial`）
     let _serial = ctx.overlay_serial();
     let ignore = payload.as_ref().and_then(|p| p.get("ignore"));
@@ -66,22 +92,31 @@ fn overlay_set_ignore_blocking(
         }
     });
     crate::overlay::apply_overlay_ignore(&app, want_ignore);
-    Value::Null
+    IpcReply::Data(())
 }
 
 /// 通道 `open-logs-dir`：打开炉石日志目录。
 ///
 /// 优先 watcher 已定位的目录；否则回退安装目录下的 `Logs` **子目录**（而非炉石根目录）。
 #[tauri::command]
-pub async fn open_logs_dir(app: AppHandle, window: Window) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "open-logs-dir") {
-        return Ok(denied);
+pub async fn open_logs_dir(app: AppHandle, window: Window) -> Result<IpcOpenResult, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "open-logs-dir") {
+        return Ok(open_failed(denied));
     }
     // AR-01：读 Ctx + 逐个探测候选目录（磁盘）放阻塞线程池；锁内只取路径，探测在锁外
     crate::ipc::blocking(app, open_logs_dir_blocking).await
 }
 
-fn open_logs_dir_blocking(app: AppHandle) -> Value {
+/// `{ ok: false, error }` 信封 → 打开目录的回包（越权 `forbidden` / 入参非法 `invalid`）：`error` 有值，
+/// 线上字节与信封相同。
+fn open_failed(result: IpcResult) -> IpcOpenResult {
+    IpcOpenResult {
+        ok: result.ok,
+        error: result.error,
+    }
+}
+
+fn open_logs_dir_blocking(app: AppHandle) -> IpcOpenResult {
     let ctx = app.state::<AppContext>();
     let (watcher_dir, install_dir) =
         ctx.with(|c| (c.watcher_logs_dir.clone(), c.hs_install_dir.clone()));
@@ -116,9 +151,9 @@ fn open_logs_dir_blocking(app: AppHandle) -> Value {
 ///
 /// 建目录或打开失败都与 Electron 统一返回 `{ ok:false, error:"unavailable" }`。
 #[tauri::command]
-pub async fn open_backups_dir(app: AppHandle, window: Window) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "open-backups-dir") {
-        return Ok(denied);
+pub async fn open_backups_dir(app: AppHandle, window: Window) -> Result<IpcOpenResult, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "open-backups-dir") {
+        return Ok(open_failed(denied));
     }
     crate::ipc::blocking(app, |app| {
         let dir = hm_data::fs::backup::backups_dir(&app.state::<AppContext>().paths().user_data);
@@ -148,7 +183,10 @@ pub async fn open_backups_dir(app: AppHandle, window: Window) -> Result<Value, (
 /// 返回形状是 `ipcOk()` 加 `changed`（= 仍需重启），另带 `path` / `config`（写入失败时
 /// 「复制配置」给玩家手动粘贴用）。
 #[tauri::command]
-pub async fn recheck_log_config(app: AppHandle, window: Window) -> Result<Value, ()> {
+pub async fn recheck_log_config(
+    app: AppHandle,
+    window: Window,
+) -> Result<IpcReply<RecheckLogConfigReply>, ()> {
     crate::ipc::blocking(app, move |app| {
         recheck_log_config_blocking(app.clone(), window, app.state::<AppContext>())
     })
@@ -159,8 +197,10 @@ fn recheck_log_config_blocking(
     app: AppHandle,
     window: Window,
     ctx: State<'_, AppContext>,
-) -> Value {
-    guard!(window, "recheck-log-config");
+) -> IpcReply<RecheckLogConfigReply> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "recheck-log-config") {
+        return IpcReply::Failed(denied);
+    }
     let smoke = ctx.smoke();
     let known = ctx.with(|c| c.onboard.hs_launch);
     let (pid, created_ms) = crate::app::probe_hs_launch(known);
@@ -177,13 +217,23 @@ fn recheck_log_config_blocking(
     crate::app::broadcast(&app);
     let path =
         crate::log_config::local_app_data().map(|local| crate::log_config::log_config_path(&local));
-    json!({
-        "ok": true,
-        "error": error,
-        "changed": changed,
-        "path": path,
-        "config": crate::log_config::required_log_config_text(),
-    })
+    IpcReply::Data(recheck_reply(changed, error, path))
+}
+
+/// `recheck-log-config` 的成功回包：字段序照抄原 `json!`（`ok`、`error`、`changed`、`path`、`config`），
+/// `error` / `path` 没有时写 `null`。
+fn recheck_reply(
+    changed: bool,
+    error: Option<String>,
+    path: Option<String>,
+) -> RecheckLogConfigReply {
+    RecheckLogConfigReply {
+        ok: true,
+        error,
+        changed,
+        path,
+        config: crate::log_config::required_log_config_text(),
+    }
 }
 
 /// 通道 `pick-hs-install-dir`：设置页安装目录行的「浏览…」（F2-05）。
@@ -193,9 +243,12 @@ fn recheck_log_config_blocking(
 /// 不合格回 `{ok:false, error:<原因码>, path}` 让设置页就地说明原因，**不写设置**；
 /// 合格则写 `hsPath`、立即重解析安装目录并广播，回 `{ok:true, path}`。取消回 `error:"cancel"`。
 #[tauri::command]
-pub async fn pick_hs_install_dir(app: AppHandle, window: Window) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "pick-hs-install-dir") {
-        return Ok(denied);
+pub async fn pick_hs_install_dir(
+    app: AppHandle,
+    window: Window,
+) -> Result<PickHsInstallDirReply, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "pick-hs-install-dir") {
+        return Ok(PickHsInstallDirReply::from(denied));
     }
     let start = {
         let ctx = app.state::<AppContext>();
@@ -211,19 +264,19 @@ pub async fn pick_hs_install_dir(app: AppHandle, window: Window) -> Result<Value
     };
     let picked = crate::ipc::data::pick_folder_from(&app, start.as_deref()).await;
     let Some(picked) = picked else {
-        return Ok(json!({ "ok": false, "error": "cancel" }));
+        return Ok(PickHsInstallDirReply::failed("cancel", None));
     };
     let raw = picked.to_string_lossy().into_owned();
     crate::ipc::blocking(app, move |app| apply_picked_hs_dir(&app, &raw)).await
 }
 
 /// 「浏览…」选中之后：校验 → 写设置 → 重解析 → 广播（阻塞线程池里跑）。
-fn apply_picked_hs_dir(app: &AppHandle, raw: &str) -> Value {
+fn apply_picked_hs_dir(app: &AppHandle, raw: &str) -> PickHsInstallDirReply {
     let exists = |p: &str| std::path::Path::new(p).exists();
     let dir = match crate::hs_path::resolve_custom_hs_path(raw, &exists) {
         Ok(Some(dir)) => dir,
-        Ok(None) => return json!({ "ok": false, "error": "cancel" }),
-        Err(reject) => return json!({ "ok": false, "error": reject.code(), "path": raw }),
+        Ok(None) => return PickHsInstallDirReply::failed("cancel", None),
+        Err(reject) => return PickHsInstallDirReply::failed(reject.code(), Some(raw.to_string())),
     };
     let ctx = app.state::<AppContext>();
     {
@@ -233,16 +286,16 @@ fn apply_picked_hs_dir(app: &AppHandle, raw: &str) -> Value {
         patch.insert("hsPath".to_string(), Value::from(dir.clone()));
         let clean = crate::settings::sanitize_settings_patch(&Value::Object(patch));
         if clean.is_empty() {
-            return json!({ "ok": false, "error": "shape", "path": raw });
+            return PickHsInstallDirReply::failed("shape", Some(raw.to_string()));
         }
         if let Err(e) = ctx.write_settings(&clean) {
             tracing::warn!("[settings] 写入安装目录失败：{e}");
-            return reply::write();
+            return PickHsInstallDirReply::failed("write", None);
         }
     }
     crate::app::refresh_hs_install_dir(app);
     crate::app::broadcast(app);
-    json!({ "ok": true, "error": null, "path": dir })
+    PickHsInstallDirReply::picked(dir)
 }
 
 /// 构建期注入的提交号（build.rs `emit_build_info`；拿不到 git 时为 `unknown`）。
@@ -251,33 +304,39 @@ pub const BUILD_COMMIT: &str = env!("HM_BUILD_COMMIT");
 pub const BUILD_DATE: &str = env!("HM_BUILD_DATE");
 
 /// 「关于」页要的一包信息（F2-14）：版本 / 构建 / 两个目录 / 发布源。纯函数，便于单测。
+///
+/// WASM 批 0 ①（w0-typed-b）起回契约类型 `AboutInfo`（字段序与原 `json!` 相同，线上字节不变）。
 #[must_use]
-pub fn about_info(paths: &crate::context::AppPaths, update_repo: &str) -> Value {
-    json!({
-        "version": env!("CARGO_PKG_VERSION"),
-        "commit": BUILD_COMMIT,
-        "buildDate": BUILD_DATE,
-        "dataDir": paths.user_data.to_string_lossy(),
-        "logsDir": paths.logs.to_string_lossy(),
+pub fn about_info(paths: &crate::context::AppPaths, update_repo: &str) -> AboutInfo {
+    AboutInfo {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        commit: BUILD_COMMIT.to_string(),
+        build_date: BUILD_DATE.to_string(),
+        data_dir: paths.user_data.to_string_lossy().into_owned(),
+        logs_dir: paths.logs.to_string_lossy().into_owned(),
         // IR-G3-04：LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 所在目录（见 app_dir_of 的
         // `licenses` 分支同一注释），关于页据此给出「许可证与第三方声明」的打开入口
-        "licensesDir": paths
+        licenses_dir: paths
             .locales
             .parent()
             .map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
         // 只在形状合法（owner/repo）时给出；未配置 = 空串，前端据此不出「检查更新」（D3）
-        "updateRepo": if crate::update::update_source_configured(update_repo) { update_repo } else { "" },
-    })
+        update_repo: if crate::update::update_source_configured(update_repo) {
+            update_repo.to_string()
+        } else {
+            String::new()
+        },
+    }
 }
 
 /// 通道 `get-about-info`：侧栏版本号 →「关于」（F2-14）。只读，不发网。
 #[tauri::command]
-pub async fn get_about_info(app: AppHandle, window: Window) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "get-about-info") {
-        return Ok(denied);
+pub async fn get_about_info(app: AppHandle, window: Window) -> Result<IpcReply<AboutInfo>, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-about-info") {
+        return Ok(IpcReply::Failed(denied));
     }
     let ctx = app.state::<AppContext>();
-    Ok(about_info(ctx.paths(), ctx.update_repo()))
+    Ok(IpcReply::Data(about_info(ctx.paths(), ctx.update_repo())))
 }
 
 /// `open-app-dir` 的目录种类（白名单：不接受任意路径，F2-14）。
@@ -306,13 +365,13 @@ pub async fn open_app_dir(
     app: AppHandle,
     window: Window,
     kind: Option<Value>,
-) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "open-app-dir") {
-        return Ok(denied);
+) -> Result<IpcOpenResult, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "open-app-dir") {
+        return Ok(open_failed(denied));
     }
     crate::ipc::blocking(app, move |app| {
         let Some(dir) = app_dir_of(app.state::<AppContext>().paths(), kind.as_ref()) else {
-            return reply::invalid();
+            return open_failed(IpcResult::failure("invalid"));
         };
         if let Err(e) = std::fs::create_dir_all(&dir) {
             tracing::warn!("[shell] 创建目录失败：{e}");
@@ -335,37 +394,58 @@ pub async fn open_app_dir(
 /// 通道 `get-http-overlay-url`：OBS 浏览器源完整地址（含随机 token）。
 ///
 /// 有意**不进 state 广播**（token 会流向悬浮层窗口与状态截图），只在主窗按需获取。
-/// 未启用 / 启动失败 / 尚未监听时返回 `null`。**返回裸 `string | null`，不是信封对象。**
+/// 未启用 / 启动失败 / 尚未监听时返回 `null`。**返回裸 `string | null`，不是信封对象**
+/// （`IpcReply<Option<String>>`：越权时才是 `forbidden` 信封）。
 #[tauri::command]
-pub async fn get_http_overlay_url(app: AppHandle, window: Window) -> Result<Value, ()> {
+pub async fn get_http_overlay_url(
+    app: AppHandle,
+    window: Window,
+) -> Result<IpcReply<Option<String>>, ()> {
     crate::ipc::blocking(app, move |app| get_http_overlay_url_blocking(app, window)).await
 }
 
-fn get_http_overlay_url_blocking(app: AppHandle, window: Window) -> Value {
-    guard!(window, "get-http-overlay-url");
-    crate::integrations::host::overlay_url(&app).map_or(Value::Null, Value::from)
+fn get_http_overlay_url_blocking(app: AppHandle, window: Window) -> IpcReply<Option<String>> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-http-overlay-url") {
+        return IpcReply::Failed(denied);
+    }
+    IpcReply::Data(crate::integrations::host::overlay_url(&app))
 }
 
 /// 通道 `rotate-http-overlay-token`：`{ ok:true, url, error:null }` / `unavailable` / `write`。
 #[tauri::command]
-pub async fn rotate_http_overlay_token(app: AppHandle, window: Window) -> Result<Value, ()> {
+pub async fn rotate_http_overlay_token(
+    app: AppHandle,
+    window: Window,
+) -> Result<IpcReply<RotateHttpOverlayTokenReply>, ()> {
     crate::ipc::blocking(app, move |app| {
         rotate_http_overlay_token_blocking(app, window)
     })
     .await
 }
 
-fn rotate_http_overlay_token_blocking(app: AppHandle, window: Window) -> Value {
-    guard!(window, "rotate-http-overlay-token");
+fn rotate_http_overlay_token_blocking(
+    app: AppHandle,
+    window: Window,
+) -> IpcReply<RotateHttpOverlayTokenReply> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "rotate-http-overlay-token") {
+        return IpcReply::Failed(denied);
+    }
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let ctx = app.state::<AppContext>();
     let _serial = ctx.settings_serial();
-    match crate::integrations::host::rotate_overlay_token(&app) {
-        Ok(url) => {
-            crate::app::broadcast(&app);
-            json!({ "ok": true, "url": url, "error": null })
-        }
-        Err(code) => reply::err(code),
+    let rotated = crate::integrations::host::rotate_overlay_token(&app);
+    if rotated.is_ok() {
+        crate::app::broadcast(&app);
+    }
+    rotate_reply(rotated)
+}
+
+/// 换 token 的结论 → 回包：成功 `{ ok: true, url, error: null }`（`url` 可为 `null`，恒写出）；失败是
+/// `{ ok: false, error: <code> }` 信封（不带 `url`）。
+fn rotate_reply(rotated: Result<Option<String>, &str>) -> IpcReply<RotateHttpOverlayTokenReply> {
+    match rotated {
+        Ok(url) => IpcReply::Data(RotateHttpOverlayTokenReply::rotated(url)),
+        Err(code) => IpcReply::failed(code),
     }
 }
 
@@ -375,9 +455,12 @@ fn rotate_http_overlay_token_blocking(app: AppHandle, window: Window) -> Value {
 ///
 /// 底图**一律复制**到 `userData/skins/current/` 再回 `file://`：设置里永远不存用户原路径。
 #[tauri::command]
-pub async fn skin_pick_image(app: AppHandle, window: Window) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "skin-pick-image") {
-        return Ok(denied);
+pub async fn skin_pick_image(
+    app: AppHandle,
+    window: Window,
+) -> Result<IpcReply<SkinPickImageReply>, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-pick-image") {
+        return Ok(IpcReply::Failed(denied));
     }
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog()
@@ -387,39 +470,39 @@ pub async fn skin_pick_image(app: AppHandle, window: Window) -> Result<Value, ()
             let _ = tx.send(p);
         });
     let Some(picked) = rx.await.ok().flatten().and_then(|p| p.into_path().ok()) else {
-        return Ok(reply::canceled());
+        return Ok(IpcReply::failed("cancel"));
     };
     // AR-01：复制底图（≤8 MB）+ 写设置 + 回收旧图都在阻塞线程池里，且与其它设置命令串行
     crate::ipc::blocking(app, move |app| skin_install_image(&app, &picked)).await
 }
 
 /// `skin-pick-image` 选完图之后的落盘段。
-fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> Value {
+fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> IpcReply<SkinPickImageReply> {
     let ctx = app.state::<AppContext>();
     let _serial = ctx.settings_serial();
     let Some(ext) = skin_image_ext(picked) else {
-        return reply::err("badExt");
+        return IpcReply::failed("badExt");
     };
     let size = std::fs::metadata(picked).map(|m| m.len()).unwrap_or(0);
     if size == 0 {
-        return reply::err("empty");
+        return IpcReply::failed("empty");
     }
     if size > SKIN_IMAGE_MAX_BYTES {
-        return reply::err("tooBig");
+        return IpcReply::failed("tooBig");
     }
     let current_dir = crate::paths::skins_dir(&ctx.paths().user_data).join("current");
     if std::fs::create_dir_all(&current_dir).is_err() {
-        return reply::write();
+        return IpcReply::failed("write");
     }
     // 底图**一律复制**进 userData：设置里永远不存用户原路径
     let dest = current_dir.join(format!("bg-{:x}.{ext}", crate::logging::now_ms()));
     let Ok(bytes) = std::fs::read(picked) else {
-        return reply::write();
+        return IpcReply::failed("write");
     };
     if hm_data::fs::write_file_atomic(&dest, &bytes, hm_data::fs::AtomicWriteOptions::fast())
         .is_err()
     {
-        return reply::write();
+        return IpcReply::failed("write");
     }
     // C3-15：唯一的 file_url 实现（Windows 盘符带第三个斜杠：file:///C:/…）
     let url = crate::skin_presets::file_url(&dest);
@@ -429,12 +512,12 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> Value {
     if ctx.write_settings(&patch).is_err() {
         // 设置没写成就把新文件收回去，免得目录里留一张没人引用的图
         let _ = std::fs::remove_file(&dest);
-        return reply::write();
+        return IpcReply::failed("write");
     }
     cleanup_skins_except(&current_dir, Some(&dest));
     crate::app::broadcast(app);
     // 成功返回 { ok:true, url }（**没有 error 字段**，与 TS 同）
-    json!({ "ok": true, "url": url })
+    IpcReply::Data(SkinPickImageReply { ok: true, url })
 }
 
 /// 允许的底图扩展名（TS `SKIN_IMAGE_EXTS`）。
@@ -461,30 +544,36 @@ fn cleanup_skins_except(dir: &std::path::Path, keep: Option<&std::path::Path>) {
     }
 }
 
-/// 通道 `skin-remove-image`：移除底图并回收文件。成功返回 `{ ok:true, error:null }`。
+/// 通道 `skin-remove-image`：移除底图并回收文件。成功返回 `{ ok:true, error:null }`（`IpcResult`）。
 #[tauri::command]
-pub async fn skin_remove_image(app: AppHandle, window: Window) -> Result<Value, ()> {
+pub async fn skin_remove_image(app: AppHandle, window: Window) -> Result<IpcResult, ()> {
     crate::ipc::blocking(app, move |app| {
         skin_remove_image_blocking(app.clone(), window, app.state::<AppContext>())
     })
     .await
 }
 
-fn skin_remove_image_blocking(app: AppHandle, window: Window, ctx: State<'_, AppContext>) -> Value {
-    // IR-D-17：先认领 invoke 到达序（被 guard 拒掉的也认领，免得号一直挂在待认领表里）
+fn skin_remove_image_blocking(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> IpcResult {
+    // IR-D-17：先认领 invoke 到达序（被 ACL 拒掉的也认领，免得号一直挂在待认领表里）
     let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
         SKIN_REMOVE_IMAGE_COMMAND,
         window.label(),
         None,
     ));
-    guard!(window, "skin-remove-image");
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-remove-image") {
+        return denied;
+    }
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let mut patch = serde_json::Map::new();
     patch.insert("skinBgImage".to_string(), Value::from(""));
     patch.insert("skinBgMode".to_string(), Value::from("color"));
     if ctx.write_settings_ordered(&mut patch, seq, false).is_err() {
-        return reply::write();
+        return IpcResult::failure("write");
     }
     // 底图键已被更晚到达的写覆盖（例如随后又选了一张图）：那张图的文件归那次写，不能回收
     if patch.contains_key("skinBgImage") {
@@ -494,7 +583,7 @@ fn skin_remove_image_blocking(app: AppHandle, window: Window, ctx: State<'_, App
         );
     }
     crate::app::broadcast(&app);
-    reply::ok_flag(true)
+    IpcResult::flag(true)
 }
 
 /// 通道 `skin-export`：把皮肤 JSON 存成文件。
@@ -503,12 +592,12 @@ pub async fn skin_export(
     app: AppHandle,
     window: Window,
     payload: Option<Value>,
-) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "skin-export") {
-        return Ok(denied);
+) -> Result<IpcSavedPath, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-export") {
+        return Ok(saved_path_failed(denied));
     }
     let Some(parsed) = validate::parse_skin_export_payload(payload.as_ref()) else {
-        return Ok(reply::invalid());
+        return Ok(saved_path_failed(IpcResult::failure("invalid")));
     };
     let name = parsed["name"].as_str().unwrap_or("");
     let default_name = if name.is_empty() {
@@ -518,25 +607,44 @@ pub async fn skin_export(
     };
     let Some(path) = super::data::pick_save_file(&app, &default_name, "JSON", &["json"]).await
     else {
-        return Ok(reply::canceled());
+        return Ok(saved_path_failed(IpcResult::failure("cancel")));
     };
     let body = parsed["json"].as_str().unwrap_or("{}").to_string();
     crate::ipc::blocking(app, move |_app| {
-        match hm_data::fs::write_file_atomic(
+        let written = hm_data::fs::write_file_atomic(
             &path,
             body.as_bytes(),
             hm_data::fs::AtomicWriteOptions::fast(),
         )
-        .map_err(hm_data::fs::FsError::into_io)
-        {
-            Ok(()) => reply::saved_path(&path.to_string_lossy()),
-            Err(e) => {
-                tracing::warn!("[skin] 导出失败：{e}");
-                reply::err(&reply::caught_error(&e, "write"))
-            }
+        .map_err(hm_data::fs::FsError::into_io);
+        if let Err(e) = &written {
+            tracing::warn!("[skin] 导出失败：{e}");
         }
+        skin_export_reply(&path, written)
     })
     .await
+}
+
+/// `skin-export` 写盘的结论 → 回包：成功 `{ ok: true, path }`；失败 `{ ok: false, error }`（错误码经
+/// [`reply::caught_error`]，绝不回传原始 message）。
+fn skin_export_reply(path: &std::path::Path, written: std::io::Result<()>) -> IpcSavedPath {
+    match written {
+        Ok(()) => IpcSavedPath {
+            ok: true,
+            path: Some(path.to_string_lossy().into_owned()),
+            error: None,
+        },
+        Err(e) => saved_path_failed(IpcResult::failure(&reply::caught_error(&e, "write"))),
+    }
+}
+
+/// `{ ok: false, error }` 信封 → 存盘类回包（`path` 缺省，线上字节与信封相同）。
+fn saved_path_failed(result: IpcResult) -> IpcSavedPath {
+    IpcSavedPath {
+        ok: result.ok,
+        path: None,
+        error: result.error,
+    }
 }
 
 /// 皮肤 JSON 体积上限，与 `shared/skin.ts` 的 `MAX_SKIN_JSON_BYTES` 同值。
@@ -551,9 +659,9 @@ fn is_skin_import_name(path: &std::path::Path) -> bool {
 
 /// 通道 `skin-import`：读一个皮肤 JSON 文件。
 #[tauri::command]
-pub async fn skin_import(app: AppHandle, window: Window) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "skin-import") {
-        return Ok(denied);
+pub async fn skin_import(app: AppHandle, window: Window) -> Result<IpcReply<SkinImportReply>, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-import") {
+        return Ok(IpcReply::Failed(denied));
     }
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog()
@@ -563,48 +671,61 @@ pub async fn skin_import(app: AppHandle, window: Window) -> Result<Value, ()> {
             let _ = tx.send(p);
         });
     let Some(path) = rx.await.ok().flatten().and_then(|p| p.into_path().ok()) else {
-        return Ok(reply::canceled());
+        return Ok(IpcReply::failed("cancel"));
     };
     crate::ipc::blocking(app, move |_app| skin_read_import(&path)).await
 }
 
 /// `skin-import` 选完文件之后的读盘段。
-fn skin_read_import(path: &std::path::Path) -> Value {
+fn skin_read_import(path: &std::path::Path) -> IpcReply<SkinImportReply> {
     // 扩展名闸（TS `isSkinImportName`）：对话框的 filter 只是默认项，用户照样能手打文件名
     if !is_skin_import_name(path) {
-        return reply::bad_data();
+        return IpcReply::failed("baddata");
     }
     // 体积闸在**读之前**（TS 侧是 `fs.statSync(src).size > 64 * 1024`）：用户在对话框里
     // 挑一个几百 MB 的 .json，先整读进内存再拒绝属于自伤
     if std::fs::metadata(path).is_ok_and(|m| m.len() > SKIN_JSON_MAX_BYTES) {
-        return reply::bad_data();
+        return IpcReply::failed("baddata");
     }
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
-        Err(e) => return reply::err(&reply::caught_error(&e, "error")),
+        Err(e) => return IpcReply::failed(&reply::caught_error(&e, "error")),
     };
     // 形状仍要验：metadata 读不到时不拦，这里兜住（UTF-8 字节数与 len 同口径）
     if text.len() as u64 > SKIN_JSON_MAX_BYTES {
-        return reply::bad_data();
+        return IpcReply::failed("baddata");
     }
     let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
-        return reply::bad_data();
+        return IpcReply::failed("baddata");
     };
     if !parsed.is_object() {
-        return reply::bad_data();
+        return IpcReply::failed("baddata");
     }
     // 语义校验（schemaVersion / 颜色白名单 / 对比度兜底）在渲染层的 `validateSkin` 做，
     // 导入按钮拿到 json 之后立刻 `validateAdvanced(true)`；TS 主进程这条路径同样只验形状。
-    json!({ "ok": true, "error": null, "json": text })
+    IpcReply::Data(SkinImportReply::of(text))
 }
 
-fn preset_reply<T: serde::Serialize>(value: &T) -> Value {
-    let mut out = serde_json::to_value(value)
-        .ok()
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    out.insert("ok".to_string(), Value::Bool(true));
-    Value::Object(out)
+/// 预设索引 → `skin-preset-list` 的成功回包。原写法先序列化索引再追加 `ok`，字段序因此是
+/// `schemaVersion`、`presets`、`ok`（`SkinPresetListReply` 按这个顺序声明）。
+fn preset_list_reply(index: crate::skin_presets::UserSkinIndex) -> SkinPresetListReply {
+    SkinPresetListReply {
+        schema_version: index.schema_version,
+        presets: index.presets,
+        ok: true,
+    }
+}
+
+/// 选中的槽位 → `skin-preset-save` / `skin-preset-select` 的成功回包（同上：`preset`、`json`、`image`、`ok`）。
+fn preset_selection_reply(
+    selection: crate::skin_presets::UserSkinSelection,
+) -> SkinPresetSelectionReply {
+    SkinPresetSelectionReply {
+        preset: selection.preset,
+        json: selection.json,
+        image: selection.image,
+        ok: true,
+    }
 }
 
 /// 选中预设的设置写入：按 `skin-preset-select` 认领到的 invoke 到达序（IR-D-17）。
@@ -642,15 +763,23 @@ fn select_preset_settings(
 }
 
 #[tauri::command]
-pub async fn skin_preset_list(app: AppHandle, window: Window) -> Result<Value, ()> {
+pub async fn skin_preset_list(
+    app: AppHandle,
+    window: Window,
+) -> Result<IpcReply<SkinPresetListReply>, ()> {
     crate::ipc::blocking(app, move |app| {
         skin_preset_list_blocking(window, app.state::<AppContext>())
     })
     .await
 }
 
-fn skin_preset_list_blocking(window: Window, ctx: State<'_, AppContext>) -> Value {
-    guard!(window, "skin-preset-list");
+fn skin_preset_list_blocking(
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> IpcReply<SkinPresetListReply> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-preset-list") {
+        return IpcReply::Failed(denied);
+    }
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let (preset, json, image) = ctx.with(|c| {
@@ -667,16 +796,16 @@ fn skin_preset_list_blocking(window: Window, ctx: State<'_, AppContext>) -> Valu
         &image,
         crate::logging::now_ms(),
     ) {
-        Ok(index) => preset_reply(&index),
-        Err(e) => skin_error_reply("读取预设", &e),
+        Ok(index) => IpcReply::Data(preset_list_reply(index)),
+        Err(e) => IpcReply::Failed(skin_error_reply("读取预设", &e)),
     }
 }
 
 /// `skin-preset-*` 的统一出口（TD-12）：任何 [`crate::skin_presets::SkinPresetError`]
 /// 都回错误码 `write`（前端依赖），原因只进日志。
-fn skin_error_reply(action: &str, e: &crate::skin_presets::SkinPresetError) -> Value {
+fn skin_error_reply(action: &str, e: &crate::skin_presets::SkinPresetError) -> IpcResult {
     tracing::warn!("[skin] {action}失败：{e}");
-    reply::write()
+    IpcResult::failure("write")
 }
 
 #[tauri::command]
@@ -684,7 +813,7 @@ pub async fn skin_preset_save(
     app: AppHandle,
     window: Window,
     payload: Option<Value>,
-) -> Result<Value, ()> {
+) -> Result<IpcReply<SkinPresetSelectionReply>, ()> {
     crate::ipc::blocking(app, move |app| {
         skin_preset_save_blocking(window, app.state::<AppContext>(), payload)
     })
@@ -695,12 +824,14 @@ fn skin_preset_save_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     payload: Option<Value>,
-) -> Value {
-    guard!(window, "skin-preset-save");
+) -> IpcReply<SkinPresetSelectionReply> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-preset-save") {
+        return IpcReply::Failed(denied);
+    }
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let Some(parsed) = validate::parse_user_skin_save_payload(payload.as_ref()) else {
-        return reply::invalid();
+        return IpcReply::failed("invalid");
     };
     let id = parsed.get("id").and_then(Value::as_str);
     let name = parsed["name"].as_str().unwrap_or("");
@@ -714,8 +845,8 @@ fn skin_preset_save_blocking(
         image,
         crate::logging::now_ms(),
     ) {
-        Ok(selection) => preset_reply(&selection),
-        Err(e) => skin_error_reply("保存预设", &e),
+        Ok(selection) => IpcReply::Data(preset_selection_reply(selection)),
+        Err(e) => IpcReply::Failed(skin_error_reply("保存预设", &e)),
     }
 }
 
@@ -724,7 +855,7 @@ pub async fn skin_preset_rename(
     app: AppHandle,
     window: Window,
     payload: Option<Value>,
-) -> Result<Value, ()> {
+) -> Result<IpcReply<SkinPresetRenameReply>, ()> {
     crate::ipc::blocking(app, move |app| {
         skin_preset_rename_blocking(window, app.state::<AppContext>(), payload)
     })
@@ -735,12 +866,14 @@ fn skin_preset_rename_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     payload: Option<Value>,
-) -> Value {
-    guard!(window, "skin-preset-rename");
+) -> IpcReply<SkinPresetRenameReply> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-preset-rename") {
+        return IpcReply::Failed(denied);
+    }
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let Some(parsed) = validate::parse_user_skin_rename_payload(payload.as_ref()) else {
-        return reply::invalid();
+        return IpcReply::failed("invalid");
     };
     match crate::skin_presets::rename(
         &ctx.paths().user_data,
@@ -748,8 +881,8 @@ fn skin_preset_rename_blocking(
         parsed["name"].as_str().unwrap_or(""),
         crate::logging::now_ms(),
     ) {
-        Ok(preset) => json!({ "ok": true, "preset": preset }),
-        Err(e) => skin_error_reply("重命名预设", &e),
+        Ok(preset) => IpcReply::Data(SkinPresetRenameReply::of(preset)),
+        Err(e) => IpcReply::Failed(skin_error_reply("重命名预设", &e)),
     }
 }
 
@@ -758,7 +891,7 @@ pub async fn skin_preset_select(
     app: AppHandle,
     window: Window,
     id: Option<Value>,
-) -> Result<Value, ()> {
+) -> Result<IpcReply<SkinPresetSelectionReply>, ()> {
     crate::ipc::blocking(app, move |app| {
         skin_preset_select_blocking(app.clone(), window, app.state::<AppContext>(), id)
     })
@@ -770,28 +903,30 @@ fn skin_preset_select_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     id: Option<Value>,
-) -> Value {
-    // IR-D-17：先认领 invoke 到达序（被 guard 拒掉的也认领）
+) -> IpcReply<SkinPresetSelectionReply> {
+    // IR-D-17：先认领 invoke 到达序（被 ACL 拒掉的也认领）
     let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
         SKIN_PRESET_SELECT_COMMAND,
         window.label(),
         id.as_ref(),
     ));
-    guard!(window, "skin-preset-select");
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-preset-select") {
+        return IpcReply::Failed(denied);
+    }
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let Some(id) = validate::parse_user_skin_id(id.as_ref()) else {
-        return reply::invalid();
+        return IpcReply::failed("invalid");
     };
     match crate::skin_presets::read(&ctx.paths().user_data, &id) {
         Ok(selection) => {
             if select_preset_settings(&ctx, &id, &selection, seq).is_err() {
-                return reply::write();
+                return IpcReply::failed("write");
             }
             crate::app::broadcast(&app);
-            preset_reply(&selection)
+            IpcReply::Data(preset_selection_reply(selection))
         }
-        Err(e) => skin_error_reply("选择预设", &e),
+        Err(e) => IpcReply::Failed(skin_error_reply("选择预设", &e)),
     }
 }
 
@@ -800,7 +935,7 @@ pub async fn skin_preset_delete(
     app: AppHandle,
     window: Window,
     id: Option<Value>,
-) -> Result<Value, ()> {
+) -> Result<IpcResult, ()> {
     crate::ipc::blocking(app, move |app| {
         skin_preset_delete_blocking(app.clone(), window, app.state::<AppContext>(), id)
     })
@@ -812,18 +947,20 @@ fn skin_preset_delete_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     id: Option<Value>,
-) -> Value {
-    // IR-D-17：先认领 invoke 到达序（被 guard 拒掉的也认领）；复位与回滚两次写都用这个号
+) -> IpcResult {
+    // IR-D-17：先认领 invoke 到达序（被 ACL 拒掉的也认领）；复位与回滚两次写都用这个号
     let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
         SKIN_PRESET_DELETE_COMMAND,
         window.label(),
         id.as_ref(),
     ));
-    guard!(window, "skin-preset-delete");
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-preset-delete") {
+        return denied;
+    }
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let Some(id) = validate::parse_user_skin_id(id.as_ref()) else {
-        return reply::invalid();
+        return IpcResult::failure("invalid");
     };
     let selected = ctx.with(|c| c.settings.text("skinPreset") == format!("custom:{id}"));
     let previous = selected.then(|| {
@@ -847,7 +984,7 @@ fn skin_preset_delete_blocking(
             ("skinBgMode".to_string(), Value::from("color")),
         ]);
         if ctx.write_settings_ordered(&mut patch, seq, false).is_err() {
-            return reply::write();
+            return IpcResult::failure("write");
         }
     }
     if let Err(e) =
@@ -867,7 +1004,7 @@ fn skin_preset_delete_blocking(
         return skin_error_reply("删除预设", &e);
     }
     crate::app::broadcast(&app);
-    reply::ok_flag(true)
+    IpcResult::flag(true)
 }
 
 #[cfg(test)]
@@ -897,23 +1034,17 @@ mod tests {
             std::path::PathBuf::from("/tmp/locales"),
         );
         let info = super::about_info(&paths, "");
-        assert_eq!(
-            info["version"],
-            serde_json::json!(env!("CARGO_PKG_VERSION"))
-        );
-        assert!(!info["commit"].as_str().unwrap_or("").is_empty());
-        let date = info["buildDate"].as_str().unwrap_or("");
+        assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
+        assert!(!info.commit.is_empty());
+        let date = info.build_date.as_str();
         assert_eq!(date.len(), 10, "构建日期应是 YYYY-MM-DD：{date}");
-        assert_eq!(info["dataDir"], serde_json::json!("/tmp/hm-data"));
-        assert!(info["logsDir"]
-            .as_str()
-            .unwrap_or("")
-            .starts_with("/tmp/hm-data"));
-        assert_eq!(info["licensesDir"], serde_json::json!("/tmp"));
-        assert_eq!(info["updateRepo"], serde_json::json!(""));
+        assert_eq!(info.data_dir, "/tmp/hm-data");
+        assert!(info.logs_dir.starts_with("/tmp/hm-data"));
+        assert_eq!(info.licenses_dir, "/tmp");
+        assert_eq!(info.update_repo, "");
         assert_eq!(
-            super::about_info(&paths, "owner/repo")["updateRepo"],
-            serde_json::json!("owner/repo")
+            super::about_info(&paths, "owner/repo").update_repo,
+            "owner/repo"
         );
         // open-app-dir 只认白名单三种（IR-G3-04 新增 licenses：locales 的父目录，
         // LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 与 locales/ 装在同一个资源根）
@@ -933,7 +1064,7 @@ mod tests {
     fn skin_errors_reply_write_code() {
         let out =
             super::skin_error_reply("保存预设", &crate::skin_presets::SkinPresetError::NotFound);
-        assert_eq!(out, serde_json::json!({ "ok": false, "error": "write" }));
+        assert_eq!(wire(&out), r#"{"ok":false,"error":"write"}"#);
     }
 
     /// 对话框的 `add_filter` 只是默认筛选项，用户仍能手打任意文件名，扩展名闸不能省。
@@ -960,6 +1091,334 @@ mod tests {
                 .as_str()
                 .is_some_and(|s| !s.starts_with("shell:") && !s.starts_with("opener:"))),
             "主窗 capability 不应下发 shell / opener 权限（Rust 侧直接调用插件）"
+        );
+    }
+
+    /* ── WASM 批 0 ①（w0-typed-b）：类型化回包与改造前手拼的 JSON 逐字节对拍 ── */
+
+    use crate::ipc::reply;
+    use hm_core::ipc::{
+        IpcOpenResult, IpcReply, IpcResult, IpcSavedPath, PickHsInstallDirReply,
+        RotateHttpOverlayTokenReply, SkinPickImageReply, SkinPresetRenameReply,
+    };
+    use serde_json::{json, Value};
+
+    /// 线上字节（Tauri 回包即 `serde_json::to_string` 的结果）。
+    fn wire<T: serde::Serialize>(x: &T) -> String {
+        serde_json::to_string(x).expect("序列化")
+    }
+
+    /// 新回包与旧写法逐字节相同，且能按新类型读回成同一个值（往返）。
+    fn same_wire<T>(typed: &T, old: &Value)
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+    {
+        let bytes = wire(typed);
+        assert_eq!(bytes, wire(old));
+        let back: T = serde_json::from_str(&bytes).expect("读回");
+        assert_eq!(&back, typed, "{bytes}");
+    }
+
+    /// `overlay-set-ignore`（成功 `null`）与 `get-http-overlay-url`（裸 `string | null`）。
+    #[test]
+    fn bare_replies_match_the_hand_built_json() {
+        same_wire(&IpcReply::<()>::Data(()), &Value::Null);
+        same_wire(&IpcReply::<()>::failed("forbidden"), &reply::forbidden());
+        let url = "http://127.0.0.1:9700/?token=0123456789abcdef";
+        same_wire(&IpcReply::Data(Some(url.to_string())), &Value::from(url));
+        same_wire(&IpcReply::<Option<String>>::Data(None), &Value::Null);
+        same_wire(
+            &IpcReply::<Option<String>>::failed("forbidden"),
+            &reply::forbidden(),
+        );
+    }
+
+    /// `open-logs-dir` / `open-backups-dir` / `open-app-dir`：三态 + 入参非法 + 越权。
+    #[test]
+    fn open_dir_replies_match_the_hand_built_json() {
+        same_wire(&reply::open_dir_result(true, None), &json!({ "ok": true }));
+        same_wire(
+            &reply::open_dir_result(false, None),
+            &json!({ "ok": false }),
+        );
+        same_wire(
+            &reply::open_dir_result(false, Some("unavailable")),
+            &json!({ "ok": false, "error": "unavailable" }),
+        );
+        same_wire::<IpcOpenResult>(
+            &super::open_failed(IpcResult::failure("invalid")),
+            &reply::invalid(),
+        );
+        same_wire::<IpcOpenResult>(
+            &super::open_failed(IpcResult::failure("forbidden")),
+            &reply::forbidden(),
+        );
+    }
+
+    /// `recheck-log-config`：`error` / `path` 没有时写 `null`，字段序 `ok`、`error`、`changed`、`path`、`config`。
+    #[test]
+    fn recheck_log_config_replies_match_the_hand_built_json() {
+        let config = crate::log_config::required_log_config_text();
+        for (changed, error, path) in [
+            (false, None, None),
+            (
+                true,
+                Some("denied".to_string()),
+                Some(crate::log_config::log_config_path(
+                    "C:\\Users\\u\\AppData\\Local",
+                )),
+            ),
+        ] {
+            let old = json!({
+                "ok": true,
+                "error": error,
+                "changed": changed,
+                "path": path,
+                "config": config,
+            });
+            same_wire(
+                &IpcReply::Data(super::recheck_reply(changed, error, path)),
+                &old,
+            );
+        }
+        same_wire(
+            &IpcReply::<hm_core::ipc::RecheckLogConfigReply>::failed("forbidden"),
+            &reply::forbidden(),
+        );
+    }
+
+    /// `pick-hs-install-dir`：取消 / 不合格（带原始路径）/ 写设置失败 / 越权 / 成功（带写入的目录）。
+    #[test]
+    fn pick_hs_install_dir_replies_match_the_hand_built_json() {
+        let raw = "D:\\Games\\Hearthstone\\Hearthstone.exe";
+        let dir = "D:\\Games\\Hearthstone";
+        same_wire(
+            &PickHsInstallDirReply::failed("cancel", None),
+            &json!({ "ok": false, "error": "cancel" }),
+        );
+        for reject in [
+            crate::hs_path::HsPathReject::Shape,
+            crate::hs_path::HsPathReject::Missing,
+            crate::hs_path::HsPathReject::NotHearthstone,
+        ] {
+            same_wire(
+                &PickHsInstallDirReply::failed(reject.code(), Some(raw.to_string())),
+                &json!({ "ok": false, "error": reject.code(), "path": raw }),
+            );
+        }
+        same_wire(
+            &PickHsInstallDirReply::failed("shape", Some(raw.to_string())),
+            &json!({ "ok": false, "error": "shape", "path": raw }),
+        );
+        same_wire(
+            &PickHsInstallDirReply::failed("write", None),
+            &reply::write(),
+        );
+        same_wire(
+            &PickHsInstallDirReply::from(IpcResult::failure("forbidden")),
+            &reply::forbidden(),
+        );
+        same_wire(
+            &PickHsInstallDirReply::picked(dir.to_string()),
+            &json!({ "ok": true, "error": null, "path": dir }),
+        );
+    }
+
+    /// `get-about-info`：与改造前的 `json!` 逐字节相同（发布源配置 / 未配置两种）。
+    #[test]
+    fn about_info_replies_match_the_hand_built_json() {
+        let paths = crate::context::AppPaths::from_user_data(
+            std::path::PathBuf::from("/tmp/hm-data"),
+            std::path::PathBuf::from("/tmp/locales"),
+        );
+        for update_repo in ["", "owner/repo", "not a repo"] {
+            let old = json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "commit": super::BUILD_COMMIT,
+                "buildDate": super::BUILD_DATE,
+                "dataDir": paths.user_data.to_string_lossy(),
+                "logsDir": paths.logs.to_string_lossy(),
+                "licensesDir": paths
+                    .locales
+                    .parent()
+                    .map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
+                "updateRepo": if crate::update::update_source_configured(update_repo) { update_repo } else { "" },
+            });
+            same_wire(
+                &IpcReply::Data(super::about_info(&paths, update_repo)),
+                &old,
+            );
+        }
+        same_wire(
+            &IpcReply::<hm_core::ipc::AboutInfo>::failed("forbidden"),
+            &reply::forbidden(),
+        );
+    }
+
+    /// `rotate-http-overlay-token`：成功 `url` 恒写出（服务未监听时 `null`）；失败是信封（不带 `url`）。
+    #[test]
+    fn rotate_token_replies_match_the_hand_built_json() {
+        let url = Some("http://127.0.0.1:9700/?token=fedcba9876543210".to_string());
+        same_wire(
+            &super::rotate_reply(Ok(url.clone())),
+            &json!({ "ok": true, "url": url, "error": null }),
+        );
+        let none: Option<String> = None;
+        same_wire(
+            &super::rotate_reply(Ok(None)),
+            &json!({ "ok": true, "url": none, "error": null }),
+        );
+        // 失败信封只核写出：`RotateHttpOverlayTokenReply` 除 `ok` 外全是 Option，读回会先落到 Data（见契约文档）
+        for code in ["unavailable", "write"] {
+            assert_eq!(
+                wire(&super::rotate_reply(Err(code))),
+                wire(&reply::err(code))
+            );
+        }
+        assert_eq!(
+            wire(&IpcReply::<RotateHttpOverlayTokenReply>::failed(
+                "forbidden"
+            )),
+            wire(&reply::forbidden())
+        );
+    }
+
+    /// `skin-pick-image` / `skin-remove-image` / `skin-export` / `skin-preset-delete` 的各出口。
+    #[test]
+    fn skin_file_replies_match_the_hand_built_json() {
+        let url = "file:///C:/Users/u/AppData/Roaming/HearthMate/skins/current/bg-1a2b.png";
+        same_wire(
+            &IpcReply::Data(SkinPickImageReply {
+                ok: true,
+                url: url.to_string(),
+            }),
+            &json!({ "ok": true, "url": url }),
+        );
+        same_wire(
+            &IpcReply::<SkinPickImageReply>::failed("cancel"),
+            &reply::canceled(),
+        );
+        for code in ["badExt", "empty", "tooBig"] {
+            same_wire(
+                &IpcReply::<SkinPickImageReply>::failed(code),
+                &reply::err(code),
+            );
+        }
+        same_wire(
+            &IpcReply::<SkinPickImageReply>::failed("write"),
+            &reply::write(),
+        );
+        // skin-remove-image / skin-preset-delete：成功 ok_flag(true)，失败 write / invalid
+        same_wire(&IpcResult::flag(true), &reply::ok_flag(true));
+        same_wire(&IpcResult::failure("write"), &reply::write());
+        same_wire(&IpcResult::failure("invalid"), &reply::invalid());
+        // skin-export：成功 saved_path；取消 / 入参非法 / 越权 / 写盘失败（错误码经 caught_error）
+        let path = std::path::Path::new("/tmp/hm-skin.json");
+        same_wire(
+            &super::skin_export_reply(path, Ok(())),
+            &reply::saved_path(&path.to_string_lossy()),
+        );
+        for code in ["cancel", "invalid", "forbidden"] {
+            same_wire::<IpcSavedPath>(
+                &super::saved_path_failed(IpcResult::failure(code)),
+                &reply::err(code),
+            );
+        }
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let old = reply::err(&reply::caught_error(&denied, "write"));
+        same_wire(&super::skin_export_reply(path, Err(denied)), &old);
+        let leaky = std::io::Error::other("failed to write /home/u/secret/path.json");
+        let old = reply::err(&reply::caught_error(&leaky, "write"));
+        same_wire(&super::skin_export_reply(path, Err(leaky)), &old);
+    }
+
+    /// `skin-import` 走真实读盘段：成功带原文；扩展名 / 体积 / 非对象都是 `baddata`；读不到回 errno 码。
+    #[test]
+    fn skin_import_replies_match_the_hand_built_json() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ok_path = dir.path().join("night.hmskin.json");
+        let text = "{\n  \"schemaVersion\": 1,\n  \"name\": \"夜\"\n}";
+        std::fs::write(&ok_path, text).expect("写样本");
+        same_wire(
+            &super::skin_read_import(&ok_path),
+            &json!({ "ok": true, "error": null, "json": text }),
+        );
+        let array = dir.path().join("array.json");
+        std::fs::write(&array, "[1, 2]").expect("写样本");
+        same_wire(&super::skin_read_import(&array), &reply::bad_data());
+        let broken = dir.path().join("broken.json");
+        std::fs::write(&broken, "{ not json").expect("写样本");
+        same_wire(&super::skin_read_import(&broken), &reply::bad_data());
+        let txt = dir.path().join("skin.txt");
+        std::fs::write(&txt, "{}").expect("写样本");
+        same_wire(&super::skin_read_import(&txt), &reply::bad_data());
+        let big = dir.path().join("big.json");
+        let huge = format!("{{\"pad\": \"{}\"}}", "x".repeat(70 * 1024));
+        std::fs::write(&big, huge).expect("写样本");
+        same_wire(&super::skin_read_import(&big), &reply::bad_data());
+        let missing = dir.path().join("missing.json");
+        same_wire(&super::skin_read_import(&missing), &reply::err("notfound"));
+    }
+
+    /// `skin-preset-list` / `-save` / `-select` / `-rename`：与改造前「先序列化再追加 `ok`」的写法逐字节相同。
+    #[test]
+    fn skin_preset_replies_match_the_hand_built_json() {
+        /// 改造前的 `preset_reply`（原样照抄，只在这里做对拍）。
+        fn old_preset_reply<T: serde::Serialize>(value: &T) -> Value {
+            let mut out = serde_json::to_value(value)
+                .ok()
+                .and_then(|v| v.as_object().cloned())
+                .unwrap_or_default();
+            out.insert("ok".to_string(), Value::Bool(true));
+            Value::Object(out)
+        }
+        let preset = crate::skin_presets::UserSkinPreset {
+            id: "a1b2c3".into(),
+            name: "夜间".into(),
+            created_at: 1_700_000_000_000,
+            updated_at: 1_700_000_100_000,
+        };
+        let index = crate::skin_presets::UserSkinIndex {
+            schema_version: 1,
+            presets: vec![preset.clone()],
+        };
+        same_wire(
+            &IpcReply::Data(super::preset_list_reply(index.clone())),
+            &old_preset_reply(&index),
+        );
+        let empty = crate::skin_presets::UserSkinIndex {
+            schema_version: 1,
+            presets: Vec::new(),
+        };
+        same_wire(
+            &IpcReply::Data(super::preset_list_reply(empty.clone())),
+            &old_preset_reply(&empty),
+        );
+        for image in ["", "file:///C:/Users/u/skins/a1b2c3/bg.png"] {
+            let selection = crate::skin_presets::UserSkinSelection {
+                preset: preset.clone(),
+                json: "{\n  \"schemaVersion\": 1\n}".into(),
+                image: image.into(),
+            };
+            same_wire(
+                &IpcReply::Data(super::preset_selection_reply(selection.clone())),
+                &old_preset_reply(&selection),
+            );
+        }
+        same_wire(
+            &IpcReply::Data(SkinPresetRenameReply::of(preset.clone())),
+            &json!({ "ok": true, "preset": preset }),
+        );
+        same_wire(
+            &IpcReply::<SkinPresetRenameReply>::Failed(super::skin_error_reply(
+                "重命名预设",
+                &crate::skin_presets::SkinPresetError::NotFound,
+            )),
+            &reply::write(),
+        );
+        same_wire(
+            &IpcReply::<SkinPresetRenameReply>::failed("invalid"),
+            &reply::invalid(),
         );
     }
 }

@@ -44,14 +44,9 @@ const JSON_MAX_BYTES: usize = 64 * 1024;
 /// 底图体积上限（TS `SKIN_IMAGE_MAX_BYTES`）：「选底图」与「存预设」同一口径（E1-08）。
 pub const SKIN_IMAGE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UserSkinPreset {
-    pub id: String,
-    pub name: String,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
+/// 预设索引条目：定义在契约里（`hm_contract::ipc::UserSkinPreset`，`skin-preset-*` 回包直接带它；
+/// WASM 批 0 ① w0-typed-b 移入），这里保留旧路径。serde 口径未变，盘上 `index.json` 照旧读写。
+pub use hm_core::ipc::UserSkinPreset;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

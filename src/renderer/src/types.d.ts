@@ -44,8 +44,7 @@ type CounterSideModes = import('../../shared/contract/index.js').CounterSideMode
 type CounterModes = import('../../shared/counters.js').CounterModes;
 
 type AppSettings = import('../../shared/contract/index.js').AppSettings;
-type UserSkinPreset = import('../../shared/skin.js').UserSkinPreset;
-type UserSkinPresetSelection = import('../../shared/skin.js').UserSkinPresetSelection;
+type UserSkinPreset = import('../../shared/contract/index.js').UserSkinPreset;
 
 type SecretCardVM = import('../../shared/contract/index.js').SecretCardVM;
 
@@ -157,6 +156,21 @@ type ClearMatchesReply = import('../../shared/contract/index.js').ClearMatchesRe
 type DiagnosticsExportReply = import('../../shared/contract/index.js').DiagnosticsExportReply;
 type MatchReplayReply = import('../../shared/contract/index.js').MatchReplayReply;
 type MetaDecksReply = import('../../shared/contract/index.js').MetaDecksReply;
+/* ---- WASM 批 0 ①（w0-typed-b）：壳 / 设置 / 皮肤命令的回包（此前这里手写内联形状，现由 Rust `hm_core::ipc` 生成） ---- */
+type AboutInfo = import('../../shared/contract/index.js').AboutInfo;
+type RecheckLogConfigReply = import('../../shared/contract/index.js').RecheckLogConfigReply;
+type PickHsInstallDirReply = import('../../shared/contract/index.js').PickHsInstallDirReply;
+type RotateTokenReply = import('../../shared/contract/index.js').RotateHttpOverlayTokenReply;
+type SkinPickImageReply = import('../../shared/contract/index.js').SkinPickImageReply;
+type SkinImportReply = import('../../shared/contract/index.js').SkinImportReply;
+type SkinPresetListReply = import('../../shared/contract/index.js').SkinPresetListReply;
+type SkinPresetSelectionReply = import('../../shared/contract/index.js').SkinPresetSelectionReply;
+type SkinPresetRenameReply = import('../../shared/contract/index.js').SkinPresetRenameReply;
+/**
+ * 失败信封（Rust `IpcReply::Failed`，即 `IpcResult` 的失败形）：成功形状的 `ok` 在生成物里是字面量 `true`，
+ * 渲染层按 `ok` 在「成功形状 | IpcFailure」之间收窄。
+ */
+type IpcFailure = { ok: false; error: string };
 
 /* ---- WP-4A（PR-02 / PR-01）：对阵矩阵与应用内刷新原型库（IR2-C-05 起由 Rust 契约 `hm_core::ipc` 生成） ---- */
 type ArchetypeLibraryVM = import('../../shared/contract/index.js').ArchetypeLibraryInfo;
@@ -186,7 +200,7 @@ interface MainApi {
    * 渲染层异常落主进程日志（EN-07，`renderer-log`）：所有窗口可用，主进程按条数 / 秒限流，
    * 超额只计数（`dropped`）不落盘。只用于诊断，调用方不关心返回值。
    */
-  rendererLog(level: 'error' | 'warn', message: string): Promise<unknown>;
+  rendererLog(level: 'error' | 'warn', message: string): Promise<IpcResult>;
   /** 订阅状态推送；返回 unsubscribe（与 `tauri/api.ts` 实现一致，现有调用可忽略返回值） */
   onState(cb: (s: AppState) => void): () => void;
   setLang(lang: string): Promise<IpcApplied>;
@@ -322,20 +336,14 @@ interface MainApi {
    * 当场探一次炉石进程并重跑 log.config 自检；`changed` 为真表示炉石仍需重启（进程创建早于写入，
    * F2-01）。`config` 是所需的最小配置全文、`path` 是 log.config 路径（写入失败时「复制配置」用）。
    */
-  recheckLogConfig(): Promise<{
-    ok: boolean;
-    changed?: boolean;
-    error?: string | null;
-    path?: string | null;
-    config?: string;
-  }>;
+  recheckLogConfig(): Promise<RecheckLogConfigReply>;
   /**
    * 设置页「浏览…」选炉石安装目录（F2-05）：主进程弹目录选择并校验；合格即写 hsPath。
    * 失败 `error` 为 `cancel` / `shape` / `missing` / `notHs`（附选中的 `path`）/ 写入失败码。
    */
-  pickHsInstallDir(): Promise<{ ok: boolean; error?: string | null; path?: string }>;
+  pickHsInstallDir(): Promise<PickHsInstallDirReply>;
   /** 「关于」页（F2-14）：版本 / 构建提交与日期 / 数据与应用日志目录 / 发布源（未配置为空串） */
-  getAboutInfo(): Promise<import('./ui/about.js').AboutInfo>;
+  getAboutInfo(): Promise<AboutInfo>;
   /** 「关于」页打开数据目录或应用日志目录（白名单两种） */
   openAppDir(kind: 'data' | 'logs' | 'licenses'): Promise<IpcOpenResult>;
   /** WP-4A（PR-02）：「对手原型 × 我的卡组」对阵矩阵；入参同 getMatchSummary */
@@ -376,7 +384,7 @@ interface MainApi {
   getMetaDecks(format: 'standard' | 'wild'): Promise<MetaDecksReply | { ok: false; error: string }>;
   /** OBS 浏览器源地址；服务未就绪/启动失败时为 null（仅主窗桥暴露） */
   getHttpOverlayUrl(): Promise<string | null>;
-  rotateHttpOverlayToken(): Promise<{ ok: boolean; url?: string | null; error?: string | null }>;
+  rotateHttpOverlayToken(): Promise<RotateTokenReply | IpcFailure>;
   getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
   /** 剪贴板检测到卡组码时回调；返回 unsubscribe（与 `tauri/api.ts` 实现一致） */
   onClipboardDeck(cb: (code: string) => void): () => void;
@@ -384,30 +392,23 @@ interface MainApi {
   onMainHiddenToTray(cb: () => void): () => void;
   /* ---- 皮肤文件面（FINAL-SPEC v1.1 §7.1-3 / §7.4，主窗独占） ---- */
   /** 选底图 → 主进程复制进 userData/skins/current/ 并提交设置后回 file:// */
-  skinPickImage(): Promise<{ ok: true; url: string } | { ok: false; error: string }>;
+  skinPickImage(): Promise<SkinPickImageReply | IpcFailure>;
   skinRemoveImage(): Promise<IpcResult>;
-  skinExport(payload: {
-    name: string;
-    json: string;
-  }): Promise<{ ok: true; path: string } | { ok: false; error: string }>;
-  skinImport(): Promise<{ ok: true; json: string } | { ok: false; error: string }>;
-  skinPresetList(): Promise<
-    { ok: true; schemaVersion: 1; presets: UserSkinPreset[] } | { ok: false; error: string }
-  >;
+  skinExport(payload: { name: string; json: string }): Promise<IpcSavedPath>;
+  skinImport(): Promise<SkinImportReply | IpcFailure>;
+  skinPresetList(): Promise<SkinPresetListReply | IpcFailure>;
   skinPresetSave(payload: {
     id?: string;
     name: string;
     json: string;
     image?: string;
-  }): Promise<({ ok: true } & UserSkinPresetSelection) | { ok: false; error: string }>;
+  }): Promise<SkinPresetSelectionReply | IpcFailure>;
   skinPresetRename(payload: {
     id: string;
     name: string;
-  }): Promise<{ ok: true; preset: UserSkinPreset } | { ok: false; error: string }>;
+  }): Promise<SkinPresetRenameReply | IpcFailure>;
   skinPresetDelete(id: string): Promise<IpcResult>;
-  skinPresetSelect(
-    id: string,
-  ): Promise<({ ok: true } & UserSkinPresetSelection) | { ok: false; error: string }>;
+  skinPresetSelect(id: string): Promise<SkinPresetSelectionReply | IpcFailure>;
   /** 悬浮层「更多设置…」深链：跳页签并高亮目标行（§6.1 工具 1 / §4.3 深链高亮） */
   onFocusMain(cb: (target: { tab: string; anchor?: string }) => void): () => void;
   /** 悬浮层锁定穿透后的次要提示（§6.1 工具 3）：只收状态 + i18n 键 */
@@ -426,7 +427,7 @@ interface OverlayApi {
    * 渲染层异常落主进程日志（EN-07，`renderer-log`）：所有窗口可用，主进程按条数 / 秒限流，
    * 超额只计数（`dropped`）不落盘。只用于诊断，调用方不关心返回值。
    */
-  rendererLog(level: 'error' | 'warn', message: string): Promise<unknown>;
+  rendererLog(level: 'error' | 'warn', message: string): Promise<IpcResult>;
   /** 订阅状态推送；返回 unsubscribe（与 `tauri/api.ts` 实现一致，现有调用可忽略返回值） */
   onState(cb: (s: AppState) => void): () => void;
   /**
@@ -438,11 +439,11 @@ interface OverlayApi {
   setSetting(patch: Partial<AppSettings>): Promise<IpcApplied | undefined>;
   overlaySetIgnore(ignore: boolean): Promise<void>;
   /** 「更多设置…」退化路径：把主窗拉到前台并跳到目标设置行 */
-  focusMain(tab: string, anchor?: string): Promise<{ ok: boolean; error?: string | null }>;
+  focusMain(tab: string, anchor?: string): Promise<IpcResult>;
   /** 教练提示已展示一次：悬浮层不直写 overlayHintsSeen，由主进程自增（上限 9） */
-  overlayHintShown(): Promise<{ ok: boolean; error?: string | null }>;
+  overlayHintShown(): Promise<IpcResult>;
   /** 锁定穿透后在主窗补一条 toast（用户此刻在游戏里，主窗在后台） */
-  notifyMain(kind: string, key: string): Promise<{ ok: boolean; error?: string | null }>;
+  notifyMain(kind: string, key: string): Promise<IpcResult>;
   getCardDetails(cardId: string, premium?: number): Promise<CardDetailVM>;
   toggleSecret(cardId: string): Promise<void>;
   /**

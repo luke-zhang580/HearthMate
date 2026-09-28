@@ -616,3 +616,111 @@ ok: true,
  * 恒 `null`（恒写出：渲染层按键存在判定）
  */
 error: null, data: MetaDecksVM, };
+
+export type AboutInfo = { version: string, 
+/**
+ * 构建期注入的提交号；拿不到 git 时为 `unknown`
+ */
+commit: string, 
+/**
+ * 构建日期（UTC，`YYYY-MM-DD`）
+ */
+buildDate: string, dataDir: string, logsDir: string, 
+/**
+ * LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 所在目录（IR-G3-04）；解析不出时为空串
+ */
+licensesDir: string, 
+/**
+ * 形状合法（`owner/repo`）的发布源；未配置为空串（D3）
+ */
+updateRepo: string, };
+
+export type RecheckLogConfigReply = { 
+/**
+ * 恒 `true`
+ */
+ok: true, 
+/**
+ * log.config 写入失败的原因；没有时 `null`（恒写出）
+ */
+error: string | null, 
+/**
+ * 炉石仍需重启（进程创建早于写入）
+ */
+changed: boolean, 
+/**
+ * log.config 的路径；取不到 `%LOCALAPPDATA%` 时 `null`（恒写出）
+ */
+path: string | null, 
+/**
+ * 所需的最小配置全文（写入失败时「复制配置」给玩家手动粘贴）
+ */
+config: string, };
+
+export type PickHsInstallDirReply = { ok: boolean, 
+/**
+ * 失败原因码；成功时 `null`（恒写出）
+ */
+error: string | null, 
+/**
+ * 成功时是写进设置的目录；不合格时是选中的原始路径；其余缺省
+ */
+path?: string, };
+
+export type RotateHttpOverlayTokenReply = { 
+/**
+ * 恒 `true`
+ */
+ok: true, 
+/**
+ * 换 token 之后的完整地址；服务尚未监听时 `null`（恒写出）
+ */
+url: string | null, 
+/**
+ * 恒 `null`（恒写出）
+ */
+error: null, };
+
+export type SkinPickImageReply = { 
+/**
+ * 恒 `true`
+ */
+ok: true, url: string, };
+
+export type SkinImportReply = { 
+/**
+ * 恒 `true`
+ */
+ok: true, 
+/**
+ * 恒 `null`（恒写出）
+ */
+error: null, json: string, };
+
+export type UserSkinPreset = { id: string, name: string, createdAt: number, updatedAt: number, };
+
+export type SkinPresetListReply = { schemaVersion: number, presets: Array<UserSkinPreset>, 
+/**
+ * 恒 `true`
+ */
+ok: true, };
+
+export type SkinPresetSelectionReply = { preset: UserSkinPreset, 
+/**
+ * 槽内的皮肤 JSON
+ */
+json: string, 
+/**
+ * 槽内底图的渲染层 URL；无底图时为空串
+ */
+image: string, 
+/**
+ * 恒 `true`
+ */
+ok: true, };
+
+export type SkinPresetRenameReply = { 
+/**
+ * 恒 `true`
+ */
+ok: true, preset: UserSkinPreset, };

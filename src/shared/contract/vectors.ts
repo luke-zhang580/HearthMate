@@ -1090,6 +1090,7 @@ export const CONTRACT_VECTORS = {
     ]
   ],
   "contractTypeNames": [
+    "AboutInfo",
     "AffectKind",
     "AppSettings",
     "AppState",
@@ -1282,11 +1283,13 @@ export const CONTRACT_VECTORS = {
     "OverlaySize",
     "OwnHandCardVM",
     "PendingMatchWritesVM",
+    "PickHsInstallDirReply",
     "PoolSource",
     "PossibleCardVM",
     "ProxyMode",
     "RankDetail",
     "RankMedal",
+    "RecheckLogConfigReply",
     "ReplayBgVM",
     "ReplayCardVM",
     "ReplaySideVM",
@@ -1294,6 +1297,7 @@ export const CONTRACT_VECTORS = {
     "RestoreDataReply",
     "RestoreNoticeKind",
     "RestoreNoticeVM",
+    "RotateHttpOverlayTokenReply",
     "SavedDeck",
     "SearchCardRow",
     "SearchCardsReply",
@@ -1306,6 +1310,11 @@ export const CONTRACT_VECTORS = {
     "SkinBgFit",
     "SkinBgMode",
     "SkinClassScheme",
+    "SkinImportReply",
+    "SkinPickImageReply",
+    "SkinPresetListReply",
+    "SkinPresetRenameReply",
+    "SkinPresetSelectionReply",
     "SkinSemanticScheme",
     "SpecialCounterId",
     "SpellSchoolCountVM",
@@ -1318,6 +1327,7 @@ export const CONTRACT_VECTORS = {
     "TrackedMechanic",
     "UiMode",
     "UnknownCoreCard",
-    "UnsupportedMode"
+    "UnsupportedMode",
+    "UserSkinPreset"
   ]
 };

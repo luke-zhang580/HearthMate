@@ -46,13 +46,15 @@ pub fn err(code: &str) -> Value {
 }
 
 /// 设置已落盘，但部分副作用未生效（A05）。空列表与 [`ok`] 同形，避免调用方误判失败。
+///
+/// WASM 批 0 ①（w0-typed-b）起直接回契约类型：`set-lang` / `set-setting` 的回包是 `IpcApplied` 本身。
 #[must_use]
-pub fn ok_applied(failed: &[String]) -> Value {
-    to_json(&IpcApplied {
+pub fn ok_applied(failed: &[String]) -> IpcApplied {
+    IpcApplied {
         ok: true,
         error: None,
         apply_errors: (!failed.is_empty()).then(|| failed.to_vec()),
-    })
+    }
 }
 
 #[must_use]
@@ -139,16 +141,18 @@ pub fn import_result(error: Option<&str>) -> Value {
 
 /// `open-logs-dir` 的三态（TS `ipcOpenDirResult`）：找到即 `{ok:true}`，
 /// 找不到时**不带** `error` 字段，只有真的打开失败才带。
+///
+/// WASM 批 0 ①（w0-typed-b）起直接回契约类型：三条打开目录命令的回包是 `IpcOpenResult` 本身。
 #[must_use]
-pub fn open_dir_result(found: bool, error: Option<&str>) -> Value {
-    to_json(&IpcOpenResult {
+pub fn open_dir_result(found: bool, error: Option<&str>) -> IpcOpenResult {
+    IpcOpenResult {
         ok: found,
         error: if found {
             None
         } else {
             error.map(str::to_owned)
         },
-    })
+    }
 }
 
 /// errno → 面向渲染层的稳定错误码（TS `IPC_ERRNO_CODES`）。
@@ -234,10 +238,14 @@ mod tests {
 
     #[test]
     fn ok_applied_is_ok_shaped_when_nothing_failed() {
-        assert_eq!(ok_applied(&[]), ok());
+        let wire = |x: &hm_core::ipc::IpcApplied| serde_json::to_string(x).expect("序列化");
         assert_eq!(
-            ok_applied(&["syncTray".to_string()]),
-            json!({"ok": true, "error": null, "applyErrors": ["syncTray"]})
+            wire(&ok_applied(&[])),
+            serde_json::to_string(&ok()).expect("序列化")
+        );
+        assert_eq!(
+            wire(&ok_applied(&["syncTray".to_string()])),
+            r#"{"ok":true,"error":null,"applyErrors":["syncTray"]}"#
         );
     }
 
@@ -252,11 +260,17 @@ mod tests {
 
     #[test]
     fn open_dir_result_omits_error_when_absent() {
-        assert_eq!(open_dir_result(true, None), json!({"ok": true}));
-        assert_eq!(open_dir_result(false, None), json!({"ok": false}));
+        let wire = |x: &hm_core::ipc::IpcOpenResult| serde_json::to_string(x).expect("序列化");
+        assert_eq!(wire(&open_dir_result(true, None)), r#"{"ok":true}"#);
+        assert_eq!(wire(&open_dir_result(false, None)), r#"{"ok":false}"#);
         assert_eq!(
-            open_dir_result(false, Some("denied")),
-            json!({"ok": false, "error": "denied"})
+            wire(&open_dir_result(false, Some("denied"))),
+            r#"{"ok":false,"error":"denied"}"#
+        );
+        // 找到时即使给了错误串也不带（与 TS `ipcOpenDirResult` 同）
+        assert_eq!(
+            wire(&open_dir_result(true, Some("denied"))),
+            r#"{"ok":true}"#
         );
     }
 

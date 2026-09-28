@@ -10,30 +10,16 @@
  *   · 反馈方式（诊断包）。
  * 信息由主进程 `get-about-info` 一次性给出；失败时仍按 state 里已有的版本号出框，其余标「—」。
  */
+// `get-about-info` 的回包（主进程 ipc/shell.rs）与打开目录的回包：契约类型（Rust `hm_core::ipc` 经
+// ts-rs 生成，WASM 批 0 ① w0-typed-b 起不再在这里手写形状）
+import type { AboutInfo, IpcOpenResult } from '../../../shared/contract/index.js';
 import { t, fmt } from '../shared/i18n.js';
 import { infoParagraph, showInfoDialog, type InfoDialogAction } from './infoDialog.js';
-
-/** `get-about-info` 的回包（主进程 ipc/shell.rs） */
-export interface AboutInfo {
-  version: string;
-  /** 构建时的提交号（短）；源码包构建拿不到 git 时为 `unknown` */
-  commit: string;
-  /** 构建日期（UTC，YYYY-MM-DD） */
-  buildDate: string;
-  /** 用户数据目录（设置 / 战绩 / 卡库缓存 / 备份） */
-  dataDir: string;
-  /** 应用自身日志目录 */
-  logsDir: string;
-  /** LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 所在目录（IR-G3-04）；旧宿主未升级时缺省 */
-  licensesDir?: string;
-  /** 配置的发布源（owner/repo）；未配置为空串 */
-  updateRepo: string;
-}
 
 export interface AboutHost {
   getAboutInfo(): Promise<AboutInfo>;
   /** 打开数据目录 / 应用日志目录 / 许可证与第三方声明所在目录（IR-G3-04 新增 licenses） */
-  openAppDir(kind: 'data' | 'logs' | 'licenses'): Promise<{ ok: boolean; error?: string }>;
+  openAppDir(kind: 'data' | 'logs' | 'licenses'): Promise<IpcOpenResult>;
   /** 回落用：state 里的版本号 */
   fallbackVersion(): string;
   /** 「检查更新」：跳到设置页更新检查那一行 */
@@ -118,6 +104,7 @@ export async function openAbout(host: AboutHost): Promise<boolean> {
       buildDate: '',
       dataDir: '',
       logsDir: '',
+      licensesDir: '',
       updateRepo: '',
     };
   }

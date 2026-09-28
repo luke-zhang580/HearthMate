@@ -1534,3 +1534,449 @@ mod w0_typed_a_tests {
         assert_eq!(back, IpcReply::failed("forbidden"));
     }
 }
+
+/* ═══════════════ WASM 批 0 ①：壳 / 设置 / 皮肤 / 桥命令的回包（w0-typed-b 追加段） ═══════════════
+ *
+ * hm-app `ipc/{core,shell,bridge,renderer_log}.rs` 的 26 条命令此前一律回手拼的 `Value`（IR2-A-04）。
+ * 已有契约类型能原样承载的直接用：`{ ok, error }` 一族回 [`IpcResult`]，设置写入回 [`IpcApplied`]，
+ * 打开目录回 [`IpcOpenResult`]，`skin-export` 回 [`IpcSavedPath`]，成功时回 `null` / 裸字符串的回
+ * `IpcReply<()>` / `IpcReply<Option<String>>`。本段补其余的形状：字段序、「恒写出 `null`」与「缺省
+ * 不写出」逐字照抄原 `json!` / `reply::*` 写法——线上字节不变，hm-app 各命令模块的
+ * `*_replies_match_the_hand_built_json` 用例把新回包与旧写法逐字节对拍。
+ *
+ * 成功形状里恒为 `true` 的 `ok` 在 TS 里生成字面量 `true`（同 [`DeckStatsReply`]）：失败走
+ * [`IpcReply::Failed`]，渲染层按 `ok` 在「成功形状 | `{ ok: false; error: string }`」之间收窄。
+ */
+
+/// `get-state` 的回包：一帧完整的 [`crate::types::AppState`]（含 `i18n` 字典）。
+///
+/// 宿主不在命令里把快照「反序列化成 `AppState` 再写出」：快照与广播走同一条串行路径（AR-14），由热帧
+/// JSON 与各分片预先序列化好的值拼成，键序是 `seq`、热帧键（`AppState` 声明序）、分片键
+/// （`STATE_SHARD_KEYS` 序）、`i18n`——与结构体声明序不同，整帧往返一次还要多付一遍反序列化。所以这里
+/// 原样携带那棵 JSON 树（`transparent`：线上字节就是它本身）。形状仍以 `AppState` 为准：hm-app 的
+/// `get_state_snapshot_is_wire_transparent_and_app_state_shaped` 用例锁住「顶层键集与 `AppState` 相同」。
+///
+/// 读侧（WASM 前端）直接按 `IpcReply<AppState>` 反序列化（键序无关；本类型接受任意对象，读不出失败信封）。
+/// 不导出到 TS：渲染层按 `AppState` 声明 `getState()`。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AppStateSnapshot(pub serde_json::Map<String, serde_json::Value>);
+
+ipc_contract! {
+    /// `get-about-info` 的回包（F2-14）：版本 / 构建 / 两个目录 / 许可证目录 / 发布源。全是字符串、恒写出；
+    /// 越权时是 `forbidden` 信封（[`IpcReply::Failed`]）。
+    pub struct AboutInfo {
+        pub version: String,
+        /// 构建期注入的提交号；拿不到 git 时为 `unknown`
+        pub commit: String,
+        /// 构建日期（UTC，`YYYY-MM-DD`）
+        pub build_date: String,
+        pub data_dir: String,
+        pub logs_dir: String,
+        /// LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 所在目录（IR-G3-04）；解析不出时为空串
+        pub licenses_dir: String,
+        /// 形状合法（`owner/repo`）的发布源；未配置为空串（D3）
+        pub update_repo: String,
+    }
+}
+
+ipc_contract! {
+    /// `recheck-log-config` 成功（F2-01）：当场探一次炉石进程、重跑 log.config 自检后的结论。字段序照抄原
+    /// `json!`：`ok`、`error`、`changed`、`path`、`config`。失败只有越权信封（[`IpcReply::Failed`]）。
+    pub struct RecheckLogConfigReply {
+        /// 恒 `true`
+        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
+        pub ok: bool,
+        /// log.config 写入失败的原因；没有时 `null`（恒写出）
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
+        pub error: Option<String>,
+        /// 炉石仍需重启（进程创建早于写入）
+        pub changed: bool,
+        /// log.config 的路径；取不到 `%LOCALAPPDATA%` 时 `null`（恒写出）
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
+        pub path: Option<String>,
+        /// 所需的最小配置全文（写入失败时「复制配置」给玩家手动粘贴）
+        pub config: String,
+    }
+}
+
+ipc_contract! {
+    /// `pick-hs-install-dir` 的回包（F2-05），成败同一个形状：成功 `{ ok: true, error: null, path: <目录> }`；
+    /// 取消 `{ ok: false, error: "cancel" }`；不合格 `{ ok: false, error: <原因码>, path: <选中的原始路径> }`
+    /// （`shape` / `missing` / `notHs`）；写设置失败 `write`、越权 `forbidden`（都不带 `path`）。
+    pub struct PickHsInstallDirReply {
+        pub ok: bool,
+        /// 失败原因码；成功时 `null`（恒写出）
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
+        pub error: Option<String>,
+        /// 成功时是写进设置的目录；不合格时是选中的原始路径；其余缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub path: Option<String>,
+    }
+}
+
+impl PickHsInstallDirReply {
+    /// `{ ok: true, error: null, path }`
+    #[must_use]
+    pub fn picked(path: String) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            path: Some(path),
+        }
+    }
+
+    /// `{ ok: false, error: <code> }`，不合格时再带 `path`
+    #[must_use]
+    pub fn failed(code: &str, path: Option<String>) -> Self {
+        Self {
+            ok: false,
+            error: Some(code.to_string()),
+            path,
+        }
+    }
+}
+
+impl From<IpcResult> for PickHsInstallDirReply {
+    /// `{ ok, error }` 信封原样搬过来（`path` 缺省，线上字节相同）。
+    fn from(result: IpcResult) -> Self {
+        Self {
+            ok: result.ok,
+            error: result.error,
+            path: None,
+        }
+    }
+}
+
+ipc_contract! {
+    /// `rotate-http-overlay-token` 成功：`{ ok: true, url, error: null }`——`url` 恒写出，HTTP 覆盖页还没在
+    /// 监听时是 `null`。失败（`unavailable` / `write` / `forbidden`）走 [`IpcReply::Failed`]（不带 `url`）。
+    ///
+    /// 读侧注意：本类型除 `ok` 外全是 `Option`，`IpcReply<Self>` 读失败信封时会先按 `Data` 读成
+    /// `{ ok: false, url: None, error: Some(code) }`（不是 `Failed`）——按 `ok` 判定，结论相同。
+    pub struct RotateHttpOverlayTokenReply {
+        /// 恒 `true`
+        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
+        pub ok: bool,
+        /// 换 token 之后的完整地址；服务尚未监听时 `null`（恒写出）
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
+        pub url: Option<String>,
+        /// 恒 `null`（恒写出）
+        #[cfg_attr(feature = "ts-export", ts(type = "null"))]
+        pub error: Option<String>,
+    }
+}
+
+impl RotateHttpOverlayTokenReply {
+    /// `{ ok: true, url, error: null }`
+    #[must_use]
+    pub fn rotated(url: Option<String>) -> Self {
+        Self {
+            ok: true,
+            url,
+            error: None,
+        }
+    }
+}
+
+ipc_contract! {
+    /// `skin-pick-image` 成功：`{ ok: true, url }`（**没有** `error` 字段，与 TS 版同）；`url` 是底图复制进
+    /// `userData/skins/current/` 之后的 `file://` 地址。失败（`cancel` / `badExt` / `empty` / `tooBig` /
+    /// `write` / `forbidden`）走 [`IpcReply::Failed`]。
+    pub struct SkinPickImageReply {
+        /// 恒 `true`
+        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
+        pub ok: bool,
+        pub url: String,
+    }
+}
+
+ipc_contract! {
+    /// `skin-import` 成功：`{ ok: true, error: null, json: <文件原文> }`（宿主只验形状：扩展名、≤ 64 KB、
+    /// 顶层是对象；语义校验在渲染层）。失败（`cancel` / `baddata` / 读文件的错误码 / `forbidden`）走
+    /// [`IpcReply::Failed`]。
+    pub struct SkinImportReply {
+        /// 恒 `true`
+        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
+        pub ok: bool,
+        /// 恒 `null`（恒写出）
+        #[cfg_attr(feature = "ts-export", ts(type = "null"))]
+        pub error: Option<String>,
+        pub json: String,
+    }
+}
+
+impl SkinImportReply {
+    /// `{ ok: true, error: null, json }`
+    #[must_use]
+    pub fn of(json: String) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            json,
+        }
+    }
+}
+
+ipc_contract! {
+    /// 一个用户皮肤预设的索引条目：`userData/skins/index.json` 与 `skin-preset-*` 回包共用（原
+    /// `hm-app` 的 `skin_presets::UserSkinPreset`，w0-typed-b 移入契约，`hm-app` 经 `pub use` 保留旧路径；
+    /// serde 口径逐字照搬，盘上文件与线上字节都不变）。
+    pub struct UserSkinPreset {
+        pub id: String,
+        pub name: String,
+        pub created_at: i64,
+        pub updated_at: i64,
+    }
+}
+
+ipc_contract! {
+    /// `skin-preset-list` 成功：预设索引加 `ok: true`。原写法先序列化索引再追加 `ok`，字段序因此是
+    /// `schemaVersion`、`presets`、`ok`。失败（`write` / `forbidden`）走 [`IpcReply::Failed`]。
+    pub struct SkinPresetListReply {
+        pub schema_version: i64,
+        pub presets: Vec<UserSkinPreset>,
+        /// 恒 `true`
+        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
+        pub ok: bool,
+    }
+}
+
+ipc_contract! {
+    /// `skin-preset-save` / `skin-preset-select` 成功：选中槽位的内容加 `ok: true`（同上，先序列化再追加：
+    /// `preset`、`json`、`image`、`ok`）。失败（`invalid` / `write` / `forbidden`）走 [`IpcReply::Failed`]。
+    pub struct SkinPresetSelectionReply {
+        pub preset: UserSkinPreset,
+        /// 槽内的皮肤 JSON
+        pub json: String,
+        /// 槽内底图的渲染层 URL；无底图时为空串
+        pub image: String,
+        /// 恒 `true`
+        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
+        pub ok: bool,
+    }
+}
+
+ipc_contract! {
+    /// `skin-preset-rename` 成功：`{ ok: true, preset }`。失败（`invalid` / `write` / `forbidden`）走
+    /// [`IpcReply::Failed`]。
+    pub struct SkinPresetRenameReply {
+        /// 恒 `true`
+        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
+        pub ok: bool,
+        pub preset: UserSkinPreset,
+    }
+}
+
+impl SkinPresetRenameReply {
+    /// `{ ok: true, preset }`
+    #[must_use]
+    pub fn of(preset: UserSkinPreset) -> Self {
+        Self { ok: true, preset }
+    }
+}
+
+#[cfg(test)]
+mod w0_typed_b_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn s<T: Serialize>(x: &T) -> String {
+        serde_json::to_string(x).expect("序列化")
+    }
+
+    /// 写出与期望字节逐字相同，再按同一类型读回与原值相等（往返）。
+    fn round_trip<T>(value: &T, wire: &str)
+    where
+        T: Serialize + for<'de> Deserialize<'de> + PartialEq + std::fmt::Debug,
+    {
+        assert_eq!(s(value), wire);
+        let back: T = serde_json::from_str(wire).expect("读回");
+        assert_eq!(&back, value, "{wire}");
+    }
+
+    /// `null` / 裸字符串回包：成功写出 `null` 或字符串本身，失败是信封；读回时各归各位。
+    #[test]
+    fn unit_and_bare_string_replies_are_wire_transparent() {
+        round_trip(&IpcReply::<()>::Data(()), "null");
+        round_trip(
+            &IpcReply::<()>::failed("forbidden"),
+            r#"{"ok":false,"error":"forbidden"}"#,
+        );
+        round_trip(
+            &IpcReply::Data(Some("http://127.0.0.1:9700/?t=abc".to_string())),
+            r#""http://127.0.0.1:9700/?t=abc""#,
+        );
+        round_trip(&IpcReply::<Option<String>>::Data(None), "null");
+        round_trip(
+            &IpcReply::<Option<String>>::failed("forbidden"),
+            r#"{"ok":false,"error":"forbidden"}"#,
+        );
+    }
+
+    /// `get-state`：快照原样写出（键序 = 插入序，不按结构体声明序重排），读回相等。
+    #[test]
+    fn app_state_snapshot_keeps_the_prebuilt_tree() {
+        let tree =
+            json!({ "seq": 7, "lang": "zh-CN", "settings": { "lang": "zh-CN" }, "i18n": {} });
+        let snapshot = match tree.clone() {
+            serde_json::Value::Object(map) => AppStateSnapshot(map),
+            _ => AppStateSnapshot::default(),
+        };
+        let wire = s(&tree);
+        assert_eq!(
+            wire,
+            r#"{"seq":7,"lang":"zh-CN","settings":{"lang":"zh-CN"},"i18n":{}}"#
+        );
+        round_trip(&IpcReply::Data(snapshot), &wire);
+        assert_eq!(
+            s(&IpcReply::<AppStateSnapshot>::failed("forbidden")),
+            r#"{"ok":false,"error":"forbidden"}"#
+        );
+    }
+
+    #[test]
+    fn about_info_serializes_like_the_hand_built_json() {
+        round_trip(
+            &IpcReply::Data(AboutInfo {
+                version: "0.9.0".into(),
+                commit: "abc1234".into(),
+                build_date: "2026-09-28".into(),
+                data_dir: "C:\\Users\\u\\AppData\\Roaming\\HearthMate".into(),
+                logs_dir: "C:\\Users\\u\\AppData\\Roaming\\HearthMate\\logs".into(),
+                licenses_dir: String::new(),
+                update_repo: "owner/repo".into(),
+            }),
+            r#"{"version":"0.9.0","commit":"abc1234","buildDate":"2026-09-28","dataDir":"C:\\Users\\u\\AppData\\Roaming\\HearthMate","logsDir":"C:\\Users\\u\\AppData\\Roaming\\HearthMate\\logs","licensesDir":"","updateRepo":"owner/repo"}"#,
+        );
+        round_trip(
+            &IpcReply::<AboutInfo>::failed("forbidden"),
+            r#"{"ok":false,"error":"forbidden"}"#,
+        );
+    }
+
+    #[test]
+    fn recheck_log_config_reply_writes_nulls() {
+        round_trip(
+            &IpcReply::Data(RecheckLogConfigReply {
+                ok: true,
+                error: None,
+                changed: false,
+                path: None,
+                config: "[Power]\nLogLevel=1\n".into(),
+            }),
+            r#"{"ok":true,"error":null,"changed":false,"path":null,"config":"[Power]\nLogLevel=1\n"}"#,
+        );
+        round_trip(
+            &IpcReply::Data(RecheckLogConfigReply {
+                ok: true,
+                error: Some("denied".into()),
+                changed: true,
+                path: Some("C:\\L\\log.config".into()),
+                config: String::new(),
+            }),
+            r#"{"ok":true,"error":"denied","changed":true,"path":"C:\\L\\log.config","config":""}"#,
+        );
+        round_trip(
+            &IpcReply::<RecheckLogConfigReply>::failed("forbidden"),
+            r#"{"ok":false,"error":"forbidden"}"#,
+        );
+    }
+
+    #[test]
+    fn pick_hs_install_dir_reply_covers_every_branch() {
+        round_trip(
+            &PickHsInstallDirReply::picked("D:\\Hearthstone".into()),
+            r#"{"ok":true,"error":null,"path":"D:\\Hearthstone"}"#,
+        );
+        round_trip(
+            &PickHsInstallDirReply::failed("cancel", None),
+            r#"{"ok":false,"error":"cancel"}"#,
+        );
+        round_trip(
+            &PickHsInstallDirReply::failed("notHs", Some("D:\\x".into())),
+            r#"{"ok":false,"error":"notHs","path":"D:\\x"}"#,
+        );
+        round_trip(
+            &PickHsInstallDirReply::from(IpcResult::failure("forbidden")),
+            r#"{"ok":false,"error":"forbidden"}"#,
+        );
+    }
+
+    #[test]
+    fn rotate_token_reply_always_writes_url() {
+        round_trip(
+            &IpcReply::Data(RotateHttpOverlayTokenReply::rotated(Some(
+                "http://127.0.0.1:9700/?t=x".into(),
+            ))),
+            r#"{"ok":true,"url":"http://127.0.0.1:9700/?t=x","error":null}"#,
+        );
+        round_trip(
+            &IpcReply::Data(RotateHttpOverlayTokenReply::rotated(None)),
+            r#"{"ok":true,"url":null,"error":null}"#,
+        );
+        // 失败信封只核写出：本类型除 `ok` 外全是 `Option`，读侧按它也读得出信封（`ok: false`、`url` 缺省），
+        // 所以不做「读回成 Failed」的断言——按 `ok` 判定即可（见类型文档）
+        assert_eq!(
+            s(&IpcReply::<RotateHttpOverlayTokenReply>::failed(
+                "unavailable"
+            )),
+            r#"{"ok":false,"error":"unavailable"}"#
+        );
+    }
+
+    #[test]
+    fn skin_replies_serialize_like_the_hand_built_json() {
+        round_trip(
+            &IpcReply::Data(SkinPickImageReply {
+                ok: true,
+                url: "file:///C:/u/skins/current/bg-1.png".into(),
+            }),
+            r#"{"ok":true,"url":"file:///C:/u/skins/current/bg-1.png"}"#,
+        );
+        round_trip(
+            &IpcReply::<SkinPickImageReply>::failed("tooBig"),
+            r#"{"ok":false,"error":"tooBig"}"#,
+        );
+        round_trip(
+            &IpcReply::Data(SkinImportReply::of("{}".into())),
+            r#"{"ok":true,"error":null,"json":"{}"}"#,
+        );
+        round_trip(
+            &IpcReply::<SkinImportReply>::failed("baddata"),
+            r#"{"ok":false,"error":"baddata"}"#,
+        );
+        let preset = UserSkinPreset {
+            id: "p1".into(),
+            name: "夜".into(),
+            created_at: 1,
+            updated_at: 2,
+        };
+        round_trip(
+            &IpcReply::Data(SkinPresetListReply {
+                schema_version: 1,
+                presets: vec![preset.clone()],
+                ok: true,
+            }),
+            r#"{"schemaVersion":1,"presets":[{"id":"p1","name":"夜","createdAt":1,"updatedAt":2}],"ok":true}"#,
+        );
+        round_trip(
+            &IpcReply::Data(SkinPresetSelectionReply {
+                preset: preset.clone(),
+                json: "{}".into(),
+                image: String::new(),
+                ok: true,
+            }),
+            r#"{"preset":{"id":"p1","name":"夜","createdAt":1,"updatedAt":2},"json":"{}","image":"","ok":true}"#,
+        );
+        round_trip(
+            &IpcReply::Data(SkinPresetRenameReply::of(preset)),
+            r#"{"ok":true,"preset":{"id":"p1","name":"夜","createdAt":1,"updatedAt":2}}"#,
+        );
+        round_trip(
+            &IpcReply::<SkinPresetRenameReply>::failed("write"),
+            r#"{"ok":false,"error":"write"}"#,
+        );
+    }
+}
