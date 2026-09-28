@@ -1299,6 +1299,7 @@ export const CONTRACT_VECTORS = {
     "SpecialCounterId",
     "SpellSchoolCountVM",
     "StaleLocal",
+    "StateStreamSubscribed",
     "StoreIssue",
     "StoreIssueKind",
     "StoreKind",

@@ -518,3 +518,5 @@ sideboards?: Array<ArenaRunSideboardRow>,
  * 当前三选一评分（仅进行中且内存读到候选）
  */
 offer?: ArenaOfferVM, };
+
+export type StateStreamSubscribed = { ok: boolean, format: number, };

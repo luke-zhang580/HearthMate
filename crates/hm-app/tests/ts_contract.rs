@@ -369,6 +369,8 @@ fn modules() -> Vec<Module> {
                 ArenaRefCard,
                 ArenaRunSideboardRow,
                 ArenaRunRow,
+                // w0-channel（WASM 批 0 ②）：subscribe-state-stream 的成功回包
+                StateStreamSubscribed,
             ],
         },
     ]

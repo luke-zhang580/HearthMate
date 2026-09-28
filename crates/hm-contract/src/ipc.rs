@@ -865,3 +865,157 @@ mod r7_infra_tests {
         assert_eq!(serde_json::to_value(&b).expect("序列化"), without);
     }
 }
+
+/* ───────────── 状态流的每窗 Channel（`subscribe-state-stream`，WASM 批 0 ②，w0-channel） ───────────── */
+/*
+ * 三条状态流（`i18n` 字典 / `state-shard` 分片 / `state` 热帧）此前一律全局 `emit_str`：tauri 在**每个**
+ * 有该事件 JS 监听的 webview 里把整份载荷当 JS 字面量 `eval` 一次。改为每窗一条 `tauri::ipc::Channel`
+ * 之后，宿主只往订阅了的那扇窗写**原始字节**，渲染层自己解析（TS 桥 `JSON.parse`；hm-ui 在 wasm 里
+ * `serde_json::from_slice`，不再先过一遍 JS 对象）。
+ *
+ * 帧格式（[`STATE_STREAM_FORMAT`] = 1）：每条消息 = 1 字节流标签（[`StreamKind::tag`]）+ 该流载荷的
+ * UTF-8 JSON，载荷与事件路径的 `payload` **逐字节相同**（热帧 `{"seq":N,…}`、分片 `{键: 值}`、整本字典）。
+ * 同一扇窗三条流共用一条 Channel：tauri 的 JS `Channel` 按消息 index 重排，到达顺序 = 宿主发出顺序
+ * （字典 → 分片 → 热帧），事件路径的三条硬约束（顺序 / 去重 / 补发）原样成立。
+ *
+ * 订阅：`invoke('subscribe_state_stream', { onFrame: new __TAURI__.core.Channel() })`，回包
+ * `IpcReply<StateStreamSubscribed>`。之后 `renderer-ready` 的整份补发也走这条 Channel。宿主按窗口 label
+ * 记一条订阅：同一扇窗再订阅（页面重载）即替换旧的；窗口销毁 / 页面开始重载 / 写失败时摘掉。
+ * 没订阅的窗口照旧收全局事件（回落路径：替身宿主没有 `Channel`、订阅被拒）。
+ */
+
+/// 状态流 Channel 的帧格式版本（[`StateStreamSubscribed::format`]）。渲染层只认识自己那一版：
+/// 回包里的版本对不上就不用 Channel、退回事件路径。
+pub const STATE_STREAM_FORMAT: u32 = 1;
+
+/// 状态流 Channel 上的三种消息（与事件路径的三个事件名一一对应）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StreamKind {
+    /// 整本 i18n 字典（事件 `i18n`）
+    I18n,
+    /// 变了的那几片分片（事件 `state-shard`）
+    Shard,
+    /// 热帧（事件 `state`，带 `seq`）
+    State,
+}
+
+impl StreamKind {
+    /// 全部三种，按同一次广播里的发出顺序。
+    pub const ALL: [StreamKind; 3] = [StreamKind::I18n, StreamKind::Shard, StreamKind::State];
+
+    /// 消息首字节（ASCII：`i` / `h` / `s`；TS 桥 `STATE_STREAM_TAGS` 与之对拍）。
+    #[must_use]
+    pub const fn tag(self) -> u8 {
+        match self {
+            StreamKind::I18n => b'i',
+            StreamKind::Shard => b'h',
+            StreamKind::State => b's',
+        }
+    }
+
+    /// 首字节 → 流；不认识的标签返回 `None`（渲染层丢弃该条）。
+    #[must_use]
+    pub const fn from_tag(tag: u8) -> Option<Self> {
+        match tag {
+            b'i' => Some(StreamKind::I18n),
+            b'h' => Some(StreamKind::Shard),
+            b's' => Some(StreamKind::State),
+            _ => None,
+        }
+    }
+
+    /// 对应的事件名（回落路径与宿主的 `Emit::channel` 用的就是它）。
+    #[must_use]
+    pub const fn event(self) -> &'static str {
+        match self {
+            StreamKind::I18n => "i18n",
+            StreamKind::Shard => "state-shard",
+            StreamKind::State => "state",
+        }
+    }
+
+    /// 事件名 → 流；别的事件（热键 / 剪贴板 / 聚焦……）不走状态流 Channel，返回 `None`。
+    #[must_use]
+    pub fn from_event(event: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.event() == event)
+    }
+}
+
+/// 编一条状态流消息：标签字节 + 载荷 JSON 原样。
+#[must_use]
+pub fn encode_stream_message(kind: StreamKind, json: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(json.len() + 1);
+    out.push(kind.tag());
+    out.extend_from_slice(json.as_bytes());
+    out
+}
+
+/// 拆一条状态流消息：`(流, 载荷 JSON 字节)`；空消息 / 不认识的标签返回 `None`。
+#[must_use]
+pub fn decode_stream_message(bytes: &[u8]) -> Option<(StreamKind, &[u8])> {
+    let (&tag, body) = bytes.split_first()?;
+    StreamKind::from_tag(tag).map(|kind| (kind, body))
+}
+
+ipc_contract! {
+    /// `subscribe-state-stream` 的成功回包：`{ ok: true, format }`。`format` 是宿主写出的帧格式版本
+    /// （[`STATE_STREAM_FORMAT`]），渲染层不认识就退回事件路径；失败（越权 `forbidden`）走
+    /// `IpcReply::Failed` 的 `{ ok: false, error }` 信封。
+    pub struct StateStreamSubscribed {
+        pub ok: bool,
+        pub format: u32,
+    }
+}
+
+#[cfg(test)]
+mod w0_channel_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// 帧格式：标签 + 载荷原样；拆回来与编进去的一致；空消息 / 未知标签拆不出来。
+    #[test]
+    fn stream_messages_round_trip_and_reject_garbage() {
+        for kind in StreamKind::ALL {
+            let payload = r#"{"seq":7,"game":{"turn":3},"name":"火球术"}"#;
+            let bytes = encode_stream_message(kind, payload);
+            assert_eq!(bytes[0], kind.tag());
+            assert_eq!(&bytes[1..], payload.as_bytes(), "载荷逐字节不变");
+            let (back, body) = decode_stream_message(&bytes).expect("拆得开");
+            assert_eq!(back, kind);
+            let parsed: serde_json::Value = serde_json::from_slice(body).expect("载荷是 JSON");
+            assert_eq!(parsed["game"]["turn"], json!(3));
+            assert_eq!(StreamKind::from_tag(kind.tag()), Some(kind));
+            assert_eq!(StreamKind::from_event(kind.event()), Some(kind));
+        }
+        assert_eq!(decode_stream_message(&[]), None);
+        assert_eq!(decode_stream_message(b"x{}"), None);
+        assert_eq!(StreamKind::from_event("overlay-hotkey"), None);
+        // 标签是互不相同的 ASCII 字母（TS 桥按 charCode 分流）
+        let tags: std::collections::BTreeSet<u8> =
+            StreamKind::ALL.iter().map(|k| k.tag()).collect();
+        assert_eq!(tags.len(), 3);
+        assert!(tags.iter().all(u8::is_ascii_lowercase));
+        // 事件名与宿主 `hm-app::state` 的三个通道常量同值（那边另有对拍用例）
+        assert_eq!(
+            StreamKind::ALL.map(StreamKind::event),
+            ["i18n", "state-shard", "state"]
+        );
+    }
+
+    /// 回包的线上形状：成功 `{ ok: true, format: 1 }`；失败走信封；wasm 端 untagged 读回不混淆。
+    #[test]
+    fn subscribe_reply_is_wire_transparent() {
+        let ok: IpcReply<StateStreamSubscribed> = IpcReply::Data(StateStreamSubscribed {
+            ok: true,
+            format: STATE_STREAM_FORMAT,
+        });
+        let v = serde_json::to_value(&ok).expect("序列化");
+        assert_eq!(v, json!({ "ok": true, "format": 1 }));
+        let back: IpcReply<StateStreamSubscribed> = serde_json::from_value(v).expect("读回");
+        assert_eq!(back, ok);
+        let failed: IpcReply<StateStreamSubscribed> =
+            serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
+        assert_eq!(failed, IpcReply::failed("forbidden"));
+    }
+}
