@@ -518,7 +518,10 @@ pub struct AppContext {
     /// 大锁（IR2-A-08：带秩的叶子，[`crate::lock_order::LockRank::Ctx`]）。
     inner: crate::lock_order::OrderedMutex<Ctx>,
     /// 对局引擎（S5 / D-3：移出 `Ctx`；单写者 + 发布快照），见 [`crate::engine_host`]。
-    /// 锁序：广播锁 → 引擎；`Ctx` → 引擎只允许经迁移期适配（[`Ctx::tracker`]），引擎锁内不得进 `Ctx`。
+    /// 锁序：广播锁 → 引擎 → `Ctx`（`Ctx` 是排在引擎之后的叶子，IR2-A-08 新秩表）；迁移期适配函数
+    /// （[`Ctx::tracker`]，`build_state_map` / `build_frame` / `build_hs_vm`）在持 `Ctx` 时反向取引擎锁，
+    /// 是与该秩序相反的遗留问题（IR2-A-08-r1，未消：只有测试用裸 `Ctx` 触发，生产路径都是锁外先取
+    /// 引擎锁再进 `Ctx`，不会真正嵌套），引擎锁内不得进 `Ctx`。
     engine: Arc<crate::engine_host::EngineHost>,
     /// 墙钟（C1-09：编排层的「现在」从这里取，测试可钉住）。
     clock: ClockCell,
