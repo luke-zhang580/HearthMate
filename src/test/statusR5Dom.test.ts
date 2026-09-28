@@ -89,35 +89,67 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
     const h = await bootMain(ctx, baseState());
 
     await t.test(
-      '拍板 D2-30 #7：结论条主动作最多 3 个（预览 / 刷新卡牌数据 / 打开日志目录），其余进「更多」',
+      '拍板 D2-30 #7 + NEW-ui-flow-03：主动作最多 3 个、溢出不止一颗才进「更多」；ok / warn 态只多「导出诊断包」一颗，直接平铺不开菜单',
       async () => {
-        const main = heroMain(h);
-        assert.equal(main.length, 3, `结论条露出 ${main.length} 颗按钮`);
+        // G-05 之后 ok / warn 态常驻四颗、只溢出「导出诊断包」一颗：此前为这一项开一个下拉（多点一次），
+        // 旧断言锁的正是那个菜单——口径随 NEW-ui-flow-03 改为「只溢出一颗时平铺」
+        const more = h.el('#status-hero-more') as unknown as HTMLElement & { open: boolean };
+        const inline = [
+          'btn-preview',
+          'btn-refresh-cards',
+          'btn-open-logs',
+          'btn-export-diagnostics',
+        ];
         assert.deepEqual(
-          main.map((b) => b.id),
-          ['btn-preview', 'btn-refresh-cards', 'btn-open-logs'],
+          heroMain(h).map((b) => b.id),
+          inline,
+          'ok 态四颗应平铺',
         );
+        assert.deepEqual(heroMenu(h), [], 'ok 态不该再有菜单项');
+        assert.ok(more.classList.contains('hidden'), '只溢出一颗时「更多」仍在');
+        assert.equal(more.open, false);
+        // 平铺后仍是原来那颗按钮（监听不丢），也不再带菜单项的 class / role
+        const diag = h.el('#btn-export-diagnostics');
+        assert.equal(diag.classList.contains('item'), false);
+        assert.equal(diag.getAttribute('role'), null);
+        diag.click();
+        await flush();
+        assert.equal(h.bridge.argsOf('exportDiagnostics').length, 1, '平铺后按钮失去了原来的动作');
+        // warn 态同样四颗平铺
+        h.show(baseState({ hs: { logConfigChanged: true } }));
+        assert.deepEqual(
+          heroMain(h).map((b) => b.id),
+          inline,
+        );
+        assert.ok(more.classList.contains('hidden'));
+
+        // 溢出两颗及以上（err 态行上两个修复动作 + 常驻四颗）：照旧 3 颗 + 「更多」，菜单项点完即收起
+        h.show(baseState({ hs: { logConfigError: 'EPERM' } }));
+        assert.equal(heroMain(h).length, 3);
         assert.deepEqual(
           heroMenu(h).map((b) => b.id),
-          ['btn-export-diagnostics'],
+          ['btn-refresh-cards', 'btn-open-logs', 'btn-export-diagnostics'],
         );
-        const more = h.el('#status-hero-more') as unknown as HTMLElement & { open: boolean };
         assert.equal(more.classList.contains('hidden'), false);
         assert.equal(h.text('#status-hero-more > summary'), ZH['status.hero.more']);
-        // 菜单项仍是原来那颗按钮（监听不丢），点完即收起
         more.open = true;
         h.el('#btn-export-diagnostics').click();
         await flush();
         assert.equal(
           h.bridge.argsOf('exportDiagnostics').length,
-          1,
+          2,
           '菜单里的按钮失去了原来的动作',
         );
         assert.equal(more.open, false, '点完菜单项没收起');
-        // warn 态同样只露三颗
-        h.show(baseState({ hs: { logConfigChanged: true } }));
-        assert.equal(heroMain(h).length, 3);
+        assert.ok(h.el('#btn-export-diagnostics').classList.contains('item'));
+        assert.equal(h.el('#btn-export-diagnostics').getAttribute('role'), 'menuitem');
+        // 回到 ok 态：菜单项回到按钮行，「更多」收起
         h.show(baseState());
+        assert.deepEqual(
+          heroMain(h).map((b) => b.id),
+          inline,
+        );
+        assert.ok(more.classList.contains('hidden'));
       },
     );
 
@@ -128,9 +160,10 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
         h.show(baseState({ hs: { hsWindow: { ...fullscreenWin } } }));
         let main = heroMain(h);
         assert.ok(h.el('.status-hero').classList.contains('err'), '前提：结论条是 err 态');
+        // 常驻四颗只溢出一颗：平铺（NEW-ui-flow-03）
         assert.deepEqual(
           main.map((b) => b.id),
-          ['btn-preview', 'btn-refresh-cards', 'btn-open-logs'],
+          ['btn-preview', 'btn-refresh-cards', 'btn-open-logs', 'btn-export-diagnostics'],
           '没有设置项可改的错误不该补一颗只跳到设置页顶的「去设置」',
         );
         assert.ok(!main.some((b) => label(b) === ZH['act.goSettings']));
@@ -174,8 +207,8 @@ test('状态页 r5：结论条动作 / 衍生关系重试 / 会话关闭与未�
         h.show(baseState());
         assert.deepEqual(
           heroMain(h).map((b) => b.id),
-          ['btn-preview', 'btn-refresh-cards', 'btn-open-logs'],
-          '恢复正常后结论条回到常驻三颗',
+          ['btn-preview', 'btn-refresh-cards', 'btn-open-logs', 'btn-export-diagnostics'],
+          '恢复正常后结论条回到常驻四颗平铺（NEW-ui-flow-03）',
         );
         assert.ok(h.el('#btn-preview').classList.contains('primary'), '恢复后预览应回到 primary');
       },

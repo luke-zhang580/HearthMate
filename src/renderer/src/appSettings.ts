@@ -378,8 +378,8 @@ async function runClearMatches(): Promise<void> {
 }
 
 /**
- * 「数据与备份」一行（IR2-G-05）：立即备份 / 从备份恢复 / 打开备份目录，与战绩页页头、状态页
- * 「更多」共用 ui/backup.ts 的动作。普通模式平铺也带这一行（NORMAL_ROWS），不必再去三个页找。
+ * 「数据与备份」一行（IR2-G-05）：立即备份 / 从备份恢复 / 打开备份目录，动作在 ui/backup.ts。按用户裁决
+ * 备份 / 恢复只留这一处（战绩页页头、状态页结论条「更多」里的入口已去掉）；普通模式平铺也带这一行（NORMAL_ROWS）。
  */
 function bindDataBackupRow(): void {
   const backup = document.getElementById('btn-settings-backup') as HTMLButtonElement | null;
@@ -2181,6 +2181,9 @@ function syncDepDisabled(s: AppSettings): void {
     }
     row.classList.toggle('off', !on);
     row.querySelectorAll<HTMLElement>('input, select, textarea, button').forEach((ctl) => {
+      // 「更多说明 ⓘ」（IR2-G-20）不是这一行的控件，是「启用前须知」的出口（Twitch 令牌怎么取、OBS wss 说明）：
+      // 总开关关着时恰恰最需要读它，不跟着置灰（NEW-ui-css-01；CSS 同步给它恢复指针事件）
+      if (ctl.classList.contains('hnt-more')) return;
       if (
         ctl instanceof HTMLInputElement ||
         ctl instanceof HTMLSelectElement ||
@@ -2319,7 +2322,7 @@ function bindOneHotkeyInput(input: HTMLInputElement): void {
       // 的那一行报「可能被其它程序占用」，用户去找别的程序
       const clash = hotkeyClashLabel(input, accel);
       if (clash !== null) {
-        hotkeyDupErrors.set(settingKey, fmt('settings.hotkeyDuplicate', { accel, name: clash }));
+        hotkeyDupErrors.set(settingKey, accel);
         syncHotkeyUi();
         stop();
         input.blur();
@@ -2335,8 +2338,24 @@ function bindOneHotkeyInput(input: HTMLInputElement): void {
   }
 }
 
-/** 本应用内的热键重复（IR2-G-22）：按设置键记，直到这一行录进一个不重复的组合或被清空 */
+/**
+ * 本应用内的热键重复（IR2-G-22）：按设置键记下被拒的组合（不是提示文案）。每次同步热键行都按各行当前值
+ * 重判——占用它的那一行改成别的组合或清空后，提示随之撤下（r8：此前只记文案，要等本行下次录制或清空才消失）；
+ * 仍冲突时按当前标签 / 语言重写提示。本行录进不重复的组合或被清空时直接删掉。
+ */
 const hotkeyDupErrors = new Map<string, string>();
+
+/** 本行被拒组合的提示文案：冲突已不存在时删掉记录、返回空串 */
+function hotkeyDupText(input: HTMLInputElement, key: string): string {
+  const rejected = hotkeyDupErrors.get(key);
+  if (!rejected) return '';
+  const clash = hotkeyClashLabel(input, rejected);
+  if (clash === null) {
+    hotkeyDupErrors.delete(key);
+    return '';
+  }
+  return fmt('settings.hotkeyDuplicate', { accel: rejected, name: clash });
+}
 
 /** 规范化加速键：修饰键排序 + 不分大小写（`Ctrl+Alt+H` 与 `alt+ctrl+h` 是同一组合） */
 function normAccel(accel: string): string {
@@ -2363,7 +2382,8 @@ function hotkeyClashLabel(self: HTMLInputElement, accel: string): string | null 
 
 /**
  * 确认框里点名的动作（IR2-G-07）：此前 7 行热键共用一句「将无法用快捷键显示 / 隐藏悬浮层」，
- * 清「切换到下一套卡组」也这么说。整层开关那一行的标签带「（留空禁用）」，单给一句动作名；
+ * 清「切换到下一套卡组」也这么说。整层开关那一行的标签是「切换悬浮层全局热键」——说的是热键本身
+ *（E-37 起已不带「留空禁用」），读进确认框不成一句动作，单给一句动作名；
  * 其余行的标签本身就是动作（「锁定 / 解锁鼠标穿透」「显隐：对手面板」「切换到下一套卡组」）。
  */
 const HOTKEY_ACTION_KEYS: Partial<Record<keyof AppSettings, string>> = {
@@ -2414,7 +2434,7 @@ function syncHotkeyUi(): void {
   document.querySelectorAll<HTMLInputElement>('[data-hotkey-capture]').forEach((input) => {
     const key = input.dataset.setting ?? '';
     const failed = failures.find((f) => f.key === key);
-    const dup = hotkeyDupErrors.get(key) ?? '';
+    const dup = hotkeyDupText(input, key);
     input.classList.toggle('is-invalid', !!failed || !!dup);
     // IR2-J-12：宿主判为本应用内重复的，点名先占用这个组合的那一行（不说「被其它程序占用」）
     setRowError(input, failed ? hotkeyRowErrorText(failed) : dup);

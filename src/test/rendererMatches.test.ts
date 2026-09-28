@@ -345,3 +345,36 @@ test('IR-H2-04：战棋局的「我方」列写英雄名，不再是「未知」
     assert.equal(ranked?.querySelectorAll('td')[2]?.textContent, 'class.MAGE', '构筑行照旧写职业');
   });
 });
+
+test('NEW-ui-css-02：时间格 = 弹性容器（时间文字 + 笔记标记）；有笔记的行标记可见，无笔记的收起', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const cache = fakeMatches(2);
+    cache[1]!.note = '上头了，别再打这套';
+    const { matches } = await setupMatches(doc, cache, 20);
+    matches.renderMatches();
+    const rows = rowsOf(doc);
+    assert.equal(rows.length, 2);
+    for (const r of rows) {
+      const td = r.querySelector('td');
+      assert.ok(td, '行没有单元格');
+      // 固定表格布局下时间列定宽：标记若直接挂在单元格里，放不下时会被单元格的省略号吞掉（行尾原子行内元素）
+      const cell = td.querySelector(':scope > .match-time-cell');
+      assert.ok(cell, '时间格缺 .match-time-cell 弹性容器');
+      const kids = Array.from(cell.children).map((el) => el.className);
+      assert.deepEqual(
+        kids,
+        ['match-time', 'match-note-mark'],
+        `时间格结构变了：${kids.join(' / ')}`,
+      );
+      assert.ok((cell.querySelector('.match-time')?.textContent ?? '').trim(), '时间文字为空');
+    }
+    const withNote = rows.find((r) => r.classList.contains('has-note'));
+    const noNote = rows.find((r) => !r.classList.contains('has-note'));
+    assert.ok(withNote && noNote, '前提：一行有笔记、一行没有');
+    const markOf = (r: HTMLElement): HTMLElement =>
+      r.querySelector('.match-time-cell > .match-note-mark') as HTMLElement;
+    assert.equal(markOf(withNote).style.display, '', '有笔记的行标记被藏起');
+    assert.ok(markOf(withNote).getAttribute('data-tip'), '笔记标记缺悬停说明');
+    assert.equal(markOf(noNote).style.display, 'none');
+  });
+});

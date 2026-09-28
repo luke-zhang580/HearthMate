@@ -1087,7 +1087,7 @@
   "onboard.uiMode.normalDesc": "普通：只保留最常用的部分，设置一屏装得下",
   "onboard.uiMode.expertDesc": "专家：显示全部设置、卡组库、组卡器与计数器",
   "settings.uiMode": "专家模式",
-  "settings.uiModeHint": "打开后显示全部设置，以及卡组库、组卡器、计数器、主播工具与皮肤自定义。切换时一并打开 / 收起悬浮层模块与计数器，可用「恢复上次设置」退回。",
+  "settings.uiModeHint": "打开后显示全部设置与卡组库、组卡器、计数器等；切换时一并开关悬浮层模块，可用「恢复上次设置」退回。",
   "settings.overlayDensity": "显示内容",
   "settings.overlayDensityHint": "简洁关掉对手面板、奥秘、回合计时、牌库推算；墓地、战棋面板、手牌标记两档都显示",
   "settings.overlayDensity.lite": "简洁",
@@ -1511,7 +1511,7 @@
   "about.feedbackHow": "遇到问题：在状态页点「导出诊断包」（日志 + 脱敏设置），连同复现步骤一起交给维护者；配置了发行来源时也可在发行页提交问题。",
   "about.feedback": "导出诊断包",
   "status.net": "网络",
-  "status.net.slow": "离线快照模式：卡库 / 卡图数据源接连超时或连不上，已缩短等待；卡名与卡图以随包快照和本地缓存为主。可换代理，或在 cloud-endpoints.json 里配置镜像",
+  "status.net.slow": "离线快照模式：卡库 / 卡图数据源接连超时或连不上，已缩短等待；卡名与卡图以随包快照和本地缓存为主。可在设置里改用代理，或在数据目录的数据源配置里改用镜像",
   "status.net.cnFallbackUnavailable": "国服官网卡库暂不可用（{err}），中文卡图兜底未生效",
   "settings.cnCardsFallback": "国服官网卡图兜底",
   "settings.cnCardsFallback.tip": "卡图连不上时改从国服官网按卡名取中文卡图；只发送卡名，默认关闭",
@@ -1847,5 +1847,10 @@
   "arena.refEmpty.autoMode": "本轮模式首局后自动确定；统计表拉到后先按普通竞技场显示",
   "arena.ref.autoModeNote": "按普通竞技场统计显示，首局后自动校正",
   "waiting.noDeckState": "对局进行中，卡组面板暂时空着",
-  "waiting.noDeckCoachLib": "用工具条「卡组」换上库里的卡组，或在主窗粘贴卡组码"
+  "waiting.noDeckCoachLib": "用工具条「卡组」换上库里的卡组，或在主窗粘贴卡组码",
+  "settings.uiModeHintMore": "打开后显示全部设置，并开放卡组库、组卡器、计数器、主播工具与皮肤自定义。切换时会一并打开或收起悬浮层模块，并调整计数器的显示方式；被改写的逐项设置可用下方「恢复上次设置」退回切换前的值。",
+  "status.net.cnReason.paused": "连续失败，暂停重试一段时间",
+  "status.net.cnReason.api": "官网接口返回错误",
+  "status.net.cnReason.payload": "官网数据格式有变",
+  "status.restoreFailedWhy": "恢复失败：{err}"
 }

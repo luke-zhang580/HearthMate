@@ -3533,6 +3533,16 @@
                 <span class="lbl" data-i18n="settings.uiMode"></span>
                 <span class="hnt" data-i18n="settings.uiModeHint"></span>
                 <span class="ctl">
+                  <!-- 「更多说明 ⓘ」（NEW-ui-flow-02，同 settingsRows.hintMoreButton）：行内说明 ≤60 字，
+                       切换会改写哪些设置、怎么退回的全文在这里 -->
+                  <button
+                    type="button"
+                    class="btn ghost icon xs hnt-more"
+                    data-i18n-tip="settings.uiModeHintMore"
+                    data-i18n-aria="settings.uiModeHintMore"
+                  >
+                    <svg class="ic" aria-hidden="true"><use href="#i-info"></use></svg>
+                  </button>
                   <label class="switch">
                     <input type="checkbox" id="set-ui-mode" />
                     <span class="switch-knob"></span>
@@ -3581,7 +3591,7 @@
               <div data-setting-rows="data"></div>
 
               <!-- 数据与备份（IR2-G-05）：备份 / 恢复 / 打开备份目录同处一行，普通模式平铺也带这一行
-                   （appSettings NORMAL_ROWS）；动作与战绩页、状态页「更多」共用 ui/backup.ts -->
+                   （appSettings NORMAL_ROWS）；动作在 ui/backup.ts，备份 / 恢复只留这一处 -->
               <div class="setting-row row" id="set-data-backup-row">
                 <span class="lbl" data-i18n="settings.dataBackup"></span>
                 <span class="hnt" data-i18n="settings.dataBackupHint"></span>

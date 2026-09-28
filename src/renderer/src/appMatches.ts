@@ -493,15 +493,22 @@ function buildMatchRow(m: MatchRecord): HTMLTableRowElement {
   cells.forEach((text, i) => {
     const td = document.createElement('td');
     if (i === 0) {
+      // NEW-ui-css-02：时间与笔记标记放进一个弹性容器，时间收缩、标记不收缩——固定表格布局下时间列定宽，
+      // 英文 12 小时制 10–12 月（「12/23, 09:05 PM」）加标记放不下时，单元格的省略号会先吞掉行尾的
+      // 笔记图标（行级「有笔记」唯一标识）；现在放不下只截时间文字，标记恒在
+      const cell = document.createElement('span');
+      cell.className = 'match-time-cell';
       const span = document.createElement('span');
+      span.className = 'match-time';
       span.textContent = text;
-      td.append(span);
+      cell.append(span);
       const mark = document.createElement('span');
       mark.className = 'match-note-mark';
       setTip(mark, t('matches.hasNote'));
       mark.append(icon('i-note', 'ic sm'));
       mark.style.display = hasNote ? '' : 'none';
-      td.append(mark);
+      cell.append(mark);
+      td.append(cell);
     } else if (i === 4) {
       fillResultCell(td, m, isBg);
     } else {
@@ -723,7 +730,7 @@ export async function maybeRefetchMatches(force = false): Promise<void> {
   }
 }
 
-/** 战绩页：筛选 / 导出 / 备份 / 分享图 / 加载更早 */
+/** 战绩页：筛选 / 导出 / 分享图 / 加载更早（备份按 IR2-G-05 只留设置页） */
 export function bindMatchesEvents(): void {
   const bumpMatchFilters = () => {
     stopMatchReplayPlay();

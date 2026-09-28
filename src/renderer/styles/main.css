@@ -465,7 +465,8 @@ h2 {
 
 .deck-row.unknown .gem {
   background: var(--hm-gem-unknown);
-  color: var(--hm-text-2);
+  /* 二级字压深灰渐变上端只有 4.45:1（NEW-ui-css-04，同 tokens.css .gem.r-unknown） */
+  color: var(--hm-text);
 }
 
 /* ---------- 表单（外观全在 tokens.css） ---------- */
@@ -889,6 +890,12 @@ td.loss {
 #matches-table th:nth-child(1) {
   width: 132px;
 }
+/* NEW-ui-css-02：英文时间是 12 小时制、月份 10–12 多一位（「12/23, 09:05 PM」），文字约 95px（Segoe UI 13px；
+   DejaVu 约 106px），再加笔记标记 18px（4 + 14）要约 113–124px，132px 列的内容宽只有 112px——时间列在英文下
+   放宽到 144px（内容 124px）。中文「12/23 21:05」约 75px，维持 132px，「我方 / 对方」两列不为此让宽 */
+html[lang^='en'] #matches-table th:nth-child(1) {
+  width: 144px;
+}
 #matches-table th:nth-child(2) {
   width: 156px;
 }
@@ -917,10 +924,27 @@ tr.match-row.expanded {
 
 .match-note-mark {
   display: inline-block;
-  margin-left: 6px;
+  margin-left: 4px;
   color: var(--hm-text-3);
   font-size: 12px;
   vertical-align: middle;
+}
+
+/* NEW-ui-css-02：时间格 = 时间文字 + 笔记标记。单元格整体 nowrap + ellipsis 时，放不下会连行尾的笔记图标
+   一起省略（CSS 规定省略号先隐去行尾的原子行内元素）；改为格内一个弹性容器：时间可收缩、出省略号，
+   标记不收缩，放不下时只截时间文字，「有笔记」标识恒可见 */
+#matches-table .match-time-cell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+#matches-table .match-time {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#matches-table .match-time-cell > .match-note-mark {
+  flex: none;
 }
 
 tr.match-detail-row td {
@@ -2197,6 +2221,22 @@ tr.match-detail-row td {
 @container (max-width: 1099px) {
   .arena-picks {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* NEW-ui-css-03：出厂 1000 宽（内容区约 794px，8/4 下选牌两列各约 221px）卡名列只剩约 100px，英文长卡名
+   26 张截 22 张。内容区 ≤949px 时选牌行的胜率格只留档位形状（▲ ● ▼ ○，与页顶胜率图例同一套、仍按档位上色），
+   百分比数字收进悬停键值表（appArena 的 setTipKv 本就有「牌组胜率 52%」），格宽 40 + 左右距 8 → 12 + 4，
+   省出约 32px 给卡名；评分数字照旧可见。1280 宽（内容区约 1084px）不进这一档，E-32 的 1280 口径不变。
+   参考榜（.arena-ref-list）没有评分列、胜率是行上唯一的数字，不收。
+   font-size:0 只作用于数字本身：形状由 .shape::after 以 8px 绝对字号画（tokens.css），不受影响；
+   gap 归零——字号 0 的数字仍是一个零宽弹性项，2px 间距会把 8px 形状挤出 12px 格（内距 2 + 2）。 */
+@container (max-width: 949px) {
+  .arena-picks:not(.arena-ref-list) .deck-row .pct {
+    width: 12px;
+    margin: 0 2px;
+    gap: 0;
+    font-size: 0;
   }
 }
 

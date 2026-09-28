@@ -1241,6 +1241,13 @@ tr.match-row:focus-visible > td:last-child {
 .dep.off > .v {
   color: var(--hm-text-3);
 }
+/* 行里的「更多说明 ⓘ」（IR2-G-20）不属于被停用的控件：挪进 ⓘ 的正是「启用前须知」（Twitch 令牌到哪取、
+   OBS wss 反代说明），总开关关着时最需要读——整行 pointer-events:none 会连它一起封死、悬停拿不到 tip
+   （NEW-ui-css-01）。pointer-events 可继承、子元素可以改回 auto；覆盖 :has() 兜底与 .off 两条路径，
+   syncDepDisabled 也不再给它置 disabled（否则 .btn:disabled 又把它压回 none / .45）。 */
+.dep .hnt-more {
+  pointer-events: auto;
+}
 .deeplink-hit {
   animation: hm-deeplink 1200ms ease-out;
 }

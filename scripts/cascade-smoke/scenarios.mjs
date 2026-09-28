@@ -209,6 +209,7 @@ function healthyState(base, state, lang, now) {
 /**
  * IR2（r7-uicss）：模式 / 结果列最容易折行的三类行混排——地下竞技场（「Underground Arena」）、
  * 战棋（「Place #8」）、天梯，英文 1000×700 下量行高是否参差（IR2-E-24）。
+ * r8-ui（NEW-ui-css-02）：每 4 行挂一条笔记，量时间格的笔记标记是否被单元格省略号吞掉。
  */
 function buildMixedMatches(now) {
   const records = [];
@@ -216,6 +217,7 @@ function buildMixedMatches(now) {
   for (let i = 0; i < 24; i += 1) {
     ts += 1000 * 60 * (29 + (i % 9));
     const kind = i % 3;
+    const note = i % 4 === 1 ? { note: `smoke note ${i}` } : {};
     if (kind === 0) {
       records.push({
         ts,
@@ -230,6 +232,7 @@ function buildMixedMatches(now) {
         bgPlace: (i % 8) + 1,
         bgHeroCardId: `BG_SMOKE_HERO_${i}`,
         bgHeroName: `Smoke Hero ${i}`,
+        ...note,
       });
     } else {
       records.push({
@@ -245,6 +248,7 @@ function buildMixedMatches(now) {
         turns: 9,
         durationSec: 480,
         coinPlay: i % 2 ? 'coin' : 'noCoin',
+        ...note,
       });
     }
   }
