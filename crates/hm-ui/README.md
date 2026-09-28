@@ -1,62 +1,90 @@
-# hm-ui · 渲染层 WASM 重写 PoC（r7-wasm0b）
+# hm-ui · 渲染层 WASM 重写（Leptos CSR）
 
-HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）的**批 0 骨架 + PoC**：Leptos CSR + trunk +
-手写 wasm-bindgen 桥（仍经 `window.__TAURI__`），用来实测台账 `ir2/raw/C.md` §4 标 ⚑ 的数值——wasm
-体积与帧应用耗时。
+HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR + trunk + 手写 wasm-bindgen 桥（仍经
+`window.__TAURI__`），依赖宿主共用的契约 crate `hm-contract`。批 0（r7-wasm0b）是骨架 + PoC 实测；**批 1**
+（WASM-BRIEF-w1）起是正式实现：主窗壳 M-00 + 反馈 M-09 + 公共卡牌部件 + 卡组页 M-03 / 竞技场页 M-07 /
+分享图 M-10（台账 `ir2/raw/C.md` §5.1）。
 
 **不接入现有构建、发布与 CI，产品行为零变化**：本 crate 被根 `Cargo.toml` 的 `exclude` 排除，是自带
 `[workspace]` 的独立工作区；根 `Cargo.lock`、`cargo test --workspace`、各 CI 工作流、`tauri.conf.json`
-一概不变（理由见 `Cargo.toml` 头注释）。
+一概不变（理由见 `Cargo.toml` 头注释）。批 1 期间出货的仍是 TS 主窗，批 3 末主窗整窗切换。
 
 ## 结构
 
-| 路径                         | 内容                                                                                                                                        |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Cargo.toml`                 | 独立工作区；`leptos = "=0.8.20"`（csr）、wasm-bindgen `=0.2.128` / js-sys / web-sys `=0.3.105`、serde、serde_json、console_error_panic_hook |
-| `Trunk.toml`                 | trunk 配置：`pattern_script` 外链引导脚本（CSP）、`minify`、wasm-opt 版本                                                                   |
-| `index.html`                 | trunk 入口：CSP（加 `'wasm-unsafe-eval'`）、`data-trunk` 拷样式表 / 图标 / 字典 / 样例帧                                                    |
-| `boot.js`                    | 引导脚本（替代 trunk 默认的内联 `<script>`）                                                                                                |
-| `src/main.rs`                | 入口：panic hook → 解析 URL 参数 → 文档准备 → 按 `?page=` 挂根组件                                                                          |
-| `src/boot.rs`                | URL 参数、`<html>` 属性、按页插样式表、注入 `icons.svg`、就绪闸门                                                                           |
-| `src/bridge.rs`              | `window.__TAURI__.core.invoke` / `event.listen`、同源 fetch、Promise 回调                                                                   |
-| `src/contract.rs`            | 契约镜像（临时；hm-contract 合入后删除）                                                                                                    |
-| `src/i18n.rs`                | 字典信号、`t` / `fmt` / `fmt_plural`（zh / en 两档手写复数）                                                                                |
-| `src/overlay.rs`             | 悬浮层卡组面板（`#deck-panel`）                                                                                                             |
-| `src/status.rs`              | 主窗壳 + 状态页结论条（`.status-hero`）                                                                                                     |
-| `src/perf.rs`                | 帧驱动与打点，结果写 `#hm-perf` 隐藏节点                                                                                                    |
-| `fixtures/deck-frame.json`   | 悬浮层样例帧（AppState 子集，17 行 / 30 张）                                                                                                |
-| `fixtures/status-frame.json` | 状态页样例帧（健康汇总）                                                                                                                    |
-| `tools/measure.mjs`          | 实测驱动：体积 + Chromium 读帧耗时 + 每帧 DOM 变更数                                                                                        |
+入口按「主窗 main + 悬浮层 overlay」组织（C.md §4.5）：一个 trunk 入口（`index.html`）、一个 wasm，按页选根组件
+（`?page=` 优先，其次 Tauri 窗口 label：`main` → 主窗，其余窗口 → 悬浮层；都没有时是主窗）。
+
+| 路径                                    | 归属     | 内容                                                                                                                 |
+| --------------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------- |
+| `Cargo.toml`                            | w1-shell | 独立工作区；`leptos = "=0.8.20"`（csr）、wasm-bindgen `=0.2.128` / js-sys / web-sys `=0.3.105`、serde、`hm-contract` |
+| `Trunk.toml` / `index.html` / `boot.js` | w1-shell | trunk 配置与入口：CSP（加 `'wasm-unsafe-eval'`）、外链引导脚本、拷样式表 / 图标 / 字典 / 样例帧                      |
+| `src/main.rs`                           | w1-shell | 入口：panic hook → URL 参数 → 文档准备 → 按页挂根组件；声明全部模块                                                  |
+| `src/boot.rs`                           | w1-shell | URL 参数（`Page::{Main, Overlay, Status}`）、`<html>` 属性、按页插样式表、注入 `icons.svg`、就绪闸门                 |
+| `src/app/`                              | w1-shell | M-00 主窗壳：`AppCtx` / `Tab` / `use_app()`、侧栏导航、横幅栈、页签路由、`#hm-tip` tooltip 与下拉菜单委托            |
+| `src/state.rs`                          | w1-shell | 三流合帧器 `FrameMerger`（复刻 TS `createStateBridge`）→ `AppCtx.state`                                              |
+| `src/bridge.rs`                         | w1-shell | 类型化命令 `cmd<Req, Resp>`、`subscribe_frames`、单播事件、Promise → Future、同源 fetch、localStorage                |
+| `src/i18n.rs`                           | w1-shell | 字典信号 `Tr`：`t` / `get` / `fmt` / `fmt_plural` / `enum_or_empty` / `now`（zh / en 两档手写复数）                  |
+| `src/skin.rs`                           | w1-shell | 主窗皮肤注入（批 1 过渡：首屏预写 + 缓存 token 表 + 宿主属性；批 3 换宿主 `SkinVM`）                                 |
+| `src/feedback/`                         | w1-shell | M-09：`toast` / `toast_with_action` / `confirm(ConfirmSpec)` 与 `#toast-host` / `#hm-modal` / `#hm-info` 宿主        |
+| `src/components/`                       | w1-cards | 公共卡牌行 `CardRow` + O-07b 卡牌大图 `CardZoomHost` / `show_card_zoom` / `hide_card_zoom`                           |
+| `src/pages/`                            | w1-pages | M-03 `DeckPage`、M-07 `ArenaPage`、M-10 `share::build_share_image`                                                   |
+| `src/overlay.rs` / `src/status.rs`      | PoC      | 悬浮层卡组面板（`?page=overlay`，批 4 正式实现）/ 状态页结论条（`?page=status`，帧耗时打点页）                       |
+| `src/perf.rs`                           | PoC      | 帧驱动与打点，结果写 `#hm-perf` 隐藏节点                                                                             |
+| `fixtures/*.json`                       | PoC      | 悬浮层 / 状态页样例帧（AppState 子集）                                                                               |
+| `tools/measure.mjs`                     | PoC      | 实测驱动：体积 + Chromium 读帧耗时 + 每帧 DOM 变更数                                                                 |
+
+无宿主时主窗的样例整帧是 `crates/hm-core/tests/fixtures/appstate.sample.json`（契约往返测试那份），由 `index.html`
+拷到 `dist/samples/`，不另存副本。
 
 CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/`；DOM 结构与类名对齐 TS 渲染层
-（`overlay.html` 的 `#deck-panel`、`shared/cardRow.ts` 的卡牌行槽位、`index.html` 的主窗壳与 `.status-hero`），
-可与 TS 构建逐元素截图对拍。
+（`index.html` 的 `#app` 与反馈宿主节点、`overlay.html` 的 `#deck-panel`、`shared/cardRow.ts` 的卡牌行槽位），
+验收靠 D2 截图对拍 TS 构建 vs WASM 构建。
 
-## PoC 覆盖范围
+### 批 1 模块约定（WASM-BRIEF-w1 §2）
 
-- **悬浮层卡组面板**（`?page=overlay`，缺省）：标题、职业点、副标题 chip、工具条按钮（静态）、主列表卡牌行
+- 页面用 `crate::app::use_app()` 取 `AppCtx { state, tr, tab }`：`state` 是合帧后的整帧
+  `Option<Arc<hm_contract::types::AppState>>`，其中 `i18n` 恒为空表——取词一律走 `tr`；`tab.set(..)` 切页，切到当前
+  模式下不可见的竞技场 / 卡组库等于「点名」，壳会就地露出（同 TS `activateTab`）。
+- 页面组件的根节点是与 `src/renderer/index.html` 相同的 `<section id="tab-<key>" class="tab">`；壳只挂当前页，并在它
+  上屏后按 id 给 `.tab` 补 `.active`，页面自己写 `class:active` 也不冲突。
+- 取数据：只读 `AppCtx.state` 与 `bridge::cmd::<Req, Resp>("<通道名>", &req)` 的类型化回包，不在前端重算宿主已有的口径。
+- 反馈：`feedback::toast(kind, text)`、`feedback::toast_with_action(kind, text, label, on_action, duration_ms)`、
+  `feedback::confirm(ConfirmSpec { title, body, confirm_label, danger }).await`。
+- 事件回调 / 异步任务里取词用 `tr.now().text(..)`（不订阅）；视图里用 `tr.t("…")` / `tr.get(..)`。
+
+## 批 1 主窗覆盖范围
+
+- **壳**（`?page=main`）：侧栏 logo / 6 个导航（普通 / 专家显隐、竞技场有上下文才出现、卡组库被点名即露出）/ 版本号 /
+  更新红点 / 语言快捷切换；横幅栈（致命：`get-state` 失败；剪贴板卡组 → `import-deck`；更新横幅 → 写 `lastSeenVersion`）；
+  深链（`focus-main`）、悬浮层提示转 toast（`overlay-notify`，锁定条带「解锁」）、托盘提示；`<html lang>` 与标题。
+- **页签**：卡组页 / 竞技场页路由到 `pages`；状态 / 卡组库（含组卡器）/ 战绩页占位（批 2），设置页占位（批 3）。
+- **反馈**：toast（四档、停留时长、hover 暂停、叠放保护）、确认框、说明框骨架；`#hm-tip` 自绘 tooltip；下拉菜单收起。
+- **暂缺**（在 w1-shell 报告里登记）：侧栏健康胶囊 / 就绪进度（等 `StatusVM.health` 与批 2 首启引导 VM，现为隐藏骨架）、
+  关于对话框（批 2）、恢复通知 toast（批 2）、皮肤引擎本体（批 3）。
+
+## PoC 覆盖范围（批 0，保留作打点页）
+
+- **悬浮层卡组面板**（`?page=overlay`）：标题、职业点、副标题 chip、工具条按钮（静态）、主列表卡牌行
   （`.shade/.gem/.name/.marks/.cnt/.pct`：稀有度宝石、品质标记、剩余计数、抽光压暗、模型污染降级、抽牌概率列
   与悬停提示）、底栏「牌库 / 手牌」。宿主帧进来时按「结构没变只写行级信号、结构变了整表重建」打补丁。
 - **主窗状态页结论条**（`?page=status`）：侧栏 / 内容区外壳、页头、`.status-hero` 的档位类 / 图标 / 文案
   （口径同 `app.ts` `renderStatusHero`）、常驻三颗按钮 + 「更多」菜单三项。
-- **桥**：有 `window.__TAURI__`（真 Tauri 或 D2 / cascade-smoke 替身）时 `get_state` + `state` / `state-shard` /
-  `i18n` 三条流 + `renderer_ready`；没有时读 `fixtures/*.json` 与 `locales/<lang>.json`。
-- **未覆盖**（批 1–4 正式实现）：回合行、告警行、阶段区块、手牌区、牌库顶 / 底已知、备牌 / 衍生 / 墓地、计数器徽章、
-  今日 / 思考胶囊、chip 溢出截断、关联高亮、卡牌大图、拖拽 / 缩放 / 落位几何（面板固定在左上 24px / 96px）、卡图懒加载、
-  皮肤引擎（只写 `--panel-alpha` 兜底）、状态页四组行 / 首启引导 / err 态修复按钮、致命横幅逻辑（只留隐藏骨架）。
+- **未覆盖**（批 2–4 正式实现）：回合行、告警行、阶段区块、手牌区、牌库顶 / 底已知、备牌 / 衍生 / 墓地、计数器徽章、
+  今日 / 思考胶囊、chip 溢出截断、关联高亮、拖拽 / 缩放 / 落位几何（面板固定在左上 24px / 96px）、卡图懒加载、
+  状态页四组行 / 首启引导 / err 态修复按钮。
 
 ## URL 参数
 
-| 参数       | 取值                        | 缺省                 | 说明                                                                                       |
-| ---------- | --------------------------- | -------------------- | ------------------------------------------------------------------------------------------ |
-| `page`     | `overlay` / `status`        | `overlay`            | 页面                                                                                       |
-| `mode`     | `fine` / `json` / `rebuild` | `fine`               | 帧更新方式：细粒度信号 / 每帧先 `serde_json::from_str` 整帧 / 每帧整表重建（对照 TS 现状） |
-| `frames`   | 整数                        | 无宿主 600，有宿主 0 | 计入统计的帧数；`0` = 不开帧驱动（静态页，截图对拍用）                                     |
-| `warmup`   | 整数                        | 30                   | 预热帧（不计入）                                                                           |
-| `interval` | 毫秒                        | 16                   | 帧间隔                                                                                     |
-| `lang`     | `zh-CN` / `en-US`           | `zh-CN`              | 无宿主时读哪份字典                                                                         |
-| `base`     | `light`                     | 深色                 | 浅色基底（`html[data-base=light]`）                                                        |
-| `art`      | `cdn`                       | 不加载               | 卡牌行背景走 HearthstoneJSON 小图（需联网）                                                |
+| 参数       | 取值                          | 缺省                      | 说明                                                                                       |
+| ---------- | ----------------------------- | ------------------------- | ------------------------------------------------------------------------------------------ |
+| `page`     | `main` / `overlay` / `status` | 按窗口 label，无则 `main` | 根页面（Tauri 窗口 `main` → 主窗，其余窗口 → 悬浮层）                                      |
+| `mode`     | `fine` / `json` / `rebuild`   | `fine`                    | 帧更新方式：细粒度信号 / 每帧先 `serde_json::from_str` 整帧 / 每帧整表重建（对照 TS 现状） |
+| `frames`   | 整数                          | 无宿主 600，有宿主 0      | 计入统计的帧数；`0` = 不开帧驱动（静态页，截图对拍用）                                     |
+| `warmup`   | 整数                          | 30                        | 预热帧（不计入）                                                                           |
+| `interval` | 毫秒                          | 16                        | 帧间隔                                                                                     |
+| `lang`     | `zh-CN` / `en-US`             | `zh-CN`                   | 无宿主时读哪份字典（主窗的样例整帧也按它改 `lang`）                                        |
+| `base`     | `light`                       | 深色                      | 浅色基底（`html[data-base=light]`）                                                        |
+| `art`      | `cdn`                         | 不加载                    | 卡牌行背景走 HearthstoneJSON 小图（需联网）                                                |
 
 帧耗时口径（`src/perf.rs`）：t0 → 写信号 → `MessageChannel` 投递；消息回调开头 t1（Leptos 渲染副作用在微任务里，
 回调时本帧 DOM 已写完）→ **apply = t1 − t0**；随后读一次 `body.offsetHeight` 强制样式 / 布局，**layout = t2 − t1**
@@ -90,24 +118,28 @@ rustup target add wasm32-unknown-unknown --toolchain 1.98.1
 ### 2. 构建
 
 ```bash
-cd /home/ubuntu/work/hm-wt/r7-wasm0b/crates/hm-ui
+cd <worktree>/crates/hm-ui
 # 独立目标目录：与根工作区产物（/data/build/hm-target）隔离，删起来也方便
 CARGO_TARGET_DIR=/data/build/hm-ui-target /home/ubuntu/work/hm-wt/heavy.sh trunk build --release
 ```
 
-- 首次构建要联网拉 Leptos 一系（本机 cargo 缓存里没有），并生成 `crates/hm-ui/Cargo.lock`——**请提交它**（bin crate，
-  锁住 leptos_macro / tachys / reactive_graph 等子 crate 的版本）。
+- `crates/hm-ui/Cargo.lock` 已提交（批 0 首次实测生成）。批 1 加了 `hm-contract` path 依赖，首次构建时 cargo 会重写
+  这份锁文件（新增 `hm-contract` 一项；它的 serde / serde_json / indexmap 版本都已在锁里），**构建后请提交**。
+  `hm-contract` 用 `*.workspace = true` 继承写法，cargo 按它所在的根工作区解析继承，hm-ui 仍是独立工作区。
 - 估计：依赖约 150 个 crate；`view!` 宏展开的 hm-ui 本体 + `lto = true`、`codegen-units = 1` 的最终链接是峰值，
   预计单 rustc 2–3 GB（远低于 9.5 GB 上限）、首次 5–12 分钟；之后改 hm-ui 源码约 1–3 分钟（release 有 LTO）。
 - 调试可用 `trunk build`（debug 档，不跑 wasm-opt，体积大很多，不用于量体积）。
 - 若 wasm-opt 报特性校验错误（rustc 新版默认开了更多 wasm 特性），在 `index.html` 的 `data-wasm-opt-params` 里补
   相应 `--enable-*`（或临时换成 `--all-features` 对照）。
-- 可选的静态检查：`CARGO_TARGET_DIR=/data/build/hm-ui-target heavy.sh cargo clippy --manifest-path crates/hm-ui/Cargo.toml --target wasm32-unknown-unknown -- -D warnings`。
+- 静态检查（批 1 验收项）：`CARGO_TARGET_DIR=/data/build/hm-ui-target heavy.sh cargo clippy --manifest-path crates/hm-ui/Cargo.toml --target wasm32-unknown-unknown -- -D warnings`。
+- 纯函数单测（原生，不需要浏览器）：`CARGO_TARGET_DIR=/data/build/hm-ui-target heavy.sh cargo test --manifest-path crates/hm-ui/Cargo.toml`
+  （合帧器、路由、导航可见性、i18n 复数、皮肤 token 清洗、toast 叠放、tooltip 落位等；只测不碰 DOM 的函数）。
+- 格式：hm-ui 不在根工作区，根目录的 `cargo fmt --all` 管不到它，在 `crates/hm-ui` 里单独 `cargo fmt`。
 
 ### 3. 体积
 
 ```bash
-cd /home/ubuntu/work/hm-wt/r7-wasm0b/crates/hm-ui
+cd <worktree>/crates/hm-ui
 ls -l dist/*.wasm dist/*.js
 gzip -9 -c dist/hm-ui-*_bg.wasm | wc -c     # gzip 后字节数
 node tools/measure.mjs --sizes-only          # 同上，并给出 brotli 与预算判定
@@ -122,7 +154,7 @@ node tools/measure.mjs --sizes-only          # 同上，并给出 brotli 与预�
 仓库 node_modules 里没有 playwright-core，借审阅工具 D2 已装好的那份：
 
 ```bash
-cd /home/ubuntu/work/hm-wt/r7-wasm0b
+cd <worktree>
 HM_PLAYWRIGHT_CORE=/data/build/hm-review-shots/D2/node_modules/playwright-core \
 HM_CHROMIUM=$HOME/.cache/ms-playwright/chromium-1228/chrome-linux/chrome \
 /home/ubuntu/work/hm-wt/heavy.sh node crates/hm-ui/tools/measure.mjs --runs 3 \
@@ -140,8 +172,12 @@ HM_CHROMIUM=$HOME/.cache/ms-playwright/chromium-1228/chrome-linux/chrome \
 ### 5. 截图对拍（可选）
 
 `?frames=0` 是静态页（不开帧驱动）。有 `window.__TAURI__` 替身时页面走 `get_state`，所以 D2 的
-`mock/tauri-mock.js` + 场景数据可原样驱动 WASM 页面；对拍取元素截图（`#deck-panel`、`.status-hero`），因为 PoC 的面板
-落位与 TS 的几何算法不同。
+`mock/tauri-mock.js` + 场景数据可原样驱动 WASM 页面。主窗（批 1 验收：D2 `main-{deck,arena}-*` 场景）整页对拍：替身里
+`get_state` 回完整快照、`__TAURI__.event.listen` 可以不推流；替身没有 `webviewWindow` 时按主窗处理（或显式 `?page=main`）。
+悬浮层 PoC 对拍取元素截图（`#deck-panel`），因为 PoC 的面板落位与 TS 的几何算法不同。
+皮肤：批 1 的 WASM 主窗读 TS 注入器写在 localStorage 的 token 缓存（`hm.skin.vars` / `hm.skin.meta`）——D2 每个场景是
+新上下文、没有这份缓存，对拍前需在同一上下文先跑一次 TS 构建，或往 localStorage 写入同场景 TS 构建注入的 token 表；
+否则 WASM 构建显示 `tokens.css` 的静态默认值。
 
 ## 已知风险
 
@@ -150,13 +186,11 @@ HM_CHROMIUM=$HOME/.cache/ms-playwright/chromium-1228/chrome-linux/chrome \
 - **体积**：Leptos 0.8 CSR 仍链接 `server_fn`（browser 特性），靠 LTO + wasm-opt 剥；`serde_json` 约占几十 KB gz。
   超预算时先看 `twiggy top dist/*.wasm`。
 - **API 版本漂移**：钉死 `=0.8.20`；wasm-bindgen 0.2.12x 起闭包改为 `ScopedClosure`、js-sys 大量泛型化，按记忆写的
-  旧 API 不一定编得过——批 1 起随包附《hm-ui API 速查》。
-- **依赖白名单**：本 PoC 没有 `wasm-bindgen-futures`，桥用 Promise 回调；批 1 建议补上（Leptos 已把它拉进依赖树，
-  零体积成本），桥改 `async fn`。
-- **帧反序列化**：现在的 Tauri 事件载荷是 JS 对象，PoC 先 `JSON.stringify` 再 `serde_json`；`mode=json` 量的是台账
-  §4.3 计划中「每窗 Channel 传字节、wasm 内 `from_slice`」那一步的成本。
-
-## 合入 hm-contract 之后
-
-删除 `src/contract.rs`，`Cargo.toml` 加 `hm-contract = { path = "../hm-contract" }`，`AppStateLite` → `AppState`、
-`OverlaySettings` → `AppSettings`（字段名一致）；`HealthVM` / `StatusFrame` 等宿主补上 `StatusVM.health` 后再对齐。
+  旧 API 不一定编得过。实现代理不编译，API 以本机 `/data/build/cargo-registry/src/index.crates.io-*/` 源码为准。
+- **依赖白名单**：除 `hm-contract` 外不加依赖。没有 `wasm-bindgen-futures` 直接依赖：`bridge.rs` 用 Promise 回调 +
+  单次信道实现 `promise_future`，`async fn` 由 `leptos::task::spawn_local` 驱动。web-sys 特性只随 §2 约定接口增补
+  （`DomRect`、`HtmlDialogElement`）；`Storage` / `matchMedia` / `scrollIntoView(options)` 这类少数 API 经 `js_sys::Reflect`。
+- **dead_code**：hm-ui 是 bin crate，`pub` 不豁免未使用告警；`clippy -D warnings` 下没人调用的公开函数会报错。各包只导出
+  确有调用方的接口（w1-shell 的 `feedback::confirm`、`use_app` 等由 w1-pages / w1-cards 调用，单独编本包会报未使用）。
+- **帧反序列化**：现在的 Tauri 事件载荷是 JS 对象，桥先 `JSON.stringify` 再 `serde_json`；w0-channel 把三条流改成每窗
+  Channel（原始字节）后只改 `bridge::subscribe_frames`。主窗每帧还要把合好的 JSON 反序列化进 `AppState`（完整契约类型）。
