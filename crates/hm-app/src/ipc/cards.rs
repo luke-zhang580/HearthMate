@@ -3,24 +3,28 @@
 //! 卡库本体是 [`crate::stores::Stores::cards`]（`hm_data::cards::CardsDb`）。
 //! 走网的两条（`refresh-cards` 的下载、`get-card-details` 的官网品质图）都在
 //! `spawn_blocking` 里跑——`HttpClient` 是阻塞接口，占着 tokio 工作线程会把 IPC 卡住。
+//!
+//! 回包全部是契约类型（WASM 批 0 ①，IR2-A-04）：`refresh-cards` / `toggle-secret` 是 `IpcReply<()>`（`null`），
+//! `get-card-details` 是 `IpcReply<Option<CardDetailVM>>`（空卡 id 为 `null`），`search-cards` 是
+//! `IpcReply<SearchCardsReply>`，`hero-dbf-for-class` 是 `HeroDbfReply`，`get-deck-stats` 是 `IpcReply<DeckStatsReply>`。
 
 // Tauri 的**异步**命令一旦带上 `State<'_, _>` 这样的生命周期参数，返回类型就必须是
 // `Result<_, E>`（否则 `#[tauri::command]` 展开时借用活不过 future）。我们这几条命令
-// 从不返回 `Err`——失败一律走 `reply::*` 的 `{ok:false,error}` 形状，与同步命令一致。
-// 因此这里的 `Result<Value, ()>` 是纯粹的类型学噪声，显式豁免。
+// 从不返回 `Err`——失败一律走回包里的 `{ok:false,error}` 形状，与同步命令一致。
+// 因此这里的 `Result<_, ()>` 是纯粹的类型学噪声，显式豁免。
 #![expect(
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
 use std::sync::Mutex;
 
-use hm_core::ipc::{DeckStatsReply, IpcReply};
-use serde_json::{Map, Value};
+use hm_core::ipc::{DeckStatsReply, HeroDbfReply, IpcReply, SearchCardRow, SearchCardsReply};
+use hm_core::types::{CardDetailVM, CardLiteVM, DynamicRelatedVM};
+use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
 
 use crate::context::AppContext;
-use crate::guard;
-use crate::ipc::{reply, validate};
+use crate::ipc::validate;
 
 /// 卡面详情的**外联**限流（M10）。
 ///
@@ -38,15 +42,15 @@ pub struct CardArtLimiter(pub Mutex<validate::RateLimiter>);
 /// 3. 待绑定的竞技场开局码再试一轮（dbfId → cardId 现在查得到了）；
 /// 4. 重载本地 meta 并抬 `metaStatsRevision`（让 `buildState` 的记忆化失效）。
 #[tauri::command]
-pub async fn refresh_cards(app: AppHandle, window: Window) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "refresh-cards") {
-        return Ok(denied);
+pub async fn refresh_cards(app: AppHandle, window: Window) -> Result<IpcReply<()>, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "refresh-cards") {
+        return Ok(IpcReply::Failed(denied));
     }
     // AR-01：整段（读设置 / 下载 / 重建快照 / 重载 meta）都在阻塞线程池里
-    crate::ipc::blocking(app, refresh_cards_blocking).await
+    crate::ipc::blocking_reply(app, refresh_cards_blocking).await
 }
 
-fn refresh_cards_blocking(app: AppHandle) -> Value {
+fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
     let ctx = app.state::<AppContext>();
     let stores = ctx.stores();
     let (lang, demo_mode) = ctx.with(|c| {
@@ -83,27 +87,32 @@ fn refresh_cards_blocking(app: AppHandle) -> Value {
     // 4. 本地 meta 重载 + 版本号
     stores.reload_local_meta(demo_mode);
     crate::app::broadcast(&app);
-    Value::Null
+    // 无返回值：线上 `null`
+    IpcReply::Data(())
 }
 
 /// 通道 `get-card-details`：卡面详情（本地数据 + 可选外联插画）。
 ///
-/// 返回形状与 TS `cardDetailsPayload` 逐字段对齐：
+/// 返回形状与 TS `cardDetailsPayload` 逐字段对齐（契约 `CardDetailVM`）：
 /// `{ card, parents, related, goldImage?, premiumImage?, dynamic }`；
-/// `card` 查不到时为 `null`，缺省字段一律不占位。
+/// `card` / `dynamic` 查不到时为 `null`（恒写出），两张品质图缺省不占位；卡 id 为空时整条回 `null`。
 #[tauri::command]
 pub async fn get_card_details(
     app: AppHandle,
     window: Window,
     card_id: Option<Value>,
     premium: Option<Value>,
-) -> Result<Value, ()> {
-    if let Some(denied) = crate::ipc::deny(window.label(), "get-card-details") {
-        return Ok(denied);
+) -> Result<IpcReply<Option<CardDetailVM>>, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-card-details") {
+        return Ok(IpcReply::Failed(denied));
     }
     // AR-01：读 Ctx / 卡库与官网插画外联都在阻塞线程池里
-    crate::ipc::blocking(app, move |app| {
-        get_card_details_blocking(&app, card_id.as_ref(), premium.as_ref())
+    crate::ipc::blocking_reply(app, move |app| {
+        IpcReply::Data(get_card_details_blocking(
+            &app,
+            card_id.as_ref(),
+            premium.as_ref(),
+        ))
     })
     .await
 }
@@ -112,12 +121,12 @@ fn get_card_details_blocking(
     app: &AppHandle,
     card_id: Option<&Value>,
     premium: Option<&Value>,
-) -> Value {
+) -> Option<CardDetailVM> {
     let ctx = app.state::<AppContext>();
     let id = validate::parse_card_id(card_id);
     let premium = validate::parse_premium(premium);
     if id.is_empty() {
-        return Value::Null;
+        return None;
     }
     let stores = ctx.stores();
     let lang = ctx.with(|c| c.settings.text("lang").to_string());
@@ -125,14 +134,11 @@ fn get_card_details_blocking(
     let dynamic = ctx
         .engine()
         .read(|e| e.tracker().dynamic_related(&id))
-        .flatten()
-        .and_then(|d| serde_json::to_value(d).ok())
-        .unwrap_or(Value::Null);
+        .flatten();
     let (card, dbf_id, name, parents, related) = stores.with_cards(|db| {
-        let card = db.get(&id).map(|c| serde_json::to_value(c.to_lite()));
         let groups = db.related_groups(&id);
         (
-            card.and_then(Result::ok),
+            db.get(&id).map(|c| c.to_lite()),
             db.get(&id).map(|c| c.dbf_id),
             db.get(&id).map(|c| c.name.clone()),
             lite_list(&groups.parents),
@@ -146,7 +152,7 @@ fn get_card_details_blocking(
     let mut premium_image: Option<String> = None;
     if eligible && allow_art_fetch(app) {
         let (Some(dbf_id), Some(name), Some(quality)) = (dbf_id, name, premium) else {
-            return details_payload(card, parents, related, None, None, dynamic);
+            return Some(details_payload(card, parents, related, None, None, dynamic));
         };
         let http = stores.http();
         let images = stores.with_official(|cache| {
@@ -162,37 +168,41 @@ fn get_card_details_blocking(
         premium_image =
             hm_data::cards::official::resolve_official_premium_image(images.as_ref(), quality);
     }
-    details_payload(card, parents, related, gold_image, premium_image, dynamic)
+    Some(details_payload(
+        card,
+        parents,
+        related,
+        gold_image,
+        premium_image,
+        dynamic,
+    ))
 }
 
-fn lite_list(cards: &[hm_core::cards_db::CardData]) -> Vec<Value> {
+fn lite_list(cards: &[hm_core::cards_db::CardData]) -> Vec<CardLiteVM> {
     cards
         .iter()
-        .filter_map(|c| serde_json::to_value(c.to_lite()).ok())
+        .map(hm_core::cards_db::CardData::to_lite)
         .collect()
 }
 
-/// TS `cardDetailsPayload`。`dynamic` 来自对局态（`Tracker::dynamic_related`）。
+/// TS `cardDetailsPayload`（契约 `CardDetailVM`，字段序即原手拼 Map 的键序）。`dynamic` 来自对局态
+/// （`Tracker::dynamic_related`）；`card` / `dynamic` 为 `None` 时写出 `null`，两张品质图为 `None` 时不写。
 fn details_payload(
-    card: Option<Value>,
-    parents: Vec<Value>,
-    related: Vec<Value>,
+    card: Option<CardLiteVM>,
+    parents: Vec<CardLiteVM>,
+    related: Vec<CardLiteVM>,
     gold_image: Option<String>,
     premium_image: Option<String>,
-    dynamic: Value,
-) -> Value {
-    let mut out = Map::new();
-    out.insert("card".to_string(), card.unwrap_or(Value::Null));
-    out.insert("parents".to_string(), Value::Array(parents));
-    out.insert("related".to_string(), Value::Array(related));
-    if let Some(v) = gold_image {
-        out.insert("goldImage".to_string(), Value::from(v));
+    dynamic: Option<DynamicRelatedVM>,
+) -> CardDetailVM {
+    CardDetailVM {
+        card,
+        parents,
+        related,
+        gold_image,
+        premium_image,
+        dynamic,
     }
-    if let Some(v) = premium_image {
-        out.insert("premiumImage".to_string(), Value::from(v));
-    }
-    out.insert("dynamic".to_string(), dynamic);
-    Value::Object(out)
 }
 
 /// 取一次外联额度。限流器装在 `AppHandle` 的托管状态里（每进程一份）。
@@ -208,14 +218,14 @@ fn allow_art_fetch(app: &AppHandle) -> bool {
     guard.allow(now)
 }
 
-/// 通道 `toggle-secret`：悬浮层点掉 / 点亮一条奥秘。
+/// 通道 `toggle-secret`：悬浮层点掉 / 点亮一条奥秘（无返回值，线上 `null`）。
 #[tauri::command]
 pub async fn toggle_secret(
     app: AppHandle,
     window: Window,
     card_id: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+) -> Result<IpcReply<()>, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         toggle_secret_blocking(app.clone(), window, app.state::<AppContext>(), card_id)
     })
     .await
@@ -226,16 +236,18 @@ fn toggle_secret_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     card_id: Option<Value>,
-) -> Value {
-    guard!(window, "toggle-secret");
+) -> IpcReply<()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "toggle-secret") {
+        return IpcReply::Failed(denied);
+    }
     let id = validate::parse_card_id(card_id.as_ref());
     if id.is_empty() {
-        return Value::Null;
+        return IpcReply::Data(());
     }
     // `hm_core::tracker::Tracker::toggle_secret`（经引擎宿主，只取引擎锁）
     ctx.engine().toggle_secret(&id);
     crate::app::broadcast(&app);
-    Value::Null
+    IpcReply::Data(())
 }
 
 /// 通道 `search-cards`：组卡器搜索。
@@ -246,8 +258,8 @@ pub async fn search_cards(
     app: AppHandle,
     window: Window,
     query: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+) -> Result<IpcReply<SearchCardsReply>, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         search_cards_blocking(window, app.state::<AppContext>(), query)
     })
     .await
@@ -257,9 +269,14 @@ fn search_cards_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     query: Option<Value>,
-) -> Value {
-    guard!(window, "search-cards");
-    search_payload(&ctx.stores(), &validate::parse_card_search(query.as_ref()))
+) -> IpcReply<SearchCardsReply> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "search-cards") {
+        return IpcReply::Failed(denied);
+    }
+    IpcReply::Data(search_payload(
+        &ctx.stores(),
+        &validate::parse_card_search(query.as_ref()),
+    ))
 }
 
 /// 组卡器搜索结果上限（渲染层不再保存这个数，截断与否看回包的 `truncated`）。
@@ -269,13 +286,12 @@ pub const SEARCH_CARDS_LIMIT: usize = 80;
 ///
 /// 回 `{ cards, truncated }`：多取一条判断是否还有更多（`truncated`），渲染层据此提示
 /// 「结果已截断」，不再自己按条数猜。
-pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Value {
+pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> SearchCardsReply {
     let text = q["query"].as_str().unwrap_or("");
     let card_class = q["cardClass"].as_str().unwrap_or("");
     // 两个字符以下且没选职业时不搜（否则整库扫描）
     if text.chars().count() < 2 && card_class.is_empty() {
-        return serde_json::to_value(hm_core::ipc::SearchCardsReply::default())
-            .unwrap_or(Value::Null);
+        return SearchCardsReply::default();
     }
     let filter = hm_data::cards::db::SearchFilter {
         card_class: non_empty(card_class),
@@ -291,7 +307,7 @@ pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Value
         let rows = hits
             .into_iter()
             .filter(|c| !standard_only || db.is_standard_set_opt(c.set.as_deref()))
-            .map(|c| hm_core::ipc::SearchCardRow {
+            .map(|c| SearchCardRow {
                 card_id: c.id.clone(),
                 name: c.name.clone(),
                 cost: c.cost,
@@ -304,11 +320,10 @@ pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Value
         (rows, truncated)
     });
     // 形状由契约类型定义（D-1 / S7：`hm_core::ipc::SearchCardsReply`，TS 从它生成）
-    serde_json::to_value(hm_core::ipc::SearchCardsReply {
+    SearchCardsReply {
         cards: rows,
         truncated,
-    })
-    .unwrap_or(Value::Null)
+    }
 }
 
 fn non_empty(s: &str) -> Option<String> {
@@ -323,8 +338,8 @@ pub async fn hero_dbf_for_class(
     app: AppHandle,
     window: Window,
     card_class: Option<Value>,
-) -> Result<Value, ()> {
-    crate::ipc::blocking(app, move |app| {
+) -> Result<HeroDbfReply, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
         hero_dbf_for_class_blocking(window, app.state::<AppContext>(), card_class)
     })
     .await
@@ -334,35 +349,41 @@ fn hero_dbf_for_class_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
     card_class: Option<Value>,
-) -> Value {
-    guard!(window, "hero-dbf-for-class");
+) -> HeroDbfReply {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "hero-dbf-for-class") {
+        return denied.into();
+    }
     hero_dbf_payload(
         &ctx.stores(),
         &validate::parse_hero_class(card_class.as_ref()),
     )
 }
 
+/// `{ ok: false, error: <码> }`（`HeroDbfReply` 的失败形状，与 `IpcResult::failure` 同字节；原 `reply::err`）。
+fn hero_dbf_failed(code: &str) -> HeroDbfReply {
+    hm_core::ipc::IpcResult::failure(code).into()
+}
+
 /// `hero-dbf-for-class` 的业务体。
-pub(crate) fn hero_dbf_payload(stores: &crate::stores::Stores, klass: &str) -> Value {
+pub(crate) fn hero_dbf_payload(stores: &crate::stores::Stores, klass: &str) -> HeroDbfReply {
     if klass.is_empty() {
-        return reply::err("no-class");
+        return hero_dbf_failed("no-class");
     }
     let unavailable = stores
         .with_cards(|db| db.status != hm_data::cards::db::CardsDbStatus::Ready && db.count() == 0);
     if unavailable {
-        return reply::err("cards-unavailable");
+        return hero_dbf_failed("cards-unavailable");
     }
     let dbf = stores.with_cards(|db| {
         hm_core::deckstring::hero_dbf_for_class(Some(klass), |id| db.get(id).map(|c| c.dbf_id))
     });
     match dbf {
-        Some(dbf_id) => serde_json::to_value(hm_core::ipc::HeroDbfReply {
+        Some(dbf_id) => HeroDbfReply {
             ok: true,
             error: None,
             dbf_id: Some(dbf_id),
-        })
-        .unwrap_or(Value::Null),
-        None => reply::err("hero-missing"),
+        },
+        None => hero_dbf_failed("hero-missing"),
     }
 }
 
@@ -403,10 +424,22 @@ fn get_deck_stats_blocking(
 
 #[cfg(test)]
 mod tests {
-    use super::{details_payload, hero_dbf_payload, search_payload};
+    use super::{details_payload, hero_dbf_payload};
     use crate::ipc::validate;
-    use crate::stores::{test_load_cards, test_stores};
+    use crate::stores::{test_load_cards, test_stores, Stores};
+    use hm_core::ipc::{IpcReply, SearchCardsReply};
+    use hm_core::types::{CardDetailVM, CardLiteVM, DynamicRelatedKind, DynamicRelatedVM};
     use serde_json::json;
+
+    /// 回包的线上形状（命令经 Tauri 序列化出去的就是它）。
+    fn wire<T: serde::Serialize>(x: &T) -> serde_json::Value {
+        serde_json::to_value(x).expect("序列化")
+    }
+
+    /// `search-cards` 的线上形状（回包类型化后照旧按 JSON 断言）。
+    fn search_payload(s: &Stores, q: &serde_json::Value) -> serde_json::Value {
+        wire(&super::search_payload(s, q))
+    }
 
     /// 一小撮卡：火球术（法师）、中立随从、基础法师英雄。
     fn fixture() -> serde_json::Value {
@@ -491,54 +524,104 @@ mod tests {
         let s = test_stores(dir.path());
         // 空职业
         assert_eq!(
-            hero_dbf_payload(&s, ""),
+            wire(&hero_dbf_payload(&s, "")),
             json!({"ok": false, "error": "no-class"})
         );
         // 卡库未就绪
         assert_eq!(
-            hero_dbf_payload(&s, "MAGE"),
+            wire(&hero_dbf_payload(&s, "MAGE")),
             json!({"ok": false, "error": "cards-unavailable"})
         );
         test_load_cards(&s, &fixture());
-        let ok = hero_dbf_payload(&s, "MAGE");
+        let ok = wire(&hero_dbf_payload(&s, "MAGE"));
         assert_eq!(ok["ok"], json!(true));
         assert_eq!(ok["dbfId"], json!(637));
         assert_eq!(ok["error"], json!(null));
         // 有卡库但没有这个职业的基础英雄
         assert_eq!(
-            hero_dbf_payload(&s, "PRIEST"),
+            wire(&hero_dbf_payload(&s, "PRIEST")),
             json!({"ok": false, "error": "hero-missing"})
         );
     }
 
-    /// 缺省字段不占位：没有品质图时 `goldImage` / `premiumImage` 两个键都不出现。
+    /// `hero-dbf-for-class` / `search-cards` 的回包逐字节同原手拼（键序、`error` 恒写出），读回不变；越权信封同字节。
+    #[test]
+    fn hero_dbf_and_search_replies_keep_the_wire_bytes() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        test_load_cards(&s, &fixture());
+        let ok = hero_dbf_payload(&s, "MAGE");
+        let text = serde_json::to_string(&ok).expect("序列化");
+        assert_eq!(text, r#"{"ok":true,"error":null,"dbfId":637}"#);
+        let back: hm_core::ipc::HeroDbfReply = serde_json::from_str(&text).expect("读回");
+        assert_eq!(back, ok);
+        let denied: hm_core::ipc::HeroDbfReply =
+            hm_core::ipc::IpcResult::failure("forbidden").into();
+        assert_eq!(
+            serde_json::to_string(&denied).expect("序列化"),
+            r#"{"ok":false,"error":"forbidden"}"#
+        );
+
+        let hit = super::search_payload(&s, &validate::parse_card_search(Some(&json!("火球"))));
+        let reply = IpcReply::Data(hit);
+        let text = serde_json::to_string(&reply).expect("序列化");
+        assert_eq!(
+            text,
+            r#"{"cards":[{"cardId":"CS2_029","name":"火球术","cost":4,"dbfId":315,"rarity":"FREE","cardClass":"MAGE","type":"SPELL"}],"truncated":false}"#
+        );
+        let back: IpcReply<SearchCardsReply> = serde_json::from_str(&text).expect("读回");
+        assert_eq!(back, reply);
+    }
+
+    /// 缺省字段不占位：没有品质图时 `goldImage` / `premiumImage` 两个键都不出现；`card` / `dynamic` 缺省时恒写出
+    /// `null`（原手拼 Map 的口径，键序 `card, parents, related, goldImage?, premiumImage?, dynamic`）。
     #[test]
     fn details_payload_omits_absent_images() {
-        let plain = details_payload(
-            Some(json!({"cardId": "CS2_029"})),
-            vec![],
-            vec![],
-            None,
-            None,
-            json!(null),
-        );
+        let fireball = CardLiteVM {
+            card_id: "CS2_029".into(),
+            ..CardLiteVM::default()
+        };
+        let plain_typed = details_payload(Some(fireball), vec![], vec![], None, None, None);
+        let plain = wire(&plain_typed);
         assert!(plain.get("goldImage").is_none());
         assert!(plain.get("premiumImage").is_none());
         // 不在对局中时 `dynamic` 为 null，但键必须在（TS 同）
         assert_eq!(plain["dynamic"], json!(null));
         assert_eq!(plain["parents"], json!([]));
-        let gold = details_payload(
+        assert_eq!(
+            serde_json::to_string(&plain_typed).expect("序列化"),
+            r#"{"card":{"cardId":"CS2_029","name":"","cost":0},"parents":[],"related":[],"dynamic":null}"#
+        );
+        let gold_typed = details_payload(
             None,
             vec![],
             vec![],
             Some("g.png".into()),
             None,
-            json!({ "kind": "sideboard", "cards": [] }),
+            Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Sideboard,
+                ..DynamicRelatedVM::default()
+            }),
         );
+        let gold = wire(&gold_typed);
         assert_eq!(gold["card"], json!(null));
         assert_eq!(gold["goldImage"], json!("g.png"));
         assert!(gold.get("premiumImage").is_none());
         assert_eq!(gold["dynamic"]["kind"], json!("sideboard"));
+        let keys: Vec<&str> = gold
+            .as_object()
+            .expect("对象")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["card", "parents", "related", "goldImage", "dynamic"]);
+        // 回包 `IpcReply<Option<CardDetailVM>>`：空卡 id 是 `null`，有卡时读回不变
+        let none: IpcReply<Option<CardDetailVM>> = IpcReply::Data(None);
+        assert_eq!(serde_json::to_string(&none).expect("序列化"), "null");
+        let reply = IpcReply::Data(Some(gold_typed));
+        let back: IpcReply<Option<CardDetailVM>> =
+            serde_json::from_value(wire(&reply)).expect("读回");
+        assert_eq!(back, reply);
     }
 
     /// 卡组战绩只按活动集；没有卡组码时回 `baddata`。
