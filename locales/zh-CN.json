@@ -1143,6 +1143,7 @@
   "tools.deckLoading": "读取卡组库…",
   "tools.deckLibEmpty": "卡组库为空",
   "tools.deckLibOpen": "打开卡组库",
+  "tools.deckNextNoOther": "卡组库里没有别的卡组",
   "tools.lock": "锁定",
   "tools.legend": "图例",
   "tools.opacity": "不透明度",

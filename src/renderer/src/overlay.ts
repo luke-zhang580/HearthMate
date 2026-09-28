@@ -1270,17 +1270,35 @@ async function applyDeck(deck: SavedDeck): Promise<void> {
  * 切到卡组库的下一套（工具条「下一套」）：定位与导入都在宿主（`deck-lib-next`），与「下一套卡组」
  * 热键同一个函数（IR2-C-06）——此前这里自己在库里找下一套（`nextDeckIndex`，规则与热键不同，库里
  * 同一牌表存了多份时两边都原地打转）。失败不做局部回滚：state 回推是唯一事实来源。
+ *
+ * NEW-ui-css-05：宿主已经能区分「库为空」`empty` 与「库里只有与当前同牌表的卡组」`noOther`
+ * （`IpcResult.error`，见 `crates/hm-app/src/ipc/deck.rs`），此前渲染层只吃 `ok`、两种失败都跟
+ * 通道异常一样静默丢掉——用户点了「下一套」，弹层照常收起，什么反馈都没有，容易当成按钮失灵。
+ * 现在两种失败各给一行一次性提示（复用「锁定」用的同一枚 `tipOnce` host）；引擎错误码 /
+ * `forbidden` 不在这里重复报（导入失败、越权各有自己的报错口径）。
  */
-async function switchToNextDeck(): Promise<void> {
+async function switchToNextDeck(tipOnce: HTMLElement | null): Promise<void> {
   try {
-    await api.deckLibNext();
+    const res = await api.deckLibNext();
+    if (!res.ok) {
+      const key =
+        res.error === 'empty'
+          ? 'tools.deckLibEmpty'
+          : res.error === 'noOther'
+            ? 'tools.deckNextNoOther'
+            : null;
+      if (key) {
+        const msg = t(key);
+        showToolTipOnce(tipOnce, msg, readingMs(msg, 1600));
+      }
+    }
   } catch {
     // 通道失败没有 state 回推：静默即可，面板仍显示原卡组（同 applyDeck）
   }
 }
 
 /** 切换卡组弹层：首行「下一套」，其后是卡组库逐套（当前那套标 .on） */
-function renderDeckPickPop(pop: HTMLElement): void {
+function renderDeckPickPop(pop: HTMLElement, tipOnce: HTMLElement | null): void {
   pop.replaceChildren();
   const loading = toolRow(t('tools.deckLoading'));
   pop.append(loading);
@@ -1305,7 +1323,7 @@ function renderDeckPickPop(pop: HTMLElement): void {
     nextRow.addEventListener('click', (e) => {
       e.stopPropagation();
       closeToolPops();
-      void switchToNextDeck();
+      void switchToNextDeck(tipOnce);
     });
     pop.append(nextRow);
     for (let i = 0; i < decks.length; i++) {
@@ -1507,7 +1525,7 @@ function onToolClick(
   }
   if (kind === 'adjust') renderAdjustPop(pop, name);
   else if (kind === 'blocks') renderBlocksPop(pop, name);
-  else if (kind === 'deck') renderDeckPickPop(pop);
+  else if (kind === 'deck') renderDeckPickPop(pop, tipOnce);
   else return;
   pop.classList.remove('hidden');
 }
