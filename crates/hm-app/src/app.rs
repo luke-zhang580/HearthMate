@@ -4,7 +4,7 @@
 //! | --- | --- |
 //! | `bootstrap()`（日志 / 单实例 / smoke 参数） | [`crate::run`] 里的前半段 + [`boot`] |
 //! | `onAppReady()`（store → 窗口 → 托盘 → 热键 → 服务） | [`boot`] |
-//! | `buildState()` | [`build_state_map`] |
+//! | `buildState()` | [`serial_frame`]（[`EngineFrameInput::collect`] → [`ShellFrameInput::collect`] → [`compose_frame`]） |
 //! | `broadcast()`（80 ms 去抖） | [`broadcast`] |
 //! | `flushState()` | [`flush_now`] + [`dispatch`] |
 //! | `maybeFlashTurn()` | [`maybe_flash_turn`] |
@@ -1197,27 +1197,15 @@ fn apply_windows_auto_launch(
 
 /* ─────────────────────────────── 状态 ─────────────────────────────── */
 
-/// 装配一帧完整 `AppState`（TS `buildState`）：[`build_frame`] 合回一张 `Map`。
-///
-/// `get-state` / `--replay` 走 [`serial_frame`]；这里是测试与兼容入口，不合回的广播也走 `serial_frame`。
-#[must_use]
-pub fn build_state_map(c: &mut Ctx, seq: i64, data: &DataPlane) -> Map<String, Value> {
-    build_frame(c, seq, data).to_state_map()
-}
+// 装配一帧（TS `buildState` + `splitStateShards`）只有一条生产路径 [`serial_frame`]，三段拆开：
+// 引擎锁内采对局态（[`EngineFrameInput::collect`]）→ `Ctx` 锁内只抄壳层字段
+// （[`ShellFrameInput::collect`]）→ 两把锁外叠查表、脱敏、序列化（[`compose_frame`]）。
+// 原先经 `c.tracker` 在 `Ctx` 内现取引擎的迁移期适配 `build_state_map` / `build_frame` / `build_hs_vm`
+// 已删（NEW-integ-04 = IR2-A-08-r1）：它们是 `pub`，持着 `Ctx` 锁调就是 `Ctx` → 引擎的反序嵌套
+// （debug 断言 panic、release 真实反序）。测试的同名入口住在本文件 `tests` 里，按同样的顺序先取引擎。
 
-/// 装配一帧待广播的状态（TS `buildState` + `splitStateShards`）——测试 / 兼容入口。
-///
-/// 引擎经 `c.tracker` 取（迁移期适配：即 `Ctx` → 引擎的嵌套）；生产路径 [`serial_frame`] 把三段拆开：
-/// 引擎锁内采对局态（[`EngineFrameInput::collect`]）→ `Ctx` 锁内只抄壳层字段
-/// （[`ShellFrameInput::collect`]）→ 两把锁外叠查表、脱敏、序列化（[`compose_frame`]）。
-/// 三段用的是同一组函数，这里与广播逐字节同形。
-#[must_use]
-pub fn build_frame(c: &mut Ctx, seq: i64, data: &DataPlane) -> crate::state::StateFrame {
-    let engine = EngineFrameInput::collect(&c.tracker);
-    build_frame_with(c, engine, seq, data)
-}
-
-/// 用给定的引擎侧输入装一帧（测试直接构造任意对局快照，不必再写假的 `TrackerLike`）。
+/// 用给定的引擎侧输入装一帧（`Ctx` 锁内调；引擎侧须在锁外先取好，见 [`EngineFrameInput::collect`]）。
+/// 测试直接构造任意对局快照喂进来，不必再写假的 `TrackerLike`。
 #[must_use]
 pub fn build_frame_with(
     c: &mut Ctx,
@@ -1616,9 +1604,9 @@ fn attach_arena_package_hints(
     }
 }
 
-/// 一帧里的数据面快照（在 `Ctx` 锁**之外**算好再传进 [`build_state_map`]）。
+/// 一帧里的数据面快照（在 `Ctx` 锁**之外**算好再传进 [`ShellFrameInput::collect`] / [`compose_frame`]）。
 ///
-/// 进 `hs` / `cardsDb` 的字段一律是契约类型（C1-01）：[`build_hs_vm`] 按结构体字面量逐字段
+/// 进 `hs` / `cardsDb` 的字段一律是契约类型（C1-01）：[`build_hs_vm_with`] 按结构体字面量逐字段
 /// 填 `HsVM`，漏一个字段编译不过；手拼 `Map` 时代那种「数据面没带、帧里静默缺键」不再可能。
 #[derive(Debug, Clone, Default)]
 pub struct DataPlane {
@@ -1652,10 +1640,10 @@ pub struct DataPlane {
     pub card_sets_degraded: bool,
     /// `hs.updateSourceConfigured`（内嵌更新源 `update::BUNDLED_UPDATE_REPO` / 环境变量解析得出）。
     ///
-    /// **不在 `Ctx` 里**：`update_repo` 挂在 `AppContext` 上，而 [`build_hs_vm`] 只拿得到
+    /// **不在 `Ctx` 里**：`update_repo` 挂在 `AppContext` 上，而 [`build_hs_vm_with`] 只拿得到
     /// 锁内状态——早先的缺口（状态页恒显示「更新源未配置」），已随数据面补上。
     pub update_source_configured: bool,
-    /// 四个存储的存档问题（设置那一份由 [`build_hs_vm`] 自己加）
+    /// 四个存储的存档问题（设置那一份由 [`build_hs_vm_with`] 自己加）
     pub store_issues: Vec<hm_core::types::StoreIssue>,
     /// `hs.loopHealth`（AR-05；住在 `AppContext` 上而不在 `Ctx` 里，所以随数据面带进锁内）
     pub loop_health: Option<hm_core::types::LoopHealthVM>,
@@ -1667,7 +1655,7 @@ pub struct DataPlane {
     pub lookups: std::sync::Arc<StoreLookups>,
     /// 侧车牌集帧计数的已发布快照（`hs.memReader.arenaDeckFrameStats`，CR-28）。
     ///
-    /// C1-10：原先 [`build_hs_vm`] 在 `Ctx` 锁内去取进程级 static 的锁；现在住在
+    /// C1-10：原先 `build_hs_vm` 在 `Ctx` 锁内去取进程级 static 的锁；现在住在
     /// [`crate::stores::Stores`] 里、随数据面在锁外取。
     pub arena_deck_frame_stats: Option<crate::memory::ArenaDeckFrameStats>,
     // ── WP-4D（F1-06） ──
@@ -1759,16 +1747,12 @@ fn settings_issue_kind(kind: &str) -> hm_core::types::StoreIssueKind {
     }
 }
 
-/// `AppState.hs`（状态页的数据源），类型化 `HsVM`（C1-01）——测试 / 兼容入口。
+/// `AppState.hs`（状态页的数据源，类型化 `HsVM`，C1-01）：`Ctx` 的壳层字段、引擎那四项（锁外先取好）
+/// 与数据面合成。
 ///
-/// 引擎那四项经 `c.tracker` 现取（迁移期适配，`Ctx` → 引擎嵌套）；生产在引擎锁内先取好
-/// [`EngineHsInput`]，`Ctx` 锁内走 [`build_hs_vm_with`]。
-#[must_use]
-pub fn build_hs_vm(c: &Ctx, data: &DataPlane) -> hm_core::types::HsVM {
-    build_hs_vm_with(c, &EngineHsInput::collect(&c.tracker), data)
-}
-
-/// `AppState.hs`：`Ctx` 的壳层字段 + 引擎那四项（锁外先取好）+ 数据面。
+/// 在 `Ctx` 锁内调，引擎那四项由调用方在引擎锁内先取好（[`EngineHsInput::collect`]，不得在 `Ctx` 锁内取）：
+/// 生产两个调用点 [`ShellFrameInput::collect`]（帧）与诊断快照都是这个顺序。原先经 `c.tracker` 现取引擎的
+/// 迁移期适配 `build_hs_vm` 已删（NEW-integ-04 = IR2-A-08-r1）。
 ///
 /// **结构体字面量逐字段写全、不用 `..Default::default()`**：`HsVM` 新增字段时这里编译不过，
 /// 逼着装配方想清楚它从哪来——TD-01 那次 9 个字段就是在手拼 `Map` 上静默丢掉的。
@@ -2658,18 +2642,71 @@ mod drain_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_fresh_install_lang, attach_arena_package_hints, attach_store_lookups, build_hs_vm,
-        build_hs_vm_with, build_state_map, os_locale, pick_os_locale, portable_autostart_command,
-        DataPlane, EngineHsInput,
+        apply_fresh_install_lang, attach_arena_package_hints, attach_store_lookups,
+        build_hs_vm_with, os_locale, pick_os_locale, portable_autostart_command, DataPlane,
+        EngineHsInput,
     };
     use crate::context::{Ctx, I18n};
     use crate::settings::{FileSecretStore, SettingsStore};
     use crate::state::Broadcaster;
     use crate::stores::StoreLookups;
 
-    /// 生产的 `hs` 序列化形态（[`build_frame`](super::build_frame) 同一口径）。
+    // 测试入口（NEW-integ-04 = IR2-A-08-r1）：生产里经 `c.tracker` 在 `Ctx` 内现取引擎的迁移期适配已删，
+    // 这几个只收**裸** `Ctx`（`ctx(dir)` / `maximal_frame_inputs` 造的结构体，没经过 `AppContext::with`
+    // 上锁），按生产 `serial_frame` 的顺序：先在任何锁外经 `c.tracker` 取齐引擎侧，再让 `Ctx` 只抄。
+    // 手上是真 `AppContext` 时照 `extra_deck_window_ready_follows_panel_lifecycle` 那样在 `app.with`
+    // 之外先 `collect(app.engine())`——在闭包里调这几个就是 `Ctx` → 引擎反序，debug 构建直接 panic。
+
+    /// 生产的 `hs`（[`build_hs_vm_with`]；引擎那四项锁外先取）。
+    fn build_hs_vm(c: &Ctx, data: &DataPlane) -> hm_core::types::HsVM {
+        let engine = EngineHsInput::collect(&c.tracker);
+        build_hs_vm_with(c, &engine, data)
+    }
+
+    /// 生产的 `hs` 序列化形态（与帧里的 `hs` 同一口径）。
     fn hs_json(c: &Ctx, data: &DataPlane) -> serde_json::Value {
         serde_json::to_value(build_hs_vm(c, data)).expect("hs 序列化")
+    }
+
+    /// 一帧（[`super::serial_frame`] 三段的测试形态：引擎侧锁外先取 → [`super::build_frame_with`]）。
+    fn build_frame(c: &mut Ctx, seq: i64, data: &DataPlane) -> crate::state::StateFrame {
+        let engine = super::EngineFrameInput::collect(&c.tracker);
+        super::build_frame_with(c, engine, seq, data)
+    }
+
+    /// 一帧合回完整 `AppState` 的 `Map`（TS `buildState` 形态）。
+    fn build_state_map(
+        c: &mut Ctx,
+        seq: i64,
+        data: &DataPlane,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        build_frame(c, seq, data).to_state_map()
+    }
+
+    /// NEW-integ-04（= IR2-A-08-r1）：生产代码里不再有经 `c.tracker` 在 `Ctx` 内现取引擎的入口。旧的
+    /// `pub fn build_state_map / build_frame / build_hs_vm` 只有测试在用，但它们是 `pub`：将来有人在
+    /// `AppContext::with` 闭包里调，debug 构建 panic、release 是真实的 `Ctx` → 引擎反序嵌套。
+    #[test]
+    fn production_code_has_no_ctx_to_engine_adapters() {
+        let src = include_str!("app.rs");
+        let prod = src
+            .split("#[path = \"app_drain_tests.rs\"]")
+            .next()
+            .expect("生产段");
+        for gone in [
+            "pub fn build_state_map(",
+            "pub fn build_frame(",
+            "pub fn build_hs_vm(",
+        ] {
+            assert!(
+                !prod.contains(gone),
+                "{gone} 已删：生产只走 serial_frame 的三段（引擎锁外先取、Ctx 锁内只抄）"
+            );
+        }
+        assert!(
+            !prod.contains("collect(&c.tracker)"),
+            "生产代码不得在 Ctx 内经 c.tracker 现取引擎"
+        );
     }
 
     /// A2-13：退出清理里**关日志是最后一步**。旧实现先关日志再停集成 / 收面板几何 / 销毁托盘，
@@ -4095,7 +4132,7 @@ mod tests {
     fn production_hs_covers_every_ts_field() {
         let dir = tempfile::tempdir().expect("临时目录");
         let (mut c, data) = maximal_frame_inputs(dir.path());
-        let frame = super::build_frame(&mut c, 1, &data);
+        let frame = build_frame(&mut c, 1, &data);
         let hot = frame.hot_map();
         let hs = hot["hs"].as_object().expect("hs 是对象");
         let got: std::collections::BTreeSet<String> = hs.keys().cloned().collect();
@@ -4216,11 +4253,10 @@ mod tests {
     fn extra_deck_window_ready_follows_panel_lifecycle() {
         let dir = tempfile::tempdir().expect("临时目录");
         let app = crate::context::test_context(dir.path());
-        // [lock-order] `hs_json`/`build_hs_vm` 是给裸 `Ctx`（未经 `AppContext::with` 上锁）用的
-        // 测试/兼容入口，内部经 `c.tracker` 现取引擎（迁移期适配，Ctx → 引擎嵌套）。这里的 `app`
-        // 是真的 `AppContext`，engine 秩排在 Ctx 之前（IR2-A-08：Ctx 是叶子秩），若在 `app.with`
-        // 闭包里再走 `build_hs_vm` 会反序取锁。按生产 `serial_frame` 的顺序：先在 Ctx 锁外取引擎，
-        // 再持 Ctx 走 `build_hs_vm_with`。
+        // [lock-order] `hs_json` / `build_hs_vm`（本模块的测试入口）只收裸 `Ctx`（未经 `AppContext::with`
+        // 上锁），内部经 `c.tracker` 取引擎。这里的 `app` 是真的 `AppContext`，engine 秩排在 Ctx 之前
+        // （IR2-A-08：Ctx 是叶子秩），若在 `app.with` 闭包里再走它们会反序取锁。按生产 `serial_frame`
+        // 的顺序：先在 Ctx 锁外取引擎，再持 Ctx 走 `build_hs_vm_with`。
         let frame_flag = |app: &crate::context::AppContext| {
             let data = DataPlane::collect(app);
             let engine = EngineHsInput::collect(app.engine());
@@ -4381,8 +4417,8 @@ mod tests {
                 .map(|(_, v)| v.clone())
                 .expect("settings 分片")
         };
-        let a = shard(&super::build_frame(&mut c, 1, &data));
-        let b = shard(&super::build_frame(&mut c, 2, &data));
+        let a = shard(&build_frame(&mut c, 1, &data));
+        let b = shard(&build_frame(&mut c, 2, &data));
         assert_eq!(a.rev, b.rev);
         assert!(
             std::sync::Arc::ptr_eq(&a.value, &b.value),
@@ -4391,7 +4427,7 @@ mod tests {
         let mut patch = serde_json::Map::new();
         patch.insert("notifyTurnFlash".to_string(), serde_json::json!(true));
         c.settings.set(&patch).expect("写盘");
-        let after = shard(&super::build_frame(&mut c, 3, &data));
+        let after = shard(&build_frame(&mut c, 3, &data));
         assert_ne!(after.rev, a.rev, "改了设置：换新版本");
         assert!(!std::sync::Arc::ptr_eq(&after.value, &a.value));
         assert_eq!(after.value["notifyTurnFlash"], serde_json::json!(true));
