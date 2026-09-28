@@ -306,8 +306,10 @@ function renderBgAvgMetric(head: BgPlaceHeadline | null): void {
  * 构筑四格（此时恒「—」）由 appMatches 收起，两行同一位置、二选一；原型对阵块照旧收起。
  *
  * 只读摘要（IR2-A-01，不按已加载记录现算）：`summary` 为 null（摘要缺席 / 范围里有构筑局 / 首拉失败）
- * 时整行收起。两桶都有局时看单人桶（与指标卡④、分享图的 `bgPlaceHeadline` 同一取舍），局数副行注明
- * 另有多少局 Duo，不让它们从首屏消失。
+ * 时整行收起。两桶都有局时看单人桶（按 `solo.games > 0`），局数副行注明另有多少局 Duo，不让它们从
+ * 首屏消失。**边界与指标卡④、分享图的 `bgPlaceHeadline` 不完全同一**：`bgPlaceHeadline` 按
+ * `solo.placeN > 0` 选单人（IR2-accept-r7 §2-1）——单人桶「有局但都没记到名次」且 Duo 桶已有名次时，
+ * 这里仍显示单人口径而分享图取 Duo，极少见、不影响 IR2-E-23 裁决落地。
  */
 export function renderBgOnlyMetrics(summary: MatchSummary | null): void {
   const row = q('#matches-bg-metrics');

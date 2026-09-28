@@ -299,7 +299,7 @@ impl RuleLoader {
         }
     }
 
-    /// [`string_record`] 的留痕版：段不是对象、条目值不是非空字符串都留痕。
+    /// `string_record`（`#[cfg(test)]`，非生产路径）的留痕版：段不是对象、条目值不是非空字符串都留痕。
     pub fn string_record_noted(
         &mut self,
         file: &str,
@@ -324,7 +324,7 @@ impl RuleLoader {
         out
     }
 
-    /// [`string_list_record`] 的留痕版：段不是对象、条目值不是数组、数组里的非字符串项都留痕。
+    /// `string_list_record`（`#[cfg(test)]`，非生产路径）的留痕版：段不是对象、条目值不是数组、数组里的非字符串项都留痕。
     pub fn string_list_record_noted(
         &mut self,
         file: &str,
@@ -358,7 +358,7 @@ impl RuleLoader {
         out
     }
 
-    /// [`object_record`] 的留痕版：段不是对象、条目值不是对象都留痕。
+    /// `object_record`（`#[cfg(test)]`，非生产路径）的留痕版：段不是对象、条目值不是对象都留痕。
     pub fn object_record_noted(
         &mut self,
         file: &str,
@@ -386,7 +386,7 @@ impl RuleLoader {
         out
     }
 
-    /// [`string_set`] 的留痕版：段不是数组、数组里的非字符串项都留痕。
+    /// `string_set`（`#[cfg(test)]`，非生产路径）的留痕版：段不是数组、数组里的非字符串项都留痕。
     pub fn string_set_noted(
         &mut self,
         file: &str,

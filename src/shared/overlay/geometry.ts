@@ -179,7 +179,8 @@ export interface OverlayAvoidZone {
  *
  * 系数一律以**客户区高**为单位、相对 4:3 牌桌区取（炉石 UI 随客户区高缩放），数值是 1080p
  * 画面的估值——**待真机校准**（交付报告的真机复核项）。解锁态拖面板 / 预览时画成虚线框（UX-1），
- * 默认落位据此让开结束回合与历史栏（{@link overlayDefaultPanelPos}）。
+ * 默认落位据此让开结束回合区；历史栏只在 ≥21:9 时才被让开，更窄的比例上对手面板仍会压住它，
+ * 这是有意保留（详见 {@link overlayDefaultPanelPos} 的说明）。
  */
 export function overlayAvoidZones(innerW: number, innerH: number): OverlayAvoidZone[] {
   const W = Math.max(1, innerW);
