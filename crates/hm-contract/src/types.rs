@@ -870,7 +870,9 @@ contract! {
         /// TS 是 `DynamicRelatedVM | null` **且可选**——`Option<Option<_>>` 会把
         /// 「缺省」与「显式 null」区分开，但 serde 默认把两者都反序列化成 `None`，
         /// 这里按单层 `Option` 处理：缺省与 null 在渲染层同义（都走「无动态关联」）。
-        #[serde(skip_serializing_if = "Option::is_none")]
+        // 宿主恒写出（不在对局中 / 没有动态关联时是 `null`）：`get-card-details` 原先手拼 Map 时就这样写，
+        // 回包类型化（WASM 批 0 ①，w0-typed-a）后照旧、线上字节不变，所以这里不带 `skip_serializing_if`。
+        // 用普通注释而非文档注释：ts-rs 会把字段文档注释写进生成物。
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         pub dynamic: Option<DynamicRelatedVM>,
     }

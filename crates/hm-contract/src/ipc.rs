@@ -865,3 +865,672 @@ mod r7_infra_tests {
         assert_eq!(serde_json::to_value(&b).expect("序列化"), without);
     }
 }
+
+/* ═══════════════ WASM 批 0 ①（w0-typed-a）：`ipc/{data,deck,cards,archetypes,replay}.rs` 其余命令的回包 ═══════════════
+ *
+ * 此前这些命令回 `Result<Value, ()>`、形状只在渲染层 `types.d.ts` 手写（IR2-A-04）。本段给它们具名回包类型，
+ * 字段顺序、「恒写出（`null`）」与「缺省不写出」的口径逐条照抄原 `json!` / `Map::insert` / `{ ...ipcOk(), … }`
+ * 的拼法——线上字节不变（下面的用例与 hm-app 各命令的用例逐字节对拍）。两种写法：
+ *
+ * - 失败信封 `{ ok: false, error }` 本身就是本类型的一个合法值（`ok` + 可缺省 / 可空字段）：命令直接回本类型，
+ *   越权信封经 `From<IpcResult>` 转（[`EncodeDeckReply`] / [`DecodeDeckReply`] / [`RestoreDataReply`] /
+ *   [`DiagnosticsExportReply`]，以及上面的 [`IpcSavedPath`]）；
+ * - 数据形状有失败信封没有的必填字段：命令回 [`IpcReply<T>`]（[`BackupDataReply`] / [`ClearMatchesReply`] /
+ *   [`MatchReplayReply`] / [`MetaDecksReply`] / [`ArenaModeSetResult`]、裸契约类型 `MatchSummary` / `SavedDeck[]` /
+ *   `ArenaRunRow[]`、可空的 `DeckAnalysis | null` / `CardDetailVM | null`，以及无返回值命令的 `IpcReply<()>`——
+ *   `()` 序列化即 `null`，与原 `Value::Null` 同字节）。
+ */
+
+impl IpcSavedPath {
+    /// 成功：`{ ok: true, path }`（TS `ipcSavedPath`，原 `reply::saved_path`）。
+    #[must_use]
+    pub fn saved(path: &str) -> Self {
+        Self {
+            ok: true,
+            path: Some(path.to_string()),
+            error: None,
+        }
+    }
+
+    /// 失败：`{ ok: false, error: <code> }`（与 [`IpcResult::failure`] 同字节：`cancel` / `write` / `baddata` …）。
+    #[must_use]
+    pub fn failure(code: &str) -> Self {
+        Self {
+            ok: false,
+            path: None,
+            error: Some(code.to_string()),
+        }
+    }
+}
+
+impl From<IpcResult> for IpcSavedPath {
+    /// 失败信封（越权 `forbidden` 等，恒带错误码）→ 本类型，线上同字节。只用于失败信封：成功的
+    /// `{ ok: true, error: null }` 转过来会丢掉 `error: null`（本类型成功时不写 `error`）。
+    fn from(r: IpcResult) -> Self {
+        Self {
+            ok: r.ok,
+            path: None,
+            error: r.error,
+        }
+    }
+}
+
+impl From<IpcResult> for HeroDbfReply {
+    /// 失败信封（越权 / `no-class` / `cards-unavailable` / `hero-missing`）→ 本类型，线上同字节（两边 `error`
+    /// 都恒写出）。
+    fn from(r: IpcResult) -> Self {
+        Self {
+            ok: r.ok,
+            error: r.error,
+            dbf_id: None,
+        }
+    }
+}
+
+ipc_contract! {
+    /// `encode-deck` 的回包：成功 `{ ok: true, error: null, code }`；失败 `{ ok: false, error }`（`baddata` / `error` /
+    /// `forbidden`）。原为 `{ ...ipcOk(), code }` 的手拼：`error` 在 `code` 之前、恒写出。
+    pub struct EncodeDeckReply {
+        pub ok: bool,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
+        pub error: Option<String>,
+        /// 编好的卡组码（只在成功时出现）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub code: Option<String>,
+    }
+}
+
+impl EncodeDeckReply {
+    /// `{ ok: true, error: null, code }`
+    #[must_use]
+    pub fn encoded(code: String) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            code: Some(code),
+        }
+    }
+
+    /// `{ ok: false, error: <error_code> }`
+    #[must_use]
+    pub fn failed(error_code: &str) -> Self {
+        Self {
+            ok: false,
+            error: Some(error_code.to_string()),
+            code: None,
+        }
+    }
+}
+
+impl From<IpcResult> for EncodeDeckReply {
+    /// 失败信封（越权）→ 本类型，线上同字节（两边 `error` 都恒写出）。
+    fn from(r: IpcResult) -> Self {
+        Self {
+            ok: r.ok,
+            error: r.error,
+            code: None,
+        }
+    }
+}
+
+ipc_contract! {
+    /// `decode-deck` 的一张牌：卡组码里的 dbfId / 份数 + 宿主从卡库补的明细。卡库没就绪时 `cardId` / `name`
+    /// 为空串、`cost` 为 0（渲染层按 dbfId 降级显示）；稀有度 / 职业为空时缺省。
+    pub struct DecodedDeckCard {
+        pub dbf_id: i64,
+        pub count: i64,
+        pub card_id: String,
+        pub name: String,
+        pub cost: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub rarity: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub card_class: Option<String>,
+    }
+}
+
+ipc_contract! {
+    /// 卡组码里的一条备牌区（`hm_core::deckstring::SideboardCard` 的线上形状，键序 `card` / `owner` / `count`）。
+    pub struct DeckSideboardCard {
+        pub card: i64,
+        pub owner: i64,
+        pub count: i64,
+    }
+}
+
+ipc_contract! {
+    /// `decode-deck` 的回包：成功 `{ ok: true, error: null, format, heroes, cards, sideboards, heroClass? }`；失败
+    /// `{ ok: false, error }`（`baddata` / `error` / `forbidden`）。字段顺序照抄原 `{ ...ipcOk(), … }` 手拼；成功时
+    /// 四个数组 / 数字字段恒写出（备牌区没有时是空数组），`heroClass` 只在卡库查得到首个英雄的职业时出现。
+    pub struct DecodeDeckReply {
+        pub ok: bool,
+        #[cfg_attr(feature = "ts-export", ts(optional = false))]
+        pub error: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub format: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub heroes: Option<Vec<i64>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub cards: Option<Vec<DecodedDeckCard>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub sideboards: Option<Vec<DeckSideboardCard>>,
+        /// 首个英雄的职业（卡库查得到时）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub hero_class: Option<String>,
+    }
+}
+
+impl DecodeDeckReply {
+    /// `{ ok: false, error: <error_code> }`
+    #[must_use]
+    pub fn failed(error_code: &str) -> Self {
+        Self {
+            ok: false,
+            error: Some(error_code.to_string()),
+            ..Self::default()
+        }
+    }
+}
+
+impl From<IpcResult> for DecodeDeckReply {
+    /// 失败信封（越权）→ 本类型，线上同字节（两边 `error` 都恒写出）。
+    fn from(r: IpcResult) -> Self {
+        Self {
+            ok: r.ok,
+            error: r.error,
+            ..Self::default()
+        }
+    }
+}
+
+/// `set-arena-mode` 的回包（**裸字符串**三态，R-21）：`ok` 已写入 / `unchanged` 轮次在但值没变 / `notfound`
+/// 轮次不存在（渲染层据此回滚下拉）。越权是 `{ ok: false, error: "forbidden" }` 信封，走 [`IpcReply::Failed`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum ArenaModeSetResult {
+    /// 已写入（宿主已抬版本号并广播）。
+    #[serde(rename = "ok")]
+    Ok,
+    /// 轮次在，但模式本来就是这个。
+    #[serde(rename = "unchanged")]
+    Unchanged,
+    /// 没有这一轮（或入参非法）。
+    #[serde(rename = "notfound")]
+    NotFound,
+}
+
+ipc_contract! {
+    /// `backup-data` 的回包：成功 `{ ok: true, copied, path }`；失败 `{ ok: false, copied: [], error: "write" }`。
+    /// 越权是不带 `copied` 的 `{ ok: false, error: "forbidden" }`，走 [`IpcReply::Failed`]。
+    pub struct BackupDataReply {
+        pub ok: bool,
+        /// 进包的文件（白名单顺序）；失败恒为空数组
+        pub copied: Vec<String>,
+        /// 发布后的备份包目录（只在成功时出现）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub path: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub error: Option<String>,
+    }
+}
+
+impl BackupDataReply {
+    /// `{ ok: true, copied, path }`
+    #[must_use]
+    pub fn published(path: String, copied: Vec<String>) -> Self {
+        Self {
+            ok: true,
+            copied,
+            path: Some(path),
+            error: None,
+        }
+    }
+
+    /// `{ ok: false, copied: [], error: <error_code> }`
+    #[must_use]
+    pub fn failed(error_code: &str) -> Self {
+        Self {
+            ok: false,
+            copied: Vec::new(),
+            path: None,
+            error: Some(error_code.to_string()),
+        }
+    }
+}
+
+ipc_contract! {
+    /// `restore-data` 的回包（M8 / CR-44）：成功 `{ ok: true, restored, restarting: true }`（备份已暂存，宿主随即自动
+    /// 重启换入）；失败 `{ ok: false, error }`（`empty` / `cancel` / `write` / `forbidden`）。
+    pub struct RestoreDataReply {
+        pub ok: bool,
+        /// 已暂存的文件名
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub restored: Option<Vec<String>>,
+        /// 恒 `true`：宿主据此排定自动重启（渲染层只看 `ok` / `restored`）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub restarting: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub error: Option<String>,
+    }
+}
+
+impl RestoreDataReply {
+    /// `{ ok: true, restored, restarting: true }`
+    #[must_use]
+    pub fn staged(restored: Vec<String>) -> Self {
+        Self {
+            ok: true,
+            restored: Some(restored),
+            restarting: Some(true),
+            error: None,
+        }
+    }
+
+    /// `{ ok: false, error: <error_code> }`
+    #[must_use]
+    pub fn failed(error_code: &str) -> Self {
+        Self {
+            ok: false,
+            error: Some(error_code.to_string()),
+            ..Self::default()
+        }
+    }
+}
+
+impl From<IpcResult> for RestoreDataReply {
+    /// 失败信封（越权 / 取消）→ 本类型，线上同字节。只用于失败信封（成功时本类型不写 `error`）。
+    fn from(r: IpcResult) -> Self {
+        Self {
+            ok: r.ok,
+            error: r.error,
+            ..Self::default()
+        }
+    }
+}
+
+ipc_contract! {
+    /// `clear-matches` 的回包（M-01 / N07）：hm-data `ClearMatchesResult` 的线上形状（键序同它，路径转成字符串）。
+    /// 失败时 `error` 为 `backup` / `write` / `flush`，并带上已执行的步骤与备份路径；越权是不带 `cleared` 的
+    /// `{ ok: false, error: "forbidden" }`，走 [`IpcReply::Failed`]。
+    pub struct ClearMatchesReply {
+        pub ok: bool,
+        /// 清掉的条数（失败恒 0）
+        pub cleared: i64,
+        /// 失败原因：`backup` / `write` / `flush`；成功时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub error: Option<String>,
+        /// 主备份路径
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub backup_path: Option<String>,
+        /// 全部备份路径（主备份在前，去重保序）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub backups: Option<Vec<String>>,
+        /// store 事务走到的步骤（N07）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub steps: Option<Vec<String>>,
+        /// 失败细节
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub detail: Option<String>,
+        /// 清除前自动写的标准备份包（F2-13）：toast 的「撤销」恢复它
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub undo_backup: Option<String>,
+    }
+}
+
+ipc_contract! {
+    /// `export-diagnostics` 的回包（M1）：成功 `{ ok: true, path, files }`；失败 `{ ok: false, error }`（`cancel` /
+    /// `write` / `unavailable` / `forbidden`）。
+    pub struct DiagnosticsExportReply {
+        pub ok: bool,
+        /// 落地的诊断包目录（只在成功时出现）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub path: Option<String>,
+        /// 包里的文件名（只在成功时出现）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub files: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub error: Option<String>,
+    }
+}
+
+impl DiagnosticsExportReply {
+    /// `{ ok: true, path, files }`
+    #[must_use]
+    pub fn exported(path: String, files: Vec<String>) -> Self {
+        Self {
+            ok: true,
+            path: Some(path),
+            files: Some(files),
+            error: None,
+        }
+    }
+
+    /// `{ ok: false, error: <error_code> }`
+    #[must_use]
+    pub fn failed(error_code: &str) -> Self {
+        Self {
+            ok: false,
+            error: Some(error_code.to_string()),
+            ..Self::default()
+        }
+    }
+}
+
+impl From<IpcResult> for DiagnosticsExportReply {
+    /// 失败信封（越权 / 取消）→ 本类型，线上同字节。只用于失败信封（成功时本类型不写 `error`）。
+    fn from(r: IpcResult) -> Self {
+        Self {
+            ok: r.ok,
+            error: r.error,
+            ..Self::default()
+        }
+    }
+}
+
+/// `get-match-replay` 成功：`{ ok: true, error: null, replay }`（WP-4E / F1-10）。失败走 [`IpcReply::Failed`]：
+/// `notfound`（旧记录 / 没存下 / 已淘汰）、`corrupt`（片段损坏）、`io`、`forbidden`。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct MatchReplayReply {
+    /// 恒 `true`
+    #[cfg_attr(feature = "ts-export", ts(type = "true"))]
+    pub ok: bool,
+    /// 恒 `null`（恒写出：渲染层按键存在判定）
+    #[cfg_attr(feature = "ts-export", ts(type = "null"))]
+    pub error: Option<String>,
+    pub replay: crate::types::MatchReplayVM,
+}
+
+impl MatchReplayReply {
+    /// `{ ok: true, error: null, replay }`
+    #[must_use]
+    pub fn of(replay: crate::types::MatchReplayVM) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            replay,
+        }
+    }
+}
+
+/// `get-meta-decks` 成功：`{ ok: true, error: null, data }`（WP-4E / PR-09）。失败走 [`IpcReply::Failed`]：
+/// 云统计关着 `disabled`（不出网，D-11）、取不到 `unavailable`、`forbidden`。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct MetaDecksReply {
+    /// 恒 `true`
+    #[cfg_attr(feature = "ts-export", ts(type = "true"))]
+    pub ok: bool,
+    /// 恒 `null`（恒写出：渲染层按键存在判定）
+    #[cfg_attr(feature = "ts-export", ts(type = "null"))]
+    pub error: Option<String>,
+    pub data: crate::types::MetaDecksVM,
+}
+
+impl MetaDecksReply {
+    /// `{ ok: true, error: null, data }`
+    #[must_use]
+    pub fn of(data: crate::types::MetaDecksVM) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            data,
+        }
+    }
+}
+
+#[cfg(test)]
+mod w0_typed_a_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn s<T: Serialize>(x: &T) -> String {
+        serde_json::to_string(x).expect("序列化")
+    }
+
+    /// 读回再写出逐字节相同（键序也相同）。
+    fn round_trip<T: Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(x: &T) {
+        let text = s(x);
+        let back: T =
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("读回失败：{e}（{text}）"));
+        assert_eq!(&back, x, "读回不等：{text}");
+        assert_eq!(s(&back), text, "再写出不同字节");
+    }
+
+    /// 失败信封可以是本类型一个值的几种回包：成功形状与原手拼逐字节相同，越权信封经 `From<IpcResult>` 转过来
+    /// 与 `IpcResult::failure` 同字节。
+    #[test]
+    fn flat_replies_serialize_like_the_hand_built_json() {
+        let forbidden = || IpcResult::failure("forbidden");
+        let envelope = s(&forbidden());
+        assert_eq!(envelope, r#"{"ok":false,"error":"forbidden"}"#);
+
+        // export-matches-csv / export-match-replay / save-share-image
+        assert_eq!(
+            s(&IpcSavedPath::saved("/a.csv")),
+            r#"{"ok":true,"path":"/a.csv"}"#
+        );
+        assert_eq!(
+            s(&IpcSavedPath::failure("cancel")),
+            r#"{"ok":false,"error":"cancel"}"#
+        );
+        assert_eq!(s(&IpcSavedPath::from(forbidden())), envelope);
+
+        // encode-deck：`{ ...ipcOk(), code }`
+        let encoded = EncodeDeckReply::encoded("AAEC".into());
+        assert_eq!(s(&encoded), r#"{"ok":true,"error":null,"code":"AAEC"}"#);
+        assert_eq!(
+            s(&EncodeDeckReply::failed("baddata")),
+            r#"{"ok":false,"error":"baddata"}"#
+        );
+        assert_eq!(s(&EncodeDeckReply::from(forbidden())), envelope);
+        round_trip(&encoded);
+
+        // decode-deck：`{ ...ipcOk(), format, heroes, cards, sideboards, heroClass? }`
+        let decoded = DecodeDeckReply {
+            ok: true,
+            error: None,
+            format: Some(2),
+            heroes: Some(vec![637]),
+            cards: Some(vec![
+                DecodedDeckCard {
+                    dbf_id: 315,
+                    count: 2,
+                    card_id: "CS2_029".into(),
+                    name: "火球术".into(),
+                    cost: 4,
+                    rarity: Some("FREE".into()),
+                    card_class: Some("MAGE".into()),
+                },
+                DecodedDeckCard {
+                    dbf_id: 9,
+                    count: 1,
+                    ..DecodedDeckCard::default()
+                },
+            ]),
+            sideboards: Some(vec![DeckSideboardCard {
+                card: 1,
+                owner: 2,
+                count: 3,
+            }]),
+            hero_class: Some("MAGE".into()),
+        };
+        assert_eq!(
+            s(&decoded),
+            concat!(
+                r#"{"ok":true,"error":null,"format":2,"heroes":[637],"cards":["#,
+                r#"{"dbfId":315,"count":2,"cardId":"CS2_029","name":"火球术","cost":4,"rarity":"FREE","cardClass":"MAGE"},"#,
+                r#"{"dbfId":9,"count":1,"cardId":"","name":"","cost":0}],"#,
+                r#""sideboards":[{"card":1,"owner":2,"count":3}],"heroClass":"MAGE"}"#
+            )
+        );
+        assert_eq!(
+            s(&DecodeDeckReply::failed("error")),
+            r#"{"ok":false,"error":"error"}"#
+        );
+        assert_eq!(s(&DecodeDeckReply::from(forbidden())), envelope);
+        round_trip(&decoded);
+
+        // restore-data
+        let staged = RestoreDataReply::staged(vec!["arena.json".into()]);
+        assert_eq!(
+            s(&staged),
+            r#"{"ok":true,"restored":["arena.json"],"restarting":true}"#
+        );
+        assert_eq!(
+            s(&RestoreDataReply::failed("empty")),
+            r#"{"ok":false,"error":"empty"}"#
+        );
+        assert_eq!(
+            s(&RestoreDataReply::from(IpcResult::failure("cancel"))),
+            r#"{"ok":false,"error":"cancel"}"#
+        );
+        round_trip(&staged);
+
+        // export-diagnostics
+        let exported = DiagnosticsExportReply::exported("/d".into(), vec!["main.log".into()]);
+        assert_eq!(
+            s(&exported),
+            r#"{"ok":true,"path":"/d","files":["main.log"]}"#
+        );
+        assert_eq!(
+            s(&DiagnosticsExportReply::failed("write")),
+            r#"{"ok":false,"error":"write"}"#
+        );
+        assert_eq!(s(&DiagnosticsExportReply::from(forbidden())), envelope);
+        round_trip(&exported);
+    }
+
+    /// 有必填数据字段的回包包在 `IpcReply` 里：数据原样写出，失败信封读回时不会被误读成数据（反之亦然）。
+    #[test]
+    fn wrapped_replies_serialize_like_the_hand_built_json() {
+        let envelope = r#"{"ok":false,"error":"forbidden"}"#;
+
+        // backup-data：原 `json!({ "ok": true, "copied": copied, "path": dir })` / `{ ok: false, copied: [], error }`
+        let published = BackupDataReply::published("/b".into(), vec!["matches.json".into()]);
+        assert_eq!(
+            s(&published),
+            r#"{"ok":true,"copied":["matches.json"],"path":"/b"}"#
+        );
+        assert_eq!(
+            s(&BackupDataReply::failed("write")),
+            r#"{"ok":false,"copied":[],"error":"write"}"#
+        );
+        let back: IpcReply<BackupDataReply> = serde_json::from_str(envelope).expect("读回");
+        assert_eq!(
+            back,
+            IpcReply::failed("forbidden"),
+            "越权信封没有 copied，不能读成数据"
+        );
+        round_trip(&IpcReply::Data(published));
+
+        // clear-matches
+        let cleared = ClearMatchesReply {
+            ok: true,
+            cleared: 2,
+            backup_path: Some("/p".into()),
+            backups: Some(vec!["/p".into()]),
+            undo_backup: Some("/p".into()),
+            ..ClearMatchesReply::default()
+        };
+        assert_eq!(
+            s(&cleared),
+            r#"{"ok":true,"cleared":2,"backupPath":"/p","backups":["/p"],"undoBackup":"/p"}"#
+        );
+        let back: IpcReply<ClearMatchesReply> = serde_json::from_str(envelope).expect("读回");
+        assert_eq!(back, IpcReply::failed("forbidden"));
+        round_trip(&IpcReply::Data(cleared));
+
+        // get-match-replay / get-meta-decks：`{ ok: true, error: null, <数据> }`
+        let replay = IpcReply::Data(MatchReplayReply::of(crate::types::MatchReplayVM::default()));
+        let v = serde_json::to_value(&replay).expect("序列化");
+        let keys: Vec<&str> = v
+            .as_object()
+            .expect("对象")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["ok", "error", "replay"]);
+        assert_eq!(v["error"], serde_json::Value::Null, "error 恒写出 null");
+        round_trip(&replay);
+        let back: IpcReply<MatchReplayReply> =
+            serde_json::from_str(r#"{"ok":false,"error":"corrupt"}"#).expect("读回");
+        assert_eq!(back, IpcReply::failed("corrupt"));
+        let meta = IpcReply::Data(MetaDecksReply::of(crate::types::MetaDecksVM::default()));
+        let v = serde_json::to_value(&meta).expect("序列化");
+        let keys: Vec<&str> = v
+            .as_object()
+            .expect("对象")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["ok", "error", "data"]);
+        round_trip(&meta);
+        let back: IpcReply<MetaDecksReply> =
+            serde_json::from_str(r#"{"ok":false,"error":"disabled"}"#).expect("读回");
+        assert_eq!(back, IpcReply::failed("disabled"));
+
+        // set-arena-mode：裸字符串三态
+        for (mode, text) in [
+            (ArenaModeSetResult::Ok, r#""ok""#),
+            (ArenaModeSetResult::Unchanged, r#""unchanged""#),
+            (ArenaModeSetResult::NotFound, r#""notfound""#),
+        ] {
+            assert_eq!(s(&IpcReply::Data(mode)), text);
+            round_trip(&IpcReply::Data(mode));
+        }
+        let back: IpcReply<ArenaModeSetResult> = serde_json::from_str(envelope).expect("读回");
+        assert_eq!(back, IpcReply::failed("forbidden"));
+    }
+
+    /// 裸值回包（`clear-deck` 等的 `null`、`set-match-note` 的 `bool`、`analyze-deck` / `get-card-details` 的
+    /// 「对象或 `null`」）经 `IpcReply` 原样写出，读回不串味。
+    #[test]
+    fn bare_values_pass_through_ipc_reply() {
+        let unit: IpcReply<()> = IpcReply::Data(());
+        assert_eq!(
+            s(&unit),
+            "null",
+            "无返回值命令原样回 null（原 Value::Null）"
+        );
+        round_trip(&unit);
+        let back: IpcReply<()> =
+            serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
+        assert_eq!(back, IpcReply::failed("forbidden"));
+
+        for flag in [true, false] {
+            assert_eq!(s(&IpcReply::Data(flag)), flag.to_string());
+            round_trip(&IpcReply::Data(flag));
+        }
+        let back: IpcReply<bool> =
+            serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
+        assert_eq!(back, IpcReply::failed("forbidden"));
+
+        let none: IpcReply<Option<crate::types::DeckAnalysis>> = IpcReply::Data(None);
+        assert_eq!(s(&none), "null");
+        round_trip(&none);
+        let some = IpcReply::Data(Some(crate::types::DeckAnalysis::default()));
+        round_trip(&some);
+        let back: IpcReply<Option<crate::types::DeckAnalysis>> =
+            serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
+        assert_eq!(
+            back,
+            IpcReply::failed("forbidden"),
+            "失败信封不能读成一份空的卡组分析"
+        );
+
+        let detail = crate::types::CardDetailVM::default();
+        assert_eq!(
+            s(&detail),
+            r#"{"card":null,"parents":[],"related":[],"dynamic":null}"#,
+            "get-card-details：card / dynamic 缺省也恒写出 null（原手拼 Map 同）"
+        );
+        round_trip(&IpcReply::Data(Some(detail)));
+        let back: IpcReply<Option<crate::types::CardDetailVM>> =
+            serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
+        assert_eq!(back, IpcReply::failed("forbidden"));
+    }
+}
