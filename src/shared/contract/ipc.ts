@@ -518,3 +518,101 @@ sideboards?: Array<ArenaRunSideboardRow>,
  * 当前三选一评分（仅进行中且内存读到候选）
  */
 offer?: ArenaOfferVM, };
+
+export type EncodeDeckReply = { ok: boolean, error: string | null, 
+/**
+ * 编好的卡组码（只在成功时出现）
+ */
+code?: string, };
+
+export type DecodedDeckCard = { dbfId: number, count: number, cardId: string, name: string, cost: number, rarity?: string, cardClass?: string, };
+
+export type DeckSideboardCard = { card: number, owner: number, count: number, };
+
+export type DecodeDeckReply = { ok: boolean, error: string | null, format?: number, heroes?: Array<number>, cards?: Array<DecodedDeckCard>, sideboards?: Array<DeckSideboardCard>, 
+/**
+ * 首个英雄的职业（卡库查得到时）
+ */
+heroClass?: string, };
+
+export type ArenaModeSetResult = "ok" | "unchanged" | "notfound";
+
+export type BackupDataReply = { ok: boolean, 
+/**
+ * 进包的文件（白名单顺序）；失败恒为空数组
+ */
+copied: Array<string>, 
+/**
+ * 发布后的备份包目录（只在成功时出现）
+ */
+path?: string, error?: string, };
+
+export type RestoreDataReply = { ok: boolean, 
+/**
+ * 已暂存的文件名
+ */
+restored?: Array<string>, 
+/**
+ * 恒 `true`：宿主据此排定自动重启（渲染层只看 `ok` / `restored`）
+ */
+restarting?: boolean, error?: string, };
+
+export type ClearMatchesReply = { ok: boolean, 
+/**
+ * 清掉的条数（失败恒 0）
+ */
+cleared: number, 
+/**
+ * 失败原因：`backup` / `write` / `flush`；成功时缺省
+ */
+error?: string, 
+/**
+ * 主备份路径
+ */
+backupPath?: string, 
+/**
+ * 全部备份路径（主备份在前，去重保序）
+ */
+backups?: Array<string>, 
+/**
+ * store 事务走到的步骤（N07）
+ */
+steps?: Array<string>, 
+/**
+ * 失败细节
+ */
+detail?: string, 
+/**
+ * 清除前自动写的标准备份包（F2-13）：toast 的「撤销」恢复它
+ */
+undoBackup?: string, };
+
+export type DiagnosticsExportReply = { ok: boolean, 
+/**
+ * 落地的诊断包目录（只在成功时出现）
+ */
+path?: string, 
+/**
+ * 包里的文件名（只在成功时出现）
+ */
+files?: Array<string>, error?: string, };
+
+export type MatchReplayReply = { 
+/**
+ * 恒 `true`
+ */
+ok: true, 
+/**
+ * 恒 `null`（恒写出：渲染层按键存在判定）
+ */
+error: null, replay: MatchReplayVM, };
+
+export type MetaDecksReply = { 
+/**
+ * 恒 `true`
+ */
+ok: true, 
+/**
+ * 恒 `null`（恒写出：渲染层按键存在判定）
+ */
+error: null, data: MetaDecksVM, };

@@ -369,6 +369,19 @@ fn modules() -> Vec<Module> {
                 ArenaRefCard,
                 ArenaRunSideboardRow,
                 ArenaRunRow,
+                // w0-typed-a（WASM 批 0 ①）：ipc/{data,deck,cards,replay}.rs 其余命令的回包——组卡器
+                // 编解码、竞技场改模式、备份 / 恢复 / 清除 / 诊断包、回放与环境卡组的成功形状
+                EncodeDeckReply,
+                DecodedDeckCard,
+                DeckSideboardCard,
+                DecodeDeckReply,
+                ArenaModeSetResult,
+                BackupDataReply,
+                RestoreDataReply,
+                ClearMatchesReply,
+                DiagnosticsExportReply,
+                MatchReplayReply,
+                MetaDecksReply,
             ],
         },
     ]
