@@ -788,7 +788,10 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 }
 .gem.r-unknown {
   background: var(--hm-gem-unknown);
-  color: var(--hm-text-2);
+  /* 正文色（NEW-ui-css-04，两窗同源）：二级字 rgba(242,242,244,.64) 合成到深灰渐变上端 #48484a 只有
+     4.45:1（中点 4.83 / 下端 5.23，13px 粗体需 4.5）；--hm-text #f2f2f4 为 8.16 / 9.11 / 10.15。
+     悬浮层 .row.unknown .gem 已由 IR2-F-12 改正文色，这里补上主窗与悬浮层共用的基础档 */
+  color: var(--hm-text);
   outline: 1px dashed rgba(255, 255, 255, 0.35);
   outline-offset: -2px;
 }

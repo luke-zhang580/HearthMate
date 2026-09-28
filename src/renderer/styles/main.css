@@ -465,7 +465,8 @@ h2 {
 
 .deck-row.unknown .gem {
   background: var(--hm-gem-unknown);
-  color: var(--hm-text-2);
+  /* 二级字压深灰渐变上端只有 4.45:1（NEW-ui-css-04，同 tokens.css .gem.r-unknown） */
+  color: var(--hm-text);
 }
 
 /* ---------- 表单（外观全在 tokens.css） ---------- */

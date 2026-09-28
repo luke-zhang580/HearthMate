@@ -3,13 +3,37 @@
  * 在 index.html 真 body（设置行由真生成器铺出）上求「谁赢了 / 解析成什么字面值」。尺寸与像素位置交给
  * scripts/cascade-smoke 与 D2 截图，这里只锁层叠结论，每条都能在修复回退时变红。
  *
- * 覆盖：NEW-ui-css-01（依赖未开启行的「更多说明 ⓘ」可悬停）。
+ * 覆盖：NEW-ui-css-01（依赖未开启行的「更多说明 ⓘ」可悬停）、NEW-ui-css-04（主窗未知牌「?」对比度）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { Element } from 'happy-dom';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { Element, HTMLElement } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom } from './fixtures/dom';
-import { hostSheets, inheritedValue, loadRules, type CascadeEnv } from './fixtures/cssCascade';
+import {
+  hostSheets,
+  inheritedValue,
+  loadRules,
+  winning,
+  type CascadeEnv,
+} from './fixtures/cssCascade';
+import {
+  contrast,
+  deriveSimple,
+  parseColor,
+  presetBgColor,
+  PRESET_IDS,
+  skinToCssVars,
+  SKIN_SETTING_DEFAULTS,
+} from '../shared/skin.js';
+
+const ROOT = path.resolve(__dirname, '../..');
+const read = (rel: string): string => {
+  const text = fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(text.length > 1000, `${rel} 内容异常（${text.length} 字节），扫描不作数`);
+  return text;
+};
 
 interface ContextModule {
   initSharedState(getter: () => unknown): void;
@@ -66,4 +90,65 @@ test('NEW-ui-css-01：依赖未开启的行整行停用，但行里的「更多�
       assert.equal(inheritedValue(control, 'pointer-events', env), 'none', `${id} 控件被一并放开`);
     }
   });
+});
+
+interface CardRowModule {
+  buildUnknownRow(rowClass: string, count: number): HTMLElement;
+}
+
+test('NEW-ui-css-04：主窗未知牌「?」宝石用正文色——深色各预设下对深灰渐变两端 ≥4.5（修前二级字压上端 4.45）', async () => {
+  const rules = loadRules(hostSheets('index'));
+  await withDom(hostBodyHtml('index'), async ({ document }) => {
+    const ctx = await importRenderer<ContextModule>('shared/context.js');
+    ctx.initSharedState(() => ({ lang: 'zh-CN', i18n: {}, settings: {} }));
+    const rows = await importRenderer<CardRowModule>('shared/cardRow.js');
+    // 主窗卡组页的未知牌行（appDeck.ts：buildUnknownRow('deck-row', …)）——锁真实行结构上的层叠胜者
+    const host = document.createElement('div');
+    host.className = 'deck-list';
+    document.body.append(host);
+    host.append(rows.buildUnknownRow('deck-row', 2));
+    const gem = host.querySelector('.deck-row.unknown > .gem.r-unknown');
+    assert.ok(gem, '主窗未知牌行没有 .gem.r-unknown，结构变了');
+    const env: CascadeEnv = { rules, containerWidth: 1084 };
+    const won = winning(gem, 'color', env);
+    assert.equal(
+      won?.value,
+      'var(--hm-text)',
+      `主窗「?」字色仍是 ${won?.value}（${won?.rule.selector}）`,
+    );
+  });
+  const tokens = read('src/renderer/styles/tokens.css');
+  const stops = [
+    .../--hm-gem-unknown: linear-gradient\(180deg, (#[0-9a-f]{6}), (#[0-9a-f]{6})\)/i
+      .exec(tokens)!
+      .slice(1),
+  ].map((c) => parseColor(c)!);
+  assert.equal(stops.length, 2, '取不到 --hm-gem-unknown 的两端色标');
+  // 皮肤不改宝石底：深色基底的每个预设，正文色对两端色标都要 ≥4.5（浅色基底另有白字规则，lightTileRowStates 锁）
+  let checked = 0;
+  for (const preset of PRESET_IDS) {
+    const skin = deriveSimple({
+      ...SKIN_SETTING_DEFAULTS,
+      skinPreset: preset,
+      skinBase: 'dark',
+      skinBgColor: presetBgColor(preset, 'dark'),
+    });
+    if (skin.base !== 'dark') continue;
+    const fg = parseColor(skinToCssVars(skin, 'main', {})['--hm-text']);
+    assert.ok(fg, `${preset}：取不到 --hm-text`);
+    for (const stop of stops) {
+      checked += 1;
+      const ratio = contrast(fg, stop);
+      assert.ok(
+        ratio >= 4.5,
+        `${preset}：「?」压 ${JSON.stringify(stop)} 只有 ${ratio.toFixed(2)}:1`,
+      );
+    }
+  }
+  assert.ok(checked >= 10, `只核算了 ${checked} 组，扫描不作数`);
+  // 反证：旧口径（tokens.css 深色二级字）合成到上端色标确实不到 4.5——算术锁不是空转
+  const text2 = /--hm-text-2: (rgba\([^)]+\))/.exec(tokens)?.[1];
+  const t2 = parseColor(text2);
+  assert.ok(t2 && t2.a < 1, `tokens.css 深色二级字不再是半透明：${text2}`);
+  assert.ok(contrast(t2, stops[0]!) < 4.5, '反证不成立：二级字压上端已 ≥4.5');
 });
