@@ -155,20 +155,12 @@ interface SkinValidation {
 /** `skinToCssVars` 的宿主：主窗 / 全屏悬浮层 / 独立面板窗 */
 export type SkinHost = 'main' | 'overlay' | 'solo';
 
-/** `userData/skins/index.json` 中对渲染层公开的命名预设摘要。 */
-export interface UserSkinPreset {
-  id: string;
-  name: string;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface UserSkinPresetSelection {
-  preset: UserSkinPreset;
-  json: string;
-  /** 槽内底图的渲染层 URL；无底图时为空串。 */
-  image: string;
-}
+/**
+ * `userData/skins/index.json` 中对渲染层公开的命名预设摘要：契约类型（Rust `hm_core::ipc::UserSkinPreset`
+ * 经 ts-rs 生成）。原先这里手写的它和「选中槽位」形状（`skin-preset-save` / `-select` 的回包，现为生成物
+ * `SkinPresetSelectionReply`）随 WASM 批 0 ①（w0-typed-b）收口。
+ */
+export type { UserSkinPreset } from './contract/index.js';
 
 /* ═══════════════════════ 颜色工具 ═══════════════════════ */
 

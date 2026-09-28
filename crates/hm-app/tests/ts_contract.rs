@@ -369,6 +369,18 @@ fn modules() -> Vec<Module> {
                 ArenaRefCard,
                 ArenaRunSideboardRow,
                 ArenaRunRow,
+                // w0-typed-b（WASM 批 0 ①）：壳 / 设置 / 皮肤命令此前手拼的回包（`get-state` 的
+                // `AppStateSnapshot` 不导出：渲染层按 `AppState` 声明）
+                AboutInfo,
+                RecheckLogConfigReply,
+                PickHsInstallDirReply,
+                RotateHttpOverlayTokenReply,
+                SkinPickImageReply,
+                SkinImportReply,
+                UserSkinPreset,
+                SkinPresetListReply,
+                SkinPresetSelectionReply,
+                SkinPresetRenameReply,
             ],
         },
     ]

@@ -76,6 +76,10 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'DraftAddition.droppedOverlap': '宿主自用',
   'DraftAdditionCard.perGame': '宿主自用',
   'DraftSkipped.cloudId': '宿主自用',
+  // w0-typed-b（WASM 批 0 ①）：shared/skin.ts 手写的预设摘要接口改为契约生成物后，`createdAt` 这个词在渲染层
+  // 源码里一次都不出现了——此前是那份手写声明让词法口径把两处都算成「有读者」
+  'UserSkinPreset.createdAt': '宿主自用', // 建槽时刻只进 skins/index.json；画廊签名只用 updatedAt
+  'SavedDeck.createdAt': '宿主自用', // 建库时刻只存盘；卡组库界面不显示、不按它排序
   // ── 宿主专用设置键：窗口几何 / 迁移水位，只由宿主读写 ──
   'AppSettings.extraWinDeckBounds': '宿主专用设置键',
   'AppSettings.extraWinOppBounds': '宿主专用设置键',
