@@ -452,6 +452,11 @@ mod tests {
             ("overlay.rs", include_str!("overlay.rs")),
             ("lib.rs", include_str!("lib.rs")),
             ("windows.rs", include_str!("windows.rs")),
+            // IR2-D-02 的 WinHTTP FFI 只在 Windows 目标上编（NEW-integ-shell-perf-07）
+            (
+                "system_proxy/winhttp.rs",
+                include_str!("system_proxy/winhttp.rs"),
+            ),
         ];
         let needle = concat!("unsafe", " {");
         let mut blocks = 0;
