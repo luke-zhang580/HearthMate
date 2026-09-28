@@ -528,6 +528,8 @@ function renderArenaDraftListPanel(
           : '',
       pct: p.wr != null ? fmt('cloud.wr', { n: Math.round(p.wr) }) : '',
       cardId: p.cardId,
+      // IR2-E-19：独立竞技场窗的候选行宝石按稀有度着色（宿主 ArenaOfferCard.rarity）
+      rarity: p.rarity,
     });
     if (p.wr != null) {
       const pct = row.querySelector('.pct') as HTMLElement | null;

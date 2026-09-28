@@ -513,3 +513,55 @@ test('IR2-I-08：并入牌库类按份数并进牌表（只写一行出处说明
     assert.match(notes[0]!.textContent ?? '', /arena\.sideboardMerge/);
   });
 });
+
+test('IR2-E-19：选牌行与三选一候选的宝石按宿主 rarity 着色（传说 r-legendary），缺省时不拼 r- 类', async () => {
+  // 修前宿主 ArenaOfferCard 没有 rarity，渲染层也不读：26 张选牌与三张候选的宝石一律普通卡灰底，传说无星标
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(
+      doc,
+      baseState({
+        hs: {
+          arenaOffer: {
+            cards: [
+              { ...OFFER_CARD, cardId: 'E19_OFFER_LEG', rarity: 'LEGENDARY' },
+              { ...OFFER_CARD, cardId: 'E19_OFFER_EPIC', rarity: 'EPIC' },
+              { ...OFFER_CARD, cardId: 'E19_OFFER_NONE' },
+            ],
+            source: 'memory',
+          },
+        },
+      }),
+      [
+        run({ id: 'e19-live' }),
+        run({
+          id: 'e19-done',
+          done: true,
+          startTs: Date.UTC(2025, 11, 1),
+          picks: [
+            { cardId: 'E19_PICK_LEG', name: '传说', cost: 8, rarity: 'LEGENDARY' },
+            { cardId: 'E19_PICK_RARE', name: '稀有', cost: 3, rarity: 'RARE' },
+            { cardId: 'E19_PICK_NONE', name: '未知', cost: 2 },
+          ],
+        }),
+      ],
+    );
+    await arena.maybeRefetchArena(true);
+    const gemClasses = (cardId: string): string[] => {
+      const gem = doc.querySelector(`[data-card-id="${cardId}"] .gem`) as HTMLElement | null;
+      assert.ok(gem, `${cardId} 的宝石没画出来`);
+      return [...gem.classList];
+    };
+    const rarityOf = (cardId: string): string[] =>
+      gemClasses(cardId).filter((c) => c.startsWith('r-'));
+
+    assert.deepEqual(rarityOf('E19_OFFER_LEG'), ['r-legendary'], '三选一候选：传说');
+    assert.deepEqual(rarityOf('E19_OFFER_EPIC'), ['r-epic'], '三选一候选：史诗');
+    assert.deepEqual(rarityOf('E19_OFFER_NONE'), [], '缺省稀有度不拼 r- 类');
+
+    // 已结束的轮次默认折叠（IR2-E-40），先展开
+    (doc.querySelector('[data-run-id="e19-done"] .arena-picks-toggle') as HTMLElement).click();
+    assert.deepEqual(rarityOf('E19_PICK_LEG'), ['r-legendary'], '选牌行：传说');
+    assert.deepEqual(rarityOf('E19_PICK_RARE'), ['r-rare'], '选牌行：稀有');
+    assert.deepEqual(rarityOf('E19_PICK_NONE'), []);
+  });
+});

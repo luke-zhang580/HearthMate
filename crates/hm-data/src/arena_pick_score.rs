@@ -382,6 +382,8 @@ pub struct ArenaOfferLookupCard {
     pub classes: Vec<String>,
     pub card_type: Option<String>,
     pub races: Vec<String>,
+    /// 稀有度（卡库原值，IR2-E-19）：只透传到 [`ArenaOfferCard::rarity`] 给宝石着色，不参与打分
+    pub rarity: Option<String>,
 }
 
 fn cost_of(info: Option<&ArenaOfferLookupCard>) -> f64 {
@@ -558,6 +560,11 @@ pub fn score_arena_offer(input: &ScoreArenaOfferInput<'_>) -> Vec<ArenaOfferCard
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| card_id.clone()),
             cost: cost_of(info.as_ref()) as i64,
+            // IR2-E-19：竞技场选牌行 / 三选一候选的宝石按稀有度着色（此前全灰，含传说）
+            rarity: info
+                .as_ref()
+                .and_then(|i| i.rarity.clone())
+                .filter(|r| !r.is_empty()),
             ..ArenaOfferCard::default()
         };
         if let Some((wr, wr_kind, n)) = wr_row(st, OVERLAY_WR_MIN_N) {
@@ -1417,6 +1424,69 @@ mod tests {
         assert_eq!(cards[0].name, "MISSING", "缺卡面用 id");
         assert!(cards[0].wr.is_none(), "缺样本不下伪分");
         assert!(cards[0].recommended.is_none());
+    }
+
+    /// IR2-E-19：候选与逐抓评分都带卡库稀有度（渲染层宝石据此出 `r-legendary` 等类与传说星标）；
+    /// 卡库查不到 / 稀有度为空串时缺省（不下发空串）。修前 `ArenaOfferCard` 没有这个字段，
+    /// 竞技场选牌行与三选一候选的宝石一律按普通卡的灰底画，传说也没有星标。
+    #[test]
+    fn offer_and_sequential_picks_carry_card_rarity() {
+        let lookup = |id: &str| -> Option<ArenaOfferLookupCard> {
+            let rarity = match id {
+                "LEG" => "LEGENDARY",
+                "EPI" => "EPIC",
+                "BLANK" => "",
+                _ => return None,
+            };
+            Some(ArenaOfferLookupCard {
+                name: Some(format!("卡 {id}")),
+                cost: Some(5.0),
+                rarity: Some(rarity.to_string()),
+                ..ArenaOfferLookupCard::default()
+            })
+        };
+        let stats = stats_of(&[("LEG", stat(58.0, 5000.0))]);
+        let ids: Vec<String> = ["LEG", "EPI", "BLANK", "MISSING"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        let cards = score_arena_offer(&ScoreArenaOfferInput {
+            card_ids: &ids,
+            picked_card_ids: &[],
+            stats: &stats,
+            global_stats: None,
+            class_winrate: None,
+            lookup: &lookup,
+            root_of: None,
+            related_ids_of: None,
+        });
+        let rarities: Vec<Option<&str>> = cards.iter().map(|c| c.rarity.as_deref()).collect();
+        assert_eq!(
+            rarities,
+            vec![Some("LEGENDARY"), Some("EPIC"), None, None],
+            "有样本、无样本的候选都带稀有度；空串与查不到都缺省"
+        );
+        assert_eq!(
+            serde_json::to_value(&cards[0]).expect("序列化")["rarity"],
+            json!("LEGENDARY"),
+            "线上键名 rarity"
+        );
+        assert!(
+            serde_json::to_value(&cards[3])
+                .expect("序列化")
+                .get("rarity")
+                .is_none(),
+            "缺省时不出现这个键"
+        );
+        let picks: Vec<(String, Option<String>)> =
+            vec![("EPI".to_string(), None), ("LEG".to_string(), None)];
+        let rows = score_arena_picks_sequential(&picks, &stats, None, None, &lookup, None, None);
+        assert_eq!(
+            rows[0].rarity.as_deref(),
+            Some("EPIC"),
+            "逐抓评分行同样带上"
+        );
+        assert_eq!(rows[1].rarity.as_deref(), Some("LEGENDARY"));
     }
 
     #[test]

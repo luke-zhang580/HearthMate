@@ -302,6 +302,8 @@ function mkArenaOfferPanel(run: ArenaRunVM): HTMLElement {
       name: p.name || p.cardId,
       right: p.rankScore != null ? fmt('arena.offerScore', { n: p.rankScore.toFixed(1) }) : '',
       cardId: p.cardId,
+      // IR2-E-19：宝石按稀有度着色（宿主 ArenaOfferCard.rarity），此前三选一候选一律灰底、传说无星标
+      rarity: p.rarity,
     });
     // 通道 ⑤：推荐行整行 1px ok inset（CSS 已有），推荐胶囊占 pct 槽
     if (p.recommended) row.classList.add('arena-offer-best');
@@ -1037,6 +1039,8 @@ function renderArenaContent(state: AppState): void {
         pct,
         pctClass,
         cardId: p.cardId,
+        // IR2-E-19：选牌行宝石按稀有度着色（宿主逐抓评分行带 rarity），与卡组页 / 悬浮层同类行一致
+        rarity: p.rarity,
       });
       row.classList.add('hm-cardrow');
       // 原先挤在一个 title 里的十二段说明改键值表（§5.6）；右侧只剩数字后，有评分无胜率的行也要有悬停说明

@@ -4831,6 +4831,7 @@ fn arena_lookup_card(
         classes: c.classes.clone().unwrap_or_default(),
         card_type: c.card_type.clone(),
         races: c.races.clone().unwrap_or_default(),
+        rarity: c.rarity.clone(),
     })
 }
 
@@ -8795,6 +8796,37 @@ exports.RELATED_CARDS_DATA = {
             "赛制不被重判为普通竞技场"
         );
         assert!(rows[0].get("tally").is_none(), "行上只给合并后的胜负");
+    }
+
+    /// IR2-E-19：轮次行的逐抓评分带卡库稀有度（`arena_lookup_card` → `ArenaOfferCard.rarity`），竞技场页
+    /// 选牌行宝石据此着色；卡库里没有的牌不带这个键。修前轮次行 `picks` 无稀有度，26 张宝石全是普通灰底。
+    /// （传说走「传说 → 组卡」浏览缓冲、不直接落选牌流水，这里用史诗 / 基本卡。）
+    #[test]
+    fn arena_run_row_picks_carry_card_rarity() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "rarity": "FREE" },
+                { "id": "EX1_279", "dbfId": 1004, "name": "炎爆术", "cost": 10, "rarity": "EPIC" }
+            ]),
+        );
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:e19"), Some(100), false);
+            a.add_pick("EX1_279", "炎爆术", Some(110));
+            a.add_pick("CS2_029", "火球术", Some(120));
+            a.add_pick("NOPE_404", "未知", Some(130));
+        });
+        let rows = s.build_arena_run_rows(false, "", None).rows;
+        assert_eq!(rows.len(), 1);
+        let rarities: Vec<Option<&str>> = rows[0]["picks"]
+            .as_array()
+            .expect("picks")
+            .iter()
+            .map(|p| p["rarity"].as_str())
+            .collect();
+        assert_eq!(rarities, vec![Some("EPIC"), Some("FREE"), None]);
     }
 
     /// NEW-core-data-01：「清除全部战绩」落在竞技场落库固化步骤的中间——`settle_arena_run_tallies` 已取到
