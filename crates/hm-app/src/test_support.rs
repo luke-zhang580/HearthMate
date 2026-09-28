@@ -51,6 +51,50 @@ pub fn count(c: &Counters, label: &str) -> usize {
     c.get(label).map_or(0, |n| n.load(Ordering::SeqCst))
 }
 
+/* ─────────────── 状态流 Channel 抓包（w0-channel） ─────────────── */
+
+/// 一条 Channel 收到的原始字节消息，按到达顺序。
+pub type CapturedFrames = Arc<std::sync::Mutex<Vec<Vec<u8>>>>;
+
+/// 一条把收到的原始字节记下来的状态流 Channel（`Channel::new` 的回调直接抓包，不起 webview）。
+pub fn capture_channel() -> (crate::state::FrameChannel, CapturedFrames) {
+    let got: CapturedFrames = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&got);
+    let channel = crate::state::FrameChannel::new(move |body| {
+        match body {
+            tauri::ipc::InvokeResponseBody::Raw(bytes) => sink.lock().expect("抓包").push(bytes),
+            tauri::ipc::InvokeResponseBody::Json(text) => {
+                panic!("状态流只写原始字节，收到 JSON：{text}")
+            }
+        }
+        Ok(())
+    });
+    (channel, got)
+}
+
+/// 一条每次都写失败的 Channel（窗口已死 / 事件循环已关），记下被写了几次。
+pub fn failing_channel() -> (crate::state::FrameChannel, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let hits = Arc::clone(&calls);
+    let channel = crate::state::FrameChannel::new(move |_| {
+        hits.fetch_add(1, Ordering::SeqCst);
+        Err(tauri::Error::WindowNotFound)
+    });
+    (channel, calls)
+}
+
+/// 抓到的消息按帧格式拆成（流, 载荷 JSON）。
+pub fn decode_frames(got: &CapturedFrames) -> Vec<(hm_core::ipc::StreamKind, serde_json::Value)> {
+    got.lock()
+        .expect("抓包")
+        .iter()
+        .map(|bytes| {
+            let (kind, body) = hm_core::ipc::decode_stream_message(bytes).expect("标签可识别");
+            (kind, serde_json::from_slice(body).expect("载荷是 JSON"))
+        })
+        .collect()
+}
+
 /* ─────────────── 闸门 HTTP 桩（WP-3A：出网期间不持锁的回归） ─────────────── */
 //
 // 用来复现「出网期间持锁」一类的旧行为：请求进来后先报到（`entered` 通道），再等测试

@@ -533,6 +533,10 @@ pub struct AppContext {
     /// （IR2-A-08 入秩：[`crate::lock_order::LockRank::Broadcaster`]，debug 构建断言）。
     /// 主线程不取本锁（窗口销毁时的按窗口清账已随 D-4 删除）。
     broadcast: crate::lock_order::OrderedMutex<Broadcaster>,
+    /// 状态流的每窗 Channel 订阅表（WASM 批 0 ②，w0-channel），见 [`crate::state::FrameChannels`]。
+    /// 带秩（[`crate::lock_order::LockRank::FrameChannels`]：存储锁之后、`Ctx` 之前）：投递时持着广播锁取，
+    /// 订阅命令 / 关窗 / 页面重载摘除时不持任何锁；**`Ctx` 锁内不得取本锁**。持着它只做 Channel 投递。
+    frame_channels: crate::lock_order::OrderedMutex<crate::state::FrameChannels>,
     /// 原进程级 static（AR-15）
     runtime: RuntimeFlags,
     /// 常驻循环的健康记账（AR-05，全原子、锁外）
@@ -634,6 +638,10 @@ impl AppContext {
                 crate::lock_order::LockRank::Broadcaster,
                 Broadcaster::new(),
             ),
+            frame_channels: crate::lock_order::OrderedMutex::new(
+                crate::lock_order::LockRank::FrameChannels,
+                crate::state::FrameChannels::default(),
+            ),
             runtime: RuntimeFlags::default(),
             supervisor: crate::supervise::Supervisor::new(),
             overlay_geom: Mutex::new(None),
@@ -718,6 +726,14 @@ impl AppContext {
     /// IR2-A-08：带秩——持着任何存储锁 / 引擎 / `Ctx` 时取它，debug 构建当场 panic。
     pub fn broadcaster(&self) -> crate::lock_order::Ranked<MutexGuard<'_, Broadcaster>> {
         self.broadcast.lock()
+    }
+
+    /// 状态流的每窗 Channel 订阅表（w0-channel，见字段文档）。**不要在 [`AppContext::with`] 的闭包里调**
+    /// （debug 构建报反序）；从表里换下 / 摘掉的 Channel 在守卫放掉之后再丢弃。
+    pub fn frame_channels(
+        &self,
+    ) -> crate::lock_order::Ranked<MutexGuard<'_, crate::state::FrameChannels>> {
+        self.frame_channels.lock()
     }
 
     /// 原进程级 static 的去处（AR-15）。

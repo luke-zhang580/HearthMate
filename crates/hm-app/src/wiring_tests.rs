@@ -13,6 +13,7 @@
 //! | AR-05 穿透循环 panic 兜底 | [`click_through_panic_falls_back_to_force_click_through`] |
 //! | CR-54 进程探测随拍查显示器 | [`process_check_tick_polls_display_changes`]（源码守卫：探测一拍要起 `spawn_blocking`） |
 //! | 广播：引擎写入 → 每扇窗收到热帧 + FrameHub | [`deliver_frame_carries_engine_writes_to_every_window`] |
+//! | 广播走每窗 Channel（w0-channel）：订阅了的窗口经 Channel 收热帧、其余收事件 | [`deliver_frame_writes_subscribed_windows_through_their_channel`] |
 //! | 定时器按注入时钟到点 | [`engine_timers_step_follows_the_injected_clock`] |
 //! | IR-D-01 日志告警到点成立即广播 | [`engine_timers_broadcast_when_the_ingest_alert_flips`] |
 //! | seq 随引擎发布序 | [`frames_with_larger_seq_never_carry_older_engine_revisions`] |
@@ -432,6 +433,66 @@ fn deliver_frame_carries_engine_writes_to_every_window() {
     let second = ctx.engine().last_frame();
     assert!(second.seq > first.seq);
     assert!(second.engine_revision > first.engine_revision);
+}
+
+/// w0-channel（WASM 批 0 ②）：广播接线走每窗 Channel——引擎写入 → `deliver_frame` → 订阅了 Channel 的
+/// 悬浮层从自己的 Channel 收到带着写入的热帧（原始字节，载荷与事件路径同形），没订阅的主窗照旧收事件。
+#[test]
+fn deliver_frame_writes_subscribed_windows_through_their_channel() {
+    use crate::test_support::{capture_channel, decode_frames};
+    use hm_core::ipc::StreamKind;
+    let (app, _dir) = mock_app_with_ctx(&["main", "overlay"]);
+    let main_states = crate::test_support::count_window_events(
+        app.handle(),
+        &["main"],
+        crate::state::STATE_CHANNEL,
+    );
+    let ctx = app.state::<AppContext>();
+    let (overlay, got) = capture_channel();
+    ctx.frame_channels().subscribe("overlay", overlay);
+    ctx.engine().install(test_engine());
+    let _ = crate::app::deliver_frame(app.handle(), &ctx);
+    let hot = |frames: &[(StreamKind, serde_json::Value)]| {
+        frames
+            .iter()
+            .rev()
+            .find(|(k, _)| *k == StreamKind::State)
+            .map(|(_, v)| v.clone())
+            .expect("有一条热帧")
+    };
+    let first = decode_frames(&got);
+    assert_eq!(
+        first.first().map(|(k, _)| *k),
+        Some(StreamKind::I18n),
+        "首帧先发字典"
+    );
+    assert!(
+        first.iter().any(|(k, _)| *k == StreamKind::Shard),
+        "首帧带分片"
+    );
+    assert_eq!(
+        hot(first.as_slice())["game"]["inGame"],
+        serde_json::json!(false)
+    );
+    assert_eq!(crate::test_support::count(&main_states, "main"), 1);
+
+    ctx.engine()
+        .with(|e| e.feed_power(&real_arena_log_head(400), false))
+        .expect("已装配");
+    let _ = crate::app::deliver_frame(app.handle(), &ctx);
+    let second = decode_frames(&got);
+    assert!(second.len() > first.len(), "写入之后再收一帧");
+    let frame = hot(second.as_slice());
+    assert_eq!(
+        frame["game"]["inGame"],
+        serde_json::json!(true),
+        "热帧里是写入之后的对局态"
+    );
+    assert_eq!(
+        frame["seq"],
+        serde_json::json!(ctx.engine().last_frame().seq)
+    );
+    assert_eq!(crate::test_support::count(&main_states, "main"), 2);
 }
 
 /// C1-09：引擎定时器按上下文注入的时钟到点（旧实现直接读墙钟，定时器一拍测不了）。

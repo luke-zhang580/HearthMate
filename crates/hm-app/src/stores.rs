@@ -43,8 +43,9 @@
 //! let page = stores.with_matches(|m| m.page(..));  // 只锁这一个存储
 //! ```
 //!
-//! 每个存储各一把锁（共 25 把），外加 `AppContext` 上的五把（设置命令串行闸、广播锁、引擎槽排在最前，
-//! `Ctx` 与 FrameHub 发布槽排在最后，IR2-A-08），**锁序**固定为下表自上而下：跨存储操作必须按序取、且尽量不嵌套。
+//! 每个存储各一把锁（共 25 把），外加 `AppContext` 上的六把（设置命令串行闸、广播锁、引擎槽排在最前，
+//! `Ctx` 与 FrameHub 发布槽排在最后，IR2-A-08；状态流 Channel 订阅表紧挨在 `Ctx` 之前，w0-channel），
+//! **锁序**固定为下表自上而下：跨存储操作必须按序取、且尽量不嵌套。
 //! 秩由 [`crate::lock_order::LockRank`] 给出，debug 构建里反序取锁（含同一把锁重入）直接 panic。
 //! 「持着它还会取」一栏是现存的**全部**嵌套边；要新增嵌套，先改这张表与 `LockRank`
 //! （`lock_order::tests::stores_doc_table_matches_rank_order` 核对两边一致）。
@@ -53,7 +54,7 @@
 //! | 秩 | 字段 | 类型 | 持着它还会取（出处） |
 //! | --- | --- | --- | --- |
 //! | 1 | `settings_serial` | `Mutex<()>`（`AppContext` 上，AR-01） | `Ctx`、各存储、引擎；`StreamerFlush` 同步推帧 → `broadcast`（`set-setting` / `set-lang` 的副作用） |
-//! | 2 | `broadcast` | `Mutex<Broadcaster>`（`AppContext` 上，AR-14） | 帧装配：全部存储锁（`DataPlane::collect`）→ `engine` → `ctx` → `frame_hub`，**依次**取、不嵌套（`app::serial_frame`） |
+//! | 2 | `broadcast` | `Mutex<Broadcaster>`（`AppContext` 上，AR-14） | 帧装配：全部存储锁（`DataPlane::collect`）→ `engine` → `ctx` → `frame_hub`，**依次**取、不嵌套（`app::serial_frame`）；投递：`frame_channels`（w0-channel） |
 //! | 3 | `engine` | `Mutex<Option<Engine>>`（`AppContext` 上的引擎槽，不在 `Stores` 里；S5） | `quality`（`QualityBridge`）、`archetypes` 读锁（`ArchetypeBridge`）：Tracker 在引擎锁内经桥查品质 / 原型；`frame_hub`（写完发布事实） |
 //! | 4 | `cards_load_gate` | `Mutex<()>` | `cards` 写锁（hm-data 分段加载 `load_cards_phased` 一族，经带秩的 `RankedCards`，IR2-A-08）；`cards` 读锁 + `cards_ro` 写锁（`refresh_cards_snapshot` 派生并发布只读快照，A2-14） |
 //! | 5 | `matches` | `Mutex<MatchStore>` | `issue_board`（`with_matches` 发布存档问题快照，B4-02） |
@@ -79,8 +80,9 @@
 //! | 25 | `arena_frame_stats` | `Mutex<Option<ArenaDeckFrameStats>>` | **叶子**：只存 / 取侧车牌集帧计数快照（C1-10：状态帧不再在 `Ctx` 内取进程级锁） |
 //! | 26 | `issue_board` | `Mutex<IssueBoard>` | **叶子**：只存 / 取存档问题快照（B4-02：广播不再取 `matches`） |
 //! | 27 | `memo` | `Mutex<StateMemo>` | **叶子**：只做查 / 存，构建一律在锁外 |
-//! | 28 | `ctx` | `Mutex<Ctx>`（`AppContext.inner`，IR2-A-08） | **叶子**：锁内不做 IO、不取存储 / 引擎 / 广播锁（设置到达序的内部小锁不进秩系统） |
-//! | 29 | `frame_hub` | `RwLock<Arc<T>>`（FrameHub 的两个发布槽，IR2-A-08） | **叶子**：只换 / 克隆 `Arc` |
+//! | 28 | `frame_channels` | `Mutex<FrameChannels>`（`AppContext` 上的状态流每窗 Channel 订阅表，w0-channel） | **叶子**：只做 Channel 投递 / 换表项。投递时持着 `broadcast` 取它（`app::dispatch_via`，正序）；订阅命令 / 关窗 / 页面重载摘除时不持任何锁；排在 `ctx` 之前——`Ctx` 锁内不得碰它 |
+//! | 29 | `ctx` | `Mutex<Ctx>`（`AppContext.inner`，IR2-A-08） | **叶子**：锁内不做 IO、不取存储 / 引擎 / 广播锁 / 订阅表（设置到达序的内部小锁不进秩系统） |
+//! | 30 | `frame_hub` | `RwLock<Arc<T>>`（FrameHub 的两个发布槽，IR2-A-08） | **叶子**：只换 / 克隆 `Arc` |
 //! <!-- lock-order:end -->
 //!
 //! 为什么连「两边都只是读锁」的反序也不行（A2-04 = C1-02）：std `RwLock` 写优先，有写者排队时

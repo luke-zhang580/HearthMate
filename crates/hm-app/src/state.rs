@@ -43,6 +43,24 @@
 //! `match_any_or_filter` 在无过滤时全放行），而别的定向事件（热键 / 剪贴板 / 聚焦）
 //! 不会被它误吃。隐藏窗口照收全局帧——与 AR-04 之前、之后都一样（节流在渲染层的 rAF）。
 //!
+//! # 每窗 Channel（WASM 批 0 ②，w0-channel）
+//!
+//! 全局 emit 一次仍是「K 扇窗各 eval 一次整份载荷」：载荷被当 JS 字面量解析，进 wasm 还要再过一次
+//! 边界（台账 `ir2/raw/C.md` §4.3「热帧反序列化成本」）。现在渲染层先经 `subscribe-state-stream`
+//! 交上一条 `tauri::ipc::Channel`（[`FrameChannels`]，按窗口 label 一条），三条流改为往各窗自己的
+//! Channel 写**原始字节**（`hm_core::ipc::encode_stream_message`：1 字节流标签 + 与事件载荷逐字节
+//! 相同的 JSON），渲染层自己解析；`renderer-ready` 的定向补发同样走那扇窗的 Channel。
+//!
+//! - **回落**：没订阅的窗口（替身宿主没有 `Channel`、订阅被拒）照旧收事件——全局 emit 照发，
+//!   tauri 只在**有该事件 JS 监听**的 webview 里 eval（`emit_js_filter`），订阅了 Channel 的窗口
+//!   不挂事件监听，于是不再解析事件载荷；定向补发对没订阅的窗口仍走 `emit_str_to`。
+//! - **清理**：窗口销毁、页面开始重新加载（`on_page_load` 的 `Started`，含 WebView2 渲染进程崩溃后的
+//!   reload）、窗口已不在、写失败——四种情形都把那扇窗的订阅摘掉，宿主不再往死 Channel 写；页面重载后
+//!   新页面重新订阅即换上新 Channel。
+//! - **锁序**：订阅表是 `AppContext` 上一把带秩锁（[`crate::lock_order::LockRank::FrameChannels`]，
+//!   排在全部存储锁之后、`Ctx` 之前）：投递时持着广播锁取它（正序），`Ctx` 锁内不得碰它（debug 断言）；
+//!   持着它只做 Channel 投递 / 换表项，不取任何带秩锁。
+//!
 //! # 成本口径（AR-06）
 //!
 //! - 热帧**只序列化一次**（不含 `seq`）：由类型化 `AppState` 经 [`hot_frame_json`] 直接写成
@@ -60,7 +78,9 @@ use std::collections::HashMap;
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
 
+use hm_core::ipc::{encode_stream_message, StreamKind};
 use serde_json::{Map, Value};
+use tauri::ipc::{Channel, InvokeResponseBody};
 
 pub use hm_core::types::STATE_SHARD_KEYS;
 
@@ -618,6 +638,160 @@ impl Broadcaster {
     }
 }
 
+/* ─────────────────────── 每窗 Channel（w0-channel） ─────────────────────── */
+
+/// 状态流 Channel（`tauri::ipc::Channel` 的缺省载荷：原始字节 / JSON 串）。
+pub type FrameChannel = Channel<InvokeResponseBody>;
+
+/// 一扇窗的订阅。
+struct FrameSub {
+    label: String,
+    channel: FrameChannel,
+    /// 这一批里写失败过：本批其余消息不再写，批末摘掉
+    failed: bool,
+}
+
+impl FrameSub {
+    /// 写一条；失败时记下并告警（返回 `false`）。本批已失败过的直接跳过。
+    fn send(&mut self, bytes: &[u8], channel: &str) -> bool {
+        if self.failed {
+            return false;
+        }
+        match self.channel.send(InvokeResponseBody::Raw(bytes.to_vec())) {
+            Ok(()) => true,
+            Err(err) => {
+                tracing::warn!(
+                    "[broadcast] 窗口 {} 的状态流 Channel 写 {channel} 失败，摘掉订阅：{err}",
+                    self.label
+                );
+                self.failed = true;
+                false
+            }
+        }
+    }
+}
+
+/// 每窗状态流 Channel 的订阅表（见模块头「每窗 Channel」）。按窗口 label 至多一条。
+///
+/// 住在 `AppContext` 上一把带秩锁里（[`crate::lock_order::LockRank::FrameChannels`]）；本类型只管表，
+/// 不碰窗口 API——「窗口还在不在」由调用方经 `alive` 回答。
+#[derive(Default)]
+pub struct FrameChannels {
+    subs: Vec<FrameSub>,
+}
+
+impl std::fmt::Debug for FrameChannels {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list()
+            .entries(self.subs.iter().map(|s| (&s.label, s.channel.id())))
+            .finish()
+    }
+}
+
+/// [`FrameChannels::deliver`] 的结论。
+pub struct ChannelDelivery {
+    /// 与 `emits` 等长：该条**定向**消息（[`EmitTarget::Window`]）已经经那扇窗的 Channel 写出，
+    /// 调用方不必再走事件。全局消息恒为 `false`（事件照发，给没订阅的窗口）。
+    pub routed: Vec<bool>,
+    /// 经 Channel 写出的份数（每扇窗每条消息算一份）
+    pub sent: usize,
+    /// 这一批摘掉的订阅（窗口已不在 / 写失败）。调用方**在锁外**丢弃：Channel 析构时会往那扇
+    /// webview eval 一条 `end`。
+    pub dropped: Vec<FrameChannel>,
+}
+
+impl std::fmt::Debug for ChannelDelivery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelDelivery")
+            .field("routed", &self.routed)
+            .field("sent", &self.sent)
+            .field("dropped", &self.dropped.len())
+            .finish()
+    }
+}
+
+impl FrameChannels {
+    /// 登记 `label` 这扇窗的 Channel。同一扇窗已有订阅（页面重载后重新订阅）即替换，交回旧的
+    /// （调用方在锁外丢弃）。
+    pub fn subscribe(&mut self, label: &str, channel: FrameChannel) -> Option<FrameChannel> {
+        let fresh = FrameSub {
+            label: label.to_string(),
+            channel,
+            failed: false,
+        };
+        match self.subs.iter_mut().find(|s| s.label == label) {
+            Some(sub) => Some(std::mem::replace(sub, fresh).channel),
+            None => {
+                self.subs.push(fresh);
+                None
+            }
+        }
+    }
+
+    /// 摘掉 `label` 的订阅（窗口销毁 / 页面开始重载），交回被摘的 Channel（调用方在锁外丢弃）。
+    pub fn remove(&mut self, label: &str) -> Option<FrameChannel> {
+        let at = self.subs.iter().position(|s| s.label == label)?;
+        Some(self.subs.remove(at).channel)
+    }
+
+    /// `label` 这扇窗是否经 Channel 收状态流。
+    #[must_use]
+    pub fn contains(&self, label: &str) -> bool {
+        self.subs.iter().any(|s| s.label == label)
+    }
+
+    /// 按顺序把一批消息写进各窗的 Channel（[`crate::app::dispatch`] 在广播锁内调：写出顺序与 seq 同序）。
+    ///
+    /// - [`EmitTarget::All`]：写给每个订阅；
+    /// - [`EmitTarget::Window`]：只写给那扇窗的订阅（没有订阅时 `routed[i]` 为假，调用方走事件）；
+    /// - 不属于状态流的消息（[`StreamKind::from_event`] 认不出）不经 Channel；
+    /// - `alive(label)` 为假（窗口已不在）的订阅先整条摘掉；写失败的本批不再写、批末摘掉。
+    pub fn deliver(&mut self, emits: &[Emit], alive: &dyn Fn(&str) -> bool) -> ChannelDelivery {
+        let mut out = ChannelDelivery {
+            routed: vec![false; emits.len()],
+            sent: 0,
+            dropped: Vec::new(),
+        };
+        if self.subs.is_empty() {
+            return out;
+        }
+        self.drop_where(|s| !alive(s.label.as_str()), &mut out.dropped);
+        for (i, e) in emits.iter().enumerate() {
+            let Some(kind) = StreamKind::from_event(e.channel) else {
+                continue;
+            };
+            let bytes = encode_stream_message(kind, &e.payload);
+            match &e.target {
+                EmitTarget::All => {
+                    for sub in &mut self.subs {
+                        out.sent += usize::from(sub.send(&bytes, e.channel));
+                    }
+                }
+                EmitTarget::Window(label) => {
+                    if let Some(sub) = self.subs.iter_mut().find(|s| s.label == *label) {
+                        let ok = sub.send(&bytes, e.channel);
+                        out.sent += usize::from(ok);
+                        out.routed[i] = ok;
+                    }
+                }
+            }
+        }
+        self.drop_where(|s| s.failed, &mut out.dropped);
+        out
+    }
+
+    /// 摘掉满足 `pred` 的订阅（保持其余的先后），被摘的 Channel 放进 `into`。
+    fn drop_where(&mut self, pred: impl Fn(&FrameSub) -> bool, into: &mut Vec<FrameChannel>) {
+        let (gone, keep): (Vec<FrameSub>, Vec<FrameSub>) =
+            std::mem::take(&mut self.subs).into_iter().partition(pred);
+        for sub in &gone {
+            tracing::info!("[broadcast] 摘掉窗口 {} 的状态流 Channel", sub.label);
+        }
+        self.subs = keep;
+        into.extend(gone.into_iter().map(|s| s.channel));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -891,5 +1065,197 @@ mod tests {
             "悬浮层被饿死在旧帧上"
         );
         assert!(next.iter().all(|e| e.target == EmitTarget::All));
+    }
+}
+
+/// 每窗 Channel 订阅表（w0-channel）：不起窗口，`Channel::new` 的回调直接抓包（`test_support`）。
+#[cfg(test)]
+mod channel_tests {
+    use super::{
+        Broadcaster, Emit, EmitTarget, FrameChannels, StateFrame, I18N_CHANNEL, STATE_CHANNEL,
+        STATE_SHARD_CHANNEL,
+    };
+    use crate::test_support::{
+        capture_channel as capture, decode_frames as decoded, failing_channel as failing,
+    };
+    use hm_core::ipc::StreamKind;
+    use serde_json::{json, Value};
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+
+    fn frame(seq: i64, turn: i64) -> StateFrame {
+        let Value::Object(state) = json!({
+            "seq": seq,
+            "lang": "zh-CN",
+            "game": { "turn": turn },
+            "settings": { "a": 1 },
+            "bgPool": null,
+        }) else {
+            unreachable!()
+        };
+        StateFrame::from_state_map(&state)
+    }
+
+    fn dict() -> Arc<str> {
+        Arc::from(r#"{"k":"v"}"#)
+    }
+
+    /// 「窗口都还在」。
+    fn all_alive(_: &str) -> bool {
+        true
+    }
+
+    /// 三个事件名与 Channel 帧标签一一对应（渲染层按标签分流、回落路径按事件名订阅，两边同一张表）。
+    #[test]
+    fn stream_kinds_match_the_event_channels() {
+        assert_eq!(StreamKind::from_event(I18N_CHANNEL), Some(StreamKind::I18n));
+        assert_eq!(
+            StreamKind::from_event(STATE_SHARD_CHANNEL),
+            Some(StreamKind::Shard)
+        );
+        assert_eq!(
+            StreamKind::from_event(STATE_CHANNEL),
+            Some(StreamKind::State)
+        );
+    }
+
+    /// 全局广播：每个订阅按「字典 → 分片 → 热帧」收到三条，载荷与事件路径逐字节相同；
+    /// 全局消息不算「已定向投出」（事件照发，给没订阅的窗口）。
+    #[test]
+    fn every_subscriber_gets_each_stream_in_order_with_event_identical_payloads() {
+        let mut b = Broadcaster::new();
+        let emits = b.flush(&frame(1, 3), &dict());
+        let mut table = FrameChannels::default();
+        let (overlay, got_overlay) = capture();
+        let (panel, got_panel) = capture();
+        assert!(table.subscribe("overlay", overlay).is_none());
+        assert!(table.subscribe("panel-deck", panel).is_none());
+        let out = table.deliver(&emits, &all_alive);
+        assert_eq!(out.sent, 6, "两扇窗 × 三条");
+        assert_eq!(out.routed, vec![false; 3]);
+        assert!(out.dropped.is_empty());
+        for got in [&got_overlay, &got_panel] {
+            let msgs = decoded(got);
+            let kinds: Vec<StreamKind> = msgs.iter().map(|(k, _)| *k).collect();
+            assert_eq!(
+                kinds,
+                vec![StreamKind::I18n, StreamKind::Shard, StreamKind::State]
+            );
+            for ((_, payload), e) in msgs.iter().zip(&emits) {
+                assert_eq!(
+                    *payload,
+                    e.payload_value(),
+                    "{} 载荷与事件路径不同",
+                    e.channel
+                );
+            }
+            // 原始字节 = 标签 + 事件载荷原样（不是再序列化一遍的等价 JSON）
+            let raw = got.lock().expect("抓包");
+            assert_eq!(&raw[2][1..], emits[2].payload.as_bytes());
+        }
+        assert_eq!(decoded(&got_overlay)[2].1["game"]["turn"], json!(3));
+    }
+
+    /// `renderer-ready` 的整份补发只写那扇窗的 Channel（并标为已定向投出）；没订阅的窗口不经 Channel。
+    #[test]
+    fn renderer_ready_replay_goes_only_to_that_windows_channel() {
+        let mut b = Broadcaster::new();
+        let mut table = FrameChannels::default();
+        let (overlay, got_overlay) = capture();
+        let (panel, got_panel) = capture();
+        table.subscribe("overlay", overlay);
+        table.subscribe("panel-deck", panel);
+        let out = table.deliver(
+            &b.on_renderer_ready("overlay", &frame(2, 1), &dict()),
+            &all_alive,
+        );
+        assert_eq!(out.routed, vec![true; 3], "三条定向消息都经 Channel 投出");
+        assert_eq!(out.sent, 3);
+        assert_eq!(decoded(&got_overlay).len(), 3);
+        assert!(
+            got_panel.lock().expect("抓包").is_empty(),
+            "别的窗口不收补发"
+        );
+        // 没订阅的窗口（回落到事件路径）：Channel 一条不写，由调用方 emit_str_to
+        let out = table.deliver(
+            &b.on_renderer_ready("main", &frame(3, 1), &dict()),
+            &all_alive,
+        );
+        assert_eq!(out.routed, vec![false; 3]);
+        assert_eq!(out.sent, 0);
+    }
+
+    /// 页面重载后重新订阅：同一扇窗的旧 Channel 被替换并交回，之后只写新的。
+    #[test]
+    fn resubscribe_replaces_and_hands_back_the_old_channel() {
+        let mut table = FrameChannels::default();
+        let (old, got_old) = capture();
+        let old_id = old.id();
+        let (new, got_new) = capture();
+        assert!(table.subscribe("main", old).is_none());
+        let replaced = table.subscribe("main", new).expect("旧订阅交回");
+        assert_eq!(replaced.id(), old_id);
+        drop(replaced);
+        let mut b = Broadcaster::new();
+        table.deliver(&b.flush(&frame(1, 1), &dict()), &all_alive);
+        assert!(
+            got_old.lock().expect("抓包").is_empty(),
+            "旧页面的 Channel 不再写"
+        );
+        assert_eq!(decoded(&got_new).len(), 3);
+        assert!(table.contains("main"));
+        assert!(table.remove("main").is_some());
+        assert!(!table.contains("main"));
+        assert!(table.remove("main").is_none());
+    }
+
+    /// 关窗 / 写失败：窗口已不在的订阅先摘掉、一条不写；写失败的本批不再写、批末摘掉，之后也不再写。
+    #[test]
+    fn closed_windows_and_failed_writes_are_dropped() {
+        let mut table = FrameChannels::default();
+        let (overlay, got_overlay) = capture();
+        let (dead, dead_calls) = failing();
+        let (closed, got_closed) = capture();
+        table.subscribe("overlay", overlay);
+        table.subscribe("panel-deck", dead);
+        table.subscribe("panel-opp", closed);
+        let alive = |label: &str| label != "panel-opp";
+        let mut b = Broadcaster::new();
+        let out = table.deliver(&b.flush(&frame(1, 1), &dict()), &alive);
+        assert_eq!(dead_calls.load(Ordering::SeqCst), 1, "写失败之后本批不再写");
+        assert!(
+            got_closed.lock().expect("抓包").is_empty(),
+            "窗口已不在：一条不写"
+        );
+        assert_eq!(out.dropped.len(), 2);
+        assert_eq!(out.sent, 3, "只有 overlay 的三条");
+        assert!(table.contains("overlay"));
+        assert!(!table.contains("panel-deck"));
+        assert!(!table.contains("panel-opp"));
+        drop(out);
+        table.deliver(&b.flush(&frame(2, 2), &dict()), &all_alive);
+        assert_eq!(
+            dead_calls.load(Ordering::SeqCst),
+            1,
+            "摘掉之后不再往死 Channel 写"
+        );
+        assert_eq!(decoded(&got_overlay).len(), 4, "热帧变了：overlay 再收一条");
+    }
+
+    /// 非状态流的消息（热键 / 剪贴板 / 聚焦……）不经 Channel。
+    #[test]
+    fn non_stream_messages_do_not_use_channels() {
+        let mut table = FrameChannels::default();
+        let (overlay, got) = capture();
+        table.subscribe("overlay", overlay);
+        let hotkey = Emit {
+            target: EmitTarget::Window("overlay".to_string()),
+            channel: "overlay-hotkey",
+            payload: Arc::from(r#"{"action":"toggle-lock"}"#),
+        };
+        let out = table.deliver(&[hotkey], &all_alive);
+        assert_eq!(out.routed, vec![false]);
+        assert_eq!(out.sent, 0);
+        assert!(got.lock().expect("抓包").is_empty());
     }
 }

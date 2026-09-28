@@ -1904,15 +1904,41 @@ pub fn emit_to_window<R: tauri::Runtime, S: serde::Serialize + Clone>(
 
 /// 把算好的消息按顺序发出去（i18n → state-shard → state），返回实际投递的条数。
 ///
-/// 载荷是 [`crate::state::Broadcaster`] 已经序列化好的 JSON，走 `emit_str*`，不再逐窗口
-/// `to_string`（AR-06）。常规广播是 [`EmitTarget::All`]：**一条消息一次 emit**，tauri 在每个
-/// 有监听的 webview 里各 eval 一次（K 扇窗 = K 次）；定向的只有 `renderer-ready` 补发
-/// （D-4，C1-03：旧实现每帧逐窗定向，K 次 emit × K 次 eval）。
+/// 订阅表取自托管的 [`AppContext`]（没有托管上下文时只走事件）；见 [`dispatch_via`]。
 pub fn dispatch<R: tauri::Runtime>(app: &AppHandle<R>, emits: &[Emit]) -> usize {
+    let ctx = app.try_state::<AppContext>();
+    dispatch_via(app, ctx.as_deref(), emits)
+}
+
+/// 把算好的消息按顺序发出去，返回实际投递的条数（每条消息经任一路投出即算一条）。
+///
+/// 两路（WASM 批 0 ②，w0-channel；见 [`crate::state`] 模块头「每窗 Channel」）：
+///
+/// 1. **每窗 Channel**：订阅了的窗口（`ctx` 的 [`crate::state::FrameChannels`]）经自己的 Channel 收原始字节，
+///    全局消息与发给它的定向补发都走这一路；窗口已不在 / 写失败的订阅就地摘掉，丢弃放在订阅表锁外；
+/// 2. **事件**（回落）：全局消息照旧 `emit_str` 一次——tauri 只在**有该事件 JS 监听**的 webview 里 eval，
+///    订阅了 Channel 的窗口不挂监听、不再解析；定向补发只对没订阅的窗口走 `emit_str_to`。
+///
+/// 载荷是 [`crate::state::Broadcaster`] 已经序列化好的 JSON，不再逐窗口 `to_string`（AR-06）。
+/// 调用方持着广播锁（投递顺序 = seq 顺序）；订阅表锁排在广播锁之后（正序）。
+pub fn dispatch_via<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    ctx: Option<&AppContext>,
+    emits: &[Emit],
+) -> usize {
+    let mut routed = vec![false; emits.len()];
+    if let Some(ctx) = ctx {
+        let alive = |label: &str| app.get_webview_window(label).is_some();
+        let delivery = ctx.frame_channels().deliver(emits, &alive);
+        // 订阅表的守卫已放：换下的 Channel 在锁外析构（析构会往那扇 webview eval 一条 `end`）
+        drop(delivery.dropped);
+        routed = delivery.routed;
+    }
     let mut sent = 0;
-    for e in emits {
+    for (e, via_channel) in emits.iter().zip(routed) {
         let result = match &e.target {
             EmitTarget::All => app.emit_str(e.channel, e.payload.to_string()),
+            EmitTarget::Window(_) if via_channel => Ok(()),
             EmitTarget::Window(label) => {
                 if app.get_webview_window(label).is_none() {
                     continue;
@@ -1931,6 +1957,22 @@ pub fn dispatch<R: tauri::Runtime>(app: &AppHandle<R>, emits: &[Emit]) -> usize 
         }
     }
     sent
+}
+
+/// 摘掉 `label` 这扇窗的状态流 Channel（w0-channel）：窗口销毁、页面开始（重新）加载时调，宿主不再往
+/// 已死 / 已换页的 Channel 写；新页面重新订阅即换上新的。
+///
+/// 在事件循环主线程上被调（窗口事件 / `on_page_load`）：不持任何带秩锁，只短持订阅表。被摘的 Channel
+/// 挪到阻塞池里析构——析构要往那扇 webview eval 一条 `end`，不在 WebView2 的回调里同步做。
+pub(crate) fn forget_frame_channel<R: tauri::Runtime>(app: &AppHandle<R>, label: &str) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let removed = ctx.frame_channels().remove(label);
+    if let Some(channel) = removed {
+        tracing::info!("[broadcast] 窗口 {label} 关闭 / 重新加载：摘掉状态流 Channel");
+        tauri::async_runtime::spawn_blocking(move || drop(channel));
+    }
 }
 
 /// 立刻推一帧（TS `flushState`）。主播模式开关等隐私边界走这条，不排去抖。
@@ -1955,7 +1997,7 @@ pub fn deliver_frame<R: tauri::Runtime>(
 ) -> Option<crate::engine::ConstructedCloudKeys> {
     let mut sf = serial_frame(ctx, false);
     let emits = sf.broadcaster.flush(&sf.frame, &sf.i18n);
-    dispatch(app, &emits);
+    dispatch_via(app, Some(ctx), &emits);
     sf.frame.cloud_keys.take()
 }
 
@@ -2045,10 +2087,12 @@ pub fn state_snapshot(ctx: &AppContext) -> Value {
 }
 
 /// `renderer-ready`：给这一扇窗定向补发完整快照，经同一条串行路径（AR-14）。
+///
+/// 这扇窗订阅了状态流 Channel（w0-channel）就写进它的 Channel，否则走定向事件（[`dispatch_via`]）。
 pub fn push_renderer_ready(app: &AppHandle, ctx: &AppContext, label: &str) {
     let mut sf = serial_frame(ctx, false);
     let emits = sf.broadcaster.on_renderer_ready(label, &sf.frame, &sf.i18n);
-    dispatch(app, &emits);
+    dispatch_via(app, Some(ctx), &emits);
 }
 
 /// 内存侧车那一帧的三选一候选 + 当前场景（[`crate::stores::Stores::build_arena_offer`] 的入参）。
@@ -4592,6 +4636,156 @@ mod tests {
             0,
             "窗口不在：定向补发不投递"
         );
+    }
+
+    /// w0-channel：订阅了状态流 Channel 的窗口经自己的 Channel 收三条流（原始字节），没订阅的窗口照旧
+    /// 收事件；全局事件照发一次（给回落窗口），投递条数口径不变。
+    #[test]
+    fn channel_windows_get_frames_through_their_channel_and_others_through_events() {
+        use crate::test_support::{capture_channel, decode_frames};
+        use hm_core::ipc::StreamKind;
+        let (app, _dir) = crate::test_support::mock_app_with_ctx(&["main", "overlay"]);
+        let states = crate::test_support::count_window_events(
+            app.handle(),
+            &["main"],
+            crate::state::STATE_CHANNEL,
+        );
+        let ctx = tauri::Manager::state::<crate::context::AppContext>(app.handle());
+        let (overlay, got) = capture_channel();
+        assert!(ctx.frame_channels().subscribe("overlay", overlay).is_none());
+        let mut b = Broadcaster::new();
+        let emits = b.flush(&hot_only_frame(), &std::sync::Arc::from(r#"{"k":"v"}"#));
+        assert_eq!(super::dispatch(app.handle(), &emits), emits.len());
+        assert_eq!(
+            crate::test_support::count(&states, "main"),
+            1,
+            "main 走事件"
+        );
+        let frames = decode_frames(&got);
+        let kinds: Vec<StreamKind> = frames.iter().map(|(k, _)| *k).collect();
+        assert_eq!(kinds, vec![StreamKind::I18n, StreamKind::State]);
+        assert_eq!(frames[0].1, serde_json::json!({ "k": "v" }));
+        assert_eq!(frames[1].1["seq"], serde_json::json!(1));
+        // 同一批再发一次（热帧没变）：广播器整帧跳过，Channel 也不多写
+        let again = b.flush(&hot_only_frame(), &std::sync::Arc::from(r#"{"k":"v"}"#));
+        assert!(again.is_empty());
+        assert_eq!(super::dispatch(app.handle(), &again), 0);
+        assert_eq!(decode_frames(&got).len(), 2);
+    }
+
+    /// w0-channel：`renderer-ready` 的整份补发对订阅了 Channel 的窗口只走 Channel（定向事件不再发），
+    /// 对没订阅的窗口走定向事件（回落路径）。
+    #[test]
+    fn renderer_ready_replay_uses_the_channel_when_subscribed_else_events() {
+        use crate::test_support::{capture_channel, decode_frames};
+        let labels = ["main", "overlay"];
+        let (app, _dir) = crate::test_support::mock_app_with_ctx(&labels);
+        let states = crate::test_support::count_window_events(
+            app.handle(),
+            &labels,
+            crate::state::STATE_CHANNEL,
+        );
+        let ctx = tauri::Manager::state::<crate::context::AppContext>(app.handle());
+        let (overlay, got) = capture_channel();
+        ctx.frame_channels().subscribe("overlay", overlay);
+        let mut b = Broadcaster::new();
+        let dict: std::sync::Arc<str> = std::sync::Arc::from("{}");
+        let frame = hot_only_frame();
+        let replay = b.on_renderer_ready("overlay", &frame, &dict);
+        assert_eq!(super::dispatch(app.handle(), &replay), replay.len());
+        assert_eq!(
+            decode_frames(&got).len(),
+            2,
+            "字典 + 热帧（无分片）进 Channel"
+        );
+        assert_eq!(
+            crate::test_support::count(&states, "overlay"),
+            0,
+            "订阅了 Channel：定向事件不再发"
+        );
+        let replay = b.on_renderer_ready("main", &frame, &dict);
+        assert_eq!(super::dispatch(app.handle(), &replay), replay.len());
+        assert_eq!(
+            crate::test_support::count(&states, "main"),
+            1,
+            "回落：走定向事件"
+        );
+        assert_eq!(
+            decode_frames(&got).len(),
+            2,
+            "别的窗口的补发不进 overlay 的 Channel"
+        );
+    }
+
+    /// w0-channel：窗口已不在 / 写失败的订阅在投递时摘掉，之后不再往死 Channel 写；关窗 / 页面重载经
+    /// `forget_frame_channel` 摘掉。
+    #[test]
+    fn dead_channels_are_dropped_and_forget_removes_the_subscription() {
+        use crate::test_support::{capture_channel, failing_channel};
+        let (app, _dir) = crate::test_support::mock_app_with_ctx(&["main", "overlay"]);
+        let ctx = tauri::Manager::state::<crate::context::AppContext>(app.handle());
+        let (gone, got_gone) = capture_channel();
+        let (dead, dead_calls) = failing_channel();
+        let (main, _got_main) = capture_channel();
+        ctx.frame_channels().subscribe("panel-deck", gone); // 窗口不存在
+        ctx.frame_channels().subscribe("overlay", dead); // 写失败
+        ctx.frame_channels().subscribe("main", main);
+        let mut b = Broadcaster::new();
+        let emits = b.flush(&hot_only_frame(), &std::sync::Arc::from("{}"));
+        super::dispatch(app.handle(), &emits);
+        assert!(
+            got_gone.lock().expect("抓包").is_empty(),
+            "窗口不在：一条不写"
+        );
+        assert!(!ctx.frame_channels().contains("panel-deck"));
+        assert!(!ctx.frame_channels().contains("overlay"), "写失败即摘掉");
+        let calls = dead_calls.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(calls, 1);
+        let mut next = hot_only_frame();
+        next.hot_key ^= 1; // 内容「变了」：广播器再发一帧
+        super::dispatch(app.handle(), &b.flush(&next, &std::sync::Arc::from("{}")));
+        assert_eq!(
+            dead_calls.load(std::sync::atomic::Ordering::SeqCst),
+            calls,
+            "摘掉之后不再写"
+        );
+        assert!(ctx.frame_channels().contains("main"));
+        super::forget_frame_channel(app.handle(), "main");
+        assert!(
+            !ctx.frame_channels().contains("main"),
+            "关窗 / 重载摘掉订阅"
+        );
+        super::forget_frame_channel(app.handle(), "main"); // 没有订阅：什么也不做
+    }
+
+    /// w0-channel：订阅表带秩（`frame_channels`，存储锁之后、`Ctx` 之前）——投递时持广播锁取它是正序；
+    /// `Ctx` 锁内碰它 debug 构建当场报反序。
+    #[cfg(debug_assertions)]
+    #[test]
+    fn frame_channel_table_is_ranked_after_broadcast_and_before_ctx() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        {
+            let _b = ctx.broadcaster();
+            assert!(
+                !ctx.frame_channels().contains("main"),
+                "广播锁 → 订阅表：正序"
+            );
+        }
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ctx.with(|_| drop(ctx.frame_channels()));
+        }));
+        let msg = r
+            .expect_err("持 Ctx 取订阅表必须报反序")
+            .downcast::<String>()
+            .map(|s| *s)
+            .unwrap_or_default();
+        assert!(
+            msg.contains("frame_channels") && msg.contains("ctx"),
+            "{msg}"
+        );
+        // 展开时守卫都析构了：记账复原
+        drop(ctx.frame_channels());
     }
 
     #[test]
