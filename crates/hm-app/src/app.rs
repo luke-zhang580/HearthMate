@@ -1444,7 +1444,7 @@ fn attach_shell_vm(
     flags: crate::status::StatusFlags,
     data: &DataPlane,
 ) {
-    let cloud = &*data.cloud.value;
+    let cloud: &Value = &data.cloud.value;
     let cloud_flag = |key: &str| cloud.get(key).and_then(Value::as_bool).unwrap_or(false);
     let is_arena = hm_core::game_type::is_arena_type(snapshot.game.game_type.as_deref());
     snapshot.game.is_arena = is_arena.then_some(true);

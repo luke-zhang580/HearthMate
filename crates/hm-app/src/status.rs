@@ -135,7 +135,8 @@ fn overlay_switch_row(f: StatusFlags) -> RowState {
 fn cards_row(db: &CardsDbVM) -> RowState {
     match db.status {
         CardsDbStatus::Ready => {
-            let failed = text_on(db.error.as_deref());
+            // TS 先把原因换成短因（`userErr`：首尾空白去掉，只剩空白即空串）再判真值
+            let failed = db.error.as_deref().is_some_and(|e| !e.trim().is_empty());
             if db.game_build.is_some_and(|b| b != 0) {
                 // 落后于游戏：更新失败 / 连不上数据源 → warn；数据源还没发布 / 后台正要更新 → info
                 if failed || db.latest_build.is_none() {
