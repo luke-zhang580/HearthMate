@@ -4,7 +4,7 @@
  * scripts/cascade-smoke 与 D2 截图，这里只锁层叠结论，每条都能在修复回退时变红。
  *
  * 覆盖：NEW-ui-css-01（依赖未开启行的「更多说明 ⓘ」可悬停）、NEW-ui-css-04（主窗未知牌「?」对比度）、
- * NEW-ui-css-02（英文时间列放不下笔记标记）。
+ * NEW-ui-css-02（英文时间列放不下笔记标记）、NEW-ui-css-03（出厂 1000 宽英文选牌截名）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -188,5 +188,39 @@ test('NEW-ui-css-02：英文时间列放宽到 144px（中文维持 132px）；�
     assert.equal(usedValue(mark, 'flex', env), 'none', '笔记标记会被压缩 / 挤掉');
     // 标记占宽 = 4 + 14：144px 列内容 124px ≥ 95 + 18（Segoe）/ 106 + 18（DejaVu）
     assert.equal(usedValue(mark, 'margin-left', env), '4px');
+  });
+});
+
+test('NEW-ui-css-03：内容区 ≤949（出厂 1000 宽）选牌行胜率格只留形状、让宽给卡名；1280 宽与参考榜不变', async () => {
+  const rules = loadRules(hostSheets('index'));
+  await withDom(hostBodyHtml('index'), ({ document }) => {
+    const list = document.getElementById('arena-list')!;
+    const row = (id: string): string =>
+      `<div class="deck-row hm-cardrow" id="${id}"><div class="shade"></div><div class="gem">4</div>` +
+      '<div class="name"><span>Frostbitten Freebooter</span></div><div class="cnt">48.0</div>' +
+      '<div class="pct wr-high shape good">55%</div></div>';
+    list.innerHTML =
+      `<div class="deck-list arena-picks">${row('pick')}</div>` +
+      `<div class="deck-list arena-picks arena-ref-list">${row('ref')}</div>`;
+    const pct = (id: string): Element => document.querySelector(`#${id} .pct`)!;
+    const at = (w: number): CascadeEnv => ({ rules, containerWidth: w });
+    // 出厂 1000 宽（≈794）：胜率格 12px、数字字号 0（形状由 .shape::after 以 8px 绝对字号画）
+    for (const w of [794, 614]) {
+      assert.equal(usedValue(pct('pick'), 'width', at(w)), '12px', `@${w}：选牌胜率格没收窄`);
+      assert.equal(usedValue(pct('pick'), 'font-size', at(w)), '0', `@${w}：百分比数字仍占宽`);
+      assert.equal(usedValue(pct('pick'), 'margin', at(w)), '0 2px');
+      // 字号 0 的数字仍是零宽弹性项：间距不归零时 8px 形状会被挤出 12px 格（内距 2 + 2）
+      assert.equal(usedValue(pct('pick'), 'gap', at(w)), '0');
+      // 评分照旧可见：收的只是胜率数字
+      assert.notEqual(usedValue(document.querySelector('#pick .cnt')!, 'display', at(w)), 'none');
+      // 参考榜没有评分列，胜率是唯一的数字：不收
+      assert.equal(usedValue(pct('ref'), 'width', at(w)), '40px', `@${w}：参考榜胜率格被误收`);
+      assert.equal(usedValue(pct('ref'), 'font-size', at(w)), '11px');
+    }
+    // 1280 宽（≈1084）与 ≥1100：E-32 口径不变
+    for (const w of [1084, 1500]) {
+      assert.equal(usedValue(pct('pick'), 'width', at(w)), '40px', `@${w}：1280 口径被改了`);
+      assert.equal(usedValue(pct('pick'), 'font-size', at(w)), '11px');
+    }
   });
 });

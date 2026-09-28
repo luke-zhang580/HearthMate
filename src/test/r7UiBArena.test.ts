@@ -191,3 +191,59 @@ test('IR2-E-40：已结束的轮次默认折叠成一行摘要，点「选牌 N 
     assert.equal(rows('e40-done'), 0, '再点一次没收起');
   });
 });
+
+test('NEW-ui-css-03（r8-ui）：选牌行悬停看全名可靠——卡名截断才出全名 tip，整行键值表以全名为标题并带胜率 / 评分（窄宽下胜率数字收进这里）', async () => {
+  const longPicks = [
+    {
+      cardId: 'R8_PICK_1',
+      name: 'Frostbitten Freebooter',
+      cost: 4,
+      wr: 55.2,
+      wrKind: 'deck',
+      n: 1234,
+      rankScore: 51.5,
+    },
+    { cardId: 'R8_PICK_2', name: 'Cathedral of Atonement', cost: 3, rankScore: 48 },
+  ];
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const arena = await setupArena(doc, arenaState(), [
+      run({ id: 'r8-css03', mode: 'normal', picks: longPicks }),
+    ]);
+    await arena.maybeRefetchArena(true);
+    const rows = [
+      ...doc.querySelectorAll(
+        '[data-run-id="r8-css03"] .arena-picks:not(.arena-ref-list) .hm-cardrow',
+      ),
+    ] as unknown as HTMLElement[];
+    assert.equal(rows.length, longPicks.length, '选牌行没画全');
+    rows.forEach((row, i) => {
+      const pick = longPicks[i]!;
+      const name = row.querySelector('.name') as HTMLElement | null;
+      assert.ok(name, '选牌行缺 .name');
+      assert.equal(name.getAttribute('data-tip'), pick.name, '卡名 tip 不是全名');
+      assert.ok(name.hasAttribute('data-tip-overflow'), '卡名 tip 应只在截断时出（D2-28）');
+      // 悬停卡名以外的地方（宝石 / 评分 / 胜率形状）：整行键值表，标题就是全名
+      assert.equal(row.getAttribute('data-tip-title'), pick.name, '整行悬停标题不是全名');
+      const kv = JSON.parse(row.getAttribute('data-tip-kv') ?? '[]') as [string, string][];
+      const score = pick.rankScore.toFixed(1);
+      assert.ok(
+        kv.some(([k, v]) => k === 'arena.scoreLabel' && v === score),
+        `键值表缺评分：${JSON.stringify(kv)}`,
+      );
+      const wr = pick.wr;
+      if (wr != null) {
+        // 内容区 ≤949 时胜率格只留形状（main.css），数字要在悬停里拿得到
+        const pct = `${Math.round(wr)}%`;
+        assert.ok(
+          kv.some(([k, v]) => k === 'arena.refDeckWr' && v === pct),
+          `键值表缺胜率：${JSON.stringify(kv)}`,
+        );
+        assert.equal(
+          text(row.querySelector('.pct')),
+          pct,
+          '胜率数字不该从 DOM 里拿掉（读屏仍要读）',
+        );
+      }
+    });
+  });
+});
