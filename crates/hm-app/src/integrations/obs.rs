@@ -947,6 +947,9 @@ async fn obs_task(
 
 /// 一次连上之后：先按实况对账所有权（IR-D-08），再跑会话；会话结束（断线 / 停机 / 换目标）
 /// 时撤掉「已连接」与他人录像提示。
+///
+/// 首条对账请求失败（obws 报错或应答超时）与会话中任何一条请求失败同口径：按断线处理、退避重连，
+/// **不动所有权**，也不置「已连接」（NEW-integ-03）。
 async fn serve_connection(
     client: &Client,
     host: &Arc<dyn IntegrationHost>,
@@ -960,8 +963,11 @@ async fn serve_connection(
     let active = match obs_request(client.recording().status(), timings.request).await {
         Ok(st) => st.active,
         Err(e) => {
-            tracing::warn!(error = %e, "OBS 重连后查录像状态失败，按未拥有处理");
-            false
+            // NEW-integ-03：这条请求超时正是 OBS 过载（IR2-J-04 断线的原始场景）的常态。旧实现把失败当成
+            // 「OBS 没在录」：所有权清零、照常进会话，下一次对账看到在录只提示「他人录像」，终局也不再停录。
+            // 现在按断线处理，所有权与上下沿基准原样留给下一次连接，重连后按实况再对账。
+            tracing::warn!(error = %e, "OBS 连上后查录像状态失败，按断线处理（保留本端录像的所有权）");
+            return SessionExit::Disconnected;
         }
     };
     let (owned, foreign) = reconcile_after_reconnect(state.owned, active);
@@ -1713,6 +1719,8 @@ mod tests {
         admit: tokio::sync::mpsc::UnboundedSender<()>,
         /// OBS 是否在录
         recording: Arc<std::sync::atomic::AtomicBool>,
+        /// 接下来这么多条 `GetRecordStatus` 照收（照发事件）但不应答：OBS 过载同形（NEW-integ-03）
+        swallow: Arc<std::sync::atomic::AtomicUsize>,
         server: tokio::task::JoinHandle<()>,
     }
 
@@ -1784,6 +1792,8 @@ mod tests {
         let (admit, mut admit_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
         let recording = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let rec = Arc::clone(&recording);
+        let swallow = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mute = Arc::clone(&swallow);
         let server = super::super::runtime_handle().spawn(async move {
             let mut conn = 0_usize;
             loop {
@@ -1827,7 +1837,18 @@ mod tests {
                             else {
                                 continue;
                             };
+                            let unanswered = request_type == "GetRecordStatus"
+                                && mute
+                                    .fetch_update(
+                                        std::sync::atomic::Ordering::SeqCst,
+                                        std::sync::atomic::Ordering::SeqCst,
+                                        |n| n.checked_sub(1),
+                                    )
+                                    .is_ok();
                             let _ = events_tx.send((conn, request_type));
+                            if unanswered {
+                                continue;
+                            }
                             if ws.send(Message::text(reply)).await.is_err() {
                                 break;
                             }
@@ -1842,6 +1863,7 @@ mod tests {
             kick,
             admit,
             recording,
+            swallow,
             server,
         }
     }
@@ -1991,6 +2013,95 @@ mod tests {
             again.is_some(),
             "卡住的请求要按超时处理并重连，不能永远挂在等应答上"
         );
+
+        cmd_tx.send(ObsCmd::Shutdown).expect("停机");
+        tokio::time::timeout(limit, task)
+            .await
+            .expect("停机后应退出")
+            .expect("任务不 panic");
+        obs.server.abort();
+    }
+
+    /// NEW-integ-03：重连后第一条 `GetRecordStatus` 超时（OBS 过载——正是 IR2-J-04 断线的原始场景）要按
+    /// 断线处理、保留本端录像的所有权，退避后重连再对账。旧实现把超时当成「OBS 没在录」：所有权清零、
+    /// 照常进会话（不再重连），之后的对账只把这段录像当「他人录像」提示，终局也不发 `StopRecord`。
+    #[tokio::test]
+    async fn first_reconcile_timeout_after_reconnect_keeps_ownership() {
+        use std::sync::atomic::Ordering;
+        use tokio::sync::{mpsc, watch};
+        let mut obs = fake_obs(true).await;
+        let stub = Arc::new(StubHost::default());
+        stub.in_game.store(true, Ordering::SeqCst);
+        let host: Arc<dyn IntegrationHost> = stub.clone();
+        let (status_tx, status_rx) = watch::channel(ObsStatus::default());
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let task = super::super::runtime_handle().spawn(obs_task(
+            target(ep("127.0.0.1", obs.port, false)),
+            host,
+            status_tx,
+            cmd_rx,
+            ObsTimings {
+                handshake: Duration::from_secs(5),
+                reconnect_min_ms: 50,
+                status_poll: Duration::from_millis(200),
+                request: Duration::from_millis(500),
+            },
+        ));
+        let limit = Duration::from_secs(5);
+
+        // 会话 1：对局中开录（本端拥有）
+        let started = next_matching(&mut obs.events, limit, |c, name| {
+            c == 1 && name == "StartRecord"
+        })
+        .await;
+        assert!(started.is_some(), "会话 1：对局中应开录");
+
+        // 断线：等本端察觉（放行票没给之前第二条连接受理不了，断开态是稳定的）
+        obs.kick.send(true).expect("断线");
+        let deadline = tokio::time::Instant::now() + limit;
+        while status_rx.borrow().connected {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "本端应在对账节拍内察觉断线"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        // OBS 过载：第 2 条连接的首条 GetRecordStatus 照收不应答；放行第 2、3 条连接
+        obs.swallow.store(1, Ordering::SeqCst);
+        obs.admit.send(()).expect("放行第 2 条连接");
+        obs.admit.send(()).expect("放行第 3 条连接");
+        let unanswered = next_matching(&mut obs.events, limit, |c, name| {
+            c == 2 && name == "GetRecordStatus"
+        })
+        .await;
+        assert!(unanswered.is_some(), "前提：第 2 条连接发了首条对账请求");
+        let reconnected = next_matching(&mut obs.events, limit, |c, name| {
+            c == 3 && name == FAKE_CONNECTED
+        })
+        .await;
+        assert!(
+            reconnected.is_some(),
+            "首条对账超时要按断线处理、退避后重连，不能照常进会话"
+        );
+        let deadline = tokio::time::Instant::now() + limit;
+        while !status_rx.borrow().connected {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "第 3 条连接首次对账后应变为已连接"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            !status_rx.borrow().foreign_recording,
+            "本端开的录像不能被当成他人录像"
+        );
+
+        // 终局：停掉本端开的这段录像
+        stub.in_game.store(false, Ordering::SeqCst);
+        let stop = next_matching(&mut obs.events, limit, |_, name| name == "StopRecord").await;
+        assert_eq!(stop.map(|(c, _)| c), Some(3), "所有权还在：终局照常停录");
+        assert!(!obs.recording.load(Ordering::SeqCst));
 
         cmd_tx.send(ObsCmd::Shutdown).expect("停机");
         tokio::time::timeout(limit, task)

@@ -177,7 +177,7 @@ pub struct StateFrame {
     /// 分片，键取自 [`STATE_SHARD_KEYS`]
     pub shards: Vec<(&'static str, ShardValue)>,
     /// 构筑云统计的入参，取自本帧快照（C1-05：下发后据此排云侧刷新，不再在 `Ctx` 内重算三件 VM）。
-    /// 只有 [`crate::app::build_frame`] 装得出；其余构造路径为 `None`。
+    /// 只有 [`crate::app::compose_frame`] 装得出；其余构造路径为 `None`。
     pub cloud_keys: Option<crate::engine::ConstructedCloudKeys>,
 }
 
@@ -202,7 +202,7 @@ impl StateFrame {
 
     /// 从一份完整 state 拆出帧（`seq` 取自 state；分片一律按内容取指纹）。
     ///
-    /// 测试与「只有 `Map` 在手」的路径用；生产广播由 [`crate::app::build_frame`] 直接构造，
+    /// 测试与「只有 `Map` 在手」的路径用；生产广播由 [`crate::app::compose_frame`] 直接构造，
     /// 大分片的版本号来自存储层。
     #[must_use]
     pub fn from_state_map(state: &Map<String, Value>) -> Self {

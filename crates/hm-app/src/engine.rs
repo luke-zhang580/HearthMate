@@ -80,8 +80,8 @@
 //! 不在引擎里、由数据面叠加的两处（代码里标「叠加点」）：`cardsDb` 分片的 `error`/`source`/`build`/`firestone`
 //! （热帧里已由 [`crate::app::DataPlane`] 整片覆盖，这里那一份只在 `--replay` dump 时露脸），
 //! 以及 `bg` 的云端英雄场均 / `discover` 的 meta 胜率 / `deck.record` / `opp.history`——
-//! 它们要读 `Stores`，而 `state_snapshot` 在 `Ctx` 锁内跑，由 `app::attach_store_lookups` 在
-//! `build_state_map` 那层叠上（已接线）。
+//! 它们要读 `Stores`，由 `app::attach_store_lookups` 在 `app::compose_frame`（引擎锁与 `Ctx` 锁之外）
+//! 那层叠上（已接线）。
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -1349,7 +1349,8 @@ impl Engine {
 
     /// `AppState` 的对局态部分（TS `buildState` 里 `deck`/`opp`/`game`/… 那一半）。
     ///
-    /// `hs` 段由 [`crate::app::build_state_map`] 拼；`settings` / `seq` / `lang` 同理。
+    /// `hs` 段由 [`crate::app::build_hs_vm_with`] 拼、[`crate::app::compose_frame`] 合进帧；`settings` / `seq` /
+    /// `lang` 同理。
     #[must_use]
     pub fn state_snapshot(&mut self) -> AppState {
         let rows: Vec<SessionMatchRow<'_>> = self

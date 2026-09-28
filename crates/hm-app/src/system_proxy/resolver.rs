@@ -11,9 +11,16 @@
 //! 所有请求一起卡住。所以：
 //!
 //! - 结果按 `scheme://host[:port]` 缓存 [`CACHE_TTL_MS`]；过期后**先用旧值**、交后台刷新，不等；
-//! - 未命中时把解析交给专用线程（`hm-proxy-resolve`，串行调后端），回调最多等 [`WAIT_BUDGET`]；等不到就这一次
+//! - 未命中时把解析交给专用线程（`hm-proxy-resolve`，串行调后端），回调等它落结果；等不到就这一次
 //!   按回落口径（固定代理 / 直连）走，并记一条立即过期的临时条目——之后的请求直接用它、不再等，
 //!   解析线程完成后覆盖；
+//! - **等待预算是一轮共用的，不按主机各算**（NEW-integ-01）：第一个要等的回调定下截止时刻
+//!   （此刻 + [`WAIT_BUDGET`]），之后未命中的新主机都只等到同一时刻为止，过了就一进来直接回落；
+//!   解析线程把队列清空（追上了）才重置。回调串行跑在同一条线程上，所以一轮里 N 个新主机合计最多卡
+//!   一个预算，而不是 N 个——首次 WPAD 探测慢（DHCP / DNS 超时）时，启动期的卡库 / 卡图 / 云统计 / 更新检查
+//!   不会逐个叠加成十几秒的停顿，也不会因此攒够超时坏样本进「离线快照模式」；
+//! - 只为「还没失败过」的自动来源等（首次探测 / 已知可用）：WPAD / PAC 都失败过、这次只是退避到期重试时，
+//!   回落本来就是这段时间一直在用的口径，重试交后台、回调不等；解析线程不在了（发送失败）也不等；
 //! - WPAD / PAC 各自失败退避（[`AutoProxyBackoff`]：30 s 起翻倍、封顶 15 min），退避期内不调后端，直接回落；
 //!   回落结果只缓存到最近一次重试时刻（至多 [`FALLBACK_TTL_MS`]），自动来源恢复后很快切回；
 //! - [`SystemProxyResolver::prewarm`]：建客户端时先排一个常用主机，让 PAC 下载 / WPAD 探测在首个真实请求前跑完。
@@ -35,7 +42,7 @@ use hm_data::net::system_proxy::{
 pub(crate) const CACHE_TTL_MS: i64 = 5 * 60_000;
 /// 回落结果（自动来源失败 / 退避中）最多缓存多久；实际取它与最近一次重试时刻的较早者。
 pub(crate) const FALLBACK_TTL_MS: i64 = 60_000;
-/// 未命中时回调最多等解析线程多久。
+/// 一轮未命中（解析线程追上之前）回调合计最多等解析线程多久——一轮共用，不按主机各算（NEW-integ-01）。
 pub(crate) const WAIT_BUDGET: Duration = Duration::from_secs(3);
 /// 缓存条数上限（超出先剔过期的，仍超就清空）。
 const CACHE_MAX: usize = 512;
@@ -78,6 +85,9 @@ struct State {
     pac: AutoProxyBackoff,
     /// 最近一次报告过的（路由, 选择）：变了才写日志与诊断摘要。
     reported: Option<(SystemProxyRoute, ProxyChoice)>,
+    /// 本轮未命中等待的共同截止时刻（NEW-integ-01）：第一个要等的回调定下（此刻 + 预算），之后未命中的
+    /// 新键都只等到这一刻；过了就不再等、直接回落。解析线程把 `pending` 清空时重置为 `None`。
+    wait_deadline: Option<Instant>,
 }
 
 #[derive(Debug, Default)]
@@ -227,16 +237,72 @@ impl SystemProxyResolver {
             note_decision(&mut st, &self.plan, route, &choice, target, false);
             return choice;
         }
-        enqueue(&mut st, jobs, key.clone(), target);
-        let deadline = Instant::now() + self.budget;
+        if !enqueue(&mut st, jobs, key.clone(), target) {
+            // 解析线程已经不在（发送失败）：没人会落结果，等也白等（NEW-integ-shell-perf-02）
+            let choice = fall_back_for_now(&mut st, &self.plan, key, target, now);
+            tracing::warn!(
+                "[net] 跟随系统代理：解析线程已退出，{} 这次按 {} 出网",
+                target.cache_key(),
+                choice.label()
+            );
+            return choice;
+        }
+        if !worth_waiting(&self.plan, &st) {
+            // 自动来源都失败过、这次只是退避到期重试：重试交后台，回调不等，照旧按回落口径走
+            return fall_back_for_now(&mut st, &self.plan, key, target, now);
+        }
+        let (mut st, outcome) = self.wait_for(st, &key);
+        match outcome {
+            Ok(choice) => choice,
+            Err(waited) => {
+                let choice = fall_back_for_now(&mut st, &self.plan, key, target, now);
+                if waited {
+                    tracing::warn!(
+                        "[net] 跟随系统代理：{} 的自动代理解析 {} ms 内没有结果，这次先按 {} 出网；\
+                         解析线程追上之前，新地址不再等",
+                        target.cache_key(),
+                        self.budget.as_millis(),
+                        choice.label()
+                    );
+                } else {
+                    tracing::debug!(
+                        "[net] 跟随系统代理：本轮等待预算已用完，{} 这次直接按 {} 出网",
+                        target.cache_key(),
+                        choice.label()
+                    );
+                }
+                choice
+            }
+        }
+    }
+
+    /// 未命中且值得等：等解析线程落 `key`，只等到本轮共同的截止时刻（[`State::wait_deadline`]；还没有就由
+    /// 这次定下：此刻 + 预算）。等到了返回 `Ok(选择)`；截止时刻已过返回 `Err(这次是否真等过)`——一进来就已
+    /// 过期（前面的回调已把本轮预算用完）时一刻也不等，返回 `Err(false)`。状态锁原样交回。
+    fn wait_for<'a>(
+        &self,
+        mut st: MutexGuard<'a, State>,
+        key: &str,
+    ) -> (MutexGuard<'a, State>, Result<ProxyChoice, bool>) {
+        let deadline = match st.wait_deadline {
+            Some(at) => at,
+            None => {
+                let at = Instant::now() + self.budget;
+                st.wait_deadline = Some(at);
+                at
+            }
+        };
+        let mut waited = false;
         loop {
-            if let Some(entry) = st.cache.get(&key) {
-                return entry.choice.clone();
+            if let Some(entry) = st.cache.get(key) {
+                let choice = entry.choice.clone();
+                return (st, Ok(choice));
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                break;
+                return (st, Err(waited));
             }
+            waited = true;
             st = self
                 .shared
                 .done
@@ -244,31 +310,43 @@ impl SystemProxyResolver {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
-        // 等不到：这一次按回落口径走；记一条立即过期的临时条目，之后的请求直接用它、不再等
-        let (_, choice) = self.plan.fallback(target);
-        tracing::warn!(
-            "[net] 跟随系统代理：{} 的自动代理解析 {} ms 内没有结果，这次先按 {} 出网",
-            target.cache_key(),
-            self.budget.as_millis(),
-            choice.label()
-        );
-        insert_entry(
-            &mut st,
-            key,
-            CacheEntry {
-                choice: choice.clone(),
-                expires_at: now,
-            },
-            now,
-        );
-        choice
     }
 }
 
-/// 排一次解析：同键已在队里就不排；线程已退出（发送失败）就撤回登记。
-fn enqueue(st: &mut State, jobs: &mpsc::Sender<Job>, key: String, target: &ProxyTarget) {
+/// 这一次不等解析结果：按回落口径走，并记一条立即过期的临时条目——之后同一地址的请求直接用它、不再等，
+/// 解析线程落了结果就覆盖。
+fn fall_back_for_now(
+    st: &mut State,
+    plan: &SystemProxyPlan,
+    key: String,
+    target: &ProxyTarget,
+    now: i64,
+) -> ProxyChoice {
+    let (_, choice) = plan.fallback(target);
+    insert_entry(
+        st,
+        key,
+        CacheEntry {
+            choice: choice.clone(),
+            expires_at: now,
+        },
+        now,
+    );
+    choice
+}
+
+/// 值不值得让回调等解析线程（NEW-integ-01）：计划里有**还没失败过**的自动来源（首次 WPAD 探测 / PAC 下载，
+/// 或上次成功、已知可用）才等。自动来源都失败过、这次只是退避到期重试时不等——重试多半还是失败（WPAD
+/// 探测不到要等 DHCP / DNS 超时），回落又正是这段时间一直在用的口径。
+fn worth_waiting(plan: &SystemProxyPlan, st: &State) -> bool {
+    (plan.auto_detect && st.wpad.failures == 0) || (plan.pac_url.is_some() && st.pac.failures == 0)
+}
+
+/// 排一次解析：同键已在队里就不排。返回这个键此刻是否在解析队列里（新排进去或本来就在）；线程已退出
+/// （发送失败）时撤回登记并返回 `false`。
+fn enqueue(st: &mut State, jobs: &mpsc::Sender<Job>, key: String, target: &ProxyTarget) -> bool {
     if !st.pending.insert(key.clone()) {
-        return;
+        return true;
     }
     let job = Job {
         key,
@@ -276,7 +354,9 @@ fn enqueue(st: &mut State, jobs: &mpsc::Sender<Job>, key: String, target: &Proxy
     };
     if let Err(mpsc::SendError(job)) = jobs.send(job) {
         st.pending.remove(&job.key);
+        return false;
     }
+    true
 }
 
 fn insert_entry(st: &mut State, key: String, entry: CacheEntry, now: i64) {
@@ -484,6 +564,10 @@ fn resolve_job<B: AutoProxyBackend>(
         now,
     );
     st.pending.remove(&job.key);
+    if st.pending.is_empty() {
+        // 追上了：下一轮未命中重新有一个等待预算（NEW-integ-01）
+        st.wait_deadline = None;
+    }
     note_decision(&mut st, plan, route, &choice, &job.target, true);
     drop(st);
     shared.done.notify_all();
@@ -844,6 +928,154 @@ mod tests {
         assert!(wait_until(
             || r.proxy_for(API.0, API.1, None).as_deref() == Some("http://wpadproxy:3128")
         ));
+    }
+
+    /// NEW-integ-01：首次 WPAD 探测卡住时，一轮里 N 个新主机未命中合计只等一个预算，不按主机各等一次。
+    ///
+    /// 按生产的真实形态串行调用：reqwest 阻塞客户端的代理回调全跑在它唯一的运行时线程上，启动期卡库 / 卡图 /
+    /// 云统计 / 官网 / 更新检查这些主机是一个接一个进回调的。改前每个新主机各等满预算，8 个主机叠成 8 个预算。
+    #[test]
+    fn misses_during_a_stuck_probe_share_one_wait_budget() {
+        const HOSTS: u32 = 8;
+        let budget = Duration::from_millis(500);
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        let (_, clock) = manual_clock();
+        let r = resolver(
+            plan(true, None, Some("10.0.0.1:8080")),
+            clock,
+            budget,
+            Box::new(move |_: &AutoProxySource, _: &str| {
+                // 只有第一次探测卡住（等测试放行），之后的解析立即有结果
+                if seen.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let _ = release_rx
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .recv_timeout(Duration::from_secs(10));
+                }
+                Ok(named("wpadproxy:3128"))
+            }),
+        );
+        let started = Instant::now();
+        for i in 0..HOSTS {
+            assert_eq!(
+                r.proxy_for("https", &format!("h{i}.example"), None)
+                    .as_deref(),
+                Some("http://10.0.0.1:8080"),
+                "第 {i} 个新主机：等不到先按回落口径（固定代理）"
+            );
+        }
+        let total = started.elapsed();
+        assert!(
+            total < budget * 2,
+            "{HOSTS} 个新主机合计只等一个预算（{budget:?}），实际 {total:?}；按主机各等会是 {:?}",
+            budget * HOSTS
+        );
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "解析线程还卡在第一次探测上"
+        );
+        assert_eq!(
+            lock(&r.shared).pending.len(),
+            HOSTS as usize,
+            "没等的新主机照样排进了解析队列"
+        );
+        // 放行：解析线程逐个落结果、把队列清空 → 预算重置，临时条目被真实结果覆盖
+        release_tx.send(()).expect("放行");
+        assert!(wait_until(|| {
+            let st = lock(&r.shared);
+            st.pending.is_empty() && st.wait_deadline.is_none()
+        }));
+        assert_eq!(
+            r.proxy_for("https", "h7.example", None).as_deref(),
+            Some("http://wpadproxy:3128"),
+            "临时条目已被解析结果覆盖"
+        );
+        // 下一轮的新主机重新有预算：解析线程已追上，这次等得到真实结果
+        assert_eq!(
+            r.proxy_for("https", "late.example", None).as_deref(),
+            Some("http://wpadproxy:3128")
+        );
+    }
+
+    /// NEW-integ-01：自动来源都失败过、这次只是退避到期重试时，新主机不等重试结果（重试交后台）。
+    #[test]
+    fn retries_of_failed_sources_do_not_hold_the_request() {
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        let (now, clock) = manual_clock();
+        let r = resolver(
+            plan(true, None, Some("10.0.0.1:8080")),
+            clock,
+            Duration::from_secs(5),
+            Box::new(move |_: &AutoProxySource, _: &str| {
+                // 首次探测立即失败；退避到期后的重试卡住（WPAD 探测不到要等 DHCP / DNS 超时）
+                if seen.fetch_add(1, Ordering::SeqCst) > 0 {
+                    let _ = release_rx
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .recv_timeout(Duration::from_secs(10));
+                }
+                Err(AutoProxyFailure {
+                    code: WINHTTP_ERROR_AUTODETECTION_FAILED,
+                })
+            }),
+        );
+        assert_eq!(
+            r.proxy_for(API.0, API.1, None).as_deref(),
+            Some("http://10.0.0.1:8080"),
+            "首次探测失败 → 回落固定代理"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        now.fetch_add(30_001, Ordering::SeqCst);
+        let started = Instant::now();
+        assert_eq!(
+            r.proxy_for("https", "static.firestoneapp.com", None)
+                .as_deref(),
+            Some("http://10.0.0.1:8080")
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "重试不占用请求线程（预算 5 s），实际 {:?}",
+            started.elapsed()
+        );
+        assert!(
+            wait_until(|| calls.load(Ordering::SeqCst) == 2),
+            "重试照样排进了解析线程"
+        );
+        release_tx.send(()).expect("放行");
+        assert!(wait_until(|| lock(&r.shared).pending.is_empty()));
+    }
+
+    /// NEW-integ-shell-perf-02：解析线程已经不在（发送失败）时，新主机不再白等预算。
+    #[test]
+    fn a_gone_worker_is_not_waited_for() {
+        let (tx, rx) = mpsc::channel::<Job>();
+        drop(rx);
+        let (_, clock) = manual_clock();
+        let r = SystemProxyResolver {
+            plan: plan(true, None, Some("10.0.0.1:8080")),
+            shared: Arc::new(Shared::default()),
+            jobs: Some(tx),
+            clock,
+            budget: Duration::from_secs(5),
+        };
+        let started = Instant::now();
+        assert_eq!(
+            r.proxy_for(API.0, API.1, None).as_deref(),
+            Some("http://10.0.0.1:8080")
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "发送失败就直接回落（预算 5 s），实际 {:?}",
+            started.elapsed()
+        );
+        assert!(lock(&r.shared).pending.is_empty(), "撤回了排队登记");
     }
 
     #[test]
