@@ -6,6 +6,7 @@
 //!
 //! 上限常量名与 TS 同名（`MAX_IPC_*`），值逐字相同。
 
+use hm_core::deck_rules;
 use serde_json::{json, Map, Value};
 
 pub const MAX_IPC_FILTER_STR: usize = 100;
@@ -229,20 +230,12 @@ pub fn parse_arena_mode_payload(raw: Option<&Value>) -> Option<Value> {
 
 /* ───────────────────────────── 卡牌 / 卡组 ───────────────────────────── */
 
-const CARD_SEARCH_CLASSES: [&str; 12] = [
-    "WARRIOR",
-    "SHAMAN",
-    "ROGUE",
-    "PALADIN",
-    "HUNTER",
-    "DRUID",
-    "WARLOCK",
-    "MAGE",
-    "PRIEST",
-    "DEMONHUNTER",
-    "DEATHKNIGHT",
-    "NEUTRAL",
-];
+/// 搜卡职业白名单（TS `CARD_SEARCH_CLASSES`）= 组卡器职业表 + `NEUTRAL`。职业表只有
+/// [`deck_rules::BUILDER_CLASSES`] 一份（M-05，渲染层组卡器与这里共用；此前这里手抄了一份 12 项表）。
+fn is_card_search_class(klass: &str) -> bool {
+    klass == deck_rules::NEUTRAL_CLASS || deck_rules::is_builder_class(klass)
+}
+
 const CARD_SEARCH_RARITIES: [&str; 4] = ["COMMON", "RARE", "EPIC", "LEGENDARY"];
 const CARD_SEARCH_TYPES: [&str; 4] = ["MINION", "SPELL", "WEAPON", "LOCATION"];
 
@@ -277,7 +270,8 @@ pub fn parse_hero_class(raw: Option<&Value>) -> String {
         other => other,
     };
     let klass = bounded_string(src, MAX_IPC_FILTER_STR).to_ascii_uppercase();
-    if klass.is_empty() || klass == "NEUTRAL" || !CARD_SEARCH_CLASSES.contains(&klass.as_str()) {
+    // 空串与 NEUTRAL 都不是组卡器职业（deck_rules::is_builder_class 只认那 11 个英雄职业）
+    if !deck_rules::is_builder_class(&klass) {
         return String::new();
     }
     klass
@@ -319,7 +313,7 @@ pub fn parse_card_search(raw: Option<&Value>) -> Value {
     let format = o.get("format").and_then(Value::as_i64).unwrap_or(0);
     json!({
         "query": bounded_string(o.get("query"), 80).trim(),
-        "cardClass": if CARD_SEARCH_CLASSES.contains(&card_class.as_str()) { card_class } else { String::new() },
+        "cardClass": if is_card_search_class(&card_class) { card_class } else { String::new() },
         "rarity": if CARD_SEARCH_RARITIES.contains(&rarity.as_str()) { rarity } else { String::new() },
         "type": if CARD_SEARCH_TYPES.contains(&ty.as_str()) { ty } else { String::new() },
         "cost": if is_card_cost(&cost) { cost } else { String::new() },
@@ -336,6 +330,10 @@ fn positive_int(v: Option<&Value>) -> Option<i64> {
 }
 
 /// TS `parseEncodeDeck`：任何一处不合法就整条拒收（卡组码不容半份）。
+///
+/// 卡种 / 单种张数上限取 [`deck_rules::ENCODE_MAX_KINDS`] / [`deck_rules::ENCODE_MAX_COPIES`]：组卡器编码前的
+/// 本地预检（`deck_rules::encode_problem`）用的是同一对常量（M-05 单源）。备牌区条目上限与卡种上限同值
+/// （TS 两处都写 120），共用同一常量。
 #[must_use]
 pub fn parse_encode_deck(raw: Option<&Value>) -> Option<Value> {
     let o = obj(raw)?;
@@ -352,19 +350,21 @@ pub fn parse_encode_deck(raw: Option<&Value>) -> Option<Value> {
         heroes.push(positive_int(Some(h))?);
     }
     let cards_raw = o.get("cards")?.as_array()?;
-    if cards_raw.len() > 120 {
+    if cards_raw.len() > deck_rules::ENCODE_MAX_KINDS {
         return None;
     }
     let mut cards = Vec::with_capacity(cards_raw.len());
     for row in cards_raw {
         let pair = row.as_array().filter(|p| p.len() >= 2)?;
         let id = positive_int(pair.first())?;
-        let count = positive_int(pair.get(1)).filter(|c| *c <= 40)?;
+        let count = positive_int(pair.get(1)).filter(|c| *c <= deck_rules::ENCODE_MAX_COPIES)?;
         cards.push(json!([id, count]));
     }
     let mut sideboards = Vec::new();
     if let Some(sb) = o.get("sideboards") {
-        let list = sb.as_array().filter(|l| l.len() <= 120)?;
+        let list = sb
+            .as_array()
+            .filter(|l| l.len() <= deck_rules::ENCODE_MAX_KINDS)?;
         for row in list {
             let r = row.as_object()?;
             sideboards.push(json!({
@@ -959,6 +959,36 @@ mod tests {
                 .expect("合法")["sideboards"],
             json!([])
         );
+    }
+
+    /// M-05：职业白名单与卡组码上限只有 `deck_rules` 一份——组卡器下拉的 11 个职业在搜卡与英雄查询里都认，
+    /// `NEUTRAL` 只在搜卡里认；卡种 120 / 单种 40 的边界与组卡器编码前的本地预检同值。
+    #[test]
+    fn class_whitelist_and_encode_limits_follow_deck_rules() {
+        use hm_core::deck_rules::{BUILDER_CLASSES, ENCODE_MAX_COPIES, ENCODE_MAX_KINDS};
+        for klass in BUILDER_CLASSES {
+            assert_eq!(
+                parse_hero_class(Some(&json!(klass.to_ascii_lowercase()))),
+                klass
+            );
+            assert_eq!(
+                parse_card_search(Some(&json!({ "cardClass": klass })))["cardClass"],
+                json!(klass)
+            );
+        }
+        assert_eq!(
+            parse_card_search(Some(&json!({ "cardClass": "neutral" })))["cardClass"],
+            json!("NEUTRAL")
+        );
+        assert_eq!(parse_hero_class(Some(&json!("NEUTRAL"))), "");
+        let deck = |kinds: usize, copies: i64| {
+            let cards: Vec<serde_json::Value> = (1..=kinds).map(|i| json!([i, copies])).collect();
+            parse_encode_deck(Some(&json!({ "format": 2, "heroes": [7], "cards": cards })))
+        };
+        assert!(deck(ENCODE_MAX_KINDS, 1).is_some());
+        assert!(deck(ENCODE_MAX_KINDS + 1, 1).is_none());
+        assert!(deck(1, ENCODE_MAX_COPIES).is_some());
+        assert!(deck(1, ENCODE_MAX_COPIES + 1).is_none());
     }
 
     #[test]
