@@ -207,6 +207,9 @@ fn modules() -> Vec<Module> {
                 HsWindowVM,
                 RankMedal,
                 RankDetail,
+                // WASM 批 2：可读段位（战绩页段位折线的末点标注，IR2-C-01）
+                RankTier,
+                RankLabelVM,
                 ArenaDeckFrameStat,
                 MemReaderVM,
                 LoopHealthVM,

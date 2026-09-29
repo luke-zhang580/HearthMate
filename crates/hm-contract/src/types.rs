@@ -2119,6 +2119,38 @@ contract! {
     }
 }
 
+/// 天梯五段（WASM 批 2，IR2-C-01）：StarLevel 每 10 级一段；线上字面量与 locales 的 `rank.<tier>` 同名。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum RankTier {
+    #[serde(rename = "bronze")]
+    Bronze,
+    #[serde(rename = "silver")]
+    Silver,
+    #[serde(rename = "gold")]
+    Gold,
+    #[serde(rename = "platinum")]
+    Platinum,
+    #[serde(rename = "diamond")]
+    Diamond,
+}
+
+contract! {
+    /// 可读段位（WASM 批 2；TS `src/shared/matches.ts` 的 `rankMedalParts`，口径源
+    /// `hm_data::matches::record::rank_label`）：传说给 `legend`，否则给 `tier` + `n`（钻石 5 =
+    /// `{ tier: "diamond", n: 5 }`）。线上形状与 TS 函数的返回值相同；读不出段位时整项缺省。
+    pub struct RankLabelVM {
+        /// 传说名次（> 0）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub legend: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub tier: Option<RankTier>,
+        /// 段内级数：10 最低 … 1 最高
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub n: Option<i64>,
+    }
+}
+
 contract! {
     /// 侧车 m_draftDeck 帧计数（`HsVM.memoryReader.arenaDeckFrameStats` 的值形状）。
     pub struct ArenaDeckFrameStat {
