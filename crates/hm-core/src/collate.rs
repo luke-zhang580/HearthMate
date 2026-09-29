@@ -129,4 +129,51 @@ mod tests {
         assert_eq!(compare_key("b", "C"), Ordering::Greater);
         assert_eq!(compare_key("x", "x"), Ordering::Equal);
     }
+
+    /// IR2-A-12 / M-05：组卡器草稿排序（`deck_rules::sort_draft`，费用 → 卡名）注入本模块的卡名比较器后，
+    /// 同费段与卡组页 / 悬浮层的 Rust VM 行同序。期望顺序与 TS `rendererShared` 的 IR2-A-12 用例逐字相同；
+    /// hm-ui 注入 `Intl.Collator(['zh-Hans-CN','zh'])` 应得同一结果。
+    #[test]
+    fn builder_draft_sort_follows_card_name_collation() {
+        use crate::deck_rules::{sort_draft, DraftCard};
+        let card = |name: &str, cost: i64| DraftCard {
+            name: name.to_string(),
+            cost,
+            ..DraftCard::default()
+        };
+        let names =
+            |cards: &[DraftCard]| -> Vec<String> { cards.iter().map(|c| c.name.clone()).collect() };
+        let mut same_cost = [
+            card("Stonehill Defender", 3),
+            card("催眠机器人", 3),
+            card("爆裂飓风", 3),
+            card("亡灵随从", 3),
+            card("拔线机", 3),
+        ];
+        let original = same_cost.clone();
+        sort_draft(&mut same_cost, compare_card_name);
+        assert_eq!(
+            names(&same_cost),
+            [
+                "拔线机",
+                "爆裂飓风",
+                "催眠机器人",
+                "亡灵随从",
+                "Stonehill Defender"
+            ]
+        );
+        // 费用仍是第一键：1 费拉丁名排在 2 费汉字名前
+        let mut mixed = [
+            card("厄运先知", 2),
+            card("Zap", 1),
+            card("夺金健将", 2),
+            card("愤怒编织者", 2),
+        ];
+        sort_draft(&mut mixed, compare_card_name);
+        assert_eq!(names(&mixed), ["Zap", "夺金健将", "厄运先知", "愤怒编织者"]);
+        // 反证：码点序排出来不同，这组输入确实能区分两种口径
+        let mut by_code_point = original;
+        sort_draft(&mut by_code_point, compare_key);
+        assert_ne!(names(&by_code_point), names(&same_cost));
+    }
 }

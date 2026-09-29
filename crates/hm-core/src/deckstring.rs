@@ -857,4 +857,15 @@ mod tests {
         assert_eq!(extract_deckstring(&text).as_deref(), Some(SAMPLE));
         assert_eq!(extract_deckstring("no deck here"), None);
     }
+
+    /// 基础英雄表与组卡器职业表（`deck_rules::BUILDER_CLASSES`，M-05 单源）同集同序：职业下拉里的每一项
+    /// 都有基础英雄 cardId，编码时 `hero-dbf-for-class` 不会因为表里缺职业而回 `hero-missing`。
+    #[test]
+    fn basic_hero_table_follows_builder_classes() {
+        let classes: Vec<&str> = super::BASIC_HERO_CARD_ID.iter().map(|(k, _)| *k).collect();
+        assert_eq!(classes, crate::deck_rules::BUILDER_CLASSES);
+        for klass in crate::deck_rules::BUILDER_CLASSES {
+            assert!(super::basic_hero_card_id(klass).is_some(), "{klass}");
+        }
+    }
 }
