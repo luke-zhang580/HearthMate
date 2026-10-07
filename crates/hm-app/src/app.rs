@@ -1408,6 +1408,8 @@ pub fn compose_frame(
         "{}".to_string()
     });
     let (settings_rev, settings) = shell.settings;
+    // WASM 批 3（M-08）：皮肤 VM 随设置一起是低频分片，按皮肤输入指纹记忆化（皮肤键没变不重算、不重发）
+    let skin_shard = crate::skin_vm::skin_shard(&settings);
     let mut frame = crate::state::StateFrame::new(
         seq,
         hot_json,
@@ -1425,6 +1427,7 @@ pub fn compose_frame(
             ),
             ("cloud", data.cloud.clone()),
             ("bgPool", bg_pool_shard),
+            ("skin", skin_shard),
         ],
     );
     frame.cloud_keys = Some(cloud_keys);

@@ -44,6 +44,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use hm_core::ipc::*;
+use hm_core::skin::{SkinFrameVM, SkinHostsVM, SkinTone, SkinVM};
 use hm_core::types::*;
 use ts_rs::TS;
 
@@ -296,6 +297,11 @@ fn modules() -> Vec<Module> {
                 SkinBgFit,
                 SkinClassScheme,
                 SkinSemanticScheme,
+                // w3-host-skin（WASM 批 3，M-08）：宿主出的皮肤 VM（AppState.skin 低频分片）
+                SkinTone,
+                SkinVM,
+                SkinHostsVM,
+                SkinFrameVM,
                 UiMode,
                 CounterVis,
                 CounterSideModes,

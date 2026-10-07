@@ -2145,5 +2145,51 @@
         }
       ]
     }
+  },
+  "skin": {
+    "main": {
+      "cssVars": {
+        "--hm-base": "#151517",
+        "--hm-accent": "#3b8de0"
+      },
+      "base": "dark",
+      "tileTone": "dark",
+      "classScheme": "wow",
+      "semanticScheme": "default"
+    },
+    "overlay": {
+      "cssVars": {
+        "--hm-surface-rgb": "15 16 22",
+        "--hm-panel-image": "none"
+      },
+      "base": "dark",
+      "tileTone": "light",
+      "classScheme": "frame",
+      "semanticScheme": "deuteranopia",
+      "panelAlpha": 0.94
+    },
+    "autoLight": {
+      "main": {
+        "cssVars": {
+          "--hm-base": "#151517",
+          "--hm-accent": "#3b8de0"
+        },
+        "base": "dark",
+        "tileTone": "dark",
+        "classScheme": "wow",
+        "semanticScheme": "default"
+      },
+      "overlay": {
+        "cssVars": {
+          "--hm-surface-rgb": "15 16 22",
+          "--hm-panel-image": "none"
+        },
+        "base": "dark",
+        "tileTone": "light",
+        "classScheme": "frame",
+        "semanticScheme": "deuteranopia",
+        "panelAlpha": 0.94
+      }
+    }
   }
 }

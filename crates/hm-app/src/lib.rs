@@ -69,7 +69,7 @@
 //! | --- | --- |
 //! | `bg` 的云端英雄场均 / 前四、对手 MMR | `app::attach_store_lookups` 从 [`stores::StoreLookups`] 叠加（`hm_data::cloud` 战棋切片 + 排行榜） |
 //! | `deck.record` / `opp.history` / `discover` 的 meta 胜率 | 同上（战绩库的卡组 W-L、重逢战绩、`discover_wr_of`） |
-//! | [`ipc::shell`] 的 `validateSkin` 语义校验 | **有意留在渲染层**：导入后立即 `validateAdvanced(true)`，Rust 只验形状（REVIEW §3.2 已移除该项） |
+//! | [`ipc::shell`] 的 `validateSkin` 语义校验 | WASM 批 3 起宿主同校验：皮肤引擎下沉为 `hm_core::skin`，`skin-import` / `set-setting` 的 `skinAdvancedJson` 都过 [`skin_vm`] 的写入闸（渲染层导入后仍 `validateAdvanced(true)` 给出具体原因） |
 //! | [`ipc::shell::open_logs_dir`] | 已走 `tauri-plugin-opener`（Rust 侧调用，前端 capability 不下发 opener 权限，EN-08） |
 //!
 //! `engine.rs` 里的「叠加点」注释标的是**数据面叠加位置**（引擎只出对局态，数据面在
@@ -126,6 +126,9 @@ pub mod paths;
 pub mod policy;
 pub mod settings;
 pub mod skin_presets;
+/// 宿主皮肤 VM（`AppState.skin` 低频分片，WASM 批 3，M-08）与 `set-setting` / `skin-import` 的皮肤校验闸；
+/// 引擎本体在 `hm_core::skin`。
+pub mod skin_vm;
 pub mod smoke;
 pub mod state;
 /// 主窗壳的宿主 VM（`AppState.status`，WASM 批 1）：状态页健康汇总（不再扫 DOM）与竞技场上下文。

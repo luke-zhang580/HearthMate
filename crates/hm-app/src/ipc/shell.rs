@@ -701,8 +701,12 @@ fn skin_read_import(path: &std::path::Path) -> IpcReply<SkinImportReply> {
     if !parsed.is_object() {
         return IpcReply::failed("baddata");
     }
-    // 语义校验（schemaVersion / 颜色白名单 / 对比度兜底）在渲染层的 `validateSkin` 做，
-    // 导入按钮拿到 json 之后立刻 `validateAdvanced(true)`；TS 主进程这条路径同样只验形状。
+    // 语义校验（schemaVersion / 颜色白名单 / 图片来源 / 主播遮罩不透明）：WASM 批 3（M-08）起宿主与渲染层
+    // 用同一份皮肤引擎（`hm_core::skin`，[`crate::skin_vm::skin_import_accepted`]）；不过就是文件本身不对。
+    // 渲染层拿到 json 之后仍立刻 `validateAdvanced(true)`（逐条回退原因由它给）
+    if !crate::skin_vm::skin_import_accepted(&text) {
+        return IpcReply::failed("baddata");
+    }
     IpcReply::Data(SkinImportReply::of(text))
 }
 
@@ -1356,6 +1360,17 @@ mod tests {
         let huge = format!("{{\"pad\": \"{}\"}}", "x".repeat(70 * 1024));
         std::fs::write(&big, huge).expect("写样本");
         same_wire(&super::skin_read_import(&big), &reply::bad_data());
+        // WASM 批 3：形状对、语义不对（颜色白名单 / schemaVersion）同样是 `baddata`——宿主与渲染层同一份皮肤校验
+        let evil = dir.path().join("evil.hmskin.json");
+        std::fs::write(
+            &evil,
+            r#"{"surface":{"baseColor":"url(http://evil/x.png)"}}"#,
+        )
+        .expect("写样本");
+        same_wire(&super::skin_read_import(&evil), &reply::bad_data());
+        let future = dir.path().join("future.json");
+        std::fs::write(&future, r#"{"schemaVersion":2}"#).expect("写样本");
+        same_wire(&super::skin_read_import(&future), &reply::bad_data());
         let missing = dir.path().join("missing.json");
         same_wire(&super::skin_read_import(&missing), &reply::err("notfound"));
     }

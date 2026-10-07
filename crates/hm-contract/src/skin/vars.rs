@@ -623,7 +623,7 @@ fn status_vars(cx: &Ctx<'_>, out: &mut Out, sem: &Semantic, accent: &str, guard:
         ("unknown", &unknown),
     ];
     for (name, raw) in rows {
-        let value = guard.ensure_contrast(raw, cx.contrast_bg, raw, &format!("status.{name}"));
+        let value = guard.ensure_contrast(raw, cx.contrast_bg, raw, &["status.", name].concat());
         let rgb = parse_color(&value).unwrap_or(MID_GRAY);
         out.set(&format!("--hm-{name}"), value.as_str());
         out.set(&format!("--hm-{name}-soft"), mix(&value, "14"));
@@ -718,7 +718,7 @@ fn stage_vars(cx: &Ctx<'_>, out: &mut Out, sem: &Semantic) {
             &resolve_color(own, stage_base, &dflt),
             bg,
             &dflt,
-            &format!("stage.{key}"),
+            &["stage.", key].concat(),
         );
         out.set(&format!("--hm-stage-{slot}"), v);
     }
@@ -732,7 +732,7 @@ fn stage_vars(cx: &Ctx<'_>, out: &mut Out, sem: &Semantic) {
     );
     for name in STAGE_STATUS_NAMES {
         let raw = stage_status_raw(cx, sem, name, stage_base, amber_warn);
-        let value = scratch.ensure_contrast(&raw, bg, &raw, &format!("stage.{name}"));
+        let value = scratch.ensure_contrast(&raw, bg, &raw, &["stage.", name].concat());
         let rgb = parse_color(&value).unwrap_or(MID_GRAY);
         out.set(&format!("--hm-stage-{name}"), value.as_str());
         let text = if name == "warn" && amber_warn {

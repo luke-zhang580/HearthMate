@@ -37,13 +37,14 @@ use crate::i18n::{I18n, Tr};
 pub type StateSignal = RwSignal<Option<Arc<AppState>>>;
 
 /// 低频分片键表，与 Rust `hm_contract::types::STATE_SHARD_KEYS` / TS `SHARD_KEYS` 一一对应。
-pub const SHARD_KEYS: [&str; 6] = [
+pub const SHARD_KEYS: [&str; 7] = [
     "settings",
     "metaStats",
     "metaStatsSources",
     "metaStatsSample",
     "cloud",
     "bgPool",
+    "skin",
 ];
 
 fn seq_of(v: &Value) -> i64 {

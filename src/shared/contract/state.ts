@@ -6,7 +6,7 @@ import type { BgPoolVM, BgVM } from './battlegrounds.js';
 import type { DeckVM } from './cards.js';
 import type { BoardVM, CoinPlay, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
 import type { ArenaOfferVM, ArenaRedraftVM, WrTone } from './records.js';
-import type { AppSettings, UiMode } from './settings.js';
+import type { AppSettings, SkinFrameVM, UiMode } from './settings.js';
 
 export type StoreKind = "matches" | "decks" | "quality" | "arena" | "settings" | "restore" | "config";
 
@@ -796,4 +796,8 @@ cloud: CloudVM | null,
 /**
  * 主窗壳的宿主 VM（WASM 批 1：健康汇总 / 竞技场上下文）；宿主每帧恒给，热帧里（不是分片）
  */
-status?: StatusVM, };
+status?: StatusVM, 
+/**
+ * 皮肤（WASM 批 3，M-08）：主窗 / 悬浮层各自的令牌表与宿主属性，宿主按皮肤设置算好；低频分片（不进热帧）
+ */
+skin?: SkinFrameVM, };

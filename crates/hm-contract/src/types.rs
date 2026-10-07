@@ -4829,6 +4829,9 @@ contract! {
         /// 主窗壳的宿主 VM（WASM 批 1：健康汇总 / 竞技场上下文）；宿主每帧恒给，热帧里（不是分片）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub status: Option<StatusVM>,
+        /// 皮肤（WASM 批 3，M-08）：主窗 / 悬浮层各自的令牌表与宿主属性，宿主按皮肤设置算好；低频分片（不进热帧）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub skin: Option<crate::skin::SkinFrameVM>,
     }
 }
 
@@ -4858,13 +4861,16 @@ contract! {
 }
 
 /// 低频分片键（`archive/electron-ts:src/main/stateShards.ts` 的 `STATE_SHARD_KEYS`，preload 的合并语义依赖它）。
-pub const STATE_SHARD_KEYS: [&str; 6] = [
+///
+/// `skin`（WASM 批 3）：宿主出的 `SkinFrameVM` 只随皮肤设置变化，按皮肤输入指纹记版本，不进热帧。
+pub const STATE_SHARD_KEYS: [&str; 7] = [
     "settings",
     "metaStats",
     "metaStatsSources",
     "metaStatsSample",
     "cloud",
     "bgPool",
+    "skin",
 ];
 
 /* ═════════════════════════ 回放与环境卡组（WP-4E / F1-10） ═════════════════════════ */

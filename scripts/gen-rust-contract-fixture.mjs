@@ -121,6 +121,26 @@ const UI_TEXT_FULL = {
   num: 1.5,
 };
 
+/**
+ * 宿主皮肤 VM（`SkinVM`，WASM 批 3 w3-host-skin）的满字段样本：令牌表给两项；悬浮层带 `panelAlpha`
+ * （非整数，免得 f64 往返写成 `1.0`），主窗按契约缺省
+ */
+const SKIN_VM_MAIN = {
+  cssVars: { '--hm-base': '#151517', '--hm-accent': '#3b8de0' },
+  base: 'dark',
+  tileTone: 'dark',
+  classScheme: 'wow',
+  semanticScheme: 'default',
+};
+const SKIN_VM_OVERLAY = {
+  cssVars: { '--hm-surface-rgb': '15 16 22', '--hm-panel-image': 'none' },
+  base: 'dark',
+  tileTone: 'light',
+  classScheme: 'frame',
+  semanticScheme: 'deuteranopia',
+  panelAlpha: 0.94,
+};
+
 const state = {
   seq: 17,
   arenaRevision: 3,
@@ -907,6 +927,12 @@ const state = {
       underground: [{ playerClass: 'mage', games: 120, wins: 480, wr: 55.5, wrTone: 'wr-mid' }],
       normal: [{ playerClass: 'rogue', games: 90, wins: 300, wr: 51.25, wrTone: 'wr-mid' }],
     },
+  },
+  // WASM 批 3（w3-host-skin）：宿主皮肤 VM（AppState.skin，低频分片）；`autoLight` 也给满（基底跟随系统时才有）
+  skin: {
+    main: SKIN_VM_MAIN,
+    overlay: SKIN_VM_OVERLAY,
+    autoLight: { main: SKIN_VM_MAIN, overlay: SKIN_VM_OVERLAY },
   },
 };
 

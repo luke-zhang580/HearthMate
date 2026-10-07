@@ -833,7 +833,8 @@ mod tests {
                 "metaStatsSources",
                 "metaStatsSample",
                 "cloud",
-                "bgPool"
+                "bgPool",
+                "skin"
             ]
         );
     }
