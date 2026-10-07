@@ -305,7 +305,10 @@ fn apply_first_page(ctx: AppCtx, plan: &FetchPlan, page: MatchPageReply) {
         None
     };
     let was_merged = merged.is_some();
-    let rows = store::reuse_unchanged(&old, merged.unwrap_or(fresh));
+    // 笔记编辑中的那一行跳过重建（TS `matchNoteEditing`），新内容失焦保存后再换上（NEW-hmui-b2-06）
+    let editing = super::detail::editing_note_key();
+    let (rows, deferred) =
+        store::reuse_unchanged(&old, merged.unwrap_or(fresh), editing.as_deref());
     let total = store::total_from_page(page.total, rows.len());
     book(|b| {
         b.cache_scope = Some(plan.flight_key.clone());
@@ -316,6 +319,7 @@ fn apply_first_page(ctx: AppCtx, plan: &FetchPlan, page: MatchPageReply) {
         }
         b.retry_delay_ms = RETRY_BASE_MS;
         b.key.clear();
+        b.deferred_row = deferred;
     });
     sto(|s| {
         s.rows.set(Arc::new(rows));
