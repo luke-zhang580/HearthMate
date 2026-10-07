@@ -597,7 +597,9 @@ pub(super) fn row_view(
         <span class="ctl">{tip}{ctl}</span>
         {save_dot(tr, meta)}
         {row_errors(tr, meta)}
-    };
+    }
+    // 先擦成 AnyView：行根 label / div 两个分支共用一份子树（W-3：分支汇合处）
+    .into_any();
 
     let class = row_class(row);
     let off = move || meta.with(|m| m.off);
