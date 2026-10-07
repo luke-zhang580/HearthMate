@@ -645,7 +645,7 @@ mod tests {
     /// global-hotkey `parse_hotkey` 的规则：别名、大小写、修饰键在前、单段只认主键、空段 / 多主键 / 无主键失败。
     #[test]
     fn parse_accel_follows_global_hotkey() {
-        let p = |s: &str| parse_accel(s);
+        let p = parse_accel;
         let h = p("Ctrl+Shift+H").expect("解析");
         assert!(h.ctrl && h.shift && !h.alt && !h.super_key);
         assert_eq!(h.code, "KeyH");

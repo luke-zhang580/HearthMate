@@ -125,7 +125,9 @@ pub fn read_snapshot(raw: &str, kind: SettingsSnapshotKind) -> Map<String, Value
 /// （宿主传设置 schema 的登记判定；`hm-ui` 可传序列化后的 `AppSettings` 对象的 `contains_key`）。
 #[must_use]
 pub fn has_snapshot(raw: &str, kind: SettingsSnapshotKind, is_key: impl Fn(&str) -> bool) -> bool {
-    read_snapshot(raw, kind).keys().any(|key| is_key(key))
+    read_snapshot(raw, kind)
+        .keys()
+        .any(|key| is_key(key.as_str()))
 }
 
 /// 被改动键的旧值（TS `snapshotOf` 的取值段）：按 `keys` 的顺序从当前设置里取，跳过 `prevSettingsSnapshot` 本身，
@@ -178,7 +180,7 @@ pub fn restore_patch(
     };
     let mut patch: Map<String, Value> = snap
         .into_iter()
-        .filter(|(key, _)| key != PREV_SETTINGS_SNAPSHOT_KEY && is_key(key))
+        .filter(|(key, _)| key != PREV_SETTINGS_SNAPSHOT_KEY && is_key(key.as_str()))
         .collect();
     if patch.is_empty() {
         return None;
