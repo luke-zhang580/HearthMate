@@ -525,7 +525,8 @@ fn join_present<const N: usize>(bits: [Option<UiText>; N]) -> Option<UiText> {
 
 /// `p.name || p.cardId`。
 fn display_name(name: &str, card_id: &str) -> String {
-    if name.is_empty() { card_id } else { name }.to_string()
+    let shown = if name.is_empty() { card_id } else { name };
+    shown.to_string()
 }
 
 /// `fmt(key, { n })`，`n` 是宿主已格式化好的数字串。
@@ -620,5 +621,874 @@ fn js_to_fixed(x: f64, digits: usize) -> String {
         format!("-{body}")
     } else {
         body
+    }
+}
+
+/// TS 用例平移：期望值逐条取自 `src/test/overlayArenaAssistDom.test.ts`（①–④；⑤⑥ 是对手传说组提示，宿主早有
+/// `OppVM.arenaPackageHints`）、`overlayStageLowSampleDom.test.ts`（舞台低样本 / 形状 / 注记）、`overlayEntryDom.test.ts`
+///（F2-10 原因胶囊）、`overlayR5Dom.test.ts` 与 `overlayR5Units.test.ts`（IR-F-17 统计全缺）、`rendererReviewUi.test.ts`
+///（独立窗等待卡），用例名写明出处。文案按 `locales/zh-CN.json`（TS 用例的 `ZH`）渲染后比对。
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hm_core::types::ArenaOfferSource;
+    use std::collections::HashMap;
+
+    /// `locales/<lang>.json`（扁平键 → 文案）。
+    fn dict(lang: &str) -> HashMap<String, String> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../locales")
+            .join(format!("{lang}.json"));
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("读 {} 失败：{e}", path.display()));
+        serde_json::from_str(&text).expect("字典不是扁平的 JSON 对象")
+    }
+
+    /// 测试用渲染（`UiText` 规则，与 TS `t` / `fmt` / `tOr` 同口径）：`parts` 以分隔连接；`key` 查字典，缺键走
+    /// `fallback`、再缺写键名，`vars` 逐个替换 `{name}`；否则 `raw`。
+    fn render(text: &UiText, dict: &HashMap<String, String>) -> String {
+        if let Some(parts) = &text.parts {
+            let sep = match &text.sep_key {
+                Some(k) => dict.get(k).cloned().unwrap_or_else(|| k.clone()),
+                None => text.sep.clone().unwrap_or_default(),
+            };
+            return parts
+                .iter()
+                .map(|p| render(p, dict))
+                .collect::<Vec<_>>()
+                .join(&sep);
+        }
+        if let Some(key) = &text.key {
+            let Some(template) = dict.get(key) else {
+                return text
+                    .fallback
+                    .as_deref()
+                    .map_or_else(|| key.clone(), |f| render(f, dict));
+            };
+            let mut out = template.clone();
+            for (name, value) in text.vars.iter().flatten() {
+                out = out.replace(&format!("{{{name}}}"), &render(value, dict));
+            }
+            return out;
+        }
+        text.raw.clone().unwrap_or_default()
+    }
+
+    fn zh_render(text: &UiText) -> String {
+        render(text, &dict("zh-CN"))
+    }
+
+    /// 字典里的一条（缺键直接红：用例引用的键必须真实存在）。
+    fn zh_key(key: &str) -> String {
+        dict("zh-CN")
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| panic!("zh-CN 缺键 {key}"))
+    }
+
+    /// TS `offerCard`：`{ cardId, name, cost: 1, n: 5000, ...over }`（`n` 由用例自己给）。
+    fn card(id: &str, name: &str) -> ArenaOfferCard {
+        ArenaOfferCard {
+            card_id: id.into(),
+            name: name.into(),
+            cost: 1,
+            ..ArenaOfferCard::default()
+        }
+    }
+
+    fn offer(cards: Vec<ArenaOfferCard>) -> ArenaOfferVM {
+        ArenaOfferVM {
+            cards,
+            source: ArenaOfferSource::Memory,
+            ..ArenaOfferVM::default()
+        }
+    }
+
+    /// 内存读取与云统计都开着、侧车无异常（TS `baseOverlayState({ memoryReaderEnabled: true, cloudStatsEnabled: true })`）。
+    fn input<'a>(
+        offer: Option<&'a ArenaOfferVM>,
+        redraft: Option<&'a ArenaRedraftVM>,
+    ) -> ArenaDraftInput<'a> {
+        ArenaDraftInput {
+            offer,
+            redraft,
+            mem_reader: None,
+            memory_reader_enabled: true,
+            cloud_stats_enabled: true,
+        }
+    }
+
+    /// `overlayArenaAssistDom.test.ts` 的 `REDRAFT`：两张标了替换（一张两份全标）、一张强卡不标。
+    fn redraft_fixture() -> ArenaRedraftVM {
+        let row =
+            |id: &str, name: &str, cost: i64, count: i64, score: f64, replace: Option<i64>| {
+                ArenaRedraftCardVM {
+                    card_id: id.into(),
+                    name: name.into(),
+                    cost,
+                    count,
+                    score: Some(score),
+                    replace_count: replace,
+                    ..ArenaRedraftCardVM::default()
+                }
+            };
+        ArenaRedraftVM {
+            run_id: "r1".into(),
+            replace_n: 5,
+            cards: vec![
+                row("W1", "弱卡一", 2, 2, 41.0, Some(2)),
+                row("W2", "弱卡二", 3, 1, 42.0, Some(1)),
+                row("S1", "强卡", 4, 1, 60.0, None),
+            ],
+            ..ArenaRedraftVM::default()
+        }
+    }
+
+    /// `overlayArenaAssistDom.test.ts` 的三选一：三张传说组父卡（C 只有 2/3 组员有数据）+ 一张 A 的礼包子卡。
+    fn assist_offer() -> ArenaOfferVM {
+        let package = |c: ArenaOfferCard, avg: f64, min: f64, scored: i64| ArenaOfferCard {
+            package_avg: Some(avg),
+            package_min: Some(min),
+            package_size: Some(3),
+            package_scored: Some(scored),
+            ..c
+        };
+        let with_n = |c: ArenaOfferCard| ArenaOfferCard { n: Some(5000), ..c };
+        ArenaOfferVM {
+            stats_mode: Some(ArenaStatsMode::Underground),
+            stats_context: Some(ArenaStatContext::Global),
+            ..offer(vec![
+                package(with_n(card("LEG_A", "传说 A")), 52.3, 47.0, 3),
+                ArenaOfferCard {
+                    is_package_card: Some(true),
+                    package_of: Some("LEG_A".into()),
+                    ..with_n(card("A_1", "A1"))
+                },
+                package(
+                    ArenaOfferCard {
+                        recommended: Some(true),
+                        ..with_n(card("LEG_B", "传说 B"))
+                    },
+                    57.0,
+                    56.0,
+                    3,
+                ),
+                package(with_n(card("LEG_C", "传说 C")), 54.5, 54.0, 2),
+            ])
+        }
+    }
+
+    /// `overlayArenaAssistDom`「传说组整组分、重抽「可考虑替换」…都上了悬浮层（F1-06）」①–④。
+    #[test]
+    fn assist_package_cells_and_redraft_line() {
+        let offer = assist_offer();
+        let redraft = redraft_fixture();
+
+        // ① 三选一舞台：每张父卡一格整组分，子卡不上舞台
+        let vm = arena_draft_vm(&input(Some(&offer), Some(&redraft)));
+        assert_eq!(vm.stage.kind, ArenaDraftStageKind::Offer);
+        let ids: Vec<&str> = vm.stage.cards.iter().map(|w| w.card_id.as_str()).collect();
+        assert_eq!(ids, ["LEG_A", "LEG_B", "LEG_C"], "三张父卡");
+        let cells: Vec<Option<&str>> = vm
+            .stage
+            .cards
+            .iter()
+            .map(|w| w.package.as_deref())
+            .collect();
+        assert_eq!(
+            cells,
+            [
+                Some("52.3 / 47.0"),
+                Some("57.0 / 56.0"),
+                Some("54.5 / 54.0 · 2/3"),
+            ],
+            "只有部分组员有数据时写明"
+        );
+        assert!(vm.stage.cards[1].recommended && !vm.stage.cards[0].recommended);
+
+        // ② 重抽中：三选一下面多一行建议，只列标了的牌，措辞是建议
+        let line = zh_render(
+            vm.stage
+                .redraft
+                .as_ref()
+                .expect("重抽中舞台缺「可考虑替换」一行"),
+        );
+        assert!(
+            line.contains("弱卡一 ×2") && line.contains("弱卡二"),
+            "{line}"
+        );
+        assert!(!line.contains("强卡"), "没标的牌不进建议：{line}");
+        assert!(line.contains("可考虑替换"), "措辞必须是建议：{line}");
+
+        // ③ 改牌阶段（没有三选一）：舞台给重抽建议，不再挂「读不到候选」
+        let vm = arena_draft_vm(&input(None, Some(&redraft)));
+        assert_eq!(vm.stage.kind, ArenaDraftStageKind::Redraft);
+        assert!(vm.stage.redraft.is_some() && vm.stage.miss.is_none());
+        assert!(vm.stage.cards.is_empty());
+
+        // ④ 重抽参考没了（例如云统计关）：退回原因胶囊（F2-10 原行为）
+        let vm = arena_draft_vm(&input(None, None));
+        assert_eq!(vm.stage.kind, ArenaDraftStageKind::Miss);
+        assert!(vm.stage.redraft.is_none() && vm.stage.miss.is_some());
+    }
+
+    /// 同一组夹具在独立竞技场窗：候选逐行（与 `hs.arenaOffer.cards` 同序）、行尾整组分、重抽分节接在后面；
+    /// 改牌阶段只给重抽分节（`renderArenaDraftListPanel` / `appendArenaRedraftSection`）。
+    #[test]
+    fn assist_list_rows_and_redraft_section() {
+        let offer = assist_offer();
+        let redraft = redraft_fixture();
+        let vm = arena_draft_vm(&input(Some(&offer), Some(&redraft)));
+        let list = &vm.list;
+        assert_eq!(list.kind, ArenaDraftListKind::Offer);
+        let ids: Vec<&str> = list.rows.iter().map(|r| r.card_id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["LEG_A", "A_1", "LEG_B", "LEG_C"],
+            "行与候选同序一一对应"
+        );
+        let packages: Vec<Option<String>> = list
+            .rows
+            .iter()
+            .map(|r| r.package.as_ref().map(zh_render))
+            .collect();
+        assert_eq!(
+            packages,
+            [
+                Some("整组 均 52.3 · 低 47.0".to_string()),
+                None,
+                Some("整组 均 57.0 · 低 56.0".to_string()),
+                Some("整组 均 54.5 · 低 54.0 · 2/3".to_string()),
+            ]
+        );
+        // 推荐行右侧写「推荐」；没有评分的行右侧空、没有胜率的行没有胜率格与提示
+        assert_eq!(
+            list.rows[2].right.as_ref().map(zh_render),
+            Some(zh_key("arena.offerRecommended"))
+        );
+        assert!(list.rows[0].right.is_none() && list.rows[0].pct.is_none());
+        assert!(list.rows[0].tip.is_none());
+        assert!(list.stats_miss.is_none(), "有整组分就不算统计全缺");
+        assert_eq!(
+            list.sub.as_ref().map(zh_render).as_deref(),
+            Some("地下竞技场统计 · 全职业样本")
+        );
+
+        let section = list.redraft.as_ref().expect("重抽中列表尾部缺重抽分节");
+        assert_eq!(
+            zh_render(&section.sub),
+            zh_key("arena.redraftSub").replace("{n}", "5")
+        );
+        let rights: Vec<Option<String>> = section
+            .rows
+            .iter()
+            .map(|r| r.right.as_ref().map(zh_render))
+            .collect();
+        assert_eq!(
+            rights,
+            [
+                Some(zh_key("arena.redraftReplaceN").replace("{n}", "2")),
+                Some(zh_key("arena.redraftReplace")),
+                None,
+            ]
+        );
+        let pcts: Vec<String> = section.rows.iter().map(|r| zh_render(&r.pct)).collect();
+        assert_eq!(pcts, ["41.0", "42.0", "60.0"]);
+        // 只有替换说明一项的行也有提示；什么都没有的行（强卡：无胜率 / 样本 / 不标）没有提示
+        assert_eq!(
+            section.rows[0].tip.as_ref().map(zh_render),
+            Some(zh_key("arena.redraftTip"))
+        );
+        assert!(section.rows[2].tip.is_none());
+
+        // 改牌阶段：没有三选一，只给重抽参考
+        let vm = arena_draft_vm(&input(None, Some(&redraft)));
+        assert_eq!(vm.list.kind, ArenaDraftListKind::Redraft);
+        assert!(vm.list.redraft.is_some() && vm.list.rows.is_empty());
+        assert!(vm.list.waiting.is_none() && vm.list.sub.is_none());
+    }
+
+    /// `overlayStageLowSampleDom`「舞台低样本：○ + 样本少 + 样本量写进格子，影响值带 ▲▼，舞台下方出来源注记」。
+    #[test]
+    fn stage_low_sample_head_shapes_and_note() {
+        let offer = ArenaOfferVM {
+            stats_mode: Some(ArenaStatsMode::Normal),
+            stats_context: Some(ArenaStatContext::Global),
+            ..offer(vec![
+                ArenaOfferCard {
+                    n: Some(2400),
+                    drawn_impact: Some(1.2),
+                    deck_impact: Some(0.8),
+                    pick_rate: Some(71.0),
+                    recommended: Some(true),
+                    ..card("CS2_029", "火球术")
+                },
+                ArenaOfferCard {
+                    n: Some(1800),
+                    drawn_impact: Some(-0.4),
+                    deck_impact: Some(0.0),
+                    ..card("CS2_033", "水元素")
+                },
+                ArenaOfferCard {
+                    n: Some(37),
+                    drawn_impact: Some(0.3),
+                    low_data: Some(true),
+                    ..card("LOOT_062", "狗头人地卜师")
+                },
+            ])
+        };
+        let vm = arena_draft_vm(&input(Some(&offer), None));
+        let stage = &vm.stage;
+        assert_eq!(stage.kind, ArenaDraftStageKind::Offer);
+        assert_eq!(stage.cards.len(), 3, "三选一舞台没出来");
+        assert!(stage.with_head, "三格里有一格要头行就三格都出");
+        let low = &stage.cards[2];
+        assert!(low.low_data);
+        assert_eq!(
+            low.sample.as_ref().map(zh_render),
+            Some(zh_key("meta.sampleN").replace("{n}", "37")),
+            "样本量没写进格子"
+        );
+        // 其余格同样有头行，大样本压缩成 2.4k，且不挂「样本少」
+        let first = &stage.cards[0];
+        assert_eq!(
+            first.sample.as_ref().map(zh_render),
+            Some(zh_key("meta.sampleN").replace("{n}", "2.4k"))
+        );
+        assert!(!first.low_data);
+        // 影响值形状通道：正 ▲ 负 ▼，零不挂（TS 断言 shapes = ['good','good'] / ['bad']）
+        let tones = |w: &ArenaDraftWidgetVM| -> Vec<Option<ArenaStatTone>> {
+            w.stats.iter().map(|c| c.tone).collect()
+        };
+        assert_eq!(
+            tones(first),
+            [
+                Some(ArenaStatTone::ImpactPos),
+                Some(ArenaStatTone::ImpactPos),
+                None,
+                Some(ArenaStatTone::Empty),
+            ]
+        );
+        assert_eq!(
+            tones(&stage.cards[1]),
+            [
+                Some(ArenaStatTone::ImpactNeg),
+                Some(ArenaStatTone::ImpactMid),
+                Some(ArenaStatTone::Empty),
+                Some(ArenaStatTone::Empty),
+            ]
+        );
+        let values: Vec<&str> = first.stats.iter().map(|c| c.value.as_str()).collect();
+        assert_eq!(values, ["1.20", "0.80", "71.0%", "—"]);
+        let values: Vec<&str> = stage.cards[1]
+            .stats
+            .iter()
+            .map(|c| c.value.as_str())
+            .collect();
+        assert_eq!(values, ["-0.40", "0.00", "—", "—"]);
+        let labels: Vec<String> = first.stats.iter().map(|c| zh_render(&c.label)).collect();
+        assert_eq!(
+            labels,
+            [
+                zh_key("arena.offerDrawnImpactLabel"),
+                zh_key("arena.offerDeckImpactLabel"),
+                zh_key("arena.offerPickRateLabel"),
+                zh_key("arena.offerPickRateHighLabel"),
+            ]
+        );
+        // 舞台下方注记：统计模式 + 样本口径
+        let note = zh_render(stage.note.as_ref().expect("舞台下方没有注记"));
+        assert!(note.contains(&zh_key("arena.mode.normal")), "{note}");
+        assert!(note.contains(&zh_key("arena.statsGlobal")), "{note}");
+        // 线上形状：格类名即 CSS 类名
+        assert_eq!(
+            serde_json::to_value(&first.stats[0]).expect("序列化"),
+            serde_json::json!({
+                "label": { "key": "arena.offerDrawnImpactLabel" },
+                "value": "1.20",
+                "tone": "impact-pos",
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(&first.stats[2]).expect("序列化"),
+            serde_json::json!({ "label": { "key": "arena.offerPickRateLabel" }, "value": "71.0%" })
+        );
+    }
+
+    /// 三张都没有样本量、也都不是样本少：不出格头行，`sample` 一律缺省。
+    #[test]
+    fn stage_without_samples_has_no_head() {
+        let cards = (0..3_i32)
+            .map(|i| ArenaOfferCard {
+                drawn_impact: Some(0.1 * f64::from(i)),
+                ..card(&format!("C{i}"), "X")
+            })
+            .collect();
+        let offer = offer(cards);
+        let vm = arena_draft_vm(&input(Some(&offer), None));
+        assert!(!vm.stage.with_head);
+        assert!(vm.stage.cards.iter().all(|w| w.sample.is_none()));
+        assert!(vm.stage.note.is_none(), "统计模式与口径都缺省时没有注记");
+    }
+
+    /// `overlayEntryDom`「竞技场选秀没有候选（F2-10）：舞台出原因胶囊 + 主窗参考榜指引，不再整片消失」。
+    #[test]
+    fn stage_miss_reasons_follow_actionability() {
+        let miss_with = |mem: Option<MemReaderVM>, memory_on: bool| -> String {
+            let vm = arena_draft_vm(&ArenaDraftInput {
+                mem_reader: mem.as_ref(),
+                memory_reader_enabled: memory_on,
+                ..input(None, None)
+            });
+            assert_eq!(vm.stage.kind, ArenaDraftStageKind::Miss);
+            zh_render(vm.stage.miss.as_ref().expect("缺原因胶囊"))
+        };
+        let text = miss_with(
+            Some(MemReaderVM {
+                attached: true,
+                arena_miss: Some("DraftDisplay:noInst".into()),
+                ..MemReaderVM::default()
+            }),
+            true,
+        );
+        assert!(text.contains(&zh_key("arena.missNoCandidates")), "{text}");
+        assert!(
+            text.contains(&zh_key("arena.missRefHint")),
+            "缺主窗参考榜指引：{text}"
+        );
+        let text = miss_with(
+            Some(MemReaderVM {
+                access_denied: Some(true),
+                arena_miss: Some("DraftDisplay:noInst".into()),
+                ..MemReaderVM::default()
+            }),
+            true,
+        );
+        assert!(text.contains(&zh_key("arena.missAccessDenied")), "{text}");
+        let text = miss_with(
+            Some(MemReaderVM {
+                attached: true,
+                offsets_suspect: Some(true),
+                ..MemReaderVM::default()
+            }),
+            true,
+        );
+        assert!(text.contains(&zh_key("arena.missOffsets")), "{text}");
+        // 没开内存读取压过一切
+        let text = miss_with(
+            Some(MemReaderVM {
+                access_denied: Some(true),
+                ..MemReaderVM::default()
+            }),
+            false,
+        );
+        assert!(
+            text.contains(&zh_key("overlay.arenaDraftNeedMemory")),
+            "{text}"
+        );
+        // 什么异常都没有：仍在等待；空串的 arenaMiss 不算读不到（TS 真值判）
+        let text = miss_with(
+            Some(MemReaderVM {
+                attached: true,
+                arena_miss: Some(String::new()),
+                ..MemReaderVM::default()
+            }),
+            true,
+        );
+        assert_eq!(
+            text,
+            format!(
+                "{} · {}",
+                zh_key("arena.offerWaiting"),
+                zh_key("arena.missRefHint")
+            )
+        );
+    }
+
+    /// `overlayR5Dom`「IR-F-17：三选一舞台统计全缺（云统计关 / 拉取失败）时出一枚原因胶囊，不再画三格全「—」」。
+    #[test]
+    fn stage_stats_missing_pill() {
+        let bare = || {
+            vec![
+                ArenaOfferCard {
+                    cost: 4,
+                    ..card("CS2_029", "火球术")
+                },
+                ArenaOfferCard {
+                    cost: 4,
+                    ..card("CS2_033", "水元素")
+                },
+                ArenaOfferCard {
+                    cost: 2,
+                    ..card("LOOT_062", "狗头人地卜师")
+                },
+            ]
+        };
+        let drafting = |cloud: bool, cards: Vec<ArenaOfferCard>| {
+            let offer = ArenaOfferVM {
+                stats_mode: Some(ArenaStatsMode::Normal),
+                ..offer(cards)
+            };
+            arena_draft_vm(&ArenaDraftInput {
+                cloud_stats_enabled: cloud,
+                ..input(Some(&offer), None)
+            })
+        };
+        // ① 云统计关着：原因胶囊指向开关（不带参考榜指引），三格「—」不再画
+        let vm = drafting(false, bare());
+        assert_eq!(vm.stage.kind, ArenaDraftStageKind::Miss);
+        assert_eq!(
+            vm.stage.miss.as_ref().map(zh_render),
+            Some(zh_key("arena.offerNeedCloud"))
+        );
+        assert!(vm.stage.cards.is_empty(), "统计全缺时不该再画三格全「—」");
+        // ② 云统计开着但没拉到 / 本池无样本：换一句原因
+        let vm = drafting(true, bare());
+        assert_eq!(
+            vm.stage.miss.as_ref().map(zh_render),
+            Some(zh_key("arena.statsMissNoData"))
+        );
+        // ③ 有统计：照常三格评分，不挂原因胶囊
+        let scored = bare()
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let i = f64::from(u8::try_from(i).expect("三张"));
+                ArenaOfferCard {
+                    n: Some(1200),
+                    drawn_impact: Some(0.5 - i),
+                    pick_rate: Some(40.0 + i),
+                    ..c
+                }
+            })
+            .collect();
+        let vm = drafting(true, scored);
+        assert_eq!(vm.stage.kind, ArenaDraftStageKind::Offer);
+        assert_eq!(vm.stage.cards.len(), 3, "有统计时三格评分没回来");
+        assert!(vm.stage.miss.is_none(), "有统计时不该挂原因胶囊");
+    }
+
+    /// 礼包弹层只有子卡（父卡不足 3 张）：舞台不画评分格，退回原因胶囊；列表照常逐行。
+    #[test]
+    fn stage_needs_exactly_three_parents() {
+        let offer = offer(
+            (0..4)
+                .map(|i| ArenaOfferCard {
+                    is_package_card: Some(true),
+                    wr: Some(50.0),
+                    ..card(&format!("P{i}"), "子卡")
+                })
+                .collect(),
+        );
+        let vm = arena_draft_vm(&input(Some(&offer), None));
+        assert_eq!(vm.stage.kind, ArenaDraftStageKind::Miss);
+        assert_eq!(vm.list.kind, ArenaDraftListKind::Offer);
+        assert_eq!(vm.list.rows.len(), 4);
+    }
+
+    /// `overlayR5Units`「IR-F-17：独立竞技场窗的列表复用舞台的五档原因…统计全缺时列表顶出原因」与
+    /// `rendererReviewUi` 的独立窗等待卡。
+    #[test]
+    fn list_waiting_reason_and_stats_missing_note() {
+        // ① 还没读到候选：等待卡写的是舞台同一套原因（无权读取炉石进程），不带参考榜指引
+        let mem = MemReaderVM {
+            attached: true,
+            access_denied: Some(true),
+            ..MemReaderVM::default()
+        };
+        let vm = arena_draft_vm(&ArenaDraftInput {
+            mem_reader: Some(&mem),
+            ..input(None, None)
+        });
+        assert_eq!(vm.list.kind, ArenaDraftListKind::Waiting);
+        assert_eq!(
+            vm.list.waiting.as_ref().map(zh_render),
+            Some(zh_key("arena.missAccessDenied")),
+            "独立窗等待原因与舞台口径不一"
+        );
+        assert!(vm.list.sub.is_none() && vm.list.rows.is_empty());
+        // 没有任何异常：等待选牌界面
+        let vm = arena_draft_vm(&input(None, None));
+        assert_eq!(
+            vm.list.waiting.as_ref().map(zh_render),
+            Some(zh_key("arena.offerWaiting"))
+        );
+        // ② 读到三张候选但统计全缺（云统计关）：照常列牌，顶上一行说明
+        let offer = offer(vec![
+            card("CS2_029", "火球术"),
+            card("CS2_033", "水元素"),
+            card("LOOT_062", "狗头人地卜师"),
+        ]);
+        let vm = arena_draft_vm(&ArenaDraftInput {
+            cloud_stats_enabled: false,
+            ..input(Some(&offer), None)
+        });
+        assert_eq!(vm.list.kind, ArenaDraftListKind::Offer);
+        assert_eq!(vm.list.rows.len(), 3, "前置：三张候选照常成行");
+        assert_eq!(
+            vm.list.stats_miss.as_ref().map(zh_render),
+            Some(zh_key("arena.offerNeedCloud"))
+        );
+        assert!(vm.list.redraft.is_none());
+    }
+
+    /// 评分说明（`arenaOfferTip`）逐段：顺序、`Math.round`、`toFixed(1)` 平局取大、`String(deckAdj)`、
+    /// 协同标签 `tOr` 回退原 slug、样本少说明；舞台整块提示前面多一段名字，列表胜率格提示没有。
+    #[test]
+    fn offer_tip_parts_follow_ts_order_and_number_formats() {
+        let c = ArenaOfferCard {
+            wr: Some(55.5),
+            wr_kind: Some(ArenaWrKind::Drawn),
+            n: Some(5000),
+            played_wr: Some(52.4),
+            played_n: Some(300),
+            pick_rate_impact: Some(5.5),
+            projected_deck_score: Some(54.25),
+            rank_score: Some(54.25),
+            deck_adj: Some(-1.2),
+            synergies: Some(vec!["MURLOC".into(), "RELATED".into(), "ZZZ".into()]),
+            low_data: Some(true),
+            ..card("CS2_029", "火球术")
+        };
+        let expect = [
+            zh_key("arena.refDrawnWr"),
+            "56%".to_string(),
+            zh_key("meta.sampleN").replace("{n}", "5000"),
+            format!("{} 52% (300)", zh_key("arena.refPlayedWr")),
+            zh_key("arena.offerPickRateImpact").replace("{n}", "5.5"),
+            zh_key("arena.offerProjected").replace("{n}", "54.3"),
+            zh_key("arena.offerScore").replace("{n}", "54.3"),
+            zh_key("arena.offerDeckAdj").replace("{n}", "-1.2"),
+            zh_key("arena.offerSynergy").replace(
+                "{n}",
+                &format!(
+                    "{}, {}, ZZZ",
+                    zh_key("race.MURLOC"),
+                    zh_key("arena.synergy.RELATED")
+                ),
+            ),
+            zh_key("arena.offerLowDeckSampleTip"),
+        ]
+        .join(" · ");
+        let row = row_vm(&c);
+        assert_eq!(row.tip.as_ref().map(zh_render), Some(expect.clone()));
+        assert_eq!(row.pct.as_ref().map(zh_render).as_deref(), Some("56%"));
+        assert_eq!(
+            row.right.as_ref().map(zh_render),
+            Some(zh_key("arena.offerScore").replace("{n}", "54.3"))
+        );
+        let widget = widget_vm(&c, true);
+        assert_eq!(zh_render(&widget.tip), format!("火球术 · {expect}"));
+
+        // 缺省口径：wrKind 缺省按入组；deckAdj 为 0 不出；没有名字时用 cardId
+        let bare = ArenaOfferCard {
+            deck_adj: Some(0.0),
+            ..card("CS2_033", "")
+        };
+        assert_eq!(
+            zh_render(&widget_vm(&bare, false).tip),
+            format!("CS2_033 · {}", zh_key("arena.refDeckWr"))
+        );
+        assert!(row_vm(&bare).tip.is_none(), "没有胜率时列表不挂提示");
+    }
+
+    /// 舞台注记与列表副标题的口径差（`arenaDraftNote` vs `renderArenaDraftListPanel` 的 `ctxLabel`）。
+    #[test]
+    fn stage_note_and_list_sub_differ_when_context_missing() {
+        let scored = |id: &str| ArenaOfferCard {
+            wr: Some(50.0),
+            ..card(id, "X")
+        };
+        // 统计模式 / 口径都缺省、有候选：舞台不写注记，列表写「全职业样本」
+        let plain = offer(vec![scored("A"), scored("B"), scored("C")]);
+        let vm = arena_draft_vm(&input(Some(&plain), None));
+        assert!(vm.stage.note.is_none());
+        assert_eq!(
+            vm.list.sub.as_ref().map(zh_render),
+            Some(zh_key("arena.statsGlobal"))
+        );
+        // 职业分表：两处同为「{职业} 职业样本」
+        let class_offer = ArenaOfferVM {
+            stats_mode: Some(ArenaStatsMode::Underground),
+            stats_context: Some(ArenaStatContext::Mage),
+            ..plain.clone()
+        };
+        let vm = arena_draft_vm(&input(Some(&class_offer), None));
+        let want = format!(
+            "{} · {}",
+            zh_key("arena.mode.underground"),
+            zh_key("arena.statsClass").replace("{klass}", &zh_key("class.MAGE"))
+        );
+        assert_eq!(vm.stage.note.as_ref().map(zh_render), Some(want.clone()));
+        assert_eq!(vm.list.sub.as_ref().map(zh_render), Some(want));
+        // 候选为空：列表的样本口径整段不写，只剩统计模式
+        let empty = ArenaOfferVM {
+            stats_mode: Some(ArenaStatsMode::Normal),
+            stats_context: Some(ArenaStatContext::Global),
+            ..offer(Vec::new())
+        };
+        let vm = arena_draft_vm(&input(Some(&empty), None));
+        assert_eq!(vm.list.kind, ArenaDraftListKind::Waiting);
+        assert_eq!(
+            vm.list.sub.as_ref().map(zh_render),
+            Some(zh_key("arena.mode.normal"))
+        );
+    }
+
+    /// 宿主下发的每个文案键在两份字典里都有（带 `fallback` 的 `race.*` 协同标签除外：缺键本来就回退原 slug）。
+    #[test]
+    fn emitted_keys_exist_in_both_locales() {
+        fn keys_of(text: &UiText, out: &mut Vec<String>) {
+            if let Some(key) = &text.key {
+                if text.fallback.is_none() {
+                    out.push(key.clone());
+                }
+            }
+            for value in text.vars.iter().flat_map(|m| m.values()) {
+                keys_of(value, out);
+            }
+            for part in text.parts.iter().flatten() {
+                keys_of(part, out);
+            }
+        }
+        fn vm_texts(vm: &ArenaDraftVM) -> Vec<&UiText> {
+            let mut texts: Vec<&UiText> = Vec::new();
+            for w in &vm.stage.cards {
+                texts.push(&w.tip);
+                texts.extend(&w.sample);
+                texts.extend(w.stats.iter().map(|c| &c.label));
+            }
+            texts.extend(&vm.stage.note);
+            texts.extend(&vm.stage.redraft);
+            texts.extend(&vm.stage.miss);
+            texts.extend(&vm.list.sub);
+            texts.extend(&vm.list.waiting);
+            texts.extend(&vm.list.stats_miss);
+            for r in &vm.list.rows {
+                texts.extend(&r.right);
+                texts.extend(&r.pct);
+                texts.extend(&r.tip);
+                texts.extend(&r.package);
+            }
+            if let Some(section) = &vm.list.redraft {
+                texts.push(&section.sub);
+                for r in &section.rows {
+                    texts.extend(&r.right);
+                    texts.push(&r.pct);
+                    texts.extend(&r.tip);
+                }
+            }
+            texts
+        }
+        let assist = assist_offer();
+        let redraft = ArenaRedraftVM {
+            cards: redraft_fixture()
+                .cards
+                .into_iter()
+                .map(|c| ArenaRedraftCardVM {
+                    wr: Some(50.0),
+                    n: Some(80),
+                    low_data: Some(true),
+                    ..c
+                })
+                .chain(std::iter::once(ArenaRedraftCardVM {
+                    card_id: "N1".into(),
+                    count: 1,
+                    ..ArenaRedraftCardVM::default()
+                }))
+                .collect(),
+            ..redraft_fixture()
+        };
+        let rich = ArenaOfferVM {
+            stats_context: Some(ArenaStatContext::Deathknight),
+            stats_mode: Some(ArenaStatsMode::Normal),
+            ..offer(vec![
+                ArenaOfferCard {
+                    wr: Some(55.0),
+                    wr_kind: Some(ArenaWrKind::Drawn),
+                    n: Some(80),
+                    played_wr: Some(50.0),
+                    played_n: Some(40),
+                    pick_rate: Some(30.0),
+                    pick_rate_high_wins: Some(35.0),
+                    pick_rate_impact: Some(5.0),
+                    projected_deck_score: Some(53.0),
+                    rank_score: Some(53.0),
+                    deck_adj: Some(0.6),
+                    synergies: Some(vec!["RELATED".into(), "DRAGON".into()]),
+                    low_data: Some(true),
+                    drawn_impact: Some(1.0),
+                    deck_impact: Some(-1.0),
+                    ..card("R1", "一")
+                },
+                card("R2", "二"),
+                card("R3", "三"),
+            ])
+        };
+        let mem = MemReaderVM {
+            offsets_suspect: Some(true),
+            ..MemReaderVM::default()
+        };
+        let vms = [
+            arena_draft_vm(&input(Some(&assist), Some(&redraft))),
+            arena_draft_vm(&input(Some(&rich), None)),
+            arena_draft_vm(&input(None, Some(&redraft))),
+            arena_draft_vm(&ArenaDraftInput {
+                mem_reader: Some(&mem),
+                ..input(None, None)
+            }),
+            arena_draft_vm(&ArenaDraftInput {
+                memory_reader_enabled: false,
+                ..input(None, None)
+            }),
+            arena_draft_vm(&ArenaDraftInput {
+                cloud_stats_enabled: false,
+                ..input(
+                    Some(&offer(vec![card("A", "a"), card("B", "b"), card("C", "c")])),
+                    None,
+                )
+            }),
+        ];
+        let mut keys = Vec::new();
+        for vm in &vms {
+            for text in vm_texts(vm) {
+                keys_of(text, &mut keys);
+            }
+        }
+        keys.sort();
+        keys.dedup();
+        assert!(keys.len() >= 30, "覆盖面太窄：只收集到 {} 个键", keys.len());
+        for lang in ["zh-CN", "en-US"] {
+            let d = dict(lang);
+            let missing: Vec<&String> = keys.iter().filter(|k| !d.contains_key(*k)).collect();
+            assert!(missing.is_empty(), "{lang} 缺键：{missing:?}");
+        }
+    }
+
+    /// JS 数字口径：`toFixed` 平局取大、`Math.round` 半数朝 +∞、`compactCount` 去掉 `.0`。
+    #[test]
+    fn js_number_formats() {
+        assert_eq!(js_to_fixed(0.25, 1), "0.3");
+        assert_eq!(js_to_fixed(0.35, 1), "0.3", "0.35 实为 0.3499…，不是平局");
+        assert_eq!(js_to_fixed(52.25, 1), "52.3");
+        assert_eq!(js_to_fixed(-1.25, 1), "-1.3");
+        assert_eq!(js_to_fixed(1.005, 2), "1.00");
+        assert_eq!(js_to_fixed(-0.04, 1), "-0.0");
+        assert_eq!(js_to_fixed(-0.0, 2), "0.00");
+        assert_eq!(js_to_fixed(71.0, 1), "71.0");
+        assert_eq!(js_round(55.5), 56.0);
+        assert_eq!(js_round(55.4), 55.0);
+        assert_eq!(js_round(-2.5), -2.0);
+        assert_eq!(js_num(56.0), "56");
+        assert_eq!(js_num(-1.2), "-1.2");
+        assert_eq!(js_num(-0.0), "0");
+        assert_eq!(compact_count(37), "37");
+        assert_eq!(compact_count(999), "999");
+        assert_eq!(compact_count(1000), "1k");
+        assert_eq!(compact_count(2400), "2.4k");
+        assert_eq!(compact_count(12_345), "12.3k");
+        assert_eq!(compact_count(-1500), "-1.5k");
+        assert_eq!(compact_count(1_250_000), "1.3M");
+        assert_eq!(compact_count(3_000_000), "3M");
     }
 }
