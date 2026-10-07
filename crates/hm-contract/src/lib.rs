@@ -34,3 +34,7 @@ mod names;
 
 /// 组卡器规则（M-05）：纯函数、无 IO、可编到 wasm32；`hm-ui` 直接调，宿主经 `hm_core::deck_rules` 调同一份。
 pub mod deck_rules;
+
+/// 悬浮层阶段机 `AppState.overlay`（WASM 批 4 O-00）：场景 / 阶段标记 / 面板显隐 / 自动展开的形状；宿主经
+/// `hm_core::overlay_vm` 判定并重导出。
+pub mod overlay;

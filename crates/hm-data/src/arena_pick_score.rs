@@ -1135,7 +1135,9 @@ pub fn resolve_arena_live_offer<T: Clone>(
     None
 }
 
-/// 选秀中判定。
+/// 选秀中判定（TS `renderArenaDraftPanel` 的 `drafting`；与 `hm-app` `policy::overlay_scene_flags` 第二项同义）。
+///
+/// 生产读点：`hm-app` 帧装配的悬浮层阶段机（`AppState.overlay`，WASM 批 4 O-00），入参取本帧 `hs`。
 #[must_use]
 pub fn arena_draft_active(
     scene: Option<&str>,

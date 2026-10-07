@@ -4829,6 +4829,9 @@ contract! {
         /// 主窗壳的宿主 VM（WASM 批 1：健康汇总 / 竞技场上下文）；宿主每帧恒给，热帧里（不是分片）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub status: Option<StatusVM>,
+        /// 悬浮层阶段机（WASM 批 4 O-00：场景 / 阶段标记 / 面板显隐 / 自动展开）；宿主每帧恒给，热帧里
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub overlay: Option<crate::overlay::OverlayVM>,
     }
 }
 

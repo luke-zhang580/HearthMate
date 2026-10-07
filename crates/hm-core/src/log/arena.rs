@@ -154,8 +154,9 @@ pub fn arena_draft_mode_ends_run(mode: &str) -> bool {
 ///
 /// 生产门禁四处共用它：`ArenaStore::set_draft_mode`、`resolve_arena_live_offer`、
 /// `policy::overlay_scene_flags`、渲染层 `arenaDraftModeAllowsOffer`（`src/shared/arena.ts`）。
-/// `hm_data::arena_pick_score::arena_draft_active` 也调它，但那是只被单测调用的副本（与
-/// `overlay_scene_flags` 同义，IR2-B-09）——改选秀门禁要改 `overlay_scene_flags`，不是它。
+/// `hm_data::arena_pick_score::arena_draft_active` 也调它（与 `overlay_scene_flags` 第二项同义，IR2-B-09）：
+/// WASM 批 4 O-00 起它进了生产——帧装配的悬浮层阶段机（`AppState.overlay` 的选秀舞台 / 列表面板）按本帧
+/// `hs.arenaOffer` 用它判选秀。改选秀门禁要两处一起改（窗口级 `overlay_scene_flags` / 面板级 `arena_draft_active`）。
 #[must_use]
 pub fn arena_offer_ui_drafting(mode: Option<&str>) -> bool {
     match mode {

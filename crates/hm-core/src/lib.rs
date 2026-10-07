@@ -20,6 +20,7 @@
 //! | [`bg`]     | `trackerBg`（去模拟）/ `bgLeaderboard` / `bgHpCurve` | 战棋 |
 //! | [`deckstring`] / [`markers`] / [`counters`] / [`card_id`] | 同名 TS 模块 | 规则 |
 //! | [`deck_rules`] | `src/shared/deckBuilder.ts` / `curve.ts`（定义在 `hm-contract`，这里重导出） | WASM 批 2 |
+//! | [`overlay_vm`] | `src/shared/overlay/panel.ts` 的阶段 / 自动展开 + `overlay.ts` 的面板显隐 | WASM 批 4 |
 //!
 //! 契约：所有跨 IPC 的结构体遵守规格 §2.1（camelCase、`Option` + `skip_serializing_if`、
 //! 字面量枚举 rename、`IndexMap` 保序）。
@@ -85,6 +86,10 @@ pub mod game_type;
 
 /// 本机 Power.log 片段 → 逐回合快照 + 文字战报（WP-4E / F1-10）。
 pub mod replay;
+
+/// 悬浮层阶段机（WASM 批 4 O-00）：场景 / 卡组面板阶段标记 / 面板显隐 / 自动展开 → `AppState.overlay`
+/// （契约形状在 `hm_contract::overlay`，这里重导出）。
+pub mod overlay_vm;
 
 /// 测试替身（`MapCardsDb` / `NullCardsDb`，C3-14）；只在测试或 `test-support` feature 下编译。
 #[cfg(any(test, feature = "test-support"))]
