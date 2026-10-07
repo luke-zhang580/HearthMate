@@ -17,7 +17,7 @@
 //!
 //! 包间接口（IMPL-BRIEF-r12 §3）：计数器组放 [`counters::CountersSection`]，热键行（`kind == hotkey`）的控件位放
 //! [`hotkey::HotkeyRow`]，外观组放 [`skin::SkinEditor`]（外观组的通用行作为 children 交给它，DOM 顺序见 [`fold_body`]）；
-//! 三个组件由各自的包提供，数据经 `expect_context::<SettingsCtx>()` 取。
+//! 三个组件由各自的包提供，数据经 [`use_settings`]（= `expect_context::<SettingsCtx>()`）取。
 
 mod actions;
 mod counters;
@@ -100,6 +100,11 @@ pub(crate) struct SettingsCtx {
     http_url: RwSignal<Option<String>>,
     /// 「清除全部战绩」旁的行内结果（只放失败原因，IR2-E-41）
     clear_msg: RwSignal<String>,
+}
+
+/// 取设置页上下文（须在 [`SettingsPage`] 之下调用；皮肤 / 计数器两包的组件同样可用）。
+pub(crate) fn use_settings() -> SettingsCtx {
+    expect_context::<SettingsCtx>()
 }
 
 impl SettingsCtx {
@@ -450,7 +455,7 @@ fn card_view(env: SettingsCtx) -> impl IntoView {
             on:keydown=move |ev: web_sys::KeyboardEvent| actions::on_keydown(env, &ev)
         >
             {body}
-            {filter_note(env)}
+            {filter_note()}
         </div>
     }
 }
@@ -665,7 +670,8 @@ fn data_tail(env: SettingsCtx) -> impl IntoView {
 }
 
 /// 过滤脚注（TS `syncFilterNote`）：空态，或普通模式下「另有 N 项在专家模式下 · 切换」。挂在卡片末尾、不在任何过滤宿主里。
-fn filter_note(env: SettingsCtx) -> impl IntoView {
+fn filter_note() -> impl IntoView {
+    let env = use_settings();
     let tr = env.app.tr;
     let shown = move || {
         env.note
