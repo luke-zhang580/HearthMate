@@ -28,7 +28,8 @@ const TASKS: &[Task] = &[
     Task {
         names: &["golden-diff", "golden-diff-check"],
         run: tasks::golden_diff::run,
-        about: "金标 bless 后逐路径 diff 核对 / --audit 逐提交审计（scripts/golden-diff-check.mjs）",
+        about:
+            "金标 bless 后逐路径 diff 核对 / --audit 逐提交审计（scripts/golden-diff-check.mjs）",
     },
     Task {
         names: &["lint-attrs", "rust-lint-attrs"],
@@ -48,7 +49,8 @@ const TASKS: &[Task] = &[
     Task {
         names: &["versions", "check-versions"],
         run: tasks::versions::run,
-        about: "package.json / Cargo 工作区 / tauri.conf 版本一致，--tag（scripts/check-versions.mjs）",
+        about:
+            "package.json / Cargo 工作区 / tauri.conf 版本一致，--tag（scripts/check-versions.mjs）",
     },
     Task {
         names: &["installer-size", "check-installer-size"],
@@ -56,7 +58,11 @@ const TASKS: &[Task] = &[
         about: "安装包体积预算（scripts/check-installer-size.mjs）",
     },
     Task {
-        names: &["gen-contract-fixture", "contract-fixture", "gen-rust-contract-fixture"],
+        names: &[
+            "gen-contract-fixture",
+            "contract-fixture",
+            "gen-rust-contract-fixture",
+        ],
         run: tasks::gen_contract_fixture::run,
         about: "生成 Rust 契约饱和夹具（scripts/gen-rust-contract-fixture.mjs）",
     },
