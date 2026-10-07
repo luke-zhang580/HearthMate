@@ -11,6 +11,7 @@
 //! | [`live`] | 直播选秀态（进行中轮次、已入组牌、三选一取用优先级） |
 //! | [`repair`] | 一次性历史修复的门禁、会话目录枚举、事件重放接线 |
 //! | [`packages`] | 本机「传说 → 组卡」表（`arena-packages.json`）与对手传说组提示判定（WP-4D，F1-06 c） |
+//! | [`draft_view`] | 竞技场选秀悬浮层的展示投影 `AppState.arenaDraft`（WASM 批 5 O-06：舞台评分格 / 原因胶囊 / 列表行文案） |
 //!
 //! # 一条贯穿全模块的口径：时间用日志钟，不用墙钟
 //!
@@ -19,6 +20,7 @@
 //! W/L 绑到错的轮次上。只有拿不到可靠日志时间时才回退墙钟。
 
 pub mod deck_sync;
+pub mod draft_view;
 pub mod events;
 pub mod live;
 pub mod packages;
