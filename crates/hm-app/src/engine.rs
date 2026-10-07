@@ -1426,9 +1426,9 @@ impl Engine {
     /// （同一个 `Arc`、同一个 revision），不再为了取指纹把 20–25 KB 的池序列化一遍；
     /// 身份变了才 `to_value` 一次，JSON 由广播器按 revision 懒序列化。非战棋局是
     /// revision 0 的 `null`（池身份从 1 起发号，不会撞上）。
-    pub fn bg_pool_shard(&mut self, pool: Option<BgPoolVM>) -> crate::state::ShardValue {
+    pub fn bg_pool_shard(&mut self, pool: Option<&BgPoolVM>) -> crate::state::ShardValue {
         use crate::state::ShardValue;
-        let Some(id) = pool.as_ref().and(self.tracker.bg_pool_identity()) else {
+        let Some(id) = pool.and(self.tracker.bg_pool_identity()) else {
             self.bg_pool_shard = None;
             return match pool {
                 // 给不出身份（不应发生）：退回按内容取指纹
