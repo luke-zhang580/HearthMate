@@ -73,3 +73,7 @@ pub mod skin;
 /// 竞技场选秀悬浮层的契约（WASM 批 5 O-06，`AppState.arenaDraft`）：舞台三张父卡的评分格 / 原因胶囊 / 重抽建议行、
 /// 独立竞技场窗列表的行文案；宿主经 `hm_data::arena::draft_view` 产出，`hm-core` 经 `hm_core::arena_draft` 重导出。
 pub mod arena_draft;
+
+/// 悬浮层贴屏部件的内容契约（WASM 批 4 O-04 / O-07d）：留牌舞台逐格评分与对手手牌标记胶囊
+/// （`OverlayVM.mulligan` / `.handMarkers`）；宿主经 `hm_core::overlay_stage` 产出并重导出。
+pub mod overlay_stage;

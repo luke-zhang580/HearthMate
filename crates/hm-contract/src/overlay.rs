@@ -204,6 +204,12 @@ overlay_contract! {
         pub solo: OverlaySoloVM,
         /// 本帧场景与设置要自动展开的折叠键（未扣本局已展开的）：渲染层只对本局尚未自动展开过的键置展开并登记
         pub auto_expand: Vec<OverlayFoldKey>,
+        /// 留牌贴牌舞台的逐格评分（O-04）：panels.mulliganStage 为真时给；要读 meta，由宿主帧装配叠上
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub mulligan: Option<crate::overlay_stage::MulliganStageVM>,
+        /// 对手手牌标记层的逐张胶囊（O-07d）：panels.oppHandMarkers 为真时给
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub hand_markers: Option<crate::overlay_stage::OppHandMarkersVM>,
     }
 }
 

@@ -17,6 +17,7 @@
 //! | `panel.ts` `mulliganOfferCards(..).length` | `mulligan_offer_len` |
 //! | `panel.ts` `mulliganSectionVisible` | `mulligan_section_visible` |
 //! | `panel.ts` `oppHandMarkersShouldShow`（全屏层，`soloPanel` 恒空） | `opp_hand_markers_should_show` |
+//! | `oppHandMarkers.ts` `buildMarkerChip`（门开着时的胶囊内容，O-07d） | [`OverlayVM::hand_markers`]（`crate::overlay_stage`） |
 //! | `overlay.ts` `panelsDetached`、`arena.ts` `renderArenaDraftPanel` 的 `drafting` 早退、`bg.ts` `deckPanelHiddenForBg` / `oppPanelHiddenForBg` / `bgPanelShouldShow`、`panel.ts` `secretsFallbackToDeck`、`overlay.ts` `boardBase` | [`overlay_vm`] 的 `panels` / `solo` 段 |
 //!
 //! # 无帧间状态
@@ -149,6 +150,11 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
     .into_iter()
     .filter_map(OverlayFoldKey::from_key)
     .collect();
+    // 对手手牌标记层的胶囊内容（O-07d，`crate::overlay_stage`）：门开着才给；留牌舞台的评分要读 meta，
+    // 不在本帧对局态里，由宿主帧装配另叠（`mulligan` 这里恒空）
+    let hand_markers = panels
+        .opp_hand_markers
+        .then(|| crate::overlay_stage::opp_hand_markers_vm(&i.opp.hand));
 
     OverlayVM {
         scene,
@@ -158,6 +164,8 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
         panels,
         solo,
         auto_expand,
+        mulligan: None,
+        hand_markers,
     }
 }
 
@@ -911,5 +919,42 @@ mod tests {
         assert_eq!(f.vm(), f.vm());
         assert_eq!(f.vm().match_key, "42|1");
         assert_eq!(f.vm().scene, OverlayScene::Mine);
+    }
+
+    /// O-07d：标记层的胶囊内容跟着 `panels.oppHandMarkers` 的门走（门关着不给），逐张与 `opp.hand` 同下标；
+    /// 留牌舞台的评分要读 meta，VM 里恒空（宿主帧装配另叠）。
+    #[test]
+    fn hand_markers_follow_the_layer_gate() {
+        let mut f = Frame::new();
+        f.game = game(true, 4, false);
+        f.game.game_type = Some("GT_RANKED".to_string());
+        f.opp.hand = vec![
+            OppHandCardVM {
+                turn: 5,
+                origin: crate::types::OppHandOrigin::Drawn,
+                card_id: Some("CS2_029".to_string()),
+                name: Some("火球术".to_string()),
+                cost: Some(4),
+                ..OppHandCardVM::default()
+            },
+            OppHandCardVM::default(),
+        ];
+        let vm = f.vm();
+        assert!(vm.panels.opp_hand_markers);
+        let markers = vm.hand_markers.expect("门开着应给胶囊");
+        assert!(!markers.compact);
+        assert_eq!(markers.chips.len(), 2);
+        assert_eq!(markers.chips[0].name.as_deref(), Some("火球术"));
+        assert_eq!(markers.chips[0].cost, Some(4));
+        assert_eq!(vm.mulligan, None, "留牌评分不在 VM 里算");
+
+        f.flags.show_opp_hand_markers = false;
+        assert_eq!(f.vm().hand_markers, None);
+        f.flags.show_opp_hand_markers = true;
+        f.game.game_type = Some("GT_BATTLEGROUNDS".to_string());
+        assert_eq!(f.vm().hand_markers, None, "战棋没有对手手牌扇形");
+        f.game.game_type = Some("GT_RANKED".to_string());
+        f.opp.hand.clear();
+        assert_eq!(f.vm().hand_markers, None);
     }
 }
