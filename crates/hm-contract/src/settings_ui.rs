@@ -392,7 +392,7 @@ pub fn deps_on(deps: &[String], rules: &[SettingDepRule], settings: &Map<String,
     deps.iter().all(|id| {
         rules
             .iter()
-            .find(|rule| &rule.id == id)
+            .find(|rule| rule.id == *id)
             .is_none_or(|rule| dep_rule_on(rule, settings))
     })
 }
@@ -495,7 +495,7 @@ mod tests {
     /// IR-G1c-08：多依赖取 AND——悬浮层关着、回合提示音开着时回合音量不可用；不认识的 id 不改结论。
     #[test]
     fn multi_dependency_rows_take_and() {
-        let rules = vec![
+        let rules = [
             rule("dep-overlay", "overlayEnabled", None),
             rule("dep-turn-sound", "turnSound", None),
         ];
@@ -526,7 +526,7 @@ mod tests {
     #[test]
     fn detail_levels_match_whole_patterns() {
         let keys = strings(&["showGrave", "showTimer", "showEffects"]);
-        let levels = vec![
+        let levels = [
             SettingDetailLevel {
                 value: "lite".to_string(),
                 label_key: "settings.overlayDensity.lite".to_string(),
@@ -560,7 +560,7 @@ mod tests {
     /// 只列偏离出厂值的项，按表序。
     #[test]
     fn expert_active_lists_deviations_in_table_order() {
-        let entries = vec![
+        let entries = [
             SettingExpertActiveEntry {
                 key: "extraWindows".to_string(),
                 factory: false,

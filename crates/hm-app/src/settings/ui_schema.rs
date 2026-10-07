@@ -29,9 +29,9 @@
 
 use hm_core::settings_ui::{
     SettingAside, SettingButton, SettingButtonVariant, SettingColorDot, SettingControl,
-    SettingDepRule, SettingDetailLevel, SettingExpertActiveEntry, SettingGroup,
-    SettingGroupSchema, SettingLangOption, SettingNormalWhen, SettingOption, SettingRowMode,
-    SettingRowSchema, SettingRowTag, SettingsUiSchema,
+    SettingDepRule, SettingDetailLevel, SettingExpertActiveEntry, SettingGroup, SettingGroupSchema,
+    SettingLangOption, SettingNormalWhen, SettingOption, SettingRowMode, SettingRowSchema,
+    SettingRowTag, SettingsUiSchema,
 };
 use hm_core::types::UiMode;
 use serde_json::{Map, Value};
@@ -146,7 +146,11 @@ const BASE: RowDef = RowDef {
 
 /// 折叠组：导航顺序、组标题文案键、导航图标（`index.html` 的 `.settings-nav`）。
 const GROUPS: [(SettingGroup, &str, &str); 7] = [
-    (SettingGroup::Appearance, "settings.group.appearance", "i-palette"),
+    (
+        SettingGroup::Appearance,
+        "settings.group.appearance",
+        "i-palette",
+    ),
     (SettingGroup::Overlay, "settings.group.overlay", "i-layers"),
     (SettingGroup::Modules, "settings.group.modules", "i-sliders"),
     (SettingGroup::Counters, "settings.group.counters", "i-tier"),
@@ -1271,8 +1275,12 @@ fn build_button(btn: &Btn) -> SettingButton {
 
 /// 数值键的语义范围（[`super::SETTING_NUM_RANGES`]）；未登记时 `(0, 0)`（表驱动测试保证每个滑杆 / 数字框都登记了）。
 fn num_range(key: Option<&str>) -> (f64, f64) {
-    key.and_then(|k| super::SETTING_NUM_RANGES.iter().find(|(name, ..)| *name == k))
-        .map_or((0.0, 0.0), |(_, min, max, _)| (*min, *max))
+    key.and_then(|k| {
+        super::SETTING_NUM_RANGES
+            .iter()
+            .find(|(name, ..)| *name == k)
+    })
+    .map_or((0.0, 0.0), |(_, min, max, _)| (*min, *max))
 }
 
 /// 枚举 / 白名单键的合法值（顺序即宿主净化表的顺序）。
