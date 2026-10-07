@@ -267,27 +267,27 @@ fn shop_pin_mark_minion_over_race() {
         bg_shop_pin_mark(id, races.as_deref(), pins)
     };
     assert_eq!(
-        mark("BG_A_G", Some(&["BEAST"]), &pins),
+        mark("BG_A_G", Some(&["BEAST"][..]), &pins),
         Some(BgPinKind::Minion)
     );
     assert_eq!(
-        mark("BG_B", Some(&["MURLOC", "BEAST"]), &pins),
+        mark("BG_B", Some(&["MURLOC", "BEAST"][..]), &pins),
         Some(BgPinKind::Race)
     );
     assert_eq!(
-        mark("BG_C", Some(&["ALL"]), &pins),
+        mark("BG_C", Some(&["ALL"][..]), &pins),
         Some(BgPinKind::Race),
         "全部落随从算任一种族"
     );
-    assert_eq!(mark("BG_D", Some(&["BEAST"]), &pins), None);
+    assert_eq!(mark("BG_D", Some(&["BEAST"][..]), &pins), None);
     assert_eq!(mark("BG_E", None, &pins), None, "查不到种族只看随从本身");
-    assert_eq!(mark("", Some(&["MURLOC"]), &pins), None);
+    assert_eq!(mark("", Some(&["MURLOC"][..]), &pins), None);
     let mech = BgPins {
         minions: Vec::new(),
         races: strings(&["MECH"]),
     };
     assert_eq!(
-        mark("BG_M", Some(&["MECHANICAL"]), &mech),
+        mark("BG_M", Some(&["MECHANICAL"][..]), &mech),
         Some(BgPinKind::Race),
         "部落口径归一"
     );
@@ -913,8 +913,8 @@ fn shop_chip_flags_triples_by_root_id() {
 #[test]
 fn tribes_prefer_available_then_seen() {
     let tribes = tribes_vm(
-        Some(&strings(&["MURLOC", "BEAST", "ALL", "BOGUS"])),
-        Some(&strings(&["DRAGON"])),
+        Some(strings(&["MURLOC", "BEAST", "ALL", "BOGUS"]).as_slice()),
+        Some(strings(&["DRAGON"]).as_slice()),
     )
     .expect("部落条");
     assert!(!tribes.approx);
@@ -932,7 +932,11 @@ fn tribes_prefer_available_then_seen() {
         "字典里没有 race.<名> 时写原名"
     );
 
-    let approx = tribes_vm(Some(&[]), Some(&strings(&["MECH", "DRAGON"]))).expect("推导");
+    let approx = tribes_vm(
+        Some(strings(&[]).as_slice()),
+        Some(strings(&["MECH", "DRAGON"]).as_slice()),
+    )
+    .expect("推导");
     assert!(approx.approx);
     assert_eq!(zh(&approx.label), "种族");
     assert_eq!(
@@ -1320,9 +1324,9 @@ fn session_line_picks_the_bucket() {
 #[test]
 fn places_summary_lists_only_seen_places() {
     assert_eq!(bg_places_summary(None), None);
-    assert_eq!(bg_places_summary(Some(&[0, 0])), None);
+    assert_eq!(bg_places_summary(Some(&[0_i64, 0][..])), None);
     assert_eq!(
-        bg_places_summary(Some(&[2, 0, 1])).as_deref(),
+        bg_places_summary(Some(&[2_i64, 0, 1][..])).as_deref(),
         Some("1×2 · 3×1")
     );
 }
@@ -1344,13 +1348,13 @@ fn pool_race_chips_list_this_game_only() {
         }],
         remaining_doubt: None,
     };
-    let chips = pool_vm(&pool(&["MURLOC"]), &BgPins::default()).races;
+    let chips = pool_vm(&pool(&["MURLOC"][..]), &BgPins::default()).races;
     assert_eq!(
         bg_pool_effective_race(Some("MURLOC"), &chips),
         Some("MURLOC")
     );
     // 新局鱼人轮空：上局选中的鱼人回落「全部」
-    let chips = pool_vm(&pool(&["DEMON", "BEAST"]), &BgPins::default()).races;
+    let chips = pool_vm(&pool(&["DEMON", "BEAST"][..]), &BgPins::default()).races;
     let names: Vec<&str> = chips.iter().map(|c| c.race.as_str()).collect();
     assert_eq!(names, ["BEAST", "DEMON"]);
     assert_eq!(bg_pool_effective_race(Some("MURLOC"), &chips), None);
