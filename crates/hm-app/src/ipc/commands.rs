@@ -10,7 +10,7 @@
 
 /// 全部应用命令名（snake_case），顺序照抄 `archive/electron-ts:src/main/ipcSchema.ts` 的
 /// `IPC_CHANNEL_POLICY`。
-pub const IPC_COMMANDS: [&str; 65] = [
+pub const IPC_COMMANDS: [&str; 66] = [
     "get_state",
     "renderer_ready",
     "set_lang",
@@ -81,4 +81,6 @@ pub const IPC_COMMANDS: [&str; 65] = [
     "subscribe_state_stream",
     // WASM 批 2（w2-host-status，M-02）：普通 / 专家模式的宿主原子写
     "set_ui_mode",
+    // WASM 批 3（w3-host-schema，M-08）：设置页宿主元数据（行 / 控件 / 依赖规则 / 普通模式排布）
+    "get_settings_ui_schema",
 ];
