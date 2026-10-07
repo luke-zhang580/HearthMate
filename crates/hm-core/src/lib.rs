@@ -19,6 +19,7 @@
 //! | [`rules`]  | `hs/{ruleData,secrets,poolRules,…}` + `data/rules/*.json` | 规则 |
 //! | [`bg`]     | `trackerBg`（去模拟）/ `bgLeaderboard` / `bgHpCurve` | 战棋 |
 //! | [`deckstring`] / [`markers`] / [`counters`] / [`card_id`] | 同名 TS 模块 | 规则 |
+//! | [`deck_rules`] | `src/shared/deckBuilder.ts` / `curve.ts`（定义在 `hm-contract`，这里重导出） | WASM 批 2 |
 //!
 //! 契约：所有跨 IPC 的结构体遵守规格 §2.1（camelCase、`Option` + `skip_serializing_if`、
 //! 字面量枚举 rename、`IndexMap` 保序）。
@@ -67,6 +68,14 @@ pub mod types {
 
 /// IPC 返回形状（D-1 / S7）：类型在 [`hm_contract::ipc`]，这里全量重导出并补宿主侧的派生构造。
 pub mod ipc;
+
+/// 组卡器规则（M-05，WASM 批 2）：定义在 [`hm_contract::deck_rules`]（纯规则、无 IO，`hm-ui` 直接调），
+/// 这里全量重导出给宿主侧调用点——`hm-app` 的 `encode-deck` / `search-cards` / `hero-dbf-for-class`
+/// 入参校验、`hm-data` 卡组分析的曲线分桶——与渲染层同一份，不再各写一遍。卡名比较器由调用方注入，
+/// 宿主侧传 [`collate::compare_card_name`]。
+pub mod deck_rules {
+    pub use hm_contract::deck_rules::*;
+}
 
 /// 跨 crate 共用的小纯函数（SHA-256、公历换算）。
 pub mod util;

@@ -12,6 +12,9 @@
 //! - 类型上的方法只留 `Default`、serde 名往返（`names` 模块里的 `as_str` / `from_key`）与不含业务
 //!   计算的构造辅助（`IpcResult::success` 一类）；带业务计算的派生留在 `hm-core`
 //!   （如 `hm_core::ipc::archive_summary_from_index`）。
+//! - 唯一的例外是 [`deck_rules`]（WASM 批 2，M-05）：组卡器的**纯规则、无 IO**（合法性、份数上限、
+//!   职业表、曲线分桶）。它要同时给 `hm-ui` 与宿主调，而 `hm-ui` 只依赖本 crate；它不带 ICU——卡名
+//!   比较器由调用方注入。宿主经 `hm_core::deck_rules` 重导出使用。
 //!
 //! 旧路径不变：`hm-core` 在原位置全量重导出，`hm_core::types::X` / `hm_core::ipc::X` 照旧可用。
 //! 契约的翻译口径（camelCase、`Option` + `skip_serializing_if`、字面量枚举 rename、`IndexMap` 保序）
@@ -28,3 +31,6 @@ pub mod ipc;
 
 /// 契约枚举的线上字面量往返（`as_str` / `from_key`）：孤儿规则要求 inherent impl 与类型同 crate。
 mod names;
+
+/// 组卡器规则（M-05）：纯函数、无 IO、可编到 wasm32；`hm-ui` 直接调，宿主经 `hm_core::deck_rules` 调同一份。
+pub mod deck_rules;
