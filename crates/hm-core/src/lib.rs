@@ -78,6 +78,24 @@ pub mod deck_rules {
     pub use hm_contract::deck_rules::*;
 }
 
+/// 设置页「计数器」组的纯规则（M-08 ①，WASM 批 3）：定义在 [`hm_contract::counters_ui`]（`hm-ui` 直接调），
+/// 这里重导出给宿主——`hm-app` 的 `set-ui-mode` 计数器补丁（`onboarding::ui_mode_plan`）与设置页表格同一份口径。
+pub mod counters_ui {
+    pub use hm_contract::counters_ui::*;
+}
+
+/// 全局热键的捕获与加速键口径（M-08 ②，WASM 批 3）：定义在 [`hm_contract::hotkey`]（`hm-ui` 的捕获框直接调），
+/// 这里重导出给宿主——`hm-app` 的设置净化（热键键落盘值归一）与注册前归一（`hotkeys::parse_accelerator`）同一份。
+pub mod hotkey {
+    pub use hm_contract::hotkey::*;
+}
+
+/// 「恢复上一个 / 恢复上次设置」快照槽位（M-08 ③，WASM 批 3）：定义在 [`hm_contract::prev_settings`]，这里重导出给宿主——
+/// `hm-app` 的 `restore-prev-settings` 命令与 `set-ui-mode` 的 `mode` 快照同一份槽位读写。
+pub mod prev_settings {
+    pub use hm_contract::prev_settings::*;
+}
+
 /// 跨 crate 共用的小纯函数（SHA-256、公历换算）。
 pub mod util;
 

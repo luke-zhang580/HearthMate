@@ -39,6 +39,12 @@
 //! （IR2-C-02）。所以注册前与设置净化都先过 [`crate::policy::normalize_hotkey_accel`]：
 //! 既有 settings.json 里的 `…+Return` 读盘即改写成 `…+Enter`。解析不了的串按「未配置」处理
 //! （[`parse_accelerator`]），不让一个手改坏的设置值把整组热键带崩。
+//!
+//! 归一与「是不是同一个组合」的口径单源在 `hm_core::hotkey`（= `hm_contract::hotkey`，M-08 ②，WASM 批 3）：设置页
+//! 捕获器（`hm-ui`）产出的加速键、本应用内重复的就地提示（IR2-G-22）与这里注册前的去重（[`hotkey_plan`]，IR2-J-12）
+//! 是同一套规则——`tests::contract_parser_agrees_with_global_hotkey` 逐项对拍 `hm_core::hotkey::parse_accel` 与
+//! global-hotkey 的解析结论，`tests::capture_table_matches_capture_main_keys` 锁住捕获器主键表与下面的
+//! `CAPTURE_MAIN_KEYS` 双向一致。
 
 use std::sync::Mutex;
 
@@ -502,6 +508,151 @@ mod tests {
         // 手改坏的设置值按「未配置」处理，注册流程继续跑完其余六个
         assert!(parse_accelerator("NotAKey+++").is_none());
         assert!(parse_accelerator("💥").is_none());
+    }
+
+    /// M-08 ②：设置页捕获器的主键表（`hm_core::hotkey::CAPTURE_KEYS`，`hm-ui` 调的那一份）与上面
+    /// `CAPTURE_MAIN_KEYS`（TS `hotkeyCapture.test.ts` 读的那一份）双向一致，捕获器产出的整串也都能注册。
+    #[test]
+    fn capture_table_matches_capture_main_keys() {
+        use hm_core::hotkey::{accel_from_event, HotkeyKeydown, CAPTURE_KEYS};
+        let ours: std::collections::BTreeSet<&str> = CAPTURE_KEYS.iter().map(|&(_, k)| k).collect();
+        let theirs: std::collections::BTreeSet<&str> = CAPTURE_MAIN_KEYS.iter().copied().collect();
+        assert_eq!(ours, theirs, "捕获器主键表与 CAPTURE_MAIN_KEYS 漂移");
+        assert_eq!(ours.len(), CAPTURE_KEYS.len(), "捕获器主键名重复");
+        for (code, _) in CAPTURE_KEYS {
+            let accel = accel_from_event(&HotkeyKeydown {
+                code,
+                ctrl_key: true,
+                alt_key: true,
+                ..HotkeyKeydown::default()
+            })
+            .expect("能捕获");
+            assert!(parse_accelerator(&accel).is_some(), "{accel} 注册不了");
+        }
+    }
+
+    /// M-08 ② / IR2-J-12：`hm_core::hotkey::parse_accel`（设置页判本应用内重复用的那一份）与注册前的
+    /// 「归一 + global-hotkey 解析」逐项同结论——能不能解析、修饰键集合、键码名都一样（键码名 = `Code` 的 Display）。
+    /// 于是设置页的「已被『X』使用」与宿主的 `duplicate` 是同一条规则。macOS 上 `CommandOrControl` 是 Super，
+    /// 与 Windows 口径不同，不在那里对拍。
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn contract_parser_agrees_with_global_hotkey() {
+        use hm_core::hotkey::{parse_accel, CAPTURE_KEYS};
+        use tauri_plugin_global_shortcut::Modifiers;
+        let mut samples: Vec<String> = Vec::new();
+        for (_, key) in CAPTURE_KEYS {
+            samples.push(key.to_string());
+            samples.push(format!("Ctrl+{key}"));
+            samples.push(format!("alt+shift+super+{}", key.to_lowercase()));
+        }
+        samples.extend(
+            [
+                "Control+Shift+O",
+                "CommandOrControl+Alt+L",
+                "CmdOrCtrl+X",
+                "CommandOrCtrl+Y",
+                "CmdOrControl+Z",
+                "Option+Cmd+F5",
+                "Command+F6",
+                "ctrl+keyx",
+                "SHIFT+DIGIT5",
+                "Alt+Numpad9",
+                "Alt+NumpadAdd",
+                "Alt+NumPlus",
+                "Alt+NumpadPlus",
+                "Alt+NumAdd",
+                "Alt+NumpadDecimal",
+                "Alt+NumDivide",
+                "Alt+NumpadEnter",
+                "Alt+NumEnter",
+                "Alt+NumpadEqual",
+                "Alt+NumMultiply",
+                "Alt+NumpadSubtract",
+                "Alt+Escape",
+                "Alt+Esc",
+                "Alt+PrintScreen",
+                "Alt+Pause",
+                "Alt+PauseBreak",
+                "Alt+CapsLock",
+                "Alt+ScrollLock",
+                "Alt+NumLock",
+                "Alt+Backspace",
+                "Alt+Delete",
+                "Alt+VolumeUp",
+                "Alt+AudioVolumeDown",
+                "Alt+VolumeMute",
+                "Alt+MediaPlay",
+                "Alt+MediaPause",
+                "Alt+MediaPlayPause",
+                "Alt+MediaTrackPrev",
+                "Alt+MediaTrackPrevious",
+                "Alt+MediaTrackNext",
+                "Alt+MediaStop",
+                "Alt+ArrowLeft",
+                "Alt+Backquote",
+                "Alt+BracketLeft",
+                "Alt+Semicolon",
+                "Alt+Return",
+                "Ctrl + Shift + H",
+                "  Shift+Ctrl+h  ",
+                "Ctrl+ı",
+                "F24",
+                "KeyQ",
+                "Digit0",
+                "Numpad3",
+                "Return",
+                "",
+                "Ctrl",
+                "Ctrl+Shift",
+                "Ctrl++",
+                "+H",
+                "Ctrl+A+B",
+                "Ctrl+H+Shift",
+                "Ctrl+F25",
+                "Ctrl+F01",
+                "Ctrl+Hyper",
+                "Ctrl+Key",
+                "Ctrl+Digit",
+                "Ctrl+Num",
+                "Ctrl+Numpad10",
+                "NotAKey+++",
+                "💥",
+            ]
+            .map(str::to_string),
+        );
+        for s in &samples {
+            let ours = parse_accel(s);
+            let theirs = parse_accelerator(s);
+            assert_eq!(ours.is_some(), theirs.is_some(), "{s:?}：能否解析不一致");
+            if let (Some(a), Some(b)) = (ours, theirs) {
+                assert_eq!(
+                    (a.ctrl, a.alt, a.shift, a.super_key),
+                    (
+                        b.mods.contains(Modifiers::CONTROL),
+                        b.mods.contains(Modifiers::ALT),
+                        b.mods.contains(Modifiers::SHIFT),
+                        b.mods.contains(Modifiers::SUPER),
+                    ),
+                    "{s:?}：修饰键不一致"
+                );
+                assert_eq!(a.code, b.key.to_string(), "{s:?}：主键不一致");
+            }
+        }
+        // 「同一个组合」⇔ 宿主 Shortcut::id 相等（hotkey_plan 的去重口径）
+        for (a, b) in [
+            ("Ctrl+Return", "ctrl+enter"),
+            ("Control+H", "Ctrl+H"),
+            ("Shift+Alt+F1", "Alt+Shift+F1"),
+            ("Ctrl+H", "Ctrl+Shift+H"),
+            ("Alt+num1", "Alt+1"),
+        ] {
+            let same_id = matches!(
+                (parse_accelerator(a), parse_accelerator(b)),
+                (Some(x), Some(y)) if x.id() == y.id()
+            );
+            assert_eq!(hm_core::hotkey::same_accel(a, b), same_id, "{a} / {b}");
+        }
     }
 
     /// AR-04 回归：悬浮层 + 1 个独立面板时，一次热键每扇悬浮窗**只收一份**。

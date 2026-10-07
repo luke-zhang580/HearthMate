@@ -30,7 +30,13 @@ import { arenaHighWinsThreshold, arenaRunFormat, type ArenaFormat } from '../sha
 import { cardArtCacheKey, cardArtUpstreamUrls, normalizeCardArt } from '../shared/cardArt.js';
 import { manaCurveBucket } from '../shared/curve.js';
 import { hsPathShapeValid } from '../shared/settingsMeta.js';
-import { SPECIAL_COUNTER_IDS, type CounterVis, type SpecialCounterId } from '../shared/counters.js';
+import {
+  SPECIAL_COUNTER_IDS,
+  SPECIAL_COUNTER_TONE,
+  counterSideAvailable,
+  type CounterVis,
+  type SpecialCounterId,
+} from '../shared/counters.js';
 import {
   NORMAL_MODULE_OFF,
   UI_MODE_SHOW_KEYS,
@@ -79,6 +85,8 @@ interface Vectors {
   uiModeShowPatch: [UiMode, [string, boolean][]][];
   /** w2-host-status（WASM 批 2）：Rust `ui_mode_counter_modes(档位, () => 当前值)` 抽样 [档位, 当前值, [id, mine, opp][]] */
   uiModeCounterModes: [UiMode, CounterVis, [string, CounterVis, CounterVis][]][];
+  /** w3-host-counters（WASM 批 3）：Rust `hm_contract::counters_ui` 的 [id, 小节, 对手侧可设置]，按 SPECIAL_COUNTER_IDS 序 */
+  counterSections: [string, string, boolean][];
   /** r7-wasm0a：Rust `SPECIAL_COUNTER_IDS` 逐项的 serde 名（设置 counterModes 的键序） */
   specialCounterIds: string[];
   /** r7-wasm0a：Rust `AppSettings::default()` 里的 `show*` 模块开关 [键, 出厂值]，按字段序 */
@@ -264,6 +272,23 @@ test('w2-host-status：set-ui-mode 的宿主补丁口径 = uiModeShowPatch / uiM
       );
     }
   }
+});
+
+test('w3-host-counters：设置页计数器表的小节归属 / 对手侧可得 = SPECIAL_COUNTER_TONE / counterSideAvailable（M-08 ①）', () => {
+  assert.equal(V.counterSections.length, SPECIAL_COUNTER_IDS.length, '57 项逐一给出');
+  V.counterSections.forEach(([id, section, oppAvailable], i) => {
+    assert.equal(id, SPECIAL_COUNTER_IDS[i], `第 ${i} 行的 id 与 SPECIAL_COUNTER_IDS 顺序不同`);
+    assert.equal(
+      section,
+      SPECIAL_COUNTER_TONE[id as SpecialCounterId],
+      `counter_section(${id}) 与 SPECIAL_COUNTER_TONE 不同`,
+    );
+    assert.equal(
+      oppAvailable,
+      counterSideAvailable(id as SpecialCounterId, 'opp'),
+      `counter_side_available(${id}, opp) 与 counterSideAvailable 不同`,
+    );
+  });
 });
 
 test('D-1：手写 TS 不重复声明契约类型，src/shared/types.ts 已删（原 hm-app ts_contract 读 types.d.ts）', () => {

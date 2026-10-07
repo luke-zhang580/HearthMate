@@ -10,6 +10,10 @@
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
 use hm_core::ipc::{AppStateSnapshot, IpcApplied, IpcReply, IpcResult, SetUiModeReply};
+use hm_core::prev_settings::{
+    restore_patch, RestorePrevSettingsReply, RestorePrevSettingsRequest, SettingsSnapshotKind,
+    PREV_SETTINGS_SNAPSHOT_KEY,
+};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager, State, Window};
 
@@ -317,6 +321,132 @@ pub(crate) fn write_ui_mode<'a>(
     }
 }
 
+/// 通道 `restore-prev-settings`（WASM 批 3，M-08 ③）：皮肤画廊「恢复上一个」（`skin`）/ 系统组「恢复上次设置」（`mode`）的
+/// 宿主原子写。
+///
+/// 此前渲染层读帧里的 `prevSettingsSnapshot`、自己拼「这一类快照键写回 + 槽位只清这一类」的补丁再 `set-setting`
+/// （TS `appSettings.ts` 的 `restorePrev`）；现在渲染层只说恢复哪一类，宿主在设置串行闸下读落盘槽位、按
+/// `hm_core::prev_settings::restore_patch` 拼补丁、净化、按到达序写、跑副作用（`write_restore_prev`）。与 `set-setting`
+/// 同一把串行闸、同一个到达序（invoke 包装层领号，指纹参数 `payload`）：恢复与同键的 `set-setting` / `set-ui-mode`
+/// 交错时以后到达的为准，不会读到旧槽位又把刚写下的新快照冲掉。回包 `{ ok: true, restored, applyErrors? }`
+/// （`restored: false` = 这一类没有可恢复的键，或整份补丁已被更晚到达的写覆盖——渲染层不提示）；入参不对 `invalid`、
+/// 没写成 `write`（槽位保持原样，可以再点一次）、越权 `forbidden`。
+#[tauri::command]
+pub async fn restore_prev_settings(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<IpcReply<RestorePrevSettingsReply>, ()> {
+    crate::ipc::blocking(app, move |app| {
+        restore_prev_settings_blocking(app.clone(), window, app.state::<AppContext>(), payload)
+    })
+    .await
+}
+
+fn restore_prev_settings_blocking(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+    payload: Option<Value>,
+) -> IpcReply<RestorePrevSettingsReply> {
+    // A2-09：先认领到达序（被 ACL 拒掉的 / 入参非法的也认领，免得号一直挂在待认领表里）
+    let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
+        RESTORE_PREV_SETTINGS_COMMAND,
+        window.label(),
+        payload.as_ref(),
+    ));
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "restore-prev-settings") {
+        return IpcReply::Failed(denied);
+    }
+    let Some(req) = parse_restore_prev_settings(payload.as_ref()) else {
+        return IpcReply::failed("invalid");
+    };
+    // AR-01：取串行闸 → 读落盘槽位拼补丁 → 按到达序写，守卫持到副作用跑完（见 `write_restore_prev`）
+    let RestorePrevWrite {
+        serial: _serial,
+        prev_hotkey,
+        patch,
+        saved,
+    } = write_restore_prev(&ctx, req.kind, seq);
+    let not_restored = IpcReply::Data(RestorePrevSettingsReply {
+        ok: true,
+        restored: false,
+        apply_errors: None,
+    });
+    match saved {
+        Some(Ok(true)) => {}
+        // 这一类没有可恢复的键（TS `if (!keys.length) return`），或整份补丁已被更晚到达的写覆盖：不跑副作用
+        None | Some(Ok(false)) => return not_restored,
+        Some(Err(e)) => {
+            tracing::warn!("[settings] restore-prev-settings 保存失败：{e}");
+            return IpcReply::failed("write");
+        }
+    }
+    let errors = run_side_effects(&app, &ctx, &side_effects_for(&patch, &prev_hotkey));
+    IpcReply::Data(RestorePrevSettingsReply {
+        ok: true,
+        restored: true,
+        apply_errors: (!errors.is_empty()).then_some(errors),
+    })
+}
+
+/// `restore-prev-settings` 的入参（通道入参 `payload`）；形状不对回 `None`（命令体回 `invalid`）。
+fn parse_restore_prev_settings(payload: Option<&Value>) -> Option<RestorePrevSettingsRequest> {
+    serde_json::from_value(payload?.clone()).ok()
+}
+
+/// [`write_restore_prev`] 的结论（同 [`UiModeWrite`] 口径）。
+#[derive(Debug)]
+pub(crate) struct RestorePrevWrite<'a> {
+    /// 设置类命令的串行闸守卫：调用方**持到副作用跑完**
+    pub serial: crate::lock_order::Ranked<std::sync::MutexGuard<'a, ()>>,
+    /// 写之前的 `hotkeyToggleOverlay`（副作用据此判「热键变了没有」）
+    pub prev_hotkey: String,
+    /// 净化后、按到达序剔除过期键之后真正写下的补丁（副作用按它算）；没有可恢复的键时为空
+    pub patch: Map<String, Value>,
+    /// 写入结论：`None` = 这一类没有可恢复的键、没写；`Some(Ok(false))` = 整个补丁都已被更晚到达的写覆盖
+    pub saved: Option<Result<bool, SettingsError>>,
+}
+
+/// `restore-prev-settings` 的「取串行闸 → 读落盘槽位拼补丁 → 净化 → 按到达序写」段（AR-01 / A2-09）。
+///
+/// 「现行设置键」= 设置 schema 登记的键（TS `key in s`）；快照里已不合法的旧值由净化丢掉（与 TS 经 `set-setting` 同）。
+/// 抽出来是为了让单测直接驱动它（命令体绑死 `AppHandle<Wry>`）。
+pub(crate) fn write_restore_prev(
+    ctx: &AppContext,
+    kind: SettingsSnapshotKind,
+    seq: u64,
+) -> RestorePrevWrite<'_> {
+    let serial = ctx.settings_serial();
+    let (plan, prev_hotkey) = ctx.with(|c| {
+        let slot = c
+            .settings
+            .get(PREV_SETTINGS_SNAPSHOT_KEY)
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        (
+            restore_patch(slot, kind, |key| settings::setting_kind(key).is_some()),
+            c.settings.text("hotkeyToggleOverlay").to_string(),
+        )
+    });
+    let Some(plan) = plan else {
+        return RestorePrevWrite {
+            serial,
+            prev_hotkey,
+            patch: Map::new(),
+            saved: None,
+        };
+    };
+    let mut patch = settings::sanitize_settings_patch(&Value::Object(plan));
+    let saved = Some(ctx.write_settings_ordered(&mut patch, seq, false));
+    RestorePrevWrite {
+        serial,
+        prev_hotkey,
+        patch,
+        saved,
+    }
+}
+
 /// 设置写入失败（入参非法 `invalid` / 没写成 `write`）：与 `{ ok: false, error }` 同形（`applyErrors` 缺省）。
 fn applied_failure(code: &str) -> IpcApplied {
     applied_from(IpcResult::failure(code))
@@ -384,6 +514,8 @@ pub const SKIN_PRESET_SELECT_COMMAND: &str = "skin_preset_select";
 pub const SKIN_PRESET_DELETE_COMMAND: &str = "skin_preset_delete";
 /// `set-ui-mode` 的命令名（WASM 批 2，M-02）。
 pub const SET_UI_MODE_COMMAND: &str = "set_ui_mode";
+/// `restore-prev-settings` 的命令名（WASM 批 3，M-08 ③）。
+pub const RESTORE_PREV_SETTINGS_COMMAND: &str = "restore_prev_settings";
 
 /// 在 invoke 包装层领到达序的设置类命令（A2-09 / IR-D-17）→ 指纹取的那一个参数名
 /// （内层 `None` = 无参数，指纹只含命令与窗口）；别的命令 `None`。
@@ -401,6 +533,8 @@ fn settings_invoke_arg(command: &str) -> Option<Option<&'static str>> {
         SKIN_REMOVE_IMAGE_COMMAND => Some(None),
         // WASM 批 2（M-02）：与同键 `set-setting`（模块开关 / 计数器表）竞速，按 invoke 到达序领号
         SET_UI_MODE_COMMAND => Some(Some("payload")),
+        // WASM 批 3（M-08 ③）：恢复快照与同键 `set-setting` / `set-ui-mode`（快照槽位、皮肤 / 模式键）竞速
+        RESTORE_PREV_SETTINGS_COMMAND => Some(Some("payload")),
         _ => None,
     }
 }
@@ -1334,5 +1468,166 @@ mod set_ui_mode_tests {
         assert!(matches!(w.saved, Ok(false)), "{:?}", w.saved);
         drop(w);
         assert_eq!(read("uiMode"), Some(json!("normal")));
+    }
+}
+
+/// `restore-prev-settings`（WASM 批 3，M-08 ③）：按到达序领号与写入的接线守卫、宿主原子写的端到端（真 `AppContext`）。
+/// 平移 rendererSettingsSnapshot（IR-E-02：两个恢复入口各读各的）、r7UiBMainDom（IR2-G-25：恢复一类不清另一类）、
+/// mainR7aDom（「恢复上次设置」退回切换前的整组值，模块开关与计数器表一并退回）。
+#[cfg(test)]
+mod restore_prev_settings_tests {
+    use super::{
+        settings_invoke_arg, write_restore_prev, write_ui_mode, RESTORE_PREV_SETTINGS_COMMAND,
+    };
+    use hm_core::ipc::{SetUiModeRequest, UiModeSource};
+    use hm_core::prev_settings::{SettingsSnapshotKind, PREV_SETTINGS_SNAPSHOT_MAX_BYTES};
+    use hm_core::types::UiMode;
+    use serde_json::{json, Value};
+
+    fn body_of<'s>(src: &'s str, head: &str) -> &'s str {
+        src.split(head)
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("函数体")
+    }
+
+    /// 与 `set-setting` / `set-ui-mode` 同口径（A2-09）：invoke 包装层按 `payload` 领号，命令体先认领（被 ACL 拒掉的也认领）、
+    /// 再在设置串行闸下读落盘槽位、按到达序写；只有主窗有两个恢复入口。快照上限：宿主净化与契约常量同值。
+    #[test]
+    fn restore_prev_settings_is_sequenced_by_invoke_arrival_under_the_serial_gate() {
+        assert_eq!(
+            settings_invoke_arg(RESTORE_PREV_SETTINGS_COMMAND),
+            Some(Some("payload"))
+        );
+        let policy = crate::ipc::IPC_CHANNEL_POLICY
+            .iter()
+            .find(|p| p.command() == RESTORE_PREV_SETTINGS_COMMAND)
+            .expect("restore-prev-settings 已登记");
+        assert_eq!(policy.args, &["payload"]);
+        assert_eq!(policy.roles, crate::ipc::MAIN_ONLY);
+        let src = include_str!("core.rs");
+        let body = body_of(src, "fn restore_prev_settings_blocking(");
+        let claim = body.find("settings_order().claim(").expect("认领到达序");
+        let acl = body.find("crate::ipc::deny_reply(").expect("ACL 自查");
+        assert!(claim < acl, "被拒的调用也要认领");
+        assert!(
+            body.contains("RESTORE_PREV_SETTINGS_COMMAND"),
+            "指纹要用本命令名"
+        );
+        assert!(body.contains("write_restore_prev("));
+        let helper = body_of(src, "pub(crate) fn write_restore_prev(");
+        let gate = helper.find("ctx.settings_serial()").expect("取设置串行闸");
+        let read = helper.find("restore_patch(").expect("闸内读落盘槽位拼补丁");
+        assert!(gate < read, "先取闸再读");
+        assert!(helper.contains("sanitize_settings_patch("), "补丁照常净化");
+        assert!(helper.contains("write_settings_ordered("), "按到达序写");
+        assert!(!helper.contains(".settings.set("), "不得绕过到达序直接写");
+        assert_eq!(
+            crate::settings::setting_json_max_bytes("prevSettingsSnapshot"),
+            PREV_SETTINGS_SNAPSHOT_MAX_BYTES,
+            "设置页拼快照的上限必须与宿主净化同值（IR-G1c-09）"
+        );
+    }
+
+    /// 端到端：没有快照时不写；设置页切专家留下 `mode` 快照、再放一份 `skin` 快照 → 恢复 `mode` 退回普通口径
+    /// （uiMode / 模块开关 / 计数器表）且只清 `mode`；恢复 `skin` 写回皮肤键、槽位清空；再点一次无事可做；
+    /// 过期的号整份被剔除。
+    #[test]
+    fn write_restore_prev_restores_one_kind_and_keeps_the_other() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let read = |key: &str| ctx.with(|c| c.settings.get(key).cloned());
+        let slot = || -> Value {
+            serde_json::from_str(
+                read("prevSettingsSnapshot")
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .as_deref()
+                    .unwrap_or("{}"),
+            )
+            .expect("快照是 JSON")
+        };
+        let w = write_restore_prev(
+            &ctx,
+            SettingsSnapshotKind::Mode,
+            ctx.settings_order().fresh(),
+        );
+        assert!(w.saved.is_none() && w.patch.is_empty(), "没有快照不该写");
+        drop(w);
+        // 设置页切专家：mode 快照存切换前的普通口径
+        let expert = SetUiModeRequest {
+            mode: UiMode::Expert,
+            source: UiModeSource::Settings,
+            ..SetUiModeRequest::default()
+        };
+        let w = write_ui_mode(&ctx, &expert, ctx.settings_order().fresh());
+        assert!(matches!(w.saved, Ok(true)), "{:?}", w.saved);
+        drop(w);
+        assert_eq!(read("showEffects"), Some(json!(true)));
+        let mut both = slot();
+        both["skin"] = json!({ "skinAccent": "#112233" });
+        ctx.write_settings(
+            json!({ "prevSettingsSnapshot": both.to_string(), "skinAccent": "#000000" })
+                .as_object()
+                .expect("对象"),
+        )
+        .expect("写");
+        // 恢复上次设置（mode）：整组退回，skin 那一类留着
+        let w = write_restore_prev(
+            &ctx,
+            SettingsSnapshotKind::Mode,
+            ctx.settings_order().fresh(),
+        );
+        assert!(matches!(w.saved, Some(Ok(true))), "{:?}", w.saved);
+        assert!(w.patch.contains_key("counterModes"));
+        drop(w);
+        assert_eq!(read("uiMode"), Some(json!("normal")));
+        assert_eq!(read("showEffects"), Some(json!(false)), "模块开关一并退回");
+        assert_eq!(
+            read("counterModes").map(|m| m["fatigue"].clone()),
+            Some(json!({ "mine": "auto", "opp": "auto" })),
+            "计数器表一并退回"
+        );
+        assert_eq!(
+            read("skinAccent"),
+            Some(json!("#000000")),
+            "模式恢复不碰皮肤键"
+        );
+        let rest = slot();
+        assert_eq!(rest.get("mode"), None, "恢复后模式那一类应清掉");
+        assert_eq!(
+            rest["skin"]["skinAccent"],
+            json!("#112233"),
+            "皮肤快照被一并清掉"
+        );
+        // 恢复上一个（skin）：写回皮肤键，槽位两类都空 → `{}`
+        let w = write_restore_prev(
+            &ctx,
+            SettingsSnapshotKind::Skin,
+            ctx.settings_order().fresh(),
+        );
+        assert!(matches!(w.saved, Some(Ok(true))), "{:?}", w.saved);
+        drop(w);
+        assert_eq!(read("skinAccent"), Some(json!("#112233")));
+        assert_eq!(read("uiMode"), Some(json!("normal")), "皮肤恢复不带模式键");
+        assert_eq!(read("prevSettingsSnapshot"), Some(json!("{}")));
+        let w = write_restore_prev(
+            &ctx,
+            SettingsSnapshotKind::Skin,
+            ctx.settings_order().fresh(),
+        );
+        assert!(w.saved.is_none(), "再点一次：没有可恢复的键");
+        drop(w);
+        // 已过期的写（更早到达的号）整份被剔除：不改任何键，槽位原样
+        ctx.write_settings(
+            json!({ "prevSettingsSnapshot": r##"{"__v":2,"skin":{"skinAccent":"#445566"}}"## })
+                .as_object()
+                .expect("对象"),
+        )
+        .expect("写");
+        let w = write_restore_prev(&ctx, SettingsSnapshotKind::Skin, 0);
+        assert!(matches!(w.saved, Some(Ok(false))), "{:?}", w.saved);
+        drop(w);
+        assert_eq!(read("skinAccent"), Some(json!("#112233")));
+        assert_eq!(slot()["skin"]["skinAccent"], json!("#445566"));
     }
 }
