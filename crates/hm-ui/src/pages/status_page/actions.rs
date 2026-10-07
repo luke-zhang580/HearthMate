@@ -8,9 +8,9 @@
 
 use hm_contract::ipc::{
     DiagnosticsExportReply, IpcApplied, IpcOpenResult, IpcReply, PickHsInstallDirReply,
-    RecheckLogConfigReply, SetUiModeReply, SetUiModeRequest, UiModeSource,
+    RecheckLogConfigReply, SetUiModeReply, SetUiModeRequest,
 };
-use hm_contract::types::{StatusActionKind, StatusActionVM, StatusPageRowVM, StatusTone, UiMode};
+use hm_contract::types::{StatusActionKind, StatusActionVM, StatusPageRowVM, StatusTone};
 use js_sys::{Array, Promise, Reflect};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -491,7 +491,7 @@ async fn write_clipboard(text: &str) -> bool {
     }
 }
 
-/* ───────────────────────── 首启第 5 步：set-ui-mode ───────────────────────── */
+/* ───────────────────────── 切界面模式：set-ui-mode ───────────────────────── */
 
 /// `set-ui-mode` 的具名参数（`IPC_ARG_NAMES['set-ui-mode'] = ['payload']`）。
 #[derive(Serialize)]
@@ -499,18 +499,11 @@ struct UiModeArgs {
     payload: SetUiModeRequest,
 }
 
-/// 首启第 5 步选档（TS `applyUiMode`）：宿主在设置串行闸下拼补丁、按到达序写（报告 §1.5）。
-/// `preview_done` = 本会话已发出、尚未回流的「第 4 步预览完成」（TS `markedPreview`）。
-/// 计数器「待确认写入层」属设置页（批 3），状态页这里恒空。
-pub(crate) async fn set_ui_mode(tr: Tr, mode: UiMode, preview_done: bool) {
-    let args = UiModeArgs {
-        payload: SetUiModeRequest {
-            mode,
-            source: UiModeSource::Onboarding,
-            preview_done: Some(preview_done),
-            pending_counter_modes: Vec::new(),
-        },
-    };
+/// 切界面模式（首启第 5 步 TS `applyUiMode`；批 3 设置页模式开关 `writeUiMode` 也走这里）：宿主在设置串行闸下拼补丁、
+/// 按到达序写（宿主报告 §1.5）。入参由 `pages::counter_pending::ui_mode_request` 拼——计数器待确认层随请求带上
+/// （IR-E-22），首启另带本会话已发出、未回流的第 4 步落盘（TS `markedPreview`）。
+pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) {
+    let args = UiModeArgs { payload };
     let res = bridge::cmd::<UiModeArgs, IpcReply<SetUiModeReply>>("set-ui-mode", &args).await;
     match res {
         Ok(IpcReply::Data(reply)) => {
@@ -678,6 +671,36 @@ mod tests {
             json!({ "overlayEnabled": true, "overlayPreview": true })
         );
         assert_eq!(preview_patch(None), json!({ "overlayPreview": true }));
+    }
+
+    /// `set-ui-mode` 的具名参数包一层 `payload`（`IPC_ARG_NAMES['set-ui-mode'] = ['payload']`，宿主
+    /// `parse_set_ui_mode` 读的就是这一层），计数器待确认层原样在里面（IR-E-22）。
+    #[test]
+    fn ui_mode_args_wrap_the_request_in_payload() {
+        use hm_contract::ipc::{CounterModeOverride, CounterSide, UiModeSource};
+        use hm_contract::types::{CounterVis, SpecialCounterId, UiMode};
+        let args = UiModeArgs {
+            payload: SetUiModeRequest {
+                mode: UiMode::Expert,
+                source: UiModeSource::Settings,
+                preview_done: None,
+                pending_counter_modes: vec![CounterModeOverride {
+                    id: SpecialCounterId::Fatigue,
+                    side: CounterSide::Opp,
+                    vis: CounterVis::Never,
+                }],
+            },
+        };
+        assert_eq!(
+            serde_json::to_value(&args).unwrap(),
+            json!({
+                "payload": {
+                    "mode": "expert",
+                    "source": "settings",
+                    "pendingCounterModes": [{ "id": "fatigue", "side": "opp", "vis": "never" }]
+                }
+            })
+        );
     }
 
     /// TS `errorText`：reject 原文超 200 字截断加省略号；非拒绝类给桥的说明。

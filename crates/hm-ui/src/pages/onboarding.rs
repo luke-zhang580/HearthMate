@@ -10,12 +10,13 @@
 //! - 「不再显示」先就地收起再写设置。
 //!
 //! TS 的 `renderStatus` 不论当前页签每帧都跑，所以记忆与计时器由常驻侧栏装一次（[`install_session`]），
-//! 卡片本体（[`onboard_card`]）只在状态页挂载时渲染。第 5 步选档走类型化命令 `set-ui-mode`。
+//! 卡片本体（[`onboard_card`]）只在状态页挂载时渲染。第 5 步选档走类型化命令 `set-ui-mode`（计数器待确认层随请求带上，
+//! 与设置页同一份 `pages::counter_pending`）。
 
 use std::cell::Cell;
 use std::time::Duration;
 
-use hm_contract::ipc::IpcApplied;
+use hm_contract::ipc::{IpcApplied, UiModeSource};
 use hm_contract::types::{OnboardStepVM, OnboardingVM, StatusActionVM, UiMode};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -23,7 +24,7 @@ use serde_json::{json, Value};
 use wasm_bindgen::JsCast;
 
 use super::status_page::{action_button, set_ui_mode, write_setting, Env};
-use super::{attr_selector, icon};
+use super::{attr_selector, counter_pending, icon};
 use crate::app::AppCtx;
 use crate::bridge;
 use crate::i18n::Tr;
@@ -340,16 +341,26 @@ fn mode_level(mode: UiMode) -> &'static str {
     }
 }
 
-/// 选档（TS `applyUiMode`）：引导档位分段的点击 / 方向键都走这里；在途时该项转圈。
+/// 选档（TS `applyUiMode`）：引导档位分段的点击 / 方向键都走这里；在途时该项转圈。计数器待确认层随请求带上
+/// （与设置页同一份，IR-E-22），另带本会话已发出、未回流的第 4 步落盘。
 fn select_mode(env: Env, mode: UiMode, pending: RwSignal<Option<UiMode>>) {
-    if env.ctx.state.with_untracked(Option::is_none) || pending.get_untracked().is_some() {
+    let Some(state) = env.ctx.state.get_untracked() else {
+        return;
+    };
+    if pending.get_untracked().is_some() {
         return;
     }
     pending.set(Some(mode));
     let marked = session().marked.get_untracked();
+    let req = counter_pending::ui_mode_request(
+        mode,
+        UiModeSource::Onboarding,
+        Some(marked),
+        Some(&state.settings.counter_modes),
+    );
     let tr = env.ctx.tr;
     spawn_local(async move {
-        set_ui_mode(tr, mode, marked).await;
+        set_ui_mode(tr, req).await;
         pending.set(None);
     });
 }
