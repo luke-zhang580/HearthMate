@@ -71,27 +71,29 @@ pub fn outside_rect(rect: (f64, f64, f64, f64), x: f64, y: f64) -> bool {
     x < left || x > left + w || y < top || y > top + h
 }
 
-/// 触发元素的稳定身份（TS `focusKeyOf`：`dataset.focusReturn || dataset.focusKey || null`，空串算没有）。
-fn focus_key_of(focus_return: Option<String>, focus_key: Option<String>) -> Option<String> {
+/// `dataset.focusReturn || dataset.focusKey || null`（空串算没有；`data-focus-return` 优先：菜单项收起后回到「更多」）。
+fn pick_focus_key(focus_return: Option<String>, focus_key: Option<String>) -> Option<String> {
     focus_return
         .filter(|k| !k.is_empty())
         .or_else(|| focus_key.filter(|k| !k.is_empty()))
 }
 
-/// 触发元素自己或最近祖先上的焦点键。
-fn opener_key(el: &web_sys::Element) -> Option<String> {
+/// 元素的稳定焦点身份（TS `shared/dom.ts` 的 `focusKeyOf`：自己或最近祖先的 `data-focus-return` /
+/// `data-focus-key`）。整块重建前记下、重建后按它找回；确认框、卡组库列表、组卡器列表共用这一份。
+pub(crate) fn focus_key_of(el: &web_sys::Element) -> Option<String> {
     let owner = el
         .closest("[data-focus-return], [data-focus-key]")
         .ok()
         .flatten()?;
-    focus_key_of(
+    pick_focus_key(
         owner.get_attribute("data-focus-return"),
         owner.get_attribute("data-focus-key"),
     )
 }
 
 /// `el.focus({ preventScroll: true })`（`FocusOptions` 不在 web-sys 已开特性里，经 Reflect）；返回焦点是否真的落上去。
-fn focus_quietly(el: &web_sys::Element) -> bool {
+/// 确认框、卡组库、组卡器共用这一份。
+pub(crate) fn focus_quietly(el: &web_sys::Element) -> bool {
     let opts = js_sys::Object::new();
     let _set = js_sys::Reflect::set(&opts, &JsValue::from_str("preventScroll"), &JsValue::TRUE);
     let args = js_sys::Array::new();
@@ -200,7 +202,7 @@ pub async fn confirm(spec: ConfirmSpec) -> bool {
         danger: spec.danger,
     });
     let active = document().and_then(|d| d.active_element());
-    let key = active.as_ref().and_then(opener_key);
+    let key = active.as_ref().and_then(focus_key_of);
     let opener = active.and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok());
     RETURN_FOCUS.with_borrow_mut(|slot| *slot = opener);
     RETURN_KEY.with_borrow_mut(|slot| *slot = key);
@@ -318,15 +320,22 @@ mod tests {
         assert!(outside_rect(rect, 310.0, 251.0));
     }
 
-    /// TS `focusKeyOf`：`data-focus-return` 优先，其次 `data-focus-key`，空串算没有。
+    /// TS `focusKeyOf`：`data-focus-return` 优先，其次 `data-focus-key`，空串算没有（原卡组库 model 的同名用例并入这里）。
     #[test]
     fn focus_key_prefers_focus_return() {
         let s = |v: &str| Some(v.to_owned());
-        assert_eq!(focus_key_of(s("more:7"), s("row:7")), s("more:7"));
-        assert_eq!(focus_key_of(None, s("row:7")), s("row:7"));
-        assert_eq!(focus_key_of(s(""), s("row:7")), s("row:7"), "空串算没有");
-        assert_eq!(focus_key_of(s(""), s("")), None);
-        assert_eq!(focus_key_of(None, None), None);
+        assert_eq!(
+            pick_focus_key(s("decklib:more:d1"), s("x")),
+            s("decklib:more:d1")
+        );
+        assert_eq!(pick_focus_key(None, s("row:7")), s("row:7"));
+        assert_eq!(
+            pick_focus_key(s(""), s("decklib:use:d1")),
+            s("decklib:use:d1"),
+            "空串算没有"
+        );
+        assert_eq!(pick_focus_key(s(""), s("")), None);
+        assert_eq!(pick_focus_key(None, None), None);
     }
 
     #[test]

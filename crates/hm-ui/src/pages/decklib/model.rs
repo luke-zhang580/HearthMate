@@ -684,17 +684,6 @@ pub(super) fn sticky_offset_px(position: Option<&str>, head_h: &str, gap: &str) 
     or(head_h, 56.0) + or(gap, 16.0)
 }
 
-/// 焦点身份（TS `focusKeyOf`）：`data-focus-return` 优先（菜单项收起后回到「更多」），其次 `data-focus-key`；
-/// 空串按缺省。
-pub(super) fn focus_key_of(
-    focus_return: Option<String>,
-    focus_key: Option<String>,
-) -> Option<String> {
-    focus_return
-        .filter(|k| !k.is_empty())
-        .or_else(|| focus_key.filter(|k| !k.is_empty()))
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -1184,19 +1173,5 @@ mod tests {
         assert_eq!(sticky_offset_px(Some("sticky"), "60px", " 8px"), 68.0);
         assert_eq!(sticky_offset_px(Some("sticky"), "0", "0"), 72.0, "0 按缺省");
         assert_eq!(sticky_offset_px(None, "", ""), 72.0, "取不到页头");
-    }
-
-    #[test]
-    fn focus_key_prefers_return_key() {
-        let s = |v: &str| Some(v.to_owned());
-        assert_eq!(
-            focus_key_of(s("decklib:more:d1"), s("x")),
-            s("decklib:more:d1")
-        );
-        assert_eq!(
-            focus_key_of(s(""), s("decklib:use:d1")),
-            s("decklib:use:d1")
-        );
-        assert_eq!(focus_key_of(None, None), None);
     }
 }

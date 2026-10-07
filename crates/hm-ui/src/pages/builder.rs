@@ -45,7 +45,7 @@ use self::model::{
 use super::{attr_selector, curve_chart, icon, scroll_to_later, t_enum};
 use crate::app::{use_app, AppCtx, Tab};
 use crate::bridge;
-use crate::feedback::{toast, ToastKind};
+use crate::feedback::{focus_key_of, focus_quietly, toast, ToastKind};
 use crate::i18n::{I18n, Tr};
 
 /* ───────────────────────── 刷新信号与底账 ───────────────────────── */
@@ -585,16 +585,7 @@ fn capture_list_focus() -> Option<Option<String>> {
     if list.is_same_node(Some(active_node)) || !list.contains(Some(active_node)) {
         return None;
     }
-    let owner = active
-        .closest("[data-focus-return], [data-focus-key]")
-        .ok()
-        .flatten();
-    let key = owner.and_then(|o| {
-        o.get_attribute("data-focus-return")
-            .filter(|k| !k.is_empty())
-            .or_else(|| o.get_attribute("data-focus-key").filter(|k| !k.is_empty()))
-    });
-    Some(key)
+    Some(focus_key_of(&active))
 }
 
 /// 重建落到 DOM 之后（下一帧）找回焦点：同键 → 剩下的第一个「−」→ 搜卡框 → 容器本身（不掉回 `<body>`）。
@@ -611,7 +602,7 @@ fn restore_list_focus_later(key: Option<String>) {
                 .query_selector(&attr_selector("data-focus-key", key))
                 .ok()
                 .flatten();
-            if same.is_some_and(|el| focus_quietly(&doc, &el)) {
+            if same.is_some_and(|el| focus_quietly(&el)) {
                 return;
             }
         }
@@ -620,32 +611,14 @@ fn restore_list_focus_later(key: Option<String>) {
             .ok()
             .flatten()
             .or_else(|| doc.get_element_by_id("builder-search"));
-        if fallback.is_some_and(|el| focus_quietly(&doc, &el)) {
+        if fallback.is_some_and(|el| focus_quietly(&el)) {
             return;
         }
         if !list.has_attribute("tabindex") {
             let _ = list.set_attribute("tabindex", "-1");
         }
-        focus_quietly(&doc, &list);
+        focus_quietly(&list);
     });
-}
-
-/// `el.focus({ preventScroll: true })`（`FocusOptions` 不在 web-sys 已开特性里，经 Reflect）；返回焦点是否真的落上去。
-fn focus_quietly(doc: &web_sys::Document, el: &web_sys::Element) -> bool {
-    let opts = Object::new();
-    let _ = Reflect::set(
-        &opts,
-        &JsValue::from_str("preventScroll"),
-        &JsValue::from_bool(true),
-    );
-    let opts: JsValue = opts.into();
-    let args = Array::new();
-    args.push(&opts);
-    let _ = bridge::call_js_method(el.as_ref(), "focus", &args);
-    doc.active_element().is_some_and(|active| {
-        let node: &web_sys::Node = active.as_ref();
-        el.is_same_node(Some(node))
-    })
 }
 
 /* ───────────────────────── 视图 ───────────────────────── */
