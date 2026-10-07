@@ -59,6 +59,14 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'OnboardingVM.previewStepValue': 'WASM 页面读（TS 不读）',
   'SetUiModeRequest.previewDone': 'WASM 页面读（TS 不读）',
   'SetUiModeReply.snapshotSkipped': 'WASM 页面读（TS 不读）',
+  // ── WASM 批 3（w3-host-schema，M-08）：hm-ui 设置页读宿主元数据 get-settings-ui-schema；TS 渲染层照旧读 settingsMeta.SETTING_ROWS ──
+  'SettingControl.thumbId': 'WASM 页面读（TS 不读）',
+  'SettingControl.levels': 'WASM 页面读（TS 不读）',
+  'SettingRowSchema.normalLabelKey': 'WASM 页面读（TS 不读）',
+  'SettingRowSchema.normalWhen': 'WASM 页面读（TS 不读）',
+  'SettingDepRule.equals': 'WASM 页面读（TS 不读）',
+  'SettingsUiSchema.depRules': 'WASM 页面读（TS 不读）',
+  'SettingsUiSchema.normalOrder': 'WASM 页面读（TS 不读）',
   // ── 待接：界面少一条应有的提示（IR2-D-14 点名，归 UI / 悬浮层包） ──
   'MetaStatEntry.mullWrN': '待接：界面缺提示', // 调度留牌胜率不给样本量
   'MetaStatEntry.mullWrReliable': '待接：界面缺提示', // 调度留牌胜率不标「样本少」

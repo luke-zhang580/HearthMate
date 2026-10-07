@@ -1329,6 +1329,10 @@ export const CONTRACT_VECTORS = {
       [
         "payload"
       ]
+    ],
+    [
+      "get-settings-ui-schema",
+      []
     ]
   ],
   "contractTypeNames": [
@@ -1571,6 +1575,24 @@ export const CONTRACT_VECTORS = {
     "SessionRecapVM",
     "SetUiModeReply",
     "SetUiModeRequest",
+    "SettingAside",
+    "SettingButton",
+    "SettingButtonVariant",
+    "SettingColorDot",
+    "SettingControl",
+    "SettingDepRule",
+    "SettingDetailLevel",
+    "SettingExpertActiveEntry",
+    "SettingGroup",
+    "SettingGroupSchema",
+    "SettingLangOption",
+    "SettingNormalWhen",
+    "SettingNoteTone",
+    "SettingOption",
+    "SettingRowMode",
+    "SettingRowSchema",
+    "SettingRowTag",
+    "SettingsUiSchema",
     "SideboardGroupVM",
     "SkinBase",
     "SkinBgFit",

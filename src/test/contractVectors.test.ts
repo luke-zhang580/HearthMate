@@ -29,7 +29,8 @@ import { cardIdLookupKeys, isTheCoin, stripSetPrefix } from '../shared/cardId.js
 import { arenaHighWinsThreshold, arenaRunFormat, type ArenaFormat } from '../shared/arena.js';
 import { cardArtCacheKey, cardArtUpstreamUrls, normalizeCardArt } from '../shared/cardArt.js';
 import { manaCurveBucket } from '../shared/curve.js';
-import { hsPathShapeValid } from '../shared/settingsMeta.js';
+import { hsPathShapeValid, SETTING_ROWS } from '../shared/settingsMeta.js';
+import type { SettingAside, SettingControl, SettingRowSchema } from '../shared/contract/index.js';
 import { SPECIAL_COUNTER_IDS, type CounterVis, type SpecialCounterId } from '../shared/counters.js';
 import {
   NORMAL_MODULE_OFF,
@@ -79,6 +80,8 @@ interface Vectors {
   uiModeShowPatch: [UiMode, [string, boolean][]][];
   /** w2-host-status（WASM 批 2）：Rust `ui_mode_counter_modes(档位, () => 当前值)` 抽样 [档位, 当前值, [id, mine, opp][]] */
   uiModeCounterModes: [UiMode, CounterVis, [string, CounterVis, CounterVis][]][];
+  /** w3-host-schema（WASM 批 3，M-08）：Rust `hm_app::settings::ui_schema::settings_ui_schema().rows`（76 行，契约形状） */
+  settingsUiRows: SettingRowSchema[];
   /** r7-wasm0a：Rust `SPECIAL_COUNTER_IDS` 逐项的 serde 名（设置 counterModes 的键序） */
   specialCounterIds: string[];
   /** r7-wasm0a：Rust `AppSettings::default()` 里的 `show*` 模块开关 [键, 出厂值]，按字段序 */
@@ -291,4 +294,126 @@ test('D-1：手写 TS 不重复声明契约类型，src/shared/types.ts 已删�
     }
   }
   assert.ok(scanned > 0, 'types.d.ts 里一条 interface / type 都没扫到，扫描不作数');
+});
+
+/* ───────────── w3-host-schema（WASM 批 3，M-08）：设置页宿主元数据 ↔ settingsMeta.SETTING_ROWS ───────────── */
+
+/** 宿主 `SettingControl` → TS `settingsMeta.SettingControl` 的形状（只投影 TS 有的那几种）。 */
+function tsControlOf(c: SettingControl): unknown {
+  switch (c.kind) {
+    case 'range':
+      return { kind: c.kind, min: c.min, max: c.max, step: c.step };
+    case 'number':
+      // TS 把默认值写成字符串（落到 data-setting-default 属性上）
+      return {
+        kind: c.kind,
+        min: c.min,
+        max: c.max,
+        step: c.step,
+        defaultValue: String(c.defaultValue),
+      };
+    case 'select':
+    case 'seg':
+      return {
+        kind: c.kind,
+        options: c.options.map((o) => ({ value: o.value, labelKey: o.labelKey })),
+      };
+    case 'text':
+      return {
+        kind: c.kind,
+        placeholder: c.placeholder,
+        autocompleteOff: c.autocompleteOff || undefined,
+        browse: c.browse && { id: c.browse.id, labelKey: c.browse.labelKey },
+      };
+    case 'lang':
+      return { kind: c.kind, options: c.options.map((o) => ({ value: o.value, label: o.label })) };
+    case 'color':
+      return {
+        kind: c.kind,
+        resetId: c.resetId,
+        resetColor: c.resetColor,
+        resetAriaKey: c.resetAriaKey,
+        hexId: c.hexId,
+        dots: c.dots.length
+          ? c.dots.map((d) => ({ color: d.color, ariaKey: d.ariaKey }))
+          : undefined,
+      };
+    case 'secret':
+      return {
+        kind: c.kind,
+        eyeId: c.eyeId,
+        eyeAriaKey: c.eyeAriaKey,
+        autocompleteOff: c.autocompleteOff || undefined,
+      };
+    case 'hotkey':
+      return {
+        kind: c.kind,
+        clearId: c.clearId,
+        clearLabelKey: c.clearLabelKey,
+        placeholderKey: c.placeholderKey,
+      };
+    default:
+      // switch / image 与宿主独有的形态（uiMode / actions / detailLevel / expertActive）只剩 kind
+      return { kind: c.kind };
+  }
+}
+
+function tsAsideOf(a: SettingAside): unknown {
+  return a.kind === 'note'
+    ? { kind: a.kind, tone: a.tone, labelKey: a.labelKey }
+    : { kind: a.kind, labelKey: a.labelKey };
+}
+
+/** 宿主行 → TS `SettingRowMeta` 的形状：竖排与依赖拼回 rowClass，语言行不挂键，空数组 / 缺省字段不写出。 */
+function tsRowOf(r: SettingRowSchema): unknown {
+  const rowClass = [r.col ? 'col' : '', ...(r.deps.length ? ['dep', ...r.deps] : [])]
+    .filter(Boolean)
+    .join(' ');
+  return JSON.parse(
+    JSON.stringify({
+      key: r.control.kind === 'lang' ? undefined : r.key,
+      id: r.id,
+      group: r.group,
+      labelKey: r.labelKey,
+      labelId: r.labelId,
+      hintKey: r.hintKey,
+      hintId: r.hintId,
+      hintClass: r.hintClass,
+      hintTipKey: r.hintTipKey,
+      rowClass: rowClass || undefined,
+      tag: r.tag,
+      newIn: r.newIn,
+      badgeKey: r.badgeKey,
+      keywordsKey: r.keywordsKey,
+      control: tsControlOf(r.control),
+      before: r.before.length ? r.before.map(tsAsideOf) : undefined,
+      after: r.after.length ? r.after.map(tsAsideOf) : undefined,
+    }),
+  ) as unknown;
+}
+
+test('w3-host-schema：宿主 ui_schema 的行表与 settingsMeta.SETTING_ROWS 逐行同形（批 3 切换前两份并存，改一边忘一边就红）', () => {
+  const rows = V.settingsUiRows;
+  assert.ok(
+    Array.isArray(rows),
+    'vectors.ts 缺 settingsUiRows：改了宿主行表后执行 HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract',
+  );
+  // 宿主多出的 4 行：index.html 手写的模式开关 / 备份两行，与 appSettings 现场建的两条普通模式专属行
+  const hostOnly = ['set-detail-level', 'set-expert-active', 'set-ui-mode', 'set-data-backup-row'];
+  assert.deepEqual(
+    rows
+      .filter((r) => hostOnly.includes(r.id))
+      .map((r) => r.id)
+      .sort(),
+    [...hostOnly].sort(),
+  );
+  const ported = rows.filter((r) => !hostOnly.includes(r.id));
+  assert.equal(ported.length, SETTING_ROWS.length, '宿主行表与 SETTING_ROWS 行数不同');
+  ported.forEach((r, i) => {
+    assert.deepEqual(
+      tsRowOf(r),
+      JSON.parse(JSON.stringify(SETTING_ROWS[i])),
+      `第 ${i} 行 #${r.id} 与 SETTING_ROWS 不同形`,
+    );
+  });
 });

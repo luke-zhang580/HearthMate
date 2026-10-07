@@ -8,4 +8,5 @@ export type * from './constructed.js';
 export type * from './ipc.js';
 export type * from './records.js';
 export type * from './settings.js';
+export type * from './settingsUi.js';
 export type * from './state.js';

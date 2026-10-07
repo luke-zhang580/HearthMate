@@ -197,20 +197,24 @@ fn ids_are_unique_and_groups_are_contiguous_in_nav_order() {
             pair[1].id
         );
     }
-    for g in &schema.groups {
-        assert_eq!(
-            g.label_key,
-            format!(
-                "settings.group.{}",
-                serde_json::to_value(g.group)
-                    .expect("序列化")
-                    .as_str()
-                    .unwrap_or("")
-            ),
-            "组标题文案键"
-        );
-        assert!(g.icon.starts_with("i-"), "{:?} 的图标 {}", g.group, g.icon);
-    }
+    // 组标题文案键与导航图标（index.html `.settings-nav` 原值）
+    let nav: Vec<(&str, &str)> = schema
+        .groups
+        .iter()
+        .map(|g| (g.label_key.as_str(), g.icon.as_str()))
+        .collect();
+    assert_eq!(
+        nav,
+        vec![
+            ("settings.group.appearance", "i-palette"),
+            ("settings.group.overlay", "i-layers"),
+            ("settings.group.modules", "i-sliders"),
+            ("settings.group.counters", "i-tier"),
+            ("settings.group.system", "i-settings"),
+            ("settings.group.streamer", "i-eye"),
+            ("settings.group.data", "i-folder"),
+        ]
+    );
 }
 
 /* ─────────────────────────────── 控件与宿主口径同源 ─────────────────────────────── */

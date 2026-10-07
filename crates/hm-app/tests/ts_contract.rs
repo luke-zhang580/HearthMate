@@ -44,6 +44,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use hm_core::ipc::*;
+use hm_core::settings_ui::*;
 use hm_core::types::*;
 use ts_rs::TS;
 
@@ -454,6 +455,31 @@ fn modules() -> Vec<Module> {
                 CounterModeOverride,
                 SetUiModeRequest,
                 SetUiModeReply,
+            ],
+        },
+        // w3-host-schema（WASM 批 3，M-08）：get-settings-ui-schema 的回包（设置页宿主元数据）
+        Module {
+            file: "settingsUi.ts",
+            title: "设置页宿主元数据（M-08）：get-settings-ui-schema 的回包——行 / 控件 / 依赖规则 / 普通模式排布",
+            types: exported![
+                SettingGroup,
+                SettingGroupSchema,
+                SettingRowTag,
+                SettingRowMode,
+                SettingNormalWhen,
+                SettingNoteTone,
+                SettingButtonVariant,
+                SettingOption,
+                SettingLangOption,
+                SettingColorDot,
+                SettingButton,
+                SettingAside,
+                SettingDetailLevel,
+                SettingExpertActiveEntry,
+                SettingControl,
+                SettingRowSchema,
+                SettingDepRule,
+                SettingsUiSchema,
             ],
         },
     ]
@@ -923,6 +949,11 @@ fn render_vectors() -> String {
     // ④ 契约类型名（原本文件 hand_written_ts_does_not_redeclare_contract_types 读 types.d.ts）：
     //    全部生成的类型名（字典序）；TS 侧扫 types.d.ts，不许手写同名 interface / type
     let type_names: Vec<String> = owners(&modules()).into_keys().collect();
+    // w3-host-schema（WASM 批 3，M-08）：设置页宿主元数据的行表（`hm_app::settings::ui_schema`，76 行）。TS 侧
+    // （contractVectors.test.ts）把其中 72 行投影回 `settingsMeta.SETTING_ROWS` 的形状逐行比对——批 3 切换前两份并存
+    let settings_ui_rows =
+        serde_json::to_value(hm_app::settings::ui_schema::settings_ui_schema().rows)
+            .expect("序列化设置页行表");
     // WASM 批 2（w2-host-status）：普通 / 专家模式补丁（`hm_app::onboarding` 平移 `shared/uiMode.ts`，`set-ui-mode` 宿主拼补丁的口径）。
     // TS 侧（contractVectors.test.ts）用同一组输入跑 `uiModeShowPatch` / `uiModeCounterModes` 逐条比对
     let ui_mode_show: Vec<Value> = [UiMode::Normal, UiMode::Expert]
@@ -976,6 +1007,7 @@ fn render_vectors() -> String {
         "manaCurveBucket": curve,
         "uiModeShowPatch": ui_mode_show,
         "uiModeCounterModes": ui_mode_counters,
+        "settingsUiRows": settings_ui_rows,
         "specialCounterIds": counter_ids,
         "defaultShowSettings": show_defaults,
         "ipcArgNames": ipc_args,
