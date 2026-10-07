@@ -345,7 +345,7 @@ fn duo_view(tr: Tr, duo: Option<&DuoBlock>) -> impl IntoView {
 }
 
 /// 单人英雄表体：没有英雄时一行「暂无统计数据」（R-25：跨满 5 列）。
-fn heroes_body(tr: Tr, heroes: Option<&Vec<HeroRow>>) -> AnyView {
+fn heroes_body(tr: Tr, heroes: Option<&[HeroRow]>) -> AnyView {
     match heroes {
         Some(rows) if rows.is_empty() => view! {
             <tr>
@@ -390,7 +390,7 @@ pub(crate) fn BgStatsCard() -> impl IntoView {
     };
     let heroes_hidden = move || model.with(|m| m.as_ref().is_none_or(|m| m.heroes.is_none()));
     let heroes =
-        move || model.with(|m| heroes_body(tr, m.as_ref().and_then(|m| m.heroes.as_ref())));
+        move || model.with(|m| heroes_body(tr, m.as_ref().and_then(|m| m.heroes.as_deref())));
     view! {
         <div id="matches-bg-stats" class="card stats-card matches-bg-stats col-12" class:hidden=card_hidden>
             <h2 data-i18n="matches.bgTitle">{tr.t("matches.bgTitle")}</h2>

@@ -676,12 +676,13 @@ pub(crate) fn ArchetypeMatrixCard() -> impl IntoView {
             })
         })
     };
-    let cloud_on = move || {
+    // 热帧每帧都换整帧：按值比较，只在开关真变了时通知按钮
+    let cloud_on = Memo::new(move |_| {
         ctx.state
             .with(|s| s.as_ref().is_some_and(|s| s.settings.cloud_stats_enabled))
-    };
+    });
     let refresh_tip = move || {
-        tr.get(if cloud_on() {
+        tr.get(if cloud_on.get() {
             "matrix.refreshTip"
         } else {
             "matrix.refreshNeedsCloud"
@@ -728,7 +729,7 @@ pub(crate) fn ArchetypeMatrixCard() -> impl IntoView {
                     id="btn-archetypes-refresh"
                     class="btn ghost"
                     class:is-loading=move || env.refresh_busy.get()
-                    disabled=move || env.refresh_busy.get() || !cloud_on()
+                    disabled=move || env.refresh_busy.get() || !cloud_on.get()
                     data-tip=refresh_tip
                     title=refresh_tip
                     on:click=move |_| start_refresh(env)
