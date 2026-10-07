@@ -52,3 +52,6 @@ pub mod hotkey;
 /// 「恢复上一个 / 恢复上次设置」快照槽位（M-08 ③，WASM 批 3；IR2-G-25）：`prevSettingsSnapshot` 两类快照的读写与恢复补丁、
 /// `restore-prev-settings` 命令的契约；宿主命令 / `set-ui-mode` 与 `hm-ui` 设置页调同一份。
 pub mod prev_settings;
+
+/// 悬浮层计数徽章的契约（WASM 批 4 O-03，`AppState.counterBadges`）；宿主经 `hm_core::counters::badges` 产出。
+pub mod badges;

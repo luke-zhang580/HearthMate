@@ -3,6 +3,9 @@
 // 构筑对局：对手、奥秘、墓地、场面、计数器、持续物、发现、对局与今日会话
 
 import type { CardLiteVM, CardVM, DeckKnownCardVM, TrackedMechanic } from './cards.js';
+import type { CounterSide } from './ipc.js';
+import type { SpecialCounterId } from './settings.js';
+import type { UiText } from './state.js';
 
 export type OppCardVM = { cardId: string, name: string, cost: number, count: number, 
 /**
@@ -413,6 +416,46 @@ myKindredSchools?: Array<string>, oppKindredSchools?: Array<string>, myKindredSy
  * 时空大盗拉法姆：已打出的不同拉法姆张数（满 9 张即斩杀）
  */
 myRafaam?: number, oppRafaam?: number, myRafaamSynergy?: boolean, oppRafaamSynergy?: boolean, };
+
+export type CounterBadgeTone = "turn" | "match" | "resource" | "tribe" | "card";
+
+export type CounterBadgeVM = { 
+/**
+ * 计数器 id（`data-counter`）
+ */
+id: SpecialCounterId, 
+/**
+ * 哪一侧：`mine` 进卡组面板的 `#deck-counters`、`opp` 进对手面板的 `#opp-counters`
+ */
+side: CounterSide, 
+/**
+ * 所属小节（`tone-*` 类）
+ */
+tone: CounterBadgeTone, 
+/**
+ * 标签（`.counter-label`）：恒为 `counter.<id>`
+ */
+label: UiText, 
+/**
+ * 数值（`.counter-val`）
+ */
+text: UiText, 
+/**
+ * 悬停详情（title 与文字浮窗正文）：`标签 · 数值` 换行接 `counterTip.<id>`
+ */
+tip?: UiText, 
+/**
+ * 默认收起态里露出（每侧前 6 枚；锁定穿透时全为 true）；false 的计入「+N」，渲染层展开后照样画
+ */
+visible: boolean, 
+/**
+ * 数值本身是坏消息（疲劳即将致命）：`.bad` + ▼ 形状；只写 `true`
+ */
+danger?: boolean, 
+/**
+ * 数值文案恰为 `0`：`.zero` 降级；只写 `true`
+ */
+zero?: boolean, };
 
 export type EffectKind = "weapon" | "quest" | "location";
 

@@ -1338,6 +1338,8 @@ mod tests {
         want.insert("status");
         // `overlay`（WASM 批 4 O-00 的悬浮层阶段机）同上：可选字段、快照里恒有
         want.insert("overlay");
+        // `counterBadges`（WASM 批 4 O-03 的计数徽章）同上：可选字段，快照里恒有
+        want.insert("counterBadges");
         assert_eq!(keys, want, "get-state 的顶层键集必须就是 AppState 的字段集");
         assert_eq!(map.keys().next().map(String::as_str), Some("seq"));
         assert_eq!(map.keys().next_back().map(String::as_str), Some("i18n"));

@@ -685,6 +685,20 @@ fn literal_enums_roundtrip_every_value() {
         &[SessionBgBucket::Solo, SessionBgBucket::Duo],
         &["solo", "duo"],
     );
+    // WASM 批 4（w4-host-badges，O-03）：计数徽章小节（`match` 即悬浮层旧名 `game`）
+    {
+        use hm_core::counters::badges::CounterBadgeTone;
+        check(
+            &[
+                CounterBadgeTone::Turn,
+                CounterBadgeTone::Match,
+                CounterBadgeTone::Resource,
+                CounterBadgeTone::Tribe,
+                CounterBadgeTone::Card,
+            ],
+            &["turn", "match", "resource", "tribe", "card"],
+        );
+    }
     // WASM 批 1：状态页分组 / 行档位 / 汇总档位
     check(
         &[

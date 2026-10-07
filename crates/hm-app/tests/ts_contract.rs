@@ -43,6 +43,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use hm_core::counters::badges::{CounterBadgeTone, CounterBadgeVM};
 use hm_core::ipc::*;
 // WASM 批 4 O-00：悬浮层阶段机的契约在 `hm_contract::overlay`（hm-core 经 `overlay_vm` 重导出）
 use hm_core::overlay_vm::{
@@ -161,6 +162,9 @@ fn modules() -> Vec<Module> {
                 BoardVM,
                 SpellSchoolCountVM,
                 CountersVM,
+                // WASM 批 4（w4-host-badges，O-03）：悬浮层计数徽章（AppState.counterBadges）
+                CounterBadgeTone,
+                CounterBadgeVM,
                 EffectKind,
                 EffectVM,
                 EffectsVM,

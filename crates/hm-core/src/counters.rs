@@ -11,13 +11,117 @@
 //! [`crate::types`]（P0-A 契约），本模块只补设置清洗。id 的字符串往返（`as_str` / `from_key`）
 //! 随类型迁到 `hm-contract`（2026-09-24，孤儿规则要求 inherent impl 与类型同 crate），调用写法不变。
 //!
-//! 三态可见性（`shouldShowCounter` / `counterVisSelectValue`）、`SINGLETON_COUNTER_IDS` /
-//! `OPP_UNAVAILABLE_COUNTER_IDS` 与 `counterSideAvailable` 只有渲染层消费，不在 Rust 侧重复。
+//! WASM 批 4（O-03）起悬浮层计数徽章由宿主判定（[`badges`]），渲染层原先独享的几条口径随之移到这里，
+//! 设置页与徽章共用一份：
+//!
+//! | TS（`src/shared/counters.ts`） | Rust |
+//! | --- | --- |
+//! | `shouldShowCounter`（三态：never 压过一切、always 显示 0、auto 交给协同判定） | [`should_show_counter`] |
+//! | `SINGLETON_COUNTER_IDS` / `OPP_UNAVAILABLE_COUNTER_IDS` / `counterSideAvailable` | [`counter_side_available`] |
+//! | `CounterTone` / `SPECIAL_COUNTER_TONE`（设置页五小节 = 悬浮层徽章分组） | [`CounterBadgeTone`] / [`counter_tone`] |
+//!
+//! `counterVisSelectValue`（设置页下拉把未知值当 auto）仍只在渲染层；宿主读设置走更严的
+//! [`sanitize_counter_modes`]（未知值不覆盖）。
 
 pub use crate::types::{
     default_counter_modes, CounterModes, CounterSideModes, CounterVis, SpecialCounterId,
     SPECIAL_COUNTER_IDS,
 };
+pub use hm_contract::badges::CounterBadgeTone;
+
+use crate::ipc::CounterSide;
+
+/// 悬浮层计数徽章（WASM 批 4，O-03）：`AppState.counterBadges` 的宿主口径。
+pub mod badges;
+
+/// 三态可见性（TS `shouldShowCounter`）：`never` 压过一切、`always` 连 0 也显示、`auto` 交给协同判定。
+#[must_use]
+pub fn should_show_counter(mode: CounterVis, auto: bool) -> bool {
+    match mode {
+        CounterVis::Never => false,
+        CounterVis::Always => true,
+        CounterVis::Auto => auto,
+    }
+}
+
+/// 计数器在该侧是否可设置 / 可渲染（TS `counterSideAvailable`，`src/shared/counters.ts:116-119`）：我方恒可；
+/// 对手侧排除单例计数器（`SINGLETON_COUNTER_IDS` = 无界空宇，双方合计一份）与对手日志不可得的
+/// （`OPP_UNAVAILABLE_COUNTER_IDS` = 发现次数 / 手牌龙数；对手抽牌**张数**可得，`drawn` 不在内）。
+/// 设置页的专家补丁（`hm-app::onboarding`）与悬浮层徽章（[`badges`]）读同一份。
+#[must_use]
+pub fn counter_side_available(id: SpecialCounterId, side: CounterSide) -> bool {
+    side == CounterSide::Mine
+        || !matches!(
+            id,
+            SpecialCounterId::Ceaseless
+                | SpecialCounterId::Discovers
+                | SpecialCounterId::DragonsInHand
+        )
+}
+
+/// 计数器所属小节（TS `SPECIAL_COUNTER_TONE`；与悬浮层 `COUNTER_SPECS` 的 `tone` 逐项一致，`game` ≡ `match`）。
+#[must_use]
+pub fn counter_tone(id: SpecialCounterId) -> CounterBadgeTone {
+    use CounterBadgeTone as T;
+    use SpecialCounterId as C;
+    match id {
+        C::Played | C::Atk | C::Spells => T::Turn,
+        C::Died
+        | C::Drawn
+        | C::Schools
+        | C::HeroPower
+        | C::ClassPlayed
+        | C::Secrets
+        | C::Holy
+        | C::SpellsPlayed
+        | C::Combo
+        | C::OtherClass
+        | C::Shuffled
+        | C::Discovers
+        | C::HeroAttacks
+        | C::LocationsUsed
+        | C::DamageOnTurn
+        | C::NotInDeck => T::Match,
+        C::Fatigue
+        | C::Corpses
+        | C::CorpsesSpent
+        | C::MaxResources
+        | C::Overload
+        | C::OverloadGame
+        | C::SpellMana => T::Resource,
+        C::Dragons
+        | C::Elementals
+        | C::Menagerie
+        | C::ElementalStreak
+        | C::DragonsSummoned
+        | C::PiratesSummoned
+        | C::Treants
+        | C::TreantsDead
+        | C::EarthenGolem
+        | C::DragonsInHand
+        | C::Kindred => T::Tribe,
+        C::Excavate
+        | C::Cthun
+        | C::Jade
+        | C::Galakrond
+        | C::CthunShattered
+        | C::Pogo
+        | C::WatchPost
+        | C::Libram
+        | C::Relic
+        | C::AbyssalCurse
+        | C::Imbue
+        | C::Starship
+        | C::StarshipPieces
+        | C::VolatileSkeleton
+        | C::ElwynnBoar
+        | C::ChaoticTendril
+        | C::Ceaseless
+        | C::LibramReduction
+        | C::Herald
+        | C::Rafaam => T::Card,
+    }
+}
 
 /// 读取设置里的计数器模式表（TS `hs/specialCounters.sanitizeCounterModes`）。
 ///
@@ -127,6 +231,127 @@ mod tests {
             let row = out.get(&id).expect("新键已补齐");
             assert_eq!((row.mine, row.opp), (CounterVis::Auto, CounterVis::Auto));
         }
+    }
+
+    /// IR-G3-02（`src/test/sharedModules.test.ts`）：`shouldShowCounter` 三态——never 压过一切、always 连 0 也
+    /// 显示、auto 交给协同判定。TS 表里 `undefined` 两行在 Rust 侧对应「模式表缺这一格按 auto」，见
+    /// `badges::tests::missing_mode_reads_as_auto`。
+    #[test]
+    fn should_show_counter_three_states() {
+        use super::should_show_counter;
+        for (mode, auto, shown) in [
+            (CounterVis::Never, true, false),
+            (CounterVis::Never, false, false),
+            (CounterVis::Always, false, true),
+            (CounterVis::Always, true, true),
+            (CounterVis::Auto, true, true),
+            (CounterVis::Auto, false, false),
+        ] {
+            assert_eq!(
+                should_show_counter(mode, auto),
+                shown,
+                "{mode:?} / auto={auto}"
+            );
+        }
+    }
+
+    /// IR-G3-02 ①：对手侧不可得 / 单例计数器表（`counterSideAvailable`）——我方恒可用；对手侧只排除
+    /// 单例（无界空宇）与对手日志不可得（发现次数 / 手牌龙数）；对手抽牌**张数**可得，`drawn` 不在内。
+    #[test]
+    fn counter_side_available_matches_the_shared_tables() {
+        use super::counter_side_available;
+        use crate::ipc::CounterSide;
+        assert!(SPECIAL_COUNTER_IDS
+            .iter()
+            .all(|id| counter_side_available(*id, CounterSide::Mine)));
+        let opp_unavailable: Vec<&str> = SPECIAL_COUNTER_IDS
+            .iter()
+            .filter(|id| !counter_side_available(**id, CounterSide::Opp))
+            .map(|id| id.as_str())
+            .collect();
+        assert_eq!(opp_unavailable, ["discovers", "ceaseless", "dragonsInHand"]);
+        assert!(counter_side_available(
+            SpecialCounterId::Drawn,
+            CounterSide::Opp
+        ));
+        assert_eq!(
+            SPECIAL_COUNTER_IDS
+                .iter()
+                .filter(|id| counter_side_available(**id, CounterSide::Opp))
+                .count(),
+            54
+        );
+    }
+
+    /// IR-E-04（`src/test/rendererR5Units.test.ts`）：每个计数器归哪一节与 TS `SPECIAL_COUNTER_TONE` 逐项相同
+    /// （悬浮层 `COUNTER_SPECS` 的 `game` ≡ 这里的 `match`）；顺序即 [`SPECIAL_COUNTER_IDS`]。
+    #[test]
+    fn counter_tone_matches_special_counter_tone() {
+        use super::{counter_tone, CounterBadgeTone as T};
+        let want: [(&str, T); 57] = [
+            ("fatigue", T::Resource),
+            ("died", T::Match),
+            ("drawn", T::Match),
+            ("played", T::Turn),
+            ("atk", T::Turn),
+            ("schools", T::Match),
+            ("corpses", T::Resource),
+            ("corpsesSpent", T::Resource),
+            ("excavate", T::Card),
+            ("dragons", T::Tribe),
+            ("maxResources", T::Resource),
+            ("overload", T::Resource),
+            ("spells", T::Turn),
+            ("elementals", T::Tribe),
+            ("heroPower", T::Match),
+            ("menagerie", T::Tribe),
+            ("classPlayed", T::Match),
+            ("cthun", T::Card),
+            ("jade", T::Card),
+            ("galakrond", T::Card),
+            ("cthunShattered", T::Card),
+            ("pogo", T::Card),
+            ("watchPost", T::Card),
+            ("libram", T::Card),
+            ("relic", T::Card),
+            ("abyssalCurse", T::Card),
+            ("imbue", T::Card),
+            ("starship", T::Card),
+            ("secrets", T::Match),
+            ("holy", T::Match),
+            ("starshipPieces", T::Card),
+            ("spellsPlayed", T::Match),
+            ("combo", T::Match),
+            ("otherClass", T::Match),
+            ("shuffled", T::Match),
+            ("discovers", T::Match),
+            ("heroAttacks", T::Match),
+            ("elementalStreak", T::Tribe),
+            ("locationsUsed", T::Match),
+            ("damageOnTurn", T::Match),
+            ("dragonsSummoned", T::Tribe),
+            ("piratesSummoned", T::Tribe),
+            ("treants", T::Tribe),
+            ("treantsDead", T::Tribe),
+            ("earthenGolem", T::Tribe),
+            ("volatileSkeleton", T::Card),
+            ("elwynnBoar", T::Card),
+            ("chaoticTendril", T::Card),
+            ("ceaseless", T::Card),
+            ("dragonsInHand", T::Tribe),
+            ("notInDeck", T::Match),
+            ("overloadGame", T::Resource),
+            ("spellMana", T::Resource),
+            ("libramReduction", T::Card),
+            ("herald", T::Card),
+            ("kindred", T::Tribe),
+            ("rafaam", T::Card),
+        ];
+        let got: Vec<(&str, T)> = SPECIAL_COUNTER_IDS
+            .iter()
+            .map(|id| (id.as_str(), counter_tone(*id)))
+            .collect();
+        assert_eq!(got, want);
     }
 
     #[test]

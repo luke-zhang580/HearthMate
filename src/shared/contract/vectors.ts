@@ -1708,6 +1708,8 @@ export const CONTRACT_VECTORS = {
     "CoinPlay",
     "ConstructedRankSlice",
     "ConstructedTimeSlice",
+    "CounterBadgeTone",
+    "CounterBadgeVM",
     "CounterModeOverride",
     "CounterSide",
     "CounterSideModes",

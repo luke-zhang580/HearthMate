@@ -7,7 +7,8 @@
 //! 战棋局的 `opp`）当时从比对中剔除，掩码外 413/413。三条接缝接上之后
 //! **掩码全部撤除**：`game` / `deck` / `opp` / `secrets` / `grave` / `board` /
 //! `counters` / `effects` / `discover` / `bg` / `bgPool` 十一个键逐字段相等，
-//! 目标 421/421。
+//! 目标 421/421。WASM 批 4（O-03）起再加第十三个键 `counterBadges`（第十二个是 `overlay`）：悬浮层计数徽章
+//! （`hm_core::counters::badges`，设置口径见 [`golden_badge_settings`]），首次由 bless 写入。
 //!
 //! 接上的是真实现，不是对拍胶水：
 //!
@@ -69,13 +70,14 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
 use hm_core::log::decks::DecksLogParser;
 use hm_core::log::power::PowerLogParser;
 use hm_core::log::time::LocalOffset;
 use hm_core::rules::RuleSet;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
-use hm_core::types::MatchRecord;
+use hm_core::types::{AppState, MatchRecord};
 use hm_golden::cards_fixture::{FixtureCardsDb, SharedCardsDb};
 use hm_golden::split_log;
 use serde_json::{json, Value};
@@ -145,6 +147,15 @@ fn read_meta(dir: &Path) -> CaseMeta {
             })
             .unwrap_or_else(|| vec!["input.log".to_string()]),
         records: v["records"].as_bool().unwrap_or(false),
+    }
+}
+
+/// 计数徽章金标的设置口径（`counterBadges`，WASM 批 4 O-03）：计数器模块开、模式表全 auto、未锁定穿透——
+/// 锁住的是各条 Auto 口径与数值文案（Always / Never 只是覆盖层，由 `hm_core::counters::badges` 的单测锁）。
+fn golden_badge_settings() -> BadgeSettings {
+    BadgeSettings {
+        show_counters: true,
+        ..BadgeSettings::default()
     }
 }
 
@@ -298,18 +309,28 @@ fn run_case_with(
         tracker.feed_power_events(&events, chunk.catchup, chunk.catchup_final);
     }
 
+    // 计数徽章（WASM 批 4，O-03）读的四个 VM 先取出来：徽章与 VM 快照用同一份
+    let frame = AppState {
+        game: tracker.game_vm(),
+        deck: tracker.deck_vm(),
+        opp: tracker.opp_vm(),
+        counters: tracker.counters_vm(),
+        ..AppState::default()
+    };
+    let badges = counter_badges(&BadgeInput::from_state(&frame, &golden_badge_settings()));
     let mut vm = json!({
-        "game": tracker.game_vm(),
-        "deck": tracker.deck_vm(),
-        "opp": tracker.opp_vm(),
+        "game": frame.game,
+        "deck": frame.deck,
+        "opp": frame.opp,
         "secrets": tracker.secrets_vm(),
         "grave": tracker.grave_vm(),
         "board": tracker.board_vm(),
-        "counters": tracker.counters_vm(),
+        "counters": frame.counters,
         "effects": tracker.effects_vm(),
         "discover": tracker.discover_vm(),
         "bg": tracker.bg_vm(),
         "bgPool": tracker.bg_pool_vm(),
+        "counterBadges": badges,
     });
     vm["overlay"] = golden_overlay(&vm)?;
     drop(tracker);
@@ -355,11 +376,22 @@ fn golden_overlay(vm: &Value) -> Result<Value, String> {
     serde_json::to_value(overlay).map_err(|e| format!("overlay 序列化：{e}"))
 }
 
-/// 全集比对：十二个键逐字段相等（`overlay` 见 [`golden_overlay`]），返回第一处不符。
+/// 全集比对：十三个键逐字段相等（`overlay` 见 [`golden_overlay`]），返回第一处不符。
 fn compare(expected: &Value, actual: &Value) -> Option<String> {
     [
-        "game", "deck", "opp", "secrets", "grave", "board", "counters", "effects", "discover",
-        "bg", "bgPool", "overlay",
+        "game",
+        "deck",
+        "opp",
+        "secrets",
+        "grave",
+        "board",
+        "counters",
+        "effects",
+        "discover",
+        "bg",
+        "bgPool",
+        "overlay",
+        "counterBadges",
     ]
     .into_iter()
     .find_map(|k| first_diff(&expected[k], &actual[k], k))

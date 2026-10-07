@@ -4832,6 +4832,9 @@ contract! {
         /// 悬浮层阶段机（WASM 批 4 O-00：场景 / 阶段标记 / 面板显隐 / 自动展开）；宿主每帧恒给，热帧里
         #[serde(skip_serializing_if = "Option::is_none")]
         pub overlay: Option<crate::overlay::OverlayVM>,
+        /// 悬浮层计数徽章（WASM 批 4 O-03）：两侧要画的徽章，我方在前、各侧按计数器表顺序；宿主每帧恒给（关掉计数器 / 无数据时为空表）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub counter_badges: Option<Vec<crate::badges::CounterBadgeVM>>,
     }
 }
 
