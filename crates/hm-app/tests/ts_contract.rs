@@ -965,6 +965,19 @@ fn render_vectors() -> String {
         json!([mode, read, rows])
     })
     .collect();
+    // WASM 批 3（w3-host-counters，M-08 ①）：设置页计数器表的小节归属与对手侧可得（`hm_contract::counters_ui`，hm-ui
+    // 设置页直接调、宿主 set-ui-mode 补丁同一份）。TS 侧（contractVectors.test.ts）对 `SPECIAL_COUNTER_TONE` /
+    // `counterSideAvailable` 逐项比对：[id, 小节, 对手侧可设置]，按 SPECIAL_COUNTER_IDS 的顺序
+    let counter_sections: Vec<Value> = SPECIAL_COUNTER_IDS
+        .iter()
+        .map(|&id| {
+            json!([
+                id,
+                hm_core::counters_ui::counter_section(id).as_str(),
+                hm_core::counters_ui::counter_side_available(id, CounterSide::Opp),
+            ])
+        })
+        .collect();
     let vectors = json!({
         "matchRateFromWl": rate,
         "matchWlOf": wl,
@@ -983,6 +996,7 @@ fn render_vectors() -> String {
         "manaCurveBucket": curve,
         "uiModeShowPatch": ui_mode_show,
         "uiModeCounterModes": ui_mode_counters,
+        "counterSections": counter_sections,
         "specialCounterIds": counter_ids,
         "defaultShowSettings": show_defaults,
         "ipcArgNames": ipc_args,
