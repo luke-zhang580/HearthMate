@@ -5,7 +5,7 @@
 import type { CardLiteVM, CardVM, DeckKnownCardVM, TrackedMechanic } from './cards.js';
 import type { CounterSide } from './ipc.js';
 import type { SpecialCounterId } from './settings.js';
-import type { UiText } from './state.js';
+import type { CloudArchetypeStat, UiText } from './state.js';
 
 export type OppCardVM = { cardId: string, name: string, cost: number, count: number, 
 /**
@@ -18,6 +18,20 @@ export type PossibleCardVM = { cardId: string, name: string, cost: number, };
 export type OppHandOrigin = "start" | "drawn" | "created";
 
 export type CardBuffVM = { cardId: string, name: string, };
+
+export type OppHandSource = "start" | "drawn" | "created" | "stolen";
+
+export type OppHandTurnKind = "start" | "turn";
+
+export type OppHandTurnLabelVM = { 
+/**
+ * 起手 / 某回合入手
+ */
+kind: OppHandTurnKind, 
+/**
+ * 入手的游戏回合（TURN 半回合已折算）；起手牌缺省
+ */
+round?: number, };
 
 export type OppHandCardVM = { turn: number, origin: OppHandOrigin, 
 /**
@@ -63,7 +77,23 @@ poolKey?: string,
 /**
  * 对手把这张牌「预备」过（PREPARE_REVEALED，B2-20）：下回合它会减费
  */
-prepared?: boolean, };
+prepared?: boolean, 
+/**
+ * 来源四分类：从我方偷走的优先于 origin
+ */
+sourceKind?: OppHandSource, 
+/**
+ * 身份已知：cardId 与卡名都有（卡库查不到名字的按未知画）；只写 true
+ */
+known?: boolean, 
+/**
+ * 久持：已在手满 4 个游戏回合；只写 true
+ */
+aged?: boolean, 
+/**
+ * 入手回合标签：起手牌写「起手」，其余给游戏回合（TURN 半回合已折算）
+ */
+turnLabel?: OppHandTurnLabelVM, };
 
 export type OppSummonedVM = { cardId: string, name: string, cost: number, count: number, 
 /**
@@ -92,7 +122,11 @@ historyGames?: number,
  * 云端胜率表（`CloudVM.archetypes`）的键：Firestone 原型名 slug（IR-G3-01）。
  * 渲染层按它查环境胜率，不拿本地化显示名去查；云端没有对应时缺省
  */
-cloudKey?: string, };
+cloudKey?: string, 
+/**
+ * 云端环境胜率：有 cloudKey 只按键查，没有才按名字三级回退（WASM 批 4 O-02，宿主帧装配叠上）；云统计关着 / 查不到时缺省
+ */
+cloudWr?: CloudArchetypeStat, };
 
 export type OppGuessCardVM = { cardId: string, name: string, cost: number, type?: string, rarity?: string, attack?: number, health?: number, mechanics?: Array<string>, pos?: number, seen: boolean, 
 /**
@@ -182,17 +216,117 @@ export type SecretVM = { count: number, candidates: Array<SecretCardVM>,
 /**
  * 身份已知的对手奥秘（我方奥秘被偷等）；不参与候选池淘汰点击。
  */
-known?: Array<CardLiteVM>, };
+known?: Array<CardLiteVM>, 
+/**
+ * 仍可能的候选数（「可能 x/y」的 x，y 即候选数）；候选已按「仍可能在前、已排除沉底」排好（WASM 批 4 O-02）
+ */
+possibleCount?: number, };
+
+export type OppSubChipKind = "klass" | "name" | "archetype" | "history";
+
+export type OppSubChipVM = { 
+/**
+ * 种类（决定样式）
+ */
+kind: OppSubChipKind, 
+/**
+ * 文字
+ */
+text: UiText, 
+/**
+ * 放不下时的删除次序：小的先删（疑似套路 1 → 历史交手 2 → 昵称 3 → 职业 4）
+ */
+prio: number, };
+
+export type OppPanelSectionsVM = { 
+/**
+ * 奥秘助手：专家模式且开了 showSecrets（普通模式改走贴屏浮窗，门在 `OverlayPanelsVM.secretCands`）
+ */
+secrets: boolean, 
+/**
+ * 墓地：普通模式恒出，专家模式看 showGrave（卡组面板的我方墓地同一口径）
+ */
+grave: boolean, 
+/**
+ * 场上持续物：showEffects（卡组面板的我方持续物同一口径）
+ */
+effects: boolean, 
+/**
+ * 入场序：showPlayOrder
+ */
+playOrder: boolean, 
+/**
+ * 牌库推测：showOppDeckGuess，且导入了对手卡组或有推测行
+ */
+guess: boolean, };
+
+export type OppSecretsVM = { 
+/**
+ * 标题「奥秘 ×N」：演示数据加「(预览示例)」，竞技场局加「(竞技场池)」
+ */
+title: UiText, 
+/**
+ * 「可能 x/y」胶囊（候选为空时缺省）；贴屏浮窗的标题行是同一个数
+ */
+possible?: UiText, 
+/**
+ * 用演示数据：局外、开了预览、又没有真实奥秘——行取 `DEMO_SECRETS`，不读 `AppState.secrets`
+ */
+demo: boolean, 
+/**
+ * 贴屏浮窗有内容：对手场上仍有未破的奥秘，且有已确认或候选的牌（演示数据不进浮窗）
+ */
+floatReady: boolean, };
+
+export type OppPanelVM = { 
+/**
+ * 头部副标题 chip，按 DOM 顺序（职业 / 昵称 / 疑似套路 / 历史交手），缺的不出
+ */
+chips: Array<OppSubChipVM>, 
+/**
+ * 副标题完整提示：职业 · 昵称 · 疑似套路 · 历史战绩，存疑说明、云端环境胜率与切片各占一行；全空时缺省
+ */
+subTip?: UiText, 
+/**
+ * 对手手牌分区计数「已知 M / N」：逐张列表漏了牌才有；对手没有手牌行时缺省
+ */
+handCount?: UiText, 
+/**
+ * 对手手牌分区的「调度换 N 张」：真换过牌才有；对手没有手牌行时缺省
+ */
+mulligan?: UiText, 
+/**
+ * 面板里各区块的显隐
+ */
+sections: OppPanelSectionsVM, 
+/**
+ * 牌库推测段是「推测」：未导入对手卡组且宿主给了逐张概率——标题挂「推测」标签、行右端让给概率列
+ */
+guessInferred: boolean, 
+/**
+ * 奥秘助手区块：本帧有真实奥秘、或用演示数据时才有
+ */
+secrets?: OppSecretsVM, };
 
 export type GraveKind = "died" | "discarded" | "milled";
 
-export type GraveCardVM = { cardId: string, name: string, cost: number, count: number, kind: GraveKind, };
+export type GravePoolKey = "resurrect" | "deathrattle" | "murloc";
+
+export type GraveCardVM = { cardId: string, name: string, cost: number, count: number, kind: GraveKind, 
+/**
+ * 阵亡行的机制池标记（亡语 / 鱼人，按本侧机制池的牌判）；只给 died，有才写（WASM 批 4 O-02）
+ */
+poolMarks?: Array<GravePoolKey>, };
 
 export type GravePoolCardVM = { cardId: string, name: string, cost: number, count: number, };
 
 export type GravePoolBadgeVM = { count: number, names: Array<string>, cards?: Array<GravePoolCardVM>, };
 
-export type GravePoolsVM = { resurrect: GravePoolBadgeVM, deathrattle: GravePoolBadgeVM, murloc: GravePoolBadgeVM, };
+export type GravePoolsVM = { resurrect: GravePoolBadgeVM, deathrattle: GravePoolBadgeVM, murloc: GravePoolBadgeVM, 
+/**
+ * 区头要出的池徽章：数量 > 0 的池，按可复活 / 亡语 / 鱼人的顺序（WASM 批 4 O-02）
+ */
+badges?: Array<GravePoolKey>, };
 
 export type GraveVM = { mine: Array<GraveCardVM>, opp: Array<GraveCardVM>, 
 /**
@@ -202,7 +336,17 @@ pools?: GravePoolsVM,
 /**
  * 对手墓地机制池（可复活 / 亡语 / 鱼人）；三池皆 0 时缺省
  */
-oppPools?: GravePoolsVM, };
+oppPools?: GravePoolsVM, 
+/**
+ * 我方墓地张数合计（区头「墓地 ×N」）（WASM 批 4 O-02）
+ */
+mineTotal?: number, 
+/**
+ * 对手墓地张数合计（WASM 批 4 O-02）
+ */
+oppTotal?: number, };
+
+export type BoardKeywordMark = "taunt" | "shield" | "poison" | "reborn" | "windfury" | "stealth" | "frozen" | "dormant" | "lifesteal" | "silence" | "immune" | "cantAttack";
 
 export type BoardMinionVM = { cardId: string, name: string, cost: number, playIndex: number, atk?: number, 
 /**
@@ -212,7 +356,15 @@ health?: number, taunt?: boolean, divineShield?: boolean, poisonous?: boolean, r
 /**
  * 泰坦已用技能数 0–3
  */
-titanUsed?: number, };
+titanUsed?: number, 
+/**
+ * 行右侧的关键词短标（嘲讽 / 圣盾 / 剧毒 … 固定顺序）；有才写（WASM 批 4 O-02）
+ */
+marks?: Array<BoardKeywordMark>, 
+/**
+ * 身材「攻/血」，缺一项写 `?`；两项都没有时缺省（WASM 批 4 O-02）
+ */
+atkHp?: string, };
 
 export type BoardVM = { mine: Array<BoardMinionVM>, opp: Array<BoardMinionVM>, };
 
@@ -475,7 +627,15 @@ cooldown?: number,
 /**
  * 地标：剩余使用次数（TAG_SCRIPT_DATA_NUM_1，>0 才有）
  */
-uses?: number, };
+uses?: number, 
+/**
+ * 武器的「攻/剩余耐久」（剩余耐久 = 耐久 − 已受伤害，不低于 0）；只有一项时只写那一项（WASM 批 4 O-02）
+ */
+atkDurability?: string, 
+/**
+ * 任务已达成（进度 ≥ 目标且目标 > 0）；只写 true（WASM 批 4 O-02）
+ */
+done?: boolean, };
 
 export type EffectsVM = { mine: Array<EffectVM>, opp: Array<EffectVM>, };
 

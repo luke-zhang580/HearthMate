@@ -371,6 +371,20 @@ contract! {
         /// 对手把这张牌「预备」过（PREPARE_REVEALED，B2-20）：下回合它会减费
         #[serde(skip_serializing_if = "Option::is_none")]
         pub prepared: Option<bool>,
+        // ── WASM 批 4 O-02：宿主口径（TS `shared/overlay/panel.ts` 的 oppHandSource / oppHandKnown / oppHandAged /
+        //    oppHandTurnLabel），tracker 组装时填 ──
+        /// 来源四分类：从我方偷走的优先于 origin
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub source_kind: Option<crate::opp_panel::OppHandSource>,
+        /// 身份已知：cardId 与卡名都有（卡库查不到名字的按未知画）；只写 true
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub known: Option<bool>,
+        /// 久持：已在手满 4 个游戏回合；只写 true
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub aged: Option<bool>,
+        /// 入手回合标签：起手牌写「起手」，其余给游戏回合（TURN 半回合已折算）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub turn_label: Option<crate::opp_panel::OppHandTurnLabelVM>,
     }
 }
 
@@ -483,6 +497,9 @@ contract! {
         /// 渲染层按它查环境胜率，不拿本地化显示名去查；云端没有对应时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub cloud_key: Option<String>,
+        /// 云端环境胜率：有 cloudKey 只按键查，没有才按名字三级回退（WASM 批 4 O-02，宿主帧装配叠上）；云统计关着 / 查不到时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub cloud_wr: Option<CloudArchetypeStat>,
     }
 }
 
@@ -600,6 +617,9 @@ contract! {
         /// 身份已知的对手奥秘（我方奥秘被偷等）；不参与候选池淘汰点击。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub known: Option<Vec<CardLiteVM>>,
+        /// 仍可能的候选数（「可能 x/y」的 x，y 即候选数）；候选已按「仍可能在前、已排除沉底」排好（WASM 批 4 O-02）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub possible_count: Option<i64>,
     }
 }
 
@@ -624,6 +644,9 @@ contract! {
         pub cost: i64,
         pub count: i64,
         pub kind: GraveKind,
+        /// 阵亡行的机制池标记（亡语 / 鱼人，按本侧机制池的牌判）；只给 died，有才写（WASM 批 4 O-02）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub pool_marks: Option<Vec<crate::opp_panel::GravePoolKey>>,
     }
 }
 
@@ -653,6 +676,9 @@ contract! {
         pub resurrect: GravePoolBadgeVM,
         pub deathrattle: GravePoolBadgeVM,
         pub murloc: GravePoolBadgeVM,
+        /// 区头要出的池徽章：数量 > 0 的池，按可复活 / 亡语 / 鱼人的顺序（WASM 批 4 O-02）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub badges: Option<Vec<crate::opp_panel::GravePoolKey>>,
     }
 }
 
@@ -667,6 +693,12 @@ contract! {
         /// 对手墓地机制池（可复活 / 亡语 / 鱼人）；三池皆 0 时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_pools: Option<GravePoolsVM>,
+        /// 我方墓地张数合计（区头「墓地 ×N」）（WASM 批 4 O-02）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub mine_total: Option<i64>,
+        /// 对手墓地张数合计（WASM 批 4 O-02）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_total: Option<i64>,
     }
 }
 
@@ -709,6 +741,12 @@ contract! {
         /// 泰坦已用技能数 0–3
         #[serde(skip_serializing_if = "Option::is_none")]
         pub titan_used: Option<i64>,
+        /// 行右侧的关键词短标（嘲讽 / 圣盾 / 剧毒 … 固定顺序）；有才写（WASM 批 4 O-02）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub marks: Option<Vec<crate::opp_panel::BoardKeywordMark>>,
+        /// 身材「攻/血」，缺一项写 `?`；两项都没有时缺省（WASM 批 4 O-02）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub atk_hp: Option<String>,
     }
 }
 
@@ -1303,6 +1341,12 @@ contract! {
         /// 地标：剩余使用次数（TAG_SCRIPT_DATA_NUM_1，>0 才有）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub uses: Option<i64>,
+        /// 武器的「攻/剩余耐久」（剩余耐久 = 耐久 − 已受伤害，不低于 0）；只有一项时只写那一项（WASM 批 4 O-02）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub atk_durability: Option<String>,
+        /// 任务已达成（进度 ≥ 目标且目标 > 0）；只写 true（WASM 批 4 O-02）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub done: Option<bool>,
     }
 }
 
@@ -4890,6 +4934,9 @@ contract! {
         /// 竞技场选秀悬浮层（WASM 批 5 O-06）：舞台 / 独立竞技场窗要画的文案与色调；只在选秀界面进行中且不在对局时给，悬浮层类窗口专属（主窗帧不带）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub arena_draft: Option<crate::arena_draft::ArenaDraftVM>,
+        /// 对手面板（WASM 批 4 O-02）：头部 chip 与提示（含云端环境胜率）、手牌分区计数、区块显隐、奥秘助手标题与演示数据；宿主每帧恒给，只发悬浮层类窗口
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_panel: Option<crate::opp_panel::OppPanelVM>,
     }
 }
 

@@ -1435,6 +1435,9 @@ pub fn compose_frame(
     attach_counter_badges(&mut snapshot, &shell.settings.1);
     // WASM 批 5（O-06）：竞技场选秀悬浮层的展示投影，读本帧 `hs` 的三选一 / 重抽 / 侧车与设置分片里的两个开关
     attach_arena_draft(&mut snapshot, &shell.settings.1);
+    // WASM 批 4（O-02）：原型云端胜率（`opp.archetype.cloudWr`）与对手面板 VM——读脱敏之后的对手名、本帧
+    // `opp` / `secrets` / `game`、云统计分片与下发的那份设置分片
+    attach_opp_panel(&mut snapshot, &shell.settings.1, &data.cloud.value);
     // 只给部分窗口的字段先摘下（r10-gaps-b）：其余字段照旧只序列化一次，再按受众拼回
     let scoped = scoped_fields(&mut snapshot);
     // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_json` 跳过
@@ -1489,6 +1492,8 @@ fn scoped_json<T: serde::Serialize>(key: &str, value: &T) -> String {
 /// - 悬浮层类专属（[`crate::state::ScopedField::overlay_only`]，主窗整键不带）：`overlay`（w4-host-overlay 的
 ///   `OverlayVM`）、`arenaDraft`（w5-host-arena 的 `ArenaDraftVM`，只在选秀界面帧里有值）。批 4 的 `counterBadges`（w4-host-badges，挂 `AppState` 末尾）合并时照 `overlay` 加一行：
 ///   `ScopedField::overlay_only("counterBadges", snapshot.counter_badges.take().map(|v| scoped_json("counterBadges", &v)))`。
+///   批 4 O-02 的 `oppPanel`（w4-host-opppanel，对手面板）同此——主窗不画对手面板；`opp.archetype.cloudWr` 在 `opp`
+///   里，各窗口都收。
 ///
 /// 键名写线上名（camelCase），与契约的 serde 名一致（`frame_scoped_fields_*` 用例对拍）。
 fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::ScopedField> {
@@ -1528,6 +1533,14 @@ fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::S
             .arena_draft
             .take()
             .map(|vm| scoped_json("arenaDraft", &vm)),
+    ));
+    // 对手面板（w4-host-opppanel，O-02）同属悬浮层类：主窗不画对手面板
+    out.push(ScopedField::overlay_only(
+        "oppPanel",
+        snapshot
+            .opp_panel
+            .take()
+            .map(|panel| scoped_json("oppPanel", &panel)),
     ));
     out
 }
@@ -1676,6 +1689,27 @@ fn attach_arena_draft(snapshot: &mut hm_core::types::AppState, settings: &Value)
         cloud_stats_enabled: flag("cloudStatsEnabled") != Some(false),
     });
     snapshot.arena_draft = Some(vm);
+}
+
+/// 构筑对手面板（WASM 批 4，O-02；[`hm_core::opp_panel`]）：先给对手原型叠云端环境胜率（`opp.archetype.cloudWr`，
+/// 进热帧、各窗口都收），再算 `AppState.oppPanel`（宿主每帧恒给，只发悬浮层类窗口，见 [`scoped_fields`]）。
+///
+/// 纯计算，读本帧已叠好的 `opp`（历史交手已叠、对手名已按主播模式脱敏——所以必须在 `mask_opponent_names` 之后）、
+/// `secrets` / `game`，云统计分片原值（TS 读 `state.cloud?.archetypes` / `.constructed`，关着时分片是 `null`）与下发给
+/// 渲染层的那份脱敏设置分片（`uiMode` / `show*` / `overlayPreview` 都不是密钥）；不读时钟，内容不变时热帧去重照常生效。
+fn attach_opp_panel(snapshot: &mut hm_core::types::AppState, settings: &Value, cloud: &Value) {
+    use hm_core::opp_panel::{cloud_wr_of, opp_panel_vm, CloudSlice, OppPanelFlags, OppPanelInput};
+    if let Some(archetype) = snapshot.opp.archetype.as_mut() {
+        archetype.cloud_wr = cloud_wr_of(archetype, cloud);
+    }
+    let panel = opp_panel_vm(&OppPanelInput {
+        opp: &snapshot.opp,
+        secrets: snapshot.secrets.as_ref(),
+        game: &snapshot.game,
+        slice: CloudSlice::from_cloud_json(cloud),
+        flags: OppPanelFlags::from_settings_json(settings),
+    });
+    snapshot.opp_panel = Some(panel);
 }
 
 /// 把 [`StoreLookups`] 叠到对局态快照上（TS `buildState` 里读 store 的那几处）。
@@ -4372,6 +4406,8 @@ mod tests {
         want.insert("counterBadges".to_string());
         // w3-host-skin：`skin` 是低频分片（`STATE_SHARD_KEYS`），整图里恒有
         want.insert("skin".to_string());
+        // WASM 批 4（O-02）：`oppPanel` 同样是可选字段、生产装配每帧恒给
+        want.insert("oppPanel".to_string());
         let got: BTreeSet<String> = s.keys().cloned().collect();
         assert_eq!(got, want, "顶层键集合必须与 AppState 契约一致");
         let health = &s["status"]["health"];
@@ -4476,19 +4512,18 @@ mod tests {
             full["status"]["arenaContext"]
         );
         assert_eq!(lite["overlay"], full["overlay"], "悬浮层收整份 overlay");
-        assert!(
-            main.get("counterBadges").is_none(),
-            "主窗帧无 counterBadges"
-        );
-        assert_eq!(
-            lite["counterBadges"], full["counterBadges"],
-            "悬浮层收整份 counterBadges"
-        );
+        // 计数徽章（O-03）与对手面板（O-02）同属悬浮层类：主窗帧整键不带，悬浮层收整份
+        for key in ["counterBadges", "oppPanel"] {
+            assert!(full.get(key).is_some(), "全量带 {key}");
+            assert!(main.get(key).is_none(), "主窗帧无 {key}");
+            assert_eq!(lite[key], full[key], "悬浮层收整份 {key}");
+        }
         let mut rest = full.clone();
         for obj in [&mut rest, &mut main, &mut lite] {
             obj.remove("status");
             obj.remove("overlay");
             obj.remove("counterBadges");
+            obj.remove("oppPanel");
         }
         assert_eq!(main, rest, "其余字段与全量相同（主窗）");
         assert_eq!(lite, rest, "其余字段与全量相同（悬浮层）");
@@ -4876,6 +4911,93 @@ mod tests {
         })
         .expect("契约");
         assert!(contract.get("arenaDraft").is_some());
+    }
+
+    /// WASM 批 4（O-02）：`opp.archetype.cloudWr` 读云统计分片、进热帧（主窗也收）；`oppPanel` 由帧装配叠上、只给悬浮层类
+    /// 窗口——昵称 chip 读主播脱敏之后的名字，副标题提示带云端胜率与切片，区块显隐读设置。
+    #[test]
+    fn frame_carries_opp_panel() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let data = DataPlane {
+            cloud: crate::state::ShardValue::by_content(json!({
+                "archetypes": { "treant-druid": { "wr": 55.0, "n": 1000 } },
+                "constructed": {
+                    "source": "Firestone",
+                    "format": "standard",
+                    "rank": "legend",
+                    "time": "last-patch",
+                    "aggregate": true,
+                },
+            })),
+            ..DataPlane::default()
+        };
+        let engine = || super::EngineFrameInput {
+            snapshot: hm_core::types::AppState {
+                game: hm_core::types::GameVM {
+                    in_game: true,
+                    game_type: Some("GT_RANKED".to_string()),
+                    ..hm_core::types::GameVM::default()
+                },
+                opp: hm_core::types::OppVM {
+                    klass: Some("DRUID".to_string()),
+                    name: Some("Foo#1234".to_string()),
+                    archetype: Some(hm_core::types::OppArchetypeVM {
+                        name: "攻击德（树人德）".to_string(),
+                        matched_count: 4,
+                        cloud_key: Some("treant-druid".to_string()),
+                        ..hm_core::types::OppArchetypeVM::default()
+                    }),
+                    ..hm_core::types::OppVM::default()
+                },
+                ..hm_core::types::AppState::default()
+            },
+            ..super::EngineFrameInput::default()
+        };
+        let frame = super::build_frame_with(&mut c, engine(), 1, &data);
+        let full = frame.hot_map();
+        assert_eq!(
+            full["opp"]["archetype"]["cloudWr"],
+            json!({ "wr": 55.0, "n": 1000 }),
+            "中文显示名按云端键查到环境胜率"
+        );
+        let panel = &full["oppPanel"];
+        let kinds: Vec<&str> = panel["chips"]
+            .as_array()
+            .expect("chip 表")
+            .iter()
+            .filter_map(|c| c["kind"].as_str())
+            .collect();
+        assert_eq!(kinds, ["klass", "name", "archetype"]);
+        assert_eq!(panel["chips"][1]["text"], json!({ "raw": "Foo" }));
+        let lines = panel["subTip"]["parts"].as_array().expect("副标题提示分行");
+        assert_eq!(lines.len(), 3, "原型名 / 环境胜率 / 切片：{lines:?}");
+        assert_eq!(lines[1]["key"], json!("cloud.archetypeWrSample"));
+        assert_eq!(lines[1]["vars"]["wr"], json!({ "raw": "55.0" }));
+        assert_eq!(lines[2]["key"], json!("cloud.slice"));
+        // 出厂是普通模式：墓地恒出、奥秘助手不进面板（走贴屏浮窗）
+        assert_eq!(panel["sections"]["grave"], json!(true));
+        assert_eq!(panel["sections"]["secrets"], json!(false));
+        let main_json = frame
+            .views
+            .iter()
+            .find(|(a, _)| *a == crate::state::FrameAudience::Main)
+            .map(|(_, json)| json.to_string())
+            .expect("主窗有裁剪版");
+        let main: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&main_json).expect("合法 JSON");
+        assert!(main.get("oppPanel").is_none(), "主窗帧无 oppPanel");
+        assert_eq!(main["opp"]["archetype"]["cloudWr"]["n"], json!(1000));
+
+        // 主播模式：昵称 chip 跟着脱敏后的对手名走，不漏原 BattleTag
+        let mut patch = serde_json::Map::new();
+        patch.insert("streamerMode".to_string(), json!(true));
+        c.settings.set(&patch).expect("写盘");
+        let masked = super::build_frame_with(&mut c, engine(), 2, &data).hot_map();
+        let nick = &masked["oppPanel"]["chips"][1]["text"]["raw"];
+        assert_eq!(nick, &masked["opp"]["name"], "昵称取脱敏之后的名字");
+        assert_ne!(nick, &json!("Foo"));
     }
 
     /// 分片键必须全部在（否则渲染层第一帧拿不到 settings / metaStats）。

@@ -1582,6 +1582,8 @@ impl Tracker {
                     .unwrap_or(0);
                 vm.uses = (uses > 0).then_some(uses);
             }
+            // WASM 批 4 O-02：武器「攻/剩余耐久」、任务达成
+            crate::opp_panel::decorate_effect(&mut vm);
             if e.controller == self.cs.my_player_id {
                 mine.push(vm);
             } else {

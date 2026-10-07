@@ -77,3 +77,7 @@ pub mod arena_draft;
 /// 悬浮层贴屏部件的内容契约（WASM 批 4 O-04 / O-07d）：留牌舞台逐格评分与对手手牌标记胶囊
 /// （`OverlayVM.mulligan` / `.handMarkers`）；宿主经 `hm_core::overlay_stage` 产出并重导出。
 pub mod overlay_stage;
+
+/// 构筑对手面板 / 奥秘 / 墓地 / 持续物 / 场面标记的宿主口径（WASM 批 4 O-02）：对局态 VM 上语义字段引用的枚举
+/// （手牌来源 / 入手回合 / 墓地机制池 / 场面关键词）与 `AppState.oppPanel` 的形状；宿主经 `hm_core::opp_panel` 判定并重导出。
+pub mod opp_panel;

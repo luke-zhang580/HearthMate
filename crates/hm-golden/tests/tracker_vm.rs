@@ -8,7 +8,8 @@
 //! **掩码全部撤除**：`game` / `deck` / `opp` / `secrets` / `grave` / `board` /
 //! `counters` / `effects` / `discover` / `bg` / `bgPool` 十一个键逐字段相等，
 //! 目标 421/421。WASM 批 4（O-03）起再加第十三个键 `counterBadges`（第十二个是 `overlay`）：悬浮层计数徽章
-//! （`hm_core::counters::badges`，设置口径见 [`golden_badge_settings`]），首次由 bless 写入。
+//! （`hm_core::counters::badges`，设置口径见 [`golden_badge_settings`]），首次由 bless 写入。第十四个键 `oppPanel`
+//! （WASM 批 4 O-02，对手面板，口径见 [`golden_opp_panel`]）同样首次由 bless 写入。
 //!
 //! 接上的是真实现，不是对拍胶水：
 //!
@@ -333,6 +334,7 @@ fn run_case_with(
         "counterBadges": badges,
     });
     vm["overlay"] = golden_overlay(&vm)?;
+    vm["oppPanel"] = golden_opp_panel(&vm)?;
     drop(tracker);
     let records = std::mem::take(&mut *records.lock().map_err(|_| "战绩锁中毒".to_string())?);
     Ok((vm, records))
@@ -376,7 +378,39 @@ fn golden_overlay(vm: &Value) -> Result<Value, String> {
     serde_json::to_value(overlay).map_err(|e| format!("overlay 序列化：{e}"))
 }
 
-/// 全集比对：十三个键逐字段相等（`overlay` 见 [`golden_overlay`]），返回第一处不符。
+/// `AppState.oppPanel`（WASM 批 4 O-02 的对手面板）的金标口径：宿主帧装配里它另有设置、云统计分片与主播脱敏三路
+/// 输入，金标只锁对局态这一路——设置取出厂值（契约 `AppSettings::default()`：普通模式、预览关、showGrave / showSecrets /
+/// showOppDeckGuess 开、showEffects / showPlayOrder 关），云统计关（没有云端胜率与切片行），不脱敏。对局态（`game` /
+/// `opp` / `secrets`）从本 case 已产出的 VM 读回，与生产帧装配读同一组字段。
+fn golden_opp_panel(vm: &Value) -> Result<Value, String> {
+    use hm_core::opp_panel::{opp_panel_vm, OppPanelFlags, OppPanelInput};
+    use hm_core::types::{AppSettings, GameVM, OppVM, SecretVM, UiMode};
+    let game: GameVM =
+        serde_json::from_value(vm["game"].clone()).map_err(|e| format!("game 读回：{e}"))?;
+    let opp: OppVM =
+        serde_json::from_value(vm["opp"].clone()).map_err(|e| format!("opp 读回：{e}"))?;
+    let secrets: Option<SecretVM> =
+        serde_json::from_value(vm["secrets"].clone()).map_err(|e| format!("secrets 读回：{e}"))?;
+    let d = AppSettings::default();
+    let panel = opp_panel_vm(&OppPanelInput {
+        opp: &opp,
+        secrets: secrets.as_ref(),
+        game: &game,
+        slice: None,
+        flags: OppPanelFlags {
+            expert: d.ui_mode == UiMode::Expert,
+            show_secrets: d.show_secrets,
+            show_grave: d.show_grave,
+            show_effects: d.show_effects,
+            show_play_order: d.show_play_order,
+            show_opp_deck_guess: d.show_opp_deck_guess,
+            overlay_preview: d.overlay_preview,
+        },
+    });
+    serde_json::to_value(panel).map_err(|e| format!("oppPanel 序列化：{e}"))
+}
+
+/// 全集比对：十四个键逐字段相等（`overlay` 见 [`golden_overlay`]，`oppPanel` 见 [`golden_opp_panel`]），返回第一处不符。
 fn compare(expected: &Value, actual: &Value) -> Option<String> {
     [
         "game",
@@ -392,6 +426,7 @@ fn compare(expected: &Value, actual: &Value) -> Option<String> {
         "bgPool",
         "overlay",
         "counterBadges",
+        "oppPanel",
     ]
     .into_iter()
     .find_map(|k| first_diff(&expected[k], &actual[k], k))

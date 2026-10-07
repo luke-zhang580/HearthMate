@@ -5,7 +5,7 @@
 import type { ArenaDraftVM } from './arenaDraft.js';
 import type { BgPoolVM, BgVM } from './battlegrounds.js';
 import type { DeckVM } from './cards.js';
-import type { BoardVM, CoinPlay, CounterBadgeVM, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
+import type { BoardVM, CoinPlay, CounterBadgeVM, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppPanelVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
 import type { OverlayVM } from './overlay.js';
 import type { ArenaOfferVM, ArenaRedraftVM, WrTone } from './records.js';
 import type { AppSettings, SkinFrameVM, UiMode } from './settings.js';
@@ -814,4 +814,8 @@ skin?: SkinFrameVM,
 /**
  * 竞技场选秀悬浮层（WASM 批 5 O-06）：舞台 / 独立竞技场窗要画的文案与色调；只在选秀界面进行中且不在对局时给，悬浮层类窗口专属（主窗帧不带）
  */
-arenaDraft?: ArenaDraftVM, };
+arenaDraft?: ArenaDraftVM, 
+/**
+ * 对手面板（WASM 批 4 O-02）：头部 chip 与提示（含云端环境胜率）、手牌分区计数、区块显隐、奥秘助手标题与演示数据；宿主每帧恒给，只发悬浮层类窗口
+ */
+oppPanel?: OppPanelVM, };
