@@ -13,6 +13,7 @@
 
 pub mod arena;
 pub mod deck;
+pub mod decklib;
 // 测试构建里 `build_share_image` / `JsCanvas` 同样无调用方，这条期望在两种构建下都成立
 #[expect(
     dead_code,

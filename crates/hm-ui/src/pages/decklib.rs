@@ -147,7 +147,7 @@ struct Env {
     tr: Tr,
     frame: Memo<LibFrame>,
     /// 卡库代次（单独一个 Memo：matchesRevision 等别的帧字段变了，分析面板不跟着重画）
-    gen: Memo<String>,
+    card_gen: Memo<String>,
     ticks: Ticks,
 }
 
@@ -175,11 +175,11 @@ fn bump(tick: Tick) {
 
 /// 登记当前挂载页；卸载时只撤销自己这一代（新页可能已经挂上）。
 fn mount(ticks: Ticks) {
-    let gen = MOUNT_GEN.get().wrapping_add(1);
-    MOUNT_GEN.set(gen);
-    MOUNTED.set(Some((gen, ticks)));
+    let epoch = MOUNT_GEN.get().wrapping_add(1);
+    MOUNT_GEN.set(epoch);
+    MOUNTED.set(Some((epoch, ticks)));
     on_cleanup(move || {
-        if MOUNTED.get().is_some_and(|(g, _)| g == gen) {
+        if MOUNTED.get().is_some_and(|(e, _)| e == epoch) {
             MOUNTED.set(None);
         }
         dom::disconnect_nav();
@@ -508,7 +508,7 @@ fn list_block(env: Env) -> impl IntoView {
                 <For
                     each=rows
                     key=|row: &DeckRow| row.fp.clone()
-                    children=move |row: DeckRow| row::deck_item(env, row)
+                    children=move |item: DeckRow| row::deck_item(env, item)
                 />
             </div>
             // 空态只留一句说明 + 一颗「新增卡组」（IR2-E-36）：「保存当前卡组」就在右侧表单里
@@ -674,13 +674,13 @@ pub fn DeckLibPage() -> impl IntoView {
     let ctx = use_app();
     let tr = ctx.tr;
     let frame = Memo::new(move |_| ctx.state.with(|s| LibFrame::of(s.as_deref())));
-    let gen = Memo::new(move |_| frame.with(|f| f.db_gen.clone()));
+    let card_gen = Memo::new(move |_| frame.with(|f| f.db_gen.clone()));
     let ticks = Ticks::new();
     let env = Env {
         ctx,
         tr,
         frame,
-        gen,
+        card_gen,
         ticks,
     };
     mount(ticks);
