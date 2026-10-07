@@ -1352,6 +1352,8 @@ impl ShellFrameInput {
 ///
 /// 热帧**只序列化一次**（C1-08）：数据面按字段叠进同一份类型化 `AppState`，
 /// 由 [`crate::state::hot_frame_json`] 直接写成 JSON。S5 起这一步连 `Ctx` 锁都不持。
+/// 只给部分窗口的字段（`scoped_fields`）单独序列化后按受众拼回（r10-gaps-b 按窗口裁剪）：
+/// `hot_json` 是全量，`views` 是悬浮层 / 面板收的裁剪版。
 #[must_use]
 pub fn compose_frame(
     engine: EngineFrameInput,
@@ -1402,11 +1404,14 @@ pub fn compose_frame(
         &shell.page_settings,
         data,
     );
+    // 只给部分窗口的字段先摘下（r10-gaps-b）：其余字段照旧只序列化一次，再按受众拼回
+    let scoped = scoped_fields(&mut snapshot);
     // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_json` 跳过
-    let hot_json = crate::state::hot_frame_json(&snapshot).unwrap_or_else(|e| {
+    let body = crate::state::hot_frame_json(&snapshot).unwrap_or_else(|e| {
         tracing::warn!("[broadcast] 热帧序列化失败：{e}");
         "{}".to_string()
     });
+    let (hot_json, views) = crate::state::assemble_scoped(&body, &scoped);
     let (settings_rev, settings) = shell.settings;
     let mut frame = crate::state::StateFrame::new(
         seq,
@@ -1428,7 +1433,44 @@ pub fn compose_frame(
         ],
     );
     frame.cloud_keys = Some(cloud_keys);
+    frame.views = views;
     frame
+}
+
+/// 一个受众字段的值 JSON（序列化失败按 `null` 下发并告警，同热帧的兜底口径）。
+fn scoped_json<T: serde::Serialize>(key: &str, value: &T) -> String {
+    serde_json::to_string(value).unwrap_or_else(|e| {
+        tracing::warn!("[broadcast] 热帧字段 {key} 序列化失败：{e}");
+        "null".to_string()
+    })
+}
+
+/// 只发给部分窗口的顶层字段（r10-gaps-b，按窗口裁剪；见 [`crate::state`] 模块头「按窗口裁剪」）：从快照上摘下、
+/// 单独序列化，由 [`crate::state::assemble_scoped`] 按受众拼回热帧。全量热帧（`get-state` / 事件回落 / 去重指纹）
+/// 是各受众字段的并集；经每窗 Channel 收流的窗口只收自己那份。
+///
+/// - `status`：主窗收整份；悬浮层 / 独立面板只留 `health` / `arenaContext`——状态页整页（`page`）与首启引导
+///   （`onboarding`）是主窗专属（每帧 3–6 KB，w2-host-status 报告 §6）。
+///
+/// 以后的悬浮层专属字段（批 4 w4-host-overlay 的 `OverlayVM`，挂 `AppState` 末尾）照此追加一项：
+/// `snapshot.<字段>.take()` 序列化成 `full`，`views` 写 `(FrameAudience::Main, None)`（主窗整键不带），悬浮层不列
+/// （收全量版）。键名写线上名（camelCase），与契约的 serde 名一致（`frame_scoped_fields_*` 用例对拍）。
+fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::ScopedField> {
+    use crate::state::{FrameAudience, ScopedField};
+    let mut out = Vec::new();
+    if let Some(mut status) = snapshot.status.take() {
+        let page = status.page.take();
+        let onboarding = status.onboarding.take();
+        let lite = scoped_json("status", &status);
+        status.page = page;
+        status.onboarding = onboarding;
+        out.push(ScopedField {
+            key: "status",
+            full: Some(scoped_json("status", &status)),
+            views: vec![(FrameAudience::Overlay, Some(lite))],
+        });
+    }
+    out
 }
 
 /// 主窗壳的宿主 VM（WASM 批 1）：`status`（状态页健康汇总 + 竞技场上下文，[`crate::status`]）与
@@ -4220,6 +4262,57 @@ mod tests {
             ranked["game"]
         );
         assert_eq!(ranked["status"]["arenaContext"], serde_json::json!(false));
+    }
+
+    /// r10-gaps-b：状态页整页 / 首启引导只给主窗——全量热帧（`get-state` / 事件回落）照带，悬浮层 / 面板的裁剪版
+    /// 只留 `health` / `arenaContext`，其余字段两份相同（`scoped_fields` 的键名与契约 serde 名一致）。
+    #[test]
+    fn frame_scoped_fields_keep_status_page_for_main_only() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let frame = build_frame(&mut c, 1, &DataPlane::default());
+        let full = frame.hot_map();
+        assert!(full["status"].get("page").is_some(), "全量带状态页整页");
+        assert!(full["status"].get("onboarding").is_some(), "全量带首启引导");
+        let audiences: Vec<_> = frame.views.iter().map(|(a, _)| *a).collect();
+        assert_eq!(
+            audiences,
+            vec![crate::state::FrameAudience::Overlay],
+            "只有悬浮层受众有裁剪版"
+        );
+        let lite_json = &frame.views[0].1;
+        assert!(lite_json.len() < frame.hot_json.len());
+        let mut lite: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(lite_json).expect("合法 JSON");
+        assert!(
+            lite["status"].get("page").is_none(),
+            "悬浮层帧无 status.page"
+        );
+        assert!(
+            lite["status"].get("onboarding").is_none(),
+            "悬浮层帧无 status.onboarding"
+        );
+        assert_eq!(lite["status"]["health"], full["status"]["health"]);
+        assert_eq!(
+            lite["status"]["arenaContext"],
+            full["status"]["arenaContext"]
+        );
+        let mut rest = full.clone();
+        rest.remove("status");
+        lite.remove("status");
+        assert_eq!(lite, rest, "其余字段两份相同");
+        // 契约字段名对拍：摘下再拼回的键就是 `AppState.status` / `StatusVM.page` / `.onboarding` 的线上名
+        let contract = serde_json::to_value(hm_core::types::AppState {
+            status: Some(hm_core::types::StatusVM {
+                page: Some(hm_core::types::StatusPageVM::default()),
+                onboarding: Some(hm_core::types::OnboardingVM::default()),
+                ..hm_core::types::StatusVM::default()
+            }),
+            ..hm_core::types::AppState::default()
+        })
+        .expect("契约");
+        assert!(contract["status"].get("page").is_some());
+        assert!(contract["status"].get("onboarding").is_some());
     }
 
     /// 分片键必须全部在（否则渲染层第一帧拿不到 settings / metaStats）。
