@@ -2098,3 +2098,59 @@ fn advanced_json_gate_accepts_whatever_the_renderer_could_accept() {
         );
     }
 }
+
+/// r10-accept-fix4（R10-X1）：宿主闸的原因与 TS `validateSkin(text, 深色基底 fallback).errors` 同码同参；放行回空表；
+/// 提示码的线上字面量 = `as_str`（= locale 键 `skin.issue.<code>`），`SkinIssueVM` 往返不丢参数、无参数的码不写 `params`。
+#[test]
+fn gate_issues_are_the_dark_base_errors_on_the_wire() {
+    for code in SKIN_ISSUE_CODES {
+        assert_eq!(
+            serde_json::to_value(code).expect("序列化"),
+            Value::from(code.as_str())
+        );
+        let back: SkinIssueCode = serde_json::from_value(Value::from(code.as_str())).expect("读回");
+        assert_eq!(back, code);
+    }
+    // 放行：空表（与 advanced_json_accepted 逐条一致）
+    let one_side = json!({
+        "surface": { "baseColor": { "light": "#ffffff", "dark": "url(x)" } }
+    })
+    .to_string();
+    for ok in ["{}", "", one_side.as_str()] {
+        assert!(advanced_json_issues(ok).is_empty(), "{ok}");
+        assert!(advanced_json_accepted(ok), "{ok}");
+    }
+    // 不放行：深色基底那一档的 errors，逐条同 validateSkin
+    let two = json!({
+        "surface": { "line": "url(x)" },
+        "overlay": { "maskBg": "rgba(0,0,0,.5)" }
+    })
+    .to_string();
+    let issues = advanced_json_issues(&two);
+    assert_eq!(issues, validate_skin_str(&two, &default_skin()).errors);
+    assert_eq!(
+        serde_json::to_value(issues.iter().map(SkinIssue::to_vm).collect::<Vec<_>>())
+            .expect("序列化"),
+        json!([
+            { "code": "badColor", "params": { "path": "surface.line" } },
+            { "code": "maskOpaque" }
+        ])
+    );
+    // 整份拒绝：那一条原因（数参按 f64 写出）
+    let future = advanced_json_issues(r#"{"schemaVersion":2}"#);
+    assert_eq!(future.len(), 1);
+    let vm = future[0].to_vm();
+    assert_eq!(
+        serde_json::to_string(&vm).expect("序列化"),
+        r#"{"code":"schemaVersionTooNew","params":{"v":2.0,"max":1.0}}"#
+    );
+    let back: SkinIssueVM =
+        serde_json::from_str(r#"{"code":"schemaVersionTooNew","params":{"v":2,"max":1}}"#)
+            .expect("JS 写出的整数读回");
+    assert_eq!(back, vm);
+    assert!(!advanced_json_issues("{ not json").is_empty());
+    assert_eq!(
+        advanced_json_issues(&"x".repeat(MAX_SKIN_JSON_BYTES + 1))[0].code,
+        SkinIssueCode::TooLarge
+    );
+}

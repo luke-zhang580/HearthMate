@@ -3,11 +3,15 @@
 // IPC 返回形状（宿主自己拼的那些；返回裸契约类型的命令直接用上面各模块的类型）
 
 import type { ArenaDeckEntry, ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaStatContext, ArenaStatsMode, MatchMulliganViewVM, MatchRecord, MatchSide, MatchSummaryBucket, WlBarRowVM, WrTone } from './records.js';
-import type { CounterVis, SpecialCounterId, UiMode } from './settings.js';
+import type { CounterVis, SkinIssueVM, SpecialCounterId, UiMode } from './settings.js';
 
 export type IpcResult = { ok: boolean, error: string | null, };
 
-export type IpcApplied = { ok: boolean, error: string | null, applyErrors?: Array<string>, };
+export type IpcApplied = { ok: boolean, error: string | null, applyErrors?: Array<string>, 
+/**
+ * 被宿主皮肤闸摘掉的 `skinAdvancedJson` 的原因（该键没写）；缺省 = 没摘
+ */
+skinIssues?: Array<SkinIssueVM>, };
 
 export type IpcSavedPath = { ok: boolean, path?: string, error?: string, };
 
@@ -777,7 +781,11 @@ ok: true,
 /**
  * 恒 `null`（恒写出）
  */
-error: null, json: string, };
+error: null, json: string, 
+/**
+ * 宿主皮肤闸不收这份文本的原因（非空）；缺省 = 闸收下
+ */
+issues?: Array<SkinIssueVM>, };
 
 export type UserSkinPreset = { id: string, name: string, createdAt: number, updatedAt: number, };
 
@@ -847,4 +855,8 @@ restored: boolean,
 /**
  * 设置已落盘、但没生效的副作用名（同 `IpcApplied.applyErrors`）
  */
-applyErrors?: Array<string>, };
+applyErrors?: Array<string>, 
+/**
+ * 快照里的 `skinAdvancedJson` 没过宿主皮肤闸、被摘掉的原因（该键没写，同 `IpcApplied.skinIssues`）；缺省 = 没摘
+ */
+skinIssues?: Array<SkinIssueVM>, };

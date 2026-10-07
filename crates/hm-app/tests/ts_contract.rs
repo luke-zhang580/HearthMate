@@ -82,7 +82,9 @@ use hm_core::prev_settings::{
     RestorePrevSettingsReply, RestorePrevSettingsRequest, SettingsSnapshotKind,
 };
 use hm_core::settings_ui::*;
-use hm_core::skin::{SkinFrameVM, SkinHostsVM, SkinTone, SkinVM};
+use hm_core::skin::{
+    SkinFrameVM, SkinHostsVM, SkinIssueCode, SkinIssueParam, SkinIssueVM, SkinTone, SkinVM,
+};
 use hm_core::types::*;
 use ts_rs::TS;
 
@@ -390,6 +392,10 @@ fn modules() -> Vec<Module> {
                 SkinVM,
                 SkinHostsVM,
                 SkinFrameVM,
+                // r10-accept-fix4（R10-X1）：宿主皮肤闸的原因（skin-import / set-setting / restore-prev-settings 回包）
+                SkinIssueCode,
+                SkinIssueParam,
+                SkinIssueVM,
                 UiMode,
                 CounterVis,
                 CounterSideModes,
@@ -1161,6 +1167,127 @@ fn render_vectors() -> String {
             ])
         })
         .collect();
+    // r10-accept-fix4（P3-3）：宿主皮肤 VM（`hm_core::skin::skin_frame_vm`，输入经 `hm_app::skin_vm::skin_inputs` 从设置 JSON
+    // 取——与帧装配同一条路径）。TS 侧（contractVectors.test.ts）用同一份设置跑 shared/skin.ts + 注入器口径
+    // （resolveSkin → skinToCssVars / resolvedSurfaceTone / tileSurfaceTone / clampPanelAlpha）逐键比对：TS 悬浮层改读
+    // SkinVM 之前两份实现并存，这组向量是它们之间唯一的连线。覆盖：预设 × 深 / 浅 / 跟随系统 × 简单层 / 高级层
+    //（含高级层不合法回落、成对颜色只有一侧合法、底图、色盲方案、alpha 钳制）。值只能由 Rust 引擎算，不能手写
+    let skin_defaults = default_settings_map();
+    let skin_cases: [(&str, Value); 13] = [
+        ("slate·深·简单层（出厂）", json!({})),
+        (
+            "slate·浅·简单层（出厂深底色随基底换浅，D2-01）",
+            json!({ "skinBase": "light" }),
+        ),
+        (
+            "ivory·深·简单层（主窗深底、面板浅面）",
+            json!({ "skinPreset": "ivory" }),
+        ),
+        (
+            "ivory·浅·简单层（悬浮层 alpha 低于浅色下限被钳）",
+            json!({ "skinPreset": "ivory", "skinBase": "light", "overlayOpacity": 0.3 }),
+        ),
+        (
+            "high-contrast·深·色盲方案 + 边框职业色",
+            json!({
+                "skinPreset": "high-contrast",
+                "skinSemanticScheme": "deuteranopia",
+                "skinClassScheme": "frame",
+            }),
+        ),
+        (
+            "streamer·浅·琥珀强调色（warn 守卫）",
+            json!({ "skinPreset": "streamer", "skinBase": "light", "skinAccent": "#e0a13a" }),
+        ),
+        (
+            "photo·深·底图（contain / 罩 .7 / 模糊 12）",
+            json!({
+                "skinPreset": "photo",
+                "skinBgMode": "image",
+                "skinBgImage": "file:///C:/Users/u/AppData/Roaming/HearthMate/skins/current/bg-1.png",
+                "skinBgMask": 0.7,
+                "skinBgBlur": 12,
+                "skinBgFit": "contain",
+                "overlayOpacity": 0.5,
+            }),
+        ),
+        (
+            "charcoal-gold·跟随系统·简单层",
+            json!({ "skinPreset": "charcoal-gold", "skinBase": "auto" }),
+        ),
+        (
+            "slate·深·高级层（强调 / 状态 / 悬浮层 / 圆角 / 动效）",
+            json!({
+                "skinAdvancedJson": json!({
+                    "accent": { "color": "#d94f9a", "softPct": 18 },
+                    "status": { "ok": "#2fa36b", "info": "#6a7fe0" },
+                    "overlay": { "surfaceRgb": "10 12 18", "blur": 20, "chipAlpha": 0.8 },
+                    "shape": { "radiusMd": 10, "radiusPanel": 14 },
+                    "motion": { "reduce": true },
+                })
+                .to_string(),
+            }),
+        ),
+        (
+            "ivory·浅·高级层「浅基底 + 深底色」（D2-01）",
+            json!({
+                "skinPreset": "ivory",
+                "skinBase": "light",
+                "skinAdvancedJson": json!({ "base": "light", "surface": { "baseColor": "#1b1d24" } })
+                    .to_string(),
+            }),
+        ),
+        (
+            "deep-sea·深·高级层不合法（整份回落简单层）",
+            json!({
+                "skinPreset": "deep-sea",
+                "skinAdvancedJson": r#"{"surface":{"baseColor":"url(x)"}}"#,
+            }),
+        ),
+        (
+            "colorblind·跟随系统·高级层成对颜色 + tritanopia",
+            json!({
+                "skinPreset": "colorblind",
+                "skinBase": "auto",
+                "skinSemanticScheme": "tritanopia",
+                "skinAdvancedJson": json!({
+                    "surface": { "baseColor": { "dark": "#101418", "light": "#f5f7fa" } },
+                    "text": { "primary": { "dark": "#f0f0f0", "light": "#1a1a1a" } },
+                })
+                .to_string(),
+            }),
+        ),
+        (
+            "slate·跟随系统·成对颜色只有浅侧合法（深色那两套回落简单层）",
+            json!({
+                "skinBase": "auto",
+                "skinAdvancedJson": json!({
+                    "surface": { "baseColor": { "light": "#fafafa", "dark": "url(x)" } },
+                })
+                .to_string(),
+            }),
+        ),
+    ];
+    let skin_vms: Vec<Value> = skin_cases
+        .into_iter()
+        .map(|(name, patch)| {
+            let mut settings = serde_json::Map::new();
+            for key in hm_app::skin_vm::SKIN_FP_KEYS {
+                let value = skin_defaults.get(key).cloned().unwrap_or(Value::Null);
+                settings.insert(key.to_string(), value);
+            }
+            if let Value::Object(patch) = patch {
+                settings.extend(patch);
+            }
+            let settings = Value::Object(settings);
+            let (inputs, opacity) = hm_app::skin_vm::skin_inputs(&settings);
+            json!({
+                "name": name,
+                "settings": settings,
+                "vm": hm_core::skin::skin_frame_vm(&inputs, opacity),
+            })
+        })
+        .collect();
     let vectors = json!({
         "matchRateFromWl": rate,
         "matchWlOf": wl,
@@ -1181,6 +1308,7 @@ fn render_vectors() -> String {
         "uiModeCounterModes": ui_mode_counters,
         "counterSections": counter_sections,
         "settingsUiRows": settings_ui_rows,
+        "skinFrameVm": skin_vms,
         "specialCounterIds": counter_ids,
         "defaultShowSettings": show_defaults,
         "ipcArgNames": ipc_args,

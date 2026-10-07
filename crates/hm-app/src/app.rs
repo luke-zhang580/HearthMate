@@ -1467,8 +1467,9 @@ pub fn compose_frame(
     });
     let (hot_json, views) = crate::state::assemble_scoped(&body, &scoped);
     let (settings_rev, settings) = shell.settings;
-    // WASM 批 3（M-08）：皮肤 VM 随设置一起是低频分片，按皮肤输入指纹记忆化（皮肤键没变不重算、不重发）
-    let skin_shard = crate::skin_vm::skin_shard(&settings);
+    // WASM 批 3（M-08）：皮肤 VM 随设置一起是低频分片，按皮肤输入指纹记忆化（皮肤键没变不重算、不重发）；
+    // P3-4：设置分片没换（同修订号、同一个 Arc）时连指纹都不算
+    let skin_shard = crate::skin_vm::skin_shard(settings_rev, &settings);
     let mut frame = crate::state::StateFrame::new(
         seq,
         hot_json,

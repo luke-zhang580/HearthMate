@@ -17,6 +17,7 @@ use hm_core::prev_settings::{
     restore_patch, RestorePrevSettingsReply, RestorePrevSettingsRequest, SettingsSnapshotKind,
     PREV_SETTINGS_SNAPSHOT_KEY,
 };
+use hm_core::skin::SkinIssueVM;
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager, State, Window};
 
@@ -178,10 +179,11 @@ fn set_setting_blocking(
         settings::restrict_settings_patch_to_overlay_keys(&raw)
     };
     let mut clean = settings::sanitize_settings_patch(&scoped);
-    // WASM 批 3（M-08）：高级层皮肤 JSON 过与渲染层同一份的皮肤校验（hm_core::skin），不过就摘掉
-    crate::skin_vm::screen_skin_patch(&mut clean);
+    // WASM 批 3（M-08）：高级层皮肤 JSON 过与渲染层同一份的皮肤校验（hm_core::skin），不过就摘掉。
+    // P3-2：摘掉的原因随回包 `skinIssues` 回给渲染层（此前多键补丁照回 ok、只留 warn 日志，用户数据被静默丢弃）
+    let skin_issues = crate::skin_vm::screen_skin_patch(&mut clean);
     if clean.is_empty() {
-        return applied_failure("invalid");
+        return with_skin_issues(applied_failure("invalid"), skin_issues);
     }
 
     // AR-01：取串行闸 → 读旧热键 → 写，守卫持到副作用跑完（见 `write_setting_patch`）
@@ -194,22 +196,26 @@ fn set_setting_blocking(
     match saved {
         Ok(true) => {}
         // 整个补丁都已被更晚到达的写覆盖：设置本身没问题，只是这次不用写（也不跑副作用）
-        Ok(false) => return reply::ok_applied(&[]),
+        Ok(false) => return with_skin_issues(reply::ok_applied(&[]), skin_issues),
         Err(e) => {
             tracing::warn!("[settings] 保存失败：{e}");
-            return match e {
+            let failed = match e {
                 SettingsError::LoadFailed | SettingsError::Write(_) => applied_failure("write"),
             };
+            return with_skin_issues(failed, skin_issues);
         }
     }
     if geometry_only {
         crate::app::schedule_settings_flush(&app);
     }
-    reply::ok_applied(&run_side_effects(
-        &app,
-        &ctx,
-        &side_effects_for(&clean, &prev_hotkey),
-    ))
+    with_skin_issues(
+        reply::ok_applied(&run_side_effects(
+            &app,
+            &ctx,
+            &side_effects_for(&clean, &prev_hotkey),
+        )),
+        skin_issues,
+    )
 }
 
 /// 通道 `set-ui-mode`（WASM 批 2，M-02）：普通 / 专家模式的宿主原子写。
@@ -371,12 +377,14 @@ fn restore_prev_settings_blocking(
         serial: _serial,
         prev_hotkey,
         patch,
+        skin_issues,
         saved,
     } = write_restore_prev(&ctx, req.kind, seq);
     let not_restored = IpcReply::Data(RestorePrevSettingsReply {
         ok: true,
         restored: false,
         apply_errors: None,
+        skin_issues: skin_issues.clone(),
     });
     match saved {
         Some(Ok(true)) => {}
@@ -392,6 +400,7 @@ fn restore_prev_settings_blocking(
         ok: true,
         restored: true,
         apply_errors: (!errors.is_empty()).then_some(errors),
+        skin_issues,
     })
 }
 
@@ -409,6 +418,8 @@ pub(crate) struct RestorePrevWrite<'a> {
     pub prev_hotkey: String,
     /// 净化后、按到达序剔除过期键之后真正写下的补丁（副作用按它算）；没有可恢复的键时为空
     pub patch: Map<String, Value>,
+    /// 快照里的 `skinAdvancedJson` 没过宿主皮肤闸、被摘掉时的原因（P3-1：与 `set-setting` 同一道闸）；`None` = 没摘
+    pub skin_issues: Option<Vec<SkinIssueVM>>,
     /// 写入结论：`None` = 这一类没有可恢复的键、没写；`Some(Ok(false))` = 整个补丁都已被更晚到达的写覆盖
     pub saved: Option<Result<bool, SettingsError>>,
 }
@@ -439,15 +450,20 @@ pub(crate) fn write_restore_prev(
             serial,
             prev_hotkey,
             patch: Map::new(),
+            skin_issues: None,
             saved: None,
         };
     };
     let mut patch = settings::sanitize_settings_patch(&Value::Object(plan));
+    // P3-1：快照里的高级层皮肤 JSON 过与 `set-setting` 同一道宿主皮肤闸（旧版本留下的值可能过不了），不过就摘掉、
+    // 其余键照写，原因随回包 `skinIssues`
+    let skin_issues = crate::skin_vm::screen_skin_patch(&mut patch);
     let saved = Some(ctx.write_settings_ordered(&mut patch, seq, false));
     RestorePrevWrite {
         serial,
         prev_hotkey,
         patch,
+        skin_issues,
         saved,
     }
 }
@@ -603,7 +619,15 @@ fn applied_from(result: IpcResult) -> IpcApplied {
         ok: result.ok,
         error: result.error,
         apply_errors: None,
+        skin_issues: None,
     }
+}
+
+/// `set-setting` 的回包附上宿主皮肤闸摘掉 `skinAdvancedJson` 的原因（P3-2，[`crate::skin_vm::screen_skin_patch`]）；
+/// `None`（没摘）时原样返回，线上字节不变。
+fn with_skin_issues(mut reply: IpcApplied, issues: Option<Vec<SkinIssueVM>>) -> IpcApplied {
+    reply.skin_issues = issues;
+    reply
 }
 
 /// [`write_setting_patch`] 的结论。
@@ -1190,6 +1214,16 @@ mod tests {
             select.contains("write_settings_ordered("),
             "选预设要按到达序写"
         );
+        // P3-1：选预设的补丁过与 set-setting 同一道宿主皮肤闸（写之前）
+        assert!(
+            select.find("preset_select_patch(").expect("补丁经闸")
+                < select.find("write_settings_ordered(").expect("写"),
+            "先过闸再写"
+        );
+        assert!(
+            body_of(shell, "fn preset_select_patch(").contains("screen_skin_patch("),
+            "选预设的高级层过宿主皮肤闸"
+        );
         assert!(
             body_of(shell, "fn skin_remove_image_blocking(").contains("write_settings_ordered(")
         );
@@ -1458,6 +1492,47 @@ mod tests {
         }
     }
 
+    /// P3-2：`set-setting` 补丁里的 `skinAdvancedJson` 被宿主皮肤闸摘掉时，回包带原因——多键补丁 `ok` +
+    /// `skinIssues`（其余键照写），只剩它时 `invalid` + `skinIssues`；没摘时线上字节与改前相同。
+    #[test]
+    fn set_setting_reply_reports_screened_skin_json() {
+        use super::{applied_failure, with_skin_issues};
+        use crate::ipc::reply;
+        use hm_core::ipc::IpcApplied;
+
+        let mut patch = serde_json::Map::new();
+        patch.insert("skinAccent".into(), json!("#e0a13a"));
+        patch.insert("skinAdvancedJson".into(), json!(r#"{"schemaVersion":2}"#));
+        let issues = crate::skin_vm::screen_skin_patch(&mut patch);
+        assert_eq!(
+            patch.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["skinAccent"],
+            "只摘坏的高级层，其余键照写"
+        );
+        let want_issues = json!([
+            { "code": "schemaVersionTooNew", "params": { "v": 2.0, "max": 1.0 } }
+        ]);
+        let multi = with_skin_issues(reply::ok_applied(&[]), issues.clone());
+        assert_eq!(
+            wire(&multi),
+            wire(&json!({ "ok": true, "error": null, "skinIssues": want_issues }))
+        );
+        let only = with_skin_issues(applied_failure("invalid"), issues);
+        assert_eq!(
+            wire(&only),
+            wire(&json!({ "ok": false, "error": "invalid", "skinIssues": want_issues }))
+        );
+        for typed in [multi, only] {
+            let back: IpcApplied = serde_json::from_str(&wire(&typed)).expect("读回");
+            assert_eq!(back, typed);
+        }
+        // 没摘：与改前同字节
+        assert_eq!(
+            wire(&with_skin_issues(reply::ok_applied(&[]), None)),
+            wire(&json!({ "ok": true, "error": null }))
+        );
+    }
+
     /// `get-state`：回包原样携带快照那棵树（与改造前直接回 `Value` 逐字节相同），形状是 `AppState`
     /// （顶层键集与 `AppState` 相同；首键 `seq`、末键 `i18n`，与广播同一条拼装路径）。
     #[test]
@@ -1677,6 +1752,15 @@ mod restore_prev_settings_tests {
         assert!(gate < read, "先取闸再读");
         assert!(helper.contains("sanitize_settings_patch("), "补丁照常净化");
         assert!(helper.contains("write_settings_ordered("), "按到达序写");
+        // P3-1：与 set-setting 同一道宿主皮肤闸，在净化之后、写之前
+        let screen = helper
+            .find("screen_skin_patch(")
+            .expect("快照里的高级层过宿主皮肤闸");
+        assert!(
+            helper.find("sanitize_settings_patch(").expect("净化") < screen
+                && screen < helper.find("write_settings_ordered(").expect("写"),
+            "净化 → 皮肤闸 → 写"
+        );
         assert!(!helper.contains(".settings.set("), "不得绕过到达序直接写");
         assert_eq!(
             crate::settings::setting_json_max_bytes("prevSettingsSnapshot"),
@@ -1785,6 +1869,72 @@ mod restore_prev_settings_tests {
         drop(w);
         assert_eq!(read("skinAccent"), Some(json!("#112233")));
         assert_eq!(slot()["skin"]["skinAccent"], json!("#445566"));
+    }
+
+    /// P3-1：快照里的高级层皮肤 JSON 过与 `set-setting` 同一道宿主皮肤闸——过不了就摘掉（不写、当前值不动），其余皮肤键
+    /// 照写、这一类槽位照常清掉，原因随结论带出（回包 `skinIssues`）；过得了的照常写回、不带原因。
+    #[test]
+    fn write_restore_prev_screens_the_snapshot_skin_json() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let read = |key: &str| ctx.with(|c| c.settings.get(key).cloned());
+        let current = r##"{"accent":{"color":"#30b0c7"}}"##;
+        let snapshot = json!({
+            "__v": 2,
+            "skin": { "skinAccent": "#112233", "skinAdvancedJson": r#"{"schemaVersion":2}"# }
+        });
+        ctx.write_settings(
+            json!({
+                "prevSettingsSnapshot": snapshot.to_string(),
+                "skinAccent": "#000000",
+                "skinAdvancedJson": current,
+            })
+            .as_object()
+            .expect("对象"),
+        )
+        .expect("写");
+        let w = write_restore_prev(
+            &ctx,
+            SettingsSnapshotKind::Skin,
+            ctx.settings_order().fresh(),
+        );
+        assert!(matches!(w.saved, Some(Ok(true))), "{:?}", w.saved);
+        assert!(
+            !w.patch.contains_key("skinAdvancedJson"),
+            "坏的高级层被摘掉"
+        );
+        let issues = serde_json::to_value(w.skin_issues.clone()).expect("序列化");
+        drop(w);
+        assert_eq!(
+            issues,
+            json!([{ "code": "schemaVersionTooNew", "params": { "v": 2.0, "max": 1.0 } }])
+        );
+        assert_eq!(read("skinAccent"), Some(json!("#112233")), "其余皮肤键照写");
+        assert_eq!(
+            read("skinAdvancedJson"),
+            Some(json!(current)),
+            "当前高级层不动"
+        );
+        assert_eq!(read("prevSettingsSnapshot"), Some(json!("{}")));
+        // 过得了的高级层照常写回
+        let good = r##"{"accent":{"color":"#d94f9a"}}"##;
+        ctx.write_settings(
+            json!({
+                "prevSettingsSnapshot": json!({ "__v": 2, "skin": { "skinAdvancedJson": good } }).to_string(),
+            })
+            .as_object()
+            .expect("对象"),
+        )
+        .expect("写");
+        let w = write_restore_prev(
+            &ctx,
+            SettingsSnapshotKind::Skin,
+            ctx.settings_order().fresh(),
+        );
+        assert!(matches!(w.saved, Some(Ok(true))), "{:?}", w.saved);
+        assert!(w.skin_issues.is_none());
+        drop(w);
+        assert_eq!(read("skinAdvancedJson"), Some(json!(good)));
     }
 }
 
