@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use hm_contract::ipc::{ArenaRefCard, ArenaRunRow, ArenaRunSideboardRow};
 use hm_contract::types::{
-    AppState, ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM,
-    ArenaSeasonVM, ArenaStatsMode, ArenaWrKind, CloudArenaClassRow, CloudArenaClassesVM,
+    ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM, ArenaSeasonVM,
+    ArenaStatsMode, ArenaWrKind, CloudArenaClassRow, CloudArenaClassesVM,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -32,7 +32,7 @@ use super::{
     refocus_later, scroll_to_later, t_enum, t_or, tip_kv_attrs, to_fixed, tone_shape, MetricModel,
     NoArgs, NoteAction, NoteTone,
 };
-use crate::app::{use_app, AppCtx, Tab};
+use crate::app::{use_app, AppCtx, MainState, Tab};
 use crate::bridge;
 use crate::components::card_row::{CardRow, CardRowData};
 use crate::components::{card_art_tile_css, card_art_tile_urls};
@@ -126,7 +126,7 @@ struct ArenaFrame {
 }
 
 impl ArenaFrame {
-    fn of(state: Option<&AppState>) -> Self {
+    fn of(state: Option<&MainState>) -> Self {
         let Some(s) = state else {
             return Self {
                 lang: lang_or_default(""),

@@ -25,7 +25,7 @@ use wasm_bindgen::JsCast;
 
 use super::status_page::{action_button, report_refused, set_ui_mode, write_setting, Env};
 use super::{attr_selector, counter_pending, icon};
-use crate::app::AppCtx;
+use crate::app::{AppCtx, MainState};
 use crate::bridge;
 use crate::i18n::Tr;
 use crate::ui_text;
@@ -111,7 +111,7 @@ struct Track {
 }
 
 impl Track {
-    fn of(state: &hm_contract::types::AppState) -> Option<Self> {
+    fn of(state: &MainState) -> Option<Self> {
         let vm = state.status.as_ref()?.onboarding.as_ref()?;
         Some(Self {
             done: state.settings.onboarding_done,

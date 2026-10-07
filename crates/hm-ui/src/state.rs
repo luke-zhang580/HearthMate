@@ -1,4 +1,5 @@
-//! 整帧状态入口（WASM-BRIEF-w1 §2）：宿主三条状态流 → 合帧 → `AppState` → `AppCtx.state` 信号。
+//! 整帧状态入口（WASM-BRIEF-w1 §2）：宿主三条状态流 → 合帧 → 按窗口的解码类型解出 → 整帧信号（主窗是
+//! `AppCtx.state`）。
 //!
 //! 合帧语义 [`FrameMerger`] 逐行复刻 TS `tauri/api.ts` 的 `createStateBridge`（主线由
 //! `src/test/tauriBridge.test.ts` 锁定，C3-02 / IR-G-05）：
@@ -12,9 +13,15 @@
 //!
 //! 与 TS 的两处有意差异（行为等价，省拷贝）：
 //! 1. **字典不进 `AppState.i18n`**：交付的帧里 `i18n` 恒为空表，字典另走 [`crate::i18n::Tr`]（只在字典
-//!    真变了时换一次），免得每帧深拷贝几千条键值。页面取词一律用 `Tr`，不要读 `state.i18n`。
+//!    真变了时换一次），免得每帧深拷贝几千条键值。页面取词一律用 `Tr`（主窗投影 [`MainState`] 里没有 `i18n`）。
 //! 2. 字典恒取最新一份：TS 在「旧快照自带字典」时会让那一帧用快照里的旧字典、下一条热帧再换回
 //!    新字典；这里直接用新的。
+//!
+//! **解码类型按窗口分**（[`Frame`]；体积规约 W-10）：合帧器只碰 `serde_json::Value`，与解码类型无关；解码 /
+//! 交付 / 接线（[`start_frames`]）对 [`Frame`] 泛型，每个 bin 只单态化自己那一份。主窗包解成
+//! [`MainState`]——`AppState` 的主窗投影（只含主窗读的 14 个顶层字段，字段名 / 类型与 `AppState` 相同，见
+//! `app/frame.rs`），悬浮层专属与对局态子树不进主窗包的解码代码；悬浮层包（批 4 正式实现）定义自己的投影并实现
+//! [`Frame`] 即可复用同一套合帧与接线。
 //!
 //! 帧来源经 [`crate::bridge::subscribe_frames`]（w0-channel 的每窗 Channel，替身 / 订阅失败时回落事件；
 //! 两条路给出同样的消息，合帧器不区分）。
@@ -26,16 +33,25 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use hm_contract::types::AppState;
 use leptos::prelude::*;
-use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+use crate::app::MainState;
 use crate::bridge::{self, FrameMsg};
 use crate::i18n::{I18n, Tr};
 
-/// 整帧状态信号（`AppCtx.state`）：首帧到达前为 `None`。
-pub type StateSignal = RwSignal<Option<Arc<AppState>>>;
+/// 一个窗口的整帧解码类型：合好的整帧（`&Value`）按它反序列化后进 [`FrameSignal`]。主窗是 [`MainState`]。
+pub trait Frame: DeserializeOwned + Send + Sync + 'static {
+    /// 帧里的界面语言（`AppState.lang`）：交付时据此切 [`Tr`]。
+    fn lang(&self) -> &str;
+}
+
+/// 某个窗口的整帧信号：首帧到达前为 `None`。
+pub type FrameSignal<F> = RwSignal<Option<Arc<F>>>;
+
+/// 主窗整帧信号（`AppCtx.state`）。
+pub type StateSignal = FrameSignal<MainState>;
 
 /// 低频分片键表，与 Rust `hm_contract::types::STATE_SHARD_KEYS` / TS `SHARD_KEYS` 一一对应。
 pub const SHARD_KEYS: [&str; 7] = [
@@ -250,14 +266,14 @@ impl FrameMerger {
     }
 }
 
-/// 合好的整帧 → 契约类型（`&Value` 直接当 Deserializer，不再拷一份）。
-pub fn decode_app_state(frame: &Value) -> Result<AppState, serde_json::Error> {
-    AppState::deserialize(frame)
+/// 合好的整帧 → 本窗口的解码类型（`&Value` 直接当 Deserializer，不再拷一份；帧里本窗口不读的键按未知字段跳过）。
+pub fn decode_frame<F: Frame>(frame: &Value) -> Result<F, serde_json::Error> {
+    F::deserialize(frame)
 }
 
 /// 把一次合帧交付写进信号：先换字典 / 语言，再换整帧。返回交付的帧是否解不出契约（调用方据此
 /// [`FrameMerger::reject_delivery`]）。
-fn apply_delivery(state: StateSignal, tr: Tr, delivery: Delivery) -> bool {
+fn apply_delivery<F: Frame>(state: FrameSignal<F>, tr: Tr, delivery: Delivery) -> bool {
     let Delivery { frame, dict } = delivery;
     let Some(frame) = frame else {
         if let Some(dict) = dict {
@@ -265,11 +281,11 @@ fn apply_delivery(state: StateSignal, tr: Tr, delivery: Delivery) -> bool {
         }
         return false;
     };
-    match decode_app_state(&frame) {
+    match decode_frame::<F>(&frame) {
         Ok(app) => {
             match dict {
-                Some(dict) => tr.set(I18n::new(app.lang.clone(), dict)),
-                None => tr.set_lang(&app.lang),
+                Some(dict) => tr.set(I18n::new(app.lang().to_owned(), dict)),
+                None => tr.set_lang(app.lang()),
             }
             state.set(Some(Arc::new(app)));
             false
@@ -286,7 +302,12 @@ fn apply_delivery(state: StateSignal, tr: Tr, delivery: Delivery) -> bool {
 }
 
 /// 交付一次合帧；帧解不出契约就退回合帧器的去重闸门（借用在交付前已放开：写信号不会同步重入合帧器）。
-fn deliver_to(merger: &RefCell<FrameMerger>, state: StateSignal, tr: Tr, delivery: Delivery) {
+fn deliver_to<F: Frame>(
+    merger: &RefCell<FrameMerger>,
+    state: FrameSignal<F>,
+    tr: Tr,
+    delivery: Delivery,
+) {
     if apply_delivery(state, tr, delivery) {
         merger.borrow_mut().reject_delivery();
     }
@@ -296,7 +317,7 @@ fn deliver_to(merger: &RefCell<FrameMerger>, state: StateSignal, tr: Tr, deliver
 /// `renderer-ready`（等订阅生效后再发：宿主据此把整份快照补发进这条订阅，防订阅窗口期漏帧）。
 /// `get-state` 失败即初始化失败（TS `main().catch(showFatalBanner(err, 'init'))`），交给 `on_init_error`
 /// 落致命横幅；订阅失败时不发 `renderer-ready`（同 TS：`ready` 拒绝则补发请求不出）。
-fn start_host(state: StateSignal, tr: Tr, on_init_error: Rc<dyn Fn(String)>) {
+fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(String)>) {
     let merger = Rc::new(RefCell::new(FrameMerger::default()));
     leptos::task::spawn_local(async move {
         let feed = {
@@ -333,7 +354,7 @@ fn start_host(state: StateSignal, tr: Tr, on_init_error: Rc<dyn Fn(String)>) {
 }
 
 /// 无宿主：先读字典再读样例快照（字典先到，首帧不闪键名）；样例以 URL 的 `lang` 为准。
-fn start_sample(state: StateSignal, tr: Tr, lang: String) {
+fn start_sample<F: Frame>(state: FrameSignal<F>, tr: Tr, lang: String) {
     leptos::task::spawn_local(async move {
         let dict = match bridge::fetch_text_async(&format!("./locales/{lang}.json")).await {
             Ok(text) => serde_json::from_str::<Map<String, Value>>(&text).unwrap_or_else(|err| {
@@ -368,8 +389,8 @@ fn start_sample(state: StateSignal, tr: Tr, lang: String) {
 }
 
 /// 启动帧来源：有宿主桥走 invoke / listen，否则读内置样例（`sample_lang` 为 URL 的 `lang`）。
-pub fn start_frames(
-    state: StateSignal,
+pub fn start_frames<F: Frame>(
+    state: FrameSignal<F>,
     tr: Tr,
     has_host: bool,
     sample_lang: &str,
@@ -404,14 +425,19 @@ mod tests {
         v
     }
 
+    /// 主窗投影（测试里用它当解码类型）
+    fn decode(frame: &Value) -> Result<MainState, serde_json::Error> {
+        decode_frame::<MainState>(frame)
+    }
+
     #[test]
     fn sample_snapshot_decodes_into_contract() {
         let mut m = FrameMerger::default();
         let d = m.on_snapshot(sample());
         let frame = d.frame.expect("首帧交付");
-        let app = decode_app_state(&frame).expect("契约反序列化");
+        let app = decode(&frame).expect("契约反序列化");
         assert_eq!(app.seq, 17);
-        assert!(app.i18n.is_empty(), "字典不进 AppState，另走 Tr");
+        assert_eq!(frame["i18n"], json!({}), "字典不进交付的帧，另走 Tr");
         let dict = d.dict.expect("首帧带字典");
         assert_eq!(dict.get("status.title").map(String::as_str), Some("状态"));
     }
@@ -424,7 +450,7 @@ mod tests {
         let frame = d.frame.expect("新帧交付");
         assert!(frame.get("settings").is_some(), "分片合回");
         assert!(d.dict.is_none(), "字典没变就不重发");
-        let app = decode_app_state(&frame).expect("合帧后契约完整");
+        let app = decode(&frame).expect("合帧后契约完整");
         assert_eq!(app.seq, 18);
     }
 
@@ -433,7 +459,7 @@ mod tests {
         let mut m = FrameMerger::default();
         let d = m.on_state(hot(sample(), 5));
         let frame = d.frame.expect("照样交付");
-        assert!(decode_app_state(&frame).is_err(), "缺 settings 等必填分片");
+        assert!(decode(&frame).is_err(), "缺 settings 等必填分片");
     }
 
     /// NEW-hmui-b1-13：首帧前热帧（seq 18）先到、解不出契约 → 退回闸门；晚到的 get-state 快照（seq 17）带来分片后，
@@ -442,10 +468,10 @@ mod tests {
     fn rejected_hot_frame_is_redelivered_once_late_snapshot_brings_shards() {
         let mut m = FrameMerger::default();
         let d = m.on_state(hot(sample(), 18));
-        assert!(decode_app_state(&d.frame.expect("照样交付")).is_err());
+        assert!(decode(&d.frame.expect("照样交付")).is_err());
         m.reject_delivery();
         let d = m.on_snapshot(sample());
-        let app = decode_app_state(&d.frame.expect("补交付")).expect("合回分片后契约完整");
+        let app = decode(&d.frame.expect("补交付")).expect("合回分片后契约完整");
         assert_eq!(app.seq, 18, "交付的是较新的热帧，不是旧快照");
         assert!(
             m.on_snapshot(sample()).frame.is_none(),
