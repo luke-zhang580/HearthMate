@@ -12,7 +12,15 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Element, HTMLElement } from 'happy-dom';
 import { hostBodyHtml, withDom, type DomContext } from './fixtures/dom';
-import { hostSheets, loadRules, usedValue, winning, type CascadeEnv } from './fixtures/cssCascade';
+import {
+  hostSheets,
+  inheritedValue,
+  loadRules,
+  resolveVars,
+  usedValue,
+  winning,
+  type CascadeEnv,
+} from './fixtures/cssCascade';
 import {
   arenaDraftStagePos,
   arenaDraftStageRect,
@@ -31,7 +39,9 @@ import {
 import {
   contrast,
   deriveSimple,
+  over,
   parseColor,
+  PRESET_IDS,
   skinToCssVars,
   SKIN_SETTING_DEFAULTS,
 } from '../shared/skin';
@@ -360,11 +370,13 @@ test('NEW-overlay（HUD 图标对比度）：低透明度光晕（data-halo=on�
       ['hand', handIc],
       ['secret', secretIc],
     ];
+    // 默认态不挂这圈描边是有意的：图标的非文本对比度由胶囊自己的 --hm-chip-bg 兜（最坏 ≥8.4:1），
+    // 不靠描边——下面「R9-X1」两条用例锁胶囊底与图标色。这里只锁光晕描边不外溢到默认态（观感稳定）。
     for (const [label, el] of [...three, ['hp', hpIc] as [string, Element]])
       assert.equal(
         usedValue(el, 'filter', env) ?? 'none',
         'none',
-        `${label}：默认不透明度不该多描边`,
+        `${label}：默认态不该挂光晕描边（对比度靠胶囊底，见 R9-X1 用例）`,
       );
     // 同一份文档里翻转祖先属性再复查（也是 NEW-overlay-03 缓存修复的一次真实场景验证）
     html.dataset.halo = 'on';
@@ -406,6 +418,110 @@ test('IR2-F-10 / F-23：静止态图标（二级字）与开锁角标（warn 字
       assert.ok(ratio >= 3, `${label} ${key} 压面板面只有 ${ratio.toFixed(2)}:1`);
     }
   }
+});
+
+/*
+ * R9-X1（r10）：默认态（出厂不透明度 .94，不挂 data-halo）对手 HUD 手牌 / 牌库 / 奥秘图标的非文本对比度。
+ * 图标（.ic 描边 currentColor，颜色继承 .panel 的 --hm-text）紧邻的颜色是胶囊自己的底 --hm-chip-bg
+ * （面板面 × .8），WCAG 1.4.11 比的就是这一对。下面第一条在宿主真实的 #opp-hp 里锁「默认态就有这层底、
+ * 不随光晕切换、图标不另上色」，第二条按令牌把这一对的最坏对比度算出来。
+ * 扫描在留牌场景报的 2.73 / 2.85 不是这一对：那枚胶囊折到第二行被 #opp-hp 的单行高度裁掉（D2-04），
+ * 扫描照它的盒子取到的是同位置工具条「区块」按钮的图标像素（--hm-text-2）。
+ */
+test('R9-X1：默认态（不挂 data-halo）对手 HUD 手牌 / 牌库 / 奥秘胶囊恒有 --hm-chip-bg 底色（面板面 .8，不随光晕切换），图标描边 currentColor、颜色继承正文色', async () => {
+  await cascade((doc, env) => {
+    const html = doc.documentElement as unknown as HTMLElement;
+    html.removeAttribute('data-halo');
+    const kinds = ['deck', 'hand', 'secret'];
+    // 结构照 overlayHud.fillHud：span.hud-pill.<cls> > svg.ic + span（数字）
+    (q(doc, '#opp-hp') as unknown as HTMLElement).innerHTML = kinds
+      .map(
+        (cls) =>
+          `<span class="hud-pill ${cls}" id="x1-${cls}"><svg class="ic" id="x1-${cls}-ic"></svg><span>3</span></span>`,
+      )
+      .join('');
+    const text = resolveVars(q(doc, '#opp-hp'), 'var(--hm-text)', env);
+    assert.ok(parseColor(text), `#opp-hp 处的 --hm-text 解析不出颜色：${text}`);
+    const backgrounds: string[] = [];
+    for (const cls of kinds) {
+      const pill = q(doc, `#x1-${cls}`);
+      const ic = q(doc, `#x1-${cls}-ic`);
+      assert.equal(
+        winning(pill, 'background', env)?.value,
+        'var(--hm-chip-bg)',
+        `${cls}：默认态胶囊底不是 --hm-chip-bg`,
+      );
+      assert.equal(
+        winning(pill, 'background-color', env)?.value,
+        undefined,
+        `${cls}：有别的规则单独改了胶囊底色`,
+      );
+      const bg = usedValue(pill, 'background', env) ?? '';
+      assert.match(bg, /^rgba\(\d+ \d+ \d+ \/ 0\.8\)$/, `${cls}：胶囊底没解析成面板面 × .8：${bg}`);
+      backgrounds.push(bg);
+      assert.equal(usedValue(ic, 'stroke', env), 'currentColor', `${cls}：图标描边不跟 color 走`);
+      assert.equal(
+        inheritedValue(ic, 'color', env),
+        text,
+        `${cls}：图标颜色不是正文色（另上色要重算对比度）`,
+      );
+    }
+    // 光晕态只加图标描边（上面 NEW-overlay 那条），胶囊底不跟着变
+    html.dataset.halo = 'on';
+    kinds.forEach((cls, i) =>
+      assert.equal(
+        usedValue(q(doc, `#x1-${cls}`), 'background', env),
+        backgrounds[i],
+        `${cls}：胶囊底随光晕变了`,
+      ),
+    );
+  });
+});
+
+test('R9-X1：HUD 胶囊里继承正文色的单色图标压胶囊底 ≥3:1（WCAG 1.4.11），胶囊底垫纯白 / 纯黑取最坏、不计面板玻璃，任何面板不透明度都成立；全部预设 × 深 / 浅 / 跟随系统', () => {
+  // 胶囊底 = 面板面 × chipAlpha 叠在「面板玻璃叠游戏画面」上。玻璃叠画面的结果落在纯黑与纯白之间，
+  // 直接拿两端垫底就是任何 --panel-alpha、任何游戏画面下的最坏情况（比出厂 .94 实际值严得多）。
+  // chipAlpha：tokens.css 的 .panel 段写死一份，皮肤注入表按 overlay.chipAlpha 另写一份，
+  // 谁在面板里生效都按较小（更透 = 更差）的那个算。
+  const literal = /--hm-chip-bg: rgba\(var\(--hm-surface-rgb\) \/ ([\d.]+)\)/.exec(
+    read('src/renderer/styles/tokens.css'),
+  );
+  assert.ok(literal, 'tokens.css 里找不到 --hm-chip-bg 的面板面公式');
+  const tokenAlpha = Number(literal[1]);
+  assert.ok(tokenAlpha > 0 && tokenAlpha <= 1, `--hm-chip-bg 不透明度异常：${literal[1]}`);
+  const white = { r: 255, g: 255, b: 255, a: 1 };
+  const black = { r: 0, g: 0, b: 0, a: 1 };
+  // 跟随系统 = skinBase 'auto' + 系统深 / 浅（deriveSimple 第二参）
+  const bases: [string, Partial<SkinSettings>, boolean][] = [
+    ['深色', { skinBase: 'dark' }, false],
+    ['浅色', { skinBase: 'light' }, false],
+    ['跟随系统 · 系统浅色', { skinBase: 'auto' }, true],
+    ['跟随系统 · 系统深色', { skinBase: 'auto' }, false],
+  ];
+  const low: string[] = [];
+  for (const preset of PRESET_IDS) {
+    for (const [baseLabel, patch, prefersLight] of bases) {
+      const label = `${preset} · ${baseLabel}`;
+      const vars = skinToCssVars(
+        deriveSimple({ ...SKIN_SETTING_DEFAULTS, skinPreset: preset, ...patch }, prefersLight),
+        'overlay',
+        {},
+      );
+      const surface = surfaceOf(vars);
+      const injected = /\/ ([\d.]+)\)$/.exec(vars['--hm-chip-bg'] ?? '');
+      const chipAlpha = Math.min(tokenAlpha, injected ? Number(injected[1]) : tokenAlpha);
+      const fg = parseColor(vars['--hm-text']);
+      assert.ok(fg, `${label} 取不到 --hm-text：${vars['--hm-text']}`);
+      for (const [underLabel, under] of [
+        ['纯白', white],
+        ['纯黑', black],
+      ] as const) {
+        const ratio = contrast(fg, over({ ...surface, a: chipAlpha }, under));
+        if (ratio < 3) low.push(`${label} 垫${underLabel}：${ratio.toFixed(2)}:1`);
+      }
+    }
+  }
+  assert.deepEqual(low, [], 'HUD 图标压胶囊底不足 3:1');
 });
 
 test('IR2-F-11：次级小字补 9px 兜底公式并提到二级字；舞台格头行二级字；思考计时是普通胶囊', async () => {

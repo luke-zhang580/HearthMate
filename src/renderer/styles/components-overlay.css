@@ -139,7 +139,10 @@
    「手牌 → 牌库」在头部同时挤（护甲 + 手牌 + 牌库 + 奥秘等组合）时会连手牌一起把牌库也顶下去，
    而 IR2-F-19 去掉底栏兜底之后，牌库数没有任何别的可见出口（手牌数至少还能数对手手牌标记的张数）。
    现在让手牌排在牌库后面、队尾，放不下时先丢手牌。完整数值仍在胶囊组的键值表 tooltip 里
-   （对手底栏已不再重复手牌 / 牌库数，IR2-F-19）。 */
+   （对手底栏已不再重复手牌 / 牌库数，IR2-F-19）。
+   R9-X1：折到第二行的胶囊被裁掉、不上屏，但 getBoundingClientRect 仍报第二行的盒子，正好落在副标题行
+   右端的工具条上。不认 overflow 裁切的对比度扫描会把工具条图标当成它的「底」，报出 2.73 / 2.85 这类
+   假阳性，图标真实的对比度见下面 `.hud-pill` 的底色。 */
 .hud-pills,
 #deck-hp,
 #opp-hp {
@@ -160,6 +163,8 @@
   height: 18px;
   padding: 0 6px;
   border-radius: var(--hm-radius-pill);
+  /* 胶囊里单色图标的非文本对比度靠这层底兜（面板面 × .8，不随面板不透明度 / 光晕变，最坏 ≥8.4:1；
+     R9-X1，overlayR7Units 锁）：别改成透明或吃 --panel-alpha */
   background: var(--hm-chip-bg);
   border: 1px solid var(--hm-line);
   font-weight: 600;
