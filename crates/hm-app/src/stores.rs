@@ -671,7 +671,7 @@ struct StateMemo {
     archetype_matrix_builds: u64,
 }
 
-/* ─────────────────── 锁外查表面（build_state_map 用） ─────────────────── */
+/* ─────────────────── 锁外查表面（compose_frame 用） ─────────────────── */
 
 /// 战绩行在「卡组战绩 / 重逢战绩」上只用到这几列。
 #[derive(Debug, Clone)]
@@ -711,11 +711,12 @@ impl MatchLite {
     }
 }
 
-/// `Ctx` 锁**外**取好的查表面：锁内的 [`crate::app::build_state_map`] 只做纯查表。
+/// `Ctx` 锁**外**取好的查表面：帧装配时 [`crate::app::compose_frame`] 只做纯查表。
 ///
 /// 这几项的共同点是「要先有对局态才知道查什么」——卡组码、对手名、发现候选、战棋英雄
 /// 都出自 `Engine::state_snapshot`，而存储调用会读写磁盘，不能进 `Ctx` 锁。于是按版本号
-/// 在锁外整片取好（`Arc` 共享，每帧克隆是 O(1)），锁内只按键查。
+/// 在锁外整片取好（`Arc` 共享，每帧克隆是 O(1)），装配时只按键查（S5 起 `compose_frame`
+/// 本身也在引擎锁与 `Ctx` 锁之外，见 [`crate::app::serial_frame`]）。
 #[derive(Debug, Default)]
 pub struct StoreLookups {
     /// 活动集战绩（`MatchStore::list` 的极简投影）

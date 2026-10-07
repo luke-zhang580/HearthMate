@@ -518,10 +518,12 @@ pub struct AppContext {
     /// 大锁（IR2-A-08：带秩的叶子，[`crate::lock_order::LockRank::Ctx`]）。
     inner: crate::lock_order::OrderedMutex<Ctx>,
     /// 对局引擎（S5 / D-3：移出 `Ctx`；单写者 + 发布快照），见 [`crate::engine_host`]。
-    /// 锁序：广播锁 → 引擎 → `Ctx`（`Ctx` 是排在引擎之后的叶子，IR2-A-08 新秩表）；迁移期适配函数
-    /// （[`Ctx::tracker`]，`build_state_map` / `build_frame` / `build_hs_vm`）在持 `Ctx` 时反向取引擎锁，
-    /// 是与该秩序相反的遗留问题（IR2-A-08-r1，未消：只有测试用裸 `Ctx` 触发，生产路径都是锁外先取
-    /// 引擎锁再进 `Ctx`，不会真正嵌套），引擎锁内不得进 `Ctx`。
+    /// 锁序：广播锁 → 引擎 → `Ctx`（`Ctx` 是排在引擎之后的叶子秩，IR2-A-08 新秩表）：`Ctx` 锁内不得取
+    /// 引擎锁，引擎锁内也不得进 `Ctx`——两把锁只能依次取、不嵌套（生产帧装配 [`crate::app::serial_frame`]
+    /// 先在引擎锁内采对局态，出锁后才进 `Ctx`）。原先持 `Ctx` 反向取引擎锁的迁移期适配
+    /// `build_state_map` / `build_frame` / `build_hs_vm` 已从生产代码删除（NEW-integ-04 = IR2-A-08-r1，
+    /// 已消；`app.rs` 的源码守卫锁住），只剩测试里的同名入口，同样先取引擎。[`Ctx::tracker`] 字段在
+    /// 生产里已无读点。
     engine: Arc<crate::engine_host::EngineHost>,
     /// 墙钟（C1-09：编排层的「现在」从这里取，测试可钉住）。
     clock: ClockCell,

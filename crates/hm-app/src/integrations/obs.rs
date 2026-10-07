@@ -125,7 +125,7 @@ pub const OBS_CLOSE_AUTHENTICATION_FAILED: u16 = 4009;
 ///
 /// 生产路径上这一步由 `obws` 的 `create_auth_response` 做（算法同上）。本函数保留
 /// 是因为它是**协议一致性的可执行规格**：`obsAuth.test.ts:41-66` 的三组官方向量
-/// 在 [`tests`] 里逐字照抄，`obws` 换实现或升级导致口径漂移时这里先红。
+/// 在本文件 `tests` 模块里逐字照抄，`obws` 换实现或升级导致口径漂移时这里先红。
 #[must_use]
 pub fn obs_auth_string(password: &str, salt: &str, challenge: &str) -> String {
     let b64 = base64::engine::general_purpose::STANDARD;
