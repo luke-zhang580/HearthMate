@@ -17,7 +17,7 @@
 //!
 //! 包间接口（IMPL-BRIEF-r12 §3）：计数器组放 [`counters::CountersSection`]，热键行（`kind == hotkey`）的控件位放
 //! [`hotkey::HotkeyRow`]，外观组放 [`skin::SkinEditor`]（外观组的通用行作为 children 交给它，DOM 顺序见 [`fold_body`]）；
-//! 三个组件由各自的包提供，数据经 [`use_settings`] 取。
+//! 三个组件由各自的包提供，数据经 `expect_context::<SettingsCtx>()` 取。
 
 mod actions;
 mod counters;
@@ -65,7 +65,8 @@ pub(crate) struct HsBits {
     pub(crate) http_ready: bool,
 }
 
-/// 设置页上下文（IMPL-BRIEF-r12 §3：`provide_context(SettingsCtx { schema, … })`，计数器 / 皮肤两包按此读）。全是 `Copy` 句柄。
+/// 设置页上下文（IMPL-BRIEF-r12 §3：`provide_context(SettingsCtx { schema, … })`，计数器 / 皮肤两包以
+/// `expect_context::<SettingsCtx>()` 读）。全是 `Copy` 句柄。
 #[derive(Clone, Copy)]
 pub(crate) struct SettingsCtx {
     pub(crate) app: AppCtx,
@@ -99,11 +100,6 @@ pub(crate) struct SettingsCtx {
     http_url: RwSignal<Option<String>>,
     /// 「清除全部战绩」旁的行内结果（只放失败原因，IR2-E-41）
     clear_msg: RwSignal<String>,
-}
-
-/// 取设置页上下文（须在 [`SettingsPage`] 之下调用；计数器 / 皮肤两包的组件同样用它）。
-pub(crate) fn use_settings() -> SettingsCtx {
-    expect_context::<SettingsCtx>()
 }
 
 impl SettingsCtx {
@@ -400,7 +396,7 @@ fn nav_view(env: SettingsCtx) -> impl IntoView {
             class="settings-nav col-4 is-sticky"
             class:hidden=hidden
             hidden=hidden
-            on:click=move |ev| dom::nav_click(env, &ev)
+            on:click=move |ev: web_sys::MouseEvent| dom::nav_click(env, &ev)
         >
             {buttons}
         </nav>
@@ -448,10 +444,10 @@ fn card_view(env: SettingsCtx) -> impl IntoView {
             class="card settings"
             class:col-8=move || !normal.get()
             class:col-12=move || normal.get()
-            on:click=move |ev| actions::on_click(env, &ev)
-            on:change=move |ev| actions::on_change(env, &ev)
-            on:input=move |ev| actions::on_input(env, &ev)
-            on:keydown=move |ev| actions::on_keydown(env, &ev)
+            on:click=move |ev: web_sys::MouseEvent| actions::on_click(env, &ev)
+            on:change=move |ev: web_sys::Event| actions::on_change(env, &ev)
+            on:input=move |ev: web_sys::Event| actions::on_input(env, &ev)
+            on:keydown=move |ev: web_sys::KeyboardEvent| actions::on_keydown(env, &ev)
         >
             {body}
             {filter_note(env)}

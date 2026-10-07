@@ -139,7 +139,7 @@ pub(super) fn apply_filter(env: SettingsCtx) {
     } else {
         select_all(doc.as_ref(), "#tab-settings .settings-fold")
     };
-    let mut shown = 0;
+    let mut shown: usize = 0;
     for host in &hosts {
         let mut any = false;
         for unit in units(host) {
@@ -158,7 +158,7 @@ pub(super) fn apply_filter(env: SettingsCtx) {
             }
         }
     }
-    let hidden = if normal {
+    let hidden: usize = if normal {
         select_all(
             doc.as_ref(),
             "#tab-settings .settings-fold:not([data-hm-revealed])",

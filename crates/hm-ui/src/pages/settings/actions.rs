@@ -244,7 +244,7 @@ fn settle(
 
 fn spawn_write(env: SettingsCtx, patch: Map<String, Value>) {
     spawn_local(async move {
-        write(env, patch, false).await;
+        env.write(patch).await;
     });
 }
 

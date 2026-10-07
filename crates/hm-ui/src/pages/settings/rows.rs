@@ -181,7 +181,7 @@ pub(super) fn range_label(value: f64, px: bool) -> String {
 
 /// 滑杆已填段（TS `rangeFillPercent`，取整到 1%）；算不出时 `50%`（CSS 缺省同值）。
 pub(super) fn fill_pct(value: f64, min: f64, max: f64) -> String {
-    if !(max > min) || !value.is_finite() {
+    if !min.is_finite() || !max.is_finite() || max <= min || !value.is_finite() {
         return "50%".to_owned();
     }
     let pct = js_round((value - min) / (max - min) * 100.0).clamp(0.0, 100.0);
@@ -579,7 +579,7 @@ pub(super) fn row_view(
         view! {
             <span
                 class="badge info new-in"
-                class:hidden=move || !env.hs.with(|h| is_new(Some(&v), &h.version))
+                class:hidden=move || !env.hs.with(|h| is_new(Some(v.as_str()), &h.version))
                 data-i18n="settings.newBadge"
             >
                 {tr.t("settings.newBadge")}
@@ -605,7 +605,7 @@ pub(super) fn row_view(
         let v = row.new_in.clone();
         move || {
             v.as_deref()
-                .filter(|v| env.hs.with(|h| is_new(Some(v), &h.version)))
+                .filter(|n| env.hs.with(|h| is_new(Some(*n), &h.version)))
                 .map(|_| "")
         }
     };
@@ -871,7 +871,7 @@ fn control_view(
             .map(|b| row_button(tr, b, meta))
             .collect_view()
             .into_any(),
-        SettingControl::ExpertActive { view, .. } => row_button(tr, view, meta),
+        SettingControl::ExpertActive { view: button, .. } => row_button(tr, button, meta),
     }
 }
 
