@@ -466,14 +466,13 @@ pub fn compare_draft_cards(
         .then_with(|| name_cmp(a.name.as_str(), b.name.as_str()))
 }
 
-/// 草稿按 [`compare_draft_cards`] 同一口径稳定排序（TS `builderCards.sort(compareBuilderDraftCards)`；
+/// 草稿按 [`compare_draft_cards`] 稳定排序（TS `builderCards.sort(compareBuilderDraftCards)`；
 /// `Array.prototype.sort` 与 `slice::sort_by` 都稳定，费用、卡名都相同的行保持原序）。
+///
+/// 比较口径只在 [`compare_draft_cards`] 写一份（NEW-w2-deck-matches-04：此前这里另抄了一遍，那个 pub 函数
+/// 没有任何生产调用方）。
 pub fn sort_draft(cards: &mut [DraftCard], mut name_cmp: impl FnMut(&str, &str) -> Ordering) {
-    cards.sort_by(|a, b| {
-        a.cost
-            .cmp(&b.cost)
-            .then_with(|| name_cmp(a.name.as_str(), b.name.as_str()))
-    });
+    cards.sort_by(|a, b| compare_draft_cards(a, b, &mut name_cmp));
 }
 
 /// 点搜索结果行把 `card` 加一张进草稿（TS 结果行 click 处理）。
