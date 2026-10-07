@@ -1443,23 +1443,11 @@ fn mem_arena_line(input: &StatusInput<'_>, s: &StatusPageSettings) -> Option<Lin
 
 /* ───────────────────────────── 系统组 ───────────────────────────── */
 
-/// 热键设置键 → 设置页那一行的控件 id（`ui/hostIssues.ts:301-303` 的 `hotkeyRowId`，表取自 `settingsMeta.ts`
-/// 的 `SETTING_ROWS`）；登记面外的键回落到「显示 / 隐藏悬浮层」。
-const HOTKEY_ROWS: [(&str, &str); 7] = [
-    ("hotkeyToggleOverlay", "set-hotkey"),
-    ("hotkeyToggleLock", "set-hotkey-lock"),
-    ("hotkeyPanelDeck", "set-hotkey-panel-deck"),
-    ("hotkeyPanelOpp", "set-hotkey-panel-opp"),
-    ("hotkeyPanelBg", "set-hotkey-panel-bg"),
-    ("hotkeyPanelArena", "set-hotkey-panel-arena"),
-    ("hotkeyNextDeck", "set-hotkey-next-deck"),
-];
-
+/// 热键设置键 → 设置页那一行的控件 id（`ui/hostIssues.ts:68-70` 的 `hotkeyRowId`：`SETTING_ROWS.find(key)?.id`）。
+/// 行表取宿主设置页元数据（`settings::ui_schema`，与 `SETTING_SCHEMA` 同源、表驱动测试对拍 TS），不再手抄
+/// （NEW-w2-status-04）；登记面外的键回落到「显示 / 隐藏悬浮层」。
 fn hotkey_row_id(key: &str) -> &'static str {
-    HOTKEY_ROWS
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map_or("set-hotkey", |(_, id)| *id)
+    crate::settings::ui_schema::row_id_of_key(key).unwrap_or("set-hotkey")
 }
 
 /// 注册失败的热键清单（`ui/hostIssues.ts:290-298` 的 `hotkeyFailuresOf`）：旧宿主只给 `hotkeyRegisterError` 时
@@ -3383,6 +3371,62 @@ mod tests {
             "run/nonEmpty/scene10×120 · noRun/empty/scene3×30 · run/empty/scene10×30"
         );
         assert_eq!(row.tone, StatusTone::Info);
+    }
+
+    /// NEW-w2-status-04：状态页 / 首启 / 结论条深链用到的设置行锚点，宿主这边（本文件与 `onboarding.rs` 里的
+    /// `"set-…"` 字面量）与 hm-ui 那边（`go_settings` / `go_settings_action` / `deep_link(…, Tab::Settings, …)` 的实参、
+    /// 测试夹具里的 `anchor`）都得是设置页元数据（`settings::ui_schema`）里的行 id——设置行改 id 时这里红，不再静默
+    /// 跳到设置页顶；七个热键键各有一行（热键行深链取它）。
+    #[test]
+    fn settings_anchors_are_rows_of_the_settings_schema() {
+        use std::collections::{BTreeSet, HashSet};
+        let schema = crate::settings::ui_schema::settings_ui_schema();
+        let ids: HashSet<&str> = schema.rows.iter().map(|r| r.id.as_str()).collect();
+        let host = Regex::new(r#""(set-[a-z0-9-]+)""#).unwrap();
+        let mut anchors = BTreeSet::new();
+        for src in [
+            include_str!("status_page.rs"),
+            include_str!("onboarding.rs"),
+        ] {
+            anchors.extend(host.captures_iter(src).map(|c| c[1].to_string()));
+        }
+        assert!(anchors.len() >= 10, "宿主锚点没扫到：{anchors:?}");
+        let ui = Regex::new(
+            r#"(?:go_settings(?:_action)?\(\s*\w+\s*,\s*|Tab::Settings\s*,\s*Some\(|anchor: Some\()"(set-[a-z0-9-]+)""#,
+        )
+        .unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hm-ui/src");
+        let mut stack = vec![root];
+        let mut ui_anchors = BTreeSet::new();
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("hm-ui 源码目录") {
+                let path = entry.expect("目录项").path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let src = std::fs::read_to_string(&path).expect("读源码");
+                    ui_anchors.extend(ui.captures_iter(&src).map(|c| c[1].to_string()));
+                }
+            }
+        }
+        assert!(
+            ui_anchors.contains("set-memory-reader") && ui_anchors.contains("set-updates"),
+            "hm-ui 锚点没扫到：{ui_anchors:?}"
+        );
+        anchors.extend(ui_anchors);
+        let missing: Vec<&String> = anchors
+            .iter()
+            .filter(|a| !ids.contains(a.as_str()))
+            .collect();
+        assert!(missing.is_empty(), "设置页没有这些行：{missing:?}");
+        for key in crate::settings::SETTINGS_HOTKEY_KEYS {
+            assert!(
+                crate::settings::ui_schema::row_id_of_key(key).is_some(),
+                "{key} 在设置页没有行"
+            );
+        }
+        assert_eq!(hotkey_row_id("hotkeyPanelArena"), "set-hotkey-panel-arena");
+        assert_eq!(hotkey_row_id("noSuchKey"), "set-hotkey", "登记面外回落");
     }
 
     /// 页脚提示（IR2-G-21）：窗口模式未知 / 独占全屏 / 没有窗口时露出，有边框 / 无边框窗口时收起。
