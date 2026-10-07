@@ -423,7 +423,7 @@ fn nav_button(env: SettingsCtx, g: &SettingGroupSchema) -> impl IntoView {
             aria-current=move || active().then_some("page")
         >
             {icon(&g.icon, "ic")}
-            <span data-i18n=label>{move || tr.get(&text_key)}</span>
+            <span data-i18n=label>{rows::tr_key(tr, text_key)}</span>
         </button>
     }
 }
@@ -493,7 +493,7 @@ fn fold_view(env: SettingsCtx, schema: &Arc<SettingsUiSchema>, g: &SettingGroupS
     view! {
         <details class="settings-fold" data-group=key open class:hidden=hidden hidden=hidden>
             <summary>
-                <h2 data-i18n=label>{move || tr.get(&text_key)}</h2>
+                <h2 data-i18n=label>{rows::tr_key(tr, text_key)}</h2>
             </summary>
             {body}
         </details>

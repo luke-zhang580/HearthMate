@@ -404,6 +404,16 @@ fn meta_memo(env: SettingsCtx, schema: Arc<SettingsUiSchema>, idx: usize) -> Mem
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
+/// 动态键取词闭包（⑤：全页同一个闭包类型，取词文本节点 / 属性的渲染代码各只单态化一份）。
+pub(super) fn tr_key(tr: Tr, key: String) -> impl Fn() -> String + Clone + Send + Sync + 'static {
+    move || tr.get(&key)
+}
+
+/// 本行控件的禁用态闭包（⑤：各控件 `disabled` 属性共用一个闭包类型）。
+fn dis(meta: Memo<RowMeta>) -> impl Fn() -> bool + Copy + Send + Sync + 'static {
+    move || meta.with(|m| m.disabled)
+}
+
 /// 一组的通用行（折叠组里；`handwritten` 选 index.html 手写的两行或其余），行前后夹带的小标题 / 说明跟着行。
 pub(super) fn group_rows(
     env: SettingsCtx,
@@ -465,7 +475,7 @@ fn aside_view(tr: Tr, aside: &SettingAside) -> AnyView {
     match aside {
         SettingAside::SectionTitle { label_key } => {
             let key = label_key.clone();
-            view! { <div class="section-title" data-i18n=label_key.clone()>{move || tr.get(&key)}</div> }
+            view! { <div class="section-title" data-i18n=label_key.clone()>{tr_key(tr, key)}</div> }
                 .into_any()
         }
         SettingAside::Note { tone, label_key } => {
@@ -477,14 +487,14 @@ fn aside_view(tr: Tr, aside: &SettingAside) -> AnyView {
             view! {
                 <p class=class>
                     {icon(name, "ic")}
-                    <span data-i18n=label_key.clone()>{move || tr.get(&key)}</span>
+                    <span data-i18n=label_key.clone()>{tr_key(tr, key)}</span>
                 </p>
             }
             .into_any()
         }
         SettingAside::Hint { label_key } => {
             let key = label_key.clone();
-            view! { <p class="hnt hint" data-i18n=label_key.clone()>{move || tr.get(&key)}</p> }
+            view! { <p class="hnt hint" data-i18n=label_key.clone()>{tr_key(tr, key)}</p> }
                 .into_any()
         }
     }
@@ -503,7 +513,7 @@ pub(super) fn button_view(
     view! {
         <button type="button" class=class id=id disabled=move || disabled.get()>
             {icon_name.map(|name| icon(&name, "ic"))}
-            <span data-i18n=label_key>{move || tr.get(&key)}</span>
+            <span data-i18n=label_key>{tr_key(tr, key)}</span>
         </button>
     }
 }
@@ -530,8 +540,8 @@ fn tip_button(tr: Tr, key: String) -> impl IntoView {
             class="btn ghost icon xs hnt-more"
             data-i18n-tip=key.clone()
             data-i18n-aria=key
-            data-tip=move || tr.get(&tip)
-            aria-label=move || tr.get(&aria)
+            data-tip=tr_key(tr, tip)
+            aria-label=tr_key(tr, aria)
         >
             {icon("i-info", "ic")}
         </button>
@@ -572,7 +582,7 @@ pub(super) fn row_view(
     };
     let badge = row.badge_key.clone().map(|k| {
         let key = k.clone();
-        view! { <span class="badge sample" data-i18n=k>{move || tr.get(&key)}</span> }
+        view! { <span class="badge sample" data-i18n=k>{tr_key(tr, key)}</span> }
     });
     // 「新」角标（IR2-G-16）：默认藏着，只给 newIn == 当前版本的行露出
     let new_badge = row.new_in.clone().map(|v| {
@@ -881,7 +891,7 @@ fn switch_view(
             data-setting=key
             aria-labelledby=aria
             prop:checked=move || val.with(checked_of)
-            disabled=move || meta.with(|m| m.disabled)
+            disabled=dis(meta)
         />
     };
     // 两种外壳共用一个视图类型（③：标签名运行时定）
@@ -920,7 +930,7 @@ fn range_view(
                 step=js_num(step)
                 prop:value=move || js_num(num())
                 style=("--fill", move || fill_pct(num(), min, max))
-                disabled=move || meta.with(|m| m.disabled)
+                disabled=dis(meta)
             />
             <em class="val" id=label_id>{move || range_label(num(), px)}</em>
         </span>
@@ -1065,7 +1075,7 @@ fn secret_view(
 ) -> AnyView {
     let [id, eye_id, eye_key] = ids;
     let eye_label = eye_key.clone();
-    let disabled = move || meta.with(|m| m.disabled);
+    let disabled = dis(meta);
     let set = move || {
         val.with(|v| v.as_str().is_some_and(|s| !s.is_empty()))
             .then(|| view! { <span class="hnt secret-set">{t_or(tr, "settings.secretSet", "Set".to_owned())}</span> })
@@ -1093,7 +1103,7 @@ fn secret_view(
                 class="btn icon suffix"
                 id=eye_id
                 data-i18n-aria=eye_key
-                aria-label=move || tr.get(&eye_label)
+                aria-label=tr_key(tr, eye_label)
                 disabled=disabled
             >
                 {icon("i-eye", "ic")}
@@ -1135,7 +1145,7 @@ fn select_view(
             id=id
             data-setting=key
             aria-labelledby=aria
-            disabled=move || meta.with(|m| m.disabled)
+            disabled=dis(meta)
         >
             {opts}
         </select>
@@ -1168,9 +1178,9 @@ fn seg_view(
                     data-value=value
                     aria-checked=move || if checked() { "true" } else { "false" }
                     tabindex="0"
-                    disabled=move || meta.with(|m| m.disabled)
+                    disabled=dis(meta)
                 >
-                    <span data-i18n=label_key>{move || tr.get(&text_key)}</span>
+                    <span data-i18n=label_key>{tr_key(tr, text_key)}</span>
                 </button>
             }
             .into_any()
@@ -1237,7 +1247,7 @@ fn color_view(
     let reset_key = reset_aria_key.clone();
     let reset_label = reset_key.clone();
     let reset_tip = reset_key.clone();
-    let disabled = move || meta.with(|m| m.disabled);
+    let disabled = dis(meta);
     let reset_btn = view! {
         <button
             type="button"
@@ -1246,8 +1256,8 @@ fn color_view(
             data-color=reset_color.clone()
             data-i18n-aria=reset_key.clone()
             data-i18n-tip=reset_key
-            aria-label=move || tr.get(&reset_label)
-            data-tip=move || tr.get(&reset_tip)
+            aria-label=tr_key(tr, reset_label)
+            data-tip=tr_key(tr, reset_tip)
             disabled=disabled
         >
             {icon("i-reset", "ic")}
@@ -1296,10 +1306,10 @@ fn color_dot(tr: Tr, dot: &SettingColorDot, val: Memo<Value>, meta: Memo<RowMeta
             class="color-dot"
             data-color=dot.color.clone()
             data-i18n-aria=dot.aria_key.clone()
-            aria-label=move || tr.get(&aria)
+            aria-label=tr_key(tr, aria)
             aria-pressed=move || if pressed() { "true" } else { "false" }
             style=("background", dot.color.clone())
-            disabled=move || meta.with(|m| m.disabled)
+            disabled=dis(meta)
         ></button>
     }
     .into_any()
