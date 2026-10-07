@@ -592,7 +592,7 @@ fn dep_rules_gate_the_rows_they_guard() {
         let gated = matches!(r.group, SettingGroup::Overlay | SettingGroup::Modules)
             && r.id != "set-overlay";
         assert_eq!(
-            r.deps.iter().any(|d| d == "dep-overlay"),
+            r.deps.iter().any(|d| d.as_str() == "dep-overlay"),
             gated,
             "#{} 的 dep-overlay",
             r.id
