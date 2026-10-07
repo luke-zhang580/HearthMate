@@ -125,6 +125,23 @@ const UI_TEXT_FULL = {
  * 宿主皮肤 VM（`SkinVM`，WASM 批 3 w3-host-skin）的满字段样本：令牌表给两项；两份都带 `panelAlpha`
  * （非整数，免得 f64 往返写成 `1.0`）
  */
+/** 卡组面板逐行口径（`CardVM` 末尾，w4-host-deckpanel O-01）：卡组 / 备牌 / 对手导入卡组的行都给满，覆盖检查逐路径记账 */
+const CARD_PANEL_FIELDS = {
+  drawOdds: {
+    pct: '3.8%',
+    within: [
+      { draws: 2, pct: '7.7%' },
+      { draws: 3, pct: '11.5%' },
+    ],
+  },
+  meta: { line: UI_TEXT_FULL, note: 'cloud', sampleN: 1200 },
+  linked: true,
+  hidden: true,
+  depleted: true,
+};
+/** 牌库已知牌的两段标签（`DeckKnownCardVM` 末尾） */
+const KNOWN_TEXT_FIELDS = { sourceText: UI_TEXT_FULL, positionText: UI_TEXT_FULL };
+
 const SKIN_VM_MAIN = {
   cssVars: { '--hm-base': '#151517', '--hm-accent': '#3b8de0' },
   base: 'dark',
@@ -394,6 +411,7 @@ const state = {
             initial: 1,
             remaining: 1,
             premium: 2,
+            ...CARD_PANEL_FIELDS,
           },
         ],
       },
@@ -429,7 +447,14 @@ const state = {
         positionText: UI_TEXT_FULL,
       },
     ],
-    bottomKnown: [{ ...cardLite('EX1_050', '狡诈的盗贼', 2), source: 'joust', position: 3 }],
+    bottomKnown: [
+      {
+        ...cardLite('EX1_050', '狡诈的盗贼', 2),
+        source: 'joust',
+        position: 3,
+        ...KNOWN_TEXT_FIELDS,
+      },
+    ],
     modelTainted: true,
     linkKeys: ['CS2_029'],
     oddsColumn: true,
@@ -491,6 +516,7 @@ const state = {
         initial: 2,
         remaining: 2,
         premium: 0,
+        ...CARD_PANEL_FIELDS,
       },
     ],
     deckImported: true,
@@ -516,7 +542,14 @@ const state = {
       },
     ],
     history: { wins: 2, losses: 1 },
-    deckKnown: [{ ...cardLite('CS2_032', '暴风雪', 6), source: 'reveal', position: 'bottom' }],
+    deckKnown: [
+      {
+        ...cardLite('CS2_032', '暴风雪', 6),
+        source: 'reveal',
+        position: 'bottom',
+        ...KNOWN_TEXT_FIELDS,
+      },
+    ],
     arenaPackageHints: [
       {
         face: cardLite('EX1_050', '狡诈的盗贼', 2),
