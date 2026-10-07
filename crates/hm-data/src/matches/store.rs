@@ -1381,6 +1381,9 @@ impl MatchStore {
             month_trend: None,
             filter_options: None,
             bg_only_metrics: None,
+            // r10 补缺的卡片投影（四宫格行 / 战棋统计卡）同上，只在回包上附（`super::panels`）
+            bar_rows: None,
+            bg_stats: None,
         };
         // WP-4B（F1-02）：留牌统计与其余汇总同一遍筛选
         let mut mulligan_scope: Vec<&MatchRecord> = Vec::new();
