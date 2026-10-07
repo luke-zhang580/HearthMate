@@ -3,3 +3,7 @@
 [target.x86_64-pc-windows-gnu]
 linker = "x86_64-w64-mingw32-gcc"
 ar = "x86_64-w64-mingw32-ar"
+
+# cargo xtask <任务>：仓库脚本的 Rust 实现（xtask/，IR2 C.md §5.1 批 0 ④）
+[alias]
+xtask = "run --package xtask --"

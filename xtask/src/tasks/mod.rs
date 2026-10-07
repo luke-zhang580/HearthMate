@@ -1,0 +1,24 @@
+//! 子命令实现。每个模块导出同一个入口：
+//!
+//! ```text
+//! pub fn run(args: &[String]) -> crate::Result<std::process::ExitCode>
+//! ```
+//!
+//! `args` 是任务名之后的命令行参数（与 JS 版 `process.argv.slice(2)` 对应）。
+
+// 门禁类（x0-xtask-a）
+pub mod dead_pub_fns;
+pub mod golden_diff;
+pub mod i18n_audit;
+pub mod installer_size;
+pub mod lint_attrs;
+pub mod versions;
+
+// 生成 / 构建类（x0-xtask-b）
+pub mod build_genpool;
+pub mod build_rule_fixture;
+pub mod build_sidecar;
+pub mod cross_win;
+pub mod gen_contract_fixture;
+pub mod notices;
+pub mod verify_restore;
