@@ -69,3 +69,7 @@ pub mod settings_ui;
 
 /// 皮肤引擎（M-08，WASM 批 3）：纯函数、无 IO、可编到 wasm32；`hm-ui` 直接调，宿主经 `hm_core::skin` 调同一份。
 pub mod skin;
+
+/// 竞技场选秀悬浮层的契约（WASM 批 5 O-06，`AppState.arenaDraft`）：舞台三张父卡的评分格 / 原因胶囊 / 重抽建议行、
+/// 独立竞技场窗列表的行文案；宿主经 `hm_data::arena::draft_view` 产出，`hm-core` 经 `hm_core::arena_draft` 重导出。
+pub mod arena_draft;
