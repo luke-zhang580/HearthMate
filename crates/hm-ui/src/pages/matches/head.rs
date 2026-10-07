@@ -190,9 +190,7 @@ fn share_button(env: Env) -> impl IntoView {
     let tr = env.tr;
     let busy = RwSignal::new(false);
     let disabled = move || {
-        busy.get()
-            || env.m.summary.with(Option::is_none)
-            || sto(|s| s.rows.with(|r| r.is_empty()))
+        busy.get() || env.m.summary.with(Option::is_none) || sto(|s| s.rows.with(|r| r.is_empty()))
     };
     let on_click = move |_| {
         if busy.get_untracked() {

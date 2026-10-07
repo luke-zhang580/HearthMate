@@ -50,7 +50,11 @@ pub(super) fn drop_step(steps: &mut Vec<(String, i64)>, key: &str) {
 }
 
 /// 方向键的目标行（`replayArrowTarget`）：优先当前焦点；否则最近一个仍展开且在步进态的行。
-fn arrow_target(focus: &str, steps: &[(String, i64)], expanded: &HashSet<String>) -> Option<String> {
+fn arrow_target(
+    focus: &str,
+    steps: &[(String, i64)],
+    expanded: &HashSet<String>,
+) -> Option<String> {
     if !focus.is_empty() && steps.iter().any(|(k, _)| k == focus) && expanded.contains(focus) {
         return Some(focus.to_owned());
     }
@@ -297,9 +301,8 @@ fn step_controls(tr: Tr, row: &Row, key: &str, step: Memo<Option<i64>>) -> impl 
         key.to_owned(),
     );
     let k_playing = key.to_owned();
-    let playing = Memo::new(move |_| {
-        sto(|s| s.playing.with(|p| p.as_deref() == Some(k_playing.as_str())))
-    });
+    let playing =
+        Memo::new(move |_| sto(|s| s.playing.with(|p| p.as_deref() == Some(k_playing.as_str()))));
     let pos = move || {
         let n = (cur() + 1).to_string();
         tr.fmt(
@@ -440,7 +443,11 @@ fn timeline_list(tr: Tr, row: &Row, key: &str, step: Memo<Option<i64>>) -> impl 
                 .into_any(),
             );
         }
-        let side = if ev.side == MatchSide::Me { "me" } else { "opp" };
+        let side = if ev.side == MatchSide::Me {
+            "me"
+        } else {
+            "opp"
+        };
         let side_text = tr.get(if ev.side == MatchSide::Me {
             "matches.timelineMe"
         } else {
@@ -495,7 +502,11 @@ pub(super) fn timeline(tr: Tr, row: &Row, key: &str) -> Option<AnyView> {
         let on = stepping.get();
         let (row, key) = (bar_row.clone(), bar_key.clone());
         untrack(move || {
-            let label = tr.get(if on { "matches.replayAll" } else { "matches.replay" });
+            let label = tr.get(if on {
+                "matches.replayAll"
+            } else {
+                "matches.replay"
+            });
             let controls = on.then(|| step_controls(tr, &row, &key, step));
             view! {
                 <div class="match-replay-bar">
@@ -558,7 +569,11 @@ mod tests {
         put_step(&mut steps, "a", 0);
         put_step(&mut steps, "b", 3);
         put_step(&mut steps, "a", 2);
-        assert_eq!(steps, vec![("a".to_owned(), 2), ("b".to_owned(), 3)], "Map.set 保序");
+        assert_eq!(
+            steps,
+            vec![("a".to_owned(), 2), ("b".to_owned(), 3)],
+            "Map.set 保序"
+        );
         assert_eq!(step_in(&steps, "b"), Some(3));
         drop_step(&mut steps, "a");
         assert_eq!(step_in(&steps, "a"), None);
@@ -569,7 +584,11 @@ mod tests {
 
     #[test]
     fn arrow_target_prefers_focus_then_latest_expanded() {
-        let steps = vec![("a".to_owned(), 0), ("b".to_owned(), 1), ("c".to_owned(), 2)];
+        let steps = vec![
+            ("a".to_owned(), 0),
+            ("b".to_owned(), 1),
+            ("c".to_owned(), 2),
+        ];
         let expanded: HashSet<String> = ["a", "b"].iter().map(|s| (*s).to_owned()).collect();
         assert_eq!(arrow_target("a", &steps, &expanded).as_deref(), Some("a"));
         assert_eq!(

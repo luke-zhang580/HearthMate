@@ -68,7 +68,11 @@ fn result_cell(tr: Tr, m: &MatchRecord, is_bg: bool) -> (&'static str, bool, Str
         } else {
             4
         };
-        let class = if place <= win_cut { "res-win" } else { "res-loss" };
+        let class = if place <= win_cut {
+            "res-win"
+        } else {
+            "res-loss"
+        };
         let n = place.to_string();
         return (
             class,
@@ -226,7 +230,11 @@ fn row_view(env: Env, row: Row) -> impl IntoView {
         let interactive = ev
             .target()
             .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-            .and_then(|el| el.closest("button, a, input, textarea, select").ok().flatten())
+            .and_then(|el| {
+                el.closest("button, a, input, textarea, select")
+                    .ok()
+                    .flatten()
+            })
             .is_some();
         if interactive {
             return;
@@ -510,7 +518,10 @@ mod tests {
 
     #[test]
     fn hero_base_id_strips_skin_suffix() {
-        assert_eq!(bg_hero_base_id(Some("TB_BaconShop_HERO_01_SKIN_A")), "TB_BaconShop_HERO_01");
+        assert_eq!(
+            bg_hero_base_id(Some("TB_BaconShop_HERO_01_SKIN_A")),
+            "TB_BaconShop_HERO_01"
+        );
         assert_eq!(bg_hero_base_id(Some("_SKIN_X")), "_SKIN_X", "前缀为空不剥");
         assert_eq!(bg_hero_base_id(None), "");
     }
@@ -526,7 +537,10 @@ mod tests {
         };
         assert_eq!(opp_text(tr, &m, false), "法师 (Bob)");
         assert_eq!(opp_text(tr, &m, true), "大厅");
-        assert_eq!(result_cell(tr, &m, false), ("res-win", false, "胜".to_owned()));
+        assert_eq!(
+            result_cell(tr, &m, false),
+            ("res-win", false, "胜".to_owned())
+        );
         let duo = MatchRecord {
             game_type: Some("GT_BATTLEGROUNDS_DUO".into()),
             bg_place: Some(3),

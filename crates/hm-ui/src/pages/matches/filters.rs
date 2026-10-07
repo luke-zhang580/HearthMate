@@ -83,17 +83,13 @@ fn facet_opts(tr: Tr, field: QField, selected: &str) -> Vec<Opt> {
         _ => None,
     };
     let mut out = vec![(String::new(), tr.get("matches.filter.all"))];
-    out.extend(
-        options_keeping(&base, selected)
-            .into_iter()
-            .map(|value| {
-                let label = match prefix {
-                    Some(p) => t_enum(tr, p, Some(value.as_str())),
-                    None => value.clone(),
-                };
-                (value, label)
-            }),
-    );
+    out.extend(options_keeping(&base, selected).into_iter().map(|value| {
+        let label = match prefix {
+            Some(p) => t_enum(tr, p, Some(value.as_str())),
+            None => value.clone(),
+        };
+        (value, label)
+    }));
     out
 }
 
@@ -395,7 +391,11 @@ mod tests {
         });
         let opts = facet_opts(tr, QField::GameType, "GT_CASUAL");
         assert_eq!(opts[0], (String::new(), "全部".to_owned()));
-        assert_eq!(opts[1], ("GT_CASUAL".to_owned(), "GT_CASUAL".to_owned()), "缺译回原文");
+        assert_eq!(
+            opts[1],
+            ("GT_CASUAL".to_owned(), "GT_CASUAL".to_owned()),
+            "缺译回原文"
+        );
         assert_eq!(opts[2], ("GT_RANKED".to_owned(), "天梯".to_owned()));
         let months = facet_opts(tr, QField::Month, "");
         assert_eq!(months.len(), 1, "没有月份时只剩「全部」");

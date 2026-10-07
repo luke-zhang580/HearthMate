@@ -314,11 +314,7 @@ fn section_view(tr: Tr, key: &str, state: Board) -> AnyView {
 pub(super) fn section(tr: Tr, key: String) -> impl IntoView {
     let k_state = key.clone();
     let state = Memo::new(move |_| sto(|s| s.board.with(|b| b.get(&k_state).cloned())));
-    move || {
-        state
-            .get()
-            .map(|st| untrack(|| section_view(tr, &key, st)))
-    }
+    move || state.get().map(|st| untrack(|| section_view(tr, &key, st)))
 }
 
 /// 操作区的开合按钮（只给带来源键的战绩；沙漏图标与「逐条显示出牌」的 ▷ 区分，IR2-E-34）。

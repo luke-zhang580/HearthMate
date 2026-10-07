@@ -503,7 +503,11 @@ mod tests {
         assert!(can_load_older(200, 500));
         assert!(!can_load_older(500, 500));
         assert!(!can_load_older(2000, 5000), "缓存到上限不再翻页");
-        assert_eq!(total_from_page(0, 37), 37, "total:0 不得低于本地条数（R-26）");
+        assert_eq!(
+            total_from_page(0, 37),
+            37,
+            "total:0 不得低于本地条数（R-26）"
+        );
         assert_eq!(total_from_page(900, 200), 900);
         assert_eq!(next_delay(1000), 2000);
         assert_eq!(next_delay(20_000), 30_000);
@@ -536,7 +540,10 @@ mod tests {
         assert!(Arc::ptr_eq(&kept[0], &b), "内容相同沿用旧指针");
         let swapped = reuse_unchanged(&[Arc::clone(&b)], vec![Arc::clone(&b_changed)]);
         assert!(Arc::ptr_eq(&swapped[0], &b_changed), "内容变了换新行");
-        let merged = prepend_older(&[Arc::clone(&b)], vec![Arc::clone(&a), row(Some("b"), None, 2)]);
+        let merged = prepend_older(
+            &[Arc::clone(&b)],
+            vec![Arc::clone(&a), row(Some("b"), None, 2)],
+        );
         let keys: Vec<String> = merged.iter().map(|r| row_key(r)).collect();
         assert_eq!(keys, vec!["a", "b"]);
     }

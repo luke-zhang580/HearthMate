@@ -308,9 +308,10 @@ pub(super) fn metrics_row(env: Env) -> impl IntoView {
         } else {
             "stats.activeScopeHint"
         };
-        let mode_non_bg = env.m.query.with(|q| {
-            !q.game_type.is_empty() && !is_bg_type(Some(q.game_type.as_str()))
-        });
+        let mode_non_bg = env
+            .m
+            .query
+            .with(|q| !q.game_type.is_empty() && !is_bg_type(Some(q.game_type.as_str())));
         let failed = env.m.summary_failed.get();
         env.m.summary.with(|s| {
             metrics_model(
@@ -507,10 +508,11 @@ pub(super) fn bg_metrics_row(env: Env) -> impl IntoView {
     });
     let hidden = move || {
         load_failed()
-            || env
-                .m
-                .summary
-                .with(|s| s.as_ref().and_then(|s| s.bg_only_metrics.as_ref()).is_none())
+            || env.m.summary.with(|s| {
+                s.as_ref()
+                    .and_then(|s| s.bg_only_metrics.as_ref())
+                    .is_none()
+            })
     };
     // 标签随桶换：data-i18n 一起改（切语言时按当前口径重写）
     let games_key = move || {

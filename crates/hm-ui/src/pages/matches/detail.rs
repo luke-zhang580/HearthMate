@@ -69,10 +69,7 @@ fn deck_label(tr: Tr, m: &MatchRecord) -> Option<String> {
 
 /// 「标签：值」一行（`matches.detailField`，UI-16：英文半角冒号 + 空格）。
 fn detail_field(tr: Tr, label: &str, value: &str) -> String {
-    tr.fmt(
-        "matches.detailField",
-        &[("label", label), ("value", value)],
-    )
+    tr.fmt("matches.detailField", &[("label", label), ("value", value)])
 }
 
 /// 赛制行（旧记录缺赛制或未知赛制不占行）与先后手行。
@@ -434,8 +431,7 @@ pub(super) fn detail_row(env: Env, row: Row, key: String) -> impl IntoView {
     let m = &row.record;
     let deck = deck_label(tr, m).map(|name| view! { <div class="match-deck-name">{name}</div> });
     let (format_line, coin_line) = meta_lines(tr, m);
-    let format_line =
-        format_line.map(|text| view! { <div class="match-format-line">{text}</div> });
+    let format_line = format_line.map(|text| view! { <div class="match-format-line">{text}</div> });
     let coin_line = coin_line.map(|text| view! { <div class="match-format-line">{text}</div> });
     let mulligan = row
         .mulligan_view

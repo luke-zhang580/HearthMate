@@ -20,8 +20,7 @@ use leptos::task::spawn_local;
 use serde::Serialize;
 
 use super::store::{
-    self, book, next_delay, row_key, sto, Book, IoKind, Row, DISPLAY_STEP, PAGE_SIZE,
-    RETRY_BASE_MS,
+    self, book, next_delay, row_key, sto, Book, IoKind, Row, DISPLAY_STEP, PAGE_SIZE, RETRY_BASE_MS,
 };
 use super::MatchQuery;
 use crate::app::{AppCtx, Tab};
@@ -63,9 +62,9 @@ struct PageQuery<'a> {
 pub(super) fn reply<T>(res: Result<IpcReply<T>, BridgeError>) -> Result<T, BridgeError> {
     match res? {
         IpcReply::Data(data) => Ok(data),
-        IpcReply::Failed(envelope) => Err(BridgeError::Rejected(
-            envelope.error.unwrap_or_default(),
-        )),
+        IpcReply::Failed(envelope) => {
+            Err(BridgeError::Rejected(envelope.error.unwrap_or_default()))
+        }
     }
 }
 
@@ -309,8 +308,11 @@ fn apply_first_page(ctx: AppCtx, plan: &FetchPlan, page: MatchPageReply) {
         if page.archived.is_some() {
             s.archived.set(page.archived);
         }
-        s.display_limit
-            .set(if was_merged { limit.max(PAGE_SIZE) } else { PAGE_SIZE });
+        s.display_limit.set(if was_merged {
+            limit.max(PAGE_SIZE)
+        } else {
+            PAGE_SIZE
+        });
         s.load_error.set(false);
         s.loading.set(false);
         // 统计卡片的自拉取数据（原型矩阵）跟着重拉（TS 在这里调 refreshArchetypeMatrix）
@@ -418,8 +420,7 @@ pub(super) fn refresh_summary() {
                 include_archived: archived,
             },
         };
-        let res =
-            reply(bridge::cmd::<_, IpcReply<MatchSummary>>("get-match-summary", &args).await);
+        let res = reply(bridge::cmd::<_, IpcReply<MatchSummary>>("get-match-summary", &args).await);
         let accept = book(|b| b.summary_seq == seq) && key == store::current_filter_key();
         match res {
             Ok(summary) if accept => apply_summary(summary),
@@ -629,7 +630,9 @@ mod tests {
             last_streamer: Some(false),
             ..Book::default()
         };
-        let plan = b.plan_fetch(&frame(false, "", 7), true, true, "K").expect("强制");
+        let plan = b
+            .plan_fetch(&frame(false, "", 7), true, true, "K")
+            .expect("强制");
         assert_eq!(b.key, "force:7|0|K");
         assert_eq!(
             b.plan_fetch(&frame(false, "", 7), true, true, "K"),
@@ -640,10 +643,15 @@ mod tests {
         // 进入终局：一局一次
         b.key.clear();
         b.in_flight = None;
-        assert!(b.plan_fetch(&frame(false, "WON", 7), false, true, "K").is_some());
+        assert!(b
+            .plan_fetch(&frame(false, "WON", 7), false, true, "K")
+            .is_some());
         b.key.clear();
         b.in_flight = None;
-        assert_eq!(b.plan_fetch(&frame(false, "WON", 7), false, true, "K"), None);
+        assert_eq!(
+            b.plan_fetch(&frame(false, "WON", 7), false, true, "K"),
+            None
+        );
     }
 
     #[test]
@@ -674,7 +682,9 @@ mod tests {
             None,
             "筛选变更后的普通渲染不再多发一次同筛选全量（R-26）"
         );
-        assert!(b.plan_fetch(&frame(false, "", 1), true, true, "K").is_some());
+        assert!(b
+            .plan_fetch(&frame(false, "", 1), true, true, "K")
+            .is_some());
     }
 
     #[test]
@@ -723,8 +733,9 @@ mod tests {
 
     #[test]
     fn failed_envelope_becomes_rejected() {
-        let res: Result<IpcReply<bool>, BridgeError> =
-            Ok(IpcReply::Failed(hm_contract::ipc::IpcResult::failure("forbidden")));
+        let res: Result<IpcReply<bool>, BridgeError> = Ok(IpcReply::Failed(
+            hm_contract::ipc::IpcResult::failure("forbidden"),
+        ));
         assert_eq!(
             reply(res),
             Err(BridgeError::Rejected("forbidden".to_owned()))

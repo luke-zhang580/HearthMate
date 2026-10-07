@@ -99,11 +99,7 @@ fn archive_model(tr: Tr, data: &ArchiveSummaryReply) -> Option<ArchiveModel> {
         });
         minis.push(Mini {
             label: tr.get("matches.archive.months"),
-            value: month_range(
-                tr,
-                data.first_month.as_deref(),
-                data.last_month.as_deref(),
-            ),
+            value: month_range(tr, data.first_month.as_deref(), data.last_month.as_deref()),
             tip: None,
         });
     }
@@ -113,7 +109,11 @@ fn archive_model(tr: Tr, data: &ArchiveSummaryReply) -> Option<ArchiveModel> {
         keys.sort_unstable();
         keys.reverse();
         keys.into_iter()
-            .filter_map(|key| data.months.get(key).map(|b| bar_row(tr, key.clone(), None, b)))
+            .filter_map(|key| {
+                data.months
+                    .get(key)
+                    .map(|b| bar_row(tr, key.clone(), None, b))
+            })
             .collect()
     });
     let bg_only = if has_non_bg {
@@ -129,7 +129,11 @@ fn archive_model(tr: Tr, data: &ArchiveSummaryReply) -> Option<ArchiveModel> {
 }
 
 fn mini_view(m: Mini) -> impl IntoView {
-    let class = if m.value == "—" { "value empty" } else { "value" };
+    let class = if m.value == "—" {
+        "value empty"
+    } else {
+        "value"
+    };
     let tip = m.tip;
     view! {
         <div class="metric mini">
