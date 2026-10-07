@@ -1385,9 +1385,11 @@ contract! {
         /// 地标：剩余使用次数（TAG_SCRIPT_DATA_NUM_1，>0 才有）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub uses: Option<i64>,
-        /// 武器的「攻/剩余耐久」（剩余耐久 = 耐久 − 已受伤害，不低于 0）；只有一项时只写那一项（WASM 批 4 O-02）
+        /// 武器行右端的文案（TS `overlayHud.ts` `effectsSection`；剩余耐久 = 耐久 − 已受伤害，不低于 0）：有攻击时原样
+        /// `攻/剩余耐久`（缺耐久只写攻）；只有耐久时 `overlay.weaponDurability{n}`（「耐久 {n}」）。非武器缺省
+        ///（WASM 批 4 O-02；r13 起由裸串改为 `UiText`，渲染层不再自己补「只有耐久」那一支的单位）
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub atk_durability: Option<String>,
+        pub atk_durability: Option<UiText>,
         /// 任务已达成（进度 ≥ 目标且目标 > 0）；只写 true（WASM 批 4 O-02）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub done: Option<bool>,

@@ -17,7 +17,7 @@
 //! | `panel.ts` `sortSecretCandidates` / `secretPossibleCount` | [`sort_secret_candidates`] / [`secret_possible_count`] |
 //! | `panel.ts` `graveTotalCount` / `GRAVE_POOL_KEYS` / `gravePoolBadgeVisible`、`overlayHud.ts` `graveSection` 的阵亡行池标记（`gravePoolCardIds`） | [`decorate_grave`] |
 //! | `panel.ts` `boardKeywordMarks` / `boardAtkHp` | [`decorate_board_minion`] |
-//! | `shared/overlay/counters.ts` `weaponAtkDurability`、`overlayHud.ts` `effectsSection` 的任务达成判定 | [`decorate_effect`] |
+//! | `shared/overlay/counters.ts` `weaponAtkDurability`、`overlayHud.ts` `effectsSection` 的武器行文案（含只有耐久时的 `overlay.weaponDurability`）与任务达成判定 | [`decorate_effect`] |
 //! | `shared/lookup.ts` `lookupArchetypeStat` / `lookupOppArchetypeStat` | [`cloud_wr_of`] |
 //! | `overlayConstructed/opp.ts` `renderOppPanel` 的头部 chip 与副标题提示、`overlayMath.ts` `cloudSliceLabel` / `cloudFormatLabel` | [`opp_panel_vm`] 的 `chips` / `subTip` |
 //! | `opp.ts` `oppHandCountText`、`buildOppHandSection` 的调度标签 | `handCount` / `mulligan` |
@@ -234,11 +234,22 @@ fn weapon_atk_durability(
     }
 }
 
-/// 持续物补上宿主口径：武器的「攻/剩余耐久」、任务是否已达成（进度数字本身读不出「已经成了」，渲染层据此上 ok 色
-/// 与 `i-ok-f` 形状）。tracker 组装 `EffectsVM` 时逐条调一次。
+/// TS `effectsSection` 武器行的右端文案：只有耐久（无攻击）时套带单位的 `overlay.weaponDurability{n}`，其余原样写
+/// [`weapon_atk_durability`] 的结果（`攻/剩余耐久` 或只有攻击）；两项都没有时不写。
+fn weapon_text(atk: Option<i64>, durability: Option<i64>, damage: Option<i64>) -> Option<UiText> {
+    let text = weapon_atk_durability(atk, durability, damage)?;
+    Some(if atk.is_none() {
+        UiText::with_vars("overlay.weaponDurability", [("n", UiText::raw(text))])
+    } else {
+        UiText::raw(text)
+    })
+}
+
+/// 持续物补上宿主口径：武器行右端的文案（[`weapon_text`]）、任务是否已达成（进度数字本身读不出「已经成了」，渲染层
+/// 据此上 ok 色与 `i-ok-f` 形状）。tracker 组装 `EffectsVM` 时逐条调一次。
 pub fn decorate_effect(effect: &mut EffectVM) {
     effect.atk_durability = if effect.kind == EffectKind::Weapon {
-        weapon_atk_durability(effect.atk, effect.durability, effect.damage)
+        weapon_text(effect.atk, effect.durability, effect.damage)
     } else {
         None
     };
@@ -1054,8 +1065,42 @@ mod tests {
         };
         let mut weapon = effect(EffectKind::Weapon, None, None);
         decorate_effect(&mut weapon);
-        assert_eq!(weapon.atk_durability.as_deref(), Some("3/1"));
+        assert_eq!(weapon.atk_durability, Some(UiText::raw("3/1")));
         assert_eq!(weapon.done, None);
+        // NEW-r10-panels-01：只有耐久（无攻击）时 TS 写带单位的「耐久 {n}」，不是裸数字
+        let mut dur_only = EffectVM {
+            kind: EffectKind::Weapon,
+            durability: Some(2),
+            damage: Some(0),
+            ..EffectVM::default()
+        };
+        decorate_effect(&mut dur_only);
+        assert_eq!(
+            dur_only.atk_durability,
+            Some(UiText::with_vars(
+                "overlay.weaponDurability",
+                [("n", UiText::raw("2"))]
+            ))
+        );
+        assert_eq!(
+            serde_json::to_value(&dur_only.atk_durability).expect("序列化"),
+            serde_json::json!({ "key": "overlay.weaponDurability", "vars": { "n": { "raw": "2" } } })
+        );
+        // 只有攻击：原样写攻击；两项都没有：不写
+        assert_eq!(
+            weapon_text(Some(4), None, None),
+            Some(UiText::raw("4")),
+            "只有攻击不套耐久文案"
+        );
+        assert_eq!(weapon_text(None, None, Some(1)), None);
+        // 只有耐久且伤害超过耐久：n 按 0
+        assert_eq!(
+            weapon_text(None, Some(2), Some(5)),
+            Some(UiText::with_vars(
+                "overlay.weaponDurability",
+                [("n", UiText::raw("0"))]
+            ))
+        );
         let mut done = effect(EffectKind::Quest, Some(3), Some(3));
         decorate_effect(&mut done);
         assert_eq!(done.done, Some(true));
