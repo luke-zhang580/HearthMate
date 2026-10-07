@@ -11,13 +11,117 @@
 //! [`crate::types`]（P0-A 契约），本模块只补设置清洗。id 的字符串往返（`as_str` / `from_key`）
 //! 随类型迁到 `hm-contract`（2026-09-24，孤儿规则要求 inherent impl 与类型同 crate），调用写法不变。
 //!
-//! 三态可见性（`shouldShowCounter` / `counterVisSelectValue`）、`SINGLETON_COUNTER_IDS` /
-//! `OPP_UNAVAILABLE_COUNTER_IDS` 与 `counterSideAvailable` 只有渲染层消费，不在 Rust 侧重复。
+//! WASM 批 4（O-03）起悬浮层计数徽章由宿主判定（[`badges`]），渲染层原先独享的几条口径随之移到这里，
+//! 设置页与徽章共用一份：
+//!
+//! | TS（`src/shared/counters.ts`） | Rust |
+//! | --- | --- |
+//! | `shouldShowCounter`（三态：never 压过一切、always 显示 0、auto 交给协同判定） | [`should_show_counter`] |
+//! | `SINGLETON_COUNTER_IDS` / `OPP_UNAVAILABLE_COUNTER_IDS` / `counterSideAvailable` | [`counter_side_available`] |
+//! | `CounterTone` / `SPECIAL_COUNTER_TONE`（设置页五小节 = 悬浮层徽章分组） | [`CounterBadgeTone`] / [`counter_tone`] |
+//!
+//! `counterVisSelectValue`（设置页下拉把未知值当 auto）仍只在渲染层；宿主读设置走更严的
+//! [`sanitize_counter_modes`]（未知值不覆盖）。
 
 pub use crate::types::{
     default_counter_modes, CounterModes, CounterSideModes, CounterVis, SpecialCounterId,
     SPECIAL_COUNTER_IDS,
 };
+pub use hm_contract::badges::CounterBadgeTone;
+
+use crate::ipc::CounterSide;
+
+/// 悬浮层计数徽章（WASM 批 4，O-03）：`AppState.counterBadges` 的宿主口径。
+pub mod badges;
+
+/// 三态可见性（TS `shouldShowCounter`）：`never` 压过一切、`always` 连 0 也显示、`auto` 交给协同判定。
+#[must_use]
+pub fn should_show_counter(mode: CounterVis, auto: bool) -> bool {
+    match mode {
+        CounterVis::Never => false,
+        CounterVis::Always => true,
+        CounterVis::Auto => auto,
+    }
+}
+
+/// 计数器在该侧是否可设置 / 可渲染（TS `counterSideAvailable`，`src/shared/counters.ts:116-119`）：我方恒可；
+/// 对手侧排除单例计数器（`SINGLETON_COUNTER_IDS` = 无界空宇，双方合计一份）与对手日志不可得的
+/// （`OPP_UNAVAILABLE_COUNTER_IDS` = 发现次数 / 手牌龙数；对手抽牌**张数**可得，`drawn` 不在内）。
+/// 设置页的专家补丁（`hm-app::onboarding`）与悬浮层徽章（[`badges`]）读同一份。
+#[must_use]
+pub fn counter_side_available(id: SpecialCounterId, side: CounterSide) -> bool {
+    side == CounterSide::Mine
+        || !matches!(
+            id,
+            SpecialCounterId::Ceaseless
+                | SpecialCounterId::Discovers
+                | SpecialCounterId::DragonsInHand
+        )
+}
+
+/// 计数器所属小节（TS `SPECIAL_COUNTER_TONE`；与悬浮层 `COUNTER_SPECS` 的 `tone` 逐项一致，`game` ≡ `match`）。
+#[must_use]
+pub fn counter_tone(id: SpecialCounterId) -> CounterBadgeTone {
+    use CounterBadgeTone as T;
+    use SpecialCounterId as C;
+    match id {
+        C::Played | C::Atk | C::Spells => T::Turn,
+        C::Died
+        | C::Drawn
+        | C::Schools
+        | C::HeroPower
+        | C::ClassPlayed
+        | C::Secrets
+        | C::Holy
+        | C::SpellsPlayed
+        | C::Combo
+        | C::OtherClass
+        | C::Shuffled
+        | C::Discovers
+        | C::HeroAttacks
+        | C::LocationsUsed
+        | C::DamageOnTurn
+        | C::NotInDeck => T::Match,
+        C::Fatigue
+        | C::Corpses
+        | C::CorpsesSpent
+        | C::MaxResources
+        | C::Overload
+        | C::OverloadGame
+        | C::SpellMana => T::Resource,
+        C::Dragons
+        | C::Elementals
+        | C::Menagerie
+        | C::ElementalStreak
+        | C::DragonsSummoned
+        | C::PiratesSummoned
+        | C::Treants
+        | C::TreantsDead
+        | C::EarthenGolem
+        | C::DragonsInHand
+        | C::Kindred => T::Tribe,
+        C::Excavate
+        | C::Cthun
+        | C::Jade
+        | C::Galakrond
+        | C::CthunShattered
+        | C::Pogo
+        | C::WatchPost
+        | C::Libram
+        | C::Relic
+        | C::AbyssalCurse
+        | C::Imbue
+        | C::Starship
+        | C::StarshipPieces
+        | C::VolatileSkeleton
+        | C::ElwynnBoar
+        | C::ChaoticTendril
+        | C::Ceaseless
+        | C::LibramReduction
+        | C::Herald
+        | C::Rafaam => T::Card,
+    }
+}
 
 /// 读取设置里的计数器模式表（TS `hs/specialCounters.sanitizeCounterModes`）。
 ///

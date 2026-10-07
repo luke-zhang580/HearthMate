@@ -4829,6 +4829,9 @@ contract! {
         /// 主窗壳的宿主 VM（WASM 批 1：健康汇总 / 竞技场上下文）；宿主每帧恒给，热帧里（不是分片）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub status: Option<StatusVM>,
+        /// 悬浮层计数徽章（WASM 批 4 O-03）：两侧要画的徽章，我方在前、各侧按计数器表顺序；宿主每帧恒给（关掉计数器 / 无数据时为空表）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub counter_badges: Option<Vec<crate::badges::CounterBadgeVM>>,
     }
 }
 

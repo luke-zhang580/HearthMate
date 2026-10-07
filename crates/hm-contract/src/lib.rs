@@ -34,3 +34,6 @@ mod names;
 
 /// 组卡器规则（M-05）：纯函数、无 IO、可编到 wasm32；`hm-ui` 直接调，宿主经 `hm_core::deck_rules` 调同一份。
 pub mod deck_rules;
+
+/// 悬浮层计数徽章的契约（WASM 批 4 O-03，`AppState.counterBadges`）；宿主经 `hm_core::counters::badges` 产出。
+pub mod badges;
