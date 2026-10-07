@@ -12,9 +12,11 @@
 //! - 类型上的方法只留 `Default`、serde 名往返（`names` 模块里的 `as_str` / `from_key`）与不含业务
 //!   计算的构造辅助（`IpcResult::success` 一类）；带业务计算的派生留在 `hm-core`
 //!   （如 `hm_core::ipc::archive_summary_from_index`）。
-//! - 唯一的例外是 [`deck_rules`]（WASM 批 2，M-05）：组卡器的**纯规则、无 IO**（合法性、份数上限、
-//!   职业表、曲线分桶）。它要同时给 `hm-ui` 与宿主调，而 `hm-ui` 只依赖本 crate；它不带 ICU——卡名
-//!   比较器由调用方注入。宿主经 `hm_core::deck_rules` 重导出使用。
+//! - 例外是几份**纯规则、无 IO** 的模块：[`deck_rules`]（WASM 批 2，M-05：组卡器的合法性、份数上限、
+//!   职业表、曲线分桶；不带 ICU——卡名比较器由调用方注入），以及批 3 设置页（M-08）的 [`counters_ui`]
+//!   （计数器三态表与待确认层）、[`hotkey`]（热键捕获与加速键口径）、[`prev_settings`]（「恢复上一个」快照槽位）。
+//!   它们要同时给 `hm-ui` 与宿主调，而 `hm-ui` 只依赖本 crate。宿主经 `hm_core::{deck_rules, counters_ui, hotkey,
+//!   prev_settings}` 重导出使用。
 //!
 //! 旧路径不变：`hm-core` 在原位置全量重导出，`hm_core::types::X` / `hm_core::ipc::X` 照旧可用。
 //! 契约的翻译口径（camelCase、`Option` + `skip_serializing_if`、字面量枚举 rename、`IndexMap` 保序）
@@ -42,3 +44,7 @@ pub mod counters_ui;
 /// 全局热键的捕获与加速键口径（M-08 ②，WASM 批 3；IR2-C-02 / IR2-J-12）：`KeyboardEvent` → `global-hotkey` 可解析的
 /// 加速键、落盘值归一、同一组合判定；`hm-ui` 直接调，宿主设置净化 / 注册前经 `hm_core::hotkey` 调同一份。
 pub mod hotkey;
+
+/// 「恢复上一个 / 恢复上次设置」快照槽位（M-08 ③，WASM 批 3；IR2-G-25）：`prevSettingsSnapshot` 两类快照的读写与恢复补丁、
+/// `restore-prev-settings` 命令的契约；宿主命令 / `set-ui-mode` 与 `hm-ui` 设置页调同一份。
+pub mod prev_settings;

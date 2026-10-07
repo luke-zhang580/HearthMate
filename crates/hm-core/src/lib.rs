@@ -89,6 +89,12 @@ pub mod hotkey {
     pub use hm_contract::hotkey::*;
 }
 
+/// 「恢复上一个 / 恢复上次设置」快照槽位（M-08 ③，WASM 批 3）：定义在 [`hm_contract::prev_settings`]，这里重导出给宿主——
+/// `hm-app` 的 `restore-prev-settings` 命令与 `set-ui-mode` 的 `mode` 快照同一份槽位读写。
+pub mod prev_settings {
+    pub use hm_contract::prev_settings::*;
+}
+
 /// 跨 crate 共用的小纯函数（SHA-256、公历换算）。
 pub mod util;
 

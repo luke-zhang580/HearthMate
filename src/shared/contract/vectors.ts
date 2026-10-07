@@ -1329,6 +1329,12 @@ export const CONTRACT_VECTORS = {
       [
         "payload"
       ]
+    ],
+    [
+      "restore-prev-settings",
+      [
+        "payload"
+      ]
     ]
   ],
   "contractTypeNames": [
@@ -1560,6 +1566,8 @@ export const CONTRACT_VECTORS = {
     "RestoreDataReply",
     "RestoreNoticeKind",
     "RestoreNoticeVM",
+    "RestorePrevSettingsReply",
+    "RestorePrevSettingsRequest",
     "RotateHttpOverlayTokenReply",
     "SavedDeck",
     "SearchCardRow",
@@ -1571,6 +1579,7 @@ export const CONTRACT_VECTORS = {
     "SessionRecapVM",
     "SetUiModeReply",
     "SetUiModeRequest",
+    "SettingsSnapshotKind",
     "SideboardGroupVM",
     "SkinBase",
     "SkinBgFit",

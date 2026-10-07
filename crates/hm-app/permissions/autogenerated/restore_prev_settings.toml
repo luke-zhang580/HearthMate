@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-restore-prev-settings"
+description = "Enables the restore_prev_settings command without any pre-configured scope."
+commands.allow = ["restore_prev_settings"]
+
+[[permission]]
+identifier = "deny-restore-prev-settings"
+description = "Denies the restore_prev_settings command without any pre-configured scope."
+commands.deny = ["restore_prev_settings"]

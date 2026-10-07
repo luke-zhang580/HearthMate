@@ -786,3 +786,17 @@ snapshotSkipped: boolean,
  * 设置已落盘、但没生效的副作用名（同 `IpcApplied.applyErrors`）
  */
 applyErrors?: Array<string>, };
+
+export type SettingsSnapshotKind = "mode" | "skin";
+
+export type RestorePrevSettingsRequest = { kind: SettingsSnapshotKind, };
+
+export type RestorePrevSettingsReply = { ok: true, 
+/**
+ * 写回了快照（渲染层据此 toast `toast.saved`）；`false` = 这一类没有可恢复的键，或整份补丁已被更晚到达的写覆盖
+ */
+restored: boolean, 
+/**
+ * 设置已落盘、但没生效的副作用名（同 `IpcApplied.applyErrors`）
+ */
+applyErrors?: Array<string>, };

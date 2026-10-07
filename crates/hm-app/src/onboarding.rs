@@ -25,6 +25,7 @@
 
 use hm_core::counters::sanitize_counter_modes;
 use hm_core::ipc::{CounterSide, SetUiModeRequest, UiModeSource};
+use hm_core::prev_settings::{compose_snapshot, SettingsSnapshotKind, PREV_SETTINGS_SNAPSHOT_KEY};
 use hm_core::types::{
     default_counter_modes, CardsDbStatus, CounterVis, OnboardStepVM, OnboardingVM,
     SpecialCounterId, StatusActionKind, StatusActionVM, UiMode, UiText,
@@ -309,70 +310,16 @@ pub fn onboarding_vm(input: &StatusInput<'_>, s: &StatusPageSettings) -> Onboard
 
 /* ───────────────────────────── 「恢复上次设置」快照槽位（`appSettings.ts:1224-1290`） ───────────────────────────── */
 
-/// 快照的两类（`SnapshotKind`）：引导选档 / 专家开关写 `mode`，外观预设写 `skin`。顺序即序列化顺序。
-const SNAPSHOT_KINDS: [&str; 2] = ["mode", "skin"];
-
-/// `parseSnapshotSlot`：新格式（`__v: 2`）按类取；旧格式按 `__kind` 归到那一类；认不出当空。
-fn parse_snapshot_slot(raw: &str) -> Map<String, Value> {
-    let text = if raw.is_empty() { "{}" } else { raw };
-    let Ok(Value::Object(parsed)) = serde_json::from_str::<Value>(text) else {
-        return Map::new();
-    };
-    let mut slot = Map::new();
-    if parsed.get("__v").and_then(Value::as_f64) == Some(2.0) {
-        for kind in SNAPSHOT_KINDS {
-            if let Some(part) = parsed.get(kind).filter(|p| p.is_object()) {
-                slot.insert(kind.to_string(), part.clone());
-            }
-        }
-        return slot;
-    }
-    let legacy = parsed.get("__kind").and_then(Value::as_str).unwrap_or("");
-    if !SNAPSHOT_KINDS.contains(&legacy) {
-        return slot;
-    }
-    let mut rest = parsed.clone();
-    rest.remove("__kind");
-    slot.insert(legacy.to_string(), Value::Object(rest));
-    slot
-}
-
-/// `serializeSnapshotSlot`：两类都空时写 `{}`。
-fn serialize_snapshot_slot(slot: &Map<String, Value>) -> String {
-    let mut out = Map::new();
-    out.insert("__v".to_string(), Value::from(2));
-    let mut any = false;
-    for kind in SNAPSHOT_KINDS {
-        let Some(part) = slot
-            .get(kind)
-            .filter(|p| p.as_object().is_some_and(|o| !o.is_empty()))
-        else {
-            continue;
-        };
-        out.insert(kind.to_string(), part.clone());
-        any = true;
-    }
-    if any {
-        Value::Object(out).to_string()
-    } else {
-        "{}".to_string()
-    }
-}
-
 /// `composeSnapshot(prev, 'mode', body)`：换掉 `mode` 一类、`skin` 原样保留；合起来超限先舍掉另一类，
-/// 这一类自己都放不下回 `None`（不写半截）。上限与宿主净化同一个值（UTF-8 字节，IR-G1c-09）。
+/// 这一类自己都放不下回 `None`（不写半截）。上限与宿主净化同一个值（UTF-8 字节，IR-G1c-09）。槽位格式与读写的
+/// 口径单源在 `hm_contract::prev_settings`（M-08 ③：`restore-prev-settings` 与设置页读同一份）。
 fn compose_mode_snapshot(prev_raw: &str, body: Map<String, Value>) -> Option<String> {
-    let limit = crate::settings::setting_json_max_bytes("prevSettingsSnapshot");
-    let mut slot = parse_snapshot_slot(prev_raw);
-    slot.insert("mode".to_string(), Value::Object(body.clone()));
-    let json = serialize_snapshot_slot(&slot);
-    if json.len() <= limit {
-        return Some(json);
-    }
-    let mut alone = Map::new();
-    alone.insert("mode".to_string(), Value::Object(body));
-    let json = serialize_snapshot_slot(&alone);
-    (json.len() <= limit).then_some(json)
+    compose_snapshot(
+        prev_raw,
+        SettingsSnapshotKind::Mode,
+        body,
+        crate::settings::setting_json_max_bytes(PREV_SETTINGS_SNAPSHOT_KEY),
+    )
 }
 
 /* ───────────────────────────── set-ui-mode 的补丁 ───────────────────────────── */

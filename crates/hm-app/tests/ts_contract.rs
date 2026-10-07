@@ -44,6 +44,9 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use hm_core::ipc::*;
+use hm_core::prev_settings::{
+    RestorePrevSettingsReply, RestorePrevSettingsRequest, SettingsSnapshotKind,
+};
 use hm_core::types::*;
 use ts_rs::TS;
 
@@ -454,6 +457,10 @@ fn modules() -> Vec<Module> {
                 CounterModeOverride,
                 SetUiModeRequest,
                 SetUiModeReply,
+                // w3-host-counters（WASM 批 3，M-08 ③）：restore-prev-settings 的入参与回包（类型在 hm-contract::prev_settings）
+                SettingsSnapshotKind,
+                RestorePrevSettingsRequest,
+                RestorePrevSettingsReply,
             ],
         },
     ]
