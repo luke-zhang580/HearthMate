@@ -1,0 +1,1040 @@
+//! 「原型对阵」卡 `#matches-archetype-matrix`（WP-4A / PR-02 + 刷新原型库 PR-01，M-06；对照
+//! `src/renderer/src/appMatches/archetypeMatrix.ts`）。
+//!
+//! - 矩阵：行 = 对手原型（宿主按当前原型库与界面语言解析名字），列 = 我的卡组（同牌表合并），格 = 胜负与胜率；
+//!   自己拉 `get-archetype-matrix`，入参 = `MatchesCtx.query`（十项筛选）+ `includeArchived`，与战绩摘要同范围。
+//!   筛选 / 范围 / 战绩版本（`MatchesCtx.rev`）变化即重拉，序号丢弃乱序旧响应；失败保留上一份并
+//!   `bridge::report_error`。手上没有矩阵时三态之一：在途骨架、失败错误态 +「重试」、拉到了但范围里没有构筑对战
+//!   出空态（IR2-E-28）；已有一份时重拉不闪骨架。
+//! - 刷新：`refresh-archetypes { action: "draft" }` 先出草稿（不改原型库），用户确认才 `apply`；云统计关着时按钮
+//!   置灰并说明原因（D-11）；当前库是应用内刷新生成的才出「恢复原型库」。
+//! - 只有战棋局（摘要 `shareCard.bgOnly`，IR2-E-23）时整卡收起（TS 在 `appMatches.ts` 里切这张卡的 `.hidden`）。
+//!
+//! 与 TS 的差异：草稿报告 TS 用说明框 `showInfoDialog`（`#hm-info`，正文含来源 / 新增 / 疑似过期 / 未收录 /
+//! 查不到的核心卡）；hm-ui 的 `feedback` 目前只有 `InfoHost` 骨架、没有打开说明框的接口，这里走 TS 自带的
+//! 降级路径——确认框只写摘要句（`matrix.draft.summary`），确认后同样 `apply`。缺口登记在交付报告里。
+//! 格内胜率 `round(w / (w + l) × 100)` 与色阶照 TS 前端算（宿主 `ArchetypeMatrixRow` 只给桶）。
+
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use hm_contract::ipc::{
+    ArchetypeLibraryInfo, ArchetypeMatrix, ArchetypeMatrixDeck, ArchetypeMatrixRow,
+    ArchetypeOrigin, ArchetypeRefreshReply, ArchetypeRefreshReport, IpcReply,
+};
+use hm_contract::types::MatchSummaryBucket;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde::Serialize;
+
+use super::{MatchQuery, MatchesCtx};
+use crate::app::use_app;
+use crate::bridge::{self, BridgeError};
+use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
+use crate::i18n::{I18n, Tr};
+use crate::pages::{icon, js_round, t_enum, wr_tone};
+
+/// 一格少于这么多局只作参考（个人数据样本小，阈值远低于云端的 200；TS `MATRIX_SAMPLE_MIN`）。
+const MATRIX_SAMPLE_MIN: i64 = 5;
+
+/* ───────────────────────── 拉取 ───────────────────────── */
+
+/// 页内底账（TS 模块级 `mx`）：切走再切回先显示上一份矩阵，进页即重拉。
+struct MatrixMemory {
+    data: Option<Arc<ArchetypeMatrix>>,
+    /// 拉取序号：筛选连改时丢弃乱序到达的旧结果
+    seq: u64,
+    loading: bool,
+    failed: bool,
+}
+
+thread_local! {
+    static MEMORY: RefCell<MatrixMemory> = const {
+        RefCell::new(MatrixMemory {
+            data: None,
+            seq: 0,
+            loading: false,
+            failed: false,
+        })
+    };
+}
+
+/// 页面信号（`Copy`）；初值取 [`MatrixMemory`]。
+#[derive(Clone, Copy)]
+struct MatrixStore {
+    data: RwSignal<Option<Arc<ArchetypeMatrix>>>,
+    /// 有请求在途
+    loading: RwSignal<bool>,
+    /// 最近一次拉取失败（IPC 拒绝 / 回包形状不对）
+    failed: RwSignal<bool>,
+}
+
+impl MatrixStore {
+    fn restore() -> Self {
+        let (data, loading, failed) = MEMORY.with_borrow(|m| (m.data.clone(), m.loading, m.failed));
+        Self {
+            data: RwSignal::new(data),
+            loading: RwSignal::new(loading),
+            failed: RwSignal::new(failed),
+        }
+    }
+}
+
+/// `get-archetype-matrix` 的 `query`：十项筛选平铺 + `includeArchived`（同 `get-match-summary`）。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MatrixQuery<'a> {
+    #[serde(flatten)]
+    filter: &'a MatchQuery,
+    include_archived: bool,
+}
+
+#[derive(Serialize)]
+struct MatrixArgs<'a> {
+    query: MatrixQuery<'a>,
+}
+
+/// 拉一份矩阵（`refreshArchetypeMatrix`）。底账先写（页面可能已切走），再写信号（已释放的信号写入是空操作）。
+async fn refetch(st: MatrixStore, filter: MatchQuery, include_archived: bool) {
+    let seq = MEMORY.with_borrow_mut(|m| {
+        m.seq += 1;
+        m.loading = true;
+        m.seq
+    });
+    st.loading.set(true);
+    let args = MatrixArgs {
+        query: MatrixQuery {
+            filter: &filter,
+            include_archived,
+        },
+    };
+    let res: Result<IpcReply<ArchetypeMatrix>, BridgeError> =
+        bridge::cmd("get_archetype_matrix", &args).await;
+    let (fresh, error) = match res {
+        Ok(IpcReply::Data(data)) => (Some(Arc::new(data)), None),
+        // 越权等失败信封：当没拿到，照样落日志
+        Ok(IpcReply::Failed(r)) => (
+            None,
+            Some(BridgeError::Rejected(r.error.unwrap_or_default())),
+        ),
+        Err(err) => (None, Some(err)),
+    };
+    let applied = MEMORY.with_borrow_mut(|m| {
+        if m.seq != seq {
+            return None;
+        }
+        m.failed = fresh.is_none();
+        if fresh.is_some() {
+            m.data.clone_from(&fresh);
+        }
+        m.loading = false;
+        Some(m.failed)
+    });
+    // 被更新的请求取代：既不改数据也不报错（同 TS `if (mySeq !== mx.seq) return`）
+    let Some(failed) = applied else {
+        return;
+    };
+    if let Some(err) = error {
+        bridge::report_error("get_archetype_matrix", &err);
+    }
+    if fresh.is_some() {
+        st.data.set(fresh);
+    }
+    st.failed.set(failed);
+    st.loading.set(false);
+}
+
+/// 按页面当前的筛选重拉（重试 / 写入 / 恢复之后）；页面已切走（信号已释放）时不拉。
+async fn refetch_current(env: Env) {
+    let (Some(filter), Some(include_archived)) = (
+        env.mc.query.try_get_untracked(),
+        env.mc.include_archived.try_get_untracked(),
+    ) else {
+        return;
+    };
+    refetch(env.st, filter, include_archived).await;
+}
+
+/* ───────────────────────── 纯函数：矩阵模型 ───────────────────────── */
+
+/// 胜率（百分比整数）；没有分出胜负的局时为 `None`。
+fn rate_of(b: &MatchSummaryBucket) -> Option<i64> {
+    let decided = b.w + b.l;
+    (decided > 0).then(|| js_round(b.w as f64 / decided as f64 * 100.0) as i64)
+}
+
+fn deck_label(tr: Tr, d: &ArchetypeMatrixDeck) -> String {
+    if d.other == Some(true) {
+        return tr.t("matrix.otherDecks")();
+    }
+    if let Some(name) = d.name.as_deref().filter(|n| !n.is_empty()) {
+        return name.to_owned();
+    }
+    match d.klass.as_deref().filter(|k| !k.is_empty()) {
+        Some(klass) => t_enum(tr, "class", Some(klass)),
+        None => tr.t("matrix.noDeck")(),
+    }
+}
+
+fn row_label(tr: Tr, r: &ArchetypeMatrixRow) -> String {
+    if r.id.is_empty() {
+        tr.t("matrix.unknownRow")()
+    } else if r.name.is_empty() {
+        r.id.clone()
+    } else {
+        r.name.clone()
+    }
+}
+
+/// 原型库来源行（D-11：写明来源与授权状态）。
+fn library_text(tr: Tr, lib: Option<&ArchetypeLibraryInfo>) -> String {
+    let Some(lib) = lib.filter(|l| l.count > 0) else {
+        return tr.t("matrix.library.none")();
+    };
+    let key = match lib.origin {
+        ArchetypeOrigin::None => return tr.t("matrix.library.none")(),
+        ArchetypeOrigin::Bundled => "matrix.library.bundled",
+        ArchetypeOrigin::User => "matrix.library.user",
+        ArchetypeOrigin::Refreshed => "matrix.library.refreshed",
+    };
+    let patch = lib.patch.as_deref().unwrap_or("—");
+    tr.fmt_plural(key, lib.count, &[("patch", patch)])
+}
+
+fn cell_tip(tr: Tr, deck: &str, arch: &str, b: &MatchSummaryBucket) -> String {
+    let (w, l) = (b.w.to_string(), b.l.to_string());
+    let rate = rate_of(b).map_or_else(|| "—".to_owned(), |r| r.to_string());
+    tr.fmt(
+        "matrix.cellTip",
+        &[
+            ("deck", deck),
+            ("arch", arch),
+            ("w", w.as_str()),
+            ("l", l.as_str()),
+            ("rate", rate.as_str()),
+        ],
+    )
+}
+
+/// 一格（`fillBucketCell`）。
+#[derive(Clone, Debug, PartialEq)]
+struct CellModel {
+    /// `W-L` / `W-L-T`；`None` = 没有对局（写「—」挂 `.matrix-empty-cell`，不挂说明）
+    record: Option<String>,
+    /// 胜率文本与三档色阶类
+    rate: Option<(String, &'static str)>,
+    /// 样本少时的 ○ 标记文本（`state.sampleN`）
+    thin: Option<String>,
+    tip: Option<String>,
+    /// 合计列（`.matrix-total`）
+    total: bool,
+}
+
+fn cell_model(tr: Tr, b: &MatchSummaryBucket, tip: String, total: bool) -> CellModel {
+    if b.total == 0 {
+        return CellModel {
+            record: None,
+            rate: None,
+            thin: None,
+            tip: None,
+            total,
+        };
+    }
+    let record = if b.tied != 0 {
+        format!("{}-{}-{}", b.w, b.l, b.tied)
+    } else {
+        format!("{}-{}", b.w, b.l)
+    };
+    let rate = rate_of(b).map(|r| (format!("{r}%"), wr_tone(r as f64)));
+    let is_thin = b.total < MATRIX_SAMPLE_MIN;
+    let (thin, tip) = if is_thin {
+        let (n, min) = (b.total.to_string(), MATRIX_SAMPLE_MIN.to_string());
+        (
+            Some(tr.fmt("state.sampleN", &[("n", n.as_str())])),
+            format!(
+                "{tip}\n{}",
+                tr.fmt("matrix.thinTip", &[("min", min.as_str())])
+            ),
+        )
+    } else {
+        (None, tip)
+    };
+    CellModel {
+        record: Some(record),
+        rate,
+        thin,
+        tip: Some(tip),
+        total,
+    }
+}
+
+/// 一行（`buildRow`）。
+#[derive(Clone, Debug, PartialEq)]
+struct RowModel {
+    /// 未识别行（`.matrix-unknown`）
+    unknown: bool,
+    label: String,
+    /// 原型职业（`.hint.matrix-klass`）
+    klass: Option<String>,
+    /// 有回填 / 存疑 / 未识别说明：挂 `?` 形状标记
+    noted: bool,
+    /// 行头说明（名字 + 各条说明，换行分隔）
+    tip: String,
+    cells: Vec<CellModel>,
+}
+
+/// `deck_labels` 与 `decks` 逐列对齐；宿主少给的格按空桶补。
+fn row_model(tr: Tr, deck_labels: &[String], r: &ArchetypeMatrixRow) -> RowModel {
+    let label = row_label(tr, r);
+    let mut notes = Vec::new();
+    if r.backfilled > 0 {
+        let n = r.backfilled.to_string();
+        notes.push(tr.fmt("matrix.rowBackfilled", &[("n", n.as_str())]));
+    }
+    if r.ambiguous > 0 {
+        let n = r.ambiguous.to_string();
+        notes.push(tr.fmt("matrix.rowAmbiguous", &[("n", n.as_str())]));
+    }
+    if r.id.is_empty() {
+        notes.push(tr.t("matrix.unknownTip")());
+    }
+    let tip = std::iter::once(label.as_str())
+        .chain(notes.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let empty = MatchSummaryBucket::default();
+    let mut cells: Vec<CellModel> = deck_labels
+        .iter()
+        .enumerate()
+        .map(|(i, deck)| {
+            let b = r.cells.get(i).unwrap_or(&empty);
+            cell_model(tr, b, cell_tip(tr, deck, &label, b), false)
+        })
+        .collect();
+    let total_label = tr.t("matrix.colTotal")();
+    cells.push(cell_model(
+        tr,
+        &r.total,
+        cell_tip(tr, &total_label, &label, &r.total),
+        true,
+    ));
+    RowModel {
+        unknown: r.id.is_empty(),
+        klass: r
+            .klass
+            .as_deref()
+            .filter(|k| !k.is_empty())
+            .map(|k| t_enum(tr, "class", Some(k))),
+        noted: !notes.is_empty(),
+        tip,
+        label,
+        cells,
+    }
+}
+
+/// 表格（有构筑对战时）。
+#[derive(Clone, Debug, PartialEq)]
+struct TableModel {
+    /// 表头：首列「对手原型」、各卡组（文本, 说明）、末列「合计」
+    first: String,
+    decks: Vec<(String, String)>,
+    total: String,
+    rows: Vec<RowModel>,
+    /// `#matrix-summary`
+    summary: String,
+}
+
+fn table_model(tr: Tr, data: &ArchetypeMatrix) -> Option<TableModel> {
+    if data.total <= 0 {
+        return None;
+    }
+    let labels: Vec<String> = data.decks.iter().map(|d| deck_label(tr, d)).collect();
+    let decks = labels
+        .iter()
+        .zip(&data.decks)
+        .map(|(label, d)| {
+            let n = d.games.to_string();
+            let games = tr.fmt("matrix.deckGames", &[("n", n.as_str())]);
+            (label.clone(), format!("{label} · {games}"))
+        })
+        .collect();
+    let (total, identified, backfilled) = (
+        data.total.to_string(),
+        data.identified.to_string(),
+        data.backfilled.to_string(),
+    );
+    Some(TableModel {
+        first: tr.t("matrix.colArchetype")(),
+        decks,
+        total: tr.t("matrix.colTotal")(),
+        rows: data
+            .rows
+            .iter()
+            .map(|r| row_model(tr, &labels, r))
+            .collect(),
+        summary: tr.fmt(
+            "matrix.summary",
+            &[
+                ("total", total.as_str()),
+                ("identified", identified.as_str()),
+                ("backfilled", backfilled.as_str()),
+            ],
+        ),
+    })
+}
+
+/* ───────────────────────── 刷新原型库（PR-01） ───────────────────────── */
+
+/// 失败码 → 文案（逐条字面键）。
+fn refresh_error_text(d: &I18n, code: &str) -> String {
+    match code {
+        "cloudDisabled" => d.text("matrix.err.cloudDisabled"),
+        "cardsNotReady" => d.text("matrix.err.cardsNotReady"),
+        "fetchFailed" => d.text("matrix.err.fetchFailed"),
+        "writeFailed" => d.text("matrix.err.writeFailed"),
+        "stale" => d.text("matrix.err.stale"),
+        "noDraft" => d.text("matrix.err.noDraft"),
+        "notRefreshed" => d.text("matrix.err.notRefreshed"),
+        other => d.format("matrix.err.generic", &[("code", other)]),
+    }
+}
+
+/// 草稿摘要句（`matrix.draft.summary`）。
+fn draft_summary(d: &I18n, r: &ArchetypeRefreshReport) -> String {
+    let (local, cloud, added, skipped) = (
+        r.local_count.to_string(),
+        r.cloud_count.to_string(),
+        r.additions.len().to_string(),
+        r.skipped.len().to_string(),
+    );
+    d.format_plural(
+        "matrix.draft.summary",
+        r.local_count,
+        &[
+            ("local", local.as_str()),
+            ("cloud", cloud.as_str()),
+            ("added", added.as_str()),
+            ("skipped", skipped.as_str()),
+        ],
+    )
+}
+
+/// 回包的失败码：失败信封给 `Some(code)`，其余（报告 / 已写入 / 已撤销）`None`。
+fn reply_error(reply: &ArchetypeRefreshReply) -> Option<&str> {
+    match reply {
+        ArchetypeRefreshReply::Failed(r) if !r.ok => Some(r.error.as_deref().unwrap_or_default()),
+        _ => None,
+    }
+}
+
+async fn refresh_cmd(payload: serde_json::Value) -> Result<ArchetypeRefreshReply, BridgeError> {
+    bridge::cmd(
+        "refresh_archetypes",
+        &serde_json::json!({ "payload": payload }),
+    )
+    .await
+}
+
+/// 桥本身失败（宿主拒绝 / 回包解不开）：落日志 + 通用失败提示（TS 这里是未处理的 Promise 拒绝，静默）。
+fn bridge_failed(env: Env, err: &BridgeError) {
+    bridge::report_error("refresh_archetypes", err);
+    toast(ToastKind::Err, refresh_error_text(&env.tr.now(), "ipc"));
+}
+
+#[derive(Clone, Copy)]
+struct Env {
+    tr: Tr,
+    mc: MatchesCtx,
+    st: MatrixStore,
+    refresh_busy: RwSignal<bool>,
+    revert_busy: RwSignal<bool>,
+}
+
+/// 确认写入（`applyDraft`）。
+async fn apply_draft(env: Env, draft_id: String) {
+    let res = refresh_cmd(serde_json::json!({ "action": "apply", "draftId": draft_id })).await;
+    let d = env.tr.now();
+    match res {
+        Ok(reply) => {
+            if let Some(code) = reply_error(&reply) {
+                toast(ToastKind::Err, refresh_error_text(&d, code));
+                return;
+            }
+            let added = match reply {
+                ArchetypeRefreshReply::Applied(a) => a.added,
+                _ => 0,
+            }
+            .to_string();
+            toast(
+                ToastKind::Ok,
+                d.format("matrix.applied", &[("n", added.as_str())]),
+            );
+            refetch_current(env).await;
+        }
+        Err(err) => bridge_failed(env, &err),
+    }
+}
+
+/// 点「刷新原型库」（`startRefresh`）：生成草稿 → 给用户看摘要 → 确认才写入。
+fn start_refresh(env: Env) {
+    if env.refresh_busy.get_untracked() {
+        return;
+    }
+    env.refresh_busy.set(true);
+    spawn_local(async move {
+        let res = refresh_cmd(serde_json::json!({ "action": "draft" })).await;
+        env.refresh_busy.set(false);
+        let reply = match res {
+            Ok(reply) => reply,
+            Err(err) => {
+                bridge_failed(env, &err);
+                return;
+            }
+        };
+        let d = env.tr.now();
+        if let Some(code) = reply_error(&reply) {
+            toast(ToastKind::Err, refresh_error_text(&d, code));
+            return;
+        }
+        let ArchetypeRefreshReply::Report(report) = reply else {
+            return;
+        };
+        // 说明框接口缺失：走 TS 的降级路径（确认框 + 摘要句），见模块头
+        let ok = confirm(ConfirmSpec {
+            title: d.text("matrix.draft.title"),
+            body: draft_summary(&d, &report),
+            confirm_label: d.text("matrix.draft.apply"),
+            danger: false,
+        })
+        .await;
+        if ok {
+            apply_draft(env, report.draft_id).await;
+        }
+    });
+}
+
+/// 点「恢复原型库」（`revertLibrary`）：确认后撤销应用内刷新。
+fn start_revert(env: Env) {
+    if env.revert_busy.get_untracked() {
+        return;
+    }
+    spawn_local(async move {
+        let d = env.tr.now();
+        let label = d.text("matrix.revert");
+        let ok = confirm(ConfirmSpec {
+            title: label.clone(),
+            body: d.text("matrix.revertBody"),
+            confirm_label: label,
+            danger: false,
+        })
+        .await;
+        if !ok {
+            return;
+        }
+        env.revert_busy.set(true);
+        let res = refresh_cmd(serde_json::json!({ "action": "revert" })).await;
+        env.revert_busy.set(false);
+        match res {
+            Ok(reply) => {
+                if let Some(code) = reply_error(&reply) {
+                    toast(ToastKind::Err, refresh_error_text(&d, code));
+                    return;
+                }
+                toast(ToastKind::Ok, d.text("matrix.reverted"));
+                refetch_current(env).await;
+            }
+            Err(err) => bridge_failed(env, &err),
+        }
+    });
+}
+
+/* ───────────────────────── 视图 ───────────────────────── */
+
+fn cell_view(c: CellModel) -> impl IntoView {
+    let mut class = String::from("num matrix-cell");
+    if c.record.is_none() {
+        class.push_str(" matrix-empty-cell");
+    }
+    if c.thin.is_some() {
+        class.push_str(" matrix-thin");
+    }
+    if c.total {
+        class.push_str(" matrix-total");
+    }
+    let content = match c.record {
+        None => view! { "—" }.into_any(),
+        Some(record) => {
+            let rate = c.rate.map(|(text, tone)| {
+                view! {
+                    " "
+                    <span class=format!("matrix-rate {tone}")>{text}</span>
+                }
+            });
+            let thin = c.thin.map(|text| {
+                view! {
+                    " "
+                    <span class="shape pre sample">{text}</span>
+                }
+            });
+            view! {
+                <span>{record}</span>
+                {rate}
+                {thin}
+            }
+            .into_any()
+        }
+    };
+    view! {
+        <td class=class data-tip=c.tip.clone() title=c.tip>
+            {content}
+        </td>
+    }
+}
+
+fn row_view(r: RowModel) -> impl IntoView {
+    let klass = r.klass.map(|k| {
+        view! {
+            " "
+            <span class="hint matrix-klass">{k}</span>
+        }
+    });
+    let mark = r.noted.then(|| {
+        view! {
+            " "
+            <span class="shape pre unknown matrix-note-mark"></span>
+        }
+    });
+    let tip = (!r.tip.is_empty()).then_some(r.tip);
+    let cells = r.cells.into_iter().map(cell_view).collect_view();
+    view! {
+        <tr class=r.unknown.then_some("matrix-unknown")>
+            <td data-tip=tip.clone() title=tip>
+                <span>{r.label}</span>
+                {klass}
+                {mark}
+            </td>
+            {cells}
+        </tr>
+    }
+}
+
+fn head_view(m: &TableModel) -> impl IntoView {
+    let decks = m
+        .decks
+        .iter()
+        .map(|(label, tip)| {
+            view! {
+                <th class="num" data-tip=tip.clone() title=tip.clone()>
+                    {label.clone()}
+                </th>
+            }
+        })
+        .collect_view();
+    view! {
+        <tr>
+            <th>{m.first.clone()}</th>
+            {decks}
+            <th class="num">{m.total.clone()}</th>
+        </tr>
+    }
+}
+
+/// 原型对阵卡（index.html `#matches-archetype-matrix` 1:1）。
+#[component]
+pub(crate) fn ArchetypeMatrixCard() -> impl IntoView {
+    let ctx = use_app();
+    let tr = ctx.tr;
+    let mc = expect_context::<MatchesCtx>();
+    let st = MatrixStore::restore();
+    let env = Env {
+        tr,
+        mc,
+        st,
+        refresh_busy: RwSignal::new(false),
+        revert_busy: RwSignal::new(false),
+    };
+
+    // 筛选 / 范围 / 战绩版本变化（以及进页）即重拉；同一轮里连改几个信号只跑一次
+    Effect::new(move |_| {
+        let filter = mc.query.get();
+        let include_archived = mc.include_archived.get();
+        mc.rev.track();
+        spawn_local(refetch(st, filter, include_archived));
+    });
+
+    let table = Memo::new(move |_| {
+        st.data
+            .with(|d| d.as_deref().and_then(|d| table_model(tr, d)))
+    });
+    // IR2-E-23：只有战棋局时整卡收起（宿主 `shareCard.bgOnly`；旧宿主没给分享图投影时看 `bgOnlyMetrics`）
+    let bg_only = move || {
+        mc.summary.with(|s| {
+            s.as_ref().is_some_and(|s| {
+                s.share_card
+                    .as_ref()
+                    .map_or(s.bg_only_metrics.is_some(), |c| c.bg_only)
+            })
+        })
+    };
+    // 热帧每帧都换整帧：按值比较，只在开关真变了时通知按钮
+    let cloud_on = Memo::new(move |_| {
+        ctx.state
+            .with(|s| s.as_ref().is_some_and(|s| s.settings.cloud_stats_enabled))
+    });
+    let refresh_tip = move || {
+        tr.get(if cloud_on.get() {
+            "matrix.refreshTip"
+        } else {
+            "matrix.refreshNeedsCloud"
+        })
+    };
+    let revert_hidden = move || {
+        st.data.with(|d| {
+            d.as_ref()
+                .and_then(|d| d.library.as_ref())
+                .is_none_or(|l| l.origin != ArchetypeOrigin::Refreshed)
+        })
+    };
+    let no_data = move || st.data.with(Option::is_none);
+    let source = move || {
+        st.data.with(|d| {
+            d.as_ref()
+                .map(|d| library_text(tr, d.library.as_ref()))
+                .unwrap_or_default()
+        })
+    };
+    let has = move || table.with(Option::is_some);
+    let head = move || table.with(|m| m.as_ref().map(head_view));
+    let rows = move || {
+        table
+            .get()
+            .map(|m| m.rows.into_iter().map(row_view).collect_view())
+    };
+    let summary = move || {
+        table
+            .with(|m| m.as_ref().map(|m| m.summary.clone()))
+            .unwrap_or_default()
+    };
+
+    view! {
+        <div
+            id="matches-archetype-matrix"
+            class="card stats-card archetype-matrix col-12"
+            class:hidden=bg_only
+        >
+            <div class="card-tools">
+                <h2 data-i18n="matrix.title">{tr.t("matrix.title")}</h2>
+                <button
+                    type="button"
+                    id="btn-archetypes-refresh"
+                    class="btn ghost"
+                    class:is-loading=move || env.refresh_busy.get()
+                    disabled=move || env.refresh_busy.get() || !cloud_on.get()
+                    data-tip=refresh_tip
+                    title=refresh_tip
+                    on:click=move |_| start_refresh(env)
+                >
+                    {icon("i-refresh", "ic")}
+                    <span data-i18n="matrix.refresh">{tr.t("matrix.refresh")}</span>
+                </button>
+                <button
+                    type="button"
+                    id="btn-archetypes-revert"
+                    class="btn ghost"
+                    class:hidden=revert_hidden
+                    class:is-loading=move || env.revert_busy.get()
+                    disabled=move || env.revert_busy.get()
+                    on:click=move |_| start_revert(env)
+                >
+                    {icon("i-reset", "ic")}
+                    <span data-i18n="matrix.revert">{tr.t("matrix.revert")}</span>
+                </button>
+            </div>
+            <p class="hint" data-i18n="matrix.hint">{tr.t("matrix.hint")}</p>
+            <p id="matrix-source" class="hint">{source}</p>
+            <div class="table-wrap">
+                <div class="table-scroll table-scroll-x">
+                    <table id="matrix-table" class="table matrix-table" class:hidden=move || !has()>
+                        <thead id="matrix-head">{head}</thead>
+                        <tbody id="matrix-body">{rows}</tbody>
+                    </table>
+                </div>
+            </div>
+            <p id="matrix-summary" class="hint">{summary}</p>
+            // 还没拉到（null）时两样都不出；拉到了但范围里没有构筑对战才出空态
+            <p
+                id="matrix-empty"
+                class="hint"
+                class:hidden=move || has() || no_data()
+                data-i18n="matrix.empty"
+            >
+                {tr.t("matrix.empty")}
+            </p>
+            // 首拉未返回 / 失败（IR2-E-28）：骨架与错误态 +「重试」
+            <div
+                id="matrix-loading"
+                class="skel-row"
+                class:hidden=move || !(no_data() && st.loading.get())
+                aria-hidden="true"
+            ></div>
+            <p
+                id="matrix-error"
+                class="form-msg err"
+                class:hidden=move || !(no_data() && !st.loading.get() && st.failed.get())
+            >
+                {icon("i-err-f", "ic")}
+                <span data-i18n="matrix.loadFailed">{tr.t("matrix.loadFailed")}</span>
+                <button
+                    type="button"
+                    id="btn-matrix-retry"
+                    class="btn ghost"
+                    on:click=move |_| spawn_local(refetch_current(env))
+                >
+                    {icon("i-refresh", "ic")}
+                    <span data-i18n="act.retry">{tr.t("act.retry")}</span>
+                </button>
+            </p>
+        </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    /// 文案取键名本身（同 TS 用例的 Proxy 写法）：断言只认「用的是哪个键」。
+    fn tr_keys() -> Tr {
+        Tr::default()
+    }
+
+    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
+        let tr = Tr::default();
+        let dict: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        tr.set(I18n::new("zh-CN".to_owned(), dict));
+        tr
+    }
+
+    fn bucket(w: i64, l: i64) -> MatchSummaryBucket {
+        MatchSummaryBucket {
+            w,
+            l,
+            tied: 0,
+            total: w + l,
+        }
+    }
+
+    /// rendererArchetypeMatrix.test.ts 的 `MATRIX`（按线上 JSON 读回）。
+    fn matrix() -> ArchetypeMatrix {
+        serde_json::from_value(serde_json::json!({
+            "decks": [
+                { "key": "fp-a", "name": "我的法", "klass": "MAGE", "games": 9 },
+                { "key": "*", "games": 2, "other": true }
+            ],
+            "rows": [
+                {
+                    "id": "druid-attack", "name": "攻击德", "klass": "DRUID",
+                    "total": { "w": 5, "l": 3, "tied": 0, "total": 8 },
+                    "cells": [{ "w": 5, "l": 2, "tied": 0, "total": 7 }, { "w": 0, "l": 1, "tied": 0, "total": 1 }],
+                    "backfilled": 2, "ambiguous": 0
+                },
+                {
+                    "id": "", "name": "",
+                    "total": { "w": 1, "l": 2, "tied": 0, "total": 3 },
+                    "cells": [{ "w": 1, "l": 1, "tied": 0, "total": 2 }],
+                    "backfilled": 0, "ambiguous": 0
+                }
+            ],
+            "total": 11, "identified": 8, "backfilled": 2, "scope": "active",
+            "library": { "origin": "refreshed", "count": 30, "patch": "36.6" }
+        }))
+        .expect("矩阵样例")
+    }
+
+    #[test]
+    fn table_follows_host_rows_and_marks_unknown_and_thin_cells() {
+        let tr = tr_keys();
+        let m = table_model(tr, &matrix()).expect("有构筑对战");
+        assert_eq!(m.first, "matrix.colArchetype");
+        assert_eq!(
+            m.decks.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(),
+            ["我的法", "matrix.otherDecks"]
+        );
+        assert_eq!(m.decks[0].1, "我的法 · matrix.deckGames");
+        assert_eq!(m.total, "matrix.colTotal");
+        assert_eq!(m.rows.len(), 2);
+        let first = &m.rows[0];
+        assert_eq!(first.label, "攻击德");
+        assert_eq!(first.klass.as_deref(), Some("DRUID"), "缺译回原文");
+        assert!(
+            first.noted && first.tip.contains("matrix.rowBackfilled"),
+            "回填局数写进提示"
+        );
+        assert_eq!(first.cells.len(), 3, "两列卡组 + 合计");
+        assert_eq!(first.cells[0].record.as_deref(), Some("5-2"));
+        assert_eq!(first.cells[0].rate, Some(("71%".to_owned(), "wr-high")));
+        assert_eq!(first.cells[0].thin, None, "7 局不叠样本标记");
+        assert_eq!(
+            first.cells[1].thin.as_deref(),
+            Some("state.sampleN"),
+            "1 局叠 ○"
+        );
+        assert!(first.cells[2].total);
+        let unknown = &m.rows[1];
+        assert!(unknown.unknown);
+        assert_eq!(unknown.label, "matrix.unknownRow");
+        assert!(unknown.tip.ends_with("matrix.unknownTip"));
+        assert_eq!(
+            unknown.cells[1],
+            CellModel {
+                record: None,
+                rate: None,
+                thin: None,
+                tip: None,
+                total: false
+            },
+            "宿主少给的格按空桶补（写「—」，不挂说明）"
+        );
+        assert_eq!(m.summary, "matrix.summary");
+        let empty = ArchetypeMatrix {
+            total: 0,
+            ..matrix()
+        };
+        assert_eq!(table_model(tr, &empty), None, "范围里没有构筑对战出空态");
+    }
+
+    #[test]
+    fn cells_write_ties_and_thin_tips() {
+        let tr = tr_with(&[
+            ("state.sampleN", "样本 {n}"),
+            ("matrix.thinTip", "少于 {min} 局，仅供参考"),
+            (
+                "matrix.cellTip",
+                "{deck} 对 {arch}：{w} 胜 {l} 负（胜率 {rate}%）",
+            ),
+        ]);
+        let tied = MatchSummaryBucket {
+            w: 0,
+            l: 0,
+            tied: 2,
+            total: 2,
+        };
+        let tip = cell_tip(tr, "甲", "乙", &tied);
+        assert_eq!(tip, "甲 对 乙：0 胜 0 负（胜率 —%）");
+        let c = cell_model(tr, &tied, tip, false);
+        assert_eq!(c.record.as_deref(), Some("0-0-2"));
+        assert_eq!(c.rate, None, "没有分出胜负不写胜率");
+        assert_eq!(c.thin.as_deref(), Some("样本 2"));
+        assert_eq!(
+            c.tip.as_deref(),
+            Some("甲 对 乙：0 胜 0 负（胜率 —%）\n少于 5 局，仅供参考")
+        );
+        let full = cell_model(tr, &bucket(2, 3), String::new(), true);
+        assert_eq!(full.rate, Some(("40%".to_owned(), "wr-low")));
+        assert_eq!(full.thin, None, "5 局不算样本少");
+    }
+
+    #[test]
+    fn labels_and_library_source() {
+        let tr = tr_keys();
+        let deck = |v: serde_json::Value| -> ArchetypeMatrixDeck {
+            serde_json::from_value(v).expect("列样例")
+        };
+        assert_eq!(
+            deck_label(
+                tr,
+                &deck(serde_json::json!({ "key": "k", "games": 1, "klass": "MAGE" }))
+            ),
+            "MAGE"
+        );
+        assert_eq!(
+            deck_label(tr, &deck(serde_json::json!({ "key": "", "games": 1 }))),
+            "matrix.noDeck"
+        );
+        let lib = |origin: ArchetypeOrigin, count: i64| ArchetypeLibraryInfo {
+            origin,
+            count,
+            patch: None,
+        };
+        assert_eq!(library_text(tr, None), "matrix.library.none");
+        assert_eq!(
+            library_text(tr, Some(&lib(ArchetypeOrigin::Bundled, 0))),
+            "matrix.library.none",
+            "空库"
+        );
+        assert_eq!(
+            library_text(tr, Some(&lib(ArchetypeOrigin::User, 3))),
+            "matrix.library.user"
+        );
+        let tr = tr_with(&[("matrix.library.bundled", "随包（补丁 {patch}，{n} 个）")]);
+        assert_eq!(
+            library_text(tr, Some(&lib(ArchetypeOrigin::Bundled, 30))),
+            "随包（补丁 —，30 个）"
+        );
+    }
+
+    #[test]
+    fn refresh_errors_and_draft_summary() {
+        let d = I18n::new(
+            "zh-CN".to_owned(),
+            [
+                ("matrix.err.stale", "草稿已经变了"),
+                ("matrix.err.generic", "操作失败：{code}"),
+                (
+                    "matrix.draft.summary",
+                    "现有 {local}；云端 {cloud}：新增 {added}，未收录 {skipped}",
+                ),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        );
+        assert_eq!(refresh_error_text(&d, "stale"), "草稿已经变了");
+        assert_eq!(refresh_error_text(&d, "forbidden"), "操作失败：forbidden");
+        let failed = ArchetypeRefreshReply::failed("noDraft");
+        assert_eq!(reply_error(&failed), Some("noDraft"));
+        let report: ArchetypeRefreshReport = serde_json::from_value(serde_json::json!({
+            "ok": true, "draftId": "0123abcd", "generatedAt": 1, "source": "Firestone",
+            "slice": { "format": "standard", "rank": "legend", "time": "last-patch" },
+            "localCount": 28, "cloudCount": 24,
+            "report": { "likelyStale": [], "missingLocally": [], "unknownCoreCards": [] },
+            "additions": [], "skipped": [{ "cloudId": 3, "name": "mixed", "totalGames": 10.0, "reason": "class" }],
+            "detailFailures": []
+        }))
+        .expect("草稿样例");
+        assert_eq!(
+            draft_summary(&d, &report),
+            "现有 28；云端 24：新增 0，未收录 1"
+        );
+        assert_eq!(
+            reply_error(&ArchetypeRefreshReply::Report(report)),
+            None,
+            "报告不是失败"
+        );
+    }
+
+    #[test]
+    fn matrix_query_flattens_the_ten_filters() {
+        let filter = MatchQuery {
+            opp_class: "MAGE".to_owned(),
+            ..MatchQuery::default()
+        };
+        let args = MatrixArgs {
+            query: MatrixQuery {
+                filter: &filter,
+                include_archived: true,
+            },
+        };
+        let v = serde_json::to_value(&args).expect("可序列化");
+        assert_eq!(v["query"]["oppClass"], "MAGE");
+        assert_eq!(v["query"]["includeArchived"], true);
+        assert_eq!(
+            v["query"]["gameType"], "",
+            "十项筛选恒在（同 TS matchFilterQuery）"
+        );
+    }
+}
