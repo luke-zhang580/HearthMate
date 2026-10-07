@@ -101,6 +101,9 @@ use crate::fs::{
 const MAX_WAL_OPS: usize = 100;
 /// `summary()` 记忆化缓存条数上限（TS `SUMMARY_CACHE_MAX`）。
 const SUMMARY_CACHE_MAX: usize = 16;
+/// `summary_reply()` 回包缓存条数上限（M-09）：回包带逐局序列（段位折线 / MMR 曲线各 ≤2000 点），一份最多
+/// 约 200 KB，所以比摘要本体的 [`SUMMARY_CACHE_MAX`] 少；常见用法是战绩页在几组筛选之间来回切。
+const SUMMARY_REPLY_CACHE_MAX: usize = 8;
 /// `deckStats()` 记忆化缓存条数上限（TS `DECK_STATS_CACHE_MAX`）。
 const DECK_STATS_CACHE_MAX: usize = 64;
 /// 卡组码指纹记忆化上限（TS `FINGERPRINT_CACHE_MAX`）。
@@ -519,6 +522,16 @@ enum Slot {
     Archived(usize),
 }
 
+/// 摘要缓存的范围 + 筛选键（`summary_cache` 与 `summary_reply_cache` 共用）。范围必须进键，否则「含归档」与
+/// 「只看活动集」会互相串味（D4）；筛选按 [`MatchFilter::cache_key`]（筛选项填空串与不填同键）。
+fn summary_cache_key(filter: Option<&MatchFilter>, include_archived: bool) -> String {
+    format!(
+        "{}|{}",
+        if include_archived { "all" } else { "active" },
+        filter.map(MatchFilter::cache_key).unwrap_or_default()
+    )
+}
+
 /// 战绩存储。
 #[derive(Debug)]
 pub struct MatchStore {
@@ -535,6 +548,12 @@ pub struct MatchStore {
     issue_rev: u64,
     revision: u64,
     summary_cache: IndexMap<String, MatchSummary>,
+    /// `summary_reply()` 的回包缓存（M-09，NEW-w2-deck-matches-02）：键 = 数据代次 + 范围 + 筛选（范围 / 筛选
+    /// 与 `summary_cache` 同一个键，[`summary_cache_key`]），与摘要本体缓存一起在 [`MatchStore::bump_revision`]
+    /// 作废。旧实现每次取都对全范围现算逐局序列，且整段在 matches 锁内。
+    summary_reply_cache: IndexMap<String, MatchSummary>,
+    /// 回包真正派生过几次（回归测试：同一修订内同一范围 / 筛选只派生一次）
+    summary_reply_builds: u64,
     deck_stats_cache: IndexMap<String, DeckStats>,
     /// 卡组战绩的整数化投影（IR2-H-02）：按修订号建一次，[`MatchStore::bump_revision`] 作废
     deck_stats_index: Option<DeckStatsIndex>,
@@ -687,6 +706,8 @@ impl MatchStore {
             issue_rev: 0,
             revision: 0,
             summary_cache: IndexMap::new(),
+            summary_reply_cache: IndexMap::new(),
+            summary_reply_builds: 0,
             deck_stats_cache: IndexMap::new(),
             deck_stats_index: None,
             deck_stats_index_builds: 0,
@@ -890,6 +911,7 @@ impl MatchStore {
     fn bump_revision(&mut self) {
         self.revision += 1;
         self.summary_cache.clear();
+        self.summary_reply_cache.clear();
         self.deck_stats_cache.clear();
         self.deck_stats_index = None;
         // 归档缓存按文件字节数自失效，这里不必清；清空战绩走 clear_all 显式重置
@@ -1258,16 +1280,28 @@ impl MatchStore {
         filter: Option<&MatchFilter>,
         include_archived: bool,
     ) -> MatchSummary {
-        // 范围必须进缓存键，否则「含归档」与「只看活动集」会互相串味（D4）
-        let cache_key = format!(
-            "{}|{}",
-            if include_archived { "all" } else { "active" },
-            filter.map(MatchFilter::cache_key).unwrap_or_default()
-        );
+        self.cached_summary(filter, include_archived, None)
+    }
+
+    /// [`MatchStore::summary`] 的本体（按 [`summary_cache_key`] 记忆化）。`slots` 是调用方已取好的范围
+    /// （[`MatchStore::summary_reply`] 未命中时与逐局序列共用一次 [`MatchStore::scope`]）；`None` 时未命中才现取。
+    fn cached_summary(
+        &mut self,
+        filter: Option<&MatchFilter>,
+        include_archived: bool,
+        slots: Option<&[Slot]>,
+    ) -> MatchSummary {
+        let cache_key = summary_cache_key(filter, include_archived);
         if let Some(cached) = self.summary_cache.get(&cache_key) {
             return cached.clone();
         }
-        let out = self.compute_summary(filter, include_archived);
+        let out = match slots {
+            Some(slots) => self.compute_summary(slots, filter, include_archived),
+            None => {
+                let slots = self.scope(include_archived);
+                self.compute_summary(&slots, filter, include_archived)
+            }
+        };
         if self.summary_cache.len() >= SUMMARY_CACHE_MAX {
             self.summary_cache.shift_remove_index(0);
         }
@@ -1279,16 +1313,46 @@ impl MatchStore {
     /// 派生的展示投影（[`super::view::attach_summary_views`]：分享图数字、段位折线、MMR 曲线、月度趋势、
     /// 筛选下拉选项、只有战棋局时的战棋四格）。
     ///
-    /// 本体照旧按筛选键缓存（金标只比本体）；逐局序列按同一个范围、同一个筛选（含「结果」筛选，与渲染层
-    /// 旧的 `filteredMatches` 同口径）现算——范围是全量（「含归档」时连归档），不再只看渲染层已加载的页。
+    /// 本体照旧按筛选键缓存（金标只比本体）；逐局序列按同一个范围、同一个筛选（含「结果」筛选；主播模式下
+    /// 也按对手名筛，与摘要本体同口径——TS 旧 `filteredMatches` 在主播模式下跳过对手名筛选，M-13）派生——
+    /// 范围是全量（「含归档」时连归档），不再只看渲染层已加载的页。
+    ///
+    /// M-09：整份回包按「数据代次 + 范围 + 筛选」缓存（`summary_reply_cache`），与摘要本体缓存同时作废
+    /// （`bump_revision`：落库 / 改笔记 / 补写 / 回填 / 清除）。翻页、切回同一筛选、重进战绩页
+    /// 不再在 matches 锁内重扫全范围；只有每局落库后的第一次取要现算（与摘要本体同一时机）。
     pub fn summary_reply(
         &mut self,
         filter: Option<&MatchFilter>,
         include_archived: bool,
     ) -> MatchSummary {
-        let mut out = self.summary(filter, include_archived);
+        let cache_key = format!(
+            "{}|{}",
+            self.revision,
+            summary_cache_key(filter, include_archived)
+        );
+        if let Some(cached) = self.summary_reply_cache.get(&cache_key) {
+            return cached.clone();
+        }
+        let out = self.compute_summary_reply(filter, include_archived);
+        if self.summary_reply_cache.len() >= SUMMARY_REPLY_CACHE_MAX {
+            self.summary_reply_cache.shift_remove_index(0);
+        }
+        self.summary_reply_cache.insert(cache_key, out.clone());
+        out
+    }
+
+    /// 不经回包缓存派生一份 [`MatchStore::summary_reply`]（摘要本体仍走自己的缓存）。
+    fn compute_summary_reply(
+        &mut self,
+        filter: Option<&MatchFilter>,
+        include_archived: bool,
+    ) -> MatchSummary {
+        self.summary_reply_builds += 1;
         let tz = self.tz;
+        // 只取一次范围：摘要本体未命中时与逐局序列共用（「含归档」的 scope 要为活动集逐条算去重键，
+        // 无 sourceKey 的旧记录每条一次 JSON + SHA-256）
         let slots = self.scope(include_archived);
+        let mut out = self.cached_summary(filter, include_archived, Some(slots.as_slice()));
         let filtered: Vec<&MatchRecord> = slots
             .iter()
             .map(|slot| self.slot_record(*slot))
@@ -1311,17 +1375,17 @@ impl MatchStore {
         fp
     }
 
+    /// `slots`：[`MatchStore::scope`] 取好的范围（B4-02：按下标取范围、按引用汇总，旧实现先深拷贝整个范围）。
     fn compute_summary(
         &mut self,
+        slots: &[Slot],
         filter: Option<&MatchFilter>,
         include_archived: bool,
     ) -> MatchSummary {
         let tz = self.tz;
-        // B4-02：按下标取范围、按引用汇总（旧实现先深拷贝整个范围）
-        let slots = self.scope(include_archived);
         // 卡组码 → 指纹先算好（记忆化要可变借用 self，汇总阶段只读借用）；F1-02 留牌统计按牌表归组
         let mut codes: indexmap::IndexSet<String> = indexmap::IndexSet::new();
-        for slot in &slots {
+        for slot in slots {
             if let Some(code) = self
                 .slot_record(*slot)
                 .deck_code
@@ -4567,6 +4631,142 @@ mod tests {
             body.rank_series.is_none() && body.share_card.is_none(),
             "摘要本体（金标口径）不带派生字段"
         );
+    }
+
+    /// M-09（NEW-w2-deck-matches-02）：`summary_reply` 回包按「数据代次 + 范围 + 筛选」缓存。同一修订内重复取
+    /// 不再派生（命中与清空两级缓存后的现算逐字段相同）；范围 / 筛选不同各算各的；落库 / 改笔记 / 清除让缓存
+    /// 与摘要本体一起作废，回包立刻反映新数据；摘要本体不被回包的派生字段污染。
+    #[test]
+    fn summary_reply_is_cached_per_revision_scope_and_filter() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let ranked = |ts: i64, stars: i64, result: &str| {
+            let mut v = rec_json(ts);
+            v["result"] = json!(result);
+            v["rank"] = json!({ "league": 5, "stars": stars, "starScale": 50 });
+            v
+        };
+        let line = |v: &Value| {
+            serde_json::to_string(&sanitize_match_record(v).expect("清洗")).expect("json")
+        };
+        fs::write(
+            &file,
+            serde_json::to_string(&json!([ranked(20, 20, "LOST"), ranked(30, 30, "WON")]))
+                .expect("json"),
+        )
+        .expect("写快照");
+        fs::write(
+            match_archive_path(&file),
+            format!("{}\n", line(&ranked(10, 10, "WON"))),
+        )
+        .expect("写归档");
+        let mut store = MatchStore::open(&file, opts());
+        let scores = |s: &MatchSummary| -> Vec<i64> {
+            s.rank_series
+                .as_ref()
+                .map(|r| r.points.iter().map(|p| p.score).collect())
+                .unwrap_or_default()
+        };
+        // 清空两级缓存后现算一份（无缓存口径），用来对拍
+        let uncached = |store: &mut MatchStore, filter: Option<&MatchFilter>, all: bool| {
+            store.summary_cache.clear();
+            store.summary_reply_cache.clear();
+            store.summary_reply(filter, all)
+        };
+
+        let first = store.summary_reply(None, true);
+        assert_eq!(store.summary_reply_builds, 1);
+        assert_eq!(scores(&first), [10, 20, 30]);
+        assert_eq!(store.summary_reply(None, true), first);
+        assert_eq!(
+            store.summary_reply_builds, 1,
+            "同一修订、同一范围与筛选：命中缓存"
+        );
+        assert_eq!(
+            store.summary(None, true).rank_series,
+            None,
+            "摘要本体不被回包的派生字段污染"
+        );
+
+        // 范围不同、筛选不同：各算各的，各自命中
+        let active = store.summary_reply(None, false);
+        assert_eq!(scores(&active), [20, 30]);
+        let lost = MatchFilter {
+            result: Some("LOST".to_string()),
+            ..MatchFilter::default()
+        };
+        let lost_reply = store.summary_reply(Some(&lost), true);
+        assert_eq!(scores(&lost_reply), [20]);
+        assert_eq!(store.summary_reply_builds, 3);
+        assert_eq!(store.summary_reply(None, false), active);
+        assert_eq!(store.summary_reply(Some(&lost), true), lost_reply);
+        assert_eq!(store.summary_reply_builds, 3, "两组都命中");
+        assert_eq!(
+            store.summary_reply(Some(&MatchFilter::default()), true),
+            first,
+            "空筛选与缺省同结果"
+        );
+
+        // 命中 = 无缓存现算（逐字段）
+        assert_eq!(uncached(&mut store, None, true), first);
+        assert_eq!(uncached(&mut store, Some(&lost), true), lost_reply);
+        assert_eq!(uncached(&mut store, None, false), active);
+
+        // 落库一局：缓存作废，回包含新局；作废后的结果仍与无缓存现算一致
+        let builds = store.summary_reply_builds;
+        store.append(&ranked(40, 40, "WON")).expect("落库");
+        let after = store.summary_reply(None, true);
+        assert_eq!(store.summary_reply_builds, builds + 1, "落库后重新派生");
+        assert_eq!(scores(&after), [10, 20, 30, 40]);
+        assert_eq!(after.total, first.total + 1);
+        assert_eq!(
+            store.summary_reply(None, false).total,
+            active.total + 1,
+            "另一范围的旧回包也已作废"
+        );
+        assert_eq!(uncached(&mut store, None, true), after);
+
+        // 改笔记：同样作废（笔记筛选立刻命中）
+        let key = match_record_key(&store.list()[0]);
+        assert!(store.set_note(&key, "复盘").expect("写笔记"));
+        let noted = MatchFilter {
+            note: Some("复盘".to_string()),
+            ..MatchFilter::default()
+        };
+        let noted_reply = store.summary_reply(Some(&noted), true);
+        assert_eq!(noted_reply.total, 1, "{noted_reply:?}");
+        assert_eq!(uncached(&mut store, Some(&noted), true), noted_reply);
+
+        // 清除全部战绩：回包回到空
+        let cached_before_clear = store.summary_reply(None, false);
+        assert!(cached_before_clear.total > 0);
+        store.clear_all().expect("清除");
+        let cleared = store.summary_reply(None, false);
+        assert_eq!(cleared.total, 0, "{cleared:?}");
+        assert_eq!(scores(&cleared), Vec::<i64>::new());
+    }
+
+    /// M-09：回包缓存有上限（每份带逐局序列），超出时按插入序淘汰最早的一份。
+    #[test]
+    fn summary_reply_cache_is_bounded() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = MatchStore::open(&dir.path().join("matches.json"), opts());
+        store.append(&rec_json(1)).expect("落库");
+        for i in 0..SUMMARY_REPLY_CACHE_MAX + 3 {
+            let filter = MatchFilter {
+                opp_name: Some(format!("对手{i}")),
+                ..MatchFilter::default()
+            };
+            let _ = store.summary_reply(Some(&filter), false);
+        }
+        assert_eq!(store.summary_reply_cache.len(), SUMMARY_REPLY_CACHE_MAX);
+        let builds = store.summary_reply_builds;
+        let oldest = MatchFilter {
+            opp_name: Some("对手0".to_string()),
+            ..MatchFilter::default()
+        };
+        let _ = store.summary_reply(Some(&oldest), false);
+        assert_eq!(store.summary_reply_builds, builds + 1, "最早的一份已被淘汰");
     }
 }
 

@@ -16,7 +16,7 @@
 //! | `overlayBg/main.ts` `renderBgOffer` / `bgOfferCloudText` / `bgOfferMineText`；`shared/overlay/bg.ts` `bgOfferCloudView` / `bgOfferMineView` | `offer_vm` / `offer_cloud_text` / `offer_mine_text` / `offer_cloud_view` / `offer_mine_view` |
 //! | `overlayBg/main.ts` `renderBgMain` 英雄行段；`shared/overlay/bg.ts` `bgHeroHpText` / `bgTrinketNames` / `bgRecentBoards` / `latestHeroBoard` | `hero_row` / `hero_tier` / `hero_cloud` / `hero_board` |
 //! | `overlayBg/combat.ts` `renderBgLastCombatSection` / `buildCombatColumns`；`shared/overlay/bg.ts` `pickOppCombatBoard` / `bgLastCombatShouldShow` / `bgCombatColHasTurn` | `last_combat_vm`；[`crate::bg::view::pick_opp_combat_source`] |
-//! | `overlayBg/session.ts` `renderBgSessionRecap` / `bgSessionBits`；`shared/overlay/bg.ts` `bgSessionBucket` / `bgPlacesSummary` | `session_line` / `bg_session_bucket` / `bg_places_summary` |
+//! | `overlayBg/session.ts` `renderBgSessionRecap` / `bgSessionBits`；`shared/overlay/bg.ts` `bgSessionBucket` / `bgPlacesSummary` | `session_line` / [`crate::deck_panel::session_bg_bucket`] / `bg_places_summary` |
 //! | `overlayBg/pool.ts` `renderBgPoolSection` / `poolMinionRow`；`shared/overlay/bg.ts` `bgPoolRaces` / `bgPoolPinnedMinions` | `pool_vm` |
 //! | `overlayBg/pins.ts` `toggleBgPin` / `setBgPinsRemember` / `syncBgPinsSession`；`shared/overlay/bg.ts` `bgPinsToggle` / `bgPinsEffective` / `bgMinionPinned` / `bgRacePinned` / `bgPinRace` / `bgBaseMinionId` | [`bg_pin_plan`]；`bg_pins_toggle` / `bg_pins_effective` / `bg_minion_pinned` / `bg_race_pinned` / `bg_pin_race` / `bg_base_minion_id` |
 //! | `overlayMath.ts` `cloudSliceLabel`、`overlay.ts` `tEnum` | `cloud_slice_label`、`enum_text` |
@@ -41,7 +41,6 @@ use crate::bg::pool::bg_pool_base_id;
 use crate::bg::tribes::BG_TRIBE_RACES;
 use crate::bg::view::pick_opp_combat_source;
 use crate::card_id::strip_set_prefix;
-use crate::game_type::is_battlegrounds_duo;
 use crate::tracker::game_round;
 use crate::types::{
     BgBoardSnapVM, BgCardRefVM, BgHeroVM, BgHpCurvePointVM, BgOfferCandidateVM, BgOfferKind,
@@ -1229,20 +1228,6 @@ fn last_combat_vm(bg: &BgVM) -> Option<BgLastCombatVM> {
     })
 }
 
-/// 今日会话看哪个战棋桶（TS `bgSessionBucket`，IR-B-06）：当前对局是 Duo 且今天有 Duo 局 → Duo；否则有单人局看单人，
-/// 只有 Duo 局看 Duo；两桶都空 → `None`（主窗状态页三格同一口径）。
-fn bg_session_bucket(session: &SessionRecapVM, game_type: Option<&str>) -> Option<SessionBgBucket> {
-    let solo = session.bg_games;
-    let duo = session.bg_duo_games.unwrap_or(0);
-    if duo > 0 && is_battlegrounds_duo(game_type) {
-        return Some(SessionBgBucket::Duo);
-    }
-    if solo > 0 {
-        return Some(SessionBgBucket::Solo);
-    }
-    (duo > 0).then_some(SessionBgBucket::Duo)
-}
-
 /// 今日名次墙（下标 0 = 第 1 名的次数）→ `1×2 · 3×1`，只列出现过的名次；全 0 / 缺省回 `None`（TS `bgPlacesSummary`）。
 fn bg_places_summary(places: Option<&[i64]>) -> Option<String> {
     let parts: Vec<String> = places
@@ -1258,7 +1243,8 @@ fn bg_places_summary(places: Option<&[i64]>) -> Option<String> {
 /// 「今日战棋」一行（TS `renderBgSessionRecap` / `bgSessionBits`）：按桶取四项（有值才出）。名次分布照 TS 读单人桶的
 /// `bgPlaces`（Duo 桶也是——见报告「口径疑点」）。
 fn session_line(session: &SessionRecapVM, game_type: Option<&str>) -> Option<BgSessionLineVM> {
-    let bucket = bg_session_bucket(session, game_type)?;
+    // 选桶（TS `bgSessionBucket`，IR-B-06）与卡组面板「今日」胶囊、主窗状态页会话条同一份（P4：此前本模块另抄一份）
+    let bucket = crate::deck_panel::session_bg_bucket(Some(session), game_type)?;
     let int = |n: Option<i64>| n.map(|n| n.to_string());
     let signed = |n: Option<i64>| {
         n.map(|n| {

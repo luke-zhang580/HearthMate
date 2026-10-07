@@ -29,7 +29,11 @@ export type SearchCardRow = { cardId: string, name: string, cost: number,
 /**
  * 宿主每行都给；渲染层旧声明是可选，保持可选
  */
-dbfId?: number, rarity?: string, cardClass?: string, type?: string, };
+dbfId?: number, rarity?: string, cardClass?: string, type?: string, 
+/**
+ * 多职业牌的全部职业（卡库 `classes`，NEW-w2-deck-matches-01）；单职业 / 中立牌缺省
+ */
+classes?: Array<string>, };
 
 export type SearchCardsReply = { cards: Array<SearchCardRow>, 
 /**
@@ -607,7 +611,11 @@ export type EncodeDeckReply = { ok: boolean, error: string | null,
  */
 code?: string, };
 
-export type DecodedDeckCard = { dbfId: number, count: number, cardId: string, name: string, cost: number, rarity?: string, cardClass?: string, };
+export type DecodedDeckCard = { dbfId: number, count: number, cardId: string, name: string, cost: number, rarity?: string, cardClass?: string, 
+/**
+ * 多职业牌的全部职业（卡库 `classes`，NEW-w2-deck-matches-01）；单职业 / 中立牌与卡库查不到时缺省
+ */
+classes?: Array<string>, };
 
 export type DeckSideboardCard = { card: number, owner: number, count: number, };
 

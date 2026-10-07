@@ -675,6 +675,10 @@ pub(crate) fn decode_reply(
                 card_class: card
                     .and_then(|c| c.card_class.clone())
                     .filter(|k| !k.is_empty()),
+                // NEW-w2-deck-matches-01：多职业牌的全部职业（组卡器判职业冲突用），空列表视同缺省
+                classes: card
+                    .and_then(|c| c.classes.clone())
+                    .filter(|v| !v.is_empty()),
             }
         })
         .collect();
@@ -936,6 +940,56 @@ mod tests {
             )),
             r#"{"ok":false,"error":"baddata"}"#
         );
+    }
+
+    /// NEW-w2-deck-matches-01：解码行带上多职业牌的全部职业（`classes` 追加在牌行末尾，单职业牌缺省、线上字节
+    /// 不变）；载入卡组码后组卡器规则按它判职业冲突。
+    #[test]
+    fn decode_deck_rows_carry_multi_class_for_the_builder_rules() {
+        use hm_core::deck_rules::{draft_from_decoded, draft_problems, DraftProblem};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "TST_DUAL", "dbfId": 900, "name": "错配化石", "cost": 2, "type": "SPELL",
+                  "rarity": "COMMON", "cardClass": "HUNTER", "classes": ["DEATHKNIGHT", "HUNTER"],
+                  "set": "CORE", "collectible": true },
+                { "id": "TST_EMPTY", "dbfId": 901, "name": "空列表", "cost": 1, "type": "SPELL",
+                  "rarity": "COMMON", "cardClass": "ROGUE", "classes": [],
+                  "set": "CORE", "collectible": true },
+                { "id": "HERO_08", "dbfId": 637, "name": "吉安娜·普罗德摩尔", "cost": 0,
+                  "type": "HERO", "cardClass": "MAGE", "set": "CORE", "collectible": true }
+            ]),
+        );
+        let code = hm_core::deckstring::encode_deckstring(&hm_core::deckstring::DeckDefinition {
+            format: 2,
+            heroes: vec![637],
+            cards: vec![(900, 2), (901, 1)],
+            sideboards: Vec::new(),
+        })
+        .expect("编码");
+        let db = s.cards_snapshot();
+        let reply = super::decode_reply(&code, &db, s.arena_deck_model());
+        let cards = reply.cards.clone().expect("cards");
+        let row = |dbf: i64| {
+            cards
+                .iter()
+                .find(|c| c.dbf_id == dbf)
+                .unwrap_or_else(|| panic!("缺 {dbf}"))
+        };
+        assert_eq!(
+            wire(row(900)),
+            r#"{"dbfId":900,"count":2,"cardId":"TST_DUAL","name":"错配化石","cost":2,"rarity":"COMMON","cardClass":"HUNTER","classes":["DEATHKNIGHT","HUNTER"]}"#
+        );
+        assert_eq!(row(901).classes, None, "空列表视同缺省");
+        let draft = draft_from_decoded(&[row(900).clone()], |a, b| a.cmp(b));
+        assert!(
+            !draft_problems(&draft, "DEATHKNIGHT").contains(&DraftProblem::ClassConflict),
+            "{:?}",
+            draft_problems(&draft, "DEATHKNIGHT")
+        );
+        assert!(draft_problems(&draft, "MAGE").contains(&DraftProblem::ClassConflict));
     }
 
     /// A1-08：无名卡组的缺省名是本地时间（UTC+8 下 2026-09-23 01:23:45Z = 本地 09:23:45）。

@@ -103,7 +103,7 @@ pub fn is_builder_class(klass: &str) -> bool {
 
 /// 草稿里的一种牌（TS `appBuilder` 的 `BuilderCard`）。
 ///
-/// 规则函数只读 `dbf_id` / `count` / `card_class`（份数上限另按调用方给的稀有度），其余字段供渲染与排序。
+/// 规则函数只读 `dbf_id` / `count` / `card_class` / `classes`（份数上限另按调用方给的稀有度），其余字段供渲染与排序。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DraftCard {
     /// cardId；卡库缺这张时是 dbfId 的十进制串
@@ -120,6 +120,9 @@ pub struct DraftCard {
     pub card_class: Option<String>,
     /// 稀有度（卡库原值 `LEGENDARY` / `EPIC` / …）；卡库查不到时缺省
     pub rarity: Option<String>,
+    /// 多职业牌的全部职业（卡库 `classes`，NEW-w2-deck-matches-01）：非空时职业冲突按它判（任一职业命中即
+    /// 不冲突，与搜卡按 `classes` 命中同口径），缺省或空时按 `card_class`
+    pub classes: Option<Vec<String>>,
 }
 
 impl DraftCard {
@@ -136,6 +139,7 @@ impl DraftCard {
             count: 1,
             card_class: row.card_class.clone(),
             rarity: row.rarity.clone(),
+            classes: row.classes.clone(),
         })
     }
 
@@ -161,6 +165,7 @@ impl DraftCard {
             count: card.count,
             card_class: card.card_class.clone().filter(|k| !k.is_empty()),
             rarity: card.rarity.clone().filter(|r| !r.is_empty()),
+            classes: card.classes.clone().filter(|v| !v.is_empty()),
         }
     }
 }
@@ -354,15 +359,42 @@ pub fn encode_problem(cards: &[DraftCard]) -> Option<EncodeProblem> {
 }
 
 /// 有没有非中立牌不属于所选职业（TS 私有 `builderCardClassConflict`）。没选职业时不算冲突。
+///
+/// NEW-w2-deck-matches-01：牌的职业集合 = 非空的 `classes`（多职业牌），否则 `card_class`（与宿主搜卡
+/// `search_collectible` 的职业命中同口径——双职业牌按 `classes` 搜得到，此前却按单值 `cardClass` 判冲突，
+/// 卡库快照里 116 张可收藏双职业牌受影响）。集合里任一职业等于所选职业或中立即不冲突；集合为空（卡库查不到 /
+/// 职业为空串）也不冲突。比较不分大小写。
 fn class_conflict(cards: &[DraftCard], klass: &str) -> bool {
     let want = klass.trim().to_uppercase();
     if want.is_empty() {
         return false;
     }
-    cards.iter().any(|c| {
-        let have = c.card_class.as_deref().unwrap_or("").to_uppercase();
-        !have.is_empty() && have != want && have != NEUTRAL_CLASS
-    })
+    cards.iter().any(|c| card_class_conflicts(c, &want))
+}
+
+/// 单张牌是否与所选职业 `want`（已去空白、转大写、非空）冲突，口径见 [`class_conflict`]。
+fn card_class_conflicts(card: &DraftCard, want: &str) -> bool {
+    let multi: Vec<&str> = card
+        .classes
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .filter(|k| !k.is_empty())
+        .collect();
+    let have: Vec<&str> = if multi.is_empty() {
+        card.card_class
+            .as_deref()
+            .filter(|k| !k.is_empty())
+            .into_iter()
+            .collect()
+    } else {
+        multi
+    };
+    !have.is_empty()
+        && !have.iter().any(|k| {
+            let k = k.to_uppercase();
+            k == want || k == NEUTRAL_CLASS
+        })
 }
 
 /// 草稿的全部问题（TS `builderDraftProblems`）：编码成功 ≠ 合法卡组，两者分开判。
@@ -434,14 +466,13 @@ pub fn compare_draft_cards(
         .then_with(|| name_cmp(a.name.as_str(), b.name.as_str()))
 }
 
-/// 草稿按 [`compare_draft_cards`] 同一口径稳定排序（TS `builderCards.sort(compareBuilderDraftCards)`；
+/// 草稿按 [`compare_draft_cards`] 稳定排序（TS `builderCards.sort(compareBuilderDraftCards)`；
 /// `Array.prototype.sort` 与 `slice::sort_by` 都稳定，费用、卡名都相同的行保持原序）。
+///
+/// 比较口径只在 [`compare_draft_cards`] 写一份（NEW-w2-deck-matches-04：此前这里另抄了一遍，那个 pub 函数
+/// 没有任何生产调用方）。
 pub fn sort_draft(cards: &mut [DraftCard], mut name_cmp: impl FnMut(&str, &str) -> Ordering) {
-    cards.sort_by(|a, b| {
-        a.cost
-            .cmp(&b.cost)
-            .then_with(|| name_cmp(a.name.as_str(), b.name.as_str()))
-    });
+    cards.sort_by(|a, b| compare_draft_cards(a, b, &mut name_cmp));
 }
 
 /// 点搜索结果行把 `card` 加一张进草稿（TS 结果行 click 处理）。
@@ -676,6 +707,99 @@ mod tests {
         );
     }
 
+    /// NEW-w2-deck-matches-01：双职业牌（卡库 `classes`）任一职业命中即不冲突——此前只看单值 `cardClass`，
+    /// 选死亡骑士搜到的 Mismatched Fossils（HUNTER / [DEATHKNIGHT, HUNTER]）一加进草稿就报职业冲突，编码后给
+    /// `builder.encodedDraft` 而不是 `builder.encoded`。多职业列表为空时按单值职业；比较不分大小写。
+    #[test]
+    fn multi_class_cards_conflict_only_when_no_class_matches() {
+        let fossils = |count: i64| DraftCard {
+            card_class: Some("HUNTER".to_string()),
+            classes: Some(vec!["DEATHKNIGHT".to_string(), "HUNTER".to_string()]),
+            ..card(1, count)
+        };
+        let filler = card(2, 28);
+        let deck = [fossils(2), filler.clone()];
+        assert!(
+            is_legal_deck(&draft_problems(&deck, "DEATHKNIGHT")),
+            "{:?}",
+            draft_problems(&deck, "DEATHKNIGHT")
+        );
+        assert!(is_legal_deck(&draft_problems(&deck, "hunter")));
+        assert_eq!(
+            draft_problems(&deck, "MAGE"),
+            [DraftProblem::ClassConflict],
+            "两个职业都不是所选职业：照旧冲突"
+        );
+        // 多职业列表大小写不敏感、空串项忽略
+        let lower = [
+            DraftCard {
+                card_class: Some("HUNTER".to_string()),
+                classes: Some(vec![
+                    String::new(),
+                    "mage".to_string(),
+                    "hunter".to_string(),
+                ]),
+                ..card(1, 2)
+            },
+            filler.clone(),
+        ];
+        assert!(is_legal_deck(&draft_problems(&lower, " Mage ")));
+        // 空列表 = 没有多职业信息：回到单值职业
+        let empty_list = [
+            DraftCard {
+                card_class: Some("ROGUE".to_string()),
+                classes: Some(Vec::new()),
+                ..card(1, 2)
+            },
+            filler.clone(),
+        ];
+        assert_eq!(
+            draft_problems(&empty_list, "MAGE"),
+            [DraftProblem::ClassConflict]
+        );
+        // 列表里带中立：不冲突（与单值中立同口径）
+        let neutral_listed = [
+            DraftCard {
+                classes: Some(vec!["NEUTRAL".to_string()]),
+                ..card(1, 2)
+            },
+            filler,
+        ];
+        assert!(is_legal_deck(&draft_problems(&neutral_listed, "PRIEST")));
+
+        // 搜索行 / 卡组码解码行 → 草稿行：多职业原样带上（解码行的空列表视同缺省）
+        let row = SearchCardRow {
+            card_id: "TST_DUAL".to_string(),
+            name: "错配化石".to_string(),
+            cost: 2,
+            dbf_id: Some(1),
+            card_class: Some("HUNTER".to_string()),
+            classes: Some(vec!["DEATHKNIGHT".to_string(), "HUNTER".to_string()]),
+            ..SearchCardRow::default()
+        };
+        let from_row = DraftCard::from_search_row(&row).expect("有 dbfId");
+        assert_eq!(from_row.classes, row.classes);
+        let mut draft = vec![card(2, 28)];
+        assert_eq!(add_one(&mut draft, &from_row), AddVerdict::Ok);
+        assert_eq!(add_one(&mut draft, &from_row), AddVerdict::Ok);
+        assert!(is_legal_deck(&draft_problems(&draft, "DEATHKNIGHT")));
+        let decoded = DraftCard::from_decoded(&DecodedDeckCard {
+            dbf_id: 1,
+            count: 2,
+            card_class: Some("HUNTER".to_string()),
+            classes: Some(vec!["DEATHKNIGHT".to_string(), "HUNTER".to_string()]),
+            ..DecodedDeckCard::default()
+        });
+        assert_eq!(decoded.classes, row.classes);
+        let no_list = DraftCard::from_decoded(&DecodedDeckCard {
+            dbf_id: 1,
+            count: 1,
+            classes: Some(Vec::new()),
+            ..DecodedDeckCard::default()
+        });
+        assert_eq!(no_list.classes, None);
+    }
+
     #[test]
     fn problem_literals_match_ts() {
         let all = [
@@ -860,6 +984,7 @@ mod tests {
             rarity: rarity.map(str::to_string),
             card_class: Some("NEUTRAL".to_string()),
             card_type: None,
+            classes: None,
         };
         assert_eq!(DraftCard::from_search_row(&row(None, None)), None);
         assert_eq!(DraftCard::from_search_row(&row(Some(0), None)), None);

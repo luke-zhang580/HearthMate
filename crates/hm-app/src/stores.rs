@@ -958,6 +958,10 @@ pub struct Stores {
     /// 「清除全部战绩」的代次（NEW-core-data-01）：[`Stores::clear_matches`] 清零轮次胜负快照时，在同一段
     /// `arena` 锁内加一；[`Stores::settle_arena_run_tallies`] 取活动集投影**之前**记下它，回 `arena` 锁写入时
     /// 核对——变了就说明手里的投影可能是清除前的，整批作废。不是锁，不进锁序表。
+    ///
+    /// NEW-r8-data-integ-05：`clear_all` 成功时在同一段 `matches` 锁内也加一；重投批次
+    /// （[`Stores::retry_pending_matches`] / [`Stores::replay_pending_matches`]）取出时记下，每条落库前在
+    /// `matches` 锁内核对，变了就丢弃（清除之后不再「复活」清除前的待重投战绩）。
     matches_clear_epoch: std::sync::atomic::AtomicU64,
     memo: OrderedMutex<StateMemo>,
     revisions: Revisions,
@@ -2084,7 +2088,7 @@ impl Stores {
                 ..MatchLanded::default()
             };
         };
-        let landed = self.deliver_match(&clean, catchup, 0);
+        let landed = self.deliver_match(&clean, catchup, 0, None);
         if !landed.queued && !landed.failed {
             self.remember_sidecar_enrichment(&clean, Clock::System.now_ms());
         }
@@ -2217,6 +2221,9 @@ impl Stores {
             tracing::info!("[matches] 重新入队上次暂停重试的战绩 {} 条", revived.len());
         }
         batch.extend(revived);
+        // NEW-r8-data-integ-05：这一批属于读 spill 时的代次；投递途中战绩被清除，余下的不再落库
+        // （见 `deliver_match` 的 `batch_epoch`）
+        let epoch = self.matches_clear_epoch.load(Ordering::SeqCst);
         {
             let mut queue = lock_or_recover(&self.queue);
             queue.failed = failed;
@@ -2224,7 +2231,12 @@ impl Stores {
         }
         let mut delivered = 0;
         for item in batch {
-            let landed = self.deliver_match(&item.record, item.context.catchup, item.attempts);
+            let landed = self.deliver_match(
+                &item.record,
+                item.context.catchup,
+                item.attempts,
+                Some(epoch),
+            );
             if landed.appended {
                 delivered += 1;
             }
@@ -2234,14 +2246,29 @@ impl Stores {
     }
 
     /// 重试队列里的记录再投一轮（写盘恢复后由 [`spawn_flush_loop`] 驱动）。
+    ///
+    /// NEW-r8-data-integ-05：取批次时（`queue` 锁内）记下清除代次 `matches_clear_epoch`。批次取出后
+    /// 既不在队列里、也还没落库，「清除全部战绩」只清得到队列（`on_cleared`）——旧实现清除若夹在批次中间，
+    /// 余下的清除前战绩会在清除之后落库（「复活」1 至数局）。现在每条落库前在 `matches` 锁内核对代次，
+    /// 变了就丢弃（与清除丢弃挂起队列同口径）。
     pub fn retry_pending_matches(&self) -> usize {
-        let batch: Vec<PendingMatchWrite> = {
+        let (batch, epoch): (Vec<PendingMatchWrite>, u64) = {
             let mut queue = lock_or_recover(&self.queue);
-            std::mem::take(&mut queue.pending)
+            (
+                std::mem::take(&mut queue.pending),
+                self.matches_clear_epoch.load(Ordering::SeqCst),
+            )
         };
+        #[cfg(test)]
+        retry_batch_probe::note();
         let mut ok = 0;
         for item in batch {
-            let landed = self.deliver_match(&item.record, item.context.catchup, item.attempts);
+            let landed = self.deliver_match(
+                &item.record,
+                item.context.catchup,
+                item.attempts,
+                Some(epoch),
+            );
             if landed.appended {
                 ok += 1;
             }
@@ -2252,11 +2279,16 @@ impl Stores {
         ok
     }
 
+    /// `batch_epoch`：重投批次取出时的清除代次（`on_match` 的现场投递传 `None`）。与当前代次不同说明批次
+    /// 取出之后战绩被清除过：不落库、不入队、无副作用，回 [`MatchLanded::default`]（NEW-r8-data-integ-05）。
+    /// 核对与 `append_unique` 在同一段 `matches` 锁内，清除在同一把锁里「`clear_all` 成功 + 加代次」，所以只有
+    /// 两种结局：落在清除之前（随后被清掉），或看得见新代次（丢弃）。
     fn deliver_match(
         &self,
         record: &hm_core::types::MatchRecord,
         catchup: bool,
         attempts: u32,
+        batch_epoch: Option<u64>,
     ) -> MatchLanded {
         let value = match serde_json::to_value(record) {
             Ok(v) => v,
@@ -2268,8 +2300,17 @@ impl Stores {
                 };
             }
         };
-        // 1. 落库先于一切副作用
-        let appended = match self.with_matches(|m| m.append_unique(&value)) {
+        // 1. 落库先于一切副作用（重投批次先在同一段锁内核对清除代次）
+        let landed = self.with_matches(|m| {
+            let stale = batch_epoch
+                .is_some_and(|epoch| self.matches_clear_epoch.load(Ordering::SeqCst) != epoch);
+            (!stale).then(|| m.append_unique(&value))
+        });
+        let Some(landed) = landed else {
+            tracing::info!("[matches] 重投批次取出后战绩已被清除：这一局随清除丢弃，不再落库");
+            return MatchLanded::default();
+        };
+        let appended = match landed {
             Ok(is_new) => is_new,
             Err(err) => {
                 let (outcome, reason) =
@@ -3968,7 +4009,16 @@ impl Stores {
                     || {
                         // 标准备份包里已有归档与待重投队列：不再另存旧式副本（IR-C-17）
                         self.with_matches(|m| {
-                            m.clear_all_with(hm_data::matches::ClearOptions { packaged: true })
+                            let cleared =
+                                m.clear_all_with(hm_data::matches::ClearOptions { packaged: true });
+                            if cleared.is_ok() {
+                                // NEW-r8-data-integ-05：清空与加代次在同一段 `matches` 锁内——在途的重投批次
+                                // 落库前在这把锁里核对代次，清除之后的不再落库（`deliver_match`）。下面
+                                // `on_cleared` 在 `arena` 锁内还会再加一次（NEW-core-data-01），多加只会让
+                                // 更多清除前取的批次作废，不影响那边的推理
+                                self.matches_clear_epoch.fetch_add(1, Ordering::SeqCst);
+                            }
+                            cleared
                         })
                         .map_err(|e| e.to_string())
                     },
@@ -4280,6 +4330,30 @@ pub(crate) mod quality_io_probe {
 /// 线程的交错时序。
 #[cfg(test)]
 pub(crate) mod tally_settle_probe {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static PROBE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    }
+
+    /// 在本线程装一个探针（`None` 卸下）。
+    pub(crate) fn set(probe: Option<Box<dyn Fn()>>) {
+        PROBE.with(|p| *p.borrow_mut() = probe);
+    }
+
+    pub(super) fn note() {
+        PROBE.with(|p| {
+            if let Some(f) = p.borrow().as_ref() {
+                f();
+            }
+        });
+    }
+}
+
+/// 测试探针（NEW-r8-data-integ-05）：[`Stores::retry_pending_matches`] 取出批次之后、逐条投递之前回调（此刻
+/// 不持任何存储锁），测试在这里插入「清除全部战绩」，构造重投批次与清除的交错时序。
+#[cfg(test)]
+pub(crate) mod retry_batch_probe {
     use std::cell::RefCell;
 
     thread_local! {
@@ -8958,6 +9032,63 @@ exports.RELATED_CARDS_DATA = {
         // 代次只作废清除前取的那一批：清除之后新落库的竞技场局照常固化（不是「清过一次就不再写」）
         assert!(s.on_match(&arena_game(4, "WON"), false).appended);
         assert_eq!(wl(&s), Some((1, 0)), "清除后的新一局照常固化");
+    }
+
+    /// NEW-r8-data-integ-05：「清除全部战绩」夹在重投批次中间时，批次里余下的清除前战绩不得在清除之后落库。
+    /// 修前 `retry_pending_matches` 先把队列整批取走再逐条投递，`clear_matches` 只清得到队列，清除之后批次照样
+    /// 落库（「复活」）。交错用探针在同一线程里确定地构造。
+    #[test]
+    fn clearing_matches_mid_retry_batch_does_not_resurrect_pre_clear_matches() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ud = dir.path();
+        let s = open(ud);
+        assert!(s.on_match(&record(1), false).appended, "前提：先有一局");
+        let wal = block_match_wal(ud);
+        assert!(
+            s.on_match(&record(2), false).queued,
+            "写盘故障：这一局进重试队列"
+        );
+        std::fs::remove_dir_all(&wal).expect("解除占位");
+
+        let fired = Arc::new(AtomicUsize::new(0));
+        {
+            let (inner, fired) = (Arc::clone(&s), Arc::clone(&fired));
+            super::retry_batch_probe::set(Some(Box::new(move || {
+                if fired.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let out = inner.clear_matches();
+                    assert!(out.ok, "{out:?}");
+                }
+            })));
+        }
+        let delivered = s.retry_pending_matches();
+        super::retry_batch_probe::set(None);
+        assert_eq!(
+            fired.load(Ordering::SeqCst),
+            1,
+            "前提：清除确实夹在取批次与投递之间"
+        );
+        assert_eq!(delivered, 0, "批次随清除丢弃");
+        assert_eq!(
+            s.with_matches(|m| m.len()),
+            0,
+            "清除前的待重投战绩不得在清除之后落库"
+        );
+        assert!(
+            s.pending_match_writes_vm().is_none(),
+            "{:?}",
+            s.pending_match_writes_vm()
+        );
+
+        // 代次只作废清除前取的那一批：清除之后照常落库，新的重投批次照常投递
+        assert!(s.on_match(&record(3), false).appended);
+        let wal = block_match_wal(ud);
+        assert!(s.on_match(&record(4), false).queued);
+        std::fs::remove_dir_all(&wal).expect("解除占位");
+        assert_eq!(s.retry_pending_matches(), 1, "清除之后的重投照常落库");
+        let mut ts: Vec<i64> = s.with_matches(|m| m.list().iter().map(|r| r.ts).collect());
+        ts.sort_unstable();
+        assert_eq!(ts, vec![3, 4]);
     }
 
     /// 20 轮（19 轮已结束 + 1 轮进行中）× 30 抓的竞技场存储。
