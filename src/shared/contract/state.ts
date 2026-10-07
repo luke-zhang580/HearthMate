@@ -5,6 +5,7 @@
 import type { BgPoolVM, BgVM } from './battlegrounds.js';
 import type { DeckVM } from './cards.js';
 import type { BoardVM, CoinPlay, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
+import type { OverlayVM } from './overlay.js';
 import type { ArenaOfferVM, ArenaRedraftVM, WrTone } from './records.js';
 import type { AppSettings, UiMode } from './settings.js';
 
@@ -796,4 +797,8 @@ cloud: CloudVM | null,
 /**
  * 主窗壳的宿主 VM（WASM 批 1：健康汇总 / 竞技场上下文）；宿主每帧恒给，热帧里（不是分片）
  */
-status?: StatusVM, };
+status?: StatusVM, 
+/**
+ * 悬浮层阶段机（WASM 批 4 O-00：场景 / 阶段标记 / 面板显隐 / 自动展开）；宿主每帧恒给，热帧里
+ */
+overlay?: OverlayVM, };

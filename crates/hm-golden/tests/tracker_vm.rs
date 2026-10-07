@@ -39,6 +39,13 @@
 //! D-5（2026-09-23）把这些字段从契约里删掉、金标同步 bless 掉，本文件不再有任何 `sim*` 特判，
 //! `bg` 与其余十个键一样整棵比对。
 //!
+//! # 第十二个键 `overlay`（WASM 批 4 O-00）
+//!
+//! 悬浮层阶段机 `AppState.overlay`（`hm_core::overlay_vm`）在生产里由帧装配叠上，另读 `hs` 与设置；
+//! 金标按「`hs` 缺省 + 出厂设置 + 不在选秀」从本 case 的 `game` / `deck` / `opp` / `bg` 现算
+//! （[`golden_overlay`]），锁住场景 / 本局标识 / 阶段标记 / 面板显隐 / 自动展开随对局态的走向。
+//! 新增这个键时整批 bless 一次（只增子树，其余十一个键零变化）。
+//!
 //! # `HM_GOLDEN_BLESS=1`：契约加字段时重写金标
 //!
 //! TS 导出器归档后，金标不再是「另一份实现的产出」，而是 **Rust 自己的回归快照**。
@@ -291,7 +298,7 @@ fn run_case_with(
         tracker.feed_power_events(&events, chunk.catchup, chunk.catchup_final);
     }
 
-    let vm = json!({
+    let mut vm = json!({
         "game": tracker.game_vm(),
         "deck": tracker.deck_vm(),
         "opp": tracker.opp_vm(),
@@ -304,16 +311,55 @@ fn run_case_with(
         "bg": tracker.bg_vm(),
         "bgPool": tracker.bg_pool_vm(),
     });
+    vm["overlay"] = golden_overlay(&vm)?;
     drop(tracker);
     let records = std::mem::take(&mut *records.lock().map_err(|_| "战绩锁中毒".to_string())?);
     Ok((vm, records))
 }
 
-/// 全集比对：十一个键逐字段相等，返回第一处不符。
+/// `AppState.overlay`（WASM 批 4 O-00 的悬浮层阶段机）的金标口径：宿主帧装配里它另有 `hs` 与设置两路输入，
+/// 金标只锁对局态这一路——`hs` 取缺省（无场景、无三选一）、设置取出厂值（契约 `AppSettings::default()`，
+/// 与 hm-app `overlay_flags_follow_factory_settings` 同口径）、不在选秀。对局态（`game` / `deck` / `opp` / 有无 `bg`）
+/// 从本 case 已产出的 VM 读回，与生产帧装配读同一组字段。
+fn golden_overlay(vm: &Value) -> Result<Value, String> {
+    use hm_core::overlay_vm::{overlay_vm, OverlayFlags, OverlayInput};
+    use hm_core::types::{AppSettings, DeckVM, GameVM, HsVM, OppVM, UiMode};
+    let game: GameVM =
+        serde_json::from_value(vm["game"].clone()).map_err(|e| format!("game 读回：{e}"))?;
+    let deck: Option<DeckVM> =
+        serde_json::from_value(vm["deck"].clone()).map_err(|e| format!("deck 读回：{e}"))?;
+    let opp: OppVM =
+        serde_json::from_value(vm["opp"].clone()).map_err(|e| format!("opp 读回：{e}"))?;
+    let d = AppSettings::default();
+    let overlay = overlay_vm(&OverlayInput {
+        game: &game,
+        hs: &HsVM::default(),
+        deck: deck.as_ref(),
+        opp: &opp,
+        has_bg: !vm["bg"].is_null(),
+        arena_draft_ui: false,
+        flags: OverlayFlags {
+            overlay_enabled: d.overlay_enabled,
+            overlay_preview: d.overlay_preview,
+            extra_windows: d.extra_windows,
+            expert: d.ui_mode == UiMode::Expert,
+            click_through_locked: d.click_through_locked,
+            show_opponent_panel: d.show_opponent_panel,
+            show_secrets: d.show_secrets,
+            show_opp_hand_markers: d.show_opp_hand_markers,
+            show_effects: d.show_effects,
+            show_play_order: d.show_play_order,
+            show_bg_panel: d.show_bg_panel,
+        },
+    });
+    serde_json::to_value(overlay).map_err(|e| format!("overlay 序列化：{e}"))
+}
+
+/// 全集比对：十二个键逐字段相等（`overlay` 见 [`golden_overlay`]），返回第一处不符。
 fn compare(expected: &Value, actual: &Value) -> Option<String> {
     [
         "game", "deck", "opp", "secrets", "grave", "board", "counters", "effects", "discover",
-        "bg", "bgPool",
+        "bg", "bgPool", "overlay",
     ]
     .into_iter()
     .find_map(|k| first_diff(&expected[k], &actual[k], k))

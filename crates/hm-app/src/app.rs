@@ -1312,6 +1312,8 @@ pub struct ShellFrameInput {
     status_flags: crate::status::StatusFlags,
     /// 状态页整页 / 首启引导要读的其余设置（WASM 批 2，`StatusVM.page` / `.onboarding`）
     page_settings: crate::status_page::StatusPageSettings,
+    /// 悬浮层阶段机要读的设置开关（WASM 批 4 O-00，`AppState.overlay`）
+    overlay_flags: hm_core::overlay_vm::OverlayFlags,
 }
 
 impl ShellFrameInput {
@@ -1335,7 +1337,28 @@ impl ShellFrameInput {
             settings: c.settings.redacted_shard(),
             status_flags: crate::status::StatusFlags::from_settings(&c.settings),
             page_settings: crate::status_page::StatusPageSettings::from_settings(&c.settings),
+            overlay_flags: overlay_flags_of(&c.settings),
         }
+    }
+}
+
+/// 悬浮层阶段机读的设置开关（`Ctx` 锁内抄，微秒级）。键名与 TS 渲染层读的 `state.settings.*` 一致；
+/// `showBgPanel` 照 TS `bgPanelShouldShow` 的 `!== false`（缺省按开）。
+fn overlay_flags_of(
+    settings: &crate::settings::SettingsStore,
+) -> hm_core::overlay_vm::OverlayFlags {
+    hm_core::overlay_vm::OverlayFlags {
+        overlay_enabled: settings.flag("overlayEnabled"),
+        overlay_preview: settings.flag("overlayPreview"),
+        extra_windows: settings.flag("extraWindows"),
+        expert: settings.text("uiMode") == "expert",
+        click_through_locked: settings.flag("clickThroughLocked"),
+        show_opponent_panel: settings.flag("showOpponentPanel"),
+        show_secrets: settings.flag("showSecrets"),
+        show_opp_hand_markers: settings.flag("showOppHandMarkers"),
+        show_effects: settings.flag("showEffects"),
+        show_play_order: settings.flag("showPlayOrder"),
+        show_bg_panel: settings.get("showBgPanel").and_then(Value::as_bool) != Some(false),
     }
 }
 
@@ -1404,6 +1427,8 @@ pub fn compose_frame(
         &shell.page_settings,
         data,
     );
+    // WASM 批 4 O-00：悬浮层阶段机（场景 / 阶段标记 / 面板显隐 / 自动展开），读本帧已叠好的 `hs` / 对局态
+    attach_overlay_vm(&mut snapshot, shell.overlay_flags);
     // 只给部分窗口的字段先摘下（r10-gaps-b）：其余字段照旧只序列化一次，再按受众拼回
     let scoped = scoped_fields(&mut snapshot);
     // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_json` 跳过
@@ -1512,6 +1537,38 @@ fn attach_shell_vm(
         },
     );
     snapshot.status = Some(status);
+}
+
+/// 悬浮层阶段机（WASM 批 4 O-00，[`hm_core::overlay_vm`]）：`AppState.overlay`。纯计算，读本帧已叠好的
+/// `hs`（场景 / 三选一 / SetDraftMode）、`game` / `deck` / `opp` / `bg` 与壳层段抄好的设置开关；不读时钟，
+/// 内容不变时热帧去重照常生效。
+///
+/// 选秀界面判定用竞技场域那一份（`hm_data::arena_pick_score::arena_draft_active` 与 `policy::overlay_scene_flags`
+/// 第二项同义，输入换成本帧 `hs.arenaOffer`——与 TS `renderArenaDraftPanel` 读的同一片），再按
+/// `arena_draft_panel_visible` 扣掉对局中。窗口整扇显隐仍归 `policy` / `overlay.rs`，本 VM 只管窗口里的面板。
+///
+/// 帧按窗口裁剪（主窗不需要这一片）由帧组装 / 广播段决定，这里只负责叠上。
+fn attach_overlay_vm(
+    snapshot: &mut hm_core::types::AppState,
+    flags: hm_core::overlay_vm::OverlayFlags,
+) {
+    use hm_data::arena_pick_score::{arena_draft_active, arena_draft_panel_visible};
+    let hs = &snapshot.hs;
+    let drafting = arena_draft_active(
+        hs.scene.as_deref(),
+        hs.arena_offer.as_ref().map_or(0, |o| o.cards.len()),
+        hs.arena_draft_mode.as_deref(),
+    );
+    let vm = hm_core::overlay_vm::overlay_vm(&hm_core::overlay_vm::OverlayInput {
+        game: &snapshot.game,
+        hs,
+        deck: snapshot.deck.as_ref(),
+        opp: &snapshot.opp,
+        has_bg: snapshot.bg.is_some(),
+        arena_draft_ui: arena_draft_panel_visible(drafting, snapshot.game.in_game),
+        flags,
+    });
+    snapshot.overlay = Some(vm);
 }
 
 /// 把 [`StoreLookups`] 叠到对局态快照上（TS `buildState` 里读 store 的那几处）。
@@ -4202,6 +4259,8 @@ mod tests {
         // WASM 批 1：`status` 在契约里是可选字段（缺省值不写出，TS 旧用例的 AppState 夹具不必补它），
         // 生产装配每帧恒给
         want.insert("status".to_string());
+        // WASM 批 4 O-00：`overlay` 同为可选字段、生产装配每帧恒给
+        want.insert("overlay".to_string());
         let got: BTreeSet<String> = s.keys().cloned().collect();
         assert_eq!(got, want, "顶层键集合必须与 AppState 契约一致");
         let health = &s["status"]["health"];
@@ -4313,6 +4372,125 @@ mod tests {
         .expect("契约");
         assert!(contract["status"].get("page").is_some());
         assert!(contract["status"].get("onboarding").is_some());
+    }
+
+    /// WASM 批 4 O-00：`overlay` 由帧装配叠上、进热帧——场景 / 本局标识读本帧对局态，阶段标记读设置里的
+    /// 预览开关与本帧卡组，自动展开读普通模式的开关，`extraWindows` 开着时全屏层收起列表面板。
+    #[test]
+    fn frame_carries_overlay_vm() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let mut patch = serde_json::Map::new();
+        for (key, value) in [
+            ("overlayPreview", json!(true)),
+            ("clickThroughLocked", json!(false)),
+            ("uiMode", json!("normal")),
+            ("showEffects", json!(true)),
+            ("showPlayOrder", json!(false)),
+            ("extraWindows", json!(false)),
+        ] {
+            patch.insert(key.to_string(), value);
+        }
+        c.settings.set(&patch).expect("写盘");
+        let data = DataPlane::default();
+        let engine = |in_game: bool, turn: i64, with_deck: bool| super::EngineFrameInput {
+            snapshot: hm_core::types::AppState {
+                game: hm_core::types::GameVM {
+                    in_game,
+                    turn,
+                    match_started_at: Some(1_700_000_000_000),
+                    game_type: Some("GT_RANKED".to_string()),
+                    ..hm_core::types::GameVM::default()
+                },
+                deck: with_deck.then(|| hm_core::types::DeckVM {
+                    cards: vec![hm_core::types::CardVM {
+                        card_id: "CS2_029".to_string(),
+                        initial: 2,
+                        remaining: 2,
+                        ..hm_core::types::CardVM::default()
+                    }],
+                    ..hm_core::types::DeckVM::default()
+                }),
+                ..hm_core::types::AppState::default()
+            },
+            ..super::EngineFrameInput::default()
+        };
+
+        // 局外、预览开着：全屏层与独立卡组窗都进等待态，普通模式等待场景不自动展开
+        let hot = super::build_frame_with(&mut c, engine(false, 0, true), 1, &data).hot_map();
+        let ov = &hot["overlay"];
+        assert_eq!(ov["scene"], json!("wait"), "{ov}");
+        assert_eq!(ov["matchKey"], json!("1700000000000|0"), "{ov}");
+        assert_eq!(ov["phase"], json!("waiting"), "{ov}");
+        assert_eq!(ov["solo"]["deckPhase"], json!("waiting"), "{ov}");
+        assert_eq!(ov["panels"]["deck"], json!(true), "{ov}");
+        assert_eq!(ov["autoExpand"], json!([]), "{ov}");
+
+        // 局内对方回合、没认出卡组：nodeck；持续物开着 → 我方 / 对方持续物 + 对方回合的奥秘助手
+        let hot = super::build_frame_with(&mut c, engine(true, 4, false), 2, &data).hot_map();
+        let ov = &hot["overlay"];
+        assert_eq!(ov["scene"], json!("opp"), "{ov}");
+        assert_eq!(ov["phase"], json!("nodeck"), "{ov}");
+        assert_eq!(
+            ov["autoExpand"],
+            json!(["fxMine", "fxOpp", "secrets"]),
+            "{ov}"
+        );
+
+        // 面板在独立窗：全屏层收起列表面板；局内有卡组不挂阶段标记
+        let mut detach = serde_json::Map::new();
+        detach.insert("extraWindows".to_string(), json!(true));
+        c.settings.set(&detach).expect("写盘");
+        let hot = super::build_frame_with(&mut c, engine(true, 4, true), 3, &data).hot_map();
+        let ov = &hot["overlay"];
+        assert_eq!(ov["panels"]["deck"], json!(false), "{ov}");
+        assert_eq!(ov["panels"]["opp"], json!(false), "{ov}");
+        assert!(ov.get("phase").is_none(), "{ov}");
+    }
+
+    /// 设置开关逐键落到 `OverlayFlags`：出厂值（`default_settings_map`，不含首启覆盖）与契约 `AppSettings::default()`
+    /// 同口径——金标 `tracker_vm` 的 `overlay` 子树按后者取设置，两边不得漂移。
+    #[test]
+    fn overlay_flags_follow_factory_settings() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        // 首启覆盖（D-6 锁定穿透）不是出厂值：按出厂值写回再比
+        let factory = crate::settings::default_settings_map();
+        let mut patch = serde_json::Map::new();
+        for key in [
+            "overlayEnabled",
+            "overlayPreview",
+            "extraWindows",
+            "uiMode",
+            "clickThroughLocked",
+            "showOpponentPanel",
+            "showSecrets",
+            "showOppHandMarkers",
+            "showEffects",
+            "showPlayOrder",
+            "showBgPanel",
+        ] {
+            patch.insert(key.to_string(), factory[key].clone());
+        }
+        c.settings.set(&patch).expect("写盘");
+        let d = hm_core::types::AppSettings::default();
+        assert_eq!(
+            super::overlay_flags_of(&c.settings),
+            hm_core::overlay_vm::OverlayFlags {
+                overlay_enabled: d.overlay_enabled,
+                overlay_preview: d.overlay_preview,
+                extra_windows: d.extra_windows,
+                expert: d.ui_mode == hm_core::types::UiMode::Expert,
+                click_through_locked: d.click_through_locked,
+                show_opponent_panel: d.show_opponent_panel,
+                show_secrets: d.show_secrets,
+                show_opp_hand_markers: d.show_opp_hand_markers,
+                show_effects: d.show_effects,
+                show_play_order: d.show_play_order,
+                show_bg_panel: d.show_bg_panel,
+            }
+        );
     }
 
     /// 分片键必须全部在（否则渲染层第一帧拿不到 settings / metaStats）。

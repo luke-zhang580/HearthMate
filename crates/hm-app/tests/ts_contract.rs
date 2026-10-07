@@ -44,6 +44,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use hm_core::ipc::*;
+// WASM 批 4 O-00：悬浮层阶段机的契约在 `hm_contract::overlay`（hm-core 经 `overlay_vm` 重导出）
+use hm_core::overlay_vm::{
+    OverlayFoldKey, OverlayPanelsVM, OverlayPhase, OverlayScene, OverlaySoloVM, OverlayVM,
+};
 use hm_core::types::*;
 use ts_rs::TS;
 
@@ -454,6 +458,18 @@ fn modules() -> Vec<Module> {
                 CounterModeOverride,
                 SetUiModeRequest,
                 SetUiModeReply,
+            ],
+        },
+        Module {
+            file: "overlay.ts",
+            title: "悬浮层阶段机 AppState.overlay（WASM 批 4 O-00）：场景 / 卡组面板阶段标记 / 面板显隐 / 自动展开",
+            types: exported![
+                OverlayScene,
+                OverlayPhase,
+                OverlayFoldKey,
+                OverlayPanelsVM,
+                OverlaySoloVM,
+                OverlayVM,
             ],
         },
     ]
