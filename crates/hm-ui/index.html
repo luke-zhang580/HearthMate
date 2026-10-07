@@ -20,15 +20,21 @@
     <!-- 不发 /favicon.ico 请求（实测脚本把 4xx 记作页面错误） -->
     <link rel="icon" href="data:," />
 
-    <!-- WASM 本体：release 档 wasm-opt -Oz；Rust 1.82+ 的 wasm32 目标默认开这几项特性，
-         wasm-opt 要显式放行，否则校验失败 -->
+    <!-- WASM 本体：release 档 wasm-opt（只在 --release 时跑）。Rust 1.82+ 的 wasm32 目标默认开这几项特性，
+         wasm-opt 要显式放行，否则校验失败。
+         trunk 的实参顺序是 `-Oz <输入> <下面的参数…>`，wasm-opt 按命令行顺序跑优化，所以实际流水线是
+         「-Oz → --flatten --rereloop（拍平控制流后用 Relooper 重建结构化控制流）→ -Oz -Oz」：只做等价的
+         控制流重排，不改语义。w-size 实测（cc01af80 同一份 wasm-bindgen 产物）：gz 576 684 → 567 297 B
+         （−9.4 KB），raw 1 461 787 → 1 448 014 B，br 434 172 → 425 491 B；wasm-opt 耗时约 5 s → 14 s。
+         试过无效 / 不采用的组合见 impl/r9/reports/w-size.md（-Os / -O3 / -O4 / --converge / --gufa /
+         --monomorphize 等无收益；-tnh / -iit / --low-memory-unused 有小收益但假设「不陷入 / 低 1K 不用」，不采用）。 -->
     <link
       data-trunk
       rel="rust"
       href="Cargo.toml"
       data-bin="hm-ui"
       data-wasm-opt="z"
-      data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue"
+      data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue --flatten --rereloop -Oz -Oz"
     />
     <!-- 引导脚本（pattern_script 引用它） -->
     <link data-trunk rel="copy-file" href="boot.js" />
