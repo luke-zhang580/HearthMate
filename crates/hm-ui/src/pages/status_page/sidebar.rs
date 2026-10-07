@@ -3,7 +3,8 @@
 //! TS 的 `renderStatus` 不论当前在哪一页每帧都跑（侧栏胶囊、首启进度落盘、恢复通知 toast 都由它带出）；
 //! WASM 主窗只挂当前页，所以这些「不看页签」的部分挂在常驻的侧栏上：
 //! - 胶囊读 `StatusVM.health`（档位 + `pill` 文案，宿主与整页同一份判定）；首启未完成时让位给 `.readiness`；
-//! - 就绪进度读 `OnboardingVM.ready`（加上第 4 步「开过又关掉预览」的会话记忆，见 `pages::onboarding`）；
+//! - 就绪进度读 `OnboardingVM.ready`（加上第 4 步「开过又关掉预览」的会话记忆，`pages::onboarding::session_ready`，
+//!   与结论条「就绪 n / 5」同一口径）；
 //! - 首启的会话记忆与折叠计时器（[`crate::pages::onboarding::install_session`]）；
 //! - 「从备份恢复」结论 toast：按 `restoreToast.id` 去重（内存 + `sessionStorage`，主窗重载也不重复弹，B4-08）。
 
@@ -164,10 +165,8 @@ pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
     let pill_tip = move || pill_label.with(|t| (!t.is_empty()).then(|| t.clone()));
     let ready = Memo::new(move |_| {
         frame.with(|f| {
-            f.as_ref().map(|f| {
-                let extra = !f.preview_done && onboarding::preview_seen_closed(f.overlay_preview);
-                f.ready + i64::from(extra)
-            })
+            f.as_ref()
+                .map(|f| onboarding::session_ready(f.ready, f.preview_done, f.overlay_preview))
         })
     });
     let readiness_hidden = move || !frame.with(|f| f.as_ref().is_some_and(|f| f.onboarding));

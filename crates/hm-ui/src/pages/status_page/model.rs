@@ -2,7 +2,7 @@
 //!
 //! 只做「宿主判定之后的排版」——每行说什么、什么色档、给什么动作全由宿主 `StatusPageVM` 定，这里不重判。
 
-use hm_contract::types::{StatusHealthKind, StatusTone};
+use hm_contract::types::{StatusHealthKind, StatusTone, UiText};
 
 use crate::pages::js_round;
 
@@ -122,6 +122,16 @@ pub(crate) fn tip_with_raw(text: &str, raw: Option<&str>) -> String {
     } else {
         format!("{shown}\n{original}")
     }
+}
+
+/// 结论条「就绪 n / 5」的文案键（宿主 `status_page::hero` 在错误全在旅程卡上时给它）。
+const JOURNEY_LEAD: &str = "status.hero.journey";
+
+/// 结论条「就绪 n / 5」改用渲染层的就绪步数（NEW-w2-status-03：宿主的 n 不含本会话「开过又关掉预览」那一步，侧栏
+/// 进度条含——同一口径见 `pages::onboarding::session_ready`）；别的复述原样（`None`）。
+pub(crate) fn journey_lead(lead: &UiText, ready: i64) -> Option<UiText> {
+    (lead.key.as_deref() == Some(JOURNEY_LEAD))
+        .then(|| UiText::with_vars(JOURNEY_LEAD, [("n", UiText::raw(ready.to_string()))]))
 }
 
 /// 侧栏就绪进度条宽度（TS `${Math.round((ready / 5) * 100)}%`）。
@@ -259,6 +269,24 @@ mod tests {
             "国服官网卡库暂不可用（HTTP 503）"
         );
         assert_eq!(tip_with_raw("a", Some("   ")), "a");
+    }
+
+    /// statusR5Dom / 宿主 `hero_defers_journey_rows_to_the_onboarding_card` 的输入：错误全在旅程卡上时结论条只说
+    /// 「就绪 n / 5」——n 换成渲染层口径（含会话里完成的第 4 步）；别的复述不动。
+    #[test]
+    fn journey_lead_takes_the_session_ready_count() {
+        let host = UiText::with_vars(JOURNEY_LEAD, [("n", UiText::raw("3"))]);
+        assert_eq!(
+            journey_lead(&host, 4),
+            Some(UiText::with_vars(JOURNEY_LEAD, [("n", UiText::raw("4"))]))
+        );
+        assert_eq!(journey_lead(&host, 3), Some(host), "同数照旧");
+        let err_row = UiText::with_vars(
+            "status.hero.errRow",
+            [("row", UiText::key("status.hsPath"))],
+        );
+        assert_eq!(journey_lead(&err_row, 4), None);
+        assert_eq!(journey_lead(&UiText::raw("x"), 4), None);
     }
 
     #[test]

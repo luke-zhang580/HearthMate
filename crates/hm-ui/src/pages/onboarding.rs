@@ -88,6 +88,13 @@ pub(crate) fn preview_seen_closed(overlay_preview: bool) -> bool {
     session().open_seen.get() && !overlay_preview
 }
 
+/// 就绪步数（侧栏进度条与结论条「就绪 n / 5」同一口径，NEW-w2-status-03）：宿主算的完成步数（只看落盘位与
+/// 「正在对局」），第 4 步宿主侧未完成而本会话「开过又关掉预览」时另加 1（TS `previewStepDone()` 含会话记忆）。
+/// 只在第 4 步宿主侧未完成时才订阅会话记忆。
+pub(crate) fn session_ready(ready: i64, preview_done: bool, overlay_preview: bool) -> i64 {
+    ready + i64::from(!preview_done && preview_seen_closed(overlay_preview))
+}
+
 /// 全局钩子的帧切片（TS `trackPreviewProgress` + `renderOnboard` 的折叠判定要看的字段）。
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Track {
@@ -797,6 +804,20 @@ mod tests {
         assert_eq!(m.text, "已指定的目录不是炉石目录：D:\\Games\\Battle.net");
         assert!(m.err && !m.done);
         assert_eq!(m.action, Some(act));
+    }
+
+    /// NEW-w2-status-03：侧栏进度与结论条「就绪 n / 5」同一口径——第 4 步宿主侧未完成、本会话开过又关掉预览时加 1；
+    /// 预览还开着 / 宿主已算进去不加（复现：只有旅程行出错时开关一次预览，两处数字此前差 1）。
+    #[test]
+    fn session_ready_counts_the_preview_closed_this_session() {
+        let ses = session();
+        ses.open_seen.set(false);
+        assert_eq!(session_ready(3, false, false), 3, "没开过预览");
+        ses.open_seen.set(true);
+        assert_eq!(session_ready(3, false, false), 4, "开过又关掉");
+        assert_eq!(session_ready(3, false, true), 3, "预览还开着");
+        assert_eq!(session_ready(4, true, false), 4, "宿主已算进去");
+        ses.open_seen.set(false);
     }
 
     /// rendererSeg「方向键移焦并选中，两端回环；上下与左右等价」「Home / End 直接定位两端」「无关按键不拦截」。

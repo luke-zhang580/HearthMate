@@ -571,11 +571,28 @@ fn close_details(ev: &web_sys::MouseEvent) {
 fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
     let tr = env.ctx.tr;
     let tone = Memo::new(move |_| page.with(|p| p.as_ref().map(|p| p.hero.tone)));
+    // 「就绪 n / 5」与侧栏进度条同一口径（含本会话「开过又关掉预览」那一步，NEW-w2-status-03）
+    let ready = Memo::new(move |_| {
+        env.ctx.state.with(|s| {
+            let s = s.as_deref()?;
+            let ob = s.status.as_ref()?.onboarding.as_ref()?;
+            Some(onboarding::session_ready(
+                ob.ready,
+                onboarding::preview_step_done(ob),
+                s.settings.overlay_preview,
+            ))
+        })
+    });
     let lead = Memo::new(move |_| {
         let lang = lang.get();
         page.with(|p| {
             p.as_ref()
-                .map(|p| ui_text::render(tr, &p.hero.lead, &lang))
+                .map(|p| {
+                    let journey = ready
+                        .get()
+                        .and_then(|n| model::journey_lead(&p.hero.lead, n));
+                    ui_text::render(tr, journey.as_ref().unwrap_or(&p.hero.lead), &lang)
+                })
                 .unwrap_or_default()
         })
     });
