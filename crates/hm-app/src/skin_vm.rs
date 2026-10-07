@@ -166,7 +166,7 @@ pub fn skin_shard(settings: &Value) -> ShardValue {
     }
     let (inputs, opacity) = skin_inputs(settings);
     let vm = skin_frame_vm(&inputs, opacity);
-    let value = serde_json::to_value(&vm).unwrap_or_else(|e| {
+    let value = serde_json::to_value(vm).unwrap_or_else(|e| {
         tracing::warn!("[skin] SkinFrameVM 序列化失败：{e}");
         Value::Null
     });

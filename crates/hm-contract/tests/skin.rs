@@ -589,8 +589,7 @@ fn validate_motion_reduce_can_only_tighten() {
 #[test]
 fn validate_rejects_oversized_and_malformed_json() {
     let d = default_skin();
-    let huge = serde_json::to_string(&json!({ "description": "x".repeat(MAX_SKIN_JSON_BYTES) }))
-        .expect("序列化");
+    let huge = json!({ "description": "x".repeat(MAX_SKIN_JSON_BYTES) }).to_string();
     assert!(!validate_skin_str(&huge, &d).ok);
     assert!(!validate_skin_str("{ not json", &d).ok);
     assert!(!validate_skin_str("[]", &d).ok, "顶层数组不是皮肤对象");
@@ -1718,9 +1717,7 @@ fn rank_spark_label_uses_accent_text_token() {
 /// D2-01：高级层 JSON 写出「浅基底 + 深底色」时，侧栏 / 页头 / 线跟真实底色走
 #[test]
 fn advanced_json_light_base_with_dark_color_follows_real_base() {
-    let text =
-        serde_json::to_string(&json!({ "base": "light", "surface": { "baseColor": "#161820" } }))
-            .expect("序列化");
+    let text = json!({ "base": "light", "surface": { "baseColor": "#161820" } }).to_string();
     let res = validate_skin_str(&text, &derive_simple(&simple(), false));
     assert!(res.ok, "{:?}", res.errors);
     let vars = main_vars(&res.skin);
@@ -1821,25 +1818,23 @@ fn issues_are_codes_with_params_and_every_code_has_locale_templates() {
     collect(validate_skin_str(&"x".repeat(MAX_SKIN_JSON_BYTES + 1), &d));
     collect(validate_skin_str("[]", &d));
     collect(validate_skin_str(
-        &serde_json::to_string(&json!({ "schemaVersion": 0 })).expect("序列化"),
+        &json!({ "schemaVersion": 0 }).to_string(),
         &d,
     ));
     collect(validate_skin_str(
-        &serde_json::to_string(&json!({ "schemaVersion": SKIN_SCHEMA_VERSION + 1 }))
-            .expect("序列化"),
+        &json!({ "schemaVersion": SKIN_SCHEMA_VERSION + 1 }).to_string(),
         &d,
     ));
     let mut strict = default_skin();
     strict.motion.reduce = true;
     collect(validate_skin_str(
-        &serde_json::to_string(&json!({
+        &json!({
             "surface": { "baseColor": "url(x)", "surfaceRgb": "nope", "image": { "src": "http://evil" } },
             "overlay": { "rowRgb": "1 2", "stageBg": "x", "maskBg": "rgba(0,0,0,.5)", "glassMinAlpha": 0.2 },
             "motion": { "reduce": false },
             "semantic": { "classScheme": "x", "semanticScheme": "x", "classColors": {} },
             "extra": 1
-        }))
-        .expect("序列化"),
+        }).to_string(),
         &strict,
     ));
     let mut guard: Vec<SkinIssue> = Vec::new();
@@ -2080,10 +2075,10 @@ fn advanced_json_gate_accepts_whatever_the_renderer_could_accept() {
     assert!(advanced_json_accepted("{}"));
     assert!(advanced_json_accepted(""));
     // 成对颜色只有浅色一侧合法：深色基底下非法、浅色基底下合法 → 放行
-    let one_side = serde_json::to_string(&json!({
+    let one_side = json!({
         "surface": { "baseColor": { "light": "#ffffff", "dark": "url(x)" } }
-    }))
-    .expect("序列化");
+    })
+    .to_string();
     assert!(!validate_skin_str(&one_side, &default_skin()).ok);
     assert!(advanced_json_accepted(&one_side));
     for bad in [
