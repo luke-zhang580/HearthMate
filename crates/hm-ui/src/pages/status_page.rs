@@ -23,9 +23,7 @@ mod model;
 mod sidebar;
 
 use hm_contract::ipc::IpcReply;
-use hm_contract::types::{
-    StatusActionVM, StatusGroup, StatusPageRowVM, StatusPageVM, StatusPreviewVM, StatusTone,
-};
+use hm_contract::types::{StatusActionVM, StatusGroup, StatusPageRowVM, StatusPageVM, StatusTone};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::Value;
@@ -445,18 +443,27 @@ fn group_view(
 /// 更新——点它翻转预览后焦点留在按钮上（NEW-hmui-b2-07；TS 每帧 `insertBefore` 重插节点也会丢焦点）。
 fn preview_button(
     env: Env,
-    preview: Memo<Option<StatusPreviewVM>>,
+    on: Memo<bool>,
+    label_key: Memo<String>,
     has_fixes: bool,
     in_menu: bool,
 ) -> impl IntoView {
     let tr = env.ctx.tr;
-    let on = move || preview.with(|p| p.as_ref().is_some_and(|p| p.on));
-    // 文案只写内层 <span>（§2.4）；首帧前与 index.html 一样是空 span、不带 aria-pressed
-    let label =
-        move || preview.with(|p| p.as_ref().map(|p| tr.get(&p.label_key)).unwrap_or_default());
-    let pressed = move || preview.with(|p| p.as_ref().map(|p| if p.on { "true" } else { "false" }));
-    let secondary = move || model::preview_secondary(on(), has_fixes);
-    let play_icon = move || if on() { "#i-eye-off" } else { "#i-play" };
+    // 文案只写内层 <span>（§2.4）；首帧前（键为空）与 index.html 一样是空 span、不带 aria-pressed
+    let label = move || {
+        label_key.with(|k| {
+            if k.is_empty() {
+                String::new()
+            } else {
+                tr.get(k)
+            }
+        })
+    };
+    let pressed = move || {
+        label_key.with(|k| (!k.is_empty()).then(|| if on.get() { "true" } else { "false" }))
+    };
+    let secondary = move || model::preview_secondary(on.get(), has_fixes);
+    let play_icon = move || if on.get() { "#i-eye-off" } else { "#i-play" };
     let busy = env.preview_busy;
     view! {
         <button
@@ -528,7 +535,7 @@ fn static_button(
 fn hero_buttons(
     env: Env,
     logs_busy: RwSignal<bool>,
-    preview: Memo<Option<StatusPreviewVM>>,
+    preview: (Memo<bool>, Memo<String>),
     fixes: &[StatusActionVM],
     inline: bool,
 ) -> impl IntoView {
@@ -542,7 +549,7 @@ fn hero_buttons(
                         .into_any()
                 }
                 HeroSlot::Preview { has_fixes } => {
-                    preview_button(env, preview, has_fixes, in_menu).into_any()
+                    preview_button(env, preview.0, preview.1, has_fixes, in_menu).into_any()
                 }
                 HeroSlot::Static(which) => static_button(env, which, logs_busy, in_menu).into_any(),
             }
@@ -594,7 +601,17 @@ fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
     let fixes = Memo::new(move |_| {
         page.with(|p| p.as_ref().map(|p| p.hero.fixes.clone()).unwrap_or_default())
     });
-    let preview = Memo::new(move |_| page.with(|p| p.as_ref().map(|p| p.preview.clone())));
+    // 复用页内已有的 Memo<bool> / Memo<String> 形态（不为预览态新增一份 Memo 单态化）；首帧前键为空
+    let preview = (
+        Memo::new(move |_| page.with(|p| p.as_ref().is_some_and(|p| p.preview.on))),
+        Memo::new(move |_| {
+            page.with(|p| {
+                p.as_ref()
+                    .map(|p| p.preview.label_key.clone())
+                    .unwrap_or_default()
+            })
+        }),
+    );
     let logs_busy = RwSignal::new(false);
     let lead_tip = move || lead.with(|t| (!t.is_empty()).then(|| t.clone()));
     let more_hidden = move || {

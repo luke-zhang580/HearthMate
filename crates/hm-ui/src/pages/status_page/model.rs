@@ -185,8 +185,14 @@ const JOURNEY_LEAD: &str = "status.hero.journey";
 /// 结论条「就绪 n / 5」改用渲染层的就绪步数（NEW-w2-status-03：宿主的 n 不含本会话「开过又关掉预览」那一步，侧栏
 /// 进度条含——同一口径见 `pages::onboarding::session_ready`）；别的复述原样（`None`）。
 pub(crate) fn journey_lead(lead: &UiText, ready: i64) -> Option<UiText> {
-    (lead.key.as_deref() == Some(JOURNEY_LEAD))
-        .then(|| UiText::with_vars(JOURNEY_LEAD, [("n", UiText::raw(ready.to_string()))]))
+    if lead.key.as_deref() != Some(JOURNEY_LEAD) {
+        return None;
+    }
+    let mut lead = lead.clone();
+    lead.vars
+        .get_or_insert_with(Default::default)
+        .insert("n".to_owned(), UiText::raw(ready.to_string()));
+    Some(lead)
 }
 
 /// 侧栏就绪进度条宽度（TS `${Math.round((ready / 5) * 100)}%`）。
