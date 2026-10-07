@@ -277,6 +277,25 @@ pub fn js_number_string(x: f64) -> String {
     }
 }
 
+/// `String(v)`（JSON 值 → 字符串）：数组按 `,` 连接（null 元素为空串），对象为 `[object Object]`。
+pub fn js_value_string(v: &Value) -> String {
+    match v {
+        Value::Null => "null".to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => js_number_string(n.as_f64().unwrap_or(f64::NAN)),
+        Value::String(s) => s.clone(),
+        Value::Array(items) => items
+            .iter()
+            .map(|item| match item {
+                Value::Null => String::new(),
+                other => js_value_string(other),
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Value::Object(_) => "[object Object]".to_string(),
+    }
+}
+
 /// `Number.prototype.toFixed(digits)`：按精确十进制展开四舍五入（正好一半时进位，与 Rust
 /// 格式化的「一半取偶」不同）；|x| ≥ 1e21 退回 `String(x)`。
 pub fn js_to_fixed(x: f64, digits: usize) -> String {

@@ -145,25 +145,6 @@ fn js_truthy(v: Option<&Value>) -> bool {
     }
 }
 
-/// `String(v)`。
-fn js_string(v: &Value) -> String {
-    match v {
-        Value::Null => "null".to_string(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => util::js_number_string(n.as_f64().unwrap_or(f64::NAN)),
-        Value::String(s) => s.clone(),
-        Value::Array(items) => items
-            .iter()
-            .map(|item| match item {
-                Value::Null => String::new(),
-                other => js_string(other),
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-        Value::Object(_) => "[object Object]".to_string(),
-    }
-}
-
 /// `a !== b`（两份独立解析出来的值：对象 / 数组永远不全等）。
 fn js_not_strict_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
@@ -206,7 +187,10 @@ fn tag_problem(tag: &str, pkg: Option<&Value>) -> Option<String> {
     }
     match pkg {
         Some(p) if js_truthy(pkg) && js_not_strict_eq(&Value::String(tag_version.into()), p) => {
-            Some(format!("tag {tag} ≠ package.json {}", js_string(p)))
+            Some(format!(
+                "tag {tag} ≠ package.json {}",
+                util::js_value_string(p)
+            ))
         }
         _ => None,
     }
@@ -233,7 +217,7 @@ fn version_mismatches(src: &Sources, tag: Option<&str>) -> crate::Result<Vec<Str
         if js_not_strict_eq(p, &Value::String(c.clone())) {
             problems.push(format!(
                 "package.json {} ≠ Cargo.toml [workspace.package] {c}",
-                js_string(p)
+                util::js_value_string(p)
             ));
         }
     }
@@ -241,14 +225,14 @@ fn version_mismatches(src: &Sources, tag: Option<&str>) -> crate::Result<Vec<Str
         if js_not_strict_eq(p, t) {
             problems.push(format!(
                 "package.json {} ≠ crates/hm-app/tauri.conf.json {}",
-                js_string(p),
-                js_string(t)
+                util::js_value_string(p),
+                util::js_value_string(t)
             ));
         }
     }
     if let (Some(p), true) = (&pkg, pkg_ok) {
-        if let Some(msi) = msi_version_problem(&js_string(p)) {
-            problems.push(format!("package.json {}：{msi}", js_string(p)));
+        if let Some(msi) = msi_version_problem(&util::js_value_string(p)) {
+            problems.push(format!("package.json {}：{msi}", util::js_value_string(p)));
         }
     }
     let members = cargo_lock_member_versions(&src.cargo_lock);
@@ -286,7 +270,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     }
     // JS 版重读一遍 package.json 取版本号来打印
     let version = json_version(&read_sources()?.package_json, "package.json")?
-        .map(|v| js_string(&v))
+        .map(|v| util::js_value_string(&v))
         .unwrap_or_else(|| "undefined".to_string());
     let tag_part = tag.map(|t| format!(" / tag {t}")).unwrap_or_default();
     println!(
