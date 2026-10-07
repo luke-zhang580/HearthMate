@@ -78,12 +78,19 @@ impl IpcResult {
 ipc_contract! {
     /// 设置写入的结论（`set-lang` / `set-setting`，TS `ipcOkApplied`）：设置已落盘、但部分副作用
     /// 没生效时，失败的副作用名进 `applyErrors`；全部生效时与 [`IpcResult`] 同形。
+    ///
+    /// `skinIssues`（r10-accept-fix4 P3-2，只追加）：`set-setting` 补丁里的 `skinAdvancedJson` 没过宿主皮肤闸、
+    /// 被摘掉时出现——该键没写、其余键照写（`ok: true`）；补丁只剩这一个键时回 `{ ok: false, error: "invalid" }`
+    /// 也带上它。此前多键补丁照回 `ok`、只留一条 warn 日志，用户数据被静默丢弃。
     pub struct IpcApplied {
         pub ok: bool,
         #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub error: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub apply_errors: Option<Vec<String>>,
+        /// 被宿主皮肤闸摘掉的 `skinAdvancedJson` 的原因（该键没写）；缺省 = 没摘
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub skin_issues: Option<Vec<crate::skin::SkinIssueVM>>,
     }
 }
 
@@ -247,8 +254,22 @@ mod tests {
                 ok: true,
                 error: None,
                 apply_errors: Some(vec!["syncTray".into()]),
+                skin_issues: None,
             }),
             r#"{"ok":true,"error":null,"applyErrors":["syncTray"]}"#
+        );
+        // P3-2：skinAdvancedJson 被宿主皮肤闸摘掉时原因随回包（追加在末尾；没摘时线上字节不变）
+        assert_eq!(
+            s(&IpcApplied {
+                ok: true,
+                error: None,
+                apply_errors: None,
+                skin_issues: Some(vec![crate::skin::SkinIssueVM {
+                    code: crate::skin::SkinIssueCode::SchemaVersionInvalid,
+                    params: None,
+                }]),
+            }),
+            r#"{"ok":true,"error":null,"skinIssues":[{"code":"schemaVersionInvalid"}]}"#
         );
         assert_eq!(
             s(&IpcSavedPath {

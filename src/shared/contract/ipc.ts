@@ -7,7 +7,11 @@ import type { CounterVis, SkinIssueVM, SpecialCounterId, UiMode } from './settin
 
 export type IpcResult = { ok: boolean, error: string | null, };
 
-export type IpcApplied = { ok: boolean, error: string | null, applyErrors?: Array<string>, };
+export type IpcApplied = { ok: boolean, error: string | null, applyErrors?: Array<string>, 
+/**
+ * 被宿主皮肤闸摘掉的 `skinAdvancedJson` 的原因（该键没写）；缺省 = 没摘
+ */
+skinIssues?: Array<SkinIssueVM>, };
 
 export type IpcSavedPath = { ok: boolean, path?: string, error?: string, };
 

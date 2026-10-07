@@ -17,6 +17,7 @@ use hm_core::prev_settings::{
     restore_patch, RestorePrevSettingsReply, RestorePrevSettingsRequest, SettingsSnapshotKind,
     PREV_SETTINGS_SNAPSHOT_KEY,
 };
+use hm_core::skin::SkinIssueVM;
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager, State, Window};
 
@@ -178,10 +179,11 @@ fn set_setting_blocking(
         settings::restrict_settings_patch_to_overlay_keys(&raw)
     };
     let mut clean = settings::sanitize_settings_patch(&scoped);
-    // WASM 批 3（M-08）：高级层皮肤 JSON 过与渲染层同一份的皮肤校验（hm_core::skin），不过就摘掉
-    crate::skin_vm::screen_skin_patch(&mut clean);
+    // WASM 批 3（M-08）：高级层皮肤 JSON 过与渲染层同一份的皮肤校验（hm_core::skin），不过就摘掉。
+    // P3-2：摘掉的原因随回包 `skinIssues` 回给渲染层（此前多键补丁照回 ok、只留 warn 日志，用户数据被静默丢弃）
+    let skin_issues = crate::skin_vm::screen_skin_patch(&mut clean);
     if clean.is_empty() {
-        return applied_failure("invalid");
+        return with_skin_issues(applied_failure("invalid"), skin_issues);
     }
 
     // AR-01：取串行闸 → 读旧热键 → 写，守卫持到副作用跑完（见 `write_setting_patch`）
@@ -194,22 +196,26 @@ fn set_setting_blocking(
     match saved {
         Ok(true) => {}
         // 整个补丁都已被更晚到达的写覆盖：设置本身没问题，只是这次不用写（也不跑副作用）
-        Ok(false) => return reply::ok_applied(&[]),
+        Ok(false) => return with_skin_issues(reply::ok_applied(&[]), skin_issues),
         Err(e) => {
             tracing::warn!("[settings] 保存失败：{e}");
-            return match e {
+            let failed = match e {
                 SettingsError::LoadFailed | SettingsError::Write(_) => applied_failure("write"),
             };
+            return with_skin_issues(failed, skin_issues);
         }
     }
     if geometry_only {
         crate::app::schedule_settings_flush(&app);
     }
-    reply::ok_applied(&run_side_effects(
-        &app,
-        &ctx,
-        &side_effects_for(&clean, &prev_hotkey),
-    ))
+    with_skin_issues(
+        reply::ok_applied(&run_side_effects(
+            &app,
+            &ctx,
+            &side_effects_for(&clean, &prev_hotkey),
+        )),
+        skin_issues,
+    )
 }
 
 /// 通道 `set-ui-mode`（WASM 批 2，M-02）：普通 / 专家模式的宿主原子写。
@@ -603,7 +609,15 @@ fn applied_from(result: IpcResult) -> IpcApplied {
         ok: result.ok,
         error: result.error,
         apply_errors: None,
+        skin_issues: None,
     }
+}
+
+/// `set-setting` 的回包附上宿主皮肤闸摘掉 `skinAdvancedJson` 的原因（P3-2，[`crate::skin_vm::screen_skin_patch`]）；
+/// `None`（没摘）时原样返回，线上字节不变。
+fn with_skin_issues(mut reply: IpcApplied, issues: Option<Vec<SkinIssueVM>>) -> IpcApplied {
+    reply.skin_issues = issues;
+    reply
 }
 
 /// [`write_setting_patch`] 的结论。
@@ -1456,6 +1470,47 @@ mod tests {
             let back: IpcApplied = serde_json::from_str(&wire(&old)).expect("读回");
             assert_eq!(back, typed);
         }
+    }
+
+    /// P3-2：`set-setting` 补丁里的 `skinAdvancedJson` 被宿主皮肤闸摘掉时，回包带原因——多键补丁 `ok` +
+    /// `skinIssues`（其余键照写），只剩它时 `invalid` + `skinIssues`；没摘时线上字节与改前相同。
+    #[test]
+    fn set_setting_reply_reports_screened_skin_json() {
+        use super::{applied_failure, with_skin_issues};
+        use crate::ipc::reply;
+        use hm_core::ipc::IpcApplied;
+
+        let mut patch = serde_json::Map::new();
+        patch.insert("skinAccent".into(), json!("#e0a13a"));
+        patch.insert("skinAdvancedJson".into(), json!(r#"{"schemaVersion":2}"#));
+        let issues = crate::skin_vm::screen_skin_patch(&mut patch);
+        assert_eq!(
+            patch.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["skinAccent"],
+            "只摘坏的高级层，其余键照写"
+        );
+        let want_issues = json!([
+            { "code": "schemaVersionTooNew", "params": { "v": 2.0, "max": 1.0 } }
+        ]);
+        let multi = with_skin_issues(reply::ok_applied(&[]), issues.clone());
+        assert_eq!(
+            wire(&multi),
+            wire(&json!({ "ok": true, "error": null, "skinIssues": want_issues }))
+        );
+        let only = with_skin_issues(applied_failure("invalid"), issues);
+        assert_eq!(
+            wire(&only),
+            wire(&json!({ "ok": false, "error": "invalid", "skinIssues": want_issues }))
+        );
+        for typed in [multi, only] {
+            let back: IpcApplied = serde_json::from_str(&wire(&typed)).expect("读回");
+            assert_eq!(back, typed);
+        }
+        // 没摘：与改前同字节
+        assert_eq!(
+            wire(&with_skin_issues(reply::ok_applied(&[]), None)),
+            wire(&json!({ "ok": true, "error": null }))
+        );
     }
 
     /// `get-state`：回包原样携带快照那棵树（与改造前直接回 `Value` 逐字节相同），形状是 `AppState`

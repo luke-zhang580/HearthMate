@@ -701,6 +701,71 @@ test('设置页 r5：计数器五小节 / 死控件清零 / 模式档位 / 依�
       );
 
       await t.test(
+        'P3-2：多键 set-setting 里 skinAdvancedJson 被宿主皮肤闸摘掉 → 列出原因、这一键记失败、不再提示「已保存」',
+        async () => {
+          const toastsNow = (): string[] =>
+            Array.from(ctx.document.querySelectorAll('#toast-host .toast')).map((el) =>
+              (el.textContent ?? '').trim(),
+            );
+          for (const el of Array.from(ctx.document.querySelectorAll('#toast-host .toast'))) {
+            (el as unknown as HTMLElement).dataset.seen = '1';
+          }
+          const freshToasts = (): string[] =>
+            Array.from(ctx.document.querySelectorAll('#toast-host .toast'))
+              .filter((el) => !(el as unknown as HTMLElement).dataset.seen)
+              .map((el) => (el.textContent ?? '').trim());
+          // 皮肤画廊「恢复上一个」：快照里的高级层是旧版本留下的、过不了宿主闸（其余键照写）
+          const bad = '{"schemaVersion":2}';
+          h.show(
+            expertState({
+              prevSettingsSnapshot: JSON.stringify({
+                __v: 2,
+                skin: { skinAccent: '#112233', skinAdvancedJson: bad },
+              }),
+            }),
+          );
+          h.bridge.reply('setSetting', (patch) =>
+            Promise.resolve(
+              'skinAdvancedJson' in (patch as Record<string, unknown>)
+                ? {
+                    ok: true,
+                    error: null,
+                    skinIssues: [{ code: 'schemaVersionTooNew', params: { v: 2, max: 1 } }],
+                  }
+                : { ok: true, error: null },
+            ),
+          );
+          h.el('#skin-presets .skin-card[data-role="restore"]').click();
+          await flush();
+          assert.equal(
+            h.lastPatchWith('skinAdvancedJson')?.skinAdvancedJson,
+            bad,
+            '前提：恢复补丁带着高级层',
+          );
+          const reason = fill(ZH['skin.issue.schemaVersionTooNew']!, { v: 2, max: 1 });
+          assert.ok(h.el('#skin-msg').classList.contains('err'), h.el('#skin-msg').className);
+          assert.ok(h.text('#skin-msg').includes(reason), h.text('#skin-msg'));
+          assert.ok(
+            Array.from(ctx.document.querySelectorAll('#skin-warn-host .note.err')).some((el) =>
+              (el.textContent ?? '').includes(reason),
+            ),
+            '逐条列原因（.note.err）',
+          );
+          const fresh = freshToasts();
+          assert.ok(
+            fresh.some((s) => s.includes(ZH['toast.settingFailed']!)),
+            `被摘的那一键按失败提示：${fresh.join(' | ')} / 全部：${toastsNow().join(' | ')}`,
+          );
+          assert.ok(
+            !fresh.some((s) => s.includes(ZH['toast.saved']!)),
+            `高级层没写成不该提示「已保存」：${fresh.join(' | ')}`,
+          );
+          h.bridge.reply('setSetting', () => Promise.resolve({ ok: true, error: null }));
+          h.show(expertState());
+        },
+      );
+
+      await t.test(
         'IR-E-15：导入卡组时引擎未就绪（unavailable）不再说成「无法识别卡组码」',
         async () => {
           h.bridge.reply('importDeck', () => Promise.resolve({ ok: false, error: 'unavailable' }));

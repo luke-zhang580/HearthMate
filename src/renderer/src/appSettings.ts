@@ -539,6 +539,8 @@ function writeSetting(key: string, value: unknown): void {
       } else {
         noteApplyErrors(res);
       }
+      // P3-2：宿主皮肤闸摘掉了 skinAdvancedJson（只写这一键时回 invalid）——列出原因
+      noteSkinIssues(res);
       lastSettingsFp = '';
       ui.scheduleRender();
     })
@@ -1182,6 +1184,18 @@ function noteApplyErrors(res: { applyErrors?: string[] } | undefined): void {
   );
 }
 
+/**
+ * 宿主皮肤闸摘掉了补丁里的 `skinAdvancedJson`（P3-2，回包 `skinIssues`）：该键没写，逐条列原因
+ * （与「校验」同一组提示行）。没摘返回 false。
+ */
+function noteSkinIssues(res: { skinIssues?: SkinIssue[] } | undefined): boolean {
+  const issues = res?.skinIssues;
+  if (!issues?.length) return false;
+  showSkinMsg('err', skinIssueText(issues[0]!));
+  renderSkinNotes([], issues);
+  return true;
+}
+
 /** 一次 IPC 写多键：每键各自记账与保存点，语义与 writeSetting 一致 */
 function writeSettings(patch: Partial<AppSettings>): Promise<boolean> {
   const keys = Object.keys(patch);
@@ -1192,10 +1206,18 @@ function writeSettings(patch: Partial<AppSettings>): Promise<boolean> {
     setSaveDot(key, 'saving');
   }
   lastSettingsFp = '';
-  const settle = (ok: boolean, error?: string): boolean => {
+  // `rejected`：宿主皮肤闸摘掉的那一键（其余键已写）——按失败记账（P3-2）
+  const settle = (ok: boolean, error?: string, rejected?: string): boolean => {
     let failed = false;
     for (const key of keys) {
-      const outcome = finishSettingWrite(settingWrites, key, seqs.get(key) ?? 0, ok, error);
+      const keyOk = ok && key !== rejected;
+      const outcome = finishSettingWrite(
+        settingWrites,
+        key,
+        seqs.get(key) ?? 0,
+        keyOk,
+        keyOk ? error : (error ?? 'invalid'),
+      );
       if (outcome === 'stale') continue;
       setSaveDot(key, outcome === 'fail' ? 'err' : 'ok');
       if (outcome === 'fail') failed = true;
@@ -1209,7 +1231,11 @@ function writeSettings(patch: Partial<AppSettings>): Promise<boolean> {
     .setSetting(patch)
     .then((res) => {
       const ok = !(res && res.ok === false);
-      const saved = settle(ok, ok ? undefined : (res?.error ?? 'write'));
+      // P3-2：宿主皮肤闸摘掉了 skinAdvancedJson（其余键照写）——这一键按失败记账并列出原因，
+      // 调用方（恢复上一个等）据此不再提示「已保存」
+      const screened = noteSkinIssues(res);
+      const rejected = ok && screened ? 'skinAdvancedJson' : undefined;
+      const saved = settle(ok, ok ? undefined : (res?.error ?? 'write'), rejected);
       if (saved) noteApplyErrors(res);
       return saved;
     })

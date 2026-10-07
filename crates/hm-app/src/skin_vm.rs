@@ -8,8 +8,8 @@
 //!    「跟随系统」时另带系统浅色那两套）。按**皮肤输入指纹**记忆化——设置改了别的键不重算、不重发；
 //!    指纹即分片版本号（同指纹 ⇒ 同内容，纯函数）。
 //! 2. **`set-setting` 写入闸**（[`screen_skin_patch`]）：补丁里的 `skinAdvancedJson` 过一遍
-//!    `advanced_json_accepted`，不过就从补丁里摘掉（TS 设置页本就「只在 validateSkin.ok 时落盘」，
-//!    宿主此前只验「是 JSON 对象」）。
+//!    `advanced_json_issues`，不过就从补丁里摘掉（TS 设置页本就「只在 validateSkin.ok 时落盘」，
+//!    宿主此前只验「是 JSON 对象」）；P3-2 起摘掉的原因随回包 `IpcApplied.skinIssues` 回给渲染层。
 //! 3. **`skin-import` 读入闸**（[`skin_import_issues`]）：同一份校验。R10-X1：不收**不再**回 `baddata`——原文照回、
 //!    原因随 `SkinImportReply.issues`（渲染层照修前填进编辑框、逐条列原因、不落盘）；`baddata` 只留给形状不对。
 //!
@@ -27,10 +27,7 @@
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::{Arc, Mutex};
 
-use hm_core::skin::{
-    advanced_json_accepted, advanced_json_issues, skin_frame_vm, SkinIssue, SkinIssueVM,
-    SkinSettings,
-};
+use hm_core::skin::{advanced_json_issues, skin_frame_vm, SkinIssue, SkinIssueVM, SkinSettings};
 use hm_core::types::AppSettings;
 use serde_json::{Map, Value};
 
@@ -179,20 +176,17 @@ pub fn skin_shard(settings: &Value) -> ShardValue {
     shard
 }
 
-/// `set-setting` 写入闸：补丁里的 `skinAdvancedJson` 没过皮肤校验就摘掉（其余键照写）。
+/// `set-setting` 写入闸：补丁里的 `skinAdvancedJson` 没过皮肤校验就摘掉（其余键照写），回摘掉的原因。
 ///
-/// 返回是否摘掉了。渲染层设置页只在本地 `validateSkin.ok` 时才写这个键，正常路径不会被摘；被摘说明
-/// 写入方绕过了渲染层（或两侧口径漂移），记一条 `warn!`。
-pub fn screen_skin_patch(patch: &mut Map<String, Value>) -> bool {
-    let rejected = patch
-        .get(ADVANCED_JSON_KEY)
-        .and_then(Value::as_str)
-        .is_some_and(|text| !advanced_json_accepted(text));
-    if rejected {
-        patch.shift_remove(ADVANCED_JSON_KEY);
-        tracing::warn!("[settings] skinAdvancedJson 未通过皮肤校验（validate_skin），本次丢弃该键");
-    }
-    rejected
+/// `None` = 没摘（补丁里没有这个键，或它过了闸）；`Some(原因)`（非空）= 摘掉了，调用方把原因随回包回给渲染层
+/// （P3-2：此前只回布尔、记一条 `warn!`，多键补丁照回 `ok`，用户数据被静默丢弃）。渲染层设置页只在本地
+/// `validateSkin.ok` 时才写这个键，正常路径不会被摘；被摘说明写入方绕过了渲染层（或两侧口径漂移）。
+pub fn screen_skin_patch(patch: &mut Map<String, Value>) -> Option<Vec<SkinIssueVM>> {
+    let issues = advanced_json_issues(patch.get(ADVANCED_JSON_KEY)?.as_str()?);
+    let first = issues.first()?.code.as_str();
+    patch.shift_remove(ADVANCED_JSON_KEY);
+    tracing::warn!("[settings] skinAdvancedJson 未通过皮肤校验（{first}），本次丢弃该键");
+    Some(issues.iter().map(SkinIssue::to_vm).collect())
 }
 
 /// `skin-import` 读入闸：文件内容（已过扩展名 / 体积 / JSON 对象三道形状闸）再过同一份皮肤校验，回不收的原因
@@ -208,6 +202,7 @@ pub fn skin_import_issues(text: &str) -> Vec<SkinIssueVM> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hm_core::skin::advanced_json_accepted;
     use serde_json::json;
 
     fn settings(patch: Value) -> Value {
@@ -276,7 +271,8 @@ mod tests {
         assert!(v["autoLight"]["overlay"]["panelAlpha"].is_number());
     }
 
-    /// 写入闸：坏的高级层 JSON 从补丁里摘掉，其余键照写；好的（含空串 = `{}`）放行。
+    /// 写入闸：坏的高级层 JSON 从补丁里摘掉，其余键照写；好的（含空串 = `{}`）放行。P3-2：摘掉时回原因
+    /// （线上形状 = TS `SkinIssue`），没摘回 `None`。
     #[test]
     fn set_setting_screen_drops_invalid_advanced_json_only() {
         let mut bad = Map::new();
@@ -285,7 +281,11 @@ mod tests {
             ADVANCED_JSON_KEY.into(),
             json!(r#"{"surface":{"baseColor":"url(http://evil/x.png)"}}"#),
         );
-        assert!(screen_skin_patch(&mut bad));
+        let issues = screen_skin_patch(&mut bad).expect("坏的高级层被摘掉");
+        assert_eq!(
+            serde_json::to_value(issues).expect("序列化"),
+            json!([{ "code": "badColor", "params": { "path": "surface.baseColor" } }])
+        );
         assert!(!bad.contains_key(ADVANCED_JSON_KEY));
         assert_eq!(bad.get("skinAccent"), Some(&json!("#e0a13a")));
         for good in [
@@ -297,7 +297,7 @@ mod tests {
         ] {
             let mut p = Map::new();
             p.insert(ADVANCED_JSON_KEY.into(), json!(good));
-            assert!(!screen_skin_patch(&mut p), "{good}");
+            assert!(screen_skin_patch(&mut p).is_none(), "{good}");
             assert!(p.contains_key(ADVANCED_JSON_KEY));
         }
         for bad_text in [
@@ -307,12 +307,16 @@ mod tests {
         ] {
             let mut p = Map::new();
             p.insert(ADVANCED_JSON_KEY.into(), json!(bad_text));
-            assert!(screen_skin_patch(&mut p), "{bad_text}");
+            assert!(
+                screen_skin_patch(&mut p).is_some_and(|issues| !issues.is_empty()),
+                "{bad_text}"
+            );
+            assert!(p.is_empty(), "{bad_text}");
         }
         // 没有这个键的补丁原样不动
         let mut other = Map::new();
         other.insert("overlayScale".into(), json!(1.1));
-        assert!(!screen_skin_patch(&mut other));
+        assert!(screen_skin_patch(&mut other).is_none());
         assert_eq!(other.len(), 1);
     }
 
