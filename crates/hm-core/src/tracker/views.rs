@@ -63,6 +63,8 @@ pub fn side_grave_vm(map: &IndexMap<String, GraveEntry>, cards: &dyn CardsDb) ->
                 cost: card.map_or(0, |c| c.cost),
                 count: e.count,
                 kind: e.kind,
+                // 阵亡行池标记由 `decorate_grave` 在整份 `GraveVM` 上补（要读本侧机制池）
+                pool_marks: None,
             }
         })
         .collect();
@@ -159,6 +161,8 @@ fn pools_vm_from(
         resurrect,
         deathrattle,
         murloc,
+        // 区头徽章由 `decorate_grave` 补
+        badges: None,
     })
 }
 
@@ -172,12 +176,16 @@ pub fn grave_vm_from(
     if my_grave.is_empty() && opp_grave.is_empty() {
         return None;
     }
-    Some(GraveVM {
+    let mut vm = GraveVM {
         mine: side_grave_vm(my_grave, cards),
         opp: side_grave_vm(opp_grave, cards),
         pools: pools_vm_from(my_grave, cards),
         opp_pools: pools_vm_from(opp_grave, cards),
-    })
+        ..GraveVM::default()
+    };
+    // WASM 批 4 O-02：张数合计、区头池徽章、阵亡行池标记
+    crate::opp_panel::decorate_grave(&mut vm);
+    Some(vm)
 }
 
 /// TS `boardVMFrom` 的 `combatOf` 返回（`BoardCombatSnap`）。
@@ -240,7 +248,7 @@ pub fn board_vm_from(
             .and_then(|c| c.health)
             .map(|h| (h - combat.and_then(|c| c.damage).unwrap_or(0)).max(0));
         let flags = combat.map(|c| c.flags).unwrap_or_default();
-        let vm = BoardMinionVM {
+        let mut vm = BoardMinionVM {
             card_id: m.card_id.clone(),
             name: card.map_or_else(|| m.card_id.clone(), |c| c.name.clone()),
             cost: card.map_or(0, |c| c.cost),
@@ -260,7 +268,10 @@ pub fn board_vm_from(
             immune: flags.immune.then_some(true),
             cant_attack: flags.cant_attack.then_some(true),
             titan_used: combat.and_then(|c| c.titan_used),
+            ..BoardMinionVM::default()
         };
+        // WASM 批 4 O-02：关键词短标与身材文字
+        crate::opp_panel::decorate_board_minion(&mut vm);
         if m.controller == my_player_id {
             mine.push(vm);
         } else {

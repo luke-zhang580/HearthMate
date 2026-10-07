@@ -288,6 +288,8 @@ impl Tracker {
                         .opp_prepared
                         .contains(&rec.entity_id)
                         .then_some(true),
+                    // 来源 / 已知 / 久持 / 入手回合由下面排好序后的 `decorate_opp_hand` 补
+                    ..OppHandCardVM::default()
                 }
             })
             .collect();
@@ -298,6 +300,8 @@ impl Tracker {
                 .cmp(&b.pos.unwrap_or(99))
                 .then(a.turn.cmp(&b.turn))
         });
+        // WASM 批 4 O-02：来源 / 已知 / 久持 / 入手回合的宿主口径
+        crate::opp_panel::decorate_opp_hand(&mut hand);
 
         let mut deck: Vec<CardVM> = Vec::new();
         if self.cs.opp_deck_imported {
@@ -345,6 +349,8 @@ impl Tracker {
             ambiguous: h.ambiguous.then_some(true),
             history_games: (!h.guess.is_empty() && h.history_games > 0).then_some(h.history_games),
             cloud_key: h.cloud_key.clone(),
+            // 云端环境胜率读云统计分片，由宿主帧装配叠上（`hm_core::opp_panel::cloud_wr_of`）
+            cloud_wr: None,
         });
         let guess = match (&arch_hit, self.cs.opp_deck_imported) {
             // WP-4A / F1-09：宿主给了逐张推测就用它（带概率，界面标「推测」）

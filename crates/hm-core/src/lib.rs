@@ -21,6 +21,7 @@
 //! | [`deckstring`] / [`markers`] / [`counters`] / [`card_id`] | 同名 TS 模块 | 规则 |
 //! | [`deck_rules`] | `src/shared/deckBuilder.ts` / `curve.ts`（定义在 `hm-contract`，这里重导出） | WASM 批 2 |
 //! | [`overlay_vm`] | `src/shared/overlay/panel.ts` 的阶段 / 自动展开 + `overlay.ts` 的面板显隐 | WASM 批 4 |
+//! | [`opp_panel`] | `overlayConstructed/opp.ts` / `secretRows.ts`、`overlayBoard.ts`、`overlayHud.ts` 的奥秘 / 墓地 / 持续物 / 入场序口径、`shared/lookup.ts` | WASM 批 4 |
 //! | [`skin`] | `src/shared/skin.ts`（皮肤引擎；定义在 `hm-contract`，这里重导出） | WASM 批 3 |
 //!
 //! 契约：所有跨 IPC 的结构体遵守规格 §2.1（camelCase、`Option` + `skip_serializing_if`、
@@ -128,6 +129,10 @@ pub mod replay;
 /// 悬浮层阶段机（WASM 批 4 O-00）：场景 / 卡组面板阶段标记 / 面板显隐 / 自动展开 → `AppState.overlay`
 /// （契约形状在 `hm_contract::overlay`，这里重导出）。
 pub mod overlay_vm;
+
+/// 构筑对手面板 / 奥秘 / 墓地 / 持续物 / 场面标记的宿主口径（WASM 批 4 O-02）：对局态 VM 的语义字段（tracker 组装时调）、
+/// 原型云端胜率与 `AppState.oppPanel`（宿主帧装配调）；契约形状在 `hm_contract::opp_panel`，这里重导出。
+pub mod opp_panel;
 
 /// 测试替身（`MapCardsDb` / `NullCardsDb`，C3-14）；只在测试或 `test-support` feature 下编译。
 #[cfg(any(test, feature = "test-support"))]
