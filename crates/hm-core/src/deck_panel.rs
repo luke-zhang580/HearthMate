@@ -231,7 +231,7 @@ fn decorate_opp(opp: &mut OppVM, settings: DeckPanelSettings) {
 /// 分母（牌库剩余张数）与分子（该牌剩余份数）夹到合法区间：份数比牌库还多（模型出偏差）时夹到牌库张数。
 fn sane(copies: i64, deck_size: i64) -> (i64, i64) {
     let n = deck_size.max(0);
-    let k = copies.max(0).min(n);
+    let k = copies.clamp(0, n);
     (k, n)
 }
 
@@ -248,7 +248,7 @@ fn next_draw_chance(copies: i64, deck_size: i64) -> f64 {
 /// 接下来 `draws` 抽里至少抽到一张的概率：`1 − ∏(N−k−i)/(N−i)`（超几何，连乘不溢出）。
 fn draw_within_chance(copies: i64, deck_size: i64, draws: i64) -> f64 {
     let (k, n) = sane(copies, deck_size);
-    let d = draws.max(0).min(n);
+    let d = draws.clamp(0, n);
     if k == 0 || n == 0 || d == 0 {
         return 0.0;
     }
@@ -491,7 +491,7 @@ fn note_kind(
 
 /// TS `overlayMetaNum`：整数原样，否则四舍五入到一位小数（JS `String(n)` 的最短写法）。
 fn meta_num(n: f64) -> String {
-    format!("{}", (n * 10.0).round() / 10.0)
+    ((n * 10.0).round() / 10.0).to_string()
 }
 
 /// 云统计来源句（TS `metaSampleSuffix` 的云统计段）：命中单一原型且不是聚合表时说原型与命中张数，否则说切片。
