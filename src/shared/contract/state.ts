@@ -4,7 +4,7 @@
 
 import type { BgPoolVM, BgVM } from './battlegrounds.js';
 import type { DeckVM } from './cards.js';
-import type { BoardVM, CoinPlay, CounterBadgeVM, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
+import type { BoardVM, CoinPlay, CounterBadgeVM, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppPanelVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
 import type { OverlayVM } from './overlay.js';
 import type { ArenaOfferVM, ArenaRedraftVM, WrTone } from './records.js';
 import type { AppSettings, SkinFrameVM, UiMode } from './settings.js';
@@ -809,4 +809,8 @@ counterBadges?: Array<CounterBadgeVM>,
 /**
  * 皮肤（WASM 批 3，M-08）：主窗 / 悬浮层各自的令牌表与宿主属性，宿主按皮肤设置算好；低频分片（不进热帧）
  */
-skin?: SkinFrameVM, };
+skin?: SkinFrameVM, 
+/**
+ * 对手面板（WASM 批 4 O-02）：头部 chip 与提示（含云端环境胜率）、手牌分区计数、区块显隐、奥秘助手标题与演示数据；宿主每帧恒给，只发悬浮层类窗口
+ */
+oppPanel?: OppPanelVM, };

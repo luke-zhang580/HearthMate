@@ -47,6 +47,11 @@ use hm_core::counters::badges::{CounterBadgeTone, CounterBadgeVM};
 use hm_core::ipc::*;
 // WASM 批 4 O-00：悬浮层阶段机的契约在 `hm_contract::overlay`（hm-core 经 `overlay_vm` 重导出）
 use hm_core::match_views::*;
+// WASM 批 4 O-02：对手面板的契约在 `hm_contract::opp_panel`（hm-core 经 `opp_panel` 重导出）
+use hm_core::opp_panel::{
+    BoardKeywordMark, GravePoolKey, OppHandSource, OppHandTurnKind, OppHandTurnLabelVM,
+    OppPanelSectionsVM, OppPanelVM, OppSecretsVM, OppSubChipKind, OppSubChipVM,
+};
 use hm_core::overlay_vm::{
     OverlayFoldKey, OverlayPanelsVM, OverlayPhase, OverlayScene, OverlaySoloVM, OverlayVM,
 };
@@ -145,6 +150,10 @@ fn modules() -> Vec<Module> {
                 PossibleCardVM,
                 OppHandOrigin,
                 CardBuffVM,
+                // WASM 批 4（w4-host-opppanel，O-02）：对手手牌的来源 / 入手回合（OppHandCardVM.sourceKind / turnLabel）
+                OppHandSource,
+                OppHandTurnKind,
+                OppHandTurnLabelVM,
                 OppHandCardVM,
                 OppSummonedVM,
                 OppArchetypeVM,
@@ -155,12 +164,22 @@ fn modules() -> Vec<Module> {
                 OppVM,
                 SecretCardVM,
                 SecretVM,
+                // WASM 批 4（w4-host-opppanel，O-02）：对手面板（AppState.oppPanel）
+                OppSubChipKind,
+                OppSubChipVM,
+                OppPanelSectionsVM,
+                OppSecretsVM,
+                OppPanelVM,
                 GraveKind,
+                // WASM 批 4（O-02）：墓地机制池键（GravePoolsVM.badges / GraveCardVM.poolMarks）
+                GravePoolKey,
                 GraveCardVM,
                 GravePoolCardVM,
                 GravePoolBadgeVM,
                 GravePoolsVM,
                 GraveVM,
+                // WASM 批 4（O-02）：入场序关键词短标（BoardMinionVM.marks）
+                BoardKeywordMark,
                 BoardMinionVM,
                 BoardVM,
                 SpellSchoolCountVM,

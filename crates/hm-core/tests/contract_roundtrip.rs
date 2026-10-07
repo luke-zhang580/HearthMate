@@ -375,6 +375,12 @@ roundtrip_default!(
     StatusVM,
     // WASM 批 2（w2-host-status）：状态页整页与首启引导
     UiText,
+    // WASM 批 4（w4-host-opppanel，O-02）：对手手牌入手回合与对手面板
+    hm_core::opp_panel::OppHandTurnLabelVM,
+    hm_core::opp_panel::OppSubChipVM,
+    hm_core::opp_panel::OppPanelSectionsVM,
+    hm_core::opp_panel::OppSecretsVM,
+    hm_core::opp_panel::OppPanelVM,
     StatusActionVM,
     StatusPageRowVM,
     StatusPageGroupVM,
@@ -704,6 +710,72 @@ fn literal_enums_roundtrip_every_value() {
                 CounterBadgeTone::Card,
             ],
             &["turn", "match", "resource", "tribe", "card"],
+        );
+    }
+    // WASM 批 4（w4-host-opppanel，O-02）：对手手牌来源 / 入手回合、墓地机制池、场面关键词、副标题 chip
+    {
+        use hm_core::opp_panel::{
+            BoardKeywordMark, GravePoolKey, OppHandSource, OppHandTurnKind, OppSubChipKind,
+        };
+        check(
+            &[
+                OppHandSource::Start,
+                OppHandSource::Drawn,
+                OppHandSource::Created,
+                OppHandSource::Stolen,
+            ],
+            &["start", "drawn", "created", "stolen"],
+        );
+        check(
+            &[OppHandTurnKind::Start, OppHandTurnKind::Turn],
+            &["start", "turn"],
+        );
+        check(
+            &[
+                GravePoolKey::Resurrect,
+                GravePoolKey::Deathrattle,
+                GravePoolKey::Murloc,
+            ],
+            &["resurrect", "deathrattle", "murloc"],
+        );
+        check(
+            &[
+                BoardKeywordMark::Taunt,
+                BoardKeywordMark::Shield,
+                BoardKeywordMark::Poison,
+                BoardKeywordMark::Reborn,
+                BoardKeywordMark::Windfury,
+                BoardKeywordMark::Stealth,
+                BoardKeywordMark::Frozen,
+                BoardKeywordMark::Dormant,
+                BoardKeywordMark::Lifesteal,
+                BoardKeywordMark::Silence,
+                BoardKeywordMark::Immune,
+                BoardKeywordMark::CantAttack,
+            ],
+            &[
+                "taunt",
+                "shield",
+                "poison",
+                "reborn",
+                "windfury",
+                "stealth",
+                "frozen",
+                "dormant",
+                "lifesteal",
+                "silence",
+                "immune",
+                "cantAttack",
+            ],
+        );
+        check(
+            &[
+                OppSubChipKind::Klass,
+                OppSubChipKind::Name,
+                OppSubChipKind::Archetype,
+                OppSubChipKind::History,
+            ],
+            &["klass", "name", "archetype", "history"],
         );
     }
     // r10 补缺：战棋场均名次色档（字面量即渲染层形状类名）

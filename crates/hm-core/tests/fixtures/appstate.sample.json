@@ -908,7 +908,14 @@
           }
         ],
         "poolKey": "CONCOCTIONS",
-        "prepared": true
+        "prepared": true,
+        "sourceKind": "drawn",
+        "known": true,
+        "aged": true,
+        "turnLabel": {
+          "kind": "turn",
+          "round": 2
+        }
       }
     ],
     "mulliganCount": 3,
@@ -932,7 +939,11 @@
       "confidence": 0.82,
       "ambiguous": false,
       "historyGames": 9,
-      "cloudKey": "secret-mage"
+      "cloudKey": "secret-mage",
+      "cloudWr": {
+        "wr": 53.5,
+        "n": 12000
+      }
     },
     "guess": [
       {
@@ -1090,7 +1101,8 @@
         ],
         "pos": 2
       }
-    ]
+    ],
+    "possibleCount": 1
   },
   "grave": {
     "mine": [
@@ -1099,7 +1111,10 @@
         "name": "火球术",
         "cost": 4,
         "count": 1,
-        "kind": "died"
+        "kind": "died",
+        "poolMarks": [
+          "deathrattle"
+        ]
       }
     ],
     "opp": [
@@ -1108,7 +1123,10 @@
         "name": "暴风雪",
         "cost": 6,
         "count": 2,
-        "kind": "discarded"
+        "kind": "discarded",
+        "poolMarks": [
+          "murloc"
+        ]
       }
     ],
     "pools": {
@@ -1154,7 +1172,12 @@
             "count": 1
           }
         ]
-      }
+      },
+      "badges": [
+        "resurrect",
+        "deathrattle",
+        "murloc"
+      ]
     },
     "oppPools": {
       "resurrect": {
@@ -1198,8 +1221,14 @@
             "count": 1
           }
         ]
-      }
-    }
+      },
+      "badges": [
+        "resurrect",
+        "murloc"
+      ]
+    },
+    "mineTotal": 1,
+    "oppTotal": 2
   },
   "board": {
     "mine": [
@@ -1222,7 +1251,16 @@
         "silenced": false,
         "immune": true,
         "cantAttack": false,
-        "titanUsed": 2
+        "titanUsed": 2,
+        "marks": [
+          "taunt",
+          "poison",
+          "windfury",
+          "frozen",
+          "lifesteal",
+          "immune"
+        ],
+        "atkHp": "3/4"
       }
     ],
     "opp": [
@@ -1251,7 +1289,16 @@
         "silenced": true,
         "immune": false,
         "cantAttack": true,
-        "titanUsed": 0
+        "titanUsed": 0,
+        "marks": [
+          "shield",
+          "reborn",
+          "stealth",
+          "dormant",
+          "silence",
+          "cantAttack"
+        ],
+        "atkHp": "1/1"
       }
     ]
   },
@@ -1518,7 +1565,9 @@
         "damage": 2,
         "atk": 5,
         "cooldown": 1,
-        "uses": 2
+        "uses": 2,
+        "atkDurability": "5/3",
+        "done": true
       }
     ],
     "opp": [
@@ -1539,7 +1588,9 @@
         "damage": 3,
         "atk": 3,
         "cooldown": 0,
-        "uses": 1
+        "uses": 1,
+        "atkDurability": "3/0",
+        "done": true
       }
     ]
   },
@@ -2171,5 +2222,157 @@
       "fxOpp",
       "secrets"
     ]
+  },
+  "oppPanel": {
+    "chips": [
+      {
+        "kind": "archetype",
+        "text": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        },
+        "prio": 1
+      }
+    ],
+    "subTip": {
+      "key": "status.row.text",
+      "vars": {
+        "n": {
+          "num": 2.5
+        }
+      },
+      "plural": 3,
+      "fallback": {
+        "raw": "fallback"
+      },
+      "raw": "raw",
+      "parts": [
+        {
+          "key": "misc.part"
+        }
+      ],
+      "sepKey": "misc.sep",
+      "sep": " · ",
+      "format": "clock",
+      "num": 1.5
+    },
+    "handCount": {
+      "key": "status.row.text",
+      "vars": {
+        "n": {
+          "num": 2.5
+        }
+      },
+      "plural": 3,
+      "fallback": {
+        "raw": "fallback"
+      },
+      "raw": "raw",
+      "parts": [
+        {
+          "key": "misc.part"
+        }
+      ],
+      "sepKey": "misc.sep",
+      "sep": " · ",
+      "format": "clock",
+      "num": 1.5
+    },
+    "mulligan": {
+      "key": "status.row.text",
+      "vars": {
+        "n": {
+          "num": 2.5
+        }
+      },
+      "plural": 3,
+      "fallback": {
+        "raw": "fallback"
+      },
+      "raw": "raw",
+      "parts": [
+        {
+          "key": "misc.part"
+        }
+      ],
+      "sepKey": "misc.sep",
+      "sep": " · ",
+      "format": "clock",
+      "num": 1.5
+    },
+    "sections": {
+      "secrets": true,
+      "grave": true,
+      "effects": false,
+      "playOrder": true,
+      "guess": true
+    },
+    "guessInferred": true,
+    "secrets": {
+      "title": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "possible": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "demo": false,
+      "floatReady": true
+    }
   }
 }

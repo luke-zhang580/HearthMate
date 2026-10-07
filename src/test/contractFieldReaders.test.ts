@@ -92,6 +92,17 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'SkinFrameVM.autoLight': 'WASM 页面读（TS 不读）',
   // ── WASM 批 4（w4-host-badges，O-03）：hm-ui 悬浮层按宿主的计数徽章表建徽章；TS 悬浮层照旧读 CountersVM 自己判 ──
   'AppState.counterBadges': 'WASM 页面读（TS 不读）',
+  // ── WASM 批 4（w4-host-opppanel，O-02）：hm-ui 对手面板 / 奥秘 / 墓地 / 持续物读宿主口径；TS 悬浮层照旧自己算。
+  //    其余新字段（known / aged / turnLabel / possibleCount / badges / marks / atkHp / done / AppState.oppPanel 与
+  //    OppPanelVM 的大部分字段）按词法口径已有同名标识符，不必登记 ──
+  'OppHandCardVM.sourceKind': 'WASM 页面读（TS 不读）',
+  'OppArchetypeVM.cloudWr': 'WASM 页面读（TS 不读）',
+  'GraveCardVM.poolMarks': 'WASM 页面读（TS 不读）',
+  'GraveVM.mineTotal': 'WASM 页面读（TS 不读）',
+  'GraveVM.oppTotal': 'WASM 页面读（TS 不读）',
+  'EffectVM.atkDurability': 'WASM 页面读（TS 不读）',
+  'OppSecretsVM.floatReady': 'WASM 页面读（TS 不读）',
+  'OppPanelVM.subTip': 'WASM 页面读（TS 不读）',
   // ── WASM 批 3（w3-host-schema，M-08）：hm-ui 设置页读宿主元数据 get-settings-ui-schema；TS 渲染层照旧读 settingsMeta.SETTING_ROWS ──
   'SettingControl.thumbId': 'WASM 页面读（TS 不读）',
   'SettingControl.levels': 'WASM 页面读（TS 不读）',

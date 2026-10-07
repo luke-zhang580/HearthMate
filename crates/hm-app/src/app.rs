@@ -1488,6 +1488,8 @@ fn scoped_json<T: serde::Serialize>(key: &str, value: &T) -> String {
 /// - 悬浮层类专属（[`crate::state::ScopedField::overlay_only`]，主窗整键不带）：`overlay`（w4-host-overlay 的
 ///   `OverlayVM`）。批 4 的 `counterBadges`（w4-host-badges，挂 `AppState` 末尾）合并时照 `overlay` 加一行：
 ///   `ScopedField::overlay_only("counterBadges", snapshot.counter_badges.take().map(|v| scoped_json("counterBadges", &v)))`。
+///   批 4 O-02 的 `oppPanel`（w4-host-opppanel，对手面板）同此——主窗不画对手面板；`opp.archetype.cloudWr` 在 `opp`
+///   里，各窗口都收。
 ///
 /// 键名写线上名（camelCase），与契约的 serde 名一致（`frame_scoped_fields_*` 用例对拍）。
 fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::ScopedField> {

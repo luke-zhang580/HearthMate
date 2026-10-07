@@ -445,6 +445,11 @@ const state = {
         buffs: [{ cardId: 'ENCH_1', name: '增益' }],
         poolKey: 'CONCOCTIONS',
         prepared: true,
+        // WASM 批 4（w4-host-opppanel，O-02）：宿主口径的来源 / 已知 / 久持 / 入手回合
+        sourceKind: 'drawn',
+        known: true,
+        aged: true,
+        turnLabel: { kind: 'turn', round: 2 },
       },
     ],
     mulliganCount: 3,
@@ -469,6 +474,8 @@ const state = {
       ambiguous: false,
       historyGames: 9,
       cloudKey: 'secret-mage',
+      // WASM 批 4（O-02）：宿主帧装配叠上的云端环境胜率
+      cloudWr: { wr: 53.5, n: 12000 },
     },
     guess: [
       {
@@ -536,10 +543,31 @@ const state = {
       },
     ],
     known: [cardLite('EX1_287', '法术反制', 3)],
+    // WASM 批 4（O-02）：仍可能的候选数
+    possibleCount: 1,
   },
   grave: {
-    mine: [{ cardId: 'CS2_029', name: '火球术', cost: 4, count: 1, kind: 'died' }],
-    opp: [{ cardId: 'CS2_032', name: '暴风雪', cost: 6, count: 2, kind: 'discarded' }],
+    // WASM 批 4（O-02）：阵亡行池标记（两侧路径各要一个实例）
+    mine: [
+      {
+        cardId: 'CS2_029',
+        name: '火球术',
+        cost: 4,
+        count: 1,
+        kind: 'died',
+        poolMarks: ['deathrattle'],
+      },
+    ],
+    opp: [
+      {
+        cardId: 'CS2_032',
+        name: '暴风雪',
+        cost: 6,
+        count: 2,
+        kind: 'discarded',
+        poolMarks: ['murloc'],
+      },
+    ],
     pools: {
       resurrect: {
         count: 3,
@@ -556,6 +584,7 @@ const state = {
         names: ['D'],
         cards: [{ cardId: 'CS2_168', name: '鱼人袭击者', cost: 1, count: 1 }],
       },
+      badges: ['resurrect', 'deathrattle', 'murloc'],
     },
     oppPools: {
       resurrect: {
@@ -573,7 +602,11 @@ const state = {
         names: ['G'],
         cards: [{ cardId: 'EX1_506', name: '鱼人猎潮者', cost: 2, count: 1 }],
       },
+      badges: ['resurrect', 'murloc'],
     },
+    // WASM 批 4（O-02）：两侧张数合计
+    mineTotal: 1,
+    oppTotal: 2,
   },
   board: {
     mine: [
@@ -597,6 +630,9 @@ const state = {
         immune: true,
         cantAttack: false,
         titanUsed: 2,
+        // WASM 批 4（O-02）：关键词短标与身材文字
+        marks: ['taunt', 'poison', 'windfury', 'frozen', 'lifesteal', 'immune'],
+        atkHp: '3/4',
       },
     ],
     opp: [
@@ -621,6 +657,8 @@ const state = {
         immune: false,
         cantAttack: true,
         titanUsed: 0,
+        marks: ['shield', 'reborn', 'stealth', 'dormant', 'silence', 'cantAttack'],
+        atkHp: '1/1',
       },
     ],
   },
@@ -639,6 +677,9 @@ const state = {
         atk: 5,
         cooldown: 1,
         uses: 2,
+        // WASM 批 4（O-02）：武器攻/剩余耐久、任务达成（饱和样本，两项同给）
+        atkDurability: '5/3',
+        done: true,
       },
     ],
     opp: [
@@ -655,6 +696,8 @@ const state = {
         atk: 3,
         cooldown: 0,
         uses: 1,
+        atkDurability: '3/0',
+        done: true,
       },
     ],
   },
@@ -967,6 +1010,17 @@ const state = {
     main: SKIN_VM_MAIN,
     overlay: SKIN_VM_OVERLAY,
     autoLight: { main: SKIN_VM_MAIN, overlay: SKIN_VM_OVERLAY },
+  },
+  // WASM 批 4（w4-host-opppanel，O-02）：对手面板 OppPanelVM（只发悬浮层类窗口）；UiText 都给满字段，
+  // 可选的 subTip / handCount / mulligan / secrets.possible 都给值
+  oppPanel: {
+    chips: [{ kind: 'archetype', text: UI_TEXT_FULL, prio: 1 }],
+    subTip: UI_TEXT_FULL,
+    handCount: UI_TEXT_FULL,
+    mulligan: UI_TEXT_FULL,
+    sections: { secrets: true, grave: true, effects: false, playOrder: true, guess: true },
+    guessInferred: true,
+    secrets: { title: UI_TEXT_FULL, possible: UI_TEXT_FULL, demo: false, floatReady: true },
   },
 };
 
