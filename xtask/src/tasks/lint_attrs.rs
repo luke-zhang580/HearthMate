@@ -364,7 +364,7 @@ fn cognitive_complexity_sites(attrs: &[LintAttr]) -> Vec<&LintAttr> {
 }
 
 pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
-    let (files, attrs) = scan_rust_lint_attrs(&util::repo_root())?;
+    let (files, attrs) = scan_rust_lint_attrs(&util::repo_root()?)?;
     let violations = lint_attr_violations(&attrs);
     let cc = cognitive_complexity_sites(&attrs);
     println!(

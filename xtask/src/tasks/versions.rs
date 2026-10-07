@@ -167,7 +167,7 @@ struct Sources {
 }
 
 fn read_sources() -> crate::Result<Sources> {
-    let root = util::repo_root();
+    let root = util::repo_root()?;
     Ok(Sources {
         package_json: util::read_text(&root.join("package.json"))?,
         cargo_toml: util::read_text(&root.join("Cargo.toml"))?,

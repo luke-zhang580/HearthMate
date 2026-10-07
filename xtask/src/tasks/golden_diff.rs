@@ -631,7 +631,7 @@ fn summary_lines(label: &str, rules: &[Rule], per_path: &PerPath) -> Vec<String>
 
 /// 手工模式（bless 之后本地核对）：只看一个目录、规则来自命令行。
 fn run_manual(base: &str, golden_dir: &str, allowed: Vec<String>) -> crate::Result<ExitCode> {
-    let root = util::repo_root();
+    let root = util::repo_root()?;
     let allowed = if allowed.is_empty() {
         vec!["deck.hand".to_string()]
     } else {
@@ -1198,7 +1198,7 @@ fn audit_error_text(err: &(dyn std::error::Error + 'static)) -> String {
 /// CLI 审计入口：打印逐提交结论，返回退出码。
 fn run_audit(excludes: &[String], reason: &str) -> ExitCode {
     println!("{TAG} 审计范围：{reason}");
-    let result = match audit_history(&util::repo_root(), excludes) {
+    let result = match util::repo_root().and_then(|root| audit_history(&root, excludes)) {
         Ok(r) => r,
         Err(err) => {
             eprintln!("{TAG} 审计出错：{}", audit_error_text(&*err));

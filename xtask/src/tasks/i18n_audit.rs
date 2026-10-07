@@ -728,7 +728,7 @@ fn report_json(r: &Report) -> Value {
 pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     let json_mode = args.iter().any(|a| a == "--json");
     let check = args.iter().any(|a| a == "--check");
-    let report = analyze(&util::repo_root())?;
+    let report = analyze(&util::repo_root()?)?;
     if json_mode {
         println!("{}", serde_json::to_string_pretty(&report_json(&report))?);
     } else {

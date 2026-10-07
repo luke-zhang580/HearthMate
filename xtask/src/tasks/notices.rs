@@ -65,7 +65,7 @@ const TARGET_CFG: [(&str, &[&str]); 9] = [
 ];
 
 pub fn run(args: &[String]) -> crate::Result<ExitCode> {
-    let root = node::repo_root();
+    let root = node::repo_root()?;
     let checks = Checks::new()?;
     if args.iter().any(|a| a == "--check") {
         check(&root, &checks)

@@ -34,7 +34,7 @@ const EXPECTED: [(&str, Kind, bool); 5] = [
 pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     let fallback = match std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
         Some(appdata) => node::normalize(&PathBuf::from(appdata).join("hearthmate")),
-        None => node::repo_root(),
+        None => node::repo_root()?,
     };
     let target = args
         .first()

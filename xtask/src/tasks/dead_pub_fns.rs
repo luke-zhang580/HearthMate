@@ -287,7 +287,7 @@ fn scan_string_error_results(root: &Path) -> crate::Result<Vec<(String, usize)>>
 }
 
 pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
-    let root = util::repo_root();
+    let root = util::repo_root()?;
     let scan = scan_dead_pub_fns(&root)?;
     let mut failed = false;
     for d in &scan.dead {

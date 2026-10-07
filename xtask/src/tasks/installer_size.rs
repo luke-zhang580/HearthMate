@@ -136,7 +136,7 @@ fn list_installers(bundle_dir: &Path) -> crate::Result<Vec<(PathBuf, u64)>> {
 
 /// 读仓库里的基线文件；缺失 / 形状不对返回 None。
 fn read_baseline() -> crate::Result<Option<Baseline>> {
-    let file = util::repo_root().join(BASELINE_FILE);
+    let file = util::repo_root()?.join(BASELINE_FILE);
     if !file.exists() {
         return Ok(None);
     }

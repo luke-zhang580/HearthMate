@@ -305,7 +305,7 @@ fn publish(
 }
 
 pub fn run(argv: &[String]) -> crate::Result<ExitCode> {
-    let root = node::repo_root();
+    let root = node::repo_root()?;
     let crate_dir = root.join("crates").join("hm-memory");
     let args = match parse_args(argv) {
         Ok(args) => args,

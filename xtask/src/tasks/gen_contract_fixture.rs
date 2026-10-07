@@ -23,7 +23,7 @@ use super::build_genpool::{jsre, node};
 const COUNTERS_HEAD: &str = "export type CountersVM = {";
 
 pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
-    let root = node::repo_root();
+    let root = node::repo_root()?;
     let out_file = root
         .join("crates")
         .join("hm-core")
