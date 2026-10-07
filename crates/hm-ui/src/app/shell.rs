@@ -13,9 +13,11 @@
 //!   `main-hidden-to-tray` → 一次性常驻提示；
 //! - `<html lang>` 与 `document.title` 随语言。
 //!
-//! 批 1 暂缺（在报告里登记）：侧栏健康胶囊 / 就绪进度（等 w1-host 的 `StatusVM.health` 与批 2 的
-//! 首启引导 VM，现为与 TS 相同的隐藏骨架）、关于对话框（批 2）、恢复通知 toast（随状态页批 2）、
-//! 剪贴板导入后写卡组页 `#import-msg`（卡组页归 w1-pages，这里只给 toast）。
+//! 侧栏健康胶囊 / 就绪进度、「关于」对话框、恢复通知 toast 随状态页（批 2，w2-ui-status）接上：胶囊与就绪进度由
+//! `pages::status_page::sidebar_status` 渲染（读 `StatusVM.health` / `.onboarding`），版本号与更新横幅「查看」打开
+//! `pages::status_page::open_about`。
+//!
+//! 批 1 暂缺（在报告里登记）：剪贴板导入后写卡组页 `#import-msg`（卡组页归 w1-pages，这里只给 toast）。
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -405,28 +407,17 @@ fn sidebar(
                 <span data-i18n="app.title">{tr.t("app.title")}</span>
             </div>
             <nav>{nav}</nav>
-            // 健康胶囊 / 就绪进度：TS 由状态页汇总驱动；批 1 与 TS 首帧前一样保持隐藏骨架
-            // （w1-host 的 StatusVM.health 与批 2 的首启引导 VM 合入后接，见模块头）
-            <button type="button" id="health-pill" class="health-pill hidden">
-                <svg class="ic" aria-hidden="true">
-                    <use href="#i-ok-f"></use>
-                </svg>
-                <span class="txt"></span>
-            </button>
-            <div class="readiness hidden">
-                <span class="txt"></span>
-                <div class="readiness-bar">
-                    <i></i>
-                </div>
-            </div>
+            // 健康胶囊 / 就绪进度（批 2：读 StatusVM.health / .onboarding；首帧前保持隐藏骨架）
+            {crate::pages::status_page::sidebar_status(ctx)}
             <div id="sidebar-footer">
                 <span class="version-wrap">
-                    // 点版本号打开「关于」（F2-14）：关于对话框随状态页批 2 迁移
+                    // 点版本号打开「关于」（F2-14）
                     <button
                         type="button"
                         id="version"
                         data-i18n-tip="about.versionTip"
                         data-tip=tr.t("about.versionTip")
+                        on:click=move |_| crate::pages::status_page::open_about(ctx)
                     >
                         {move || version.get()}
                     </button>
@@ -572,6 +563,7 @@ fn update_banner(
     update_version: Memo<Option<String>>,
     dismissed: RwSignal<bool>,
 ) -> impl IntoView {
+    let ctx = super::use_app();
     let hidden = move || update_version.with(Option::is_none) || dismissed.get();
     let text = move || {
         update_version
@@ -598,8 +590,13 @@ fn update_banner(
                 <use href="#i-info-f"></use>
             </svg>
             <span class="txt" id="update-banner-text">{text}</span>
-            // 打开的是应用内「关于」（IR-E-19）：关于对话框随状态页批 2 迁移
-            <button type="button" id="btn-update-view" class="btn secondary">
+            // 打开的是应用内「关于」（IR-E-19）
+            <button
+                type="button"
+                id="btn-update-view"
+                class="btn secondary"
+                on:click=move |_| crate::pages::status_page::open_about(ctx)
+            >
                 <svg class="ic" aria-hidden="true">
                     <use href="#i-info"></use>
                 </svg>
@@ -742,6 +739,7 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
     // 只在页本体变了时重建（同页再点 / 组卡器 ↔ 卡组库不重建）
     let page = Memo::new(move |_| tab.get().page());
     let route = move || match page.get() {
+        Tab::Status => view! { <crate::pages::status_page::StatusPage/> }.into_any(),
         Tab::Deck => view! { <DeckPage/> }.into_any(),
         Tab::Arena => view! { <ArenaPage/> }.into_any(),
         Tab::DeckLib => view! { <DeckLibPage/> }.into_any(),

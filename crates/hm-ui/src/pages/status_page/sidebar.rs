@@ -1,0 +1,198 @@
+//! 侧栏健康胶囊 / 就绪进度（TS `app.ts` 的 `syncSidebarHealth`）+ 状态页的全局钩子。
+//!
+//! TS 的 `renderStatus` 不论当前在哪一页每帧都跑（侧栏胶囊、首启进度落盘、恢复通知 toast 都由它带出）；
+//! WASM 主窗只挂当前页，所以这些「不看页签」的部分挂在常驻的侧栏上：
+//! - 胶囊读 `StatusVM.health`（档位 + `pill` 文案，宿主与整页同一份判定）；首启未完成时让位给 `.readiness`；
+//! - 就绪进度读 `OnboardingVM.ready`（加上第 4 步「开过又关掉预览」的会话记忆，见 `pages::onboarding`）；
+//! - 首启的会话记忆与折叠计时器（[`crate::pages::onboarding::install_session`]）；
+//! - 「从备份恢复」结论 toast：按 `restoreToast.id` 去重（内存 + `sessionStorage`，主窗重载也不重复弹，B4-08）。
+
+use std::cell::Cell;
+
+use hm_contract::types::{StatusHealthKind, StatusPillVM, StatusTone};
+use js_sys::{Array, Reflect};
+use leptos::prelude::*;
+use wasm_bindgen::JsValue;
+
+use super::model::{health_icon, health_str, readiness_width};
+use crate::app::{AppCtx, Tab};
+use crate::bridge;
+use crate::components::card_zoom::hide_card_zoom;
+use crate::feedback::{toast_opts, ToastKind, ToastOpts};
+use crate::i18n::Tr;
+use crate::pages::{lang_or_default, onboarding};
+use crate::ui_text;
+
+thread_local! {
+    /// 已提示过的恢复结论（按 id；TS `restoreNoticeShownTs`）
+    static RESTORE_SHOWN: Cell<Option<i64>> = const { Cell::new(None) };
+}
+
+/// `sessionStorage` 里记已提示过的恢复结论（TS `RESTORE_NOTICE_KEY`）。
+const RESTORE_NOTICE_KEY: &str = "hm.restoreNoticeShown";
+
+/// `sessionStorage.<method>(...)`（web-sys 没开 Storage 特性，经 Reflect；存储不可用时 `None`）。
+fn session_storage(method: &str, args: &[&str]) -> Option<JsValue> {
+    let win = web_sys::window()?;
+    let storage = Reflect::get(&win, &JsValue::from_str("sessionStorage"))
+        .ok()
+        .filter(JsValue::is_object)?;
+    let list = Array::new();
+    for arg in args {
+        list.push(&JsValue::from_str(arg));
+    }
+    bridge::call_js_method(&storage, method, &list).ok()
+}
+
+fn tone_kind(tone: StatusTone) -> ToastKind {
+    match tone {
+        StatusTone::Ok => ToastKind::Ok,
+        StatusTone::Warn => ToastKind::Warn,
+        StatusTone::Err => ToastKind::Err,
+        // 主窗 toast 宿主只有四档：unknown 落 info（报告登记）
+        StatusTone::Info | StatusTone::Unknown => ToastKind::Info,
+    }
+}
+
+/// 本次启动「从备份恢复」的换入结论 toast（TS `maybeToastRestoreNotice`）：成功 / 延期 / 丢弃 / 失败各一次。
+fn install_restore_toast(ctx: AppCtx) {
+    let notice = Memo::new(move |_| {
+        ctx.state.with(|s| {
+            s.as_deref()
+                .and_then(|s| s.status.as_ref())
+                .and_then(|st| st.page.as_ref())
+                .and_then(|page| page.restore_toast.clone())
+        })
+    });
+    Effect::new(move |_| {
+        let Some(notice) = notice.get() else {
+            return;
+        };
+        if RESTORE_SHOWN.get() == Some(notice.id) {
+            return;
+        }
+        RESTORE_SHOWN.set(Some(notice.id));
+        let id = notice.id.to_string();
+        if session_storage("getItem", &[RESTORE_NOTICE_KEY]).and_then(|v| v.as_string())
+            == Some(id.clone())
+        {
+            return;
+        }
+        // 存储不可用：只按内存记一次
+        let _stored = session_storage("setItem", &[RESTORE_NOTICE_KEY, id.as_str()]);
+        let lang = ctx
+            .state
+            .with_untracked(|s| lang_or_default(s.as_deref().map_or("", |s| s.lang.as_str())));
+        let text = untrack(|| ui_text::render(ctx.tr, &notice.text, &lang));
+        toast_opts(
+            tone_kind(notice.tone),
+            text,
+            None,
+            ToastOpts {
+                sticky: notice.sticky,
+                duration_ms: 0,
+            },
+        );
+    });
+}
+
+/// 胶囊文案（`StatusPillVM`：`plural` → `fmtPlural(key, n)`；有 `n` → `fmt(key, {n})`；否则 `t(key)`）。
+fn pill_text(tr: Tr, pill: &StatusPillVM) -> String {
+    match (pill.plural, pill.n) {
+        (true, n) => tr.fmt_plural(&pill.key, n.unwrap_or(0), &[]),
+        (false, Some(n)) => tr.fmt(&pill.key, &[("n", n.to_string().as_str())]),
+        (false, None) => tr.get(&pill.key),
+    }
+}
+
+/// 侧栏帧切片：首帧前为 `None`（胶囊与就绪进度保持 index.html 的隐藏骨架）。
+#[derive(Clone, Debug, PartialEq)]
+struct SideFrame {
+    kind: StatusHealthKind,
+    pill: StatusPillVM,
+    /// 首启未完成（`!settings.onboardingDone`）：胶囊让位给就绪进度
+    onboarding: bool,
+    /// 宿主算的完成步数（会话记忆的那一步另加）
+    ready: i64,
+    /// 第 4 步宿主侧已完成
+    preview_done: bool,
+    overlay_preview: bool,
+}
+
+/// `#health-pill` + `.readiness`（壳在侧栏导航之后放置；DOM 同 index.html）。
+pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
+    let tr = ctx.tr;
+    onboarding::install_session(ctx);
+    install_restore_toast(ctx);
+    let frame = Memo::new(move |_| {
+        ctx.state.with(|s| {
+            let s = s.as_deref()?;
+            let status = s.status.as_ref()?;
+            let ob = status.onboarding.as_ref();
+            Some(SideFrame {
+                kind: status.health.kind,
+                pill: status.health.pill.clone(),
+                onboarding: ob.map_or(!s.settings.onboarding_done, |o| o.active),
+                ready: ob.map_or(0, |o| o.ready),
+                preview_done: ob.is_none_or(onboarding::preview_step_done),
+                overlay_preview: s.settings.overlay_preview,
+            })
+        })
+    });
+    let pill_class = move || {
+        frame.with(|f| match f {
+            None => "health-pill hidden".to_owned(),
+            Some(f) if f.onboarding => format!("health-pill {} hidden", health_str(f.kind)),
+            Some(f) => format!("health-pill {}", health_str(f.kind)),
+        })
+    };
+    let pill_icon = move || health_icon(frame.with(|f| f.as_ref().map(|f| f.kind)));
+    let pill_label = Memo::new(move |_| {
+        frame.with(|f| {
+            f.as_ref()
+                .map(|f| pill_text(tr, &f.pill))
+                .unwrap_or_default()
+        })
+    });
+    let pill_tip = move || pill_label.with(|t| (!t.is_empty()).then(|| t.clone()));
+    let ready = Memo::new(move |_| {
+        frame.with(|f| {
+            f.as_ref().map(|f| {
+                let extra = !f.preview_done && onboarding::preview_seen_closed(f.overlay_preview);
+                f.ready + i64::from(extra)
+            })
+        })
+    });
+    let readiness_hidden = move || !frame.with(|f| f.as_ref().is_some_and(|f| f.onboarding));
+    let readiness_text = move || {
+        ready
+            .get()
+            .map(|n| tr.fmt("status.readiness", &[("n", n.to_string().as_str())]))
+            .unwrap_or_default()
+    };
+    let bar_width = move || ready.get().map(readiness_width);
+    view! {
+        <button
+            type="button"
+            id="health-pill"
+            class=pill_class
+            data-tip=pill_tip
+            title=pill_tip
+            on:click=move |_| {
+                hide_card_zoom();
+                ctx.tab.set(Tab::Status);
+            }
+        >
+            <svg class="ic" aria-hidden="true">
+                <use href=pill_icon></use>
+            </svg>
+            <span class="txt">{move || pill_label.get()}</span>
+        </button>
+        <div class="readiness" class:hidden=readiness_hidden>
+            <span class="txt">{readiness_text}</span>
+            <div class="readiness-bar">
+                <i style:width=bar_width></i>
+            </div>
+        </div>
+    }
+}
