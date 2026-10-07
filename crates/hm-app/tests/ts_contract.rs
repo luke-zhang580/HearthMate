@@ -44,6 +44,11 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use hm_core::counters::badges::{CounterBadgeTone, CounterBadgeVM};
+// WASM 批 4 O-01：悬浮层构筑·卡组面板的契约在 `hm_contract::deck_panel`（hm-core 经 `deck_panel` 重导出）
+use hm_core::deck_panel::{
+    CardMetaVM, DeckPanelVM, DrawOddsVM, DrawWithinVM, HandCostDelta, MetaNoteKind, MetaNotesVM,
+    OwnHandSourceKind, PanelAlertVM, SessionPillRowVM, SessionPillVM,
+};
 use hm_core::ipc::*;
 // WASM 批 4 O-00：悬浮层阶段机的契约在 `hm_contract::overlay`（hm-core 经 `overlay_vm` 重导出）
 use hm_core::match_views::*;
@@ -522,6 +527,24 @@ fn modules() -> Vec<Module> {
                 SettingRowSchema,
                 SettingDepRule,
                 SettingsUiSchema,
+            ],
+        },
+        // w4-host-deckpanel（WASM 批 4，O-01）：卡组面板的逐行口径类型与 AppState.deckPanel
+        Module {
+            file: "deckPanel.ts",
+            title: "悬浮层构筑·卡组面板（WASM 批 4 O-01）：抽牌概率 / meta 胜率行与来源注记 / 手牌来源与费用档 / 告警行与底栏胶囊",
+            types: exported![
+                DrawWithinVM,
+                DrawOddsVM,
+                MetaNoteKind,
+                CardMetaVM,
+                MetaNotesVM,
+                OwnHandSourceKind,
+                HandCostDelta,
+                PanelAlertVM,
+                SessionPillRowVM,
+                SessionPillVM,
+                DeckPanelVM,
             ],
         },
     ]

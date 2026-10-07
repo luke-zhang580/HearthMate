@@ -2,13 +2,35 @@
 // 重新生成：HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract（生成物与提交内容不一致时该测试失败）。
 // 卡牌与我方卡组：记牌器、手牌、卡组分析、卡面详情与动态关联
 
+import type { CardMetaVM, DrawOddsVM, HandCostDelta, MetaNotesVM, OwnHandSourceKind } from './deckPanel.js';
 import type { WrTone } from './records.js';
+import type { UiText } from './state.js';
 
 export type CardVM = { cardId: string, dbfId?: number, name: string, cost: number, rarity?: string, initial: number, remaining: number, 
 /**
  * 品质：1 金色 / 2 钻石 / 3 异画（无则普通）
  */
-premium?: number, };
+premium?: number, 
+/**
+ * 抽牌概率（WASM 批 4 O-01）：概率列开着、这张牌还在牌库里且牌库非空时给（我方主列表 / 对手导入卡组行）
+ */
+drawOdds?: DrawOddsVM, 
+/**
+ * meta 胜率行（WASM 批 4 O-01）：我方主列表、概率列开着且 `metaStats` 多键命中时给
+ */
+meta?: CardMetaVM, 
+/**
+ * 与对手生成 / 衍生物联动（WASM 批 4 O-01，`.linked`）：只标我方主列表还有剩余的行；只写 `Some(true)`
+ */
+linked?: boolean, 
+/**
+ * 不进主列表（WASM 批 4 O-01）：「显示已抽」关着时抽光的行；只写 `Some(true)`
+ */
+hidden?: boolean, 
+/**
+ * 灰显（WASM 批 4 O-01，`.depleted`）：抽光且剩余可信的行（我方模型未污染 / 备牌区 / 对手模型可信）；只写 `Some(true)`
+ */
+depleted?: boolean, };
 
 export type CreatedCardVM = { cardId: string, name: string, cost: number, count: number, };
 
@@ -46,7 +68,19 @@ forged?: boolean,
 /**
  * 从对手手上偷来
  */
-stolen?: boolean, };
+stolen?: boolean, 
+/**
+ * 来源档（WASM 批 4 O-01）：标记位图标与键值表「来源」行
+ */
+sourceKind?: OwnHandSourceKind, 
+/**
+ * 费用变化档（WASM 批 4 O-01）：有变化时右端写「现费←原费」；无变化时缺省
+ */
+costDelta?: HandCostDelta, 
+/**
+ * 入手回合文案（WASM 批 4 O-01）：调度期入手为 `overlay.oppHandStart`，否则 `overlay.turn`（游戏回合）；无 `turn` 时缺省
+ */
+turnLabel?: UiText, };
 
 export type DeckSource = "auto" | "manual" | "none";
 
@@ -101,7 +135,20 @@ bottomKnown: Array<DeckKnownCardVM>,
  * 我方牌库整体变形 / 送进虚空（B2-16）：逐张剩余与抽牌概率不再可信，渲染层降级
  * （剩余按上界显示、不给概率）。只写 `Some(true)`，本局粘性。
  */
-modelTainted?: boolean, };
+modelTainted?: boolean, 
+/**
+ * 剩余牌库的联动键（WASM 批 4 O-01）：还有剩余的牌剥去 `CORE_` / `VAN_` 后的 id，按主列表顺序去重；
+ * 对手面板手牌的「卡组联动」高亮按它比对。没有剩余牌时缺省
+ */
+linkKeys?: Array<string>, 
+/**
+ * 主列表概率列开着（WASM 批 4 O-01）：概率设置开着且模型未污染；只写 `Some(true)`
+ */
+oddsColumn?: boolean, 
+/**
+ * 行内胜率引用到的来源注记（WASM 批 4 O-01，见 `CardMetaVM.note`）；没有行引用时缺省
+ */
+metaNotes?: MetaNotesVM, };
 
 export type DeckAnalysisTypes = { minion: number, spell: number, weapon: number, location: number, };
 
@@ -133,7 +180,15 @@ export type DeckPosition = DeckPositionNamed | number;
 
 export type DeckPositionNamed = "top" | "bottom";
 
-export type DeckKnownCardVM = { cardId: string, name: string, cost: number, type?: string, rarity?: string, attack?: number, health?: number, mechanics?: Array<string>, pos?: number, source: DeckKnownSource, position?: DeckPosition, };
+export type DeckKnownCardVM = { cardId: string, name: string, cost: number, type?: string, rarity?: string, attack?: number, health?: number, mechanics?: Array<string>, pos?: number, source: DeckKnownSource, position?: DeckPosition, 
+/**
+ * 已知来源文案（WASM 批 4 O-01）：`overlay.deckKnown.<source>`
+ */
+sourceText?: UiText, 
+/**
+ * 牌库位置文案（WASM 批 4 O-01）：牌库顶 / 牌库底 / 第 N 张；位置不可知时缺省
+ */
+positionText?: UiText, };
 
 export type CardLiteVM = { cardId: string, name: string, cost: number, type?: string, rarity?: string, attack?: number, health?: number, mechanics?: Array<string>, 
 /**

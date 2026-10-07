@@ -5,6 +5,7 @@
 import type { BgPoolVM, BgVM } from './battlegrounds.js';
 import type { DeckVM } from './cards.js';
 import type { BoardVM, CoinPlay, CounterBadgeVM, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
+import type { DeckPanelVM } from './deckPanel.js';
 import type { OverlayVM } from './overlay.js';
 import type { ArenaOfferVM, ArenaRedraftVM, WrTone } from './records.js';
 import type { AppSettings, SkinFrameVM, UiMode } from './settings.js';
@@ -809,4 +810,8 @@ counterBadges?: Array<CounterBadgeVM>,
 /**
  * 皮肤（WASM 批 3，M-08）：主窗 / 悬浮层各自的令牌表与宿主属性，宿主按皮肤设置算好；低频分片（不进热帧）
  */
-skin?: SkinFrameVM, };
+skin?: SkinFrameVM, 
+/**
+ * 悬浮层构筑·卡组面板的面板级口径（WASM 批 4 O-01：告警行 / 底栏「今日」与思考胶囊）；宿主每帧恒给，热帧里、只发悬浮层类窗口
+ */
+deckPanel?: DeckPanelVM, };

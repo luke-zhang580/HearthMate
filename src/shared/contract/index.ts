@@ -5,6 +5,7 @@
 export type * from './battlegrounds.js';
 export type * from './cards.js';
 export type * from './constructed.js';
+export type * from './deckPanel.js';
 export type * from './ipc.js';
 export type * from './overlay.js';
 export type * from './records.js';
