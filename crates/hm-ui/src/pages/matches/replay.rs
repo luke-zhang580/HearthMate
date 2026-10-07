@@ -384,7 +384,7 @@ fn step_controls(tr: Tr, row: &Row, key: &str, step: Memo<Option<i64>>) -> impl 
             type="button"
             class="btn secondary"
             data-replay="next"
-            disabled=move || cur() >= len as i64 - 1
+            disabled=move || { cur() >= len as i64 - 1 }
             on:click=move |_| set_step(&k_next, step.get_untracked().unwrap_or(0) + 1, len)
         >
             {icon("i-chevron-right", "ic")}

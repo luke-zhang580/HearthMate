@@ -842,7 +842,14 @@ const state = {
       hero: {
         tone: 'err',
         lead: UI_TEXT_FULL,
-        fixes: [{ kind: 'recheck', labelKey: 'status.recheck' }],
+        fixes: [
+          {
+            kind: 'recheck',
+            labelKey: 'status.recheck',
+            anchor: 'st-hspath',
+            messageKey: 'status.recheck.done',
+          },
+        ],
       },
       session: {
         value: UI_TEXT_FULL,
@@ -862,7 +869,12 @@ const state = {
           err: true,
           loading: false,
           text: UI_TEXT_FULL,
-          action: { kind: 'repickHsPath', labelKey: 'onboard.pick' },
+          action: {
+            kind: 'repickHsPath',
+            labelKey: 'onboard.pick',
+            anchor: 'set-hspath',
+            messageKey: 'onboard.picked',
+          },
         },
       ],
       ready: 1,

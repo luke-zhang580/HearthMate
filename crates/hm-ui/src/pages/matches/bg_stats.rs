@@ -347,7 +347,7 @@ fn duo_view(tr: Tr, duo: Option<&DuoBlock>) -> impl IntoView {
 /// 单人英雄表体：没有英雄时一行「暂无统计数据」（R-25：跨满 5 列）。
 fn heroes_body(tr: Tr, heroes: Option<&[HeroRow]>) -> AnyView {
     match heroes {
-        Some(rows) if rows.is_empty() => view! {
+        Some([]) => view! {
             <tr>
                 <td colspan="5" class="empty-state empty-state-inline">
                     {tr.t("matches.noStats")}

@@ -1964,7 +1964,9 @@
         "fixes": [
           {
             "kind": "recheck",
-            "labelKey": "status.recheck"
+            "labelKey": "status.recheck",
+            "anchor": "st-hspath",
+            "messageKey": "status.recheck.done"
           }
         ]
       },
@@ -2086,7 +2088,9 @@
           },
           "action": {
             "kind": "repickHsPath",
-            "labelKey": "onboard.pick"
+            "labelKey": "onboard.pick",
+            "anchor": "set-hspath",
+            "messageKey": "onboard.picked"
           }
         }
       ],
