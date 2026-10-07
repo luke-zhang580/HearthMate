@@ -422,6 +422,26 @@ pub(super) struct MetaMemory {
     pub(super) format: MetaFormat,
     /// 职业筛选（空串 = 全部）
     pub(super) klass: String,
+    /// 加载请求序号（NEW-hmui-b2-08）：换格式重拉时旧格式回包晚到不得覆盖新格式（TS `loadMetaDecks` 同病）
+    seq: u64,
+}
+
+impl MetaMemory {
+    /// 发起一次加载：进「加载中」，返回本次序号。
+    pub(super) fn begin_load(&mut self) -> u64 {
+        self.seq = self.seq.wrapping_add(1);
+        self.phase = MetaPhase::Loading;
+        self.seq
+    }
+
+    /// 回包落地：只收最新一次请求的；返回是否收下。
+    pub(super) fn settle_load(&mut self, seq: u64, phase: MetaPhase) -> bool {
+        if seq != self.seq {
+            return false;
+        }
+        self.phase = phase;
+        true
+    }
 }
 
 /// 按职业筛（空串 = 全部，TS `filterMetaDecks`）。
@@ -1064,6 +1084,22 @@ mod tests {
             stale: false,
             source: "firestone".to_owned(),
         }
+    }
+
+    /// NEW-hmui-b2-08：换格式重拉时旧格式的回包晚到被丢弃，只收最新一次请求。
+    #[test]
+    fn meta_load_drops_stale_replies() {
+        let mut m = MetaMemory::default();
+        let standard = m.begin_load();
+        m.format = MetaFormat::Wild;
+        let wild = m.begin_load();
+        assert!(
+            !m.settle_load(standard, MetaPhase::Ready(Arc::new(meta_data()))),
+            "旧格式回包晚到：丢弃"
+        );
+        assert!(matches!(m.phase, MetaPhase::Loading), "仍在等新格式");
+        assert!(m.settle_load(wild, MetaPhase::Failed));
+        assert!(matches!(m.phase, MetaPhase::Failed));
     }
 
     #[test]
