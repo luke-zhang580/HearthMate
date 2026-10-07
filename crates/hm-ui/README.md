@@ -164,6 +164,8 @@ wasm-bindgen（`--target=web`）→ wasm-opt（参数相同）。两次 cargo �
 - 纯函数单测（原生，不需要浏览器）：`CARGO_TARGET_DIR=/data/build/hm-ui-target heavy.sh cargo test --manifest-path crates/hm-ui/Cargo.toml`
   （单测都在库里；合帧器、路由、导航可见性、i18n 复数、皮肤 token 清洗、toast 叠放、tooltip 落位等；只测不碰 DOM 的函数）。
 - 格式：hm-ui 不在根工作区，根目录的 `cargo fmt --all` 管不到它，在 `crates/hm-ui` 里单独 `cargo fmt`。
+- 全局类型擦除（Leptos `--cfg erase_components`）经用户 10-07 决定不启用（结构性重建约 2 倍耗时 / DOM 变更约
+  5 倍），出处：w-size 报告 `impl/r9/reports/w-size.md` §3.3 / §5 / §10.5。
 
 ### 3. 体积
 
