@@ -121,6 +121,35 @@ fn appstate_nullable_fields_serialize_as_null() {
     }
 }
 
+/// WASM 批 5（w5-host-bg，O-05）：战棋面板与 `bg-pin` 的结构体默认值往返（类型在 `hm_contract::bg_panel`，不在
+/// `types` 的全量导入里，单列一条）；可选字段缺省不写出。
+#[test]
+fn bg_panel_types_roundtrip_their_default() {
+    use hm_core::bg::panel::{BgPanelVM, BgPinReply, BgPinRequest, BgShopChipVM};
+    fn roundtrip<T>(v: &T) -> String
+    where
+        T: serde::Serialize + for<'de> serde::Deserialize<'de> + PartialEq + std::fmt::Debug,
+    {
+        let s = serde_json::to_string(v).expect("序列化");
+        let back: T = serde_json::from_str(&s).expect("反序列化");
+        assert_eq!(&back, v, "{s}");
+        s
+    }
+    assert_eq!(
+        roundtrip(&BgPanelVM::default()),
+        r#"{"sub":[],"heroes":[],"pins":{"minions":[],"races":[],"remember":false}}"#
+    );
+    assert_eq!(roundtrip(&BgPinRequest::default()), r#"{"op":"toggle"}"#);
+    assert_eq!(
+        roundtrip(&BgPinReply::default()),
+        r#"{"ok":false,"pins":{"minions":[],"races":[],"remember":false}}"#
+    );
+    assert_eq!(
+        roundtrip(&BgShopChipVM::default()),
+        r#"{"cardId":"","name":"","want":false}"#
+    );
+}
+
 /// 混合联合 `'top' | 'bottom' | number` 的 untagged 表达：三种形态都要往返。
 #[test]
 fn deck_position_union_roundtrips() {
@@ -704,6 +733,36 @@ fn literal_enums_roundtrip_every_value() {
                 CounterBadgeTone::Card,
             ],
             &["turn", "match", "resource", "tribe", "card"],
+        );
+    }
+    // WASM 批 5（w5-host-bg，O-05）：战棋面板的置顶类 / 命令动作 / 头部胶囊 / 名次色档 / 上次战斗的列
+    {
+        use hm_core::bg::panel::{BgCombatSide, BgPinKind, BgPinOp, BgPlaceTone, BgSubChipKind};
+        check(&[BgPinKind::Minion, BgPinKind::Race], &["minion", "race"]);
+        check(
+            &[BgPinOp::Toggle, BgPinOp::Remember],
+            &["toggle", "remember"],
+        );
+        check(
+            &[
+                BgSubChipKind::Turn,
+                BgSubChipKind::Tier,
+                BgSubChipKind::Gold,
+            ],
+            &["turn", "tier", "gold"],
+        );
+        check(
+            &[BgPlaceTone::Top1, BgPlaceTone::Top4, BgPlaceTone::Bottom],
+            &["top1", "top4", "bottom"],
+        );
+        check(
+            &[
+                BgCombatSide::Mine,
+                BgCombatSide::MyTeammate,
+                BgCombatSide::Opp,
+                BgCombatSide::OppTeammate,
+            ],
+            &["mine", "myTeammate", "opp", "oppTeammate"],
         );
     }
     // r10 补缺：战棋场均名次色档（字面量即渲染层形状类名）

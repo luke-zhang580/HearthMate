@@ -2171,5 +2171,784 @@
       "fxOpp",
       "secrets"
     ]
+  },
+  "bgPanel": {
+    "sub": [
+      {
+        "kind": "turn",
+        "text": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        },
+        "prio": 1
+      }
+    ],
+    "goldTip": {
+      "key": "status.row.text",
+      "vars": {
+        "n": {
+          "num": 2.5
+        }
+      },
+      "plural": 3,
+      "fallback": {
+        "raw": "fallback"
+      },
+      "raw": "raw",
+      "parts": [
+        {
+          "key": "misc.part"
+        }
+      ],
+      "sepKey": "misc.sep",
+      "sep": " · ",
+      "format": "clock",
+      "num": 1.5
+    },
+    "env": {
+      "tribes": {
+        "label": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        },
+        "tip": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        },
+        "approx": true,
+        "races": [
+          {
+            "race": "MURLOC",
+            "text": {
+              "key": "status.row.text",
+              "vars": {
+                "n": {
+                  "num": 2.5
+                }
+              },
+              "plural": 3,
+              "fallback": {
+                "raw": "fallback"
+              },
+              "raw": "raw",
+              "parts": [
+                {
+                  "key": "misc.part"
+                }
+              ],
+              "sepKey": "misc.sep",
+              "sep": " · ",
+              "format": "clock",
+              "num": 1.5
+            },
+            "pinned": true
+          }
+        ]
+      },
+      "shop": [
+        {
+          "cardId": "BG_MURLOC",
+          "name": "鱼人",
+          "want": true,
+          "pin": "race",
+          "tip": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        }
+      ],
+      "oppMmr": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      }
+    },
+    "hpCurve": {
+      "minePoints": "0,2 100,5.6",
+      "oppPoints": "0,2 100,9.2",
+      "mineLegend": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "oppLegend": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "tip": {
+        "title": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        },
+        "rows": [
+          {
+            "key": {
+              "key": "status.row.text",
+              "vars": {
+                "n": {
+                  "num": 2.5
+                }
+              },
+              "plural": 3,
+              "fallback": {
+                "raw": "fallback"
+              },
+              "raw": "raw",
+              "parts": [
+                {
+                  "key": "misc.part"
+                }
+              ],
+              "sepKey": "misc.sep",
+              "sep": " · ",
+              "format": "clock",
+              "num": 1.5
+            },
+            "value": {
+              "key": "status.row.text",
+              "vars": {
+                "n": {
+                  "num": 2.5
+                }
+              },
+              "plural": 3,
+              "fallback": {
+                "raw": "fallback"
+              },
+              "raw": "raw",
+              "parts": [
+                {
+                  "key": "misc.part"
+                }
+              ],
+              "sepKey": "misc.sep",
+              "sep": " · ",
+              "format": "clock",
+              "num": 1.5
+            }
+          }
+        ]
+      }
+    },
+    "heroPicks": [
+      {
+        "heroCardId": "TB_BaconShop_HERO_01",
+        "name": "英雄",
+        "stat": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
+      }
+    ],
+    "offer": {
+      "kind": "darkGift",
+      "title": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "hint": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "rows": [
+        {
+          "cardId": "BG_A",
+          "label": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "cloud": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "mine": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "mineLow": true
+        }
+      ]
+    },
+    "heroes": [
+      {
+        "heroCardId": "TB_BaconShop_HERO_01",
+        "place": {
+          "tone": "top4",
+          "tip": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        },
+        "hpText": "10+3",
+        "hpLow": true,
+        "tier": {
+          "lastUpRound": 6,
+          "tip": {
+            "title": {
+              "key": "status.row.text",
+              "vars": {
+                "n": {
+                  "num": 2.5
+                }
+              },
+              "plural": 3,
+              "fallback": {
+                "raw": "fallback"
+              },
+              "raw": "raw",
+              "parts": [
+                {
+                  "key": "misc.part"
+                }
+              ],
+              "sepKey": "misc.sep",
+              "sep": " · ",
+              "format": "clock",
+              "num": 1.5
+            },
+            "rows": [
+              {
+                "key": {
+                  "key": "status.row.text",
+                  "vars": {
+                    "n": {
+                      "num": 2.5
+                    }
+                  },
+                  "plural": 3,
+                  "fallback": {
+                    "raw": "fallback"
+                  },
+                  "raw": "raw",
+                  "parts": [
+                    {
+                      "key": "misc.part"
+                    }
+                  ],
+                  "sepKey": "misc.sep",
+                  "sep": " · ",
+                  "format": "clock",
+                  "num": 1.5
+                },
+                "value": {
+                  "key": "status.row.text",
+                  "vars": {
+                    "n": {
+                      "num": 2.5
+                    }
+                  },
+                  "plural": 3,
+                  "fallback": {
+                    "raw": "fallback"
+                  },
+                  "raw": "raw",
+                  "parts": [
+                    {
+                      "key": "misc.part"
+                    }
+                  ],
+                  "sepKey": "misc.sep",
+                  "sep": " · ",
+                  "format": "clock",
+                  "num": 1.5
+                }
+              }
+            ]
+          }
+        },
+        "cloud": {
+          "text": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "tip": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        },
+        "trinkets": "甲 · 乙",
+        "board": {
+          "latest": 1,
+          "recent": [
+            {
+              "index": 1,
+              "label": {
+                "key": "status.row.text",
+                "vars": {
+                  "n": {
+                    "num": 2.5
+                  }
+                },
+                "plural": 3,
+                "fallback": {
+                  "raw": "fallback"
+                },
+                "raw": "raw",
+                "parts": [
+                  {
+                    "key": "misc.part"
+                  }
+                ],
+                "sepKey": "misc.sep",
+                "sep": " · ",
+                "format": "clock",
+                "num": 1.5
+              }
+            }
+          ],
+          "encounters": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        }
+      }
+    ],
+    "lastCombat": {
+      "oppBoard": {
+        "turn": 9,
+        "cards": [
+          {
+            "cardId": "BG_O",
+            "name": "随从",
+            "cost": 2,
+            "atk": 3,
+            "health": 4
+          }
+        ]
+      },
+      "columns": [
+        {
+          "side": "oppTeammate",
+          "title": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        }
+      ]
+    },
+    "session": {
+      "bucket": "duo",
+      "text": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "metrics": [
+        {
+          "labelKey": "session.duoAvg",
+          "value": "2.3"
+        }
+      ],
+      "places": "1×1 · 4×1"
+    },
+    "pins": {
+      "minions": [
+        "BG_MECH"
+      ],
+      "races": [
+        "MURLOC"
+      ],
+      "remember": true
+    },
+    "pool": {
+      "races": [
+        {
+          "race": "MECHANICAL",
+          "text": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "pinned": false
+        }
+      ],
+      "pinned": [
+        {
+          "tier": 1,
+          "cardId": "BG_MECH"
+        }
+      ],
+      "pinnedRows": [
+        "BG_MECH",
+        "BG_MURLOC"
+      ],
+      "pinnedMinions": [
+        "BG_MECH"
+      ]
+    }
   }
 }

@@ -968,6 +968,82 @@ const state = {
     overlay: SKIN_VM_OVERLAY,
     autoLight: { main: SKIN_VM_MAIN, overlay: SKIN_VM_OVERLAY },
   },
+  // WASM 批 5（w5-host-bg，O-05）：战棋面板 BgPanelVM；可选字段都给值，UiText 一律满字段（每条 UiText 路径都要覆盖）
+  bgPanel: {
+    sub: [{ kind: 'turn', text: UI_TEXT_FULL, prio: 1 }],
+    goldTip: UI_TEXT_FULL,
+    env: {
+      tribes: {
+        label: UI_TEXT_FULL,
+        tip: UI_TEXT_FULL,
+        approx: true,
+        races: [{ race: 'MURLOC', text: UI_TEXT_FULL, pinned: true }],
+      },
+      shop: [{ cardId: 'BG_MURLOC', name: '鱼人', want: true, pin: 'race', tip: UI_TEXT_FULL }],
+      oppMmr: UI_TEXT_FULL,
+    },
+    hpCurve: {
+      minePoints: '0,2 100,5.6',
+      oppPoints: '0,2 100,9.2',
+      mineLegend: UI_TEXT_FULL,
+      oppLegend: UI_TEXT_FULL,
+      tip: { title: UI_TEXT_FULL, rows: [{ key: UI_TEXT_FULL, value: UI_TEXT_FULL }] },
+    },
+    heroPicks: [{ heroCardId: 'TB_BaconShop_HERO_01', name: '英雄', stat: UI_TEXT_FULL }],
+    offer: {
+      kind: 'darkGift',
+      title: UI_TEXT_FULL,
+      hint: UI_TEXT_FULL,
+      rows: [
+        {
+          cardId: 'BG_A',
+          label: UI_TEXT_FULL,
+          cloud: UI_TEXT_FULL,
+          mine: UI_TEXT_FULL,
+          mineLow: true,
+        },
+      ],
+    },
+    heroes: [
+      {
+        heroCardId: 'TB_BaconShop_HERO_01',
+        place: { tone: 'top4', tip: UI_TEXT_FULL },
+        hpText: '10+3',
+        hpLow: true,
+        tier: {
+          lastUpRound: 6,
+          tip: { title: UI_TEXT_FULL, rows: [{ key: UI_TEXT_FULL, value: UI_TEXT_FULL }] },
+        },
+        cloud: { text: UI_TEXT_FULL, tip: UI_TEXT_FULL },
+        trinkets: '甲 · 乙',
+        board: {
+          latest: 1,
+          recent: [{ index: 1, label: UI_TEXT_FULL }],
+          encounters: UI_TEXT_FULL,
+        },
+      },
+    ],
+    lastCombat: {
+      oppBoard: {
+        turn: 9,
+        cards: [{ cardId: 'BG_O', name: '随从', cost: 2, atk: 3, health: 4 }],
+      },
+      columns: [{ side: 'oppTeammate', title: UI_TEXT_FULL }],
+    },
+    session: {
+      bucket: 'duo',
+      text: UI_TEXT_FULL,
+      metrics: [{ labelKey: 'session.duoAvg', value: '2.3' }],
+      places: '1×1 · 4×1',
+    },
+    pins: { minions: ['BG_MECH'], races: ['MURLOC'], remember: true },
+    pool: {
+      races: [{ race: 'MECHANICAL', text: UI_TEXT_FULL, pinned: false }],
+      pinned: [{ tier: 1, cardId: 'BG_MECH' }],
+      pinnedRows: ['BG_MECH', 'BG_MURLOC'],
+      pinnedMinions: ['BG_MECH'],
+    },
+  },
 };
 
 writeFileSync(outFile, JSON.stringify(state, null, 2) + '\n', 'utf8');
