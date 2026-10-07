@@ -7,6 +7,7 @@
 //! | --- | --- | --- |
 //! | `appMatches/charts.ts` `renderMatchCharts` 四宫格段（`renderBarSummary` / `appendBarRow` / `durationOrdered`） | [`match_bar_rows`] | `MatchSummary.barRows` |
 //! | `appMatches/charts.ts` `renderBgStats` 总览 / 名次墙 / 英雄表 + `bgInsights.ts` `renderBgDuoOverview` / `renderDuoHeroes` | [`match_bg_stats`] | `MatchSummary.bgStats` |
+//! | `appMatches/mulligan.ts` `renderGroupLine` / `renderGroupTable` 的 `pctOrNull` | [`attach_mulligan_rates`] | `MulliganGroupStat` / `MulliganCardStat` 的 `*Rate` / `*Wr` |
 //! | `appMatches/archiveOverview.ts` `renderArchiveOverview` 的总胜率与按月条 | [`attach_archive_views`] | `ArchiveSummaryReply.rate` / `nonBgWl` / `monthRows` |
 //!
 //! 与 [`super::view`] 同一约定：摘要本体（存储层缓存、`fixtures/golden/matches`）不带这些字段，`get-match-summary`
@@ -18,7 +19,8 @@ use hm_core::match_views::{
     MatchBarRowsVM, MatchBgBucketStatsVM, MatchBgHeroRowVM, MatchBgStatsVM,
 };
 use hm_core::types::{
-    MatchSummary, MatchSummaryBg, MatchSummaryBgHero, MatchSummaryBucket, WlBarRowVM,
+    MatchSummary, MatchSummaryBg, MatchSummaryBgHero, MatchSummaryBucket, MulliganSummary,
+    WlBarRowVM,
 };
 
 use super::view::{wl_bar_row, wl_bar_rows_by_total};
@@ -133,6 +135,22 @@ pub(super) fn match_bg_stats(summary: &MatchSummary) -> MatchBgStatsVM {
             .as_ref()
             .filter(|duo| duo.games > 0)
             .map(|duo| bg_bucket_stats(duo, true)),
+    }
+}
+
+/// 留牌统计的百分比（TS `appMatches/mulligan.ts`：组摘要行 `renderGroupLine` 的胜率 / 与建议一致率，逐张表
+/// `renderGroupTable` 的留牌率 / 留下时胜率 / 换掉时胜率 / 与建议一致率；口径 `pctOrNull`：分母为 0 时缺省，
+/// 界面写「—」）。计数本身仍随摘要（`hm_data::matches::insights::mulligan_summary`），这里只在回包上补百分比。
+pub(super) fn attach_mulligan_rates(summary: &mut MulliganSummary) {
+    for group in &mut summary.groups {
+        group.win_rate = pct(group.wins, group.decided);
+        group.advice_rate = pct(group.advice_agree, group.advice_n);
+        for card in &mut group.cards {
+            card.keep_rate = pct(card.kept, card.offered);
+            card.kept_wr = pct(card.kept_wins, card.kept_decided);
+            card.replaced_wr = pct(card.replaced_wins, card.replaced_decided);
+            card.advice_rate = pct(card.advice_agree, card.advice_n);
+        }
     }
 }
 
@@ -384,5 +402,80 @@ mod tests {
             none.solo.is_none() && none.duo.is_none(),
             "两桶都没有局：整卡收起"
         );
+    }
+
+    /// `rendererMulligan.test.ts`「留牌统计卡：分组下拉 + 逐张列…」的 SUMMARY：火球术 12 次起手、留 9、留下 7/11、
+    /// 换掉 1/3、建议一致 8/10 → 75% / 64% / 33% / 80%；全部对手组 8/13 胜、建议 15/20 → 62% / 75%；猎人组没有
+    /// 建议 → 缺省（界面「—」与「没有可对比的云端建议」）。
+    #[test]
+    fn mulligan_rates_match_ts_stats_card() {
+        use hm_core::types::{MulliganCardStat, MulliganGroupStat};
+        let card =
+            |offered, kept, kept_wins, kept_decided, advice_n, advice_agree| MulliganCardStat {
+                card_id: "CS2_029".to_string(),
+                name: "火球术".to_string(),
+                offered,
+                kept,
+                kept_wins,
+                kept_decided,
+                replaced_wins: 1,
+                replaced_decided: 3,
+                advice_n,
+                advice_agree,
+                ..MulliganCardStat::default()
+            };
+        let mut summary = MulliganSummary {
+            games: 14,
+            min_sample: 10,
+            groups: vec![
+                MulliganGroupStat {
+                    deck_key: "fpA".to_string(),
+                    games: 14,
+                    wins: 8,
+                    decided: 13,
+                    advice_n: 20,
+                    advice_agree: 15,
+                    cards: vec![card(12, 9, 7, 11, 10, 8)],
+                    ..MulliganGroupStat::default()
+                },
+                MulliganGroupStat {
+                    deck_key: "fpA".to_string(),
+                    opp_class: Some("HUNTER".to_string()),
+                    games: 3,
+                    wins: 1,
+                    decided: 3,
+                    cards: vec![card(3, 3, 1, 3, 0, 0)],
+                    ..MulliganGroupStat::default()
+                },
+            ],
+        };
+        attach_mulligan_rates(&mut summary);
+        let all = &summary.groups[0];
+        assert_eq!((all.win_rate, all.advice_rate), (Some(62), Some(75)));
+        let fireball = &all.cards[0];
+        assert_eq!(
+            (
+                fireball.keep_rate,
+                fireball.kept_wr,
+                fireball.replaced_wr,
+                fireball.advice_rate
+            ),
+            (Some(75), Some(64), Some(33), Some(80))
+        );
+        let hunter = &summary.groups[1];
+        assert_eq!((hunter.win_rate, hunter.advice_rate), (Some(33), None));
+        assert_eq!(hunter.cards[0].advice_rate, None, "没有建议写「—」");
+        assert_eq!(hunter.cards[0].keep_rate, Some(100));
+
+        let mut empty = MulliganSummary {
+            groups: vec![MulliganGroupStat {
+                cards: vec![card(0, 0, 0, 0, 0, 0)],
+                ..MulliganGroupStat::default()
+            }],
+            ..MulliganSummary::default()
+        };
+        attach_mulligan_rates(&mut empty);
+        assert_eq!(empty.groups[0].win_rate, None, "没有分出胜负：写「—」");
+        assert_eq!(empty.groups[0].cards[0].keep_rate, None);
     }
 }

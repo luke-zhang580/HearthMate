@@ -3,7 +3,8 @@
 //!
 //! 读 `MatchesCtx.summary.mulligan`（宿主全量口径，与其余汇总同一遍筛选）：按「卡组 × 对阵职业」选一组，逐张列
 //! 起手次数、留牌率、留下 / 换掉时胜率、与云端建议一致；`reliable = false` 的行灰显并写「样本不足」。摘要没有
-//! `mulligan`（范围里没有带调度记录的对局）或摘要缺席时整卡隐藏。
+//! `mulligan`（范围里没有带调度记录的对局）或摘要缺席时整卡隐藏。百分比读宿主的 `winRate` / `adviceRate` /
+//! `keepRate` / `keptWr` / `replacedWr`（r10 补缺，TS `pctOrNull`），前端只拼 `n%` 与 `a/b` 比值说明。
 //!
 //! 组的选择是本页的临时状态（不进筛选键、不重新拉取），与 TS 的模块级变量同寿命（`thread_local`）；组不在新数据里
 //! 时回到第一组。单局「留牌对比」（展开行，读 `MatchPageRow.mulliganView`）归 a 包的明细行。
@@ -16,7 +17,7 @@ use leptos::prelude::*;
 use super::MatchesCtx;
 use crate::app::use_app;
 use crate::i18n::Tr;
-use crate::pages::{js_round, t_enum};
+use crate::pages::t_enum;
 
 thread_local! {
     /// 当前选中的组（`deckKey|oppClass`，全部对手记 `*`），切走再切回本页照旧。
@@ -49,13 +50,9 @@ fn opp_label(tr: Tr, g: &MulliganGroupStat) -> String {
     }
 }
 
-/// `pctText(num, den)`（`pctOrNull`）：`den > 0` 时 `round(num / den × 100)%`，否则「—」。
-fn pct_text(num: i64, den: i64) -> String {
-    if den > 0 {
-        format!("{}%", js_round(num as f64 / den as f64 * 100.0))
-    } else {
-        "—".to_owned()
-    }
+/// `pctText`：宿主给了百分比（分母 > 0）写 `n%`，否则「—」。
+fn pct_text(rate: Option<i64>) -> String {
+    rate.map_or_else(|| "—".to_owned(), |rate| format!("{rate}%"))
 }
 
 /// 选中的组：选中键不在数据里时取第一组（同 TS `find(...) ?? groups[0]`）。
@@ -95,14 +92,14 @@ fn group_options(tr: Tr, m: &MulliganSummary) -> Vec<GroupOption> {
 
 /// 组摘要行（`renderGroupLine`）：「n 局 · 胜率 x% · 与云端建议一致 y%（a/b 次决策）」。
 fn group_line(tr: Tr, g: &MulliganGroupStat) -> String {
-    let (games, rate) = (g.games.to_string(), pct_text(g.wins, g.decided));
+    let (games, rate) = (g.games.to_string(), pct_text(g.win_rate));
     let first = tr.fmt(
         "matches.mulligan.groupLine",
         &[("games", games.as_str()), ("rate", rate.as_str())],
     );
     let advice = if g.advice_n > 0 {
         let (rate, agree, n) = (
-            pct_text(g.advice_agree, g.advice_n),
+            pct_text(g.advice_rate),
             g.advice_agree.to_string(),
             g.advice_n.to_string(),
         );
@@ -133,10 +130,7 @@ struct CardRowModel {
 fn card_row(c: &MulliganCardStat) -> CardRowModel {
     let ratio = |a: i64, b: i64| Some(format!("{a}/{b}"));
     let advice = if c.advice_n > 0 {
-        (
-            pct_text(c.advice_agree, c.advice_n),
-            ratio(c.advice_agree, c.advice_n),
-        )
+        (pct_text(c.advice_rate), ratio(c.advice_agree, c.advice_n))
     } else {
         ("—".to_owned(), None)
     };
@@ -151,13 +145,10 @@ fn card_row(c: &MulliganCardStat) -> CardRowModel {
         reliable: c.reliable,
         nums: [
             (c.offered.to_string(), None),
-            (pct_text(c.kept, c.offered), ratio(c.kept, c.offered)),
+            (pct_text(c.keep_rate), ratio(c.kept, c.offered)),
+            (pct_text(c.kept_wr), ratio(c.kept_wins, c.kept_decided)),
             (
-                pct_text(c.kept_wins, c.kept_decided),
-                ratio(c.kept_wins, c.kept_decided),
-            ),
-            (
-                pct_text(c.replaced_wins, c.replaced_decided),
+                pct_text(c.replaced_wr),
                 ratio(c.replaced_wins, c.replaced_decided),
             ),
             advice,
@@ -413,15 +404,23 @@ mod tests {
             ),
             ("matches.mulligan.noAdvice", "没有可对比的云端建议"),
         ]);
+        // 百分比按宿主会给的值写死（口径用例在 hm-data `mulligan_rates_match_ts_stats_card`）
         let mut g = group("k", None, 8);
         g.wins = 5;
         g.decided = 8;
+        g.win_rate = Some(63);
         assert_eq!(group_line(tr, &g), "8 局 · 胜率 63% · 没有可对比的云端建议");
         g.advice_n = 3;
         g.advice_agree = 2;
+        g.advice_rate = Some(67);
         assert_eq!(
             group_line(tr, &g),
             "8 局 · 胜率 63% · 与云端建议一致 67%（2/3 次决策）"
+        );
+        g.win_rate = None;
+        assert!(
+            group_line(tr, &g).starts_with("8 局 · 胜率 —"),
+            "宿主没给胜率（没有分出胜负）：写「—」"
         );
         let row = card_row(&MulliganCardStat {
             card_id: "CS2_029".to_owned(),
@@ -435,6 +434,10 @@ mod tests {
             advice_n: 0,
             advice_agree: 0,
             reliable: false,
+            keep_rate: Some(75),
+            kept_wr: Some(67),
+            replaced_wr: None,
+            advice_rate: None,
         });
         assert_eq!(row.name, "CS2_029", "无名回退 cardId");
         assert_eq!(

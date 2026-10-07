@@ -512,6 +512,10 @@ pub fn attach_summary_views(
     // r10 补缺（`super::panels`）：四宫格行、战棋统计卡
     summary.bar_rows = Some(super::panels::match_bar_rows(summary));
     summary.bg_stats = Some(super::panels::match_bg_stats(summary));
+    // 留牌统计的百分比（计数随摘要本体，百分比只在回包上补）
+    if let Some(mulligan) = summary.mulligan.as_mut() {
+        super::panels::attach_mulligan_rates(mulligan);
+    }
 }
 
 #[cfg(test)]

@@ -4021,6 +4021,19 @@ contract! {
         pub advice_agree: i64,
         /// `kept_decided` 达到样本下限（`MulliganSummary.minSample`）；否则界面灰显「样本不足」
         pub reliable: bool,
+        /// 留牌率 `kept / offered`，0–100 整数（r10 补缺，TS `mulligan.ts` 的 `pctOrNull`；`get-match-summary`
+        /// 回包附上，下同）；分母为 0 时缺省（写「—」）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub keep_rate: Option<i64>,
+        /// 留下时胜率 `keptWins / keptDecided`；分母为 0 时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub kept_wr: Option<i64>,
+        /// 换掉时胜率 `replacedWins / replacedDecided`；分母为 0 时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub replaced_wr: Option<i64>,
+        /// 与建议一致率 `adviceAgree / adviceN`；没有建议（`adviceN = 0`）时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub advice_rate: Option<i64>,
     }
 }
 
@@ -4050,6 +4063,13 @@ contract! {
         pub reliable: bool,
         /// 按起手张次降序
         pub cards: Vec<MulliganCardStat>,
+        /// 胜率 `wins / decided`，0–100 整数（r10 补缺，TS `renderGroupLine`；`get-match-summary` 回包附上）；
+        /// 没有分出胜负的局时缺省（写「—」）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub win_rate: Option<i64>,
+        /// 全组与建议一致率 `adviceAgree / adviceN`；没有建议时缺省（写「没有可对比的云端建议」）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub advice_rate: Option<i64>,
     }
 }
 
