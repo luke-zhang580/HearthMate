@@ -1844,6 +1844,11 @@ contract! {
         /// 卡组名为空时按它回退到 `gt.<gameType>`）。帧装配时由 `hm-app` 叠上，只写 `Some(true)`，否则缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub is_arena: Option<bool>,
+        /// 主播遮罩主贴片（默认档，WASM 批 4 O-07g）的收起时刻（epoch ms，宿主墙钟）：主播模式开着且对局中才给。
+        /// 起点取本局开始与对局中途打开主播模式两者较晚的那个，加 20 秒；渲染层 now 小于它即在窗口内，
+        /// 到点自己挂定时器收起（常驻档与预览不看它）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub streamer_mask_until: Option<i64>,
     }
 }
 

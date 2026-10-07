@@ -69,3 +69,7 @@ pub mod settings_ui;
 
 /// 皮肤引擎（M-08，WASM 批 3）：纯函数、无 IO、可编到 wasm32；`hm-ui` 直接调，宿主经 `hm_core::skin` 调同一份。
 pub mod skin;
+
+/// 悬浮层贴屏部件的内容契约（WASM 批 4 O-04 / O-07d）：留牌舞台逐格评分与对手手牌标记胶囊
+/// （`OverlayVM.mulligan` / `.handMarkers`）；宿主经 `hm_core::overlay_stage` 产出并重导出。
+pub mod overlay_stage;
