@@ -1149,7 +1149,7 @@ fn color_view(
             env.frame.track();
             env.app.state.with_untracked(|s| {
                 s.as_deref()
-                    .map(|s| bg_echo(&s.settings, dom::prefers_light()))
+                    .map(|s| bg_echo(&s.settings, crate::skin::prefers_light()))
                     .unwrap_or_default()
             })
         })

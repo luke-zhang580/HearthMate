@@ -599,7 +599,7 @@ fn base_patch(env: SettingsCtx, value: &str) -> Option<Map<String, Value>> {
     };
     let mut patch = one("skinBase", Value::String(value.to_owned()));
     if let Some(color) = skin_settings(env)
-        .and_then(|s| base_switch_patch(&s, next, dom::prefers_light()).skin_bg_color)
+        .and_then(|s| base_switch_patch(&s, next, crate::skin::prefers_light_now()).skin_bg_color)
     {
         patch.insert("skinBgColor".to_owned(), Value::String(color));
     }
@@ -630,7 +630,7 @@ fn reset_color(env: SettingsCtx, btn: &web_sys::Element) {
         skin_settings(env).map(|s| {
             preset_bg_color(
                 &s.skin_preset,
-                resolve_skin_base(s.skin_base, dom::prefers_light()),
+                resolve_skin_base(s.skin_base, crate::skin::prefers_light_now()),
             )
         })
     } else {

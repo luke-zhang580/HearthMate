@@ -1,9 +1,9 @@
 //! 设置页对 DOM 的命令式小段（与 TS 同算法）：搜索过滤（TS `applySettingsFilter` / `settingUnits`）、深链露出（TS
 //! `revealSettingAnchor`）、左侧导航随滚动高亮（TS `bindSettingsNav` 的 IntersectionObserver 观察带）、按钮 loading、剪贴板、
-//! 系统深浅色、底图缩略图地址。
+//! 底图缩略图地址（改写交 `crate::skin::host_bg_image_css`）。
 //!
 //! 过滤单元里有计数器 / 皮肤两包渲染的节点，只能按选择器扫；`querySelectorAll` / `scrollIntoView(options)` /
-//! `navigator.clipboard` / `matchMedia` 这些 web-sys 没开特性的 API 一律经 `js_sys::Reflect` 调，不改 Cargo.toml。
+//! `navigator.clipboard` 这些 web-sys 没开特性的 API 一律经 `js_sys::Reflect` 调，不改 Cargo.toml。
 
 use std::cell::{Cell, RefCell};
 
@@ -410,23 +410,8 @@ pub(super) async fn write_clipboard(text: &str) -> bool {
     bridge::promise_future(&promise).await.is_ok()
 }
 
-/// 系统是否偏好浅色（`matchMedia('(prefers-color-scheme: light)')`；取不到按深色）。
-pub(super) fn prefers_light() -> bool {
-    web_sys::window()
-        .and_then(|w| {
-            js_call(
-                w.as_ref(),
-                "matchMedia",
-                &[&JsValue::from_str("(prefers-color-scheme: light)")],
-            )
-        })
-        .and_then(|mql| Reflect::get(&mql, &JsValue::from_str("matches")).ok())
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-}
-
-/// 底图缩略图的 `background-image`（TS `skinImageCss` → `hostBgImageCss`）：内置纹理 `asset:<名>` 换成页面同源的
-/// `assets/skins/<名>`；用户选图 `file://…` 经 `convertFileSrc` 换成资产协议地址（webview 不许 `file://`）；空串不画。
+/// 底图缩略图的 `background-image`（TS `syncAppearanceUi`：去掉 `"` `\\` 换行后 `skinImageCss(src)`）：地址改写（`asset:` →
+/// 页面同源、`file://` → `convertFileSrc`）与皮肤注入同一份 `crate::skin::host_bg_image_css`；空串不画。
 pub(super) fn thumb_css(src: &str) -> String {
     let src: String = src
         .chars()
@@ -435,46 +420,7 @@ pub(super) fn thumb_css(src: &str) -> String {
     if src.is_empty() {
         return String::new();
     }
-    let url = if let Some(name) = asset_name(&src) {
-        let base = document()
-            .and_then(|d| d.base_uri().ok().flatten())
-            .unwrap_or_default();
-        let dir = base.rfind('/').map_or("", |i| &base[..=i]);
-        format!("{dir}assets/skins/{name}")
-    } else if let Some(path) = src.strip_prefix("file://") {
-        convert_file_src(path).unwrap_or_else(|| src.clone())
-    } else {
-        src.clone()
-    };
-    format!("url(\"{url}\")")
-}
-
-/// `asset:<名>`（名字只许 `[A-Za-z0-9._-]{1,64}`）。
-fn asset_name(src: &str) -> Option<&str> {
-    let name = src.strip_prefix("asset:")?;
-    let ok = (1..=64).contains(&name.len())
-        && name
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'));
-    ok.then_some(name)
-}
-
-/// `file:///C:/x` → `C:/x`（百分号解码）→ `window.__TAURI__.core.convertFileSrc(path)`；无宿主为 `None`。
-fn convert_file_src(path: &str) -> Option<String> {
-    let b = path.as_bytes();
-    let path = if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
-        &path[1..]
-    } else {
-        path
-    };
-    let decoded = js_sys::decode_uri_component(path)
-        .map(String::from)
-        .unwrap_or_else(|_| path.to_owned());
-    let core = Reflect::get(&web_sys::window()?, &JsValue::from_str("__TAURI__"))
-        .ok()
-        .and_then(|t| Reflect::get(&t, &JsValue::from_str("core")).ok())
-        .filter(|c| !c.is_undefined())?;
-    js_call(&core, "convertFileSrc", &[&JsValue::from_str(&decoded)])?.as_string()
+    crate::skin::host_bg_image_css(&format!("url(\"{src}\")"))
 }
 
 /// 切模式重排会重建模式开关：原先聚焦在它上面，重排落定后送回去（TS `applyUiModeLayout` 的焦点还原）。
@@ -512,19 +458,5 @@ pub(super) fn click_id(id: &str) {
         .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok());
     if let Some(btn) = btn {
         btn.click();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::asset_name;
-
-    #[test]
-    fn asset_names_are_whitelisted() {
-        assert_eq!(asset_name("asset:paper.jpg"), Some("paper.jpg"));
-        assert_eq!(asset_name("asset:"), None);
-        assert_eq!(asset_name("asset:../x"), None, "斜杠不收");
-        assert_eq!(asset_name("file:///C:/a.png"), None);
-        assert_eq!(asset_name(&format!("asset:{}", "a".repeat(65))), None);
     }
 }
