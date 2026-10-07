@@ -10,7 +10,8 @@
 //! 2. **`set-setting` 写入闸**（[`screen_skin_patch`]）：补丁里的 `skinAdvancedJson` 过一遍
 //!    `advanced_json_accepted`，不过就从补丁里摘掉（TS 设置页本就「只在 validateSkin.ok 时落盘」，
 //!    宿主此前只验「是 JSON 对象」）。
-//! 3. **`skin-import` 读入闸**（[`skin_import_accepted`]）：同一份校验，不过回 `baddata`。
+//! 3. **`skin-import` 读入闸**（[`skin_import_issues`]）：同一份校验。R10-X1：不收**不再**回 `baddata`——原文照回、
+//!    原因随 `SkinImportReply.issues`（渲染层照修前填进编辑框、逐条列原因、不落盘）；`baddata` 只留给形状不对。
 //!
 //! # 帧载荷
 //!
@@ -26,7 +27,10 @@
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::{Arc, Mutex};
 
-use hm_core::skin::{advanced_json_accepted, skin_frame_vm, SkinSettings};
+use hm_core::skin::{
+    advanced_json_accepted, advanced_json_issues, skin_frame_vm, SkinIssue, SkinIssueVM,
+    SkinSettings,
+};
 use hm_core::types::AppSettings;
 use serde_json::{Map, Value};
 
@@ -191,10 +195,14 @@ pub fn screen_skin_patch(patch: &mut Map<String, Value>) -> bool {
     rejected
 }
 
-/// `skin-import` 读入闸：文件内容（已过扩展名 / 体积 / JSON 对象三道形状闸）再过同一份皮肤校验。
+/// `skin-import` 读入闸：文件内容（已过扩展名 / 体积 / JSON 对象三道形状闸）再过同一份皮肤校验，回不收的原因
+/// （空表 = 收下；口径见 `hm_core::skin::advanced_json_issues`：两档基底任一 ok 即收，不收时回深色基底那一档的 errors）。
 #[must_use]
-pub fn skin_import_accepted(text: &str) -> bool {
-    advanced_json_accepted(text)
+pub fn skin_import_issues(text: &str) -> Vec<SkinIssueVM> {
+    advanced_json_issues(text)
+        .iter()
+        .map(SkinIssue::to_vm)
+        .collect()
 }
 
 #[cfg(test)]
@@ -308,13 +316,42 @@ mod tests {
         assert_eq!(other.len(), 1);
     }
 
+    /// 读入闸与写入闸同口径（R10-X1：回原因而不是布尔）：收下回空表；不收回码 + 变量，线上形状 = TS `SkinIssue`。
     #[test]
     fn import_gate_uses_the_same_validation() {
-        assert!(skin_import_accepted(r#"{"schemaVersion":1,"name":"夜"}"#));
-        assert!(!skin_import_accepted(
-            r#"{"surface":{"baseColor":"url(x)"}}"#
-        ));
-        assert!(!skin_import_accepted("[1, 2]"));
-        assert!(!skin_import_accepted("{ not json"));
+        assert!(skin_import_issues(r#"{"schemaVersion":1,"name":"夜"}"#).is_empty());
+        assert_eq!(
+            serde_json::to_value(skin_import_issues(r#"{"surface":{"baseColor":"url(x)"}}"#))
+                .expect("序列化"),
+            json!([{ "code": "badColor", "params": { "path": "surface.baseColor" } }])
+        );
+        // 无变量的码不带 params（同 TS `issue(code)`）
+        assert_eq!(
+            serde_json::to_value(skin_import_issues(
+                r#"{"overlay":{"maskBg":"rgba(0,0,0,.5)"}}"#
+            ))
+            .expect("序列化"),
+            json!([{ "code": "maskOpaque" }])
+        );
+        // 形状闸在 shell.rs 前面挡；这里只核「解析失败 / 非对象」也是一条原因、不会被当成收下
+        assert!(!skin_import_issues("[1, 2]").is_empty());
+        assert!(!skin_import_issues("{ not json").is_empty());
+        // 成对颜色只有一侧合法：任一档基底 ok 即收下（与 set-setting 闸同口径）
+        assert!(skin_import_issues(
+            r##"{"surface":{"baseColor":{"light":"#fff","dark":"url(x)"}}}"##
+        )
+        .is_empty());
+        // 与布尔闸逐条一致
+        for text in [
+            "{}",
+            r#"{"schemaVersion":2}"#,
+            r#"{"surface":{"image":{"src":"https://evil/x.png"}}}"#,
+        ] {
+            assert_eq!(
+                skin_import_issues(text).is_empty(),
+                advanced_json_accepted(text),
+                "{text}"
+            );
+        }
     }
 }

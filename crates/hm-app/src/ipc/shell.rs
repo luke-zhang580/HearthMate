@@ -702,12 +702,15 @@ fn skin_read_import(path: &std::path::Path) -> IpcReply<SkinImportReply> {
         return IpcReply::failed("baddata");
     }
     // 语义校验（schemaVersion / 颜色白名单 / 图片来源 / 主播遮罩不透明）：WASM 批 3（M-08）起宿主与渲染层
-    // 用同一份皮肤引擎（`hm_core::skin`，[`crate::skin_vm::skin_import_accepted`]）；不过就是文件本身不对。
-    // 渲染层拿到 json 之后仍立刻 `validateAdvanced(true)`（逐条回退原因由它给）
-    if !crate::skin_vm::skin_import_accepted(&text) {
-        return IpcReply::failed("baddata");
+    // 用同一份皮肤引擎（`hm_core::skin`，[`crate::skin_vm::skin_import_issues`]）。R10-X1：语义不合格**不是**
+    // `baddata`——原文照回、原因随 `issues`，渲染层照修前（6fd4357b）把原文填进编辑框、逐条列 `skin.issue.*`、
+    // 不落盘（它本来就只在本地 `validateSkin.ok` 时落盘，这道闸在 TS 出货期没有防御收益，只用来给出原因）
+    let issues = crate::skin_vm::skin_import_issues(&text);
+    if issues.is_empty() {
+        IpcReply::Data(SkinImportReply::of(text))
+    } else {
+        IpcReply::Data(SkinImportReply::rejected(text, issues))
     }
-    IpcReply::Data(SkinImportReply::of(text))
 }
 
 /// 预设索引 → `skin-preset-list` 的成功回包。原写法先序列化索引再追加 `ok`，字段序因此是
@@ -1360,17 +1363,40 @@ mod tests {
         let huge = format!("{{\"pad\": \"{}\"}}", "x".repeat(70 * 1024));
         std::fs::write(&big, huge).expect("写样本");
         same_wire(&super::skin_read_import(&big), &reply::bad_data());
-        // WASM 批 3：形状对、语义不对（颜色白名单 / schemaVersion）同样是 `baddata`——宿主与渲染层同一份皮肤校验
+        // R10-X1：形状对、语义不对（颜色白名单 / schemaVersion）**不是** `baddata`——原文照回（渲染层照修前填进编辑框），
+        // 宿主皮肤闸的原因随 `issues`（码 + 变量，与 TS validateSkin 的 errors 同口径）
         let evil = dir.path().join("evil.hmskin.json");
-        std::fs::write(
-            &evil,
-            r#"{"surface":{"baseColor":"url(http://evil/x.png)"}}"#,
-        )
-        .expect("写样本");
-        same_wire(&super::skin_read_import(&evil), &reply::bad_data());
+        let evil_text = r#"{"surface":{"baseColor":"url(http://evil/x.png)"}}"#;
+        std::fs::write(&evil, evil_text).expect("写样本");
+        same_wire(
+            &super::skin_read_import(&evil),
+            &json!({
+                "ok": true,
+                "error": null,
+                "json": evil_text,
+                "issues": [{ "code": "badColor", "params": { "path": "surface.baseColor" } }],
+            }),
+        );
         let future = dir.path().join("future.json");
         std::fs::write(&future, r#"{"schemaVersion":2}"#).expect("写样本");
-        same_wire(&super::skin_read_import(&future), &reply::bad_data());
+        same_wire(
+            &super::skin_read_import(&future),
+            &json!({
+                "ok": true,
+                "error": null,
+                "json": r#"{"schemaVersion":2}"#,
+                // 数参按 f64 写出（`2.0`），JS 读进来就是 2
+                "issues": [{ "code": "schemaVersionTooNew", "params": { "v": 2.0, "max": 1.0 } }],
+            }),
+        );
+        // 成对颜色只有一侧合法：宿主两档基底任一 ok 即收下（渲染层按当前基底校验，放行的一定收）——不带 issues
+        let one_side = dir.path().join("one-side.json");
+        let one_side_text = r##"{"surface":{"baseColor":{"light":"#fafafa","dark":"url(x)"}}}"##;
+        std::fs::write(&one_side, one_side_text).expect("写样本");
+        same_wire(
+            &super::skin_read_import(&one_side),
+            &json!({ "ok": true, "error": null, "json": one_side_text }),
+        );
         let missing = dir.path().join("missing.json");
         same_wire(&super::skin_read_import(&missing), &reply::err("notfound"));
     }

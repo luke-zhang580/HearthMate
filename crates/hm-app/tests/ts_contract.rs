@@ -82,7 +82,9 @@ use hm_core::prev_settings::{
     RestorePrevSettingsReply, RestorePrevSettingsRequest, SettingsSnapshotKind,
 };
 use hm_core::settings_ui::*;
-use hm_core::skin::{SkinFrameVM, SkinHostsVM, SkinTone, SkinVM};
+use hm_core::skin::{
+    SkinFrameVM, SkinHostsVM, SkinIssueCode, SkinIssueParam, SkinIssueVM, SkinTone, SkinVM,
+};
 use hm_core::types::*;
 use ts_rs::TS;
 
@@ -390,6 +392,10 @@ fn modules() -> Vec<Module> {
                 SkinVM,
                 SkinHostsVM,
                 SkinFrameVM,
+                // r10-accept-fix4（R10-X1）：宿主皮肤闸的原因（skin-import / set-setting / restore-prev-settings 回包）
+                SkinIssueCode,
+                SkinIssueParam,
+                SkinIssueVM,
                 UiMode,
                 CounterVis,
                 CounterSideModes,

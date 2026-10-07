@@ -1997,7 +1997,7 @@ function bindAppearanceEvents(): void {
     const btn = byId<HTMLButtonElement>('btn-skin-import');
     const res = await withButtonLoading(btn, () => skinCall(() => ui.api.skinImport()));
     if (!res || !res.ok) {
-      // 宿主给了原因码：`baddata` 是文件本身不对（不是 JSON / 超长 / 结构不对），其余是读文件失败
+      // 宿主给了原因码：`baddata` 是文件形状不对（扩展名 / 超长 / 不是 JSON / 顶层不是对象），其余是读文件失败
       const code = res && !res.ok ? res.error : '';
       if (code !== 'cancel') {
         notifyErr(t(code === 'baddata' ? 'skin.err.importBadData' : 'skin.err.import'), btn);
@@ -2006,6 +2006,17 @@ function bindAppearanceEvents(): void {
     }
     const ta = byId<HTMLTextAreaElement>('set-skin-json');
     if (ta) ta.value = res.json;
+    // R10-X1：宿主皮肤闸不收（`issues` 非空）时原文照样回来——照修前（6fd4357b）填进编辑框、逐条列原因、不落盘、
+    // 不弹「已导入」。原因行仍由本地校验给（与修前逐条相同：按当前简单层的基底校验）；两侧引擎漂移到「本地放行、
+    // 宿主不收」时以宿主为准、列宿主给的原因（落盘了也会被宿主闸摘掉）
+    const hostIssues = res.issues ?? [];
+    if (hostIssues.length) {
+      if (validateAdvanced(false)) {
+        showSkinMsg('err', skinIssueText(hostIssues[0]!));
+        renderSkinNotes([], hostIssues);
+      }
+      return;
+    }
     if (validateAdvanced(true)) toastOk(tOr('toast.imported', 'Imported'));
   });
 

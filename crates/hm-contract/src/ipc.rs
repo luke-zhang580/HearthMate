@@ -1774,9 +1774,12 @@ ipc_contract! {
 }
 
 ipc_contract! {
-    /// `skin-import` 成功：`{ ok: true, error: null, json: <文件原文> }`（宿主只验形状：扩展名、≤ 64 KB、
-    /// 顶层是对象；语义校验在渲染层）。失败（`cancel` / `baddata` / 读文件的错误码 / `forbidden`）走
+    /// `skin-import` 成功：`{ ok: true, error: null, json: <文件原文>, issues? }`。形状不对（扩展名、> 64 KB、不是
+    /// JSON、顶层不是对象）走 [`IpcReply::Failed`] `baddata`；其余失败（`cancel` / 读文件的错误码 / `forbidden`）同样走
     /// [`IpcReply::Failed`]。
+    ///
+    /// 形状对、但宿主皮肤闸（`hm_contract::skin::advanced_json_issues`，WASM 批 3 起与渲染层同一份校验）不收的文件
+    /// **照样回原文**，另带 `issues`（R10-X1：渲染层照修前把原文填进编辑框、逐条列 `skin.issue.*` 原因、不落盘）。
     pub struct SkinImportReply {
         /// 恒 `true`
         #[cfg_attr(feature = "ts-export", ts(type = "true"))]
@@ -1785,17 +1788,32 @@ ipc_contract! {
         #[cfg_attr(feature = "ts-export", ts(type = "null"))]
         pub error: Option<String>,
         pub json: String,
+        /// 宿主皮肤闸不收这份文本的原因（非空）；缺省 = 闸收下
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub issues: Option<Vec<crate::skin::SkinIssueVM>>,
     }
 }
 
 impl SkinImportReply {
-    /// `{ ok: true, error: null, json }`
+    /// `{ ok: true, error: null, json }`（宿主皮肤闸收下）
     #[must_use]
     pub fn of(json: String) -> Self {
         Self {
             ok: true,
             error: None,
             json,
+            issues: None,
+        }
+    }
+
+    /// `{ ok: true, error: null, json, issues }`（形状对、宿主皮肤闸不收：原文照回，原因随 `issues`）
+    #[must_use]
+    pub fn rejected(json: String, issues: Vec<crate::skin::SkinIssueVM>) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            json,
+            issues: Some(issues),
         }
     }
 }
@@ -2024,6 +2042,29 @@ mod w0_typed_b_tests {
         round_trip(
             &IpcReply::Data(SkinImportReply::of("{}".into())),
             r#"{"ok":true,"error":null,"json":"{}"}"#,
+        );
+        // R10-X1：宿主皮肤闸不收的文件照回原文，原因随 `issues`（码 + 变量，无变量的码不带 `params`）
+        let bad = r##"{"surface":{"line":"url(x)"},"overlay":{"maskBg":"#0008"}}"##;
+        let mut path = indexmap::IndexMap::new();
+        path.insert(
+            "path".to_string(),
+            crate::skin::SkinIssueParam::Text("surface.line".into()),
+        );
+        round_trip(
+            &IpcReply::Data(SkinImportReply::rejected(
+                bad.into(),
+                vec![
+                    crate::skin::SkinIssueVM {
+                        code: crate::skin::SkinIssueCode::BadColor,
+                        params: Some(path),
+                    },
+                    crate::skin::SkinIssueVM {
+                        code: crate::skin::SkinIssueCode::MaskOpaque,
+                        params: None,
+                    },
+                ],
+            )),
+            r##"{"ok":true,"error":null,"json":"{\"surface\":{\"line\":\"url(x)\"},\"overlay\":{\"maskBg\":\"#0008\"}}","issues":[{"code":"badColor","params":{"path":"surface.line"}},{"code":"maskOpaque"}]}"##,
         );
         round_trip(
             &IpcReply::<SkinImportReply>::failed("baddata"),

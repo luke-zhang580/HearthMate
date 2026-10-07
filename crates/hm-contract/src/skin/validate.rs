@@ -494,19 +494,38 @@ pub fn validate_skin_value(raw: &Value, fallback: &SkinJson) -> SkinValidation {
     finish(check_value(raw, fallback), fallback)
 }
 
-/// 宿主写入闸：`skinAdvancedJson` 设置写入与 `skin-import` 读入共用的同一份校验。
+/// 宿主写入闸：`skinAdvancedJson` 设置写入与 `skin-import` 读入共用的同一份校验（= [`advanced_json_issues`] 为空）。
 ///
 /// 渲染层按「当前设置的简单层」做 fallback 校验，结论只在一处依赖 fallback：成对颜色按基底取一侧，
 /// 而 `auto` 基底落哪一档只有渲染层知道（系统深浅色）。所以宿主在两档基底下各校一次，**任一档**
 /// `ok` 即接受——渲染层放行的写入宿主一定放行，不会出现「界面说已保存、宿主静默丢弃」。不派生令牌表。
 #[must_use]
 pub fn advanced_json_accepted(text: &str) -> bool {
-    let Ok(raw) = parse_text(text) else {
-        return false;
+    advanced_json_issues(text).is_empty()
+}
+
+/// 宿主写入闸的原因（r10-accept-fix4 / R10-X1：随 `skin-import` / `set-setting` / `restore-prev-settings` 的回包下发）。
+///
+/// 放行（两档基底任一 `ok`，口径见 [`advanced_json_accepted`]）回空表；不放行时回**深色基底（出厂基底）那一档**的
+/// `errors`——与 TS `validateSkin(text, fallback).errors` 同码同参（`fallback` 是深色基底时逐条相同；整份拒绝时是那一条
+/// 原因：体积 / 解析 / 非对象 / schemaVersion）。只收 `errors`：`warnings` 不挡写入，渲染层本地校验时自会列出。
+#[must_use]
+pub fn advanced_json_issues(text: &str) -> Vec<SkinIssue> {
+    let raw = match parse_text(text) {
+        Ok(raw) => raw,
+        Err(issue) => return vec![issue],
     };
-    [SkinTone::Dark, SkinTone::Light].into_iter().any(|base| {
+    let errors_on = |base: SkinTone| {
         let mut fallback = default_skin();
         fallback.base = base;
-        check_value(&raw, &fallback).is_ok_and(|c| c.errors.is_empty())
-    })
+        match check_value(&raw, &fallback) {
+            Ok(c) => c.errors,
+            Err(issue) => vec![issue],
+        }
+    };
+    let dark = errors_on(SkinTone::Dark);
+    if dark.is_empty() || errors_on(SkinTone::Light).is_empty() {
+        return Vec::new();
+    }
+    dark
 }

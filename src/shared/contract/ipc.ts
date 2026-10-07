@@ -3,7 +3,7 @@
 // IPC 返回形状（宿主自己拼的那些；返回裸契约类型的命令直接用上面各模块的类型）
 
 import type { ArenaDeckEntry, ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaStatContext, ArenaStatsMode, MatchMulliganViewVM, MatchRecord, MatchSide, MatchSummaryBucket, WlBarRowVM, WrTone } from './records.js';
-import type { CounterVis, SpecialCounterId, UiMode } from './settings.js';
+import type { CounterVis, SkinIssueVM, SpecialCounterId, UiMode } from './settings.js';
 
 export type IpcResult = { ok: boolean, error: string | null, };
 
@@ -777,7 +777,11 @@ ok: true,
 /**
  * 恒 `null`（恒写出）
  */
-error: null, json: string, };
+error: null, json: string, 
+/**
+ * 宿主皮肤闸不收这份文本的原因（非空）；缺省 = 闸收下
+ */
+issues?: Array<SkinIssueVM>, };
 
 export type UserSkinPreset = { id: string, name: string, createdAt: number, updatedAt: number, };
 
