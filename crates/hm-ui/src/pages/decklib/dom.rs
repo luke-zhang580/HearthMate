@@ -12,8 +12,9 @@ use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
-use super::model::{focus_key_of, sticky_offset_px};
+use super::model::sticky_offset_px;
 use crate::bridge;
+use crate::feedback::{focus_key_of, focus_quietly};
 use crate::pages::{attr_selector, js_num};
 
 /// `#decklib-nav` 的四个锚点：(目标区块 id, 文案键)，与 `index.html` 同序。
@@ -214,29 +215,8 @@ pub(super) fn capture_focus() -> FocusMemo {
     if !list.contains(Some(node)) {
         return FocusMemo::default();
     }
-    let owner = active
-        .closest("[data-focus-return], [data-focus-key]")
-        .ok()
-        .flatten();
-    let key = owner.and_then(|o| {
-        focus_key_of(
-            o.get_attribute("data-focus-return"),
-            o.get_attribute("data-focus-key"),
-        )
-    });
+    let key = focus_key_of(&active);
     FocusMemo { inside: true, key }
-}
-
-/// `el.focus({ preventScroll: true })`（`FocusOptions` 不在已开特性里）；返回焦点是否真的落上去了。
-fn focus_no_scroll(el: &web_sys::Element) -> bool {
-    let opts = js_options(&[("preventScroll", JsValue::TRUE)]);
-    if call1(el.as_ref(), "focus", &opts).is_err() {
-        return false;
-    }
-    let target: &web_sys::Node = el;
-    doc()
-        .and_then(|d| d.active_element())
-        .is_some_and(|a| a.is_same_node(Some(target)))
 }
 
 fn restore_focus(key: Option<&str>) {
@@ -259,7 +239,7 @@ fn restore_focus(key: Option<&str>) {
                 .ok()
                 .flatten()
         })
-        .is_some_and(|el| focus_no_scroll(&el));
+        .is_some_and(|el| focus_quietly(&el));
     if by_key {
         return;
     }
@@ -268,7 +248,7 @@ fn restore_focus(key: Option<&str>) {
         .query_selector("[data-focus-key^=\"decklib:use:\"]")
         .ok()
         .flatten()
-        .is_some_and(|el| focus_no_scroll(&el));
+        .is_some_and(|el| focus_quietly(&el));
     if first_use {
         return;
     }
@@ -279,7 +259,7 @@ fn restore_focus(key: Option<&str>) {
         if !h1.has_attribute("tabindex") {
             let _ = h1.set_attribute("tabindex", "-1");
         }
-        let _ = focus_no_scroll(&h1);
+        let _ = focus_quietly(&h1);
     }
 }
 
@@ -305,7 +285,7 @@ pub(super) fn close_menu(ev: &web_sys::MouseEvent) {
     };
     let _ = details.remove_attribute("open");
     if let Some(summary) = details.query_selector("summary").ok().flatten() {
-        let _ = focus_no_scroll(&summary);
+        let _ = focus_quietly(&summary);
     }
 }
 

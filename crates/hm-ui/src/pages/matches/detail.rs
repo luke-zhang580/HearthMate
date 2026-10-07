@@ -18,7 +18,7 @@ use serde::Serialize;
 use wasm_bindgen::JsCast;
 
 use super::fetch::reply;
-use super::store::{sto, KeyArgs, Row, TABLE_COLS};
+use super::store::{self, sto, KeyArgs, Row, TABLE_COLS};
 use super::{board_replay, replay, Env};
 use crate::app::is_arena_game_type;
 use crate::bridge;
@@ -321,6 +321,20 @@ fn hint_view(tr: Tr, hint: Hint) -> AnyView {
     }
 }
 
+/// 正在编辑笔记的那一行的记录键：焦点在某行明细的 `textarea.match-note` 里（TS `matchNoteEditing`）。首页刷新据此
+/// 跳过那一行的重建（NEW-hmui-b2-06）。
+pub(super) fn editing_note_key() -> Option<String> {
+    let active = web_sys::window()?.document()?.active_element()?;
+    if active.tag_name() != "TEXTAREA" || !active.class_list().contains("match-note") {
+        return None;
+    }
+    active
+        .closest("tr[data-match-key]")
+        .ok()
+        .flatten()?
+        .get_attribute("data-match-key")
+}
+
 /// 失焦保存一条笔记：乐观写进本会话的笔记表（行上的笔记标记随之更新），失败回滚并提示；连续两次失焦时
 /// 旧的结果不许覆盖新的提示（提示序号，1.6 s 自动收起也按序号判）。
 fn save_note(key: String, value: String, hint: RwSignal<Hint>, seq: Rc<Cell<u64>>) {
@@ -360,6 +374,8 @@ fn save_note(key: String, value: String, hint: RwSignal<Hint>, seq: Rc<Cell<u64>
             }
             return;
         }
+        // 编辑期间被跳过的重建在此兜底补上（TS 保存成功后 `renderMatches()`；失败不换，保留「保存失败」提示）
+        store::apply_deferred_row();
         if seq.get() != mine {
             return;
         }

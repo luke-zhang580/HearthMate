@@ -17,7 +17,7 @@
 //! `pages::status_page::sidebar_status` 渲染（读 `StatusVM.health` / `.onboarding`），版本号与更新横幅「查看」打开
 //! `pages::status_page::open_about`。
 //!
-//! 批 1 暂缺（在报告里登记）：剪贴板导入后写卡组页 `#import-msg`（卡组页归 w1-pages，这里只给 toast）。
+//! 剪贴板横幅导入同时写卡组页 `#import-msg`（`pages::deck::show_import_msg`，页外底账，回到卡组页照样看得到）。
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -32,7 +32,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::{
-    app_version_label, clipboard_preview, delegates, has_arena_context, nav_tab_visible,
+    app_version_label, clipboard_preview, delegates, has_arena_context, nav_tab_shown,
     update_banner_version, AppCtx, Tab,
 };
 use crate::bridge;
@@ -46,11 +46,11 @@ use crate::pages::matches::MatchesPage;
 use crate::skin;
 use crate::state::{self, StateSignal};
 
-/// 导航显隐的输入：模式（整帧里只取这一位，Memo 挡住每帧的无关变化）+ 会话内只升不降的两面旗
-/// （TS `arenaTabSeen` / `decklibNamed`）。
+/// 导航显隐的输入：模式（整帧里只取这一位，Memo 挡住每帧的无关变化；首帧前为 `None`）+ 会话内只升不降的
+/// 两面旗（TS `arenaTabSeen` / `decklibNamed`）。
 #[derive(Clone, Copy)]
 struct NavFlags {
-    expert: Memo<bool>,
+    expert: Memo<Option<bool>>,
     arena_seen: RwSignal<bool>,
     decklib_named: RwSignal<bool>,
 }
@@ -58,21 +58,23 @@ struct NavFlags {
 impl NavFlags {
     fn new(state: StateSignal) -> Self {
         Self {
-            // 缺 state 时按普通（TS：`state ? uiMode !== 'expert' : true`）
             expert: Memo::new(move |_| {
-                state.with(|s| {
-                    s.as_ref()
-                        .is_some_and(|s| s.settings.ui_mode == UiMode::Expert)
-                })
+                state.with(|s| s.as_ref().map(|s| s.settings.ui_mode == UiMode::Expert))
             }),
             arena_seen: RwSignal::new(false),
             decklib_named: RwSignal::new(false),
         }
     }
 
-    /// 某页现在该不该出现在侧栏（订阅模式与两面旗）。
+    /// 专家模式（首帧前按普通，同 TS `state ? uiMode !== 'expert' : true`）。
+    fn expert(self) -> bool {
+        self.expert.get() == Some(true)
+    }
+
+    /// 某页现在该不该出现在侧栏（订阅模式与两面旗）。首帧前六项全露（TS `syncNavVisibility` 在 `!state` 时不动
+    /// DOM，index.html 静态六项全显；NEW-hmui-b1-06）。
     fn visible(self, tab: Tab) -> bool {
-        nav_tab_visible(
+        nav_tab_shown(
             tab,
             self.expert.get(),
             self.arena_seen.get(),
@@ -502,16 +504,19 @@ fn clipboard_banner(
             let res = bridge::cmd::<_, IpcResult>("import-deck", &json!({ "text": code })).await;
             busy.set(false);
             let dict = tr.now();
-            // 三个「导入为当前卡组」入口同一套反馈（IR2-G-08）：成功收横幅 + toast；失败横幅就地改成原因
+            // 三个「导入为当前卡组」入口同一套反馈（IR2-G-08）：toast + 卡组页行内提示 `#import-msg`；成功收横幅，
+            // 失败横幅就地改成原因（TS `#clipboard-import`）
             let failure = match res {
                 Ok(r) if r.ok => {
                     clip.set(None);
+                    crate::pages::deck::show_import_msg(true, dict.text("deck.import.ok"));
                     feedback::toast(ToastKind::Ok, dict.text("decklib.used"));
                     return;
                 }
                 Ok(r) => deck_import_err_text(&dict, r.error.as_deref()),
                 Err(_) => dict.text("deck.import.err"),
             };
+            crate::pages::deck::show_import_msg(false, failure.clone());
             clip.update(|c| {
                 if let Some(c) = c {
                     c.error = Some(failure.clone());
@@ -650,7 +655,8 @@ fn placeholder_page(tab: Tab, tr: Tr) -> impl IntoView {
 /// `sample_lang` = 无宿主时读哪份字典。
 #[component]
 pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
-    let tr = Tr::default();
+    // 首帧前用启动字典：壳上常驻几处写 index.html 的静态英文，其余空着，不闪原始键名（NEW-hmui-b1-06）
+    let tr = Tr::boot();
     let state: StateSignal = RwSignal::new(None);
     let tab = RwSignal::new(Tab::Status);
     let ctx = AppCtx { state, tr, tab };
@@ -662,7 +668,7 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
 
     // 读 state 之前先铺上次生效的 token，避免换肤后重启闪一帧旧色（§11-15）
     skin::prime_from_cache();
-    skin::install(state);
+    skin::install(state, tr);
     delegates::install();
     // 致命兜底的文案随字典（panic 路径不读信号，只读这份抄本）
     Effect::new(move |_| crate::fatal::remember_dict(tr.tracked()));
@@ -688,7 +694,7 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
 
     // 竞技场上下文一经出现就留到本次会话结束（只在普通模式下看，同 TS navTabVisible）
     Effect::new(move |_| {
-        if flags.arena_seen.get_untracked() || flags.expert.get() {
+        if flags.arena_seen.get_untracked() || flags.expert() {
             return;
         }
         if state.with(|s| s.as_ref().is_some_and(|s| has_arena_context(s))) {

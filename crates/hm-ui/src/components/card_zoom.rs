@@ -23,6 +23,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hm_contract::ipc::IpcReply;
 use hm_contract::types::{
     AffectKind, AppState, CardDetailVM, CardLiteVM, DynamicRelatedBranchVM, DynamicRelatedKind,
     DynamicRelatedVM, OracleKind, PoolSource,
@@ -933,9 +934,12 @@ struct CardDetailsArgs {
 
 async fn fetch_details(card_id: String, premium: u8) -> Option<CardDetailVM> {
     let args = CardDetailsArgs { card_id, premium };
-    // 回包是 CardDetailVM 或 null（空 id）；越权 / 非法入参的失败信封反序列化失败，一并按失败处理
-    let reply: Option<Option<CardDetailVM>> = crate::bridge::cmd(DETAILS_CMD, &args).await.ok();
-    reply.flatten()
+    // 回包是 CardDetailVM 或 null（空 id）；越权 / 非法入参回失败信封（按信封收，不算形状不符）。三者与桥拒绝
+    // 一并按失败处理（大图只留卡图）；真正的形状不符由桥按命令名落宿主日志（NEW-hmui-b1-05）
+    match crate::bridge::cmd::<_, IpcReply<Option<CardDetailVM>>>(DETAILS_CMD, &args).await {
+        Ok(IpcReply::Data(det)) => det,
+        Ok(IpcReply::Failed(_)) | Err(_) => None,
+    }
 }
 
 async fn load_details(st: ZoomStore, card_id: String, premium: u8, seq: u64, pin_after: bool) {

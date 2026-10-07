@@ -20,7 +20,22 @@ use std::sync::Arc;
 pub struct I18n {
     lang: String,
     dict: Arc<HashMap<String, String>>,
+    /// 首帧前的启动字典（[`I18n::boot`]）：缺键写空串而不是键名，宿主字典一到即换掉
+    boot: bool,
 }
+
+/// 首帧前壳上常驻可见的几处文案：与 `src/renderer/index.html` 的静态英文逐字相同（TS 首帧前显示的就是它们）。
+/// 其余键在首帧前写空串——不把 `nav.status` / `deck.title` 这类原始键名闪给用户（NEW-hmui-b1-06）。
+const BOOT_TEXT: [(&str, &str); 8] = [
+    ("app.title", "HearthMate"),
+    ("nav.status", "Status"),
+    ("nav.deck", "Deck"),
+    ("nav.decklib", "Library"),
+    ("nav.matches", "Matches"),
+    ("nav.arena", "Arena"),
+    ("nav.settings", "Settings"),
+    ("status.title", "Status"),
+];
 
 /// `{k}` → v 逐个替换（同 TS `fmt()`：按 vars 顺序，替换全部出现处）。
 fn fill(template: String, vars: &[(&str, &str)]) -> String {
@@ -46,15 +61,31 @@ impl I18n {
         Self {
             lang,
             dict: Arc::new(dict),
+            boot: false,
         }
     }
 
-    /// 缺键时回退键名本身（同 TS `t()`）。
+    /// 首帧前的启动字典（主窗壳用）：只有 [`BOOT_TEXT`] 几条英文，缺键写空串。
+    pub fn boot() -> Self {
+        Self {
+            lang: String::new(),
+            dict: Arc::new(
+                BOOT_TEXT
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                    .collect(),
+            ),
+            boot: true,
+        }
+    }
+
+    /// 缺键时回退键名本身（同 TS `t()`）；首帧前的启动字典缺键写空串。
     pub fn text(&self, key: &str) -> String {
-        self.dict
-            .get(key)
-            .cloned()
-            .unwrap_or_else(|| key.to_owned())
+        match self.dict.get(key) {
+            Some(v) => v.clone(),
+            None if self.boot => String::new(),
+            None => key.to_owned(),
+        }
     }
 
     /// 缺键时回退给定文案（同 TS `tOr()`）。
@@ -127,14 +158,22 @@ impl Default for Tr {
 }
 
 impl Tr {
+    /// 主窗壳的取词句柄：首帧前用启动字典（[`I18n::boot`]），宿主字典到了由 [`Tr::set`] / [`Tr::set_dict`] 换掉。
+    pub fn boot() -> Self {
+        Self(RwSignal::new(I18n::boot()))
+    }
+
     /// 换字典（宿主推新字典 / 样例模式读到 locales 文件时）。
     pub fn set(self, i18n: I18n) {
         self.0.set(i18n);
     }
 
-    /// 只换字典、保留语言（`i18n` 事件的载荷只有键值表）。
+    /// 只换字典、保留语言（`i18n` 事件的载荷只有键值表）；启动字典随之作废。
     pub fn set_dict(self, dict: HashMap<String, String>) {
-        self.0.update(|d| d.dict = Arc::new(dict));
+        self.0.update(|d| {
+            d.dict = Arc::new(dict);
+            d.boot = false;
+        });
     }
 
     /// 只换语言（热帧带 `lang`、不带字典；切语言时字典随后由 `i18n` 事件送到）。没变就不通知。
@@ -201,6 +240,25 @@ mod tests {
         assert_eq!(d.text("x.y"), "x.y");
         assert_eq!(d.text_or("x.y", "Fallback"), "Fallback");
         assert_eq!(d.text_or("a.b", "Fallback"), "甲");
+    }
+
+    /// NEW-hmui-b1-06：首帧前的启动字典——壳上常驻几处给 index.html 的静态英文，其余缺键写空串（不闪原始键名）；
+    /// 默认字典（单测 / 悬浮层 PoC）仍回显键名。
+    #[test]
+    fn boot_dict_shows_static_english_and_blanks_other_keys() {
+        let boot = I18n::boot();
+        assert_eq!(boot.text("nav.decklib"), "Library");
+        assert_eq!(boot.text("app.title"), "HearthMate");
+        assert_eq!(boot.text("deck.title"), "", "缺键写空串，不是键名");
+        assert_eq!(boot.format("status.updateAvailable", &[("v", "1.0")]), "");
+        assert_eq!(boot.text_or("fatal.dismiss", "Dismiss"), "Dismiss");
+        assert_eq!(I18n::default().text("deck.title"), "deck.title");
+        let host = I18n::new("zh-CN".to_owned(), HashMap::new());
+        assert_eq!(
+            host.text("deck.title"),
+            "deck.title",
+            "宿主字典照旧回显键名"
+        );
     }
 
     #[test]

@@ -9,9 +9,9 @@
 //! DOM 结构与类名对照 TS 页 1:1（验收靠 D2 截图对拍），样式表原样复用。数据只读 `AppCtx.state` 与经
 //! `bridge::cmd` 拉取的类型化回包；宿主缺的字段集中在各页的「宿主读点」小节，缺口清单见交付报告。
 //!
-//! 本文件放三页共用的小件：JS 数字口径（`String(n)` / `toFixed` / `Math.round`）、胜率色阶、取词辅助、
+//! 本文件放三页共用的小件：JS 数字口径（`String(n)` / `toFixed` / `Math.round`）、宿主色阶类名 → 形状、取词辅助、
 //! 主窗小构件（chip / badge / note / metric / 职业 tile / 法力曲线，对照 `appDeckLib.ts` 的 `mk*`）、
-//! 焦点 / 滚动 / 深链、卡图小图地址。
+//! 焦点 / 滚动 / 深链。卡图地址口径只在 `components`（`card_art_tile_css` / `card_art_tile_urls`）一处。
 
 pub mod analysis_cache;
 pub mod arena;
@@ -118,29 +118,6 @@ pub(crate) fn wire_str<T: Serialize>(value: &T) -> Option<String> {
 /// `wr-low` ▼ bad，同 `appDeckLib.ts` 的 `wrShapeClass`）。这是类名映射，不比阈值。
 pub(crate) fn tone_shape(tone: &str) -> &'static str {
     match tone {
-        "wr-high" => "good",
-        "wr-low" => "bad",
-        _ => "neutral",
-    }
-}
-
-/* ───────────────────────── 胜率色阶（§3.6 / §3.8） ───────────────────────── */
-
-/// 胜率色阶类（同 `shared/arena.ts` 的 `arenaOfferWrTone`）：≥56 高 / ≥45 中 / 其余低。
-/// 只剩「本套对阵」分桶条在用（宿主的 `DeckStats.byOppRows` 合并后改读宿主色阶，见交付报告）。
-pub(crate) fn wr_tone(wr: f64) -> &'static str {
-    if wr >= 56.0 {
-        "wr-high"
-    } else if wr >= 45.0 {
-        "wr-mid"
-    } else {
-        "wr-low"
-    }
-}
-
-/// 胜率形状（同 `appDeckLib.ts` 的 `wrShapeClass`）：形状是主通道、颜色是副通道。
-pub(crate) fn wr_shape(wr: f64) -> &'static str {
-    match wr_tone(wr) {
         "wr-high" => "good",
         "wr-low" => "bad",
         _ => "neutral",
@@ -289,101 +266,6 @@ pub(crate) fn scroll_to_later(selector: String, block: &'static str) {
 pub(crate) fn go_settings(ctx: AppCtx, row_id: &str) {
     let anchor = (!row_id.is_empty()).then(|| row_id.to_owned());
     crate::app::deep_link(ctx, Tab::Settings, anchor);
-}
-
-/* ───────────────────────── 卡图小图 ───────────────────────── */
-
-/// 卡图小图（列表行背景 / `<img>` 回退链），口径照 `shared/cardArt.ts` + `renderer/shared/dom.ts`：
-/// `card-art` 协议地址在前（宿主命中磁盘缓存即本地读），HearthstoneJSON 小图在后。
-///
-/// 与 `components::card_row`（w1-cards）的同名口径是同一份规则的两处落点，合并后收成一处。
-pub(crate) mod art {
-    use std::cell::OnceCell;
-
-    use wasm_bindgen::{JsCast, JsValue};
-
-    const DEFAULT_ORIGIN: &str = "card-art://localhost/";
-    const HS_TILE_BASE: &str = "https://art.hearthstonejson.com/v1/tiles/";
-
-    thread_local! {
-        static ORIGIN: OnceCell<String> = const { OnceCell::new() };
-    }
-
-    /// 协议根 URL：`window.__TAURI__.core.convertFileSrc('', 'card-art')`（Windows 为
-    /// `http://card-art.localhost/`，其余 `card-art://localhost/`）；无宿主时取后者（同 TS `setArtScheme`）。
-    fn origin() -> String {
-        ORIGIN.with(|cell| cell.get_or_init(detect_origin).clone())
-    }
-
-    fn detect_origin() -> String {
-        let converted = web_sys::window()
-            .and_then(|w| js_sys::Reflect::get(&w, &JsValue::from_str("__TAURI__")).ok())
-            .filter(JsValue::is_object)
-            .and_then(|t| js_sys::Reflect::get(&t, &JsValue::from_str("core")).ok())
-            .filter(JsValue::is_object)
-            .and_then(|core| {
-                let func = js_sys::Reflect::get(&core, &JsValue::from_str("convertFileSrc"))
-                    .ok()?
-                    .dyn_into::<js_sys::Function>()
-                    .ok()?;
-                func.call2(
-                    &core,
-                    &JsValue::from_str(""),
-                    &JsValue::from_str("card-art"),
-                )
-                .ok()?
-                .as_string()
-            });
-        converted
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| DEFAULT_ORIGIN.to_owned())
-    }
-
-    /// cardId 白名单（`CARD_ID_RE = /^[A-Za-z0-9_]{1,64}$/`）。
-    pub(crate) fn valid_card_id(id: &str) -> bool {
-        (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    }
-
-    /// JS `encodeURIComponent`（非保留字符 `A-Z a-z 0-9 - _ . ! ~ * ' ( )` 原样，其余按 UTF-8 百分号编码）。
-    pub(crate) fn encode_uri_component(s: &str) -> String {
-        let mut out = String::with_capacity(s.len());
-        for b in s.bytes() {
-            let keep = b.is_ascii_alphanumeric()
-                || matches!(
-                    b,
-                    b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')'
-                );
-            if keep {
-                out.push(char::from(b));
-            } else {
-                out.push_str(&format!("%{b:02X}"));
-            }
-        }
-        out
-    }
-
-    fn hs_tile_url(card_id: &str) -> String {
-        format!("{HS_TILE_BASE}{}.png", encode_uri_component(card_id))
-    }
-
-    /// 小图回退链（`cardArtTileUrls`）：cardId 不过白名单时为空（拼不出合法地址）。
-    pub(crate) fn tile_urls(card_id: &str) -> Vec<String> {
-        let id = card_id.trim();
-        if !valid_card_id(id) {
-            return Vec::new();
-        }
-        vec![format!("{}tile/{id}.png", origin()), hs_tile_url(id)]
-    }
-
-    /// 行背景 CSS 值（`cardArtTileCss`）：合法 id 走协议，不合法退回 CDN 直连（双引号包裹防 `)` 截断）。
-    pub(crate) fn tile_css(card_id: &str) -> String {
-        let id = card_id.trim();
-        if valid_card_id(id) {
-            format!("url(\"{}tile/{id}.png\")", origin())
-        } else {
-            format!("url(\"{}\")", hs_tile_url(card_id))
-        }
-    }
 }
 
 /* ───────────────────────── 主窗小构件（appDeckLib.ts 的 mk*） ───────────────────────── */
@@ -627,14 +509,6 @@ mod tests {
     }
 
     #[test]
-    fn wr_tone_and_shape_share_thresholds() {
-        assert_eq!((wr_tone(56.0), wr_shape(56.0)), ("wr-high", "good"));
-        assert_eq!((wr_tone(55.9), wr_shape(55.9)), ("wr-mid", "neutral"));
-        assert_eq!((wr_tone(45.0), wr_shape(45.0)), ("wr-mid", "neutral"));
-        assert_eq!((wr_tone(44.9), wr_shape(44.9)), ("wr-low", "bad"));
-    }
-
-    #[test]
     fn host_tone_maps_to_shape_and_wire_reads_any_type() {
         assert_eq!(tone_shape("wr-high"), "good");
         assert_eq!(tone_shape("wr-mid"), "neutral");
@@ -674,15 +548,5 @@ mod tests {
             attr_selector("data-run-id", "a\"b"),
             "[data-run-id=\"a\\\"b\"]"
         );
-    }
-
-    #[test]
-    fn art_card_id_whitelist_and_encoding() {
-        assert!(art::valid_card_id("CS2_029"));
-        assert!(!art::valid_card_id(""));
-        assert!(!art::valid_card_id("A B"));
-        assert!(!art::valid_card_id(&"x".repeat(65)));
-        assert_eq!(art::encode_uri_component("A B)"), "A%20B)");
-        assert_eq!(art::encode_uri_component("火"), "%E7%81%AB");
     }
 }

@@ -20,6 +20,8 @@ use leptos::prelude::*;
 
 use crate::i18n::Tr;
 
+// 反应式原生 title 经 tip 委托写（hover 中的锚点只改暂存值，NEW-hmui-b1-15）
+pub(crate) use delegates::set_native_title;
 // 深链入口（切页 + 锚点高亮；页面经它跳设置行 / 状态页按钮，r10-gaps-b）
 pub(crate) use shell::deep_link;
 pub use shell::MainApp;
@@ -177,22 +179,23 @@ pub fn nav_tab_visible(tab: Tab, expert: bool, arena_seen: bool, decklib_named: 
     }
 }
 
-/// 「这个人玩竞技场」的现成信号（TS `hasArenaContext`，只读整帧、不额外发 IPC）。
-///
-/// 与 TS 的差异：TS 最后还看「已加载的战绩缓存里有没有竞技场对局」——战绩页在批 2 迁移，批 1 的
-/// WASM 主窗没有这份缓存，这一条兜底暂缺（前几条里的全量轮次数已覆盖绝大多数情况）。
+/// 侧栏某页露不露（壳用）：首帧前（`expert` 为 `None`）六项全露——TS `syncNavVisibility` 在 `!state` 时不动 DOM、
+/// index.html 静态六项全显（NEW-hmui-b1-06）；有帧后按 [`nav_tab_visible`]。
+pub fn nav_tab_shown(
+    tab: Tab,
+    expert: Option<bool>,
+    arena_seen: bool,
+    decklib_named: bool,
+) -> bool {
+    expert.is_none_or(|expert| nav_tab_visible(tab, expert, arena_seen, decklib_named))
+}
+
+/// 「这个人玩竞技场」的现成信号（TS `hasArenaContext`）：读宿主 `StatusVM.arenaContext`（w1-host `3d880077`：
+/// 全量轮次数 / 本赛季轮次数 / 三选一评分 / SetDraftMode / 侧车候选 / 当前是竞技场局 / 活动集战绩里有竞技场局，
+/// 任一即真）。不在前端重算（C.md §4.3；NEW-hmui-b1-07：此前前端现算且缺「战绩里有竞技场局」这条兜底）。
+/// 帧里没有 `status`（旧宿主 / 样例帧）时按没有上下文；「一经出现本次会话不再隐藏」的粘滞在壳里。
 pub fn has_arena_context(state: &AppState) -> bool {
-    let hs = &state.hs;
-    hs.arena_runs_total.unwrap_or(0) > 0
-        || hs.arena_season.as_ref().is_some_and(|s| s.games > 0)
-        || hs.arena_offer.is_some()
-        || hs.arena_draft_mode.is_some()
-        || hs
-            .mem_reader
-            .as_ref()
-            .and_then(|m| m.arena_choices.as_ref())
-            .is_some_and(|c| !c.is_empty())
-        || is_arena_game_type(state.game.game_type.as_deref())
+    state.status.as_ref().is_some_and(|s| s.arena_context)
 }
 
 /// 竞技场 / 地下竞技场对局类型（TS `isArenaLiveGameType`）。
@@ -287,22 +290,34 @@ mod tests {
     }
 
     #[test]
-    fn arena_context_signals() {
-        let base = AppState::default();
-        assert!(!has_arena_context(&base));
+    fn every_tab_is_shown_before_the_first_frame() {
+        for tab in Tab::NAV {
+            assert!(nav_tab_shown(tab, None, false, false), "首帧前六项全露");
+        }
+        assert!(!nav_tab_shown(Tab::Arena, Some(false), false, false));
+        assert!(nav_tab_shown(Tab::Arena, Some(true), false, false));
+        assert!(nav_tab_shown(Tab::DeckLib, Some(false), false, true));
+    }
+
+    /// NEW-hmui-b1-07：竞技场上下文只读宿主 `status.arenaContext`，前端不再按 hs 字段重算。
+    #[test]
+    fn arena_context_reads_host_status() {
+        use hm_contract::types::StatusVM;
+        assert!(
+            !has_arena_context(&AppState::default()),
+            "没有 status 按没有上下文"
+        );
         let mut s = AppState::default();
         s.hs.arena_runs_total = Some(3);
+        s.status = Some(StatusVM::default());
+        assert!(!has_arena_context(&s), "宿主说没有就没有，不拿 hs 字段重算");
+        s.status = Some(StatusVM {
+            arena_context: true,
+            ..StatusVM::default()
+        });
         assert!(has_arena_context(&s));
-        let mut s = AppState::default();
-        s.hs.arena_draft_mode = Some("DRAFTING".into());
-        assert!(has_arena_context(&s));
-        let mut s = AppState::default();
-        s.game.game_type = Some("GT_UNDERGROUND_ARENA".into());
-        assert!(has_arena_context(&s));
-        let mut s = AppState::default();
-        s.game.game_type = Some("GT_RANKED".into());
-        s.hs.arena_runs_total = Some(0);
-        assert!(!has_arena_context(&s));
+        assert!(is_arena_game_type(Some("GT_UNDERGROUND_ARENA")));
+        assert!(!is_arena_game_type(Some("GT_RANKED")));
     }
 
     #[test]

@@ -23,6 +23,7 @@
 //! `overlay.rs` / `status.rs` 的帧打点页面（批 2 / 4 再替换）。
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -204,7 +205,44 @@ where
     let value = promise_future(&promise)
         .await
         .map_err(|e| BridgeError::Rejected(js_error_text(&e)))?;
-    decode_text(&reply_text(&value))
+    let decoded = decode_text(&reply_text(&value));
+    if let Err(err) = &decoded {
+        report_decode(name, err);
+    }
+    decoded
+}
+
+thread_local! {
+    /// 已经落过宿主日志的「回包形状不符」命令（NEW-hmui-b1-05：按命令名限流，每个命令每次运行只落一条）
+    static DECODE_REPORTED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+/// 这次回包解码失败要不要落宿主日志：同一命令只落第一次（同一份契约漂移不会每次刷屏）；日志通道自己不报
+/// （防循环）。两种命令名写法算同一个命令。
+fn first_decode_failure(seen: &mut HashSet<String>, name: &str) -> bool {
+    let cmd = command_name(name);
+    cmd != "renderer_log" && seen.insert(cmd)
+}
+
+/// 回包形状与声明的类型对不上（严格反序列化，TS 不校验形状、没有这种失败）：控制台每次都打，宿主日志按命令名
+/// 只落第一次（NEW-hmui-b1-05：此前多数调用点把失败吞成「不出数」——尘 / 对阵 / 衍生物不出，诊断包里也没有痕迹）。
+fn report_decode(name: &str, err: &BridgeError) {
+    let message = format!("[hm-ui] {name} 回包解码失败：{err}");
+    leptos::logging::error!("{message}");
+    if DECODE_REPORTED.with_borrow_mut(|seen| first_decode_failure(seen, name)) {
+        send_renderer_log(message);
+    }
+}
+
+/// 经 `renderer-log`（EN-07）落主进程日志；无宿主时什么也不做，日志通道本身失败不再上报（避免循环）。
+fn send_renderer_log(message: String) {
+    if !has_tauri() {
+        return;
+    }
+    leptos::task::spawn_local(async move {
+        let args = serde_json::json!({ "payload": { "level": "error", "message": message } });
+        let _ = cmd::<Value, Value>("renderer_log", &args).await;
+    });
 }
 
 /// JSON 文本 → `T`：先解成 `serde_json::Value`，再 `T::deserialize(&value)`。
@@ -229,17 +267,14 @@ pub fn fire(name: &'static str) {
 
 /// 页面拉取失败但界面只画失败态时用：控制台打一条，再经 `renderer-log`（EN-07）落主进程日志，
 /// 免得「整页加载失败、诊断包里什么都没有」（w-d2：竞技场回包缺必填字段时就是这样）。
-/// 无宿主（D2 / 单测）时只打控制台；日志通道本身失败不再上报，避免循环。
+/// 无宿主（D2 / 单测）时只打控制台；回包解码失败已由 [`cmd`] 按命令名落过（限流），这里不再重复发。
 pub fn report_error(what: &str, err: &BridgeError) {
     let message = format!("[hm-ui] {what} 失败：{err}");
     leptos::logging::error!("{message}");
-    if matches!(err, BridgeError::NoHost) {
+    if matches!(err, BridgeError::NoHost | BridgeError::Decode(_)) {
         return;
     }
-    leptos::task::spawn_local(async move {
-        let args = serde_json::json!({ "payload": { "level": "error", "message": message } });
-        let _ = cmd::<Value, Value>("renderer_log", &args).await;
-    });
+    send_renderer_log(message);
 }
 
 /// 发出命令、不等回包、落定也不回 wasm（致命兜底 `fatal.rs` 用）：invoke 当场同步发出，Promise 的拒绝交给
@@ -758,6 +793,25 @@ mod tests {
         assert!(BridgeError::Decode("missing field".into())
             .to_string()
             .contains("missing field"));
+    }
+
+    /// NEW-hmui-b1-05：回包解码失败按命令名限流——同一命令（两种写法算一个）只落第一次，日志通道自己不报。
+    #[test]
+    fn decode_failures_are_reported_once_per_command() {
+        let mut seen = HashSet::new();
+        assert!(first_decode_failure(&mut seen, "get-card-details"));
+        assert!(
+            !first_decode_failure(&mut seen, "get_card_details"),
+            "同一命令只落一次"
+        );
+        assert!(
+            first_decode_failure(&mut seen, "get-deck-stats"),
+            "别的命令照落"
+        );
+        assert!(
+            !first_decode_failure(&mut seen, "renderer-log"),
+            "日志通道不报，防循环"
+        );
     }
 
     #[test]

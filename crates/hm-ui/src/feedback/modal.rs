@@ -10,13 +10,15 @@
 //! - 点遮罩按坐标判：`showModal()` 下框内 padding 的点击 target 同样是 dialog 本体，落在包围盒外才算
 //!   遮罩（D1-04）；
 //! - 同一时刻只允许一个：已开着就直接回 `false`；
-//! - 关闭后焦点回到触发元素，它已脱离文档时落到当前页标题（UI-10）；
+//! - 关闭后焦点回到触发元素；它已脱离文档 / 聚焦不上时依次退到「同 `data-focus-key` 的新节点」→ 当前页标题（UI-10，
+//!   TS `restoreFocus`；页标题聚焦不滚动，同 TS `focusHeading`）。TS 还有一级调用方给的 `fallbackFocus`，TS 里没有
+//!   调用方传它，这里不设这个字段；
 //! - 没有宿主节点（壳没挂）时退回 `window.confirm`，不让破坏性动作变成静默执行。
 
 use std::cell::{Cell, RefCell};
 
 use leptos::prelude::*;
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{JsCast, JsValue};
 
 use crate::bridge::{self, Sender};
 use crate::i18n::Tr;
@@ -51,6 +53,8 @@ thread_local! {
     static STORE: Cell<Option<Store>> = const { Cell::new(None) };
     static PENDING: RefCell<Option<Sender<bool>>> = const { RefCell::new(None) };
     static RETURN_FOCUS: RefCell<Option<web_sys::HtmlElement>> = const { RefCell::new(None) };
+    /// 触发元素的稳定身份（`data-focus-return` / `data-focus-key`）：关闭时它可能已被整块重建换掉，按键再找一次
+    static RETURN_KEY: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 fn document() -> Option<web_sys::Document> {
@@ -67,25 +71,73 @@ pub fn outside_rect(rect: (f64, f64, f64, f64), x: f64, y: f64) -> bool {
     x < left || x > left + w || y < top || y > top + h
 }
 
-/// 当前页标题聚焦（TS `focusHeading(document.querySelector('.tab.active'))`）。
-pub fn focus_active_heading() {
-    let heading = document()
+/// `dataset.focusReturn || dataset.focusKey || null`（空串算没有；`data-focus-return` 优先：菜单项收起后回到「更多」）。
+fn pick_focus_key(focus_return: Option<String>, focus_key: Option<String>) -> Option<String> {
+    focus_return
+        .filter(|k| !k.is_empty())
+        .or_else(|| focus_key.filter(|k| !k.is_empty()))
+}
+
+/// 元素的稳定焦点身份（TS `shared/dom.ts` 的 `focusKeyOf`：自己或最近祖先的 `data-focus-return` /
+/// `data-focus-key`）。整块重建前记下、重建后按它找回；确认框、卡组库列表、组卡器列表共用这一份。
+pub(crate) fn focus_key_of(el: &web_sys::Element) -> Option<String> {
+    let owner = el
+        .closest("[data-focus-return], [data-focus-key]")
+        .ok()
+        .flatten()?;
+    pick_focus_key(
+        owner.get_attribute("data-focus-return"),
+        owner.get_attribute("data-focus-key"),
+    )
+}
+
+/// `el.focus({ preventScroll: true })`（`FocusOptions` 不在 web-sys 已开特性里，经 Reflect）；返回焦点是否真的落上去。
+/// 确认框、卡组库、组卡器共用这一份。
+pub(crate) fn focus_quietly(el: &web_sys::Element) -> bool {
+    let opts = js_sys::Object::new();
+    let _set = js_sys::Reflect::set(&opts, &JsValue::from_str("preventScroll"), &JsValue::TRUE);
+    let args = js_sys::Array::new();
+    args.push(&opts);
+    let _focused = bridge::call_js_method(el.as_ref(), "focus", &args);
+    let node: &web_sys::Node = el.as_ref();
+    document()
+        .and_then(|d| d.active_element())
+        .is_some_and(|a| a.is_same_node(Some(node)))
+}
+
+/// 按焦点键找重建后的新节点并聚焦（TS `refocusKey`）。
+fn refocus_key(key: &str) -> bool {
+    let escaped = key.replace('\\', "\\\\").replace('"', "\\\"");
+    document()
         .and_then(|d| {
-            d.query_selector(".tab.active h1, .tab.active h2")
+            d.query_selector(&format!("[data-focus-key=\"{escaped}\"]"))
                 .ok()
                 .flatten()
         })
-        .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok());
+        .is_some_and(|el| focus_quietly(&el))
+}
+
+/// 当前页标题聚焦（TS `focusHeading(document.querySelector('.tab.active'))`：补 `tabindex=-1`、不滚动）。
+pub fn focus_active_heading() {
+    let heading = document().and_then(|d| {
+        d.query_selector(".tab.active h1, .tab.active h2")
+            .ok()
+            .flatten()
+    });
     if let Some(h) = heading {
         if !h.has_attribute("tabindex") {
-            h.set_tab_index(-1);
+            let _set = h.set_attribute("tabindex", "-1");
         }
-        let _focused = h.focus();
+        focus_quietly(&h);
     }
 }
 
+/// 焦点回触发元素；它已脱离文档 / 聚焦不上时退到同 `data-focus-key` 的新节点，再退到当前页标题（TS
+/// `restoreFocus`；NEW-hmui-b1-10：此前少了按键找回这一级，卡组库行菜单「删除」这类确认期间会被重建的触发点
+/// 会直接落到页标题）。
 fn restore_focus() {
     let target = RETURN_FOCUS.with_borrow_mut(Option::take);
+    let key = RETURN_KEY.with_borrow_mut(Option::take);
     if let Some(el) = target {
         if el.is_connected() {
             let _focused = el.focus();
@@ -95,6 +147,9 @@ fn restore_focus() {
                 return;
             }
         }
+    }
+    if key.is_some_and(|k| refocus_key(&k)) {
+        return;
     }
     focus_active_heading();
 }
@@ -146,10 +201,11 @@ pub async fn confirm(spec: ConfirmSpec) -> bool {
         cancel_label: dict.text("modal.cancel"),
         danger: spec.danger,
     });
-    let opener = document()
-        .and_then(|d| d.active_element())
-        .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok());
+    let active = document().and_then(|d| d.active_element());
+    let key = active.as_ref().and_then(focus_key_of);
+    let opener = active.and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok());
     RETURN_FOCUS.with_borrow_mut(|slot| *slot = opener);
+    RETURN_KEY.with_borrow_mut(|slot| *slot = key);
     let (tx, rx) = bridge::oneshot();
     PENDING.with_borrow_mut(|slot| *slot = Some(tx));
     if let Err(err) = dialog.show_modal() {
@@ -262,6 +318,24 @@ mod tests {
         assert!(outside_rect(rect, 521.0, 150.0));
         assert!(outside_rect(rect, 310.0, 49.0));
         assert!(outside_rect(rect, 310.0, 251.0));
+    }
+
+    /// TS `focusKeyOf`：`data-focus-return` 优先，其次 `data-focus-key`，空串算没有（原卡组库 model 的同名用例并入这里）。
+    #[test]
+    fn focus_key_prefers_focus_return() {
+        let s = |v: &str| Some(v.to_owned());
+        assert_eq!(
+            pick_focus_key(s("decklib:more:d1"), s("x")),
+            s("decklib:more:d1")
+        );
+        assert_eq!(pick_focus_key(None, s("row:7")), s("row:7"));
+        assert_eq!(
+            pick_focus_key(s(""), s("decklib:use:d1")),
+            s("decklib:use:d1"),
+            "空串算没有"
+        );
+        assert_eq!(pick_focus_key(s(""), s("")), None);
+        assert_eq!(pick_focus_key(None, None), None);
     }
 
     #[test]

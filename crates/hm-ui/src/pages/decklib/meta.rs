@@ -33,7 +33,8 @@ use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
 use crate::pages::{fmt_time, icon, lang_or_default, t_enum};
 
-/// 加载环境卡组（TS `loadMetaDecks`）：开关关着连 IPC 都不发（双保险，宿主那边也会回 `disabled`）。
+/// 加载环境卡组（TS `loadMetaDecks`）：开关关着连 IPC 都不发（双保险，宿主那边也会回 `disabled`）。请求带序号，
+/// 换格式重拉时旧格式的回包晚到直接丢弃（NEW-hmui-b2-08；TS 同病，非回归）。
 async fn load_meta(ctx: AppCtx) {
     let enabled = ctx
         .state
@@ -41,10 +42,7 @@ async fn load_meta(ctx: AppCtx) {
     if !enabled {
         return;
     }
-    let format = with_lib_mut(|m| {
-        m.meta.phase = MetaPhase::Loading;
-        m.meta.format
-    });
+    let (seq, format) = with_lib_mut(|m| (m.meta.begin_load(), m.meta.format));
     bump(Tick::Meta);
     let args = MetaQueryArgs {
         query: MetaQuery {
@@ -60,8 +58,9 @@ async fn load_meta(ctx: AppCtx) {
         Ok(IpcReply::Data(reply)) if reply.ok => MetaPhase::Ready(Arc::new(reply.data)),
         _ => MetaPhase::Failed,
     };
-    with_lib_mut(|m| m.meta.phase = phase);
-    bump(Tick::Meta);
+    if with_lib_mut(|m| m.meta.settle_load(seq, phase)) {
+        bump(Tick::Meta);
+    }
 }
 
 /// 导入一套环境卡组（TS `importMetaDeck`）：名称取原型名、标签「环境卡组」、备注如实写来源（D-11）。
@@ -83,6 +82,9 @@ fn import_meta(tr: Tr, deck: &MetaDeckVM, data: &MetaDecksVM, busy: RwSignal<boo
             // 变更后必须 force 重载（X-06）；与组卡器保存同走一个入口
             request_reload();
         } else {
+            if let Err(err) = &res {
+                bridge::report_error("deck-lib-save", err);
+            }
             toast(ToastKind::Err, tr.get("metaDecks.importFailed"));
         }
         busy.set(false);

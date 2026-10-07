@@ -346,7 +346,10 @@ fn add_deck(tr: Tr, name: RwSignal<String>, code: RwSignal<String>, busy: RwSign
                 reload(tr, true).await;
             }
             Ok(r) => fail(tr.get(add_err_key(r.error.as_deref()))),
-            Err(_) => fail(tr.get("decklib.err")),
+            Err(err) => {
+                bridge::report_error("deck-lib-save", &err);
+                fail(tr.get("decklib.err"));
+            }
         }
         busy.set(false);
     });
@@ -367,7 +370,10 @@ fn save_current(tr: Tr, busy: RwSignal<bool>) {
                 reload(tr, true).await;
             }
             Ok(r) => fail(tr.get(save_current_err_key(r.error.as_deref()))),
-            Err(_) => fail(tr.get("decklib.err")),
+            Err(err) => {
+                bridge::report_error("deck-lib-save-current", &err);
+                fail(tr.get("decklib.err"));
+            }
         }
         busy.set(false);
     });

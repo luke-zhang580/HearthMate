@@ -12,7 +12,7 @@
 //! 页内状态（轮次缓存、折叠 / 展开、显示全部）放 `thread_local`，与 TS 的模块级变量同寿命：切走再切回
 //! 本页照旧（TS 的切页即强制重拉 `maybeRefetchArena(true)` 也照做）。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,7 +27,7 @@ use leptos::task::spawn_local;
 use serde::Serialize;
 
 use super::{
-    active_focus_key, art, attr_selector, badge, chip, curve_chart, fmt_plural_num, fmt_time,
+    active_focus_key, attr_selector, badge, chip, curve_chart, fmt_plural_num, fmt_time,
     go_settings, icon, js_num, js_round, klass_tile, lang_or_default, metric, note, note_classed,
     refocus_later, scroll_to_later, t_enum, t_or, tip_kv_attrs, to_fixed, tone_shape, MetricModel,
     NoArgs, NoteAction, NoteTone,
@@ -35,6 +35,7 @@ use super::{
 use crate::app::{use_app, AppCtx, Tab};
 use crate::bridge;
 use crate::components::card_row::{CardRow, CardRowData};
+use crate::components::{card_art_tile_css, card_art_tile_urls};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
 
@@ -164,6 +165,9 @@ struct ArenaMemory {
 thread_local! {
     static MEMORY: RefCell<ArenaMemory> = RefCell::new(ArenaMemory::default());
     static REFETCH_TIMER: RefCell<Option<TimeoutHandle>> = const { RefCell::new(None) };
+    /// 当前挂载的那一页的信号（NEW-hmui-b1-12）：拉取回包 / 去抖定时器到点时写**此刻**挂着的页面，不写调度时捕获
+    /// 的旧页（切走又在 150 ms 内切回时，旧定时器的结果此前只写进已释放的旧信号）
+    static MOUNTED: Cell<Option<ArenaStore>> = const { Cell::new(None) };
     /// 参考榜「拉取中」计时（IR2-E-39 r8）：同 TS 模块级状态，切页往返不重置
     static REF_RETRY: RefCell<RefRetryClock> = RefCell::new(RefRetryClock::default());
     /// 「拉取中」到点重画的定时器（TS `arenaRefStallTimer`，同时只挂一个）
@@ -198,9 +202,26 @@ impl ArenaStore {
     }
 }
 
+/// 两份页面信号是不是同一页（按信号身份比）。
+fn same_page(a: &ArenaStore, b: &ArenaStore) -> bool {
+    a.runs == b.runs
+}
+
+/// 登记当前挂载页；卸载时只撤自己这一页（新页可能已经挂上）。
+fn mount(st: ArenaStore) {
+    MOUNTED.set(Some(st));
+    on_cleanup(move || release_mount(st));
+}
+
+fn release_mount(st: ArenaStore) {
+    if MOUNTED.get().is_some_and(|m| same_page(&m, &st)) {
+        MOUNTED.set(None);
+    }
+}
+
 /// 拉取竞技场轮次（TS `maybeRefetchArena(true)`）：序号丢弃乱序旧响应；失败保留上次缓存并标失败态。
-/// 底账先写（页面可能已切走），再写信号（已释放的信号写入是空操作）。
-async fn refetch(st: ArenaStore) {
+/// 底账先写（页面可能已切走），再写**当前挂载页**的信号（页面不在时只写底账，下次进页从底账恢复）。
+async fn refetch() {
     let seq = MEMORY.with_borrow_mut(|m| {
         m.fetch_seq += 1;
         m.fetch_seq
@@ -223,7 +244,7 @@ async fn refetch(st: ArenaStore) {
         m.loaded = true;
         Some((Arc::clone(&m.runs), m.load_error))
     });
-    if let Some((runs, error)) = applied {
+    if let (Some((runs, error)), Some(st)) = (applied, MOUNTED.get()) {
         st.runs.set(runs);
         st.load_error.set(error);
         st.loaded.set(true);
@@ -231,7 +252,8 @@ async fn refetch(st: ArenaStore) {
 }
 
 /// 150 ms 去抖后重拉（TS `scheduleArenaRefetch`）：本页不在前台时只标「未加载」，切回时由进页重拉接上。
-fn schedule_refetch(ctx: AppCtx, st: ArenaStore) {
+/// 定时器不捕获页面信号：到点按当前挂载页写（NEW-hmui-b1-12）。
+fn schedule_refetch(ctx: AppCtx) {
     REFETCH_TIMER.with_borrow_mut(|t| {
         if let Some(handle) = t.take() {
             handle.clear();
@@ -241,10 +263,12 @@ fn schedule_refetch(ctx: AppCtx, st: ArenaStore) {
         move || {
             REFETCH_TIMER.with_borrow_mut(|t| *t = None);
             if ctx.tab.with_untracked(|t| matches!(t, Tab::Arena)) {
-                spawn_local(refetch(st));
+                spawn_local(refetch());
             } else {
                 MEMORY.with_borrow_mut(|m| m.loaded = false);
-                st.loaded.set(false);
+                if let Some(st) = MOUNTED.get() {
+                    st.loaded.set(false);
+                }
             }
         },
         Duration::from_millis(150),
@@ -1353,7 +1377,7 @@ fn two_line_row_view(row: TwoLineRow) -> impl IntoView {
     }
     class.push_str(" hm-cardrow two-line");
     let card_id = (!row.card_id.is_empty()).then(|| row.card_id.clone());
-    let background = card_id.as_deref().map(art::tile_css);
+    let background = card_id.as_deref().map(card_art_tile_css);
     let gem = gem_class(row.rarity.as_deref());
     let (kv_json, kv_title) = tip_kv_attrs(&row.kv).unzip();
     let kv_head = kv_json.as_ref().map(|_| row.name.clone());
@@ -1406,7 +1430,7 @@ fn two_line_row_view(row: TwoLineRow) -> impl IntoView {
 
 /// 轮次头行的英雄 tile：安全占位图标常在，卡图按回退链逐档尝试，耗尽即移除（TS `bindImgSrcFallback`）。
 fn hero_tile(card_id: Option<&str>) -> impl IntoView {
-    let urls = Arc::new(card_id.map(art::tile_urls).unwrap_or_default());
+    let urls = Arc::new(card_id.map(card_art_tile_urls).unwrap_or_default());
     let step = RwSignal::new(0_usize);
     let img = move || {
         urls.get(step.get()).cloned().map(|src| {
@@ -1506,7 +1530,7 @@ fn mode_select(env: Env, run: &ArenaRunVM) -> impl IntoView {
                     // IR-E-14：此前静默回退，用户不知道为什么
                     toast(ToastKind::Err, tr.t("arena.mode.notFound")());
                 }
-                Ok("ok") => schedule_refetch(env.ctx, env.st),
+                Ok("ok") => schedule_refetch(env.ctx),
                 Ok(_) => {}
                 Err(_) => {
                     select.set_value(previous);
@@ -1570,23 +1594,21 @@ fn go_settings_action(env: Env, row: &'static str) -> Option<NoteAction> {
 
 /// 「重试」动作：强制重拉轮次。
 fn retry_action(env: Env) -> Option<NoteAction> {
-    let st = env.st;
     Some((
         env.tr.t("act.retry")(),
-        Box::new(move || spawn_local(refetch(st))) as Box<dyn Fn()>,
+        Box::new(move || spawn_local(refetch())) as Box<dyn Fn()>,
     ))
 }
 
 /// 「拉取中」超时后补的「重试」（IR2-E-39 r8）：先清起点再强制重拉——回包重画时从头计时，
 /// 不会刚点完又挂着「重试」（TS `stalledRetry`）。
 fn stalled_retry_action(env: Env, run_id: &str) -> Option<NoteAction> {
-    let st = env.st;
     let run_id = run_id.to_owned();
     Some((
         env.tr.t("act.retry")(),
         Box::new(move || {
             REF_RETRY.with_borrow_mut(|c| c.clear(&run_id));
-            spawn_local(refetch(st));
+            spawn_local(refetch());
         }) as Box<dyn Fn()>,
     ))
 }
@@ -2080,6 +2102,7 @@ pub fn ArenaPage() -> impl IntoView {
     let ctx = use_app();
     let tr = ctx.tr;
     let st = ArenaStore::restore();
+    mount(st);
     let env = Env { ctx, tr, st };
     let frame = Memo::new(move |_| ctx.state.with(|s| ArenaFrame::of(s.as_deref())));
     // 「拉取中」到点定时器捕获的是上次进页的信号：重进本页先撤掉，由首次渲染按本次的信号重定（IR2-E-39 r8）
@@ -2093,7 +2116,7 @@ pub fn ArenaPage() -> impl IntoView {
     Effect::new(move |prev: Option<bool>| {
         let active = ctx.tab.with(|t| matches!(t, Tab::Arena));
         if active && prev != Some(true) {
-            spawn_local(refetch(st));
+            spawn_local(refetch());
         }
         active
     });
@@ -2102,7 +2125,7 @@ pub fn ArenaPage() -> impl IntoView {
         let rev = frame.with(|f| f.ready.then_some(f.arena_revision));
         if let (Some(Some(before)), Some(now)) = (prev, rev) {
             if before != now {
-                schedule_refetch(ctx, st);
+                schedule_refetch(ctx);
             }
         }
         rev
@@ -2186,7 +2209,7 @@ pub fn ArenaPage() -> impl IntoView {
         }
         retry_busy.set(true);
         spawn_local(async move {
-            refetch(st).await;
+            refetch().await;
             if MEMORY.with_borrow(|m| m.load_error) {
                 toast(ToastKind::Err, tr.t("arena.loadFailed")());
             }
@@ -2276,6 +2299,23 @@ mod tests {
 
     use super::*;
     use crate::i18n::I18n;
+
+    /// NEW-hmui-b1-12：旧页卸载（晚于新页挂载）不撤新页的登记——拉取回包与去抖定时器写的是此刻挂着的那一页。
+    #[test]
+    fn stale_page_cleanup_keeps_the_newly_mounted_store() {
+        let old = ArenaStore::restore();
+        let new = ArenaStore::restore();
+        assert!(!same_page(&old, &new) && same_page(&old, &old));
+        MOUNTED.set(Some(old));
+        MOUNTED.set(Some(new));
+        release_mount(old);
+        assert!(
+            MOUNTED.get().is_some_and(|m| same_page(&m, &new)),
+            "旧页卸载不撤新页"
+        );
+        release_mount(new);
+        assert!(MOUNTED.get().is_none());
+    }
 
     /// 取词句柄：只给出用例要看值的键，其余回显键名（同 TS 用例的 I18N / KEYS 代理）。
     fn tr_with(pairs: &[(&str, &str)]) -> Tr {

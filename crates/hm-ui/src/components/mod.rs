@@ -6,7 +6,9 @@
 //!
 //! 本文件放两者共用的卡图地址口径（`src/shared/cardArt.ts` + `renderer/src/shared/dom.ts` 的卡图段 +
 //! `src/shared/overlay/pop.ts` 的三家 CDN 格式化），全是纯函数，原生 `cargo test` 可跑；唯一碰 JS 的是
-//! `art_origin`（读宿主注入的 `card-art` 协议根）。
+//! `art_origin`（读宿主注入的 `card-art` 协议根）。主窗页面（竞技场两行候选行 / 参考榜 `<img>` 回退链）也只用
+//! 这里的 [`card_art_tile_css`] / [`card_art_tile_urls`]——卡图地址口径全 crate 只此一份（NEW-hmui-b1-14：此前
+//! `pages::art` 另有一份白名单 / 编码 / 协议根探测）。
 
 pub mod card_row;
 pub mod card_zoom;
@@ -154,6 +156,14 @@ fn tile_css_with(origin: &str, card_id: &str) -> String {
     }
 }
 
+/// 小图回退链（TS `cardArtTileUrls`）：`card-art://` 小图在前、HearthstoneJSON 小图在后；id 不过白名单时为空
+/// （拼不出合法地址）。
+fn tile_urls_with(origin: &str, card_id: &str) -> Vec<String> {
+    card_art_id(card_id).map_or_else(Vec::new, |id| {
+        vec![format!("{origin}tile/{id}.png"), hs_art_tile_url(id)]
+    })
+}
+
 /// 整卡回退链（TS `cardArtRenderUrls`）：`card-art://` 在前，宿主回源同口径的 CDN 串在后。
 /// 语言只认 enUS / zhCN、尺寸只认 256 / 512（其余夹到 256），与 `normalizeCardArt` 同口径。
 fn render_urls_with(
@@ -196,9 +206,14 @@ fn pop_urls_with(origin: &str, locale: &str, card_id: &str, premium: u8) -> Vec<
     out
 }
 
-/// `tile_css_with`，协议根取宿主注入值。
-fn card_art_tile_css(card_id: &str) -> String {
+/// `tile_css_with`，协议根取宿主注入值（行背景）。
+pub(crate) fn card_art_tile_css(card_id: &str) -> String {
     tile_css_with(&art_origin(), card_id)
+}
+
+/// `tile_urls_with`，协议根取宿主注入值（`<img>` 的 onerror 回退链）。
+pub(crate) fn card_art_tile_urls(card_id: &str) -> Vec<String> {
+    tile_urls_with(&art_origin(), card_id)
 }
 
 /// `render_urls_with`，协议根取宿主注入值。
@@ -259,6 +274,21 @@ mod tests {
             hs_art_tile_url("CS2_029"),
             "https://art.hearthstonejson.com/v1/tiles/CS2_029.png"
         );
+    }
+
+    // rendererCardArt.test.ts「小图回退链：card-art:// 在前、CDN 在后」；id 先 trim、不过白名单不拼地址
+    #[test]
+    fn tile_urls_put_cache_scheme_first_and_skip_invalid_ids() {
+        assert_eq!(
+            tile_urls_with(O, " CS2_029 "),
+            vec![
+                "card-art://localhost/tile/CS2_029.png".to_owned(),
+                "https://art.hearthstonejson.com/v1/tiles/CS2_029.png".to_owned(),
+            ]
+        );
+        assert!(tile_urls_with(O, "A B").is_empty());
+        assert!(tile_urls_with(O, "").is_empty());
+        assert!(tile_urls_with(O, &"x".repeat(65)).is_empty());
     }
 
     // rendererCardArt.test.ts「整卡渲染：第一档是 card-art://，CDN 直连留在后面当回退」+ 契约向量

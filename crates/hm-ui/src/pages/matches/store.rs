@@ -165,6 +165,9 @@ pub(super) struct Book {
     pub(super) archive_seq: u64,
     /// 方向键优先驱动的回放行
     pub(super) replay_focus: String,
+    /// 笔记编辑中被跳过重建的那一行的新内容（[`reuse_unchanged`] 的暂存）：失焦保存成功后由 [`apply_deferred_row`]
+    /// 换上；下一次首页刷新整体覆盖
+    pub(super) deferred_row: Option<Row>,
 }
 
 impl Default for Book {
@@ -190,6 +193,7 @@ impl Default for Book {
             archive_rev: None,
             archive_seq: 0,
             replay_focus: String::new(),
+            deferred_row: None,
         }
     }
 }
@@ -392,18 +396,52 @@ pub(super) fn merge_refreshed<T: Clone>(
 
 /// 新列表里与旧列表同键且内容相同的行沿用旧的 `Arc`（明细表按「键 + 指针」做键控 diff：内容没变的行
 /// 不重建，展开中的笔记草稿 / 回放状态保住；内容变了——侧车补录——才重画那一行）。
-pub(super) fn reuse_unchanged(old: &[Row], fresh: Vec<Row>) -> Vec<Row> {
+///
+/// `editing`：焦点正在其笔记框里的那一行的键（TS「笔记编辑中跳过重建」）——它即便内容变了也沿用旧 `Arc`，整行连同
+/// 未失焦的草稿、「已保存」提示、导入按钮三态都不重建；新内容作为第二个返回值暂存，失焦保存成功后再换上
+/// （NEW-hmui-b2-06）。
+pub(super) fn reuse_unchanged(
+    old: &[Row],
+    fresh: Vec<Row>,
+    editing: Option<&str>,
+) -> (Vec<Row>, Option<Row>) {
     if old.is_empty() {
-        return fresh;
+        return (fresh, None);
     }
     let by_key: HashMap<String, &Row> = old.iter().map(|r| (row_key(r), r)).collect();
-    fresh
+    let mut deferred = None;
+    let rows = fresh
         .into_iter()
-        .map(|row| match by_key.get(&row_key(&row)) {
-            Some(prev) if ***prev == *row => Arc::clone(prev),
-            _ => row,
+        .map(|row| {
+            let key = row_key(&row);
+            match by_key.get(&key) {
+                Some(prev) if ***prev == *row => Arc::clone(prev),
+                Some(prev) if editing == Some(key.as_str()) => {
+                    deferred = Some(row);
+                    Arc::clone(prev)
+                }
+                _ => row,
+            }
         })
-        .collect()
+        .collect();
+    (rows, deferred)
+}
+
+/// 把笔记编辑期间暂存的新行换上（TS 失焦保存后 `renderMatches()` 的兜底补渲染）：那一行已不在列表里（筛选变了、
+/// 被新一页整体替换）时什么都不做。
+pub(super) fn apply_deferred_row() {
+    let Some(row) = book(|b| b.deferred_row.take()) else {
+        return;
+    };
+    let key = row_key(&row);
+    sto(|s| {
+        let rows = s.rows.get_untracked();
+        if let Some(at) = rows.iter().position(|r| row_key(r) == key) {
+            let mut next = (*rows).clone();
+            next[at] = row;
+            s.rows.set(Arc::new(next));
+        }
+    });
 }
 
 /// 「加载更早」拿回的一页：去掉本地已有的键，拼到最前（`paging.ts`）。
@@ -544,16 +582,38 @@ mod tests {
         let b = row(Some("b"), None, 2);
         let b_same = row(Some("b"), None, 2);
         let b_changed = row(Some("b"), None, 3);
-        let kept = reuse_unchanged(&[Arc::clone(&a), Arc::clone(&b)], vec![b_same]);
+        let (kept, _) = reuse_unchanged(&[Arc::clone(&a), Arc::clone(&b)], vec![b_same], None);
         assert!(Arc::ptr_eq(&kept[0], &b), "内容相同沿用旧指针");
-        let swapped = reuse_unchanged(&[Arc::clone(&b)], vec![Arc::clone(&b_changed)]);
+        let (swapped, deferred) =
+            reuse_unchanged(&[Arc::clone(&b)], vec![Arc::clone(&b_changed)], None);
         assert!(Arc::ptr_eq(&swapped[0], &b_changed), "内容变了换新行");
+        assert!(deferred.is_none());
         let merged = prepend_older(
             &[Arc::clone(&b)],
             vec![Arc::clone(&a), row(Some("b"), None, 2)],
         );
         let keys: Vec<String> = merged.iter().map(|r| row_key(r)).collect();
         assert_eq!(keys, vec!["a", "b"]);
+    }
+
+    /// NEW-hmui-b2-06：笔记编辑中的那一行内容变了也沿用旧指针（不重建、草稿不丢），新内容暂存；别的行照常换新。
+    #[test]
+    fn editing_row_keeps_old_pointer_and_defers_new_content() {
+        let a = row(Some("a"), None, 1);
+        let b = row(Some("b"), None, 2);
+        let (a2, b2) = (row(Some("a"), None, 3), row(Some("b"), None, 4));
+        let (rows, deferred) = reuse_unchanged(
+            &[Arc::clone(&a), Arc::clone(&b)],
+            vec![Arc::clone(&a2), Arc::clone(&b2)],
+            Some("b"),
+        );
+        assert!(Arc::ptr_eq(&rows[0], &a2), "别的行内容变了照常换新");
+        assert!(Arc::ptr_eq(&rows[1], &b), "编辑中的行沿用旧指针");
+        assert!(deferred.is_some_and(|d| Arc::ptr_eq(&d, &b2)), "新内容暂存");
+        let (rows, deferred) =
+            reuse_unchanged(&[Arc::clone(&b)], vec![row(Some("b"), None, 2)], Some("b"));
+        assert!(Arc::ptr_eq(&rows[0], &b));
+        assert!(deferred.is_none(), "内容没变无需暂存");
     }
 
     #[test]

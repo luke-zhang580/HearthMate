@@ -18,7 +18,6 @@ use leptos::prelude::*;
 use super::store::{is_bg_type, load_failed, sto};
 use super::Env;
 use crate::i18n::Tr;
-use crate::pages::share::summary_bg_games;
 use crate::pages::{icon, to_fixed, tone_shape, wire_str};
 
 /// 一格的值：文字 / 类 / 悬停说明。
@@ -74,11 +73,12 @@ fn place_class(tone: Option<PlaceTone>) -> String {
     wire_str(&tone.unwrap_or_default()).unwrap_or_default()
 }
 
-/// 战棋局数（单人 + Duo）：宿主 `shareCard.bgGames`；没有分享图投影时按两桶局数相加。
+/// 战棋局数（单人 + Duo）：宿主 `shareCard.bgGames`；没有分享图投影时按两桶局数相加（`summaryBgGames`）。
 pub(super) fn bg_games(s: &MatchSummary) -> i64 {
-    s.share_card
-        .as_ref()
-        .map_or_else(|| summary_bg_games(s), |c| c.bg_games)
+    s.share_card.as_ref().map_or_else(
+        || s.bg.games + s.bg_duo.as_ref().map_or(0, |d| d.games),
+        |c| c.bg_games,
+    )
 }
 
 /// 范围里只有战棋局（非战棋 0 局且战棋有局，IR-H2-04 / IR2-E-23）。

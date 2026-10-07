@@ -5,11 +5,15 @@
 //! 右上另起一块写场均名次 + 前四率（只打 Duo 时写前二率，IR-H2-04）；只有战棋局时下半幅换成英雄榜与名次墙
 //! （IR2-E-22）；调色板与字体栈读 `:root` 的 `--hm-*` 变量，读不到回退硬编码值（§5.5）。
 //!
+//! 要画的数字全读宿主 `MatchSummary.shareCard`（`MatchShareCardVM`：胜率与色阶、战棋局数 / 只有战棋、名次指标、
+//! 分职业前 5、最近 8 个月、英雄榜、名次墙与胜线），与战绩页指标卡同一个来源（NEW-hmui-b1-08：此前在这里按摘要
+//! 现算一份，成了同一口径的两个来源）。摘要本体只再读场次 / 胜负平与日期范围这几个原始数。
+//!
 //! 绘制写在 [`Canvas2d`] 抽象上：生产走 [`JsCanvas`]（`CanvasRenderingContext2d` 不在 web-sys 已开特性里，
 //! 经 Reflect 调方法），单测走记录型画布——与 TS 用例的假 context 同一思路，断言绘制序列而不出图。
 //! 分享入口是战绩页页头的分享按钮（`pages::matches` 的页头 IO，WASM 批 2 接上）。
 
-use hm_contract::types::{MatchSummary, MatchSummaryBg, MatchSummaryBgHero};
+use hm_contract::types::{BgPlaceHeadlineVM, MatchShareCardVM, MatchSummary, WlBarRowVM, WrTone};
 use wasm_bindgen::{JsCast, JsValue};
 
 use super::{js_options, js_round, t_enum, to_fixed};
@@ -88,14 +92,12 @@ impl SharePalette {
     }
 }
 
-/// 胜率条颜色（UI-20，与 wrTone / §3.6 同阈值）：≥56 ok / <45 err / 其余 text-2（中档是「无结论」，不是强调）。
-pub fn share_rate_color<'a>(rate: i64, ok: &'a str, err: &'a str, muted: &'a str) -> &'a str {
-    if rate >= 56 {
-        ok
-    } else if rate < 45 {
-        err
-    } else {
-        muted
+/// 胜率条颜色（UI-20）：宿主色阶 `wr-high` → ok / `wr-low` → err / 中档 text-2（中档是「无结论」，不是强调）。
+fn rate_color(tone: WrTone, p: &SharePalette) -> &str {
+    match tone {
+        WrTone::High => &p.ok,
+        WrTone::Low => &p.err,
+        WrTone::Mid => &p.muted,
     }
 }
 
@@ -114,45 +116,8 @@ impl ShareEnv<'_> {
     }
 }
 
-/// 战棋名次指标（`matchInsights.ts` 的 `BgPlaceHeadline`）：场均名次 + 前四率（Duo 为前二率）+ 样本局数。
-#[derive(Clone, Debug, PartialEq)]
-pub struct BgHeadline {
-    pub avg: f64,
-    /// 0–100 的整数百分比
-    pub rate: i64,
-    pub n: i64,
-    pub duo: bool,
-}
-
-/// `bgPlaceHeadline`：有单人名次看单人（前四率），只打 Duo 时看 Duo（前二率）；都没有有名次的局返回 `None`。
-pub fn bg_place_headline(
-    solo: &MatchSummaryBg,
-    duo: Option<&MatchSummaryBg>,
-) -> Option<BgHeadline> {
-    if solo.place_n > 0 {
-        return Some(BgHeadline {
-            avg: solo.place_sum as f64 / solo.place_n as f64,
-            rate: js_round(solo.top4 as f64 / solo.place_n as f64 * 100.0) as i64,
-            n: solo.place_n,
-            duo: false,
-        });
-    }
-    let duo = duo.filter(|d| d.place_n > 0)?;
-    Some(BgHeadline {
-        avg: duo.place_sum as f64 / duo.place_n as f64,
-        rate: js_round(duo.top2.unwrap_or(0) as f64 / duo.place_n as f64 * 100.0) as i64,
-        n: duo.place_n,
-        duo: true,
-    })
-}
-
-/// 战棋局总数（单人 + Duo，`summaryBgGames`）。
-pub fn summary_bg_games(summary: &MatchSummary) -> i64 {
-    summary.bg.games + summary.bg_duo.as_ref().map_or(0, |d| d.games)
-}
-
 /// 战棋块副行（`appMatches/charts.ts` 的 `bgHeadlineSub`）。
-fn bg_headline_sub(tr: Tr, head: &BgHeadline) -> String {
+fn bg_headline_sub(tr: Tr, head: &BgPlaceHeadlineVM) -> String {
     let rate = head.rate.to_string();
     let key = if head.duo {
         "matches.bgAvgSubDuo"
@@ -160,15 +125,6 @@ fn bg_headline_sub(tr: Tr, head: &BgHeadline) -> String {
         "matches.bgAvgSub"
     };
     tr.fmt_plural(key, head.n, &[("rate", rate.as_str())])
-}
-
-/// 胜负桶的胜率百分比整数（`round(w / (w + l) × 100)`，无决出局为 0）。
-fn bucket_rate(w: i64, l: i64) -> i64 {
-    if w + l > 0 {
-        js_round(w as f64 / (w + l) as f64 * 100.0) as i64
-    } else {
-        0
-    }
 }
 
 /// 圆角矩形路径（`roundRect`）。
@@ -209,8 +165,13 @@ fn panel_box(c: &mut impl Canvas2d, env: &ShareEnv, x: f64, w: f64) {
     c.stroke();
 }
 
-/// 绘制整张分享图（`buildShareImageDataUrl` 的画布部分）。
-pub fn draw_share_image(c: &mut impl Canvas2d, summary: &MatchSummary, env: &ShareEnv) {
+/// 绘制整张分享图（`buildShareImageDataUrl` 的画布部分）：`card` 是宿主随摘要附上的 `shareCard`。
+pub fn draw_share_image(
+    c: &mut impl Canvas2d,
+    summary: &MatchSummary,
+    card: &MatchShareCardVM,
+    env: &ShareEnv,
+) {
     let tr = env.tr;
     let p = &env.palette;
     // 之后一律按逻辑像素画，倍率只在这里出现一次
@@ -229,10 +190,9 @@ pub fn draw_share_image(c: &mut impl Canvas2d, summary: &MatchSummary, env: &Sha
     c.fill_text("HearthMate", 48.0, 64.0);
 
     let (w, l, tied, total) = (summary.w, summary.l, summary.tied, summary.total);
-    let rate = bucket_rate(w, l);
-    let bg_games = summary_bg_games(summary);
-    let head = bg_place_headline(&summary.bg, summary.bg_duo.as_ref());
-    let bg_only = total == 0 && bg_games > 0;
+    let (rate, bg_games, bg_only) = (card.rate, card.bg_games, card.bg_only);
+    let head = card.bg_head.as_ref();
+    let duo = head.is_some_and(|h| h.duo);
 
     // 日期范围（§5.5：12）
     let range = match (summary.first_ts, summary.last_ts) {
@@ -298,7 +258,7 @@ pub fn draw_share_image(c: &mut impl Canvas2d, summary: &MatchSummary, env: &Sha
         panel_box(c, env, 568.0, 284.0);
         c.set_fill_style(&p.muted);
         c.set_font(&env.font(14, 400));
-        let label = if head.as_ref().is_some_and(|h| h.duo) {
+        let label = if duo {
             tr.t("share.bgDuo")()
         } else {
             tr.t("share.bg")()
@@ -306,54 +266,41 @@ pub fn draw_share_image(c: &mut impl Canvas2d, summary: &MatchSummary, env: &Sha
         c.fill_text(&label, 588.0, 148.0);
         c.set_fill_style(&p.text);
         c.set_font(&env.font(40, 600));
-        let avg_text = head
-            .as_ref()
-            .map_or_else(|| "—".to_owned(), |h| to_fixed(h.avg, 1));
+        let avg_text = head.map_or_else(|| "—".to_owned(), |h| to_fixed(h.avg, 1));
         let avg_width = c.measure_text(&avg_text);
         c.fill_text(&avg_text, 588.0, 204.0);
-        if let Some(h) = &head {
+        if let Some(h) = head {
             c.set_fill_style(&p.muted);
             c.set_font(&env.font(14, 400));
             c.fill_text(&bg_headline_sub(tr, h), 588.0 + avg_width + 16.0, 204.0);
         }
     }
 
-    // 只有战棋局：下半幅换成战棋内容（IR2-E-22）；只读摘要的两个桶
-    let lower = if head.as_ref().is_some_and(|h| h.duo) {
-        summary.bg_duo.as_ref()
-    } else {
-        Some(&summary.bg)
-    };
+    // 只有战棋局：下半幅换成战棋内容（IR2-E-22；英雄榜与名次墙宿主按 `bgHead.duo` 取的桶）
     if bg_only {
-        if let Some(bucket) = lower {
-            let duo = head.as_ref().is_some_and(|h| h.duo);
-            draw_bg_lower_half(c, env, bucket, duo);
-            return;
-        }
+        draw_bg_lower_half(c, env, card, duo);
+        return;
     }
 
-    draw_class_bars(c, env, summary);
-    draw_month_trend(c, env, summary);
+    draw_class_bars(c, env, &card.classes);
+    draw_month_trend(c, env, &card.months);
 }
 
-/// 分职业胜率前 5（按局数降序，同数保持摘要顺序）。
-fn draw_class_bars(c: &mut impl Canvas2d, env: &ShareEnv, summary: &MatchSummary) {
+/// 分职业胜率前 5（宿主已按局数降序取好前 5，同数保持摘要顺序）。
+fn draw_class_bars(c: &mut impl Canvas2d, env: &ShareEnv, classes: &[WlBarRowVM]) {
     let tr = env.tr;
     let p = &env.palette;
     c.set_fill_style(&p.accent);
     c.set_font(&env.font(16, 600));
     c.fill_text(&tr.t("share.byClass")(), 48.0, 270.0);
 
-    let mut classes: Vec<_> = summary.by_class.iter().collect();
-    classes.sort_by_key(|a| std::cmp::Reverse(a.1.total));
     let mut y = 292.0;
-    classes.truncate(5);
-    for &(klass, bucket) in &classes {
-        let rate = bucket_rate(bucket.w, bucket.l);
-        let label = if klass == "_" {
+    for row in classes {
+        let rate = row.rate;
+        let label = if row.key == "_" {
             tr.t("misc.unknown")()
         } else {
-            t_enum(tr, "class", Some(klass.as_str()))
+            t_enum(tr, "class", Some(row.key.as_str()))
         };
         c.set_fill_style(&p.text);
         c.set_font(&env.font(13, 400));
@@ -364,7 +311,7 @@ fn draw_class_bars(c: &mut impl Canvas2d, env: &ShareEnv, summary: &MatchSummary
         c.fill();
         // 胜率填充
         if rate > 0 {
-            c.set_fill_style(share_rate_color(rate, &p.ok, &p.err, &p.muted));
+            c.set_fill_style(rate_color(row.rate_tone, p));
             round_rect(
                 c,
                 160.0,
@@ -376,7 +323,7 @@ fn draw_class_bars(c: &mut impl Canvas2d, env: &ShareEnv, summary: &MatchSummary
             c.fill();
         }
         c.set_fill_style(&p.muted);
-        let (w, l, r) = (bucket.w.to_string(), bucket.l.to_string(), rate.to_string());
+        let (w, l, r) = (row.w.to_string(), row.l.to_string(), rate.to_string());
         let line = tr.fmt(
             "matches.barLine",
             &[("w", w.as_str()), ("l", l.as_str()), ("rate", r.as_str())],
@@ -391,31 +338,19 @@ fn draw_class_bars(c: &mut impl Canvas2d, env: &ShareEnv, summary: &MatchSummary
     }
 }
 
-/// 月度趋势迷你条（最近 8 个月；柱高按局数，胜的部分按胜率自底向上填 ok 色）。
-fn draw_month_trend(c: &mut impl Canvas2d, env: &ShareEnv, summary: &MatchSummary) {
+/// 月度趋势迷你条（宿主给的最近 8 个月，月份升序；柱高按局数，胜的部分按胜率自底向上填 ok 色）。
+fn draw_month_trend(c: &mut impl Canvas2d, env: &ShareEnv, months: &[WlBarRowVM]) {
     let tr = env.tr;
     let p = &env.palette;
     c.set_fill_style(&p.accent);
     c.set_font(&env.font(16, 600));
     c.fill_text(&tr.t("share.trend")(), 580.0, 270.0);
 
-    let mut months: Vec<&String> = summary.months.keys().collect();
-    months.sort();
-    let skip = months.len().saturating_sub(8);
-    let months: Vec<&String> = months.into_iter().skip(skip).collect();
-    let max_n = months
-        .iter()
-        .filter_map(|k| summary.months.get(*k).map(|b| b.total))
-        .max()
-        .unwrap_or(0)
-        .max(1);
+    let max_n = months.iter().map(|m| m.total).max().unwrap_or(0).max(1);
     let (bar_w, gap, base_x, base_y, max_h) = (28.0, 10.0, 580.0, 430.0, 120.0);
-    for (i, ym) in months.iter().enumerate() {
-        let Some(bucket) = summary.months.get(*ym) else {
-            continue;
-        };
-        let rate = bucket_rate(bucket.w, bucket.l);
-        let h = js_round(bucket.total as f64 / max_n as f64 * max_h).max(6.0);
+    for (i, month) in months.iter().enumerate() {
+        let rate = month.rate;
+        let h = js_round(month.total as f64 / max_n as f64 * max_h).max(6.0);
         let x = base_x + i as f64 * (bar_w + gap);
         c.set_fill_style(&p.track);
         round_rect(c, x, base_y - h, bar_w, h, 4.0);
@@ -428,7 +363,7 @@ fn draw_month_trend(c: &mut impl Canvas2d, env: &ShareEnv, summary: &MatchSummar
         }
         c.set_fill_style(&p.muted);
         c.set_font(&env.font(11, 400));
-        let label: String = ym.chars().skip(5).collect();
+        let label: String = month.key.chars().skip(5).collect();
         c.fill_text(&label, x + 4.0, base_y + 16.0);
     }
     if months.is_empty() {
@@ -439,8 +374,9 @@ fn draw_month_trend(c: &mut impl Canvas2d, env: &ShareEnv, summary: &MatchSummar
 }
 
 /// 只有战棋局时的下半幅（IR2-E-22）：左「英雄 · 前四率（Duo 前二率）」按局数取前 5，条长 = 该率、行尾写场均
-/// 名次与率；右名次墙（单人 8 档 / Duo 4 档，胜线之后的名次标红，与战绩页名次墙同口径）。
-fn draw_bg_lower_half(c: &mut impl Canvas2d, env: &ShareEnv, bucket: &MatchSummaryBg, duo: bool) {
+/// 名次与率；右名次墙（单人 8 档 / Duo 4 档，胜线之后的名次标红，与战绩页名次墙同口径）。英雄榜 / 名次墙 / 胜线
+/// 都是宿主按 `bgHead.duo` 取好的桶。
+fn draw_bg_lower_half(c: &mut impl Canvas2d, env: &ShareEnv, card: &MatchShareCardVM, duo: bool) {
     let tr = env.tr;
     let p = &env.palette;
     c.set_fill_style(&p.accent);
@@ -452,13 +388,9 @@ fn draw_bg_lower_half(c: &mut impl Canvas2d, env: &ShareEnv, bucket: &MatchSumma
     };
     c.fill_text(&heroes_title, 48.0, 270.0);
 
-    let mut heroes: Vec<&MatchSummaryBgHero> =
-        bucket.heroes.values().filter(|h| h.place_n > 0).collect();
-    heroes.sort_by_key(|a| std::cmp::Reverse(a.games));
     let mut y = 292.0;
-    for h in heroes.into_iter().take(5) {
-        let top = if duo { h.top2.unwrap_or(0) } else { h.top4 };
-        let rate = js_round(top as f64 / h.place_n as f64 * 100.0) as i64;
+    for h in &card.bg_heroes {
+        let (rate, good) = (h.rate, h.good);
         c.set_fill_style(&p.text);
         c.set_font(&env.font(13, 400));
         let name = clip_text(c, &h.name, 104.0);
@@ -467,8 +399,8 @@ fn draw_bg_lower_half(c: &mut impl Canvas2d, env: &ShareEnv, bucket: &MatchSumma
         round_rect(c, 160.0, y, 280.0, 14.0, 4.0);
         c.fill();
         if rate > 0 {
-            // 过半即进前四 / 前二的多数：与胜率条同样绿 / 红两档，不设中档
-            c.set_fill_style(if rate >= 50 { &p.ok } else { &p.err });
+            // 过半即进前四 / 前二的多数（宿主 `good`）：与胜率条同样绿 / 红两档，不设中档
+            c.set_fill_style(if good { &p.ok } else { &p.err });
             round_rect(
                 c,
                 160.0,
@@ -480,7 +412,7 @@ fn draw_bg_lower_half(c: &mut impl Canvas2d, env: &ShareEnv, bucket: &MatchSumma
             c.fill();
         }
         c.set_fill_style(&p.muted);
-        let avg = to_fixed(h.place_sum as f64 / h.place_n as f64, 1);
+        let avg = to_fixed(h.avg, 1);
         let r = rate.to_string();
         c.fill_text(
             &tr.fmt(
@@ -496,28 +428,30 @@ fn draw_bg_lower_half(c: &mut impl Canvas2d, env: &ShareEnv, bucket: &MatchSumma
     c.set_fill_style(&p.accent);
     c.set_font(&env.font(16, 600));
     c.fill_text(&tr.t("matches.bgPlaceWall")(), 580.0, 270.0);
-    let slots: usize = if duo { 4 } else { 8 };
-    let win_cut = if duo { 2 } else { 4 };
-    let places = bucket.places.as_deref().unwrap_or_default();
-    let counts: Vec<i64> = (0..slots)
-        .map(|i| places.get(i).copied().unwrap_or(0).max(0))
-        .collect();
+    // 名次墙：宿主已按单人 8 档 / Duo 4 档补齐缺档
+    let counts = &card.bg_places;
     let max_n = counts.iter().copied().max().unwrap_or(0).max(1);
     let (bar_w, gap, base_y, max_h) = (26.0, 8.0, 430.0, 120.0);
     for (i, n) in counts.iter().enumerate() {
+        // 名次（1 起）：大于胜线（单人前四 = 4 / Duo 前二 = 2）的画红
+        let place = i as i64 + 1;
         let x = 580.0 + i as f64 * (bar_w + gap);
         let h = js_round(*n as f64 / max_n as f64 * max_h).max(4.0);
         c.set_fill_style(&p.track);
         round_rect(c, x, base_y - max_h, bar_w, max_h, 4.0);
         c.fill();
         if *n > 0 {
-            c.set_fill_style(if i + 1 > win_cut { &p.err } else { &p.ok });
+            c.set_fill_style(if place > card.bg_win_cut {
+                &p.err
+            } else {
+                &p.ok
+            });
             round_rect(c, x, base_y - h, bar_w, h, 4.0);
             c.fill();
         }
         c.set_fill_style(&p.muted);
         c.set_font(&env.font(11, 400));
-        c.fill_text(&(i + 1).to_string(), x + 9.0, base_y + 16.0);
+        c.fill_text(&place.to_string(), x + 9.0, base_y + 16.0);
     }
 }
 
@@ -630,6 +564,8 @@ fn fmt_share_date(lang: &str, ts: i64) -> String {
 /// `lang` 是界面语言（`AppState.lang`，日期范围按它格式化；空串按 `zh-CN`）。摘要须是全量口径的
 /// `get-match-summary` 回包：摘要就绪前入口按钮禁用（IR2-A-01，见战绩页页头）。
 pub fn build_share_image(summary: &MatchSummary, tr: Tr, lang: &str) -> Option<String> {
+    // 要画的数字由宿主随摘要附上（`shareCard`）；没带就不出图，入口按「坏数据」报失败（不在前端现算一份）
+    let card = summary.share_card.as_ref()?;
     let window = web_sys::window()?;
     let document = window.document()?;
     let canvas = document
@@ -655,7 +591,7 @@ pub fn build_share_image(summary: &MatchSummary, tr: Tr, lang: &str) -> Option<S
         fmt_date: &fmt_date,
     };
     let mut painter = JsCanvas { ctx };
-    draw_share_image(&mut painter, summary, &env);
+    draw_share_image(&mut painter, summary, card, &env);
     canvas.to_data_url_with_type("image/png").ok()
 }
 
@@ -663,7 +599,7 @@ pub fn build_share_image(summary: &MatchSummary, tr: Tr, lang: &str) -> Option<S
 mod tests {
     use std::collections::HashMap;
 
-    use hm_contract::types::MatchSummaryBucket;
+    use hm_contract::types::MatchShareBgHeroVM;
 
     use super::*;
     use crate::i18n::I18n;
@@ -752,16 +688,21 @@ mod tests {
         tr
     }
 
-    fn bucket(w: i64, l: i64, total: i64) -> MatchSummaryBucket {
-        MatchSummaryBucket {
+    /// 宿主的一行分桶展示（`WlBarRowVM`）。
+    fn host_row(key: &str, w: i64, l: i64, rate: i64, tone: WrTone) -> WlBarRowVM {
+        WlBarRowVM {
+            key: key.to_owned(),
             w,
             l,
-            tied: total - w - l,
-            total,
+            tied: 0,
+            total: w + l,
+            rate,
+            rate_tone: tone,
+            low_sample: true,
         }
     }
 
-    fn draw(summary: &MatchSummary, tr: Tr) -> Recorder {
+    fn draw(summary: &MatchSummary, card: &MatchShareCardVM, tr: Tr) -> Recorder {
         let fmt_date = |ts: i64| format!("D{ts}");
         let env = ShareEnv {
             palette: SharePalette::fallback(),
@@ -770,14 +711,14 @@ mod tests {
             fmt_date: &fmt_date,
         };
         let mut rec = Recorder::default();
-        draw_share_image(&mut rec, summary, &env);
+        draw_share_image(&mut rec, summary, card, &env);
         rec
     }
 
     /// 同 TS `rendererShare.test.ts` 第一条：倍率只 scale 一次、字体栈走 --hm-font、标题 20/600、大数 40/600、外框只描一次。
     #[test]
     fn share_image_scales_once_and_uses_font_stack() {
-        let mut summary = MatchSummary {
+        let summary = MatchSummary {
             w: 1,
             l: 1,
             total: 2,
@@ -785,10 +726,17 @@ mod tests {
             last_ts: Some(2),
             ..MatchSummary::default()
         };
-        summary.by_class.insert("MAGE".to_owned(), bucket(1, 1, 2));
-        summary.months.insert("2026-08".to_owned(), bucket(1, 1, 2));
-        summary.bg.places = Some(vec![0; 8]);
-        let rec = draw(&summary, tr_with(&[("share.range", "{from} — {to}")]));
+        let card = MatchShareCardVM {
+            rate: 50,
+            classes: vec![host_row("MAGE", 1, 1, 50, WrTone::Mid)],
+            months: vec![host_row("2026-08", 1, 1, 50, WrTone::Mid)],
+            ..MatchShareCardVM::default()
+        };
+        let rec = draw(
+            &summary,
+            &card,
+            tr_with(&[("share.range", "{from} — {to}")]),
+        );
 
         let scales: Vec<&Op> = rec.ops.iter().filter(|o| o.op == "scale").collect();
         assert_eq!(scales.len(), 1, "倍率只该在开头 scale 一次");
@@ -815,7 +763,10 @@ mod tests {
             texts.iter().any(|o| o.text == "D1 — D2"),
             "日期范围按界面语言格式化"
         );
-        assert!(texts.iter().any(|o| o.text == "50%"));
+        assert!(
+            texts.iter().any(|o| o.text == "50%"),
+            "胜率读宿主 shareCard.rate"
+        );
         assert!(texts.iter().any(|o| o.text == "1-1"), "战绩跟在胜率后");
         assert!(
             texts.iter().any(|o| o.text == "08"),
@@ -827,34 +778,40 @@ mod tests {
         );
     }
 
-    /// 同 TS 第二条：≥56 ok / <45 err / 中档 text-2（不是 accent）。
+    /// 同 TS 第二条（≥56 ok / <45 err / 中档 text-2，不是 accent），阈值归宿主：这里只映射宿主色阶。
     #[test]
-    fn rate_color_thresholds() {
-        assert_eq!(share_rate_color(56, "OK", "ERR", "TEXT2"), "OK");
-        assert_eq!(share_rate_color(55, "OK", "ERR", "TEXT2"), "TEXT2");
-        assert_eq!(share_rate_color(45, "OK", "ERR", "TEXT2"), "TEXT2");
-        assert_eq!(share_rate_color(44, "OK", "ERR", "TEXT2"), "ERR");
+    fn rate_color_follows_host_tone() {
+        let p = SharePalette::fallback();
+        assert_eq!(rate_color(WrTone::High, &p), p.ok);
+        assert_eq!(rate_color(WrTone::Mid, &p), p.muted);
+        assert_eq!(rate_color(WrTone::Low, &p), p.err);
     }
 
+    /// NEW-hmui-b1-08：分职业条照宿主给的行序（宿主已按局数降序取前 5）画，颜色按宿主色阶。
     #[test]
-    fn class_bars_take_top_five_by_games_and_color_by_rate() {
-        let mut summary = MatchSummary {
+    fn class_bars_draw_host_rows_in_order_and_color_by_tone() {
+        let summary = MatchSummary {
             w: 10,
             l: 10,
             total: 20,
             ..MatchSummary::default()
         };
-        for (k, w, l) in [
-            ("A", 1, 0),
-            ("B", 6, 4),
-            ("C", 2, 2),
-            ("D", 3, 5),
-            ("E", 1, 1),
-            ("F", 4, 4),
-        ] {
-            summary.by_class.insert(k.to_owned(), bucket(w, l, w + l));
-        }
-        let rec = draw(&summary, tr_with(&[("matches.barLine", "{w}-{l} {rate}%")]));
+        let card = MatchShareCardVM {
+            rate: 50,
+            classes: vec![
+                host_row("B", 6, 4, 60, WrTone::High),
+                host_row("D", 3, 5, 38, WrTone::Low),
+                host_row("F", 4, 4, 50, WrTone::Mid),
+                host_row("C", 2, 2, 50, WrTone::Mid),
+                host_row("E", 1, 1, 50, WrTone::Mid),
+            ],
+            ..MatchShareCardVM::default()
+        };
+        let rec = draw(
+            &summary,
+            &card,
+            tr_with(&[("matches.barLine", "{w}-{l} {rate}%")]),
+        );
         let lines: Vec<String> = rec
             .texts()
             .iter()
@@ -864,41 +821,50 @@ mod tests {
         assert_eq!(
             lines,
             vec!["6-4 60%", "3-5 38%", "4-4 50%", "2-2 50%", "1-1 50%"],
-            "按局数降序取前 5，同数保持摘要顺序"
+            "行序照宿主"
         );
-        let first_fill = rec
-            .ops
-            .iter()
-            .filter(|o| o.op == "fill")
-            .nth(3)
-            .expect("第一行的胜率填充");
-        assert_eq!(first_fill.fill, SharePalette::fallback().ok, "60% 用 ok 色");
+        let fills: Vec<&Op> = rec.ops.iter().filter(|o| o.op == "fill").collect();
+        assert_eq!(
+            fills[3].fill,
+            SharePalette::fallback().ok,
+            "wr-high 用 ok 色"
+        );
+        assert_eq!(
+            fills[5].fill,
+            SharePalette::fallback().err,
+            "wr-low 用 err 色"
+        );
     }
 
     #[test]
-    fn bg_only_summary_swaps_lower_half_and_dashes_totals() {
-        let mut summary = MatchSummary::default();
-        summary.bg.games = 3;
-        summary.bg.place_n = 3;
-        summary.bg.place_sum = 9;
-        summary.bg.top4 = 2;
-        summary.bg.places = Some(vec![1, 0, 1, 0, 0, 1, 0, 0]);
-        summary.bg.heroes.insert(
-            "H1".to_owned(),
-            MatchSummaryBgHero {
+    fn bg_only_card_swaps_lower_half_and_dashes_totals() {
+        let summary = MatchSummary::default();
+        let card = MatchShareCardVM {
+            bg_games: 3,
+            bg_only: true,
+            bg_head: Some(BgPlaceHeadlineVM {
+                avg: 3.0,
+                rate: 67,
+                n: 3,
+                duo: false,
+                avg_tone: None,
+            }),
+            bg_heroes: vec![MatchShareBgHeroVM {
                 name: "巫妖王阿尔萨斯很长的名字".to_owned(),
                 games: 3,
-                place_n: 3,
-                place_sum: 9,
-                top4: 2,
-                ..MatchSummaryBgHero::default()
-            },
-        );
+                avg: 3.0,
+                rate: 67,
+                good: true,
+            }],
+            bg_places: vec![1, 0, 1, 0, 0, 1, 0, 0],
+            bg_win_cut: 4,
+            ..MatchShareCardVM::default()
+        };
         let tr = tr_with(&[
             ("matches.bgAvgSub", "前四率 {rate}% · {n} 局"),
             ("share.bgHeroLine", "场均 {avg} · {rate}%"),
         ]);
-        let rec = draw(&summary, tr);
+        let rec = draw(&summary, &card, tr);
         let texts: Vec<String> = rec.texts().iter().map(|o| o.text.clone()).collect();
         assert_eq!(
             texts.iter().filter(|t| *t == "—").count(),
@@ -927,27 +893,36 @@ mod tests {
         assert!(!texts.contains(&"share.trend".to_owned()));
     }
 
+    /// 只打 Duo：标签 / 英雄榜标题换 Duo 口径，名次墙按宿主给的 4 档与胜线 2 上色（第 3 名起画红）。
     #[test]
-    fn duo_only_headline_uses_top2() {
-        let solo = MatchSummaryBg::default();
-        let duo = MatchSummaryBg {
-            games: 4,
-            place_n: 4,
-            place_sum: 10,
-            top2: Some(3),
-            ..MatchSummaryBg::default()
-        };
-        let head = bg_place_headline(&solo, Some(&duo)).expect("Duo 有名次");
-        assert_eq!(
-            head,
-            BgHeadline {
+    fn duo_card_uses_duo_labels_and_host_win_cut() {
+        let card = MatchShareCardVM {
+            bg_games: 4,
+            bg_only: true,
+            bg_head: Some(BgPlaceHeadlineVM {
                 avg: 2.5,
                 rate: 75,
                 n: 4,
-                duo: true
-            }
-        );
-        assert_eq!(bg_place_headline(&solo, None), None);
+                duo: true,
+                avg_tone: None,
+            }),
+            bg_places: vec![1, 2, 1, 0],
+            bg_win_cut: 2,
+            ..MatchShareCardVM::default()
+        };
+        let rec = draw(&MatchSummary::default(), &card, tr_with(&[]));
+        let texts: Vec<String> = rec.texts().iter().map(|o| o.text.clone()).collect();
+        assert!(texts.contains(&"share.bgDuo".to_owned()));
+        assert!(texts.contains(&"share.bgHeroesDuo".to_owned()));
+        assert!(texts.contains(&"4".to_owned()) && !texts.contains(&"5".to_owned()));
+        let p = SharePalette::fallback();
+        let wall: Vec<&str> = rec
+            .ops
+            .iter()
+            .filter(|o| o.op == "fill" && (o.fill == p.ok || o.fill == p.err))
+            .map(|o| o.fill.as_str())
+            .collect();
+        assert_eq!(wall, vec![p.ok.as_str(), p.ok.as_str(), p.err.as_str()]);
     }
 
     #[test]
@@ -958,26 +933,28 @@ mod tests {
         assert_eq!(clip_text(&mut rec, "AB", 5.0), "A…", "至少留一个字");
     }
 
+    /// 月度条照宿主给的月份（最近 8 个、升序）画，标签取 `YYYY-MM` 的月。
     #[test]
-    fn month_trend_keeps_last_eight_sorted() {
-        let mut summary = MatchSummary {
+    fn month_trend_draws_host_months() {
+        let summary = MatchSummary {
             w: 1,
             total: 1,
             ..MatchSummary::default()
         };
-        for m in 1..=10 {
-            summary
-                .months
-                .insert(format!("2026-{m:02}"), bucket(1, 0, 1));
-        }
-        summary.months.insert("2025-12".to_owned(), bucket(0, 1, 1));
-        let rec = draw(&summary, tr_with(&[]));
+        let card = MatchShareCardVM {
+            months: ["2025-12", "2026-03", "2026-10"]
+                .into_iter()
+                .map(|m| host_row(m, 1, 0, 100, WrTone::High))
+                .collect(),
+            ..MatchShareCardVM::default()
+        };
+        let rec = draw(&summary, &card, tr_with(&[]));
         let labels: Vec<String> = rec
             .texts()
             .iter()
             .filter(|o| o.font.starts_with("400 11px"))
             .map(|o| o.text.clone())
             .collect();
-        assert_eq!(labels, vec!["03", "04", "05", "06", "07", "08", "09", "10"]);
+        assert_eq!(labels, vec!["12", "03", "10"]);
     }
 }

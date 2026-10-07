@@ -7,7 +7,8 @@
 //! - `state-shard` / `i18n` 推送不带 seq：到达时按「已知最新 seq + 1」记数据年龄并挂起，随后那条
 //!   `state` 到了再确认成它的 seq；`get-state` 回包（完整快照）只在自己的 seq 不小于这个年龄时才覆盖
 //!   分片 / 字典——会话中迟到的旧回包不得把新分片盖回去；
-//! - 交付给订阅者的帧按 seq 去重（`deliveredSeq`）。
+//! - 交付给订阅者的帧按 seq 去重（`deliveredSeq`）；交付的帧解不出契约（分片还没到时的热帧）时退回闸门
+//!   （[`FrameMerger::reject_delivery`]），晚到的快照 / 分片补齐后同一帧照样补交付。
 //!
 //! 与 TS 的两处有意差异（行为等价，省拷贝）：
 //! 1. **字典不进 `AppState.i18n`**：交付的帧里 `i18n` 恒为空表，字典另走 [`crate::i18n::Tr`]（只在字典
@@ -85,6 +86,8 @@ pub struct FrameMerger {
     pending_shards: Vec<&'static str>,
     /// 已交付的最大 seq（`deliveredSeq`，初值 −1）
     delivered_seq: i64,
+    /// 最近一次交付之前的 `delivered_seq`（那一帧解不出契约时退回到它）
+    prev_delivered_seq: i64,
 }
 
 impl Default for FrameMerger {
@@ -100,6 +103,7 @@ impl Default for FrameMerger {
             shard_seq: HashMap::new(),
             pending_shards: Vec::new(),
             delivered_seq: -1,
+            prev_delivered_seq: -1,
         }
     }
 }
@@ -164,6 +168,13 @@ impl FrameMerger {
         self.deliver()
     }
 
+    /// 刚交付的那一帧解不出契约（首帧前只到了热帧、分片还没到）：退回去重闸门，等快照 / 分片补齐后同一帧再交付
+    /// （NEW-hmui-b1-13：此前 seq 已推进，晚到的 `get-state` 快照 seq 更小，分片收下了却不再交付，要等下一条热帧
+    /// 或 renderer-ready 的整份补发才上屏）。
+    pub fn reject_delivery(&mut self) {
+        self.delivered_seq = self.prev_delivered_seq;
+    }
+
     fn confirm_pending(&mut self, seq: i64) {
         for key in self.pending_shards.drain(..) {
             let entry = self.shard_seq.entry(key).or_insert(0);
@@ -223,6 +234,7 @@ impl FrameMerger {
         let frame = match &self.last {
             Some(last) if self.last_seq > self.delivered_seq => {
                 let frame = self.compose(last);
+                self.prev_delivered_seq = self.delivered_seq;
                 self.delivered_seq = self.last_seq;
                 Some(frame)
             }
@@ -243,14 +255,15 @@ pub fn decode_app_state(frame: &Value) -> Result<AppState, serde_json::Error> {
     AppState::deserialize(frame)
 }
 
-/// 把一次合帧交付写进信号：先换字典 / 语言，再换整帧。
-fn apply_delivery(state: StateSignal, tr: Tr, delivery: Delivery) {
+/// 把一次合帧交付写进信号：先换字典 / 语言，再换整帧。返回交付的帧是否解不出契约（调用方据此
+/// [`FrameMerger::reject_delivery`]）。
+fn apply_delivery(state: StateSignal, tr: Tr, delivery: Delivery) -> bool {
     let Delivery { frame, dict } = delivery;
     let Some(frame) = frame else {
         if let Some(dict) = dict {
             tr.set_dict(dict);
         }
-        return;
+        return false;
     };
     match decode_app_state(&frame) {
         Ok(app) => {
@@ -259,6 +272,7 @@ fn apply_delivery(state: StateSignal, tr: Tr, delivery: Delivery) {
                 None => tr.set_lang(&app.lang),
             }
             state.set(Some(Arc::new(app)));
+            false
         }
         Err(err) => {
             // 首帧之前只收到热帧（分片还没到）时会走这里：等 get-state 的完整快照
@@ -266,7 +280,15 @@ fn apply_delivery(state: StateSignal, tr: Tr, delivery: Delivery) {
             if let Some(dict) = dict {
                 tr.set_dict(dict);
             }
+            true
         }
+    }
+}
+
+/// 交付一次合帧；帧解不出契约就退回合帧器的去重闸门（借用在交付前已放开：写信号不会同步重入合帧器）。
+fn deliver_to(merger: &RefCell<FrameMerger>, state: StateSignal, tr: Tr, delivery: Delivery) {
+    if apply_delivery(state, tr, delivery) {
+        merger.borrow_mut().reject_delivery();
     }
 }
 
@@ -281,7 +303,7 @@ fn start_host(state: StateSignal, tr: Tr, on_init_error: Rc<dyn Fn(String)>) {
             let merger = Rc::clone(&merger);
             move |msg: FrameMsg| {
                 let delivery = merger.borrow_mut().feed(msg);
-                apply_delivery(state, tr, delivery);
+                deliver_to(&merger, state, tr, delivery);
             }
         };
         let subscribed = match bridge::subscribe_frames(feed).await {
@@ -297,7 +319,7 @@ fn start_host(state: StateSignal, tr: Tr, on_init_error: Rc<dyn Fn(String)>) {
         match bridge::cmd::<(), Value>("get-state", &()).await {
             Ok(snapshot) => {
                 let delivery = merger.borrow_mut().on_snapshot(snapshot);
-                apply_delivery(state, tr, delivery);
+                deliver_to(&merger, state, tr, delivery);
             }
             Err(err) => {
                 leptos::logging::warn!("[hm-ui] get-state 失败：{err}");
@@ -340,7 +362,8 @@ fn start_sample(state: StateSignal, tr: Tr, lang: String) {
         snapshot.insert("i18n".to_owned(), Value::Object(dict));
         snapshot.insert("lang".to_owned(), Value::String(lang));
         let delivery = FrameMerger::default().on_snapshot(Value::Object(snapshot));
-        apply_delivery(state, tr, delivery);
+        // 样例快照是完整的；解不出就只剩控制台那条 warn（没有后续帧可等）
+        let _rejected = apply_delivery(state, tr, delivery);
     });
 }
 
@@ -411,6 +434,23 @@ mod tests {
         let d = m.on_state(hot(sample(), 5));
         let frame = d.frame.expect("照样交付");
         assert!(decode_app_state(&frame).is_err(), "缺 settings 等必填分片");
+    }
+
+    /// NEW-hmui-b1-13：首帧前热帧（seq 18）先到、解不出契约 → 退回闸门；晚到的 get-state 快照（seq 17）带来分片后，
+    /// 同一帧合回分片补交付，之后不再重复交付。
+    #[test]
+    fn rejected_hot_frame_is_redelivered_once_late_snapshot_brings_shards() {
+        let mut m = FrameMerger::default();
+        let d = m.on_state(hot(sample(), 18));
+        assert!(decode_app_state(&d.frame.expect("照样交付")).is_err());
+        m.reject_delivery();
+        let d = m.on_snapshot(sample());
+        let app = decode_app_state(&d.frame.expect("补交付")).expect("合回分片后契约完整");
+        assert_eq!(app.seq, 18, "交付的是较新的热帧，不是旧快照");
+        assert!(
+            m.on_snapshot(sample()).frame.is_none(),
+            "同一帧不再重复交付"
+        );
     }
 
     #[test]
