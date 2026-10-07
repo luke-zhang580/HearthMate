@@ -500,7 +500,7 @@ mod tests {
         nearest_tip_anchor(
             start,
             |&i: &usize| chain[i].parent,
-            |&i: &usize, attr: &str| chain[i].attrs.iter().any(|a| *a == attr),
+            |&i: &usize, attr: &str| chain[i].attrs.contains(&attr),
         )
         .map(|i| chain[i].tag)
     }
