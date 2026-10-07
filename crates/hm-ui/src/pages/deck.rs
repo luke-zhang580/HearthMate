@@ -11,8 +11,7 @@
 
 use hm_contract::ipc::{DeckStats, IpcResult};
 use hm_contract::types::{
-    AppState, CardVM, CreatedCardVM, DeckAnalysis, DeckRunes, DeckSource, DeckVM,
-    MatchSummaryBucket,
+    AppState, CardVM, CreatedCardVM, DeckAnalysis, DeckRunes, DeckSource, DeckVM, WlBarRowVM,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -21,8 +20,8 @@ use serde::Serialize;
 
 use super::analysis_cache::{self, PanelState, Part, StatsView};
 use super::{
-    chip, icon, js_num, js_round, klass_tile, note, scroll_into_view, t_enum, tip_kv_attrs,
-    tone_shape, wire, wire_str, wr_shape, wr_tone, NoArgs, NoteTone,
+    chip, icon, js_num, klass_tile, note, scroll_into_view, t_enum, tip_kv_attrs, tone_shape, wire,
+    wire_str, NoArgs, NoteTone,
 };
 use crate::app::{use_app, Tab};
 use crate::bridge;
@@ -461,64 +460,53 @@ fn deck_list_items(tr: Tr, deck: &DeckVM) -> Vec<ListItem> {
 
 /* ───────────────────────── 纯函数：本套对阵 ───────────────────────── */
 
-/// 样本不足阈值（`appMatches/ui.ts` 的 `SAMPLE_MIN`）。
-const SAMPLE_MIN: i64 = 200;
-
 /// 对阵分布的一行（`appendBarRow`）。
 #[derive(Clone, Debug, PartialEq)]
 struct BarRow {
     /// 大写职业键（`_` 未知职业不挂 tile）
     klass: Option<String>,
     label: String,
-    /// 胜率百分比整数（`round(w / (w + l) × 100)`，无决出局为 0）
+    /// 胜率百分比整数（宿主 `rate`，平局不进分母、无决出局为 0）
     rate: i64,
+    /// 色阶类名（宿主 `rateTone` 的线上字面量：`wr-high` / `wr-mid` / `wr-low`）
+    tone: String,
     text: String,
     kv: Vec<(String, String)>,
 }
 
-/// 桶直出的横条榜（`renderBarSummary`，按局数降序、同数保持宿主顺序）。
-fn bar_rows<'a>(
-    tr: Tr,
-    groups: impl Iterator<Item = (&'a String, &'a MatchSummaryBucket)>,
-) -> Vec<BarRow> {
-    let mut entries: Vec<(&String, &MatchSummaryBucket)> = groups.collect();
-    entries.sort_by_key(|a| std::cmp::Reverse(a.1.total));
-    entries
-        .into_iter()
-        .map(|(key, bucket)| {
-            let decided = bucket.w + bucket.l;
-            let rate = if decided > 0 {
-                js_round(bucket.w as f64 / decided as f64 * 100.0) as i64
-            } else {
-                0
-            };
-            let unknown = key == "_";
+/// 横条榜（`renderBarSummary`）：读宿主 `DeckStats.byOppRows`——行序（按局数降序、同数保持宿主顺序）、胜率、
+/// 色阶、低样本都已算好（NEW-hmui-b1-08：此前前端按 `byOpp` 现算排序 / 胜率 / 色阶 / 低样本阈值）。
+fn bar_rows(tr: Tr, rows: &[WlBarRowVM]) -> Vec<BarRow> {
+    rows.iter()
+        .map(|b| {
+            let unknown = b.key == "_";
             let label = if unknown {
                 tr.t("misc.unknown")()
             } else {
-                t_enum(tr, "class", Some(key.as_str()))
+                t_enum(tr, "class", Some(b.key.as_str()))
             };
-            let (w, l, r) = (bucket.w.to_string(), bucket.l.to_string(), rate.to_string());
+            let (w, l, r) = (b.w.to_string(), b.l.to_string(), b.rate.to_string());
             let text = tr.fmt(
                 "matches.barLine",
                 &[("w", w.as_str()), ("l", l.as_str()), ("rate", r.as_str())],
             );
             let mut kv = vec![
-                (tr.t("matches.filter.won")(), w.clone()),
-                (tr.t("matches.filter.lost")(), l.clone()),
-                (tr.t("matches.metric.winrate")(), format!("{rate}%")),
+                (tr.t("matches.filter.won")(), w),
+                (tr.t("matches.filter.lost")(), l),
+                (tr.t("matches.metric.winrate")(), format!("{r}%")),
             ];
-            if bucket.total > 0 && bucket.total < SAMPLE_MIN {
-                let n = bucket.total.to_string();
+            if b.low_sample {
+                let n = b.total.to_string();
                 kv.push((
                     tr.t("state.lowSample")(),
                     tr.fmt("state.sampleN", &[("n", n.as_str())]),
                 ));
             }
             BarRow {
-                klass: (!unknown).then(|| key.to_ascii_uppercase()),
+                klass: (!unknown).then(|| b.key.to_ascii_uppercase()),
                 label,
-                rate,
+                rate: b.rate,
+                tone: wire_str(&b.rate_tone).unwrap_or_default(),
                 text,
                 kv,
             }
@@ -557,7 +545,9 @@ fn matchup_model(
     let Some(stats) = stats.filter(|_| !failed) else {
         return Matchup::Nothing;
     };
-    if stats.by_opp.is_empty() {
+    // 宿主的展示行与 `byOpp` 逐桶一一对应：没有行即「还没有对局」（TS `Object.keys(stats.byOpp).length === 0`）
+    let rows = stats.by_opp_rows.as_deref().unwrap_or_default();
+    if rows.is_empty() {
         return Matchup::Empty;
     }
     let sample = if stats.by_name_count > 0 {
@@ -572,7 +562,7 @@ fn matchup_model(
     };
     let limit = stats.active_limit.to_string();
     Matchup::Bars {
-        rows: bar_rows(tr, stats.by_opp.iter()),
+        rows: bar_rows(tr, rows),
         sample,
         scope: tr.fmt("stats.activeScope", &[("n", limit.as_str())]),
     }
@@ -680,12 +670,8 @@ fn list_item_view(tr: Tr, item: ListItem) -> AnyView {
 
 fn bar_row_view(row: BarRow) -> impl IntoView {
     let (kv_json, kv_title) = tip_kv_attrs(&row.kv).unzip();
-    let fill_class = format!("bar-fill {}", wr_tone(row.rate as f64));
-    let text_class = format!(
-        "bar-text shape {} {}",
-        wr_shape(row.rate as f64),
-        wr_tone(row.rate as f64)
-    );
+    let fill_class = format!("bar-fill {}", row.tone);
+    let text_class = format!("bar-text shape {} {}", tone_shape(&row.tone), row.tone);
     let width = format!("{}%", row.rate);
     let tile = row.klass.as_deref().map(|k| klass_tile(Some(k), "sm"));
     let tip_title = row.label.clone();
@@ -1341,41 +1327,42 @@ mod tests {
         assert_eq!(row.card_id, None, "空 cardId 不挂卡图 / 悬停");
     }
 
-    fn bucket(w: i64, l: i64, total: i64) -> MatchSummaryBucket {
-        MatchSummaryBucket {
-            w,
-            l,
-            tied: total - w - l,
-            total,
-        }
+    /// 宿主的一行展示（按线上 JSON 造，契约加可选字段时不必跟着改）。
+    fn host_row(key: &str, w: i64, l: i64, total: i64, rate: i64, tone: &str) -> WlBarRowVM {
+        serde_json::from_value(serde_json::json!({
+            "key": key, "w": w, "l": l, "tied": total - w - l, "total": total, "rate": rate,
+            "rateTone": tone, "lowSample": total > 0 && total < 200
+        }))
+        .expect("WlBarRowVM 样例")
     }
 
+    /// NEW-hmui-b1-08：本套对阵读宿主 `byOppRows`——行序 / 胜率 / 色阶 / 低样本照宿主，前端只取词。
     #[test]
-    fn bar_rows_sort_by_games_and_round_rate_like_js() {
+    fn bar_rows_follow_host_rows() {
         let tr = tr_with(&[
             ("class.MAGE", "法师"),
             ("misc.unknown", "未知"),
             ("matches.barLine", "{w}-{l} {rate}%"),
             ("state.sampleN", "样本 {n}"),
         ]);
-        let mut groups: Vec<(String, MatchSummaryBucket)> = vec![
-            ("_".to_owned(), bucket(1, 1, 2)),
-            ("mage".to_owned(), bucket(5, 3, 250)),
-            ("ROGUE".to_owned(), bucket(0, 0, 2)),
-        ];
-        groups.push(("PRIEST".to_owned(), bucket(1, 7, 300)));
-        let rows = bar_rows(tr, groups.iter().map(|(k, v)| (k, v)));
+        let rows = bar_rows(
+            tr,
+            &[
+                host_row("PRIEST", 1, 7, 300, 13, "wr-low"),
+                host_row("mage", 5, 3, 250, 63, "wr-high"),
+                host_row("_", 1, 1, 2, 50, "wr-mid"),
+            ],
+        );
         assert_eq!(
             rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(),
-            vec!["PRIEST", "mage", "未知", "ROGUE"],
-            "按局数降序；同数保持宿主顺序；缺译回原文"
+            vec!["PRIEST", "mage", "未知"],
+            "行序照宿主；缺译回原文"
         );
-        assert_eq!(rows[0].rate, 13, "1/8 = 12.5 → Math.round 进位");
+        assert_eq!((rows[0].rate, rows[0].tone.as_str()), (13, "wr-low"));
         assert_eq!(rows[1].klass.as_deref(), Some("MAGE"));
-        assert_eq!(rows[1].rate, 63);
         assert_eq!(rows[1].text, "5-3 63%");
+        assert_eq!(rows[1].tone, "wr-high");
         assert_eq!(rows[2].klass, None, "未知职业不挂 tile");
-        assert_eq!(rows[3].rate, 0, "无决出局为 0");
         assert_eq!(rows[1].kv.len(), 3, "样本够时不挂低样本行");
         assert_eq!(
             rows[2].kv.last(),
@@ -1387,7 +1374,9 @@ mod tests {
         let mut s: DeckStats = serde_json::from_value(serde_json::json!({
             "scope": "active", "activeLimit": 2000, "listKey": "k", "w": 1, "l": 0, "tied": 0,
             "total": 1, "rate": 100, "byOpp": { "MAGE": { "w": 1, "l": 0, "tied": 0, "total": 1 } },
-            "byNameCount": 0
+            "byNameCount": 0,
+            "byOppRows": [{ "key": "MAGE", "w": 1, "l": 0, "tied": 0, "total": 1, "rate": 100,
+                "rateTone": "wr-high", "lowSample": true }]
         }))
         .expect("DeckStats 样例");
         s.by_name_count = by_name_count;
@@ -1435,6 +1424,7 @@ mod tests {
         }
         let mut empty = stats(0);
         empty.by_opp.clear();
+        empty.by_opp_rows = Some(Vec::new());
         assert_eq!(
             matchup_model(tr, Some(&deck), Some(&empty), false),
             Matchup::Empty

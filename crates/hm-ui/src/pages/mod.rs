@@ -9,7 +9,7 @@
 //! DOM 结构与类名对照 TS 页 1:1（验收靠 D2 截图对拍），样式表原样复用。数据只读 `AppCtx.state` 与经
 //! `bridge::cmd` 拉取的类型化回包；宿主缺的字段集中在各页的「宿主读点」小节，缺口清单见交付报告。
 //!
-//! 本文件放三页共用的小件：JS 数字口径（`String(n)` / `toFixed` / `Math.round`）、胜率色阶、取词辅助、
+//! 本文件放三页共用的小件：JS 数字口径（`String(n)` / `toFixed` / `Math.round`）、宿主色阶类名 → 形状、取词辅助、
 //! 主窗小构件（chip / badge / note / metric / 职业 tile / 法力曲线，对照 `appDeckLib.ts` 的 `mk*`）、
 //! 焦点 / 滚动 / 深链、卡图小图地址。
 
@@ -118,29 +118,6 @@ pub(crate) fn wire_str<T: Serialize>(value: &T) -> Option<String> {
 /// `wr-low` ▼ bad，同 `appDeckLib.ts` 的 `wrShapeClass`）。这是类名映射，不比阈值。
 pub(crate) fn tone_shape(tone: &str) -> &'static str {
     match tone {
-        "wr-high" => "good",
-        "wr-low" => "bad",
-        _ => "neutral",
-    }
-}
-
-/* ───────────────────────── 胜率色阶（§3.6 / §3.8） ───────────────────────── */
-
-/// 胜率色阶类（同 `shared/arena.ts` 的 `arenaOfferWrTone`）：≥56 高 / ≥45 中 / 其余低。
-/// 只剩「本套对阵」分桶条在用（宿主的 `DeckStats.byOppRows` 合并后改读宿主色阶，见交付报告）。
-pub(crate) fn wr_tone(wr: f64) -> &'static str {
-    if wr >= 56.0 {
-        "wr-high"
-    } else if wr >= 45.0 {
-        "wr-mid"
-    } else {
-        "wr-low"
-    }
-}
-
-/// 胜率形状（同 `appDeckLib.ts` 的 `wrShapeClass`）：形状是主通道、颜色是副通道。
-pub(crate) fn wr_shape(wr: f64) -> &'static str {
-    match wr_tone(wr) {
         "wr-high" => "good",
         "wr-low" => "bad",
         _ => "neutral",
@@ -624,14 +601,6 @@ mod tests {
         assert_eq!(to_fixed(57.0, 1), "57.0");
         assert_eq!(to_fixed(-0.0, 1), "0.0");
         assert_eq!(to_fixed(3.0, 0), "3");
-    }
-
-    #[test]
-    fn wr_tone_and_shape_share_thresholds() {
-        assert_eq!((wr_tone(56.0), wr_shape(56.0)), ("wr-high", "good"));
-        assert_eq!((wr_tone(55.9), wr_shape(55.9)), ("wr-mid", "neutral"));
-        assert_eq!((wr_tone(45.0), wr_shape(45.0)), ("wr-mid", "neutral"));
-        assert_eq!((wr_tone(44.9), wr_shape(44.9)), ("wr-low", "bad"));
     }
 
     #[test]
