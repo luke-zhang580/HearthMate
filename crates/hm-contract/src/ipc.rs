@@ -21,6 +21,7 @@
 //! 带派生计算的构造留在 hm-core——`ArchiveSummaryReply` 的派生是 `hm_core::ipc::archive_summary_from_index`。
 
 use indexmap::IndexMap;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::match_views::ArchetypeCellVM;
@@ -321,11 +322,11 @@ mod tests {
 /// 一条命令的回包：本命令的数据形状 `T`，或失败信封 [`IpcResult`]（越权 `forbidden`、入参非法
 /// `invalid`、存储不可用等）。
 ///
-/// `untagged`：线上字节就是 `T` 或 `{ ok: false, error }` 本身，与改造前手拼的 `Value` 逐字节相同。
-/// 反序列化（WASM 前端）按声明顺序先试 `Data`：本段各 `T` 都有 `IpcResult` 没有的必填字段，失败信封
-/// 不会被误读成数据。泛型不导出到 TS——TS 宿主桥按数据形状声明返回类型（失败信封只在越权 / 非法入参
-/// 时出现，渲染层按 `ok === false` 兜底）。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// 序列化 `untagged`：线上字节就是 `T` 或 `{ ok: false, error }` 本身，与改造前手拼的 `Value` 逐字节相同。
+/// 反序列化（WASM 前端）手写，见下面的 `impl Deserialize`：按声明顺序先试 `Data`——本段各 `T` 都有
+/// `IpcResult` 没有的必填字段，失败信封不会被误读成数据。泛型不导出到 TS——TS 宿主桥按数据形状声明返回
+/// 类型（失败信封只在越权 / 非法入参时出现，渲染层按 `ok === false` 兜底）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum IpcReply<T> {
     /// 本命令的数据形状。
@@ -339,6 +340,28 @@ impl<T> IpcReply<T> {
     #[must_use]
     pub fn failed(code: &str) -> Self {
         Self::Failed(IpcResult::failure(code))
+    }
+}
+
+/// 与 `#[derive(Deserialize)] #[serde(untagged)]` 同序同义：先试 `Data(T)`、再试 `Failed(IpcResult)`，都不匹配时
+/// 报 untagged 的原文案。不用 derive 的原因（w-size 报告 §10.6 / 写法规约 W-9）：untagged 先把输入缓冲成 serde
+/// 内部的 `Content` 再逐变体试，WASM 前端里每个装进 `IpcReply` 的回包类型都因此多编一整份
+/// `ContentRefDeserializer` 版（94da61de 实测这一路 151.8 KB raw）；这里先整体读成 `serde_json::Value`，再按
+/// `&Value` 解，与 hm-ui 的整帧 / 命令解码共用一个后端。
+///
+/// 与 derive 版的差别只在非法输入上：同一对象里的重复键，`Content` 保留每一项（结构体报「duplicate field」），
+/// `Value` 只留最后一项。宿主序列化不会产出重复键。
+impl<'de, T: DeserializeOwned> Deserialize<'de> for IpcReply<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(data) = T::deserialize(&value) {
+            return Ok(Self::Data(data));
+        }
+        IpcResult::deserialize(&value)
+            .map(Self::Failed)
+            .map_err(|_| {
+                serde::de::Error::custom("data did not match any variant of untagged enum IpcReply")
+            })
     }
 }
 
@@ -897,6 +920,100 @@ mod r7_infra_tests {
         let back_failed: IpcReply<DeckStatsReply> =
             serde_json::from_value(json!({ "ok": false, "error": "baddata" })).expect("读回");
         assert_eq!(back_failed, IpcReply::failed("baddata"));
+    }
+
+    /// 改造前的 derive 版（`#[serde(untagged)]`），作手写 `impl Deserialize` 的对照；同名，错误文案才可逐字比。
+    mod derived {
+        use serde::Deserialize;
+
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(untagged)]
+        pub(super) enum IpcReply<T> {
+            Data(T),
+            Failed(crate::ipc::IpcResult),
+        }
+    }
+
+    /// 同一段 JSON 经 `from_str` 与 `from_value` 两个入口，手写版与 derive 版逐例同果（含都不匹配时的错误文本）。
+    fn assert_same_as_derived<T>(input: &str)
+    where
+        T: serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+    {
+        type Outcome<T> = Result<IpcReply<T>, String>;
+        fn ours<T>(r: Result<IpcReply<T>, serde_json::Error>) -> Outcome<T> {
+            r.map_err(|e| e.to_string())
+        }
+        fn theirs<T>(r: Result<derived::IpcReply<T>, serde_json::Error>) -> Outcome<T> {
+            r.map(|d| match d {
+                derived::IpcReply::Data(t) => IpcReply::Data(t),
+                derived::IpcReply::Failed(f) => IpcReply::Failed(f),
+            })
+            .map_err(|e| e.to_string())
+        }
+        assert_eq!(
+            ours(serde_json::from_str::<IpcReply<T>>(input)),
+            theirs(serde_json::from_str::<derived::IpcReply<T>>(input)),
+            "from_str：{input}"
+        );
+        let value: serde_json::Value = serde_json::from_str(input).expect("用例是合法 JSON");
+        assert_eq!(
+            ours(serde_json::from_value::<IpcReply<T>>(value.clone())),
+            theirs(serde_json::from_value::<derived::IpcReply<T>>(value)),
+            "from_value：{input}"
+        );
+    }
+
+    /// w-size §10.6：`IpcReply` 去掉 derive 的 untagged 反序列化后，各类 `T`（结构体 / `()` / `Option` / 数组 /
+    /// 数值 / `Value`）对数据形状、失败信封、`{ ok: true }` 信封与各种不匹配输入的结果与改造前相同。
+    #[test]
+    fn ipc_reply_deserialize_matches_derived_untagged() {
+        let stats = DeckStats {
+            scope: "active".into(),
+            active_limit: 2000,
+            list_key: "k".into(),
+            w: 3,
+            l: 1,
+            tied: 0,
+            total: 4,
+            rate: 75,
+            by_opp: IndexMap::new(),
+            by_name_count: 0,
+            by_opp_rows: None,
+            rate_tone: None,
+            low_sample: Some(true),
+        };
+        let data =
+            serde_json::to_string(&IpcReply::Data(DeckStatsReply::of(stats))).expect("序列化");
+        let common = [
+            r#"{"ok":false,"error":"forbidden"}"#,
+            r#"{"ok":true,"error":null}"#,
+            r#"{"ok":false}"#,
+            r#"{"error":"x"}"#,
+            "{}",
+            "null",
+            "[]",
+            "[1,2]",
+            "42",
+            "1.5",
+            r#""text""#,
+            "true",
+        ];
+        for input in std::iter::once(data.as_str()).chain(common) {
+            assert_same_as_derived::<DeckStatsReply>(input);
+            assert_same_as_derived::<()>(input);
+            assert_same_as_derived::<Option<String>>(input);
+            assert_same_as_derived::<Vec<i64>>(input);
+            assert_same_as_derived::<f64>(input);
+            assert_same_as_derived::<i64>(input);
+            assert_same_as_derived::<serde_json::Value>(input);
+        }
+        // 都不匹配：报 untagged 的原文案（与 derive 版逐字相同，上面已逐例比过；这里钉住文本本身）
+        let err = serde_json::from_str::<IpcReply<DeckStatsReply>>("42")
+            .expect_err("数字既不是数据也不是信封");
+        assert_eq!(
+            err.to_string(),
+            "data did not match any variant of untagged enum IpcReply"
+        );
     }
 
     /// 刷新三种成功形状与失败信封的线上字节（与改造前 `json!` 手拼同键）。

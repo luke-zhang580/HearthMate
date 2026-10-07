@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <!-- hm-ui 悬浮层页（悬浮层 / 独立面板窗；批 4 正式实现前是 PoC）：由 index.html 的 copy-file 原样拷进 dist，
+         不经 trunk 改写。只载悬浮层包（src/bin/hm-ui-overlay.rs，trunk 第二条 rel="rust" 链接产出，文件名固定、
+         不带 hash），不链入主窗页面代码。`?page=status` 时挂状态页结论条 PoC（帧耗时打点页），其余参数同
+         index.html（README「URL 参数」）。CSP 与 index.html 相同（script-src 加 'wasm-unsafe-eval'）。
+         public_url 是 "/"（Trunk.toml），资源一律从站点根取。 -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' card-art: https://art.hearthstonejson.com https://d15f34w2p8l1cc.cloudfront.net https://static.firestoneapp.com data:; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'self'; object-src 'none'; form-action 'none'"
+    />
+    <title>HearthMate Overlay</title>
+    <link rel="icon" href="data:," />
+    <script
+      type="module"
+      src="/boot.js"
+      data-hm-boot
+      data-entry="overlay"
+      data-js="/hm-ui-overlay.js"
+      data-wasm="/hm-ui-overlay_bg.wasm"
+    ></script>
+    <!-- 与 trunk 给主窗包注入的预载同形（无 SRI：本页不经 trunk） -->
+    <link crossorigin href="/hm-ui-overlay.js" rel="modulepreload" />
+    <link
+      as="fetch"
+      crossorigin
+      href="/hm-ui-overlay_bg.wasm"
+      rel="preload"
+      type="application/wasm"
+    />
+  </head>
+  <body></body>
+</html>

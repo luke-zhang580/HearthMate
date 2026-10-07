@@ -124,6 +124,7 @@ fn bucket_view(tr: Tr, b: SessionBucket) -> impl IntoView {
         .cells
         .into_iter()
         .map(|(label, value)| mini_metric(label, value, true))
+        .map(IntoAny::into_any)
         .collect_view();
     let wall = b
         .places
@@ -151,6 +152,7 @@ pub(crate) fn MatchesSessionCard() -> impl IntoView {
             m.buckets
                 .into_iter()
                 .map(|b| bucket_view(tr, b))
+                .map(IntoAny::into_any)
                 .collect_view()
         })
     };

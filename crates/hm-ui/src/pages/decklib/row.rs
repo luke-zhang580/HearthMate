@@ -367,6 +367,7 @@ fn runes_metric(tr: Tr, runes: &DeckRunes) -> AnyView {
     let chips = chips
         .into_iter()
         .map(|(cls, text)| view! { <span class=format!("rune-chip {cls}")>{text}</span> })
+        .map(IntoAny::into_any)
         .collect_view();
     let title = tip.clone();
     view! {

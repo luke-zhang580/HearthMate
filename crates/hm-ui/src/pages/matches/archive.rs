@@ -142,6 +142,7 @@ pub(super) fn archive_card(env: Env) -> impl IntoView {
                 .unwrap_or_default()
                 .into_iter()
                 .map(mini_view)
+                .map(IntoAny::into_any)
                 .collect_view()
         })
     };

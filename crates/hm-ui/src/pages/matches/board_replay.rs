@@ -136,6 +136,7 @@ fn card_list(tr: Tr, title: String, cards: &[ReplayCardVM]) -> AnyView {
         let items = cards
             .iter()
             .map(|c| view! { <li>{card_text(c)}</li> })
+            .map(IntoAny::into_any)
             .collect_view();
         view! { <ul>{items}</ul> }.into_any()
     };
@@ -234,6 +235,7 @@ fn ready_view(tr: Tr, key: &str, vm: &MatchReplayVM, index: usize) -> impl IntoV
                 let picked = i == cur;
                 view! { <option value=i.to_string() selected=picked>{label}</option> }
             })
+            .map(IntoAny::into_any)
             .collect_view();
         let on_jump = move |ev: web_sys::Event| {
             let value = event_target::<web_sys::HtmlSelectElement>(&ev).value();

@@ -113,6 +113,7 @@ fn filter_select(
                 let picked = value == selected;
                 view! { <option value=value selected=picked>{label}</option> }
             })
+            .map(IntoAny::into_any)
             .collect_view()
     };
     let on_change = move |ev: web_sys::Event| {

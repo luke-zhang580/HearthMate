@@ -323,7 +323,7 @@ pub fn ToastHost(tr: Tr) -> impl IntoView {
             <For
                 each=move || items.get()
                 key=|item: &ToastItem| item.id
-                children=move |item: ToastItem| toast_view(item, tr)
+                children=move |item: ToastItem| toast_view(item, tr).into_any()
             />
         </div>
     }

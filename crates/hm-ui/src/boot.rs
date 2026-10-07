@@ -1,9 +1,10 @@
 //! 启动：URL 参数、文档准备（`<html>` 属性 / 按页挂样式表 / 注入图标 sprite）、就绪闸门。
 //!
-//! 入口按「主窗 main + 悬浮层 overlay」组织（台账 C.md §4.5）：一个 trunk 入口、一个 wasm，按页选根组件——
-//! `?page=` 优先，其次 Tauri 窗口 label（`main` → 主窗，其余窗口 → 悬浮层），都没有时是主窗。
-//! PoC 的状态页结论条（`?page=status`）保留作帧耗时打点页。§4.5 的「两个入口各出一个 wasm」等批 1
-//! 实测体积再定（PoC 合一包 gzip 135.8 KB，远低于 600 KB 预算，拆包收益不明）。
+//! 入口按「主窗 main + 悬浮层 overlay」组织（台账 C.md §4.5）：两个 wasm 包（[`Entry`]）。选页规则——
+//! `?page=` 优先，其次 Tauri 窗口 label（`main` → 主窗，其余窗口 → 悬浮层），都没有时是主窗——由 `boot.js` 用来
+//! 选包（`index.html` 的 `?page=overlay|status` 改载悬浮层包），[`Params::parse`] 是同一规则的 Rust 侧（有单测）；
+//! 包内再按 [`Entry::page`] 收口：主窗包只挂主窗，悬浮层包挂悬浮层或 PoC 状态页结论条（`?page=status`，帧耗时打点页）。
+//! 拆包依据：w-size 报告 §3.5 / §10.5（悬浮层包 gz 约 122 KB，合包时悬浮层窗要载整份主窗代码）。
 //!
 //! 主窗与悬浮层的样式表互斥（overlay.css 与 main.css 都给 body 定样式），所以不在 index.html 里静态
 //! `<link>`，而是由这里按页插入——文件本身由 trunk 从 `src/renderer/styles/` 原样拷到 `dist/styles/`
@@ -55,6 +56,27 @@ impl Page {
     }
 }
 
+/// 本 wasm 包是哪个入口（`src/main.rs` 主窗包 / `src/bin/hm-ui-overlay.rs` 悬浮层包）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entry {
+    /// 主窗包（`index.html`）
+    Main,
+    /// 悬浮层包（`overlay.html`；`index.html` 的 `?page=overlay|status` 也由 `boot.js` 转载本包）
+    Overlay,
+}
+
+impl Entry {
+    /// 本包实际挂哪一页：主窗包只有主窗；悬浮层包是悬浮层，请求状态页 PoC 时是状态页。
+    /// 选包在 `boot.js`，这里兜底保证每个包只挂自己链接进来的页面（`overlay.html` 不带参数时是悬浮层）。
+    pub fn page(self, requested: Page) -> Page {
+        match (self, requested) {
+            (Self::Main, _) => Page::Main,
+            (Self::Overlay, Page::Status) => Page::Status,
+            (Self::Overlay, Page::Main | Page::Overlay) => Page::Overlay,
+        }
+    }
+}
+
 /// 帧驱动的更新方式（都在同一套 DOM 上跑，便于横比）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -95,12 +117,15 @@ pub struct Params {
 }
 
 impl Params {
-    pub fn from_location() -> Self {
+    /// 读当前页面的 URL 参数，页面按本包入口收口（[`Entry::page`]）。
+    pub fn from_location(entry: Entry) -> Self {
         let search = web_sys::window()
             .and_then(|w| w.location().search().ok())
             .unwrap_or_default();
         let label = bridge::current_window_label();
-        Self::parse(&search, bridge::has_tauri(), label.as_deref())
+        let mut p = Self::parse(&search, bridge::has_tauri(), label.as_deref());
+        p.page = entry.page(p.page);
+        p
     }
 
     fn parse(search: &str, tauri: bool, window_label: Option<&str>) -> Self {
@@ -335,6 +360,24 @@ mod tests {
             Page::Main
         );
         assert_eq!(Params::parse("?page=bogus", false, None).page, Page::Main);
+    }
+
+    #[test]
+    fn each_package_mounts_only_its_own_pages() {
+        for page in [Page::Main, Page::Overlay, Page::Status] {
+            assert_eq!(Entry::Main.page(page), Page::Main, "主窗包：{page:?}");
+        }
+        assert_eq!(Entry::Overlay.page(Page::Overlay), Page::Overlay);
+        assert_eq!(Entry::Overlay.page(Page::Status), Page::Status);
+        // overlay.html 不带 `?page=`、取不到 label（普通浏览器）时解析成主窗，悬浮层包按悬浮层挂
+        assert_eq!(
+            Entry::Overlay.page(Params::parse("", false, None).page),
+            Page::Overlay
+        );
+        assert_eq!(
+            Entry::Overlay.page(Params::parse("?page=status&frames=0", false, None).page),
+            Page::Status
+        );
     }
 
     #[test]

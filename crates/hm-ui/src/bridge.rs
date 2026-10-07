@@ -204,7 +204,18 @@ where
     let value = promise_future(&promise)
         .await
         .map_err(|e| BridgeError::Rejected(js_error_text(&e)))?;
-    serde_json::from_str(&reply_text(&value)).map_err(|e| BridgeError::Decode(e.to_string()))
+    decode_text(&reply_text(&value))
+}
+
+/// JSON 文本 → `T`：先解成 `serde_json::Value`，再 `T::deserialize(&value)`。
+///
+/// 整个 wasm 里契约类型只走 `&Value` 这一个反序列化后端（整帧 `AppState` 本来就是 `&Value` 解的，见
+/// `state.rs`）：直接 `from_str::<T>` 会给每个回包类型再编一份 `&str` 后端，单类型解码代码翻倍（w-size 报告
+/// §3.6 / §10.6、写法规约 W-9）。解码成功时结果与 `from_str::<T>` 相同；失败时的报错文本不带行列号。
+fn decode_text<T: DeserializeOwned>(text: &str) -> Result<T, BridgeError> {
+    let tree =
+        serde_json::from_str::<Value>(text).map_err(|e| BridgeError::Decode(e.to_string()))?;
+    T::deserialize(&tree).map_err(|e| BridgeError::Decode(e.to_string()))
 }
 
 /// 发出命令、不等回包（`renderer-ready` 一类）：失败只记日志。
@@ -433,9 +444,9 @@ pub fn listen_event<T: DeserializeOwned + 'static>(
     })
 }
 
-/// JS 值 → `T`（经 JSON 文本）。
+/// JS 值 → `T`（经 JSON 文本，同 [`cmd`] 走 `&Value` 后端）。
 pub fn decode_value<T: DeserializeOwned>(value: &JsValue) -> Result<T, BridgeError> {
-    serde_json::from_str(&reply_text(value)).map_err(|e| BridgeError::Decode(e.to_string()))
+    decode_text(&reply_text(value))
 }
 
 /* ───────────────────────── 状态流 ───────────────────────── */
@@ -805,5 +816,35 @@ mod tests {
         let (tx, mut rx) = oneshot::<u8>();
         drop(tx);
         assert_eq!(Pin::new(&mut rx).poll(&mut cx), Poll::Ready(None));
+    }
+
+    /// w-size §10.6：回包经 `&Value` 解与直接 `from_str::<T>` 结果相同（整帧样例 + 信封两种形状），
+    /// 坏 JSON / 形状不符都归到 `Decode`。
+    #[test]
+    fn decode_text_goes_through_value_with_same_result() {
+        use hm_contract::types::AppState;
+        const SAMPLE: &str = include_str!("../../hm-core/tests/fixtures/appstate.sample.json");
+        let via_value: AppState = decode_text(SAMPLE).expect("样例整帧");
+        let direct: AppState = serde_json::from_str(SAMPLE).expect("样例整帧");
+        assert_eq!(via_value, direct);
+
+        for reply in [
+            r#"{"ok":true,"format":1}"#,
+            r#"{"ok":false,"error":"forbidden"}"#,
+        ] {
+            let via_value: IpcReply<StateStreamSubscribed> = decode_text(reply).expect("回包");
+            let direct: IpcReply<StateStreamSubscribed> =
+                serde_json::from_str(reply).expect("回包");
+            assert_eq!(via_value, direct, "{reply}");
+        }
+        assert_eq!(decode_text::<()>("null"), Ok(()));
+        assert!(matches!(
+            decode_text::<StateStreamSubscribed>("{\"ok\":"),
+            Err(BridgeError::Decode(_))
+        ));
+        assert!(matches!(
+            decode_text::<StateStreamSubscribed>("[1]"),
+            Err(BridgeError::Decode(_))
+        ));
     }
 }

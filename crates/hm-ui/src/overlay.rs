@@ -681,6 +681,7 @@ fn sub_chips(store: DeckStore, tr: Tr) -> impl IntoView {
             .map(|(text, prio)| {
                 view! { <span class="sub-chip" data-prio=prio.to_string()>{text}</span> }
             })
+            .map(IntoAny::into_any)
             .collect_view()
     }
 }
@@ -773,6 +774,7 @@ fn deck_rows(store: DeckStore, tr: Tr, art: bool) -> impl IntoView {
             Either::Right(
                 rows.into_iter()
                     .map(|row| card_row(row, store, tr, odds, art))
+                    .map(IntoAny::into_any)
                     .collect_view(),
             )
         }

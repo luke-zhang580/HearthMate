@@ -775,7 +775,12 @@ fn row_view(r: RowModel) -> impl IntoView {
         }
     });
     let tip = (!r.tip.is_empty()).then_some(r.tip);
-    let cells = r.cells.into_iter().map(cell_view).collect_view();
+    let cells = r
+        .cells
+        .into_iter()
+        .map(cell_view)
+        .map(IntoAny::into_any)
+        .collect_view();
     view! {
         <tr class=r.unknown.then_some("matrix-unknown")>
             <td data-tip=tip.clone() title=tip>
@@ -799,6 +804,7 @@ fn head_view(m: &TableModel) -> impl IntoView {
                 </th>
             }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     view! {
         <tr>
@@ -876,9 +882,13 @@ pub(crate) fn ArchetypeMatrixCard() -> impl IntoView {
     let has = move || table.with(Option::is_some);
     let head = move || table.with(|m| m.as_ref().map(head_view));
     let rows = move || {
-        table
-            .get()
-            .map(|m| m.rows.into_iter().map(row_view).collect_view())
+        table.get().map(|m| {
+            m.rows
+                .into_iter()
+                .map(row_view)
+                .map(IntoAny::into_any)
+                .collect_view()
+        })
     };
     let summary = move || {
         table

@@ -414,6 +414,7 @@ fn nav_view(tr: Tr, active: RwSignal<&'static str>) -> impl IntoView {
                 </button>
             }
         })
+        .map(IntoAny::into_any)
         .collect_view()
 }
 
@@ -430,6 +431,7 @@ fn list_block(env: Env) -> impl IntoView {
         skeleton().then(|| {
             (0..3)
                 .map(|_| view! { <div class="skel-row"></div> })
+                .map(IntoAny::into_any)
                 .collect_view()
         })
     };
@@ -454,7 +456,7 @@ fn list_block(env: Env) -> impl IntoView {
                 <For
                     each=rows
                     key=|row: &DeckRow| row.fp.clone()
-                    children=move |item: DeckRow| row::deck_item(env, item)
+                    children=move |item: DeckRow| row::deck_item(env, item).into_any()
                 />
             </div>
             // 空态只留一句说明 + 一颗「新增卡组」（IR2-E-36）：「保存当前卡组」就在右侧表单里

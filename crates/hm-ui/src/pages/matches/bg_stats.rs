@@ -79,6 +79,7 @@ pub(crate) fn place_wall(tr: Tr, counts: &[i64], win_cut: usize) -> impl IntoVie
                 </span>
             }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     view! {
         <div class="bg-place-wall" data-tip=tip.clone() title=tip>
@@ -258,6 +259,7 @@ fn hero_row_view(row: HeroRow) -> impl IntoView {
                 </td>
             }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     view! { <tr data-card-id=row.card_id>{cells}</tr> }
 }
@@ -276,6 +278,7 @@ fn overview_view(tr: Tr, m: &BgModel) -> impl IntoView {
         .overview
         .iter()
         .map(|(label, value)| mini_metric(label.clone(), value.clone(), false))
+        .map(IntoAny::into_any)
         .collect_view();
     let wall = (!m.wall.is_empty()).then(|| place_wall(tr, &m.wall, 4));
     view! {
@@ -291,9 +294,16 @@ fn duo_view(tr: Tr, duo: Option<&DuoBlock>) -> impl IntoView {
                 .cells
                 .iter()
                 .map(|(label, value)| mini_metric(label.clone(), value.clone(), true))
+                .map(IntoAny::into_any)
                 .collect_view();
             let wall = (!d.wall.is_empty()).then(|| place_wall(tr, &d.wall, 2));
-            let heroes = d.heroes.iter().cloned().map(hero_row_view).collect_view();
+            let heroes = d
+                .heroes
+                .iter()
+                .cloned()
+                .map(hero_row_view)
+                .map(IntoAny::into_any)
+                .collect_view();
             (Some((cells, wall)), Some(heroes))
         }
         None => (None, None),
@@ -336,6 +346,7 @@ fn heroes_body(tr: Tr, heroes: Option<&[HeroRow]>) -> AnyView {
             .iter()
             .cloned()
             .map(hero_row_view)
+            .map(IntoAny::into_any)
             .collect_view()
             .into_any(),
         // 收起时也清掉旧行：切换筛选（有单人局 → 只打 Duo）不留陈旧行

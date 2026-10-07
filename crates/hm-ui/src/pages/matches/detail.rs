@@ -134,6 +134,7 @@ fn mulligan_view(tr: Tr, vm: &MatchMulliganViewVM) -> Option<AnyView> {
                 </li>
             }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     let mut meta: Vec<String> = Vec::new();
     if !vm.drawn.is_empty() {

@@ -1,5 +1,6 @@
-# hm-ui 的 trunk 配置（工作目录 crates/hm-ui；`trunk build --release`）。一个入口（index.html）、一个
-# wasm，主窗 / 悬浮层按页选根组件（src/boot.rs）。构建与实测步骤见 README.md。
+# hm-ui 的 trunk 配置（工作目录 crates/hm-ui；`trunk build --release`）。一次构建出两个 wasm 包：index.html
+# 的两条 rel="rust" 链接——主窗包（bin hm-ui，带 hash，注入本页）与悬浮层包（bin hm-ui-overlay，文件名固定，
+# 由拷进 dist 的 overlay.html 加载）。构建、产物文件名与实测步骤见 README.md。
 #
 # release 参数分三处（trunk 不在本文件里管 rustc / wasm-opt 级别）：
 #   · rustc：Cargo.toml [profile.release]  opt-level = "z"、lto = true、codegen-units = 1、panic = "abort"；
@@ -17,6 +18,7 @@ filehash = true
 minify = "on_release"
 # CSP `script-src 'self'` 下内联脚本不执行：把 trunk 默认注入的内联 <script type="module"> 换成外链的
 # boot.js（index.html 用 copy-file 拷进 dist），胶水 JS / wasm 的真实文件名（带 hash）经 data-* 传过去。
+# 只作用于主窗包（悬浮层包那条链接是 data-type="worker"，trunk 不注入脚本）。
 pattern_script = "<script type=\"module\" src=\"{base}boot.js\" data-hm-boot data-js=\"{base}{js}\" data-wasm=\"{base}{wasm}\"></script>"
 
 [tools]
