@@ -27,7 +27,7 @@ use leptos::task::spawn_local;
 use serde::Serialize;
 
 use super::{
-    active_focus_key, art, attr_selector, badge, chip, curve_chart, fmt_plural_num, fmt_time,
+    active_focus_key, attr_selector, badge, chip, curve_chart, fmt_plural_num, fmt_time,
     go_settings, icon, js_num, js_round, klass_tile, lang_or_default, metric, note, note_classed,
     refocus_later, scroll_to_later, t_enum, t_or, tip_kv_attrs, to_fixed, tone_shape, MetricModel,
     NoArgs, NoteAction, NoteTone,
@@ -35,6 +35,7 @@ use super::{
 use crate::app::{use_app, AppCtx, Tab};
 use crate::bridge;
 use crate::components::card_row::{CardRow, CardRowData};
+use crate::components::{card_art_tile_css, card_art_tile_urls};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
 
@@ -1376,7 +1377,7 @@ fn two_line_row_view(row: TwoLineRow) -> impl IntoView {
     }
     class.push_str(" hm-cardrow two-line");
     let card_id = (!row.card_id.is_empty()).then(|| row.card_id.clone());
-    let background = card_id.as_deref().map(art::tile_css);
+    let background = card_id.as_deref().map(card_art_tile_css);
     let gem = gem_class(row.rarity.as_deref());
     let (kv_json, kv_title) = tip_kv_attrs(&row.kv).unzip();
     let kv_head = kv_json.as_ref().map(|_| row.name.clone());
@@ -1429,7 +1430,7 @@ fn two_line_row_view(row: TwoLineRow) -> impl IntoView {
 
 /// 轮次头行的英雄 tile：安全占位图标常在，卡图按回退链逐档尝试，耗尽即移除（TS `bindImgSrcFallback`）。
 fn hero_tile(card_id: Option<&str>) -> impl IntoView {
-    let urls = Arc::new(card_id.map(art::tile_urls).unwrap_or_default());
+    let urls = Arc::new(card_id.map(card_art_tile_urls).unwrap_or_default());
     let step = RwSignal::new(0_usize);
     let img = move || {
         urls.get(step.get()).cloned().map(|src| {
