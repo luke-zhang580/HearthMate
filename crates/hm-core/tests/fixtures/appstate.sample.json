@@ -2171,5 +2171,127 @@
       "fxOpp",
       "secrets"
     ]
+  },
+  "counterBadges": [
+    {
+      "id": "fatigue",
+      "side": "mine",
+      "tone": "resource",
+      "label": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "text": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "tip": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "visible": true,
+      "danger": true,
+      "zero": true
+    }
+  ],
+  "skin": {
+    "main": {
+      "cssVars": {
+        "--hm-base": "#151517",
+        "--hm-accent": "#3b8de0"
+      },
+      "base": "dark",
+      "tileTone": "dark",
+      "classScheme": "wow",
+      "semanticScheme": "default"
+    },
+    "overlay": {
+      "cssVars": {
+        "--hm-surface-rgb": "15 16 22",
+        "--hm-panel-image": "none"
+      },
+      "base": "dark",
+      "tileTone": "light",
+      "classScheme": "frame",
+      "semanticScheme": "deuteranopia",
+      "panelAlpha": 0.94
+    },
+    "autoLight": {
+      "main": {
+        "cssVars": {
+          "--hm-base": "#151517",
+          "--hm-accent": "#3b8de0"
+        },
+        "base": "dark",
+        "tileTone": "dark",
+        "classScheme": "wow",
+        "semanticScheme": "default"
+      },
+      "overlay": {
+        "cssVars": {
+          "--hm-surface-rgb": "15 16 22",
+          "--hm-panel-image": "none"
+        },
+        "base": "dark",
+        "tileTone": "light",
+        "classScheme": "frame",
+        "semanticScheme": "deuteranopia",
+        "panelAlpha": 0.94
+      }
+    }
   }
 }
