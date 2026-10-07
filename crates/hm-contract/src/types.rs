@@ -94,6 +94,21 @@ contract! {
         /// 品质：1 金色 / 2 钻石 / 3 异画（无则普通）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub premium: Option<i64>,
+        /// 抽牌概率（WASM 批 4 O-01）：概率列开着、这张牌还在牌库里且牌库非空时给（我方主列表 / 对手导入卡组行）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub draw_odds: Option<crate::deck_panel::DrawOddsVM>,
+        /// meta 胜率行（WASM 批 4 O-01）：我方主列表、概率列开着且 `metaStats` 多键命中时给
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub meta: Option<crate::deck_panel::CardMetaVM>,
+        /// 与对手生成 / 衍生物联动（WASM 批 4 O-01，`.linked`）：只标我方主列表还有剩余的行；只写 `Some(true)`
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub linked: Option<bool>,
+        /// 不进主列表（WASM 批 4 O-01）：「显示已抽」关着时抽光的行；只写 `Some(true)`
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub hidden: Option<bool>,
+        /// 灰显（WASM 批 4 O-01，`.depleted`）：抽光且剩余可信的行（我方模型未污染 / 备牌区 / 对手模型可信）；只写 `Some(true)`
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub depleted: Option<bool>,
     }
 }
 
@@ -150,6 +165,15 @@ contract! {
         /// 从对手手上偷来
         #[serde(skip_serializing_if = "Option::is_none")]
         pub stolen: Option<bool>,
+        /// 来源档（WASM 批 4 O-01）：标记位图标与键值表「来源」行
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub source_kind: Option<crate::deck_panel::OwnHandSourceKind>,
+        /// 费用变化档（WASM 批 4 O-01）：有变化时右端写「现费←原费」；无变化时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub cost_delta: Option<crate::deck_panel::HandCostDelta>,
+        /// 入手回合文案（WASM 批 4 O-01）：调度期入手为 `overlay.oppHandStart`，否则 `overlay.turn`（游戏回合）；无 `turn` 时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub turn_label: Option<UiText>,
     }
 }
 
@@ -229,6 +253,16 @@ contract! {
         /// （剩余按上界显示、不给概率）。只写 `Some(true)`，本局粘性。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub model_tainted: Option<bool>,
+        /// 剩余牌库的联动键（WASM 批 4 O-01）：还有剩余的牌剥去 `CORE_` / `VAN_` 后的 id，按主列表顺序去重；
+        /// 对手面板手牌的「卡组联动」高亮按它比对。没有剩余牌时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub link_keys: Option<Vec<String>>,
+        /// 主列表概率列开着（WASM 批 4 O-01）：概率设置开着且模型未污染；只写 `Some(true)`
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub odds_column: Option<bool>,
+        /// 行内胜率引用到的来源注记（WASM 批 4 O-01，见 `CardMetaVM.note`）；没有行引用时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub meta_notes: Option<crate::deck_panel::MetaNotesVM>,
     }
 }
 
@@ -463,6 +497,12 @@ contract! {
         pub source: DeckKnownSource,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub position: Option<DeckPosition>,
+        /// 已知来源文案（WASM 批 4 O-01）：`overlay.deckKnown.<source>`
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub source_text: Option<UiText>,
+        /// 牌库位置文案（WASM 批 4 O-01）：牌库顶 / 牌库底 / 第 N 张；位置不可知时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub position_text: Option<UiText>,
     }
 }
 
@@ -4882,6 +4922,9 @@ contract! {
         /// 皮肤（WASM 批 3，M-08）：主窗 / 悬浮层各自的令牌表与宿主属性，宿主按皮肤设置算好；低频分片（不进热帧）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub skin: Option<crate::skin::SkinFrameVM>,
+        /// 悬浮层构筑·卡组面板的面板级口径（WASM 批 4 O-01：告警行 / 底栏「今日」与思考胶囊）；宿主每帧恒给，热帧里、只发悬浮层类窗口
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub deck_panel: Option<crate::deck_panel::DeckPanelVM>,
     }
 }
 

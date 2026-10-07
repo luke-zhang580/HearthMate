@@ -69,3 +69,7 @@ pub mod settings_ui;
 
 /// 皮肤引擎（M-08，WASM 批 3）：纯函数、无 IO、可编到 wasm32；`hm-ui` 直接调，宿主经 `hm_core::skin` 调同一份。
 pub mod skin;
+
+/// 悬浮层构筑·卡组面板的契约（WASM 批 4 O-01）：抽牌概率 / meta 胜率行 / 来源注记 / 手牌来源与费用档、面板级的告警行
+/// 与底栏胶囊（`AppState.deckPanel`）；宿主经 `hm_core::deck_panel` 判定并重导出。
+pub mod deck_panel;

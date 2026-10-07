@@ -21,6 +21,7 @@
 //! | [`deckstring`] / [`markers`] / [`counters`] / [`card_id`] | 同名 TS 模块 | 规则 |
 //! | [`deck_rules`] | `src/shared/deckBuilder.ts` / `curve.ts`（定义在 `hm-contract`，这里重导出） | WASM 批 2 |
 //! | [`overlay_vm`] | `src/shared/overlay/panel.ts` 的阶段 / 自动展开 + `overlay.ts` 的面板显隐 | WASM 批 4 |
+//! | [`deck_panel`] | `src/shared/overlay/prob.ts` + `overlayConstructed/{deck,deckKnown}.ts` + `overlayMath.ts` 的 `metaOf` + `overlayHud.ts` 底栏 | WASM 批 4 |
 //! | [`skin`] | `src/shared/skin.ts`（皮肤引擎；定义在 `hm-contract`，这里重导出） | WASM 批 3 |
 //!
 //! 契约：所有跨 IPC 的结构体遵守规格 §2.1（camelCase、`Option` + `skip_serializing_if`、
@@ -128,6 +129,11 @@ pub mod replay;
 /// 悬浮层阶段机（WASM 批 4 O-00）：场景 / 卡组面板阶段标记 / 面板显隐 / 自动展开 → `AppState.overlay`
 /// （契约形状在 `hm_contract::overlay`，这里重导出）。
 pub mod overlay_vm;
+
+/// 悬浮层构筑·卡组面板（WASM 批 4 O-01）：抽牌概率 / 「显示已抽」过滤 / 两向联动键 / meta 胜率多键回查与来源注记 /
+/// 牌库已知牌与手牌标签 → `CardVM` / `DeckVM` 等末尾字段，告警行与底栏胶囊 → `AppState.deckPanel`
+///（契约形状在 `hm_contract::deck_panel`，这里重导出）。
+pub mod deck_panel;
 
 /// 测试替身（`MapCardsDb` / `NullCardsDb`，C3-14）；只在测试或 `test-support` feature 下编译。
 #[cfg(any(test, feature = "test-support"))]
