@@ -69,3 +69,7 @@ pub mod settings_ui;
 
 /// 皮肤引擎（M-08，WASM 批 3）：纯函数、无 IO、可编到 wasm32；`hm-ui` 直接调，宿主经 `hm_core::skin` 调同一份。
 pub mod skin;
+
+/// 构筑对手面板 / 奥秘 / 墓地 / 持续物 / 场面标记的宿主口径（WASM 批 4 O-02）：对局态 VM 上语义字段引用的枚举
+/// （手牌来源 / 入手回合 / 墓地机制池 / 场面关键词）与 `AppState.oppPanel` 的形状；宿主经 `hm_core::opp_panel` 判定并重导出。
+pub mod opp_panel;
