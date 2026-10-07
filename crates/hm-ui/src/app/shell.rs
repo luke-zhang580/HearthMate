@@ -32,7 +32,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::{
-    app_version_label, clipboard_preview, delegates, has_arena_context, nav_tab_visible,
+    app_version_label, clipboard_preview, delegates, has_arena_context, nav_tab_shown,
     update_banner_version, AppCtx, Tab,
 };
 use crate::bridge;
@@ -46,11 +46,11 @@ use crate::pages::matches::MatchesPage;
 use crate::skin;
 use crate::state::{self, StateSignal};
 
-/// 导航显隐的输入：模式（整帧里只取这一位，Memo 挡住每帧的无关变化）+ 会话内只升不降的两面旗
-/// （TS `arenaTabSeen` / `decklibNamed`）。
+/// 导航显隐的输入：模式（整帧里只取这一位，Memo 挡住每帧的无关变化；首帧前为 `None`）+ 会话内只升不降的
+/// 两面旗（TS `arenaTabSeen` / `decklibNamed`）。
 #[derive(Clone, Copy)]
 struct NavFlags {
-    expert: Memo<bool>,
+    expert: Memo<Option<bool>>,
     arena_seen: RwSignal<bool>,
     decklib_named: RwSignal<bool>,
 }
@@ -58,21 +58,23 @@ struct NavFlags {
 impl NavFlags {
     fn new(state: StateSignal) -> Self {
         Self {
-            // 缺 state 时按普通（TS：`state ? uiMode !== 'expert' : true`）
             expert: Memo::new(move |_| {
-                state.with(|s| {
-                    s.as_ref()
-                        .is_some_and(|s| s.settings.ui_mode == UiMode::Expert)
-                })
+                state.with(|s| s.as_ref().map(|s| s.settings.ui_mode == UiMode::Expert))
             }),
             arena_seen: RwSignal::new(false),
             decklib_named: RwSignal::new(false),
         }
     }
 
-    /// 某页现在该不该出现在侧栏（订阅模式与两面旗）。
+    /// 专家模式（首帧前按普通，同 TS `state ? uiMode !== 'expert' : true`）。
+    fn expert(self) -> bool {
+        self.expert.get() == Some(true)
+    }
+
+    /// 某页现在该不该出现在侧栏（订阅模式与两面旗）。首帧前六项全露（TS `syncNavVisibility` 在 `!state` 时不动
+    /// DOM，index.html 静态六项全显；NEW-hmui-b1-06）。
     fn visible(self, tab: Tab) -> bool {
-        nav_tab_visible(
+        nav_tab_shown(
             tab,
             self.expert.get(),
             self.arena_seen.get(),
@@ -650,7 +652,8 @@ fn placeholder_page(tab: Tab, tr: Tr) -> impl IntoView {
 /// `sample_lang` = 无宿主时读哪份字典。
 #[component]
 pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
-    let tr = Tr::default();
+    // 首帧前用启动字典：壳上常驻几处写 index.html 的静态英文，其余空着，不闪原始键名（NEW-hmui-b1-06）
+    let tr = Tr::boot();
     let state: StateSignal = RwSignal::new(None);
     let tab = RwSignal::new(Tab::Status);
     let ctx = AppCtx { state, tr, tab };
@@ -688,7 +691,7 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
 
     // 竞技场上下文一经出现就留到本次会话结束（只在普通模式下看，同 TS navTabVisible）
     Effect::new(move |_| {
-        if flags.arena_seen.get_untracked() || flags.expert.get() {
+        if flags.arena_seen.get_untracked() || flags.expert() {
             return;
         }
         if state.with(|s| s.as_ref().is_some_and(|s| has_arena_context(s))) {

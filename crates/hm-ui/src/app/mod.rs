@@ -177,6 +177,17 @@ pub fn nav_tab_visible(tab: Tab, expert: bool, arena_seen: bool, decklib_named: 
     }
 }
 
+/// 侧栏某页露不露（壳用）：首帧前（`expert` 为 `None`）六项全露——TS `syncNavVisibility` 在 `!state` 时不动 DOM、
+/// index.html 静态六项全显（NEW-hmui-b1-06）；有帧后按 [`nav_tab_visible`]。
+pub fn nav_tab_shown(
+    tab: Tab,
+    expert: Option<bool>,
+    arena_seen: bool,
+    decklib_named: bool,
+) -> bool {
+    expert.is_none_or(|expert| nav_tab_visible(tab, expert, arena_seen, decklib_named))
+}
+
 /// 「这个人玩竞技场」的现成信号（TS `hasArenaContext`，只读整帧、不额外发 IPC）。
 ///
 /// 与 TS 的差异：TS 最后还看「已加载的战绩缓存里有没有竞技场对局」——战绩页在批 2 迁移，批 1 的
@@ -284,6 +295,16 @@ mod tests {
             "卡组库被点名"
         );
         assert!(nav_tab_visible(Tab::Builder, false, false, true));
+    }
+
+    #[test]
+    fn every_tab_is_shown_before_the_first_frame() {
+        for tab in Tab::NAV {
+            assert!(nav_tab_shown(tab, None, false, false), "首帧前六项全露");
+        }
+        assert!(!nav_tab_shown(Tab::Arena, Some(false), false, false));
+        assert!(nav_tab_shown(Tab::Arena, Some(true), false, false));
+        assert!(nav_tab_shown(Tab::DeckLib, Some(false), false, true));
     }
 
     #[test]
