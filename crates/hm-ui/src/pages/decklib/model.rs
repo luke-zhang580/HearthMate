@@ -136,10 +136,7 @@ impl StatsBook {
     pub(super) fn settle_ok(&mut self, key: &str, stats: DeckStats, rev: i64) -> bool {
         self.inflight.remove(key);
         self.failed.remove(key);
-        let changed = self
-            .entries
-            .get(key)
-            .is_none_or(|(prev, _)| *prev != stats);
+        let changed = self.entries.get(key).is_none_or(|(prev, _)| *prev != stats);
         self.entries.insert(key.to_owned(), (stats, rev));
         changed
     }
@@ -183,8 +180,8 @@ pub(super) fn db_gen(status: &str, locale: &str, count: i64, build: Option<i64>)
 }
 
 /// 分析缓存键 = 卡库代次 + 卡组码。
-pub(super) fn analysis_key(gen: &str, code: &str) -> String {
-    format!("{gen}|{code}")
+pub(super) fn analysis_key(card_gen: &str, code: &str) -> String {
+    format!("{card_gen}|{code}")
 }
 
 /// 卡库代次 + 卡组码 → 分析（`None` = 宿主回 `null`，面板写「分析失败」）；有界，按插入序淘汰。
@@ -373,7 +370,11 @@ pub(super) fn record_model(tr: Tr, view: StatsView<'_>) -> RecordModel {
     );
     let tip = tr.fmt(
         "decklib.record",
-        &[("w", w.as_str()), ("l", l.as_str()), ("rate", rate.as_str())],
+        &[
+            ("w", w.as_str()),
+            ("l", l.as_str()),
+            ("rate", rate.as_str()),
+        ],
     );
     let kv = vec![
         (tr.get("matches.filter.won"), w.clone()),
@@ -956,7 +957,11 @@ mod tests {
     #[test]
     fn stats_key_carries_name_u8() {
         assert_eq!(stats_key("AAECAR8=", "快攻猎"), "AAECAR8=\u{0}快攻猎");
-        assert_ne!(stats_key("A", "x"), stats_key("A", "y"), "名字不同即另一套统计");
+        assert_ne!(
+            stats_key("A", "x"),
+            stats_key("A", "y"),
+            "名字不同即另一套统计"
+        );
     }
 
     #[test]
@@ -1089,7 +1094,11 @@ mod tests {
             "宿主回 null：分析失败"
         );
         assert!(!book.claim(&cold), "同一代次内照常命中，不重发");
-        assert_eq!(book.panel(&ready), PanelState::Missing, "换代后旧结果不命中");
+        assert_eq!(
+            book.panel(&ready),
+            PanelState::Missing,
+            "换代后旧结果不命中"
+        );
         assert!(book.claim(&ready), "换代后重新分析");
     }
 
