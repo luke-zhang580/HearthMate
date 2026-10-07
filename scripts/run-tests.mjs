@@ -47,14 +47,14 @@ export const TEST_ROOT = '.test-dist/test';
  * 调低必须是一次有意的、写进提交信息的决定。
  */
 export const MEASURED = Object.freeze({
-  files: 133,
-  tests: 1032,
-  at: 'int/r11 d19e0e53 门禁实测（133 个文件 / 1032 个用例）',
+  files: 136,
+  tests: 1035,
+  at: 'int/r12 9ffea898 收口门禁实测（136 个文件 / 1035 个用例）',
 });
 export const FLOOR_RATIO = 0.95;
 export const STALE_RATIO = 0.9;
-export const MIN_TEST_FILES = 126;
-export const MIN_TESTS = 980;
+export const MIN_TEST_FILES = 129;
+export const MIN_TESTS = 983;
 
 /**
  * 单个用例的超时上限（Q4）。node --test 的默认值是 Infinity：任一用例挂死（未 resolve 的

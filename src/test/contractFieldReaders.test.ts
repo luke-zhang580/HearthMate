@@ -61,20 +61,14 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'SetUiModeReply.snapshotSkipped': 'WASM 页面读（TS 不读）',
   // ── r10-gaps-a：批 2 宿主补缺（hm-ui 战绩页 / 卡组库读宿主口径；TS 渲染层照旧本地算） ──
   'DeckStats.rateTone': 'WASM 页面读（TS 不读）',
-  'DeckStats.lowSample': 'WASM 页面读（TS 不读）',
   'MatchShareCardVM.rateTone': 'WASM 页面读（TS 不读）',
-  'MatchShareCardVM.lowSample': 'WASM 页面读（TS 不读）',
   'BgPlaceHeadlineVM.avgTone': 'WASM 页面读（TS 不读）',
   'MatchBgOnlyMetricsVM.avgTone': 'WASM 页面读（TS 不读）',
   'MatchSummary.barRows': 'WASM 页面读（TS 不读）',
   'MatchSummary.bgStats': 'WASM 页面读（TS 不读）',
   'MulliganGroupStat.winRate': 'WASM 页面读（TS 不读）',
   'MulliganGroupStat.adviceRate': 'WASM 页面读（TS 不读）',
-  'MulliganCardStat.keepRate': 'WASM 页面读（TS 不读）',
-  'MulliganCardStat.keptWr': 'WASM 页面读（TS 不读）',
-  'MulliganCardStat.replacedWr': 'WASM 页面读（TS 不读）',
   'MulliganCardStat.adviceRate': 'WASM 页面读（TS 不读）',
-  'ArchiveSummaryReply.rate': 'WASM 页面读（TS 不读）',
   'ArchiveSummaryReply.nonBgWl': 'WASM 页面读（TS 不读）',
   'ArchiveSummaryReply.monthRows': 'WASM 页面读（TS 不读）',
   'ArchetypeMatrix.thinMin': 'WASM 页面读（TS 不读）',
@@ -86,9 +80,6 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'OverlayPanelsVM.secretCands': 'WASM 页面读（TS 不读）',
   'OverlayPanelsVM.secretsInDeck': 'WASM 页面读（TS 不读）',
   'OverlaySoloVM.deckPhase': 'WASM 页面读（TS 不读）',
-  // ── w3-host-skin：hm-ui 读宿主皮肤分片；TS 渲染层照旧自己派生 ──
-  'SkinVM.cssVars': 'WASM 页面读（TS 不读）',
-  'SkinFrameVM.autoLight': 'WASM 页面读（TS 不读）',
   // r10-gaps-a 补登（词法扫描另报的 5 个：战绩矩阵格色阶、战棋英雄 / 桶的前四率与夺冠率）
   'ArchetypeCellVM.rateTone': 'WASM 页面读（TS 不读）',
   'MatchBgHeroRowVM.topRate': 'WASM 页面读（TS 不读）',
@@ -289,6 +280,11 @@ test('IR2-D-14：契约里渲染层零读取的字段都有归类（新加的死
   const known = new Set(fields);
   const stale = Object.keys(UNREAD_CONTRACT_FIELDS).filter((f) => !known.has(f));
   assert.deepEqual(stale, [], '这些登记项在契约里已不存在');
+  // 登记项必须仍是零读取（同一词法口径下渲染层已出现该字段名，登记就过时了——有了读点就删掉）
+  const nowRead = Object.keys(UNREAD_CONTRACT_FIELDS).filter((f) =>
+    ids.has(f.slice(f.indexOf('.') + 1)),
+  );
+  assert.deepEqual(nowRead, [], '这些登记项渲染层已有读者，从 UNREAD_CONTRACT_FIELDS 删掉');
   // 验收口径：零读取数 ≤ 已归类数
   assert.ok(unread.length <= Object.keys(UNREAD_CONTRACT_FIELDS).length);
 });
