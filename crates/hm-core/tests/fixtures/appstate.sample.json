@@ -1057,7 +1057,8 @@
     "mySpellPower": 1,
     "oppSpellPower": 0,
     "matchStartedAt": 1758268000000,
-    "playTimelineTruncated": true
+    "playTimelineTruncated": true,
+    "streamerMaskUntil": 1758268020000
   },
   "secrets": {
     "count": 2,
@@ -2170,6 +2171,144 @@
       "fxMine",
       "fxOpp",
       "secrets"
-    ]
+    ],
+    "mulligan": {
+      "cards": [
+        {
+          "cardId": "CS2_029",
+          "name": "火球术",
+          "pos": 1,
+          "keepPct": 61.5,
+          "keepWr": 52.25,
+          "trusted": true,
+          "tone": "keep",
+          "lowSample": false,
+          "advice": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "keepText": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "wrText": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "sample": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        }
+      ],
+      "withHead": true
+    },
+    "handMarkers": {
+      "compact": false,
+      "chips": [
+        {
+          "turn": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "badge": "stolen",
+          "prepared": true,
+          "cost": 4,
+          "name": "暴风城勇…",
+          "buffs": 2,
+          "aged": true
+        }
+      ]
+    }
   }
 }

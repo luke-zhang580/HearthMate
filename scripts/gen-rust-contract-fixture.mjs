@@ -520,6 +520,8 @@ const state = {
     oppSpellPower: 0,
     matchStartedAt: 1758268000000,
     playTimelineTruncated: true,
+    // WASM 批 4（w4-host-stage，O-07g）：主播遮罩主贴片的收起时刻（主播模式开着且对局中才给）
+    streamerMaskUntil: 1758268020000,
   },
   secrets: {
     count: 2,
@@ -946,6 +948,41 @@ const state = {
     },
     solo: { deckPhase: 'waiting', bg: false, arena: false },
     autoExpand: ['fxMine', 'fxOpp', 'secrets'],
+    // WASM 批 4（w4-host-stage，O-04 / O-07d）：留牌舞台逐格评分与对手手牌标记胶囊；可选字段都给值，
+    // 五处 UiText 都给满字段（宿主口径里 tone 只在可信时给、prepared / aged 只写 true，这里照样给出以覆盖路径）
+    mulligan: {
+      cards: [
+        {
+          cardId: 'CS2_029',
+          name: '火球术',
+          pos: 1,
+          keepPct: 61.5,
+          keepWr: 52.25,
+          trusted: true,
+          tone: 'keep',
+          lowSample: false,
+          advice: UI_TEXT_FULL,
+          keepText: UI_TEXT_FULL,
+          wrText: UI_TEXT_FULL,
+          sample: UI_TEXT_FULL,
+        },
+      ],
+      withHead: true,
+    },
+    handMarkers: {
+      compact: false,
+      chips: [
+        {
+          turn: UI_TEXT_FULL,
+          badge: 'stolen',
+          prepared: true,
+          cost: 4,
+          name: '暴风城勇…',
+          buffs: 2,
+          aged: true,
+        },
+      ],
+    },
   },
   // WASM 批 4（w4-host-badges，O-03）：悬浮层计数徽章（CounterBadgeVM）；三处 UiText 都给满字段，
   // danger / zero 只写 true（宿主口径），这里照样给出以覆盖路径

@@ -1429,6 +1429,8 @@ pub fn compose_frame(
     );
     // WASM 批 4 O-00：悬浮层阶段机（场景 / 阶段标记 / 面板显隐 / 自动展开），读本帧已叠好的 `hs` / 对局态
     attach_overlay_vm(&mut snapshot, shell.overlay_flags);
+    // WASM 批 4 O-04：留牌贴牌舞台的逐格评分（门在上一步的 `overlay.panels.mulliganStage`），读 metaStats 分片
+    attach_mulligan_stage(&mut snapshot, data);
     // WASM 批 4（O-03）：悬浮层计数徽章，读本帧 `counters` / `game` / `opp` / `deck` 与下发的那份设置分片
     attach_counter_badges(&mut snapshot, &shell.settings.1);
     // 只给部分窗口的字段先摘下（r10-gaps-b）：其余字段照旧只序列化一次，再按受众拼回
@@ -1591,6 +1593,39 @@ fn attach_overlay_vm(
         flags,
     });
     snapshot.overlay = Some(vm);
+}
+
+/// 留牌贴牌舞台的逐格评分（WASM 批 4 O-04，[`hm_core::overlay_stage::mulligan_stage_vm`]）：`AppState.overlay.mulligan`。
+///
+/// 只在 `overlay.panels.mulliganStage` 为真时给（门由 [`attach_overlay_vm`] 判好，这里不重判）。评分读的是下发给渲染层的
+/// 同一组分片——`metaStats` / `metaStatsSources` / `metaStatsSample` 与云统计分片的 `constructed.aggregate`（TS
+/// `mulliganAdvice` 读的就是这几项）——所以要在数据面到手之后叠，不能放进对局态 VM。纯计算、不读时钟。
+fn attach_mulligan_stage(snapshot: &mut hm_core::types::AppState, data: &DataPlane) {
+    let Some(overlay) = snapshot.overlay.as_mut() else {
+        return;
+    };
+    if !overlay.panels.mulligan_stage {
+        return;
+    }
+    let hand = snapshot
+        .deck
+        .as_ref()
+        .and_then(|d| d.mulligan_hand.as_deref())
+        .unwrap_or_default();
+    let cloud_aggregate = data
+        .cloud
+        .value
+        .pointer("/constructed/aggregate")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    overlay.mulligan =
+        hm_core::overlay_stage::mulligan_stage_vm(&hm_core::overlay_stage::MulliganStageInput {
+            hand,
+            meta: &data.meta.value,
+            sources: &data.meta_sources.value,
+            sample: data.meta_sample,
+            cloud_aggregate,
+        });
 }
 
 /// 悬浮层计数徽章（WASM 批 4，O-03；[`hm_core::counters::badges`]）：`AppState.counterBadges`，宿主每帧恒给
@@ -4496,6 +4531,97 @@ mod tests {
         assert_eq!(ov["panels"]["deck"], json!(false), "{ov}");
         assert_eq!(ov["panels"]["opp"], json!(false), "{ov}");
         assert!(ov.get("phase").is_none(), "{ov}");
+    }
+
+    /// O-04：调度期帧带留牌舞台的逐格评分（`overlay.mulligan`），评分读本帧下发的 metaStats / metaStatsSources /
+    /// metaStatsSample 与云统计 `constructed.aggregate`；门关着（离开调度）不带。
+    #[test]
+    fn frame_carries_mulligan_stage() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let lite = |id: &str, name: &str, cost: i64, pos: Option<i64>| hm_core::types::CardLiteVM {
+            card_id: id.to_string(),
+            name: name.to_string(),
+            cost,
+            pos,
+            ..hm_core::types::CardLiteVM::default()
+        };
+        let engine = |during: bool| super::EngineFrameInput {
+            snapshot: hm_core::types::AppState {
+                game: hm_core::types::GameVM {
+                    in_game: true,
+                    turn: 1,
+                    during_mulligan: Some(during),
+                    game_type: Some("GT_RANKED".to_string()),
+                    ..hm_core::types::GameVM::default()
+                },
+                deck: Some(hm_core::types::DeckVM {
+                    mulligan_hand: Some(vec![
+                        lite("GAME_005", "幸运币", 0, None),
+                        lite("C3", "丙", 3, Some(3)),
+                        lite("A1", "甲", 1, Some(1)),
+                        lite("B2", "乙", 2, Some(2)),
+                    ]),
+                    ..hm_core::types::DeckVM::default()
+                }),
+                ..hm_core::types::AppState::default()
+            },
+            ..super::EngineFrameInput::default()
+        };
+        let data = DataPlane {
+            meta: crate::state::ShardValue::by_content(json!({
+                "A1": { "mullKeep": 61.5, "mullWr": 52.25, "mullKeepN": 1200, "mullKeepReliable": true },
+                "CORE_B2": { "mullKeep": 40.0, "mullKeepN": 30, "mullKeepReliable": true },
+            })),
+            meta_sources: crate::state::ShardValue::by_content(json!({
+                "A1": { "mullKeep": "local" },
+                "B2": { "mullKeep": "cloud" },
+            })),
+            cloud: crate::state::ShardValue::by_content(json!({
+                "constructed": { "aggregate": true },
+            })),
+            ..DataPlane::default()
+        };
+
+        let hot = super::build_frame_with(&mut c, engine(true), 1, &data).hot_map();
+        let ov = &hot["overlay"];
+        assert_eq!(ov["panels"]["mulliganStage"], json!(true), "{ov}");
+        let stage = &ov["mulligan"];
+        let ids: Vec<&str> = stage["cards"]
+            .as_array()
+            .expect("cards 数组")
+            .iter()
+            .filter_map(|c| c["cardId"].as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            ["A1", "B2", "C3"],
+            "去币、按 ZONE_POSITION 排：{stage}"
+        );
+        assert_eq!(stage["withHead"], json!(true), "{stage}");
+        let a = &stage["cards"][0];
+        assert_eq!(a["trusted"], json!(true), "{a}");
+        assert_eq!(a["tone"], json!("keep"), "{a}");
+        assert_eq!(a["advice"]["key"], json!("overlay.mullAdvKeep"), "{a}");
+        assert_eq!(a["keepText"]["raw"], json!("61.5%"), "{a}");
+        assert_eq!(a["wrText"]["raw"], json!("52.3%"), "{a}");
+        assert_eq!(a["sample"]["vars"]["n"]["raw"], json!("1.2k"), "{a}");
+        // 云端来源 + 跨原型聚合：不可信，挂 ○、写原因（多键回查命中 CORE_B2）
+        let b = &stage["cards"][1];
+        assert_eq!(b["trusted"], json!(false), "{b}");
+        assert_eq!(b["lowSample"], json!(true), "{b}");
+        assert_eq!(b["advice"]["key"], json!("overlay.mullAggregate"), "{b}");
+        assert!(b.get("tone").is_none(), "{b}");
+        let c3 = &stage["cards"][2];
+        assert_eq!(c3["advice"]["key"], json!("overlay.mullNoData"), "{c3}");
+        assert_eq!(c3["keepText"]["raw"], json!("—"), "{c3}");
+
+        // 已离开换牌（MAIN_*）：门关着，不带舞台
+        let hot = super::build_frame_with(&mut c, engine(false), 2, &data).hot_map();
+        let ov = &hot["overlay"];
+        assert_eq!(ov["panels"]["mulliganStage"], json!(false), "{ov}");
+        assert!(ov.get("mulligan").is_none(), "{ov}");
     }
 
     /// 设置开关逐键落到 `OverlayFlags`：出厂值（`default_settings_map`，不含首启覆盖）与契约 `AppSettings::default()`

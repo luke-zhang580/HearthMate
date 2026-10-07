@@ -50,6 +50,10 @@ use hm_core::match_views::*;
 use hm_core::overlay_vm::{
     OverlayFoldKey, OverlayPanelsVM, OverlayPhase, OverlayScene, OverlaySoloVM, OverlayVM,
 };
+// WASM 批 4 O-04 / O-07d：贴屏部件内容（OverlayVM.mulligan / .handMarkers）的契约在 `hm_contract::overlay_stage`
+use hm_core::overlay_stage::{
+    MulliganStageCardVM, MulliganStageVM, OppHandMarkerBadge, OppHandMarkerChipVM, OppHandMarkersVM,
+};
 use hm_core::prev_settings::{
     RestorePrevSettingsReply, RestorePrevSettingsRequest, SettingsSnapshotKind,
 };
@@ -489,13 +493,19 @@ fn modules() -> Vec<Module> {
         },
         Module {
             file: "overlay.ts",
-            title: "悬浮层阶段机 AppState.overlay（WASM 批 4 O-00）：场景 / 卡组面板阶段标记 / 面板显隐 / 自动展开",
+            title: "悬浮层阶段机 AppState.overlay（WASM 批 4 O-00）：场景 / 卡组面板阶段标记 / 面板显隐 / 自动展开 / 留牌舞台与手牌标记的内容",
             types: exported![
                 OverlayScene,
                 OverlayPhase,
                 OverlayFoldKey,
                 OverlayPanelsVM,
                 OverlaySoloVM,
+                // w4-host-stage（O-04 / O-07d）：留牌舞台逐格评分与对手手牌标记胶囊
+                MulliganStageCardVM,
+                MulliganStageVM,
+                OppHandMarkerBadge,
+                OppHandMarkerChipVM,
+                OppHandMarkersVM,
                 OverlayVM,
             ],
         },

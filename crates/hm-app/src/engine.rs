@@ -428,6 +428,9 @@ pub struct Engine {
     /// 本局 Power.log 片段截取（WP-4E / F1-10）：`feed_power` 逐行喂，`drain` 按战绩来源键取走，
     /// 由 [`crate::app::deliver_drain`] 在锁外写进 `<userData>/replays/`。
     snippets: hm_data::matches::snippet::SnippetCapture,
+    /// 主播遮罩主贴片的窗口起点（WASM 批 4 O-07g）：设置下发时记「对局中途打开」的沿，出快照时只做比较
+    /// （`GameVM.streamerMaskUntil`；组帧不读时钟）。
+    streamer_mask: hm_core::overlay_stage::StreamerMaskClock,
 }
 
 /// 截断重置动作（[`Engine::apply_truncation`]；`watcher::truncation_resets` 由各 tail 的截断标志得出）。
@@ -653,6 +656,7 @@ impl Engine {
             detach_due: None,
             bg_pool_shard: None,
             snippets: hm_data::matches::snippet::SnippetCapture::new(),
+            streamer_mask: hm_core::overlay_stage::StreamerMaskClock::default(),
         };
         engine.preheat_secret_pools();
         engine
@@ -696,7 +700,12 @@ impl Engine {
     }
 
     /// 同步设置（TS 的 `getSettings()` 是每次现读；Rust 侧由宿主在变更时推）。
+    ///
+    /// 设置下发是事件：主播模式由关切开的那一刻在这里记（O-07g，TS `noteStreamerGameFlow` 的 `reset`），
+    /// 时钟与 `Tracker::game_start_wall` 同一个（`hm_data::clock::system_now_ms`），两个起点可以直接比。
     pub fn apply_settings(&mut self, settings: AppSettings) {
+        self.streamer_mask
+            .observe(settings.streamer_mode, hm_data::clock::system_now_ms);
         self.tracker.settings = settings;
     }
 
@@ -1399,8 +1408,17 @@ impl Engine {
             // 叠加点：云端英雄场均 / 前四、英雄选择候选、对手 MMR 由 `app::attach_store_lookups` 补
         }
 
+        let mut game = self.tracker.game_vm();
+        // WASM 批 4 O-07g：主播遮罩主贴片的 20 s 窗口。两个起点都是事件时刻记下的墙钟（本局开始 / 设置下发），
+        // 这里只比较不读时钟：同内容的两帧仍然相等
+        game.streamer_mask_until = self.streamer_mask.mask_until(
+            game.in_game,
+            self.tracker.settings.streamer_mode,
+            self.tracker.game_start_wall,
+        );
+
         AppState {
-            game: self.tracker.game_vm(),
+            game,
             // 叠加点：`deck.record`（卡组战绩）由 `app::attach_store_lookups` 从战绩库挂
             deck: self.tracker.deck_vm(),
             // 叠加点：`opp.history`（重逢战绩）同上
@@ -1888,6 +1906,47 @@ mod tests {
         let mut e = engine();
         e.feed_power(&real_log_head(400), false);
         assert!(e.state_snapshot().game.in_game);
+    }
+
+    /// O-07g（TS `noteStreamerGameFlow` + `streamerMaskWithinWindow`）：主播遮罩主贴片的窗口进 `GameVM`。
+    /// 主播模式关着 / 局外不给；对局中由关切开，起点改为那一刻（晚于本局开始）；再下发一次没有沿，不动。
+    #[test]
+    fn streamer_mask_window_follows_game_start_and_switch_on() {
+        let mut e = engine();
+        let mut settings = hm_core::types::AppSettings::default();
+        e.apply_settings(settings.clone());
+        assert_eq!(
+            e.state_snapshot().game.streamer_mask_until,
+            None,
+            "局外不给"
+        );
+        let before = hm_data::clock::system_now_ms();
+        e.feed_power(&real_log_head(400), false);
+        let snap = e.state_snapshot();
+        assert!(snap.game.in_game);
+        assert_eq!(snap.game.streamer_mask_until, None, "主播模式关着不给");
+
+        settings.streamer_mode = true;
+        e.apply_settings(settings.clone());
+        let until = e
+            .state_snapshot()
+            .game
+            .streamer_mask_until
+            .expect("对局中打开主播模式应给窗口");
+        let after = hm_data::clock::system_now_ms();
+        assert!(
+            (before + 20_000..=after + 20_000).contains(&until),
+            "{until} 不在 [{before}, {after}] + 20 s 里"
+        );
+        assert!(
+            until >= e.tracker().game_start_wall + 20_000,
+            "起点不早于本局开始"
+        );
+        e.apply_settings(settings.clone());
+        assert_eq!(e.state_snapshot().game.streamer_mask_until, Some(until));
+        settings.streamer_mode = false;
+        e.apply_settings(settings);
+        assert_eq!(e.state_snapshot().game.streamer_mask_until, None);
     }
 
     /// C1-05：OBS / 覆盖页 / 战棋榜 / 构筑云统计改走窄接口，整局逐段与整份快照同口径
