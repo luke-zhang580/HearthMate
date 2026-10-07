@@ -73,9 +73,12 @@
 //!   [`FrameChannels::deliver`] 按订阅窗口的受众挑字节（没列出的受众收全量）；
 //! - 分片 / 字典不裁剪；热帧照旧每次广播都发给每扇窗（渲染层靠热帧确认挂起的分片 / 字典，不能按受众跳过）。
 //!
-//! 现有一项：`status.page` / `status.onboarding`（状态页整页 + 首启引导，每帧 3–6 KB）只给主窗，悬浮层 / 面板的帧
-//! 只留 `status.health` / `status.arenaContext`。悬浮层专属字段（批 4 `OverlayVM`）照同一机制在
-//! `app::scoped_fields` 追加一项、对主窗写 `None` 即可。
+//! 两类对称（`app::scoped_fields`）：
+//!
+//! - **主窗专属**：`status.page` / `status.onboarding`（状态页整页 + 首启引导，每帧 3–6 KB）——悬浮层 / 面板的帧只留
+//!   `status.health` / `status.arenaContext`；
+//! - **悬浮层类专属**（[`ScopedField::overlay_only`]）：`overlay`（批 4 `OverlayVM`）——主窗的帧整键不带；批 4 的
+//!   `counterBadges` 照此一行挂上。
 //!
 //! # 成本口径（AR-06）
 //!
@@ -338,6 +341,16 @@ pub struct ScopedField {
 }
 
 impl ScopedField {
+    /// 悬浮层类专属的顶层字段（悬浮层与独立面板收、主窗整键不带）：`full` 是值 JSON（`None` = 本帧没有这个键）。
+    #[must_use]
+    pub fn overlay_only(key: &'static str, full: Option<String>) -> Self {
+        ScopedField {
+            key,
+            full,
+            views: vec![(FrameAudience::Main, None)],
+        }
+    }
+
     fn for_audience(&self, audience: FrameAudience) -> Option<&str> {
         match self.views.iter().find(|(a, _)| *a == audience) {
             Some((_, value)) => value.as_deref(),
@@ -1105,12 +1118,9 @@ mod tests {
         assert_eq!(views[0].0, FrameAudience::Overlay);
         assert_eq!(&*views[0].1, r#"{"lang":"zh-CN","status":{"health":1}}"#);
 
-        // 悬浮层专属字段（主窗整键不带，批 4 OverlayVM 的挂法）：两个受众各有一份裁剪版
-        let overlay_only = ScopedField {
-            key: "overlay",
-            full: Some(r#"{"phase":"game"}"#.to_string()),
-            views: vec![(FrameAudience::Main, None)],
-        };
+        // 悬浮层类专属字段（主窗整键不带，批 4 OverlayVM 的挂法）：两个受众各有一份裁剪版
+        let overlay_only =
+            ScopedField::overlay_only("overlay", Some(r#"{"phase":"game"}"#.to_string()));
         let (full, views) = assemble_scoped("{}", &[status, overlay_only]);
         assert_eq!(
             full, r#"{"status":{"health":1,"page":{"rows":[]}},"overlay":{"phase":"game"}}"#,
@@ -1134,10 +1144,14 @@ mod tests {
             serde_json::from_str::<Value>(json).expect("合法 JSON");
         }
 
-        // 没有受众字段：原样，没有裁剪版
+        // 没有受众字段 / 本帧没有这个键：原样，没有裁剪版
         let (same, none) = assemble_scoped(r#"{"a":1}"#, &[]);
         assert_eq!(same, r#"{"a":1}"#);
         assert!(none.is_empty());
+        let (same, none) =
+            assemble_scoped(r#"{"a":1}"#, &[ScopedField::overlay_only("overlay", None)]);
+        assert_eq!(same, r#"{"a":1}"#);
+        assert!(none.is_empty(), "缺席的悬浮层字段不造出裁剪版");
         assert_eq!(FrameAudience::of_label("main"), FrameAudience::Main);
         assert_eq!(FrameAudience::of_label("overlay"), FrameAudience::Overlay);
         assert_eq!(

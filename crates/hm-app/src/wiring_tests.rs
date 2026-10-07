@@ -14,7 +14,7 @@
 //! | CR-54 进程探测随拍查显示器 | [`process_check_tick_polls_display_changes`]（源码守卫：探测一拍要起 `spawn_blocking`） |
 //! | 广播：引擎写入 → 每扇窗收到热帧 + FrameHub | [`deliver_frame_carries_engine_writes_to_every_window`] |
 //! | 广播走每窗 Channel（w0-channel）：订阅了的窗口经 Channel 收热帧、其余收事件 | [`deliver_frame_writes_subscribed_windows_through_their_channel`] |
-//! | 按窗口裁剪（r10-gaps-b）：悬浮层 / 面板的 Channel 帧无 `status.page` / `.onboarding`，主窗与 `get-state` 照带 | [`overlay_channel_frames_carry_no_status_page`] |
+//! | 按窗口裁剪（r10-gaps-b）：悬浮层 / 面板的 Channel 帧无 `status.page` / `.onboarding`，主窗的无 `overlay`，`get-state` 全量 | [`channel_frames_are_trimmed_per_window_class`] |
 //! | 定时器按注入时钟到点 | [`engine_timers_step_follows_the_injected_clock`] |
 //! | IR-D-01 日志告警到点成立即广播 | [`engine_timers_broadcast_when_the_ingest_alert_flips`] |
 //! | seq 随引擎发布序 | [`frames_with_larger_seq_never_carry_older_engine_revisions`] |
@@ -496,11 +496,12 @@ fn deliver_frame_writes_subscribed_windows_through_their_channel() {
     assert_eq!(crate::test_support::count(&main_states, "main"), 2);
 }
 
-/// r10-gaps-b：按窗口裁剪——经 Channel 收流的悬浮层 / 独立面板的热帧不带状态页整页与首启引导
-/// （`status.page` / `status.onboarding`，主窗专属，每帧 3–6 KB），健康汇总照带；主窗的 Channel 与 `get-state`
-/// 全量快照照带。回退 `compose_frame` 的受众拼装（或投递不按受众挑字节）即红。
+/// r10-gaps-b：按窗口裁剪的两类对称——经 Channel 收流的悬浮层 / 独立面板的热帧不带状态页整页与首启引导
+/// （`status.page` / `status.onboarding`，主窗专属，每帧 3–6 KB），健康汇总照带；主窗的热帧不带悬浮层阶段机
+/// （`overlay`，悬浮层类专属）。`get-state` 全量快照两样都带。回退 `compose_frame` 的受众拼装（或投递不按受众挑
+/// 字节）即红。
 #[test]
-fn overlay_channel_frames_carry_no_status_page() {
+fn channel_frames_are_trimmed_per_window_class() {
     use crate::test_support::{capture_channel, decode_frames, CapturedFrames};
     use hm_core::ipc::StreamKind;
     let (app, _dir) = mock_app_with_ctx(&["main", "overlay", "panel-deck"]);
@@ -527,6 +528,7 @@ fn overlay_channel_frames_carry_no_status_page() {
         "主窗帧带状态页整页"
     );
     assert!(main_frame["status"].get("onboarding").is_some());
+    assert!(main_frame.get("overlay").is_none(), "主窗帧无 overlay");
     for (label, got) in [("overlay", &got_overlay), ("panel-deck", &got_panel)] {
         let frame = hot(got);
         assert!(
@@ -541,12 +543,14 @@ fn overlay_channel_frames_carry_no_status_page() {
             frame["status"]["health"], main_frame["status"]["health"],
             "{label} 仍有健康汇总"
         );
+        assert!(frame.get("overlay").is_some(), "{label} 帧带 overlay");
         assert_eq!(frame["seq"], main_frame["seq"], "{label} 与主窗是同一帧");
         assert_eq!(frame["game"], main_frame["game"], "{label}");
     }
     // `get-state` 的完整快照（事件回落的窗口也靠它）是全量
     let snapshot = crate::app::state_snapshot(&ctx);
     assert!(snapshot["status"].get("page").is_some());
+    assert!(snapshot.get("overlay").is_some());
 }
 
 /// C1-09：引擎定时器按上下文注入的时钟到点（旧实现直接读墙钟，定时器一拍测不了）。
