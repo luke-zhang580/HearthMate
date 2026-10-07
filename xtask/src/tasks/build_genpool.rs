@@ -1370,14 +1370,14 @@ pub(crate) mod json {
 
         pub(crate) fn as_str(&self) -> Option<&str> {
             match self {
-                JsValue::String(s) => Some(s),
+                JsValue::String(s) => Some(s.as_str()),
                 _ => None,
             }
         }
 
         pub(crate) fn as_array(&self) -> Option<&[JsValue]> {
             match self {
-                JsValue::Array(items) => Some(items),
+                JsValue::Array(items) => Some(items.as_slice()),
                 _ => None,
             }
         }
