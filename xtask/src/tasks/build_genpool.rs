@@ -376,7 +376,7 @@ fn count(n: usize) -> JsValue {
 }
 
 fn str_array(items: &[&str]) -> JsValue {
-    JsValue::Array(items.iter().map(|s| js_str(s)).collect())
+    JsValue::Array(items.iter().copied().map(js_str).collect())
 }
 
 /// 卡文清洗（与 build-rule-fixture.mjs 同口径）：去 `[x]`、HTML 标签、`&nbsp;`，空白折叠后 trim。
@@ -3160,7 +3160,7 @@ mod tests {
         assert!(ws.is_match("\u{feff}\u{a0}"));
         assert!(!ws.is_match("\u{85}"));
         assert!(js_regex(r"(?=x)", "").is_err());
-        assert_eq!(split_crlf("a\r\nb\nc\r"), vec!["a", "b", "c\r"]);
+        assert_eq!(split_crlf("a\r\nb\nc\r"), ["a", "b", "c\r"]);
     }
 
     #[test]

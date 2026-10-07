@@ -234,7 +234,7 @@ fn check_manifest(root: &Path) -> crate::Result<u64> {
             continue;
         }
         // 目标是目录时 JS 版 readFileSync 抛错退出，这里同样以错误返回
-        let bytes = std::fs::read(&target)?;
+        let bytes = std::fs::read(target)?;
         let sha = sha256::hex(&bytes);
         let size_ok =
             matches!(entry.get("bytes"), Some(JsValue::Number(n)) if *n == bytes.len() as f64);

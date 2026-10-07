@@ -278,8 +278,8 @@ fn publish(
             std::process::id(),
             now_hex()
         ));
-        fs::write(&tmp, &bytes)?;
-        fs::rename(&tmp, &artifact)?;
+        fs::write(&tmp, bytes)?;
+        fs::rename(tmp, &artifact)?;
     }
 
     let manifest = obj(vec![
@@ -290,7 +290,7 @@ fn publish(
     ]);
     let manifest_tmp = out_dir.join(format!(".current.{}.{}.tmp", std::process::id(), now_hex()));
     fs::write(&manifest_tmp, json::stringify(&manifest, ""))?;
-    fs::rename(&manifest_tmp, out_dir.join("current.json"))?;
+    fs::rename(manifest_tmp, out_dir.join("current.json"))?;
 
     // 旧不可变产物可在未被进程占用时清理；被占用（侧车正在运行）不影响新版本发布
     for entry in fs::read_dir(out_dir)?.flatten() {
