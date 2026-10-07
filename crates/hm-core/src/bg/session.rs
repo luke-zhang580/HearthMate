@@ -204,6 +204,10 @@ pub struct BgSession {
     pub bg_offer: Option<crate::bg::offers::BgPendingOffer>,
     /// 本局已认出的选择；落库时写进 `MatchRecord.bgOfferPicks`
     pub bg_offer_picks: Vec<crate::types::MatchBgOfferPick>,
+    /* ── WASM 批 5（O-05）：本局置顶 ── */
+    /// 本局置顶（「记住置顶」关着时生效；TS 时代在渲染层模块内存里）。挂在会话上：离开战棋 / 换局整份换新即清空，
+    /// 重连快照随会话带回。宿主命令 `bg-pin` 写、帧装配读（[`crate::bg::panel`]）。
+    pub bg_session_pins: crate::bg::panel::BgPins,
 }
 
 impl BgSession {

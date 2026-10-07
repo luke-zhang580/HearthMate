@@ -3,7 +3,10 @@
 //! `src/shared` 按规格 §0.2 原样保留为 TS，本模块只搬**追踪路径**要用的几支：
 //! 随从池的部落过滤、「余 n」可信度，以及落库时要写进战绩的上一场战斗盘面
 //! （`snapshotBgBoardExport`）。盘面 JSON 的**导入**方向随手动模拟一起不移植；
-//! `bgMainStructureSlice` / `bgMainValuesSlice` / `BG_SIM_ITERS` 是渲染层口径，留在 TS。
+//! `bgMainStructureSlice` / `bgMainValuesSlice` / `BG_SIM_ITERS` 是渲染层的增量渲染指纹，留在 TS。
+//!
+//! 对手盘面的选取（[`pick_opp_combat_source`]）同时喂战棋面板「上次战斗」对手那一列（WASM 批 5 O-05，
+//! [`crate::bg::panel`]）：面板的其余口径都在那个模块里。
 
 use std::collections::BTreeSet;
 
@@ -170,39 +173,74 @@ fn latest_hero_board(boards: Option<&Vec<BgBoardSnapVM>>) -> Option<&BgBoardSnap
     boards?.iter().max_by_key(|b| b.turn)
 }
 
-/// 挑一份对手盘面（TS `pickOppCombatBoard`）：最近交手 → 下个对手 → 任一有盘英雄
+/// [`pick_opp_combat_source`] 挑中的那份对手盘面与它所属的英雄（TS `pickOppCombatBoard` 的
+/// `{ turn, cards, label }`：`label` 就是 `hero.name`）。
+#[derive(Debug, Clone, Copy)]
+pub struct OppCombatPick<'a> {
+    /// 盘面所属的英雄（战棋面板「上次战斗」对手那一列的标题取它的名字）
+    pub hero: &'a BgHeroVM,
+    /// 盘面的回合；退回 `lastBoard` 时为 0
+    pub turn: i64,
+    pub cards: &'a [BgBoardCardVM],
+}
+
+/// 挑一份对手盘面并带上它所属的英雄（TS `pickOppCombatBoard`）：最近交手 → 下个对手 → 任一有盘英雄
 /// （按回合降序）→ 退回 `lastBoard`。
 #[must_use]
-pub fn pick_opp_combat_board(heroes: &[BgHeroVM]) -> Option<(i64, Vec<BgBoardCardVM>)> {
+pub fn pick_opp_combat_source(heroes: &[BgHeroVM]) -> Option<OppCombatPick<'_>> {
     let truthy = |v: Option<bool>| v.unwrap_or(false);
     let next = heroes.iter().find(|h| truthy(h.is_next_opponent));
     let last_combat = heroes.iter().find(|h| truthy(h.is_last_combat_opponent));
 
     for hero in [last_combat, next].into_iter().flatten() {
         if let Some(board) = latest_hero_board(hero.boards.as_ref()) {
-            return Some((board.turn, board.cards.clone()));
+            return Some(OppCombatPick {
+                hero,
+                turn: board.turn,
+                cards: board.cards.as_slice(),
+            });
         }
     }
     // `max_by_key` 在并列时取**后**一个，而 TS 的 sort 是稳定降序、并列取先出现的那个；
     // 这里显式按 (turn, 逆序下标) 取最大，保住「同回合取先出现的英雄」
-    if let Some(board) = heroes
+    if let Some((hero, board)) = heroes
         .iter()
-        .filter_map(|h| latest_hero_board(h.boards.as_ref()))
+        .filter_map(|h| latest_hero_board(h.boards.as_ref()).map(|b| (h, b)))
         .enumerate()
-        .max_by_key(|(i, b)| (b.turn, std::cmp::Reverse(*i)))
-        .map(|(_, b)| b)
+        .max_by_key(|(i, (_, b))| (b.turn, std::cmp::Reverse(*i)))
+        .map(|(_, picked)| picked)
     {
-        return Some((board.turn, board.cards.clone()));
+        return Some(OppCombatPick {
+            hero,
+            turn: board.turn,
+            cards: board.cards.as_slice(),
+        });
     }
-    for hero in [next, None].into_iter().flatten() {
+    if let Some(hero) = next {
         if let Some(cards) = hero.last_board.as_ref().filter(|c| !c.is_empty()) {
-            return Some((0, cards.clone()));
+            return Some(OppCombatPick {
+                hero,
+                turn: 0,
+                cards: cards.as_slice(),
+            });
         }
     }
-    heroes
-        .iter()
-        .find_map(|h| h.last_board.as_ref().filter(|c| !c.is_empty()))
-        .map(|cards| (0, cards.clone()))
+    heroes.iter().find_map(|h| {
+        h.last_board
+            .as_ref()
+            .filter(|c| !c.is_empty())
+            .map(|cards| OppCombatPick {
+                hero: h,
+                turn: 0,
+                cards: cards.as_slice(),
+            })
+    })
+}
+
+/// 挑一份对手盘面（TS `pickOppCombatBoard`，只要回合与卡牌；口径见 [`pick_opp_combat_source`]）。
+#[must_use]
+pub fn pick_opp_combat_board(heroes: &[BgHeroVM]) -> Option<(i64, Vec<BgBoardCardVM>)> {
+    pick_opp_combat_source(heroes).map(|p| (p.turn, p.cards.to_vec()))
 }
 
 /// 上一场战斗的双方盘面（TS `snapshotBgBoardExport`）；双方都空时返回 `None`。
