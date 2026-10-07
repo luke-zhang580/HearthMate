@@ -1,0 +1,711 @@
+//! M-08 设置页（WASM 批 3，w3-ui-settings-core；台账 `ir2/raw/C.md` §1.1 M-08）：`#tab-settings` 整页骨架。
+//!
+//! 对照 TS：`src/renderer/index.html` 的 `#tab-settings`（3355 起）、`appSettings.ts`（页头 / 导航 / 折叠组 / 普通模式平铺 /
+//! 搜索过滤 / 「本版本新增」/ 依赖灰显 / 写回事务 / 动作行）、`settingsRows.ts`（行生成器）、`shared/settingsMeta.ts`。
+//!
+//! - **行全部由宿主元数据驱动**：打开设置页时取一次 `get-settings-ui-schema`（`hm_contract::settings_ui::SettingsUiSchema`，
+//!   整窗口缓存），76 行由一个通用行组件 [`rows::row_view`] 按 `SettingControl.kind` 渲染（体积规约 W-1）；依赖灰显调
+//!   `hm_contract::settings_ui::deps_on`，档位 / 专家设置偏离调同模块的纯函数，前端不复刻规则。
+//! - **普通 / 专家两种形态**（TS `applyUiModeLayout`）：专家模式 7 个折叠组 + 左侧导航；普通模式导航与折叠组整体退场
+//!   （`hidden` + `.hidden`），`mode != expertOnly` 的行按 `normalOrder` 平铺进 `#settings-normal`（`normalWhen` 条件行、
+//!   `normalLabelKey` 换标签）。TS 是把行节点搬来搬去；这里按「行在哪」重建，行前后夹带的小标题 / 说明留在折叠组里
+//!   （与 TS 搬行只搬 `.setting-row` 同口径）。
+//! - **写回**统一走 `set-setting`（语言走 `set-lang`、模式开关走 `set-ui-mode`），每键独立序号与保存点（TS
+//!   `shared/settingWrite.ts`），回包 `skinIssues` 记进 [`SettingsCtx::skin_issues`]、该键按失败记账（r10-accept-fix4）。
+//! - 搜索过滤、导航高亮、深链露出是对 DOM 的命令式小段（[`dom`]，与 TS 同算法）：过滤单元里有计数器 / 皮肤两包渲染的节点，
+//!   只能按选择器扫。
+//!
+//! 包间接口（IMPL-BRIEF-r12 §3）：计数器组放 [`counters::CountersSection`]，热键行（`kind == hotkey`）的控件位放
+//! [`hotkey::HotkeyRow`]，外观组放 [`skin::SkinEditor`]（外观组的通用行作为 children 交给它，DOM 顺序见 [`fold_body`]）；
+//! 三个组件由各自的包提供，数据经 [`use_settings`]（= `expect_context::<SettingsCtx>()`）取。
+
+mod actions;
+mod counters;
+mod dom;
+mod hotkey;
+mod rows;
+mod skin;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use hm_contract::ipc::IpcReply;
+use hm_contract::settings_ui::{
+    deps_on, expert_active_anchors, SettingControl, SettingExpertActiveEntry, SettingGroup,
+    SettingGroupSchema, SettingsUiSchema,
+};
+use hm_contract::skin::SkinIssueVM;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+use crate::app::{use_app, AppCtx, Tab};
+use crate::bridge;
+use crate::pages::icon;
+use crate::pages::status_page::{http_overlay_url, masked_http_overlay_url, report_refused};
+
+// 深链露出（壳在 `highlight_anchor` 之前调，TS `revealSettingAnchor`）
+pub(crate) use dom::reveal_anchor;
+
+/// 一份设置的 JSON 映射（`AppSettings` 的线上形状，camelCase 键）：依赖规则 / 档位等纯函数按键名取值。
+pub(crate) type SettingsMap = Arc<Map<String, Value>>;
+
+/// 设置页从 `hs` 读的几位（一个 Memo 挡住每帧的无关变化）。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct HsBits {
+    /// 本构建配置了更新源（`set-updates` 的可用态与普通模式条件行）
+    pub(crate) update_src: bool,
+    /// 设置里的安装目录没被采用的原因码（F2-05）
+    pub(crate) rejected: Option<String>,
+    /// 应用版本的 `major.minor.patch`（「本版本新增」，IR2-G-16）
+    pub(crate) version: String,
+    /// HTTP 浏览器源已在监听
+    pub(crate) http_ready: bool,
+}
+
+/// 设置页上下文（IMPL-BRIEF-r12 §3：`provide_context(SettingsCtx { schema, … })`，计数器 / 皮肤两包以
+/// `expect_context::<SettingsCtx>()` 读）。全是 `Copy` 句柄。
+#[derive(Clone, Copy)]
+pub(crate) struct SettingsCtx {
+    pub(crate) app: AppCtx,
+    /// 宿主元数据（`get-settings-ui-schema`；首次打开设置页回包前为 `None`）
+    pub(crate) schema: RwSignal<Option<Arc<SettingsUiSchema>>>,
+    /// 生效中的设置：帧里的落盘值 ⊕ 本页待确认写入（乱序回包不盖新值，TS `settingWrites.pending`）
+    pub(crate) settings: Memo<SettingsMap>,
+    /// 普通模式形态（`uiMode != expert`；首帧前按专家形态，同 TS 首帧前的静态 HTML）
+    pub(crate) normal: Memo<bool>,
+    /// 搜索词（已去首尾空白、转小写；TS `filterQuery`）——行标签 / 说明里的命中词高亮按它画
+    pub(crate) query: RwSignal<String>,
+    /// 行 id → 行内错误（TS `setRowError`：安装目录「浏览…」被拒、热键冲突 / 注册失败等）
+    pub(crate) row_errors: RwSignal<HashMap<String, String>>,
+    /// 宿主皮肤闸摘掉 `skinAdvancedJson` 时回包带的原因（`set-setting` / `restore-prev-settings` 的 `skinIssues`）：
+    /// 皮肤编辑器据此在 `#skin-msg` 与原因行里列出（TS `noteSkinIssues`）
+    pub(crate) skin_issues: RwSignal<Option<Vec<SkinIssueVM>>>,
+    /// 帧里的落盘设置（不含待确认层）
+    frame: Memo<SettingsMap>,
+    hs: Memo<HsBits>,
+    update_src: Memo<bool>,
+    /// 普通模式下有专家设置偏离出厂值（`set-expert-active` 条件行）
+    expert_active: Memo<bool>,
+    book: RwSignal<actions::Book>,
+    /// 「本版本新增」过滤开着（TS `filterNewOnly`）
+    new_only: RwSignal<bool>,
+    /// 过滤脚注：(在过滤, 露出的单元数, 专家模式里另有的命中数)
+    note: RwSignal<(bool, usize, usize)>,
+    /// 左侧导航当前高亮的组
+    nav: RwSignal<String>,
+    /// HTTP 浏览器源地址（带 token，不进帧；拉取式）
+    http_url: RwSignal<Option<String>>,
+    /// 「清除全部战绩」旁的行内结果（只放失败原因，IR2-E-41）
+    clear_msg: RwSignal<String>,
+}
+
+/// 取设置页上下文（须在 [`SettingsPage`] 之下调用；皮肤 / 计数器两包的组件同样可用）。
+pub(crate) fn use_settings() -> SettingsCtx {
+    expect_context::<SettingsCtx>()
+}
+
+impl SettingsCtx {
+    fn new(app: AppCtx) -> Self {
+        let frame = Memo::new(move |_| {
+            Arc::new(
+                app.state
+                    .with(|s| s.as_deref().map(|s| to_map(&s.settings)))
+                    .unwrap_or_default(),
+            )
+        });
+        let book = RwSignal::new(actions::Book::default());
+        let settings = Memo::new(move |_| {
+            let base = frame.get();
+            book.with(|b| {
+                if b.pending.is_empty() {
+                    return base;
+                }
+                let mut merged = (*base).clone();
+                merged.extend(b.pending.iter().map(|(k, v)| (k.clone(), v.clone())));
+                Arc::new(merged)
+            })
+        });
+        let hs = Memo::new(move |_| {
+            app.state.with(|s| {
+                s.as_deref()
+                    .map(|s| HsBits {
+                        update_src: s.hs.update_source_configured,
+                        rejected: s.hs.hs_path_rejected.clone(),
+                        version: rows::version_core(s.hs.app_version.as_deref().unwrap_or("")),
+                        http_ready: s.hs.http_overlay_ready == Some(true),
+                    })
+                    .unwrap_or_default()
+            })
+        });
+        let schema = RwSignal::new(SCHEMA.with_borrow(Clone::clone));
+        let expert_active = Memo::new(move |_| {
+            schema.with(|s| {
+                s.as_deref().is_some_and(|s| {
+                    settings.with(|m| !expert_active_anchors(expert_entries(s), m).is_empty())
+                })
+            })
+        });
+        Self {
+            app,
+            schema,
+            settings,
+            normal: Memo::new(move |_| {
+                settings.with(|m| {
+                    m.get("uiMode")
+                        .and_then(Value::as_str)
+                        .is_some_and(|mode| mode != "expert")
+                })
+            }),
+            query: RwSignal::new(String::new()),
+            row_errors: RwSignal::new(HashMap::new()),
+            skin_issues: RwSignal::new(None),
+            frame,
+            hs,
+            update_src: Memo::new(move |_| hs.with(|h| h.update_src)),
+            expert_active,
+            book,
+            new_only: RwSignal::new(false),
+            note: RwSignal::new((false, 0, 0)),
+            nav: RwSignal::new(String::new()),
+            http_url: http_overlay_url(app),
+            clear_msg: RwSignal::new(String::new()),
+        }
+    }
+
+    /// 一组依赖规则此刻是否全部成立（订阅元数据与生效设置；行外挂依赖类的块用，如浏览器源两块的 `dep-http`）。
+    pub(crate) fn deps_on(self, deps: &[String]) -> bool {
+        self.schema.with(|s| {
+            s.as_deref()
+                .is_none_or(|s| self.settings.with(|m| deps_on(deps, &s.dep_rules, m)))
+        })
+    }
+
+    /// 写一组设置（`set-setting`，含保存点 / 待确认层 / `skinIssues` 记账 / 失败 toast；TS `writeSettings`）。返回是否全部写成。
+    pub(crate) async fn write(self, patch: Map<String, Value>) -> bool {
+        actions::write(self, patch, false).await
+    }
+
+    /// 行 id → (元数据, 行下标)。
+    fn row_of(self, id: &str) -> Option<(Arc<SettingsUiSchema>, usize)> {
+        if id.is_empty() {
+            return None;
+        }
+        let schema = self.schema.try_get_untracked().flatten()?;
+        let idx = schema.rows.iter().position(|r| r.id == id)?;
+        Some((schema, idx))
+    }
+}
+
+/// 设置结构 → JSON 映射（序列化失败按空表）。
+fn to_map<T: Serialize>(settings: &T) -> Map<String, Value> {
+    match serde_json::to_value(settings) {
+        Ok(Value::Object(map)) => map,
+        _ => Map::new(),
+    }
+}
+
+/// 「正在生效的专家设置」那一行的表项（TS `EXPERT_ACTIVE`）；元数据里没有这一行时为空。
+fn expert_entries(schema: &SettingsUiSchema) -> &[SettingExpertActiveEntry] {
+    schema
+        .rows
+        .iter()
+        .find_map(|r| match &r.control {
+            SettingControl::ExpertActive { entries, .. } => Some(entries.as_slice()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// 折叠组的 `data-group` 值（= `SettingGroup` 的线上字面量）。
+fn group_key(group: SettingGroup) -> &'static str {
+    match group {
+        SettingGroup::Appearance => "appearance",
+        SettingGroup::Overlay => "overlay",
+        SettingGroup::Modules => "modules",
+        SettingGroup::Counters => "counters",
+        SettingGroup::System => "system",
+        SettingGroup::Streamer => "streamer",
+        SettingGroup::Data => "data",
+    }
+}
+
+/* ───────────────────────── 宿主元数据 ───────────────────────── */
+
+const SCHEMA_CMD: &str = "get-settings-ui-schema";
+
+thread_local! {
+    /// 整窗口一份（元数据只随构建变）：再次打开设置页不再拉取
+    static SCHEMA: RefCell<Option<Arc<SettingsUiSchema>>> = const { RefCell::new(None) };
+}
+
+/// 元数据已到（深链在行还没铺出来时要不要延后，见 [`dom::reveal_anchor`]）。
+fn schema_cached() -> bool {
+    SCHEMA.with_borrow(Option::is_some)
+}
+
+fn load_schema(env: SettingsCtx) {
+    if env.schema.with_untracked(Option::is_some) {
+        return;
+    }
+    spawn_local(async move {
+        let schema = match bridge::cmd::<(), IpcReply<SettingsUiSchema>>(SCHEMA_CMD, &()).await {
+            Ok(IpcReply::Data(schema)) => Arc::new(schema),
+            Ok(IpcReply::Failed(refused)) => {
+                report_refused(SCHEMA_CMD, refused.error.as_deref());
+                return;
+            }
+            Err(err) => {
+                bridge::report_error(SCHEMA_CMD, &err);
+                return;
+            }
+        };
+        SCHEMA.with_borrow_mut(|slot| *slot = Some(schema.clone()));
+        env.schema.try_set(Some(schema));
+    });
+}
+
+/* ───────────────────────── 页面 ───────────────────────── */
+
+/// 设置页（`Tab::Settings`）。
+#[component]
+pub fn SettingsPage() -> impl IntoView {
+    let app = use_app();
+    let env = SettingsCtx::new(app);
+    provide_context(env);
+    load_schema(env);
+    dom::track_nav(env.nav);
+
+    // 「本版本新增」：有没有一行标了当前版本（一行都没有时 chip 整个藏起来并退出「只看新增」，TS `syncNewInUi`）
+    let any_new = Memo::new(move |_| {
+        let version = env.hs.with(|h| h.version.clone());
+        env.schema.with(|s| {
+            s.as_deref().is_some_and(|s| {
+                s.rows
+                    .iter()
+                    .any(|r| rows::is_new(r.new_in.as_deref(), &version))
+            })
+        })
+    });
+    Effect::new(move |_| {
+        if !any_new.get() && env.new_only.get_untracked() {
+            env.new_only.set(false);
+        }
+    });
+
+    // 过滤面变了（搜索词 / 只看新增 / 形态 / 行集合 / 语言）：等这一轮 DOM 落定再按选择器扫一遍（TS `applySettingsFilter`）
+    Effect::new(move |_| {
+        env.query.track();
+        env.new_only.track();
+        env.normal.track();
+        env.schema.track();
+        env.update_src.track();
+        env.expert_active.track();
+        env.hs.track();
+        let _dict = app.tr.tracked();
+        request_animation_frame(move || dom::apply_filter(env));
+    });
+
+    // 深链在元数据回包前到达（行还没铺出来）：元数据到了重发一次，壳照常展开 / 滚动 / 高亮
+    Effect::new(move |_| {
+        if env.schema.with(Option::is_none) {
+            return;
+        }
+        request_animation_frame(move || {
+            if let Some(anchor) = dom::take_deferred() {
+                crate::app::deep_link(app, Tab::Settings, Some(anchor));
+            }
+        });
+    });
+
+    view! {
+        <section
+            id="tab-settings"
+            class="tab"
+            class:active=move || app.tab.with(|t| *t == Tab::Settings)
+        >
+            {page_head(env, any_new)}
+            {nav_view(env)}
+            {card_view(env)}
+        </section>
+    }
+}
+
+/// 页头：标题、搜索框（Esc 清空）、「本版本新增」chip（TS `bindSettingsHeader`）。
+fn page_head(env: SettingsCtx, any_new: Memo<bool>) -> impl IntoView {
+    let tr = env.app.tr;
+    let on_input = move |ev: web_sys::Event| {
+        let raw = event_target::<web_sys::HtmlInputElement>(&ev).value();
+        env.query.set(raw.trim().to_lowercase());
+    };
+    let on_key = move |ev: web_sys::KeyboardEvent| {
+        if ev.key() != "Escape" {
+            return;
+        }
+        event_target::<web_sys::HtmlInputElement>(&ev).set_value("");
+        env.query.set(String::new());
+    };
+    let hidden = move || !any_new.get();
+    let pressed = move || env.new_only.get();
+    view! {
+        <div class="page-head">
+            <h1 data-i18n="settings.title">{tr.t("settings.title")}</h1>
+            <div class="page-tools">
+                <span class="input-wrap">
+                    {icon("i-search", "ic prefix")}
+                    <input
+                        type="search"
+                        id="settings-search"
+                        data-i18n-aria="a11y.settingsSearch"
+                        data-i18n-placeholder="settings.searchPh"
+                        aria-label=tr.t("a11y.settingsSearch")
+                        placeholder=tr.t("settings.searchPh")
+                        on:input=on_input
+                        on:keydown=on_key
+                    />
+                </span>
+                <button
+                    type="button"
+                    id="btn-settings-new"
+                    class="chip"
+                    class:active=pressed
+                    class:hidden=hidden
+                    hidden=hidden
+                    aria-pressed=move || if pressed() { "true" } else { "false" }
+                    on:click=move |_| env.new_only.update(|on| *on = !*on)
+                >
+                    {icon("i-sparkle", "ic")}
+                    <span data-i18n="settings.newInVersion">{tr.t("settings.newInVersion")}</span>
+                </button>
+            </div>
+        </div>
+    }
+}
+
+/// 左侧分组导航（普通模式整体退场）。点击：展开该组、平滑滚过去、锁住观察回调 900 ms（IR2-E-14）。
+fn nav_view(env: SettingsCtx) -> impl IntoView {
+    let hidden = move || env.normal.get();
+    let buttons = move || {
+        env.schema.get().map(|s| {
+            s.groups
+                .iter()
+                .map(|g| nav_button(env, g))
+                .map(IntoAny::into_any)
+                .collect_view()
+        })
+    };
+    view! {
+        <nav
+            class="settings-nav col-4 is-sticky"
+            class:hidden=hidden
+            hidden=hidden
+            on:click=move |ev: web_sys::MouseEvent| dom::nav_click(env, &ev)
+        >
+            {buttons}
+        </nav>
+    }
+}
+
+fn nav_button(env: SettingsCtx, g: &SettingGroupSchema) -> impl IntoView {
+    let tr = env.app.tr;
+    let key = group_key(g.group);
+    let label = g.label_key.clone();
+    let text_key = label.clone();
+    let active = move || env.nav.with(|n| n == key);
+    view! {
+        <button
+            type="button"
+            class="nav-btn"
+            data-group=key
+            class:active=active
+            aria-current=move || active().then_some("page")
+        >
+            {icon(&g.icon, "ic")}
+            <span data-i18n=label>{move || tr.get(&text_key)}</span>
+        </button>
+    }
+}
+
+/// `.card.settings`：普通模式平铺容器 + 7 个折叠组 + 过滤脚注；行内控件的 click / change / input / keydown 都委托在这里（W-2）。
+fn card_view(env: SettingsCtx) -> impl IntoView {
+    let normal = env.normal;
+    let body = move || {
+        env.schema.get().map(|schema| {
+            let folds = schema
+                .groups
+                .iter()
+                .map(|g| fold_view(env, &schema, g))
+                .collect_view();
+            view! {
+                {normal_host(env, schema.clone())}
+                {folds}
+            }
+        })
+    };
+    view! {
+        <div
+            class="card settings"
+            class:col-8=move || !normal.get()
+            class:col-12=move || normal.get()
+            on:click=move |ev: web_sys::MouseEvent| actions::on_click(env, &ev)
+            on:change=move |ev: web_sys::Event| actions::on_change(env, &ev)
+            on:input=move |ev: web_sys::Event| actions::on_input(env, &ev)
+            on:keydown=move |ev: web_sys::KeyboardEvent| actions::on_keydown(env, &ev)
+        >
+            {body}
+            {filter_note()}
+        </div>
+    }
+}
+
+/// 普通模式平铺（TS `enterNormalLayout`：`#settings-normal` 是卡片第一个子节点，行按 `normalOrder`）。
+fn normal_host(env: SettingsCtx, schema: Arc<SettingsUiSchema>) -> impl IntoView {
+    move || {
+        env.normal.get().then(|| {
+            let update_src = env.update_src.get();
+            let expert_active = env.expert_active.get();
+            let flat = schema
+                .normal_order
+                .iter()
+                .filter_map(|id| schema.rows.iter().position(|r| &r.id == id))
+                .filter(|&idx| {
+                    schema.rows.get(idx).is_some_and(|r| {
+                        rows::place(r, true, update_src, expert_active) == rows::Place::Normal
+                    })
+                })
+                .map(|idx| rows::row_view(env, &schema, idx, true))
+                .collect_view();
+            view! { <div id="settings-normal">{flat}</div> }
+        })
+    }
+}
+
+/// 一个折叠组（`details.settings-fold[data-group]`，默认展开；普通模式整组 `hidden` + `.hidden`，深链临时露出的除外）。
+fn fold_view(env: SettingsCtx, schema: &Arc<SettingsUiSchema>, g: &SettingGroupSchema) -> AnyView {
+    let tr = env.app.tr;
+    let key = group_key(g.group);
+    let label = g.label_key.clone();
+    let text_key = label.clone();
+    let hidden = move || env.normal.get();
+    let body = fold_body(env, schema, g.group, key);
+    view! {
+        <details class="settings-fold" data-group=key open class:hidden=hidden hidden=hidden>
+            <summary>
+                <h2 data-i18n=label>{move || tr.get(&text_key)}</h2>
+            </summary>
+            {body}
+        </details>
+    }
+    .into_any()
+}
+
+/// 各组的内容（index.html 顺序）：通用行宿主 `[data-setting-rows]` 在前，手写行（模式开关 / 数据与备份）与手写块在后。
+///
+/// 外观组：预览 / 预设画廊 / 通用行 / 高级 JSON / 「恢复全部」的顺序由皮肤包的 `SkinEditor` 排——通用行宿主作为它的
+/// children（`<aside#skin-preview>` `<div#skin-presets>` {children} `<details#skin-advanced-fold>` `.btn-row`）。
+fn fold_body(
+    env: SettingsCtx,
+    schema: &Arc<SettingsUiSchema>,
+    group: SettingGroup,
+    key: &'static str,
+) -> AnyView {
+    match group {
+        SettingGroup::Appearance => {
+            let schema = schema.clone();
+            view! { <skin::SkinEditor>{rows_host(env, &schema, group, key)}</skin::SkinEditor> }
+                .into_any()
+        }
+        SettingGroup::Counters => view! { <counters::CountersSection/> }.into_any(),
+        SettingGroup::Modules => rows_host(env, schema, group, key),
+        SettingGroup::Overlay => view! {
+            {rows_host(env, schema, group, key)}
+            <div class="btn-row">
+                {plain_button(env, "btn-reset-overlay", "i-reset", "btn.resetOverlay", "btn secondary")}
+            </div>
+        }
+        .into_any(),
+        SettingGroup::System => view! {
+            {rows_host(env, schema, group, key)}
+            {rows::group_rows(env, schema, group, true)}
+            {system_tail(env)}
+        }
+        .into_any(),
+        SettingGroup::Streamer => view! {
+            {rows_host(env, schema, group, key)}
+            {streamer_tail(env)}
+        }
+        .into_any(),
+        SettingGroup::Data => view! {
+            {rows_host(env, schema, group, key)}
+            {rows::group_rows(env, schema, group, true)}
+            {data_tail(env)}
+        }
+        .into_any(),
+    }
+}
+
+/// 通用行宿主（TS `[data-setting-rows="<组>"]`：`settingsRows.fillSettingRows` 的落点）。
+fn rows_host(
+    env: SettingsCtx,
+    schema: &Arc<SettingsUiSchema>,
+    group: SettingGroup,
+    key: &'static str,
+) -> AnyView {
+    view! { <div data-setting-rows=key>{rows::group_rows(env, schema, group, false)}</div> }
+        .into_any()
+}
+
+/// 常驻可点的手写按钮。
+fn plain_button(
+    env: SettingsCtx,
+    id: &'static str,
+    icon_name: &'static str,
+    label_key: &'static str,
+    class: &'static str,
+) -> impl IntoView {
+    rows::button_view(
+        env.app.tr,
+        id.to_owned(),
+        Some(icon_name.to_owned()),
+        label_key.to_owned(),
+        class,
+        Signal::stored(false),
+    )
+}
+
+/// 系统组末尾：重看引导 / 恢复上次设置（`mode` 快照，没有可恢复的键时禁用）+ `settings.hint1`。
+fn system_tail(env: SettingsCtx) -> impl IntoView {
+    let tr = env.app.tr;
+    let no_snapshot = Signal::derive(move || env.settings.with(|m| !actions::has_mode_snapshot(m)));
+    view! {
+        <div class="btn-row">
+            {plain_button(env, "btn-onboard-reshow", "i-play", "onboard.reshow", "btn secondary")}
+            {rows::button_view(
+                tr,
+                "btn-restore-prev".to_owned(),
+                Some("i-undo".to_owned()),
+                "onboard.restorePrev".to_owned(),
+                "btn ghost",
+                no_snapshot,
+            )}
+        </div>
+        <p class="hnt hint" data-i18n="settings.hint1">{tr.t("settings.hint1")}</p>
+    }
+}
+
+/// 主播组末尾：浏览器源地址（脱敏显示）+ 复制 / 换新地址（两块挂 `dep-http`，TS `renderSettings` 尾段）。
+fn streamer_tail(env: SettingsCtx) -> impl IntoView {
+    let tr = env.app.tr;
+    let off = Memo::new(move |_| !env.deps_on(&["dep-http".to_owned()]));
+    let enabled = move || {
+        env.settings
+            .with(|m| m.get("httpOverlayEnabled") == Some(&Value::Bool(true)))
+    };
+    let url_view = move || {
+        let url = env.http_url.get();
+        if enabled() && !env.hs.with(|h| h.http_ready) {
+            ("v err", tr.get("status.httpOverlay.failed"))
+        } else if let Some(url) = url.filter(|_| enabled()) {
+            ("v ok", masked_http_overlay_url(&url))
+        } else {
+            ("v", "—".to_owned())
+        }
+    };
+    let no_url =
+        Signal::derive(move || off.get() || !enabled() || env.http_url.with(Option::is_none));
+    view! {
+        <div class="kv dep dep-http" class:off=move || off.get()>
+            <span class="k" data-i18n="settings.streamer.httpOverlayUrl">
+                {tr.t("settings.streamer.httpOverlayUrl")}
+            </span>
+            <span class=move || url_view().0 id="set-http-overlay-url">{move || url_view().1}</span>
+        </div>
+        <div class="row actions btn-row dep dep-http" class:off=move || off.get()>
+            {rows::button_view(
+                tr,
+                "btn-http-overlay-copy".to_owned(),
+                Some("i-copy".to_owned()),
+                "settings.httpOverlay.copy".to_owned(),
+                "btn secondary",
+                no_url,
+            )}
+            {rows::button_view(
+                tr,
+                "btn-http-overlay-rotate".to_owned(),
+                Some("i-refresh".to_owned()),
+                "settings.httpOverlay.rotate".to_owned(),
+                "btn danger",
+                no_url,
+            )}
+        </div>
+    }
+}
+
+/// 数据组末尾：清除全部战绩（行内只放失败原因）+ 备份说明折叠（「查看恢复说明」）。
+fn data_tail(env: SettingsCtx) -> impl IntoView {
+    let tr = env.app.tr;
+    view! {
+        <div class="btn-row clear-matches-row">
+            {plain_button(env, "btn-clear-matches", "i-trash", "btn.clearMatches", "btn danger")}
+            <span id="clear-matches-msg" class="hint">{move || env.clear_msg.get()}</span>
+        </div>
+        <details class="fold" id="backup-restore-fold">
+            <summary data-i18n="settings.backupRestore">{tr.t("settings.backupRestore")}</summary>
+            <p class="hnt hint" data-i18n="settings.clearMatchesHint1">
+                {tr.t("settings.clearMatchesHint1")}
+            </p>
+            <p class="hnt hint" data-i18n="settings.clearMatchesHint2">
+                {tr.t("settings.clearMatchesHint2")}
+            </p>
+            <p class="hnt hint" data-i18n="settings.clearMatchesHint3">
+                {tr.t("settings.clearMatchesHint3")}
+            </p>
+            <div class="btn-row">
+                {plain_button(env, "btn-restore-doc", "i-note", "settings.restoreHint", "btn ghost")}
+            </div>
+        </details>
+    }
+}
+
+/// 过滤脚注（TS `syncFilterNote`）：空态，或普通模式下「另有 N 项在专家模式下 · 切换」。挂在卡片末尾、不在任何过滤宿主里。
+fn filter_note() -> impl IntoView {
+    let env = use_settings();
+    let tr = env.app.tr;
+    let shown = move || {
+        env.note
+            .with(|&(filtering, shown, hidden)| filtering && (shown == 0 || hidden > 0))
+    };
+    let body = move || {
+        let (_, _, hidden) = env.note.get();
+        shown().then(|| {
+            let text = if hidden > 0 {
+                tr.fmt_plural("settings.filterMoreInExpert", hidden as i64, &[])
+            } else {
+                tr.get("settings.filterEmpty")
+            };
+            // 切过去后当前查询原样保留（用户刚打的几个字不该被模式切换吃掉）
+            let switch = (hidden > 0).then(|| {
+                view! {
+                    <button
+                        type="button"
+                        class="btn ghost"
+                        on:click=move |_| actions::switch_mode(env, true)
+                    >
+                        <span>{tr.get("settings.filterSwitchExpert")}</span>
+                    </button>
+                }
+            });
+            view! {
+                <span class="hnt hint">{text}</span>
+                {switch}
+            }
+        })
+    };
+    view! {
+        <div id="settings-filter-note" class="settings-filter-note" class:hidden=move || !shown()>
+            {body}
+        </div>
+    }
+}

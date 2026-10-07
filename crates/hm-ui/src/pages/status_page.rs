@@ -31,6 +31,8 @@ use wasm_bindgen::JsCast;
 
 pub(crate) use self::about::open_about;
 pub(crate) use self::actions::{action_button, report_refused, set_ui_mode, write_setting, Env};
+// 浏览器源地址脱敏（设置页主播组同用）
+pub(crate) use self::model::masked_http_overlay_url;
 pub(crate) use self::sidebar::sidebar_status;
 
 use self::actions::{export_diagnostics, open_logs, refresh_cards, toggle_preview};
@@ -261,7 +263,8 @@ fn skel() -> impl IntoView {
 }
 
 /// OBS 浏览器源地址（拉取式，TS `maybeRefetchHttpOverlayUrl`）：开关 / 就绪 / 端口变了才重拉，序号丢弃乱序旧回包。
-fn http_overlay_url(ctx: AppCtx) -> RwSignal<Option<String>> {
+/// 设置页主播组的浏览器源地址同用这一份（批 3，w3-ui-settings-core）。
+pub(crate) fn http_overlay_url(ctx: AppCtx) -> RwSignal<Option<String>> {
     let url = RwSignal::new(None::<String>);
     let seq = RwSignal::new(0_u64);
     let key = Memo::new(move |_| {
