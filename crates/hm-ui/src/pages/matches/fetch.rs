@@ -188,6 +188,22 @@ impl Book {
             self.summary_in_flight = None;
         }
     }
+
+    /// 记下一次（已被接受的）摘要失败；返回是不是这个键的首次失败（只在首次落日志，退避重试期间不刷屏）。
+    fn note_summary_failure(&mut self, key: &str) -> bool {
+        let first = self.summary_failed_key != key;
+        if first {
+            self.summary_failed_key = key.to_owned();
+        }
+        first
+    }
+}
+
+/// 当前筛选键是不是「摘要失败、正在退避重试」（TS `matchSummaryFailed`：失败键非空且等于当前键）。按键现算——
+/// 切回失败过的键立刻写「统计暂不可用」，再失败也不会停在「加载中」（NEW-hmui-b2-03：此前 `bump` 把失败信号
+/// 清成假、却留着失败键，「失败键 A → 改到 B（在途）→ 改回 A 再失败」时信号不再置真）。
+fn summary_failed_for(failed_key: &str, key: &str) -> bool {
+    !failed_key.is_empty() && failed_key == key
 }
 
 /// 页面挂载时装上：帧驱动的刷新、主窗重新可见时补拉（TS `app.ts` 的 `onState` / `renderMainWindow` /
@@ -379,7 +395,8 @@ pub(super) fn retry_now(ctx: AppCtx) {
 /// 筛选 / 统计范围变更（`bumpMatchFilters`）：清缓存、表格骨架、分页与摘要并行重拉。
 pub(super) fn bump(ctx: AppCtx) {
     super::replay::stop_play();
-    book(|b| {
+    let key = store::current_filter_key();
+    let failed = book(|b| {
         if let Some(timer) = b.summary_retry_timer.take() {
             timer.clear();
         }
@@ -390,13 +407,15 @@ pub(super) fn bump(ctx: AppCtx) {
         b.fetch_seq += 1;
         b.key.clear();
         b.loaded = false;
+        summary_failed_for(&b.summary_failed_key, &key)
     });
     sto(|s| {
         s.rows.set(Arc::new(Vec::new()));
         s.total.set(0);
-        // 新筛选键还没有摘要：界面走「加载中」骨架，不拿旧筛选的数字顶（IR2-A-01）
+        // 新筛选键还没有摘要：界面走「加载中」骨架，不拿旧筛选的数字顶（IR2-A-01）；切回刚失败过的键则写
+        // 「统计暂不可用，正在重试」（失败态按键现算，TS `matchSummaryFailed`）
         s.summary.set(None);
-        s.summary_failed.set(false);
+        s.summary_failed.set(failed);
         s.display_limit.set(PAGE_SIZE);
         s.loading.set(true);
     });
@@ -453,17 +472,15 @@ fn apply_summary(summary: MatchSummary) {
 
 fn summary_failed(key: &str, err: &BridgeError) {
     schedule_summary_retry(key.to_owned());
-    let first = book(|b| {
-        let first = b.summary_failed_key != key;
-        if first {
-            b.summary_failed_key = key.to_owned();
-        }
-        first
-    });
-    if first {
+    if book(|b| b.note_summary_failure(key)) {
         bridge::report_error("get-match-summary", err);
-        sto(|s| s.summary_failed.set(true));
     }
+    // 失败键此刻就是当前键：信号必为真（已为真时不再通知，退避期间不白白重画骨架）
+    sto(|s| {
+        if !s.summary_failed.get_untracked() {
+            s.summary_failed.set(true);
+        }
+    });
 }
 
 fn schedule_summary_retry(key: String) {
@@ -697,6 +714,32 @@ mod tests {
         assert_eq!(b.summary_in_flight.as_deref(), Some("K2"), "旧回包不清新键");
         b.settle_summary(other);
         assert_eq!(b.summary_in_flight, None);
+    }
+
+    /// NEW-hmui-b2-03：摘要失败态按键现算——「失败键 A → 改到 B（在途，回包作废）→ 改回 A」时立刻是失败态；A 再失败
+    /// 不重复落日志；摘要成功清掉失败键。
+    #[test]
+    fn summary_failure_state_follows_the_current_key() {
+        let mut b = Book::default();
+        assert!(!summary_failed_for(&b.summary_failed_key, "A"), "没失败过");
+        assert!(b.note_summary_failure("A"), "A 首次失败：落日志");
+        assert!(summary_failed_for(&b.summary_failed_key, "A"));
+        assert!(
+            !summary_failed_for(&b.summary_failed_key, "B"),
+            "改到 B：加载中"
+        );
+        assert!(
+            summary_failed_for(&b.summary_failed_key, "A"),
+            "B 的回包作废后改回 A：立刻写「统计暂不可用」，不停在加载中"
+        );
+        assert!(!b.note_summary_failure("A"), "A 再失败：不重复落日志");
+        assert!(b.note_summary_failure("B"), "B 失败：换键算首次");
+        assert!(!summary_failed_for(&b.summary_failed_key, "A"));
+        b.summary_failed_key.clear();
+        assert!(
+            !summary_failed_for(&b.summary_failed_key, ""),
+            "空键不算失败"
+        );
     }
 
     #[test]
