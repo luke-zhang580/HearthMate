@@ -45,7 +45,7 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::match_views::{MatchBarRowsVM, PlaceTone};
+use crate::match_views::{MatchBarRowsVM, MatchBgStatsVM, PlaceTone};
 
 /// 本文件所有类型共用的 derive 组合。
 ///
@@ -3941,6 +3941,10 @@ contract! {
         /// 低样本由宿主从 `byClass` / `vsClass` / `byCoin` / `byDuration` 派生
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub bar_rows: Option<MatchBarRowsVM>,
+        /// 战棋统计卡的总览 / 名次墙 / 英雄表（r10 补缺，恒给）：场均与百分比由宿主从 `bg` / `bgDuo` 派生；
+        /// 两桶都缺省时整卡收起
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub bg_stats: Option<MatchBgStatsVM>,
     }
 }
 

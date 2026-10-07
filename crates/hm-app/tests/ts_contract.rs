@@ -353,6 +353,9 @@ fn modules() -> Vec<Module> {
                 // r10 补缺（hm_contract::match_views）：名次色档 / 四宫格行 / 战棋统计卡
                 PlaceTone,
                 MatchBarRowsVM,
+                MatchBgHeroRowVM,
+                MatchBgBucketStatsVM,
+                MatchBgStatsVM,
                 MatchSummary,
                 SavedDeck,
                 ArenaWrKind,

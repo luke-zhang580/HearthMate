@@ -537,6 +537,61 @@ byCoin: Array<WlBarRowVM>,
  */
 byDuration: Array<WlBarRowVM>, };
 
+export type MatchBgHeroRowVM = { 
+/**
+ * 基础英雄 id（摘要按基础英雄聚合的键，B3-10）：单人表据此悬停出英雄大图
+ */
+cardId: string, name: string, games: number, 
+/**
+ * 场均名次；没有名次时缺省（写「—」）
+ */
+avg?: number, 
+/**
+ * 前四率（Duo 表为前二率），0–100 整数；没有名次（或 Duo 英雄缺前二计数）时缺省
+ */
+topRate?: number, 
+/**
+ * 第一率，0–100 整数；没有名次时缺省
+ */
+top1Rate?: number, };
+
+export type MatchBgBucketStatsVM = { games: number, 
+/**
+ * 有名次的局数
+ */
+placeN: number, 
+/**
+ * 场均名次；没有名次时缺省（写「—」）
+ */
+avg?: number, 
+/**
+ * 前四率（Duo 为前二率），0–100 整数；没有名次（或 Duo 桶缺前二计数）时缺省
+ */
+topRate?: number, 
+/**
+ * 第一率，0–100 整数；没有名次时缺省
+ */
+top1Rate?: number, 
+/**
+ * 名次墙（索引 0 = 第 1 名的局数；单人 8 档 / Duo 4 档，负数记 0）；摘要的名次墙档数不对或
+ * 全为 0 时为空（不画）
+ */
+wall: Array<number>, 
+/**
+ * 英雄按局数降序（同局数保持摘要顺序）
+ */
+heroes: Array<MatchBgHeroRowVM>, };
+
+export type MatchBgStatsVM = { 
+/**
+ * 单人桶；单人 0 局时缺省（总览与英雄表整块收起，IR2-E-23 / IR-B-06-r1）
+ */
+solo?: MatchBgBucketStatsVM, 
+/**
+ * Duo 桶；Duo 0 局时缺省
+ */
+duo?: MatchBgBucketStatsVM, };
+
 export type MatchSummary = { w: number, l: number, tied: number, total: number, byClass: Record<string, MatchSummaryBucket>, vsClass: Record<string, MatchSummaryBucket>, months: Record<string, MatchSummaryBucket>, 
 /**
  * 先后手（只计写入了 coinPlay 的记录）
@@ -594,7 +649,12 @@ bgOnlyMetrics?: MatchBgOnlyMetricsVM,
  * 「分桶统计」四宫格的展示行（r10 补缺，恒给）：分职业 / 对阵职业 / 先后手 / 时长，行序、胜率、色阶、
  * 低样本由宿主从 `byClass` / `vsClass` / `byCoin` / `byDuration` 派生
  */
-barRows?: MatchBarRowsVM, };
+barRows?: MatchBarRowsVM, 
+/**
+ * 战棋统计卡的总览 / 名次墙 / 英雄表（r10 补缺，恒给）：场均与百分比由宿主从 `bg` / `bgDuo` 派生；
+ * 两桶都缺省时整卡收起
+ */
+bgStats?: MatchBgStatsVM, };
 
 export type SavedDeck = { id: string, name: string, code: string, klass?: string, tags: Array<string>, notes: string, createdAt: number, updatedAt: number, };
 

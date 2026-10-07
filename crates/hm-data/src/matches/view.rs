@@ -509,8 +509,9 @@ pub fn attach_summary_views(
     summary.bg_rating_series = Some(match_bg_rating_series(filtered));
     summary.month_trend = Some(match_month_trend(&summary.months));
     summary.filter_options = Some(match_filter_options(&summary.facets, filter));
-    // r10 补缺（`super::panels`）：四宫格行
+    // r10 补缺（`super::panels`）：四宫格行、战棋统计卡
     summary.bar_rows = Some(super::panels::match_bar_rows(summary));
+    summary.bg_stats = Some(super::panels::match_bg_stats(summary));
 }
 
 #[cfg(test)]
@@ -1290,6 +1291,15 @@ mod tests {
             "有非战棋局：不换战棋四格"
         );
         assert!(summary.bar_rows.is_some(), "r10：四宫格行恒给");
+        assert_eq!(
+            summary
+                .bg_stats
+                .as_ref()
+                .and_then(|b| b.solo.as_ref())
+                .map(|s| (s.games, s.wall.len())),
+            Some((1, 8)),
+            "r10：战棋统计卡恒给（单人 1 局、名次墙 8 档）"
+        );
 
         let mut bg_only = MatchSummary {
             bg: bg_bucket(1, 1, 3, 1, 0, None, Some(vec![0, 0, 1, 0, 0, 0, 0, 0])),

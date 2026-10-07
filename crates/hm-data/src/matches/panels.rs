@@ -6,6 +6,7 @@
 //! | TS | Rust | 挂到 |
 //! | --- | --- | --- |
 //! | `appMatches/charts.ts` `renderMatchCharts` 四宫格段（`renderBarSummary` / `appendBarRow` / `durationOrdered`） | [`match_bar_rows`] | `MatchSummary.barRows` |
+//! | `appMatches/charts.ts` `renderBgStats` 总览 / 名次墙 / 英雄表 + `bgInsights.ts` `renderBgDuoOverview` / `renderDuoHeroes` | [`match_bg_stats`] | `MatchSummary.bgStats` |
 //! | `appMatches/archiveOverview.ts` `renderArchiveOverview` 的总胜率与按月条 | [`attach_archive_views`] | `ArchiveSummaryReply.rate` / `nonBgWl` / `monthRows` |
 //!
 //! 与 [`super::view`] 同一约定：摘要本体（存储层缓存、`fixtures/golden/matches`）不带这些字段，`get-match-summary`
@@ -13,8 +14,12 @@
 //! [`attach_archive_views`] 附上。
 
 use hm_core::ipc::ArchiveSummaryReply;
-use hm_core::match_views::MatchBarRowsVM;
-use hm_core::types::{MatchSummary, MatchSummaryBucket, WlBarRowVM};
+use hm_core::match_views::{
+    MatchBarRowsVM, MatchBgBucketStatsVM, MatchBgHeroRowVM, MatchBgStatsVM,
+};
+use hm_core::types::{
+    MatchSummary, MatchSummaryBg, MatchSummaryBgHero, MatchSummaryBucket, WlBarRowVM,
+};
 
 use super::view::{wl_bar_row, wl_bar_rows_by_total};
 
@@ -49,6 +54,85 @@ pub(super) fn match_bar_rows(summary: &MatchSummary) -> MatchBarRowsVM {
             .chain(rest)
             .map(|(key, bucket)| wl_bar_row(key, bucket))
             .collect(),
+    }
+}
+
+/// 场均名次（`placeSum / placeN`）；没有名次时 `None`（界面写「—」）。
+fn avg_place(place_sum: i64, place_n: i64) -> Option<f64> {
+    if place_n > 0 {
+        Some(place_sum as f64 / place_n as f64)
+    } else {
+        None
+    }
+}
+
+/// 一个百分比格（TS `bgInsights.ts` 的 `pctText(num, den)`：`den > 0` 且分子有值才出数）。
+fn pct_of(part: Option<i64>, whole: i64) -> Option<i64> {
+    part.and_then(|part| pct(part, whole))
+}
+
+/// 名次墙（TS `renderBgStats` / `renderBgDuoOverview`）：档数须是 `slots`（单人 8 / Duo 4），负数记 0；档数不对或
+/// 全为 0 时为空（不画）。Duo 墙 TS 不夹负数，界面柱高本就按 `max(0, n)` 画，结果相同。
+fn place_wall(places: Option<&[i64]>, slots: usize) -> Vec<i64> {
+    let wall: Vec<i64> = places
+        .filter(|p| p.len() == slots)
+        .map(|p| p.iter().map(|n| (*n).max(0)).collect())
+        .unwrap_or_default();
+    if wall.iter().any(|n| *n > 0) {
+        wall
+    } else {
+        Vec::new()
+    }
+}
+
+/// 英雄表一行：`top` 是前四（单人）或前二（Duo，英雄缺前二计数时 `None`）的场次。
+fn bg_hero_row(card_id: &str, hero: &MatchSummaryBgHero, top: Option<i64>) -> MatchBgHeroRowVM {
+    MatchBgHeroRowVM {
+        card_id: card_id.to_string(),
+        name: hero.name.clone(),
+        games: hero.games,
+        avg: avg_place(hero.place_sum, hero.place_n),
+        top_rate: pct_of(top, hero.place_n),
+        top1_rate: pct_of(Some(hero.top1), hero.place_n),
+    }
+}
+
+/// 战棋统计卡的一桶（TS `renderBgStats` 单人段 / `renderBgDuoOverview`）：`duo` 时前二率读 `top2`（Duo 以前二为胜，
+/// B3-11 / IR-B-06）、名次墙 4 档，否则前四率读 `top4`、名次墙 8 档。英雄按局数降序（JS 稳定排序：同局数保持
+/// 摘要顺序）。
+fn bg_bucket_stats(bucket: &MatchSummaryBg, duo: bool) -> MatchBgBucketStatsVM {
+    let n = bucket.place_n;
+    let top = if duo { bucket.top2 } else { Some(bucket.top4) };
+    let mut heroes: Vec<(&String, &MatchSummaryBgHero)> = bucket.heroes.iter().collect();
+    heroes.sort_by_key(|(_, hero)| std::cmp::Reverse(hero.games));
+    MatchBgBucketStatsVM {
+        games: bucket.games,
+        place_n: n,
+        avg: avg_place(bucket.place_sum, n),
+        top_rate: pct_of(top, n),
+        top1_rate: pct_of(Some(bucket.top1), n),
+        wall: place_wall(bucket.places.as_deref(), if duo { 4 } else { 8 }),
+        heroes: heroes
+            .into_iter()
+            .map(|(card_id, hero)| {
+                let top = if duo { hero.top2 } else { Some(hero.top4) };
+                bg_hero_row(card_id, hero, top)
+            })
+            .collect(),
+    }
+}
+
+/// 战棋统计卡（TS `renderBgStats` + `renderBgDuoOverview` / `renderDuoHeroes`，摘要为唯一口径 IR2-A-01）：单人桶
+/// 有局时给 `solo`、Duo 桶有局时给 `duo`；只打 Duo 时单人总览与英雄表整块收起（IR2-E-23 / IR-B-06-r1）。
+/// MMR 曲线另见 `bgRatingSeries`（[`super::view`]）。
+pub(super) fn match_bg_stats(summary: &MatchSummary) -> MatchBgStatsVM {
+    MatchBgStatsVM {
+        solo: (summary.bg.games > 0).then(|| bg_bucket_stats(&summary.bg, false)),
+        duo: summary
+            .bg_duo
+            .as_ref()
+            .filter(|duo| duo.games > 0)
+            .map(|duo| bg_bucket_stats(duo, true)),
     }
 }
 
@@ -197,5 +281,108 @@ mod tests {
             hm_core::ipc::archive_summary_from_index(2, map(&[("2026-02", bucket(0, 0, 2))]));
         attach_archive_views(&mut ties);
         assert_eq!(ties.rate, None, "只有平局：同样写「—」");
+    }
+
+    fn hero(
+        name: &str,
+        games: i64,
+        place_n: i64,
+        place_sum: i64,
+        top4: i64,
+        top1: i64,
+    ) -> MatchSummaryBgHero {
+        MatchSummaryBgHero {
+            name: name.to_string(),
+            games,
+            place_n,
+            place_sum,
+            top4,
+            top1,
+            top2: None,
+        }
+    }
+
+    /// `rendererBgSplit.test.ts`「IR-H2-04：只有战棋局」：单人 3 局 / 场均 3.3 / 前四 67% / 第一 33%；名次墙 8 档；
+    /// 英雄按局数降序、无名次的写「—」（hm-ui `bg_stats` 原用例平移）。
+    #[test]
+    fn bg_stats_solo_bucket_matches_ts() {
+        let summary = MatchSummary {
+            bg: MatchSummaryBg {
+                games: 3,
+                place_n: 3,
+                place_sum: 10,
+                top4: 2,
+                top1: 1,
+                places: Some(vec![1, 0, 1, 0, 1, 0, 0, 0]),
+                heroes: IndexMap::from([
+                    ("A".to_string(), hero("甲", 1, 1, 1, 1, 1)),
+                    ("B".to_string(), hero("乙", 2, 0, 0, 0, 0)),
+                ]),
+                top2: None,
+            },
+            ..MatchSummary::default()
+        };
+        let stats = match_bg_stats(&summary);
+        assert!(stats.duo.is_none(), "没有 Duo 局");
+        let solo = stats.solo.expect("有单人局");
+        assert_eq!((solo.games, solo.place_n), (3, 3));
+        assert_eq!(solo.avg, Some(10.0 / 3.0), "界面写 3.3");
+        assert_eq!((solo.top_rate, solo.top1_rate), (Some(67), Some(33)));
+        assert_eq!(solo.wall, [1, 0, 1, 0, 1, 0, 0, 0]);
+        let heroes: Vec<(&str, &str, Option<i64>)> = solo
+            .heroes
+            .iter()
+            .map(|h| (h.card_id.as_str(), h.name.as_str(), h.top_rate))
+            .collect();
+        assert_eq!(
+            heroes,
+            [("B", "乙", None), ("A", "甲", Some(100))],
+            "按局数降序；无名次不出数"
+        );
+        assert_eq!(solo.heroes[0].avg, None);
+
+        // 名次墙：档数不对 / 全 0 不画；负数记 0
+        assert!(place_wall(Some([1, 2, 3].as_slice()), 8).is_empty());
+        assert!(place_wall(Some([0; 8].as_slice()), 8).is_empty());
+        assert_eq!(place_wall(Some([-1, 2, 0, 0].as_slice()), 4), [0, 2, 0, 0]);
+        assert!(place_wall(None, 4).is_empty());
+    }
+
+    /// `rendererDuoBuckets.test.ts`「IR-B-06：只打 Duo」/「IR-B-06-r1」：单人 0 局时单人桶缺省（总览与英雄表收起），
+    /// Duo 桶用前二率（4 局 / 2.3 / 75% / 25%）、名次墙 4 档；Duo 英雄缺前二计数时前二率缺省。
+    #[test]
+    fn bg_stats_duo_only_uses_top2() {
+        let mut duo_hero = hero("丁", 4, 4, 9, 4, 1);
+        duo_hero.top2 = Some(3);
+        let summary = MatchSummary {
+            bg_duo: Some(MatchSummaryBg {
+                games: 4,
+                place_n: 4,
+                place_sum: 9,
+                top4: 4,
+                top1: 1,
+                top2: Some(3),
+                places: Some(vec![1, 2, 1, 0]),
+                heroes: IndexMap::from([
+                    ("D".to_string(), duo_hero),
+                    ("E".to_string(), hero("戊", 1, 1, 2, 1, 0)),
+                ]),
+            }),
+            ..MatchSummary::default()
+        };
+        let stats = match_bg_stats(&summary);
+        assert!(stats.solo.is_none(), "IR-B-06-r1：单人 0 局整块收起");
+        let duo = stats.duo.expect("有 Duo 局");
+        assert_eq!(duo.avg, Some(2.25), "界面写 2.3");
+        assert_eq!((duo.top_rate, duo.top1_rate), (Some(75), Some(25)));
+        assert_eq!(duo.wall, [1, 2, 1, 0]);
+        assert_eq!(duo.heroes[0].top_rate, Some(75));
+        assert_eq!(duo.heroes[1].top_rate, None, "Duo 英雄缺前二计数：写「—」");
+
+        let none = match_bg_stats(&MatchSummary::default());
+        assert!(
+            none.solo.is_none() && none.duo.is_none(),
+            "两桶都没有局：整卡收起"
+        );
     }
 }
