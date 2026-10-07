@@ -34,3 +34,8 @@ mod names;
 
 /// 组卡器规则（M-05）：纯函数、无 IO、可编到 wasm32；`hm-ui` 直接调，宿主经 `hm_core::deck_rules` 调同一份。
 pub mod deck_rules;
+
+/// 设置页宿主元数据（M-08，WASM 批 3）：行 / 控件 / 依赖规则 / 普通模式排布的契约类型，外加 `hm-ui` 设置页
+/// 直接调的依赖求值 / 档位判定等纯函数（无 IO，同 [`deck_rules`] 的例外）。宿主 `hm-app::settings::ui_schema`
+/// 填表、经 `get-settings-ui-schema` 下发；`hm-core` 经 `hm_core::settings_ui` 重导出。
+pub mod settings_ui;
