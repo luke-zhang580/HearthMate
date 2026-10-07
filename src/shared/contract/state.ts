@@ -2,7 +2,7 @@
 // 重新生成：HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract（生成物与提交内容不一致时该测试失败）。
 // 整帧状态 AppState 与宿主面：炉石 / 侧车 / 存档问题 / 卡库 / 云统计 / meta
 
-import type { BgPoolVM, BgVM } from './battlegrounds.js';
+import type { BgPanelVM, BgPoolVM, BgVM } from './battlegrounds.js';
 import type { DeckVM } from './cards.js';
 import type { BoardVM, CoinPlay, CounterBadgeVM, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
 import type { OverlayVM } from './overlay.js';
@@ -809,4 +809,8 @@ counterBadges?: Array<CounterBadgeVM>,
 /**
  * 皮肤（WASM 批 3，M-08）：主窗 / 悬浮层各自的令牌表与宿主属性，宿主按皮肤设置算好；低频分片（不进热帧）
  */
-skin?: SkinFrameVM, };
+skin?: SkinFrameVM, 
+/**
+ * 战棋面板（WASM 批 5 O-05）：环境行 / 英雄行 / 候选 / 上次战斗 / 今日战棋 / 置顶 / 随从池派生；有战棋 VM 时宿主每帧给，只发悬浮层类窗口
+ */
+bgPanel?: BgPanelVM, };

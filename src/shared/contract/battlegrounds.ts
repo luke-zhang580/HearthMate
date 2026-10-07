@@ -3,6 +3,7 @@
 // 酒馆战棋：英雄行、阵容、面板与随从池
 
 import type { CardLiteVM } from './cards.js';
+import type { SessionBgBucket, UiText } from './state.js';
 
 export type BgBoardCardVM = { cardId: string, name: string, 
 /**
@@ -187,3 +188,372 @@ export type BgPoolTierVM = { tier: number, minions: Array<BgPoolMinionVM>, };
 export type BgPoolRemainingDoubt = "duo";
 
 export type BgPoolVM = { tiers: Array<BgPoolTierVM>, remainingDoubt?: BgPoolRemainingDoubt, };
+
+export type BgPinKind = "minion" | "race";
+
+export type BgPinOp = "toggle" | "remember";
+
+export type BgSubChipKind = "turn" | "tier" | "gold";
+
+export type BgPlaceTone = "top1" | "top4" | "bottom";
+
+export type BgCombatSide = "mine" | "myTeammate" | "opp" | "oppTeammate";
+
+export type BgKvRowVM = { key: UiText, value: UiText, };
+
+export type BgKvTipVM = { title: UiText, rows: Array<BgKvRowVM>, };
+
+export type BgPinsVM = { 
+/**
+ * 置顶随从（根 id：剥 CORE_ / VAN_ 与金色 _G），按置顶顺序
+ */
+minions: Array<string>, 
+/**
+ * 置顶种族（战棋部落口径：MECHANICAL 记成 MECH），按置顶顺序
+ */
+races: Array<string>, 
+/**
+ * 「记住置顶」开着：上面两份来自设置（跨局）；关着时来自宿主内存里的本局置顶
+ */
+remember: boolean, };
+
+export type BgRaceChipVM = { 
+/**
+ * 种族原名（随从池筛选的取值）
+ */
+race: string, 
+/**
+ * 显示名：`race.<race>`，字典里没有时写原名
+ */
+text: UiText, 
+/**
+ * 该种族被置顶（随从池 chip 挂 `.pinned`；部落条恒 false）
+ */
+pinned: boolean, };
+
+export type BgSubChipVM = { kind: BgSubChipKind, text: UiText, 
+/**
+ * 保留优先级：放不下时从小的开始摘（回合 1 < 酒馆 2 < 金币 3）
+ */
+prio: number, };
+
+export type BgTribesVM = { 
+/**
+ * 标签：权威 `bg.tribes`，推导 `bg.races`
+ */
+label: UiText, 
+/**
+ * 推导口径的说明（`bg.racesApprox`），标签与整行都挂；权威口径缺省
+ */
+tip?: UiText, 
+/**
+ * 按已见随从推导（行挂 `.approx`）
+ */
+approx: boolean, 
+/**
+ * 部落 chips，按名字排序（白名单外的不出，`ALL` 不出）
+ */
+races: Array<BgRaceChipVM>, };
+
+export type BgShopChipVM = { cardId: string, name: string, 
+/**
+ * 补齐「差一张三连」（挂 `.want`）
+ */
+want: boolean, 
+/**
+ * 置顶命中（挂 `.pinned`）：随从本身被置顶为 minion，它的种族被置顶为 race；都没有时缺省
+ */
+pin?: BgPinKind, 
+/**
+ * 提示：`bg.shopTriple` 与 `bg.pin.shopMinion` / `bg.pin.shopRace` 以 ` · ` 连接；都没有时缺省
+ */
+tip?: UiText, };
+
+export type BgEnvVM = { 
+/**
+ * 部落条；没有可显示的部落时缺省
+ */
+tribes?: BgTribesVM, 
+/**
+ * 商店 chips；空 = 商店行不出
+ */
+shop: Array<BgShopChipVM>, 
+/**
+ * 对手 MMR 一行（`bg.oppMmr`，只按昵称匹配上的套 `misc.withNote` 标疑似），` · ` 连接；无数据时缺省
+ */
+oppMmr?: UiText, };
+
+export type BgHpCurveVM = { 
+/**
+ * 我方折线的 points
+ */
+minePoints: string, 
+/**
+ * 对手折线的 points；任何一个回合都没有对手值时缺省（不画对手线、图例不出对手项）
+ */
+oppPoints?: string, 
+/**
+ * 图例「我方」项（`bg.myBoard` + 最新值）
+ */
+mineLegend: UiText, 
+/**
+ * 图例「对手」项（`bg.oppBoard` + 最新的对手值）；没有对手线时缺省
+ */
+oppLegend?: UiText, 
+/**
+ * 键值表：标题 `bg.hpCurve`，最近 8 个回合 [回合标签, 「我方 / 对手」或「我方」]
+ */
+tip: BgKvTipVM, };
+
+export type BgHeroPickRowVM = { heroCardId: string, name: string, 
+/**
+ * 「场均 · 前四 · 冠军 · 样本」；没有云端场均时写 `bg.heroPickNoData`
+ */
+stat: UiText, };
+
+export type BgOfferRowVM = { cardId: string, 
+/**
+ * 名字，同时是悬停全文（黑暗赠礼：`名字 · 礼品名`，礼品认不出写 `bg.offer.giftUnknown`）
+ */
+label: UiText, 
+/**
+ * 云端一栏（关 / 无数据 / `Firestone · 场均 · 选取率 · 样本 · 样本少`）
+ */
+cloud: UiText, 
+/**
+ * 本机一栏（没见过 / 不足 3 次只报次数 / `本机 · 场均 · 选取率 · 次数`）
+ */
+mine: UiText, 
+/**
+ * 本机一栏没见过或不足 3 次（挂 `.low`）
+ */
+mineLow: boolean, };
+
+export type BgOfferPanelVM = { kind: BgOfferKind, 
+/**
+ * 标题：`bg.offer.trinket` / `bg.offer.darkGift`
+ */
+title: UiText, 
+/**
+ * 标题提示：云统计开 = `bg.offer.hint{mmr,time}`，关 = `bg.offer.hintCloudOff`
+ */
+hint: UiText, rows: Array<BgOfferRowVM>, };
+
+export type BgPlaceVM = { tone: BgPlaceTone, 
+/**
+ * `matches.bgPlace{n}`
+ */
+tip: UiText, };
+
+export type BgHeroTierVM = { 
+/**
+ * 最近一次升本的游戏回合（胶囊右侧小字）；没升过时缺省
+ */
+lastUpRound?: number, 
+/**
+ * 提示：标题 `bg.tier{n}`；升过本时带全部历史 [`T<档>`, `bg.turnLabel{n}`]
+ */
+tip: BgKvTipVM, };
+
+export type BgHeroCloudVM = { 
+/**
+ * `cloud.avgPlace{n: 两位小数}`
+ */
+text: UiText, 
+/**
+ * 「前四 · 冠军 · 样本 · 切片」以 ` · ` 连接（前四 / 冠军只在有限数时出）
+ */
+tip: UiText, };
+
+export type BgRecentBoardVM = { 
+/**
+ * `bg.heroes[i].boards` 的下标
+ */
+index: number, 
+/**
+ * `bg.turnLabel{n: 游戏回合}`
+ */
+label: UiText, };
+
+export type BgHeroBoardVM = { 
+/**
+ * 最新一次阵容：缺省 = 画 `lastBoard`；有值 = 画 `boards[latest]`（lastBoard 为空时取回合最大的那份）
+ */
+latest?: number, 
+/**
+ * 最近几次的历史（随从名以 ` · ` 连接，空盘写「—」）
+ */
+recent: Array<BgRecentBoardVM>, 
+/**
+ * 交手次数 `bg.encounters{n}`
+ */
+encounters: UiText, };
+
+export type BgHeroRowVM = { heroCardId: string, 
+/**
+ * 名次 tile；名次未解析时缺省（不建 tile）
+ */
+place?: BgPlaceVM, 
+/**
+ * 血量文案：有护甲写 `生命+护甲`，否则只写生命
+ */
+hpText: string, 
+/**
+ * 有效生命（生命 + 护甲）低于 15（挂 `.low`）
+ */
+hpLow: boolean, 
+/**
+ * 酒馆等级胶囊；等级未知时缺省
+ */
+tier?: BgHeroTierVM, 
+/**
+ * 云端场均胶囊；没有有限的场均时缺省
+ */
+cloud?: BgHeroCloudVM, 
+/**
+ * 已获得饰品名（` · ` 连接），整行与名字的键值提示用（键 `bg.trinkets`，标题是英雄名）；没有时缺省
+ */
+trinkets?: string, 
+/**
+ * 悬停展开的交手阵容
+ */
+board?: BgHeroBoardVM, };
+
+export type BgCombatColumnVM = { side: BgCombatSide, 
+/**
+ * 列标题：`bg.myBoard` / `bg.myTeammateBoard · 英雄名` / `bg.oppBoard · 英雄名` / `bg.oppTeammateBoard · 英雄名`，
+ * 盘面带回合时再接 ` · bg.turnLabel{n}`
+ */
+title: UiText, };
+
+export type BgLastCombatVM = { 
+/**
+ * 对手那一列的盘面（最近交手 → 下个对手 → 任一有盘英雄 → lastBoard）；都没有时缺省（列照出、写「—」）
+ */
+oppBoard?: BgBoardSnapVM, 
+/**
+ * 列，页面顺序：我方、我方队友、对手、对手队友（Duo 队友列只在有冻结盘面时出）
+ */
+columns: Array<BgCombatColumnVM>, };
+
+export type BgSessionMetricVM = { 
+/**
+ * 文案键：单人 `session.bgAvg` / `bgTop1` / `bgTop4` / `bgRating`，Duo `session.duoAvg` / `duoTop1` / `duoTop2` / `duoRating`
+ */
+labelKey: string, 
+/**
+ * 值（JS `String(n)`；段位变化带正号）
+ */
+value: string, };
+
+export type BgSessionLineVM = { bucket: SessionBgBucket, 
+/**
+ * 行内文案（有值的几项以 ` · ` 连接）
+ */
+text: UiText, 
+/**
+ * 有值的几项（页面顺序），键值表逐行（标题 `session.title`）
+ */
+metrics: Array<BgSessionMetricVM>, 
+/**
+ * 名次分布（`1×2 · 3×1`），只进键值表（键 `session.bgPlaces`）；全 0 / 缺省时缺省
+ */
+places?: string, };
+
+export type BgPoolPinnedVM = { 
+/**
+ * 该随从所在的酒馆等级（行的宝石）
+ */
+tier: number, 
+/**
+ * 池里的原 cardId
+ */
+cardId: string, };
+
+export type BgPoolPanelVM = { 
+/**
+ * 种族筛选 chips（池里出现过的种族原名，按名字排序；「全部」按钮不在内），`pinned` = 该种族被置顶
+ */
+races: Array<BgRaceChipVM>, 
+/**
+ * 「已置顶」分组；空 = 不出分组
+ */
+pinned: Array<BgPoolPinnedVM>, 
+/**
+ * 挂 `.pinned` 的随从行（随从本身或它的任一种族被置顶），池里的原 cardId、池序
+ */
+pinnedRows: Array<string>, 
+/**
+ * 图钉按钮按下态（随从本身被置顶），池里的原 cardId、池序
+ */
+pinnedMinions: Array<string>, };
+
+export type BgPanelVM = { 
+/**
+ * 头部胶囊（页面顺序：回合、酒馆、金币）
+ */
+sub: Array<BgSubChipVM>, 
+/**
+ * 金币胶囊的说明（金币 · 下回合额外 · 血宝石）；没有金币时缺省
+ */
+goldTip?: UiText, 
+/**
+ * 环境区；异常 / 饰品 / 部落 / 三连 / 血线 / 商店 / MMR 全无时缺省（整块不出）
+ */
+env?: BgEnvVM, 
+/**
+ * 生命曲线行；没有曲线时缺省
+ */
+hpCurve?: BgHpCurveVM, 
+/**
+ * 选人阶段候选表；没有候选时缺省
+ */
+heroPicks?: Array<BgHeroPickRowVM>, 
+/**
+ * 饰品 / 黑暗赠礼候选块
+ */
+offer?: BgOfferPanelVM, 
+/**
+ * 英雄行（与 `bg.heroes` 逐下标对齐；英雄列表为空时渲染层画等待卡）
+ */
+heroes: Array<BgHeroRowVM>, 
+/**
+ * 「上次战斗」区块
+ */
+lastCombat?: BgLastCombatVM, 
+/**
+ * 「今日战棋」一行
+ */
+session?: BgSessionLineVM, 
+/**
+ * 生效的置顶
+ */
+pins: BgPinsVM, 
+/**
+ * 随从池的置顶 / 种族派生；本帧没有随从池时缺省
+ */
+pool?: BgPoolPanelVM, };
+
+export type BgPinRequest = { op: BgPinOp, 
+/**
+ * toggle：置顶哪一类
+ */
+kind?: BgPinKind, 
+/**
+ * toggle：随从 cardId（金卡 / CORE_ 前缀按根 id 归一）或种族名（MECHANICAL 记成 MECH）
+ */
+id?: string, 
+/**
+ * remember：打开 / 关掉「记住置顶」
+ */
+on?: boolean, };
+
+export type BgPinReply = { ok: true, 
+/**
+ * 这次之后生效的置顶（渲染层以下一帧的 `bgPanel.pins` 为准）
+ */
+pins: BgPinsVM, 
+/**
+ * 设置已落盘、但没生效的副作用名（同 `IpcApplied.applyErrors`）
+ */
+applyErrors?: Array<string>, };
