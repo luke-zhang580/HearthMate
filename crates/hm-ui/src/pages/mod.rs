@@ -15,12 +15,14 @@ pub mod arena;
 pub mod builder;
 pub mod deck;
 pub mod decklib;
+pub mod onboarding;
 // 测试构建里 `build_share_image` / `JsCanvas` 同样无调用方，这条期望在两种构建下都成立
 #[expect(
     dead_code,
     reason = "M-10 分享图的入口在战绩页（批 2 迁移），本批只交付函数与纯函数单测，尚无调用方"
 )]
 pub mod share;
+pub mod status_page;
 
 // 壳（w1-shell `app/shell.rs`）按全路径 `pages::deck::DeckPage` / `pages::arena::ArenaPage` 路由，这里不再重导出
 
@@ -279,8 +281,8 @@ pub(crate) fn scroll_to_later(selector: String, block: &'static str) {
 }
 
 /// 深链到设置页某一行（TS `ui/deepLink.ts` 的 `deepLinkSetting`）。设置页批 3 才迁移：本批只切页签，
-/// 行 id 先留在参数里（批 3 接上滚动与高亮）。
-pub(crate) fn go_settings(ctx: AppCtx, _row_id: &'static str) {
+/// 行 id 先留在参数里（批 3 接上滚动与高亮）。行 id 收 `&str`：状态页的锚点来自宿主 VM（w2-ui-status）。
+pub(crate) fn go_settings(ctx: AppCtx, _row_id: &str) {
     ctx.tab.set(Tab::Settings);
 }
 

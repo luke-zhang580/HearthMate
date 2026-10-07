@@ -24,6 +24,7 @@ mod perf;
 mod skin;
 mod state;
 mod status;
+mod ui_text;
 
 use leptos::prelude::*;
 

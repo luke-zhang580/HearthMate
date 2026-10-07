@@ -1,0 +1,313 @@
+//! 状态页的纯函数（原生可测）：六态类名 / 图标、结论条按钮排版、悬停全文、浏览器源地址脱敏、发布页地址。
+//!
+//! 只做「宿主判定之后的排版」——每行说什么、什么色档、给什么动作全由宿主 `StatusPageVM` 定，这里不重判。
+
+use hm_contract::types::{StatusHealthKind, StatusTone};
+
+use crate::pages::js_round;
+
+/// `.kv` 行类（TS `setStateClass(row, kind)`：六态类名单源；`hidden` / `kv` 不动）。
+pub(crate) fn kv_class(tone: StatusTone) -> &'static str {
+    match tone {
+        StatusTone::Ok => "kv ok",
+        StatusTone::Info => "kv info",
+        StatusTone::Warn => "kv warn",
+        StatusTone::Err => "kv err",
+        StatusTone::Unknown => "kv unknown",
+    }
+}
+
+/// `.v` 的类：只有 warn / err / unknown 给值文字上色（TS `COLORED_VALUE`，§4.1：ok 行图标绿但文字不变色）。
+pub(crate) fn v_class(tone: StatusTone) -> &'static str {
+    match tone {
+        StatusTone::Warn => "v warn",
+        StatusTone::Err => "v err",
+        StatusTone::Unknown => "v unknown",
+        StatusTone::Ok | StatusTone::Info => "v",
+    }
+}
+
+/// 六态 → 图标（TS `STATE_ICON`，`<use href>` 的值）。
+pub(crate) fn tone_icon(tone: StatusTone) -> &'static str {
+    match tone {
+        StatusTone::Ok => "#i-ok-f",
+        StatusTone::Info => "#i-info-f",
+        StatusTone::Warn => "#i-warn-f",
+        StatusTone::Err => "#i-err-f",
+        StatusTone::Unknown => "#i-unknown",
+    }
+}
+
+/// 汇总档位的类名后缀（结论条 / 侧栏胶囊）。
+pub(crate) fn health_str(kind: StatusHealthKind) -> &'static str {
+    match kind {
+        StatusHealthKind::Ok => "ok",
+        StatusHealthKind::Warn => "warn",
+        StatusHealthKind::Err => "err",
+    }
+}
+
+/// 汇总档位 → 图标；首帧前（`None`）保持 index.html 的 `#i-ok-f`。
+pub(crate) fn health_icon(kind: Option<StatusHealthKind>) -> &'static str {
+    match kind {
+        Some(StatusHealthKind::Warn) => "#i-warn-f",
+        Some(StatusHealthKind::Err) => "#i-err-f",
+        Some(StatusHealthKind::Ok) | None => "#i-ok-f",
+    }
+}
+
+/// 结论条的类（`.card.status-hero.col-12` + 汇总档位；首帧前不带档位，同 index.html）。
+pub(crate) fn hero_class(kind: Option<StatusHealthKind>) -> &'static str {
+    match kind {
+        None => "card status-hero col-12",
+        Some(StatusHealthKind::Ok) => "card status-hero col-12 ok",
+        Some(StatusHealthKind::Warn) => "card status-hero col-12 warn",
+        Some(StatusHealthKind::Err) => "card status-hero col-12 err",
+    }
+}
+
+/// 结论条主动作上限（TS `HERO_MAX_ACTIONS`）。
+const HERO_MAX_ACTIONS: usize = 3;
+
+/// 结论条常驻按钮数（预览 / 刷新卡牌数据 / 打开日志目录 / 导出诊断包，TS `HERO_STATIC_IDS`）。
+pub(crate) const HERO_STATICS: usize = 4;
+
+/// 平铺几颗（TS `layoutHeroActions`）：最多 3 颗，溢出**不止一颗**才进「更多」——只溢出一颗时直接平铺
+/// （NEW-ui-flow-03）。`total` = 修复动作数 + 常驻四颗。
+pub(crate) fn hero_inline_count(total: usize) -> usize {
+    if total <= HERO_MAX_ACTIONS + 1 {
+        total
+    } else {
+        HERO_MAX_ACTIONS
+    }
+}
+
+/// 修复动作按钮的类：首颗 `primary`（err 态主按钮是修复动作），进菜单的加 `item`。
+pub(crate) fn fix_class(first: bool, in_menu: bool) -> &'static str {
+    match (first, in_menu) {
+        (true, false) => "btn primary",
+        (true, true) => "btn primary item",
+        (false, false) => "btn",
+        (false, true) => "btn item",
+    }
+}
+
+/// 预览按钮的类：预览开着是次要样式（TS `classList.toggle('secondary', on)`）；有修复动作时预览退回次要样式，
+/// 免得同一行两颗 primary（`layoutHeroActions`）。
+pub(crate) fn preview_class(on: bool, has_fixes: bool, in_menu: bool) -> &'static str {
+    match (on || has_fixes, in_menu) {
+        (true, false) => "btn secondary",
+        (true, true) => "btn secondary item",
+        (false, false) => "btn primary",
+        (false, true) => "btn primary item",
+    }
+}
+
+/// 其余常驻按钮的类。
+pub(crate) fn static_class(in_menu: bool) -> &'static str {
+    if in_menu {
+        "btn item"
+    } else {
+        "btn"
+    }
+}
+
+/// `.v` 的悬停全文（TS `setTip(el, text)` + `tipRaw(sel, raw)`）：原文已含在可见文案里就不补；补的话是
+/// 「可见文案（trim）\n原文（trim）」。
+pub(crate) fn tip_with_raw(text: &str, raw: Option<&str>) -> String {
+    let original = raw.map(str::trim).unwrap_or("");
+    let shown = text.trim();
+    if original.is_empty() || shown.contains(original) {
+        text.to_owned()
+    } else {
+        format!("{shown}\n{original}")
+    }
+}
+
+/// 侧栏就绪进度条宽度（TS `${Math.round((ready / 5) * 100)}%`）。
+pub(crate) fn readiness_width(ready: i64) -> String {
+    format!("{}%", js_round(ready as f64 / 5.0 * 100.0))
+}
+
+/// 密钥占位（`src/shared/settingsMeta.ts` 的 `SECRET_PLACEHOLDER`）。
+const SECRET_PLACEHOLDER: &str = "••••••";
+
+/// `HTTP_URL_SHAPE = /^https?:\/\/[^\s/?#]+[^\s]*$/i`：http(s) 开头、主机段非空、整串无空白。
+fn http_url_shape(url: &str) -> bool {
+    let b = url.as_bytes();
+    // 前缀是 ASCII：比对通过时切片落在字符边界上
+    let rest = if b.len() >= 8 && b[..8].eq_ignore_ascii_case(b"https://") {
+        &url[8..]
+    } else if b.len() >= 7 && b[..7].eq_ignore_ascii_case(b"http://") {
+        &url[7..]
+    } else {
+        return false;
+    };
+    let host_ok = rest
+        .chars()
+        .next()
+        .is_some_and(|c| !c.is_whitespace() && !matches!(c, '/' | '?' | '#'));
+    host_ok && !rest.chars().any(char::is_whitespace)
+}
+
+/// `maskedHttpOverlayUrl(url)`（`src/shared/settingsMeta.ts`）：query 里第一个 `token=`（不分大小写）只留末 6 位，
+/// 前面换成圆点；不像 http(s) 地址的整段占位。宿主不下发带 token 的地址（不进广播帧），渲染层拉
+/// `get-http-overlay-url` 后在这里脱敏（宿主报告 §7.1）。
+pub(crate) fn masked_http_overlay_url(url: &str) -> String {
+    if !http_url_shape(url) {
+        return SECRET_PLACEHOLDER.to_owned();
+    }
+    let bytes = url.as_bytes();
+    let found = (0..bytes.len()).find(|&i| {
+        matches!(bytes[i], b'?' | b'&')
+            && url
+                .get(i + 1..i + 7)
+                .is_some_and(|s| s.eq_ignore_ascii_case("token="))
+    });
+    let Some(i) = found else {
+        return url.to_owned();
+    };
+    let start = i + 7;
+    let tail = &url[start..];
+    let end = start + tail.find(['&', '#']).unwrap_or(tail.len());
+    let token = &url[start..end];
+    if token.is_empty() {
+        return url.to_owned();
+    }
+    let keep: String = {
+        let chars: Vec<char> = token.chars().collect();
+        chars[chars.len().saturating_sub(6)..].iter().collect()
+    };
+    format!("{}{SECRET_PLACEHOLDER}{keep}{}", &url[..start], &url[end..])
+}
+
+/// 「关于」的发布页地址（`ui/about.ts` 的 `releasesUrl`）：只认 `owner/repo`（`[\w.-]+/[\w.-]+`）形状。
+pub(crate) fn releases_url(repo: &str) -> Option<String> {
+    let repo = repo.trim();
+    let (owner, name) = repo.split_once('/')?;
+    let part_ok = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    };
+    (part_ok(owner) && part_ok(name)).then(|| format!("https://github.com/{repo}/releases"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tone_classes_and_icons() {
+        assert_eq!(kv_class(StatusTone::Err), "kv err");
+        assert_eq!(kv_class(StatusTone::Info), "kv info");
+        assert_eq!(v_class(StatusTone::Ok), "v", "ok 行文字不上色");
+        assert_eq!(v_class(StatusTone::Info), "v");
+        assert_eq!(v_class(StatusTone::Unknown), "v unknown");
+        assert_eq!(tone_icon(StatusTone::Unknown), "#i-unknown");
+        assert_eq!(tone_icon(StatusTone::Warn), "#i-warn-f");
+        assert_eq!(health_icon(None), "#i-ok-f");
+        assert_eq!(hero_class(None), "card status-hero col-12");
+        assert_eq!(
+            hero_class(Some(StatusHealthKind::Err)),
+            "card status-hero col-12 err"
+        );
+    }
+
+    /// statusR5Dom「拍板 D2-30 #7 + NEW-ui-flow-03」：ok / warn 态四颗平铺；err 态两个修复动作 + 四颗 → 3 颗 + 「更多」
+    #[test]
+    fn hero_layout_spills_only_when_more_than_one_overflows() {
+        assert_eq!(hero_inline_count(HERO_STATICS), 4, "只溢出一颗：平铺");
+        assert_eq!(hero_inline_count(1 + HERO_STATICS), 3);
+        assert_eq!(hero_inline_count(2 + HERO_STATICS), 3);
+        assert_eq!(hero_inline_count(3), 3);
+    }
+
+    /// statusR5Dom：错误态的主按钮是修复动作、同一行只有一颗 primary；没有修复动作时预览仍是主按钮
+    #[test]
+    fn hero_button_classes() {
+        assert_eq!(fix_class(true, false), "btn primary");
+        assert_eq!(fix_class(false, true), "btn item");
+        assert_eq!(preview_class(false, false, false), "btn primary");
+        assert_eq!(
+            preview_class(true, false, false),
+            "btn secondary",
+            "预览开着"
+        );
+        assert_eq!(
+            preview_class(false, true, false),
+            "btn secondary",
+            "有修复动作"
+        );
+        assert_eq!(preview_class(false, true, true), "btn secondary item");
+        assert_eq!(static_class(true), "btn item");
+    }
+
+    /// TS `tipRaw`：原文已在可见文案里不补；否则「可见\n原文」
+    #[test]
+    fn tip_appends_raw_only_when_not_shown() {
+        assert_eq!(
+            tip_with_raw("写入失败（权限不足）", None),
+            "写入失败（权限不足）"
+        );
+        assert_eq!(
+            tip_with_raw("写入失败（权限不足）", Some("EPERM: open 'C:\\x'")),
+            "写入失败（权限不足）\nEPERM: open 'C:\\x'"
+        );
+        assert_eq!(
+            tip_with_raw("国服官网卡库暂不可用（HTTP 503）", Some(" HTTP 503 ")),
+            "国服官网卡库暂不可用（HTTP 503）"
+        );
+        assert_eq!(tip_with_raw("a", Some("   ")), "a");
+    }
+
+    #[test]
+    fn readiness_bar_width() {
+        assert_eq!(readiness_width(0), "0%");
+        assert_eq!(readiness_width(3), "60%");
+        assert_eq!(readiness_width(5), "100%");
+    }
+
+    #[test]
+    fn masked_url_keeps_last_six_of_token() {
+        assert_eq!(
+            masked_http_overlay_url("http://127.0.0.1:8765/overlay?token=abcdef123456"),
+            "http://127.0.0.1:8765/overlay?token=••••••123456"
+        );
+        assert_eq!(
+            masked_http_overlay_url("HTTP://h/a?x=1&TOKEN=zzzzzzzz9#frag"),
+            "HTTP://h/a?x=1&TOKEN=••••••zzzzz9#frag"
+        );
+        assert_eq!(
+            masked_http_overlay_url("https://h/p?token=abc&y=2"),
+            "https://h/p?token=••••••abc&y=2"
+        );
+        assert_eq!(
+            masked_http_overlay_url("http://h/p?token=&y=2"),
+            "http://h/p?token=&y=2",
+            "空 token 原样"
+        );
+        assert_eq!(
+            masked_http_overlay_url("http://h/p"),
+            "http://h/p",
+            "没有 token"
+        );
+        assert_eq!(masked_http_overlay_url("not a url"), "••••••");
+        assert_eq!(masked_http_overlay_url("http:///x"), "••••••", "主机段为空");
+        assert_eq!(masked_http_overlay_url("http://h/a b"), "••••••", "含空白");
+        assert_eq!(masked_http_overlay_url(""), "••••••");
+    }
+
+    #[test]
+    fn releases_url_accepts_owner_repo_only() {
+        assert_eq!(
+            releases_url(" owner/repo.rs "),
+            Some("https://github.com/owner/repo.rs/releases".to_owned())
+        );
+        assert_eq!(releases_url(""), None);
+        assert_eq!(releases_url("owner"), None);
+        assert_eq!(releases_url("a/b/c"), None);
+        assert_eq!(releases_url("a b/c"), None);
+        assert_eq!(releases_url("/repo"), None);
+    }
+}

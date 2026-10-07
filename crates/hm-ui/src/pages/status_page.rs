@@ -1,0 +1,766 @@
+//! M-01 状态页（`#tab-status`，对照 `src/renderer/index.html` 2253–2569 与 `app.ts` 的 `renderStatus` /
+//! `renderStatusHero` / `layoutHeroActions` / `renderSessionMetrics` / `bindStatusEvents`）。
+//!
+//! 数据全读宿主 `StatusVM.page`（`StatusPageVM`，宿主契约 `impl/r9/reports/w2-host-status.md` §1.3）：每行说哪句、
+//! 什么色档、显不显、给什么动作、结论条复述哪行、会话条三格看哪个桶，宿主都判定好了——这里**只排版**，不重判。
+//! 渲染层自己做的只有宿主报告 §7 列明的几件：
+//! - `st-http-overlay` 就绪时宿主给 info +「—」（地址带 token、不进广播帧）：这里拉 `get-http-overlay-url`，拿到后
+//!   改写成 ok + 脱敏地址（TS `maybeRefetchHttpOverlayUrl` + `maskedHttpOverlayUrl`）；
+//! - 结论条「≤3 颗平铺、溢出不止一颗才进『更多』」与常驻四颗（预览 / 刷新 / 日志 / 诊断）的排版；
+//! - 首启卡的会话记忆（`pages::onboarding`）、恢复通知 toast 的去重（`sidebar`）。
+//!
+//! DOM 与 index.html 逐元素对应：页头 → `#onboard-card` → `.status-hero` → 四个 `.st-group`（27 行 `.kv`，DOM 顺序
+//! 固定，不在 VM 里的行加 `.hidden`）→ `#status-session-strip` → `#status-tip`。27 行走同一个行组件（[`row_view`]）。
+//! 首帧前保持 index.html 的初值（骨架 `.skel`、初始显隐）。
+//!
+//! 对外接口：[`StatusPage`]（壳的 `Tab::Status` 路由）、[`sidebar_status`]（侧栏健康胶囊 / 就绪进度 + 状态页全局钩子）、
+//! [`open_about`]（「关于」对话框：侧栏版本号 / 更新横幅也用）；给 `pages::onboarding` 用的 [`Env`] /
+//! [`action_button`] / [`write_setting`] / [`set_ui_mode`]。
+
+mod about;
+mod actions;
+mod model;
+mod sidebar;
+
+use hm_contract::ipc::IpcReply;
+use hm_contract::types::{
+    StatusActionVM, StatusGroup, StatusPageRowVM, StatusPageVM, StatusPreviewVM, StatusTone,
+};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde_json::Value;
+use wasm_bindgen::JsCast;
+
+pub(crate) use self::about::open_about;
+pub(crate) use self::actions::{action_button, set_ui_mode, write_setting, Env};
+pub(crate) use self::sidebar::sidebar_status;
+
+use self::actions::{export_diagnostics, open_logs, refresh_cards, toggle_preview};
+use super::{icon, lang_or_default, onboarding};
+use crate::app::{use_app, AppCtx, Tab};
+use crate::bridge;
+use crate::i18n::Tr;
+use crate::ui_text;
+
+/* ───────────────────────── 行表（index.html 的 DOM 顺序） ───────────────────────── */
+
+/// 一行 `.kv`：外层 id（只有部分行有）、`.v` 的 id（= 宿主 `StatusPageRowVM.id`）、`.k` 的文案键、首帧前是否露出。
+struct RowSpec {
+    row_id: Option<&'static str>,
+    v_id: &'static str,
+    key: &'static str,
+    shown: bool,
+}
+
+const fn row(
+    row_id: Option<&'static str>,
+    v_id: &'static str,
+    key: &'static str,
+    shown: bool,
+) -> RowSpec {
+    RowSpec {
+        row_id,
+        v_id,
+        key,
+        shown,
+    }
+}
+
+static GAME_ROWS: [RowSpec; 6] = [
+    row(None, "st-hspath", "status.hsPath", true),
+    row(None, "st-logsdir", "status.logsDir", true),
+    row(None, "st-process", "status.process", true),
+    row(None, "st-scene", "status.scene", true),
+    row(None, "st-logconfig", "status.logConfig", true),
+    row(
+        Some("st-overlay-row"),
+        "st-overlay",
+        "status.overlay",
+        false,
+    ),
+];
+
+static DATA_ROWS: [RowSpec; 11] = [
+    row(None, "st-cards", "status.cards", true),
+    row(Some("st-update-row"), "st-update", "status.update", false),
+    row(Some("st-store-row"), "st-store", "status.storeIssue", false),
+    row(
+        Some("st-pending-matches-row"),
+        "st-pending-matches",
+        "status.pendingMatches",
+        false,
+    ),
+    row(Some("st-loops-row"), "st-loops", "status.loops", false),
+    row(Some("st-net-row"), "st-net", "status.net", false),
+    row(
+        Some("st-catchup-row"),
+        "st-catchup",
+        "status.catchup",
+        false,
+    ),
+    row(
+        Some("st-ingest-row"),
+        "st-ingest",
+        "status.logIngest",
+        false,
+    ),
+    row(
+        Some("st-local-unresolved-row"),
+        "st-local-unresolved",
+        "status.localUnresolved",
+        false,
+    ),
+    row(
+        Some("st-restore-row"),
+        "st-restore",
+        "btn.restoreData",
+        false,
+    ),
+    row(
+        Some("st-archetypes-row"),
+        "st-archetypes",
+        "status.archetypes",
+        false,
+    ),
+];
+
+static INTEGRATION_ROWS: [RowSpec; 8] = [
+    row(Some("st-obs-row"), "st-obs", "status.obs", false),
+    row(Some("st-twitch-row"), "st-twitch", "status.twitch", false),
+    row(
+        Some("st-http-overlay-row"),
+        HTTP_OVERLAY_ROW,
+        "status.httpOverlay",
+        false,
+    ),
+    row(
+        Some("st-http-token-row"),
+        "st-http-token",
+        "status.httpOverlay",
+        false,
+    ),
+    row(Some("st-cloud-row"), "st-cloud", "status.cloudStats", true),
+    row(Some("st-mem-row"), "st-mem", "status.memReader", false),
+    row(
+        Some("st-hswindow-row"),
+        "st-hswindow",
+        "status.hsWindow",
+        false,
+    ),
+    row(
+        Some("st-mem-arena-row"),
+        "st-mem-arena",
+        "status.memReader.arenaDeckFrames",
+        false,
+    ),
+];
+
+static SYSTEM_ROWS: [RowSpec; 2] = [
+    row(Some("st-hotkey-row"), "st-hotkey", "status.hotkey", false),
+    row(
+        Some("st-autolaunch-row"),
+        "st-autolaunch",
+        "status.autoLaunch",
+        false,
+    ),
+];
+
+/// 一组 `.st-group`：宿主分组、`data-group`、组标题键、行表。
+struct GroupSpec {
+    group: StatusGroup,
+    attr: &'static str,
+    key: &'static str,
+    rows: &'static [RowSpec],
+}
+
+static GROUPS: [GroupSpec; 4] = [
+    GroupSpec {
+        group: StatusGroup::Game,
+        attr: "game",
+        key: "status.group.game",
+        rows: &GAME_ROWS,
+    },
+    GroupSpec {
+        group: StatusGroup::Data,
+        attr: "data",
+        key: "status.group.data",
+        rows: &DATA_ROWS,
+    },
+    GroupSpec {
+        group: StatusGroup::Integrations,
+        attr: "integrations",
+        key: "status.group.integrations",
+        rows: &INTEGRATION_ROWS,
+    },
+    GroupSpec {
+        group: StatusGroup::System,
+        attr: "system",
+        key: "status.group.system",
+        rows: &SYSTEM_ROWS,
+    },
+];
+
+/// 浏览器源一行的 `.v` id（就绪时由渲染层改写成脱敏地址）。
+const HTTP_OVERLAY_ROW: &str = "st-http-overlay";
+
+/// 会话条右侧三格：`data-metric`、单人桶标签键（没有桶时的标签，TS `setMetricLabels(false)`）、值的 id。
+const SESSION_METRICS: [(&str, &str, &str); 3] = [
+    ("bgAvg", "session.metric.bgAvg", "st-session-bgavg"),
+    ("bgTop4", "session.metric.bgTop4", "st-session-bgtop4"),
+    ("bgTop1", "session.metric.bgTop1", "st-session-bgtop1"),
+];
+
+/* ───────────────────────── 帧切片 ───────────────────────── */
+
+/// 整页 VM（按值比较：热帧里别的字段变了不重排本页）。
+type PageMemo = Memo<Option<StatusPageVM>>;
+
+/// 一行渲染时要的值（文案已取词插值）。
+#[derive(Clone, Debug, PartialEq)]
+struct RowModel {
+    tone: StatusTone,
+    text: String,
+    /// `.v` 的悬停全文（含 `tipRaw` 补的原文）
+    tip: String,
+    actions: Vec<StatusActionVM>,
+}
+
+/// 一行的三态：首帧前（index.html 初值）/ 收起 / 露出。
+#[derive(Clone, Debug, PartialEq)]
+enum RowState {
+    Pending,
+    Hidden,
+    Shown(RowModel),
+}
+
+fn row_model(tr: Tr, row: &StatusPageRowVM, lang: &str, http_url: Option<&str>) -> RowModel {
+    // 宿主报告 §7.1：就绪时宿主给 info +「—」，地址拉到后渲染层改写成 ok + 脱敏地址（不计入汇总）
+    if let (HTTP_OVERLAY_ROW, StatusTone::Info, Some(url)) = (row.id.as_str(), row.tone, http_url) {
+        let text = model::masked_http_overlay_url(url);
+        return RowModel {
+            tone: StatusTone::Ok,
+            tip: text.clone(),
+            text,
+            actions: row.actions.clone(),
+        };
+    }
+    let text = ui_text::render(tr, &row.text, lang);
+    let raw = row
+        .tip_raw
+        .as_ref()
+        .map(|raw| ui_text::render(tr, raw, lang));
+    RowModel {
+        tone: row.tone,
+        tip: model::tip_with_raw(&text, raw.as_deref()),
+        text,
+        actions: row.actions.clone(),
+    }
+}
+
+fn skel() -> impl IntoView {
+    view! { <span class="skel"></span> }
+}
+
+/// OBS 浏览器源地址（拉取式，TS `maybeRefetchHttpOverlayUrl`）：开关 / 就绪 / 端口变了才重拉，序号丢弃乱序旧回包。
+fn http_overlay_url(ctx: AppCtx) -> RwSignal<Option<String>> {
+    let url = RwSignal::new(None::<String>);
+    let seq = RwSignal::new(0_u64);
+    let key = Memo::new(move |_| {
+        ctx.state.with(|s| {
+            s.as_deref().map(|s| {
+                (
+                    s.settings.http_overlay_enabled && s.hs.http_overlay_ready == Some(true),
+                    s.settings.http_overlay_port,
+                )
+            })
+        })
+    });
+    Effect::new(move |_| {
+        let Some((ready, _port)) = key.get() else {
+            return;
+        };
+        let mine = seq.get_untracked() + 1;
+        seq.set(mine);
+        if !ready {
+            url.set(None);
+            return;
+        }
+        spawn_local(async move {
+            let res = bridge::cmd::<Value, IpcReply<Option<String>>>(
+                "get-http-overlay-url",
+                &Value::Null,
+            )
+            .await;
+            // 页面已卸载（信号已释放）或又换了一轮条件：丢弃
+            if seq.try_get_untracked() != Some(mine) {
+                return;
+            }
+            url.set(match res {
+                Ok(IpcReply::Data(found)) => found,
+                Ok(IpcReply::Failed(_)) => None,
+                Err(err) => {
+                    bridge::report_error("get-http-overlay-url", &err);
+                    None
+                }
+            });
+        });
+    });
+    url
+}
+
+/* ───────────────────────── 状态行 ───────────────────────── */
+
+/// 一行 `.kv`（TS `setV`）：值文案 + `.v` 上色（只 warn / err / unknown）+ 行类 + 行首图标 + `.kv-act` 修复动作；
+/// 悬停看全文（`data-tip` + `title`）。
+fn row_view(
+    env: Env,
+    spec: &'static RowSpec,
+    page: PageMemo,
+    ready: Memo<bool>,
+    lang: Memo<String>,
+    http: RwSignal<Option<String>>,
+) -> impl IntoView {
+    let tr = env.ctx.tr;
+    let state = Memo::new(move |_| {
+        let lang = lang.get();
+        let url = if spec.v_id == HTTP_OVERLAY_ROW {
+            http.get()
+        } else {
+            None
+        };
+        page.with(|p| match p {
+            None => RowState::Pending,
+            Some(p) => match p.rows.iter().find(|r| r.id == spec.v_id) {
+                Some(r) => RowState::Shown(row_model(tr, r, &lang, url.as_deref())),
+                None => RowState::Hidden,
+            },
+        })
+    });
+    let kv_class = move || {
+        state.with(|s| match s {
+            RowState::Shown(r) => model::kv_class(r.tone),
+            RowState::Pending if spec.shown => "kv",
+            RowState::Pending | RowState::Hidden => "kv hidden",
+        })
+    };
+    let icon_href = move || {
+        state.with(|s| match s {
+            RowState::Shown(r) => model::tone_icon(r.tone),
+            _ => "#i-ok-f",
+        })
+    };
+    let v_class = move || {
+        state.with(|s| match s {
+            RowState::Shown(r) => model::v_class(r.tone),
+            _ => "v",
+        })
+    };
+    let tip = move || {
+        state.with(|s| match s {
+            RowState::Shown(r) if !r.tip.is_empty() => Some(r.tip.clone()),
+            _ => None,
+        })
+    };
+    let label = tr.t(spec.key);
+    let k = move || {
+        if ready.get() {
+            label().into_any()
+        } else {
+            skel().into_any()
+        }
+    };
+    let value = move || {
+        state.with(|s| match s {
+            RowState::Shown(r) => r.text.clone().into_any(),
+            _ => skel().into_any(),
+        })
+    };
+    let acts = move || {
+        state
+            .with(|s| match s {
+                RowState::Shown(r) => r.actions.clone(),
+                _ => Vec::new(),
+            })
+            .into_iter()
+            .map(|a| action_button(env, a, "btn ghost", None))
+            .collect_view()
+    };
+    view! {
+        <div class=kv_class id=spec.row_id>
+            <svg class="ic state" aria-hidden="true">
+                <use href=icon_href></use>
+            </svg>
+            <span class="k" data-i18n=spec.key>{k}</span>
+            <span class=v_class id=spec.v_id data-tip=tip title=tip>{value}</span>
+            <span class="kv-act">{acts}</span>
+        </div>
+    }
+}
+
+/// 一组 `.st-group`（`h2` 组名 + `.normal` 计数文案 + 行）。
+fn group_view(
+    env: Env,
+    g: &'static GroupSpec,
+    page: PageMemo,
+    ready: Memo<bool>,
+    lang: Memo<String>,
+    http: RwSignal<Option<String>>,
+) -> impl IntoView {
+    let tr = env.ctx.tr;
+    let normal = move || {
+        let lang = lang.get();
+        page.with(|p| {
+            p.as_ref()
+                .and_then(|p| p.groups.iter().find(|x| x.group == g.group))
+                .map(|x| ui_text::render(tr, &x.text, &lang))
+                .unwrap_or_default()
+        })
+    };
+    let rows = g
+        .rows
+        .iter()
+        .map(|spec| row_view(env, spec, page, ready, lang, http))
+        .collect_view();
+    view! {
+        <section class="st-group col-12" data-group=g.attr>
+            <h2>
+                <span data-i18n=g.key>{tr.t(g.key)}</span>
+                <span class="normal">{normal}</span>
+            </h2>
+            {rows}
+        </section>
+    }
+}
+
+/* ───────────────────────── 结论条 ───────────────────────── */
+
+/// 结论条按钮行的输入（修复动作 + 预览按钮状态）；首帧前为空。
+#[derive(Clone, Debug, Default, PartialEq)]
+struct HeroButtons {
+    fixes: Vec<StatusActionVM>,
+    preview: Option<StatusPreviewVM>,
+}
+
+/// 结论条常驻按钮（预览之外的三颗）。
+#[derive(Clone, Copy)]
+enum HeroStatic {
+    Refresh,
+    Logs,
+    Diag,
+}
+
+fn preview_button(
+    env: Env,
+    preview: Option<&StatusPreviewVM>,
+    has_fixes: bool,
+    in_menu: bool,
+) -> AnyView {
+    let tr = env.ctx.tr;
+    let on = preview.is_some_and(|p| p.on);
+    let key = preview.map(|p| p.label_key.clone());
+    // 文案只写内层 <span>（§2.4）；首帧前与 index.html 一样是空 span、不带 aria-pressed
+    let label = move || key.as_deref().map(|k| tr.get(k)).unwrap_or_default();
+    let busy = env.preview_busy;
+    let play_icon = if on { "#i-eye-off" } else { "#i-play" };
+    let pressed = preview.map(|p| if p.on { "true" } else { "false" });
+    view! {
+        <button
+            type="button"
+            id="btn-preview"
+            class=model::preview_class(on, has_fixes, in_menu)
+            class:is-loading=move || busy.get()
+            disabled=move || busy.get()
+            aria-pressed=pressed
+            role=in_menu.then_some("menuitem")
+            on:click=move |_| toggle_preview(env)
+        >
+            <svg class="ic" aria-hidden="true">
+                <use href=play_icon></use>
+            </svg>
+            <span>{label}</span>
+        </button>
+    }
+    .into_any()
+}
+
+fn static_button(env: Env, which: HeroStatic, logs_busy: RwSignal<bool>, in_menu: bool) -> AnyView {
+    let tr = env.ctx.tr;
+    let (id, href, key, busy) = match which {
+        HeroStatic::Refresh => (
+            "btn-refresh-cards",
+            "#i-refresh",
+            "btn.refreshCards",
+            env.refresh_busy,
+        ),
+        HeroStatic::Logs => ("btn-open-logs", "#i-folder", "btn.openLogs", logs_busy),
+        HeroStatic::Diag => (
+            "btn-export-diagnostics",
+            "#i-download",
+            "btn.exportDiagnostics",
+            env.diag_busy,
+        ),
+    };
+    let run = move |_| match which {
+        HeroStatic::Refresh => refresh_cards(env),
+        HeroStatic::Logs => open_logs(tr, logs_busy),
+        HeroStatic::Diag => export_diagnostics(env),
+    };
+    view! {
+        <button
+            type="button"
+            id=id
+            class=model::static_class(in_menu)
+            class:is-loading=move || busy.get()
+            disabled=move || busy.get()
+            role=in_menu.then_some("menuitem")
+            on:click=run
+        >
+            <svg class="ic" aria-hidden="true">
+                <use href=href></use>
+            </svg>
+            <span data-i18n=key>{tr.t(key)}</span>
+        </button>
+    }
+    .into_any()
+}
+
+/// 结论条按钮（TS `layoutHeroActions`）：修复动作在前（首颗 primary）、常驻四颗在后；`inline` 取平铺的那几颗，
+/// 否则取进「更多」的那几颗。
+fn hero_items(env: Env, logs_busy: RwSignal<bool>, b: &HeroButtons, inline: bool) -> Vec<AnyView> {
+    let fixes = b.fixes.len();
+    let total = fixes + model::HERO_STATICS;
+    let cut = model::hero_inline_count(total);
+    let mut out = Vec::new();
+    for idx in 0..total {
+        let in_menu = idx >= cut;
+        if in_menu == inline {
+            continue;
+        }
+        let view = match (b.fixes.get(idx), idx.saturating_sub(fixes)) {
+            (Some(fix), _) => action_button(
+                env,
+                fix.clone(),
+                model::fix_class(idx == 0, in_menu),
+                Some(in_menu),
+            )
+            .into_any(),
+            (None, 0) => preview_button(env, b.preview.as_ref(), fixes > 0, in_menu),
+            (None, 1) => static_button(env, HeroStatic::Refresh, logs_busy, in_menu),
+            (None, 2) => static_button(env, HeroStatic::Logs, logs_busy, in_menu),
+            (None, _) => static_button(env, HeroStatic::Diag, logs_busy, in_menu),
+        };
+        out.push(view);
+    }
+    out
+}
+
+/// 「更多」菜单：点完一项即收起（TS `heroMenu` 的 click → `heroMore.open = false`）。
+fn close_details(ev: &web_sys::MouseEvent) {
+    let details = ev
+        .current_target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        .and_then(|el| el.closest("details").ok().flatten());
+    if let Some(details) = details {
+        let _closed = details.remove_attribute("open");
+    }
+}
+
+/// `.status-hero`（§5.2 ②）：档位类 + 图标 + 复述文案（单行省略，悬停看全文）+ 按钮行。
+fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
+    let tr = env.ctx.tr;
+    let tone = Memo::new(move |_| page.with(|p| p.as_ref().map(|p| p.hero.tone)));
+    let lead = Memo::new(move |_| {
+        let lang = lang.get();
+        page.with(|p| {
+            p.as_ref()
+                .map(|p| ui_text::render(tr, &p.hero.lead, &lang))
+                .unwrap_or_default()
+        })
+    });
+    let buttons = Memo::new(move |_| {
+        page.with(|p| {
+            p.as_ref()
+                .map(|p| HeroButtons {
+                    fixes: p.hero.fixes.clone(),
+                    preview: Some(p.preview.clone()),
+                })
+                .unwrap_or_default()
+        })
+    });
+    let logs_busy = RwSignal::new(false);
+    let lead_tip = move || lead.with(|t| (!t.is_empty()).then(|| t.clone()));
+    let more_hidden = move || {
+        buttons.with(|b| {
+            let total = b.fixes.len() + model::HERO_STATICS;
+            model::hero_inline_count(total) == total
+        })
+    };
+    // 菜单不再用时顺手收起（TS `if (!menuUsed) more.open = false`）
+    Effect::new(move |_| {
+        if more_hidden() {
+            if let Some(more) = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.get_element_by_id("status-hero-more"))
+            {
+                let _closed = more.remove_attribute("open");
+            }
+        }
+    });
+    view! {
+        <div class=move || model::hero_class(tone.get())>
+            <svg class="ic lg" aria-hidden="true">
+                <use href=move || model::health_icon(tone.get())></use>
+            </svg>
+            <span class="lead" id="status-hero-lead" data-tip=lead_tip title=lead_tip>
+                {move || lead.get()}
+            </span>
+            <div class="btn-row">
+                {move || buttons.with(|b| hero_items(env, logs_busy, b, true))}
+                // 主动作最多 3 个，其余挪进这里（D2-30 #7）
+                <details class="hero-more" class:hidden=more_hidden id="status-hero-more">
+                    <summary class="btn ghost" aria-haspopup="menu">
+                        {icon("i-more", "ic")}
+                        <span data-i18n="status.hero.more">{tr.t("status.hero.more")}</span>
+                    </summary>
+                    <div class="menu" role="menu" on:click=move |ev| close_details(&ev)>
+                        {move || buttons.with(|b| hero_items(env, logs_busy, b, false))}
+                    </div>
+                </details>
+            </div>
+        </div>
+    }
+}
+
+/* ───────────────────────── 今日会话指标条 ───────────────────────── */
+
+/// `#status-session-strip`（§5.2 ④，TS `renderSessionStrip`）：首格 W-L 大数 + 副行；右边三格战棋指标
+/// （今天没打战棋时整组收起，Duo 桶换标签）。
+fn session_strip(tr: Tr, page: PageMemo, ready: Memo<bool>, lang: Memo<String>) -> impl IntoView {
+    let session = Memo::new(move |_| page.with(|p| p.as_ref().map(|p| p.session.clone())));
+    let label = tr.t("session.title");
+    let k = move || {
+        if ready.get() {
+            label().into_any()
+        } else {
+            skel().into_any()
+        }
+    };
+    let value_class = move || {
+        session.with(|s| match s {
+            Some(s) if s.value.is_none() => "v empty",
+            _ => "v",
+        })
+    };
+    let value = move || {
+        let lang = lang.get();
+        session.with(|s| match s {
+            None => skel().into_any(),
+            Some(s) => match &s.value {
+                Some(v) => ui_text::render(tr, v, &lang).into_any(),
+                None => "—".into_any(),
+            },
+        })
+    };
+    let sub = move || {
+        let lang = lang.get();
+        session.with(|s| {
+            s.as_ref()
+                .map(|s| ui_text::render(tr, &s.sub, &lang))
+                .unwrap_or_default()
+        })
+    };
+    let minis = SESSION_METRICS
+        .iter()
+        .map(|&(metric, solo_key, value_id)| {
+            let cell = move || {
+                session.with(|s| {
+                    s.as_ref()
+                        .and_then(|s| s.metrics.iter().find(|m| m.metric == metric))
+                        .map(|m| (m.label_key.clone(), m.value.clone()))
+                })
+            };
+            let hidden = move || session.with(|s| s.as_ref().is_some_and(|s| s.bucket.is_none()));
+            let label_key = move || cell().map_or_else(|| solo_key.to_owned(), |(key, _)| key);
+            let value = move || cell().and_then(|(_, v)| v);
+            view! {
+                <div class="metric mini" class:hidden=hidden data-metric=metric>
+                    <div class="label" data-i18n=label_key>
+                        {move || tr.get(&label_key())}
+                    </div>
+                    <div
+                        class=move || if value().is_some() { "value" } else { "value empty" }
+                        id=value_id
+                    >
+                        {move || value().unwrap_or_else(|| "—".to_owned())}
+                    </div>
+                </div>
+            }
+        })
+        .collect_view();
+    view! {
+        <div class="metric-strip col-12" id="status-session-strip">
+            <div class="metric" data-metric="session">
+                <div class="kv" id="st-session-row">
+                    <span class="k" data-i18n="session.title">{k}</span>
+                    <span class=value_class id="st-session">{value}</span>
+                </div>
+                <div class="sub" id="st-session-sub">{sub}</div>
+            </div>
+            {minis}
+        </div>
+    }
+}
+
+/* ───────────────────────── 页面 ───────────────────────── */
+
+/// 状态页（`?page=main` 的 `Tab::Status`）。
+#[component]
+pub fn StatusPage() -> impl IntoView {
+    let ctx = use_app();
+    let tr = ctx.tr;
+    let env = Env::new(ctx);
+    let page: PageMemo = Memo::new(move |_| {
+        ctx.state.with(|s| {
+            s.as_deref()
+                .and_then(|s| s.status.as_ref())
+                .and_then(|st| st.page.clone())
+        })
+    });
+    let ready = Memo::new(move |_| page.with(Option::is_some));
+    let lang = Memo::new(move |_| {
+        ctx.state
+            .with(|s| lang_or_default(s.as_deref().map_or("", |s| s.lang.as_str())))
+    });
+    let http = http_overlay_url(ctx);
+    let groups = GROUPS
+        .iter()
+        .map(|g| group_view(env, g, page, ready, lang, http))
+        .collect_view();
+    // 页脚「独占全屏下悬浮层无法显示」：只在窗口模式未知 / 独占全屏时出现（IR2-G-21）；首帧前照 index.html 露出
+    let tip_hidden = move || page.with(|p| p.as_ref().is_some_and(|p| !p.footer_tip));
+    view! {
+        <section
+            id="tab-status"
+            class="tab"
+            class:active=move || ctx.tab.with(|t| *t == Tab::Status)
+        >
+            <div class="page-head">
+                <h1 data-i18n="status.title">{tr.t("status.title")}</h1>
+                <div class="page-tools"></div>
+            </div>
+            // ① 就绪旅程
+            {onboarding::onboard_card(env, lang)}
+            // ② 健康总览
+            {hero(env, page, lang)}
+            // ③ 四组状态行
+            {groups}
+            // ④ 今日会话指标条
+            {session_strip(tr, page, ready, lang)}
+            // ⑤ 提示
+            <p class="note info col-12" id="status-tip" class:hidden=tip_hidden>
+                {icon("i-info-f", "ic")}
+                <span data-i18n="status.tip">{tr.t("status.tip")}</span>
+            </p>
+        </section>
+    }
+}
