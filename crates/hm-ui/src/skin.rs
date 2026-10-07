@@ -1,28 +1,32 @@
 //! 皮肤 token 注入（主窗注入点，FINAL-SPEC v1.1 §7.5；TS `renderer/src/skin.ts`）。
 //!
-//! **批 1 过渡口径**：皮肤引擎（`src/shared/skin.ts` 1 649 行：预设 / 简单层派生 / 高级层校验 /
-//! 对比度兜底 → `--hm-*` token 表）按台账 C.md §5.1 批 3 下沉为宿主 `SkinVM{cssVars, base,
-//! classScheme, panelAlpha}`，本批不在 wasm 里重写一份。批 1 的 WASM 主窗做三件与 TS 注入器相同的事：
+//! **批 3 起皮肤单源**：令牌表与宿主属性不再由前端派生，直接应用宿主下发的 `AppState.skin`
+//! （`hm_contract::skin::SkinFrameVM`，r10 w3-host-skin；宿主按皮肤输入指纹只在变化时随低频分片 `skin` 重发）：
 //!
-//! 1. **首屏预写**（TS `primeSkinFromCache`）：`localStorage` 的 `hm.skin.vars` / `hm.skin.meta`
-//!    是 TS 注入器每次真正注入后写下的 token 表与真实底色明暗（同源的两种构建共用）。启动时按同一白名单
-//!    （`^--hm-[a-z0-9-]+$`、值 ≤ 200 字）铺到 `documentElement.style`；
-//! 2. **随设置刷新**：皮肤设置指纹（12 个 `skin*` 键 + `overlayOpacity` + 系统深浅色，同 TS
-//!    `skinFingerprint`）变了才重来一遍——token 表仍取缓存（批 1 期间皮肤只能在 TS 设置页改，改完 TS
-//!    注入器即刷新缓存），宿主属性按设置直接算：`data-base` / `data-tile-tone`（主窗二者同源）、
-//!    `data-class-scheme`、`data-semantic-scheme`、`body.has-bg-image`；
-//! 3. **回退开关** `hm.skin.enabled = "false"` 时完全不注入（§9.5）；
-//! 4. **底图探测**（TS `probeBgImage`）：挂了底图就探一次能不能加载，失败摘掉底图层、`--hm-panel-image` 写 `none`，
-//!    给 warn toast「背景图加载失败，已改用纯色」（§7.6；NEW-hmui-b1-11）。首屏预写也认 meta 里的
-//!    `classScheme: frame`（TS `primeSkinFromCache`），frame 方案首帧前不再闪默认职业色。
+//! 1. **挑一套**（[`main_vm`]）：主窗取 `main`；基底「跟随系统」且系统偏好浅色时取 `autoLight.main`（宿主只在
+//!    基底为 auto 时给 `autoLight`）。系统深浅色切换（`matchMedia` change）即重挑，不必等宿主；
+//! 2. **注入**（同 TS `applySkinFromSettings` 的主窗分支）：`html[data-base]` / `[data-tile-tone]`（VM 的 `base` /
+//!    `tileTone`：真实底色与卡图行面板面的明暗，IR-E2-06 / IR-H2-02-r2）、`[data-class-scheme]` /
+//!    `[data-semantic-scheme]`；逐键写 `--hm-*` 并清掉上一批里这次没有的键（TS `applySkin`）；`--hm-panel-image`
+//!    的 `asset:` / `file://` 经 [`host_bg_image_css`] 换成 webview 取得到的地址（TS `hostBgImageCss`）；
+//!    `body.has-bg-image`；挂了底图就探测一次（TS `probeBgImage`，失败摘掉底图层、给 warn toast，§7.6）；
+//! 3. **守卫**：VM 按值比较，与上次应用的那一套相同就不动（热帧每秒数帧，皮肤只在分片换时变）。设置页拖动 /
+//!    取色的本地预览（[`apply_preview`]）因此不会被下一帧盖回去（IR-E-18）；
+//! 4. **缓存**：每次真正注入后写 `hm.skin.vars` / `hm.skin.meta`（内容没变不写，TS `writeLocal`）——两种构建同源
+//!    共用，[`prime_from_cache`]（TS `primeSkinFromCache`）首屏前铺上次生效的 token，避免换肤后重启闪一帧默认色；
+//! 5. **回退开关** `hm.skin.enabled = "false"` 时完全不注入（§9.5）。
 //!
-//! 缓存缺失（从没跑过 TS 主窗的新环境）时 token 表为空、界面是 tokens.css 的静态默认值，`data-base`
-//! 退回名义基底（`skinBase`，`auto` 按系统偏好）。批 3 换成宿主 `SkinVM` 后，[`SkinDoc`] 的来源从缓存
-//! 改成 VM，注入路径（[`apply_doc`]）不变。
+//! 设置页皮肤编辑器（`pages::settings::skin`）用 `hm_contract::skin` 纯函数（与宿主同一份引擎）现算主窗那一套
+//! `SkinVM`，经 [`apply_preview`] 走同一条注入路径；预览没落盘就离开控件时 [`reapply`] 扳回宿主那一套；
+//! 「全部重置外观」先 [`clear`]。系统深浅色的信号由 [`prefers_light`] / [`prefers_light_now`] 读（编辑器派生
+//! `auto` 基底时要用）。宿主帧里没有 `skin`（老宿主）时不注入，界面停在首屏预写 / tokens.css 静态默认值。
+//!
+//! 本模块只给主窗用（悬浮层包批 4 另接 `SkinFrameVM.overlay`，那时再补 `--panel-alpha`）。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
-use hm_contract::types::{AppSettings, SkinBase, SkinClassScheme, SkinSemanticScheme};
+use hm_contract::skin::{SkinFrameVM, SkinTone, SkinVM};
+use hm_contract::types::{SkinClassScheme, SkinSemanticScheme};
 use js_sys::Array;
 use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
@@ -38,23 +42,11 @@ const CACHE_META_KEY: &str = "hm.skin.meta";
 const ENABLED_KEY: &str = "hm.skin.enabled";
 /// 缓存值长度上限（同 TS：防被篡改的 localStorage 注入超长 CSS）
 const MAX_VAR_VALUE_LEN: usize = 200;
-
-/// 实际生效的基底明暗（`auto` 已解析）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    Dark,
-    Light,
-}
-
-/// 同 TS `resolveSkinBase`：`auto` 按系统偏好落档，其余原样。
-pub fn resolve_base(setting: SkinBase, prefers_light: bool) -> Tone {
-    match setting {
-        SkinBase::Dark => Tone::Dark,
-        SkinBase::Light => Tone::Light,
-        SkinBase::Auto if prefers_light => Tone::Light,
-        SkinBase::Auto => Tone::Dark,
-    }
-}
+/// 底图令牌（宿主产出 `none` 或 `url("<src>")`）
+const PANEL_IMAGE: &str = "--hm-panel-image";
+/// [`write_local`] 的两个槽位
+const VARS_SLOT: usize = 0;
+const META_SLOT: usize = 1;
 
 /// token 名白名单（TS `primeSkinFromCache`：`/^--hm-[a-z0-9-]+$/`）。
 pub fn is_skin_var_name(name: &str) -> bool {
@@ -83,10 +75,10 @@ pub fn sanitize_cached_vars(raw: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `hm.skin.meta` 缓存：TS 注入时记下的**真实底色**明暗（IR-E2-06，不是名义 `skinBase`）与职业色方案。
+/// `hm.skin.meta` 缓存：上次注入时记下的**真实底色**明暗（IR-E-06，不是名义 `skinBase`）与职业色方案。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CachedMeta {
-    pub tone: Option<Tone>,
+    pub tone: Option<SkinTone>,
     /// `classScheme: "frame"`（首屏预写挂 `data-class-scheme="frame"`，同 TS `primeSkinFromCache`）
     pub class_frame: bool,
 }
@@ -100,13 +92,26 @@ pub fn parse_cached_meta(raw: &str) -> CachedMeta {
         .and_then(serde_json::Value::as_str)
         .map(|base| {
             if base == "light" {
-                Tone::Light
+                SkinTone::Light
             } else {
-                Tone::Dark
+                SkinTone::Dark
             }
         });
     let class_frame = meta.get("classScheme").and_then(serde_json::Value::as_str) == Some("frame");
     CachedMeta { tone, class_frame }
+}
+
+/// `hm.skin.meta` 的写法（TS `JSON.stringify({ base, classScheme })`；两个值都是固定标识符，不用转义）。
+pub fn cached_meta_json(vm: &SkinVM) -> String {
+    let base = if vm.base == SkinTone::Light {
+        "light"
+    } else {
+        "dark"
+    };
+    format!(
+        r#"{{"base":"{base}","classScheme":"{}"}}"#,
+        class_scheme_attr(vm.class_scheme)
+    )
 }
 
 /// `url("…")` → 裸地址（TS `unwrapUrl`：`/^url\(["']?(.*?)["']?\)$/`，首尾各去一个可选引号）；不是 `url(…)` 时空串。
@@ -122,55 +127,13 @@ pub fn unwrap_url(value: &str) -> String {
     inner.strip_suffix(['"', '\'']).unwrap_or(inner).to_owned()
 }
 
-/// 皮肤输入（TS `SKIN_FP_KEYS`：12 个 `skin*` 键 + `overlayOpacity`），整体比较当指纹用。
-#[derive(Clone, Debug, PartialEq)]
-pub struct SkinInput {
-    pub preset: String,
-    pub base: SkinBase,
-    pub bg_color: String,
-    pub bg_image: String,
-    pub bg_mode_image: bool,
-    pub bg_mask: f64,
-    pub bg_blur: f64,
-    pub accent: String,
-    pub class_scheme: SkinClassScheme,
-    pub semantic_scheme: SkinSemanticScheme,
-    pub advanced_json: String,
-    pub overlay_opacity: f64,
-    pub bg_fit: hm_contract::types::SkinBgFit,
-}
-
-impl SkinInput {
-    pub fn from_settings(s: &AppSettings) -> Self {
-        Self {
-            preset: s.skin_preset.clone(),
-            base: s.skin_base,
-            bg_color: s.skin_bg_color.clone(),
-            bg_image: s.skin_bg_image.clone(),
-            bg_mode_image: s.skin_bg_mode == hm_contract::types::SkinBgMode::Image,
-            bg_mask: s.skin_bg_mask,
-            bg_blur: s.skin_bg_blur,
-            accent: s.skin_accent.clone(),
-            class_scheme: s.skin_class_scheme,
-            semantic_scheme: s.skin_semantic_scheme,
-            advanced_json: s.skin_advanced_json.clone(),
-            overlay_opacity: s.overlay_opacity,
-            bg_fit: s.skin_bg_fit,
-        }
+/// 主窗该用的那一套：基底「跟随系统」且系统偏好浅色时是 `autoLight.main`，其余是 `main`（宿主口径见
+/// `hm_contract::skin::SkinFrameVM`：`main` / `overlay` 是系统深色那两套，`autoLight` 只在 auto 基底时给）。
+pub fn main_vm(frame: &SkinFrameVM, prefers_light: bool) -> &SkinVM {
+    match &frame.auto_light {
+        Some(light) if prefers_light => &light.main,
+        _ => &frame.main,
     }
-}
-
-/// 一次注入要写的全部内容（批 3 起由宿主 `SkinVM` 直接给出）。
-#[derive(Clone, Debug, PartialEq)]
-pub struct SkinDoc {
-    /// `--hm-*` → 值
-    pub vars: Vec<(String, String)>,
-    /// `html[data-base="light"]` 与主窗的 `html[data-tile-tone="light"]`
-    pub light: bool,
-    pub class_scheme: &'static str,
-    pub semantic_scheme: &'static str,
-    /// `body.has-bg-image`（`--hm-panel-image` 不是 `none`）
-    pub bg_image: bool,
 }
 
 fn class_scheme_attr(v: SkinClassScheme) -> &'static str {
@@ -189,34 +152,122 @@ fn semantic_scheme_attr(v: SkinSemanticScheme) -> &'static str {
     }
 }
 
-/// 设置 + 缓存 → 注入内容。明暗优先取缓存里 TS 算好的真实底色，缺缓存才退回名义基底。
-pub fn compose_doc(
-    input: &SkinInput,
-    prefers_light: bool,
-    vars: Vec<(String, String)>,
-    meta: CachedMeta,
-) -> SkinDoc {
-    let tone = meta
-        .tone
-        .unwrap_or_else(|| resolve_base(input.base, prefers_light));
-    let bg_image = vars
-        .iter()
-        .any(|(k, v)| k == "--hm-panel-image" && v.trim() != "none" && !v.trim().is_empty());
-    SkinDoc {
-        vars,
-        light: tone == Tone::Light,
-        class_scheme: class_scheme_attr(input.class_scheme),
-        semantic_scheme: semantic_scheme_attr(input.semantic_scheme),
-        bg_image,
-    }
+/// 换一批 token 时要删掉的键：上一批里这次不再出现的（同 TS `applySkin`）。
+pub fn stale_keys(last: &[String], next: impl Fn(&str) -> bool) -> Vec<String> {
+    last.iter().filter(|k| !next(k.as_str())).cloned().collect()
 }
 
-/// 换一批 token 时要删掉的键：上一批里这次不再出现的（同 TS `applySkin`）。
-pub fn stale_keys(last: &[String], next: &[(String, String)]) -> Vec<String> {
-    last.iter()
-        .filter(|k| !next.iter().any(|(n, _)| n == *k))
-        .cloned()
-        .collect()
+/* ───────────────────────── 底图地址的宿主改写（TS `shared/bridge.ts`） ───────────────────────── */
+
+/// `url("…")` 里的地址（TS `hostBgImageCss` 的 `/^url\("(.*)"\)$/`：`.` 不匹配换行类字符）；不是这个形状或地址为空
+/// 时 `None`。
+pub fn css_url_src(value: &str) -> Option<&str> {
+    let src = value.trim().strip_prefix("url(\"")?.strip_suffix("\")")?;
+    let line_break = src.contains(['\n', '\r', '\u{2028}', '\u{2029}']);
+    (!src.is_empty() && !line_break).then_some(src)
+}
+
+/// 内置纹理 `asset:<名>`（TS `/^asset:([A-Za-z0-9._-]{1,64})$/`）→ 名字。
+pub fn asset_name(src: &str) -> Option<&str> {
+    let name = src.strip_prefix("asset:")?;
+    let ok = (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    ok.then_some(name)
+}
+
+/// `new URL('assets/skins/<名>', document.baseURI).href`（D2-26：随包纹理映射成与页面同源的绝对地址）。名字只含
+/// `[A-Za-z0-9._-]`，不涉编码；按相对路径解析即「去掉查询串 / 片段 → 截到最后一个 `/`」，主机后没有路径时补 `/`。
+pub fn asset_url(base_uri: &str, name: &str) -> String {
+    let end = base_uri.find(['?', '#']).unwrap_or(base_uri.len());
+    let base = &base_uri[..end];
+    let dir = match base.find("://") {
+        Some(i) => match base[i + 3..].rfind('/') {
+            Some(j) => &base[..i + 3 + j + 1],
+            None => return format!("{base}/assets/skins/{name}"),
+        },
+        None => base.rfind('/').map_or("", |j| &base[..=j]),
+    };
+    format!("{dir}assets/skins/{name}")
+}
+
+/// JS `decodeURIComponent`：`%XX` 逐字节还原、结果须是合法 UTF-8；百分号序列不完整或解出非法 UTF-8 时 `None`
+/// （JS 抛 `URIError`）。
+pub fn percent_decode(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let pair = bytes.get(i + 1..i + 3)?;
+            let hi = char::from(pair[0]).to_digit(16)?;
+            let lo = char::from(pair[1]).to_digit(16)?;
+            out.push((hi * 16 + lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// `file:///…` → 资产协议收的文件系统路径（TS `filePathFromFileUrl`）：去掉 `file://`、去掉 Windows 盘符前多余的
+/// `/`、百分号解码；非法百分号序列原样交出去（让资产协议自己 404）。
+pub fn file_path_from_file_url(url: &str) -> String {
+    let mut path = url.strip_prefix("file://").unwrap_or(url);
+    let b = path.as_bytes();
+    if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
+        path = &path[1..];
+    }
+    percent_decode(path).unwrap_or_else(|| path.to_owned())
+}
+
+fn document_base_uri() -> Option<String> {
+    web_sys::window()?.document()?.base_uri().ok().flatten()
+}
+
+/// `window.__TAURI__.core.convertFileSrc(path)`（缺省协议 `asset`）；没有宿主时 `None`。
+fn convert_file_src(path: &str) -> Option<String> {
+    let win = web_sys::window()?;
+    let tauri = js_sys::Reflect::get(&win, &JsValue::from_str("__TAURI__"))
+        .ok()
+        .filter(JsValue::is_object)?;
+    let core = js_sys::Reflect::get(&tauri, &JsValue::from_str("core"))
+        .ok()
+        .filter(JsValue::is_object)?;
+    let convert: js_sys::Function =
+        js_sys::Reflect::get(&core, &JsValue::from_str("convertFileSrc"))
+            .ok()?
+            .dyn_into()
+            .ok()?;
+    convert
+        .call1(&core, &JsValue::from_str(path))
+        .ok()?
+        .as_string()
+}
+
+/// 皮肤底图的 CSS 值按宿主改写（TS `hostBgImageCss`）：宿主产出的恒是 `none` 或 `url("<src>")`，`<src>` 只有三种——
+/// 内置纹理 `asset:xxx.jpg`（换成页面同源的绝对地址）、用户选图 `file://…`（Tauri 的 webview 不放行 `file://`，换成
+/// `convertFileSrc` 的资产协议地址；无宿主时原样）、小体积 `data:`（原样）。设置页底图缩略图也走这里
+/// （`url("<src>")` 包一层再调）。
+pub(crate) fn host_bg_image_css(value: &str) -> String {
+    let Some(src) = css_url_src(value) else {
+        return value.to_owned();
+    };
+    if let Some(name) = asset_name(src) {
+        if let Some(base) = document_base_uri() {
+            return format!("url(\"{}\")", asset_url(&base, name));
+        }
+    }
+    if !src.starts_with("file://") {
+        return value.to_owned();
+    }
+    match convert_file_src(&file_path_from_file_url(src)) {
+        Some(url) => format!("url(\"{url}\")"),
+        None => value.to_owned(),
+    }
 }
 
 /* ───────────────────────── 注入（DOM） ───────────────────────── */
@@ -226,6 +277,14 @@ thread_local! {
     static LAST_KEYS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// 探测过的底图地址（TS `probedUrl`）：同一地址只探一次，换了地址旧探测的失败回调作废
     static PROBED_URL: RefCell<String> = const { RefCell::new(String::new()) };
+    /// 最近一次应用的宿主那一套（按值守卫；设置页预览没落盘时据此扳回）
+    static HOST_VM: RefCell<Option<SkinVM>> = const { RefCell::new(None) };
+    /// 本窗口最近写进 / 读到的缓存值（TS `localMemo`：localStorage 是同步 IO，内容没变不写）
+    static CACHE_MEMO: RefCell<[Option<String>; 2]> = const { RefCell::new([None, None]) };
+    /// 系统是否偏好浅色（[`install`] 挂 `matchMedia` 监听；设置页派生 `auto` 基底时也读）
+    static SCHEME: ArcRwSignal<bool> = ArcRwSignal::new(false);
+    /// 底图失败 toast 的取词句柄（[`install`] 时记下，主窗根上建的，整个会话有效）
+    static TR: Cell<Option<Tr>> = const { Cell::new(None) };
 }
 
 fn root() -> Option<web_sys::HtmlElement> {
@@ -234,6 +293,10 @@ fn root() -> Option<web_sys::HtmlElement> {
         .document_element()?
         .dyn_into::<web_sys::HtmlElement>()
         .ok()
+}
+
+fn body() -> Option<web_sys::HtmlElement> {
+    web_sys::window()?.document()?.body()
 }
 
 fn skin_enabled() -> bool {
@@ -250,35 +313,127 @@ fn set_attr(el: &web_sys::HtmlElement, name: &str, value: Option<&str>) {
     }
 }
 
-/// 写 token 表与宿主属性（同 TS `applySkinFromSettings` 的主窗分支）。
-pub fn apply_doc(doc: &SkinDoc) {
+/// 底图层的开关类（主窗 `body::before/::after` 由它驱动；TS `toggleBgImage`）。
+fn toggle_bg_image(on: bool) {
+    if let Some(body) = body() {
+        let _toggled = body.class_list().toggle_with_force("has-bg-image", on);
+    }
+}
+
+/// 内容变化才写（TS `writeLocal`）：先比本窗口记下的值（没有就读一次 localStorage），相同只记下；写失败（隐私模式 /
+/// 配额满）不记——缓存只是防闪色的优化，失败不影响功能。
+fn write_local(slot: usize, key: &str, value: &str) {
+    let known = CACHE_MEMO
+        .with_borrow(|memo| memo[slot].clone())
+        .or_else(|| bridge::storage_get(key));
+    if known.as_deref() != Some(value) && !bridge::storage_set(key, value) {
+        return;
+    }
+    CACHE_MEMO.with_borrow_mut(|memo| memo[slot] = Some(value.to_owned()));
+}
+
+/// 逐键写 `--hm-*`，并清掉上一批里这次不再出现的键（TS `applySkin`）。
+fn write_vars(root: &web_sys::HtmlElement, vars: &hm_contract::skin::SkinVars) {
+    let style = root.style();
+    LAST_KEYS.with_borrow_mut(|last| {
+        for key in stale_keys(last, |k| vars.contains_key(k)) {
+            let _removed = style.remove_property(&key);
+        }
+        for (key, value) in vars {
+            if let Err(err) = style.set_property(key, value) {
+                leptos::logging::warn!("[hm-ui] setProperty {key} 失败：{err:?}");
+            }
+        }
+        *last = vars.keys().cloned().collect();
+    });
+}
+
+/// 写一套 VM（宿主的或设置页现算的预览）：宿主属性 → 令牌表 → 底图层与探测 → 缓存（TS `applySkinFromSettings`
+/// 主窗分支的顺序）。
+fn apply_vm(vm: &SkinVM) {
+    if !skin_enabled() {
+        return;
+    }
+    let Some(root) = root() else {
+        return;
+    };
+    set_attr(
+        &root,
+        "data-base",
+        (vm.base == SkinTone::Light).then_some("light"),
+    );
+    set_attr(
+        &root,
+        "data-tile-tone",
+        (vm.tile_tone == SkinTone::Light).then_some("light"),
+    );
+    set_attr(
+        &root,
+        "data-class-scheme",
+        Some(class_scheme_attr(vm.class_scheme)),
+    );
+    set_attr(
+        &root,
+        "data-semantic-scheme",
+        Some(semantic_scheme_attr(vm.semantic_scheme)),
+    );
+    let mut vars = vm.css_vars.clone();
+    if let Some(image) = vars.get_mut(PANEL_IMAGE) {
+        *image = host_bg_image_css(image);
+    }
+    write_vars(&root, &vars);
+    let image = vars.get(PANEL_IMAGE).map_or("none", String::as_str);
+    toggle_bg_image(image != "none");
+    if image != "none" {
+        probe_bg_image(image);
+    }
+    if let Ok(json) = serde_json::to_string(&vars) {
+        write_local(VARS_SLOT, CACHE_KEY, &json);
+    }
+    write_local(META_SLOT, CACHE_META_KEY, &cached_meta_json(vm));
+}
+
+/// 设置页的本地预览（拖动 / 取色 / 选预设 / 高级层落盘前后，TS `applyLiveSkin`）：与宿主那一套走同一条注入路径，
+/// 但不记作宿主那一套——宿主随后回流的 VM 照常按值比较后应用。
+pub(crate) fn apply_preview(vm: &SkinVM) {
+    apply_vm(vm);
+}
+
+/// 预览没落盘就离开控件（取色框按了取消等）：扳回最近一次应用的宿主那一套。
+pub(crate) fn reapply() {
+    if let Some(vm) = HOST_VM.with_borrow(Clone::clone) {
+        apply_vm(&vm);
+    }
+}
+
+/// 「全部重置外观」用（TS `clearSkin`）：把注入痕迹清干净，回到 tokens.css 静态默认；缓存 `hm.skin.vars` 写空。
+///
+/// 守卫里记的宿主那一套**不清**：重置写回之前的热帧带的仍是旧 VM，清了会被当成「变了」整套写回、闪一下旧皮肤
+/// （TS 清 `lastLoopFp` 后正是如此）；写回失败由编辑器调 [`reapply`] 扳回。
+pub(crate) fn clear() {
     let Some(root) = root() else {
         return;
     };
     let style = root.style();
     LAST_KEYS.with_borrow_mut(|last| {
-        for key in stale_keys(last, &doc.vars) {
+        for key in last.drain(..) {
             let _removed = style.remove_property(&key);
         }
-        for (key, value) in &doc.vars {
-            if let Err(err) = style.set_property(key, value) {
-                leptos::logging::warn!("[hm-ui] setProperty {key} 失败：{err:?}");
-            }
-        }
-        *last = doc.vars.iter().map(|(k, _)| k.clone()).collect();
     });
-    let light = doc.light.then_some("light");
-    set_attr(&root, "data-base", light);
-    set_attr(&root, "data-tile-tone", light);
-    set_attr(&root, "data-class-scheme", Some(doc.class_scheme));
-    set_attr(&root, "data-semantic-scheme", Some(doc.semantic_scheme));
-    if let Some(body) = web_sys::window()
-        .and_then(|w| w.document())
-        .and_then(|d| d.body())
-    {
-        let classes = body.class_list();
-        let _toggled = classes.toggle_with_force("has-bg-image", doc.bg_image);
+    for name in [
+        "data-base",
+        "data-tile-tone",
+        "data-class-scheme",
+        "data-semantic-scheme",
+    ] {
+        set_attr(&root, name, None);
     }
+    let _removed = style.remove_property("color-scheme");
+    if let Some(body) = body() {
+        let _removed = body.style().remove_property("color-scheme");
+    }
+    toggle_bg_image(false);
+    write_local(VARS_SLOT, CACHE_KEY, "");
 }
 
 /// 首屏预写（TS `primeSkinFromCache`）：render 之前铺上次生效的 token，避免换肤后重启闪一帧默认色。
@@ -301,7 +456,7 @@ pub fn prime_from_cache() {
     let meta = bridge::storage_get(CACHE_META_KEY)
         .map(|m| parse_cached_meta(&m))
         .unwrap_or_default();
-    if meta.tone == Some(Tone::Light) {
+    if meta.tone == Some(SkinTone::Light) {
         set_attr(&root, "data-base", Some("light"));
         let _ok = style.set_property("color-scheme", "light");
     }
@@ -312,20 +467,15 @@ pub fn prime_from_cache() {
 
 /// 底图加载失败（TS `probeBgImage` 的 `onerror`）：摘掉底图层、`--hm-panel-image` 写 `none`（§7.6 回退纯色）。
 fn drop_bg_image() {
-    if let Some(body) = web_sys::window()
-        .and_then(|w| w.document())
-        .and_then(|d| d.body())
-    {
-        let _toggled = body.class_list().toggle_with_force("has-bg-image", false);
-    }
+    toggle_bg_image(false);
     if let Some(root) = root() {
-        let _set = root.style().set_property("--hm-panel-image", "none");
+        let _set = root.style().set_property(PANEL_IMAGE, "none");
     }
 }
 
-/// 探测底图能不能真的加载（TS `probeBgImage`）：离屏 `<img>` 设 `src`，`onerror` 时回退纯色并调 `on_failed`。
-/// 同一地址只探一次；回调到时地址已换就作废。
-fn probe_bg_image(css_value: &str, on_failed: impl Fn() + 'static) {
+/// 探测底图能不能真的加载（TS `probeBgImage`）：离屏 `<img>` 设 `src`，`onerror` 时回退纯色并给 warn toast
+/// （TS `app.ts` 的 `onSkinImageFailed`）。同一地址只探一次；回调到时地址已换就作废。
+fn probe_bg_image(css_value: &str) {
     let url = unwrap_url(css_value);
     if url.is_empty() || PROBED_URL.with_borrow(|p| *p == url) {
         return;
@@ -343,7 +493,12 @@ fn probe_bg_image(css_value: &str, on_failed: impl Fn() + 'static) {
             return;
         }
         drop_bg_image();
-        on_failed();
+        if let Some(tr) = TR.get() {
+            let text = tr
+                .now()
+                .text_or("skin.imageFailed", "Background image failed");
+            feedback::toast(ToastKind::Warn, text);
+        }
     })
     .into_js_value();
     let _hooked = js_sys::Reflect::set(&img, &JsValue::from_str("onerror"), &on_error);
@@ -352,7 +507,7 @@ fn probe_bg_image(css_value: &str, on_failed: impl Fn() + 'static) {
     }
 }
 
-/// 系统是否偏好浅色（`matchMedia('(prefers-color-scheme: light)')`；取不到按深色）。
+/// `matchMedia('(prefers-color-scheme: light)')`。
 fn media_query() -> Option<JsValue> {
     let win: JsValue = web_sys::window()?.into();
     let args = Array::new();
@@ -360,7 +515,8 @@ fn media_query() -> Option<JsValue> {
     bridge::call_js_method(&win, "matchMedia", &args).ok()
 }
 
-fn prefers_light() -> bool {
+/// 系统此刻是否偏好浅色（取不到按深色，同 TS `prefersLightScheme`）。
+fn media_prefers_light() -> bool {
     media_query()
         .and_then(|mql| js_sys::Reflect::get(&mql, &JsValue::from_str("matches")).ok())
         .and_then(|v| v.as_bool())
@@ -382,54 +538,45 @@ fn on_system_scheme_change(cb: impl Fn() + 'static) {
     }
 }
 
-/// 主窗皮肤注入：设置指纹或系统深浅色变了才重注入一次；挂了底图就探测一次，失败给 warn toast（TS `app.ts` 的
-/// `onSkinImageFailed`）。须在响应式 Owner 下调用（壳组件体内）。
+/// 系统是否偏好浅色（**订阅**：在响应式闭包里读，切换系统深浅色时重算）。[`install`] 之前恒为 `false`。
+pub(crate) fn prefers_light() -> bool {
+    SCHEME.with(|s| s.get())
+}
+
+/// 系统是否偏好浅色（不订阅；事件回调 / 异步任务里用）。
+pub(crate) fn prefers_light_now() -> bool {
+    SCHEME.with(|s| s.get_untracked())
+}
+
+/// 主窗皮肤注入：宿主 `AppState.skin` 或系统深浅色变了、挑出的那一套与上次应用的不同才注入。须在响应式 Owner 下调用
+/// （壳组件体内）。
 pub fn install(state: StateSignal, tr: Tr) {
-    let input = Memo::new(move |_| {
-        state.with(|s| s.as_ref().map(|s| SkinInput::from_settings(&s.settings)))
-    });
-    let scheme = RwSignal::new(prefers_light());
-    on_system_scheme_change(move || scheme.set(prefers_light()));
+    TR.set(Some(tr));
+    let scheme = SCHEME.with(Clone::clone);
+    scheme.set(media_prefers_light());
+    let writer = scheme.clone();
+    on_system_scheme_change(move || writer.set(media_prefers_light()));
     Effect::new(move |_| {
         let light = scheme.get();
-        let Some(input) = input.get() else {
-            return;
-        };
-        if !skin_enabled() {
-            return;
-        }
-        let vars = bridge::storage_get(CACHE_KEY)
-            .map(|raw| sanitize_cached_vars(&raw))
-            .unwrap_or_default();
-        let meta = bridge::storage_get(CACHE_META_KEY)
-            .map(|m| parse_cached_meta(&m))
-            .unwrap_or_default();
-        let doc = compose_doc(&input, light, vars, meta);
-        apply_doc(&doc);
-        let image = doc
-            .vars
-            .iter()
-            .find(|(k, _)| k == "--hm-panel-image")
-            .filter(|_| doc.bg_image);
-        if let Some((_, image)) = image {
-            probe_bg_image(image, move || {
-                feedback::toast(ToastKind::Warn, tr.now().text("skin.imageFailed"));
-            });
-        }
+        state.with(|s| {
+            let Some(frame) = s.as_ref().and_then(|s| s.skin.as_ref()) else {
+                return;
+            };
+            let vm = main_vm(frame, light);
+            if HOST_VM.with_borrow(|last| last.as_ref() == Some(vm)) {
+                return;
+            }
+            HOST_VM.with_borrow_mut(|last| *last = Some(vm.clone()));
+            apply_vm(vm);
+        });
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use hm_contract::skin::SkinHostsVM;
 
-    #[test]
-    fn resolve_base_auto_follows_system() {
-        assert_eq!(resolve_base(SkinBase::Auto, true), Tone::Light);
-        assert_eq!(resolve_base(SkinBase::Auto, false), Tone::Dark);
-        assert_eq!(resolve_base(SkinBase::Light, false), Tone::Light);
-        assert_eq!(resolve_base(SkinBase::Dark, true), Tone::Dark);
-    }
+    use super::*;
 
     #[test]
     fn var_name_whitelist() {
@@ -460,11 +607,11 @@ mod tests {
     fn cached_meta_reads_true_surface_tone() {
         assert_eq!(
             parse_cached_meta(r#"{"base":"light"}"#).tone,
-            Some(Tone::Light)
+            Some(SkinTone::Light)
         );
         assert_eq!(
             parse_cached_meta(r#"{"base":"dark"}"#).tone,
-            Some(Tone::Dark)
+            Some(SkinTone::Dark)
         );
         assert_eq!(parse_cached_meta("{}").tone, None);
         assert_eq!(parse_cached_meta("garbage").tone, None);
@@ -475,10 +622,29 @@ mod tests {
     fn cached_meta_reads_frame_class_scheme() {
         let meta = parse_cached_meta(r#"{"base":"dark","classScheme":"frame"}"#);
         assert!(meta.class_frame);
-        assert_eq!(meta.tone, Some(Tone::Dark));
+        assert_eq!(meta.tone, Some(SkinTone::Dark));
         assert!(!parse_cached_meta(r#"{"classScheme":"wow"}"#).class_frame);
         assert!(!parse_cached_meta("{}").class_frame);
         assert!(!parse_cached_meta("garbage").class_frame);
+    }
+
+    /// 写进缓存的 meta 与 TS `JSON.stringify({ base, classScheme })` 同字节，且首屏预写读得回来。
+    #[test]
+    fn cached_meta_json_round_trips() {
+        let vm = SkinVM {
+            base: SkinTone::Light,
+            class_scheme: SkinClassScheme::Frame,
+            ..SkinVM::default()
+        };
+        let json = cached_meta_json(&vm);
+        assert_eq!(json, r#"{"base":"light","classScheme":"frame"}"#);
+        let meta = parse_cached_meta(&json);
+        assert_eq!(meta.tone, Some(SkinTone::Light));
+        assert!(meta.class_frame);
+        assert_eq!(
+            cached_meta_json(&SkinVM::default()),
+            r#"{"base":"dark","classScheme":"wow"}"#
+        );
     }
 
     /// TS `unwrapUrl`：首尾各去一个可选引号；不是 `url(…)` 时空串（底图探测据此跳过）。
@@ -492,66 +658,112 @@ mod tests {
         assert_eq!(unwrap_url("linear-gradient(red, blue)"), "");
     }
 
-    fn input(base: SkinBase) -> SkinInput {
-        SkinInput::from_settings(&AppSettings {
-            skin_base: base,
-            skin_class_scheme: SkinClassScheme::Frame,
-            skin_semantic_scheme: SkinSemanticScheme::HighContrast,
-            ..AppSettings::default()
-        })
+    fn vm_with_accent(accent: &str) -> SkinVM {
+        let mut vm = SkinVM::default();
+        vm.css_vars
+            .insert("--hm-accent".to_owned(), accent.to_owned());
+        vm
     }
 
+    /// 主窗挑哪一套：只有「系统偏好浅色 + 宿主给了 autoLight（基底 auto）」才取浅色那套。
     #[test]
-    fn compose_prefers_cached_tone_over_nominal_base() {
-        let doc = compose_doc(
-            &input(SkinBase::Dark),
-            false,
-            Vec::new(),
-            CachedMeta {
-                tone: Some(Tone::Light),
-                ..CachedMeta::default()
-            },
+    fn main_vm_takes_auto_light_only_when_system_is_light() {
+        let fixed = SkinFrameVM {
+            main: vm_with_accent("#111111"),
+            overlay: vm_with_accent("#222222"),
+            auto_light: None,
+        };
+        assert_eq!(
+            main_vm(&fixed, true),
+            &fixed.main,
+            "非 auto 基底没有 autoLight"
         );
-        assert!(doc.light, "缓存记的是真实底色");
-        let doc = compose_doc(
-            &input(SkinBase::Auto),
-            true,
-            Vec::new(),
-            CachedMeta::default(),
+        assert_eq!(main_vm(&fixed, false), &fixed.main);
+        let auto = SkinFrameVM {
+            auto_light: Some(SkinHostsVM {
+                main: vm_with_accent("#333333"),
+                overlay: vm_with_accent("#444444"),
+            }),
+            ..fixed.clone()
+        };
+        assert_eq!(main_vm(&auto, false), &auto.main, "系统深色用 main");
+        assert_eq!(
+            main_vm(&auto, true)
+                .css_vars
+                .get("--hm-accent")
+                .map(String::as_str),
+            Some("#333333"),
+            "系统浅色用 autoLight.main，不是悬浮层那套"
         );
-        assert!(doc.light, "无缓存退回名义基底，auto 按系统");
-        assert_eq!(doc.class_scheme, "frame");
-        assert_eq!(doc.semantic_scheme, "high-contrast");
-    }
-
-    #[test]
-    fn compose_detects_bg_image() {
-        let with = vec![("--hm-panel-image".to_owned(), "url(\"a.png\")".to_owned())];
-        let none = vec![("--hm-panel-image".to_owned(), "none".to_owned())];
-        let meta = CachedMeta::default();
-        assert!(compose_doc(&input(SkinBase::Dark), false, with, meta).bg_image);
-        assert!(!compose_doc(&input(SkinBase::Dark), false, none, meta).bg_image);
     }
 
     #[test]
     fn stale_keys_are_previous_minus_next() {
         let last = vec!["--hm-a".to_owned(), "--hm-b".to_owned()];
-        let next = vec![("--hm-b".to_owned(), "1".to_owned())];
-        assert_eq!(stale_keys(&last, &next), vec!["--hm-a".to_owned()]);
+        assert_eq!(
+            stale_keys(&last, |k| k == "--hm-b"),
+            vec!["--hm-a".to_owned()]
+        );
     }
 
+    /// TS `hostBgImageCss` 的 `/^url\("(.*)"\)$/`：只认双引号的 `url("…")`，空地址与跨行不算。
     #[test]
-    fn skin_input_fingerprint_changes_with_skin_keys_only() {
-        let a = SkinInput::from_settings(&AppSettings::default());
-        let b = SkinInput::from_settings(&AppSettings {
-            overlay_enabled: !AppSettings::default().overlay_enabled,
-            ..AppSettings::default()
-        });
-        assert_eq!(a, b, "非皮肤键不进指纹");
-        let c = SkinInput::from_settings(&AppSettings {
-            skin_accent: "#ff0000".into(),
-            ..AppSettings::default()
-        });
-        assert_ne!(a, c);
+    fn css_url_src_matches_ts_regex() {
+        assert_eq!(css_url_src(r#"url("asset:a.jpg")"#), Some("asset:a.jpg"));
+        assert_eq!(
+            css_url_src(r#" url("file:///C:/x.png") "#),
+            Some("file:///C:/x.png")
+        );
+        assert_eq!(css_url_src(r#"url("")"#), None);
+        assert_eq!(css_url_src(r#"url(")"#), None);
+        assert_eq!(css_url_src("url('a.png')"), None);
+        assert_eq!(css_url_src("none"), None);
+        assert_eq!(css_url_src("url(\"a\nb\")"), None);
+    }
+
+    /// TS `/^asset:([A-Za-z0-9._-]{1,64})$/`。
+    #[test]
+    fn asset_name_whitelist() {
+        assert_eq!(asset_name("asset:paper-01.jpg"), Some("paper-01.jpg"));
+        assert_eq!(asset_name("asset:"), None);
+        assert_eq!(asset_name("asset:a/b.jpg"), None);
+        assert_eq!(asset_name(&format!("asset:{}", "a".repeat(65))), None);
+        assert_eq!(asset_name("file:///x.jpg"), None);
+    }
+
+    /// `new URL('assets/skins/x', base).href` 的几种基址。
+    #[test]
+    fn asset_url_resolves_like_url_constructor() {
+        assert_eq!(
+            asset_url("http://tauri.localhost/index.html", "a.jpg"),
+            "http://tauri.localhost/assets/skins/a.jpg"
+        );
+        assert_eq!(
+            asset_url("tauri://localhost/", "a.jpg"),
+            "tauri://localhost/assets/skins/a.jpg"
+        );
+        assert_eq!(
+            asset_url("tauri://localhost", "a.jpg"),
+            "tauri://localhost/assets/skins/a.jpg"
+        );
+        assert_eq!(
+            asset_url("http://127.0.0.1:8080/d2/index.html?page=main#x", "a.jpg"),
+            "http://127.0.0.1:8080/d2/assets/skins/a.jpg"
+        );
+    }
+
+    /// TS `filePathFromFileUrl`：去盘符前的 `/`、百分号解码；非法序列原样。
+    #[test]
+    fn file_path_from_file_url_matches_ts() {
+        assert_eq!(
+            file_path_from_file_url("file:///C:/Users/a%20b/skins/bg.png"),
+            "C:/Users/a b/skins/bg.png"
+        );
+        assert_eq!(
+            file_path_from_file_url("file:///home/u/%E7%9A%AE.png"),
+            "/home/u/皮.png"
+        );
+        assert_eq!(file_path_from_file_url("file:///x/%zz.png"), "/x/%zz.png");
+        assert_eq!(file_path_from_file_url("file:///x/%E7.png"), "/x/%E7.png");
     }
 }
