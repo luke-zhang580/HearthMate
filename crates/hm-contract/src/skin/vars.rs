@@ -608,9 +608,9 @@ fn status_vars(cx: &Ctx<'_>, out: &mut Out, sem: &Semantic, accent: &str, guard:
         &resolve_color(&d.status.unknown, cx.base, "#8a93a8"),
     );
     let rows: [(&str, &str); 6] = [
-        ("ok", &sem.ok),
-        ("warn", &sem.warn),
-        ("err", &sem.err),
+        ("ok", sem.ok.as_str()),
+        ("warn", sem.warn.as_str()),
+        ("err", sem.err.as_str()),
         (
             "info",
             if info.is_empty() {
@@ -619,8 +619,8 @@ fn status_vars(cx: &Ctx<'_>, out: &mut Out, sem: &Semantic, accent: &str, guard:
                 info.as_str()
             },
         ),
-        ("sample", &sem.sample),
-        ("unknown", &unknown),
+        ("sample", sem.sample.as_str()),
+        ("unknown", unknown.as_str()),
     ];
     for (name, raw) in rows {
         let value = guard.ensure_contrast(raw, cx.contrast_bg, raw, &["status.", name].concat());
@@ -686,7 +686,7 @@ fn stage_vars(cx: &Ctx<'_>, out: &mut Out, sem: &Semantic) {
     }
     let bg = triple_rgb(
         if stage_base == SkinTone::Dark {
-            &d.overlay.surface_rgb
+            d.overlay.surface_rgb.as_str()
         } else {
             "244 244 248"
         },
