@@ -830,11 +830,15 @@ pub(crate) fn ArchetypeMatrixCard() -> impl IntoView {
         revert_busy: RwSignal::new(false),
     };
 
-    // 筛选 / 范围 / 战绩版本变化（以及进页）即重拉；同一轮里连改几个信号只跑一次
+    // 筛选 / 范围 / 战绩版本变化即重拉；同一轮里连改几个信号只跑一次。
+    // N-1（w3-d2）：同 TS——首页拉取成功之前不拉矩阵（`appMatches.ts:707` 只在首页成功后调
+    // `refreshArchetypeMatrix`；`rev` 在每次首页成功时自增，0 即还没成功过），之后筛选变化与分页并行拉（`:753`）
     Effect::new(move |_| {
         let filter = mc.query.get();
         let include_archived = mc.include_archived.get();
-        mc.rev.track();
+        if mc.rev.get() == 0 {
+            return;
+        }
         spawn_local(refetch(st, filter, include_archived));
     });
 
