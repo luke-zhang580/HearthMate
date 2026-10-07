@@ -48,13 +48,13 @@ export const TEST_ROOT = '.test-dist/test';
  */
 export const MEASURED = Object.freeze({
   files: 133,
-  tests: 1022,
-  at: 'int/r9 94da61de 门禁第 3 轮实测（133 个文件 / 1022 个用例）',
+  tests: 1028,
+  at: 'int/r10 fc8a682e 收口复核实测（133 个文件 / 1028 个用例）',
 });
 export const FLOOR_RATIO = 0.95;
 export const STALE_RATIO = 0.9;
 export const MIN_TEST_FILES = 126;
-export const MIN_TESTS = 970;
+export const MIN_TESTS = 976;
 
 /**
  * 单个用例的超时上限（Q4）。node --test 的默认值是 Infinity：任一用例挂死（未 resolve 的

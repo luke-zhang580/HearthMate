@@ -41,7 +41,7 @@ const projectRoot = fileURLToPath(new URL('..', import.meta.url));
  *
  * r8：w1-host 把 `arena_ref_klass` 接进生产（竞技场轮次行 refKlass）→ 47。
  */
-export const DEAD_PUB_FN_MAX = 47;
+export const DEAD_PUB_FN_MAX = 45;
 
 /** 定义方：这三个 crate 的生产 `pub fn`（hm-app 是二进制装配层，另有 rustc 的死代码告警兜着）。 */
 const DEF_CRATES = new Set(['hm-core', 'hm-data', 'hm-memory']);

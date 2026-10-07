@@ -23,8 +23,8 @@ use super::lint_attrs::{list_rust_files, mask_rust_source};
 use crate::util;
 
 /// 生产不可达的 `pub fn` 上限（零引用 + 仅测试引用），与 `scripts/dead-pub-fns.mjs` 的
-/// `DEAD_PUB_FN_MAX` 同值（r8：47）。只许下调。
-const DEAD_PUB_FN_MAX: usize = 47;
+/// `DEAD_PUB_FN_MAX` 同值（r8：47；r10：45）。只许下调。
+const DEAD_PUB_FN_MAX: usize = 45;
 
 /// `Result<_, String>` 的棘轮上限，与 JS 版 `STRING_ERROR_RESULT_MAX` 同值（int/r7 实测 51）。只许减少。
 const STRING_ERROR_RESULT_MAX: usize = 51;
