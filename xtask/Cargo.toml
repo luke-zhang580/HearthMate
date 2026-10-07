@@ -1,0 +1,21 @@
+[package]
+name = "xtask"
+description = "HearthMate 仓库脚本的 Rust 实现（cargo xtask <任务>；IR2 C.md §5.1 批 0 ④）：门禁、生成与构建辅助，不进产品"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# 只用根 Cargo.lock 里已有的 crate 与版本（批 0 ④ 约束：xtask 不引入新的第三方包）。
+# regex / serde_json：门禁类任务（golden-diff / lint-attrs / dead-pub-fns / i18n-audit / versions /
+# installer-size）。生成类任务（genpool / rule-fixture / contract-fixture / notices / verify-restore /
+# cross-win / sidecar）只用 regex：JSON 按 JS 语义自解析（f64 正确舍入、整数键排序）、SHA-256 自带、
+# 联网拉取调系统 curl，不为它们引入 serde / sha2 / hex / tempfile / reqwest（reqwest 会让 xtask 的
+# 冷编译多出整棵 TLS / HTTP 依赖树）。
+[dependencies]
+regex.workspace = true
+serde_json.workspace = true

@@ -14,7 +14,7 @@
 [workspace]
 resolver = "2"
 # 通配已涵盖 crates/hm-contract（2026-09-24，WASM 重写批 0）；新成员 manifest 须写 `[lints] workspace = true`
-members = ["crates/*"]
+members = ["crates/*", "xtask"]
 # hm-ui（渲染层 WASM 重写 PoC，r7-wasm0b）是自带 [workspace] 的独立工作区，不进本工作区：
 # 它的 Leptos 依赖树不写进本 Cargo.lock，`cargo test --workspace` / CI 在没有 wasm32 target、
 # 离线的机器上照旧能过（理由详见 crates/hm-ui/Cargo.toml 头注释）。
