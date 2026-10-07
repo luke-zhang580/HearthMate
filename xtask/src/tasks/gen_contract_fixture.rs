@@ -5,8 +5,10 @@
 //! `settings` 沿用夹具里已有的那一段（设置默认值由 Rust `AppSettings::default()` 独占），再给像素
 //! 位置补上出厂值没有的 `anchor`；`counters` 由生成物 `src/shared/contract/constructed.ts` 的
 //! `CountersVM` 逐字段铺满；其余各 VM 是本文件末尾 `STATE_TEMPLATE` 里「每个可选字段都有值」的
-//! 饱和样本——由 JS 版对象字面量逐字段转写（`cardLite` / `UI_TEXT_FULL` / 展开语法已展开），
-//! `settings` / `counters` 两处是 null 占位。契约加了字段，在模板里补上值再跑本任务。
+//! 饱和样本——由 JS 版对象字面量逐字段转写（`cardLite` / `UI_TEXT_FULL` / `SKIN_VM_MAIN` /
+//! `SKIN_VM_OVERLAY` / 展开语法已展开；转写基准是 int/r10 的 JS 版，含 status.page / onboarding、
+//! overlay、counterBadges、skin），`settings` / `counters` 两处是 null 占位。契约加了字段，在模板里
+//! 补上值再跑本任务。
 //!
 //! 用法：无参数。
 
@@ -1679,6 +1681,154 @@ const STATE_TEMPLATE: &str = r##"{
           "wrTone": "wr-mid"
         }
       ]
+    }
+  },
+  "overlay": {
+    "scene": "opp",
+    "matchKey": "1758268800000|1",
+    "settling": false,
+    "phase": "nodeck",
+    "panels": {
+      "deck": true,
+      "opp": true,
+      "bg": false,
+      "arenaStage": false,
+      "secretCands": true,
+      "mulliganStage": false,
+      "oppHandMarkers": true,
+      "secretsInDeck": false
+    },
+    "solo": {
+      "deckPhase": "waiting",
+      "bg": false,
+      "arena": false
+    },
+    "autoExpand": [
+      "fxMine",
+      "fxOpp",
+      "secrets"
+    ]
+  },
+  "counterBadges": [
+    {
+      "id": "fatigue",
+      "side": "mine",
+      "tone": "resource",
+      "label": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "text": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "tip": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "visible": true,
+      "danger": true,
+      "zero": true
+    }
+  ],
+  "skin": {
+    "main": {
+      "cssVars": {
+        "--hm-base": "#151517",
+        "--hm-accent": "#3b8de0"
+      },
+      "base": "dark",
+      "tileTone": "dark",
+      "classScheme": "wow",
+      "semanticScheme": "default"
+    },
+    "overlay": {
+      "cssVars": {
+        "--hm-surface-rgb": "15 16 22",
+        "--hm-panel-image": "none"
+      },
+      "base": "dark",
+      "tileTone": "light",
+      "classScheme": "frame",
+      "semanticScheme": "deuteranopia",
+      "panelAlpha": 0.94
+    },
+    "autoLight": {
+      "main": {
+        "cssVars": {
+          "--hm-base": "#151517",
+          "--hm-accent": "#3b8de0"
+        },
+        "base": "dark",
+        "tileTone": "dark",
+        "classScheme": "wow",
+        "semanticScheme": "default"
+      },
+      "overlay": {
+        "cssVars": {
+          "--hm-surface-rgb": "15 16 22",
+          "--hm-panel-image": "none"
+        },
+        "base": "dark",
+        "tileTone": "light",
+        "classScheme": "frame",
+        "semanticScheme": "deuteranopia",
+        "panelAlpha": 0.94
+      }
     }
   }
 }"##;
