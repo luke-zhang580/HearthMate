@@ -259,6 +259,7 @@ pub(super) fn played_list(tr: Tr, cards: &[MatchPlayedCard]) -> AnyView {
             let text = format!("{} ×{}", c.name, c.count);
             view! { <li data-tip=tip.clone() title=tip>{text}</li> }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     view! { <ul class="match-played-list">{items}</ul> }.into_any()
 }
@@ -279,6 +280,7 @@ fn through_view(tr: Tr, events: &[MatchTimelinePlay], step: i64) -> impl IntoVie
             }
         })
     })
+    .map(IntoAny::into_any)
     .collect_view();
     view! {
         <div class="match-replay-through">
@@ -330,6 +332,7 @@ fn step_controls(tr: Tr, row: &Row, key: &str, step: Memo<Option<i64>>) -> impl 
                 let picked = Some(*turn) == initial;
                 view! { <option value=value selected=picked>{label}</option> }
             })
+            .map(IntoAny::into_any)
             .collect_view();
         let row_for_value = row.clone();
         let current_turn = move || {

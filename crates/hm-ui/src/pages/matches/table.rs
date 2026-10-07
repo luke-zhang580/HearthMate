@@ -273,9 +273,11 @@ fn skeleton_rows() -> impl IntoView {
                         </td>
                     }
                 })
+                .map(IntoAny::into_any)
                 .collect_view();
             view! { <tr class="skel-tr" aria-hidden="true">{cells}</tr> }
         })
+        .map(IntoAny::into_any)
         .collect_view()
 }
 
@@ -362,6 +364,7 @@ fn table_head(tr: Tr) -> impl IntoView {
     ]
     .into_iter()
     .map(|key| view! { <th data-i18n=key>{tr.t(key)}</th> })
+    .map(IntoAny::into_any)
     .collect_view()
 }
 
@@ -452,7 +455,7 @@ pub(super) fn table_card(env: Env) -> impl IntoView {
                             <For
                                 each=shown
                                 key=|row: &Row| (row_key(row), Arc::as_ptr(row) as usize)
-                                children=move |row: Row| untrack(move || row_view(env, row))
+                                children=move |row: Row| untrack(move || row_view(env, row).into_any())
                             />
                         </tbody>
                     </table>

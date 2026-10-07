@@ -1232,6 +1232,7 @@ fn pop_rel_group(
     let cells = cards
         .into_iter()
         .map(|c| pop_rel_card(c, locale))
+        .map(IntoAny::into_any)
         .collect_view();
     Some(view! {
         <div class="pop-title">{title}</div>

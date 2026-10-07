@@ -191,7 +191,11 @@ pub(crate) fn bar_rows_view(tr: Tr, rows: Vec<BarRow>) -> AnyView {
     if rows.is_empty() {
         return view! { <p class="hint">{tr.t("matches.noStats")}</p> }.into_any();
     }
-    rows.into_iter().map(bar_row_view).collect_view().into_any()
+    rows.into_iter()
+        .map(bar_row_view)
+        .map(IntoAny::into_any)
+        .collect_view()
+        .into_any()
 }
 
 /// 摘要缺席时的占位（`fillStatsPending(box, failed)`）：加载中三行骨架，失败一行说明。
@@ -243,6 +247,7 @@ pub(crate) fn MatchesStatsGrid() -> impl IntoView {
     let cards = BarCard::ALL
         .into_iter()
         .map(|card| stats_card(tr, mc, card))
+        .map(IntoAny::into_any)
         .collect_view();
     view! { <div class="stats-grid col-12" style:display=display>{cards}</div> }
 }

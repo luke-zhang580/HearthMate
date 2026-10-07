@@ -315,7 +315,7 @@ fn marks_slot(all: Vec<RowMark>) -> impl IntoView {
                 </svg>
             }
         })
-        .collect_view();
+        .map(IntoAny::into_any).collect_view();
     view! { <div class="marks">{icons}{more}</div> }
 }
 

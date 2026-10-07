@@ -1369,7 +1369,12 @@ fn two_line_row_view(row: TwoLineRow) -> impl IntoView {
     });
     let line1 = row.line1.into_iter().map(line1_view).collect_view();
     let line2 = (!row.stats.is_empty()).then(|| {
-        let stats = row.stats.into_iter().map(stat_view).collect_view();
+        let stats = row
+            .stats
+            .into_iter()
+            .map(stat_view)
+            .map(IntoAny::into_any)
+            .collect_view();
         view! { <div class="arena-offer-line2">{stats}</div> }
     });
     view! {
@@ -1478,6 +1483,7 @@ fn mode_select(env: Env, run: &ArenaRunVM) -> impl IntoView {
                 </option>
             }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     let on_change = move |ev: web_sys::Event| {
         let select = event_target::<web_sys::HtmlSelectElement>(&ev);
@@ -1656,6 +1662,7 @@ fn offer_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM) -> impl IntoView 
                 .cards
                 .iter()
                 .map(|p| two_line_row_view(offer_row(tr, p)))
+                .map(IntoAny::into_any)
                 .collect_view();
             let need_cloud = (!o.cards.iter().any(|c| c.wr.is_some())
                 && !frame.cloud_stats_enabled)
@@ -1691,6 +1698,7 @@ fn redraft_panel(env: Env, redraft: &ArenaRedraftVM) -> impl IntoView {
         .cards
         .iter()
         .map(|c| two_line_row_view(redraft_row(tr, c)))
+        .map(IntoAny::into_any)
         .collect_view();
     view! {
         <div class="arena-offer arena-redraft">
@@ -1761,6 +1769,7 @@ fn ref_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM, collapsed: bool) ->
                 .iter()
                 .take(REF_LIST_LIMIT)
                 .map(|p| two_line_row_view(ref_row(tr, p)))
+                .map(IntoAny::into_any)
                 .collect_view();
             view! {
                 {auto_note}
@@ -1841,6 +1850,7 @@ fn picks_body(env: Env, run: &ArenaRunVM) -> AnyView {
             let data = pick_row(tr, p);
             view! { <CardRow data=data /> }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     let (groups, notes) = sideboard_sections(tr, run.sideboards.as_deref().unwrap_or_default());
     let groups = groups
@@ -1849,16 +1859,19 @@ fn picks_body(env: Env, run: &ArenaRunVM) -> AnyView {
             let rows = rows
                 .into_iter()
                 .map(|data| view! { <CardRow data=data /> })
+                .map(IntoAny::into_any)
                 .collect_view();
             view! {
                 <div class="arena-picks-title arena-sideboard-title">{title}</div>
                 <div class="deck-list arena-picks arena-sideboard">{rows}</div>
             }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     let notes = notes
         .into_iter()
         .map(|text| note_classed(NoteTone::Info, text, None, "arena-sideboard-merge"))
+        .map(IntoAny::into_any)
         .collect_view();
     view! {
         <div class="deck-list arena-picks">{rows}</div>
@@ -1909,7 +1922,11 @@ fn run_card(
 
 fn season_view(tr: Tr, season: &ArenaSeasonVM) -> AnyView {
     let row = |metrics: Vec<MetricModel>| {
-        let metrics = metrics.into_iter().map(metric).collect_view();
+        let metrics = metrics
+            .into_iter()
+            .map(metric)
+            .map(IntoAny::into_any)
+            .collect_view();
         view! { <div class="arena-season metric-row">{metrics}</div> }
     };
     match season_blocks(tr, season) {
@@ -1923,6 +1940,7 @@ fn season_view(tr: Tr, season: &ArenaSeasonVM) -> AnyView {
                         {row(metrics)}
                     }
                 })
+                .map(IntoAny::into_any)
                 .collect_view();
             view! { <div class="arena-season-modes">{parts}</div> }.into_any()
         }
@@ -1974,6 +1992,7 @@ fn ladder_view(tr: Tr, ladders: &CloudArenaClassesVM) -> Option<AnyView> {
             let lines = ladder_rows(tr, rows)
                 .into_iter()
                 .map(ladder_row_view)
+                .map(IntoAny::into_any)
                 .collect_view();
             Some(view! {
                 <div class="arena-class-ladder">
@@ -1982,6 +2001,7 @@ fn ladder_view(tr: Tr, ladders: &CloudArenaClassesVM) -> Option<AnyView> {
                 </div>
             })
         })
+        .map(IntoAny::into_any)
         .collect_view();
     Some(boxes.into_any())
 }
@@ -2026,6 +2046,7 @@ fn high_wins_view(env: Env, frame: &ArenaFrame, runs: &[ArenaRunVM]) -> Option<A
                 </button>
             }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     Some(
         view! {
@@ -2123,6 +2144,7 @@ pub fn ArenaPage() -> impl IntoView {
             .iter()
             .take(limit)
             .map(|run| run_card(env, &f, run, &expanded, collapsed))
+            .map(IntoAny::into_any)
             .collect_view();
         if let Some(key) = focus {
             refocus_later(key);

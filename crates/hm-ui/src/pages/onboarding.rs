@@ -402,6 +402,7 @@ pub(crate) fn onboard_card(env: Env, lang: Memo<String>) -> impl IntoView {
     };
     let steps = (0..STEPS.len())
         .map(|i| step_view(env, i, vm, lang))
+        .map(IntoAny::into_any)
         .collect_view();
     let dismiss = move |_| {
         ses.dismissed.set(true);

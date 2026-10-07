@@ -561,6 +561,7 @@ pub(crate) fn curve_chart(
                 </div>
             }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     view! {
         <div class=class>

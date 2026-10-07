@@ -248,6 +248,7 @@ fn bars_view(m: &TrendBars) -> impl IntoView {
                 </div>
             }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     // 网格线绝对定位挂在柱图容器上（脱离 flex 流，不影响柱子排布）；底轴由 `.axis` 的 border-top 画
     let lines = m
@@ -265,11 +266,13 @@ fn bars_view(m: &TrendBars) -> impl IntoView {
                 ></div>
             }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     let ticks = m
         .ticks
         .iter()
         .map(|t| view! { <span class="tick" style:top=t.top.clone()>{t.text.clone()}</span> })
+        .map(IntoAny::into_any)
         .collect_view();
     view! {
         {cols}

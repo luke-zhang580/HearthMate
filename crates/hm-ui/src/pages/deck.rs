@@ -627,6 +627,7 @@ fn meta_item_view(item: MetaItem) -> AnyView {
                 .map(|(cls, label)| {
                     view! { <span class=format!("rune-chip {cls}")>{label}</span> }
                 })
+                .map(IntoAny::into_any)
                 .collect_view();
             view! {
                 <span class="deck-analysis-runes" data-tip=tip.clone() title=tip>
@@ -925,7 +926,11 @@ pub fn DeckPage() -> impl IntoView {
         Matchup::Nothing => ().into_any(),
         Matchup::Empty => note(NoteTone::Info, tr.t("deck.matchupEmpty")(), None).into_any(),
         Matchup::Bars { rows, scope, .. } => {
-            let rows = rows.into_iter().map(bar_row_view).collect_view();
+            let rows = rows
+                .into_iter()
+                .map(bar_row_view)
+                .map(IntoAny::into_any)
+                .collect_view();
             view! {
                 {rows}
                 {note(NoteTone::Info, scope, None)}

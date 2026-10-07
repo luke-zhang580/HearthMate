@@ -113,6 +113,7 @@ fn toolbar(
         let selected = f == format;
         view! { <option value=value selected=selected>{tr.get(key)}</option> }
     })
+    .map(IntoAny::into_any)
     .collect_view();
     let classes = data
         .map(|d| meta_class_options(&d.decks))
@@ -126,6 +127,7 @@ fn toolbar(
             let selected = k == shown;
             view! { <option value=k selected=selected>{label}</option> }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     // 换格式要重新拉；已加载过的直接按新格式拉，没加载过的只记住选择
     let on_format = move |ev: web_sys::Event| {
@@ -222,6 +224,7 @@ fn ready_view(tr: Tr, data: &Arc<MetaDecksVM>, klass: &str, lang: &str) -> AnyVi
     let rows = decks
         .into_iter()
         .map(|deck| meta_row(tr, deck.clone(), Arc::clone(data)))
+        .map(IntoAny::into_any)
         .collect_view();
     view! {
         {line}

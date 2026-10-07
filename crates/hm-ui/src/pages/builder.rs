@@ -737,6 +737,7 @@ fn hero_filter(tr: Tr, ticks: Ticks) -> impl IntoView {
                 </option>
             }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     let tile = move || {
         ticks.form.track();
@@ -921,6 +922,7 @@ fn results_area(tr: Tr, ticks: Ticks, node: NodeRef<leptos::html::Div>) -> impl 
                 .iter()
                 .cloned()
                 .map(|card| result_row(tr, card))
+                .map(IntoAny::into_any)
                 .collect_view()
                 .into_any(),
         }
@@ -1049,6 +1051,7 @@ fn draft_list(tr: Tr, ticks: Ticks) -> impl IntoView {
         with_mem(|m| m.draft.clone())
             .into_iter()
             .map(|card| draft_row(card, &remove))
+            .map(IntoAny::into_any)
             .collect_view()
     };
     view! { <div id="builder-list" class="deck-list">{rows}</div> }

@@ -401,6 +401,7 @@ fn sidebar(
     let nav = Tab::NAV
         .into_iter()
         .map(|tab| nav_button(ctx, flags, tab))
+        .map(IntoAny::into_any)
         .collect_view();
     view! {
         <aside id="sidebar">

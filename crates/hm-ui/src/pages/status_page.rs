@@ -383,6 +383,7 @@ fn row_view(
             })
             .into_iter()
             .map(|a| action_button(env, a, "btn ghost", None))
+            .map(IntoAny::into_any)
             .collect_view()
     };
     view! {
@@ -420,6 +421,7 @@ fn group_view(
         .rows
         .iter()
         .map(|spec| row_view(env, spec, page, ready, lang, http))
+        .map(IntoAny::into_any)
         .collect_view();
     view! {
         <section class="st-group col-12" data-group=g.attr>
@@ -696,6 +698,7 @@ fn session_strip(tr: Tr, page: PageMemo, ready: Memo<bool>, lang: Memo<String>) 
                 </div>
             }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     view! {
         <div class="metric-strip col-12" id="status-session-strip">
@@ -735,6 +738,7 @@ pub fn StatusPage() -> impl IntoView {
     let groups = GROUPS
         .iter()
         .map(|g| group_view(env, g, page, ready, lang, http))
+        .map(IntoAny::into_any)
         .collect_view();
     // 页脚「独占全屏下悬浮层无法显示」：只在窗口模式未知 / 独占全屏时出现（IR2-G-21）；首帧前照 index.html 露出
     let tip_hidden = move || page.with(|p| p.as_ref().is_some_and(|p| !p.footer_tip));

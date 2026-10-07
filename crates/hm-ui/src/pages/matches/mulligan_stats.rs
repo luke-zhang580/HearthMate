@@ -205,6 +205,7 @@ fn row_view(tr: Tr, row: CardRowModel, min_sample: i64) -> impl IntoView {
                 </td>
             }
         })
+        .map(IntoAny::into_any)
         .collect_view();
     view! {
         <tr data-card-id=row.card_id class=(!row.reliable).then_some("mulligan-row-low")>
@@ -255,6 +256,7 @@ pub(crate) fn MulliganStatsCard() -> impl IntoView {
                             </option>
                         }
                     })
+                    .map(IntoAny::into_any)
                     .collect_view()
             })
         })
@@ -276,6 +278,7 @@ pub(crate) fn MulliganStatsCard() -> impl IntoView {
             m.rows
                 .into_iter()
                 .map(|r| row_view(tr, r, min))
+                .map(IntoAny::into_any)
                 .collect_view()
         })
     };
