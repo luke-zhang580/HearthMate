@@ -519,12 +519,19 @@ fn switch_changed(env: SettingsCtx, key: &str, on: bool) {
 }
 
 /// 改帧里的对手名（只有主播模式乐观脱敏 / 回滚用）。
+///
+/// 帧的 `Arc` 平时只有状态信号自己持有（页面只临时 `get` 副本、不长期留），这里原地改，不用 `Arc::make_mut`——后者要
+/// `MainState: Clone`，整帧克隆在主窗包里一份就 15 KB raw。万一此刻被共享，就只照常通知、不改值：主窗没有任何页面读
+/// `opp.name`（读点见 `app/frame.rs` 模块头，只有卡组页读 `opp.deckImported`），观察不到差别。
 fn set_opp_name(env: SettingsCtx, name: Option<String>) {
-    env.app.state.update(|s| {
-        if let Some(frame) = s.as_mut() {
-            std::sync::Arc::make_mut(frame).opp.name = name;
-        }
-    });
+    env.app.state.update(|s| put_opp_name(s, name));
+}
+
+/// [`set_opp_name`] 的落值：帧的 `Arc` 独占时原地改；被共享时不改。
+fn put_opp_name(frame: &mut Option<std::sync::Arc<crate::app::MainState>>, name: Option<String>) {
+    if let Some(frame) = frame.as_mut().and_then(std::sync::Arc::get_mut) {
+        frame.opp.name = name;
+    }
 }
 
 /// 切界面模式（TS `writeUiMode`；WASM 起由宿主 `set-ui-mode` 在设置串行闸下拼补丁，计数器待确认层随请求带上）：先按目标
@@ -1476,6 +1483,31 @@ mod tests {
             json!(r#"{"__v":2,"skin":{"skinBase":"light"}}"#),
         );
         assert!(!has_mode_snapshot(&settings), "只有皮肤类不算");
+    }
+
+    /// 主播模式乐观脱敏：帧独占时原地换对手名（不克隆整帧）；有别处持有副本时不动它；无帧时什么也不做。
+    #[test]
+    fn opp_name_is_replaced_in_place() {
+        use std::sync::Arc;
+        let mut frame = crate::app::MainState::default();
+        frame.opp.name = Some("Rival".to_owned());
+        let mut slot = Some(Arc::new(frame));
+        put_opp_name(&mut slot, Some("对手".to_owned()));
+        let masked = slot.as_ref().and_then(|f| f.opp.name.clone());
+        assert_eq!(masked.as_deref(), Some("对手"));
+        let held = slot.clone();
+        put_opp_name(&mut slot, None);
+        assert_eq!(
+            slot.as_ref().and_then(|f| f.opp.name.clone()).as_deref(),
+            Some("对手"),
+            "共享时不改"
+        );
+        drop(held);
+        put_opp_name(&mut slot, None);
+        assert_eq!(slot.as_ref().and_then(|f| f.opp.name.clone()), None);
+        let mut empty = None;
+        put_opp_name(&mut empty, Some("x".to_owned()));
+        assert!(empty.is_none());
     }
 
     #[test]
