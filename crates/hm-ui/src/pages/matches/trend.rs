@@ -6,7 +6,8 @@
 //! - 段位折线 `#matches-rank-chart` 读 `summary.rankSeries`（宿主按摘要的整个筛选范围选赛制、打分、取末点
 //!   段位，≤ 2000 点），`omitted > 0` 时标题补「显示最近 n 场（共 m 场）」（R-18 改按宿主口径）；
 //! - 摘要缺席时柱图写一行「统计加载中…」/「统计暂不可用」（横排列容器放不进骨架行）；摘要 `total = 0`
-//!   时整卡 `display:none`（IR-H2-04）。
+//!   时整卡 `display:none`（IR-H2-04）；摘要缺席且已加载记录里没有非战棋局（含还没有记录——首页拉取失败
+//!   且无缓存）时同样收起（[`charts_collapsed`]，`renderChartsPending` 的 `hasConstructed`，w-d2b D-2）。
 //!
 //! DOM：有柱时刻度容器 `#matches-trend-ticks` 挂进柱图容器里（与网格线同一坐标系，TS 把 index.html 里那个
 //! 兄弟节点搬进去），柱图容器补 `position:relative` / `role=img` / `aria-label`；没有柱时刻度容器留在
@@ -115,6 +116,17 @@ fn trend_bars(tr: Tr, trend: &MatchMonthTrendVM) -> Option<TrendBars> {
         })
         .collect();
     Some(TrendBars { cols, ticks, aria })
+}
+
+/// 趋势卡 / 四宫格整块收起（TS `renderMatchCharts` 两处 `style.display = 'none'`）：摘要在手时看
+/// `!summary.total`（非战棋 0 局，IR-H2-04）；摘要缺席（在途 / 失败退避中）时看已加载记录里有没有非战棋局
+///（`renderChartsPending` 的 `hasConstructed`：有就留位置给骨架，摘要一到不整页跳动；没有——只有战棋局或
+/// 还没有记录——就与「摘要 total = 0」一样收起）。四宫格（[`super::bar_stats`]）共用这一条。
+pub(super) fn charts_collapsed(summary_total: Option<i64>, has_constructed: bool) -> bool {
+    match summary_total {
+        Some(total) => total == 0,
+        None => !has_constructed,
+    }
 }
 
 fn trend_body(tr: Tr, summary: Option<&MatchSummary>, failed: bool) -> TrendBody {
@@ -330,9 +342,8 @@ pub(crate) fn MatchesTrendCard() -> impl IntoView {
         })
     });
     let display = move || {
-        mc.summary
-            .with(|s| s.as_ref().is_some_and(|s| s.total == 0))
-            .then_some("none")
+        let total = mc.summary.with(|s| s.as_ref().map(|s| s.total));
+        charts_collapsed(total, mc.has_constructed.get()).then_some("none")
     };
     let has_bars = move || body.with(|b| matches!(b, TrendBody::Bars(_)));
     let chart_role = move || has_bars().then_some("img");
@@ -509,6 +520,20 @@ mod tests {
             trend_body(tr, Some(&s), true),
             TrendBody::NoStats,
             "宿主过旧没给 monthTrend"
+        );
+    }
+
+    /// TS `renderMatchCharts` / `renderChartsPending` 的显隐两分支（w-d2b D-2）。
+    #[test]
+    fn charts_collapse_follows_summary_then_loaded_rows() {
+        // 摘要在手：只看非战棋局数，已加载记录不参与
+        assert!(charts_collapsed(Some(0), true), "只有战棋局 / 筛到战棋");
+        assert!(!charts_collapsed(Some(5), false));
+        // 摘要缺席（在途 / 失败退避中）：已加载记录里有非战棋局才留骨架
+        assert!(!charts_collapsed(None, true));
+        assert!(
+            charts_collapsed(None, false),
+            "首页拉取失败且无记录 / 只加载到战棋局：与 total = 0 一样收起"
         );
     }
 

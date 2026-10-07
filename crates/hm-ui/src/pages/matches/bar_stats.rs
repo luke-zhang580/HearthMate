@@ -3,13 +3,15 @@
 //!
 //! 数据只读 `MatchesCtx.summary.barRows`（r10 补缺：宿主从 `byClass` / `vsClass` / `byCoin` / `byDuration` 派生的
 //! `WlBarRowVM`，行序、胜率、色阶、低样本都已算好；IR-H2-04：只算非战棋局）。摘要缺席时四卡给骨架（失败退避中
-//! 写「统计暂不可用」，IR2-A-01）；摘要 `total = 0`（只有战棋局 / 筛到战棋）时整块 `display:none`，与趋势卡一致。
+//! 写「统计暂不可用」，IR2-A-01）；摘要 `total = 0`（只有战棋局 / 筛到战棋）时整块 `display:none`，与趋势卡一致；
+//! 摘要缺席且已加载记录里没有非战棋局时也收起（[`super::trend::charts_collapsed`]，w-d2b D-2）。
 //! 前端只剩取词（职业 / 先后手 / 时长标签）与「色阶类名 → 形状类名」的映射。
 
 use hm_contract::match_views::MatchBarRowsVM;
 use hm_contract::types::{MatchSummary, WlBarRowVM};
 use leptos::prelude::*;
 
+use super::trend::charts_collapsed;
 use super::MatchesCtx;
 use crate::app::use_app;
 use crate::i18n::Tr;
@@ -234,11 +236,11 @@ fn stats_card(tr: Tr, mc: MatchesCtx, card: BarCard) -> impl IntoView {
 pub(crate) fn MatchesStatsGrid() -> impl IntoView {
     let tr = use_app().tr;
     let mc = expect_context::<MatchesCtx>();
-    // IR-H2-04：只有战棋局（摘要 total = 0）时整块收起；摘要缺席时留位置给骨架（见模块头）
+    // IR-H2-04：只有战棋局（摘要 total = 0）时整块收起；摘要缺席时已加载记录里有非战棋局才留位置给骨架，
+    // 否则（含首页拉取失败且无记录）同样收起（与趋势卡同一判定，见模块头）
     let display = move || {
-        mc.summary
-            .with(|s| s.as_ref().is_some_and(|s| s.total == 0))
-            .then_some("none")
+        let total = mc.summary.with(|s| s.as_ref().map(|s| s.total));
+        charts_collapsed(total, mc.has_constructed.get()).then_some("none")
     };
     let cards = BarCard::ALL
         .into_iter()
