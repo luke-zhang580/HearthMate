@@ -158,7 +158,9 @@ settings_ui_contract! {
 }
 
 /// 行前后夹带的小标题 / 说明段落（TS `SettingAside`），跟着行一起生成才不会走散。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// 线上按 `kind` 内部打标；反序列化手写（见本文件 [`aside_from_value`]），线上形状与 derive 版相同。
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[serde(
     tag = "kind",
@@ -205,7 +207,10 @@ settings_ui_contract! {
 /// `hotkey` 按行的 `key` 走 `set-setting`；`lang` 走 `set-lang`；`image` 走 `skin-pick-image` /
 /// `skin-remove-image`；`uiMode` 走 `set-ui-mode`；`detailLevel` 一次写档位的全部键（[`detail_level_patch`]）；
 /// `actions` / `expertActive` 不写设置。
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+///
+/// 线上按 `kind` 内部打标（序列化仍用 derive）；反序列化手写（见本文件 [`control_from_value`]），线上形状与
+/// derive 版相同。
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(optional_fields))]
 #[serde(
@@ -364,6 +369,177 @@ settings_ui_contract! {
         pub dep_rules: Vec<SettingDepRule>,
         /// 普通模式平铺的行 id 顺序（模式开关行固定收尾）
         pub normal_order: Vec<String>,
+    }
+}
+
+/* ─────────────────────── 内部打标两枚举的反序列化（手写） ─────────────────────── */
+//
+// 不用 derive 的原因（w-size 报告 §10.7 写法规约 W-9）：`#[serde(tag = "kind")]` 的 derive 反序列化先把输入缓冲成
+// serde 内部的 `Content` 再按标签分派，WASM 前端里各变体的字段类型（`SettingOption` / `SettingButton` /
+// `SettingColorDot` / …）因此各多编一整份 `Content` 后端；hm-ui 解码全走 `&serde_json::Value`（`bridge::cmd`）。
+// 这里先整体读成 `Value`、按 `kind` 分派，字段逐个 `T::deserialize(&Value)`，与 hm-ui 共用一个后端。序列化不动
+// （仍是 derive + 内部打标），线上字节、ts-rs 生成物都不变。
+//
+// 与 derive 版的差别只在宿主不会产出的非法输入上：① 数组形式（derive 允许 `["range", 0, 1, 0.1]` 按位置读）这里
+// 一律拒收；② 同一对象里的重复键，`Content` 保留每一项（报 duplicate field），`Value` 只留最后一项；③ 有多处错误时
+// 报哪一处、报错文案可能不同（成败相同，对照单测逐例比过）。
+
+/// `SettingControl` 的全部标签（报 unknown variant 用，顺序同声明）。
+const CONTROL_KINDS: &[&str] = &[
+    "switch",
+    "range",
+    "number",
+    "select",
+    "text",
+    "lang",
+    "seg",
+    "color",
+    "image",
+    "secret",
+    "hotkey",
+    "uiMode",
+    "actions",
+    "detailLevel",
+    "expertActive",
+];
+
+/// `SettingAside` 的全部标签。
+const ASIDE_KINDS: &[&str] = &["sectionTitle", "note", "hint"];
+
+/// 内部打标对象 → (`kind`, 整张字段表)。`kind` 只认字符串（derive 版经 serde_json 读标签也只认字符串）。
+fn tagged<'a>(
+    value: &'a Value,
+    what: &'static str,
+) -> Result<(&'a str, &'a Map<String, Value>), serde_json::Error> {
+    use serde::de::{Error, Unexpected};
+    let Value::Object(map) = value else {
+        return Err(Error::invalid_type(Unexpected::Other("non-object"), &what));
+    };
+    let tag = map
+        .get("kind")
+        .ok_or_else(|| Error::missing_field("kind"))?;
+    let kind = tag.as_str().ok_or_else(|| {
+        Error::invalid_type(Unexpected::Other("non-string"), &"variant identifier")
+    })?;
+    Ok((kind, map))
+}
+
+/// 必填字段（缺键报 missing field）。
+fn req<T: serde::de::DeserializeOwned>(
+    map: &Map<String, Value>,
+    key: &'static str,
+) -> Result<T, serde_json::Error> {
+    map.get(key)
+        .map_or_else(|| Err(serde::de::Error::missing_field(key)), T::deserialize)
+}
+
+/// `#[serde(default)]` 字段（缺键取缺省值；在场时照常按类型读，`null` 对 `Option` 为 `None`）。
+fn dflt<T: serde::de::DeserializeOwned + Default>(
+    map: &Map<String, Value>,
+    key: &'static str,
+) -> Result<T, serde_json::Error> {
+    map.get(key)
+        .map_or_else(|| Ok(T::default()), T::deserialize)
+}
+
+/// [`SettingControl`] 按 `kind` 分派（字段口径同类型声明：`#[serde(default)]` 的走 [`dflt`]，其余必填）。
+fn control_from_value(value: &Value) -> Result<SettingControl, serde_json::Error> {
+    let (kind, m) = tagged(value, "internally tagged enum SettingControl")?;
+    Ok(match kind {
+        "switch" => SettingControl::Switch,
+        "range" => SettingControl::Range {
+            min: req(m, "min")?,
+            max: req(m, "max")?,
+            step: req(m, "step")?,
+        },
+        "number" => SettingControl::Number {
+            min: req(m, "min")?,
+            max: req(m, "max")?,
+            step: req(m, "step")?,
+            default_value: req(m, "defaultValue")?,
+        },
+        "select" => SettingControl::Select {
+            options: req(m, "options")?,
+        },
+        "text" => SettingControl::Text {
+            placeholder: dflt(m, "placeholder")?,
+            autocomplete_off: dflt(m, "autocompleteOff")?,
+            browse: dflt(m, "browse")?,
+        },
+        "lang" => SettingControl::Lang {
+            options: req(m, "options")?,
+        },
+        "seg" => SettingControl::Seg {
+            options: req(m, "options")?,
+        },
+        "color" => SettingControl::Color {
+            reset_id: req(m, "resetId")?,
+            reset_color: req(m, "resetColor")?,
+            reset_aria_key: req(m, "resetAriaKey")?,
+            hex_id: dflt(m, "hexId")?,
+            dots: dflt(m, "dots")?,
+        },
+        "image" => SettingControl::Image {
+            pick: req(m, "pick")?,
+            thumb_id: req(m, "thumbId")?,
+            remove: req(m, "remove")?,
+        },
+        "secret" => SettingControl::Secret {
+            eye_id: req(m, "eyeId")?,
+            eye_aria_key: req(m, "eyeAriaKey")?,
+            autocomplete_off: dflt(m, "autocompleteOff")?,
+        },
+        "hotkey" => SettingControl::Hotkey {
+            clear_id: req(m, "clearId")?,
+            clear_label_key: req(m, "clearLabelKey")?,
+            placeholder_key: req(m, "placeholderKey")?,
+        },
+        "uiMode" => SettingControl::UiMode,
+        "actions" => SettingControl::Actions {
+            buttons: req(m, "buttons")?,
+        },
+        "detailLevel" => SettingControl::DetailLevel {
+            keys: req(m, "keys")?,
+            levels: req(m, "levels")?,
+        },
+        "expertActive" => SettingControl::ExpertActive {
+            summary_key: req(m, "summaryKey")?,
+            view: req(m, "view")?,
+            entries: req(m, "entries")?,
+        },
+        other => return Err(serde::de::Error::unknown_variant(other, CONTROL_KINDS)),
+    })
+}
+
+/// [`SettingAside`] 按 `kind` 分派。
+fn aside_from_value(value: &Value) -> Result<SettingAside, serde_json::Error> {
+    let (kind, m) = tagged(value, "internally tagged enum SettingAside")?;
+    Ok(match kind {
+        "sectionTitle" => SettingAside::SectionTitle {
+            label_key: req(m, "labelKey")?,
+        },
+        "note" => SettingAside::Note {
+            tone: req(m, "tone")?,
+            label_key: req(m, "labelKey")?,
+        },
+        "hint" => SettingAside::Hint {
+            label_key: req(m, "labelKey")?,
+        },
+        other => return Err(serde::de::Error::unknown_variant(other, ASIDE_KINDS)),
+    })
+}
+
+impl<'de> Deserialize<'de> for SettingControl {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        control_from_value(&value).map_err(serde::de::Error::custom)
+    }
+}
+
+impl<'de> Deserialize<'de> for SettingAside {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        aside_from_value(&value).map_err(serde::de::Error::custom)
     }
 }
 
@@ -693,5 +869,228 @@ mod tests {
         );
         let back: SettingsUiSchema = serde_json::from_value(wire).expect("读回");
         assert_eq!(back, schema);
+    }
+
+    /// 改造前的 derive 版（`#[serde(tag = "kind")]` 内部打标），作手写 `impl Deserialize` 的对照；字段类型与本模块相同，
+    /// 同样派生 `Serialize`，两边结果按序列化后的 JSON 比（同一线上形状即同一值）。
+    mod derived {
+        use serde::{Deserialize, Serialize};
+
+        use crate::settings_ui::{
+            SettingButton, SettingColorDot, SettingDetailLevel, SettingExpertActiveEntry,
+            SettingLangOption, SettingNoteTone, SettingOption,
+        };
+
+        #[derive(Debug, Serialize, Deserialize)]
+        #[serde(
+            tag = "kind",
+            rename_all = "camelCase",
+            rename_all_fields = "camelCase"
+        )]
+        pub(super) enum SettingAside {
+            SectionTitle {
+                label_key: String,
+            },
+            Note {
+                tone: SettingNoteTone,
+                label_key: String,
+            },
+            Hint {
+                label_key: String,
+            },
+        }
+
+        #[derive(Debug, Serialize, Deserialize)]
+        #[serde(
+            tag = "kind",
+            rename_all = "camelCase",
+            rename_all_fields = "camelCase"
+        )]
+        pub(super) enum SettingControl {
+            Switch,
+            Range {
+                min: f64,
+                max: f64,
+                step: f64,
+            },
+            Number {
+                min: f64,
+                max: f64,
+                step: f64,
+                default_value: f64,
+            },
+            Select {
+                options: Vec<SettingOption>,
+            },
+            Text {
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                placeholder: Option<String>,
+                #[serde(default)]
+                autocomplete_off: bool,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                browse: Option<SettingButton>,
+            },
+            Lang {
+                options: Vec<SettingLangOption>,
+            },
+            Seg {
+                options: Vec<SettingOption>,
+            },
+            Color {
+                reset_id: String,
+                reset_color: String,
+                reset_aria_key: String,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                hex_id: Option<String>,
+                #[serde(default)]
+                dots: Vec<SettingColorDot>,
+            },
+            Image {
+                pick: SettingButton,
+                thumb_id: String,
+                remove: SettingButton,
+            },
+            Secret {
+                eye_id: String,
+                eye_aria_key: String,
+                #[serde(default)]
+                autocomplete_off: bool,
+            },
+            Hotkey {
+                clear_id: String,
+                clear_label_key: String,
+                placeholder_key: String,
+            },
+            UiMode,
+            Actions {
+                buttons: Vec<SettingButton>,
+            },
+            DetailLevel {
+                keys: Vec<String>,
+                levels: Vec<SettingDetailLevel>,
+            },
+            ExpertActive {
+                summary_key: String,
+                view: SettingButton,
+                entries: Vec<SettingExpertActiveEntry>,
+            },
+        }
+    }
+
+    /// 同一段 JSON 经 `from_str` 与 `from_value` 两个入口，手写版与 derive 版同成败、成功时序列化结果逐字节相同。
+    fn same_as_derived<Ours, Theirs>(input: &str)
+    where
+        Ours: serde::de::DeserializeOwned + serde::Serialize,
+        Theirs: serde::de::DeserializeOwned + serde::Serialize,
+    {
+        fn wire<T: serde::Serialize>(r: Result<T, serde_json::Error>) -> Option<Value> {
+            r.ok().map(|t| serde_json::to_value(t).expect("序列化"))
+        }
+        assert_eq!(
+            wire(serde_json::from_str::<Ours>(input)),
+            wire(serde_json::from_str::<Theirs>(input)),
+            "from_str：{input}"
+        );
+        let value: Value = serde_json::from_str(input).expect("用例是合法 JSON");
+        assert_eq!(
+            wire(serde_json::from_value::<Ours>(value.clone())),
+            wire(serde_json::from_value::<Theirs>(value)),
+            "from_value：{input}"
+        );
+    }
+
+    /// W-9（w3-size-settings）：`SettingControl` / `SettingAside` 去掉 derive 的内部打标反序列化后，15 种控件 / 3 种夹带
+    /// 节点的完整形状、缺省字段缺键 / 为 `null`、多余字段、缺必填字段、类型不对、缺 `kind` / 未知 `kind` / 非对象输入，
+    /// 结果都与改造前相同；整行 / 整份元数据读回也不变。
+    #[test]
+    fn tagged_enums_deserialize_like_the_derived_versions() {
+        let button = r#"{"id":"b","labelKey":"k","icon":"i-x","variant":"danger"}"#;
+        let controls = [
+            r#"{"kind":"switch"}"#.to_string(),
+            r#"{"kind":"switch","extra":1,"min":"x"}"#.to_string(),
+            r#"{"kind":"uiMode"}"#.to_string(),
+            r#"{"kind":"range","min":0.4,"max":1,"step":0.02}"#.to_string(),
+            r#"{"kind":"range","min":0,"max":1}"#.to_string(),
+            r#"{"kind":"range","min":null,"max":1,"step":0.1}"#.to_string(),
+            r#"{"kind":"range","min":"0","max":1,"step":0.1}"#.to_string(),
+            r#"{"kind":"number","min":1024,"max":65535,"step":1,"defaultValue":9666}"#.to_string(),
+            r#"{"kind":"number","min":1024,"max":65535,"step":1}"#.to_string(),
+            r#"{"kind":"select","options":[{"value":"a","labelKey":"k.a"},{"value":"b","labelKey":"k.b"}]}"#.to_string(),
+            r#"{"kind":"select","options":[{"value":"a"}]}"#.to_string(),
+            r#"{"kind":"select"}"#.to_string(),
+            r#"{"kind":"seg","options":[]}"#.to_string(),
+            r#"{"kind":"lang","options":[{"value":"zh-CN","label":"简体中文"}]}"#.to_string(),
+            r#"{"kind":"text"}"#.to_string(),
+            r#"{"kind":"text","placeholder":null,"autocompleteOff":true}"#.to_string(),
+            r#"{"kind":"text","autocompleteOff":null}"#.to_string(),
+            format!(r#"{{"kind":"text","placeholder":"D:/Games/HS","autocompleteOff":false,"browse":{button}}}"#),
+            r#"{"kind":"text","browse":{"id":"b"}}"#.to_string(),
+            r##"{"kind":"color","resetId":"r","resetColor":"#fff","resetAriaKey":"a"}"##.to_string(),
+            r##"{"kind":"color","resetId":"r","resetColor":"#fff","resetAriaKey":"a","hexId":"h","dots":[{"color":"#f00","ariaKey":"d"}]}"##.to_string(),
+            r##"{"kind":"color","resetId":"r","resetColor":"#fff","resetAriaKey":"a","dots":null}"##.to_string(),
+            format!(r#"{{"kind":"image","pick":{button},"thumbId":"t","remove":{button}}}"#),
+            format!(r#"{{"kind":"image","pick":{button},"thumbId":"t"}}"#),
+            r#"{"kind":"secret","eyeId":"e","eyeAriaKey":"a"}"#.to_string(),
+            r#"{"kind":"secret","eyeId":"e","eyeAriaKey":"a","autocompleteOff":true}"#.to_string(),
+            r#"{"kind":"hotkey","clearId":"c","clearLabelKey":"l","placeholderKey":"p"}"#.to_string(),
+            r#"{"kind":"hotkey","clearId":"c","clearLabelKey":"l"}"#.to_string(),
+            format!(r#"{{"kind":"actions","buttons":[{button},{button}]}}"#),
+            r#"{"kind":"detailLevel","keys":["showGrave"],"levels":[{"value":"lite","labelKey":"k","on":["showGrave"]}]}"#.to_string(),
+            r#"{"kind":"detailLevel","keys":["showGrave"],"levels":[{"value":"lite","labelKey":"k"}]}"#.to_string(),
+            format!(r#"{{"kind":"expertActive","summaryKey":"s","view":{button},"entries":[{{"key":"extraWindows","factory":false,"anchor":"set-extra-windows"}}]}}"#),
+            r#"{"kind":"expertActive","summaryKey":"s","entries":[]}"#.to_string(),
+            r#"{"kind":"nope"}"#.to_string(),
+            r#"{"kind":"Switch"}"#.to_string(),
+            r#"{"kind":1}"#.to_string(),
+            r#"{"kind":0}"#.to_string(),
+            r#"{"kind":11,"x":1}"#.to_string(),
+            r#"{"kind":99}"#.to_string(),
+            r#"{"kind":-1}"#.to_string(),
+            r#"{"kind":1.5}"#.to_string(),
+            r#"{"kind":null}"#.to_string(),
+            r#"{"min":0}"#.to_string(),
+            "{}".to_string(),
+            "null".to_string(),
+            "1".to_string(),
+            r#""switch""#.to_string(),
+        ];
+        for input in &controls {
+            same_as_derived::<super::SettingControl, derived::SettingControl>(input);
+        }
+        let asides = [
+            r#"{"kind":"sectionTitle","labelKey":"settings.group.guide"}"#,
+            r#"{"kind":"note","tone":"warn","labelKey":"k"}"#,
+            r#"{"kind":"note","tone":"info","labelKey":"k","extra":true}"#,
+            r#"{"kind":"note","labelKey":"k"}"#,
+            r#"{"kind":"note","tone":"loud","labelKey":"k"}"#,
+            r#"{"kind":"hint","labelKey":"k"}"#,
+            r#"{"kind":"hint"}"#,
+            r#"{"kind":"hint","labelKey":null}"#,
+            r#"{"kind":"title","labelKey":"k"}"#,
+            r#"{"labelKey":"k"}"#,
+            "[]",
+            "null",
+        ];
+        for input in asides {
+            same_as_derived::<super::SettingAside, derived::SettingAside>(input);
+        }
+        // 缺 `kind` / 未知 `kind` 的报错文案与 derive 版相同
+        let err = |input: &str| {
+            serde_json::from_str::<super::SettingControl>(input)
+                .expect_err("应拒收")
+                .to_string()
+        };
+        let derived_err = |input: &str| {
+            serde_json::from_str::<derived::SettingControl>(input)
+                .expect_err("应拒收")
+                .to_string()
+        };
+        for input in [r#"{"min":0}"#, r#"{"kind":"nope"}"#] {
+            assert_eq!(
+                err(input).split(" at line").next(),
+                derived_err(input).split(" at line").next(),
+                "{input}"
+            );
+        }
     }
 }
