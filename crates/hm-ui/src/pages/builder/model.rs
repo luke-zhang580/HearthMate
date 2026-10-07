@@ -428,7 +428,11 @@ impl BuilderMemory {
                 false,
             );
         } else {
-            self.set_msg(i18n.format_plural("builder.loaded", n, &[]), Tone::Ok, false);
+            self.set_msg(
+                i18n.format_plural("builder.loaded", n, &[]),
+                Tone::Ok,
+                false,
+            );
         }
     }
 
@@ -504,7 +508,11 @@ impl BuilderMemory {
         if ok {
             self.set_msg(i18n.text("settings.httpOverlay.copied"), Tone::Ok, false);
         } else {
-            self.set_msg(i18n.text("settings.httpOverlay.copyFailed"), Tone::Err, false);
+            self.set_msg(
+                i18n.text("settings.httpOverlay.copyFailed"),
+                Tone::Err,
+                false,
+            );
         }
     }
 }
@@ -692,14 +700,21 @@ mod tests {
             ..BuilderMemory::default()
         };
         mem.code_rev = Some(mem.draft_rev);
-        assert_eq!(mem.begin_load(&tr).as_deref(), Some("AAECAf0E"), "入参先 trim");
+        assert_eq!(
+            mem.begin_load(&tr).as_deref(),
+            Some("AAECAf0E"),
+            "入参先 trim"
+        );
         let reply = DecodeDeckReply {
             format: Some(1),
             hero_class: Some("MAGE".to_owned()),
             heroes: Some(vec![637]),
             ..reply_ok(cards())
         };
-        assert_eq!(mem.apply_decoded(Some(reply), &tr, |a, b| a.cmp(b)), Some(0));
+        assert_eq!(
+            mem.apply_decoded(Some(reply), &tr, |a, b| a.cmp(b)),
+            Some(0)
+        );
         assert_eq!(names(&mem), ["寒冰箭 ×1", "雪崩 ×2"], "按费用升序");
         assert_eq!(mem.hero, "MAGE");
         assert_eq!(mem.format, 1);
@@ -732,7 +747,10 @@ mod tests {
         let tr = i18n(&[]);
         let mut mem = BuilderMemory::default();
         let reply = reply_ok(vec![decoded(12345, 2, "", "", 0)]);
-        assert_eq!(mem.apply_decoded(Some(reply), &tr, |a, b| a.cmp(b)), Some(0));
+        assert_eq!(
+            mem.apply_decoded(Some(reply), &tr, |a, b| a.cmp(b)),
+            Some(0)
+        );
         assert_eq!(names(&mem), ["#12345 ×2"]);
         assert_eq!(mem.draft[0].card_id, "12345");
     }
@@ -788,7 +806,10 @@ mod tests {
             ok: true,
             ..DecodeDeckReply::default()
         };
-        assert_eq!(mem.apply_decoded(Some(no_cards), &tr, |a, b| a.cmp(b)), None);
+        assert_eq!(
+            mem.apply_decoded(Some(no_cards), &tr, |a, b| a.cmp(b)),
+            None
+        );
         assert_eq!(mem.apply_decoded(None, &tr, |a, b| a.cmp(b)), None);
         assert_eq!(mem.msg.text, "builder.loadFail");
         assert_eq!(mem.draft.len(), 2);
@@ -843,7 +864,11 @@ mod tests {
 
         // ② 有结果：过时的「无结果」必须清掉
         let seq = fire(&mut mem, "寒冰");
-        mem.finish_search(seq, Some(hits(vec![hit(1, "CS2_024", "寒冰箭", 2)], false)), &tr);
+        mem.finish_search(
+            seq,
+            Some(hits(vec![hit(1, "CS2_024", "寒冰箭", 2)], false)),
+            &tr,
+        );
         assert_eq!(mem.msg.text, "", "上一轮的「无结果」残留了");
         assert_eq!(rows_len(&mem), 1);
 
@@ -915,7 +940,11 @@ mod tests {
             ..BuilderMemory::default()
         };
         let before = mem.search_seq;
-        assert_eq!(mem.begin_search(String::new()), None, "一个字且没选职业不起查");
+        assert_eq!(
+            mem.begin_search(String::new()),
+            None,
+            "一个字且没选职业不起查"
+        );
         assert_eq!(mem.results, Results::Idle, "不起查时清空结果区");
         assert_eq!(mem.search_seq, before + 1, "序号照样加一，在途旧回包作废");
 
@@ -923,7 +952,9 @@ mod tests {
         mem.query = "  ".to_owned();
         mem.card_type = "SPELL".to_owned();
         mem.cost = "7+".to_owned();
-        let (_, query) = mem.begin_search("en-US|enUS".to_owned()).expect("已选职业即可起查");
+        let (_, query) = mem
+            .begin_search("en-US|enUS".to_owned())
+            .expect("已选职业即可起查");
         assert_eq!(mem.results_lang_key, "en-US|enUS");
         assert_eq!(
             serde_json::to_value(SearchArgs { query }).expect("序列化"),
@@ -952,7 +983,10 @@ mod tests {
         mem.finish_search(seq, Some(hits(vec![no_dbf, zero], false)), &tr);
         assert_eq!(rows_len(&mem), 0, "没有 dbfId 的行不画");
         assert_eq!(mem.msg.text, "", "宿主给了行就不是「无结果」");
-        assert!(!mem.refresh_needed("en-US|enUS"), "没有结果行时切语言不重查");
+        assert!(
+            !mem.refresh_needed("en-US|enUS"),
+            "没有结果行时切语言不重查"
+        );
 
         let (seq, _) = mem.begin_search("zh-CN|zhCN".to_owned()).expect("已选职业");
         mem.finish_search(seq, Some(hits(vec![hit(1, "A", "甲", 1)], false)), &tr);
@@ -991,7 +1025,10 @@ mod tests {
             full.add_card(&card(100 + i, 1, None, None), &tr);
         }
         assert_eq!(full.total(), 40);
-        assert_eq!(full.add_card(&card(999, 1, None, None), &tr), AddVerdict::Full);
+        assert_eq!(
+            full.add_card(&card(999, 1, None, None), &tr),
+            AddVerdict::Full
+        );
         assert_eq!(full.msg.text, "卡组已满（40 张）");
         assert_eq!(full.total(), 40);
         assert_eq!(draft_curve(&full.draft)[1], 40, "曲线按份数计");
@@ -1086,9 +1123,15 @@ mod tests {
         mem.encode_failed(&tr);
         assert_eq!(mem.msg.text, "builder.encodeFail");
         mem.saved(true, &tr);
-        assert_eq!((mem.msg.text.as_str(), mem.msg.tone), ("builder.saved", Tone::Ok));
+        assert_eq!(
+            (mem.msg.text.as_str(), mem.msg.tone),
+            ("builder.saved", Tone::Ok)
+        );
         mem.saved(false, &tr);
-        assert_eq!((mem.msg.text.as_str(), mem.msg.tone), ("builder.saveFail", Tone::Err));
+        assert_eq!(
+            (mem.msg.text.as_str(), mem.msg.tone),
+            ("builder.saveFail", Tone::Err)
+        );
         mem.copied(true, &tr);
         assert_eq!(mem.msg.text, "settings.httpOverlay.copied");
         mem.copied(false, &tr);

@@ -12,6 +12,13 @@
 //! 焦点 / 滚动 / 深链、卡图小图地址。
 
 pub mod arena;
+// 卡组库页（w2-ui-decklib）在原位放 `<BuilderSection/>`、卡组库「编辑」入口调 `open_in_builder` 之后，
+// 这条期望随之删掉（若届时 `open_in_builder` 仍无调用方，改为只在它上面加带 reason 的 expect）
+#[expect(
+    dead_code,
+    reason = "M-05 组卡器（w2-ui-builder）的挂载点在卡组库页（w2-ui-decklib 并行在做），合并前尚无调用方"
+)]
+pub mod builder;
 pub mod deck;
 // 测试构建里 `build_share_image` / `JsCanvas` 同样无调用方，这条期望在两种构建下都成立
 #[expect(
