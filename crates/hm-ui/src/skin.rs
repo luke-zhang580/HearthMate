@@ -11,7 +11,10 @@
 //!    `skinFingerprint`）变了才重来一遍——token 表仍取缓存（批 1 期间皮肤只能在 TS 设置页改，改完 TS
 //!    注入器即刷新缓存），宿主属性按设置直接算：`data-base` / `data-tile-tone`（主窗二者同源）、
 //!    `data-class-scheme`、`data-semantic-scheme`、`body.has-bg-image`；
-//! 3. **回退开关** `hm.skin.enabled = "false"` 时完全不注入（§9.5）。
+//! 3. **回退开关** `hm.skin.enabled = "false"` 时完全不注入（§9.5）；
+//! 4. **底图探测**（TS `probeBgImage`）：挂了底图就探一次能不能加载，失败摘掉底图层、`--hm-panel-image` 写 `none`，
+//!    给 warn toast「背景图加载失败，已改用纯色」（§7.6；NEW-hmui-b1-11）。首屏预写也认 meta 里的
+//!    `classScheme: frame`（TS `primeSkinFromCache`），frame 方案首帧前不再闪默认职业色。
 //!
 //! 缓存缺失（从没跑过 TS 主窗的新环境）时 token 表为空、界面是 tokens.css 的静态默认值，`data-base`
 //! 退回名义基底（`skinBase`，`auto` 按系统偏好）。批 3 换成宿主 `SkinVM` 后，[`SkinDoc`] 的来源从缓存
@@ -26,6 +29,8 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::bridge;
+use crate::feedback::{self, ToastKind};
+use crate::i18n::Tr;
 use crate::state::StateSignal;
 
 const CACHE_KEY: &str = "hm.skin.vars";
@@ -78,20 +83,21 @@ pub fn sanitize_cached_vars(raw: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `hm.skin.meta` 缓存：TS 注入时记下的**真实底色**明暗（IR-E2-06，不是名义 `skinBase`）。
+/// `hm.skin.meta` 缓存：TS 注入时记下的**真实底色**明暗（IR-E2-06，不是名义 `skinBase`）与职业色方案。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CachedMeta {
     pub tone: Option<Tone>,
+    /// `classScheme: "frame"`（首屏预写挂 `data-class-scheme="frame"`，同 TS `primeSkinFromCache`）
+    pub class_frame: bool,
 }
 
 pub fn parse_cached_meta(raw: &str) -> CachedMeta {
-    let tone = serde_json::from_str::<serde_json::Value>(raw)
-        .ok()
-        .and_then(|v| {
-            v.get("base")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        })
+    let Ok(meta) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return CachedMeta::default();
+    };
+    let tone = meta
+        .get("base")
+        .and_then(serde_json::Value::as_str)
         .map(|base| {
             if base == "light" {
                 Tone::Light
@@ -99,7 +105,21 @@ pub fn parse_cached_meta(raw: &str) -> CachedMeta {
                 Tone::Dark
             }
         });
-    CachedMeta { tone }
+    let class_frame = meta.get("classScheme").and_then(serde_json::Value::as_str) == Some("frame");
+    CachedMeta { tone, class_frame }
+}
+
+/// `url("…")` → 裸地址（TS `unwrapUrl`：`/^url\(["']?(.*?)["']?\)$/`，首尾各去一个可选引号）；不是 `url(…)` 时空串。
+pub fn unwrap_url(value: &str) -> String {
+    let Some(inner) = value
+        .trim()
+        .strip_prefix("url(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return String::new();
+    };
+    let inner = inner.strip_prefix(['"', '\'']).unwrap_or(inner);
+    inner.strip_suffix(['"', '\'']).unwrap_or(inner).to_owned()
 }
 
 /// 皮肤输入（TS `SKIN_FP_KEYS`：12 个 `skin*` 键 + `overlayOpacity`），整体比较当指纹用。
@@ -204,6 +224,8 @@ pub fn stale_keys(last: &[String], next: &[(String, String)]) -> Vec<String> {
 thread_local! {
     /// 上一次注入的键集合
     static LAST_KEYS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// 探测过的底图地址（TS `probedUrl`）：同一地址只探一次，换了地址旧探测的失败回调作废
+    static PROBED_URL: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 fn root() -> Option<web_sys::HtmlElement> {
@@ -283,6 +305,51 @@ pub fn prime_from_cache() {
         set_attr(&root, "data-base", Some("light"));
         let _ok = style.set_property("color-scheme", "light");
     }
+    if meta.class_frame {
+        set_attr(&root, "data-class-scheme", Some("frame"));
+    }
+}
+
+/// 底图加载失败（TS `probeBgImage` 的 `onerror`）：摘掉底图层、`--hm-panel-image` 写 `none`（§7.6 回退纯色）。
+fn drop_bg_image() {
+    if let Some(body) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.body())
+    {
+        let _toggled = body.class_list().toggle_with_force("has-bg-image", false);
+    }
+    if let Some(root) = root() {
+        let _set = root.style().set_property("--hm-panel-image", "none");
+    }
+}
+
+/// 探测底图能不能真的加载（TS `probeBgImage`）：离屏 `<img>` 设 `src`，`onerror` 时回退纯色并调 `on_failed`。
+/// 同一地址只探一次；回调到时地址已换就作废。
+fn probe_bg_image(css_value: &str, on_failed: impl Fn() + 'static) {
+    let url = unwrap_url(css_value);
+    if url.is_empty() || PROBED_URL.with_borrow(|p| *p == url) {
+        return;
+    }
+    PROBED_URL.with_borrow_mut(|p| p.clone_from(&url));
+    let Some(img) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.create_element("img").ok())
+    else {
+        return;
+    };
+    let probed = url.clone();
+    let on_error = Closure::<dyn FnMut(JsValue)>::new(move |_ev: JsValue| {
+        if PROBED_URL.with_borrow(|p| *p != probed) {
+            return;
+        }
+        drop_bg_image();
+        on_failed();
+    })
+    .into_js_value();
+    let _hooked = js_sys::Reflect::set(&img, &JsValue::from_str("onerror"), &on_error);
+    if let Err(err) = img.set_attribute("src", &url) {
+        leptos::logging::warn!("[hm-ui] 底图探测失败：{err:?}");
+    }
 }
 
 /// 系统是否偏好浅色（`matchMedia('(prefers-color-scheme: light)')`；取不到按深色）。
@@ -315,8 +382,9 @@ fn on_system_scheme_change(cb: impl Fn() + 'static) {
     }
 }
 
-/// 主窗皮肤注入：设置指纹或系统深浅色变了才重注入一次。须在响应式 Owner 下调用（壳组件体内）。
-pub fn install(state: StateSignal) {
+/// 主窗皮肤注入：设置指纹或系统深浅色变了才重注入一次；挂了底图就探测一次，失败给 warn toast（TS `app.ts` 的
+/// `onSkinImageFailed`）。须在响应式 Owner 下调用（壳组件体内）。
+pub fn install(state: StateSignal, tr: Tr) {
     let input = Memo::new(move |_| {
         state.with(|s| s.as_ref().map(|s| SkinInput::from_settings(&s.settings)))
     });
@@ -336,7 +404,18 @@ pub fn install(state: StateSignal) {
         let meta = bridge::storage_get(CACHE_META_KEY)
             .map(|m| parse_cached_meta(&m))
             .unwrap_or_default();
-        apply_doc(&compose_doc(&input, light, vars, meta));
+        let doc = compose_doc(&input, light, vars, meta);
+        apply_doc(&doc);
+        let image = doc
+            .vars
+            .iter()
+            .find(|(k, _)| k == "--hm-panel-image")
+            .filter(|_| doc.bg_image);
+        if let Some((_, image)) = image {
+            probe_bg_image(image, move || {
+                feedback::toast(ToastKind::Warn, tr.now().text("skin.imageFailed"));
+            });
+        }
     });
 }
 
@@ -391,6 +470,28 @@ mod tests {
         assert_eq!(parse_cached_meta("garbage").tone, None);
     }
 
+    /// NEW-hmui-b1-11：首屏预写认 meta 里的 `classScheme: frame`（TS `primeSkinFromCache`），其余值不挂。
+    #[test]
+    fn cached_meta_reads_frame_class_scheme() {
+        let meta = parse_cached_meta(r#"{"base":"dark","classScheme":"frame"}"#);
+        assert!(meta.class_frame);
+        assert_eq!(meta.tone, Some(Tone::Dark));
+        assert!(!parse_cached_meta(r#"{"classScheme":"wow"}"#).class_frame);
+        assert!(!parse_cached_meta("{}").class_frame);
+        assert!(!parse_cached_meta("garbage").class_frame);
+    }
+
+    /// TS `unwrapUrl`：首尾各去一个可选引号；不是 `url(…)` 时空串（底图探测据此跳过）。
+    #[test]
+    fn unwrap_url_matches_ts_regex() {
+        assert_eq!(unwrap_url(r#"url("asset://bg.png")"#), "asset://bg.png");
+        assert_eq!(unwrap_url("url('a b.jpg')"), "a b.jpg");
+        assert_eq!(unwrap_url(" url(plain.png) "), "plain.png");
+        assert_eq!(unwrap_url(r#"url("")"#), "");
+        assert_eq!(unwrap_url("none"), "");
+        assert_eq!(unwrap_url("linear-gradient(red, blue)"), "");
+    }
+
     fn input(base: SkinBase) -> SkinInput {
         SkinInput::from_settings(&AppSettings {
             skin_base: base,
@@ -408,6 +509,7 @@ mod tests {
             Vec::new(),
             CachedMeta {
                 tone: Some(Tone::Light),
+                ..CachedMeta::default()
             },
         );
         assert!(doc.light, "缓存记的是真实底色");

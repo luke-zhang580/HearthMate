@@ -668,7 +668,7 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
 
     // 读 state 之前先铺上次生效的 token，避免换肤后重启闪一帧旧色（§11-15）
     skin::prime_from_cache();
-    skin::install(state);
+    skin::install(state, tr);
     delegates::install();
     // 致命兜底的文案随字典（panic 路径不读信号，只读这份抄本）
     Effect::new(move |_| crate::fatal::remember_dict(tr.tracked()));
