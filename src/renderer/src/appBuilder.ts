@@ -44,6 +44,8 @@ type BuilderCard = {
   count: number;
   cardClass?: string;
   rarity?: string;
+  /** 多职业牌的全部职业（宿主下发，职业冲突按它判：NEW-w2-deck-matches-01） */
+  classes?: string[];
 };
 const builderCards: BuilderCard[] = [];
 let builderDraftRev = 0;
@@ -434,6 +436,7 @@ async function runBuilderSearch(): Promise<void> {
           count: 1,
           cardClass: c.cardClass,
           rarity: c.rarity,
+          ...(c.classes?.length ? { classes: c.classes } : {}),
         });
       invalidateBuilderCode();
       setBuilderMsg('');
@@ -495,6 +498,7 @@ async function loadBuilderCode(): Promise<void> {
       count: c.count,
       ...(c.cardClass ? { cardClass: c.cardClass } : {}),
       ...(c.rarity ? { rarity: c.rarity } : {}),
+      ...(c.classes?.length ? { classes: c.classes } : {}),
     });
   }
   // 按费用再按名字排，和主进程给的顺序无关——草稿栏要稳定可读。卡名口径与 Rust 卡组 VM 行相同

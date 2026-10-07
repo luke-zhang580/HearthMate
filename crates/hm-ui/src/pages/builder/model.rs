@@ -626,6 +626,7 @@ mod tests {
             cost,
             rarity: None,
             card_class: None,
+            classes: None,
         }
     }
 
@@ -679,6 +680,7 @@ mod tests {
             count: 1,
             card_class: klass.map(str::to_owned),
             rarity: rarity.map(str::to_owned),
+            classes: None,
         }
     }
 

@@ -315,6 +315,8 @@ pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Searc
                 rarity: c.rarity.clone(),
                 card_class: c.card_class.clone(),
                 card_type: c.card_type.clone(),
+                // NEW-w2-deck-matches-01：多职业牌带上全部职业，组卡器判职业冲突与搜卡命中同口径
+                classes: c.classes.clone().filter(|v| !v.is_empty()),
             })
             .collect::<Vec<_>>();
         (rows, truncated)
@@ -516,6 +518,55 @@ mod tests {
         assert!(ids.contains(&"CS2_029"));
         assert!(ids.contains(&"CS2_213"));
         assert!(!ids.contains(&"HERO_08"));
+    }
+
+    /// NEW-w2-deck-matches-01：双职业牌按卡库 `classes` 搜得到，回包也带上全部职业；组卡器规则
+    /// （`deck_rules::draft_problems`）据此不报职业冲突。单职业牌不带 `classes`，线上字节不变
+    /// （见 `hero_dbf_and_search_replies_keep_the_wire_bytes`）。
+    #[test]
+    fn search_rows_carry_multi_class_for_the_builder_rules() {
+        use hm_core::deck_rules::{draft_problems, DraftCard, DraftProblem};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "TST_DUAL", "dbfId": 900, "name": "错配化石", "cost": 2, "type": "SPELL",
+                  "rarity": "COMMON", "cardClass": "HUNTER", "classes": ["DEATHKNIGHT", "HUNTER"],
+                  "set": "CORE", "collectible": true },
+                { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "type": "SPELL",
+                  "rarity": "FREE", "cardClass": "MAGE", "set": "CORE", "collectible": true }
+            ]),
+        );
+        let q = validate::parse_card_search(Some(&json!({ "cardClass": "DEATHKNIGHT" })));
+        let reply = super::search_payload(&s, &q);
+        let dual = reply
+            .cards
+            .iter()
+            .find(|r| r.card_id == "TST_DUAL")
+            .expect("双职业牌按 classes 命中死亡骑士");
+        assert_eq!(
+            dual.classes,
+            Some(vec!["DEATHKNIGHT".to_string(), "HUNTER".to_string()])
+        );
+        assert!(
+            reply.cards.iter().all(|r| r.card_id != "CS2_029"),
+            "法师牌不进死亡骑士的结果"
+        );
+        let draft = vec![DraftCard {
+            count: 2,
+            ..DraftCard::from_search_row(dual).expect("有 dbfId")
+        }];
+        assert!(
+            !draft_problems(&draft, "DEATHKNIGHT").contains(&DraftProblem::ClassConflict),
+            "搜得到的双职业牌不报职业冲突"
+        );
+        assert!(draft_problems(&draft, "MAGE").contains(&DraftProblem::ClassConflict));
+        let fireball = search_payload(&s, &validate::parse_card_search(Some(&json!("火球"))));
+        assert!(
+            fireball["cards"][0].get("classes").is_none(),
+            "单职业牌不带 classes：{fireball}"
+        );
     }
 
     #[test]

@@ -170,6 +170,9 @@ ipc_contract! {
         pub card_class: Option<String>,
         #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
         pub card_type: Option<String>,
+        /// 多职业牌的全部职业（卡库 `classes`，NEW-w2-deck-matches-01）；单职业 / 中立牌缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub classes: Option<Vec<String>>,
     }
 }
 
@@ -278,6 +281,32 @@ mod tests {
                 ..SearchCardRow::default()
             }),
             r#"{"cardId":"CS2_029","name":"火球术","cost":4,"dbfId":315,"type":"SPELL"}"#
+        );
+        // NEW-w2-deck-matches-01：多职业追加在末尾；缺省时不占位（上一条与旧字节相同）
+        let dual = SearchCardRow {
+            card_id: "TST_DUAL".into(),
+            name: "错配化石".into(),
+            cost: 2,
+            card_class: Some("HUNTER".into()),
+            classes: Some(vec!["DEATHKNIGHT".into(), "HUNTER".into()]),
+            ..SearchCardRow::default()
+        };
+        assert_eq!(
+            s(&dual),
+            r#"{"cardId":"TST_DUAL","name":"错配化石","cost":2,"cardClass":"HUNTER","classes":["DEATHKNIGHT","HUNTER"]}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<SearchCardRow>(&s(&dual)).expect("读回"),
+            dual
+        );
+        assert_eq!(
+            s(&DecodedDeckCard {
+                dbf_id: 9,
+                count: 2,
+                classes: Some(vec!["MAGE".into(), "HUNTER".into()]),
+                ..DecodedDeckCard::default()
+            }),
+            r#"{"dbfId":9,"count":2,"cardId":"","name":"","cost":0,"classes":["MAGE","HUNTER"]}"#
         );
     }
 
@@ -1185,6 +1214,9 @@ ipc_contract! {
         pub rarity: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub card_class: Option<String>,
+        /// 多职业牌的全部职业（卡库 `classes`，NEW-w2-deck-matches-01）；单职业 / 中立牌与卡库查不到时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub classes: Option<Vec<String>>,
     }
 }
 
@@ -1543,6 +1575,7 @@ mod w0_typed_a_tests {
                     cost: 4,
                     rarity: Some("FREE".into()),
                     card_class: Some("MAGE".into()),
+                    classes: None,
                 },
                 DecodedDeckCard {
                     dbf_id: 9,

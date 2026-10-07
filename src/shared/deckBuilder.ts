@@ -15,17 +15,32 @@ interface BuilderCardLike {
   dbfId: number;
   count: number;
   cardClass?: string;
+  /** 多职业牌的全部职业（卡库 `classes`，宿主 search-cards / decode-deck 下发；NEW-w2-deck-matches-01） */
+  classes?: readonly string[];
 }
 
 type BuilderDraftProblem =
   'empty' | 'noClass' | 'tooMany' | 'tooManyKinds' | 'badCount' | 'classConflict' | 'incomplete';
 
+/**
+ * 职业冲突（与 Rust `hm_contract::deck_rules::class_conflict` 同口径，contractVectors 对拍）：牌的职业集合 =
+ * 非空的 `classes`（多职业牌），否则 `cardClass`；任一职业等于所选职业或中立即不冲突，集合为空也不冲突。
+ * 此前只看单值 `cardClass`，而宿主搜卡按 `classes` 命中——选死亡骑士能搜到的双职业牌（HUNTER /
+ * [DEATHKNIGHT, HUNTER]）一加进草稿就报冲突（NEW-w2-deck-matches-01）。
+ */
 function builderCardClassConflict(cards: readonly BuilderCardLike[], klass: string): boolean {
   const want = klass.trim().toUpperCase();
   if (!want) return false;
   return cards.some((c) => {
-    const have = (c.cardClass ?? '').toUpperCase();
-    return !!have && have !== want && have !== 'NEUTRAL';
+    const multi = (c.classes ?? []).filter((k) => !!k);
+    const have = multi.length ? multi : c.cardClass ? [c.cardClass] : [];
+    return (
+      have.length > 0 &&
+      !have.some((k) => {
+        const up = k.toUpperCase();
+        return up === want || up === 'NEUTRAL';
+      })
+    );
   });
 }
 
