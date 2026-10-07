@@ -4882,6 +4882,9 @@ contract! {
         /// 皮肤（WASM 批 3，M-08）：主窗 / 悬浮层各自的令牌表与宿主属性，宿主按皮肤设置算好；低频分片（不进热帧）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub skin: Option<crate::skin::SkinFrameVM>,
+        /// 竞技场选秀悬浮层（WASM 批 5 O-06）：舞台 / 独立竞技场窗要画的文案与色调；只在选秀界面进行中且不在对局时给，悬浮层类窗口专属（主窗帧不带）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub arena_draft: Option<crate::arena_draft::ArenaDraftVM>,
     }
 }
 

@@ -116,6 +116,12 @@ pub mod skin {
     pub use hm_contract::skin::*;
 }
 
+/// 竞技场选秀悬浮层的契约（WASM 批 5 O-06，`AppState.arenaDraft`）：定义在 [`hm_contract::arena_draft`]，这里全量
+/// 重导出；算法在 `hm-data`（`arena::draft_view`），`hm-app` 帧装配挂到悬浮层类窗口的帧上。
+pub mod arena_draft {
+    pub use hm_contract::arena_draft::*;
+}
+
 /// 跨 crate 共用的小纯函数（SHA-256、公历换算）。
 pub mod util;
 

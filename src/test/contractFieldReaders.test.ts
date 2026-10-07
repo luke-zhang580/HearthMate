@@ -98,6 +98,8 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'MatchBgBucketStatsVM.top1Rate': 'WASM 页面读（TS 不读）',
   // ── WASM 批 4（w4-host-badges，O-03）：hm-ui 悬浮层按宿主的计数徽章表建徽章；TS 悬浮层照旧读 CountersVM 自己判 ──
   'AppState.counterBadges': 'WASM 页面读（TS 不读）',
+  // ── WASM 批 5（w5-host-arena，O-06）：hm-ui 悬浮层按宿主的选秀展示投影（AppState.arenaDraft）建舞台 / 独立竞技场窗列表；TS 悬浮层照旧读 hs.arenaOffer 自己拼 ──
+  'ArenaDraftListVM.statsMiss': 'WASM 页面读（TS 不读）',
   // ── WASM 批 3（w3-host-schema，M-08）：hm-ui 设置页读宿主元数据 get-settings-ui-schema；TS 渲染层照旧读 settingsMeta.SETTING_ROWS ──
   'SettingControl.thumbId': 'WASM 页面读（TS 不读）',
   'SettingControl.levels': 'WASM 页面读（TS 不读）',

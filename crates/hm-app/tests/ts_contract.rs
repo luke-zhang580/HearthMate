@@ -43,6 +43,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+// WASM 批 5 O-06：竞技场选秀悬浮层的契约在 `hm_contract::arena_draft`（hm-core 经 `arena_draft` 重导出）
+use hm_core::arena_draft::{
+    ArenaDraftListKind, ArenaDraftListVM, ArenaDraftRedraftRowVM, ArenaDraftRedraftVM,
+    ArenaDraftRowVM, ArenaDraftStageKind, ArenaDraftStageVM, ArenaDraftStatVM, ArenaDraftVM,
+    ArenaDraftWidgetVM, ArenaStatTone,
+};
 use hm_core::counters::badges::{CounterBadgeTone, CounterBadgeVM};
 use hm_core::ipc::*;
 // WASM 批 4 O-00：悬浮层阶段机的契约在 `hm_contract::overlay`（hm-core 经 `overlay_vm` 重导出）
@@ -497,6 +503,24 @@ fn modules() -> Vec<Module> {
                 OverlayPanelsVM,
                 OverlaySoloVM,
                 OverlayVM,
+            ],
+        },
+        // w5-host-arena（WASM 批 5，O-06）：竞技场选秀悬浮层 AppState.arenaDraft
+        Module {
+            file: "arenaDraft.ts",
+            title: "竞技场选秀悬浮层 AppState.arenaDraft（WASM 批 5 O-06）：全屏舞台的评分格 / 原因胶囊 / 重抽建议行与独立竞技场窗的列表行文案",
+            types: exported![
+                ArenaDraftStageKind,
+                ArenaDraftListKind,
+                ArenaStatTone,
+                ArenaDraftStatVM,
+                ArenaDraftWidgetVM,
+                ArenaDraftStageVM,
+                ArenaDraftRowVM,
+                ArenaDraftRedraftRowVM,
+                ArenaDraftRedraftVM,
+                ArenaDraftListVM,
+                ArenaDraftVM,
             ],
         },
         // w3-host-schema（WASM 批 3，M-08）：get-settings-ui-schema 的回包（设置页宿主元数据）

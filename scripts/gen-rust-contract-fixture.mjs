@@ -970,6 +970,47 @@ const state = {
     overlay: SKIN_VM_OVERLAY,
     autoLight: { main: SKIN_VM_MAIN, overlay: SKIN_VM_OVERLAY },
   },
+  // WASM 批 5（w5-host-arena，O-06）：竞技场选秀悬浮层（AppState.arenaDraft）；舞台与列表两份、全部 UiText 给满字段，
+  // 可选字段都给值（宿主实际按 kind 只填其中几项，这里只为覆盖路径）
+  arenaDraft: {
+    stage: {
+      kind: 'offer',
+      cards: [
+        {
+          cardId: 'CS2_029',
+          recommended: true,
+          lowData: true,
+          tip: UI_TEXT_FULL,
+          sample: UI_TEXT_FULL,
+          stats: [{ label: UI_TEXT_FULL, value: '1.20', tone: 'impact-pos' }],
+          package: '52.3 / 47.0 · 2/3',
+        },
+      ],
+      withHead: true,
+      note: UI_TEXT_FULL,
+      redraft: UI_TEXT_FULL,
+      miss: UI_TEXT_FULL,
+    },
+    list: {
+      kind: 'offer',
+      sub: UI_TEXT_FULL,
+      waiting: UI_TEXT_FULL,
+      statsMiss: UI_TEXT_FULL,
+      rows: [
+        {
+          cardId: 'CS2_029',
+          right: UI_TEXT_FULL,
+          pct: UI_TEXT_FULL,
+          tip: UI_TEXT_FULL,
+          package: UI_TEXT_FULL,
+        },
+      ],
+      redraft: {
+        sub: UI_TEXT_FULL,
+        rows: [{ cardId: 'CS2_033', right: UI_TEXT_FULL, pct: UI_TEXT_FULL, tip: UI_TEXT_FULL }],
+      },
+    },
+  },
 };
 
 writeFileSync(outFile, JSON.stringify(state, null, 2) + '\n', 'utf8');
