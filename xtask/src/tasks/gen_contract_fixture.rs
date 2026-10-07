@@ -919,7 +919,8 @@ const STATE_TEMPLATE: &str = r##"{
         "seen": true,
         "prob": 0.62,
         "core": true,
-        "unplayable": false
+        "unplayable": false,
+        "probPct": "62.0%"
       }
     ],
     "history": {

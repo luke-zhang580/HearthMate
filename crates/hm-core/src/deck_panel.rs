@@ -14,7 +14,7 @@
 //! | `overlayConstructed/deck.ts` `deckRowPct`（`oddsOn = overlayDrawOdds && !modelTainted`）、`buildDeckBody` 主列表循环 | `decorate_deck`（`CardVM.drawOdds` / `.meta` / `.linked` / `.depleted`、`DeckVM.oddsColumn`） |
 //! | `shared/overlay/panel.ts` `deckTrackerVisibleCards`（`overlayShowDrawn`） | `CardVM.hidden` |
 //! | `overlayConstructed/deck.ts` `buildDeckSideboards` 的 `depleted: remaining === 0` | `decorate_deck` 备牌段 |
-//! | `overlayConstructed/opp.ts` 导入卡组行的 `drawOddsFor(remaining, deckCount)` / `depleted`（`deckModelReliable`） | `decorate_opp` |
+//! | `overlayConstructed/opp.ts` 导入卡组行的 `drawOddsFor(remaining, deckCount)` / `depleted`（`deckModelReliable`）、推测行的 `formatDrawPct(g.prob)`（`inferred && !seen`） | `decorate_opp`（`CardVM.drawOdds` / `.depleted`、`OppGuessCardVM.probPct`） |
 //! | `shared/overlay/panel.ts` `remainingDeckLinkKeys` | `remaining_deck_link_keys`（`DeckVM.linkKeys`） |
 //! | `shared/overlay/panel.ts` `oppCreatedLinkKeys(Set)` / `cardLinkedToOpp(Set)` | `opp_created_link_keys` / `linked_to` |
 //! | `overlayMath.ts` `metaOf` / `metaSourceOf`（`cardIdLookupKeys` 多键回查）、`overlayMetaNum` | `lookup_entry` / `card_meta` / `meta_num` |
@@ -198,7 +198,8 @@ fn decorate_deck(
 }
 
 /// 对手导入卡组行：概率只在模型可信时给（`deckModelReliable` 的定义就是「Σremaining 恰好等于对手牌库张数」——那正是
-/// 超几何要的分母）；抽光的行在模型可信时灰显。牌库已知牌的标签与我方同一份。
+/// 超几何要的分母，分母取 `opp.deckCount`）；抽光的行在模型可信时灰显。推测行（未导入卡组时的原型推测）的百分比用
+/// 同一份格式；牌库已知牌的标签与我方同一份。
 fn decorate_opp(opp: &mut OppVM, settings: DeckPanelSettings) {
     let reliable = opp.deck_model_reliable;
     let odds_on = settings.draw_odds && reliable;
@@ -207,6 +208,15 @@ fn decorate_opp(opp: &mut OppVM, settings: DeckPanelSettings) {
         c.depleted = (reliable && c.remaining == 0).then_some(true);
         c.draw_odds = if odds_on {
             draw_odds_vm(c.remaining, left)
+        } else {
+            None
+        };
+    }
+    // TS `opp.ts` 推测段：宿主给了逐张概率 = 这一段是推测（`inferred`），未见的牌写百分比、已见的不写
+    let inferred = !opp.deck_imported && opp.guess.iter().flatten().any(|g| g.prob.is_some());
+    for g in opp.guess.iter_mut().flatten() {
+        g.prob_pct = if inferred && !g.seen {
+            g.prob.map(format_draw_pct)
         } else {
             None
         };
@@ -1816,6 +1826,41 @@ mod tests {
             .deck
             .iter()
             .all(|c| c.draw_odds.is_none() && c.depleted.is_none()));
+    }
+
+    /// overlayConstructed/opp.ts 推测段：宿主给了逐张概率即「推测」，未见的牌写 `formatDrawPct(prob)`，已见的不写；
+    /// 导入了卡组时推测段不出百分比；一张都没给概率（旧宿主只给核心牌）时也不写。
+    #[test]
+    fn opp_guess_rows_format_inferred_probabilities() {
+        use crate::types::OppGuessCardVM;
+        let guess = |id: &str, seen: bool, prob: Option<f64>| OppGuessCardVM {
+            card_id: id.to_string(),
+            seen,
+            prob,
+            ..OppGuessCardVM::default()
+        };
+        let mut state = state_with(deck_of(vec![card("A", 1)]));
+        state.opp.guess = Some(vec![
+            guess("G1", false, Some(2.0 / 3.0)),
+            guess("G2", true, None),
+            guess("G3", false, None),
+        ]);
+        let s = attached(state.clone(), odds_on());
+        let pcts: Vec<Option<String>> = s
+            .opp
+            .guess
+            .iter()
+            .flatten()
+            .map(|g| g.prob_pct.clone())
+            .collect();
+        assert_eq!(pcts, vec![Some("66.7%".to_string()), None, None]);
+        state.opp.deck_imported = true;
+        let s = attached(state, odds_on());
+        assert!(s.opp.guess.iter().flatten().all(|g| g.prob_pct.is_none()));
+        let mut core_only = state_with(deck_of(vec![card("A", 1)]));
+        core_only.opp.guess = Some(vec![guess("C1", false, None)]);
+        let s = attached(core_only, odds_on());
+        assert!(s.opp.guess.iter().flatten().all(|g| g.prob_pct.is_none()));
     }
 
     /// 纯函数：同一帧再叠一次结果不变（帧装配的热帧去重靠它）。

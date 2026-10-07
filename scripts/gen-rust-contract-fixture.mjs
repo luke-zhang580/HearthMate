@@ -503,6 +503,7 @@ const state = {
         prob: 0.62,
         core: true,
         unplayable: false,
+        probPct: '62.0%',
       },
     ],
     history: { wins: 2, losses: 1 },
