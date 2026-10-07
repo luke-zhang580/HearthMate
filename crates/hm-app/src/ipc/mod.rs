@@ -1,4 +1,4 @@
-//! IPC 命令面：64 条通道的角色 ACL、入参校验与返回形状。
+//! IPC 命令面：65 条通道的角色 ACL、入参校验与返回形状。
 //!
 //! # 通道名 ↔ 命令名的映射
 //!
@@ -54,7 +54,7 @@
 //!
 //! # 角色 ACL（两道，纵深）
 //!
-//! 1. **Tauri capability**：`build.rs` 用 `tauri_build::AppManifest::commands` 为 64 条命令
+//! 1. **Tauri capability**：`build.rs` 用 `tauri_build::AppManifest::commands` 为 65 条命令
 //!    各生成一对 `allow-<command>` / `deny-<command>` 权限，三份
 //!    `capabilities/{main,overlay,panel}.json` 按窗口 label 只列本角色该有的那些。
 //!    不在列表里的命令在**进入命令体之前**就被拒。
@@ -552,6 +552,14 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         args: &["onFrame"],
         validators: &[],
     },
+    // WASM 批 2（w2-host-status，M-02）：普通 / 专家模式的宿主原子写（首启第 5 步与设置页模式开关）。
+    // 只有主窗有这两处入口；入参按契约 `SetUiModeRequest` 严格反序列化，形状不对回 invalid
+    ChannelPolicy {
+        channel: "set-ui-mode",
+        roles: MAIN_ONLY,
+        args: &["payload"],
+        validators: &["parse_set_ui_mode"],
+    },
 ];
 
 // `IPC_COMMANDS`：与 `build.rs` 共用同一份清单文件（AR-13）。
@@ -647,7 +655,7 @@ pub fn deny_reply(label: &str, channel: &str) -> Option<hm_core::ipc::IpcResult>
     Some(hm_core::ipc::IpcResult::failure("forbidden"))
 }
 
-/// 把 64 条命令交给 `tauri::Builder::invoke_handler`。
+/// 把 65 条命令交给 `tauri::Builder::invoke_handler`。
 ///
 /// 单独成函数是为了让 `generate_handler!` 的巨型展开只出现一次，
 /// 也让「注册面」与「登记面」能在测试里对齐（[`IPC_COMMANDS`]）。
@@ -717,6 +725,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         replay::get_meta_decks,
         deck::deck_lib_next,
         stream::subscribe_state_stream,
+        core::set_ui_mode,
     ]
 }
 
@@ -754,7 +763,7 @@ mod tests {
         assert!(deny("main", "get-state").is_none());
     }
 
-    /// 64 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，
+    /// 65 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，
     /// 与 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY` 逐条对照。
     #[test]
     fn acl_matrix_matches_ipc_schema_ts() {
@@ -824,8 +833,9 @@ mod tests {
             ("get-meta-decks", true, false, false),
             ("deck-lib-next", false, true, true),
             ("subscribe-state-stream", true, true, true),
+            ("set-ui-mode", true, false, false),
         ];
-        assert_eq!(MATRIX.len(), 64);
+        assert_eq!(MATRIX.len(), 65);
         for (channel, main, overlay, extra) in MATRIX {
             assert_eq!(
                 channel_allows(channel, role_of("main")),
@@ -852,9 +862,9 @@ mod tests {
 
     #[test]
     fn policy_has_the_expected_number_of_unique_channels() {
-        assert_eq!(IPC_CHANNEL_POLICY.len(), 64);
+        assert_eq!(IPC_CHANNEL_POLICY.len(), 65);
         let unique: BTreeSet<_> = IPC_CHANNEL_POLICY.iter().map(|p| p.channel).collect();
-        assert_eq!(unique.len(), 64, "通道名重复");
+        assert_eq!(unique.len(), 65, "通道名重复");
     }
 
     /// 通道名 → 命令名的映射必须是单射（模块头注释的前提）。
@@ -864,7 +874,7 @@ mod tests {
             .iter()
             .map(ChannelPolicyExt::cmd)
             .collect();
-        assert_eq!(commands.len(), 64, "`-`→`_` 之后出现重名命令");
+        assert_eq!(commands.len(), 65, "`-`→`_` 之后出现重名命令");
         for p in IPC_CHANNEL_POLICY {
             assert!(
                 p.channel

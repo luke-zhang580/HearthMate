@@ -63,6 +63,7 @@
     "allow-refresh-archetypes",
     "allow-get-match-replay",
     "allow-get-meta-decks",
-    "allow-subscribe-state-stream"
+    "allow-subscribe-state-stream",
+    "allow-set-ui-mode"
   ]
 }

@@ -1093,6 +1093,12 @@ export const CONTRACT_VECTORS = {
       [
         "onFrame"
       ]
+    ],
+    [
+      "set-ui-mode",
+      [
+        "payload"
+      ]
     ]
   ],
   "contractTypeNames": [

@@ -276,7 +276,7 @@ fn str_whitelist(key: &str) -> Option<&'static [&'static str]> {
 }
 
 /// JSON 文本键的体积上限（TS `SETTING_JSON_MAX_BYTES`）。
-fn setting_json_max_bytes(key: &str) -> usize {
+pub(crate) fn setting_json_max_bytes(key: &str) -> usize {
     match key {
         "skinAdvancedJson" => 64 * 1024,
         // prevSettingsSnapshot
