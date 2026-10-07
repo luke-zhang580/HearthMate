@@ -2,7 +2,7 @@
 //!
 //! 只做「宿主判定之后的排版」——每行说什么、什么色档、给什么动作全由宿主 `StatusPageVM` 定，这里不重判。
 
-use hm_contract::types::{StatusHealthKind, StatusTone, UiText};
+use hm_contract::types::{StatusActionVM, StatusHealthKind, StatusTone, UiText};
 
 use crate::pages::js_round;
 
@@ -92,24 +92,79 @@ pub(crate) fn fix_class(first: bool, in_menu: bool) -> &'static str {
     }
 }
 
-/// 预览按钮的类：预览开着是次要样式（TS `classList.toggle('secondary', on)`）；有修复动作时预览退回次要样式，
-/// 免得同一行两颗 primary（`layoutHeroActions`）。
-pub(crate) fn preview_class(on: bool, has_fixes: bool, in_menu: bool) -> &'static str {
-    match (on || has_fixes, in_menu) {
-        (true, false) => "btn secondary",
-        (true, true) => "btn secondary item",
-        (false, false) => "btn primary",
-        (false, true) => "btn primary item",
-    }
+/// 预览按钮是不是次要样式（否则 primary）：预览开着是次要样式（TS `classList.toggle('secondary', on)`）；有修复动作
+/// 时预览退回次要样式，免得同一行两颗 primary（`layoutHeroActions`）。按钮节点常驻，主次随开关就地切类。
+pub(crate) fn preview_secondary(on: bool, has_fixes: bool) -> bool {
+    on || has_fixes
 }
 
-/// 其余常驻按钮的类。
+/// 常驻按钮的基础类（预览另按 [`preview_secondary`] 切 `primary` / `secondary`）。
 pub(crate) fn static_class(in_menu: bool) -> &'static str {
     if in_menu {
         "btn item"
     } else {
         "btn"
     }
+}
+
+/// 结论条常驻按钮（预览之外的三颗）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeroStatic {
+    Refresh,
+    Logs,
+    Diag,
+}
+
+/// 结论条一颗按钮占的位置。
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum HeroSlot {
+    /// 修复动作（首颗是主按钮）
+    Fix {
+        first: bool,
+        action: StatusActionVM,
+    },
+    /// 预览（同一排有修复动作时退回次要样式；开关态在按钮内就地更新）
+    Preview {
+        has_fixes: bool,
+    },
+    Static(HeroStatic),
+}
+
+/// 结论条一颗按钮：位置 + 是否进了「更多」。
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct HeroItem {
+    pub(crate) slot: HeroSlot,
+    pub(crate) in_menu: bool,
+}
+
+/// 结论条按钮排版（TS `layoutHeroActions`）：修复动作在前（首颗 primary）、常驻四颗（预览 / 刷新卡牌数据 / 打开日志
+/// 目录 / 导出诊断包）在后；`inline` 取平铺的那几颗，否则取进「更多」的那几颗。
+pub(crate) fn hero_items(fixes: &[StatusActionVM], inline: bool) -> Vec<HeroItem> {
+    let total = fixes.len() + HERO_STATICS;
+    let cut = hero_inline_count(total);
+    let statics = [
+        HeroSlot::Preview {
+            has_fixes: !fixes.is_empty(),
+        },
+        HeroSlot::Static(HeroStatic::Refresh),
+        HeroSlot::Static(HeroStatic::Logs),
+        HeroSlot::Static(HeroStatic::Diag),
+    ];
+    fixes
+        .iter()
+        .enumerate()
+        .map(|(i, action)| HeroSlot::Fix {
+            first: i == 0,
+            action: action.clone(),
+        })
+        .chain(statics)
+        .enumerate()
+        .filter(|&(idx, _)| (idx < cut) == inline)
+        .map(|(idx, slot)| HeroItem {
+            slot,
+            in_menu: idx >= cut,
+        })
+        .collect()
 }
 
 /// `.v` 的悬停全文（TS `setTip(el, text)` + `tipRaw(sel, raw)`）：原文已含在可见文案里就不补；补的话是
@@ -238,19 +293,77 @@ mod tests {
     fn hero_button_classes() {
         assert_eq!(fix_class(true, false), "btn primary");
         assert_eq!(fix_class(false, true), "btn item");
-        assert_eq!(preview_class(false, false, false), "btn primary");
-        assert_eq!(
-            preview_class(true, false, false),
-            "btn secondary",
-            "预览开着"
+        assert!(
+            !preview_secondary(false, false),
+            "没有修复动作：预览是主按钮"
         );
-        assert_eq!(
-            preview_class(false, true, false),
-            "btn secondary",
-            "有修复动作"
-        );
-        assert_eq!(preview_class(false, true, true), "btn secondary item");
+        assert!(preview_secondary(true, false), "预览开着");
+        assert!(preview_secondary(false, true), "有修复动作");
         assert_eq!(static_class(true), "btn item");
+        assert_eq!(static_class(false), "btn");
+    }
+
+    fn fix(label_key: &str) -> StatusActionVM {
+        StatusActionVM {
+            label_key: label_key.to_owned(),
+            ..StatusActionVM::default()
+        }
+    }
+
+    fn ids(items: &[HeroItem]) -> Vec<String> {
+        items
+            .iter()
+            .map(|it| match &it.slot {
+                HeroSlot::Fix { action, first } => {
+                    format!("{}{}", action.label_key, if *first { "*" } else { "" })
+                }
+                HeroSlot::Preview { .. } => "btn-preview".to_owned(),
+                HeroSlot::Static(HeroStatic::Refresh) => "btn-refresh-cards".to_owned(),
+                HeroSlot::Static(HeroStatic::Logs) => "btn-open-logs".to_owned(),
+                HeroSlot::Static(HeroStatic::Diag) => "btn-export-diagnostics".to_owned(),
+            })
+            .collect()
+    }
+
+    /// statusR5Dom「拍板 D2-30 #7 + NEW-ui-flow-03」：ok / warn 态常驻四颗平铺、菜单为空；err 态行上两个修复动作
+    /// （重试 / 复制配置）+ 常驻四颗 → 平铺「重试*」「复制配置」「预览」，「更多」里刷新 / 日志 / 诊断；
+    /// 「手动指定」一颗 + 常驻四颗 → 平铺三颗、其余两颗进菜单。
+    #[test]
+    fn hero_items_lay_out_like_ts() {
+        let statics = [
+            "btn-preview",
+            "btn-refresh-cards",
+            "btn-open-logs",
+            "btn-export-diagnostics",
+        ];
+        assert_eq!(ids(&hero_items(&[], true)), statics);
+        assert!(hero_items(&[], false).is_empty());
+        let err = [fix("act.retry"), fix("act.copyConfig")];
+        assert_eq!(
+            ids(&hero_items(&err, true)),
+            ["act.retry*", "act.copyConfig", "btn-preview"]
+        );
+        assert_eq!(
+            hero_items(&err, true)[2].slot,
+            HeroSlot::Preview { has_fixes: true },
+            "有修复动作时预览退回次要样式"
+        );
+        let menu = hero_items(&err, false);
+        assert_eq!(
+            ids(&menu),
+            [
+                "btn-refresh-cards",
+                "btn-open-logs",
+                "btn-export-diagnostics"
+            ]
+        );
+        assert!(menu.iter().all(|it| it.in_menu));
+        let manual = [fix("act.manualPath")];
+        assert_eq!(
+            ids(&hero_items(&manual, true)),
+            ["act.manualPath*", "btn-preview", "btn-refresh-cards"]
+        );
+        assert_eq!(hero_items(&manual, false).len(), 2);
     }
 
     /// TS `tipRaw`：原文已在可见文案里不补；否则「可见\n原文」
