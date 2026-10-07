@@ -1,10 +1,17 @@
 /**
  * 皮肤注入器（FINAL-SPEC v1.1 §7.5 「主窗」/「悬浮层」两个注入点）。
  *
- * 纯逻辑在 `shared/skin.ts`（主窗 / 悬浮层 / 测试共用）；本文件只做三件事：
+ * 写进文档的永远是一份 `SkinVM`（令牌表 + 宿主属性），只是来源有两个：
+ *   · **宿主 VM**（WASM 批 3「皮肤单源」，悬浮层 / 独立面板窗）：宿主按皮肤设置算好 `AppState.skin`
+ *     （`SkinFrameVM`，低频分片），这里只按本窗口宿主与系统深浅色挑一套（{@link applySkinVMIfChanged}）；
+ *   · **设置派生**（主窗；批 3 末主窗整窗切 WASM 后随 `shared/skin.ts` 一起删）：按设置用
+ *     `shared/skin.ts` 算出同形的一套（{@link applySkinFromSettings}）。两份引擎逐键一致由 Rust 生成的
+ *     跨语言向量 `skinFrameVm` 锁着（contractVectors.test.ts P3-3，含令牌键序）。
+ * 两条路径共用同一个写入器 {@link injectSkinVM}，它只做三件事：
  *   ① 把 token 表逐键写到 `documentElement.style`；
- *   ② 维护随皮肤联动的宿主属性（`data-base` / `data-class-scheme` / `color-scheme` / `--panel-alpha`）；
- *   ③ 首屏前从 localStorage 预写上次生效的 token，避免换肤后重启闪一帧旧色（§11-15）。
+ *   ② 维护随皮肤联动的宿主属性（`data-base` / `data-tile-tone` / `data-class-scheme` /
+ *      `data-semantic-scheme` / `--panel-alpha`）；
+ *   ③ 落 localStorage 缓存，供首屏前预写上次生效的 token，避免换肤后重启闪一帧旧色（§11-15）。
  *
  * 回退开关：`skin.enabled=false`（localStorage `hm.skin.enabled`）时完全不注入，
  * 界面退回 tokens.css 的静态默认值（§9.5）。
@@ -21,6 +28,7 @@ import {
   type SkinJson,
   type SkinSettings,
 } from '../../shared/skin.js';
+import type { SkinFrameVM, SkinVM } from '../../shared/contract/index.js';
 import { hostBgImageCss } from './shared/bridge.js';
 
 /**
@@ -40,7 +48,8 @@ let schemeListenerBound = false;
 
 /**
  * 系统深浅色切换时回调。`skinBase === 'auto'` 的窗口靠它跟随——
- * 媒体查询本身只能改 CSS，而本仓库的颜色全走 JS 注入的 token，必须重算一遍。
+ * 媒体查询本身只能改 CSS，而本仓库的颜色全走 JS 注入的 token，必须重算一遍
+ * （主窗按设置重算；悬浮层改挑宿主 VM 的另一套，见 applySkinVMIfChanged）。
  */
 export function onSystemSchemeChange(cb: () => void): void {
   if (schemeListenerBound) return;
@@ -138,11 +147,9 @@ function resolveSkin(s: SkinApplyInput): SkinApplyResult {
   const advanced = validateSkin(s.skinAdvancedJson || '{}', simple);
   const skin = advanced.ok ? advanced.skin : simple;
   const warnings = [...advanced.warnings];
-  const vars = skinToCssVars(skin, currentHost(), { warnings });
   // 宿主注入点之二（其一是 shared/cardArt 的协议前缀）：底图 URL 在 Tauri 下要走
-  // convertFileSrc，无宿主（单测）时原样返回。见 shared/bridge.hostBgImageCss。
-  const image = vars['--hm-panel-image'];
-  if (image) vars['--hm-panel-image'] = hostBgImageCss(image);
+  // convertFileSrc，无宿主（单测）时原样返回。宿主 VM 路径过同一个 withHostImage。
+  const vars = withHostImage(skinToCssVars(skin, currentHost(), { warnings }));
   return { skin, vars, warnings, errors: advanced.errors };
 }
 
@@ -154,8 +161,9 @@ function currentHost(): SkinHost {
 
 /**
  * 皮肤指纹的设置键：只有它们变了才需要重算 token 表并写 documentElement。
- * 与 shared/skin.SkinSettings 同表（12 键）+ overlayOpacity（`.skin-preview` 与 alpha 钳制要用）。
- * 主窗与悬浮层共用这一份（UI-05：悬浮层此前每帧整套重算）。
+ * 与 shared/skin.SkinSettings 同表（12 键）+ overlayOpacity（`.skin-preview` 与 alpha 钳制要用），
+ * 也与宿主 `hm-app::skin_vm::SKIN_FP_KEYS`（皮肤分片的重发条件）同表。
+ * 主窗用它；悬浮层改读宿主 VM 后只在回落路径（宿主没给 `skin` 分片）上用（UI-05：悬浮层此前每帧整套重算）。
  */
 export const SKIN_FP_KEYS = [
   'skinPreset',
@@ -195,7 +203,8 @@ let lastLoopFp = '';
 
 /**
  * 指纹守卫版的注入：设置指纹与上一帧相同就什么都不做，返回 null。
- * 主窗 render 循环与悬浮层每帧的窗壳刷新都走这里。
+ * 主窗 render 循环走这里；悬浮层只在宿主没给 `skin` 分片时（老宿主 / DOM 夹具）回落到这里，
+ * 正常走 applySkinVMIfChanged。
  */
 export function applySkinIfChanged(s: SkinApplyInput): SkinApplyResult | null {
   const fp = skinFingerprint(s);
@@ -213,17 +222,63 @@ export function applySkinIfChanged(s: SkinApplyInput): SkinApplyResult | null {
 export function applySkinFromSettings(s: SkinApplyInput): SkinApplyResult {
   // 先记指纹再算：解析抛错时同一份坏输入不会每帧重试、每帧刷 console
   lastSkinFp = skinFingerprint(s);
+  // 宿主 VM 路径的守卫作废：本次按设置写了文档，之后若又收到 VM，首帧必须重新注入
+  forgetSkinVM();
   const result = resolveSkin(s);
   if (!skinEnabled()) return result;
+  injectSkinVM(settingsSkinVM(result, s, currentHost()));
+  return result;
+}
 
+/**
+ * 设置派生的那套 VM：与宿主 `hm_contract::skin::skin_frame_vm` 的 `host_vm` 同口径，
+ * 也就是 contractVectors.test.ts P3-3 的 `tsSkinVm`（那里逐键对拍 Rust 产出）。
+ * 唯一的差别是令牌表已经过底图协议改写（resolveSkin 里做的，见 withHostImage）。
+ */
+function settingsSkinVM(result: SkinApplyResult, s: SkinApplyInput, host: SkinHost): SkinVM {
+  const tileTone = tileSurfaceTone(result.skin, host);
+  const vm: SkinVM = {
+    cssVars: result.vars,
+    base: resolvedSurfaceTone(result.skin),
+    tileTone,
+    classScheme: result.skin.semantic.classScheme,
+    semanticScheme: result.skin.semantic.semanticScheme,
+  };
+  // 悬浮层 alpha 钳制：CSS 下限永远是字面 .4，浅色 / 高对比 / 主播干净的更高下限在这里生效。
+  // 「浅色 ≥.55」护的是浅面板压游戏画面时的深字，按面板面明暗判（IR2-F-01，与 data-tile-tone 同源）：
+  // 象牙 + 深色基底的面板仍是浅面，此前按名义基底只钳到 .4；石板 + 浅色基底的面板是深面，照深色 .4
+  if (host !== 'main') vm.panelAlpha = clampPanelAlpha(s.overlayOpacity, s.skinPreset, tileTone);
+  return vm;
+}
+
+/**
+ * 令牌表 → 本窗口可直接注入的表：`--hm-panel-image` 走宿主改写（shared/bridge.hostBgImageCss：
+ * `file://` 换资产协议地址、内置纹理 `asset:<名>` 换页面同源绝对地址；`data:` 与已经改写过的地址原样），
+ * 其余原样。不改入参——宿主 VM 是分片缓存里的同一个对象，下一帧还要拿它比身份。
+ *
+ * 为什么宿主 VM 不直接给改写后的地址：资产协议的根 URL 按平台不同（Windows `http://asset.localhost/`、
+ * 其余 `asset://localhost/`），`asset:<名>` 要按本页 `document.baseURI` 解析，两者都只有 webview 知道。
+ */
+function withHostImage(vars: Record<string, string>): Record<string, string> {
+  const image = vars['--hm-panel-image'];
+  if (!image) return vars;
+  const css = hostBgImageCss(image);
+  // 展开再覆盖同名键：键保持原位置，令牌写入序不变
+  return css === image ? vars : { ...vars, '--hm-panel-image': css };
+}
+
+/**
+ * 写入器：把一套「本窗口可直接注入」的 VM 写进 documentElement。宿主 VM 路径与设置派生路径
+ * 共用它——两条路径写什么、按什么顺序写完全相同，差别只在 VM 从哪来。
+ */
+function injectSkinVM(vm: SkinVM): void {
   const root = document.documentElement;
   // 浅 / 深：tokens.css 的 B 段挂在 html[data-base="light"] 上。按**真实底色**的明暗取
   // （IR-E2-06），不是名义 skin.base——高级层 JSON 可能写「浅基底 + 深底色」，那种组合下
   // data-base 若仍按名义定成 light，B 段的薄叠加层（--hm-surface-1/-track/-tie 等，
   // 不进 skinToCssVars 的内联输出）会跟内联写的深色文字 / 强调色对不上，卡片 / 输入框 /
   // 进度条这些只靠薄叠加层撑的面几乎「消失」。
-  const light = resolvedSurfaceTone(result.skin) === 'light';
-  if (light) root.dataset.base = 'light';
+  if (vm.base === 'light') root.dataset.base = 'light';
   else delete root.dataset.base;
   // 卡图行的浅面配方（卡名底片 / 行态底片 / 未知宝石白字）另按**卡图行所在面板面**的明暗挂
   // （IR-H2-02-r2）：悬浮层 / 独立面板窗的面板面是 overlay.surfaceRgb，可以与主窗底色不同档——
@@ -233,42 +288,86 @@ export function applySkinFromSettings(s: SkinApplyInput): SkinApplyResult {
   // data-base=light 而面板仍深，只看 data-base 会让深色标记压深面板（1.5–1.8:1）。
   // 首屏预写（primeSkinFromCache）不预挂它：缓存是各宿主共用的一份，面板面明暗按宿主而异，
   // 首帧 render 注入即更正（悬浮层本来就不调首屏预写）。
-  if (tileSurfaceTone(result.skin, currentHost()) === 'light') root.dataset.tileTone = 'light';
+  if (vm.tileTone === 'light') root.dataset.tileTone = 'light';
   else delete root.dataset.tileTone;
-  root.dataset.classScheme = result.skin.semantic.classScheme;
-  root.dataset.semanticScheme = result.skin.semantic.semanticScheme;
+  root.dataset.classScheme = vm.classScheme;
+  root.dataset.semanticScheme = vm.semanticScheme;
   // color-scheme 不必再用 JS 内联覆盖（IR-E2-08）：`html[data-base='light']` /
   // `html[data-base='light'] body` 的选择器特异性天然高于裸 `html`/`body`
   // （main.css 的 color-scheme: dark 就是这么写的），data-base 一改，CSS 自己就切对了。
 
-  applySkin(result.vars);
+  applySkin(vm.cssVars);
 
-  // 悬浮层 alpha 钳制：CSS 下限永远是字面 .4，浅色 / 高对比 / 主播干净的更高下限在这里生效。
-  // 「浅色 ≥.55」护的是浅面板压游戏画面时的深字，按面板面明暗判（IR2-F-01，与 data-tile-tone 同源）：
-  // 象牙 + 深色基底的面板仍是浅面，此前按名义基底只钳到 .4；石板 + 浅色基底的面板是深面，照深色 .4
-  const host = currentHost();
-  if (host !== 'main') {
-    root.style.setProperty(
-      '--panel-alpha',
-      String(clampPanelAlpha(s.overlayOpacity, s.skinPreset, tileSurfaceTone(result.skin, host))),
-    );
-  }
+  // 悬浮层 / 独立面板窗才有（§7.7 预设钳制后的值）；主窗的 VM 不带
+  if (vm.panelAlpha !== undefined) root.style.setProperty('--panel-alpha', String(vm.panelAlpha));
 
-  const image = result.vars['--hm-panel-image'] ?? 'none';
+  const image = vm.cssVars['--hm-panel-image'] ?? 'none';
   toggleBgImage(image !== 'none');
   if (image !== 'none') probeBgImage(image);
 
-  writeLocal(CACHE_KEY, JSON.stringify(result.vars));
+  writeLocal(CACHE_KEY, JSON.stringify(vm.cssVars));
   writeLocal(
     CACHE_META_KEY,
     // IR-E2-06：缓存的也是真实底色（不是名义 skin.base），首屏预写（primeSkinFromCache）
     // 才会给 data-base 挂对值，与本次刚写的内联 token 同一档
-    JSON.stringify({
-      base: light ? 'light' : 'dark',
-      classScheme: result.skin.semantic.classScheme,
-    }),
+    JSON.stringify({ base: vm.base, classScheme: vm.classScheme }),
   );
-  return result;
+}
+
+/* ───────────── 宿主 VM 路径（WASM 批 3「皮肤单源」：悬浮层 / 独立面板窗） ───────────── */
+
+/**
+ * 守卫快路径：上次处理过的分片对象 + 系统深浅色 + 宿主。分片只在皮肤输入变化时由宿主重发，
+ * 其余帧渲染层合回的是缓存里的同一个对象（tauri/api.ts withI18n），对象没换就不必看内容。
+ */
+let lastVmFrame: SkinFrameVM | null = null;
+let lastVmLight = false;
+let lastVmHost: SkinHost | null = null;
+/**
+ * 守卫慢路径：上次真正注入的那套 VM 的内容。get-state / renderer-ready 整份补发时分片换了对象、
+ * 内容没变；基底不是「跟随系统」时系统换深浅色挑出来的也还是同一套——这两种都不重写。
+ */
+let lastVmKey = '';
+
+function forgetSkinVM(): void {
+  lastVmFrame = null;
+  lastVmHost = null;
+  lastVmKey = '';
+}
+
+/**
+ * 从宿主皮肤分片里挑本窗口那一套：基底「跟随系统」（宿主才给 `autoLight`）且系统偏好浅色时取浅色两套，
+ * 否则取默认两套（auto 时即系统深色那两套）；主窗取 `main`，悬浮层与独立面板窗取 `overlay`
+ * （shared/skin 里 `solo` 与 `overlay` 只在 `host === 'main'` 的判定上有别，两者同表）。
+ */
+function pickSkinVM(frame: SkinFrameVM, prefersLight: boolean, host: SkinHost): SkinVM {
+  const hosts = prefersLight && frame.autoLight ? frame.autoLight : frame;
+  return host === 'main' ? hosts.main : hosts.overlay;
+}
+
+/**
+ * 按宿主下发的皮肤 VM 注入（悬浮层每帧的窗壳刷新走这里）。本窗口该用的那一套内容没变就什么都不做，返回 null；
+ * 否则写进文档并返回那一套（未经底图改写的原样）。系统深浅色变化由调用方订阅
+ * （onSystemSchemeChange → 重渲染），这里每次按当时的系统偏好挑。
+ */
+export function applySkinVMIfChanged(frame: SkinFrameVM): SkinVM | null {
+  const light = prefersLightScheme();
+  const host = currentHost();
+  if (frame === lastVmFrame && light === lastVmLight && host === lastVmHost) return null;
+  lastVmFrame = frame;
+  lastVmLight = light;
+  lastVmHost = host;
+  const vm = pickSkinVM(frame, light, host);
+  const key = JSON.stringify(vm);
+  if (key === lastVmKey) return null;
+  // 先记内容再写：写入抛错时同一份 VM 不会每帧重试（与 applySkinFromSettings 先记指纹同理）
+  lastVmKey = key;
+  // 设置派生路径的守卫作废：之后若又回落那条路（宿主没给 skin），首帧必须重新注入
+  lastSkinFp = '';
+  lastLoopFp = '';
+  if (!skinEnabled()) return vm;
+  injectSkinVM({ ...vm, cssVars: withHostImage(vm.cssVars) });
+  return vm;
 }
 
 /** 底图层的开关类（主窗 `body::before/::after`、悬浮层 `.panel::before/::after` 都由它驱动） */
@@ -340,6 +439,7 @@ export function primeSkinFromCache(): void {
 export function clearSkin(): void {
   lastSkinFp = '';
   lastLoopFp = '';
+  forgetSkinVM();
   const root = document.documentElement;
   for (const key of lastKeys) root.style.removeProperty(key);
   lastKeys = [];
