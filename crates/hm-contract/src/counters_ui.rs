@@ -507,7 +507,7 @@ mod tests {
         modes
     }
 
-    fn section<'a>(table: &'a CounterTableVM, s: CounterSection) -> &'a CounterSectionVM {
+    fn section(table: &CounterTableVM, s: CounterSection) -> &CounterSectionVM {
         table
             .sections
             .iter()

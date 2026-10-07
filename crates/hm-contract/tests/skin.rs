@@ -1389,7 +1389,10 @@ fn non_text_contrast_of_controls_under_every_skin() {
             let bg = col(decl(body, "background", name), name);
             need(
                 format!("引导{name}圆点 字 on {bg}"),
-                layered_contrast(&col(decl(body, "color", name), name), &[bg.clone()]),
+                layered_contrast(
+                    &col(decl(body, "color", name), name),
+                    std::slice::from_ref(&bg),
+                ),
                 4.5,
             );
             need(

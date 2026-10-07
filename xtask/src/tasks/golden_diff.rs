@@ -522,7 +522,7 @@ impl PerPath {
             .iter()
             .map(|k| (k.as_str(), self.counts.get(k).copied().unwrap_or(0)))
             .collect();
-        v.sort_by(|x, y| y.1.cmp(&x.1));
+        v.sort_by_key(|x| std::cmp::Reverse(x.1));
         v
     }
 }

@@ -11,6 +11,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use hm_contract::ipc::DeckStats;
 use hm_contract::types::{
     DeckAnalysisRarity, DeckAnalysisTypes, DeckRunes, MetaDeckVM, MetaDecksVM, SavedDeck,
 };
@@ -678,7 +679,6 @@ pub(super) fn focus_key_of(
 mod tests {
     use std::collections::HashMap;
 
-    use hm_contract::ipc::DeckStats;
     use hm_contract::types::WrTone;
 
     use super::*;

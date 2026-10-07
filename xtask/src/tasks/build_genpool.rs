@@ -1200,7 +1200,7 @@ fn skip_reasons(skipped: &[SkipRow]) -> JsValue {
     }
     let mut pairs: Vec<(&str, usize)> = counts.iter().map(|(k, v)| (k, *v)).collect();
     // Array.prototype.sort 稳定，按次数降序
-    pairs.sort_by(|a, b| b.1.cmp(&a.1));
+    pairs.sort_by_key(|a| std::cmp::Reverse(a.1));
     JsValue::Array(
         pairs
             .into_iter()
@@ -2528,7 +2528,13 @@ pub(crate) mod prettier {
         }
         let fullwidth =
             cp == 12288 || (65281..=65376).contains(&cp) || (65504..=65510).contains(&cp);
-        if fullwidth || WIDE.chunks_exact(2).any(|r| (r[0]..=r[1]).contains(&cp)) {
+        if fullwidth
+            || WIDE
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .any(|r| (r[0]..=r[1]).contains(&cp))
+        {
             2
         } else {
             1
@@ -2973,11 +2979,10 @@ pub(crate) mod sha256 {
                 compress(&mut self.state, &block);
                 self.buf_len = 0;
             }
-            let mut chunks = data.chunks_exact(64);
-            for block in &mut chunks {
+            let (blocks, rest) = data.as_chunks::<64>();
+            for block in blocks {
                 compress(&mut self.state, block);
             }
-            let rest = chunks.remainder();
             self.buf[..rest.len()].copy_from_slice(rest);
             self.buf_len = rest.len();
         }
@@ -3011,8 +3016,8 @@ pub(crate) mod sha256 {
 
     fn compress(state: &mut [u32; 8], block: &[u8]) {
         let mut w = [0_u32; 64];
-        for (slot, word) in w.iter_mut().zip(block.chunks_exact(4)) {
-            *slot = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        for (slot, word) in w.iter_mut().zip(block.as_chunks::<4>().0) {
+            *slot = u32::from_be_bytes(*word);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
