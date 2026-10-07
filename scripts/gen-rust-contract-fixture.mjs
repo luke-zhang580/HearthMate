@@ -107,6 +107,20 @@ const cardLite = (cardId, name, cost) => ({
   pos: 2,
 });
 
+/** 状态页 / 首启文案（`UiText`）的满字段样本：嵌套的 vars / fallback / parts 各给一层 */
+const UI_TEXT_FULL = {
+  key: 'status.row.text',
+  vars: { n: { num: 2.5 } },
+  plural: 3,
+  fallback: { raw: 'fallback' },
+  raw: 'raw',
+  parts: [{ key: 'misc.part' }],
+  sepKey: 'misc.sep',
+  sep: ' · ',
+  format: 'clock',
+  num: 1.5,
+};
+
 const state = {
   seq: 17,
   arenaRevision: 3,
@@ -804,6 +818,59 @@ const state = {
       pill: { key: 'status.pill.err', n: 1, plural: false },
     },
     arenaContext: true,
+    // WASM 批 2（w2-host-status）：状态页整页 + 首启引导。UiText 每个出现位置都给满字段（递归位置只展开一层，
+    // 见 ts_contract.rs 覆盖检查的递归守卫）；num 用非整数，免得 f64 往返写成 `5.0`
+    page: {
+      rows: [
+        {
+          id: 'st-hspath',
+          group: 'game',
+          tone: 'err',
+          text: UI_TEXT_FULL,
+          tipRaw: UI_TEXT_FULL,
+          actions: [
+            {
+              kind: 'deepLink',
+              labelKey: 'status.fix.open',
+              anchor: 'set-hspath',
+              messageKey: 'status.fix.done',
+            },
+          ],
+        },
+      ],
+      groups: [{ group: 'game', text: UI_TEXT_FULL }],
+      hero: {
+        tone: 'err',
+        lead: UI_TEXT_FULL,
+        fixes: [{ kind: 'recheck', labelKey: 'status.recheck' }],
+      },
+      session: {
+        value: UI_TEXT_FULL,
+        sub: UI_TEXT_FULL,
+        bucket: 'solo',
+        metrics: [{ metric: 'games', labelKey: 'status.session.games', value: '3' }],
+      },
+      preview: { labelKey: 'status.preview', on: false },
+      footerTip: true,
+      restoreToast: { id: 1, tone: 'info', text: UI_TEXT_FULL, sticky: false },
+    },
+    onboarding: {
+      active: true,
+      steps: [
+        {
+          done: false,
+          err: true,
+          loading: false,
+          text: UI_TEXT_FULL,
+          action: { kind: 'repickHsPath', labelKey: 'onboard.pick' },
+        },
+      ],
+      ready: 1,
+      allDone: false,
+      uiModePick: 'normal',
+      previewMarkDue: false,
+      previewStepValue: 0,
+    },
   },
   cloud: {
     degraded: true,

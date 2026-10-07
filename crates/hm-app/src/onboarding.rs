@@ -1042,7 +1042,8 @@ mod tests {
             compose_mode_snapshot("not json", body(json!({ "a": 1 }))).as_deref(),
             Some(r#"{"__v":2,"mode":{"a":1}}"#)
         );
-        let big_skin = format!(r#"{{"__v":2,"skin":{{"x":"{}"}}}}"#, "中".repeat(5_000));
+        // 「中」UTF-8 三字节：5 500 个 ≈ 16.5 KB，合上 mode 超 16 KiB 上限，舍掉 skin 后放得下
+        let big_skin = format!(r#"{{"__v":2,"skin":{{"x":"{}"}}}}"#, "中".repeat(5_500));
         let json =
             compose_mode_snapshot(&big_skin, body(json!({ "a": 1 }))).expect("舍掉 skin 后放得下");
         assert_eq!(json, r#"{"__v":2,"mode":{"a":1}}"#);

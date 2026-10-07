@@ -49,6 +49,16 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'MatchMonthBarVM.heightPct': 'WASM 页面读（TS 不读）',
   'MatchMonthBarVM.yearMark': 'WASM 页面读（TS 不读）',
   'MatchMulliganViewVM.decisions': 'WASM 页面读（TS 不读）',
+  // ── WASM 批 2（w2-host-status）：hm-ui 状态页 / 首启读宿主整页 VM 与 set-ui-mode；TS 渲染层照旧自己判定、自己拼补丁 ──
+  'StatusPageVM.footerTip': 'WASM 页面读（TS 不读）',
+  'StatusPageVM.restoreToast': 'WASM 页面读（TS 不读）',
+  'StatusActionVM.messageKey': 'WASM 页面读（TS 不读）',
+  'UiText.sepKey': 'WASM 页面读（TS 不读）',
+  'OnboardingVM.allDone': 'WASM 页面读（TS 不读）',
+  'OnboardingVM.previewMarkDue': 'WASM 页面读（TS 不读）',
+  'OnboardingVM.previewStepValue': 'WASM 页面读（TS 不读）',
+  'SetUiModeRequest.previewDone': 'WASM 页面读（TS 不读）',
+  'SetUiModeReply.snapshotSkipped': 'WASM 页面读（TS 不读）',
   // ── 待接：界面少一条应有的提示（IR2-D-14 点名，归 UI / 悬浮层包） ──
   'MetaStatEntry.mullWrN': '待接：界面缺提示', // 调度留牌胜率不给样本量
   'MetaStatEntry.mullWrReliable': '待接：界面缺提示', // 调度留牌胜率不标「样本少」

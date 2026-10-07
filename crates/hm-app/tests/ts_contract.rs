@@ -1302,6 +1302,8 @@ fn is_object_type(decls: &BTreeMap<String, String>, ty: &str, depth: usize) -> b
 struct PathCoverage {
     seen: BTreeSet<String>,
     present: BTreeSet<String>,
+    /// 正在展开的具名声明（祖先链），递归类型的守卫
+    stack: Vec<String>,
 }
 
 impl PathCoverage {
@@ -1391,7 +1393,14 @@ impl PathCoverage {
             return;
         }
         if let Some(body) = decls.get(t) {
+            // 递归类型（`UiText.fallback: UiText`、`parts: Array<UiText>`）：同一声明在祖先链上已展开过就不再
+            // 下钻——否则「每条路径都出现」要求夹具无限嵌套。递归位置本身（非空 / 非空数组）照样记账
+            if self.stack.iter().any(|s| s == t) {
+                return;
+            }
+            self.stack.push(t.to_owned());
             self.walk(decls, v, body, path);
+            self.stack.pop();
         }
     }
 }
