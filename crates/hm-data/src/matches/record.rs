@@ -39,12 +39,13 @@
 //! | `matchRateFromWl` / `matchWlOf` | [`match_rate_from_wl`] / [`match_wl_of`] |
 //! | `arenaOfferWrTone`（渲染层 `wrTone`） | [`wr_tone`]（WASM 批 1：随 VM 下发） |
 //! | `matchStreakFrom` / `todayRecordFrom` | 连胜由 `hm-core` 的 `tracker::match_`（带「战棋不计连胜」过滤，IR-H2-04）与 [`streak_of_newest_first`] 计算；此处原有的 `match_streak_from` 不带战棋过滤、生产零调用，IR2-B-09 删除 / [`today_record_from`] |
-//! | `matchRankScore` | 只在渲染层（`shared/matches.ts`，段位折线） |
+//! | `rankMedalParts` / `matchRankScore` | [`rank_label`] / [`match_rank_score`]（WASM 批 2：段位折线随战绩摘要下发，IR2-C-01） |
 
 use hm_core::types::{
     BgOfferKind, CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchBgOfferPick, MatchMulligan,
     MatchMulliganCard, MatchOppArchetype, MatchPlayedCard, MatchRecord, MatchSide,
-    MatchTimelinePlay, MulliganAdvice, RankMedal, StreakResult, StreakVM, WrTone,
+    MatchTimelinePlay, MulliganAdvice, RankLabelVM, RankMedal, RankTier, StreakResult, StreakVM,
+    WrTone,
 };
 use serde_json::{json, Map, Value};
 
@@ -197,6 +198,66 @@ pub fn sanitize_match_rank(raw: Option<&Value>) -> Option<RankMedal> {
         legend,
         star_scale,
     })
+}
+
+/// 传说名次的上限（与 [`sanitize_match_rank`] 的 `legend` 夹取同源；TS `MATCH_RANK_LEGEND_MAX`）。
+pub const MATCH_RANK_LEGEND_MAX: i64 = 20_000;
+/// 段位折线的传说分基数（TS `MATCH_RANK_LEGEND_BASE`，P2-31）：传说分 = 基数 − 名次，恒 ≥ 51，
+/// 严格高于任何非传说分（StarLevel 1–50）。
+pub const MATCH_RANK_LEGEND_BASE: i64 = MATCH_RANK_LEGEND_MAX + RANK_STAR_LEVEL_MAX + 1;
+
+/// 段位徽章是否不可靠（TS `rankMedalUnreliable`，IR2-C-01 的 R2 只读兼容）：旧版本落库把 `stars` 夹到
+/// 0–10，本版起写入时带量程标记 `starScale = 50`。没有传说名次、`stars == 10` 且没有量程标记——分不清
+/// 真青铜 1 与被夹过的更高段位，不按它编段位。旧记录的 1–9 没被夹过，照常可信。
+fn rank_medal_unreliable(rank: &RankMedal) -> bool {
+    if rank.legend.is_some_and(|legend| legend > 0) {
+        return false;
+    }
+    rank.stars == Some(10) && rank.star_scale != Some(RANK_STAR_LEVEL_MAX)
+}
+
+/// 段位徽章 → 可读段位（TS `src/shared/matches.ts` 的 `rankMedalParts`，D1-20 / D2-10；WASM 批 2 起
+/// 由宿主算好随战绩摘要下发）：传说名次优先；StarLevel 1 = 青铜 10 … 50 = 钻石 1。缺值 / 越界（含
+/// 「传说但没名次」的 51）/ 不可靠的旧记录返回 `None`，不凭空编段位。
+#[must_use]
+pub fn rank_label(rank: &RankMedal) -> Option<RankLabelVM> {
+    if let Some(legend) = rank.legend.filter(|legend| *legend > 0) {
+        return Some(RankLabelVM {
+            legend: Some(legend),
+            tier: None,
+            n: None,
+        });
+    }
+    if rank_medal_unreliable(rank) {
+        return None;
+    }
+    let level = rank
+        .stars
+        .filter(|level| (1..=RANK_STAR_LEVEL_MAX).contains(level))?;
+    let tier = match (level - 1) / 10 {
+        0 => RankTier::Bronze,
+        1 => RankTier::Silver,
+        2 => RankTier::Gold,
+        3 => RankTier::Platinum,
+        _ => RankTier::Diamond,
+    };
+    Some(RankLabelVM {
+        legend: None,
+        tier: Some(tier),
+        n: Some(10 - (level - 1) % 10),
+    })
+}
+
+/// 段位折线的打分（TS `matchRankScore`，IR2-C-01 / P2-31）：传说 = [`MATCH_RANK_LEGEND_BASE`] − 名次
+/// （名次越小越高；超出上限的脏值先夹到上限，不掉出传说域）；非传说按 StarLevel 单调（越高越好）。
+/// `league` 是联赛 id、不参与（旧实现的 `league×10−stars` 在青铜段方向是反的）。读不出段位
+/// （[`rank_label`] 为 `None`）时不进折线。
+#[must_use]
+pub fn match_rank_score(rank: &RankMedal) -> Option<i64> {
+    if let Some(legend) = rank.legend.filter(|legend| *legend > 0) {
+        return Some(MATCH_RANK_LEGEND_BASE - legend.min(MATCH_RANK_LEGEND_MAX));
+    }
+    rank_label(rank).and(rank.stars)
 }
 
 /// 战棋「上次战斗」阵容的清洗。
@@ -1298,6 +1359,157 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    fn medal(league: Option<i64>, stars: Option<i64>, legend: Option<i64>) -> RankMedal {
+        RankMedal {
+            league,
+            stars,
+            legend,
+            star_scale: None,
+        }
+    }
+
+    fn scaled_medal(league: i64, stars: i64) -> RankMedal {
+        RankMedal {
+            star_scale: Some(RANK_STAR_LEVEL_MAX),
+            ..medal(Some(league), Some(stars), None)
+        }
+    }
+
+    fn tier(tier: RankTier, n: i64) -> Option<RankLabelVM> {
+        Some(RankLabelVM {
+            legend: None,
+            tier: Some(tier),
+            n: Some(n),
+        })
+    }
+
+    fn legend_label(n: i64) -> Option<RankLabelVM> {
+        Some(RankLabelVM {
+            legend: Some(n),
+            tier: None,
+            n: None,
+        })
+    }
+
+    /// `rendererShared.test.ts`「rankMedalParts：StarLevel 1–50 → 青铜 10 … 钻石 1，传说名次优先；缺值 / 越界
+    /// 不编段位（D1-20 / D2-10）」逐条平移。
+    #[test]
+    fn rank_label_matches_ts_rank_medal_parts() {
+        assert_eq!(
+            rank_label(&medal(None, Some(1), None)),
+            tier(RankTier::Bronze, 10)
+        );
+        assert_eq!(
+            rank_label(&medal(Some(5), Some(3), None)),
+            tier(RankTier::Bronze, 8)
+        );
+        assert_eq!(rank_label(&scaled_medal(5, 10)), tier(RankTier::Bronze, 1));
+        assert_eq!(
+            rank_label(&medal(None, Some(11), None)),
+            tier(RankTier::Silver, 10)
+        );
+        assert_eq!(
+            rank_label(&medal(None, Some(46), None)),
+            tier(RankTier::Diamond, 5)
+        );
+        assert_eq!(
+            rank_label(&medal(None, Some(50), None)),
+            tier(RankTier::Diamond, 1)
+        );
+        assert_eq!(
+            rank_label(&medal(None, Some(51), Some(1234))),
+            legend_label(1234)
+        );
+        assert_eq!(
+            rank_label(&medal(None, Some(51), None)),
+            None,
+            "传说却没有名次：不编"
+        );
+        assert_eq!(rank_label(&medal(None, Some(0), None)), None);
+        assert_eq!(rank_label(&medal(Some(5), None, None)), None);
+        assert_eq!(
+            rank_label(&medal(None, Some(31), None)),
+            tier(RankTier::Platinum, 10)
+        );
+        assert_eq!(
+            rank_label(&medal(None, Some(30), None)),
+            tier(RankTier::Gold, 1)
+        );
+        // 线上形状与 TS 返回值相同：`{ tier, n }` / `{ legend }`
+        assert_eq!(
+            serde_json::to_value(rank_label(&medal(None, Some(46), None))).expect("序列化"),
+            json!({ "tier": "diamond", "n": 5 })
+        );
+        assert_eq!(
+            serde_json::to_value(rank_label(&medal(None, None, Some(7)))).expect("序列化"),
+            json!({ "legend": 7 })
+        );
+    }
+
+    /// `rendererShared.test.ts`「IR2-C-01：段位按 StarLevel 1–50 显示与打分；league 是联赛 id 不参与；旧记录 stars==10
+    /// 无量程标记不可靠」+ `sharedTypes.test.ts`「E-08」「P2-31」逐条平移。
+    #[test]
+    fn match_rank_score_matches_ts_star_level_scoring() {
+        assert_eq!(rank_label(&scaled_medal(5, 25)), tier(RankTier::Gold, 6));
+        assert_eq!(rank_label(&scaled_medal(5, 45)), tier(RankTier::Diamond, 6));
+        let score = |m: RankMedal| match_rank_score(&m);
+        let s25 = score(scaled_medal(5, 25)).expect("黄金 6");
+        let s45 = score(scaled_medal(5, 45)).expect("钻石 6");
+        assert!(s45 > s25, "钻石 6（{s45}）应高于黄金 6（{s25}）");
+        assert!(score(medal(Some(5), Some(2), None)) > score(medal(Some(5), Some(1), None)));
+        assert_eq!(
+            score(medal(Some(1), Some(25), None)),
+            score(medal(Some(9), Some(25), None)),
+            "league 不参与"
+        );
+        assert_eq!(score(medal(None, Some(25), None)), Some(25));
+        assert!(score(medal(None, None, Some(20_000))) > score(medal(None, Some(50), None)));
+        assert_eq!(
+            score(medal(None, Some(51), None)),
+            None,
+            "传说却没有名次：不进折线"
+        );
+        assert_eq!(
+            score(medal(Some(5), None, None)),
+            None,
+            "只有联赛 id：读不出段位"
+        );
+
+        // 旧记录（落库夹到 0–10、无量程标记）：stars == 10 分不清青铜 1 与被夹过的更高段位
+        let legacy_clamped = medal(Some(5), Some(10), None);
+        assert!(rank_medal_unreliable(&legacy_clamped));
+        assert_eq!(rank_label(&legacy_clamped), None);
+        assert_eq!(score(legacy_clamped), None);
+        assert!(!rank_medal_unreliable(&scaled_medal(5, 10)));
+        assert_eq!(score(scaled_medal(5, 10)), Some(10));
+        assert!(!rank_medal_unreliable(&medal(Some(5), Some(9), None)));
+        assert_eq!(
+            rank_label(&medal(Some(5), Some(9), None)),
+            tier(RankTier::Bronze, 2)
+        );
+        let legend_with_ten = medal(Some(5), Some(10), Some(321));
+        assert!(!rank_medal_unreliable(&legend_with_ten));
+        assert_eq!(rank_label(&legend_with_ten), legend_label(321));
+
+        // E-08：非传说按 StarLevel；传说 = 基数 − 名次
+        assert_eq!(score(medal(Some(5), Some(3), None)), Some(3));
+        assert_eq!(
+            score(medal(None, None, Some(120))),
+            Some(MATCH_RANK_LEGEND_BASE - 120)
+        );
+        // P2-31：最差的传说也高于最高的非传说；名次越小分越高；超出上限的脏值不掉出传说域
+        let top_star = score(medal(Some(5), Some(50), None)).expect("钻石 1");
+        let low_star = score(medal(Some(5), Some(1), None)).expect("青铜 10");
+        let worst = score(medal(None, None, Some(20_000))).expect("传说");
+        let bad = score(medal(None, None, Some(12_000))).expect("传说");
+        let mid = score(medal(None, None, Some(9961))).expect("传说");
+        let best = score(medal(None, None, Some(1))).expect("传说");
+        assert!(worst > top_star && worst > low_star);
+        assert!(best > mid && mid > bad && bad > worst);
+        assert!(score(medal(None, None, Some(99_999))).is_some_and(|s| s > top_star));
+        assert_eq!(worst, 51, "传说分域下界 = 非传说上界 + 1");
     }
 
     /// WP-4C（R2）：旧记录没有 `bgOfferPicks` → 缺省；新记录原样读回；非法条目逐条丢弃。

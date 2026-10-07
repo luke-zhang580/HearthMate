@@ -58,6 +58,18 @@ export type RankMedal = { league?: number, stars?: number, legend?: number, star
 
 export type RankDetail = { standard?: RankMedal, wild?: RankMedal, };
 
+export type RankTier = "bronze" | "silver" | "gold" | "platinum" | "diamond";
+
+export type RankLabelVM = { 
+/**
+ * 传说名次（> 0）
+ */
+legend?: number, tier?: RankTier, 
+/**
+ * 段内级数：10 最低 … 1 最高
+ */
+n?: number, };
+
 export type ArenaDeckFrameStat = { frames: number, firstTs: number, lastTs: number, };
 
 export type MemReaderVM = { attached: boolean, scene?: number, rank?: string, bgRating?: number, 

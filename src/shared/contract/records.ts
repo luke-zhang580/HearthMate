@@ -4,7 +4,7 @@
 
 import type { BgOfferKind } from './battlegrounds.js';
 import type { CoinPlay, StreakVM } from './constructed.js';
-import type { RankMedal } from './state.js';
+import type { RankLabelVM, RankMedal } from './state.js';
 
 export type MatchBgCombatMinion = { cost?: number, taunt?: boolean, divineShield?: boolean, poisonous?: boolean, venomous?: boolean, windfury?: boolean, reborn?: boolean, techLevel?: number, cleave?: boolean, megaWindfury?: boolean, enchantScriptNums?: Array<number>, enchantScriptNums2?: Array<number>, cardId: string, name?: string, atk: number, health: number, 
 /**
@@ -75,6 +75,38 @@ final: Array<MatchMulliganCard>,
  * 后手（拿到幸运币）
  */
 coin: boolean, };
+
+export type MulliganDecisionVM = { cardId: string, name: string, 
+/**
+ * 留下（同名多张时前面的先记为换掉，换掉的张数与 `replaced` 一致）
+ */
+kept: boolean, 
+/**
+ * 调度时的云端建议；没有可信建议时缺省
+ */
+advice?: MulliganAdvice, 
+/**
+ * 与建议一致：建议留且留下 / 建议换且换掉；中性或无建议时缺省
+ */
+agree?: boolean, };
+
+export type MatchMulliganViewVM = { 
+/**
+ * 起手逐张，按发牌顺序
+ */
+decisions: Array<MulliganDecisionVM>, 
+/**
+ * 换入的牌：调度后手牌减去留下的起手（多重集差，保序）
+ */
+drawn: Array<MatchMulliganCard>, 
+/**
+ * 与建议一致的张次
+ */
+adviceAgree: number, 
+/**
+ * 有「建议留 / 建议换」的张次（中性不计）；0 时不写这一句
+ */
+adviceN: number, };
 
 export type MatchBgOfferPick = { kind: BgOfferKind, 
 /**
@@ -339,6 +371,134 @@ bgPlaces: Array<number>,
  */
 bgWinCut: number, };
 
+export type MatchRankPointVM = { ts: number, 
+/**
+ * 折线分（TS `matchRankScore`）：非传说 = StarLevel 1–50，传说 = 20051 − 名次（恒高于任何非传说）
+ */
+score: number, };
+
+export type MatchRankSeriesVM = { 
+/**
+ * 画的赛制（`FT_STANDARD` / `FT_WILD`；缺赛制的旧记录为空串）
+ */
+format: string, 
+/**
+ * 最近一局有段位的天梯局所在赛制；与 `format` 不同即改画（说明行用 `matches.rankTrendFallback`）
+ */
+latestFormat: string, 
+/**
+ * 其余赛制的点数（> 0 时写说明行：`matches.rankTrendOtherFormats` / `matches.rankTrendFallback`）
+ */
+otherFormats: number, 
+/**
+ * 本赛制超出点数上限（2000）而没下发的更早点数；0 = 全部下发
+ */
+omitted: number, 
+/**
+ * 按时间升序；少于 2 个点时不画（整块收起）
+ */
+points: Array<MatchRankPointVM>, 
+/**
+ * 末点的段位标注；没有点时缺省
+ */
+last?: RankLabelVM, };
+
+export type MatchRatingPointVM = { ts: number, rating: number, };
+
+export type MatchRatingStatsVM = { first: number, last: number, 
+/**
+ * `last − first`（界面写带符号整数：+86 / -50 / 0）
+ */
+delta: number, min: number, max: number, };
+
+export type MatchRatingCurveVM = { 
+/**
+ * 超出点数上限（2000）而没下发的更早点数；0 = 全部下发
+ */
+omitted: number, 
+/**
+ * 按时间升序；少于 2 个点时不画
+ */
+points: Array<MatchRatingPointVM>, 
+/**
+ * 按下发的点算；没有点时缺省
+ */
+stats?: MatchRatingStatsVM, };
+
+export type MatchBgRatingSeriesVM = { solo: MatchRatingCurveVM, duo: MatchRatingCurveVM, };
+
+export type TrendTickVM = { 
+/**
+ * 距柱图顶的比例：0 = 顶（`max`）、1 = 底（0）
+ */
+frac: number, 
+/**
+ * 刻度值（场次）
+ */
+value: number, };
+
+export type MatchMonthBarVM = { 
+/**
+ * `YYYY-MM`
+ */
+ym: string, w: number, l: number, tied: number, total: number, 
+/**
+ * 胜率百分数 0–100（平局不进分母，无胜负记 0）
+ */
+rate: number, 
+/**
+ * 柱高占纵轴的百分数：`max(6, round(total / max × 100))`
+ */
+heightPct: number, 
+/**
+ * 与上一根柱不同年（跨年首月）：标签补「'YY」
+ */
+yearMark: boolean, };
+
+export type MatchMonthTrendVM = { 
+/**
+ * 纵轴上限 = 最多那个月的场次（至少 1）；没有月份时为 0
+ */
+max: number, 
+/**
+ * 纵轴刻度（顶 → 底）；没有月份时为空
+ */
+ticks: Array<TrendTickVM>, 
+/**
+ * 按月份升序；为空时写「暂无统计数据」
+ */
+bars: Array<MatchMonthBarVM>, };
+
+export type MatchBgOnlyMetricsVM = { 
+/**
+ * 看的是 Duo 桶（标签随之换成 Duo 局数 / 前二率）
+ */
+duo: boolean, 
+/**
+ * 局数
+ */
+games: number, 
+/**
+ * 看单人桶时另有的 Duo 局数（局数副行注明）；看 Duo 桶时为 0
+ */
+duoExtra: number, 
+/**
+ * 有名次的局数
+ */
+placeN: number, 
+/**
+ * 场均名次；没有名次时缺省（写「—」）
+ */
+avg?: number, 
+/**
+ * 前四率（Duo 前二率），0–100 整数；没有名次时缺省
+ */
+rate?: number, 
+/**
+ * 最佳名次（名次墙第一个非零档；没有名次墙时有第一名记 1）；判不出时缺省
+ */
+best?: number, };
+
 export type MatchSummary = { w: number, l: number, tied: number, total: number, byClass: Record<string, MatchSummaryBucket>, vsClass: Record<string, MatchSummaryBucket>, months: Record<string, MatchSummaryBucket>, 
 /**
  * 先后手（只计写入了 coinPlay 的记录）
@@ -369,7 +529,29 @@ mulligan?: MulliganSummary,
  * 分享图要画的数字（WASM 批 1）：`get-match-summary` 回包由宿主从本摘要派生附上；
  * 存储层的摘要本体（与金标）不带
  */
-shareCard?: MatchShareCardVM, };
+shareCard?: MatchShareCardVM, 
+/**
+ * 段位折线（WASM 批 2）：`get-match-summary` 回包由宿主按本摘要的筛选范围派生附上（恒给）；
+ * 存储层的摘要本体（与金标）不带，下同
+ */
+rankSeries?: MatchRankSeriesVM, 
+/**
+ * 战棋 MMR 曲线（WASM 批 2，恒给）
+ */
+bgRatingSeries?: MatchBgRatingSeriesVM, 
+/**
+ * 月度趋势图的柱与刻度（WASM 批 2，恒给；由 `months` 派生）
+ */
+monthTrend?: MatchMonthTrendVM, 
+/**
+ * 筛选下拉的选项（WASM 批 2，恒给）：`facets` 全集并上本次查询的选中值（不在全集里时补进去再排序，
+ * 免得下拉把当前选中值清掉，R-05）
+ */
+filterOptions?: MatchSummaryFacets, 
+/**
+ * 只有战棋局时顶部的战棋四格（WASM 批 2）：非战棋 0 局且所选战棋桶有局时给，否则缺省
+ */
+bgOnlyMetrics?: MatchBgOnlyMetricsVM, };
 
 export type SavedDeck = { id: string, name: string, code: string, klass?: string, tags: Array<string>, notes: string, createdAt: number, updatedAt: number, };
 

@@ -167,10 +167,16 @@ pub(crate) fn match_page_payload(
             record.my_name = None;
             record.bg_last_combat = None;
             let archived = (include_archived && !active_keys.contains(&key)).then_some(true);
+            // WASM 批 2：单局「留牌对比」由宿主从调度记录派生（渲染层不再现算 `mulliganDecisions`）
+            let mulligan_view = record
+                .mulligan
+                .as_ref()
+                .and_then(hm_data::matches::insights::match_mulligan_view);
             hm_core::ipc::MatchPageRow {
                 record,
                 record_key: Some(key),
                 archived,
+                mulligan_view,
             }
         })
         .collect();
@@ -203,14 +209,20 @@ fn get_match_summary_blocking(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-match-summary") {
         return IpcReply::Failed(denied);
     }
-    let f = filter_of(&validate::parse_match_filter(query.as_ref()));
-    let include_archived = validate::parse_include_archived(query.as_ref());
-    let mut summary = ctx
-        .stores()
-        .with_matches(|m| m.summary(Some(&f), include_archived));
-    // WASM 批 1：分享图要画的数字由宿主从同一份摘要派生（摘要本体 / 金标不带，只在回包上附）
-    summary.share_card = Some(hm_data::matches::view::match_share_card(&summary));
-    IpcReply::Data(summary)
+    IpcReply::Data(match_summary_payload(&ctx.stores(), query.as_ref()))
+}
+
+/// `get-match-summary` 的业务体（与命令分开，便于用真存储做行为测试）。
+///
+/// 摘要本体 + 宿主派生的展示投影（WASM 批 1 分享图数字；批 2 段位折线 / MMR 曲线 / 月度趋势 / 筛选选项 /
+/// 战棋四格，见 `MatchStore::summary_reply`）。存储层的摘要本体与金标不带这些字段，只在回包上附。
+pub(crate) fn match_summary_payload(
+    stores: &crate::stores::Stores,
+    query: Option<&Value>,
+) -> MatchSummary {
+    let f = filter_of(&validate::parse_match_filter(query));
+    let include_archived = validate::parse_include_archived(query);
+    stores.with_matches(|m| m.summary_reply(Some(&f), include_archived))
 }
 
 /// 通道 `get-archive-summary`（**裸 [`hm_core::ipc::ArchiveSummaryReply`]**，无信封）：战绩页「归档概览」
@@ -1946,6 +1958,96 @@ mod tests {
             failed,
             IpcReply::failed("forbidden"),
             "越权信封不会被读成数据"
+        );
+    }
+
+    /// WASM 批 2（M-06「摘要为唯一口径」）：`get-match-summary` 回包附段位折线 / MMR 曲线 / 月度趋势 / 筛选选项
+    /// （与分享图数字一样恒给），只有战棋局时附战棋四格；存储层的摘要本体（金标口径）照旧不带。
+    /// `get-match-page` 的行附单局留牌对比（只在有调度记录的那局）。
+    #[test]
+    fn match_summary_reply_and_page_rows_carry_the_host_views() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        let mut low = record(1_700_000_000_000, "WON", "Alice#1");
+        low["rank"] = json!({ "league": 5, "stars": 26, "starScale": 50 });
+        let mut high = record(1_700_000_060_000, "LOST", "Bob#2");
+        high["rank"] = json!({ "league": 5, "stars": 46, "starScale": 50 });
+        high["mulligan"] = json!({
+            "initial": [
+                { "cardId": "A", "name": "甲", "advice": "keep" },
+                { "cardId": "B", "name": "乙" },
+            ],
+            "replaced": [{ "cardId": "B", "name": "乙" }],
+            "final": [{ "cardId": "A", "name": "甲" }, { "cardId": "C", "name": "丙" }],
+            "coin": false,
+        });
+        let mut bg = record(1_700_000_120_000, "WON", "Carol#3");
+        bg["gameType"] = json!("GT_BATTLEGROUNDS");
+        bg["bgPlace"] = json!(3);
+        bg["bgRating"] = json!(6000);
+        for rec in [&low, &high, &bg] {
+            assert!(s.on_match(rec, false).appended, "{rec}");
+        }
+
+        let reply = super::match_summary_payload(&s, None);
+        let rank = reply.rank_series.as_ref().expect("段位折线恒给");
+        let scores: Vec<i64> = rank.points.iter().map(|p| p.score).collect();
+        assert_eq!(scores, [26, 46], "StarLevel 口径（IR2-C-01）：升段折线上升");
+        assert_eq!(
+            rank.last.as_ref().map(|l| (l.tier, l.n)),
+            Some((Some(hm_core::types::RankTier::Diamond), Some(5))),
+            "末点「钻石 5」"
+        );
+        let mmr = reply.bg_rating_series.as_ref().expect("MMR 曲线恒给");
+        assert_eq!(mmr.solo.points.len(), 1);
+        assert!(mmr.duo.points.is_empty());
+        assert_eq!(reply.month_trend.as_ref().map(|t| t.bars.len()), Some(1));
+        assert!(reply.share_card.is_some());
+        assert!(reply.bg_only_metrics.is_none(), "有构筑局：不换战棋四格");
+
+        // 选中一个全集里没有的职业：筛选选项照样留着它（R-05），筛完没有天梯局
+        let picked = super::match_summary_payload(&s, Some(&json!({ "myClass": "PRIEST" })));
+        assert_eq!(
+            picked.filter_options.as_ref().map(|f| f.my_classes.clone()),
+            Some(vec!["MAGE".to_string(), "PRIEST".to_string()])
+        );
+        assert!(picked
+            .rank_series
+            .as_ref()
+            .is_some_and(|r| r.points.is_empty()));
+
+        // 只看战棋：顶部换战棋四格（局数 1、最佳第 3 名）
+        let bg_only =
+            super::match_summary_payload(&s, Some(&json!({ "gameType": "GT_BATTLEGROUNDS" })));
+        assert_eq!(
+            bg_only
+                .bg_only_metrics
+                .as_ref()
+                .map(|m| (m.duo, m.games, m.best)),
+            Some((false, 1, Some(3)))
+        );
+
+        // 摘要本体（存储层缓存 / fixtures/golden/matches）不带任何派生字段
+        let body = s.with_matches(|m| m.summary(None, false));
+        assert!(body.share_card.is_none() && body.rank_series.is_none());
+        assert!(body.bg_rating_series.is_none() && body.month_trend.is_none());
+        assert!(body.filter_options.is_none() && body.bg_only_metrics.is_none());
+
+        let page =
+            super::match_page_payload(&s, &validate::parse_match_page_query(None), false, None);
+        let has_view: Vec<bool> = page
+            .records
+            .iter()
+            .map(|r| r.mulligan_view.is_some())
+            .collect();
+        assert_eq!(has_view, [false, true, false], "只有带调度记录的那局");
+        let view = page.records[1].mulligan_view.as_ref().expect("留牌对比");
+        let drawn: Vec<&str> = view.drawn.iter().map(|c| c.card_id.as_str()).collect();
+        assert_eq!(drawn, ["C"]);
+        assert_eq!((view.advice_agree, view.advice_n), (1, 1));
+        assert!(
+            wire(&page.records[0]).get("mulliganView").is_none(),
+            "没有调度记录的行不写这个键"
         );
     }
 
