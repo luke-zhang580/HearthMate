@@ -1402,6 +1402,8 @@ pub fn compose_frame(
         &shell.page_settings,
         data,
     );
+    // WASM 批 4（O-03）：悬浮层计数徽章，读本帧 `counters` / `game` / `opp` / `deck` 与下发的那份设置分片
+    attach_counter_badges(&mut snapshot, &shell.settings.1);
     // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_json` 跳过
     let hot_json = crate::state::hot_frame_json(&snapshot).unwrap_or_else(|e| {
         tracing::warn!("[broadcast] 热帧序列化失败：{e}");
@@ -1470,6 +1472,17 @@ fn attach_shell_vm(
         },
     );
     snapshot.status = Some(status);
+}
+
+/// 悬浮层计数徽章（WASM 批 4，O-03；[`hm_core::counters::badges`]）：`AppState.counterBadges`，宿主每帧恒给
+/// （计数器模块关着 / 本帧没有 `counters` 时为空表）。纯计算，读本帧已叠好的 `counters` / `game` / `opp` / `deck`
+/// 与下发给渲染层的那份脱敏设置分片（`showCounters` / `counterModes` / `clickThroughLocked` 都不是密钥）；
+/// 不读时钟，内容不变时热帧去重照常生效。渲染层的「+N」展开态是窗口里的会话记忆，不进宿主。
+fn attach_counter_badges(snapshot: &mut hm_core::types::AppState, settings: &Value) {
+    use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
+    let settings = BadgeSettings::from_settings_json(settings);
+    let badges = counter_badges(&BadgeInput::from_state(snapshot, &settings));
+    snapshot.counter_badges = Some(badges);
 }
 
 /// 把 [`StoreLookups`] 叠到对局态快照上（TS `buildState` 里读 store 的那几处）。
@@ -4160,6 +4173,8 @@ mod tests {
         // WASM 批 1：`status` 在契约里是可选字段（缺省值不写出，TS 旧用例的 AppState 夹具不必补它），
         // 生产装配每帧恒给
         want.insert("status".to_string());
+        // WASM 批 4（O-03）：`counterBadges` 同样是可选字段、生产装配每帧恒给（无徽章时为空表）
+        want.insert("counterBadges".to_string());
         let got: BTreeSet<String> = s.keys().cloned().collect();
         assert_eq!(got, want, "顶层键集合必须与 AppState 契约一致");
         let health = &s["status"]["health"];
@@ -4220,6 +4235,72 @@ mod tests {
             ranked["game"]
         );
         assert_eq!(ranked["status"]["arenaContext"], serde_json::json!(false));
+    }
+
+    /// WASM 批 4（O-03）：`counterBadges` 由帧装配叠上、进热帧——读本帧 `counters` / `game` / `opp` 与 `Ctx`
+    /// 里的设置（下发给渲染层的那份分片）。计数器模块关着（出厂值）时是空表、键仍在；打开后按 Auto 口径出我方
+    /// 「英雄技能」（用过 2 次）一枚；该侧改成 never 即消失。
+    #[test]
+    fn frame_carries_counter_badges() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let data = DataPlane::default();
+        let engine = || super::EngineFrameInput {
+            snapshot: hm_core::types::AppState {
+                game: hm_core::types::GameVM {
+                    in_game: true,
+                    game_type: Some("GT_RANKED".to_string()),
+                    my_class: Some("MAGE".to_string()),
+                    ..hm_core::types::GameVM::default()
+                },
+                // 对手牌库给满：否则缺省 0 张会让对手疲劳按「牌库 ≤ 6」自动亮出来
+                opp: hm_core::types::OppVM {
+                    klass: Some("WARRIOR".to_string()),
+                    deck_count: 30,
+                    ..hm_core::types::OppVM::default()
+                },
+                counters: Some(hm_core::types::CountersVM {
+                    my_hero_power: 2,
+                    ..hm_core::types::CountersVM::default()
+                }),
+                ..hm_core::types::AppState::default()
+            },
+            ..super::EngineFrameInput::default()
+        };
+        let off = super::build_frame_with(&mut c, engine(), 1, &data).hot_map();
+        assert_eq!(
+            off["counterBadges"],
+            serde_json::json!([]),
+            "计数器模块出厂关：空表"
+        );
+
+        let mut patch = serde_json::Map::new();
+        patch.insert("showCounters".to_string(), serde_json::json!(true));
+        c.settings.set(&patch).expect("写盘");
+        let on = super::build_frame_with(&mut c, engine(), 2, &data).hot_map();
+        let badges = on["counterBadges"].as_array().expect("徽章表");
+        assert_eq!(badges.len(), 1, "{badges:?}");
+        let hero_power = &badges[0];
+        assert_eq!(hero_power["id"], serde_json::json!("heroPower"));
+        assert_eq!(hero_power["side"], serde_json::json!("mine"));
+        assert_eq!(hero_power["tone"], serde_json::json!("match"));
+        assert_eq!(
+            hero_power["label"],
+            serde_json::json!({ "key": "counter.heroPower" })
+        );
+        assert_eq!(hero_power["text"], serde_json::json!({ "raw": "2" }));
+        assert_eq!(hero_power["visible"], serde_json::json!(true));
+        assert!(hero_power.get("danger").is_none(), "{hero_power}");
+        assert!(hero_power.get("zero").is_none(), "{hero_power}");
+
+        let mut never = serde_json::Map::new();
+        never.insert(
+            "counterModes".to_string(),
+            serde_json::json!({ "heroPower": { "mine": "never", "opp": "auto" } }),
+        );
+        c.settings.set(&never).expect("写盘");
+        let hidden = super::build_frame_with(&mut c, engine(), 3, &data).hot_map();
+        assert_eq!(hidden["counterBadges"], serde_json::json!([]));
     }
 
     /// 分片键必须全部在（否则渲染层第一帧拿不到 settings / metaStats）。

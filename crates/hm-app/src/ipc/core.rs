@@ -1202,6 +1202,8 @@ mod tests {
             .collect();
         // `status`（WASM 批 1 w1-host 的 StatusVM）是 Option + skip_serializing_if：默认值不写出，快照里恒有
         want.insert("status");
+        // `counterBadges`（WASM 批 4 O-03 的计数徽章）同上：可选字段，快照里恒有
+        want.insert("counterBadges");
         assert_eq!(keys, want, "get-state 的顶层键集必须就是 AppState 的字段集");
         assert_eq!(map.keys().next().map(String::as_str), Some("seq"));
         assert_eq!(map.keys().next_back().map(String::as_str), Some("i18n"));

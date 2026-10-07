@@ -80,16 +80,11 @@ pub fn ui_mode_show_patch(mode: UiMode) -> Vec<(&'static str, bool)> {
 
 /// 计数器在该侧是否可设置 / 可渲染（`src/shared/counters.ts:116-119` 的 `counterSideAvailable`）：我方恒可；
 /// 对手侧排除单例计数器（`SINGLETON_COUNTER_IDS` = 无界空宇）与对手不可得的（`OPP_UNAVAILABLE_COUNTER_IDS` =
-/// 发现次数 / 手牌龙数）。
+/// 发现次数 / 手牌龙数）。WASM 批 4（O-03）起单源在 [`hm_core::counters::counter_side_available`]：悬浮层计数徽章
+/// （`hm_core::counters::badges`）与这里的专家补丁读同一张表。
 #[must_use]
 pub fn counter_side_available(id: SpecialCounterId, side: CounterSide) -> bool {
-    side == CounterSide::Mine
-        || !matches!(
-            id,
-            SpecialCounterId::Ceaseless
-                | SpecialCounterId::Discovers
-                | SpecialCounterId::DragonsInHand
-        )
+    hm_core::counters::counter_side_available(id, side)
 }
 
 /// 模式 → `counterModes` 全表（`uiModeCounterModes`，`uiMode.ts:87-103`）：普通一律 `auto`；专家把 `auto`
