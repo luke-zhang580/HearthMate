@@ -1671,21 +1671,13 @@ fn hero(
     }
 }
 
-/// 今日会话看哪个战棋桶（`ui/sessionStrip.ts:50-60` 的 `sessionBgBucket`，IR-B-06）。
+/// 今日会话看哪个战棋桶（`ui/sessionStrip.ts:50-60` 的 `sessionBgBucket`，IR-B-06）：与悬浮层卡组面板「今日」胶囊
+/// 同一份口径（`hm_core::deck_panel::session_bg_bucket`，WASM 批 4 O-01 起单源）。
 fn session_bg_bucket(
     session: Option<&SessionRecapVM>,
     game_type: Option<&str>,
 ) -> Option<SessionBgBucket> {
-    let session = session?;
-    let solo = session.bg_games;
-    let duo = session.bg_duo_games.unwrap_or(0);
-    if duo > 0 && hm_core::game_type::is_battlegrounds_duo(game_type) {
-        return Some(SessionBgBucket::Duo);
-    }
-    if solo > 0 {
-        return Some(SessionBgBucket::Solo);
-    }
-    (duo > 0).then_some(SessionBgBucket::Duo)
+    hm_core::deck_panel::session_bg_bucket(session, game_type)
 }
 
 fn metric(metric: &str, label_key: &str, value: Option<String>) -> StatusSessionMetricVM {

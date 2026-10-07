@@ -1342,6 +1342,8 @@ mod tests {
         want.insert("overlay");
         // `counterBadges`（WASM 批 4 O-03 的计数徽章）同上：可选字段，快照里恒有
         want.insert("counterBadges");
+        // `deckPanel`（WASM 批 4 O-01 的卡组面板告警行 / 底栏胶囊）同上：可选字段，快照里恒有
+        want.insert("deckPanel");
         // `skin`（WASM 批 3 的 SkinFrameVM）同样默认不写出；它是分片，快照里恒有
         want.insert("skin");
         assert_eq!(keys, want, "get-state 的顶层键集必须就是 AppState 的字段集");
