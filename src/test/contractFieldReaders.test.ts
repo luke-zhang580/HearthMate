@@ -80,7 +80,6 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'ArchetypeMatrix.thinMin': 'WASM 页面读（TS 不读）',
   'ArchetypeMatrixRow.cellViews': 'WASM 页面读（TS 不读）',
   'ArchetypeMatrixRow.totalView': 'WASM 页面读（TS 不读）',
-  'MatchPageRow.bgHeroBaseId': 'WASM 页面读（TS 不读）',
   // ── w4-host-overlay：hm-ui 悬浮层读宿主阶段机；TS 悬浮层照旧自己判 ──
   'OverlayVM.panels': 'WASM 页面读（TS 不读）',
   'OverlayPanelsVM.arenaStage': 'WASM 页面读（TS 不读）',
