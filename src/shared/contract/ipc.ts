@@ -422,7 +422,16 @@ byNameCount: number,
 /**
  * `byOpp` 的展示行（WASM 批 1，卡组页「本套对阵」分桶条）：按局数降序，胜率 / 色阶 / 低样本已算好。
  */
-byOppRows?: Array<WlBarRowVM>, };
+byOppRows?: Array<WlBarRowVM>,
+/**
+ * `rate` 的色阶（r10 补缺：卡组库行战绩胶囊的形状 / 颜色通道，TS `fillDeckRecord` 的
+ * `wrShapeClass` / `wrTone`）；宿主恒给
+ */
+rateTone?: WrTone,
+/**
+ * 样本少（0 < total < 200，§3.6）：卡组库行叠 ○「样本 n」（r10 补缺，TS `fillDeckRecord`）；宿主恒给
+ */
+lowSample?: boolean, };
 
 export type DeckStatsReply = { 
 /**

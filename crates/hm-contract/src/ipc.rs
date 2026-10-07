@@ -644,6 +644,15 @@ pub struct DeckStats {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub by_opp_rows: Option<Vec<crate::types::WlBarRowVM>>,
+    /// `rate` 的色阶（r10 补缺：卡组库行战绩胶囊的形状 / 颜色通道，TS `fillDeckRecord` 的
+    /// `wrShapeClass` / `wrTone`）；宿主恒给
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub rate_tone: Option<crate::types::WrTone>,
+    /// 样本少（0 < total < 200，§3.6）：卡组库行叠 ○「样本 n」（r10 补缺，TS `fillDeckRecord`）；宿主恒给
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub low_sample: Option<bool>,
 }
 
 /// `get-deck-stats` 成功：`{ ok: true, error: null, stats }`（失败走 [`IpcReply::Failed`]：`baddata` / `forbidden`）。
@@ -849,6 +858,8 @@ mod r7_infra_tests {
             by_opp: IndexMap::new(),
             by_name_count: 0,
             by_opp_rows: None,
+            rate_tone: None,
+            low_sample: None,
         };
         let ok: IpcReply<DeckStatsReply> = IpcReply::Data(DeckStatsReply::of(stats));
         let v = serde_json::to_value(&ok).expect("序列化");

@@ -34,3 +34,6 @@ mod names;
 
 /// 组卡器规则（M-05）：纯函数、无 IO、可编到 wasm32；`hm-ui` 直接调，宿主经 `hm_core::deck_rules` 调同一份。
 pub mod deck_rules;
+
+/// 战绩页 / 卡组库卡片的展示投影（WASM 批 2 补缺，r10）：四宫格行、战棋统计卡、原型对阵格、名次色档。
+pub mod match_views;

@@ -77,6 +77,12 @@ pub mod deck_rules {
     pub use hm_contract::deck_rules::*;
 }
 
+/// 战绩页 / 卡组库卡片的展示投影类型（WASM 批 2 补缺，r10）：定义在 [`hm_contract::match_views`]，
+/// 这里全量重导出；算法在 `hm-data`（`matches::panels` / `matches::view` / `archetypes::matrix`）。
+pub mod match_views {
+    pub use hm_contract::match_views::*;
+}
+
 /// 跨 crate 共用的小纯函数（SHA-256、公历换算）。
 pub mod util;
 

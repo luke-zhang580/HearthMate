@@ -17,10 +17,7 @@ use hm_contract::types::{
 };
 
 use crate::i18n::Tr;
-use crate::pages::{t_enum, to_fixed, wr_shape, wr_tone};
-
-/// 样本不足阈值（§3.6；TS `fillDeckRecord` 的 `stats.total < 200`，同 `appMatches/ui.ts` 的 `SAMPLE_MIN`）。
-pub(super) const SAMPLE_MIN: i64 = 200;
+use crate::pages::{t_enum, to_fixed, tone_shape, wire_str};
 
 /// 分析缓存上限（TS `DECK_ANALYSIS_CACHE_MAX`，R-10 有界、按插入序淘汰）。
 pub(super) const ANALYSIS_CACHE_MAX: usize = 128;
@@ -331,13 +328,12 @@ pub(super) struct RecordModel {
     pub(super) body: RecordBody,
 }
 
-/// 胜率文字的形状 + 色阶类（`shape good wr-high`）。
-///
-/// 宿主 `DeckStats` 没有给总胜率的色阶（缺字段 `DeckStats.rateTone`，见交付报告）：暂按 `pages` 里与
-/// `wrTone` / `wrShapeClass` 同阈值的两个函数取，与卡组页「本套对阵」分桶条同一个过渡口径；宿主补上后改读它。
-pub(super) fn record_rate_class(rate: i64) -> String {
-    let wr = rate as f64;
-    format!("shape {} {}", wr_shape(wr), wr_tone(wr))
+/// 胜率文字的形状 + 色阶类（`shape good wr-high`）：读宿主 `DeckStats.rateTone`（r10 补缺；TS `fillDeckRecord`
+/// 的 `wrShapeClass` / `wrTone`）。前端只做「色阶类名 → 形状类名」的映射（[`tone_shape`]），不比阈值；
+/// 旧宿主没给时按中档（`WrTone` 的缺省值）。
+pub(super) fn record_rate_class(stats: &DeckStats) -> String {
+    let tone = wire_str(&stats.rate_tone.unwrap_or_default()).unwrap_or_default();
+    format!("shape {} {tone}", tone_shape(&tone))
 }
 
 /// 战绩格（TS `fillDeckRecord` + `deckRecordText`）。
@@ -381,8 +377,8 @@ pub(super) fn record_model(tr: Tr, view: StatsView<'_>) -> RecordModel {
         (tr.get("matches.filter.lost"), l.clone()),
         (tr.get("matches.metric.winrate"), format!("{rate}%")),
     ];
-    // 样本不足（§3.6 <200）：○ +「样本 n」，数值不变灰
-    let sample = (stats.total < SAMPLE_MIN).then(|| {
+    // 样本不足（§3.6 <200，宿主 `DeckStats.lowSample`）：○ +「样本 n」，数值不变灰
+    let sample = stats.low_sample.unwrap_or(false).then(|| {
         let total = stats.total.to_string();
         tr.fmt("state.sampleN", &[("n", total.as_str())])
     });
@@ -391,7 +387,7 @@ pub(super) fn record_model(tr: Tr, view: StatsView<'_>) -> RecordModel {
         body: RecordBody::Stats {
             kv,
             wl: tr.fmt("arena.record", &[("w", w.as_str()), ("l", l.as_str())]),
-            rate_class: record_rate_class(stats.rate),
+            rate_class: record_rate_class(stats),
             rate_text: tr.fmt("cloud.wr", &[("n", rate.as_str())]),
             sample,
         },
@@ -849,6 +845,8 @@ pub(super) fn focus_key_of(
 mod tests {
     use std::collections::HashMap;
 
+    use hm_contract::types::WrTone;
+
     use super::*;
     use crate::i18n::I18n;
 
@@ -885,6 +883,17 @@ mod tests {
             by_opp: Default::default(),
             by_name_count: 0,
             by_opp_rows: None,
+            rate_tone: None,
+            low_sample: None,
+        }
+    }
+
+    /// 宿主口径的战绩（r10：色阶与样本标记由宿主 `DeckStats.rateTone` / `lowSample` 给，这里按宿主会给的值写死）。
+    fn host_stats(w: i64, l: i64, rate: i64, tone: WrTone, low_sample: bool) -> DeckStats {
+        DeckStats {
+            rate_tone: Some(tone),
+            low_sample: Some(low_sample),
+            ..stats(w, l, rate)
         }
     }
 
@@ -1037,7 +1046,7 @@ mod tests {
         assert_eq!(empty.body, RecordBody::Empty);
         assert_eq!(empty.tip, "decklib.noRecord");
 
-        let s = stats(7, 3, 70);
+        let s = host_stats(7, 3, 70, WrTone::High, true);
         let m = record_model(tr, StatsView::Ready(&s));
         assert_eq!(m.tip, "decklib.record", "模板回显键名（缺模板）");
         let RecordBody::Stats {
@@ -1067,12 +1076,19 @@ mod tests {
     #[test]
     fn record_model_large_sample_has_no_marker_and_rate_class_thresholds() {
         let tr = record_tr();
-        let s = stats(150, 150, 50);
+        let s = host_stats(150, 150, 50, WrTone::Mid, false);
         let m = record_model(tr, StatsView::Ready(&s));
         assert!(matches!(m.body, RecordBody::Stats { sample: None, .. }));
-        assert_eq!(record_rate_class(56), "shape good wr-high");
-        assert_eq!(record_rate_class(45), "shape neutral wr-mid");
-        assert_eq!(record_rate_class(44), "shape bad wr-low");
+        // 色阶读宿主（宿主按 56 / 45 判：56 高、45 中、44 低），形状类与之一一对应
+        let class = |tone| record_rate_class(&host_stats(1, 0, 0, tone, true));
+        assert_eq!(class(WrTone::High), "shape good wr-high");
+        assert_eq!(class(WrTone::Mid), "shape neutral wr-mid");
+        assert_eq!(class(WrTone::Low), "shape bad wr-low");
+        assert_eq!(
+            record_rate_class(&stats(1, 0, 100)),
+            "shape neutral wr-mid",
+            "旧宿主没给色阶：按中档"
+        );
     }
 
     #[test]
