@@ -1,0 +1,130 @@
+//! HearthMate 的 `cargo xtask`（IR2 C.md §5.1 批 0 ④）：仓库脚本（`scripts/*.mjs`）的 Rust 实现，
+//! 按子命令分派。
+//!
+//! 用法：`cargo xtask <任务> [参数…]`（别名在 `.cargo/config.toml`）；`cargo xtask help` 列出全部任务。
+//! 每个任务与对应的 JS 脚本同输入同退出码、同报错文本（迁移期两版并存，编排者对跑比较；CI 暂不切换）。
+//! 对跑时直接执行构建出的二进制（`cargo run` 自己会往 stderr 打 Compiling / Running 行）。
+
+mod tasks;
+mod util;
+
+use std::process::ExitCode;
+
+/// 任务函数的统一错误类型：任务内部的意外（读文件失败、子进程起不来）一律冒泡到 `main`，
+/// 打印后以退出码 1 结束（JS 版这类情况是未捕获异常，同样退出码 1）。
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// 任务入口的统一签名。
+type TaskFn = fn(&[String]) -> Result<ExitCode>;
+
+struct Task {
+    /// 第一个是主名；其后是别名（对应的 JS 脚本名、IR2 C.md 里的简称）。
+    names: &'static [&'static str],
+    run: TaskFn,
+    about: &'static str,
+}
+
+const TASKS: &[Task] = &[
+    Task {
+        names: &["golden-diff", "golden-diff-check"],
+        run: tasks::golden_diff::run,
+        about: "金标 bless 后逐路径 diff 核对 / --audit 逐提交审计（scripts/golden-diff-check.mjs）",
+    },
+    Task {
+        names: &["lint-attrs", "rust-lint-attrs"],
+        run: tasks::lint_attrs::run,
+        about: "Rust 源码 allow / 缺 reason 的 expect 守卫（scripts/rust-lint-attrs.mjs）",
+    },
+    Task {
+        names: &["dead-pub-fns"],
+        run: tasks::dead_pub_fns::run,
+        about: "生产不可达 pub fn 与 Result<_, String> 棘轮（scripts/dead-pub-fns.mjs）",
+    },
+    Task {
+        names: &["i18n-audit"],
+        run: tasks::i18n_audit::run,
+        about: "i18n 键对拍与引用审计，--check 门禁 / --json（scripts/i18n-audit.mjs）",
+    },
+    Task {
+        names: &["versions", "check-versions"],
+        run: tasks::versions::run,
+        about: "package.json / Cargo 工作区 / tauri.conf 版本一致，--tag（scripts/check-versions.mjs）",
+    },
+    Task {
+        names: &["installer-size", "check-installer-size"],
+        run: tasks::installer_size::run,
+        about: "安装包体积预算（scripts/check-installer-size.mjs）",
+    },
+    Task {
+        names: &["gen-contract-fixture", "contract-fixture", "gen-rust-contract-fixture"],
+        run: tasks::gen_contract_fixture::run,
+        about: "生成 Rust 契约饱和夹具（scripts/gen-rust-contract-fixture.mjs）",
+    },
+    Task {
+        names: &["build-rule-fixture", "rule-fixture"],
+        run: tasks::build_rule_fixture::run,
+        about: "抽取规则表卡牌夹具（scripts/build-rule-fixture.mjs）",
+    },
+    Task {
+        names: &["build-genpool", "genpool"],
+        run: tasks::build_genpool::run,
+        about: "生成 data/rules/genPool.json（scripts/build-genpool.mjs）",
+    },
+    Task {
+        names: &["notices", "gen-third-party-notices"],
+        run: tasks::notices::run,
+        about: "生成 / --check 第三方声明（scripts/gen-third-party-notices.mjs）",
+    },
+    Task {
+        names: &["verify-restore"],
+        run: tasks::verify_restore::run,
+        about: "核对备份目录恢复所需文件（scripts/verify-restore.mjs）",
+    },
+    Task {
+        names: &["cross-win", "cross-build-windows"],
+        run: tasks::cross_win::run,
+        about: "Linux 交叉编译 Windows exe（scripts/cross-build-windows.mjs）",
+    },
+    Task {
+        names: &["build-sidecar", "sidecar"],
+        run: tasks::build_sidecar::run,
+        about: "构建内存侧车 HmReader（scripts/build-sidecar.mjs）",
+    },
+];
+
+fn usage() -> String {
+    let mut out = String::from("用法：cargo xtask <任务> [参数…]\n\n任务：\n");
+    for task in TASKS {
+        let aliases = if task.names.len() > 1 {
+            format!("（别名 {}）", task.names[1..].join(" / "))
+        } else {
+            String::new()
+        };
+        out.push_str(&format!("  {:<22}{}{aliases}\n", task.names[0], task.about));
+    }
+    out
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some((name, rest)) = args.split_first() else {
+        eprint!("{}", usage());
+        return ExitCode::from(2);
+    };
+    if matches!(name.as_str(), "help" | "-h" | "--help") {
+        print!("{}", usage());
+        return ExitCode::SUCCESS;
+    }
+    let Some(task) = TASKS.iter().find(|t| t.names.contains(&name.as_str())) else {
+        eprintln!("xtask：未知任务 {name}\n");
+        eprint!("{}", usage());
+        return ExitCode::from(2);
+    };
+    match (task.run)(rest) {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("[xtask {}] {err}", task.names[0]);
+            ExitCode::FAILURE
+        }
+    }
+}
