@@ -13,7 +13,7 @@
 //! 本页照旧（TS 的切页即强制重拉 `maybeRefetchArena(true)` 也照做）。
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -164,6 +164,10 @@ struct ArenaMemory {
 thread_local! {
     static MEMORY: RefCell<ArenaMemory> = RefCell::new(ArenaMemory::default());
     static REFETCH_TIMER: RefCell<Option<TimeoutHandle>> = const { RefCell::new(None) };
+    /// 参考榜「拉取中」计时（IR2-E-39 r8）：同 TS 模块级状态，切页往返不重置
+    static REF_RETRY: RefCell<RefRetryClock> = RefCell::new(RefRetryClock::default());
+    /// 「拉取中」到点重画的定时器（TS `arenaRefStallTimer`，同时只挂一个）
+    static REF_STALL_TIMER: RefCell<Option<TimeoutHandle>> = const { RefCell::new(None) };
 }
 
 /// 页面信号（`Copy`，可放进视图闭包）；初值取 [`ArenaMemory`]。
@@ -175,6 +179,8 @@ struct ArenaStore {
     show_all: RwSignal<bool>,
     ref_collapsed: RwSignal<bool>,
     expanded: RwSignal<HashSet<String>>,
+    /// 参考榜「拉取中」超时集变了就 +1（TS 把 `arenaRefStalled` 放进 renderArena 指纹：到点那一帧必须重画）
+    ref_tick: RwSignal<u64>,
 }
 
 impl ArenaStore {
@@ -187,6 +193,7 @@ impl ArenaStore {
             show_all: RwSignal::new(m.show_all),
             ref_collapsed: RwSignal::new(m.ref_collapsed),
             expanded: RwSignal::new(m.expanded),
+            ref_tick: RwSignal::new(0),
         }
     }
 }
@@ -794,7 +801,7 @@ enum RefEmpty {
     NoClassData,
     /// 模式未定：首局后自动确定（IR2-G-24，不是警告）
     AutoMode,
-    /// 还在拉取：不同时给「重试」（IR2-E-39）
+    /// 还在拉取：刚进入时不同时给「重试」，持续 20 s 仍没表才补（IR2-E-39，r8）
     Loading,
 }
 
@@ -819,6 +826,84 @@ fn ref_empty_sub(tr: Tr, reason: RefEmpty) -> String {
         RefEmpty::NoClassData => tr.t("arena.refEmpty.noDataSub")(),
         RefEmpty::AutoMode | RefEmpty::Loading => tr.t("arena.refEmpty.loadingSub")(),
     }
+}
+
+/* ───────────────────────── 纯函数：参考榜「拉取中」超时重试（IR2-E-39 r8） ───────────────────────── */
+
+/// 参考榜落在「拉取中」持续这么久仍没表才补「重试」（TS `ARENA_REF_RETRY_AFTER_MS`）。
+const REF_RETRY_AFTER_MS: f64 = 20_000.0;
+
+/// 「拉取中」计时的底账（TS `appArena.ts` 模块级 `arenaRefLoadingSince` / `arenaRefStalled`）。
+/// 只存毫秒数、不碰 DOM，时刻由调用方传入（生产 `js_sys::Date::now()`，单测直接给数）。
+#[derive(Debug, Default)]
+struct RefRetryClock {
+    /// 轮次 id → 进入「拉取中」的时刻（ms）
+    since: BTreeMap<String, f64>,
+    /// 已超时、该露出「重试」的轮次
+    stalled: BTreeSet<String>,
+}
+
+/// 一次判定的结果：已超时，或还差多少毫秒到点。
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum RefStall {
+    Stalled,
+    Wait(f64),
+}
+
+impl RefRetryClock {
+    /// TS `arenaRefLoadingStalled`：起点只记一次（副标题与正文各问一次、热帧重画都不会重置它）。
+    fn observe(&mut self, run_id: &str, now: f64) -> RefStall {
+        let since = *self.since.entry(run_id.to_owned()).or_insert(now);
+        let left = REF_RETRY_AFTER_MS - (now - since);
+        if left <= 0.0 {
+            self.stalled.insert(run_id.to_owned());
+            RefStall::Stalled
+        } else {
+            RefStall::Wait(left)
+        }
+    }
+
+    /// TS `clearArenaRefLoading`：拿到表、换成别的原因（云统计关 / 降级 / 空表）或点了「重试」。
+    fn clear(&mut self, run_id: &str) {
+        self.since.remove(run_id);
+        self.stalled.remove(run_id);
+    }
+
+    /// 到点重算（TS 定时器回调）：到点的轮次记进超时集，返回「超时集变没变」（变了才重画）与
+    /// 「最近一个还没到点的轮次还差多久」（TS 只定一次；这里接着定，同时有几轮在拉取也不漏）。
+    fn tick(&mut self, now: f64) -> (bool, Option<f64>) {
+        let mut changed = false;
+        let mut next: Option<f64> = None;
+        for (id, &since) in &self.since {
+            let left = REF_RETRY_AFTER_MS - (now - since);
+            if left <= 0.0 {
+                changed |= self.stalled.insert(id.clone());
+            } else {
+                next = Some(next.map_or(left, |n| n.min(left)));
+            }
+        }
+        (changed, next)
+    }
+}
+
+/// 参考榜是否「还在拉取」（TS `arenaRefEmptyReason` 的 `loading`：没有表、云统计开着、没降级），
+/// 即 [`ref_empty`] 落到 `AutoMode` / `Loading` 两支。
+fn ref_loading(frame: &ArenaFrame, run: &ArenaRunVM) -> bool {
+    run.ref_cards.is_none() && frame.cloud_stats_enabled && !frame.cloud_degraded
+}
+
+/// 每次渲染参考榜走一步：不在「拉取中」就清掉起点（返回 `None`）；在就记起点、返回是否超时 / 还差多久。
+fn ref_retry_step(
+    clock: &mut RefRetryClock,
+    loading: bool,
+    run_id: &str,
+    now: f64,
+) -> Option<RefStall> {
+    if !loading {
+        clock.clear(run_id);
+        return None;
+    }
+    Some(clock.observe(run_id, now))
 }
 
 /// 参考副标题的职业（宿主 `refKlass`，同 `arenaPickScore.arenaRefKlass` 口径）：职业名，全中立写 `arena.refNeutral`。
@@ -1486,6 +1571,60 @@ fn retry_action(env: Env) -> Option<NoteAction> {
     ))
 }
 
+/// 「拉取中」超时后补的「重试」（IR2-E-39 r8）：先清起点再强制重拉——回包重画时从头计时，
+/// 不会刚点完又挂着「重试」（TS `stalledRetry`）。
+fn stalled_retry_action(env: Env, run_id: &str) -> Option<NoteAction> {
+    let st = env.st;
+    let run_id = run_id.to_owned();
+    Some((
+        env.tr.t("act.retry")(),
+        Box::new(move || {
+            REF_RETRY.with_borrow_mut(|c| c.clear(&run_id));
+            spawn_local(refetch(st));
+        }) as Box<dyn Fn()>,
+    ))
+}
+
+/// 渲染参考榜时调（TS 在 `arenaRefEmptyReason` 里调 `arenaRefLoadingStalled`）：返回本轮是否该露出超时
+/// 「重试」；还没到点时挂一个到点重画的定时器。只动底账与定时器，不写信号。
+fn ref_stalled(st: ArenaStore, frame: &ArenaFrame, run: &ArenaRunVM) -> bool {
+    let loading = ref_loading(frame, run);
+    let now = if loading { js_sys::Date::now() } else { 0.0 };
+    match REF_RETRY.with_borrow_mut(|c| ref_retry_step(c, loading, &run.id, now)) {
+        Some(RefStall::Stalled) => true,
+        Some(RefStall::Wait(left)) => {
+            arm_ref_stall_timer(st, left);
+            false
+        }
+        None => false,
+    }
+}
+
+/// 到点重画的定时器（同时只挂一个）：到点重算超时集，变了才翻 `ref_tick` 让轮次列表重画；
+/// 还有没到点的轮次就接着定下一个。
+fn arm_ref_stall_timer(st: ArenaStore, wait_ms: f64) {
+    if REF_STALL_TIMER.with_borrow(Option::is_some) {
+        return;
+    }
+    let handle = set_timeout_with_handle(
+        move || {
+            REF_STALL_TIMER.with_borrow_mut(|t| *t = None);
+            let (changed, next) = REF_RETRY.with_borrow_mut(|c| c.tick(js_sys::Date::now()));
+            if let Some(next) = next {
+                arm_ref_stall_timer(st, next);
+            }
+            if changed {
+                st.ref_tick.update(|n| *n = n.wrapping_add(1));
+            }
+        },
+        Duration::from_millis(wait_ms.ceil().max(1.0) as u64),
+    );
+    match handle {
+        Ok(handle) => REF_STALL_TIMER.with_borrow_mut(|t| *t = Some(handle)),
+        Err(err) => leptos::logging::warn!("[hm-ui] 参考榜超时计时失败：{err:?}"),
+    }
+}
+
 /// 三选一评分面板（直播三选一优先于轮次快照，同 `arenaPickScore.arenaOfferPreferLive`）。
 fn offer_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM) -> impl IntoView {
     let tr = env.tr;
@@ -1573,6 +1712,12 @@ fn ref_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM, collapsed: bool) ->
     };
     let sub = ref_sub(tr, frame, run);
     let aria_expanded = if collapsed { "false" } else { "true" };
+    // 「拉取中」持续 20 s 仍没表才补「重试」（IR2-E-39 r8）；拿到表 / 换成别的原因时这一步清掉起点
+    let stalled_retry = if ref_stalled(st, frame, run) {
+        stalled_retry_action(env, &run.id)
+    } else {
+        None
+    };
     let body = match run.ref_cards.as_deref().filter(|c| !c.is_empty()) {
         None => match ref_empty(frame, run) {
             RefEmpty::CloudOff => note(
@@ -1593,12 +1738,18 @@ fn ref_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM, collapsed: bool) ->
                 None,
             )
             .into_any(),
-            RefEmpty::AutoMode => {
-                note(NoteTone::Info, tr.t("arena.refEmpty.autoMode")(), None).into_any()
-            }
-            RefEmpty::Loading => {
-                note(NoteTone::Info, tr.t("arena.refEmpty.loading")(), None).into_any()
-            }
+            RefEmpty::AutoMode => note(
+                NoteTone::Info,
+                tr.t("arena.refEmpty.autoMode")(),
+                stalled_retry,
+            )
+            .into_any(),
+            RefEmpty::Loading => note(
+                NoteTone::Info,
+                tr.t("arena.refEmpty.loading")(),
+                stalled_retry,
+            )
+            .into_any(),
         },
         Some(cards) => {
             // IR2-G-24：模式未定时宿主按普通竞技场统计回落——注明口径与「首局后自动校正」
@@ -1910,6 +2061,12 @@ pub fn ArenaPage() -> impl IntoView {
     let st = ArenaStore::restore();
     let env = Env { ctx, tr, st };
     let frame = Memo::new(move |_| ctx.state.with(|s| ArenaFrame::of(s.as_deref())));
+    // 「拉取中」到点定时器捕获的是上次进页的信号：重进本页先撤掉，由首次渲染按本次的信号重定（IR2-E-39 r8）
+    REF_STALL_TIMER.with_borrow_mut(|t| {
+        if let Some(handle) = t.take() {
+            handle.clear();
+        }
+    });
 
     // 切到本页：强制重拉（TS app.ts `if (tab === 'arena') void maybeRefetchArena(true)`）
     Effect::new(move |prev: Option<bool>| {
@@ -1951,6 +2108,8 @@ pub fn ArenaPage() -> impl IntoView {
         let expanded = st.expanded.get();
         let collapsed = st.ref_collapsed.get();
         let error = st.load_error.get();
+        // 参考榜「拉取中」到点（IR2-E-39 r8）：超时集变了要重画出「重试」
+        st.ref_tick.track();
         let f = frame.get();
         // 有缓存时失败只在列表顶上挂一行 `.note.err`，不吞列表（§5.6）
         let error_note = (error && !runs.is_empty())
@@ -2489,6 +2648,82 @@ mod tests {
             ref_sub(tr, &frame(true, false), &pending),
             "arena.refEmpty.loadingSub"
         );
+    }
+
+    /// r7UiBArena「IR2-E-39（r8）」：「拉取中」只在 AutoMode / Loading 两支，云统计关 / 降级 / 有表（含空表）都不算。
+    #[test]
+    fn ref_loading_is_exactly_the_two_pending_branches() {
+        let pending = run(json!({ "mode": "normal" }));
+        let auto = run(json!({}));
+        let empty_table = run(json!({ "mode": "normal", "refCards": [] }));
+        for (f, r) in [
+            (frame(true, false), &pending),
+            (frame(true, false), &auto),
+            (frame(false, false), &pending),
+            (frame(true, true), &pending),
+            (frame(true, false), &empty_table),
+        ] {
+            let pending_branch = matches!(ref_empty(&f, r), RefEmpty::AutoMode | RefEmpty::Loading);
+            assert_eq!(ref_loading(&f, r), pending_branch, "{:?}", ref_empty(&f, r));
+        }
+        assert!(ref_loading(&frame(true, false), &pending));
+        assert!(!ref_loading(&frame(true, false), &empty_table));
+    }
+
+    /// r7UiBArena「IR2-E-39（r8）」同序：0 / 19 s 不给、21 s 给；点「重试」从头计时；拿到过表后不沿用旧起点。
+    #[test]
+    fn ref_retry_appears_after_twenty_seconds_and_restarts_on_click() {
+        let mut clock = RefRetryClock::default();
+        let id = "e39-stall";
+        assert_eq!(
+            ref_retry_step(&mut clock, true, id, 1_000.0),
+            Some(RefStall::Wait(20_000.0)),
+            "刚进入「拉取中」不给重试"
+        );
+        assert_eq!(
+            ref_retry_step(&mut clock, true, id, 20_000.0),
+            Some(RefStall::Wait(1_000.0)),
+            "19 s 仍不给，起点不被重画重置"
+        );
+        assert_eq!(
+            ref_retry_step(&mut clock, true, id, 22_000.0),
+            Some(RefStall::Stalled),
+            "21 s：拉取卡住、宿主又没置降级——补「重试」"
+        );
+        // 点「重试」：清起点，回包重画时从头计时
+        clock.clear(id);
+        assert_eq!(
+            ref_retry_step(&mut clock, true, id, 22_500.0),
+            Some(RefStall::Wait(20_000.0)),
+            "点重试后没有重新计时"
+        );
+        // 表到了：起点清掉；之后表又没了也从头计时
+        assert_eq!(ref_retry_step(&mut clock, false, id, 0.0), None);
+        assert_eq!(
+            ref_retry_step(&mut clock, true, id, 61_000.0),
+            Some(RefStall::Wait(20_000.0)),
+            "拿到过表之后仍沿用旧的超时起点"
+        );
+    }
+
+    /// 到点重算：到点的轮次进超时集（只报一次变化），还没到点的给出下一次等待；几轮同时在拉取也不漏。
+    #[test]
+    fn ref_retry_tick_marks_due_runs_and_schedules_the_next() {
+        let mut clock = RefRetryClock::default();
+        assert_eq!(clock.observe("a", 0.0), RefStall::Wait(20_000.0));
+        assert_eq!(clock.observe("b", 5_000.0), RefStall::Wait(20_000.0));
+        assert_eq!(clock.tick(19_000.0), (false, Some(1_000.0)));
+        assert_eq!(clock.tick(20_000.0), (true, Some(5_000.0)), "a 到点");
+        assert_eq!(clock.observe("a", 20_000.0), RefStall::Stalled);
+        assert_eq!(
+            clock.tick(20_001.0),
+            (false, Some(4_999.0)),
+            "a 不重复报变化"
+        );
+        assert_eq!(clock.tick(25_000.0), (true, None), "b 到点、没有下一次");
+        clock.clear("a");
+        clock.clear("b");
+        assert_eq!(clock.tick(90_000.0), (false, None), "清掉后不再计时");
     }
 
     #[test]
