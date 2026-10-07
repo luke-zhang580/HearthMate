@@ -110,10 +110,10 @@ pub(crate) fn run_action(env: Env, action: &StatusActionVM) {
         StatusActionKind::EnableOverlay => spawn_write(tr, json!({ "overlayEnabled": true })),
         StatusActionKind::UnlockOverlay => spawn_write(tr, json!({ "clickThroughLocked": false })),
         StatusActionKind::RefreshCards => refresh_cards(env),
-        // TS `toast('unknown', t(messageKey))`：主窗 toast 宿主只有四档，unknown 落 info（报告登记）
+        // TS `toast('unknown', t(messageKey))`
         StatusActionKind::Explain => {
             let key = action.message_key.as_deref().unwrap_or("");
-            toast(ToastKind::Info, tr.now().text(key));
+            toast(ToastKind::Unknown, tr.now().text(key));
         }
         StatusActionKind::ExportDiagnostics => export_diagnostics(env),
         StatusActionKind::OpenBackups => spawn_local(open_dir(

@@ -1,8 +1,8 @@
-//! 确认对话框与说明框（FINAL-SPEC v1.1 §4.3；TS `ui/modal.ts` / `ui/infoDialog.ts` 的宿主节点）。
+//! 确认对话框（FINAL-SPEC v1.1 §4.3；TS `ui/modal.ts` 的宿主节点）。说明框 `dialog#hm-info` 在 `feedback::info`。
 //!
 //! DOM 与 `index.html` 1:1：`dialog#hm-modal.hm-modal`（`h2#hm-modal-title` / `p#hm-modal-body` /
 //! 隐藏的 `input#hm-modal-input` / `.actions` 里「取消」`#hm-modal-cancel` +「确认」
-//! `#hm-modal-confirm`），`dialog#hm-info.hm-modal.hm-info`（标题 / 正文宿主 / 动作行 + 常驻「关闭」）。
+//! `#hm-modal-confirm`）。
 //!
 //! 行为同 TS `confirmModal`：
 //! - `true` = 点了确认；Esc（原生 `close` 事件）/ 取消 / 点遮罩都算 `false`；
@@ -242,34 +242,6 @@ pub fn ModalHost(tr: Tr) -> impl IntoView {
                     on:click=move |_| finish(true)
                 >
                     {confirm_label}
-                </button>
-            </div>
-        </dialog>
-    }
-}
-
-fn close_info() {
-    if let Some(dialog) = element::<web_sys::HtmlDialogElement>("hm-info") {
-        dialog.close();
-    }
-}
-
-/// `dialog#hm-info`（说明型对话框：恢复说明 / 关于）的宿主节点。批 1 只放骨架与「关闭」；
-/// 打开它的入口（关于 / 恢复说明，TS `ui/about.ts` / `showInfoDialog`）随状态页在批 2 迁移。
-#[component]
-pub fn InfoHost(tr: Tr) -> impl IntoView {
-    view! {
-        <dialog id="hm-info" class="hm-modal hm-info" aria-labelledby="hm-info-title">
-            <h2 id="hm-info-title"></h2>
-            <div id="hm-info-body" class="hm-info-body"></div>
-            <div class="actions" id="hm-info-actions">
-                <button
-                    type="button"
-                    id="hm-info-close"
-                    class="btn primary"
-                    on:click=move |_| close_info()
-                >
-                    <span data-i18n="fatal.dismiss">{tr.t("fatal.dismiss")}</span>
                 </button>
             </div>
         </dialog>

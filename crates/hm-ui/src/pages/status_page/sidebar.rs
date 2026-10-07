@@ -49,8 +49,8 @@ fn tone_kind(tone: StatusTone) -> ToastKind {
         StatusTone::Ok => ToastKind::Ok,
         StatusTone::Warn => ToastKind::Warn,
         StatusTone::Err => ToastKind::Err,
-        // 主窗 toast 宿主只有四档：unknown 落 info（报告登记）
-        StatusTone::Info | StatusTone::Unknown => ToastKind::Info,
+        StatusTone::Info => ToastKind::Info,
+        StatusTone::Unknown => ToastKind::Unknown,
     }
 }
 

@@ -10,9 +10,9 @@
 //!   置灰并说明原因（D-11）；当前库是应用内刷新生成的才出「恢复原型库」。
 //! - 只有战棋局（摘要 `shareCard.bgOnly`，IR2-E-23）时整卡收起（TS 在 `appMatches.ts` 里切这张卡的 `.hidden`）。
 //!
-//! 与 TS 的差异：草稿报告 TS 用说明框 `showInfoDialog`（`#hm-info`，正文含来源 / 新增 / 疑似过期 / 未收录 /
-//! 查不到的核心卡）；hm-ui 的 `feedback` 目前只有 `InfoHost` 骨架、没有打开说明框的接口，这里走 TS 自带的
-//! 降级路径——确认框只写摘要句（`matrix.draft.summary`），确认后同样 `apply`。缺口登记在交付报告里。
+//! 草稿报告照 TS 用说明框（`feedback::show_info`，`#hm-info`：正文含来源 / 摘要 / 补丁 / 新增 / 疑似过期 / 未收录 /
+//! 查不到的核心卡，动作「确认写入」）；没有说明框宿主时走 TS 自带的降级路径——确认框只写摘要句
+//! （`matrix.draft.summary`），确认后同样 `apply`。
 //! 格内胜率 `round(w / (w + l) × 100)` 与色阶照 TS 前端算（宿主 `ArchetypeMatrixRow` 只给桶）。
 
 use std::cell::RefCell;
@@ -30,7 +30,7 @@ use serde::Serialize;
 use super::{MatchQuery, MatchesCtx};
 use crate::app::use_app;
 use crate::bridge::{self, BridgeError};
-use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
+use crate::feedback::{confirm, show_info, toast, ConfirmSpec, InfoAction, InfoBody, ToastKind};
 use crate::i18n::{I18n, Tr};
 use crate::pages::{icon, js_round, t_enum, wr_tone};
 
@@ -419,6 +419,149 @@ fn draft_summary(d: &I18n, r: &ArchetypeRefreshReport) -> String {
     )
 }
 
+/* ───────────── 草稿报告正文（说明框，TS `buildDraftBody`） ───────────── */
+
+/// 草稿报告的一块正文。
+#[derive(Clone, Debug, PartialEq)]
+enum DraftBlock {
+    /// 段落（`hint` = `p.hint` 次要说明）
+    Para { text: String, hint: bool },
+    /// 小节标题 `h3` + `ul.matrix-draft-list`（空表整节不出，TS `listSection`）
+    List { title: String, items: Vec<String> },
+}
+
+/// 未收录原因 → 文案（逐条字面键，TS `skipReasonText`）。
+fn skip_reason_text(d: &I18n, reason: hm_contract::ipc::DraftSkipReason) -> String {
+    use hm_contract::ipc::DraftSkipReason as R;
+    match reason {
+        R::Detail => d.text("matrix.draft.skip.detail"),
+        R::Class => d.text("matrix.draft.skip.class"),
+        R::Cores => d.text("matrix.draft.skip.cores"),
+        R::Invalid => d.text("matrix.draft.skip.invalid"),
+    }
+}
+
+/// 局数（云端按场均折算的浮点）写成 `String(Math.round(x))`。
+fn games_text(x: f64) -> String {
+    crate::pages::js_num(crate::pages::js_round(x))
+}
+
+/// 草稿报告正文（TS `buildDraftBody`）：来源（D-11）→ 摘要 → 补丁变化 → 新增 / 疑似过期 / 未收录 /
+/// 查不到的核心卡 → 明细拉取失败 → 确认说明。
+fn draft_blocks(d: &I18n, r: &ArchetypeRefreshReport) -> Vec<DraftBlock> {
+    let para = |text: String, hint: bool| DraftBlock::Para { text, hint };
+    let mut out = vec![
+        para(
+            d.format(
+                "matrix.draft.source",
+                &[
+                    ("source", r.source.as_str()),
+                    ("format", r.slice.format.as_str()),
+                    ("rank", r.slice.rank.as_str()),
+                    ("time", r.slice.time.as_str()),
+                ],
+            ),
+            true,
+        ),
+        para(draft_summary(d, r), false),
+    ];
+    let upstream = r
+        .upstream_patch
+        .as_deref()
+        .filter(|up| !up.is_empty() && r.base_patch.as_deref() != Some(*up));
+    if let Some(up) = upstream {
+        let from = r.base_patch.as_deref().unwrap_or("—");
+        out.push(para(
+            d.format("matrix.draft.patch", &[("from", from), ("to", up)]),
+            false,
+        ));
+    }
+    if r.additions.is_empty() {
+        out.push(para(d.text("matrix.draft.noAdditions"), false));
+    }
+    let unknown = d.text("misc.unknown");
+    let added = r.additions.iter().map(|a| {
+        let klass = d.enum_text("class", Some(a.klass.as_str()), &unknown);
+        let games = games_text(a.total_games);
+        let cards = a
+            .core_cards
+            .iter()
+            .map(|c| c.name.as_deref().unwrap_or(c.id.as_str()))
+            .collect::<Vec<_>>()
+            .join(" / ");
+        d.format(
+            "matrix.draft.addedItem",
+            &[
+                ("name", a.name.as_str()),
+                ("klass", klass.as_str()),
+                ("games", games.as_str()),
+                ("cards", cards.as_str()),
+            ],
+        )
+    });
+    let stale = r.report.likely_stale.iter().map(|s| {
+        match s.name_en.as_deref().filter(|n| !n.is_empty()) {
+            Some(name) => d.format(
+                "matrix.draft.staleItem",
+                &[("id", s.id.as_str()), ("name", name)],
+            ),
+            None => s.id.clone(),
+        }
+    });
+    let skipped = r.skipped.iter().map(|s| {
+        let games = games_text(s.total_games);
+        let reason = skip_reason_text(d, s.reason);
+        d.format(
+            "matrix.draft.skippedItem",
+            &[
+                ("name", s.name.as_str()),
+                ("games", games.as_str()),
+                ("reason", reason.as_str()),
+            ],
+        )
+    });
+    let unknown_cards = r
+        .report
+        .unknown_core_cards
+        .iter()
+        .map(|u| format!("{}: {}", u.archetype_id, u.card_id));
+    let lists: [(&str, Vec<String>); 4] = [
+        ("matrix.draft.added", added.collect()),
+        ("matrix.draft.stale", stale.collect()),
+        ("matrix.draft.skipped", skipped.collect()),
+        ("matrix.draft.unknownCards", unknown_cards.collect()),
+    ];
+    for (key, items) in lists {
+        if !items.is_empty() {
+            out.push(DraftBlock::List {
+                title: d.text(key),
+                items,
+            });
+        }
+    }
+    if !r.detail_failures.is_empty() {
+        let n = r.detail_failures.len() as i64;
+        out.push(para(d.format_plural("matrix.draft.failures", n, &[]), true));
+    }
+    out.push(para(d.text("matrix.draft.confirmNote"), true));
+    out
+}
+
+/// 把草稿报告铺进说明框正文。
+fn render_draft(body: &InfoBody, blocks: &[DraftBlock]) {
+    for block in blocks {
+        match block {
+            DraftBlock::Para { text, hint } => {
+                body.paragraph(text, if *hint { "hint" } else { "" })
+            }
+            DraftBlock::List { title, items } => {
+                body.heading(title, "");
+                body.list("matrix-draft-list", items);
+            }
+        }
+    }
+}
+
 /// 回包的失败码：失败信封给 `Some(code)`，其余（报告 / 已写入 / 已撤销）`None`。
 fn reply_error(reply: &ArchetypeRefreshReply) -> Option<&str> {
     match reply {
@@ -499,9 +642,23 @@ fn start_refresh(env: Env) {
         let ArchetypeRefreshReply::Report(report) = reply else {
             return;
         };
-        // 说明框接口缺失：走 TS 的降级路径（确认框 + 摘要句），见模块头
+        // 草稿报告给用户看，确认才写入（PR-01）：点刷新不会直接写库
+        let title = d.text("matrix.draft.title");
+        let blocks = draft_blocks(&d, &report);
+        let draft_id = report.draft_id.clone();
+        let shown = show_info(
+            &title,
+            |body| render_draft(body, &blocks),
+            vec![InfoAction::new("matrix.draft.apply", true, move || {
+                spawn_local(apply_draft(env, draft_id.clone()));
+            })],
+        );
+        if shown {
+            return;
+        }
+        // 没有说明框宿主：退回确认框，至少让用户看到摘要再决定（TS 同一降级）
         let ok = confirm(ConfirmSpec {
-            title: d.text("matrix.draft.title"),
+            title,
             body: draft_summary(&d, &report),
             confirm_label: d.text("matrix.draft.apply"),
             danger: false,
@@ -1015,6 +1172,92 @@ mod tests {
             None,
             "报告不是失败"
         );
+    }
+
+    /// rendererArchetypeMatrix.test.ts ③：草稿报告正文含来源 / 摘要 / 新增 / 疑似过期 / 未收录（TS `buildDraftBody`）；
+    /// 补丁变了才写补丁行，空小节整节不出，最后是确认说明。
+    #[test]
+    fn draft_report_blocks_follow_build_draft_body() {
+        let d = I18n::new(
+            "zh-CN".to_owned(),
+            [
+                ("matrix.draft.patch", "{from} → {to}"),
+                (
+                    "matrix.draft.addedItem",
+                    "{name}（{klass}，{games} 局）：{cards}",
+                ),
+                ("matrix.draft.staleItem", "{id}（{name}）"),
+                ("matrix.draft.skippedItem", "{name} · {games} · {reason}"),
+                ("matrix.draft.skip.class", "职业不明"),
+                ("class.HUNTER", "猎人"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        );
+        // TS 用例的 `REPORT`
+        let mut report: ArchetypeRefreshReport = serde_json::from_value(serde_json::json!({
+            "ok": true, "draftId": "0123abcd0123abcd", "generatedAt": 1, "source": "Firestone",
+            "slice": { "format": "standard", "rank": "legend-diamond", "time": "last-patch" },
+            "basePatch": "36.6", "upstreamPatch": "36.8", "localCount": 28, "cloudCount": 24,
+            "report": {
+                "likelyStale": [{ "id": "mage-old", "nameEn": "Old Mage" }],
+                "missingLocally": [], "unknownCoreCards": []
+            },
+            "additions": [{
+                "id": "face-hunter-cloud2", "cloudId": 2, "klass": "HUNTER", "name": "Face Hunter",
+                "coreCards": [{ "id": "H1", "name": "猎1", "perGame": 1.8 }, { "id": "H2", "perGame": 1.2 }],
+                "totalGames": 799.6
+            }],
+            "skipped": [{ "cloudId": 3, "name": "mixed", "totalGames": 10.0, "reason": "class" }],
+            "detailFailures": []
+        }))
+        .expect("草稿样例");
+        let para = |text: &str, hint: bool| DraftBlock::Para {
+            text: text.to_owned(),
+            hint,
+        };
+        let list = |title: &str, item: &str| DraftBlock::List {
+            title: title.to_owned(),
+            items: vec![item.to_owned()],
+        };
+        assert_eq!(
+            draft_blocks(&d, &report),
+            vec![
+                para("matrix.draft.source", true),
+                para("matrix.draft.summary", false),
+                para("36.6 → 36.8", false),
+                list(
+                    "matrix.draft.added",
+                    "Face Hunter（猎人，800 局）：猎1 / H2"
+                ),
+                list("matrix.draft.stale", "mage-old（Old Mage）"),
+                list("matrix.draft.skipped", "mixed · 10 · 职业不明"),
+                para("matrix.draft.confirmNote", true),
+            ]
+        );
+        // 补丁没变不写补丁行；没有新增写「无新增」；查不到的核心卡与明细失败各出一块
+        report.upstream_patch = Some("36.6".to_owned());
+        report.additions.clear();
+        report.report.likely_stale[0].name_en = None;
+        report.report.unknown_core_cards = vec![hm_contract::ipc::UnknownCoreCard {
+            archetype_id: "druid-ramp".to_owned(),
+            card_id: "X9".to_owned(),
+        }];
+        report.detail_failures = vec![7, 8];
+        let blocks = draft_blocks(&d, &report);
+        assert_eq!(blocks[2], para("matrix.draft.noAdditions", false));
+        assert_eq!(
+            blocks[3],
+            list("matrix.draft.stale", "mage-old"),
+            "无英文名只写 id"
+        );
+        assert_eq!(
+            blocks[5],
+            list("matrix.draft.unknownCards", "druid-ramp: X9")
+        );
+        assert_eq!(blocks[6], para("matrix.draft.failures", true));
+        assert_eq!(blocks.len(), 8);
     }
 
     #[test]

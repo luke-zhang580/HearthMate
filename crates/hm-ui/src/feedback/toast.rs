@@ -20,13 +20,17 @@ use leptos::prelude::*;
 
 use crate::i18n::Tr;
 
-/// 四通道的状态档（TS `ToastKind` 的主窗子集）。
+/// 状态档（TS `ToastKind` 六态；类名即 `tokens.css` 状态六态的 `--st` 挂点）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToastKind {
     Ok,
     Info,
     Warn,
     Err,
+    /// 样本不足（`i-sample-f`；悬浮层 notify 带 `sample` 时落到这里）
+    Sample,
+    /// 状态不明（`i-unknown`；状态页「为什么」说明 `explain`、恢复结论的 unknown 档，TS `toast('unknown', …)`）
+    Unknown,
 }
 
 impl ToastKind {
@@ -37,6 +41,8 @@ impl ToastKind {
             Self::Info => "info",
             Self::Warn => "warn",
             Self::Err => "err",
+            Self::Sample => "sample",
+            Self::Unknown => "unknown",
         }
     }
 
@@ -47,13 +53,15 @@ impl ToastKind {
             Self::Info => "#i-info-f",
             Self::Warn => "#i-warn-f",
             Self::Err => "#i-err-f",
+            Self::Sample => "#i-sample-f",
+            Self::Unknown => "#i-unknown",
         }
     }
 
-    /// §4.3：ok / info 4 s、warn 6 s、err 常驻（0）。
+    /// §4.3：ok / info / sample / unknown 4 s、warn 6 s、err 常驻（0）。
     fn default_duration_ms(self) -> u32 {
         match self {
-            Self::Ok | Self::Info => 4000,
+            Self::Ok | Self::Info | Self::Sample | Self::Unknown => 4000,
             Self::Warn => 6000,
             Self::Err => 0,
         }
@@ -346,6 +354,25 @@ mod tests {
             0,
             "sticky 优先"
         );
+    }
+
+    /// TS `ui/toast.ts` 的 `ICONS` / `DURATION` 六态逐项对照（类名即 `.toast.<kind>`）。
+    #[test]
+    fn six_kinds_match_ts_icons_and_durations() {
+        let d = ToastOpts::default();
+        let table = [
+            (ToastKind::Ok, "ok", "#i-ok-f", 4000),
+            (ToastKind::Info, "info", "#i-info-f", 4000),
+            (ToastKind::Warn, "warn", "#i-warn-f", 6000),
+            (ToastKind::Err, "err", "#i-err-f", 0),
+            (ToastKind::Sample, "sample", "#i-sample-f", 4000),
+            (ToastKind::Unknown, "unknown", "#i-unknown", 4000),
+        ];
+        for (kind, class, icon, ms) in table {
+            assert_eq!(kind.as_str(), class);
+            assert_eq!(kind.icon(), icon, "{class}");
+            assert_eq!(effective_duration_ms(kind, d), ms, "{class}");
+        }
     }
 
     #[test]
