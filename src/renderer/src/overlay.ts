@@ -10,7 +10,7 @@ import {
   displayDeckName,
   isArenaGameType,
 } from './shared/i18n.js';
-import { applySkinIfChanged } from './skin.js';
+import { applySkinIfChanged, applySkinVMIfChanged, onSystemSchemeChange } from './skin.js';
 import { hideTip, installTips, setTip, setTipKv } from './ui/tip.js';
 import {
   icon,
@@ -336,8 +336,8 @@ function renderOverlayBoard(secOn: boolean): void {
 /**
  * 每帧都要重刷的「窗壳」：语言、皮肤 token、缩放分母、穿透锁定标记、阶段与默认展开集、
  * 面板根字号。与面板内容无关，不看面板指纹，整段跑一遍——除皮肤外这几样加起来只是
- * 十几次属性写入，比为它们各维护一份指纹便宜；皮肤要 JSON 解析高级层、写几十个 token、
- * 落 localStorage，单独走 skin.applySkinIfChanged 的设置指纹守卫（UI-05）。
+ * 十几次属性写入，比为它们各维护一份指纹便宜；皮肤要写几十个 token、落 localStorage，
+ * 单独走 skin.applySkinVMIfChanged 的守卫（分片对象 / 内容不变不重写，UI-05）。
  */
 /** 上次回写 data-i18n-aria 时的语言：只在切语言时重扫整棵 DOM */
 let lastI18nAttrsLang = '';
@@ -349,11 +349,16 @@ function applyFrameChrome(s: AppSettings): void {
     lastI18nAttrsLang = state!.lang;
     applyI18nAttrs(document);
   }
-  // §7.5 悬浮层注入点：皮肤 token + `--panel-alpha`（按 preset / base 钳制）统一交给
-  // skin.ts，渲染层不再另写 --panel-alpha，避免两处打架。指纹守卫与主窗同一份
-  // （SKIN_FP_KEYS + 系统深浅色 + 宿主）：皮肤设置没变的帧不重算、不写 localStorage（UI-05）。
+  // §7.5 悬浮层注入点：皮肤 token + `--panel-alpha`（按 preset / 面板面明暗钳制）统一交给
+  // skin.ts，渲染层不再另写 --panel-alpha，避免两处打架。
+  // WASM 批 3「皮肤单源」：令牌表与宿主属性由宿主算好随 `skin` 分片下发（SkinFrameVM），这里只按
+  // 本窗口（悬浮层 / 独立面板窗都取 overlay 那套）与系统深浅色（跟随系统时取 autoLight）挑一套写进去；
+  // 分片对象没换、或换了对象但挑出来的内容相同，都不重写、不写 localStorage（UI-05）。
+  // 分片缺席（宿主恒给；只有老宿主 / 没带 skin 的 DOM 夹具）时回落到按设置派生（主窗那条路径，
+  // 指纹守卫 SKIN_FP_KEYS + 系统深浅色 + 宿主）。
   try {
-    applySkinIfChanged({ ...s, overlayOpacity: s.overlayOpacity });
+    if (state!.skin) applySkinVMIfChanged(state!.skin);
+    else applySkinIfChanged({ ...s, overlayOpacity: s.overlayOpacity });
   } catch (err) {
     // 皮肤是装饰层：解析失败不能连累整帧渲染（否则悬浮层直接白屏挂 fatal 横幅）
     console.error('[overlay] applySkin failed:', err);
@@ -2033,6 +2038,9 @@ async function main(): Promise<void> {
   // （D-12），事件委托照常工作，overlayFrame 另在 mousemove 上按 altKey 立即唤出（不等 350ms）
   installTips();
   window.addEventListener('resize', () => scheduleRender());
+  // 「基底 = 跟随系统」时，系统换深浅色不会带来任何 state 变化（宿主分片里两套都给了），只能自己听：
+  // 重渲染一帧，窗壳按新的系统偏好改挑 autoLight / 默认那套（与主窗 app.ts 同一做法）
+  onSystemSchemeChange(() => scheduleRender());
   render();
   ensureTurnElapsedTimer();
   api.onState((s) => {
