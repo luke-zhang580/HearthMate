@@ -1336,6 +1336,7 @@ export const CONTRACT_VECTORS = {
     "AffectKind",
     "AppSettings",
     "AppState",
+    "ArchetypeCellVM",
     "ArchetypeDiffReport",
     "ArchetypeLibraryInfo",
     "ArchetypeMatrix",

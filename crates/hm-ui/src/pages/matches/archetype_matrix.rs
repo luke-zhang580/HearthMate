@@ -13,7 +13,8 @@
 //! 与 TS 的差异：草稿报告 TS 用说明框 `showInfoDialog`（`#hm-info`，正文含来源 / 新增 / 疑似过期 / 未收录 /
 //! 查不到的核心卡）；hm-ui 的 `feedback` 目前只有 `InfoHost` 骨架、没有打开说明框的接口，这里走 TS 自带的
 //! 降级路径——确认框只写摘要句（`matrix.draft.summary`），确认后同样 `apply`。缺口登记在交付报告里。
-//! 格内胜率 `round(w / (w + l) × 100)` 与色阶照 TS 前端算（宿主 `ArchetypeMatrixRow` 只给桶）。
+//! 格内胜率、色阶、样本少读宿主 `ArchetypeMatrixRow.cellViews` / `totalView` 与阈值 `ArchetypeMatrix.thinMin`
+//! （r10 补缺，hm-data `archetypes::matrix`），前端不再算 `round(w / (w + l) × 100)`、不比 56 / 45 / 5。
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use hm_contract::ipc::{
     ArchetypeLibraryInfo, ArchetypeMatrix, ArchetypeMatrixDeck, ArchetypeMatrixRow,
     ArchetypeOrigin, ArchetypeRefreshReply, ArchetypeRefreshReport, IpcReply,
 };
+use hm_contract::match_views::ArchetypeCellVM;
 use hm_contract::types::MatchSummaryBucket;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -32,10 +34,7 @@ use crate::app::use_app;
 use crate::bridge::{self, BridgeError};
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
 use crate::i18n::{I18n, Tr};
-use crate::pages::{icon, js_round, t_enum, wr_tone};
-
-/// 一格少于这么多局只作参考（个人数据样本小，阈值远低于云端的 200；TS `MATRIX_SAMPLE_MIN`）。
-const MATRIX_SAMPLE_MIN: i64 = 5;
+use crate::pages::{icon, t_enum, wire_str};
 
 /* ───────────────────────── 拉取 ───────────────────────── */
 
@@ -157,12 +156,6 @@ async fn refetch_current(env: Env) {
 
 /* ───────────────────────── 纯函数：矩阵模型 ───────────────────────── */
 
-/// 胜率（百分比整数）；没有分出胜负的局时为 `None`。
-fn rate_of(b: &MatchSummaryBucket) -> Option<i64> {
-    let decided = b.w + b.l;
-    (decided > 0).then(|| js_round(b.w as f64 / decided as f64 * 100.0) as i64)
-}
-
 fn deck_label(tr: Tr, d: &ArchetypeMatrixDeck) -> String {
     if d.other == Some(true) {
         return tr.t("matrix.otherDecks")();
@@ -201,9 +194,10 @@ fn library_text(tr: Tr, lib: Option<&ArchetypeLibraryInfo>) -> String {
     tr.fmt_plural(key, lib.count, &[("patch", patch)])
 }
 
-fn cell_tip(tr: Tr, deck: &str, arch: &str, b: &MatchSummaryBucket) -> String {
+/// 格说明（`cellTip`）：胜率读宿主投影，没有（没有分出胜负 / 旧宿主）写「—」。
+fn cell_tip(tr: Tr, deck: &str, arch: &str, b: &MatchSummaryBucket, rate: Option<i64>) -> String {
     let (w, l) = (b.w.to_string(), b.l.to_string());
-    let rate = rate_of(b).map_or_else(|| "—".to_owned(), |r| r.to_string());
+    let rate = rate.map_or_else(|| "—".to_owned(), |r| r.to_string());
     tr.fmt(
         "matrix.cellTip",
         &[
@@ -221,8 +215,8 @@ fn cell_tip(tr: Tr, deck: &str, arch: &str, b: &MatchSummaryBucket) -> String {
 struct CellModel {
     /// `W-L` / `W-L-T`；`None` = 没有对局（写「—」挂 `.matrix-empty-cell`，不挂说明）
     record: Option<String>,
-    /// 胜率文本与三档色阶类
-    rate: Option<(String, &'static str)>,
+    /// 胜率文本与三档色阶类（宿主 `rateTone` 的线上字面量）
+    rate: Option<(String, String)>,
     /// 样本少时的 ○ 标记文本（`state.sampleN`）
     thin: Option<String>,
     tip: Option<String>,
@@ -230,7 +224,15 @@ struct CellModel {
     total: bool,
 }
 
-fn cell_model(tr: Tr, b: &MatchSummaryBucket, tip: String, total: bool) -> CellModel {
+/// `view` 是宿主给这一格的展示投影；`thin_min` 是宿主的样本少阈值（只进说明文字）。
+fn cell_model(
+    tr: Tr,
+    b: &MatchSummaryBucket,
+    view: Option<&ArchetypeCellVM>,
+    tip: String,
+    total: bool,
+    thin_min: i64,
+) -> CellModel {
     if b.total == 0 {
         return CellModel {
             record: None,
@@ -245,10 +247,13 @@ fn cell_model(tr: Tr, b: &MatchSummaryBucket, tip: String, total: bool) -> CellM
     } else {
         format!("{}-{}", b.w, b.l)
     };
-    let rate = rate_of(b).map(|r| (format!("{r}%"), wr_tone(r as f64)));
-    let is_thin = b.total < MATRIX_SAMPLE_MIN;
+    let rate = view.and_then(|v| {
+        v.rate
+            .map(|r| (format!("{r}%"), wire_str(&v.rate_tone).unwrap_or_default()))
+    });
+    let is_thin = view.is_some_and(|v| v.thin);
     let (thin, tip) = if is_thin {
-        let (n, min) = (b.total.to_string(), MATRIX_SAMPLE_MIN.to_string());
+        let (n, min) = (b.total.to_string(), thin_min.to_string());
         (
             Some(tr.fmt("state.sampleN", &[("n", n.as_str())])),
             format!(
@@ -283,8 +288,8 @@ struct RowModel {
     cells: Vec<CellModel>,
 }
 
-/// `deck_labels` 与 `decks` 逐列对齐；宿主少给的格按空桶补。
-fn row_model(tr: Tr, deck_labels: &[String], r: &ArchetypeMatrixRow) -> RowModel {
+/// `deck_labels` 与 `decks` 逐列对齐；宿主少给的格按空桶补（投影缺省时不写胜率、不标样本少）。
+fn row_model(tr: Tr, deck_labels: &[String], r: &ArchetypeMatrixRow, thin_min: i64) -> RowModel {
     let label = row_label(tr, r);
     let mut notes = Vec::new();
     if r.backfilled > 0 {
@@ -303,20 +308,28 @@ fn row_model(tr: Tr, deck_labels: &[String], r: &ArchetypeMatrixRow) -> RowModel
         .collect::<Vec<_>>()
         .join("\n");
     let empty = MatchSummaryBucket::default();
+    let views = r.cell_views.as_deref().unwrap_or_default();
     let mut cells: Vec<CellModel> = deck_labels
         .iter()
         .enumerate()
         .map(|(i, deck)| {
             let b = r.cells.get(i).unwrap_or(&empty);
-            cell_model(tr, b, cell_tip(tr, deck, &label, b), false)
+            let view = views.get(i);
+            let tip = cell_tip(tr, deck, &label, b, view.and_then(|v| v.rate));
+            cell_model(tr, b, view, tip, false, thin_min)
         })
         .collect();
     let total_label = tr.t("matrix.colTotal")();
-    cells.push(cell_model(
+    let total_view = r.total_view.as_ref();
+    let total_tip = cell_tip(
         tr,
+        &total_label,
+        &label,
         &r.total,
-        cell_tip(tr, &total_label, &label, &r.total),
-        true,
+        total_view.and_then(|v| v.rate),
+    );
+    cells.push(cell_model(
+        tr, &r.total, total_view, total_tip, true, thin_min,
     ));
     RowModel {
         unknown: r.id.is_empty(),
@@ -370,7 +383,7 @@ fn table_model(tr: Tr, data: &ArchetypeMatrix) -> Option<TableModel> {
         rows: data
             .rows
             .iter()
-            .map(|r| row_model(tr, &labels, r))
+            .map(|r| row_model(tr, &labels, r, data.thin_min.unwrap_or_default()))
             .collect(),
         summary: tr.fmt(
             "matrix.summary",
@@ -828,7 +841,8 @@ mod tests {
         }
     }
 
-    /// rendererArchetypeMatrix.test.ts 的 `MATRIX`（按线上 JSON 读回）。
+    /// rendererArchetypeMatrix.test.ts 的 `MATRIX`（按线上 JSON 读回），加上宿主会给的格投影与阈值（r10；口径用例在
+    /// hm-data `archetypes::matrix::cell_views_match_ts_fill_bucket_cell`）。
     fn matrix() -> ArchetypeMatrix {
         serde_json::from_value(serde_json::json!({
             "decks": [
@@ -840,17 +854,25 @@ mod tests {
                     "id": "druid-attack", "name": "攻击德", "klass": "DRUID",
                     "total": { "w": 5, "l": 3, "tied": 0, "total": 8 },
                     "cells": [{ "w": 5, "l": 2, "tied": 0, "total": 7 }, { "w": 0, "l": 1, "tied": 0, "total": 1 }],
-                    "backfilled": 2, "ambiguous": 0
+                    "backfilled": 2, "ambiguous": 0,
+                    "cellViews": [
+                        { "rate": 71, "rateTone": "wr-high", "thin": false },
+                        { "rate": 0, "rateTone": "wr-low", "thin": true }
+                    ],
+                    "totalView": { "rate": 63, "rateTone": "wr-high", "thin": false }
                 },
                 {
                     "id": "", "name": "",
                     "total": { "w": 1, "l": 2, "tied": 0, "total": 3 },
                     "cells": [{ "w": 1, "l": 1, "tied": 0, "total": 2 }],
-                    "backfilled": 0, "ambiguous": 0
+                    "backfilled": 0, "ambiguous": 0,
+                    "cellViews": [{ "rate": 50, "rateTone": "wr-mid", "thin": true }],
+                    "totalView": { "rate": 33, "rateTone": "wr-low", "thin": true }
                 }
             ],
             "total": 11, "identified": 8, "backfilled": 2, "scope": "active",
-            "library": { "origin": "refreshed", "count": 30, "patch": "36.6" }
+            "library": { "origin": "refreshed", "count": 30, "patch": "36.6" },
+            "thinMin": 5
         }))
         .expect("矩阵样例")
     }
@@ -876,7 +898,11 @@ mod tests {
         );
         assert_eq!(first.cells.len(), 3, "两列卡组 + 合计");
         assert_eq!(first.cells[0].record.as_deref(), Some("5-2"));
-        assert_eq!(first.cells[0].rate, Some(("71%".to_owned(), "wr-high")));
+        assert_eq!(
+            first.cells[0].rate,
+            Some(("71%".to_owned(), "wr-high".to_owned())),
+            "胜率与色阶读宿主 cellViews"
+        );
         assert_eq!(first.cells[0].thin, None, "7 局不叠样本标记");
         assert_eq!(
             first.cells[1].thin.as_deref(),
@@ -923,19 +949,37 @@ mod tests {
             tied: 2,
             total: 2,
         };
-        let tip = cell_tip(tr, "甲", "乙", &tied);
+        // 宿主投影：只有平局 → 没有胜率、2 局样本少；2-3 → 40% 低、5 局不算样本少
+        let tied_view = ArchetypeCellVM {
+            rate: None,
+            rate_tone: None,
+            thin: true,
+        };
+        let tip = cell_tip(tr, "甲", "乙", &tied, tied_view.rate);
         assert_eq!(tip, "甲 对 乙：0 胜 0 负（胜率 —%）");
-        let c = cell_model(tr, &tied, tip, false);
+        let c = cell_model(tr, &tied, Some(&tied_view), tip, false, 5);
         assert_eq!(c.record.as_deref(), Some("0-0-2"));
         assert_eq!(c.rate, None, "没有分出胜负不写胜率");
         assert_eq!(c.thin.as_deref(), Some("样本 2"));
         assert_eq!(
             c.tip.as_deref(),
-            Some("甲 对 乙：0 胜 0 负（胜率 —%）\n少于 5 局，仅供参考")
+            Some("甲 对 乙：0 胜 0 负（胜率 —%）\n少于 5 局，仅供参考"),
+            "阈值读宿主 thinMin"
         );
-        let full = cell_model(tr, &bucket(2, 3), String::new(), true);
-        assert_eq!(full.rate, Some(("40%".to_owned(), "wr-low")));
+        let full_view = ArchetypeCellVM {
+            rate: Some(40),
+            rate_tone: Some(hm_contract::types::WrTone::Low),
+            thin: false,
+        };
+        let full = cell_model(tr, &bucket(2, 3), Some(&full_view), String::new(), true, 5);
+        assert_eq!(full.rate, Some(("40%".to_owned(), "wr-low".to_owned())));
         assert_eq!(full.thin, None, "5 局不算样本少");
+        let legacy = cell_model(tr, &bucket(2, 3), None, String::new(), false, 0);
+        assert_eq!(
+            (legacy.rate, legacy.thin),
+            (None, None),
+            "旧宿主没给投影：只写 W-L"
+        );
     }
 
     #[test]

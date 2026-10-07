@@ -23,6 +23,7 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use crate::match_views::ArchetypeCellVM;
 use crate::types::{MatchMulliganViewVM, MatchRecord, MatchSummaryBucket, WlBarRowVM};
 
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`）。
@@ -371,6 +372,9 @@ ipc_contract! {
         /// 当前原型库（界面写明来源与补丁号）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub library: Option<ArchetypeLibraryInfo>,
+        /// 样本少的阈值（局；r10 补缺，TS `MATRIX_SAMPLE_MIN`）：格局数低于它挂 ○，说明里写这个数。宿主恒给。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub thin_min: Option<i64>,
     }
 }
 
@@ -421,6 +425,13 @@ ipc_contract! {
         pub backfilled: i64,
         /// 其中判定存疑的局数。
         pub ambiguous: i64,
+        /// 与 `cells` 逐格对齐的展示投影（胜率 / 色阶 / 样本少；r10 补缺，TS `archetypeMatrix.ts` 的
+        /// `rateOf` / `fillBucketCell`）。宿主恒给。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub cell_views: Option<Vec<ArchetypeCellVM>>,
+        /// 合计列的展示投影（同上）。宿主恒给。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub total_view: Option<ArchetypeCellVM>,
     }
 }
 

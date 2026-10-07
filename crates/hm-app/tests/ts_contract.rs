@@ -407,6 +407,8 @@ fn modules() -> Vec<Module> {
                 ArchetypeOrigin,
                 ArchetypeLibraryInfo,
                 ArchetypeMatrixDeck,
+                // r10 补缺（hm_contract::match_views）：原型对阵格的展示投影
+                ArchetypeCellVM,
                 ArchetypeMatrixRow,
                 ArchetypeMatrix,
                 DraftSlice,
