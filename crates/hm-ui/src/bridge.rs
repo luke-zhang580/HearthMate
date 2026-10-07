@@ -216,6 +216,21 @@ pub fn fire(name: &'static str) {
     });
 }
 
+/// 页面拉取失败但界面只画失败态时用：控制台打一条，再经 `renderer-log`（EN-07）落主进程日志，
+/// 免得「整页加载失败、诊断包里什么都没有」（w-d2：竞技场回包缺必填字段时就是这样）。
+/// 无宿主（D2 / 单测）时只打控制台；日志通道本身失败不再上报，避免循环。
+pub fn report_error(what: &str, err: &BridgeError) {
+    let message = format!("[hm-ui] {what} 失败：{err}");
+    leptos::logging::error!("{message}");
+    if matches!(err, BridgeError::NoHost) {
+        return;
+    }
+    leptos::task::spawn_local(async move {
+        let args = serde_json::json!({ "payload": { "level": "error", "message": message } });
+        let _ = cmd::<Value, Value>("renderer_log", &args).await;
+    });
+}
+
 /// `window.__TAURI__.core.invoke(cmd)`（PoC 回调式接口，只用于无参命令）。
 pub fn invoke(cmd: &str) -> Result<Promise, JsValue> {
     let args = Array::new();

@@ -208,7 +208,10 @@ async fn refetch(st: ArenaStore) {
                 m.runs = Arc::new(rows);
                 m.load_error = false;
             }
-            Err(_) => m.load_error = true,
+            Err(ref err) => {
+                bridge::report_error("get_arena_runs", err);
+                m.load_error = true;
+            }
         }
         m.loaded = true;
         Some((Arc::clone(&m.runs), m.load_error))
