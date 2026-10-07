@@ -12,9 +12,10 @@
 //!
 //! # 与健康汇总同一份判定
 //!
-//! 侧栏胶囊 / 结论条的计数（[`crate::status::status_health`]，WASM 批 1）由本模块的 `row_slots` 派生：
-//! 行的档位与显隐只在这里写一次（此前批 1 在 `status.rs` 里另抄了一份只定档位的判定）。[`StatusPageSettings`]
-//! 只影响文案与动作，不影响任何行的档位与显隐，所以健康汇总用缺省设置算出的结果与整页一致。
+//! 侧栏胶囊 / 结论条的计数（`StatusVM.health`，WASM 批 1）由本模块的 `row_slots` 派生：行的档位与显隐只在这里
+//! 写一次（此前批 1 在 `status.rs` 里另抄了一份只定档位的判定），[`crate::status::status_vm`] 用同一份行位（真实
+//! 设置）既出整页又算汇总。[`StatusPageSettings`] 影响文案与动作，以及 `st-mem-arena` 一行的显隐（专家模式才露出，
+//! `mem_arena_line`）；该行恒 info、不计入汇总，其余行的档位与显隐都不看设置。
 //!
 //! # 留在渲染层的
 //!
@@ -40,8 +41,8 @@ use crate::status::{flag_on, text_on, StatusFlags, StatusInput};
 
 /* ───────────────────────────── 输入 ───────────────────────────── */
 
-/// 状态页 / 首启引导要读、[`StatusFlags`] 里没有的设置。只影响文案与动作，**不影响**任何行的档位与显隐
-/// （健康汇总因此可以用 [`Default`] 算）。帧装配的壳层段在 `Ctx` 锁内抄一份（微秒级）。
+/// 状态页 / 首启引导要读、[`StatusFlags`] 里没有的设置。影响文案与动作；显隐上只有 `st-mem-arena` 看 `ui_mode`
+/// （专家模式才露出，恒 info、不计入汇总），其余行的档位与显隐都不看它。帧装配的壳层段在 `Ctx` 锁内抄一份（微秒级）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StatusPageSettings {
     /// 设置里手填的安装目录（`state.settings.hsPath`：被拒时状态行 / 首启第 1 步复述这条路径）

@@ -5,15 +5,17 @@
 //! TS 主窗的侧栏健康胶囊、结论条与各组标题计数，都出自 `app.ts` 的 `summarizeStatusRows`：
 //! `renderStatus` 先用 44 处 `setV` 把状态页每一行写成六态之一（`.kv` 上的 `ok` / `warn` / `err` /
 //! `info` / `unknown` 类，或 `hidden` 整行收起），再回头扫描 `#tab-status .st-group .kv` 的类名数
-//! err / warn / unknown。WASM 渲染层没有这份 DOM 可扫，于是搬到宿主：[`status_rows`] 给出每行的档位，
-//! [`status_health`] 再按 `summarizeStatusRows` / `pickFirstErr` / `healthKind` / `pillErrText` /
-//! `groupAttentionText` 的口径汇总。
+//! err / warn / unknown。WASM 渲染层没有这份 DOM 可扫，于是搬到宿主：`row_states` 取每行的档位，`health_of`
+//! 再按 `summarizeStatusRows` / `pickFirstErr` / `healthKind` / `pillErrText` / `groupAttentionText` 的口径汇总，
+//! 由 [`status_vm`] 每帧装进 `StatusVM.health`。
 //!
 //! # 行级判定只有一份（WASM 批 2）
 //!
 //! 批 1 在这里另写了一份「只定档位」的逐行判定；批 2 起整页（文案 / 动作 / 悬停）由
-//! [`crate::status_page`] 逐行对照 `renderStatus` 判定，[`status_rows`] 直接取它的档位与显隐——健康汇总与
-//! 状态页同一份判定，改一处两边一起变。只有 err / warn / unknown 三档计入汇总，`ok` 与 `info` 的区分不影响结果。
+//! [`crate::status_page`] 逐行对照 `renderStatus` 判定，[`status_vm`] 用**同一份**行位（`row_slots`，真实设置）
+//! 既出整页又算汇总——改一处两边一起变。只有 err / warn / unknown 三档计入汇总，`ok` 与 `info` 的区分不影响结果。
+//! 设置（[`StatusPageSettings`](crate::status_page::StatusPageSettings)）只改文案、动作与 `st-mem-arena`
+//! 一行的显隐（专家模式才露出；该行恒 info、不计入汇总），所以汇总不随设置变。
 //!
 //! JS 的真值判断逐项照搬：字符串「有值且非空」、布尔「为 true」、数字「非 0」（见 `text_on` /
 //! `flag_on`）。行的顺序与分组就是 `src/renderer/index.html` 里 `.st-group` 的 DOM 顺序。
@@ -23,7 +25,7 @@ use hm_core::types::{
     StatusHealthVM, StatusPillVM, StatusRowKind, StatusTone, StatusVM,
 };
 
-use crate::status_page::{RowSlot, StatusPageExtras, StatusPageSettings};
+use crate::status_page::{RowSlot, StatusPageExtras};
 
 /// 状态页行的六态（外加整行收起）；只有 [`RowState::Err`] / [`RowState::Warn`] /
 /// [`RowState::Unknown`] 计入汇总。
@@ -129,18 +131,6 @@ fn row_states(slots: &[RowSlot]) -> Vec<(&'static str, StatusGroup, RowState)> {
         .collect()
 }
 
-/// 全部状态行的档位，按 `index.html` 里 `#tab-status .st-group` 的 DOM 顺序（组内同序，27 行）。
-///
-/// 逐行判定在 [`crate::status_page`]（对照 `renderStatus`）；档位与显隐不依赖
-/// [`StatusPageSettings`]，这里用缺省设置取。
-#[must_use]
-pub fn status_rows(input: &StatusInput<'_>) -> Vec<(&'static str, StatusGroup, RowState)> {
-    row_states(&crate::status_page::row_slots(
-        input,
-        &StatusPageSettings::default(),
-    ))
-}
-
 /// 结论条 / 侧栏胶囊复述哪条 err（`app.ts` 的 `ERR_PRIORITY`，F2-03）：安装目录 → 跟窗 → 日志配置 →
 /// 存档，其余按页面顺序。
 const ERR_PRIORITY: [&str; 4] = ["st-hspath", "st-hswindow", "st-logconfig", "st-store"];
@@ -161,12 +151,7 @@ const GROUP_ORDER: [StatusGroup; 4] = [
     StatusGroup::System,
 ];
 
-/// 健康汇总（`summarizeStatusRows` + `pickFirstErr` + `healthKind` + 侧栏胶囊文案）。
-#[must_use]
-pub fn status_health(input: &StatusInput<'_>) -> StatusHealthVM {
-    health_of(input.hs, &status_rows(input))
-}
-
+/// 健康汇总（`summarizeStatusRows` + `pickFirstErr` + `healthKind` + 侧栏胶囊文案）：`states` 是页面顺序的行档位。
 fn health_of(hs: &HsVM, states: &[(&'static str, StatusGroup, RowState)]) -> StatusHealthVM {
     let rows: Vec<StatusHealthRowVM> = states
         .iter()
@@ -300,10 +285,12 @@ pub fn status_vm(input: &StatusInput<'_>, extras: &StatusPageExtras<'_>) -> Stat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::status_page::StatusPageSettings;
     use hm_core::types::{
-        ArenaSeasonVM, CardsDbRelatedError, CardsDbStatus, HotkeyRegisterFailure, HsWindowMode,
-        HsWindowVM, IngestIssue, LoopHealthVM, MemReaderVM, NetHealthVM, PendingMatchWritesVM,
-        RestoreNoticeKind, RestoreNoticeVM, SecretIssueKind, StoreIssue,
+        ArenaDeckFrameStat, ArenaSeasonVM, CardsDbRelatedError, CardsDbStatus,
+        HotkeyRegisterFailure, HsWindowMode, HsWindowVM, IngestIssue, LoopHealthVM, MemReaderVM,
+        NetHealthVM, PendingMatchWritesVM, RestoreNoticeKind, RestoreNoticeVM, SecretIssueKind,
+        StoreIssue,
     };
 
     /// 一切正常的底：找到炉石与日志目录、炉石在跑、卡库就绪、悬浮层开着没锁、四个可选集成全关。
@@ -342,6 +329,21 @@ mod tests {
             archetypes_patch: None,
             has_arena_match: false,
         }
+    }
+
+    /// 全部状态行的档位（页面顺序，27 行），缺省设置——批 1 的逐行用例只看档位；`st-mem-arena` 在缺省（普通模式）下
+    /// 恒收起，它恒 info、不计入汇总，所以汇总与按真实设置算的 [`status_vm`] 一致（NEW-w2-status-02：此前是两个无生产
+    /// 调用方的 `pub fn`）。
+    fn status_rows(input: &StatusInput<'_>) -> Vec<(&'static str, StatusGroup, RowState)> {
+        row_states(&crate::status_page::row_slots(
+            input,
+            &StatusPageSettings::default(),
+        ))
+    }
+
+    /// 缺省设置下的健康汇总。
+    fn status_health(input: &StatusInput<'_>) -> StatusHealthVM {
+        health_of(input.hs, &status_rows(input))
     }
 
     fn ids(h: &StatusHealthVM) -> Vec<(&str, StatusRowKind)> {
@@ -702,6 +704,55 @@ mod tests {
             ids(&status_health(&input(&hs, &db, &game, flags))),
             vec![("st-process", StatusRowKind::Err)]
         );
+    }
+
+    /// NEW-w2-status-02：设置只改 `st-mem-arena` 一行的显隐（专家模式才露出），该行恒 info——[`status_vm`] 按真实设置
+    /// 出的整页多了这一行，健康汇总却与缺省设置下的一致。
+    #[test]
+    fn health_ignores_page_settings_even_when_mem_arena_shows() {
+        let (mut hs, db, game, mut flags) = healthy();
+        flags.memory_reader_enabled = true;
+        hs.mem_reader = Some(MemReaderVM {
+            attached: true,
+            arena_deck_frame_stats: Some(
+                [(
+                    "run/nonEmpty/scene10".to_string(),
+                    ArenaDeckFrameStat {
+                        frames: 120,
+                        ..ArenaDeckFrameStat::default()
+                    },
+                )]
+                .into_iter()
+                .collect(),
+            ),
+            ..MemReaderVM::default()
+        });
+        let inp = input(&hs, &db, &game, flags);
+        let expert = StatusPageSettings {
+            ui_mode: hm_core::types::UiMode::Expert,
+            ..StatusPageSettings::default()
+        };
+        let vm = status_vm(
+            &inp,
+            &StatusPageExtras {
+                settings: &expert,
+                session: None,
+            },
+        );
+        let page = vm.page.as_ref().expect("整页");
+        let arena = page
+            .rows
+            .iter()
+            .find(|r| r.id == "st-mem-arena")
+            .expect("专家模式露出");
+        assert_eq!(arena.tone, StatusTone::Info);
+        assert!(
+            status_rows(&inp)
+                .iter()
+                .any(|&(id, _, s)| id == "st-mem-arena" && s == RowState::Hidden),
+            "缺省（普通模式）收起"
+        );
+        assert_eq!(vm.health, status_health(&inp));
     }
 
     /// 侧车行：未读到 / 出错 / 权限被拒 / 未附加 / 偏移可疑 / 选秀漏读都是 warn（IR2-G-02：可选增强不算错误）；
