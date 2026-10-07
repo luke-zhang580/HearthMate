@@ -1,19 +1,18 @@
 //! 卡组库页的纯逻辑（不碰 DOM、不建信号，原生 `cargo test` 可跑）。
 //!
-//! 对照 TS：`appDeckLib.ts`（重载序号 / 统计缓存 / 分析缓存 / 列表形态 / 战绩三态 / 编辑草稿）、
+//! 对照 TS：`appDeckLib.ts`（重载序号 / 列表形态 / 战绩三态 / 编辑草稿；统计 / 分析缓存与卡组页共用，在
+//! `pages::analysis_cache`）、
 //! `shared/deckLibReload.ts`（X-06 在途复用与序号判定）、`appMetaDecks.ts`（环境卡组筛选与文案）、
 //! `appDeck.ts`（卡组库表单的错误码文案）、`shared/dom.ts` 的 `pageStickyOffsetPx` / `focusKeyOf`。
 //!
-//! 页面把这里的 [`LibMemory`] 放进 `thread_local`（与 TS 的模块级变量同寿命：切走再切回，列表、统计、
+//! 页面把这里的 [`LibMemory`] 放进 `thread_local`（与 TS 的模块级变量同寿命：切走再切回，列表、
 //! 展开 / 编辑态、表单内容都还在），视图只读、事件与异步回包才写。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use hm_contract::ipc::DeckStats;
 use hm_contract::types::{
-    DeckAnalysis, DeckAnalysisRarity, DeckAnalysisTypes, DeckRunes, MetaDeckVM, MetaDecksVM,
-    SavedDeck,
+    DeckAnalysisRarity, DeckAnalysisTypes, DeckRunes, MetaDeckVM, MetaDecksVM, SavedDeck,
 };
 
 use crate::i18n::Tr;
@@ -22,8 +21,10 @@ use crate::pages::{t_enum, to_fixed, wr_shape, wr_tone};
 /// 样本不足阈值（§3.6；TS `fillDeckRecord` 的 `stats.total < 200`，同 `appMatches/ui.ts` 的 `SAMPLE_MIN`）。
 pub(super) const SAMPLE_MIN: i64 = 200;
 
-/// 分析缓存上限（TS `DECK_ANALYSIS_CACHE_MAX`，R-10 有界、按插入序淘汰）。
-pub(super) const ANALYSIS_CACHE_MAX: usize = 128;
+/// 统计 / 分析缓存与卡组页共用（r10-gaps-b）：页内各处照旧经 `model::` 取这几个名字。
+pub(super) use crate::pages::analysis_cache::{
+    analysis_key, db_gen, stats_key, PanelState, StatsView,
+};
 
 /* ───────────────────────── 列表加载（X-06） ───────────────────────── */
 
@@ -72,172 +73,6 @@ impl ReloadCtl {
 }
 
 /* ───────────────────────── 战绩统计缓存（IR2-H-02 / U8） ───────────────────────── */
-
-/// 统计缓存的键：`卡组码\0卡组名`（统计口径是「同名 ∪ 同牌表」，名字不同即另一套统计，U8）。
-pub(super) fn stats_key(code: &str, name: &str) -> String {
-    format!("{code}\u{0}{name}")
-}
-
-/// 每套卡组的战绩统计（TS `deckStatsByCode` / `deckStatsRevOf` / `deckStatsFailed` / `deckStatsInflight` /
-/// `deckStatsStoreRev`）。
-#[derive(Debug)]
-pub(super) struct StatsBook {
-    /// 键 → (统计, 取到时的 matchesRevision)
-    entries: HashMap<String, (DeckStats, i64)>,
-    /// 失败的键：同一修订内不再自动重发（「统计失败」+ 重试）
-    failed: HashSet<String>,
-    inflight: HashSet<String>,
-    /// 上次核对时的 matchesRevision（`-1` = 还没核对过）
-    store_rev: i64,
-}
-
-impl Default for StatsBook {
-    fn default() -> Self {
-        Self {
-            entries: HashMap::new(),
-            failed: HashSet::new(),
-            inflight: HashSet::new(),
-            store_rev: -1,
-        }
-    }
-}
-
-/// 一套卡组统计的当前形态（`fillDeckRecord` 的三态输入）。
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum StatsView<'a> {
-    Failed,
-    /// 还没有值（在途或尚未发起）
-    Loading,
-    /// 有值（可能是旧修订的值：版本号变了只作废失败记忆、旧值照显，IR2-H-02）
-    Ready(&'a DeckStats),
-}
-
-impl StatsBook {
-    /// matchesRevision 变了只作废失败记忆，已有的数字留作旧值（IR2-H-02）；返回是否清掉了失败记忆。
-    pub(super) fn sync_rev(&mut self, rev: i64) -> bool {
-        if self.store_rev == rev {
-            return false;
-        }
-        self.store_rev = rev;
-        self.clear_failures()
-    }
-
-    /// 该键要不要发请求（缺失或过期、没失败过、不在途）；要发就登记在途（TS `ensureDeckStats` 的取数半边）。
-    pub(super) fn claim(&mut self, key: &str, rev: i64) -> bool {
-        let fresh = self.entries.get(key).is_some_and(|(_, r)| *r == rev);
-        if fresh || self.failed.contains(key) || self.inflight.contains(key) {
-            return false;
-        }
-        self.inflight.insert(key.to_owned());
-        true
-    }
-
-    /// 成功回包：写入并清失败记忆；返回数字是否真变了（没变不触发重建，IR2-H-02）。
-    pub(super) fn settle_ok(&mut self, key: &str, stats: DeckStats, rev: i64) -> bool {
-        self.inflight.remove(key);
-        self.failed.remove(key);
-        let changed = self.entries.get(key).is_none_or(|(prev, _)| *prev != stats);
-        self.entries.insert(key.to_owned(), (stats, rev));
-        changed
-    }
-
-    /// 失败回包（信封 `ok: false` 或 IPC 拒绝）：记住失败，同一修订内不再自动重发。
-    pub(super) fn settle_err(&mut self, key: &str) {
-        self.inflight.remove(key);
-        self.failed.insert(key.to_owned());
-    }
-
-    /// 「重试」：清掉该键的失败记忆（下一次补取重新发 IPC，TS `retryDeckStats`）。
-    pub(super) fn retry(&mut self, key: &str) -> bool {
-        self.failed.remove(key)
-    }
-
-    /// 清空全部失败记忆（重载开始时，TS `onStart`）；返回是否清掉了东西。
-    pub(super) fn clear_failures(&mut self) -> bool {
-        let had = !self.failed.is_empty();
-        self.failed.clear();
-        had
-    }
-
-    /// 当前形态：失败优先（同 TS `deckRecordText` / `fillDeckRecord` 的判定顺序）。
-    pub(super) fn view(&self, key: &str) -> StatsView<'_> {
-        if self.failed.contains(key) {
-            return StatsView::Failed;
-        }
-        match self.entries.get(key) {
-            Some((stats, _)) => StatsView::Ready(stats),
-            None => StatsView::Loading,
-        }
-    }
-}
-
-/* ───────────────────────── 分析缓存（D1-16 / R-07 / R-10） ───────────────────────── */
-
-/// 卡库代次（D1-16）：状态 / 语言 / 张数 / build 任一换代，旧分析自然落空（TS `analysisKey` 的前缀）。
-pub(super) fn db_gen(status: &str, locale: &str, count: i64, build: Option<i64>) -> String {
-    let build = build.map(|b| b.to_string()).unwrap_or_default();
-    format!("{status}:{locale}:{count}:{build}")
-}
-
-/// 分析缓存键 = 卡库代次 + 卡组码。
-pub(super) fn analysis_key(card_gen: &str, code: &str) -> String {
-    format!("{card_gen}|{code}")
-}
-
-/// 卡库代次 + 卡组码 → 分析（`None` = 宿主回 `null`，面板写「分析失败」）；有界，按插入序淘汰。
-#[derive(Debug, Default)]
-pub(super) struct AnalysisBook {
-    entries: HashMap<String, Option<DeckAnalysis>>,
-    order: Vec<String>,
-    inflight: HashSet<String>,
-}
-
-/// 展开的分析面板该画什么。
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum PanelState {
-    /// 分析在途：先不画面板（TS 等 `analyzeDeck` 回来才重绘）
-    Pending,
-    /// 没有可用分析（宿主回 `null` / IPC 拒绝 / 卡库换代后未重取）：`.note.err`「分析失败」
-    Missing,
-    Ready(Box<DeckAnalysis>),
-}
-
-impl AnalysisBook {
-    /// 要不要发 `analyze-deck`（未缓存、不在途）；要发就登记在途。
-    pub(super) fn claim(&mut self, key: &str) -> bool {
-        if self.entries.contains_key(key) || self.inflight.contains(key) {
-            return false;
-        }
-        self.inflight.insert(key.to_owned());
-        true
-    }
-
-    /// 记下分析（`null` 也记，TS `rememberDeckAnalysis(code, null)`）：重写已有键先删后插，超上限丢最旧。
-    pub(super) fn remember(&mut self, key: String, value: Option<DeckAnalysis>) {
-        self.inflight.remove(&key);
-        self.order.retain(|k| k != &key);
-        self.order.push(key.clone());
-        self.entries.insert(key, value);
-        while self.order.len() > ANALYSIS_CACHE_MAX {
-            let oldest = self.order.remove(0);
-            self.entries.remove(&oldest);
-        }
-    }
-
-    /// IPC 拒绝：不缓存（下次可重试，R-07），只撤在途位。
-    pub(super) fn forget_inflight(&mut self, key: &str) {
-        self.inflight.remove(key);
-    }
-
-    pub(super) fn panel(&self, key: &str) -> PanelState {
-        match self.entries.get(key) {
-            Some(Some(a)) => PanelState::Ready(Box::new(a.clone())),
-            Some(None) => PanelState::Missing,
-            None if self.inflight.contains(key) => PanelState::Pending,
-            None => PanelState::Missing,
-        }
-    }
-}
 
 /* ───────────────────────── 列表行 ───────────────────────── */
 
@@ -710,8 +545,6 @@ pub(super) struct LibMemory {
     pub(super) decks: Arc<Vec<SavedDeck>>,
     pub(super) load: LoadState,
     pub(super) reload: ReloadCtl,
-    pub(super) stats: StatsBook,
-    pub(super) analysis: AnalysisBook,
     /// 已展开分析面板的卡组 id
     pub(super) expanded: HashSet<String>,
     /// 正在编辑的卡组 id
@@ -730,10 +563,10 @@ impl LibMemory {
         self.load == LoadState::Loading && self.decks.is_empty()
     }
 
-    /// 发起重载（`runDeckLibReload` 的 `onStart`）：复用在途时返回 `None`；否则清失败记忆、置 loading。
+    /// 发起重载（`runDeckLibReload` 的 `onStart`）：复用在途时返回 `None`；否则置 loading（统计失败记忆在共用
+    /// 缓存里，由页面随后清掉）。
     pub(super) fn begin_reload(&mut self, force: bool) -> Option<u64> {
         let seq = self.reload.begin(force)?;
-        self.stats.clear_failures();
         self.load = LoadState::Loading;
         Some(seq)
     }
@@ -849,6 +682,8 @@ pub(super) fn focus_key_of(
 mod tests {
     use std::collections::HashMap;
 
+    use hm_contract::ipc::DeckStats;
+
     use super::*;
     use crate::i18n::I18n;
 
@@ -943,86 +778,6 @@ mod tests {
     }
 
     #[test]
-    fn begin_reload_clears_stats_failures() {
-        let mut m = LibMemory::default();
-        let key = stats_key("AAE", "快攻猎");
-        m.stats.sync_rev(1);
-        assert!(m.stats.claim(&key, 1));
-        m.stats.settle_err(&key);
-        assert_eq!(m.stats.view(&key), StatsView::Failed);
-        assert!(m.begin_reload(false).is_some());
-        assert_eq!(m.stats.view(&key), StatsView::Loading, "重载开始清失败记忆");
-    }
-
-    #[test]
-    fn stats_key_carries_name_u8() {
-        assert_eq!(stats_key("AAECAR8=", "快攻猎"), "AAECAR8=\u{0}快攻猎");
-        assert_ne!(
-            stats_key("A", "x"),
-            stats_key("A", "y"),
-            "名字不同即另一套统计"
-        );
-    }
-
-    #[test]
-    fn stats_failure_is_remembered_within_a_revision() {
-        // rendererDeckLib：单套卡组的统计失败会被记住，同一修订内不再空转重发；重试清掉失败记忆
-        let mut book = StatsBook::default();
-        let key = stats_key("AAECAR8=", "快攻猎");
-        assert!(!book.sync_rev(1));
-        assert!(book.claim(&key, 1), "首次缺失：发");
-        assert!(!book.claim(&key, 1), "在途：不重复发");
-        book.settle_err(&key);
-        assert_eq!(book.view(&key), StatsView::Failed);
-        assert!(!book.claim(&key, 1), "失败已记住：同一修订内不再发");
-        assert!(book.retry(&key));
-        assert_eq!(book.view(&key), StatsView::Loading);
-        assert!(book.claim(&key, 1), "重试后重新发");
-    }
-
-    #[test]
-    fn stats_revision_change_keeps_old_values_and_rebuilds_only_on_change() {
-        // IR2-H-02：版本号变了照显旧值、逐套重取；回包数字没变不触发重建，变了才重建一次
-        let mut book = StatsBook::default();
-        let keys = ["a", "b", "c"].map(|n| stats_key("CODE", n));
-        book.sync_rev(1);
-        for key in &keys {
-            assert!(book.claim(key, 1));
-            assert!(book.settle_ok(key, stats(5, 1, 50), 1), "首次有值：变了");
-        }
-        for key in &keys {
-            assert!(!book.claim(key, 1), "同一修订内不重复发");
-        }
-        assert!(!book.sync_rev(2), "没有失败记忆可清：版本号变化本身不重建");
-        for key in &keys {
-            assert!(
-                matches!(book.view(key), StatsView::Ready(s) if s.w == 5),
-                "重取期间照显旧值，不回骨架"
-            );
-            assert!(book.claim(key, 2), "过期：逐套重取");
-        }
-        assert!(!book.settle_ok(&keys[0], stats(5, 1, 50), 2), "数字没变");
-        assert!(!book.settle_ok(&keys[1], stats(5, 1, 50), 2));
-        assert!(book.settle_ok(&keys[2], stats(6, 1, 50), 2), "数字变了");
-        for key in &keys {
-            assert!(!book.claim(key, 2), "同一修订内不重复发");
-        }
-    }
-
-    #[test]
-    fn stats_revision_change_forgets_failures() {
-        let mut book = StatsBook::default();
-        let key = stats_key("C", "n");
-        book.sync_rev(1);
-        assert!(book.claim(&key, 1));
-        book.settle_err(&key);
-        assert!(book.sync_rev(2), "清掉了失败记忆");
-        assert!(book.claim(&key, 2), "新修订重新发");
-        assert!(book.settle_ok(&key, stats(1, 0, 100), 2));
-        assert!(matches!(book.view(&key), StatsView::Ready(_)));
-    }
-
-    #[test]
     fn record_model_three_states() {
         // rendererDeckLib：战绩三态——在途 .skel / 失败 + 重试 / 有数 W-L 胶囊（样本 <200 叠标记）
         let tr = record_tr();
@@ -1073,59 +828,6 @@ mod tests {
         assert_eq!(record_rate_class(56), "shape good wr-high");
         assert_eq!(record_rate_class(45), "shape neutral wr-mid");
         assert_eq!(record_rate_class(44), "shape bad wr-low");
-    }
-
-    #[test]
-    fn analysis_key_changes_with_card_db_generation_d1_16() {
-        // D1-16：卡库未就绪时的分析不跨卡库代次命中
-        let cold = analysis_key(&db_gen("downloading", "zhCN", 0, None), "AAE");
-        let ready = analysis_key(&db_gen("ready", "zhCN", 36022, None), "AAE");
-        assert_eq!(cold, "downloading:zhCN:0:|AAE");
-        assert_ne!(cold, ready);
-        assert_eq!(db_gen("ready", "enUS", 1, Some(2)), "ready:enUS:1:2");
-
-        let mut book = AnalysisBook::default();
-        assert!(book.claim(&cold));
-        assert_eq!(book.panel(&cold), PanelState::Pending);
-        book.remember(cold.clone(), None);
-        assert_eq!(
-            book.panel(&cold),
-            PanelState::Missing,
-            "宿主回 null：分析失败"
-        );
-        assert!(!book.claim(&cold), "同一代次内照常命中，不重发");
-        assert_eq!(
-            book.panel(&ready),
-            PanelState::Missing,
-            "换代后旧结果不命中"
-        );
-        assert!(book.claim(&ready), "换代后重新分析");
-    }
-
-    #[test]
-    fn analysis_rejection_is_not_cached_r07() {
-        let mut book = AnalysisBook::default();
-        assert!(book.claim("k"));
-        book.forget_inflight("k");
-        assert_eq!(book.panel("k"), PanelState::Missing);
-        assert!(book.claim("k"), "IPC 拒绝不缓存：下次可重试");
-    }
-
-    #[test]
-    fn analysis_cache_is_bounded_and_rewrite_refreshes() {
-        let mut book = AnalysisBook::default();
-        for i in 0..ANALYSIS_CACHE_MAX {
-            book.remember(format!("k{i}"), Some(DeckAnalysis::default()));
-        }
-        book.remember("k0".to_owned(), Some(DeckAnalysis::default()));
-        book.remember("new".to_owned(), None);
-        assert!(
-            book.entries.contains_key("k0"),
-            "重写过的 k0 成为最新，不被淘汰"
-        );
-        assert!(!book.entries.contains_key("k1"), "最旧的 k1 被淘汰");
-        assert_eq!(book.entries.len(), ANALYSIS_CACHE_MAX);
-        assert!(matches!(book.panel("k0"), PanelState::Ready(_)));
     }
 
     #[test]

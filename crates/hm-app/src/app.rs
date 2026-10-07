@@ -1375,6 +1375,8 @@ fn overlay_flags_of(
 ///
 /// 热帧**只序列化一次**（C1-08）：数据面按字段叠进同一份类型化 `AppState`，
 /// 由 [`crate::state::hot_frame_json`] 直接写成 JSON。S5 起这一步连 `Ctx` 锁都不持。
+/// 只给部分窗口的字段（`scoped_fields`）单独序列化后按受众拼回（r10-gaps-b 按窗口裁剪）：
+/// `hot_json` 是全量，`views` 是悬浮层 / 面板收的裁剪版。
 #[must_use]
 pub fn compose_frame(
     engine: EngineFrameInput,
@@ -1429,11 +1431,14 @@ pub fn compose_frame(
     attach_overlay_vm(&mut snapshot, shell.overlay_flags);
     // WASM 批 4（O-03）：悬浮层计数徽章，读本帧 `counters` / `game` / `opp` / `deck` 与下发的那份设置分片
     attach_counter_badges(&mut snapshot, &shell.settings.1);
+    // 只给部分窗口的字段先摘下（r10-gaps-b）：其余字段照旧只序列化一次，再按受众拼回
+    let scoped = scoped_fields(&mut snapshot);
     // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_json` 跳过
-    let hot_json = crate::state::hot_frame_json(&snapshot).unwrap_or_else(|e| {
+    let body = crate::state::hot_frame_json(&snapshot).unwrap_or_else(|e| {
         tracing::warn!("[broadcast] 热帧序列化失败：{e}");
         "{}".to_string()
     });
+    let (hot_json, views) = crate::state::assemble_scoped(&body, &scoped);
     let (settings_rev, settings) = shell.settings;
     let mut frame = crate::state::StateFrame::new(
         seq,
@@ -1455,7 +1460,61 @@ pub fn compose_frame(
         ],
     );
     frame.cloud_keys = Some(cloud_keys);
+    frame.views = views;
     frame
+}
+
+/// 一个受众字段的值 JSON（序列化失败按 `null` 下发并告警，同热帧的兜底口径）。
+fn scoped_json<T: serde::Serialize>(key: &str, value: &T) -> String {
+    serde_json::to_string(value).unwrap_or_else(|e| {
+        tracing::warn!("[broadcast] 热帧字段 {key} 序列化失败：{e}");
+        "null".to_string()
+    })
+}
+
+/// 只发给部分窗口的顶层字段（r10-gaps-b，按窗口裁剪；见 [`crate::state`] 模块头「按窗口裁剪」）：从快照上摘下、
+/// 单独序列化，由 [`crate::state::assemble_scoped`] 按受众拼回热帧（按这里的顺序追加在末尾——与 `AppState` 末尾的
+/// 字段序一致）。全量热帧（`get-state` / 事件回落 / 去重指纹）是各受众字段的并集；经每窗 Channel 收流的窗口只收
+/// 自己那份。两类对称：
+///
+/// - 主窗专属：`status.page` / `status.onboarding`（状态页整页 + 首启引导，每帧 3–6 KB，w2-host-status 报告 §6）——
+///   悬浮层 / 独立面板的 `status` 只留 `health` / `arenaContext`；
+/// - 悬浮层类专属（[`crate::state::ScopedField::overlay_only`]，主窗整键不带）：`overlay`（w4-host-overlay 的
+///   `OverlayVM`）。批 4 的 `counterBadges`（w4-host-badges，挂 `AppState` 末尾）合并时照 `overlay` 加一行：
+///   `ScopedField::overlay_only("counterBadges", snapshot.counter_badges.take().map(|v| scoped_json("counterBadges", &v)))`。
+///
+/// 键名写线上名（camelCase），与契约的 serde 名一致（`frame_scoped_fields_*` 用例对拍）。
+fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::ScopedField> {
+    use crate::state::{FrameAudience, ScopedField};
+    let mut out = Vec::new();
+    if let Some(mut status) = snapshot.status.take() {
+        let page = status.page.take();
+        let onboarding = status.onboarding.take();
+        let lite = scoped_json("status", &status);
+        status.page = page;
+        status.onboarding = onboarding;
+        out.push(ScopedField {
+            key: "status",
+            full: Some(scoped_json("status", &status)),
+            views: vec![(FrameAudience::Overlay, Some(lite))],
+        });
+    }
+    out.push(ScopedField::overlay_only(
+        "overlay",
+        snapshot
+            .overlay
+            .take()
+            .map(|vm| scoped_json("overlay", &vm)),
+    ));
+    // 悬浮层计数徽章（w4-host-badges，O-03）同属悬浮层类：主窗帧不带
+    out.push(ScopedField::overlay_only(
+        "counterBadges",
+        snapshot
+            .counter_badges
+            .take()
+            .map(|badges| scoped_json("counterBadges", &badges)),
+    ));
+    out
 }
 
 /// 主窗壳的宿主 VM（WASM 批 1）：`status`（状态页健康汇总 + 竞技场上下文，[`crate::status`]）与
@@ -4294,6 +4353,71 @@ mod tests {
             ranked["game"]
         );
         assert_eq!(ranked["status"]["arenaContext"], serde_json::json!(false));
+    }
+
+    /// r10-gaps-b：按窗口裁剪的两类对称——状态页整页 / 首启引导只给主窗（悬浮层 / 面板的 `status` 只留 `health` /
+    /// `arenaContext`），`overlay` 只给悬浮层类（主窗整键不带）；全量热帧（`get-state` / 事件回落）两样都带，
+    /// 其余字段三份相同（`scoped_fields` 的键名与契约 serde 名一致）。
+    #[test]
+    fn frame_scoped_fields_split_status_page_and_overlay() {
+        type Obj = serde_json::Map<String, serde_json::Value>;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let frame = build_frame(&mut c, 1, &DataPlane::default());
+        let full = frame.hot_map();
+        assert!(full["status"].get("page").is_some(), "全量带状态页整页");
+        assert!(full["status"].get("onboarding").is_some(), "全量带首启引导");
+        assert!(full.get("overlay").is_some(), "全量带悬浮层阶段机");
+        let view = |audience: crate::state::FrameAudience| -> Obj {
+            let json = frame
+                .views
+                .iter()
+                .find(|(a, _)| *a == audience)
+                .map(|(_, json)| json.to_string())
+                .expect("该受众有裁剪版");
+            assert!(json.len() < frame.hot_json.len(), "{audience:?} 比全量小");
+            serde_json::from_str(&json).expect("合法 JSON")
+        };
+        assert_eq!(frame.views.len(), 2, "两个受众各一份裁剪版");
+        let mut main = view(crate::state::FrameAudience::Main);
+        let mut lite = view(crate::state::FrameAudience::Overlay);
+        assert!(main.get("overlay").is_none(), "主窗帧无 overlay");
+        assert_eq!(main["status"], full["status"], "主窗收整份 status");
+        assert!(
+            lite["status"].get("page").is_none(),
+            "悬浮层帧无 status.page"
+        );
+        assert!(
+            lite["status"].get("onboarding").is_none(),
+            "悬浮层帧无 status.onboarding"
+        );
+        assert_eq!(lite["status"]["health"], full["status"]["health"]);
+        assert_eq!(
+            lite["status"]["arenaContext"],
+            full["status"]["arenaContext"]
+        );
+        assert_eq!(lite["overlay"], full["overlay"], "悬浮层收整份 overlay");
+        let mut rest = full.clone();
+        for obj in [&mut rest, &mut main, &mut lite] {
+            obj.remove("status");
+            obj.remove("overlay");
+        }
+        assert_eq!(main, rest, "其余字段与全量相同（主窗）");
+        assert_eq!(lite, rest, "其余字段与全量相同（悬浮层）");
+        // 契约字段名对拍：摘下再拼回的键就是 `AppState.status` / `.overlay`、`StatusVM.page` / `.onboarding` 的线上名
+        let contract = serde_json::to_value(hm_core::types::AppState {
+            status: Some(hm_core::types::StatusVM {
+                page: Some(hm_core::types::StatusPageVM::default()),
+                onboarding: Some(hm_core::types::OnboardingVM::default()),
+                ..hm_core::types::StatusVM::default()
+            }),
+            overlay: Some(hm_core::overlay_vm::OverlayVM::default()),
+            ..hm_core::types::AppState::default()
+        })
+        .expect("契约");
+        assert!(contract["status"].get("page").is_some());
+        assert!(contract["status"].get("onboarding").is_some());
+        assert!(contract.get("overlay").is_some());
     }
 
     /// WASM 批 4 O-00：`overlay` 由帧装配叠上、进热帧——场景 / 本局标识读本帧对局态，阶段标记读设置里的

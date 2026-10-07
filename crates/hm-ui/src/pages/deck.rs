@@ -6,13 +6,10 @@
 //! 无关字段变化不重建）与细粒度闭包代替。
 //!
 //! 与 TS 的有意差异（报告里逐条列出）：
-//! - 分析 / 战绩统计缓存是页内 `thread_local`（TS 是 `appDeckLib` 的模块级 Map，卡组库页共用；卡组库批 2 才迁移）；
+//! - 分析 / 战绩统计缓存与卡组库页共用 [`super::analysis_cache`]（TS `appDeckLib` 的模块级 Map 同口径）；
 //! - 按钮 loading 态只切 `.is-loading` 与 `disabled`，不先量宽写 `min-width`（CSP 下只能走 CSSOM，批 2 随 feedback 统一）。
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-
-use hm_contract::ipc::{DeckStats, DeckStatsReply, IpcReply, IpcResult};
+use hm_contract::ipc::{DeckStats, IpcResult};
 use hm_contract::types::{
     AppState, CardVM, CreatedCardVM, DeckAnalysis, DeckRunes, DeckSource, DeckVM,
     MatchSummaryBucket,
@@ -22,6 +19,7 @@ use leptos::task::spawn_local;
 use serde::de::IgnoredAny;
 use serde::Serialize;
 
+use super::analysis_cache::{self, PanelState, Part, StatsView};
 use super::{
     chip, icon, js_num, js_round, klass_tile, note, scroll_into_view, t_enum, tip_kv_attrs,
     tone_shape, wire, wire_str, wr_shape, wr_tone, NoArgs, NoteTone,
@@ -47,7 +45,7 @@ struct DeckFrame {
     format_type: Option<String>,
     /// `deckMetaInMatch(inGame, !!result)`：对局中或结算画面
     in_match: bool,
-    /// 分析缓存键前缀 = 卡库代次（D1-16：状态 / 语言 / 张数 / build 任一换代，旧分析自然落空）
+    /// 分析缓存键前缀 = 卡库代次（D1-16：状态 / 语言 / 张数 / build 任一换代，旧分析自然落空；与卡组库同一口径）
     db_gen: String,
     matches_revision: i64,
     opp_deck_imported: bool,
@@ -67,12 +65,11 @@ impl DeckFrame {
             my_class: s.game.my_class.clone(),
             format_type: s.game.format_type.clone(),
             in_match: s.game.in_game || s.game.result.as_deref().is_some_and(|r| !r.is_empty()),
-            db_gen: format!(
-                "{:?}:{}:{}:{}",
-                db.status,
-                db.locale,
+            db_gen: analysis_cache::db_gen(
+                &wire_str(&db.status).unwrap_or_default(),
+                &db.locale,
                 db.count,
-                db.build.map(|b| b.to_string()).unwrap_or_default()
+                db.build,
             ),
             matches_revision: s.matches_revision,
             opp_deck_imported: s.opp.deck_imported,
@@ -93,7 +90,8 @@ impl DeckFrame {
     }
 
     fn analysis_key(&self) -> Option<String> {
-        self.code().map(|code| format!("{}|{code}", self.db_gen))
+        self.code()
+            .map(|code| analysis_cache::analysis_key(&self.db_gen, code))
     }
 
     fn manual_deck(&self) -> bool {
@@ -103,71 +101,15 @@ impl DeckFrame {
     }
 }
 
-/* ───────────────────────── 分析 / 战绩统计缓存 ───────────────────────── */
-
-/// 分析缓存上限（TS `DECK_ANALYSIS_CACHE_MAX`）。
-const ANALYSIS_CACHE_MAX: usize = 128;
-
-#[derive(Debug)]
-struct DeckCaches {
-    /// 卡库代次 + 卡组码 → 分析（`None` = 分析失败 / 解不出，同 TS `rememberDeckAnalysis(code, null)`）
-    analysis: HashMap<String, Option<DeckAnalysis>>,
-    /// 插入序（有界淘汰）
-    analysis_order: Vec<String>,
-    analysis_inflight: Vec<String>,
-    /// `卡组码\0卡组名` → (统计, 取到时的 matchesRevision)
-    stats: HashMap<String, (DeckStats, i64)>,
-    /// 统计失败的键 → 失败时的 matchesRevision；同一修订内不再自动重发
-    stats_failed: HashMap<String, i64>,
-    stats_inflight: Vec<String>,
-    /// 上次核对时的 matchesRevision（变了只作废失败记忆，旧值照常显示，IR2-H-02）
-    stats_store_rev: i64,
-}
-
-impl Default for DeckCaches {
-    fn default() -> Self {
-        Self {
-            analysis: HashMap::new(),
-            analysis_order: Vec::new(),
-            analysis_inflight: Vec::new(),
-            stats: HashMap::new(),
-            stats_failed: HashMap::new(),
-            stats_inflight: Vec::new(),
-            stats_store_rev: -1,
-        }
-    }
-}
-
-thread_local! {
-    static CACHES: RefCell<DeckCaches> = RefCell::new(DeckCaches::default());
-}
-
-/// `setBounded`：重写已有键先删后插（成为最新），超上限按插入序丢最旧。
-fn remember_bounded<V>(
-    map: &mut HashMap<String, V>,
-    order: &mut Vec<String>,
-    key: String,
-    value: V,
-    cap: usize,
-) {
-    let cap = cap.max(1);
-    order.retain(|k| k != &key);
-    order.push(key.clone());
-    map.insert(key, value);
-    while order.len() > cap {
-        let oldest = order.remove(0);
-        map.remove(&oldest);
-    }
-}
+/* ───────────────────────── 分析 / 战绩统计缓存（与卡组库共用） ───────────────────────── */
 
 /// 已缓存且成功的分析（TS `hasDeckAnalysis(code) && peekDeckAnalysis(code)`）。
 fn cached_analysis(frame: &DeckFrame) -> Option<DeckAnalysis> {
     let key = frame.analysis_key()?;
-    CACHES.with_borrow(|c| c.analysis.get(&key).cloned().flatten())
-}
-
-fn stats_key(code: &str, name: &str) -> String {
-    format!("{code}\u{0}{name}")
+    match analysis_cache::with_cache(|c| c.analysis.panel(&key)) {
+        PanelState::Ready(a) => Some(*a),
+        PanelState::Pending | PanelState::Missing => None,
+    }
 }
 
 /// 当前可显示的统计与失败标记（在途时返回旧值；TS `ensureDeckStats` 的读半边）。
@@ -175,18 +117,12 @@ fn cached_stats(deck: &DeckVM) -> (Option<DeckStats>, bool) {
     let Some(code) = deck.code.as_deref().filter(|c| !c.is_empty()) else {
         return (None, false);
     };
-    let key = stats_key(code, &deck.name);
-    CACHES.with_borrow(|c| {
-        (
-            c.stats.get(&key).map(|(s, _)| s.clone()),
-            c.stats_failed.contains_key(&key),
-        )
+    let key = analysis_cache::stats_key(code, &deck.name);
+    analysis_cache::with_cache(|c| match c.stats.view(&key) {
+        StatsView::Ready(s) => (Some(s.clone()), false),
+        StatsView::Failed => (None, true),
+        StatsView::Loading => (None, false),
     })
-}
-
-#[derive(Debug, Serialize)]
-struct CodeArgs {
-    code: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -194,56 +130,25 @@ struct TextArgs {
     text: String,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DeckStatsQuery {
-    deck_code: String,
-    deck_name: String,
-}
-
-#[derive(Debug, Serialize)]
-struct DeckStatsArgs {
-    payload: DeckStatsQuery,
-}
-
-/// 分析缓存未命中时发一次 `analyze-deck`，回包到了按版本号补渲染（TS `renderDeckContentInner` 开头）。
-fn start_analysis(frame: Memo<DeckFrame>, analysis_rev: RwSignal<u64>) {
+/// 分析缓存未命中时发一次 `analyze-deck`，回包到了经 [`analysis_cache::touch`] 补渲染（TS
+/// `renderDeckContentInner` 开头）；被拒也记成 `null`（TS `rememberDeckAnalysis(code, null)`）。
+fn start_analysis(frame: Memo<DeckFrame>) {
     Effect::new(move |_| {
         let Some((key, code)) = frame.with(|f| f.analysis_key().zip(f.code().map(str::to_owned)))
         else {
             return;
         };
-        let start = CACHES.with_borrow_mut(|c| {
-            if c.analysis.contains_key(&key) || c.analysis_inflight.contains(&key) {
-                return false;
-            }
-            c.analysis_inflight.push(key.clone());
-            true
-        });
-        if !start {
-            return;
-        }
-        spawn_local(async move {
-            let res: Result<Option<DeckAnalysis>, _> =
-                bridge::cmd("analyze_deck", &CodeArgs { code }).await;
-            let value = res.ok().flatten();
-            CACHES.with_borrow_mut(|c| {
-                c.analysis_inflight.retain(|k| k != &key);
-                let DeckCaches {
-                    analysis,
-                    analysis_order,
-                    ..
-                } = c;
-                remember_bounded(analysis, analysis_order, key, value, ANALYSIS_CACHE_MAX);
+        if analysis_cache::with_cache_mut(|c| c.analysis.claim(&key)) {
+            spawn_local(async move {
+                analysis_cache::fetch_analysis(key, code, true).await;
             });
-            analysis_rev.update(|n| *n += 1);
-        });
+        }
     });
 }
 
 /// 本套对阵的统计按需补取（TS `ensureDeckStats` 的取数半边）：缺失或 matchesRevision 过期时发一次
 /// `get-deck-stats`；回包数字没变不触发重建（IR2-H-02）。
-fn start_stats(frame: Memo<DeckFrame>, stats_rev: RwSignal<u64>) {
+fn start_stats(frame: Memo<DeckFrame>) {
     Effect::new(move |_| {
         let Some((code, name, rev)) = frame.with(|f| {
             let deck = f.deck.as_ref()?;
@@ -252,54 +157,7 @@ fn start_stats(frame: Memo<DeckFrame>, stats_rev: RwSignal<u64>) {
         }) else {
             return;
         };
-        let key = stats_key(&code, &name);
-        let (start, cleared) = CACHES.with_borrow_mut(|c| {
-            let mut cleared = false;
-            if c.stats_store_rev != rev {
-                cleared = !c.stats_failed.is_empty();
-                c.stats_failed.clear();
-                c.stats_store_rev = rev;
-            }
-            let fresh = c.stats.get(&key).is_some_and(|(_, r)| *r == rev);
-            if fresh || c.stats_failed.contains_key(&key) || c.stats_inflight.contains(&key) {
-                return (false, cleared);
-            }
-            c.stats_inflight.push(key.clone());
-            (true, cleared)
-        });
-        if cleared {
-            stats_rev.update(|n| *n += 1);
-        }
-        if !start {
-            return;
-        }
-        spawn_local(async move {
-            let args = DeckStatsArgs {
-                payload: DeckStatsQuery {
-                    deck_code: code,
-                    deck_name: name,
-                },
-            };
-            let res: Result<IpcReply<DeckStatsReply>, _> =
-                bridge::cmd("get_deck_stats", &args).await;
-            let changed = CACHES.with_borrow_mut(|c| {
-                c.stats_inflight.retain(|k| k != &key);
-                match res {
-                    Ok(IpcReply::Data(reply)) => {
-                        c.stats_failed.remove(&key);
-                        let prev = c.stats.insert(key.clone(), (reply.stats.clone(), rev));
-                        prev.map(|(s, _)| s).as_ref() != Some(&reply.stats)
-                    }
-                    _ => {
-                        c.stats_failed.insert(key.clone(), rev);
-                        true
-                    }
-                }
-            });
-            if changed {
-                stats_rev.update(|n| *n += 1);
-            }
-        });
+        analysis_cache::ensure_stats(rev, [(code.as_str(), name.as_str())]);
     });
 }
 
@@ -1000,20 +858,18 @@ pub fn DeckPage() -> impl IntoView {
     let ctx = use_app();
     let tr = ctx.tr;
     let frame = Memo::new(move |_| ctx.state.with(|s| DeckFrame::of(s.as_deref())));
-    let analysis_rev = RwSignal::new(0_u64);
-    let stats_rev = RwSignal::new(0_u64);
     let mine = ImportForm::new();
     let opp = ImportForm::new();
     let import_ref = NodeRef::<leptos::html::Textarea>::new();
 
-    start_analysis(frame, analysis_rev);
-    start_stats(frame, stats_rev);
+    start_analysis(frame);
+    start_stats(frame);
 
     let empty = move || frame.with(DeckFrame::empty);
 
     // 卡组信息行：`<b>` 卡组名 + `.deck-meta-rest` chip 序列；无卡组写「deck.none」；首帧前保持「—」
     let meta = move || {
-        analysis_rev.track();
+        analysis_cache::track(Part::Analysis);
         frame.with(|f| {
             if !f.ready {
                 return "—".into_any();
@@ -1052,7 +908,7 @@ pub fn DeckPage() -> impl IntoView {
     };
 
     let matchup = Memo::new(move |_| {
-        stats_rev.track();
+        analysis_cache::track(Part::Stats);
         frame.with(|f| {
             let deck = f.deck.as_ref();
             let (stats, failed) = deck.map(cached_stats).unwrap_or((None, false));
@@ -1277,23 +1133,27 @@ mod tests {
         assert!(f.analysis_key().is_some_and(|k| k.ends_with("|AAE")));
     }
 
+    /// 分析键与卡组库同一口径（共用缓存才命中）：卡库状态按线上字面量写，不是 `Debug`（D1-16，TS `analysisKey`）。
     #[test]
-    fn remember_bounded_evicts_oldest_and_refreshes_rewrites() {
-        let mut map = HashMap::new();
-        let mut order = Vec::new();
-        for k in ["a", "b", "c"] {
-            remember_bounded(&mut map, &mut order, k.to_owned(), 1, 2);
-        }
-        assert_eq!(order, vec!["b".to_owned(), "c".to_owned()]);
-        assert!(!map.contains_key("a"));
-        remember_bounded(&mut map, &mut order, "b".to_owned(), 2, 2);
-        remember_bounded(&mut map, &mut order, "d".to_owned(), 3, 2);
+    fn analysis_key_uses_the_shared_card_db_generation() {
+        let mut state = AppState::default();
+        state.cards_db.status = hm_contract::types::CardsDbStatus::Ready;
+        state.cards_db.locale = "zhCN".to_owned();
+        state.cards_db.count = 36022;
+        state.cards_db.build = Some(7);
+        state.deck = Some(DeckVM {
+            code: Some("AAE".to_owned()),
+            ..DeckVM::default()
+        });
+        let f = DeckFrame::of(Some(&state));
+        assert_eq!(f.analysis_key().as_deref(), Some("ready:zhCN:36022:7|AAE"));
         assert_eq!(
-            order,
-            vec!["b".to_owned(), "d".to_owned()],
-            "重写过的 b 成为最新"
+            f.analysis_key(),
+            Some(analysis_cache::analysis_key(
+                &analysis_cache::db_gen("ready", "zhCN", 36022, Some(7)),
+                "AAE"
+            ))
         );
-        assert_eq!(map.get("b"), Some(&2));
     }
 
     #[test]

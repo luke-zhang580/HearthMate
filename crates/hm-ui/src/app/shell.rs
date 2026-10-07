@@ -103,8 +103,12 @@ fn activate(ctx: AppCtx, tab: Tab) {
     ctx.tab.set(tab);
 }
 
-/// 深链（TS `deepLink(tab, anchor)`）：切页，再滚到锚点并高亮 1.2 s。
-fn deep_link(ctx: AppCtx, tab: Tab, anchor: Option<String>) {
+/// 深链（TS `ui/deepLink.ts` 的 `deepLink(tab, anchor)`）：切页（收起悬停大图），页签上屏后滚到锚点并高亮
+/// 1.2 s（`sync_active_section` → `highlight_anchor`）。`anchor` 缺省时用该页的默认锚点（组卡器区块）。
+///
+/// 经 `crate::app::deep_link` 对页面开放（r10-gaps-b）：`pages::go_settings`（设置行深链）、「关于」的「反馈」
+/// 都走这一个入口；同页再点也会重新高亮（页签信号每次 `set` 都通知）。
+pub(crate) fn deep_link(ctx: AppCtx, tab: Tab, anchor: Option<String>) {
     let anchor = anchor.or_else(|| tab.anchor().map(str::to_owned));
     PENDING_ANCHOR.with_borrow_mut(|slot| *slot = anchor);
     activate(ctx, tab);
@@ -201,12 +205,14 @@ fn write_setting(tr: Tr, patch: serde_json::Value) {
     });
 }
 
-/// 悬浮层 notify 的 kind 收窄（IPC 来的是裸字符串；主窗 toast 只有四档，其余按 info）。
+/// 悬浮层 notify 的 kind 收窄（IPC 来的是裸字符串；TS `toToastKind`：六态之外按 info）。
 fn toast_kind(kind: &str) -> ToastKind {
     match kind {
         "ok" => ToastKind::Ok,
         "warn" => ToastKind::Warn,
         "err" => ToastKind::Err,
+        "sample" => ToastKind::Sample,
+        "unknown" => ToastKind::Unknown,
         _ => ToastKind::Info,
     }
 }

@@ -9,7 +9,7 @@
 //! 与 TS 的差别：TS 任一处变了就整表重建（再靠 `data-focus-key` 找回焦点）；这里每行的战绩格 / 展开态 /
 //! 分析面板 / 编辑表单各自订阅，只重画变了的那一块，编辑中的输入框不会被战绩回包打断。
 
-use hm_contract::ipc::{IpcReply, IpcResult};
+use hm_contract::ipc::IpcResult;
 use hm_contract::types::{DeckAnalysis, DeckRunes};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -20,12 +20,13 @@ use super::model::{
     stats_key, type_breakdown, DeckRow, DraftField, EditDraft, PanelState, RecordBody, RecordModel,
 };
 use super::{
-    bump, fail, reload, retry_stats, set_msg, with_lib, with_lib_mut, CodeArgs, Env, IdArgs,
-    TextArgs, Tick, UpdateArgs, UpdatePatch, UpdatePayload,
+    bump, fail, reload, retry_stats, set_msg, with_lib, with_lib_mut, Env, IdArgs, TextArgs, Tick,
+    UpdateArgs, UpdatePatch, UpdatePayload,
 };
 use crate::bridge;
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
 use crate::i18n::Tr;
+use crate::pages::analysis_cache::{self, Part};
 use crate::pages::{curve_chart, icon, metric, note, t_enum, tip_kv_attrs, MetricModel, NoteTone};
 
 /* ───────────────────────── 行上动作 ───────────────────────── */
@@ -56,38 +57,27 @@ async fn copy_code(tr: Tr, code: String) {
     }
 }
 
-/// 「分析」展开 / 收起：未缓存时发一次 `analyze-deck`（回 `null` 也缓存；IPC 拒绝不缓存、可重试，R-07）。
+/// 「分析」展开 / 收起：未缓存时发一次 `analyze-deck`（回 `null` 也缓存；IPC 拒绝不缓存、可重试并报失败，R-07）。
+/// 分析账与卡组页共用：卡组页分析过的这套直接命中，在途的不重复发。
 fn toggle_analysis(env: Env, id: &str, code: &str) {
     if with_lib_mut(|m| m.expanded.remove(id)) {
         bump(Tick::Rows);
         return;
     }
     let key = analysis_key(&env.card_gen.get_untracked(), code);
-    let start = with_lib_mut(|m| {
-        m.expanded.insert(id.to_owned());
-        m.analysis.claim(&key)
-    });
+    with_lib_mut(|m| m.expanded.insert(id.to_owned()));
+    let start = analysis_cache::with_cache_mut(|c| c.analysis.claim(&key));
     bump(Tick::Rows);
-    bump(Tick::Analysis);
+    analysis_cache::touch(Part::Analysis);
     if !start {
         return;
     }
     let tr = env.tr;
     let code = code.to_owned();
     spawn_local(async move {
-        let res: Result<IpcReply<Option<DeckAnalysis>>, _> =
-            bridge::cmd("analyze_deck", &CodeArgs { code }).await;
-        match res {
-            Ok(IpcReply::Data(value)) => with_lib_mut(|m| m.analysis.remember(key, value)),
-            other => {
-                if let Err(err) = &other {
-                    bridge::report_error("analyze-deck", err);
-                }
-                with_lib_mut(|m| m.analysis.forget_inflight(&key));
-                fail(tr.get("decklib.analyzeFailed"));
-            }
+        if analysis_cache::fetch_analysis(key, code, false).await {
+            fail(tr.get("decklib.analyzeFailed"));
         }
-        bump(Tick::Analysis);
     });
 }
 
@@ -436,10 +426,10 @@ fn analysis_view(env: Env, expanded: bool, code: &str) -> Option<AnyView> {
     if !expanded {
         return None;
     }
-    env.ticks.analysis.track();
+    analysis_cache::track(Part::Analysis);
     let tr = env.tr;
     let key = analysis_key(&env.card_gen.get(), code);
-    match with_lib(|m| m.analysis.panel(&key)) {
+    match analysis_cache::with_cache(|c| c.analysis.panel(&key)) {
         PanelState::Pending => None,
         PanelState::Missing => Some(
             view! {
@@ -526,8 +516,8 @@ pub(super) fn deck_item(env: Env, row: DeckRow) -> impl IntoView {
     let record = {
         let skey = skey.clone();
         Memo::new(move |_| {
-            env.ticks.stats.track();
-            with_lib(|m| record_model(tr, m.stats.view(&skey)))
+            analysis_cache::track(Part::Stats);
+            analysis_cache::with_cache(|c| record_model(tr, c.stats.view(&skey)))
         })
     };
     let expanded = {
