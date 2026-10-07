@@ -55,3 +55,6 @@ pub mod prev_settings;
 
 /// 悬浮层计数徽章的契约（WASM 批 4 O-03，`AppState.counterBadges`）；宿主经 `hm_core::counters::badges` 产出。
 pub mod badges;
+
+/// 战绩页 / 卡组库卡片的展示投影（WASM 批 2 补缺，r10）：四宫格行、战棋统计卡、原型对阵格、名次色档。
+pub mod match_views;

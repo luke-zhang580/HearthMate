@@ -1381,6 +1381,9 @@ impl MatchStore {
             month_trend: None,
             filter_options: None,
             bg_only_metrics: None,
+            // r10 补缺的卡片投影（四宫格行 / 战棋统计卡）同上，只在回包上附（`super::panels`）
+            bar_rows: None,
+            bg_stats: None,
         };
         // WP-4B（F1-02）：留牌统计与其余汇总同一遍筛选
         let mut mulligan_scope: Vec<&MatchRecord> = Vec::new();
@@ -1619,6 +1622,7 @@ impl MatchStore {
         } = agg;
         // WASM 批 1：卡组页「本套对阵」分桶条的展示行（TS `renderBarSummary`：局数降序 + 胜率 / 色阶 / 低样本）
         let by_opp_rows = Some(super::view::wl_bar_rows_by_total(&by_opp));
+        let rate = match_rate_from_wl(bucket.w, bucket.l);
         let out = DeckStats {
             scope: "active".to_string(),
             active_limit: MATCH_ACTIVE_RECORDS_MAX as i64,
@@ -1627,10 +1631,13 @@ impl MatchStore {
             l: bucket.l,
             tied: bucket.tied,
             total: bucket.total,
-            rate: match_rate_from_wl(bucket.w, bucket.l),
+            rate,
             by_opp,
             by_name_count,
             by_opp_rows,
+            // r10 补缺：卡组库行战绩胶囊的色阶与样本标记（TS `fillDeckRecord`），渲染层不再比 56 / 45 / 200
+            rate_tone: Some(super::record::wr_tone(rate as f64)),
+            low_sample: Some(bucket.total > 0 && bucket.total < super::view::WL_BAR_SAMPLE_MIN),
         };
         if self.deck_stats_cache.len() >= DECK_STATS_CACHE_MAX {
             self.deck_stats_cache.shift_remove_index(0);
@@ -3096,6 +3103,11 @@ mod tests {
                 rows[0].low_sample
             ),
             ("MAGE", 50, hm_core::types::WrTone::Mid, true)
+        );
+        // r10 补缺：总胜率的色阶与样本标记随战绩下发（TS `fillDeckRecord`：50 → 中档、2 局 < 200 样本少）
+        assert_eq!(
+            (all[0].rate, all[0].rate_tone, all[0].low_sample),
+            (50, Some(hm_core::types::WrTone::Mid), Some(true))
         );
         // 同名换了牌表：按名字并进来，计入 by_name_count
         let mut renamed = rec_json(10_000);

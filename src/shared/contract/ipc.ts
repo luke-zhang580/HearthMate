@@ -13,7 +13,7 @@ export type IpcSavedPath = { ok: boolean, path?: string, error?: string, };
 
 export type IpcOpenResult = { ok: boolean, error?: string, };
 
-export type MatchPageRow = MatchRecord & { recordKey?: string, archived?: boolean, mulliganView?: MatchMulliganViewVM };
+export type MatchPageRow = MatchRecord & { recordKey?: string, archived?: boolean, mulliganView?: MatchMulliganViewVM, bgHeroBaseId?: string };
 
 export type MatchPageReply = { 
 /**
@@ -213,7 +213,19 @@ firstMonth?: string,
 /**
  * `months` 里最晚的月份；没有非战棋归档时缺省
  */
-lastMonth?: string, };
+lastMonth?: string, 
+/**
+ * 非战棋归档的总胜率 0–100（平局不进分母；r10 补缺，TS `renderArchiveOverview`）；没有分出胜负的局时缺省
+ */
+rate?: number, 
+/**
+ * 非战棋归档的胜负平合计（`months` 各桶之和；胜率格的悬停说明用，r10 补缺）；`get-archive-summary` 恒给
+ */
+nonBgWl?: MatchSummaryBucket, 
+/**
+ * 按月横条（新 → 旧，同战绩表；胜率 / 色阶 / 低样本已算好，r10 补缺）；`get-archive-summary` 恒给
+ */
+monthRows?: Array<WlBarRowVM>, };
 
 export type ArchetypeOrigin = "none" | "bundled" | "user" | "refreshed";
 
@@ -249,6 +261,20 @@ games: number,
  */
 other?: boolean, };
 
+export type ArchetypeCellVM = { 
+/**
+ * 胜率 0–100（平局不进分母）；没有分出胜负的局时缺省（格里不写胜率、说明里写「—」）
+ */
+rate?: number, 
+/**
+ * `rate` 的色阶；`rate` 缺省时缺省
+ */
+rateTone?: WrTone, 
+/**
+ * 样本少（0 < 局数 < `ArchetypeMatrix.thinMin`）：格挂 `.matrix-thin` 并叠 ○ 样本标记
+ */
+thin: boolean, };
+
 export type ArchetypeMatrixRow = { id: string, 
 /**
  * 当前原型库里的名字；库里没有这个 id 时就是 id；未识别行为空串（界面给文案）。
@@ -269,7 +295,16 @@ backfilled: number,
 /**
  * 其中判定存疑的局数。
  */
-ambiguous: number, };
+ambiguous: number, 
+/**
+ * 与 `cells` 逐格对齐的展示投影（胜率 / 色阶 / 样本少；r10 补缺，TS `archetypeMatrix.ts` 的
+ * `rateOf` / `fillBucketCell`）。宿主恒给。
+ */
+cellViews?: Array<ArchetypeCellVM>, 
+/**
+ * 合计列的展示投影（同上）。宿主恒给。
+ */
+totalView?: ArchetypeCellVM, };
 
 export type ArchetypeMatrix = { 
 /**
@@ -299,7 +334,11 @@ scope: string,
 /**
  * 当前原型库（界面写明来源与补丁号）。
  */
-library?: ArchetypeLibraryInfo, };
+library?: ArchetypeLibraryInfo, 
+/**
+ * 样本少的阈值（局；r10 补缺，TS `MATRIX_SAMPLE_MIN`）：格局数低于它挂 ○，说明里写这个数。宿主恒给。
+ */
+thinMin?: number, };
 
 export type DraftSlice = { format: string, rank: string, time: string, };
 
@@ -422,7 +461,16 @@ byNameCount: number,
 /**
  * `byOpp` 的展示行（WASM 批 1，卡组页「本套对阵」分桶条）：按局数降序，胜率 / 色阶 / 低样本已算好。
  */
-byOppRows?: Array<WlBarRowVM>, };
+byOppRows?: Array<WlBarRowVM>, 
+/**
+ * `rate` 的色阶（r10 补缺：卡组库行战绩胶囊的形状 / 颜色通道，TS `fillDeckRecord` 的
+ * `wrShapeClass` / `wrTone`）；宿主恒给
+ */
+rateTone?: WrTone, 
+/**
+ * 样本少（0 < total < 200，§3.6）：卡组库行叠 ○「样本 n」（r10 补缺，TS `fillDeckRecord`）；宿主恒给
+ */
+lowSample?: boolean, };
 
 export type DeckStatsReply = { 
 /**

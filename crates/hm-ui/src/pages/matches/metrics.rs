@@ -6,19 +6,20 @@
 //! `renderBgOnlyMetrics`。**摘要是唯一数据源**（IR2-A-01）：摘要缺席写「—」带 `loading`，失败退避中写
 //! 「统计暂不可用」，不在已加载页上现算。
 //!
-//! 宿主读点：胜率 / 战棋局数 / 战棋名次指标读 `summary.shareCard`（批 1 恒给）；连胜读 `summary.streak`
-//! （宿主剔「结果」筛选，IR2-C-03）；战棋四格整块读 `summary.bgOnlyMetrics`（选桶、场均、前四 / 前二率、最佳
-//! 名次都由宿主算好）。前端只剩格式化（一位小数、`%`）与两组色档阈值（见 [`place_shape`] 与
-//! `pages::wr_tone`，宿主暂无对应枚举，已登记缺字段）。
+//! 宿主读点：胜率 / 胜率色阶 / 样本标记 / 战棋局数 / 战棋名次指标读 `summary.shareCard`（批 1 恒给；色阶
+//! `rateTone`、样本 `lowSample`、名次色档 `bgHead.avgTone` 为 r10 补缺）；连胜读 `summary.streak`（宿主剔
+//! 「结果」筛选，IR2-C-03）；战棋四格整块读 `summary.bgOnlyMetrics`（选桶、场均、前四 / 前二率、最佳名次、
+//! 场均色档都由宿主算好）。前端只剩格式化（一位小数、`%`）与「色阶类名 → 形状类名」的映射，不比阈值。
 
+use hm_contract::match_views::PlaceTone;
 use hm_contract::types::{MatchBgOnlyMetricsVM, MatchSummary, StreakResult};
 use leptos::prelude::*;
 
-use super::store::{is_bg_type, load_failed, sto, SAMPLE_MIN};
+use super::store::{is_bg_type, load_failed, sto};
 use super::Env;
 use crate::i18n::Tr;
 use crate::pages::share::summary_bg_games;
-use crate::pages::{icon, js_round, to_fixed, wr_shape, wr_tone};
+use crate::pages::{icon, to_fixed, tone_shape, wire_str};
 
 /// 一格的值：文字 / 类 / 悬停说明。
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -63,18 +64,14 @@ struct Head {
     rate: i64,
     n: i64,
     duo: bool,
+    /// 场均名次的形状类（宿主 `avgTone`）
+    shape: String,
 }
 
-/// 战棋场均名次的形状（`ui.ts` 的 `placeShape`：≤3.5 good / ≥5 bad / 其余 neutral，§3.6）。
-/// 宿主暂无对应色档（建议 `PlaceTone` 追加到 `BgPlaceHeadlineVM` / `MatchBgOnlyMetricsVM`，见交付报告）。
-fn place_shape(avg: f64) -> &'static str {
-    if avg <= 3.5 {
-        "good"
-    } else if avg >= 5.0 {
-        "bad"
-    } else {
-        "neutral"
-    }
+/// 场均名次的形状类：宿主 `PlaceTone` 的线上字面量就是类名（`good` / `neutral` / `bad`，TS `placeShape`）；
+/// 旧宿主没给时按中档。
+fn place_class(tone: Option<PlaceTone>) -> String {
+    wire_str(&tone.unwrap_or_default()).unwrap_or_default()
 }
 
 /// 战棋局数（单人 + Duo）：宿主 `shareCard.bgGames`；没有分享图投影时按两桶局数相加。
@@ -96,6 +93,7 @@ fn headline(s: &MatchSummary) -> Option<Head> {
         rate: h.rate,
         n: h.n,
         duo: h.duo,
+        shape: place_class(h.avg_tone),
     })
 }
 
@@ -143,16 +141,10 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
     };
     let (w, l, tied, total) = (s.w, s.l, s.tied, s.total);
     let decided = w + l;
-    let rate = s.share_card.as_ref().map_or_else(
-        || {
-            if decided > 0 {
-                js_round(w as f64 / decided as f64 * 100.0) as i64
-            } else {
-                0
-            }
-        },
-        |c| c.rate,
-    );
+    // 胜率 / 色阶 / 样本标记读宿主 `shareCard`（恒给）；旧宿主没有时胜率记 0、色阶按中档、不标样本少
+    let card = s.share_card.as_ref();
+    let rate = card.map_or(0, |c| c.rate);
+    let tone = wire_str(&card.and_then(|c| c.rate_tone).unwrap_or_default()).unwrap_or_default();
     let bg = bg_games(s);
     let only_bg = total == 0 && bg > 0;
     let (rate_s, w_s, l_s, tied_s, decided_s, total_s) = (
@@ -197,11 +189,7 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
     let winrate = if decided > 0 {
         // 大数一位小数（§5.5「56.3%」）
         let big = to_fixed(w as f64 / decided as f64 * 100.0, 1);
-        let class = format!(
-            "value winrate shape {} {}",
-            wr_shape(rate as f64),
-            wr_tone(rate as f64)
-        );
+        let class = format!("value winrate shape {} {tone}", tone_shape(&tone));
         Cell::new(format!("{big}%"), class, Some(winrate_tip))
     } else {
         Cell::new("—", "value winrate empty", Some(winrate_tip))
@@ -217,7 +205,10 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
             format!("{w}-{l}")
         }
     });
-    let sample = (total > 0 && decided < SAMPLE_MIN)
+    // 宿主 `lowSample` 已含「有非战棋局」与「决出局数 < 200」两个条件
+    let sample = card
+        .and_then(|c| c.low_sample)
+        .unwrap_or(false)
         .then(|| tr.fmt("state.sampleN", &[("n", decided_s.as_str())]));
     let bg_note = (total == 0 && only_bg).then(|| tr.get("matches.bgNoWinrate"));
 
@@ -272,7 +263,7 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
             } else {
                 "matches.bgAvgPlace"
             });
-            let class = format!("value shape {}", place_shape(h.avg));
+            let class = format!("value shape {}", h.shape);
             (
                 Cell::new(to_fixed(h.avg, 1), class, Some(tip)),
                 headline_sub(tr, &h),
@@ -471,7 +462,7 @@ fn bg_metrics_model(tr: Tr, m: &MatchBgOnlyMetricsVM) -> BgMetrics {
             });
             Cell::new(
                 to_fixed(avg, 1),
-                format!("value shape {}", place_shape(avg)),
+                format!("value shape {}", place_class(m.avg_tone)),
                 Some(tip),
             )
         }
@@ -579,7 +570,7 @@ pub(super) fn bg_metrics_row(env: Env) -> impl IntoView {
 mod tests {
     use std::collections::HashMap;
 
-    use hm_contract::types::{BgPlaceHeadlineVM, MatchShareCardVM, StreakVM};
+    use hm_contract::types::{BgPlaceHeadlineVM, MatchShareCardVM, StreakVM, WrTone};
 
     use super::*;
     use crate::i18n::I18n;
@@ -654,8 +645,11 @@ mod tests {
                 result: StreakResult::Won,
                 count: 3,
             }),
+            // 宿主口径：9 / 16 → 56 高、决出 16 局 < 200 样本少（hm-data `share_card_rate_tone_and_low_sample_follow_ts_metrics`）
             share_card: Some(MatchShareCardVM {
                 rate: 56,
+                rate_tone: Some(WrTone::High),
+                low_sample: Some(true),
                 ..MatchShareCardVM::default()
             }),
             ..MatchSummary::default()
@@ -685,6 +679,7 @@ mod tests {
                     rate: 67,
                     n: 3,
                     duo: false,
+                    avg_tone: Some(PlaceTone::Good),
                 }),
                 ..MatchShareCardVM::default()
             }),
@@ -711,11 +706,36 @@ mod tests {
         assert_eq!(non_bg.bg_avg.text, "—", "筛到非战棋模式不写战棋场均");
     }
 
+    /// 色阶 / 色档只读宿主：前端不比 56 / 45 / 200 / 3.5 / 5（阈值用例在 hm-data `place_tone_matches_ts_place_shape`、
+    /// `share_card_rate_tone_and_low_sample_follow_ts_metrics`）；旧宿主没给时按中档、不标样本少。
     #[test]
-    fn place_shape_thresholds() {
-        assert_eq!(place_shape(3.5), "good");
-        assert_eq!(place_shape(4.2), "neutral");
-        assert_eq!(place_shape(5.0), "bad");
+    fn tones_come_from_the_host() {
+        assert_eq!(place_class(Some(PlaceTone::Bad)), "bad");
+        assert_eq!(place_class(Some(PlaceTone::Good)), "good");
+        assert_eq!(place_class(None), "neutral");
+        let tr = tr();
+        let s = MatchSummary {
+            w: 3,
+            l: 7,
+            total: 10,
+            share_card: Some(MatchShareCardVM {
+                rate: 30,
+                rate_tone: Some(WrTone::Low),
+                low_sample: Some(false),
+                ..MatchShareCardVM::default()
+            }),
+            ..MatchSummary::default()
+        };
+        let m = metrics_model(tr, &input(Some(&s)));
+        assert_eq!(m.winrate.class, "value winrate shape bad wr-low");
+        assert_eq!(m.sample, None, "宿主说样本够就不叠标记");
+        let legacy = MatchSummary {
+            share_card: None,
+            ..s
+        };
+        let m = metrics_model(tr, &input(Some(&legacy)));
+        assert_eq!(m.winrate.class, "value winrate shape neutral wr-mid");
+        assert_eq!(m.sample, None);
     }
 
     #[test]
@@ -729,11 +749,13 @@ mod tests {
             avg: Some(3.3333),
             rate: Some(67),
             best: Some(1),
+            avg_tone: Some(PlaceTone::Good),
         };
         let m = bg_metrics_model(tr, &vm);
         assert_eq!(m.games.text, "3");
         assert_eq!(m.games_sub, "另有 2 局 Duo");
         assert_eq!(m.avg.text, "3.3");
+        assert_eq!(m.avg.class, "value shape good", "形状读宿主 avgTone");
         assert_eq!(m.rate.text, "67%");
         assert_eq!(m.best.text, "1");
         let empty = bg_metrics_model(

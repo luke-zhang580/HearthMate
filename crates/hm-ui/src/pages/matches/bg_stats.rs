@@ -2,15 +2,17 @@
 //! 与 `appMatches/bgInsights.ts` 的 `buildPlaceWall` / `renderBgDuoOverview` / `renderDuoHeroes` /
 //! `drawRatingCurve` / `renderBgRatingCurves`）。
 //!
-//! - 单人总览四格、名次墙、英雄表读摘要的 `bg`；Duo 汇总 / 名次墙 / 英雄表读 `bgDuo`（B3-11，Duo 以前二为胜）；
+//! - 单人 / Duo 两桶的总览四格、名次墙、英雄表读宿主 `bgStats`（r10 补缺，hm-data `matches::panels::match_bg_stats`：
+//!   场均、前四 / 前二 / 第一率、名次墙档数校验、英雄按局数降序都由宿主算好；B3-11，Duo 以前二为胜）；
 //! - 两条 MMR 曲线读宿主新字段 `bgRatingSeries`（整个筛选范围、每条 ≤ 2000 点，首末 / 区间变化由宿主算），
 //!   `omitted > 0` 时标题补「显示最近 n 场（共 m 场）」；
-//! - 摘要缺席时整卡收起（IR2-A-01）；单人、Duo 都没有局时收起。
+//! - 摘要缺席时整卡收起（IR2-A-01）；宿主两桶都没给（单人、Duo 都没有局）时收起。
 //!
-//! 场均名次 `toFixed(1)`、百分比 `round(a / b × 100)` 是对摘要桶的平凡组合，照 TS 留在前端（宿主报告
-//! w2-host-matches §5 的取舍）。名次墙（[`place_wall`]）与小格（[`mini_metric`]）也给今日会话卡用。
+//! 前端只剩格式化（场均 `toFixed(1)`、`n%`、缺省写「—」）。名次墙（[`place_wall`]）、小格（[`mini_metric`]）与
+//! [`pct_text`] / [`signed_delta`] 也给今日会话卡用（会话数据来自帧上的 `SessionRecapVM`）。
 
-use hm_contract::types::{MatchRatingCurveVM, MatchSummary, MatchSummaryBg, MatchSummaryBgHero};
+use hm_contract::match_views::{MatchBgBucketStatsVM, MatchBgHeroRowVM};
+use hm_contract::types::{MatchRatingCurveVM, MatchSummary};
 use leptos::prelude::*;
 
 use super::sparkline::sparkline;
@@ -42,13 +44,14 @@ pub(crate) fn signed_delta(n: Option<i64>) -> String {
     }
 }
 
-/// 场均名次一位小数；没有名次「—」。
-fn avg_text(place_sum: i64, place_n: i64) -> String {
-    if place_n > 0 {
-        to_fixed(place_sum as f64 / place_n as f64, 1)
-    } else {
-        "—".to_owned()
-    }
+/// 场均名次一位小数；宿主没给（没有名次）写「—」。
+fn avg_cell(avg: Option<f64>) -> String {
+    avg.map_or_else(|| "—".to_owned(), |avg| to_fixed(avg, 1))
+}
+
+/// 百分比格：宿主给了就写 `n%`，否则「—」。
+fn pct_cell(rate: Option<i64>) -> String {
+    rate.map_or_else(|| "—".to_owned(), |rate| format!("{rate}%"))
 }
 
 /// 名次墙柱高（px，`bgPlaceBarHeightPx`）：按轨道像素算，下限 2（P2-27）。
@@ -138,54 +141,33 @@ struct BgModel {
     heroes: Option<Vec<HeroRow>>,
 }
 
-/// 英雄按局数降序（稳定：同局数保持宿主键序）。
-fn sorted_heroes<'a>(
-    heroes: impl Iterator<Item = (&'a String, &'a MatchSummaryBgHero)>,
-) -> Vec<(&'a String, &'a MatchSummaryBgHero)> {
-    let mut rows: Vec<_> = heroes.collect();
-    rows.sort_by_key(|(_, h)| std::cmp::Reverse(h.games));
-    rows
-}
-
-fn hero_row(card_id: Option<String>, h: &MatchSummaryBgHero, top: Option<i64>) -> HeroRow {
+/// 英雄表一行（宿主 `MatchBgHeroRowVM`，行序照宿主：局数降序）。
+fn hero_row(card_id: Option<String>, h: &MatchBgHeroRowVM) -> HeroRow {
     HeroRow {
         card_id,
         cells: [
             h.name.clone(),
             h.games.to_string(),
-            avg_text(h.place_sum, h.place_n),
-            pct_text(top, h.place_n),
-            pct_text(Some(h.top1), h.place_n),
+            avg_cell(h.avg),
+            pct_cell(h.top_rate),
+            pct_cell(h.top1_rate),
         ],
     }
 }
 
-fn duo_block(tr: Tr, duo: &MatchSummaryBg) -> Option<DuoBlock> {
-    if duo.games <= 0 {
-        return None;
-    }
-    let n = duo.place_n;
+/// Duo 块（宿主 `bgStats.duo`：前二率、4 档名次墙）。
+fn duo_block(tr: Tr, duo: &MatchBgBucketStatsVM) -> DuoBlock {
     let cells = vec![
         (tr.t("matches.bgGames")(), duo.games.to_string()),
-        (tr.t("matches.bgAvgPlace")(), avg_text(duo.place_sum, n)),
-        (tr.t("matches.bgTop2")(), pct_text(duo.top2, n)),
-        (tr.t("matches.bgTop1")(), pct_text(Some(duo.top1), n)),
+        (tr.t("matches.bgAvgPlace")(), avg_cell(duo.avg)),
+        (tr.t("matches.bgTop2")(), pct_cell(duo.top_rate)),
+        (tr.t("matches.bgTop1")(), pct_cell(duo.top1_rate)),
     ];
-    let wall = duo
-        .places
-        .as_ref()
-        .filter(|p| p.len() == 4 && p.iter().any(|&x| x > 0))
-        .cloned()
-        .unwrap_or_default();
-    let heroes = sorted_heroes(duo.heroes.iter())
-        .into_iter()
-        .map(|(_, h)| hero_row(None, h, h.top2))
-        .collect();
-    Some(DuoBlock {
+    DuoBlock {
         cells,
-        wall,
-        heroes,
-    })
+        wall: duo.wall.clone(),
+        heroes: duo.heroes.iter().map(|h| hero_row(None, h)).collect(),
+    }
 }
 
 /// 一条 MMR 曲线（`drawRatingCurve`）：少于 2 个点 / 没有统计时不画。
@@ -222,43 +204,38 @@ fn curve(tr: Tr, label: String, c: &MatchRatingCurveVM) -> Option<Curve> {
     })
 }
 
-/// 整卡模型；`None` = 整卡收起（摘要缺席，或单人、Duo 都没有局）。
+/// 整卡模型；`None` = 整卡收起（摘要缺席 / 旧宿主没给 `bgStats`，或单人、Duo 都没有局）。
 fn bg_model(tr: Tr, s: &MatchSummary) -> Option<BgModel> {
-    let bg = &s.bg;
-    let duo_games = s.bg_duo.as_ref().map_or(0, |d| d.games);
-    if bg.games <= 0 && duo_games <= 0 {
+    let stats = s.bg_stats.as_ref()?;
+    if stats.solo.is_none() && stats.duo.is_none() {
         return None;
     }
-    let n = bg.place_n;
-    let overview = if bg.games > 0 {
-        vec![
-            (tr.t("matches.bgGames")(), bg.games.to_string()),
-            (tr.t("matches.bgAvgPlace")(), avg_text(bg.place_sum, n)),
-            (tr.t("matches.bgTop4")(), pct_text(Some(bg.top4), n)),
-            (tr.t("matches.bgTop1")(), pct_text(Some(bg.top1), n)),
-        ]
-    } else {
-        Vec::new()
-    };
-    // 名次墙只读摘要的全量 places（IR2-A-01）
-    let wall = bg
-        .places
-        .as_ref()
-        .filter(|p| p.len() == 8)
-        .map(|p| p.iter().map(|&x| x.max(0)).collect::<Vec<_>>())
-        .filter(|p| p.iter().any(|&x| x > 0))
+    let solo = stats.solo.as_ref();
+    // 单人 0 局（宿主不给 solo）时不摆 0 / — 四格（IR2-E-23）
+    let overview = solo
+        .map(|b| {
+            vec![
+                (tr.t("matches.bgGames")(), b.games.to_string()),
+                (tr.t("matches.bgAvgPlace")(), avg_cell(b.avg)),
+                (tr.t("matches.bgTop4")(), pct_cell(b.top_rate)),
+                (tr.t("matches.bgTop1")(), pct_cell(b.top1_rate)),
+            ]
+        })
         .unwrap_or_default();
+    // 名次墙只读摘要的全量 places（IR2-A-01），档数 / 全 0 校验在宿主
+    let wall = solo.map(|b| b.wall.clone()).unwrap_or_default();
     let series = s.bg_rating_series.as_ref();
-    let heroes = (bg.games > 0).then(|| {
-        sorted_heroes(bg.heroes.iter())
-            .into_iter()
-            .map(|(id, h)| hero_row(Some(id.clone()), h, Some(h.top4)))
+    // 单人表挂基础英雄 id（悬停出英雄大图）
+    let heroes = solo.map(|b| {
+        b.heroes
+            .iter()
+            .map(|h| hero_row(Some(h.card_id.clone()), h))
             .collect()
     });
     Some(BgModel {
         overview,
         wall,
-        duo: s.bg_duo.as_ref().and_then(|d| duo_block(tr, d)),
+        duo: stats.duo.as_ref().map(|d| duo_block(tr, d)),
         solo_curve: series.and_then(|r| curve(tr, tr.t("matches.bgRatingSolo")(), &r.solo)),
         duo_curve: series.and_then(|r| curve(tr, tr.t("matches.bgRatingDuo")(), &r.duo)),
         heroes,
@@ -479,8 +456,10 @@ mod tests {
         assert_eq!(signed_delta(Some(-50)), "-50");
         assert_eq!(signed_delta(Some(0)), "0");
         assert_eq!(signed_delta(None), "—");
-        assert_eq!(avg_text(10, 3), "3.3");
-        assert_eq!(avg_text(0, 0), "—");
+        assert_eq!(avg_cell(Some(10.0 / 3.0)), "3.3");
+        assert_eq!(avg_cell(None), "—");
+        assert_eq!(pct_cell(Some(67)), "67%");
+        assert_eq!(pct_cell(None), "—");
     }
 
     #[test]
@@ -494,15 +473,27 @@ mod tests {
     #[test]
     fn hidden_without_bg_games_and_solo_only_overview() {
         let tr = tr_with(&[]);
-        assert_eq!(bg_model(tr, &summary(serde_json::json!({}))), None);
-        // rendererBgSplit.test.ts「IR-H2-04：只有战棋局」：3 局 / 3.3 / 67%
+        assert_eq!(
+            bg_model(tr, &summary(serde_json::json!({}))),
+            None,
+            "旧宿主没给 bgStats"
+        );
+        assert_eq!(
+            bg_model(tr, &summary(serde_json::json!({ "bgStats": {} }))),
+            None,
+            "宿主两桶都没给：整卡收起"
+        );
+        // rendererBgSplit.test.ts「IR-H2-04：只有战棋局」：3 局 / 3.3 / 67%（宿主口径见 hm-data
+        // `bg_stats_solo_bucket_matches_ts`，这里按宿主会给的 bgStats 写死）
         let s = summary(serde_json::json!({
-            "bg": {
-                "games": 3, "placeN": 3, "placeSum": 10, "top4": 2, "top1": 1,
-                "places": [1, 0, 1, 0, 1, 0, 0, 0],
-                "heroes": {
-                    "A": { "name": "甲", "games": 1, "placeN": 1, "placeSum": 1, "top4": 1, "top1": 1 },
-                    "B": { "name": "乙", "games": 2, "placeN": 0, "placeSum": 0, "top4": 0, "top1": 0 }
+            "bgStats": {
+                "solo": {
+                    "games": 3, "placeN": 3, "avg": 10.0 / 3.0, "topRate": 67, "top1Rate": 33,
+                    "wall": [1, 0, 1, 0, 1, 0, 0, 0],
+                    "heroes": [
+                        { "cardId": "B", "name": "乙", "games": 2 },
+                        { "cardId": "A", "name": "甲", "games": 1, "avg": 1.0, "topRate": 100, "top1Rate": 100 }
+                    ]
                 }
             }
         }));
@@ -528,14 +519,16 @@ mod tests {
 
     #[test]
     fn duo_only_hides_solo_parts_and_uses_top2() {
-        // IR-B-06 / IR2-E-23：只打 Duo —— 单人总览与英雄表收起，Duo 块用前二率
+        // IR-B-06 / IR2-E-23：只打 Duo —— 单人总览与英雄表收起，Duo 块用前二率（宿主 `bgStats.duo`）
         let tr = tr_with(&[]);
         let s = summary(serde_json::json!({
-            "bgDuo": {
-                "games": 4, "placeN": 4, "placeSum": 9, "top4": 4, "top1": 1, "top2": 3,
-                "places": [1, 2, 1, 0],
-                "heroes": {
-                    "D": { "name": "丁", "games": 4, "placeN": 4, "placeSum": 9, "top4": 4, "top1": 1, "top2": 3 }
+            "bgStats": {
+                "duo": {
+                    "games": 4, "placeN": 4, "avg": 2.25, "topRate": 75, "top1Rate": 25,
+                    "wall": [1, 2, 1, 0],
+                    "heroes": [
+                        { "cardId": "D", "name": "丁", "games": 4, "avg": 2.25, "topRate": 75, "top1Rate": 25 }
+                    ]
                 }
             }
         }));
@@ -568,7 +561,9 @@ mod tests {
             ("matches.showingLatest", "显示最近 {n} 场（共 {total} 场）"),
         ]);
         let s = summary(serde_json::json!({
-            "bg": { "games": 2, "placeN": 2, "placeSum": 6, "top4": 1, "top1": 0, "heroes": {} },
+            "bgStats": {
+                "solo": { "games": 2, "placeN": 2, "avg": 3.0, "topRate": 50, "top1Rate": 0, "wall": [], "heroes": [] }
+            },
             "bgRatingSeries": {
                 "solo": {
                     "omitted": 3,

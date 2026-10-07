@@ -45,6 +45,8 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use crate::match_views::{MatchBarRowsVM, MatchBgStatsVM, PlaceTone};
+
 /// 本文件所有类型共用的 derive 组合。
 ///
 /// `ts-export` feature 打开时额外派生 `ts_rs::TS`，由 hm-app 的契约测试导出
@@ -3675,6 +3677,9 @@ contract! {
         /// 有名次的局数
         pub n: i64,
         pub duo: bool,
+        /// `avg` 的色档（r10 补缺：指标卡④ 的形状通道，TS `placeShape`）；宿主恒给
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub avg_tone: Option<PlaceTone>,
     }
 }
 
@@ -3715,6 +3720,14 @@ contract! {
         pub bg_places: Vec<i64>,
         /// 名次墙的胜线（单人前四 = 4 / Duo 前二 = 2）：名次大于它的柱子画红
         pub bg_win_cut: i64,
+        /// `rate` 的色阶（r10 补缺：战绩页指标卡① 胜率大数的形状 / 颜色通道，TS `renderMatchMetrics` 的
+        /// `wrShape` / `wrTone`）；宿主恒给
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub rate_tone: Option<WrTone>,
+        /// 胜率样本少（非战棋有局且分出胜负的局数 < 200，§3.6）：指标卡① 副行叠 ○「样本 n」（r10 补缺，
+        /// TS `renderMatchMetrics`）；宿主恒给
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub low_sample: Option<bool>,
     }
 }
 
@@ -3855,6 +3868,9 @@ contract! {
         /// 最佳名次（名次墙第一个非零档；没有名次墙时有第一名记 1）；判不出时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub best: Option<i64>,
+        /// `avg` 的色档（r10 补缺：TS `placeShape`）；`avg` 缺省时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub avg_tone: Option<PlaceTone>,
     }
 }
 
@@ -3921,6 +3937,14 @@ contract! {
         /// 只有战棋局时顶部的战棋四格（WASM 批 2）：非战棋 0 局且所选战棋桶有局时给，否则缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub bg_only_metrics: Option<MatchBgOnlyMetricsVM>,
+        /// 「分桶统计」四宫格的展示行（r10 补缺，恒给）：分职业 / 对阵职业 / 先后手 / 时长，行序、胜率、色阶、
+        /// 低样本由宿主从 `byClass` / `vsClass` / `byCoin` / `byDuration` 派生
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub bar_rows: Option<MatchBarRowsVM>,
+        /// 战棋统计卡的总览 / 名次墙 / 英雄表（r10 补缺，恒给）：场均与百分比由宿主从 `bg` / `bgDuo` 派生；
+        /// 两桶都缺省时整卡收起
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub bg_stats: Option<MatchBgStatsVM>,
     }
 }
 
@@ -3997,6 +4021,19 @@ contract! {
         pub advice_agree: i64,
         /// `kept_decided` 达到样本下限（`MulliganSummary.minSample`）；否则界面灰显「样本不足」
         pub reliable: bool,
+        /// 留牌率 `kept / offered`，0–100 整数（r10 补缺，TS `mulligan.ts` 的 `pctOrNull`；`get-match-summary`
+        /// 回包附上，下同）；分母为 0 时缺省（写「—」）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub keep_rate: Option<i64>,
+        /// 留下时胜率 `keptWins / keptDecided`；分母为 0 时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub kept_wr: Option<i64>,
+        /// 换掉时胜率 `replacedWins / replacedDecided`；分母为 0 时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub replaced_wr: Option<i64>,
+        /// 与建议一致率 `adviceAgree / adviceN`；没有建议（`adviceN = 0`）时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub advice_rate: Option<i64>,
     }
 }
 
@@ -4026,6 +4063,13 @@ contract! {
         pub reliable: bool,
         /// 按起手张次降序
         pub cards: Vec<MulliganCardStat>,
+        /// 胜率 `wins / decided`，0–100 整数（r10 补缺，TS `renderGroupLine`；`get-match-summary` 回包附上）；
+        /// 没有分出胜负的局时缺省（写「—」）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub win_rate: Option<i64>,
+        /// 全组与建议一致率 `adviceAgree / adviceN`；没有建议时缺省（写「没有可对比的云端建议」）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub advice_rate: Option<i64>,
     }
 }
 

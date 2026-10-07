@@ -30,8 +30,6 @@ pub(super) const PAGE_SIZE: usize = 200;
 pub(super) const DISPLAY_STEP: usize = 200;
 /// 渲染层缓存上限（`MATCH_CACHE_MAX` = 活动集上限 2000）：到了就不再向后翻页。
 pub(super) const CACHE_MAX: usize = 2000;
-/// 样本量阈值（`appMatches/ui.ts` 的 `SAMPLE_MIN`，§3.6）。
-pub(super) const SAMPLE_MIN: i64 = 200;
 /// 明细表列数（index.html `#matches-table thead th` 七列；明细行 `colspan` 用）。
 pub(super) const TABLE_COLS: &str = "7";
 /// 退避起点 / 上限（ms）。

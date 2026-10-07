@@ -13,6 +13,7 @@
 //! | [`insights`] | 战绩的二次统计：留牌统计（WP-4B，F1-02） |
 //! | [`snippet`] | 每局 Power.log 片段的截取、压缩存取与保留上限（WP-4E，新文件 `replays/`） |
 //! | [`view`] | 摘要的展示投影（WASM 批 1）：分桶条行、战棋名次指标、分享图数字 |
+//! | [`panels`] | 战绩页各卡片的展示投影（WASM 批 2 补缺，r10）：四宫格行、战棋统计卡、留牌百分比、归档按月条 |
 //!
 //! # 卡组码 → 牌表指纹
 //!
@@ -27,6 +28,7 @@ pub mod clear;
 pub mod csv;
 pub mod filter;
 pub mod insights;
+pub mod panels;
 pub mod pending;
 pub mod record;
 pub mod snippet;

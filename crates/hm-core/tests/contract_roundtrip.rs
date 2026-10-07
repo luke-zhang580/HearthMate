@@ -12,6 +12,7 @@
 //! 2. **逐结构体默认值往返**：每个契约结构体都过一遍 `to_string → from_str`，
 //!    锁住「可选字段缺省时不写出」与「必填字段恒写出」的口径。
 
+use hm_core::match_views::*;
 use hm_core::types::*;
 use serde_json::Value;
 
@@ -328,6 +329,12 @@ roundtrip_default!(
     MulliganDecisionVM,
     RankLabelVM,
     TrendTickVM,
+    // r10 补缺（hm_core::match_views）：四宫格行 / 战棋统计卡 / 原型对阵格
+    MatchBarRowsVM,
+    MatchBgHeroRowVM,
+    MatchBgBucketStatsVM,
+    MatchBgStatsVM,
+    ArchetypeCellVM,
     MatchSummary,
     MatchSummaryBg,
     MatchSummaryBgHero,
@@ -699,6 +706,11 @@ fn literal_enums_roundtrip_every_value() {
             &["turn", "match", "resource", "tribe", "card"],
         );
     }
+    // r10 补缺：战棋场均名次色档（字面量即渲染层形状类名）
+    check(
+        &[PlaceTone::Good, PlaceTone::Neutral, PlaceTone::Bad],
+        &["good", "neutral", "bad"],
+    );
     // WASM 批 1：状态页分组 / 行档位 / 汇总档位
     check(
         &[

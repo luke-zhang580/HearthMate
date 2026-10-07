@@ -46,6 +46,7 @@ use std::path::{Path, PathBuf};
 use hm_core::counters::badges::{CounterBadgeTone, CounterBadgeVM};
 use hm_core::ipc::*;
 // WASM 批 4 O-00：悬浮层阶段机的契约在 `hm_contract::overlay`（hm-core 经 `overlay_vm` 重导出）
+use hm_core::match_views::*;
 use hm_core::overlay_vm::{
     OverlayFoldKey, OverlayPanelsVM, OverlayPhase, OverlayScene, OverlaySoloVM, OverlayVM,
 };
@@ -360,6 +361,12 @@ fn modules() -> Vec<Module> {
                 MatchMonthBarVM,
                 MatchMonthTrendVM,
                 MatchBgOnlyMetricsVM,
+                // r10 补缺（hm_contract::match_views）：名次色档 / 四宫格行 / 战棋统计卡
+                PlaceTone,
+                MatchBarRowsVM,
+                MatchBgHeroRowVM,
+                MatchBgBucketStatsVM,
+                MatchBgStatsVM,
                 MatchSummary,
                 SavedDeck,
                 ArenaWrKind,
@@ -411,6 +418,8 @@ fn modules() -> Vec<Module> {
                 ArchetypeOrigin,
                 ArchetypeLibraryInfo,
                 ArchetypeMatrixDeck,
+                // r10 补缺（hm_contract::match_views）：原型对阵格的展示投影
+                ArchetypeCellVM,
                 ArchetypeMatrixRow,
                 ArchetypeMatrix,
                 DraftSlice,

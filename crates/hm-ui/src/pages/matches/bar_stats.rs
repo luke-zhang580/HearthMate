@@ -1,26 +1,19 @@
 //! `.stats-grid` 四张分桶卡（M-06；对照 `src/renderer/src/appMatches/charts.ts` 的 `renderMatchCharts`
 //! 四宫格段、`renderBarSummary` / `appendBarRow` / `durationOrdered` / `fillStatsPending`）。
 //!
-//! 数据只读 `MatchesCtx.summary` 的 `byClass` / `vsClass` / `byCoin` / `byDuration`（IR-H2-04：只算非战棋局，
-//! 宿主口径）。摘要缺席时四卡给骨架（失败退避中写「统计暂不可用」，IR2-A-01）；摘要 `total = 0`（只有
-//! 战棋局 / 筛到战棋）时整块 `display:none`，与趋势卡一致。
-//!
-//! 行内胜率 `round(w / (w + l) × 100)` 与色阶阈值照 TS 前端算（同 w1 卡组页「本套对阵」的 `bar_rows`）：
-//! 宿主目前只给分享图那 5 + 8 行的 `WlBarRowVM`，四宫格的桶没有现成投影（缺字段清单已登记）。
+//! 数据只读 `MatchesCtx.summary.barRows`（r10 补缺：宿主从 `byClass` / `vsClass` / `byCoin` / `byDuration` 派生的
+//! `WlBarRowVM`，行序、胜率、色阶、低样本都已算好；IR-H2-04：只算非战棋局）。摘要缺席时四卡给骨架（失败退避中
+//! 写「统计暂不可用」，IR2-A-01）；摘要 `total = 0`（只有战棋局 / 筛到战棋）时整块 `display:none`，与趋势卡一致。
+//! 前端只剩取词（职业 / 先后手 / 时长标签）与「色阶类名 → 形状类名」的映射。
 
-use hm_contract::types::{MatchSummary, MatchSummaryBucket};
+use hm_contract::match_views::MatchBarRowsVM;
+use hm_contract::types::{MatchSummary, WlBarRowVM};
 use leptos::prelude::*;
 
 use super::MatchesCtx;
 use crate::app::use_app;
 use crate::i18n::Tr;
-use crate::pages::{js_round, t_enum, tip_kv_attrs, wr_shape, wr_tone};
-
-/// 样本量阈值（`appMatches/ui.ts` 的 `SAMPLE_MIN`，§3.6）：低于它的行在悬停说明里补「样本少」。
-const SAMPLE_MIN: i64 = 200;
-
-/// 时长桶的固定顺序（短 / 中 / 长，口径同 `shared/matches.matchDurationBucket`）。
-const DURATION_ORDER: [&str; 3] = ["short", "mid", "long"];
+use crate::pages::{t_enum, tip_kv_attrs, tone_shape, wire_str};
 
 /// 四张卡（index.html 同序）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +49,25 @@ impl BarCard {
             Self::ByDuration => "stats-by-duration",
         }
     }
+
+    /// 宿主给这张卡的行（已按展示顺序排好）。
+    fn rows(self, r: &MatchBarRowsVM) -> &[WlBarRowVM] {
+        match self {
+            Self::ByClass => &r.by_class,
+            Self::VsClass => &r.vs_class,
+            Self::ByCoin => &r.by_coin,
+            Self::ByDuration => &r.by_duration,
+        }
+    }
+
+    /// 桶键 → 行标签（`renderMatchCharts` 的 `labelClass` / `labelCoin` / `labelDuration`）。
+    fn label(self, tr: Tr, key: &str) -> String {
+        match self {
+            Self::ByClass | Self::VsClass => class_label(tr, key),
+            Self::ByCoin => coin_label(tr, key),
+            Self::ByDuration => duration_label(tr, key),
+        }
+    }
 }
 
 /// 单行条形统计的数据（`appendBarRow` 的入参 + 已拼好的文案）。
@@ -64,27 +76,20 @@ pub(crate) struct BarRow {
     /// 大写职业键（挂 `.klass-tile.sm`）；未知职业 / 非职业桶为 `None`
     klass: Option<String>,
     label: String,
-    /// 胜率百分比整数（无决出局为 0）
+    /// 胜率百分比整数（宿主 `rate`；无决出局为 0）
     rate: i64,
+    /// 色阶类名（宿主 `rateTone` 的线上字面量：`wr-high` / `wr-mid` / `wr-low`）
+    tone: String,
     /// `matches.barLine`：`w-l (rate%)`
     text: String,
     /// 悬停键值表（胜 / 负 / 胜率 [/ 样本少]）
     kv: Vec<(String, String)>,
 }
 
-/// 一行（`appendBarRow`）：`klass` 传原始桶键（`_` / 空串不挂 tile，同 TS `klass && klass !== '_'`）。
-pub(crate) fn bar_row(
-    tr: Tr,
-    label: String,
-    klass: Option<&str>,
-    b: &MatchSummaryBucket,
-) -> BarRow {
-    let decided = b.w + b.l;
-    let rate = if decided > 0 {
-        js_round(b.w as f64 / decided as f64 * 100.0) as i64
-    } else {
-        0
-    };
+/// 一行（`appendBarRow`）：读宿主算好的 `WlBarRowVM`（胜率 / 色阶 / 低样本）；`klass` 传原始桶键（`_` / 空串
+/// 不挂 tile，同 TS `klass && klass !== '_'`）。
+pub(crate) fn bar_row(tr: Tr, label: String, klass: Option<&str>, b: &WlBarRowVM) -> BarRow {
+    let rate = b.rate;
     let (w, l, r) = (b.w.to_string(), b.l.to_string(), rate.to_string());
     let text = tr.fmt(
         "matches.barLine",
@@ -95,7 +100,7 @@ pub(crate) fn bar_row(
         (tr.t("matches.filter.lost")(), l),
         (tr.t("matches.metric.winrate")(), format!("{rate}%")),
     ];
-    if b.total > 0 && b.total < SAMPLE_MIN {
+    if b.low_sample {
         let n = b.total.to_string();
         kv.push((
             tr.t("state.lowSample")(),
@@ -108,6 +113,7 @@ pub(crate) fn bar_row(
             .map(str::to_ascii_uppercase),
         label,
         rate,
+        tone: wire_str(&b.rate_tone).unwrap_or_default(),
         text,
         kv,
     }
@@ -139,57 +145,28 @@ fn duration_label(tr: Tr, key: &str) -> String {
     }
 }
 
-/// 按局数降序（稳定排序：同局数保持宿主键序，同 TS `entries.sort((a, b) => b.total - a.total)`）。
-fn by_games<'a>(
-    groups: impl Iterator<Item = (&'a String, &'a MatchSummaryBucket)>,
-) -> Vec<(&'a String, &'a MatchSummaryBucket)> {
-    let mut entries: Vec<_> = groups.collect();
-    entries.sort_by_key(|(_, b)| std::cmp::Reverse(b.total));
-    entries
-}
-
-/// 一张卡的全部行（`renderBarSummary` 的四处调用点）。
+/// 一张卡的全部行（`renderBarSummary` 的四处调用点）：行序照宿主（职业 / 先后手按局数降序，时长固定短 / 中 / 长，
+/// IR2-E-25）。旧宿主没给 `barRows` 时为空（写「暂无统计数据」）。
 fn card_rows(tr: Tr, s: &MatchSummary, card: BarCard) -> Vec<BarRow> {
-    match card {
-        BarCard::ByClass | BarCard::VsClass => {
-            let groups = if card == BarCard::ByClass {
-                &s.by_class
-            } else {
-                &s.vs_class
-            };
-            by_games(groups.iter())
-                .into_iter()
-                .map(|(k, b)| bar_row(tr, class_label(tr, k), Some(k.as_str()), b))
-                .collect()
-        }
-        BarCard::ByCoin => by_games(s.by_coin.iter())
-            .into_iter()
-            .map(|(k, b)| bar_row(tr, coin_label(tr, k), None, b))
-            .collect(),
-        // 时长是有序类别：固定短 / 中 / 长，其余未知键按宿主键序跟在后面（IR2-E-25，keepOrder）
-        BarCard::ByDuration => {
-            let known = DURATION_ORDER
-                .iter()
-                .filter_map(|key| s.by_duration.get_key_value(*key));
-            let rest = s
-                .by_duration
-                .iter()
-                .filter(|(k, _)| !DURATION_ORDER.contains(&k.as_str()));
-            known
-                .chain(rest)
-                .map(|(k, b)| bar_row(tr, duration_label(tr, k), None, b))
-                .collect()
-        }
-    }
+    let Some(rows) = s.bar_rows.as_ref() else {
+        return Vec::new();
+    };
+    let class_card = matches!(card, BarCard::ByClass | BarCard::VsClass);
+    card.rows(rows)
+        .iter()
+        .map(|b| {
+            let klass = class_card.then_some(b.key.as_str());
+            bar_row(tr, card.label(tr, &b.key), klass, b)
+        })
+        .collect()
 }
 
 /// 一行条形统计（label + track + 数值；形状是主通道、颜色是副通道 §3.8）。
 fn bar_row_view(row: BarRow) -> impl IntoView {
     let (kv_json, kv_title) = tip_kv_attrs(&row.kv).unzip();
-    let rate = row.rate as f64;
-    let tone = wr_tone(rate);
+    let tone = row.tone;
     let fill_class = format!("bar-fill {tone}");
-    let text_class = format!("bar-text shape {} {tone}", wr_shape(rate));
+    let text_class = format!("bar-text shape {} {tone}", tone_shape(&tone));
     let width = format!("{}%", row.rate);
     let tip_title = (!row.label.is_empty()).then(|| row.label.clone());
     let tile = row.klass.map(|k| {
@@ -274,6 +251,8 @@ pub(crate) fn MatchesStatsGrid() -> impl IntoView {
 mod tests {
     use std::collections::HashMap;
 
+    use hm_contract::types::WrTone;
+
     use super::*;
     use crate::i18n::I18n;
 
@@ -287,96 +266,101 @@ mod tests {
         tr
     }
 
-    fn bucket(w: i64, l: i64, total: i64) -> MatchSummaryBucket {
-        MatchSummaryBucket {
+    /// 宿主算好的一行（胜率 / 色阶 / 低样本照宿主口径写死；口径用例在 hm-data `matches::panels`）。
+    fn row(
+        key: &str,
+        w: i64,
+        l: i64,
+        total: i64,
+        rate: i64,
+        tone: WrTone,
+        low: bool,
+    ) -> WlBarRowVM {
+        WlBarRowVM {
+            key: key.to_owned(),
             w,
             l,
             tied: total - w - l,
             total,
+            rate,
+            rate_tone: tone,
+            low_sample: low,
         }
-    }
-
-    fn summary(patch: serde_json::Value) -> MatchSummary {
-        let mut base = serde_json::json!({
-            "w": 0, "l": 0, "tied": 0, "total": 0,
-            "byClass": {}, "vsClass": {}, "months": {}, "byCoin": {}, "byDuration": {},
-            "facets": { "gameTypes": [], "myClasses": [], "formatTypes": [], "months": [], "oppClasses": [] },
-            "bg": { "games": 0, "placeN": 0, "placeSum": 0, "top4": 0, "top1": 0, "heroes": {} }
-        });
-        if let (Some(obj), Some(extra)) = (base.as_object_mut(), patch.as_object()) {
-            for (k, v) in extra {
-                obj.insert(k.clone(), v.clone());
-            }
-        }
-        serde_json::from_value(base).expect("摘要样例")
     }
 
     #[test]
-    fn bar_row_rounds_like_js_and_flags_low_sample() {
+    fn bar_row_reads_host_rate_tone_and_low_sample() {
         let tr = tr_with(&[
             ("matches.barLine", "{w}-{l} ({rate}%)"),
             ("state.sampleN", "样本 {n}"),
         ]);
-        let row = bar_row(tr, "法师".to_owned(), Some("mage"), &bucket(1, 7, 300));
-        assert_eq!(row.rate, 13, "1/8 = 12.5 → Math.round 进位");
-        assert_eq!(row.text, "1-7 (13%)");
-        assert_eq!(row.klass.as_deref(), Some("MAGE"), "data-klass 大写");
-        assert_eq!(row.kv.len(), 3, "样本够时不挂低样本行");
-        let thin = bar_row(tr, "未知".to_owned(), Some("_"), &bucket(0, 0, 2));
-        assert_eq!(thin.rate, 0, "无决出局为 0");
+        let b = bar_row(
+            tr,
+            "法师".to_owned(),
+            Some("mage"),
+            &row("mage", 1, 7, 300, 13, WrTone::Low, false),
+        );
+        assert_eq!(b.rate, 13);
+        assert_eq!(b.tone, "wr-low", "色阶读宿主 rateTone 的线上字面量");
+        assert_eq!(b.text, "1-7 (13%)");
+        assert_eq!(b.klass.as_deref(), Some("MAGE"), "data-klass 大写");
+        assert_eq!(b.kv.len(), 3, "宿主说样本够时不挂低样本行");
+        let thin = bar_row(
+            tr,
+            "未知".to_owned(),
+            Some("_"),
+            &row("_", 0, 0, 2, 0, WrTone::Low, true),
+        );
         assert_eq!(thin.klass, None, "未知职业不挂 tile");
         assert_eq!(
             thin.kv.last(),
             Some(&("state.lowSample".to_owned(), "样本 2".to_owned()))
         );
         assert_eq!(
-            bar_row(tr, String::new(), Some(""), &bucket(1, 0, 1)).klass,
+            bar_row(
+                tr,
+                String::new(),
+                Some(""),
+                &row("", 1, 0, 1, 100, WrTone::High, true)
+            )
+            .klass,
             None,
             "空键同样不挂 tile"
         );
     }
 
     #[test]
-    fn class_cards_sort_by_games_and_keep_host_order_on_ties() {
-        let tr = tr_with(&[("class.MAGE", "法师"), ("misc.unknown", "未知")]);
-        let s = summary(serde_json::json!({
-            "byClass": {
-                "_": { "w": 1, "l": 1, "tied": 0, "total": 2 },
-                "MAGE": { "w": 5, "l": 3, "tied": 0, "total": 250 },
-                "ROGUE": { "w": 0, "l": 0, "tied": 2, "total": 2 },
-                "PRIEST": { "w": 1, "l": 7, "tied": 0, "total": 300 }
-            }
-        }));
-        let rows = card_rows(tr, &s, BarCard::ByClass);
-        assert_eq!(
-            rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(),
-            ["PRIEST", "法师", "未知", "ROGUE"],
-            "按局数降序；同数保持宿主顺序；缺译回原文"
-        );
-        assert!(card_rows(tr, &s, BarCard::VsClass).is_empty());
-    }
-
-    #[test]
-    fn duration_card_is_short_mid_long_then_unknown_keys() {
+    fn cards_follow_host_order_and_label_keys() {
         let tr = tr_with(&[
+            ("class.MAGE", "法师"),
+            ("misc.unknown", "未知"),
             ("matches.filter.durShort", "< 5 分钟"),
             ("matches.filter.durMid", "5–15 分钟"),
             ("matches.filter.durLong", "> 15 分钟"),
             ("matches.filter.play", "先手"),
             ("matches.filter.coin", "后手"),
         ]);
-        let s = summary(serde_json::json!({
-            "byDuration": {
-                "weird": { "w": 9, "l": 0, "tied": 0, "total": 9 },
-                "long": { "w": 1, "l": 0, "tied": 0, "total": 1 },
-                "short": { "w": 0, "l": 2, "tied": 0, "total": 2 },
-                "mid": { "w": 3, "l": 3, "tied": 0, "total": 6 }
-            },
-            "byCoin": {
-                "coin": { "w": 1, "l": 0, "tied": 0, "total": 1 },
-                "play": { "w": 2, "l": 2, "tied": 0, "total": 4 }
-            }
-        }));
+        let s = MatchSummary {
+            bar_rows: Some(MatchBarRowsVM {
+                by_class: vec![
+                    row("PRIEST", 1, 7, 300, 13, WrTone::Low, false),
+                    row("MAGE", 5, 3, 250, 63, WrTone::High, false),
+                    row("_", 1, 1, 2, 50, WrTone::Mid, true),
+                ],
+                vs_class: Vec::new(),
+                by_coin: vec![
+                    row("play", 2, 2, 4, 50, WrTone::Mid, true),
+                    row("coin", 1, 0, 1, 100, WrTone::High, true),
+                ],
+                by_duration: vec![
+                    row("short", 0, 2, 2, 0, WrTone::Low, true),
+                    row("mid", 3, 3, 6, 50, WrTone::Mid, true),
+                    row("long", 1, 0, 1, 100, WrTone::High, true),
+                    row("weird", 9, 0, 9, 100, WrTone::High, true),
+                ],
+            }),
+            ..MatchSummary::default()
+        };
         let labels = |card| {
             card_rows(tr, &s, card)
                 .into_iter()
@@ -384,14 +368,25 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
+            labels(BarCard::ByClass),
+            ["PRIEST", "法师", "未知"],
+            "行序照宿主；缺译回原文"
+        );
+        assert!(card_rows(tr, &s, BarCard::VsClass).is_empty());
+        assert_eq!(labels(BarCard::ByCoin), ["先手", "后手"]);
+        assert_eq!(
             labels(BarCard::ByDuration),
             ["< 5 分钟", "5–15 分钟", "> 15 分钟", "weird"],
-            "IR2-E-25：固定短 / 中 / 长，不按样本数"
+            "IR2-E-25：短 / 中 / 长由宿主排好"
         );
         assert_eq!(
-            labels(BarCard::ByCoin),
-            ["先手", "后手"],
-            "先后手按局数降序"
+            card_rows(tr, &s, BarCard::ByCoin)[0].klass,
+            None,
+            "非职业桶不挂 tile"
+        );
+        assert!(
+            card_rows(tr, &MatchSummary::default(), BarCard::ByClass).is_empty(),
+            "旧宿主没给 barRows：空组"
         );
     }
 }

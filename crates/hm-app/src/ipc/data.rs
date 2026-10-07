@@ -172,11 +172,21 @@ pub(crate) fn match_page_payload(
                 .mulligan
                 .as_ref()
                 .and_then(hm_data::matches::insights::match_mulligan_view);
+            // r10 补缺：战棋局「我方」格的英雄大图键（去 `_SKIN_*`，TS `appMatches.ts` 的 `bgHeroBaseId`）
+            let bg_hero_base_id = record
+                .bg_hero_card_id
+                .as_deref()
+                .filter(|id| {
+                    !id.is_empty()
+                        && hm_core::game_type::is_battlegrounds_type(record.game_type.as_deref())
+                })
+                .map(|id| hm_core::bg::hero_picks::bg_hero_base_id(id).to_string());
             hm_core::ipc::MatchPageRow {
                 record,
                 record_key: Some(key),
                 archived,
                 mulligan_view,
+                bg_hero_base_id,
             }
         })
         .collect();
@@ -255,7 +265,10 @@ fn get_archive_summary_blocking(
 /// 不接筛选、不看「含归档」开关：概览描述的是归档本身。
 pub(crate) fn archive_summary_payload(stores: &crate::stores::Stores) -> ArchiveSummaryReply {
     let index = stores.with_matches(|m| m.archive_index());
-    hm_core::ipc::archive_summary_from_index(index.total, index.months)
+    let mut reply = hm_core::ipc::archive_summary_from_index(index.total, index.months);
+    // r10 补缺：总胜率 / 胜负平合计 / 按月横条由宿主算好（渲染层不再现算 `renderBarSummary`）
+    hm_data::matches::panels::attach_archive_views(&mut reply);
+    reply
 }
 
 /// 通道 `set-match-note`（**裸 `bool`**）。
@@ -1380,6 +1393,20 @@ mod tests {
         assert_eq!(month_keys, vec!["2025-12", "2026-01"], "月份升序");
         assert_eq!(out["firstMonth"], json!("2025-12"));
         assert_eq!(out["lastMonth"], json!("2026-01"));
+        // r10 补缺：总胜率（1 胜 1 负 1 平 → 50%）、胜负平合计、按月横条新 → 旧
+        assert_eq!(out["rate"], json!(50));
+        assert_eq!(
+            out["nonBgWl"],
+            json!({ "w": 1, "l": 1, "tied": 1, "total": 3 })
+        );
+        let month_rows: Vec<&str> = out["monthRows"]
+            .as_array()
+            .expect("monthRows")
+            .iter()
+            .filter_map(|r| r["key"].as_str())
+            .collect();
+        assert_eq!(month_rows, vec!["2026-01", "2025-12"], "按月条新 → 旧");
+        assert_eq!(out["monthRows"][0]["rateTone"], json!("wr-mid"));
         // 与「含归档」范围、分页回报的归档局数同口径（不含归档的分页带 archived）
         let page = match_page_payload(&s, &validate::parse_match_page_query(None), false, None);
         assert_eq!(page["archived"], out["total"]);
@@ -1407,6 +1434,8 @@ mod tests {
             out.get("firstMonth").is_none() && out.get("lastMonth").is_none(),
             "索引不记战棋的月份，只有战棋时不给范围：{out}"
         );
+        assert!(out.get("rate").is_none(), "没有决出局：不给胜率：{out}");
+        assert_eq!(out["monthRows"], json!([]));
     }
 
     /// 备注写入与查不到的区别（裸 bool）。
@@ -1985,6 +2014,7 @@ mod tests {
         bg["gameType"] = json!("GT_BATTLEGROUNDS");
         bg["bgPlace"] = json!(3);
         bg["bgRating"] = json!(6000);
+        bg["bgHeroCardId"] = json!("TB_BaconShop_HERO_01_SKIN_A");
         for rec in [&low, &high, &bg] {
             assert!(s.on_match(rec, false).appended, "{rec}");
         }
@@ -2004,6 +2034,33 @@ mod tests {
         assert_eq!(reply.month_trend.as_ref().map(|t| t.bars.len()), Some(1));
         assert!(reply.share_card.is_some());
         assert!(reply.bg_only_metrics.is_none(), "有构筑局：不换战棋四格");
+        // r10 补缺：四宫格行 / 战棋统计卡 / 留牌百分比随回包附上
+        assert_eq!(
+            reply
+                .bar_rows
+                .as_ref()
+                .map(|r| r.by_class.iter().map(|b| b.total).sum::<i64>()),
+            Some(2),
+            "四宫格只算非战棋局"
+        );
+        assert_eq!(
+            reply
+                .bg_stats
+                .as_ref()
+                .and_then(|b| b.solo.as_ref())
+                .map(|s| (s.games, s.avg)),
+            Some((1, Some(3.0))),
+            "战棋统计卡：单人 1 局、场均第 3 名"
+        );
+        assert_eq!(
+            reply
+                .mulligan
+                .as_ref()
+                .and_then(|m| m.groups.first())
+                .map(|g| (g.win_rate, g.advice_rate)),
+            Some((Some(0), Some(100))),
+            "留牌统计：那一局输了、建议留且留下"
+        );
 
         // 选中一个全集里没有的职业：筛选选项照样留着它（R-05），筛完没有天梯局
         let picked = super::match_summary_payload(&s, Some(&json!({ "myClass": "PRIEST" })));
@@ -2032,6 +2089,15 @@ mod tests {
         assert!(body.share_card.is_none() && body.rank_series.is_none());
         assert!(body.bg_rating_series.is_none() && body.month_trend.is_none());
         assert!(body.filter_options.is_none() && body.bg_only_metrics.is_none());
+        assert!(body.bar_rows.is_none() && body.bg_stats.is_none());
+        assert_eq!(
+            body.mulligan
+                .as_ref()
+                .and_then(|m| m.groups.first())
+                .map(|g| g.win_rate),
+            Some(None),
+            "留牌统计本体只带计数"
+        );
 
         let page =
             super::match_page_payload(&s, &validate::parse_match_page_query(None), false, None);
@@ -2049,6 +2115,22 @@ mod tests {
             wire(&page.records[0]).get("mulliganView").is_none(),
             "没有调度记录的行不写这个键"
         );
+        // r10 补缺：战棋行带基础英雄 id（去 `_SKIN_*`），构筑行不写这个键
+        let hero_ids: Vec<Option<&str>> = page
+            .records
+            .iter()
+            .map(|r| r.bg_hero_base_id.as_deref())
+            .collect();
+        assert_eq!(
+            hero_ids.iter().flatten().collect::<Vec<_>>(),
+            [&"TB_BaconShop_HERO_01"],
+            "{hero_ids:?}"
+        );
+        assert!(page
+            .records
+            .iter()
+            .filter(|r| r.record.game_type.as_deref() != Some("GT_BATTLEGROUNDS"))
+            .all(|r| wire(r).get("bgHeroBaseId").is_none()));
     }
 
     /// `set-match-note` 的裸 `bool`、`set-arena-mode` 的裸三态串（`ok` / `unchanged` / `notfound`）。

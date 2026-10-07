@@ -163,6 +163,11 @@ impl GroupAcc {
                 advice_n: c.advice_n,
                 advice_agree: c.advice_agree,
                 reliable: c.kept_decided >= MULLIGAN_MIN_SAMPLE,
+                // 百分比是展示投影：摘要本体不带，`get-match-summary` 回包经 `panels::attach_mulligan_rates` 附上
+                keep_rate: None,
+                kept_wr: None,
+                replaced_wr: None,
+                advice_rate: None,
             })
             .collect();
         cards.sort_by(|a, b| {
@@ -183,6 +188,8 @@ impl GroupAcc {
             advice_agree: self.advice_agree,
             reliable: self.decided >= MULLIGAN_MIN_SAMPLE,
             cards,
+            win_rate: None,
+            advice_rate: None,
         }
     }
 }

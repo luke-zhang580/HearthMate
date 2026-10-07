@@ -31,6 +31,11 @@ pub fn archive_summary_from_index(
         months,
         first_month,
         last_month,
+        // r10 补缺的展示投影（总胜率 / 胜负平合计 / 按月条）由 hm-data `matches::panels::attach_archive_views`
+        // 在 `get-archive-summary` 回包上附，这里只派生索引两项
+        rate: None,
+        non_bg_wl: None,
+        month_rows: None,
     }
 }
 

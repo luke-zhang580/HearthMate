@@ -21,6 +21,9 @@
 //! | `shared/matches.ts` `facetOptions`（筛选下拉保留选中值） | `match_filter_options` → `filterOptions` |
 //! | `charts.ts` `renderBgOnlyMetrics` + `matchInsights.ts` `bgBestPlace` | `bg_only_metrics` → `bgOnlyMetrics` |
 //!
+//! r10 补缺：指标卡① 的色阶 / 样本标记（`shareCard.rateTone` / `lowSample`）、场均名次色档（`avgTone`，
+//! [`super::record::place_tone`]）在本文件；四宫格行等卡片级投影在 [`super::panels`]。
+//!
 //! 摘要本体（存储层、`fixtures/golden/matches`）不带这些派生字段：卡组战绩在构建时顺手挂上
 //! `byOppRows`，其余由 `get-match-summary` 命令经 [`super::MatchStore::summary_reply`] →
 //! [`attach_summary_views`] 从摘要与同一遍筛选出的记录派生后附上。
@@ -36,7 +39,7 @@ use indexmap::IndexMap;
 
 use super::filter::MatchFilter;
 use super::record::{
-    match_rank_score, match_rate_from_wl, rank_label, wr_tone, MATCH_ACTIVE_RECORDS_MAX,
+    match_rank_score, match_rate_from_wl, place_tone, rank_label, wr_tone, MATCH_ACTIVE_RECORDS_MAX,
 };
 
 /// 样本量阈值（TS `appMatches/ui.ts` 的 `SAMPLE_MIN`，规范 §3.6）：`0 < total < 200` 记「样本少」。
@@ -49,7 +52,8 @@ const SHARE_MONTHS: usize = 8;
 const SHARE_TOP_BG_HEROES: usize = 5;
 
 /// 一个胜负桶 → 分桶条的一行（TS `appendBarRow` 的输入：胜率 `round(w / (w + l) * 100)`、色阶、低样本）。
-fn wl_bar_row(key: &str, bucket: &MatchSummaryBucket) -> WlBarRowVM {
+/// 四宫格的时长条与归档按月条（[`super::panels`]）按固定顺序逐桶调它。
+pub(super) fn wl_bar_row(key: &str, bucket: &MatchSummaryBucket) -> WlBarRowVM {
     let rate = match_rate_from_wl(bucket.w, bucket.l);
     WlBarRowVM {
         key: key.to_string(),
@@ -85,18 +89,24 @@ pub fn bg_place_headline(
     duo: Option<&MatchSummaryBg>,
 ) -> Option<BgPlaceHeadlineVM> {
     if let Some(solo) = solo.filter(|b| b.place_n > 0) {
+        let avg = solo.place_sum as f64 / solo.place_n as f64;
         return Some(BgPlaceHeadlineVM {
-            avg: solo.place_sum as f64 / solo.place_n as f64,
+            avg,
             rate: percent_of(solo.top4, solo.place_n),
             n: solo.place_n,
             duo: false,
+            avg_tone: Some(place_tone(avg)),
         });
     }
-    duo.filter(|b| b.place_n > 0).map(|duo| BgPlaceHeadlineVM {
-        avg: duo.place_sum as f64 / duo.place_n as f64,
-        rate: percent_of(duo.top2.unwrap_or(0), duo.place_n),
-        n: duo.place_n,
-        duo: true,
+    duo.filter(|b| b.place_n > 0).map(|duo| {
+        let avg = duo.place_sum as f64 / duo.place_n as f64;
+        BgPlaceHeadlineVM {
+            avg,
+            rate: percent_of(duo.top2.unwrap_or(0), duo.place_n),
+            n: duo.place_n,
+            duo: true,
+            avg_tone: Some(place_tone(avg)),
+        }
     })
 }
 
@@ -160,8 +170,9 @@ pub fn match_share_card(summary: &MatchSummary) -> MatchShareCardVM {
         (Vec::new(), Vec::new())
     };
 
+    let rate = match_rate_from_wl(summary.w, summary.l);
     MatchShareCardVM {
-        rate: match_rate_from_wl(summary.w, summary.l),
+        rate,
         bg_games,
         bg_only,
         bg_head,
@@ -170,6 +181,10 @@ pub fn match_share_card(summary: &MatchSummary) -> MatchShareCardVM {
         bg_heroes,
         bg_places,
         bg_win_cut: if head_duo { 2 } else { 4 },
+        // r10 补缺：战绩页指标卡① 的色阶与样本标记（TS `renderMatchMetrics`：`wrShape(rate)` / `wrTone(rate)`；
+        // 有非战棋局且分出胜负的局数 < SAMPLE_MIN 时叠 ○「样本 n」）
+        rate_tone: Some(wr_tone(rate as f64)),
+        low_sample: Some(summary.total > 0 && summary.w + summary.l < WL_BAR_SAMPLE_MIN),
     }
 }
 
@@ -448,6 +463,11 @@ fn bg_only_metrics(
     } else {
         bucket.top4
     };
+    let avg = if n > 0 {
+        Some(bucket.place_sum as f64 / n as f64)
+    } else {
+        None
+    };
     Some(MatchBgOnlyMetricsVM {
         duo,
         games: bucket.games,
@@ -457,17 +477,14 @@ fn bg_only_metrics(
             duo_bucket.map_or(0, |b| b.games)
         },
         place_n: n,
-        avg: if n > 0 {
-            Some(bucket.place_sum as f64 / n as f64)
-        } else {
-            None
-        },
+        avg,
         rate: if n > 0 {
             Some(percent_of(top, n))
         } else {
             None
         },
         best: bg_best_place(bucket),
+        avg_tone: avg.map(place_tone),
     })
 }
 
@@ -492,12 +509,20 @@ pub fn attach_summary_views(
     summary.bg_rating_series = Some(match_bg_rating_series(filtered));
     summary.month_trend = Some(match_month_trend(&summary.months));
     summary.filter_options = Some(match_filter_options(&summary.facets, filter));
+    // r10 补缺（`super::panels`）：四宫格行、战棋统计卡
+    summary.bar_rows = Some(super::panels::match_bar_rows(summary));
+    summary.bg_stats = Some(super::panels::match_bg_stats(summary));
+    // 留牌统计的百分比（计数随摘要本体，百分比只在回包上补）
+    if let Some(mulligan) = summary.mulligan.as_mut() {
+        super::panels::attach_mulligan_rates(mulligan);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::matches::record::MATCH_RANK_LEGEND_BASE;
+    use hm_core::match_views::PlaceTone;
     use hm_core::types::{MatchSummaryBgHero, RankLabelVM, RankTier, WrTone};
 
     fn bucket(w: i64, l: i64, tied: i64) -> MatchSummaryBucket {
@@ -569,10 +594,62 @@ mod tests {
         let duo = bg(4, 4, 9, 4, Some(3));
         let h = bg_place_headline(Some(&solo), Some(&duo)).expect("单人");
         assert_eq!((h.avg, h.rate, h.n, h.duo), (3.5, 63, 8, false));
+        assert_eq!(h.avg_tone, Some(PlaceTone::Good), "r10：3.5 含边界记好");
         let none = bg(3, 0, 0, 0, None);
         let h = bg_place_headline(Some(&none), Some(&duo)).expect("Duo");
         assert_eq!((h.avg, h.rate, h.n, h.duo), (2.25, 75, 4, true));
+        assert_eq!(h.avg_tone, Some(PlaceTone::Good));
         assert!(bg_place_headline(Some(&none), None).is_none());
+        // r10：指标卡④ 的形状通道随名次指标下发（TS `placeShape`：4.2 中、5.25 差）
+        let mid = bg(5, 5, 21, 2, None);
+        assert_eq!(
+            bg_place_headline(Some(&mid), None).and_then(|h| h.avg_tone),
+            Some(PlaceTone::Neutral)
+        );
+        let bad = bg(4, 4, 21, 1, None);
+        assert_eq!(
+            bg_place_headline(Some(&bad), None).and_then(|h| h.avg_tone),
+            Some(PlaceTone::Bad)
+        );
+    }
+
+    /// r10 补缺：指标卡① 的色阶与样本标记（hm-ui `metrics` 用例「constructed_summary_matches_ts_metrics」平移：
+    /// 9 胜 7 负 1 平 → 56 高、决出 16 局 < 200 样本少；`rendererBgSplit.test.ts`「只有战棋局」时不标样本少）。
+    #[test]
+    fn share_card_rate_tone_and_low_sample_follow_ts_metrics() {
+        let card = match_share_card(&MatchSummary {
+            w: 9,
+            l: 7,
+            tied: 1,
+            total: 17,
+            ..MatchSummary::default()
+        });
+        assert_eq!(
+            (card.rate, card.rate_tone, card.low_sample),
+            (56, Some(WrTone::High), Some(true))
+        );
+        let large = match_share_card(&MatchSummary {
+            w: 110,
+            l: 90,
+            tied: 3,
+            total: 203,
+            ..MatchSummary::default()
+        });
+        assert_eq!(
+            (large.rate, large.rate_tone, large.low_sample),
+            (55, Some(WrTone::Mid), Some(false)),
+            "决出 200 局不算样本少；55 中档"
+        );
+        let bg_only = match_share_card(&MatchSummary {
+            bg: bg(3, 3, 10, 2, None),
+            ..MatchSummary::default()
+        });
+        assert!(bg_only.bg_only);
+        assert_eq!(
+            (bg_only.rate_tone, bg_only.low_sample),
+            (Some(WrTone::Low), Some(false)),
+            "没有非战棋局：胜率格写「—」，不标样本少"
+        );
     }
 
     /// `rendererShare.test.ts` 第一例的摘要（1 胜 1 负、法师一桶、一个月、战棋 0 局）：胜率 50、
@@ -1156,6 +1233,7 @@ mod tests {
         assert_eq!((m.duo, m.games, m.duo_extra, m.place_n), (true, 3, 0, 3));
         assert_eq!(m.avg, Some(8.0 / 3.0), "界面写 2.7");
         assert_eq!((m.rate, m.best), (Some(33), Some(1)));
+        assert_eq!(m.avg_tone, Some(PlaceTone::Good), "r10：2.7 ≤ 3.5");
 
         let solo = bg_bucket(2, 2, 9, 1, 0, None, Some(vec![0, 0, 1, 0, 0, 1, 0, 0]));
         let m = bg_only_metrics(&solo, Some(&duo)).expect("单人四格");
@@ -1165,6 +1243,7 @@ mod tests {
             "副行注明另有 3 局 Duo"
         );
         assert_eq!((m.avg, m.rate, m.best), (Some(4.5), Some(50), Some(3)));
+        assert_eq!(m.avg_tone, Some(PlaceTone::Neutral));
 
         // rendererBgSplit 的 BG_BUCKET：(6+3+1)/3 = 3.3、前四 2/3 = 67%、最佳第 1 名
         let bg = bg_bucket(3, 3, 10, 2, 1, None, Some(vec![1, 0, 1, 0, 0, 1, 0, 0]));
@@ -1180,6 +1259,7 @@ mod tests {
         let no_place = bg_bucket(2, 0, 0, 0, 0, None, None);
         let m = bg_only_metrics(&no_place, None).expect("有局");
         assert_eq!((m.avg, m.rate, m.best), (None, None, None));
+        assert_eq!(m.avg_tone, None, "没有场均就没有色档");
         assert_eq!(
             bg_best_place(&bg_bucket(1, 1, 1, 1, 1, None, None)),
             Some(1)
@@ -1213,6 +1293,16 @@ mod tests {
         assert!(
             summary.bg_only_metrics.is_none(),
             "有非战棋局：不换战棋四格"
+        );
+        assert!(summary.bar_rows.is_some(), "r10：四宫格行恒给");
+        assert_eq!(
+            summary
+                .bg_stats
+                .as_ref()
+                .and_then(|b| b.solo.as_ref())
+                .map(|s| (s.games, s.wall.len())),
+            Some((1, 8)),
+            "r10：战棋统计卡恒给（单人 1 局、名次墙 8 档）"
         );
 
         let mut bg_only = MatchSummary {

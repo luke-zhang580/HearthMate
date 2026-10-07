@@ -233,7 +233,24 @@ adviceAgree: number,
 /**
  * `kept_decided` 达到样本下限（`MulliganSummary.minSample`）；否则界面灰显「样本不足」
  */
-reliable: boolean, };
+reliable: boolean, 
+/**
+ * 留牌率 `kept / offered`，0–100 整数（r10 补缺，TS `mulligan.ts` 的 `pctOrNull`；`get-match-summary`
+ * 回包附上，下同）；分母为 0 时缺省（写「—」）
+ */
+keepRate?: number, 
+/**
+ * 留下时胜率 `keptWins / keptDecided`；分母为 0 时缺省
+ */
+keptWr?: number, 
+/**
+ * 换掉时胜率 `replacedWins / replacedDecided`；分母为 0 时缺省
+ */
+replacedWr?: number, 
+/**
+ * 与建议一致率 `adviceAgree / adviceN`；没有建议（`adviceN = 0`）时缺省
+ */
+adviceRate?: number, };
 
 export type MulliganGroupStat = { 
 /**
@@ -271,7 +288,16 @@ reliable: boolean,
 /**
  * 按起手张次降序
  */
-cards: Array<MulliganCardStat>, };
+cards: Array<MulliganCardStat>, 
+/**
+ * 胜率 `wins / decided`，0–100 整数（r10 补缺，TS `renderGroupLine`；`get-match-summary` 回包附上）；
+ * 没有分出胜负的局时缺省（写「—」）
+ */
+winRate?: number, 
+/**
+ * 全组与建议一致率 `adviceAgree / adviceN`；没有建议时缺省（写「没有可对比的云端建议」）
+ */
+adviceRate?: number, };
 
 export type MulliganSummary = { 
 /**
@@ -317,7 +343,11 @@ rate: number,
 /**
  * 有名次的局数
  */
-n: number, duo: boolean, };
+n: number, duo: boolean, 
+/**
+ * `avg` 的色档（r10 补缺：指标卡④ 的形状通道，TS `placeShape`）；宿主恒给
+ */
+avgTone?: PlaceTone, };
 
 export type MatchShareBgHeroVM = { name: string, games: number, 
 /**
@@ -369,7 +399,17 @@ bgPlaces: Array<number>,
 /**
  * 名次墙的胜线（单人前四 = 4 / Duo 前二 = 2）：名次大于它的柱子画红
  */
-bgWinCut: number, };
+bgWinCut: number, 
+/**
+ * `rate` 的色阶（r10 补缺：战绩页指标卡① 胜率大数的形状 / 颜色通道，TS `renderMatchMetrics` 的
+ * `wrShape` / `wrTone`）；宿主恒给
+ */
+rateTone?: WrTone, 
+/**
+ * 胜率样本少（非战棋有局且分出胜负的局数 < 200，§3.6）：指标卡① 副行叠 ○「样本 n」（r10 补缺，
+ * TS `renderMatchMetrics`）；宿主恒给
+ */
+lowSample?: boolean, };
 
 export type MatchRankPointVM = { ts: number, 
 /**
@@ -497,7 +537,86 @@ rate?: number,
 /**
  * 最佳名次（名次墙第一个非零档；没有名次墙时有第一名记 1）；判不出时缺省
  */
-best?: number, };
+best?: number, 
+/**
+ * `avg` 的色档（r10 补缺：TS `placeShape`）；`avg` 缺省时缺省
+ */
+avgTone?: PlaceTone, };
+
+export type PlaceTone = "good" | "neutral" | "bad";
+
+export type MatchBarRowsVM = { 
+/**
+ * 我方职业：局数降序（同局数保持摘要顺序）
+ */
+byClass: Array<WlBarRowVM>, 
+/**
+ * 对手职业：同上
+ */
+vsClass: Array<WlBarRowVM>, 
+/**
+ * 先后手（键 `play` / `coin`）：同上
+ */
+byCoin: Array<WlBarRowVM>, 
+/**
+ * 时长（键 `short` / `mid` / `long`）：固定短 / 中 / 长，其余未知键按摘要顺序跟在后面（IR2-E-25）
+ */
+byDuration: Array<WlBarRowVM>, };
+
+export type MatchBgHeroRowVM = { 
+/**
+ * 基础英雄 id（摘要按基础英雄聚合的键，B3-10）：单人表据此悬停出英雄大图
+ */
+cardId: string, name: string, games: number, 
+/**
+ * 场均名次；没有名次时缺省（写「—」）
+ */
+avg?: number, 
+/**
+ * 前四率（Duo 表为前二率），0–100 整数；没有名次（或 Duo 英雄缺前二计数）时缺省
+ */
+topRate?: number, 
+/**
+ * 第一率，0–100 整数；没有名次时缺省
+ */
+top1Rate?: number, };
+
+export type MatchBgBucketStatsVM = { games: number, 
+/**
+ * 有名次的局数
+ */
+placeN: number, 
+/**
+ * 场均名次；没有名次时缺省（写「—」）
+ */
+avg?: number, 
+/**
+ * 前四率（Duo 为前二率），0–100 整数；没有名次（或 Duo 桶缺前二计数）时缺省
+ */
+topRate?: number, 
+/**
+ * 第一率，0–100 整数；没有名次时缺省
+ */
+top1Rate?: number, 
+/**
+ * 名次墙（索引 0 = 第 1 名的局数；单人 8 档 / Duo 4 档，负数记 0）；摘要的名次墙档数不对或
+ * 全为 0 时为空（不画）
+ */
+wall: Array<number>, 
+/**
+ * 英雄按局数降序（同局数保持摘要顺序）
+ */
+heroes: Array<MatchBgHeroRowVM>, };
+
+export type MatchBgStatsVM = { 
+/**
+ * 单人桶；单人 0 局时缺省（总览与英雄表整块收起，IR2-E-23 / IR-B-06-r1）
+ */
+solo?: MatchBgBucketStatsVM, 
+/**
+ * Duo 桶；Duo 0 局时缺省
+ */
+duo?: MatchBgBucketStatsVM, };
 
 export type MatchSummary = { w: number, l: number, tied: number, total: number, byClass: Record<string, MatchSummaryBucket>, vsClass: Record<string, MatchSummaryBucket>, months: Record<string, MatchSummaryBucket>, 
 /**
@@ -551,7 +670,17 @@ filterOptions?: MatchSummaryFacets,
 /**
  * 只有战棋局时顶部的战棋四格（WASM 批 2）：非战棋 0 局且所选战棋桶有局时给，否则缺省
  */
-bgOnlyMetrics?: MatchBgOnlyMetricsVM, };
+bgOnlyMetrics?: MatchBgOnlyMetricsVM, 
+/**
+ * 「分桶统计」四宫格的展示行（r10 补缺，恒给）：分职业 / 对阵职业 / 先后手 / 时长，行序、胜率、色阶、
+ * 低样本由宿主从 `byClass` / `vsClass` / `byCoin` / `byDuration` 派生
+ */
+barRows?: MatchBarRowsVM, 
+/**
+ * 战棋统计卡的总览 / 名次墙 / 英雄表（r10 补缺，恒给）：场均与百分比由宿主从 `bg` / `bgDuo` 派生；
+ * 两桶都缺省时整卡收起
+ */
+bgStats?: MatchBgStatsVM, };
 
 export type SavedDeck = { id: string, name: string, code: string, klass?: string, tags: Array<string>, notes: string, createdAt: number, updatedAt: number, };
 

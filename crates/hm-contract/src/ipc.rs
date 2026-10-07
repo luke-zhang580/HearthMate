@@ -23,7 +23,8 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::types::{MatchMulliganViewVM, MatchRecord, MatchSummaryBucket};
+use crate::match_views::ArchetypeCellVM;
+use crate::types::{MatchMulliganViewVM, MatchRecord, MatchSummaryBucket, WlBarRowVM};
 
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`）。
 macro_rules! ipc_contract {
@@ -119,7 +120,7 @@ ipc_contract! {
 #[cfg_attr(
     feature = "ts-export",
     ts(
-        type = "MatchRecord & { recordKey?: string, archived?: boolean, mulliganView?: MatchMulliganViewVM }"
+        type = "MatchRecord & { recordKey?: string, archived?: boolean, mulliganView?: MatchMulliganViewVM, bgHeroBaseId?: string }"
     )
 )]
 pub struct MatchPageRow {
@@ -134,6 +135,11 @@ pub struct MatchPageRow {
     /// 单局「留牌对比」（WASM 批 2）：宿主从 `record.mulligan` 派生附上；起手为空（旧记录 / 战棋）时缺省。
     #[serde(rename = "mulliganView", skip_serializing_if = "Option::is_none")]
     pub mulligan_view: Option<MatchMulliganViewVM>,
+    /// 战棋局的基础英雄 id（r10 补缺：`record.bgHeroCardId` 去掉 `_SKIN_*` 后缀，口径同
+    /// `hm_core::bg::hero_picks::bg_hero_base_id` / TS `appMatches.ts` 的 `bgHeroBaseId`）：战绩表「我方」格据此悬停出
+    /// 英雄大图。非战棋局或没有英雄 id 时缺省。
+    #[serde(rename = "bgHeroBaseId", skip_serializing_if = "Option::is_none")]
+    pub bg_hero_base_id: Option<String>,
 }
 
 ipc_contract! {
@@ -208,6 +214,15 @@ ipc_contract! {
         /// `months` 里最晚的月份；没有非战棋归档时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub last_month: Option<String>,
+        /// 非战棋归档的总胜率 0–100（平局不进分母；r10 补缺，TS `renderArchiveOverview`）；没有分出胜负的局时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub rate: Option<i64>,
+        /// 非战棋归档的胜负平合计（`months` 各桶之和；胜率格的悬停说明用，r10 补缺）；`get-archive-summary` 恒给
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub non_bg_wl: Option<MatchSummaryBucket>,
+        /// 按月横条（新 → 旧，同战绩表；胜率 / 色阶 / 低样本已算好，r10 补缺）；`get-archive-summary` 恒给
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub month_rows: Option<Vec<WlBarRowVM>>,
     }
 }
 
@@ -279,6 +294,7 @@ mod tests {
             record_key: Some("k1".into()),
             archived: None,
             mulligan_view: None,
+            bg_hero_base_id: None,
         };
         let json = serde_json::to_value(&row).expect("序列化");
         assert_eq!(json["ts"], json!(1));
@@ -362,6 +378,9 @@ ipc_contract! {
         /// 当前原型库（界面写明来源与补丁号）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub library: Option<ArchetypeLibraryInfo>,
+        /// 样本少的阈值（局；r10 补缺，TS `MATRIX_SAMPLE_MIN`）：格局数低于它挂 ○，说明里写这个数。宿主恒给。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub thin_min: Option<i64>,
     }
 }
 
@@ -412,6 +431,13 @@ ipc_contract! {
         pub backfilled: i64,
         /// 其中判定存疑的局数。
         pub ambiguous: i64,
+        /// 与 `cells` 逐格对齐的展示投影（胜率 / 色阶 / 样本少；r10 补缺，TS `archetypeMatrix.ts` 的
+        /// `rateOf` / `fillBucketCell`）。宿主恒给。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub cell_views: Option<Vec<ArchetypeCellVM>>,
+        /// 合计列的展示投影（同上）。宿主恒给。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub total_view: Option<ArchetypeCellVM>,
     }
 }
 
@@ -644,6 +670,15 @@ pub struct DeckStats {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub by_opp_rows: Option<Vec<crate::types::WlBarRowVM>>,
+    /// `rate` 的色阶（r10 补缺：卡组库行战绩胶囊的形状 / 颜色通道，TS `fillDeckRecord` 的
+    /// `wrShapeClass` / `wrTone`）；宿主恒给
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub rate_tone: Option<crate::types::WrTone>,
+    /// 样本少（0 < total < 200，§3.6）：卡组库行叠 ○「样本 n」（r10 补缺，TS `fillDeckRecord`）；宿主恒给
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub low_sample: Option<bool>,
 }
 
 /// `get-deck-stats` 成功：`{ ok: true, error: null, stats }`（失败走 [`IpcReply::Failed`]：`baddata` / `forbidden`）。
@@ -849,6 +884,8 @@ mod r7_infra_tests {
             by_opp: IndexMap::new(),
             by_name_count: 0,
             by_opp_rows: None,
+            rate_tone: None,
+            low_sample: None,
         };
         let ok: IpcReply<DeckStatsReply> = IpcReply::Data(DeckStatsReply::of(stats));
         let v = serde_json::to_value(&ok).expect("序列化");
