@@ -2145,5 +2145,31 @@
         }
       ]
     }
+  },
+  "overlay": {
+    "scene": "opp",
+    "matchKey": "1758268800000|1",
+    "settling": false,
+    "phase": "nodeck",
+    "panels": {
+      "deck": true,
+      "opp": true,
+      "bg": false,
+      "arenaStage": false,
+      "secretCands": true,
+      "mulliganStage": false,
+      "oppHandMarkers": true,
+      "secretsInDeck": false
+    },
+    "solo": {
+      "deckPhase": "waiting",
+      "bg": false,
+      "arena": false
+    },
+    "autoExpand": [
+      "fxMine",
+      "fxOpp",
+      "secrets"
+    ]
   }
 }

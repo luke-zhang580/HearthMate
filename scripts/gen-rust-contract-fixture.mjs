@@ -908,6 +908,25 @@ const state = {
       normal: [{ playerClass: 'rogue', games: 90, wins: 300, wr: 51.25, wrTone: 'wr-mid' }],
     },
   },
+  // WASM 批 4（w4-host-overlay，O-00）：悬浮层阶段机 OverlayVM；可选的 phase / solo.deckPhase 都给值
+  overlay: {
+    scene: 'opp',
+    matchKey: '1758268800000|1',
+    settling: false,
+    phase: 'nodeck',
+    panels: {
+      deck: true,
+      opp: true,
+      bg: false,
+      arenaStage: false,
+      secretCands: true,
+      mulliganStage: false,
+      oppHandMarkers: true,
+      secretsInDeck: false,
+    },
+    solo: { deckPhase: 'waiting', bg: false, arena: false },
+    autoExpand: ['fxMine', 'fxOpp', 'secrets'],
+  },
 };
 
 writeFileSync(outFile, JSON.stringify(state, null, 2) + '\n', 'utf8');
