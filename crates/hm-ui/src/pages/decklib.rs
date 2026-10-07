@@ -156,6 +156,8 @@ thread_local! {
     /// 当前挂载的那一页：(挂载代次, 刷新信号)
     static MOUNTED: Cell<Option<(u64, Ticks)>> = const { Cell::new(None) };
     static MOUNT_GEN: Cell<u64> = const { Cell::new(0) };
+    /// 取词句柄（主窗根上建的，整个会话有效）：页面挂过一次就记下，供 [`request_reload`] 在页外重载时用
+    static PAGE_TR: Cell<Option<Tr>> = const { Cell::new(None) };
 }
 
 fn with_lib<R>(f: impl FnOnce(&LibMemory) -> R) -> R {
@@ -282,10 +284,14 @@ async fn reload(tr: Tr, force: bool) {
     bump(Tick::List);
     bump(Tick::Stats);
     let res: Result<IpcReply<Vec<SavedDeck>>, _> = bridge::cmd("deck_lib_list", &NoArgs {}).await;
-    // 越权 / 存储不可用的失败信封与 IPC 拒绝同按「加载失败」
+    // 越权 / 存储不可用的失败信封与 IPC 拒绝同按「加载失败」；IPC 本身失败另落主进程日志（w-d2）
     let list = match res {
         Ok(IpcReply::Data(list)) => Some(list),
-        _ => None,
+        Ok(IpcReply::Failed(_)) => None,
+        Err(err) => {
+            bridge::report_error("deck-lib-list", &err);
+            None
+        }
     };
     let focus = dom::capture_focus();
     let failed = with_lib_mut(|m| m.finish_reload(seq, list));
@@ -295,6 +301,17 @@ async fn reload(tr: Tr, force: bool) {
     bump(Tick::List);
     // 被删掉 / 改过的行会重建：焦点按 data-focus-key 找回，找不到落到第一张卡组的「使用」（UI-10）
     dom::restore_focus_later(focus);
+}
+
+/// 卡组库外的变更（组卡器「保存到卡组库」、环境卡组导入）成功后让列表重拉（TS 各处
+/// `reloadDeckLib({ force: true })`）：变更后必须 force（X-06），统计失败记忆随之清空。
+///
+/// 接口约定见 `impl/r9/WASM-BRIEF-w2B.md` §3（w2-ui-builder 调用）。卡组库页还没挂过时什么都不做——
+/// 列表仍是未就绪，下次进页按 [`LoadState`] 自然重拉。
+pub(crate) fn request_reload() {
+    if let Some(tr) = PAGE_TR.get() {
+        spawn_local(reload(tr, true));
+    }
 }
 
 /* ───────────────────────── 战绩统计补取（IR2-H-02） ───────────────────────── */
@@ -348,6 +365,9 @@ async fn fetch_stats(job: StatsJob, rev: i64) {
         },
     };
     let res: Result<IpcReply<DeckStatsReply>, _> = bridge::cmd("get_deck_stats", &args).await;
+    if let Err(err) = &res {
+        bridge::report_error("get-deck-stats", err);
+    }
     let changed = with_lib_mut(|m| match res {
         Ok(IpcReply::Data(reply)) if reply.ok => m.stats.settle_ok(&key, reply.stats, rev),
         _ => {
@@ -684,6 +704,7 @@ pub fn DeckLibPage() -> impl IntoView {
         ticks,
     };
     mount(ticks);
+    PAGE_TR.set(Some(tr));
 
     // 切到本页（含 组卡器 ↔ 卡组库）：列表未就绪就拉（TS activateTab：`deckLibLoadState() !== 'ready'`）
     Effect::new(move |prev: Option<Tab>| {

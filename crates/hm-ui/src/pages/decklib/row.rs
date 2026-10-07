@@ -79,7 +79,10 @@ fn toggle_analysis(env: Env, id: &str, code: &str) {
             bridge::cmd("analyze_deck", &CodeArgs { code }).await;
         match res {
             Ok(IpcReply::Data(value)) => with_lib_mut(|m| m.analysis.remember(key, value)),
-            _ => {
+            other => {
+                if let Err(err) = &other {
+                    bridge::report_error("analyze-deck", err);
+                }
                 with_lib_mut(|m| m.analysis.forget_inflight(&key));
                 fail(tr.get("decklib.analyzeFailed"));
             }

@@ -24,8 +24,8 @@ use super::model::{
     meta_deck_name, meta_deck_stats_text, meta_row_name, meta_updated_line, MetaFormat, MetaPhase,
 };
 use super::{
-    bump, reload, with_lib, with_lib_mut, Env, MetaQuery, MetaQueryArgs, SaveArgs, SavePayload,
-    Tick,
+    bump, request_reload, with_lib, with_lib_mut, Env, MetaQuery, MetaQueryArgs, SaveArgs,
+    SavePayload, Tick,
 };
 use crate::app::AppCtx;
 use crate::bridge;
@@ -52,6 +52,9 @@ async fn load_meta(ctx: AppCtx) {
         },
     };
     let res: Result<IpcReply<MetaDecksReply>, _> = bridge::cmd("get_meta_decks", &args).await;
+    if let Err(err) = &res {
+        bridge::report_error("get-meta-decks", err);
+    }
     // 失败原因码（disabled / unavailable / forbidden）TS 也不显示，一律「取不到」
     let phase = match res {
         Ok(IpcReply::Data(reply)) if reply.ok => MetaPhase::Ready(Arc::new(reply.data)),
@@ -77,8 +80,8 @@ fn import_meta(tr: Tr, deck: &MetaDeckVM, data: &MetaDecksVM, busy: RwSignal<boo
         let res: Result<IpcResult, _> = bridge::cmd("deck_lib_save", &SaveArgs { payload }).await;
         if matches!(res, Ok(ref r) if r.ok) {
             toast(ToastKind::Ok, tr.get("metaDecks.imported"));
-            // 变更后必须 force 重载（X-06）
-            spawn_local(reload(tr, true));
+            // 变更后必须 force 重载（X-06）；与组卡器保存同走一个入口
+            request_reload();
         } else {
             toast(ToastKind::Err, tr.get("metaDecks.importFailed"));
         }

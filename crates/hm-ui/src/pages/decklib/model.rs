@@ -1355,7 +1355,7 @@ mod tests {
         let data = meta_data();
         assert_eq!(filter_meta_decks(&data.decks, "").len(), 2);
         assert_eq!(filter_meta_decks(&data.decks, "WARRIOR").len(), 1);
-        assert_eq!(filter_meta_decks(&data.decks, "MAGE").len(), 0);
+        assert!(filter_meta_decks(&data.decks, "MAGE").is_empty());
         assert_eq!(meta_row_name(tr, &data.decks[0]), "战士 · dragon-warrior");
         assert_eq!(
             meta_row_name(tr, &data.decks[1]),
