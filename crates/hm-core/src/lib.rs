@@ -102,6 +102,12 @@ pub mod match_views {
     pub use hm_contract::match_views::*;
 }
 
+/// 设置页宿主元数据（M-08，WASM 批 3）：定义在 [`hm_contract::settings_ui`]（契约类型 + 依赖求值等纯函数，
+/// `hm-ui` 直接调），这里全量重导出给 `hm-app::settings::ui_schema` 填表与 `get-settings-ui-schema` 下发。
+pub mod settings_ui {
+    pub use hm_contract::settings_ui::*;
+}
+
 /// 跨 crate 共用的小纯函数（SHA-256、公历换算）。
 pub mod util;
 

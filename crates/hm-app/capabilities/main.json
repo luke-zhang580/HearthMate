@@ -65,6 +65,7 @@
     "allow-get-meta-decks",
     "allow-subscribe-state-stream",
     "allow-set-ui-mode",
-    "allow-restore-prev-settings"
+    "allow-restore-prev-settings",
+    "allow-get-settings-ui-schema"
   ]
 }

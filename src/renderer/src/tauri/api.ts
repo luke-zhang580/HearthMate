@@ -233,6 +233,8 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   'set-ui-mode': ['payload'],
   // WASM 批 3（w3-host-counters，M-08 ③）：「恢复上一个 / 恢复上次设置」的宿主原子写（hm-ui 设置页用；TS 渲染层不调）
   'restore-prev-settings': ['payload'],
+  // WASM 批 3（w3-host-schema，M-08）：设置页宿主元数据（hm-ui 设置页用；TS 渲染层批 3 切换前不读）
+  'get-settings-ui-schema': [],
 };
 
 /**

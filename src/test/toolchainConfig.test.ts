@@ -520,6 +520,8 @@ const TYPED_COMMANDS = [
   'set_ui_mode',
   // w3-host-counters（WASM 批 3，M-08 ③）：新命令直接回契约类型 IpcReply<RestorePrevSettingsReply>
   'restore_prev_settings',
+  // w3-host-schema（WASM 批 3，M-08）：新命令直接回契约类型 IpcReply<SettingsUiSchema>
+  'get_settings_ui_schema',
 ];
 
 test('IR2-A-04：命令回包类型化棘轮——`Result<Value, ()>` 只减不增，已类型化的命令不回退', () => {
