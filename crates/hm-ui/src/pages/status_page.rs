@@ -32,7 +32,7 @@ use serde_json::Value;
 use wasm_bindgen::JsCast;
 
 pub(crate) use self::about::open_about;
-pub(crate) use self::actions::{action_button, set_ui_mode, write_setting, Env};
+pub(crate) use self::actions::{action_button, report_refused, set_ui_mode, write_setting, Env};
 pub(crate) use self::sidebar::sidebar_status;
 
 use self::actions::{export_diagnostics, open_logs, refresh_cards, toggle_preview};
@@ -297,7 +297,11 @@ fn http_overlay_url(ctx: AppCtx) -> RwSignal<Option<String>> {
             }
             url.set(match res {
                 Ok(IpcReply::Data(found)) => found,
-                Ok(IpcReply::Failed(_)) => None,
+                // 失败信封照旧当「无地址」，但落日志（NEW-hmui-b2-01）
+                Ok(IpcReply::Failed(refused)) => {
+                    report_refused("get-http-overlay-url", refused.error.as_deref());
+                    None
+                }
                 Err(err) => {
                     bridge::report_error("get-http-overlay-url", &err);
                     None

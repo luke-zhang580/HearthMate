@@ -4,7 +4,8 @@
 //!
 //! 反馈口径照 TS：设置写入失败 `settings.saveFailed` err toast；打开目录 / 导出诊断包失败 err toast；
 //! 按钮 loading 态只切 `.is-loading` + `disabled`（不量宽写 `min-width`，同 `pages/deck.rs`）。
-//! 命令失败（桥拒绝 / 回包解不开）一律先 [`bridge::report_error`] 落宿主日志，再按 TS 给反馈。
+//! 命令失败（桥拒绝 / 回包解不开）一律先 [`bridge::report_error`] 落宿主日志，再按 TS 给反馈；写设置 / 切模式的
+//! 失败信封（`ok: false`）同样落日志（[`report_refused`]，NEW-hmui-b2-01）。
 
 use hm_contract::ipc::{
     DiagnosticsExportReply, IpcApplied, IpcOpenResult, IpcReply, PickHsInstallDirReply,
@@ -50,6 +51,7 @@ impl Env {
 
 /// 修复动作用到的宿主命令（[`dispatch`] 的单测按这几个名字锁「kind → 命令」）。
 const SET_SETTING: &str = "set-setting";
+const SET_UI_MODE: &str = "set-ui-mode";
 const PICK_HS_DIR: &str = "pick-hs-install-dir";
 const RECHECK_LOG_CONFIG: &str = "recheck-log-config";
 const REFRESH_CARDS: &str = "refresh-cards";
@@ -87,15 +89,25 @@ async fn call<Resp: serde::de::DeserializeOwned>(
     res
 }
 
+/// 失败信封（`{ ok: false, error }`）也落宿主日志（NEW-hmui-b2-01）：诊断包里要看得出「写入被宿主拒了」，
+/// 与桥失败同一条 `renderer_log` 通道，原因码记成拒绝文本。
+pub(crate) fn report_refused(name: &str, code: Option<&str>) {
+    bridge::report_error(
+        name,
+        &BridgeError::Rejected(code.unwrap_or_default().to_owned()),
+    );
+}
+
 /// 写一组设置（TS `writeSetting`）：失败给 err toast；返回是否写成。
 pub(crate) async fn write_setting(tr: Tr, patch: Value) -> bool {
     match call::<IpcApplied>(SET_SETTING, json!({ "patch": patch })).await {
-        Ok(reply) if reply.ok => true,
-        Ok(_) | Err(_) => {
-            toast(ToastKind::Err, save_failed(tr));
-            false
-        }
+        Ok(reply) if reply.ok => return true,
+        Ok(reply) => report_refused(SET_SETTING, reply.error.as_deref()),
+        // 桥失败已在 `call` 里落过日志
+        Err(_) => {}
     }
+    toast(ToastKind::Err, save_failed(tr));
+    false
 }
 
 /// 依次写几组设置（TS `retryMemoryReader` 一类「关掉再打开」）：前一组写成才写下一组。
@@ -504,7 +516,7 @@ struct UiModeArgs {
 /// （IR-E-22），首启另带本会话已发出、未回流的第 4 步落盘（TS `markedPreview`）。
 pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) {
     let args = UiModeArgs { payload };
-    let res = bridge::cmd::<UiModeArgs, IpcReply<SetUiModeReply>>("set-ui-mode", &args).await;
+    let res = bridge::cmd::<UiModeArgs, IpcReply<SetUiModeReply>>(SET_UI_MODE, &args).await;
     match res {
         Ok(IpcReply::Data(reply)) => {
             // 「恢复上次设置」快照放不下：这次不可回滚，要让用户知道（TS `toast.snapshotTooLarge`）
@@ -518,9 +530,12 @@ pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) {
                 );
             }
         }
-        Ok(IpcReply::Failed(_)) => toast(ToastKind::Err, save_failed(tr)),
+        Ok(IpcReply::Failed(refused)) => {
+            report_refused(SET_UI_MODE, refused.error.as_deref());
+            toast(ToastKind::Err, save_failed(tr));
+        }
         Err(err) => {
-            bridge::report_error("set-ui-mode", &err);
+            bridge::report_error(SET_UI_MODE, &err);
             toast(ToastKind::Err, save_failed(tr));
         }
     }

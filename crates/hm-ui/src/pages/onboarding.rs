@@ -23,7 +23,7 @@ use leptos::task::spawn_local;
 use serde_json::{json, Value};
 use wasm_bindgen::JsCast;
 
-use super::status_page::{action_button, set_ui_mode, write_setting, Env};
+use super::status_page::{action_button, report_refused, set_ui_mode, write_setting, Env};
 use super::{attr_selector, counter_pending, icon};
 use crate::app::AppCtx;
 use crate::bridge;
@@ -210,7 +210,12 @@ fn mark_preview(t: &Track, ses: Session) {
     let patch = json!({ "patch": { "onboardingStep": t.preview_step_value } });
     spawn_local(async move {
         let ok = match bridge::cmd::<Value, IpcApplied>("set-setting", &patch).await {
-            Ok(reply) => reply.ok,
+            Ok(reply) if reply.ok => true,
+            // 失败信封不打扰用户，但落日志（NEW-hmui-b2-01）
+            Ok(reply) => {
+                report_refused("set-setting", reply.error.as_deref());
+                false
+            }
             Err(err) => {
                 bridge::report_error("set-setting", &err);
                 false
