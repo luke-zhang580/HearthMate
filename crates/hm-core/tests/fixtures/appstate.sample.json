@@ -2171,5 +2171,414 @@
       "fxOpp",
       "secrets"
     ]
+  },
+  "arenaDraft": {
+    "stage": {
+      "kind": "offer",
+      "cards": [
+        {
+          "cardId": "CS2_029",
+          "recommended": true,
+          "lowData": true,
+          "tip": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "sample": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "stats": [
+            {
+              "label": {
+                "key": "status.row.text",
+                "vars": {
+                  "n": {
+                    "num": 2.5
+                  }
+                },
+                "plural": 3,
+                "fallback": {
+                  "raw": "fallback"
+                },
+                "raw": "raw",
+                "parts": [
+                  {
+                    "key": "misc.part"
+                  }
+                ],
+                "sepKey": "misc.sep",
+                "sep": " · ",
+                "format": "clock",
+                "num": 1.5
+              },
+              "value": "1.20",
+              "tone": "impact-pos"
+            }
+          ],
+          "package": "52.3 / 47.0 · 2/3"
+        }
+      ],
+      "withHead": true,
+      "note": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "redraft": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "miss": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      }
+    },
+    "list": {
+      "kind": "offer",
+      "sub": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "waiting": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "statsMiss": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "rows": [
+        {
+          "cardId": "CS2_029",
+          "right": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "pct": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "tip": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "package": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          }
+        }
+      ],
+      "redraft": {
+        "sub": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        },
+        "rows": [
+          {
+            "cardId": "CS2_033",
+            "right": {
+              "key": "status.row.text",
+              "vars": {
+                "n": {
+                  "num": 2.5
+                }
+              },
+              "plural": 3,
+              "fallback": {
+                "raw": "fallback"
+              },
+              "raw": "raw",
+              "parts": [
+                {
+                  "key": "misc.part"
+                }
+              ],
+              "sepKey": "misc.sep",
+              "sep": " · ",
+              "format": "clock",
+              "num": 1.5
+            },
+            "pct": {
+              "key": "status.row.text",
+              "vars": {
+                "n": {
+                  "num": 2.5
+                }
+              },
+              "plural": 3,
+              "fallback": {
+                "raw": "fallback"
+              },
+              "raw": "raw",
+              "parts": [
+                {
+                  "key": "misc.part"
+                }
+              ],
+              "sepKey": "misc.sep",
+              "sep": " · ",
+              "format": "clock",
+              "num": 1.5
+            },
+            "tip": {
+              "key": "status.row.text",
+              "vars": {
+                "n": {
+                  "num": 2.5
+                }
+              },
+              "plural": 3,
+              "fallback": {
+                "raw": "fallback"
+              },
+              "raw": "raw",
+              "parts": [
+                {
+                  "key": "misc.part"
+                }
+              ],
+              "sepKey": "misc.sep",
+              "sep": " · ",
+              "format": "clock",
+              "num": 1.5
+            }
+          }
+        ]
+      }
+    }
   }
 }
