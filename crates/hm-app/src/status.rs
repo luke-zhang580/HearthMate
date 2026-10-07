@@ -15,8 +15,8 @@
 //! [`crate::status_page`] 逐行对照 `renderStatus` 判定，[`status_rows`] 直接取它的档位与显隐——健康汇总与
 //! 状态页同一份判定，改一处两边一起变。只有 err / warn / unknown 三档计入汇总，`ok` 与 `info` 的区分不影响结果。
 //!
-//! JS 的真值判断逐项照搬：字符串「有值且非空」、布尔「为 true」、数字「非 0」（见 [`text_on`] /
-//! [`flag_on`]）。行的顺序与分组就是 `src/renderer/index.html` 里 `.st-group` 的 DOM 顺序。
+//! JS 的真值判断逐项照搬：字符串「有值且非空」、布尔「为 true」、数字「非 0」（见 `text_on` /
+//! `flag_on`）。行的顺序与分组就是 `src/renderer/index.html` 里 `.st-group` 的 DOM 顺序。
 
 use hm_core::types::{
     CardsDbVM, GameVM, HsVM, StatusGroup, StatusGroupHealthVM, StatusHealthKind, StatusHealthRowVM,

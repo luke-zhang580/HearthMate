@@ -12,7 +12,7 @@
 //!
 //! # 与健康汇总同一份判定
 //!
-//! 侧栏胶囊 / 结论条的计数（[`crate::status::status_health`]，WASM 批 1）由本模块的 [`row_slots`] 派生：
+//! 侧栏胶囊 / 结论条的计数（[`crate::status::status_health`]，WASM 批 1）由本模块的 `row_slots` 派生：
 //! 行的档位与显隐只在这里写一次（此前批 1 在 `status.rs` 里另抄了一份只定档位的判定）。[`StatusPageSettings`]
 //! 只影响文案与动作，不影响任何行的档位与显隐，所以健康汇总用缺省设置算出的结果与整页一致。
 //!
@@ -1904,5 +1904,1504 @@ pub(crate) fn status_page_vm(
         preview: preview_vm(input.flags, extras.settings),
         footer_tip: footer_tip(input.hs),
         restore_toast: restore_toast(input.hs),
+    }
+}
+
+/// 测试用的文案渲染：与 TS 用例同款「键|变量」写法（`src/test/rendererStatusRows.test.ts` 的 `I18N`）——
+/// `t` 恒返回键本身、`fmt` 写 `键|k=v,…`、`fmtPlural` 把 `n` 放在最前；分隔文案键写键本身；本地化数值写
+/// `T{ms}` / `C{ms}` / `B{n}`。`missing` 里的键当作字典缺键（走 `fallback`）。
+#[cfg(test)]
+pub(crate) mod test_render {
+    use hm_core::types::{UiText, UiTextFormat};
+
+    pub(crate) fn render(text: &UiText) -> String {
+        render_with(text, &[])
+    }
+
+    pub(crate) fn render_with(text: &UiText, missing: &[&str]) -> String {
+        if let Some(parts) = &text.parts {
+            let sep = text
+                .sep_key
+                .clone()
+                .or_else(|| text.sep.clone())
+                .unwrap_or_default();
+            return parts
+                .iter()
+                .map(|part| render_with(part, missing))
+                .collect::<Vec<_>>()
+                .join(&sep);
+        }
+        if let Some(key) = &text.key {
+            if missing.contains(&key.as_str()) {
+                if let Some(fallback) = &text.fallback {
+                    return render_with(fallback, missing);
+                }
+            }
+            if text.plural.is_none() && text.vars.is_none() {
+                return key.clone();
+            }
+            let mut vars = Vec::new();
+            if let Some(n) = text.plural {
+                vars.push(format!("n={n}"));
+            }
+            for (name, value) in text.vars.iter().flatten() {
+                vars.push(format!("{name}={}", render_with(value, missing)));
+            }
+            return format!("{key}|{}", vars.join(","));
+        }
+        if let Some(raw) = &text.raw {
+            return raw.clone();
+        }
+        match (text.format, text.num) {
+            (Some(UiTextFormat::LocalTime), Some(n)) => format!("T{n}"),
+            (Some(UiTextFormat::Clock), Some(n)) => format!("C{n}"),
+            (Some(UiTextFormat::Bytes), Some(n)) => format!("B{n}"),
+            _ => String::new(),
+        }
+    }
+}
+
+/// TS 用例平移：期望值逐条取自 `src/test/rendererStatusRows.test.ts` / `statusR5Dom.test.ts` /
+/// `statusHostIssuesDom.test.ts` / `rendererSessionStrip.test.ts` / `rendererCardsStatus.test.ts`（用例名写明出处），
+/// 文案按 [`test_render`] 的「键|变量」写法比对。
+#[cfg(test)]
+mod tests {
+    use super::test_render::{render, render_with};
+    use super::*;
+    use hm_core::types::{
+        ArenaDeckFrameStat, CardsDbRelatedError, CatchupVM, DipRect, HsWindowVM, IngestIssue,
+        LoopHealthVM, NetHealthVM, PendingMatchWritesVM, RestoreNoticeVM, StatusPageRowVM,
+        StatusVM,
+    };
+
+    /// 一切正常的底（照 `src/test/fixtures/entry.ts` 的 `baseState`）：找到炉石与日志目录、炉石在跑、卡库就绪、
+    /// 云统计已拉到、侧车已附加、无边框窗口已跟随；悬浮层 / 云统计 / 内存读取开着、引导已完成、会话开着。
+    struct Fx {
+        hs: HsVM,
+        db: CardsDbVM,
+        game: GameVM,
+        flags: StatusFlags,
+        cloud_degraded: bool,
+        archetypes_stale: bool,
+        archetypes_patch: Option<String>,
+        settings: StatusPageSettings,
+        session: Option<SessionRecapVM>,
+    }
+
+    impl Fx {
+        fn healthy() -> Self {
+            Fx {
+                hs: HsVM {
+                    process_running: true,
+                    hs_path: Some("C:\\Hearthstone".into()),
+                    logs_dir: Some("C:\\Hearthstone\\Logs\\Hearthstone_2026".into()),
+                    app_version: Some("0.9.0".into()),
+                    cloud_stats_fetched_at: Some(1_758_600_000_000),
+                    mem_reader: Some(MemReaderVM {
+                        attached: true,
+                        ..MemReaderVM::default()
+                    }),
+                    hs_window: Some(HsWindowVM {
+                        client: DipRect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 1920.0,
+                            height: 1080.0,
+                        },
+                        foreground: Some(true),
+                        minimized: Some(false),
+                        mode: Some(HsWindowMode::Borderless),
+                        updated_at: 1_758_600_000_000,
+                        ..HsWindowVM::default()
+                    }),
+                    ..HsVM::default()
+                },
+                db: CardsDbVM {
+                    status: CardsDbStatus::Ready,
+                    locale: "zhCN".into(),
+                    count: 9000,
+                    ..CardsDbVM::default()
+                },
+                game: GameVM::default(),
+                flags: StatusFlags {
+                    overlay_enabled: true,
+                    cloud_stats_enabled: true,
+                    memory_reader_enabled: true,
+                    ..StatusFlags::default()
+                },
+                cloud_degraded: false,
+                archetypes_stale: false,
+                archetypes_patch: None,
+                settings: StatusPageSettings {
+                    onboarding_done: true,
+                    show_session: true,
+                    ..StatusPageSettings::default()
+                },
+                session: None,
+            }
+        }
+
+        fn input(&self) -> StatusInput<'_> {
+            StatusInput {
+                hs: &self.hs,
+                cards_db: &self.db,
+                game: &self.game,
+                flags: self.flags,
+                cloud_degraded: self.cloud_degraded,
+                archetypes_stale: self.archetypes_stale,
+                archetypes_patch: self.archetypes_patch.as_deref(),
+                has_arena_match: false,
+            }
+        }
+
+        fn vm(&self) -> StatusVM {
+            crate::status::status_vm(
+                &self.input(),
+                &StatusPageExtras {
+                    settings: &self.settings,
+                    session: self.session.as_ref(),
+                },
+            )
+        }
+
+        fn page(&self) -> StatusPageVM {
+            self.vm().page.expect("宿主恒给整页")
+        }
+
+        fn row(&self, id: &str) -> Option<StatusPageRowVM> {
+            self.page().rows.into_iter().find(|row| row.id == id)
+        }
+
+        fn text(&self, id: &str) -> String {
+            render(&self.row(id).unwrap_or_else(|| panic!("{id} 应露出")).text)
+        }
+    }
+
+    fn labels(actions: &[StatusActionVM]) -> Vec<(StatusActionKind, &str, Option<&str>)> {
+        actions
+            .iter()
+            .map(|a| (a.kind, a.label_key.as_str(), a.anchor.as_deref()))
+            .collect()
+    }
+
+    fn tip(row: &StatusPageRowVM) -> String {
+        row.tip_raw.as_ref().map(render).unwrap_or_default()
+    }
+
+    /// 基态全绿：结论条 ok、复述「一切正常」、没有修复动作；四组组标题都是「正常」。
+    #[test]
+    fn healthy_base_is_all_green() {
+        let fx = Fx::healthy();
+        let vm = fx.vm();
+        let page = vm.page.expect("整页");
+        assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Ok);
+        assert_eq!(render(&page.hero.lead), "status.hero.ok");
+        assert!(page.hero.fixes.is_empty());
+        assert_eq!(page.groups.len(), 4);
+        assert!(page
+            .groups
+            .iter()
+            .all(|g| render(&g.text) == "status.normal"));
+        assert_eq!(fx.text("st-hspath"), "C:\\Hearthstone");
+        assert_eq!(fx.text("st-process"), "status.running");
+        assert_eq!(fx.text("st-cards"), "cards.ready|count=9000,locale=zhCN");
+        assert_eq!(fx.text("st-cloud"), "status.cloudStats.on|t=T1758600000000");
+        assert_eq!(fx.text("st-mem"), "status.memReader.attached");
+        assert!(!page.footer_tip, "无边框窗口下页脚提示收起（IR2-G-21）");
+        assert!(fx.row("st-overlay").is_none() && fx.row("st-net").is_none());
+    }
+
+    /// 行与健康汇总同一份判定：整页里 err / warn / unknown 的行恰好是汇总计入的行（页面顺序）。
+    #[test]
+    fn page_rows_and_health_agree() {
+        let mut fx = Fx::healthy();
+        fx.hs.hs_path = None;
+        fx.hs.log_config_changed = Some(true);
+        fx.game.local_unresolved = Some(true);
+        fx.flags.obs_enabled = true;
+        let vm = fx.vm();
+        let page = vm.page.expect("整页");
+        let counted: Vec<(String, StatusTone)> = page
+            .rows
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.tone,
+                    StatusTone::Err | StatusTone::Warn | StatusTone::Unknown
+                )
+            })
+            .map(|r| (r.id.clone(), r.tone))
+            .collect();
+        let health: Vec<String> = vm.health.rows.iter().map(|r| r.id.clone()).collect();
+        assert_eq!(
+            counted.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(),
+            health
+        );
+        assert_eq!(
+            counted,
+            vec![
+                ("st-hspath".to_string(), StatusTone::Err),
+                ("st-logconfig".to_string(), StatusTone::Warn),
+                ("st-local-unresolved".to_string(), StatusTone::Unknown),
+                ("st-obs".to_string(), StatusTone::Warn),
+            ]
+        );
+    }
+
+    /// rendererStatusRows「云端数据：stale 回落且未抓到新鲜数据时说『离线缓存』，不拿 updatedAt 冒充『更新于』」。
+    #[test]
+    fn cloud_stale_without_fresh_fetch_says_offline_cache() {
+        let mut fx = Fx::healthy();
+        fx.hs.cloud_stats_updated_at = Some(1_700_000_000_000);
+        fx.hs.cloud_stats_fetched_at = None;
+        fx.hs.cloud_stats_stale_at = Some(1_600_000_000_000);
+        let row = fx.row("st-cloud").expect("云统计开着");
+        assert_eq!(
+            render(&row.text),
+            "status.cloudStats.stale|t=T1600000000000"
+        );
+        assert_eq!(row.tone, StatusTone::Warn);
+    }
+
+    /// rendererStatusRows「云端数据：抓到新鲜数据后回到『更新于 …』，时间取数据源自报值」。
+    #[test]
+    fn cloud_fresh_fetch_uses_source_updated_at() {
+        let mut fx = Fx::healthy();
+        fx.hs.cloud_stats_updated_at = Some(1_700_000_000_000);
+        fx.hs.cloud_stats_fetched_at = Some(1_800_000_000_000);
+        fx.hs.cloud_stats_stale_at = Some(1_600_000_000_000);
+        let row = fx.row("st-cloud").expect("云统计开着");
+        assert_eq!(render(&row.text), "status.cloudStats.on|t=T1700000000000");
+        assert_eq!(row.tone, StatusTone::Ok);
+    }
+
+    /// rendererStatusRows「云端数据：降级优先于其它三档（按 info），全无时间戳时是『拉取中』」；关闭整行收起。
+    #[test]
+    fn cloud_degraded_first_then_pending() {
+        let mut fx = Fx::healthy();
+        fx.cloud_degraded = true;
+        fx.hs.cloud_stats_fetched_at = None;
+        fx.hs.cloud_stats_stale_at = Some(1_600_000_000_000);
+        let row = fx.row("st-cloud").expect("云统计开着");
+        assert_eq!(render(&row.text), "status.cloudStats.degraded");
+        assert_eq!(row.tone, StatusTone::Info);
+        fx.cloud_degraded = false;
+        fx.hs.cloud_stats_stale_at = None;
+        let row = fx.row("st-cloud").expect("云统计开着");
+        assert_eq!(render(&row.text), "status.cloudStats.pending");
+        assert_eq!(row.tone, StatusTone::Warn);
+        fx.flags.cloud_stats_enabled = false;
+        assert!(fx.row("st-cloud").is_none());
+    }
+
+    /// rendererStatusRows「原型库：过期才露出该行，文案带标注补丁号」+「补丁号缺失也要露出警告，只是填破折号」。
+    #[test]
+    fn archetypes_row_only_when_stale_with_patch_or_dash() {
+        let mut fx = Fx::healthy();
+        assert!(fx.row("st-archetypes").is_none(), "不过期时收起");
+        fx.archetypes_stale = true;
+        fx.archetypes_patch = Some("36.2".into());
+        let row = fx.row("st-archetypes").expect("过期露出");
+        assert_eq!(render(&row.text), "status.archetypes.stale|p=36.2");
+        assert_eq!(row.tone, StatusTone::Warn);
+        assert_eq!(
+            labels(&row.actions),
+            vec![(StatusActionKind::OpenAbout, "act.about", None)]
+        );
+        fx.archetypes_patch = None;
+        assert_eq!(fx.text("st-archetypes"), "status.archetypes.stale|p=—");
+    }
+
+    /// rendererStatusRows「追踪线程（AR-05）：重启过才露出『已重启 N 次』」；动作是导出诊断包（IR2-G-14）。
+    #[test]
+    fn loop_restarts_row() {
+        let mut fx = Fx::healthy();
+        fx.hs.loop_health = Some(LoopHealthVM {
+            restarts: 3,
+            ..LoopHealthVM::default()
+        });
+        let row = fx.row("st-loops").expect("重启过");
+        assert_eq!(render(&row.text), "status.loopRestarts|n=3");
+        assert_eq!(row.tone, StatusTone::Warn);
+        assert_eq!(
+            labels(&row.actions),
+            vec![(
+                StatusActionKind::ExportDiagnostics,
+                "btn.exportDiagnostics",
+                None
+            )]
+        );
+        fx.hs.loop_health = Some(LoopHealthVM::default());
+        assert!(fx.row("st-loops").is_none());
+    }
+
+    /// rendererStatusRows「网络行：离线快照模式按 warn 露出并带去设置；正常时收起」。
+    #[test]
+    fn net_row_slow_only_goes_to_proxy_settings() {
+        let mut fx = Fx::healthy();
+        assert!(fx.row("st-net").is_none());
+        fx.hs.net_health = Some(NetHealthVM {
+            slow: true,
+            ..NetHealthVM::default()
+        });
+        let row = fx.row("st-net").expect("离线快照模式");
+        assert_eq!(render(&row.text), "status.net.slow");
+        assert_eq!(row.tone, StatusTone::Warn);
+        assert_eq!(
+            labels(&row.actions),
+            vec![(
+                StatusActionKind::DeepLink,
+                "act.goSettings",
+                Some("set-proxy-mode")
+            )]
+        );
+        fx.hs.net_health = Some(NetHealthVM::default());
+        assert!(fx.row("st-net").is_none(), "slow 为假且无其它失败时收起");
+    }
+
+    /// rendererStatusRows「国服官网卡库不可用如实露出原因、按 warn 计；与离线快照模式同时成立时两句都写」；
+    /// 只有国服兜底不可用时去兜底开关（`app.ts:1392-1399`）。
+    #[test]
+    fn net_row_cn_fallback_and_slow() {
+        let mut fx = Fx::healthy();
+        fx.hs.net_health = Some(NetHealthVM {
+            cn_fallback_error: Some("HTTP 503".into()),
+            ..NetHealthVM::default()
+        });
+        let row = fx.row("st-net").expect("国服兜底不可用");
+        assert_eq!(
+            render(&row.text),
+            "status.net.cnFallbackUnavailable|err=HTTP 503"
+        );
+        assert_eq!(
+            labels(&row.actions),
+            vec![(
+                StatusActionKind::DeepLink,
+                "act.goSettings",
+                Some("set-cn-cards-fallback")
+            )]
+        );
+        fx.hs.net_health = Some(NetHealthVM {
+            slow: true,
+            cn_fallback_error: Some("HTTP 503".into()),
+            ..NetHealthVM::default()
+        });
+        let row = fx.row("st-net").expect("两句都写");
+        assert_eq!(
+            render(&row.text),
+            "status.net.slow · status.net.cnFallbackUnavailable|err=HTTP 503"
+        );
+        assert_eq!(row.actions[0].anchor.as_deref(), Some("set-proxy-mode"));
+    }
+
+    /// rendererStatusRows「IR2-E-35 残留（r8）：国服兜底失败的宿主英文原文不进网络行正文（换短因），原文进悬停」。
+    #[test]
+    fn net_row_cn_fallback_english_becomes_short_reason() {
+        let mut fx = Fx::healthy();
+        let raw = "cn cards request failed: error sending request for url (https://hs.blizzard.cn/action/cards/query)";
+        fx.hs.net_health = Some(NetHealthVM {
+            cn_fallback_error: Some(raw.into()),
+            ..NetHealthVM::default()
+        });
+        let row = fx.row("st-net").expect("露出");
+        assert_eq!(
+            render(&row.text),
+            "status.net.cnFallbackUnavailable|err=err.kind.net"
+        );
+        assert!(tip(&row).contains("cn cards request failed: error sending request"));
+        fx.hs.net_health = Some(NetHealthVM {
+            slow: true,
+            cn_fallback_error: Some("cn cards fallback paused after repeated failures".into()),
+            ..NetHealthVM::default()
+        });
+        assert_eq!(
+            fx.text("st-net"),
+            "status.net.slow · status.net.cnFallbackUnavailable|err=status.net.cnReason.paused"
+        );
+    }
+
+    /// rendererStatusRows「IR2-G-02：衍生关系 / 云统计 / 更新检查联网失败合并进『网络』一行按 warn 计，宿主原文只进悬停」；
+    /// statusR5Dom「IR-H-07：衍生关系刷新失败并进网络一行带『重试』，结论条按 warn 且不复述英文系统串」。
+    #[test]
+    fn net_row_merges_enhancement_failures() {
+        let mut fx = Fx::healthy();
+        fx.db.related_error = Some(CardsDbRelatedError {
+            message: "getaddrinfo ENOTFOUND api.hearthstonejson.com".into(),
+            ..CardsDbRelatedError::default()
+        });
+        fx.cloud_degraded = true;
+        fx.hs.update_check_error = Some("network timeout".into());
+        let row = fx.row("st-net").expect("露出");
+        assert_eq!(
+            render(&row.text),
+            "status.net.enhancementsDown|items=status.net.item.related / status.net.item.cloud / status.net.item.update"
+        );
+        assert_eq!(row.tone, StatusTone::Warn);
+        assert_eq!(
+            labels(&row.actions),
+            vec![
+                (StatusActionKind::RefreshCards, "act.retry", None),
+                (
+                    StatusActionKind::DeepLink,
+                    "act.goSettings",
+                    Some("set-proxy-mode")
+                ),
+            ]
+        );
+        assert!(!render(&row.text).contains("getaddrinfo"));
+        assert!(
+            tip(&row).contains("getaddrinfo ENOTFOUND") && tip(&row).contains("network timeout")
+        );
+        let page = fx.page();
+        assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Warn);
+        assert!(!render(&page.hero.lead).contains("getaddrinfo"));
+        // 只有一项失败也露出
+        fx.db.related_error = None;
+        fx.hs.update_check_error = None;
+        assert_eq!(
+            fx.text("st-net"),
+            "status.net.enhancementsDown|items=status.net.item.cloud"
+        );
+    }
+
+    /// rendererStatusRows「IR2-E-09：『从备份恢复』延期 / 丢弃按 warn、失败按 err 常驻『数据』组（带打开备份目录），成功不占行」。
+    #[test]
+    fn restore_row_tiers() {
+        let mut fx = Fx::healthy();
+        for (kind, text, tone) in [
+            (
+                RestoreNoticeKind::Deferred,
+                "status.restoreNotice.deferred|n=2,error=EBUSY",
+                StatusTone::Warn,
+            ),
+            (
+                RestoreNoticeKind::Discarded,
+                "status.restoreNotice.discarded|n=2,error=EBUSY",
+                StatusTone::Warn,
+            ),
+            (
+                RestoreNoticeKind::Failed,
+                "status.restoreNotice.failed|n=2,error=EBUSY",
+                StatusTone::Err,
+            ),
+        ] {
+            fx.hs.restore_notice = Some(RestoreNoticeVM {
+                kind,
+                attempts: 2,
+                error: Some("EBUSY".into()),
+                ..RestoreNoticeVM::default()
+            });
+            let row = fx.row("st-restore").expect("露出");
+            assert_eq!(render(&row.text), text, "{kind:?}");
+            assert_eq!(row.tone, tone, "{kind:?}");
+            assert_eq!(row.group, StatusGroup::Data);
+            assert_eq!(
+                labels(&row.actions),
+                vec![(StatusActionKind::OpenBackups, "act.openBackup", None)]
+            );
+        }
+        fx.hs.restore_notice = Some(RestoreNoticeVM {
+            kind: RestoreNoticeKind::Applied,
+            ..RestoreNoticeVM::default()
+        });
+        assert!(fx.row("st-restore").is_none(), "成功只 toast，不占状态行");
+    }
+
+    fn ready_db() -> CardsDbVM {
+        CardsDbVM {
+            status: CardsDbStatus::Ready,
+            locale: "zhCN".into(),
+            count: 1000,
+            build: Some(100),
+            ..CardsDbVM::default()
+        }
+    }
+
+    const NEXT_AT: i64 = 1_790_253_000_000;
+
+    /// rendererCardsStatus「落后于游戏：等待数据源是 info、连不上是 warn，都给下次时刻与立即刷新」。
+    #[test]
+    fn cards_behind_game_tiers() {
+        let waiting = CardsDbVM {
+            game_build: Some(101),
+            latest_build: Some(100),
+            catchup_next_at: Some(NEXT_AT),
+            ..ready_db()
+        };
+        let (text, tone, refresh) = cards_ready_row(&waiting);
+        assert_eq!(tone, StatusTone::Info, "等待数据源不是需要用户处理的问题");
+        assert_eq!(
+            render(&text),
+            format!("cards.behindGameWaiting|count=1000,game=101,cards=100cards.nextCheck|time=C{NEXT_AT}")
+        );
+        assert!(refresh);
+        let offline = CardsDbVM {
+            game_build: Some(101),
+            ..ready_db()
+        };
+        let (text, tone, refresh) = cards_ready_row(&offline);
+        assert_eq!(tone, StatusTone::Warn, "IR2-E-18：落后且连不上是数据降级");
+        assert_eq!(
+            render(&text),
+            "cards.behindGameOffline|count=1000,game=101,cards=100"
+        );
+        assert!(refresh && !render(&text).contains("cards.nextCheck"));
+        let updating = CardsDbVM {
+            game_build: Some(101),
+            latest_build: Some(101),
+            ..ready_db()
+        };
+        let (text, tone, refresh) = cards_ready_row(&updating);
+        assert_eq!(
+            render(&text),
+            "cards.behindGame|count=1000,game=101,cards=100"
+        );
+        assert_eq!((tone, refresh), (StatusTone::Info, false));
+    }
+
+    /// rendererCardsStatus「上次更新失败：ready 下也把原因上屏，warn + 立即刷新」；带计数的 readyWithError 走复数。
+    #[test]
+    fn cards_ready_with_failure_reason() {
+        let behind = CardsDbVM {
+            game_build: Some(101),
+            latest_build: Some(101),
+            catchup_next_at: Some(NEXT_AT),
+            error: Some("card table: entry count collapsed".into()),
+            ..ready_db()
+        };
+        let (text, tone, refresh) = cards_ready_row(&behind);
+        assert_eq!(
+            render(&text),
+            format!(
+                "cards.behindGameFailed|count=1000,game=101,cards=100,err=card table: entry count collapsed\
+                 cards.nextCheck|time=C{NEXT_AT}"
+            )
+        );
+        assert_eq!((tone, refresh), (StatusTone::Warn, true));
+        let current = CardsDbVM {
+            error: Some("HTTP 503".into()),
+            ..ready_db()
+        };
+        let (text, tone, refresh) = cards_ready_row(&current);
+        assert_eq!(
+            render(&text),
+            "cards.readyWithError|n=1000,count=1000,locale=zhCN,err=HTTP 503"
+        );
+        assert_eq!((tone, refresh), (StatusTone::Warn, true));
+        let (text, tone, refresh) = cards_ready_row(&ready_db());
+        assert_eq!(render(&text), "cards.ready|count=1000,locale=zhCN");
+        assert_eq!((tone, refresh), (StatusTone::Ok, false));
+        // 只剩空白的错误串按「没有」算（TS 先换短因再判真值）
+        let blank = CardsDbVM {
+            error: Some("   ".into()),
+            ..ready_db()
+        };
+        assert_eq!(cards_ready_row(&blank).1, StatusTone::Ok);
+    }
+
+    /// 状态行上的卡库：就绪时「立即刷新」只在要刷新时给；失败给「重试」，原文进悬停（IR2-E-35）；下载中给字节进度。
+    #[test]
+    fn cards_row_actions_tip_and_download_progress() {
+        let mut fx = Fx::healthy();
+        fx.db = CardsDbVM {
+            status: CardsDbStatus::Error,
+            error: Some("EPERM: operation not permitted, open 'C:\\x\\cards.json'".into()),
+            ..fx.db.clone()
+        };
+        let row = fx.row("st-cards").expect("卡库行恒在");
+        assert_eq!(render(&row.text), "cards.error|err=err.kind.perm");
+        assert_eq!(row.tone, StatusTone::Err);
+        assert_eq!(
+            labels(&row.actions),
+            vec![(StatusActionKind::RefreshCards, "act.retry", None)]
+        );
+        assert!(tip(&row).starts_with("EPERM: operation not permitted"));
+        fx.db = CardsDbVM {
+            status: CardsDbStatus::Downloading,
+            downloaded_bytes: Some(512),
+            total_bytes: Some(2048),
+            ..CardsDbVM::default()
+        };
+        let row = fx.row("st-cards").expect("卡库行恒在");
+        assert_eq!(
+            render(&row.text),
+            "cards.downloadingProgress|received=B512,total=B2048,percent=25"
+        );
+        assert_eq!(row.tone, StatusTone::Info, "IR2-E-18：首次下载是过程提示");
+        fx.db.total_bytes = None;
+        assert_eq!(fx.text("st-cards"), "cards.downloadingBytes|received=B512");
+        fx.db.downloaded_bytes = None;
+        assert_eq!(fx.text("st-cards"), "cards.downloading");
+    }
+
+    /// statusR5Dom「拍板 D2-30 #7 + IR2-E-27：错误态复用第一条 err 行的修复动作，登记了设置行的才带『去设置』」。
+    #[test]
+    fn hero_reuses_row_fixes_and_adds_go_settings_only_when_registered() {
+        // 独占全屏：该行没有自带动作、也没有可改的设置项 → 不补「去设置」
+        let mut fx = Fx::healthy();
+        fx.hs.hs_window.as_mut().expect("基态有窗口").mode = Some(HsWindowMode::Fullscreen);
+        let page = fx.page();
+        assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Err);
+        assert!(page.hero.fixes.is_empty());
+        assert!(page.footer_tip, "独占全屏时页脚提示露出");
+        // 日志配置写失败：行上两个动作，没有对应设置行 → 不补「去设置」
+        let mut fx = Fx::healthy();
+        fx.hs.log_config_error = Some("EPERM".into());
+        assert_eq!(
+            labels(&fx.page().hero.fixes),
+            vec![
+                (StatusActionKind::Recheck, "act.retry", None),
+                (StatusActionKind::CopyLogConfig, "act.copyConfig", None),
+            ]
+        );
+        // 安装目录未找到：「手动指定」就是去设置页安装目录行——按目标去重，不再并排一颗同去处的「去设置」（IR2-E-16）
+        let mut fx = Fx::healthy();
+        fx.hs.hs_path = None;
+        let page = fx.page();
+        assert_eq!(
+            labels(&page.hero.fixes),
+            vec![(
+                StatusActionKind::DeepLink,
+                "act.manualPath",
+                Some("set-hspath")
+            )]
+        );
+        assert_eq!(render(&page.hero.lead), "status.hero.err");
+        // 卡库失败：行上「重试」，登记了代理设置 → 补「去设置」
+        let mut fx = Fx::healthy();
+        fx.db.status = CardsDbStatus::Error;
+        assert_eq!(
+            labels(&fx.page().hero.fixes),
+            vec![
+                (StatusActionKind::RefreshCards, "act.retry", None),
+                (
+                    StatusActionKind::DeepLink,
+                    "act.goSettings",
+                    Some("set-proxy-mode")
+                ),
+            ]
+        );
+    }
+
+    /// statusR5Dom「IR-E-12：关掉『今日会话』写『已关闭』而不是『还没有对局记录』」。
+    #[test]
+    fn session_off_says_off() {
+        let mut fx = Fx::healthy();
+        fx.settings.show_session = false;
+        fx.session = Some(SessionRecapVM::default());
+        let session = fx.page().session;
+        assert_eq!(render(&session.sub), "session.off");
+        assert!(session.value.is_none());
+        fx.settings.show_session = true;
+        fx.session = None;
+        assert_eq!(render(&fx.page().session.sub), "matches.empty.none");
+    }
+
+    /// statusR5Dom「IR-E-12：本地玩家未识别时结论条落 warn 并复述该行，侧栏胶囊不再『运行正常』」。
+    #[test]
+    fn local_unresolved_hero_is_warn_and_restates_the_row() {
+        let mut fx = Fx::healthy();
+        fx.game.local_unresolved = Some(true);
+        let vm = fx.vm();
+        let page = vm.page.expect("整页");
+        assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Warn);
+        assert_eq!(
+            render(&page.hero.lead),
+            "status.hero.errRow|row=status.localUnresolved,reason=overlay.localUnresolved"
+        );
+        assert_eq!(vm.health.pill.key, "status.health.pending");
+        assert_eq!(vm.health.pill.n, Some(1));
+        let row = page
+            .rows
+            .iter()
+            .find(|r| r.id == "st-local-unresolved")
+            .expect("露出");
+        assert_eq!(row.tone, StatusTone::Unknown);
+        assert_eq!(row.actions[0].kind, StatusActionKind::Explain);
+        assert_eq!(
+            row.actions[0].message_key.as_deref(),
+            Some("status.localUnresolved.why")
+        );
+    }
+
+    /// statusR5Dom「IR-H2-07：侧车行场景 / 窗口模式按 i18n 显示，偏移可疑不重复『已附加』，告警排在段位分之前」。
+    #[test]
+    fn memory_reader_row_orders_warnings_before_rating_and_tips_the_scene() {
+        let mut fx = Fx::healthy();
+        fx.hs.mem_reader = Some(MemReaderVM {
+            attached: true,
+            scene: Some(3),
+            offsets_suspect: Some(true),
+            arena_miss: Some("DraftDisplay:noInst".into()),
+            bg_rating: Some(6123),
+            ..MemReaderVM::default()
+        });
+        let row = fx.row("st-mem").expect("侧车开着");
+        let text = render(&row.text);
+        assert_eq!(
+            text,
+            "status.memReader.attached · status.memReader.offsetsSuspectNoSource · status.memReader.arenaMiss · status.memReader.bgRating|n=6123"
+        );
+        assert_eq!(text.matches("status.memReader.attached").count(), 1);
+        assert!(
+            !text.contains("status.memReader.scene"),
+            "IR2-G-21：内存场景不再并列上屏"
+        );
+        let tip = tip(&row);
+        assert!(
+            tip.contains("status.memReader.scene|scene=scene.HUB"),
+            "{tip}"
+        );
+        assert!(
+            tip.contains("scene=3") && tip.contains("DraftDisplay:noInst"),
+            "{tip}"
+        );
+        assert_eq!(row.tone, StatusTone::Warn);
+        assert_eq!(
+            labels(&row.actions),
+            vec![(StatusActionKind::OpenAbout, "act.about", None)]
+        );
+        // 游戏窗口行：模式按 i18n 显示，原值进悬停
+        let row = Fx::healthy().row("st-hswindow").expect("跟窗");
+        assert_eq!(
+            render(&row.text),
+            "status.hsWindow.tracking|mode=status.hsWindow.mode.borderless,w=1920,h=1080"
+        );
+        assert_eq!(tip_of_row(&row), "mode=borderless");
+    }
+
+    fn tip_of_row(row: &StatusPageRowVM) -> String {
+        tip(row)
+    }
+
+    /// 侧车行的段位按 locale 拼（D2-10，`ui/rankText.ts`）：标准 / 狂野两档，传说写名次；读不出的不写。
+    #[test]
+    fn memory_reader_rank_detail_is_localized() {
+        let mut fx = Fx::healthy();
+        fx.hs.mem_reader = Some(MemReaderVM {
+            attached: true,
+            rank_detail: Some(RankDetail {
+                standard: Some(RankMedal {
+                    stars: Some(46),
+                    star_scale: Some(50),
+                    ..RankMedal::default()
+                }),
+                wild: Some(RankMedal {
+                    legend: Some(1234),
+                    ..RankMedal::default()
+                }),
+            }),
+            ..MemReaderVM::default()
+        });
+        assert_eq!(
+            fx.text("st-mem"),
+            "status.memReader.attached · ft.FT_STANDARD rank.diamond 5 / ft.FT_WILD slice.legend #1234"
+        );
+    }
+
+    /// statusR5Dom「IR-H2-08：手填目录被拒时状态行 / 结论条说出原因并给『重新选择』」。
+    #[test]
+    fn rejected_hs_path_says_reason_and_offers_repick() {
+        let mut fx = Fx::healthy();
+        fx.hs.hs_path = None;
+        fx.hs.hs_path_rejected = Some("notHs".into());
+        fx.settings.hs_path = "D:\\Games\\Battle.net".into();
+        let want = "status.hsPathRejected.notHs|path=D:\\Games\\Battle.net";
+        let vm = fx.vm();
+        let page = vm.page.expect("整页");
+        let row = page
+            .rows
+            .iter()
+            .find(|r| r.id == "st-hspath")
+            .expect("恒在");
+        assert_eq!(render(&row.text), want);
+        assert_eq!(
+            labels(&row.actions),
+            vec![(StatusActionKind::RepickHsPath, "act.repick", None)]
+        );
+        assert_eq!(
+            render(&page.hero.lead),
+            format!("status.hero.errRow|row=status.hsPath,reason={want}")
+        );
+        assert_ne!(vm.health.pill.key, "status.health.err");
+        // 「重新选择」没有锚点：结论条照 TS 补一颗去安装目录行的「去设置」
+        assert_eq!(
+            labels(&page.hero.fixes),
+            vec![
+                (StatusActionKind::RepickHsPath, "act.repick", None),
+                (
+                    StatusActionKind::DeepLink,
+                    "act.goSettings",
+                    Some("set-hspath")
+                ),
+            ]
+        );
+    }
+
+    /// 首启旅程卡展开时（IR2-E-16），安装目录 / 日志配置 / 卡牌数据的错误不在结论条复述，只说「就绪 n / 5」。
+    #[test]
+    fn hero_defers_journey_rows_to_the_onboarding_card() {
+        let mut fx = Fx::healthy();
+        fx.hs.hs_path = None;
+        fx.settings.onboarding_done = false;
+        let vm = fx.vm();
+        let onboarding = vm.onboarding.expect("引导");
+        let page = vm.page.expect("整页");
+        assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Err);
+        assert_eq!(
+            render(&page.hero.lead),
+            format!("status.hero.journey|n={}", onboarding.ready)
+        );
+        assert!(page.hero.fixes.is_empty());
+        // 旅程卡外的错误照常复述
+        fx.hs.auto_launch_error = Some("denied".into());
+        let page = fx.page();
+        assert_eq!(
+            render(&page.hero.lead),
+            "status.hero.errRows|n=2,row=status.autoLaunch,reason=status.autoLaunchFailed"
+        );
+        assert_eq!(
+            labels(&page.hero.fixes),
+            vec![(
+                StatusActionKind::DeepLink,
+                "act.goSettings",
+                Some("set-autolaunch")
+            )]
+        );
+        // 日志配置「需重启」：引导卡展开期间状态行不挂第二枚「我已重启」（IR2-G-11）
+        fx.hs.log_config_changed = Some(true);
+        assert!(fx.row("st-logconfig").expect("恒在").actions.is_empty());
+        fx.settings.onboarding_done = true;
+        assert_eq!(
+            labels(&fx.row("st-logconfig").expect("恒在").actions),
+            vec![(StatusActionKind::Recheck, "act.restarted", None)]
+        );
+    }
+
+    /// 没有 err 时复述首条 warn（IR2-E-18），多条时带总数；组标题错误与待处理分开说。
+    #[test]
+    fn pending_hero_and_group_texts() {
+        let mut fx = Fx::healthy();
+        fx.hs.logs_dir = None;
+        fx.flags.overlay_enabled = false;
+        let page = fx.page();
+        assert_eq!(
+            render(&page.hero.lead),
+            "status.hero.warnRows|n=2,row=status.logsDir,reason=status.notFound"
+        );
+        assert_eq!(render(&page.groups[0].text), "status.health.pending|n=2");
+        fx.hs.hs_path = None;
+        assert_eq!(
+            render(&fx.page().groups[0].text),
+            "status.health.errors|n=1 · status.health.pending|n=2"
+        );
+    }
+
+    /// statusHostIssuesDom「IR-H-10：侧车失败按 i18n 说，宿主英文常量只进悬停」。
+    #[test]
+    fn sidecar_error_is_localized_with_raw_in_tip() {
+        let mut fx = Fx::healthy();
+        fx.hs.mem_reader = Some(MemReaderVM {
+            attached: false,
+            error: Some("sidecar error".into()),
+            ..MemReaderVM::default()
+        });
+        let row = fx.row("st-mem").expect("侧车开着");
+        assert_eq!(render(&row.text), "status.memReader.sidecarError");
+        assert_eq!(row.tone, StatusTone::Warn, "IR2-G-02：可选增强按 warn");
+        assert!(tip(&row).contains("sidecar error"));
+        assert_eq!(
+            labels(&row.actions),
+            vec![(StatusActionKind::RetryMemoryReader, "act.retry", None)]
+        );
+        assert!(!render(&fx.page().hero.lead).contains("sidecar error"));
+    }
+
+    /// statusHostIssuesDom「IR-E-05 + IR2-G-21：侧车行不上屏裸场景号；内存场景与日志场景不一致时按译名进悬停」。
+    #[test]
+    fn memory_scene_goes_to_tip_only_when_it_differs() {
+        let mut fx = Fx::healthy();
+        fx.hs.mem_reader = Some(MemReaderVM {
+            attached: true,
+            scene: Some(2),
+            ..MemReaderVM::default()
+        });
+        let named = "status.memReader.scene|scene=scene.LOGIN";
+        let row = fx.row("st-mem").expect("侧车开着");
+        assert!(render(&row.text).starts_with("status.memReader.attached"));
+        assert!(!render(&row.text).contains(named));
+        assert!(tip(&row).contains(named) && tip(&row).contains("scene=2"));
+        fx.hs.scene = Some("LOGIN".into());
+        let row = fx.row("st-mem").expect("侧车开着");
+        assert!(!tip(&row).contains(named), "一致时悬停不再复述场景");
+        assert!(tip(&row).contains("scene=2"));
+        fx.hs.mem_reader = Some(MemReaderVM {
+            attached: true,
+            scene: Some(99),
+            ..MemReaderVM::default()
+        });
+        let row = fx.row("st-mem").expect("侧车开着");
+        assert!(!render(&row.text).contains("99"));
+        assert_eq!(tip(&row), "scene=99");
+        // 场景行：字典里没有 `scene.<raw>` 时回退「未知场景（{raw}）」
+        fx.hs.scene = Some("WEIRD".into());
+        let scene = fx.row("st-scene").expect("恒在");
+        assert_eq!(render(&scene.text), "scene.WEIRD");
+        assert_eq!(
+            render_with(&scene.text, &["scene.WEIRD"]),
+            "scene.unknown|raw=WEIRD"
+        );
+        fx.hs.scene = None;
+        assert_eq!(fx.text("st-scene"), "misc.unknown");
+    }
+
+    /// statusHostIssuesDom「IR-E-05：日志摄入按结构化问题逐条本地化」：各条以 `list.sepClause` 连接，诊断串进悬停。
+    #[test]
+    fn ingest_issues_are_localized_one_by_one() {
+        let mut fx = Fx::healthy();
+        fx.hs.log_ingest_issues = Some(vec![
+            IngestIssue {
+                kind: IngestIssueKind::ReadFailing,
+                n: 3,
+                file: Some("Power.log".into()),
+                detail: Some("os error 32".into()),
+            },
+            IngestIssue {
+                kind: IngestIssueKind::ArenaDropped,
+                n: 7,
+                file: Some("Arena.log".into()),
+                detail: None,
+            },
+        ]);
+        fx.hs.log_ingest_error = Some(
+            "Power.log: os error 32 ×3, incremental read failing; Arena.log: event backlog full, dropped 7 oldest events"
+                .into(),
+        );
+        let row = fx.row("st-ingest").expect("露出");
+        assert_eq!(
+            render(&row.text),
+            "status.logIngestError|err=status.ingest.readFailing|n=3,file=Power.loglist.sepClausestatus.ingest.arenaDropped|n=7,file=Arena.log"
+        );
+        assert!(!render(&row.text).contains("incremental read failing"));
+        assert!(tip(&row).contains("os error 32"));
+        assert_eq!(row.tone, StatusTone::Err);
+        fx.hs.log_ingest_issues = None;
+        assert_eq!(
+            fx.text("st-ingest"),
+            "status.logIngestError|err=status.ingest.unknown"
+        );
+        fx.hs.log_ingest_error = None;
+        assert!(fx.row("st-ingest").is_none(), "问题消失后行收起");
+    }
+
+    /// statusHostIssuesDom「IR-E-08：状态页报全部失败并深链到第一个失败的行」+「IR2-J-12：本应用内重复的另说」。
+    #[test]
+    fn hotkey_row_lists_all_failures_and_links_the_first() {
+        let mut fx = Fx::healthy();
+        fx.hs.hotkey_register_error = Some("Ctrl+L".into());
+        fx.hs.hotkey_register_failures = Some(vec![
+            HotkeyRegisterFailure {
+                key: "hotkeyToggleLock".into(),
+                accel: "Ctrl+L".into(),
+                ..HotkeyRegisterFailure::default()
+            },
+            HotkeyRegisterFailure {
+                key: "hotkeyNextDeck".into(),
+                accel: "Ctrl+N".into(),
+                ..HotkeyRegisterFailure::default()
+            },
+        ]);
+        let row = fx.row("st-hotkey").expect("露出");
+        assert_eq!(
+            render(&row.text),
+            "status.hotkeyRegisterFailed|accel=Ctrl+Llist.sepCtrl+N"
+        );
+        assert_eq!(
+            labels(&row.actions),
+            vec![(
+                StatusActionKind::DeepLink,
+                "act.goSettings",
+                Some("set-hotkey-lock")
+            )]
+        );
+        fx.hs.hotkey_register_failures = Some(vec![
+            HotkeyRegisterFailure {
+                key: "hotkeyToggleLock".into(),
+                accel: "Ctrl+L".into(),
+                ..HotkeyRegisterFailure::default()
+            },
+            HotkeyRegisterFailure {
+                key: "hotkeyPanelOpp".into(),
+                accel: "Alt+H".into(),
+                reason: Some(HotkeyFailureReason::Duplicate),
+                conflicts_with: Some("hotkeyToggleOverlay".into()),
+            },
+        ]);
+        assert_eq!(
+            fx.text("st-hotkey"),
+            "status.hotkeyRegisterFailed|accel=Ctrl+Llist.sepClausestatus.hotkeyDuplicate|accel=Alt+H"
+        );
+        // 旧宿主只给 hotkeyRegisterError：退化成「显示 / 隐藏悬浮层」那一行
+        fx.hs.hotkey_register_failures = None;
+        let row = fx.row("st-hotkey").expect("露出");
+        assert_eq!(row.actions[0].anchor.as_deref(), Some("set-hotkey"));
+    }
+
+    fn session(wins: i64, losses: i64, bg_games: i64) -> SessionRecapVM {
+        SessionRecapVM {
+            wins,
+            losses,
+            bg_games,
+            ..SessionRecapVM::default()
+        }
+    }
+
+    fn metric_values(s: &StatusSessionVM) -> Vec<Option<String>> {
+        s.metrics.iter().map(|m| m.value.clone()).collect()
+    }
+
+    /// rendererSessionStrip「D2-09：首格只写 W-L 大数，副行『n games today』，战棋四项不再拼进首格」。
+    #[test]
+    fn session_strip_wl_sub_and_bg_metrics() {
+        let s = SessionRecapVM {
+            bg_avg_place: Some(3.7),
+            bg_top1: Some(1),
+            bg_top4: Some(2),
+            bg_rating_delta: Some(86),
+            ..session(5, 3, 3)
+        };
+        let vm = session_vm(Some(&s), None, true);
+        assert_eq!(vm.value.as_ref().map(render).as_deref(), Some("5-3"));
+        assert_eq!(
+            render(&vm.sub),
+            "session.gamesToday|n=8 · session.bgGamesExtra|n=3"
+        );
+        assert_eq!(vm.bucket, Some(SessionBgBucket::Solo));
+        assert_eq!(
+            metric_values(&vm),
+            vec![Some("3.7".into()), Some("67%".into()), Some("33%".into())]
+        );
+        assert_eq!(vm.metrics[1].label_key, "session.metric.bgTop4");
+        let vm = session_vm(Some(&session(1, 0, 0)), None, true);
+        assert_eq!(render(&vm.sub), "session.gamesToday|n=1");
+        assert!(
+            vm.bucket.is_none() && vm.metrics.is_empty(),
+            "IR2-G-21：没打战棋三格收起"
+        );
+        assert!(session_vm(None, None, true).value.is_none());
+        let tied = SessionRecapVM {
+            tied: 1,
+            ..session(2, 1, 0)
+        };
+        assert_eq!(
+            session_vm(Some(&tied), None, true)
+                .value
+                .as_ref()
+                .map(render)
+                .as_deref(),
+            Some("matches.recordWithTies|n=1,w=2,l=1")
+        );
+    }
+
+    /// rendererSessionStrip「IR-H2-04：当天只打了战棋——首格 W-L 走空态，副行写『今日战棋 n 局』，三格照常」；
+    /// 只打 Duo 时看 Duo 桶（IR-B-06）；一局没打仍是 0-0。
+    #[test]
+    fn session_strip_bg_only_and_duo_bucket() {
+        let s = SessionRecapVM {
+            bg_avg_place: Some(3.3),
+            bg_top1: Some(1),
+            bg_top4: Some(2),
+            ..session(0, 0, 3)
+        };
+        let vm = session_vm(Some(&s), None, true);
+        assert!(vm.value.is_none());
+        assert_eq!(render(&vm.sub), "session.bgOnlyToday|n=3");
+        assert_eq!(
+            metric_values(&vm),
+            vec![Some("3.3".into()), Some("67%".into()), Some("33%".into())]
+        );
+        let duo = SessionRecapVM {
+            bg_duo_games: Some(2),
+            bg_duo_avg_place: Some(2.5),
+            bg_duo_top1: Some(0),
+            bg_duo_top2: Some(1),
+            ..session(0, 0, 0)
+        };
+        let vm = session_vm(Some(&duo), None, true);
+        assert_eq!(render(&vm.sub), "session.bgOnlyToday|n=2");
+        assert_eq!(vm.bucket, Some(SessionBgBucket::Duo));
+        assert_eq!(vm.metrics[1].value.as_deref(), Some("50%"), "Duo 前二率");
+        assert_eq!(vm.metrics[1].label_key, "session.metric.duoTop2");
+        // 两桶都有：当前是 Duo 局看 Duo 桶，否则看单人桶
+        let both = SessionRecapVM {
+            bg_duo_games: Some(2),
+            ..session(0, 0, 3)
+        };
+        assert_eq!(
+            session_vm(Some(&both), Some("GT_BATTLEGROUNDS_DUO"), true).bucket,
+            Some(SessionBgBucket::Duo)
+        );
+        assert_eq!(
+            session_vm(Some(&both), Some("GT_BATTLEGROUNDS"), true).bucket,
+            Some(SessionBgBucket::Solo)
+        );
+        let vm = session_vm(Some(&session(0, 0, 0)), None, true);
+        assert_eq!(vm.value.as_ref().map(render).as_deref(), Some("0-0"));
+        assert_eq!(render(&vm.sub), "session.gamesToday|n=0");
+    }
+
+    /// JS `toFixed(1)` 口径：精确展开后恰好一半取大（Rust `{:.1}` 取偶）；不是恰好一半的按精确值。
+    #[test]
+    fn js_fixed1_matches_to_fixed() {
+        assert_eq!(js_fixed1(3.25), "3.3");
+        assert_eq!(js_fixed1(3.7), "3.7");
+        assert_eq!(js_fixed1(0.35), "0.3", "0.35 的双精度略小于 0.35");
+        assert_eq!(js_fixed1(1.45), "1.4");
+        assert_eq!(js_fixed1(2.75), "2.8");
+        assert_eq!(js_fixed1(10.0), "10.0");
+        assert_eq!(js_fixed1(0.0), "0.0");
+        assert_eq!(js_fixed1(-0.04), "-0.0");
+        // 追赶进度的 MB：1.25 MB 恰好一半
+        assert_eq!(mb_text(1_310_720), "1.3");
+        assert_eq!(mb_text(-5), "0.0");
+    }
+
+    /// `ui/errText.ts` 的 `userErrText`：认得出的换短因，像系统错误串的换「发生错误」，其余原样；ASCII 词界。
+    #[test]
+    fn user_err_short_reasons() {
+        let r = |raw: &str| render(&user_err(raw));
+        assert_eq!(
+            r("Configuration failed: EPERM: operation not permitted, open 'C:\\Users\\x\\log.config'"),
+            "err.kind.perm"
+        );
+        assert_eq!(
+            r("getaddrinfo ENOTFOUND api.hearthstonejson.com"),
+            "err.kind.net"
+        );
+        assert_eq!(
+            r("error sending request for url: operation timed out"),
+            "err.kind.timeout",
+            "超时排在网络之前"
+        );
+        assert_eq!(
+            r("EBUSY: resource busy or locked, rename matches.json"),
+            "err.kind.busy"
+        );
+        assert_eq!(r("磁盘空间不足"), "err.kind.disk");
+        assert_eq!(
+            r("中EPERM"),
+            "err.kind.perm",
+            "非 ASCII 字符与 E 之间也是词界（JS 口径）"
+        );
+        assert_eq!(r("XEPERMY"), "XEPERMY");
+        assert_eq!(r("weird failure at D:\\data\\x"), "err.kind.other");
+        assert_eq!(r("EWEIRD: something"), "err.kind.other");
+        assert_eq!(r("  HTTP 503  "), "HTTP 503");
+        assert_eq!(r("宿主已本地化的原因"), "宿主已本地化的原因");
+        assert_eq!(r("   "), "");
+    }
+
+    /// `ui/errText.ts` 的 `cnFallbackErrText`。
+    #[test]
+    fn cn_fallback_err_variants() {
+        let r = |raw: &str| render(&cn_fallback_err(raw));
+        assert_eq!(
+            r("cn cards fallback paused after repeated failures"),
+            "status.net.cnReason.paused"
+        );
+        assert_eq!(r("cn cards api returned code 5"), "status.net.cnReason.api");
+        assert_eq!(
+            r("unexpected cn cards payload: missing list"),
+            "status.net.cnReason.payload"
+        );
+        assert_eq!(
+            r("cn cards request failed: operation timed out"),
+            "err.kind.timeout"
+        );
+        assert_eq!(r("cn cards request failed: HTTP 503"), "HTTP 503");
+        assert_eq!(
+            r("cn cards request failed: something odd"),
+            "err.kind.other"
+        );
+        assert_eq!(r("国服接口说了中文"), "国服接口说了中文");
+    }
+
+    /// `storeIssueText`（`app.ts:1450-1476`）的分支：损坏无备份 / 元素级损坏 / 归档读失败 / 非 UTF-8 / 恢复失败；
+    /// 存档行 err +「打开备份目录」，原文进悬停。
+    #[test]
+    fn store_issue_texts() {
+        let issue = |store: StoreKind, kind: StoreIssueKind| StoreIssue {
+            store,
+            kind,
+            ..StoreIssue::default()
+        };
+        let t = |i: &StoreIssue| render(&store_issue_text(i));
+        assert!(t(&issue(StoreKind::Matches, StoreIssueKind::Corrupt))
+            .starts_with("status.storeIssue.corruptNoBackup|store=status.store.matches,backup=,dropped=0,total=0,detail="));
+        let elements = StoreIssue {
+            backup: Some("matches.json.bak".into()),
+            dropped: Some(3),
+            total: Some(10),
+            ..issue(StoreKind::Matches, StoreIssueKind::Corrupt)
+        };
+        assert_eq!(
+            t(&elements),
+            "status.storeIssue.corruptElements|store=status.store.matches,backup=matches.json.bak,dropped=3,total=10,detail="
+        );
+        let archive = StoreIssue {
+            detail: Some("archive: EBUSY".into()),
+            ..issue(StoreKind::Matches, StoreIssueKind::ReadError)
+        };
+        assert!(t(&archive).starts_with("status.storeIssue.archiveReadError|"));
+        let utf8 = StoreIssue {
+            detail: Some("invalid-utf8: archetypes.json".into()),
+            ..issue(StoreKind::Config, StoreIssueKind::ReadError)
+        };
+        assert!(t(&utf8).starts_with("status.storeIssue.invalidUtf8|store=status.store.config,"));
+        assert!(t(&utf8).ends_with(",file=archetypes.json"));
+        assert!(t(&issue(StoreKind::Restore, StoreIssueKind::PersistFailed))
+            .starts_with("status.storeIssue.restoreFailed|"));
+        assert!(t(&issue(StoreKind::Decks, StoreIssueKind::PersistFailed))
+            .starts_with("status.storeIssue.persistFailed|"));
+        let mut fx = Fx::healthy();
+        fx.hs.store_issues = Some(vec![
+            StoreIssue {
+                detail: Some("disk full".into()),
+                ..issue(StoreKind::Matches, StoreIssueKind::PersistFailed)
+            },
+            issue(StoreKind::Arena, StoreIssueKind::ArchiveFailed),
+        ]);
+        let row = fx.row("st-store").expect("露出");
+        assert_eq!(row.tone, StatusTone::Err);
+        assert!(render(&row.text)
+            .contains("detail=err.kind.disklist.sepClausestatus.storeIssue.archiveFailed"));
+        assert_eq!(tip(&row), "disk full");
+        assert_eq!(
+            labels(&row.actions),
+            vec![(StatusActionKind::OpenBackups, "act.openBackup", None)]
+        );
+    }
+
+    /// 战绩落库队列（T-02）：重试中 warn；永久失败 / spill 异常 err，spill 原因换短因、原文进悬停；动作打开数据目录。
+    #[test]
+    fn pending_matches_row() {
+        let mut fx = Fx::healthy();
+        fx.hs.pending_match_writes = Some(PendingMatchWritesVM {
+            retrying: 2,
+            ..PendingMatchWritesVM::default()
+        });
+        let row = fx.row("st-pending-matches").expect("露出");
+        assert_eq!(
+            render(&row.text),
+            "status.pendingMatchesDetail|retrying=2,failed=0"
+        );
+        assert_eq!(row.tone, StatusTone::Warn);
+        fx.hs.pending_match_writes = Some(PendingMatchWritesVM {
+            retrying: 0,
+            failed: 1,
+            spill_error: Some("ENOSPC: no space left on device".into()),
+        });
+        let row = fx.row("st-pending-matches").expect("露出");
+        assert_eq!(
+            render(&row.text),
+            "status.pendingMatchesDetail|retrying=0,failed=1; status.pendingMatchesSpillError|err=err.kind.disk"
+        );
+        assert_eq!(row.tone, StatusTone::Err);
+        assert_eq!(tip(&row), "ENOSPC: no space left on device");
+        assert_eq!(
+            labels(&row.actions),
+            vec![(StatusActionKind::OpenDataDir, "act.openDataDir", None)]
+        );
+    }
+
+    /// 冷启动追赶（C2-08）：info，阶段 / MB / 百分比。
+    #[test]
+    fn catchup_row_progress() {
+        let mut fx = Fx::healthy();
+        fx.hs.catchup = Some(CatchupVM {
+            phase: CatchupPhase::Replay,
+            bytes_done: 1_310_720,
+            bytes_total: 5_242_880,
+        });
+        let row = fx.row("st-catchup").expect("露出");
+        assert_eq!(
+            render(&row.text),
+            "status.catchup.progress|phase=status.catchup.replay,done=1.3,total=5.0,pct=25"
+        );
+        assert_eq!(row.tone, StatusTone::Info);
+    }
+
+    /// 集成行：OBS 动作按成因（IR2-G-14）、Twitch 登录失败复述原文、浏览器源失败去端口 / 就绪占位、token 重生成。
+    #[test]
+    fn integration_rows_texts_and_actions() {
+        let mut fx = Fx::healthy();
+        fx.flags.obs_enabled = true;
+        fx.flags.twitch_enabled = true;
+        fx.flags.http_overlay_enabled = true;
+        let row = fx.row("st-obs").expect("OBS 开着");
+        assert_eq!(render(&row.text), "status.obsDisconnected");
+        assert_eq!(
+            labels(&row.actions),
+            vec![(
+                StatusActionKind::DeepLink,
+                "act.checkObsAddress",
+                Some("set-obs-url")
+            )]
+        );
+        fx.hs.obs_secret_issue = Some(SecretIssueKind::Missing);
+        let row = fx.row("st-obs").expect("OBS 开着");
+        assert_eq!(render(&row.text), "status.obsSecretIssue.missing");
+        assert_eq!(row.tone, StatusTone::Err);
+        assert_eq!(row.actions[0].label_key, "act.fillPassword");
+        fx.hs.obs_secret_issue = None;
+        fx.hs.obs_remote_blocked = Some(true);
+        let row = fx.row("st-obs").expect("OBS 开着");
+        assert_eq!(render(&row.text), "status.obsRemoteBlocked");
+        assert_eq!(
+            row.actions[0].anchor.as_deref(),
+            Some("set-obs-allow-remote")
+        );
+        fx.hs.twitch_auth_error = Some("Login authentication failed".into());
+        let row = fx.row("st-twitch").expect("Twitch 开着");
+        assert_eq!(
+            render(&row.text),
+            "status.twitchAuthFailed|msg=Login authentication failed"
+        );
+        assert_eq!(row.actions[0].anchor.as_deref(), Some("set-twitch-oauth"));
+        let row = fx.row("st-http-overlay").expect("浏览器源开着");
+        assert_eq!(render(&row.text), "status.httpOverlay.failed");
+        assert_eq!(
+            row.actions[0].anchor.as_deref(),
+            Some("set-http-overlay-port")
+        );
+        fx.hs.http_overlay_ready = Some(true);
+        let row = fx.row("st-http-overlay").expect("浏览器源开着");
+        assert_eq!(
+            (render(&row.text).as_str(), row.tone),
+            ("—", StatusTone::Info)
+        );
+        fx.hs.http_overlay_token_reset = Some(true);
+        let row = fx.row("st-http-token").expect("露出");
+        assert_eq!(row.actions[0].anchor.as_deref(), Some("set-http-overlay"));
+        // 结论条：OBS 地址被拒那条行动作就是「去设置」，不再补第二颗
+        let page = fx.page();
+        assert!(
+            page.hero
+                .fixes
+                .iter()
+                .filter(|a| a.label_key == "act.goSettings")
+                .count()
+                <= 1
+        );
+    }
+
+    /// 悬浮层开关 / 锁定行（F2-02）与预览按钮（IR2-G-12）。
+    #[test]
+    fn overlay_switch_row_and_preview_button() {
+        let mut fx = Fx::healthy();
+        assert!(fx.row("st-overlay").is_none());
+        assert_eq!(fx.page().preview.label_key, "btn.overlayPreview.off");
+        fx.settings.overlay_preview = true;
+        let preview = fx.page().preview;
+        assert_eq!(
+            (preview.label_key.as_str(), preview.on),
+            ("btn.overlayPreview.on", true)
+        );
+        fx.flags.overlay_enabled = false;
+        let page = fx.page();
+        assert_eq!(page.preview.label_key, "btn.overlayPreview.enable");
+        assert!(!page.preview.on);
+        let row = fx.row("st-overlay").expect("关掉露出");
+        assert_eq!(
+            (render(&row.text).as_str(), row.tone),
+            ("status.overlay.off", StatusTone::Warn)
+        );
+        assert_eq!(row.actions[0].kind, StatusActionKind::EnableOverlay);
+        fx.flags.overlay_enabled = true;
+        fx.flags.click_through_locked = true;
+        let row = fx.row("st-overlay").expect("锁定露出");
+        assert_eq!(
+            (render(&row.text).as_str(), row.tone),
+            ("status.overlay.locked", StatusTone::Info)
+        );
+        assert_eq!(row.actions[0].kind, StatusActionKind::UnlockOverlay);
+    }
+
+    /// 「从备份恢复」toast（B4-08 / IR2-E-09）：成功 ok、延期常驻 warn（原因换短因）、失败 err。
+    #[test]
+    fn restore_toast_variants() {
+        let mut fx = Fx::healthy();
+        fx.hs.restore_notice = Some(RestoreNoticeVM {
+            kind: RestoreNoticeKind::Applied,
+            files: 3,
+            ts: 42,
+            ..RestoreNoticeVM::default()
+        });
+        let toast = fx.page().restore_toast.expect("有结论就弹");
+        assert_eq!(toast.id, 42);
+        assert_eq!((toast.tone, toast.sticky), (StatusTone::Ok, false));
+        assert_eq!(
+            render(&toast.text),
+            "status.restoreNotice.applied|n=3,error="
+        );
+        fx.hs.restore_notice = Some(RestoreNoticeVM {
+            kind: RestoreNoticeKind::Deferred,
+            attempts: 2,
+            error: Some("EBUSY: resource busy or locked".into()),
+            ts: 43,
+            ..RestoreNoticeVM::default()
+        });
+        let toast = fx.page().restore_toast.expect("有结论就弹");
+        assert_eq!((toast.tone, toast.sticky), (StatusTone::Warn, true));
+        assert_eq!(
+            render(&toast.text),
+            "status.restoreNotice.deferred|n=2,error=err.kind.busy"
+        );
+        fx.hs.restore_notice = None;
+        assert!(fx.page().restore_toast.is_none());
+    }
+
+    /// 侧车牌集帧计数（IR2-G-21）：只在专家模式露出，帧数降序（稳定），info。
+    #[test]
+    fn memory_arena_frames_only_in_expert_mode() {
+        let mut fx = Fx::healthy();
+        let stat = |frames: i64| ArenaDeckFrameStat {
+            frames,
+            ..ArenaDeckFrameStat::default()
+        };
+        fx.hs.mem_reader = Some(MemReaderVM {
+            attached: true,
+            arena_deck_frame_stats: Some(
+                [
+                    ("noRun/empty/scene3".to_string(), stat(30)),
+                    ("run/nonEmpty/scene10".to_string(), stat(120)),
+                    ("run/empty/scene10".to_string(), stat(30)),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            ..MemReaderVM::default()
+        });
+        assert!(fx.row("st-mem-arena").is_none(), "普通模式不上屏");
+        fx.settings.ui_mode = UiMode::Expert;
+        let row = fx.row("st-mem-arena").expect("专家模式露出");
+        assert_eq!(
+            render(&row.text),
+            "run/nonEmpty/scene10×120 · noRun/empty/scene3×30 · run/empty/scene10×30"
+        );
+        assert_eq!(row.tone, StatusTone::Info);
+    }
+
+    /// 页脚提示（IR2-G-21）：窗口模式未知 / 独占全屏 / 没有窗口时露出，有边框 / 无边框窗口时收起。
+    #[test]
+    fn footer_tip_follows_window_mode() {
+        let mut fx = Fx::healthy();
+        assert!(!fx.page().footer_tip);
+        fx.hs.hs_window.as_mut().expect("基态有窗口").mode = Some(HsWindowMode::Windowed);
+        assert!(!fx.page().footer_tip);
+        fx.hs.hs_window.as_mut().expect("基态有窗口").mode = Some(HsWindowMode::Unknown);
+        assert!(fx.page().footer_tip);
+        fx.hs.hs_window = None;
+        assert!(fx.page().footer_tip);
     }
 }
