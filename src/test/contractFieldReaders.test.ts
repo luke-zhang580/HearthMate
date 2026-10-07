@@ -90,6 +90,12 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   // ── w3-host-skin：hm-ui 读宿主皮肤分片；TS 渲染层照旧自己派生 ──
   'SkinVM.cssVars': 'WASM 页面读（TS 不读）',
   'SkinFrameVM.autoLight': 'WASM 页面读（TS 不读）',
+  // r10-gaps-a 补登（词法扫描另报的 5 个：战绩矩阵格色阶、战棋英雄 / 桶的前四率与夺冠率）
+  'ArchetypeCellVM.rateTone': 'WASM 页面读（TS 不读）',
+  'MatchBgHeroRowVM.topRate': 'WASM 页面读（TS 不读）',
+  'MatchBgHeroRowVM.top1Rate': 'WASM 页面读（TS 不读）',
+  'MatchBgBucketStatsVM.topRate': 'WASM 页面读（TS 不读）',
+  'MatchBgBucketStatsVM.top1Rate': 'WASM 页面读（TS 不读）',
   // ── WASM 批 4（w4-host-badges，O-03）：hm-ui 悬浮层按宿主的计数徽章表建徽章；TS 悬浮层照旧读 CountersVM 自己判 ──
   'AppState.counterBadges': 'WASM 页面读（TS 不读）',
   // ── WASM 批 3（w3-host-schema，M-08）：hm-ui 设置页读宿主元数据 get-settings-ui-schema；TS 渲染层照旧读 settingsMeta.SETTING_ROWS ──

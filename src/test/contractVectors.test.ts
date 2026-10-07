@@ -377,8 +377,14 @@ function tsControlOf(c: SettingControl): unknown {
         clearLabelKey: c.clearLabelKey,
         placeholderKey: c.placeholderKey,
       };
-    default:
-      // switch / image 与宿主独有的形态（uiMode / actions / detailLevel / expertActive）只剩 kind
+    // switch / image 与宿主独有的形态（uiMode / actions / detailLevel / expertActive）只剩 kind；
+    // 逐个列出而不是 default：switch-exhaustiveness-check 不把 default 当穷举（契约新增形态时这里要编不过）
+    case 'switch':
+    case 'image':
+    case 'uiMode':
+    case 'actions':
+    case 'detailLevel':
+    case 'expertActive':
       return { kind: c.kind };
   }
 }

@@ -4296,6 +4296,8 @@ mod tests {
         want.insert("overlay".to_string());
         // WASM 批 4（O-03）：`counterBadges` 同样是可选字段、生产装配每帧恒给（无徽章时为空表）
         want.insert("counterBadges".to_string());
+        // w3-host-skin：`skin` 是低频分片（`STATE_SHARD_KEYS`），整图里恒有
+        want.insert("skin".to_string());
         let got: BTreeSet<String> = s.keys().cloned().collect();
         assert_eq!(got, want, "顶层键集合必须与 AppState 契约一致");
         let health = &s["status"]["health"];
@@ -4400,10 +4402,19 @@ mod tests {
             full["status"]["arenaContext"]
         );
         assert_eq!(lite["overlay"], full["overlay"], "悬浮层收整份 overlay");
+        assert!(
+            main.get("counterBadges").is_none(),
+            "主窗帧无 counterBadges"
+        );
+        assert_eq!(
+            lite["counterBadges"], full["counterBadges"],
+            "悬浮层收整份 counterBadges"
+        );
         let mut rest = full.clone();
         for obj in [&mut rest, &mut main, &mut lite] {
             obj.remove("status");
             obj.remove("overlay");
+            obj.remove("counterBadges");
         }
         assert_eq!(main, rest, "其余字段与全量相同（主窗）");
         assert_eq!(lite, rest, "其余字段与全量相同（悬浮层）");

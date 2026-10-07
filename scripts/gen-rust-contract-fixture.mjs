@@ -122,8 +122,8 @@ const UI_TEXT_FULL = {
 };
 
 /**
- * 宿主皮肤 VM（`SkinVM`，WASM 批 3 w3-host-skin）的满字段样本：令牌表给两项；悬浮层带 `panelAlpha`
- * （非整数，免得 f64 往返写成 `1.0`），主窗按契约缺省
+ * 宿主皮肤 VM（`SkinVM`，WASM 批 3 w3-host-skin）的满字段样本：令牌表给两项；两份都带 `panelAlpha`
+ * （非整数，免得 f64 往返写成 `1.0`）
  */
 const SKIN_VM_MAIN = {
   cssVars: { '--hm-base': '#151517', '--hm-accent': '#3b8de0' },
@@ -131,6 +131,8 @@ const SKIN_VM_MAIN = {
   tileTone: 'dark',
   classScheme: 'wow',
   semanticScheme: 'default',
+  // 契约 `panelAlpha` 是可选的（主窗宿主通常缺省）；路径覆盖检查按 `skin.main.*` 单独记账，这里也给满
+  panelAlpha: 0.9,
 };
 const SKIN_VM_OVERLAY = {
   cssVars: { '--hm-surface-rgb': '15 16 22', '--hm-panel-image': 'none' },

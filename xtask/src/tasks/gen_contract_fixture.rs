@@ -1794,7 +1794,8 @@ const STATE_TEMPLATE: &str = r##"{
       "base": "dark",
       "tileTone": "dark",
       "classScheme": "wow",
-      "semanticScheme": "default"
+      "semanticScheme": "default",
+      "panelAlpha": 0.9
     },
     "overlay": {
       "cssVars": {
@@ -1816,7 +1817,8 @@ const STATE_TEMPLATE: &str = r##"{
         "base": "dark",
         "tileTone": "dark",
         "classScheme": "wow",
-        "semanticScheme": "default"
+        "semanticScheme": "default",
+        "panelAlpha": 0.9
       },
       "overlay": {
         "cssVars": {
