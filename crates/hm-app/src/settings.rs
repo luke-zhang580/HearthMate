@@ -35,6 +35,9 @@ use std::sync::Arc;
 use hm_core::types::{AppSettings, SecretIssueKind};
 use serde_json::{Map, Value};
 
+/// 设置页宿主元数据（M-08，WASM 批 3）：行 / 控件 / 依赖规则 / 普通模式排布，与本模块的 schema 同源。
+pub mod ui_schema;
+
 /* ─────────────────────────────── 常量 ─────────────────────────────── */
 
 /// 渲染进程看到的密钥占位符（TS `shared/settingsMeta.SECRET_PLACEHOLDER`，六个 U+2022）。
