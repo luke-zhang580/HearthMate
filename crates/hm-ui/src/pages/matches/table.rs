@@ -37,17 +37,6 @@ fn fmt_duration(sec: i64) -> String {
     }
 }
 
-/// 战棋英雄皮肤 → 基础英雄 id（去掉 `_SKIN_*` 后缀；与宿主 `bg_hero_base_id` 同口径）。
-fn bg_hero_base_id(card_id: Option<&str>) -> String {
-    let Some(id) = card_id else {
-        return String::new();
-    };
-    match id.find("_SKIN_") {
-        Some(at) if at > 0 => id[..at].to_owned(),
-        _ => id.to_owned(),
-    }
-}
-
 /// 对手列：战棋写「大厅」；构筑写职业 +（BattleTag `#` 前的名字）。
 fn opp_text(tr: Tr, m: &MatchRecord, is_bg: bool) -> String {
     if is_bg {
@@ -158,8 +147,9 @@ fn row_cells(tr: Tr, lang: &str, row: &Row, has_note: Memo<bool>) -> impl IntoVi
         None => t_enum(tr, "class", m.my_class.as_deref()),
     };
     let opp = opp_text(tr, m, is_bg);
+    // 战棋英雄大图键：宿主 `bgHeroBaseId`（r10 补缺，已去 `_SKIN_*`；非战棋 / 没有英雄时缺省）
     let hero = if is_bg {
-        bg_hero_base_id(m.bg_hero_card_id.as_deref())
+        row.bg_hero_base_id.clone().unwrap_or_default()
     } else {
         String::new()
     };
@@ -514,16 +504,6 @@ mod tests {
         assert_eq!(fmt_duration(65), "01:05");
         assert_eq!(fmt_duration(3725), "01:02:05");
         assert_eq!(fmt_duration(-4), "00:00");
-    }
-
-    #[test]
-    fn hero_base_id_strips_skin_suffix() {
-        assert_eq!(
-            bg_hero_base_id(Some("TB_BaconShop_HERO_01_SKIN_A")),
-            "TB_BaconShop_HERO_01"
-        );
-        assert_eq!(bg_hero_base_id(Some("_SKIN_X")), "_SKIN_X", "前缀为空不剥");
-        assert_eq!(bg_hero_base_id(None), "");
     }
 
     #[test]

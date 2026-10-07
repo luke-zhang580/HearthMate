@@ -91,6 +91,8 @@ mod tests {
         assert_eq!(bg_hero_base_id("BG22_HERO_305_SKIN_C2"), "BG22_HERO_305");
         assert_eq!(bg_hero_base_id("BG22_HERO_305"), "BG22_HERO_305");
         assert_eq!(bg_hero_base_id(""), "");
+        // r10：hm-ui 战绩表原 `hero_base_id_strips_skin_suffix` 平移（TS `bgHeroBaseId` 的 `at > 0`）
+        assert_eq!(bg_hero_base_id("_SKIN_X"), "_SKIN_X", "前缀为空不剥");
     }
 
     #[test]

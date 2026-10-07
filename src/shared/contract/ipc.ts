@@ -13,7 +13,7 @@ export type IpcSavedPath = { ok: boolean, path?: string, error?: string, };
 
 export type IpcOpenResult = { ok: boolean, error?: string, };
 
-export type MatchPageRow = MatchRecord & { recordKey?: string, archived?: boolean, mulliganView?: MatchMulliganViewVM };
+export type MatchPageRow = MatchRecord & { recordKey?: string, archived?: boolean, mulliganView?: MatchMulliganViewVM, bgHeroBaseId?: string };
 
 export type MatchPageReply = { 
 /**

@@ -120,7 +120,7 @@ ipc_contract! {
 #[cfg_attr(
     feature = "ts-export",
     ts(
-        type = "MatchRecord & { recordKey?: string, archived?: boolean, mulliganView?: MatchMulliganViewVM }"
+        type = "MatchRecord & { recordKey?: string, archived?: boolean, mulliganView?: MatchMulliganViewVM, bgHeroBaseId?: string }"
     )
 )]
 pub struct MatchPageRow {
@@ -135,6 +135,11 @@ pub struct MatchPageRow {
     /// 单局「留牌对比」（WASM 批 2）：宿主从 `record.mulligan` 派生附上；起手为空（旧记录 / 战棋）时缺省。
     #[serde(rename = "mulliganView", skip_serializing_if = "Option::is_none")]
     pub mulligan_view: Option<MatchMulliganViewVM>,
+    /// 战棋局的基础英雄 id（r10 补缺：`record.bgHeroCardId` 去掉 `_SKIN_*` 后缀，口径同
+    /// `hm_core::bg::hero_picks::bg_hero_base_id` / TS `appMatches.ts` 的 `bgHeroBaseId`）：战绩表「我方」格据此悬停出
+    /// 英雄大图。非战棋局或没有英雄 id 时缺省。
+    #[serde(rename = "bgHeroBaseId", skip_serializing_if = "Option::is_none")]
+    pub bg_hero_base_id: Option<String>,
 }
 
 ipc_contract! {
@@ -289,6 +294,7 @@ mod tests {
             record_key: Some("k1".into()),
             archived: None,
             mulligan_view: None,
+            bg_hero_base_id: None,
         };
         let json = serde_json::to_value(&row).expect("序列化");
         assert_eq!(json["ts"], json!(1));
