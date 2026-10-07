@@ -47,6 +47,13 @@
 //! （[`golden_overlay`]），锁住场景 / 本局标识 / 阶段标记 / 面板显隐 / 自动展开随对局态的走向。
 //! 新增这个键时整批 bless 一次（只增子树，其余十一个键零变化）。
 //!
+//! # 第十四个键 `deckPanel` 与 `deck` / `opp` 的逐行口径（WASM 批 4 O-01）
+//!
+//! 构筑·卡组面板的宿主口径（`hm_core::deck_panel::attach_deck_panel`）在生产里由帧装配叠上，另读设置与 meta / 云统计
+//! 分片；金标按「出厂设置 + 无 meta + `hs` 缺省 + 无今日会话」叠（[`golden_deck_panel_settings`]）：`deck.cards[]` 的
+//! 概率 / 联动 / 灰显、`deck.linkKeys` / `oddsColumn`、牌库顶底已知牌与手牌的标签、`opp.deck[]` 的概率 / 灰显、
+//! `opp.guess[].probPct`、`opp.deckKnown[]` 的标签，以及面板级的告警行与思考胶囊。新增时整批 bless 一次（只增）。
+//!
 //! # `HM_GOLDEN_BLESS=1`：契约加字段时重写金标
 //!
 //! TS 导出器归档后，金标不再是「另一份实现的产出」，而是 **Rust 自己的回归快照**。
@@ -71,6 +78,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
+use hm_core::deck_panel::{attach_deck_panel, DeckPanelSettings, MetaTables};
 use hm_core::log::decks::DecksLogParser;
 use hm_core::log::power::PowerLogParser;
 use hm_core::log::time::LocalOffset;
@@ -156,6 +164,18 @@ fn golden_badge_settings() -> BadgeSettings {
     BadgeSettings {
         show_counters: true,
         ..BadgeSettings::default()
+    }
+}
+
+/// 卡组面板金标的设置口径（`deckPanel` 与 `deck` / `opp` 的逐行口径，WASM 批 4 O-01）：出厂值（契约
+/// `AppSettings::default()`）——概率列开、抽光的牌灰显留位、今日会话与思考时间开（金标没有今日会话，胶囊恒缺省）。
+fn golden_deck_panel_settings() -> DeckPanelSettings {
+    let d = hm_core::types::AppSettings::default();
+    DeckPanelSettings {
+        draw_odds: d.overlay_draw_odds,
+        show_drawn: d.overlay_show_drawn,
+        show_session: d.show_session,
+        show_timer: d.show_timer,
     }
 }
 
@@ -310,7 +330,7 @@ fn run_case_with(
     }
 
     // 计数徽章（WASM 批 4，O-03）读的四个 VM 先取出来：徽章与 VM 快照用同一份
-    let frame = AppState {
+    let mut frame = AppState {
         game: tracker.game_vm(),
         deck: tracker.deck_vm(),
         opp: tracker.opp_vm(),
@@ -318,6 +338,12 @@ fn run_case_with(
         ..AppState::default()
     };
     let badges = counter_badges(&BadgeInput::from_state(&frame, &golden_badge_settings()));
+    // 卡组面板（WASM 批 4 O-01）：逐行口径叠进 `deck` / `opp`，面板级 VM 进第十四个键
+    attach_deck_panel(
+        &mut frame,
+        golden_deck_panel_settings(),
+        &MetaTables::default(),
+    );
     let mut vm = json!({
         "game": frame.game,
         "deck": frame.deck,
@@ -331,6 +357,7 @@ fn run_case_with(
         "bg": tracker.bg_vm(),
         "bgPool": tracker.bg_pool_vm(),
         "counterBadges": badges,
+        "deckPanel": frame.deck_panel,
     });
     vm["overlay"] = golden_overlay(&vm)?;
     drop(tracker);
@@ -376,7 +403,7 @@ fn golden_overlay(vm: &Value) -> Result<Value, String> {
     serde_json::to_value(overlay).map_err(|e| format!("overlay 序列化：{e}"))
 }
 
-/// 全集比对：十三个键逐字段相等（`overlay` 见 [`golden_overlay`]），返回第一处不符。
+/// 全集比对：十四个键逐字段相等（`overlay` 见 [`golden_overlay`]，`deckPanel` 见 [`golden_deck_panel_settings`]），返回第一处不符。
 fn compare(expected: &Value, actual: &Value) -> Option<String> {
     [
         "game",
@@ -392,6 +419,7 @@ fn compare(expected: &Value, actual: &Value) -> Option<String> {
         "bgPool",
         "overlay",
         "counterBadges",
+        "deckPanel",
     ]
     .into_iter()
     .find_map(|k| first_diff(&expected[k], &actual[k], k))
