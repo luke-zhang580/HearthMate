@@ -4,17 +4,18 @@
 //! [`super::fetch`] 按战绩版本号去重。没有归档时整卡隐藏；只有战棋归档时不出胜率 / 月份两格，按月区换成
 //! 一句说明。胜率与按月胜负只算非战棋（IR-H2-04③）。
 //!
-//! 与 TS 的差异：按月条与总胜率的「胜率百分数 + 色阶」宿主回包里没有（只有胜负桶），这里照
-//! `renderBarSummary` 的公式算（已登记缺字段：建议回包追加 `monthRows: WlBarRowVM[]` 与 `rate`，
-//! 与 w2-ui-matches-b 的分桶卡共用同一份行渲染）。
+//! 按月列表复用 w2-ui-matches-b 的横条（[`bar_row`] / [`bar_rows_view`]，与四宫格同一份 `appendBarRow`）。
+//! 与 TS 的差异：按月条与总胜率的「胜率百分数 + 色阶」宿主回包里没有（只有胜负桶），照 `renderBarSummary`
+//! 的公式在前端算（已登记缺字段：建议回包追加 `monthRows: WlBarRowVM[]` 与 `rate`）。
 
 use hm_contract::ipc::ArchiveSummaryReply;
 use leptos::prelude::*;
 
-use super::store::{sto, SAMPLE_MIN};
+use super::bar_stats::{bar_row, bar_rows_view, BarRow};
+use super::store::sto;
 use super::Env;
 use crate::i18n::Tr;
-use crate::pages::{js_round, tip_kv_attrs, wr_shape, wr_tone};
+use crate::pages::js_round;
 
 /// 概览一格（`appendMiniMetric`：悬停说明挂在值上）。
 #[derive(Clone, Debug, PartialEq)]
@@ -22,16 +23,6 @@ struct Mini {
     label: String,
     value: String,
     tip: Option<String>,
-}
-
-/// 按月一行（`appendBarRow` 的输入）。
-#[derive(Clone, Debug, PartialEq)]
-struct BarRow {
-    label: String,
-    w: i64,
-    l: i64,
-    rate: i64,
-    total: i64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,15 +113,7 @@ fn archive_model(tr: Tr, data: &ArchiveSummaryReply) -> Option<ArchiveModel> {
         keys.sort_unstable();
         keys.reverse();
         keys.into_iter()
-            .filter_map(|key| {
-                data.months.get(key).map(|b| BarRow {
-                    label: key.clone(),
-                    w: b.w,
-                    l: b.l,
-                    rate: rate_of(b.w, b.l),
-                    total: b.total,
-                })
-            })
+            .filter_map(|key| data.months.get(key).map(|b| bar_row(tr, key.clone(), None, b)))
             .collect()
     });
     let bg_only = if has_non_bg {
@@ -158,45 +141,6 @@ fn mini_view(m: Mini) -> impl IntoView {
     }
 }
 
-/// 单行条形（`appendBarRow`：label / track / 数字 + 形状；样本量进键值 tooltip，§5.5）。
-fn bar_row(tr: Tr, row: BarRow) -> impl IntoView {
-    let tone = wr_tone(row.rate as f64);
-    let shape = wr_shape(row.rate as f64);
-    let (w, l, rate) = (row.w.to_string(), row.l.to_string(), row.rate.to_string());
-    let mut kv = vec![
-        (tr.get("matches.filter.won"), w.clone()),
-        (tr.get("matches.filter.lost"), l.clone()),
-        (tr.get("matches.metric.winrate"), format!("{rate}%")),
-    ];
-    if row.total > 0 && row.total < SAMPLE_MIN {
-        let n = row.total.to_string();
-        kv.push((
-            tr.get("state.lowSample"),
-            tr.fmt("state.sampleN", &[("n", n.as_str())]),
-        ));
-    }
-    let (kv_json, kv_title) = tip_kv_attrs(&kv).unwrap_or_default();
-    let text = tr.fmt(
-        "matches.barLine",
-        &[("w", w.as_str()), ("l", l.as_str()), ("rate", rate.as_str())],
-    );
-    let title = row.label.clone();
-    let fill_class = format!("bar-fill {tone}");
-    let width = format!("{rate}%");
-    let text_class = format!("bar-text shape {shape} {tone}");
-    view! {
-        <div class="bar-row" data-tip-kv=kv_json data-tip-title=title title=kv_title>
-            <div class="bar-label">
-                <span>{row.label}</span>
-            </div>
-            <div class="bar-track">
-                <div class=fill_class style:width=width></div>
-            </div>
-            <div class=text_class>{text}</div>
-        </div>
-    }
-}
-
 /// `#matches-archive` 整卡。
 pub(super) fn archive_card(env: Env) -> impl IntoView {
     let tr = env.tr;
@@ -217,18 +161,9 @@ pub(super) fn archive_card(env: Env) -> impl IntoView {
         })
     };
     let months = move || {
-        let rows = model.with(|m| m.as_ref().and_then(|m| m.months.clone()));
-        match rows {
-            Some(rows) if rows.is_empty() => {
-                view! { <p class="hint">{tr.t("matches.noStats")}</p> }.into_any()
-            }
-            Some(rows) => rows
-                .into_iter()
-                .map(|r| bar_row(tr, r))
-                .collect_view()
-                .into_any(),
-            None => ().into_any(),
-        }
+        model
+            .with(|m| m.as_ref().and_then(|m| m.months.clone()))
+            .map(|rows| bar_rows_view(tr, rows))
     };
     view! {
         <div
@@ -305,9 +240,11 @@ mod tests {
         let values: Vec<&str> = m.minis.iter().map(|x| x.value.as_str()).collect();
         assert_eq!(values, vec!["12", "2", "67%", "2026-06 – 2026-07"]);
         let months = m.months.expect("有非战棋归档");
-        assert_eq!(months[0].label, "2026-07", "新 → 旧");
-        assert_eq!(months[0].rate, 60);
-        assert_eq!(months[1].rate, 75);
+        let order = vec![
+            bar_row(tr, "2026-07".to_owned(), None, &bucket(3, 2, 1)),
+            bar_row(tr, "2026-06".to_owned(), None, &bucket(3, 1, 0)),
+        ];
+        assert_eq!(months, order, "新 → 旧，行同四宫格口径");
         assert!(m.bg_only.is_empty());
     }
 
