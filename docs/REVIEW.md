@@ -297,7 +297,7 @@ r5 推送前后，验收会话 work-8c 开 10 路只读代理对 `4fe3aac` 做�
 
 ### 1.13 第八波 r10（2026-10-07，批 0 ④ xtask + 批 2 缺口 + 批 3 / 4 / 5 宿主侧 + R9 退回修复）
 
-数字取 `impl/r10/INT-r10.md`。基线 `6fd4357b`，用户要求在子代理上限内多开：十一包 + r10b 五包 + 验收修复（R9-X2～X5、R9-X1 复核）+ w-size，实现代理未编译，编排者集中门禁。头 `1c364234`（本地，**推送前须经审阅会话 work-aa 对 r10 的独立验收**，委托 `ir2/ACCEPT-REQUEST-r10.md`）。
+数字取 `impl/r10/INT-r10.md`。基线 `6fd4357b`，用户要求在子代理上限内多开：十一包 + r10b 五包 + 验收修复（R9-X2～X5、R9-X1 复核）+ w-size，实现代理未编译，编排者集中门禁。头 `1c364234`；**r10 已通过审阅会话 work-aa 的独立验收，推送头 `9d14439e`**（含 r10 收尾；委托 `ir2/ACCEPT-REQUEST-r10.md`）。
 
 | 头                                                                                                    | cargo                   | npm         | cascade-smoke | hm-ui 原生单测 | wasm gz                                                       |
 | ----------------------------------------------------------------------------------------------------- | ----------------------- | ----------- | ------------- | -------------- | ------------------------------------------------------------- |
@@ -307,6 +307,59 @@ r5 推送前后，验收会话 work-8c 开 10 路只读代理对 `4fe3aac` 做�
 - **命令 65 → 68**（`restore-prev-settings` / `get-settings-ui-schema` / `bg-pin`），锁秩仍 30。棘轮：死 pub fn 47 → 45、用例基线 133 文件 / 1028 用例（下限 126 / 976）、String 错误 51、无类型命令 0。
 - **金标两轮 bless**（只增；奥秘候选改稳定排序致 14 个 case 换序，TS 出货端本就再排一次，可见顺序不变）。
 - **用户已定（10-07）**：Leptos `erase_components` 不启用；体积按「分包 + 按批阈值棘轮」守门（主窗包 ≤ 1 020 KB、悬浮层包 ≤ 150 KB，gzip -9 -n）。
+
+### 1.14 第九波 r11（2026-10-07，体积三项 + w-d2b 修复 + 批 3 前置 + r10 收尾）
+
+数字取 `impl/r11/INT-r11.md`。基线 `1c364234`（r10）→ 集成分支 `int/r11`，头 `6ae058a9`（含 r10 收尾 @ `9d14439e` 的合并）。**未合进 `feat/rust-rewrite`**：待 r10 推送、r11 独立验收后快进。实现代理未编译（测量代理 w-size-apply 除外），编排者集中门禁。
+
+| 头                                         | cargo                   | npm  | hm-ui 原生单测 | 主窗 gz（gzip -9 -n） | 悬浮层 gz |
+| ------------------------------------------ | ----------------------- | ---- | -------------- | --------------------- | --------- |
+| 全量 @ `d19e0e53`（五包 + r10 收尾，终轮） | 2634 过 / 0 败 / 9 忽略 | 1032 | 308            | 1 013 284 B           | 141 959 B |
+
+clippy / windows-gnu 交叉 clippy 均 0、bless 零差、金标审计 142 提交过。`6ae058a9` 只改用例基线常量，补跑 npm。棘轮：死 pub fn 45、String 错误 51、无类型命令 0、用例 133 文件 / 1032（下限 126 / 980）。ui-gate 分包阈值当时为主窗 1 020 000 / 悬浮层 150 000。
+
+**包**：
+
+- **w-size-apply**（`ca55285e`）：W-0 列表行 `into_any` −55.7 KB、`IpcReply` 手写 `Value` 分派 + bridge 统一 −33.7 KB、**拆主窗 / 悬浮层双 wasm**（主窗 −52.2 KB）；DOM 与每帧变更逐字节相同；`erase_components` 按用户决定不启用。
+- **r10-d2-fix**（rebase 后 `9c0c4d42`）：w-d2b D-1 label 空白节点、D-2 摘要缺席且无构筑局收起趋势 / 四宫格、D-5 模态框外 tip 不出。
+- **r11-host-p3**（`6bfeb78e`）：M-09 `summary_reply` 缓存 + 体量基准；**双职业卡 `class_conflict` 误报（宿主 + TS 同修，改出货）**；`deck_rules` 跨语言向量 7 组；`compare_draft_cards` 收单；bg 会话桶单源；重投批次与清除竞态。
+- **r11-hmui-status**（`016b180a`）：首启 / 14 动作 / 侧栏 / 回放纯函数 + 27 单测；`counter_pending` 待确认层随 `set-ui-mode`；就绪 n/5 口径；`status_rows` / health 收进测试；`HOTKEY_ROWS` 改取 `ui_schema` + 锚点防漂移；`set-ui-mode` × `set-setting` 交错端到端；失败信封落日志；预览按钮焦点。
+- **r11-hmui-pages**（`c1f9f932`）：hmui-b1-05～15、b2-02/03/05/06/08 共 16 条；删 `wr_tone` / `wr_shape` / `pages::art`。
+- **r10 收尾**（`9d14439e`）：R10-X2 文档、R10-X1 方案 ② + 皮肤 P3、R10-X1 用例回声 + `skinFrameVm` 向量。
+- 编排者：`dedbb318` 删 r10 落空的 `manual_contains` 期望；`d19e0e53` 合并时 builder* 与 `skinFrameVm` 两组向量取并集。
+
+**改变出货 TS 行为**：① **双职业卡在组卡器选中其一职业时不再提示「职业冲突」**，编码提示由 warn 变 ok（纠错）；② 皮肤导入 / 写设置的原因行（恢复修前体验）。
+
+**待办（进 r12 / r13）**：主窗包距阈值仅约 6.7 KB；w-d2b D-1/2/5 与 r11 hm-ui 改动的截图复核；r10 P3 与 b2-09（`refresh-cards` 拒绝短因键）未做。
+
+### 1.15 第十波 r12（2026-10-07，WASM 批 3：设置页 + 皮肤单源 + 主窗投影）
+
+数字取 `impl/r12/INT-r12.md`。基线 `d19e0e53` → 集成分支 `int/r12`，头 **`49745b13`**（含 int/r11 @ `6ae058a9` 的合并 `ec7af8a3`）。**未合进 `feat/rust-rewrite`**：顺序是 r10 推送 → r11 验收后快进 → r12 验收后快进。测量代理 w3-ui-proj / w3-size-settings / w3-d2 均经 `heavy.sh`、每步单独持锁；首次合入的 hm-ui 设置页约 1.3 万行，trunk / wasm32 clippy 首编即过。
+
+| 头                                           | cargo                   | npm  | hm-ui 原生单测 | 主窗 gz（gzip -9 -n） | 悬浮层 gz | cascade-smoke |
+| -------------------------------------------- | ----------------------- | ---- | -------------- | --------------------- | --------- | ------------- |
+| 全量 @ `9ffea898`（六包 + N-1 + 瘦身，终轮） | 2636 过 / 0 败 / 9 忽略 | 1035 | 352            | 1 122 921 B           | 142 089 B | 20 / 20       |
+
+fmt / clippy 0（0 警告）、windows-gnu 交叉 clippy 0、golden-audit 142 提交过、after-bless 零差、i18n 0。`49745b13` 只动用例基线与 IR2-D-14 登记，补跑 npm 1035/1035、lint 0。棘轮：死 pub fn 45、String 错误 51、无类型命令 0、用例 136 文件 / 1035（下限 129 / 983）。
+
+**包**：
+
+- **w3-ts-overlay-skin**（`af0b07a2`，**出货 TS 改动**）：悬浮层 / 独立面板窗改读宿主 `state.skin.overlay`（`SkinFrameVM`），跟随系统取 `autoLight`；共用写入器 `injectSkinVM`；宿主缺皮肤分片时回落按设置派生；`skinVmParityDom` 48 组锁「新旧两路写进 `:root` 的变量逐字节相同」。主窗 TS 不动。
+- **w3-ui-settings-counters**（`ae3db182`）：计数器组 `CountersSection`（`counter_table` 五小节 / 三态格 / 待确认层 `counter_pending`）、热键行 `HotkeyRow`（`capture_keydown` / `hotkey_clash` / 注册失败提示）；12 原生单测。
+- **w3-ui-settings-skin**（`c5b27226`）：皮肤编辑器 `SkinEditor(children)`（画廊 / 简单层即时预览 / 高级层校验导入导出 / 用户预设；`skin-import` 回包 `issues` 照 R10-X1 方案 ②）；`hm-ui/src/skin.rs` 改为直接应用宿主 `SkinFrameVM`，删前端派生。
+- **w3-ui-settings-core**（`815f1fc7`）：`#tab-settings` 整页：7 组 / 导航 / 普通专家显隐 / **76 行由宿主 `get-settings-ui-schema` 驱动的通用行** / 依赖灰显 / `set-setting` 每键保存点 + `skinIssues` / 动作行；接上上面三个子组件。
+- **w3-ui-proj**（`d9cfa977`）：主窗整帧解码改为投影 `MainState`，**保留 14 个顶层字段**（seq / arena_revision / matches_revision / lang / settings / hs / cards_db / deck / opp / game / session / cloud / status / skin），去掉 18 个悬浮层 / 对局态子树。主窗包 gz 1 013 628 → 919 230 B（−94.4 KB）；domdump / D2 / 每帧变更数全零差。
+- **w3-size-settings**（`589bd217`）：设置页体积 −30.0 KB gz、零行为差（元数据结构体改手写 `Value` 分派 −20.5、主播脱敏原地改不克隆 `MainState` −8.0、行骨架共用 −1.2、闭包合并 −0.4）；设置页真实边际约 231 KB。
+- **w3-d2（测量）**：D-1 / D-4 / D-5 归零；D-2 剩余即 N-1；卡组页 / 卡组库差异系夹具缺 `DeckStats` 新字段（真实产出 0 差）；contrast 10 538 行同；TS 悬浮层读 SkinVM 283 张非探针无实质差。
+- 编排者：`deb904b1`（N-1：战绩首页拉取成功前不拉原型对阵矩阵，同 TS `appMatches.ts:707`）；`ec7af8a3` 合 int/r11 用例基线；`49745b13` 用例基线回写 + IR2-D-14 删 8 条已有读者的过时登记、加反向守卫。
+
+**门禁过程**：ui-gate @ `0871c26b`（设置页三包、未含投影）主窗 1 258 374 B（+245 KB）size=FAIL；@ `b8463b29`（+投影）1 152 837 B，超当时阈值 1 060 000，派 w3-size-settings 瘦身；终轮 @ `9ffea898` size=ok。
+
+**改变出货 TS 行为**：TS 悬浮层 / 独立面板窗的皮肤改读宿主 `SkinFrameVM`（设计为视觉零变化，48 组对拍锁变量逐字节相同，D2 283 张无实质差；路径变化本身是出货变化）。主窗 TS 仍按设置自己派生，批 3 末主窗切 WASM 时整条退场。其余均在 hm-ui（未出货）。
+
+**阈值决定**：**主窗包阈值定为 1 130 000 B gz（批 3 末）**——原规划 1 150 000，投影后曾收紧到 1 060 000，实测在「不砍设置页功能、不开 `erase_components`（用户 10-07 决定不开）」前提下不可达；此后只降不升，已告用户可改。悬浮层 150 000 不变。构建路径会影响 panic 串约 1 KB gz：ui-gate 每波快照路径固定，跨波比较以同一路径为准。
+
+**待办（进 r13）**：批 3 验收缺口（`main-settings-*` 全组展开 × 四主题 × 两语言截图对拍、对比度扫描含非文本、主窗全矩阵 diff 全有解释；Rust 单测平移 `skin.test.ts` / `uiMode.test.ts` / `rendererSettingsRows` / `rendererSettingsSnapshot` / `settingsSnapshotLimit`；真机项：主窗托盘 / 单实例 / 深链）；主窗切 WASM 发布（构建 / stage / tauri.conf / CSP / CI 接线，主窗侧 TS 删除放到真机验收后）；hm-ui 缺带输入框的确认框（皮肤预设命名暂用 `window.prompt`）；b2-09 失败短因；竞技场页每采样间隔约 281 条 childList、卡组页每帧约 160 条，批 4「每帧变更 ≤ TS」口径要求先查清；work-aa r10 P3、xtask 四项、BLESS.allow 换序规则过宽、主窗帧精简。
 
 ## 2. 未修复的问题
 
