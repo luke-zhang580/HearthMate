@@ -368,7 +368,7 @@ fn select_mode(env: Env, mode: UiMode, pending: RwSignal<Option<UiMode>>) {
         mode,
         UiModeSource::Onboarding,
         Some(marked),
-        Some(&state.settings.counter_modes),
+        &state.settings.counter_modes,
     );
     let tr = env.ctx.tr;
     spawn_local(async move {
