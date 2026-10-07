@@ -215,6 +215,11 @@ pub(super) fn matches_ctx() -> MatchesCtx {
     })
 }
 
+/// 首页拉取失败且手上没有任何记录（IR-E-14 / IR2-E-08）；在视图闭包里调用即订阅。
+pub(super) fn load_failed() -> bool {
+    sto(|s| s.load_error.get() && s.rows.with(|r| r.is_empty()))
+}
+
 /* ───────────────────────── 筛选 ───────────────────────── */
 
 /// 十个筛选控件（`ui.ts` 的 `BASE_FILTER_IDS` + `MORE_FILTER_IDS`）。
