@@ -15,6 +15,7 @@ use std::sync::Arc;
 use hm_contract::ipc::{ArchiveSummaryReply, MatchPageRow};
 use hm_contract::types::{MatchReplayVM, MatchSummary, MatchSummaryFacets};
 use leptos::prelude::*;
+use serde::Serialize;
 
 use super::{MatchQuery, MatchesCtx};
 
@@ -36,6 +37,12 @@ pub(super) const TABLE_COLS: &str = "7";
 /// 退避起点 / 上限（ms）。
 pub(super) const RETRY_BASE_MS: u64 = 1000;
 pub(super) const RETRY_MAX_MS: u64 = 30_000;
+
+/// `{ key }`（按战绩键的命令：`import-opp-from-match` / `get-match-replay`，TS `IPC_ARG_NAMES` 的 `key`）。
+#[derive(Serialize)]
+pub(super) struct KeyArgs<'a> {
+    pub(super) key: &'a str,
+}
 
 /// 页头行内提示的色档（`setIoMsg(kind)`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

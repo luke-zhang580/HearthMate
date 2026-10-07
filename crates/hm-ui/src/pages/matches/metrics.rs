@@ -78,7 +78,7 @@ fn place_shape(avg: f64) -> &'static str {
 }
 
 /// 战棋局数（单人 + Duo）：宿主 `shareCard.bgGames`；没有分享图投影时按两桶局数相加。
-fn bg_games(s: &MatchSummary) -> i64 {
+pub(super) fn bg_games(s: &MatchSummary) -> i64 {
     s.share_card
         .as_ref()
         .map_or_else(|| summary_bg_games(s), |c| c.bg_games)
