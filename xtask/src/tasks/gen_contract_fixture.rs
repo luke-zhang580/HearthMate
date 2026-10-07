@@ -7,7 +7,7 @@
 //! `CountersVM` 逐字段铺满；其余各 VM 是本文件末尾 `STATE_TEMPLATE` 里「每个可选字段都有值」的
 //! 饱和样本——由 JS 版对象字面量逐字段转写（`cardLite` / `UI_TEXT_FULL` / `SKIN_VM_MAIN` /
 //! `SKIN_VM_OVERLAY` / 展开语法已展开；转写基准是 int/r10 的 JS 版，含 status.page / onboarding、
-//! overlay、counterBadges、skin、arenaDraft、oppPanel、deck 逐行口径与 deckPanel），`settings` / `counters` 两处是 null 占位。
+//! overlay、counterBadges、skin、arenaDraft、oppPanel、deck 逐行口径与 deckPanel、bgPanel），`settings` / `counters` 两处是 null 占位。
 //! 模板 = JS 版产出的样本把这两处置 null（编排者合并时按此重建）。契约加了字段，在模板里
 //! 补上值再跑本任务。
 //!

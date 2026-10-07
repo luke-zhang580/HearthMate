@@ -78,7 +78,7 @@
 //! - **主窗专属**：`status.page` / `status.onboarding`（状态页整页 + 首启引导，每帧 3–6 KB）——悬浮层 / 面板的帧只留
 //!   `status.health` / `status.arenaContext`；
 //! - **悬浮层类专属**（[`ScopedField::overlay_only`]）：`overlay`（批 4 `OverlayVM`）——主窗的帧整键不带；批 4 的
-//!   `counterBadges` 照此一行挂上。
+//!   `counterBadges`、批 5 的 `bgPanel`（战棋面板，只在有战棋 VM 的帧里有）照此一行挂上。
 //!
 //! # 成本口径（AR-06）
 //!

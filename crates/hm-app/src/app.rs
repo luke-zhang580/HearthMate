@@ -1264,25 +1264,32 @@ pub struct EngineFrameInput {
     pub cards: Option<std::sync::Arc<hm_data::cards::CardsDb>>,
     /// 采集这一刻之后的引擎修订号（[`crate::engine_host::GameFrame::engine_revision`]）
     pub revision: u64,
+    /// 本帧的随从池（与 `bg_pool_shard` 同一份，`Arc` 共享不复制）：帧装配算战棋面板的随从池派生用（WASM 批 5 O-05）；
+    /// 非战棋局 / 直接构造的输入为 `None`（后者退回 `snapshot.bg_pool`）
+    pub bg_pool: Option<std::sync::Arc<hm_core::types::BgPoolVM>>,
+    /// 宿主内存里的本局置顶（战棋会话 `BgSession.bg_session_pins`；`bg-pin` 写，战棋面板读，WASM 批 5 O-05）
+    pub bg_session_pins: hm_core::bg::panel::BgPins,
 }
 
 impl EngineFrameInput {
-    /// 从宿主采一帧的引擎侧（一次引擎持锁：快照 + `bgPool` 分片 + `hs` 四项 + BattleTag）。
+    /// 从宿主采一帧的引擎侧（一次引擎持锁：快照 + `bgPool` 分片 + `hs` 四项 + BattleTag + 本局置顶）。
     /// 未装配时是空快照（与旧 `StubTracker` 同）。
     #[must_use]
     pub fn collect(host: &crate::engine_host::EngineHost) -> Self {
         let taken = host.with_revision(|e| {
             let mut snapshot = e.state_snapshot();
             // 对局态里唯一的分片是 bgPool：取走随分片下发（其余分片键在快照里只是契约缺省值，
-            // 热帧直出时整键跳过）
-            let bg_pool = snapshot.bg_pool.take();
-            let bg_pool_shard = Some(e.bg_pool_shard(bg_pool));
+            // 热帧直出时整键跳过）；同一份经 `Arc` 留给帧装配算战棋面板（WASM 批 5 O-05）
+            let bg_pool = snapshot.bg_pool.take().map(std::sync::Arc::new);
+            let bg_pool_shard = Some(e.bg_pool_shard(bg_pool.as_deref()));
             EngineFrameInput {
                 local_player_name: e.local_player_name(),
                 hs: EngineHsInput::of(e),
                 cards: Some(e.cards()),
                 snapshot,
                 bg_pool_shard,
+                bg_pool,
+                bg_session_pins: e.tracker().bg.bg_session_pins.clone(),
                 revision: 0,
             }
         });
@@ -1389,6 +1396,8 @@ pub fn compose_frame(
         mut snapshot,
         local_player_name,
         bg_pool_shard,
+        bg_pool: pool_vm,
+        bg_session_pins,
         cards,
         ..
     } = engine;
@@ -1411,7 +1420,7 @@ pub fn compose_frame(
     // 引擎侧已按池身份给出分片；直接构造的输入（测试）按内容取指纹
     let bg_pool = snapshot.bg_pool.take();
     let bg_pool_shard = bg_pool_shard.unwrap_or_else(|| {
-        ShardValue::by_content(serde_json::to_value(bg_pool).unwrap_or(Value::Null))
+        ShardValue::by_content(serde_json::to_value(&bg_pool).unwrap_or(Value::Null))
     });
     // `hs` / `cardsDb` 由契约类型序列化（C1-01）：字段集就是 `HsVM` / `CardsDbVM` 的字段集
     snapshot.hs = shell.hs;
@@ -1441,6 +1450,14 @@ pub fn compose_frame(
     // WASM 批 4（O-01）：构筑·卡组面板的逐行口径与面板级 VM，读本帧 `deck` / `opp` / `game` / `hs` / `session`、
     // 下发的设置分片与 meta / 云统计分片原值
     attach_deck_panel(&mut snapshot, &shell.settings.1, data);
+    // WASM 批 5（O-05）：战棋面板，读本帧已叠好云端 / 榜单并已脱敏的 `bg`、引擎带出的随从池（直接构造的输入退回
+    // `snapshot.bg_pool`）与本局置顶、下发的那份设置分片
+    attach_bg_panel(
+        &mut snapshot,
+        pool_vm.as_deref().or(bg_pool.as_ref()),
+        &bg_session_pins,
+        &shell.settings.1,
+    );
     // 只给部分窗口的字段先摘下（r10-gaps-b）：其余字段照旧只序列化一次，再按受众拼回
     let scoped = scoped_fields(&mut snapshot);
     // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_json` 跳过
@@ -1499,6 +1516,7 @@ fn scoped_json<T: serde::Serialize>(key: &str, value: &T) -> String {
 ///   里，各窗口都收。
 ///   批 4 O-01 的 `deckPanel`（w4-host-deckpanel：卡组面板告警行 / 底栏胶囊）同此。逐行口径挂在 `deck` / `opp` 里，
 ///   不裁剪（主窗卡组页也读 `deck`）。
+///   批 5 的 `bgPanel`（w5-host-bg，O-05 战棋面板）同样一行；它只在有战棋 VM 的帧里有。
 ///
 /// 键名写线上名（camelCase），与契约的 serde 名一致（`frame_scoped_fields_*` 用例对拍）。
 fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::ScopedField> {
@@ -1554,6 +1572,14 @@ fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::S
             .deck_panel
             .take()
             .map(|vm| scoped_json("deckPanel", &vm)),
+    ));
+    // 战棋面板（w5-host-bg，O-05）同属悬浮层类：主窗帧不带；非战棋局本帧没有这个键
+    out.push(ScopedField::overlay_only(
+        "bgPanel",
+        snapshot
+            .bg_panel
+            .take()
+            .map(|panel| scoped_json("bgPanel", &panel)),
     ));
     out
 }
@@ -1744,6 +1770,32 @@ fn attach_deck_panel(snapshot: &mut hm_core::types::AppState, settings: &Value, 
         DeckPanelSettings::from_settings_json(settings),
         &meta,
     );
+}
+
+/// 战棋面板（WASM 批 5，O-05；[`hm_core::bg::panel`]）：`AppState.bgPanel`，本帧有战棋 VM 时给（只发悬浮层类窗口）。
+/// 读本帧已叠好云端场均 / 英雄候选 / 对手 MMR 并已脱敏的 `bg`、随从池、`session` / `game`、宿主内存里的本局置顶，以及
+/// 下发给渲染层的那份脱敏设置分片（置顶三键 / 云统计开关 / 切片 / 今日会话开关都不是密钥）。纯计算、不读时钟，内容不变时
+/// 热帧去重照常生效；渲染层的折叠 / 展开 / 种族筛选是窗口里的视图状态，不进宿主。
+fn attach_bg_panel(
+    snapshot: &mut hm_core::types::AppState,
+    pool: Option<&hm_core::types::BgPoolVM>,
+    session_pins: &hm_core::bg::panel::BgPins,
+    settings: &Value,
+) {
+    use hm_core::bg::panel::{bg_panel_vm, BgPanelInput, BgPanelSettings};
+    let settings = BgPanelSettings::from_settings_json(settings);
+    let panel = snapshot.bg.as_ref().map(|bg| {
+        bg_panel_vm(&BgPanelInput {
+            bg,
+            pool,
+            session: snapshot.session.as_ref(),
+            turn: snapshot.game.turn,
+            game_type: snapshot.game.game_type.as_deref(),
+            session_pins,
+            settings: &settings,
+        })
+    });
+    snapshot.bg_panel = panel;
 }
 
 /// 把 [`StoreLookups`] 叠到对局态快照上（TS `buildState` 里读 store 的那几处）。
@@ -5145,6 +5197,70 @@ mod tests {
             "「显示已抽」关：抽光的行不进主列表"
         );
         assert!(cards[2].get("depleted").is_none());
+    }
+
+    /// WASM 批 5（O-05）：`bgPanel` 由帧装配叠上——只在有战棋 VM 的帧里有、只发悬浮层类窗口（主窗帧整键不带）；
+    /// 置顶读引擎带出的本局置顶，「记住置顶」开着时改读下发设置分片里的那两份。
+    #[test]
+    fn frame_carries_bg_panel_for_overlay_windows_only() {
+        use crate::state::FrameAudience;
+        type Obj = serde_json::Map<String, serde_json::Value>;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let data = DataPlane::default();
+        let engine = || super::EngineFrameInput {
+            snapshot: bg_with_two_heroes(),
+            bg_session_pins: hm_core::bg::panel::BgPins {
+                minions: vec!["BG_SESSION".to_string()],
+                races: Vec::new(),
+            },
+            ..super::EngineFrameInput::default()
+        };
+        let frame = super::build_frame_with(&mut c, engine(), 1, &data);
+        let full = frame.hot_map();
+        let panel = full.get("bgPanel").expect("全量帧带战棋面板");
+        assert_eq!(
+            panel["heroes"].as_array().map(Vec::len),
+            Some(2),
+            "英雄行与 bg.heroes 逐下标对齐"
+        );
+        assert_eq!(
+            panel["pins"],
+            serde_json::json!({ "minions": ["BG_SESSION"], "races": [], "remember": false })
+        );
+        let view = |audience: FrameAudience| -> Obj {
+            frame
+                .views
+                .iter()
+                .find(|(a, _)| *a == audience)
+                .map(|(_, json)| serde_json::from_str(json).expect("合法 JSON"))
+                .unwrap_or_else(|| full.clone())
+        };
+        assert!(
+            view(FrameAudience::Main).get("bgPanel").is_none(),
+            "主窗帧无 bgPanel"
+        );
+        assert_eq!(
+            view(FrameAudience::Overlay).get("bgPanel"),
+            Some(panel),
+            "悬浮层收整份"
+        );
+
+        // 「记住置顶」开着：生效的是设置里那份
+        let mut patch = serde_json::Map::new();
+        patch.insert("bgPinsRemember".to_string(), serde_json::json!(true));
+        patch.insert("bgPinnedRaces".to_string(), serde_json::json!(["MECH"]));
+        c.settings.set(&patch).expect("写盘");
+        let remembered = super::build_frame_with(&mut c, engine(), 2, &data).hot_map();
+        assert_eq!(
+            remembered["bgPanel"]["pins"],
+            serde_json::json!({ "minions": [], "races": ["MECH"], "remember": true })
+        );
+
+        // 非战棋局：本帧没有这个键
+        let constructed =
+            super::build_frame_with(&mut c, super::EngineFrameInput::default(), 3, &data).hot_map();
+        assert!(constructed.get("bgPanel").is_none());
     }
 
     /// 分片键必须全部在（否则渲染层第一帧拿不到 settings / metaStats）。

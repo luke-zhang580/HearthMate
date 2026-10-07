@@ -48,12 +48,19 @@
 //! （[`golden_overlay`]），锁住场景 / 本局标识 / 阶段标记 / 面板显隐 / 自动展开随对局态的走向。
 //! 新增这个键时整批 bless 一次（只增子树，其余十一个键零变化）。
 //!
-//! # 第十四个键 `deckPanel` 与 `deck` / `opp` 的逐行口径（WASM 批 4 O-01）
+//! # 第十五个键 `deckPanel` 与 `deck` / `opp` 的逐行口径（WASM 批 4 O-01）
 //!
 //! 构筑·卡组面板的宿主口径（`hm_core::deck_panel::attach_deck_panel`）在生产里由帧装配叠上，另读设置与 meta / 云统计
 //! 分片；金标按「出厂设置 + 无 meta + `hs` 缺省 + 无今日会话」叠（[`golden_deck_panel_settings`]）：`deck.cards[]` 的
 //! 概率 / 联动 / 灰显、`deck.linkKeys` / `oddsColumn`、牌库顶底已知牌与手牌的标签、`opp.deck[]` 的概率 / 灰显、
 //! `opp.guess[].probPct`、`opp.deckKnown[]` 的标签，以及面板级的告警行与思考胶囊。新增时整批 bless 一次（只增）。
+//!
+//! # 第十六个键 `bgPanel`（WASM 批 5 O-05）
+//!
+//! 战棋面板 `AppState.bgPanel`（`hm_core::bg::panel`）在生产里由帧装配叠上，另读设置、今日会话与宿主内存里的本局置顶；
+//! 金标按「出厂设置 + 没有今日会话 + 本局置顶为空」从本 case 的 `bg` / `bgPool` / `game` 现算（[`golden_bg_panel`]），
+//! 锁住环境区 / 英雄行 / 候选 / 上次战斗 / 随从池派生随真实战棋局的走向；非战棋 case 为 `null`。新增这个键时整批 bless
+//! 一次（只增子树，其余十五个键零变化）。
 //!
 //! # `HM_GOLDEN_BLESS=1`：契约加字段时重写金标
 //!
@@ -339,7 +346,7 @@ fn run_case_with(
         ..AppState::default()
     };
     let badges = counter_badges(&BadgeInput::from_state(&frame, &golden_badge_settings()));
-    // 卡组面板（WASM 批 4 O-01）：逐行口径叠进 `deck` / `opp`，面板级 VM 进第十四个键
+    // 卡组面板（WASM 批 4 O-01）：逐行口径叠进 `deck` / `opp`，面板级 VM 进第十五个键
     attach_deck_panel(
         &mut frame,
         golden_deck_panel_settings(),
@@ -362,6 +369,7 @@ fn run_case_with(
     });
     vm["overlay"] = golden_overlay(&vm)?;
     vm["oppPanel"] = golden_opp_panel(&vm)?;
+    vm["bgPanel"] = golden_bg_panel(&vm)?;
     drop(tracker);
     let records = std::mem::take(&mut *records.lock().map_err(|_| "战绩锁中毒".to_string())?);
     Ok((vm, records))
@@ -437,8 +445,38 @@ fn golden_opp_panel(vm: &Value) -> Result<Value, String> {
     serde_json::to_value(panel).map_err(|e| format!("oppPanel 序列化：{e}"))
 }
 
-/// 全集比对：十五个键逐字段相等（`overlay` 见 [`golden_overlay`]，`oppPanel` 见 [`golden_opp_panel`]，`deckPanel` 见
-/// [`golden_deck_panel_settings`]），返回第一处不符。
+/// `AppState.bgPanel`（WASM 批 5 O-05 的战棋面板）的金标口径：宿主帧装配里它另读设置、今日会话与宿主内存里的本局置顶，
+/// 金标只锁对局态这一路——设置取出厂值（契约 `AppSettings::default()` 序列化成设置分片的形状）、今日会话缺省、本局置顶为空；
+/// `bg` / `bgPool` / `game` 从本 case 已产出的 VM 读回，与生产帧装配读同一组字段。非战棋 case（`bg` 为 null）为 null。
+fn golden_bg_panel(vm: &Value) -> Result<Value, String> {
+    use hm_core::bg::panel::{bg_panel_vm, BgPanelInput, BgPanelSettings, BgPins};
+    use hm_core::types::{AppSettings, BgPoolVM, BgVM, GameVM};
+    let bg: Option<BgVM> =
+        serde_json::from_value(vm["bg"].clone()).map_err(|e| format!("bg 读回：{e}"))?;
+    let Some(bg) = bg else {
+        return Ok(Value::Null);
+    };
+    let pool: Option<BgPoolVM> =
+        serde_json::from_value(vm["bgPool"].clone()).map_err(|e| format!("bgPool 读回：{e}"))?;
+    let game: GameVM =
+        serde_json::from_value(vm["game"].clone()).map_err(|e| format!("game 读回：{e}"))?;
+    let factory =
+        serde_json::to_value(AppSettings::default()).map_err(|e| format!("出厂设置序列化：{e}"))?;
+    let settings = BgPanelSettings::from_settings_json(&factory);
+    let panel = bg_panel_vm(&BgPanelInput {
+        bg: &bg,
+        pool: pool.as_ref(),
+        session: None,
+        turn: game.turn,
+        game_type: game.game_type.as_deref(),
+        session_pins: &BgPins::default(),
+        settings: &settings,
+    });
+    serde_json::to_value(panel).map_err(|e| format!("bgPanel 序列化：{e}"))
+}
+
+/// 全集比对：十六个键逐字段相等（`overlay` 见 [`golden_overlay`]，`oppPanel` 见 [`golden_opp_panel`]，`deckPanel` 见
+/// [`golden_deck_panel_settings`]，`bgPanel` 见 [`golden_bg_panel`]），返回第一处不符。
 fn compare(expected: &Value, actual: &Value) -> Option<String> {
     [
         "game",
@@ -456,6 +494,7 @@ fn compare(expected: &Value, actual: &Value) -> Option<String> {
         "counterBadges",
         "oppPanel",
         "deckPanel",
+        "bgPanel",
     ]
     .into_iter()
     .find_map(|k| first_diff(&expected[k], &actual[k], k))

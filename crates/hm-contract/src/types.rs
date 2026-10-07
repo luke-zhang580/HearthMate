@@ -4984,6 +4984,9 @@ contract! {
         /// 悬浮层构筑·卡组面板的面板级口径（WASM 批 4 O-01：告警行 / 底栏「今日」与思考胶囊）；宿主每帧恒给，热帧里、只发悬浮层类窗口
         #[serde(skip_serializing_if = "Option::is_none")]
         pub deck_panel: Option<crate::deck_panel::DeckPanelVM>,
+        /// 战棋面板（WASM 批 5 O-05）：环境行 / 英雄行 / 候选 / 上次战斗 / 今日战棋 / 置顶 / 随从池派生；有战棋 VM 时宿主每帧给，只发悬浮层类窗口
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_panel: Option<crate::bg_panel::BgPanelVM>,
     }
 }
 

@@ -21,7 +21,7 @@
 `src/renderer/src/tauri/api.ts`。**金标从此是 Rust 回归快照**（`fixtures/golden/**` 由 `hm-golden`
 整局回放对拍，重录 / bless 走 Rust 侧的金标工具），不再由 TS 的 `dump-golden` 产出。
 
-**Rust 版的对齐度**：**67** 条 IPC 命令，全部类型化（2026-09-24 批 2–4 集成后为 62 条：批 1 的 59 条 + WP-4A `get-archetype-matrix`/`refresh-archetypes` + WP-4E `get-match-replay`/`get-meta-decks`，`simulate-bg-battle` 已随 D-5 整条删除，不再是「恒返回 unsupported」的占位；此后 r7 加 `deck-lib-next`（63）、r8 加 `subscribe-state-stream`（64）、r9 加 `set-ui-mode`（65）、r10 加 `restore-prev-settings`（66）与 `get-settings-ui-schema`（67），无类型命令 0，见 [REVIEW.md §1.12](REVIEW.md)）全部登记并与前端 shim 的入参表逐条对拍。契约（D-1）已落地：`src/shared/contract/*.ts` 由 Rust `ts-rs` 生成入库，手写 `types.ts` 已删除，渲染层从生成物 import。Windows 真机已核：内存读取、跟窗、穿透、Firestone 本机解包、任务栏闪烁接线；批 2–4 新增交互（悬浮层锁定/落位、独立面板分窗、对手原型、留牌/战棋曲线、竞技场重抽、回放、国服网络）与独立审阅 P2 第二波修复待真机复验，见 [Windows真机验收计划-2026-09-22.md](Windows真机验收计划-2026-09-22.md)。
+**Rust 版的对齐度**：**68** 条 IPC 命令，全部类型化（2026-09-24 批 2–4 集成后为 62 条：批 1 的 59 条 + WP-4A `get-archetype-matrix`/`refresh-archetypes` + WP-4E `get-match-replay`/`get-meta-decks`，`simulate-bg-battle` 已随 D-5 整条删除，不再是「恒返回 unsupported」的占位；此后 r7 加 `deck-lib-next`（63）、r8 加 `subscribe-state-stream`（64）、r9 加 `set-ui-mode`（65）、r10 加 `restore-prev-settings`（66）与 `get-settings-ui-schema`（67）、r10b 加 `bg-pin`（68），无类型命令 0，见 [REVIEW.md §1.12](REVIEW.md)）全部登记并与前端 shim 的入参表逐条对拍。契约（D-1）已落地：`src/shared/contract/*.ts` 由 Rust `ts-rs` 生成入库，手写 `types.ts` 已删除，渲染层从生成物 import。Windows 真机已核：内存读取、跟窗、穿透、Firestone 本机解包、任务栏闪烁接线；批 2–4 新增交互（悬浮层锁定/落位、独立面板分窗、对手原型、留牌/战棋曲线、竞技场重抽、回放、国服网络）与独立审阅 P2 第二波修复待真机复验，见 [Windows真机验收计划-2026-09-22.md](Windows真机验收计划-2026-09-22.md)。
 逐项差异见 [REVIEW.md §3](REVIEW.md)。
 
 **仍未结案的真机项**：安装包装后验收、60 分钟长稳、Q6/R6/U8 缺判据项、标准/观战/重连真实日志金标。清单见 [REVIEW.md §4](REVIEW.md) 与 §6。
@@ -155,7 +155,7 @@ scripts/cascade-smoke/run.mjs`，最后 `node scripts/cascade-smoke/summarize.mj
   项**（新增 E-07/E-24/E-31/E-12/E-32 等 r7 断言）；`15b9e4a4`（r6 终轮）上绿 7/7；`ae7dcbc4`（r7 第 6 轮）上
   **20/20 全绿**（E-12/E-32 在第 5 轮曾因 1280 英文截名超时，`a9d11f75` 改选牌格评分只写数字后转绿）。
 - **WASM 重写的批次概览**（D-IR2-1，2026-09-24 用户拍板；完整依据见 `ir2/raw/C.md` §5）：渲染层终态从 Rust/Tauri
-  IPC 改为 Rust → WASM（`hm-ui` crate，Leptos CSR + trunk，逻辑随页面下沉），批 0 先抽 `hm-contract` + 62 条（现 67 条，全部类型化）命令
+  IPC 改为 Rust → WASM（`hm-ui` crate，Leptos CSR + trunk，逻辑随页面下沉），批 0 先抽 `hm-contract` + 62 条（现 68 条，全部类型化）命令
   类型化请求/回包 + 状态流改每窗 Channel + 建 `xtask`（吸收 genpool/rule-fixture/contract-fixture/golden-diff/
   i18n-audit/notices/versions/installer-size/sidecar/cross-win/cascade-smoke 等脚本）+ `hm-ui` 骨架，顺手先修
   IR2-C-01/C-02/C-06（与重写无关、用户正在受害）；批 1 主窗壳 + 轻页 + 公共卡牌部件；批 2 主窗重页（状态页 / 首启 /

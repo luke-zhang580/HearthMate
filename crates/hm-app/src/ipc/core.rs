@@ -9,6 +9,9 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
+use hm_core::bg::panel::{
+    bg_pin_plan, BgPanelSettings, BgPinPlan, BgPinReply, BgPinRequest, BgPinsVM,
+};
 use hm_core::ipc::{AppStateSnapshot, IpcApplied, IpcReply, IpcResult, SetUiModeReply};
 use hm_core::prev_settings::{
     restore_patch, RestorePrevSettingsReply, RestorePrevSettingsRequest, SettingsSnapshotKind,
@@ -449,6 +452,145 @@ pub(crate) fn write_restore_prev(
     }
 }
 
+/// 通道 `bg-pin`（WASM 批 5，O-05）：战棋随从 / 种族置顶与「记住置顶」开关的宿主写入。
+///
+/// 此前本局置顶存在渲染层的模块内存里（全屏层与独立战棋窗各一份），「记住」时渲染层自己拼 `bgPinned*` 补丁再
+/// `set-setting`（TS `overlayBg/pins.ts`）；现在渲染层只说翻转哪一项 / 开还是关，宿主在设置串行闸下读当前设置与战棋会话里的
+/// 本局置顶，按 `hm_core::bg::panel::bg_pin_plan` 决定改本局置顶还是写设置（`write_bg_pin`）：写设置时按到达序写、跑副作用，
+/// 只改本局置顶时直接推一帧。与 `set-setting` 同一把串行闸、同一个到达序（invoke 包装层领号，指纹参数 `payload`）——TS 悬浮层
+/// 照旧 `set-setting` 写这三个键，两者交错时同键以后到达的为准。回包 `{ ok: true, pins, applyErrors? }`；入参不对 `invalid`、
+/// 设置没写成 `write`、越权 `forbidden`（置顶入口只在悬浮层与独立面板）。
+#[tauri::command]
+pub async fn bg_pin(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<IpcReply<BgPinReply>, ()> {
+    crate::ipc::blocking(app, move |app| {
+        bg_pin_blocking(app.clone(), window, app.state::<AppContext>(), payload)
+    })
+    .await
+}
+
+fn bg_pin_blocking(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+    payload: Option<Value>,
+) -> IpcReply<BgPinReply> {
+    // A2-09：先认领到达序（被 ACL 拒掉的 / 入参非法的也认领，免得号一直挂在待认领表里）
+    let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
+        BG_PIN_COMMAND,
+        window.label(),
+        payload.as_ref(),
+    ));
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "bg-pin") {
+        return IpcReply::Failed(denied);
+    }
+    let Some(req) = parse_bg_pin(payload.as_ref()) else {
+        return IpcReply::failed("invalid");
+    };
+    // AR-01：取串行闸 → 读当前设置与本局置顶决策 → 换本局置顶 / 按到达序写，守卫持到副作用跑完（见 `write_bg_pin`）
+    let Some(BgPinWrite {
+        serial: _serial,
+        prev_hotkey,
+        patch,
+        pins,
+        saved,
+    }) = write_bg_pin(&ctx, &req, seq)
+    else {
+        return IpcReply::failed("invalid");
+    };
+    let errors = match saved {
+        // 写了设置：副作用里带推帧（本局置顶若也换了，此刻已在引擎里）
+        Some(Ok(true)) => run_side_effects(&app, &ctx, &side_effects_for(&patch, &prev_hotkey)),
+        Some(Err(e)) => {
+            tracing::warn!("[settings] bg-pin 保存失败：{e}");
+            return IpcReply::failed("write");
+        }
+        // 只换了本局置顶 / 什么都没变 / 整份补丁已被更晚到达的写覆盖：推一帧
+        None | Some(Ok(false)) => {
+            crate::app::broadcast(&app);
+            Vec::new()
+        }
+    };
+    IpcReply::Data(BgPinReply {
+        ok: true,
+        pins,
+        apply_errors: (!errors.is_empty()).then_some(errors),
+    })
+}
+
+/// `bg-pin` 的入参（通道入参 `payload`）；形状不对回 `None`（命令体回 `invalid`）。
+fn parse_bg_pin(payload: Option<&Value>) -> Option<BgPinRequest> {
+    serde_json::from_value(payload?.clone()).ok()
+}
+
+/// [`write_bg_pin`] 的结论（同 [`UiModeWrite`] 口径）。
+#[derive(Debug)]
+pub(crate) struct BgPinWrite<'a> {
+    /// 设置类命令的串行闸守卫：调用方**持到副作用跑完**
+    pub serial: crate::lock_order::Ranked<std::sync::MutexGuard<'a, ()>>,
+    /// 写之前的 `hotkeyToggleOverlay`（副作用据此判「热键变了没有」）
+    pub prev_hotkey: String,
+    /// 净化后、按到达序剔除过期键之后真正写下的补丁（副作用按它算）；只换本局置顶时为空
+    pub patch: Map<String, Value>,
+    /// 这次之后生效的置顶（回包；渲染层以下一帧的 `bgPanel.pins` 为准）
+    pub pins: BgPinsVM,
+    /// 写入结论：`None` = 没有要写的设置（只换本局置顶或什么都没变）；`Some(Ok(false))` = 整份补丁已被更晚到达的写覆盖
+    pub saved: Option<Result<bool, SettingsError>>,
+}
+
+/// `bg-pin` 的「取串行闸 → 读当前设置与本局置顶 → 决策 → 换本局置顶 / 净化后按到达序写」段（AR-01 / A2-09）；入参缺字段回
+/// `None`。
+///
+/// 锁序：设置串行闸下依次短持 `Ctx`（读设置）→ 引擎（读本局置顶）→ 引擎（换本局置顶）→ 写设置，彼此不嵌套，与
+/// `set-ui-mode` 同属「闸下先 `Ctx` 再引擎」，无新锁。本局置顶挂在战棋会话上：引擎未装配 / 不在战棋局时按空表读、不落。
+/// 抽出来是为了让单测直接驱动它（命令体绑死 `AppHandle<Wry>`）。
+pub(crate) fn write_bg_pin<'a>(
+    ctx: &'a AppContext,
+    req: &BgPinRequest,
+    seq: u64,
+) -> Option<BgPinWrite<'a>> {
+    let serial = ctx.settings_serial();
+    let (current, prev_hotkey) = ctx.with(|c| {
+        (
+            BgPanelSettings::from_settings_map(c.settings.raw()),
+            c.settings.text("hotkeyToggleOverlay").to_string(),
+        )
+    });
+    let session = ctx
+        .engine()
+        .read(|e| {
+            let bg = &e.tracker().bg;
+            bg.bg_mode.then(|| bg.bg_session_pins.clone())
+        })
+        .flatten()
+        .unwrap_or_default();
+    let BgPinPlan {
+        session: next_session,
+        patch,
+        pins,
+    } = bg_pin_plan(req, &current, &session)?;
+    if let Some(next) = next_session {
+        let _ = ctx.engine().with(|e| {
+            let bg = &mut e.tracker_mut().bg;
+            if bg.bg_mode {
+                bg.bg_session_pins = next;
+            }
+        });
+    }
+    let mut patch = settings::sanitize_settings_patch(&Value::Object(patch));
+    let saved = (!patch.is_empty()).then(|| ctx.write_settings_ordered(&mut patch, seq, false));
+    Some(BgPinWrite {
+        serial,
+        prev_hotkey,
+        patch,
+        pins,
+        saved,
+    })
+}
+
 /// 设置写入失败（入参非法 `invalid` / 没写成 `write`）：与 `{ ok: false, error }` 同形（`applyErrors` 缺省）。
 fn applied_failure(code: &str) -> IpcApplied {
     applied_from(IpcResult::failure(code))
@@ -518,6 +660,8 @@ pub const SKIN_PRESET_DELETE_COMMAND: &str = "skin_preset_delete";
 pub const SET_UI_MODE_COMMAND: &str = "set_ui_mode";
 /// `restore-prev-settings` 的命令名（WASM 批 3，M-08 ③）。
 pub const RESTORE_PREV_SETTINGS_COMMAND: &str = "restore_prev_settings";
+/// `bg-pin` 的命令名（WASM 批 5，O-05）。
+pub const BG_PIN_COMMAND: &str = "bg_pin";
 
 /// 在 invoke 包装层领到达序的设置类命令（A2-09 / IR-D-17）→ 指纹取的那一个参数名
 /// （内层 `None` = 无参数，指纹只含命令与窗口）；别的命令 `None`。
@@ -537,6 +681,8 @@ fn settings_invoke_arg(command: &str) -> Option<Option<&'static str>> {
         SET_UI_MODE_COMMAND => Some(Some("payload")),
         // WASM 批 3（M-08 ③）：恢复快照与同键 `set-setting` / `set-ui-mode`（快照槽位、皮肤 / 模式键）竞速
         RESTORE_PREV_SETTINGS_COMMAND => Some(Some("payload")),
+        // WASM 批 5（O-05）：「记住置顶」时写 `bgPinned*` / `bgPinsRemember`，与 TS 悬浮层同键的 `set-setting` 竞速
+        BG_PIN_COMMAND => Some(Some("payload")),
         _ => None,
     }
 }
@@ -1639,5 +1785,149 @@ mod restore_prev_settings_tests {
         drop(w);
         assert_eq!(read("skinAccent"), Some(json!("#112233")));
         assert_eq!(slot()["skin"]["skinAccent"], json!("#445566"));
+    }
+}
+
+/// `bg-pin`（WASM 批 5，O-05）：按到达序领号与写入的接线守卫、宿主读写的端到端（真 `AppContext` + 真引擎）。
+/// 平移 bgPinsDom 三条 DOM 用例的读写口径：没开「记住」只改本局置顶、不写设置；打开「记住」把本局这份写进设置；
+/// 开着时翻转改写设置（只写那一类）；关掉时设置清空、当前这份留在本局；不在战棋局时本局置顶不落。
+#[cfg(test)]
+mod bg_pin_tests {
+    use super::{settings_invoke_arg, write_bg_pin, BG_PIN_COMMAND};
+    use hm_core::bg::panel::{BgPinKind, BgPinOp, BgPinRequest, BgPins, BG_PINS_MAX};
+    use serde_json::json;
+
+    fn body_of<'s>(src: &'s str, head: &str) -> &'s str {
+        src.split(head)
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("函数体")
+    }
+
+    fn toggle(kind: BgPinKind, id: &str) -> BgPinRequest {
+        BgPinRequest {
+            op: BgPinOp::Toggle,
+            kind: Some(kind),
+            id: Some(id.to_string()),
+            on: None,
+        }
+    }
+
+    fn remember(on: bool) -> BgPinRequest {
+        BgPinRequest {
+            op: BgPinOp::Remember,
+            on: Some(on),
+            ..BgPinRequest::default()
+        }
+    }
+
+    /// 与 `set-setting` / `set-ui-mode` 同口径（A2-09）：invoke 包装层按 `payload` 领号，命令体先认领（被 ACL 拒掉的也认领）、
+    /// 再在设置串行闸下读当前值决策、按到达序写；置顶入口只在悬浮层与独立面板。置顶上限与设置净化同值。
+    #[test]
+    fn bg_pin_is_sequenced_by_invoke_arrival_under_the_serial_gate() {
+        assert_eq!(settings_invoke_arg(BG_PIN_COMMAND), Some(Some("payload")));
+        let policy = crate::ipc::IPC_CHANNEL_POLICY
+            .iter()
+            .find(|p| p.command() == BG_PIN_COMMAND)
+            .expect("bg-pin 已登记");
+        assert_eq!(policy.args, &["payload"]);
+        assert_eq!(policy.roles, crate::ipc::OVERLAY_WINDOWS);
+        let src = include_str!("core.rs");
+        let body = body_of(src, "fn bg_pin_blocking(");
+        let claim = body.find("settings_order().claim(").expect("认领到达序");
+        let acl = body.find("crate::ipc::deny_reply(").expect("ACL 自查");
+        assert!(claim < acl, "被拒的调用也要认领");
+        assert!(body.contains("BG_PIN_COMMAND"), "指纹要用本命令名");
+        assert!(body.contains("write_bg_pin("));
+        let helper = body_of(src, "pub(crate) fn write_bg_pin<'a>(");
+        let gate = helper.find("ctx.settings_serial()").expect("取设置串行闸");
+        let plan = helper.find("bg_pin_plan(").expect("闸内读当前值决策");
+        assert!(gate < plan, "先取闸再读");
+        assert!(helper.contains("sanitize_settings_patch("), "补丁照常净化");
+        assert!(helper.contains("write_settings_ordered("), "按到达序写");
+        assert!(!helper.contains(".settings.set("), "不得绕过到达序直接写");
+        assert_eq!(
+            BG_PINS_MAX,
+            crate::settings::MAX_SETTING_ID_LIST,
+            "置顶上限与设置净化同值"
+        );
+    }
+
+    #[test]
+    fn write_bg_pin_moves_pins_between_session_and_settings() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        ctx.engine().install(crate::test_support::test_engine());
+        let read = |key: &str| ctx.with(|c| c.settings.get(key).cloned());
+        let session = || {
+            ctx.engine()
+                .read(|e| e.tracker().bg.bg_session_pins.clone())
+                .expect("引擎已装配")
+        };
+
+        // 不在战棋局：本局置顶不落、不写设置
+        let w = write_bg_pin(
+            &ctx,
+            &toggle(BgPinKind::Minion, "BG_A"),
+            ctx.settings_order().fresh(),
+        )
+        .expect("入参齐全");
+        assert!(w.saved.is_none() && w.patch.is_empty());
+        drop(w);
+        assert_eq!(session(), BgPins::default());
+
+        // 战棋局、没开「记住」：只改本局置顶（金卡按根 id 记），不写设置
+        let _ = ctx.engine().with(|e| e.tracker_mut().bg.bg_mode = true);
+        let w = write_bg_pin(
+            &ctx,
+            &toggle(BgPinKind::Minion, "BG_MURLOC_G"),
+            ctx.settings_order().fresh(),
+        )
+        .expect("入参齐全");
+        assert!(w.saved.is_none(), "没开「记住」不写设置");
+        assert_eq!(w.pins.minions, ["BG_MURLOC"]);
+        drop(w);
+        assert_eq!(session().minions, ["BG_MURLOC"]);
+        assert_ne!(read("bgPinnedMinions"), Some(json!(["BG_MURLOC"])));
+
+        // 打开「记住」：本局这份写进设置
+        let w =
+            write_bg_pin(&ctx, &remember(true), ctx.settings_order().fresh()).expect("入参齐全");
+        assert!(matches!(w.saved, Some(Ok(true))), "{:?}", w.saved);
+        drop(w);
+        assert_eq!(read("bgPinsRemember"), Some(json!(true)));
+        assert_eq!(read("bgPinnedMinions"), Some(json!(["BG_MURLOC"])));
+
+        // 开着时翻转：改写设置（种族按部落口径），不动本局置顶
+        let w = write_bg_pin(
+            &ctx,
+            &toggle(BgPinKind::Race, "MECHANICAL"),
+            ctx.settings_order().fresh(),
+        )
+        .expect("入参齐全");
+        assert!(matches!(w.saved, Some(Ok(true))), "{:?}", w.saved);
+        assert!(w.pins.remember);
+        drop(w);
+        assert_eq!(read("bgPinnedRaces"), Some(json!(["MECH"])));
+        assert!(session().races.is_empty());
+
+        // 关掉「记住」：设置清空，当前这份留在本局
+        let w =
+            write_bg_pin(&ctx, &remember(false), ctx.settings_order().fresh()).expect("入参齐全");
+        assert!(matches!(w.saved, Some(Ok(true))), "{:?}", w.saved);
+        drop(w);
+        assert_eq!(read("bgPinsRemember"), Some(json!(false)));
+        assert_eq!(read("bgPinnedMinions"), Some(json!([])));
+        assert_eq!(read("bgPinnedRaces"), Some(json!([])));
+        let kept = session();
+        assert_eq!(kept.minions, ["BG_MURLOC"]);
+        assert_eq!(kept.races, ["MECH"]);
+
+        // 入参缺字段：不成立（命令体回 invalid）
+        let incomplete = BgPinRequest {
+            op: BgPinOp::Remember,
+            ..BgPinRequest::default()
+        };
+        assert!(write_bg_pin(&ctx, &incomplete, ctx.settings_order().fresh()).is_none());
     }
 }

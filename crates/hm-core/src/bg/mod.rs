@@ -29,6 +29,7 @@
 //! | `shared/bgTribes.ts` | [`tribes`] |
 //! | `shared/bgView.ts` 的 `bgMinionInAvailableRaces` / `bgPoolRemainingDoubt` | [`view`] |
 //! | （Rust 新增，WP-4C）饰品 / 黑暗赠礼选择与本机统计 | [`offers`] |
+//! | （WASM 批 5 O-05）`overlayBg.ts` + `overlayBg/*.ts`、`shared/overlay/bg.ts`、`shared/bgTribes.ts` 的面板口径与置顶 | [`panel`]（`AppState.bgPanel`、`bg-pin` 的决策） |
 //!
 //! # 输入：`BgContext`
 //!
@@ -58,6 +59,7 @@ pub mod hp_curve;
 pub mod leaderboard;
 pub mod offers;
 pub mod ops;
+pub mod panel;
 pub mod pool;
 pub mod session;
 pub mod tracker_bridge;

@@ -3,7 +3,7 @@
 // 整帧状态 AppState 与宿主面：炉石 / 侧车 / 存档问题 / 卡库 / 云统计 / meta
 
 import type { ArenaDraftVM } from './arenaDraft.js';
-import type { BgPoolVM, BgVM } from './battlegrounds.js';
+import type { BgPanelVM, BgPoolVM, BgVM } from './battlegrounds.js';
 import type { DeckVM } from './cards.js';
 import type { BoardVM, CoinPlay, CounterBadgeVM, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppPanelVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
 import type { DeckPanelVM } from './deckPanel.js';
@@ -823,4 +823,8 @@ oppPanel?: OppPanelVM,
 /**
  * 悬浮层构筑·卡组面板的面板级口径（WASM 批 4 O-01：告警行 / 底栏「今日」与思考胶囊）；宿主每帧恒给，热帧里、只发悬浮层类窗口
  */
-deckPanel?: DeckPanelVM, };
+deckPanel?: DeckPanelVM, 
+/**
+ * 战棋面板（WASM 批 5 O-05）：环境行 / 英雄行 / 候选 / 上次战斗 / 今日战棋 / 置顶 / 随从池派生；有战棋 VM 时宿主每帧给，只发悬浮层类窗口
+ */
+bgPanel?: BgPanelVM, };

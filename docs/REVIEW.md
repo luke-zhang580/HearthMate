@@ -561,6 +561,6 @@ docs 下现存文件：
 | [`侧车协议v2.md`](侧车协议v2.md)                             | 规格：内存侧车的 stdout 协议（`crates/hm-memory` 引用）                 |
 | [`rust/00-架构与阶段.md`](rust/00-架构与阶段.md)             | 规格：crate 划分、序列化契约、金标口径                                  |
 | [`rust/01-前端桥.md`](rust/01-前端桥.md)                     | 规格：`window.api` shim、`IPC_ARG_NAMES` 登记面、CSP                    |
-| [`rust/02-装配现状与出包.md`](rust/02-装配现状与出包.md)     | 记录：装配现状、67 条命令状态、Windows 出包、用户升级说明               |
+| [`rust/02-装配现状与出包.md`](rust/02-装配现状与出包.md)     | 记录：装配现状、68 条命令状态、Windows 出包、用户升级说明               |
 | [`rust/03-补丁日与规则维护.md`](rust/03-补丁日与规则维护.md) | 规程：补丁日 / 新扩展上线前后的录日志、检查清单与待更新文件（F1-R3）    |
 | `ui-design/`                                                 | 规格：设计规范、画板与原型（`tokens.test.ts` 会读 `tokens.css` 与画板） |

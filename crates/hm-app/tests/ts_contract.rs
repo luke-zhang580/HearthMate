@@ -49,6 +49,14 @@ use hm_core::arena_draft::{
     ArenaDraftRowVM, ArenaDraftStageKind, ArenaDraftStageVM, ArenaDraftStatVM, ArenaDraftVM,
     ArenaDraftWidgetVM, ArenaStatTone,
 };
+// WASM 批 5 O-05：战棋面板与 bg-pin 的契约在 `hm_contract::bg_panel`（hm-core 经 `bg::panel` 重导出）
+use hm_core::bg::panel::{
+    BgCombatColumnVM, BgCombatSide, BgEnvVM, BgHeroBoardVM, BgHeroCloudVM, BgHeroPickRowVM,
+    BgHeroRowVM, BgHeroTierVM, BgHpCurveVM, BgKvRowVM, BgKvTipVM, BgLastCombatVM, BgOfferPanelVM,
+    BgOfferRowVM, BgPanelVM, BgPinKind, BgPinOp, BgPinReply, BgPinRequest, BgPinsVM, BgPlaceTone,
+    BgPlaceVM, BgPoolPanelVM, BgPoolPinnedVM, BgRaceChipVM, BgRecentBoardVM, BgSessionLineVM,
+    BgSessionMetricVM, BgShopChipVM, BgSubChipKind, BgSubChipVM, BgTribesVM,
+};
 use hm_core::counters::badges::{CounterBadgeTone, CounterBadgeVM};
 // WASM 批 4 O-01：悬浮层构筑·卡组面板的契约在 `hm_contract::deck_panel`（hm-core 经 `deck_panel` 重导出）
 use hm_core::deck_panel::{
@@ -238,6 +246,39 @@ fn modules() -> Vec<Module> {
                 BgPoolTierVM,
                 BgPoolRemainingDoubt,
                 BgPoolVM,
+                // WASM 批 5（w5-host-bg，O-05）：战棋面板 AppState.bgPanel 与 bg-pin 的入参 / 回包（类型在 hm-contract::bg_panel）
+                BgPinKind,
+                BgPinOp,
+                BgSubChipKind,
+                BgPlaceTone,
+                BgCombatSide,
+                BgKvRowVM,
+                BgKvTipVM,
+                BgPinsVM,
+                BgRaceChipVM,
+                BgSubChipVM,
+                BgTribesVM,
+                BgShopChipVM,
+                BgEnvVM,
+                BgHpCurveVM,
+                BgHeroPickRowVM,
+                BgOfferRowVM,
+                BgOfferPanelVM,
+                BgPlaceVM,
+                BgHeroTierVM,
+                BgHeroCloudVM,
+                BgRecentBoardVM,
+                BgHeroBoardVM,
+                BgHeroRowVM,
+                BgCombatColumnVM,
+                BgLastCombatVM,
+                BgSessionMetricVM,
+                BgSessionLineVM,
+                BgPoolPinnedVM,
+                BgPoolPanelVM,
+                BgPanelVM,
+                BgPinRequest,
+                BgPinReply,
             ],
         },
         Module {

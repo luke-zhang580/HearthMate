@@ -10,7 +10,7 @@
 
 /// 全部应用命令名（snake_case），顺序照抄 `archive/electron-ts:src/main/ipcSchema.ts` 的
 /// `IPC_CHANNEL_POLICY`。
-pub const IPC_COMMANDS: [&str; 67] = [
+pub const IPC_COMMANDS: [&str; 68] = [
     "get_state",
     "renderer_ready",
     "set_lang",
@@ -85,4 +85,6 @@ pub const IPC_COMMANDS: [&str; 67] = [
     "restore_prev_settings",
     // WASM 批 3（w3-host-schema，M-08）：设置页宿主元数据（行 / 控件 / 依赖规则 / 普通模式排布）
     "get_settings_ui_schema",
+    // WASM 批 5（w5-host-bg，O-05）：战棋随从 / 种族置顶与「记住置顶」的宿主写入（本局置顶在宿主内存）
+    "bg_pin",
 ];

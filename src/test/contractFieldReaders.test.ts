@@ -121,6 +121,17 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'OwnHandCardVM.sourceKind': 'WASM 页面读（TS 不读）',
   'OppGuessCardVM.probPct': 'WASM 页面读（TS 不读）',
   'SessionPillRowVM.labelTemplate': 'WASM 页面读（TS 不读）',
+  // ── WASM 批 5（w5-host-bg，O-05）：hm-ui 战棋面板读宿主 bgPanel 与 bg-pin；TS 悬浮层照旧自己算、本局置顶仍在模块内存 ──
+  'BgHpCurveVM.minePoints': 'WASM 页面读（TS 不读）',
+  'BgHpCurveVM.oppPoints': 'WASM 页面读（TS 不读）',
+  'BgHpCurveVM.mineLegend': 'WASM 页面读（TS 不读）',
+  'BgHpCurveVM.oppLegend': 'WASM 页面读（TS 不读）',
+  'BgOfferRowVM.mineLow': 'WASM 页面读（TS 不读）',
+  'BgHeroTierVM.lastUpRound': 'WASM 页面读（TS 不读）',
+  'BgHeroRowVM.hpText': 'WASM 页面读（TS 不读）',
+  'BgLastCombatVM.columns': 'WASM 页面读（TS 不读）',
+  'BgPoolPanelVM.pinnedMinions': 'WASM 页面读（TS 不读）',
+  'BgPinRequest.op': 'WASM 页面读（TS 不读）',
   // ── WASM 批 3（w3-host-schema，M-08）：hm-ui 设置页读宿主元数据 get-settings-ui-schema；TS 渲染层照旧读 settingsMeta.SETTING_ROWS ──
   'SettingControl.thumbId': 'WASM 页面读（TS 不读）',
   'SettingControl.levels': 'WASM 页面读（TS 不读）',
