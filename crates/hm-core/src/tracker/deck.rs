@@ -306,6 +306,8 @@ impl Tracker {
                     initial: e.initial,
                     remaining: e.remaining,
                     premium: e.premium,
+                    // 卡组面板的逐行口径（概率 / 联动 / 灰显……）由帧装配叠（`crate::deck_panel`）
+                    ..CardVM::default()
                 }
             })
             .collect();
@@ -374,6 +376,7 @@ impl Tracker {
                                 ),
                             },
                             premium: None,
+                            ..CardVM::default()
                         }
                     })
                     .collect();
@@ -474,6 +477,8 @@ impl Tracker {
             runes,
             record: None,
             model_tainted: self.cs.my_deck_model_tainted.then_some(true),
+            // 联动键 / 概率列 / 来源注记由帧装配叠（`crate::deck_panel`，WASM 批 4 O-01）
+            ..DeckVM::default()
         })
     }
 

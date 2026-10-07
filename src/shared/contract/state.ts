@@ -6,6 +6,7 @@ import type { ArenaDraftVM } from './arenaDraft.js';
 import type { BgPoolVM, BgVM } from './battlegrounds.js';
 import type { DeckVM } from './cards.js';
 import type { BoardVM, CoinPlay, CounterBadgeVM, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppPanelVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
+import type { DeckPanelVM } from './deckPanel.js';
 import type { OverlayVM } from './overlay.js';
 import type { ArenaOfferVM, ArenaRedraftVM, WrTone } from './records.js';
 import type { AppSettings, SkinFrameVM, UiMode } from './settings.js';
@@ -818,4 +819,8 @@ arenaDraft?: ArenaDraftVM,
 /**
  * 对手面板（WASM 批 4 O-02）：头部 chip 与提示（含云端环境胜率）、手牌分区计数、区块显隐、奥秘助手标题与演示数据；宿主每帧恒给，只发悬浮层类窗口
  */
-oppPanel?: OppPanelVM, };
+oppPanel?: OppPanelVM, 
+/**
+ * 悬浮层构筑·卡组面板的面板级口径（WASM 批 4 O-01：告警行 / 底栏「今日」与思考胶囊）；宿主每帧恒给，热帧里、只发悬浮层类窗口
+ */
+deckPanel?: DeckPanelVM, };

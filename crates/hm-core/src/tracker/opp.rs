@@ -320,6 +320,8 @@ impl Tracker {
                         initial: e.initial,
                         remaining: e.remaining,
                         premium: None,
+                        // 抽牌概率 / 灰显由帧装配叠（`crate::deck_panel`，WASM 批 4 O-01）
+                        ..CardVM::default()
                     }
                 })
                 .collect();

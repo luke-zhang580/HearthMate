@@ -81,3 +81,7 @@ pub mod overlay_stage;
 /// 构筑对手面板 / 奥秘 / 墓地 / 持续物 / 场面标记的宿主口径（WASM 批 4 O-02）：对局态 VM 上语义字段引用的枚举
 /// （手牌来源 / 入手回合 / 墓地机制池 / 场面关键词）与 `AppState.oppPanel` 的形状；宿主经 `hm_core::opp_panel` 判定并重导出。
 pub mod opp_panel;
+
+/// 悬浮层构筑·卡组面板的契约（WASM 批 4 O-01）：抽牌概率 / meta 胜率行 / 来源注记 / 手牌来源与费用档、面板级的告警行
+/// 与底栏胶囊（`AppState.deckPanel`）；宿主经 `hm_core::deck_panel` 判定并重导出。
+pub mod deck_panel;

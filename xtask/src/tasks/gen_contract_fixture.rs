@@ -7,7 +7,8 @@
 //! `CountersVM` 逐字段铺满；其余各 VM 是本文件末尾 `STATE_TEMPLATE` 里「每个可选字段都有值」的
 //! 饱和样本——由 JS 版对象字面量逐字段转写（`cardLite` / `UI_TEXT_FULL` / `SKIN_VM_MAIN` /
 //! `SKIN_VM_OVERLAY` / 展开语法已展开；转写基准是 int/r10 的 JS 版，含 status.page / onboarding、
-//! overlay、counterBadges、skin；arenaDraft 由 w5-host-arena 两版同步补上），`settings` / `counters` 两处是 null 占位。契约加了字段，在模板里
+//! overlay、counterBadges、skin、arenaDraft、oppPanel、deck 逐行口径与 deckPanel），`settings` / `counters` 两处是 null 占位。
+//! 模板 = JS 版产出的样本把这两处置 null（编排者合并时按此重建）。契约加了字段，在模板里
 //! 补上值再跑本任务。
 //!
 //! 用法：无参数。
@@ -516,7 +517,49 @@ const STATE_TEMPLATE: &str = r##"{
         "rarity": "COMMON",
         "initial": 2,
         "remaining": 1,
-        "premium": 1
+        "premium": 1,
+        "drawOdds": {
+          "pct": "3.8%",
+          "within": [
+            {
+              "draws": 2,
+              "pct": "7.7%"
+            },
+            {
+              "draws": 3,
+              "pct": "11.5%"
+            }
+          ]
+        },
+        "meta": {
+          "line": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "note": "cloud",
+          "sampleN": 1200
+        },
+        "linked": true,
+        "hidden": true,
+        "depleted": true
       }
     ],
     "createdCards": [
@@ -575,7 +618,31 @@ const STATE_TEMPLATE: &str = r##"{
         "creatorName": "兽群呼唤",
         "turnsInHand": 1,
         "forged": true,
-        "stolen": true
+        "stolen": true,
+        "sourceKind": "stolen",
+        "costDelta": "down",
+        "turnLabel": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
       }
     ],
     "runes": {
@@ -604,7 +671,51 @@ const STATE_TEMPLATE: &str = r##"{
         ],
         "pos": 2,
         "source": "dredge",
-        "position": "top"
+        "position": "top",
+        "sourceText": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        },
+        "positionText": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
       }
     ],
     "bottomKnown": [
@@ -625,7 +736,79 @@ const STATE_TEMPLATE: &str = r##"{
         "position": 3
       }
     ],
-    "modelTainted": true
+    "modelTainted": true,
+    "linkKeys": [
+      "CS2_029"
+    ],
+    "oddsColumn": true,
+    "metaNotes": {
+      "sample": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "cloud": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "cloudUnsliced": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      }
+    }
   },
   "opp": {
     "klass": "MAGE",
@@ -737,7 +920,8 @@ const STATE_TEMPLATE: &str = r##"{
         "seen": true,
         "prob": 0.62,
         "core": true,
-        "unplayable": false
+        "unplayable": false,
+        "probPct": "62.0%"
       }
     ],
     "history": {
@@ -1831,6 +2015,88 @@ const STATE_TEMPLATE: &str = r##"{
         "semanticScheme": "deuteranopia",
         "panelAlpha": 0.94
       }
+    }
+  },
+  "deckPanel": {
+    "alerts": [
+      {
+        "tone": "unknown",
+        "text": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
+      }
+    ],
+    "session": {
+      "face": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "rows": [
+        {
+          "labelKey": "session.bgAvg",
+          "labelTemplate": true,
+          "value": "3.3"
+        }
+      ]
+    },
+    "think": {
+      "key": "status.row.text",
+      "vars": {
+        "n": {
+          "num": 2.5
+        }
+      },
+      "plural": 3,
+      "fallback": {
+        "raw": "fallback"
+      },
+      "raw": "raw",
+      "parts": [
+        {
+          "key": "misc.part"
+        }
+      ],
+      "sepKey": "misc.sep",
+      "sep": " · ",
+      "format": "clock",
+      "num": 1.5
     }
   },
   "arenaDraft": {

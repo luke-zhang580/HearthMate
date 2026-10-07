@@ -111,6 +111,16 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'EffectVM.atkDurability': 'WASM 页面读（TS 不读）',
   'OppSecretsVM.floatReady': 'WASM 页面读（TS 不读）',
   'OppPanelVM.subTip': 'WASM 页面读（TS 不读）',
+  // ── WASM 批 4（w4-host-deckpanel，O-01）：hm-ui 卡组面板读宿主的逐行概率 / 胜率行 / 标签；TS 悬浮层照旧自己算 ──
+  'CardVM.drawOdds': 'WASM 页面读（TS 不读）',
+  'DeckVM.oddsColumn': 'WASM 页面读（TS 不读）',
+  'DeckVM.metaNotes': 'WASM 页面读（TS 不读）',
+  'MetaNotesVM.cloudUnsliced': 'WASM 页面读（TS 不读）',
+  'DeckKnownCardVM.sourceText': 'WASM 页面读（TS 不读）',
+  'DeckKnownCardVM.positionText': 'WASM 页面读（TS 不读）',
+  'OwnHandCardVM.sourceKind': 'WASM 页面读（TS 不读）',
+  'OppGuessCardVM.probPct': 'WASM 页面读（TS 不读）',
+  'SessionPillRowVM.labelTemplate': 'WASM 页面读（TS 不读）',
   // ── WASM 批 3（w3-host-schema，M-08）：hm-ui 设置页读宿主元数据 get-settings-ui-schema；TS 渲染层照旧读 settingsMeta.SETTING_ROWS ──
   'SettingControl.thumbId': 'WASM 页面读（TS 不读）',
   'SettingControl.levels': 'WASM 页面读（TS 不读）',

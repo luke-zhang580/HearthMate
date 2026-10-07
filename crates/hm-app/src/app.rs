@@ -1438,6 +1438,9 @@ pub fn compose_frame(
     // WASM 批 4（O-02）：原型云端胜率（`opp.archetype.cloudWr`）与对手面板 VM——读脱敏之后的对手名、本帧
     // `opp` / `secrets` / `game`、云统计分片与下发的那份设置分片
     attach_opp_panel(&mut snapshot, &shell.settings.1, &data.cloud.value);
+    // WASM 批 4（O-01）：构筑·卡组面板的逐行口径与面板级 VM，读本帧 `deck` / `opp` / `game` / `hs` / `session`、
+    // 下发的设置分片与 meta / 云统计分片原值
+    attach_deck_panel(&mut snapshot, &shell.settings.1, data);
     // 只给部分窗口的字段先摘下（r10-gaps-b）：其余字段照旧只序列化一次，再按受众拼回
     let scoped = scoped_fields(&mut snapshot);
     // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_json` 跳过
@@ -1494,6 +1497,8 @@ fn scoped_json<T: serde::Serialize>(key: &str, value: &T) -> String {
 ///   `ScopedField::overlay_only("counterBadges", snapshot.counter_badges.take().map(|v| scoped_json("counterBadges", &v)))`。
 ///   批 4 O-02 的 `oppPanel`（w4-host-opppanel，对手面板）同此——主窗不画对手面板；`opp.archetype.cloudWr` 在 `opp`
 ///   里，各窗口都收。
+///   批 4 O-01 的 `deckPanel`（w4-host-deckpanel：卡组面板告警行 / 底栏胶囊）同此。逐行口径挂在 `deck` / `opp` 里，
+///   不裁剪（主窗卡组页也读 `deck`）。
 ///
 /// 键名写线上名（camelCase），与契约的 serde 名一致（`frame_scoped_fields_*` 用例对拍）。
 fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::ScopedField> {
@@ -1541,6 +1546,14 @@ fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::S
             .opp_panel
             .take()
             .map(|panel| scoped_json("oppPanel", &panel)),
+    ));
+    // 构筑·卡组面板的面板级 VM（w4-host-deckpanel，O-01：告警行 / 底栏胶囊）同属悬浮层类：主窗帧不带
+    out.push(ScopedField::overlay_only(
+        "deckPanel",
+        snapshot
+            .deck_panel
+            .take()
+            .map(|vm| scoped_json("deckPanel", &vm)),
     ));
     out
 }
@@ -1710,6 +1723,27 @@ fn attach_opp_panel(snapshot: &mut hm_core::types::AppState, settings: &Value, c
         flags: OppPanelFlags::from_settings_json(settings),
     });
     snapshot.opp_panel = Some(panel);
+}
+
+/// 悬浮层构筑·卡组面板（WASM 批 4，O-01；[`hm_core::deck_panel`]）：`deck` / `opp` 的逐行口径（抽牌概率、meta 胜率、
+/// 联动、显示已抽过滤与灰显、牌库已知牌与手牌标签）与 `AppState.deckPanel`（告警行、底栏胶囊；宿主每帧恒给）。
+///
+/// 纯计算、锁外：设置读下发给渲染层的那份脱敏分片（四项开关都不是密钥）；meta 胜率按卡 id 在 `metaStats` /
+/// `metaStatsSources` 分片原值里多键回查（只查本帧卡组行，不反序列化整张表），云统计来源句读 `cloud` 分片的
+/// `constructed`。不读时钟，内容不变时热帧去重照常生效。必须在 `attach_shell_vm` 之后（读叠好的 `hs`）。
+fn attach_deck_panel(snapshot: &mut hm_core::types::AppState, settings: &Value, data: &DataPlane) {
+    use hm_core::deck_panel::{DeckPanelSettings, MetaTables};
+    let meta = MetaTables {
+        stats: Some(&*data.meta.value),
+        sources: Some(&*data.meta_sources.value),
+        sample: data.meta_sample,
+        cloud: Some(&*data.cloud.value),
+    };
+    hm_core::deck_panel::attach_deck_panel(
+        snapshot,
+        DeckPanelSettings::from_settings_json(settings),
+        &meta,
+    );
 }
 
 /// 把 [`StoreLookups`] 叠到对局态快照上（TS `buildState` 里读 store 的那几处）。
@@ -4408,6 +4442,8 @@ mod tests {
         want.insert("skin".to_string());
         // WASM 批 4（O-02）：`oppPanel` 同样是可选字段、生产装配每帧恒给
         want.insert("oppPanel".to_string());
+        // WASM 批 4（O-01）：`deckPanel` 同样是可选字段、生产装配每帧恒给（告警为空表时也在）
+        want.insert("deckPanel".to_string());
         let got: BTreeSet<String> = s.keys().cloned().collect();
         assert_eq!(got, want, "顶层键集合必须与 AppState 契约一致");
         let health = &s["status"]["health"];
@@ -4512,8 +4548,8 @@ mod tests {
             full["status"]["arenaContext"]
         );
         assert_eq!(lite["overlay"], full["overlay"], "悬浮层收整份 overlay");
-        // 计数徽章（O-03）与对手面板（O-02）同属悬浮层类：主窗帧整键不带，悬浮层收整份
-        for key in ["counterBadges", "oppPanel"] {
+        // 计数徽章（O-03）、对手面板（O-02）与卡组面板（O-01）同属悬浮层类：主窗帧整键不带，悬浮层收整份
+        for key in ["counterBadges", "oppPanel", "deckPanel"] {
             assert!(full.get(key).is_some(), "全量带 {key}");
             assert!(main.get(key).is_none(), "主窗帧无 {key}");
             assert_eq!(lite[key], full[key], "悬浮层收整份 {key}");
@@ -4524,6 +4560,7 @@ mod tests {
             obj.remove("overlay");
             obj.remove("counterBadges");
             obj.remove("oppPanel");
+            obj.remove("deckPanel");
         }
         assert_eq!(main, rest, "其余字段与全量相同（主窗）");
         assert_eq!(lite, rest, "其余字段与全量相同（悬浮层）");
@@ -4535,12 +4572,14 @@ mod tests {
                 ..hm_core::types::StatusVM::default()
             }),
             overlay: Some(hm_core::overlay_vm::OverlayVM::default()),
+            deck_panel: Some(hm_core::deck_panel::DeckPanelVM::default()),
             ..hm_core::types::AppState::default()
         })
         .expect("契约");
         assert!(contract["status"].get("page").is_some());
         assert!(contract["status"].get("onboarding").is_some());
         assert!(contract.get("overlay").is_some());
+        assert!(contract.get("deckPanel").is_some());
     }
 
     /// WASM 批 4 O-00：`overlay` 由帧装配叠上、进热帧——场景 / 本局标识读本帧对局态，阶段标记读设置里的
@@ -4998,6 +5037,114 @@ mod tests {
         let nick = &masked["oppPanel"]["chips"][1]["text"]["raw"];
         assert_eq!(nick, &masked["opp"]["name"], "昵称取脱敏之后的名字");
         assert_ne!(nick, &json!("Foo"));
+    }
+
+    /// WASM 批 4（O-01）：卡组面板的逐行口径由帧装配叠进 `deck`，面板级 VM 挂 `deckPanel`——概率读本帧牌库，
+    /// meta 胜率按卡 id 在 `metaStats` 分片原值里多键回查（`CORE_EX1_277` 命中表里的 `EX1_277`），联动读对手生成牌的
+    /// 可能牌；关掉概率设置后概率与胜率行一起撤掉。出厂设置下思考胶囊在、今日会话缺省时没有胶囊。
+    #[test]
+    fn frame_carries_deck_panel() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let data = DataPlane {
+            meta: crate::state::ShardValue::by_content(json!({
+                "CS2_029": { "wr": 55.0, "wrN": 1200 },
+                "EX1_277": { "wr": 48.25, "wrReliable": false },
+            })),
+            meta_sources: crate::state::ShardValue::by_content(json!({
+                "CS2_029": { "wr": "local" },
+            })),
+            ..DataPlane::default()
+        };
+        let card = |id: &str, remaining: i64| hm_core::types::CardVM {
+            card_id: id.to_string(),
+            initial: 2,
+            remaining,
+            ..hm_core::types::CardVM::default()
+        };
+        let engine = || super::EngineFrameInput {
+            snapshot: hm_core::types::AppState {
+                game: hm_core::types::GameVM {
+                    in_game: true,
+                    turn: 3,
+                    game_type: Some("GT_RANKED".to_string()),
+                    ..hm_core::types::GameVM::default()
+                },
+                deck: Some(hm_core::types::DeckVM {
+                    cards: vec![
+                        card("CS2_029", 2),
+                        card("CORE_EX1_277", 1),
+                        card("CS2_032", 0),
+                    ],
+                    total_remaining: 3,
+                    ..hm_core::types::DeckVM::default()
+                }),
+                opp: hm_core::types::OppVM {
+                    hand: vec![hm_core::types::OppHandCardVM {
+                        origin: hm_core::types::OppHandOrigin::Created,
+                        creator_card_id: Some("SRC_001".to_string()),
+                        possible_cards: Some(vec![hm_core::types::PossibleCardVM {
+                            card_id: "VAN_EX1_277".to_string(),
+                            ..hm_core::types::PossibleCardVM::default()
+                        }]),
+                        ..hm_core::types::OppHandCardVM::default()
+                    }],
+                    ..hm_core::types::OppVM::default()
+                },
+                ..hm_core::types::AppState::default()
+            },
+            ..super::EngineFrameInput::default()
+        };
+        let hot = super::build_frame_with(&mut c, engine(), 1, &data).hot_map();
+        let cards = &hot["deck"]["cards"];
+        assert_eq!(
+            cards[0]["drawOdds"],
+            json!({ "pct": "66.7%", "within": [
+                { "draws": 2, "pct": "100.0%" },
+                { "draws": 3, "pct": "100.0%" },
+            ] })
+        );
+        assert_eq!(
+            cards[0]["meta"],
+            json!({ "line": { "key": "meta.wr", "vars": { "wr": { "raw": "55" } } }, "sampleN": 1200 })
+        );
+        assert_eq!(cards[1]["linked"], json!(true), "对手生成牌的可能牌含它");
+        assert_eq!(
+            cards[1]["meta"]["line"],
+            json!({ "parts": [
+                { "key": "meta.wr", "vars": { "wr": { "raw": "48.3" } } },
+                { "key": "state.lowSample" },
+            ], "sep": " · " })
+        );
+        assert_eq!(
+            cards[2]["depleted"],
+            json!(true),
+            "抽光的行灰显留位（出厂「显示已抽」开）"
+        );
+        assert!(cards[2].get("drawOdds").is_none(), "抽光的行不写概率");
+        assert!(cards[2].get("hidden").is_none());
+        assert_eq!(hot["deck"]["linkKeys"], json!(["CS2_029", "EX1_277"]));
+        assert_eq!(hot["deck"]["oddsColumn"], json!(true));
+        let panel = &hot["deckPanel"];
+        assert_eq!(panel["alerts"], json!([]));
+        assert!(panel.get("session").is_none(), "今日会话缺省：不出胶囊");
+        assert_eq!(panel["think"]["key"], json!("counter.think"));
+
+        let mut patch = serde_json::Map::new();
+        patch.insert("overlayDrawOdds".to_string(), json!(false));
+        patch.insert("overlayShowDrawn".to_string(), json!(false));
+        c.settings.set(&patch).expect("写盘");
+        let off = super::build_frame_with(&mut c, engine(), 2, &data).hot_map();
+        let cards = &off["deck"]["cards"];
+        assert!(cards[0].get("drawOdds").is_none() && cards[0].get("meta").is_none());
+        assert!(off["deck"].get("oddsColumn").is_none());
+        assert_eq!(
+            cards[2]["hidden"],
+            json!(true),
+            "「显示已抽」关：抽光的行不进主列表"
+        );
+        assert!(cards[2].get("depleted").is_none());
     }
 
     /// 分片键必须全部在（否则渲染层第一帧拿不到 settings / metaStats）。

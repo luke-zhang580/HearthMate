@@ -141,7 +141,12 @@ core?: boolean,
 /**
  * 按基础费用，对手下回合法力不够打出（未计减费 / 过载）
  */
-unplayable?: boolean, };
+unplayable?: boolean, 
+/**
+ * 推测概率的上屏文案（WASM 批 4 O-01，与 `CardVM.drawOdds` 同一份一位小数百分比）：未见、有 `prob`、
+ * 且这一段是推测（未导入卡组、至少一张给了 `prob`）时给
+ */
+probPct?: string, };
 
 export type OppHistoryVM = { wins: number, losses: number, };
 
