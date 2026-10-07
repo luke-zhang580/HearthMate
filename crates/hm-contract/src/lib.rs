@@ -38,3 +38,7 @@ pub mod deck_rules;
 /// 设置页「计数器」组的纯规则（M-08 ①，WASM 批 3）：三态表、待确认层、五小节与「已改动」计数；`hm-ui` 直接调，
 /// 宿主 `set-ui-mode` 的计数器补丁经 `hm_core::counters_ui` 调同一份。
 pub mod counters_ui;
+
+/// 全局热键的捕获与加速键口径（M-08 ②，WASM 批 3；IR2-C-02 / IR2-J-12）：`KeyboardEvent` → `global-hotkey` 可解析的
+/// 加速键、落盘值归一、同一组合判定；`hm-ui` 直接调，宿主设置净化 / 注册前经 `hm_core::hotkey` 调同一份。
+pub mod hotkey;

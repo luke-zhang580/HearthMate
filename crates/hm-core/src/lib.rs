@@ -83,6 +83,12 @@ pub mod counters_ui {
     pub use hm_contract::counters_ui::*;
 }
 
+/// 全局热键的捕获与加速键口径（M-08 ②，WASM 批 3）：定义在 [`hm_contract::hotkey`]（`hm-ui` 的捕获框直接调），
+/// 这里重导出给宿主——`hm-app` 的设置净化（热键键落盘值归一）与注册前归一（`hotkeys::parse_accelerator`）同一份。
+pub mod hotkey {
+    pub use hm_contract::hotkey::*;
+}
+
 /// 跨 crate 共用的小纯函数（SHA-256、公历换算）。
 pub mod util;
 
