@@ -79,7 +79,7 @@ fn install_restore_toast(ctx: AppCtx) {
             return;
         }
         // 存储不可用：只按内存记一次
-        let _stored = session_storage("setItem", &[RESTORE_NOTICE_KEY, &id]);
+        let _stored = session_storage("setItem", &[RESTORE_NOTICE_KEY, id.as_str()]);
         let lang = ctx
             .state
             .with_untracked(|s| lang_or_default(s.as_deref().map_or("", |s| s.lang.as_str())));

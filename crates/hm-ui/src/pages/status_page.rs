@@ -764,3 +764,147 @@ pub fn StatusPage() -> impl IntoView {
         </section>
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, HashSet};
+
+    use hm_contract::types::{StatusActionKind, UiText};
+
+    use super::*;
+    use crate::i18n::I18n;
+
+    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
+        let tr = Tr::default();
+        let dict: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        tr.set(I18n::new("zh-CN".to_owned(), dict));
+        tr
+    }
+
+    /// 行表与宿主 `hm_app::status_page::row_slots` 同序同组（27 个 `.v` id，index.html 的 DOM 顺序）
+    #[test]
+    fn row_table_matches_host_slots() {
+        let ids: Vec<(&str, StatusGroup)> = GROUPS
+            .iter()
+            .flat_map(|g| g.rows.iter().map(move |r| (r.v_id, g.group)))
+            .collect();
+        let expect = [
+            ("st-hspath", StatusGroup::Game),
+            ("st-logsdir", StatusGroup::Game),
+            ("st-process", StatusGroup::Game),
+            ("st-scene", StatusGroup::Game),
+            ("st-logconfig", StatusGroup::Game),
+            ("st-overlay", StatusGroup::Game),
+            ("st-cards", StatusGroup::Data),
+            ("st-update", StatusGroup::Data),
+            ("st-store", StatusGroup::Data),
+            ("st-pending-matches", StatusGroup::Data),
+            ("st-loops", StatusGroup::Data),
+            ("st-net", StatusGroup::Data),
+            ("st-catchup", StatusGroup::Data),
+            ("st-ingest", StatusGroup::Data),
+            ("st-local-unresolved", StatusGroup::Data),
+            ("st-restore", StatusGroup::Data),
+            ("st-archetypes", StatusGroup::Data),
+            ("st-obs", StatusGroup::Integrations),
+            ("st-twitch", StatusGroup::Integrations),
+            ("st-http-overlay", StatusGroup::Integrations),
+            ("st-http-token", StatusGroup::Integrations),
+            ("st-cloud", StatusGroup::Integrations),
+            ("st-mem", StatusGroup::Integrations),
+            ("st-hswindow", StatusGroup::Integrations),
+            ("st-mem-arena", StatusGroup::Integrations),
+            ("st-hotkey", StatusGroup::System),
+            ("st-autolaunch", StatusGroup::System),
+        ];
+        assert_eq!(ids, expect);
+        // 外层 id 一律是 `<.v id>-row`；首帧前露出的只有 index.html 里不带 hidden 的七行
+        for g in &GROUPS {
+            for r in g.rows {
+                if let Some(row_id) = r.row_id {
+                    assert_eq!(row_id, format!("{}-row", r.v_id));
+                }
+            }
+        }
+        let shown: HashSet<&str> = GROUPS
+            .iter()
+            .flat_map(|g| g.rows.iter().filter(|r| r.shown).map(|r| r.v_id))
+            .collect();
+        let expect_shown: HashSet<&str> = [
+            "st-hspath",
+            "st-logsdir",
+            "st-process",
+            "st-scene",
+            "st-logconfig",
+            "st-cards",
+            "st-cloud",
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(shown, expect_shown);
+    }
+
+    fn vm_row(id: &str, tone: StatusTone, text: UiText) -> StatusPageRowVM {
+        StatusPageRowVM {
+            id: id.to_owned(),
+            tone,
+            text,
+            ..StatusPageRowVM::default()
+        }
+    }
+
+    /// 宿主报告 §7.1：浏览器源就绪（info +「—」）拉到地址后改写成 ok + 脱敏地址；启动失败（err）不动
+    #[test]
+    fn http_overlay_row_is_rewritten_only_when_ready() {
+        let tr = tr_with(&[("status.httpOverlay.failed", "启动失败")]);
+        let ready = vm_row(HTTP_OVERLAY_ROW, StatusTone::Info, UiText::raw("—"));
+        let url = "http://127.0.0.1:8765/overlay?token=abcdef123456";
+        let m = row_model(tr, &ready, "zh-CN", Some(url));
+        assert_eq!(m.tone, StatusTone::Ok);
+        assert_eq!(m.text, "http://127.0.0.1:8765/overlay?token=••••••123456");
+        assert_eq!(m.tip, m.text);
+        let pending = row_model(tr, &ready, "zh-CN", None);
+        assert_eq!(
+            (pending.tone, pending.text.as_str()),
+            (StatusTone::Info, "—")
+        );
+        let mut failed = vm_row(
+            HTTP_OVERLAY_ROW,
+            StatusTone::Err,
+            UiText::key("status.httpOverlay.failed"),
+        );
+        failed.actions.push(StatusActionVM {
+            kind: StatusActionKind::DeepLink,
+            label_key: "act.goSettings".to_owned(),
+            anchor: Some("set-http-overlay-port".to_owned()),
+            message_key: None,
+        });
+        let m = row_model(tr, &failed, "zh-CN", Some(url));
+        assert_eq!((m.tone, m.text.as_str()), (StatusTone::Err, "启动失败"));
+        assert_eq!(m.actions.len(), 1);
+    }
+
+    /// TS `tipRaw`：原文进悬停（可见文案已含时不补）
+    #[test]
+    fn row_tip_appends_raw_diagnostics() {
+        let tr = tr_with(&[
+            ("logConfig.error", "日志配置写入失败：{err}"),
+            ("err.kind.perm", "权限不足"),
+        ]);
+        let mut row = vm_row(
+            "st-logconfig",
+            StatusTone::Err,
+            UiText::with_vars("logConfig.error", [("err", UiText::key("err.kind.perm"))]),
+        );
+        row.tip_raw = Some(UiText::raw("EPERM: operation not permitted"));
+        let m = row_model(tr, &row, "zh-CN", None);
+        assert_eq!(m.text, "日志配置写入失败：权限不足");
+        assert_eq!(
+            m.tip,
+            "日志配置写入失败：权限不足\nEPERM: operation not permitted"
+        );
+    }
+}
