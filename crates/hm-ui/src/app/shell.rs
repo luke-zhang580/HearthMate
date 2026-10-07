@@ -17,7 +17,7 @@
 //! `pages::status_page::sidebar_status` 渲染（读 `StatusVM.health` / `.onboarding`），版本号与更新横幅「查看」打开
 //! `pages::status_page::open_about`。
 //!
-//! 批 1 暂缺（在报告里登记）：剪贴板导入后写卡组页 `#import-msg`（卡组页归 w1-pages，这里只给 toast）。
+//! 剪贴板横幅导入同时写卡组页 `#import-msg`（`pages::deck::show_import_msg`，页外底账，回到卡组页照样看得到）。
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -504,16 +504,19 @@ fn clipboard_banner(
             let res = bridge::cmd::<_, IpcResult>("import-deck", &json!({ "text": code })).await;
             busy.set(false);
             let dict = tr.now();
-            // 三个「导入为当前卡组」入口同一套反馈（IR2-G-08）：成功收横幅 + toast；失败横幅就地改成原因
+            // 三个「导入为当前卡组」入口同一套反馈（IR2-G-08）：toast + 卡组页行内提示 `#import-msg`；成功收横幅，
+            // 失败横幅就地改成原因（TS `#clipboard-import`）
             let failure = match res {
                 Ok(r) if r.ok => {
                     clip.set(None);
+                    crate::pages::deck::show_import_msg(true, dict.text("deck.import.ok"));
                     feedback::toast(ToastKind::Ok, dict.text("decklib.used"));
                     return;
                 }
                 Ok(r) => deck_import_err_text(&dict, r.error.as_deref()),
                 Err(_) => dict.text("deck.import.err"),
             };
+            crate::pages::deck::show_import_msg(false, failure.clone());
             clip.update(|c| {
                 if let Some(c) = c {
                     c.error = Some(failure.clone());

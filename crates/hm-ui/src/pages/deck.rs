@@ -729,6 +729,17 @@ fn clear_opp_spec(tr: Tr) -> ConfirmSpec {
     }
 }
 
+thread_local! {
+    /// 我方导入表单的提示 `#import-msg`（TS 的 DOM 节点常驻、内容跨页保留）：放在页外的底账里，剪贴板横幅在别的页
+    /// 导入时也写这里，回到卡组页照样看得到（IR2-G-08 三入口同一套反馈；NEW-hmui-b1-09）。不挂页面 Owner。
+    static IMPORT_MSG: ArcRwSignal<Option<(bool, String)>> = ArcRwSignal::new(None);
+}
+
+/// 写卡组页 `#import-msg`（壳的剪贴板横幅导入用：TS `app.ts` 的 `#clipboard-import` 也写这个槽）。
+pub(crate) fn show_import_msg(ok: bool, text: String) {
+    IMPORT_MSG.with(|msg| msg.set(Some((ok, text))));
+}
+
 /// 表单一行：导入 / 清除两颗按钮的共用状态。
 #[derive(Clone, Copy)]
 struct ImportForm {
@@ -739,10 +750,14 @@ struct ImportForm {
 
 impl ImportForm {
     fn new() -> Self {
+        Self::with_msg(RwSignal::new(None))
+    }
+
+    fn with_msg(msg: RwSignal<Option<(bool, String)>>) -> Self {
         Self {
             text: RwSignal::new(String::new()),
             busy: RwSignal::new(false),
-            msg: RwSignal::new(None),
+            msg,
         }
     }
 
@@ -845,7 +860,8 @@ pub fn DeckPage() -> impl IntoView {
     let ctx = use_app();
     let tr = ctx.tr;
     let frame = Memo::new(move |_| ctx.state.with(|s| DeckFrame::of(s.as_deref())));
-    let mine = ImportForm::new();
+    // 我方表单的提示接页外底账（剪贴板横幅导入也写它）；对手表单照旧页内
+    let mine = ImportForm::with_msg(RwSignal::from(IMPORT_MSG.with(Clone::clone)));
     let opp = ImportForm::new();
     let import_ref = NodeRef::<leptos::html::Textarea>::new();
 
