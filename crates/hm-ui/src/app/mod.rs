@@ -20,6 +20,8 @@ use leptos::prelude::*;
 
 use crate::i18n::Tr;
 
+/// 深链入口（切页 + 锚点高亮；页面经它跳设置行 / 状态页按钮，r10-gaps-b）。
+pub(crate) use shell::deep_link;
 pub use shell::MainApp;
 
 /// 主窗上下文（WASM-BRIEF-w1 §2 约定字段）。

@@ -278,10 +278,15 @@ pub(crate) fn scroll_to_later(selector: String, block: &'static str) {
     });
 }
 
-/// 深链到设置页某一行（TS `ui/deepLink.ts` 的 `deepLinkSetting`）。设置页批 3 才迁移：本批只切页签，
-/// 行 id 先留在参数里（批 3 接上滚动与高亮）。行 id 收 `&str`：状态页的锚点来自宿主 VM（w2-ui-status）。
-pub(crate) fn go_settings(ctx: AppCtx, _row_id: &str) {
-    ctx.tab.set(Tab::Settings);
+/// 深链到设置页某一行（TS `ui/deepLink.ts` 的 `deepLinkSetting`）：经壳的 `crate::app::deep_link` 切页签，并把
+/// 行 id 交给页签同步——上屏后滚到该行并高亮 1.2 s（命中宿主取最近的 `.setting-row / .kv / .fold / .card`）。
+/// 行 id 收 `&str`：状态页的锚点来自宿主 VM（w2-ui-status）；空串 = 只切页签。
+///
+/// 设置页批 3 才迁：现在设置页是占位、找不到锚点，只切页签；折在 `<details>` 里的行先展开、普通模式下摘掉整组
+/// `.hidden`（TS `revealSettingAnchor`）随设置页一起接到壳的 `highlight_anchor` 前面。
+pub(crate) fn go_settings(ctx: AppCtx, row_id: &str) {
+    let anchor = (!row_id.is_empty()).then(|| row_id.to_owned());
+    crate::app::deep_link(ctx, Tab::Settings, anchor);
 }
 
 /* ───────────────────────── 卡图小图 ───────────────────────── */

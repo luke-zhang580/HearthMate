@@ -12,9 +12,8 @@ use leptos::task::spawn_local;
 use serde_json::{json, Value};
 use web_sys::Element;
 
-use super::actions::go_status_button;
 use super::model::releases_url;
-use crate::app::{app_version_label, AppCtx};
+use crate::app::{app_version_label, deep_link, AppCtx, Tab};
 use crate::bridge;
 use crate::feedback::{show_info, toast, InfoAction, InfoBody, ToastKind};
 use crate::i18n::I18n;
@@ -141,8 +140,9 @@ fn show(ctx: AppCtx, info: &AboutInfo) {
             go_settings(ctx, "set-updates");
         }));
     }
+    // TS `goDiagnostics`：`deepLink('status', 'btn-export-diagnostics')`（切到状态页、滚到导出诊断包并高亮）
     actions.push(InfoAction::new("about.feedback", true, move || {
-        go_status_button(ctx, "btn-export-diagnostics");
+        deep_link(ctx, Tab::Status, Some("btn-export-diagnostics".to_owned()));
     }));
 
     show_info(

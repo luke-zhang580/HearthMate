@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use wasm_bindgen::{JsCast, JsValue};
 
 use super::about::open_about;
-use crate::app::{AppCtx, Tab};
+use crate::app::AppCtx;
 use crate::bridge::{self, BridgeError};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
@@ -476,21 +476,4 @@ pub(crate) async fn set_ui_mode(tr: Tr, mode: UiMode, preview_done: bool) {
             toast(ToastKind::Err, save_failed(tr));
         }
     }
-}
-
-/// 深链到状态页的某颗按钮（「关于」的「反馈」→ `deepLink('status', 'btn-export-diagnostics')`）：切页后
-/// 等壳把页签同步完（它在下一帧把 `#content` 滚回顶）再聚焦目标按钮。
-pub(crate) fn go_status_button(ctx: AppCtx, id: &'static str) {
-    ctx.tab.set(Tab::Status);
-    request_animation_frame(move || {
-        request_animation_frame(move || {
-            let el = web_sys::window()
-                .and_then(|w| w.document())
-                .and_then(|d| d.get_element_by_id(id))
-                .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok());
-            if let Some(el) = el {
-                let _focused = el.focus();
-            }
-        });
-    });
 }
