@@ -28,9 +28,8 @@ use serde_json::{Map, Value};
 use super::{
     apply_live, closest, event_element, note_apply_errors, note_host_issues, patch_skin,
     prompt_name, reload_presets, reply_data, select_user_preset, skin_snapshot, sto, with_settings,
-    write_patch, IdArgs, LiveSig, Payload, SKIN_KEYS,
+    IdArgs, LiveSig, Payload, SettingsCtx, SKIN_KEYS,
 };
-use crate::app::AppCtx;
 use crate::bridge;
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
 use crate::i18n::{I18n, Tr};
@@ -61,10 +60,11 @@ struct Marks {
     restore_on: Memo<bool>,
 }
 
-pub(super) fn gallery(ctx: AppCtx) -> impl IntoView {
-    let tr = ctx.tr;
+pub(super) fn gallery(env: SettingsCtx) -> impl IntoView {
+    let tr = env.app.tr;
+    let state = env.app.state;
     let slot = Memo::new(move |_| {
-        ctx.state.with(|s| {
+        state.with(|s| {
             s.as_ref().map(|s| {
                 (
                     custom_id(&s.settings.skin_preset).to_owned(),
@@ -75,14 +75,14 @@ pub(super) fn gallery(ctx: AppCtx) -> impl IntoView {
     });
     let marks = Marks {
         selected: Memo::new(move |_| {
-            ctx.state.with(|s| {
+            state.with(|s| {
                 s.as_ref()
                     .map(|s| s.settings.skin_preset.clone())
                     .unwrap_or_default()
             })
         }),
         restore_on: Memo::new(move |_| {
-            ctx.state.with(|s| {
+            state.with(|s| {
                 s.as_ref().is_some_and(|s| {
                     has_snapshot(
                         &s.settings.prev_settings_snapshot,
@@ -97,7 +97,7 @@ pub(super) fn gallery(ctx: AppCtx) -> impl IntoView {
         slot.track();
         let dict = tr.tracked();
         let users = sto(|s| s.presets.get());
-        build_cards(ctx, &dict, &users, marks)
+        build_cards(env, &dict, &users, marks)
     };
     // IR2-E-33：选中项滚进画廊可视区（选中项变了、或画廊重建后再看一次；DOM 落定后的下一帧量）
     Effect::new(move |_| {
@@ -107,16 +107,16 @@ pub(super) fn gallery(ctx: AppCtx) -> impl IntoView {
         request_animation_frame(reveal_selected);
     });
     view! {
-        <div class="skin-presets" id="skin-presets" on:click=move |ev| on_click(ctx, &ev)>
+        <div class="skin-presets" id="skin-presets" on:click=move |ev| on_click(env, &ev)>
             {cards}
         </div>
     }
 }
 
 /// 画廊的全部卡片：首位「恢复上一个」→ 九个内置预设 → 用户预设（TS `renderPresetGallery` 重建段）。
-fn build_cards(ctx: AppCtx, d: &I18n, users: &[UserSkinPreset], marks: Marks) -> Vec<AnyView> {
+fn build_cards(env: SettingsCtx, d: &I18n, users: &[UserSkinPreset], marks: Marks) -> Vec<AnyView> {
     let light = crate::skin::prefers_light_now();
-    let (restore_skin, custom, current) = with_settings(ctx, |s, _| {
+    let (restore_skin, custom, current) = with_settings(env, |s, _| {
         // 槽位缩略图画快照那一套（TS `deriveSimple(skinInput({ ...s, ...snap }))`），没有快照画出厂
         let snap = read_snapshot(&s.prev_settings_snapshot, SettingsSnapshotKind::Skin);
         let restore = if snap.is_empty() {
@@ -313,7 +313,7 @@ fn user_card(d: &I18n, preset: &UserSkinPreset, skin: &SkinJson, marks: Marks) -
 }
 
 /// 画廊点击（W-2）：用户槽的改名 / 删除按钮 → 「恢复上一个」→ 用户预设 → 内置预设。
-fn on_click(ctx: AppCtx, ev: &web_sys::MouseEvent) {
+fn on_click(env: SettingsCtx, ev: &web_sys::MouseEvent) {
     let Some(target) = event_element(ev) else {
         return;
     };
@@ -332,9 +332,9 @@ fn on_click(ctx: AppCtx, ev: &web_sys::MouseEvent) {
             return;
         };
         if button.class_list().contains("danger") {
-            spawn_local(remove_user_skin(ctx.tr, preset));
+            spawn_local(remove_user_skin(env.app.tr, preset));
         } else {
-            spawn_local(rename_user_skin(ctx.tr, preset));
+            spawn_local(rename_user_skin(env.app.tr, preset));
         }
         return;
     }
@@ -342,15 +342,15 @@ fn on_click(ctx: AppCtx, ev: &web_sys::MouseEvent) {
         return;
     };
     if card.get_attribute("data-role").as_deref() == Some("restore") {
-        spawn_local(restore_prev(ctx));
+        spawn_local(restore_prev(env));
         return;
     }
     let Some(key) = card.get_attribute("data-preset") else {
         return;
     };
     match key.strip_prefix("custom:") {
-        Some(id) => spawn_local(select_user_preset(ctx, id.to_owned())),
-        None => apply_preset(ctx, &key),
+        Some(id) => spawn_local(select_user_preset(env, id.to_owned())),
+        None => apply_preset(env, &key),
     }
 }
 
@@ -397,12 +397,12 @@ fn preset_patch(id: &str) -> Map<String, Value> {
 
 /// 应用内置预设（TS `applyPreset`）：先把当前皮肤存进「上一个」槽（§7.4 回滚入口），写回与预览同时发出。写回失败扳回
 /// 宿主那一套（TS 此处预览会一直留着，直到下次皮肤输入变化）。
-fn apply_preset(ctx: AppCtx, id: &str) {
+fn apply_preset(env: SettingsCtx, id: &str) {
     if !PRESET_IDS.contains(&id) {
         return;
     }
-    let tr = ctx.tr;
-    let Some((patch, sig)) = with_settings(ctx, |s, lang| {
+    let tr = env.app.tr;
+    let Some((patch, sig)) = with_settings(env, |s, lang| {
         let mut patch = preset_patch(id);
         patch.insert(
             PREV_SETTINGS_SNAPSHOT_KEY.to_owned(),
@@ -420,7 +420,7 @@ fn apply_preset(ctx: AppCtx, id: &str) {
         return;
     };
     spawn_local(async move {
-        if !write_patch(tr, patch).await {
+        if !env.write(patch).await {
             crate::skin::reapply();
         }
     });
@@ -489,9 +489,9 @@ async fn remove_user_skin(tr: Tr, preset: UserSkinPreset) {
 /// 画廊首位「恢复上一个」（TS `restorePrev('skin')`）：补丁由宿主 `restore-prev-settings {kind: skin}` 在设置串行闸下按
 /// 落盘槽位拼、净化后写（只清皮肤这一类快照，IR2-G-25）；本页用同一份纯函数（`restore_patch`）拼预览。没有可恢复的键
 /// 什么都不做；高级层被宿主皮肤闸摘掉（`skinIssues`）时列原因、提示保存失败、不提示「已保存」（r10-accept-fix4 §1）。
-async fn restore_prev(ctx: AppCtx) {
-    let tr = ctx.tr;
-    let next = with_settings(ctx, |s, lang| {
+async fn restore_prev(env: SettingsCtx) {
+    let tr = env.app.tr;
+    let next = with_settings(env, |s, lang| {
         let patch = restore_patch(
             &s.prev_settings_snapshot,
             SettingsSnapshotKind::Skin,

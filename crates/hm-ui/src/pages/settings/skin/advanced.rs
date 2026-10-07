@@ -24,9 +24,8 @@ use super::{
     apply_live, closest, document, event_element, forget_live, install_live_notes, issue_text,
     js_pretty, msg_text, note_host_issues, notes_of, prompt_name, reload_presets, reply_data,
     select_user_preset, set_notes, show_msg, skin_json_text, skin_settings_map, skin_snapshot, sto,
-    with_busy, with_settings, write_patch, LiveSig, MsgText, Payload, Tone,
+    with_busy, with_settings, LiveSig, MsgText, Payload, SettingsCtx, Tone,
 };
-use crate::app::AppCtx;
 use crate::bridge;
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
 use crate::i18n::Tr;
@@ -34,11 +33,11 @@ use crate::pages::{icon, NoArgs};
 
 const EDITOR_ID: &str = "set-skin-json";
 
-pub(super) fn advanced(ctx: AppCtx) -> impl IntoView {
-    let tr = ctx.tr;
-    install_live_notes(ctx);
-    install_editor_sync(ctx);
-    let on_click = move |ev: web_sys::MouseEvent| on_button(ctx, &ev);
+pub(super) fn advanced(env: SettingsCtx) -> impl IntoView {
+    let tr = env.app.tr;
+    install_live_notes(env);
+    install_editor_sync(env);
+    let on_click = move |ev: web_sys::MouseEvent| on_button(env, &ev);
     let msg_class = move || {
         sto(|s| {
             s.msg.with(|m| match m {
@@ -80,7 +79,7 @@ pub(super) fn advanced(ctx: AppCtx) -> impl IntoView {
                 rows="10"
                 spellcheck="false"
                 on:blur=move |_| {
-                    validate_advanced(ctx, true);
+                    validate_advanced(env, true);
                 }
             ></textarea>
             <div class="btn-row" on:click=on_click>
@@ -131,26 +130,26 @@ fn note(tone: Tone, text: String) -> impl IntoView {
 }
 
 /// 两个 `.btn-row` 的点击（W-2，按按钮 id 分派；disabled 的按钮不派发 click）。
-fn on_button(ctx: AppCtx, ev: &web_sys::MouseEvent) {
+fn on_button(env: SettingsCtx, ev: &web_sys::MouseEvent) {
     let Some(button) = event_element(ev).and_then(|el| closest(&el, "button")) else {
         return;
     };
     match button.id().as_str() {
         "btn-skin-validate" => {
-            validate_advanced(ctx, false);
+            validate_advanced(env, false);
         }
-        "btn-skin-format" => format_editor(ctx),
-        "btn-skin-import" => spawn_local(import(ctx)),
-        "btn-skin-export" => spawn_local(export(ctx)),
-        "btn-skin-generate" => generate(ctx),
+        "btn-skin-format" => format_editor(env),
+        "btn-skin-import" => spawn_local(import(env)),
+        "btn-skin-export" => spawn_local(export(env)),
+        "btn-skin-generate" => generate(env),
         "btn-skin-clear" => {
             if let Some(ta) = editor() {
                 ta.set_value("{}");
             }
-            validate_advanced(ctx, true);
+            validate_advanced(env, true);
         }
-        "btn-skin-reset-all" => spawn_local(reset_appearance(ctx)),
-        "btn-skin-save-preset" => spawn_local(save_as_preset(ctx)),
+        "btn-skin-reset-all" => spawn_local(reset_appearance(env)),
+        "btn-skin-save-preset" => spawn_local(save_as_preset(env)),
         _ => {}
     }
 }
@@ -162,24 +161,26 @@ fn editor() -> Option<web_sys::HtmlTextAreaElement> {
 }
 
 /// TS `advancedText`：编辑框的当前文本；编辑框不在时取落盘值。
-fn advanced_text(ctx: AppCtx) -> String {
+fn advanced_text(env: SettingsCtx) -> String {
     editor()
         .map(|ta| ta.value())
-        .or_else(|| with_settings(ctx, |s, _| s.skin_advanced_json.clone()))
+        .or_else(|| with_settings(env, |s, _| s.skin_advanced_json.clone()))
         .unwrap_or_else(|| "{}".to_owned())
 }
 
-/// 编辑框按帧回填落盘值（TS `syncAppearanceUi`：编辑框持焦、或这一键的写回在途时不动；空串显示 `{}`）。写回结束
-/// （在途数回到 0）也回填一次——宿主闸摘掉了这一键时编辑框回到落盘值、原因行留着（同 TS 写完后的那轮 render）。
-fn install_editor_sync(ctx: AppCtx) {
-    let saved = Memo::new(move |_| {
-        ctx.state
-            .with(|s| s.as_ref().map(|s| s.settings.skin_advanced_json.clone()))
+/// 编辑框回填（TS `syncAppearanceUi`：编辑框持焦时不动；空串显示 `{}`）。按 core 包的 `SettingsCtx::settings`（落盘 ⊕ 待确认层）
+/// 取值：这一键写回在途时它就是刚提交的文本（TS「`settingWrites.pending.has('skinAdvancedJson')` 时不动」的等价物），写回落定后
+/// 回到落盘值——宿主闸摘掉了这一键时编辑框回到旧值、原因行留着（同 TS 写完后的那轮 render）。
+fn install_editor_sync(env: SettingsCtx) {
+    let shown = Memo::new(move |_| {
+        env.settings.with(|m| {
+            m.get("skinAdvancedJson")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
     });
     Effect::new(move |_| {
-        let saved = saved.get();
-        let pending = sto(|s| s.json_pending.get());
-        let (Some(saved), 0) = (saved, pending) else {
+        let Some(text) = shown.get() else {
             return;
         };
         let Some(ta) = editor() else {
@@ -189,20 +190,16 @@ fn install_editor_sync(ctx: AppCtx) {
             .and_then(|d| d.active_element())
             .is_some_and(|el| el.id() == EDITOR_ID);
         if !focused {
-            ta.set_value(if saved.is_empty() {
-                "{}"
-            } else {
-                saved.as_str()
-            });
+            ta.set_value(if text.is_empty() { "{}" } else { text.as_str() });
         }
     });
 }
 
 /// 校验高级层文本（TS `validateAdvanced`）；`save` 时只有通过才落盘并即时预览（§7.8「应用失败不落盘」）。
 /// fallback 是当前简单层（`auto` 基底按系统偏好落档）。返回是否通过。
-fn validate_advanced(ctx: AppCtx, save: bool) -> bool {
-    let text = advanced_text(ctx);
-    let Some((res, sig)) = with_settings(ctx, |s, lang| {
+fn validate_advanced(env: SettingsCtx, save: bool) -> bool {
+    let text = advanced_text(env);
+    let Some((res, sig)) = with_settings(env, |s, lang| {
         let light = crate::skin::prefers_light_now();
         let res = validate_skin_str(
             &text,
@@ -236,9 +233,8 @@ fn validate_advanced(ctx: AppCtx, save: bool) -> bool {
     if save {
         let mut patch = Map::new();
         patch.insert("skinAdvancedJson".to_owned(), Value::from(text));
-        let tr = ctx.tr;
         spawn_local(async move {
-            write_patch(tr, patch).await;
+            env.write(patch).await;
         });
         apply_live(sig, true);
     }
@@ -247,7 +243,7 @@ fn validate_advanced(ctx: AppCtx, save: bool) -> bool {
 
 /// 「格式化」（TS `btn-skin-format`）：`JSON.stringify(JSON.parse(text.trim() || '{}'), null, 2)` 后只校验；解析失败列
 /// `skin.issue.jsonParse`（`why` 是 JS 报错原文）。
-fn format_editor(ctx: AppCtx) {
+fn format_editor(env: SettingsCtx) {
     let Some(ta) = editor() else {
         return;
     };
@@ -260,7 +256,7 @@ fn format_editor(ctx: AppCtx) {
     match js_pretty(text) {
         Ok(pretty) => {
             ta.set_value(&pretty);
-            validate_advanced(ctx, false);
+            validate_advanced(env, false);
         }
         Err(why) => {
             let issue = SkinIssue {
@@ -273,11 +269,11 @@ fn format_editor(ctx: AppCtx) {
 }
 
 /// 「从当前设置生成」（TS `btn-skin-generate`）：简单层派生的完整皮肤填进编辑框并落盘。
-fn generate(ctx: AppCtx) {
+fn generate(env: SettingsCtx) {
     let Some(ta) = editor() else {
         return;
     };
-    let Some(skin) = with_settings(ctx, |s, _| {
+    let Some(skin) = with_settings(env, |s, _| {
         derive_simple(
             &SkinSettings::from_settings(s),
             crate::skin::prefers_light_now(),
@@ -286,19 +282,19 @@ fn generate(ctx: AppCtx) {
         return;
     };
     ta.set_value(&skin_json_text(&skin));
-    validate_advanced(ctx, true);
+    validate_advanced(env, true);
 }
 
 /* ───────────────────────── 导入 / 导出 ───────────────────────── */
 
 /// 「导入文件…」（TS `btn-skin-import` + R10-X1）。
-async fn import(ctx: AppCtx) {
+async fn import(env: SettingsCtx) {
     let res = with_busy(
         "btn-skin-import",
         bridge::cmd::<_, IpcReply<SkinImportReply>>("skin-import", &NoArgs {}),
     )
     .await;
-    let d = ctx.tr.now();
+    let d = env.app.tr.now();
     let reply = match res {
         Ok(IpcReply::Data(reply)) => reply,
         Ok(IpcReply::Failed(failed)) => {
@@ -323,12 +319,12 @@ async fn import(ctx: AppCtx) {
     // 而宿主不收（两侧引擎漂移）时以宿主为准——落盘了也会被宿主闸摘掉
     let host_issues = reply.issues.unwrap_or_default();
     if !host_issues.is_empty() {
-        if validate_advanced(ctx, false) {
+        if validate_advanced(env, false) {
             note_host_issues(&host_issues);
         }
         return;
     }
-    if validate_advanced(ctx, true) {
+    if validate_advanced(env, true) {
         toast(ToastKind::Ok, d.text_or("toast.imported", "Imported"));
     }
 }
@@ -341,8 +337,8 @@ struct ExportBody {
 }
 
 /// 「导出 JSON」（TS `btn-skin-export`）：导出当前生效的完整皮肤（简单层 + 通过校验的高级层，TS `effectiveSkin`）。
-async fn export(ctx: AppCtx) {
-    let Some(body) = with_settings(ctx, |s, _| {
+async fn export(env: SettingsCtx) {
+    let Some(body) = with_settings(env, |s, _| {
         let skin = resolve_skin(
             &SkinSettings::from_settings(s),
             crate::skin::prefers_light_now(),
@@ -363,7 +359,7 @@ async fn export(ctx: AppCtx) {
         bridge::cmd::<_, IpcSavedPath>("skin-export", &Payload { payload: body }),
     )
     .await;
-    let d = ctx.tr.now();
+    let d = env.app.tr.now();
     match res {
         Ok(reply) if reply.ok => toast(ToastKind::Ok, d.text_or("toast.exported", "Exported")),
         Ok(reply) if reply.error.as_deref() == Some("cancel") => {}
@@ -379,8 +375,8 @@ async fn export(ctx: AppCtx) {
 
 /// 「全部重置外观」（TS `resetAppearance`）：破坏性 → 确认框（danger，正文说明可从画廊撤回）；12 个 `skin*` 键回出厂值，
 /// 重置前写皮肤快照（画廊「恢复上一个」能撤回）；清掉注入痕迹后按出厂值即时预览。写回失败扳回宿主那一套。
-async fn reset_appearance(ctx: AppCtx) {
-    let tr = ctx.tr;
+async fn reset_appearance(env: SettingsCtx) {
+    let tr = env.app.tr;
     let d = tr.now();
     let confirmed = confirm(ConfirmSpec {
         title: d.text_or("skin.resetAll", "Reset appearance"),
@@ -397,7 +393,7 @@ async fn reset_appearance(ctx: AppCtx) {
     }
     let defaults = SkinSettings::default();
     let mut patch = skin_settings_map(&defaults);
-    let sig = with_settings(ctx, |s, lang| {
+    let sig = with_settings(env, |s, lang| {
         patch.insert(
             PREV_SETTINGS_SNAPSHOT_KEY.to_owned(),
             Value::from(skin_snapshot(&d, s)),
@@ -405,7 +401,7 @@ async fn reset_appearance(ctx: AppCtx) {
         LiveSig::new(defaults, s, lang, crate::skin::prefers_light_now())
     });
     spawn_local(async move {
-        if !write_patch(tr, patch).await {
+        if !env.write(patch).await {
             crate::skin::reapply();
         }
     });
@@ -429,10 +425,10 @@ struct SaveBody<'a> {
 
 /// 「另存为预设」（TS `saveCurrentAsPreset`）：当前选中用户槽时覆盖该槽，否则新建；存前用同一份引擎再校验一遍；存成后重拉
 /// 列表并选中它。
-async fn save_as_preset(ctx: AppCtx) {
-    let tr = ctx.tr;
+async fn save_as_preset(env: SettingsCtx) {
+    let tr = env.app.tr;
     let d = tr.now();
-    let Some((skin, image, selected_id)) = with_settings(ctx, |s, _| {
+    let Some((skin, image, selected_id)) = with_settings(env, |s, _| {
         let skin = resolve_skin(
             &SkinSettings::from_settings(s),
             crate::skin::prefers_light_now(),
@@ -483,5 +479,5 @@ async fn save_as_preset(ctx: AppCtx) {
         return;
     };
     reload_presets(tr).await;
-    select_user_preset(ctx, reply.preset.id).await;
+    select_user_preset(env, reply.preset.id).await;
 }

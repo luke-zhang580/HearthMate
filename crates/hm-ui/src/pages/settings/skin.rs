@@ -3,15 +3,20 @@
 //! 对照 TS：`src/renderer/src/appSettings.ts` 的「外观组 · 皮肤」段（`SKIN_KEYS` 1376 行起至 `bindColorDots` 2134 行）
 //! 与 `src/renderer/index.html` `#tab-settings` 外观组（3405–3463 行）。DOM / id / 类名逐元素对应（验收靠 D2 截图对拍）。
 //!
-//! # 两个组件，夹住 core 包的设置行
+//! # 一个组件，设置行作为 children
 //!
 //! 外观组的块序（index.html）：`aside#skin-preview` → `div#skin-presets` → 设置行宿主
 //! `div[data-setting-rows="appearance"]`（宿主 `get-settings-ui-schema` 驱动、core 包的通用行组件渲染）→
-//! `details#skin-advanced-fold` → 底部 `.btn-row`。设置行夹在中间，所以本包出两个无参组件，core 包在行宿主前后各放一个：
+//! `details#skin-advanced-fold` → 底部 `.btn-row`。设置行夹在中间，所以 [`SkinEditor`] 收 core 包的行宿主作 `children`
+//! （core `fold_body`：`<skin::SkinEditor>{rows_host(…)}</skin::SkinEditor>`），自己排四块：预览框、预设画廊（[`gallery`]）、
+//! children、高级层 JSON 折叠 +「全部重置外观 / 另存为预设」（[`advanced`]）。另挂简单层控件（core 包渲染的 `range` /
+//! `color` / `select` 皮肤行）拖动 / 取色期间的即时预览（窗口级事件委托，[`install_live_preview`]），以及用户预设的首次加载。
 //!
-//! - [`SkinEditor`]：预览框 + 预设画廊（[`gallery`]）；另挂简单层控件（core 包渲染的 `range` / `color` / `select`
-//!   皮肤行）拖动 / 取色期间的即时预览（窗口级事件委托，[`install_live_preview`]），以及用户预设的首次加载；
-//! - [`SkinAdvanced`]：高级层 JSON 折叠（[`advanced`]）+「全部重置外观 / 另存为预设」。
+//! 与 core 包的接口（`super::SettingsCtx`，IMPL-BRIEF-r12 §3）：写设置一律走 `SettingsCtx::write`（每键序号 / 保存点 /
+//! 待确认层 / 失败 toast / `skinIssues` 记账，TS `writeSettings`）；core 包写回时被宿主皮肤闸摘掉的原因落在
+//! `SettingsCtx::skin_issues`，本组件据此列 `#skin-msg` 与原因行（TS `noteSkinIssues`，[`install_host_issues`]）；编辑框按
+//! `SettingsCtx::settings`（落盘 ⊕ 待确认层）回填。基底分段的 D2-01 连带写底色、背景色「恢复默认」的 `presetBgColor`、底色
+//! 「跟随基底」回显、底图缩略图与选图 / 移除都在 core 包的通用行里（直接调 `hm_contract::skin`）。
 //!
 //! # 皮肤只有宿主一份实现
 //!
@@ -23,12 +28,12 @@
 //! # 读的帧字段
 //!
 //! 只读 `settings`（12 个 `skin*` 键、`overlayOpacity`、`prevSettingsSnapshot`）与 `lang`；令牌表那一路读 `skin`
-//! （在 `crate::skin`）。写设置走 `set-setting`（回包 `skinIssues` 按 TS `noteSkinIssues` 列原因行），用户预设走
-//! `skin-preset-*`，画廊「恢复上一个」走 `restore-prev-settings {kind: skin}`，导入 / 导出走 `skin-import` / `skin-export`。
+//! （在 `crate::skin`）。写设置走 `SettingsCtx::write`（`set-setting`），用户预设走 `skin-preset-*`，画廊「恢复上一个」走
+//! `restore-prev-settings {kind: skin}`，导入 / 导出走 `skin-import` / `skin-export`。
 //!
 //! # 状态
 //!
-//! TS 的模块级变量（用户预设表、表单消息、原因行、在途写回、按钮 loading、`lastSkinSig`）放 `thread_local` 底账：字段是
+//! TS 的模块级变量（用户预设表、表单消息、原因行、按钮 loading、`lastSkinSig`）放 `thread_local` 底账：字段是
 //! `ArcRwSignal`（不挂页面 Owner，壳切页卸掉组件后照样在、异步回包随时可写；同 `pages::matches::store`）。
 
 mod advanced;
@@ -38,9 +43,7 @@ use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::sync::Arc;
 
-use hm_contract::ipc::{
-    IpcApplied, IpcReply, SkinPresetListReply, SkinPresetSelectionReply, UserSkinPreset,
-};
+use hm_contract::ipc::{IpcReply, SkinPresetListReply, SkinPresetSelectionReply, UserSkinPreset};
 use hm_contract::prev_settings::{
     compose_snapshot, SettingsSnapshotKind, PREV_SETTINGS_SNAPSHOT_MAX_BYTES,
 };
@@ -57,7 +60,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use wasm_bindgen::{JsCast, JsValue};
 
-use crate::app::{use_app, AppCtx};
+use super::{use_settings, SettingsCtx};
 use crate::bridge::{self, BridgeError};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::{I18n, Tr};
@@ -65,12 +68,14 @@ use crate::pages::{js_num, wire, NoArgs};
 
 /* ───────────────────────── 组件 ───────────────────────── */
 
-/// 外观组上半：`aside#skin-preview` + `div#skin-presets`（core 包放在设置行宿主之前）。
+/// 外观组的内容（`details.settings-fold[data-group="appearance"]` 的 `<summary>` 之后，外壳归 core）：预览框、预设画廊、
+/// `children`（core 包的设置行宿主 `div[data-setting-rows="appearance"]`）、高级层折叠与底部按钮行。
 #[component]
-pub(crate) fn SkinEditor() -> impl IntoView {
-    let ctx = use_app();
-    install_live_preview(ctx);
-    ensure_presets(ctx.tr);
+pub(crate) fn SkinEditor(children: Children) -> impl IntoView {
+    let env = use_settings();
+    install_live_preview(env);
+    install_host_issues(env);
+    ensure_presets(env.app.tr);
     view! {
         // TS `renderSkinPreview`：同一批 token 渲染的迷你主窗卡片 + 迷你悬浮面板（纯 span + 变量，颜色全来自注入的令牌）
         <aside class="skin-preview" id="skin-preview">
@@ -91,14 +96,10 @@ pub(crate) fn SkinEditor() -> impl IntoView {
                 </span>
             </span>
         </aside>
-        {gallery::gallery(ctx)}
+        {gallery::gallery(env)}
+        {children()}
+        {advanced::advanced(env)}
     }
-}
-
-/// 外观组下半：`details#skin-advanced-fold` + 底部 `.btn-row`（core 包放在设置行宿主之后）。
-#[component]
-pub(crate) fn SkinAdvanced() -> impl IntoView {
-    advanced::advanced(use_app())
 }
 
 /* ───────────────────────── 底账 ───────────────────────── */
@@ -161,8 +162,6 @@ struct SkinStore {
     notes: ArcRwSignal<Vec<Note>>,
     /// 用户预设（`skin-preset-list`；TS `userSkinPresets`）
     presets: ArcRwSignal<Arc<Vec<UserSkinPreset>>>,
-    /// 在途的 `skinAdvancedJson` 写回数（TS `settingWrites.pending.has('skinAdvancedJson')`）：在途时编辑框不按帧回填
-    json_pending: ArcRwSignal<u32>,
     /// loading 中的按钮 id（TS `withButtonLoading`：导入 / 导出）
     busy: ArcRwSignal<Option<&'static str>>,
 }
@@ -173,7 +172,6 @@ impl SkinStore {
             msg: ArcRwSignal::new(None),
             notes: ArcRwSignal::new(Vec::new()),
             presets: ArcRwSignal::new(Arc::new(Vec::new())),
-            json_pending: ArcRwSignal::new(0),
             busy: ArcRwSignal::new(None),
         }
     }
@@ -215,8 +213,8 @@ fn notes_of(errors: &[SkinIssue], warnings: &[SkinIssue]) -> Vec<Note> {
     err.chain(warn).collect()
 }
 
-/// 宿主皮肤闸给的原因（TS `noteSkinIssues`：`set-setting` 的 `skinIssues` / `restore-prev-settings` 的 `skinIssues` /
-/// `skin-import` 的 `issues`）：表单消息显示首条、逐条列 `.note.err`。没有原因返回 `false`。
+/// 宿主皮肤闸给的原因（TS `noteSkinIssues`：`set-setting` 的 `skinIssues`（经 core 包的 `SettingsCtx::skin_issues`）/
+/// `restore-prev-settings` 的 `skinIssues` / `skin-import` 的 `issues`）：表单消息显示首条、逐条列 `.note.err`。没有原因返回 `false`。
 fn note_host_issues(issues: &[SkinIssueVM]) -> bool {
     let Some(first) = issues.first() else {
         return false;
@@ -290,8 +288,9 @@ const SKIN_KEYS: [&str; 12] = [
 ];
 
 /// 读当前帧的设置与语言（不订阅；事件 / 异步里用）。首帧前为 `None`（TS `liveState()?.settings` 缺席即返回）。
-fn with_settings<R>(ctx: AppCtx, f: impl FnOnce(&AppSettings, &str) -> R) -> Option<R> {
-    ctx.state
+fn with_settings<R>(env: SettingsCtx, f: impl FnOnce(&AppSettings, &str) -> R) -> Option<R> {
+    env.app
+        .state
         .with_untracked(|s| s.as_ref().map(|s| f(&s.settings, &s.lang)))
 }
 
@@ -458,8 +457,8 @@ fn forget_live() {
 }
 
 /// 按当前设置改几个皮肤键后预览（TS `applyLiveSkin({ ...s, ...patch })`）。
-fn preview_with(ctx: AppCtx, edit: impl FnOnce(&mut SkinSettings)) {
-    let sig = with_settings(ctx, |s, lang| {
+fn preview_with(env: SettingsCtx, edit: impl FnOnce(&mut SkinSettings)) {
+    let sig = with_settings(env, |s, lang| {
         let mut ss = SkinSettings::from_settings(s);
         edit(&mut ss);
         LiveSig::new(ss, s, lang, crate::skin::prefers_light_now())
@@ -470,9 +469,10 @@ fn preview_with(ctx: AppCtx, edit: impl FnOnce(&mut SkinSettings)) {
 }
 
 /// 帧回流时重算原因行（TS `renderSettings` 每轮的 `applyLiveSkin(s)`；签名没变即跳过）。
-fn install_live_notes(ctx: AppCtx) {
+fn install_live_notes(env: SettingsCtx) {
+    let state = env.app.state;
     let sig = Memo::new(move |_| {
-        ctx.state.with(|s| {
+        state.with(|s| {
             s.as_ref().map(|s| {
                 LiveSig::new(
                     SkinSettings::from_settings(&s.settings),
@@ -513,24 +513,24 @@ fn skin_control(ev: &web_sys::Event) -> Option<(String, Value)> {
 }
 
 /// 拖动 / 取色期间即时换肤（TS `bindSkinLivePreview` 的 `input` / `change`；落盘仍由 core 包的通用行负责）。
-fn live_input(ctx: AppCtx, ev: &web_sys::Event) {
+fn live_input(env: SettingsCtx, ev: &web_sys::Event) {
     let Some((key, value)) = skin_control(ev) else {
         return;
     };
     PREVIEWING.set(true);
-    preview_with(ctx, |ss| patch_skin(ss, &key, &value));
+    preview_with(env, |ss| patch_skin(ss, &key, &value));
 }
 
 /// 离开控件（TS 的 `blur`）：控件值与落盘值相同 = 预览没落盘（取色框按了取消），扳回宿主那一套并按落盘值重算原因行；
 /// 不同 = 写回还在途，等宿主回流（TS「`settingWrites.pending.has(key)` 时不动」）。
-fn live_blur(ctx: AppCtx, ev: &web_sys::Event) {
+fn live_blur(env: SettingsCtx, ev: &web_sys::Event) {
     if !PREVIEWING.get() {
         return;
     }
     let Some((key, value)) = skin_control(ev) else {
         return;
     };
-    let Some((saved, settled)) = with_settings(ctx, |s, lang| {
+    let Some((saved, settled)) = with_settings(env, |s, lang| {
         let saved = SkinSettings::from_settings(s);
         let mut shown = saved.clone();
         patch_skin(&mut shown, &key, &value);
@@ -552,10 +552,10 @@ fn live_blur(ctx: AppCtx, ev: &web_sys::Event) {
 
 /// 简单层控件的即时预览挂在窗口上（W-2 事件委托：core 包的通用行不必为皮肤行开口子；`focusout` 冒泡，`blur` 不冒泡）。
 /// 组件卸载时摘掉。
-fn install_live_preview(ctx: AppCtx) {
-    let input = window_event_listener_untyped("input", move |ev| live_input(ctx, &ev));
-    let change = window_event_listener_untyped("change", move |ev| live_input(ctx, &ev));
-    let blur = window_event_listener_untyped("focusout", move |ev| live_blur(ctx, &ev));
+fn install_live_preview(env: SettingsCtx) {
+    let input = window_event_listener_untyped("input", move |ev| live_input(env, &ev));
+    let change = window_event_listener_untyped("change", move |ev| live_input(env, &ev));
+    let blur = window_event_listener_untyped("focusout", move |ev| live_blur(env, &ev));
     on_cleanup(move || {
         input.remove();
         change.remove();
@@ -575,12 +575,6 @@ struct Payload<T> {
 #[derive(Serialize)]
 struct IdArgs<'a> {
     id: &'a str,
-}
-
-/// `{ patch }`（`set-setting`）。
-#[derive(Serialize)]
-struct PatchArgs<'a> {
-    patch: &'a Map<String, Value>,
 }
 
 /// 皮肤 IPC 的回包：失败信封与 IPC 本身失败都按失败（TS `skinCall` 回 `null` / `!res.ok`）；IPC 本身失败另落主进程日志。
@@ -619,40 +613,14 @@ fn note_apply_errors(d: &I18n, errors: &[String]) {
     );
 }
 
-/// 写一组设置（TS `writeSettings` / 单键 `writeSetting` 的皮肤组口径）：一次 `set-setting`；宿主皮肤闸摘掉了
-/// `skinAdvancedJson`（回包 `skinIssues`，P3-2）时列原因、这一键按失败记；失败 toast `toast.settingFailed`。
-/// 补丁含 `skinAdvancedJson` 时在途期间编辑框不按帧回填。返回是否全部写成。
-async fn write_patch(tr: Tr, patch: Map<String, Value>) -> bool {
-    let has_json = patch.contains_key("skinAdvancedJson");
-    if has_json {
-        sto(|s| s.json_pending.update(|n| *n += 1));
-    }
-    let res = bridge::cmd::<_, IpcApplied>("set-setting", &PatchArgs { patch: &patch }).await;
-    if has_json {
-        sto(|s| s.json_pending.update(|n| *n = n.saturating_sub(1)));
-    }
-    let d = tr.now();
-    let saved = match res {
-        Ok(reply) => {
-            let screened = note_host_issues(reply.skin_issues.as_deref().unwrap_or_default());
-            let saved = reply.ok && !screened;
-            if saved {
-                note_apply_errors(&d, reply.apply_errors.as_deref().unwrap_or_default());
-            }
-            saved
+/// core 包写回时被宿主皮肤闸摘掉的原因（`SettingsCtx::skin_issues`：`set-setting` 回包的 `skinIssues`，P3-2）→ 表单消息与
+/// 原因行（TS `writeSettings` 里的 `noteSkinIssues`）。core 包每次都是 `set(Some(…))`，同样的原因再来一次也照列。
+fn install_host_issues(env: SettingsCtx) {
+    Effect::new(move |_| {
+        if let Some(issues) = env.skin_issues.get() {
+            note_host_issues(&issues);
         }
-        Err(err) => {
-            bridge::report_error("set-setting", &err);
-            false
-        }
-    };
-    if !saved {
-        toast(
-            ToastKind::Err,
-            d.text_or("toast.settingFailed", "Failed to save setting"),
-        );
-    }
-    saved
+    });
 }
 
 /// 首次挂载时拉一次用户预设（TS `if (!userSkinPresetsLoaded) void reloadUserSkinPresets()`）。
@@ -681,8 +649,8 @@ async fn reload_presets(tr: Tr) -> bool {
 }
 
 /// 选用户预设（TS `selectUserSkinPreset`）：宿主写 `skinPreset = custom:<id>` + 槽内高级层 / 底图，本页按回包即时预览。
-async fn select_user_preset(ctx: AppCtx, id: String) {
-    let tr = ctx.tr;
+async fn select_user_preset(env: SettingsCtx, id: String) {
+    let tr = env.app.tr;
     let res = bridge::cmd::<_, IpcReply<SkinPresetSelectionReply>>(
         "skin-preset-select",
         &IdArgs { id: &id },
@@ -692,7 +660,7 @@ async fn select_user_preset(ctx: AppCtx, id: String) {
         toast(ToastKind::Err, tr.now().text("skin.err.presetSelect"));
         return;
     };
-    preview_with(ctx, |ss| {
+    preview_with(env, |ss| {
         ss.skin_preset = format!("custom:{id}");
         ss.skin_bg_mode = if reply.image.is_empty() {
             SkinBgMode::Color
