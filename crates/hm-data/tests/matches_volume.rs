@@ -40,8 +40,12 @@ fn rec(i: i64) -> Value {
 }
 
 /// 真实体量的一条战绩：出牌 / 时间轴带中文卡名（约 5–6 KB 紧凑 JSON）。
+///
+/// M-09：带天梯段位（StarLevel 1–50 轮转、带量程标记），`summary_reply` 的段位折线才有真实的取点量
+/// （此前 `rec()` 没有 `rank`，折线取点几乎空跑）。
 fn heavy_rec(i: i64) -> Value {
     let mut v = rec(i);
+    v["rank"] = json!({ "league": 5, "stars": (i % 50) + 1, "starScale": 50 });
     let played: Vec<Value> = (0..20)
         .map(|k| json!({ "cardId": format!("CORE_EX1_{k:03}"), "name": format!("大法师安东尼达斯{k}"), "count": 1 }))
         .collect();
@@ -55,17 +59,36 @@ fn heavy_rec(i: i64) -> Value {
     v
 }
 
+/// M-09：没有 `sourceKey` 的旧记录（去重键要把双方出牌 JSON 序列化后再 SHA-256，「含归档」的范围每次都为
+/// 活动集逐条算一遍）。
+fn legacy_heavy_rec(i: i64) -> Value {
+    let mut v = heavy_rec(i);
+    if let Some(obj) = v.as_object_mut() {
+        obj.remove("sourceKey");
+    }
+    v
+}
+
 fn build_big_userdata(root: &Path, active: usize, archived: usize) -> PathBuf {
+    build_userdata_with(root, active, archived, heavy_rec)
+}
+
+fn build_userdata_with(
+    root: &Path,
+    active: usize,
+    archived: usize,
+    make: fn(i64) -> Value,
+) -> PathBuf {
     let file = root.join("matches.json");
     let mut arch = String::new();
     for i in 0..archived as i64 {
-        let v = hm_data::matches::sanitize_match_record(&heavy_rec(i)).expect("合法");
+        let v = hm_data::matches::sanitize_match_record(&make(i)).expect("合法");
         arch.push_str(&serde_json::to_string(&v).expect("json"));
         arch.push('\n');
     }
     std::fs::write(root.join("matches.archive.jsonl"), arch).expect("写归档");
     let recs: Vec<_> = (archived as i64..(archived + active) as i64)
-        .map(|i| hm_data::matches::sanitize_match_record(&heavy_rec(i)).expect("合法"))
+        .map(|i| hm_data::matches::sanitize_match_record(&make(i)).expect("合法"))
         .collect();
     let bytes = hm_data::fs::to_json_bytes(&recs, Some(1)).expect("json");
     std::fs::write(&file, bytes).expect("写快照");
@@ -147,6 +170,8 @@ fn bench_matches_volume() {
     time("summary(含归档, 带筛选) 命中缓存", || {
         store.summary(Some(&filter), true)
     });
+    // M-09：`get-match-summary` 的回包 = 摘要本体 + 逐局序列（段位折线 / MMR 曲线 / 月度趋势…），整段持 matches 锁
+    summary_reply_timings(&mut store, &filter);
     let label_of = |_: &str| -> Option<hm_data::archetypes::db::ArchetypeLabel> { None };
     let (m, _) = time("archetype_matrix(含归档)", || {
         store.archetype_matrix(None, true, &label_of)
@@ -172,6 +197,64 @@ fn bench_matches_volume() {
         "RSS 增量 {:.0} MB（常驻：活动集 + 归档缓存）",
         (vm_rss_kb().saturating_sub(rss0)) as f64 / 1024.0
     );
+}
+
+/// M-09：`summary_reply` 的计时——本体已缓存时的首次派生、回包命中、带筛选首次，以及**每局落库后的首次**
+/// （本体与回包一起作废、整份现算：生产里每局一次的真实代价）。判据（验收 §5-1）：命中远低于
+/// `page(含归档)` 单次；落库后首次若接近百毫秒级，NEW-w2-deck-matches-02 升 P2。
+fn summary_reply_timings(store: &mut MatchStore, filter: &hm_data::matches::filter::MatchFilter) {
+    let (r, _) = time(
+        "summary_reply(含归档) 首次（本体已缓存）",
+        || store.summary_reply(None, true),
+    );
+    eprintln!(
+        "  total={} rankPoints={} omitted={}",
+        r.total,
+        r.rank_series.as_ref().map_or(0, |s| s.points.len()),
+        r.rank_series.as_ref().map_or(0, |s| s.omitted)
+    );
+    time("summary_reply(含归档) 命中缓存", || {
+        store.summary_reply(None, true)
+    });
+    time("summary_reply(含归档, 带筛选) 首次", || {
+        store.summary_reply(Some(filter), true)
+    });
+    time("summary_reply(含归档, 带筛选) 命中缓存", || {
+        store.summary_reply(Some(filter), true)
+    });
+    store.append_unique(&heavy_rec(2_000_000)).expect("落库");
+    time(
+        "落库后 summary_reply(含归档) 首次（本体与回包都作废，整份现算）",
+        || store.summary_reply(None, true),
+    );
+    time("落库后 summary_reply(不含归档) 首次", || {
+        store.summary_reply(None, false)
+    });
+    time("落库后 summary_reply(含归档) 命中缓存", || {
+        store.summary_reply(None, true)
+    });
+}
+
+/// M-09 变体：活动集全是没有 `sourceKey` 的旧记录——「含归档」的范围每次为活动集 2000 条各做一次 JSON + SHA-256
+/// （验收估计 +20–100 ms 量级），回包缓存之后只在每局落库后的首次付这笔。
+#[test]
+#[ignore = "体量基准：cargo test --release -- --ignored --nocapture"]
+fn bench_summary_reply_legacy_records() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let archived = archived_env();
+    let file = build_userdata_with(dir.path(), 2000, archived, legacy_heavy_rec);
+    let (mut store, _) = time("open（旧记录）", || MatchStore::open(&file, opts()));
+    time("page(含归档) 首次（旧记录）", || {
+        store.page(0, PAGE, None, None, true)
+    });
+    time("summary(含归档) 首次（旧记录）", || {
+        store.summary(None, true)
+    });
+    let filter = hm_data::matches::filter::MatchFilter {
+        result: Some("WON".to_string()),
+        ..hm_data::matches::filter::MatchFilter::default()
+    };
+    summary_reply_timings(&mut store, &filter);
 }
 
 /// 满 2000 条之后的「每局一次」：新局落库 → 最旧一条滚进归档 → 渲染层随即拉
