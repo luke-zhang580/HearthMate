@@ -943,7 +943,7 @@ mod tests {
         }
         if let Some(key) = &text.key {
             return match dict.iter().find(|(k, _)| *k == key.as_str()) {
-                Some((_, v)) => (*v).to_string(),
+                Some((_, v)) => String::from(*v),
                 None => text
                     .fallback
                     .as_deref()
