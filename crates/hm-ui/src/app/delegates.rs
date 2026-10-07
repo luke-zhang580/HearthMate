@@ -496,10 +496,6 @@ mod tests {
         }
     }
 
-    #[expect(
-        clippy::manual_contains,
-        reason = "attrs 是 Vec<&'static str>、attr 是借来的 &str：contains(&attr) 要求 &&'static str，生命周期对不上编不过"
-    )]
     fn pick(chain: &[FakeEl], start: Option<usize>) -> Option<&'static str> {
         nearest_tip_anchor(
             start,
