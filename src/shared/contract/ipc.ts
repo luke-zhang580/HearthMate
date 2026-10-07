@@ -855,4 +855,8 @@ restored: boolean,
 /**
  * 设置已落盘、但没生效的副作用名（同 `IpcApplied.applyErrors`）
  */
-applyErrors?: Array<string>, };
+applyErrors?: Array<string>, 
+/**
+ * 快照里的 `skinAdvancedJson` 没过宿主皮肤闸、被摘掉的原因（该键没写，同 `IpcApplied.skinIssues`）；缺省 = 没摘
+ */
+skinIssues?: Array<SkinIssueVM>, };

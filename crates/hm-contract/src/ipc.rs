@@ -1865,7 +1865,8 @@ ipc_contract! {
 
 ipc_contract! {
     /// `skin-preset-save` / `skin-preset-select` 成功：选中槽位的内容加 `ok: true`（同上，先序列化再追加：
-    /// `preset`、`json`、`image`、`ok`）。失败（`invalid` / `write` / `forbidden`）走 [`IpcReply::Failed`]。
+    /// `preset`、`json`、`image`、`ok`）。失败（`invalid` / `write` / `forbidden`；`skin-preset-select` 另有 `baddata`：
+    /// 预设里的高级层没过宿主皮肤闸，整次不写——r10-accept-fix4 P3-1）走 [`IpcReply::Failed`]。
     pub struct SkinPresetSelectionReply {
         pub preset: UserSkinPreset,
         /// 槽内的皮肤 JSON
