@@ -36,6 +36,26 @@ fn clamp_step(step: i64, len: usize) -> i64 {
     step.clamp(0, (len as i64 - 1).max(0))
 }
 
+/// 单步写游标的目标（`setMatchReplayStep`）：空时间轴不写（`None`），否则夹进 `0..len`。
+fn step_target(raw: i64, len: usize) -> Option<i64> {
+    (len > 0).then(|| clamp_step(raw, len))
+}
+
+/// 「上一步」不可用：已在第一步（TS `prev.disabled = step <= 0`）。
+fn prev_disabled(cur: i64) -> bool {
+    cur <= 0
+}
+
+/// 「下一步」不可用：已在最后一步（TS `next.disabled = step >= events.length - 1`；空时间轴同样不可用）。
+fn next_disabled(cur: i64, len: usize) -> bool {
+    cur >= len as i64 - 1
+}
+
+/// 自动播放的下一拍（`tickMatchReplayPlay`）：行已折叠、时间轴为空或已到最后一步 → `None`（停）；否则走一步。
+fn tick_step(open: bool, len: usize, cur: i64) -> Option<i64> {
+    (open && len > 0 && !next_disabled(cur, len)).then_some(cur + 1)
+}
+
 /// 写游标：已有键原位改（`Map.set` 保序），新键追加到末尾。
 fn put_step(steps: &mut Vec<(String, i64)>, key: &str, step: i64) {
     match steps.iter_mut().find(|(k, _)| k == key) {
@@ -105,10 +125,9 @@ fn events_len(key: &str) -> Option<usize> {
 
 /// `setMatchReplayStep`：夹住后写游标并把方向键焦点给这一行。
 fn set_step(key: &str, raw: i64, len: usize) {
-    if len == 0 {
+    let Some(step) = step_target(raw, len) else {
         return;
-    }
-    let step = clamp_step(raw, len);
+    };
     sto(|s| s.steps.update(|v| put_step(v, key, step)));
     book(|b| b.replay_focus = key.to_owned());
 }
@@ -146,16 +165,11 @@ pub(super) fn stop_play() {
 
 fn tick(key: &str, len: usize) {
     let open = sto(|s| s.expanded.with_untracked(|e| e.contains(key)));
-    if !open || len == 0 {
-        stop_play();
-        return;
-    }
     let cur = sto(|s| s.steps.with_untracked(|v| step_in(v, key))).unwrap_or(0);
-    if cur >= len as i64 - 1 {
-        stop_play();
-        return;
+    match tick_step(open, len, cur) {
+        Some(next) => sto(|s| s.steps.update(|v| put_step(v, key, next))),
+        None => stop_play(),
     }
-    sto(|s| s.steps.update(|v| put_step(v, key, cur + 1)));
 }
 
 /// `startMatchReplayPlay`：先停掉别的行，再每 900 ms 走一步。
@@ -377,7 +391,7 @@ fn step_controls(tr: Tr, row: &Row, key: &str, step: Memo<Option<i64>>) -> impl 
             type="button"
             class="btn secondary"
             data-replay="prev"
-            disabled=move || cur() <= 0
+            disabled=move || prev_disabled(cur())
             on:click=move |_| set_step(&k_prev, step.get_untracked().unwrap_or(0) - 1, len)
         >
             {icon("i-chevron-left", "ic")}
@@ -387,7 +401,7 @@ fn step_controls(tr: Tr, row: &Row, key: &str, step: Memo<Option<i64>>) -> impl 
             type="button"
             class="btn secondary"
             data-replay="next"
-            disabled=move || { cur() >= len as i64 - 1 }
+            disabled=move || next_disabled(cur(), len)
             on:click=move |_| set_step(&k_next, step.get_untracked().unwrap_or(0) + 1, len)
         >
             {icon("i-chevron-right", "ic")}
@@ -618,5 +632,44 @@ mod tests {
         assert_eq!(ids, vec!["A", "B"], "首见序");
         assert_eq!(plays_through(&events, 0, MatchSide::Opp).len(), 0);
         assert_eq!(plays_through(&events, 99, MatchSide::Opp).len(), 1);
+    }
+
+    /// 上一步 / 下一步的可用边界（TS `replay.ts` 的 `prev.disabled = step <= 0` / `next.disabled = step >= len - 1`）：
+    /// 94da61de 修过「下一步」恒可用（`view!` 属性里的 `>` 被当成标签结束），这里锁住边界本身。
+    #[test]
+    fn step_buttons_disable_at_both_ends() {
+        assert!(prev_disabled(0));
+        assert!(!prev_disabled(1));
+        assert!(next_disabled(2, 3), "最后一步");
+        assert!(!next_disabled(1, 3));
+        assert!(!next_disabled(0, 2));
+        assert!(next_disabled(0, 1), "只有一步：两颗都不可用");
+        assert!(prev_disabled(0) && next_disabled(0, 0), "空时间轴");
+    }
+
+    /// `setMatchReplayStep`：越界夹回两端（方向键 / 跳回合 / 上一步下一步都经这里），空时间轴不写游标。
+    #[test]
+    fn step_target_clamps_and_skips_empty_timelines() {
+        assert_eq!(step_target(-1, 3), Some(0));
+        assert_eq!(step_target(3, 3), Some(2));
+        assert_eq!(step_target(1, 3), Some(1));
+        assert_eq!(step_target(0, 0), None);
+        assert_eq!(step_target(5, 0), None);
+    }
+
+    /// `tickMatchReplayPlay`：900 ms 一步走到最后一步即停；行被折叠或时间轴为空立刻停。
+    #[test]
+    fn auto_play_walks_to_the_last_step_then_stops() {
+        let mut cur = 0;
+        let mut walked = Vec::new();
+        while let Some(next) = tick_step(true, 3, cur) {
+            walked.push(next);
+            cur = next;
+        }
+        assert_eq!(walked, vec![1, 2]);
+        assert_eq!(tick_step(true, 3, 2), None, "已在最后一步");
+        assert_eq!(tick_step(false, 3, 0), None, "行已折叠");
+        assert_eq!(tick_step(true, 0, 0), None, "空时间轴");
+        assert_eq!(tick_step(true, 1, 0), None, "只有一步");
     }
 }

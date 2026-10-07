@@ -1191,6 +1191,16 @@ pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 28] = [
     ("settingsVersion", HiddenReason::Internal),
 ];
 
+/// 某个设置键在设置页上那一行的控件 id（TS `SETTING_ROWS.find((row) => row.key === key)?.id`）；没有这一行的键 `None`。
+/// 状态页热键行的深链由它定（NEW-w2-status-04：此前 `status_page::HOTKEY_ROWS` 从 `settingsMeta.ts` 手抄，设置行改
+/// id 时宿主不会红）。
+#[must_use]
+pub(crate) fn row_id_of_key(key: &str) -> Option<&'static str> {
+    ROWS.iter()
+        .find(|def| def.key == Some(key))
+        .map(|def| def.id)
+}
+
 /* ─────────────────────────────── 构建 ─────────────────────────────── */
 
 /// 整张设置页的宿主元数据（`get-settings-ui-schema` 的回包体）。纯函数：只读静态表与出厂值。

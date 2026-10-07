@@ -10,20 +10,21 @@
 //! - 「不再显示」先就地收起再写设置。
 //!
 //! TS 的 `renderStatus` 不论当前页签每帧都跑，所以记忆与计时器由常驻侧栏装一次（[`install_session`]），
-//! 卡片本体（[`onboard_card`]）只在状态页挂载时渲染。第 5 步选档走类型化命令 `set-ui-mode`。
+//! 卡片本体（[`onboard_card`]）只在状态页挂载时渲染。第 5 步选档走类型化命令 `set-ui-mode`（计数器待确认层随请求带上，
+//! 与设置页同一份 `pages::counter_pending`）。
 
 use std::cell::Cell;
 use std::time::Duration;
 
-use hm_contract::ipc::IpcApplied;
-use hm_contract::types::{OnboardingVM, StatusActionVM, UiMode};
+use hm_contract::ipc::{IpcApplied, UiModeSource};
+use hm_contract::types::{OnboardStepVM, OnboardingVM, StatusActionVM, UiMode};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{json, Value};
 use wasm_bindgen::JsCast;
 
-use super::status_page::{action_button, set_ui_mode, write_setting, Env};
-use super::{attr_selector, icon};
+use super::status_page::{action_button, report_refused, set_ui_mode, write_setting, Env};
+use super::{attr_selector, counter_pending, icon};
 use crate::app::AppCtx;
 use crate::bridge;
 use crate::i18n::Tr;
@@ -87,8 +88,15 @@ pub(crate) fn preview_seen_closed(overlay_preview: bool) -> bool {
     session().open_seen.get() && !overlay_preview
 }
 
+/// 就绪步数（侧栏进度条与结论条「就绪 n / 5」同一口径，NEW-w2-status-03）：宿主算的完成步数（只看落盘位与
+/// 「正在对局」），第 4 步宿主侧未完成而本会话「开过又关掉预览」时另加 1（TS `previewStepDone()` 含会话记忆）。
+/// 只在第 4 步宿主侧未完成时才订阅会话记忆。
+pub(crate) fn session_ready(ready: i64, preview_done: bool, overlay_preview: bool) -> i64 {
+    ready + i64::from(!preview_done && preview_seen_closed(overlay_preview))
+}
+
 /// 全局钩子的帧切片（TS `trackPreviewProgress` + `renderOnboard` 的折叠判定要看的字段）。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Track {
     done: bool,
     overlay_preview: bool,
@@ -123,6 +131,67 @@ impl Track {
     }
 }
 
+/// 会话记忆此刻的值（[`plan`] 的输入）。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Memory {
+    /// 上一帧看到的 `onboardingDone`（TS `lastOnboardingDone`）
+    last_done: Option<bool>,
+    open_seen: bool,
+    marked: bool,
+    collapsed: bool,
+    /// 折叠计时器在走（TS `onboardCollapseTimer`）
+    timer: bool,
+}
+
+/// 这一帧要做的事（[`install_session`] 按字段顺序执行）。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Plan {
+    /// `onboardingDone` 落盘为 true 之后又变回 false（设置页「重新显示引导」）：复位全部会话记忆（D1-11）
+    reset: bool,
+    /// 记下「本会话见过预览开着」（TS `previewOpenSeen = true`）
+    open_seen: bool,
+    /// 写第 4 步落盘 `{ onboardingStep: previewStepValue }`（TS `markPreviewDone`）
+    mark_preview: bool,
+    /// 起 400 ms 折叠计时器（TS `renderOnboard` 末段）
+    start_collapse: bool,
+}
+
+/// 首启会话记忆的决策（纯函数；TS `trackPreviewProgress` + `markPreviewDone` 的去重 + `renderOnboard` 的复位 /
+/// 折叠判定）：输入帧切片与会话记忆，输出这一帧要做的事。复位之后的判定按复位后的记忆算（TS 先 `resetOnboardCard`
+/// 再往下走）。
+fn plan(t: &Track, m: Memory) -> Plan {
+    // 只认「已落盘为 true 之后又变回 false」：折叠计时器写 true 之前帧里仍是 false，那段不算
+    let reset = m.last_done == Some(true) && !t.done;
+    let m = if reset { Memory::default() } else { m };
+    // 总开关关着时预览什么也不出现，开过也不算看过（IR2-G-12）
+    let open_seen = t.overlay_preview && t.overlay_enabled && !m.open_seen;
+    // 开过又关掉、宿主侧还没落盘，或宿主说「正在对局、预览位还没落盘」；本会话已发出未回流的不重复写
+    let wants_mark = (m.open_seen && !t.overlay_preview && !t.preview_done) || t.preview_mark_due;
+    let preview_ok = t.preview_done || (m.open_seen && !t.overlay_preview);
+    Plan {
+        reset,
+        open_seen,
+        mark_preview: wants_mark && t.active && !m.marked,
+        start_collapse: !m.collapsed
+            && !t.done
+            && t.has_steps
+            && t.others_done
+            && preview_ok
+            && !m.timer,
+    }
+}
+
+/// 读当前会话记忆（全部 untracked）。
+fn memory(ses: Session) -> Memory {
+    Memory {
+        last_done: LAST_DONE.get(),
+        open_seen: ses.open_seen.get_untracked(),
+        marked: ses.marked.get_untracked(),
+        collapsed: ses.collapsed.get_untracked(),
+        timer: COLLAPSE_TIMER.get().is_some(),
+    }
+}
+
 /// 复位会话记忆（TS `resetOnboardCard`）。
 fn reset(ses: Session) {
     if let Some(handle) = COLLAPSE_TIMER.take() {
@@ -135,16 +204,18 @@ fn reset(ses: Session) {
 }
 
 /// 第 4 步落盘（TS `markPreviewDone`）：保留已选档那一位的编码由宿主算好（`previewStepValue`）。
-/// 进度记录失败不打扰用户：清掉 `marked`，下次满足条件再写。
+/// 去重（引导已完成 / 已发出未回流不再写）在 [`plan`]。进度记录失败不打扰用户：清掉 `marked`，下次满足条件再写。
 fn mark_preview(t: &Track, ses: Session) {
-    if !t.active || ses.marked.get_untracked() {
-        return;
-    }
     ses.marked.set(true);
     let patch = json!({ "patch": { "onboardingStep": t.preview_step_value } });
     spawn_local(async move {
         let ok = match bridge::cmd::<Value, IpcApplied>("set-setting", &patch).await {
-            Ok(reply) => reply.ok,
+            Ok(reply) if reply.ok => true,
+            // 失败信封不打扰用户，但落日志（NEW-hmui-b2-01）
+            Ok(reply) => {
+                report_refused("set-setting", reply.error.as_deref());
+                false
+            }
             Err(err) => {
                 bridge::report_error("set-setting", &err);
                 false
@@ -179,28 +250,18 @@ pub(crate) fn install_session(ctx: AppCtx) {
         let Some(t) = track.get() else {
             return;
         };
-        // 只认「已落盘为 true 之后又变回 false」：折叠计时器写 true 之前帧里仍是 false，那段不算
-        if LAST_DONE.get() == Some(true) && !t.done {
+        let todo = plan(&t, memory(ses));
+        LAST_DONE.set(Some(t.done));
+        if todo.reset {
             reset(ses);
         }
-        LAST_DONE.set(Some(t.done));
-        // 总开关关着时预览什么也不出现，开过也不算看过（IR2-G-12）
-        let seen = ses.open_seen.get_untracked();
-        if t.overlay_preview && t.overlay_enabled {
-            if !seen {
-                ses.open_seen.set(true);
-            }
-        } else if seen && !t.overlay_preview && !t.preview_done {
+        if todo.open_seen {
+            ses.open_seen.set(true);
+        }
+        if todo.mark_preview {
             mark_preview(&t, ses);
         }
-        if t.preview_mark_due {
-            mark_preview(&t, ses);
-        }
-        if ses.collapsed.get_untracked() || t.done || !t.has_steps {
-            return;
-        }
-        let preview_ok = t.preview_done || (ses.open_seen.get_untracked() && !t.overlay_preview);
-        if t.others_done && preview_ok && COLLAPSE_TIMER.get().is_none() {
+        if todo.start_collapse {
             start_collapse(ctx.tr, ses);
         }
     });
@@ -221,6 +282,18 @@ struct StepModel {
     action: Option<StatusActionVM>,
 }
 
+/// 一步的渲染值：宿主那一步 + 会话记忆（`by_session` = 第 4 步宿主侧未完成、本会话开过又关掉预览）。
+fn step_model(tr: Tr, st: &OnboardStepVM, by_session: bool, lang: &str) -> StepModel {
+    StepModel {
+        done: st.done || by_session,
+        err: st.err,
+        loading: st.loading,
+        text: ui_text::render(tr, &st.text, lang),
+        // 本步已完成就不再给动作（TS `act: previewStepDone() ? null : …`）
+        action: if by_session { None } else { st.action.clone() },
+    }
+}
+
 fn step_view(env: Env, i: usize, vm: CardMemo, lang: Memo<String>) -> impl IntoView {
     let tr = env.ctx.tr;
     let ses = session();
@@ -230,14 +303,7 @@ fn step_view(env: Env, i: usize, vm: CardMemo, lang: Memo<String>) -> impl IntoV
             let (ob, preview_on) = v.as_ref()?;
             let st = ob.steps.get(i)?;
             let by_session = i == PREVIEW_STEP && !st.done && preview_seen_closed(*preview_on);
-            Some(StepModel {
-                done: st.done || by_session,
-                err: st.err,
-                loading: st.loading,
-                text: ui_text::render(tr, &st.text, &lang),
-                // 本步已完成就不再给动作（TS `act: previewStepDone() ? null : …`）
-                action: if by_session { None } else { st.action.clone() },
-            })
+            Some(step_model(tr, st, by_session, &lang))
         })
     });
     let (step_key, title_key) = STEPS[i];
@@ -287,36 +353,53 @@ fn mode_level(mode: UiMode) -> &'static str {
     }
 }
 
-/// 选档（TS `applyUiMode`）：引导档位分段的点击 / 方向键都走这里；在途时该项转圈。
+/// 选档（TS `applyUiMode`）：引导档位分段的点击 / 方向键都走这里；在途时该项转圈。计数器待确认层随请求带上
+/// （与设置页同一份，IR-E-22），另带本会话已发出、未回流的第 4 步落盘。
 fn select_mode(env: Env, mode: UiMode, pending: RwSignal<Option<UiMode>>) {
-    if env.ctx.state.with_untracked(Option::is_none) || pending.get_untracked().is_some() {
+    let Some(state) = env.ctx.state.get_untracked() else {
+        return;
+    };
+    if pending.get_untracked().is_some() {
         return;
     }
     pending.set(Some(mode));
     let marked = session().marked.get_untracked();
+    let req = counter_pending::ui_mode_request(
+        mode,
+        UiModeSource::Onboarding,
+        Some(marked),
+        &state.settings.counter_modes,
+    );
     let tr = env.ctx.tr;
     spawn_local(async move {
-        set_ui_mode(tr, mode, marked).await;
+        set_ui_mode(tr, req).await;
         pending.set(None);
     });
 }
 
-/// 分段的键盘（TS `ui/seg.ts` 的 `bindSeg`）：方向键在两档间回环、Home / End 到两端；焦点移动的同时选中。
+/// 分段按键的目标档（TS `ui/seg.ts` 的 `bindSeg`）：方向键在两档间回环（上下与左右等价）、Home / End 到两端；
+/// 无关按键 `None`（不拦截）。
+fn seg_target(key: &str, current: UiMode) -> Option<UiMode> {
+    match key {
+        "ArrowRight" | "ArrowDown" | "ArrowLeft" | "ArrowUp" => Some(match current {
+            UiMode::Normal => UiMode::Expert,
+            UiMode::Expert => UiMode::Normal,
+        }),
+        "Home" => Some(UiMode::Normal),
+        "End" => Some(UiMode::Expert),
+        _ => None,
+    }
+}
+
+/// 分段的键盘：焦点移到目标档的同时选中。
 fn seg_keydown(
     env: Env,
     ev: &web_sys::KeyboardEvent,
     current: UiMode,
     pending: RwSignal<Option<UiMode>>,
 ) {
-    let other = match current {
-        UiMode::Normal => UiMode::Expert,
-        UiMode::Expert => UiMode::Normal,
-    };
-    let target = match ev.key().as_str() {
-        "ArrowRight" | "ArrowDown" | "ArrowLeft" | "ArrowUp" => other,
-        "Home" => UiMode::Normal,
-        "End" => UiMode::Expert,
-        _ => return,
+    let Some(target) = seg_target(&ev.key(), current) else {
+        return;
     };
     ev.prevent_default();
     let item = ev
@@ -480,5 +563,287 @@ pub(crate) fn onboard_card(env: Env, lang: Memo<String>) -> impl IntoView {
             </p>
             {collapsed_row}
         </section>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use hm_contract::types::{StatusActionKind, UiText};
+
+    use super::*;
+    use crate::i18n::I18n;
+
+    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
+        let tr = Tr::default();
+        let dict: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        tr.set(I18n::new("zh-CN".to_owned(), dict));
+        tr
+    }
+
+    /// 引导未完成、总开关开着、预览关着、第 4 步宿主侧未完成、其余四步也没齐（不触发折叠）。
+    fn pending_track() -> Track {
+        Track {
+            active: true,
+            overlay_enabled: true,
+            has_steps: true,
+            preview_step_value: 4,
+            ..Track::default()
+        }
+    }
+
+    /// statusR5Dom「IR2-G-01：第 4 步按钮文案随预览开关切换」的会话记忆：预览关着什么都不做 → 打开（宿主回流）记下
+    /// 「见过」→ 关掉（宿主回流）写第 4 步落盘一次；回流前同样的帧不重复写（TS `markedPreview`）。
+    #[test]
+    fn preview_opened_then_closed_marks_step_four_once() {
+        let closed = pending_track();
+        assert_eq!(plan(&closed, Memory::default()), Plan::default());
+        let opened = Track {
+            overlay_preview: true,
+            ..pending_track()
+        };
+        let p = plan(&opened, Memory::default());
+        assert!(p.open_seen, "预览开着应记下见过");
+        assert!(!p.mark_preview && !p.start_collapse);
+        let seen = Memory {
+            open_seen: true,
+            ..Memory::default()
+        };
+        assert!(!plan(&opened, seen).open_seen, "已记过不重复记");
+        let p = plan(&closed, seen);
+        assert!(p.mark_preview, "开过又关掉应写第 4 步落盘");
+        let marked = Memory {
+            marked: true,
+            ..seen
+        };
+        assert!(
+            !plan(&closed, marked).mark_preview,
+            "已发出、未回流时不重复写"
+        );
+        // 宿主回流（落盘位已在）：不再写
+        let persisted = Track {
+            preview_done: true,
+            ..pending_track()
+        };
+        assert!(!plan(&persisted, seen).mark_preview);
+    }
+
+    /// IR2-G-12：总开关关着时预览什么也不出现，开过也不算看过——关掉后不落盘。
+    #[test]
+    fn preview_with_overlay_disabled_does_not_count() {
+        let opened = Track {
+            overlay_enabled: false,
+            overlay_preview: true,
+            ..pending_track()
+        };
+        assert!(!plan(&opened, Memory::default()).open_seen);
+        let closed = Track {
+            overlay_enabled: false,
+            ..pending_track()
+        };
+        assert!(!plan(&closed, Memory::default()).mark_preview);
+    }
+
+    /// TS `trackPreviewProgress` 的 `inGame` 分支（宿主 `previewMarkDue`）：没开过预览也写；引导已完成 / 已发出不写。
+    #[test]
+    fn in_game_marks_step_four_without_preview() {
+        let due = Track {
+            preview_mark_due: true,
+            ..pending_track()
+        };
+        assert!(plan(&due, Memory::default()).mark_preview);
+        let done = Track {
+            active: false,
+            ..due.clone()
+        };
+        assert!(!plan(&done, Memory::default()).mark_preview, "引导已完成");
+        let marked = Memory {
+            marked: true,
+            ..Memory::default()
+        };
+        assert!(!plan(&due, marked).mark_preview);
+    }
+
+    /// D1-11：`onboardingDone` 从 true 变回 false（「重新显示引导」）复位全部会话记忆，之后按复位后的记忆判定；
+    /// 折叠计时器写 true 之前帧里仍是 false（上一帧 false / 首帧）不算。
+    #[test]
+    fn reshow_resets_the_session_memory() {
+        let all = Memory {
+            last_done: Some(true),
+            open_seen: true,
+            marked: true,
+            collapsed: true,
+            timer: true,
+        };
+        let reshown = Track {
+            others_done: true,
+            ..pending_track()
+        };
+        let p = plan(&reshown, all);
+        assert!(p.reset);
+        assert!(!p.mark_preview, "复位后没见过预览");
+        assert!(!p.start_collapse, "复位后第 4 步未完成，不折叠");
+        for last_done in [None, Some(false)] {
+            let m = Memory { last_done, ..all };
+            assert!(!plan(&reshown, m).reset, "{last_done:?}");
+        }
+        // 复位后五步已全绿：同一帧照常起折叠计时器
+        let green = Track {
+            preview_done: true,
+            ..reshown
+        };
+        let p = plan(&green, all);
+        assert!(p.reset && p.start_collapse);
+    }
+
+    /// TS `renderOnboard` 末段：五步全绿起一次 400 ms 折叠；计时器在走 / 已折叠 / 已完成 / 没有步骤都不起。
+    /// 第 4 步可由会话记忆补齐（开过又关掉，同一帧也写落盘）。
+    #[test]
+    fn all_green_starts_the_collapse_once() {
+        let green = Track {
+            others_done: true,
+            preview_done: true,
+            ..pending_track()
+        };
+        assert!(plan(&green, Memory::default()).start_collapse);
+        let timer = Memory {
+            timer: true,
+            ..Memory::default()
+        };
+        assert!(!plan(&green, timer).start_collapse, "计时器在走");
+        let collapsed = Memory {
+            collapsed: true,
+            ..Memory::default()
+        };
+        assert!(!plan(&green, collapsed).start_collapse, "已折叠");
+        let done = Track {
+            done: true,
+            ..green.clone()
+        };
+        assert!(!plan(&done, Memory::default()).start_collapse, "已完成");
+        let empty = Track {
+            has_steps: false,
+            ..green
+        };
+        assert!(!plan(&empty, Memory::default()).start_collapse, "没有步骤");
+        let by_session = Track {
+            others_done: true,
+            ..pending_track()
+        };
+        let seen = Memory {
+            open_seen: true,
+            ..Memory::default()
+        };
+        let p = plan(&by_session, seen);
+        assert!(p.start_collapse && p.mark_preview);
+        let still_open = Track {
+            overlay_preview: true,
+            ..by_session
+        };
+        assert!(!plan(&still_open, seen).start_collapse, "预览还开着");
+    }
+
+    fn step_vm(done: bool, text: UiText, action: Option<StatusActionVM>) -> OnboardStepVM {
+        OnboardStepVM {
+            done,
+            text,
+            action,
+            ..OnboardStepVM::default()
+        }
+    }
+
+    /// IR2-G-01 末段「开过又关掉应算完成、完成后不再给按钮」；会话记忆没满足时照宿主给「打开预览」。
+    #[test]
+    fn step_four_done_by_session_drops_its_action() {
+        let tr = tr_with(&[("onboard.hint.preview", "打开预览，确认悬浮层的位置与大小。")]);
+        let act = StatusActionVM {
+            kind: StatusActionKind::TogglePreview,
+            label_key: "onboard.act.preview".to_owned(),
+            ..StatusActionVM::default()
+        };
+        let st = step_vm(
+            false,
+            UiText::key("onboard.hint.preview"),
+            Some(act.clone()),
+        );
+        let m = step_model(tr, &st, false, "zh-CN");
+        assert!(!m.done);
+        assert_eq!(m.text, "打开预览，确认悬浮层的位置与大小。");
+        assert_eq!(m.action, Some(act));
+        let m = step_model(tr, &st, true, "zh-CN");
+        assert!(m.done, "开过又关掉应算完成");
+        assert_eq!(m.action, None, "完成后不再给按钮");
+    }
+
+    /// statusR5Dom「IR-H2-08」首启第 1 步同口径：手填目录被拒说出原因、按钮「重新选择」（文案与动作取宿主）。
+    #[test]
+    fn rejected_hs_path_step_says_reason_and_repicks() {
+        let tr = tr_with(&[
+            (
+                "status.hsPathRejected.notHs",
+                "已指定的目录不是炉石目录：{path}",
+            ),
+            ("act.repick", "重新选择"),
+        ]);
+        let act = StatusActionVM {
+            kind: StatusActionKind::RepickHsPath,
+            label_key: "act.repick".to_owned(),
+            ..StatusActionVM::default()
+        };
+        let st = OnboardStepVM {
+            err: true,
+            ..step_vm(
+                false,
+                UiText::with_vars(
+                    "status.hsPathRejected.notHs",
+                    [("path", UiText::raw("D:\\Games\\Battle.net"))],
+                ),
+                Some(act.clone()),
+            )
+        };
+        let m = step_model(tr, &st, false, "zh-CN");
+        assert_eq!(m.text, "已指定的目录不是炉石目录：D:\\Games\\Battle.net");
+        assert!(m.err && !m.done);
+        assert_eq!(m.action, Some(act));
+    }
+
+    /// NEW-w2-status-03：侧栏进度与结论条「就绪 n / 5」同一口径——第 4 步宿主侧未完成、本会话开过又关掉预览时加 1；
+    /// 预览还开着 / 宿主已算进去不加（复现：只有旅程行出错时开关一次预览，两处数字此前差 1）。
+    #[test]
+    fn session_ready_counts_the_preview_closed_this_session() {
+        let ses = session();
+        ses.open_seen.set(false);
+        assert_eq!(session_ready(3, false, false), 3, "没开过预览");
+        ses.open_seen.set(true);
+        assert_eq!(session_ready(3, false, false), 4, "开过又关掉");
+        assert_eq!(session_ready(3, false, true), 3, "预览还开着");
+        assert_eq!(session_ready(4, true, false), 4, "宿主已算进去");
+        ses.open_seen.set(false);
+    }
+
+    /// rendererSeg「方向键移焦并选中，两端回环；上下与左右等价」「Home / End 直接定位两端」「无关按键不拦截」。
+    #[test]
+    fn seg_keys_loop_and_jump_to_the_ends() {
+        for key in ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"] {
+            assert_eq!(
+                seg_target(key, UiMode::Normal),
+                Some(UiMode::Expert),
+                "{key}"
+            );
+            assert_eq!(
+                seg_target(key, UiMode::Expert),
+                Some(UiMode::Normal),
+                "{key}"
+            );
+        }
+        assert_eq!(seg_target("Home", UiMode::Expert), Some(UiMode::Normal));
+        assert_eq!(seg_target("End", UiMode::Normal), Some(UiMode::Expert));
+        for key in ["a", "Enter", " ", "Tab", "Escape"] {
+            assert_eq!(seg_target(key, UiMode::Normal), None, "{key}");
+        }
     }
 }

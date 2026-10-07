@@ -1508,10 +1508,17 @@ mod tests {
 /// `set-ui-mode`（WASM 批 2，M-02）：按到达序领号与写入的接线守卫、宿主原子写的端到端（真 `AppContext`）。
 #[cfg(test)]
 mod set_ui_mode_tests {
-    use super::{settings_invoke_arg, write_ui_mode, SET_UI_MODE_COMMAND};
-    use hm_core::ipc::{SetUiModeRequest, UiModeSource};
-    use hm_core::types::UiMode;
+    use super::{settings_invoke_arg, write_setting_patch, write_ui_mode, SET_UI_MODE_COMMAND};
+    use hm_core::ipc::{CounterModeOverride, CounterSide, SetUiModeRequest, UiModeSource};
+    use hm_core::types::{CounterVis, SpecialCounterId, UiMode};
     use serde_json::json;
+
+    /// 出厂计数器表里「疲劳·我方」改成 never 的整表（设置页改一格后 `set-setting { counterModes }` 提交的形状）。
+    fn table_with_fatigue_mine_never() -> serde_json::Value {
+        let mut table = crate::settings::default_settings_map()["counterModes"].clone();
+        table["fatigue"]["mine"] = json!("never");
+        table
+    }
 
     fn body_of<'s>(src: &'s str, head: &str) -> &'s str {
         src.split(head)
@@ -1624,6 +1631,104 @@ mod set_ui_mode_tests {
         assert!(matches!(w.saved, Ok(false)), "{:?}", w.saved);
         drop(w);
         assert_eq!(read("uiMode"), Some(json!("normal")));
+    }
+
+    /// NEW-w2-status-06：部分键过期的交错。到达序 1 = 设置页切专家（`set-ui-mode`），2 = `set-setting { showEffects: false,
+    /// counterModes: X }`；命令体按 2 → 1 执行（阻塞池不保序）。切专家只剔掉被 seq 2 写过的那两键（同键后到达者胜），
+    /// 其余模块开关照写成专家值，`uiMode` 与「恢复上次设置」快照照写且可读。
+    #[test]
+    fn ui_mode_drops_only_the_keys_a_later_set_setting_wrote() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let read = |key: &str| ctx.with(|c| c.settings.get(key).cloned());
+        let seq_mode = ctx.settings_order().fresh();
+        let seq_setting = ctx.settings_order().fresh();
+        let table = table_with_fatigue_mine_never();
+        let mut clean = crate::settings::sanitize_settings_patch(
+            &json!({ "showEffects": false, "counterModes": table.clone() }),
+        );
+        let w = write_setting_patch(&ctx, &mut clean, seq_setting);
+        assert!(matches!(w.saved, Ok(true)), "{:?}", w.saved);
+        drop(w);
+        let expert = SetUiModeRequest {
+            mode: UiMode::Expert,
+            source: UiModeSource::Settings,
+            ..SetUiModeRequest::default()
+        };
+        let w = write_ui_mode(&ctx, &expert, seq_mode);
+        assert!(matches!(w.saved, Ok(true)), "{:?}", w.saved);
+        assert!(
+            !w.patch.contains_key("showEffects") && !w.patch.contains_key("counterModes"),
+            "被更晚到达的 set-setting 写过的键应剔掉：{:?}",
+            w.patch.keys().collect::<Vec<_>>()
+        );
+        assert!(w.patch.contains_key("uiMode") && w.patch.contains_key("prevSettingsSnapshot"));
+        drop(w);
+        assert_eq!(read("uiMode"), Some(json!("expert")));
+        assert_eq!(read("showEffects"), Some(json!(false)), "保持 seq 2 的值");
+        assert_eq!(read("counterModes"), Some(table), "保持 seq 2 的计数器表");
+        for (key, on) in crate::onboarding::ui_mode_show_patch(UiMode::Expert) {
+            if key != "showEffects" {
+                assert_eq!(read(key), Some(json!(on)), "{key} 应照写成专家值");
+            }
+        }
+        let snapshot: serde_json::Value = serde_json::from_str(
+            read("prevSettingsSnapshot")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .as_deref()
+                .unwrap_or("{}"),
+        )
+        .expect("快照是 JSON");
+        assert_eq!(snapshot["mode"]["uiMode"], json!("normal"));
+    }
+
+    /// IR-E-22（NEW-w2-status-05 的宿主侧）：到达序 1 = 设置页改一格计数器（`set-setting { counterModes }`），2 = 紧接着
+    /// 切专家；命令体按 2 → 1 执行。切专家读到的是旧表；seq 1 的整表随后因同键已被 seq 2 写过而整份剔除。请求带上渲染层
+    /// 的待确认层时刚改的那一格保住（never 不抬）；不带（批 2 hm-ui 写死空层）就被冲成专家默认 always——这正是要防的。
+    #[test]
+    fn pending_counter_layer_survives_a_reordered_set_setting() {
+        for (with_pending, want_mine) in [(true, "never"), (false, "always")] {
+            let dir = tempfile::tempdir().expect("临时目录");
+            let ctx = crate::context::test_context(dir.path());
+            let seq_setting = ctx.settings_order().fresh();
+            let seq_mode = ctx.settings_order().fresh();
+            let pending = if with_pending {
+                vec![CounterModeOverride {
+                    id: SpecialCounterId::Fatigue,
+                    side: CounterSide::Mine,
+                    vis: CounterVis::Never,
+                }]
+            } else {
+                Vec::new()
+            };
+            let expert = SetUiModeRequest {
+                mode: UiMode::Expert,
+                source: UiModeSource::Settings,
+                pending_counter_modes: pending,
+                ..SetUiModeRequest::default()
+            };
+            let w = write_ui_mode(&ctx, &expert, seq_mode);
+            assert!(matches!(w.saved, Ok(true)), "{:?}", w.saved);
+            drop(w);
+            let mut clean = crate::settings::sanitize_settings_patch(
+                &json!({ "counterModes": table_with_fatigue_mine_never() }),
+            );
+            let w = write_setting_patch(&ctx, &mut clean, seq_setting);
+            assert!(
+                matches!(w.saved, Ok(false)),
+                "同键已被更晚到达的 set-ui-mode 写过，整份剔除：{:?}",
+                w.saved
+            );
+            drop(w);
+            let fatigue = ctx
+                .with(|c| c.settings.get("counterModes").cloned())
+                .map(|m| m["fatigue"].clone());
+            assert_eq!(
+                fatigue,
+                Some(json!({ "mine": want_mine, "opp": "always" })),
+                "带待确认层 = {with_pending}"
+            );
+        }
     }
 }
 

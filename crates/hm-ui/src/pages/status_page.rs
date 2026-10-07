@@ -23,19 +23,18 @@ mod model;
 mod sidebar;
 
 use hm_contract::ipc::IpcReply;
-use hm_contract::types::{
-    StatusActionVM, StatusGroup, StatusPageRowVM, StatusPageVM, StatusPreviewVM, StatusTone,
-};
+use hm_contract::types::{StatusActionVM, StatusGroup, StatusPageRowVM, StatusPageVM, StatusTone};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::Value;
 use wasm_bindgen::JsCast;
 
 pub(crate) use self::about::open_about;
-pub(crate) use self::actions::{action_button, set_ui_mode, write_setting, Env};
+pub(crate) use self::actions::{action_button, report_refused, set_ui_mode, write_setting, Env};
 pub(crate) use self::sidebar::sidebar_status;
 
 use self::actions::{export_diagnostics, open_logs, refresh_cards, toggle_preview};
+use self::model::{HeroSlot, HeroStatic};
 use super::{icon, lang_or_default, onboarding};
 use crate::app::{use_app, AppCtx, Tab};
 use crate::bridge;
@@ -297,7 +296,11 @@ fn http_overlay_url(ctx: AppCtx) -> RwSignal<Option<String>> {
             }
             url.set(match res {
                 Ok(IpcReply::Data(found)) => found,
-                Ok(IpcReply::Failed(_)) => None,
+                // 失败信封照旧当「无地址」，但落日志（NEW-hmui-b2-01）
+                Ok(IpcReply::Failed(refused)) => {
+                    report_refused("get-http-overlay-url", refused.error.as_deref());
+                    None
+                }
                 Err(err) => {
                     bridge::report_error("get-http-overlay-url", &err);
                     None
@@ -436,40 +439,39 @@ fn group_view(
 
 /* ───────────────────────── 结论条 ───────────────────────── */
 
-/// 结论条按钮行的输入（修复动作 + 预览按钮状态）；首帧前为空。
-#[derive(Clone, Debug, Default, PartialEq)]
-struct HeroButtons {
-    fixes: Vec<StatusActionVM>,
-    preview: Option<StatusPreviewVM>,
-}
-
-/// 结论条常驻按钮（预览之外的三颗）。
-#[derive(Clone, Copy)]
-enum HeroStatic {
-    Refresh,
-    Logs,
-    Diag,
-}
-
+/// 结论条常驻「预览」按钮（`#btn-preview`）：节点只随修复动作的变化重建，开关态 / 文案 / 主次样式 / 图标都在按钮内就地
+/// 更新——点它翻转预览后焦点留在按钮上（NEW-hmui-b2-07；TS 每帧 `insertBefore` 重插节点也会丢焦点）。
 fn preview_button(
     env: Env,
-    preview: Option<&StatusPreviewVM>,
+    on: Memo<bool>,
+    label_key: Memo<String>,
     has_fixes: bool,
     in_menu: bool,
-) -> AnyView {
+) -> impl IntoView {
     let tr = env.ctx.tr;
-    let on = preview.is_some_and(|p| p.on);
-    let key = preview.map(|p| p.label_key.clone());
-    // 文案只写内层 <span>（§2.4）；首帧前与 index.html 一样是空 span、不带 aria-pressed
-    let label = move || key.as_deref().map(|k| tr.get(k)).unwrap_or_default();
+    // 文案只写内层 <span>（§2.4）；首帧前（键为空）与 index.html 一样是空 span、不带 aria-pressed
+    let label = move || {
+        label_key.with(|k| {
+            if k.is_empty() {
+                String::new()
+            } else {
+                tr.get(k)
+            }
+        })
+    };
+    let pressed = move || {
+        label_key.with(|k| (!k.is_empty()).then(|| if on.get() { "true" } else { "false" }))
+    };
+    let secondary = move || model::preview_secondary(on.get(), has_fixes);
+    let play_icon = move || if on.get() { "#i-eye-off" } else { "#i-play" };
     let busy = env.preview_busy;
-    let play_icon = if on { "#i-eye-off" } else { "#i-play" };
-    let pressed = preview.map(|p| if p.on { "true" } else { "false" });
     view! {
         <button
             type="button"
             id="btn-preview"
-            class=model::preview_class(on, has_fixes, in_menu)
+            class=model::static_class(in_menu)
+            class:primary=move || !secondary()
+            class:secondary=secondary
             class:is-loading=move || busy.get()
             disabled=move || busy.get()
             aria-pressed=pressed
@@ -482,10 +484,14 @@ fn preview_button(
             <span>{label}</span>
         </button>
     }
-    .into_any()
 }
 
-fn static_button(env: Env, which: HeroStatic, logs_busy: RwSignal<bool>, in_menu: bool) -> AnyView {
+fn static_button(
+    env: Env,
+    which: HeroStatic,
+    logs_busy: RwSignal<bool>,
+    in_menu: bool,
+) -> impl IntoView {
     let tr = env.ctx.tr;
     let (id, href, key, busy) = match which {
         HeroStatic::Refresh => (
@@ -523,37 +529,32 @@ fn static_button(env: Env, which: HeroStatic, logs_busy: RwSignal<bool>, in_menu
             <span data-i18n=key>{tr.t(key)}</span>
         </button>
     }
-    .into_any()
 }
 
-/// 结论条按钮（TS `layoutHeroActions`）：修复动作在前（首颗 primary）、常驻四颗在后；`inline` 取平铺的那几颗，
-/// 否则取进「更多」的那几颗。
-fn hero_items(env: Env, logs_busy: RwSignal<bool>, b: &HeroButtons, inline: bool) -> Vec<AnyView> {
-    let fixes = b.fixes.len();
-    let total = fixes + model::HERO_STATICS;
-    let cut = model::hero_inline_count(total);
-    let mut out = Vec::new();
-    for idx in 0..total {
-        let in_menu = idx >= cut;
-        if in_menu == inline {
-            continue;
-        }
-        let view = match (b.fixes.get(idx), idx.saturating_sub(fixes)) {
-            (Some(fix), _) => action_button(
-                env,
-                fix.clone(),
-                model::fix_class(idx == 0, in_menu),
-                Some(in_menu),
-            )
-            .into_any(),
-            (None, 0) => preview_button(env, b.preview.as_ref(), fixes > 0, in_menu),
-            (None, 1) => static_button(env, HeroStatic::Refresh, logs_busy, in_menu),
-            (None, 2) => static_button(env, HeroStatic::Logs, logs_busy, in_menu),
-            (None, _) => static_button(env, HeroStatic::Diag, logs_busy, in_menu),
-        };
-        out.push(view);
-    }
-    out
+/// 结论条的一组按钮（平铺的或进「更多」的，排版见 [`model::hero_items`]）。
+fn hero_buttons(
+    env: Env,
+    logs_busy: RwSignal<bool>,
+    preview: (Memo<bool>, Memo<String>),
+    fixes: &[StatusActionVM],
+    inline: bool,
+) -> impl IntoView {
+    model::hero_items(fixes, inline)
+        .into_iter()
+        .map(|item| {
+            let in_menu = item.in_menu;
+            match item.slot {
+                HeroSlot::Fix { first, action } => {
+                    action_button(env, action, model::fix_class(first, in_menu), Some(in_menu))
+                        .into_any()
+                }
+                HeroSlot::Preview { has_fixes } => {
+                    preview_button(env, preview.0, preview.1, has_fixes, in_menu).into_any()
+                }
+                HeroSlot::Static(which) => static_button(env, which, logs_busy, in_menu).into_any(),
+            }
+        })
+        .collect_view()
 }
 
 /// 「更多」菜单：点完一项即收起（TS `heroMenu` 的 click → `heroMore.open = false`）。
@@ -571,29 +572,51 @@ fn close_details(ev: &web_sys::MouseEvent) {
 fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
     let tr = env.ctx.tr;
     let tone = Memo::new(move |_| page.with(|p| p.as_ref().map(|p| p.hero.tone)));
+    // 「就绪 n / 5」与侧栏进度条同一口径（含本会话「开过又关掉预览」那一步，NEW-w2-status-03）
+    let ready = Memo::new(move |_| {
+        env.ctx.state.with(|s| {
+            let s = s.as_deref()?;
+            let ob = s.status.as_ref()?.onboarding.as_ref()?;
+            Some(onboarding::session_ready(
+                ob.ready,
+                onboarding::preview_step_done(ob),
+                s.settings.overlay_preview,
+            ))
+        })
+    });
     let lead = Memo::new(move |_| {
         let lang = lang.get();
         page.with(|p| {
             p.as_ref()
-                .map(|p| ui_text::render(tr, &p.hero.lead, &lang))
-                .unwrap_or_default()
-        })
-    });
-    let buttons = Memo::new(move |_| {
-        page.with(|p| {
-            p.as_ref()
-                .map(|p| HeroButtons {
-                    fixes: p.hero.fixes.clone(),
-                    preview: Some(p.preview.clone()),
+                .map(|p| {
+                    let journey = ready
+                        .get()
+                        .and_then(|n| model::journey_lead(&p.hero.lead, n));
+                    ui_text::render(tr, journey.as_ref().unwrap_or(&p.hero.lead), &lang)
                 })
                 .unwrap_or_default()
         })
     });
+    // 按钮行只随修复动作重建；预览按钮的开关态单独一份（翻转预览不重建按钮行，焦点不丢，NEW-hmui-b2-07）
+    let fixes = Memo::new(move |_| {
+        page.with(|p| p.as_ref().map(|p| p.hero.fixes.clone()).unwrap_or_default())
+    });
+    // 复用页内已有的 Memo<bool> / Memo<String> 形态（不为预览态新增一份 Memo 单态化）；首帧前键为空
+    let preview = (
+        Memo::new(move |_| page.with(|p| p.as_ref().is_some_and(|p| p.preview.on))),
+        Memo::new(move |_| {
+            page.with(|p| {
+                p.as_ref()
+                    .map(|p| p.preview.label_key.clone())
+                    .unwrap_or_default()
+            })
+        }),
+    );
     let logs_busy = RwSignal::new(false);
     let lead_tip = move || lead.with(|t| (!t.is_empty()).then(|| t.clone()));
     let more_hidden = move || {
-        buttons.with(|b| {
-            let total = b.fixes.len() + model::HERO_STATICS;
+        fixes.with(|f| {
+            let total = f.len() + model::HERO_STATICS;
             model::hero_inline_count(total) == total
         })
     };
@@ -617,7 +640,7 @@ fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
                 {move || lead.get()}
             </span>
             <div class="btn-row">
-                {move || buttons.with(|b| hero_items(env, logs_busy, b, true))}
+                {move || fixes.with(|f| hero_buttons(env, logs_busy, preview, f, true))}
                 // 主动作最多 3 个，其余挪进这里（D2-30 #7）
                 <details class="hero-more" class:hidden=more_hidden id="status-hero-more">
                     <summary class="btn ghost" aria-haspopup="menu">
@@ -625,7 +648,7 @@ fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
                         <span data-i18n="status.hero.more">{tr.t("status.hero.more")}</span>
                     </summary>
                     <div class="menu" role="menu" on:click=move |ev| close_details(&ev)>
-                        {move || buttons.with(|b| hero_items(env, logs_busy, b, false))}
+                        {move || fixes.with(|f| hero_buttons(env, logs_busy, preview, f, false))}
                     </div>
                 </details>
             </div>
