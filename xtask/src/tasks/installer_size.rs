@@ -126,7 +126,7 @@ fn list_installers(bundle_dir: &Path) -> crate::Result<Vec<(PathBuf, u64)>> {
             if !name.to_lowercase().ends_with(suffix) {
                 continue;
             }
-            let file = dir.join(&name);
+            let file = dir.join(name);
             let bytes = std::fs::metadata(&file)?.len();
             out.push((file, bytes));
         }
