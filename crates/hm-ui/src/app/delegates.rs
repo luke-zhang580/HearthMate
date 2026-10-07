@@ -5,7 +5,9 @@
 //!    图例列表），350 ms 延迟，贴锚点上方居中、越界翻到下方并夹进视口；hover 期间摘掉原生 `title`
 //!    （移开装回）；`data-tip-overflow` 只在内容真被截断时出、`data-tip-when-iconic` 只在按钮文案被
 //!    窄宽规则裁掉时出；滚动 / 失焦 / Esc 立即收起。回退开关 `hm.tip.legacy = "true"` 时不接管。
-//!    卡牌行（w1-cards 的 `CardRow`）的 `data-tip` / `data-tip-kv` 就靠它显示。
+//!    卡牌行（w1-cards 的 `CardRow`）的 `data-tip` / `data-tip-kv` 就靠它显示。锚点按 `Element` 处理
+//!    （同 TS `closest()` 的返回），**不限 HTML 元素**：CardRow 品质 / 关联 / 来源图标是 `<svg>`，
+//!    早先 `dyn_into::<HtmlElement>()` 把它们整类拒掉、tip 全不显示（R9-X3）。
 //! 2. **下拉菜单收起**（TS `ui/disclosure.ts`，IR2-G-19）：`details.hero-more` / `details.decklib-more`
 //!    在菜单外按下指针、焦点移出、Esc 时收起，Esc 且焦点在菜单里时回到它的 `<summary>`。
 //!
@@ -22,7 +24,14 @@ use crate::bridge;
 
 const SHOW_DELAY_MS: u64 = 350;
 const EDGE: f64 = 8.0;
-const TIP_SELECTOR: &str = "[data-tip], [data-tip-kv], [data-tip-legend], [data-tip-title]";
+/// 带任一属性的元素就是 tip 锚点（TS `tipTarget` 的选择器 `[data-tip], [data-tip-kv], [data-tip-legend],
+/// [data-tip-title]`）；[`nearest_tip_anchor`] 按这张表判定。
+pub const TIP_ATTRS: [&str; 4] = [
+    "data-tip",
+    "data-tip-kv",
+    "data-tip-legend",
+    "data-tip-title",
+];
 /// 受管的下拉菜单（新增同类菜单把选择器加在这里）
 const DISCLOSURE_MENU_SELECTOR: &str = "details.hero-more, details.decklib-more";
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
@@ -70,10 +79,28 @@ pub fn place_tip(
     (left.round(), top.round())
 }
 
+/// 「选中 tip 目标」的判定（TS `tipTarget` = `node.closest(选择器)`）：从事件目标起（含自身）沿父元素链
+/// 找第一个带 [`TIP_ATTRS`] 任一属性的元素。**不按元素类型过滤**——SVG 图标与 HTML 元素一样是合法锚点
+/// （R9-X3）。泛型只为能用假节点做原生单测；生产传 `web_sys::Element` 的 `parent_element` / `has_attribute`。
+pub fn nearest_tip_anchor<N>(
+    start: Option<N>,
+    parent: impl Fn(&N) -> Option<N>,
+    has_attr: impl Fn(&N, &str) -> bool,
+) -> Option<N> {
+    let mut cur = start;
+    while let Some(node) = cur {
+        if TIP_ATTRS.into_iter().any(|attr| has_attr(&node, attr)) {
+            return Some(node);
+        }
+        cur = parent(&node);
+    }
+    None
+}
+
 /* ───────────────────────── tooltip ───────────────────────── */
 
 thread_local! {
-    static ANCHOR: RefCell<Option<web_sys::HtmlElement>> = const { RefCell::new(None) };
+    static ANCHOR: RefCell<Option<web_sys::Element>> = const { RefCell::new(None) };
     static STASHED_TITLE: RefCell<Option<String>> = const { RefCell::new(None) };
     static TIMER: Cell<Option<TimeoutHandle>> = const { Cell::new(None) };
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
@@ -94,7 +121,7 @@ fn legacy() -> bool {
     bridge::storage_get("hm.tip.legacy").as_deref() == Some("true")
 }
 
-fn is_same(a: &web_sys::HtmlElement, b: &web_sys::HtmlElement) -> bool {
+fn is_same(a: &web_sys::Element, b: &web_sys::Element) -> bool {
     let b: &web_sys::Node = b.as_ref();
     a.is_same_node(Some(b))
 }
@@ -133,7 +160,7 @@ fn small_icon(doc: &web_sys::Document, name: &str) -> Option<web_sys::Element> {
 }
 
 /// 按三模板渲染内容（TS `render`）；返回是否真的有东西可显示。
-fn render_tip(el: &web_sys::HtmlElement, target: &web_sys::HtmlElement) -> bool {
+fn render_tip(el: &web_sys::HtmlElement, target: &web_sys::Element) -> bool {
     let Some(doc) = document() else {
         return false;
     };
@@ -206,7 +233,7 @@ fn viewport() -> (f64, f64) {
 }
 
 /// 贴着锚点定位（先临时显形量自身尺寸；left / top 走 CSSOM，CSP 安全）。
-fn place(el: &web_sys::HtmlElement, target: &web_sys::HtmlElement) {
+fn place(el: &web_sys::HtmlElement, target: &web_sys::Element) {
     let style = el.style();
     let _l = style.set_property("left", "0px");
     let _t = style.set_property("top", "0px");
@@ -223,12 +250,12 @@ fn place(el: &web_sys::HtmlElement, target: &web_sys::HtmlElement) {
 }
 
 /// `data-tip-overflow`：内容没被截断时不出 tip（D2-28）。
-fn hidden_unless_truncated(target: &web_sys::HtmlElement) -> bool {
+fn hidden_unless_truncated(target: &web_sys::Element) -> bool {
     target.has_attribute("data-tip-overflow") && target.scroll_width() <= target.client_width()
 }
 
 /// `data-tip-when-iconic`：按钮文案（直接子 span）可见时不出 tip（IR2-E-11）。
-fn hidden_while_label_shown(target: &web_sys::HtmlElement) -> bool {
+fn hidden_while_label_shown(target: &web_sys::Element) -> bool {
     if !target.has_attribute("data-tip-when-iconic") {
         return false;
     }
@@ -240,14 +267,14 @@ fn hidden_while_label_shown(target: &web_sys::HtmlElement) -> bool {
 }
 
 /// hover 期间摘掉原生 title（hide_tip 装回去）：自绘 tip 与系统气泡不能同时 / 替补出现。
-fn stash_native_title(target: &web_sys::HtmlElement) {
+fn stash_native_title(target: &web_sys::Element) {
     if let Some(native) = target.get_attribute("title") {
         STASHED_TITLE.with_borrow_mut(|s| *s = Some(native));
         let _removed = target.remove_attribute("title");
     }
 }
 
-fn show_for(target: &web_sys::HtmlElement) {
+fn show_for(target: &web_sys::Element) {
     let Some(el) = tip_el() else {
         return;
     };
@@ -264,13 +291,14 @@ fn show_for(target: &web_sys::HtmlElement) {
     stash_native_title(target);
 }
 
-fn tip_target(node: Option<web_sys::EventTarget>) -> Option<web_sys::HtmlElement> {
+/// 事件目标 → tip 锚点。只要求是 `Element`（TS `node instanceof Element`），锚点本身也按 `Element` 返回。
+fn tip_target(node: Option<web_sys::EventTarget>) -> Option<web_sys::Element> {
     let el = node?.dyn_into::<web_sys::Element>().ok()?;
-    el.closest(TIP_SELECTOR)
-        .ok()
-        .flatten()?
-        .dyn_into::<web_sys::HtmlElement>()
-        .ok()
+    nearest_tip_anchor(
+        Some(el),
+        |e: &web_sys::Element| e.parent_element(),
+        |e: &web_sys::Element, attr: &str| e.has_attribute(attr),
+    )
 }
 
 fn on_over(ev: web_sys::Event) {
@@ -451,6 +479,75 @@ mod tests {
         assert!(tip_pairs(Some(r#"{"a":1}"#)).is_empty());
         assert!(tip_pairs(Some("")).is_empty());
         assert!(tip_pairs(None).is_empty());
+    }
+
+    /// 假节点：祖先链上的一个元素（标签名只作断言用，判定不看它）与它的属性表。
+    struct FakeEl {
+        tag: &'static str,
+        attrs: Vec<&'static str>,
+        parent: Option<usize>,
+    }
+
+    fn fake(tag: &'static str, attrs: &[&'static str], parent: Option<usize>) -> FakeEl {
+        FakeEl {
+            tag,
+            attrs: attrs.to_vec(),
+            parent,
+        }
+    }
+
+    fn pick(chain: &[FakeEl], start: Option<usize>) -> Option<&'static str> {
+        nearest_tip_anchor(
+            start,
+            |&i: &usize| chain[i].parent,
+            |&i: &usize, attr: &str| chain[i].attrs.iter().any(|a| *a == attr),
+        )
+        .map(|i| chain[i].tag)
+    }
+
+    /// R9-X3：CardRow 的品质 / 关联 / 来源图标是 `<svg data-tip>`（指针落在 `<use>` 上，事件目标是它），
+    /// 必须被选成锚点，不能因为不是 HTML 元素被拒掉、或退回到外层行的 `data-tip-kv`。
+    #[test]
+    fn svg_icon_with_data_tip_is_a_tip_anchor() {
+        // 0 = <div class="deck-row" data-tip-kv>，1 = <div class="marks">，2 = <svg data-tip>，3 = <use>
+        let chain = [
+            fake(
+                "div.deck-row",
+                &["data-tip-kv", "data-tip-title", "title"],
+                None,
+            ),
+            fake("div.marks", &[], Some(0)),
+            fake("svg.ic", &["data-tip", "title", "aria-hidden"], Some(1)),
+            fake("use", &["href"], Some(2)),
+        ];
+        assert_eq!(pick(&chain, Some(3)), Some("svg.ic"), "从 <use> 找到 <svg>");
+        assert_eq!(pick(&chain, Some(2)), Some("svg.ic"), "命中自身");
+        assert_eq!(
+            pick(&chain, Some(1)),
+            Some("div.deck-row"),
+            "图标外落到行级 tip"
+        );
+    }
+
+    #[test]
+    fn tip_anchor_accepts_each_tip_attribute_and_nothing_else() {
+        for attr in TIP_ATTRS {
+            let chain = [fake("span", &[attr], None)];
+            assert_eq!(pick(&chain, Some(0)), Some("span"), "{attr}");
+        }
+        // 只有原生 title / aria-label 的不算锚点（TS 选择器同）
+        let chain = [
+            fake("body", &[], None),
+            fake("button", &["title", "aria-label"], Some(0)),
+        ];
+        assert_eq!(pick(&chain, Some(1)), None);
+        assert_eq!(pick(&chain, None), None, "事件目标不是 Element");
+    }
+
+    /// 锚点类型锁：事件目标与锚点都按 `Element` 处理（改回 `HtmlElement` 会在这里编不过）。
+    #[test]
+    fn tip_target_is_typed_on_element() {
+        let _typed: fn(Option<web_sys::EventTarget>) -> Option<web_sys::Element> = tip_target;
     }
 
     #[test]

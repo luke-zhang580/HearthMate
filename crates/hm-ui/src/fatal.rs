@@ -1,0 +1,454 @@
+//! 全局致命兜底（TS `renderer/src/shared/fatal.ts` 的 `bindFatalHandlers` / `showFatalBanner`，R-02 / O-02；
+//! 验收登记 NEW-hmui-b1-03，批 3 前置）：
+//!
+//! - `window` 的 `error` / `unhandledrejection` → 顶部致命横幅「Unexpected error: …」，同时经 `renderer-log`
+//!   落主进程日志（EN-07：release 包没有 stderr，渲染层异常只在 devtools 里可见）；
+//! - panic：在 `console_error_panic_hook`（控制台打栈）之后再挂一层 hook，把 panic 文本交给同一条横幅；
+//! - 入口初始化失败（壳的 `start_frames` 回调）→ [`show_fatal`]`(FatalKind::Init, …)`，与 TS
+//!   `main().catch(showFatalBanner)` 同口径。
+//!
+//! **panic 路径的约束**：hm-ui 两档 profile 都是 `panic = "abort"`，hook 返回后 wasm 立刻 trap，实例此后
+//! 不能再可靠运行（借用标记、响应式图都停在半途）。所以 hook 里只做**同步**的 DOM 写入和一次**同步发出**
+//! 的 invoke：不 spawn、不 await、不读信号、RefCell 只用 `try_borrow`（借用冲突时退回英文文案，不再 panic）。
+//! `renderer-log` 的 Promise 交给 JS 内建 `Boolean` 收尾（[`crate::bridge::invoke_detached`]），落定时不回 wasm；
+//! 「关闭」按钮的点击处理是 `classList.toggle.bind(classList, "hidden", true)`——纯 JS 绑定函数，trap 之后也能关。
+//! panic 之后再来的 `error`（trap 本身会以 `RuntimeError: unreachable` 冒到 window）不再改写横幅。
+//!
+//! 横幅 DOM / 类名同 TS：页面已有 `#fatal-banner`（主窗壳 / 状态页 PoC 照 `index.html` 渲染的静态节点）就复用，
+//! 没有就照 TS `ensureBanner` 造一个（`banner err fatal fatal-banner hidden`、`role="alert"`、图标 + `.txt` 文案 +
+//! `.btn.ghost` 关闭钮，最小内联样式经 CSSOM 写——CSP 安全）。文案：字典就绪时用 `fatal.init` / `fatal.unhandled` /
+//! `fatal.dismiss`，否则英文回退同 TS；字典由壳在换字典时经 [`remember_dict`] 抄一份进来。
+
+use std::cell::{Cell, RefCell};
+
+use js_sys::{Array, Function, Object, Reflect};
+use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsCast;
+
+use crate::i18n::I18n;
+
+/// 单条上报的长度上限（同 TS `RENDERER_LOG_MAX_CHARS`；主进程另有截断）。
+pub const RENDERER_LOG_MAX_CHARS: usize = 4000;
+/// 横幅里错误原文的长度上限（同 TS `errorText(err)` 的缺省 `max = 200`）。
+const DETAIL_MAX_CHARS: usize = 200;
+const SVG_NS: &str = "http://www.w3.org/2000/svg";
+/// 动态造的横幅在没有对应 CSS 的窗口里也要可见：最小内联样式（与 TS `ensureBanner` 逐字相同）。
+const FALLBACK_CSS: &str =
+    "position:fixed;top:0;left:0;right:0;z-index:var(--z-fatal,1100);display:flex;\
+align-items:center;gap:12px;min-height:44px;padding:0 16px;\
+background:var(--hm-err-soft,rgba(120,24,32,.94));color:var(--hm-err-text,#fff);\
+border-bottom:1px solid var(--hm-err-line,transparent);\
+font:13px/1.4 var(--hm-font,sans-serif)";
+
+/// 致命错误的来源。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FatalKind {
+    /// 入口初始化失败（TS `'init'`）
+    Init,
+    /// 未处理的 Promise 拒绝 / 未捕获异常（TS `'unhandled'`）
+    Unhandled,
+    /// Rust panic（横幅文案同 `Unhandled`；日志里单独标出）
+    Panic,
+}
+
+impl FatalKind {
+    /// 日志里的种类名（TS `reportRendererError(`[renderer] ${kind}`, …)`）。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Init => "init",
+            Self::Unhandled => "unhandled",
+            Self::Panic => "panic",
+        }
+    }
+}
+
+thread_local! {
+    static INSTALLED: Cell<bool> = const { Cell::new(false) };
+    /// 已经因 panic 挂过横幅：之后的 `error`（多半就是 trap 冒出来的 `unreachable`）不再改写它
+    static PANICKED: Cell<bool> = const { Cell::new(false) };
+    /// 壳最近一次的字典快照（[`remember_dict`]）
+    static DICT: RefCell<Option<I18n>> = const { RefCell::new(None) };
+}
+
+/* ───────────────────────── 纯函数（原生单测） ───────────────────────── */
+
+/// 错误原文的展示形（TS `errorText` 的后半段）：空白折成一个空格、去首尾；空串写 `Unknown error`；
+/// 超过 `max` 个字符截成 `max − 1` 个 + `…`（TS 按 UTF-16 码元计，这里按字符计）。
+pub fn error_text(raw: &str, max: usize) -> String {
+    let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return "Unknown error".to_owned();
+    }
+    if text.chars().count() <= max {
+        return text;
+    }
+    let mut cut: String = text.chars().take(max.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
+}
+
+/// 横幅文案（TS `showFatalBanner` 的两档 `fmtOr`）：字典有键用译文，没有就用英文回退。
+pub fn banner_text(dict: &I18n, kind: FatalKind, detail: &str) -> String {
+    let vars = [("err", detail)];
+    match kind {
+        FatalKind::Init => dict.format_or(
+            "fatal.init",
+            "HearthMate failed to initialize: {err}",
+            &vars,
+        ),
+        FatalKind::Unhandled | FatalKind::Panic => {
+            dict.format_or("fatal.unhandled", "Unexpected error: {err}", &vars)
+        }
+    }
+}
+
+/// 一条异常的上报正文（TS `rendererLogText`）：`[hm-ui] <种类>: <正文>`，截到 [`RENDERER_LOG_MAX_CHARS`]。
+pub fn log_text(kind: FatalKind, body: &str) -> String {
+    format!("[hm-ui] {}: {body}", kind.label())
+        .chars()
+        .take(RENDERER_LOG_MAX_CHARS)
+        .collect()
+}
+
+/// panic 载荷里的消息（`panic!("…")` 是 `&str`，带格式参数的是 `String`）。
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_owned()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "panic".to_owned()
+    }
+}
+
+/* ───────────────────────── 字典 ───────────────────────── */
+
+/// 壳在换字典时抄一份进来（`Effect` 里调，随字典重跑）；致命路径只读、不订阅。
+pub fn remember_dict(dict: I18n) {
+    DICT.with(|d| {
+        if let Ok(mut slot) = d.try_borrow_mut() {
+            *slot = Some(dict);
+        }
+    });
+}
+
+/// 当前字典快照；没有 / 借用冲突（panic 正好发生在写字典途中）时用空字典 → 全部英文回退。
+fn dict_snapshot() -> I18n {
+    DICT.try_with(|d| d.try_borrow().ok().and_then(|slot| slot.clone()))
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+/* ───────────────────────── 横幅 ───────────────────────── */
+
+fn svg_icon(doc: &web_sys::Document, name: &str, class: &str) -> Option<web_sys::Element> {
+    let svg = doc.create_element_ns(Some(SVG_NS), "svg").ok()?;
+    svg.set_attribute("class", class).ok()?;
+    svg.set_attribute("aria-hidden", "true").ok()?;
+    let use_el = doc.create_element_ns(Some(SVG_NS), "use").ok()?;
+    use_el.set_attribute("href", &format!("#{name}")).ok()?;
+    svg.append_child(&use_el).ok()?;
+    Some(svg)
+}
+
+/// 「关闭」：`banner.classList.toggle.bind(banner.classList, "hidden", true)` 挂到按钮的 `onclick`
+/// （纯 JS 绑定函数，trap 之后也能关；属性赋值天然幂等，重复挂不会叠监听）。
+fn bind_dismiss(button: &web_sys::Element, banner: &web_sys::Element) {
+    let Some(button) = button.dyn_ref::<web_sys::HtmlElement>() else {
+        return;
+    };
+    let list: JsValue = banner.class_list().into();
+    let hide = Reflect::get(&list, &JsValue::from_str("toggle"))
+        .ok()
+        .and_then(|toggle| {
+            let bind: Function = Reflect::get(&toggle, &JsValue::from_str("bind"))
+                .ok()?
+                .dyn_into()
+                .ok()?;
+            let args = Array::new();
+            args.push(&list);
+            args.push(&JsValue::from_str("hidden"));
+            args.push(&JsValue::TRUE);
+            Reflect::apply(&bind, &toggle, &args)
+                .ok()?
+                .dyn_into::<Function>()
+                .ok()
+        });
+    if let Some(hide) = hide {
+        button.set_onclick(Some(&hide));
+    }
+}
+
+/// 横幅两个节点：外框与文案槽。
+struct BannerNodes {
+    banner: web_sys::Element,
+    text: web_sys::Element,
+}
+
+/// 复用页面里的 `#fatal-banner`，没有就照 TS `ensureBanner` 造一个插到 `<body>` 最前。
+fn ensure_banner(doc: &web_sys::Document, dismiss_label: &str) -> Option<BannerNodes> {
+    if let (Some(banner), Some(text)) = (
+        doc.get_element_by_id("fatal-banner"),
+        doc.get_element_by_id("fatal-banner-text"),
+    ) {
+        if let Some(button) = doc.get_element_by_id("fatal-banner-dismiss") {
+            bind_dismiss(&button, &banner);
+        }
+        return Some(BannerNodes { banner, text });
+    }
+    let banner = doc.create_element("div").ok()?;
+    banner.set_id("fatal-banner");
+    // FINAL-SPEC §4.3「Banner」：.banner.err；旧类名 .fatal-banner 保留（各窗口 CSS 与测试都认它）
+    banner.set_class_name("banner err fatal fatal-banner hidden");
+    banner.set_attribute("role", "alert").ok()?;
+    if let Some(html) = banner.dyn_ref::<web_sys::HtmlElement>() {
+        html.style().set_css_text(FALLBACK_CSS);
+    }
+    let icon = svg_icon(doc, "i-err-f", "ic lg f")?;
+    let text = doc.create_element("span").ok()?;
+    text.set_id("fatal-banner-text");
+    text.set_class_name("txt");
+    let button = doc.create_element("button").ok()?;
+    button.set_attribute("type", "button").ok()?;
+    button.set_id("fatal-banner-dismiss");
+    button.set_class_name("btn ghost");
+    // 文案槽结构与 index.html 一致：图标是兄弟 <svg>，文案在内层 <span>（§2.4 按钮结构）
+    let close = svg_icon(doc, "i-close", "ic")?;
+    let label = doc.create_element("span").ok()?;
+    label.set_text_content(Some(dismiss_label));
+    button.append_child(&close).ok()?;
+    button.append_child(&label).ok()?;
+    banner.append_child(&icon).ok()?;
+    banner.append_child(&text).ok()?;
+    banner.append_child(&button).ok()?;
+    doc.body()?.prepend_with_node_1(&banner).ok()?;
+    bind_dismiss(&button, &banner);
+    Some(BannerNodes { banner, text })
+}
+
+/// 写横幅（同步，只碰 DOM）：重复调用覆盖为最新一条。
+fn paint_banner(text: &str, dismiss_label: &str) {
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
+    let Some(nodes) = ensure_banner(&doc, dismiss_label) else {
+        return;
+    };
+    nodes.text.set_text_content(Some(text));
+    let _shown = nodes.banner.class_list().remove_1("hidden");
+    // .hidden 由各窗口 CSS 定义；动态造的横幅清掉内联 display 兜底（同 TS `style.display = ''`）
+    if let Some(html) = nodes.banner.dyn_ref::<web_sys::HtmlElement>() {
+        let _cleared = html.style().set_property("display", "");
+    }
+}
+
+/// 经 `renderer-log` 落主进程日志（同步发出、不等回包；无宿主时什么都不做）。
+fn report(message: &str) {
+    let payload = Object::new();
+    let _level = Reflect::set(
+        &payload,
+        &JsValue::from_str("level"),
+        &JsValue::from_str("error"),
+    );
+    let _message = Reflect::set(
+        &payload,
+        &JsValue::from_str("message"),
+        &JsValue::from_str(message),
+    );
+    let args = Object::new();
+    let _payload = Reflect::set(&args, &JsValue::from_str("payload"), &payload);
+    let _sent = crate::bridge::invoke_detached("renderer_log", &args);
+}
+
+/// 致命错误的统一出口：控制台、主进程日志、顶部横幅（TS `showFatalBanner`）。
+/// `detail` 是给人看的原文（会再按 TS `errorText` 折空白、截 200 字），`log` 是日志正文（可带栈）。
+fn raise(kind: FatalKind, detail: &str, log: &str) {
+    if kind != FatalKind::Panic {
+        if PANICKED.try_with(Cell::get).unwrap_or(true) {
+            return;
+        }
+        leptos::logging::error!("[hm-ui] fatal {}: {detail}", kind.label());
+    }
+    report(&log_text(kind, log));
+    let dict = dict_snapshot();
+    let text = banner_text(&dict, kind, &error_text(detail, DETAIL_MAX_CHARS));
+    paint_banner(&text, &dict.text_or("fatal.dismiss", "Dismiss"));
+}
+
+/// 页面主动报致命错误（壳的入口初始化失败等）。
+pub fn show_fatal(kind: FatalKind, detail: &str) {
+    raise(kind, detail, detail);
+}
+
+/* ───────────────────────── 事件与 panic hook ───────────────────────── */
+
+/// JS 异常 / 拒绝值 → 原文（TS `errorText` 的前半段：null / undefined 为空，其余同 `bridge::js_error_text`）。
+fn js_detail(value: &JsValue) -> String {
+    if value.is_null() || value.is_undefined() {
+        return String::new();
+    }
+    crate::bridge::js_error_text(value)
+}
+
+/// 日志正文：原文 + 栈（有则附，同 TS `rendererLogText`）。
+fn js_log(value: &JsValue, detail: &str) -> String {
+    let stack = if value.is_object() {
+        Reflect::get(value, &JsValue::from_str("stack"))
+            .ok()
+            .and_then(|s| s.as_string())
+    } else {
+        None
+    };
+    match stack {
+        Some(stack) => format!("{detail}\n{stack}"),
+        None => detail.to_owned(),
+    }
+}
+
+/// `window` 的 `error`：TS `e.error ?? e.message`。
+fn on_error(ev: web_sys::Event) {
+    let ev_js: &JsValue = ev.as_ref();
+    let error = Reflect::get(ev_js, &JsValue::from_str("error"))
+        .ok()
+        .filter(|e| !e.is_null() && !e.is_undefined());
+    let value = error.unwrap_or_else(|| {
+        Reflect::get(ev_js, &JsValue::from_str("message")).unwrap_or(JsValue::UNDEFINED)
+    });
+    let detail = js_detail(&value);
+    raise(FatalKind::Unhandled, &detail, &js_log(&value, &detail));
+}
+
+/// `window` 的 `unhandledrejection`：TS `e.reason`。
+fn on_rejection(ev: web_sys::Event) {
+    let ev_js: &JsValue = ev.as_ref();
+    let reason = Reflect::get(ev_js, &JsValue::from_str("reason")).unwrap_or(JsValue::UNDEFINED);
+    let detail = js_detail(&reason);
+    raise(FatalKind::Unhandled, &detail, &js_log(&reason, &detail));
+}
+
+/// panic hook 的第二层（第一层 `console_error_panic_hook` 已把完整栈打到控制台）。
+fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
+    if PANICKED.try_with(|p| p.replace(true)).unwrap_or(true) {
+        // 同一实例第二次 panic（或 TLS 不可用）：不再碰 DOM
+        return;
+    }
+    let detail = panic_message(info.payload());
+    raise(FatalKind::Panic, &detail, &info.to_string());
+}
+
+fn add_window_listener(win: &web_sys::Window, event: &str, handler: fn(web_sys::Event)) {
+    let cb = Closure::<dyn FnMut(JsValue)>::new(move |ev: JsValue| {
+        handler(ev.unchecked_into::<web_sys::Event>());
+    });
+    let target: &web_sys::EventTarget = win.as_ref();
+    match target.add_event_listener_with_callback(event, cb.as_ref().unchecked_ref()) {
+        // 兜底伴随页面整个生命周期，回调交给 JS GC
+        Ok(()) => cb.forget(),
+        Err(err) => leptos::logging::warn!("[hm-ui] 绑定 window.{event} 失败：{err:?}"),
+    }
+}
+
+/// 全局兜底：入口在 `console_error_panic_hook::set_once()` 之后、挂载之前调一次（幂等）。
+pub fn install() {
+    if INSTALLED.replace(true) {
+        return;
+    }
+    let console_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        console_hook(info);
+        on_panic(info);
+    }));
+    let Some(win) = web_sys::window() else {
+        return;
+    };
+    add_window_listener(&win, "unhandledrejection", on_rejection);
+    add_window_listener(&win, "error", on_error);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    fn dict(pairs: &[(&str, &str)]) -> I18n {
+        let map: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        I18n::new("zh-CN".to_owned(), map)
+    }
+
+    /// 字典没就绪（getState 失败时常见）：英文回退与 TS `fmtOr` 的回退串逐字相同。
+    #[test]
+    fn banner_text_falls_back_to_ts_english() {
+        let empty = I18n::default();
+        assert_eq!(
+            banner_text(&empty, FatalKind::Init, "boom"),
+            "HearthMate failed to initialize: boom"
+        );
+        assert_eq!(
+            banner_text(&empty, FatalKind::Unhandled, "boom"),
+            "Unexpected error: boom"
+        );
+        assert_eq!(
+            banner_text(&empty, FatalKind::Panic, "index out of bounds"),
+            "Unexpected error: index out of bounds",
+            "panic 走 unhandled 文案"
+        );
+    }
+
+    #[test]
+    fn banner_text_uses_locale_when_ready() {
+        let zh = dict(&[
+            ("fatal.init", "HearthMate 初始化失败：{err}。"),
+            ("fatal.unhandled", "发生未处理的错误：{err}"),
+        ]);
+        assert_eq!(
+            banner_text(&zh, FatalKind::Init, "x"),
+            "HearthMate 初始化失败：x。"
+        );
+        assert_eq!(
+            banner_text(&zh, FatalKind::Panic, "y"),
+            "发生未处理的错误：y"
+        );
+    }
+
+    /// TS `errorText`：空白折叠、去首尾、空串兜底、200 字截断加省略号。
+    #[test]
+    fn error_text_matches_ts_error_text() {
+        assert_eq!(error_text("  a \n\t b  ", 200), "a b");
+        assert_eq!(error_text("   ", 200), "Unknown error");
+        assert_eq!(error_text("", 200), "Unknown error");
+        assert_eq!(error_text("abcdef", 6), "abcdef");
+        assert_eq!(error_text("abcdefg", 6), "abcde…");
+        assert_eq!(
+            error_text("中文错误原文很长", 4),
+            "中文错…",
+            "按字符截，不切坏 UTF-8"
+        );
+    }
+
+    #[test]
+    fn log_text_prefixes_kind_and_caps_length() {
+        assert_eq!(log_text(FatalKind::Init, "x"), "[hm-ui] init: x");
+        assert_eq!(log_text(FatalKind::Unhandled, "x"), "[hm-ui] unhandled: x");
+        assert_eq!(log_text(FatalKind::Panic, "x"), "[hm-ui] panic: x");
+        let long = "长".repeat(RENDERER_LOG_MAX_CHARS * 2);
+        assert_eq!(
+            log_text(FatalKind::Panic, &long).chars().count(),
+            RENDERER_LOG_MAX_CHARS
+        );
+    }
+
+    #[test]
+    fn panic_message_reads_static_and_formatted_payloads() {
+        let s: Box<dyn std::any::Any + Send> = Box::new("static msg");
+        assert_eq!(panic_message(&*s), "static msg");
+        let f: Box<dyn std::any::Any + Send> = Box::new(format!("idx {}", 3));
+        assert_eq!(panic_message(&*f), "idx 3");
+        let other: Box<dyn std::any::Any + Send> = Box::new(42_u8);
+        assert_eq!(panic_message(&*other), "panic");
+    }
+}

@@ -159,6 +159,11 @@ impl Tr {
         self.0.get_untracked()
     }
 
+    /// 当前字典的快照（**订阅**字典：放进 `Effect` 里随换字典重跑，如把字典抄给 `fatal.rs`）。
+    pub fn tracked(self) -> I18n {
+        self.0.get()
+    }
+
     /// 带前缀的枚举翻译（同 TS `tEnumOr(prefix, raw, '')`）：raw 缺失 → 空串；缺译 → 原文。
     pub fn enum_or_empty(self, prefix: &str, raw: Option<&str>) -> String {
         self.0.with(|d| d.enum_text(prefix, raw, ""))

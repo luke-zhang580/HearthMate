@@ -43,8 +43,8 @@
 //! | --- | --- |
 //! | [`engine_host::EngineHost`] 里的 [`engine::Engine`] | `hm_core::tracker::Tracker` + `PowerLogParser` / `DecksLogParser` / `ArenaLogParser` / `LoadingScreenParser` |
 //! | [`watcher::TailState::read_new`] | `hm_core::log::tail::CatchupLineSplitter`；归并走 `merge_lines_by_time` / `interleave_decks_into_batches`，冷启动走 `locate_power_catchup_start_with`（按块回调推进）+ `plan_chunks` |
-//! | [`app::build_state_map`] 的对局态 | [`engine::Engine::state_snapshot`]（`game`/`deck`/`opp`/`secrets`/`grave`/`board`/`counters`/`effects`/`discover`/`session`/`bg`/`bgPool`） |
-//! | [`app::build_state_map`] 的数据面 | [`app::DataPlane`]（cardsDb / cloud / metaStats 三片 / 两个 revision / hs 的竞技场与落库队列字段） |
+//! | [`app::serial_frame`] 的对局态（引擎锁内 [`app::EngineFrameInput::collect`]） | [`engine::Engine::state_snapshot`]（`game`/`deck`/`opp`/`secrets`/`grave`/`board`/`counters`/`effects`/`discover`/`session`/`bg`/`bgPool`） |
+//! | [`app::serial_frame`] 的数据面（两把锁外 [`app::compose_frame`] 叠加） | [`app::DataPlane`]（cardsDb / cloud / metaStats 三片 / 两个 revision / hs 的竞技场与落库队列字段） |
 //! | [`app::maybe_flash_turn`] 的 `my_turn` | [`engine::Engine::my_turn`] |
 //! | [`memory`] 的内存读取那一半 | [`memory::spawn_memory_reader`]：`hm_memory::runner::App` 进程内线程 → [`engine::frame_to_mem_reader`] |
 //! | [`ipc::deck`] 的七条 | `hm_core::deckstring` + `hm_data::cards::analysis` |

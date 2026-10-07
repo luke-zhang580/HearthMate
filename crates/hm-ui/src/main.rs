@@ -11,11 +11,13 @@
 //! 模块归属（WASM-BRIEF-w1 §2）：`app` / `state` / `bridge` / `i18n` / `skin` / `feedback` 归 w1-shell，
 //! `components`（公共卡牌行 + 卡牌大图）归 w1-cards，`pages`（卡组 / 竞技场 / 分享图）归 w1-pages；
 //! `overlay` / `status` / `perf` 是 PoC 与性能打点（批 2 / 4 再替换）。URL 参数见 [`boot::Params`]。
+//! [`fatal`] 是全局致命兜底（window error / unhandledrejection / panic → 顶部致命横幅 + `renderer-log`）。
 
 mod app;
 mod boot;
 mod bridge;
 mod components;
+mod fatal;
 mod feedback;
 mod i18n;
 mod overlay;
@@ -31,8 +33,11 @@ use leptos::prelude::*;
 use crate::app::MainApp;
 
 fn main() {
-    // panic 文本打到控制台（wasm 里默认只有 `unreachable`）；批 2 再经 `renderer-log` 命令转给宿主日志
+    // panic 文本打到控制台（wasm 里默认只有 `unreachable`）
     console_error_panic_hook::set_once();
+    // 全局致命兜底（TS `bindFatalHandlers`，R-02）：window error / unhandledrejection 与 panic（挂在上一行的
+    // hook 之后）→ 顶部致命横幅 + `renderer-log` 落主进程日志；须在挂载之前
+    fatal::install();
     let params = boot::Params::from_location();
     let ready = boot::prepare_document(&params);
     leptos::mount::mount_to_body(move || match params.page {
