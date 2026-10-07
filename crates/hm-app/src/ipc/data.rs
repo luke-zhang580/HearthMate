@@ -255,7 +255,10 @@ fn get_archive_summary_blocking(
 /// 不接筛选、不看「含归档」开关：概览描述的是归档本身。
 pub(crate) fn archive_summary_payload(stores: &crate::stores::Stores) -> ArchiveSummaryReply {
     let index = stores.with_matches(|m| m.archive_index());
-    hm_core::ipc::archive_summary_from_index(index.total, index.months)
+    let mut reply = hm_core::ipc::archive_summary_from_index(index.total, index.months);
+    // r10 补缺：总胜率 / 胜负平合计 / 按月横条由宿主算好（渲染层不再现算 `renderBarSummary`）
+    hm_data::matches::panels::attach_archive_views(&mut reply);
+    reply
 }
 
 /// 通道 `set-match-note`（**裸 `bool`**）。
@@ -1380,6 +1383,20 @@ mod tests {
         assert_eq!(month_keys, vec!["2025-12", "2026-01"], "月份升序");
         assert_eq!(out["firstMonth"], json!("2025-12"));
         assert_eq!(out["lastMonth"], json!("2026-01"));
+        // r10 补缺：总胜率（1 胜 1 负 1 平 → 50%）、胜负平合计、按月横条新 → 旧
+        assert_eq!(out["rate"], json!(50));
+        assert_eq!(
+            out["nonBgWl"],
+            json!({ "w": 1, "l": 1, "tied": 1, "total": 3 })
+        );
+        let month_rows: Vec<&str> = out["monthRows"]
+            .as_array()
+            .expect("monthRows")
+            .iter()
+            .filter_map(|r| r["key"].as_str())
+            .collect();
+        assert_eq!(month_rows, vec!["2026-01", "2025-12"], "按月条新 → 旧");
+        assert_eq!(out["monthRows"][0]["rateTone"], json!("wr-mid"));
         // 与「含归档」范围、分页回报的归档局数同口径（不含归档的分页带 archived）
         let page = match_page_payload(&s, &validate::parse_match_page_query(None), false, None);
         assert_eq!(page["archived"], out["total"]);
@@ -1407,6 +1424,8 @@ mod tests {
             out.get("firstMonth").is_none() && out.get("lastMonth").is_none(),
             "索引不记战棋的月份，只有战棋时不给范围：{out}"
         );
+        assert!(out.get("rate").is_none(), "没有决出局：不给胜率：{out}");
+        assert_eq!(out["monthRows"], json!([]));
     }
 
     /// 备注写入与查不到的区别（裸 bool）。

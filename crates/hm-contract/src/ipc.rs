@@ -23,7 +23,7 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::types::{MatchMulliganViewVM, MatchRecord, MatchSummaryBucket};
+use crate::types::{MatchMulliganViewVM, MatchRecord, MatchSummaryBucket, WlBarRowVM};
 
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`）。
 macro_rules! ipc_contract {
@@ -208,6 +208,15 @@ ipc_contract! {
         /// `months` 里最晚的月份；没有非战棋归档时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub last_month: Option<String>,
+        /// 非战棋归档的总胜率 0–100（平局不进分母；r10 补缺，TS `renderArchiveOverview`）；没有分出胜负的局时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub rate: Option<i64>,
+        /// 非战棋归档的胜负平合计（`months` 各桶之和；胜率格的悬停说明用，r10 补缺）；`get-archive-summary` 恒给
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub non_bg_wl: Option<MatchSummaryBucket>,
+        /// 按月横条（新 → 旧，同战绩表；胜率 / 色阶 / 低样本已算好，r10 补缺）；`get-archive-summary` 恒给
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub month_rows: Option<Vec<WlBarRowVM>>,
     }
 }
 

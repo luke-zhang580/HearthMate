@@ -519,6 +519,24 @@ avgTone?: PlaceTone, };
 
 export type PlaceTone = "good" | "neutral" | "bad";
 
+export type MatchBarRowsVM = { 
+/**
+ * 我方职业：局数降序（同局数保持摘要顺序）
+ */
+byClass: Array<WlBarRowVM>, 
+/**
+ * 对手职业：同上
+ */
+vsClass: Array<WlBarRowVM>, 
+/**
+ * 先后手（键 `play` / `coin`）：同上
+ */
+byCoin: Array<WlBarRowVM>, 
+/**
+ * 时长（键 `short` / `mid` / `long`）：固定短 / 中 / 长，其余未知键按摘要顺序跟在后面（IR2-E-25）
+ */
+byDuration: Array<WlBarRowVM>, };
+
 export type MatchSummary = { w: number, l: number, tied: number, total: number, byClass: Record<string, MatchSummaryBucket>, vsClass: Record<string, MatchSummaryBucket>, months: Record<string, MatchSummaryBucket>, 
 /**
  * 先后手（只计写入了 coinPlay 的记录）
@@ -571,7 +589,12 @@ filterOptions?: MatchSummaryFacets,
 /**
  * 只有战棋局时顶部的战棋四格（WASM 批 2）：非战棋 0 局且所选战棋桶有局时给，否则缺省
  */
-bgOnlyMetrics?: MatchBgOnlyMetricsVM, };
+bgOnlyMetrics?: MatchBgOnlyMetricsVM, 
+/**
+ * 「分桶统计」四宫格的展示行（r10 补缺，恒给）：分职业 / 对阵职业 / 先后手 / 时长，行序、胜率、色阶、
+ * 低样本由宿主从 `byClass` / `vsClass` / `byCoin` / `byDuration` 派生
+ */
+barRows?: MatchBarRowsVM, };
 
 export type SavedDeck = { id: string, name: string, code: string, klass?: string, tags: Array<string>, notes: string, createdAt: number, updatedAt: number, };
 

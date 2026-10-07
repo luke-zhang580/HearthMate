@@ -45,7 +45,7 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::match_views::PlaceTone;
+use crate::match_views::{MatchBarRowsVM, PlaceTone};
 
 /// 本文件所有类型共用的 derive 组合。
 ///
@@ -3937,6 +3937,10 @@ contract! {
         /// 只有战棋局时顶部的战棋四格（WASM 批 2）：非战棋 0 局且所选战棋桶有局时给，否则缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub bg_only_metrics: Option<MatchBgOnlyMetricsVM>,
+        /// 「分桶统计」四宫格的展示行（r10 补缺，恒给）：分职业 / 对阵职业 / 先后手 / 时长，行序、胜率、色阶、
+        /// 低样本由宿主从 `byClass` / `vsClass` / `byCoin` / `byDuration` 派生
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub bar_rows: Option<MatchBarRowsVM>,
     }
 }
 

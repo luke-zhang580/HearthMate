@@ -1477,6 +1477,7 @@ export const CONTRACT_VECTORS = {
     "Lang",
     "LoopHealthEntryVM",
     "LoopHealthVM",
+    "MatchBarRowsVM",
     "MatchBgCombat",
     "MatchBgCombatMinion",
     "MatchBgOfferPick",

@@ -213,7 +213,19 @@ firstMonth?: string,
 /**
  * `months` 里最晚的月份；没有非战棋归档时缺省
  */
-lastMonth?: string, };
+lastMonth?: string, 
+/**
+ * 非战棋归档的总胜率 0–100（平局不进分母；r10 补缺，TS `renderArchiveOverview`）；没有分出胜负的局时缺省
+ */
+rate?: number, 
+/**
+ * 非战棋归档的胜负平合计（`months` 各桶之和；胜率格的悬停说明用，r10 补缺）；`get-archive-summary` 恒给
+ */
+nonBgWl?: MatchSummaryBucket, 
+/**
+ * 按月横条（新 → 旧，同战绩表；胜率 / 色阶 / 低样本已算好，r10 补缺）；`get-archive-summary` 恒给
+ */
+monthRows?: Array<WlBarRowVM>, };
 
 export type ArchetypeOrigin = "none" | "bundled" | "user" | "refreshed";
 

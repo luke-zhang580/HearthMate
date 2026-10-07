@@ -21,6 +21,9 @@
 //! | `shared/matches.ts` `facetOptions`（筛选下拉保留选中值） | `match_filter_options` → `filterOptions` |
 //! | `charts.ts` `renderBgOnlyMetrics` + `matchInsights.ts` `bgBestPlace` | `bg_only_metrics` → `bgOnlyMetrics` |
 //!
+//! r10 补缺：指标卡① 的色阶 / 样本标记（`shareCard.rateTone` / `lowSample`）、场均名次色档（`avgTone`，
+//! [`super::record::place_tone`]）在本文件；四宫格行等卡片级投影在 [`super::panels`]。
+//!
 //! 摘要本体（存储层、`fixtures/golden/matches`）不带这些派生字段：卡组战绩在构建时顺手挂上
 //! `byOppRows`，其余由 `get-match-summary` 命令经 [`super::MatchStore::summary_reply`] →
 //! [`attach_summary_views`] 从摘要与同一遍筛选出的记录派生后附上。
@@ -49,7 +52,8 @@ const SHARE_MONTHS: usize = 8;
 const SHARE_TOP_BG_HEROES: usize = 5;
 
 /// 一个胜负桶 → 分桶条的一行（TS `appendBarRow` 的输入：胜率 `round(w / (w + l) * 100)`、色阶、低样本）。
-fn wl_bar_row(key: &str, bucket: &MatchSummaryBucket) -> WlBarRowVM {
+/// 四宫格的时长条与归档按月条（[`super::panels`]）按固定顺序逐桶调它。
+pub(super) fn wl_bar_row(key: &str, bucket: &MatchSummaryBucket) -> WlBarRowVM {
     let rate = match_rate_from_wl(bucket.w, bucket.l);
     WlBarRowVM {
         key: key.to_string(),
@@ -505,6 +509,8 @@ pub fn attach_summary_views(
     summary.bg_rating_series = Some(match_bg_rating_series(filtered));
     summary.month_trend = Some(match_month_trend(&summary.months));
     summary.filter_options = Some(match_filter_options(&summary.facets, filter));
+    // r10 补缺（`super::panels`）：四宫格行
+    summary.bar_rows = Some(super::panels::match_bar_rows(summary));
 }
 
 #[cfg(test)]
@@ -1283,6 +1289,7 @@ mod tests {
             summary.bg_only_metrics.is_none(),
             "有非战棋局：不换战棋四格"
         );
+        assert!(summary.bar_rows.is_some(), "r10：四宫格行恒给");
 
         let mut bg_only = MatchSummary {
             bg: bg_bucket(1, 1, 3, 1, 0, None, Some(vec![0, 0, 1, 0, 0, 0, 0, 0])),
