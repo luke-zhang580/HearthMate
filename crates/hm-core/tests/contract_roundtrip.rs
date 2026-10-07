@@ -314,6 +314,20 @@ roundtrip_default!(
     MatchShareBgHeroVM,
     MatchShareCardVM,
     WlBarRowVM,
+    // WASM 批 2：战绩页逐局序列 / 图表数值 / 单局留牌对比 / 可读段位
+    MatchBgOnlyMetricsVM,
+    MatchBgRatingSeriesVM,
+    MatchMonthBarVM,
+    MatchMonthTrendVM,
+    MatchMulliganViewVM,
+    MatchRankPointVM,
+    MatchRankSeriesVM,
+    MatchRatingCurveVM,
+    MatchRatingPointVM,
+    MatchRatingStatsVM,
+    MulliganDecisionVM,
+    RankLabelVM,
+    TrendTickVM,
     MatchSummary,
     MatchSummaryBg,
     MatchSummaryBgHero,
@@ -589,6 +603,17 @@ fn literal_enums_roundtrip_every_value() {
     check(
         &[WrTone::High, WrTone::Mid, WrTone::Low],
         &["wr-high", "wr-mid", "wr-low"],
+    );
+    // WASM 批 2：天梯五段（字面量即 locales 的 `rank.<tier>`）
+    check(
+        &[
+            RankTier::Bronze,
+            RankTier::Silver,
+            RankTier::Gold,
+            RankTier::Platinum,
+            RankTier::Diamond,
+        ],
+        &["bronze", "silver", "gold", "platinum", "diamond"],
     );
     // WASM 批 1：状态页分组 / 行档位 / 汇总档位
     check(

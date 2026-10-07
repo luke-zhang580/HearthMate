@@ -207,6 +207,9 @@ fn modules() -> Vec<Module> {
                 HsWindowVM,
                 RankMedal,
                 RankDetail,
+                // WASM 批 2：可读段位（战绩页段位折线的末点标注，IR2-C-01）
+                RankTier,
+                RankLabelVM,
                 ArenaDeckFrameStat,
                 MemReaderVM,
                 LoopHealthVM,
@@ -315,6 +318,9 @@ fn modules() -> Vec<Module> {
                 MulliganAdvice,
                 MatchMulliganCard,
                 MatchMulligan,
+                // WASM 批 2：单局「留牌对比」（get-match-page 行的 mulliganView）
+                MulliganDecisionVM,
+                MatchMulliganViewVM,
                 // WP-4C（F1-07）
                 MatchBgOfferPick,
                 MatchRecord,
@@ -332,6 +338,17 @@ fn modules() -> Vec<Module> {
                 BgPlaceHeadlineVM,
                 MatchShareBgHeroVM,
                 MatchShareCardVM,
+                // WASM 批 2：战绩页逐局序列与图表数值（段位折线 / MMR 曲线 / 月度趋势 / 战棋四格）
+                MatchRankPointVM,
+                MatchRankSeriesVM,
+                MatchRatingPointVM,
+                MatchRatingStatsVM,
+                MatchRatingCurveVM,
+                MatchBgRatingSeriesVM,
+                TrendTickVM,
+                MatchMonthBarVM,
+                MatchMonthTrendVM,
+                MatchBgOnlyMetricsVM,
                 MatchSummary,
                 SavedDeck,
                 ArenaWrKind,

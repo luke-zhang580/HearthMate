@@ -2119,6 +2119,38 @@ contract! {
     }
 }
 
+/// 天梯五段（WASM 批 2，IR2-C-01）：StarLevel 每 10 级一段；线上字面量与 locales 的 `rank.<tier>` 同名。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum RankTier {
+    #[serde(rename = "bronze")]
+    Bronze,
+    #[serde(rename = "silver")]
+    Silver,
+    #[serde(rename = "gold")]
+    Gold,
+    #[serde(rename = "platinum")]
+    Platinum,
+    #[serde(rename = "diamond")]
+    Diamond,
+}
+
+contract! {
+    /// 可读段位（WASM 批 2；TS `src/shared/matches.ts` 的 `rankMedalParts`，口径源
+    /// `hm_data::matches::record::rank_label`）：传说给 `legend`，否则给 `tier` + `n`（钻石 5 =
+    /// `{ tier: "diamond", n: 5 }`）。线上形状与 TS 函数的返回值相同；读不出段位时整项缺省。
+    pub struct RankLabelVM {
+        /// 传说名次（> 0）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub legend: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub tier: Option<RankTier>,
+        /// 段内级数：10 最低 … 1 最高
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub n: Option<i64>,
+    }
+}
+
 contract! {
     /// 侧车 m_draftDeck 帧计数（`HsVM.memoryReader.arenaDeckFrameStats` 的值形状）。
     pub struct ArenaDeckFrameStat {
@@ -3686,6 +3718,146 @@ contract! {
     }
 }
 
+/* ───────────── WASM 批 2：战绩页的逐局序列与图表数值（宿主从摘要同一份筛选范围派生） ───────────── */
+
+contract! {
+    /// 段位折线上的一个点（WASM 批 2）。
+    pub struct MatchRankPointVM {
+        pub ts: i64,
+        /// 折线分（TS `matchRankScore`）：非传说 = StarLevel 1–50，传说 = 20051 − 名次（恒高于任何非传说）
+        pub score: i64,
+    }
+}
+
+contract! {
+    /// 段位折线（WASM 批 2；TS `appMatches/charts.ts` 的 `renderRankSparkline`，打分与标注按 IR2-C-01 的
+    /// StarLevel 口径）：只取天梯（`GT_RANKED`）的标准 / 狂野局与缺赛制的旧记录（IR2-I-02），只画一个赛制
+    /// （IR-E-10）——最近一局所在赛制不足 2 点时改画「自己最近一局」最晚、且点数够的那个（IR-E-10-r1）。
+    /// 输入是摘要的全部筛选范围（不再只看渲染层已加载的页）。
+    pub struct MatchRankSeriesVM {
+        /// 画的赛制（`FT_STANDARD` / `FT_WILD`；缺赛制的旧记录为空串）
+        pub format: String,
+        /// 最近一局有段位的天梯局所在赛制；与 `format` 不同即改画（说明行用 `matches.rankTrendFallback`）
+        pub latest_format: String,
+        /// 其余赛制的点数（> 0 时写说明行：`matches.rankTrendOtherFormats` / `matches.rankTrendFallback`）
+        pub other_formats: i64,
+        /// 本赛制超出点数上限（2000）而没下发的更早点数；0 = 全部下发
+        pub omitted: i64,
+        /// 按时间升序；少于 2 个点时不画（整块收起）
+        pub points: Vec<MatchRankPointVM>,
+        /// 末点的段位标注；没有点时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub last: Option<RankLabelVM>,
+    }
+}
+
+contract! {
+    /// MMR 曲线上的一个点（一局结算时侧车读到的分）。
+    pub struct MatchRatingPointVM {
+        pub ts: i64,
+        pub rating: i64,
+    }
+}
+
+contract! {
+    /// 一条 MMR 曲线的首末 / 区间变化 / 最低最高（TS `src/shared/matchInsights.ts` 的 `ratingSeriesStats`）。
+    pub struct MatchRatingStatsVM {
+        pub first: i64,
+        pub last: i64,
+        /// `last − first`（界面写带符号整数：+86 / -50 / 0）
+        pub delta: i64,
+        pub min: i64,
+        pub max: i64,
+    }
+}
+
+contract! {
+    /// 一条战棋 MMR 曲线（WASM 批 2）。
+    pub struct MatchRatingCurveVM {
+        /// 超出点数上限（2000）而没下发的更早点数；0 = 全部下发
+        pub omitted: i64,
+        /// 按时间升序；少于 2 个点时不画
+        pub points: Vec<MatchRatingPointVM>,
+        /// 按下发的点算；没有点时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub stats: Option<MatchRatingStatsVM>,
+    }
+}
+
+contract! {
+    /// 战棋 MMR 曲线（WASM 批 2；TS `matchInsights.ts` 的 `bgRatingSeries`）：单人 / Duo 是两套分（B3-11），
+    /// 各一条；没读到分（缺省 / ≤ 0）的局跳过。
+    pub struct MatchBgRatingSeriesVM {
+        pub solo: MatchRatingCurveVM,
+        pub duo: MatchRatingCurveVM,
+    }
+}
+
+contract! {
+    /// 月度趋势图的一条纵轴刻度（TS `appMatches/charts.ts` 的 `trendTicks`）。
+    pub struct TrendTickVM {
+        /// 距柱图顶的比例：0 = 顶（`max`）、1 = 底（0）
+        pub frac: f64,
+        /// 刻度值（场次）
+        pub value: i64,
+    }
+}
+
+contract! {
+    /// 月度趋势图的一根柱（TS `renderMatchTrend`）：柱高 = 场次，柱内按负 / 平 / 胜分段。
+    pub struct MatchMonthBarVM {
+        /// `YYYY-MM`
+        pub ym: String,
+        pub w: i64,
+        pub l: i64,
+        pub tied: i64,
+        pub total: i64,
+        /// 胜率百分数 0–100（平局不进分母，无胜负记 0）
+        pub rate: i64,
+        /// 柱高占纵轴的百分数：`max(6, round(total / max × 100))`
+        pub height_pct: i64,
+        /// 与上一根柱不同年（跨年首月）：标签补「'YY」
+        pub year_mark: bool,
+    }
+}
+
+contract! {
+    /// 月度趋势图（WASM 批 2；TS `renderMatchTrend` + `trendTicks`）：只算非战棋局（摘要 `months` 同口径）。
+    pub struct MatchMonthTrendVM {
+        /// 纵轴上限 = 最多那个月的场次（至少 1）；没有月份时为 0
+        pub max: i64,
+        /// 纵轴刻度（顶 → 底）；没有月份时为空
+        pub ticks: Vec<TrendTickVM>,
+        /// 按月份升序；为空时写「暂无统计数据」
+        pub bars: Vec<MatchMonthBarVM>,
+    }
+}
+
+contract! {
+    /// 只有战棋局时顶部的战棋四格（WASM 批 2；TS `appMatches/charts.ts` 的 `renderBgOnlyMetrics`，IR2-E-23）：
+    /// 单人桶有局时看单人（前四率），否则看 Duo 桶（前二率）。**选桶按「有局」**，与分享图 / 指标卡④ 的
+    /// `bgPlaceHeadline`（按「有名次」）不完全同一，照 TS 原样保留。
+    pub struct MatchBgOnlyMetricsVM {
+        /// 看的是 Duo 桶（标签随之换成 Duo 局数 / 前二率）
+        pub duo: bool,
+        /// 局数
+        pub games: i64,
+        /// 看单人桶时另有的 Duo 局数（局数副行注明）；看 Duo 桶时为 0
+        pub duo_extra: i64,
+        /// 有名次的局数
+        pub place_n: i64,
+        /// 场均名次；没有名次时缺省（写「—」）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub avg: Option<f64>,
+        /// 前四率（Duo 前二率），0–100 整数；没有名次时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub rate: Option<i64>,
+        /// 最佳名次（名次墙第一个非零档；没有名次墙时有第一名记 1）；判不出时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub best: Option<i64>,
+    }
+}
+
 contract! {
     /// 战绩汇总（`get-match-summary` IPC）。
     ///
@@ -3732,6 +3904,23 @@ contract! {
         /// 存储层的摘要本体（与金标）不带
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub share_card: Option<MatchShareCardVM>,
+        /// 段位折线（WASM 批 2）：`get-match-summary` 回包由宿主按本摘要的筛选范围派生附上（恒给）；
+        /// 存储层的摘要本体（与金标）不带，下同
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub rank_series: Option<MatchRankSeriesVM>,
+        /// 战棋 MMR 曲线（WASM 批 2，恒给）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub bg_rating_series: Option<MatchBgRatingSeriesVM>,
+        /// 月度趋势图的柱与刻度（WASM 批 2，恒给；由 `months` 派生）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub month_trend: Option<MatchMonthTrendVM>,
+        /// 筛选下拉的选项（WASM 批 2，恒给）：`facets` 全集并上本次查询的选中值（不在全集里时补进去再排序，
+        /// 免得下拉把当前选中值清掉，R-05）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub filter_options: Option<MatchSummaryFacets>,
+        /// 只有战棋局时顶部的战棋四格（WASM 批 2）：非战棋 0 局且所选战棋桶有局时给，否则缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub bg_only_metrics: Option<MatchBgOnlyMetricsVM>,
     }
 }
 
@@ -3849,6 +4038,38 @@ contract! {
         pub min_sample: i64,
         /// 按局数降序；同一卡组的「全部对手」行排在该卡组各职业行之前
         pub groups: Vec<MulliganGroupStat>,
+    }
+}
+
+contract! {
+    /// 单局「留牌对比」里的一张起手（WASM 批 2；TS `src/shared/matchInsights.ts` 的 `mulliganDecisions`）。
+    pub struct MulliganDecisionVM {
+        pub card_id: String,
+        pub name: String,
+        /// 留下（同名多张时前面的先记为换掉，换掉的张数与 `replaced` 一致）
+        pub kept: bool,
+        /// 调度时的云端建议；没有可信建议时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub advice: Option<MulliganAdvice>,
+        /// 与建议一致：建议留且留下 / 建议换且换掉；中性或无建议时缺省
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub agree: Option<bool>,
+    }
+}
+
+contract! {
+    /// 单局「留牌对比」（WASM 批 2；TS `matchInsights.ts` 的 `mulliganDecisions` / `mulliganDrawn` /
+    /// `mulliganAdviceAgreement`）：`get-match-page` 的行（`MatchPageRow.mulliganView`）由宿主从
+    /// `MatchRecord.mulligan` 派生附上；起手为空（旧记录 / 战棋）时整项缺省。
+    pub struct MatchMulliganViewVM {
+        /// 起手逐张，按发牌顺序
+        pub decisions: Vec<MulliganDecisionVM>,
+        /// 换入的牌：调度后手牌减去留下的起手（多重集差，保序）
+        pub drawn: Vec<MatchMulliganCard>,
+        /// 与建议一致的张次
+        pub advice_agree: i64,
+        /// 有「建议留 / 建议换」的张次（中性不计）；0 时不写这一句
+        pub advice_n: i64,
     }
 }
 

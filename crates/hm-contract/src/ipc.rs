@@ -23,7 +23,7 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::types::{MatchRecord, MatchSummaryBucket};
+use crate::types::{MatchMulliganViewVM, MatchRecord, MatchSummaryBucket};
 
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`）。
 macro_rules! ipc_contract {
@@ -118,7 +118,9 @@ ipc_contract! {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(
     feature = "ts-export",
-    ts(type = "MatchRecord & { recordKey?: string, archived?: boolean }")
+    ts(
+        type = "MatchRecord & { recordKey?: string, archived?: boolean, mulliganView?: MatchMulliganViewVM }"
+    )
 )]
 pub struct MatchPageRow {
     #[serde(flatten)]
@@ -129,6 +131,9 @@ pub struct MatchPageRow {
     /// 归档是只追加的 JSONL，笔记写不进去——渲染层据此把笔记框改成只读并说明原因。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archived: Option<bool>,
+    /// 单局「留牌对比」（WASM 批 2）：宿主从 `record.mulligan` 派生附上；起手为空（旧记录 / 战棋）时缺省。
+    #[serde(rename = "mulliganView", skip_serializing_if = "Option::is_none")]
+    pub mulligan_view: Option<MatchMulliganViewVM>,
 }
 
 ipc_contract! {
@@ -273,6 +278,7 @@ mod tests {
             },
             record_key: Some("k1".into()),
             archived: None,
+            mulligan_view: None,
         };
         let json = serde_json::to_value(&row).expect("序列化");
         assert_eq!(json["ts"], json!(1));

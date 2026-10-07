@@ -2,7 +2,7 @@
 // 重新生成：HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract（生成物与提交内容不一致时该测试失败）。
 // IPC 返回形状（宿主自己拼的那些；返回裸契约类型的命令直接用上面各模块的类型）
 
-import type { ArenaDeckEntry, ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaStatContext, ArenaStatsMode, MatchRecord, MatchSide, MatchSummaryBucket, WlBarRowVM, WrTone } from './records.js';
+import type { ArenaDeckEntry, ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaStatContext, ArenaStatsMode, MatchMulliganViewVM, MatchRecord, MatchSide, MatchSummaryBucket, WlBarRowVM, WrTone } from './records.js';
 import type { CounterVis, SpecialCounterId, UiMode } from './settings.js';
 
 export type IpcResult = { ok: boolean, error: string | null, };
@@ -13,7 +13,7 @@ export type IpcSavedPath = { ok: boolean, path?: string, error?: string, };
 
 export type IpcOpenResult = { ok: boolean, error?: string, };
 
-export type MatchPageRow = MatchRecord & { recordKey?: string, archived?: boolean };
+export type MatchPageRow = MatchRecord & { recordKey?: string, archived?: boolean, mulliganView?: MatchMulliganViewVM };
 
 export type MatchPageReply = { 
 /**
