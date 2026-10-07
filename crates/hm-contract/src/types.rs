@@ -4882,6 +4882,9 @@ contract! {
         /// 皮肤（WASM 批 3，M-08）：主窗 / 悬浮层各自的令牌表与宿主属性，宿主按皮肤设置算好；低频分片（不进热帧）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub skin: Option<crate::skin::SkinFrameVM>,
+        /// 战棋面板（WASM 批 5 O-05）：环境行 / 英雄行 / 候选 / 上次战斗 / 今日战棋 / 置顶 / 随从池派生；有战棋 VM 时宿主每帧给，只发悬浮层类窗口
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bg_panel: Option<crate::bg_panel::BgPanelVM>,
     }
 }
 

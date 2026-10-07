@@ -20,6 +20,8 @@
 //! - 同理的 [`skin`]（WASM 批 3，M-08）：皮肤引擎（颜色解析 / 对比度 / 高级层校验 / 简单层派生 /
 //!   `--hm-*` 令牌表 / 预设）与宿主出的 `SkinFrameVM`。设置页编辑器（`hm-ui`）预览与宿主 `set-setting` /
 //!   `skin-import` 的校验共用这一份；不带 regex，TS 正则的口径手写等价扫描。宿主经 `hm_core::skin` 重导出。
+//! - [`bg_panel`]（WASM 批 5，O-05）的两条随从池筛选规则（生效种族 / 种族比对）：筛选的选中值是视图状态、留在
+//!   `hm-ui`，判定口径放这里与契约同处。
 //!
 //! 旧路径不变：`hm-core` 在原位置全量重导出，`hm_core::types::X` / `hm_core::ipc::X` 照旧可用。
 //! 契约的翻译口径（camelCase、`Option` + `skip_serializing_if`、字面量枚举 rename、`IndexMap` 保序）
@@ -69,3 +71,7 @@ pub mod settings_ui;
 
 /// 皮肤引擎（M-08，WASM 批 3）：纯函数、无 IO、可编到 wasm32；`hm-ui` 直接调，宿主经 `hm_core::skin` 调同一份。
 pub mod skin;
+
+/// 悬浮层战棋面板 `AppState.bgPanel` 与置顶命令 `bg-pin` 的契约（WASM 批 5 O-05），外加 `hm-ui` 随从池筛选直接调的两条
+/// 纯规则；宿主经 `hm_core::bg::panel` 判定并重导出。
+pub mod bg_panel;
