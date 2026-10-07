@@ -56,8 +56,9 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
 ### 批 1 模块约定（WASM-BRIEF-w1 §2）
 
 - 页面用 `crate::app::use_app()` 取 `AppCtx { state, tr, tab }`：`state` 是合帧后的整帧
-  `Option<Arc<hm_contract::types::AppState>>`，其中 `i18n` 恒为空表——取词一律走 `tr`；`tab.set(..)` 切页，切到当前
-  模式下不可见的竞技场 / 卡组库等于「点名」，壳会就地露出（同 TS `activateTab`）。
+  `Option<Arc<crate::app::MainState>>`——`AppState` 的主窗投影（r12：只含主窗读的 14 个顶层字段，字段名 / 类型与
+  `AppState` 相同，清单与读点见 `src/app/frame.rs`；页面要读投影里没有的字段时先在那里加），不含 `i18n`——取词一律走
+  `tr`；`tab.set(..)` 切页，切到当前模式下不可见的竞技场 / 卡组库等于「点名」，壳会就地露出（同 TS `activateTab`）。
 - 页面组件的根节点是与 `src/renderer/index.html` 相同的 `<section id="tab-<key>" class="tab">`；壳只挂当前页，并在它
   上屏后按 id 给 `.tab` 补 `.active`，页面自己写 `class:active` 也不冲突。
 - 取数据：只读 `AppCtx.state` 与 `bridge::cmd::<Req, Resp>("<通道名>", &req)` 的类型化回包，不在前端重算宿主已有的口径。

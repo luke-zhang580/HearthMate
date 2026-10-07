@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hm_contract::ipc::{ArchiveSummaryReply, IpcReply, MatchPageReply};
-use hm_contract::types::{AppState, MatchSummary};
+use hm_contract::types::MatchSummary;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
@@ -23,7 +23,7 @@ use super::store::{
     self, book, next_delay, row_key, sto, Book, IoKind, Row, DISPLAY_STEP, PAGE_SIZE, RETRY_BASE_MS,
 };
 use super::MatchQuery;
-use crate::app::{AppCtx, Tab};
+use crate::app::{AppCtx, MainState, Tab};
 use crate::bridge::{self, BridgeError};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
@@ -81,7 +81,7 @@ pub(super) struct FetchFrame {
 }
 
 impl FetchFrame {
-    pub(super) fn of(state: Option<&AppState>) -> Self {
+    pub(super) fn of(state: Option<&MainState>) -> Self {
         state.map_or_else(Self::default, |s| Self {
             ready: true,
             streamer: s.settings.streamer_mode,

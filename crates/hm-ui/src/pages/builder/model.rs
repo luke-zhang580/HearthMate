@@ -17,9 +17,9 @@ use hm_contract::deck_rules::{
     BUILDER_FORMAT_STANDARD, BUILDER_FORMAT_WILD, DECK_MAX_SIZE,
 };
 use hm_contract::ipc::{DecodeDeckReply, SearchCardsReply};
-use hm_contract::types::AppState;
 use serde::Serialize;
 
+use crate::app::MainState;
 use crate::i18n::I18n;
 use crate::pages::to_fixed;
 
@@ -520,7 +520,7 @@ impl BuilderMemory {
 /* ───────────────────────── 小件纯函数 ───────────────────────── */
 
 /// 搜索结果的语言键（TS `builderLangKey`：`界面语言|卡库语言`）；无帧时两段都空。
-pub(super) fn lang_key(state: Option<&AppState>) -> String {
+pub(super) fn lang_key(state: Option<&MainState>) -> String {
     match state {
         Some(s) => format!("{}|{}", s.lang, s.cards_db.locale),
         None => "|".to_owned(),
@@ -1220,9 +1220,9 @@ mod tests {
         assert_eq!(draft_row_text("寒冰箭", 2), "寒冰箭 ×2");
 
         assert_eq!(lang_key(None), "|");
-        let mut state = AppState {
+        let mut state = MainState {
             lang: "en-US".to_owned(),
-            ..AppState::default()
+            ..MainState::default()
         };
         state.cards_db.locale = "zhCN".to_owned();
         assert_eq!(lang_key(Some(&state)), "en-US|zhCN");

@@ -1,0 +1,182 @@
+//! 主窗投影 [`MainState`]：主窗包的整帧解码类型（体积规约 W-10；w-size 报告 §3.6 / §7 R-2）。
+//!
+//! 宿主每帧发的是整份 `hm_contract::types::AppState`（32 个顶层字段，含悬浮层专属的阶段机 / 面板 VM 与对局态
+//! 子树）；主窗各页只读其中 14 个。`MainState` 只声明这 14 个：字段名、类型、serde 口径与 `AppState` 逐一相同
+//! （`camelCase`；`Option` 缺键即 `None`，非 `Option` 缺键即整帧解不出、退回合帧闸门），帧里其余的键由 serde
+//! 按未知字段跳过——它们的子 VM 反序列化代码不再被主窗包引用，LTO 一并剥掉。页面照旧
+//! `ctx.state.with(|s| s.as_ref().map(|s| s.settings.…))`，读的字段名不变。
+//!
+//! 保留的字段与读点（逐页核对 @ d19e0e53；「设置页」指批 3 迁移的 `#tab-settings`，对照 TS `appSettings.ts`）：
+//!
+//! | 字段 | 读点 |
+//! | --- | --- |
+//! | `seq` | 页面不读；帧身份（合帧器按原始 JSON 的 `seq` 去重，这里留作单测 / 排查用，一个整数） |
+//! | `arena_revision` | 竞技场页 `ArenaFrame`（记录刷新） |
+//! | `matches_revision` | 卡组页 `DeckFrame`、卡组库 `LibFrame` / 行统计、战绩页 `FetchFrame` |
+//! | `lang` | 交付时切 `Tr`（`state::apply_delivery`）；壳（`<html lang>` / 标题、语言快捷切换）、状态页、侧栏恢复通知、卡组库、组卡器 `lang_key`、竞技场、战绩页、卡牌大图卡图语言；设置页 |
+//! | `settings` | 壳（`ui_mode` / `last_seen_version`）、皮肤注入、状态页（HTTP 悬浮层、预览开关）、首启（`onboarding_done` / 悬浮层开关 / `counter_modes`）、侧栏、卡组库 / 环境卡组 / 原型矩阵（`cloud_stats_enabled`）、竞技场（`memory_reader_enabled` / `cloud_stats_enabled`）、战绩页（`streamer_mode` / `show_session`）；设置页整页 |
+//! | `hs` | 壳（`app_version` / `update_available`）、关于、状态页（`http_overlay_ready`）、组卡器（`card_sets_degraded`）、竞技场（`arena_offer` / `arena_redraft` / `arena_season`）；设置页（`http_overlay_ready` / `update_source_configured` / `hotkey_register_error` / `hotkey_register_failures` / `hs_path_rejected` / `app_version`） |
+//! | `cards_db` | 卡组页 / 卡组库（分析缓存的卡库代次）、组卡器 `lang_key`（`locale`）；设置页 |
+//! | `deck` | 卡组页（整份 `DeckVM`）、卡组库（「保存当前卡组」看 `code`） |
+//! | `opp` | 卡组页（`deck_imported`）；设置页主播模式若照 TS 做乐观脱敏也只碰 `name` |
+//! | `game` | 卡组页（`game_type` / `is_arena` / `my_class` / `format_type` / `in_game` / `result`）、组卡器（`my_class`）、战绩页（`result`） |
+//! | `session` | 战绩页「今日会话」卡 |
+//! | `cloud` | 竞技场（`arena_classes` / `degraded`）；设置页 |
+//! | `status` | 壳（`arena_context`）、侧栏（`health` / `onboarding` / 恢复通知）、状态页整页（`page`）、首启（`onboarding`）、「我已重启」回退行 |
+//! | `skin` | 批 3 皮肤单源：`crate::skin` 改读宿主 `SkinFrameVM`、设置页皮肤编辑器 |
+//!
+//! 去掉的字段（主窗零引用；TS 主窗渲染层同样不读）：`i18n`（交付帧里恒为空表，字典另走 `Tr`，见 `state` 模块头）；
+//! 对局态子树 `secrets` / `grave` / `board` / `counters` / `effects` / `discover` / `bg` / `bg_pool`；meta 统计
+//! `meta_stats` / `meta_stats_sources` / `meta_stats_sample`；悬浮层专属 `overlay` / `counter_badges` /
+//! `arena_draft` / `opp_panel` / `deck_panel` / `bg_panel`。
+//!
+//! 维护：`AppState` 增删顶层字段时 `tests::every_app_state_field_is_classified` 失败——主窗要读就加进
+//! `MainState`（类型照抄 `AppState`，并在上表补读点），不读就加进 `DROPPED`。字段类型与 `AppState` 不一致时
+//! `tests::project` 编不过。
+
+use hm_contract::skin::SkinFrameVM;
+use hm_contract::types::{
+    AppSettings, CardsDbVM, CloudVM, DeckVM, GameVM, HsVM, OppVM, SessionRecapVM, StatusVM,
+};
+use serde::Deserialize;
+
+use crate::state::Frame;
+
+/// 主窗投影：`AppState` 里主窗读的 14 个顶层字段（读点见模块头）。字段文档见 `AppState` 同名字段。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+// 单测要按线上名列出投影字段（`every_app_state_field_is_classified`）；产品代码不序列化整帧
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainState {
+    pub seq: i64,
+    pub arena_revision: i64,
+    pub matches_revision: i64,
+    pub lang: String,
+    pub settings: AppSettings,
+    pub hs: HsVM,
+    pub cards_db: CardsDbVM,
+    pub deck: Option<DeckVM>,
+    pub opp: OppVM,
+    pub game: GameVM,
+    pub session: Option<SessionRecapVM>,
+    pub cloud: Option<CloudVM>,
+    pub status: Option<StatusVM>,
+    pub skin: Option<SkinFrameVM>,
+}
+
+impl Frame for MainState {
+    fn lang(&self) -> &str {
+        &self.lang
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hm_contract::types::AppState;
+    use serde_json::{Map, Value};
+
+    const SAMPLE: &str = include_str!("../../../hm-core/tests/fixtures/appstate.sample.json");
+
+    /// 投影中去掉的 `AppState` 顶层键（线上名）。
+    const DROPPED: [&str; 18] = [
+        "i18n",
+        "secrets",
+        "grave",
+        "board",
+        "counters",
+        "effects",
+        "discover",
+        "bg",
+        "bgPool",
+        "metaStats",
+        "metaStatsSources",
+        "metaStatsSample",
+        "overlay",
+        "counterBadges",
+        "arenaDraft",
+        "oppPanel",
+        "deckPanel",
+        "bgPanel",
+    ];
+
+    /// 整帧契约 → 投影（逐字段搬）：字段类型与 `AppState` 不一致时这里编不过。
+    fn project(a: &AppState) -> MainState {
+        MainState {
+            seq: a.seq,
+            arena_revision: a.arena_revision,
+            matches_revision: a.matches_revision,
+            lang: a.lang.clone(),
+            settings: a.settings.clone(),
+            hs: a.hs.clone(),
+            cards_db: a.cards_db.clone(),
+            deck: a.deck.clone(),
+            opp: a.opp.clone(),
+            game: a.game.clone(),
+            session: a.session.clone(),
+            cloud: a.cloud.clone(),
+            status: a.status.clone(),
+            skin: a.skin.clone(),
+        }
+    }
+
+    fn sample() -> Value {
+        serde_json::from_str(SAMPLE).expect("样例快照是合法 JSON")
+    }
+
+    /// 样例快照（全部顶层字段都有值）按投影解出来，与按整帧契约解出来再逐字段搬的结果相同：字段线上名与 serde 口径一致。
+    #[test]
+    fn projection_decodes_like_the_full_contract() {
+        let v = sample();
+        let full = AppState::deserialize(&v).expect("整帧契约");
+        let main = MainState::deserialize(&v).expect("主窗投影");
+        assert_eq!(main, project(&full));
+        // 样例里保留的 Option 字段都有值，上面的比较才覆盖得到它们的线上名
+        assert!(main.deck.is_some() && main.session.is_some() && main.cloud.is_some());
+        assert!(main.status.is_some() && main.skin.is_some());
+    }
+
+    /// `AppState` 的每个顶层键要么进投影、要么在 `DROPPED`，两边不重叠（`AppState` 新增字段必须在这里归类）。
+    #[test]
+    fn every_app_state_field_is_classified() {
+        let full = AppState::deserialize(&sample()).expect("整帧契约");
+        let all = serde_json::to_value(&full).expect("序列化");
+        let all = all.as_object().expect("对象");
+        let rest: Map<String, Value> = all
+            .iter()
+            .filter(|(k, _)| !DROPPED.contains(&k.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let main =
+            MainState::deserialize(&Value::Object(rest.clone())).expect("去掉 DROPPED 照样解得出");
+        assert_eq!(main, project(&full), "保留字段没有落进 DROPPED");
+        let kept = serde_json::to_value(&main).expect("序列化");
+        let mut kept: Vec<&String> = kept.as_object().expect("对象").keys().collect();
+        let mut rest: Vec<&String> = rest.keys().collect();
+        kept.sort();
+        rest.sort();
+        assert_eq!(kept, rest, "AppState 顶层键 = 投影字段 ⊔ DROPPED");
+        assert!(
+            DROPPED.iter().all(|k| all.contains_key(*k)),
+            "DROPPED 里没有 AppState 已经删掉的键"
+        );
+    }
+
+    /// 悬浮层专属 / 主窗不读的子树形状不对时，主窗照样解帧（整帧契约会整帧拒收）；主窗要读的字段坏了照旧拒收。
+    #[test]
+    fn dropped_subtrees_do_not_gate_the_main_window() {
+        let mut v = sample();
+        v["counters"] = Value::String("not-a-counters-vm".to_owned());
+        v["bgPanel"] = Value::Bool(true);
+        assert!(AppState::deserialize(&v).is_err());
+        let main = MainState::deserialize(&v).expect("主窗不读的子树不挡帧");
+        assert_eq!(main.seq, 17);
+
+        let mut bad = sample();
+        bad["game"] = Value::Null;
+        assert!(
+            MainState::deserialize(&bad).is_err(),
+            "主窗读的字段照旧必填"
+        );
+    }
+}

@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use hm_contract::ipc::IpcReply;
 use hm_contract::types::{
-    AffectKind, AppState, CardDetailVM, CardLiteVM, DynamicRelatedBranchVM, DynamicRelatedKind,
+    AffectKind, CardDetailVM, CardLiteVM, DynamicRelatedBranchVM, DynamicRelatedKind,
     DynamicRelatedVM, OracleKind, PoolSource,
 };
 use leptos::either::Either;
@@ -38,6 +38,7 @@ use web_sys::{
 };
 
 use super::{art_locale, card_art_pop_urls, card_art_render_urls, premium_tier};
+use crate::app::MainState;
 use crate::i18n::Tr;
 
 /// 弹层根的选择器（`index.html` 的 `<div id="main-card-pop" class="hidden">`，TS `mainCardPop`）；
@@ -499,7 +500,7 @@ struct ZoomStore {
     shown: RwSignal<Option<Shown>>,
     detail: RwSignal<Detail>,
     pinned: RwSignal<bool>,
-    state: RwSignal<Option<Arc<AppState>>>,
+    state: RwSignal<Option<Arc<MainState>>>,
     tr: Tr,
 }
 

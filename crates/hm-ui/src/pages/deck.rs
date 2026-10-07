@@ -11,7 +11,7 @@
 
 use hm_contract::ipc::{DeckStats, IpcResult};
 use hm_contract::types::{
-    AppState, CardVM, CreatedCardVM, DeckAnalysis, DeckRunes, DeckSource, DeckVM, WlBarRowVM,
+    CardVM, CreatedCardVM, DeckAnalysis, DeckRunes, DeckSource, DeckVM, WlBarRowVM,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -23,7 +23,7 @@ use super::{
     chip, icon, js_num, klass_tile, note, scroll_into_view, t_enum, tip_kv_attrs, tone_shape, wire,
     wire_str, NoArgs, NoteTone,
 };
-use crate::app::{use_app, Tab};
+use crate::app::{use_app, MainState, Tab};
 use crate::bridge;
 use crate::components::card_row::{CardRow, CardRowData};
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
@@ -51,7 +51,7 @@ struct DeckFrame {
 }
 
 impl DeckFrame {
-    fn of(state: Option<&AppState>) -> Self {
+    fn of(state: Option<&MainState>) -> Self {
         let Some(s) = state else {
             return Self::default();
         };
@@ -1125,7 +1125,7 @@ mod tests {
     fn frame_marks_match_and_empty_states() {
         assert!(!DeckFrame::of(None).ready);
         assert!(!DeckFrame::of(None).empty(), "首帧前不进空态");
-        let mut state = AppState::default();
+        let mut state = MainState::default();
         assert!(DeckFrame::of(Some(&state)).empty());
         state.game.result = Some("WON".to_owned());
         state.deck = Some(DeckVM {
@@ -1143,7 +1143,7 @@ mod tests {
     /// 分析键与卡组库同一口径（共用缓存才命中）：卡库状态按线上字面量写，不是 `Debug`（D1-16，TS `analysisKey`）。
     #[test]
     fn analysis_key_uses_the_shared_card_db_generation() {
-        let mut state = AppState::default();
+        let mut state = MainState::default();
         state.cards_db.status = hm_contract::types::CardsDbStatus::Ready;
         state.cards_db.locale = "zhCN".to_owned();
         state.cards_db.count = 36022;

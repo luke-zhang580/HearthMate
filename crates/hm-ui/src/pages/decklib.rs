@@ -29,7 +29,7 @@ mod row;
 use std::cell::{Cell, RefCell};
 
 use hm_contract::ipc::{IpcReply, IpcResult};
-use hm_contract::types::{AppState, SavedDeck};
+use hm_contract::types::SavedDeck;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
@@ -41,7 +41,7 @@ use self::model::{
 use super::analysis_cache::{self, Part};
 use super::builder::BuilderSection;
 use super::{icon, scroll_into_view, wire_str, NoArgs};
-use crate::app::{use_app, AppCtx, Tab};
+use crate::app::{use_app, AppCtx, MainState, Tab};
 use crate::bridge;
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
@@ -64,7 +64,7 @@ struct LibFrame {
 }
 
 impl LibFrame {
-    fn of(state: Option<&AppState>) -> Self {
+    fn of(state: Option<&MainState>) -> Self {
         let Some(s) = state else {
             return Self::default();
         };

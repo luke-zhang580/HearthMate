@@ -5,11 +5,11 @@
 //! 不依赖战绩页的筛选与摘要。IR-H2-04：胜负 / 连胜只算非战棋局（宿主同口径）；当天只打了战棋时卡片照样出现，
 //! 头部写「今日战棋 n 局，不计胜负」，下面只有战棋两组（单人 / Duo）。TS 的内容指纹由 `Memo` 按值比较代替。
 
-use hm_contract::types::{AppState, SessionRecapVM, StreakResult};
+use hm_contract::types::{SessionRecapVM, StreakResult};
 use leptos::prelude::*;
 
 use super::bg_stats::{mini_metric, pct_text, place_wall, signed_delta};
-use crate::app::use_app;
+use crate::app::{use_app, MainState};
 use crate::i18n::Tr;
 use crate::pages::to_fixed;
 
@@ -32,7 +32,7 @@ struct SessionModel {
 }
 
 /// 帧里要看的会话：开关关着时当没有（同 TS `state.settings.showSession ? state.session : null`）。
-fn session_of(state: Option<&AppState>) -> Option<SessionRecapVM> {
+fn session_of(state: Option<&MainState>) -> Option<SessionRecapVM> {
     let s = state?;
     if s.settings.show_session {
         s.session.clone()
@@ -209,12 +209,12 @@ mod tests {
             None,
             "0-0 且无战棋"
         );
-        let mut state = AppState {
+        let mut state = MainState {
             session: Some(SessionRecapVM {
                 wins: 1,
                 ..SessionRecapVM::default()
             }),
-            ..AppState::default()
+            ..MainState::default()
         };
         // 出厂默认是开着的（AppSettings::default），这里显式关掉
         state.settings.show_session = false;

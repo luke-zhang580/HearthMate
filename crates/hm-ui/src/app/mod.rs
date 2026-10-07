@@ -2,7 +2,7 @@
 //! `ui/tip.ts` / `ui/disclosure.ts`）。
 //!
 //! - [`AppCtx`]（WASM-BRIEF-w1 §2 约定）：整帧状态、取词句柄、当前页签，由 [`MainApp`] `provide_context`，
-//!   页面用 [`use_app`] 取；
+//!   页面用 [`use_app`] 取；整帧的类型是主窗投影 [`MainState`]（`AppState` 里主窗读的顶层字段，`frame.rs`）；
 //! - [`Tab`]：侧栏六页 + 组卡器（`Builder`：TS 里组卡器与卡组库同页，`#builder-section`，所以它路由到
 //!   卡组库页、导航高亮卡组库、深链锚点是组卡器区块）；
 //! - 导航可见性（普通 / 专家模式、竞技场「有上下文才出现」、卡组库「被点名即露出」）是纯函数，原生可测。
@@ -11,11 +11,11 @@
 //! 并在它上屏后按 id 给 `.tab` 补 `.active`（同 TS `activateTab`），页面自己写 `class:active` 也不冲突。
 
 mod delegates;
+mod frame;
 mod shell;
 
 use std::sync::Arc;
 
-use hm_contract::types::AppState;
 use leptos::prelude::*;
 
 use crate::i18n::Tr;
@@ -24,13 +24,16 @@ use crate::i18n::Tr;
 pub(crate) use delegates::set_native_title;
 // 深链入口（切页 + 锚点高亮；页面经它跳设置行 / 状态页按钮，r10-gaps-b）
 pub(crate) use shell::deep_link;
+// 主窗整帧的解码类型（`AppState` 的主窗投影，体积规约 W-10）：页面里要写帧类型时用它
+pub use frame::MainState;
 pub use shell::MainApp;
 
 /// 主窗上下文（WASM-BRIEF-w1 §2 约定字段）。
 #[derive(Clone, Copy)]
 pub struct AppCtx {
-    /// 宿主整帧（合帧后；首帧前为 `None`）。`state.i18n` 恒为空表——取词一律用 [`AppCtx::tr`]
-    pub state: RwSignal<Option<Arc<AppState>>>,
+    /// 宿主整帧的主窗投影（合帧后；首帧前为 `None`）：只有主窗读的顶层字段（[`MainState`]），字段名 / 类型与
+    /// `AppState` 相同；不含 `i18n`——取词一律用 [`AppCtx::tr`]
+    pub state: RwSignal<Option<Arc<MainState>>>,
     pub tr: Tr,
     /// 当前页签。页面可直接 `set`：切到当前模式下不可见的竞技场 / 卡组库等于「点名」，壳会就地露出
     pub tab: RwSignal<Tab>,
@@ -194,7 +197,7 @@ pub fn nav_tab_shown(
 /// 全量轮次数 / 本赛季轮次数 / 三选一评分 / SetDraftMode / 侧车候选 / 当前是竞技场局 / 活动集战绩里有竞技场局，
 /// 任一即真）。不在前端重算（C.md §4.3；NEW-hmui-b1-07：此前前端现算且缺「战绩里有竞技场局」这条兜底）。
 /// 帧里没有 `status`（旧宿主 / 样例帧）时按没有上下文；「一经出现本次会话不再隐藏」的粘滞在壳里。
-pub fn has_arena_context(state: &AppState) -> bool {
+pub fn has_arena_context(state: &MainState) -> bool {
     state.status.as_ref().is_some_and(|s| s.arena_context)
 }
 
@@ -304,10 +307,10 @@ mod tests {
     fn arena_context_reads_host_status() {
         use hm_contract::types::StatusVM;
         assert!(
-            !has_arena_context(&AppState::default()),
+            !has_arena_context(&MainState::default()),
             "没有 status 按没有上下文"
         );
-        let mut s = AppState::default();
+        let mut s = MainState::default();
         s.hs.arena_runs_total = Some(3);
         s.status = Some(StatusVM::default());
         assert!(!has_arena_context(&s), "宿主说没有就没有，不拿 hs 字段重算");
