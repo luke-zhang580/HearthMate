@@ -24,6 +24,8 @@ pub mod matches;
 pub mod onboarding;
 // 分享图入口在战绩页（批 2 接上 `build_share_image`）；只剩确实无生产调用的项各自带 expect
 pub mod share;
+// M-08 设置页（WASM 批 3）
+pub mod settings;
 pub mod status_page;
 
 // 壳（w1-shell `app/shell.rs`）按全路径 `pages::deck::DeckPage` / `pages::arena::ArenaPage` 路由，这里不再重导出

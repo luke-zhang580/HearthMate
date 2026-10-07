@@ -189,6 +189,8 @@ fn sync_active_section(tab: Tab) {
         feedback::focus_active_heading();
     }
     if let Some(anchor) = PENDING_ANCHOR.with_borrow_mut(Option::take) {
+        // 折在 <details> 里 / 普通模式整组收起的设置行先就地露出（TS `revealSettingAnchor`，批 3 设置页）
+        crate::pages::settings::reveal_anchor(&anchor);
         highlight_anchor(&anchor);
     }
 }
@@ -746,6 +748,7 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
         Tab::Arena => view! { <ArenaPage/> }.into_any(),
         Tab::DeckLib => view! { <DeckLibPage/> }.into_any(),
         Tab::Matches => view! { <MatchesPage/> }.into_any(),
+        Tab::Settings => view! { <crate::pages::settings::SettingsPage/> }.into_any(),
         other => placeholder_page(other, tr).into_any(),
     };
 

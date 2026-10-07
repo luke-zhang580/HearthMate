@@ -1,0 +1,1486 @@
+//! 设置页的写回事务与动作（TS `appSettings.ts` 的 `writeSetting` / `writeSettings` / `bindDataSettings` / `bindRangeInput` /
+//! `bindSecretInput` / `bindPrivacyEvents` / `bindSkinSeg` / `bindColorDots` / `bindHsPathBrowse` / 引导小节 / 动作行，
+//! `ui/backup.ts`，`app.ts` 的 `bindRestoreGuide`）。
+//!
+//! 行内控件不各挂闭包：卡片上一个 click / change / input / keydown 委托（W-2），按目标的 id / 类 / `data-*` 分派；计数器 / 皮肤
+//! 两包的节点也在卡片里，认不出的目标一律不碰（不 `preventDefault`）。
+//!
+//! 反馈口径照 TS：写设置失败 `toast.settingFailed`（缺键退 `settings.saveFailed`）err toast；部分副作用没生效
+//! `toast.settingApplyFailed` warn toast；宿主拒绝（失败信封 / 桥失败）一律先 `bridge::report_error` 落宿主日志。
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use hm_contract::ipc::{
+    BackupDataReply, ClearMatchesReply, IpcApplied, IpcOpenResult, IpcReply, IpcResult,
+    PickHsInstallDirReply, RestoreDataReply, RotateHttpOverlayTokenReply, SkinPickImageReply,
+    UiModeSource,
+};
+use hm_contract::prev_settings::{has_snapshot, RestorePrevSettingsReply, SettingsSnapshotKind};
+use hm_contract::settings_ui::{detail_level_patch, expert_active_anchors, SettingControl};
+use hm_contract::skin::{base_switch_patch, preset_bg_color, resolve_skin_base, SkinSettings};
+use hm_contract::types::{SkinBase, UiMode};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde_json::{json, Map, Value};
+use wasm_bindgen::{JsCast, JsValue};
+
+use super::{dom, expert_entries, SettingsCtx};
+use crate::bridge;
+use crate::feedback::{self, ConfirmSpec, InfoAction, ToastKind};
+use crate::i18n::{I18n, Tr};
+use crate::pages::counter_pending;
+use crate::pages::status_page::{report_refused, set_ui_mode};
+
+const SET_SETTING: &str = "set-setting";
+const SET_LANG: &str = "set-lang";
+const RESTORE_PREV: &str = "restore-prev-settings";
+const CLEAR_MATCHES: &str = "clear-matches";
+const RESTORE_DATA: &str = "restore-data";
+const BACKUP_DATA: &str = "backup-data";
+const OPEN_BACKUPS: &str = "open-backups-dir";
+const ROTATE_TOKEN: &str = "rotate-http-overlay-token";
+const PICK_IMAGE: &str = "skin-pick-image";
+const REMOVE_IMAGE: &str = "skin-remove-image";
+const PICK_HS_DIR: &str = "pick-hs-install-dir";
+/// 密钥占位（`src/shared/settingsMeta.ts` 的 `SECRET_PLACEHOLDER`）：保存成功后输入框回显它
+const SECRET_PLACEHOLDER: &str = "••••••";
+
+/* ───────────────────────── 写回事务 ───────────────────────── */
+
+/// 保存点三态（TS `SaveDotState`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dot {
+    Saving,
+    Ok,
+    Err,
+}
+
+/// 写回事务（TS `shared/settingWrite.ts` 的 `SettingWriteBook` + 保存点）：每键独立序号，失败只回退最新一次，乱序回包不盖新值。
+#[derive(Debug, Default)]
+pub(crate) struct Book {
+    /// 待确认的值（写入在途 / 滑杆拖动中 / 文本输入中）：页面按它回显，帧里的旧值不盖上来
+    pub(crate) pending: Map<String, Value>,
+    seq: HashMap<String, u32>,
+    pub(crate) dots: HashMap<String, Dot>,
+    /// 最近一次写回失败的键
+    pub(crate) failed: HashSet<String>,
+}
+
+impl Book {
+    /// 发出一次写入：序号 +1、记待确认值、亮「写入中」。返回这次的序号。
+    fn begin(&mut self, key: &str, value: Value) -> u32 {
+        let seq = self.seq.get(key).copied().unwrap_or(0) + 1;
+        self.seq.insert(key.to_owned(), seq);
+        self.pending.insert(key.to_owned(), value);
+        self.failed.remove(key);
+        self.dots.insert(key.to_owned(), Dot::Saving);
+        seq
+    }
+
+    /// 回包落定；`false` = 过期（同一键之后又发了新写入），什么也不改（TS `finishSettingWrite` 的 `stale`）。
+    fn finish(&mut self, key: &str, seq: u32, ok: bool) -> bool {
+        if self.seq.get(key) != Some(&seq) {
+            return false;
+        }
+        self.pending.remove(key);
+        self.dots
+            .insert(key.to_owned(), if ok { Dot::Ok } else { Dot::Err });
+        if ok {
+            self.failed.remove(key);
+        } else {
+            self.failed.insert(key.to_owned());
+        }
+        true
+    }
+
+    /// 成功点 1.2 s 后淡出（期间又写过这一键就不动）。
+    fn fade(&mut self, key: &str, seq: u32) {
+        if self.seq.get(key) == Some(&seq) && self.dots.get(key) == Some(&Dot::Ok) {
+            self.dots.remove(key);
+        }
+    }
+
+    /// 本地预览值（滑杆拖动 / 文本输入中）：不记序号、不亮保存点。
+    fn preview(&mut self, key: &str, value: Value) {
+        self.pending.insert(key.to_owned(), value);
+    }
+}
+
+fn one(key: &str, value: Value) -> Map<String, Value> {
+    let mut patch = Map::new();
+    patch.insert(key.to_owned(), value);
+    patch
+}
+
+/// `toast.settingFailed`（TS `flashSettingFailed` / `writeSettings` 的失败提示）。
+fn setting_failed(tr: Tr) -> String {
+    let dict = tr.now();
+    let fallback = dict.text_or("settings.saveFailed", "Failed to save setting");
+    dict.text_or("toast.settingFailed", &fallback)
+}
+
+/// `settings.saveFailed`（保存点 tip / 行内写回失败 / 动作失败的 toast）。
+pub(super) fn save_failed_text(tr: Tr) -> String {
+    crate::pages::t_or(
+        tr,
+        "settings.saveFailed",
+        "Failed to save setting".to_owned(),
+    )
+}
+
+fn toast_saved(tr: Tr) {
+    feedback::toast(ToastKind::Ok, tr.now().text_or("toast.saved", "Saved"));
+}
+
+fn toast_save_failed(tr: Tr) {
+    feedback::toast(
+        ToastKind::Err,
+        tr.now()
+            .text_or("settings.saveFailed", "Failed to save setting"),
+    );
+}
+
+/// 设置已落盘、但部分副作用没生效（TS `noteApplyErrors`）。
+fn note_apply_errors(tr: Tr, errors: Option<&[String]>) {
+    let Some(list) = errors.filter(|l| !l.is_empty()) else {
+        return;
+    };
+    let steps = list.join(", ");
+    feedback::toast(
+        ToastKind::Warn,
+        tr.now().format_or(
+            "toast.settingApplyFailed",
+            "Saved, but some features did not apply: {steps}",
+            &[("steps", steps.as_str())],
+        ),
+    );
+}
+
+/// 写一组设置（TS `writeSetting` / `writeSettings` 合一）：每键记账与保存点；只有 `lang` 一键时走 `set-lang`。
+/// `quiet` = 失败不弹通用 toast（调用方自己说，如主播模式开启失败）。返回是否全部写成。
+pub(super) async fn write(env: SettingsCtx, patch: Map<String, Value>, quiet: bool) -> bool {
+    if patch.is_empty() {
+        return true;
+    }
+    let Some(seqs) = env.book.try_update(|b| {
+        patch
+            .iter()
+            .map(|(k, v)| (k.clone(), b.begin(k, v.clone())))
+            .collect::<Vec<_>>()
+    }) else {
+        return false;
+    };
+    let lang = patch.len() == 1 && patch.contains_key("lang");
+    let (name, args) = if lang {
+        (SET_LANG, json!({ "lang": patch.get("lang") }))
+    } else {
+        (SET_SETTING, json!({ "patch": patch }))
+    };
+    let reply = match bridge::cmd::<_, IpcApplied>(name, &args).await {
+        Ok(reply) => {
+            if !reply.ok {
+                report_refused(name, reply.error.as_deref());
+            }
+            Some(reply)
+        }
+        Err(err) => {
+            bridge::report_error(name, &err);
+            None
+        }
+    };
+    settle(env, seqs, reply, quiet)
+}
+
+/// 回包落定（TS `writeSettings.settle`）：宿主皮肤闸摘掉的 `skinAdvancedJson` 按失败记账、原因交给皮肤编辑器（P3-2）。
+fn settle(
+    env: SettingsCtx,
+    seqs: Vec<(String, u32)>,
+    reply: Option<IpcApplied>,
+    quiet: bool,
+) -> bool {
+    let tr = env.app.tr;
+    let ok = reply.as_ref().is_some_and(|r| r.ok);
+    let (issues, applied) = reply
+        .map(|r| (r.skin_issues, r.apply_errors))
+        .unwrap_or_default();
+    let screened = issues.is_some();
+    if let Some(list) = issues {
+        env.skin_issues.try_set(Some(list));
+    }
+    let failed = env
+        .book
+        .try_update(|b| {
+            let mut failed = false;
+            for (key, seq) in &seqs {
+                let key_ok = ok && !(screened && key == "skinAdvancedJson");
+                if b.finish(key, *seq, key_ok) {
+                    failed |= !key_ok;
+                }
+            }
+            failed
+        })
+        .unwrap_or(false);
+    set_timeout(
+        move || {
+            env.book.try_update(|b| {
+                for (key, seq) in &seqs {
+                    b.fade(key, *seq);
+                }
+            });
+        },
+        Duration::from_millis(1200),
+    );
+    if failed && !quiet {
+        feedback::toast(ToastKind::Err, setting_failed(tr));
+    }
+    let saved = ok && !failed;
+    if saved {
+        note_apply_errors(tr, applied.as_deref());
+    }
+    saved
+}
+
+fn spawn_write(env: SettingsCtx, patch: Map<String, Value>) {
+    spawn_local(async move {
+        write(env, patch, false).await;
+    });
+}
+
+/* ───────────────────────── 事件委托 ───────────────────────── */
+
+fn target(ev: &web_sys::Event) -> Option<web_sys::Element> {
+    ev.target()?.dyn_into().ok()
+}
+
+fn closest(el: &web_sys::Element, selector: &str) -> Option<web_sys::Element> {
+    el.closest(selector).ok().flatten()
+}
+
+fn prop_of(el: &web_sys::Element, name: &str) -> JsValue {
+    js_sys::Reflect::get(el, &JsValue::from_str(name)).unwrap_or(JsValue::UNDEFINED)
+}
+
+/// 输入框 / 下拉的当前值（`el.value`）。
+fn value_of(el: &web_sys::Element) -> String {
+    prop_of(el, "value").as_string().unwrap_or_default()
+}
+
+/// 卡片 click：ⓘ 只取消默认动作（R9-X5：不被 `<label>` 转发去切换开关）；分段 / 色点 / 各按钮按 id 分派。
+pub(super) fn on_click(env: SettingsCtx, ev: &web_sys::MouseEvent) {
+    let Some(t) = target(ev) else {
+        return;
+    };
+    if closest(&t, ".hnt-more").is_some() {
+        ev.prevent_default();
+        return;
+    }
+    if let Some(item) = closest(&t, ".seg-item") {
+        seg_pick(env, &item);
+        return;
+    }
+    if let Some(dot) = closest(&t, ".color-dot") {
+        if let Some(color) = dot.get_attribute("data-color") {
+            pick_color(env, &dot, color);
+        }
+        return;
+    }
+    if let Some(btn) = closest(&t, "button[id]") {
+        click_button(env, ev, btn);
+    }
+}
+
+fn click_button(env: SettingsCtx, ev: &web_sys::MouseEvent, btn: web_sys::Element) {
+    let tr = env.app.tr;
+    let id = btn.id();
+    match id.as_str() {
+        "btn-reset-overlay" => spawn_local(reset_overlay(tr)),
+        "btn-onboard-reshow" => {
+            spawn_write(
+                env,
+                json_map(json!({ "onboardingDone": false, "onboardingStep": 0 })),
+            );
+            toast_saved(tr);
+        }
+        "btn-restore-prev" => spawn_local(restore_prev(env)),
+        "btn-http-overlay-copy" => spawn_local(copy_http(env)),
+        "btn-http-overlay-rotate" => spawn_local(rotate_http(env, btn)),
+        "btn-clear-matches" => spawn_local(clear_matches(env, btn)),
+        "btn-restore-doc" => restore_doc(tr),
+        "btn-settings-backup" => spawn_local(backup(tr, btn)),
+        "btn-settings-restore" => spawn_local(restore_data(tr, Some(btn), Value::Null)),
+        "btn-settings-open-backups" => spawn_local(open_backups(tr)),
+        "btn-expert-active-view" => reveal_expert_active(env),
+        "btn-skin-bg-pick" => spawn_local(pick_image(tr, btn)),
+        "btn-skin-bg-remove" => spawn_local(remove_image(tr, btn)),
+        "btn-hspath-browse" => {
+            // 按钮在 <label> 行里：别让这次点击顺带把焦点 / 激活转给输入框
+            ev.prevent_default();
+            spawn_local(browse_hs(env, btn));
+        }
+        _ if btn.class_list().contains("color-reset") => reset_color(env, &btn),
+        _ if id.ends_with("-eye") => toggle_secret(&btn),
+        _ => {}
+    }
+}
+
+fn json_map(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    }
+}
+
+/// 卡片 change：按行的控件形态写回（TS `bindDataSettings`；语言 `set-lang`、模式开关 `set-ui-mode`、密钥单独保存）。
+pub(super) fn on_change(env: SettingsCtx, ev: &web_sys::Event) {
+    let Some(t) = target(ev) else {
+        return;
+    };
+    let Some((schema, idx)) = env.row_of(&t.id()) else {
+        return;
+    };
+    let Some(row) = schema.rows.get(idx) else {
+        return;
+    };
+    let key = row.key.clone().unwrap_or_default();
+    let value = value_of(&t);
+    match &row.control {
+        SettingControl::Switch => switch_changed(env, &key, prop_of(&t, "checked").is_truthy()),
+        SettingControl::UiMode => switch_mode(env, prop_of(&t, "checked").is_truthy()),
+        SettingControl::Range { .. } => {
+            cancel_range_commit();
+            spawn_write(env, one(&key, Value::from(parse_f64(&value))));
+        }
+        SettingControl::Number { default_value, .. } => {
+            let n = parse_int_prefix(&value).unwrap_or(*default_value as i64);
+            spawn_write(env, one(&key, Value::from(n)));
+        }
+        SettingControl::Text { .. } => {
+            spawn_write(env, one(&key, Value::String(value.trim().to_owned())));
+        }
+        SettingControl::Select { .. }
+        | SettingControl::Color { .. }
+        | SettingControl::Lang { .. } => {
+            spawn_write(env, one(&key, Value::String(value)));
+        }
+        SettingControl::Secret { .. } => spawn_local(save_secret(env.app.tr, t, key)),
+        _ => {}
+    }
+}
+
+/// 卡片 input：滑杆本地预览 + 200 ms 去抖提交（TS `bindRangeInput`）；文本 / 取色即时回显（就地校验跟着变）；密钥清提示。
+pub(super) fn on_input(env: SettingsCtx, ev: &web_sys::Event) {
+    let Some(t) = target(ev) else {
+        return;
+    };
+    let Some((schema, idx)) = env.row_of(&t.id()) else {
+        return;
+    };
+    let Some(row) = schema.rows.get(idx) else {
+        return;
+    };
+    let Some(key) = row.key.clone() else {
+        return;
+    };
+    let value = value_of(&t);
+    match &row.control {
+        SettingControl::Range { .. } => {
+            let n = parse_f64(&value);
+            env.book.update(|b| b.preview(&key, Value::from(n)));
+            arm_range_commit(env, key, n);
+        }
+        SettingControl::Text { .. } | SettingControl::Color { .. } => {
+            // 「浏览…」被拒的原因只对那一次选择成立：再动输入框就按就地校验说
+            if env.row_errors.with_untracked(|e| e.contains_key(&row.id)) {
+                env.row_errors.update(|e| {
+                    e.remove(&row.id);
+                });
+            }
+            env.book.update(|b| b.preview(&key, Value::String(value)));
+        }
+        SettingControl::Secret { .. } => set_validity(&t, ""),
+        _ => {}
+    }
+}
+
+/// 卡片 keydown：分段的方向键 / Home / End（焦点移到目标项的同时选中，TS `ui/seg.ts`）。
+pub(super) fn on_keydown(env: SettingsCtx, ev: &web_sys::KeyboardEvent) {
+    let Some(item) = target(ev).and_then(|t| closest(&t, ".seg-item")) else {
+        return;
+    };
+    let Some(seg) = item.parent_element() else {
+        return;
+    };
+    let items: Vec<web_sys::Element> = dom::children(&seg)
+        .into_iter()
+        .filter(|c| c.class_list().contains("seg-item") && !c.has_attribute("disabled"))
+        .collect();
+    let at = items
+        .iter()
+        .position(|c| c.is_same_node(Some(item.as_ref())))
+        .unwrap_or(0);
+    let Some(next) = seg_step(&ev.key(), at, items.len()).and_then(|i| items.get(i)) else {
+        return;
+    };
+    ev.prevent_default();
+    if let Some(el) = next.dyn_ref::<web_sys::HtmlElement>() {
+        let _focused = el.focus();
+    }
+    seg_pick(env, next);
+}
+
+/// 分段方向键的目标项下标（左右与上下等价、两端回环；Home / End 到两端）；无关按键 `None`。
+pub(super) fn seg_step(key: &str, at: usize, len: usize) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    Some(match key {
+        "ArrowRight" | "ArrowDown" => (at + 1) % len,
+        "ArrowLeft" | "ArrowUp" => (at + len - 1) % len,
+        "Home" => 0,
+        "End" => len - 1,
+        _ => return None,
+    })
+}
+
+/* ───────────────────────── 行内控件 ───────────────────────── */
+
+thread_local! {
+    /// 滑杆去抖提交（同一时刻只会拖一根）
+    static RANGE_TIMER: RefCell<Option<TimeoutHandle>> = const { RefCell::new(None) };
+}
+
+fn cancel_range_commit() {
+    if let Some(handle) = RANGE_TIMER.with_borrow_mut(Option::take) {
+        handle.clear();
+    }
+}
+
+fn arm_range_commit(env: SettingsCtx, key: String, value: f64) {
+    cancel_range_commit();
+    let commit = move || {
+        RANGE_TIMER.with_borrow_mut(|slot| *slot = None);
+        spawn_write(env, one(&key, Value::from(value)));
+    };
+    match set_timeout_with_handle(commit, Duration::from_millis(200)) {
+        Ok(handle) => RANGE_TIMER.with_borrow_mut(|slot| *slot = Some(handle)),
+        Err(err) => leptos::logging::warn!("[hm-ui] 滑杆去抖计时失败：{err:?}"),
+    }
+}
+
+fn parse_f64(raw: &str) -> f64 {
+    raw.trim().parse().unwrap_or(f64::NAN)
+}
+
+/// JS `parseInt(raw, 10)`：去前导空白、可带正负号、取最长数字前缀；一位数字都没有为 `None`。
+pub(super) fn parse_int_prefix(raw: &str) -> Option<i64> {
+    let t = raw.trim_start();
+    let (negative, rest) = match t.as_bytes().first() {
+        Some(b'-') => (true, &t[1..]),
+        Some(b'+') => (false, &t[1..]),
+        _ => (false, t),
+    };
+    let end = rest
+        .bytes()
+        .position(|c| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    let n: i64 = rest[..end].parse().ok()?;
+    Some(if negative { -n } else { n })
+}
+
+/// 开关写回；主播模式开启走隐私 fail-close 口径（TS `bindPrivacyEvents`）：先就地把帧里的对手名换成占位（不等宿主
+/// 脱敏快照），写入失败时开关弹回、对手名还原并明说（IR-E-14）。战棋英雄名主窗没有页面画，不照搬（w3-ui-proj §1）。
+fn switch_changed(env: SettingsCtx, key: &str, on: bool) {
+    let patch = one(key, Value::Bool(on));
+    if key != "streamerMode" || !on {
+        spawn_write(env, patch);
+        return;
+    }
+    let app = env.app;
+    let before = app
+        .state
+        .with_untracked(|s| s.as_deref().and_then(|s| s.opp.name.clone()));
+    if before.is_some() {
+        set_opp_name(env, Some(app.tr.now().text("mask.opponent")));
+    }
+    spawn_local(async move {
+        if write(env, patch, true).await {
+            return;
+        }
+        if before.is_some() {
+            set_opp_name(env, before);
+        }
+        feedback::toast(
+            ToastKind::Err,
+            app.tr.now().text("settings.streamerMode.enableFailed"),
+        );
+    });
+}
+
+/// 改帧里的对手名（只有主播模式乐观脱敏 / 回滚用）。
+fn set_opp_name(env: SettingsCtx, name: Option<String>) {
+    env.app.state.update(|s| {
+        if let Some(frame) = s.as_mut() {
+            std::sync::Arc::make_mut(frame).opp.name = name;
+        }
+    });
+}
+
+/// 切界面模式（TS `writeUiMode`；WASM 起由宿主 `set-ui-mode` 在设置串行闸下拼补丁，计数器待确认层随请求带上）：先按目标
+/// 形态重排（不等往返），落定后撤掉本地值、以帧为准。重排会重建模式开关，原先聚焦在它上面就送回去。
+pub(super) fn switch_mode(env: SettingsCtx, expert: bool) {
+    let Some(state) = env.app.state.get_untracked() else {
+        return;
+    };
+    let mode = if expert {
+        UiMode::Expert
+    } else {
+        UiMode::Normal
+    };
+    let req = counter_pending::ui_mode_request(
+        mode,
+        UiModeSource::Settings,
+        None,
+        &state.settings.counter_modes,
+    );
+    let local = Value::String(if expert { "expert" } else { "normal" }.to_owned());
+    env.book.update(|b| b.preview("uiMode", local.clone()));
+    dom::keep_focus("set-ui-mode");
+    let tr = env.app.tr;
+    spawn_local(async move {
+        set_ui_mode(tr, req).await;
+        env.book.try_update(|b| {
+            if b.pending.get("uiMode") == Some(&local) {
+                b.pending.remove("uiMode");
+            }
+        });
+    });
+}
+
+/// 分段选定一项：「基底」连同背景色（D2-01，TS `baseSwitchPatch`）、「显示内容」一次写档位的全部键（`detail_level_patch`）。
+fn seg_pick(env: SettingsCtx, item: &web_sys::Element) {
+    if item.has_attribute("disabled") {
+        return;
+    }
+    let (Some(seg), Some(value)) = (item.parent_element(), item.get_attribute("data-value")) else {
+        return;
+    };
+    let Some((schema, idx)) = env.row_of(&seg.id()) else {
+        return;
+    };
+    let patch = match schema.rows.get(idx).map(|r| (&r.control, r.key.as_deref())) {
+        Some((SettingControl::DetailLevel { keys, levels }, _)) => levels
+            .iter()
+            .find(|l| l.value == value)
+            .map(|l| detail_level_patch(keys, l)),
+        Some((SettingControl::Seg { .. }, Some("skinBase"))) => base_patch(env, &value),
+        Some((SettingControl::Seg { .. }, Some(key))) => Some(one(key, Value::String(value))),
+        _ => None,
+    };
+    if let Some(patch) = patch {
+        spawn_write(env, patch);
+    }
+}
+
+fn skin_settings(env: SettingsCtx) -> Option<SkinSettings> {
+    env.app.state.with_untracked(|s| {
+        s.as_deref()
+            .map(|s| SkinSettings::from_settings(&s.settings))
+    })
+}
+
+/// 切基底时背景色与新基底明暗相反就一并换掉（`auto` 按点下时的系统偏好落档）。
+fn base_patch(env: SettingsCtx, value: &str) -> Option<Map<String, Value>> {
+    let next = match value {
+        "light" => SkinBase::Light,
+        "auto" => SkinBase::Auto,
+        _ => SkinBase::Dark,
+    };
+    let mut patch = one("skinBase", Value::String(value.to_owned()));
+    if let Some(color) = skin_settings(env)
+        .and_then(|s| base_switch_patch(&s, next, dom::prefers_light()).skin_bg_color)
+    {
+        patch.insert("skinBgColor".to_owned(), Value::String(color));
+    }
+    Some(patch)
+}
+
+/// 色点 / 「恢复默认」对应的设置键：同一行取色器的 `data-setting`。
+fn color_key(el: &web_sys::Element) -> Option<String> {
+    closest(el, ".setting-row")?
+        .query_selector("input[type=color]")
+        .ok()
+        .flatten()?
+        .get_attribute("data-setting")
+}
+
+fn pick_color(env: SettingsCtx, dot: &web_sys::Element, color: String) {
+    if let Some(key) = color_key(dot) {
+        spawn_write(env, one(&key, Value::String(color)));
+    }
+}
+
+/// 「恢复默认」：背景色取当前预设在当前基底下的底色（浅色基底下复位成出厂深色没有意义，D2-01）。
+fn reset_color(env: SettingsCtx, btn: &web_sys::Element) {
+    let Some(key) = color_key(btn) else {
+        return;
+    };
+    let color = if key == "skinBgColor" {
+        skin_settings(env).map(|s| {
+            preset_bg_color(
+                &s.skin_preset,
+                resolve_skin_base(s.skin_base, dom::prefers_light()),
+            )
+        })
+    } else {
+        btn.get_attribute("data-color")
+    };
+    if let Some(color) = color.filter(|c| !c.is_empty()) {
+        spawn_write(env, one(&key, Value::String(color)));
+    }
+}
+
+/// 眼睛：密码框明文 / 掩码切换（只改 DOM，同 TS `bindSecretEyes`）。
+fn toggle_secret(btn: &web_sys::Element) {
+    let Some(input) = btn
+        .parent_element()
+        .and_then(|p| p.query_selector("input").ok().flatten())
+        .and_then(|i| i.dyn_into::<web_sys::HtmlInputElement>().ok())
+    else {
+        return;
+    };
+    let show = input.type_() == "password";
+    input.set_type(if show { "text" } else { "password" });
+    if let Some(glyph) = btn.query_selector("use").ok().flatten() {
+        let _set = glyph.set_attribute("href", if show { "#i-eye-off" } else { "#i-eye" });
+    }
+    let _set = btn.set_attribute("aria-pressed", if show { "true" } else { "false" });
+}
+
+fn set_validity(el: &web_sys::Element, text: &str) {
+    if let Some(input) = el.dyn_ref::<web_sys::HtmlInputElement>() {
+        input.set_custom_validity(text);
+        if !text.is_empty() {
+            let _shown = input.report_validity();
+        }
+    }
+}
+
+/// 密钥保存（TS `bindSecretInput`）：成功回显掩码；失败保留原值、控件上就地提示（再输入即清）。
+async fn save_secret(tr: Tr, input: web_sys::Element, key: String) {
+    let value = value_of(&input);
+    set_validity(&input, "");
+    let args = json!({ "patch": one(&key, Value::String(value)) });
+    let ok = match bridge::cmd::<_, IpcApplied>(SET_SETTING, &args).await {
+        Ok(reply) if reply.ok => true,
+        Ok(reply) => {
+            report_refused(SET_SETTING, reply.error.as_deref());
+            false
+        }
+        Err(err) => {
+            bridge::report_error(SET_SETTING, &err);
+            false
+        }
+    };
+    if ok {
+        if let Some(el) = input.dyn_ref::<web_sys::HtmlInputElement>() {
+            el.set_value(SECRET_PLACEHOLDER);
+        }
+        return;
+    }
+    let text = tr.now().text_or(
+        "settings.secretSaveFailed",
+        "Failed to save the secret; previous value unchanged, please retry",
+    );
+    set_validity(&input, &text);
+}
+
+/* ───────────────────────── 就地校验（TS `showHsPathState` / `showProxyUrlState`） ───────────────────────── */
+
+/// 炉石安装目录的形状（TS `hsPathShapeValid`）：空串 = 自动探测；只收本地盘符绝对路径，拒 UNC 与 `C:foo`。
+pub(super) fn hs_path_shape_valid(value: &str) -> bool {
+    let t = value.trim();
+    if t.is_empty() {
+        return true;
+    }
+    if t.contains('\0') {
+        return false;
+    }
+    let b = t.as_bytes();
+    let sep = |c: u8| c == b'\\' || c == b'/';
+    if b.len() >= 2 && sep(b[0]) && sep(b[1]) {
+        return false;
+    }
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && sep(b[2])
+}
+
+/// 手动代理地址的形状（TS `proxyUrlShapeValid`，与宿主 `sanitize_proxy_url` 同口径）。
+pub(super) fn proxy_url_shape_valid(value: &str) -> bool {
+    let t = value.trim();
+    if t.is_empty() || t.encode_utf16().count() > 512 {
+        return false;
+    }
+    let explicit = t.find("://").filter(|&i| {
+        i > 0
+            && t[..i]
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'.' | b'-'))
+    });
+    let (scheme, rest) = match explicit {
+        Some(i) => (t[..i].to_ascii_lowercase(), &t[i + 3..]),
+        None => ("http".to_owned(), t),
+    };
+    if !matches!(scheme.as_str(), "http" | "https" | "socks4" | "socks5") {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let (host_ok, port) = match host_port.strip_prefix('[') {
+        Some(inner) => match inner.find(']') {
+            Some(j) => (
+                j > 0
+                    && inner[..j]
+                        .bytes()
+                        .all(|c| c.is_ascii_hexdigit() || c == b':' || c == b'.'),
+                &inner[j + 1..],
+            ),
+            None => return false,
+        },
+        None => {
+            let (host, port) = host_port
+                .find(':')
+                .map_or((host_port, ""), |j| host_port.split_at(j));
+            (
+                !host.is_empty()
+                    && !host
+                        .chars()
+                        .any(|c| c.is_whitespace() || matches!(c, ':' | '[' | ']' | '@')),
+                port,
+            )
+        }
+    };
+    if !host_ok {
+        return false;
+    }
+    if port.is_empty() {
+        return true;
+    }
+    let Some(digits) = port.strip_prefix(':') else {
+        return false;
+    };
+    (1..=5).contains(&digits.len())
+        && digits.bytes().all(|c| c.is_ascii_digit())
+        && digits.parse::<u32>().is_ok_and(|p| p <= 65_535)
+}
+
+/// 安装目录不被采用的原因码 → 文案键（TS `hsPathRejectText`：未知码按「不是炉石目录」说）。
+fn hs_reject_key(code: &str) -> String {
+    let known = matches!(code, "shape" | "missing" | "notHs");
+    format!(
+        "settings.hsPath.reject.{}",
+        if known { code } else { "notHs" }
+    )
+}
+
+/// 行的就地校验错误（行状态 Memo 里调，订阅生效设置 / 帧 / 字典）：安装目录形状不对优先，形状对但宿主说这条路径
+/// 没被采用就说原因（只对已保存的值）；代理地址只在「手动指定」下判。
+pub(super) fn check_error(env: SettingsCtx, key: Option<&str>) -> Option<String> {
+    let tr = env.app.tr;
+    let text_at = |m: &Map<String, Value>, k: &str| {
+        m.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    match key? {
+        "hsPath" => {
+            let value = env.settings.with(|m| text_at(m, "hsPath"));
+            if !hs_path_shape_valid(&value) {
+                return Some(crate::pages::t_or(
+                    tr,
+                    "settings.hsPathInvalid",
+                    "Invalid install path".to_owned(),
+                ));
+            }
+            let rejected = env.hs.with(|h| h.rejected.clone())?;
+            let saved = env.frame.with(|m| text_at(m, "hsPath"));
+            let value = value.trim();
+            (!value.is_empty() && value == saved.trim()).then(|| tr.get(&hs_reject_key(&rejected)))
+        }
+        "proxyUrl" => {
+            let (value, manual) = env
+                .settings
+                .with(|m| (text_at(m, "proxyUrl"), text_at(m, "proxyMode") == "manual"));
+            (manual && !proxy_url_shape_valid(&value)).then(|| {
+                tr.get(if value.trim().is_empty() {
+                    "settings.proxyUrlEmpty"
+                } else {
+                    "settings.proxyUrlInvalid"
+                })
+            })
+        }
+        _ => None,
+    }
+}
+
+/* ───────────────────────── 动作 ───────────────────────── */
+
+/// 系统组「恢复上次设置」可不可点（`mode` 快照里有现行设置键，TS `hasSnapshot`）。
+pub(super) fn has_mode_snapshot(settings: &Map<String, Value>) -> bool {
+    let raw = settings
+        .get("prevSettingsSnapshot")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    has_snapshot(raw, SettingsSnapshotKind::Mode, |k| {
+        settings.contains_key(k)
+    })
+}
+
+/// 破坏性 / 需确认动作的确认框（TS `confirmByKey(id, danger)`：确认键 danger 时取 `modal.<id>.confirm`，否则通用「确定」）。
+fn confirm_spec(tr: Tr, id: &str, danger: bool) -> ConfirmSpec {
+    let dict = tr.now();
+    ConfirmSpec {
+        title: dict.text(&format!("modal.{id}.title")),
+        body: dict.text(&format!("modal.{id}.body")),
+        confirm_label: if danger {
+            dict.text_or(&format!("modal.{id}.confirm"), "")
+        } else {
+            String::new()
+        },
+        danger,
+    }
+}
+
+/// 「复位悬浮层布局」一次写回的补丁（TS `OVERLAY_LAYOUT_RESET_PATCH`，D1-03：全部位置键回 `{-1,-1}`、两个面板尺寸回出厂值）。
+fn layout_reset_patch() -> Value {
+    let anchor = json!({ "x": -1, "y": -1 });
+    let size = json!({ "w": 280, "h": -1 });
+    let mut patch = Map::new();
+    for key in [
+        "overlayPosDeck",
+        "overlayPosOpp",
+        "overlayPosBg",
+        "overlayPosArena",
+        "overlayPosMulligan",
+        "overlayPosOppHandMarkers",
+        "overlayPosStreamerMask",
+        "overlayPosStreamerMaskBg",
+    ] {
+        patch.insert(key.to_owned(), anchor.clone());
+    }
+    patch.insert("overlaySizeDeck".to_owned(), size.clone());
+    patch.insert("overlaySizeOpp".to_owned(), size);
+    Value::Object(patch)
+}
+
+async fn reset_overlay(tr: Tr) {
+    if !feedback::confirm(confirm_spec(tr, "resetLayout", false)).await {
+        return;
+    }
+    let args = json!({ "patch": layout_reset_patch() });
+    match bridge::cmd::<_, IpcApplied>(SET_SETTING, &args).await {
+        Ok(reply) if reply.ok => toast_saved(tr),
+        Ok(reply) => {
+            report_refused(SET_SETTING, reply.error.as_deref());
+            toast_save_failed(tr);
+        }
+        Err(err) => {
+            bridge::report_error(SET_SETTING, &err);
+            toast_save_failed(tr);
+        }
+    }
+}
+
+/// 「恢复上次设置」（`mode` 快照，宿主 `restore-prev-settings` 在设置串行闸下按到达序写）：写成才提示「已保存」；宿主皮肤闸
+/// 摘了键（`skinIssues`）时照 TS 改提示「设置保存失败」并把原因交给皮肤编辑器。
+async fn restore_prev(env: SettingsCtx) {
+    let tr = env.app.tr;
+    let args = json!({ "payload": { "kind": "mode" } });
+    match bridge::cmd::<_, IpcReply<RestorePrevSettingsReply>>(RESTORE_PREV, &args).await {
+        Ok(IpcReply::Data(reply)) => {
+            if let Some(issues) = reply.skin_issues {
+                env.skin_issues.try_set(Some(issues));
+                toast_save_failed(tr);
+            } else if reply.restored {
+                note_apply_errors(tr, reply.apply_errors.as_deref());
+                toast_saved(tr);
+            }
+        }
+        Ok(IpcReply::Failed(refused)) => {
+            report_refused(RESTORE_PREV, refused.error.as_deref());
+            toast_save_failed(tr);
+        }
+        Err(err) => {
+            bridge::report_error(RESTORE_PREV, &err);
+            toast_save_failed(tr);
+        }
+    }
+}
+
+async fn copy_http(env: SettingsCtx) {
+    let Some(url) = env.http_url.try_get_untracked().flatten() else {
+        return;
+    };
+    let dict = env.app.tr.now();
+    if dom::write_clipboard(&url).await {
+        feedback::toast(
+            ToastKind::Ok,
+            dict.text_or("settings.httpOverlay.copied", "Copied"),
+        );
+    } else {
+        // 剪贴板失败时不把 token 写进页面，只给 toast
+        feedback::toast(
+            ToastKind::Err,
+            dict.text_or("settings.httpOverlay.copyFailed", "Copy failed"),
+        );
+    }
+}
+
+/// 「换新地址」：danger 二次确认 → 宿主换 token → 新地址直接回显（TS `rotateHttpOverlayToken`）。
+async fn rotate_http(env: SettingsCtx, btn: web_sys::Element) {
+    let tr = env.app.tr;
+    if env.http_url.try_get_untracked().flatten().is_none() {
+        return;
+    }
+    if !feedback::confirm(confirm_spec(tr, "rotateToken", true)).await {
+        return;
+    }
+    let was = dom::loading(&btn, true, false);
+    let res = bridge::cmd::<(), IpcReply<RotateHttpOverlayTokenReply>>(ROTATE_TOKEN, &()).await;
+    dom::loading(&btn, false, was);
+    let refused = match res {
+        Ok(IpcReply::Data(reply)) if reply.ok => {
+            env.http_url.try_set(reply.url);
+            toast_saved(tr);
+            return;
+        }
+        Ok(IpcReply::Data(reply)) => reply.error,
+        Ok(IpcReply::Failed(reply)) => reply.error,
+        Err(err) => {
+            bridge::report_error(ROTATE_TOKEN, &err);
+            toast_save_failed(tr);
+            return;
+        }
+    };
+    report_refused(ROTATE_TOKEN, refused.as_deref());
+    toast_save_failed(tr);
+}
+
+/// 清除战绩的结果文案（TS `clearMatchesResultText`，M-01）：成功带备份路径，各失败原因各自成句。
+pub(super) fn clear_matches_text(dict: &I18n, r: &ClearMatchesReply) -> String {
+    let backup_path = r.backup_path.as_deref().filter(|p| !p.is_empty());
+    if r.ok {
+        return match backup_path {
+            Some(path) => {
+                dict.format_plural("settings.clearMatches.ok", r.cleared, &[("path", path)])
+            }
+            None => dict.format_plural("settings.clearMatches.okNoBackup", r.cleared, &[]),
+        };
+    }
+    match r.error.as_deref() {
+        Some("backup") => return dict.text("settings.clearMatches.backupFailed"),
+        Some("flush") => return dict.text("settings.clearMatches.flushFailed"),
+        _ => {}
+    }
+    let base = match backup_path {
+        Some(path) => dict.format("settings.clearMatches.writeFailed", &[("path", path)]),
+        None => dict.text("settings.clearMatches.err"),
+    };
+    let steps = r.steps.as_deref().unwrap_or_default();
+    let backups = r.backups.as_deref().unwrap_or_default();
+    if steps.is_empty() && backups.is_empty() {
+        return base;
+    }
+    let steps = if steps.is_empty() {
+        "—".to_owned()
+    } else {
+        steps.join(", ")
+    };
+    let paths = if backups.is_empty() {
+        backup_path.unwrap_or("—").to_owned()
+    } else {
+        backups.join("; ")
+    };
+    let detail = dict.format(
+        "settings.clearMatches.steps",
+        &[("steps", steps.as_str()), ("paths", paths.as_str())],
+    );
+    format!("{base} {detail}")
+}
+
+/// 「清除全部战绩」：danger 二次确认 → loading → 结果只写一处（成功 toast 带「撤销」、失败写行内，IR2-E-41 / F2-13）。
+async fn clear_matches(env: SettingsCtx, btn: web_sys::Element) {
+    let tr = env.app.tr;
+    if !feedback::confirm(confirm_spec(tr, "clearMatches", true)).await {
+        return;
+    }
+    let was = dom::loading(&btn, true, false);
+    let res = bridge::cmd::<(), IpcReply<ClearMatchesReply>>(CLEAR_MATCHES, &()).await;
+    dom::loading(&btn, false, was);
+    let dict = tr.now();
+    let reply = match res {
+        Ok(IpcReply::Data(reply)) => reply,
+        Ok(IpcReply::Failed(refused)) => {
+            report_refused(CLEAR_MATCHES, refused.error.as_deref());
+            env.clear_msg
+                .try_set(dict.text("settings.clearMatches.err"));
+            return;
+        }
+        Err(err) => {
+            bridge::report_error(CLEAR_MATCHES, &err);
+            env.clear_msg
+                .try_set(dict.text("settings.clearMatches.err"));
+            return;
+        }
+    };
+    let text = clear_matches_text(&dict, &reply);
+    env.clear_msg.try_set(if reply.ok {
+        String::new()
+    } else {
+        text.clone()
+    });
+    if reply.ok && reply.undo_backup.is_some() {
+        feedback::toast_with_action(
+            ToastKind::Ok,
+            text,
+            dict.text("settings.clearMatches.undo"),
+            move || spawn_local(undo_clear(env)),
+            15_000,
+        );
+    } else if reply.ok {
+        feedback::toast(ToastKind::Ok, text);
+    }
+}
+
+/// 清除战绩的「撤销」：恢复最新一份清除前备份包（宿主暂存后自动重启换入）。
+async fn undo_clear(env: SettingsCtx) {
+    env.clear_msg.try_set(String::new());
+    restore_data(env.app.tr, None, json!({ "opts": { "preClear": true } })).await;
+}
+
+/// 从备份恢复（TS `runRestoreData`：宿主选目录、确认、只暂存并写标记，随即自动重启）。
+async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
+    let was = btn.as_ref().map(|b| dom::loading(b, true, false));
+    let res = bridge::cmd::<_, RestoreDataReply>(RESTORE_DATA, &args).await;
+    if let (Some(b), Some(was)) = (&btn, was) {
+        dom::loading(b, false, was);
+    }
+    let dict = tr.now();
+    match res {
+        Ok(reply) if reply.ok => {
+            let n = reply.restored.as_ref().map_or(0, Vec::len) as i64;
+            feedback::toast(
+                ToastKind::Ok,
+                dict.format_plural("status.restoreDone", n, &[]),
+            );
+        }
+        Ok(reply) => match reply.error.as_deref() {
+            Some("cancel") => {}
+            Some("empty") => feedback::toast(ToastKind::Err, dict.text("status.restoreEmpty")),
+            code => {
+                report_refused(RESTORE_DATA, code);
+                feedback::toast(ToastKind::Err, dict.text("status.restoreFailed"));
+            }
+        },
+        Err(err) => {
+            bridge::report_error(RESTORE_DATA, &err);
+            feedback::toast(ToastKind::Err, dict.text("status.restoreFailed"));
+        }
+    }
+}
+
+/// 立即备份（TS `runBackupData`）：成功说出落在哪个目录、toast 带「打开备份目录」。
+async fn backup(tr: Tr, btn: web_sys::Element) {
+    let was = dom::loading(&btn, true, false);
+    let res = bridge::cmd::<(), IpcReply<BackupDataReply>>(BACKUP_DATA, &()).await;
+    dom::loading(&btn, false, was);
+    let dict = tr.now();
+    let reply = match res {
+        Ok(IpcReply::Data(reply)) => reply,
+        Ok(IpcReply::Failed(refused)) => BackupDataReply {
+            error: refused.error,
+            ..BackupDataReply::default()
+        },
+        Err(err) => {
+            bridge::report_error(BACKUP_DATA, &err);
+            BackupDataReply::default()
+        }
+    };
+    if reply.ok && !reply.copied.is_empty() {
+        let path = reply
+            .path
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| "—".to_owned());
+        let text = dict.format_plural(
+            "matches.backup.ok",
+            reply.copied.len() as i64,
+            &[("path", path.as_str())],
+        );
+        feedback::toast_with_action(
+            ToastKind::Ok,
+            text,
+            dict.text("btn.openBackups"),
+            move || spawn_local(open_backups(tr)),
+            0,
+        );
+    } else if reply.ok {
+        feedback::toast(ToastKind::Info, dict.text("matches.backup.empty"));
+    } else if reply.error.as_deref() == Some("cancel") {
+        feedback::toast(ToastKind::Info, dict.text("matches.backup.cancel"));
+    } else {
+        feedback::toast(ToastKind::Err, dict.text("matches.backup.err"));
+    }
+}
+
+/// 打开 `userData/backups`（TS `openBackupsFolder`）。
+async fn open_backups(tr: Tr) {
+    let ok = match bridge::cmd::<(), IpcOpenResult>(OPEN_BACKUPS, &()).await {
+        Ok(reply) => reply.ok,
+        Err(err) => {
+            bridge::report_error(OPEN_BACKUPS, &err);
+            false
+        }
+    };
+    if !ok {
+        feedback::toast(
+            ToastKind::Err,
+            tr.now()
+                .text_or("status.openBackupsFailed", "Could not open backup folder"),
+        );
+    }
+}
+
+/// 「查看恢复说明」（TS `bindRestoreGuide`，F2-12）：说明框里的「从备份恢复」点同页「数据与备份」一行的同一颗按钮。
+fn restore_doc(tr: Tr) {
+    let dict = tr.now();
+    let shown = feedback::show_info(
+        &dict.text("settings.restoreGuide.title"),
+        |body| {
+            for key in [
+                "settings.restoreGuide.body1",
+                "settings.restoreGuide.body2",
+                "settings.restoreGuide.body3",
+            ] {
+                body.paragraph(&dict.text(key), "");
+            }
+        },
+        vec![
+            InfoAction::new("btn.openBackups", false, move || {
+                spawn_local(open_backups(tr));
+            }),
+            InfoAction::new("btn.restoreData", true, || {
+                dom::click_id("btn-settings-restore")
+            }),
+        ],
+    );
+    if !shown {
+        leptos::logging::warn!("[hm-ui] 说明框宿主缺失，恢复说明没有打开");
+    }
+}
+
+/// 「查看」：就地露出正在生效的那些专家设置行（普通模式深链逃生口，TS `revealExpertActive`），滚到第一行。
+fn reveal_expert_active(env: SettingsCtx) {
+    let Some(schema) = env.schema.try_get_untracked().flatten() else {
+        return;
+    };
+    let anchors: Vec<String> = env.settings.with_untracked(|m| {
+        expert_active_anchors(expert_entries(&schema), m)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    });
+    let mut first = None;
+    for anchor in &anchors {
+        if dom::reveal_anchor(anchor) && first.is_none() {
+            first = Some(anchor);
+        }
+    }
+    if let Some(anchor) = first {
+        dom::scroll_row_into_view(anchor);
+    }
+}
+
+/// 底图选择失败原因 → 文案（TS `skinImageErrText`：没有对应键退回 `toast.imageFailed`）。
+fn image_err(dict: &I18n, code: &str) -> String {
+    let fallback = dict.text_or("toast.imageFailed", "Image failed");
+    dict.text_or(&format!("skin.{code}"), &fallback)
+}
+
+async fn pick_image(tr: Tr, btn: web_sys::Element) {
+    let was = dom::loading(&btn, true, false);
+    let res = bridge::cmd::<(), IpcReply<SkinPickImageReply>>(PICK_IMAGE, &()).await;
+    dom::loading(&btn, false, was);
+    let dict = tr.now();
+    match res {
+        Ok(IpcReply::Data(_)) => toast_saved(tr),
+        Ok(IpcReply::Failed(refused)) => {
+            let code = refused.error.unwrap_or_default();
+            if code != "cancel" {
+                feedback::toast(ToastKind::Err, image_err(&dict, &code));
+            }
+        }
+        Err(err) => {
+            bridge::report_error(PICK_IMAGE, &err);
+            feedback::toast(ToastKind::Err, image_err(&dict, "imageFailed"));
+        }
+    }
+}
+
+async fn remove_image(tr: Tr, btn: web_sys::Element) {
+    let was = dom::loading(&btn, true, false);
+    let res = bridge::cmd::<(), IpcResult>(REMOVE_IMAGE, &()).await;
+    dom::loading(&btn, false, was);
+    let dict = tr.now();
+    let code = match res {
+        Ok(reply) if reply.ok => {
+            feedback::toast(ToastKind::Ok, dict.text_or("toast.cleared", "Cleared"));
+            return;
+        }
+        Ok(reply) => reply.error.unwrap_or_else(|| "imageFailed".to_owned()),
+        Err(err) => {
+            bridge::report_error(REMOVE_IMAGE, &err);
+            "imageFailed".to_owned()
+        }
+    };
+    feedback::toast(ToastKind::Err, image_err(&dict, &code));
+}
+
+/// 「浏览…」：宿主弹目录选择并校验；不合格就地说原因、不写设置（F2-05）。
+async fn browse_hs(env: SettingsCtx, btn: web_sys::Element) {
+    const ROW: &str = "set-hspath";
+    let tr = env.app.tr;
+    let was = dom::loading(&btn, true, false);
+    let res = bridge::cmd::<(), PickHsInstallDirReply>(PICK_HS_DIR, &()).await;
+    dom::loading(&btn, false, was);
+    let reply = match res {
+        Ok(reply) => reply,
+        Err(err) => {
+            bridge::report_error(PICK_HS_DIR, &err);
+            toast_save_failed(tr);
+            return;
+        }
+    };
+    let dict = tr.now();
+    let path = reply.path.unwrap_or_default();
+    if reply.ok {
+        dom::set_input_value(ROW, &path);
+        env.row_errors.try_update(|e| e.remove(ROW));
+        feedback::toast(
+            ToastKind::Ok,
+            dict.format("settings.hsPath.picked", &[("path", path.as_str())]),
+        );
+        return;
+    }
+    match reply.error.as_deref() {
+        Some("cancel") => {}
+        Some(code @ ("shape" | "missing" | "notHs")) => {
+            let reason = dict.text(&hs_reject_key(code));
+            let text = dict.format(
+                "settings.hsPath.rejectWithPath",
+                &[("reason", reason.as_str()), ("path", path.as_str())],
+            );
+            env.row_errors
+                .try_update(|e| e.insert(ROW.to_owned(), text));
+        }
+        _ => toast_save_failed(tr),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// TS `settingWrite`：每键独立序号，过期回包不改账；失败记错、成功清错；成功点只在没再写过时淡出。
+    #[test]
+    fn write_book_drops_stale_replies() {
+        let mut book = Book::default();
+        let first = book.begin("overlayOpacity", json!(0.5));
+        let second = book.begin("overlayOpacity", json!(0.6));
+        assert_eq!(book.dots.get("overlayOpacity"), Some(&Dot::Saving));
+        assert!(!book.finish("overlayOpacity", first, false), "旧回包过期");
+        assert_eq!(book.pending.get("overlayOpacity"), Some(&json!(0.6)));
+        assert!(book.finish("overlayOpacity", second, false));
+        assert!(book.pending.is_empty());
+        assert!(book.failed.contains("overlayOpacity"));
+        assert_eq!(book.dots.get("overlayOpacity"), Some(&Dot::Err));
+        let third = book.begin("overlayOpacity", json!(0.7));
+        assert!(!book.failed.contains("overlayOpacity"), "再写一次先清错");
+        assert!(book.finish("overlayOpacity", third, true));
+        book.fade("overlayOpacity", second);
+        assert_eq!(
+            book.dots.get("overlayOpacity"),
+            Some(&Dot::Ok),
+            "旧序号不淡出新点"
+        );
+        book.fade("overlayOpacity", third);
+        assert!(book.dots.is_empty());
+    }
+
+    #[test]
+    fn seg_keys_wrap_and_jump() {
+        assert_eq!(seg_step("ArrowRight", 1, 2), Some(0));
+        assert_eq!(seg_step("ArrowLeft", 0, 3), Some(2));
+        assert_eq!(seg_step("ArrowDown", 0, 3), Some(1));
+        assert_eq!(seg_step("Home", 2, 3), Some(0));
+        assert_eq!(seg_step("End", 0, 3), Some(2));
+        assert_eq!(seg_step("Enter", 0, 3), None);
+        assert_eq!(seg_step("Home", 0, 0), None);
+    }
+
+    /// JS `parseInt(raw, 10)`。
+    #[test]
+    fn parse_int_matches_js() {
+        assert_eq!(parse_int_prefix("9666"), Some(9666));
+        assert_eq!(parse_int_prefix("  12abc"), Some(12));
+        assert_eq!(parse_int_prefix("-3"), Some(-3));
+        assert_eq!(parse_int_prefix("+7.9"), Some(7));
+        assert_eq!(parse_int_prefix(""), None);
+        assert_eq!(parse_int_prefix("abc"), None);
+    }
+
+    /// TS `hsPathShapeValid`（sharedModules / rendererSettings 用例同组输入）。
+    #[test]
+    fn hs_path_shape() {
+        assert!(hs_path_shape_valid(""));
+        assert!(hs_path_shape_valid("   "));
+        assert!(hs_path_shape_valid(r"C:\Program Files (x86)\Hearthstone"));
+        assert!(hs_path_shape_valid("D:/Games/Hearthstone"));
+        assert!(!hs_path_shape_valid(r"\\server\share\hs"));
+        assert!(!hs_path_shape_valid("C:foo"));
+        assert!(!hs_path_shape_valid("relative/path"));
+        assert!(!hs_path_shape_valid("C:\\a\0b"));
+    }
+
+    /// TS `proxyUrlShapeValid`（IR2-G-17）。
+    #[test]
+    fn proxy_url_shape() {
+        assert!(proxy_url_shape_valid("http://127.0.0.1:7890"));
+        assert!(proxy_url_shape_valid("127.0.0.1:7890"));
+        assert!(proxy_url_shape_valid("socks5://user:pass@proxy.local:1080"));
+        assert!(proxy_url_shape_valid("https://[::1]:8443/path"));
+        assert!(proxy_url_shape_valid("HTTP://Proxy"));
+        assert!(!proxy_url_shape_valid(""));
+        assert!(!proxy_url_shape_valid("ftp://proxy:21"));
+        assert!(!proxy_url_shape_valid("socks6://proxy:1080"));
+        assert!(!proxy_url_shape_valid("http://proxy:65536"));
+        assert!(!proxy_url_shape_valid("http://proxy:123456"));
+        assert!(!proxy_url_shape_valid("http://:8080"));
+        assert!(!proxy_url_shape_valid("http://pro xy:80"));
+        assert!(!proxy_url_shape_valid(&format!(
+            "http://{}",
+            "a".repeat(520)
+        )));
+    }
+
+    fn dict() -> I18n {
+        I18n::new(
+            "en-US".to_owned(),
+            [
+                (
+                    "settings.clearMatches.ok",
+                    "Cleared {n} matches; backup at {path}",
+                ),
+                (
+                    "settings.clearMatches.ok.one",
+                    "Cleared 1 match; backup at {path}",
+                ),
+                ("settings.clearMatches.okNoBackup", "Cleared {n} matches"),
+                ("settings.clearMatches.backupFailed", "Backup failed"),
+                ("settings.clearMatches.flushFailed", "Flush failed"),
+                (
+                    "settings.clearMatches.writeFailed",
+                    "Write failed; backup at {path}",
+                ),
+                ("settings.clearMatches.err", "Clear failed"),
+                (
+                    "settings.clearMatches.steps",
+                    "(steps: {steps}; backups: {paths})",
+                ),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        )
+    }
+
+    /// TS `clearMatchesResultText`（M-01）：成功带路径 / 无备份；backup / flush 各自成句；其余失败带步骤与备份路径。
+    #[test]
+    fn clear_matches_text_follows_ts() {
+        let d = dict();
+        let ok = ClearMatchesReply {
+            ok: true,
+            cleared: 30,
+            backup_path: Some("/b/a".to_owned()),
+            ..ClearMatchesReply::default()
+        };
+        assert_eq!(
+            clear_matches_text(&d, &ok),
+            "Cleared 30 matches; backup at /b/a"
+        );
+        let one = ClearMatchesReply {
+            cleared: 1,
+            ..ok.clone()
+        };
+        assert_eq!(
+            clear_matches_text(&d, &one),
+            "Cleared 1 match; backup at /b/a"
+        );
+        let no_backup = ClearMatchesReply {
+            backup_path: Some(String::new()),
+            ..ok
+        };
+        assert_eq!(clear_matches_text(&d, &no_backup), "Cleared 30 matches");
+        let failed = |error: &str| ClearMatchesReply {
+            error: Some(error.to_owned()),
+            ..ClearMatchesReply::default()
+        };
+        assert_eq!(clear_matches_text(&d, &failed("backup")), "Backup failed");
+        assert_eq!(clear_matches_text(&d, &failed("flush")), "Flush failed");
+        assert_eq!(clear_matches_text(&d, &failed("write")), "Clear failed");
+        let detailed = ClearMatchesReply {
+            backup_path: Some("/b/a".to_owned()),
+            steps: Some(vec!["backup".to_owned(), "truncate".to_owned()]),
+            ..failed("write")
+        };
+        assert_eq!(
+            clear_matches_text(&d, &detailed),
+            "Write failed; backup at /b/a (steps: backup, truncate; backups: /b/a)"
+        );
+    }
+
+    /// TS `OVERLAY_LAYOUT_RESET_PATCH`（D1-03）：8 个位置键 + 2 个尺寸键。
+    #[test]
+    fn layout_reset_patch_covers_every_layout_key() {
+        let patch = layout_reset_patch();
+        let map = patch.as_object().map(Map::len);
+        assert_eq!(map, Some(10));
+        assert_eq!(
+            patch["overlayPosOppHandMarkers"],
+            json!({ "x": -1, "y": -1 })
+        );
+        assert_eq!(patch["overlaySizeOpp"], json!({ "w": 280, "h": -1 }));
+    }
+
+    #[test]
+    fn mode_snapshot_needs_a_current_key() {
+        let mut settings = json_map(json!({ "uiMode": "expert", "showEffects": true }));
+        assert!(!has_mode_snapshot(&settings), "槽位缺省");
+        settings.insert(
+            "prevSettingsSnapshot".to_owned(),
+            json!(r#"{"__v":2,"mode":{"uiMode":"normal"}}"#),
+        );
+        assert!(has_mode_snapshot(&settings));
+        settings.insert(
+            "prevSettingsSnapshot".to_owned(),
+            json!(r#"{"__v":2,"skin":{"skinBase":"light"}}"#),
+        );
+        assert!(!has_mode_snapshot(&settings), "只有皮肤类不算");
+    }
+
+    #[test]
+    fn hs_reject_keys_fall_back_to_not_hs() {
+        assert_eq!(hs_reject_key("missing"), "settings.hsPath.reject.missing");
+        assert_eq!(hs_reject_key("weird"), "settings.hsPath.reject.notHs");
+    }
+}
