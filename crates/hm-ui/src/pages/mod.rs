@@ -3,7 +3,8 @@
 //! - [`deck`]：M-03 实时卡组页（对照 `src/renderer/src/appDeck.ts` + `appDeckLib.ts` 的 `renderDeckMatchup`）；
 //! - [`arena`]：M-07 竞技场页（对照 `src/renderer/src/appArena.ts`）；
 //! - [`share`]：M-10 分享图（对照 `src/renderer/src/appMatches/share.ts`；入口是战绩页页头的分享按钮）；
-//! - [`matches`]：M-06 战绩页（WASM 批 2，对照 `src/renderer/src/appMatches.ts` + `appMatches/*.ts`）。
+//! - [`matches`]：M-06 战绩页（WASM 批 2，对照 `src/renderer/src/appMatches.ts` + `appMatches/*.ts`）；
+//! - [`analysis_cache`]：卡组页与卡组库页共用的分析 / 战绩统计缓存（TS `appDeckLib.ts` 的模块级 Map）。
 //!
 //! DOM 结构与类名对照 TS 页 1:1（验收靠 D2 截图对拍），样式表原样复用。数据只读 `AppCtx.state` 与经
 //! `bridge::cmd` 拉取的类型化回包；宿主缺的字段集中在各页的「宿主读点」小节，缺口清单见交付报告。
@@ -12,6 +13,7 @@
 //! 主窗小构件（chip / badge / note / metric / 职业 tile / 法力曲线，对照 `appDeckLib.ts` 的 `mk*`）、
 //! 焦点 / 滚动 / 深链、卡图小图地址。
 
+pub mod analysis_cache;
 pub mod arena;
 pub mod builder;
 pub mod deck;

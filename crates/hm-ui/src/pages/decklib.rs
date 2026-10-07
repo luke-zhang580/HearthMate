@@ -6,14 +6,16 @@
 //!
 //! 模块划分：
 //! - 本文件：页面根、底账（`thread_local`）与刷新信号、列表重载（X-06）、统计补取（IR2-H-02）、新增表单；
-//! - [`model`]：纯逻辑（缓存 / 序号 / 文案 / 草稿），原生单测；
+//! - [`model`]：纯逻辑（序号 / 文案 / 草稿），原生单测；统计 / 分析缓存与卡组页共用 `pages::analysis_cache`
+//!   （两页之间切换不再各发一次 `get-deck-stats` / `analyze-deck`）；
 //! - [`row`]：卡组行（战绩三态、「使用」+「更多」菜单、分析面板、编辑表单）与行上动作；
 //! - [`meta`]：环境卡组区；
 //! - [`dom`]：页内锚点与 IntersectionObserver、焦点找回、下拉菜单收起、剪贴板。
 //!
-//! 状态模型：TS 的模块级变量（列表缓存、统计 / 分析缓存、展开 / 编辑态、草稿、表单值）放进
-//! `thread_local` 底账 [`model::LibMemory`]，与 TS 同寿命——壳切页会卸掉页面组件，切回来一切照旧。
-//! 视图只读底账、按「刷新信号」（[`Tick`]）订阅；事件与异步回包写底账后 [`bump`] 对应信号。
+//! 状态模型：TS 的模块级变量（列表缓存、展开 / 编辑态、草稿、表单值）放进 `thread_local` 底账
+//! [`model::LibMemory`]，与 TS 同寿命——壳切页会卸掉页面组件，切回来一切照旧。视图只读底账、按「刷新信号」
+//! （[`Tick`]）订阅；事件与异步回包写底账后 [`bump`] 对应信号。统计 / 分析两本账在共用缓存里，订阅与通知走
+//! `analysis_cache::{track, touch}`。
 //! 异步任务不持有页面信号：回包时经 `MOUNTED` 找到**当前挂载**的那一页的刷新信号（页面切走再切回，
 //! 旧任务的回包照样能刷新新页面；页面不在时只写底账）。
 //!
@@ -26,7 +28,7 @@ mod row;
 
 use std::cell::{Cell, RefCell};
 
-use hm_contract::ipc::{DeckStatsReply, IpcReply, IpcResult};
+use hm_contract::ipc::{IpcReply, IpcResult};
 use hm_contract::types::{AppState, SavedDeck};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -34,9 +36,9 @@ use serde::Serialize;
 use wasm_bindgen::JsCast;
 
 use self::model::{
-    add_err_key, db_gen, display_rows, save_current_err_key, stats_key, DeckRow, FormMsg,
-    LibMemory, LoadState,
+    add_err_key, db_gen, display_rows, save_current_err_key, DeckRow, FormMsg, LibMemory, LoadState,
 };
+use super::analysis_cache::{self, Part};
 use super::builder::BuilderSection;
 use super::{icon, scroll_into_view, wire_str, NoArgs};
 use crate::app::{use_app, AppCtx, Tab};
@@ -89,15 +91,12 @@ impl LibFrame {
 
 /* ───────────────────────── 底账与刷新信号 ───────────────────────── */
 
-/// 刷新信号的种类：底账哪一块变了，就只刷新读它的那几处视图。
+/// 刷新信号的种类：底账哪一块变了，就只刷新读它的那几处视图（统计 / 分析缓存的通知在
+/// `analysis_cache::Part`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tick {
     /// 列表 / 加载态
     List,
-    /// 战绩统计缓存
-    Stats,
-    /// 分析缓存
-    Analysis,
     /// 展开 / 编辑态
     Rows,
     /// `#decklib-msg`
@@ -110,8 +109,6 @@ enum Tick {
 #[derive(Clone, Copy)]
 struct Ticks {
     list: RwSignal<u64>,
-    stats: RwSignal<u64>,
-    analysis: RwSignal<u64>,
     rows: RwSignal<u64>,
     msg: RwSignal<u64>,
     meta: RwSignal<u64>,
@@ -121,8 +118,6 @@ impl Ticks {
     fn new() -> Self {
         Self {
             list: RwSignal::new(0),
-            stats: RwSignal::new(0),
-            analysis: RwSignal::new(0),
             rows: RwSignal::new(0),
             msg: RwSignal::new(0),
             meta: RwSignal::new(0),
@@ -132,8 +127,6 @@ impl Ticks {
     fn of(self, tick: Tick) -> RwSignal<u64> {
         match tick {
             Tick::List => self.list,
-            Tick::Stats => self.stats,
-            Tick::Analysis => self.analysis,
             Tick::Rows => self.rows,
             Tick::Msg => self.msg,
             Tick::Meta => self.meta,
@@ -204,11 +197,6 @@ fn fail(text: String) {
 /* ───────────────────────── IPC 入参（形状同 TS `IPC_ARG_NAMES`） ───────────────────────── */
 
 #[derive(Debug, Serialize)]
-struct CodeArgs {
-    code: String,
-}
-
-#[derive(Debug, Serialize)]
 struct TextArgs {
     text: String,
 }
@@ -216,18 +204,6 @@ struct TextArgs {
 #[derive(Debug, Serialize)]
 struct IdArgs {
     id: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DeckStatsQuery {
-    deck_code: String,
-    deck_name: String,
-}
-
-#[derive(Debug, Serialize)]
-struct DeckStatsArgs {
-    payload: DeckStatsQuery,
 }
 
 /// `deck-lib-save` 的载荷：表单新增只带名称 / 卡组码；环境卡组导入另带标签与来源备注。
@@ -283,7 +259,10 @@ async fn reload(tr: Tr, force: bool) {
         return;
     };
     bump(Tick::List);
-    bump(Tick::Stats);
+    // 重载开始清统计失败记忆（TS `onStart`；共用缓存，卡组页的「本套对阵」同样重取）
+    if analysis_cache::with_cache_mut(|c| c.stats.clear_failures()) {
+        analysis_cache::touch(Part::Stats);
+    }
     let res: Result<IpcReply<Vec<SavedDeck>>, _> = bridge::cmd("deck_lib_list", &NoArgs {}).await;
     // 越权 / 存储不可用的失败信封与 IPC 拒绝同按「加载失败」；IPC 本身失败另落主进程日志（w-d2）
     let list = match res {
@@ -317,74 +296,20 @@ pub(crate) fn request_reload() {
 
 /* ───────────────────────── 战绩统计补取（IR2-H-02） ───────────────────────── */
 
-/// 一次统计请求。
-struct StatsJob {
-    key: String,
-    code: String,
-    name: String,
-}
-
 /// 每套卡组的统计按需补取（TS `refreshDeckLibStats` → `ensureDeckStats`）：matchesRevision 变了只作废
-/// 失败记忆、旧值照显，缺失或过期的逐套重取；在途的不重复发。
+/// 失败记忆、旧值照显，缺失或过期的逐套重取；在途的不重复发（共用缓存：卡组页取过的这里直接命中）。
 fn ensure_all_stats(rev: i64) {
-    let (cleared, jobs) = with_lib_mut(|m| {
-        let LibMemory { decks, stats, .. } = m;
-        let cleared = stats.sync_rev(rev);
-        let jobs: Vec<StatsJob> = decks
-            .iter()
-            .filter(|d| !d.code.is_empty())
-            .filter_map(|d| {
-                let key = stats_key(&d.code, &d.name);
-                if stats.claim(&key, rev) {
-                    Some(StatsJob {
-                        key,
-                        code: d.code.clone(),
-                        name: d.name.clone(),
-                    })
-                } else {
-                    None
-                }
-            })
-            .collect();
-        (cleared, jobs)
-    });
-    if cleared {
-        bump(Tick::Stats);
-    }
-    for job in jobs {
-        spawn_local(fetch_stats(job, rev));
-    }
-}
-
-/// `get-deck-stats`（带卡组名：统计口径是「同名 ∪ 同牌表」，U8）；回包数字没变不触发重建。
-async fn fetch_stats(job: StatsJob, rev: i64) {
-    let StatsJob { key, code, name } = job;
-    let args = DeckStatsArgs {
-        payload: DeckStatsQuery {
-            deck_code: code,
-            deck_name: name,
-        },
-    };
-    let res: Result<IpcReply<DeckStatsReply>, _> = bridge::cmd("get_deck_stats", &args).await;
-    if let Err(err) = &res {
-        bridge::report_error("get-deck-stats", err);
-    }
-    let changed = with_lib_mut(|m| match res {
-        Ok(IpcReply::Data(reply)) if reply.ok => m.stats.settle_ok(&key, reply.stats, rev),
-        _ => {
-            m.stats.settle_err(&key);
-            true
-        }
-    });
-    if changed {
-        bump(Tick::Stats);
-    }
+    let decks = with_lib(|m| m.decks.clone());
+    analysis_cache::ensure_stats(
+        rev,
+        decks.iter().map(|d| (d.code.as_str(), d.name.as_str())),
+    );
 }
 
 /// 战绩格「重试」（TS `retryDeckStats`）：清掉该键的失败记忆，重新补取。
 fn retry_stats(key: &str, rev: i64) {
-    with_lib_mut(|m| m.stats.retry(key));
-    bump(Tick::Stats);
+    analysis_cache::with_cache_mut(|c| c.stats.retry(key));
+    analysis_cache::touch(Part::Stats);
     ensure_all_stats(rev);
 }
 
