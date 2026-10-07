@@ -429,13 +429,19 @@ pub fn compare_draft_cards(
     b: &DraftCard,
     name_cmp: impl FnOnce(&str, &str) -> Ordering,
 ) -> Ordering {
-    a.cost.cmp(&b.cost).then_with(|| name_cmp(&a.name, &b.name))
+    a.cost
+        .cmp(&b.cost)
+        .then_with(|| name_cmp(a.name.as_str(), b.name.as_str()))
 }
 
 /// 草稿按 [`compare_draft_cards`] 同一口径稳定排序（TS `builderCards.sort(compareBuilderDraftCards)`；
 /// `Array.prototype.sort` 与 `slice::sort_by` 都稳定，费用、卡名都相同的行保持原序）。
 pub fn sort_draft(cards: &mut [DraftCard], mut name_cmp: impl FnMut(&str, &str) -> Ordering) {
-    cards.sort_by(|a, b| a.cost.cmp(&b.cost).then_with(|| name_cmp(&a.name, &b.name)));
+    cards.sort_by(|a, b| {
+        a.cost
+            .cmp(&b.cost)
+            .then_with(|| name_cmp(a.name.as_str(), b.name.as_str()))
+    });
 }
 
 /// 点搜索结果行把 `card` 加一张进草稿（TS 结果行 click 处理）。
