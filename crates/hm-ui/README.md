@@ -3,11 +3,11 @@
 HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR + trunk + 手写 wasm-bindgen 桥（仍经
 `window.__TAURI__`），依赖宿主共用的契约 crate `hm-contract`。批 0（r7-wasm0b）是骨架 + PoC 实测；**批 1**
 （WASM-BRIEF-w1）起是正式实现：主窗壳 M-00 + 反馈 M-09 + 公共卡牌部件 + 卡组页 M-03 / 竞技场页 M-07 /
-分享图 M-10（台账 `ir2/raw/C.md` §5.1）。
+分享图 M-10（台账 `ir2/raw/C.md` §5.1）；**批 2**（r9）已完成状态页 M-01 / 首启 M-02 / 卡组库 M-04 / 组卡器 M-05 / 战绩页 M-06。批 1–2 均不切发布。
 
 **不接入现有构建、发布与 CI，产品行为零变化**：本 crate 被根 `Cargo.toml` 的 `exclude` 排除，是自带
 `[workspace]` 的独立工作区；根 `Cargo.lock`、`cargo test --workspace`、各 CI 工作流、`tauri.conf.json`
-一概不变（理由见 `Cargo.toml` 头注释）。批 1 期间出货的仍是 TS 主窗，批 3 末主窗整窗切换。
+一概不变（理由见 `Cargo.toml` 头注释）。批 1–2 期间出货的仍是 TS 主窗，批 3 末主窗整窗切换。
 
 ## 结构
 
@@ -57,10 +57,10 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
 - **壳**（`?page=main`）：侧栏 logo / 6 个导航（普通 / 专家显隐、竞技场有上下文才出现、卡组库被点名即露出）/ 版本号 /
   更新红点 / 语言快捷切换；横幅栈（致命：`get-state` 失败；剪贴板卡组 → `import-deck`；更新横幅 → 写 `lastSeenVersion`）；
   深链（`focus-main`）、悬浮层提示转 toast（`overlay-notify`，锁定条带「解锁」）、托盘提示；`<html lang>` 与标题。
-- **页签**：卡组页 / 竞技场页路由到 `pages`；状态 / 卡组库（含组卡器）/ 战绩页占位（批 2），设置页占位（批 3）。
+- **页签**：卡组页 / 竞技场页路由到 `pages`；状态 / 卡组库（含组卡器）/ 战绩页批 1 时为占位、已在批 2（r9）落地，设置页占位（批 3）。
 - **反馈**：toast（四档、停留时长、hover 暂停、叠放保护）、确认框、说明框骨架；`#hm-tip` 自绘 tooltip；下拉菜单收起。
 - **暂缺**（在 w1-shell 报告里登记）：侧栏健康胶囊 / 就绪进度（等 `StatusVM.health` 与批 2 首启引导 VM，现为隐藏骨架）、
-  关于对话框（批 2）、恢复通知 toast（批 2）、皮肤引擎本体（批 3）。
+  关于对话框与恢复通知 toast（批 2 已补）、皮肤引擎本体（批 3）。
 
 ## PoC 覆盖范围（批 0，保留作打点页）
 
