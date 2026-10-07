@@ -266,6 +266,10 @@ pub(super) fn page_head(env: Env) -> impl IntoView {
                         prop:checked=move || sto(|s| s.preserve_names.get())
                         on:change=on_preserve
                     />
+                    // TS index.html 里 input 与 span 之间的换行缩进是一个行内空白（≈3.6px 间隙，
+                    // `.page-tools .fb-check-row` 是 flex 项、内部为行内格式化上下文）；
+                    // view! 不保留源码空白，显式写一个 " " 文本节点（w-d2b D-1）
+                    " "
                     <span data-i18n="matches.preserveRealNames">
                         {tr.t("matches.preserveRealNames")}
                     </span>

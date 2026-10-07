@@ -209,14 +209,17 @@ pub(super) fn book<R>(f: impl FnOnce(&mut Book) -> R) -> R {
     BOOK.with_borrow_mut(f)
 }
 
-/// 本页上下文：五个信号包同一份底账（每次进页新建一组 arena 句柄，底账不变）。
+/// 本页上下文：五个信号包同一份底账（每次进页新建一组 arena 句柄，底账不变）；`has_constructed` 是挂在
+/// 页面 Owner 上的派生值（只在调用方是 [`super::MatchesPage`] 组件体时有 Owner）。
 pub(super) fn matches_ctx() -> MatchesCtx {
+    let constructed = Memo::new(|_| sto(|s| s.rows.with(|rows| has_constructed(rows.as_slice()))));
     sto(|s| MatchesCtx {
         summary: RwSignal::from(s.summary.clone()),
         summary_failed: RwSignal::from(s.summary_failed.clone()),
         query: RwSignal::from(s.query.clone()),
         include_archived: RwSignal::from(s.include_archived.clone()),
         rev: RwSignal::from(s.rev.clone()),
+        has_constructed: constructed,
     })
 }
 
@@ -431,6 +434,13 @@ pub(super) fn is_duo_type(game_type: Option<&str>) -> bool {
     game_type.is_some_and(|g| g.contains("BATTLEGROUNDS_DUO"))
 }
 
+/// 已加载记录里有没有非战棋局（TS `renderChartsPending` 的
+/// `recs.some((m) => !isBattlegroundsType(m.gameType))`；缺 gameType 的旧记录按非战棋算，同 TS）。
+pub(super) fn has_constructed(rows: &[Row]) -> bool {
+    rows.iter()
+        .any(|r| !is_bg_type(r.record.game_type.as_deref()))
+}
+
 #[cfg(test)]
 mod tests {
     use hm_contract::types::MatchRecord;
@@ -544,6 +554,33 @@ mod tests {
         );
         let keys: Vec<String> = merged.iter().map(|r| row_key(r)).collect();
         assert_eq!(keys, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn has_constructed_ignores_battlegrounds_rows() {
+        let typed = |gt: Option<&str>| {
+            Arc::new(MatchPageRow {
+                record: MatchRecord {
+                    game_type: gt.map(str::to_owned),
+                    ..MatchRecord::default()
+                },
+                ..MatchPageRow::default()
+            })
+        };
+        // 还没有记录（首页在途 / 拉取失败且无缓存）：没有非战棋局
+        assert!(!has_constructed(&[]));
+        // 只有战棋（含 Duo）：没有
+        assert!(!has_constructed(&[
+            typed(Some("GT_BATTLEGROUNDS")),
+            typed(Some("GT_BATTLEGROUNDS_DUO_FRIENDLY")),
+        ]));
+        // 夹一局构筑就算有
+        assert!(has_constructed(&[
+            typed(Some("GT_BATTLEGROUNDS")),
+            typed(Some("GT_RANKED")),
+        ]));
+        // 缺 gameType 的旧记录按非战棋算（TS isBattlegroundsType(undefined) = false）
+        assert!(has_constructed(&[typed(None)]));
     }
 
     #[test]

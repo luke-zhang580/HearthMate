@@ -67,6 +67,9 @@ pub(crate) struct MatchesCtx {
     pub(crate) include_archived: RwSignal<bool>,
     /// 战绩数据版本（帧里战绩变化时递增；b 的自拉取数据——原型矩阵——据此失效重拉）
     pub(crate) rev: RwSignal<u64>,
+    /// 已加载记录（`get-match-page` 各页）里有没有非战棋局（TS `renderChartsPending` 的 `hasConstructed`）：
+    /// 摘要缺席时趋势卡 / 四宫格据此决定留骨架还是收起（w-d2b D-2，见 [`trend::charts_collapsed`]）
+    pub(crate) has_constructed: Memo<bool>,
 }
 
 /// 战绩筛选（TS `matchFilterQuery()` 的 10 键，线上 camelCase）：`get-match-page` / `get-match-summary` /
