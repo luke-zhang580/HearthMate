@@ -8,6 +8,9 @@
 //!    卡牌行（w1-cards 的 `CardRow`）的 `data-tip` / `data-tip-kv` 就靠它显示。锚点按 `Element` 处理
 //!    （同 TS `closest()` 的返回），**不限 HTML 元素**：CardRow 品质 / 关联 / 来源图标是 `<svg>`，
 //!    早先 `dyn_into::<HtmlElement>()` 把它们整类拒掉、tip 全不显示（R9-X3）。
+//!    **模态框**（`showModal()` 打开的 `dialog:modal`）开着时框外是 inert 的：TS 的委托收不到那里的指针 /
+//!    焦点事件，开框前挂上的计时由开框时焦点移走的 `focusout` 收掉。这里不依赖那一下事件，直接按 inert
+//!    口径判：框外锚点不挂、不出，开框前已挂上 / 已显示的随后收起（w-d2b D-5，见 [`behind_modal`]）。
 //! 2. **下拉菜单收起**（TS `ui/disclosure.ts`，IR2-G-19）：`details.hero-more` / `details.decklib-more`
 //!    在菜单外按下指针、焦点移出、Esc 时收起，Esc 且焦点在菜单里时回到它的 `<summary>`。
 //!
@@ -275,6 +278,11 @@ fn stash_native_title(target: &web_sys::Element) {
 }
 
 fn show_for(target: &web_sys::Element) {
+    // 350 ms 计时期间开了模态框（点版本号开「关于」即此）：锚点已在 inert 区，收起而不是出 tip（D-5）
+    if behind_modal(target) {
+        hide_tip();
+        return;
+    }
     let Some(el) = tip_el() else {
         return;
     };
@@ -301,8 +309,37 @@ fn tip_target(node: Option<web_sys::EventTarget>) -> Option<web_sys::Element> {
     )
 }
 
+/// 当前打开的模态对话框（`showModal()` 打开的那个；`show()` / `open` 属性开的非模态框不算，同 inert 口径）。
+fn open_modal() -> Option<web_sys::Element> {
+    document()?.query_selector("dialog:modal").ok().flatten()
+}
+
+fn inside(root: &web_sys::Element, el: &web_sys::Element) -> bool {
+    let node: &web_sys::Node = el.as_ref();
+    root.contains(Some(node))
+}
+
+/// 锚点在打开着的模态框外（= inert：TS 的委托收不到它的指针 / 焦点事件，tip 不会挂上也不会留着）。
+fn behind_modal(target: &web_sys::Element) -> bool {
+    open_modal().is_some_and(|modal| !inside(&modal, target))
+}
+
 fn on_over(ev: web_sys::Event) {
-    let Some(target) = tip_target(ev.target()) else {
+    let target = tip_target(ev.target());
+    // 只在有锚点可判时查模态框（mouseover 很密，没锚点也没目标的事件不走 querySelector）
+    if target.is_some() || ANCHOR.with_borrow(Option::is_some) {
+        if let Some(modal) = open_modal() {
+            // 开框时焦点移进框里（focusin）：框外的旧锚点（开框前悬停 / 聚焦挂上的计时或已显示的 tip）收起
+            if ANCHOR.with_borrow(|a| a.as_ref().is_some_and(|a| !inside(&modal, a))) {
+                hide_tip();
+            }
+            // 框外目标是 inert 的，不挂 tip
+            if target.as_ref().is_some_and(|t| !inside(&modal, t)) {
+                return;
+            }
+        }
+    }
+    let Some(target) = target else {
         return;
     };
     let same = ANCHOR.with_borrow(|a| a.as_ref().is_some_and(|a| is_same(a, &target)));
