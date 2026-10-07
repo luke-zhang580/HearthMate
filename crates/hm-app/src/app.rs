@@ -1431,6 +1431,8 @@ pub fn compose_frame(
     attach_overlay_vm(&mut snapshot, shell.overlay_flags);
     // WASM 批 4（O-03）：悬浮层计数徽章，读本帧 `counters` / `game` / `opp` / `deck` 与下发的那份设置分片
     attach_counter_badges(&mut snapshot, &shell.settings.1);
+    // WASM 批 5（O-06）：竞技场选秀悬浮层的展示投影，读本帧 `hs` 的三选一 / 重抽 / 侧车与设置分片里的两个开关
+    attach_arena_draft(&mut snapshot, &shell.settings.1);
     // 只给部分窗口的字段先摘下（r10-gaps-b）：其余字段照旧只序列化一次，再按受众拼回
     let scoped = scoped_fields(&mut snapshot);
     // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_json` 跳过
@@ -1483,7 +1485,7 @@ fn scoped_json<T: serde::Serialize>(key: &str, value: &T) -> String {
 /// - 主窗专属：`status.page` / `status.onboarding`（状态页整页 + 首启引导，每帧 3–6 KB，w2-host-status 报告 §6）——
 ///   悬浮层 / 独立面板的 `status` 只留 `health` / `arenaContext`；
 /// - 悬浮层类专属（[`crate::state::ScopedField::overlay_only`]，主窗整键不带）：`overlay`（w4-host-overlay 的
-///   `OverlayVM`）。批 4 的 `counterBadges`（w4-host-badges，挂 `AppState` 末尾）合并时照 `overlay` 加一行：
+///   `OverlayVM`）、`arenaDraft`（w5-host-arena 的 `ArenaDraftVM`，只在选秀界面帧里有值）。批 4 的 `counterBadges`（w4-host-badges，挂 `AppState` 末尾）合并时照 `overlay` 加一行：
 ///   `ScopedField::overlay_only("counterBadges", snapshot.counter_badges.take().map(|v| scoped_json("counterBadges", &v)))`。
 ///
 /// 键名写线上名（camelCase），与契约的 serde 名一致（`frame_scoped_fields_*` 用例对拍）。
@@ -1516,6 +1518,14 @@ fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::S
             .counter_badges
             .take()
             .map(|badges| scoped_json("counterBadges", &badges)),
+    ));
+    // 竞技场选秀悬浮层（w5-host-arena，O-06）同属悬浮层类：舞台与独立竞技场窗读，主窗帧不带
+    out.push(ScopedField::overlay_only(
+        "arenaDraft",
+        snapshot
+            .arena_draft
+            .take()
+            .map(|vm| scoped_json("arenaDraft", &vm)),
     ));
     out
 }
@@ -1602,6 +1612,35 @@ fn attach_counter_badges(snapshot: &mut hm_core::types::AppState, settings: &Val
     let settings = BadgeSettings::from_settings_json(settings);
     let badges = counter_badges(&BadgeInput::from_state(snapshot, &settings));
     snapshot.counter_badges = Some(badges);
+}
+
+/// 竞技场选秀悬浮层（WASM 批 5，O-06；[`hm_data::arena::draft_view`]）：`AppState.arenaDraft`。只在选秀界面进行中且
+/// 不在对局时给（与 [`attach_overlay_vm`] 的 `arena_draft_ui` 同一判定，即 `overlay.panels.arenaStage` / `solo.arena`
+/// 为真的那些帧），其余帧缺省。纯计算：读本帧 `hs.arenaOffer` / `hs.arenaRedraft` / `hs.memReader` 与下发给渲染层的
+/// 那份设置分片（`memoryReaderEnabled` 按真值判、`cloudStatsEnabled` 只认显式 `false`，同 TS `arena.ts`）；不读时钟，
+/// 内容不变时热帧去重照常生效。舞台几何与格内字号归 `hm-ui`，不在这里。
+fn attach_arena_draft(snapshot: &mut hm_core::types::AppState, settings: &Value) {
+    use hm_data::arena::draft_view::{arena_draft_vm, ArenaDraftInput};
+    use hm_data::arena_pick_score::{arena_draft_active, arena_draft_panel_visible};
+    let hs = &snapshot.hs;
+    let drafting = arena_draft_active(
+        hs.scene.as_deref(),
+        hs.arena_offer.as_ref().map_or(0, |o| o.cards.len()),
+        hs.arena_draft_mode.as_deref(),
+    );
+    if !arena_draft_panel_visible(drafting, snapshot.game.in_game) {
+        snapshot.arena_draft = None;
+        return;
+    }
+    let flag = |key: &str| settings.get(key).and_then(Value::as_bool);
+    let vm = arena_draft_vm(&ArenaDraftInput {
+        offer: hs.arena_offer.as_ref(),
+        redraft: hs.arena_redraft.as_ref(),
+        mem_reader: hs.mem_reader.as_ref(),
+        memory_reader_enabled: flag("memoryReaderEnabled") == Some(true),
+        cloud_stats_enabled: flag("cloudStatsEnabled") != Some(false),
+    });
+    snapshot.arena_draft = Some(vm);
 }
 
 /// 把 [`StoreLookups`] 叠到对局态快照上（TS `buildState` 里读 store 的那几处）。
@@ -4606,6 +4645,100 @@ mod tests {
         c.settings.set(&never).expect("写盘");
         let hidden = super::build_frame_with(&mut c, engine(), 3, &data).hot_map();
         assert_eq!(hidden["counterBadges"], serde_json::json!([]));
+    }
+
+    /// WASM 批 5（O-06）：`arenaDraft` 只在选秀界面帧里有值（SetDraftMode 允许选秀、场景 DRAFT、不在对局——与
+    /// `overlay.panels.arenaStage` 同一判定），内容读本帧 `hs.arenaOffer` 与设置分片里的内存读取 / 云统计开关；
+    /// 悬浮层类帧收整份、主窗帧整键不带；进了对局整键缺省。
+    #[test]
+    fn frame_carries_arena_draft_for_overlay_only() {
+        use serde_json::json;
+        type Obj = serde_json::Map<String, serde_json::Value>;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let mut patch = serde_json::Map::new();
+        patch.insert("memoryReaderEnabled".to_string(), json!(true));
+        patch.insert("cloudStatsEnabled".to_string(), json!(false));
+        c.settings.set(&patch).expect("写盘");
+        let bare = |id: &str| hm_core::types::ArenaOfferCard {
+            card_id: id.to_string(),
+            name: id.to_string(),
+            cost: 1,
+            ..hm_core::types::ArenaOfferCard::default()
+        };
+        let data = DataPlane {
+            arena_draft_mode: Some("DRAFTING".to_string()),
+            arena_offer: Some(hm_core::types::ArenaOfferVM {
+                cards: vec![bare("A"), bare("B"), bare("C")],
+                ..hm_core::types::ArenaOfferVM::default()
+            }),
+            ..DataPlane::default()
+        };
+        let engine = |scene: &str, in_game: bool| super::EngineFrameInput {
+            snapshot: hm_core::types::AppState {
+                game: hm_core::types::GameVM {
+                    in_game,
+                    ..hm_core::types::GameVM::default()
+                },
+                ..hm_core::types::AppState::default()
+            },
+            hs: super::EngineHsInput {
+                scene: Some(scene.to_string()),
+                ..super::EngineHsInput::default()
+            },
+            ..super::EngineFrameInput::default()
+        };
+
+        let frame = super::build_frame_with(&mut c, engine("DRAFT", false), 1, &data);
+        let full = frame.hot_map();
+        let draft = &full["arenaDraft"];
+        // 三张候选都没有统计、云统计关着：舞台出指向开关的原因胶囊，列表照常三行、顶上一行说明
+        assert_eq!(draft["stage"]["kind"], json!("miss"), "{draft}");
+        assert_eq!(
+            draft["stage"]["miss"],
+            json!({ "key": "arena.offerNeedCloud" }),
+            "{draft}"
+        );
+        assert_eq!(draft["list"]["kind"], json!("offer"), "{draft}");
+        assert_eq!(
+            draft["list"]["rows"].as_array().map(Vec::len),
+            Some(3),
+            "{draft}"
+        );
+        assert_eq!(
+            draft["list"]["statsMiss"],
+            json!({ "key": "arena.offerNeedCloud" }),
+            "{draft}"
+        );
+        assert_eq!(
+            full["overlay"]["panels"]["arenaStage"],
+            json!(true),
+            "与阶段机同一判定"
+        );
+        let view = |audience: crate::state::FrameAudience| -> Obj {
+            let json = frame
+                .views
+                .iter()
+                .find(|(a, _)| *a == audience)
+                .map(|(_, json)| json.to_string())
+                .expect("该受众有裁剪版");
+            serde_json::from_str(&json).expect("合法 JSON")
+        };
+        let main = view(crate::state::FrameAudience::Main);
+        let lite = view(crate::state::FrameAudience::Overlay);
+        assert!(main.get("arenaDraft").is_none(), "主窗帧无 arenaDraft");
+        assert_eq!(lite["arenaDraft"], full["arenaDraft"], "悬浮层收整份");
+
+        // 进了竞技场对局：不再是选秀界面，整键缺省
+        let hot = super::build_frame_with(&mut c, engine("GAMEPLAY", true), 2, &data).hot_map();
+        assert!(hot.get("arenaDraft").is_none(), "对局中不给 arenaDraft");
+        // 契约字段名对拍：摘下再拼回的键就是 `AppState.arenaDraft` 的线上名
+        let contract = serde_json::to_value(hm_core::types::AppState {
+            arena_draft: Some(hm_core::arena_draft::ArenaDraftVM::default()),
+            ..hm_core::types::AppState::default()
+        })
+        .expect("契约");
+        assert!(contract.get("arenaDraft").is_some());
     }
 
     /// 分片键必须全部在（否则渲染层第一帧拿不到 settings / metaStats）。

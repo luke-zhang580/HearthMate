@@ -12,6 +12,7 @@
 //! 2. **逐结构体默认值往返**：每个契约结构体都过一遍 `to_string → from_str`，
 //!    锁住「可选字段缺省时不写出」与「必填字段恒写出」的口径。
 
+use hm_core::arena_draft::*;
 use hm_core::match_views::*;
 use hm_core::types::*;
 use serde_json::Value;
@@ -388,6 +389,15 @@ roundtrip_default!(
     OnboardingVM,
     StoreIssue,
     StreakVM,
+    // WASM 批 5（w5-host-arena，O-06）：竞技场选秀悬浮层
+    ArenaDraftStatVM,
+    ArenaDraftWidgetVM,
+    ArenaDraftStageVM,
+    ArenaDraftRowVM,
+    ArenaDraftRedraftRowVM,
+    ArenaDraftRedraftVM,
+    ArenaDraftListVM,
+    ArenaDraftVM,
 );
 
 /// 字面量枚举逐值往返（联合里的每个字面量都要能原样写回）。
@@ -706,6 +716,32 @@ fn literal_enums_roundtrip_every_value() {
             &["turn", "match", "resource", "tribe", "card"],
         );
     }
+    // WASM 批 5（w5-host-arena，O-06）：竞技场选秀舞台 / 列表的分支与舞台格类名（字面量即 CSS 类名）
+    check(
+        &[
+            ArenaDraftStageKind::Offer,
+            ArenaDraftStageKind::Redraft,
+            ArenaDraftStageKind::Miss,
+        ],
+        &["offer", "redraft", "miss"],
+    );
+    check(
+        &[
+            ArenaDraftListKind::Offer,
+            ArenaDraftListKind::Redraft,
+            ArenaDraftListKind::Waiting,
+        ],
+        &["offer", "redraft", "waiting"],
+    );
+    check(
+        &[
+            ArenaStatTone::ImpactPos,
+            ArenaStatTone::ImpactNeg,
+            ArenaStatTone::ImpactMid,
+            ArenaStatTone::Empty,
+        ],
+        &["impact-pos", "impact-neg", "impact-mid", "is-empty"],
+    );
     // r10 补缺：战棋场均名次色档（字面量即渲染层形状类名）
     check(
         &[PlaceTone::Good, PlaceTone::Neutral, PlaceTone::Bad],
