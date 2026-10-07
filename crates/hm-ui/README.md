@@ -71,9 +71,9 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
   更新红点 / 语言快捷切换；横幅栈（致命：`get-state` 失败；剪贴板卡组 → `import-deck`；更新横幅 → 写 `lastSeenVersion`）；
   深链（`focus-main`）、悬浮层提示转 toast（`overlay-notify`，锁定条带「解锁」）、托盘提示；`<html lang>` 与标题。
 - **页签**：卡组页 / 竞技场页路由到 `pages`；状态 / 卡组库（含组卡器）/ 战绩页批 1 时为占位、已在批 2（r9）落地，设置页占位（批 3）。
-- **反馈**：toast（四档、停留时长、hover 暂停、叠放保护）、确认框、说明框骨架；`#hm-tip` 自绘 tooltip；下拉菜单收起。
-- **暂缺**（在 w1-shell 报告里登记）：侧栏健康胶囊 / 就绪进度（等 `StatusVM.health` 与批 2 首启引导 VM，现为隐藏骨架）、
-  关于对话框与恢复通知 toast（批 2 已补）、皮肤引擎本体（批 3）。
+- **反馈**：toast（六态：ok / info / warn / err / sample / unknown，r10 补齐；停留时长、hover 暂停、叠放保护）、确认框、说明框（r10 `show_info`）；`#hm-tip` 自绘 tooltip；下拉菜单收起。
+- **批 1 时暂缺、之后已补**：侧栏健康胶囊 / 就绪进度、关于对话框、恢复通知 toast（r9 w2-ui-status 落地）；皮肤引擎本体已下沉宿主
+  （r10 `hm-contract::skin` / `SkinFrameVM`），hm-ui 读取在批 3 设置页迁移时接上。
 
 ## PoC 覆盖范围（批 0，保留作打点页）
 

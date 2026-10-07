@@ -274,11 +274,11 @@ r5 推送前后，验收会话 work-8c 开 10 路只读代理对 `4fe3aac` 做�
 
 **门禁**：int7 第 1 轮（`531d3a2f`）编译错 2 处（编排者直接修 `f58a57f9`）；第 2 轮（`f58a57f9`）cargo 2064/5 败、npm 969/18 败、clippy 10 处 auto-deref → 派 FIX-r7 五包；第 6 轮 **`ae7dcbc4`**：cargo **2078 过 / 0 败**、clippy/winclippy 0、ts-bless/金标 bless 零差、审计过，npm **973 过 / 972**（仅 IR2-G-20 一条失败，随 r7b-pac `fded2e2b` 合入 `b3fd4ff6` 后转绿）、cascade-smoke **20/20**。**第 8 轮（终轮，全清）@ `f92e8ae3`**：cargo **2108 过 / 0 败 / 8 忽略**、npm **976 过 / 976**、clippy/winclippy 0、ts-bless/golden-bless 零差、审计过，cascade-smoke **20/20**（`ir2/ACCEPTANCE-LOG-r7.md` §1/§7）。证据代理清单见 `ir2/WATCH-r7.md` 20:30 节；红→绿证据索引见 `impl/test-runs/r7/r7-evidence.md`（59 条全部有红→绿证据）。验收结论：**work-f4 放行（ACCEPTANCE-LOG-r7），已推送 f92e8ae3**。
 
-**WASM 批 0 产出**（D-IR2-1 的前置工程，不改变现有 npm+Tauri IPC 运行时行为）：新 crate `hm-contract`（`hm-core` 通过 `pub use` 重导出保持旧路径兼容）承接原先散落在 `hm-core`/`hm-app` 的纯类型定义；62 条 IPC 命令中 3 条完成返回类型化（其余 59 条已于 r8 全部类型化，无类型命令 0；现命令 65 条，见 §1.12）；新 crate `hm-ui`（Leptos 0.8.20 CSR + trunk，独立工作区 `exclude`、自带 `Cargo.lock`）搭好 overlay / status 两页 PoC，尚未接入现有构建与发布链。**实测**（`impl/r7/reports/r7-wasm0b-measure.md`，首次 `trunk build --release` 一次成功）：wasm 体积 gzip **135.8 KB**（预算 ≤600 KB，优于台账估计区间 150–400 KB 下限）；帧耗时 overlay `fine` 模式 p95 **1.4–1.5 ms**（预算 ≤2 ms）、`rebuild`（整表重建对照）p95 **5.9–6.3 ms**（约 fine 的 4 倍，符合预期）；每帧 DOM 变更数与 TS 现状的对比当时未测，已由 r8 w0-measure-ts 在 D2 悬浮层场景实测补上：TS 75.75 次/帧、hm-ui 38.26 次/帧（「≤ TS 版」成立，`impl/r8/INT-r8.md`，见 §1.12）。批次概览与后续批 1–5 计划见 [ROADMAP.md](ROADMAP.md) 「WASM 重写批次概览」。
+**WASM 批 0 产出**（D-IR2-1 的前置工程，不改变现有 npm+Tauri IPC 运行时行为）：新 crate `hm-contract`（`hm-core` 通过 `pub use` 重导出保持旧路径兼容）承接原先散落在 `hm-core`/`hm-app` 的纯类型定义；62 条 IPC 命令中 3 条完成返回类型化（其余 59 条已于 r8 全部类型化，无类型命令 0；现命令 68 条，见 §1.12 / §1.13）；新 crate `hm-ui`（Leptos 0.8.20 CSR + trunk，独立工作区 `exclude`、自带 `Cargo.lock`）搭好 overlay / status 两页 PoC，尚未接入现有构建与发布链。**实测**（`impl/r7/reports/r7-wasm0b-measure.md`，首次 `trunk build --release` 一次成功）：wasm 体积 gzip **135.8 KB**（预算 ≤600 KB，优于台账估计区间 150–400 KB 下限）；帧耗时 overlay `fine` 模式 p95 **1.4–1.5 ms**（预算 ≤2 ms）、`rebuild`（整表重建对照）p95 **5.9–6.3 ms**（约 fine 的 4 倍，符合预期）；每帧 DOM 变更数与 TS 现状的对比当时未测，已由 r8 w0-measure-ts 在 D2 悬浮层场景实测补上：TS 75.75 次/帧、hm-ui 38.26 次/帧（「≤ TS 版」成立，`impl/r8/INT-r8.md`，见 §1.12）。批次概览与后续批 1–5 计划见 [ROADMAP.md](ROADMAP.md) 「WASM 重写批次概览」。
 
 ### 1.12 第六、七波 r8 / r9（2026-09-28 / 10-07，r8 修复 + WASM 批 0 余项 / 批 1 / 批 2）
 
-两波的数字只取各自集成报告（`impl/r8/INT-r8.md`、`impl/r9/INT-r9.md`）。实现代理全程未编译、未跑测试，由编排者集中门禁与修复；两波均**无独立会话验收**，r8 / r9 独立验收由审阅会话 work-f4 对 `6fd4357b` **进行中**。
+两波的数字只取各自集成报告（`impl/r8/INT-r8.md`、`impl/r9/INT-r9.md`）。实现代理全程未编译、未跑测试，由编排者集中门禁与修复；两波实施期间无独立会话验收；之后审阅会话 work-aa（原 work-f4）对已推送的 `6fd4357b` 做了补验收：**r8 + r9 有条件通过**（`ir2/ACCEPTANCE-LOG-r8r9.md` §7，代码复核 333 条、出货路径 ❌ 0；退回 R9-X2～X5 在 r10 修复，R9-X1 判测量伪影撤回）。
 
 | 波 / 头                                  | cargo                   | npm         | cascade-smoke | hm-ui 原生单测 | wasm gz（预算 600 KB）         |
 | ---------------------------------------- | ----------------------- | ----------- | ------------- | -------------- | ------------------------------ |
@@ -291,9 +291,22 @@ r5 推送前后，验收会话 work-8c 开 10 路只读代理对 `4fe3aac` 做�
 
 **r9**（基线 `cc01af80`）：WASM 批 2 全部：M-06 战绩页宿主字段（`MatchSummary` 追加 rankSeries 等，只在回包投影、金标不变）、M-05 `hm-contract::deck_rules` 组卡器纯规则单源、M-01 `StatusPageVM` 与 M-02 `OnboardingVM` + 类型化命令 `set-ui-mode`（**命令 64 → 65**）；hm-ui 卡组库 / 组卡器 / 战绩页（a/b）/ 状态页 + 首启 + 关于对话框。集成发现并修复战绩页回放「下一步」按钮真缺陷（view! 属性里裸 `>` 被当标签结束，加花括号，`94da61de`）。**wasm 体积 1 094.7 KB 已超 600 KB 预算**（卡组库 +92、组卡器 +66、战绩页 +284、状态页 +75），批 3 开工前须定预算与规约。
 
-**口径**：WASM 批 0 余项、批 1、批 2 已完成并合入本地 `feat/rust-rewrite`；**批 1–2 不切发布**——出货的仍是 TS 主窗与 TS 悬浮层，hm-ui 仍是独立工作区、不接入现有构建与发布，批 3 末才切主窗。当前命令数 **65**，锁秩 **30**。
+**口径**：WASM 批 0 余项、批 1、批 2 已完成并合入本地 `feat/rust-rewrite`；**批 1–2 不切发布**——出货的仍是 TS 主窗与 TS 悬浮层，hm-ui 仍是独立工作区、不接入现有构建与发布，批 3 末才切主窗。r9 末命令数 65、锁秩 30（r10 后命令 68，见 §1.13）。
 
-**待用户 / 已定**：推送 `feat/rust-rewrite`（`6fd4357b`，领先 origin 58 提交）；**NEW-ui-css-03（1000 宽竞技场选牌行胜率格只留档位形状、百分比进悬停）用户已于 10-07 定保留**；r8 / r9 独立验收进行中。已知缺口见 `INT-r9.md` §4（宿主缺 DeckStats.rateTone / lowSample 等字段、`status.page` 随热帧发全部窗口须在批 4 前实测 overlay p95、view! 属性值含 `>` 须加花括号）。
+**已定**：`6fd4357b` 已推送；**NEW-ui-css-03（1000 宽竞技场选牌行胜率格只留档位形状、百分比进悬停）用户已于 10-07 定保留**；r8 / r9 有条件通过（见上）。已知缺口见 `INT-r9.md` §4（宿主缺 DeckStats.rateTone / lowSample 等字段、`status.page` 随热帧发全部窗口须在批 4 前实测 overlay p95、view! 属性值含 `>` 须加花括号）。
+
+### 1.13 第八波 r10（2026-10-07，批 0 ④ xtask + 批 2 缺口 + 批 3 / 4 / 5 宿主侧 + R9 退回修复）
+
+数字取 `impl/r10/INT-r10.md`。基线 `6fd4357b`，用户要求在子代理上限内多开：十一包 + r10b 五包 + 验收修复（R9-X2～X5、R9-X1 复核）+ w-size，实现代理未编译，编排者集中门禁。头 `1c364234`（本地，**推送前须经审阅会话 work-aa 对 r10 的独立验收**，委托 `ir2/ACCEPT-REQUEST-r10.md`）。
+
+| 头                                                                                                    | cargo                   | npm         | cascade-smoke | hm-ui 原生单测 | wasm gz                                                       |
+| ----------------------------------------------------------------------------------------------------- | ----------------------- | ----------- | ------------- | -------------- | ------------------------------------------------------------- |
+| r10 `1c364234`（第 3 轮 `4e33dd41` 的 cargo / clippy；npm 与金标审计在后续头补修补跑，见 INT-r10 §3） | 2617 过 / 0 败 / 8 忽略 | 1028 / 1028 | 20 / 20       | 267            | 1 147.4 KB（合包；r11 拆包后主窗 988.8 KB / 悬浮层 141.9 KB） |
+
+- **新增**：根 `xtask/` crate（13 个任务，JS 版本波不删、CI 不切、两版逐字节对跑未做）；宿主 `settings_ui`（76 行设置元数据）/ `counters_ui` / `hotkey` / `prev_settings` / `skin`（皮肤引擎下沉，`SkinFrameVM` 低频分片）；悬浮层 `OverlayVM`、`counterBadges`、`deckPanel` / `oppPanel` / `arenaDraft` / `bgPanel` 与对局态语义字段；**帧按窗口裁剪**（`status.page·onboarding` 只发主窗，悬浮层专属字段只发悬浮层类窗口）。
+- **命令 65 → 68**（`restore-prev-settings` / `get-settings-ui-schema` / `bg-pin`），锁秩仍 30。棘轮：死 pub fn 47 → 45、用例基线 133 文件 / 1028 用例（下限 126 / 976）、String 错误 51、无类型命令 0。
+- **金标两轮 bless**（只增；奥秘候选改稳定排序致 14 个 case 换序，TS 出货端本就再排一次，可见顺序不变）。
+- **用户已定（10-07）**：Leptos `erase_components` 不启用；体积按「分包 + 按批阈值棘轮」守门（主窗包 ≤ 1 020 KB、悬浮层包 ≤ 150 KB，gzip -9 -n）。
 
 ## 2. 未修复的问题
 
