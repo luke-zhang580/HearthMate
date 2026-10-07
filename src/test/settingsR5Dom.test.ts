@@ -675,12 +675,17 @@ test('设置页 r5：计数器五小节 / 死控件清零 / 模式档位 / 依�
           markToasts();
           h.el('#btn-skin-import').click();
           await flush();
-          assert.equal(ta().value, good);
           assert.equal(
             h.lastPatchWith('skinAdvancedJson')?.skinAdvancedJson,
             good,
             '合格的照修前落盘',
           );
+          // 真机上宿主落盘后回推一帧（state 回声），编辑框按回声里的值回填；假桥不自动回声，这里照推一帧
+          h.show({
+            ...h.bridge.state,
+            settings: { ...h.bridge.state.settings, skinAdvancedJson: good },
+          });
+          assert.equal(ta().value, good);
           assert.ok(
             freshToasts().some((s) => s.includes(ZH['toast.imported']!)),
             freshToasts().join(' | '),
