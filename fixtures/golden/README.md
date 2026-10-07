@@ -106,7 +106,7 @@ fixtures/golden/
   BLESS.allow                   本轮金标变动的允许清单（CI 审计用，见上）
   power/<case>/input.log        输入行（CRLF；按 meta.chunks 切回 feedPower 的批次）
   power/<case>/events.jsonl     PowerLogParser 逐事件输出（每行一条 canonical JSON）
-  power/<case>/vm.json          喂完全部行后的 VM 快照（11 个键，见下）
+  power/<case>/vm.json          喂完全部行后的 VM 快照（16 个键，见下）
   power/<case>/cards.json       该 case 注入的假卡库种子（cardsDb=fake 时才有）
   power/<case>/meta.json        来源测试 / 卡库口径 / 批次切分 / 输入 sha256 / 额外输入清单
   power/<case>/{decks.log,arena.log}
@@ -131,8 +131,11 @@ fixtures/golden/
   无任何多余空白、文件末尾一个换行。Rust 实现是 `hm_golden::canonical_json_file`
   （初版 TS 实现 `src/main/tools/canonicalJson.ts` 在 `archive/electron-ts`）。
 - `vm.json` 的键固定为
-  `game / deck / opp / secrets / grave / board / counters / effects / discover / bg / bgPool`，
-  取自 `Tracker` 的同名 VM getter。值为 `null` 表示该 getter 返回 null（不是「字段缺省」）。
+  `game / deck / opp / secrets / grave / board / counters / effects / discover / bg / bgPool`（取自 `Tracker` 的同名
+  VM getter）加上 r10 起由宿主口径现算的 `overlay / counterBadges / oppPanel / deckPanel / bgPanel` 共 16 个
+  （生产里由帧装配叠上，金标按出厂设置 + 无 meta / 云统计 / 今日会话的固定口径算，见 `hm-golden/tests/tracker_vm.rs`
+  的 `golden_overlay` / `golden_badge_settings` / `golden_opp_panel` / `golden_deck_panel_settings` / `golden_bg_panel`）。
+  值为 `null` 表示该 getter 返回 null（不是「字段缺省」）。
 - TS 侧 `undefined` 的可选字段在 JSON 里**不出现**；Rust 侧用
   `Option<T> + skip_serializing_if`，比对按「缺省 = 不存在」。
 - 单个文件超过 1 MiB（`hm_golden::GZIP_THRESHOLD_BYTES`，与 `MANIFEST.gzipThresholdBytes` 同值）的

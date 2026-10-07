@@ -20,7 +20,7 @@
 #     `deck.cards[]` 的 drawOdds / depleted、`opp.deckKnown[]` 的 sourceText；
 #   - w5-host-bg（O-05）：`bgPanel`（非战棋 case 为 null）；
 #   - w4-host-stage（O-07d）：`overlay.handMarkers`（对手手牌标记胶囊，门开着的 case）。
-# 336 份 power/<case>/vm.json 由 `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm`（int/r10 门禁 @ 9b4e8c16）写回。
+# 336 份 power/<case>/vm.json 由 `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm`（int/r10 第 2 轮门禁写回；该轮跑在后来被改写掉的快照提交上，写回内容即本提交的金标）。
 added:oppPanel
 added:deckPanel
 added:bgPanel

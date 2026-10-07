@@ -49,7 +49,7 @@ export const TEST_ROOT = '.test-dist/test';
 export const MEASURED = Object.freeze({
   files: 133,
   tests: 1028,
-  at: 'int/r10 fc8a682e 收口复核实测（133 个文件 / 1028 个用例）',
+  at: 'int/r10 1c364234 收口复核实测（133 个文件 / 1028 个用例）',
 });
 export const FLOOR_RATIO = 0.95;
 export const STALE_RATIO = 0.9;
