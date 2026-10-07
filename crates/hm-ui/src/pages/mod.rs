@@ -2,7 +2,8 @@
 //!
 //! - [`deck`]：M-03 实时卡组页（对照 `src/renderer/src/appDeck.ts` + `appDeckLib.ts` 的 `renderDeckMatchup`）；
 //! - [`arena`]：M-07 竞技场页（对照 `src/renderer/src/appArena.ts`）；
-//! - [`share`]：M-10 分享图（对照 `src/renderer/src/appMatches/share.ts`；入口在战绩页，批 2 才接按钮）。
+//! - [`share`]：M-10 分享图（对照 `src/renderer/src/appMatches/share.ts`；入口是战绩页页头的分享按钮）；
+//! - [`matches`]：M-06 战绩页（WASM 批 2，对照 `src/renderer/src/appMatches.ts` + `appMatches/*.ts`）。
 //!
 //! DOM 结构与类名对照 TS 页 1:1（验收靠 D2 截图对拍），样式表原样复用。数据只读 `AppCtx.state` 与经
 //! `bridge::cmd` 拉取的类型化回包；宿主缺的字段集中在各页的「宿主读点」小节，缺口清单见交付报告。
@@ -15,11 +16,8 @@ pub mod arena;
 pub mod builder;
 pub mod deck;
 pub mod decklib;
-// 测试构建里 `build_share_image` / `JsCanvas` 同样无调用方，这条期望在两种构建下都成立
-#[expect(
-    dead_code,
-    reason = "M-10 分享图的入口在战绩页（批 2 迁移），本批只交付函数与纯函数单测，尚无调用方"
-)]
+pub mod matches;
+// 分享图入口在战绩页（批 2 接上 `build_share_image`）；只剩确实无生产调用的项各自带 expect
 pub mod share;
 
 // 壳（w1-shell `app/shell.rs`）按全路径 `pages::deck::DeckPage` / `pages::arena::ArenaPage` 路由，这里不再重导出

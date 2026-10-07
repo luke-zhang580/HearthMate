@@ -7,7 +7,7 @@
 //!
 //! 绘制写在 [`Canvas2d`] 抽象上：生产走 [`JsCanvas`]（`CanvasRenderingContext2d` 不在 web-sys 已开特性里，
 //! 经 Reflect 调方法），单测走记录型画布——与 TS 用例的假 context 同一思路，断言绘制序列而不出图。
-//! 分享入口在战绩页（批 2 迁移），本批只交付 [`build_share_image`] 与纯函数单测，不接按钮。
+//! 分享入口是战绩页页头的分享按钮（`pages::matches` 的页头 IO，WASM 批 2 接上）。
 
 use hm_contract::types::{MatchSummary, MatchSummaryBg, MatchSummaryBgHero};
 use wasm_bindgen::{JsCast, JsValue};
@@ -76,6 +76,13 @@ impl SharePalette {
     }
 
     /// 全部取回退值（无 CSS / 测试环境）。
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "生产路径总按 `:root` 变量取色（`from_lookup`），全回退调色板只给单测的记录型画布用"
+        )
+    )]
     pub fn fallback() -> Self {
         Self::from_lookup(|_, fallback| fallback.to_owned())
     }
@@ -621,7 +628,7 @@ fn fmt_share_date(lang: &str, ts: i64) -> String {
 /// 出一张分享图，返回 PNG 的 data URL（`buildShareImageDataUrl`）；拿不到画布 / 2D 上下文时 `None`。
 ///
 /// `lang` 是界面语言（`AppState.lang`，日期范围按它格式化；空串按 `zh-CN`）。摘要须是全量口径的
-/// `get-match-summary` 回包：摘要就绪前入口按钮应禁用（IR2-A-01，批 2 接按钮时照做）。
+/// `get-match-summary` 回包：摘要就绪前入口按钮禁用（IR2-A-01，见战绩页页头）。
 pub fn build_share_image(summary: &MatchSummary, tr: Tr, lang: &str) -> Option<String> {
     let window = web_sys::window()?;
     let document = window.document()?;

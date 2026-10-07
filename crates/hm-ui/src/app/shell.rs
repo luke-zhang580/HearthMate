@@ -40,6 +40,7 @@ use crate::i18n::{I18n, Tr};
 use crate::pages::arena::ArenaPage;
 use crate::pages::deck::DeckPage;
 use crate::pages::decklib::DeckLibPage;
+use crate::pages::matches::MatchesPage;
 use crate::skin;
 use crate::state::{self, StateSignal};
 
@@ -744,6 +745,7 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
         Tab::Deck => view! { <DeckPage/> }.into_any(),
         Tab::Arena => view! { <ArenaPage/> }.into_any(),
         Tab::DeckLib => view! { <DeckLibPage/> }.into_any(),
+        Tab::Matches => view! { <MatchesPage/> }.into_any(),
         other => placeholder_page(other, tr).into_any(),
     };
 
