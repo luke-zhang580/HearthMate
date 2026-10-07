@@ -3,9 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <!-- hm-ui 的 trunk 入口（不接入产品构建；批 3 末主窗整窗切换时接入 Tauri）。
-         一个入口、一个 wasm，按「主窗 main + 悬浮层 overlay」选根组件（C.md §4.5）：`?page=` 优先，
-         其次 Tauri 窗口 label（main → 主窗，其余 → 悬浮层），缺省主窗；PoC 打点页 `?page=status`。
-         页面 DOM 全由 wasm 挂到 <body>（主窗 `#app` 与其后的反馈宿主节点，悬浮层 `#deck-panel`）。
+         「主窗 main + 悬浮层 overlay」两个 wasm 包（C.md §4.5；w-size 报告 §3.5 / §10.5）：本文件是主窗页，
+         trunk 一次构建同时出两个包——下面第一条 rel="rust" 是主窗包（带 hash，trunk 注入引导脚本），第二条是悬浮层包
+         （data-type="worker" 只为让 trunk 照常编译 / wasm-bindgen（target=web）/ wasm-opt、却不往本页注入脚本，
+         文件名固定 hm-ui-overlay.js / hm-ui-overlay_bg.wasm，由 overlay.html 的引导脚本加载；它不是 Web Worker）。
+         选包在 boot.js：本页带 `?page=overlay|status`，或 Tauri 窗口 label 不是 main 时改载悬浮层包（规则同
+         src/boot.rs 的 Params::parse），其余载主窗包。页面 DOM 全由 wasm 挂到 <body>（主窗 `#app` 与其后的反馈
+         宿主节点，悬浮层 `#deck-panel`）。
          CSP 与 src/renderer/{index,overlay}.html 的源码基线相同，只在 script-src 加 'wasm-unsafe-eval'
          （WebAssembly 编译所需，台账 C.md §4.2 CSP 行）。产品的 crates/hm-app/tauri.conf.json 不改：
          接入 Tauri 时（批 3 末主窗整窗切换）再由宿主 CSP 统一加这一项，并删掉这份源码里的第二份 CSP。
@@ -36,8 +40,21 @@
       data-wasm-opt="z"
       data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue --flatten --rereloop -Oz -Oz"
     />
-    <!-- 引导脚本（pattern_script 引用它） -->
+    <!-- 悬浮层包（src/bin/hm-ui-overlay.rs）：wasm-opt 参数与主窗包相同 -->
+    <link
+      data-trunk
+      rel="rust"
+      href="Cargo.toml"
+      data-bin="hm-ui-overlay"
+      data-type="worker"
+      data-bindgen-target="web"
+      data-wasm-opt="z"
+      data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue --flatten --rereloop -Oz -Oz"
+    />
+    <!-- 引导脚本（pattern_script 与 overlay.html 引用它） -->
     <link data-trunk rel="copy-file" href="boot.js" />
+    <!-- 悬浮层页（静态，不经 trunk 改写；引导脚本固定指向悬浮层包） -->
+    <link data-trunk rel="copy-file" href="overlay.html" />
     <!-- 现有样式表原样拷到 dist/styles/（CSS 零改动）；按页挂哪三张由 src/boot.rs 在启动时插入 -->
     <link data-trunk rel="copy-dir" href="../../src/renderer/styles" />
     <!-- 图标 sprite：启动时 fetch 后注入 body 最前（src/boot.rs） -->

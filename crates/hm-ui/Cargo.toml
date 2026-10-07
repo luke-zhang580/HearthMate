@@ -20,7 +20,7 @@
 # 本 crate 的 Cargo.lock（新增 hm-contract 一项），由编排者首次构建时生成并提交，实现代理不手改。
 [package]
 name = "hm-ui"
-description = "HearthMate 渲染层 WASM 重写（Leptos CSR）：主窗壳 + 反馈 + 卡组 / 竞技场页（批 1），悬浮层 / 状态页 PoC 与帧耗时打点"
+description = "HearthMate 渲染层 WASM 重写（Leptos CSR）：主窗包（壳 + 反馈 + 各页）与悬浮层包（悬浮层 / 状态页 PoC 与帧耗时打点）"
 version = "0.0.0"
 edition = "2021"
 # leptos 0.8.20 要求 1.88；与根工作区的 MSRV 声明（1.89）对齐。实际编译用仓库根 rust-toolchain.toml 钉的版本。
@@ -41,6 +41,23 @@ undocumented_unsafe_blocks = "warn"
 
 [lints]
 workspace = true
+
+# 两个 wasm 包（C.md §4.5「主窗 main + 悬浮层 overlay」；w-size 报告 §3.5 / §10.5）：全部模块在库里，两个 bin
+# 各调一个入口函数（`run_main_window` / `run_overlay_window`），悬浮层包的调用图里没有主窗页面，链接期剥掉。
+# trunk 一次构建出两个包：`index.html` 里 `data-bin="hm-ui"` 是主链接、`data-bin="hm-ui-overlay"` 是第二条链接
+# （构建与产物文件名见 README.md）。库里的模块全是私有 `mod`：未用告警照旧按整库判（只有两个入口函数是 pub）。
+[lib]
+path = "src/lib.rs"
+# 文档注释里没有代码块；关掉 doctest，原生 `cargo test` 不必再跑一遍 rustdoc
+doctest = false
+
+[[bin]]
+name = "hm-ui"
+path = "src/main.rs"
+
+[[bin]]
+name = "hm-ui-overlay"
+path = "src/bin/hm-ui-overlay.rs"
 
 [dependencies]
 leptos = { version = "=0.8.20", features = ["csr"] }
