@@ -584,7 +584,49 @@ const STATE_TEMPLATE: &str = r##"{
             "rarity": "COMMON",
             "initial": 1,
             "remaining": 1,
-            "premium": 2
+            "premium": 2,
+            "drawOdds": {
+              "pct": "3.8%",
+              "within": [
+                {
+                  "draws": 2,
+                  "pct": "7.7%"
+                },
+                {
+                  "draws": 3,
+                  "pct": "11.5%"
+                }
+              ]
+            },
+            "meta": {
+              "line": {
+                "key": "status.row.text",
+                "vars": {
+                  "n": {
+                    "num": 2.5
+                  }
+                },
+                "plural": 3,
+                "fallback": {
+                  "raw": "fallback"
+                },
+                "raw": "raw",
+                "parts": [
+                  {
+                    "key": "misc.part"
+                  }
+                ],
+                "sepKey": "misc.sep",
+                "sep": " · ",
+                "format": "clock",
+                "num": 1.5
+              },
+              "note": "cloud",
+              "sampleN": 1200
+            },
+            "linked": true,
+            "hidden": true,
+            "depleted": true
           }
         ]
       }
@@ -733,7 +775,51 @@ const STATE_TEMPLATE: &str = r##"{
         ],
         "pos": 2,
         "source": "joust",
-        "position": 3
+        "position": 3,
+        "sourceText": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        },
+        "positionText": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
       }
     ],
     "modelTainted": true,
@@ -897,7 +983,49 @@ const STATE_TEMPLATE: &str = r##"{
         "rarity": "COMMON",
         "initial": 2,
         "remaining": 2,
-        "premium": 0
+        "premium": 0,
+        "drawOdds": {
+          "pct": "3.8%",
+          "within": [
+            {
+              "draws": 2,
+              "pct": "7.7%"
+            },
+            {
+              "draws": 3,
+              "pct": "11.5%"
+            }
+          ]
+        },
+        "meta": {
+          "line": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "note": "cloud",
+          "sampleN": 1200
+        },
+        "linked": true,
+        "hidden": true,
+        "depleted": true
       }
     ],
     "deckImported": true,
@@ -954,7 +1082,51 @@ const STATE_TEMPLATE: &str = r##"{
         ],
         "pos": 2,
         "source": "reveal",
-        "position": "bottom"
+        "position": "bottom",
+        "sourceText": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        },
+        "positionText": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
       }
     ],
     "arenaPackageHints": [
