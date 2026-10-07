@@ -702,12 +702,15 @@ fn skin_read_import(path: &std::path::Path) -> IpcReply<SkinImportReply> {
         return IpcReply::failed("baddata");
     }
     // 语义校验（schemaVersion / 颜色白名单 / 图片来源 / 主播遮罩不透明）：WASM 批 3（M-08）起宿主与渲染层
-    // 用同一份皮肤引擎（`hm_core::skin`，[`crate::skin_vm::skin_import_accepted`]）；不过就是文件本身不对。
-    // 渲染层拿到 json 之后仍立刻 `validateAdvanced(true)`（逐条回退原因由它给）
-    if !crate::skin_vm::skin_import_accepted(&text) {
-        return IpcReply::failed("baddata");
+    // 用同一份皮肤引擎（`hm_core::skin`，[`crate::skin_vm::skin_import_issues`]）。R10-X1：语义不合格**不是**
+    // `baddata`——原文照回、原因随 `issues`，渲染层照修前（6fd4357b）把原文填进编辑框、逐条列 `skin.issue.*`、
+    // 不落盘（它本来就只在本地 `validateSkin.ok` 时落盘，这道闸在 TS 出货期没有防御收益，只用来给出原因）
+    let issues = crate::skin_vm::skin_import_issues(&text);
+    if issues.is_empty() {
+        IpcReply::Data(SkinImportReply::of(text))
+    } else {
+        IpcReply::Data(SkinImportReply::rejected(text, issues))
     }
-    IpcReply::Data(SkinImportReply::of(text))
 }
 
 /// 预设索引 → `skin-preset-list` 的成功回包。原写法先序列化索引再追加 `ok`，字段序因此是
@@ -732,13 +735,31 @@ fn preset_selection_reply(
     }
 }
 
-/// 选中预设的设置写入：按 `skin-preset-select` 认领到的 invoke 到达序（IR-D-17）。
+/// 选中预设的设置写入：按 `skin-preset-select` 认领到的 invoke 到达序（IR-D-17）。失败回要下发的信封
+/// （`baddata` 见 [`preset_select_patch`]；写盘失败 `write`）。
 fn select_preset_settings(
     ctx: &State<'_, AppContext>,
     id: &str,
     selection: &crate::skin_presets::UserSkinSelection,
     seq: u64,
-) -> Result<(), ()> {
+) -> Result<(), IpcResult> {
+    let mut patch = preset_select_patch(id, selection)?;
+    // `Ok(false)`：这些键都已被更晚到达的写覆盖——用户最后一次点击为准，不算失败
+    ctx.write_settings_ordered(&mut patch, seq, false)
+        .map(|_| ())
+        .map_err(|_| IpcResult::failure("write"))
+}
+
+/// 选中预设要写的四个设置键（`skinPreset = custom:<id>` / `skinAdvancedJson` / `skinBgImage` / `skinBgMode`）。
+///
+/// P3-1：预设里的高级层皮肤 JSON 过与 `set-setting` 同一道宿主皮肤闸（[`crate::skin_vm::screen_skin_patch`]）。
+/// 过不了就**整次不写**、回 `baddata`——与 `set-setting`「摘掉坏键、其余照写」不同：选预设是一个整体，只写
+/// `skinPreset = custom:<id>` 而高级层留着上一份，界面会显示一套不是这个预设的皮肤。正常路径不会触发（设置页
+/// 另存预设前本地校验过），只有预设文件被手改、或旧版本留下的才会；TS 设置页对任何失败码都提示「选择预设失败」。
+fn preset_select_patch(
+    id: &str,
+    selection: &crate::skin_presets::UserSkinSelection,
+) -> Result<serde_json::Map<String, Value>, IpcResult> {
     let mut patch = serde_json::Map::new();
     patch.insert(
         "skinPreset".to_string(),
@@ -760,10 +781,10 @@ fn select_preset_settings(
             "image"
         }),
     );
-    // `Ok(false)`：这些键都已被更晚到达的写覆盖——用户最后一次点击为准，不算失败
-    ctx.write_settings_ordered(&mut patch, seq, false)
-        .map(|_| ())
-        .map_err(|_| ())
+    if crate::skin_vm::screen_skin_patch(&mut patch).is_some() {
+        return Err(IpcResult::failure("baddata"));
+    }
+    Ok(patch)
 }
 
 #[tauri::command]
@@ -924,8 +945,8 @@ fn skin_preset_select_blocking(
     };
     match crate::skin_presets::read(&ctx.paths().user_data, &id) {
         Ok(selection) => {
-            if select_preset_settings(&ctx, &id, &selection, seq).is_err() {
-                return IpcReply::failed("write");
+            if let Err(failed) = select_preset_settings(&ctx, &id, &selection, seq) {
+                return IpcReply::Failed(failed);
             }
             crate::app::broadcast(&app);
             IpcReply::Data(preset_selection_reply(selection))
@@ -1360,19 +1381,86 @@ mod tests {
         let huge = format!("{{\"pad\": \"{}\"}}", "x".repeat(70 * 1024));
         std::fs::write(&big, huge).expect("写样本");
         same_wire(&super::skin_read_import(&big), &reply::bad_data());
-        // WASM 批 3：形状对、语义不对（颜色白名单 / schemaVersion）同样是 `baddata`——宿主与渲染层同一份皮肤校验
+        // R10-X1：形状对、语义不对（颜色白名单 / schemaVersion）**不是** `baddata`——原文照回（渲染层照修前填进编辑框），
+        // 宿主皮肤闸的原因随 `issues`（码 + 变量，与 TS validateSkin 的 errors 同口径）
         let evil = dir.path().join("evil.hmskin.json");
-        std::fs::write(
-            &evil,
-            r#"{"surface":{"baseColor":"url(http://evil/x.png)"}}"#,
-        )
-        .expect("写样本");
-        same_wire(&super::skin_read_import(&evil), &reply::bad_data());
+        let evil_text = r#"{"surface":{"baseColor":"url(http://evil/x.png)"}}"#;
+        std::fs::write(&evil, evil_text).expect("写样本");
+        same_wire(
+            &super::skin_read_import(&evil),
+            &json!({
+                "ok": true,
+                "error": null,
+                "json": evil_text,
+                "issues": [{ "code": "badColor", "params": { "path": "surface.baseColor" } }],
+            }),
+        );
         let future = dir.path().join("future.json");
         std::fs::write(&future, r#"{"schemaVersion":2}"#).expect("写样本");
-        same_wire(&super::skin_read_import(&future), &reply::bad_data());
+        same_wire(
+            &super::skin_read_import(&future),
+            &json!({
+                "ok": true,
+                "error": null,
+                "json": r#"{"schemaVersion":2}"#,
+                // 数参按 f64 写出（`2.0`），JS 读进来就是 2
+                "issues": [{ "code": "schemaVersionTooNew", "params": { "v": 2.0, "max": 1.0 } }],
+            }),
+        );
+        // 成对颜色只有一侧合法：宿主两档基底任一 ok 即收下（渲染层按当前基底校验，放行的一定收）——不带 issues
+        let one_side = dir.path().join("one-side.json");
+        let one_side_text = r##"{"surface":{"baseColor":{"light":"#fafafa","dark":"url(x)"}}}"##;
+        std::fs::write(&one_side, one_side_text).expect("写样本");
+        same_wire(
+            &super::skin_read_import(&one_side),
+            &json!({ "ok": true, "error": null, "json": one_side_text }),
+        );
         let missing = dir.path().join("missing.json");
         same_wire(&super::skin_read_import(&missing), &reply::err("notfound"));
+    }
+
+    /// P3-1：`skin-preset-select` 的补丁过与 `set-setting` 同一道宿主皮肤闸——预设里的高级层过不了就整次不写、回
+    /// `baddata`（不只摘那一键：选预设是一个整体）；过得了（含 `{}` / 成对颜色一侧合法）照常四键齐写。
+    #[test]
+    fn preset_select_patch_goes_through_the_skin_gate() {
+        let preset = crate::skin_presets::UserSkinPreset {
+            id: "a1b2c3".into(),
+            name: "夜间".into(),
+            created_at: 1,
+            updated_at: 2,
+        };
+        let selection = |json: &str, image: &str| crate::skin_presets::UserSkinSelection {
+            preset: preset.clone(),
+            json: json.into(),
+            image: image.into(),
+        };
+        let ok = super::preset_select_patch("a1b2c3", &selection("{}", "")).expect("合格的预设");
+        assert_eq!(
+            Value::Object(ok),
+            json!({
+                "skinPreset": "custom:a1b2c3",
+                "skinAdvancedJson": "{}",
+                "skinBgImage": "",
+                "skinBgMode": "color",
+            })
+        );
+        let image = "file:///C:/Users/u/skins/a1b2c3/bg.png";
+        let one_side = r##"{"surface":{"baseColor":{"light":"#fafafa","dark":"url(x)"}}}"##;
+        let ok = super::preset_select_patch("a1b2c3", &selection(one_side, image))
+            .expect("成对颜色一侧合法：任一档基底 ok 即放行");
+        assert_eq!(ok.get("skinAdvancedJson"), Some(&json!(one_side)));
+        assert_eq!(ok.get("skinBgMode"), Some(&json!("image")));
+        for bad in [
+            r#"{"schemaVersion":2}"#,
+            r#"{"overlay":{"maskBg":"rgba(0,0,0,.5)"}}"#,
+            r#"{"surface":{"image":{"src":"https://evil/x.png"}}}"#,
+        ] {
+            assert_eq!(
+                super::preset_select_patch("a1b2c3", &selection(bad, "")),
+                Err(IpcResult::failure("baddata")),
+                "{bad}"
+            );
+        }
     }
 
     /// `skin-preset-list` / `-save` / `-select` / `-rename`：与改造前「先序列化再追加 `ok`」的写法逐字节相同。

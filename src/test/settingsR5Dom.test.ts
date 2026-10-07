@@ -585,6 +585,192 @@ test('设置页 r5：计数器五小节 / 死控件清零 / 模式档位 / 依�
       );
 
       await t.test(
+        'R10-X1：宿主皮肤闸不收的文件照修前（6fd4357b）处理——编辑框填入、逐条列 skin.issue.* 原因、不落盘、不弹 toast',
+        async () => {
+          const ta = () => h.el('#set-skin-json') as unknown as HTMLElement & { value: string };
+          const advancedWrites = (): number =>
+            h.bridge
+              .argsOf('setSetting')
+              .filter((a) => a[0] && 'skinAdvancedJson' in (a[0] as Record<string, unknown>))
+              .length;
+          /** 已有的 toast 打上标记，只看本次点击新弹的（toast 栈会留着前面子用例的几条） */
+          const markToasts = (): void => {
+            for (const el of Array.from(ctx.document.querySelectorAll('#toast-host .toast'))) {
+              (el as unknown as HTMLElement).dataset.seen = '1';
+            }
+          };
+          const freshToasts = (): string[] =>
+            Array.from(ctx.document.querySelectorAll('#toast-host .toast'))
+              .filter((el) => !(el as unknown as HTMLElement).dataset.seen)
+              .map((el) => (el.textContent ?? '').trim());
+          const errNotes = (): string[] =>
+            Array.from(ctx.document.querySelectorAll('#skin-warn-host .note.err')).map((el) =>
+              (el.textContent ?? '').trim(),
+            );
+
+          // ① 形状对、语义不对：宿主原文照回 + issues。修前宿主不验语义、渲染层照样填入并本地校验列原因；
+          //    w3-host-skin 之后一度改成笼统的「不是合法的皮肤 JSON」toast、编辑框不动（验收退回 R10-X1）
+          const bad = '{"surface":{"baseColor":"url(http://evil/x.png)"}}';
+          const badColor = fill(ZH['skin.issue.badColor']!, { path: 'surface.baseColor' });
+          h.bridge.reply('skinImport', () =>
+            Promise.resolve({
+              ok: true,
+              error: null,
+              json: bad,
+              issues: [{ code: 'badColor', params: { path: 'surface.baseColor' } }],
+            }),
+          );
+          markToasts();
+          const writesBefore = advancedWrites();
+          h.el('#btn-skin-import').click();
+          await flush();
+          assert.equal(ta().value, bad, '编辑框应照修前填入文件原文');
+          assert.equal(advancedWrites(), writesBefore, '不合格的高级层不落盘');
+          assert.ok(h.el('#skin-msg').classList.contains('err'), h.el('#skin-msg').className);
+          assert.ok(h.text('#skin-msg').includes(badColor), h.text('#skin-msg'));
+          const notes = errNotes();
+          assert.equal(notes.length, 1, `逐条列原因：${notes.join(' | ')}`);
+          assert.ok(notes[0]!.includes(badColor), notes[0]);
+          const fresh = freshToasts();
+          assert.ok(
+            !fresh.some((s) => s.includes(ZH['skin.err.importBadData']!)),
+            `语义不合格不再弹笼统的「不是合法的皮肤 JSON」：${fresh.join(' | ')}`,
+          );
+          assert.ok(
+            !fresh.some((s) => s.includes(ZH['toast.imported']!)),
+            `不合格不弹「已导入」：${fresh.join(' | ')}`,
+          );
+
+          // ② 两侧引擎漂移（本地放行、宿主不收）：以宿主为准——不落盘，列宿主给的原因
+          h.bridge.reply('skinImport', () =>
+            Promise.resolve({
+              ok: true,
+              error: null,
+              json: '{}',
+              issues: [{ code: 'maskOpaque' }],
+            }),
+          );
+          markToasts();
+          const writesBefore2 = advancedWrites();
+          h.el('#btn-skin-import').click();
+          await flush();
+          assert.equal(ta().value, '{}');
+          assert.equal(advancedWrites(), writesBefore2, '宿主不收的不落盘（落了也会被宿主闸摘掉）');
+          assert.ok(h.el('#skin-msg').classList.contains('err'), h.el('#skin-msg').className);
+          assert.ok(
+            h.text('#skin-msg').includes(ZH['skin.issue.maskOpaque']!),
+            h.text('#skin-msg'),
+          );
+          assert.ok(
+            errNotes().some((s) => s.includes(ZH['skin.issue.maskOpaque']!)),
+            errNotes().join(' | '),
+          );
+          assert.ok(!freshToasts().some((s) => s.includes(ZH['toast.imported']!)));
+
+          // ③ 宿主收下（不带 issues）：照修前本地校验通过即落盘并弹「已导入」
+          const good = '{"schemaVersion":1,"name":"夜"}';
+          h.bridge.reply('skinImport', () =>
+            Promise.resolve({ ok: true, error: null, json: good }),
+          );
+          markToasts();
+          h.el('#btn-skin-import').click();
+          await flush();
+          assert.equal(
+            h.lastPatchWith('skinAdvancedJson')?.skinAdvancedJson,
+            good,
+            '合格的照修前落盘',
+          );
+          // 真机上宿主落盘后回推一帧（state 回声），编辑框按回声里的值回填；假桥不自动回声，这里照推一帧
+          h.show({
+            ...h.bridge.state,
+            settings: { ...h.bridge.state.settings, skinAdvancedJson: good },
+          });
+          assert.equal(ta().value, good);
+          assert.ok(
+            freshToasts().some((s) => s.includes(ZH['toast.imported']!)),
+            freshToasts().join(' | '),
+          );
+
+          // ④ 形状不对（扩展名 / 超长 / 不是 JSON / 非对象）仍是宿主 baddata → 原来的笼统 toast，编辑框不动
+          h.bridge.reply('skinImport', () => Promise.resolve({ ok: false, error: 'baddata' }));
+          markToasts();
+          h.el('#btn-skin-import').click();
+          await flush();
+          assert.equal(ta().value, good, 'baddata 不碰编辑框');
+          assert.ok(
+            freshToasts().some((s) => s.includes(ZH['skin.err.importBadData']!)),
+            freshToasts().join(' | '),
+          );
+          h.bridge.reply('skinImport', () => Promise.resolve({ ok: false, error: 'cancel' }));
+        },
+      );
+
+      await t.test(
+        'P3-2：多键 set-setting 里 skinAdvancedJson 被宿主皮肤闸摘掉 → 列出原因、这一键记失败、不再提示「已保存」',
+        async () => {
+          const toastsNow = (): string[] =>
+            Array.from(ctx.document.querySelectorAll('#toast-host .toast')).map((el) =>
+              (el.textContent ?? '').trim(),
+            );
+          for (const el of Array.from(ctx.document.querySelectorAll('#toast-host .toast'))) {
+            (el as unknown as HTMLElement).dataset.seen = '1';
+          }
+          const freshToasts = (): string[] =>
+            Array.from(ctx.document.querySelectorAll('#toast-host .toast'))
+              .filter((el) => !(el as unknown as HTMLElement).dataset.seen)
+              .map((el) => (el.textContent ?? '').trim());
+          // 皮肤画廊「恢复上一个」：快照里的高级层是旧版本留下的、过不了宿主闸（其余键照写）
+          const bad = '{"schemaVersion":2}';
+          h.show(
+            expertState({
+              prevSettingsSnapshot: JSON.stringify({
+                __v: 2,
+                skin: { skinAccent: '#112233', skinAdvancedJson: bad },
+              }),
+            }),
+          );
+          h.bridge.reply('setSetting', (patch) =>
+            Promise.resolve(
+              'skinAdvancedJson' in (patch as Record<string, unknown>)
+                ? {
+                    ok: true,
+                    error: null,
+                    skinIssues: [{ code: 'schemaVersionTooNew', params: { v: 2, max: 1 } }],
+                  }
+                : { ok: true, error: null },
+            ),
+          );
+          h.el('#skin-presets .skin-card[data-role="restore"]').click();
+          await flush();
+          assert.equal(
+            h.lastPatchWith('skinAdvancedJson')?.skinAdvancedJson,
+            bad,
+            '前提：恢复补丁带着高级层',
+          );
+          const reason = fill(ZH['skin.issue.schemaVersionTooNew']!, { v: 2, max: 1 });
+          assert.ok(h.el('#skin-msg').classList.contains('err'), h.el('#skin-msg').className);
+          assert.ok(h.text('#skin-msg').includes(reason), h.text('#skin-msg'));
+          assert.ok(
+            Array.from(ctx.document.querySelectorAll('#skin-warn-host .note.err')).some((el) =>
+              (el.textContent ?? '').includes(reason),
+            ),
+            '逐条列原因（.note.err）',
+          );
+          const fresh = freshToasts();
+          assert.ok(
+            fresh.some((s) => s.includes(ZH['toast.settingFailed']!)),
+            `被摘的那一键按失败提示：${fresh.join(' | ')} / 全部：${toastsNow().join(' | ')}`,
+          );
+          assert.ok(
+            !fresh.some((s) => s.includes(ZH['toast.saved']!)),
+            `高级层没写成不该提示「已保存」：${fresh.join(' | ')}`,
+          );
+          h.bridge.reply('setSetting', () => Promise.resolve({ ok: true, error: null }));
+          h.show(expertState());
+        },
+      );
+
+      await t.test(
         'IR-E-15：导入卡组时引擎未就绪（unavailable）不再说成「无法识别卡组码」',
         async () => {
           h.bridge.reply('importDeck', () => Promise.resolve({ ok: false, error: 'unavailable' }));

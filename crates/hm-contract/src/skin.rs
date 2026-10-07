@@ -74,7 +74,8 @@ pub use simple::{
     BaseSwitchPatch, SkinSettings,
 };
 pub use validate::{
-    advanced_json_accepted, utf8_bytes, validate_skin_str, validate_skin_value, SkinValidation,
+    advanced_json_accepted, advanced_json_issues, utf8_bytes, validate_skin_str,
+    validate_skin_value, SkinValidation,
 };
 pub use vars::{
     resolved_surface_tone, skin_to_css_vars, tile_surface_tone, FILL_MIN_CONTRAST,
@@ -329,26 +330,49 @@ pub struct SkinJson {
 /* ═══════════════════════ 提示（D1-09） ═══════════════════════ */
 
 /// 校验 / 守卫 / 兜底产生的提示码：渲染层按 `skin.issue.<code>` 取当前语言的模板格式化。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// 线上字面量 = [`SkinIssueCode::as_str`]（r10-accept-fix4 起随 [`SkinIssueVM`] 进回包；TS 同名联合
+/// `shared/skin.ts` 的 `SkinIssueCode` 与生成物逐值相同，由 skin.test 的 locale 对拍与本模块测试锁）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum SkinIssueCode {
+    #[serde(rename = "imageSrc")]
     ImageSrc,
+    #[serde(rename = "tooLarge")]
     TooLarge,
+    #[serde(rename = "jsonParse")]
     JsonParse,
+    #[serde(rename = "notObject")]
     NotObject,
+    #[serde(rename = "schemaVersionInvalid")]
     SchemaVersionInvalid,
+    #[serde(rename = "schemaVersionTooNew")]
     SchemaVersionTooNew,
+    #[serde(rename = "badColor")]
     BadColor,
+    #[serde(rename = "badRgbTriple")]
     BadRgbTriple,
+    #[serde(rename = "maskOpaque")]
     MaskOpaque,
+    #[serde(rename = "glassMinAlpha")]
     GlassMinAlpha,
+    #[serde(rename = "motionReduce")]
     MotionReduce,
+    #[serde(rename = "classScheme")]
     ClassScheme,
+    #[serde(rename = "semanticScheme")]
     SemanticScheme,
+    #[serde(rename = "v1SemanticOnly")]
     V1SemanticOnly,
+    #[serde(rename = "unknownKeys")]
     UnknownKeys,
+    #[serde(rename = "contrastFallback")]
     ContrastFallback,
+    #[serde(rename = "warnAmber")]
     WarnAmber,
+    #[serde(rename = "hueGuard")]
     HueGuard,
+    #[serde(rename = "contrastFixed")]
     ContrastFixed,
 }
 
@@ -404,7 +428,12 @@ impl SkinIssueCode {
 }
 
 /// 提示参数值（TS `Record<string, string | number>` 的值；`n` 为数时渲染层走复数）。
-#[derive(Debug, Clone, PartialEq)]
+///
+/// 线上是裸数 / 裸串（`untagged`，TS `number | string`）。数按 serde_json 的 f64 口径写出（`64.0`），JS 读进来
+/// 就是 `64`；Rust 渲染方（hm-ui）插值时须按 JS `String(n)` 口径格式化（`64`，不是 `64.0`）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(untagged)]
 pub enum SkinIssueParam {
     Num(f64),
     Text(String),
@@ -444,6 +473,37 @@ impl SkinIssue {
     pub fn param(&self, key: &str) -> Option<&SkinIssueParam> {
         self.params.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
     }
+
+    /// 线上形状（[`SkinIssueVM`]）：参数按产出序；没有参数时 `params` 缺省（同 TS `issue(code)` 不带 `params`）。
+    #[must_use]
+    pub fn to_vm(&self) -> SkinIssueVM {
+        SkinIssueVM {
+            code: self.code,
+            params: (!self.params.is_empty()).then(|| {
+                self.params
+                    .iter()
+                    .map(|(k, v)| ((*k).to_string(), v.clone()))
+                    .collect()
+            }),
+        }
+    }
+}
+
+/// 一条皮肤提示的线上形状（TS `shared/skin.ts` 的 `SkinIssue`：`{ code, params? }`，结构上可直接喂给设置页的
+/// `skinIssueText` / `renderSkinNotes`）。
+///
+/// 宿主皮肤闸的原因随回包下发（r10-accept-fix4 / R10-X1）：`skin-import` 的 `SkinImportReply.issues`、
+/// `set-setting` 的 `IpcApplied.skinIssues`、`restore-prev-settings` 的 `RestorePrevSettingsReply.skinIssues`。
+/// 渲染：模板键 `skin.issue.<code>`，变量即 `params`；`params.n` 为数时走复数（`fmtPlural`，英文 n = 1 取 `.one`）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(optional_fields))]
+pub struct SkinIssueVM {
+    /// 提示码：模板键 `skin.issue.<code>`
+    pub code: SkinIssueCode,
+    /// 模板变量（`{path}` / `{n}` / `{v}` …）；没有变量的码缺省
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<IndexMap<String, SkinIssueParam>>,
 }
 
 /* ═══════════════════════ 取色 ═══════════════════════ */

@@ -44,7 +44,23 @@ import {
   builderStandardSetsStaleVisible,
 } from '../shared/deckBuilder.js';
 import { hsPathShapeValid, SETTING_ROWS } from '../shared/settingsMeta.js';
-import type { SettingAside, SettingControl, SettingRowSchema } from '../shared/contract/index.js';
+import type {
+  SettingAside,
+  SettingControl,
+  SettingRowSchema,
+  SkinFrameVM,
+  SkinHostsVM,
+  SkinVM,
+} from '../shared/contract/index.js';
+import {
+  clampPanelAlpha,
+  deriveSimple,
+  resolvedSurfaceTone,
+  skinToCssVars,
+  tileSurfaceTone,
+  validateSkin,
+  type SkinSettings,
+} from '../shared/skin.js';
 import {
   SPECIAL_COUNTER_IDS,
   SPECIAL_COUNTER_TONE,
@@ -133,6 +149,12 @@ interface Vectors {
   builderCapFor: [number, number][];
   /** r11-host-p3（D-18）：`standard_sets_stale_visible` 的 [format, cardSetsDegraded, 显示] */
   builderStandardSetsStaleVisible: [number, boolean | null, boolean][];
+  /** r10-accept-fix4（P3-3）：Rust `skin_frame_vm`（输入经 `skin_vm::skin_inputs` 从设置 JSON 取）逐组 [名字, 13 个皮肤设置键, SkinFrameVM] */
+  skinFrameVm: {
+    name: string;
+    settings: SkinSettings & { overlayOpacity: number };
+    vm: SkinFrameVM;
+  }[];
   /** r7-wasm0a：Rust `SPECIAL_COUNTER_IDS` 逐项的 serde 名（设置 counterModes 的键序） */
   specialCounterIds: string[];
   /** r7-wasm0a：Rust `AppSettings::default()` 里的 `show*` 模块开关 [键, 出厂值]，按字段序 */
@@ -549,5 +571,66 @@ test('r11-host-p3（D-18）：组卡器规则 deckBuilder.ts 与 Rust deck_rules
       visible,
       `builderStandardSetsStaleVisible(${format}, ${degraded})`,
     );
+  }
+});
+
+/* ───────────── r10-accept-fix4（P3-3）：宿主 SkinVM ↔ TS 注入器（TS 悬浮层改读 SkinVM 之前两份并存） ───────────── */
+
+/**
+ * TS 注入器同口径（`renderer/src/skin.ts` 的 resolveSkin + applySkinFromSettings 写的宿主属性，去掉 DOM 与底图协议改写）：
+ * 预设 → 简单层 → 高级层（validateSkin.ok 才采纳）→ 令牌表 + data-base / data-tile-tone / 两个 scheme / --panel-alpha。
+ */
+function tsSkinVm(
+  s: SkinSettings & { overlayOpacity: number },
+  prefersLight: boolean,
+  host: 'main' | 'overlay',
+): SkinVM {
+  const simple = deriveSimple(s, prefersLight);
+  const advanced = validateSkin(s.skinAdvancedJson || '{}', simple);
+  const skin = advanced.ok ? advanced.skin : simple;
+  const tileTone = tileSurfaceTone(skin, host);
+  const vm: SkinVM = {
+    cssVars: skinToCssVars(skin, host),
+    base: resolvedSurfaceTone(skin),
+    tileTone,
+    classScheme: skin.semantic.classScheme,
+    semanticScheme: skin.semantic.semanticScheme,
+  };
+  if (host !== 'main') vm.panelAlpha = clampPanelAlpha(s.overlayOpacity, s.skinPreset, tileTone);
+  return vm;
+}
+
+test('P3-3：宿主 SkinVM（主窗 / 悬浮层；跟随系统时另带系统浅色两套）与 TS 注入器逐键一致', () => {
+  const cases = V.skinFrameVm;
+  assert.ok(
+    Array.isArray(cases) && cases.length >= 13,
+    'vectors.ts 缺 skinFrameVm（或组数塌了）：改了 Rust 皮肤引擎 / 向量后执行 HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract',
+  );
+  // 覆盖面：深 / 浅 / 跟随系统三档基底，简单层与高级层都在
+  assert.deepEqual([...new Set(cases.map((c) => c.settings.skinBase))].sort(), [
+    'auto',
+    'dark',
+    'light',
+  ]);
+  assert.ok(cases.some((c) => c.settings.skinAdvancedJson === '{}'));
+  assert.ok(cases.some((c) => c.settings.skinAdvancedJson !== '{}'));
+  for (const c of cases) {
+    assert.equal(
+      c.vm.autoLight !== undefined,
+      c.settings.skinBase === 'auto',
+      `${c.name}：autoLight 只在基底 auto 时出现`,
+    );
+    const sets: [string, boolean, SkinHostsVM][] = [['系统深色', false, c.vm]];
+    if (c.vm.autoLight) sets.push(['系统浅色', true, c.vm.autoLight]);
+    for (const [label, prefersLight, hosts] of sets) {
+      for (const host of ['main', 'overlay'] as const) {
+        const want = hosts[host];
+        const got = tsSkinVm(c.settings, prefersLight, host);
+        const where = `${c.name} / ${label} / ${host}`;
+        assert.deepEqual(got, want, where);
+        // 令牌写入序：Rust IndexMap 插入序 = TS skinToCssVars 写入序（注入器逐键 setProperty）
+        assert.deepEqual(Object.keys(got.cssVars), Object.keys(want.cssVars), `${where}：令牌键序`);
+      }
+    }
   }
 });

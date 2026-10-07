@@ -88,6 +88,20 @@ overlay: SkinVM,
  */
 autoLight?: SkinHostsVM, };
 
+export type SkinIssueCode = "imageSrc" | "tooLarge" | "jsonParse" | "notObject" | "schemaVersionInvalid" | "schemaVersionTooNew" | "badColor" | "badRgbTriple" | "maskOpaque" | "glassMinAlpha" | "motionReduce" | "classScheme" | "semanticScheme" | "v1SemanticOnly" | "unknownKeys" | "contrastFallback" | "warnAmber" | "hueGuard" | "contrastFixed";
+
+export type SkinIssueParam = number | string;
+
+export type SkinIssueVM = { 
+/**
+ * 提示码：模板键 `skin.issue.<code>`
+ */
+code: SkinIssueCode, 
+/**
+ * 模板变量（`{path}` / `{n}` / `{v}` …）；没有变量的码缺省
+ */
+params?: Record<string, SkinIssueParam>, };
+
 export type UiMode = "normal" | "expert";
 
 export type CounterVis = "auto" | "always" | "never";

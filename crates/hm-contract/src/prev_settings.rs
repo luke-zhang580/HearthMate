@@ -217,6 +217,9 @@ pub struct RestorePrevSettingsReply {
     /// 设置已落盘、但没生效的副作用名（同 `IpcApplied.applyErrors`）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub apply_errors: Option<Vec<String>>,
+    /// 快照里的 `skinAdvancedJson` 没过宿主皮肤闸、被摘掉的原因（该键没写，同 `IpcApplied.skinIssues`）；缺省 = 没摘
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skin_issues: Option<Vec<crate::skin::SkinIssueVM>>,
 }
 
 #[cfg(test)]
@@ -453,12 +456,33 @@ mod tests {
             ok: true,
             restored: true,
             apply_errors: None,
+            skin_issues: None,
         });
         let v = serde_json::to_value(&ok).expect("序列化");
         assert_eq!(v, json!({ "ok": true, "restored": true }));
         assert_eq!(
             serde_json::from_value::<IpcReply<RestorePrevSettingsReply>>(v).expect("读回"),
             ok
+        );
+        // P3-1：快照里的高级层被宿主皮肤闸摘掉时原因随回包（追加在末尾）
+        let screened: IpcReply<RestorePrevSettingsReply> =
+            IpcReply::Data(RestorePrevSettingsReply {
+                ok: true,
+                restored: true,
+                apply_errors: None,
+                skin_issues: Some(vec![crate::skin::SkinIssueVM {
+                    code: crate::skin::SkinIssueCode::MaskOpaque,
+                    params: None,
+                }]),
+            });
+        let v = serde_json::to_value(&screened).expect("序列化");
+        assert_eq!(
+            v,
+            json!({ "ok": true, "restored": true, "skinIssues": [{ "code": "maskOpaque" }] })
+        );
+        assert_eq!(
+            serde_json::from_value::<IpcReply<RestorePrevSettingsReply>>(v).expect("读回"),
+            screened
         );
         let failed: IpcReply<RestorePrevSettingsReply> =
             serde_json::from_value(json!({ "ok": false, "error": "write" })).expect("读回");
