@@ -309,9 +309,10 @@ pub(crate) fn CountersSection() -> impl IntoView {
         ctx.state.with(|s| {
             let s = s.as_deref();
             let empty = CounterModes::default();
-            let (saved, mode) = s.map_or((&empty, UiMode::Normal), |s| {
-                (&s.settings.counter_modes, s.settings.ui_mode)
-            });
+            let (saved, mode) = match s {
+                Some(s) => (&s.settings.counter_modes, s.settings.ui_mode),
+                None => (&empty, UiMode::Normal),
+            };
             let table = with_pending(|p| {
                 if s.is_some() {
                     p.reconcile(saved);
@@ -346,7 +347,10 @@ pub(crate) fn CountersSection() -> impl IntoView {
         // 以「落盘 ⊕ 待确认层」为底重建全表：只有本格与其它未回流的改动是差量
         let merged = ctx.state.with_untracked(|s| {
             let empty = CounterModes::default();
-            let saved = s.as_deref().map_or(&empty, |s| &s.settings.counter_modes);
+            let saved = match s.as_deref() {
+                Some(s) => &s.settings.counter_modes,
+                None => &empty,
+            };
             with_pending(|p| {
                 p.set(id, side, vis);
                 p.merged(saved)
