@@ -39,6 +39,16 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'MatchShareCardVM.bgWinCut': 'WASM 页面读（TS 不读）',
   'MatchSummary.shareCard': 'WASM 页面读（TS 不读）',
   'StatusVM.arenaContext': 'WASM 页面读（TS 不读）',
+  // ── WASM 批 2（w2-host-matches）：hm-ui 战绩页读宿主的段位折线 / 月度趋势 / 筛选选项 / 战棋四格 / 单局留牌对比；TS 渲染层照旧本地算 ──
+  'MatchSummary.rankSeries': 'WASM 页面读（TS 不读）',
+  'MatchSummary.monthTrend': 'WASM 页面读（TS 不读）',
+  'MatchSummary.filterOptions': 'WASM 页面读（TS 不读）',
+  'MatchSummary.bgOnlyMetrics': 'WASM 页面读（TS 不读）',
+  'MatchRankSeriesVM.omitted': 'WASM 页面读（TS 不读）',
+  'MatchRatingCurveVM.omitted': 'WASM 页面读（TS 不读）',
+  'MatchMonthBarVM.heightPct': 'WASM 页面读（TS 不读）',
+  'MatchMonthBarVM.yearMark': 'WASM 页面读（TS 不读）',
+  'MatchMulliganViewVM.decisions': 'WASM 页面读（TS 不读）',
   // ── 待接：界面少一条应有的提示（IR2-D-14 点名，归 UI / 悬浮层包） ──
   'MetaStatEntry.mullWrN': '待接：界面缺提示', // 调度留牌胜率不给样本量
   'MetaStatEntry.mullWrReliable': '待接：界面缺提示', // 调度留牌胜率不标「样本少」
