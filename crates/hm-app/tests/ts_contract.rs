@@ -44,6 +44,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use hm_core::ipc::*;
+use hm_core::match_views::*;
 use hm_core::types::*;
 use ts_rs::TS;
 
@@ -349,6 +350,8 @@ fn modules() -> Vec<Module> {
                 MatchMonthBarVM,
                 MatchMonthTrendVM,
                 MatchBgOnlyMetricsVM,
+                // r10 补缺（hm_contract::match_views）：名次色档 / 四宫格行 / 战棋统计卡
+                PlaceTone,
                 MatchSummary,
                 SavedDeck,
                 ArenaWrKind,

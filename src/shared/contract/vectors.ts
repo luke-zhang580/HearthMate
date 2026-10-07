@@ -1545,6 +1545,7 @@ export const CONTRACT_VECTORS = {
     "OwnHandCardVM",
     "PendingMatchWritesVM",
     "PickHsInstallDirReply",
+    "PlaceTone",
     "PoolSource",
     "PossibleCardVM",
     "ProxyMode",

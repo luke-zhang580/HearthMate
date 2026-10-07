@@ -317,7 +317,11 @@ rate: number,
 /**
  * 有名次的局数
  */
-n: number, duo: boolean, };
+n: number, duo: boolean, 
+/**
+ * `avg` 的色档（r10 补缺：指标卡④ 的形状通道，TS `placeShape`）；宿主恒给
+ */
+avgTone?: PlaceTone, };
 
 export type MatchShareBgHeroVM = { name: string, games: number, 
 /**
@@ -369,7 +373,17 @@ bgPlaces: Array<number>,
 /**
  * 名次墙的胜线（单人前四 = 4 / Duo 前二 = 2）：名次大于它的柱子画红
  */
-bgWinCut: number, };
+bgWinCut: number, 
+/**
+ * `rate` 的色阶（r10 补缺：战绩页指标卡① 胜率大数的形状 / 颜色通道，TS `renderMatchMetrics` 的
+ * `wrShape` / `wrTone`）；宿主恒给
+ */
+rateTone?: WrTone, 
+/**
+ * 胜率样本少（非战棋有局且分出胜负的局数 < 200，§3.6）：指标卡① 副行叠 ○「样本 n」（r10 补缺，
+ * TS `renderMatchMetrics`）；宿主恒给
+ */
+lowSample?: boolean, };
 
 export type MatchRankPointVM = { ts: number, 
 /**
@@ -497,7 +511,13 @@ rate?: number,
 /**
  * 最佳名次（名次墙第一个非零档；没有名次墙时有第一名记 1）；判不出时缺省
  */
-best?: number, };
+best?: number, 
+/**
+ * `avg` 的色档（r10 补缺：TS `placeShape`）；`avg` 缺省时缺省
+ */
+avgTone?: PlaceTone, };
+
+export type PlaceTone = "good" | "neutral" | "bad";
 
 export type MatchSummary = { w: number, l: number, tied: number, total: number, byClass: Record<string, MatchSummaryBucket>, vsClass: Record<string, MatchSummaryBucket>, months: Record<string, MatchSummaryBucket>, 
 /**

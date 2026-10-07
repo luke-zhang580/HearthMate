@@ -41,6 +41,7 @@
 //! | `matchStreakFrom` / `todayRecordFrom` | 连胜由 `hm-core` 的 `tracker::match_`（带「战棋不计连胜」过滤，IR-H2-04）与 [`streak_of_newest_first`] 计算；此处原有的 `match_streak_from` 不带战棋过滤、生产零调用，IR2-B-09 删除 / [`today_record_from`] |
 //! | `rankMedalParts` / `matchRankScore` | [`rank_label`] / [`match_rank_score`]（WASM 批 2：段位折线随战绩摘要下发，IR2-C-01） |
 
+use hm_core::match_views::PlaceTone;
 use hm_core::types::{
     BgOfferKind, CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchBgOfferPick, MatchMulligan,
     MatchMulliganCard, MatchOppArchetype, MatchPlayedCard, MatchRecord, MatchSide,
@@ -871,6 +872,26 @@ pub fn wr_tone(wr: f64) -> WrTone {
         WrTone::Mid
     } else {
         WrTone::Low
+    }
+}
+
+/// 战棋场均名次色档的「好」上限（含）：≤3.5（TS `appMatches/ui.ts` 的 `placeShape`，§3.6）。
+pub const PLACE_TONE_GOOD_MAX: f64 = 3.5;
+/// 战棋场均名次色档的「差」下限（含）：≥5，其余中。
+pub const PLACE_TONE_BAD_MIN: f64 = 5.0;
+
+/// 战棋场均名次 → 色档（TS `appMatches/ui.ts` 的 `placeShape`，r10 补缺）：≤3.5 好 / ≥5 差 / 其余中。
+///
+/// 战绩页指标卡④（`BgPlaceHeadlineVM.avgTone`）与只有战棋局时的战棋四格（`MatchBgOnlyMetricsVM.avgTone`）
+/// 共用；渲染层按 [`PlaceTone`] 的字面量挂形状类，不再自己比 3.5 / 5。`NaN` 与 TS 一样落到「中」。
+#[must_use]
+pub fn place_tone(avg: f64) -> PlaceTone {
+    if avg <= PLACE_TONE_GOOD_MAX {
+        PlaceTone::Good
+    } else if avg >= PLACE_TONE_BAD_MIN {
+        PlaceTone::Bad
+    } else {
+        PlaceTone::Neutral
     }
 }
 
@@ -1789,6 +1810,32 @@ mod tests {
             serde_json::to_value([WrTone::High, WrTone::Mid, WrTone::Low]).expect("序列化"),
             json!(["wr-high", "wr-mid", "wr-low"]),
             "线上字面量就是渲染层的类名"
+        );
+    }
+
+    /// r10 补缺：战棋场均名次色档与 TS `placeShape`（`appMatches/ui.ts`）同阈值——hm-ui 原
+    /// `metrics::place_shape_thresholds` 的三点（3.5 / 4.2 / 5）与 `rendererBgSplit.test.ts`「IR-H2-04」
+    /// 指标卡④ 的 3.3（`value shape good`）平移过来，边界两侧各补一点。
+    #[test]
+    fn place_tone_matches_ts_place_shape() {
+        for (avg, tone) in [
+            (1.0, PlaceTone::Good),
+            (10.0 / 3.0, PlaceTone::Good),
+            (3.5, PlaceTone::Good),
+            (3.51, PlaceTone::Neutral),
+            (4.2, PlaceTone::Neutral),
+            (4.99, PlaceTone::Neutral),
+            (5.0, PlaceTone::Bad),
+            (8.0, PlaceTone::Bad),
+            (f64::NAN, PlaceTone::Neutral),
+        ] {
+            assert_eq!(place_tone(avg), tone, "{avg}");
+        }
+        assert_eq!(
+            serde_json::to_value([PlaceTone::Good, PlaceTone::Neutral, PlaceTone::Bad])
+                .expect("序列化"),
+            json!(["good", "neutral", "bad"]),
+            "线上字面量就是渲染层的形状类名"
         );
     }
 }

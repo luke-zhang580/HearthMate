@@ -45,6 +45,8 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use crate::match_views::PlaceTone;
+
 /// 本文件所有类型共用的 derive 组合。
 ///
 /// `ts-export` feature 打开时额外派生 `ts_rs::TS`，由 hm-app 的契约测试导出
@@ -3675,6 +3677,9 @@ contract! {
         /// 有名次的局数
         pub n: i64,
         pub duo: bool,
+        /// `avg` 的色档（r10 补缺：指标卡④ 的形状通道，TS `placeShape`）；宿主恒给
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub avg_tone: Option<PlaceTone>,
     }
 }
 
@@ -3715,6 +3720,14 @@ contract! {
         pub bg_places: Vec<i64>,
         /// 名次墙的胜线（单人前四 = 4 / Duo 前二 = 2）：名次大于它的柱子画红
         pub bg_win_cut: i64,
+        /// `rate` 的色阶（r10 补缺：战绩页指标卡① 胜率大数的形状 / 颜色通道，TS `renderMatchMetrics` 的
+        /// `wrShape` / `wrTone`）；宿主恒给
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub rate_tone: Option<WrTone>,
+        /// 胜率样本少（非战棋有局且分出胜负的局数 < 200，§3.6）：指标卡① 副行叠 ○「样本 n」（r10 补缺，
+        /// TS `renderMatchMetrics`）；宿主恒给
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub low_sample: Option<bool>,
     }
 }
 
@@ -3855,6 +3868,9 @@ contract! {
         /// 最佳名次（名次墙第一个非零档；没有名次墙时有第一名记 1）；判不出时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub best: Option<i64>,
+        /// `avg` 的色档（r10 补缺：TS `placeShape`）；`avg` 缺省时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub avg_tone: Option<PlaceTone>,
     }
 }
 
