@@ -34,3 +34,7 @@ mod names;
 
 /// 组卡器规则（M-05）：纯函数、无 IO、可编到 wasm32；`hm-ui` 直接调，宿主经 `hm_core::deck_rules` 调同一份。
 pub mod deck_rules;
+
+/// 设置页「计数器」组的纯规则（M-08 ①，WASM 批 3）：三态表、待确认层、五小节与「已改动」计数；`hm-ui` 直接调，
+/// 宿主 `set-ui-mode` 的计数器补丁经 `hm_core::counters_ui` 调同一份。
+pub mod counters_ui;

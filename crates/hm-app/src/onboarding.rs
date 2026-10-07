@@ -26,9 +26,8 @@
 use hm_core::counters::sanitize_counter_modes;
 use hm_core::ipc::{CounterSide, SetUiModeRequest, UiModeSource};
 use hm_core::types::{
-    default_counter_modes, CardsDbStatus, CounterModes, CounterSideModes, CounterVis,
-    OnboardStepVM, OnboardingVM, SpecialCounterId, StatusActionKind, StatusActionVM, UiMode,
-    UiText, SPECIAL_COUNTER_IDS,
+    default_counter_modes, CardsDbStatus, CounterVis, OnboardStepVM, OnboardingVM,
+    SpecialCounterId, StatusActionKind, StatusActionVM, UiMode, UiText,
 };
 use serde_json::{Map, Value};
 
@@ -78,49 +77,10 @@ pub fn ui_mode_show_patch(mode: UiMode) -> Vec<(&'static str, bool)> {
         .collect()
 }
 
-/// 计数器在该侧是否可设置 / 可渲染（`src/shared/counters.ts:116-119` 的 `counterSideAvailable`）：我方恒可；
-/// 对手侧排除单例计数器（`SINGLETON_COUNTER_IDS` = 无界空宇）与对手不可得的（`OPP_UNAVAILABLE_COUNTER_IDS` =
-/// 发现次数 / 手牌龙数）。
-#[must_use]
-pub fn counter_side_available(id: SpecialCounterId, side: CounterSide) -> bool {
-    side == CounterSide::Mine
-        || !matches!(
-            id,
-            SpecialCounterId::Ceaseless
-                | SpecialCounterId::Discovers
-                | SpecialCounterId::DragonsInHand
-        )
-}
-
-/// 模式 → `counterModes` 全表（`uiModeCounterModes`，`uiMode.ts:87-103`）：普通一律 `auto`；专家把 `auto`
-/// 抬成 `always`、手调的 `never` 保留；对手侧不可得的恒 `auto`。`read` 给出「当前值」（宿主：落盘 ⊕ 待确认层）。
-#[must_use]
-pub fn ui_mode_counter_modes(
-    mode: UiMode,
-    read: impl Fn(SpecialCounterId, CounterSide) -> CounterVis,
-) -> CounterModes {
-    let pick = |id: SpecialCounterId, side: CounterSide| {
-        if !counter_side_available(id, side) || mode == UiMode::Normal {
-            return CounterVis::Auto;
-        }
-        match read(id, side) {
-            CounterVis::Auto => CounterVis::Always,
-            other => other,
-        }
-    };
-    SPECIAL_COUNTER_IDS
-        .iter()
-        .map(|&id| {
-            (
-                id,
-                CounterSideModes {
-                    mine: pick(id, CounterSide::Mine),
-                    opp: pick(id, CounterSide::Opp),
-                },
-            )
-        })
-        .collect()
-}
+/// 计数器在该侧是否可设置（`counterSideAvailable`）与模式 → `counterModes` 全表（`uiModeCounterModes`）：口径单源在
+/// `hm_contract::counters_ui`（M-08 ①，WASM 批 3 下沉）——设置页计数器表（`hm-ui` 直接调）与这里的 `set-ui-mode`
+/// 补丁是同一份代码，不再各写一遍。旧路径 `hm_app::onboarding::{counter_side_available, ui_mode_counter_modes}` 照旧可用。
+pub use hm_core::counters_ui::{counter_side_available, ui_mode_counter_modes};
 
 /* ───────────────────────────── onboardingStep 的位编码（IR-E-06） ───────────────────────────── */
 
@@ -531,7 +491,7 @@ mod tests {
     use crate::status::StatusFlags;
     use crate::status_page::test_render::render;
     use hm_core::ipc::CounterModeOverride;
-    use hm_core::types::{CardsDbVM, GameVM, HsVM};
+    use hm_core::types::{CardsDbVM, GameVM, HsVM, SPECIAL_COUNTER_IDS};
     use serde_json::json;
 
     fn healthy_hs() -> HsVM {
