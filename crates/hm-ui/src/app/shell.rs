@@ -453,21 +453,13 @@ fn sidebar(
 
 /* ───────────────────────── 横幅栈 ───────────────────────── */
 
-fn fatal_banner(tr: Tr, fatal: RwSignal<Option<String>>) -> impl IntoView {
+/// 致命错误横幅（R-02）：静态节点，同 `index.html`。显隐、文案与「关闭」都由 [`crate::fatal`] 直接写 DOM
+/// （同 TS `shared/fatal.ts` 管 `index.html` 的静态横幅）——panic 之后响应式系统已停，横幅不能靠信号驱动。
+fn fatal_banner(tr: Tr) -> impl IntoView {
     view! {
-        <div
-            id="fatal-banner"
-            class="fatal-banner"
-            class:hidden=move || fatal.with(Option::is_none)
-            role="alert"
-        >
-            <span id="fatal-banner-text">{move || fatal.get().unwrap_or_default()}</span>
-            <button
-                type="button"
-                id="fatal-banner-dismiss"
-                class="btn ghost"
-                on:click=move |_| fatal.set(None)
-            >
+        <div id="fatal-banner" class="fatal-banner hidden" role="alert">
+            <span id="fatal-banner-text"></span>
+            <button type="button" id="fatal-banner-dismiss" class="btn ghost">
                 <svg class="ic" aria-hidden="true">
                     <use href="#i-close"></use>
                 </svg>
@@ -657,7 +649,6 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
     let ctx = AppCtx { state, tr, tab };
     provide_context(ctx);
     let flags = NavFlags::new(state);
-    let fatal = RwSignal::new(None::<String>);
     let clip = RwSignal::new(None::<ClipBanner>);
     let clip_busy = RwSignal::new(false);
     let banner_dismissed = RwSignal::new(false);
@@ -666,13 +657,11 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
     skin::prime_from_cache();
     skin::install(state);
     delegates::install();
+    // 致命兜底的文案随字典（panic 路径不读信号，只读这份抄本）
+    Effect::new(move |_| crate::fatal::remember_dict(tr.tracked()));
     state::start_frames(state, tr, has_host, &sample_lang, move |err| {
-        let dict = tr.now();
-        fatal.set(Some(dict.format_or(
-            "fatal.init",
-            "HearthMate failed to initialize: {err}",
-            &[("err", err.as_str())],
-        )));
+        crate::fatal::remember_dict(tr.now());
+        crate::fatal::show_fatal(crate::fatal::FatalKind::Init, &err);
     });
     if has_host {
         bind_host_events(ctx, clip);
@@ -752,7 +741,7 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
             {sidebar(ctx, flags, update_version, banner_dismissed)}
             <main id="content">
                 <div id="banner-stack">
-                    {fatal_banner(tr, fatal)}
+                    {fatal_banner(tr)}
                     {clipboard_banner(tr, clip, clip_busy)}
                     {update_banner(tr, update_version, banner_dismissed)}
                 </div>

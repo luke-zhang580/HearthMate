@@ -231,6 +231,27 @@ pub fn report_error(what: &str, err: &BridgeError) {
     });
 }
 
+/// 发出命令、不等回包、落定也不回 wasm（致命兜底 `fatal.rs` 用）：invoke 当场同步发出，Promise 的拒绝交给
+/// JS 内建 `Boolean` 吞掉——日志通道自己失败时不能再制造一条 unhandledrejection（否则上报 → 拒绝 … 循环），
+/// 也不能挂 wasm 回调（`panic = "abort"`：panic hook 返回即 trap）。无宿主或发不出去时返回 `false`。
+pub fn invoke_detached(name: &str, args: &JsValue) -> bool {
+    let Ok(promise) = invoke_with(&command_name(name), Some(args)) else {
+        return false;
+    };
+    let promise: &JsValue = promise.as_ref();
+    let swallow =
+        web_sys::window().and_then(|w| Reflect::get(&w, &JsValue::from_str("Boolean")).ok());
+    let catch = Reflect::get(promise, &JsValue::from_str("catch"))
+        .ok()
+        .and_then(|c| c.dyn_into::<Function>().ok());
+    if let (Some(swallow), Some(catch)) = (swallow, catch) {
+        let list = Array::new();
+        list.push(&swallow);
+        let _handled = Reflect::apply(&catch, promise, &list);
+    }
+    true
+}
+
 /// `window.__TAURI__.core.invoke(cmd)`（PoC 回调式接口，只用于无参命令）。
 pub fn invoke(cmd: &str) -> Result<Promise, JsValue> {
     let args = Array::new();
