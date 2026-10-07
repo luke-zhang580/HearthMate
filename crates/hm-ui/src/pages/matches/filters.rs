@@ -8,7 +8,8 @@
 //! - 对手名 / 笔记两个文本框去抖 280 ms、Enter 立即生效（R-21）；
 //! - 「含归档」是统计范围，不是第十一个筛选：不进 `query`、「清除筛选」不动它（D4）。
 //!
-//! 任何一项变化都走 [`fetch::bump`]（清缓存、骨架、分页与摘要并行重拉）。
+//! 任何一项变化都走 [`bump_filters`] → [`fetch::bump`]（清缓存、骨架、分页与摘要并行重拉）：同 TS `bumpMatchFilters`
+//! 读 DOM 当前值，没提交的文本筛选随这一次一起生效（NEW-hmui-b2-05）。
 
 use std::cell::RefCell;
 use std::thread::LocalKey;
@@ -119,7 +120,7 @@ fn filter_select(
     let on_change = move |ev: web_sys::Event| {
         let value = event_target::<web_sys::HtmlSelectElement>(&ev).value();
         sto(|s| s.query.update(|q| q.set(field, value)));
-        fetch::bump(env.ctx);
+        bump_filters(env.ctx);
     };
     view! {
         <label class="fb-field">
@@ -155,10 +156,34 @@ fn clear_text_timer(field: QField) {
     });
 }
 
-/// 提交文本框（去 trim 后进 `query`，同 TS `value.trim()`）并重拉。
-fn fire_text(ctx: AppCtx, field: QField) {
-    let text = sto(|s| text_signal(s, field).get_untracked());
-    sto(|s| s.query.update(|q| q.set(field, text.trim().to_owned())));
+/// 两个文本框的当前文字（去首尾空白，同 TS `value.trim()`）并进 `query`；没变就不通知。返回是否改了。
+fn sync_text_query() -> bool {
+    let (opp, note, mut next) = sto(|s| {
+        (
+            s.opp_text.get_untracked(),
+            s.note_text.get_untracked(),
+            s.query.get_untracked(),
+        )
+    });
+    next.set(QField::OppName, opp.trim().to_owned());
+    next.set(QField::Note, note.trim().to_owned());
+    sto(|s| {
+        let changed = s.query.with_untracked(|q| *q != next);
+        if changed {
+            s.query.set(next);
+        }
+        changed
+    })
+}
+
+/// 筛选变更的统一入口（TS `bumpMatchFilters` 每次读 DOM 当前值）：撤掉两个文本框的去抖计时，把它们的当前文字
+/// 一并并进 `query`，再 [`fetch::bump`]——文本没提交时改下拉 / 勾「含归档」只拉一轮（NEW-hmui-b2-05：此前先按旧
+/// 文字 bump，280 ms 后文字再 bump 一轮，分页 / 摘要 / 矩阵各多一次请求；TS 也会在去抖到点时多发一轮同键请求，
+/// 这里撤掉计时一并省了）。
+fn bump_filters(ctx: AppCtx) {
+    clear_text_timer(QField::OppName);
+    clear_text_timer(QField::Note);
+    sync_text_query();
     fetch::bump(ctx);
 }
 
@@ -167,7 +192,8 @@ fn schedule_text_fire(ctx: AppCtx, field: QField) {
     let handle = set_timeout_with_handle(
         move || {
             timer_slot(field).with_borrow_mut(|slot| *slot = None);
-            fire_text(ctx, field);
+            // 提交文本框：与下拉同走 bump_filters，另一个文本框没提交的文字也一并生效
+            bump_filters(ctx);
         },
         Duration::from_millis(TEXT_DEBOUNCE_MS),
     );
@@ -196,7 +222,7 @@ fn text_filter(
             return;
         }
         clear_text_timer(field);
-        fire_text(ctx, field);
+        bump_filters(ctx);
     };
     view! {
         <label class="fb-field">
@@ -233,7 +259,7 @@ pub(super) fn clear_filters(ctx: AppCtx) {
         s.opp_text.set(String::new());
         s.note_text.set(String::new());
     });
-    fetch::bump(ctx);
+    bump_filters(ctx);
 }
 
 /// 「含归档」勾选 + 归档局数（D4；勾上后宿主不再回报，沿用上一次的数）。
@@ -247,7 +273,7 @@ fn archived_toggle(env: Env) -> impl IntoView {
     };
     let on_change = move |ev: web_sys::Event| {
         env.m.include_archived.set(event_target_checked(&ev));
-        fetch::bump(env.ctx);
+        bump_filters(env.ctx);
     };
     view! {
         <label class="fb-field fb-check">
@@ -367,6 +393,25 @@ mod tests {
         dict.insert("gt.GT_RANKED".to_owned(), "天梯".to_owned());
         tr.set(I18n::new("zh-CN".to_owned(), dict));
         tr
+    }
+
+    /// NEW-hmui-b2-05：没提交的文本筛选随下拉变更一起并进 `query`（去首尾空白），其余字段不动；再并一次没变化。
+    #[test]
+    fn pending_text_is_merged_into_the_query() {
+        sto(|s| {
+            s.query.set(MatchQuery {
+                game_type: "GT_RANKED".into(),
+                ..MatchQuery::default()
+            });
+            s.opp_text.set("  Bob ".into());
+            s.note_text.set("tempo".into());
+        });
+        assert!(sync_text_query(), "文字并进去了");
+        let q = sto(|s| s.query.get_untracked());
+        assert_eq!(q.game_type, "GT_RANKED", "下拉的值保留");
+        assert_eq!(q.opp_name, "Bob", "去首尾空白");
+        assert_eq!(q.note, "tempo");
+        assert!(!sync_text_query(), "没变化不再通知");
     }
 
     #[test]
