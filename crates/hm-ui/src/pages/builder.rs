@@ -353,6 +353,10 @@ async fn load_code() {
 /// 不在卡组库页时切到 `Tab::Builder`（壳把它路由到卡组库页）；已在卡组库页时不动页签（换页签会让壳把
 /// `#content` 滚回顶部）。壳在页签变化后的下一帧同步滚动，这里晚一帧再滚到 `#builder-section`。
 /// 组卡器从没挂过时照样载入（只改底账），挂上后直接显示结果。
+#[expect(
+    dead_code,
+    reason = "TS 卡组库没有「在组卡器打开」入口（编辑是行内表单），接口按 WASM-BRIEF-w2B §3 先留着，批 3 主窗切换时定去留"
+)]
 pub(crate) fn open_in_builder(code: String) {
     with_mem_mut(|m| m.load_code = code);
     bump(&[Tick::Form]);

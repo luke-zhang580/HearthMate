@@ -37,6 +37,7 @@ use self::model::{
     add_err_key, db_gen, display_rows, save_current_err_key, stats_key, DeckRow, FormMsg,
     LibMemory, LoadState,
 };
+use super::builder::BuilderSection;
 use super::{icon, scroll_into_view, wire_str, NoArgs};
 use crate::app::{use_app, AppCtx, Tab};
 use crate::bridge;
@@ -668,26 +669,6 @@ fn form_card(env: Env) -> impl IntoView {
     }
 }
 
-/// `#builder-section`：组卡器（M-05）在批 2 B 段迁移（`deck_rules` 下沉后），这里只留区块外壳与占位，
-/// 页内锚点「组卡器」与壳的 `Tab::Builder` 深链照样落到这里。
-fn builder_placeholder(tr: Tr) -> impl IntoView {
-    view! {
-        <section id="builder-section" class="col-12">
-            <div class="card">
-                <h2 data-i18n="builder.title">{tr.t("builder.title")}</h2>
-                <p class="hint" data-i18n="builder.hint">{tr.t("builder.hint")}</p>
-                <div class="empty-state" data-hm-pending="2B">
-                    {icon("i-edit", "ic")}
-                    <div class="title">"组卡器在批 2 B 段迁移"</div>
-                    <div class="desc">
-                        "WASM 重写进行中：组卡器（M-05）等合法性规则下沉到 hm-contract 后在批 2 B 段迁移，卡组库里的新建 / 编辑入口届时接上。"
-                    </div>
-                </div>
-            </div>
-        </section>
-    }
-}
-
 /// M-04 卡组库页（`#tab-decklib`；组卡器 `Tab::Builder` 也落在这一页）。
 #[component]
 pub fn DeckLibPage() -> impl IntoView {
@@ -744,7 +725,7 @@ pub fn DeckLibPage() -> impl IntoView {
             </div>
             {list_block(env)}
             {form_card(env)}
-            {builder_placeholder(tr)}
+            <BuilderSection/>
             {meta::meta_section(env)}
         </section>
     }
