@@ -42,7 +42,10 @@ fn use_deck(tr: Tr, code: String) {
                 toast(ToastKind::Ok, text);
             }
             Ok(r) => fail(tr.get(import_err_key(r.error.as_deref()))),
-            Err(_) => fail(tr.get("deck.import.err")),
+            Err(err) => {
+                bridge::report_error("import-deck", &err);
+                fail(tr.get("deck.import.err"));
+            }
         }
     });
 }
@@ -102,8 +105,11 @@ fn delete_deck(tr: Tr, id: String) {
         }
         let res: Result<IpcResult, _> =
             bridge::cmd("deck_lib_delete", &IdArgs { id: id.clone() }).await;
-        // 删不到（`{ ok: false, error: null }`）与写失败同说「删除失败」（IR-E-15）
+        // 删不到（`{ ok: false, error: null }`）与写失败同说「删除失败」（IR-E-15）；桥失败另落宿主日志
         if !matches!(res, Ok(ref r) if r.ok) {
+            if let Err(err) = &res {
+                bridge::report_error("deck-lib-delete", err);
+            }
             fail(tr.get("decklib.err.delete"));
             return;
         }
@@ -147,6 +153,9 @@ fn save_edit(tr: Tr, row: DeckRow, busy: RwSignal<bool>) {
             // 表单收起：焦点回到该卡组的「更多」（data-focus-return）
             dom::restore_focus_later(focus);
         } else {
+            if let Err(err) = &res {
+                bridge::report_error("deck-lib-update", err);
+            }
             // 保留编辑态与草稿，用户可重试且不会丢稿
             fail(tr.get("decklib.err"));
         }

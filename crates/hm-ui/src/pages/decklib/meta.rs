@@ -83,6 +83,9 @@ fn import_meta(tr: Tr, deck: &MetaDeckVM, data: &MetaDecksVM, busy: RwSignal<boo
             // 变更后必须 force 重载（X-06）；与组卡器保存同走一个入口
             request_reload();
         } else {
+            if let Err(err) = &res {
+                bridge::report_error("deck-lib-save", err);
+            }
             toast(ToastKind::Err, tr.get("metaDecks.importFailed"));
         }
         busy.set(false);
