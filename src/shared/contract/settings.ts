@@ -44,6 +44,50 @@ export type SkinClassScheme = "wow" | "frame";
 
 export type SkinSemanticScheme = "default" | "deuteranopia" | "tritanopia" | "high-contrast";
 
+export type SkinTone = "dark" | "light";
+
+export type SkinVM = { 
+/**
+ * `--hm-*` → 值，逐键写进 `documentElement.style`（底图 `--hm-panel-image` 的 `file://` 仍由渲染层换成资产协议地址）
+ */
+cssVars: Record<string, string>, 
+/**
+ * `html[data-base]`：真实底色的明暗（IR-E2-06，不是名义基底）
+ */
+base: SkinTone, 
+/**
+ * `html[data-tile-tone]`：卡图行所在面板面的明暗（IR-H2-02-r2；主窗与 base 同值）
+ */
+tileTone: SkinTone, 
+/**
+ * `html[data-class-scheme]`
+ */
+classScheme: SkinClassScheme, 
+/**
+ * `html[data-semantic-scheme]`
+ */
+semanticScheme: SkinSemanticScheme, 
+/**
+ * `--panel-alpha`（§7.7 预设钳制后的悬浮层不透明度）；主窗缺省
+ */
+panelAlpha?: number, };
+
+export type SkinHostsVM = { main: SkinVM, overlay: SkinVM, };
+
+export type SkinFrameVM = { 
+/**
+ * 主窗（基底 auto 时是系统深色那一套）
+ */
+main: SkinVM, 
+/**
+ * 悬浮层 / 独立面板窗（同上）
+ */
+overlay: SkinVM, 
+/**
+ * 基底「跟随系统」且系统偏好浅色时改用这两套；基底不是 auto 时缺省
+ */
+autoLight?: SkinHostsVM, };
+
 export type UiMode = "normal" | "expert";
 
 export type CounterVis = "auto" | "always" | "never";

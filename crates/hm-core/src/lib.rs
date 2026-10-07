@@ -21,6 +21,7 @@
 //! | [`deckstring`] / [`markers`] / [`counters`] / [`card_id`] | 同名 TS 模块 | 规则 |
 //! | [`deck_rules`] | `src/shared/deckBuilder.ts` / `curve.ts`（定义在 `hm-contract`，这里重导出） | WASM 批 2 |
 //! | [`overlay_vm`] | `src/shared/overlay/panel.ts` 的阶段 / 自动展开 + `overlay.ts` 的面板显隐 | WASM 批 4 |
+//! | [`skin`] | `src/shared/skin.ts`（皮肤引擎；定义在 `hm-contract`，这里重导出） | WASM 批 3 |
 //!
 //! 契约：所有跨 IPC 的结构体遵守规格 §2.1（camelCase、`Option` + `skip_serializing_if`、
 //! 字面量枚举 rename、`IndexMap` 保序）。
@@ -106,6 +107,13 @@ pub mod match_views {
 /// `hm-ui` 直接调），这里全量重导出给 `hm-app::settings::ui_schema` 填表与 `get-settings-ui-schema` 下发。
 pub mod settings_ui {
     pub use hm_contract::settings_ui::*;
+}
+
+/// 皮肤引擎（M-08，WASM 批 3）：定义在 [`hm_contract::skin`]（纯函数、无 IO，`hm-ui` 设置页编辑器直接调），
+/// 这里全量重导出给宿主：`hm-app` 每次皮肤设置变化算一份 `SkinFrameVM`（低频分片 `skin`），
+/// `set-setting` 写 `skinAdvancedJson` / `skin-import` 读文件时用 `advanced_json_accepted` 同一份校验。
+pub mod skin {
+    pub use hm_contract::skin::*;
 }
 
 /// 跨 crate 共用的小纯函数（SHA-256、公历换算）。

@@ -175,6 +175,8 @@ fn set_setting_blocking(
         settings::restrict_settings_patch_to_overlay_keys(&raw)
     };
     let mut clean = settings::sanitize_settings_patch(&scoped);
+    // WASM 批 3（M-08）：高级层皮肤 JSON 过与渲染层同一份的皮肤校验（hm_core::skin），不过就摘掉
+    crate::skin_vm::screen_skin_patch(&mut clean);
     if clean.is_empty() {
         return applied_failure("invalid");
     }
@@ -1340,6 +1342,8 @@ mod tests {
         want.insert("overlay");
         // `counterBadges`（WASM 批 4 O-03 的计数徽章）同上：可选字段，快照里恒有
         want.insert("counterBadges");
+        // `skin`（WASM 批 3 的 SkinFrameVM）同样默认不写出；它是分片，快照里恒有
+        want.insert("skin");
         assert_eq!(keys, want, "get-state 的顶层键集必须就是 AppState 的字段集");
         assert_eq!(map.keys().next().map(String::as_str), Some("seq"));
         assert_eq!(map.keys().next_back().map(String::as_str), Some("i18n"));

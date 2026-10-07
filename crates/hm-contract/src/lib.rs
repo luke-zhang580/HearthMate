@@ -17,6 +17,9 @@
 //!   （计数器三态表与待确认层）、[`hotkey`]（热键捕获与加速键口径）、[`prev_settings`]（「恢复上一个」快照槽位）。
 //!   它们要同时给 `hm-ui` 与宿主调，而 `hm-ui` 只依赖本 crate。宿主经 `hm_core::{deck_rules, counters_ui, hotkey,
 //!   prev_settings}` 重导出使用。
+//! - 同理的 [`skin`]（WASM 批 3，M-08）：皮肤引擎（颜色解析 / 对比度 / 高级层校验 / 简单层派生 /
+//!   `--hm-*` 令牌表 / 预设）与宿主出的 `SkinFrameVM`。设置页编辑器（`hm-ui`）预览与宿主 `set-setting` /
+//!   `skin-import` 的校验共用这一份；不带 regex，TS 正则的口径手写等价扫描。宿主经 `hm_core::skin` 重导出。
 //!
 //! 旧路径不变：`hm-core` 在原位置全量重导出，`hm_core::types::X` / `hm_core::ipc::X` 照旧可用。
 //! 契约的翻译口径（camelCase、`Option` + `skip_serializing_if`、字面量枚举 rename、`IndexMap` 保序）
@@ -63,3 +66,6 @@ pub mod match_views;
 /// 直接调的依赖求值 / 档位判定等纯函数（无 IO，同 [`deck_rules`] 的例外）。宿主 `hm-app::settings::ui_schema`
 /// 填表、经 `get-settings-ui-schema` 下发；`hm-core` 经 `hm_core::settings_ui` 重导出。
 pub mod settings_ui;
+
+/// 皮肤引擎（M-08，WASM 批 3）：纯函数、无 IO、可编到 wasm32；`hm-ui` 直接调，宿主经 `hm_core::skin` 调同一份。
+pub mod skin;

@@ -54,6 +54,7 @@ use hm_core::prev_settings::{
     RestorePrevSettingsReply, RestorePrevSettingsRequest, SettingsSnapshotKind,
 };
 use hm_core::settings_ui::*;
+use hm_core::skin::{SkinFrameVM, SkinHostsVM, SkinTone, SkinVM};
 use hm_core::types::*;
 use ts_rs::TS;
 
@@ -309,6 +310,11 @@ fn modules() -> Vec<Module> {
                 SkinBgFit,
                 SkinClassScheme,
                 SkinSemanticScheme,
+                // w3-host-skin（WASM 批 3，M-08）：宿主出的皮肤 VM（AppState.skin 低频分片）
+                SkinTone,
+                SkinVM,
+                SkinHostsVM,
+                SkinFrameVM,
                 UiMode,
                 CounterVis,
                 CounterSideModes,

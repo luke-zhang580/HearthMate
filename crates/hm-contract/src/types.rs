@@ -4879,6 +4879,9 @@ contract! {
         /// 悬浮层计数徽章（WASM 批 4 O-03）：两侧要画的徽章，我方在前、各侧按计数器表顺序；宿主每帧恒给（关掉计数器 / 无数据时为空表）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub counter_badges: Option<Vec<crate::badges::CounterBadgeVM>>,
+        /// 皮肤（WASM 批 3，M-08）：主窗 / 悬浮层各自的令牌表与宿主属性，宿主按皮肤设置算好；低频分片（不进热帧）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub skin: Option<crate::skin::SkinFrameVM>,
     }
 }
 
@@ -4908,13 +4911,16 @@ contract! {
 }
 
 /// 低频分片键（`archive/electron-ts:src/main/stateShards.ts` 的 `STATE_SHARD_KEYS`，preload 的合并语义依赖它）。
-pub const STATE_SHARD_KEYS: [&str; 6] = [
+///
+/// `skin`（WASM 批 3）：宿主出的 `SkinFrameVM` 只随皮肤设置变化，按皮肤输入指纹记版本，不进热帧。
+pub const STATE_SHARD_KEYS: [&str; 7] = [
     "settings",
     "metaStats",
     "metaStatsSources",
     "metaStatsSample",
     "cloud",
     "bgPool",
+    "skin",
 ];
 
 /* ═════════════════════════ 回放与环境卡组（WP-4E / F1-10） ═════════════════════════ */

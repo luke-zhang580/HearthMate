@@ -7,7 +7,7 @@ import type { DeckVM } from './cards.js';
 import type { BoardVM, CoinPlay, CounterBadgeVM, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
 import type { OverlayVM } from './overlay.js';
 import type { ArenaOfferVM, ArenaRedraftVM, WrTone } from './records.js';
-import type { AppSettings, UiMode } from './settings.js';
+import type { AppSettings, SkinFrameVM, UiMode } from './settings.js';
 
 export type StoreKind = "matches" | "decks" | "quality" | "arena" | "settings" | "restore" | "config";
 
@@ -805,4 +805,8 @@ overlay?: OverlayVM,
 /**
  * 悬浮层计数徽章（WASM 批 4 O-03）：两侧要画的徽章，我方在前、各侧按计数器表顺序；宿主每帧恒给（关掉计数器 / 无数据时为空表）
  */
-counterBadges?: Array<CounterBadgeVM>, };
+counterBadges?: Array<CounterBadgeVM>, 
+/**
+ * 皮肤（WASM 批 3，M-08）：主窗 / 悬浮层各自的令牌表与宿主属性，宿主按皮肤设置算好；低频分片（不进热帧）
+ */
+skin?: SkinFrameVM, };

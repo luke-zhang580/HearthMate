@@ -27,7 +27,7 @@
  *    `core.Channel` 不存在（审阅 / cascade 替身、单测替身）或订阅被拒时退回事件路径，`rendererReady()`
  *    排在最终生效的那条订阅之后（`subscribeStateStreams`）。
  *
- * 状态合并语义（`seq` 单调去旧 / `state-shard` 六片合回 / `i18n` 字典并回）逐行复刻
+ * 状态合并语义（`seq` 单调去旧 / `state-shard` 七片合回 / `i18n` 字典并回）逐行复刻
  * `archive/electron-ts:src/main/preload.ts:14-55`，主线由 `src/test/tauriBridge.test.ts` 锁定（C3-02）；参数名与 Rust
  * `hm-app::ipc::IPC_CHANNEL_POLICY` 的对拍经生成物（对拍向量 `ipcArgNames`）在同一份测试里做（r7-wasm0a 起
  * Rust 不再读本文件），分片键单源在 `hm_core::types::STATE_SHARD_KEYS`。
@@ -266,6 +266,8 @@ const SHARD_KEYS = [
   'metaStatsSample',
   'cloud',
   'bgPool',
+  // WASM 批 3（M-08）：宿主出的皮肤 VM（SkinFrameVM），只随皮肤设置变化
+  'skin',
 ] as const;
 
 /** 状态通道名（与 Rust `hm-app::state::STATE_SHARD_CHANNEL` 同值）。 */
