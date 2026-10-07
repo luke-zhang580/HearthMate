@@ -161,23 +161,23 @@ pub fn run_capture(
 /// JS 正则 `\s` 与 `String.prototype.trim` 认的空白（WhiteSpace + LineTerminator）。
 /// 与 Rust `char::is_whitespace` 的差别：JS 认 U+FEFF、不认 U+0085。
 pub fn is_js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n'
-            | '\u{0B}'
-            | '\u{0C}'
-            | '\r'
-            | ' '
-            | '\u{A0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202F}'
-            | '\u{205F}'
-            | '\u{3000}'
-            | '\u{FEFF}'
-    )
+    ('\u{2000}'..='\u{200A}').contains(&c)
+        || matches!(
+            c,
+            '\t' | '\n'
+                | '\u{0B}'
+                | '\u{0C}'
+                | '\r'
+                | ' '
+                | '\u{A0}'
+                | '\u{1680}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
+        )
 }
 
 /// JS 的行终止符（正则 `.` 不匹配的字符）。
@@ -288,10 +288,7 @@ pub fn js_to_fixed(x: f64, digits: usize) -> String {
     let exact = format!("{:.1100}", x.abs());
     let (int_part, frac) = exact.split_once('.').unwrap_or((exact.as_str(), ""));
     let keep = &frac[..digits.min(frac.len())];
-    let round_up = frac
-        .as_bytes()
-        .get(digits)
-        .is_some_and(|&b| b >= b'5');
+    let round_up = frac.as_bytes().get(digits).is_some_and(|&b| b >= b'5');
     let mut all: Vec<u8> = int_part
         .bytes()
         .chain(keep.bytes())
