@@ -1,0 +1,900 @@
+//! 设置页 · 外观组的皮肤编辑器（WASM 批 3，w3-ui-settings-skin；台账 `ir2/raw/C.md` §1.1 M-08）。
+//!
+//! 对照 TS：`src/renderer/src/appSettings.ts` 的「外观组 · 皮肤」段（`SKIN_KEYS` 1376 行起至 `bindColorDots` 2134 行）
+//! 与 `src/renderer/index.html` `#tab-settings` 外观组（3405–3463 行）。DOM / id / 类名逐元素对应（验收靠 D2 截图对拍）。
+//!
+//! # 两个组件，夹住 core 包的设置行
+//!
+//! 外观组的块序（index.html）：`aside#skin-preview` → `div#skin-presets` → 设置行宿主
+//! `div[data-setting-rows="appearance"]`（宿主 `get-settings-ui-schema` 驱动、core 包的通用行组件渲染）→
+//! `details#skin-advanced-fold` → 底部 `.btn-row`。设置行夹在中间，所以本包出两个无参组件，core 包在行宿主前后各放一个：
+//!
+//! - [`SkinEditor`]：预览框 + 预设画廊（[`gallery`]）；另挂简单层控件（core 包渲染的 `range` / `color` / `select`
+//!   皮肤行）拖动 / 取色期间的即时预览（窗口级事件委托，[`install_live_preview`]），以及用户预设的首次加载；
+//! - [`SkinAdvanced`]：高级层 JSON 折叠（[`advanced`]）+「全部重置外观 / 另存为预设」。
+//!
+//! # 皮肤只有宿主一份实现
+//!
+//! 令牌表由 `crate::skin` 直接应用宿主 `AppState.skin`（`SkinFrameVM`）。本页的即时预览、`skin.issue.*` 原因行、高级层
+//! 校验、预设缩略图、导出 / 另存 / 生成的 JSON 一律调 `hm_contract::skin` 纯函数（与宿主同一份引擎，跨语言向量
+//! `skinFrameVm` 锁住与 TS 一致），不在前端复刻规则。即时预览现算主窗那一套 `SkinVM` 经 `crate::skin::apply_preview`
+//! 走同一条注入路径；写回落盘后宿主回流的 VM 按值守卫照常应用。
+//!
+//! # 读的帧字段
+//!
+//! 只读 `settings`（12 个 `skin*` 键、`overlayOpacity`、`prevSettingsSnapshot`）与 `lang`；令牌表那一路读 `skin`
+//! （在 `crate::skin`）。写设置走 `set-setting`（回包 `skinIssues` 按 TS `noteSkinIssues` 列原因行），用户预设走
+//! `skin-preset-*`，画廊「恢复上一个」走 `restore-prev-settings {kind: skin}`，导入 / 导出走 `skin-import` / `skin-export`。
+//!
+//! # 状态
+//!
+//! TS 的模块级变量（用户预设表、表单消息、原因行、在途写回、按钮 loading、`lastSkinSig`）放 `thread_local` 底账：字段是
+//! `ArcRwSignal`（不挂页面 Owner，壳切页卸掉组件后照样在、异步回包随时可写；同 `pages::matches::store`）。
+
+mod advanced;
+mod gallery;
+
+use std::cell::{Cell, RefCell};
+use std::future::Future;
+use std::sync::Arc;
+
+use hm_contract::ipc::{
+    IpcApplied, IpcReply, SkinPresetListReply, SkinPresetSelectionReply, UserSkinPreset,
+};
+use hm_contract::prev_settings::{
+    compose_snapshot, SettingsSnapshotKind, PREV_SETTINGS_SNAPSHOT_MAX_BYTES,
+};
+use hm_contract::skin::{
+    derive_simple, resolve_skin_base, resolved_surface_tone, skin_to_css_vars, tile_surface_tone,
+    validate_skin_str, SkinHost, SkinIssue, SkinIssueParam, SkinIssueVM, SkinJson, SkinSettings,
+    SkinTone, SkinVM, SkinValidation,
+};
+use hm_contract::types::{AppSettings, SkinBgMode};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::{Map, Value};
+use wasm_bindgen::{JsCast, JsValue};
+
+use crate::app::{use_app, AppCtx};
+use crate::bridge::{self, BridgeError};
+use crate::feedback::{toast, ToastKind};
+use crate::i18n::{I18n, Tr};
+use crate::pages::{js_num, wire, NoArgs};
+
+/* ───────────────────────── 组件 ───────────────────────── */
+
+/// 外观组上半：`aside#skin-preview` + `div#skin-presets`（core 包放在设置行宿主之前）。
+#[component]
+pub(crate) fn SkinEditor() -> impl IntoView {
+    let ctx = use_app();
+    install_live_preview(ctx);
+    ensure_presets(ctx.tr);
+    view! {
+        // TS `renderSkinPreview`：同一批 token 渲染的迷你主窗卡片 + 迷你悬浮面板（纯 span + 变量，颜色全来自注入的令牌）
+        <aside class="skin-preview" id="skin-preview">
+            <span class="skin-prev-wrap">
+                <span class="skin-prev-card">
+                    <span class="skin-prev-title"></span>
+                    <span class="skin-prev-chip"></span>
+                    <span class="skin-prev-line skin-prev-line-1"></span>
+                    <span class="skin-prev-line skin-prev-line-2"></span>
+                    <span class="skin-prev-line skin-prev-line-3"></span>
+                </span>
+                <span class="skin-prev-panel">
+                    <span class="skin-prev-panel-title"></span>
+                    <span class="skin-prev-row"></span>
+                    <span class="skin-prev-row"></span>
+                    <span class="skin-prev-row"></span>
+                    <span class="skin-prev-ok"></span>
+                </span>
+            </span>
+        </aside>
+        {gallery::gallery(ctx)}
+    }
+}
+
+/// 外观组下半：`details#skin-advanced-fold` + 底部 `.btn-row`（core 包放在设置行宿主之后）。
+#[component]
+pub(crate) fn SkinAdvanced() -> impl IntoView {
+    advanced::advanced(use_app())
+}
+
+/* ───────────────────────── 底账 ───────────────────────── */
+
+/// 表单消息 `#skin-msg` 与原因行 `.note` 的色档（类名后缀 + 图标同 TS `showSkinMsg` / `renderSkinNotes`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tone {
+    Ok,
+    Warn,
+    Err,
+}
+
+impl Tone {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Warn => "warn",
+            Self::Err => "err",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Ok => "i-ok-f",
+            Self::Warn => "i-warn-f",
+            Self::Err => "i-err-f",
+        }
+    }
+}
+
+/// `#skin-msg` 的文案来源（存码不存句：切语言时随取词重渲染）。
+#[derive(Clone, Debug, PartialEq)]
+enum MsgText {
+    /// 一条皮肤提示（`skin.issue.<code>`）
+    Issue(SkinIssueVM),
+    /// 带计数的结论（`skin.msg.ok` / `skin.msg.warn`，复数）
+    Count(&'static str, usize),
+    /// 校验不过却没有原因（引擎不会这样；TS `tOr('settings.saveFailed', 'Invalid')`）
+    Invalid,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Msg {
+    tone: Tone,
+    text: MsgText,
+}
+
+/// 一行原因（`#skin-warn-host > p.note.err|warn`）。
+#[derive(Clone, Debug, PartialEq)]
+struct Note {
+    tone: Tone,
+    issue: SkinIssueVM,
+}
+
+/// 整窗口一份的编辑器底账（TS 模块级变量）。
+struct SkinStore {
+    /// `#skin-msg`（`None` = 只有 `form-msg` 类、没有内容）
+    msg: ArcRwSignal<Option<Msg>>,
+    /// `#skin-warn-host` 的原因行：errors 在前、warnings 在后
+    notes: ArcRwSignal<Vec<Note>>,
+    /// 用户预设（`skin-preset-list`；TS `userSkinPresets`）
+    presets: ArcRwSignal<Arc<Vec<UserSkinPreset>>>,
+    /// 在途的 `skinAdvancedJson` 写回数（TS `settingWrites.pending.has('skinAdvancedJson')`）：在途时编辑框不按帧回填
+    json_pending: ArcRwSignal<u32>,
+    /// loading 中的按钮 id（TS `withButtonLoading`：导入 / 导出）
+    busy: ArcRwSignal<Option<&'static str>>,
+}
+
+impl SkinStore {
+    fn new() -> Self {
+        Self {
+            msg: ArcRwSignal::new(None),
+            notes: ArcRwSignal::new(Vec::new()),
+            presets: ArcRwSignal::new(Arc::new(Vec::new())),
+            json_pending: ArcRwSignal::new(0),
+            busy: ArcRwSignal::new(None),
+        }
+    }
+}
+
+thread_local! {
+    static STORE: SkinStore = SkinStore::new();
+    /// 用户预设已经要过一次（TS `bindAppearanceEvents` 只绑一次 → `reloadUserSkinPresets` 每窗口只自动拉一次）
+    static PRESETS_REQUESTED: Cell<bool> = const { Cell::new(false) };
+    /// 上次算过原因行的皮肤输入签名（TS `lastSkinSig`）
+    static LIVE_SIG: RefCell<Option<LiveSig>> = const { RefCell::new(None) };
+    /// 简单层控件正在本地预览、还没回到宿主那一套（失焦时据此决定要不要扳回）
+    static PREVIEWING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 访问底账（在视图闭包里读即订阅）。
+fn sto<R>(f: impl FnOnce(&SkinStore) -> R) -> R {
+    STORE.with(f)
+}
+
+fn show_msg(tone: Tone, text: MsgText) {
+    sto(|s| s.msg.set(Some(Msg { tone, text })));
+}
+
+fn set_notes(notes: Vec<Note>) {
+    sto(|s| s.notes.set(notes));
+}
+
+/// 本地校验 / 守卫的提示 → 原因行（TS `renderSkinNotes(warnings, errors)`：errors 走 `.note.err` 在前）。
+fn notes_of(errors: &[SkinIssue], warnings: &[SkinIssue]) -> Vec<Note> {
+    let err = errors.iter().map(|i| Note {
+        tone: Tone::Err,
+        issue: i.to_vm(),
+    });
+    let warn = warnings.iter().map(|i| Note {
+        tone: Tone::Warn,
+        issue: i.to_vm(),
+    });
+    err.chain(warn).collect()
+}
+
+/// 宿主皮肤闸给的原因（TS `noteSkinIssues`：`set-setting` 的 `skinIssues` / `restore-prev-settings` 的 `skinIssues` /
+/// `skin-import` 的 `issues`）：表单消息显示首条、逐条列 `.note.err`。没有原因返回 `false`。
+fn note_host_issues(issues: &[SkinIssueVM]) -> bool {
+    let Some(first) = issues.first() else {
+        return false;
+    };
+    show_msg(Tone::Err, MsgText::Issue(first.clone()));
+    set_notes(
+        issues
+            .iter()
+            .map(|issue| Note {
+                tone: Tone::Err,
+                issue: issue.clone(),
+            })
+            .collect(),
+    );
+    true
+}
+
+/* ───────────────────────── 文案 ───────────────────────── */
+
+/// 参数值按 JS `String(v)` 口径（数写 `64` 不写 `64.0`）。
+fn param_text(p: &SkinIssueParam) -> String {
+    match p {
+        SkinIssueParam::Num(n) => js_num(*n),
+        SkinIssueParam::Text(s) => s.clone(),
+    }
+}
+
+/// 皮肤提示码 → 当前语言的一句话（TS `skinIssueText`，D1-09）：模板 `skin.issue.<code>`，变量即 `params`；
+/// `params.n` 是数时走复数（英文 n = 1 取 `.one`；非整数在两种语言都是 `other` 档）。
+fn issue_text(d: &I18n, issue: &SkinIssueVM) -> String {
+    let key = format!("skin.issue.{}", issue.code.as_str());
+    let vars: Vec<(&str, String)> = issue
+        .params
+        .iter()
+        .flatten()
+        .map(|(k, v)| (k.as_str(), param_text(v)))
+        .collect();
+    let refs: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    match issue.params.as_ref().and_then(|p| p.get("n")) {
+        Some(SkinIssueParam::Num(n)) if n.fract() == 0.0 && n.abs() < 1e15 => {
+            d.format_plural(&key, *n as i64, &refs)
+        }
+        _ => d.format(&key, &refs),
+    }
+}
+
+fn msg_text(d: &I18n, text: &MsgText) -> String {
+    match text {
+        MsgText::Issue(issue) => issue_text(d, issue),
+        MsgText::Count(key, n) => d.format_plural(key, *n as i64, &[]),
+        MsgText::Invalid => d.text_or("settings.saveFailed", "Invalid"),
+    }
+}
+
+/* ───────────────────────── 设置切片 ───────────────────────── */
+
+/// 外观组的 12 个 `skin*` 键（TS `SKIN_KEYS`，顺序即快照 / 「全部重置外观」补丁的键序）。
+const SKIN_KEYS: [&str; 12] = [
+    "skinPreset",
+    "skinBase",
+    "skinBgMode",
+    "skinBgColor",
+    "skinBgImage",
+    "skinBgMask",
+    "skinBgBlur",
+    "skinBgFit",
+    "skinAccent",
+    "skinClassScheme",
+    "skinSemanticScheme",
+    "skinAdvancedJson",
+];
+
+/// 读当前帧的设置与语言（不订阅；事件 / 异步里用）。首帧前为 `None`（TS `liveState()?.settings` 缺席即返回）。
+fn with_settings<R>(ctx: AppCtx, f: impl FnOnce(&AppSettings, &str) -> R) -> Option<R> {
+    ctx.state
+        .with_untracked(|s| s.as_ref().map(|s| f(&s.settings, &s.lang)))
+}
+
+/// 12 个 `skin*` 键 → 线上补丁（键序同 [`SKIN_KEYS`]；枚举按 serde 字面量）。
+fn skin_settings_map(ss: &SkinSettings) -> Map<String, Value> {
+    let mut m = Map::new();
+    let mut put = |key: &str, value: Value| {
+        m.insert(key.to_owned(), value);
+    };
+    put("skinPreset", Value::from(ss.skin_preset.as_str()));
+    put("skinBase", wire(&ss.skin_base));
+    put("skinBgMode", wire(&ss.skin_bg_mode));
+    put("skinBgColor", Value::from(ss.skin_bg_color.as_str()));
+    put("skinBgImage", Value::from(ss.skin_bg_image.as_str()));
+    put("skinBgMask", Value::from(ss.skin_bg_mask));
+    put("skinBgBlur", Value::from(ss.skin_bg_blur));
+    put("skinBgFit", wire(&ss.skin_bg_fit));
+    put("skinAccent", Value::from(ss.skin_accent.as_str()));
+    put("skinClassScheme", wire(&ss.skin_class_scheme));
+    put("skinSemanticScheme", wire(&ss.skin_semantic_scheme));
+    put(
+        "skinAdvancedJson",
+        Value::from(ss.skin_advanced_json.as_str()),
+    );
+    m
+}
+
+fn set_some<T>(slot: &mut T, value: Option<T>) {
+    if let Some(value) = value {
+        *slot = value;
+    }
+}
+
+fn pick<T: DeserializeOwned>(v: &Value) -> Option<T> {
+    T::deserialize(v).ok()
+}
+
+/// TS `{ ...s, [key]: raw }` 落到皮肤输入上：只认 12 个 `skin*` 键，值的类型不对就不改。
+fn patch_skin(ss: &mut SkinSettings, key: &str, v: &Value) {
+    let text = || v.as_str().map(str::to_owned);
+    match key {
+        "skinPreset" => set_some(&mut ss.skin_preset, text()),
+        "skinBase" => set_some(&mut ss.skin_base, pick(v)),
+        "skinBgMode" => set_some(&mut ss.skin_bg_mode, pick(v)),
+        "skinBgColor" => set_some(&mut ss.skin_bg_color, text()),
+        "skinBgImage" => set_some(&mut ss.skin_bg_image, text()),
+        "skinBgMask" => set_some(&mut ss.skin_bg_mask, v.as_f64()),
+        "skinBgBlur" => set_some(&mut ss.skin_bg_blur, v.as_f64()),
+        "skinBgFit" => set_some(&mut ss.skin_bg_fit, pick(v)),
+        "skinAccent" => set_some(&mut ss.skin_accent, text()),
+        "skinClassScheme" => set_some(&mut ss.skin_class_scheme, pick(v)),
+        "skinSemanticScheme" => set_some(&mut ss.skin_semantic_scheme, pick(v)),
+        "skinAdvancedJson" => set_some(&mut ss.skin_advanced_json, text()),
+        _ => {}
+    }
+}
+
+/// 写皮肤快照（TS `snapshotOf(s, SKIN_KEYS, 'skin')`，槽位读写在 `hm_contract::prev_settings`）：另一类快照保留；
+/// 这一类自己都放不下时提示 `toast.snapshotTooLarge`、槽位原样。
+fn skin_snapshot(d: &I18n, s: &AppSettings) -> String {
+    let body = skin_settings_map(&SkinSettings::from_settings(s));
+    if let Some(json) = compose_snapshot(
+        &s.prev_settings_snapshot,
+        SettingsSnapshotKind::Skin,
+        body,
+        PREV_SETTINGS_SNAPSHOT_MAX_BYTES,
+    ) {
+        return json;
+    }
+    toast(
+        ToastKind::Warn,
+        d.text_or(
+            "toast.snapshotTooLarge",
+            "Too many settings changed to keep an undo snapshot this time",
+        ),
+    );
+    if s.prev_settings_snapshot.is_empty() {
+        "{}".to_owned()
+    } else {
+        s.prev_settings_snapshot.clone()
+    }
+}
+
+/* ───────────────────────── 即时预览与原因行（TS applyLiveSkin） ───────────────────────── */
+
+/// 原因行 / 预览的签名（TS `lastSkinSig` = 语言 + 皮肤输入；`skinBase` 在入口按系统偏好落档）。
+#[derive(Clone, Debug, PartialEq)]
+struct LiveSig {
+    ss: SkinSettings,
+    /// `auto` 已按系统偏好落档的基底（TS `skinInput` 的 `resolveSkinBase`）
+    base: SkinTone,
+    opacity: f64,
+    lang: String,
+}
+
+impl LiveSig {
+    fn new(ss: SkinSettings, s: &AppSettings, lang: &str, prefers_light: bool) -> Self {
+        Self {
+            base: resolve_skin_base(ss.skin_base, prefers_light),
+            ss,
+            opacity: s.overlay_opacity,
+            lang: lang.to_owned(),
+        }
+    }
+}
+
+/// 一次本地派生的结果：主窗那一套 VM + 回退原因。
+struct Live {
+    vm: SkinVM,
+    warnings: Vec<SkinIssue>,
+    errors: Vec<SkinIssue>,
+}
+
+/// TS 注入器 `resolveSkin`（主窗）：预设打底 → 简单层 → 高级层（`validateSkin.ok` 才采纳，§7.8 三层回退）；令牌表的
+/// 守卫 / 兜底提示并进 warnings（与 TS 同样会和校验阶段的同类提示各记一次）。宿主 `skin_frame_vm` 是同一条链。
+fn resolve_live(ss: &SkinSettings, base: SkinTone) -> Live {
+    let simple = derive_simple(ss, base == SkinTone::Light);
+    let text = if ss.skin_advanced_json.is_empty() {
+        "{}"
+    } else {
+        ss.skin_advanced_json.as_str()
+    };
+    let SkinValidation {
+        ok,
+        skin,
+        mut warnings,
+        errors,
+        ..
+    } = validate_skin_str(text, &simple);
+    let skin = if ok { skin } else { simple };
+    let css_vars = skin_to_css_vars(&skin, SkinHost::Main, Some(&mut warnings));
+    let vm = SkinVM {
+        css_vars,
+        base: resolved_surface_tone(&skin),
+        tile_tone: tile_surface_tone(&skin, SkinHost::Main),
+        class_scheme: skin.semantic.class_scheme,
+        semantic_scheme: skin.semantic.semantic_scheme,
+        panel_alpha: None,
+    };
+    Live {
+        vm,
+        warnings,
+        errors,
+    }
+}
+
+/// TS `applyLiveSkin`：签名与上次相同就什么都不做；变了重算原因行。`inject`（设置页的各种预览）时另把主窗那一套
+/// 写进去；帧回流触发的重算不注入——令牌表只认宿主那一份（`crate::skin` 按值守卫应用）。
+fn apply_live(sig: LiveSig, inject: bool) {
+    if LIVE_SIG.with_borrow(|last| last.as_ref() == Some(&sig)) {
+        return;
+    }
+    let live = resolve_live(&sig.ss, sig.base);
+    LIVE_SIG.with_borrow_mut(|last| *last = Some(sig));
+    if inject {
+        crate::skin::apply_preview(&live.vm);
+    }
+    set_notes(notes_of(&live.errors, &live.warnings));
+}
+
+/// 签名作废（TS「全部重置外观」的 `lastSkinSig = ''`）：下一次 [`apply_live`] 一定重算 / 注入。
+fn forget_live() {
+    LIVE_SIG.with_borrow_mut(|last| *last = None);
+}
+
+/// 按当前设置改几个皮肤键后预览（TS `applyLiveSkin({ ...s, ...patch })`）。
+fn preview_with(ctx: AppCtx, edit: impl FnOnce(&mut SkinSettings)) {
+    let sig = with_settings(ctx, |s, lang| {
+        let mut ss = SkinSettings::from_settings(s);
+        edit(&mut ss);
+        LiveSig::new(ss, s, lang, crate::skin::prefers_light_now())
+    });
+    if let Some(sig) = sig {
+        apply_live(sig, true);
+    }
+}
+
+/// 帧回流时重算原因行（TS `renderSettings` 每轮的 `applyLiveSkin(s)`；签名没变即跳过）。
+fn install_live_notes(ctx: AppCtx) {
+    let sig = Memo::new(move |_| {
+        ctx.state.with(|s| {
+            s.as_ref().map(|s| {
+                LiveSig::new(
+                    SkinSettings::from_settings(&s.settings),
+                    &s.settings,
+                    &s.lang,
+                    crate::skin::prefers_light(),
+                )
+            })
+        })
+    });
+    Effect::new(move |_| {
+        if let Some(sig) = sig.get() {
+            apply_live(sig, false);
+        }
+    });
+}
+
+/// 事件目标若是简单层的皮肤控件，回 (设置键, 原始值)（TS `bindSkinLivePreview` 的筛法：`[data-setting]` 以 `skin` 开头、
+/// 不是高级层，且是 `input` / `select`；`range` 按 `parseFloat`，其余原样字符串）。
+fn skin_control(ev: &web_sys::Event) -> Option<(String, Value)> {
+    let el = ev.target()?.dyn_into::<web_sys::Element>().ok()?;
+    if !matches!(el.tag_name().as_str(), "INPUT" | "SELECT") {
+        return None;
+    }
+    let key = el.get_attribute("data-setting")?;
+    if !key.starts_with("skin") || key == "skinAdvancedJson" {
+        return None;
+    }
+    let raw = js_sys::Reflect::get(&el, &JsValue::from_str("value"))
+        .ok()?
+        .as_string()?;
+    let value = if el.get_attribute("type").as_deref() == Some("range") {
+        raw.trim().parse::<f64>().map_or(Value::Null, Value::from)
+    } else {
+        Value::String(raw)
+    };
+    Some((key, value))
+}
+
+/// 拖动 / 取色期间即时换肤（TS `bindSkinLivePreview` 的 `input` / `change`；落盘仍由 core 包的通用行负责）。
+fn live_input(ctx: AppCtx, ev: &web_sys::Event) {
+    let Some((key, value)) = skin_control(ev) else {
+        return;
+    };
+    PREVIEWING.set(true);
+    preview_with(ctx, |ss| patch_skin(ss, &key, &value));
+}
+
+/// 离开控件（TS 的 `blur`）：控件值与落盘值相同 = 预览没落盘（取色框按了取消），扳回宿主那一套并按落盘值重算原因行；
+/// 不同 = 写回还在途，等宿主回流（TS「`settingWrites.pending.has(key)` 时不动」）。
+fn live_blur(ctx: AppCtx, ev: &web_sys::Event) {
+    if !PREVIEWING.get() {
+        return;
+    }
+    let Some((key, value)) = skin_control(ev) else {
+        return;
+    };
+    let Some((saved, settled)) = with_settings(ctx, |s, lang| {
+        let saved = SkinSettings::from_settings(s);
+        let mut shown = saved.clone();
+        patch_skin(&mut shown, &key, &value);
+        let settled = shown == saved;
+        (
+            LiveSig::new(saved, s, lang, crate::skin::prefers_light_now()),
+            settled,
+        )
+    }) else {
+        return;
+    };
+    if !settled {
+        return;
+    }
+    PREVIEWING.set(false);
+    crate::skin::reapply();
+    apply_live(saved, false);
+}
+
+/// 简单层控件的即时预览挂在窗口上（W-2 事件委托：core 包的通用行不必为皮肤行开口子；`focusout` 冒泡，`blur` 不冒泡）。
+/// 组件卸载时摘掉。
+fn install_live_preview(ctx: AppCtx) {
+    let input = window_event_listener_untyped("input", move |ev| live_input(ctx, &ev));
+    let change = window_event_listener_untyped("change", move |ev| live_input(ctx, &ev));
+    let blur = window_event_listener_untyped("focusout", move |ev| live_blur(ctx, &ev));
+    on_cleanup(move || {
+        input.remove();
+        change.remove();
+        blur.remove();
+    });
+}
+
+/* ───────────────────────── IPC ───────────────────────── */
+
+/// `{ payload }`（TS `IPC_ARG_NAMES`：`skin-preset-save` / `-rename` / `skin-export` / `restore-prev-settings`）。
+#[derive(Serialize)]
+struct Payload<T> {
+    payload: T,
+}
+
+/// `{ id }`（`skin-preset-select` / `skin-preset-delete`）。
+#[derive(Serialize)]
+struct IdArgs<'a> {
+    id: &'a str,
+}
+
+/// `{ patch }`（`set-setting`）。
+#[derive(Serialize)]
+struct PatchArgs<'a> {
+    patch: &'a Map<String, Value>,
+}
+
+/// 皮肤 IPC 的回包：失败信封与 IPC 本身失败都按失败（TS `skinCall` 回 `null` / `!res.ok`）；IPC 本身失败另落主进程日志。
+fn reply_data<T>(name: &str, res: Result<IpcReply<T>, BridgeError>) -> Option<T> {
+    match res {
+        Ok(IpcReply::Data(data)) => Some(data),
+        Ok(IpcReply::Failed(_)) => None,
+        Err(err) => {
+            bridge::report_error(name, &err);
+            None
+        }
+    }
+}
+
+/// 包一段异步动作：期间按钮 `.is-loading` + `disabled`（TS `withButtonLoading`；hm-ui 口径不量宽写 min-width）。
+async fn with_busy<T>(id: &'static str, run: impl Future<Output = T>) -> T {
+    sto(|s| s.busy.set(Some(id)));
+    let out = run.await;
+    sto(|s| s.busy.set(None));
+    out
+}
+
+/// TS `noteApplyErrors`：设置已落盘、部分副作用没生效。
+fn note_apply_errors(d: &I18n, errors: &[String]) {
+    if errors.is_empty() {
+        return;
+    }
+    let steps = errors.join(", ");
+    toast(
+        ToastKind::Warn,
+        d.format_or(
+            "toast.settingApplyFailed",
+            "Saved, but some features did not apply: {steps}",
+            &[("steps", steps.as_str())],
+        ),
+    );
+}
+
+/// 写一组设置（TS `writeSettings` / 单键 `writeSetting` 的皮肤组口径）：一次 `set-setting`；宿主皮肤闸摘掉了
+/// `skinAdvancedJson`（回包 `skinIssues`，P3-2）时列原因、这一键按失败记；失败 toast `toast.settingFailed`。
+/// 补丁含 `skinAdvancedJson` 时在途期间编辑框不按帧回填。返回是否全部写成。
+async fn write_patch(tr: Tr, patch: Map<String, Value>) -> bool {
+    let has_json = patch.contains_key("skinAdvancedJson");
+    if has_json {
+        sto(|s| s.json_pending.update(|n| *n += 1));
+    }
+    let res = bridge::cmd::<_, IpcApplied>("set-setting", &PatchArgs { patch: &patch }).await;
+    if has_json {
+        sto(|s| s.json_pending.update(|n| *n = n.saturating_sub(1)));
+    }
+    let d = tr.now();
+    let saved = match res {
+        Ok(reply) => {
+            let screened = note_host_issues(reply.skin_issues.as_deref().unwrap_or_default());
+            let saved = reply.ok && !screened;
+            if saved {
+                note_apply_errors(&d, reply.apply_errors.as_deref().unwrap_or_default());
+            }
+            saved
+        }
+        Err(err) => {
+            bridge::report_error("set-setting", &err);
+            false
+        }
+    };
+    if !saved {
+        toast(
+            ToastKind::Err,
+            d.text_or("toast.settingFailed", "Failed to save setting"),
+        );
+    }
+    saved
+}
+
+/// 首次挂载时拉一次用户预设（TS `if (!userSkinPresetsLoaded) void reloadUserSkinPresets()`）。
+fn ensure_presets(tr: Tr) {
+    if PRESETS_REQUESTED.replace(true) {
+        return;
+    }
+    spawn_local(async move {
+        reload_presets(tr).await;
+    });
+}
+
+/// TS `reloadUserSkinPresets`：失败提示「读取预设失败」（IR-E-15：按动作各一句）；没有宿主（D2 静态预览 / 单测）时
+/// 静默保留内置预设（TS「假 api 没有这条通道」）。
+async fn reload_presets(tr: Tr) -> bool {
+    let res = bridge::cmd::<_, IpcReply<SkinPresetListReply>>("skin-preset-list", &NoArgs {}).await;
+    if matches!(res, Err(BridgeError::NoHost)) {
+        return false;
+    }
+    let Some(reply) = reply_data("skin-preset-list", res) else {
+        toast(ToastKind::Err, tr.now().text("skin.err.presetLoad"));
+        return false;
+    };
+    sto(|s| s.presets.set(Arc::new(reply.presets)));
+    true
+}
+
+/// 选用户预设（TS `selectUserSkinPreset`）：宿主写 `skinPreset = custom:<id>` + 槽内高级层 / 底图，本页按回包即时预览。
+async fn select_user_preset(ctx: AppCtx, id: String) {
+    let tr = ctx.tr;
+    let res = bridge::cmd::<_, IpcReply<SkinPresetSelectionReply>>(
+        "skin-preset-select",
+        &IdArgs { id: &id },
+    )
+    .await;
+    let Some(reply) = reply_data("skin-preset-select", res) else {
+        toast(ToastKind::Err, tr.now().text("skin.err.presetSelect"));
+        return;
+    };
+    preview_with(ctx, |ss| {
+        ss.skin_preset = format!("custom:{id}");
+        ss.skin_bg_mode = if reply.image.is_empty() {
+            SkinBgMode::Color
+        } else {
+            SkinBgMode::Image
+        };
+        ss.skin_advanced_json = reply.json;
+        ss.skin_bg_image = reply.image;
+    });
+    toast(ToastKind::Ok, tr.now().text_or("toast.saved", "Saved"));
+}
+
+/* ───────────────────────── DOM 小件 ───────────────────────── */
+
+fn document() -> Option<web_sys::Document> {
+    web_sys::window()?.document()
+}
+
+fn event_element(ev: &web_sys::Event) -> Option<web_sys::Element> {
+    ev.target()?.dyn_into::<web_sys::Element>().ok()
+}
+
+fn closest(el: &web_sys::Element, selector: &str) -> Option<web_sys::Element> {
+    el.closest(selector).ok().flatten()
+}
+
+/// 一份皮肤的导出 / 另存 / 「从当前设置生成」文本：经 JS 的 `JSON.stringify(…, null, 2)`，与 TS 同字节（整数不带 `.0`、
+/// 键序同结构体声明序 = TS 对象序）。
+fn skin_json_text(skin: &SkinJson) -> String {
+    let compact = serde_json::to_string(skin).unwrap_or_default();
+    js_pretty(&compact).unwrap_or(compact)
+}
+
+/// `JSON.stringify(JSON.parse(text), null, 2)`；解析失败回 JS 的报错原文（「格式化」按钮的 `jsonParse.why`）。
+fn js_pretty(text: &str) -> Result<String, String> {
+    let value = js_sys::JSON::parse(text).map_err(|e| bridge::js_error_text(&e))?;
+    js_sys::JSON::stringify_with_replacer_and_space(&value, &JsValue::NULL, &JsValue::from_f64(2.0))
+        .map(String::from)
+        .map_err(|e| bridge::js_error_text(&e))
+}
+
+/// 预设命名（TS `promptModal({ title, value, maxLength: 64 })`）。WASM 主窗的 `feedback` 还只有 `confirm`、没有带输入框的
+/// 对话框，先走 `window.prompt`（TS 在模态宿主缺席时的同一条退路）；去掉首尾空白（JS `trim` 口径）、按输入框上限截 64 字。
+/// 取消回 `None`。
+fn prompt_name(title: &str, value: &str) -> Option<String> {
+    let raw = web_sys::window()?
+        .prompt_with_message_and_default(title, value)
+        .ok()??;
+    let trimmed = String::from(js_sys::JsString::from(raw).trim());
+    Some(trimmed.chars().take(64).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use hm_contract::skin::SkinIssueCode;
+    use hm_contract::types::{SkinBase, SkinBgFit};
+    use serde_json::json;
+
+    use super::*;
+
+    fn dict(lang: &str, pairs: &[(&str, &str)]) -> I18n {
+        I18n::new(
+            lang.to_owned(),
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+        )
+    }
+
+    fn issue(code: SkinIssueCode, params: Vec<(&'static str, SkinIssueParam)>) -> SkinIssueVM {
+        SkinIssue { code, params }.to_vm()
+    }
+
+    /// TS `skinIssueText`：数参按 `String(n)`（不带 `.0`）、`n` 是数时走复数（英文 1 取 `.one`）。
+    #[test]
+    fn issue_text_formats_params_like_js() {
+        let en = dict(
+            "en-US",
+            &[
+                ("skin.issue.tooLarge", "Skin JSON exceeds {kb} KB"),
+                ("skin.issue.unknownKeys", "Ignored {n} unknown keys"),
+                ("skin.issue.unknownKeys.one", "Ignored {n} unknown key"),
+                ("skin.issue.badColor", "{path} is not a valid color"),
+            ],
+        );
+        let kb = issue(
+            SkinIssueCode::TooLarge,
+            vec![("kb", SkinIssueParam::Num(64.0))],
+        );
+        assert_eq!(issue_text(&en, &kb), "Skin JSON exceeds 64 KB");
+        let one = issue(
+            SkinIssueCode::UnknownKeys,
+            vec![("n", SkinIssueParam::Num(1.0))],
+        );
+        assert_eq!(issue_text(&en, &one), "Ignored 1 unknown key");
+        let three = issue(
+            SkinIssueCode::UnknownKeys,
+            vec![("n", SkinIssueParam::Num(3.0))],
+        );
+        assert_eq!(issue_text(&en, &three), "Ignored 3 unknown keys");
+        let path = issue(
+            SkinIssueCode::BadColor,
+            vec![("path", SkinIssueParam::Text("accent.color".to_owned()))],
+        );
+        assert_eq!(issue_text(&en, &path), "accent.color is not a valid color");
+    }
+
+    #[test]
+    fn msg_count_is_plural() {
+        let en = dict(
+            "en-US",
+            &[
+                ("skin.msg.warn", "Applied · {n} warnings"),
+                ("skin.msg.warn.one", "Applied · {n} warning"),
+            ],
+        );
+        assert_eq!(
+            msg_text(&en, &MsgText::Count("skin.msg.warn", 1)),
+            "Applied · 1 warning"
+        );
+        assert_eq!(
+            msg_text(&en, &MsgText::Count("skin.msg.warn", 2)),
+            "Applied · 2 warnings"
+        );
+    }
+
+    /// 补丁键序 = TS `SKIN_KEYS`；枚举写 serde 字面量；出厂值与 `SkinSettings::default()` 同。
+    #[test]
+    fn skin_settings_map_follows_skin_keys() {
+        let map = skin_settings_map(&SkinSettings::default());
+        let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+        assert_eq!(keys, SKIN_KEYS);
+        assert_eq!(map["skinBase"], json!("dark"));
+        assert_eq!(map["skinBgFit"], json!("cover"));
+        assert_eq!(map["skinSemanticScheme"], json!("default"));
+        assert_eq!(map["skinAdvancedJson"], json!("{}"));
+    }
+
+    /// TS `{ ...s, [key]: raw }`：认得的键按类型落值，类型不对 / 不认识的键不动。
+    #[test]
+    fn patch_skin_applies_known_keys_only() {
+        let mut ss = SkinSettings::default();
+        patch_skin(&mut ss, "skinBgBlur", &json!(12));
+        patch_skin(&mut ss, "skinBase", &json!("auto"));
+        patch_skin(&mut ss, "skinBgFit", &json!("tile"));
+        patch_skin(&mut ss, "skinAccent", &json!("#ff0000"));
+        assert!((ss.skin_bg_blur - 12.0).abs() < f64::EPSILON);
+        assert_eq!(ss.skin_base, SkinBase::Auto);
+        assert_eq!(ss.skin_bg_fit, SkinBgFit::Tile);
+        assert_eq!(ss.skin_accent, "#ff0000");
+        let before = ss.clone();
+        patch_skin(&mut ss, "skinBgFit", &json!("bogus"));
+        patch_skin(&mut ss, "skinBgMask", &json!("0.5"));
+        patch_skin(&mut ss, "overlayOpacity", &json!(0.3));
+        assert_eq!(ss, before);
+    }
+
+    /// 补丁再落回皮肤输入是恒等的（预设 / 重置 / 恢复的预览都靠这一步）。
+    #[test]
+    fn map_then_patch_round_trips() {
+        let ss = SkinSettings {
+            skin_preset: "custom:a1".to_owned(),
+            skin_base: SkinBase::Light,
+            skin_bg_mode: SkinBgMode::Image,
+            skin_bg_image: "asset:paper.jpg".to_owned(),
+            skin_bg_mask: 0.7,
+            skin_advanced_json: r#"{"name":"x"}"#.to_owned(),
+            ..SkinSettings::default()
+        };
+        let mut back = SkinSettings::default();
+        for (key, value) in &skin_settings_map(&ss) {
+            patch_skin(&mut back, key, value);
+        }
+        assert_eq!(back, ss);
+    }
+
+    /// 原因行：errors 在前（`.note.err`）、warnings 在后。
+    #[test]
+    fn notes_put_errors_first() {
+        let err = SkinIssue {
+            code: SkinIssueCode::BadColor,
+            params: Vec::new(),
+        };
+        let warn = SkinIssue {
+            code: SkinIssueCode::HueGuard,
+            params: Vec::new(),
+        };
+        let notes = notes_of(std::slice::from_ref(&err), std::slice::from_ref(&warn));
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[0].tone, Tone::Err);
+        assert_eq!(notes[0].issue.code, SkinIssueCode::BadColor);
+        assert_eq!(notes[1].tone, Tone::Warn);
+    }
+
+    /// 本地预览与宿主 VM 同一条链：出厂设置派生的主窗令牌表 = 宿主 `skin_frame_vm(...).main`。
+    #[test]
+    fn live_vm_matches_host_frame_vm() {
+        let ss = SkinSettings::default();
+        let live = resolve_live(&ss, SkinTone::Dark);
+        let host = hm_contract::skin::skin_frame_vm(&ss, 0.9);
+        assert_eq!(live.vm, host.main);
+        assert!(live.errors.is_empty());
+    }
+}
