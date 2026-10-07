@@ -2903,6 +2903,688 @@ export const CONTRACT_VECTORS = {
       "mode": "both"
     }
   ],
+  "builderConstants": [
+    [
+      "DECK_STANDARD_SIZE",
+      30
+    ],
+    [
+      "DECK_MAX_SIZE",
+      40
+    ],
+    [
+      "BUILDER_FORMAT_WILD",
+      1
+    ],
+    [
+      "BUILDER_FORMAT_STANDARD",
+      2
+    ]
+  ],
+  "builderDraftProblems": [
+    {
+      "klass": "",
+      "cards": [],
+      "problems": [
+        "noClass",
+        "empty"
+      ],
+      "encodeProblem": "empty",
+      "canEncode": false,
+      "legal": false
+    },
+    {
+      "klass": "MAGE",
+      "cards": [],
+      "problems": [
+        "empty"
+      ],
+      "encodeProblem": "empty",
+      "canEncode": false,
+      "legal": false
+    },
+    {
+      "klass": "MAGE",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 10,
+          "cardClass": "MAGE"
+        },
+        {
+          "dbfId": 2,
+          "count": 10,
+          "cardClass": "NEUTRAL"
+        },
+        {
+          "dbfId": 3,
+          "count": 10
+        }
+      ],
+      "problems": [],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": true
+    },
+    {
+      "klass": " mage ",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 10,
+          "cardClass": "MAGE"
+        },
+        {
+          "dbfId": 2,
+          "count": 10,
+          "cardClass": "NEUTRAL"
+        },
+        {
+          "dbfId": 3,
+          "count": 10
+        }
+      ],
+      "problems": [],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": true
+    },
+    {
+      "klass": "   ",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 10,
+          "cardClass": "MAGE"
+        },
+        {
+          "dbfId": 2,
+          "count": 10,
+          "cardClass": "NEUTRAL"
+        },
+        {
+          "dbfId": 3,
+          "count": 10
+        }
+      ],
+      "problems": [
+        "noClass"
+      ],
+      "encodeProblem": null,
+      "canEncode": false,
+      "legal": false
+    },
+    {
+      "klass": "MAGE",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 10,
+          "cardClass": "ROGUE"
+        },
+        {
+          "dbfId": 2,
+          "count": 10
+        },
+        {
+          "dbfId": 3,
+          "count": 10
+        }
+      ],
+      "problems": [
+        "classConflict"
+      ],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": false
+    },
+    {
+      "klass": "DEATHKNIGHT",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 2,
+          "cardClass": "HUNTER",
+          "classes": [
+            "DEATHKNIGHT",
+            "HUNTER"
+          ]
+        },
+        {
+          "dbfId": 2,
+          "count": 28
+        }
+      ],
+      "problems": [],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": true
+    },
+    {
+      "klass": "MAGE",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 2,
+          "cardClass": "HUNTER",
+          "classes": [
+            "DEATHKNIGHT",
+            "HUNTER"
+          ]
+        },
+        {
+          "dbfId": 2,
+          "count": 28
+        }
+      ],
+      "problems": [
+        "classConflict"
+      ],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": false
+    },
+    {
+      "klass": "Mage",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 2,
+          "cardClass": "HUNTER",
+          "classes": [
+            "mage",
+            "hunter"
+          ]
+        },
+        {
+          "dbfId": 2,
+          "count": 28
+        }
+      ],
+      "problems": [],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": true
+    },
+    {
+      "klass": "MAGE",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 30,
+          "cardClass": "ROGUE",
+          "classes": []
+        }
+      ],
+      "problems": [
+        "classConflict"
+      ],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": false
+    },
+    {
+      "klass": "PRIEST",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 2,
+          "classes": [
+            "NEUTRAL"
+          ]
+        },
+        {
+          "dbfId": 2,
+          "count": 28
+        }
+      ],
+      "problems": [],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": true
+    },
+    {
+      "klass": "MAGE",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 2,
+          "cardClass": ""
+        },
+        {
+          "dbfId": 2,
+          "count": 28
+        }
+      ],
+      "problems": [],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": true
+    },
+    {
+      "klass": "MAGE",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 2
+        }
+      ],
+      "problems": [
+        "incomplete"
+      ],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": false
+    },
+    {
+      "klass": "WARRIOR",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 2,
+          "cardClass": "MAGE"
+        }
+      ],
+      "problems": [
+        "classConflict",
+        "incomplete"
+      ],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": false
+    },
+    {
+      "klass": "",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 0,
+          "cardClass": "ROGUE"
+        }
+      ],
+      "problems": [
+        "noClass",
+        "badCount"
+      ],
+      "encodeProblem": "badCount",
+      "canEncode": false,
+      "legal": false
+    },
+    {
+      "klass": "MAGE",
+      "cards": [
+        {
+          "dbfId": -3,
+          "count": 1
+        }
+      ],
+      "problems": [
+        "badCount",
+        "incomplete"
+      ],
+      "encodeProblem": "badCount",
+      "canEncode": false,
+      "legal": false
+    },
+    {
+      "klass": "MAGE",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 41
+        }
+      ],
+      "problems": [
+        "badCount"
+      ],
+      "encodeProblem": "badCount",
+      "canEncode": false,
+      "legal": false
+    },
+    {
+      "klass": "MAGE",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 21
+        },
+        {
+          "dbfId": 2,
+          "count": 20
+        }
+      ],
+      "problems": [
+        "tooMany"
+      ],
+      "encodeProblem": "tooMany",
+      "canEncode": false,
+      "legal": false
+    },
+    {
+      "klass": "MAGE",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 20
+        },
+        {
+          "dbfId": 2,
+          "count": 20
+        }
+      ],
+      "problems": [],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": true
+    },
+    {
+      "klass": "MAGE",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 31
+        }
+      ],
+      "problems": [],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": true
+    }
+  ],
+  "builderDraftProblemsByKinds": [
+    [
+      40,
+      1,
+      "MAGE",
+      []
+    ],
+    [
+      41,
+      1,
+      "MAGE",
+      [
+        "tooMany"
+      ]
+    ],
+    [
+      120,
+      1,
+      "MAGE",
+      [
+        "tooMany"
+      ]
+    ],
+    [
+      121,
+      1,
+      "MAGE",
+      [
+        "tooManyKinds"
+      ]
+    ],
+    [
+      121,
+      0,
+      "",
+      [
+        "noClass",
+        "tooManyKinds"
+      ]
+    ],
+    [
+      15,
+      2,
+      "MAGE",
+      []
+    ],
+    [
+      29,
+      1,
+      "PRIEST",
+      [
+        "incomplete"
+      ]
+    ],
+    [
+      0,
+      1,
+      "MAGE",
+      [
+        "empty"
+      ]
+    ]
+  ],
+  "builderCanAdd": [
+    {
+      "cards": [],
+      "dbfId": 1,
+      "rarity": null,
+      "verdict": "ok"
+    },
+    {
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 1
+        }
+      ],
+      "dbfId": 1,
+      "rarity": "LEGENDARY",
+      "verdict": "copies"
+    },
+    {
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 1
+        }
+      ],
+      "dbfId": 1,
+      "rarity": "legendary",
+      "verdict": "copies"
+    },
+    {
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 1
+        }
+      ],
+      "dbfId": 1,
+      "rarity": "EPIC",
+      "verdict": "ok"
+    },
+    {
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 2
+        }
+      ],
+      "dbfId": 1,
+      "rarity": null,
+      "verdict": "copies"
+    },
+    {
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 2
+        }
+      ],
+      "dbfId": 2,
+      "rarity": null,
+      "verdict": "ok"
+    },
+    {
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 20
+        },
+        {
+          "dbfId": 2,
+          "count": 20
+        }
+      ],
+      "dbfId": 3,
+      "rarity": null,
+      "verdict": "full"
+    },
+    {
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 20
+        },
+        {
+          "dbfId": 2,
+          "count": 20
+        }
+      ],
+      "dbfId": 1,
+      "rarity": "LEGENDARY",
+      "verdict": "full"
+    },
+    {
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 20
+        },
+        {
+          "dbfId": 2,
+          "count": 19
+        }
+      ],
+      "dbfId": 3,
+      "rarity": null,
+      "verdict": "ok"
+    },
+    {
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 1
+        },
+        {
+          "dbfId": 1,
+          "count": 1
+        }
+      ],
+      "dbfId": 1,
+      "rarity": null,
+      "verdict": "ok"
+    },
+    {
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 1
+        }
+      ],
+      "dbfId": 1,
+      "rarity": "",
+      "verdict": "ok"
+    }
+  ],
+  "builderMaxCopies": [
+    [
+      null,
+      2
+    ],
+    [
+      "LEGENDARY",
+      1
+    ],
+    [
+      "legendary",
+      1
+    ],
+    [
+      "Legendary",
+      1
+    ],
+    [
+      "EPIC",
+      2
+    ],
+    [
+      "FREE",
+      2
+    ],
+    [
+      "",
+      2
+    ]
+  ],
+  "builderCapFor": [
+    [
+      0,
+      30
+    ],
+    [
+      1,
+      30
+    ],
+    [
+      29,
+      30
+    ],
+    [
+      30,
+      30
+    ],
+    [
+      31,
+      40
+    ],
+    [
+      40,
+      40
+    ],
+    [
+      41,
+      40
+    ]
+  ],
+  "builderStandardSetsStaleVisible": [
+    [
+      2,
+      true,
+      true
+    ],
+    [
+      2,
+      false,
+      false
+    ],
+    [
+      2,
+      null,
+      false
+    ],
+    [
+      1,
+      true,
+      false
+    ],
+    [
+      1,
+      false,
+      false
+    ],
+    [
+      1,
+      null,
+      false
+    ],
+    [
+      0,
+      true,
+      false
+    ]
+  ],
   "specialCounterIds": [
     "fatigue",
     "died",

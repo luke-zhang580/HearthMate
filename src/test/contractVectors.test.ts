@@ -29,6 +29,20 @@ import { cardIdLookupKeys, isTheCoin, stripSetPrefix } from '../shared/cardId.js
 import { arenaHighWinsThreshold, arenaRunFormat, type ArenaFormat } from '../shared/arena.js';
 import { cardArtCacheKey, cardArtUpstreamUrls, normalizeCardArt } from '../shared/cardArt.js';
 import { manaCurveBucket } from '../shared/curve.js';
+import {
+  BUILDER_FORMAT_STANDARD,
+  BUILDER_FORMAT_WILD,
+  DECK_MAX_SIZE,
+  DECK_STANDARD_SIZE,
+  builderCanAdd,
+  builderCanEncode,
+  builderCapFor,
+  builderDraftProblems,
+  builderEncodeProblem,
+  builderIsLegalDeck,
+  builderMaxCopies,
+  builderStandardSetsStaleVisible,
+} from '../shared/deckBuilder.js';
 import { hsPathShapeValid, SETTING_ROWS } from '../shared/settingsMeta.js';
 import type { SettingAside, SettingControl, SettingRowSchema } from '../shared/contract/index.js';
 import {
@@ -45,6 +59,14 @@ import {
   uiModeShowPatch,
   type UiMode,
 } from '../shared/uiMode.js';
+
+/** 组卡器草稿行（TS `BuilderCardLike` 的形状；缺省字段不写）。 */
+interface VectorCard {
+  dbfId: number;
+  count: number;
+  cardClass?: string;
+  classes?: string[];
+}
 
 /** 生成物是 JSON 字面量，推断出的类型是宽泛的联合数组；这里给出逐项的元组视图。 */
 interface Vectors {
@@ -90,6 +112,27 @@ interface Vectors {
   counterSections: [string, string, boolean][];
   /** w3-host-schema（WASM 批 3，M-08）：Rust `hm_app::settings::ui_schema::settings_ui_schema().rows`（76 行，契约形状） */
   settingsUiRows: SettingRowSchema[];
+  /** r11-host-p3（D-18）：Rust `hm_contract::deck_rules` 的常量 [TS 常量名, 值] */
+  builderConstants: [string, number][];
+  /** r11-host-p3（D-18）：`draft_problems` / `encode_problem` / `can_encode` / `is_legal_deck` 同一组输入的结论 */
+  builderDraftProblems: {
+    klass: string;
+    cards: VectorCard[];
+    problems: string[];
+    encodeProblem: string | null;
+    canEncode: boolean;
+    legal: boolean;
+  }[];
+  /** r11-host-p3（D-18）：[卡种数, 每种份数, klass, problems]，卡 = dbfId 1..=卡种数、无职业 */
+  builderDraftProblemsByKinds: [number, number, string, string[]][];
+  /** r11-host-p3（D-18）：`can_add` 的 { cards, dbfId, rarity, verdict } */
+  builderCanAdd: { cards: VectorCard[]; dbfId: number; rarity: string | null; verdict: string }[];
+  /** r11-host-p3（D-18）：`max_copies` 的 [rarity, 上限] */
+  builderMaxCopies: [string | null, number][];
+  /** r11-host-p3（D-18）：`cap_for` 的 [总量, 分母] */
+  builderCapFor: [number, number][];
+  /** r11-host-p3（D-18）：`standard_sets_stale_visible` 的 [format, cardSetsDegraded, 显示] */
+  builderStandardSetsStaleVisible: [number, boolean | null, boolean][];
   /** r7-wasm0a：Rust `SPECIAL_COUNTER_IDS` 逐项的 serde 名（设置 counterModes 的键序） */
   specialCounterIds: string[];
   /** r7-wasm0a：Rust `AppSettings::default()` 里的 `show*` 模块开关 [键, 出厂值]，按字段序 */
@@ -447,4 +490,64 @@ test('w3-host-schema：宿主 ui_schema 的行表与 settingsMeta.SETTING_ROWS �
       `第 ${i} 行 #${r.id} 与 SETTING_ROWS 不同形`,
     );
   });
+});
+
+test('r11-host-p3（D-18）：组卡器规则 deckBuilder.ts 与 Rust deck_rules 逐条一致（七问题 / 份数 / 传说 / 40 张 / 职业冲突含双职业 / 标准过期提示）', () => {
+  const consts: Record<string, number> = {
+    DECK_STANDARD_SIZE,
+    DECK_MAX_SIZE,
+    BUILDER_FORMAT_WILD,
+    BUILDER_FORMAT_STANDARD,
+  };
+  assert.equal(V.builderConstants.length, Object.keys(consts).length, '常量逐一给出');
+  for (const [name, value] of V.builderConstants) {
+    assert.equal(consts[name], value, `${name} 与 Rust 不同`);
+  }
+  for (const {
+    klass,
+    cards,
+    problems,
+    encodeProblem,
+    canEncode,
+    legal,
+  } of V.builderDraftProblems) {
+    const label = `builderDraftProblems(${JSON.stringify(cards)}, ${JSON.stringify(klass)})`;
+    const ts = builderDraftProblems(cards, klass);
+    assert.deepEqual(ts, problems, label);
+    assert.equal(builderEncodeProblem(cards), encodeProblem, `builderEncodeProblem：${label}`);
+    assert.equal(builderCanEncode(ts), canEncode, `builderCanEncode：${label}`);
+    assert.equal(builderIsLegalDeck(ts), legal, `builderIsLegalDeck：${label}`);
+  }
+  assert.ok(
+    V.builderDraftProblems.some((r) => r.cards.some((c) => (c.classes?.length ?? 0) > 1)),
+    '向量里要有双职业牌（NEW-w2-deck-matches-01）',
+  );
+  for (const [kinds, each, klass, problems] of V.builderDraftProblemsByKinds) {
+    const cards = Array.from({ length: kinds }, (_, i) => ({ dbfId: i + 1, count: each }));
+    assert.deepEqual(
+      builderDraftProblems(cards, klass),
+      problems,
+      `builderDraftProblems(${kinds} 种 × ${each} 张, ${JSON.stringify(klass)})`,
+    );
+  }
+  for (const { cards, dbfId, rarity, verdict } of V.builderCanAdd) {
+    assert.equal(
+      builderCanAdd(cards, dbfId, rarity ?? undefined),
+      verdict,
+      `builderCanAdd(${JSON.stringify(cards)}, ${dbfId}, ${rarity})`,
+    );
+  }
+  for (const [rarity, cap] of V.builderMaxCopies) {
+    assert.equal(builderMaxCopies(rarity ?? undefined), cap, `builderMaxCopies(${rarity})`);
+  }
+  for (const [total, cap] of V.builderCapFor) {
+    assert.equal(builderCapFor(total), cap, `builderCapFor(${total})`);
+  }
+  for (const [format, degraded, visible] of V.builderStandardSetsStaleVisible) {
+    assert.equal(
+      builderStandardSetsStaleVisible(format, degraded ?? undefined),
+      visible,
+      `builderStandardSetsStaleVisible(${format}, ${degraded})`,
+    );
+  }
 });

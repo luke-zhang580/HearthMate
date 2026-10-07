@@ -1161,6 +1161,11 @@ fn render_vectors() -> String {
             ])
         })
         .collect();
+    // r11-host-p3（D-18 / NEW-w2-deck-matches-03）：组卡器规则（`hm_contract::deck_rules`，经 `hm_core::deck_rules`
+    // 重导出）与 TS `src/shared/deckBuilder.ts` 在批 3 切换前两份并存。同一组输入的期望值由 Rust 算出，
+    // contractVectors.test.ts 逐条跑 deckBuilder.ts 对拍：合法性七问题、份数上限 / 传说、40 张、职业冲突（含双职业）、
+    // 标准过期提示、常量
+    let deck_rules = deck_rules_vectors();
     let vectors = json!({
         "matchRateFromWl": rate,
         "matchWlOf": wl,
@@ -1181,6 +1186,13 @@ fn render_vectors() -> String {
         "uiModeCounterModes": ui_mode_counters,
         "counterSections": counter_sections,
         "settingsUiRows": settings_ui_rows,
+        "builderConstants": deck_rules.constants,
+        "builderDraftProblems": deck_rules.draft_problems,
+        "builderDraftProblemsByKinds": deck_rules.by_kinds,
+        "builderCanAdd": deck_rules.can_add,
+        "builderMaxCopies": deck_rules.max_copies,
+        "builderCapFor": deck_rules.cap_for,
+        "builderStandardSetsStaleVisible": deck_rules.stale_hint,
         "specialCounterIds": counter_ids,
         "defaultShowSettings": show_defaults,
         "ipcArgNames": ipc_args,
@@ -1200,6 +1212,256 @@ fn render_vectors() -> String {
         serde_json::to_string_pretty(&vectors).expect("序列化对拍向量")
     );
     out
+}
+
+/// D-18（NEW-w2-deck-matches-03）：组卡器规则的对拍向量，见 [`render_vectors`] 里的说明。每组都是非空数组
+/// （contractVectors.test.ts 的首条用例要求）。
+struct DeckRulesVectors {
+    /// `[TS 常量名, 值]`
+    constants: serde_json::Value,
+    /// `{ klass, cards, problems, encodeProblem, canEncode, legal }`
+    draft_problems: serde_json::Value,
+    /// `[卡种数, 每种份数, klass, problems]`：卡 = dbfId 1..=卡种数、无职业（卡种 / 总量上限的大草稿不逐张写出）
+    by_kinds: serde_json::Value,
+    /// `{ cards, dbfId, rarity, verdict }`
+    can_add: serde_json::Value,
+    /// `[rarity, 上限]`
+    max_copies: serde_json::Value,
+    /// `[总量, 分母]`
+    cap_for: serde_json::Value,
+    /// `[format, cardSetsDegraded, 显示]`
+    stale_hint: serde_json::Value,
+}
+
+fn deck_rules_vectors() -> DeckRulesVectors {
+    use hm_core::deck_rules::{
+        can_add, can_encode, cap_for, draft_problems, encode_problem, is_legal_deck, max_copies,
+        standard_sets_stale_visible, AddVerdict, DraftCard, DraftProblem, BUILDER_FORMAT_STANDARD,
+        BUILDER_FORMAT_WILD, DECK_MAX_SIZE, DECK_STANDARD_SIZE,
+    };
+    use serde_json::{json, Map, Value};
+
+    /// `(dbfId, 份数, cardClass, classes)`
+    type Spec = (
+        i64,
+        i64,
+        Option<&'static str>,
+        Option<&'static [&'static str]>,
+    );
+    const DK_HUNTER: &[&str] = &["DEATHKNIGHT", "HUNTER"];
+    const MAGE_HUNTER_LOWER: &[&str] = &["mage", "hunter"];
+    const NO_CLASSES: &[&str] = &[];
+    const NEUTRAL_ONLY: &[&str] = &["NEUTRAL"];
+
+    fn draft(specs: &[Spec]) -> Vec<DraftCard> {
+        specs
+            .iter()
+            .map(|&(dbf_id, count, card_class, classes)| DraftCard {
+                dbf_id,
+                count,
+                card_class: card_class.map(str::to_string),
+                classes: classes.map(|ks| ks.iter().map(|k| (*k).to_string()).collect()),
+                ..DraftCard::default()
+            })
+            .collect()
+    }
+    /// TS `BuilderCardLike` 的形状：`{ dbfId, count, cardClass?, classes? }`（缺省不写）。
+    fn cards_json(cards: &[DraftCard]) -> Value {
+        cards
+            .iter()
+            .map(|c| {
+                let mut m = Map::new();
+                m.insert("dbfId".to_string(), json!(c.dbf_id));
+                m.insert("count".to_string(), json!(c.count));
+                if let Some(k) = &c.card_class {
+                    m.insert("cardClass".to_string(), json!(k));
+                }
+                if let Some(ks) = &c.classes {
+                    m.insert("classes".to_string(), json!(ks));
+                }
+                Value::Object(m)
+            })
+            .collect()
+    }
+    fn problems_json(problems: &[DraftProblem]) -> Value {
+        problems.iter().map(|p| json!(p.as_str())).collect()
+    }
+
+    let constants = json!([
+        ["DECK_STANDARD_SIZE", DECK_STANDARD_SIZE],
+        ["DECK_MAX_SIZE", DECK_MAX_SIZE],
+        ["BUILDER_FORMAT_WILD", BUILDER_FORMAT_WILD],
+        ["BUILDER_FORMAT_STANDARD", BUILDER_FORMAT_STANDARD],
+    ]);
+
+    let base: [Spec; 3] = [
+        (1, 10, Some("MAGE"), None),
+        (2, 10, Some("NEUTRAL"), None),
+        (3, 10, None, None),
+    ];
+    let wrong: [Spec; 3] = [
+        (1, 10, Some("ROGUE"), None),
+        (2, 10, None, None),
+        (3, 10, None, None),
+    ];
+    let dual: [Spec; 2] = [(1, 2, Some("HUNTER"), Some(DK_HUNTER)), (2, 28, None, None)];
+    let problem_cases: Vec<(&str, Vec<DraftCard>)> = vec![
+        ("", draft(&[])),
+        ("MAGE", draft(&[])),
+        ("MAGE", draft(&base)),
+        (" mage ", draft(&base)),
+        ("   ", draft(&base)),
+        ("MAGE", draft(&wrong)),
+        // NEW-w2-deck-matches-01：双职业牌任一职业命中即不冲突
+        ("DEATHKNIGHT", draft(&dual)),
+        ("MAGE", draft(&dual)),
+        (
+            "Mage",
+            draft(&[
+                (1, 2, Some("HUNTER"), Some(MAGE_HUNTER_LOWER)),
+                (2, 28, None, None),
+            ]),
+        ),
+        ("MAGE", draft(&[(1, 30, Some("ROGUE"), Some(NO_CLASSES))])),
+        (
+            "PRIEST",
+            draft(&[(1, 2, None, Some(NEUTRAL_ONLY)), (2, 28, None, None)]),
+        ),
+        (
+            "MAGE",
+            draft(&[(1, 2, Some(""), None), (2, 28, None, None)]),
+        ),
+        ("MAGE", draft(&[(1, 2, None, None)])),
+        ("WARRIOR", draft(&[(1, 2, Some("MAGE"), None)])),
+        ("", draft(&[(1, 0, Some("ROGUE"), None)])),
+        ("MAGE", draft(&[(-3, 1, None, None)])),
+        ("MAGE", draft(&[(1, 41, None, None)])),
+        ("MAGE", draft(&[(1, 21, None, None), (2, 20, None, None)])),
+        ("MAGE", draft(&[(1, 20, None, None), (2, 20, None, None)])),
+        ("MAGE", draft(&[(1, 31, None, None)])),
+    ];
+    let draft_problem_rows: Vec<Value> = problem_cases
+        .iter()
+        .map(|(klass, cards)| {
+            let problems = draft_problems(cards, klass);
+            json!({
+                "klass": klass,
+                "cards": cards_json(cards),
+                "problems": problems_json(&problems),
+                "encodeProblem": encode_problem(cards).map(|p| DraftProblem::from(p).as_str()),
+                "canEncode": can_encode(&problems),
+                "legal": is_legal_deck(&problems),
+            })
+        })
+        .collect();
+
+    let by_kinds: Vec<Value> = [
+        (40, 1, "MAGE"),
+        (41, 1, "MAGE"),
+        (120, 1, "MAGE"),
+        (121, 1, "MAGE"),
+        (121, 0, ""),
+        (15, 2, "MAGE"),
+        (29, 1, "PRIEST"),
+        (0, 1, "MAGE"),
+    ]
+    .into_iter()
+    .map(|(kinds, each, klass): (i64, i64, &str)| {
+        let cards: Vec<DraftCard> = (1..=kinds)
+            .map(|dbf_id| DraftCard {
+                dbf_id,
+                count: each,
+                ..DraftCard::default()
+            })
+            .collect();
+        json!([
+            kinds,
+            each,
+            klass,
+            problems_json(&draft_problems(&cards, klass))
+        ])
+    })
+    .collect();
+
+    let verdict = |v: AddVerdict| match v {
+        AddVerdict::Ok => "ok",
+        AddVerdict::Copies => "copies",
+        AddVerdict::Full => "full",
+    };
+    let add_cases: [(Vec<DraftCard>, i64, Option<&str>); 11] = [
+        (draft(&[]), 1, None),
+        (draft(&[(1, 1, None, None)]), 1, Some("LEGENDARY")),
+        (draft(&[(1, 1, None, None)]), 1, Some("legendary")),
+        (draft(&[(1, 1, None, None)]), 1, Some("EPIC")),
+        (draft(&[(1, 2, None, None)]), 1, None),
+        (draft(&[(1, 2, None, None)]), 2, None),
+        (draft(&[(1, 20, None, None), (2, 20, None, None)]), 3, None),
+        (
+            draft(&[(1, 20, None, None), (2, 20, None, None)]),
+            1,
+            Some("LEGENDARY"),
+        ),
+        (draft(&[(1, 20, None, None), (2, 19, None, None)]), 3, None),
+        // 畸形草稿（同 dbfId 两行）：按第一条同 dbfId 的行判（TS `find`）
+        (draft(&[(1, 1, None, None), (1, 1, None, None)]), 1, None),
+        (draft(&[(1, 1, None, None)]), 1, Some("")),
+    ];
+    let can_add_rows: Vec<Value> = add_cases
+        .iter()
+        .map(|(cards, dbf_id, rarity)| {
+            json!({
+                "cards": cards_json(cards),
+                "dbfId": dbf_id,
+                "rarity": rarity,
+                "verdict": verdict(can_add(cards, *dbf_id, *rarity)),
+            })
+        })
+        .collect();
+
+    let max_copies_rows: Vec<Value> = [
+        None,
+        Some("LEGENDARY"),
+        Some("legendary"),
+        Some("Legendary"),
+        Some("EPIC"),
+        Some("FREE"),
+        Some(""),
+    ]
+    .into_iter()
+    .map(|rarity: Option<&str>| json!([rarity, max_copies(rarity)]))
+    .collect();
+    let cap_for_rows: Vec<Value> = [0, 1, 29, 30, 31, 40, 41]
+        .into_iter()
+        .map(|total: i64| json!([total, cap_for(total)]))
+        .collect();
+    let stale_rows: Vec<Value> = [
+        (BUILDER_FORMAT_STANDARD, Some(true)),
+        (BUILDER_FORMAT_STANDARD, Some(false)),
+        (BUILDER_FORMAT_STANDARD, None),
+        (BUILDER_FORMAT_WILD, Some(true)),
+        (BUILDER_FORMAT_WILD, Some(false)),
+        (BUILDER_FORMAT_WILD, None),
+        (0, Some(true)),
+    ]
+    .into_iter()
+    .map(|(format, degraded): (i64, Option<bool>)| {
+        json!([
+            format,
+            degraded,
+            standard_sets_stale_visible(format, degraded)
+        ])
+    })
+    .collect();
+
+    DeckRulesVectors {
+        constants,
+        draft_problems: Value::Array(draft_problem_rows),
+        by_kinds: Value::Array(by_kinds),
+        can_add: Value::Array(can_add_rows),
+        max_copies: Value::Array(max_copies_rows),
+        cap_for: Value::Array(cap_for_rows),
+        stale_hint: Value::Array(stale_rows),
+    }
 }
 
 /// 全部生成物：文件名 → 内容。
