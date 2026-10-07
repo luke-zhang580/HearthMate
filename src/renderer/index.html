@@ -3530,7 +3530,7 @@
 
               <div class="section-title" data-i18n="settings.group.guide"></div>
               <div class="setting-row row" data-ui-mode-row>
-                <span class="lbl" data-i18n="settings.uiMode"></span>
+                <span class="lbl" id="set-ui-mode-lbl" data-i18n="settings.uiMode"></span>
                 <span class="hnt" data-i18n="settings.uiModeHint"></span>
                 <span class="ctl">
                   <!-- 「更多说明 ⓘ」（NEW-ui-flow-02，同 settingsRows.hintMoreButton）：行内说明 ≤60 字，
@@ -3543,8 +3543,10 @@
                   >
                     <svg class="ic" aria-hidden="true"><use href="#i-info"></use></svg>
                   </button>
+                  <!-- 行根是 div、ⓘ 在 label.switch 之外，不会抢关联；但 label.switch 里没有文字，
+                       开关的可访问名靠 aria-labelledby 指回 .lbl（R9-X5 排查时一并补上，口径同 settingsRows.labelNativeControl） -->
                   <label class="switch">
-                    <input type="checkbox" id="set-ui-mode" />
+                    <input type="checkbox" id="set-ui-mode" aria-labelledby="set-ui-mode-lbl" />
                     <span class="switch-knob"></span>
                   </label>
                 </span>
