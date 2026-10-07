@@ -908,6 +908,21 @@ const state = {
       normal: [{ playerClass: 'rogue', games: 90, wins: 300, wr: 51.25, wrTone: 'wr-mid' }],
     },
   },
+  // WASM 批 4（w4-host-badges，O-03）：悬浮层计数徽章（CounterBadgeVM）；三处 UiText 都给满字段，
+  // danger / zero 只写 true（宿主口径），这里照样给出以覆盖路径
+  counterBadges: [
+    {
+      id: 'fatigue',
+      side: 'mine',
+      tone: 'resource',
+      label: UI_TEXT_FULL,
+      text: UI_TEXT_FULL,
+      tip: UI_TEXT_FULL,
+      visible: true,
+      danger: true,
+      zero: true,
+    },
+  ],
 };
 
 writeFileSync(outFile, JSON.stringify(state, null, 2) + '\n', 'utf8');

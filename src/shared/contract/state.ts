@@ -4,7 +4,7 @@
 
 import type { BgPoolVM, BgVM } from './battlegrounds.js';
 import type { DeckVM } from './cards.js';
-import type { BoardVM, CoinPlay, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
+import type { BoardVM, CoinPlay, CounterBadgeVM, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
 import type { ArenaOfferVM, ArenaRedraftVM, WrTone } from './records.js';
 import type { AppSettings, UiMode } from './settings.js';
 
@@ -796,4 +796,8 @@ cloud: CloudVM | null,
 /**
  * 主窗壳的宿主 VM（WASM 批 1：健康汇总 / 竞技场上下文）；宿主每帧恒给，热帧里（不是分片）
  */
-status?: StatusVM, };
+status?: StatusVM, 
+/**
+ * 悬浮层计数徽章（WASM 批 4 O-03）：两侧要画的徽章，我方在前、各侧按计数器表顺序；宿主每帧恒给（关掉计数器 / 无数据时为空表）
+ */
+counterBadges?: Array<CounterBadgeVM>, };

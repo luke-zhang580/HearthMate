@@ -43,6 +43,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use hm_core::counters::badges::{CounterBadgeTone, CounterBadgeVM};
 use hm_core::ipc::*;
 use hm_core::types::*;
 use ts_rs::TS;
@@ -154,6 +155,9 @@ fn modules() -> Vec<Module> {
                 BoardVM,
                 SpellSchoolCountVM,
                 CountersVM,
+                // WASM 批 4（w4-host-badges，O-03）：悬浮层计数徽章（AppState.counterBadges）
+                CounterBadgeTone,
+                CounterBadgeVM,
                 EffectKind,
                 EffectVM,
                 EffectsVM,

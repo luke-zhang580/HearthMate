@@ -59,6 +59,8 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'OnboardingVM.previewStepValue': 'WASM 页面读（TS 不读）',
   'SetUiModeRequest.previewDone': 'WASM 页面读（TS 不读）',
   'SetUiModeReply.snapshotSkipped': 'WASM 页面读（TS 不读）',
+  // ── WASM 批 4（w4-host-badges，O-03）：hm-ui 悬浮层按宿主的计数徽章表建徽章；TS 悬浮层照旧读 CountersVM 自己判 ──
+  'AppState.counterBadges': 'WASM 页面读（TS 不读）',
   // ── 待接：界面少一条应有的提示（IR2-D-14 点名，归 UI / 悬浮层包） ──
   'MetaStatEntry.mullWrN': '待接：界面缺提示', // 调度留牌胜率不给样本量
   'MetaStatEntry.mullWrReliable': '待接：界面缺提示', // 调度留牌胜率不标「样本少」
