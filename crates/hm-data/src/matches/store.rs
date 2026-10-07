@@ -1275,6 +1275,29 @@ impl MatchStore {
         out
     }
 
+    /// `get-match-summary` 的回包（WASM 批 2，M-06「摘要为唯一口径」）：[`MatchStore::summary`] 本体 + 宿主
+    /// 派生的展示投影（[`super::view::attach_summary_views`]：分享图数字、段位折线、MMR 曲线、月度趋势、
+    /// 筛选下拉选项、只有战棋局时的战棋四格）。
+    ///
+    /// 本体照旧按筛选键缓存（金标只比本体）；逐局序列按同一个范围、同一个筛选（含「结果」筛选，与渲染层
+    /// 旧的 `filteredMatches` 同口径）现算——范围是全量（「含归档」时连归档），不再只看渲染层已加载的页。
+    pub fn summary_reply(
+        &mut self,
+        filter: Option<&MatchFilter>,
+        include_archived: bool,
+    ) -> MatchSummary {
+        let mut out = self.summary(filter, include_archived);
+        let tz = self.tz;
+        let slots = self.scope(include_archived);
+        let filtered: Vec<&MatchRecord> = slots
+            .iter()
+            .map(|slot| self.slot_record(*slot))
+            .filter(|record| matches_filter(record, filter, tz))
+            .collect();
+        super::view::attach_summary_views(&mut out, &filtered, filter);
+        out
+    }
+
     /// 卡组码 → 牌表指纹，带记忆化（TS `deckListFingerprintMemo`，规格 D-10）。
     fn deck_list_fingerprint_memo(&mut self, code: &str) -> Option<String> {
         if let Some(cached) = self.fingerprint_cache.get(code) {
@@ -1350,9 +1373,14 @@ impl MatchStore {
                 MatchSummaryScope::Active
             }),
             mulligan: None,
-            // 分享图数字由 `get-match-summary` 命令从本摘要派生后附上（`super::view::match_share_card`），
-            // 摘要本体不带（金标同口径）
+            // 分享图数字与 WASM 批 2 的逐局序列 / 图表数值由 `summary_reply`（`get-match-summary` 命令）
+            // 从本摘要派生后附上（`super::view::attach_summary_views`），摘要本体不带（金标同口径）
             share_card: None,
+            rank_series: None,
+            bg_rating_series: None,
+            month_trend: None,
+            filter_options: None,
+            bg_only_metrics: None,
         };
         // WP-4B（F1-02）：留牌统计与其余汇总同一遍筛选
         let mut mulligan_scope: Vec<&MatchRecord> = Vec::new();
@@ -4473,6 +4501,60 @@ mod tests {
         let mut store = MatchStore::open(&dir.path().join("matches.json"), opts());
         let err = store.append(&json!({ "ts": "x" })).expect_err("必须拒绝");
         assert_eq!(err.to_string(), "invalid match record");
+    }
+
+    /// WASM 批 2（M-06）：`summary_reply` 的逐局序列与摘要同一个范围、同一个筛选——「含归档」时连归档一起
+    /// 按时间排，「结果」筛选照样生效（与渲染层旧的 `filteredMatches` 同口径）；摘要本体不带派生字段。
+    #[test]
+    fn summary_reply_series_follow_scope_and_filter() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let ranked = |ts: i64, stars: i64, result: &str| {
+            let mut v = rec_json(ts);
+            v["result"] = json!(result);
+            v["rank"] = json!({ "league": 5, "stars": stars, "starScale": 50 });
+            v
+        };
+        let line = |v: &Value| {
+            serde_json::to_string(&sanitize_match_record(v).expect("清洗")).expect("json")
+        };
+        fs::write(
+            &file,
+            serde_json::to_string(&json!([ranked(30, 30, "WON")])).expect("json"),
+        )
+        .expect("写快照");
+        fs::write(
+            match_archive_path(&file),
+            format!(
+                "{}\n{}\n",
+                line(&ranked(10, 10, "WON")),
+                line(&ranked(20, 20, "LOST"))
+            ),
+        )
+        .expect("写归档");
+        let mut store = MatchStore::open(&file, opts());
+        let scores = |s: &MatchSummary| -> Vec<i64> {
+            s.rank_series
+                .as_ref()
+                .map(|r| r.points.iter().map(|p| p.score).collect())
+                .unwrap_or_default()
+        };
+        assert_eq!(scores(&store.summary_reply(None, false)), [30]);
+        assert_eq!(
+            scores(&store.summary_reply(None, true)),
+            [10, 20, 30],
+            "含归档：连归档一起按时间排"
+        );
+        let lost = MatchFilter {
+            result: Some("LOST".to_string()),
+            ..MatchFilter::default()
+        };
+        assert_eq!(scores(&store.summary_reply(Some(&lost), true)), [20]);
+        let body = store.summary(None, true);
+        assert!(
+            body.rank_series.is_none() && body.share_card.is_none(),
+            "摘要本体（金标口径）不带派生字段"
+        );
     }
 }
 

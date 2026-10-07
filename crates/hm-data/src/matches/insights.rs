@@ -1,4 +1,4 @@
-//! 战绩的二次统计（WP-4B）：留牌统计（F1-02）。
+//! 战绩的二次统计（WP-4B）：留牌统计（F1-02）；单局「留牌对比」（WASM 批 2，[`match_mulligan_view`]）。
 //!
 //! 纯函数：输入是**已按页面筛选过**的战绩（[`super::MatchStore::summary`] 的同一遍循环里收集），
 //! 输出进 `MatchSummary.mulligan`，随摘要一起按筛选键缓存。
@@ -17,8 +17,8 @@
 
 use hm_core::collate::compare_card_name;
 use hm_core::types::{
-    MatchMulligan, MatchRecord, MulliganAdvice, MulliganCardStat, MulliganGroupStat,
-    MulliganSummary,
+    MatchMulligan, MatchMulliganCard, MatchMulliganViewVM, MatchRecord, MulliganAdvice,
+    MulliganCardStat, MulliganDecisionVM, MulliganGroupStat, MulliganSummary,
 };
 use indexmap::IndexMap;
 
@@ -248,9 +248,74 @@ pub fn mulligan_summary<'a>(
     })
 }
 
+/// 单局「留牌对比」（WASM 批 2；TS `src/shared/matchInsights.ts` 的 `mulliganDecisions` /
+/// `mulliganDrawn` / `mulliganAdviceAgreement`）：随 `get-match-page` 的行下发（`MatchPageRow.mulliganView`）。
+///
+/// - 逐张决策按起手顺序；同名多张时前面的先记为换掉，换掉的张数与 `replaced` 一致；
+/// - 换入 = 调度后手牌减去留下的起手（多重集差，保序）；
+/// - 与建议一致只看「建议留 / 建议换」的张次（中性不计）。
+///
+/// 与上面按局归并的 [`mulligan_summary`] 不同：这里逐**张**给结论，界面逐张画留 / 换。
+/// 起手为空（旧记录 / 战棋）时 `None`（TS 的 `renderMatchMulligan` 此时不占行）。
+#[must_use]
+pub fn match_mulligan_view(m: &MatchMulligan) -> Option<MatchMulliganViewVM> {
+    if m.initial.is_empty() {
+        return None;
+    }
+    let mut to_replace: IndexMap<&str, i64> = IndexMap::new();
+    for card in &m.replaced {
+        *to_replace.entry(card.card_id.as_str()).or_default() += 1;
+    }
+    let mut decisions: Vec<MulliganDecisionVM> = Vec::with_capacity(m.initial.len());
+    for card in &m.initial {
+        let left = to_replace.get(card.card_id.as_str()).copied().unwrap_or(0);
+        let kept = left <= 0;
+        if !kept {
+            to_replace.insert(card.card_id.as_str(), left - 1);
+        }
+        let agree = match card.advice {
+            Some(MulliganAdvice::Keep) => Some(kept),
+            Some(MulliganAdvice::Swap) => Some(!kept),
+            Some(MulliganAdvice::Mid) | None => None,
+        };
+        decisions.push(MulliganDecisionVM {
+            card_id: card.card_id.clone(),
+            name: card.name.clone(),
+            kept,
+            advice: card.advice,
+            agree,
+        });
+    }
+    let mut kept_left: IndexMap<&str, i64> = IndexMap::new();
+    for d in decisions.iter().filter(|d| d.kept) {
+        *kept_left.entry(d.card_id.as_str()).or_default() += 1;
+    }
+    let mut drawn: Vec<MatchMulliganCard> = Vec::new();
+    for card in &m.final_hand {
+        let left = kept_left.get(card.card_id.as_str()).copied().unwrap_or(0);
+        if left > 0 {
+            kept_left.insert(card.card_id.as_str(), left - 1);
+            continue;
+        }
+        drawn.push(MatchMulliganCard {
+            card_id: card.card_id.clone(),
+            name: card.name.clone(),
+            advice: None,
+        });
+    }
+    let advice_n = decisions.iter().filter(|d| d.agree.is_some()).count() as i64;
+    let advice_agree = decisions.iter().filter(|d| d.agree == Some(true)).count() as i64;
+    Some(MatchMulliganViewVM {
+        decisions,
+        drawn,
+        advice_agree,
+        advice_n,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{mulligan_summary, MULLIGAN_MIN_SAMPLE, MULLIGAN_NO_DECK_KEY};
+    use super::{match_mulligan_view, mulligan_summary, MULLIGAN_MIN_SAMPLE, MULLIGAN_NO_DECK_KEY};
     use hm_core::types::{
         MatchMulligan, MatchMulliganCard, MatchRecord, MulliganAdvice, MulliganGroupStat,
     };
@@ -501,5 +566,90 @@ mod tests {
             .collect();
         let s = mulligan_summary(tied.iter(), str::to_string).expect("有统计");
         assert!(!find(&s.groups, "D2", None).reliable);
+    }
+
+    fn named(id: &str, name: &str, advice: Option<MulliganAdvice>) -> MatchMulliganCard {
+        MatchMulliganCard {
+            card_id: id.to_string(),
+            name: name.to_string(),
+            advice,
+        }
+    }
+
+    /// `rendererMulligan.test.ts`「matchInsights：逐张决策与建议一致，同名多张按张次扣换掉的数量」与
+    /// 「展开行『留牌对比』…」：留 / 换、是否与建议一致、换入的牌、一致张次 / 有建议张次。
+    #[test]
+    fn match_mulligan_view_matches_ts_decisions() {
+        use MulliganAdvice::{Keep, Swap};
+        let one_swap = MatchMulligan {
+            initial: vec![
+                named("A", "甲", Some(Keep)),
+                named("B", "乙", Some(Keep)),
+                named("C", "丙", Some(Swap)),
+                named("D", "丁", None),
+            ],
+            replaced: vec![named("B", "乙", None), named("C", "丙", None)],
+            final_hand: vec![
+                named("A", "甲", None),
+                named("D", "丁", None),
+                named("E", "戊", None),
+                named("F", "己", None),
+            ],
+            coin: true,
+        };
+        let view = match_mulligan_view(&one_swap).expect("有起手");
+        let rows: Vec<(&str, bool, Option<bool>)> = view
+            .decisions
+            .iter()
+            .map(|d| (d.card_id.as_str(), d.kept, d.agree))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("A", true, Some(true)),
+                ("B", false, Some(false)),
+                ("C", false, Some(true)),
+                ("D", true, None),
+            ]
+        );
+        assert_eq!(view.decisions[2].advice, Some(Swap));
+        assert_eq!(view.decisions[3].advice, None);
+        let drawn: Vec<(&str, &str)> = view
+            .drawn
+            .iter()
+            .map(|c| (c.card_id.as_str(), c.name.as_str()))
+            .collect();
+        assert_eq!(drawn, [("E", "戊"), ("F", "己")], "换入：戊 / 己");
+        assert!(view.drawn.iter().all(|c| c.advice.is_none()));
+        assert_eq!((view.advice_agree, view.advice_n), (2, 3), "与建议一致 2/3");
+
+        // 同名两张换一张：前面那张记为换掉、后面那张留下；留下的 A 不算换入
+        let twins = MatchMulligan {
+            initial: vec![named("A", "甲", Some(Keep)), named("A", "甲", Some(Keep))],
+            replaced: vec![named("A", "甲", None)],
+            final_hand: vec![named("A", "甲", None), named("X", "叉", None)],
+            coin: false,
+        };
+        let view = match_mulligan_view(&twins).expect("有起手");
+        let kept: Vec<bool> = view.decisions.iter().map(|d| d.kept).collect();
+        assert_eq!(kept, [false, true]);
+        let drawn: Vec<&str> = view.drawn.iter().map(|c| c.card_id.as_str()).collect();
+        assert_eq!(drawn, ["X"]);
+        assert_eq!((view.advice_agree, view.advice_n), (1, 2));
+
+        // 中性建议照样带出，但不计入一致率
+        let mid = MatchMulligan {
+            initial: vec![named("M", "中", Some(MulliganAdvice::Mid))],
+            ..MatchMulligan::default()
+        };
+        let view = match_mulligan_view(&mid).expect("有起手");
+        assert_eq!(
+            (view.decisions[0].advice, view.decisions[0].agree),
+            (Some(MulliganAdvice::Mid), None)
+        );
+        assert_eq!(view.advice_n, 0);
+
+        // 旧记录 / 战棋：起手为空不占行
+        assert!(match_mulligan_view(&MatchMulligan::default()).is_none());
     }
 }
