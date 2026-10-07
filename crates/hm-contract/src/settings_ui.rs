@@ -19,11 +19,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`）。
+/// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`，但不 derive `Deserialize`：反序列化在本文件下方
+/// 「手写反序列化」一节逐个实现，见那里的说明）。
 macro_rules! settings_ui_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*
-        #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+        #[derive(Debug, Clone, PartialEq, Default, Serialize)]
         #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
         #[cfg_attr(feature = "ts-export", ts(optional_fields))]
         #[serde(rename_all = "camelCase")]
@@ -372,15 +373,18 @@ settings_ui_contract! {
     }
 }
 
-/* ─────────────────────── 内部打标两枚举的反序列化（手写） ─────────────────────── */
+/* ─────────────────────────────── 手写反序列化 ─────────────────────────────── */
 //
-// 不用 derive 的原因（w-size 报告 §10.7 写法规约 W-9）：`#[serde(tag = "kind")]` 的 derive 反序列化先把输入缓冲成
-// serde 内部的 `Content` 再按标签分派，WASM 前端里各变体的字段类型（`SettingOption` / `SettingButton` /
-// `SettingColorDot` / …）因此各多编一整份 `Content` 后端；hm-ui 解码全走 `&serde_json::Value`（`bridge::cmd`）。
-// 这里先整体读成 `Value`、按 `kind` 分派，字段逐个 `T::deserialize(&Value)`，与 hm-ui 共用一个后端。序列化不动
-// （仍是 derive + 内部打标），线上字节、ts-rs 生成物都不变。
+// 本模块的结构体与两个内部打标枚举都不 derive `Deserialize`（字面量枚举仍 derive，各只有一两百字节）。原因（w-size
+// 报告 §10.7 写法规约 W-9 / W-12）：
+// - `#[serde(tag = "kind")]` 的 derive 反序列化先把输入缓冲成 serde 内部的 `Content` 再按标签分派，WASM 前端里各变体
+//   的字段类型（`SettingOption` / `SettingButton` / `SettingColorDot` / …）因此各多编一整份 `Content` 后端；
+// - 结构体的 derive 版每个字段要编字段名识别 + 按位置读（数组形式）两套代码，`SettingRowSchema` 21 个字段一份就 9 KB。
+// 这里一律先整体读成 `Value`，按键取字段、逐个 `T::deserialize(&Value)`（hm-ui 解码全走 `&serde_json::Value`，
+// 与 `bridge::cmd` 共用一个后端）。序列化不动（derive + 原有 serde 属性），线上字节、ts-rs 生成物都不变；字段的
+// 必填 / 缺省口径照各字段的 serde 属性（`#[serde(default)]` 与 `Option` 字段缺键取缺省，其余必填）。
 //
-// 与 derive 版的差别只在宿主不会产出的非法输入上：① 数组形式（derive 允许 `["range", 0, 1, 0.1]` 按位置读）这里
+// 与 derive 版的差别只在宿主不会产出的非法输入上：① 数组形式（derive 允许按位置读，如 `["range", 0, 1, 0.1]`）这里
 // 一律拒收；② 同一对象里的重复键，`Content` 保留每一项（报 duplicate field），`Value` 只留最后一项；③ 有多处错误时
 // 报哪一处、报错文案可能不同（成败相同，对照单测逐例比过）。
 
@@ -412,9 +416,7 @@ fn tagged<'a>(
     what: &'static str,
 ) -> Result<(&'a str, &'a Map<String, Value>), serde_json::Error> {
     use serde::de::{Error, Unexpected};
-    let Value::Object(map) = value else {
-        return Err(Error::invalid_type(Unexpected::Other("non-object"), &what));
-    };
+    let map = object(value, what)?;
     let tag = map
         .get("kind")
         .ok_or_else(|| Error::missing_field("kind"))?;
@@ -423,6 +425,108 @@ fn tagged<'a>(
     })?;
     Ok((kind, map))
 }
+
+/// 结构体的对象形状（非对象报 invalid type）。
+fn object<'a>(
+    value: &'a Value,
+    what: &'static str,
+) -> Result<&'a Map<String, Value>, serde_json::Error> {
+    value.as_object().ok_or_else(|| {
+        serde::de::Error::invalid_type(serde::de::Unexpected::Other("non-object"), &what)
+    })
+}
+
+/// 结构体的手写 `Deserialize`：`字段: req | dflt ("线上键")`（口径见本节头）。
+macro_rules! from_object {
+    ($name:ident, $what:literal { $($field:ident: $how:ident($key:literal)),* $(,)? }) => {
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                fn read(value: &Value) -> Result<$name, serde_json::Error> {
+                    let m = object(value, $what)?;
+                    Ok($name { $($field: $how(m, $key)?),* })
+                }
+                read(&Value::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+            }
+        }
+    };
+}
+
+from_object!(SettingGroupSchema, "struct SettingGroupSchema" {
+    group: req("group"),
+    label_key: req("labelKey"),
+    icon: req("icon"),
+});
+
+from_object!(SettingOption, "struct SettingOption" {
+    value: req("value"),
+    label_key: req("labelKey"),
+});
+
+from_object!(SettingLangOption, "struct SettingLangOption" {
+    value: req("value"),
+    label: req("label"),
+});
+
+from_object!(SettingColorDot, "struct SettingColorDot" {
+    color: req("color"),
+    aria_key: req("ariaKey"),
+});
+
+from_object!(SettingButton, "struct SettingButton" {
+    id: req("id"),
+    label_key: req("labelKey"),
+    icon: dflt("icon"),
+    variant: req("variant"),
+});
+
+from_object!(SettingDetailLevel, "struct SettingDetailLevel" {
+    value: req("value"),
+    label_key: req("labelKey"),
+    on: req("on"),
+});
+
+from_object!(SettingExpertActiveEntry, "struct SettingExpertActiveEntry" {
+    key: req("key"),
+    factory: req("factory"),
+    anchor: req("anchor"),
+});
+
+from_object!(SettingRowSchema, "struct SettingRowSchema" {
+    id: req("id"),
+    key: dflt("key"),
+    group: req("group"),
+    label_key: dflt("labelKey"),
+    label_id: dflt("labelId"),
+    hint_key: dflt("hintKey"),
+    hint_id: dflt("hintId"),
+    hint_class: dflt("hintClass"),
+    hint_tip_key: dflt("hintTipKey"),
+    col: dflt("col"),
+    deps: dflt("deps"),
+    tag: req("tag"),
+    new_in: dflt("newIn"),
+    badge_key: dflt("badgeKey"),
+    keywords_key: dflt("keywordsKey"),
+    control: req("control"),
+    before: dflt("before"),
+    after: dflt("after"),
+    mode: req("mode"),
+    normal_label_key: dflt("normalLabelKey"),
+    normal_when: dflt("normalWhen"),
+});
+
+from_object!(SettingDepRule, "struct SettingDepRule" {
+    id: req("id"),
+    key: req("key"),
+    equals: dflt("equals"),
+});
+
+from_object!(SettingsUiSchema, "struct SettingsUiSchema" {
+    groups: req("groups"),
+    rows: req("rows"),
+    dep_rules: req("depRules"),
+    normal_order: req("normalOrder"),
+});
 
 /// 必填字段（缺键报 missing field）。
 fn req<T: serde::de::DeserializeOwned>(
@@ -877,9 +981,92 @@ mod tests {
         use serde::{Deserialize, Serialize};
 
         use crate::settings_ui::{
-            SettingButton, SettingColorDot, SettingDetailLevel, SettingExpertActiveEntry,
-            SettingLangOption, SettingNoteTone, SettingOption,
+            SettingButtonVariant, SettingGroup, SettingNormalWhen, SettingNoteTone, SettingRowMode,
+            SettingRowTag,
         };
+
+        /// 结构体的 derive 版（字段与 serde 属性照抄本模块）。
+        macro_rules! mirror {
+            ($(#[$meta:meta])* pub(super) struct $name:ident { $($body:tt)* }) => {
+                $(#[$meta])*
+                #[derive(Debug, Serialize, Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                pub(super) struct $name { $($body)* }
+            };
+        }
+
+        mirror! { pub(super) struct SettingGroupSchema { group: SettingGroup, label_key: String, icon: String } }
+        mirror! { pub(super) struct SettingOption { value: String, label_key: String } }
+        mirror! { pub(super) struct SettingLangOption { value: String, label: String } }
+        mirror! { pub(super) struct SettingColorDot { color: String, aria_key: String } }
+        mirror! {
+            pub(super) struct SettingButton {
+                id: String,
+                label_key: String,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                icon: Option<String>,
+                variant: SettingButtonVariant,
+            }
+        }
+        mirror! { pub(super) struct SettingDetailLevel { value: String, label_key: String, on: Vec<String> } }
+        mirror! { pub(super) struct SettingExpertActiveEntry { key: String, factory: bool, anchor: String } }
+        mirror! {
+            pub(super) struct SettingRowSchema {
+                id: String,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                key: Option<String>,
+                group: SettingGroup,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                label_key: Option<String>,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                label_id: Option<String>,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                hint_key: Option<String>,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                hint_id: Option<String>,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                hint_class: Option<String>,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                hint_tip_key: Option<String>,
+                #[serde(default)]
+                col: bool,
+                #[serde(default)]
+                deps: Vec<String>,
+                tag: SettingRowTag,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                new_in: Option<String>,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                badge_key: Option<String>,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                keywords_key: Option<String>,
+                control: SettingControl,
+                #[serde(default)]
+                before: Vec<SettingAside>,
+                #[serde(default)]
+                after: Vec<SettingAside>,
+                mode: SettingRowMode,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                normal_label_key: Option<String>,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                normal_when: Option<SettingNormalWhen>,
+            }
+        }
+        mirror! {
+            pub(super) struct SettingDepRule {
+                id: String,
+                key: String,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                equals: Option<String>,
+            }
+        }
+        mirror! {
+            pub(super) struct SettingsUiSchema {
+                groups: Vec<SettingGroupSchema>,
+                rows: Vec<SettingRowSchema>,
+                dep_rules: Vec<SettingDepRule>,
+                normal_order: Vec<String>,
+            }
+        }
 
         #[derive(Debug, Serialize, Deserialize)]
         #[serde(
@@ -1091,6 +1278,104 @@ mod tests {
                 derived_err(input).split(" at line").next(),
                 "{input}"
             );
+        }
+    }
+    /// W-9 / W-12（w3-size-settings）：结构体去掉 derive 的反序列化后，整行 / 整份元数据、按钮 / 选项 / 档位 / 专家项 /
+    /// 依赖规则的完整形状、缺省字段缺键 / 为 `null`、多余字段、缺必填、类型不对、非对象输入，结果都与 derive 版相同。
+    #[test]
+    fn structs_deserialize_like_the_derived_versions() {
+        let row = r#"{"id":"set-turn-volume","key":"turnSoundVolume","group":"overlay","labelKey":"settings.turnSoundVolume","labelId":"l","hintKey":"h","hintId":"hi","hintClass":"hint hidden","hintTipKey":"t","col":true,"deps":["dep-turn-sound","dep-overlay"],"tag":"label","newIn":"0.9.1","badgeKey":"b","keywordsKey":"kw","control":{"kind":"range","min":0.1,"max":1,"step":0.05},"before":[{"kind":"sectionTitle","labelKey":"s"}],"after":[{"kind":"hint","labelKey":"settings.hint2"}],"mode":"both","normalLabelKey":"n","normalWhen":"expertActive"}"#;
+        let minimal = r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly"}"#;
+        let rows = [
+            row.to_string(),
+            minimal.to_string(),
+            r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","key":null,"labelKey":null,"normalWhen":null,"extra":[1,2]}"#.to_string(),
+            r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","col":null}"#.to_string(),
+            r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","deps":null}"#.to_string(),
+            r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","before":[{"kind":"nope"}]}"#.to_string(),
+            r#"{"group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly"}"#.to_string(),
+            r#"{"id":"set-x","tag":"div","control":{"kind":"switch"},"mode":"expertOnly"}"#.to_string(),
+            r#"{"id":"set-x","group":"system","control":{"kind":"switch"},"mode":"expertOnly"}"#.to_string(),
+            r#"{"id":"set-x","group":"system","tag":"div","mode":"expertOnly"}"#.to_string(),
+            r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"}}"#.to_string(),
+            r#"{"id":"set-x","group":"nowhere","tag":"div","control":{"kind":"switch"},"mode":"expertOnly"}"#.to_string(),
+            r#"{"id":7,"group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly"}"#.to_string(),
+            r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"select","options":[{"value":"a"}]},"mode":"expertOnly"}"#.to_string(),
+            "null".to_string(),
+            "[]".to_string(),
+            r#""set-x""#.to_string(),
+        ];
+        for input in &rows {
+            same_as_derived::<super::SettingRowSchema, derived::SettingRowSchema>(input);
+        }
+        let groups =
+            r#"[{"group":"appearance","labelKey":"settings.group.appearance","icon":"i-palette"}]"#;
+        let rules = r#"[{"id":"dep-overlay","key":"overlayEnabled"},{"id":"dep-proxy-manual","key":"proxyMode","equals":"manual"}]"#;
+        let schemas = [
+            format!(
+                r#"{{"groups":{groups},"rows":[{row},{minimal}],"depRules":{rules},"normalOrder":["set-x"]}}"#
+            ),
+            format!(r#"{{"groups":{groups},"rows":[],"depRules":[],"normalOrder":[]}}"#),
+            format!(r#"{{"groups":{groups},"rows":[{minimal}],"depRules":{rules}}}"#),
+            r#"{"rows":[],"depRules":[],"normalOrder":[]}"#.to_string(),
+            format!(
+                r#"{{"groups":{groups},"rows":[{{"id":"x"}}],"depRules":[],"normalOrder":[]}}"#
+            ),
+            r#"{"groups":[{"group":"appearance"}],"rows":[],"depRules":[],"normalOrder":[]}"#
+                .to_string(),
+            format!(
+                r#"{{"groups":{groups},"rows":[],"depRules":[{{"id":"d"}}],"normalOrder":[]}}"#
+            ),
+            format!(
+                r#"{{"groups":{groups},"rows":[],"depRules":[{{"id":"d","key":"k","equals":null}}],"normalOrder":[]}}"#
+            ),
+        ];
+        for input in &schemas {
+            same_as_derived::<super::SettingsUiSchema, derived::SettingsUiSchema>(input);
+        }
+        for input in [
+            r#"{"id":"b","labelKey":"k","variant":"ghost"}"#,
+            r#"{"id":"b","labelKey":"k","icon":null,"variant":"ghost"}"#,
+            r#"{"id":"b","labelKey":"k","icon":"i","variant":"loud"}"#,
+            r#"{"id":"b","labelKey":"k"}"#,
+            r#"{"labelKey":"k","variant":"ghost"}"#,
+            "[]",
+        ] {
+            same_as_derived::<super::SettingButton, derived::SettingButton>(input);
+        }
+        for input in [
+            r#"{"value":"lite","labelKey":"k","on":["showGrave"]}"#,
+            r#"{"value":"lite","labelKey":"k","on":null}"#,
+            r#"{"value":"lite","on":[]}"#,
+        ] {
+            same_as_derived::<super::SettingDetailLevel, derived::SettingDetailLevel>(input);
+        }
+        for input in [
+            r#"{"key":"extraWindows","factory":false,"anchor":"set-extra-windows"}"#,
+            r#"{"key":"extraWindows","factory":"no","anchor":"a"}"#,
+            r#"{"key":"extraWindows","anchor":"a"}"#,
+        ] {
+            same_as_derived::<super::SettingExpertActiveEntry, derived::SettingExpertActiveEntry>(
+                input,
+            );
+        }
+        for input in [
+            r##"{"color":"#f00","ariaKey":"d"}"##,
+            r##"{"color":"#f00"}"##,
+        ] {
+            same_as_derived::<super::SettingColorDot, derived::SettingColorDot>(input);
+        }
+        for input in [
+            r#"{"value":"zh-CN","label":"简体中文"}"#,
+            r#"{"value":"zh-CN"}"#,
+        ] {
+            same_as_derived::<super::SettingLangOption, derived::SettingLangOption>(input);
+        }
+        for input in [
+            r#"{"group":"data","labelKey":"k","icon":"i"}"#,
+            r#"{"group":"data","labelKey":"k"}"#,
+        ] {
+            same_as_derived::<super::SettingGroupSchema, derived::SettingGroupSchema>(input);
         }
     }
 }
