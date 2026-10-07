@@ -6,7 +6,7 @@ import type { BgPoolVM, BgVM } from './battlegrounds.js';
 import type { DeckVM } from './cards.js';
 import type { BoardVM, CoinPlay, CountersVM, DiscoverVM, EffectsVM, GameVM, GraveVM, OppVM, SecretVM, SessionRecapVM } from './constructed.js';
 import type { ArenaOfferVM, ArenaRedraftVM, WrTone } from './records.js';
-import type { AppSettings } from './settings.js';
+import type { AppSettings, UiMode } from './settings.js';
 
 export type StoreKind = "matches" | "decks" | "quality" | "arena" | "settings" | "restore" | "config";
 
@@ -532,7 +532,229 @@ export type StatusVM = { health: StatusHealthVM,
  * 全量轮次数 / 本赛季轮次数 / 三选一评分 / SetDraftMode / 侧车候选 / 当前是竞技场局 /
  * 活动集战绩里有竞技场局，任一即真。「一经出现本次会话不再隐藏」的粘滞由渲染层保留
  */
-arenaContext: boolean, };
+arenaContext: boolean, 
+/**
+ * 状态页整页（WASM 批 2，M-01）：每行说哪句 / 什么色档 / 显不显 / 给什么动作、结论条、会话条，全由宿主判定
+ */
+page?: StatusPageVM, 
+/**
+ * 首启引导卡（WASM 批 2，M-02）：五步的完成判定与文案
+ */
+onboarding?: OnboardingVM, };
+
+export type StatusTone = "ok" | "info" | "warn" | "err" | "unknown";
+
+export type UiTextFormat = "localTime" | "clock" | "bytes";
+
+export type UiText = { 
+/**
+ * 文案键
+ */
+key?: string, 
+/**
+ * 插值变量（`{name}` → 变量值渲染后的串）
+ */
+vars?: Record<string, UiText>, 
+/**
+ * 走复数时的计数（`fmtPlural(key, n, vars)`）
+ */
+plural?: number, 
+/**
+ * 字典里没有 `key` 时改用这段（TS `state.i18n[key] ?? fmtOr(…)` 一类回退）
+ */
+fallback?: UiText, 
+/**
+ * 原样文本
+ */
+raw?: string, 
+/**
+ * 分段：各段渲染后以分隔连接
+ */
+parts?: Array<UiText>, 
+/**
+ * 分段的分隔文案键（`list.sep` / `list.sepClause`）
+ */
+sepKey?: string, 
+/**
+ * 分段的字面分隔（` · ` / ` / ` / `; ` / 换行）；`sepKey` 优先
+ */
+sep?: string, 
+/**
+ * 本地化数值的格式
+ */
+format?: UiTextFormat, 
+/**
+ * 本地化数值（epoch ms / 字节数）
+ */
+num?: number, };
+
+export type StatusActionKind = "deepLink" | "repickHsPath" | "recheck" | "copyLogConfig" | "enableOverlay" | "unlockOverlay" | "refreshCards" | "explain" | "exportDiagnostics" | "openBackups" | "openDataDir" | "openAbout" | "retryMemoryReader" | "togglePreview";
+
+export type StatusActionVM = { kind: StatusActionKind, 
+/**
+ * 按钮文案键（`act.retry` / `act.goSettings` / …）
+ */
+labelKey: string, 
+/**
+ * `deepLink` 去往的设置行 id（`set-hspath` / `set-proxy-mode` / …）
+ */
+anchor?: string, 
+/**
+ * `explain` 弹出的文案键
+ */
+messageKey?: string, };
+
+export type StatusPageRowVM = { 
+/**
+ * 行 id：该行 `.v` 的元素 id（`st-hspath` / `st-cards` / …）
+ */
+id: string, group: StatusGroup, tone: StatusTone, 
+/**
+ * `.v` 的文案（单行省略，悬停看全文）
+ */
+text: UiText, 
+/**
+ * 悬停在全文之后补的原文 / 诊断（TS `tipRaw` / `setTip` 附加段）：渲染后若 `.v` 文案已含这段则不补
+ */
+tipRaw?: UiText, 
+/**
+ * `.kv-act` 里的修复动作（页面顺序）
+ */
+actions: Array<StatusActionVM>, };
+
+export type StatusPageGroupVM = { group: StatusGroup, text: UiText, };
+
+export type StatusHeroVM = { 
+/**
+ * 结论条档位（同侧栏胶囊）
+ */
+tone: StatusHealthKind, 
+/**
+ * `#status-hero-lead` 的文案（单行省略，悬停看全文）
+ */
+lead: UiText, 
+/**
+ * err 态复述行的修复动作（行上的动作 + 登记了设置行时补的「去设置」）；排在常驻四颗之前，首颗为主按钮。
+ * 「≤3 颗平铺、溢出不止一颗才进『更多』」的排版仍在渲染层
+ */
+fixes: Array<StatusActionVM>, };
+
+export type StatusPreviewVM = { 
+/**
+ * 按钮文案键：`btn.overlayPreview.enable`（总开关关着）/ `.on` / `.off`
+ */
+labelKey: string, 
+/**
+ * 预览开着（`aria-pressed`，图标 `i-eye-off`，次要样式）
+ */
+on: boolean, };
+
+export type SessionBgBucket = "solo" | "duo";
+
+export type StatusSessionMetricVM = { 
+/**
+ * `data-metric`：`bgAvg` / `bgTop4` / `bgTop1`
+ */
+metric: string, 
+/**
+ * 标签文案键（Duo 桶换成 `session.metric.duo*`）
+ */
+labelKey: string, 
+/**
+ * 数值（`3.7` / `67%`）；缺省写「—」并加 `.empty`
+ */
+value?: string, };
+
+export type StatusSessionVM = { 
+/**
+ * 首格 W-L 大数（`#st-session`）；缺省 = 空态「—」（未开会话 / 只打了战棋）
+ */
+value?: UiText, 
+/**
+ * 副行（`#st-session-sub`）
+ */
+sub: UiText, 
+/**
+ * 三格看哪个战棋桶；缺省 = 今天没打战棋，三格整组收起
+ */
+bucket?: SessionBgBucket, 
+/**
+ * 三格（有桶时恒三项、页面顺序；没有桶时空）
+ */
+metrics: Array<StatusSessionMetricVM>, };
+
+export type StatusToastVM = { 
+/**
+ * 去重键（`restoreNotice.ts`）
+ */
+id: number, tone: StatusTone, text: UiText, 
+/**
+ * 常驻到用户关掉
+ */
+sticky: boolean, };
+
+export type StatusPageVM = { 
+/**
+ * 露出的行，页面顺序（`index.html` 里 `.st-group` 的 DOM 顺序）
+ */
+rows: Array<StatusPageRowVM>, 
+/**
+ * 四组的组标题文案（页面顺序，恒四项）
+ */
+groups: Array<StatusPageGroupVM>, hero: StatusHeroVM, session: StatusSessionVM, preview: StatusPreviewVM, 
+/**
+ * 页脚「独占全屏下悬浮层无法显示」（`#status-tip`）露出：窗口模式未知或确为独占全屏
+ */
+footerTip: boolean, 
+/**
+ * 本次启动「从备份恢复」的结论 toast
+ */
+restoreToast?: StatusToastVM, };
+
+export type OnboardStepVM = { done: boolean, err: boolean, 
+/**
+ * 进行中（序号位换成 loading 图标）
+ */
+loading: boolean, 
+/**
+ * `.state` 的文案
+ */
+text: UiText, 
+/**
+ * `.act` 里的按钮（第 5 步的分段控件是静态的，恒缺省）
+ */
+action?: StatusActionVM, };
+
+export type OnboardingVM = { 
+/**
+ * 引导未完成（`!settings.onboardingDone`）：卡片展开、侧栏胶囊让位给就绪进度
+ */
+active: boolean, 
+/**
+ * 五步（页面顺序，恒五项）
+ */
+steps: Array<OnboardStepVM>, 
+/**
+ * 已完成步数（侧栏 `status.readiness` 的 `{n}`、进度条 n / 5）
+ */
+ready: number, 
+/**
+ * 五步全绿（渲染层 400 ms 后折叠并写 `onboardingDone`）
+ */
+allDone: boolean, 
+/**
+ * 第 5 步分段的选中值；还没选过档时缺省（两项都不选中，IR2-G-11）
+ */
+uiModePick?: UiMode, 
+/**
+ * 第 4 步因「正在对局」而算完成、但还没落盘：渲染层应写 `{ onboardingStep: previewStepValue }`
+ *（「开过又关掉预览」的会话记忆仍在渲染层，满足时同样写这个值）
+ */
+previewMarkDue: boolean, 
+/**
+ * 第 4 步落盘时要写的 `onboardingStep`（保留已选档那一位，IR-E-06 的位编码由宿主算）
+ */
+previewStepValue: number, };
 
 export type AppState = { 
 /**

@@ -649,6 +649,236 @@ export const CONTRACT_VECTORS = {
       7
     ]
   ],
+  "uiModeShowPatch": [
+    [
+      "normal",
+      [
+        [
+          "showOpponentPanel",
+          true
+        ],
+        [
+          "showSecrets",
+          true
+        ],
+        [
+          "showOppHandMarkers",
+          true
+        ],
+        [
+          "showCounters",
+          false
+        ],
+        [
+          "showGrave",
+          true
+        ],
+        [
+          "showTimer",
+          true
+        ],
+        [
+          "showOppDeckGuess",
+          true
+        ],
+        [
+          "showEffects",
+          false
+        ],
+        [
+          "showPlayOrder",
+          false
+        ],
+        [
+          "showBgPanel",
+          true
+        ],
+        [
+          "showDiscover",
+          false
+        ]
+      ]
+    ],
+    [
+      "expert",
+      [
+        [
+          "showOpponentPanel",
+          true
+        ],
+        [
+          "showSecrets",
+          true
+        ],
+        [
+          "showOppHandMarkers",
+          true
+        ],
+        [
+          "showCounters",
+          true
+        ],
+        [
+          "showGrave",
+          true
+        ],
+        [
+          "showTimer",
+          true
+        ],
+        [
+          "showOppDeckGuess",
+          true
+        ],
+        [
+          "showEffects",
+          true
+        ],
+        [
+          "showPlayOrder",
+          true
+        ],
+        [
+          "showBgPanel",
+          true
+        ],
+        [
+          "showDiscover",
+          true
+        ],
+        [
+          "showSession",
+          true
+        ]
+      ]
+    ]
+  ],
+  "uiModeCounterModes": [
+    [
+      "normal",
+      "auto",
+      [
+        [
+          "fatigue",
+          "auto",
+          "auto"
+        ],
+        [
+          "drawn",
+          "auto",
+          "auto"
+        ],
+        [
+          "ceaseless",
+          "auto",
+          "auto"
+        ],
+        [
+          "discovers",
+          "auto",
+          "auto"
+        ],
+        [
+          "dragonsInHand",
+          "auto",
+          "auto"
+        ]
+      ]
+    ],
+    [
+      "normal",
+      "never",
+      [
+        [
+          "fatigue",
+          "auto",
+          "auto"
+        ],
+        [
+          "drawn",
+          "auto",
+          "auto"
+        ],
+        [
+          "ceaseless",
+          "auto",
+          "auto"
+        ],
+        [
+          "discovers",
+          "auto",
+          "auto"
+        ],
+        [
+          "dragonsInHand",
+          "auto",
+          "auto"
+        ]
+      ]
+    ],
+    [
+      "expert",
+      "auto",
+      [
+        [
+          "fatigue",
+          "always",
+          "always"
+        ],
+        [
+          "drawn",
+          "always",
+          "always"
+        ],
+        [
+          "ceaseless",
+          "always",
+          "auto"
+        ],
+        [
+          "discovers",
+          "always",
+          "auto"
+        ],
+        [
+          "dragonsInHand",
+          "always",
+          "auto"
+        ]
+      ]
+    ],
+    [
+      "expert",
+      "never",
+      [
+        [
+          "fatigue",
+          "never",
+          "never"
+        ],
+        [
+          "drawn",
+          "never",
+          "never"
+        ],
+        [
+          "ceaseless",
+          "never",
+          "auto"
+        ],
+        [
+          "discovers",
+          "never",
+          "auto"
+        ],
+        [
+          "dragonsInHand",
+          "never",
+          "auto"
+        ]
+      ]
+    ]
+  ],
   "specialCounterIds": [
     "fatigue",
     "died",
@@ -1093,6 +1323,12 @@ export const CONTRACT_VECTORS = {
       [
         "onFrame"
       ]
+    ],
+    [
+      "set-ui-mode",
+      [
+        "payload"
+      ]
     ]
   ],
   "contractTypeNames": [
@@ -1179,6 +1415,8 @@ export const CONTRACT_VECTORS = {
     "CoinPlay",
     "ConstructedRankSlice",
     "ConstructedTimeSlice",
+    "CounterModeOverride",
+    "CounterSide",
     "CounterSideModes",
     "CounterVis",
     "CountersVM",
@@ -1285,6 +1523,8 @@ export const CONTRACT_VECTORS = {
     "MulliganGroupStat",
     "MulliganSummary",
     "NetHealthVM",
+    "OnboardStepVM",
+    "OnboardingVM",
     "OppArchetypeVM",
     "OppCardVM",
     "OppGuessCardVM",
@@ -1327,7 +1567,10 @@ export const CONTRACT_VECTORS = {
     "SecretCardVM",
     "SecretIssueKind",
     "SecretVM",
+    "SessionBgBucket",
     "SessionRecapVM",
+    "SetUiModeReply",
+    "SetUiModeRequest",
     "SideboardGroupVM",
     "SkinBase",
     "SkinBgFit",
@@ -1343,13 +1586,24 @@ export const CONTRACT_VECTORS = {
     "SpellSchoolCountVM",
     "StaleLocal",
     "StateStreamSubscribed",
+    "StatusActionKind",
+    "StatusActionVM",
     "StatusGroup",
     "StatusGroupHealthVM",
     "StatusHealthKind",
     "StatusHealthRowVM",
     "StatusHealthVM",
+    "StatusHeroVM",
+    "StatusPageGroupVM",
+    "StatusPageRowVM",
+    "StatusPageVM",
     "StatusPillVM",
+    "StatusPreviewVM",
     "StatusRowKind",
+    "StatusSessionMetricVM",
+    "StatusSessionVM",
+    "StatusToastVM",
+    "StatusTone",
     "StatusVM",
     "StoreIssue",
     "StoreIssueKind",
@@ -1359,6 +1613,9 @@ export const CONTRACT_VECTORS = {
     "TrackedMechanic",
     "TrendTickVM",
     "UiMode",
+    "UiModeSource",
+    "UiText",
+    "UiTextFormat",
     "UnknownCoreCard",
     "UnsupportedMode",
     "UserSkinPreset",

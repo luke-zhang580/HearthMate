@@ -1,28 +1,29 @@
-//! 主窗壳的宿主 VM（`AppState.status`，WASM 重写批 1；台账 `ir2/raw/C.md` §1.1 M-00）。
+//! 主窗壳的宿主 VM（`AppState.status`，WASM 重写批 1 / 批 2；台账 `ir2/raw/C.md` §1.1 M-00 / M-01 / M-02）。
 //!
 //! # 健康汇总不再扫 DOM
 //!
 //! TS 主窗的侧栏健康胶囊、结论条与各组标题计数，都出自 `app.ts` 的 `summarizeStatusRows`：
 //! `renderStatus` 先用 44 处 `setV` 把状态页每一行写成六态之一（`.kv` 上的 `ok` / `warn` / `err` /
 //! `info` / `unknown` 类，或 `hidden` 整行收起），再回头扫描 `#tab-status .st-group .kv` 的类名数
-//! err / warn / unknown。WASM 渲染层没有这份 DOM 可扫，于是把「每行显不显、是什么档」这一半
-//! 搬到宿主：[`status_rows`] 逐行对照 `renderStatus` 与它调用的 `ui/statusRows.ts` /
-//! `ui/cardsStatus.ts` / `ui/hostIssues.ts` / `shared/overlay/panel.ts`（`statusProcessKind` /
-//! `cloudStatusDegraded` / `cloudStatusClock`），[`status_health`] 再按 `summarizeStatusRows` /
-//! `pickFirstErr` / `healthKind` / `pillErrText` / `groupAttentionText` 的口径汇总。
+//! err / warn / unknown。WASM 渲染层没有这份 DOM 可扫，于是搬到宿主：[`status_rows`] 给出每行的档位，
+//! [`status_health`] 再按 `summarizeStatusRows` / `pickFirstErr` / `healthKind` / `pillErrText` /
+//! `groupAttentionText` 的口径汇总。
 //!
-//! 行的**文案**（`.v` 写哪句话）仍在渲染层（批 2 的 `StatusPageVM` 再下沉）；这里只定档位。
-//! 只有 err / warn / unknown 三档计入汇总，所以 `ok` 与 `info` 的区分不影响结果（浏览器源行
-//! 「地址拉取中写 info、拿到写 ok」这种依赖渲染层拉取结果的分支在这里一律按 ok 记）。
+//! # 行级判定只有一份（WASM 批 2）
+//!
+//! 批 1 在这里另写了一份「只定档位」的逐行判定；批 2 起整页（文案 / 动作 / 悬停）由
+//! [`crate::status_page`] 逐行对照 `renderStatus` 判定，[`status_rows`] 直接取它的档位与显隐——健康汇总与
+//! 状态页同一份判定，改一处两边一起变。只有 err / warn / unknown 三档计入汇总，`ok` 与 `info` 的区分不影响结果。
 //!
 //! JS 的真值判断逐项照搬：字符串「有值且非空」、布尔「为 true」、数字「非 0」（见 `text_on` /
 //! `flag_on`）。行的顺序与分组就是 `src/renderer/index.html` 里 `.st-group` 的 DOM 顺序。
 
 use hm_core::types::{
-    CardsDbStatus, CardsDbVM, GameVM, HsVM, HsWindowMode, RestoreNoticeKind, StatusGroup,
-    StatusGroupHealthVM, StatusHealthKind, StatusHealthRowVM, StatusHealthVM, StatusPillVM,
-    StatusRowKind, StatusVM,
+    CardsDbVM, GameVM, HsVM, StatusGroup, StatusGroupHealthVM, StatusHealthKind, StatusHealthRowVM,
+    StatusHealthVM, StatusPillVM, StatusRowKind, StatusTone, StatusVM,
 };
+
+use crate::status_page::{RowSlot, StatusPageExtras, StatusPageSettings};
 
 /// 状态页行的六态（外加整行收起）；只有 [`RowState::Err`] / [`RowState::Warn`] /
 /// [`RowState::Unknown`] 计入汇总。
@@ -37,6 +38,19 @@ pub enum RowState {
     Err,
     /// 与 warn 同档计入「待处理」
     Unknown,
+}
+
+impl RowState {
+    /// 露出的行按色档取态。
+    fn of(tone: StatusTone) -> Self {
+        match tone {
+            StatusTone::Ok => RowState::Ok,
+            StatusTone::Info => RowState::Info,
+            StatusTone::Warn => RowState::Warn,
+            StatusTone::Err => RowState::Err,
+            StatusTone::Unknown => RowState::Unknown,
+        }
+    }
 }
 
 /// 状态页用到的设置开关（`state.settings` 里那几项；TS 读的是脱敏后的设置分片，这几项不受脱敏影响）。
@@ -78,333 +92,66 @@ pub struct StatusInput<'a> {
     pub cloud_degraded: bool,
     /// `state.cloud?.archetypesStale`
     pub archetypes_stale: bool,
+    /// `state.cloud?.archetypesPatch`（原型库行复述的标注补丁号，WASM 批 2）
+    pub archetypes_patch: Option<&'a str>,
     /// 活动集战绩里有竞技场局（TS 看的是战绩页已加载的那一页缓存，宿主看整个活动集——只会更早亮起）
     pub has_arena_match: bool,
 }
 
 /// 字符串字段的 JS 真值：有值且非空。
-fn text_on(v: Option<&str>) -> bool {
+pub(crate) fn text_on(v: Option<&str>) -> bool {
     v.is_some_and(|s| !s.is_empty())
 }
 
 /// 可选布尔的 JS 真值：为 `true`。
-fn flag_on(v: Option<bool>) -> bool {
+pub(crate) fn flag_on(v: Option<bool>) -> bool {
     v == Some(true)
 }
 
 /// 安装目录被拒的原因码是否算数（`app.ts` 的 `hsPathRejectedCode`）：只在确实没找到炉石时。
-fn hs_path_rejected(hs: &HsVM) -> bool {
+pub(crate) fn hs_path_rejected(hs: &HsVM) -> bool {
     !text_on(hs.hs_path.as_deref()) && text_on(hs.hs_path_rejected.as_deref())
 }
 
-/// 进程行（`shared/overlay/panel.ts` 的 `statusProcessKind`：探测失败且没在跑 → err；在跑 → ok；
-/// 否则空串 → `stateKind('')` = info）。
-fn process_row(hs: &HsVM) -> RowState {
-    if flag_on(hs.process_detection_error) && !hs.process_running {
-        RowState::Err
-    } else if hs.process_running {
-        RowState::Ok
-    } else {
-        RowState::Info
-    }
+/// 行位 → 档位（收起的行是 [`RowState::Hidden`]）。
+fn row_states(slots: &[RowSlot]) -> Vec<(&'static str, StatusGroup, RowState)> {
+    slots
+        .iter()
+        .map(|slot| {
+            (
+                slot.id,
+                slot.group,
+                slot.line
+                    .as_ref()
+                    .map_or(RowState::Hidden, |line| RowState::of(line.tone)),
+            )
+        })
+        .collect()
 }
 
-/// 日志配置行（`renderLogConfigRow`）：写失败 err；需重启 / 对局日志沉默 warn；其余 ok。
-fn log_config_row(hs: &HsVM) -> RowState {
-    if text_on(hs.log_config_error.as_deref()) {
-        RowState::Err
-    } else if flag_on(hs.log_config_changed) || flag_on(hs.logs_silent) {
-        RowState::Warn
-    } else {
-        RowState::Ok
-    }
-}
-
-/// 悬浮层开关 / 锁定行（`renderOverlaySwitchRow`）：开着且没锁 → 收起；关了 → warn；锁定 → info。
-fn overlay_switch_row(f: StatusFlags) -> RowState {
-    if f.overlay_enabled && !f.click_through_locked {
-        RowState::Hidden
-    } else if !f.overlay_enabled {
-        RowState::Warn
-    } else {
-        RowState::Info
-    }
-}
-
-/// 卡库行（`renderStatus` 的 `#st-cards` 段 + `ui/cardsStatus.ts` 的 `cardsReadyRow`）。
-fn cards_row(db: &CardsDbVM) -> RowState {
-    match db.status {
-        CardsDbStatus::Ready => {
-            // TS 先把原因换成短因（`userErr`：首尾空白去掉，只剩空白即空串）再判真值
-            let failed = db.error.as_deref().is_some_and(|e| !e.trim().is_empty());
-            if db.game_build.is_some_and(|b| b != 0) {
-                // 落后于游戏：更新失败 / 连不上数据源 → warn；数据源还没发布 / 后台正要更新 → info
-                if failed || db.latest_build.is_none() {
-                    RowState::Warn
-                } else {
-                    RowState::Info
-                }
-            } else if failed {
-                RowState::Warn
-            } else {
-                RowState::Ok
-            }
-        }
-        // 首次下载是进行中的过程提示（IR2-E-18）；idle 是无状态说明行
-        CardsDbStatus::Downloading | CardsDbStatus::Idle => RowState::Info,
-        CardsDbStatus::Error => RowState::Err,
-    }
-}
-
-/// 网络行（`renderNetRow` + `ui/statusRows.ts` 的 `renderNetHealthRow`）：离线快照 / 国服兜底不可用 /
-/// 衍生关系失败 / 云统计降级 / 更新检查失败任一即 warn，否则收起。
-fn net_row(input: &StatusInput<'_>) -> RowState {
-    let hs = input.hs;
-    let net = hs.net_health.as_ref();
-    // `relatedError` 串 = message + （有 page 时）页码尾注：两者都空才是空串
-    let related = input
-        .cards_db
-        .related_error
-        .as_ref()
-        .is_some_and(|e| !e.message.is_empty() || e.page.is_some());
-    let cloud = input.flags.cloud_stats_enabled && input.cloud_degraded;
-    let slow = net.is_some_and(|n| n.slow);
-    let cn = net.is_some_and(|n| text_on(n.cn_fallback_error.as_deref()));
-    if slow || cn || related || cloud || text_on(hs.update_check_error.as_deref()) {
-        RowState::Warn
-    } else {
-        RowState::Hidden
-    }
-}
-
-/// 云统计行（`ui/statusRows.ts` 的 `renderCloudStatsRow`）：关闭收起；降级 info（失败并进网络行）；
-/// 只有过期缓存 warn；有时钟 ok；拉取中 warn。
-fn cloud_row(input: &StatusInput<'_>) -> RowState {
-    if !input.flags.cloud_stats_enabled {
-        return RowState::Hidden;
-    }
-    let hs = input.hs;
-    if input.cloud_degraded {
-        return RowState::Info;
-    }
-    if hs.cloud_stats_stale_at.is_some() && hs.cloud_stats_fetched_at.is_none() {
-        return RowState::Warn;
-    }
-    // `cloudStatusClock`：源自报 > 0 优先，否则本地抓取 > 0
-    let clock = hs
-        .cloud_stats_updated_at
-        .filter(|t| *t > 0)
-        .or(hs.cloud_stats_fetched_at.filter(|t| *t > 0));
-    if clock.is_some() {
-        RowState::Ok
-    } else {
-        RowState::Warn
-    }
-}
-
-/// 内存侧车行：未启用收起；未读到 / 出错 / 权限被拒 / 未附加 / 偏移可疑 / 选秀没读到候选 → warn；其余 ok。
-fn mem_row(input: &StatusInput<'_>) -> RowState {
-    if !input.flags.memory_reader_enabled {
-        return RowState::Hidden;
-    }
-    let Some(mr) = input.hs.mem_reader.as_ref() else {
-        return RowState::Warn;
-    };
-    let broken = text_on(mr.error.as_deref()) || flag_on(mr.access_denied) || !mr.attached;
-    let suspect = flag_on(mr.offsets_suspect) || text_on(mr.arena_miss.as_deref());
-    if broken || suspect {
-        RowState::Warn
-    } else {
-        RowState::Ok
-    }
-}
-
-/// 跟窗行：悬浮层开着且（侧车上报了窗口或侧车开着）才出现；没窗口 warn；独占全屏 err；
-/// 最小化 / 在后台 warn；其余 ok。
-fn hs_window_row(input: &StatusInput<'_>) -> RowState {
-    let f = input.flags;
-    let win = input.hs.hs_window.as_ref();
-    if !(f.overlay_enabled && (win.is_some() || f.memory_reader_enabled)) {
-        return RowState::Hidden;
-    }
-    let Some(win) = win else {
-        return RowState::Warn;
-    };
-    if win.mode == Some(HsWindowMode::Fullscreen) {
-        RowState::Err
-    } else if flag_on(win.minimized) || win.foreground == Some(false) {
-        RowState::Warn
-    } else {
-        RowState::Ok
-    }
-}
-
-/// 全部状态行的档位，按 `index.html` 里 `#tab-status .st-group` 的 DOM 顺序（组内同序）。
+/// 全部状态行的档位，按 `index.html` 里 `#tab-status .st-group` 的 DOM 顺序（组内同序，27 行）。
 ///
-/// 每一项对照 `renderStatus`（`app.ts`）里写那一行的 `setV` / 显隐分支；「专家模式诊断度量」
-/// `#st-mem-arena` 恒为 info（`setV(…, '')`）、从不计入，不列。
+/// 逐行判定在 [`crate::status_page`]（对照 `renderStatus`）；档位与显隐不依赖
+/// [`StatusPageSettings`]，这里用缺省设置取。
 #[must_use]
 pub fn status_rows(input: &StatusInput<'_>) -> Vec<(&'static str, StatusGroup, RowState)> {
-    use RowState::{Err, Hidden, Info, Ok, Unknown, Warn};
-    use StatusGroup::{Data, Game, Integrations, System};
-    let hs = input.hs;
-    let f = input.flags;
-    let when = |show: bool, state: RowState| if show { state } else { Hidden };
-    let pending = hs.pending_match_writes.as_ref();
-    let restore = hs
-        .restore_notice
-        .as_ref()
-        .map(|n| n.kind)
-        .filter(|k| *k != RestoreNoticeKind::Applied);
-    let hotkey_failed = hs
-        .hotkey_register_failures
-        .as_ref()
-        .is_some_and(|v| !v.is_empty())
-        || text_on(hs.hotkey_register_error.as_deref());
-    vec![
-        // ── 游戏 ──
-        (
-            "st-hspath",
-            Game,
-            if text_on(hs.hs_path.as_deref()) {
-                Ok
-            } else {
-                Err
-            },
-        ),
-        (
-            "st-logsdir",
-            Game,
-            if text_on(hs.logs_dir.as_deref()) {
-                Ok
-            } else {
-                Warn
-            },
-        ),
-        ("st-process", Game, process_row(hs)),
-        ("st-scene", Game, Info),
-        ("st-logconfig", Game, log_config_row(hs)),
-        ("st-overlay", Game, overlay_switch_row(f)),
-        // ── 数据 ──
-        ("st-cards", Data, cards_row(input.cards_db)),
-        (
-            "st-update",
-            Data,
-            when(text_on(hs.update_available.as_deref()), Info),
-        ),
-        (
-            "st-store",
-            Data,
-            when(hs.store_issues.as_ref().is_some_and(|v| !v.is_empty()), Err),
-        ),
-        (
-            "st-pending-matches",
-            Data,
-            match pending {
-                None => Hidden,
-                Some(p) if p.failed != 0 || text_on(p.spill_error.as_deref()) => Err,
-                Some(_) => Warn,
-            },
-        ),
-        (
-            "st-loops",
-            Data,
-            when(
-                hs.loop_health.as_ref().is_some_and(|l| l.restarts > 0),
-                Warn,
-            ),
-        ),
-        ("st-net", Data, net_row(input)),
-        ("st-catchup", Data, when(hs.catchup.is_some(), Info)),
-        (
-            "st-ingest",
-            Data,
-            when(
-                hs.log_ingest_issues.as_ref().is_some_and(|v| !v.is_empty())
-                    || text_on(hs.log_ingest_error.as_deref()),
-                Err,
-            ),
-        ),
-        (
-            "st-local-unresolved",
-            Data,
-            when(flag_on(input.game.local_unresolved), Unknown),
-        ),
-        (
-            "st-restore",
-            Data,
-            match restore {
-                None => Hidden,
-                Some(RestoreNoticeKind::Failed) => Err,
-                Some(_) => Warn,
-            },
-        ),
-        ("st-archetypes", Data, when(input.archetypes_stale, Warn)),
-        // ── 集成 ──
-        (
-            "st-obs",
-            Integrations,
-            if !f.obs_enabled {
-                Hidden
-            } else if hs.obs_secret_issue.is_some()
-                || text_on(hs.obs_auth_error.as_deref())
-                || flag_on(hs.obs_remote_blocked)
-            {
-                Err
-            } else if flag_on(hs.obs_foreign_recording) {
-                Warn
-            } else if flag_on(hs.obs_connected) {
-                Ok
-            } else {
-                Warn
-            },
-        ),
-        (
-            "st-twitch",
-            Integrations,
-            if !f.twitch_enabled {
-                Hidden
-            } else if hs.twitch_secret_issue.is_some() || text_on(hs.twitch_auth_error.as_deref()) {
-                Err
-            } else if flag_on(hs.twitch_connected) {
-                Ok
-            } else {
-                Warn
-            },
-        ),
-        (
-            "st-http-overlay",
-            Integrations,
-            if !f.http_overlay_enabled {
-                Hidden
-            } else if flag_on(hs.http_overlay_ready) {
-                // 地址拿到写 ok、拉取中写 info：两者都不计入
-                Ok
-            } else {
-                Err
-            },
-        ),
-        (
-            "st-http-token",
-            Integrations,
-            when(flag_on(hs.http_overlay_token_reset), Err),
-        ),
-        ("st-cloud", Integrations, cloud_row(input)),
-        ("st-mem", Integrations, mem_row(input)),
-        ("st-hswindow", Integrations, hs_window_row(input)),
-        // ── 系统 ──
-        ("st-hotkey", System, when(hotkey_failed, Err)),
-        (
-            "st-autolaunch",
-            System,
-            when(text_on(hs.auto_launch_error.as_deref()), Err),
-        ),
-    ]
+    row_states(&crate::status_page::row_slots(
+        input,
+        &StatusPageSettings::default(),
+    ))
 }
 
 /// 结论条 / 侧栏胶囊复述哪条 err（`app.ts` 的 `ERR_PRIORITY`，F2-03）：安装目录 → 跟窗 → 日志配置 →
 /// 存档，其余按页面顺序。
 const ERR_PRIORITY: [&str; 4] = ["st-hspath", "st-hswindow", "st-logconfig", "st-store"];
+
+/// `pickFirstErr`（`app.ts:596-602`）：`ids` 是页面顺序的 err 行 id。
+pub(crate) fn pick_first_err<'a>(ids: &[&'a str]) -> Option<&'a str> {
+    ERR_PRIORITY
+        .iter()
+        .find_map(|want| ids.iter().find(|id| **id == *want).copied())
+        .or_else(|| ids.first().copied())
+}
 
 /// 四组的页面顺序（`groups` 恒按它给四项）。
 const GROUP_ORDER: [StatusGroup; 4] = [
@@ -417,9 +164,13 @@ const GROUP_ORDER: [StatusGroup; 4] = [
 /// 健康汇总（`summarizeStatusRows` + `pickFirstErr` + `healthKind` + 侧栏胶囊文案）。
 #[must_use]
 pub fn status_health(input: &StatusInput<'_>) -> StatusHealthVM {
-    let rows: Vec<StatusHealthRowVM> = status_rows(input)
-        .into_iter()
-        .filter_map(|(id, group, state)| {
+    health_of(input.hs, &status_rows(input))
+}
+
+fn health_of(hs: &HsVM, states: &[(&'static str, StatusGroup, RowState)]) -> StatusHealthVM {
+    let rows: Vec<StatusHealthRowVM> = states
+        .iter()
+        .filter_map(|&(id, group, state)| {
             let kind = match state {
                 RowState::Err => StatusRowKind::Err,
                 RowState::Warn => StatusRowKind::Warn,
@@ -442,14 +193,12 @@ pub fn status_health(input: &StatusInput<'_>) -> StatusHealthVM {
         count(StatusRowKind::Unknown),
     );
     let first_of = |kind: StatusRowKind| rows.iter().find(|r| r.kind == kind).map(|r| r.id.clone());
-    let first_err = ERR_PRIORITY
+    let err_ids: Vec<&str> = rows
         .iter()
-        .find(|id| {
-            rows.iter()
-                .any(|r| r.kind == StatusRowKind::Err && r.id == **id)
-        })
-        .map(|id| (*id).to_string())
-        .or_else(|| first_of(StatusRowKind::Err));
+        .filter(|r| r.kind == StatusRowKind::Err)
+        .map(|r| r.id.as_str())
+        .collect();
+    let first_err = pick_first_err(&err_ids).map(str::to_string);
     let groups = GROUP_ORDER
         .iter()
         .map(|&group| {
@@ -469,7 +218,7 @@ pub fn status_health(input: &StatusInput<'_>) -> StatusHealthVM {
         .collect();
     let pill = if err > 0 {
         // 安装目录报错说「未找到炉石」（它自带去向），手填目录被拒 / 其余只报错误条数（F2-03 / IR-H2-08）
-        if first_err.as_deref() == Some("st-hspath") && !hs_path_rejected(input.hs) {
+        if first_err.as_deref() == Some("st-hspath") && !hs_path_rejected(hs) {
             pill_text("status.health.err", None, false)
         } else {
             pill_text("status.health.errors", Some(err), true)
@@ -525,12 +274,26 @@ pub fn arena_context(input: &StatusInput<'_>) -> bool {
         || input.has_arena_match
 }
 
-/// `AppState.status`（每帧装配时调用；输入全是整帧里已有的字段，纯计算、不取锁）。
+/// `AppState.status`（每帧装配时调用；输入全是整帧里已有的字段，纯计算、不取锁）：健康汇总 + 竞技场上下文
+///（批 1）+ 状态页整页与首启引导（批 2）。行级判定只算一次，汇总与整页共用。
 #[must_use]
-pub fn status_vm(input: &StatusInput<'_>) -> StatusVM {
+pub fn status_vm(input: &StatusInput<'_>, extras: &StatusPageExtras<'_>) -> StatusVM {
+    let slots = crate::status_page::row_slots(input, extras.settings);
+    let health = health_of(input.hs, &row_states(&slots));
+    let onboarding = crate::onboarding::onboarding_vm(input, extras.settings);
+    let page = crate::status_page::status_page_vm(
+        input,
+        extras,
+        slots,
+        &health,
+        onboarding.active,
+        onboarding.ready,
+    );
     StatusVM {
-        health: status_health(input),
+        health,
         arena_context: arena_context(input),
+        page: Some(page),
+        onboarding: Some(onboarding),
     }
 }
 
@@ -538,9 +301,9 @@ pub fn status_vm(input: &StatusInput<'_>) -> StatusVM {
 mod tests {
     use super::*;
     use hm_core::types::{
-        ArenaSeasonVM, CardsDbRelatedError, HotkeyRegisterFailure, HsWindowVM, IngestIssue,
-        LoopHealthVM, MemReaderVM, NetHealthVM, PendingMatchWritesVM, RestoreNoticeVM,
-        SecretIssueKind, StoreIssue,
+        ArenaSeasonVM, CardsDbRelatedError, CardsDbStatus, HotkeyRegisterFailure, HsWindowMode,
+        HsWindowVM, IngestIssue, LoopHealthVM, MemReaderVM, NetHealthVM, PendingMatchWritesVM,
+        RestoreNoticeKind, RestoreNoticeVM, SecretIssueKind, StoreIssue,
     };
 
     /// 一切正常的底：找到炉石与日志目录、炉石在跑、卡库就绪、悬浮层开着没锁、四个可选集成全关。
@@ -576,6 +339,7 @@ mod tests {
             flags,
             cloud_degraded: false,
             archetypes_stale: false,
+            archetypes_patch: None,
             has_arena_match: false,
         }
     }

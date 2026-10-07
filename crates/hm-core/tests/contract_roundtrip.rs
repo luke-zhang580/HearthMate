@@ -366,6 +366,19 @@ roundtrip_default!(
     StatusHealthVM,
     StatusPillVM,
     StatusVM,
+    // WASM 批 2（w2-host-status）：状态页整页与首启引导
+    UiText,
+    StatusActionVM,
+    StatusPageRowVM,
+    StatusPageGroupVM,
+    StatusHeroVM,
+    StatusPreviewVM,
+    StatusSessionMetricVM,
+    StatusSessionVM,
+    StatusToastVM,
+    StatusPageVM,
+    OnboardStepVM,
+    OnboardingVM,
     StoreIssue,
     StreakVM,
 );
@@ -614,6 +627,63 @@ fn literal_enums_roundtrip_every_value() {
             RankTier::Diamond,
         ],
         &["bronze", "silver", "gold", "platinum", "diamond"],
+    );
+    // WASM 批 2（w2-host-status）：状态行色档 / 本地化数值格式 / 修复动作种类 / 会话桶
+    check(
+        &[
+            StatusTone::Ok,
+            StatusTone::Info,
+            StatusTone::Warn,
+            StatusTone::Err,
+            StatusTone::Unknown,
+        ],
+        &["ok", "info", "warn", "err", "unknown"],
+    );
+    check(
+        &[
+            UiTextFormat::LocalTime,
+            UiTextFormat::Clock,
+            UiTextFormat::Bytes,
+        ],
+        &["localTime", "clock", "bytes"],
+    );
+    check(
+        &[
+            StatusActionKind::DeepLink,
+            StatusActionKind::RepickHsPath,
+            StatusActionKind::Recheck,
+            StatusActionKind::CopyLogConfig,
+            StatusActionKind::EnableOverlay,
+            StatusActionKind::UnlockOverlay,
+            StatusActionKind::RefreshCards,
+            StatusActionKind::Explain,
+            StatusActionKind::ExportDiagnostics,
+            StatusActionKind::OpenBackups,
+            StatusActionKind::OpenDataDir,
+            StatusActionKind::OpenAbout,
+            StatusActionKind::RetryMemoryReader,
+            StatusActionKind::TogglePreview,
+        ],
+        &[
+            "deepLink",
+            "repickHsPath",
+            "recheck",
+            "copyLogConfig",
+            "enableOverlay",
+            "unlockOverlay",
+            "refreshCards",
+            "explain",
+            "exportDiagnostics",
+            "openBackups",
+            "openDataDir",
+            "openAbout",
+            "retryMemoryReader",
+            "togglePreview",
+        ],
+    );
+    check(
+        &[SessionBgBucket::Solo, SessionBgBucket::Duo],
+        &["solo", "duo"],
     );
     // WASM 批 1：状态页分组 / 行档位 / 汇总档位
     check(

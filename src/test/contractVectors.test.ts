@@ -30,8 +30,14 @@ import { arenaHighWinsThreshold, arenaRunFormat, type ArenaFormat } from '../sha
 import { cardArtCacheKey, cardArtUpstreamUrls, normalizeCardArt } from '../shared/cardArt.js';
 import { manaCurveBucket } from '../shared/curve.js';
 import { hsPathShapeValid } from '../shared/settingsMeta.js';
-import { SPECIAL_COUNTER_IDS } from '../shared/counters.js';
-import { NORMAL_MODULE_OFF, UI_MODE_SHOW_KEYS, uiModeShowPatch } from '../shared/uiMode.js';
+import { SPECIAL_COUNTER_IDS, type CounterVis, type SpecialCounterId } from '../shared/counters.js';
+import {
+  NORMAL_MODULE_OFF,
+  UI_MODE_SHOW_KEYS,
+  uiModeCounterModes,
+  uiModeShowPatch,
+  type UiMode,
+} from '../shared/uiMode.js';
 
 /** 生成物是 JSON 字面量，推断出的类型是宽泛的联合数组；这里给出逐项的元组视图。 */
 interface Vectors {
@@ -69,6 +75,10 @@ interface Vectors {
   ][];
   hsPathShapeValid: [string, boolean][];
   manaCurveBucket: [number, number][];
+  /** w2-host-status（WASM 批 2）：Rust `hm_app::onboarding::ui_mode_show_patch` 的 [档位, [键, 开关][]] */
+  uiModeShowPatch: [UiMode, [string, boolean][]][];
+  /** w2-host-status（WASM 批 2）：Rust `ui_mode_counter_modes(档位, () => 当前值)` 抽样 [档位, 当前值, [id, mine, opp][]] */
+  uiModeCounterModes: [UiMode, CounterVis, [string, CounterVis, CounterVis][]][];
   /** r7-wasm0a：Rust `SPECIAL_COUNTER_IDS` 逐项的 serde 名（设置 counterModes 的键序） */
   specialCounterIds: string[];
   /** r7-wasm0a：Rust `AppSettings::default()` 里的 `show*` 模块开关 [键, 出厂值]，按字段序 */
@@ -230,6 +240,29 @@ test("r7-wasm0a：出厂模块开关 = uiModeShowPatch('normal')（U1 裁决；�
       (UI_MODE_SHOW_KEYS as readonly string[]).includes(key),
       `NORMAL_MODULE_OFF 的 ${key} 不在 UI_MODE_SHOW_KEYS 里`,
     );
+  }
+});
+
+test('w2-host-status：set-ui-mode 的宿主补丁口径 = uiModeShowPatch / uiModeCounterModes（IR2-G-03 一键开启）', () => {
+  assert.equal(V.uiModeShowPatch.length, 2, '普通 / 专家两档');
+  for (const [mode, rows] of V.uiModeShowPatch) {
+    assert.deepEqual(
+      rows,
+      Object.entries(uiModeShowPatch(mode)),
+      `ui_mode_show_patch(${mode}) 与 uiModeShowPatch('${mode}') 不同键、不同值或不同序`,
+    );
+  }
+  assert.equal(V.uiModeCounterModes.length, 4);
+  for (const [mode, read, rows] of V.uiModeCounterModes) {
+    const ts = uiModeCounterModes(mode, () => read);
+    assert.ok(rows.length >= 5, `计数器抽样塌了：${rows.length}`);
+    for (const [id, mine, opp] of rows) {
+      assert.deepEqual(
+        ts[id as SpecialCounterId],
+        { mine, opp },
+        `ui_mode_counter_modes(${mode}, ${read}).${id}`,
+      );
+    }
   }
 });
 

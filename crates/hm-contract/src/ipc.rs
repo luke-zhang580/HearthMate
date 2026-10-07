@@ -2179,3 +2179,132 @@ mod w0_channel_tests {
         assert_eq!(failed, IpcReply::failed("forbidden"));
     }
 }
+
+/* ───────────── WASM 批 2（w2-host-status）：`set-ui-mode`（M-02，普通 / 专家模式的宿主原子写） ───────────── */
+//
+// 此前「普通 / 专家」补丁由渲染层拼（`src/shared/uiMode.ts` 的 `uiModeShowPatch` / `uiModeCounterModes`，经
+// `appSettings.uiModePatch` 叠计数器待确认层），再整份 `set-setting`。批 2 起宿主在设置串行闸下读当前值、
+// 拼补丁、按到达序写（`hm-app` 的 `onboarding::ui_mode_plan` + `ipc::core::set_ui_mode`），口径与 TS 一致：
+// IR2-G-03 用户裁决「切专家一键开启全部模块、计数器 auto 抬成 always（手调的 never 保留）」，切普通回到
+// `NORMAL_MODULE_OFF` 四项关、计数器全 auto、`showSession` 不动；被改动键的旧值进「恢复上次设置」的 `mode` 快照。
+
+/// `set-ui-mode` 的调用处：两处写的键不同（TS `app.ts` 的 `applyUiMode` / `appSettings.ts` 的 `writeUiMode`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum UiModeSource {
+    /// 首启第 5 步：写 `uiMode` + `onboardingStep`（点亮第 5 步那一位）；引导未完成时才连带改模块开关与计数器表
+    Onboarding,
+    /// 设置页模式开关：每次都写 `uiMode` + 模块开关 + 计数器表，不碰 `onboardingStep`
+    #[default]
+    Settings,
+}
+
+/// 计数器的一侧（设置 `counterModes[id].mine / .opp`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum CounterSide {
+    #[default]
+    Mine,
+    Opp,
+}
+
+/// 渲染层计数器表「待确认写入层」里的一格（IR-E-22：TS `settingsCounters.pendingCounterModes`——
+/// 用户刚改了、`set-setting` 还没回流的那几格）。宿主以「落盘值 ⊕ 这一层」为底算专家补丁。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct CounterModeOverride {
+    pub id: crate::types::SpecialCounterId,
+    pub side: CounterSide,
+    pub vis: crate::types::CounterVis,
+}
+
+ipc_contract! {
+    /// `set-ui-mode` 的入参（通道入参名 `payload`）。
+    pub struct SetUiModeRequest {
+        pub mode: crate::types::UiMode,
+        pub source: UiModeSource,
+        /// 渲染层本会话已发出、尚未回流的「第 4 步预览完成」写入（TS `markedPreview`）；只在 `onboarding` 时读
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub preview_done: Option<bool>,
+        /// 计数器表的待确认写入层（IR-E-22）；缺省为空
+        #[serde(default)]
+        pub pending_counter_modes: Vec<CounterModeOverride>,
+    }
+}
+
+ipc_contract! {
+    /// `set-ui-mode` 的成功回包；失败走信封 `{ ok: false, error }`（`invalid` / `write` / `forbidden`）。
+    pub struct SetUiModeReply {
+        #[cfg_attr(feature = "ts-export", ts(type = "true"))]
+        pub ok: bool,
+        /// 「恢复上次设置」快照超过 16 KB、这次没存（渲染层据此提示 `toast.snapshotTooLarge`）
+        pub snapshot_skipped: bool,
+        /// 设置已落盘、但没生效的副作用名（同 `IpcApplied.applyErrors`）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub apply_errors: Option<Vec<String>>,
+    }
+}
+
+#[cfg(test)]
+mod w2_host_status_tests {
+    use super::{
+        CounterModeOverride, CounterSide, IpcReply, SetUiModeReply, SetUiModeRequest, UiModeSource,
+    };
+    use crate::types::{CounterVis, SpecialCounterId, UiMode};
+    use serde_json::json;
+
+    /// 入参：渲染层只给 `mode` / `source` 也能读（待确认层与预览位缺省）；字面量即 camelCase。
+    #[test]
+    fn set_ui_mode_request_reads_minimal_and_full_shapes() {
+        let min: SetUiModeRequest =
+            serde_json::from_value(json!({ "mode": "expert", "source": "settings" })).expect("读");
+        assert_eq!(min.mode, UiMode::Expert);
+        assert_eq!(min.source, UiModeSource::Settings);
+        assert_eq!(min.preview_done, None);
+        assert!(min.pending_counter_modes.is_empty());
+        let full: SetUiModeRequest = serde_json::from_value(json!({
+            "mode": "normal",
+            "source": "onboarding",
+            "previewDone": true,
+            "pendingCounterModes": [{ "id": "fatigue", "side": "opp", "vis": "never" }],
+        }))
+        .expect("读");
+        assert_eq!(
+            full.pending_counter_modes,
+            vec![CounterModeOverride {
+                id: SpecialCounterId::Fatigue,
+                side: CounterSide::Opp,
+                vis: CounterVis::Never,
+            }]
+        );
+        assert_eq!(full.preview_done, Some(true));
+        // 非法档位 / 来源读不进来（命令体回 invalid）
+        assert!(serde_json::from_value::<SetUiModeRequest>(
+            json!({ "mode": "all", "source": "settings" })
+        )
+        .is_err());
+        assert!(serde_json::from_value::<SetUiModeRequest>(json!({ "mode": "normal" })).is_err());
+    }
+
+    /// 回包：成功形状与失败信封互不混淆（untagged 先试数据形状，信封缺 `snapshotSkipped`）。
+    #[test]
+    fn set_ui_mode_reply_is_wire_transparent() {
+        let ok: IpcReply<SetUiModeReply> = IpcReply::Data(SetUiModeReply {
+            ok: true,
+            snapshot_skipped: false,
+            apply_errors: None,
+        });
+        let v = serde_json::to_value(&ok).expect("序列化");
+        assert_eq!(v, json!({ "ok": true, "snapshotSkipped": false }));
+        assert_eq!(
+            serde_json::from_value::<IpcReply<SetUiModeReply>>(v).expect("读回"),
+            ok
+        );
+        let failed: IpcReply<SetUiModeReply> =
+            serde_json::from_value(json!({ "ok": false, "error": "write" })).expect("读回");
+        assert_eq!(failed, IpcReply::failed("write"));
+    }
+}

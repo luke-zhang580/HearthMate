@@ -9,7 +9,7 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_core::ipc::{AppStateSnapshot, IpcApplied, IpcReply, IpcResult};
+use hm_core::ipc::{AppStateSnapshot, IpcApplied, IpcReply, IpcResult, SetUiModeReply};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager, State, Window};
 
@@ -203,6 +203,120 @@ fn set_setting_blocking(
     ))
 }
 
+/// 通道 `set-ui-mode`（WASM 批 2，M-02）：普通 / 专家模式的宿主原子写。
+///
+/// 此前渲染层拼好整份补丁（`uiMode` + 12 个模块开关 + 57×2 计数器表 + 快照）再 `set-setting`；现在渲染层只说
+/// 「切到哪一档、从哪里切」，宿主在设置串行闸下读当前值、按 TS `uiMode.ts` 的口径拼补丁、按到达序写、跑副作用
+/// （`write_ui_mode`）。与 `set-setting` 同一把串行闸、同一个到达序（invoke 包装层领号，指纹参数 `payload`），
+/// 两者交错时同键以后到达的为准。回包 `{ ok: true, snapshotSkipped, applyErrors? }`；入参不对 `invalid`、
+/// 没写成 `write`、越权 `forbidden`。
+#[tauri::command]
+pub async fn set_ui_mode(
+    app: AppHandle,
+    window: Window,
+    payload: Option<Value>,
+) -> Result<IpcReply<SetUiModeReply>, ()> {
+    crate::ipc::blocking(app, move |app| {
+        set_ui_mode_blocking(app.clone(), window, app.state::<AppContext>(), payload)
+    })
+    .await
+}
+
+fn set_ui_mode_blocking(
+    app: AppHandle,
+    window: Window,
+    ctx: State<'_, AppContext>,
+    payload: Option<Value>,
+) -> IpcReply<SetUiModeReply> {
+    // A2-09：先认领到达序（被 ACL 拒掉的 / 入参非法的也认领，免得号一直挂在待认领表里）
+    let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
+        SET_UI_MODE_COMMAND,
+        window.label(),
+        payload.as_ref(),
+    ));
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "set-ui-mode") {
+        return IpcReply::Failed(denied);
+    }
+    let Some(req) = crate::onboarding::parse_set_ui_mode(payload.as_ref()) else {
+        return IpcReply::failed("invalid");
+    };
+    // AR-01：取串行闸 → 读当前值拼补丁 → 按到达序写，守卫持到副作用跑完（见 `write_ui_mode`）
+    let UiModeWrite {
+        serial: _serial,
+        prev_hotkey,
+        patch,
+        snapshot_skipped,
+        saved,
+    } = write_ui_mode(&ctx, &req, seq);
+    match saved {
+        Ok(true) => {}
+        // 整个补丁都已被更晚到达的写覆盖：不跑副作用
+        Ok(false) => {
+            return IpcReply::Data(SetUiModeReply {
+                ok: true,
+                snapshot_skipped,
+                apply_errors: None,
+            })
+        }
+        Err(e) => {
+            tracing::warn!("[settings] set-ui-mode 保存失败：{e}");
+            return IpcReply::failed("write");
+        }
+    }
+    let errors = run_side_effects(&app, &ctx, &side_effects_for(&patch, &prev_hotkey));
+    IpcReply::Data(SetUiModeReply {
+        ok: true,
+        snapshot_skipped,
+        apply_errors: (!errors.is_empty()).then_some(errors),
+    })
+}
+
+/// [`write_ui_mode`] 的结论（同 [`PatchWrite`] 口径）。
+#[derive(Debug)]
+pub(crate) struct UiModeWrite<'a> {
+    /// 设置类命令的串行闸守卫：调用方**持到副作用跑完**
+    pub serial: crate::lock_order::Ranked<std::sync::MutexGuard<'a, ()>>,
+    /// 写之前的 `hotkeyToggleOverlay`（副作用据此判「热键变了没有」）
+    pub prev_hotkey: String,
+    /// 净化后、按到达序剔除过期键之后真正写下的补丁（副作用按它算）
+    pub patch: Map<String, Value>,
+    /// 「恢复上次设置」快照放不下（拼的时候超限，或被净化按字节上限丢掉），这次没存
+    pub snapshot_skipped: bool,
+    /// 写入结论（`Ok(false)` = 整个补丁都已被更晚到达的写覆盖）
+    pub saved: Result<bool, SettingsError>,
+}
+
+/// `set-ui-mode` 的「取串行闸 → 读当前值拼补丁 → 净化 → 按到达序写」段（AR-01 / A2-09）。
+///
+/// 读与写之间不放闸：同一时刻别的设置命令（`set-setting` 改计数器表、皮肤预设…）要么整段排在前面（读到它写下的值），
+/// 要么整段排在后面（按到达序决定同键谁赢），不会出现「读到旧计数器表、覆盖掉刚写下的新值」。
+/// 抽出来是为了让单测直接驱动它（命令体绑死 `AppHandle<Wry>`）。
+pub(crate) fn write_ui_mode<'a>(
+    ctx: &'a AppContext,
+    req: &hm_core::ipc::SetUiModeRequest,
+    seq: u64,
+) -> UiModeWrite<'a> {
+    let serial = ctx.settings_serial();
+    let (plan, prev_hotkey) = ctx.with(|c| {
+        (
+            crate::onboarding::ui_mode_plan(c.settings.raw(), req),
+            c.settings.text("hotkeyToggleOverlay").to_string(),
+        )
+    });
+    let wants_snapshot = plan.patch.contains_key("prevSettingsSnapshot");
+    let mut patch = settings::sanitize_settings_patch(&Value::Object(plan.patch));
+    let snapshot_skipped =
+        plan.snapshot_skipped || (wants_snapshot && !patch.contains_key("prevSettingsSnapshot"));
+    let saved = ctx.write_settings_ordered(&mut patch, seq, false);
+    UiModeWrite {
+        serial,
+        prev_hotkey,
+        patch,
+        snapshot_skipped,
+        saved,
+    }
+}
+
 /// 设置写入失败（入参非法 `invalid` / 没写成 `write`）：与 `{ ok: false, error }` 同形（`applyErrors` 缺省）。
 fn applied_failure(code: &str) -> IpcApplied {
     applied_from(IpcResult::failure(code))
@@ -268,6 +382,8 @@ pub const SKIN_REMOVE_IMAGE_COMMAND: &str = "skin_remove_image";
 pub const SKIN_PRESET_SELECT_COMMAND: &str = "skin_preset_select";
 /// `skin-preset-delete` 的命令名（IR-D-17）。
 pub const SKIN_PRESET_DELETE_COMMAND: &str = "skin_preset_delete";
+/// `set-ui-mode` 的命令名（WASM 批 2，M-02）。
+pub const SET_UI_MODE_COMMAND: &str = "set_ui_mode";
 
 /// 在 invoke 包装层领到达序的设置类命令（A2-09 / IR-D-17）→ 指纹取的那一个参数名
 /// （内层 `None` = 无参数，指纹只含命令与窗口）；别的命令 `None`。
@@ -283,6 +399,8 @@ fn settings_invoke_arg(command: &str) -> Option<Option<&'static str>> {
         SET_LANG_COMMAND => Some(Some("lang")),
         SKIN_PRESET_SELECT_COMMAND | SKIN_PRESET_DELETE_COMMAND => Some(Some("id")),
         SKIN_REMOVE_IMAGE_COMMAND => Some(None),
+        // WASM 批 2（M-02）：与同键 `set-setting`（模块开关 / 计数器表）竞速，按 invoke 到达序领号
+        SET_UI_MODE_COMMAND => Some(Some("payload")),
         _ => None,
     }
 }
@@ -1092,5 +1210,127 @@ mod tests {
             super::snapshot_reply(serde_json::Value::Null),
             AppStateSnapshot::default()
         );
+    }
+}
+
+/// `set-ui-mode`（WASM 批 2，M-02）：按到达序领号与写入的接线守卫、宿主原子写的端到端（真 `AppContext`）。
+#[cfg(test)]
+mod set_ui_mode_tests {
+    use super::{settings_invoke_arg, write_ui_mode, SET_UI_MODE_COMMAND};
+    use hm_core::ipc::{SetUiModeRequest, UiModeSource};
+    use hm_core::types::UiMode;
+    use serde_json::json;
+
+    fn body_of<'s>(src: &'s str, head: &str) -> &'s str {
+        src.split(head)
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("函数体")
+    }
+
+    /// 与 `set-setting` / `skin-*` 同口径（A2-09 / IR-D-17）：invoke 包装层按 `payload` 领号，命令体先认领（被 ACL 拒掉的
+    /// 也认领）、再在设置串行闸下按到达序写；指纹参数名与通道登记面一致。
+    #[test]
+    fn set_ui_mode_is_sequenced_by_invoke_arrival_under_the_serial_gate() {
+        assert_eq!(
+            settings_invoke_arg(SET_UI_MODE_COMMAND),
+            Some(Some("payload"))
+        );
+        let policy = crate::ipc::IPC_CHANNEL_POLICY
+            .iter()
+            .find(|p| p.command() == SET_UI_MODE_COMMAND)
+            .expect("set-ui-mode 已登记");
+        assert_eq!(policy.args, &["payload"]);
+        assert_eq!(policy.roles, crate::ipc::MAIN_ONLY);
+        let src = include_str!("core.rs");
+        let body = body_of(src, "fn set_ui_mode_blocking(");
+        let claim = body.find("settings_order().claim(").expect("认领到达序");
+        let acl = body.find("crate::ipc::deny_reply(").expect("ACL 自查");
+        assert!(claim < acl, "被拒的调用也要认领");
+        assert!(body.contains("SET_UI_MODE_COMMAND"), "指纹要用本命令名");
+        assert!(body.contains("write_ui_mode("));
+        let helper = body_of(src, "pub(crate) fn write_ui_mode<'a>(");
+        let gate = helper.find("ctx.settings_serial()").expect("取设置串行闸");
+        let read = helper.find("ui_mode_plan(").expect("闸内读当前值拼补丁");
+        assert!(gate < read, "先取闸再读");
+        assert!(helper.contains("sanitize_settings_patch("), "补丁照常净化");
+        assert!(helper.contains("write_settings_ordered("), "按到达序写");
+        assert!(!helper.contains(".settings.set("), "不得绕过到达序直接写");
+    }
+
+    /// 端到端：设置页切专家 → 12 个模块全开、计数器抬成 always、`mode` 快照含旧值；再从首启切回普通（引导未完成）→
+    /// 四项模块关、计数器全 auto、`onboardingStep` 只点亮第 5 步那一位。
+    #[test]
+    fn write_ui_mode_applies_the_ts_patch_atomically() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let expert = SetUiModeRequest {
+            mode: UiMode::Expert,
+            source: UiModeSource::Settings,
+            ..SetUiModeRequest::default()
+        };
+        let w = write_ui_mode(&ctx, &expert, ctx.settings_order().fresh());
+        assert!(matches!(w.saved, Ok(true)), "{:?}", w.saved);
+        assert!(!w.snapshot_skipped);
+        assert!(w.patch.contains_key("prevSettingsSnapshot"));
+        drop(w);
+        let read = |key: &str| ctx.with(|c| c.settings.get(key).cloned());
+        assert_eq!(read("uiMode"), Some(json!("expert")));
+        assert_eq!(read("showEffects"), Some(json!(true)));
+        assert_eq!(read("showSession"), Some(json!(true)));
+        assert_eq!(
+            read("counterModes").map(|m| m["fatigue"].clone()),
+            Some(json!({ "mine": "always", "opp": "always" }))
+        );
+        let snapshot: serde_json::Value = serde_json::from_str(
+            read("prevSettingsSnapshot")
+                .and_then(|v| v.as_str().map(str::to_string))
+                .as_deref()
+                .unwrap_or("{}"),
+        )
+        .expect("快照是 JSON");
+        assert_eq!(snapshot["mode"]["uiMode"], json!("normal"));
+        assert_eq!(snapshot["mode"]["showEffects"], json!(false));
+        // 首启第 5 步（引导未完成）切回普通
+        ctx.write_settings(
+            json!({ "onboardingDone": false, "onboardingStep": 4 })
+                .as_object()
+                .expect("对象"),
+        )
+        .expect("写");
+        let normal = SetUiModeRequest {
+            mode: UiMode::Normal,
+            source: UiModeSource::Onboarding,
+            ..SetUiModeRequest::default()
+        };
+        let w = write_ui_mode(&ctx, &normal, ctx.settings_order().fresh());
+        assert!(matches!(w.saved, Ok(true)), "{:?}", w.saved);
+        drop(w);
+        assert_eq!(read("uiMode"), Some(json!("normal")));
+        assert_eq!(
+            read("onboardingStep"),
+            Some(json!(5)),
+            "预览位保留 + 选档位"
+        );
+        assert_eq!(read("showEffects"), Some(json!(false)));
+        assert_eq!(
+            read("showSession"),
+            Some(json!(true)),
+            "普通模式不碰 showSession"
+        );
+        assert_eq!(
+            read("counterModes").map(|m| m["fatigue"].clone()),
+            Some(json!({ "mine": "auto", "opp": "auto" }))
+        );
+        // 已过期的写（更早到达的号）整份被剔除：不改任何键
+        let stale = SetUiModeRequest {
+            mode: UiMode::Expert,
+            source: UiModeSource::Settings,
+            ..SetUiModeRequest::default()
+        };
+        let w = write_ui_mode(&ctx, &stale, 0);
+        assert!(matches!(w.saved, Ok(false)), "{:?}", w.saved);
+        drop(w);
+        assert_eq!(read("uiMode"), Some(json!("normal")));
     }
 }

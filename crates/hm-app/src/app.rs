@@ -1310,6 +1310,8 @@ pub struct ShellFrameInput {
     settings: (u64, std::sync::Arc<Value>),
     /// 状态页健康汇总要读的设置开关（WASM 批 1，`AppState.status`）
     status_flags: crate::status::StatusFlags,
+    /// 状态页整页 / 首启引导要读的其余设置（WASM 批 2，`StatusVM.page` / `.onboarding`）
+    page_settings: crate::status_page::StatusPageSettings,
 }
 
 impl ShellFrameInput {
@@ -1332,6 +1334,7 @@ impl ShellFrameInput {
             // 下发的设置永远是脱敏副本（按修订号记忆化）
             settings: c.settings.redacted_shard(),
             status_flags: crate::status::StatusFlags::from_settings(&c.settings),
+            page_settings: crate::status_page::StatusPageSettings::from_settings(&c.settings),
         }
     }
 }
@@ -1393,7 +1396,12 @@ pub fn compose_frame(
     snapshot.arena_revision = data.arena_revision;
     snapshot.lang = shell.lang;
     // WASM 批 1：主窗壳的宿主 VM（健康汇总 / 竞技场上下文）与 `game.isArena`，读的都是本帧已叠好的字段
-    attach_shell_vm(&mut snapshot, shell.status_flags, data);
+    attach_shell_vm(
+        &mut snapshot,
+        shell.status_flags,
+        &shell.page_settings,
+        data,
+    );
     // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_json` 跳过
     let hot_json = crate::state::hot_frame_json(&snapshot).unwrap_or_else(|e| {
         tracing::warn!("[broadcast] 热帧序列化失败：{e}");
@@ -1427,28 +1435,40 @@ pub fn compose_frame(
 /// `game.isArena`。纯计算：`hs` / `cardsDb` / `game` 取本帧快照，`cloud` 两项读云统计分片原值
 /// （TS 读 `state.cloud?.degraded` / `archetypesStale`，关着时分片是 `null`），「活动集里有竞技场局」
 /// 读锁外查表面的战绩投影。
+///
+/// WASM 批 2：同一次还给出状态页整页（`status.page`）与首启引导（`status.onboarding`）——额外读设置里那几项
+/// （`page_settings`，壳层段在 `Ctx` 锁内抄好）、本帧的 `session` 与云统计分片的 `archetypesPatch`。全部是本帧
+/// 已有字段的纯函数（不读时钟），内容不变时热帧去重照常生效。
 fn attach_shell_vm(
     snapshot: &mut hm_core::types::AppState,
     flags: crate::status::StatusFlags,
+    page_settings: &crate::status_page::StatusPageSettings,
     data: &DataPlane,
 ) {
     let cloud: &Value = &data.cloud.value;
     let cloud_flag = |key: &str| cloud.get(key).and_then(Value::as_bool).unwrap_or(false);
     let is_arena = hm_core::game_type::is_arena_type(snapshot.game.game_type.as_deref());
     snapshot.game.is_arena = is_arena.then_some(true);
-    let status = crate::status::status_vm(&crate::status::StatusInput {
-        hs: &snapshot.hs,
-        cards_db: &snapshot.cards_db,
-        game: &snapshot.game,
-        flags,
-        cloud_degraded: cloud_flag("degraded"),
-        archetypes_stale: cloud_flag("archetypesStale"),
-        has_arena_match: data
-            .lookups
-            .matches
-            .iter()
-            .any(|m| hm_core::game_type::is_arena_type(m.game_type.as_deref())),
-    });
+    let status = crate::status::status_vm(
+        &crate::status::StatusInput {
+            hs: &snapshot.hs,
+            cards_db: &snapshot.cards_db,
+            game: &snapshot.game,
+            flags,
+            cloud_degraded: cloud_flag("degraded"),
+            archetypes_stale: cloud_flag("archetypesStale"),
+            archetypes_patch: cloud.get("archetypesPatch").and_then(Value::as_str),
+            has_arena_match: data
+                .lookups
+                .matches
+                .iter()
+                .any(|m| hm_core::game_type::is_arena_type(m.game_type.as_deref())),
+        },
+        &crate::status_page::StatusPageExtras {
+            settings: page_settings,
+            session: snapshot.session.as_ref(),
+        },
+    );
     snapshot.status = Some(status);
 }
 

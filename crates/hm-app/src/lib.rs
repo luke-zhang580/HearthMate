@@ -15,7 +15,7 @@
 //! | `mainWindows.ts` + `windowBounds.ts` | [`windows`] | 主窗 / 悬浮层 / 四个独立面板 |
 //! | `overlayPolicy.ts` | [`policy`] + [`overlay`] | 纯判定 / 作用到窗口 |
 //! | `mainShell.ts` | [`tray`] + [`hotkeys`] + [`clipboard`] + [`update`] | 托盘 / 热键 / 剪贴板 / 更新检查 |
-//! | `mainIpc.ts` + `mainIpcHandlers.ts` + `ipcSchema.ts` | [`ipc`] | 64 命令（清单单源 `ipc/commands.rs`）、ACL、校验、返回形状 |
+//! | `mainIpc.ts` + `mainIpcHandlers.ts` + `ipcSchema.ts` | [`ipc`] | 65 命令（清单单源 `ipc/commands.rs`）、ACL、校验、返回形状 |
 //! | `stateShards.ts` | [`state`] | 分片与广播 |
 //! | `settings*.ts` + `shared/settingsMeta.ts` | [`settings`] | schema / 迁移 / 密钥 / 合并写 |
 //! | `logFile.ts` | [`logging`] + [`diagnostics`] | 滚动日志 + 诊断包 |
@@ -119,6 +119,8 @@ pub mod lock_order;
 pub mod log_config;
 pub mod logging;
 pub mod memory;
+/// 首启引导的宿主 VM（`StatusVM.onboarding`）与 `set-ui-mode` 的模式补丁（WASM 批 2，M-02）。
+pub mod onboarding;
 pub mod overlay;
 pub mod paths;
 pub mod policy;
@@ -128,6 +130,8 @@ pub mod smoke;
 pub mod state;
 /// 主窗壳的宿主 VM（`AppState.status`，WASM 批 1）：状态页健康汇总（不再扫 DOM）与竞技场上下文。
 pub mod status;
+/// 状态页整页的宿主 VM（`StatusVM.page`，WASM 批 2，M-01）：每行文案 / 色档 / 显隐 / 修复动作、结论条、会话条。
+pub mod status_page;
 /// 数据层装配与编排：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / 云统计 / 卡图缓存，
 /// 以及给引擎的落库链与竞技场事件入口。本体在 `src/stores.rs`。
 pub mod stores;
