@@ -54,6 +54,12 @@ fn tone_kind(tone: StatusTone) -> ToastKind {
     }
 }
 
+/// 恢复结论 toast 要不要弹（TS `maybeToastRestoreNotice` 的去重）：本窗口内存里记过同一 id 不弹；否则再看会话存储
+/// （主窗重载后内存清空，B4-08），记过同一 id 也不弹。`stored` 只在内存没记过时才读。
+fn restore_toast_due(shown: Option<i64>, id: i64, stored: impl FnOnce() -> Option<String>) -> bool {
+    shown != Some(id) && stored().as_deref() != Some(id.to_string().as_str())
+}
+
 /// 本次启动「从备份恢复」的换入结论 toast（TS `maybeToastRestoreNotice`）：成功 / 延期 / 丢弃 / 失败各一次。
 fn install_restore_toast(ctx: AppCtx) {
     let notice = Memo::new(move |_| {
@@ -68,16 +74,14 @@ fn install_restore_toast(ctx: AppCtx) {
         let Some(notice) = notice.get() else {
             return;
         };
-        if RESTORE_SHOWN.get() == Some(notice.id) {
-            return;
-        }
+        let due = restore_toast_due(RESTORE_SHOWN.get(), notice.id, || {
+            session_storage("getItem", &[RESTORE_NOTICE_KEY]).and_then(|v| v.as_string())
+        });
         RESTORE_SHOWN.set(Some(notice.id));
-        let id = notice.id.to_string();
-        if session_storage("getItem", &[RESTORE_NOTICE_KEY]).and_then(|v| v.as_string())
-            == Some(id.clone())
-        {
+        if !due {
             return;
         }
+        let id = notice.id.to_string();
         // 存储不可用：只按内存记一次
         let _stored = session_storage("setItem", &[RESTORE_NOTICE_KEY, id.as_str()]);
         let lang = ctx
@@ -119,6 +123,15 @@ struct SideFrame {
     overlay_preview: bool,
 }
 
+/// 胶囊的类：首帧前保持 index.html 的隐藏骨架；首启未完成时让位给就绪进度（仍带档位、`.hidden`）。
+fn pill_classes(f: Option<&SideFrame>) -> String {
+    match f {
+        None => "health-pill hidden".to_owned(),
+        Some(f) if f.onboarding => format!("health-pill {} hidden", health_str(f.kind)),
+        Some(f) => format!("health-pill {}", health_str(f.kind)),
+    }
+}
+
 /// `#health-pill` + `.readiness`（壳在侧栏导航之后放置；DOM 同 index.html）。
 pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
     let tr = ctx.tr;
@@ -139,13 +152,7 @@ pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
             })
         })
     });
-    let pill_class = move || {
-        frame.with(|f| match f {
-            None => "health-pill hidden".to_owned(),
-            Some(f) if f.onboarding => format!("health-pill {} hidden", health_str(f.kind)),
-            Some(f) => format!("health-pill {}", health_str(f.kind)),
-        })
-    };
+    let pill_class = move || frame.with(|f| pill_classes(f.as_ref()));
     let pill_icon = move || health_icon(frame.with(|f| f.as_ref().map(|f| f.kind)));
     let pill_label = Memo::new(move |_| {
         frame.with(|f| {
@@ -194,5 +201,103 @@ pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
                 <i style:width=bar_width></i>
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::i18n::I18n;
+
+    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
+        let tr = Tr::default();
+        let dict: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        tr.set(I18n::new("zh-CN".to_owned(), dict));
+        tr
+    }
+
+    /// B4-08：同一条恢复结论本窗口只弹一次（内存记过不读存储）；主窗重载后内存清空，会话存储里记过同一 id 也不弹；
+    /// 新 id 照弹；存储不可用（读不到）时只按内存。
+    #[test]
+    fn restore_toast_is_shown_once_per_id() {
+        let read = Cell::new(0);
+        let storage = |value: Option<&'static str>| {
+            read.set(read.get() + 1);
+            value.map(str::to_owned)
+        };
+        assert!(!restore_toast_due(Some(7), 7, || storage(None)), "内存记过");
+        assert_eq!(read.get(), 0, "内存记过时不读会话存储");
+        assert!(
+            !restore_toast_due(None, 7, || storage(Some("7"))),
+            "重载后存储里记过"
+        );
+        assert!(
+            restore_toast_due(Some(7), 8, || storage(Some("7"))),
+            "新的一条照弹"
+        );
+        assert!(
+            restore_toast_due(None, 7, || storage(None)),
+            "存储不可用：按内存"
+        );
+        assert_eq!(read.get(), 3);
+    }
+
+    /// 恢复结论的色档 → toast 六态（unknown 不再落 info）。
+    #[test]
+    fn restore_tone_maps_to_toast_kind() {
+        assert_eq!(tone_kind(StatusTone::Ok), ToastKind::Ok);
+        assert_eq!(tone_kind(StatusTone::Warn), ToastKind::Warn);
+        assert_eq!(tone_kind(StatusTone::Err), ToastKind::Err);
+        assert_eq!(tone_kind(StatusTone::Info), ToastKind::Info);
+        assert_eq!(tone_kind(StatusTone::Unknown), ToastKind::Unknown);
+    }
+
+    /// statusR5Dom「IR-E-12：本地玩家未识别时…侧栏胶囊不再『运行正常』」：胶囊文案 `fmt('status.health.pending', {n: 1})`；
+    /// 复数 `fmtPlural`、无 n 的 `t(key)` 两种写法。
+    #[test]
+    fn pill_text_follows_the_host_pill() {
+        let tr = tr_with(&[
+            ("status.health.pending", "{n} 项待处理"),
+            ("status.health.errors", "{n} 项错误"),
+            ("status.health.ok", "运行正常"),
+        ]);
+        let pill = |key: &str, n: Option<i64>, plural: bool| StatusPillVM {
+            key: key.to_owned(),
+            n,
+            plural,
+        };
+        assert_eq!(
+            pill_text(tr, &pill("status.health.pending", Some(1), false)),
+            "1 项待处理"
+        );
+        assert_eq!(
+            pill_text(tr, &pill("status.health.errors", Some(2), true)),
+            "2 项错误"
+        );
+        assert_eq!(
+            pill_text(tr, &pill("status.health.ok", None, false)),
+            "运行正常"
+        );
+    }
+
+    /// 首帧前保持隐藏骨架；首启未完成时胶囊让位给就绪进度（带档位 + `.hidden`）；完成后露出档位。
+    #[test]
+    fn pill_yields_to_readiness_while_onboarding() {
+        let frame = |onboarding: bool| SideFrame {
+            kind: StatusHealthKind::Warn,
+            pill: StatusPillVM::default(),
+            onboarding,
+            ready: 3,
+            preview_done: false,
+            overlay_preview: false,
+        };
+        assert_eq!(pill_classes(None), "health-pill hidden");
+        assert_eq!(pill_classes(Some(&frame(true))), "health-pill warn hidden");
+        assert_eq!(pill_classes(Some(&frame(false))), "health-pill warn");
     }
 }

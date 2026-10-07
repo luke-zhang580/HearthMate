@@ -48,6 +48,13 @@ impl Env {
     }
 }
 
+/// 修复动作用到的宿主命令（[`dispatch`] 的单测按这几个名字锁「kind → 命令」）。
+const SET_SETTING: &str = "set-setting";
+const PICK_HS_DIR: &str = "pick-hs-install-dir";
+const RECHECK_LOG_CONFIG: &str = "recheck-log-config";
+const REFRESH_CARDS: &str = "refresh-cards";
+const EXPORT_DIAGNOSTICS: &str = "export-diagnostics";
+
 /// `settings.saveFailed`（TS `SAVE_FAILED`）。
 fn save_failed(tr: Tr) -> String {
     tr.now()
@@ -82,7 +89,7 @@ async fn call<Resp: serde::de::DeserializeOwned>(
 
 /// 写一组设置（TS `writeSetting`）：失败给 err toast；返回是否写成。
 pub(crate) async fn write_setting(tr: Tr, patch: Value) -> bool {
-    match call::<IpcApplied>("set-setting", json!({ "patch": patch })).await {
+    match call::<IpcApplied>(SET_SETTING, json!({ "patch": patch })).await {
         Ok(reply) if reply.ok => true,
         Ok(_) | Err(_) => {
             toast(ToastKind::Err, save_failed(tr));
@@ -91,48 +98,97 @@ pub(crate) async fn write_setting(tr: Tr, patch: Value) -> bool {
     }
 }
 
-fn spawn_write(tr: Tr, patch: Value) {
-    spawn_local(async move {
-        let _saved = write_setting(tr, patch).await;
-    });
+/// 依次写几组设置（TS `retryMemoryReader` 一类「关掉再打开」）：前一组写成才写下一组。
+async fn write_chain(tr: Tr, patches: Vec<Value>) {
+    for patch in patches {
+        if !write_setting(tr, patch).await {
+            return;
+        }
+    }
 }
 
-/// 点一个修复动作（宿主 `StatusActionKind` → TS `KvAct.run`，宿主报告 §1.3 的对照表）。
+/// 打开目录类命令的入参与 `{ok:false}` 时的说法（文案键 + 缺键回退）。
+#[derive(Clone, Debug, PartialEq)]
+struct OpenDir {
+    name: &'static str,
+    args: Value,
+    failed: (&'static str, &'static str),
+}
+
+/// 一个修复动作落到哪条命令 / 页内行为（宿主 `StatusActionKind` → TS `KvAct.run`，宿主报告 §1.3 的对照表）。
+/// 纯数据：[`run_action`] 照它执行，原生单测锁「kind → 命令 + 入参」。
+#[derive(Clone, Debug, PartialEq)]
+enum Dispatch {
+    /// `deepLink('settings', anchor)`（空串 = 只切页签）
+    GoSettings(String),
+    /// 依次写几组设置（`set-setting { patch }`，前一组写成才写下一组）
+    Write(Vec<Value>),
+    OpenDir(OpenDir),
+    /// `toast('unknown', t(messageKey))`
+    Explain(String),
+    RepickHsPath,
+    Recheck,
+    CopyLogConfig,
+    RefreshCards,
+    ExportDiagnostics,
+    OpenAbout,
+    /// 写的补丁看当前帧（[`preview_patch`]）
+    TogglePreview,
+}
+
+fn dispatch(action: &StatusActionVM) -> Dispatch {
+    match action.kind {
+        StatusActionKind::DeepLink => {
+            Dispatch::GoSettings(action.anchor.clone().unwrap_or_default())
+        }
+        StatusActionKind::RepickHsPath => Dispatch::RepickHsPath,
+        StatusActionKind::Recheck => Dispatch::Recheck,
+        StatusActionKind::CopyLogConfig => Dispatch::CopyLogConfig,
+        StatusActionKind::EnableOverlay => Dispatch::Write(vec![json!({ "overlayEnabled": true })]),
+        StatusActionKind::UnlockOverlay => {
+            Dispatch::Write(vec![json!({ "clickThroughLocked": false })])
+        }
+        StatusActionKind::RefreshCards => Dispatch::RefreshCards,
+        StatusActionKind::Explain => {
+            Dispatch::Explain(action.message_key.clone().unwrap_or_default())
+        }
+        StatusActionKind::ExportDiagnostics => Dispatch::ExportDiagnostics,
+        StatusActionKind::OpenBackups => Dispatch::OpenDir(OpenDir {
+            name: "open-backups-dir",
+            args: Value::Null,
+            failed: ("status.openBackupsFailed", "Could not open backup folder"),
+        }),
+        StatusActionKind::OpenDataDir => Dispatch::OpenDir(OpenDir {
+            name: "open-app-dir",
+            args: json!({ "kind": "data" }),
+            failed: ("status.openDataDirFailed", "Could not open the data folder"),
+        }),
+        StatusActionKind::OpenAbout => Dispatch::OpenAbout,
+        // 侧车「重试」：关掉再打开，触发宿主重新附加（TS `retryMemoryReader`）
+        StatusActionKind::RetryMemoryReader => Dispatch::Write(vec![
+            json!({ "memoryReaderEnabled": false }),
+            json!({ "memoryReaderEnabled": true }),
+        ]),
+        StatusActionKind::TogglePreview => Dispatch::TogglePreview,
+    }
+}
+
+/// 点一个修复动作（[`dispatch`] 的执行）。
 pub(crate) fn run_action(env: Env, action: &StatusActionVM) {
     let ctx = env.ctx;
     let tr = ctx.tr;
-    match action.kind {
-        // deepLink('settings', anchor)
-        StatusActionKind::DeepLink => go_settings(ctx, action.anchor.as_deref().unwrap_or("")),
-        StatusActionKind::RepickHsPath => spawn_local(repick_hs_path(tr)),
-        StatusActionKind::Recheck => spawn_local(recheck(ctx)),
-        StatusActionKind::CopyLogConfig => spawn_local(copy_log_config(tr)),
-        StatusActionKind::EnableOverlay => spawn_write(tr, json!({ "overlayEnabled": true })),
-        StatusActionKind::UnlockOverlay => spawn_write(tr, json!({ "clickThroughLocked": false })),
-        StatusActionKind::RefreshCards => refresh_cards(env),
-        // TS `toast('unknown', t(messageKey))`
-        StatusActionKind::Explain => {
-            let key = action.message_key.as_deref().unwrap_or("");
-            toast(ToastKind::Unknown, tr.now().text(key));
-        }
-        StatusActionKind::ExportDiagnostics => export_diagnostics(env),
-        StatusActionKind::OpenBackups => spawn_local(open_dir(
-            tr,
-            "open-backups-dir",
-            Value::Null,
-            ("status.openBackupsFailed", "Could not open backup folder"),
-            None,
-        )),
-        StatusActionKind::OpenDataDir => spawn_local(open_dir(
-            tr,
-            "open-app-dir",
-            json!({ "kind": "data" }),
-            ("status.openDataDirFailed", "Could not open the data folder"),
-            None,
-        )),
-        StatusActionKind::OpenAbout => open_about(ctx),
-        StatusActionKind::RetryMemoryReader => spawn_local(retry_memory_reader(tr)),
-        StatusActionKind::TogglePreview => toggle_preview(env),
+    match dispatch(action) {
+        Dispatch::GoSettings(anchor) => go_settings(ctx, &anchor),
+        Dispatch::Write(patches) => spawn_local(write_chain(tr, patches)),
+        Dispatch::OpenDir(dir) => spawn_local(open_dir(tr, dir.name, dir.args, dir.failed, None)),
+        Dispatch::Explain(key) => toast(ToastKind::Unknown, tr.now().text(&key)),
+        Dispatch::RepickHsPath => spawn_local(repick_hs_path(tr)),
+        Dispatch::Recheck => spawn_local(recheck(ctx)),
+        Dispatch::CopyLogConfig => spawn_local(copy_log_config(tr)),
+        Dispatch::RefreshCards => refresh_cards(env),
+        Dispatch::ExportDiagnostics => export_diagnostics(env),
+        Dispatch::OpenAbout => open_about(ctx),
+        Dispatch::TogglePreview => toggle_preview(env),
     }
 }
 
@@ -172,7 +228,7 @@ pub(crate) fn refresh_cards(env: Env) {
     busy.set(true);
     let tr = env.ctx.tr;
     spawn_local(async move {
-        let res = call::<IpcReply<()>>("refresh-cards", Value::Null).await;
+        let res = call::<IpcReply<()>>(REFRESH_CARDS, Value::Null).await;
         busy.set(false);
         if let Err(err) = res {
             // TS `userErr(errorText(err))`：短因由宿主判定（`hm_app::status_page::user_err`），渲染层不复刻正则；
@@ -204,7 +260,7 @@ pub(crate) fn export_diagnostics(env: Env) {
     busy.set(true);
     let tr = env.ctx.tr;
     spawn_local(async move {
-        let res = call::<DiagnosticsExportReply>("export-diagnostics", Value::Null).await;
+        let res = call::<DiagnosticsExportReply>(EXPORT_DIAGNOSTICS, Value::Null).await;
         busy.set(false);
         let dict = tr.now();
         let error = match res {
@@ -267,19 +323,26 @@ async fn open_dir(
     }
 }
 
-/// 预览开关（TS `previewTogglePatch` + `runTogglePreview`）：总开关关着时一次写两键（「启用并预览」，IR2-G-12）。
+/// 预览开关的补丁（TS `previewTogglePatch`）：`settings` = 当前帧的（总开关, 预览）；总开关关着时一次写两键
+/// （「启用并预览」，IR2-G-12），否则翻转预览；首帧前当作打开。
+fn preview_patch(settings: Option<(bool, bool)>) -> Value {
+    match settings {
+        Some((false, _)) => json!({ "overlayEnabled": true, "overlayPreview": true }),
+        Some((true, preview)) => json!({ "overlayPreview": !preview }),
+        None => json!({ "overlayPreview": true }),
+    }
+}
+
+/// 预览开关（TS `runTogglePreview`）。
 pub(crate) fn toggle_preview(env: Env) {
     let busy = env.preview_busy;
     if busy.get_untracked() {
         return;
     }
-    let patch = env.ctx.state.with_untracked(|s| match s.as_deref() {
-        Some(s) if !s.settings.overlay_enabled => {
-            json!({ "overlayEnabled": true, "overlayPreview": true })
-        }
-        Some(s) => json!({ "overlayPreview": !s.settings.overlay_preview }),
-        None => json!({ "overlayPreview": true }),
-    });
+    let patch = preview_patch(env.ctx.state.with_untracked(|s| {
+        s.as_deref()
+            .map(|s| (s.settings.overlay_enabled, s.settings.overlay_preview))
+    }));
     busy.set(true);
     let tr = env.ctx.tr;
     spawn_local(async move {
@@ -292,7 +355,7 @@ pub(crate) fn toggle_preview(env: Env) {
 
 /// 「重新选择」安装目录（TS `repickHsPath`）：与设置页「浏览…」同一条命令，结果走 toast。
 async fn repick_hs_path(tr: Tr) {
-    let res = call::<PickHsInstallDirReply>("pick-hs-install-dir", Value::Null).await;
+    let res = call::<PickHsInstallDirReply>(PICK_HS_DIR, Value::Null).await;
     let dict = tr.now();
     let reply = match res {
         Ok(reply) => reply,
@@ -333,8 +396,7 @@ async fn repick_hs_path(tr: Tr) {
 async fn recheck(ctx: AppCtx) {
     let tr = ctx.tr;
     // 重算失败不挡住后面的刷新（TS 同）；失败已落宿主日志
-    let _rechecked =
-        call::<IpcReply<RecheckLogConfigReply>>("recheck-log-config", Value::Null).await;
+    let _rechecked = call::<IpcReply<RecheckLogConfigReply>>(RECHECK_LOG_CONFIG, Value::Null).await;
     let snapshot = match call::<Value>("get-state", Value::Null).await {
         Ok(v) if v.get("hs").is_some() => v,
         Ok(_) | Err(_) => {
@@ -383,11 +445,11 @@ const LOG_CONFIG_PATH_HINT: &str = "%LOCALAPPDATA%\\Blizzard\\Hearthstone\\log.c
 
 /// 「复制配置」（TS `copyLogConfig`）：向宿主要所需配置全文与路径，放进剪贴板并告诉用户粘贴到哪。
 async fn copy_log_config(tr: Tr) {
-    let reply =
-        match call::<IpcReply<RecheckLogConfigReply>>("recheck-log-config", Value::Null).await {
-            Ok(IpcReply::Data(reply)) if !reply.config.is_empty() => Some(reply),
-            Ok(_) | Err(_) => None,
-        };
+    let reply = match call::<IpcReply<RecheckLogConfigReply>>(RECHECK_LOG_CONFIG, Value::Null).await
+    {
+        Ok(IpcReply::Data(reply)) if !reply.config.is_empty() => Some(reply),
+        Ok(_) | Err(_) => None,
+    };
     let copied = match &reply {
         Some(reply) => write_clipboard(&reply.config).await,
         None => false,
@@ -405,13 +467,6 @@ async fn copy_log_config(tr: Tr) {
             );
         }
         None => toast(ToastKind::Err, dict.text("settings.httpOverlay.copyFailed")),
-    }
-}
-
-/// 侧车「重试」（TS `retryMemoryReader`）：关掉再打开内存侧车，触发宿主重新附加。
-async fn retry_memory_reader(tr: Tr) {
-    if write_setting(tr, json!({ "memoryReaderEnabled": false })).await {
-        let _saved = write_setting(tr, json!({ "memoryReaderEnabled": true })).await;
     }
 }
 
@@ -475,5 +530,167 @@ pub(crate) async fn set_ui_mode(tr: Tr, mode: UiMode, preview_done: bool) {
             bridge::report_error("set-ui-mode", &err);
             toast(ToastKind::Err, save_failed(tr));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn act(kind: StatusActionKind, label_key: &str, anchor: Option<&str>) -> StatusActionVM {
+        StatusActionVM {
+            kind,
+            label_key: label_key.to_owned(),
+            anchor: anchor.map(str::to_owned),
+            message_key: None,
+        }
+    }
+
+    /// 一个动作发出的第一条宿主命令（命令名 + 入参 JSON）；页内行为（切页签 / toast / 对话框 / 看帧的预览补丁）为 `None`。
+    fn first_call(d: &Dispatch) -> Option<(&'static str, Value)> {
+        match d {
+            Dispatch::Write(patches) => patches
+                .first()
+                .map(|p| (SET_SETTING, json!({ "patch": p }))),
+            Dispatch::OpenDir(dir) => Some((dir.name, dir.args.clone())),
+            Dispatch::RepickHsPath => Some((PICK_HS_DIR, Value::Null)),
+            Dispatch::Recheck | Dispatch::CopyLogConfig => Some((RECHECK_LOG_CONFIG, Value::Null)),
+            Dispatch::RefreshCards => Some((REFRESH_CARDS, Value::Null)),
+            Dispatch::ExportDiagnostics => Some((EXPORT_DIAGNOSTICS, Value::Null)),
+            Dispatch::GoSettings(_)
+            | Dispatch::Explain(_)
+            | Dispatch::OpenAbout
+            | Dispatch::TogglePreview => None,
+        }
+    }
+
+    /// 14 种 `StatusActionKind` 逐一落到 TS `KvAct.run` 调的那条命令（宿主报告 §1.3 对照表；命令名是通道名，
+    /// 期望值按 TS 桥 `api.*` → 通道名逐字写死）。
+    #[test]
+    fn every_action_kind_maps_to_its_command() {
+        use hm_contract::types::StatusActionKind as K;
+        let cases: [(K, Option<(&str, Value)>); 14] = [
+            (K::DeepLink, None),
+            (K::RepickHsPath, Some(("pick-hs-install-dir", Value::Null))),
+            (K::Recheck, Some(("recheck-log-config", Value::Null))),
+            (K::CopyLogConfig, Some(("recheck-log-config", Value::Null))),
+            (
+                K::EnableOverlay,
+                Some((
+                    "set-setting",
+                    json!({ "patch": { "overlayEnabled": true } }),
+                )),
+            ),
+            (
+                K::UnlockOverlay,
+                Some((
+                    "set-setting",
+                    json!({ "patch": { "clickThroughLocked": false } }),
+                )),
+            ),
+            (K::RefreshCards, Some(("refresh-cards", Value::Null))),
+            (K::Explain, None),
+            (
+                K::ExportDiagnostics,
+                Some(("export-diagnostics", Value::Null)),
+            ),
+            (K::OpenBackups, Some(("open-backups-dir", Value::Null))),
+            (
+                K::OpenDataDir,
+                Some(("open-app-dir", json!({ "kind": "data" }))),
+            ),
+            (K::OpenAbout, None),
+            (
+                K::RetryMemoryReader,
+                Some((
+                    "set-setting",
+                    json!({ "patch": { "memoryReaderEnabled": false } }),
+                )),
+            ),
+            (K::TogglePreview, None),
+        ];
+        for (kind, want) in cases {
+            let got = first_call(&dispatch(&act(kind, "act.retry", None)));
+            assert_eq!(got, want, "{kind:?}");
+        }
+    }
+
+    /// statusR5Dom「安装目录未找到：行上『手动指定』…点了切到设置页」与 statusHostIssuesDom「IR-E-08：状态页
+    /// 『去设置』深链到第一个失败的那一行」：深链带宿主给的锚点；没给锚点只切页签。
+    #[test]
+    fn deep_links_carry_the_host_anchor() {
+        let manual = act(
+            StatusActionKind::DeepLink,
+            "act.manualPath",
+            Some("set-hspath"),
+        );
+        assert_eq!(
+            dispatch(&manual),
+            Dispatch::GoSettings("set-hspath".to_owned())
+        );
+        let hotkey = act(
+            StatusActionKind::DeepLink,
+            "act.goSettings",
+            Some("set-hotkey-lock"),
+        );
+        assert_eq!(
+            dispatch(&hotkey),
+            Dispatch::GoSettings("set-hotkey-lock".to_owned())
+        );
+        let bare = act(StatusActionKind::DeepLink, "act.goSettings", None);
+        assert_eq!(dispatch(&bare), Dispatch::GoSettings(String::new()));
+    }
+
+    /// 「了解原因」弹宿主给的文案键；侧车「重试」先关后开（前一组写成才写下一组）。
+    #[test]
+    fn explain_and_retry_memory_reader() {
+        let explain = StatusActionVM {
+            message_key: Some("status.memReader.explain".to_owned()),
+            ..act(StatusActionKind::Explain, "act.explain", None)
+        };
+        assert_eq!(
+            dispatch(&explain),
+            Dispatch::Explain("status.memReader.explain".to_owned())
+        );
+        assert_eq!(
+            dispatch(&act(StatusActionKind::RetryMemoryReader, "act.retry", None)),
+            Dispatch::Write(vec![
+                json!({ "memoryReaderEnabled": false }),
+                json!({ "memoryReaderEnabled": true }),
+            ])
+        );
+    }
+
+    /// statusR5Dom「IR2-G-01」：预览关着点「打开预览」写 `overlayPreview: true`、开着点「关闭预览」写 `false`；
+    /// IR2-G-12：总开关关着时一次写两键（「启用并预览」）；首帧前当作打开。
+    #[test]
+    fn preview_patch_follows_the_frame() {
+        assert_eq!(
+            preview_patch(Some((true, false))),
+            json!({ "overlayPreview": true })
+        );
+        assert_eq!(
+            preview_patch(Some((true, true))),
+            json!({ "overlayPreview": false })
+        );
+        assert_eq!(
+            preview_patch(Some((false, true))),
+            json!({ "overlayEnabled": true, "overlayPreview": true })
+        );
+        assert_eq!(preview_patch(None), json!({ "overlayPreview": true }));
+    }
+
+    /// TS `errorText`：reject 原文超 200 字截断加省略号；非拒绝类给桥的说明。
+    #[test]
+    fn err_text_truncates_long_rejections() {
+        let long = "x".repeat(205);
+        let text = err_text(&BridgeError::Rejected(long));
+        assert_eq!(text.chars().count(), 201);
+        assert!(text.ends_with('…'));
+        assert_eq!(
+            err_text(&BridgeError::Rejected("EBUSY".to_owned())),
+            "EBUSY"
+        );
+        assert!(!err_text(&BridgeError::NoHost).is_empty());
     }
 }
