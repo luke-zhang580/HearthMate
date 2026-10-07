@@ -923,6 +923,41 @@ fn render_vectors() -> String {
     // ④ 契约类型名（原本文件 hand_written_ts_does_not_redeclare_contract_types 读 types.d.ts）：
     //    全部生成的类型名（字典序）；TS 侧扫 types.d.ts，不许手写同名 interface / type
     let type_names: Vec<String> = owners(&modules()).into_keys().collect();
+    // WASM 批 2（w2-host-status）：普通 / 专家模式补丁（`hm_app::onboarding` 平移 `shared/uiMode.ts`，`set-ui-mode` 宿主拼补丁的口径）。
+    // TS 侧（contractVectors.test.ts）用同一组输入跑 `uiModeShowPatch` / `uiModeCounterModes` 逐条比对
+    let ui_mode_show: Vec<Value> = [UiMode::Normal, UiMode::Expert]
+        .into_iter()
+        .map(|mode| {
+            let patch: Vec<Value> = hm_app::onboarding::ui_mode_show_patch(mode)
+                .into_iter()
+                .map(|(key, on)| json!([key, on]))
+                .collect();
+            json!([mode, patch])
+        })
+        .collect();
+    let counter_sample = [
+        SpecialCounterId::Fatigue,
+        SpecialCounterId::Drawn,
+        SpecialCounterId::Ceaseless,
+        SpecialCounterId::Discovers,
+        SpecialCounterId::DragonsInHand,
+    ];
+    let ui_mode_counters: Vec<Value> = [
+        (UiMode::Normal, CounterVis::Auto),
+        (UiMode::Normal, CounterVis::Never),
+        (UiMode::Expert, CounterVis::Auto),
+        (UiMode::Expert, CounterVis::Never),
+    ]
+    .into_iter()
+    .map(|(mode, read)| {
+        let modes = hm_app::onboarding::ui_mode_counter_modes(mode, |_, _| read);
+        let rows: Vec<Value> = counter_sample
+            .iter()
+            .map(|id| json!([id, modes[id].mine, modes[id].opp]))
+            .collect();
+        json!([mode, read, rows])
+    })
+    .collect();
     let vectors = json!({
         "matchRateFromWl": rate,
         "matchWlOf": wl,
@@ -939,6 +974,8 @@ fn render_vectors() -> String {
         "cardArtCacheKey": art_keys,
         "hsPathShapeValid": hs_path,
         "manaCurveBucket": curve,
+        "uiModeShowPatch": ui_mode_show,
+        "uiModeCounterModes": ui_mode_counters,
         "specialCounterIds": counter_ids,
         "defaultShowSettings": show_defaults,
         "ipcArgNames": ipc_args,
