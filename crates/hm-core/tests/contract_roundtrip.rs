@@ -388,6 +388,15 @@ roundtrip_default!(
     OnboardingVM,
     StoreIssue,
     StreakVM,
+    // WASM 批 4（w4-host-deckpanel，O-01）：卡组面板的逐行口径与面板级 VM
+    hm_core::deck_panel::DrawWithinVM,
+    hm_core::deck_panel::DrawOddsVM,
+    hm_core::deck_panel::CardMetaVM,
+    hm_core::deck_panel::MetaNotesVM,
+    hm_core::deck_panel::PanelAlertVM,
+    hm_core::deck_panel::SessionPillRowVM,
+    hm_core::deck_panel::SessionPillVM,
+    hm_core::deck_panel::DeckPanelVM,
 );
 
 /// 字面量枚举逐值往返（联合里的每个字面量都要能原样写回）。
@@ -705,6 +714,28 @@ fn literal_enums_roundtrip_every_value() {
             ],
             &["turn", "match", "resource", "tribe", "card"],
         );
+    }
+    // WASM 批 4（w4-host-deckpanel，O-01）：胜率来源注记 / 我方手牌来源档 / 费用变化档
+    {
+        use hm_core::deck_panel::{HandCostDelta, MetaNoteKind, OwnHandSourceKind};
+        check(
+            &[
+                MetaNoteKind::Sample,
+                MetaNoteKind::Cloud,
+                MetaNoteKind::CloudUnsliced,
+            ],
+            &["sample", "cloud", "cloudUnsliced"],
+        );
+        check(
+            &[
+                OwnHandSourceKind::Drawn,
+                OwnHandSourceKind::Gained,
+                OwnHandSourceKind::Created,
+                OwnHandSourceKind::Stolen,
+            ],
+            &["drawn", "gained", "created", "stolen"],
+        );
+        check(&[HandCostDelta::Down, HandCostDelta::Up], &["down", "up"]);
     }
     // r10 补缺：战棋场均名次色档（字面量即渲染层形状类名）
     check(

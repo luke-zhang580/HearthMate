@@ -362,6 +362,18 @@ const state = {
         initial: 2,
         remaining: 1,
         premium: 1,
+        // WASM 批 4（w4-host-deckpanel，O-01）：逐行口径（宿主 hm_core::deck_panel 叠）
+        drawOdds: {
+          pct: '3.8%',
+          within: [
+            { draws: 2, pct: '7.7%' },
+            { draws: 3, pct: '11.5%' },
+          ],
+        },
+        meta: { line: UI_TEXT_FULL, note: 'cloud', sampleN: 1200 },
+        linked: true,
+        hidden: true,
+        depleted: true,
       },
     ],
     createdCards: [{ cardId: 'CS2_032', name: '暴风雪', cost: 6, count: 1 }],
@@ -399,13 +411,27 @@ const state = {
         turnsInHand: 1,
         forged: true,
         stolen: true,
+        sourceKind: 'stolen',
+        costDelta: 'down',
+        turnLabel: UI_TEXT_FULL,
       },
     ],
     runes: { blood: 1, frost: 2, unholy: 0 },
     record: { w: 7, l: 3, rate: 0.7, rateTone: 'wr-high' },
-    topKnown: [{ ...cardLite('CS2_032', '暴风雪', 6), source: 'dredge', position: 'top' }],
+    topKnown: [
+      {
+        ...cardLite('CS2_032', '暴风雪', 6),
+        source: 'dredge',
+        position: 'top',
+        sourceText: UI_TEXT_FULL,
+        positionText: UI_TEXT_FULL,
+      },
+    ],
     bottomKnown: [{ ...cardLite('EX1_050', '狡诈的盗贼', 2), source: 'joust', position: 3 }],
     modelTainted: true,
+    linkKeys: ['CS2_029'],
+    oddsColumn: true,
+    metaNotes: { sample: UI_TEXT_FULL, cloud: UI_TEXT_FULL, cloudUnsliced: UI_TEXT_FULL },
   },
   opp: {
     klass: 'MAGE',
@@ -967,6 +993,15 @@ const state = {
     main: SKIN_VM_MAIN,
     overlay: SKIN_VM_OVERLAY,
     autoLight: { main: SKIN_VM_MAIN, overlay: SKIN_VM_OVERLAY },
+  },
+  // WASM 批 4（w4-host-deckpanel，O-01）：卡组面板的面板级 VM（AppState.deckPanel）；三处 UiText 给满字段
+  deckPanel: {
+    alerts: [{ tone: 'unknown', text: UI_TEXT_FULL }],
+    session: {
+      face: UI_TEXT_FULL,
+      rows: [{ labelKey: 'session.bgAvg', labelTemplate: true, value: '3.3' }],
+    },
+    think: UI_TEXT_FULL,
   },
 };
 

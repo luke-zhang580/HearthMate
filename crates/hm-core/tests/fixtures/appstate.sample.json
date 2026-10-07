@@ -730,7 +730,49 @@
         "rarity": "COMMON",
         "initial": 2,
         "remaining": 1,
-        "premium": 1
+        "premium": 1,
+        "drawOdds": {
+          "pct": "3.8%",
+          "within": [
+            {
+              "draws": 2,
+              "pct": "7.7%"
+            },
+            {
+              "draws": 3,
+              "pct": "11.5%"
+            }
+          ]
+        },
+        "meta": {
+          "line": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
+          },
+          "note": "cloud",
+          "sampleN": 1200
+        },
+        "linked": true,
+        "hidden": true,
+        "depleted": true
       }
     ],
     "createdCards": [
@@ -789,7 +831,31 @@
         "creatorName": "兽群呼唤",
         "turnsInHand": 1,
         "forged": true,
-        "stolen": true
+        "stolen": true,
+        "sourceKind": "stolen",
+        "costDelta": "down",
+        "turnLabel": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
       }
     ],
     "runes": {
@@ -818,7 +884,51 @@
         ],
         "pos": 2,
         "source": "dredge",
-        "position": "top"
+        "position": "top",
+        "sourceText": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        },
+        "positionText": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
       }
     ],
     "bottomKnown": [
@@ -839,7 +949,79 @@
         "position": 3
       }
     ],
-    "modelTainted": true
+    "modelTainted": true,
+    "linkKeys": [
+      "CS2_029"
+    ],
+    "oddsColumn": true,
+    "metaNotes": {
+      "sample": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "cloud": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "cloudUnsliced": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      }
+    }
   },
   "opp": {
     "klass": "MAGE",
@@ -2171,5 +2353,209 @@
       "fxOpp",
       "secrets"
     ]
+  },
+  "counterBadges": [
+    {
+      "id": "fatigue",
+      "side": "mine",
+      "tone": "resource",
+      "label": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "text": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "tip": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "visible": true,
+      "danger": true,
+      "zero": true
+    }
+  ],
+  "skin": {
+    "main": {
+      "cssVars": {
+        "--hm-base": "#151517",
+        "--hm-accent": "#3b8de0"
+      },
+      "base": "dark",
+      "tileTone": "dark",
+      "classScheme": "wow",
+      "semanticScheme": "default"
+    },
+    "overlay": {
+      "cssVars": {
+        "--hm-surface-rgb": "15 16 22",
+        "--hm-panel-image": "none"
+      },
+      "base": "dark",
+      "tileTone": "light",
+      "classScheme": "frame",
+      "semanticScheme": "deuteranopia",
+      "panelAlpha": 0.94
+    },
+    "autoLight": {
+      "main": {
+        "cssVars": {
+          "--hm-base": "#151517",
+          "--hm-accent": "#3b8de0"
+        },
+        "base": "dark",
+        "tileTone": "dark",
+        "classScheme": "wow",
+        "semanticScheme": "default"
+      },
+      "overlay": {
+        "cssVars": {
+          "--hm-surface-rgb": "15 16 22",
+          "--hm-panel-image": "none"
+        },
+        "base": "dark",
+        "tileTone": "light",
+        "classScheme": "frame",
+        "semanticScheme": "deuteranopia",
+        "panelAlpha": 0.94
+      }
+    }
+  },
+  "deckPanel": {
+    "alerts": [
+      {
+        "tone": "unknown",
+        "text": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
+      }
+    ],
+    "session": {
+      "face": {
+        "key": "status.row.text",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
+      },
+      "rows": [
+        {
+          "labelKey": "session.bgAvg",
+          "labelTemplate": true,
+          "value": "3.3"
+        }
+      ]
+    },
+    "think": {
+      "key": "status.row.text",
+      "vars": {
+        "n": {
+          "num": 2.5
+        }
+      },
+      "plural": 3,
+      "fallback": {
+        "raw": "fallback"
+      },
+      "raw": "raw",
+      "parts": [
+        {
+          "key": "misc.part"
+        }
+      ],
+      "sepKey": "misc.sep",
+      "sep": " · ",
+      "format": "clock",
+      "num": 1.5
+    }
   }
 }
