@@ -348,6 +348,15 @@ pub fn CardRow(
         })
     };
     let tip = Memo::new(move |_| data.with(|d| row_tip(&d.tip_kv, d.tip_title.as_deref())));
+    // 行根的原生 title（键值表的降级说明）经 tip 委托写：hover 中被摘掉 title 的锚点只改暂存值——行数据在悬停期间
+    // 变了也不会让系统气泡与自绘 tip 同时出现，移开时也不会用旧值覆盖新值（NEW-hmui-b1-15）
+    let row_ref = NodeRef::<leptos::html::Div>::new();
+    Effect::new(move |_| {
+        let native = tip.with(|t| t.native.clone());
+        if let Some(el) = row_ref.get() {
+            crate::app::set_native_title(&el, native.as_deref());
+        }
+    });
     let gem = move || {
         data.with(|d| {
             gem_class(
@@ -416,8 +425,8 @@ pub fn CardRow(
             data-premium=premium_attr
             data-tip-kv=move || tip.with(|t| t.kv_json.clone())
             data-tip-title=move || tip.with(|t| t.title.clone())
-            title=move || tip.with(|t| t.native.clone())
             style:background-image=background
+            node_ref=row_ref
         >
             <div class="shade"></div>
             <div class=gem>{cost}</div>

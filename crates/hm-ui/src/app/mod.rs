@@ -20,6 +20,8 @@ use leptos::prelude::*;
 
 use crate::i18n::Tr;
 
+// 反应式原生 title 经 tip 委托写（hover 中的锚点只改暂存值，NEW-hmui-b1-15）
+pub(crate) use delegates::set_native_title;
 // 深链入口（切页 + 锚点高亮；页面经它跳设置行 / 状态页按钮，r10-gaps-b）
 pub(crate) use shell::deep_link;
 pub use shell::MainApp;
