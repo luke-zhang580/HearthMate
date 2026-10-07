@@ -248,14 +248,27 @@ function appendControl(meta: SettingRowMeta, ctl: SettingControl, host: HTMLElem
 }
 
 /**
- * 行根不是 `<label>` 的行（外观组的取色 / 滑杆 / 下拉），`.lbl` 与控件之间没有隐式关联，
- * 读屏只报「滑块 55」「组合框」（D1-06）：给 `.lbl` 一个 id，控件挂 `aria-labelledby`。
- * 分段控件由 `labelSeg` 同款处理，这里只管原生 input / select / textarea。
+ * 把行标签与原生控件显式关联。分段控件由 `labelSeg` 同款处理，这里只管原生 input / select / textarea。
+ *
+ * - 行根是 `<label>`：写 `for` 指向控件 id（R9-X5）。隐式关联取的是 label 里**第一个**可标注元素，
+ *   button 也算——「更多说明 ⓘ」排在 `.ctl` 打头、原生控件之前，曾把 7 行的 `label.control` 抢成 ⓘ：
+ *   开关 / 输入框 / 下拉失去可访问名，点行文字切换的是 ⓘ 不是开关。显式 `for` 让关联不再取决于子节点顺序；
+ *   没有 ⓘ 的行也一并写上，以后 `.ctl` 里再往控件前塞按钮也抢不走。
+ * - 行根不是 `<label>`（外观组的取色 / 滑杆 / 下拉）：`.lbl` 与控件之间没有隐式关联，
+ *   读屏只报「滑块 55」「组合框」（D1-06）：给 `.lbl` 一个 id，控件挂 `aria-labelledby`。
  */
-function labelNativeControl(meta: SettingRowMeta, lbl: HTMLElement, ctl: HTMLElement): void {
-  if (meta.tag === 'label') return;
+function labelNativeControl(
+  meta: SettingRowMeta,
+  row: HTMLElement,
+  lbl: HTMLElement,
+  ctl: HTMLElement,
+): void {
   const control = ctl.querySelector<HTMLElement>(`[id="${meta.id}"]`);
   if (!control || !/^(INPUT|SELECT|TEXTAREA)$/.test(control.tagName)) return;
+  if (meta.tag === 'label') {
+    row.setAttribute('for', meta.id);
+    return;
+  }
   if (control.hasAttribute('aria-label') || control.hasAttribute('aria-labelledby')) return;
   if (!lbl.id) lbl.id = `${meta.id}-lbl`;
   control.setAttribute('aria-labelledby', lbl.id);
@@ -274,6 +287,10 @@ function hintMoreButton(key: string): HTMLButtonElement {
   btn.setAttribute('data-tip', t(key));
   btn.setAttribute('aria-label', t(key));
   btn.append(svgIcon('i-info'));
+  // ⓘ 多半落在 `<label>` 行里：点它只为看说明，不得被 label 转发去切换开关 / 聚焦输入框（R9-X5）。
+  // Chromium / WebKit 对 label 内的交互子元素本就不转发；这里再取消默认动作兜底，
+  // 不做这层判断的实现（happy-dom 等）结果也一致。只 preventDefault、不拦冒泡：委托监听照常收到
+  btn.addEventListener('click', (e) => e.preventDefault());
   return btn;
 }
 
@@ -313,8 +330,9 @@ export function buildSettingRow(meta: SettingRowMeta): HTMLElement {
 
   const ctl = el('span', 'ctl');
   appendControl(meta, meta.control, ctl);
-  labelNativeControl(meta, lbl, ctl);
-  // ⓘ 放进 `.ctl` 打头（控件左边）：行的子节点仍是 lbl / hnt / ctl / save-dot 四件，栅格不变
+  labelNativeControl(meta, row, lbl, ctl);
+  // ⓘ 放进 `.ctl` 打头（控件左边）：行的子节点仍是 lbl / hnt / ctl / save-dot 四件，栅格不变。
+  // 它排在原生控件之前，`<label>` 行靠上面的显式 `for` 保住关联（R9-X5），位置不必为此挪动
   if (meta.hintTipKey) ctl.prepend(hintMoreButton(meta.hintTipKey));
   row.append(ctl, el('span', 'save-dot'));
   return row;

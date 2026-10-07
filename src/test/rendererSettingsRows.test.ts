@@ -10,7 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { HTMLElement, HTMLInputElement, HTMLSelectElement } from 'happy-dom';
+import type { HTMLElement, HTMLInputElement, HTMLLabelElement, HTMLSelectElement } from 'happy-dom';
 import { Event } from 'happy-dom';
 import { hostBodyHtml, importRenderer, withDom, type DomContext } from './fixtures/dom';
 import { SETTING_ROWS, type SettingRowMeta } from '../shared/settingsMeta';
@@ -882,10 +882,15 @@ test('D1-06：每个 [data-setting] 原生控件都有可访问名（label 祖�
           .trim();
         if (text) return text;
       }
-      const label = c.closest('label') as unknown as HTMLElement | null;
-      if (label?.textContent.trim()) return label.textContent;
-      // labelId 行的文案由 renderSettings 按 tOr 填（没有固定键）：有带 id 的 .lbl 即算有名
-      if (label?.querySelector('.lbl[id]')) return 'labelId';
+      // 祖先 label 只在它的被标注控件就是本控件时才给名：隐式关联取 label 里第一个可标注元素
+      //（button 也算），ⓘ 排在控件前时 label.control 是 ⓘ，祖先 label 再有字也给不到本控件
+      //（R9-X5：此前这里只查 closest('label')，7 行开关 / 输入框 / 下拉失名没拦住）
+      const label = c.closest('label') as unknown as HTMLLabelElement | null;
+      if (label && label.control === c) {
+        if (label.textContent.trim()) return label.textContent;
+        // labelId 行的文案由 renderSettings 按 tOr 填（没有固定键）：有带 id 的 .lbl 即算有名
+        if (label.querySelector('.lbl[id]')) return 'labelId';
+      }
       if (c.id && doc.querySelector(`label[for="${c.id}"]`)) return 'label[for]';
       return '';
     };
@@ -893,6 +898,101 @@ test('D1-06：每个 [data-setting] 原生控件都有可访问名（label 祖�
       .filter((c) => !nameOf(c).trim())
       .map((c) => `${c.tagName.toLowerCase()}#${c.id}（${c.dataset.setting}）`);
     assert.deepEqual(nameless, [], '这些控件读屏只报「滑块 55」「组合框」');
+  });
+});
+
+/**
+ * 行里第一个原生控件（ⓘ / 眼睛 / 清除 / 浏览这些按钮不算）的 id。
+ * 用例只拿字符串和布尔值做断言：DOM 节点进 node:assert 时失败信息会被 inspect 整棵展开，内存吃爆。
+ */
+const nativeIdOf = (row: HTMLElement): string =>
+  row.querySelector('.ctl input, .ctl select, .ctl textarea')?.id ?? '';
+
+test('R9-X5：每个 label.setting-row 的 label.control 都是本行的原生控件，不是「更多说明 ⓘ」等按钮', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const { fillAllSettingRows } = await loadRows();
+    fillAllSettingRows();
+
+    const rows = [...doc.querySelectorAll('label.setting-row')] as unknown as HTMLLabelElement[];
+    assert.ok(rows.length >= 40, `只扫到 ${rows.length} 个 label 行，扫描不作数`);
+    // 退回时实测 7 行带 ⓘ（dep-overlay 1 / dep-obs 2 / dep-twitch 1 / 普通 3）；一行不剩这条用例就白跑了
+    const withMore = rows.filter((r) => r.querySelector('.hnt-more') !== null).length;
+    assert.ok(withMore >= 7, `只有 ${withMore} 个 label 行带 ⓘ，扫描不作数`);
+
+    const bad: string[] = [];
+    for (const row of rows) {
+      const where = nativeIdOf(row) || row.querySelector('.lbl')?.getAttribute('data-i18n') || '?';
+      const control = row.control;
+      const tag = control ? control.tagName : 'null';
+      if (!/^(INPUT|SELECT|TEXTAREA)$/.test(tag)) {
+        bad.push(`${where}: label.control = ${tag}.${control?.getAttribute('class') ?? ''}`);
+        continue;
+      }
+      // 关联必须是显式 for、且落在本行之内：隐式关联取决于子节点顺序，往控件前塞个按钮就被抢走
+      if (row.htmlFor !== control!.id) bad.push(`${where}: for="${row.htmlFor}" ≠ 控件 id`);
+      if (!row.contains(control!)) bad.push(`${where}: for 指到了别的行`);
+    }
+    assert.deepEqual(bad, [], '这些 label 行点文字激活的不是原生控件，控件也因此失去可访问名');
+
+    // 手写行：专家模式开关在 div 行里、ⓘ 不在 label.switch 内，不会被抢；但 label.switch 里没有字，
+    // 可访问名靠 aria-labelledby 指回本行 .lbl
+    const by = doc.getElementById('set-ui-mode')?.getAttribute('aria-labelledby') ?? '';
+    const target = by ? doc.getElementById(by) : null;
+    assert.equal(
+      target?.getAttribute('data-i18n') ?? '',
+      'settings.uiMode',
+      '专家模式开关没有可访问名',
+    );
+    assert.equal(
+      target?.closest('[data-ui-mode-row]') != null,
+      true,
+      '专家模式开关的 aria-labelledby 指到了别的行',
+    );
+  });
+});
+
+test('R9-X5：点「更多说明 ⓘ」不经 label 转发去切换开关 / 激活控件；点行文字仍转发到原生控件', async () => {
+  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
+    const { fillAllSettingRows } = await loadRows();
+    fillAllSettingRows();
+
+    const rows = (
+      [...doc.querySelectorAll('label.setting-row')] as unknown as HTMLLabelElement[]
+    ).filter((r) => r.querySelector('.hnt-more') !== null);
+    assert.ok(rows.length >= 7, `只有 ${rows.length} 个 label 行带 ⓘ，扫描不作数`);
+
+    let switches = 0;
+    const bad: string[] = [];
+    for (const row of rows) {
+      const id = nativeIdOf(row);
+      const control = (id ? doc.getElementById(id) : null) as unknown as HTMLInputElement | null;
+      const more = row.querySelector('.hnt-more') as unknown as HTMLElement;
+      const lbl = row.querySelector('.lbl') as unknown as HTMLElement;
+      if (!control) {
+        bad.push(`${lbl.dataset.i18n ?? '?'}: 行里没有原生控件`);
+        continue;
+      }
+      // 计 label 转发到控件上的点击（开关另看 checked；文本框 / 下拉只能看有没有被转发）
+      let hits = 0;
+      control.addEventListener('click', () => {
+        hits += 1;
+      });
+      const isBox = control.type === 'checkbox';
+      if (isBox) switches += 1;
+      const before = control.checked === true;
+
+      more.click();
+      if (hits !== 0) bad.push(`#${id}: 点 ⓘ 被 label 转发到了控件（${hits} 次）`);
+      if (isBox && (control.checked === true) !== before) bad.push(`#${id}: 点 ⓘ 切换了开关`);
+
+      // 正向对照：点行文字照常转发——修前 label.control 是 ⓘ，这里转发不到控件
+      hits = 0;
+      lbl.click();
+      if (hits !== 1) bad.push(`#${id}: 点行文字转发到控件 ${hits} 次（应为 1）`);
+      if (isBox && (control.checked === true) === before) bad.push(`#${id}: 点行文字没有切换开关`);
+    }
+    assert.ok(switches >= 4, `带 ⓘ 的开关行只有 ${switches} 个，开关切换没真正验到`);
+    assert.deepEqual(bad, []);
   });
 });
 
