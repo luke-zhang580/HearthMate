@@ -3,6 +3,7 @@
 // IPC 返回形状（宿主自己拼的那些；返回裸契约类型的命令直接用上面各模块的类型）
 
 import type { ArenaDeckEntry, ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaStatContext, ArenaStatsMode, MatchRecord, MatchSide, MatchSummaryBucket, WlBarRowVM, WrTone } from './records.js';
+import type { CounterVis, SpecialCounterId, UiMode } from './settings.js';
 
 export type IpcResult = { ok: boolean, error: string | null, };
 
@@ -759,3 +760,29 @@ export type SkinPresetRenameReply = {
 ok: true, preset: UserSkinPreset, };
 
 export type StateStreamSubscribed = { ok: boolean, format: number, };
+
+export type UiModeSource = "onboarding" | "settings";
+
+export type CounterSide = "mine" | "opp";
+
+export type CounterModeOverride = { id: SpecialCounterId, side: CounterSide, vis: CounterVis, };
+
+export type SetUiModeRequest = { mode: UiMode, source: UiModeSource, 
+/**
+ * 渲染层本会话已发出、尚未回流的「第 4 步预览完成」写入（TS `markedPreview`）；只在 `onboarding` 时读
+ */
+previewDone?: boolean, 
+/**
+ * 计数器表的待确认写入层（IR-E-22）；缺省为空
+ */
+pendingCounterModes: Array<CounterModeOverride>, };
+
+export type SetUiModeReply = { ok: true, 
+/**
+ * 「恢复上次设置」快照超过 16 KB、这次没存（渲染层据此提示 `toast.snapshotTooLarge`）
+ */
+snapshotSkipped: boolean, 
+/**
+ * 设置已落盘、但没生效的副作用名（同 `IpcApplied.applyErrors`）
+ */
+applyErrors?: Array<string>, };

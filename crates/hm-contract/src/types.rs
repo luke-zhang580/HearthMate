@@ -4542,6 +4542,12 @@ contract! {
         /// 全量轮次数 / 本赛季轮次数 / 三选一评分 / SetDraftMode / 侧车候选 / 当前是竞技场局 /
         /// 活动集战绩里有竞技场局，任一即真。「一经出现本次会话不再隐藏」的粘滞由渲染层保留
         pub arena_context: bool,
+        /// 状态页整页（WASM 批 2，M-01）：每行说哪句 / 什么色档 / 显不显 / 给什么动作、结论条、会话条，全由宿主判定
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub page: Option<StatusPageVM>,
+        /// 首启引导卡（WASM 批 2，M-02）：五步的完成判定与文案
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub onboarding: Option<OnboardingVM>,
     }
 }
 
@@ -4783,5 +4789,385 @@ contract! {
         pub stale: bool,
         /// 数据来源标注（恒 `firestone`，界面按它写出处与「未获授权、仅供个人使用」）
         pub source: String,
+    }
+}
+
+/* ═════════════════════════ 状态页 / 首启引导（WASM 批 2，M-01 / M-02） ═════════════════════════ */
+//
+// 台账 `ir2/raw/C.md` §1.1 M-01 / M-02：状态页「每行说哪一句 / 什么色档 / 显不显 / 给什么修复动作」与首启
+// 五步的完成判定此前全在 `app.ts`。批 2 起由宿主（`hm-app` 的 `status_page` / `onboarding` 模块）判定，
+// 文案一律给键 + 变量（[`UiText`]），渲染层只取词插值、不在前端拼句。
+
+/// 状态页一行的色档（`.kv` 行类；TS `app.ts` 的六态里状态行实际写出的五态，`sample` 不用于状态行）。
+///
+/// 缺省 `info`：同 TS `stateKind('')`（无状态的说明行）。只有 `err` / `warn` / `unknown` 计入健康汇总。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum StatusTone {
+    #[serde(rename = "ok")]
+    Ok,
+    #[default]
+    #[serde(rename = "info")]
+    Info,
+    #[serde(rename = "warn")]
+    Warn,
+    #[serde(rename = "err")]
+    Err,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+
+/// [`UiText::format`]：要按界面语言本地化的数值（渲染层用 `Intl` 格式化，宿主不预先拼串）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum UiTextFormat {
+    /// epoch ms → `new Date(num).toLocaleString(lang)`（TS `ui/statusRows.ts` 的 `localTime`）
+    #[default]
+    #[serde(rename = "localTime")]
+    LocalTime,
+    /// epoch ms → `new Date(num).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })`
+    ///（TS `ui/cardsStatus.ts` 的 `clockText`）
+    #[serde(rename = "clock")]
+    Clock,
+    /// 字节数 → `formatByteCount(num, lang)`（TS `src/shared/format.ts`）
+    #[serde(rename = "bytes")]
+    Bytes,
+}
+
+contract! {
+    /// 一段由宿主定稿的界面文案（WASM 批 2）：键 + 变量，渲染层只取词插值，不拼句。
+    ///
+    /// 渲染规则（按字段先到先得，与 TS `shared/i18n.ts` 的 `t` / `fmt` / `fmtPlural` 同口径）：
+    /// 1. `parts` 有值：各段依次渲染，以分隔连接——`sepKey` 有值用 `t(sepKey)`，否则 `sep`（缺省空串）；
+    /// 2. `key` 有值：字典里**没有**这个键且给了 `fallback` → 渲染 `fallback`；否则 `plural` 有值 →
+    ///    `fmtPlural(key, plural, vars)`（`{n}` = `plural`，英文 n = 1 取 `<key>.one`），`vars` 有值 →
+    ///    `fmt(key, vars)`，都没有 → `t(key)`（缺键显示键名本身）；每个变量值先按本规则渲染成串；
+    /// 3. `raw` 有值：原样（路径 / 版本号 / 加速键 / 比分 / 宿主已格式化的数字）；
+    /// 4. `format` + `num`：见 [`UiTextFormat`]；
+    /// 5. 全缺省：空串。
+    pub struct UiText {
+        /// 文案键
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub key: Option<String>,
+        /// 插值变量（`{name}` → 变量值渲染后的串）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub vars: Option<IndexMap<String, UiText>>,
+        /// 走复数时的计数（`fmtPlural(key, n, vars)`）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub plural: Option<i64>,
+        /// 字典里没有 `key` 时改用这段（TS `state.i18n[key] ?? fmtOr(…)` 一类回退）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub fallback: Option<Box<UiText>>,
+        /// 原样文本
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub raw: Option<String>,
+        /// 分段：各段渲染后以分隔连接
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub parts: Option<Vec<UiText>>,
+        /// 分段的分隔文案键（`list.sep` / `list.sepClause`）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub sep_key: Option<String>,
+        /// 分段的字面分隔（` · ` / ` / ` / `; ` / 换行）；`sepKey` 优先
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub sep: Option<String>,
+        /// 本地化数值的格式
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub format: Option<UiTextFormat>,
+        /// 本地化数值（epoch ms / 字节数）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub num: Option<f64>,
+    }
+}
+
+impl UiText {
+    /// `t(key)`。
+    #[must_use]
+    pub fn key(key: impl Into<String>) -> Self {
+        Self {
+            key: Some(key.into()),
+            ..Self::default()
+        }
+    }
+
+    /// 原样文本。
+    #[must_use]
+    pub fn raw(text: impl Into<String>) -> Self {
+        Self {
+            raw: Some(text.into()),
+            ..Self::default()
+        }
+    }
+
+    /// `fmt(key, vars)`（变量按给出的顺序）。
+    #[must_use]
+    pub fn with_vars(
+        key: impl Into<String>,
+        vars: impl IntoIterator<Item = (&'static str, UiText)>,
+    ) -> Self {
+        Self {
+            key: Some(key.into()),
+            vars: Some(vars.into_iter().map(|(k, v)| (k.to_string(), v)).collect()),
+            ..Self::default()
+        }
+    }
+
+    /// `fmtPlural(key, n, vars)`。
+    #[must_use]
+    pub fn plural(
+        key: impl Into<String>,
+        n: i64,
+        vars: impl IntoIterator<Item = (&'static str, UiText)>,
+    ) -> Self {
+        let vars: IndexMap<String, UiText> =
+            vars.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        Self {
+            key: Some(key.into()),
+            vars: (!vars.is_empty()).then_some(vars),
+            plural: Some(n),
+            ..Self::default()
+        }
+    }
+
+    /// 各段以字面分隔连接。
+    #[must_use]
+    pub fn join(parts: Vec<UiText>, sep: impl Into<String>) -> Self {
+        Self {
+            parts: Some(parts),
+            sep: Some(sep.into()),
+            ..Self::default()
+        }
+    }
+
+    /// 各段以 `t(sep_key)` 连接。
+    #[must_use]
+    pub fn join_key(parts: Vec<UiText>, sep_key: impl Into<String>) -> Self {
+        Self {
+            parts: Some(parts),
+            sep_key: Some(sep_key.into()),
+            ..Self::default()
+        }
+    }
+
+    /// 按界面语言本地化的数值。
+    #[must_use]
+    pub fn localized(format: UiTextFormat, num: f64) -> Self {
+        Self {
+            format: Some(format),
+            num: Some(num),
+            ..Self::default()
+        }
+    }
+
+    /// 字典里缺 `key` 时改用 `fallback`。
+    #[must_use]
+    pub fn or_missing(mut self, fallback: UiText) -> Self {
+        self.fallback = Some(Box::new(fallback));
+        self
+    }
+}
+
+/// 状态行 / 引导步骤 / 结论条修复动作的种类（TS `app.ts` 各 `KvAct` 的 `run`）。渲染层按它绑定点击行为。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum StatusActionKind {
+    /// 去设置页某一行：`deepLink('settings', anchor)`
+    #[default]
+    DeepLink,
+    /// 「重新选择」安装目录：`pick-hs-install-dir`（`app.ts` 的 `repickHsPath`）
+    RepickHsPath,
+    /// 当场重探 log.config 并刷新状态页（`recheckStatus`）
+    Recheck,
+    /// 「复制配置」：`recheck-log-config` 取配置全文进剪贴板（`copyLogConfig`）
+    CopyLogConfig,
+    /// 「重新启用」悬浮层：写 `{ overlayEnabled: true }`
+    EnableOverlay,
+    /// 「解锁」穿透：写 `{ clickThroughLocked: false }`
+    UnlockOverlay,
+    /// 刷新卡牌数据：`refresh-cards`（`runRefreshCards`）
+    RefreshCards,
+    /// 「了解原因」：弹一条 `unknown` toast，文案 `messageKey`
+    Explain,
+    /// 导出诊断包：`export-diagnostics`（`runExportDiagnostics`）
+    ExportDiagnostics,
+    /// 打开备份目录：`open-backups-dir`
+    OpenBackups,
+    /// 打开数据目录：`open-app-dir('data')`
+    OpenDataDir,
+    /// 打开「关于」（`runOpenAbout`）
+    OpenAbout,
+    /// 侧车「重试」：关掉再打开 `memoryReaderEnabled`（`retryMemoryReader`）
+    RetryMemoryReader,
+    /// 首启第 4 步：切换预览（`runTogglePreview`，总开关关着时一次写 `overlayEnabled` + `overlayPreview`）
+    TogglePreview,
+}
+
+contract! {
+    /// 一个修复动作（TS `KvAct`）：按钮文案键 + 种类 + 深链锚点。
+    pub struct StatusActionVM {
+        pub kind: StatusActionKind,
+        /// 按钮文案键（`act.retry` / `act.goSettings` / …）
+        pub label_key: String,
+        /// `deepLink` 去往的设置行 id（`set-hspath` / `set-proxy-mode` / …）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub anchor: Option<String>,
+        /// `explain` 弹出的文案键
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub message_key: Option<String>,
+    }
+}
+
+contract! {
+    /// 状态页的一行（`#tab-status .st-group .kv`）。只下发**露出**的行：不在列表里的行渲染层整行收起（`.hidden`）。
+    pub struct StatusPageRowVM {
+        /// 行 id：该行 `.v` 的元素 id（`st-hspath` / `st-cards` / …）
+        pub id: String,
+        pub group: StatusGroup,
+        pub tone: StatusTone,
+        /// `.v` 的文案（单行省略，悬停看全文）
+        pub text: UiText,
+        /// 悬停在全文之后补的原文 / 诊断（TS `tipRaw` / `setTip` 附加段）：渲染后若 `.v` 文案已含这段则不补
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub tip_raw: Option<UiText>,
+        /// `.kv-act` 里的修复动作（页面顺序）
+        pub actions: Vec<StatusActionVM>,
+    }
+}
+
+contract! {
+    /// 状态页一组的组标题计数文案（`h2 .normal`，TS `groupAttentionText`）。
+    pub struct StatusPageGroupVM {
+        pub group: StatusGroup,
+        pub text: UiText,
+    }
+}
+
+contract! {
+    /// 健康总览结论条（`.status-hero`，TS `renderStatusHero` / `layoutHeroActions`）。
+    pub struct StatusHeroVM {
+        /// 结论条档位（同侧栏胶囊）
+        pub tone: StatusHealthKind,
+        /// `#status-hero-lead` 的文案（单行省略，悬停看全文）
+        pub lead: UiText,
+        /// err 态复述行的修复动作（行上的动作 + 登记了设置行时补的「去设置」）；排在常驻四颗之前，首颗为主按钮。
+        /// 「≤3 颗平铺、溢出不止一颗才进『更多』」的排版仍在渲染层
+        pub fixes: Vec<StatusActionVM>,
+    }
+}
+
+contract! {
+    /// 结论条常驻「预览」按钮的状态（`#btn-preview`）。
+    pub struct StatusPreviewVM {
+        /// 按钮文案键：`btn.overlayPreview.enable`（总开关关着）/ `.on` / `.off`
+        pub label_key: String,
+        /// 预览开着（`aria-pressed`，图标 `i-eye-off`，次要样式）
+        pub on: bool,
+    }
+}
+
+/// 今日会话三格看哪个战棋桶（TS `ui/sessionStrip.ts` 的 `sessionBgBucket`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum SessionBgBucket {
+    #[default]
+    #[serde(rename = "solo")]
+    Solo,
+    #[serde(rename = "duo")]
+    Duo,
+}
+
+contract! {
+    /// 会话条右侧的一格 mini 指标（`[data-metric]`）。
+    pub struct StatusSessionMetricVM {
+        /// `data-metric`：`bgAvg` / `bgTop4` / `bgTop1`
+        pub metric: String,
+        /// 标签文案键（Duo 桶换成 `session.metric.duo*`）
+        pub label_key: String,
+        /// 数值（`3.7` / `67%`）；缺省写「—」并加 `.empty`
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub value: Option<String>,
+    }
+}
+
+contract! {
+    /// 今日会话指标条（`#status-session-strip`，TS `renderSessionStrip`）。
+    pub struct StatusSessionVM {
+        /// 首格 W-L 大数（`#st-session`）；缺省 = 空态「—」（未开会话 / 只打了战棋）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub value: Option<UiText>,
+        /// 副行（`#st-session-sub`）
+        pub sub: UiText,
+        /// 三格看哪个战棋桶；缺省 = 今天没打战棋，三格整组收起
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bucket: Option<SessionBgBucket>,
+        /// 三格（有桶时恒三项、页面顺序；没有桶时空）
+        pub metrics: Vec<StatusSessionMetricVM>,
+    }
+}
+
+contract! {
+    /// 一条要弹的 toast（「从备份恢复」的换入结论，TS `maybeToastRestoreNotice`）。按 `id` 去重的会话记忆留在渲染层。
+    pub struct StatusToastVM {
+        /// 去重键（`restoreNotice.ts`）
+        pub id: i64,
+        pub tone: StatusTone,
+        pub text: UiText,
+        /// 常驻到用户关掉
+        pub sticky: bool,
+    }
+}
+
+contract! {
+    /// 状态页整页（`StatusVM.page`，WASM 批 2，M-01）。
+    pub struct StatusPageVM {
+        /// 露出的行，页面顺序（`index.html` 里 `.st-group` 的 DOM 顺序）
+        pub rows: Vec<StatusPageRowVM>,
+        /// 四组的组标题文案（页面顺序，恒四项）
+        pub groups: Vec<StatusPageGroupVM>,
+        pub hero: StatusHeroVM,
+        pub session: StatusSessionVM,
+        pub preview: StatusPreviewVM,
+        /// 页脚「独占全屏下悬浮层无法显示」（`#status-tip`）露出：窗口模式未知或确为独占全屏
+        pub footer_tip: bool,
+        /// 本次启动「从备份恢复」的结论 toast
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub restore_toast: Option<StatusToastVM>,
+    }
+}
+
+contract! {
+    /// 首启引导的一步（`#onboard-card .step`，TS `app.ts` 的 `OnboardStep`）。
+    pub struct OnboardStepVM {
+        pub done: bool,
+        pub err: bool,
+        /// 进行中（序号位换成 loading 图标）
+        pub loading: bool,
+        /// `.state` 的文案
+        pub text: UiText,
+        /// `.act` 里的按钮（第 5 步的分段控件是静态的，恒缺省）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub action: Option<StatusActionVM>,
+    }
+}
+
+contract! {
+    /// 首启引导卡（`StatusVM.onboarding`，WASM 批 2，M-02；TS `onboardStepModels`）。
+    pub struct OnboardingVM {
+        /// 引导未完成（`!settings.onboardingDone`）：卡片展开、侧栏胶囊让位给就绪进度
+        pub active: bool,
+        /// 五步（页面顺序，恒五项）
+        pub steps: Vec<OnboardStepVM>,
+        /// 已完成步数（侧栏 `status.readiness` 的 `{n}`、进度条 n / 5）
+        pub ready: i64,
+        /// 五步全绿（渲染层 400 ms 后折叠并写 `onboardingDone`）
+        pub all_done: bool,
+        /// 第 5 步分段的选中值；还没选过档时缺省（两项都不选中，IR2-G-11）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub ui_mode_pick: Option<UiMode>,
+        /// 第 4 步因「正在对局」而算完成、但还没落盘：渲染层应写 `{ onboardingStep: previewStepValue }`
+        ///（「开过又关掉预览」的会话记忆仍在渲染层，满足时同样写这个值）
+        pub preview_mark_due: bool,
+        /// 第 4 步落盘时要写的 `onboardingStep`（保留已选档那一位，IR-E-06 的位编码由宿主算）
+        pub preview_step_value: i64,
     }
 }
