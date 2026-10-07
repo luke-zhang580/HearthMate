@@ -3,7 +3,7 @@
 HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR + trunk + 手写 wasm-bindgen 桥（仍经
 `window.__TAURI__`），依赖宿主共用的契约 crate `hm-contract`。批 0（r7-wasm0b）是骨架 + PoC 实测；**批 1**
 （WASM-BRIEF-w1）起是正式实现：主窗壳 M-00 + 反馈 M-09 + 公共卡牌部件 + 卡组页 M-03 / 竞技场页 M-07 /
-分享图 M-10（台账 `ir2/raw/C.md` §5.1）；**批 2**（r9）已完成状态页 M-01 / 首启 M-02 / 卡组库 M-04 / 组卡器 M-05 / 战绩页 M-06。批 1–2 均不切发布。
+分享图 M-10（台账 `ir2/raw/C.md` §5.1）；**批 2**（r9）已完成状态页 M-01 / 首启 M-02 / 卡组库 M-04 / 组卡器 M-05 / 战绩页 M-06。批 1–2 均不切发布；**批 3**（r12）已合入设置页 / 皮肤单源 / 主窗投影，主窗切换接线在 r13。
 
 **不接入现有构建、发布与 CI，产品行为零变化**：本 crate 被根 `Cargo.toml` 的 `exclude` 排除，是自带
 `[workspace]` 的独立工作区；根 `Cargo.lock`、`cargo test --workspace`、各 CI 工作流、`tauri.conf.json`
@@ -71,10 +71,19 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
 - **壳**（`?page=main`）：侧栏 logo / 6 个导航（普通 / 专家显隐、竞技场有上下文才出现、卡组库被点名即露出）/ 版本号 /
   更新红点 / 语言快捷切换；横幅栈（致命：`get-state` 失败；剪贴板卡组 → `import-deck`；更新横幅 → 写 `lastSeenVersion`）；
   深链（`focus-main`）、悬浮层提示转 toast（`overlay-notify`，锁定条带「解锁」）、托盘提示；`<html lang>` 与标题。
-- **页签**：卡组页 / 竞技场页路由到 `pages`；状态 / 卡组库（含组卡器）/ 战绩页批 1 时为占位、已在批 2（r9）落地，设置页占位（批 3）。
+- **页签**：卡组页 / 竞技场页路由到 `pages`；状态 / 卡组库（含组卡器）/ 战绩页批 1 时为占位、已在批 2（r9）落地，设置页已在批 3（r12）落地，见下节。
 - **反馈**：toast（六态：ok / info / warn / err / sample / unknown，r10 补齐；停留时长、hover 暂停、叠放保护）、确认框、说明框（r10 `show_info`）；`#hm-tip` 自绘 tooltip；下拉菜单收起。
 - **批 1 时暂缺、之后已补**：侧栏健康胶囊 / 就绪进度、关于对话框、恢复通知 toast（r9 w2-ui-status 落地）；皮肤引擎本体已下沉宿主
-  （r10 `hm-contract::skin` / `SkinFrameVM`），hm-ui 读取在批 3 设置页迁移时接上。
+  （r10 `hm-contract::skin` / `SkinFrameVM`），hm-ui 已在 r12 接上（`src/skin.rs` 直接应用宿主 `SkinFrameVM`，前端不再派生）。
+
+## 批 3 设置页与主窗投影（r12）
+
+- **设置页**（`src/pages/settings/`，`#tab-settings`）：7 组 / 导航 / 普通专家显隐；**76 行由宿主 `get-settings-ui-schema` 驱动的通用行**（`rows.rs`，行 / 控件 / 依赖灰显 / 普通模式排布全来自宿主元数据，前端不另存清单）；`set-setting` 每键保存点 + `skinIssues`；动作行（`actions.rs`：恢复上一个、恢复默认、布局复位等）。三个子组件：
+  - `CountersSection`（`counters.rs`）：`counter_table` 五小节 / 三态格 / 待确认层 `counter_pending`；
+  - `HotkeyRow`（`hotkey.rs`）：`capture_keydown` / `hotkey_clash` / 注册失败提示；
+  - `SkinEditor(children)`（`skin.rs` / `skin/`）：画廊 / 简单层即时预览 / 高级层校验导入导出 / 用户预设（命名暂用 `window.prompt`，缺带输入框的确认框）。
+- **主窗投影 `MainState`**（`src/app/frame.rs`）：主窗整帧解码只保留 14 个顶层字段——`seq` / `arena_revision` / `matches_revision` / `lang` / `settings` / `hs` / `cards_db` / `deck` / `opp` / `game` / `session` / `cloud` / `status` / `skin`；悬浮层 / 对局态的 18 个子树不解码（主窗包 gz 1 013 628 → 919 230 B）。页面要读投影外的字段时先在 `frame.rs` 加。
+- **两包体积门禁口径**：量法 `gzip -9 -n`；主窗包 ≤ **1 130 000 B**、悬浮层包 ≤ **150 000 B**（阈值只降不升）；单次涨幅主窗超过 25 KB、悬浮层超过 10 KB 时警告。r12 终轮实测主窗 1 122 921 B / 悬浮层 142 089 B；构建路径影响 panic 串约 1 KB gz，跨波比较以固定路径为准。
 
 ## PoC 覆盖范围（批 0，保留作打点页）
 
