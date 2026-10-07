@@ -12,16 +12,10 @@
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
 # <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
 #
-# 本轮：NEW-core-data-02（战棋局的构筑 opp.* 一律为空，不再取酒馆座位 / 大厅占位）
-#
-# 恢复标准头部（语法段在 r7 的 IR2-B-06 那一轮被覆盖丢失，ACCEPTANCE-LOG-r7 §6.2 订正项）。
-# 手工改写（实现代理不跑 cargo）：Tracker::opp_vm 在 bg_mode 下直接返回 OppVM::default()。23 个战棋 case
-# 里只有 3 个的 opp 原先不是空的，按 canonical JSON 就地把 opp.hand 换成 []、opp.handSize 换成 0，其余字节
-# 不动（与 bless 写回同形；测试代理跑 `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm` 后工作区
-# 应零差异）：
-#   - real-bg-duo-206605：opp.hand 9 张 → []、handSize 9 → 0（座位 10 HAND 区「战棋商店8玩家强化」生成的酒馆牌）；
-#   - bgRemediation12-d617cb3d3710：opp.hand 1 张 → []、handSize 1 → 0（对手的英雄选择卡 TB_BaconShop_HERO_02）；
-#   - powerLog-15e82123d27f：opp.hand 1 张 → []、handSize 1 → 0（大厅玩家起手占位 BG_XXX）。
-# 其余 20 个战棋 case 的 opp 本就是空的，不变；构筑 case 不受影响。
-removed:opp.hand
-changed:opp.handSize
+# 本轮：WASM 批 4 宿主侧（r10）——tracker_vm 金标新增两棵顶层子树，其余 11 个键逐字节不变
+#   - w4-host-overlay（O-00）：`overlay`（悬浮层阶段机 OverlayVM；hs 缺省、设置取契约 AppSettings::default()、不在选秀，
+#     见 hm-golden/tests/tracker_vm.rs `golden_overlay`）；
+#   - w4-host-badges（O-03）：`counterBadges`（计数徽章 CounterBadgeVM；设置取「模块开、全 auto、未锁定」，见 `golden_badge_settings`）。
+# 336 份 power/<case>/vm.json 由 `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm`（int/r10 门禁 @ be4c32a5）写回，只增这两棵。
+added:overlay
+added:counterBadges
