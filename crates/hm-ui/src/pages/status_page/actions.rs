@@ -10,7 +10,7 @@ use hm_contract::ipc::{
     DiagnosticsExportReply, IpcApplied, IpcOpenResult, IpcReply, PickHsInstallDirReply,
     RecheckLogConfigReply, SetUiModeReply, SetUiModeRequest, UiModeSource,
 };
-use hm_contract::types::{StatusActionKind, StatusActionVM, StatusPageRowVM, UiMode};
+use hm_contract::types::{StatusActionKind, StatusActionVM, StatusPageRowVM, StatusTone, UiMode};
 use js_sys::{Array, Promise, Reflect};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -348,9 +348,19 @@ async fn recheck(ctx: AppCtx) {
     let dict = tr.now();
     if error {
         let lang = lang_or_default(snapshot["lang"].as_str().unwrap_or(""));
-        let text = snapshot_row(&snapshot, "st-logconfig")
+        // 快照里没有整页（旧宿主）时退回当前帧的同一行，再不行写不带原因的句子
+        let row = snapshot_row(&snapshot, "st-logconfig").or_else(|| {
+            ctx.state.with_untracked(|s| {
+                s.as_deref()
+                    .and_then(|s| s.status.as_ref())
+                    .and_then(|st| st.page.as_ref())
+                    .and_then(|p| p.rows.iter().find(|r| r.id == "st-logconfig").cloned())
+            })
+        });
+        let text = row
+            .filter(|row| row.tone == StatusTone::Err)
             .map(|row| ui_text::render(tr, &row.text, &lang))
-            .unwrap_or_else(|| dict.text("logConfig.error"));
+            .unwrap_or_else(|| dict.format("logConfig.error", &[("err", "")]));
         toast(ToastKind::Err, text);
     } else if changed {
         toast(ToastKind::Warn, dict.text("logConfig.stillPending"));
