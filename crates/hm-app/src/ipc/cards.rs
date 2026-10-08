@@ -721,12 +721,14 @@ mod tests {
         );
         // 认不出、也不像系统错误串的原文（宿主已本地化 / 短码）原样作短因
         match super::refresh_failed_reply(Some("HTTP 503")) {
-            IpcReply::Failed(f) => assert_eq!(f.reason, Some(UiText::raw("HTTP 503"))),
+            IpcReply::Failed(f) => assert_eq!(f.reason.as_deref(), Some(&UiText::raw("HTTP 503"))),
             IpcReply::Data(()) => panic!("有错误原文应回失败信封"),
         }
         // 像系统错误串（Windows 路径）但认不出种类 → 通用「发生错误」
         match super::refresh_failed_reply(Some("weird failure at C:\\cards\\x.json")) {
-            IpcReply::Failed(f) => assert_eq!(f.reason, Some(UiText::key("err.kind.other"))),
+            IpcReply::Failed(f) => {
+                assert_eq!(f.reason.as_deref(), Some(&UiText::key("err.kind.other")));
+            }
             IpcReply::Data(()) => panic!("有错误原文应回失败信封"),
         }
     }

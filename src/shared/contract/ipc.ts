@@ -10,7 +10,8 @@ export type IpcResult = { ok: boolean, error: string | null,
 /**
  * 失败短因（r13，b2-09）：宿主按错误原文判定的一句短因，与 TS `ui/errText.ts` 的 `userErrText` 同口径——认得出的
  * 写 `err.kind.*` 键、像系统错误串的写 `err.kind.other`、其余写原文（`raw`）。只有宿主手上有原文的失败才给
- *（`refresh-cards` 本次强制下载失败），渲染层把它拼进自己的失败句子；缺省不写，线上字节与旧版相同
+ *（`refresh-cards` 本次强制下载失败），渲染层把它拼进自己的失败句子；缺省不写，线上字节与旧版相同。装箱：本信封
+ * 嵌在多个回包枚举里（`IpcReply::Failed` / `ArchetypeRefreshReply::Failed`），不让它把枚举撑大
  */
 reason?: UiText, };
 
