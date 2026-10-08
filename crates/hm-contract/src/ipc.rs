@@ -2400,6 +2400,37 @@ pub fn decode_stream_message(bytes: &[u8]) -> Option<(StreamKind, &[u8])> {
     StreamKind::from_tag(tag).map(|kind| (kind, body))
 }
 
+/* 订阅时声明受众（r14-frame-keys，w3-size-r13 §3.2）：`subscribe-state-stream` 的可选入参 `audience`。
+ *
+ * 不声明（TS 桥恒不传）：宿主照旧按窗口 label 定受众（主窗 / 悬浮层类），帧与改造前逐字节相同——主窗一行回退到 TS
+ * 主窗（`renderer/index.html`）时它收到的帧不受下面的裁剪影响。声明 [`STATE_STREAM_AUDIENCE_MAIN`]（hm-ui 主窗包；只在
+ * 主窗 label 上认）：宿主经这条 Channel 只写 [`MAIN_PROJECTION_KEYS`] 里的顶层键——热帧少对局态 7 键与悬浮层类字段，
+ * 分片少 metaStats 三片与 bgPool。事件回落、`get-state` 回包不裁（没有按订阅区分的余地，仍是全量）。
+ */
+
+/// `subscribe-state-stream` 入参 `audience` 的取值：订阅方按主窗投影解帧（hm-ui 主窗包的 `MainState`）。
+pub const STATE_STREAM_AUDIENCE_MAIN: &str = "mainProjection";
+
+/// 主窗投影解的顶层键（`AppState` 的线上名，按 `AppState` 字段序）：hm-ui 主窗的合帧器只拷 / 只留这些，
+/// 声明了 [`STATE_STREAM_AUDIENCE_MAIN`] 的订阅宿主只写这些（含分片键 `settings` / `cloud` / `skin`）。
+/// hm-ui `MainState` 增删顶层字段时同步这里（hm-ui `state.rs` 的守卫用例按样例快照核对解码结果不变）。
+pub const MAIN_PROJECTION_KEYS: [&str; 14] = [
+    "seq",
+    "arenaRevision",
+    "matchesRevision",
+    "lang",
+    "settings",
+    "hs",
+    "cardsDb",
+    "deck",
+    "opp",
+    "game",
+    "session",
+    "cloud",
+    "status",
+    "skin",
+];
+
 ipc_contract! {
     /// `subscribe-state-stream` 的成功回包：`{ ok: true, format }`。`format` 是宿主写出的帧格式版本
     /// （[`STATE_STREAM_FORMAT`]），渲染层不认识就退回事件路径；失败（越权 `forbidden`）走
@@ -2460,6 +2491,52 @@ mod w0_channel_tests {
         let failed: IpcReply<StateStreamSubscribed> =
             serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
         assert_eq!(failed, IpcReply::failed("forbidden"));
+    }
+}
+
+#[cfg(test)]
+mod r14_frame_keys_tests {
+    use super::{MAIN_PROJECTION_KEYS, STATE_STREAM_AUDIENCE_MAIN};
+    use crate::types::{AppState, StatusVM, STATE_SHARD_KEYS};
+
+    /// 主窗投影的键都是 `AppState` 的顶层线上名、不重复、按 `AppState` 字段序；含 `seq`，不含字典；分片键只有
+    /// `settings` / `cloud` / `skin`（metaStats 三片与 bgPool 主窗不读）。
+    #[test]
+    fn main_projection_keys_are_app_state_wire_keys_in_field_order() {
+        // `status` / `skin` 缺省不写出：给上值，序列化才列得全
+        let full = serde_json::to_value(AppState {
+            status: Some(StatusVM::default()),
+            skin: Some(crate::skin::SkinFrameVM::default()),
+            ..AppState::default()
+        })
+        .expect("序列化");
+        let wire: Vec<&str> = full
+            .as_object()
+            .expect("对象")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let at: Vec<usize> = MAIN_PROJECTION_KEYS
+            .iter()
+            .map(|k| {
+                wire.iter()
+                    .position(|w| w == k)
+                    .unwrap_or_else(|| panic!("{k} 不是 AppState 的顶层键"))
+            })
+            .collect();
+        assert!(
+            at.windows(2).all(|w| w[0] < w[1]),
+            "按 AppState 字段序、不重复"
+        );
+        assert_eq!(MAIN_PROJECTION_KEYS[0], "seq");
+        assert!(!MAIN_PROJECTION_KEYS.contains(&"i18n"), "字典另走 i18n 流");
+        let shards: Vec<&str> = MAIN_PROJECTION_KEYS
+            .iter()
+            .copied()
+            .filter(|k| STATE_SHARD_KEYS.contains(k))
+            .collect();
+        assert_eq!(shards, ["settings", "cloud", "skin"]);
+        assert_eq!(STATE_STREAM_AUDIENCE_MAIN, "mainProjection");
     }
 }
 
