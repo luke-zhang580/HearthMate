@@ -37,9 +37,9 @@ const OVERLAY: &str = "src/renderer/styles/overlay.css";
 /// 仓库根，运行期定位（同 xtask `util::repo_root`）：从 `CARGO_MANIFEST_DIR`（cargo test 运行时设置）与当前目录
 /// 向上找第一个同时含 `Cargo.toml` 与 `xtask/Cargo.toml` 的目录。
 fn repo_root() -> PathBuf {
-    let is_root = |dir: &Path| {
+    fn is_root(dir: &Path) -> bool {
         dir.join("Cargo.toml").is_file() && dir.join("xtask").join("Cargo.toml").is_file()
-    };
+    }
     let mut starts = Vec::new();
     if let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR").filter(|v| !v.is_empty()) {
         starts.push(PathBuf::from(dir));
