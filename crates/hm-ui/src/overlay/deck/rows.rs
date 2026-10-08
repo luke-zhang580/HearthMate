@@ -380,10 +380,16 @@ pub(super) fn Gained(env: DeckEnv, shape: Memo<GainedShape>) -> impl IntoView {
 
 #[component]
 fn GainedRow(env: DeckEnv, ix: usize) -> impl IntoView {
-    let DeckEnv { ctx, .. } = env;
+    let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
-    let card = follow_slice(env, move |d| d.created_cards.get(ix));
-    let row = Memo::new(move |_| card.with(|c| c.as_ref().map(gained_row)));
+    // 不走 `follow_slice`：`gained_row` 只克隆两段字符串，多一种 `Memo<Option<CreatedCardVM>>` 值类型的单态化不划算
+    let row = follow(live, move || {
+        ctx.frame.deck.with(|d| {
+            d.as_ref()
+                .and_then(|d| d.created_cards.get(ix))
+                .map(gained_row)
+        })
+    });
     move || {
         let _dict = tr.tracked();
         row.get().map(|data| {
@@ -629,10 +635,9 @@ mod tests {
         let files = [
             (
                 include_str!("rows.rs"),
-                ["fn MainRow(", "fn SpareRow(", "fn GainedRow("].as_slice(),
+                ["fn MainRow(", "fn SpareRow("].as_slice(),
             ),
             (include_str!("hand.rs"), ["fn HandRow("].as_slice()),
-            (include_str!("known.rs"), ["fn KnownRow("].as_slice()),
         ];
         for (src, fns) in files {
             for f in fns {

@@ -683,8 +683,8 @@ fn chip_row(
 
 /// 第 `ix` 枚胶囊：胶囊级 Memo 合本张的宿主胶囊、`opp.hand[ix]`、张数与错排结果，值没变就不碰 DOM。
 ///
-/// 三路输入都先收窄到本张（r15-ovl-perf-rows）：`card` / `chip` 在借用上比较（[`memo_step`]，别的牌 / 对手面板别处变了
-/// 不克隆、不通知；改前每帧 `.cloned()` 整张再比较），`drop` 只取本张的错排（别的胶囊错排变了不重拼本张）。
+/// `card` / `chip` 在借用上比较（[`memo_step`]，r15-ovl-perf-rows）：别的牌 / 对手面板别处变了不克隆、不通知；改前每帧
+/// `.cloned()` 整张再比较。
 fn marker_chip(
     ix: usize,
     count: Memo<usize>,
@@ -702,12 +702,11 @@ fn marker_chip(
     let chip = Memo::new_owning(move |prev: Option<Option<OppHandMarkerChipVM>>| {
         vm.with(|v| memo_step(prev, v.as_ref().and_then(|v| v.chips.get(ix))))
     });
-    let drop = Memo::new(move |_| layout.with(|l| l.drops.get(ix).map(|&d| (d, l.row_step))));
     let row = Memo::new(move |_| {
         let slot = Slot {
             ix,
             n: count.get(),
-            drop: drop.get(),
+            drop: layout.with(|l| l.drops.get(ix).map(|&d| (d, l.row_step))),
         };
         ctx.frame.lang.with(|lang| {
             card.with(|c| {
@@ -1272,7 +1271,7 @@ mod tests {
         assert!(measure.contains("settled: settled_epoch(),"));
     }
 
-    /// r15-ovl-perf-rows 源码锁：胶囊的三路输入都在借用上比较 / 只取本张，不再每帧 `.cloned()` 整张再比较。
+    /// r15-ovl-perf-rows 源码锁：胶囊的两路宿主输入与标记 VM 都在借用上比较，不再每帧 `.cloned()` 整张再比较。
     #[test]
     fn chip_inputs_are_narrow() {
         fn body(anchor: &str) -> &'static str {
@@ -1285,7 +1284,6 @@ mod tests {
         let chip = body("fn marker_chip(");
         assert_eq!(chip.matches("memo_step(prev, ").count(), 2);
         assert!(!chip.contains(".cloned()"));
-        assert!(chip.contains("drop: drop.get(),"));
         let vm = body("fn markers_vm(");
         assert!(vm.contains("memo_step(prev, next)"));
         assert!(!vm.contains(concat!("hand_markers", ".clone()")));

@@ -185,22 +185,20 @@ fn tip_of(b: &CounterBadgeVM) -> Option<&UiText> {
     b.tip.as_ref()
 }
 
-/// 徽章的一段文案（r15-ovl-perf-rows）：先收窄到本段的 `UiText`（[`memo_step`]：徽章别的字段变了——多半只是数值——
-/// 不克隆、不通知），再只在它或语言变了时渲染（缺省空串）。改前标签 / 数值 / 提示三段各订阅整枚徽章，任一字段变了三段
-/// 都重渲染一遍（每段还克隆一次语言串）。`pick` 用函数指针：三段共用一份单态化。
+/// 徽章的一段文案（r15-ovl-perf-rows）：本枚徽章或语言变了时渲染（缺省空串）。改前三段各写一份闭包、每段 `lang.get()`
+/// 克隆一次语言串；改后 `lang.with` 不克隆，`pick` 用函数指针、三段共用一份单态化（体积不增）。不再按本段 `UiText`
+/// 二级收窄：那要多一种 `Memo<Option<UiText>>` 值类型的单态化，省下的只是数值变时标签的一次渲染。
 fn badge_text(
     tr: Tr,
     lang: Memo<String>,
     item: Memo<Option<CounterBadgeVM>>,
     pick: fn(&CounterBadgeVM) -> Option<&UiText>,
 ) -> Memo<String> {
-    let src = Memo::new_owning(move |prev: Option<Option<UiText>>| {
-        item.with(|i| memo_step(prev, i.as_ref().and_then(pick)))
-    });
     Memo::new(move |_| {
         lang.with(|lang| {
-            src.with(|t| {
-                t.as_ref()
+            item.with(|i| {
+                i.as_ref()
+                    .and_then(pick)
                     .map(|t| ui_text::render(tr, t, lang))
                     .unwrap_or_default()
             })
