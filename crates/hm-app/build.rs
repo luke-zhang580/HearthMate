@@ -216,9 +216,37 @@ fn main() {
         std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| ".".into()),
     );
     warn_if_stage_is_stale(&manifest_dir.join("../../dist"));
+    let windows = if embed_app_manifest_msvc(&manifest_dir) {
+        tauri_build::WindowsAttributes::new_without_app_manifest()
+    } else {
+        tauri_build::WindowsAttributes::new()
+    };
     tauri_build::try_build(
         tauri_build::Attributes::new()
+            .windows_attributes(windows)
             .app_manifest(tauri_build::AppManifest::new().commands(&IPC_COMMANDS)),
     )
     .expect("tauri-build 失败");
+}
+
+/// msvc 目标：Windows 应用清单（`windows/app.manifest`）改由链接器嵌进**所有**可执行产物，返回 `true`。
+///
+/// tauri-build 缺省把清单编进资源，经 embed-resource 的 `cargo:rustc-link-arg-bins` 只链进 `[[bin]]`；
+/// lib 单测与 `tests/*.rs` 的测试二进制因此没有 Common-Controls v6 依赖，加载到 comctl32 v5，
+/// 进程一启动就以 `STATUS_ENTRYPOINT_NOT_FOUND`（0xc0000139，`TaskDialogIndirect` 等 v6 才有的入口）
+/// 退出，一个用例都跑不到。`cargo:rustc-link-arg` 作用于本 crate 的全部链接目标（bin / 单测 / 集成测试），
+/// 此时 tauri-build 那份就得关掉（`new_without_app_manifest`），否则 bin 里两份 RT_MANIFEST 冲突。
+/// 清单内容与 tauri-build 2.x 缺省（`src/windows-app-manifest.xml`）逐字一致，发布包行为不变。
+/// gnu 交叉目标（只做 clippy、不跑测试）沿用 tauri-build 缺省，`/MANIFEST*` 是 link.exe 专有参数。
+fn embed_app_manifest_msvc(manifest_dir: &std::path::Path) -> bool {
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if target_os != "windows" || target_env != "msvc" {
+        return false;
+    }
+    let manifest = manifest_dir.join("windows/app.manifest");
+    println!("cargo:rerun-if-changed={}", manifest.display());
+    println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+    println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+    true
 }
