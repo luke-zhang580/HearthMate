@@ -480,16 +480,22 @@ pub(super) fn preview_patch(env: SettingsCtx, patch: &Map<String, Value>) {
 }
 
 /// 帧回流时重算原因行（TS `renderSettings` 每轮的 `applyLiveSkin(s)`；签名没变即跳过）。
+///
+/// 签名只随它的输入重算：落盘设置（`env.frame` 按值去重，12 个皮肤键与 `overlayOpacity`）、语言（换语言时 `Tr` 先换）、系统
+/// 深浅色。LOG-r12 §6.2 P4：此前订阅整帧，每个热帧都克隆 12 个皮肤键（高级层最大 64 KB）再比一遍。
 fn install_live_notes(env: SettingsCtx) {
     let state = env.app.state;
     let sig = Memo::new(move |_| {
-        state.with(|s| {
+        env.frame.track();
+        let _lang = env.app.tr.tracked();
+        let light = crate::skin::prefers_light();
+        state.with_untracked(|s| {
             s.as_ref().map(|s| {
                 LiveSig::new(
                     SkinSettings::from_settings(&s.settings),
                     &s.settings,
                     &s.lang,
-                    crate::skin::prefers_light(),
+                    light,
                 )
             })
         })

@@ -65,8 +65,12 @@ struct Marks {
 pub(super) fn gallery(env: SettingsCtx) -> impl IntoView {
     let tr = env.app.tr;
     let state = env.app.state;
+    // 三个标记只随落盘设置重算（`env.frame` 按值去重，热帧里设置没变就不通知；LOG-r12 §6.2 P4：此前每个热帧都克隆一遍
+    // ≤16 KB 的快照槽位、再整段解析一次 JSON 判「恢复上一个」可用）
+    let frame = env.frame;
     let slot = Memo::new(move |_| {
-        state.with(|s| {
+        frame.track();
+        state.with_untracked(|s| {
             s.as_ref().map(|s| {
                 (
                     custom_id(&s.settings.skin_preset).to_owned(),
@@ -77,20 +81,18 @@ pub(super) fn gallery(env: SettingsCtx) -> impl IntoView {
     });
     let marks = Marks {
         selected: Memo::new(move |_| {
-            state.with(|s| {
+            frame.track();
+            state.with_untracked(|s| {
                 s.as_ref()
                     .map(|s| s.settings.skin_preset.clone())
                     .unwrap_or_default()
             })
         }),
+        // 快照槽位变了才解析
         restore_on: Memo::new(move |_| {
-            state.with(|s| {
-                s.as_ref().is_some_and(|s| {
-                    has_snapshot(
-                        &s.settings.prev_settings_snapshot,
-                        SettingsSnapshotKind::Skin,
-                        is_skin_key,
-                    )
+            slot.with(|s| {
+                s.as_ref().is_some_and(|(_, snapshot)| {
+                    has_snapshot(snapshot, SettingsSnapshotKind::Skin, is_skin_key)
                 })
             })
         }),
