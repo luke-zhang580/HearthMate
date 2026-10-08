@@ -26,8 +26,8 @@
 //!
 //! - 副标题 chip 的溢出删减挪到 `requestAnimationFrame` 里量（面板落位 / 宽度由 w4-frame 在同一帧写好之后）；
 //! - 卡图背景同步写入（TS 列表构建期挂 IntersectionObserver 懒加载；与 `CardRow` 同一处差异）；
-//! - 推测行 / 衍生行的行级单句提示只写 `data-tip`：`CardRow` 的原生 `title` 由组件自己按键值表管理，透传的 `title`
-//!   会被它抹掉（`CardRow` 缺「行级单句提示」通道，报告「缺口」一节）。
+//! - 推测行 / 衍生行的行级单句提示（TS `setTip(row, …)`）拆两半：`data-tip` 经行根透传，原生 `title` 走
+//!   `CardRowData.tip`（`CardRow` 的行根 `title` 归组件管，透传的会被抹掉；w4-parity-audit-b #30）。
 
 mod guess;
 mod hand;

@@ -338,11 +338,17 @@ fn install_relayout(
     layout: RwSignal<ChipLayout>,
 ) {
     let queued = Rc::new(Cell::new(false));
+    // 只跟会改胶囊尺寸的两项设置（w4-parity-audit-b §8 R9：订阅整份 settings 时拖拽回显等任一设置变化都多量一轮）
+    let sizing = Memo::new(move |_| {
+        ctx.frame
+            .settings
+            .with(|s| s.as_ref().map(|s| (s.overlay_font_scale, s.overlay_scale)))
+    });
     Effect::new(move |_| {
         let n = vm.with(|v| v.as_ref().map_or(0, |v| v.chips.len()));
         let _dict = ctx.tr.tracked();
         vp.track();
-        ctx.frame.settings.track();
+        sizing.track();
         if n == 0 {
             if layout.with_untracked(|l| !l.drops.is_empty()) {
                 layout.set(ChipLayout::default());
@@ -1020,6 +1026,19 @@ mod tests {
             ..entered(6)
         };
         assert_eq!(chip_tip_rows(tr, &c, &renamed)[1].1, "回合 6");
+    }
+
+    /// 源码锁（§8 R9）：错排重量只跟字号倍率 / 悬浮层大小两项设置，不订阅整份 settings。
+    #[test]
+    fn relayout_tracks_only_sizing_settings() {
+        let src = include_str!("hand_markers.rs");
+        let body = src
+            .split("fn install_relayout(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(body.contains("sizing.track()"));
+        assert!(!body.contains(concat!("settings", ".track()")));
     }
 
     /// 源码锁（w4-parity-audit-b §8 R1）：胶囊列表是按下标的带键 `<For>`，对手抽 / 打一张不整列重建。
