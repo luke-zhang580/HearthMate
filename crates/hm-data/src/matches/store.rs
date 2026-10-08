@@ -390,22 +390,32 @@ fn lite_record(mut record: MatchRecord) -> MatchRecord {
 /// 队列的 20:00 那局在 20:30 重投成功时排到了 20:20 那局之后，战绩表把它显示成最新一局，滚动归档
 /// 也按插入序淘汰。从尾部往回找——实时对局几乎总是最新的，一步就停；同刻的记录保持先来后到。
 /// 对旧版本留下的乱序数组同样有确定结果（重放与实时写入走同一条规则，顺序一致）。
-fn insert_by_ts(records: &mut Vec<MatchRecord>, rec: MatchRecord) {
+///
+/// 返回插入的下标（M-09：活动集键记忆据此同步，[`KeyEdit::Inserted`]）。
+fn insert_by_ts(records: &mut Vec<MatchRecord>, rec: MatchRecord) -> usize {
     let at = records
         .iter()
         .rposition(|r| r.ts <= rec.ts)
         .map_or(0, |i| i + 1);
     records.insert(at, rec);
+    at
 }
 
 /// 用 `rec` 顶替第 `index` 条（IR2-I-09）：时刻没变原位替换；变了（旧记录顶替的整日偏差容忍）
 /// 就挪到新时刻的位置，免得活动集的时间升序被一条改过时刻的记录打破。
-fn replace_keeping_ts_order(records: &mut Vec<MatchRecord>, index: usize, rec: MatchRecord) {
+///
+/// 返回顶替后的下标（M-09：[`KeyEdit::Moved`]；时刻没变时就是 `index`）。
+fn replace_keeping_ts_order(
+    records: &mut Vec<MatchRecord>,
+    index: usize,
+    rec: MatchRecord,
+) -> usize {
     if records[index].ts == rec.ts {
         records[index] = rec;
+        index
     } else {
         records.remove(index);
-        insert_by_ts(records, rec);
+        insert_by_ts(records, rec)
     }
 }
 
@@ -532,6 +542,53 @@ fn summary_cache_key(filter: Option<&MatchFilter>, include_archived: bool) -> St
     )
 }
 
+/// 活动集去重键的内存记忆（M-09 / NEW-r13-host-02）：与 [`MatchStore::records`] 逐下标对齐的
+/// [`match_record_key`]。
+///
+/// 旧实现每次「含归档」的范围（摘要 / 回包 / 分页 / 对阵矩阵 / 归档行查找）都为活动集逐条现算键：无
+/// `sourceKey` 的旧记录每条一次 JSON + SHA-256（约 120 µs，2000 条约 245 ms，持 matches 锁）。现在
+/// 第一次用到时建一次，之后由写入点增量维护（[`MatchStore::sync_active_keys`]）。
+///
+/// **只是内存派生物**：不改写 `sourceKey`、不落盘（`legacy:` 键已写进 WAL 的 note / sidecar / trim 行并被
+/// TS 版读回，见 `record.rs` 模块头），键的口径仍是 [`match_record_key`] 本身。
+///
+/// 失效（宁慢不错）：
+/// - `rev` 是记忆对齐到的数据代次。写入点同步后置 `synced`，[`MatchStore::bump_revision`] 见到 `synced`
+///   才把 `rev` 跟到新代次，否则整份作废——漏了同步的写入点只会让下一次现建，不会用到旧键；
+/// - 用之前再核一次代次与条数（[`MatchStore::live_active_keys`]），对不上就现建；
+/// - 开档（快照 / WAL 重放 / 排序 / 开档裁剪都不维护）、清除成功、清除中断还原后的重开都从「没有记忆」起。
+#[derive(Debug)]
+struct ActiveKeys {
+    keys: Vec<String>,
+    /// 对齐到的数据代次（[`MatchStore::revision`]）。
+    rev: u64,
+    /// 本代次内的写入已同步进 `keys`（写入点置位、`bump_revision` 消费）。
+    synced: bool,
+}
+
+/// 写入点对活动集做了什么（[`MatchStore::sync_active_keys`]）；下标都是改完之后 `records` 里的下标。
+#[derive(Debug, Clone, Copy)]
+enum KeyEdit {
+    /// 第 `at` 条是新插入的（[`insert_by_ts`] 的返回值）。
+    Inserted(usize),
+    /// 第 `from` 条被顶替、移到了 `to`（[`replace_keeping_ts_order`] 的返回值；时刻没变时 `from == to`）。
+    Moved { from: usize, to: usize },
+    /// 第 `at` 条整条换了，下标不变（重放合并）。
+    Replaced(usize),
+    /// 最旧的 `n` 条移出了活动集（滚动归档）。
+    Drained(usize),
+    /// 只改了不进键的字段（笔记 / 侧车分数 / 对手原型，见 [`super::record::match_identity_payload`]）。
+    Unchanged,
+}
+
+/// [`match_record_key`] 已知时的 [`record_matches_key`]（同一口径：键相同，或旧记录额外接受 `ts:<ts>`）。
+/// 活动集的键取自记忆、归档一侧取自缓存，都不必再为旧记录算一遍 SHA-256。
+fn known_key_hits(record: &MatchRecord, record_key: &str, key: &str) -> bool {
+    record_key == key
+        || (record.source_key.as_ref().is_none_or(String::is_empty)
+            && key == format!("ts:{}", record.ts))
+}
+
 /// 战绩存储。
 #[derive(Debug)]
 pub struct MatchStore {
@@ -559,6 +616,10 @@ pub struct MatchStore {
     deck_stats_index: Option<DeckStatsIndex>,
     /// 投影真正建过几次（回归测试：一次修订内 200 套卡组只建一次）
     deck_stats_index_builds: u64,
+    /// 活动集去重键的内存记忆（M-09，[`ActiveKeys`]）：`None` = 还没建或已作废，用到时现建。
+    active_keys: Option<ActiveKeys>,
+    /// 记忆真正现建过几次（回归测试：落库 / 滚动 / 改笔记之后不重建）
+    active_keys_builds: u64,
     archive_cache: Option<ArchiveCache>,
     archive_index_cache: Option<MatchArchiveIndex>,
     fingerprint_cache: IndexMap<String, Option<String>>,
@@ -711,6 +772,8 @@ impl MatchStore {
             deck_stats_cache: IndexMap::new(),
             deck_stats_index: None,
             deck_stats_index_builds: 0,
+            active_keys: None,
+            active_keys_builds: 0,
             archive_cache: None,
             archive_index_cache: None,
             fingerprint_cache: IndexMap::new(),
@@ -804,6 +867,9 @@ impl MatchStore {
         if !store.records.is_sorted_by_key(|r| r.ts) {
             store.records.sort_by_key(|r| r.ts);
         }
+        // M-09：快照读入 / WAL 重放 / 排序都不维护活动集键记忆（也不经 bump_revision），开档裁剪之前统一
+        // 从「没有记忆」起（裁剪按需现算被裁那几条的键），第一次用到时再建
+        store.active_keys = None;
         // D-01 升级路径：旧版本可能留下 2000–5000 条。读入后先归档、再压缩快照，
         // 让磁盘立刻反映裁剪结果，避免下次启动重复归档同一批。
         // A3-03：还原未完成时归档 / 快照可能下次被副本覆盖，先不动
@@ -914,7 +980,118 @@ impl MatchStore {
         self.summary_reply_cache.clear();
         self.deck_stats_cache.clear();
         self.deck_stats_index = None;
+        // M-09：活动集键记忆——本次写入已在写入点同步（sync_active_keys）的跟到新代次，没同步的整份作废
+        // （下次用到时现建：漏了同步的写入点只会慢一次，不会拿旧键去重）
+        let rev = self.revision;
+        self.active_keys = self
+            .active_keys
+            .take()
+            .filter(|memo| memo.synced && memo.rev + 1 == rev)
+            .map(|memo| ActiveKeys {
+                rev,
+                synced: false,
+                ..memo
+            });
         // 归档缓存按文件字节数自失效，这里不必清；清空战绩走 clear_all 显式重置
+    }
+
+    /// 活动集键记忆（M-09，[`ActiveKeys`]）：代次与条数都对得上才算数，否则 `None`（调用方现算或现建）。
+    ///
+    /// 单元测试构建里每次都与全量重算逐条对拍——store 的全部用例因此都兼作「增量维护 = 全量重算」的检查。
+    fn live_active_keys(&self) -> Option<&[String]> {
+        let memo = self
+            .active_keys
+            .as_ref()
+            .filter(|memo| memo.rev == self.revision && memo.keys.len() == self.records.len())?;
+        #[cfg(test)]
+        assert_eq!(
+            memo.keys,
+            self.records
+                .iter()
+                .map(match_record_key)
+                .collect::<Vec<String>>(),
+            "M-09：活动集键记忆与全量重算不一致（有写入点漏了 sync_active_keys）"
+        );
+        Some(memo.keys.as_slice())
+    }
+
+    /// 确保活动集键记忆可用：没有或对不上就整份现建一次（旧记录 2000 条约 245 ms，之后增量维护）。
+    fn ensure_active_keys(&mut self) {
+        if self.live_active_keys().is_some() {
+            return;
+        }
+        self.active_keys = Some(ActiveKeys {
+            keys: self.records.iter().map(match_record_key).collect(),
+            rev: self.revision,
+            synced: false,
+        });
+        self.active_keys_builds += 1;
+    }
+
+    /// 活动集的键（与 `records` 逐下标对齐）：有记忆就借用，没有就现算一份（不建记忆）。
+    /// 热路径先调 [`MatchStore::ensure_active_keys`]，这里就总是借用。
+    fn active_keys_view(&self) -> std::borrow::Cow<'_, [String]> {
+        match self.live_active_keys() {
+            Some(keys) => std::borrow::Cow::Borrowed(keys),
+            None => std::borrow::Cow::Owned(self.records.iter().map(match_record_key).collect()),
+        }
+    }
+
+    /// 写入点同步活动集键记忆（M-09）：紧跟在改 `records` 之后、[`MatchStore::bump_revision`] 之前调用。
+    ///
+    /// 记忆不在、或不是对齐到本代次的（条数按 `edit` 倒推改动前也要对得上）就丢掉，下次现建；只有新进来 /
+    /// 换掉的那一条要算键（新局都带 `sourceKey`，就是拼一个字符串）。
+    fn sync_active_keys(&mut self, edit: KeyEdit) {
+        let rev = self.revision;
+        let now = self.records.len();
+        let before = match edit {
+            KeyEdit::Inserted(_) => now.checked_sub(1),
+            KeyEdit::Drained(n) => now.checked_add(n),
+            KeyEdit::Moved { .. } | KeyEdit::Replaced(_) | KeyEdit::Unchanged => Some(now),
+        };
+        let aligned = self
+            .active_keys
+            .as_ref()
+            .is_some_and(|memo| memo.rev == rev && Some(memo.keys.len()) == before);
+        if !aligned {
+            self.active_keys = None;
+            return;
+        }
+        let Some(memo) = self.active_keys.as_mut() else {
+            return;
+        };
+        match edit {
+            KeyEdit::Inserted(at) => memo.keys.insert(at, match_record_key(&self.records[at])),
+            KeyEdit::Moved { from, to } => {
+                memo.keys.remove(from);
+                memo.keys.insert(to, match_record_key(&self.records[to]));
+            }
+            KeyEdit::Replaced(at) => memo.keys[at] = match_record_key(&self.records[at]),
+            KeyEdit::Drained(n) => {
+                memo.keys.drain(..n);
+            }
+            KeyEdit::Unchanged => {}
+        }
+        memo.synced = true;
+    }
+
+    /// 活动集里第一条命中 `key` 的下标（[`record_matches_key`] 口径；键取自记忆，M-09）。
+    fn active_position(&mut self, key: &str) -> Option<usize> {
+        self.ensure_active_keys();
+        let keys = self.active_keys_view();
+        self.records
+            .iter()
+            .zip(keys.iter())
+            .position(|(record, record_key)| known_key_hits(record, record_key, key))
+    }
+
+    /// 活动集全部去重键（[`match_record_key`]，M-09：取自内存记忆，不再逐条现算）。
+    ///
+    /// `get-match-page`（含归档）据此标出哪几行来自归档：旧实现由调用方在 matches 锁内对 `records()`
+    /// 逐条算键，无 `sourceKey` 的旧记录每条一次 JSON + SHA-256，与范围里的去重各付一遍。
+    pub fn active_key_set(&mut self) -> std::collections::HashSet<String> {
+        self.ensure_active_keys();
+        self.active_keys_view().iter().cloned().collect()
     }
 
     /* ─────────────────────────── 归档可查（D4） ─────────────────────────── */
@@ -953,19 +1130,22 @@ impl MatchStore {
             return on_disk.unwrap_or_else(MatchArchiveIndex::empty);
         }
         let tz = self.tz;
+        // M-09：活动集的键取自记忆（旧实现每次重建索引都逐条现算）
+        self.ensure_active_keys();
         // IR-C-07：与「含归档」的范围同口径去重——归档内同键只算最后一条、活动集里也有的不算
         // （旧实现逐行计数：「已归档 N 局」大于勾上「含归档」后实际多出的局数）
         let index = match self.archive_cache.as_ref() {
             Some(cache) => {
-                let active: std::collections::HashSet<String> =
-                    self.records.iter().map(match_record_key).collect();
+                let keys = self.active_keys_view();
+                let active: std::collections::HashSet<&str> =
+                    keys.iter().map(String::as_str).collect();
                 archive_index_from_iter(
                     cache
                         .entries
                         .iter()
                         .enumerate()
                         .filter(|(i, e)| {
-                            cache.kept.get(&e.key) == Some(i) && !active.contains(&e.key)
+                            cache.kept.get(&e.key) == Some(i) && !active.contains(e.key.as_str())
                         })
                         .map(|(_, e)| &e.lite),
                     size,
@@ -1091,22 +1271,28 @@ impl MatchStore {
     ///
     /// 去重（B4-04②）：同一局同时在活动集与归档时（恢复旧备份 / 「归档已写、Trim WAL 未写」
     /// 的崩溃窗口）以活动集为准；归档内同键多次只留最后一条。
+    ///
+    /// M-09（NEW-r13-host-02）：活动集的键取自内存记忆（[`ActiveKeys`]）。旧实现每次调用都为活动集逐条现算
+    /// [`match_record_key`]，无 `sourceKey` 的旧记录每条一次 JSON + SHA-256（2000 条约 245 ms）——每次落库后、
+    /// 每个新筛选、每次 `page(含归档)` / `archetype_matrix(含归档)` / 归档行查找都再付一遍。
     fn scope(&mut self, include_archived: bool) -> Vec<Slot> {
-        let archived = include_archived && self.ensure_archive_cache();
-        let mut out = Vec::with_capacity(self.records.len());
-        if archived {
-            if let Some(cache) = self
+        let archived = include_archived
+            && self.ensure_archive_cache()
+            && self
                 .archive_cache
                 .as_ref()
-                .filter(|c| !c.entries.is_empty())
-            {
-                let active: std::collections::HashSet<String> =
-                    self.records.iter().map(match_record_key).collect();
-                out.reserve(cache.entries.len());
-                for (i, entry) in cache.entries.iter().enumerate() {
-                    if cache.kept.get(&entry.key) == Some(&i) && !active.contains(&entry.key) {
-                        out.push(Slot::Archived(i));
-                    }
+                .is_some_and(|c| !c.entries.is_empty());
+        if archived {
+            self.ensure_active_keys();
+        }
+        let mut out = Vec::with_capacity(self.records.len());
+        if let Some(cache) = self.archive_cache.as_ref().filter(|_| archived) {
+            let keys = self.active_keys_view();
+            let active: std::collections::HashSet<&str> = keys.iter().map(String::as_str).collect();
+            out.reserve(cache.entries.len());
+            for (i, entry) in cache.entries.iter().enumerate() {
+                if cache.kept.get(&entry.key) == Some(&i) && !active.contains(entry.key.as_str()) {
+                    out.push(Slot::Archived(i));
                 }
             }
         }
@@ -1125,15 +1311,17 @@ impl MatchStore {
         }
     }
 
-    /// 游标命中（TS `recordMatchesKey`）；归档一侧用预存的键。
-    fn slot_matches_key(&self, slot: Slot, key: &str) -> bool {
+    /// 游标命中（TS `recordMatchesKey`）；归档一侧用预存的键，活动集一侧用 `active_keys`（与 `records`
+    /// 逐下标对齐，[`MatchStore::active_keys_view`]；M-09）——缺这一下标时退回现算。
+    fn slot_matches_key(&self, slot: Slot, key: &str, active_keys: &[String]) -> bool {
         match slot {
-            Slot::Active(i) => record_matches_key(&self.records[i], key),
+            Slot::Active(i) => match active_keys.get(i) {
+                Some(record_key) => known_key_hits(&self.records[i], record_key, key),
+                None => record_matches_key(&self.records[i], key),
+            },
             Slot::Archived(i) => self.archive_cache.as_ref().is_some_and(|cache| {
                 let entry = &cache.entries[i];
-                entry.key == key
-                    || (entry.lite.source_key.as_ref().is_none_or(String::is_empty)
-                        && key == format!("ts:{}", entry.lite.ts))
+                known_key_hits(&entry.lite, &entry.key, key)
             }),
         }
     }
@@ -1245,9 +1433,12 @@ impl MatchStore {
         let total = hits.len();
         let mut end = total.saturating_sub(safe_offset);
         if let Some(before) = before.filter(|b| !b.is_empty()) {
+            // M-09：活动集一侧的键取自记忆（旧实现倒着找时逐条现算，旧记录每条一次 SHA-256）
+            self.ensure_active_keys();
+            let keys = self.active_keys_view();
             // 游标通常在尾部附近（客户端缓存的是最新 N 条），从尾部倒着找
             for i in (0..hits.len()).rev() {
-                if self.slot_matches_key(hits[i], before) {
+                if self.slot_matches_key(hits[i], before, &keys) {
                     end = i;
                     break;
                 }
@@ -1779,7 +1970,8 @@ impl MatchStore {
         let clean = sanitize_match_record(rec).ok_or(MatchStoreError::InvalidRecord)?;
         self.append_wal(&WalOp::Append(Box::new(clean.clone())))?;
         // IR2-I-09：按对局时刻就位（重试队列晚到的旧局不排在最新位置）
-        insert_by_ts(&mut self.records, clean);
+        let at = insert_by_ts(&mut self.records, clean);
+        self.sync_active_keys(KeyEdit::Inserted(at));
         self.bump_revision();
         let should_compact = self.wal_ops >= self.next_compact_at;
         // 超出上限：先归档再移除（归档失败则不裁剪）；快照仍按 WAL 阈值批量压缩。
@@ -1861,10 +2053,14 @@ impl MatchStore {
         }
         self.append_wal(&WalOp::Append(Box::new(clean.clone())))?;
         // IR2-I-09：新局按对局时刻插入；顶替旧记录时刻变了（整日偏差容忍）就挪到新时刻的位置
-        match legacy {
-            Some(index) => replace_keeping_ts_order(&mut self.records, index, clean),
-            None => insert_by_ts(&mut self.records, clean),
-        }
+        let edit = match legacy {
+            Some(index) => KeyEdit::Moved {
+                from: index,
+                to: replace_keeping_ts_order(&mut self.records, index, clean),
+            },
+            None => KeyEdit::Inserted(insert_by_ts(&mut self.records, clean)),
+        };
+        self.sync_active_keys(edit);
         self.bump_revision();
         let should_compact = self.wal_ops >= self.next_compact_at;
         self.trim_to_cap(false);
@@ -1887,7 +2083,11 @@ impl MatchStore {
         }
         let overflow = self.records.len() - MATCH_ACTIVE_RECORDS_MAX;
         let evicted: Vec<MatchRecord> = self.records[..overflow].to_vec();
-        let keys: Vec<String> = evicted.iter().map(match_record_key).collect();
+        // M-09：有记忆就取现成的键（开档裁剪时没有记忆，只现算被裁的这几条）
+        let keys: Vec<String> = match self.live_active_keys() {
+            Some(active) => active[..overflow].to_vec(),
+            None => evicted.iter().map(match_record_key).collect(),
+        };
         let already = self.archived_keys_among(&keys, check_archive);
         let (fresh, fresh_keys): (Vec<MatchRecord>, Vec<String>) = evicted
             .into_iter()
@@ -1917,6 +2117,7 @@ impl MatchStore {
             tracing::warn!("[matches] 归档后的 trim 记录写入失败（下次启动再裁剪这一批）：{error}");
         }
         self.records.drain(..overflow);
+        self.sync_active_keys(KeyEdit::Drained(overflow));
         if let Some(placed) = placed {
             self.note_archive_appended(fresh, fresh_keys, &placed);
         }
@@ -1998,16 +2199,16 @@ impl MatchStore {
     /// 活动集里找，归档行必然「找不到」。归档一侧与 [`MatchStore::page`] 同口径去重（同键留最后一条、
     /// 活动集里有的以活动集为准），整条按位置从文件回读（回读不到退回轻量投影）。
     pub fn find_record(&mut self, key: &str, include_archived: bool) -> Option<MatchRecord> {
-        if let Some(found) = self.records.iter().find(|r| record_matches_key(r, key)) {
-            return Some(found.clone());
+        if let Some(index) = self.active_position(key) {
+            return Some(self.records[index].clone());
         }
         if !include_archived || key.is_empty() {
             return None;
         }
-        let hit =
-            self.scope(true).into_iter().rev().find(|slot| {
-                matches!(slot, Slot::Archived(_)) && self.slot_matches_key(*slot, key)
-            })?;
+        // 只找归档行：活动集一侧不用键（传空表）
+        let hit = self.scope(true).into_iter().rev().find(|slot| {
+            matches!(slot, Slot::Archived(_)) && self.slot_matches_key(*slot, key, &[])
+        })?;
         self.materialize(&[hit]).into_iter().next()
     }
 
@@ -2020,16 +2221,18 @@ impl MatchStore {
     /// WAL 追加失败（压缩失败只记 issue，IR-C-16）。
     pub fn set_note(&mut self, key: &str, note: &str) -> Result<bool, MatchStoreError> {
         self.ensure_writable()?;
-        let Some(index) = self.records.iter().position(|r| record_matches_key(r, key)) else {
+        let Some(index) = self.active_position(key) else {
             return Ok(false);
         };
         let clean = super::record::clip_utf16(note, 100_000);
-        let record_key = match_record_key(&self.records[index]);
+        let record_key = self.active_keys_view()[index].clone();
         self.append_wal(&WalOp::NoteByKey {
             key: record_key,
             note: clean.clone(),
         })?;
         self.records[index].note = Some(clean);
+        // 笔记不进身份载荷：键不变
+        self.sync_active_keys(KeyEdit::Unchanged);
         self.bump_revision();
         if self.wal_ops >= self.next_compact_at {
             self.compact_after_write();
@@ -2048,7 +2251,7 @@ impl MatchStore {
         rank: Option<&Value>,
     ) -> Result<bool, MatchStoreError> {
         self.ensure_writable()?;
-        let Some(index) = self.records.iter().position(|r| record_matches_key(r, key)) else {
+        let Some(index) = self.active_position(key) else {
             return Ok(false);
         };
         let next_bg = bg_rating
@@ -2060,7 +2263,7 @@ impl MatchStore {
         if !write_bg && !write_rank {
             return Ok(false);
         }
-        let record_key = match_record_key(&self.records[index]);
+        let record_key = self.active_keys_view()[index].clone();
         self.append_wal(&WalOp::Sidecar {
             key: record_key,
             bg_rating: if write_bg { next_bg } else { None },
@@ -2072,6 +2275,8 @@ impl MatchStore {
         if write_rank {
             self.records[index].rank = next_rank;
         }
+        // 侧车分数不进身份载荷：键不变
+        self.sync_active_keys(KeyEdit::Unchanged);
         self.bump_revision();
         if self.wal_ops >= self.next_compact_at {
             self.compact_after_write();
@@ -2116,6 +2321,8 @@ impl MatchStore {
         if filled == 0 {
             return Ok(0);
         }
+        // 对手原型不进身份载荷：键不变
+        self.sync_active_keys(KeyEdit::Unchanged);
         self.bump_revision();
         self.compact()?;
         Ok(filled)
@@ -2198,6 +2405,8 @@ impl MatchStore {
         }
         self.append_wal(&WalOp::Append(Box::new(merged.clone())))?;
         self.records[index] = merged;
+        // sourceKey 沿用原记录，键通常不变；照样按整条换过同步（新键只是拼一个字符串）
+        self.sync_active_keys(KeyEdit::Replaced(index));
         self.bump_revision();
         Ok(())
     }
@@ -2409,7 +2618,9 @@ impl MatchStore {
                         inherit_unknown_fields(&mut next, &self.records[index]);
                         replace_keeping_ts_order(&mut self.records, index, next);
                     }
-                    None => insert_by_ts(&mut self.records, clean.clone()),
+                    None => {
+                        insert_by_ts(&mut self.records, clean.clone());
+                    }
                 }
             }
             WalOp::NoteByKey { key, note } => self.apply_note(key, note),
@@ -2651,6 +2862,8 @@ impl MatchStore {
         ) {
             Ok(()) => {
                 self.records = Vec::new();
+                // M-09：活动集键记忆随活动集一起清空（失败分支内存仍是 prev，记忆照旧对齐、不动）
+                self.active_keys = None;
                 self.snapshot_load_failed = false;
                 self.wal_ops = 0;
                 self.next_compact_at = MAX_WAL_OPS;
@@ -4774,3 +4987,8 @@ mod tests {
 #[cfg(test)]
 #[path = "store_archetype_tests.rs"]
 mod archetype_tests;
+
+/// M-09（NEW-r13-host-02）：活动集去重键内存记忆的对拍 / 失效条件测试（单独成文件，免与本文件的大测试块冲突）。
+#[cfg(test)]
+#[path = "store_active_keys_tests.rs"]
+mod active_keys_tests;
