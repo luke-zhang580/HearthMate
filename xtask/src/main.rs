@@ -72,6 +72,11 @@ const TASKS: &[Task] = &[
         about: "hm-ui 主窗包 trunk 构建，--dev / --locked / --force（scripts/build-ui.mjs）",
     },
     Task {
+        names: &["stage-tauri", "stage-tauri-frontend", "stage:tauri"],
+        run: tasks::stage_tauri::run,
+        about: "装配 Tauri 前端 dist/tauri（TS 两棵树 + hm-ui 主窗，CSP 与自检）（scripts/stage-tauri-frontend.mjs）",
+    },
+    Task {
         names: &[
             "gen-contract-fixture",
             "contract-fixture",

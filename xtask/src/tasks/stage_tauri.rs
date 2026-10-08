@@ -1,0 +1,775 @@
+//! `scripts/stage-tauri-frontend.mjs` 的移植（r14-xtask-port）：Tauri 前端资产装配（`tauri.conf.json` 的
+//! beforeDev / beforeBuild 末步）。
+//!
+//! 做的事照抄 JS 版（理由全文见其头注释）：
+//! 1. 把 TS 的两棵产物树 `dist/{renderer,shared}` 并进旁路目录 `dist/.tauri-next-<pid>/{renderer,shared}`（shared
+//!    跳过声明件、增量缓存、sourcemap 与对拍向量），两份 TS 页的 CSP 追加 Tauri 专属来源，并校验每个相对 import
+//!    都落在 frontendDist 内；
+//! 2. 主窗是 WASM 时把 hm-ui 产物（`crates/hm-ui/dist`）按排除表装配到旁路树根，主窗页同样追加 CSP 并整体自检
+//!    （CSP 必须与 tauri.conf.json 的 `app.security.csp` 逐字相同）；hm-ui 源比产物新时只告警；
+//! 3. 「禁止进包」检查（IR2-H-16）后发布到 `dist/tauri`：不先删 live 目录，运行时文件先覆盖、入口 HTML 最后覆盖，
+//!    再清掉新树里没有的旧文件。
+//!
+//! **批 5 去 TS 时**：第 1 步（[`stage_ts_trees`]、`SHARED_SKIP`、两份 TS 页）随 TS 渲染层整段删除，第 2、3 步留下
+//! （届时提示文本里的 `npm run build:ui` 改成 `cargo xtask build-ui`）。迁移期两版并存，文本与 JS 版逐字相同。
+//!
+//! 用法：`cargo xtask stage-tauri`（参数忽略，同 JS 版）。
+//! 与 JS 版的差别：失败时打印 `[xtask stage-tauri] <原因>`（JS 是未捕获异常的栈），退出码同为 1；源树里的符号链接
+//! 按所指内容复制（Node `cpSync` 缺省复制链接本身）。
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::Value;
+
+use crate::bundle_guard;
+use crate::main_window::{self, MainBuild, HM_UI_DIST, MAIN_PAGE_TS, MAIN_PAGE_WASM};
+use crate::util;
+
+/// 装配根（相对仓库根）。
+const STAGE_DIR: &str = "dist/tauri";
+
+/// Tauri 下必须追加的 CSP 来源，按指令分组（顺序即 JS 对象的键序）。依据见 JS 版注释（tauri 2.11.5 源码）。
+const TAURI_CSP_ADDITIONS: [(&str, &[&str]); 5] = [
+    (
+        "default-src",
+        &[
+            "tauri:",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+        ],
+    ),
+    (
+        "script-src",
+        &[
+            "tauri:",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+        ],
+    ),
+    (
+        "style-src",
+        &[
+            "tauri:",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+        ],
+    ),
+    (
+        "img-src",
+        &[
+            "tauri:",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+            "http://card-art.localhost",
+            "https://card-art.localhost",
+            "asset:",
+            "http://asset.localhost",
+            "https://asset.localhost",
+        ],
+    ),
+    (
+        "connect-src",
+        &[
+            "ipc:",
+            "http://ipc.localhost",
+            "https://ipc.localhost",
+            "tauri:",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+        ],
+    ),
+];
+
+/// 共享层不进前端资产的后缀（声明件、增量缓存、sourcemap、只有测试读的对拍向量）。
+const SHARED_SKIP: [&str; 4] = [".d.ts", ".tsbuildinfo", ".map", "contract/vectors.js"];
+/// 入口 HTML：最后覆盖（见 [`publish_stage`]）；根 `index.html` 是 WASM 主窗页，只在主窗是 WASM 时有。
+const HOST_FILES: [&str; 3] = [
+    "renderer/index.html",
+    "renderer/overlay.html",
+    MAIN_PAGE_WASM,
+];
+/// hm-ui 产物的源（相对仓库根）：任何一项比产物新就告警。
+const HM_UI_SOURCES: [&str; 9] = [
+    "crates/hm-ui/src",
+    "crates/hm-ui/index.html",
+    "crates/hm-ui/boot.js",
+    "crates/hm-ui/Trunk.toml",
+    "crates/hm-ui/Cargo.toml",
+    "crates/hm-contract/src",
+    "src/renderer/styles",
+    "src/renderer/assets",
+    "src/renderer/icons.svg",
+];
+
+// ── CSP ─────────────────────────────────────────────────────────────────────────
+
+/// `"a 'self'; b x"` → `[(a, ['self']), (b, [x])]`（保序，供原样回写）。
+fn parse_csp(csp: &str) -> Vec<(String, Vec<String>)> {
+    csp.split(';')
+        .map(util::js_trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut words = part
+                .split(util::is_js_space)
+                .filter(|w| !w.is_empty())
+                .map(str::to_string);
+            let name = words.next().unwrap_or_default();
+            (name, words.collect())
+        })
+        .collect()
+}
+
+/// 给 CSP 追加 Tauri 来源。`connect-src` 在源码 CSP 里没有显式声明（回落到 `default-src`）时，先用
+/// `default-src` 的 token 做种子——否则新增一条只含 `ipc:` 的 `connect-src` 会收紧其它连接。
+///
+/// 同名指令出现多次时与 JS 的 `new Map(directives)` 同口径：查的、改的都是**最后**一条。
+fn tauri_csp(csp: &str) -> String {
+    let mut directives = parse_csp(csp);
+    let last = |ds: &[(String, Vec<String>)], name: &str| ds.iter().rposition(|(n, _)| n == name);
+    if last(&directives, "connect-src").is_none() {
+        if let Some(i) = last(&directives, "default-src") {
+            let seeded = directives[i].1.clone();
+            directives.push(("connect-src".to_string(), seeded));
+        }
+    }
+    for (name, additions) in TAURI_CSP_ADDITIONS {
+        let Some(i) = last(&directives, name) else {
+            continue;
+        };
+        for token in additions {
+            if !directives[i].1.iter().any(|t| t == token) {
+                directives[i].1.push((*token).to_string());
+            }
+        }
+    }
+    directives
+        .iter()
+        .map(|(name, tokens)| {
+            std::iter::once(name.as_str())
+                .chain(tokens.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// 把 HTML 里第一条 `content="…default-src…"` 换成 Tauri 版；没有就报错。
+fn stage_html(html: &str) -> Result<String, String> {
+    let re = util::js_re(r#"content="([^"]*default-src[^"]*)""#);
+    let Some(m) = re.captures(html).and_then(|c| c.get(1)) else {
+        return Err("HTML 里应有且只有一条 CSP meta，实得 0 条".to_string());
+    };
+    Ok(format!(
+        "{}{}{}",
+        &html[..m.start()],
+        tauri_csp(m.as_str()),
+        &html[m.end()..]
+    ))
+}
+
+// ── 文件树 ───────────────────────────────────────────────────────────────────────
+
+/// 目录下的全部文件（递归；跟随符号链接；同层按字节序，与 Node `readdirSync` 在 POSIX 上一致）。目录不存在返回空。
+fn walk(dir: &Path) -> crate::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    if dir.exists() {
+        walk_into(dir, &mut out)?;
+    }
+    Ok(out)
+}
+
+fn walk_into(dir: &Path, out: &mut Vec<PathBuf>) -> crate::Result<()> {
+    for name in util::sorted_dir_names(dir)? {
+        let full = dir.join(&name);
+        if fs::metadata(&full)?.is_dir() {
+            walk_into(&full, out)?;
+        } else {
+            out.push(full);
+        }
+    }
+    Ok(())
+}
+
+/// `path.relative(root, file)`（`file` 在 `root` 下；分隔符保持本机口径，同 JS 版不替换的地方）。
+fn rel_native(root: &Path, file: &Path) -> String {
+    file.strip_prefix(root)
+        .unwrap_or(file)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// 按字面消去 `.` / `..`（Node `path.join` / `path.resolve` 的规范化；不解析符号链接）。在 Windows 上顺带把
+/// `/` 统一成 `\`。
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// 递归复制（Node `cpSync(from, to, { recursive: true, force: true, filter })`）：`keep(src)` 为假的条目（含目录）
+/// 整个跳过；目标里已有的文件覆盖。
+fn copy_tree(from: &Path, to: &Path, keep: &dyn Fn(&Path) -> bool) -> crate::Result<()> {
+    if !keep(from) {
+        return Ok(());
+    }
+    if fs::metadata(from)?.is_dir() {
+        fs::create_dir_all(to)?;
+        for name in util::sorted_dir_names(from)? {
+            copy_tree(&from.join(&name), &to.join(&name), keep)?;
+        }
+    } else {
+        fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
+/// `rmSync(dir, { recursive: true, force: true })`。
+fn remove_dir_force(dir: &Path) -> crate::Result<()> {
+    match fs::remove_dir_all(dir) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
+        _ => Ok(()),
+    }
+}
+
+/// `rmSync(file, { force: true })`。
+fn remove_file_force(file: &Path) -> crate::Result<()> {
+    match fs::remove_file(file) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
+        _ => Ok(()),
+    }
+}
+
+/// 把已完整自检的旁路树发布到 live stage：不先删 live 目录（开发版 WebView 正从这里取资源），运行时代码先覆盖、
+/// 入口 HTML 最后覆盖，最后才清理新树里不存在的旧文件（空目录留着，同 JS 版）。
+fn publish_stage(next_root: &Path, stage_root: &Path) -> crate::Result<()> {
+    fs::create_dir_all(stage_root)?;
+    copy_tree(next_root, stage_root, &|src| {
+        let rel = rel_native(next_root, src).replace('\\', "/");
+        !HOST_FILES.contains(&rel.as_str())
+    })?;
+    let expected: HashSet<String> = walk(next_root)?
+        .iter()
+        .map(|f| rel_native(next_root, f))
+        .collect();
+    for file in walk(stage_root)? {
+        if !expected.contains(&rel_native(stage_root, &file)) {
+            remove_file_force(&file)?;
+        }
+    }
+    for rel in HOST_FILES {
+        let from = next_root.join(rel);
+        if from.exists() {
+            fs::copy(&from, stage_root.join(rel))?;
+        }
+    }
+    Ok(())
+}
+
+// ── TS 两棵树（批 5 删） ─────────────────────────────────────────────────────────
+
+/// 旁路树里 TS 两棵树的相对 import 中解析不到、或越出 frontendDist 的（`<文件> → <说明符>`）。
+fn import_problems(next_root: &Path) -> crate::Result<Vec<String>> {
+    let re =
+        util::js_re(r#"(?:^|[<ws>;(])(?:import|export)(?-u:\b)[^'"]*?from<ws>*['"](\.[^'"]+)['"]"#);
+    let mut files = walk(&next_root.join("renderer"))?;
+    files.extend(walk(&next_root.join("shared"))?);
+    let next_str = next_root.to_string_lossy().into_owned();
+    let mut missing = Vec::new();
+    for file in files
+        .iter()
+        .filter(|f| f.to_string_lossy().ends_with(".js"))
+    {
+        let code = util::read_text(file)?;
+        let from = rel_native(next_root, file);
+        let dir = file.parent().unwrap_or(next_root);
+        for caps in re.captures_iter(&code) {
+            let spec = &caps[1];
+            let target = normalize(&dir.join(spec));
+            if !target.exists() {
+                missing.push(format!("{from} → {spec}"));
+            }
+            if !target.to_string_lossy().starts_with(&next_str) {
+                missing.push(format!("{from} → {spec}（越出 frontendDist）"));
+            }
+        }
+    }
+    Ok(missing)
+}
+
+/// 把 `dist/{renderer,shared}` 并进旁路树、两份 TS 页追加 CSP、核相对 import。
+fn stage_ts_trees(root: &Path, next_root: &Path) -> crate::Result<()> {
+    let renderer_src = root.join("dist").join("renderer");
+    let shared_src = root.join("dist").join("shared");
+    for (label, dir) in [
+        ("dist/renderer", &renderer_src),
+        ("dist/shared", &shared_src),
+    ] {
+        if !dir.exists() {
+            return Err(format!("缺少 {label}——先跑 npm run build").into());
+        }
+    }
+    // 先在旁路目录装配并完整自检；live stage 在发布前始终保持可用。
+    remove_dir_force(next_root)?;
+    fs::create_dir_all(next_root)?;
+    copy_tree(&renderer_src, &next_root.join("renderer"), &|_| true)?;
+    copy_tree(&shared_src, &next_root.join("shared"), &|src| {
+        let norm = src.to_string_lossy().replace('\\', "/");
+        !SHARED_SKIP.iter().any(|ext| norm.ends_with(ext))
+    })?;
+    for host in ["index.html", "overlay.html"] {
+        let file = next_root.join("renderer").join(host);
+        let html = stage_html(&util::read_text(&file)?)?;
+        fs::write(&file, html)?;
+    }
+    let missing = import_problems(next_root)?;
+    if !missing.is_empty() {
+        return Err(format!(
+            "装配后仍有解析不到的相对 import（Tauri 资产协议会 404）:\n  {}",
+            missing.join("\n  ")
+        )
+        .into());
+    }
+    Ok(())
+}
+
+// ── hm-ui 主窗 ───────────────────────────────────────────────────────────────────
+
+/// 文件或目录树（取其中最新的文件）的修改时间；空目录为纪元起点（同 JS 的 0）。
+fn newest_mtime(path: &Path) -> crate::Result<SystemTime> {
+    if !fs::metadata(path)?.is_dir() {
+        return Ok(fs::metadata(path)?.modified()?);
+    }
+    let mut newest = UNIX_EPOCH;
+    for file in walk(path)? {
+        newest = newest.max(fs::metadata(&file)?.modified()?);
+    }
+    Ok(newest)
+}
+
+/// hm-ui 源比产物新时告警（不拦）。trunk 每次构建最后才写主窗页，它的修改时间即「上次构建」。
+fn warn_if_hm_ui_stale(root: &Path, dist_dir: &Path) -> crate::Result<()> {
+    let index = dist_dir.join(MAIN_PAGE_WASM);
+    let built = if index.exists() {
+        fs::metadata(&index)?.modified()?
+    } else {
+        UNIX_EPOCH
+    };
+    let mut stale = Vec::new();
+    for rel in HM_UI_SOURCES {
+        let abs = root.join(rel);
+        if abs.exists() && newest_mtime(&abs)? > built {
+            stale.push(rel);
+        }
+    }
+    if !stale.is_empty() {
+        eprintln!(
+            "[stage] {HM_UI_DIST} 比这些源旧：{}——装配进去的是上次构建的主窗，要最新的先跑 npm run build:ui",
+            stale.join("、")
+        );
+    }
+    Ok(())
+}
+
+/// 把 hm-ui 产物装配进旁路树根：按排除表跳过不进包的路径，其余原样拷贝；主窗页过 [`stage_html`] 后整体自检。
+/// `expect_csp` 给了就要求装配后的主窗页 CSP 与它逐字相同。返回（装配数, 排除数）。
+fn stage_hm_ui(
+    dist_dir: &Path,
+    next_root: &Path,
+    expect_csp: Option<&str>,
+) -> crate::Result<(usize, usize)> {
+    let index_src = dist_dir.join(MAIN_PAGE_WASM);
+    if !index_src.exists() {
+        return Err(format!(
+            "缺少 {}——主窗是 WASM（tauri.conf.json 主窗 url = {MAIN_PAGE_WASM}），先跑 npm run build:ui",
+            index_src.display()
+        )
+        .into());
+    }
+    let rels: Vec<String> = walk(dist_dir)?
+        .iter()
+        .map(|f| rel_native(dist_dir, f))
+        .collect();
+    let plan = main_window::hm_ui_stage_plan(&rels);
+    let ts_tree = util::js_re(r"^(renderer|shared)(/|$)");
+    let clash: Vec<&str> = plan
+        .keep
+        .iter()
+        .filter(|rel| ts_tree.is_match(rel))
+        .map(String::as_str)
+        .collect();
+    if !clash.is_empty() {
+        return Err(format!(
+            "hm-ui 产物与 TS 树同名（会互相覆盖）:\n  {}",
+            clash.join("\n  ")
+        )
+        .into());
+    }
+    for rel in &plan.keep {
+        let to = next_root.join(rel);
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(dist_dir.join(rel), &to)?;
+    }
+    let index = next_root.join(MAIN_PAGE_WASM);
+    let html = stage_html(&util::read_text(&index)?)?;
+    fs::write(&index, &html)?;
+    let exists = |rel: &str| next_root.join(rel).exists();
+    let problems = main_window::hm_ui_page_problems(&html, &exists, expect_csp);
+    if !problems.is_empty() {
+        return Err(format!(
+            "hm-ui 主窗装配自检失败（{MAIN_PAGE_WASM}）:\n  {}",
+            problems.join("\n  ")
+        )
+        .into());
+    }
+    Ok((plan.keep.len(), plan.skip.len()))
+}
+
+/// 主窗是 WASM 时装配 hm-ui（CSP 以 tauri.conf.json 的 `app.security.csp` 为准）。
+fn stage_wasm_main(root: &Path, conf: &Value, next_root: &Path) -> crate::Result<(usize, usize)> {
+    let dist_dir = normalize(&root.join(HM_UI_DIST));
+    let host_csp = conf
+        .get("app")
+        .and_then(|app| app.get("security"))
+        .and_then(|sec| sec.get("csp"))
+        .and_then(Value::as_str)
+        .ok_or("tauri.conf.json 缺 app.security.csp（WASM 主窗页的 CSP 要与它逐字相同）")?;
+    warn_if_hm_ui_stale(root, &dist_dir)?;
+    stage_hm_ui(&dist_dir, next_root, Some(host_csp))
+}
+
+pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
+    let root = util::repo_root()?;
+    // 主窗开关（tauri.conf.json 主窗 url）：WASM 时装配 hm-ui，TS 时与切换前相同
+    let conf = main_window::read_tauri_conf(&root)?;
+    let build = main_window::main_build_of(&main_window::main_window_url(&conf)?)?;
+    let stage_root = normalize(&root.join(STAGE_DIR));
+    let next_root = root
+        .join("dist")
+        .join(format!(".tauri-next-{}", std::process::id()));
+
+    stage_ts_trees(&root, &next_root)?;
+    let hm_ui = if build == MainBuild::Wasm {
+        Some(stage_wasm_main(&root, &conf, &next_root)?)
+    } else {
+        None
+    };
+
+    // 禁止进包（IR2-H-16）：frontendDist 整棵进安装包，测试夹具 / 测试文件 / sourcemap 混进来要在构建期红
+    let all: Vec<String> = walk(&next_root)?
+        .iter()
+        .map(|f| rel_native(&next_root, f).replace('\\', "/"))
+        .collect();
+    let forbidden = bundle_guard::forbidden_bundle_paths(&all);
+    if !forbidden.is_empty() {
+        return Err(format!(
+            "dist/tauri 混进了不该进安装包的文件:\n  {}",
+            forbidden.join("\n  ")
+        )
+        .into());
+    }
+
+    publish_stage(&next_root, &stage_root)?;
+    remove_dir_force(&next_root)?;
+    let files = walk(&stage_root)?.len();
+    let detail = match hm_ui {
+        Some((staged, skipped)) => {
+            format!("；主窗 WASM：hm-ui 装配 {staged} 个、排除 {skipped} 个")
+        }
+        None => format!("；主窗 TS（{MAIN_PAGE_TS}）"),
+    };
+    println!("tauri frontend staged: {STAGE_DIR} ({files} files{detail})");
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::js_consts;
+
+    /// 测试用临时目录（用完即删）。
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("hm-xtask-{name}-{}", std::process::id()));
+            remove_dir_force(&dir).unwrap();
+            fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            remove_dir_force(&self.0).ok();
+        }
+    }
+
+    fn put(root: &Path, rel: &str, body: &str) {
+        let path = root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+
+    fn read(root: &Path, rel: &str) -> String {
+        fs::read_to_string(root.join(rel)).unwrap()
+    }
+
+    fn repo_text(rel: &str) -> String {
+        util::read_text(&util::repo_root().unwrap().join(rel)).unwrap()
+    }
+
+    /// hm-ui 主窗页源码 CSP 与 tauri.conf.json 的宿主 CSP。
+    fn csps() -> (String, String) {
+        let ui = main_window::csp_of(&repo_text("crates/hm-ui/index.html")).unwrap();
+        let conf: Value = serde_json::from_str(&repo_text(main_window::TAURI_CONF)).unwrap();
+        let host = conf["app"]["security"]["csp"].as_str().unwrap().to_string();
+        (ui, host)
+    }
+
+    /// 同 src/test/tauriBridge.test.ts「装配：CSP 追加 IPC 与资产来源且幂等」与 mainWindowSwitch 的 parity P1-②。
+    #[test]
+    fn csp_additions_seed_connect_src_and_are_idempotent() {
+        let out =
+            tauri_csp("default-src 'self'; img-src 'self' card-art: data:; script-src 'self'");
+        let by_name = parse_csp(&out);
+        let tokens = |name: &str| {
+            by_name
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, t)| t.clone())
+                .unwrap()
+        };
+        assert!(tokens("connect-src").contains(&"ipc:".to_string()));
+        assert!(tokens("connect-src").contains(&"http://ipc.localhost".to_string()));
+        assert!(tokens("connect-src").contains(&"'self'".to_string()));
+        assert!(tokens("img-src").contains(&"http://card-art.localhost".to_string()));
+        assert_eq!(tauri_csp(&out), out, "再跑一遍不重复堆 token");
+        // 同名指令：追加到最后一条（JS Map 口径）；没有 default-src 时不造 connect-src
+        assert_eq!(
+            tauri_csp("img-src a; img-src b"),
+            "img-src a; img-src b tauri: http://tauri.localhost https://tauri.localhost \
+             http://card-art.localhost https://card-art.localhost asset: http://asset.localhost \
+             https://asset.localhost"
+        );
+        assert!(stage_html(
+            r#"<meta http-equiv="Content-Security-Policy" content="default-src 'self'" />"#
+        )
+        .unwrap()
+        .contains("connect-src 'self' ipc:"));
+        assert!(stage_html("<!doctype html><body></body>")
+            .unwrap_err()
+            .contains("CSP"));
+        let (ui, host) = csps();
+        assert_eq!(
+            tauri_csp(&ui),
+            host,
+            "hm-ui 源码 CSP 装配后应与 tauri.conf.json 逐字相同"
+        );
+    }
+
+    /// 同 tauriBridge.test.ts 的两条 publishStage 用例。
+    #[test]
+    fn publish_overwrites_hosts_last_and_cleans_leftovers() {
+        let tmp = TempDir::new("publish");
+        let (next, live) = (tmp.0.join("next"), tmp.0.join("live"));
+        put(&next, "renderer/index.html", "new-index");
+        put(&next, "renderer/overlay.html", "new-overlay");
+        put(&next, "shared/app.js", "new-js");
+        put(&live, "renderer/index.html", "old-index");
+        put(&live, "stale.js", "stale");
+        publish_stage(&next, &live).unwrap();
+        assert_eq!(read(&live, "renderer/index.html"), "new-index");
+        assert_eq!(read(&live, "shared/app.js"), "new-js");
+        assert!(!live.join("stale.js").exists());
+
+        let wasm = "hm-ui-0123456789abcdef_bg.wasm";
+        put(&next, "index.html", "wasm-index");
+        put(&next, wasm, "wasm");
+        publish_stage(&next, &live).unwrap();
+        assert_eq!(read(&live, "index.html"), "wasm-index");
+        assert_eq!(read(&live, wasm), "wasm");
+        // 回退到 TS 主窗：旧的 WASM 主窗页与 hm-ui 产物被清掉
+        fs::remove_file(next.join("index.html")).unwrap();
+        fs::remove_file(next.join(wasm)).unwrap();
+        publish_stage(&next, &live).unwrap();
+        assert!(!live.join("index.html").exists());
+        assert!(!live.join(wasm).exists());
+        assert_eq!(read(&live, "renderer/overlay.html"), "new-overlay");
+    }
+
+    const JS: &str = "hm-ui-341cfd74561944d8.js";
+    const WASM: &str = "hm-ui-341cfd74561944d8_bg.wasm";
+
+    /// 一棵假的 hm-ui dist（同 mainWindowSwitch.test.ts 的 fakeDist）。
+    fn fake_dist(dir: &Path, csp: &str, omit: &[&str]) {
+        let html = format!(
+            "<!doctype html><html lang=zh-CN><meta charset=utf-8><meta content=\"{csp}\" http-equiv=Content-Security-Policy>\
+             <script data-hm-boot data-js=/{JS} data-wasm=/{WASM} src=/boot.js type=module></script>\
+             <link crossorigin href=/{JS} rel=modulepreload></head><body></body></html>"
+        );
+        let files = [
+            ("index.html", html.as_str()),
+            ("boot.js", "// boot"),
+            (JS, "export { initSync, __wbg_init as default };"),
+            (WASM, "\0asm"),
+            ("styles/tokens.css", ":root{}"),
+            ("styles/components-main.css", ".a{}"),
+            ("styles/main.css", "body{}"),
+            ("styles/overlay.css", "body{}"),
+            ("icons.svg", "<svg></svg>"),
+            ("assets/skins/texture-1.jpg", "jpg"),
+            ("overlay.html", "<!doctype html>"),
+            ("hm-ui-overlay.js", "// overlay"),
+            ("hm-ui-overlay_bg.wasm", "\0asm"),
+            ("fixtures/deck-frame.json", "{}"),
+            ("samples/appstate.sample.json", "{}"),
+            ("locales/zh-CN.json", "{}"),
+            (".stage/leftover.js", ""),
+        ];
+        for (rel, body) in files {
+            if !omit.contains(&rel) {
+                put(dir, rel, body);
+            }
+        }
+    }
+
+    /// 同 mainWindowSwitch.test.ts「stageHmUi 把 hm-ui 产物装到根、过 stageHtml、CSP 与宿主逐字相同」。
+    #[test]
+    fn hm_ui_is_staged_at_root_with_host_csp() {
+        let (ui, host) = csps();
+        let tmp = TempDir::new("stage-ui");
+        let (dist, next) = (tmp.0.join("dist"), tmp.0.join("next"));
+        fake_dist(&dist, &ui, &[]);
+        put(&next, "renderer/overlay.html", "ts-overlay");
+        assert_eq!(stage_hm_ui(&dist, &next, Some(&host)).unwrap(), (10, 7));
+        for rel in [
+            "boot.js",
+            JS,
+            WASM,
+            "styles/main.css",
+            "icons.svg",
+            "assets/skins/texture-1.jpg",
+        ] {
+            assert!(next.join(rel).exists(), "{rel} 没装进来");
+        }
+        for rel in [
+            "overlay.html",
+            "hm-ui-overlay.js",
+            "fixtures",
+            "samples",
+            "locales",
+            ".stage",
+        ] {
+            assert!(!next.join(rel).exists(), "{rel} 不该进包");
+        }
+        assert_eq!(read(&next, "renderer/overlay.html"), "ts-overlay");
+        let staged = read(&next, "index.html");
+        assert!(staged.contains(&format!("content=\"{host}\"")));
+
+        let err = |r: crate::Result<(usize, usize)>| r.unwrap_err().to_string();
+        assert!(
+            err(stage_hm_ui(&dist, &tmp.0.join("next2"), Some(&ui))).contains("CSP 与期望不一致")
+        );
+        let dist2 = tmp.0.join("dist2");
+        fake_dist(&dist2, &ui, &["assets/skins/texture-1.jpg"]);
+        assert!(err(stage_hm_ui(&dist2, &tmp.0.join("next3"), None)).contains("texture-1.jpg"));
+        assert!(err(stage_hm_ui(
+            &tmp.0.join("missing"),
+            &tmp.0.join("next4"),
+            None
+        ))
+        .contains("npm run build:ui"));
+        // 产物里出现与 TS 树同名的目录即红
+        put(&dist, "renderer/x.js", "");
+        assert!(err(stage_hm_ui(&dist, &tmp.0.join("next5"), None)).contains("与 TS 树同名"));
+    }
+
+    #[test]
+    fn relative_imports_must_resolve_inside_the_stage() {
+        let tmp = TempDir::new("imports");
+        let next = tmp.0.join("next");
+        put(
+            &next,
+            "renderer/js/app.entry.js",
+            "import { start } from './app.js';\nstart();\n",
+        );
+        put(
+            &next,
+            "renderer/js/app.js",
+            "import { t } from '../../shared/i18n.js';\nexport { x } from \"./gone.js\";\nexport function start() {}\n",
+        );
+        put(
+            &next,
+            "shared/i18n.js",
+            "import '../renderer/x.js';\nexport const t = 1;\n",
+        );
+        put(
+            &next,
+            "shared/out.js",
+            "export * from '../../outside.js';\n",
+        );
+        put(&tmp.0, "outside.js", "");
+        put(
+            &next,
+            "renderer/readme.txt",
+            "import { a } from './nope.js';",
+        );
+        let got = import_problems(&next).unwrap();
+        let sep = std::path::MAIN_SEPARATOR;
+        assert_eq!(
+            got,
+            [
+                format!("renderer{sep}js{sep}app.js → ./gone.js"),
+                format!("shared{sep}out.js → ../../outside.js（越出 frontendDist）"),
+            ]
+        );
+    }
+
+    /// 常量与 `scripts/stage-tauri-frontend.mjs` 同值（同 r13-xtask ③）。
+    #[test]
+    fn constants_match_js() {
+        let js = js_consts::script("stage-tauri-frontend.mjs");
+        assert_eq!(js_consts::string(&js, "STAGE_DIR"), STAGE_DIR);
+        assert_eq!(js_consts::string_list(&js, "SHARED_SKIP"), SHARED_SKIP);
+        assert_eq!(
+            js_consts::string_list(&js, "HOST_FILES"),
+            &HOST_FILES[..2],
+            "第三项是 MAIN_PAGES.wasm"
+        );
+        assert!(js_consts::rhs(&js, "HOST_FILES").ends_with("MAIN_PAGES.wasm]"));
+        let flat: Vec<&str> = TAURI_CSP_ADDITIONS
+            .iter()
+            .flat_map(|(name, tokens)| std::iter::once(*name).chain(tokens.iter().copied()))
+            .collect();
+        assert_eq!(js_consts::string_list(&js, "TAURI_CSP_ADDITIONS"), flat);
+        for rel in HM_UI_SOURCES {
+            assert!(js.contains(&format!("'{rel}',")), "stale 源清单变了：{rel}");
+        }
+        for needle in [
+            "tauri frontend staged: ${STAGE_DIR} (${files} files${detail})",
+            "`；主窗 WASM：hm-ui 装配 ${hmUi.staged} 个、排除 ${hmUi.skipped} 个`",
+            "`缺少 ${label}——先跑 npm run build`",
+            "/(?:^|[\\s;(])(?:import|export)\\b[^'\"]*?from\\s*['\"](\\.[^'\"]+)['\"]/g",
+        ] {
+            assert!(
+                js.contains(needle),
+                "stage-tauri-frontend.mjs 变了：{needle}"
+            );
+        }
+    }
+}
