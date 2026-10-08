@@ -10,8 +10,8 @@ use hm_contract::types::{CardVM, OppArchetypeVM, OppGuessCardVM, OppVM};
 use leptos::prelude::*;
 
 use super::super::ctx::use_overlay;
-use super::{card_id_opt, cost_i32, indexed_rows, order, row_style, times};
-use crate::components::card_row::{CardRow, CardRowData};
+use super::{card_id_opt, cost_i32, indexed_rows, opp_card_row, order, row_style, times, RowExtra};
+use crate::components::card_row::CardRowData;
 use crate::i18n::Tr;
 use crate::pages::{js_round, tip_kv_attrs};
 
@@ -206,7 +206,12 @@ fn guess_row_view(tr: Tr, input: &(OppGuessCardVM, bool)) -> impl IntoView {
         tip,
     } = guess_row(tr, &input.0, input.1);
     let style = row_style(if unplayable { "guess-unplayable" } else { "" });
-    view! { <CardRow data=data style=style attr:data-tip=tip style:order={order::GUESS} /> }
+    let extra = RowExtra {
+        order: order::GUESS,
+        tip,
+        ..RowExtra::default()
+    };
+    opp_card_row(data, style, extra)
 }
 
 /// 导入卡组行的输入：行 VM + 模型可信 + 概率列开着。
@@ -265,14 +270,12 @@ pub(super) fn deck_row(tr: Tr, input: &DeckRowIn) -> CardRowData {
 }
 
 fn deck_row_view(tr: Tr, input: &DeckRowIn) -> impl IntoView {
-    view! {
-        <CardRow
-            data=deck_row(tr, input)
-            style=row_style("")
-            attr:data-opp-deck="1"
-            style:order={order::GUESS}
-        />
-    }
+    let extra = RowExtra {
+        flag: ("data-opp-deck", Some("1")),
+        order: order::GUESS,
+        ..RowExtra::default()
+    };
+    opp_card_row(deck_row(tr, input), row_style(""), extra)
 }
 
 #[cfg(test)]

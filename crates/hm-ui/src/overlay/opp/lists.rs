@@ -11,9 +11,10 @@ use leptos::prelude::*;
 
 use super::super::ctx::use_overlay;
 use super::{
-    card_id_opt, cost_i32, indexed_rows, order, possible_attrs, premium_u8, row_style, times, ui,
+    card_id_opt, cost_i32, indexed_rows, opp_card_row, order, possible_attrs, premium_u8,
+    row_style, times, ui, RowExtra,
 };
-use crate::components::card_row::{CardRow, CardRowData, RowMark};
+use crate::components::card_row::{CardRowData, RowMark};
 use crate::i18n::Tr;
 use crate::pages::tip_kv_attrs;
 
@@ -73,14 +74,12 @@ pub(super) fn known_row(tr: Tr, c: &DeckKnownCardVM) -> CardRowData {
 }
 
 fn known_row_view(tr: Tr, c: &DeckKnownCardVM) -> impl IntoView {
-    view! {
-        <CardRow
-            data=known_row(tr, c)
-            style=row_style("")
-            attr:data-deck-known="opp"
-            style:order={order::DECK_KNOWN}
-        />
-    }
+    let extra = RowExtra {
+        flag: ("data-deck-known", Some("opp")),
+        order: order::DECK_KNOWN,
+        ..RowExtra::default()
+    };
+    opp_card_row(known_row(tr, c), row_style(""), extra)
 }
 
 /* ───────────────────────── 传说组提示 ───────────────────────── */
@@ -165,15 +164,12 @@ fn package_block(tr: Tr, h: &ArenaPackageHintVM) -> impl IntoView {
         .rest
         .iter()
         .map(|c| {
-            view! {
-                <CardRow
-                    data=package_row(tr, c)
-                    style=row_style("")
-                    attr:data-opp-package="1"
-                    style:order={order::GUESS}
-                />
-            }
-            .into_any()
+            let extra = RowExtra {
+                flag: ("data-opp-package", Some("1")),
+                order: order::GUESS,
+                ..RowExtra::default()
+            };
+            opp_card_row(package_row(tr, c), row_style(""), extra).into_any()
         })
         .collect_view();
     view! {
@@ -232,14 +228,12 @@ pub(super) fn played_row(c: &OppCardVM) -> CardRowData {
 }
 
 fn played_row_view(_tr: Tr, c: &OppCardVM) -> impl IntoView {
-    view! {
-        <CardRow
-            data=played_row(c)
-            style=row_style("")
-            attr:data-opp-played="1"
-            style:order={order::PLAYED}
-        />
-    }
+    let extra = RowExtra {
+        flag: ("data-opp-played", Some("1")),
+        order: order::PLAYED,
+        ..RowExtra::default()
+    };
+    opp_card_row(played_row(c), row_style(""), extra)
 }
 
 /* ───────────────────────── 衍生 / 召唤 ───────────────────────── */
@@ -333,19 +327,14 @@ pub(super) fn summoned_row(tr: Tr, c: &OppSummonedVM) -> SummonedRow {
 
 fn summoned_row_view(tr: Tr, c: &OppSummonedVM) -> impl IntoView {
     let SummonedRow { data, gift, tip } = summoned_row(tr, c);
-    let (pool, ids, json) = possible_attrs(c.possible_cards.as_ref());
     let style = row_style(if gift { "gift" } else { "" });
-    view! {
-        <CardRow
-            data=data
-            style=style
-            attr:data-possible-pool=pool
-            attr:data-possible-ids=ids
-            attr:data-possible-json=json
-            attr:data-tip=tip
-            style:order={order::SUMMONED}
-        />
-    }
+    let extra = RowExtra {
+        order: order::SUMMONED,
+        tip,
+        possible: possible_attrs(c.possible_cards.as_ref()),
+        ..RowExtra::default()
+    };
+    opp_card_row(data, style, extra)
 }
 
 #[cfg(test)]
