@@ -574,8 +574,7 @@ fn chip_row(
 ) -> ChipRow {
     let (left_vh, top_vh) = hand_arc_offset_vh(slot.n, slot.ix);
     let drop = slot.drop.map(|(d, _)| d);
-    let (possible_pool, possible_ids, possible_json) =
-        card.map_or((false, None, None), possible_pool);
+    let (pool, pool_ids, pool_json) = card.map_or((false, None, None), possible_pool);
     let (tip_kv, tip_title, title) =
         card.map_or((None, None, None), |c| chip_tip(tr, lang, c, chip));
     ChipRow {
@@ -590,9 +589,9 @@ fn chip_row(
         margin_top: slot.drop.and_then(|(d, step)| drop_margin(d, step)),
         drop: drop.map(|d| d.to_string()),
         card_id: card.and_then(pop_anchor_id),
-        possible_pool,
-        possible_ids,
-        possible_json,
+        possible_pool: pool,
+        possible_ids: pool_ids,
+        possible_json: pool_json,
         tip_kv,
         tip_title,
         title,
@@ -1221,5 +1220,90 @@ mod tests {
         assert_eq!(chip_class(false, false, false), "ohm-chip");
         assert!((pos_or_one(0.0) - 1.0).abs() < 1e-9 && (pos_or_one(f64::NAN) - 1.0).abs() < 1e-9);
         assert!((pos_or_one(1.25) - 1.25).abs() < 1e-9);
+    }
+
+    /// TS `overlayOppHandMarkersDom`「handArcOffsetVh：1 / 7 / 12 逐字对齐 Firestone 表，>12 按比例映射，越界不抛」
+    /// 与「handMarkersStageRect」逐条（几何函数本身归 w4-geom，这里锁本层用到的口径；TS 的负下标在 usize 下无对应）。
+    #[test]
+    fn ts_arc_and_stage_vectors() {
+        assert_eq!(hand_arc_offset_vh(1, 0), (-6.2, 5.8));
+        assert_eq!(hand_arc_offset_vh(7, 0), (-21.2, 2.2));
+        assert_eq!(hand_arc_offset_vh(7, 3), (-5.8, 6.2));
+        assert_eq!(hand_arc_offset_vh(7, 6), (9.2, 3.8));
+        let mid = hand_arc_offset_vh(7, 3).1;
+        assert!(mid > hand_arc_offset_vh(7, 0).1 && mid > hand_arc_offset_vh(7, 6).1);
+        assert_eq!(hand_arc_offset_vh(12, 0), (-21.8, 0.6));
+        assert_eq!(hand_arc_offset_vh(12, 11), (10.6, 3.6));
+        assert_eq!(hand_arc_offset_vh(15, 0), hand_arc_offset_vh(12, 0));
+        assert_eq!(hand_arc_offset_vh(15, 14), hand_arc_offset_vh(12, 11));
+        let lefts: Vec<f64> = (0..15).map(|i| hand_arc_offset_vh(15, i).0).collect();
+        assert!(
+            lefts.windows(2).all(|w| w[1] >= w[0]),
+            "扇形回头了：{lefts:?}"
+        );
+        assert_eq!(hand_arc_offset_vh(3, 99), hand_arc_offset_vh(3, 2));
+        assert_eq!(hand_arc_offset_vh(0, 0), (0.0, 5.8));
+
+        let rect = |w: f64, h: f64| {
+            let r = hand_markers_stage_rect(w, h);
+            (r.width, r.height, r.default_x, r.default_y)
+        };
+        assert_eq!(rect(1920.0, 1080.0), (1080.0, 108.0, 420.0, 0.0));
+        assert_eq!(rect(2560.0, 1440.0), (1440.0, 144.0, 560.0, 0.0));
+        assert_eq!(rect(3440.0, 1440.0), (1440.0, 144.0, 1000.0, 0.0));
+        assert_eq!(rect(800.0, 1200.0), (800.0, 120.0, 0.0, 0.0));
+        let zero = hand_markers_stage_rect(0.0, 0.0);
+        assert!(
+            zero.width >= 1.0 && zero.height >= 0.0,
+            "首帧 0×0 不得产出死舞台"
+        );
+    }
+
+    /// TS `overlayOppHandDenseDom`「oppHandMarkerFontPx」与「放得下就不动；放不下时取压得最少的那一排」逐条。
+    #[test]
+    fn ts_font_and_drop_vectors() {
+        assert!(
+            ((opp_hand_marker_font_px(1080.0, 1.0, 1.0) * 100.0).round() / 100.0 - 11.8).abs()
+                < 1e-9
+        );
+        assert!((opp_hand_marker_font_px(800.0, 1.0, 1.0) - 9.0).abs() < 1e-9);
+        assert!((opp_hand_marker_font_px(800.0, 1.0, 0.8) - 11.25).abs() < 1e-9);
+        let b = |cx: f64, top: f64| OhmChipBox {
+            cx,
+            top,
+            w: 40.0,
+            h: 20.0,
+        };
+        assert_eq!(
+            opp_hand_marker_drops(&[b(0.0, 10.0), b(60.0, 10.0)], 22.0, MAX_DROP),
+            [0, 0]
+        );
+        let stacked = [b(0.0, 0.0), b(0.0, 0.0), b(0.0, 0.0)];
+        assert_eq!(opp_hand_marker_drops(&stacked, 22.0, MAX_DROP), [0, 1, 2]);
+        assert_eq!(opp_hand_marker_drops(&stacked, 22.0, 1), [0, 1, 1]);
+    }
+
+    /// TS `overlayOppHandMarkersDom` ⑩：跟窗时拖柄写「拖动对手手牌标记」，跟窗快照缺省时提示要拖动校准。
+    #[test]
+    fn handle_label_follows_window_tracking() {
+        let tr = Tr::default();
+        let dict: HashMap<String, String> = [
+            ("overlay.dragHandle", "拖动对手手牌标记"),
+            ("overlay.oppHandMarkUntracked", "未跟踪炉石窗口"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        tr.set(I18n::new("zh-CN".to_owned(), dict));
+        assert_eq!(handle_label_text(tr, true), "拖动对手手牌标记");
+        assert_eq!(handle_label_text(tr, false), "未跟踪炉石窗口");
+        // 字典缺键：跟窗那句退回英文（TS `tOr`），未跟窗那句显示键名（TS `t`）
+        let bare = Tr::default();
+        bare.set(I18n::new("en-US".to_owned(), HashMap::new()));
+        assert_eq!(handle_label_text(bare, true), "Drag opponent hand markers");
+        assert_eq!(
+            handle_label_text(bare, false),
+            "overlay.oppHandMarkUntracked"
+        );
     }
 }
