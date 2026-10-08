@@ -67,8 +67,8 @@
 //! 的顶层字段（[`ScopedField`]）先从 `AppState` 上摘下、单独序列化，其余字段照旧只序列化一次，再由
 //! [`assemble_scoped`] 按受众（[`FrameAudience`]：主窗 / 悬浮层与独立面板）拼回：
 //!
-//! - [`StateFrame::hot_json`] 是**全量**（各受众字段的并集）：`get-state`、事件回落（没订阅 Channel 的窗口，tauri 的
-//!   全局 emit 没法按窗口给不同载荷）、去重指纹都用它——任一受众的内容变了，全量必然变；
+//! - [`StateFrame::hot_json`] 是**全量**（各受众字段的并集）：没声明受众的 `get-state`、事件回落（没订阅 Channel 的窗口，
+//!   tauri 的全局 emit 没法按窗口给不同载荷）、去重指纹都用它——任一受众的内容变了，全量必然变；
 //! - [`StateFrame::views`] 是与全量不同的受众裁剪版；广播器把它们挂在热帧那条 [`Emit::views`] 上，
 //!   [`FrameChannels::deliver`] 按订阅窗口的受众挑字节（没列出的受众收全量）；
 //! - 字典不裁剪；热帧照旧每次广播都发给每扇窗（渲染层靠热帧确认挂起的分片 / 字典，不能按受众跳过）；分片只对
@@ -92,8 +92,13 @@
 //!   `effects` / `discover` / `bg` 与悬浮层类字段；
 //! - 分片少 `metaStats` / `metaStatsSources` / `metaStatsSample` / `bgPool`（这一批里只有这几片变了时写 `{}`）。
 //!
-//! TS 桥（含主窗一行回退后的 TS 主窗 `renderer/index.html`）恒不声明，收到的字节与改造前相同；事件回落与
-//! `get-state` 回包不按订阅区分，仍是全量。
+//! TS 桥（含主窗一行回退后的 TS 主窗 `renderer/index.html`）恒不声明，收到的字节与改造前相同；事件回落不按订阅区分，
+//! 仍是全量（全局 emit 只有一份载荷；hm-ui 主窗在真宿主上走 Channel，只在替身宿主没有 `core.Channel`、或订阅失败时回落，
+//! 由 hm-ui 合帧器的键集兜住）。
+//!
+//! `get-state` 也可带同一声明（r14-getstate-audience，`ipc::core::get_state`）：归一同订阅
+//! （[`FrameAudience::of_subscription`]），回包由 [`StateFrame::to_state_map_for`] 按受众合回——主窗投影只带
+//! `MAIN_PROJECTION_KEYS` 与字典；没声明 / 不适用时就是 [`StateFrame::to_state_map`]，与改造前逐字节相同。
 //!
 //! # 成本口径（AR-06）
 //!
@@ -300,6 +305,39 @@ impl StateFrame {
         }
         for (k, v) in &self.shards {
             out.insert((*k).to_string(), (*v.value).clone());
+        }
+        out
+    }
+
+    /// 按受众合回的完整 `AppState`（`get-state` 带了受众声明时用，r14-getstate-audience）。
+    ///
+    /// - 不按键裁的受众（[`FrameAudience::keeps`] 为 `None`：没声明的主窗、悬浮层类）就是 [`Self::to_state_map`]：热帧取
+    ///   **全量**，与改造前逐字节相同。`get-state` 从来不按 label 裁 `status.page` 和悬浮层类字段，这里也不裁。
+    /// - 只收部分顶层键的受众（[`FrameAudience::MainProjection`]）：热帧取它经 Channel 收的那份裁剪版（[`Self::views`]），
+    ///   分片只留它收的，同一张键表。没算裁剪版的帧（[`Self::new`] / [`Self::from_state_map`]）按全量取，再按键裁。
+    ///   键集与值都同它经 Channel 收到的 `renderer-ready` 整份补发。
+    #[must_use]
+    pub fn to_state_map_for(&self, audience: FrameAudience) -> Map<String, Value> {
+        if audience.keeps().is_none() {
+            return self.to_state_map();
+        }
+        let hot_json = self
+            .views
+            .iter()
+            .find(|(a, _)| *a == audience)
+            .map_or(&*self.hot_json, |(_, json)| &**json);
+        let hot: Map<String, Value> = serde_json::from_str(hot_json).unwrap_or_default();
+        let mut out = Map::new();
+        out.insert("seq".to_string(), Value::from(self.seq));
+        for (k, v) in hot {
+            if audience.keeps_key(&k) {
+                out.insert(k, v);
+            }
+        }
+        for (k, v) in &self.shards {
+            if audience.keeps_key(k) {
+                out.insert((*k).to_string(), (*v.value).clone());
+            }
         }
         out
     }
@@ -1772,6 +1810,98 @@ mod tests {
         let out = b.flush(&StateFrame::from_state_map(&settings_only), &dict());
         assert_eq!(out[0].channel, STATE_SHARD_CHANNEL);
         assert!(out[0].views.is_empty(), "主窗投影全收：不列");
+    }
+
+    /* ─────────── r14-getstate-audience：`get-state` 按受众出快照 ─────────── */
+
+    /// 不按键裁的受众（没声明的主窗、悬浮层类）的快照就是 `to_state_map`：全量热帧，与改造前逐字节相同。
+    ///
+    /// 主窗投影只留 `MAIN_PROJECTION_KEYS`：热帧取它的裁剪版（`status` 整份，不收对局态 7 键与悬浮层类字段），分片只留
+    /// settings / cloud / skin，收下的键与全量逐值相同。没算裁剪版的帧按全量取，同样按键裁。
+    #[test]
+    fn state_map_for_audience_trims_only_the_main_projection() {
+        let body = super::hot_frame_body(&in_game_state()).expect("直出");
+        let status = ScopedField {
+            key: "status",
+            full: Some(r#"{"health":1,"page":{"rows":[]}}"#.to_string()),
+            views: vec![(FrameAudience::Overlay, Some(r#"{"health":1}"#.to_string()))],
+        };
+        let overlay = ScopedField::overlay_only("overlay", Some(r#"{"phase":"game"}"#.to_string()));
+        let (full, views) = assemble_scoped(&body, &[status, overlay]);
+        let shards = STATE_SHARD_KEYS
+            .iter()
+            .map(|key| (*key, ShardValue::by_content(json!({ "shard": key }))))
+            .collect();
+        let mut frame = StateFrame::new(9, full, "zh-CN".to_string(), shards);
+        frame.views = views;
+
+        // 没声明 / 悬浮层类：与改造前同一条路径、同一串字节
+        let whole = frame.to_state_map();
+        let old = serde_json::to_string(&whole).expect("序列化");
+        for audience in [FrameAudience::Main, FrameAudience::Overlay] {
+            assert_eq!(
+                serde_json::to_string(&frame.to_state_map_for(audience)).expect("序列化"),
+                old,
+                "{audience:?}：全量热帧，不按 label 裁"
+            );
+        }
+        assert_eq!(
+            whole["status"]["page"],
+            json!({ "rows": [] }),
+            "全量带 status.page"
+        );
+        assert!(whole.contains_key("overlay"), "全量带悬浮层类字段");
+
+        // 主窗投影
+        let lean = frame.to_state_map_for(FrameAudience::MainProjection);
+        let dropped: Vec<&str> = whole
+            .keys()
+            .map(String::as_str)
+            .filter(|k| !lean.contains_key(*k))
+            .collect();
+        assert_eq!(
+            dropped,
+            [
+                "secrets",
+                "grave",
+                "board",
+                "counters",
+                "effects",
+                "discover",
+                "bg",
+                "overlay",
+                "metaStats",
+                "metaStatsSources",
+                "metaStatsSample",
+                "bgPool",
+            ],
+            "只少对局态 7 键、悬浮层类字段与 metaStats 类 / bgPool 分片"
+        );
+        for (key, value) in &lean {
+            assert!(
+                hm_core::ipc::MAIN_PROJECTION_KEYS
+                    .iter()
+                    .any(|k| *k == key.as_str()),
+                "{key} 不在主窗投影键表里"
+            );
+            assert_eq!(Some(value), whole.get(key), "{key} 与全量同值");
+        }
+        assert_eq!(lean.keys().next().map(String::as_str), Some("seq"));
+        assert_eq!(lean["status"], whole["status"], "status 收整份（含 page）");
+
+        // 没算裁剪版的帧：按全量取，同样按键裁
+        let bare = StateFrame::from_state_map(&state(3, 1, json!({"a":1})));
+        assert!(bare.views.is_empty());
+        let keys: Vec<String> = bare
+            .to_state_map_for(FrameAudience::MainProjection)
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(keys, ["seq", "lang", "game", "settings"]);
+        assert_eq!(
+            bare.to_state_map_for(FrameAudience::Main),
+            bare.to_state_map()
+        );
     }
 }
 
