@@ -1,11 +1,84 @@
-//! **桩**（w4-shell 放，WASM-BRIEF-w4 §1.2 / §4）：落位 / 缩放 / 自动高 / 正文 zoom 适配。只含 §4 约定签名，函数体返回空视图 / `()`，让壳单独可编；
-//! w4-frame 交付时整文件覆盖（合并时「双方新增」冲突一律取 w4-frame 的版本）。
+//! 悬浮层面板落位引擎（WASM 批 4 O-00，w4-frame）：落位 / 缩放 / 自动高 / 正文 zoom 适配 / 旧位置迁移 /
+//! 留牌期让位 / 奥秘浮窗与卡组面板互避。
+//!
+//! TS 来源：`overlay.ts` 504–657（`yieldToMulligan` / `layoutPanels` / `placeSecretCands` / `positionsTrusted` /
+//! `legacyPosJobs`）、`applyFrameChrome` 里写面板根字号的四行（400–405），以及 `overlayFrame.ts` 172–373
+//! （`positionPanel` / `applySize` / `applyAutoMaxHeight` / `measureContentH` / `fitBodiesZoom` / `enqueueZoom` /
+//! `bindBodyLoadRefit`）。几何全部走 `overlay/geometry.rs`（w4-geom 平移的 `shared/overlay/geometry.ts`）。
+//!
+//! **所有权**：面板根节点由面板包创建、经 [`bind_panel`] 交过来；之后根节点的行内样式（`font-size` / `left` / `top` /
+//! `width` / `height` / `max-height` / `transform` / `position` / `--body-zoom`）只由本模块写——拖拽 / 拉伸中由
+//! `drag.rs` 经同一写入口 [`put`] 写，面板包不在根节点写 `style`。另按 id 写 `#secret-cands` 的 `left` / `width`
+//! （TS `placeSecretCands`，节点归 w4-opp-b，它不在该节点写 style）。
+//!
+//! **时序**：TS 每帧 `renderOverlayFrame` 先落位、再渲染面板、最后测正文缩放。这里每个面板一个 Effect 只跟踪输入
+//! （帧序号、设置、阶段 VM、热键收起、客户区尺寸、拖拽纪元），变了就排**一次** `requestAnimationFrame`
+//! （[`schedule_pass`]：同一帧多处触发只排一次）。rAF 回调时本帧 Leptos 的渲染副作用（类名 / 行内容）已全部落到
+//! DOM，与 TS「先渲染后测量」同序，且在本帧绘制之前。
+//!
+//! **写入去重**：每块面板按属性记上次写进去的值（[`PanelSlot::cache`]），值没变不碰 `style`。TS 每帧照写七八个属性，
+//! 每次写都让命中矩形上报器（`hit.rs` 的 MutationObserver）重采一轮；这里每帧 DOM 变更数只会比 TS 少（验收判据
+//! 「变更数 ≤ TS」）。`--body-zoom` 的空值与 `1` 等价（CSS 一律 `var(--body-zoom, 1)`），量自然高前不必先写 `1`。
 
+use std::cell::{Cell, RefCell};
+
+use hm_contract::types::{AppSettings, OverlayPixelPos, OverlaySize};
 use leptos::prelude::*;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, JsValue};
+use web_sys::{Element, Event, HtmlElement};
 
-use super::ctx::PanelName;
+use super::ctx::{use_overlay, OverlayCtx, PanelName};
+use super::drag::{self, LegacyJob, StageKey, Target};
+use super::geometry::{
+    arena_draft_stage_pos, arena_draft_stage_rect, body_zoom_fit, body_zoom_needs_fix,
+    body_zoom_refit, clamp_overlay_panel_pos, counter_host_needs_refit, hand_markers_stage_rect,
+    measure_visible_span, mulligan_stats_rects, overlay_default_panel_pos, overlay_effective_scale,
+    overlay_font_px, overlay_panel_auto_max_height, overlay_panel_fixed_height,
+    overlay_panel_top_avoiding, overlay_panel_width, overlay_panel_zoom_key, overlay_stage_scale,
+    resolve_overlay_panel_pos, secret_cands_placement, AnchorMode, MulliganRectsInput, PanelSide,
+    Rect, SecretCandsInput, Xy, ZoomKeyInput,
+};
 
-/// 客户区尺寸与当前有效缩放（§4.3）。
+/* ───────────────────────── 常量（TS 缺省实参） ───────────────────────── */
+
+/// 面板缺省宽 / 列表面板（战棋 / 竞技场）定宽（TS `overlayPanelWidth` 的 fallback、`'280px'`）。
+const PANEL_W: f64 = 280.0;
+/// 面板最小高（TS `overlayPanelFixedHeight` / `overlayPanelAutoMaxHeight` 的 `minH`）。
+const PANEL_MIN_H: f64 = 160.0;
+/// 夹进视口留的可抓边（TS `clampOverlayPanelPos` / `arenaDraftStagePos` / `migrateOverlayPixelPos` 的 `margin`）。
+pub(super) const VIEW_MARGIN: f64 = 60.0;
+/// 面板上缘让位留的间距（TS `overlayPanelTopAvoiding` 的 `gap`）。
+const AVOID_GAP: f64 = 6.0;
+/// 面板根字号基数（TS `overlayFontPx` 的 `base`）。
+const FONT_BASE: f64 = 13.0;
+/// 正文缩放二次校正的容差（TS `bodyZoomNeedsFix` 的 `slop`）。
+const ZOOM_SLOP: f64 = 2.0;
+/// 全屏层竞技场列表面板的缺省左缘下限 / 上缘（TS `Math.max(28, (innerWidth - 280) / 2)`, `28`）。
+const ARENA_LIST_EDGE: f64 = 28.0;
+/// 贴屏奥秘候选浮窗（TS `placeSecretCands` 的 `getElementById('secret-cands')`）。
+const SECRET_CANDS_ID: &str = "secret-cands";
+/// 计数徽章宿主（w4-badges 渲染；TS `patchCounters` 的 `deck-counters` / `opp-counters`）。徽章在 `.panel-body`
+/// 外，增减会改变正文可用高度：枚数或宿主高度变了，该面板本轮按「内容变了」重测缩放。
+const COUNTER_HOSTS: [(PanelName, &str); 2] = [
+    (PanelName::Deck, "deck-counters"),
+    (PanelName::Opp, "opp-counters"),
+];
+
+/// 四块面板，下标 = `PanelName as usize`（与 `OverlayUi::hotkey_hidden` 同口径）。
+const PANELS: [PanelName; 4] = [
+    PanelName::Deck,
+    PanelName::Opp,
+    PanelName::Bg,
+    PanelName::Arena,
+];
+
+/* ───────────────────────── 对外：客户区与缩放 ───────────────────────── */
+
+/// 客户区尺寸（`innerWidth` / `innerHeight`，resize 时更新）与当前有效缩放：几何调用方读它，别自己读 window。
+///
+/// `scale` = TS `panelScale()`（自动基准 × 用户「悬浮层大小」，`overlay_effective_scale`）；`font_scale` =
+/// `settings.overlayFontScale`。首帧前按 1 / 1。舞台格内倍率（字号 × 悬浮层大小）另用 `overlay_stage_scale`。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Viewport {
     pub w: f64,
@@ -14,22 +87,1270 @@ pub(crate) struct Viewport {
     pub font_scale: f64,
 }
 
-/// 客户区与缩放的订阅句柄（桩：恒为 0 × 0、缩放 1）。
+/// 客户区与缩放的订阅句柄（每次调用在当前 Owner 下建一个 Memo；底层客户区信号全窗口一份）。
 pub(crate) fn use_viewport() -> Memo<Viewport> {
-    Memo::new(|_| Viewport {
-        w: 0.0,
-        h: 0.0,
-        scale: 1.0,
-        font_scale: 1.0,
+    let ctx = use_overlay();
+    let size = window_size();
+    let settings = ctx.frame.settings;
+    Memo::new(move |_| {
+        let (w, h) = size.get();
+        let (user, font) = settings.with(|s| {
+            s.as_ref()
+                .map_or((1.0, 1.0), |s| (s.overlay_scale, s.overlay_font_scale))
+        });
+        Viewport {
+            w,
+            h,
+            scale: overlay_effective_scale(user, h),
+            font_scale: font,
+        }
     })
 }
 
-/// 面板根节点交给落位引擎（桩：不落位）。
+/* ───────────────────────── 对外：面板绑定与重测 ───────────────────────── */
+
+/// 面板根节点交给落位引擎：之后每帧 / 每次 resize 由引擎写根节点的 left / top / width / height / max-height /
+/// transform / font-size（独立窗另写 position）与 `--body-zoom`。在面板组件体里调用一次（节点挂载后生效）。
+/// `resizable` = 卡组 / 对手面板（根节点下有直属 `.resize-grip`）；独立窗里不拖不拉（窗口由 OS 拖动 / 缩放）。
 pub(crate) fn bind_panel(p: PanelName, node: NodeRef<leptos::html::Div>, resizable: bool) {
-    let _ = (p, node, resizable);
+    let ctx = use_overlay();
+    init(ctx);
+    let solo = ctx.solo.is_some();
+    // 节点挂载 / 换节点：登记并挂监听（同一节点重复登记是空操作）
+    Effect::new(move |_| {
+        if let Some(el) = node.get() {
+            attach(p, el.unchecked_into::<HtmlElement>(), resizable, solo);
+        }
+    });
+    // 输入变了就排一次落位（TS 每帧 render 都落位；帧序号覆盖「隐藏 / 内容变化」这类不在下面几项里的输入）
+    let size = window_size();
+    Effect::new(move |_| {
+        ctx.frame.seq.track();
+        ctx.frame.settings.track();
+        ctx.frame.overlay.track();
+        ctx.ui.hotkey_hidden.track();
+        size.track();
+        drag::track_epoch();
+        schedule_pass();
+    });
+    on_cleanup(move || detach(p));
 }
 
-/// 内容高度变了：排一次正文 zoom 适配（桩：空操作）。
+/// 内容高度变了（面板包在列表重建 / 折叠翻转 / 徽章数量或宿主高度变化后调用）：排一次正文 zoom 适配
+/// （TS `enqueueZoom(…, dirty = true, …)` / `fitBodiesZoom`）。只有卡组 / 对手面板测正文缩放，其余面板是空操作。
 pub(crate) fn request_refit(p: PanelName) {
-    let _ = p;
+    LAYOUT.with_borrow_mut(|st| st.zoom_dirty[p as usize] = true);
+    schedule_pass();
+}
+
+/* ───────────────────────── 模块状态 ───────────────────────── */
+
+/// 引擎写的面板根节点属性（缓存下标 = `Prop as usize`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Prop {
+    FontSize,
+    Left,
+    Top,
+    Width,
+    Height,
+    MaxHeight,
+    Transform,
+    Position,
+    BodyZoom,
+}
+
+const PROP_COUNT: usize = 9;
+
+impl Prop {
+    const fn css(self) -> &'static str {
+        match self {
+            Self::FontSize => "font-size",
+            Self::Left => "left",
+            Self::Top => "top",
+            Self::Width => "width",
+            Self::Height => "height",
+            Self::MaxHeight => "max-height",
+            Self::Transform => "transform",
+            Self::Position => "position",
+            Self::BodyZoom => "--body-zoom",
+        }
+    }
+}
+
+/// 一块已登记的面板：根节点 + 各属性上次写进去的值（空串 = 未写 / 已摘掉）。
+struct PanelSlot {
+    el: HtmlElement,
+    cache: [String; PROP_COUNT],
+}
+
+#[derive(Default)]
+struct LayoutState {
+    panels: [Option<PanelSlot>; 4],
+    /// 本帧内容重建过（[`request_refit`]）
+    zoom_dirty: [bool; 4],
+    /// 正文里有图片加载完成（TS `scheduleFitFromLoad` 的 `zoomDirty`）
+    load_dirty: [bool; 4],
+    /// 上次排过缩放的指纹（TS `lastZoomKey`；只用卡组 / 对手两格）
+    zoom_keys: [String; 4],
+    /// 上次写进奥秘浮窗的 (left, width)（TS `lastSecretGeom`）
+    last_secret: Option<(f64, f64)>,
+    /// 计数徽章宿主上次的 (子元素数, 高)（TS `host.dataset.count` / `dataset.h`；None = 首帧，必重测）
+    counter_keys: [Option<(usize, f64)>; 4],
+    /// 已排 rAF、尚未执行
+    scheduled: bool,
+}
+
+thread_local! {
+    static LAYOUT: RefCell<LayoutState> = RefCell::new(LayoutState::default());
+    /// 悬浮层上下文（首个 [`bind_panel`] / `bind_stage_drag` / `install_hit_testing` 时记下；根组件上建的，整个会话有效）
+    static CTX: Cell<Option<OverlayCtx>> = const { Cell::new(None) };
+    /// 客户区尺寸（`resize` 监听只挂一次，见 [`window_size`]）
+    static WIN_SIZE: ArcRwSignal<(f64, f64)> = ArcRwSignal::new((0.0, 0.0));
+    static SIZE_LISTENING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 记下上下文（幂等）。三个入口各调一次，谁先到谁记。
+pub(super) fn init(ctx: OverlayCtx) {
+    if CTX.get().is_none() {
+        CTX.set(Some(ctx));
+    }
+}
+
+fn window_size() -> ArcRwSignal<(f64, f64)> {
+    let size = WIN_SIZE.with(Clone::clone);
+    if !SIZE_LISTENING.replace(true) {
+        size.set(inner_size());
+        let on_resize = size.clone();
+        // 页面生命期内常驻（TS `window.addEventListener('resize', scheduleRender)`）
+        let _listener = window_event_listener_untyped("resize", move |_| {
+            on_resize.set(inner_size());
+        });
+    }
+    size
+}
+
+fn attach(p: PanelName, el: HtmlElement, resizable: bool, solo: bool) {
+    let fresh = LAYOUT.with_borrow_mut(|st| {
+        let slot = &mut st.panels[p as usize];
+        if slot.as_ref().is_some_and(|s| s.el == el) {
+            return false;
+        }
+        *slot = Some(PanelSlot {
+            el: el.clone(),
+            cache: Default::default(),
+        });
+        // 新节点：缩放指纹作废，下一轮按需重测
+        st.zoom_keys[p as usize].clear();
+        true
+    });
+    if !fresh {
+        return;
+    }
+    bind_load_refit(p, &el);
+    if !solo {
+        drag::bind_panel_pointer(p, &el, resizable);
+    }
+    schedule_pass();
+}
+
+fn detach(p: PanelName) {
+    LAYOUT.with_borrow_mut(|st| st.panels[p as usize] = None);
+}
+
+/* ───────────────────────── 给 drag.rs / hit.rs 的内部接口 ───────────────────────── */
+
+/// 面板根节点（已登记时）。
+pub(super) fn panel_el(p: PanelName) -> Option<HtmlElement> {
+    LAYOUT.with_borrow(|st| st.panels[p as usize].as_ref().map(|s| s.el.clone()))
+}
+
+/// 面板根节点写一个样式属性（按值去重；空串 = 摘掉）。拖拽 / 拉伸中 `drag.rs` 也经这里写，缓存始终与 DOM 一致。
+pub(super) fn put(p: PanelName, prop: Prop, value: &str) {
+    let el = LAYOUT.with_borrow_mut(|st| {
+        let slot = st.panels[p as usize].as_mut()?;
+        let cur = &mut slot.cache[prop as usize];
+        if cur.as_str() == value {
+            return None;
+        }
+        cur.clear();
+        cur.push_str(value);
+        Some(slot.el.clone())
+    });
+    if let Some(el) = el {
+        write_style(&el, prop.css(), value);
+    }
+}
+
+fn cached(p: PanelName, prop: Prop) -> String {
+    LAYOUT.with_borrow(|st| {
+        st.panels[p as usize]
+            .as_ref()
+            .map(|s| s.cache[prop as usize].clone())
+            .unwrap_or_default()
+    })
+}
+
+/// 行内样式写入 / 摘除（`value` 为空 = `removeProperty`，同 TS `style.x = ''`）。
+pub(super) fn write_style(el: &HtmlElement, name: &str, value: &str) {
+    let style = el.style();
+    let res = if value.is_empty() {
+        style.remove_property(name).map(drop)
+    } else {
+        style.set_property(name, value)
+    };
+    if let Err(err) = res {
+        leptos::logging::warn!("[hm-ui] 悬浮层落位写 {name} 失败：{err:?}");
+    }
+}
+
+/// TS `panelScale()`：自动基准 × 用户倍率（首帧前按 1）。
+pub(super) fn panel_scale() -> f64 {
+    let user = CTX
+        .get()
+        .and_then(|c| {
+            c.frame
+                .settings
+                .try_with_untracked(|s| s.as_ref().map(|s| s.overlay_scale))
+        })
+        .flatten()
+        .unwrap_or(1.0);
+    overlay_effective_scale(user, inner_size().1)
+}
+
+/// 拉伸提交读设置里的旧尺寸（TS `liveState()?.settings.overlaySizeDeck`）。
+pub(super) fn saved_size(p: PanelName) -> Option<OverlaySize> {
+    let ctx = CTX.get()?;
+    ctx.frame
+        .settings
+        .try_with_untracked(|s| {
+            s.as_ref().and_then(|s| match p {
+                PanelName::Deck => Some(s.overlay_size_deck.clone()),
+                PanelName::Opp => Some(s.overlay_size_opp.clone()),
+                PanelName::Bg | PanelName::Arena => None,
+            })
+        })
+        .flatten()
+}
+
+/// TS `liveState()?.settings.clickThroughLocked`（首帧前 false）。
+pub(super) fn locked_now() -> bool {
+    CTX.get()
+        .and_then(|c| c.frame.locked.try_get_untracked())
+        .unwrap_or(false)
+}
+
+/// 本窗口是独立面板窗（TS `ui.soloPanel`）。上下文还没记下时按全屏层算。
+pub(super) fn is_solo() -> bool {
+    CTX.get().is_some_and(|c| c.solo.is_some())
+}
+
+/// 拖拽 / 拉伸进行中的面板（`OverlayUi::pointer_op`，面板根 class 与命中上报读）。
+pub(super) fn set_pointer_op(v: Option<PanelName>) {
+    if let Some(ctx) = CTX.get() {
+        ctx.ui.pointer_op.set(v);
+    }
+}
+
+/// 拉伸跟手：固定高度下实时缩放正文（TS `fitBodyZoom(resize.el, true)`）。
+pub(super) fn fit_panel_zoom_now(p: PanelName) {
+    fit_bodies_zoom(&[(p, true)]);
+}
+
+/// 客户区尺寸（TS `innerWidth` / `innerHeight`）。
+pub(super) fn inner_size() -> (f64, f64) {
+    let Some(win) = web_sys::window() else {
+        return (0.0, 0.0);
+    };
+    let num = |v: Result<JsValue, JsValue>| v.ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+    (num(win.inner_width()), num(win.inner_height()))
+}
+
+/// 像素值的 CSS 文本（同 TS `${x}px`）。
+pub(super) fn px(v: f64) -> String {
+    let mut s = css_num(v);
+    s.push_str("px");
+    s
+}
+
+/// 数字的 JS `String(x)`：整数走整型格式化（不链入浮点格式化，W-7），其余交给 JS `Number#toString`。
+pub(super) fn css_num(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        // 有限整数（|v| < 1e15，转 i64 无截断；含 -0 → "0"，同 JS）
+        let n = v as i64;
+        return n.to_string();
+    }
+    js_number_text(v)
+}
+
+fn js_number_text(v: f64) -> String {
+    js_sys::Number::from(v)
+        .to_string(10)
+        .map_or_else(|_| String::new(), String::from)
+}
+
+/// `z.toFixed(3)`（TS `--body-zoom` 的写法）。
+fn fixed3(z: f64) -> String {
+    js_sys::Number::from(z)
+        .to_fixed(3)
+        .map_or_else(|_| css_num(z), String::from)
+}
+
+fn is_hidden(el: &Element) -> bool {
+    el.class_list().contains("hidden")
+}
+
+fn offset_of(el: &HtmlElement) -> Xy {
+    Xy {
+        x: f64::from(el.offset_left()),
+        y: f64::from(el.offset_top()),
+    }
+}
+
+fn hotkey_hidden(ctx: OverlayCtx, p: PanelName) -> bool {
+    ctx.ui
+        .hotkey_hidden
+        .try_with_untracked(|h| h[p as usize])
+        .unwrap_or(false)
+}
+
+/* ───────────────────────── 纯函数（原生单测） ───────────────────────── */
+
+/// 本轮落位用到的设置（取一份再放开 Memo 的读锁，避免在锁里做 DOM 读写）。
+#[derive(Clone, Debug)]
+struct Geo {
+    user_scale: f64,
+    font_scale: f64,
+    preview: bool,
+    pos_deck: OverlayPixelPos,
+    pos_opp: OverlayPixelPos,
+    pos_bg: OverlayPixelPos,
+    pos_arena: OverlayPixelPos,
+    pos_mulligan: OverlayPixelPos,
+    pos_ohm: OverlayPixelPos,
+    size_deck: OverlaySize,
+    size_opp: OverlaySize,
+}
+
+impl Geo {
+    fn of(s: &AppSettings) -> Self {
+        Self {
+            user_scale: s.overlay_scale,
+            font_scale: s.overlay_font_scale,
+            preview: s.overlay_preview,
+            pos_deck: s.overlay_pos_deck.clone(),
+            pos_opp: s.overlay_pos_opp.clone(),
+            pos_bg: s.overlay_pos_bg.clone(),
+            pos_arena: s.overlay_pos_arena.clone(),
+            pos_mulligan: s.overlay_pos_mulligan.clone(),
+            pos_ohm: s.overlay_pos_opp_hand_markers.clone(),
+            size_deck: s.overlay_size_deck.clone(),
+            size_opp: s.overlay_size_opp.clone(),
+        }
+    }
+}
+
+/// 客户区与面板实际缩放（本轮一份）。
+#[derive(Clone, Copy, Debug)]
+struct Env {
+    vw: f64,
+    vh: f64,
+    scale: f64,
+}
+
+/// [`place_xy`] 的输入（TS `positionPanel` 去掉 DOM 的部分 + `yieldToMulligan`）。
+struct PlaceInput<'a> {
+    /// 本帧该用的位置（已过待回显：`resolvePendingPos(panel, pos) ?? pos`）
+    saved: &'a OverlayPixelPos,
+    /// 缺省落位（`overlayDefaultPanelPos` 或竞技场列表面板的居中缺省）
+    def: Xy,
+    /// 屏上实际宽（设置宽 × 实际缩放）
+    width: f64,
+    /// 拉伸刚提交、尚未回显的宽（TS `pendingSize.get(panel)?.value.w`）
+    pending_w: Option<f64>,
+    scale: f64,
+    vw: f64,
+    vh: f64,
+    /// 留牌评分格（IR2-F-04）：压住的面板本帧让到它下方
+    avoid: &'a [Rect],
+}
+
+/// 面板本帧左上角：锚点折算 → 夹进视口（负值走缺省）→ 留牌期让位。
+fn place_xy(i: &PlaceInput<'_>) -> Xy {
+    // 拉伸刚提交：按提交的宽折算锚点（D-7）——贴右的面板这几帧不整块错开 Δw
+    let w = i
+        .pending_w
+        .map_or(i.width, |pw| overlay_panel_width(pw, PANEL_W) * i.scale);
+    let px = resolve_overlay_panel_pos(i.saved, w, i.vw, i.vh);
+    let pos = clamp_overlay_panel_pos(px, i.def.x, i.def.y, i.vw, i.vh, VIEW_MARGIN);
+    if i.avoid.is_empty() {
+        return pos;
+    }
+    let y = overlay_panel_top_avoiding(
+        Rect {
+            x: pos.x,
+            y: pos.y,
+            w: i.width,
+            h: 0.0,
+        },
+        i.avoid,
+        AVOID_GAP,
+    );
+    Xy { x: pos.x, y }
+}
+
+/// 面板高度规则（TS `applySize`）：`h > 0` 整体固定高，否则自动高 + 按上缘折算的上限。
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum HeightRule {
+    /// `height: Npx; max-height: none`
+    Fixed(f64),
+    /// `height: ''; max-height: Npx`
+    Auto(f64),
+}
+
+fn height_rule(h: f64, top: f64, vh: f64, scale: f64) -> HeightRule {
+    if h > 0.0 {
+        HeightRule::Fixed(overlay_panel_fixed_height(h, top, vh, scale, PANEL_MIN_H))
+    } else {
+        HeightRule::Auto(overlay_panel_auto_max_height(top, vh, scale, PANEL_MIN_H))
+    }
+}
+
+/// 客户区可信（D-7 迁移的前提，TS `positionsTrusted`）：对局中或预览中，且尺寸像样。
+fn positions_trusted(in_game: bool, preview: bool, vw: f64, vh: f64) -> bool {
+    (in_game || preview) && vw >= 400.0 && vh >= 300.0
+}
+
+/// 独立卡组 / 对手窗、或面板被拖成固定高度时才测正文缩放（TS `scheduleFitFromLoad` 的 explicitH 判定）。
+fn load_explicit_h(solo: Option<PanelName>, p: PanelName, deck_h: f64, opp_h: f64) -> bool {
+    match solo {
+        Some(PanelName::Deck | PanelName::Opp) => true,
+        _ => match p {
+            PanelName::Deck => deck_h > 0.0,
+            PanelName::Opp => opp_h > 0.0,
+            PanelName::Bg | PanelName::Arena => false,
+        },
+    }
+}
+
+/// TS `parseFloat(..) || 0`：NaN（与 0）一律按 0（解析交给 JS `parseFloat`，不链入 Rust 的浮点解析）。
+fn or_zero(v: f64) -> f64 {
+    if v.is_nan() {
+        0.0
+    } else {
+        v
+    }
+}
+
+/* ───────────────────────── 每帧一轮 ───────────────────────── */
+
+fn schedule_pass() {
+    let already = LAYOUT.with_borrow_mut(|st| std::mem::replace(&mut st.scheduled, true));
+    if !already {
+        request_animation_frame(run_pass);
+    }
+}
+
+fn run_pass() {
+    LAYOUT.with_borrow_mut(|st| st.scheduled = false);
+    let Some(ctx) = CTX.get() else {
+        return;
+    };
+    let Some(geo) = ctx
+        .frame
+        .settings
+        .try_with_untracked(|s| s.as_ref().map(Geo::of))
+        .flatten()
+    else {
+        // 首帧前：TS 不渲染
+        return;
+    };
+    let (vw, vh) = inner_size();
+    let env = Env {
+        vw,
+        vh,
+        scale: overlay_effective_scale(geo.user_scale, vh),
+    };
+    // 字号注入（TS applyFrameChrome：四块面板根节点同一个行内 px，独立窗也写）
+    let font = px(overlay_font_px(geo.font_scale, FONT_BASE));
+    for p in PANELS {
+        put(p, Prop::FontSize, &font);
+    }
+    match ctx.solo {
+        Some(solo) => layout_solo(solo),
+        None => layout_full(ctx, &geo, &env),
+    }
+    fit_zoom(ctx, &geo, &env);
+}
+
+/// 独立面板窗：本面板铺满窗口（TS `layoutPanels` 的 solo 分支；其余面板的 `hidden` 归壳的 `panel_root_class`）。
+fn layout_solo(solo: PanelName) {
+    put(solo, Prop::Transform, "");
+    put(solo, Prop::Width, "100%");
+    put(solo, Prop::Height, "100%");
+    put(solo, Prop::MaxHeight, "none");
+    put(solo, Prop::Left, "");
+    put(solo, Prop::Top, "");
+    put(solo, Prop::Position, "static");
+}
+
+/// 全屏层（TS `layoutPanels` 的非 solo 分支 + 旧位置迁移 + `placeSecretCands`）。
+fn layout_full(ctx: OverlayCtx, g: &Geo, env: &Env) {
+    // UI-06：屏上实际宽 = 设置宽 × 实际缩放；带锚点的位置按它折算（D-7）
+    let deck_w = overlay_panel_width(g.size_deck.w, PANEL_W) * env.scale;
+    let opp_w = overlay_panel_width(g.size_opp.w, PANEL_W) * env.scale;
+    let list_w = PANEL_W * env.scale;
+    let avoid = mulligan_avoid_rects(ctx, g, env);
+    let deck_def = overlay_default_panel_pos(PanelSide::Right, deck_w, env.vw, env.vh);
+    let opp_def = overlay_default_panel_pos(PanelSide::Left, opp_w, env.vw, env.vh);
+    let deck = place(PanelName::Deck, &g.pos_deck, deck_def, deck_w, env, &avoid);
+    let opp = place(PanelName::Opp, &g.pos_opp, opp_def, opp_w, env, &avoid);
+    let transform = format!("scale({})", css_num(env.scale));
+    if let Some(bg_el) = panel_el(PanelName::Bg) {
+        let bg_def = overlay_default_panel_pos(PanelSide::Left, list_w, env.vw, env.vh);
+        let bg = place(PanelName::Bg, &g.pos_bg, bg_def, list_w, env, &avoid);
+        put(PanelName::Bg, Prop::Width, "280px");
+        put(PanelName::Bg, Prop::Transform, &transform);
+        // 战棋面板只有自动高度：上限按上缘与缩放折算，拖低 / 放大后底部不掉出屏外（IR-F-08）
+        let top = bg.map_or_else(|| f64::from(bg_el.offset_top()), |b| b.y);
+        let max_h = overlay_panel_auto_max_height(top, env.vh, env.scale, PANEL_MIN_H);
+        put(PanelName::Bg, Prop::MaxHeight, &px(max_h));
+    }
+    // 全屏选秀用卡下舞台；列表面板只在显示时（独立窗之外几乎不会）才落位，不让位
+    if panel_el(PanelName::Arena).is_some_and(|el| !is_hidden(&el)) {
+        let def = Xy {
+            x: f64::max(ARENA_LIST_EDGE, (env.vw - PANEL_W) / 2.0),
+            y: ARENA_LIST_EDGE,
+        };
+        let _arena = place(PanelName::Arena, &g.pos_arena, def, list_w, env, &[]);
+        put(PanelName::Arena, Prop::Width, "280px");
+        put(PanelName::Arena, Prop::Transform, &transform);
+    }
+    apply_size(PanelName::Deck, &g.size_deck, deck.map(|d| d.y), env);
+    apply_size(PanelName::Opp, &g.size_opp, opp.map(|o| o.y), env);
+    put(PanelName::Deck, Prop::Transform, &transform);
+    put(PanelName::Opp, Prop::Transform, &transform);
+    let in_game = ctx
+        .frame
+        .game
+        .try_with_untracked(|g| g.as_ref().is_some_and(|g| g.in_game))
+        .unwrap_or(false);
+    if positions_trusted(in_game, g.preview, env.vw, env.vh) {
+        migrate_legacy(g, env, [deck_w, opp_w, list_w]);
+    }
+    place_secret_cands(ctx, g, env, deck);
+}
+
+/// TS `positionPanel` + `yieldToMulligan`：返回本帧面板左上角（未登记时 None）。拖动 / 拉伸中位置归指针管，
+/// 不写、按节点当前位置算（UI-04）。
+fn place(
+    p: PanelName,
+    saved: &OverlayPixelPos,
+    def: Xy,
+    width: f64,
+    env: &Env,
+    avoid: &[Rect],
+) -> Option<Xy> {
+    let el = panel_el(p)?;
+    let node: &Element = el.as_ref();
+    if drag::held_untracked(node) {
+        return Some(offset_of(&el));
+    }
+    let want = drag::pending_pixel_untracked(node, saved.clone());
+    let pos = place_xy(&PlaceInput {
+        saved: &want,
+        def,
+        width,
+        pending_w: drag::pending_size_w(node),
+        scale: env.scale,
+        vw: env.vw,
+        vh: env.vh,
+        avoid,
+    });
+    put(p, Prop::Left, &px(pos.x));
+    put(p, Prop::Top, &px(pos.y));
+    Some(pos)
+}
+
+/// TS `applySize`：宽默认 280；固定高夹进视口；自动高按上缘与缩放写上限。拉伸中不碰。
+fn apply_size(p: PanelName, saved: &OverlaySize, top: Option<f64>, env: &Env) {
+    let Some(el) = panel_el(p) else {
+        return;
+    };
+    let node: &Element = el.as_ref();
+    if drag::held_untracked(node) {
+        return;
+    }
+    let (w, h) = drag::resolve_pending_size(node, saved);
+    put(p, Prop::Width, &px(overlay_panel_width(w, PANEL_W)));
+    let top = top.unwrap_or_else(|| f64::from(el.offset_top()));
+    match height_rule(h, top, env.vh, env.scale) {
+        HeightRule::Fixed(fixed) => {
+            put(p, Prop::Height, &px(fixed));
+            put(p, Prop::MaxHeight, "none");
+        }
+        HeightRule::Auto(max_h) => {
+            put(p, Prop::Height, "");
+            put(p, Prop::MaxHeight, &px(max_h));
+        }
+    }
+}
+
+/// 留牌期评分格（TS `mulliganAvoidRects`）：舞台在显示（宿主 `panels.mulliganStage` + `overlay.mulligan`）时按
+/// 舞台落位与格数算；舞台正被拖着时按节点当前位置。
+fn mulligan_avoid_rects(ctx: OverlayCtx, g: &Geo, env: &Env) -> Vec<Rect> {
+    let count = ctx
+        .frame
+        .overlay
+        .try_with_untracked(|o| {
+            o.as_ref()
+                .filter(|o| o.panels.mulligan_stage)
+                .and_then(|o| o.mulligan.as_ref())
+                .map_or(0, |m| m.cards.len())
+        })
+        .unwrap_or(0);
+    if count == 0 {
+        return Vec::new();
+    }
+    let Some(stage) = drag::stage_el(StageKey::Mulligan) else {
+        return Vec::new();
+    };
+    let node: &Element = stage.as_ref();
+    let pos = if drag::held_untracked(node) {
+        offset_of(&stage)
+    } else {
+        let saved = drag::pending_pixel_untracked(node, g.pos_mulligan.clone());
+        arena_draft_stage_pos(
+            Some(&saved),
+            &arena_draft_stage_rect(env.vw, env.vh),
+            env.vw,
+            env.vh,
+            VIEW_MARGIN,
+        )
+    };
+    mulligan_stats_rects(&MulliganRectsInput {
+        inner_h: env.vh,
+        stage_x: pos.x,
+        stage_y: pos.y,
+        count,
+        scale: overlay_stage_scale(g.font_scale, g.user_scale),
+    })
+}
+
+/// 六个像素位置键各自的迁移口径（TS `legacyPosJobs`）：列表面板贴边、三类舞台相对居中缺省；本窗口没有这个宿主
+/// （面板 / 舞台没登记）的键不迁——落位与迁移必须是同一个元素。
+fn migrate_legacy(g: &Geo, env: &Env, [deck_w, opp_w, list_w]: [f64; 3]) {
+    let stage_w = arena_draft_stage_rect(env.vw, env.vh).width;
+    let ohm_w = hand_markers_stage_rect(env.vw, env.vh).width;
+    let jobs = [
+        LegacyJob {
+            target: Target::Panel(PanelName::Deck),
+            el: panel_el(PanelName::Deck),
+            pos: &g.pos_deck,
+            width: deck_w,
+            mode: AnchorMode::Edge,
+        },
+        LegacyJob {
+            target: Target::Panel(PanelName::Opp),
+            el: panel_el(PanelName::Opp),
+            pos: &g.pos_opp,
+            width: opp_w,
+            mode: AnchorMode::Edge,
+        },
+        LegacyJob {
+            target: Target::Panel(PanelName::Bg),
+            el: panel_el(PanelName::Bg),
+            pos: &g.pos_bg,
+            width: list_w,
+            mode: AnchorMode::Edge,
+        },
+        // 全屏层里 overlayPosArena 落的是三选一舞台（列表面板只在独立窗出现，独立窗不迁移）
+        LegacyJob {
+            target: Target::Stage(StageKey::Arena),
+            el: drag::stage_el(StageKey::Arena),
+            pos: &g.pos_arena,
+            width: stage_w,
+            mode: AnchorMode::Center,
+        },
+        LegacyJob {
+            target: Target::Stage(StageKey::Mulligan),
+            el: drag::stage_el(StageKey::Mulligan),
+            pos: &g.pos_mulligan,
+            width: stage_w,
+            mode: AnchorMode::Center,
+        },
+        LegacyJob {
+            target: Target::Stage(StageKey::OppHandMarkers),
+            el: drag::stage_el(StageKey::OppHandMarkers),
+            pos: &g.pos_ohm,
+            width: ohm_w,
+            mode: AnchorMode::Center,
+        },
+    ];
+    drag::migrate_legacy(&jobs, env.vw, env.vh);
+}
+
+/// 奥秘候选浮窗与我方面板互避（TS `placeSecretCands`，IR2-F-03）：浮窗在显示时按 `secret_cands_placement` 写
+/// `left` / `width`，结果没变且节点上已有 `left` 就不碰（样式写入会触发命中矩形重采）。
+fn place_secret_cands(ctx: OverlayCtx, g: &Geo, env: &Env, deck: Option<Xy>) {
+    let Some(el) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id(SECRET_CANDS_ID))
+    else {
+        return;
+    };
+    if is_hidden(&el) {
+        return;
+    }
+    let deck_on_screen = deck.is_some()
+        && panel_el(PanelName::Deck).is_some_and(|d| !is_hidden(&d))
+        && !hotkey_hidden(ctx, PanelName::Deck);
+    let p = secret_cands_placement(&SecretCandsInput {
+        inner_w: env.vw,
+        inner_h: env.vh,
+        font_scale: g.font_scale,
+        user_scale: g.user_scale,
+        avoid: deck.filter(|_| deck_on_screen),
+        gap: None,
+    });
+    let Ok(host) = el.dyn_into::<HtmlElement>() else {
+        return;
+    };
+    let has_left = host
+        .style()
+        .get_property_value("left")
+        .is_ok_and(|v| !v.is_empty());
+    let geom = (p.left, p.width);
+    let same = LAYOUT.with_borrow_mut(|st| st.last_secret.replace(geom) == Some(geom));
+    if same && has_left {
+        return;
+    }
+    write_style(&host, "left", &px(p.left));
+    write_style(&host, "width", &px(p.width));
+}
+
+/* ───────────────────────── 正文 zoom 适配 ───────────────────────── */
+
+/// TS `enqueueZoom` × 2 + `scheduleFitFromLoad` 的合并：本轮要测缩放的面板与它是否固定高度。
+fn fit_zoom(ctx: OverlayCtx, g: &Geo, env: &Env) {
+    let (mut dirty, loads) = LAYOUT.with_borrow_mut(|st| {
+        (
+            std::mem::take(&mut st.zoom_dirty),
+            std::mem::take(&mut st.load_dirty),
+        )
+    });
+    for (p, refit) in counters_refit(ctx.solo) {
+        dirty[p as usize] |= refit;
+    }
+    let mut jobs: Vec<(PanelName, bool)> = Vec::new();
+    match ctx.solo {
+        Some(p @ (PanelName::Deck | PanelName::Opp)) => {
+            enqueue_zoom(p, dirty[p as usize], true, g, env, &mut jobs);
+        }
+        Some(PanelName::Bg | PanelName::Arena) => {}
+        None => {
+            let deck_h = g.size_deck.h > 0.0;
+            let opp_h = g.size_opp.h > 0.0;
+            let (deck, opp) = (PanelName::Deck, PanelName::Opp);
+            enqueue_zoom(deck, dirty[deck as usize], deck_h, g, env, &mut jobs);
+            enqueue_zoom(opp, dirty[opp as usize], opp_h, g, env, &mut jobs);
+        }
+    }
+    for p in PANELS {
+        if loads[p as usize] && !jobs.iter().any(|j| j.0 == p) {
+            let explicit = load_explicit_h(ctx.solo, p, g.size_deck.h, g.size_opp.h);
+            jobs.push((p, explicit));
+        }
+    }
+    if !jobs.is_empty() {
+        fit_bodies_zoom(&jobs);
+    }
+}
+
+/// 计数徽章宿主的 refit 判定（TS `patchCounters` 返回的 `{ deck, opp }`）：独立对手窗不看我方徽章、独立卡组窗
+/// 不看对手徽章；宿主不在 DOM 里的不算。读 `offsetHeight` 会强制布局——放在本轮写完落位之后、测缩放之前，与测缩放
+/// 共用一次布局。
+fn counters_refit(solo: Option<PanelName>) -> Vec<(PanelName, bool)> {
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(COUNTER_HOSTS.len());
+    for (p, id) in COUNTER_HOSTS {
+        let skip = matches!(
+            (solo, p),
+            (Some(PanelName::Opp), PanelName::Deck) | (Some(PanelName::Deck), PanelName::Opp)
+        );
+        let Some(host) = (!skip)
+            .then(|| doc.get_element_by_id(id))
+            .flatten()
+            .and_then(|el| el.dyn_into::<HtmlElement>().ok())
+        else {
+            continue;
+        };
+        let next = (
+            host.child_element_count() as usize,
+            f64::from(host.offset_height()),
+        );
+        let refit = LAYOUT.with_borrow_mut(|st| {
+            let slot = &mut st.counter_keys[p as usize];
+            let changed = slot.is_none_or(|prev| counter_host_needs_refit(prev, next));
+            if changed {
+                *slot = Some(next);
+            }
+            changed
+        });
+        out.push((p, refit));
+    }
+    out
+}
+
+/// TS `enqueueZoom`：隐藏的面板不测；内容没重建且缩放指纹没变就跳过。
+fn enqueue_zoom(
+    p: PanelName,
+    dirty: bool,
+    explicit_h: bool,
+    g: &Geo,
+    env: &Env,
+    jobs: &mut Vec<(PanelName, bool)>,
+) {
+    let Some(el) = panel_el(p) else {
+        return;
+    };
+    if is_hidden(&el) {
+        return;
+    }
+    let width = cached(p, Prop::Width);
+    let height = cached(p, Prop::Height);
+    let key = overlay_panel_zoom_key(&ZoomKeyInput {
+        explicit_h,
+        font_scale: g.font_scale,
+        overlay_scale: env.scale,
+        width: &width,
+        height: &height,
+        inner_w: env.vw,
+        inner_h: env.vh,
+    });
+    let changed = LAYOUT.with_borrow_mut(|st| {
+        let last = &mut st.zoom_keys[p as usize];
+        if !dirty && *last == key {
+            return false;
+        }
+        *last = key;
+        true
+    });
+    if changed && !jobs.iter().any(|j| j.0 == p) {
+        jobs.push((p, explicit_h));
+    }
+}
+
+/// TS `fitBodiesZoom`：先全部写 1、再全部读自然高、再全部写目标 zoom、再校正——多面板同一轮内不交错读写。
+/// 只缩不放：装得下就摘掉变量（= 1），缩到 0.7 也装不下也摘掉（滚动）。
+fn fit_bodies_zoom(jobs: &[(PanelName, bool)]) {
+    let Some(win) = web_sys::window() else {
+        return;
+    };
+    let mut active: Vec<(PanelName, HtmlElement)> = Vec::new();
+    for &(p, explicit_h) in jobs {
+        let Some(body) = panel_el(p).and_then(|el| panel_body(&el)) else {
+            continue;
+        };
+        if !explicit_h {
+            put(p, Prop::BodyZoom, "");
+            continue;
+        }
+        active.push((p, body));
+    }
+    if active.is_empty() {
+        return;
+    }
+    // 量自然高前回到 1（空值与 1 等价，见模块头注释）
+    for (p, _) in &active {
+        if !cached(*p, Prop::BodyZoom).is_empty() {
+            put(*p, Prop::BodyZoom, "1");
+        }
+    }
+    let measured: Vec<(PanelName, HtmlElement, f64, f64)> = active
+        .into_iter()
+        .map(|(p, body)| {
+            let natural = measure_content_h(&win, &body);
+            let avail = f64::from(body.client_height());
+            (p, body, natural, avail)
+        })
+        .collect();
+    let mut second: Vec<(PanelName, HtmlElement, f64, f64)> = Vec::new();
+    for (p, body, natural, avail) in measured {
+        let z = body_zoom_fit(avail, natural);
+        if z >= 1.0 {
+            put(p, Prop::BodyZoom, "");
+            continue;
+        }
+        put(p, Prop::BodyZoom, &fixed3(z));
+        second.push((p, body, z, avail));
+    }
+    // 偏差 > 2px 才二次校正；校正后仍只缩不放
+    let fixes: Vec<(PanelName, f64)> = second
+        .iter()
+        .filter_map(|(p, body, z, avail)| {
+            let now = measure_content_h(&win, body);
+            body_zoom_needs_fix(now, *avail, ZOOM_SLOP)
+                .then(|| (*p, body_zoom_refit(*z, *avail, now)))
+        })
+        .collect();
+    for (p, z) in fixes {
+        put(p, Prop::BodyZoom, &fixed3(z));
+    }
+}
+
+fn panel_body(panel: &HtmlElement) -> Option<HtmlElement> {
+    panel
+        .query_selector(".panel-body")
+        .ok()
+        .flatten()
+        .and_then(|el| el.dyn_into::<HtmlElement>().ok())
+}
+
+/// TS `measureContentH`：可见子元素跨度 + 上下内距（IR2-F-06；判据 `measure_visible_span`）。
+fn measure_content_h(win: &web_sys::Window, body: &HtmlElement) -> f64 {
+    let kids = body.children();
+    let mut items: Vec<(f64, f64, bool)> = Vec::with_capacity(kids.length() as usize);
+    for i in 0..kids.length() {
+        let Some(el) = kids
+            .item(i)
+            .and_then(|el| el.dyn_into::<HtmlElement>().ok())
+        else {
+            continue;
+        };
+        let visible = win
+            .get_computed_style(&el)
+            .ok()
+            .flatten()
+            .and_then(|cs| cs.get_property_value("display").ok())
+            .is_none_or(|d| d != "none");
+        items.push((
+            f64::from(el.offset_top()),
+            f64::from(el.offset_height()),
+            visible,
+        ));
+    }
+    if items.is_empty() {
+        return 0.0;
+    }
+    let pad = win
+        .get_computed_style(body)
+        .ok()
+        .flatten()
+        .map_or(0.0, |cs| {
+            let read = |name: &str| {
+                cs.get_property_value(name)
+                    .map_or(0.0, |v| or_zero(js_sys::parse_float(&v)))
+            };
+            read("padding-top") + read("padding-bottom")
+        });
+    measure_visible_span(&items, pad)
+}
+
+/// 正文里卡图异步 load 后合并到下一帧再测缩放（TS `bindBodyLoadRefit`：load 不冒泡，用捕获）。
+fn bind_load_refit(p: PanelName, el: &HtmlElement) {
+    let panel = el.clone();
+    let cb = Closure::<dyn FnMut(Event)>::new(move |ev: Event| {
+        let is_img = ev
+            .target()
+            .and_then(|t| t.dyn_into::<Element>().ok())
+            .is_some_and(|t| t.tag_name() == "IMG");
+        if !is_img || is_hidden(&panel) {
+            return;
+        }
+        LAYOUT.with_borrow_mut(|st| st.load_dirty[p as usize] = true);
+        schedule_pass();
+    });
+    if let Err(err) =
+        el.add_event_listener_with_callback_and_bool("load", cb.as_ref().unchecked_ref(), true)
+    {
+        leptos::logging::warn!("[hm-ui] 悬浮层面板 load 监听失败：{err:?}");
+    }
+    // 面板节点的生命期 = 页面生命期（面板常驻 DOM，只切 hidden），回调常驻
+    cb.forget();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hm_contract::types::{OverlayAnchor, OverlayAnchorEdge};
+
+    fn pos(x: f64, y: f64) -> OverlayPixelPos {
+        OverlayPixelPos { x, y, anchor: None }
+    }
+
+    fn input(saved: &OverlayPixelPos, def: Xy, width: f64, vw: f64, vh: f64) -> PlaceInput<'_> {
+        PlaceInput {
+            saved,
+            def,
+            width,
+            pending_w: None,
+            scale: 1.0,
+            vw,
+            vh,
+            avoid: &[],
+        }
+    }
+
+    /// overlayFrameDom「D-7：带锚点的位置换分辨率后仍贴原来那条边」逐条对拍。
+    #[test]
+    fn anchored_pos_keeps_its_edge_across_resolutions() {
+        let saved = OverlayPixelPos {
+            x: 1612.0,
+            y: 110.0,
+            anchor: Some(OverlayAnchor {
+                h: OverlayAnchorEdge::Right,
+                x: 0.01458,
+                y: 0.10185,
+            }),
+        };
+        let origin = Xy { x: 0.0, y: 0.0 };
+        let p = place_xy(&input(&saved, origin, 280.0, 1920.0, 1080.0));
+        assert_eq!((p.x, p.y), (1612.0, 110.0));
+        // 1280×720（自动基准 0.8 → 屏上宽 224）：仍贴右、离右缘约 19px，上缘按比例 73px
+        let p = place_xy(&input(&saved, origin, 224.0, 1280.0, 720.0));
+        assert_eq!((p.x, p.y), (1037.0, 73.0));
+        // 对照：同一个旧像素值在 1280 宽上被夹到 1220
+        let legacy = pos(1612.0, 110.0);
+        let p = place_xy(&input(&legacy, origin, 224.0, 1280.0, 720.0));
+        assert_eq!(p.x, 1220.0);
+    }
+
+    /// overlayFrameDom「IR2-F-14」前半：没拖过的面板（{-1,-1}）落在缺省位置。
+    #[test]
+    fn sentinel_pos_falls_back_to_default() {
+        let saved = pos(-1.0, -1.0);
+        let p = place_xy(&input(
+            &saved,
+            Xy {
+                x: 1634.0,
+                y: 108.0,
+            },
+            280.0,
+            1920.0,
+            1080.0,
+        ));
+        assert_eq!((p.x, p.y), (1634.0, 108.0));
+        // 拖动 / 回显后的设置值照常生效（overlayFrameDom 首条末尾）
+        let saved = pos(50.0, 60.0);
+        let p = place_xy(&input(&saved, Xy { x: 0.0, y: 0.0 }, 280.0, 1920.0, 1080.0));
+        assert_eq!((p.x, p.y), (50.0, 60.0));
+    }
+
+    #[test]
+    fn pending_resize_width_drives_anchor_conversion() {
+        // 贴右锚点：提交宽 320（×1）时右缘仍贴住，左缘比按 280 算的左移 40
+        let saved = OverlayPixelPos {
+            x: 0.0,
+            y: 0.0,
+            anchor: Some(OverlayAnchor {
+                h: OverlayAnchorEdge::Right,
+                x: 0.0,
+                y: 0.0,
+            }),
+        };
+        let mut i = input(&saved, Xy::default(), 280.0, 1920.0, 1080.0);
+        assert_eq!(place_xy(&i).x, 1640.0);
+        i.pending_w = Some(320.0);
+        assert_eq!(place_xy(&i).x, 1600.0);
+    }
+
+    #[test]
+    fn mulligan_rects_push_overlapping_panel_below() {
+        let saved = pos(100.0, 100.0);
+        let rects = [Rect {
+            x: 50.0,
+            y: 80.0,
+            w: 200.0,
+            h: 100.0,
+        }];
+        let mut i = input(&saved, Xy::default(), 280.0, 1920.0, 1080.0);
+        i.avoid = &rects;
+        // 底边 180 + 间距 6
+        assert_eq!(place_xy(&i).y, 186.0);
+        // 横向不相交：不动
+        let far = [Rect {
+            x: 600.0,
+            y: 80.0,
+            w: 200.0,
+            h: 100.0,
+        }];
+        i.avoid = &far;
+        assert_eq!(place_xy(&i).y, 100.0);
+    }
+
+    /// overlayR7Dom「IR2-F-04」：1280×800 调度期，缺省对手面板（屏上宽 224）让到留牌评分格下方；调度结束回 80。
+    #[test]
+    fn opp_panel_yields_below_mulligan_cells_at_1280x800() {
+        let (vw, vh) = (1280.0, 800.0);
+        let scale = overlay_effective_scale(1.0, vh);
+        let w = PANEL_W * scale;
+        assert_eq!(w, 224.0);
+        let sentinel = pos(-1.0, -1.0);
+        let stage = arena_draft_stage_pos(
+            Some(&sentinel),
+            &arena_draft_stage_rect(vw, vh),
+            vw,
+            vh,
+            VIEW_MARGIN,
+        );
+        let rects = mulligan_stats_rects(&MulliganRectsInput {
+            inner_h: vh,
+            stage_x: stage.x,
+            stage_y: stage.y,
+            count: 4,
+            scale: overlay_stage_scale(1.0, 1.0),
+        });
+        let def = overlay_default_panel_pos(PanelSide::Left, w, vw, vh);
+        let mut i = input(&sentinel, def, w, vw, vh);
+        i.scale = scale;
+        // 调度结束（没有评分格）：上缘 10%
+        assert_eq!(place_xy(&i).y, 80.0);
+        i.avoid = &rects;
+        let want = overlay_panel_top_avoiding(
+            Rect {
+                x: def.x,
+                y: 80.0,
+                w,
+                h: 0.0,
+            },
+            &rects,
+            AVOID_GAP,
+        );
+        assert!(want > 80.0, "前置：缺省对手面板压着最左一格");
+        assert_eq!(place_xy(&i).y, want);
+    }
+
+    /// overlayPanelsIrDom「IR-F-08」：自动高度上限按缩放与上缘折算，放大 / 拖低之后底栏仍在屏内。
+    #[test]
+    fn auto_max_height_keeps_footer_on_screen() {
+        let vh = 1080.0;
+        for (top, user) in [(108.0, 1.6), (500.0, 1.3)] {
+            let scale = overlay_effective_scale(user, vh);
+            let HeightRule::Auto(max_h) = height_rule(-1.0, top, vh, scale) else {
+                panic!("自动高度应写上限");
+            };
+            assert!(
+                top + max_h * scale <= vh,
+                "top {top} × {user}：底栏落到屏外"
+            );
+        }
+        // 固定高度的面板走自己的夹高路径，上限解除（max-height: none）
+        assert!(matches!(
+            height_rule(400.0, 108.0, vh, 1.0),
+            HeightRule::Fixed(_)
+        ));
+    }
+
+    #[test]
+    fn height_rule_matches_apply_size() {
+        // h > 0：固定高，夹进视口剩余 / scale
+        assert_eq!(
+            height_rule(500.0, 100.0, 1080.0, 1.0),
+            HeightRule::Fixed(500.0)
+        );
+        assert_eq!(
+            height_rule(5000.0, 80.0, 1080.0, 2.0),
+            HeightRule::Fixed(500.0)
+        );
+        assert_eq!(
+            height_rule(100.0, 100.0, 1080.0, 1.0),
+            HeightRule::Fixed(160.0)
+        );
+        // h <= 0：自动高，上限 = min(82%H, H − top − 边距) / scale，向下取整
+        assert_eq!(
+            height_rule(-1.0, 108.0, 1080.0, 1.0),
+            HeightRule::Auto(885.0)
+        );
+        assert_eq!(
+            height_rule(0.0, 900.0, 1080.0, 1.0),
+            HeightRule::Auto(174.0)
+        );
+    }
+
+    #[test]
+    fn trusted_client_area_for_migration() {
+        assert!(positions_trusted(true, false, 1920.0, 1080.0));
+        assert!(positions_trusted(false, true, 400.0, 300.0));
+        assert!(!positions_trusted(false, false, 1920.0, 1080.0));
+        assert!(!positions_trusted(true, false, 399.0, 1080.0));
+        assert!(!positions_trusted(true, false, 1920.0, 299.0));
+    }
+
+    #[test]
+    fn load_refit_explicit_height_rule() {
+        let d = PanelName::Deck;
+        assert!(load_explicit_h(
+            Some(PanelName::Opp),
+            PanelName::Bg,
+            -1.0,
+            -1.0
+        ));
+        assert!(!load_explicit_h(
+            Some(PanelName::Bg),
+            PanelName::Bg,
+            500.0,
+            500.0
+        ));
+        assert!(load_explicit_h(None, d, 500.0, -1.0));
+        assert!(!load_explicit_h(None, d, -1.0, 500.0));
+        assert!(load_explicit_h(None, PanelName::Opp, -1.0, 500.0));
+        assert!(!load_explicit_h(None, PanelName::Bg, 500.0, 500.0));
+    }
+
+    #[test]
+    fn parse_float_fallback_is_zero_for_nan() {
+        assert_eq!(or_zero(f64::NAN), 0.0);
+        assert_eq!(or_zero(4.5), 4.5);
+        assert_eq!(or_zero(0.0), 0.0);
+    }
+
+    #[test]
+    fn integral_css_numbers_format_without_float_machinery() {
+        assert_eq!(css_num(100.0), "100");
+        assert_eq!(css_num(-3.0), "-3");
+        assert_eq!(css_num(-0.0), "0");
+        assert_eq!(px(1612.0), "1612px");
+    }
+
+    #[test]
+    fn prop_names_are_the_css_properties_ts_writes() {
+        let names: Vec<&str> = [
+            Prop::FontSize,
+            Prop::Left,
+            Prop::Top,
+            Prop::Width,
+            Prop::Height,
+            Prop::MaxHeight,
+            Prop::Transform,
+            Prop::Position,
+            Prop::BodyZoom,
+        ]
+        .iter()
+        .map(|p| p.css())
+        .collect();
+        assert_eq!(names.len(), PROP_COUNT);
+        assert_eq!(
+            names,
+            [
+                "font-size",
+                "left",
+                "top",
+                "width",
+                "height",
+                "max-height",
+                "transform",
+                "position",
+                "--body-zoom"
+            ]
+        );
+    }
+
+    #[test]
+    fn panel_index_order_matches_hotkey_table() {
+        for (i, p) in PANELS.iter().enumerate() {
+            assert_eq!(*p as usize, i);
+        }
+    }
 }
