@@ -18,6 +18,12 @@
 # 单次约 15–25 分钟真实时长（×2 计费），每周一次约合 120–200 分钟/月，在 2000 分钟额度内。
 # 若要临时加密验证频率，用 workflow_dispatch 手动跑，不要改成 on.push。
 #
+# 2026-10-08（r15-ci-steps，规约 IMPL-BRIEF-r15 §3.3 步骤 1–2 的并存期）：前端构建链与侧车构建 JS / xtask 各跑一遍，
+# JS 在前原样保留，xtask 紧随、同样阻塞（步骤名带「(xtask)」）。这里是 xtask 唯一在 Windows 上真跑构建链的地方
+# （路径分隔符、Git Bash 之外的 pwsh 环境），去 npm 之前要在这里先见过绿。删 npm 时（r15-de-npm）的收尾：删
+# setup-node、npm ci、npm audit（U6 已由 deps-audit 作业接替）、npm test 与每个「(xtask)」步骤正上方的 JS 步骤；
+# test 作业的名字与头注释里「TS 单测」同删。
+#
 # E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
 name: Windows verify
 
@@ -44,6 +50,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # r15-de-npm 删（§3.3 步骤 4）：连同下面的 npm ci
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           # 与 .nvmrc / package.json engines 同源（26.8.1）。历史版本跑 22.12.0 与 24.x 双矩阵；
@@ -53,7 +60,9 @@ jobs:
       - run: npm ci --ignore-scripts
       # 生产依赖为零（TD-04：node_modules 不进 Tauri 安装包，reference-data 已降为开发依赖）；
       # 保留这一步作阻塞门禁，防止有人把运行时依赖加回 dependencies。
+      # r15-de-npm 删（U6：依赖审计已由下面的 deps-audit 作业 cargo deny 接替，两者现在并跑）
       - run: npm audit --omit=dev
+      # r15-de-npm 删（§3.3 步骤 3，随 TS 删）
       - run: npm test
       # 工具链与 rust.yml 同一种装法（A3 未覆盖提示）：EN-10 起版本只在 rust-toolchain.toml 写一处，原先这里
       # 只 `rustup target add`，工具链本身靠 rustup 对 toolchain 文件的自动安装，行为随 runner 镜像的 rustup
@@ -85,14 +94,29 @@ jobs:
             cargo install trunk --version 0.21.14 --locked
           fi
       # 本工作流只核前端构建与装配自检，hm-ui 用 trunk 的 debug 档（--dev）；release 档在 rust.yml 的 windows 出包作业
+      # r15-de-npm 删这两个 JS 步骤，由后面的「(xtask)」构建链接替
       - name: Build hm-ui (main window, trunk debug)
         run: npm run build:ui -- --dev
       - run: npm run build
+      # r15-ci-steps（§3.3 步骤 2 并存期）：上面两步的 xtask 版（build-ui --dev → verify-production-build → stage-tauri，
+      # 与 rust.yml 各作业同形）。先按 --locked 编 xtask（cargo xtask 别名不带 --locked）。本作业的 rust-cache 只缓存
+      # hm-ui，xtask 每次冷编（只有 regex / serde_json 两个依赖，约 1–2 分钟）；每周一次，不为它加缓存。
+      # r15-de-npm 收尾：这两步保留。
+      - name: Build xtask
+        run: cargo build --locked -p xtask
+      - name: Build hm-ui + verify + stage frontendDist (xtask, trunk debug)
+        run: cargo xtask build-ui --dev && cargo xtask verify-production-build && cargo xtask stage-tauri
       # crates/hm-memory：应用本体按 lib 进程内调用（REVIEW §3.1），这里单独跑它的单测，并按 msvc 目标
       # 出外部工具用的 HmReader.exe——Win32 分支只有 Windows 能真编真跑。
       - name: Sidecar unit tests
         run: cargo test --locked -p hm-memory --manifest-path crates/hm-memory/Cargo.toml
+      # r15-de-npm 删本步（由下一步 xtask 版接替）
       - run: npm run build:sidecar
+      # r15-ci-steps（§3.3 步骤 1 并存期）：上一步的 xtask 版，参数同 package.json 的 build:sidecar（--out-dir
+      # build/sidecar-dist）。产物名按二进制哈希取，两版逐字节相同时同名覆盖；不同则旧件被本步清掉，只上传 xtask 版的
+      # 产物与 current.json。r15-de-npm 收尾：本步保留。
+      - name: Build sidecar (xtask)
+        run: cargo xtask build-sidecar --out-dir build/sidecar-dist
       # EN-14：HmReader.<hash>.exe + current.json 作真机证据上传（安装包不带它，current.json 在仓库内无消费者）
       - name: Upload sidecar
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -1,0 +1,175 @@
+# 真层叠冒烟的 Rust 版（可选，r15 用户裁定 U3 = B：cascade-smoke 改写成 Rust——crates/hm-browser，无头 Chrome 经 CDP
+# 驱动，chromiumoxide =0.9.1）。与 cascade-smoke.yml（JS 版，playwright-core）并跑、互不依赖：同一组触发路径、
+# 同一套前端构建步骤（同一个 frontendDist 形状：WASM 主窗 + TS 悬浮层 renderer/overlay.html），换成
+# `hm-browser cascade-smoke` 跑同样的 20 项断言（主窗 15 + 悬浮层几何 5），summary.json 与 JS 版同构（键序相同）。
+# 单开一个文件：JS 版那份原样不动（r15-rebase-main 也在改它），删 npm 时整份删掉即可。
+#
+# 可选、不阻塞：不进 release.yml 的 ci-gate 清单（只认 ci.yml / rust.yml），不挡合并 / 发版。转正之前另加作业级
+# continue-on-error: true（编排者 r15-ci-steps 派包要求）——hm-browser 与运行器 Chrome 的组合没在 CI 上跑过，
+# 编不过 / 起不来都不该染红工作流。断言失败照 JS 版的做法看得见：「Run」与「Summarize」两步各自 continue-on-error，
+# Summarize 把每条 PASS / FAIL / SKIP 写进作业摘要、每条 FAIL 发一条 ::error 注解。
+# 转正条件（满足后删掉作业级 continue-on-error，结构即与 JS 版相同）：
+#   1. r15-smoke-rs 已合入，其报告的本机对拍（dump-scenario 与 summary.json 对 JS 版）通过；
+#   2. CI 上连续 3 次（不同提交）本作业 summary.json 每条的 {id, pass, skip} 与同一提交上 JS 版的逐条相同
+#     （两边 artifact：cascade-smoke-<run_id> 的 summary.json 对本作业的 cascade-smoke-rs-<run_id>）；
+#     detail 里量到的数值因浏览器版本不同允许有差，判定不许有差；
+#   3. 期间没有与断言无关的红（编不过、Chrome 起不来、超时）。
+#
+# 浏览器：用 ubuntu runner 镜像自带的 Google Chrome stable（HM_CHROMIUM 指过去），不经 Playwright 装 Chromium——
+# 去 npm 后后者没有来源。字体补齐 playwright-core `install --with-deps chromium` 在 Ubuntu 上装的同一组（JS 版的
+# 文字度量来自它们，CJK 是 fonts-wqy-zenhei），两边排版条件一致。Chrome 版本写进作业摘要，对拍有差时先看版本。
+#
+# 删 npm 时（r15-de-npm，S2 之后）的收尾：
+#   · 删 cascade-smoke.yml 整份（以及 scripts/cascade-smoke/ 的 JS），本文件可改名为 cascade-smoke.yml；
+#   · 删 setup-node / Install node deps；两个 JS 构建步骤换成「Build xtask」（cargo build --locked -p xtask）加
+#     `cargo xtask build-ui && cargo xtask stage-tauri`（release 档，与出货同口径）；S2 之后没有 TS 悬浮层，
+#     hm-browser 的 OVERLAY_PAGE 随 r15-del-ovl-ts 改指 hm-ui 悬浮层页；
+#   · 触发路径：去掉 src/renderer、src/shared 与三个 scripts/*.mjs，加 xtask/**；hm-browser 内嵌的
+#     scripts/cascade-smoke/tauri-mock.js 按其源码注释挪进 crate 后，路径跟着改。
+#
+# E1-02：uses: 一律钉 40 位 commit SHA，行尾注释写版本号（全部沿用仓库里已钉的版本，不新增 action）。
+name: Cascade smoke (Rust)
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: ['**']
+    paths:
+      - 'src/renderer/**'
+      - 'src/shared/**'
+      - 'locales/**'
+      - 'crates/hm-ui/**'
+      - 'crates/hm-contract/**'
+      - 'crates/hm-browser/**'
+      - 'crates/hm-app/tauri.conf.json'
+      - 'scripts/build-ui.mjs'
+      - 'scripts/stage-tauri-frontend.mjs'
+      - 'scripts/lib/mainWindow.mjs'
+      - 'scripts/cascade-smoke/**'
+      - '.github/workflows/cascade-smoke-rs.yml'
+  pull_request:
+    paths:
+      - 'src/renderer/**'
+      - 'src/shared/**'
+      - 'locales/**'
+      - 'crates/hm-ui/**'
+      - 'crates/hm-contract/**'
+      - 'crates/hm-browser/**'
+      - 'crates/hm-app/tauri.conf.json'
+      - 'scripts/build-ui.mjs'
+      - 'scripts/stage-tauri-frontend.mjs'
+      - 'scripts/lib/mainWindow.mjs'
+      - 'scripts/cascade-smoke/**'
+      - '.github/workflows/cascade-smoke-rs.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cascade-smoke-rs-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  cascade-smoke-rs:
+    name: cascade smoke (hm-browser, optional)
+    runs-on: ubuntu-latest
+    # JS 版的 45 分钟（hm-ui release 构建 + 源码装 trunk）之上，再加 hm-browser 冷编（chromiumoxide 的 CDP 生成代码，
+    # 2 核估 5–10 分钟，rust-cache 命中后约 1 分钟）与装字体——45 → 60，超时只是止损上限
+    timeout-minutes: 60
+    # 转正前的作业级开关（见头注释「转正条件」）；转正时只删这一行
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # 下面两步与两个 JS 构建步骤：TS 渲染层还在，frontendDist 仍要 TS 那两棵树（悬浮层几何五条开的是 TS 悬浮层页）。
+      # r15-de-npm 删（换法见头注释）
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install node deps
+        run: npm ci --ignore-scripts
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          # hm-ui 与 hm-browser 都是自带 [workspace] 的独立工作区（根 Cargo.toml 的 exclude），target 各在 crate 目录下
+          workspaces: |
+            crates/hm-ui -> target
+            crates/hm-browser -> target
+          # trunk 首次构建时从 GitHub Releases 下载的 wasm-bindgen-cli / binaryen
+          cache-directories: ~/.cache/trunk
+          # r14-infra 同口径：release 档 hm-ui 带 --remap-path-prefix（RUSTFLAGS 进 cargo 指纹），映射口径变了就改这个
+          # 后缀换键（与 cascade-smoke.yml、rust.yml windows 作业三处一起改），映射定义见 scripts/build-ui.mjs 的 REMAP_*。
+          # hm-browser 不另加后缀：它的依赖与 profile 都写在 crates/hm-browser/Cargo.{toml,lock}，rust-cache 的自动键
+          # 本就按仓库里全部 Cargo.toml / Cargo.lock 的哈希换；只有改了构建口径而这两个文件没变时才需要动这里
+          key: hm-ui-remap-v1
+          cache-on-failure: true
+      # hm-browser 先编：编不过（含 r15-smoke-rs 还没合入、crate 不在的时候）就不花时间构建前端。
+      # dev 档：冒烟只是驱动浏览器，不比快慢；依赖不带调试信息由 crate 自己的 [profile.dev] 管
+      - name: Build hm-browser
+        id: build
+        run: cargo build --locked --manifest-path crates/hm-browser/Cargo.toml
+      - name: Install trunk
+        shell: bash
+        run: |
+          if trunk --version 2>/dev/null | grep -qx 'trunk 0.21.14'; then
+            echo "trunk 0.21.14 已在缓存里"
+          else
+            cargo install trunk --version 0.21.14 --locked
+          fi
+      # 与 cascade-smoke.yml 逐字相同的两步（release 档 hm-ui，与出货同口径）：两版冒烟吃同一种产物，对拍只差驱动
+      - name: Build hm-ui (main window, release)
+        run: npm run build:ui
+      - name: Build renderer (frontendDist)
+        run: npm run build && npm run stage:tauri
+      # 浏览器：runner 镜像自带 Google Chrome stable；没有时装 Google 官方 stable 包。字体包名按 Ubuntu 24.04 上
+      # playwright-core 的 nativeDeps（tools 一段）列，首跑核对 apt 日志。HM_CHROMIUM 写进作业环境，Chrome 版本进摘要
+      - name: Install Chrome and fonts
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fonts-liberation fonts-noto-color-emoji fonts-unifont fonts-ipafont-gothic fonts-wqy-zenhei \
+            fonts-tlwg-loma-otf fonts-freefont-ttf xfonts-cyrillic xfonts-scalable
+          chrome="$(command -v google-chrome || command -v google-chrome-stable || true)"
+          if [ -z "$chrome" ]; then
+            echo "::warning title=cascade-smoke-rs::runner 镜像里没有 google-chrome，改装 Google 官方 stable 包"
+            curl -fsSL -o "$RUNNER_TEMP/google-chrome.deb" \
+              https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+            sudo apt-get install -y --no-install-recommends "$RUNNER_TEMP/google-chrome.deb"
+            chrome="$(command -v google-chrome)"
+          fi
+          version="$("$chrome" --version)"
+          echo "$version（$chrome）"
+          echo "HM_CHROMIUM=$chrome" >> "$GITHUB_ENV"
+          echo "浏览器：$version（\`$chrome\`）" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run cascade smoke (hm-browser)
+        id: smoke
+        continue-on-error: true
+        run: crates/hm-browser/target/debug/hm-browser cascade-smoke --out target/cascade-smoke
+      # 失败可见（同 JS 版）：作业摘要逐条 PASS / FAIL / SKIP + 每条 FAIL 一条 ::error 注解；有失败时本步标红。
+      # summary.json 缺失（套件中途崩了 / 浏览器没起来）也按失败报；hm-browser 没编出来时没有可跑的，跳过
+      - name: Summarize cascade smoke (job summary + annotations)
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+        run: crates/hm-browser/target/debug/hm-browser cascade-smoke summarize --out target/cascade-smoke
+      - name: Upload smoke output (summary.json)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cascade-smoke-rs-${{ github.run_id }}
+          path: target/cascade-smoke/
+          if-no-files-found: ignore
+          overwrite: true

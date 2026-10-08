@@ -3,6 +3,8 @@
 # - 版本号：tag（去掉 v）== package.json == Cargo 工作区 == crates/hm-app/tauri.conf.json，
 #   由 scripts/check-versions.mjs 断言（三方一致平时也由 npm run build 末步的
 #   verify-production-build 锁住，这里只多一条 tag）；
+#   r15-ci-steps 起 build 作业另跑 `cargo xtask versions --tag`（真源只认 Cargo 工作区，package.json 在时一并对拍），
+#   两版并存到 r15-de-npm，届时删 JS 那一步与 package.json 一起退场；
 # - 只建 **draft**：人看过产物与校验和再手动发布。更新检查读的是 `releases/latest`，
 #   draft 不算 latest，所以流水线跑完不会立刻把用户推到新版本；
 # - 签名维持非目标（ROADMAP §5）：安装包未签名，SmartScreen 会提示，发布说明里写明；
@@ -117,6 +119,10 @@ jobs:
           node-version-file: .nvmrc
       - name: golden-diff-check --audit --full
         run: node scripts/golden-diff-check.mjs --audit --full
+      # r15-ci-steps：本作业暂不并跑 xtask 版。ciWorkflows 的 IR2-B-01 锁断言这一作业只装 Node、不出现任何构建工具
+      # 调用（作业块按原文匹配，注释也算）；push 期的同一审计已在 rust.yml golden-audit 作业里并跑 xtask 版。
+      # r15-de-npm（收尾）：随该 TS 锁一起，把 setup-node 与本步换成「Read pinned toolchain」+ dtolnay 工具链 +
+      # `xtask golden-diff --audit --full`（不读写缓存，同 build 作业的 E1-01 口径），本作业的头注释同改。
 
   build:
     name: build installers (windows)
@@ -133,10 +139,12 @@ jobs:
           # 令牌不写进 .git/config（checkout 缺省会留到作业结束），后面跑的构建代码读不到
           persist-credentials: false
       # 不开 cache: npm：发版作业不读写任何缓存（缓存可能由别的作业写入）
+      # r15-de-npm 删（§3.3 步骤 4）：连同下面的 JS 版本断言与 Install node deps
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
       # 最先断言：版本不一致（含 MSI 不收的预发行号，E1-03）时不值得花二十分钟编译
+      # r15-de-npm 删本步：由装好工具链之后的「(xtask)」版接替（那时它就是作业里第一个跑的检查）
       - name: Verify tag == package.json == Cargo == tauri.conf
         shell: bash
         env:
@@ -153,6 +161,17 @@ jobs:
           toolchain: ${{ steps.toolchain.outputs.channel }}
           # hm-ui 主窗包（r13 w3-switch）
           targets: wasm32-unknown-unknown
+      # r15-ci-steps（§3.3 步骤 1 并存期）：版本断言的 xtask 版，紧跟工具链之后、仍在源码装 trunk / tauri-cli 之前，
+      # 版本不一致照样在花大钱之前红。xtask 冷编（本作业不读写缓存，E1-01）在 2 核 Windows 上约 1–2 分钟，只有
+      # regex / serde_json 两个依赖；先按 --locked 编（cargo xtask 别名不带 --locked）。tag 名照旧只经 env 传。
+      # r15-de-npm 收尾：这两步保留（步骤名里的 package.json 届时去掉）。
+      - name: Build xtask
+        run: cargo build --locked -p xtask
+      - name: Verify tag == package.json == Cargo == tauri.conf (xtask)
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: cargo xtask versions --tag "$TAG"
       # r13 w3-switch：主窗是 WASM，beforeBuildCommand 第一步 npm run build:ui 要 trunk（钉 0.21.14 = Trunk.toml 的
       # trunk-version >=0.21.14 实际所用版本）。本作业不读写缓存（E1-01），每次按 --locked 从 crates.io 源码装；
       # wasm-bindgen-cli 0.2.128 / binaryen version_123 由 trunk 构建时从 GitHub Releases 现下（同样不缓存）。
@@ -167,8 +186,13 @@ jobs:
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
       # E1-11：安装包体积预算（上限与理由见脚本头注释），超标不发版
+      # r15-de-npm 删本步（由下一步 xtask 版接替）
       - name: Installer size budget
         run: node scripts/check-installer-size.mjs target/release/bundle
+      # r15-ci-steps（§3.3 步骤 1 并存期）：上一步的 xtask 版，同一目录、同一份基线。r15-de-npm 收尾：本步保留；
+      # installerHardening 的 E1-11 断言按 JS 脚本路径找，随 TS 锁删或改锁本步
+      - name: Installer size budget (xtask)
+        run: cargo xtask installer-size target/release/bundle
       # 收集产物 + SHA256SUMS（`sha256sum -c` 兼容格式：小写十六进制、两个空格、LF、无 BOM）
       - name: Collect installers and SHA256SUMS
         id: collect

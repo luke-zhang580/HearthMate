@@ -6,6 +6,14 @@
 # 且这是本项目唯一的分发目标，值这个钱。
 #
 # E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
+#
+# 2026-10-08（r15-ci-steps，规约 IMPL-BRIEF-r15 §3.3 步骤 1–2、5 的并存期）：已有 xtask 等价物的步骤，JS 与 xtask
+# 各跑一遍。JS 步骤原文与顺序不动、排在前面（ciWorkflows / installerHardening 的 TS 锁锁着它们的原文；出包的
+# beforeBuildCommand 也仍走 JS）；xtask 步骤紧跟在后、同样阻塞，步骤名带「(xtask)」。装配 frontendDist 的作业里，
+# xtask 链最后跑，后面 clippy / cargo test 编 hm-app 时嵌进去的是 xtask 装配的 dist/tauri。每个作业先
+# `cargo build --locked -p xtask`（「Build xtask」，同 scripts/pre-push.sh）：`cargo xtask` 别名不带 --locked。
+# 删 npm 时（r15-de-npm）的收尾：删 setup-node、Install node deps 与每个「(xtask)」步骤正上方的 JS 步骤，
+# 「(xtask)」与 Build xtask 留下；各处注释写了具体删哪一步、哪条 TS 锁随之删。
 name: Rust
 
 on:
@@ -48,11 +56,12 @@ jobs:
   # 同提交改 fixtures/golden/BLESS.allow，且它的每一处金标变动都要被**它自己的**清单覆盖——R7 每轮
   # 覆盖重写清单，原先拿最新一轮的清单审整段 base..HEAD，跨多轮 bless 的推送必红（62bf5df 那次 14 处）。
   # 清单引入之前的提交按历史 bless 跳过；合并提交只审解决冲突时新产生的改动（规则见 fixtures/golden/README.md）。
-  # 只要 Node + git 历史，不装 Rust，ubuntu 1x 计费、通常 1 分钟内。
+  # 只要 git 历史加审计脚本本身，ubuntu 1x 计费。原先只装 Node、通常 1 分钟内；r15-ci-steps 起并跑 xtask 版，
+  # 多装钉版 Rust 工具链 + 编 xtask（rust-cache 命中后约半分钟，冷编 1–2 分钟）——10 → 15，超时只是止损上限
   golden-audit:
     name: golden bless audit
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -66,12 +75,36 @@ jobs:
       # 越界 bless 先推到分支 X、再合进 Y 推送即可洗绿；清单引入之前的提交按历史 bless 跳过、合并
       # 提交只审自己产生的改动，全部历史实测 91 个提交 4 秒左右。IR-G2-02：不按 before 取范围。
       # 发版前 release.yml 的 golden-audit 作业再独立跑一遍全部历史。
+      # r15-de-npm 删（连同上面的 setup-node）：由后面的「golden-diff --audit (xtask)」接替
       - name: golden-diff-check --audit
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           BRANCH: ${{ github.ref_name }}
         run: node scripts/golden-diff-check.mjs --audit --pr-base "$PR_BASE" --push-before "$PUSH_BEFORE" --branch "$BRANCH"
+      # r15-ci-steps（§3.3 步骤 1 并存期）：同一审计的 xtask 版，三个事件参数同上、同样只经 env 传（不在脚本里内插
+      # 表达式）。工具链按 rust-toolchain.toml 装（不要 wasm32 / 额外组件）；rust-cache 只缓存 xtask 及其依赖。
+      # r15-de-npm 收尾：删 setup-node 与上面的 JS 一步；ciWorkflows IR2-B-01 里锁 JS 那一行的断言随 TS 锁删，
+      # 或改锁本步。本作业届时只剩 checkout → 工具链 → xtask。
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: '. -> target'
+          cache-on-failure: true
+      - name: Build xtask
+        run: cargo build --locked -p xtask
+      - name: golden-diff --audit (xtask)
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          BRANCH: ${{ github.ref_name }}
+        run: cargo xtask golden-diff --audit --pr-base "$PR_BASE" --push-before "$PUSH_BEFORE" --branch "$BRANCH"
 
   linux:
     name: fmt + clippy + test (ubuntu)
@@ -83,6 +116,7 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # r15-de-npm 删（§3.3 步骤 4）：连同下面的 Install node deps
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
@@ -131,8 +165,18 @@ jobs:
       # `npm run build` 只出 dist/{renderer,shared}；frontendDist 指的是
       # `stage:tauri` 并出来的 dist/tauri（两棵树 + hm-ui 主窗包并一棵，见 scripts/stage-tauri-frontend.mjs）。
       # 少了这一步 hm-app 直接编不过。
+      # r15-de-npm 删上面 build:ui 与本步两个 JS 步骤，由后面的「(xtask)」构建链接替（S2 之后不再有 TS 两棵树）
       - name: Build renderer (frontendDist)
         run: npm run build && npm run stage:tauri
+      # r15-ci-steps（§3.3 步骤 2 并存期）：上面两步的 xtask 版，形状同规约 §3.3 步骤 2 的终态（build-ui --dev →
+      # verify-production-build → stage-tauri；verify 照 JS build 脚本的顺序放在 stage 之前，它仍核 TS 两棵产物树，
+      # 所以排在 JS 构建之后）。最后装配 dist/tauri 的是 xtask：后面 clippy / cargo test 编 hm-app 时嵌进去的就是它，
+      # xtask 装配有偏差会在这里或编译期红。Build xtask 先按 --locked 编（cargo xtask 别名不带 --locked）。
+      # r15-de-npm 收尾：这两步原样保留；S2 之后 verify 的 TS 树一节失效，任务名改用别名 verify-bundle。
+      - name: Build xtask
+        run: cargo build --locked -p xtask
+      - name: Build hm-ui + verify + stage frontendDist (xtask, trunk debug)
+        run: cargo xtask build-ui --dev && cargo xtask verify-production-build && cargo xtask stage-tauri
       # 预编译二进制，不走 cargo install 源码编译
       - uses: taiki-e/install-action@dfae9bf3d6f6c6f20ef4ebb3486c01a51341ff12 # v2.87.18
         with:
@@ -147,11 +191,31 @@ jobs:
       # IR-G3-05：第三方声明按 Windows msvc 目标的实际依赖闭包核对（cargo metadata --filter-platform，
       # 不编译）。npm run build 里的同名自检只看 Cargo.lock 哈希——只改特性、锁不变时它看不出来，
       # 这一步能看出来；放在这里是因为 ci.yml 的 TS 作业没有 Rust 工具链
+      # r15-de-npm 删（由下一步 xtask 版接替）
       - name: Third-party notices cover the Windows runtime closure
         run: node scripts/gen-third-party-notices.mjs --check
+      # r15-ci-steps（§3.3 步骤 1 并存期）：上一步的 xtask 版（同样只跑 cargo metadata --filter-platform，不编译）
+      - name: Third-party notices cover the Windows runtime closure (xtask)
+        run: cargo xtask notices --check
       - run: cargo fmt --all -- --check
+      # U5（10-08 裁定：格式门禁只留 cargo fmt）：hm-ui 是独立工作区，根上的 `cargo fmt --all` 不覆盖它，原先只有
+      # 本地 pre-push 的 fmt-hm-ui 步骤在查。命令与 xtask/src/tasks/pre_push.rs 的 fmt-hm-ui 逐字相同（ci_gates_are_covered
+      # 锁 CI 的每条 cargo fmt / clippy / test 门禁本地都有）。删 npm 时不用动。
+      - run: cargo fmt --manifest-path crates/hm-ui/Cargo.toml --all -- --check
+      # r15-ci-steps：lint 属性守卫（allow / 缺 reason 的 expect）。TS 时代由 npm test 的 rustLintAttrs 用例跑 JS 版，
+      # 去 npm 后只剩这里与 pre-push；现在两边并跑，删 npm 时不用动
+      - name: Lint attributes (xtask)
+        run: cargo xtask lint-attrs
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      - run: cargo test --locked --workspace --all-features
+      # r15-ci-steps（§3.3 步骤 5 的用例数下限，不依赖删 TS）：cargo test 改由 xtask min-tests 跑。它照
+      # xtask/min-tests.json 的 workspace 套登记的命令（与原来这一步逐字相同：test --locked --workspace --all-features）
+      # 跑一遍、输出原样转打，再数 libtest 的 `test result:` 行：零匹配、有失败 / 被过滤、二进制数或通过数低于下限、
+      # 下限落后实测 10% 以上都红（接替 run-tests.mjs 的 MIN_TESTS，防「门禁零匹配静默全绿」）。下限由编排者按门禁
+      # 实测回写，落后时报错里直接给出该回写的数。只接 workspace 套：hm-ui 原生单测 CI 从来没跑过，要不要加进 CI 另议。
+      # pre_push.rs 的 ci_gates_are_covered 要求 CI 里有一条逐字的 cargo test 门禁行，由 windows 作业那一步满足。
+      # 删 npm 时不用动。
+      - name: cargo test + test floor (xtask min-tests)
+        run: cargo xtask min-tests --run --suite workspace
       # EN-13c：Rust 覆盖率只作 artifact、不设阈值、不参与判绿（同 ci.yml 的 TS 覆盖率口径）。
       # 放在 cargo test 之后单独跑而不是替换它：llvm-cov 缺省不跑 doctest，替换会悄悄缩小门禁面。
       # 产物写进 target/（已 .gitignore），不影响下面的「工作区必须干净」。
@@ -205,6 +269,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # r15-de-npm 删（§3.3 步骤 4）：连同下面的 Install node deps
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
@@ -240,10 +305,17 @@ jobs:
           else
             cargo install trunk --version 0.21.14 --locked
           fi
+      # r15-de-npm 删这两个 JS 步骤，由后面的「(xtask)」构建链接替
       - name: Build hm-ui (main window, trunk debug)
         run: npm run build:ui -- --dev
       - name: Build renderer (frontendDist)
         run: npm run build && npm run stage:tauri
+      # r15-ci-steps（§3.3 步骤 2 并存期）：同 linux 作业——xtask 链最后装配 dist/tauri，下面的交叉 clippy 编 hm-app
+      # 时用的是它。xtask 按宿主（x86_64-unknown-linux-gnu）编，不受 --target 影响。r15-de-npm 收尾：这两步保留。
+      - name: Build xtask
+        run: cargo build --locked -p xtask
+      - name: Build hm-ui + verify + stage frontendDist (xtask, trunk debug)
+        run: cargo xtask build-ui --dev && cargo xtask verify-production-build && cargo xtask stage-tauri
       # mingw-w64 的 gcc / ar / windres（binutils 随 gcc 包一起装）
       - name: Install mingw-w64
         run: |
@@ -304,6 +376,7 @@ jobs:
           fi
           echo "上一放行头：${base:-（无）} ${how}"
           echo "base=$base" >> "$GITHUB_OUTPUT"
+      # r15-de-npm 删（§3.3 步骤 4）：连同下面的 Install node deps
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
@@ -365,10 +438,44 @@ jobs:
           printf '%s\n' "$out" | grep -F '预警：' \
             | sed -e 's/%/%25/g' -e 's/^\[ui-size\] /::warning title=hm-ui size budget::/' || true
           exit "$rc"
+      # r15-ci-steps（§3.3 步骤 1–2 并存期）：上面两步（release 档 build:ui、体积门禁）的 xtask 版。
+      # · xtask build-ui 与 JS 版算同一套 --remap-path-prefix（xtask-parity 的 build-ui 15 条对拍锁着）：RUSTFLAGS
+      #   逐字相同时 cargo 不重编 hm-ui，trunk 只重跑 wasm-bindgen / wasm-opt；不同则整包重编一次（见报告风险）。
+      # · 体积门禁量的是 xtask 构建出来的产物，--base 取同一个上一放行头；预警注解标题带「(xtask)」，与 JS 版分开。
+      # · Build xtask 先按 --locked 编（cargo xtask 别名不带 --locked）。
+      # · r15-de-npm 收尾：删上面 JS 的 build:ui 与「hm-ui size budget」两步，把下面的「hm-ui size budget (xtask)」
+      #   改名为「hm-ui size budget」、注解标题去掉「(xtask)」；ciWorkflows 的 R12-X1 / R13-X7 两条按这个步骤名与
+      #   JS 脚本路径找，随 TS 锁删或改锁 xtask 版。
+      - name: Build xtask
+        run: cargo build --locked -p xtask
+      - name: Build hm-ui (main window, release, xtask)
+        run: cargo xtask build-ui
+      - name: hm-ui size budget (xtask)
+        shell: bash
+        env:
+          # 同上一放行头（Resolve size-budget base 步骤）；为空时不带 --base
+          SIZE_BASE: ${{ steps.sizebase.outputs.base }}
+        run: |
+          args=()
+          if [ -n "$SIZE_BASE" ]; then args=(--base "$SIZE_BASE"); fi
+          set +e
+          out=$(cargo xtask ui-size "${args[@]}" 2>&1)
+          rc=$?
+          set -e
+          printf '%s\n' "$out"
+          printf '%s\n' "$out" | grep -F '预警：' \
+            | sed -e 's/%/%25/g' -e 's/^\[ui-size\] /::warning title=hm-ui size budget (xtask)::/' || true
+          exit "$rc"
       # 同 linux 作业：`cargo test` 会编 hm-app，而 `generate_context!` 编译期就要
       # frontendDist（dist/tauri）存在，所以先把前端产物装配出来
+      # r15-de-npm 删本步（由下一步 xtask 版接替）
       - name: Build renderer (frontendDist)
         run: npm run build && npm run stage:tauri
+      # r15-ci-steps（§3.3 步骤 2 并存期）：上一步的 xtask 版（build-ui 已在体积门禁前跑过）。最后装配 dist/tauri 的是
+      # xtask，下面 cargo test 编 hm-app 时嵌进去的就是它。出包那一步的 beforeBuildCommand 仍走 JS 链、会重新装配
+      # （tauri.conf.json 由 r15-del-ovl-ts 改成 xtask），所以安装包本身仍出自 JS 装配。r15-de-npm 收尾：本步保留。
+      - name: Verify + stage frontendDist (xtask)
+        run: cargo xtask verify-production-build && cargo xtask stage-tauri
       # 侧车（crates/hm-memory）的 Win32 分支只有这里才真的参与编译
       - run: cargo test --locked --workspace --all-features
       # EN-10：精确版本 + --locked（原先 `^2` 每次源码编译且版本浮动）。Cargo.lock 里是 tauri 2.11.6
@@ -401,8 +508,13 @@ jobs:
           # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
           overwrite: true
       # E1-11：安装包体积预算（上限与理由见脚本头注释）；放在上传之后，超标时仍能下载下来看
+      # r15-de-npm 删本步（由下一步 xtask 版接替）
       - name: Installer size budget
         run: node scripts/check-installer-size.mjs target/release/bundle
+      # r15-ci-steps（§3.3 步骤 1 并存期）：上一步的 xtask 版，同一目录、同一份基线。r15-de-npm 收尾：本步保留；
+      # installerHardening 的 E1-11 断言按 JS 脚本路径找，随 TS 锁删或改锁本步
+      - name: Installer size budget (xtask)
+        run: cargo xtask installer-size target/release/bundle
       # ── EN-06：装好的包真的能跑 ────────────────────────────────────────────────
       # 静默装 NSIS 包（/CURRENTUSER 免 UAC）。A3-02：installMode=both 时 Tauri 的 NSIS 模板在 .onInit
       # 末尾无条件 MULTIUSER_INIT，MultiUser.nsh 的 CURRENTUSER 分支把 $INSTDIR 改写成
