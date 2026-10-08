@@ -129,11 +129,11 @@ fn parse_csp(csp: &str) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// 给 CSP 追加 Tauri 来源。`connect-src` 在源码 CSP 里没有显式声明（回落到 `default-src`）时，先用
+/// 给 CSP 追加 Tauri 来源（JS `tauriCsp`；verify-production-build 同 JS 从这里取）。`connect-src` 在源码 CSP 里没有显式声明（回落到 `default-src`）时，先用
 /// `default-src` 的 token 做种子——否则新增一条只含 `ipc:` 的 `connect-src` 会收紧其它连接。
 ///
 /// 同名指令出现多次时与 JS 的 `new Map(directives)` 同口径：查的、改的都是**最后**一条。
-fn tauri_csp(csp: &str) -> String {
+pub(crate) fn tauri_csp(csp: &str) -> String {
     let mut directives = parse_csp(csp);
     let last = |ds: &[(String, Vec<String>)], name: &str| ds.iter().rposition(|(n, _)| n == name);
     if last(&directives, "connect-src").is_none() {

@@ -4,9 +4,8 @@
 //! **唯一开关**是 `crates/hm-app/tauri.conf.json` 里 label = `main` 那扇窗的 `url`（相对 frontendDist）：
 //! `index.html` → WASM 主窗（hm-ui 主窗包装配在 `dist/tauri` 根）；`renderer/index.html` → TS 主窗（回退）。
 //!
-//! 只移植了 `build-ui` 与 `stage-tauri` 用到的部分；`cspAddToken` / `HM_UI_INDEX_SRC` / `HM_UI_OVERLAY_SRC`
-//! （verify-production-build 用）、`OVERLAY_PAGE` 与 `smokeMainBuild`（cascade-smoke 用）等到移植对应脚本时再补（bin
-//! crate 里没人调用的 `pub` 会触发 `dead_code`）。报错文本照抄 JS 版。
+//! 只移植了 `build-ui` / `stage-tauri` / `verify-production-build` 用到的部分；`OVERLAY_PAGE` 与 `smokeMainBuild`
+//! （cascade-smoke 用）等到移植对应脚本时再补（bin crate 里没人调用的 `pub` 会触发 `dead_code`）。报错文本照抄 JS 版。
 //!
 //! r14-ovl-trial（JS 95f96ee2）：主窗是 WASM 时 hm-ui 悬浮层页 [`OVERLAY_PAGE_WASM`] 与悬浮层包也随包（[`HM_UI_SKIP`]
 //! 去掉两条）；入口页自检按 [`HmUiEntry`] 分主窗 / 悬浮层两套口径（JS `HM_UI_PAGES`）。
@@ -32,6 +31,10 @@ pub const OVERLAY_PAGE_WASM: &str = "overlay.html";
 /// hm-ui crate 与它的 trunk 产物目录（相对仓库根）。
 pub const HM_UI_DIR: &str = "crates/hm-ui";
 pub const HM_UI_DIST: &str = "crates/hm-ui/dist";
+/// hm-ui 主窗页的源码（CSP meta 的源头）。
+pub const HM_UI_INDEX_SRC: &str = "crates/hm-ui/index.html";
+/// hm-ui 悬浮层页的源码（trunk copy-file 原样拷进 dist，CSP meta 须与主窗页源码逐字相同）。
+pub const HM_UI_OVERLAY_SRC: &str = "crates/hm-ui/overlay.html";
 
 /// 主窗是哪一种构建（JS 版的 `'wasm'` / `'ts'`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,7 +168,7 @@ pub const HM_UI_OVERLAY_REQUIRED: [(&str, &str); 5] = [
 
 /// 正则片段：ASCII 字母按 JS 非 Unicode 模式的 `i` 标志展开成 `[aA]`（不交给 Rust 的 Unicode 大小写折叠：
 /// 那样 `s` 会匹配 U+017F、`k` 会匹配 U+212A），其余字符转义。
-fn ascii_ci(name: &str) -> String {
+pub fn ascii_ci(name: &str) -> String {
     name.chars()
         .map(|c| {
             if c.is_ascii_alphabetic() {
@@ -194,6 +197,35 @@ pub fn tag_attr(tag: &str, name: &str) -> Option<String> {
             .or_else(|| caps.get(3))
             .map_or_else(String::new, |m| m.as_str().to_string()),
     )
+}
+
+/// 给 CSP 的某条指令追加一个来源（`cspAddToken`）：已有则该条原样保留；同名指令每一条都追加；指令不存在时报错。
+pub fn csp_add_token(csp: &str, directive: &str, token: &str) -> Result<String, String> {
+    let mut found = false;
+    let mut out: Vec<String> = Vec::new();
+    for part in csp.split(';').map(util::js_trim).filter(|p| !p.is_empty()) {
+        let mut words = part.split(util::is_js_space).filter(|w| !w.is_empty());
+        let name = words.next().unwrap_or_default();
+        if name != directive {
+            out.push(part.to_string());
+            continue;
+        }
+        found = true;
+        let tokens: Vec<&str> = words.collect();
+        if tokens.contains(&token) {
+            out.push(part.to_string());
+        } else {
+            let all: Vec<&str> = std::iter::once(name)
+                .chain(tokens)
+                .chain(std::iter::once(token))
+                .collect();
+            out.push(all.join(" "));
+        }
+    }
+    if !found {
+        return Err(format!("CSP 里没有 {directive}"));
+    }
+    Ok(out.join("; "))
 }
 
 /// HTML 里那条 CSP meta 的内容（`content="…default-src…"`）；没有返回 `None`。
@@ -338,7 +370,7 @@ impl HmUiEntry {
 }
 
 /// JS 模板串里 `${x}` 对 `string | null` 的写法：`null` 打成 `null`。
-fn js_opt(v: Option<&str>) -> &str {
+pub fn js_opt(v: Option<&str>) -> &str {
     v.unwrap_or("null")
 }
 
@@ -376,7 +408,7 @@ pub fn hm_ui_page_problems(
                 ("data-wasm", &boot.wasm, spec.wasm),
             ] {
                 match dist_rel_of(reference.as_deref()) {
-                    Some(rel) if util::js_re(re).is_match(&rel) => {
+                    Some(rel) if !rel.is_empty() && util::js_re(re).is_match(&rel) => {
                         if !exists(&rel) {
                             out.push(format!("引导脚本的 {attr} 指向的 {rel} 不存在"));
                         }
@@ -401,8 +433,9 @@ pub fn hm_ui_page_problems(
             refs.boot_count
         )),
     }
+    // JS `if (rel && !exists(rel))`：空串（引用是 `/` 之类）不算
     for reference in &refs.preloads {
-        if let Some(rel) = dist_rel_of(reference.as_deref()) {
+        if let Some(rel) = dist_rel_of(reference.as_deref()).filter(|r| !r.is_empty()) {
             if !exists(&rel) {
                 out.push(format!(
                     "预载链接 {} 指向的文件不存在",
