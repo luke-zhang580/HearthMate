@@ -240,6 +240,51 @@
         ]
       },
       "problems": ["packages.overlay.max 没有来历：history 里没有 overlay 的条目"]
+    },
+    {
+      "name": "R13-X7 ruleChanges 合法",
+      "budget": {
+        "ruleChanges": [
+          {
+            "date": "2026-10-09",
+            "paths": ["packages.main.step", "packages.overlay.companions[0].why"],
+            "reason": "改规则的理由（夹具）",
+            "approvedBy": "夹具"
+          }
+        ]
+      },
+      "problems": []
+    },
+    {
+      "name": "R13-X7 ruleChanges 不是数组",
+      "budget": { "ruleChanges": { "paths": ["warnRatio"] } },
+      "problems": ["ruleChanges 应是数组"]
+    },
+    {
+      "name": "R13-X7 ruleChanges 条目字段 / 日期倒序",
+      "budget": {
+        "ruleChanges": [
+          "x",
+          {
+            "date": "2026-10-09",
+            "paths": ["warnRatio"],
+            "reason": "改规则的理由（夹具）",
+            "approvedBy": "夹具"
+          },
+          { "date": "2026-10-08", "paths": [], "reason": "太短", "approvedBy": " " },
+          { "date": "10/09", "paths": ["roundTo", ""], "reason": "改规则的理由（夹具）" }
+        ]
+      },
+      "problems": [
+        "ruleChanges[0] 应是对象",
+        "ruleChanges[2].date 早于上一条（ruleChanges 只许按时间顺序追加）",
+        "ruleChanges[2].paths 应是非空数组，每项是改动处的路径（如 packages.main.step）",
+        "ruleChanges[2]：reason 至少 8 个字（写清为什么改规则）",
+        "ruleChanges[2]：approvedBy 不能为空（写谁批准的）",
+        "ruleChanges[3].date 应是 YYYY-MM-DD",
+        "ruleChanges[3].paths 应是非空数组，每项是改动处的路径（如 packages.main.step）",
+        "ruleChanges[3]：approvedBy 不能为空（写谁批准的）"
+      ]
     }
   ],
   "artifacts": [
@@ -418,6 +463,69 @@
     { "gz": 1093456, "margin": 10000, "roundTo": 1000, "to": 1103000 },
     { "gz": 142089, "margin": 5000, "roundTo": 1000, "to": 147000 },
     { "gz": 999, "margin": 1000, "roundTo": 1000, "to": 1000 }
+  ],
+  "stale": [
+    {
+      "name": "R13-X7 主窗上限比上次实测高超过步长（悬浮层没有 last 不看）",
+      "budget": {},
+      "warnings": [
+        "预警：主窗包 上限 1130000 B 比登记的上次实测（aaaa1111，2026-10-08，gz 1100000 B）高 30000 B，超过步长 25000 B：应 --update 下调（按上次实测算是 1110000 B）"
+      ]
+    },
+    {
+      "name": "R13-X7 差距恰好等于步长 / 小于步长不预警",
+      "budget": {
+        "packages": {
+          "main": { "last": { "gz": 1105000 } },
+          "overlay": {
+            "last": { "gz": 149000, "raw": 340000, "date": "2026-10-08", "commit": "aaaa1111" }
+          }
+        }
+      },
+      "warnings": []
+    },
+    {
+      "name": "R13-X7 上调后还没实测（悬浮层 150 000 → 580 000）",
+      "budget": {
+        "packages": {
+          "main": { "last": { "gz": 1115444 } },
+          "overlay": {
+            "max": 580000,
+            "last": { "gz": 143389, "raw": 343424, "date": "2026-10-08", "commit": "c87c334d" }
+          }
+        }
+      },
+      "warnings": [
+        "预警：悬浮层包 上限 580000 B 比登记的上次实测（c87c334d，2026-10-08，gz 143389 B）高 436611 B，超过步长 10000 B：应 --update 下调（按上次实测算是 148000 B）"
+      ]
+    }
+  ],
+  "baseMissing": [
+    {
+      "rev": "0d1ae8a2",
+      "lines": [
+        {
+          "level": "info",
+          "text": "基线 0d1ae8a2 无预算文件（crates/hm-ui/size-budget.json），跳过 --base 比较"
+        },
+        {
+          "level": "warn",
+          "text": "预警：--base 0d1ae8a2 没有生效——本次没核「除 last、history 追加外一字不许改」；--base 应指向已带预算文件的放行头"
+        }
+      ]
+    }
+  ],
+  "covers": [
+    { "rule": "packages.main.step", "path": "packages.main.step", "covered": true },
+    { "rule": "packages.main", "path": "packages.main.step", "covered": true },
+    {
+      "rule": "packages.overlay.companions",
+      "path": "packages.overlay.companions[0].why",
+      "covered": true
+    },
+    { "rule": "packages.main", "path": "packages.mainx.step", "covered": false },
+    { "rule": "packages.main.companions[0]", "path": "packages.main.companions", "covered": false },
+    { "rule": "warnRatio", "path": "roundTo", "covered": false }
   ],
   "update": [
     {
@@ -624,12 +732,143 @@
       "infos": []
     },
     {
-      "name": "基线形状不对",
+      "name": "基线形状不对（判不通过）",
       "rev": "abc123",
       "baseRaw": { "packages": [] },
       "budget": {},
+      "errors": ["基线 abc123 的预算文件形状不对，没法做新旧比较（放行头上的预算文件应当合法）"],
+      "infos": []
+    },
+    {
+      "name": "R13-X7 基线的 ruleChanges 不是数组（判不通过）",
+      "rev": "abc123",
+      "baseBudget": { "ruleChanges": {} },
+      "budget": {},
+      "errors": ["基线 abc123 的预算文件形状不对，没法做新旧比较（放行头上的预算文件应当合法）"],
+      "infos": []
+    },
+    {
+      "name": "R13-X7 悄悄放宽 warnRatio / step / margin / 正则（未登记）",
+      "rev": "abc123",
+      "baseBudget": {},
+      "budget": {
+        "warnRatio": 0.95,
+        "packages": {
+          "main": { "step": 50000, "margin": 20000 },
+          "overlay": { "wasm": "^hm-ui-overlay.*\\.wasm$" }
+        }
+      },
+      "errors": [
+        "相对 abc123：warnRatio 被改动（0.9 → 0.95）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）",
+        "相对 abc123：packages.main.step 被改动（25000 → 50000）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）",
+        "相对 abc123：packages.main.margin 被改动（10000 → 20000）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）",
+        "相对 abc123：packages.overlay.wasm 被改动——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）"
+      ],
+      "infos": []
+    },
+    {
+      "name": "R13-X7 last 可以变；说明文字改动已在 ruleChanges 登记",
+      "rev": "abc123",
+      "baseBudget": {},
+      "budget": {
+        "packages": {
+          "main": {
+            "last": { "gz": 1090000, "raw": 2700000, "date": "2026-10-09", "commit": "bbbb2222" }
+          },
+          "overlay": {
+            "companions": [
+              { "file": "^overlay\\.html$", "why": "悬浮层页，随包装进 dist/tauri 根" },
+              { "file": "^hm-ui-overlay\\.js$", "why": "悬浮层胶水 JS" }
+            ]
+          }
+        },
+        "ruleChanges": [
+          {
+            "date": "2026-10-09",
+            "paths": ["packages.overlay.companions[0].why"],
+            "reason": "说明文字随出货布局更新（夹具）",
+            "approvedBy": "夹具"
+          }
+        ]
+      },
       "errors": [],
-      "infos": ["基线 abc123 的预算文件形状不对，跳过新旧比较"]
+      "infos": [
+        "相对 abc123：packages.overlay.companions[0].why 被改动，已登记于 ruleChanges[0]（批准人：夹具）",
+        "相对 abc123：ruleChanges 追加 1 条"
+      ]
+    },
+    {
+      "name": "R13-X7 新增说明字段 / 删伴随文件 / 新增包；登记的路径比改动处更细不算覆盖",
+      "rev": "abc123",
+      "baseBudget": {},
+      "budget": {
+        "method": { "description": "说明（夹具）" },
+        "packages": {
+          "main": { "companions": [] },
+          "side": {
+            "label": "侧包",
+            "wasm": "^side\\.wasm$",
+            "companions": [],
+            "max": 1000,
+            "step": 1000,
+            "margin": 1000
+          }
+        },
+        "ruleChanges": [
+          {
+            "date": "2026-10-09",
+            "paths": ["packages.main.companions[0]"],
+            "reason": "只登记了第一项（夹具）",
+            "approvedBy": "夹具"
+          }
+        ]
+      },
+      "errors": [
+        "相对 abc123：method.description 被改动（新增）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）",
+        "相对 abc123：packages.main.companions 被改动——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）",
+        "相对 abc123：packages.side 被改动（新增）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）"
+      ],
+      "infos": ["相对 abc123：ruleChanges 追加 1 条"]
+    },
+    {
+      "name": "R13-X7 ruleChanges 旧条目被改即不认登记；删字段",
+      "rev": "abc123",
+      "baseBudget": {
+        "ruleChanges": [
+          {
+            "date": "2026-10-08",
+            "paths": ["packages.main.margin"],
+            "reason": "旧登记（夹具）——只许追加",
+            "approvedBy": "夹具"
+          }
+        ]
+      },
+      "budget": {
+        "packages": { "main": { "margin": null } },
+        "ruleChanges": [
+          {
+            "date": "2026-10-08",
+            "paths": ["packages.main.margin"],
+            "reason": "旧登记（夹具）——改了这一条",
+            "approvedBy": "夹具"
+          }
+        ]
+      },
+      "errors": [
+        "相对 abc123：ruleChanges[0] 被改动（只许追加）",
+        "相对 abc123：packages.main.margin 被改动（删除）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）"
+      ],
+      "infos": []
+    },
+    {
+      "name": "R13-X7 上限变了但 history 没追加该包条目（基线本身不合法时）",
+      "rev": "abc123",
+      "baseBudget": { "packages": { "main": { "max": 1100000 } } },
+      "budget": {},
+      "errors": [
+        "相对 abc123：主窗包 上限变了，但 history 没有追加 main 的条目（上限只能经 history 追加条目改动，上调须 reason + approvedBy）"
+      ],
+      "infos": ["相对 abc123：主窗包 上限 1100000 → 1130000 B（上调）"]
     }
   ],
   "cli": [

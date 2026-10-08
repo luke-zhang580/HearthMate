@@ -444,7 +444,9 @@ function changeNote(c) {
 }
 
 /** `ruleChanges` 里的路径 `p` 是否覆盖改动处 `path`（路径本身或其下）。 */
-const covers = (p, path) => path === p || path.startsWith(`${p}.`) || path.startsWith(`${p}[`);
+export function ruleCovers(p, path) {
+  return path === p || path.startsWith(`${p}.`) || path.startsWith(`${p}[`);
+}
 
 /**
  * 只许追加的列表（`history` / `ruleChanges`）：基线的条目须原样排在前面。违规写进 `errors`；返回当前多出来的条目，
@@ -509,7 +511,7 @@ export function compareWithBase(base, cur, rev) {
   }
   for (const name of removed) skip.add(`packages.${name}`);
   for (const c of changedPaths(base, cur, '', skip, [])) {
-    const i = newRules.findIndex((r) => r.paths.some((p) => covers(p, c.path)));
+    const i = newRules.findIndex((r) => r.paths.some((p) => ruleCovers(p, c.path)));
     if (i >= 0) {
       infos.push(
         `相对 ${rev}：${c.path} 被改动${changeNote(c)}，已登记于 ruleChanges[${baseRules.length + i}]` +

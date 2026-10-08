@@ -252,8 +252,9 @@ run_case() {
 # ── 用例 ──────────────────────────────────────────────────────────────────────────
 # 写成函数：--list 与真跑共用同一张表。夹具路径都在 $PREP 下，由 prepare 准备。
 cases() {
-  local version
+  local version root_commit
   version=$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' package.json | head -n 1)
+  root_commit=$(git rev-list --max-parents=0 HEAD | tail -n 1)
 
   # 门禁类
   run_case lint-attrs compare rust-lint-attrs.mjs lint-attrs --
@@ -276,6 +277,10 @@ cases() {
   run_case ui-size-no-overlay-html compare check-ui-size.mjs ui-size -- --dist "$PREP/ui-dist-no-overlay-html"
   run_case ui-size-leak compare check-ui-size.mjs ui-size -- --dist "$PREP/ui-dist-leak"
   run_case ui-size-base compare check-ui-size.mjs ui-size -- --dist "$PREP/ui-dist-ok" --base HEAD
+  # R13-X7：基线无预算文件（取仓库的根提交）→ 明说跳过并记一条预警；预算副本悄悄放宽主窗 step → 相对 HEAD 逐处报改动
+  run_case ui-size-base-missing compare check-ui-size.mjs ui-size -- --dist "$PREP/ui-dist-ok" --base "$root_commit"
+  run_case ui-size-base-loose compare check-ui-size.mjs ui-size -- \
+    --dist "$PREP/ui-dist-ok" --budget "$PREP/ui-budget-loose.json" --base HEAD
   run_case ui-size-bad-budget compare check-ui-size.mjs ui-size -- \
     --dist "$PREP/ui-dist-ok" --budget "$PREP/ui-budget-bad.json"
   run_case ui-size-update compare check-ui-size.mjs ui-size --file "$PREP/ui-budget.json" -- \
@@ -430,6 +435,9 @@ prepare_fixtures() {
   printf '\0asm %s/crates/hm-contract/src/lib.rs' "$ROOT" >"$PREP/ui-dist-leak/hm-ui-0123456789abcdef_bg.wasm"
   cp crates/hm-ui/size-budget.json "$PREP/ui-budget.json"
   sed '0,/"max": [0-9]*,/s//"max": 1,/' crates/hm-ui/size-budget.json >"$PREP/ui-budget-bad.json"
+  # R13-X7：只改主窗 step（25000 → 50000）的副本——自检照过，--base HEAD 应报 packages.main.step 被改动
+  sed '0,/"step": 25000,/s//"step": 50000,/' crates/hm-ui/size-budget.json >"$PREP/ui-budget-loose.json"
+  grep -q '"step": 50000,' "$PREP/ui-budget-loose.json" || die "准备 ui-budget-loose.json 失败（预算文件里没有 \"step\": 25000）"
   prepare_ui_fixtures
   # 卡牌夹具：只在选中了用到它的用例时准备
   if selected genpool-dry-run || selected genpool-write || selected rule-fixture-offline; then
