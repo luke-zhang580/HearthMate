@@ -28,8 +28,8 @@ use crate::pages::{icon, t_enum};
 const TEXT_DEBOUNCE_MS: u64 = 280;
 
 thread_local! {
-    static OPP_TIMER: RefCell<Option<TimeoutHandle>> = const { RefCell::new(None) };
-    static NOTE_TIMER: RefCell<Option<TimeoutHandle>> = const { RefCell::new(None) };
+    static OPP_TIMER: RefCell<Option<crate::timers::Timer>> = const { RefCell::new(None) };
+    static NOTE_TIMER: RefCell<Option<crate::timers::Timer>> = const { RefCell::new(None) };
 }
 
 /// 下拉一项：（值, 文案）。
@@ -140,7 +140,7 @@ fn text_signal(s: &PageStore, field: QField) -> &ArcRwSignal<String> {
     }
 }
 
-fn timer_slot(field: QField) -> &'static LocalKey<RefCell<Option<TimeoutHandle>>> {
+fn timer_slot(field: QField) -> &'static LocalKey<RefCell<Option<crate::timers::Timer>>> {
     if field == QField::Note {
         &NOTE_TIMER
     } else {
@@ -189,7 +189,7 @@ fn bump_filters(ctx: AppCtx) {
 
 fn schedule_text_fire(ctx: AppCtx, field: QField) {
     clear_text_timer(field);
-    let handle = set_timeout_with_handle(
+    let handle = crate::timers::timeout(
         move || {
             timer_slot(field).with_borrow_mut(|slot| *slot = None);
             // 提交文本框：与下拉同走 bump_filters，另一个文本框没提交的文字也一并生效

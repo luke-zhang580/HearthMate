@@ -21,7 +21,7 @@ use crate::pages::{attr_selector, icon};
 const PLAY_INTERVAL_MS: u64 = 900;
 
 thread_local! {
-    static PLAY_TIMER: RefCell<Option<IntervalHandle>> = const { RefCell::new(None) };
+    static PLAY_TIMER: RefCell<Option<crate::timers::Timer>> = const { RefCell::new(None) };
 }
 
 /* ───────────────────────── 纯函数：游标 ───────────────────────── */
@@ -176,7 +176,7 @@ fn tick(key: &str, len: usize) {
 fn start_play(key: String, len: usize) {
     stop_play();
     sto(|s| s.playing.set(Some(key.clone())));
-    let handle = set_interval_with_handle(
+    let handle = crate::timers::interval(
         move || tick(&key, len),
         Duration::from_millis(PLAY_INTERVAL_MS),
     );

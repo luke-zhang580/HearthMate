@@ -15,7 +15,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use leptos::prelude::{set_interval_with_handle, IntervalHandle};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -51,7 +50,7 @@ struct Driver {
     started_at: Cell<f64>,
     apply_ms: RefCell<Vec<f64>>,
     layout_ms: RefCell<Vec<f64>>,
-    interval: Cell<Option<IntervalHandle>>,
+    interval: Cell<Option<crate::timers::Timer>>,
 }
 
 /// 结果节点 `<div id="hm-perf" hidden>`，直接挂在 body 上（不进 Leptos 视图，免得打点本身成为被测对象）。
@@ -136,7 +135,7 @@ pub fn start(params: &Params, ready: Rc<Ready>, hooks: FrameHooks) {
         let driver = Rc::clone(&driver);
         move || driver.tick()
     };
-    match set_interval_with_handle(tick, Duration::from_millis(u64::from(params.interval_ms))) {
+    match crate::timers::interval(tick, Duration::from_millis(u64::from(params.interval_ms))) {
         Ok(handle) => driver.interval.set(Some(handle)),
         Err(err) => {
             leptos::logging::warn!("[hm-ui] setInterval 失败：{err:?}");

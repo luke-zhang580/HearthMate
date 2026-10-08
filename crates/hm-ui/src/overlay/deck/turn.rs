@@ -295,7 +295,7 @@ fn TurnClock(env: DeckEnv) -> impl IntoView {
     });
 
     // 逐跳定时器：起点变了（新回合）立刻刷一次并重新对齐；面板不跟帧时停（TS 局外 / 关计时自停，O-16）
-    let handle = StoredValue::new(None::<TimeoutHandle>);
+    let handle = StoredValue::new(None::<crate::timers::Timer>);
     let anchor = Memo::new(move |_| stamps.with(|(t, m)| t.or(*m)));
     Effect::new(move |_| {
         stamps.track();
@@ -401,7 +401,7 @@ fn schedule_tick(
     now: RwSignal<f64>,
     anchor: Memo<Option<i64>>,
     live: Memo<bool>,
-    handle: StoredValue<Option<TimeoutHandle>>,
+    handle: StoredValue<Option<crate::timers::Timer>>,
 ) {
     let Some(start) = anchor.try_get_untracked() else {
         return;
@@ -416,7 +416,7 @@ fn schedule_tick(
             schedule_tick(now, anchor, live, handle);
         }
     };
-    if let Ok(h) = set_timeout_with_handle(tick, Duration::from_millis(delay as u64)) {
+    if let Ok(h) = crate::timers::timeout(tick, Duration::from_millis(delay as u64)) {
         handle.set_value(Some(h));
     }
 }

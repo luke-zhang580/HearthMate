@@ -64,7 +64,7 @@ fn waiting_card(tr: Tr) -> impl IntoView {
 #[component]
 fn HeroGroup(ix: usize) -> impl IntoView {
     let linger = RwSignal::new(false);
-    let timer = StoredValue::new(None::<TimeoutHandle>);
+    let timer = StoredValue::new(None::<crate::timers::Timer>);
     let clear = move || {
         timer.update_value(|t| {
             if let Some(handle) = t.take() {
@@ -88,7 +88,7 @@ fn HeroGroup(ix: usize) -> impl IntoView {
             timer.set_value(None);
             linger.set(false);
         };
-        match set_timeout_with_handle(done, LINGER) {
+        match crate::timers::timeout(done, LINGER) {
             Ok(handle) => timer.set_value(Some(handle)),
             Err(err) => leptos::logging::warn!("[hm-ui] 交手阵容宽限计时失败：{err:?}"),
         }
