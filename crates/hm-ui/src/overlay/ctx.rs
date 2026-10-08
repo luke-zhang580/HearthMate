@@ -120,9 +120,20 @@ pub(crate) struct OverlayFrame {
     pub match_key: Memo<String>,
 }
 
-/// 子树记忆：本帧子树与上一份相等就留下上一份（不克隆、不通知），不等才克隆。`pick` 用函数指针——每种子树类型只
-/// 单态化一份（体积规约 W-11）。
-fn subtree<T>(
+/// 子树记忆的一步（`Memo::new_owning` 的函数体）：上一份与本帧子树相等就原样留下（不克隆、不通知读者），不等才克隆一份
+/// 并通知。这是 TS 五个内容指纹模块（`overlayFp`）在细粒度信号下的全部替身：同内容的帧不让任何面板重算、不写 DOM。
+pub(crate) fn memo_step<T: Clone + PartialEq>(
+    prev: Option<Option<T>>,
+    next: Option<&T>,
+) -> (Option<T>, bool) {
+    match prev {
+        Some(prev) if prev.as_ref() == next => (prev, false),
+        _ => (next.cloned(), true),
+    }
+}
+
+/// 子树记忆（[`memo_step`]）。`pick` 用函数指针——每种子树类型只单态化一份（体积规约 W-11）。
+pub(crate) fn subtree<T>(
     state: FrameSignal<OverlayState>,
     pick: fn(&OverlayState) -> Option<&T>,
 ) -> Memo<Option<T>>
@@ -130,13 +141,7 @@ where
     T: Clone + PartialEq + Send + Sync + 'static,
 {
     Memo::new_owning(move |prev: Option<Option<T>>| {
-        state.with(|s| {
-            let next = s.as_deref().and_then(pick);
-            match prev {
-                Some(prev) if prev.as_ref() == next => (prev, false),
-                _ => (next.cloned(), true),
-            }
-        })
+        state.with(|s| memo_step(prev, s.as_deref().and_then(pick)))
     })
 }
 
@@ -569,6 +574,43 @@ mod tests {
         assert_eq!(m.get("spare:A"), Some(&true));
         assert_eq!(m.get("spare:B"), Some(&true));
         assert_eq!(m.get("myHand"), Some(&false));
+    }
+
+    thread_local! {
+        static CLONES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// 克隆一次记一次的子树替身。
+    #[derive(Debug, PartialEq)]
+    struct Sub(u32);
+
+    impl Clone for Sub {
+        fn clone(&self) -> Self {
+            CLONES.set(CLONES.get() + 1);
+            Sub(self.0)
+        }
+    }
+
+    /// TS `overlayFp` 里「同内容帧不触发重建」类断言的落点：子树相等时留下上一份、不克隆、不通知；变了 / 出现 / 消失才通知。
+    #[test]
+    fn subtree_memo_skips_equal_frames_without_cloning() {
+        CLONES.set(0);
+        let (first, changed) = memo_step(None, Some(&Sub(1)));
+        assert!(changed, "首帧通知");
+        assert_eq!(CLONES.get(), 1);
+        let (same, changed) = memo_step(Some(first), Some(&Sub(1)));
+        assert!(!changed, "同内容不通知");
+        assert_eq!(CLONES.get(), 1, "同内容不克隆");
+        let (next, changed) = memo_step(Some(same), Some(&Sub(2)));
+        assert!(changed);
+        assert_eq!(next, Some(Sub(2)));
+        let (gone, changed) = memo_step(Some(next), None::<&Sub>);
+        assert!(changed, "子树消失要通知");
+        assert_eq!(gone, None);
+        let (_, changed) = memo_step(Some(gone), None::<&Sub>);
+        assert!(!changed, "一直没有不通知");
+        let (_, changed) = memo_step(None, None::<&Sub>);
+        assert!(changed, "首次求值总算一次变化（Memo 的初值）");
     }
 
     #[test]

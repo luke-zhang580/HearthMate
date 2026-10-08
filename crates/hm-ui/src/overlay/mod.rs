@@ -60,7 +60,6 @@ mod zoom;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use hm_contract::skin::SkinFrameVM;
 use leptos::prelude::*;
 
 use self::ctx::{OverlayCtx, OverlayFrame, OverlayUi, PanelName};
@@ -69,19 +68,6 @@ use crate::boot::{Params, Ready};
 use crate::i18n::Tr;
 use crate::skin;
 use crate::state::{self, FrameSignal};
-
-/// 本窗口的皮肤分片（子树记忆：分片没换不通知，皮肤注入的 Effect 只在分片 / 系统深浅色变了时跑）。
-fn skin_memo(state: FrameSignal<OverlayState>) -> Memo<Option<SkinFrameVM>> {
-    Memo::new_owning(move |prev: Option<Option<SkinFrameVM>>| {
-        state.with(|s| {
-            let next = s.as_ref().and_then(|s| s.skin.as_ref());
-            match prev {
-                Some(prev) if prev.as_ref() == next => (prev, false),
-                _ => (next.cloned(), true),
-            }
-        })
-    })
-}
 
 /// 每帧到达后（rAF：本帧面板渲染副作用已落到 DOM）重涂协同高亮；同一帧多次到达只排一次。
 fn install_synergy_repaint(seq: Memo<i64>) {
@@ -116,7 +102,8 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
     // 两窗通用的取词句柄（`components::use_tr()`，卡牌行 / 卡牌大图用）
     provide_context(tr);
 
-    let skin_frame = skin_memo(state);
+    // 本窗口的皮肤分片（子树记忆：分片没换不通知，皮肤注入的 Effect 只在分片 / 系统深浅色变了时跑）
+    let skin_frame = ctx::subtree(state, |s| s.skin.as_ref());
     skin::install_with(skin_frame.into(), skin::overlay_vm, tr);
     phase::install(ctx, skin_frame);
     hotkey::install(ctx);

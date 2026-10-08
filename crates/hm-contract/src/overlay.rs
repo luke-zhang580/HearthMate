@@ -318,4 +318,44 @@ mod tests {
             "wait"
         );
     }
+
+    /// w4-shell：`overlay-hotkey` 载荷与 `overlay-set-ignore` 入参的线上形状（与 TS `OverlayHotkeyPayload` /
+    /// `OverlayIgnorePayload` 同字面量；与 `hm-app` 同形类型的逐字节对拍在 `policy.rs`）。
+    #[test]
+    fn overlay_ipc_payload_wire_shapes() {
+        let p = OverlayHotkeyPayload {
+            action: OverlayHotkeyAction::TogglePanel,
+            panel: Some("opp".to_string()),
+        };
+        assert_eq!(
+            serde_json::to_string(&p).expect("序列化"),
+            r#"{"action":"toggle-panel","panel":"opp"}"#
+        );
+        let lock = OverlayHotkeyPayload {
+            action: OverlayHotkeyAction::ToggleLock,
+            panel: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&lock).expect("序列化"),
+            r#"{"action":"toggle-lock"}"#,
+            "panel 缺省不写出"
+        );
+        let next: OverlayHotkeyPayload =
+            serde_json::from_str(r#"{"action":"next-deck"}"#).expect("反序列化");
+        assert_eq!(next.action, OverlayHotkeyAction::NextDeck);
+        assert!(serde_json::from_str::<OverlayHotkeyPayload>(r#"{"action":"nextDeck"}"#).is_err());
+        let req = OverlayIgnoreRequest {
+            ignore: false,
+            rects: vec![OverlayRectVM {
+                x: 1.0,
+                y: 2.0,
+                w: 3.0,
+                h: 4.0,
+            }],
+        };
+        assert_eq!(
+            serde_json::to_value(&req).expect("序列化"),
+            serde_json::json!({ "ignore": false, "rects": [{ "x": 1.0, "y": 2.0, "w": 3.0, "h": 4.0 }] })
+        );
+    }
 }
