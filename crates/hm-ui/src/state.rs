@@ -271,15 +271,19 @@ pub fn decode_frame<F: Frame>(frame: &Value) -> Result<F, serde_json::Error> {
     F::deserialize(frame)
 }
 
-/// 把一次合帧交付写进信号：先换字典 / 语言，再换整帧。返回交付的帧是否解不出契约（调用方据此
+/// 把一次合帧交付写进信号：先换字典 / 语言，再换整帧。交付的帧解不出契约时返回解码错误（调用方据此
 /// [`FrameMerger::reject_delivery`]）。
-fn apply_delivery<F: Frame>(state: FrameSignal<F>, tr: Tr, delivery: Delivery) -> bool {
+fn apply_delivery<F: Frame>(
+    state: FrameSignal<F>,
+    tr: Tr,
+    delivery: Delivery,
+) -> Option<serde_json::Error> {
     let Delivery { frame, dict } = delivery;
     let Some(frame) = frame else {
         if let Some(dict) = dict {
             tr.set_dict(dict);
         }
-        return false;
+        return None;
     };
     match decode_frame::<F>(&frame) {
         Ok(app) => {
@@ -288,7 +292,7 @@ fn apply_delivery<F: Frame>(state: FrameSignal<F>, tr: Tr, delivery: Delivery) -
                 None => tr.set_lang(app.lang()),
             }
             state.set(Some(Arc::new(app)));
-            false
+            None
         }
         Err(err) => {
             // 首帧之前只收到热帧（分片还没到）时会走这里：等 get-state 的完整快照
@@ -296,27 +300,32 @@ fn apply_delivery<F: Frame>(state: FrameSignal<F>, tr: Tr, delivery: Delivery) -
             if let Some(dict) = dict {
                 tr.set_dict(dict);
             }
-            true
+            Some(err)
         }
     }
 }
 
-/// 交付一次合帧；帧解不出契约就退回合帧器的去重闸门（借用在交付前已放开：写信号不会同步重入合帧器）。
+/// 交付一次合帧；帧解不出契约就退回合帧器的去重闸门（借用在交付前已放开：写信号不会同步重入合帧器），并把解码错误
+/// 交回调用方。
 fn deliver_to<F: Frame>(
     merger: &RefCell<FrameMerger>,
     state: FrameSignal<F>,
     tr: Tr,
     delivery: Delivery,
-) {
-    if apply_delivery(state, tr, delivery) {
+) -> Option<serde_json::Error> {
+    let rejected = apply_delivery(state, tr, delivery);
+    if rejected.is_some() {
         merger.borrow_mut().reject_delivery();
     }
+    rejected
 }
 
 /// 接宿主（w0-channel §2 的顺序）：订阅三条流（每窗 Channel，失败回落事件）→ `get-state` 首帧 →
 /// `renderer-ready`（等订阅生效后再发：宿主据此把整份快照补发进这条订阅，防订阅窗口期漏帧）。
 /// `get-state` 失败即初始化失败（TS `main().catch(showFatalBanner(err, 'init'))`），交给 `on_init_error`
-/// 落致命横幅；订阅失败时不发 `renderer-ready`（同 TS：`ready` 拒绝则补发请求不出）。
+/// 落致命横幅；`get-state` 的完整快照合帧后仍解不进本窗口的解码类型（契约漂移，不是「分片还没到」）同样交给它
+/// （横幅 + `renderer-log`；r13 w3-parity-fix P3，此前只进控制台、整窗停在空壳）。热帧解码失败维持只 warn、等下一帧。
+/// 订阅失败时不发 `renderer-ready`（同 TS：`ready` 拒绝则补发请求不出）。
 fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(String)>) {
     let merger = Rc::new(RefCell::new(FrameMerger::default()));
     leptos::task::spawn_local(async move {
@@ -324,7 +333,8 @@ fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(
             let merger = Rc::clone(&merger);
             move |msg: FrameMsg| {
                 let delivery = merger.borrow_mut().feed(msg);
-                deliver_to(&merger, state, tr, delivery);
+                // 热帧解不出（首帧前分片还没到）：已退回闸门，等快照 / 分片补齐
+                let _rejected = deliver_to(&merger, state, tr, delivery);
             }
         };
         let subscribed = match bridge::subscribe_frames(feed).await {
@@ -340,7 +350,9 @@ fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(
         match bridge::cmd::<(), Value>("get-state", &()).await {
             Ok(snapshot) => {
                 let delivery = merger.borrow_mut().on_snapshot(snapshot);
-                deliver_to(&merger, state, tr, delivery);
+                if let Some(err) = deliver_to(&merger, state, tr, delivery) {
+                    on_init_error(bridge::BridgeError::Decode(err.to_string()).to_string());
+                }
             }
             Err(err) => {
                 leptos::logging::warn!("[hm-ui] get-state 失败：{err}");
