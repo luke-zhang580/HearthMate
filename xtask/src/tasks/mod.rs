@@ -24,4 +24,5 @@ pub mod cross_win;
 pub mod gen_contract_fixture;
 pub mod notices;
 pub mod stage_tauri;
+pub mod verify_production_build;
 pub mod verify_restore;

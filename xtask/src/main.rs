@@ -101,6 +101,11 @@ const TASKS: &[Task] = &[
         about: "生成 / --check 第三方声明（scripts/gen-third-party-notices.mjs）",
     },
     Task {
+        names: &["verify-production-build", "verify-build", "verify-bundle"],
+        run: tasks::verify_production_build::run,
+        about: "生产构建自检：清单 / 版本 / 随包资源 / 许可 / 产物树 / 三份 CSP / hm-ui 两页（scripts/verify-production-build.mjs）",
+    },
+    Task {
         names: &["verify-restore"],
         run: tasks::verify_restore::run,
         about: "核对备份目录恢复所需文件（scripts/verify-restore.mjs）",
@@ -125,7 +130,7 @@ fn usage() -> String {
         } else {
             String::new()
         };
-        out.push_str(&format!("  {:<22}{}{aliases}\n", task.names[0], task.about));
+        out.push_str(&format!("  {:<25}{}{aliases}\n", task.names[0], task.about));
     }
     out
 }
