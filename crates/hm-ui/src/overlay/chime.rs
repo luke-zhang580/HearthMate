@@ -19,9 +19,12 @@ use crate::bridge::call_js_method;
 /// 音量下限（TS `TURN_CHIME_VOLUME_MIN`，宿主设置净化同口径）。
 const TURN_CHIME_VOLUME_MIN: f64 = 0.1;
 
-/// 音量（TS `turnChimeVolume`）：夹到 `[0.1, 1]`。
+/// 音量（TS `turnChimeVolume`）：夹到 `[0.1, 1]`；NaN 按下限（`clamp` 不吞 NaN，单独判）。
 pub(crate) fn turn_chime_volume(raw: f64) -> f64 {
-    raw.max(TURN_CHIME_VOLUME_MIN).min(1.0)
+    if raw.is_nan() {
+        return TURN_CHIME_VOLUME_MIN;
+    }
+    raw.clamp(TURN_CHIME_VOLUME_MIN, 1.0)
 }
 
 /// 本窗口该不该响（TS `ownsTurnSound`）。

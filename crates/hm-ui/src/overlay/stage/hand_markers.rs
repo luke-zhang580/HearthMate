@@ -1049,8 +1049,8 @@ mod tests {
     ) -> (f64, f64) {
         let mut parts = vec![text_em(turn) * font];
         let mut content = font;
-        for _ in 0..icons {
-            parts.push(16.0);
+        parts.resize(parts.len() + icons, 16.0);
+        if icons > 0 {
             content = content.max(16.0);
         }
         if let Some(g) = gem {
