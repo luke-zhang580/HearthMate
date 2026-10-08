@@ -93,7 +93,9 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
 
 ## 批 4 / 5 悬浮层（r14，WASM-BRIEF-w4）
 
-本波不切发布：出货仍是 TS 悬浮层（`src/renderer/overlay.html` + `overlay.entry.ts`），WASM 悬浮层真机验收后再切。
+r14 不切发布（出货 TS 悬浮层，hm-ui 悬浮层页由隐藏设置键 `overlayEngine = "wasm"` 试用）；**r15 已切换**（U1 一步到位）：
+试用开关与 TS 悬浮层（`src/renderer/overlay.html` + `overlay.entry.ts` 闭包）一并删除，悬浮层与 4 扇独立面板恒载本包的
+`overlay.html`（宿主 `windows.rs` 的 `OVERLAY_PAGE`），`build:ui` / stage / verify 不论主窗构建都构建、装配、核对本包产物。
 
 - **入口**：`overlay::page(params, ready)`（签名同 PoC，`lib.rs` 不改）。PoC 的 `DeckStore` / 宽松镜像类型 / 合成帧与
   `fixtures/deck-frame.json` 已删。模块与归属表见 `src/overlay/mod.rs` 头注释。

@@ -4,6 +4,12 @@ r13 `w3-switch`（2026-10-07，基线 int/r12 `49745b13`）：出货的主窗从
 的主窗包（Leptos CSR → wasm，`crates/hm-ui`）。悬浮层与独立面板窗出厂**仍是 TS**（r14 起 hm-ui 另有悬浮层页 `overlay.html`，见 §2.1，由设置 `overlayEngine` 切换，真机通过后切默认）；TS 主窗本波不删（r14 真机验收之后再删），
 所以随时可以一行回退。
 
+> **r15 悬浮层切换（r15-del-ovl-ts）**：悬浮层与 4 扇独立面板窗已改为恒载 hm-ui 悬浮层页（`windows.rs` 的
+> `OVERLAY_PAGE = "overlay.html"`），TS 悬浮层 `renderer/overlay.html` 与试用开关 `overlayEngine` 已删。下文写「悬浮层 / 独立面板
+> 仍是 TS」「`renderer/overlay.html`」「hm-ui 只在主窗是 WASM 时装配」处一律以本注为准：hm-ui 产物不论主窗是哪种构建都构建
+> （`build:ui` 不再跳过）、装配、核对；主窗一行回退到 TS 时悬浮层照样是 hm-ui。悬浮层没有运行期回退，见
+> [Windows 真机验收计划](../Windows真机验收计划-2026-09-22.md) §3.11 与 `impl/r15/reports/r15-del-ovl-ts-prep.md` §6。
+
 ## 1. 切换了什么
 
 | 面                                                  | 切换前                                 | 切换后                                                                                                                             |
