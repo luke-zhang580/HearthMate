@@ -9,7 +9,8 @@
 //! - 今日战棋键值表「键」的模板裁剪（契约注明留在渲染层）。
 //!
 //! 子模块：`env`（环境区 + 生命曲线）、`offer`（选人候选 + 饰品 / 黑暗赠礼候选）、`heroes`（等待卡 + 英雄列表 + 交手阵容）、
-//! `combat`（「上次战斗」）、`session`（今日战棋一行）、`pool`（随从池）、`pins`（置顶命令 `bg-pin` 与置顶操作条）。
+//! `combat`（「上次战斗」）、`session`（今日战棋一行）、`pool`（随从池）、`pins`（置顶命令 `bg-pin` 与置顶操作条）、
+//! `tiles`（随从池行卡图懒加载）。
 //!
 //! 更新粒度（WASM-BRIEF-w4 §5.5）：每块内容各有自己的 `Memo`（内容不变不通知），结构（行集合）与行内数值分开——
 //! 金币每次变只改 `#bg-sub` 金币胶囊的一个文本节点、血线只改两条 `points` 与图例文本、英雄血量只改各行 `.hp`，
@@ -23,6 +24,7 @@ mod offer;
 mod pins;
 mod pool;
 mod session;
+mod tiles;
 
 use std::time::Duration;
 
