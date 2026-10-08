@@ -1,11 +1,15 @@
 /**
- * 渲染层 DOM 用例的示范之一（docs/12 §5.2 Q3）：shared/dom.ts 与 ui/toast.ts 的真行为断言。
+ * 渲染层 DOM 用例的示范之一（docs/12 §5.2 Q3）：shared/dom.ts、shared/i18n.ts、shared/cardPop.ts 等
+ * 悬浮层仍在用的共享渲染模块的真行为断言。
  *
  * 与既有「渲染层测试」的区别：这里 import 的是 tsconfig.renderer.test.json 编译出的可执行产物
  * `.test-dist/renderer/js/**`（路径解析见 fixtures/dom.importRenderer），在 happy-dom 的文档里
  * 调用真函数、读真 DOM，而不是对 src/renderer/src 的源码文本做正则匹配。
  *
  * 新增同类用例照此写：withDom(html, …) 起环境，importRenderer('<产物相对路径>') 取模块。
+ *
+ * r15（删 TS 主窗）：主窗专用的 ui/toast（5 例）、appMatches/charts（3 例）、appMatches/replay（1 例）、
+ * shared/statusFp（1 例）、appMatches/filters（1 例）随 TS 主窗删除；落点见 impl/r14/reports/r15-del-main-ts.md。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -47,22 +51,7 @@ interface DomModule {
   ): void;
 }
 
-/** `.test-dist/renderer/js/ui/toast.js` 的消费面 */
-interface ToastModule {
-  toast(
-    kind: 'ok' | 'warn' | 'err' | 'info' | 'sample' | 'unknown',
-    text: string,
-    opts?: {
-      action?: { label: string; onClick: () => void };
-      sticky?: boolean;
-      durationMs?: number;
-    },
-  ): () => void;
-  setButtonLoading(btn: HTMLButtonElement, on: boolean): void;
-}
-
 const loadDom = (): Promise<DomModule> => importRenderer<DomModule>('shared/dom.js');
-const loadToast = (): Promise<ToastModule> => importRenderer<ToastModule>('ui/toast.js');
 
 /** `.test-dist/renderer/js/shared/i18n.js` 的消费面 */
 interface I18nModule {
@@ -368,117 +357,6 @@ test('onAsync：异步处理器被真事件驱动；目标为 null 时不注册�
   });
 });
 
-/* ───────────────────────── ui/toast.ts ───────────────────────── */
-
-test('toast：进 #toast-host、带状态图标与 aria-live，dismiss 后消失', async () => {
-  await withDom('<div id="toast-host" aria-live="polite"></div>', async ({ byId }) => {
-    const { toast } = await loadToast();
-    const dismiss = toast('ok', '已保存');
-
-    const host = byId('toast-host');
-    assert.equal(host.children.length, 1);
-    const el = host.firstElementChild!;
-    assert.equal(el.className, 'toast ok');
-    assert.equal(el.getAttribute('aria-live'), 'polite');
-    assert.equal(el.querySelector('.txt')!.textContent, '已保存');
-    assert.equal(el.querySelector('use')!.getAttribute('href'), '#i-ok-f');
-
-    dismiss();
-    assert.equal(host.children.length, 0);
-    dismiss(); // 幂等
-    assert.equal(host.children.length, 0);
-  });
-});
-
-test('toast：最多叠 3 条，第 4 条挤掉最旧的一条', async () => {
-  await withDom('<div id="toast-host"></div>', async ({ byId }) => {
-    const { toast } = await loadToast();
-    for (const text of ['一', '二', '三', '四']) toast('info', text);
-
-    const host = byId('toast-host');
-    assert.deepEqual(
-      [...host.children].map((c) => c.querySelector('.txt')!.textContent),
-      ['二', '三', '四'],
-    );
-  });
-});
-
-test('IR2-G-09：叠满时只挤可自动消失、无动作的条，常驻错误与「撤销」不被随后的「已保存」挤掉', async () => {
-  await withDom('<div id="toast-host"></div>', async ({ byId }) => {
-    const { toast } = await loadToast();
-    const host = byId('toast-host');
-    const texts = (): string[] =>
-      [...host.children].map((c) => c.querySelector('.txt')!.textContent ?? '');
-
-    // 审阅复现：toast('err','E') 之后连着三条 ok —— 修前 #toast-host 里已经没有 E
-    toast('err', 'E');
-    toast('ok', 'a');
-    toast('ok', 'b');
-    toast('ok', 'c');
-    assert.ok(texts().includes('E'), `常驻错误被挤掉了：${texts().join(' / ')}`);
-    assert.deepEqual(texts(), ['E', 'b', 'c'], '挤掉的应是最旧的那条 ok');
-
-    // 带动作的条（清除战绩后的「撤销」）同样受保护
-    host.replaceChildren();
-    toast('ok', '已清除', { action: { label: '撤销', onClick: () => {} }, durationMs: 15000 });
-    for (const text of ['一', '二', '三', '四']) toast('ok', text);
-    assert.ok(texts().includes('已清除'), `「撤销」被挤掉了：${texts().join(' / ')}`);
-    assert.ok(host.querySelector('.toast button.action'), '撤销按钮不在了');
-    assert.equal(host.children.length, 3);
-
-    // 全是受保护的条：允许暂时超过 3 条，但有硬上限，不会无限刷屏
-    host.replaceChildren();
-    for (let i = 0; i < 8; i += 1) toast('err', `E${i}`);
-    assert.ok(host.children.length > 3, '全是常驻错误时不该互相挤掉到只剩 3 条');
-    assert.ok(host.children.length <= 5, `受保护的条叠到了 ${host.children.length} 条`);
-    assert.equal(texts().at(-1), 'E7', '最新的一条总要显示出来');
-  });
-});
-
-test('toast：err 常驻并带关闭键，点关闭才收起；action 点完自动收起', async () => {
-  await withDom('<div id="toast-host"></div>', async ({ byId, query }) => {
-    const { toast } = await loadToast();
-    toast('err', '导入失败');
-    const host = byId('toast-host');
-    assert.equal(host.firstElementChild!.getAttribute('aria-live'), 'assertive');
-    query<HTMLButtonElement>('.toast.err button.close').click();
-    assert.equal(host.children.length, 0, 'err 常驻条只能由关闭键收起');
-
-    let acted = 0;
-    toast('warn', '有冲突', {
-      action: {
-        label: '查看',
-        onClick: () => {
-          acted += 1;
-        },
-      },
-    });
-    const action = query<HTMLButtonElement>('.toast.warn button.action');
-    assert.equal(action.textContent, '查看');
-    action.click();
-    assert.equal(acted, 1);
-    assert.equal(host.children.length, 0, '动作执行后这条 toast 自行收起');
-  });
-});
-
-test('setButtonLoading：切 loading 态时禁用按钮并锁宽，恢复时清干净', async () => {
-  await withDom('<button id="save" class="btn primary">保存</button>', async ({ byId }) => {
-    const { setButtonLoading } = await loadToast();
-    const btn = byId<HTMLButtonElement>('save');
-
-    setButtonLoading(btn, true);
-    assert.ok(btn.classList.contains('is-loading'));
-    assert.equal(btn.disabled, true);
-    assert.notEqual(btn.style.minWidth, '', 'loading 期间必须锁住宽度');
-    assert.equal(btn.textContent, '保存', 'loading 不改文案（§4.3）');
-
-    setButtonLoading(btn, false);
-    assert.equal(btn.classList.contains('is-loading'), false);
-    assert.equal(btn.disabled, false);
-    assert.equal(btn.style.minWidth, '');
-  });
-});
-
 /* ───────────────────────── shared/cardPop.ts ───────────────────────── */
 
 test('cardPop：文字/卡牌共用唯一宿主与 hide 生命周期，生成池按配置隐藏搜索框', async () => {
@@ -655,291 +533,12 @@ test('cardPop：键盘 Tab 到卡牌行出大图，焦点离开且未固定即�
   );
 });
 
-/* ───────────────────────── appMatches/charts.ts ───────────────────────── */
-
-/** `.test-dist/renderer/js/appMatches/charts.js` 的消费面 */
-interface ChartsModule {
-  renderBarSummary(
-    container: HTMLElement,
-    groups: Record<string, { w: number; l: number; tied: number; total: number }>,
-    labelOf: (key: string) => string,
-    klassOf?: (key: string) => string | undefined,
-  ): void;
-}
-
-test('renderBarSummary：桶直出横条榜，按样本量降序，胜率按 w/(w+l)（U6）', async () => {
-  await withDom('<div id="bars"></div>', async ({ byId }) => {
-    const ctx = await importRenderer<ContextModule>('shared/context.js');
-    ctx.initSharedState(() => ({ i18n: {} }));
-    const { renderBarSummary } = await importRenderer<ChartsModule>('appMatches/charts.js');
-    const host = byId('bars');
-
-    renderBarSummary(
-      host,
-      {
-        MAGE: { w: 3, l: 1, tied: 0, total: 4 },
-        DRUID: { w: 5, l: 5, tied: 2, total: 12 },
-        _: { w: 0, l: 0, tied: 1, total: 1 },
-      },
-      (k) => k,
-      (k) => (k === '_' ? undefined : k),
-    );
-    const rows = [...host.querySelectorAll('.bar-row')];
-    assert.deepEqual(
-      rows.map((r) => r.querySelector('.bar-label')?.textContent),
-      ['DRUID', 'MAGE', '_'],
-      '按 total 降序',
-    );
-    // 平局不进分母：DRUID 12 局里 2 平，胜率仍是 5/10 = 50%
-    assert.equal(
-      (rows[0]!.querySelector('.bar-fill') as unknown as HTMLElement).style.width,
-      '50%',
-    );
-    assert.equal(
-      (rows[1]!.querySelector('.bar-fill') as unknown as HTMLElement).style.width,
-      '75%',
-    );
-    // 全平：分母为 0 时按 0% 而不是 NaN
-    assert.equal((rows[2]!.querySelector('.bar-fill') as unknown as HTMLElement).style.width, '0%');
-    assert.equal(
-      (rows[0]!.querySelector('.klass-tile') as unknown as HTMLElement).dataset.klass,
-      'DRUID',
-    );
-    assert.equal(
-      (rows[1]!.querySelector('.klass-tile') as unknown as HTMLElement).dataset.klass,
-      'MAGE',
-    );
-    assert.equal(rows[2]!.querySelector('.klass-tile'), null, '未知/非职业桶不得补职业 tile');
-  });
-});
-
-test('renderBarSummary：空分组给出「无统计」占位而不是空容器', async () => {
-  await withDom('<div id="bars"><span>旧内容</span></div>', async ({ byId }) => {
-    const ctx = await importRenderer<ContextModule>('shared/context.js');
-    ctx.initSharedState(() => ({ i18n: {} }));
-    const { renderBarSummary } = await importRenderer<ChartsModule>('appMatches/charts.js');
-    const host = byId('bars');
-    renderBarSummary(host, {}, (k) => k);
-    assert.equal(host.querySelectorAll('.bar-row').length, 0);
-    assert.ok(host.textContent?.trim(), '空态也要有文案');
-  });
-});
-
-test('战绩战棋总览：四格使用 .metric.mini 结构', async () => {
-  await withDom(
-    '<select id="match-filter-mode"><option value=""></option></select>' +
-      '<div id="matches-bg-stats"><div id="matches-bg-overview"></div>' +
-      '<table id="matches-bg-heroes"><thead><tr><th></th></tr></thead>' +
-      '<tbody id="matches-bg-heroes-body"></tbody></table></div>',
-    async ({ document: doc }) => {
-      const ctx = await importRenderer<ContextModule>('shared/context.js');
-      ctx.initSharedState(() => ({ i18n: {} }));
-      const state = await importRenderer<{
-        setHost(host: Record<string, unknown>): void;
-      }>('appMatches/state.js');
-      state.setHost({ $: (sel: string) => doc.querySelector(sel) });
-      const charts = await importRenderer<{
-        renderMatchCharts(records: Record<string, unknown>[], summary?: unknown): void;
-      }>('appMatches/charts.js');
-      // IR2-A-01：战棋总览只读摘要（摘要未到时整卡收起）
-      charts.renderMatchCharts(
-        [
-          {
-            sourceKey: 'bg-1',
-            ts: 1,
-            result: 'WON',
-            gameType: 'GT_BATTLEGROUNDS',
-            bgPlace: 2,
-            bgHeroCardId: 'TB_BaconShop_HERO_01',
-            bgHeroName: '英雄',
-          },
-        ],
-        {
-          w: 0,
-          l: 0,
-          tied: 0,
-          total: 0,
-          byClass: {},
-          vsClass: {},
-          months: {},
-          byCoin: {},
-          byDuration: {},
-          bg: {
-            games: 1,
-            placeN: 1,
-            placeSum: 2,
-            top4: 1,
-            top1: 0,
-            places: [0, 1, 0, 0, 0, 0, 0, 0],
-            heroes: {
-              TB_BaconShop_HERO_01: {
-                name: '英雄',
-                games: 1,
-                placeN: 1,
-                placeSum: 2,
-                top4: 1,
-                top1: 0,
-              },
-            },
-          },
-        },
-      );
-      assert.equal(doc.querySelectorAll('#matches-bg-overview > .metric.mini').length, 4);
-      assert.equal(doc.querySelectorAll('#matches-bg-overview .metric > .label').length, 4);
-      assert.equal(doc.querySelectorAll('#matches-bg-overview .metric > .value').length, 4);
-      assert.equal(doc.querySelectorAll('#matches-bg-overview .bg-stat').length, 0);
-    },
-  );
-});
-
-test('回放控件：按钮保持 svg + span，动态播放文案只更新 span', async () => {
-  await withDom('<table><tbody id="rows"></tbody></table>', async ({ document: doc }) => {
-    const ctx = await importRenderer<ContextModule>('shared/context.js');
-    ctx.initSharedState(() => ({
-      i18n: {
-        'matches.replay': '回放',
-        'matches.replayAll': '全部',
-        'matches.replayPrev': '上一步',
-        'matches.replayNext': '下一步',
-        'matches.replayPlay': '自动',
-        'matches.replayPause': '暂停',
-        'matches.replayStep': '{n} / {total}',
-      },
-    }));
-    const state = await importRenderer<{
-      st: {
-        matchesCache: Record<string, unknown>[];
-        matchReplayStep: Map<string, number>;
-        matchReplayPlayKey: string;
-        matchReplayPlayTimer: number | null;
-      };
-    }>('appMatches/state.js');
-    const replay = await importRenderer<{
-      renderMatchTimeline(events: Record<string, unknown>[], key: string): HTMLElement;
-      applyMatchReplayDom(key: string): boolean;
-    }>('appMatches/replay.js');
-    const events = [
-      { turn: 1, side: 'me', cardId: 'A', name: '甲' },
-      { turn: 2, side: 'opp', cardId: 'B', name: '乙' },
-    ];
-    state.st.matchesCache = [{ recordKey: 'r1', ts: 1, timeline: events }];
-    state.st.matchReplayStep.set('r1', 0);
-    const timeline = replay.renderMatchTimeline(events, 'r1');
-    const row = doc.createElement('tr');
-    row.className = 'match-detail-row';
-    row.dataset.matchKey = 'r1';
-    const cell = doc.createElement('td');
-    cell.className = 'match-detail';
-    cell.append(timeline);
-    row.append(cell);
-    doc.getElementById('rows')!.append(row);
-
-    const buttons = [...timeline.querySelectorAll('button')];
-    assert.ok(buttons.length >= 4);
-    for (const button of buttons) {
-      assert.ok(button.querySelector('svg use'), '回放按钮缺 svg 图标');
-      assert.ok(button.querySelector('span'), '回放按钮缺文案 span');
-    }
-
-    state.st.matchReplayPlayKey = 'r1';
-    state.st.matchReplayPlayTimer = 1;
-    assert.equal(replay.applyMatchReplayDom('r1'), true);
-    const play = timeline.querySelector('[data-replay="play"]')!;
-    assert.equal(play.querySelector('span')!.textContent, '暂停');
-    assert.ok(play.querySelector('svg use[href="#i-timer"]'), '更新文案时图标被 textContent 抹掉');
-    // 自动回放是开关键（§5.5 / D1-20）：读屏要听到「已按下」
-    assert.equal(play.getAttribute('aria-pressed'), 'true');
-    state.st.matchReplayPlayTimer = null;
-    state.st.matchReplayPlayKey = '';
-    assert.equal(replay.applyMatchReplayDom('r1'), true);
-    assert.equal(play.getAttribute('aria-pressed'), 'false');
-    state.st.matchReplayStep.clear();
-  });
-});
-
-/* ───────────────────────── shared/statusFp.ts ───────────────────────── */
-
-/** `.test-dist/renderer/js/shared/statusFp.js` 的消费面 */
-interface StatusFpModule {
-  sidebarStatusHsSlice(hs: Record<string, unknown>): Record<string, unknown>;
-}
-
-test('sidebarStatusHsSlice：抖动字段被切掉，结论字段一个不少（U6）', async () => {
-  const { sidebarStatusHsSlice } = await importRenderer<StatusFpModule>('shared/statusFp.js');
-  const hs = {
-    hsPath: 'C:/HS',
-    logsDir: 'C:/HS/Logs',
-    processRunning: true,
-    logConfigChanged: false,
-    obsConnected: true,
-    storeIssues: [],
-    updateAvailable: '0.9.2',
-    scene: 'HUB',
-    memReader: {
-      attached: true,
-      error: undefined,
-      offsetsSuspect: false,
-      scene: 12,
-      rank: '传说 300',
-      bgRating: 8123,
-      arenaDeckFrameStats: { 'run/nonEmpty/scene10': { frames: 120 } },
-    },
-  };
-  const slice = sidebarStatusHsSlice(hs) as Record<string, unknown>;
-
-  // 结论字段原样保留
-  for (const key of [
-    'hsPath',
-    'logsDir',
-    'processRunning',
-    'logConfigChanged',
-    'obsConnected',
-    'storeIssues',
-    'updateAvailable',
-  ]) {
-    assert.deepEqual(slice[key], (hs as Record<string, unknown>)[key], `${key} 不该被切掉`);
-  }
-  assert.equal('scene' in slice, false, '场景只写正文，不进侧栏口径');
-  // accessDenied / arenaMiss（F2-10）同样决定 `#st-mem` 的 warn；arenaMiss 只留有无（诊断串会变）
-  assert.deepEqual(slice.memReader, {
-    attached: true,
-    error: undefined,
-    offsetsSuspect: false,
-    accessDenied: undefined,
-    arenaMiss: false,
-  });
-
-  // 只有抖动字段变化时，切片必须一模一样（这是 U6 想省掉的那一类重建）
-  const jittered = {
-    ...hs,
-    scene: 'GAMEPLAY',
-    memReader: {
-      ...hs.memReader,
-      scene: 13,
-      bgRating: 8140,
-      arenaDeckFrameStats: { 'run/nonEmpty/scene10': { frames: 180 } },
-    },
-  };
-  assert.equal(JSON.stringify(sidebarStatusHsSlice(jittered)), JSON.stringify(slice));
-
-  // 结论变了就必须体现出来
-  const suspect = { ...hs, memReader: { ...hs.memReader, offsetsSuspect: true } };
-  assert.notEqual(JSON.stringify(sidebarStatusHsSlice(suspect)), JSON.stringify(slice));
-  const detached = { ...hs, hsPath: undefined };
-  assert.notEqual(JSON.stringify(sidebarStatusHsSlice(detached)), JSON.stringify(slice));
-  assert.deepEqual(sidebarStatusHsSlice({ ...hs, memReader: undefined }).memReader, null);
-});
-
-test('UI-19：悬浮层图标构造与 shared/dom.svgIcon 是同一个函数，四窗口不再各抄一份', async () => {
+test('UI-19：悬浮层图标构造与 shared/dom.svgIcon 是同一个函数，不再各抄一份（主窗那两份 r15 随 TS 主窗删除）', async () => {
   await withDom('<div></div>', async () => {
     const dom = await importRenderer<{ svgIcon: unknown }>('shared/dom.js');
     const ui = await importRenderer<{ icon: unknown }>('overlayConstructed/ui.js');
-    const matchesUi = await importRenderer<{ icon: unknown }>('appMatches/ui.js');
-    const deckLib = await importRenderer<{ mkIcon: unknown }>('appDeckLib.js');
     assert.equal(typeof dom.svgIcon, 'function');
     assert.equal(ui.icon, dom.svgIcon, 'overlayConstructed/ui 又长出了自己的图标实现');
-    assert.equal(matchesUi.icon, dom.svgIcon);
-    assert.equal(deckLib.mkIcon, dom.svgIcon);
   });
 });
 
@@ -968,30 +567,6 @@ test('UI-19：折叠箭头直出图标——标题文字里不再先拼 ▸ / �
       assert.equal(head.textContent, '奥秘 ×2');
     },
   );
-});
-
-/* ───────────────────────── appMatches/filters.ts ───────────────────────── */
-
-/** `.test-dist/renderer/js/appMatches/filters.js` 的消费面 */
-interface FiltersModule {
-  wlOf: unknown;
-  matchRecordKey: unknown;
-  monthKey: unknown;
-}
-
-test('战绩口径不再双写：wlOf / matchRecordKey / monthKey 就是 shared/matches 的那三个函数', async () => {
-  const filters = await importRenderer<FiltersModule>('appMatches/filters.js');
-  const shared = (await importRenderer<Record<string, unknown>>(
-    '../../shared/matches.js',
-  )) as unknown as {
-    matchWlOf: unknown;
-    matchUiRecordKey: unknown;
-    matchMonthKey: unknown;
-  };
-  // 断言同一个函数对象：值相等只说明「两份写法碰巧一致」，改一侧就会静默漂移
-  assert.equal(filters.wlOf, shared.matchWlOf);
-  assert.equal(filters.matchRecordKey, shared.matchUiRecordKey);
-  assert.equal(filters.monthKey, shared.matchMonthKey);
 });
 
 test('图标 helper 只剩一份：两窗共用的 cardRow 从 shared/dom 取 svgIcon', async () => {

@@ -51,9 +51,12 @@ interface Rule {
 
 const LIGHT = "html[data-base='light']";
 
-/** 宿主 HTML 按 `<link rel="stylesheet">` 顺序加载的样式表（相对仓库根） */
+/**
+ * 宿主页按 `<link rel="stylesheet">` 顺序加载的样式表（相对仓库根）。r15 起主窗只有 WASM 页
+ * `crates/hm-ui/index.html`（首帧骨架静态挂主窗三张表，trunk 把 src/renderer/styles 原样拷进产物 styles/）。
+ */
 function hostSheets(host: 'index' | 'overlay'): string[] {
-  const html = read(`src/renderer/${host}.html`);
+  const html = read(host === 'index' ? 'crates/hm-ui/index.html' : 'src/renderer/overlay.html');
   const hrefs = [...html.matchAll(/<link rel="stylesheet" href="\.\/(styles\/[\w-]+\.css)"/g)].map(
     (m) => `src/renderer/${m[1]!}`,
   );

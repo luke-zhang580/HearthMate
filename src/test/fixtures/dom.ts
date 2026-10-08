@@ -18,8 +18,8 @@
  * 构造器——Node 26 会当场在 node::GetPerContextExports 断言失败硬崩，跨 realm 的 instanceof 也全失效。
  * GlobalWindow 复用当前 realm 的内建对象，这些键值相同、自动跳过，只剩真正的 DOM 面会被搬。
  *
- * happy-dom 不提供 alert / confirm / prompt。渲染层目前只调 window.confirm 一处
- * （ui/modal.ts 在缺少 #hm-modal 时的回退），这里补一个可编排返回值的桩并记录调用；
+ * happy-dom 不提供 alert / confirm / prompt。渲染层曾只调 window.confirm 一处
+ * （ui/modal.ts 在缺少 #hm-modal 时的回退，r15 随 TS 主窗删除），这里补一个可编排返回值的桩并记录调用；
  * 将来渲染层真用到其它对话框，再在此处补桩，别在用例里各写一份。
  */
 import * as fs from 'node:fs';
@@ -164,8 +164,11 @@ export async function withDom<T>(
   }
 }
 
-/** 两个宿主窗口的 HTML */
-export type RendererHost = 'index' | 'overlay';
+/**
+ * 仍是 TS 的宿主窗口 HTML。r15 起只有悬浮层 / 独立面板窗的 `overlay.html`：TS 主窗页 `index.html` 随 TS 主窗删除，
+ * 主窗 DOM 由 hm-ui 现场产出（没有静态 body 可取），收窄类型让遗留的 `hostBodyHtml('index')` 在编译期就红。
+ */
+export type RendererHost = 'overlay';
 
 /**
  * 取宿主 HTML 的 `<body>` 片段。
@@ -187,7 +190,7 @@ let freshCounter = 0;
 /**
  * 动态 import 渲染层测试产物。
  *
- * @param relativePath 相对 `.test-dist/renderer/js` 的产物路径，例如 `shared/dom.js`、`ui/modal.js`
+ * @param relativePath 相对 `.test-dist/renderer/js` 的产物路径，例如 `shared/dom.js`、`ui/tip.js`
  * @param opts.fresh 旁路 ESM 模块缓存，拿一份模块级状态干净的实例
  *   （ui/tip.ts 的 bound、各处的单例守卫都是模块级的，跨用例会残留）
  */

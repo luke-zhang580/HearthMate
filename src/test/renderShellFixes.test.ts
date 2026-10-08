@@ -6,6 +6,10 @@
  *   1. 抽到 src/shared/overlay.ts 的纯函数 —— 真单元测试（几何 / 百分比 / 退避 / i18n 键）；
  *   2. 渲染层与 CSS —— 源码锁（断言那条选择器/那行代码确实按修复后的形态存在）；
  *   3. 主进程侧车相关的三档已随 src/main 归档到 archive/electron-ts（2026-09-22）。
+ *
+ * r15（删 TS 主窗）：只锁 TS 主窗源码的两条（N01 / N02 组卡器与卡组库接线、X-03 / X-06 卡组统计修订）整条删除，
+ * 其余各条里读 TS 主窗（index.html / app*.ts / appMatches/*）的那一半删掉；主窗样式表 main.css /
+ * components-main.css 仍由 hm-ui 原样拷用，对它们的 CSS 锁照旧保留。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -113,12 +117,9 @@ test('P2-22：arenaSynergyI18nKey 把种族 slug 指向现成的 race.* 字典�
 test('P2-22：协同标签不得手拼 arena.synergy.${s}，一律走 arenaSynergyI18nKey', () => {
   // 原先这条还锁死了「恰好 3 处调用」与实参必须叫 s。U9 给候选行加了行内协同 chip 之后
   // 调用点变成 5 处，计数当场失效——而它本来也拦不住任何真问题（改名实参即可绕过）。
-  // 留下真正有意义的那一半：不得再有手拼 key；调用面本身由
-  // rendererArena.test.ts「候选行：…协同以 chip 跟在卡名后」用真 DOM 覆盖。
-  for (const rel of [
-    'src/renderer/src/overlayConstructed/arena.ts',
-    'src/renderer/src/appArena.ts',
-  ]) {
+  // 留下真正有意义的那一半：不得再有手拼 key。r15 起只剩悬浮层这一处 TS 调用点（主窗 appArena.ts 与它的
+  // DOM 用例 rendererArena.test.ts 随 TS 主窗删除；hm-ui 竞技场页同口径在 pages/arena.rs 的 synergy_label）。
+  for (const rel of ['src/renderer/src/overlayConstructed/arena.ts']) {
     const src = readSrc(rel);
     assert.doesNotMatch(src, /arena\.synergy\.\$\{/, rel);
     assert.match(src, /arenaSynergyI18nKey\(/, `${rel} 一处都没调，扫描不作数`);
@@ -165,49 +166,12 @@ test('P2-25：组卡器搜索框吃到深色输入框样式，且不改动战绩
   const rule = filters.slice(0, filters.indexOf('}'));
   for (const decl of ['width: auto;', 'height: auto;', 'margin-bottom: 0;'])
     assert.ok(rule.includes(decl), `.matches-filters input[type='search'] 缺 ${decl}`);
-
-  // #builder-search 只在 .decklib-form 里，够不到 .matches-filters 的作用域（本条的成因）
-  const html = readSrc('src/renderer/index.html');
-  assert.match(html, /<input\s*\n?\s*type="search"\s*\n?\s*id="builder-search"/);
+  // 「#builder-search 是 type=search 且只在 .decklib-form 里」原锁 TS 主窗 index.html（r15 删除）；
+  // hm-ui 组卡器的同一输入框见 pages/builder.rs（DOM 与 TS 1:1，D2 对拍）
 });
 
-test('N01 / N02：组卡器走职业英雄 IPC，卡组库不读战绩页筛选', () => {
-  const builder = readSrc('src/renderer/src/appBuilder.ts');
-  assert.match(builder, /heroDbfForClass/);
-  assert.doesNotMatch(builder, /searchCards\([^)]*HERO_/);
-  assert.doesNotMatch(builder, /liveState\(\)\?\.deck\.heroDbf/);
-  const deckLib = readSrc('src/renderer/src/appDeckLib.ts');
-  assert.match(deckLib, /getDeckStats/);
-  assert.doesNotMatch(deckLib, /getMatchesSummary/);
-  assert.doesNotMatch(deckLib, /getMatchesCache/);
-});
-
-test('X-03 / X-06：卡组统计修订进结构指纹，变更后重载强制 force', () => {
-  const deck = readSrc('src/renderer/src/appDeck.ts');
-  assert.match(deck, /deckStatsRev:\s*getDeckStatsRev\(\)/);
-  assert.match(deck, /reloadDeckLib\(\{\s*force:\s*true\s*\}\)/);
-  assert.match(deck, /btn-decklib-retry[\s\S]*void reloadDeckLib\(\);/);
-
-  const lib = readSrc('src/renderer/src/appDeckLib.ts');
-  assert.match(lib, /export function getDeckStatsRev/);
-  assert.match(lib, /runDeckLibReload/);
-  assert.match(lib, /await reloadDeckLib\(\{\s*force:\s*true\s*\}\)/);
-
-  const builder = readSrc('src/renderer/src/appBuilder.ts');
-  assert.match(builder, /reloadDeckLib\(\{\s*force:\s*true\s*\}\)/);
-
-  const app = readSrc('src/renderer/src/app.ts');
-  assert.match(app, /void reloadDeckLib\(\);/);
-  assert.doesNotMatch(app, /reloadDeckLib\(\{\s*force:\s*true\s*\}\)/);
-});
-
-test('X-07：组卡器标准过滤过期提示接线', () => {
-  const html = readSrc('src/renderer/index.html');
-  assert.match(html, /id="builder-standard-stale"/);
-  assert.match(html, /data-i18n="builder.standardSetsStale"/);
-  const builder = readSrc('src/renderer/src/appBuilder.ts');
-  assert.match(builder, /renderBuilderStandardStaleHint/);
-  assert.match(builder, /builderStandardSetsStaleVisible/);
+test('X-07：组卡器标准过滤过期提示的文案（接线原锁 TS 主窗 index.html / appBuilder.ts，r15 删除）', () => {
+  // 显隐口径单源在 hm_contract::deck_rules::standard_sets_stale_visible（deck_rules::tests 锁）
   for (const lang of ['zh-CN', 'en-US']) {
     const dict = locale(lang);
     assert.ok(dict['builder.standardSetsStale'], `${lang} 缺 builder.standardSetsStale`);
@@ -231,9 +195,8 @@ test('N02：卡组统计失败的两条文案齐备（失败有记忆本身由 D
 });
 
 test('P2-26：组卡器结果行（<button>）拿到深色皮肤，不再是系统默认按钮', () => {
-  const builder = readSrc('src/renderer/src/appBuilder.ts');
-  // 行仍然是 button（可聚焦/可回车），皮肤靠 CSS 补
-  assert.match(builder, /createElement\('button'\)/);
+  // 「行仍然是 button」原锁 TS 主窗 appBuilder.ts（r15 删除）；hm-ui 组卡器结果行同为 <button>（pages/builder.rs），
+  // 皮肤靠 main.css 补——hm-ui 原样拷用这张样式表，下面的 CSS 锁照旧有效
   const css = readSrc('src/renderer/styles/main.css');
   const start = css.indexOf('#builder-results .card-row,\n#builder-list .card-row {');
   assert.ok(start > 0, '缺 #builder-results/.card-row 规则');
@@ -324,13 +287,8 @@ test('P2-27：名次分布柱按像素算高，柱高与局数成正比而不是
   assert.equal(bgPlaceBarHeightPx(5, 5), TRACK);
   assert.equal(bgPlaceBarHeightPx(1, 2, 100), 50, '轨道可注入');
 
-  // 名次墙只剩 bgInsights.buildPlaceWall 一份（IR2-E-17：战棋统计卡原先在 charts.ts 内联再写一遍）
-  const wall = readSrc('src/renderer/src/appMatches/bgInsights.ts');
-  assert.match(wall, /bar\.style\.height = `\$\{bgPlaceBarHeightPx\(count, max\)\}px`/);
-  assert.doesNotMatch(wall, /bar\.style\.height = `\$\{Math\.round\(\(count \/ max\) \* 100\)\}%`/);
-  const charts = readSrc('src/renderer/src/appMatches/charts.ts');
-  assert.match(charts, /buildPlaceWall\(wallCounts, 4\)/);
-  assert.doesNotMatch(charts, /className = 'bg-place-wall'/);
+  // 「名次墙只剩 bgInsights.buildPlaceWall 一份」的源码锁随 TS 主窗在 r15 删除；hm-ui 战绩页的名次墙柱高
+  // 由 pages/matches/bg_stats.rs 的原生用例锁（w2-ui-matches-b：「名次墙柱高」）
   const css = readSrc('src/renderer/styles/main.css');
   // 轨道 40 + 2 间距 + 一行 11px 标签，墙高必须容得下满格柱
   assert.match(css, /\.bg-place-wall \{[^}]*height: 60px;/);
@@ -468,16 +426,8 @@ test('留牌舞台：叠在展示牌上方、可拖、进入回合后由 duringM
 /* ───────────────────────── P3：DeckVM.source 三态 ───────────────────────── */
 
 test("P3：deck.source==='none' 不再显示成「自动检测」", () => {
-  const src = readSrc('src/renderer/src/appDeck.ts');
-  assert.match(src, /deck\.source === 'manual'/);
-  assert.match(src, /deck\.source === 'auto'/);
-  assert.match(src, /t\('deck\.source\.none'\)/);
-  // 不能再是「不是 manual 就当 auto」的二选一
-  assert.doesNotMatch(
-    src,
-    /deck\.source === 'manual' \? t\('deck\.source\.manual'\) : t\('deck\.source\.auto'\)/,
-  );
-
+  // 三态分支的源码锁原读 TS 主窗 appDeck.ts，r15 随 TS 主窗删除；hm-ui 卡组页按 DeckSource 三态取文案
+  // （pages/deck.rs），这里留文案与契约两半
   for (const lang of ['zh-CN', 'en-US']) {
     const dict = locale(lang);
     for (const k of ['deck.source.auto', 'deck.source.manual', 'deck.source.none'])

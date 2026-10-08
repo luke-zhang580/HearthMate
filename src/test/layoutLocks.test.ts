@@ -25,20 +25,14 @@
  *     扫不到，而且没有任何人给它预留槽位，240×140 的框直接盖住「基底 / 背景 / 遮罩强度」等行。
  *
  * 所以这里锁两件事：粘顶三件套只有 `.is-sticky` 一个出处；挂了它的节点必须是 `.tab` 的直接子元素。
+ *
+ * r15（删 TS 主窗）：主窗样式表（main.css / components-main.css）仍由 hm-ui 原样拷用，CSS 锁全部保留；读 TS 主窗
+ * index.html DOM 的两条（.is-sticky 直接子元素、R5-X1 表头让位层叠）随之删除，读 app*.ts 的两处前提锁改读 hm-ui。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { hostBodyHtml, withDom } from './fixtures/dom';
-import {
-  describe as describeEl,
-  hostSheets,
-  isScrollContainer,
-  loadRules,
-  usedValue,
-  type CascadeEnv,
-} from './fixtures/cssCascade';
 
 const ROOT = path.resolve(__dirname, '../..');
 const read = (rel: string): string => {
@@ -46,49 +40,6 @@ const read = (rel: string): string => {
   assert.ok(text.length > 200, `${rel} 内容异常（${text.length} 字节），扫描不作数`);
   return text;
 };
-
-/** 自闭合 / 空元素：不入栈，否则后面的父子关系会整体错位 */
-const VOID = new Set([
-  'area',
-  'base',
-  'br',
-  'col',
-  'embed',
-  'hr',
-  'img',
-  'input',
-  'link',
-  'meta',
-  'param',
-  'source',
-  'track',
-  'wbr',
-]);
-
-/**
- * 极简标签扫描：返回每个带 class 的元素及其祖先链（由内到外的「标签.类名」）。
- * 只用于回答「X 是不是 Y 的直接子元素」，不做属性解析以外的任何事。
- */
-function elementsWithAncestors(html: string): { tag: string; cls: string; parent: string }[] {
-  const body = html.slice(html.indexOf('<body'));
-  const out: { tag: string; cls: string; parent: string }[] = [];
-  const stack: string[] = [];
-  const re = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>/g;
-  for (const m of body.matchAll(re)) {
-    if (m[0].startsWith('<!--')) continue;
-    const [, closing, rawTag, attrs = '', selfClose] = m;
-    const tag = rawTag!.toLowerCase();
-    if (closing) {
-      const at = stack.lastIndexOf(tag);
-      if (at >= 0) stack.length = at;
-      continue;
-    }
-    const cls = /\sclass="([^"]*)"/.exec(attrs)?.[1] ?? '';
-    if (cls) out.push({ tag, cls, parent: stack[stack.length - 1] ?? '' });
-    if (!VOID.has(tag) && !selfClose) stack.push(tag);
-  }
-  return out;
-}
 
 /**
  * 取包含全部给定声明的那个规则块（选择器列表 + 块体）；用于把「名单」从 CSS 里读出来。
@@ -122,9 +73,13 @@ test('卡组库的行展开（分析 / 编辑）时由内容撑高 —— 写死
   assert.doesNotMatch(block, /(^|[^-])height:\s*\d+px/m, '.decklib-item 不得写死 height');
   assert.match(block, /min-height:\s*56px/, '.decklib-item 缺 min-height');
   assert.match(tokens, /\.decklib-item\.is-expanded/, '缺展开态规则');
-  // 展开态靠 TS 挂类名，漏了的话行会长高但左侧职业方块吊在正中
-  const ts = read('src/renderer/src/appDeckLib.ts');
-  assert.match(ts, /classList\.toggle\(\s*'is-expanded'/, 'appDeckLib 未挂 is-expanded');
+  // 展开态靠渲染层挂类名，漏了的话行会长高但左侧职业方块吊在正中。TS 时代锁 appDeckLib.ts，r15 随 TS 主窗删除，
+  // 改锁 hm-ui 卡组库条目（pages/decklib/row.rs 按展开态挂 is-expanded）
+  assert.match(
+    read('crates/hm-ui/src/pages/decklib/row.rs'),
+    /class:is-expanded=/,
+    'hm-ui 卡组库条目未挂 is-expanded',
+  );
 });
 
 test('浅色皮肤：卡图行上的白字都要有底片，一个类名都不能漏', () => {
@@ -316,23 +271,8 @@ test('D2-30（780 口径）/ IR2-E-02：窄栏里的定宽件放开——设置�
   assert.match(name, /white-space:\s*nowrap/, '职业名不得折行');
 });
 
-test('挂了 .is-sticky 的节点必须是 .tab 的直接子元素 —— 否则取消规则够不着它', () => {
-  const els = elementsWithAncestors(read('src/renderer/index.html'));
-  assert.ok(els.length > 300, `只扫到 ${els.length} 个带 class 的元素，扫描不作数`);
-  const sticky = els.filter((e) => e.cls.split(/\s+/).includes('is-sticky'));
-  assert.ok(sticky.length >= 4, `只扫到 ${sticky.length} 个 .is-sticky，扫描不作数`);
-  const strays = sticky.filter((e) => e.parent !== 'section');
-  assert.deepEqual(
-    strays.map((e) => `<${e.tag} class="${e.cls}">`),
-    [],
-    '这些 .is-sticky 不是 .tab（<section class="tab">）的直接子元素，窄屏取消规则扫不到，\n' +
-      '会在没人给它预留槽位的情况下粘在正文上：',
-  );
-  // 设置页左栏必须挂上类名（它正是当初漏挂、导致整页糊在一起的那个）
-  const nav = els.find((e) => e.cls.includes('settings-nav') && e.tag === 'nav');
-  assert.ok(nav, 'index.html 缺 <nav class="settings-nav">');
-  assert.ok(nav!.cls.split(/\s+/).includes('is-sticky'), '.settings-nav 必须挂 .is-sticky');
-});
+// 「挂了 .is-sticky 的节点必须是 .tab 的直接子元素」原扫 TS 主窗 index.html 的 DOM，r15 随 TS 主窗删除：hm-ui 四处
+// is-sticky（卡组 / 卡组库 / 竞技场侧栏 <aside>、设置页左栏 <nav>）DOM 与 TS 1:1，由 D2 窄屏档截图对拍承接
 
 test('卡图按行高等比贴右 + .shade 咬住 art 左缘（Firestone 认牌口径）', () => {
   // 口径沿革（真机反馈三次，悬浮层与主窗最终分开锁）：
@@ -570,99 +510,10 @@ test('IR-E2-02：中文数值徽章改半角括号（全角会把 76px 数值列
   assert.doesNotMatch(zh['matches.barLine']!, /[（）]/, '不得再含全角括号');
 });
 
-/* ───────────────────────── R5-X1 / IR-E2-03：表头 sticky 的滚动容器与让位量 ───────────────────────── */
-
-/**
- * `#content` 的内联尺寸（`@container` 量的就是它）：≥1100 一档、1280 宽窗口（≈1084，两列断点之下）、
- * 出厂 1000 宽（≈794）、最小 820 宽（≈614，≤640 页头不再粘顶）。
+/* ───────────── R5-X1 / IR-E2-03（表头 sticky 的滚动容器与让位量）：r15 随 TS 主窗删除 ─────────────
+ * 原用例在 TS 主窗 index.html 的真 body 上按三张样式表做层叠求 th.top；主窗 DOM 归 hm-ui 后没有静态 body 可取。
+ * 判据由 scripts/cascade-smoke 的 IR-E2-03（WASM 主窗，两张长表 × 视口 × 滚动状态的真实像素）承接。
  */
-const CONTENT_WIDTHS = [1500, 1084, 794, 614] as const;
-/** 长列表：页头粘顶的宽度下，表头必须以 #content 为滚动容器、吸在页头正下方 */
-const LONG_TABLES: readonly string[] = [
-  'matches-table',
-  'matches-bg-heroes',
-  'matches-bg-duo-heroes',
-  'matches-mulligan-table',
-];
-
-/** `56px` / `0` → 数值；解析不出为 NaN（让下面的比较必然失败并写明原值） */
-function pxOf(v: string | undefined): number {
-  if (v === undefined) return Number.NaN;
-  const t = v.trim();
-  if (t === '0') return 0;
-  const m = /^(-?[\d.]+)px$/.exec(t);
-  return m ? Number(m[1]) : Number.NaN;
-}
-
-/*
- * 行为断言（原先两条源码锁只核「写了 overflow-y:hidden」「top 用了 --hm-page-head-h」，把缺陷锁成了规格）：
- * sticky 相对**最近的滚动容器**计算，而 overflow 只有 visible / clip 不建滚动容器（CSS Overflow 3），
- * `overflow-x:auto; overflow-y:hidden` 的包裹照样是滚动容器、自己又从不纵向滚动——85bab62 的
- * `top:56px` 于是成了恒定下推，表头压住首行、从不吸顶（R5-X1：1000×2600 实测 th.top=1999 > 首行 1974）。
- * 这里按宿主真实加载的三张样式表做层叠（fixtures/cssCascade），逐张表、逐个内容区宽度求：
- *   ① 表头最近的滚动容器是谁；② 所在页的页头此时粘不粘顶、多高；③ 表头 top 的使用值。
- * 不变量：滚动容器 = #content 且页头粘顶 → top = 页头高（停在页头正下方）；否则 top = 0。
- * 另外长列表在页头粘顶的宽度下必须以 #content 为滚动容器（吸顶本身生效）。
- * 真实像素（th.top 与页头底 / 首行的相对位置，滚动前后各一次）在 scripts/cascade-smoke 的 IR-E2-03 里量。
- */
-test('R5-X1 / IR-E2-03：表头 sticky 的让位量与它真实的滚动容器一致——吸在 #content 的粘顶页头下；包裹若是滚动容器则 top 必须为 0', async () => {
-  const rules = loadRules(hostSheets('index'));
-  await withDom(hostBodyHtml('index'), ({ document }) => {
-    const content = document.getElementById('content');
-    assert.ok(content, 'index.html 缺 #content');
-    const tables = [...document.querySelectorAll('table.table')];
-    assert.ok(tables.length >= 5, `只找到 ${tables.length} 张 .table，扫描不作数`);
-    const bad: string[] = [];
-    let checked = 0;
-    for (const containerWidth of CONTENT_WIDTHS) {
-      const env: CascadeEnv = { rules, containerWidth };
-      // 反证：#content 自己必须是滚动容器，否则「滚动容器 = #content」的判定是空转
-      assert.ok(
-        isScrollContainer(content, env),
-        `@${containerWidth}：#content 不是滚动容器，扫描不作数`,
-      );
-      for (const table of tables) {
-        const label = table.id || describeEl(table);
-        if (!table.querySelector('th')) {
-          // 原型矩阵的表头由 appMatches/archetypeMatrix.ts 渲染：补一个探针格，层叠只看结构
-          const thead = table.querySelector('thead');
-          assert.ok(thead, `${label}：既没有 th 也没有 thead`);
-          thead.innerHTML = '<tr><th>probe</th></tr>';
-        }
-        const th = table.querySelector('th');
-        assert.ok(th, `${label}：找不到表头格`);
-        assert.equal(
-          usedValue(th, 'position', env),
-          'sticky',
-          `${label} @${containerWidth}：表头不再是 sticky`,
-        );
-        let port = th.parentElement;
-        while (port && port !== content && !isScrollContainer(port, env)) port = port.parentElement;
-        assert.ok(port, `${label}：表头不在 #content 里`);
-        const head = table.closest('.tab')?.querySelector('.page-head');
-        assert.ok(head, `${label}：找不到所在页的 .page-head`);
-        const headSticky = usedValue(head, 'position', env) === 'sticky';
-        const headH = pxOf(usedValue(head, 'height', env));
-        assert.ok(headH > 0, `${label} @${containerWidth}：页头高度解析不出，扫描不作数`);
-        const top = pxOf(usedValue(th, 'top', env));
-        const expected = port === content && headSticky ? headH : 0;
-        checked += 1;
-        if (top !== expected)
-          bad.push(
-            `${label} @${containerWidth}：滚动容器 ${describeEl(port)}、页头${headSticky ? '粘顶' : '不粘顶'}，` +
-              `th.top=${usedValue(th, 'top', env)} 应为 ${expected}px`,
-          );
-        if (headSticky && LONG_TABLES.includes(table.id) && port !== content)
-          bad.push(
-            `${label} @${containerWidth}：页头粘顶时表头的滚动容器应是 #content，实为 ${describeEl(port)}` +
-              '（它从不纵向滚动，表头吸不住顶）',
-          );
-      }
-    }
-    assert.ok(checked >= 20, `只核算了 ${checked} 组，扫描不作数`);
-    assert.deepEqual(bad, [], '表头 sticky 的让位量与滚动容器对不上（压行 / 不吸顶）：');
-  });
-});
 
 /* ───────────────────────── IR-E2-11：筛选下拉定宽裁英文长选项 ───────────────────────── */
 
@@ -696,12 +547,11 @@ test('IR-H2-03：.skin-prev-wrap 必须是块级——appSettings.box() 建的�
     'IR-H2-03：缺 display:block——包裹层是 <span>，不显式转块级的话 width/height:100% 不生效，' +
       '塌成 0×0，绝对定位的 .skin-prev-panel 会以它为参照落到预览框外侧被裁',
   );
-
-  const ts = read('src/renderer/src/appSettings.ts');
+  // 前提：包裹层是 <span>。TS 时代锁 appSettings.box()，r15 随 TS 主窗删除后改锁 hm-ui 皮肤预览（DOM 与 TS 1:1）
   assert.match(
-    ts,
-    /function box\([\s\S]{0,160}createElement\('span'\)/,
-    '前提假设（appSettings.box 建 <span>）已经不成立，本条注释 / 修法需要重新核实',
+    read('crates/hm-ui/src/pages/settings/skin.rs'),
+    /<span class="skin-prev-wrap">/,
+    '前提假设（预览包裹层是 <span>）已经不成立，本条注释 / 修法需要重新核实',
   );
 });
 

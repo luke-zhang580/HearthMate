@@ -21,41 +21,16 @@ import {
   rankMedalParts,
   rankMedalUnreliable,
 } from '../shared/matches.js';
-import { setBounded } from '../shared/cache.js';
-import {
-  BUILDER_FORMAT_STANDARD,
-  BUILDER_FORMAT_WILD,
-  DECK_MAX_SIZE,
-  DECK_STANDARD_SIZE,
-  builderCanAdd,
-  builderCanEncode,
-  builderCapFor,
-  builderDraftProblems,
-  builderEncodeProblem,
-  builderIsLegalDeck,
-  builderMaxCopies,
-  builderStandardSetsStaleVisible,
-  builderTotal,
-  compareBuilderDraftCards,
-} from '../shared/deckBuilder.js';
-import {
-  deckLibReloadIsCurrent,
-  deckLibReloadReusesInflight,
-  newDeckLibReloadCtl,
-  runDeckLibReload,
-} from '../shared/deckLibReload.js';
 import { errorText } from '../shared/format.js';
-import {
-  arenaPanelSlice,
-  deckPanelStructureSlice,
-  deckPanelValueSlice,
-  type ArenaPanelInput,
-  type DeckPanelStructureInput,
-} from '../shared/fpSlices.js';
 import { OVERLAY_IGNORE_CLOSEST_SEL, hsArtTileCss, ingestAlertKeys } from '../shared/overlay.js';
 import { makeScopedSlot } from '../shared/scopedSlot.js';
 import { arenaHighWinRuns } from '../shared/arena.js';
-import type { DeckVM } from '../shared/contract/index.js';
+
+/*
+ * r15（删 TS 主窗）：主窗专用共享模块的用例随模块删除——cache.setBounded（1 例）、deckBuilder（5 例，口径由
+ * hm_contract::deck_rules::tests 与 hm-core collate 整理序用例锁）、fpSlices（3 例，主窗面板指纹；hm-ui 按信号
+ * 细粒度重算，无指纹切片）、deckLibReload（1 例，hm-ui pages::decklib::model 的 memory_reload_* 用例）。
+ */
 
 /* ---------- R-14：时长分桶单源 ---------- */
 
@@ -125,117 +100,6 @@ test('dropReplayCursor：折叠即删该行游标', () => {
   assert.deepEqual([...steps.keys()], ['b']);
 });
 
-/* ---------- R-10：有界缓存 ---------- */
-
-test('setBounded：超过上限按插入顺序淘汰，重写已有键视为最新', () => {
-  const m = new Map<string, number>();
-  setBounded(m, 'a', 1, 2);
-  setBounded(m, 'b', 2, 2);
-  setBounded(m, 'a', 11, 2); // a 变最新
-  setBounded(m, 'c', 3, 2); // 淘汰 b
-  assert.deepEqual(
-    [...m.entries()],
-    [
-      ['a', 11],
-      ['c', 3],
-    ],
-  );
-  setBounded(m, 'd', 4, 0); // max ≤ 0 视为 1
-  assert.deepEqual([...m.keys()], ['d']);
-});
-
-/* ---------- R-11：组卡器总量上限，与卡组码的卡种 / 张数口径一致 ---------- */
-
-test('builderCanAdd / builderCapFor：单卡份数与 40 张硬上限', () => {
-  assert.equal(builderMaxCopies('LEGENDARY'), 1);
-  assert.equal(builderMaxCopies('epic'), 2);
-  assert.equal(builderMaxCopies(undefined), 2);
-  const cards = [
-    { dbfId: 1, count: 2 },
-    { dbfId: 2, count: 1 },
-  ];
-  assert.equal(builderCanAdd(cards, 1, 'COMMON'), 'copies');
-  assert.equal(builderCanAdd(cards, 2, 'LEGENDARY'), 'copies');
-  assert.equal(builderCanAdd(cards, 2, 'COMMON'), 'ok');
-  assert.equal(builderCanAdd(cards, 3, undefined), 'ok');
-  const full = Array.from({ length: DECK_MAX_SIZE / 2 }, (_, i) => ({ dbfId: i + 1, count: 2 }));
-  assert.equal(builderTotal(full), DECK_MAX_SIZE);
-  assert.equal(builderCanAdd(full, 999, undefined), 'full');
-  assert.equal(builderCapFor(0), DECK_STANDARD_SIZE);
-  assert.equal(builderCapFor(30), DECK_STANDARD_SIZE);
-  assert.equal(builderCapFor(31), DECK_MAX_SIZE);
-});
-
-test('builderEncodeProblem：拒绝条件与总量上限（空 / 张数 / 卡种 / 总量）', () => {
-  assert.equal(builderEncodeProblem([]), 'empty');
-  const ok = Array.from({ length: 15 }, (_, i) => ({ dbfId: i + 1, count: 2 }));
-  assert.equal(builderEncodeProblem(ok), null);
-  // 41 张（21 种 ×2 − 1）：卡组码本身可编码，组卡器按总量上限拒绝
-  const over = Array.from({ length: 21 }, (_, i) => ({ dbfId: i + 1, count: i === 20 ? 1 : 2 }));
-  assert.equal(builderTotal(over), 41);
-  assert.equal(builderEncodeProblem(over), 'tooMany');
-  // 卡组码层面非法的形状，本地预检同样拒绝
-  const badCount = [{ dbfId: 1, count: 0 }];
-  assert.equal(builderEncodeProblem(badCount), 'badCount');
-  const tooManyCopies = [{ dbfId: 1, count: 41 }];
-  assert.equal(builderEncodeProblem(tooManyCopies), 'badCount');
-  const badId = [{ dbfId: 0, count: 1 }];
-  assert.equal(builderEncodeProblem(badId), 'badCount');
-  const kinds = Array.from({ length: 121 }, (_, i) => ({ dbfId: i + 1, count: 1 }));
-  assert.equal(builderEncodeProblem(kinds), 'tooManyKinds');
-});
-
-test('builderDraftProblems：职业冲突与未完成草稿可编码但不是合法卡组', () => {
-  const draft = [{ dbfId: 1, count: 2, cardClass: 'MAGE' }];
-  const problems = builderDraftProblems(draft, 'WARRIOR');
-  assert.ok(problems.includes('classConflict'));
-  assert.ok(problems.includes('incomplete'));
-  assert.equal(builderCanEncode(problems), true);
-  assert.equal(builderIsLegalDeck(problems), false);
-  assert.deepEqual(new Set(builderDraftProblems([], '')), new Set(['empty', 'noClass']));
-  assert.equal(builderCanEncode(['empty', 'noClass']), false);
-});
-
-/**
- * IR2-A-12：组卡器草稿按「费用 → 卡名」排，卡名口径 = Rust `hm_core::collate::compare_card_name`
- *（ICU zh-Hans-CN：汉字按拼音、汉字在拉丁字母之前）。期望顺序逐条取自 Rust 同一组输入的用例：
- * `collate::tests::card_names_sort_by_pinyin_not_codepoint`（拔线机 < 爆裂飓风 < 催眠机器人，码点序是
- * 催 < 拔 < 爆）、`golden_pool_tier1_prefix_order`（夺金健将 < 厄运先知 < 愤怒编织者）与
- * `card_names_follow_pinyin_not_code_points`（亡灵随从 < Stonehill Defender：汉字先于拉丁字母）。
- */
-test('IR2-A-12：compareBuilderDraftCards 与 Rust 卡名整理序同口径（先费用，同费按拼音、汉字先于拉丁字母）', () => {
-  const card = (name: string, cost: number) => ({ name, cost });
-  const names = (xs: { name: string }[]) => xs.map((x) => x.name);
-  const sameCost = [
-    card('Stonehill Defender', 3),
-    card('催眠机器人', 3),
-    card('爆裂飓风', 3),
-    card('亡灵随从', 3),
-    card('拔线机', 3),
-  ];
-  assert.deepEqual(names([...sameCost].sort(compareBuilderDraftCards)), [
-    '拔线机',
-    '爆裂飓风',
-    '催眠机器人',
-    '亡灵随从',
-    'Stonehill Defender',
-  ]);
-  // 费用仍是第一键：1 费拉丁名排在 2 费汉字名前
-  assert.deepEqual(
-    names(
-      [card('厄运先知', 2), card('Zap', 1), card('夺金健将', 2), card('愤怒编织者', 2)].sort(
-        compareBuilderDraftCards,
-      ),
-    ),
-    ['Zap', '夺金健将', '厄运先知', '愤怒编织者'],
-  );
-  // 反证：码点序与拼音序不同，这组输入确实能区分两种口径
-  assert.notDeepEqual(
-    names([...sameCost].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))),
-    names([...sameCost].sort(compareBuilderDraftCards)),
-  );
-});
-
 /* ---------- R-02：致命提示文案 ---------- */
 
 test('errorText：Error / 字符串 / 对象 / 循环引用 都压成一行并截断', () => {
@@ -251,154 +115,6 @@ test('errorText：Error / 字符串 / 对象 / 循环引用 都压成一行并�
   const long = errorText('x'.repeat(500), 20);
   assert.equal(long.length, 20);
   assert.ok(long.endsWith('…'));
-});
-
-/* ---------- R-15 / R-20 / §5 ①：指纹切片「改字段 → 指纹必变」 ---------- */
-
-function baseDeck(): DeckVM {
-  return {
-    name: 'Deck',
-    source: 'manual',
-    code: 'AAEB',
-    totalRemaining: 20,
-    handSize: 4,
-    cards: [
-      { cardId: 'A', name: 'a', cost: 1, remaining: 2, initial: 2, rarity: 'COMMON' },
-      { cardId: 'B', name: 'b', cost: 2, remaining: 1, initial: 1, premium: 1 },
-    ] as DeckVM['cards'],
-    createdCards: [],
-    unknownCount: 0,
-    sideboards: [],
-    topKnown: [],
-    bottomKnown: [],
-  };
-}
-
-function deckInput(): DeckPanelStructureInput {
-  return {
-    lang: 'zh-CN',
-    deck: baseDeck(),
-    game: { inGame: false, result: null, gameType: null },
-    analysis: 'pending',
-    matchesRev: 0,
-    summaryKey: '',
-    deckStatsRev: 0,
-  };
-}
-
-const fp = (v: unknown) => JSON.stringify(v);
-
-test('deckPanelStructureSlice：render 读到的每个字段变化都必须改变指纹（表驱动）', () => {
-  const before = fp(deckPanelStructureSlice(deckInput()));
-  const mutations: [string, (i: DeckPanelStructureInput) => void][] = [
-    ['lang', (i) => (i.lang = 'en-US')],
-    ['deck.name', (i) => (i.deck!.name = 'X')],
-    ['deck.source', (i) => (i.deck!.source = 'auto')],
-    ['deck.code', (i) => (i.deck!.code = 'BBBB')],
-    ['deck.unknownCount', (i) => (i.deck!.unknownCount = 1)],
-    ['deck.runes', (i) => (i.deck!.runes = { blood: 1, frost: 0, unholy: 0 })],
-    [
-      'deck.sideboards',
-      (i) => (i.deck!.sideboards = [{ ownerCardId: 'E', ownerName: 'ETC', cards: [] }]),
-    ],
-    [
-      'deck.createdCards',
-      (i) => (i.deck!.createdCards = [{ cardId: 'C', name: 'c', cost: 1, count: 1 }]),
-    ],
-    ['deck.mulliganHand', (i) => (i.deck!.mulliganHand = [{ cardId: 'A', name: 'a', cost: 1 }])],
-    ['deck.record', (i) => (i.deck!.record = { w: 1, l: 0, rate: 100 })],
-    ['card.cardId', (i) => (i.deck!.cards[0]!.cardId = 'Z')],
-    ['card.name', (i) => (i.deck!.cards[0]!.name = 'z')],
-    ['card.cost', (i) => (i.deck!.cards[0]!.cost = 9)],
-    ['card.rarity', (i) => (i.deck!.cards[0]!.rarity = 'EPIC')],
-    ['card.premium', (i) => (i.deck!.cards[1]!.premium = 2)],
-    ['card.initial', (i) => (i.deck!.cards[0]!.initial = 1)],
-    ['card order', (i) => i.deck!.cards.reverse()],
-    ['game.inGame', (i) => (i.game.inGame = true)],
-    ['game.result', (i) => (i.game.result = 'WON')],
-    ['game.gameType', (i) => (i.game.gameType = 'GT_ARENA')],
-    ['analysis', (i) => (i.analysis = 'failed')],
-    ['matchesRev', (i) => (i.matchesRev = 1)],
-    ['summaryKey', (i) => (i.summaryKey = 'k')],
-    ['deckStatsRev', (i) => (i.deckStatsRev = 1)],
-    ['deck → null', (i) => (i.deck = null)],
-  ];
-  for (const [label, mutate] of mutations) {
-    const input = deckInput();
-    mutate(input);
-    assert.notEqual(fp(deckPanelStructureSlice(input)), before, `字段 ${label} 变化必须改变指纹`);
-  }
-  // 数值级字段不进结构指纹（走原位 patch）
-  const valueOnly = deckInput();
-  valueOnly.deck!.cards[0]!.remaining = 0;
-  valueOnly.deck!.totalRemaining = 1;
-  valueOnly.deck!.handSize = 9;
-  assert.equal(fp(deckPanelStructureSlice(valueOnly)), before);
-});
-
-test('deckPanelValueSlice：remaining / totalRemaining / handSize 变化改变数值指纹', () => {
-  const before = fp(deckPanelValueSlice(baseDeck()));
-  const a = baseDeck();
-  a.cards[0]!.remaining = 0;
-  const b = baseDeck();
-  b.totalRemaining = 3;
-  const c = baseDeck();
-  c.handSize = 7;
-  for (const d of [a, b, c]) assert.notEqual(fp(deckPanelValueSlice(d)), before);
-  assert.equal(fp(deckPanelValueSlice(null)), 'null');
-});
-
-function arenaInput(): ArenaPanelInput {
-  return {
-    lang: 'zh-CN',
-    rev: 1,
-    showAll: false,
-    refCollapsed: false,
-    offer: undefined,
-    memoryReaderEnabled: false,
-    cloudStatsEnabled: false,
-    classLadder: undefined,
-    season: { games: 3, wins: 10, losses: 5, highWins: 0, startTs: 1000 },
-    loadError: false,
-  };
-}
-
-test('arenaPanelSlice：赛季摘要每个字段（不只 startTs）与失败态都进指纹（R-20 / R-06）', () => {
-  const before = fp(arenaPanelSlice(arenaInput()));
-  const mutations: [string, (i: ArenaPanelInput) => void][] = [
-    ['lang', (i) => (i.lang = 'en-US')],
-    ['rev', (i) => (i.rev = 2)],
-    ['showAll', (i) => (i.showAll = true)],
-    ['refCollapsed', (i) => (i.refCollapsed = true)],
-    ['offer', (i) => (i.offer = { cards: [] } as unknown as ArenaPanelInput['offer'])],
-    ['mem', (i) => (i.memoryReaderEnabled = true)],
-    ['cloud', (i) => (i.cloudStatsEnabled = true)],
-    ['classLadder', (i) => (i.classLadder = { normal: [], underground: [] })],
-    ['season.games', (i) => (i.season!.games = 4)],
-    ['season.wins', (i) => (i.season!.wins = 11)],
-    ['season.losses', (i) => (i.season!.losses = 6)],
-    ['season.highWins', (i) => (i.season!.highWins = 1)],
-    ['season.avgWins', (i) => (i.season!.avgWins = 5.5)],
-    ['season.avgScore', (i) => (i.season!.avgScore = 55)],
-    ['season.startTs', (i) => (i.season!.startTs = 2000)],
-    ['season → undefined', (i) => (i.season = undefined)],
-    ['loadError', (i) => (i.loadError = true)],
-    // WP-4D（F1-06 b）：重抽参考整份进指纹
-    [
-      'redraft',
-      (i) =>
-        (i.redraft = {
-          runId: 'r1',
-          replaceN: 5,
-          cards: [{ cardId: 'A', name: 'A', cost: 1, count: 1, score: 40, replaceCount: 1 }],
-        }),
-    ],
-  ];
-  for (const [label, mutate] of mutations) {
-    const input = arenaInput();
-    mutate(input);
-    assert.notEqual(fp(arenaPanelSlice(input)), before, `字段 ${label} 变化必须改变指纹`);
-  }
 });
 
 /* ---------- O-10：悬浮层穿透白名单含固定态提示条 ---------- */
@@ -545,7 +261,6 @@ test('O-03：悬浮层不再持有 shared/overlay 的「同口径」手抄副本
     'renderer/src/overlayBg/combat.ts',
     'renderer/src/overlayConstructed/deck.ts',
     'renderer/src/overlayConstructed/opp.ts',
-    'renderer/src/shared/format.ts',
     'renderer/src/shared/i18n.ts',
   ];
   for (const rel of owned) {
@@ -559,74 +274,12 @@ test('O-03：悬浮层不再持有 shared/overlay 的「同口径」手抄副本
   assert.doesNotMatch(opp, /HAND_ARC_LEFT_RAW/, '扇形偏移表必须只留 shared 一份');
 });
 
-test('X-06：deckLibReload 默认复用在途；force 推进序号，旧请求晚回被忽略', async () => {
-  const ctl = newDeckLibReloadCtl();
-  assert.equal(deckLibReloadReusesInflight(ctl), false);
-  assert.equal(deckLibReloadReusesInflight(ctl, { force: true }), false);
-
-  let resolveA!: (v: string[]) => void;
-  const a = new Promise<string[]>((r) => {
-    resolveA = r;
-  });
-  const calls: string[] = [];
-  const first = runDeckLibReload(ctl, {
-    fetch: () => a,
-    onStart: () => calls.push('start-1'),
-    onList: (list) => calls.push(`list-1:${list.join(',')}`),
-    onError: () => calls.push('err-1'),
-    onSettle: () => calls.push('settle-1'),
-  });
-  assert.equal(deckLibReloadReusesInflight(ctl), true);
-  assert.equal(deckLibReloadReusesInflight(ctl, { force: true }), false);
-
-  let resolveB!: (v: string[]) => void;
-  const b = new Promise<string[]>((r) => {
-    resolveB = r;
-  });
-  const reused = runDeckLibReload(ctl, {
-    fetch: () => Promise.resolve(['should-not-run']),
-    onStart: () => calls.push('start-reuse'),
-    onList: () => calls.push('list-reuse'),
-    onError: () => calls.push('err-reuse'),
-    onSettle: () => calls.push('settle-reuse'),
-  });
-  assert.equal(reused, first);
-
-  const second = runDeckLibReload(
-    ctl,
-    {
-      fetch: () => b,
-      onStart: () => calls.push('start-2'),
-      onList: (list) => calls.push(`list-2:${list.join(',')}`),
-      onError: () => calls.push('err-2'),
-      onSettle: () => calls.push('settle-2'),
-    },
-    { force: true },
-  );
-  assert.notEqual(second, first);
-  assert.equal(deckLibReloadIsCurrent(ctl, 1), false);
-  assert.equal(deckLibReloadIsCurrent(ctl, 2), true);
-
-  resolveA(['old']);
-  await first;
-  resolveB(['new']);
-  await second;
-  assert.deepEqual(calls, ['start-1', 'start-2', 'settle-1', 'list-2:new', 'settle-2']);
-});
-
-test('X-07：builderStandardSetsStaleVisible 只在标准 + 哨兵 degraded 时为真', () => {
-  assert.equal(builderStandardSetsStaleVisible(BUILDER_FORMAT_STANDARD, true), true);
-  assert.equal(builderStandardSetsStaleVisible(BUILDER_FORMAT_STANDARD, false), false);
-  assert.equal(builderStandardSetsStaleVisible(BUILDER_FORMAT_STANDARD, undefined), false);
-  assert.equal(builderStandardSetsStaleVisible(BUILDER_FORMAT_WILD, true), false);
-  assert.equal(builderStandardSetsStaleVisible(2, true), true);
-});
-
 test('L-23：本地玩家未解析在悬浮层与主窗状态区各有一行告警（源码锁 + i18n 键存在）', () => {
   const SRC = path.resolve(__dirname, '../../src');
   const deck = fs.readFileSync(path.join(SRC, 'renderer/src/overlayConstructed/deck.ts'), 'utf8');
-  const app = fs.readFileSync(path.join(SRC, 'renderer/src/app.ts'), 'utf8');
-  const html = fs.readFileSync(path.join(SRC, 'renderer/index.html'), 'utf8');
+  // 主窗状态区那一行（原锁 app.ts 的 state.game.localUnresolved 与 index.html 的 #st-local-unresolved-row）
+  // r15 随 TS 主窗删除：宿主 hm_app::status_page 出这一行，hm-ui 状态页按宿主行表铺（status_page::tests::
+  // row_table_matches_host_slots）；这里只留悬浮层一侧与两份文案键
   // 主列表口径带上「已抽走灰显」开关（overlayShowDrawn）：两个指纹与两条渲染路径共用
   assert.match(deck, /deckTrackerVisibleCards\(\s*deck\.cards,/);
   assert.match(deck, /game\.localUnresolved/);
@@ -648,8 +301,6 @@ test('L-23：本地玩家未解析在悬浮层与主窗状态区各有一行告�
   );
   // 告警显隐必须进卡组面板结构指纹，否则整局不重建就永远看不到
   assert.match(deck, /localUnresolved: !!s\.game\.localUnresolved/);
-  assert.match(app, /state\.game\.localUnresolved/);
-  assert.match(html, /id="st-local-unresolved-row"/);
   for (const locale of ['zh-CN', 'en-US']) {
     const dict = JSON.parse(
       fs.readFileSync(path.resolve(__dirname, `../../locales/${locale}.json`), 'utf8'),

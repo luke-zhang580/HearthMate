@@ -15,7 +15,6 @@ import { createRequire } from 'node:module';
 import { MATCH_ACTIVE_RECORDS_MAX } from '../shared/matches';
 import { BG_PINS_MAX } from '../shared/overlay/bg';
 import { TURN_CHIME_VOLUME_MIN, turnChimeVolume } from '../shared/overlay/panel';
-import { PREV_SETTINGS_SNAPSHOT_MAX_BYTES } from '../shared/settingsMeta';
 import { MAX_SKIN_JSON_BYTES } from '../shared/skin';
 
 const REPO_ROOT = path.join(__dirname, '..', '..');
@@ -601,5 +600,6 @@ test('IR2-A-11：渲染层抄的上限 / 范围常量与宿主同值（TS 在前
     return Number(m[1]) * Number(m[2]);
   };
   assert.equal(MAX_SKIN_JSON_BYTES, kb(/"skinAdvancedJson" => (\d+) \* (\d+),/));
-  assert.equal(PREV_SETTINGS_SNAPSHOT_MAX_BYTES, kb(/_ => (\d+) \* (\d+),/));
+  // prevSettingsSnapshot 的 16 KB：TS 抄的常量随 settingsMeta.ts 在 r15 删除；hm-ui 用契约上限，契约上限 = 宿主净化上限
+  // 由 hm-app ipc/core.rs 的用例锁（w3-test-port §2.7：json_setting_limit_counts_utf8_bytes 等）
 });

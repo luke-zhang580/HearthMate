@@ -1,14 +1,23 @@
 /**
  * r7-ui-a 文案 / 元数据类修复的锁（IR2 第二轮审阅，D / G 组）。
  *
- * 只断言「说哪一句、挂哪个键」：行为类断言在 mainR7aDom.test.ts（主窗）与 overlayR7aDom.test.ts（悬浮层）。
+ * 只断言「说哪一句、挂哪个键」：行为类断言在悬浮层用例（overlayR7Dom.test.ts 等）；主窗那一半（原 mainR7aDom.test.ts）
+ * 随 TS 主窗在 r15 删除，落点见 hm-ui / hm-app 的平移用例（impl/r14/reports/r15-del-main-ts.md）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { EN, ZH } from './fixtures/entry';
-import { SETTING_ROWS } from '../shared/settingsMeta.js';
+import { CONTRACT_VECTORS } from '../shared/contract/vectors.js';
+import type { SettingRowSchema } from '../shared/contract/index.js';
+
+/**
+ * 设置页行表：r15 起唯一来源是宿主 `settings_ui_schema().rows`（TS `settingsMeta.SETTING_ROWS` 随主窗删除），
+ * 经 ts_contract 生成的对拍向量读（宿主改行表不 bless 即红）。
+ */
+const SETTING_ROWS = (CONTRACT_VECTORS as unknown as { settingsUiRows: SettingRowSchema[] })
+  .settingsUiRows;
 
 const ROOT = path.resolve(__dirname, '../..');
 const read = (rel: string): string => fs.readFileSync(path.join(ROOT, rel), 'utf8');

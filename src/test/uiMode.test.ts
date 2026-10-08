@@ -5,18 +5,23 @@
  * 只能断言「那条判定确实按这个形态存在」。所以每条扫描都先断言扫描面非空
  * （文件读到了、命中数 > 0），再断言内容——grep 型断言零匹配会静默全绿。
  * 渲染层 TS 现已编译到 .test-dist/renderer/js，新增用例请按 fixtures/dom.ts 写真 DOM 断言。
+ *
+ * r15（删 TS 主窗）：`src/shared/uiMode.ts` 与 TS 主窗（appSettings / app / ui/deepLink / index.html）一起删除。
+ * 只锁主窗那一半的用例按 r13 w3-test-port §2.2 的映射删掉——落点：
+ *   - uiModeShowPatch / uiModeCounterModes → `hm_app::onboarding::tests::ui_mode_show_patch_matches_ts`、
+ *     `hm_contract::counters_ui::tests::ui_mode_counter_modes_matches_ts`；
+ *   - 模式补丁只有一份 → 结构上等价（hm-ui 经 `counter_pending::ui_mode_request` 交宿主 `set-ui-mode`）；
+ *   - 显示内容只有两档 → `ui_schema_tests::detail_levels_port_ir_e_17` + `port_settings_schema.rs`（无孤儿档位键）；
+ *   - 深链先摘 .hidden → `status_page::tests::settings_anchors_are_rows_of_the_settings_schema` + D2；
+ *   - 普通模式搜索提示 → `port_settings_schema.rs::settings_filter_note_keys_exist_and_retired_advanced_key_is_gone`。
+ * 锁**悬浮层**（出货仍是 TS）的整条 / 半条照 w3-test-port §4.5 保留：战场部件宿主节点 / 不吃鼠标 / 贴屏浮窗闸门、
+ * 奥秘候选 excluded、回合单位、墓地的 deck.ts / opp.ts 那一半、对手手牌标记层的 geometry.ts / overlay.html 那一半、
+ * 「每行下一抽 %」之外的记牌器区块不回来；删除锁（helpLevel / 关键牌）与判定口径的扫描面随之缩到悬浮层与共享层。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import {
-  NORMAL_MODULE_OFF,
-  UI_MODE_SHOW_KEYS,
-  uiModeCounterModes,
-  uiModeShowPatch,
-} from '../shared/uiMode.js';
-import { SPECIAL_COUNTER_IDS } from '../shared/counters.js';
 
 const ROOT = path.resolve(__dirname, '../..');
 const read = (rel: string): string => {
@@ -41,8 +46,7 @@ test('uiMode：默认值 / 迁移 / 枚举值已归 Rust 设置层（源码锁�
   // TS 主进程 2026-09-22 归档到 archive/electron-ts 后，settings / settingsSchema / settingsMigrate
   // 三个模块随之消失，这三条口径由 crates/hm-app/src/settings.rs 独占（行为断言在
   // `cargo test -p hm-app settings`）。这里留一条源码锁，免得渲染层两档界面与设置层悄悄分叉。
-  // WP-2C W2：SETTING_SCHEMA / 枚举值 / 迁移下沉到 hm-domain settings_rules.rs
-  const rust = read('crates/hm-domain/src/settings_rules.rs');
+  const rust = read('crates/hm-app/src/settings.rs');
   assert.ok(rust.includes('("uiMode", SettingKind::Enum)'), 'Rust SETTING_SCHEMA 缺 uiMode');
   assert.match(rust, /"uiMode" => &\["normal", "expert"\]/, 'Rust 侧 uiMode 枚举值变了');
   // 升级不得把老用户习惯的完整界面悄悄砍简（沿用 v1→v2「不得被改现状」口径）
@@ -58,12 +62,13 @@ test('helpLevel 已彻底删除（留着会和模式开关重复调同一个复�
   const files = [...walk('src/shared'), ...walk('src/renderer/src')].filter(
     (f) => !f.endsWith('uiMode.test.ts'),
   );
-  assert.ok(files.length > 80, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
+  // r15 起两棵树只剩悬浮层与共享层（74 个 .ts）
+  assert.ok(files.length > 60, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
   // 遍历时不能用 read() 的体积守卫：两棵树里合法地存在只有几行的再导出桩，
-  // 套 200 字节门槛会无关地红。这里该守的是「文件数」（上面已断言 > 80），不是每个文件的大小。
+  // 套 200 字节门槛会无关地红。这里该守的是「文件数」（上面已断言 > 60），不是每个文件的大小。
   const hits = files.filter((f) => /helpLevel/i.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
   assert.deepEqual(hits, [], `仍引用 helpLevel：${hits.join(', ')}`);
-  for (const rel of ['locales/zh-CN.json', 'locales/en-US.json', 'src/renderer/index.html']) {
+  for (const rel of ['locales/zh-CN.json', 'locales/en-US.json', 'src/renderer/overlay.html']) {
     assert.doesNotMatch(read(rel), /helpLevel/i, `${rel} 仍含 helpLevel`);
   }
 });
@@ -96,7 +101,7 @@ test('关键牌（gameChangers）已彻底移除 —— 留半截比没有更糟
   const files = [...walk('src/shared'), ...walk('src/renderer/src')].filter(
     (f) => !f.endsWith('uiMode.test.ts'),
   );
-  assert.ok(files.length > 80, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
+  assert.ok(files.length > 60, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
   const hits = files.filter((f) =>
     /gameChanger/i.test(fs.readFileSync(path.join(ROOT, f), 'utf8')),
   );
@@ -122,7 +127,7 @@ test('抽牌概率只回来「每行下一抽 %」这一处，整块记牌器区
   const files = [...walk('src/shared'), ...walk('src/renderer/src')].filter(
     (f) => !f.endsWith('uiMode.test.ts'),
   );
-  assert.ok(files.length > 80, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
+  assert.ok(files.length > 60, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
   const banned = /drawStats|drawBucket|COST_BUCKETS|manaCurveMini/;
   const hits = files.filter((f) => banned.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
   assert.deepEqual(hits, [], `仍引用已删的记牌器区块 / 费用段：${hits.join(', ')}`);
@@ -187,67 +192,12 @@ test('贴屏浮窗闸门：inGame + showSecrets，且不得再套外层指纹', 
   assert.doesNotMatch(body, /contentFp|lastBoardFp/, 'renderOverlayBoard 不得自带指纹早退（D1）');
 });
 
-/* ───────────────── 模式补丁的口径单源（D4 / D5） ───────────────── */
-
-test('uiModeShowPatch：专家全开、普通只关 NORMAL_MODULE_OFF 四项', () => {
-  assert.equal(
-    UI_MODE_SHOW_KEYS.length,
-    12,
-    'show* 全集数量变了，请同步 Rust AppSettings 的默认值（D-5 删 showBgSim：13 → 12）',
-  );
-  const expert = uiModeShowPatch('expert') as Record<string, boolean>;
-  assert.equal(Object.keys(expert).length, UI_MODE_SHOW_KEYS.length);
-  assert.ok(
-    Object.values(expert).every(Boolean),
-    '专家模式必须把 12 个模块全打开（一键开启，IR2-G-03 用户裁决）',
-  );
-  const normal = uiModeShowPatch('normal') as Record<string, boolean>;
-  const off = Object.entries(normal)
-    .filter(([, v]) => !v)
-    .map(([k]) => k);
-  assert.deepEqual([...off].sort(), [...NORMAL_MODULE_OFF].sort());
-  // showSession 同时管状态页「今日会话」摘要，普通模式一律不碰（专家仍会把它打开）
-  assert.ok(!('showSession' in normal), 'showSession 不该进普通模式的补丁');
-});
-
-test('uiModeCounterModes：专家把 auto 抬成 always，但保留用户手调的 never', () => {
-  const id = SPECIAL_COUNTER_IDS[0]!;
-  const asNever = uiModeCounterModes('expert', () => 'never');
-  assert.equal(asNever[id].mine, 'never', '专家模式不得把用户调好的 never 推平成 always');
-  const asAuto = uiModeCounterModes('expert', () => 'auto');
-  assert.equal(asAuto[id].mine, 'always');
-  assert.equal(uiModeCounterModes('normal', () => 'never')[id].mine, 'auto');
-});
-
-test('模式补丁只有一份 —— 口径吃 shared/uiMode，包装也只在 appSettings 一处，不得再自带 show* 字面表', () => {
-  const settings = read('src/renderer/src/appSettings.ts');
-  assert.match(settings, /from '\.\.\/\.\.\/shared\/uiMode\.js'/, 'appSettings 没吃 shared/uiMode');
-  assert.match(settings, /export function uiModePatch\(/, 'appSettings 缺导出的 uiModePatch');
-  // IR-E-22：引导第 5 步（app.ts）不再自己包一层，改调 appSettings.uiModePatch
-  const app = read('src/renderer/src/app.ts');
-  assert.match(app, /uiModePatch\(mode\)/, 'app.ts 没走 appSettings.uiModePatch');
-  assert.doesNotMatch(app, /uiModeCounterModes\(|uiModeShowPatch\(/, 'app.ts 仍自己包模式补丁');
-  for (const [rel, src] of [
-    ['src/renderer/src/app.ts', app],
-    ['src/renderer/src/appSettings.ts', settings],
-  ] as const) {
-    // 两处此前各有一份 14 键字面表（SHOW_ALL_SETTINGS / SHOW_KEYS），expert 分支已经分叉过
-    assert.doesNotMatch(src, /SHOW_ALL_SETTINGS|const SHOW_KEYS\b/, `${rel} 仍自带 show* 字面表`);
-  }
-});
-
 /* ───────────────── 「显示内容」只有两档（D14） ───────────────── */
 
-test('墓地不进普通模式关掉的模块清单，简洁档也必须打开', () => {
-  assert.ok(!NORMAL_MODULE_OFF.includes('showGrave'), '普通模式补丁不得关墓地');
-  assert.equal(uiModeShowPatch('normal').showGrave, true);
-  const src = read('src/renderer/src/appSettings.ts');
-  const lite = /lite:\s*\[([^\]]*)\]/.exec(src);
-  assert.ok(lite, '找不到 DETAIL_ON.lite');
-  assert.match(lite[1]!, /showGrave/, '简洁档必须打开 showGrave，不能把墓地藏进专家');
-  // IR-E-17 拍板：战棋面板与对手手牌标记是对局事实类（ROADMAP U2 / U10），简洁档也保留
-  assert.match(lite[1]!, /showBgPanel/, '简洁档必须保留战棋面板');
-  assert.match(lite[1]!, /showOppHandMarkers/, '简洁档必须保留对手手牌标记');
+test('墓地：悬浮层两块面板的墓地走 gravePanelVisible（普通模式 / 简洁档的口径在宿主）', () => {
+  // 「墓地不进 NORMAL_MODULE_OFF、简洁档也打开」那一半原锁 shared/uiMode + appSettings.DETAIL_ON（r15 随 TS 主窗
+  // 删除），口径在宿主：hm_app::onboarding::tests::ui_mode_show_patch_matches_ts（showGrave 开）、
+  // ui_schema_tests::detail_levels_port_ir_e_17（简洁档含墓地 / 战棋面板 / 对手手牌标记）
   const deck = read('src/renderer/src/overlayConstructed/deck.ts');
   const opp = read('src/renderer/src/overlayConstructed/opp.ts');
   assert.match(deck, /gravePanelVisible/, '卡组面板墓地须走 gravePanelVisible，不得只认 showGrave');
@@ -257,56 +207,6 @@ test('墓地不进普通模式关掉的模块清单，简洁档也必须打开',
     /if\s*\(\s*!normal[\s\S]{0,200}showGrave/,
     '卡组面板不得用 !normal 包墓地',
   );
-});
-
-test('普通模式「显示内容」只有 简洁 / 标准 —— 没有名不副实的「全部」', () => {
-  const src = read('src/renderer/src/appSettings.ts');
-  const m = /const DETAIL_LEVELS: readonly DetailLevel\[\] = \[([^\]]*)\]/.exec(src);
-  assert.ok(m, '找不到 DETAIL_LEVELS');
-  const levels = [...m![1]!.matchAll(/'([a-z]+)'/g)].map((x) => x[1]);
-  assert.deepEqual(levels, ['lite', 'standard']);
-  // 普通模式下关键牌 / 奥秘 / 对手手牌推测等由渲染层硬早退，开关全开也回不来，
-  // 所以那一档不能叫「全部」；对应文案键也必须一并删掉，免得留成孤儿
-  for (const rel of ['locales/zh-CN.json', 'locales/en-US.json'])
-    assert.doesNotMatch(read(rel), /settings\.overlayDensity\.all/, `${rel} 仍有孤儿档位文案`);
-});
-
-/* ───────────────── 深链在普通模式下必须可达（D3） ───────────────── */
-
-test('深链先摘掉整组的 .hidden 再滚 —— 普通模式下折叠组是 display:none', () => {
-  const set = read('src/renderer/src/appSettings.ts');
-  const at = set.indexOf('export function revealSettingAnchor');
-  assert.ok(at > 0, 'appSettings 缺导出 revealSettingAnchor');
-  const fn = set.slice(at, at + 700);
-  // 只 details.open = true 摘不掉 .hidden（display:none !important），页面会毫无反应
-  assert.match(fn, /classList\.contains\('hidden'\)/, 'revealSettingAnchor 没处理 .hidden');
-  assert.match(fn, /setHidden\(p, false\)/, 'revealSettingAnchor 没真的摘掉 .hidden');
-  assert.match(fn, /p\.open = true/, 'revealSettingAnchor 没展开 <details>');
-
-  // 深链原先有两份实现（app.ts / appArena.ts 各一份），这里曾逐份检查；
-  // 现在只此一份（ui/deepLink.ts），行为由 rendererDeepLink.test.ts 用真 DOM 覆盖。
-  assert.match(
-    read('src/renderer/src/ui/deepLink.ts'),
-    /revealSettingAnchor\(anchor\)/,
-    '深链没过 revealSettingAnchor',
-  );
-
-  // 深链锚点里真正落在折叠组（而非普通模式那 12 行）的安装路径
-  const app = read('src/renderer/src/app.ts');
-  assert.ok(app.includes('set-hspath'), 'app.ts 不再深链 set-hspath？请同步本用例');
-});
-
-test('普通模式的搜索会告诉用户「还有 N 项在专家模式下」', () => {
-  const src = read('src/renderer/src/appSettings.ts');
-  assert.match(src, /function hiddenMatchCount\(/, '缺 hiddenMatchCount：搜不到就只剩一片空白');
-  assert.match(src, /settings\.filterMoreInExpert/, '缺提示文案');
-  for (const rel of ['locales/zh-CN.json', 'locales/en-US.json'])
-    for (const key of [
-      'settings.filterMoreInExpert',
-      'settings.filterSwitchExpert',
-      'settings.filterEmpty',
-    ])
-      assert.ok(read(rel).includes(key), `${rel} 缺 ${key}`);
 });
 
 /* ───────────────── 已排除候选复用现成类名（D9） ───────────────── */
@@ -323,25 +223,17 @@ test('奥秘候选的「已排除」走 buildCardRow 的 excluded，不另造同
 
 /* ───────────────── 对手手牌标记层（两档都出） / 回合单位 ───────────────── */
 
-test('对手手牌标记层两档都出 —— 不进 NORMAL_MODULE_OFF，也不进「显示内容」的简洁例外', () => {
+test('对手手牌标记层两档都出 —— 设置键在宿主登记、悬浮层有舞台几何与拖柄', () => {
   // 2026-09-22 用户裁决推翻 34e2bb7 的移除：标记层回归（Firestone 口径）。
   // 原来这里是一条**产品决策锁**（全库不得出现 handMarks / showOppHand / overlayPosHandMarks），
   // 裁决一变它就只剩「挡住已批准的功能」这一个作用，故按新行为改写。
   // 锁的是裁决本身的两半：ROADMAP U2「对手手牌是对局事实类」→ 普通 / 专家都显示；
   // 34e2bb7 列的三条移除理由 → 新实现里各有对应物（vh 客户区坐标 / 胶囊 / 拖柄）。
-  assert.ok(
-    UI_MODE_SHOW_KEYS.includes('showOppHandMarkers'),
-    '标记层开关没进模块开关全集，两处模式补丁就覆盖不到它',
-  );
-  assert.ok(
-    !(NORMAL_MODULE_OFF as readonly string[]).includes('showOppHandMarkers'),
-    '普通模式补丁不得关掉对手手牌标记层（对局事实类）',
-  );
-  assert.equal(uiModeShowPatch('normal').showOppHandMarkers, true);
-  assert.equal(uiModeShowPatch('expert').showOppHandMarkers, true);
+  // 「普通 / 专家补丁都打开它」那一半原锁 shared/uiMode（r15 删除），口径在宿主：
+  // hm_app::onboarding::tests::ui_mode_show_patch_matches_ts、port_settings_schema.rs::opp_hand_markers_are_registered_on_every_surface
 
-  // 两个设置键在三处登记面上齐全（Rust SETTING_SCHEMA / 设置行 / 模式补丁）
-  const rustSchema = read('crates/hm-domain/src/settings_rules.rs');
+  // 两个设置键在 Rust SETTING_SCHEMA 上登记齐全
+  const rustSchema = read('crates/hm-app/src/settings.rs');
   for (const [key, kind] of [
     ['showOppHandMarkers', 'Bool'],
     ['overlayPosOppHandMarkers', 'PosPx'],

@@ -171,10 +171,12 @@ test('overlay.css：兜底公式确实用上了（0.7 缩放下不得低于 9px�
 
 /* ───────────────────────── 两个宿主都挂上了 tokens.css ───────────────────────── */
 
-test('两份 HTML 各自按 tokens → 组件层 → 自有样式的顺序加载，且不串宿主', () => {
+// r15：TS 主窗页 src/renderer/index.html 已删，主窗一侧改锁出货的 WASM 主窗页 crates/hm-ui/index.html
+// （首帧骨架静态挂同样三张表、同序同路径，r13 w3-parity-fix P2-1）
+test('两个宿主页各自按 tokens → 组件层 → 自有样式的顺序加载，且不串宿主', () => {
   for (const [rel, comp, own, foreign] of [
     [
-      'src/renderer/index.html',
+      'crates/hm-ui/index.html',
       'styles/components-main.css',
       'styles/main.css',
       'components-overlay',
@@ -201,7 +203,7 @@ test('两份 HTML 各自按 tokens → 组件层 → 自有样式的顺序加载
   }
   // A' 段的 --hm-surface-rgb: 15 16 22 挂在 html[data-host="overlay"] 上
   assert.match(read('src/renderer/overlay.html'), /<html[^>]*data-host="overlay"/);
-  assert.doesNotMatch(read('src/renderer/index.html'), /<html[^>]*data-host=/);
+  assert.doesNotMatch(read('crates/hm-ui/index.html'), /<html[^>]*data-host=/);
 });
 
 test('主窗与悬浮层的 :root 只做旧名派生，不再自带字面值（§2.1「文件与加载」）', () => {
@@ -339,7 +341,6 @@ test('被删的 38 个变量名不再出现在任何 CSS / HTML / TS 里（注�
     OVERLAY,
     COMP_OVERLAY,
     'src/renderer/styles/components-main.css',
-    'src/renderer/index.html',
     'src/renderer/overlay.html',
     'docs/ui-design/tokens.css',
     ...fs
@@ -868,7 +869,72 @@ test('IR-E2-05：胜率 / 胜负「原色作字」都必须走 -text，且在卡
 const PENDING_DEAD_OVERLAY: ReadonlySet<string> = new Set<string>();
 const PENDING_DUP_OVERLAY: ReadonlySet<string> = new Set<string>();
 
-/** 渲染层能产出的 class 名：HTML 属性值、TS 字符串 / 模板静态段（含动态前后缀）、Rust 输出的 HTML */
+/**
+ * Rust 源码里的字符串字面量（普通 / 原始 `r#"…"#` / 字节串），跳过注释与字符字面量；转义序列换成空格
+ * （`"a\nb"` 不能拼成一个 `anb`）。只给 {@link classProducers} 收集候选 class 用，不是完整的词法分析。
+ */
+function rustStrings(src: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i]!;
+    const next = src[i + 1];
+    if (c === '/' && next === '/') {
+      const nl = src.indexOf('\n', i);
+      i = nl < 0 ? src.length : nl;
+      continue;
+    }
+    if (c === '/' && next === '*') {
+      const end = src.indexOf('*/', i + 2);
+      i = end < 0 ? src.length : end + 2;
+      continue;
+    }
+    if (c === "'") {
+      // 字符字面量（'"'、'\''、'\u{2022}'）整个跳过；否则是生命周期 'a，只跳引号
+      const m = /^'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/.exec(
+        src.slice(i, i + 12),
+      );
+      i += m ? m[0].length : 1;
+      continue;
+    }
+    if (c === 'r' && (next === '"' || next === '#') && !/[A-Za-z0-9_]/.test(src[i - 1] ?? '')) {
+      const m = /^r(#*)"/.exec(src.slice(i, i + 12));
+      if (m) {
+        const close = `"${m[1]}`;
+        const start = i + m[0].length;
+        const end = src.indexOf(close, start);
+        out.push(src.slice(start, end < 0 ? src.length : end));
+        i = end < 0 ? src.length : end + close.length;
+        continue;
+      }
+    }
+    if (c === '"') {
+      let j = i + 1;
+      let s = '';
+      while (j < src.length && src[j] !== '"') {
+        if (src[j] === '\\') {
+          s += ' ';
+          j += 2;
+        } else {
+          s += src[j];
+          j += 1;
+        }
+      }
+      out.push(s);
+      i = j + 1;
+      continue;
+    }
+    i += 1;
+  }
+  return out;
+}
+
+/**
+ * 渲染层能产出的 class 名：HTML 属性值、TS 字符串 / 模板静态段（含动态前后缀）、Rust 输出的 HTML，
+ * 以及 hm-ui（r13 起出货的 WASM 主窗；r15 删 TS 主窗后它是 main.css / components-main.css 唯一的 DOM 来源）：
+ * Rust 字符串字面量（`view!` 的 `class="…"`、`format!` 的静态段按占位符切出前后缀）、`class:名=` 开关、
+ * 两份 trunk 入口页的属性与 boot.js 的字符串。
+ */
 async function classProducers(): Promise<{
   tokens: Set<string>;
   prefixes: Set<string>;
@@ -881,8 +947,14 @@ async function classProducers(): Promise<{
   const add = (s: string): void => {
     for (const t of s.split(/[\s"'`,;:()[\]{}<>=]+/)) if (t) tokens.add(t.replace(/^\./, ''));
   };
-  for (const f of ['src/renderer/index.html', 'src/renderer/overlay.html'])
+  for (const f of [
+    'src/renderer/overlay.html',
+    'crates/hm-ui/index.html',
+    'crates/hm-ui/overlay.html',
+  ])
     for (const m of read(f).matchAll(/\s[a-zA-Z-]+="([^"]*)"/g)) add(m[1]!);
+  for (const m of read('crates/hm-ui/boot.js').matchAll(/'([^'\n]*)'|"([^"\n]*)"|`([^`]*)`/g))
+    add(m[1] ?? m[2] ?? m[3] ?? '');
   const walk = (dir: string, ext: string, out: string[] = []): string[] => {
     for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
       const rel = path.join(dir, e.name);
@@ -932,6 +1004,23 @@ async function classProducers(): Promise<{
   for (const f of [...walk('crates/hm-app/src', '.rs'), ...walk('crates/hm-ui/src', '.rs')])
     for (const m of fs.readFileSync(path.join(ROOT, f), 'utf8').matchAll(/class=\\?"([^"\\]*)/g))
       add(m[1]!);
+  // hm-ui（r15）：字符串字面量照 TS 的口径全收；`format!` 的 `{…}` 占位符当模板插值，切出动态前后缀
+  const uiFiles = walk('crates/hm-ui/src', '.rs');
+  assert.ok(uiFiles.length > 50, `hm-ui 只扫到 ${uiFiles.length} 个 .rs，扫描不作数`);
+  for (const f of uiFiles) {
+    const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    for (const m of src.matchAll(/\bclass:([A-Za-z_][A-Za-z0-9_-]*)/g)) tokens.add(m[1]!);
+    for (const s of rustStrings(src)) {
+      const parts = s.replace(/\{\{|\}\}/g, ' ').split(/\{[^{}]*\}/);
+      parts.forEach((p, i) => {
+        add(p);
+        const tail = /([A-Za-z0-9_-]+)$/.exec(p);
+        if (i < parts.length - 1 && tail && tail[1]!.length >= 2) prefixes.add(tail[1]!);
+        const head = /^([A-Za-z0-9_-]+)/.exec(p);
+        if (i > 0 && head && head[1]!.length >= 2) suffixes.add(head[1]!);
+      });
+    }
+  }
   return { tokens, prefixes, suffixes };
 }
 
@@ -1045,7 +1134,6 @@ test('D1-15：C 段退役的 13 个旧名在渲染层零残留（声明与 var()
     OVERLAY,
     COMP_OVERLAY,
     'src/renderer/styles/components-main.css',
-    'src/renderer/index.html',
     'src/renderer/overlay.html',
     ...walkTs('src/renderer/src', []),
     ...walkTs('src/shared', []),

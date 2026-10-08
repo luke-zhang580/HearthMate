@@ -1,6 +1,10 @@
 /**
  * i18n 残留（改进计划 UI-16）：悬浮层英文写死的 aria-label、全角冒号拼接、`⚔` 字符当图标、
  * 复数未处理、英文副标题超预算。全部在 happy-dom 里跑真模块断言真输出。
+ *
+ * r15（删 TS 主窗）：主窗专用的两条（战绩明细「标签：值」模板——appMatches/detail；段位按 locale 拼——
+ * ui/rankText + app.ts 源码锁）随 TS 主窗删除。落点：hm-ui `pages::matches::detail::tests::meta_lines_skip_unknown_format`
+ * 与 `pages::matches::trend` 的段位用例、宿主 `hm_app::status_page` 的 `rank_tier` / rankDetail 结构化文案。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -117,36 +121,6 @@ test('副标题 chip：图标走 <svg><use>，不再拿 ⚔ 之类字符当图�
   assert.ok(EN['overlay.rematchShort']!.replace('{w}', '9').replace('{l}', '9').length <= 8);
 });
 
-test('战绩明细：「标签：值」走 locale 模板，英文是半角冒号 + 空格', async () => {
-  await withDom(hostBodyHtml('index'), async ({ document: doc }) => {
-    const ctx = await importRenderer<ContextModule>('shared/context.js');
-    const st = { lang: 'en-US', i18n: EN, settings: {} };
-    ctx.initSharedState(() => st);
-    const state = await importRenderer<{ setHost(h: Record<string, unknown>): void }>(
-      'appMatches/state.js',
-    );
-    state.setHost({ $: (sel: string) => doc.querySelector(sel) });
-    const detail = await importRenderer<{ renderMatchDetailRow(m: unknown): HTMLElement }>(
-      'appMatches/detail.js',
-    );
-    const row = detail.renderMatchDetailRow({
-      ts: 1,
-      result: 'WON',
-      gameType: 'GT_RANKED',
-      formatType: 'FT_STANDARD',
-      coinPlay: 'coin',
-      myClass: 'MAGE',
-      oppClass: 'HUNTER',
-      turns: 5,
-    });
-    const lines = [...row.querySelectorAll('.match-format-line')].map((el) => el.textContent);
-    assert.equal(lines.length, 2);
-    assert.equal(lines[0], `${EN['matches.format']}: ${EN['ft.FT_STANDARD']}`);
-    assert.equal(lines[1], `${EN['matches.coinPlay']}: ${EN['matches.filter.coin']}`);
-    assert.ok(!lines.some((l) => l?.includes('：')), '英文界面出现了全角冒号');
-  });
-});
-
 /* ───────────── D1-10：UI-16 修漏——复数与全角标点 ───────────── */
 
 /**
@@ -195,7 +169,8 @@ test('D1-10：英文「{计数} 名词s」都有 .one 变体，调用点一律 f
     }
   };
   walk(path.join(ROOT, 'src/renderer/src'));
-  assert.ok(srcFiles.length > 40, `只扫到 ${srcFiles.length} 个源文件`);
+  // r15 起只剩悬浮层与共享渲染模块（38 个 .ts）
+  assert.ok(srcFiles.length > 30, `只扫到 ${srcFiles.length} 个源文件`);
   const pluralKeys = Object.keys(EN)
     .filter((k) => k.endsWith('.one'))
     .map((k) => k.slice(0, -'.one'.length));
@@ -258,29 +233,4 @@ test('D1-10：渲染层界面字符串不写死全角标点（、；（）拼接
   }
   assert.ok(scanned > 2000, `只扫到 ${scanned} 个字符串字面量，扫描不作数`);
   assert.deepEqual(hits, [], '英文界面会出现中文标点：');
-});
-
-test('D2-10 / D1-20：段位文案按 locale 拼（英文不再出现「标准段5★3」），状态页只用结构化 rankDetail', async () => {
-  await withDom('<div></div>', async () => {
-    const ctx = await importRenderer<ContextModule>('shared/context.js');
-    let st = { lang: 'en-US', i18n: EN };
-    ctx.initSharedState(() => st);
-    const mod = await importRenderer<{
-      rankText(rank?: { league?: number; stars?: number; legend?: number }): string;
-      rankDetailText(detail?: Record<string, unknown>): string;
-    }>('ui/rankText.js');
-    assert.equal(mod.rankText({ stars: 46 }), 'Diamond 5');
-    assert.equal(mod.rankText({ stars: 51, legend: 1234 }), 'Legend #1234');
-    assert.equal(
-      mod.rankDetailText({ standard: { league: 5, stars: 3 }, wild: { legend: 1234 } }),
-      'Standard Bronze 8 / Wild Legend #1234',
-    );
-    assert.equal(mod.rankDetailText({}), '');
-    st = { lang: 'zh-CN', i18n: ZH };
-    assert.equal(mod.rankText({ stars: 46 }), '钻石 5');
-  });
-  // app.ts 仍进不了 happy-dom（D1-14）：锁「内存侧车行不再直接拼宿主中文段位串」
-  const app = fs.readFileSync(path.join(ROOT, 'src/renderer/src/app.ts'), 'utf8');
-  assert.doesNotMatch(app, /bits\.push\(mr\.rank\)/, '状态页仍把宿主的中文段位串原样上屏');
-  assert.match(app, /rankDetailText\(mr\.rankDetail\)/);
 });

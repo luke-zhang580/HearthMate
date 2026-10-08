@@ -12,7 +12,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { SETTING_ROWS } from '../shared/settingsMeta';
+import { CONTRACT_VECTORS } from '../shared/contract/vectors.js';
+import type { SettingRowSchema } from '../shared/contract/index.js';
+
+/**
+ * 设置页行表：r15 起唯一来源是宿主 `settings_ui_schema().rows`（TS `settingsMeta.SETTING_ROWS` 随主窗删除），
+ * 经 ts_contract 生成的对拍向量读（宿主改行表不 bless 即红）。
+ */
+const SETTING_ROWS = (CONTRACT_VECTORS as unknown as { settingsUiRows: SettingRowSchema[] })
+  .settingsUiRows;
 
 const ROOT = path.resolve(__dirname, '../..');
 const read = (rel: string): string => fs.readFileSync(path.join(ROOT, rel), 'utf8');

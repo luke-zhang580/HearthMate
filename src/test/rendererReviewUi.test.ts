@@ -1,3 +1,8 @@
+/*
+ * r15（删 TS 主窗）：主窗状态页的「卡库状态：下载中展示可读字节」（原 ui/cardsStatus.cardsDownloadingText）随 TS 主窗
+ * 删除；可读字节的纯函数仍由 rendererR5Units「IR-H2-11」锁 shared/format.formatByteCount，整句文案由宿主
+ * hm_app::status_page 的卡库行出（cards_row_actions_tip_and_download_progress）。
+ */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { HTMLElement } from 'happy-dom';
@@ -6,57 +11,6 @@ import { hostBodyHtml, importRenderer, withDom } from './fixtures/dom';
 interface ContextModule {
   initSharedState(getter: () => unknown): void;
 }
-
-const interpolate = (key: string, vars: Record<string, string | number>): string =>
-  `${key}:${Object.entries(vars)
-    .map(([k, v]) => `${k}=${v}`)
-    .join(',')}`;
-
-test('卡库状态：下载中展示可读字节（KB / MB，IR-H2-11）与百分比，未知总量不伪造百分比', async () => {
-  const status = await importRenderer<{
-    cardsDownloadingText(
-      db: Record<string, unknown>,
-      lang: string,
-      t: (key: string) => string,
-      fmt: typeof interpolate,
-    ): string;
-  }>('ui/cardsStatus.js');
-  const t = (key: string): string => key;
-
-  assert.equal(
-    status.cardsDownloadingText(
-      {
-        status: 'downloading',
-        locale: 'zhCN',
-        count: 0,
-        downloadedBytes: 12_345,
-        totalBytes: 50_000,
-      },
-      'en-US',
-      t,
-      interpolate,
-    ),
-    'cards.downloadingProgress:received=12.1 KB,total=48.8 KB,percent=24',
-  );
-  assert.equal(
-    status.cardsDownloadingText(
-      { status: 'downloading', locale: 'zhCN', count: 0, downloadedBytes: 12_345 },
-      'en-US',
-      t,
-      interpolate,
-    ),
-    'cards.downloadingBytes:received=12.1 KB',
-  );
-  assert.equal(
-    status.cardsDownloadingText(
-      { status: 'downloading', locale: 'zhCN', count: 0 },
-      'en-US',
-      t,
-      interpolate,
-    ),
-    'cards.downloading',
-  );
-});
 
 test('对手 HUD：生命 / 攻 / 法伤 / 法力与我方对称，奥秘只认权威计数', async () => {
   await withDom(hostBodyHtml('overlay'), async ({ document: doc }) => {

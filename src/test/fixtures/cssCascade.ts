@@ -68,9 +68,18 @@ export interface CssRule {
   readonly sheet: string;
 }
 
-/** 宿主 HTML 按 `<link rel="stylesheet">` 顺序加载的样式表（相对仓库根） */
+/**
+ * 宿主页（相对仓库根）。r15 起主窗只有 WASM 页 `crates/hm-ui/index.html`：首帧骨架静态挂着主窗三张表
+ * （`./styles/…`，trunk 把 `src/renderer/styles` 原样拷到产物 `styles/`，同序同名）；悬浮层仍是 TS 的 overlay.html。
+ */
+const HOST_PAGES = {
+  index: 'crates/hm-ui/index.html',
+  overlay: 'src/renderer/overlay.html',
+} as const;
+
+/** 宿主页按 `<link rel="stylesheet">` 顺序加载的样式表（相对仓库根，落到 `src/renderer/styles/` 源文件） */
 export function hostSheets(host: 'index' | 'overlay'): string[] {
-  const html = fs.readFileSync(path.join(REPO_ROOT, 'src/renderer', `${host}.html`), 'utf8');
+  const html = fs.readFileSync(path.join(REPO_ROOT, HOST_PAGES[host]), 'utf8');
   const hrefs = [...html.matchAll(/<link rel="stylesheet" href="\.\/(styles\/[\w-]+\.css)"/g)].map(
     (m) => `src/renderer/${m[1]!}`,
   );

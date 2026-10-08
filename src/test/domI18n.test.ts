@@ -1,14 +1,20 @@
 /**
- * 两份 HTML 的结构契约（FINAL-SPEC v1.1 §9.2「第 2 档 · 测试」）。
+ * 宿主 HTML 的结构契约（FINAL-SPEC v1.1 §9.2「第 2 档 · 测试」）。
  *
  * 三条硬约束：
  *   1. `[data-i18n]` 节点内**不得有子元素** —— `applyI18n` 写的是 `textContent`，
  *      有子元素就会被整个抹掉（这正是「给按钮加图标」必须把 data-i18n 挪进内层 `<span>` 的原因）；
  *   2. i18n 键集合 zh / en 完全一致，且总数等于常量（改文案表必须同步改常量）；
  *   3. 每个 `<use href="#i-*">` 都能在 icons.svg 里找到对应 `<symbol>`，
- *      且两份 HTML 内联的 sprite 与 icons.svg 保持同步。
+ *      且宿主 HTML 内联的 sprite 与 icons.svg 保持同步。
  *
  * 同样遵守 §9.1 的「零匹配不算通过」：每条扫描先断言扫描面非空。
+ *
+ * r15（删 TS 主窗）：`src/renderer/index.html` 随 TS 主窗删除，宿主 HTML 只剩悬浮层 / 独立面板窗的
+ * `overlay.html`（出货仍是 TS）。只锁 index.html 的三条（按钮结构、字面 aria-label、第 2 档主窗节点）与
+ * 「设置行键 / id 全局唯一」随之删除：主窗 DOM 由 hm-ui 产出（D2 截图对拍 + cascade-smoke），设置行
+ * 键 / id 唯一由宿主 `hm_app::settings::ui_schema_tests::{every_schema_key_has_exactly_one_row_or_is_registered_hidden,
+ * ids_are_unique_and_groups_are_contiguous_in_nav_order}` 锁住。各条零匹配守卫按 overlay.html 的实数重定。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,9 +24,9 @@ import * as path from 'node:path';
 const ROOT = path.resolve(__dirname, '../..');
 const read = (rel: string): string =>
   fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
-const HOSTS = ['src/renderer/index.html', 'src/renderer/overlay.html'] as const;
+/** 仍是 TS 的宿主 HTML（r15 起只剩悬浮层 / 独立面板窗这一份）。 */
+const HOSTS = ['src/renderer/overlay.html'] as const;
 
-import { SETTING_ROWS } from '../shared/settingsMeta';
 import { BG_TRIBE_RACES } from '../shared/bgTribes';
 
 const locale = (lang: string): Record<string, string> =>
@@ -94,73 +100,24 @@ function i18nNodeContents(html: string): { key: string; tag: string; inner: stri
  * 唯一豁免：`.skel` 占位条。§9.1 S15 要求状态页 `.k` **不写默认中文**（否则英文用户
  * 先闪一下中文再被 applyI18n 覆盖），改放 48×12 灰条；这条灰条**本来就该**被
  * `textContent` 抹掉，属设计如此，不是「图标被吃掉」那类事故。
+ * （这些占位条都在已删的 TS 主窗状态页里；r15 起 overlay.html 没有占位条，豁免保留给以后的同类节点。）
  */
 const SKEL_ONLY = /^\s*<span class="skel"[^>]*><\/span>\s*$/;
 
 test('[data-i18n] 节点内不得有子元素（applyI18n 写 textContent 会抹掉它们）', () => {
   let total = 0;
-  let skel = 0;
   for (const rel of HOSTS) {
     const nodes = i18nNodeContents(read(rel));
     total += nodes.length;
     const bad = nodes
       .filter((n) => /<[a-z]/i.test(n.inner))
-      .filter((n) => {
-        if (SKEL_ONLY.test(n.inner)) {
-          skel++;
-          return false;
-        }
-        return true;
-      })
+      .filter((n) => !SKEL_ONLY.test(n.inner))
       .map((n) => `${rel} data-i18n="${n.key}" 内含子元素：${n.inner.trim().slice(0, 60)}`);
     assert.deepEqual(bad, [], bad.join('\n'));
   }
-  // 零匹配守卫：index.html 至少有几百个 data-i18n，扫到个位数说明扫描本身坏了
-  assert.ok(total > 200, `只扫到 ${total} 个 [data-i18n] 节点，扫描不作数`);
-  // 豁免通道自身也要有下限：S15 点名了状态页整列 `.k`，一条都没扫到说明占位条被改没了
-  assert.ok(skel >= 10, `只有 ${skel} 个 .skel 占位条走豁免，S15 的状态页 .k 占位条丢了`);
-});
-
-test('要带图标的按钮，data-i18n 已从 <button> 移进内层 <span>（§2.4 按钮结构）', () => {
-  const html = read('src/renderer/index.html');
-  // §9.2 点名的清单：这些按钮本体上不得再挂 data-i18n
-  const MOVED = [
-    'btn-refresh-cards',
-    'btn-open-logs',
-    'btn-import',
-    'btn-clear-manual',
-    'btn-import-opp',
-    'btn-clear-opp',
-    'btn-decklib-add',
-    'btn-decklib-save-current',
-    'btn-builder-encode',
-    'btn-builder-save',
-    'btn-builder-copy',
-    'btn-builder-clear',
-    'btn-export-csv',
-    'btn-settings-backup',
-    'btn-share-image',
-    'btn-clear-matches',
-    'btn-matches-more',
-    'btn-http-overlay-copy',
-    'btn-http-overlay-rotate',
-    'btn-reset-overlay',
-    'fatal-banner-dismiss',
-    'clipboard-import',
-    'clipboard-dismiss',
-  ];
-  for (const id of MOVED) {
-    const at = html.indexOf(`id="${id}"`);
-    assert.ok(at > 0, `index.html 缺按钮 #${id}`);
-    // 取开标签整体
-    const open = html.lastIndexOf('<', at);
-    const close = html.indexOf('>', at);
-    const tag = html.slice(open, close + 1);
-    assert.doesNotMatch(tag, /data-i18n=/, `#${id} 的 data-i18n 仍挂在 <button> 本体上`);
-  }
-  // 反向：TS 写这些按钮的文案时必须经 btnLabel（否则会连图标一起抹掉）
-  const dom = read('src/renderer/src/shared/dom.ts');
-  assert.match(dom, /export function btnLabel\(/);
+  // 零匹配守卫：r15 起只扫 overlay.html（静态 data-i18n 3 个，其余文案由悬浮层 TS 现场写），一个都
+  // 扫不到说明扫描本身坏了
+  assert.ok(total >= 3, `只扫到 ${total} 个 [data-i18n] 节点，扫描不作数`);
 });
 
 /* ───────────────────────── 2. i18n 键集合 ───────────────────────── */
@@ -307,20 +264,8 @@ test('data-i18n* 引用的键在两份 locale 里都存在（含 -aria / -tip）
       assert.ok(en[key], `${rel} 引用了 en-US 里没有的键 ${key}`);
     }
   }
-  assert.ok(seen > 200, `只扫到 ${seen} 处 data-i18n* 引用，扫描不作数`);
-});
-
-test('index.html 不得再写字面 aria-label / data-tip（切语言不跟着变）', () => {
-  const html = read('src/renderer/index.html');
-  // 曾经的写法是把「中文 / English」双语串直接塞进属性，切语言时纹丝不动，
-  // 读屏用户两种语言各听一半。新增图标按钮请改挂 data-i18n-aria / data-i18n-tip。
-  const bad = [...html.matchAll(/\s(aria-label|data-tip)="([^"]*)"/g)].map(
-    (m) => `${m[1]}="${m[2]}"`,
-  );
-  assert.deepEqual(bad, [], `改挂 data-i18n-aria / data-i18n-tip：${bad.join(', ')}`);
-  // 零匹配守卫：HTML 里剩下的 aria 标记（设置行那些已随行搬进 settingsMeta，由生成器写 aria-label）
-  const ariaKeys = [...html.matchAll(/\bdata-i18n-aria="([^"]+)"/g)].length;
-  assert.ok(ariaKeys >= 4, `只扫到 ${ariaKeys} 个 data-i18n-aria，扫描不作数`);
+  // r15 起只扫 overlay.html：含 -aria / -tip / -placeholder 共 28 处
+  assert.ok(seen >= 20, `只扫到 ${seen} 处 data-i18n* 引用，扫描不作数`);
 });
 
 test('页头与侧栏同名（§10 末段：nav 与 *.title 值统一）', () => {
@@ -412,7 +357,7 @@ test('icons.svg：symbol id 唯一，且覆盖规范 §2.4 的 68 枚清单', ()
     assert.ok(new Set(ids).has(id), `icons.svg 缺 §2.4 清单里的 ${id}`);
 });
 
-test('两份 HTML 引用的每个 #i-* 都能解析到 symbol；sprite 与 icons.svg 同步', () => {
+test('宿主 HTML 引用的每个 #i-* 都能解析到 symbol；sprite 与 icons.svg 同步', () => {
   const ids = symbolIds(read('src/renderer/icons.svg'));
   let refs = 0;
   for (const rel of HOSTS) {
@@ -435,7 +380,8 @@ test('两份 HTML 引用的每个 #i-* 都能解析到 symbol；sprite 与 icons
     const missing = [...new Set(used)].filter((id) => !ids.has(id));
     assert.deepEqual(missing, [], `${rel} 引用了不存在的图标：${missing.join(', ')}`);
   }
-  assert.ok(refs > 30, `两份 HTML 一共只引用了 ${refs} 处图标，扫描不作数`);
+  // r15 起只扫 overlay.html：sprite 之外 26 处 <use href="#i-*">
+  assert.ok(refs > 20, `宿主 HTML 一共只引用了 ${refs} 处图标，扫描不作数`);
 });
 
 /**
@@ -508,45 +454,7 @@ test('渲染层 TS 里写死的 #i-* 也都存在（<use href> 与 setAttribute 
 
 /* ───────────────────────── 4. 第 2 档新节点存在 ───────────────────────── */
 
-test('第 2 档新增的宿主节点都在（TS 侧全部按「缺节点就跳过」降级，少一个就是静默失效）', () => {
-  const index = read('src/renderer/index.html');
-  for (const id of [
-    'banner-stack',
-    'toast-host',
-    'hm-tip',
-    'hm-modal',
-    'hm-modal-title',
-    'hm-modal-body',
-    'hm-modal-confirm',
-    'hm-modal-cancel',
-    'onboard-card',
-    'health-pill',
-    'btn-lang-quick',
-    'btn-filter-more',
-    'settings-search',
-    'skin-presets',
-    'skin-preview',
-    // 外观组的设置行现在由 shared/settingsMeta.SETTING_ROWS 生成（见下一条用例），
-    // 留在 HTML 里的只有非行节点：高级层 JSON、引导按钮。
-    'set-skin-json',
-    'btn-onboard-reshow',
-    'btn-restore-prev',
-  ])
-    assert.ok(index.includes(`id="${id}"`), `index.html 缺 #${id}`);
-  for (const cls of [
-    'page-head',
-    'page-tools',
-    'status-hero',
-    'st-group',
-    'metric-row',
-    'metric-strip',
-    'filter-bar',
-    'settings-nav',
-    'setting-row',
-    'empty-state',
-  ])
-    assert.ok(index.includes(cls), `index.html 缺 .${cls}`);
-
+test('第 2 档新增的悬浮层宿主节点都在（TS 侧全部按「缺节点就跳过」降级，少一个就是静默失效；主窗节点 r15 起归 hm-ui）', () => {
   const overlay = read('src/renderer/overlay.html');
   for (const cls of [
     'panel-title-row',
@@ -562,27 +470,7 @@ test('第 2 档新增的宿主节点都在（TS 侧全部按「缺节点就跳�
     assert.ok(overlay.includes(cls), `overlay.html 缺 .${cls}`);
 });
 
-test('设置行的键与 id 全局唯一（生成的 + index.html 手写的合起来算）', () => {
-  const index = read('src/renderer/index.html');
-  const handwrittenKeys = [...index.matchAll(/\bdata-setting="(\w+)"/g)].map((m) => m[1]!);
-  const generatedKeys = SETTING_ROWS.map((r) => r.key).filter((k): k is string => !!k);
-  const keys = [...handwrittenKeys, ...generatedKeys];
-  // 一个键出现两次，flashSettingFailed / setSaveDot 只会命中第一个（§0.1 #22）
-  const dupKeys = [...new Set(keys.filter((k, i) => keys.indexOf(k) !== i))];
-  assert.deepEqual(dupKeys, [], `data-setting 重复：${dupKeys.join(', ')}`);
-  assert.ok(keys.length > 40, `只扫到 ${keys.length} 个 data-setting，扫描不作数`);
-  for (const key of ['overlayOpacity', 'overlayScale', 'overlayFontScale']) {
-    assert.ok(keys.includes(key), `设置面丢了 ${key}`);
-  }
-
-  // id 同样不能撞：生成器按 id 定位控件，撞了就是另一行被改掉
-  const handwrittenIds = [...index.matchAll(/\bid="([\w-]+)"/g)].map((m) => m[1]!);
-  const ids = [...handwrittenIds, ...SETTING_ROWS.map((r) => r.id)];
-  const dupIds = [...new Set(ids.filter((i, n) => ids.indexOf(i) !== n))];
-  assert.deepEqual(dupIds, [], `id 重复：${dupIds.join(', ')}`);
-});
-
-test('EN-17：两份 HTML 的 CSP 不再放行 file:（Tauri 下皮肤底图经 convertFileSrc 走 asset 协议）', () => {
+test('EN-17：宿主 HTML 的 CSP 不再放行 file:（Tauri 下皮肤底图经 convertFileSrc 走 asset 协议）', () => {
   for (const rel of HOSTS) {
     const html = read(rel);
     const csp = /content="([^"]*img-src[^"]*)"/.exec(html)?.[1];

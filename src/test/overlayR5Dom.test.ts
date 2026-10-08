@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import type { Element, HTMLElement } from 'happy-dom';
 import { hostBodyHtml, withDom } from './fixtures/dom';
 import { baseOverlayState, bootOverlay, zhDict } from './fixtures/overlayHost';
-import { SETTING_ROWS } from '../shared/settingsMeta';
+import { CONTRACT_VECTORS } from '../shared/contract/vectors.js';
 import type {
   AppSettings,
   AppState,
@@ -20,7 +20,15 @@ import type {
   DeckVM,
   GameVM,
   OppVM,
+  SettingRowSchema,
 } from '../shared/contract/index.js';
+
+/**
+ * 设置页行表：r15 起唯一来源是宿主 `settings_ui_schema().rows`（TS `settingsMeta.SETTING_ROWS` 随主窗删除），
+ * 经 ts_contract 生成的对拍向量读（宿主改行表不 bless 即红）。
+ */
+const SETTING_ROWS = (CONTRACT_VECTORS as unknown as { settingsUiRows: SettingRowSchema[] })
+  .settingsUiRows;
 
 const ZH = zhDict();
 /** 取中文文案并填占位；键不存在直接判失败（新文案漏收录时报在这里，而不是比对出一串 undefined） */

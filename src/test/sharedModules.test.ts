@@ -6,8 +6,13 @@
  * 「每个计数器 id 在悬浮层都登记了徽章」、皮肤出厂值 TS ↔ Rust。到 0ff825c，cardId 三个与
  * matches 三个（matchOppNameHits / isBattlegroundsType / matchRateFromWl）已由 contractVectors.test
  * 补上，bgView.BG_SIM_ITERS 随战斗模拟删除；本文件补其余 27 个（生产路径上的 17 个优先）。
- * 需要与 Rust 对拍的（cardArtCacheKey / cardArtUpstreamUrls / hsPathShapeValid / manaCurveBucket）
- * 走 contractVectors.test 的 Rust 生成向量；SECRET_PLACEHOLDER 读 Rust 源文本。
+ * 需要与 Rust 对拍的（cardArtCacheKey / cardArtUpstreamUrls）走 contractVectors.test 的 Rust 生成向量。
+ *
+ * r15（删 TS 主窗）：主窗专用模块 `curve.ts`（manaCurveBucket / picksToCurve）与 `settingsMeta.ts`
+ * （SECRET_PLACEHOLDER / hsPathShapeValid）随主窗删除，两条用例随之删掉：分桶口径由
+ * `hm_contract::deck_rules::tests::mana_curve_buckets_and_draft_curve` 锁；安装目录形状由宿主
+ * `hm_app::settings::tests::hs_path_shape_and_normalize` 与 hm-ui `pages::settings::actions::tests::hs_path_shape` 锁；
+ * 密钥占位符只剩宿主一份（`hm_app::settings::SECRET_PLACEHOLDER`，hm-ui 不自带副本，回写的占位值由宿主识别）。
  *
  * 每组写明「回退时哪条会红」，便于抽查。
  */
@@ -33,10 +38,8 @@ import {
   counterVisSelectValue,
   shouldShowCounter,
 } from '../shared/counters.js';
-import { manaCurveBucket, picksToCurve } from '../shared/curve.js';
 import { lookupArchetypeStat, lookupOppArchetypeStat } from '../shared/lookup.js';
 import { countPlaysByCard, playsThroughStep } from '../shared/matches.js';
-import { SECRET_PLACEHOLDER, hsPathShapeValid } from '../shared/settingsMeta.js';
 import { SKIN_SETTING_DEFAULTS } from '../shared/skin.js';
 import {
   STREAMER_MASK_SHOW_MS,
@@ -108,14 +111,12 @@ test('IR-G3-02 ①：对手侧不可得 / 单例计数器表——两集合都�
     SPECIAL_COUNTER_IDS.length - SINGLETON_COUNTER_IDS.size - OPP_UNAVAILABLE_COUNTER_IDS.size,
   );
 
-  // 两个消费方都真的查这一张表（悬浮层按侧跳过徽章、设置页禁用对手侧下拉），不是各写一份
+  // 悬浮层真的查这一张表（按侧跳过徽章），不是各写一份。设置页那一侧（原 settingsCounters.ts 禁用对手侧下拉）
+  // r15 随 TS 主窗删除：hm-ui 设置页读宿主 counters_ui 的「对手侧可设置」列，宿主表与 hm-core 的对拍见
+  // hm_core::counters::tests::counter_side_available_matches_the_shared_tables
   const hud = read('src/renderer/src/overlayHud.ts');
   assert.match(hud, /if \(!counterSideAvailable\(spec\.id, side\)\) continue;/);
-  const settings = read('src/renderer/src/settingsCounters.ts');
-  assert.match(settings, /if \(!counterSideAvailable\(id, 'opp'\)\) oppSel\.disabled = true;/);
-  for (const src of [hud, settings]) {
-    assert.doesNotMatch(src, /'discovers',\s*'dragonsInHand'|'dragonsInHand',\s*'discovers'/);
-  }
+  assert.doesNotMatch(hud, /'discovers',\s*'dragonsInHand'|'dragonsInHand',\s*'discovers'/);
 });
 
 test('IR-G3-02 ②：每个 SPECIAL_COUNTER_IDS 在悬浮层 COUNTER_SPECS 里恰好登记一次徽章', () => {
@@ -163,11 +164,8 @@ test('IR-G3-02 ③：SKIN_SETTING_DEFAULTS 与出厂设置夹具的 12 个 skin*
       `${key} 的出厂值 TS 与夹具（= Rust 默认）不一致`,
     );
   }
-  // 渲染层「恢复默认外观」吃的就是这份常量（不是另抄一份）
-  assert.match(
-    read('src/renderer/src/appSettings.ts'),
-    /const SKIN_DEFAULTS: [^=]+= SKIN_SETTING_DEFAULTS;/,
-  );
+  // 「恢复默认外观吃的就是这份常量」原锁 TS 主窗 appSettings.ts（r15 删除）；hm-ui 设置页的「恢复默认外观」取
+  // hm_contract::skin::SkinSettings::default()（pages/settings/skin/gallery.rs）
 });
 
 /* ───────────────────── 卡图地址（渲染层 card-art 协议） ───────────────────── */
@@ -289,26 +287,6 @@ test('IR-G3-02：主播遮罩的起点动作、窗口期、显隐与定时器口
 
 /* ───────────────────── 其余口径函数 ───────────────────── */
 
-test('IR-G3-02：法力曲线八档与已选牌汇总（与 contractVectors 的 Rust 对拍同一分桶）', () => {
-  assert.equal(manaCurveBucket(Number.NaN), 0, '非法费用按 0');
-  assert.equal(manaCurveBucket(Number.POSITIVE_INFINITY), 0);
-  assert.equal(manaCurveBucket(-3), 0);
-  assert.equal(manaCurveBucket(7.5), 7);
-  assert.deepEqual(
-    picksToCurve([
-      { cost: 0 },
-      { cost: 1 },
-      { cost: 1 },
-      { cost: 6 },
-      { cost: 7 },
-      { cost: 25 },
-      { cost: -1 },
-    ]),
-    [2, 2, 0, 0, 0, 0, 1, 2],
-  );
-  assert.deepEqual(picksToCurve([]), [0, 0, 0, 0, 0, 0, 0, 0]);
-});
-
 test('IR-G3-02：原型统计三级回退（精确 → 小写 → 连字符 slug），假值不穿透、原型链键不命中', () => {
   const map: Record<string, number> = { 'Aggro Druid': 1, 'big-shaman': 2, zero: 0 };
   assert.equal(lookupArchetypeStat('Aggro Druid', map), 1);
@@ -356,21 +334,6 @@ test('IR-G3-02：对局回放「截至第 N 步」的出牌切片与按卡计数
     { cardId: 'C', name: 'c', count: 1 },
   ]);
   assert.deepEqual(countPlaysByCard([]), []);
-});
-
-test('IR-G3-02：密钥占位符 TS ↔ Rust 同值，安装目录形状校验拒 UNC / 设备路径 / 盘符相对路径', () => {
-  // 回退：两边占位符不一致时，渲染层回写的占位值会被宿主当成新密码存下（丢真密钥）
-  assert.equal(SECRET_PLACEHOLDER, '\u2022'.repeat(6));
-  const rust = read('crates/hm-domain/src/settings_rules.rs');
-  const m = /pub const SECRET_PLACEHOLDER: &str = "([^"]*)";/.exec(rust);
-  assert.ok(m, 'settings_rules.rs 里找不到 SECRET_PLACEHOLDER');
-  assert.equal(m[1], SECRET_PLACEHOLDER, 'Rust 占位符与 TS 不一致');
-
-  // 逐条与 Rust 对拍在 contractVectors「hsPathShapeValid」；这里补 JS 侧才有的输入形状
-  assert.equal(hsPathShapeValid('C:\\Program Files (x86)\\Hearthstone'), true);
-  assert.equal(hsPathShapeValid('\t D:/Games \n'), true, '首尾空白先去掉');
-  assert.equal(hsPathShapeValid('\\\\.\\C:\\Hearthstone'), false, 'device 路径');
-  assert.equal(hsPathShapeValid('Z:'), false, '只有盘符');
 });
 
 test('IR-G3-02：竞技场选牌胜率色阶（≥56 高 / ≥45 中 / 其余低）', () => {

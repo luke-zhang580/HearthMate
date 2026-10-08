@@ -11,6 +11,14 @@
  * 源码对拍的登记表（计数器 id 表、出厂模块开关、手写 types.d.ts 不重复声明契约类型）改为 Rust 把自己的
  * 值写进向量（`specialCounterIds` / `defaultShowSettings` / `contractTypeNames`），在文件末尾由这里比对；
  * IPC 入参名（`ipcArgNames`）在 tauriBridge.test.ts 对 `IPC_ARG_NAMES` 比对。
+ *
+ * r15（删 TS 主窗）：主窗专用的 TS 复刻（`settingsMeta.hsPathShapeValid` / `SETTING_ROWS`、`curve`、`uiMode`、
+ * `deckBuilder`）随主窗一起删除，对应的五条对拍随之删掉；向量组本身仍由 ts_contract 生成（公共生成物只追加），
+ * 口径由 Rust 侧用例单独锁住：`hm_app::settings::tests::hs_path_shape_and_normalize`、
+ * `hm_contract::deck_rules::tests::mana_curve_buckets_and_draft_curve`、`hm_app::onboarding::tests::{
+ * ui_mode_show_patch_matches_ts, defaults_equal_the_normal_ui_mode_patch}`、`hm_contract::counters_ui::tests::
+ * ui_mode_counter_modes_matches_ts`、`hm_app::settings::ui_schema_tests`、`hm_contract::deck_rules::tests`。
+ * 本文件只剩悬浮层仍在用的 TS 共享模块（matches / cardId / arena / cardArt / counters / skin）的对拍。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,30 +36,7 @@ import {
 import { cardIdLookupKeys, isTheCoin, stripSetPrefix } from '../shared/cardId.js';
 import { arenaHighWinsThreshold, arenaRunFormat, type ArenaFormat } from '../shared/arena.js';
 import { cardArtCacheKey, cardArtUpstreamUrls, normalizeCardArt } from '../shared/cardArt.js';
-import { manaCurveBucket } from '../shared/curve.js';
-import {
-  BUILDER_FORMAT_STANDARD,
-  BUILDER_FORMAT_WILD,
-  DECK_MAX_SIZE,
-  DECK_STANDARD_SIZE,
-  builderCanAdd,
-  builderCanEncode,
-  builderCapFor,
-  builderDraftProblems,
-  builderEncodeProblem,
-  builderIsLegalDeck,
-  builderMaxCopies,
-  builderStandardSetsStaleVisible,
-} from '../shared/deckBuilder.js';
-import { hsPathShapeValid, SETTING_ROWS } from '../shared/settingsMeta.js';
-import type {
-  SettingAside,
-  SettingControl,
-  SettingRowSchema,
-  SkinFrameVM,
-  SkinHostsVM,
-  SkinVM,
-} from '../shared/contract/index.js';
+import type { SkinFrameVM, SkinHostsVM, SkinVM } from '../shared/contract/index.js';
 import {
   clampPanelAlpha,
   deriveSimple,
@@ -65,26 +50,13 @@ import {
   SPECIAL_COUNTER_IDS,
   SPECIAL_COUNTER_TONE,
   counterSideAvailable,
-  type CounterVis,
   type SpecialCounterId,
 } from '../shared/counters.js';
-import {
-  NORMAL_MODULE_OFF,
-  UI_MODE_SHOW_KEYS,
-  uiModeCounterModes,
-  uiModeShowPatch,
-  type UiMode,
-} from '../shared/uiMode.js';
 
-/** 组卡器草稿行（TS `BuilderCardLike` 的形状；缺省字段不写）。 */
-interface VectorCard {
-  dbfId: number;
-  count: number;
-  cardClass?: string;
-  classes?: string[];
-}
-
-/** 生成物是 JSON 字面量，推断出的类型是宽泛的联合数组；这里给出逐项的元组视图。 */
+/**
+ * 生成物是 JSON 字面量，推断出的类型是宽泛的联合数组；这里给出逐项的元组视图。
+ * 只列本文件仍在比对的组（r15 起主窗专用的组只由 Rust 侧消费，见文件头）。
+ */
 interface Vectors {
   matchRateFromWl: [number, number, number][];
   matchWlOf: {
@@ -118,37 +90,8 @@ interface Vectors {
     number | null,
     string | null,
   ][];
-  hsPathShapeValid: [string, boolean][];
-  manaCurveBucket: [number, number][];
-  /** w2-host-status（WASM 批 2）：Rust `hm_app::onboarding::ui_mode_show_patch` 的 [档位, [键, 开关][]] */
-  uiModeShowPatch: [UiMode, [string, boolean][]][];
-  /** w2-host-status（WASM 批 2）：Rust `ui_mode_counter_modes(档位, () => 当前值)` 抽样 [档位, 当前值, [id, mine, opp][]] */
-  uiModeCounterModes: [UiMode, CounterVis, [string, CounterVis, CounterVis][]][];
   /** w3-host-counters（WASM 批 3）：Rust `hm_contract::counters_ui` 的 [id, 小节, 对手侧可设置]，按 SPECIAL_COUNTER_IDS 序 */
   counterSections: [string, string, boolean][];
-  /** w3-host-schema（WASM 批 3，M-08）：Rust `hm_app::settings::ui_schema::settings_ui_schema().rows`（76 行，契约形状） */
-  settingsUiRows: SettingRowSchema[];
-  /** r11-host-p3（D-18）：Rust `hm_contract::deck_rules` 的常量 [TS 常量名, 值] */
-  builderConstants: [string, number][];
-  /** r11-host-p3（D-18）：`draft_problems` / `encode_problem` / `can_encode` / `is_legal_deck` 同一组输入的结论 */
-  builderDraftProblems: {
-    klass: string;
-    cards: VectorCard[];
-    problems: string[];
-    encodeProblem: string | null;
-    canEncode: boolean;
-    legal: boolean;
-  }[];
-  /** r11-host-p3（D-18）：[卡种数, 每种份数, klass, problems]，卡 = dbfId 1..=卡种数、无职业 */
-  builderDraftProblemsByKinds: [number, number, string, string[]][];
-  /** r11-host-p3（D-18）：`can_add` 的 { cards, dbfId, rarity, verdict } */
-  builderCanAdd: { cards: VectorCard[]; dbfId: number; rarity: string | null; verdict: string }[];
-  /** r11-host-p3（D-18）：`max_copies` 的 [rarity, 上限] */
-  builderMaxCopies: [string | null, number][];
-  /** r11-host-p3（D-18）：`cap_for` 的 [总量, 分母] */
-  builderCapFor: [number, number][];
-  /** r11-host-p3（D-18）：`standard_sets_stale_visible` 的 [format, cardSetsDegraded, 显示] */
-  builderStandardSetsStaleVisible: [number, boolean | null, boolean][];
   /** r10-accept-fix4（P3-3）：Rust `skin_frame_vm`（输入经 `skin_vm::skin_inputs` 从设置 JSON 取）逐组 [名字, 13 个皮肤设置键, SkinFrameVM] */
   skinFrameVm: {
     name: string;
@@ -157,8 +100,6 @@ interface Vectors {
   }[];
   /** r7-wasm0a：Rust `SPECIAL_COUNTER_IDS` 逐项的 serde 名（设置 counterModes 的键序） */
   specialCounterIds: string[];
-  /** r7-wasm0a：Rust `AppSettings::default()` 里的 `show*` 模块开关 [键, 出厂值]，按字段序 */
-  defaultShowSettings: [string, boolean][];
   /** r7-wasm0a：Rust `IPC_CHANNEL_POLICY` 的 [通道, 入参名]（tauriBridge.test.ts 对 IPC_ARG_NAMES 比对） */
   ipcArgNames: [string, string[]][];
   /** r7-wasm0a：全部生成的契约类型名（字典序） */
@@ -271,19 +212,6 @@ test('IR-G3-02：cardArt.ts 的归一与缓存键与 Rust card_art_cache_key 逐
   }
 });
 
-test('IR-G3-02：settingsMeta.hsPathShapeValid 与宿主 settings::hs_path_shape_valid 逐条一致', () => {
-  assert.ok(V.hsPathShapeValid.some(([, ok]) => ok) && V.hsPathShapeValid.some(([, ok]) => !ok));
-  for (const [input, ok] of V.hsPathShapeValid) {
-    assert.equal(hsPathShapeValid(input), ok, `hsPathShapeValid(${JSON.stringify(input)})`);
-  }
-});
-
-test('IR-G3-02：curve.manaCurveBucket 与 Rust cards::analysis::mana_curve_bucket 逐条一致', () => {
-  for (const [cost, bucket] of V.manaCurveBucket) {
-    assert.equal(manaCurveBucket(cost), bucket, `manaCurveBucket(${cost})`);
-  }
-});
-
 /* ───── r7-wasm0a：Rust 单源登记表（此前由 Rust 测试读 TS 源码对拍，现由这里读生成物比对） ───── */
 
 test('r7-wasm0a：counters.ts 的 SPECIAL_COUNTER_IDS 与 Rust 同序同集（原 hm-core counters::tests 读 TS 源）', () => {
@@ -293,53 +221,6 @@ test('r7-wasm0a：counters.ts 的 SPECIAL_COUNTER_IDS 与 Rust 同序同集（�
     V.specialCounterIds,
     'SPECIAL_COUNTER_IDS 与 Rust hm_contract::types::SPECIAL_COUNTER_IDS 不同序或不同集',
   );
-});
-
-test("r7-wasm0a：出厂模块开关 = uiModeShowPatch('normal')（U1 裁决；原 hm-app settings::tests 读 uiMode.ts）", () => {
-  const rust = new Map(V.defaultShowSettings);
-  assert.ok(rust.size >= 10, `出厂 show* 向量塌了：${rust.size}`);
-  const off = new Set<string>(NORMAL_MODULE_OFF);
-  const normal = uiModeShowPatch('normal');
-  for (const key of UI_MODE_SHOW_KEYS) {
-    const want = !off.has(key);
-    assert.equal(
-      rust.get(key),
-      want,
-      `AppSettings::default().${key} 与 uiModeShowPatch('normal') 不一致`,
-    );
-    // showSession 在普通模式补丁里不出现（NORMAL_UNTOUCHED），只比出厂值
-    const patched = normal[key];
-    if (patched !== undefined) assert.equal(patched, want, `uiModeShowPatch('normal').${key}`);
-  }
-  for (const key of NORMAL_MODULE_OFF) {
-    assert.ok(
-      (UI_MODE_SHOW_KEYS as readonly string[]).includes(key),
-      `NORMAL_MODULE_OFF 的 ${key} 不在 UI_MODE_SHOW_KEYS 里`,
-    );
-  }
-});
-
-test('w2-host-status：set-ui-mode 的宿主补丁口径 = uiModeShowPatch / uiModeCounterModes（IR2-G-03 一键开启）', () => {
-  assert.equal(V.uiModeShowPatch.length, 2, '普通 / 专家两档');
-  for (const [mode, rows] of V.uiModeShowPatch) {
-    assert.deepEqual(
-      rows,
-      Object.entries(uiModeShowPatch(mode)),
-      `ui_mode_show_patch(${mode}) 与 uiModeShowPatch('${mode}') 不同键、不同值或不同序`,
-    );
-  }
-  assert.equal(V.uiModeCounterModes.length, 4);
-  for (const [mode, read, rows] of V.uiModeCounterModes) {
-    const ts = uiModeCounterModes(mode, () => read);
-    assert.ok(rows.length >= 5, `计数器抽样塌了：${rows.length}`);
-    for (const [id, mine, opp] of rows) {
-      assert.deepEqual(
-        ts[id as SpecialCounterId],
-        { mine, opp },
-        `ui_mode_counter_modes(${mode}, ${read}).${id}`,
-      );
-    }
-  }
 });
 
 test('w3-host-counters：设置页计数器表的小节归属 / 对手侧可得 = SPECIAL_COUNTER_TONE / counterSideAvailable（M-08 ①）', () => {
@@ -384,194 +265,6 @@ test('D-1：手写 TS 不重复声明契约类型，src/shared/types.ts 已删�
     }
   }
   assert.ok(scanned > 0, 'types.d.ts 里一条 interface / type 都没扫到，扫描不作数');
-});
-
-/* ───────────── w3-host-schema（WASM 批 3，M-08）：设置页宿主元数据 ↔ settingsMeta.SETTING_ROWS ───────────── */
-
-/** 宿主 `SettingControl` → TS `settingsMeta.SettingControl` 的形状（只投影 TS 有的那几种）。 */
-function tsControlOf(c: SettingControl): unknown {
-  switch (c.kind) {
-    case 'range':
-      return { kind: c.kind, min: c.min, max: c.max, step: c.step };
-    case 'number':
-      // TS 把默认值写成字符串（落到 data-setting-default 属性上）
-      return {
-        kind: c.kind,
-        min: c.min,
-        max: c.max,
-        step: c.step,
-        defaultValue: String(c.defaultValue),
-      };
-    case 'select':
-    case 'seg':
-      return {
-        kind: c.kind,
-        options: c.options.map((o) => ({ value: o.value, labelKey: o.labelKey })),
-      };
-    case 'text':
-      return {
-        kind: c.kind,
-        placeholder: c.placeholder,
-        autocompleteOff: c.autocompleteOff || undefined,
-        browse: c.browse && { id: c.browse.id, labelKey: c.browse.labelKey },
-      };
-    case 'lang':
-      return { kind: c.kind, options: c.options.map((o) => ({ value: o.value, label: o.label })) };
-    case 'color':
-      return {
-        kind: c.kind,
-        resetId: c.resetId,
-        resetColor: c.resetColor,
-        resetAriaKey: c.resetAriaKey,
-        hexId: c.hexId,
-        dots: c.dots.length
-          ? c.dots.map((d) => ({ color: d.color, ariaKey: d.ariaKey }))
-          : undefined,
-      };
-    case 'secret':
-      return {
-        kind: c.kind,
-        eyeId: c.eyeId,
-        eyeAriaKey: c.eyeAriaKey,
-        autocompleteOff: c.autocompleteOff || undefined,
-      };
-    case 'hotkey':
-      return {
-        kind: c.kind,
-        clearId: c.clearId,
-        clearLabelKey: c.clearLabelKey,
-        placeholderKey: c.placeholderKey,
-      };
-    // switch / image 与宿主独有的形态（uiMode / actions / detailLevel / expertActive）只剩 kind；
-    // 逐个列出而不是 default：switch-exhaustiveness-check 不把 default 当穷举（契约新增形态时这里要编不过）
-    case 'switch':
-    case 'image':
-    case 'uiMode':
-    case 'actions':
-    case 'detailLevel':
-    case 'expertActive':
-      return { kind: c.kind };
-  }
-}
-
-function tsAsideOf(a: SettingAside): unknown {
-  return a.kind === 'note'
-    ? { kind: a.kind, tone: a.tone, labelKey: a.labelKey }
-    : { kind: a.kind, labelKey: a.labelKey };
-}
-
-/** 宿主行 → TS `SettingRowMeta` 的形状：竖排与依赖拼回 rowClass，语言行不挂键，空数组 / 缺省字段不写出。 */
-function tsRowOf(r: SettingRowSchema): unknown {
-  const rowClass = [r.col ? 'col' : '', ...(r.deps.length ? ['dep', ...r.deps] : [])]
-    .filter(Boolean)
-    .join(' ');
-  return JSON.parse(
-    JSON.stringify({
-      key: r.control.kind === 'lang' ? undefined : r.key,
-      id: r.id,
-      group: r.group,
-      labelKey: r.labelKey,
-      labelId: r.labelId,
-      hintKey: r.hintKey,
-      hintId: r.hintId,
-      hintClass: r.hintClass,
-      hintTipKey: r.hintTipKey,
-      rowClass: rowClass || undefined,
-      tag: r.tag,
-      newIn: r.newIn,
-      badgeKey: r.badgeKey,
-      keywordsKey: r.keywordsKey,
-      control: tsControlOf(r.control),
-      before: r.before.length ? r.before.map(tsAsideOf) : undefined,
-      after: r.after.length ? r.after.map(tsAsideOf) : undefined,
-    }),
-  ) as unknown;
-}
-
-test('w3-host-schema：宿主 ui_schema 的行表与 settingsMeta.SETTING_ROWS 逐行同形（批 3 切换前两份并存，改一边忘一边就红）', () => {
-  const rows = V.settingsUiRows;
-  assert.ok(
-    Array.isArray(rows),
-    'vectors.ts 缺 settingsUiRows：改了宿主行表后执行 HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract',
-  );
-  // 宿主多出的 4 行：index.html 手写的模式开关 / 备份两行，与 appSettings 现场建的两条普通模式专属行
-  const hostOnly = ['set-detail-level', 'set-expert-active', 'set-ui-mode', 'set-data-backup-row'];
-  assert.deepEqual(
-    rows
-      .filter((r) => hostOnly.includes(r.id))
-      .map((r) => r.id)
-      .sort(),
-    [...hostOnly].sort(),
-  );
-  const ported = rows.filter((r) => !hostOnly.includes(r.id));
-  assert.equal(ported.length, SETTING_ROWS.length, '宿主行表与 SETTING_ROWS 行数不同');
-  ported.forEach((r, i) => {
-    assert.deepEqual(
-      tsRowOf(r),
-      JSON.parse(JSON.stringify(SETTING_ROWS[i])),
-      `第 ${i} 行 #${r.id} 与 SETTING_ROWS 不同形`,
-    );
-  });
-});
-
-test('r11-host-p3（D-18）：组卡器规则 deckBuilder.ts 与 Rust deck_rules 逐条一致（七问题 / 份数 / 传说 / 40 张 / 职业冲突含双职业 / 标准过期提示）', () => {
-  const consts: Record<string, number> = {
-    DECK_STANDARD_SIZE,
-    DECK_MAX_SIZE,
-    BUILDER_FORMAT_WILD,
-    BUILDER_FORMAT_STANDARD,
-  };
-  assert.equal(V.builderConstants.length, Object.keys(consts).length, '常量逐一给出');
-  for (const [name, value] of V.builderConstants) {
-    assert.equal(consts[name], value, `${name} 与 Rust 不同`);
-  }
-  for (const {
-    klass,
-    cards,
-    problems,
-    encodeProblem,
-    canEncode,
-    legal,
-  } of V.builderDraftProblems) {
-    const label = `builderDraftProblems(${JSON.stringify(cards)}, ${JSON.stringify(klass)})`;
-    const ts = builderDraftProblems(cards, klass);
-    assert.deepEqual(ts, problems, label);
-    assert.equal(builderEncodeProblem(cards), encodeProblem, `builderEncodeProblem：${label}`);
-    assert.equal(builderCanEncode(ts), canEncode, `builderCanEncode：${label}`);
-    assert.equal(builderIsLegalDeck(ts), legal, `builderIsLegalDeck：${label}`);
-  }
-  assert.ok(
-    V.builderDraftProblems.some((r) => r.cards.some((c) => (c.classes?.length ?? 0) > 1)),
-    '向量里要有双职业牌（NEW-w2-deck-matches-01）',
-  );
-  for (const [kinds, each, klass, problems] of V.builderDraftProblemsByKinds) {
-    const cards = Array.from({ length: kinds }, (_, i) => ({ dbfId: i + 1, count: each }));
-    assert.deepEqual(
-      builderDraftProblems(cards, klass),
-      problems,
-      `builderDraftProblems(${kinds} 种 × ${each} 张, ${JSON.stringify(klass)})`,
-    );
-  }
-  for (const { cards, dbfId, rarity, verdict } of V.builderCanAdd) {
-    assert.equal(
-      builderCanAdd(cards, dbfId, rarity ?? undefined),
-      verdict,
-      `builderCanAdd(${JSON.stringify(cards)}, ${dbfId}, ${rarity})`,
-    );
-  }
-  for (const [rarity, cap] of V.builderMaxCopies) {
-    assert.equal(builderMaxCopies(rarity ?? undefined), cap, `builderMaxCopies(${rarity})`);
-  }
-  for (const [total, cap] of V.builderCapFor) {
-    assert.equal(builderCapFor(total), cap, `builderCapFor(${total})`);
-  }
-  for (const [format, degraded, visible] of V.builderStandardSetsStaleVisible) {
-    assert.equal(
-      builderStandardSetsStaleVisible(format, degraded ?? undefined),
-      visible,
-      `builderStandardSetsStaleVisible(${format}, ${degraded})`,
-    );
-  }
 });
 
 /* ───────────── r10-accept-fix4（P3-3）：宿主 SkinVM ↔ TS 注入器（TS 悬浮层改读 SkinVM 之前两份并存） ───────────── */
