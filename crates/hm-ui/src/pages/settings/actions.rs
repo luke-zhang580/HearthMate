@@ -483,7 +483,15 @@ pub(super) fn on_input(env: SettingsCtx, ev: &web_sys::Event) {
 /// 「浏览…」、恢复上次设置、皮肤预设对这一键的改动都被挡住）。TS 的预览只在 DOM 里、失焦后按落盘值回显与校验
 /// （`syncHsPathUi` 等只跳过持焦的框）。发过 change 的已转成写入（在途 / 等帧），不动。
 pub(super) fn on_focusout(env: SettingsCtx, ev: &web_sys::Event) {
-    let Some((schema, idx)) = target(ev).and_then(|t| env.row_of(&t.id())) else {
+    let Some(t) = target(ev) else {
+        return;
+    };
+    // 整个窗口失焦（切到别的程序）时控件仍是文档的活动元素，回来接着编辑：不收
+    let active = dom::document().and_then(|d| d.active_element());
+    if active.is_some_and(|a| a.is_same_node(Some(t.as_ref()))) {
+        return;
+    }
+    let Some((schema, idx)) = env.row_of(&t.id()) else {
         return;
     };
     if let Some(row) = schema.rows.get(idx) {
