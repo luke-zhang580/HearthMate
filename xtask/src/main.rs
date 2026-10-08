@@ -60,6 +60,11 @@ const TASKS: &[Task] = &[
         about: "安装包体积预算（scripts/check-installer-size.mjs）",
     },
     Task {
+        names: &["ui-size", "check-ui-size"],
+        run: tasks::ui_size::run,
+        about: "hm-ui 两包体积门禁与棘轮，--update / --base（scripts/check-ui-size.mjs）",
+    },
+    Task {
         names: &[
             "gen-contract-fixture",
             "contract-fixture",
