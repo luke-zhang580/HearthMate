@@ -702,15 +702,19 @@ fn js_pretty(text: &str) -> Result<String, String> {
         .map_err(|e| bridge::js_error_text(&e))
 }
 
-/// 预设命名（TS `promptModal({ title, value, maxLength: 64 })`）。WASM 主窗的 `feedback` 还只有 `confirm`、没有带输入框的
-/// 对话框，先走 `window.prompt`（TS 在模态宿主缺席时的同一条退路）；去掉首尾空白（JS `trim` 口径）、按输入框上限截 64 字。
-/// 取消回 `None`。
-fn prompt_name(title: &str, value: &str) -> Option<String> {
-    let raw = web_sys::window()?
-        .prompt_with_message_and_default(title, value)
-        .ok()??;
-    let trimmed = String::from(js_sys::JsString::from(raw).trim());
-    Some(trimmed.chars().take(64).collect())
+/// 预设名的输入上限（TS `maxLength: 64`；宿主 `skin_presets::clean_name` 同样截 64）。
+const PRESET_NAME_MAX: u32 = 64;
+
+/// 预设命名（TS `promptModal({ title, value, maxLength: 64 })`）：走 `feedback::prompt` 的取名框（不再用 `window.prompt`）；
+/// 交出的值已截到上限、去掉首尾空白（可能是空串，调用方判空）。取消回 `None`。
+async fn prompt_name(title: &str, value: &str) -> Option<String> {
+    crate::feedback::prompt(crate::feedback::PromptSpec {
+        title: title.to_owned(),
+        value: value.to_owned(),
+        max_len: PRESET_NAME_MAX,
+        ..Default::default()
+    })
+    .await
 }
 
 #[cfg(test)]

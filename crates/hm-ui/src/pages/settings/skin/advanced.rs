@@ -447,7 +447,8 @@ async fn save_as_preset(env: SettingsCtx) {
     let suggested = selected
         .as_ref()
         .map_or_else(|| skin.name.clone(), |p| p.name.clone());
-    let Some(name) = prompt_name(&d.text_or("skin.presetName", "Preset name"), &suggested) else {
+    let Some(name) = prompt_name(&d.text_or("skin.presetName", "Preset name"), &suggested).await
+    else {
         return;
     };
     if name.is_empty() {

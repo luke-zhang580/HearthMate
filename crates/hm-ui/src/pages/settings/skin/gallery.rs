@@ -437,7 +437,8 @@ struct RenameBody<'a> {
 /// 用户预设改名（TS `renameUserSkin`）：名字没变 / 取消不发；失败提示「改名失败」。
 async fn rename_user_skin(tr: Tr, preset: UserSkinPreset) {
     let d = tr.now();
-    let Some(name) = prompt_name(&d.text_or("skin.presetName", "Preset name"), &preset.name) else {
+    let Some(name) = prompt_name(&d.text_or("skin.presetName", "Preset name"), &preset.name).await
+    else {
         return;
     };
     if name.is_empty() || name == preset.name {
