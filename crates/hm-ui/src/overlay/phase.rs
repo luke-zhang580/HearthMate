@@ -2,7 +2,8 @@
 //! `applyDefaultBlockSets` / `autoExpand`（736–824）、`markJustShown`（826–842）与 `main()` 开头的 `body.solo-panel`。
 //!
 //! 阶段与显隐的**结论**都在宿主 `OverlayVM`（`hm_core::overlay_vm`）：这里只把结论写到根节点上，外加三份宿主不留的
-//! 帧间记账——「本局每个折叠键只自动展开一次」（[`FoldBook`]）、淡入（[`just_shown_step`]）、锁上那一帧收起浮层。
+//! 帧间记账——「本局每个折叠键只自动展开一次」（[`FoldBook`]）、淡入（[`just_shown_step`]）、锁上那一帧收起浮层、
+//! 「面板在独立窗」翻转那一帧收起卡牌大图（[`detached_flipped`]）。
 //!
 //! 根属性只有壳写（WASM-BRIEF-w4 §4.2）：
 //!
@@ -84,6 +85,12 @@ pub(crate) fn font_scale_var(v: f64) -> f64 {
 /// 锁定态这一帧是不是「刚锁上」（TS `locked && lastChromeLocked === false`；首帧不算翻转）。
 pub(crate) fn locked_just_now(prev: Option<bool>, now: Option<bool>) -> bool {
     prev == Some(false) && now == Some(true)
+}
+
+/// 「面板在独立窗」口径翻转了没有（TS `panelsDetached` 与 `lastPanelsDetached`，初值 `false`）：翻转那一帧收起可能锚在
+/// 面板行上的卡牌大图。`now` 为 `None`（首帧前）时不算。
+pub(crate) fn detached_flipped(prev: Option<bool>, now: Option<bool>) -> bool {
+    now.is_some_and(|now| now != prev.unwrap_or(false))
 }
 
 /// 淡入记账的一步（TS `markJustShown`：首帧按「隐藏」起算）。
@@ -353,6 +360,20 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
     install_folds(ctx);
     install_just_shown(ctx);
 
+    // IR-F-03：面板在独立窗（extraWindows）这一口径翻转时收起卡牌大图（它可能锚在刚被收起的面板行上）
+    let detached = Memo::new(move |_| {
+        ctx.frame
+            .settings
+            .with(|s| s.as_ref().map(|s| !solo && s.extra_windows))
+    });
+    Effect::new(move |prev: Option<Option<bool>>| {
+        let now = detached.get();
+        if detached_flipped(prev.flatten(), now) {
+            crate::components::card_zoom::hide_card_zoom();
+        }
+        now
+    });
+
     // 锁上的那一帧收起浮层（IR-F-06）：托盘 / 主窗 / 工具条三条锁定路径都经设置回推到这里
     let locked = Memo::new(move |_| {
         ctx.frame
@@ -481,6 +502,18 @@ mod tests {
         assert!(locked_just_now(Some(false), Some(true)));
         assert!(!locked_just_now(Some(true), Some(true)));
         assert!(!locked_just_now(Some(true), Some(false)), "解锁不收");
+    }
+
+    #[test]
+    fn detached_flip_starts_from_false() {
+        assert!(!detached_flipped(None, None), "首帧前");
+        assert!(!detached_flipped(None, Some(false)), "初值 false");
+        assert!(
+            detached_flipped(None, Some(true)),
+            "首帧就在独立窗也算翻转（同 TS）"
+        );
+        assert!(!detached_flipped(Some(true), Some(true)));
+        assert!(detached_flipped(Some(true), Some(false)));
     }
 
     #[test]
