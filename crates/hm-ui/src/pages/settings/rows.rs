@@ -366,7 +366,13 @@ fn meta_memo(env: SettingsCtx, schema: Arc<SettingsUiSchema>, idx: usize) -> Mem
         let off = !env
             .settings
             .with(|m| deps_on(&row.deps, &schema.dep_rules, m));
-        let (dot, failed) = row.key.as_ref().map_or((None, false), |k| {
+        // 模式开关不挂 data-setting（TS 的保存点 / 写回失败都按 `[data-setting]` 找行）：「恢复上次设置」的补丁带 `uiMode`
+        // 时这一键照常记账，但这一行不亮点、不挂失败
+        let dotted = row
+            .key
+            .as_ref()
+            .filter(|_| !matches!(row.control, SettingControl::UiMode));
+        let (dot, failed) = dotted.map_or((None, false), |k| {
             env.book
                 .with(|b| (b.dots.get(k).copied(), b.failed.contains(k)))
         });
@@ -1503,6 +1509,16 @@ mod tests {
         assert!(!handwritten(&SettingControl::Switch));
         assert!(id_on_root(&SettingControl::Actions { buttons: vec![] }));
         assert!(!id_on_root(&SettingControl::Switch));
+        let src = include_str!("rows.rs");
+        let meta = src
+            .split("fn meta_memo(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(
+            meta.contains("!matches!(row.control, SettingControl::UiMode)"),
+            "模式开关行不亮保存点（TS 的模式开关不挂 data-setting）"
+        );
         assert!(checked_of(&Value::Bool(true)));
         assert!(checked_of(&Value::String("expert".to_owned())));
         assert!(!checked_of(&Value::String("normal".to_owned())));
