@@ -9,7 +9,7 @@
 
 use hm_contract::ipc::{
     DiagnosticsExportReply, IpcApplied, IpcOpenResult, IpcReply, PickHsInstallDirReply,
-    RecheckLogConfigReply, SetUiModeReply, SetUiModeRequest,
+    RecheckLogConfigReply, SetUiModeReply, SetUiModeRequest, UiModeSource,
 };
 use hm_contract::types::{StatusActionKind, StatusActionVM, StatusPageRowVM, StatusTone};
 use js_sys::{Array, Promise, Reflect};
@@ -61,6 +61,15 @@ const EXPORT_DIAGNOSTICS: &str = "export-diagnostics";
 fn save_failed(tr: Tr) -> String {
     tr.now()
         .text_or("settings.saveFailed", "Failed to save setting")
+}
+
+/// `set-ui-mode` 写失败 toast 的文案键，照 TS 两个入口各自的写法（LOG-r13 §6.2）：设置页模式开关（`writeUiMode` →
+/// `writeSettings`）是 `toast.settingFailed`，首启第 5 步（`applyUiMode` → `writeSetting`）是 `settings.saveFailed`。
+fn ui_mode_failed_key(source: UiModeSource) -> &'static str {
+    match source {
+        UiModeSource::Settings => "toast.settingFailed",
+        UiModeSource::Onboarding => "settings.saveFailed",
+    }
 }
 
 /// 桥失败的可读文本（TS `errorText(err)`：reject 原文，超长截断到 200 字）。
@@ -242,24 +251,28 @@ pub(crate) fn refresh_cards(env: Env) {
     spawn_local(async move {
         let res = call::<IpcReply<()>>(REFRESH_CARDS, Value::Null).await;
         busy.set(false);
-        if let Err(err) = res {
-            // TS `userErr(errorText(err))`：短因由宿主判定（`hm_app::status_page::user_err`），渲染层不复刻正则；
-            // 拒绝原文为空时同 TS 写空，否则写通用短因（原文已进宿主日志）
-            let dict = tr.now();
-            let short = if err_text(&err).trim().is_empty() {
-                String::new()
-            } else {
-                dict.text("err.kind.other")
-            };
-            toast(
-                ToastKind::Err,
-                dict.format_or(
-                    "cards.error",
-                    "Card data error: {err}",
-                    &[("err", short.as_str())],
-                ),
-            );
-        }
+        let short = match res {
+            Ok(IpcReply::Data(())) => return,
+            // r13 b2-09：本次强制下载失败时宿主回失败信封（带短因 `IpcResult.reason`）。TS 在 Tauri 下收到的是 resolve、
+            // 不弹提示，失败只由状态行（宿主 `cardsDb.error` → `user_err` 短因）显示——这里同 TS 只落日志不 toast
+            // （编排者 r13 裁定：主窗切换保持可见行为对等；短因字段留在信封里备用）
+            Ok(IpcReply::Failed(failed)) => {
+                report_refused(REFRESH_CARDS, failed.error.as_deref());
+                return;
+            }
+            // 桥拒绝（TS `userErr(errorText(err))`）：拒绝原文不经宿主，渲染层不复刻正则——原文为空时同 TS 写空，
+            // 否则写通用短因（原文已进宿主日志）
+            Err(err) if err_text(&err).trim().is_empty() => String::new(),
+            Err(_) => tr.now().text("err.kind.other"),
+        };
+        toast(
+            ToastKind::Err,
+            tr.now().format_or(
+                "cards.error",
+                "Card data error: {err}",
+                &[("err", short.as_str())],
+            ),
+        );
     });
 }
 
@@ -513,8 +526,10 @@ struct UiModeArgs {
 
 /// 切界面模式（首启第 5 步 TS `applyUiMode`；批 3 设置页模式开关 `writeUiMode` 也走这里）：宿主在设置串行闸下拼补丁、
 /// 按到达序写（宿主报告 §1.5）。入参由 `pages::counter_pending::ui_mode_request` 拼——计数器待确认层随请求带上
-/// （IR-E-22），首启另带本会话已发出、未回流的第 4 步落盘（TS `markedPreview`）。
-pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) {
+/// （IR-E-22），首启另带本会话已发出、未回流的第 4 步落盘（TS `markedPreview`）。返回是否写成（设置页据此决定模式预览撤不撤，
+/// r13 w3-settings-write ①）。
+pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) -> bool {
+    let failed_key = ui_mode_failed_key(payload.source);
     let args = UiModeArgs { payload };
     let res = bridge::cmd::<UiModeArgs, IpcReply<SetUiModeReply>>(SET_UI_MODE, &args).await;
     match res {
@@ -529,16 +544,17 @@ pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) {
                     ),
                 );
             }
+            return true;
         }
-        Ok(IpcReply::Failed(refused)) => {
-            report_refused(SET_UI_MODE, refused.error.as_deref());
-            toast(ToastKind::Err, save_failed(tr));
-        }
-        Err(err) => {
-            bridge::report_error(SET_UI_MODE, &err);
-            toast(ToastKind::Err, save_failed(tr));
-        }
+        Ok(IpcReply::Failed(refused)) => report_refused(SET_UI_MODE, refused.error.as_deref()),
+        Err(err) => bridge::report_error(SET_UI_MODE, &err),
     }
+    // 缺键时退 `settings.saveFailed`（同设置页 `actions::setting_failed`）
+    toast(
+        ToastKind::Err,
+        tr.now().text_or(failed_key, &save_failed(tr)),
+    );
+    false
 }
 
 #[cfg(test)]
@@ -730,5 +746,19 @@ mod tests {
             "EBUSY"
         );
         assert!(!err_text(&BridgeError::NoHost).is_empty());
+    }
+
+    /// LOG-r13 §6.2：`set-ui-mode` 写失败 toast 照 TS 分入口——设置页模式开关 `toast.settingFailed`（`writeSettings`），
+    /// 首启第 5 步 `settings.saveFailed`（`writeSetting`）。
+    #[test]
+    fn ui_mode_write_failure_toast_key_follows_ts() {
+        assert_eq!(
+            ui_mode_failed_key(UiModeSource::Settings),
+            "toast.settingFailed"
+        );
+        assert_eq!(
+            ui_mode_failed_key(UiModeSource::Onboarding),
+            "settings.saveFailed"
+        );
     }
 }

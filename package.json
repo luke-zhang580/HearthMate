@@ -9,6 +9,7 @@
   "scripts": {
     "clean": "node scripts/clean-dist.mjs",
     "build": "npm run clean && tsc -p tsconfig.shared.json && node scripts/copy-shared-marker.mjs dist/shared && tsc -p tsconfig.renderer.json && npm run typecheck:dts && node scripts/copy-assets.mjs && node scripts/verify-production-build.mjs && node scripts/stage-tauri-frontend.mjs",
+    "build:ui": "node scripts/build-ui.mjs",
     "build:test": "node scripts/prune-test-dist.mjs && tsc -p tsconfig.shared.test.json && node scripts/copy-shared-marker.mjs .test-dist/shared && tsc -p tsconfig.test.json && tsc -p tsconfig.renderer.test.json && node scripts/write-esm-marker.mjs .test-dist/renderer/js",
     "typecheck:renderer": "tsc -p tsconfig.shared.test.json && tsc -p tsconfig.renderer.test.json --noEmit",
     "typecheck:dts": "tsc -p tsconfig.dts.json",

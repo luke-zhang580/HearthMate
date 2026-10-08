@@ -181,6 +181,7 @@ fn panel(
         game_type: None,
         session_pins,
         settings: s,
+        ingest: IngestAlertFlags::default(),
     })
 }
 
@@ -841,6 +842,7 @@ fn env_has_mmr_and_shop_while_gold_lives_in_the_header() {
         game_type: Some("GT_BATTLEGROUNDS"),
         session_pins: &BgPins::default(),
         settings: &factory(),
+        ingest: IngestAlertFlags::default(),
     });
     let env = vm.env.expect("环境区");
     assert_eq!(
@@ -1257,6 +1259,7 @@ fn session_of(session: &SessionRecapVM, game_type: &str, show: bool) -> Option<B
         game_type: Some(game_type),
         session_pins: &BgPins::default(),
         settings: &s,
+        ingest: IngestAlertFlags::default(),
     })
     .session
 }
@@ -1319,6 +1322,133 @@ fn session_line_picks_the_bucket() {
     // 今日会话关着 / 今天没打战棋：收起
     assert!(session_of(&both, "GT_BATTLEGROUNDS", false).is_none());
     assert!(session_of(&SessionRecapVM::default(), "GT_BATTLEGROUNDS", true).is_none());
+}
+
+/// NEW-r10-panels-02（r13）：今日战棋一行与卡组面板「今日」胶囊同一「键 + 值」形状——四项都是带 `{n}` 的短句，
+/// `labelTemplate` 恒为 `true`，且两种语言的键文案确实带 `{n}`、按 TS `label` 裁剪后不空（卡组面板侧的同一守卫在
+/// `deck_panel::tests::session_row_template_flag_matches_locale_placeholder`）。
+#[test]
+fn session_metrics_share_the_template_row_shape() {
+    let full = SessionRecapVM {
+        bg_games: 2,
+        bg_avg_place: Some(3.5),
+        bg_top1: Some(0),
+        bg_top4: Some(1),
+        bg_rating_delta: Some(20),
+        bg_duo_games: Some(3),
+        bg_duo_avg_place: Some(2.3),
+        bg_duo_top1: Some(1),
+        bg_duo_top2: Some(2),
+        bg_duo_rating_delta: Some(-15),
+        ..SessionRecapVM::default()
+    };
+    let solo = session_of(&full, "GT_BATTLEGROUNDS", true).expect("单人局有今日一行");
+    let duo = session_of(&full, "GT_BATTLEGROUNDS_DUO", true).expect("Duo 局有今日一行");
+    let metrics: Vec<&BgSessionMetricVM> = solo.metrics.iter().chain(duo.metrics.iter()).collect();
+    assert_eq!(metrics.len(), 8, "两桶各四项");
+    let v = serde_json::to_value(metrics[0]).expect("序列化");
+    assert_eq!(
+        v["labelTemplate"], true,
+        "线上形状与 SessionPillRowVM 同名同义"
+    );
+    for lang in ["zh-CN", "en-US"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../locales")
+            .join(format!("{lang}.json"));
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("读 {} 失败：{e}", path.display()));
+        let dict: serde_json::Map<String, Value> =
+            serde_json::from_str(&text).expect("字典是扁平的 JSON 对象");
+        for m in &metrics {
+            assert_eq!(m.label_template, Some(true), "{}", m.label_key);
+            let raw = dict
+                .get(&m.label_key)
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| panic!("{lang} 缺键 {}", m.label_key));
+            assert!(
+                raw.contains("{n}"),
+                "{lang} {}：不是短句模板（{raw}）",
+                m.label_key
+            );
+            let cut = raw.replace("{n}", "");
+            let cut = cut.trim_end();
+            let cut = cut.strip_suffix('×').unwrap_or(cut).trim();
+            assert!(
+                !cut.is_empty() && !cut.contains('{'),
+                "{lang} {}：键 {cut:?}",
+                m.label_key
+            );
+        }
+    }
+}
+
+/// NEW-r10-panels-06 / IR-F-07（TS `overlayBg.ts` `renderBgAlert` + `shared/overlay/panel.ts` `ingestAlertKeys`）：战棋面板
+/// 告警行只有「整局视图可能不可信」三条，判定与卡组面板同一份（`IngestAlertFlags::of`），按紧要程度排好（err 在 warn 前、
+/// 同档保持出处顺序）；一条都没有时缺省。追赶丢事件只在局内算，日志摄入错误是空串不算。
+#[test]
+fn bg_alert_line_carries_the_three_ingest_alerts() {
+    use crate::types::{GameVM, HsVM, StatusTone};
+
+    let game = GameVM {
+        in_game: true,
+        local_unresolved: Some(true),
+        pending_overflow: Some(true),
+        ..GameVM::default()
+    };
+    let hs = HsVM {
+        log_ingest_error: Some("tail failed".to_string()),
+        ..HsVM::default()
+    };
+    let flags = IngestAlertFlags::of(&game, &hs);
+    assert_eq!(
+        flags,
+        IngestAlertFlags {
+            local_unresolved: true,
+            pending_overflow: true,
+            log_ingest: true,
+        }
+    );
+    let vm = bg_panel_vm(&BgPanelInput {
+        bg: &BgVM::default(),
+        pool: None,
+        session: None,
+        turn: 3,
+        game_type: Some("GT_BATTLEGROUNDS"),
+        session_pins: &BgPins::default(),
+        settings: &factory(),
+        ingest: flags,
+    });
+    let alerts: Vec<(StatusTone, String)> = vm
+        .alerts
+        .expect("有告警行")
+        .into_iter()
+        .map(|a| (a.tone, a.text.key.unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        alerts,
+        [
+            (StatusTone::Err, "overlay.localUnresolved".to_string()),
+            (StatusTone::Err, "overlay.logIngest".to_string()),
+            (StatusTone::Warn, "overlay.pendingOverflow".to_string()),
+        ]
+    );
+    // 局外的追赶丢事件不算；空的日志摄入错误不算；三条都不成立 → 缺省（收起，线上不写这个键）
+    let quiet = IngestAlertFlags::of(
+        &GameVM {
+            in_game: false,
+            pending_overflow: Some(true),
+            ..GameVM::default()
+        },
+        &HsVM {
+            log_ingest_error: Some(String::new()),
+            ..HsVM::default()
+        },
+    );
+    assert_eq!(quiet, IngestAlertFlags::default());
+    let vm = panel(&BgVM::default(), None, &BgPins::default(), &factory());
+    assert_eq!(vm.alerts, None);
+    let wire = serde_json::to_value(&vm).expect("序列化");
+    assert!(wire.get("alerts").is_none(), "缺省不写出");
 }
 
 #[test]

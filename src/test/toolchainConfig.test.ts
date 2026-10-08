@@ -190,8 +190,9 @@ test('Q1：pre-push 与 CI 的门禁口径逐条一致（format:check 不得只�
   const ci = readText('.github/workflows/ci.yml');
   const prePush = readText('scripts/pre-push.sh');
   // CI 里跑到的每个 npm 脚本，本地钩子必须也跑——否则「推上去才发现红」（docs/12 Q1：
-  // 作者连续三次提交前未跑 format:check）。build 与 build:test 是 CI 专属的兜底/前置步骤。
-  const ciOnly = new Set(['build', 'build:test']);
+  // 作者连续三次提交前未跑 format:check）。build 与 build:test 是 CI 专属的兜底/前置步骤；
+  // build:ui（r13 主窗切 WASM 起出 hm-ui 产物给 stage 装配）与 build 同类，是构建前置、不是门禁检查。
+  const ciOnly = new Set(['build', 'build:ui', 'build:test']);
   const scripts = new Set<string>();
   for (const m of ci.matchAll(/npm run ([\w:-]+)/g)) scripts.add(m[1]!);
   if (/^\s*-\s*(run:\s*)?npm test\b/m.test(ci)) scripts.add('test');

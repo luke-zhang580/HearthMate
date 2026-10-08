@@ -9,10 +9,14 @@
 //! - 分析 / 战绩统计缓存与卡组库页共用 [`super::analysis_cache`]（TS `appDeckLib` 的模块级 Map 同口径）；
 //! - 按钮 loading 态只切 `.is-loading` 与 `disabled`，不先量宽写 `min-width`（CSP 下只能走 CSSOM，批 2 随 feedback 统一）。
 
+use std::cell::RefCell;
+use std::thread::LocalKey;
+
 use hm_contract::ipc::{DeckStats, IpcResult};
 use hm_contract::types::{
     CardVM, CreatedCardVM, DeckAnalysis, DeckRunes, DeckSource, DeckVM, WlBarRowVM,
 };
+use leptos::either::Either;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::de::IgnoredAny;
@@ -390,6 +394,41 @@ enum ListItem {
     Unknown(i64),
 }
 
+/// 牌表的结构键（TS `deckPanelStructureSlice` / `deckPanelValueSlice` 的分界）：行的种类、卡牌 id 与卡名、分隔文案，
+/// 不含剩余张数（`×N` / 抽光是数值）。键只决定「整块换新还是原位改」：同键时原位重建照样把任何差异改对，
+/// 所以费用 / 稀有度这类同 id 内的变化不进键也不会画错，只是多记几条变更。
+fn list_key(items: &[ListItem]) -> String {
+    let mut key = String::new();
+    for item in items {
+        match item {
+            ListItem::Row { data, main } => {
+                key.push(if *main { 'm' } else { 'r' });
+                key.push_str(data.card_id.as_deref().unwrap_or_default());
+                key.push('\u{1f}');
+                key.push_str(&data.name);
+            }
+            ListItem::Sep(text) => {
+                key.push('s');
+                key.push_str(text);
+            }
+            ListItem::Unknown(_) => key.push('u'),
+        }
+        key.push('\u{1e}');
+    }
+    key
+}
+
+/// 牌表两级重建（TS `renderDeck` 的结构 / 数值两级指纹，P2-15b）选哪一支：结构键没变留在原支（原位重建，静态行只改
+/// 剩余张数与抽光 class），变了换到另一支。`last` = 上次的结构键与所在支。
+fn list_branch(last: &mut (String, bool), items: &[ListItem]) -> bool {
+    let key = list_key(items);
+    if last.0 != key {
+        last.0 = key;
+        last.1 = !last.1;
+    }
+    last.1
+}
+
 fn main_row(c: &CardVM) -> CardRowData {
     CardRowData {
         cost: c.cost as i32,
@@ -659,7 +698,7 @@ fn list_item_view(tr: Tr, item: ListItem) -> AnyView {
                 <div class="shade"></div>
                 <div class="gem r-unknown">"?"</div>
                 <div class="name">
-                    <span>{tr.t("deck.unknown")}</span>
+                    <span>{tr.t("deck.unknown")()}</span>
                 </div>
                 <div class="cnt">{format!("×{count}")}</div>
             </div>
@@ -733,6 +772,13 @@ thread_local! {
     /// 我方导入表单的提示 `#import-msg`（TS 的 DOM 节点常驻、内容跨页保留）：放在页外的底账里，剪贴板横幅在别的页
     /// 导入时也写这里，回到卡组页照样看得到（IR2-G-08 三入口同一套反馈；NEW-hmui-b1-09）。不挂页面 Owner。
     static IMPORT_MSG: ArcRwSignal<Option<(bool, String)>> = ArcRwSignal::new(None);
+    /// 两张导入表单未提交的文字与对手表单的提示（r13 §6.2 用户裁定：TS 隐藏页签保留 DOM，切页回来原样在；hm-ui 切页
+    /// 整页重挂）：同 `IMPORT_MSG` 放页外底账、不挂页面 Owner。提交成功清空文字（[`clear_draft`]）或用户删光即清掉。
+    static IMPORT_TEXT: ArcRwSignal<String> = ArcRwSignal::new(String::new());
+    static OPP_TEXT: ArcRwSignal<String> = ArcRwSignal::new(String::new());
+    static OPP_MSG: ArcRwSignal<Option<(bool, String)>> = ArcRwSignal::new(None);
+    /// 牌表两级重建的底账（[`list_branch`]）：上次的结构指纹与所在支。切走再切回时首次渲染随便落在哪一支都对。
+    static LIST_BRANCH: RefCell<(String, bool)> = const { RefCell::new((String::new(), false)) };
 }
 
 /// 写卡组页 `#import-msg`（壳的剪贴板横幅导入用：TS `app.ts` 的 `#clipboard-import` 也写这个槽）。
@@ -748,17 +794,29 @@ struct ImportForm {
     msg: RwSignal<Option<(bool, String)>>,
 }
 
+/// 提交成功清空表单文字：直接清底账（回包可能在切页之后才到，那时本页的句柄已随页面销毁）。
+fn clear_draft(draft: &'static LocalKey<ArcRwSignal<String>>) {
+    draft.with(|text| text.set(String::new()));
+}
+
 impl ImportForm {
-    fn new() -> Self {
-        Self::with_msg(RwSignal::new(None))
+    /// 文字与提示接页外底账（切页不丢，r13 §6.2）；`busy` 按页。
+    fn kept(text: &ArcRwSignal<String>, msg: &ArcRwSignal<Option<(bool, String)>>) -> Self {
+        Self {
+            text: RwSignal::from(text.clone()),
+            busy: RwSignal::new(false),
+            msg: RwSignal::from(msg.clone()),
+        }
     }
 
-    fn with_msg(msg: RwSignal<Option<(bool, String)>>) -> Self {
-        Self {
-            text: RwSignal::new(String::new()),
-            busy: RwSignal::new(false),
-            msg,
-        }
+    /// 我方表单（`#deck-import` / `#import-msg`；提示另由剪贴板横幅导入写）。
+    fn mine() -> Self {
+        IMPORT_TEXT.with(|text| IMPORT_MSG.with(|msg| Self::kept(text, msg)))
+    }
+
+    /// 对手表单（`#opp-deck-import` / `#opp-import-msg`）。
+    fn opp() -> Self {
+        OPP_TEXT.with(|text| OPP_MSG.with(|msg| Self::kept(text, msg)))
     }
 
     fn can_submit(self) -> bool {
@@ -780,7 +838,7 @@ fn import_mine(tr: Tr, form: ImportForm) {
                 form.msg.set(Some((true, tr.t("deck.import.ok")())));
                 // 成功文案与卡组库「使用」、剪贴板横幅同一个键（IR2-G-08）
                 toast(ToastKind::Ok, tr.t("decklib.used")());
-                form.text.set(String::new());
+                clear_draft(&IMPORT_TEXT);
             }
             Ok(r) => {
                 let err = import_err_text(tr, r.error.as_deref());
@@ -809,7 +867,7 @@ fn import_opp(tr: Tr, form: ImportForm) {
             Ok(r) if r.ok => {
                 form.msg.set(Some((true, tr.t("oppdeck.ok")())));
                 toast(ToastKind::Ok, tr.t("toast.imported")());
-                form.text.set(String::new());
+                clear_draft(&OPP_TEXT);
             }
             _ => {
                 form.msg.set(Some((false, tr.t("oppdeck.err")())));
@@ -860,9 +918,9 @@ pub fn DeckPage() -> impl IntoView {
     let ctx = use_app();
     let tr = ctx.tr;
     let frame = Memo::new(move |_| ctx.state.with(|s| DeckFrame::of(s.as_deref())));
-    // 我方表单的提示接页外底账（剪贴板横幅导入也写它）；对手表单照旧页内
-    let mine = ImportForm::with_msg(RwSignal::from(IMPORT_MSG.with(Clone::clone)));
-    let opp = ImportForm::new();
+    // 两张表单的文字与提示都接页外底账（切页不丢，r13 §6.2；我方提示剪贴板横幅导入也写）
+    let mine = ImportForm::mine();
+    let opp = ImportForm::opp();
     let import_ref = NodeRef::<leptos::html::Textarea>::new();
 
     start_analysis(frame);
@@ -897,17 +955,30 @@ pub fn DeckPage() -> impl IntoView {
         })
     };
 
+    // 牌表（`#deck-cards` 整个元素）：行是静态视图（`CardRow` 不挂闭包）。两级重建同 TS `renderDeck`——
+    // - 只有剩余张数变了：留在同一支原位重建，tachys 按值比较，只改 `×N` 文本与抽光 class（悬停锚点天然保持）；
+    // - 结构变了（换卡组 / 行集合或顺序变了）：换到另一支，tachys 跨分支 rebuild 在脱离文档时建好整个新列表再换下旧的
+    //   （tachys 0.2.18 `src/view/either.rs:38–49`），只记 2 条 childList；原位逐行改写要几十上百条。
+    // 订阅字典：行内的品质名 / 关联标记 / 分隔文案随字典换新（组件体不跟踪信号，见 `CardRow`）。
     let cards = move || {
-        frame
-            .with(|f| {
-                f.deck
-                    .as_ref()
-                    .map(|deck| deck_list_items(tr, deck))
-                    .unwrap_or_default()
-            })
+        let _dict = tr.tracked();
+        let items = frame.with(|f| {
+            f.deck
+                .as_ref()
+                .map(|deck| deck_list_items(tr, deck))
+                .unwrap_or_default()
+        });
+        let left = LIST_BRANCH.with_borrow_mut(|b| list_branch(b, &items));
+        let rows = items
             .into_iter()
             .map(|item| list_item_view(tr, item))
-            .collect_view()
+            .collect_view();
+        let list = view! { <div id="deck-cards" class="deck-list">{rows}</div> };
+        if left {
+            Either::Left(list)
+        } else {
+            Either::Right(list)
+        }
     };
 
     let matchup = Memo::new(move |_| {
@@ -984,7 +1055,7 @@ pub fn DeckPage() -> impl IntoView {
                     </div>
                 </div>
                 <div class="card" id="deck-cards-card" class:hidden=empty>
-                    <div id="deck-cards" class="deck-list">{cards}</div>
+                    {cards}
                 </div>
             </div>
             <aside class="card-grid is-sticky col-5">
@@ -1447,6 +1518,34 @@ mod tests {
         );
     }
 
+    /// w3-perf-churn：牌表两级重建——只有剩余张数变了留在原支（原位改数值），行集合 / 顺序 / 静态展示位变了换支（整块换新）。
+    #[test]
+    fn list_branch_flips_only_when_structure_changes() {
+        let tr = tr_with(&[]);
+        let deck = |cards: Vec<CardVM>| DeckVM {
+            cards,
+            ..DeckVM::default()
+        };
+        let mut last = (String::new(), false);
+        let first = list_branch(
+            &mut last,
+            &deck_list_items(tr, &deck(vec![card("A", 1, 2, 2)])),
+        );
+        assert!(first, "首个非空牌表换一次支");
+        let drawn = deck_list_items(tr, &deck(vec![card("A", 1, 2, 0)]));
+        assert_eq!(
+            list_branch(&mut last, &drawn),
+            first,
+            "只少了剩余张数：原位"
+        );
+        let more = deck_list_items(tr, &deck(vec![card("A", 1, 2, 0), card("B", 2, 1, 1)]));
+        assert_ne!(list_branch(&mut last, &more), first, "多了一行：换支");
+        let mut renamed = deck(vec![card("A", 1, 2, 0), card("B", 2, 1, 1)]);
+        renamed.cards[1].name = "改名".to_owned();
+        let flipped = list_branch(&mut last, &deck_list_items(tr, &renamed));
+        assert_eq!(flipped, first, "卡名属结构：再换一次支");
+    }
+
     #[test]
     fn import_error_text_distinguishes_unavailable() {
         let tr = tr_with(&[]);
@@ -1456,5 +1555,75 @@ mod tests {
         );
         assert_eq!(import_err_text(tr, Some("badcode")), "deck.import.err");
         assert_eq!(import_err_text(tr, None), "deck.import.err");
+    }
+
+    /// r13 §6.2 用户裁定：两张导入表单未提交的文字与对手表单的提示切页不丢（TS 隐藏页签保留 DOM）；提交成功清空文字即
+    /// 清掉底账，两张表单各记各的；`busy` 按页。页面 Owner 销毁 = 切走（页内句柄随之销毁，底账留着）。
+    #[test]
+    fn import_drafts_survive_leaving_the_page() {
+        let page = Owner::new();
+        page.with(|| {
+            let (mine, opp) = (ImportForm::mine(), ImportForm::opp());
+            mine.text.set("AAECAZ8F 我方".to_owned());
+            mine.busy.set(true);
+            opp.text.set("AAECAZ8F 对手".to_owned());
+            opp.msg.set(Some((false, "无法识别".to_owned())));
+        });
+        page.cleanup();
+
+        let back = Owner::new();
+        back.with(|| {
+            let (mine, opp) = (ImportForm::mine(), ImportForm::opp());
+            assert_eq!(
+                mine.text.get_untracked(),
+                "AAECAZ8F 我方",
+                "我方草稿切回来还在"
+            );
+            assert!(!mine.busy.get_untracked(), "busy 按页、不跨页");
+            assert_eq!(
+                opp.text.get_untracked(),
+                "AAECAZ8F 对手",
+                "对手草稿切回来还在"
+            );
+            assert_eq!(
+                opp.msg.get_untracked(),
+                Some((false, "无法识别".to_owned())),
+                "对手侧提示切回来还在"
+            );
+        });
+        back.cleanup();
+
+        // 提交成功（import_mine 的回包，可能在切页之后才到）
+        clear_draft(&IMPORT_TEXT);
+        let again = Owner::new();
+        again.with(|| {
+            assert_eq!(
+                ImportForm::mine().text.get_untracked(),
+                "",
+                "提交成功即清掉底账"
+            );
+            assert_eq!(
+                ImportForm::opp().text.get_untracked(),
+                "AAECAZ8F 对手",
+                "两张表单各记各的"
+            );
+        });
+        again.cleanup();
+
+        let src = include_str!("deck.rs");
+        let page_fn = &src[src.find("pub fn DeckPage()").expect("DeckPage 在")..];
+        assert!(
+            page_fn.contains("let mine = ImportForm::mine();")
+                && page_fn.contains("let opp = ImportForm::opp();"),
+            "卡组页的两张表单都要接底账"
+        );
+        for (submit, draft) in [
+            ("fn import_mine(", "clear_draft(&IMPORT_TEXT)"),
+            ("fn import_opp(", "clear_draft(&OPP_TEXT)"),
+        ] {
+            let body = &src[src.find(submit).expect("提交函数在")..];
+            let body = &body[..body.find("\n}\n").expect("提交函数的结尾")];
+            assert!(body.contains(draft), "{submit} 提交成功要清底账");
+        }
     }
 }

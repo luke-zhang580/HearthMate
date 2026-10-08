@@ -1,4 +1,4 @@
-/* global document, performance, window, URL, location -- 浏览器模块脚本（trunk 拷进 dist，由 index.html / overlay.html 引用），不是 Node 脚本 */
+/* global document, performance, window, URL, location, fetch, console, localStorage -- 浏览器模块脚本（trunk 拷进 dist，由 index.html / overlay.html 引用），不是 Node 脚本 */
 // hm-ui 引导脚本：trunk 的 pattern_script（见 Trunk.toml）把默认的内联 <script type="module"> 换成
 // <script type="module" src="boot.js" data-hm-boot data-js=… data-wasm=…>，这里按那两个属性加载
 // wasm-bindgen 生成的 JS 胶水并初始化 wasm（CSP script-src 'self' 不放行内联脚本）。
@@ -43,14 +43,106 @@ function wantsOverlay() {
   return label !== null && label !== 'main';
 }
 
+// 首屏预写皮肤（R13-X2；同 TS `skin.ts` primeSkinFromCache 与 src/skin.rs prime_from_cache 的口径）：主窗包在 import
+// 胶水 JS 之前就把上次生效的 token 铺到 <html> 上。此前只有挂载时的 prime_from_cache，要等 wasm 下载、编译、挂载之后才跑，
+// 浅色 / 自定义皮肤每次冷启动先看一段 tokens 默认深色。规则逐项同 TS：`hm.skin.enabled` 为 "false" 不写；`hm.skin.vars`
+// 只收键名合 `^--hm-[a-z0-9-]+$`、值是字符串且不超过 200 字的项（防被篡改的 localStorage 注入任意 CSS 属性）；
+// `hm.skin.meta` 的 base=light 挂 data-base 与 color-scheme，classScheme=frame 挂 data-class-scheme。localStorage 读不到、
+// 缓存损坏都静默跳过。悬浮层 / 状态页包不预写（TS 悬浮层本来就不调：缓存各宿主共用，面板面明暗按宿主而异）。
+// 挂载后 prime_from_cache 再按同一份缓存写一遍（幂等），并接手「上一批键」的记账。CSSOM 写法在 CSP style-src 'self' 下合法。
+function primeSkin() {
+  try {
+    if (localStorage.getItem('hm.skin.enabled') === 'false') return;
+    const raw = localStorage.getItem('hm.skin.vars');
+    if (!raw) return;
+    const vars = JSON.parse(raw);
+    if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return;
+    const root = document.documentElement;
+    for (const [key, value] of Object.entries(vars)) {
+      if (/^--hm-[a-z0-9-]+$/.test(key) && typeof value === 'string' && value.length <= 200)
+        root.style.setProperty(key, value);
+    }
+    const meta = JSON.parse(localStorage.getItem('hm.skin.meta') ?? '{}');
+    if (meta?.base === 'light') {
+      root.dataset.base = 'light';
+      root.style.setProperty('color-scheme', 'light');
+    }
+    if (meta?.classScheme === 'frame') root.dataset.classScheme = 'frame';
+  } catch {
+    // 缓存损坏 / localStorage 不可用：照常等挂载后的注入
+  }
+}
+
 let jsUrl = new URL(el?.dataset.js ?? './hm-ui.js', document.baseURI).href;
 let wasmUrl = new URL(el?.dataset.wasm ?? './hm-ui_bg.wasm', document.baseURI);
-if (el?.dataset.entry !== 'overlay' && wantsOverlay()) {
+const overlayPackage = el?.dataset.entry === 'overlay' || wantsOverlay();
+if (el?.dataset.entry !== 'overlay' && overlayPackage) {
   wasmUrl = new URL('hm-ui-overlay_bg.wasm', jsUrl);
   jsUrl = new URL('hm-ui-overlay.js', jsUrl).href;
 }
-const t0 = performance.now();
-const { default: init } = await import(jsUrl);
-await init({ module_or_path: wasmUrl });
-// 冷启动：取 JS 胶水 + 取 wasm + 编译实例化 + main() 同步部分（首帧数据是异步的，不含在内）
-window.__HM_BOOT__ = { initMs: performance.now() - t0 };
+if (!overlayPackage) primeSkin();
+// 图标 sprite（r13 w3-parity-fix P2-1）：与胶水 JS 并行取，赶在 wasm 挂载页面之前注入 body 最前——页面一挂上 `<use>`
+// 就能解析，不再先空一拍。改写同 src/boot.rs inject_icons：根元素 style="display: none" 在 CSP style-src 'self' 下
+// 被拦，换成 class="hidden"。取不到（null）就交给 boot.rs 照旧补取；boot.rs 见到 `body > svg > symbol` 就不再取。
+const icons = fetch(new URL('icons.svg', document.baseURI))
+  .then((res) => (res.ok ? res.text() : null))
+  .catch(() => null);
+// wasm 起不来（胶水 JS / wasm 404、CSP 拦下 WebAssembly 编译、wasm 校验或实例化失败、main() 同步段 panic 后 trap）时，
+// wasm 里的致命兜底（src/fatal.rs）还没装上或已随 trap 停摆（r13 w3-parity-fix P2-2）。这里尽力经 renderer_log 落主进程
+// 日志（参数形状同 fatal.rs report：{ payload: { level, message } }），再往 body 写一条静态横幅：id / 类名 / role 同
+// fatal.rs ensure_banner（banner err fatal fatal-banner），英文、中文各一句，不依赖字典；兜底内联样式经 CSSOM 写（CSP
+// style-src 'self' 下合法，与 fatal.rs FALLBACK_CSS 逐字相同）。wasm 的 panic 兜底已经挂出横幅时不覆盖它。
+const FALLBACK_CSS =
+  'position:fixed;top:0;left:0;right:0;z-index:var(--z-fatal,1100);display:flex;' +
+  'align-items:center;gap:12px;min-height:44px;padding:0 16px;' +
+  'background:var(--hm-err-soft,rgba(120,24,32,.94));color:var(--hm-err-text,#fff);' +
+  'border-bottom:1px solid var(--hm-err-line,transparent);' +
+  'font:13px/1.4 var(--hm-font,sans-serif)';
+
+function bootFailed(err) {
+  console.error('[hm-ui] boot failed', err);
+  let detail = String(err?.message ?? err ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!detail) detail = 'Unknown error';
+  try {
+    const message = `[hm-ui] boot: ${detail}${err?.stack ? `\n${err.stack}` : ''}`.slice(0, 4000);
+    window.__TAURI__?.core
+      ?.invoke?.('renderer_log', { payload: { level: 'error', message } })
+      ?.catch?.(() => {});
+  } catch {
+    // 日志通道本身失败不再上报
+  }
+  let banner = document.getElementById('fatal-banner');
+  if (banner && !banner.classList.contains('hidden')) return;
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'fatal-banner';
+    banner.className = 'banner err fatal fatal-banner';
+    banner.setAttribute('role', 'alert');
+    banner.style.cssText = FALLBACK_CSS;
+    document.body.prepend(banner);
+  }
+  const shown = detail.length > 200 ? `${detail.slice(0, 199)}…` : detail;
+  (document.getElementById('fatal-banner-text') ?? banner).textContent =
+    `HearthMate failed to start: ${shown}. Restart the app; if this keeps happening, check the logs folder. ` +
+    'HearthMate 界面启动失败，请重启应用；若持续出现，请查看日志目录。';
+  banner.classList.remove('hidden');
+}
+
+try {
+  const t0 = performance.now();
+  const { default: init } = await import(jsUrl);
+  const svg = await icons;
+  if (svg)
+    document.body.insertAdjacentHTML(
+      'afterbegin',
+      svg.replace('style="display: none"', 'class="hidden"'),
+    );
+  await init({ module_or_path: wasmUrl });
+  // 冷启动：取 JS 胶水 + 取 wasm + 编译实例化 + main() 同步部分（首帧数据是异步的，不含在内）；r13 起含等图标 sprite
+  // 与注入它（与胶水 JS 并行取，通常先到；注入原先在 main() 之后异步做）
+  window.__HM_BOOT__ = { initMs: performance.now() - t0 };
+} catch (err) {
+  bootFailed(err);
+}

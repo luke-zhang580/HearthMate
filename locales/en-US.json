@@ -1852,5 +1852,9 @@
   "status.net.cnReason.paused": "paused after repeated failures",
   "status.net.cnReason.api": "the official site returned an error",
   "status.net.cnReason.payload": "the official site’s data format changed",
-  "status.restoreFailedWhy": "Restore failed: {err}"
+  "status.restoreFailedWhy": "Restore failed: {err}",
+  "settings.schemaFailed": "Failed to load the settings list; please retry. If this keeps happening, check the logs folder",
+  "fatal.stalled": "The interface has stopped responding; reload to continue.",
+  "fatal.reload": "Reload",
+  "err.kind.otherToast": "System error (details are in the log)"
 }

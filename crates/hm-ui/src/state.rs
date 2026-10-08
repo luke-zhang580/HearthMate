@@ -45,6 +45,10 @@ use crate::i18n::{I18n, Tr};
 pub trait Frame: DeserializeOwned + Send + Sync + 'static {
     /// 帧里的界面语言（`AppState.lang`）：交付时据此切 [`Tr`]。
     fn lang(&self) -> &str;
+
+    /// 解码成功后把这一帧的原始 JSON 交过来（随后即丢弃，可以按值拿走子树、不必拷贝）：要保留某个子树原始形状的
+    /// 窗口在这里取（主窗留 `settings`，见 `app/frame.rs`）。缺省什么也不做。
+    fn keep_raw(&mut self, _frame: Value) {}
 }
 
 /// 某个窗口的整帧信号：首帧到达前为 `None`。
@@ -147,9 +151,17 @@ impl FrameMerger {
     /// `i18n` 推送：照收，年龄记下界并挂起（TS `listenOwn(I18N_CHANNEL)`）。
     pub fn on_i18n(&mut self, payload: Value) {
         if let Value::Object(map) = payload {
-            self.dict = Some(map);
+            self.adopt_dict(map);
             self.dict_seq = self.next_seq();
             self.pending_dict = true;
+        }
+    }
+
+    /// 收下一份字典；与缓存逐键相同时不置脏（w3-perf-churn：整帧补发 / 快照每次都自带同一份字典时，此前每帧都
+    /// 换一次 `Tr`，订阅字典的视图闭包——竞技场轮次列表、壳的 `<html lang>` 与标题——每帧整段重跑）。
+    fn adopt_dict(&mut self, dict: Map<String, Value>) {
+        if self.dict.as_ref() != Some(&dict) {
+            self.dict = Some(dict);
             self.dict_dirty = true;
         }
     }
@@ -210,9 +222,8 @@ impl FrameMerger {
         };
         if let Some(Value::Object(dict)) = map.remove("i18n") {
             if seq >= self.dict_seq {
-                self.dict = Some(dict);
+                self.adopt_dict(dict);
                 self.dict_seq = seq;
-                self.dict_dirty = true;
             }
         }
         for key in SHARD_KEYS {
@@ -271,24 +282,29 @@ pub fn decode_frame<F: Frame>(frame: &Value) -> Result<F, serde_json::Error> {
     F::deserialize(frame)
 }
 
-/// 把一次合帧交付写进信号：先换字典 / 语言，再换整帧。返回交付的帧是否解不出契约（调用方据此
+/// 把一次合帧交付写进信号：先换字典 / 语言，再换整帧。交付的帧解不出契约时返回解码错误（调用方据此
 /// [`FrameMerger::reject_delivery`]）。
-fn apply_delivery<F: Frame>(state: FrameSignal<F>, tr: Tr, delivery: Delivery) -> bool {
+fn apply_delivery<F: Frame>(
+    state: FrameSignal<F>,
+    tr: Tr,
+    delivery: Delivery,
+) -> Option<serde_json::Error> {
     let Delivery { frame, dict } = delivery;
     let Some(frame) = frame else {
         if let Some(dict) = dict {
             tr.set_dict(dict);
         }
-        return false;
+        return None;
     };
     match decode_frame::<F>(&frame) {
-        Ok(app) => {
+        Ok(mut app) => {
+            app.keep_raw(frame);
             match dict {
                 Some(dict) => tr.set(I18n::new(app.lang().to_owned(), dict)),
                 None => tr.set_lang(app.lang()),
             }
             state.set(Some(Arc::new(app)));
-            false
+            None
         }
         Err(err) => {
             // 首帧之前只收到热帧（分片还没到）时会走这里：等 get-state 的完整快照
@@ -296,27 +312,32 @@ fn apply_delivery<F: Frame>(state: FrameSignal<F>, tr: Tr, delivery: Delivery) -
             if let Some(dict) = dict {
                 tr.set_dict(dict);
             }
-            true
+            Some(err)
         }
     }
 }
 
-/// 交付一次合帧；帧解不出契约就退回合帧器的去重闸门（借用在交付前已放开：写信号不会同步重入合帧器）。
+/// 交付一次合帧；帧解不出契约就退回合帧器的去重闸门（借用在交付前已放开：写信号不会同步重入合帧器），并把解码错误
+/// 交回调用方。
 fn deliver_to<F: Frame>(
     merger: &RefCell<FrameMerger>,
     state: FrameSignal<F>,
     tr: Tr,
     delivery: Delivery,
-) {
-    if apply_delivery(state, tr, delivery) {
+) -> Option<serde_json::Error> {
+    let rejected = apply_delivery(state, tr, delivery);
+    if rejected.is_some() {
         merger.borrow_mut().reject_delivery();
     }
+    rejected
 }
 
 /// 接宿主（w0-channel §2 的顺序）：订阅三条流（每窗 Channel，失败回落事件）→ `get-state` 首帧 →
 /// `renderer-ready`（等订阅生效后再发：宿主据此把整份快照补发进这条订阅，防订阅窗口期漏帧）。
 /// `get-state` 失败即初始化失败（TS `main().catch(showFatalBanner(err, 'init'))`），交给 `on_init_error`
-/// 落致命横幅；订阅失败时不发 `renderer-ready`（同 TS：`ready` 拒绝则补发请求不出）。
+/// 落致命横幅；`get-state` 的完整快照合帧后仍解不进本窗口的解码类型（契约漂移，不是「分片还没到」）同样交给它
+/// （横幅 + `renderer-log`；r13 w3-parity-fix P3，此前只进控制台、整窗停在空壳）。热帧解码失败维持只 warn、等下一帧。
+/// 订阅失败时不发 `renderer-ready`（同 TS：`ready` 拒绝则补发请求不出）。
 fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(String)>) {
     let merger = Rc::new(RefCell::new(FrameMerger::default()));
     leptos::task::spawn_local(async move {
@@ -324,7 +345,8 @@ fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(
             let merger = Rc::clone(&merger);
             move |msg: FrameMsg| {
                 let delivery = merger.borrow_mut().feed(msg);
-                deliver_to(&merger, state, tr, delivery);
+                // 热帧解不出（首帧前分片还没到）：已退回闸门，等快照 / 分片补齐
+                let _rejected = deliver_to(&merger, state, tr, delivery);
             }
         };
         let subscribed = match bridge::subscribe_frames(feed).await {
@@ -337,10 +359,12 @@ fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(
                 false
             }
         };
-        match bridge::cmd::<(), Value>("get-state", &()).await {
+        match bridge::call("get-state", Value::Null).await {
             Ok(snapshot) => {
                 let delivery = merger.borrow_mut().on_snapshot(snapshot);
-                deliver_to(&merger, state, tr, delivery);
+                if let Some(err) = deliver_to(&merger, state, tr, delivery) {
+                    on_init_error(bridge::BridgeError::Decode(err.to_string()).to_string());
+                }
             }
             Err(err) => {
                 leptos::logging::warn!("[hm-ui] get-state 失败：{err}");
@@ -479,6 +503,44 @@ mod tests {
         );
     }
 
+    /// r13 w3-parity-fix P3（a9a46a2e；R13-X5 补用例）：`get-state` 的完整快照合帧后仍解不进本窗口的类型（契约漂移，
+    /// 不是「分片还没到」）——`deliver_to` 把解码错误交回、帧不上屏、退回合帧闸门（之后契约完整的同 seq 快照照常交付）；
+    /// `start_host` 的快照分支据此经 `on_init_error` 挂 `fatal.init` 横幅并落 `renderer-log`（热帧分支仍只 warn）。
+    #[test]
+    fn drifted_snapshot_reports_decode_error_and_rearms_the_gate() {
+        let merger = RefCell::new(FrameMerger::default());
+        let state: FrameSignal<MainState> = RwSignal::new(None);
+        let tr = Tr::default();
+        let mut drifted = sample();
+        drifted["hs"] = json!("not an HsVM");
+        let delivery = merger.borrow_mut().on_snapshot(drifted);
+        assert!(
+            deliver_to(&merger, state, tr, delivery).is_some(),
+            "契约漂移：交回解码错误"
+        );
+        assert!(state.get_untracked().is_none(), "解不出的帧不上屏");
+        let delivery = merger.borrow_mut().on_snapshot(sample());
+        assert!(deliver_to(&merger, state, tr, delivery).is_none());
+        assert_eq!(
+            state.get_untracked().map(|s| s.seq),
+            Some(17),
+            "闸门已退回：同 seq 的完整快照照常交付"
+        );
+
+        let src = include_str!("state.rs");
+        let at = src.find("fn start_host<F: Frame>(").expect("start_host 在");
+        let host = &src[at..at + src[at..].find("\n}\n").expect("start_host 的结尾")];
+        let snapshot = host.find("Ok(snapshot) =>").expect("get-state 快照分支");
+        let report = host
+            .find("on_init_error(bridge::BridgeError::Decode(")
+            .expect("快照解不进契约要交给 on_init_error（fatal.init 横幅 + renderer-log）");
+        assert!(snapshot < report);
+        assert!(
+            host.contains("let _rejected = deliver_to("),
+            "热帧解码失败只退回闸门、不挂横幅"
+        );
+    }
+
     #[test]
     fn stale_and_duplicate_frames_are_dropped() {
         let mut m = FrameMerger::default();
@@ -537,6 +599,29 @@ mod tests {
             d.dict.expect("字典").get("a.b").map(String::as_str),
             Some("c")
         );
+    }
+
+    /// w3-perf-churn：每帧都自带同一份字典（整帧补发、get-state 回包、D2 替身的 `state` 推送）时只在首帧交付字典；
+    /// 内容变了（同 seq 快照 / `i18n` 推送 / 带新字典的帧）照常交付。
+    #[test]
+    fn identical_dict_is_not_redelivered() {
+        let mut m = FrameMerger::default();
+        assert!(m.on_snapshot(sample()).dict.is_some(), "首帧带字典");
+        let mut again = sample();
+        again["seq"] = json!(18);
+        let d = m.on_state(again);
+        assert!(d.frame.is_some(), "帧照常交付");
+        assert!(d.dict.is_none(), "字典逐键相同不再交付");
+        m.on_i18n(sample()["i18n"].clone());
+        assert!(
+            m.on_state(hot(sample(), 19)).dict.is_none(),
+            "同内容的 i18n 推送不再交付"
+        );
+        let mut changed = sample();
+        changed["seq"] = json!(20);
+        changed["i18n"]["status.title"] = json!("Status");
+        let dict = m.on_state(changed).dict.expect("内容变了照常交付");
+        assert_eq!(dict.get("status.title").map(String::as_str), Some("Status"));
     }
 
     #[test]

@@ -19,9 +19,15 @@
  * （`.github/workflows/cascade-smoke.yml`）或人工本机执行，不在本仓库任何 `npm test` /
  * `cargo test` 门禁路径上，也不需要实现代理跑它来验证自己的改动。
  *
- * 用法：`node scripts/cascade-smoke/run.mjs`（需要先 `npm run build && npm run stage:tauri`
- * 产出 `dist/tauri`，并安装 `playwright-core` + Chromium，见工作流文件）；
- * 跑完 `node scripts/cascade-smoke/summarize.mjs` 把 `out/summary.json` 汇总成 PASS / FAIL 表。
+ * 用法：`node scripts/cascade-smoke/run.mjs [--main ts|wasm]`（需要先
+ * `npm run build:ui && npm run build && npm run stage:tauri` 产出 `dist/tauri`，并安装 `playwright-core` + Chromium，
+ * 见工作流文件）；跑完 `node scripts/cascade-smoke/summarize.mjs` 把 `out/summary.json` 汇总成 PASS / FAIL 表。
+ *
+ * 主窗（r13 w3-switch）：缺省开 tauri.conf.json 的主窗（现为 WASM 主窗 `index.html`），`--main ts`（或
+ * `HM_SMOKE_MAIN=ts`）开 TS 主窗 `renderer/index.html` 作对照——两者 DOM / 类名 1:1，断言与选择器不分构建；
+ * 悬浮层几何五条始终开 TS 的 `renderer/overlay.html`。每条结果带 `main` 字段记本次开的是哪个。
+ * WASM 设置页的行由宿主 `get-settings-ui-schema` 下发：设置页四条（`needsSettingsSchema`）在 WASM 主窗上要
+ * `HM_SMOKE_SETTINGS_SCHEMA=<宿主 settings_ui_schema() 产出的 JSON>`，没给时记 SKIP（`skip: true`，不算失败）。
  * 退出码：任一断言未过 → 1。工作流里本步是 step 级 continue-on-error，失败由 summarize.mjs
  * 写进作业摘要与 ::error 注解（IR-E2-08-r2：此前作业级兜底让失败在 PR 上显示成绿）。
  *
@@ -34,21 +40,35 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { OVERLAY_PAGE } from '../lib/mainWindow.mjs';
 import { startServer } from './server.mjs';
-import { launch, openScenario, settle } from './harness.mjs';
+import { MAIN_BUILD, MAIN_PAGE, launch, openScenario, settle } from './harness.mjs';
 import { scenario as buildScenario } from './scenarios.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DIST = path.join(REPO_ROOT, 'dist/tauri');
 const OUT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'out');
 
-if (!fs.existsSync(path.join(DIST, 'renderer', 'index.html'))) {
-  console.error(
-    `[cascade-smoke] ${path.join(DIST, 'renderer/index.html')} 不存在——先跑 ` +
-      '"npm run build && npm run stage:tauri" 产出前端产物',
-  );
-  process.exit(2);
+for (const page of [MAIN_PAGE, OVERLAY_PAGE]) {
+  if (!fs.existsSync(path.join(DIST, page))) {
+    console.error(
+      `[cascade-smoke] ${path.join(DIST, page)} 不存在——先跑 ` +
+        '"npm run build:ui && npm run build && npm run stage:tauri" 产出前端产物' +
+        '（WASM 主窗页只在 tauri.conf.json 主窗 url = index.html 时装配）',
+    );
+    process.exit(2);
+  }
 }
+
+/**
+ * 设置页宿主元数据（WASM 设置页的行由 `get-settings-ui-schema` 下发）：`HM_SMOKE_SETTINGS_SCHEMA` 指向宿主
+ * `settings_ui_schema()` 真实产出的 JSON（回包整形，替身原样回给页面）；没给为 null。
+ */
+const SETTINGS_SCHEMA = (() => {
+  const file = process.env.HM_SMOKE_SETTINGS_SCHEMA;
+  if (!file) return null;
+  return JSON.parse(fs.readFileSync(path.resolve(file), 'utf8'));
+})();
 
 async function withPage(browser, origin, name, opts, run) {
   const sc = buildScenario(name, {
@@ -56,6 +76,7 @@ async function withPage(browser, origin, name, opts, run) {
     lang: opts.lang || 'zh-CN',
     settings: opts.settings,
   });
+  if (SETTINGS_SCHEMA) sc.settingsUiSchema = SETTINGS_SCHEMA;
   const { page } = await openScenario(browser, {
     origin,
     scenario: sc,
@@ -587,6 +608,7 @@ const checks = [
   /* ───────── IR2（r7-uicss，第五波）：主窗布局 / 对比度的真层叠复核 ───────── */
   {
     id: 'IR2-E-07',
+    needsSettingsSchema: true,
     title: '计数器表头「我 / 对手」各落在对应下拉列正上方（专家模式设置页，1000×700 zh / en）',
     async run(browser, origin) {
       const detail = [];
@@ -646,6 +668,7 @@ const checks = [
   },
   {
     id: 'IR2-E-04',
+    needsSettingsSchema: true,
     title:
       '设置页依赖未开启的行：说明段 / 行名的透明度链为 1（不再整行 .45），行名与说明同为三级字色',
     async run(browser, origin) {
@@ -704,6 +727,7 @@ const checks = [
   },
   {
     id: 'IR2-E-31',
+    needsSettingsSchema: true,
     // 审阅时「悬浮层不透明度 / 缩放 / 字号」在外观组、缩进挂在「强调色」下；IR2-G-23 起两种模式都归悬浮层组、
     // 紧跟「启用游戏内悬浮层」（raw 验收的另一条路「挪到悬浮层组」），判据改为与同组依赖行同一起点
     title:
@@ -751,6 +775,7 @@ const checks = [
   },
   {
     id: 'IR2-E-05',
+    needsSettingsSchema: true,
     title: '取色行「恢复默认」是 ≥24×24 的图标按钮且带 tooltip（强调色 / 背景色两枚）',
     async run(browser, origin) {
       return withPage(
@@ -1258,18 +1283,35 @@ checks.push(
 async function main() {
   fs.rmSync(OUT_DIR, { recursive: true, force: true });
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  const { server, origin } = await startServer({ root: DIST });
+  const { server, origin } = await startServer({ root: DIST, index: MAIN_PAGE });
   const browser = await launch();
   const results = [];
+  console.log(`[cascade-smoke] 主窗：${MAIN_BUILD}（${MAIN_PAGE}），悬浮层：${OVERLAY_PAGE}`);
   try {
     for (const check of checks) {
+      if (check.needsSettingsSchema && MAIN_BUILD === 'wasm' && !SETTINGS_SCHEMA) {
+        results.push({
+          id: check.id,
+          title: check.title,
+          main: MAIN_BUILD,
+          pass: false,
+          skip: true,
+          detail: {
+            reason:
+              'WASM 设置页的行由宿主 get-settings-ui-schema 下发，替身没有这份回包：' +
+              '设 HM_SMOKE_SETTINGS_SCHEMA=<settings_ui_schema() 产出的 JSON> 再跑',
+          },
+          expect: '（未跑）',
+        });
+        continue;
+      }
       let outcome;
       try {
         outcome = await check.run(browser, origin);
       } catch (err) {
         outcome = { pass: false, detail: { error: String(err && err.stack ? err.stack : err) } };
       }
-      results.push({ id: check.id, title: check.title, ...outcome });
+      results.push({ id: check.id, title: check.title, main: MAIN_BUILD, ...outcome });
     }
   } finally {
     await browser.close();
@@ -1278,14 +1320,20 @@ async function main() {
 
   fs.writeFileSync(path.join(OUT_DIR, 'summary.json'), JSON.stringify(results, null, 2));
   let bad = 0;
+  let skipped = 0;
   for (const r of results) {
-    const mark = r.pass ? 'PASS' : 'FAIL';
-    if (!r.pass) bad += 1;
+    const mark = r.pass ? 'PASS' : r.skip ? 'SKIP' : 'FAIL';
+    if (r.skip) skipped += 1;
+    else if (!r.pass) bad += 1;
     console.log(`[${mark}] ${r.id} ${r.title}`);
     console.log(`       期望: ${r.expect ?? ''}`);
     console.log(`       实测: ${JSON.stringify(r.detail)}`);
   }
-  console.log(`\ncascade-smoke: ${results.length - bad}/${results.length} passed`);
+  const ran = results.length - skipped;
+  console.log(
+    `\ncascade-smoke（主窗 ${MAIN_BUILD}）: ${ran - bad}/${ran} passed` +
+      (skipped ? `，${skipped} 条 SKIP` : ''),
+  );
   if (bad > 0) process.exitCode = 1;
 }
 

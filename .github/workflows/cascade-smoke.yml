@@ -7,6 +7,10 @@
 #
 # 不进 release.yml 的 ci-gate 清单：`src/test/ciWorkflows.test.ts` 的必需项清单只扫描
 # ci.yml / rust.yml 两个文件，本工作流刻意单开一个文件，不在扫描范围内，两头都不用为它改动。
+# 2026-10-07（r13 w3-switch）：主窗切到 WASM（hm-ui）。套件缺省开 tauri.conf.json 的主窗（出货的那个，现为
+# WASM 主窗 `index.html`），悬浮层几何五条照旧开 TS 的 `renderer/overlay.html`；本机要对照 TS 主窗时
+# `node scripts/cascade-smoke/run.mjs --main ts`（TS 主窗本波仍随 stage 产出）。设置页四条在 WASM 主窗上要宿主
+# `settings_ui_schema()` 的真实产出（环境变量 HM_SMOKE_SETTINGS_SCHEMA 指向 JSON），CI 没有这份夹具时记 SKIP（不算失败）。
 # 可选但失败可见（IR-E2-08-r2）：Chromium 渲染 + 字体度量比源码锁脆弱，先作为可选信号跑几轮观察
 # 稳定性，所以不做必需检查——但也不能再像作业级 `continue-on-error: true` 那样让失败在 PR 检查面上
 # 显示成绿。现在拆成两步：「Run cascade smoke」是 step 级 continue-on-error（作业不红、不进
@@ -25,6 +29,12 @@ on:
       - 'src/renderer/**'
       - 'src/shared/**'
       - 'locales/**'
+      - 'crates/hm-ui/**'
+      - 'crates/hm-contract/**'
+      - 'crates/hm-app/tauri.conf.json'
+      - 'scripts/build-ui.mjs'
+      - 'scripts/stage-tauri-frontend.mjs'
+      - 'scripts/lib/mainWindow.mjs'
       - 'scripts/cascade-smoke/**'
       - '.github/workflows/cascade-smoke.yml'
   pull_request:
@@ -32,6 +42,12 @@ on:
       - 'src/renderer/**'
       - 'src/shared/**'
       - 'locales/**'
+      - 'crates/hm-ui/**'
+      - 'crates/hm-contract/**'
+      - 'crates/hm-app/tauri.conf.json'
+      - 'scripts/build-ui.mjs'
+      - 'scripts/stage-tauri-frontend.mjs'
+      - 'scripts/lib/mainWindow.mjs'
       - 'scripts/cascade-smoke/**'
       - '.github/workflows/cascade-smoke.yml'
 
@@ -46,7 +62,9 @@ jobs:
   cascade-smoke:
     name: cascade smoke (chromium, optional)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # r13 w3-switch：多了 hm-ui 的 release 构建（与出货同口径：fat LTO + wasm-opt）与源码装 trunk（rust-cache 命中后
+    # 跳过）——15 → 45
+    timeout-minutes: 45
     # 不再是作业级 continue-on-error（见头注释）：只有下面两步各自 continue-on-error。
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -56,6 +74,32 @@ jobs:
           cache: npm
       - name: Install node deps
         run: npm ci --ignore-scripts
+      # r13 w3-switch：冒烟开的是 WASM 主窗，要 hm-ui release 产物（与出货同口径）。工具链按 rust-toolchain.toml
+      # 装并加 wasm32；trunk 钉 0.21.14，装进 ~/.cargo/bin 由 rust-cache 缓存；wasm-bindgen-cli / binaryen 由 trunk
+      # 从 GitHub Releases 下载到 ~/.cache/trunk，经 cache-directories 一并缓存。
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: 'crates/hm-ui -> target'
+          cache-directories: ~/.cache/trunk
+          cache-on-failure: true
+      - name: Install trunk
+        shell: bash
+        run: |
+          if trunk --version 2>/dev/null | grep -qx 'trunk 0.21.14'; then
+            echo "trunk 0.21.14 已在缓存里"
+          else
+            cargo install trunk --version 0.21.14 --locked
+          fi
+      - name: Build hm-ui (main window, release)
+        run: npm run build:ui
       # frontendDist（dist/tauri）：同 rust.yml linux 作业，冒烟要加载真实构建产物，不是源码。
       - name: Build renderer (frontendDist)
         run: npm run build && npm run stage:tauri

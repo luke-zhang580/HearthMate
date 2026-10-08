@@ -16,24 +16,45 @@
 // `IPC_COMMANDS`：与 `hm_app::ipc` 同源（`src/ipc/commands.rs`，AR-13）。
 include!("src/ipc/commands.rs");
 
+/// 主窗入口（相对 frontendDist）：跟 `tauri.conf.json` 主窗的 `url` 走——WASM 主窗 `index.html`，回退时 TS 主窗
+/// `renderer/index.html`（r13 w3-switch：回退只改 tauri.conf.json 那一行，这里不用跟着改）。
+///
+/// build-dependencies 只有 tauri-build，不为一个字段引 JSON 解析库：逐个看 `"url"` 键的值，认出 TS 主窗就用它，
+/// 否则按 WASM 主窗。配置里只有主窗一扇窗写 `url`，且取值只在这两者之间（`windows.rs` 的
+/// `tauri_conf_main_window_is_one_of_the_two_pages` 锁住）。
+fn main_entry(conf: &str) -> &'static str {
+    let ts = conf.split("\"url\"").skip(1).any(|rest| {
+        rest.trim_start()
+            .strip_prefix(':')
+            .is_some_and(|v| v.trim_start().starts_with("\"renderer/index.html\""))
+    });
+    if ts {
+        "renderer/index.html"
+    } else {
+        "index.html"
+    }
+}
+
 /// 前端产物缺失时给出可读报错（EN-16）。
 ///
 /// 否则 `tauri::generate_context!` 会在编译 lib 时报一句「proc macro panicked」，
-/// 看不出要先装配前端。判据选主窗入口（`tauri.conf.json` 的 `app.windows[0].url`）。
+/// 看不出要先装配前端。判据选主窗入口（`tauri.conf.json` 的 `app.windows[0].url`，见 [`main_entry`]）。
 fn ensure_frontend_dist() {
     let manifest_dir = std::path::PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| ".".into()),
     );
+    let conf = std::fs::read_to_string(manifest_dir.join("tauri.conf.json")).unwrap_or_default();
     let dist = manifest_dir.join("../../dist/tauri");
-    let entry = dist.join("renderer/index.html");
+    let entry = dist.join(main_entry(&conf));
     if entry.is_file() {
         return;
     }
     eprintln!(
         "\n\nerror: 缺少前端产物 {}\n\n\
          hm-app 在编译期内嵌 frontendDist（tauri.conf.json 的 build.frontendDist = ../../dist/tauri），\n\
-         请先在仓库根执行：\n\n    npm run build && npm run stage:tauri\n\n\
-         （npm run build 只出 dist/{{renderer,shared}}，stage:tauri 才把两棵树并成 dist/tauri）\n",
+         请先在仓库根执行：\n\n    npm run build:ui && npm run build && npm run stage:tauri\n\n\
+         （build:ui 出 hm-ui 主窗包 crates/hm-ui/dist，npm run build 只出 dist/{{renderer,shared}}，\n\
+         stage:tauri 才把它们并成 dist/tauri；主窗是 TS 时 build:ui 自动跳过）\n",
         entry.display()
     );
     std::process::exit(1);
@@ -81,13 +102,15 @@ fn warn_if_stage_is_stale(dist: &std::path::Path) {
             .iter()
             .any(|ext| name.ends_with(ext))
     };
+    // hm-ui 主窗包（r13 w3-switch）：build:ui 之后没重新装配同样算过期
     let source = newest_mtime(&dist.join("renderer"), &|_| false)
-        .max(newest_mtime(&dist.join("shared"), &shared_skip));
+        .max(newest_mtime(&dist.join("shared"), &shared_skip))
+        .max(newest_mtime(&dist.join("../crates/hm-ui/dist"), &|_| false));
     let staged = newest_mtime(&dist.join("tauri"), &|_| false);
     if let (Some(source), Some(staged)) = (source, staged) {
         if source > staged {
             println!(
-                "cargo:warning=dist/renderer 或 dist/shared 比 dist/tauri 新：hm-app 内嵌的是上一次装配的旧前端。\
+                "cargo:warning=dist/renderer、dist/shared 或 crates/hm-ui/dist 比 dist/tauri 新：hm-app 内嵌的是上一次装配的旧前端。\
                  请在仓库根执行 npm run stage:tauri（或 npm run build，末尾已含装配）后再编译"
             );
         }
@@ -212,6 +235,9 @@ fn main() {
     // 源树变了也要重跑本脚本，才能发现「改了前端没装配」（C3-21）
     println!("cargo:rerun-if-changed=../../dist/renderer");
     println!("cargo:rerun-if-changed=../../dist/shared");
+    println!("cargo:rerun-if-changed=../hm-ui/dist");
+    // 主窗入口跟 tauri.conf.json 主窗 url 走（main_entry）
+    println!("cargo:rerun-if-changed=tauri.conf.json");
     let manifest_dir = std::path::PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| ".".into()),
     );

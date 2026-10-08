@@ -117,7 +117,9 @@ test('同一份皮肤设置：照宿主 SkinVM（Rust 向量）写出的文档�
           m.applySkinFromSettings({ ...c.settings });
         });
         const viaVm = await inject(host, systemLight, (m) => {
-          assert.notEqual(m.applySkinVMIfChanged(c.vm), null, `${where}：VM 首帧没注入`);
+          // null = 守卫判「没变」，false = 形状闸拒收（Rust 产出的分片必须原样通过）
+          const applied = m.applySkinVMIfChanged(c.vm);
+          assert.ok(applied !== null && applied !== false, `${where}：VM 首帧没注入（${applied}）`);
         });
         assert.ok(legacy.style.includes('--hm-accent'), `${where}：旧路径没写令牌，对拍不作数`);
         assert.equal(

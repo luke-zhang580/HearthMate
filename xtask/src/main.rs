@@ -5,6 +5,9 @@
 //! 每个任务与对应的 JS 脚本同输入同退出码、同报错文本（迁移期两版并存，编排者对跑比较；CI 暂不切换）。
 //! 对跑时直接执行构建出的二进制（`cargo run` 自己会往 stderr 打 Compiling / Running 行）。
 
+#[cfg(test)]
+mod js_consts;
+mod main_window;
 mod tasks;
 mod util;
 
@@ -56,6 +59,11 @@ const TASKS: &[Task] = &[
         names: &["installer-size", "check-installer-size"],
         run: tasks::installer_size::run,
         about: "安装包体积预算（scripts/check-installer-size.mjs）",
+    },
+    Task {
+        names: &["ui-size", "check-ui-size"],
+        run: tasks::ui_size::run,
+        about: "hm-ui 两包体积门禁与棘轮，--update / --base；主窗为 TS 时跳过、--force 照量（scripts/check-ui-size.mjs）",
     },
     Task {
         names: &[

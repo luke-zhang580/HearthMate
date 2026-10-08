@@ -2,6 +2,8 @@
 # 成本控制：ubuntu 作业（1x 计费，windows 才是 2x）、同一分支的旧运行自动取消、15 分钟硬上限。
 # 本工作流只管 TypeScript 侧（src/renderer、src/shared、src/test、scripts）；crates/** 的
 # fmt / clippy / test 与 Tauri 出包在 .github/workflows/rust.yml。
+# 2026-10-07（r13 w3-switch）：主窗切到 WASM（hm-ui）后 npm run build 末段的 verify / stage 要 hm-ui 产物，
+# 这里先用 trunk 的 debug 档出一份（见「Build hm-ui」步骤），因此本作业也装 Rust 工具链 + wasm32 + trunk。
 # 历史上的完整 Windows 双矩阵 + 打包 + smoke 版本见 `git show ca826d8:.github/workflows/ci.yml`。
 #
 # 2026-09-19（docs/12 §5 Q1）：触发范围从「只 master push / PR」扩到全部分支——feature
@@ -35,7 +37,9 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # r13 w3-switch：多了 hm-ui 的 debug 构建。冷缓存（源码装 trunk 约 8–12 分钟 + hm-ui 依赖）要 25 分钟上下，
+    # 命中 rust-cache 后只多 2–4 分钟；15 → 40，超时只是止损上限
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -69,6 +73,38 @@ jobs:
           retention-days: 14
           # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
           overwrite: true
+      # r13 w3-switch：主窗是 WASM（tauri.conf.json 主窗 url = index.html），npm run build 末段的
+      # verify-production-build / stage-tauri-frontend 要 crates/hm-ui/dist。本作业只核「产物能出、自检能过」，
+      # 用 trunk 的 debug 档（--dev：不跑 fat LTO / wasm-opt）；release 档与体积在 rust.yml 的 windows 出包作业与
+      # 编排者的 ui-gate。工具链按 rust-toolchain.toml 装并加 wasm32 目标；trunk 钉 0.21.14（Trunk.toml 的
+      # trunk-version >=0.21.14 实际所用版本），装进 ~/.cargo/bin、由 rust-cache 缓存，命中即跳过源码编译。
+      # wasm-bindgen-cli 0.2.128（按 crates/hm-ui/Cargo.lock）与 binaryen version_123（Trunk.toml，debug 档不用）
+      # 由 trunk 首次构建时从 GitHub Releases 下载到 ~/.cache/trunk，经 rust-cache 的 cache-directories 一并缓存。
+      # CI 环境下 build:ui 自动加 --locked：crates/hm-ui/Cargo.lock 没跟上即红，不在 runner 上悄悄改锁。
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          # hm-ui 是独立工作区（根 Cargo.toml 的 exclude），目标目录在 crates/hm-ui/target
+          workspaces: 'crates/hm-ui -> target'
+          cache-directories: ~/.cache/trunk
+          cache-on-failure: true
+      - name: Install trunk
+        shell: bash
+        run: |
+          if trunk --version 2>/dev/null | grep -qx 'trunk 0.21.14'; then
+            echo "trunk 0.21.14 已在缓存里"
+          else
+            cargo install trunk --version 0.21.14 --locked
+          fi
+      - name: Build hm-ui (main window, trunk debug)
+        run: npm run build:ui -- --dev
       - run: npm run build
       # EN-14：lint / test / build 都不该让工作区变脏（含未跟踪文件；dist 等产物已在 .gitignore）
       - name: Working tree must stay clean

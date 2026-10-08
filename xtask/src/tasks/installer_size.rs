@@ -136,7 +136,7 @@ fn list_installers(bundle_dir: &Path) -> crate::Result<Vec<(PathBuf, u64)>> {
 
 /// 读仓库里的基线文件；缺失 / 形状不对返回 None。
 fn read_baseline() -> crate::Result<Option<Baseline>> {
-    let file = util::repo_root().join(BASELINE_FILE);
+    let file = util::repo_root()?.join(BASELINE_FILE);
     if !file.exists() {
         return Ok(None);
     }
@@ -211,6 +211,21 @@ mod tests {
     use super::*;
 
     const MIB: f64 = 1024.0 * 1024.0;
+
+    /// r13-xtask ③：体积总闸、基线文件、默认余量与 JS 版同值（一边改了另一边没改即红）。
+    #[test]
+    fn constants_match_js() {
+        use crate::js_consts;
+        let js = js_consts::script("check-installer-size.mjs");
+        assert_eq!(
+            js_consts::integer(&js, "INSTALLER_MAX_BYTES"),
+            INSTALLER_MAX_BYTES
+        );
+        assert_eq!(js_consts::string(&js, "BASELINE_FILE"), BASELINE_FILE);
+        assert!(
+            (js_consts::float(&js, "DEFAULT_HEADROOM") - DEFAULT_HEADROOM).abs() < f64::EPSILON
+        );
+    }
 
     /// 平移 `src/test/installerHardening.test.ts`「IR2-H-16 按实测基线收紧」。
     #[test]

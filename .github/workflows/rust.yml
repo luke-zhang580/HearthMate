@@ -79,7 +79,8 @@ jobs:
     # EN-13c：覆盖率要再编一遍插桩版工作区（cargo-llvm-cov 用独立的 target/llvm-cov-target），
     # 30 → 45 分钟。WP-0B：私有仓库标准 runner 是 2 核，冷缓存下 clippy + test + 插桩再编一遍估 40 分钟上下，
     # 45 分钟没有余量；超时的运行存不下缓存，下一次照样冷——45 → 60，超时只是止损上限
-    timeout-minutes: 60
+    # r13 w3-switch：前端产物多了 hm-ui（trunk debug 档），冷缓存再加 10 分钟上下（源码装 trunk + hm-ui 依赖）——60 → 75
+    timeout-minutes: 75
     env:
       # 磁盘：clippy 产物 + 几十个各自静态链接 tauri / reqwest / aws-lc 的测试二进制（全量 debuginfo）
       # + llvm-cov 的插桩再编一遍，ubuntu runner 自带的空闲盘撑不住——run 13 在 cargo test 链接
@@ -105,11 +106,6 @@ jobs:
       # 也得先把前端产物生出来。
       - name: Install node deps
         run: npm ci --ignore-scripts
-      # `npm run build` 只出 dist/{renderer,shared}；frontendDist 指的是
-      # `stage:tauri` 并出来的 dist/tauri（两棵树并一棵，见 scripts/stage-tauri-frontend.mjs）。
-      # 少了第二步 hm-app 直接编不过。
-      - name: Build renderer (frontendDist)
-        run: npm run build && npm run stage:tauri
       # EN-10：工具链版本只在 rust-toolchain.toml 写一处，这里读出来交给安装动作
       - name: Read pinned toolchain
         id: toolchain
@@ -120,12 +116,37 @@ jobs:
           toolchain: ${{ steps.toolchain.outputs.channel }}
           # llvm-tools-preview：cargo-llvm-cov 要它的 llvm-profdata / llvm-cov（EN-13c）
           components: rustfmt, clippy, llvm-tools-preview
+          # r13 w3-switch：hm-ui 主窗包（WASM）进 frontendDist
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: '. -> target'
+          # hm-ui 是独立工作区（根 Cargo.toml 的 exclude），依赖产物在 crates/hm-ui/target，单列一行
+          workspaces: |
+            . -> target
+            crates/hm-ui -> target
+          # trunk 首次构建时从 GitHub Releases 下载的 wasm-bindgen-cli（按 hm-ui 的 Cargo.lock）/ binaryen（Trunk.toml）
+          cache-directories: ~/.cache/trunk
           # 缺省只在作业成功时存缓存：后面的步骤（装包 smoke、覆盖率…）一红，依赖产物就白编了，
           # 下一次（含「重跑失败作业」）又是冷编译。只缓存依赖、不缓存工作区 crate，存失败现场也安全
           cache-on-failure: true
+      # r13 w3-switch：主窗是 WASM（tauri.conf.json 主窗 url = index.html），stage:tauri 要 crates/hm-ui/dist。
+      # trunk 钉 0.21.14（Trunk.toml 的 trunk-version >=0.21.14 实际所用版本），rust-cache 缓存 ~/.cargo/bin，命中即跳过
+      # 源码编译；本作业只编译 / clippy / 测 hm-app，hm-ui 用 debug 档（--dev，不跑 fat LTO / wasm-opt）
+      - name: Install trunk
+        shell: bash
+        run: |
+          if trunk --version 2>/dev/null | grep -qx 'trunk 0.21.14'; then
+            echo "trunk 0.21.14 已在缓存里"
+          else
+            cargo install trunk --version 0.21.14 --locked
+          fi
+      - name: Build hm-ui (main window, trunk debug)
+        run: npm run build:ui -- --dev
+      # `npm run build` 只出 dist/{renderer,shared}；frontendDist 指的是
+      # `stage:tauri` 并出来的 dist/tauri（两棵树 + hm-ui 主窗包并一棵，见 scripts/stage-tauri-frontend.mjs）。
+      # 少了这一步 hm-app 直接编不过。
+      - name: Build renderer (frontendDist)
+        run: npm run build && npm run stage:tauri
       # 预编译二进制，不走 cargo install 源码编译
       - uses: taiki-e/install-action@dfae9bf3d6f6c6f20ef4ebb3486c01a51341ff12 # v2.87.18
         with:
@@ -194,7 +215,8 @@ jobs:
   windows-clippy:
     name: clippy (x86_64-pc-windows-gnu, cross)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # r13 w3-switch：前端产物多了 hm-ui（trunk debug 档），冷缓存再加 10 分钟上下——30 → 45
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -203,9 +225,6 @@ jobs:
           cache: npm
       - name: Install node deps
         run: npm ci --ignore-scripts
-      # 同 linux 作业：`generate_context!` 在编译期（check 也算）就要 frontendDist（dist/tauri）
-      - name: Build renderer (frontendDist)
-        run: npm run build && npm run stage:tauri
       - name: Read pinned toolchain
         id: toolchain
         shell: bash
@@ -213,14 +232,32 @@ jobs:
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
-          targets: x86_64-pc-windows-gnu
+          # wasm32：hm-ui 主窗包（r13 w3-switch，同 linux 作业）
+          targets: x86_64-pc-windows-gnu, wasm32-unknown-unknown
           components: clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: '. -> target'
+          workspaces: |
+            . -> target
+            crates/hm-ui -> target
+          cache-directories: ~/.cache/trunk
           # 缺省只在作业成功时存缓存：后面的步骤（装包 smoke、覆盖率…）一红，依赖产物就白编了，
           # 下一次（含「重跑失败作业」）又是冷编译。只缓存依赖、不缓存工作区 crate，存失败现场也安全
           cache-on-failure: true
+      # 同 linux 作业：`generate_context!` 在编译期（check 也算）就要 frontendDist（dist/tauri），
+      # 主窗是 WASM 时 stage:tauri 还要 hm-ui 产物（trunk debug 档即可）
+      - name: Install trunk
+        shell: bash
+        run: |
+          if trunk --version 2>/dev/null | grep -qx 'trunk 0.21.14'; then
+            echo "trunk 0.21.14 已在缓存里"
+          else
+            cargo install trunk --version 0.21.14 --locked
+          fi
+      - name: Build hm-ui (main window, trunk debug)
+        run: npm run build:ui -- --dev
+      - name: Build renderer (frontendDist)
+        run: npm run build && npm run stage:tauri
       # mingw-w64 的 gcc / ar / windres（binutils 随 gcc 包一起装）
       - name: Install mingw-w64
         run: |
@@ -238,7 +275,8 @@ jobs:
     # WP-0B：2 核 Windows 冷缓存下 debug 全量测试 + 源码装 tauri-cli + release LTO 出包估 70–85 分钟，
     # 62bf5df 那次首跑红在装包步骤、没存下缓存，下一次仍是冷编译——75 → 100，超时只是止损上限
     #（smoke / replay / 卸载各有自己的秒级超时，卡死拖不满它）
-    timeout-minutes: 100
+    # r13 w3-switch：多了 trunk（源码装，rust-cache 命中后跳过）与 hm-ui release 构建（fat LTO + wasm-opt）——100 → 120
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -254,12 +292,39 @@ jobs:
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
+          # hm-ui 主窗包（r13 w3-switch）
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: '. -> target'
+          workspaces: |
+            . -> target
+            crates/hm-ui -> target
+          # trunk 的工具缓存（Windows 上是 %LOCALAPPDATA%\trunkrs\trunk\cache）：wasm-bindgen-cli 与 binaryen
+          cache-directories: ~/AppData/Local/trunkrs/trunk/cache
           # 缺省只在作业成功时存缓存：后面的步骤（装包 smoke、覆盖率…）一红，依赖产物就白编了，
           # 下一次（含「重跑失败作业」）又是冷编译。只缓存依赖、不缓存工作区 crate，存失败现场也安全
           cache-on-failure: true
+      # r13 w3-switch：主窗是 WASM。这里出 release 档（与出包同口径），后面 cargo tauri build 的 beforeBuildCommand
+      # 再跑一遍 build:ui 时依赖与链接产物都已在 crates/hm-ui/target，只剩 wasm-bindgen / wasm-opt
+      - name: Install trunk
+        shell: bash
+        run: |
+          if trunk --version 2>/dev/null | grep -qx 'trunk 0.21.14'; then
+            echo "trunk 0.21.14 已在缓存里"
+          else
+            cargo install trunk --version 0.21.14 --locked
+          fi
+      - name: Build hm-ui (main window, release)
+        run: npm run build:ui
+      # R12-X1：hm-ui 两包体积门禁——上限 / 量法 / 棘轮都在 crates/hm-ui/size-budget.json（与编排者 ui-gate、
+      # cargo xtask ui-size 同一份）。挑本作业：CI 里只有它（与 release.yml）出 release 档 hm-ui，debug 档不代表体积；
+      # 上一步经 build:ui 构建（release 档带 --remap-path-prefix），wasm 里残留构建机路径时脚本直接红。
+      # 量法是 GNU gzip -9 -n 的输出字节数：Windows runner 用 Git Bash 自带的 GNU gzip，所以走 bash。
+      # R13-X1：跟主窗开关走——tauri.conf.json 主窗 url 回退为 renderer/index.html 时上一步 build:ui 跳过、没有产物，
+      # 脚本自己打印跳过并退出 0（不在这里加 if:，开关判定只在 scripts/lib/mainWindow.mjs 一处）。
+      - name: hm-ui size budget
+        shell: bash
+        run: node scripts/check-ui-size.mjs
       # 同 linux 作业：`cargo test` 会编 hm-app，而 `generate_context!` 编译期就要
       # frontendDist（dist/tauri）存在，所以先把前端产物装配出来
       - name: Build renderer (frontendDist)
@@ -280,7 +345,7 @@ jobs:
           else
             cargo install tauri-cli --version 2.11.5 --locked
           fi
-      # tauri.conf.json 的 beforeBuildCommand 会再跑一遍 `npm run build && npm run stage:tauri`；
+      # tauri.conf.json 的 beforeBuildCommand 会再跑一遍 `npm run build:ui && npm run build && npm run stage:tauri`；
       # `--` 之后的参数原样交给 cargo build
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked

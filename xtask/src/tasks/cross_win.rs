@@ -140,7 +140,7 @@ fn mib_one_decimal(size: u64) -> String {
 }
 
 pub fn run(argv: &[String]) -> crate::Result<ExitCode> {
-    let root = node::repo_root();
+    let root = node::repo_root()?;
     let args = match parse_args(argv) {
         Ok(args) => args,
         Err(code) => return Ok(code),
@@ -233,6 +233,19 @@ pub fn run(argv: &[String]) -> crate::Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::mib_one_decimal;
+
+    /// r13-xtask ③：两个目标三元组与微软许可链接与 JS 版同值。
+    #[test]
+    fn constants_match_js() {
+        use crate::js_consts;
+        let js = js_consts::script("cross-build-windows.mjs");
+        assert_eq!(js_consts::string(&js, "MSVC"), super::MSVC);
+        assert_eq!(js_consts::string(&js, "GNU"), super::GNU);
+        assert_eq!(
+            js_consts::string(&js, "XWIN_LICENSE_URL"),
+            super::XWIN_LICENSE_URL
+        );
+    }
 
     #[test]
     fn mib_rounds_like_to_fixed() {

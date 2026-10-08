@@ -1616,6 +1616,423 @@ fn deck_rules_vectors() -> DeckRulesVectors {
     }
 }
 
+/// r13 w3-overlay-skin-lock（LOG-r12 §6.2 ⑨，NEW-r12-ts-overlay-skin-02）：皮肤引擎 TS ↔ Rust **全矩阵**的生成物。
+///
+/// 出货的 TS 悬浮层画的是宿主 `hm_core::skin::skin_frame_vm` 的产出，而悬浮层的对比度 DOM 用例
+/// （overlayPanelToneSkin / soloPanelSurfaceSkin / overlayDimRowsContrast / skinInjectDom）喂的是 TS 引擎
+/// （`shared/skin.ts`）。两份引擎对同一份设置逐键相同，那批对比度结论才落得到出货路径上；`vectors.ts` 的
+/// `skinFrameVm` 只锁了 13 组。这里按 r12 验收方全矩阵 harness 的同一组规则生成 258 组
+/// （[`skin_matrix_harness_cases`]），外加那 4 个对比度用例实际喂进注入器的每一份设置
+/// （[`skin_matrix_contrast_cases`]），每组给宿主 VM（主窗 / 悬浮层；跟随系统时另带系统浅色两套）。
+/// `src/test/skinMatrixParity.test.ts` 读它，按同一份设置跑 TS 引擎逐键比对（含令牌键序；独立面板窗按
+/// 悬浮层那套另比一遍），并用 TS 的派生函数重算对比度用例的输入、逐份核对都在表里。
+///
+/// 不放进 `vectors.ts`：`src/shared/**/*.ts` 会被 tsc 编进 `dist/shared` 随安装包发布，这份表约 0.4 MB；
+/// `.json` 不被 tsc 收、不进包（生成目录整个在 .prettierignore / eslint ignores 里），也省得 tsc 推断巨型字面量。
+/// 体积：600 多套令牌表里不同的表只有一百多种、键序只有一种，按「键序表 + 值表 + 每套写表号」去重
+/// （[`CssVarPool`]），一行一条记录，diff 按组可读。
+const SKIN_MATRIX_FILE: &str = "skinMatrix.json";
+
+/// 生成物里的自述（JSON 没有注释）。
+const SKIN_MATRIX_ABOUT: &str = "皮肤引擎 TS ↔ Rust 全矩阵（r13 w3-overlay-skin-lock）：由 HM_TS_BLESS=1 cargo test -p hm-app --test ts_contract 生成，勿手改。每组输入 = defaults + patch；vm = hm_core::skin::skin_frame_vm 的产出，其中 cssVars 写成 cssVarTables 的表号（表 = [cssVarKeys 的键序号, 按该键序排的值]）。src/test/skinMatrixParity.test.ts 用同一份输入跑 TS 引擎逐键比对。";
+
+/// 皮肤全矩阵的一组输入：名字 + 压在 13 个皮肤设置键（[`hm_app::skin_vm::SKIN_FP_KEYS`]）出厂值上的补丁。
+type SkinMatrixCase = (String, serde_json::Value);
+
+/// r12 验收方全矩阵 harness（`matrix.mjs gen`，ACCEPTANCE-LOG-r12 §4）的 258 组，规则、名字与顺序照抄：
+/// 9 预设 × 3 基底 × {出厂底色 / 预设底色}；× {深, 浅} × 不透明度 .3 / .4 / .7 / 1；职业 / 语义方案三组；
+/// 自定义强调色；反档底色；photo 底图（内置纹理 / `file://` / `data:` × cover / contain / tile）；
+/// 非 photo 的底图模式；高级层 5 种（方案 / 底色 / 坏颜色 / 坏 JSON / 越界 alpha）+ 跟随系统三组；
+/// `custom:` 与未知预设。
+fn skin_matrix_harness_cases() -> Vec<SkinMatrixCase> {
+    use hm_core::skin::{preset_bg_color, PRESET_IDS};
+    use serde_json::json;
+
+    let mut out: Vec<SkinMatrixCase> = Vec::new();
+    for p in PRESET_IDS {
+        for b in ["dark", "light", "auto"] {
+            // 跟随系统的预设底色按深色那一侧取（harness 同口径）
+            let tone = if b == "light" {
+                SkinTone::Light
+            } else {
+                SkinTone::Dark
+            };
+            out.push((
+                format!("{p}/{b}/factoryBg"),
+                json!({ "skinPreset": p, "skinBase": b }),
+            ));
+            out.push((
+                format!("{p}/{b}/presetBg"),
+                json!({ "skinPreset": p, "skinBase": b, "skinBgColor": preset_bg_color(p, tone) }),
+            ));
+        }
+    }
+    for p in PRESET_IDS {
+        for b in ["dark", "light"] {
+            for (tag, opacity) in [("0.3", 0.3), ("0.4", 0.4), ("0.7", 0.7), ("1", 1.0)] {
+                out.push((
+                    format!("{p}/{b}/opacity{tag}"),
+                    json!({ "skinPreset": p, "skinBase": b, "overlayOpacity": opacity }),
+                ));
+            }
+        }
+    }
+    for p in PRESET_IDS {
+        for (class, semantic) in [
+            ("frame", "deuteranopia"),
+            ("frame", "tritanopia"),
+            ("wow", "tritanopia"),
+        ] {
+            out.push((
+                format!("{p}/dark/{class}-{semantic}"),
+                json!({ "skinPreset": p, "skinClassScheme": class, "skinSemanticScheme": semantic }),
+            ));
+        }
+    }
+    for p in PRESET_IDS {
+        for b in ["dark", "light"] {
+            out.push((
+                format!("{p}/{b}/customAccent"),
+                json!({ "skinPreset": p, "skinBase": b, "skinAccent": "#e0a020" }),
+            ));
+        }
+    }
+    // 反档底色：浅基底 + 深底色 / 深基底 + 浅底色（用户自选，非出厂）
+    for p in PRESET_IDS {
+        out.push((
+            format!("{p}/light/darkUserBg"),
+            json!({ "skinPreset": p, "skinBase": "light", "skinBgColor": "#10141c" }),
+        ));
+        out.push((
+            format!("{p}/dark/lightUserBg"),
+            json!({ "skinPreset": p, "skinBase": "dark", "skinBgColor": "#f4f1ea" }),
+        ));
+    }
+    // 底图：内置纹理 / 用户 file:// / data:，三种 fit，罩与模糊随 fit 变
+    for b in ["dark", "light"] {
+        for (image, tag) in [
+            ("", "builtin"),
+            ("file:///home/u/pic.png", "file"),
+            ("data:image/png;base64,AAAA", "data"),
+        ] {
+            for fit in ["cover", "contain", "tile"] {
+                let mask = if fit == "tile" { 0.2 } else { 0.55 };
+                let blur = if fit == "contain" { 0.0 } else { 6.0 };
+                out.push((
+                    format!("photo/{b}/{tag}/{fit}"),
+                    json!({
+                        "skinPreset": "photo",
+                        "skinBase": b,
+                        "skinBgMode": "image",
+                        "skinBgImage": image,
+                        "skinBgFit": fit,
+                        "skinBgMask": mask,
+                        "skinBgBlur": blur,
+                    }),
+                ));
+            }
+        }
+    }
+    out.push((
+        "slate/dark/imageModeNoPhoto".to_string(),
+        json!({ "skinBgMode": "image", "skinBgImage": "file:///x.jpg" }),
+    ));
+    let surface = r##"{"surface":{"baseColor":"#0e1a2b"}}"##;
+    let advanced = [
+        (
+            "semantic",
+            r#"{"semantic":{"classScheme":"frame","semanticScheme":"tritanopia"}}"#,
+        ),
+        ("surface", surface),
+        ("badColor", r#"{"surface":{"baseColor":"not-a-color"}}"#),
+        ("badJson", "{not json"),
+        ("hugeAlpha", r#"{"overlay":{"alpha":9}}"#),
+    ];
+    for p in PRESET_IDS {
+        for (tag, text) in advanced {
+            out.push((
+                format!("{p}/dark/adv-{tag}"),
+                json!({ "skinPreset": p, "skinAdvancedJson": text }),
+            ));
+        }
+    }
+    for p in ["slate", "ivory", "high-contrast"] {
+        out.push((
+            format!("{p}/auto/adv-surface"),
+            json!({ "skinPreset": p, "skinBase": "auto", "skinAdvancedJson": surface }),
+        ));
+    }
+    out.push((
+        "custom:foo/dark".to_string(),
+        json!({ "skinPreset": "custom:foo" }),
+    ));
+    out.push((
+        "unknown-preset/dark".to_string(),
+        json!({ "skinPreset": "no-such-preset" }),
+    ));
+    out
+}
+
+/// 设置页三档基底名 → 设置值。
+fn skin_base_named(name: &str) -> SkinBase {
+    match name {
+        "light" => SkinBase::Light,
+        "auto" => SkinBase::Auto,
+        _ => SkinBase::Dark,
+    }
+}
+
+/// 画廊点预设写下的那组简单层键（appSettings.presetPatch 同口径），再按设置页切「基底」的补丁切到 `next`
+/// （overlayPanelToneSkin.test.ts `picked` / soloPanelSurfaceSkin.test.ts `ivoryThen`）。
+fn skin_matrix_picked(preset: &str, next: &str, system_light: bool) -> serde_json::Value {
+    use hm_core::skin::{base_switch_patch, preset_skin, resolve_color, SkinSettings};
+
+    let skin = preset_skin(preset);
+    let factory = SkinSettings::default();
+    let accent = resolve_color(&skin.accent.color, skin.base, &factory.skin_accent);
+    let bg = resolve_color(&skin.surface.base_color, skin.base, &factory.skin_bg_color);
+    let chosen = SkinSettings {
+        skin_preset: preset.to_string(),
+        skin_base: if skin.base == SkinTone::Light {
+            SkinBase::Light
+        } else {
+            SkinBase::Dark
+        },
+        skin_accent: accent.clone(),
+        skin_bg_color: bg.clone(),
+        ..factory
+    };
+    let switch = base_switch_patch(&chosen, skin_base_named(next), system_light);
+    serde_json::json!({
+        "skinPreset": preset,
+        "skinBase": switch.skin_base,
+        "skinAccent": accent,
+        "skinBgColor": switch.skin_bg_color.unwrap_or(bg),
+    })
+}
+
+/// 某预设在某基底（深 / 浅）下的出厂底色（soloPanelSurfaceSkin / overlayDimRowsContrast 的扫描口径）。
+fn skin_matrix_preset_base(preset: &str, base: &str) -> serde_json::Value {
+    let tone = if base == "light" {
+        SkinTone::Light
+    } else {
+        SkinTone::Dark
+    };
+    serde_json::json!({
+        "skinPreset": preset,
+        "skinBase": base,
+        "skinBgColor": hm_core::skin::preset_bg_color(preset, tone),
+    })
+}
+
+/// 补丁再压一个 `overlayOpacity`（只影响悬浮层那套的 `panelAlpha`）。
+fn skin_matrix_opacity(mut patch: serde_json::Value, opacity: f64) -> serde_json::Value {
+    patch["overlayOpacity"] = serde_json::json!(opacity);
+    patch
+}
+
+/// 对比度用例实际喂进注入器的设置（`contrast/*`）：全量锁覆盖到它们，对比度结论才能原样平移到出货的 Rust 产出。
+/// harness 那 258 组用的是出厂强调色 / 出厂底色，覆盖不到「画廊点预设再切基底」与 .4 / .85 / .6 这几档；
+/// skinMatrixParity.test.ts 用 TS 的派生函数把这几份设置重算一遍，逐份核对都在表里（两边派生不一致也会红）。
+fn skin_matrix_contrast_cases() -> Vec<SkinMatrixCase> {
+    use hm_core::skin::PRESET_IDS;
+    use serde_json::json;
+
+    let mut out: Vec<SkinMatrixCase> = Vec::new();
+    // overlayPanelToneSkin.test.ts：ACCEPTANCE + MIRROR_AND_BASELINE 六组（全屏层 / 独立窗，注入 overlayOpacity .94）
+    for (preset, next, system_light) in [
+        ("slate", "light", false),
+        ("slate", "auto", true),
+        ("ivory", "dark", false),
+        ("ivory", "auto", false),
+        ("slate", "dark", false),
+        ("ivory", "light", false),
+    ] {
+        let scheme = if system_light { "sysLight" } else { "sysDark" };
+        out.push((
+            format!("contrast/panelTone/{preset}-to-{next}/{scheme}"),
+            skin_matrix_opacity(skin_matrix_picked(preset, next, system_light), 0.94),
+        ));
+    }
+    // soloPanelSurfaceSkin.test.ts IR-H2-02-r2：象牙 → 深色 / 跟随系统（系统深色），与不回退组「石板浅色 + 出厂底色」，注入 .85
+    for next in ["dark", "auto"] {
+        out.push((
+            format!("contrast/soloTile/ivory-to-{next}/sysDark"),
+            skin_matrix_opacity(skin_matrix_picked("ivory", next, false), 0.85),
+        ));
+    }
+    out.push((
+        "contrast/soloTile/slate/light/presetBg".to_string(),
+        skin_matrix_opacity(skin_matrix_preset_base("slate", "light"), 0.85),
+    ));
+    // overlayDimRowsContrast.test.ts combos()：全部预设 × 深 / 浅（出厂底色）× 滑杆下限 .4
+    // （出厂 .94 那一档就是 harness 的 `<预设>/<基底>/presetBg`；soloPanelSurfaceSkin ① 同一组设置、不经不透明度）
+    for p in PRESET_IDS {
+        for b in ["dark", "light"] {
+            out.push((
+                format!("contrast/dimRows/{p}/{b}/opacity0.4"),
+                skin_matrix_opacity(skin_matrix_preset_base(p, b), 0.4),
+            ));
+        }
+    }
+    // skinInjectDom.test.ts：出厂 .85、强调色 #1e9e5a × .85 / .6、高级层「名义浅基底 + 深底色」/「名义深基底 + 浅底色」
+    out.push((
+        "contrast/inject/factory".to_string(),
+        json!({ "overlayOpacity": 0.85 }),
+    ));
+    out.push((
+        "contrast/inject/accent".to_string(),
+        json!({ "skinAccent": "#1e9e5a", "overlayOpacity": 0.85 }),
+    ));
+    out.push((
+        "contrast/inject/accent/opacity0.6".to_string(),
+        json!({ "skinAccent": "#1e9e5a", "overlayOpacity": 0.6 }),
+    ));
+    for (tag, base, color) in [
+        ("lightBase-darkBg", "light", "#161820"),
+        ("darkBase-lightBg", "dark", "#f5f5f8"),
+    ] {
+        out.push((
+            format!("contrast/inject/adv-{tag}"),
+            json!({
+                "skinAdvancedJson": json!({ "base": base, "surface": { "baseColor": color } }).to_string(),
+                "overlayOpacity": 0.85,
+            }),
+        ));
+    }
+    out
+}
+
+/// 令牌表去重池：键序表（各套令牌表的键序，实测只有一种）+ 值表（`[键序号, 按该键序排的值]`）。
+#[derive(Default)]
+struct CssVarPool {
+    orders: Vec<Vec<String>>,
+    tables: Vec<(usize, Vec<String>)>,
+}
+
+impl CssVarPool {
+    /// 这套令牌表的表号（没见过就登记一张新表）。
+    fn intern(&mut self, vm: &SkinVM) -> usize {
+        let keys: Vec<String> = vm.css_vars.keys().cloned().collect();
+        let values: Vec<String> = vm.css_vars.values().cloned().collect();
+        let order = if let Some(i) = self.orders.iter().position(|o| *o == keys) {
+            i
+        } else {
+            self.orders.push(keys);
+            self.orders.len() - 1
+        };
+        if let Some(i) = self
+            .tables
+            .iter()
+            .position(|(o, v)| *o == order && *v == values)
+        {
+            return i;
+        }
+        self.tables.push((order, values));
+        self.tables.len() - 1
+    }
+
+    /// 一套 VM 在表里的形状：`cssVars` 换成表号，其余字段照 serde 口径（主窗那套没有 `panelAlpha`）。
+    fn vm(&mut self, vm: &SkinVM) -> serde_json::Value {
+        let mut v = serde_json::to_value(vm).expect("序列化 SkinVM");
+        v["cssVars"] = serde_json::Value::from(self.intern(vm));
+        v
+    }
+
+    /// 一份分片在表里的形状（`autoLight` 只在基底跟随系统时有）。
+    fn frame(&mut self, frame: &SkinFrameVM) -> serde_json::Value {
+        let mut v = serde_json::json!({
+            "main": self.vm(&frame.main),
+            "overlay": self.vm(&frame.overlay),
+        });
+        if let Some(light) = &frame.auto_light {
+            v["autoLight"] = serde_json::json!({
+                "main": self.vm(&light.main),
+                "overlay": self.vm(&light.overlay),
+            });
+        }
+        v
+    }
+}
+
+/// `"key": [` + 每行一条记录 + `]`（`last` = 对象里最后一个键，不带逗号）。
+fn push_json_rows(out: &mut String, key: &str, rows: &[String], last: bool) {
+    let _ = writeln!(out, "  \"{key}\": [");
+    for (i, row) in rows.iter().enumerate() {
+        let sep = if i + 1 == rows.len() { "" } else { "," };
+        let _ = writeln!(out, "    {row}{sep}");
+    }
+    let _ = writeln!(out, "  ]{}", if last { "" } else { "," });
+}
+
+/// [`SKIN_MATRIX_FILE`] 的内容，见那里的说明。
+fn render_skin_matrix() -> String {
+    use serde_json::{json, Map, Value};
+
+    let factory = hm_app::settings::default_settings_map();
+    let mut defaults = Map::new();
+    for key in hm_app::skin_vm::SKIN_FP_KEYS {
+        let value = factory.get(key).cloned().unwrap_or(Value::Null);
+        defaults.insert(key.to_string(), value);
+    }
+    // harness 口径 `{ ...SKIN_SETTING_DEFAULTS, overlayOpacity: 0.94, ...patch }`（与出厂同值；写死，出厂改了也不漂）
+    defaults.insert("overlayOpacity".to_string(), json!(0.94));
+    let mut pool = CssVarPool::default();
+    let cases: Vec<String> = skin_matrix_harness_cases()
+        .into_iter()
+        .chain(skin_matrix_contrast_cases())
+        .map(|(name, patch)| {
+            let mut settings = defaults.clone();
+            if let Value::Object(fields) = &patch {
+                for (key, value) in fields {
+                    settings.insert(key.clone(), value.clone());
+                }
+            }
+            // 与帧装配同一条路径：设置 JSON → skin_inputs → skin_frame_vm
+            let (inputs, opacity) = hm_app::skin_vm::skin_inputs(&Value::Object(settings));
+            let vm = hm_core::skin::skin_frame_vm(&inputs, opacity);
+            let row = json!({ "name": name, "patch": patch, "vm": pool.frame(&vm) });
+            serde_json::to_string(&row).expect("序列化皮肤矩阵用例")
+        })
+        .collect();
+    let to_row = |v: &Value| serde_json::to_string(v).expect("序列化皮肤矩阵");
+    let orders: Vec<String> = pool.orders.iter().map(|o| to_row(&json!(o))).collect();
+    let tables: Vec<String> = pool
+        .tables
+        .iter()
+        .map(|(order, values)| to_row(&json!([order, values])))
+        .collect();
+    let mut out = String::from("{\n");
+    let _ = writeln!(out, "  \"about\": {},", to_row(&json!(SKIN_MATRIX_ABOUT)));
+    let _ = writeln!(out, "  \"defaults\": {},", to_row(&Value::Object(defaults)));
+    push_json_rows(&mut out, "cssVarKeys", &orders, false);
+    push_json_rows(&mut out, "cssVarTables", &tables, false);
+    push_json_rows(&mut out, "cases", &cases, true);
+    out.push_str("}\n");
+    out
+}
+
+/// 皮肤全矩阵的输入表：验收方 harness 的 258 组一组不少、对比度用例补 32 组，名字两两不同（TS 用例按名字报错，
+/// 重名会让失败定位到错的那一组），补丁都是对象。值本身由 skinMatrixParity.test.ts 与 TS 引擎逐键比对。
+#[test]
+fn skin_matrix_cases_match_acceptance_harness() {
+    let harness = skin_matrix_harness_cases();
+    let contrast = skin_matrix_contrast_cases();
+    assert_eq!(harness.len(), 258, "r12 验收方全矩阵 harness 是 258 组");
+    assert_eq!(contrast.len(), 32, "对比度用例补的输入是 32 组");
+    let mut seen = BTreeSet::new();
+    for (name, patch) in harness.iter().chain(&contrast) {
+        assert!(seen.insert(name.as_str()), "皮肤矩阵用例重名：{name}");
+        assert!(patch.is_object(), "{name}：补丁不是对象");
+    }
+    assert!(
+        contrast
+            .iter()
+            .all(|(name, _)| name.starts_with("contrast/")),
+        "对比度补的输入一律以 contrast/ 起头（与 harness 的名字区分开）"
+    );
+}
+
 /// 全部生成物：文件名 → 内容。
 fn render_all() -> BTreeMap<String, String> {
     let mods = modules();
@@ -1626,6 +2043,7 @@ fn render_all() -> BTreeMap<String, String> {
     }
     files.insert("index.ts".to_string(), render_index(&mods));
     files.insert("vectors.ts".to_string(), render_vectors());
+    files.insert(SKIN_MATRIX_FILE.to_string(), render_skin_matrix());
     files
 }
 

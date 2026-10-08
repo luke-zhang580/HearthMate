@@ -9,7 +9,8 @@
 //! `.lbl` / `.save-dot` / 依赖类与 `.off` 归通用行）。捕获与判重全调 `hm_contract::hotkey`：
 //! - keydown（捕获态下一律 `preventDefault`）→ [`capture_keydown`]：Escape 退出并失焦；Backspace / Delete 退出，本行有值
 //!   弹「清空热键」确认（`modal.hotkeyClear.*`，IR2-E-37：没值直接失焦、不弹）；录到组合先查本应用内重复
-//!   （[`hotkey_clash`]，IR2-G-22：重复就地提示、不写入），否则 `set-setting { <本行键>: 组合 }`；其余键保持捕获态；
+//!   （[`hotkey_clash`]，IR2-G-22：重复就地提示、不写入），否则经设置页写回事务 `SettingsCtx::write` 写
+//!   `{ <本行键>: 组合 }`（保存点 / 本地先回显 / 失败撤回与行内提示 / 帧追平才撤，与其他行同一套，r13 ⑥）；其余键保持捕获态；
 //! - 行内错误（`.setting-error-msg[data-local]` + `i-err-f`，挂在行根末尾，同 TS `setRowError`）：宿主注册失败
 //!   （`hs.hotkeyRegisterFailures`，旧字段 `hotkeyRegisterError` 记在整层开关那一行）优先，`duplicate` 点名先占用的
 //!   那一行；否则本页被拒的重复组合——占用它的那一行改掉后提示随之撤下、记录删掉（r8）。捕获框同时挂 `.is-invalid`。
@@ -17,25 +18,18 @@
 //! 行内错误挂在 `.ctl` 之外（行根的最后一个子节点），组件自己的视图够不着，照 TS 用 DOM 接口就地增删（锚点是捕获框，
 //! `closest('.setting-row, .row')`）。
 
-use std::sync::Arc;
-
 use hm_contract::hotkey::{capture_keydown, hotkey_clash, HotkeyCapture, HotkeyKeydown};
-use hm_contract::ipc::IpcApplied;
-use hm_contract::settings_ui::{SettingControl, SettingRowSchema, SettingsUiSchema};
+use hm_contract::settings_ui::{SettingControl, SettingRowSchema};
 use hm_contract::types::{AppSettings, HotkeyFailureReason, HsVM};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Map, Value};
 
-use super::SettingsCtx;
-use crate::app::{use_app, AppCtx};
-use crate::bridge;
-use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
+use super::{use_settings, SettingsCtx};
+use crate::feedback::{confirm, ConfirmSpec};
 use crate::i18n::Tr;
-use crate::pages::status_page::report_refused;
 use crate::pages::{icon, t_or};
 
-const SET_SETTING: &str = "set-setting";
 /// 整层开关那一行（旧字段 `hotkeyRegisterError` 只说它；确认框里单给一句动作名，TS `HOTKEY_ACTION_KEYS`）
 const TOGGLE_OVERLAY: &str = "hotkeyToggleOverlay";
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
@@ -174,16 +168,6 @@ fn clear_disabled(dep_off: bool, value: &str) -> bool {
     dep_off || value.trim().is_empty()
 }
 
-/// 捕获框显示值（TS 录入后当场 `input.value = accel`，之后由帧回写）：乐观值只在帧里的值还是写入那一刻的值（`base`）
-/// 时有效；帧里的值变了（写成回流，或被别处改写）就以帧为准，第二项 = 乐观值该撤掉了。
-fn shown_value(value: String, optimistic: Option<String>, base: Option<&str>) -> (String, bool) {
-    match optimistic {
-        Some(accel) if base == Some(value.as_str()) => (accel, false),
-        Some(_) => (value, true),
-        None => (value, false),
-    }
-}
-
 /* ───────────────────────── 行内错误（DOM） ───────────────────────── */
 
 fn err_icon(doc: &web_sys::Document) -> Option<web_sys::Element> {
@@ -235,56 +219,18 @@ fn set_row_error(anchor: &web_sys::Element, text: &str) {
     let _text = msg.append_child(&doc.create_text_node(text));
 }
 
-/* ───────────────────────── 写入 ───────────────────────── */
-
-/// `set-setting { patch: { <键>: <值> } }`（TS `writeSetting`）：失败落宿主日志并 toast `toast.settingFailed`（TS
-/// `flashSettingFailed`）；写成但副作用没生效（`applyErrors`，如热键重新注册失败）时 warn toast（TS `noteApplyErrors`）。
-async fn write_hotkey(tr: Tr, key: &'static str, value: String) -> bool {
-    let mut patch = Map::new();
-    patch.insert(key.to_owned(), Value::String(value));
-    let mut args = Map::new();
-    args.insert("patch".to_owned(), Value::Object(patch));
-    match bridge::cmd::<Value, IpcApplied>(SET_SETTING, &Value::Object(args)).await {
-        Ok(reply) if reply.ok => {
-            let steps = reply.apply_errors.unwrap_or_default();
-            if !steps.is_empty() {
-                let text = tr.now().format_or(
-                    "toast.settingApplyFailed",
-                    "Saved, but some features did not apply: {steps}",
-                    &[("steps", steps.join(", ").as_str())],
-                );
-                toast(ToastKind::Warn, text);
-            }
-            return true;
-        }
-        Ok(reply) => report_refused(SET_SETTING, reply.error.as_deref()),
-        Err(err) => bridge::report_error(SET_SETTING, &err),
-    }
-    let dict = tr.now();
-    let fallback = dict.text_or("settings.saveFailed", "Failed to save setting");
-    toast(
-        ToastKind::Err,
-        dict.text_or("toast.settingFailed", &fallback),
-    );
-    false
-}
-
 /* ───────────────────────── 组件 ───────────────────────── */
 
 /// 一行捕获框的句柄（全是 `Copy`，事件回调 / 异步任务共用）。
 #[derive(Clone, Copy)]
 struct Cap {
-    ctx: AppCtx,
-    schema: RwSignal<Option<Arc<SettingsUiSchema>>>,
+    env: SettingsCtx,
     key: &'static str,
+    /// 本行生效值（帧 ⊕ 设置页待确认层：刚录的组合在写回期间先回显）
     value: Signal<String>,
-    shown: Memo<String>,
     capturing: RwSignal<bool>,
     /// 本页被拒的重复组合（TS `hotkeyDupErrors` 的这一格）
     dup: RwSignal<Option<String>>,
-    /// 乐观值与写入那一刻帧里的值（见 [`shown_value`]）
-    opt: RwSignal<Option<String>>,
-    opt_base: RwSignal<Option<String>>,
     input: NodeRef<leptos::html::Input>,
 }
 
@@ -308,8 +254,9 @@ impl Cap {
 
     /// `accel` 是否已被本应用另一行占用（宿主 `hotkey_plan` 的去重口径）。行表还没到时不判，交给宿主去重。
     fn clashes(self, accel: &str) -> bool {
-        self.ctx.state.with_untracked(|st| {
-            self.schema
+        self.env.app.state.with_untracked(|st| {
+            self.env
+                .schema
                 .with_untracked(|sc| match (st.as_deref(), sc.as_deref()) {
                     (Some(st), Some(sc)) => {
                         let others = other_values(&sc.rows, &st.settings, self.key);
@@ -344,7 +291,7 @@ impl Cap {
             HotkeyCapture::Clear => {
                 self.stop();
                 // IR2-E-37：本来就没设置，没有什么可清，不弹确认
-                if self.shown.get_untracked().trim().is_empty() {
+                if self.value.get_untracked().trim().is_empty() {
                     self.blur();
                 } else {
                     self.ask_clear();
@@ -364,29 +311,28 @@ impl Cap {
         }
     }
 
-    /// 写本行：先乐观回显，失败撤回（帧里的值随后照旧回写）。
+    /// 写本行（TS `writeSetting`，r13 ⑥）：走设置页写回事务 `SettingsCtx::write`——亮保存点、刚录的组合经待确认层先回显、
+    /// 写失败撤回 + `toast.settingFailed` + 行内 `.setting-error-msg.hint`、写成但重新注册失败（`applyErrors`）warn toast，
+    /// 写成后等帧追平再撤，与其他行同一套。宿主注册失败的行内原因随帧走（[`host_failure`]）。
     fn write(self, accel: String) {
         if self.key.is_empty() {
             return;
         }
-        self.opt_base
-            .set(Some(self.value.try_get_untracked().unwrap_or_default()));
-        self.opt.set(Some(accel.clone()));
-        let (tr, key, opt) = (self.ctx.tr, self.key, self.opt);
+        let mut patch = Map::new();
+        patch.insert(self.key.to_owned(), Value::String(accel));
+        let env = self.env;
         spawn_local(async move {
-            if !write_hotkey(tr, key, accel).await {
-                opt.set(None);
-            }
+            env.write(patch).await;
         });
     }
 
     /// 清空前先确认（TS `confirmHotkeyClear`：清掉唯一的键盘通道前先问一句；取消则回到捕获框）。
     fn ask_clear(self) {
-        if self.shown.get_untracked().trim().is_empty() {
+        if self.value.get_untracked().trim().is_empty() {
             return;
         }
-        let dict = self.ctx.tr.now();
-        let label_key = self.schema.with_untracked(|sc| {
+        let dict = self.env.app.tr.now();
+        let label_key = self.env.schema.with_untracked(|sc| {
             sc.as_deref()
                 .and_then(|sc| label_key_of(&sc.rows, self.key))
                 .map(str::to_owned)
@@ -417,7 +363,7 @@ impl Cap {
 /// 热键行的控件（见模块头）。
 ///
 /// - `row`：这一行的 schema（`control` 应是 `SettingControl::Hotkey`；`key` 是七个热键键之一）；
-/// - `value`：本行当前值（帧里的设置，`row.key` 那一键）；
+/// - `value`：本行生效值（`SettingsCtx::settings` 的 `row.key` 那一键：帧 ⊕ 待确认层）；
 /// - `disabled`：依赖未开（通用行判出 `.dep.off` 的同一个结论）——捕获框与「清除」一起置灰（TS `syncDepDisabled`）。
 ///
 /// 行表（其余热键行的键 / 标签）读 `SettingsCtx.schema`；宿主注册失败读帧里的 `hs`。
@@ -427,9 +373,8 @@ pub(crate) fn HotkeyRow(
     #[prop(into)] value: Signal<String>,
     #[prop(into)] disabled: Signal<bool>,
 ) -> impl IntoView {
-    let ctx = use_app();
-    let tr = ctx.tr;
-    let schema = expect_context::<SettingsCtx>().schema;
+    let env = use_settings();
+    let (ctx, tr, schema) = (env.app, env.app.tr, env.schema);
     let key = static_key(row.key.as_deref().unwrap_or_default());
     let SettingRowSchema { id, control, .. } = row;
     let (clear_id, clear_label_key, placeholder_key) = match control {
@@ -443,29 +388,13 @@ pub(crate) fn HotkeyRow(
 
     let capturing = RwSignal::new(false);
     let dup = RwSignal::new(None::<String>);
-    let opt = RwSignal::new(None::<String>);
-    let opt_base = RwSignal::new(None::<String>);
     let input = NodeRef::<leptos::html::Input>::new();
-    let shown = Memo::new(move |_| {
-        let (text, stale) =
-            opt_base.with(|base| shown_value(value.get(), opt.get(), base.as_deref()));
-        if stale {
-            // 不通知：本 Memo 刚以帧为准算完，撤掉的乐观值不会再被读到
-            opt.try_update_untracked(|o| *o = None);
-            opt_base.try_update_untracked(|b| *b = None);
-        }
-        text
-    });
     let cap = Cap {
-        ctx,
-        schema,
+        env,
         key,
         value,
-        shown,
         capturing,
         dup,
-        opt,
-        opt_base,
         input,
     };
 
@@ -510,7 +439,7 @@ pub(crate) fn HotkeyRow(
     };
     let clear_key = clear_label_key.clone();
     let clear_text = move || tr.get(&clear_key);
-    let clear_off = move || shown.with(|v| clear_disabled(disabled.get(), v));
+    let clear_off = move || value.with(|v| clear_disabled(disabled.get(), v));
     let input_id = id.clone();
 
     view! {
@@ -526,7 +455,7 @@ pub(crate) fn HotkeyRow(
             class:is-capturing=move || capturing.get()
             class:is-invalid=move || err.with(|e| !e.is_empty())
             disabled=move || disabled.get()
-            prop:value=move || shown.get()
+            prop:value=move || value.get()
             node_ref=input
             on:focus=move |_| cap.start()
             on:click=move |_| cap.start()
@@ -738,27 +667,6 @@ mod tests {
         );
     }
 
-    /// 乐观回显：帧里的值还是写入那一刻的值时显示刚录的组合；帧变了（回流 / 别处改写）以帧为准并撤掉乐观值。
-    #[test]
-    fn optimistic_value_holds_until_the_frame_moves() {
-        assert_eq!(
-            shown_value("Alt+H".into(), None, None),
-            ("Alt+H".to_owned(), false)
-        );
-        assert_eq!(
-            shown_value("Alt+H".into(), Some("Ctrl+K".into()), Some("Alt+H")),
-            ("Ctrl+K".to_owned(), false)
-        );
-        assert_eq!(
-            shown_value("Ctrl+K".into(), Some("Ctrl+K".into()), Some("Alt+H")),
-            ("Ctrl+K".to_owned(), true)
-        );
-        assert_eq!(
-            shown_value("F2".into(), Some("Ctrl+K".into()), Some("Alt+H")),
-            ("F2".to_owned(), true)
-        );
-    }
-
     /// IR2-E-37：没设置的行「清除」不可点；依赖未开时也不可点。IR2-G-07：确认框里整层开关单给一句动作名，其余用行标签。
     #[test]
     fn clear_button_and_confirm_wording() {
@@ -777,5 +685,23 @@ mod tests {
             action_label_key("hotkeyNextDeck", None),
             "modal.hotkeyClear.actionOverlay"
         );
+    }
+
+    /// r13 ⑥：热键写入走设置页写回事务（保存点、待确认层先回显、失败撤回与行内 `.setting-error-msg.hint`、帧追平才撤，
+    /// 口径由 `actions::Book` 的单测锁住），不再自己发 `set-setting`、不再另留一份乐观值。源码锁：写入是带副作用的异步
+    /// 路径，原生单测跑不到。
+    #[test]
+    fn hotkey_writes_go_through_the_settings_book() {
+        let src = include_str!("hotkey.rs");
+        let body = src.split("#[cfg(test)]").next().unwrap_or_default();
+        assert!(
+            body.contains("env.write(patch)"),
+            "热键写入没走 SettingsCtx::write"
+        );
+        assert!(
+            !body.contains("\"set-setting\""),
+            "热键行又自己发 set-setting 了"
+        );
+        assert!(!body.contains("opt_base"), "热键行又另留了一份乐观值");
     }
 }

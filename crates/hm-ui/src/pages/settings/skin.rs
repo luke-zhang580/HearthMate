@@ -16,7 +16,8 @@
 //! 待确认层 / 失败 toast / `skinIssues` 记账，TS `writeSettings`）；core 包写回时被宿主皮肤闸摘掉的原因落在
 //! `SettingsCtx::skin_issues`，本组件据此列 `#skin-msg` 与原因行（TS `noteSkinIssues`，[`install_host_issues`]）；编辑框按
 //! `SettingsCtx::settings`（落盘 ⊕ 待确认层）回填。基底分段的 D2-01 连带写底色、背景色「恢复默认」的 `presetBgColor`、底色
-//! 「跟随基底」回显、底图缩略图与选图 / 移除都在 core 包的通用行里（直接调 `hm_contract::skin`）。
+//! 「跟随基底」回显、底图缩略图与选图 / 移除都在 core 包的通用行里（直接调 `hm_contract::skin`）；这几处不经 input / select
+//! 的控件的即时换肤由 core 调本模块的 [`preview_patch`]（r13 ⑦）。
 //!
 //! # 皮肤只有宿主一份实现
 //!
@@ -56,7 +57,6 @@ use hm_contract::types::{AppSettings, SkinBgMode};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::de::DeserializeOwned;
-use serde::Serialize;
 use serde_json::{Map, Value};
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -64,7 +64,7 @@ use super::{use_settings, SettingsCtx};
 use crate::bridge::{self, BridgeError};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::{I18n, Tr};
-use crate::pages::{js_num, wire, NoArgs};
+use crate::pages::{js_num, wire};
 
 /* ───────────────────────── 组件 ───────────────────────── */
 
@@ -468,6 +468,17 @@ fn preview_with(env: SettingsCtx, edit: impl FnOnce(&mut SkinSettings)) {
     }
 }
 
+/// 外观组里不经 input / select 的控件（基底 / 背景模式分段、色点、颜色「恢复默认」、选图 / 移除底图）当场换肤（TS 各处
+/// `applyLiveSkin({ ...s, ...patch })`，r13 ⑦）：按当前帧改补丁里的皮肤键后预览（非皮肤键不认）。宿主回推的那一套照常
+/// 按值守卫应用（以宿主为准）；写回失败由调用方 `crate::skin::reapply` 扳回。
+pub(super) fn preview_patch(env: SettingsCtx, patch: &Map<String, Value>) {
+    preview_with(env, |ss| {
+        for (key, value) in patch {
+            patch_skin(ss, key, value);
+        }
+    });
+}
+
 /// 帧回流时重算原因行（TS `renderSettings` 每轮的 `applyLiveSkin(s)`；签名没变即跳过）。
 fn install_live_notes(env: SettingsCtx) {
     let state = env.app.state;
@@ -565,16 +576,23 @@ fn install_live_preview(env: SettingsCtx) {
 
 /* ───────────────────────── IPC ───────────────────────── */
 
+// 皮肤 IPC 的具名参数直接拼成 JSON 树交给非泛型的 `bridge::call`（r13 w3-size-r13；形状与此前的 `Payload` / `IdArgs` /
+// `NoArgs` 结构体序列化结果逐字节相同，键序同字段序）。
+const LIST_PRESETS: &str = "skin-preset-list";
+const SELECT_PRESET: &str = "skin-preset-select";
+
 /// `{ payload }`（TS `IPC_ARG_NAMES`：`skin-preset-save` / `-rename` / `skin-export` / `restore-prev-settings`）。
-#[derive(Serialize)]
-struct Payload<T> {
-    payload: T,
+fn payload_args(payload: Map<String, Value>) -> Value {
+    let mut args = Map::new();
+    args.insert("payload".to_owned(), Value::Object(payload));
+    Value::Object(args)
 }
 
 /// `{ id }`（`skin-preset-select` / `skin-preset-delete`）。
-#[derive(Serialize)]
-struct IdArgs<'a> {
-    id: &'a str,
+fn id_args(id: &str) -> Value {
+    let mut args = Map::new();
+    args.insert("id".to_owned(), Value::from(id));
+    Value::Object(args)
 }
 
 /// 皮肤 IPC 的回包：失败信封与 IPC 本身失败都按失败（TS `skinCall` 回 `null` / `!res.ok`）；IPC 本身失败另落主进程日志。
@@ -636,11 +654,13 @@ fn ensure_presets(tr: Tr) {
 /// TS `reloadUserSkinPresets`：失败提示「读取预设失败」（IR-E-15：按动作各一句）；没有宿主（D2 静态预览 / 单测）时
 /// 静默保留内置预设（TS「假 api 没有这条通道」）。
 async fn reload_presets(tr: Tr) -> bool {
-    let res = bridge::cmd::<_, IpcReply<SkinPresetListReply>>("skin-preset-list", &NoArgs {}).await;
+    let res = bridge::call(LIST_PRESETS, Value::Object(Map::new()))
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcReply<SkinPresetListReply>>(LIST_PRESETS, &v));
     if matches!(res, Err(BridgeError::NoHost)) {
         return false;
     }
-    let Some(reply) = reply_data("skin-preset-list", res) else {
+    let Some(reply) = reply_data(LIST_PRESETS, res) else {
         toast(ToastKind::Err, tr.now().text("skin.err.presetLoad"));
         return false;
     };
@@ -651,12 +671,12 @@ async fn reload_presets(tr: Tr) -> bool {
 /// 选用户预设（TS `selectUserSkinPreset`）：宿主写 `skinPreset = custom:<id>` + 槽内高级层 / 底图，本页按回包即时预览。
 async fn select_user_preset(env: SettingsCtx, id: String) {
     let tr = env.app.tr;
-    let res = bridge::cmd::<_, IpcReply<SkinPresetSelectionReply>>(
-        "skin-preset-select",
-        &IdArgs { id: &id },
-    )
-    .await;
-    let Some(reply) = reply_data("skin-preset-select", res) else {
+    let res = bridge::call(SELECT_PRESET, id_args(&id))
+        .await
+        .and_then(|v| {
+            bridge::decode_reply::<IpcReply<SkinPresetSelectionReply>>(SELECT_PRESET, &v)
+        });
+    let Some(reply) = reply_data(SELECT_PRESET, res) else {
         toast(ToastKind::Err, tr.now().text("skin.err.presetSelect"));
         return;
     };
@@ -702,15 +722,19 @@ fn js_pretty(text: &str) -> Result<String, String> {
         .map_err(|e| bridge::js_error_text(&e))
 }
 
-/// 预设命名（TS `promptModal({ title, value, maxLength: 64 })`）。WASM 主窗的 `feedback` 还只有 `confirm`、没有带输入框的
-/// 对话框，先走 `window.prompt`（TS 在模态宿主缺席时的同一条退路）；去掉首尾空白（JS `trim` 口径）、按输入框上限截 64 字。
-/// 取消回 `None`。
-fn prompt_name(title: &str, value: &str) -> Option<String> {
-    let raw = web_sys::window()?
-        .prompt_with_message_and_default(title, value)
-        .ok()??;
-    let trimmed = String::from(js_sys::JsString::from(raw).trim());
-    Some(trimmed.chars().take(64).collect())
+/// 预设名的输入上限（TS `maxLength: 64`；宿主 `skin_presets::clean_name` 同样截 64）。
+const PRESET_NAME_MAX: u32 = 64;
+
+/// 预设命名（TS `promptModal({ title, value, maxLength: 64 })`）：走 `feedback::prompt` 的取名框（不再用 `window.prompt`）；
+/// 交出的值已截到上限、去掉首尾空白（可能是空串，调用方判空）。取消回 `None`。
+async fn prompt_name(title: &str, value: &str) -> Option<String> {
+    crate::feedback::prompt(crate::feedback::PromptSpec {
+        title: title.to_owned(),
+        value: value.to_owned(),
+        max_len: PRESET_NAME_MAX,
+        ..Default::default()
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -733,6 +757,41 @@ mod tests {
 
     fn issue(code: SkinIssueCode, params: Vec<(&'static str, SkinIssueParam)>) -> SkinIssueVM {
         SkinIssue { code, params }.to_vm()
+    }
+
+    /// 皮肤 IPC 的具名参数改为直接拼 JSON 树（r13 w3-size-r13）：与此前 `IdArgs` / `Payload<…>` / `NoArgs` 结构体的序列化
+    /// 逐字节相同（含键序）。
+    #[test]
+    fn ipc_args_match_the_former_structs() {
+        #[derive(serde::Serialize)]
+        struct IdArgs<'a> {
+            id: &'a str,
+        }
+        #[derive(serde::Serialize)]
+        struct Payload<T> {
+            payload: T,
+        }
+        let text = |v: &Value| serde_json::to_string(v).expect("序列化");
+        assert_eq!(
+            text(&id_args("custom:a\"b")),
+            serde_json::to_string(&IdArgs { id: "custom:a\"b" }).expect("序列化")
+        );
+        let mut body = Map::new();
+        body.insert("kind".to_owned(), json!("skin"));
+        assert_eq!(
+            text(&payload_args(body)),
+            serde_json::to_string(&Payload {
+                payload: hm_contract::prev_settings::RestorePrevSettingsRequest {
+                    kind: SettingsSnapshotKind::Skin,
+                },
+            })
+            .expect("序列化")
+        );
+        assert_eq!(
+            text(&Value::Object(Map::new())),
+            serde_json::to_string(&crate::pages::NoArgs {}).expect("序列化"),
+            "无参皮肤命令（skin-preset-list / skin-import）照旧发 {{}}"
+        );
     }
 
     /// TS `skinIssueText`：数参按 `String(n)`（不带 `.0`）、`n` 是数时走复数（英文 1 取 `.one`）。
@@ -817,6 +876,27 @@ mod tests {
         patch_skin(&mut ss, "skinBgMask", &json!("0.5"));
         patch_skin(&mut ss, "overlayOpacity", &json!(0.3));
         assert_eq!(ss, before);
+    }
+
+    /// r13 ⑦：外观组非 input 控件（基底 / 背景模式分段、色点、「恢复默认」、选图 / 移除）写的键都能落到皮肤输入上——
+    /// `preview_patch` 按同一份 `patch_skin` 预览，键名对不上就会漏预览。
+    #[test]
+    fn non_input_control_keys_patch_the_skin_input() {
+        let mut ss = SkinSettings::default();
+        for (key, value) in [
+            ("skinBase", json!("light")),
+            ("skinBgColor", json!("#f4f1ea")),
+            ("skinBgMode", json!("image")),
+            ("skinBgImage", json!("file:///C:/u/skins/current/bg.png")),
+            ("skinAccent", json!("#ff7a00")),
+        ] {
+            patch_skin(&mut ss, key, &value);
+        }
+        assert_eq!(ss.skin_base, SkinBase::Light);
+        assert_eq!(ss.skin_bg_color, "#f4f1ea");
+        assert_eq!(ss.skin_bg_mode, SkinBgMode::Image);
+        assert_eq!(ss.skin_bg_image, "file:///C:/u/skins/current/bg.png");
+        assert_eq!(ss.skin_accent, "#ff7a00");
     }
 
     /// 补丁再落回皮肤输入是恒等的（预设 / 重置 / 恢复的预览都靠这一步）。

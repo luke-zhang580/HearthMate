@@ -1,6 +1,6 @@
 //! `scripts/i18n-audit.mjs` 的移植：i18n 使用审计。
 //!   - 对拍 locales/zh-CN.json 与 en-US.json（键集与 `{占位符}` 集合）；
-//!   - 扫描 src/（.ts / .html）与 crates/（.rs，hm-ui 除外）中的静态引用；
+//!   - 扫描 src/（.ts / .html）与 crates/（.rs，含 hm-ui）中的静态引用；
 //!   - 用显式登记表覆盖模板串 / enum helper / Rust `format!` 产生的动态键族（可登记值域）；
 //!   - 区分生产引用、仅测试引用与真正未引用，不自动删除任何键。
 //!
@@ -129,6 +129,8 @@ const FAMILIES: &[Family] = &[
         ..fam("skin.issue.", &["src/renderer/src/appSettings.ts"])
     },
     fam("skin.preset.", &["src/renderer/src/appSettings.ts"]),
+    // TS 卡组库按字面量引用；hm-ui 卡组库按 `format!("slice.{value}")` 拼（r13 起 hm-ui 计入引用来源）
+    fam("slice.", &["crates/hm-ui/src/pages/decklib/model.rs"]),
     fam("status.catchup.", &["src/renderer/src/app.ts"]),
     fam("status.store.", &["src/renderer/src/app.ts"]),
     fam("tools.", &["src/renderer/src/overlay.ts"]),
@@ -487,12 +489,8 @@ fn source_files(root: &Path) -> crate::Result<Vec<PathBuf>> {
     walk(&root.join("src"), &[".ts", ".html"], &mut files)?;
     let mut rust = Vec::new();
     walk(&root.join("crates"), &[".rs"], &mut rust)?;
-    // hm-ui（WASM，根工作区 exclude、不进构建）不算引用来源（R7-X3）
-    files.extend(rust.into_iter().filter(|f| {
-        !f.to_string_lossy()
-            .replace('\\', "/")
-            .contains("/crates/hm-ui/")
-    }));
+    // hm-ui 自 r13 主窗切到 WASM 起是出货代码，算引用来源（R7-X3 时它还是不进构建的 PoC，曾整目录排除）
+    files.extend(rust);
     Ok(files)
 }
 
@@ -728,7 +726,7 @@ fn report_json(r: &Report) -> Value {
 pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     let json_mode = args.iter().any(|a| a == "--json");
     let check = args.iter().any(|a| a == "--check");
-    let report = analyze(&util::repo_root())?;
+    let report = analyze(&util::repo_root()?)?;
     if json_mode {
         println!("{}", serde_json::to_string_pretty(&report_json(&report))?);
     } else {
@@ -743,6 +741,52 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// r13-xtask ③：复数类别、显式登记的测试文件、动态键族登记表与 JS 版逐条相同（前缀、证据文件、
+    /// 证据是否写成候选列表、收窄的键、是否有值域读法；值域读法本身各有用例）。
+    #[test]
+    fn constants_match_js() {
+        use crate::js_consts;
+        let js = js_consts::script("i18n-audit.mjs");
+        assert_eq!(
+            js_consts::string_list(&js, "PLURAL_CATEGORIES"),
+            PLURAL_CATEGORIES
+        );
+        assert_eq!(
+            js_consts::string_list(&js, "TEST_SUPPORT_GATED_FILES"),
+            TEST_SUPPORT_GATED_FILES
+        );
+        let objects = js_consts::object_list(&js, "DYNAMIC_I18N_FAMILIES");
+        assert_eq!(objects.len(), FAMILIES.len(), "族的条数");
+        for (object, fam) in objects.iter().zip(FAMILIES) {
+            let prefix = js_consts::field_string(object, "prefix");
+            assert_eq!(prefix.as_deref(), Some(fam.prefix), "{object}");
+            let (sources, is_list) = match js_consts::field_list(object, "source") {
+                Some(list) => (list, true),
+                None => (
+                    js_consts::field_string(object, "source")
+                        .into_iter()
+                        .collect(),
+                    false,
+                ),
+            };
+            assert_eq!(sources, fam.sources, "{} 的 source", fam.prefix);
+            assert_eq!(is_list, fam.source_is_list, "{} 的 source 形状", fam.prefix);
+            assert_eq!(
+                js_consts::field_list(object, "keys"),
+                fam.keys
+                    .map(|keys| keys.iter().map(|k| (*k).to_string()).collect::<Vec<_>>()),
+                "{} 的 keys",
+                fam.prefix
+            );
+            assert_eq!(
+                object.contains("domain:"),
+                fam.domain.is_some(),
+                "{} 的 domain",
+                fam.prefix
+            );
+        }
+    }
 
     /// 平移 `src/test/i18nAudit.test.ts` ①：Rust 的注释与 #[cfg(test)] 条目从生产文本里剥掉。
     #[test]

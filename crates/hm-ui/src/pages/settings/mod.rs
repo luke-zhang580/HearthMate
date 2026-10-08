@@ -29,25 +29,26 @@ mod skin;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use hm_contract::ipc::IpcReply;
 use hm_contract::settings_ui::{
     deps_on, expert_active_anchors, SettingControl, SettingExpertActiveEntry, SettingGroup,
-    SettingGroupSchema, SettingsUiSchema,
+    SettingGroupSchema, SettingNormalWhen, SettingsUiSchema,
 };
 use hm_contract::skin::SkinIssueVM;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::app::{use_app, AppCtx, Tab};
 use crate::bridge;
-use crate::pages::icon;
+use crate::feedback::{self, ToastKind};
 use crate::pages::status_page::{http_overlay_url, masked_http_overlay_url, report_refused};
+use crate::pages::{icon, note, NoteTone};
 
-// 深链露出（壳在 `highlight_anchor` 之前调，TS `revealSettingAnchor`）
-pub(crate) use dom::reveal_anchor;
+// 深链露出（壳在 `highlight_anchor` 之前调，TS `revealSettingAnchor`）与收回（壳的切页入口调，TS `clearRevealedSettingFolds`）
+pub(crate) use dom::{clear_revealed, reveal_anchor};
 
 /// 一份设置的 JSON 映射（`AppSettings` 的线上形状，camelCase 键）：依赖规则 / 档位等纯函数按键名取值。
 pub(crate) type SettingsMap = Arc<Map<String, Value>>;
@@ -72,7 +73,10 @@ pub(crate) struct SettingsCtx {
     pub(crate) app: AppCtx,
     /// 宿主元数据（`get-settings-ui-schema`；首次打开设置页回包前为 `None`）
     pub(crate) schema: RwSignal<Option<Arc<SettingsUiSchema>>>,
-    /// 生效中的设置：帧里的落盘值 ⊕ 本页待确认写入（乱序回包不盖新值，TS `settingWrites.pending`）
+    /// 元数据拉取失败（自动重试一次后仍失败）：卡片里挂 `.note.err` +「重试」，见 [`load_schema`]
+    schema_failed: RwSignal<bool>,
+    /// 生效中的设置：帧里的落盘值 ⊕ 本页待确认写入（乱序回包不盖新值，TS `settingWrites.pending`；写成后等帧追平才撤，
+    /// 见 [`actions::Book`]）
     pub(crate) settings: Memo<SettingsMap>,
     /// 普通模式形态（`uiMode != expert`；首帧前按专家形态，同 TS 首帧前的静态 HTML）
     pub(crate) normal: Memo<bool>,
@@ -109,14 +113,18 @@ pub(crate) fn use_settings() -> SettingsCtx {
 
 impl SettingsCtx {
     fn new(app: AppCtx) -> Self {
+        // 帧里 `settings` 的线上形状由交付时留下（`MainState::settings_json`，不再每帧整份序列化一遍）
         let frame = Memo::new(move |_| {
-            Arc::new(
-                app.state
-                    .with(|s| s.as_deref().map(|s| to_map(&s.settings)))
-                    .unwrap_or_default(),
-            )
+            app.state
+                .with(|s| s.as_deref().map(|s| Arc::clone(&s.settings_json)))
+                .unwrap_or_default()
         });
         let book = RwSignal::new(actions::Book::default());
+        // r13 ①「帧追平才撤」：写成后等帧的键，帧里的值一离开写成那一刻的值（追上写入值 / 被宿主规整 / 别处改写）就撤
+        Effect::new(move |_| {
+            let now = frame.get();
+            book.maybe_update(|b| b.reconcile(&now));
+        });
         let settings = Memo::new(move |_| {
             let base = frame.get();
             book.with(|b| {
@@ -151,6 +159,7 @@ impl SettingsCtx {
         Self {
             app,
             schema,
+            schema_failed: RwSignal::new(false),
             settings,
             normal: Memo::new(move |_| {
                 settings.with(|m| {
@@ -159,7 +168,7 @@ impl SettingsCtx {
                         .is_some_and(|mode| mode != "expert")
                 })
             }),
-            query: RwSignal::new(String::new()),
+            query: RwSignal::new(normalize_query(&search_raw())),
             row_errors: RwSignal::new(HashMap::new()),
             skin_issues: RwSignal::new(None),
             frame,
@@ -167,7 +176,7 @@ impl SettingsCtx {
             update_src: Memo::new(move |_| hs.with(|h| h.update_src)),
             expert_active,
             book,
-            new_only: RwSignal::new(false),
+            new_only: RwSignal::from(NEW_ONLY.with(Clone::clone)),
             note: RwSignal::new((false, 0, 0)),
             nav: RwSignal::new(String::new()),
             http_url: http_overlay_url(app),
@@ -196,14 +205,6 @@ impl SettingsCtx {
         let schema = self.schema.try_get_untracked().flatten()?;
         let idx = schema.rows.iter().position(|r| r.id == id)?;
         Some((schema, idx))
-    }
-}
-
-/// 设置结构 → JSON 映射（序列化失败按空表）。
-fn to_map<T: Serialize>(settings: &T) -> Map<String, Value> {
-    match serde_json::to_value(settings) {
-        Ok(Value::Object(map)) => map,
-        _ => Map::new(),
     }
 }
 
@@ -239,6 +240,42 @@ const SCHEMA_CMD: &str = "get-settings-ui-schema";
 thread_local! {
     /// 整窗口一份（元数据只随构建变）：再次打开设置页不再拉取
     static SCHEMA: RefCell<Option<Arc<SettingsUiSchema>>> = const { RefCell::new(None) };
+    /// 页外底账（r13 §6.2 用户裁定：TS 隐藏页签保留 DOM，搜索框原文、「只看新增」、手动收起的折叠组切页回来原样在；
+    /// hm-ui 切页整页重挂），进页时恢复。深链临时露出（`data-hm-revealed`，R12-X3）是另一回事、不进这里，照旧随切页收回。
+    static SEARCH_RAW: RefCell<String> = const { RefCell::new(String::new()) };
+    static NEW_ONLY: ArcRwSignal<bool> = ArcRwSignal::new(false);
+    /// 收起着的折叠组（`data-group`）；不在表里的组展开（出厂默认展开）
+    static CLOSED_FOLDS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 搜索框原文（进页时回填输入框）。
+fn search_raw() -> String {
+    SEARCH_RAW.with_borrow(Clone::clone)
+}
+
+fn remember_search(raw: &str) {
+    SEARCH_RAW.with_borrow_mut(|slot| raw.clone_into(slot));
+}
+
+/// 搜索词的过滤口径（TS `filterSettings`：去首尾空白、转小写）。
+fn normalize_query(raw: &str) -> String {
+    raw.trim().to_lowercase()
+}
+
+/// 折叠组进页时展开与否（用户收起过的保持收起）。
+fn fold_open(key: &str) -> bool {
+    CLOSED_FOLDS.with_borrow(|closed| !closed.contains(&key))
+}
+
+/// 记下折叠组的开合（`toggle`）：用户点 summary 之外，导航点击 / 深链 / 搜索命中展开也会到这里——与 TS 常驻 DOM 里
+/// `details.open` 的去留一致。
+fn remember_fold(key: &'static str, open: bool) {
+    CLOSED_FOLDS.with_borrow_mut(|closed| {
+        closed.retain(|k| *k != key);
+        if !open {
+            closed.push(key);
+        }
+    });
 }
 
 /// 元数据已到（深链在行还没铺出来时要不要延后，见 [`dom::reveal_anchor`]）。
@@ -246,24 +283,32 @@ fn schema_cached() -> bool {
     SCHEMA.with_borrow(Option::is_some)
 }
 
-fn load_schema(env: SettingsCtx) {
-    if env.schema.with_untracked(Option::is_some) {
+/// 拉宿主元数据。失败（拒绝 / 失败信封 / 解码失败）照旧落日志；`auto_retry` 时先静默等 1 s 再拉一次，仍失败才在卡片里挂
+/// `.note.err` +「重试」并 err toast 一次（r13 w3-parity-fix P2-3：此前只落日志，76 行通用行全不出、页面无提示，
+/// 只能切走再切回）。「重试」按钮调本函数（不再自动重试）。回包 / 定时器到点时页面可能已卸载：一律 `try_*`。
+fn load_schema(env: SettingsCtx, auto_retry: bool) {
+    if env.schema.try_with_untracked(Option::is_some) != Some(false) {
         return;
     }
     spawn_local(async move {
-        let schema = match bridge::cmd::<(), IpcReply<SettingsUiSchema>>(SCHEMA_CMD, &()).await {
-            Ok(IpcReply::Data(schema)) => Arc::new(schema),
-            Ok(IpcReply::Failed(refused)) => {
-                report_refused(SCHEMA_CMD, refused.error.as_deref());
+        match bridge::call(SCHEMA_CMD, Value::Null)
+            .await
+            .and_then(|v| bridge::decode_reply::<IpcReply<SettingsUiSchema>>(SCHEMA_CMD, &v))
+        {
+            Ok(IpcReply::Data(schema)) => {
+                let schema = Arc::new(schema);
+                SCHEMA.with_borrow_mut(|slot| *slot = Some(schema.clone()));
+                env.schema.try_set(Some(schema));
                 return;
             }
-            Err(err) => {
-                bridge::report_error(SCHEMA_CMD, &err);
-                return;
-            }
-        };
-        SCHEMA.with_borrow_mut(|slot| *slot = Some(schema.clone()));
-        env.schema.try_set(Some(schema));
+            Ok(IpcReply::Failed(refused)) => report_refused(SCHEMA_CMD, refused.error.as_deref()),
+            Err(err) => bridge::report_error(SCHEMA_CMD, &err),
+        }
+        if auto_retry {
+            set_timeout(move || load_schema(env, false), Duration::from_secs(1));
+        } else if env.schema_failed.try_set(true).is_none() {
+            feedback::toast(ToastKind::Err, env.app.tr.get("settings.schemaFailed"));
+        }
     });
 }
 
@@ -275,7 +320,7 @@ pub fn SettingsPage() -> impl IntoView {
     let app = use_app();
     let env = SettingsCtx::new(app);
     provide_context(env);
-    load_schema(env);
+    load_schema(env, true);
     dom::track_nav(env.nav);
 
     // 「本版本新增」：有没有一行标了当前版本（一行都没有时 chip 整个藏起来并退出「只看新增」，TS `syncNewInUi`）
@@ -336,15 +381,18 @@ pub fn SettingsPage() -> impl IntoView {
 /// 页头：标题、搜索框（Esc 清空）、「本版本新增」chip（TS `bindSettingsHeader`）。
 fn page_head(env: SettingsCtx, any_new: Memo<bool>) -> impl IntoView {
     let tr = env.app.tr;
+    // 原文进页外底账（切页回来回填输入框，r13 §6.2）
     let on_input = move |ev: web_sys::Event| {
         let raw = event_target::<web_sys::HtmlInputElement>(&ev).value();
-        env.query.set(raw.trim().to_lowercase());
+        remember_search(&raw);
+        env.query.set(normalize_query(&raw));
     };
     let on_key = move |ev: web_sys::KeyboardEvent| {
         if ev.key() != "Escape" {
             return;
         }
         event_target::<web_sys::HtmlInputElement>(&ev).set_value("");
+        remember_search("");
         env.query.set(String::new());
     };
     let hidden = move || !any_new.get();
@@ -362,6 +410,7 @@ fn page_head(env: SettingsCtx, any_new: Memo<bool>) -> impl IntoView {
                         data-i18n-placeholder="settings.searchPh"
                         aria-label=tr.t("a11y.settingsSearch")
                         placeholder=tr.t("settings.searchPh")
+                        prop:value=search_raw()
                         on:input=on_input
                         on:keydown=on_key
                     />
@@ -428,7 +477,8 @@ fn nav_button(env: SettingsCtx, g: &SettingGroupSchema) -> impl IntoView {
     }
 }
 
-/// `.card.settings`：普通模式平铺容器 + 7 个折叠组 + 过滤脚注；行内控件的 click / change / input / keydown 都委托在这里（W-2）。
+/// `.card.settings`：普通模式平铺容器 + 7 个折叠组 + 过滤脚注；行内控件的 click / change / input / keydown / focusout 都委托在
+/// 这里（W-2）。
 fn card_view(env: SettingsCtx) -> impl IntoView {
     let normal = env.normal;
     let body = move || {
@@ -453,29 +503,64 @@ fn card_view(env: SettingsCtx) -> impl IntoView {
             on:change=move |ev: web_sys::Event| actions::on_change(env, &ev)
             on:input=move |ev: web_sys::Event| actions::on_input(env, &ev)
             on:keydown=move |ev: web_sys::KeyboardEvent| actions::on_keydown(env, &ev)
+            on:focusout=move |ev: web_sys::FocusEvent| actions::on_focusout(env, &ev)
         >
+            {schema_note(env)}
             {body}
             {filter_note()}
         </div>
     }
 }
 
+/// 元数据拉取失败的页内提示（[`load_schema`]）：`.note.err` +「重试」；点了先收起再重拉，成功后不再出现。
+fn schema_note(env: SettingsCtx) -> impl IntoView {
+    let tr = env.app.tr;
+    move || {
+        env.schema_failed.get().then(|| {
+            let retry = move || {
+                env.schema_failed.set(false);
+                load_schema(env, false);
+            };
+            note(
+                NoteTone::Err,
+                tr.get("settings.schemaFailed"),
+                Some((tr.get("act.retry"), Box::new(retry) as Box<dyn Fn()>)),
+            )
+        })
+    }
+}
+
 /// 普通模式平铺（TS `enterNormalLayout`：`#settings-normal` 是卡片第一个子节点，行按 `normalOrder`）。
+///
+/// 「正在生效的专家设置」那一行（`normalWhen: expertActive`）单独跟着 `expert_active` 增删：切到普通模式时宿主补丁把专家
+/// 设置复位、`expert_active` 随帧翻转，若整块平铺跟着重建，模式开关会被二次重建、焦点掉到 body（r13 ①）。
 fn normal_host(env: SettingsCtx, schema: Arc<SettingsUiSchema>) -> impl IntoView {
     move || {
         env.normal.get().then(|| {
             let update_src = env.update_src.get();
-            let expert_active = env.expert_active.get();
             let flat = schema
                 .normal_order
                 .iter()
                 .filter_map(|id| schema.rows.iter().position(|r| &r.id == id))
-                .filter(|&idx| {
-                    schema.rows.get(idx).is_some_and(|r| {
-                        rows::place(r, true, update_src, expert_active) == rows::Place::Normal
-                    })
+                .filter_map(|idx| {
+                    let row = schema.rows.get(idx)?;
+                    if row.normal_when != Some(SettingNormalWhen::ExpertActive) {
+                        return (rows::place(row, true, update_src, false) == rows::Place::Normal)
+                            .then(|| rows::row_view(env, &schema, idx, true));
+                    }
+                    let schema = schema.clone();
+                    let gated = move || {
+                        let active = env.expert_active.get();
+                        schema
+                            .rows
+                            .get(idx)
+                            .is_some_and(|r| {
+                                rows::place(r, true, update_src, active) == rows::Place::Normal
+                            })
+                            .then(|| rows::row_view(env, &schema, idx, true))
+                    };
+                    Some(gated.into_any())
                 })
-                .map(|idx| rows::row_view(env, &schema, idx, true))
                 .collect_view();
             view! { <div id="settings-normal">{flat}</div> }
         })
@@ -483,6 +568,7 @@ fn normal_host(env: SettingsCtx, schema: Arc<SettingsUiSchema>) -> impl IntoView
 }
 
 /// 一个折叠组（`details.settings-fold[data-group]`，默认展开；普通模式整组 `hidden` + `.hidden`，深链临时露出的除外）。
+/// 开合进页外底账（r13 §6.2）：进页按底账恢复，`toggle` 记下。
 fn fold_view(env: SettingsCtx, schema: &Arc<SettingsUiSchema>, g: &SettingGroupSchema) -> AnyView {
     let tr = env.app.tr;
     let key = group_key(g.group);
@@ -490,8 +576,18 @@ fn fold_view(env: SettingsCtx, schema: &Arc<SettingsUiSchema>, g: &SettingGroupS
     let text_key = label.clone();
     let hidden = move || env.normal.get();
     let body = fold_body(env, schema, g.group, key);
+    let on_toggle = move |ev: web_sys::Event| {
+        remember_fold(key, event_target::<web_sys::HtmlDetailsElement>(&ev).open());
+    };
     view! {
-        <details class="settings-fold" data-group=key open class:hidden=hidden hidden=hidden>
+        <details
+            class="settings-fold"
+            data-group=key
+            open=fold_open(key)
+            class:hidden=hidden
+            hidden=hidden
+            on:toggle=on_toggle
+        >
             <summary>
                 <h2 data-i18n=label>{rows::tr_key(tr, text_key)}</h2>
             </summary>
@@ -651,16 +747,17 @@ fn data_tail(env: SettingsCtx) -> impl IntoView {
             {plain_button(env, "btn-clear-matches", "i-trash", "btn.clearMatches", "btn danger")}
             <span id="clear-matches-msg" class="hint">{move || env.clear_msg.get()}</span>
         </div>
+        // 三段说明在 `.fold` 单元里，是 TS `highlightUnit` 会画的 `.hnt` 槽（LOG-r12 §6.2 ④）
         <details class="fold" id="backup-restore-fold">
             <summary data-i18n="settings.backupRestore">{tr.t("settings.backupRestore")}</summary>
             <p class="hnt hint" data-i18n="settings.clearMatchesHint1">
-                {tr.t("settings.clearMatchesHint1")}
+                {dom::hl_slot(env.query, tr.t("settings.clearMatchesHint1"))}
             </p>
             <p class="hnt hint" data-i18n="settings.clearMatchesHint2">
-                {tr.t("settings.clearMatchesHint2")}
+                {dom::hl_slot(env.query, tr.t("settings.clearMatchesHint2"))}
             </p>
             <p class="hnt hint" data-i18n="settings.clearMatchesHint3">
-                {tr.t("settings.clearMatchesHint3")}
+                {dom::hl_slot(env.query, tr.t("settings.clearMatchesHint3"))}
             </p>
             <div class="btn-row">
                 {plain_button(env, "btn-restore-doc", "i-note", "settings.restoreHint", "btn ghost")}
@@ -709,3 +806,6 @@ fn filter_note() -> impl IntoView {
         </div>
     }
 }
+
+#[cfg(test)]
+mod port_tests;

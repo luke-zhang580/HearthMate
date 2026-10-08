@@ -43,6 +43,7 @@ use serde_json::Value;
 
 use crate::card_id::{card_id_lookup_keys, is_the_coin};
 use crate::collate::compare_card_name;
+use crate::jsfmt::js_to_fixed;
 use crate::tracker::game_round;
 use crate::tracker::mulligan::{mull_keep_advice_trusted, mulligan_advice_of_keep};
 use crate::types::{
@@ -213,7 +214,7 @@ fn meta_num(n: f64) -> String {
 fn compact_count(n: i64) -> String {
     let abs = n.unsigned_abs();
     let short = |v: f64, unit: &str| {
-        let text = to_fixed1(v);
+        let text = js_to_fixed(v, 1);
         format!("{}{unit}", text.strip_suffix(".0").unwrap_or(&text))
     };
     if abs >= 1_000_000 {
@@ -249,27 +250,6 @@ fn js_round(x: f64) -> f64 {
         floor + 1.0
     } else {
         floor
-    }
-}
-
-/// JS `x.toFixed(1)`：与 Rust `{:.1}` 只差在恰好一半——JS 取绝对值更大的那个（`(1.25).toFixed(1) === "1.3"`），
-/// Rust 取偶数。平局只在 `|x|·10` 精确等于 `k + 0.5` 时出现（`mul_add` 验证乘法无舍入）。
-fn to_fixed1(x: f64) -> String {
-    if !x.is_finite() {
-        return js_num(x);
-    }
-    let abs = x.abs();
-    let scaled = abs * 10.0;
-    let exact = abs.mul_add(10.0, -scaled) == 0.0;
-    let body = if exact && scaled - scaled.floor() == 0.5 {
-        format!("{:.1}", (scaled.floor() + 1.0) / 10.0)
-    } else {
-        format!("{abs:.1}")
-    };
-    if x < 0.0 {
-        format!("-{body}")
-    } else {
-        body
     }
 }
 
@@ -665,8 +645,8 @@ mod tests {
         assert_eq!(compact_count(12_345), "12.3k");
         assert_eq!(compact_count(1_500_000), "1.5M");
         assert_eq!(compact_count(2_000_000), "2M");
-        assert_eq!(to_fixed1(0.25), "0.3");
-        assert_eq!(to_fixed1(0.35), "0.3", "0.35 实为 0.3499…，不是平局");
+        // `toFixed(1)` 恰好一半取大（逐值用例在 hm-contract `jsfmt::tests`）：2250 → 2.25 → 2.3k（Rust `{:.1}` 会写 2.2k）
+        assert_eq!(compact_count(2_250), "2.3k");
     }
 
     /* ───────── O-07d：胶囊（平移 `overlayOppHandMarkersDom` / `overlayOppHandDenseDom` / `overlayCounters`） ───────── */

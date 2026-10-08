@@ -23,7 +23,7 @@ use super::build_genpool::{jsre, node};
 const COUNTERS_HEAD: &str = "export type CountersVM = {";
 
 pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
-    let root = node::repo_root();
+    let root = node::repo_root()?;
     let out_file = root
         .join("crates")
         .join("hm-core")
@@ -1460,7 +1460,28 @@ const STATE_TEMPLATE: &str = r##"{
         "atk": 5,
         "cooldown": 1,
         "uses": 2,
-        "atkDurability": "5/3",
+        "atkDurability": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        },
         "done": true
       }
     ],
@@ -1483,7 +1504,28 @@ const STATE_TEMPLATE: &str = r##"{
         "atk": 3,
         "cooldown": 0,
         "uses": 1,
-        "atkDurability": "3/0",
+        "atkDurability": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        },
         "done": true
       }
     ]
@@ -3023,6 +3065,33 @@ const STATE_TEMPLATE: &str = r##"{
     }
   },
   "bgPanel": {
+    "alerts": [
+      {
+        "tone": "err",
+        "text": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
+      }
+    ],
     "sub": [
       {
         "kind": "turn",
@@ -3743,6 +3812,7 @@ const STATE_TEMPLATE: &str = r##"{
       "metrics": [
         {
           "labelKey": "session.duoAvg",
+          "labelTemplate": true,
           "value": "2.3"
         }
       ],

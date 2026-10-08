@@ -10,43 +10,14 @@
 #   <子目录> <规则>         作用于 <子目录>/** 下的 .json，例：deckstring changed:vectors[*].reencoded
 #   raw <glob>              放行 JSON 比对管不到的文件（input.log / events.jsonl / meta.json /
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
-# <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
+# <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed / reordered，+ 连接，缺省 added）。
+#   reordered（r13-xtask ⑤）：path 精确指向一个数组，只放行「元素多重集合不变、只是换了顺序」；
+#   元素内容有任何变化（加字段 / 改值 / 长度变化）都不算重排，照常交给别的规则判。
 #
-# 本轮：WASM 批 4 / 5 宿主侧（r10b）——tracker_vm 金标再增三棵顶层子树与对局态 VM 的语义字段（全部只增），奥秘候选改稳定排序
-#   - w4-host-opppanel（O-02）：`oppPanel`；`opp.hand[]` 的 sourceKind / turnLabel / known、`grave` 合计与池徽章 / 池标记、
-#     `board.*[].atkHp` / marks、`effects.*[].atkDurability`、`secrets.possibleCount`；**奥秘候选按「仍可能的在前」稳定排序**——
-#     14 个奥秘 case 的 `secrets.candidates[*]` 换序（cardId / name / possible / cost / triggers / conditional 随之按下标变动）；
-#   - w4-host-deckpanel（O-01）：`deckPanel`；`deck.hand[]` 的 sourceKind / turnLabel / costDelta、`deck.oddsColumn`、
-#     `deck.cards[]` 的 drawOdds / depleted、`opp.deckKnown[]` 的 sourceText；
-#   - w5-host-bg（O-05）：`bgPanel`（非战棋 case 为 null）；
-#   - w4-host-stage（O-07d）：`overlay.handMarkers`（对手手牌标记胶囊，门开着的 case）。
-# 336 份 power/<case>/vm.json 由 `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm`（int/r10 第 2 轮门禁写回；该轮跑在后来被改写掉的快照提交上，写回内容即本提交的金标）。
-added:oppPanel
-added:deckPanel
-added:bgPanel
-# w4-host-stage（O-07d）：对手手牌标记进 OverlayVM（门开着时给），99 份 case 的 overlay 子树多一个 handMarkers
-added:overlay.handMarkers
-added:opp.hand[*].sourceKind
-added:opp.hand[*].turnLabel
-added:opp.hand[*].known
-added:opp.hand[*].aged
-added:opp.deckKnown[*].sourceText
-added:grave.mineTotal
-added:grave.oppTotal
-added:grave.pools.badges
-added:grave.oppPools.badges
-added:grave.mine[*].poolMarks
-added:grave.opp[*].poolMarks
-added:board.mine[*].atkHp
-added:board.opp[*].atkHp
-added:board.mine[*].marks
-added:effects.mine[*].atkDurability
-added:secrets.possibleCount
-added+removed+changed:secrets.candidates
-added:deck.hand[*].sourceKind
-added:deck.hand[*].turnLabel
-added:deck.hand[*].costDelta
-added:deck.oddsColumn
-added:deck.linkKeys
-added:deck.cards[*].drawOdds
-added:deck.cards[*].depleted
+# 本轮：r13-host-p3（int/r13）——tracker_vm 金标两处语义变动
+#   - ①：`effects.*[].atkDurability` 从裸串改为 UiText（有攻击时 `{raw:"攻/耐久"}`；只有耐久时
+#     `{key:"overlay.weaponDurability", vars:{n}}`）——2 份 case 的 `effects.mine[0].atkDurability` 变形状；
+#   - ⑤（IR-F-07 / NEW-r10-panels-06）：战棋面板下沉告警行 `bgPanel.alerts`——2 份本地玩家未解析的战棋 case 新增。
+# 4 份 power/<case>/vm.json 由 `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --all-features --test tracker_vm`（int/r13 门禁 @ 336ecda3 写回）。
+changed:effects.mine[*].atkDurability
+added:bgPanel.alerts

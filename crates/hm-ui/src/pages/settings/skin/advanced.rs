@@ -16,22 +16,24 @@ use hm_contract::skin::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde::Serialize;
 use serde_json::{Map, Value};
 use wasm_bindgen::JsCast;
 
 use super::{
     apply_live, closest, document, event_element, forget_live, install_live_notes, issue_text,
-    js_pretty, msg_text, note_host_issues, notes_of, prompt_name, reload_presets, reply_data,
-    select_user_preset, set_notes, show_msg, skin_json_text, skin_settings_map, skin_snapshot, sto,
-    with_busy, with_settings, LiveSig, MsgText, Payload, SettingsCtx, Tone,
+    js_pretty, msg_text, note_host_issues, notes_of, payload_args, prompt_name, reload_presets,
+    reply_data, select_user_preset, set_notes, show_msg, skin_json_text, skin_settings_map,
+    skin_snapshot, sto, with_busy, with_settings, LiveSig, MsgText, SettingsCtx, Tone,
 };
 use crate::bridge;
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
 use crate::i18n::Tr;
-use crate::pages::{icon, NoArgs};
+use crate::pages::icon;
 
 const EDITOR_ID: &str = "set-skin-json";
+const IMPORT: &str = "skin-import";
+const EXPORT: &str = "skin-export";
+const SAVE_PRESET: &str = "skin-preset-save";
 
 pub(super) fn advanced(env: SettingsCtx) -> impl IntoView {
     let tr = env.app.tr;
@@ -289,10 +291,11 @@ fn generate(env: SettingsCtx) {
 
 /// 「导入文件…」（TS `btn-skin-import` + R10-X1）。
 async fn import(env: SettingsCtx) {
-    let res = with_busy(
-        "btn-skin-import",
-        bridge::cmd::<_, IpcReply<SkinImportReply>>("skin-import", &NoArgs {}),
-    )
+    let res = with_busy("btn-skin-import", async {
+        bridge::call(IMPORT, Value::Object(Map::new()))
+            .await
+            .and_then(|v| bridge::decode_reply::<IpcReply<SkinImportReply>>(IMPORT, &v))
+    })
     .await;
     let d = env.app.tr.now();
     let reply = match res {
@@ -307,7 +310,7 @@ async fn import(env: SettingsCtx) {
             return;
         }
         Err(err) => {
-            bridge::report_error("skin-import", &err);
+            bridge::report_error(IMPORT, &err);
             toast(ToastKind::Err, d.text("skin.err.import"));
             return;
         }
@@ -329,11 +332,18 @@ async fn import(env: SettingsCtx) {
     }
 }
 
-/// `skin-export` 的载荷。
-#[derive(Serialize)]
+/// `skin-export` 的载荷（`{ name, json }`）。
 struct ExportBody {
     name: String,
     json: String,
+}
+
+/// `skin-export` 的具名参数 `{ payload: { name, json } }`。
+fn export_args(body: ExportBody) -> Value {
+    let mut payload = Map::new();
+    payload.insert("name".to_owned(), Value::String(body.name));
+    payload.insert("json".to_owned(), Value::String(body.json));
+    payload_args(payload)
 }
 
 /// 「导出 JSON」（TS `btn-skin-export`）：导出当前生效的完整皮肤（简单层 + 通过校验的高级层，TS `effectiveSkin`）。
@@ -354,10 +364,11 @@ async fn export(env: SettingsCtx) {
     }) else {
         return;
     };
-    let res = with_busy(
-        "btn-skin-export",
-        bridge::cmd::<_, IpcSavedPath>("skin-export", &Payload { payload: body }),
-    )
+    let res = with_busy("btn-skin-export", async {
+        bridge::call(EXPORT, export_args(body))
+            .await
+            .and_then(|v| bridge::decode_reply::<IpcSavedPath>(EXPORT, &v))
+    })
     .await;
     let d = env.app.tr.now();
     match res {
@@ -365,7 +376,7 @@ async fn export(env: SettingsCtx) {
         Ok(reply) if reply.error.as_deref() == Some("cancel") => {}
         Ok(_) => toast(ToastKind::Err, d.text("skin.err.export")),
         Err(err) => {
-            bridge::report_error("skin-export", &err);
+            bridge::report_error(EXPORT, &err);
             toast(ToastKind::Err, d.text("skin.err.export"));
         }
     }
@@ -413,14 +424,16 @@ async fn reset_appearance(env: SettingsCtx) {
     toast(ToastKind::Ok, d.text_or("toast.saved", "Saved"));
 }
 
-/// `skin-preset-save` 的载荷（选中的是用户槽时带 `id` 覆盖该槽，否则新建）。
-#[derive(Serialize)]
-struct SaveBody<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    id: Option<&'a str>,
-    name: &'a str,
-    json: &'a str,
-    image: &'a str,
+/// `skin-preset-save` 的载荷 `{ id?, name, json, image }`（选中的是用户槽时带 `id` 覆盖该槽，否则不带、新建）。
+fn save_body(id: Option<&str>, name: &str, json: &str, image: &str) -> Map<String, Value> {
+    let mut body = Map::new();
+    if let Some(id) = id {
+        body.insert("id".to_owned(), Value::from(id));
+    }
+    body.insert("name".to_owned(), Value::from(name));
+    body.insert("json".to_owned(), Value::from(json));
+    body.insert("image".to_owned(), Value::from(image));
+    body
 }
 
 /// 「另存为预设」（TS `saveCurrentAsPreset`）：当前选中用户槽时覆盖该槽，否则新建；存前用同一份引擎再校验一遍；存成后重拉
@@ -447,7 +460,8 @@ async fn save_as_preset(env: SettingsCtx) {
     let suggested = selected
         .as_ref()
         .map_or_else(|| skin.name.clone(), |p| p.name.clone());
-    let Some(name) = prompt_name(&d.text_or("skin.presetName", "Preset name"), &suggested) else {
+    let Some(name) = prompt_name(&d.text_or("skin.presetName", "Preset name"), &suggested).await
+    else {
         return;
     };
     if name.is_empty() {
@@ -463,21 +477,78 @@ async fn save_as_preset(env: SettingsCtx) {
         toast(ToastKind::Err, text);
         return;
     }
-    let body = SaveBody {
-        id: selected.as_ref().map(|p| p.id.as_str()),
-        name: &name,
-        json: &json,
-        image: &image,
-    };
-    let res = bridge::cmd::<_, IpcReply<SkinPresetSelectionReply>>(
-        "skin-preset-save",
-        &Payload { payload: body },
-    )
-    .await;
-    let Some(reply) = reply_data("skin-preset-save", res) else {
+    let body = save_body(
+        selected.as_ref().map(|p| p.id.as_str()),
+        &name,
+        &json,
+        &image,
+    );
+    let res = bridge::call(SAVE_PRESET, payload_args(body))
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcReply<SkinPresetSelectionReply>>(SAVE_PRESET, &v));
+    let Some(reply) = reply_data(SAVE_PRESET, res) else {
         toast(ToastKind::Err, d.text("skin.err.presetSave"));
         return;
     };
     reload_presets(tr).await;
     select_user_preset(env, reply.preset.id).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(serde::Serialize)]
+    struct Payload<T> {
+        payload: T,
+    }
+
+    /// 导出 / 另存为预设的具名参数与此前 `Payload<ExportBody>` / `Payload<SaveBody>`（`id` 缺省不写）的序列化逐字节相同。
+    #[test]
+    fn export_and_save_args_match_the_former_structs() {
+        #[derive(serde::Serialize)]
+        struct ExportBody<'a> {
+            name: &'a str,
+            json: &'a str,
+        }
+        #[derive(serde::Serialize)]
+        struct SaveBody<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            id: Option<&'a str>,
+            name: &'a str,
+            json: &'a str,
+            image: &'a str,
+        }
+        let text = |v: &Value| serde_json::to_string(v).expect("序列化");
+        let exported = export_args(super::ExportBody {
+            name: "炭金".to_owned(),
+            json: "{\"v\":1}".to_owned(),
+        });
+        assert_eq!(
+            text(&exported),
+            serde_json::to_string(&Payload {
+                payload: ExportBody {
+                    name: "炭金",
+                    json: "{\"v\":1}",
+                },
+            })
+            .expect("序列化")
+        );
+        for id in [None, Some("custom-1")] {
+            let saved = payload_args(save_body(id, "n", "{}", "asset:bg.png"));
+            let former = Payload {
+                payload: SaveBody {
+                    id,
+                    name: "n",
+                    json: "{}",
+                    image: "asset:bg.png",
+                },
+            };
+            assert_eq!(
+                text(&saved),
+                serde_json::to_string(&former).expect("序列化"),
+                "{id:?}"
+            );
+        }
+    }
 }

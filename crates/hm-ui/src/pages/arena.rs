@@ -1428,15 +1428,40 @@ fn two_line_row_view(row: TwoLineRow) -> impl IntoView {
     }
 }
 
-/// 轮次头行的英雄 tile：安全占位图标常在，卡图按回退链逐档尝试，耗尽即移除（TS `bindImgSrcFallback`）。
+/// 英雄卡图 `error` 时的下一档（TS `bindImgSrcFallback` 同序）：当前 `src` 在回退链里的后一个；耗尽（或当前 `src`
+/// 不在链里）为 `None`。
+fn next_art_src<'a>(urls: &'a [String], current: Option<&str>) -> Option<&'a str> {
+    urls.iter()
+        .position(|u| current == Some(u.as_str()))
+        .and_then(|i| urls.get(i + 1))
+        .map(String::as_str)
+}
+
+/// 轮次头行的英雄 tile：安全占位图标常在，卡图按回退链逐档尝试，耗尽即藏起（TS `bindImgSrcFallback` 耗尽时摘掉 `<img>`，
+/// 看到的同是只剩占位图标）。
+///
+/// `<img>` 是静态节点、回退在 `error` 回调里按当前 `src` 找下一档（w3-perf-churn）：此前图片挂在读回退档信号的
+/// 闭包里，轮次列表每次原位重建都整段换新 `<img>`（tachys 0.2.18 `reactive_graph/mod.rs:77–83`），重新请求卡图且
+/// 回退档归零。现在列表原位重建时 `src` 按值比较、没变不写，已回退到的档位留在节点上。
+///
+/// 耗尽只挂 `hidden`、不摘节点（R13-X4）：节点归 tachys 管，在它之外 `remove()` 之后，原位重建把下一轮的 `src` 写到
+/// 脱离文档的节点上（经「无图」再回来连挂载点都没了），槽位一直丢图到切页重挂。换卡后新 `src` 加载成功（`load`）再摘掉
+/// `hidden`；`error` 与 `load` 的处理闭包随重建换新（tachys `html/event.rs` rebuild 先摘旧监听再挂新的），按的是本轮的回退链。
 fn hero_tile(card_id: Option<&str>) -> impl IntoView {
-    let urls = Arc::new(card_id.map(card_art_tile_urls).unwrap_or_default());
-    let step = RwSignal::new(0_usize);
-    let img = move || {
-        urls.get(step.get()).cloned().map(|src| {
-            view! { <img alt="" src=src on:error=move |_| step.update(|n| *n += 1) /> }
-        })
-    };
+    let urls = card_id.map(card_art_tile_urls).unwrap_or_default();
+    let img = urls.first().cloned().map(|src| {
+        let on_error = move |ev: web_sys::ErrorEvent| {
+            let img = event_target::<web_sys::Element>(&ev);
+            let _set = match next_art_src(&urls, img.get_attribute("src").as_deref()) {
+                Some(next) => img.set_attribute("src", next),
+                None => img.set_attribute("hidden", ""),
+            };
+        };
+        let on_load = move |ev: web_sys::Event| {
+            let _shown = event_target::<web_sys::Element>(&ev).remove_attribute("hidden");
+        };
+        view! { <img alt="" src=src on:error=on_error on:load=on_load /> }
+    });
     view! {
         <span class="arena-run-hero-tile" aria-hidden="true">
             {icon("i-arena", "ic")}
@@ -1466,8 +1491,8 @@ fn run_head(env: Env, frame: &ArenaFrame, run: &ArenaRunVM, done: bool) -> impl 
     let score = run
         .score
         .map(|s| view! { <span>{format!(" {}", run_score_text(tr, s))}</span> });
-    let in_progress =
-        (!done).then(|| view! { <span class="arena-run-badge">{tr.t("arena.inProgress")}</span> });
+    let in_progress = (!done)
+        .then(|| view! { <span class="arena-run-badge">{tr.t("arena.inProgress")()}</span> });
     // 地下竞技场重抽进行中：追加醒目徽章（复用 arena-run-badge 底样式）
     let redrafting = run.redrafting.unwrap_or(false).then(|| {
         let text = t_or(tr, "arena.redrafting", "Redrafting".to_owned());
@@ -1575,7 +1600,7 @@ fn draft_meta(env: Env, run: &ArenaRunVM) -> impl IntoView {
         <div class="arena-draft-meta">
             <div class="arena-picked">{picked}</div>
             <label class="arena-mode-wrap">
-                <span class="arena-mode-label">{tr.t("arena.mode.label")}</span>
+                <span class="arena-mode-label">{tr.t("arena.mode.label")()}</span>
                 {mode_select(env, run)}
             </label>
             {curve_chart(tr.t("arena.curveTitle")(), &host::curve(run), "arena-curve")}
@@ -1704,7 +1729,7 @@ fn offer_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM) -> impl IntoView 
     };
     view! {
         <div class="arena-offer">
-            <div class="arena-offer-title">{tr.t("arena.offerTitle")} {context}</div>
+            <div class="arena-offer-title">{tr.t("arena.offerTitle")()} {context}</div>
             {body}
         </div>
     }
@@ -1724,7 +1749,7 @@ fn redraft_panel(env: Env, redraft: &ArenaRedraftVM) -> impl IntoView {
         .collect_view();
     view! {
         <div class="arena-offer arena-redraft">
-            <div class="arena-offer-title">{tr.t("arena.redraftTitle")} {chip(context, "sample")}</div>
+            <div class="arena-offer-title">{tr.t("arena.redraftTitle")()} {chip(context, "sample")}</div>
             {note(NoteTone::Info, tr.fmt("arena.redraftSub", &[("n", n.as_str())]), None)}
             <div class="deck-list arena-picks arena-redraft-list">{rows}</div>
         </div>
@@ -1811,7 +1836,7 @@ fn ref_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM, collapsed: bool) ->
             >
                 <span class="arena-ref-title">
                     {icon(chevron, "ic sm")}
-                    <span>{tr.t("arena.refTitle")}</span>
+                    <span>{tr.t("arena.refTitle")()}</span>
                 </span>
                 <span class="arena-ref-sub">{sub}</span>
             </button>
@@ -3011,5 +3036,45 @@ mod tests {
             Some("arena.statsClass")
         );
         assert_eq!(stats_class_label::<ArenaStatContext>(tr, None), None);
+    }
+
+    /// R13-X4：英雄卡图回退链耗尽时藏起、不摘节点——节点在 tachys 之外被 `remove()` 之后，原位重建把下一轮的 `src`
+    /// 写到脱离文档的节点上，槽位一直丢图到切页重挂；藏起的节点照旧归 tachys 管，换卡写进新 `src`、加载成功再露出。
+    #[test]
+    fn hero_art_fallback_hides_when_exhausted_instead_of_removing_the_node() {
+        let urls = [
+            "card-art://localhost/tile/HERO_08.png".to_owned(),
+            "https://art.example/HERO_08.png".to_owned(),
+        ];
+        assert_eq!(
+            next_art_src(&urls, Some(urls[0].as_str())),
+            Some(urls[1].as_str()),
+            "第一档失败换第二档"
+        );
+        assert_eq!(
+            next_art_src(&urls, Some(urls[1].as_str())),
+            None,
+            "两档都失败：耗尽"
+        );
+        assert_eq!(next_art_src(&urls, Some("别处的 src")), None);
+        assert_eq!(next_art_src(&urls, None), None);
+        assert_eq!(next_art_src(&[], None), None);
+
+        let src = include_str!("arena.rs");
+        let at = src.find("fn hero_tile(").expect("hero_tile 在");
+        let len = src[at..].find("\n}\n").expect("hero_tile 的结尾");
+        let body = &src[at..at + len];
+        assert!(
+            !body.contains(".remove()"),
+            "hero_tile 不得在 tachys 之外摘节点"
+        );
+        assert!(
+            body.contains(r#"img.set_attribute("hidden", "")"#),
+            "耗尽挂 hidden"
+        );
+        assert!(
+            body.contains("on:load=") && body.contains(r#"remove_attribute("hidden")"#),
+            "新 src 加载成功再露出"
+        );
     }
 }

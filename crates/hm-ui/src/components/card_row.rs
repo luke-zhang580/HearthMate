@@ -319,12 +319,26 @@ fn marks_slot(all: Vec<RowMark>) -> impl IntoView {
     view! { <div class="marks">{icons}{more}</div> }
 }
 
-/// 一行卡牌（TS `buildCardRow`）。`data` 变了只改受影响的属性 / 文本；marks 槽与 pct 列按备忘值重建。
+/// 原位重建时要不要经 tip 委托重写行根的原生 `title`（w3-perf-churn：与 DOM 现值相同就不写，省一条 attributes 变更）。
+///
+/// hover 中的锚点不走这个短路（R13-X3）：它的 `title` 已被委托摘下暂存，DOM 现值恒为 `None`；拿它判等，提示变空
+/// （`None`）时就会跳过写入，暂存的旧值留着、移开时被装回。必须照常交给委托把暂存改成新值（r11 NEW-hmui-b1-15 口径：
+/// 悬停中数据变空，移开后不再有 title）。
+fn title_write_needed(hovered: bool, current: Option<&str>, want: Option<&str>) -> bool {
+    hovered || current != want
+}
+
+/// 一行卡牌（TS `buildCardRow`）。
+///
+/// 行数据按值给、行内不挂响应式闭包（w3-perf-churn）：行数据变了由调用方的列表闭包原位重建——tachys 对静态文本 /
+/// 属性按值比较，只改变了的那几处（同 TS `patchDeckContentValues` 的原位 patch）。此前行内五个文本 / 槽位闭包在
+/// 每次原位重建时都整段换新节点（tachys 0.2.18 `reactive_graph/mod.rs:77–83` 的 `rebuild` 是 build 新的 + 卸旧的），
+/// 一行 10 条 childList。组件体在 leptos 里不跟踪信号（`untrack_with_diagnostics`），品质名 / 关联标记文案随字典
+/// 换新要靠调用方的列表闭包订阅字典（卡组页 `cards`、竞技场 `list` 都订阅了）。
 #[component]
 pub fn CardRow(
-    /// 行数据（可以是 `RwSignal` / `Memo` / `Signal::derive`，也可以直接给值）
-    #[prop(into)]
-    data: Signal<CardRowData>,
+    /// 行数据
+    data: CardRowData,
     /// 行根 class 与品质卡名 tooltip 口径；缺省为主窗卡组页 / 竞技场的 `deck-row hm-cardrow`
     #[prop(optional)]
     style: CardRowStyle,
@@ -337,104 +351,74 @@ pub fn CardRow(
         premium_name_var,
         premium_quality_var,
     } = style;
+    let d = data;
+    let p = premium_tier(i64::from(d.premium));
 
-    let root_class = move || data.with(|d| row_class(&style_class, &extra_class, d));
-    let card_id = move || data.with(|d| non_empty(d.card_id.as_deref()).map(str::to_owned));
-    let background = move || data.with(|d| non_empty(d.card_id.as_deref()).map(card_art_tile_css));
-    let premium_attr = move || {
-        data.with(|d| {
-            let p = premium_tier(i64::from(d.premium));
-            (p > 0).then(|| p.to_string())
-        })
-    };
-    let tip = Memo::new(move |_| data.with(|d| row_tip(&d.tip_kv, d.tip_title.as_deref())));
+    let root_class = row_class(&style_class, &extra_class, &d);
+    let card_id = non_empty(d.card_id.as_deref()).map(str::to_owned);
+    let background = card_id.as_deref().map(card_art_tile_css);
+    let premium_attr = (p > 0).then(|| p.to_string());
+    let RowTip {
+        kv_json,
+        title: tip_title,
+        native,
+    } = row_tip(&d.tip_kv, d.tip_title.as_deref());
     // 行根的原生 title（键值表的降级说明）经 tip 委托写：hover 中被摘掉 title 的锚点只改暂存值——行数据在悬停期间
-    // 变了也不会让系统气泡与自绘 tip 同时出现，移开时也不会用旧值覆盖新值（NEW-hmui-b1-15）
+    // 变了也不会让系统气泡与自绘 tip 同时出现，移开时也不会用旧值覆盖新值（NEW-hmui-b1-15）。原位重建时值没变就不写
+    // （setAttribute 写同值也记一条 attributes 变更）；hover 锚点不走这个短路，见 [`title_write_needed`]（R13-X3）。
     let row_ref = NodeRef::<leptos::html::Div>::new();
     Effect::new(move |_| {
-        let native = tip.with(|t| t.native.clone());
         if let Some(el) = row_ref.get() {
-            crate::app::set_native_title(&el, native.as_deref());
+            let hovered = crate::app::is_tip_anchor(&el);
+            if title_write_needed(
+                hovered,
+                el.get_attribute("title").as_deref(),
+                native.as_deref(),
+            ) {
+                crate::app::set_native_title(&el, native.as_deref());
+            }
         }
     });
-    let gem = move || {
-        data.with(|d| {
-            gem_class(
-                d.rarity.as_deref(),
-                premium_tier(i64::from(d.premium)),
-                d.cost_delta,
-            )
-        })
-    };
-    let cost = move || data.with(|d| d.cost.to_string());
-    let name = move || data.with(|d| d.name.clone());
+    let gem = gem_class(d.rarity.as_deref(), p, d.cost_delta);
     // setTip(name, 卡名)；品质卡改挂「卡名（品质）」（两窗键不同，经 style 注入）
-    let name_tip = move || {
-        data.with(|d| {
-            let p = premium_tier(i64::from(d.premium));
-            if p > 0 {
-                let quality = tr.fmt(&format!("quality.{p}"), &[]);
-                Some(tr.fmt(
-                    premium_title_key,
-                    &[
-                        (premium_name_var, d.name.as_str()),
-                        (premium_quality_var, quality.as_str()),
-                    ],
-                ))
-            } else {
-                non_empty(Some(d.name.as_str())).map(str::to_owned)
-            }
-        })
+    let quality = (p > 0).then(|| tr.fmt(&format!("quality.{p}"), &[]));
+    let name_tip = match &quality {
+        Some(q) => Some(tr.fmt(
+            premium_title_key,
+            &[
+                (premium_name_var, d.name.as_str()),
+                (premium_quality_var, q.as_str()),
+            ],
+        )),
+        None => non_empty(Some(d.name.as_str())).map(str::to_owned),
     };
-    let marks = Memo::new(move |_| {
-        data.with(|d| {
-            let p = premium_tier(i64::from(d.premium));
-            let quality_label = (p > 0).then(|| tr.fmt(&format!("quality.{p}"), &[]));
-            let linked_label = d.linked.then(|| tr.t("legend.mark.linked")());
-            merged_marks(p, quality_label, linked_label, &d.marks)
-        })
+    let linked_label = d.linked.then(|| tr.t("legend.mark.linked")());
+    let marks = merged_marks(p, quality, linked_label, &d.marks);
+    let marks_view = (!marks.is_empty()).then(|| marks_slot(marks));
+    let cnt = cnt_class(d.cnt_upper, d.best);
+    let pct_view = d.pct.map(|text| {
+        let cls = pct_class(&d.pct_class, d.pct_unreliable);
+        let tip = non_empty(d.pct_title.as_deref()).map(str::to_owned);
+        view! { <div class=cls data-tip=tip.clone() title=tip>{text}</div> }
     });
-    let marks_view = move || {
-        let all = marks.get();
-        (!all.is_empty()).then(|| marks_slot(all))
-    };
-    let cnt = move || data.with(|d| cnt_class(d.cnt_upper, d.best));
-    let right = move || data.with(|d| d.right.clone());
-    let pct = Memo::new(move |_| {
-        data.with(|d| {
-            d.pct.clone().map(|text| {
-                let cls = pct_class(&d.pct_class, d.pct_unreliable);
-                (
-                    text,
-                    cls,
-                    non_empty(d.pct_title.as_deref()).map(str::to_owned),
-                )
-            })
-        })
-    });
-    let pct_view = move || {
-        pct.get().map(|(text, cls, tip)| {
-            view! { <div class=cls data-tip=tip.clone() title=tip>{text}</div> }
-        })
-    };
 
     view! {
         <div
             class=root_class
             data-card-id=card_id
             data-premium=premium_attr
-            data-tip-kv=move || tip.with(|t| t.kv_json.clone())
-            data-tip-title=move || tip.with(|t| t.title.clone())
+            data-tip-kv=kv_json
+            data-tip-title=tip_title
             style:background-image=background
             node_ref=row_ref
         >
             <div class="shade"></div>
-            <div class=gem>{cost}</div>
-            <div class="name" data-tip=name_tip title=name_tip data-tip-overflow="">
-                <span>{name}</span>
+            <div class=gem>{d.cost.to_string()}</div>
+            <div class="name" data-tip=name_tip.clone() title=name_tip data-tip-overflow="">
+                <span>{d.name}</span>
             </div>
             {marks_view}
-            <div class=cnt>{right}</div>
+            <div class=cnt>{d.right}</div>
             {pct_view}
         </div>
     }
@@ -576,6 +560,70 @@ mod tests {
         assert_eq!(tip.title.as_deref(), Some("火球术"));
         assert_eq!(tip.native.as_deref(), Some("胜率 55%\n样本 1\"2"));
         assert_eq!(row_tip(&kv, Some("")).title, None);
+    }
+
+    /// R13-X3：悬停中的行提示变空 → 移开后不再有 title（r11 NEW-hmui-b1-15）。按 tip 委托的暂存口径模拟一行：悬停
+    /// 350 ms 后委托摘下 `title` 暂存（`stash_native_title`），`set_native_title` 在 hover 锚点上只改暂存、不在上面写属性，
+    /// 移开时 `hide_tip` 装回暂存值；行数据原位重建时由 [`title_write_needed`] 决定要不要交给委托。
+    #[test]
+    fn hovered_row_whose_tip_empties_gets_no_title_back() {
+        #[derive(Default)]
+        struct Row {
+            attr: Option<String>,
+            stash: Option<String>,
+            hovered: bool,
+        }
+        impl Row {
+            fn hover(&mut self) {
+                self.hovered = true;
+                if let Some(title) = self.attr.take() {
+                    self.stash = Some(title);
+                }
+            }
+            fn rebuild(&mut self, native: Option<&str>) {
+                if !title_write_needed(self.hovered, self.attr.as_deref(), native) {
+                    return;
+                }
+                if self.hovered {
+                    self.stash = native.map(str::to_owned);
+                    self.attr = None;
+                } else {
+                    self.attr = native.map(str::to_owned);
+                }
+            }
+            fn leave(&mut self) {
+                self.hovered = false;
+                if let Some(title) = self.stash.take() {
+                    self.attr = Some(title);
+                }
+            }
+        }
+        let old = Some("胜率 55%");
+        let mut row = Row::default();
+        row.rebuild(old);
+        row.hover();
+        row.rebuild(None);
+        row.leave();
+        assert_eq!(row.attr, None, "悬停中提示变空：移开后不能把旧 title 装回");
+
+        let mut row = Row::default();
+        row.rebuild(old);
+        row.hover();
+        row.rebuild(Some("胜率 60%"));
+        assert_eq!(row.attr, None, "悬停中只改暂存，不冒系统气泡");
+        row.leave();
+        assert_eq!(row.attr.as_deref(), Some("胜率 60%"), "移开装回的是新值");
+
+        assert!(
+            title_write_needed(true, None, None),
+            "hover 锚点的 DOM 现值恒为 None，不能拿它判等"
+        );
+        assert!(
+            !title_write_needed(false, old, old),
+            "未悬停且值没变：不写（w3-perf-churn）"
+        );
+        assert!(title_write_needed(false, old, None));
+        assert!(title_write_needed(false, None, old));
     }
 
     #[test]

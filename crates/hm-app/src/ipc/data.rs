@@ -974,7 +974,8 @@ const RESTORE_RESTART_DELAY_MS: u64 = 1_500;
 
 /// `restore-data` 的落盘那一半（无 `AppHandle`，便于单测）：只暂存 + 写标记，不动 userData。
 ///
-/// 成功时 `restarting: true`（调用方据此请求重启）；失败时暂存与标记都已清掉。
+/// 成功时 `restarting: true`（调用方据此请求重启）；失败时暂存与标记都已清掉。`write` 失败带上短因（r13，b2-09）：
+/// IO 错误原文经 `status_page::user_err`（TS `userErrText` 口径）换成 `err.kind.*` / 原文，原文仍只进日志。
 fn restore_backup_blocking(dir: &std::path::Path, user_data: &std::path::Path) -> RestoreDataReply {
     match hm_data::fs::restore::stage_restore(
         &hm_data::fs::backup::BACKUP_USER_DATA_FILES,
@@ -988,9 +989,15 @@ fn restore_backup_blocking(dir: &std::path::Path, user_data: &std::path::Path) -
         }
         Err(e) => {
             tracing::warn!("[restore] 失败：{e}");
-            RestoreDataReply::failed("write")
+            restore_write_failed(&e)
         }
     }
+}
+
+/// 暂存失败的回包：`{ ok: false, error: "write", reason }`——`reason` 是 IO 错误原文的短因（`status_page::user_err`，
+/// TS `userErrText` 口径：权限 / 占用 / 磁盘 / 文件缺失… 认不出的系统错误串写「发生错误」）。r13，b2-09。
+fn restore_write_failed(e: &hm_data::fs::FsError) -> RestoreDataReply {
+    RestoreDataReply::failed("write").with_reason(crate::status_page::user_err(&e.to_string()))
 }
 
 /// 主进程二次确认框；点第一个按钮（index 0）才算确认。
@@ -2284,6 +2291,48 @@ mod tests {
                 "cancel"
             ))),
             r#"{"ok":false,"error":"cancel"}"#
+        );
+    }
+
+    /// r13 b2-09：暂存失败（`write`）带上 IO 错误原文的短因（TS `userErrText` 口径，`status_page::user_err`），
+    /// 其余失败（`empty` / `cancel` / `forbidden`）照旧不带——线上字节不变。
+    #[test]
+    fn restore_write_failure_carries_the_short_reason() {
+        use hm_data::fs::FsError;
+        let io = |kind: std::io::ErrorKind, path: &str| FsError::Io {
+            op: "rename",
+            path: std::path::PathBuf::from(path),
+            source: std::io::Error::from(kind),
+        };
+        assert_eq!(
+            wire(&super::restore_write_failed(&io(
+                std::io::ErrorKind::PermissionDenied,
+                "/ud/.restore-staging/matches.json"
+            ))),
+            json!({ "ok": false, "error": "write", "reason": { "key": "err.kind.perm" } })
+        );
+        assert_eq!(
+            wire(&super::restore_write_failed(&io(
+                std::io::ErrorKind::TimedOut,
+                "/ud/backup/arena.json"
+            )))["reason"],
+            json!({ "key": "err.kind.timeout" })
+        );
+        // 认不出种类、但带 Windows 路径（像系统错误串）→ 通用「发生错误」，路径不上屏
+        assert_eq!(
+            wire(&super::restore_write_failed(&io(
+                std::io::ErrorKind::Other,
+                "C:\\Users\\x\\AppData\\matches.json"
+            )))["reason"],
+            json!({ "key": "err.kind.other" })
+        );
+        let back: RestoreDataReply = serde_json::from_value(wire(&super::restore_write_failed(
+            &io(std::io::ErrorKind::PermissionDenied, "/x"),
+        )))
+        .expect("读回");
+        assert_eq!(
+            back.reason,
+            Some(hm_core::types::UiText::key("err.kind.perm"))
         );
     }
 

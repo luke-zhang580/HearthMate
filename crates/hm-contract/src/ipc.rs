@@ -25,7 +25,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::match_views::ArchetypeCellVM;
-use crate::types::{MatchMulliganViewVM, MatchRecord, MatchSummaryBucket, WlBarRowVM};
+use crate::types::{MatchMulliganViewVM, MatchRecord, MatchSummaryBucket, UiText, WlBarRowVM};
 
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`）。
 macro_rules! ipc_contract {
@@ -47,6 +47,12 @@ ipc_contract! {
         pub ok: bool,
         #[cfg_attr(feature = "ts-export", ts(optional = false))]
         pub error: Option<String>,
+        /// 失败短因（r13，b2-09）：宿主按错误原文判定的一句短因，与 TS `ui/errText.ts` 的 `userErrText` 同口径——认得出的
+        /// 写 `err.kind.*` 键、像系统错误串的写 `err.kind.other`、其余写原文（`raw`）。只有宿主手上有原文的失败才给
+        ///（`refresh-cards` 本次强制下载失败），渲染层把它拼进自己的失败句子；缺省不写，线上字节与旧版相同。装箱：本信封
+        /// 嵌在多个回包枚举里（`IpcReply::Failed` / `ArchetypeRefreshReply::Failed`），不让它把枚举撑大
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub reason: Option<Box<UiText>>,
     }
 }
 
@@ -57,6 +63,7 @@ impl IpcResult {
         Self {
             ok: true,
             error: None,
+            reason: None,
         }
     }
 
@@ -66,13 +73,25 @@ impl IpcResult {
         Self {
             ok: false,
             error: Some(code.to_string()),
+            reason: None,
         }
     }
 
     /// `{ ok: <flag>, error: null }`（TS `ipcOkFlag`）
     #[must_use]
     pub fn flag(ok: bool) -> Self {
-        Self { ok, error: None }
+        Self {
+            ok,
+            error: None,
+            reason: None,
+        }
+    }
+
+    /// 附上失败短因（[`IpcResult::reason`]）。
+    #[must_use]
+    pub fn with_reason(mut self, reason: UiText) -> Self {
+        self.reason = Some(Box::new(reason));
+        self
     }
 }
 
@@ -1363,6 +1382,11 @@ ipc_contract! {
         pub restarting: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub error: Option<String>,
+        /// `write` 失败的短因（r13，b2-09；口径同 [`IpcResult::reason`]）：暂存备份时的 IO 错误原文由宿主换成
+        /// `err.kind.perm` / `busy` / `disk` / `missing` / `other` 或原文，渲染层写 `status.restoreFailedWhy{err}`；
+        /// 其余失败与认不出原文时缺省（照旧 `status.restoreFailed`）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub reason: Option<UiText>,
     }
 }
 
@@ -1375,7 +1399,15 @@ impl RestoreDataReply {
             restored: Some(restored),
             restarting: Some(true),
             error: None,
+            reason: None,
         }
+    }
+
+    /// 附上 `write` 失败的短因（[`RestoreDataReply::reason`]）。
+    #[must_use]
+    pub fn with_reason(mut self, reason: UiText) -> Self {
+        self.reason = Some(reason);
+        self
     }
 
     /// `{ ok: false, error: <error_code> }`
@@ -1395,6 +1427,7 @@ impl From<IpcResult> for RestoreDataReply {
         Self {
             ok: r.ok,
             error: r.error,
+            reason: r.reason.map(|reason| *reason),
             ..Self::default()
         }
     }

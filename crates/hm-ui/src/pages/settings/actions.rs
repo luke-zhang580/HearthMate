@@ -20,7 +20,7 @@ use hm_contract::ipc::{
 use hm_contract::prev_settings::{has_snapshot, RestorePrevSettingsReply, SettingsSnapshotKind};
 use hm_contract::settings_ui::{detail_level_patch, expert_active_anchors, SettingControl};
 use hm_contract::skin::{base_switch_patch, preset_bg_color, resolve_skin_base, SkinSettings};
-use hm_contract::types::{SkinBase, UiMode};
+use hm_contract::types::{SkinBase, UiMode, UiText};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{json, Map, Value};
@@ -44,6 +44,8 @@ const ROTATE_TOKEN: &str = "rotate-http-overlay-token";
 const PICK_IMAGE: &str = "skin-pick-image";
 const REMOVE_IMAGE: &str = "skin-remove-image";
 const PICK_HS_DIR: &str = "pick-hs-install-dir";
+/// 模式开关写的键（不挂 `data-setting`、不亮保存点，走 `set-ui-mode`）
+const UI_MODE: &str = "uiMode";
 /// 密钥占位（`src/shared/settingsMeta.ts` 的 `SECRET_PLACEHOLDER`）：保存成功后输入框回显它
 const SECRET_PLACEHOLDER: &str = "••••••";
 
@@ -58,33 +60,70 @@ pub(crate) enum Dot {
 }
 
 /// 写回事务（TS `shared/settingWrite.ts` 的 `SettingWriteBook` + 保存点）：每键独立序号，失败只回退最新一次，乱序回包不盖新值。
+///
+/// 待确认值的去留（r13 ①「帧追平才撤」）：预览与在途写入一直有效；写成后帧里已是写入值就撤，否则记下此刻帧里的值，等帧里
+/// 这一键动了（追上写入值，或被宿主规整 / 别处改写，[`Self::reconcile`]）再撤，最迟成功点淡出时兜底撤（[`Self::fade`]）；
+/// 写失败立即撤。TS 回包即撤、靠 `setIfIdle` 不回写持焦控件挡住旧帧；`prop:value` 不看焦点，这里改为等帧。
 #[derive(Debug, Default)]
 pub(crate) struct Book {
-    /// 待确认的值（写入在途 / 滑杆拖动中 / 文本输入中）：页面按它回显，帧里的旧值不盖上来
+    /// 待确认的值（写入在途 / 写成等帧 / 滑杆拖动中 / 文本输入中）：页面按它回显，帧里的旧值不盖上来
     pub(crate) pending: Map<String, Value>,
     seq: HashMap<String, u32>,
+    /// 写成、等帧追平的键 → 写成那一刻帧里的值（与 `pending` 同一种映射，不另单态化一份 `HashMap<String, Value>`）
+    held: Map<String, Value>,
     pub(crate) dots: HashMap<String, Dot>,
     /// 最近一次写回失败的键
     pub(crate) failed: HashSet<String>,
 }
 
+/// 帧里的值与本页的值相同（数按数值比：serde_json 的 `6` 与 `6.0` 不相等）。
+fn same(a: &Value, b: &Value) -> bool {
+    a == b || matches!((a.as_f64(), b.as_f64()), (Some(x), Some(y)) if x == y)
+}
+
 impl Book {
-    /// 发出一次写入：序号 +1、记待确认值、亮「写入中」。返回这次的序号。
-    fn begin(&mut self, key: &str, value: Value) -> u32 {
+    /// 本键的下一个序号（同键先前的回包从此过期）。
+    fn bump(&mut self, key: &str) -> u32 {
         let seq = self.seq.get(key).copied().unwrap_or(0) + 1;
         self.seq.insert(key.to_owned(), seq);
-        self.pending.insert(key.to_owned(), value);
-        self.failed.remove(key);
-        self.dots.insert(key.to_owned(), Dot::Saving);
         seq
     }
 
-    /// 回包落定；`false` = 过期（同一键之后又发了新写入），什么也不改（TS `finishSettingWrite` 的 `stale`）。
-    fn finish(&mut self, key: &str, seq: u32, ok: bool) -> bool {
+    /// 发出一次写入：序号 +1、记待确认值、亮「写入中」。返回这次的序号。
+    fn begin(&mut self, key: &str, value: Value) -> u32 {
+        self.preview(key, value);
+        self.failed.remove(key);
+        self.dots.insert(key.to_owned(), Dot::Saving);
+        self.bump(key)
+    }
+
+    /// 本地预览值（滑杆拖动 / 文本输入中 / 模式开关重排）：不记序号、不亮保存点；接管这一键（不再等帧）。
+    fn preview(&mut self, key: &str, value: Value) {
+        self.pending.insert(key.to_owned(), value);
+        self.held.remove(key);
+    }
+
+    /// 回包落定后待确认值的去留（`now` = 此刻帧里这一键的值）；`false` = 过期（同键之后又发了新写入），什么也不改。
+    /// 本地值已不是这次写的（被更新的预览盖过）就不动它。
+    fn land(&mut self, key: &str, seq: u32, written: &Value, ok: bool, now: &Value) -> bool {
         if self.seq.get(key) != Some(&seq) {
             return false;
         }
-        self.pending.remove(key);
+        if self.pending.get(key) == Some(written) {
+            if ok && !same(now, written) {
+                self.held.insert(key.to_owned(), now.clone());
+            } else {
+                self.pending.remove(key);
+            }
+        }
+        true
+    }
+
+    /// 回包落定（[`Self::land`] + 保存点 / 失败记账）；`false` = 过期（TS `finishSettingWrite` 的 `stale`）。
+    fn finish(&mut self, key: &str, seq: u32, ok: bool, written: &Value, now: &Value) -> bool {
+        if !self.land(key, seq, written, ok, now) {
+            return false;
+        }
         self.dots
             .insert(key.to_owned(), if ok { Dot::Ok } else { Dot::Err });
         if ok {
@@ -95,16 +134,38 @@ impl Book {
         true
     }
 
-    /// 成功点 1.2 s 后淡出（期间又写过这一键就不动）。
+    /// 新帧到了：等帧的键里，帧里的值已离开写成那一刻的值的，撤掉待确认值。返回是否撤了（要不要通知）。
+    pub(super) fn reconcile(&mut self, frame: &Map<String, Value>) -> bool {
+        let before = self.held.len();
+        let pending = &mut self.pending;
+        self.held.retain(|key, base| {
+            let wait = same(frame.get(key).unwrap_or(&Value::Null), base);
+            if !wait {
+                pending.remove(key);
+            }
+            wait
+        });
+        self.held.len() != before
+    }
+
+    /// 成功后 1.2 s（期间又写过这一键就不动）：成功点淡出；还在等帧的待确认值兜底撤掉（宿主规整回原值时帧不会动）。
     fn fade(&mut self, key: &str, seq: u32) {
-        if self.seq.get(key) == Some(&seq) && self.dots.get(key) == Some(&Dot::Ok) {
+        if self.seq.get(key) != Some(&seq) {
+            return;
+        }
+        if self.dots.get(key) == Some(&Dot::Ok) {
             self.dots.remove(key);
+        }
+        if self.held.remove(key).is_some() {
+            self.pending.remove(key);
         }
     }
 
-    /// 本地预览值（滑杆拖动 / 文本输入中）：不记序号、不亮保存点。
-    fn preview(&mut self, key: &str, value: Value) {
-        self.pending.insert(key.to_owned(), value);
+    /// 收回只在本地的预览（文本 / 取色改了又改回原样、没发 change 就离开，r13 ②）；在途与等帧的写入不动。返回是否撤了。
+    fn drop_preview(&mut self, key: &str) -> bool {
+        self.dots.get(key) != Some(&Dot::Saving)
+            && !self.held.contains_key(key)
+            && self.pending.remove(key).is_some()
     }
 }
 
@@ -178,7 +239,10 @@ pub(super) async fn write(env: SettingsCtx, patch: Map<String, Value>, quiet: bo
     } else {
         (SET_SETTING, json!({ "patch": patch }))
     };
-    let reply = match bridge::cmd::<_, IpcApplied>(name, &args).await {
+    let reply = match bridge::call(name, args)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcApplied>(name, &v))
+    {
         Ok(reply) => {
             if !reply.ok {
                 report_refused(name, reply.error.as_deref());
@@ -190,12 +254,33 @@ pub(super) async fn write(env: SettingsCtx, patch: Map<String, Value>, quiet: bo
             None
         }
     };
-    settle(env, seqs, reply, quiet)
+    settle(env, &patch, seqs, reply, quiet)
 }
 
-/// 回包落定（TS `writeSettings.settle`）：宿主皮肤闸摘掉的 `skinAdvancedJson` 按失败记账、原因交给皮肤编辑器（P3-2）。
+/// 此刻帧里的落盘设置（回包落定时据此决定待确认值撤不撤）。
+fn frame_now(env: SettingsCtx) -> super::SettingsMap {
+    env.frame.try_get_untracked().unwrap_or_default()
+}
+
+/// 1.2 s 后淡出成功点、兜底撤掉仍在等帧的待确认值（[`Book::fade`]）。
+fn arm_fade(env: SettingsCtx, seqs: Vec<(String, u32)>) {
+    set_timeout(
+        move || {
+            env.book.try_update(|b| {
+                for (key, seq) in &seqs {
+                    b.fade(key, *seq);
+                }
+            });
+        },
+        Duration::from_millis(1200),
+    );
+}
+
+/// 回包落定（TS `writeSettings.settle`）：宿主皮肤闸摘掉的 `skinAdvancedJson` 按失败记账、原因交给皮肤编辑器（P3-2）；
+/// 写成的键等帧追平再撤待确认值（[`Book`]）。
 fn settle(
     env: SettingsCtx,
+    patch: &Map<String, Value>,
     seqs: Vec<(String, u32)>,
     reply: Option<IpcApplied>,
     quiet: bool,
@@ -209,29 +294,22 @@ fn settle(
     if let Some(list) = issues {
         env.skin_issues.try_set(Some(list));
     }
+    let (now, null) = (frame_now(env), Value::Null);
     let failed = env
         .book
         .try_update(|b| {
             let mut failed = false;
             for (key, seq) in &seqs {
                 let key_ok = ok && !(screened && key == "skinAdvancedJson");
-                if b.finish(key, *seq, key_ok) {
+                let written = patch.get(key).unwrap_or(&null);
+                if b.finish(key, *seq, key_ok, written, now.get(key).unwrap_or(&null)) {
                     failed |= !key_ok;
                 }
             }
             failed
         })
         .unwrap_or(false);
-    set_timeout(
-        move || {
-            env.book.try_update(|b| {
-                for (key, seq) in &seqs {
-                    b.fade(key, *seq);
-                }
-            });
-        },
-        Duration::from_millis(1200),
-    );
+    arm_fade(env, seqs);
     if failed && !quiet {
         feedback::toast(ToastKind::Err, setting_failed(tr));
     }
@@ -312,8 +390,8 @@ fn click_button(env: SettingsCtx, ev: &web_sys::MouseEvent, btn: web_sys::Elemen
         "btn-settings-restore" => spawn_local(restore_data(tr, Some(btn), Value::Null)),
         "btn-settings-open-backups" => spawn_local(open_backups(tr)),
         "btn-expert-active-view" => reveal_expert_active(env),
-        "btn-skin-bg-pick" => spawn_local(pick_image(tr, btn)),
-        "btn-skin-bg-remove" => spawn_local(remove_image(tr, btn)),
+        "btn-skin-bg-pick" => spawn_local(pick_image(env, btn)),
+        "btn-skin-bg-remove" => spawn_local(remove_image(env, btn)),
         "btn-hspath-browse" => {
             // 按钮在 <label> 行里：别让这次点击顺带把焦点 / 激活转给输入框
             ev.prevent_default();
@@ -401,6 +479,31 @@ pub(super) fn on_input(env: SettingsCtx, ev: &web_sys::Event) {
         }
         SettingControl::Secret { .. } => set_validity(&t, ""),
         _ => {}
+    }
+}
+
+/// 卡片 focusout：文本 / 取色离开时收回只在本地的预览（r13 ②：改了又改回原样时浏览器不发 change，预览会一直盖住帧——
+/// 「浏览…」、恢复上次设置、皮肤预设对这一键的改动都被挡住）。TS 的预览只在 DOM 里、失焦后按落盘值回显与校验
+/// （`syncHsPathUi` 等只跳过持焦的框）。发过 change 的已转成写入（在途 / 等帧），不动。
+pub(super) fn on_focusout(env: SettingsCtx, ev: &web_sys::Event) {
+    let Some(t) = target(ev) else {
+        return;
+    };
+    // 整个窗口失焦（切到别的程序）时控件仍是文档的活动元素，回来接着编辑：不收
+    let active = dom::document().and_then(|d| d.active_element());
+    if active.is_some_and(|a| a.is_same_node(Some(t.as_ref()))) {
+        return;
+    }
+    let Some((schema, idx)) = env.row_of(&t.id()) else {
+        return;
+    };
+    let Some(row) = schema.rows.get(idx) else {
+        return;
+    };
+    if let (SettingControl::Text { .. } | SettingControl::Color { .. }, Some(key)) =
+        (&row.control, &row.key)
+    {
+        env.book.maybe_update(|b| b.drop_preview(key));
     }
 }
 
@@ -535,7 +638,8 @@ fn put_opp_name(frame: &mut Option<std::sync::Arc<crate::app::MainState>>, name:
 }
 
 /// 切界面模式（TS `writeUiMode`；WASM 起由宿主 `set-ui-mode` 在设置串行闸下拼补丁，计数器待确认层随请求带上）：先按目标
-/// 形态重排（不等往返），落定后撤掉本地值、以帧为准。重排会重建模式开关，原先聚焦在它上面就送回去。
+/// 形态重排（不等往返）；本地值与其他行同一套去留（[`Book::land`]：失败撤回、写成等帧追平再撤），所以形态只重排这一次
+/// （r13 ①：此前回包即撤，旧帧把形态排回去、新帧再排过来，共重建三次）。重排会重建模式开关，原先聚焦在它上面就送回去。
 pub(super) fn switch_mode(env: SettingsCtx, expert: bool) {
     let Some(state) = env.app.state.get_untracked() else {
         return;
@@ -552,16 +656,29 @@ pub(super) fn switch_mode(env: SettingsCtx, expert: bool) {
         &state.settings.counter_modes,
     );
     let local = Value::String(if expert { "expert" } else { "normal" }.to_owned());
-    env.book.update(|b| b.preview("uiMode", local.clone()));
+    let Some(seq) = env.book.try_update(|b| {
+        b.preview(UI_MODE, local.clone());
+        b.bump(UI_MODE)
+    }) else {
+        return;
+    };
     dom::keep_focus("set-ui-mode");
     let tr = env.app.tr;
     spawn_local(async move {
-        set_ui_mode(tr, req).await;
+        let ok = set_ui_mode(tr, req).await;
+        // 写失败时形态要排回去（又一次重建）：焦点同样送回
+        dom::keep_focus("set-ui-mode");
+        let now = frame_now(env);
         env.book.try_update(|b| {
-            if b.pending.get("uiMode") == Some(&local) {
-                b.pending.remove("uiMode");
-            }
+            b.land(
+                UI_MODE,
+                seq,
+                &local,
+                ok,
+                now.get(UI_MODE).unwrap_or(&Value::Null),
+            )
         });
+        arm_fade(env, vec![(UI_MODE.to_owned(), seq)]);
     });
 }
 
@@ -576,18 +693,34 @@ fn seg_pick(env: SettingsCtx, item: &web_sys::Element) {
     let Some((schema, idx)) = env.row_of(&seg.id()) else {
         return;
     };
-    let patch = match schema.rows.get(idx).map(|r| (&r.control, r.key.as_deref())) {
-        Some((SettingControl::DetailLevel { keys, levels }, _)) => levels
-            .iter()
-            .find(|l| l.value == value)
-            .map(|l| detail_level_patch(keys, l)),
-        Some((SettingControl::Seg { .. }, Some("skinBase"))) => base_patch(env, &value),
-        Some((SettingControl::Seg { .. }, Some(key))) => Some(one(key, Value::String(value))),
-        _ => None,
-    };
-    if let Some(patch) = patch {
-        spawn_write(env, patch);
+    match schema.rows.get(idx).map(|r| (&r.control, r.key.as_deref())) {
+        Some((SettingControl::DetailLevel { keys, levels }, _)) => {
+            if let Some(level) = levels.iter().find(|l| l.value == value) {
+                spawn_write(env, detail_level_patch(keys, level));
+            }
+        }
+        // 外观组的两个分段（基底 / 背景模式）：写回同时即时换肤（TS `bindSkinSeg`）
+        Some((SettingControl::Seg { .. }, Some(key))) => write_skin(
+            env,
+            if key == "skinBase" {
+                base_patch(env, &value)
+            } else {
+                one(key, Value::String(value))
+            },
+        ),
+        _ => {}
     }
+}
+
+/// 外观组不经 input / select 的控件写回（分段 / 色点 / 「恢复默认」，r13 ⑦）：当场换肤（TS `applyLiveSkin({ ...s, ...patch })`，
+/// [`super::skin::preview_patch`]），写失败扳回宿主那一套（同画廊预设）；写成后以宿主回推为准。
+fn write_skin(env: SettingsCtx, patch: Map<String, Value>) {
+    super::skin::preview_patch(env, &patch);
+    spawn_local(async move {
+        if !env.write(patch).await {
+            crate::skin::reapply();
+        }
+    });
 }
 
 fn skin_settings(env: SettingsCtx) -> Option<SkinSettings> {
@@ -598,7 +731,7 @@ fn skin_settings(env: SettingsCtx) -> Option<SkinSettings> {
 }
 
 /// 切基底时背景色与新基底明暗相反就一并换掉（`auto` 按点下时的系统偏好落档）。
-fn base_patch(env: SettingsCtx, value: &str) -> Option<Map<String, Value>> {
+fn base_patch(env: SettingsCtx, value: &str) -> Map<String, Value> {
     let next = match value {
         "light" => SkinBase::Light,
         "auto" => SkinBase::Auto,
@@ -610,7 +743,7 @@ fn base_patch(env: SettingsCtx, value: &str) -> Option<Map<String, Value>> {
     {
         patch.insert("skinBgColor".to_owned(), Value::String(color));
     }
-    Some(patch)
+    patch
 }
 
 /// 色点 / 「恢复默认」对应的设置键：同一行取色器的 `data-setting`。
@@ -624,7 +757,7 @@ fn color_key(el: &web_sys::Element) -> Option<String> {
 
 fn pick_color(env: SettingsCtx, dot: &web_sys::Element, color: String) {
     if let Some(key) = color_key(dot) {
-        spawn_write(env, one(&key, Value::String(color)));
+        write_skin(env, one(&key, Value::String(color)));
     }
 }
 
@@ -644,7 +777,7 @@ fn reset_color(env: SettingsCtx, btn: &web_sys::Element) {
         btn.get_attribute("data-color")
     };
     if let Some(color) = color.filter(|c| !c.is_empty()) {
-        spawn_write(env, one(&key, Value::String(color)));
+        write_skin(env, one(&key, Value::String(color)));
     }
 }
 
@@ -679,7 +812,10 @@ async fn save_secret(tr: Tr, input: web_sys::Element, key: String) {
     let value = value_of(&input);
     set_validity(&input, "");
     let args = json!({ "patch": one(&key, Value::String(value)) });
-    let ok = match bridge::cmd::<_, IpcApplied>(SET_SETTING, &args).await {
+    let ok = match bridge::call(SET_SETTING, args)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcApplied>(SET_SETTING, &v))
+    {
         Ok(reply) if reply.ok => true,
         Ok(reply) => {
             report_refused(SET_SETTING, reply.error.as_deref());
@@ -886,7 +1022,10 @@ async fn reset_overlay(tr: Tr) {
         return;
     }
     let args = json!({ "patch": layout_reset_patch() });
-    match bridge::cmd::<_, IpcApplied>(SET_SETTING, &args).await {
+    match bridge::call(SET_SETTING, args)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcApplied>(SET_SETTING, &v))
+    {
         Ok(reply) if reply.ok => toast_saved(tr),
         Ok(reply) => {
             report_refused(SET_SETTING, reply.error.as_deref());
@@ -900,15 +1039,19 @@ async fn reset_overlay(tr: Tr) {
 }
 
 /// 「恢复上次设置」（`mode` 快照，宿主 `restore-prev-settings` 在设置串行闸下按到达序写）：写成才提示「已保存」；宿主皮肤闸
-/// 摘了键（`skinIssues`）时照 TS 改提示「设置保存失败」并把原因交给皮肤编辑器。
+/// 摘了键（`skinIssues`）时照 TS 改提示「设置保存失败」并把原因交给皮肤编辑器。失败 toast 与 TS `restorePrev` →
+/// `writeSettings` 同键 `toast.settingFailed`（LOG-r13 §6.2：此前用的 `settings.saveFailed` 英文措辞不同）。
 async fn restore_prev(env: SettingsCtx) {
     let tr = env.app.tr;
     let args = json!({ "payload": { "kind": "mode" } });
-    match bridge::cmd::<_, IpcReply<RestorePrevSettingsReply>>(RESTORE_PREV, &args).await {
+    match bridge::call(RESTORE_PREV, args)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcReply<RestorePrevSettingsReply>>(RESTORE_PREV, &v))
+    {
         Ok(IpcReply::Data(reply)) => {
             if let Some(issues) = reply.skin_issues {
                 env.skin_issues.try_set(Some(issues));
-                toast_save_failed(tr);
+                feedback::toast(ToastKind::Err, setting_failed(tr));
             } else if reply.restored {
                 note_apply_errors(tr, reply.apply_errors.as_deref());
                 toast_saved(tr);
@@ -916,11 +1059,11 @@ async fn restore_prev(env: SettingsCtx) {
         }
         Ok(IpcReply::Failed(refused)) => {
             report_refused(RESTORE_PREV, refused.error.as_deref());
-            toast_save_failed(tr);
+            feedback::toast(ToastKind::Err, setting_failed(tr));
         }
         Err(err) => {
             bridge::report_error(RESTORE_PREV, &err);
-            toast_save_failed(tr);
+            feedback::toast(ToastKind::Err, setting_failed(tr));
         }
     }
 }
@@ -954,7 +1097,9 @@ async fn rotate_http(env: SettingsCtx, btn: web_sys::Element) {
         return;
     }
     let was = dom::loading(&btn, true, false);
-    let res = bridge::cmd::<(), IpcReply<RotateHttpOverlayTokenReply>>(ROTATE_TOKEN, &()).await;
+    let res = bridge::call(ROTATE_TOKEN, Value::Null).await.and_then(|v| {
+        bridge::decode_reply::<IpcReply<RotateHttpOverlayTokenReply>>(ROTATE_TOKEN, &v)
+    });
     dom::loading(&btn, false, was);
     let refused = match res {
         Ok(IpcReply::Data(reply)) if reply.ok => {
@@ -1023,7 +1168,9 @@ async fn clear_matches(env: SettingsCtx, btn: web_sys::Element) {
         return;
     }
     let was = dom::loading(&btn, true, false);
-    let res = bridge::cmd::<(), IpcReply<ClearMatchesReply>>(CLEAR_MATCHES, &()).await;
+    let res = bridge::call(CLEAR_MATCHES, Value::Null)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcReply<ClearMatchesReply>>(CLEAR_MATCHES, &v));
     dom::loading(&btn, false, was);
     let dict = tr.now();
     let reply = match res {
@@ -1066,10 +1213,19 @@ async fn undo_clear(env: SettingsCtx) {
     restore_data(env.app.tr, None, json!({ "opts": { "preClear": true } })).await;
 }
 
+/// 宿主短因是不是通用的 `err.kind.other`（`status_page::user_err` 认不出的系统错误）。它的「（悬停查看详情）」是给状态行
+/// 写的（行上悬停有原文），toast 没法悬停：restore-data / 撤销清除的失败 toast 改用 toast 专用的 `err.kind.otherToast`
+/// （详情在宿主日志）。显示宿主短因本身是 r13 §6.2 用户裁定的有意差异（TS 只写「恢复失败」）。
+fn is_generic_reason(reason: &UiText) -> bool {
+    reason.key.as_deref() == Some("err.kind.other") && reason.vars.is_none()
+}
+
 /// 从备份恢复（TS `runRestoreData`：宿主选目录、确认、只暂存并写标记，随即自动重启）。
 async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
     let was = btn.as_ref().map(|b| dom::loading(b, true, false));
-    let res = bridge::cmd::<_, RestoreDataReply>(RESTORE_DATA, &args).await;
+    let res = bridge::call(RESTORE_DATA, args)
+        .await
+        .and_then(|v| bridge::decode_reply::<RestoreDataReply>(RESTORE_DATA, &v));
     if let (Some(b), Some(was)) = (&btn, was) {
         dom::loading(b, false, was);
     }
@@ -1087,7 +1243,21 @@ async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
             Some("empty") => feedback::toast(ToastKind::Err, dict.text("status.restoreEmpty")),
             code => {
                 report_refused(RESTORE_DATA, code);
-                feedback::toast(ToastKind::Err, dict.text("status.restoreFailed"));
+                // r13 b2-09：`write` 失败时宿主给 IO 原文的短因（`RestoreDataReply.reason`，TS `userErrText` 口径），
+                // 写 `status.restoreFailedWhy{err}`（TS `runRestoreData` 有短因时的句子）；没有短因照旧 `restoreFailed`。
+                // 短因只有「键 / 原文」两种形状、不含本地化数值，`lang` 用不上。通用短因换 toast 措辞（见 [`is_generic_reason`]）
+                let text = match reply.reason.as_ref() {
+                    Some(reason) => {
+                        let err = if is_generic_reason(reason) {
+                            dict.text("err.kind.otherToast")
+                        } else {
+                            crate::ui_text::render(tr, reason, "")
+                        };
+                        dict.format("status.restoreFailedWhy", &[("err", err.as_str())])
+                    }
+                    None => dict.text("status.restoreFailed"),
+                };
+                feedback::toast(ToastKind::Err, text);
             }
         },
         Err(err) => {
@@ -1100,7 +1270,9 @@ async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
 /// 立即备份（TS `runBackupData`）：成功说出落在哪个目录、toast 带「打开备份目录」。
 async fn backup(tr: Tr, btn: web_sys::Element) {
     let was = dom::loading(&btn, true, false);
-    let res = bridge::cmd::<(), IpcReply<BackupDataReply>>(BACKUP_DATA, &()).await;
+    let res = bridge::call(BACKUP_DATA, Value::Null)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcReply<BackupDataReply>>(BACKUP_DATA, &v));
     dom::loading(&btn, false, was);
     let dict = tr.now();
     let reply = match res {
@@ -1142,7 +1314,10 @@ async fn backup(tr: Tr, btn: web_sys::Element) {
 
 /// 打开 `userData/backups`（TS `openBackupsFolder`）。
 async fn open_backups(tr: Tr) {
-    let ok = match bridge::cmd::<(), IpcOpenResult>(OPEN_BACKUPS, &()).await {
+    let ok = match bridge::call(OPEN_BACKUPS, Value::Null)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcOpenResult>(OPEN_BACKUPS, &v))
+    {
         Ok(reply) => reply.ok,
         Err(err) => {
             bridge::report_error(OPEN_BACKUPS, &err);
@@ -1214,13 +1389,30 @@ fn image_err(dict: &I18n, code: &str) -> String {
     dict.text_or(&format!("skin.{code}"), &fallback)
 }
 
-async fn pick_image(tr: Tr, btn: web_sys::Element) {
+/// 选底图（`url` = 宿主回的底图地址）/ 移除底图（空串）后宿主写下的两个皮肤键（TS `{ skinBgImage, skinBgMode }`）。
+fn image_patch(url: &str) -> Map<String, Value> {
+    let mode = if url.is_empty() { "color" } else { "image" };
+    json_map(json!({ "skinBgImage": url, "skinBgMode": mode }))
+}
+
+/// 选底图 / 移除底图成功后当场换肤（TS 回包后 `applyLiveSkin`，r13 ⑦）；底图缩略图照旧等帧。
+fn preview_image(env: SettingsCtx, url: &str) {
+    super::skin::preview_patch(env, &image_patch(url));
+}
+
+async fn pick_image(env: SettingsCtx, btn: web_sys::Element) {
+    let tr = env.app.tr;
     let was = dom::loading(&btn, true, false);
-    let res = bridge::cmd::<(), IpcReply<SkinPickImageReply>>(PICK_IMAGE, &()).await;
+    let res = bridge::call(PICK_IMAGE, Value::Null)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcReply<SkinPickImageReply>>(PICK_IMAGE, &v));
     dom::loading(&btn, false, was);
     let dict = tr.now();
     match res {
-        Ok(IpcReply::Data(_)) => toast_saved(tr),
+        Ok(IpcReply::Data(reply)) => {
+            preview_image(env, &reply.url);
+            toast_saved(tr);
+        }
         Ok(IpcReply::Failed(refused)) => {
             let code = refused.error.unwrap_or_default();
             if code != "cancel" {
@@ -1234,13 +1426,17 @@ async fn pick_image(tr: Tr, btn: web_sys::Element) {
     }
 }
 
-async fn remove_image(tr: Tr, btn: web_sys::Element) {
+async fn remove_image(env: SettingsCtx, btn: web_sys::Element) {
+    let tr = env.app.tr;
     let was = dom::loading(&btn, true, false);
-    let res = bridge::cmd::<(), IpcResult>(REMOVE_IMAGE, &()).await;
+    let res = bridge::call(REMOVE_IMAGE, Value::Null)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcResult>(REMOVE_IMAGE, &v));
     dom::loading(&btn, false, was);
     let dict = tr.now();
     let code = match res {
         Ok(reply) if reply.ok => {
+            preview_image(env, "");
             feedback::toast(ToastKind::Ok, dict.text_or("toast.cleared", "Cleared"));
             return;
         }
@@ -1258,7 +1454,9 @@ async fn browse_hs(env: SettingsCtx, btn: web_sys::Element) {
     const ROW: &str = "set-hspath";
     let tr = env.app.tr;
     let was = dom::loading(&btn, true, false);
-    let res = bridge::cmd::<(), PickHsInstallDirReply>(PICK_HS_DIR, &()).await;
+    let res = bridge::call(PICK_HS_DIR, Value::Null)
+        .await
+        .and_then(|v| bridge::decode_reply::<PickHsInstallDirReply>(PICK_HS_DIR, &v));
     dom::loading(&btn, false, was);
     let reply = match res {
         Ok(reply) => reply,
@@ -1298,30 +1496,187 @@ async fn browse_hs(env: SettingsCtx, btn: web_sys::Element) {
 mod tests {
     use super::*;
 
+    const KEY: &str = "overlayOpacity";
+
+    /// 帧里这一键的值（单键帧）。
+    fn frame(v: Value) -> Map<String, Value> {
+        one(KEY, v)
+    }
+
     /// TS `settingWrite`：每键独立序号，过期回包不改账；失败记错、成功清错；成功点只在没再写过时淡出。
     #[test]
     fn write_book_drops_stale_replies() {
         let mut book = Book::default();
-        let first = book.begin("overlayOpacity", json!(0.5));
-        let second = book.begin("overlayOpacity", json!(0.6));
-        assert_eq!(book.dots.get("overlayOpacity"), Some(&Dot::Saving));
-        assert!(!book.finish("overlayOpacity", first, false), "旧回包过期");
-        assert_eq!(book.pending.get("overlayOpacity"), Some(&json!(0.6)));
-        assert!(book.finish("overlayOpacity", second, false));
-        assert!(book.pending.is_empty());
-        assert!(book.failed.contains("overlayOpacity"));
-        assert_eq!(book.dots.get("overlayOpacity"), Some(&Dot::Err));
-        let third = book.begin("overlayOpacity", json!(0.7));
-        assert!(!book.failed.contains("overlayOpacity"), "再写一次先清错");
-        assert!(book.finish("overlayOpacity", third, true));
-        book.fade("overlayOpacity", second);
-        assert_eq!(
-            book.dots.get("overlayOpacity"),
-            Some(&Dot::Ok),
-            "旧序号不淡出新点"
+        let first = book.begin(KEY, json!(0.5));
+        let second = book.begin(KEY, json!(0.6));
+        assert_eq!(book.dots.get(KEY), Some(&Dot::Saving));
+        assert!(
+            !book.finish(KEY, first, false, &json!(0.5), &json!(0.4)),
+            "旧回包过期"
         );
-        book.fade("overlayOpacity", third);
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.6)));
+        assert!(book.finish(KEY, second, false, &json!(0.6), &json!(0.4)));
+        assert!(book.pending.is_empty(), "失败立即撤回");
+        assert!(book.failed.contains(KEY));
+        assert_eq!(book.dots.get(KEY), Some(&Dot::Err));
+        let third = book.begin(KEY, json!(0.7));
+        assert!(!book.failed.contains(KEY), "再写一次先清错");
+        assert!(book.finish(KEY, third, true, &json!(0.7), &json!(0.7)));
+        assert!(book.pending.is_empty(), "回包时帧已追上：当场撤");
+        book.fade(KEY, second);
+        assert_eq!(book.dots.get(KEY), Some(&Dot::Ok), "旧序号不淡出新点");
+        book.fade(KEY, third);
         assert!(book.dots.is_empty());
+    }
+
+    /// r13 ①「帧追平才撤」：回包早于帧（宿主广播 80 ms 去抖）时写成的值留着，旧帧不盖上来；帧里这一键动了才撤——
+    /// 追上写入值（数按数值比），或被宿主规整成别的值。
+    #[test]
+    fn written_value_holds_until_the_frame_moves() {
+        let mut book = Book::default();
+        let seq = book.begin(KEY, json!(0.6));
+        assert!(book.finish(KEY, seq, true, &json!(0.6), &json!(0.4)));
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.6)), "回包先到：不撤");
+        assert!(
+            !book.reconcile(&frame(json!(0.4))),
+            "帧没动（旧帧 / 无关热帧）"
+        );
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.6)));
+        assert!(book.reconcile(&frame(json!(0.6))), "帧追上");
+        assert!(book.pending.is_empty());
+        assert!(!book.reconcile(&frame(json!(0.4))), "撤过就不再管这一键");
+
+        let seq = book.begin(KEY, json!(0.95));
+        book.finish(KEY, seq, true, &json!(0.95), &json!(0.4));
+        assert!(
+            book.reconcile(&frame(json!(0.9))),
+            "宿主规整成别的值：以帧为准"
+        );
+        assert!(book.pending.is_empty());
+
+        let seq = book.begin("skinBgBlur", json!(6.0));
+        book.finish("skinBgBlur", seq, true, &json!(6.0), &json!(6));
+        assert!(book.pending.is_empty(), "整数帧值与浮点写入值同值");
+    }
+
+    /// 帧一直不动（宿主把值规整回原值、或帧迟迟不来）：成功点淡出时兜底撤；之后同键又写过就不动新的。
+    #[test]
+    fn fade_releases_what_the_frame_never_confirmed() {
+        let mut book = Book::default();
+        let first = book.begin(KEY, json!(2.0));
+        book.finish(KEY, first, true, &json!(2.0), &json!(1.0));
+        book.fade(KEY, first);
+        assert!(book.pending.is_empty() && book.dots.is_empty());
+
+        let first = book.begin(KEY, json!(0.5));
+        book.finish(KEY, first, true, &json!(0.5), &json!(1.0));
+        let second = book.begin(KEY, json!(0.6));
+        book.fade(KEY, first);
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.6)), "新写入在途");
+        assert_eq!(book.dots.get(KEY), Some(&Dot::Saving));
+        book.finish(KEY, second, true, &json!(0.6), &json!(1.0));
+        assert!(!book.reconcile(&frame(json!(1.0))));
+        assert!(book.reconcile(&frame(json!(0.6))));
+    }
+
+    /// 滑杆拖动没停：在途写入回包时本地值已被更新的预览盖过——成败都不动预览（失败照旧记错、亮错点）；预览接管等帧的键。
+    #[test]
+    fn replies_leave_newer_previews_alone() {
+        let mut book = Book::default();
+        let seq = book.begin(KEY, json!(0.5));
+        book.preview(KEY, json!(0.55));
+        assert!(book.finish(KEY, seq, true, &json!(0.5), &json!(0.4)));
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.55)));
+        assert!(!book.reconcile(&frame(json!(0.5))), "预览不等帧");
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.55)));
+
+        let seq = book.begin(KEY, json!(0.7));
+        book.preview(KEY, json!(0.72));
+        assert!(book.finish(KEY, seq, false, &json!(0.7), &json!(0.5)));
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.72)));
+        assert!(book.failed.contains(KEY));
+
+        let seq = book.begin(KEY, json!(0.8));
+        book.finish(KEY, seq, true, &json!(0.8), &json!(0.5));
+        book.preview(KEY, json!(0.85));
+        book.fade(KEY, seq);
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.85)), "淡出也不撤预览");
+    }
+
+    /// 模式开关（不亮保存点、只有序号）：失败撤回；写成等帧；连切两次时前一次的回包过期。
+    #[test]
+    fn mode_preview_follows_the_same_book() {
+        let mut book = Book::default();
+        book.preview(UI_MODE, json!("normal"));
+        let seq = book.bump(UI_MODE);
+        assert!(book.land(UI_MODE, seq, &json!("normal"), false, &json!("expert")));
+        assert!(book.pending.is_empty(), "写失败：形态排回去");
+
+        book.preview(UI_MODE, json!("normal"));
+        let seq = book.bump(UI_MODE);
+        book.land(UI_MODE, seq, &json!("normal"), true, &json!("expert"));
+        assert_eq!(
+            book.pending.get(UI_MODE),
+            Some(&json!("normal")),
+            "回包先到：形态不回跳"
+        );
+        assert!(book.dots.is_empty());
+        let mut f = Map::new();
+        f.insert(UI_MODE.to_owned(), json!("normal"));
+        assert!(book.reconcile(&f));
+        assert!(book.pending.is_empty());
+
+        book.preview(UI_MODE, json!("expert"));
+        let first = book.bump(UI_MODE);
+        book.preview(UI_MODE, json!("normal"));
+        let second = book.bump(UI_MODE);
+        assert!(!book.land(UI_MODE, first, &json!("expert"), true, &json!("normal")));
+        assert!(book.land(UI_MODE, second, &json!("normal"), true, &json!("normal")));
+        assert!(book.pending.is_empty());
+    }
+
+    /// r13 ②：文本 / 取色离开时只收回纯本地预览（打一个字又删掉、没发 change）；发过 change 的写入在途 / 等帧时不动；
+    /// 写成等帧后又改（预览接管）再改回原样离开，照样收回。
+    #[test]
+    fn leaving_a_field_drops_only_local_previews() {
+        let mut book = Book::default();
+        book.preview("hsPath", json!(r"C:\HS"));
+        assert!(book.drop_preview("hsPath"));
+        assert!(book.pending.is_empty());
+        assert!(!book.drop_preview("hsPath"), "没有预览可收");
+
+        let seq = book.begin("hsPath", json!(r"D:\HS"));
+        assert!(!book.drop_preview("hsPath"), "change 已发、写入在途");
+        book.finish("hsPath", seq, true, &json!(r"D:\HS"), &json!(""));
+        assert!(!book.drop_preview("hsPath"), "写成、等帧");
+        assert_eq!(book.pending.get("hsPath"), Some(&json!(r"D:\HS")));
+        book.preview("hsPath", json!(r"D:\HS"));
+        assert!(book.drop_preview("hsPath"));
+
+        let seq = book.begin("skinAccent", json!("#ff0000"));
+        book.finish(
+            "skinAccent",
+            seq,
+            false,
+            &json!("#ff0000"),
+            &json!("#3b8de0"),
+        );
+        book.preview("skinAccent", json!("#00ff00"));
+        assert!(book.drop_preview("skinAccent"), "写失败之后的预览照样收回");
+    }
+
+    /// r13 ⑦：选图 / 移除底图成功后预览用的补丁与宿主写下的两键一致（TS `{ ...s, skinBgImage: res.url, skinBgMode: 'image' }`
+    /// / `{ skinBgImage: '', skinBgMode: 'color' }`）。
+    #[test]
+    fn image_preview_patch_matches_what_the_host_writes() {
+        assert_eq!(
+            Value::Object(image_patch("file:///C:/u/skins/current/bg.png")),
+            json!({ "skinBgImage": "file:///C:/u/skins/current/bg.png", "skinBgMode": "image" })
+        );
+        assert_eq!(
+            Value::Object(image_patch("")),
+            json!({ "skinBgImage": "", "skinBgMode": "color" })
+        );
     }
 
     #[test]
@@ -1514,5 +1869,41 @@ mod tests {
     fn hs_reject_keys_fall_back_to_not_hs() {
         assert_eq!(hs_reject_key("missing"), "settings.hsPath.reject.missing");
         assert_eq!(hs_reject_key("weird"), "settings.hsPath.reject.notHs");
+    }
+
+    /// r13 §6.2 用户裁定：restore-data / 撤销清除失败的 toast 照旧显示宿主短因（有意差异），只是通用短因
+    /// `err.kind.other` 的「（悬停查看详情）」在 toast 里没法悬停——换 toast 专用的 `err.kind.otherToast`；状态行等能悬停的
+    /// 地方仍用原键。
+    #[test]
+    fn generic_restore_reason_uses_toast_wording() {
+        assert!(is_generic_reason(&UiText::key("err.kind.other")));
+        assert!(!is_generic_reason(&UiText::key("err.kind.perm")));
+        assert!(!is_generic_reason(&UiText::default()));
+
+        let src = include_str!("actions.rs");
+        let at = src.find("async fn restore_data(").expect("restore_data 在");
+        let body = &src[at..at + src[at..].find("\n}\n").expect("restore_data 的结尾")];
+        assert!(
+            body.contains("is_generic_reason(reason)")
+                && body.contains(r#"dict.text("err.kind.otherToast")"#),
+            "失败 toast 的通用短因换 toast 措辞"
+        );
+
+        for (locale, hover) in [
+            (include_str!("../../../../../locales/zh-CN.json"), "悬停"),
+            (include_str!("../../../../../locales/en-US.json"), "hover"),
+        ] {
+            let dict: Map<String, Value> = serde_json::from_str(locale).expect("字典是合法 JSON");
+            let text = |key: &str| {
+                dict.get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            let toast = text("err.kind.otherToast");
+            assert!(!toast.is_empty(), "两种语言都有 toast 措辞");
+            assert!(!toast.contains(hover), "toast 里不叫人悬停：{toast}");
+            assert!(text("err.kind.other").contains(hover), "能悬停处的原键不动");
+        }
     }
 }

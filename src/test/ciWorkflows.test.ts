@@ -154,7 +154,10 @@ test('跑 cargo 的作业都先显式装 rust-toolchain.toml 钉的工具链（w
   for (const rel of workflowFiles()) {
     for (const [id, job] of jobBlocks(read(rel))) {
       const steps = stepBlocks(job);
-      const firstCargo = steps.findIndex((b) => /run:[^\n]*(\bcargo |build:sidecar)/.test(b));
+      // build:ui（r13 w3-switch）经 trunk 调 cargo 编 hm-ui，与 build:sidecar 同样算「跑 cargo」
+      const firstCargo = steps.findIndex((b) =>
+        /run:[^\n]*(\bcargo |build:sidecar|build:ui)/.test(b),
+      );
       if (firstCargo < 0) continue;
       jobsWithCargo++;
       const readChannel = steps.findIndex((b) => b.includes("sed -n 's/^channel"));
@@ -170,8 +173,75 @@ test('跑 cargo 的作业都先显式装 rust-toolchain.toml 钉的工具链（w
       assert.ok(install < firstCargo, `${rel} ${id}：cargo 跑在装工具链之前`);
     }
   }
-  // rust.yml 的 linux / windows-clippy / windows、release 的 build、windows-verify 的 test、bench 的 bench（IR2-H-08）
-  assert.equal(jobsWithCargo, 6);
+  // rust.yml 的 linux / windows-clippy / windows、release 的 build、windows-verify 的 test、bench 的 bench（IR2-H-08），
+  // ci.yml 的 check 与 cascade-smoke 的 cascade-smoke（r13 w3-switch：先出 hm-ui 产物）
+  assert.equal(jobsWithCargo, 8);
+});
+
+test('r13 w3-switch：先装配 dist/tauri 的作业都装 wasm32 目标与钉版 trunk，并先出 hm-ui 产物', () => {
+  // trunk 版本钉 Trunk.toml 的 trunk-version 下限（>=0.21.14 的实际所用版本）
+  const pinned = /^trunk-version\s*=\s*">=([\d.]+)"/m.exec(read('crates/hm-ui/Trunk.toml'))?.[1];
+  assert.ok(pinned, 'crates/hm-ui/Trunk.toml 缺 trunk-version');
+  // `npm run build` 末段的 verify / stage 要 hm-ui 产物；cargo tauri build 由 beforeBuildCommand 自己跑 build:ui
+  const needsUi = /run:[^\n]*(npm run build(?![:\w-])|stage:tauri|cargo tauri build)/;
+  let jobs = 0;
+  for (const rel of workflowFiles()) {
+    for (const [id, job] of jobBlocks(read(rel))) {
+      const steps = stepBlocks(job);
+      const first = steps.findIndex((b) => needsUi.test(b));
+      if (first < 0) continue;
+      jobs++;
+      const before = steps.slice(0, first);
+      assert.ok(
+        before.some(
+          (b) =>
+            /uses:\s*dtolnay\/rust-toolchain@/.test(b) &&
+            /targets:[^\n]*\bwasm32-unknown-unknown\b/.test(b),
+        ),
+        `${rel} ${id}：装配前没装 wasm32-unknown-unknown 目标`,
+      );
+      assert.ok(
+        before.some((b) => b.includes(`cargo install trunk --version ${pinned} --locked`)),
+        `${rel} ${id}：装配前没按 Trunk.toml 钉的 ${pinned} 装 trunk`,
+      );
+      if (!/cargo tauri build/.test(steps[first]!)) {
+        assert.ok(
+          before.some((b) => /run:[^\n]*npm run build:ui\b/.test(b)),
+          `${rel} ${id}：npm run build / stage:tauri 之前没跑 npm run build:ui`,
+        );
+      }
+    }
+  }
+  // ci.yml check、rust.yml linux / windows-clippy / windows、release build、windows-verify test、cascade-smoke
+  assert.equal(jobs, 7);
+  // 出包的 beforeBuildCommand 第一步就是 build:ui（主窗为 TS 时脚本自己跳过）
+  const conf = JSON.parse(read('crates/hm-app/tauri.conf.json')) as {
+    build: { beforeBuildCommand: string; beforeDevCommand: { script: string } };
+  };
+  assert.match(
+    conf.build.beforeBuildCommand,
+    /^npm run build:ui && npm run build && npm run stage:tauri$/,
+  );
+  assert.match(
+    conf.build.beforeDevCommand.script,
+    /^npm run build:ui -- --dev && npm run build && npm run stage:tauri$/,
+  );
+});
+
+test('R12-X1：rust.yml 的 windows 作业在 release 档 build:ui 之后跑 hm-ui 体积门禁（Git Bash 的 GNU gzip）', () => {
+  const steps = stepBlocks(jobBlocks(read('.github/workflows/rust.yml')).get('windows') ?? '');
+  // release 档：`npm run build:ui` 后面不带 `-- --dev`（debug 档不代表体积）
+  const build = steps.findIndex((b) => /\n\s+run: npm run build:ui[ \t]*(\n|$)/.test(b));
+  const size = steps.findIndex((b) =>
+    /\n\s+run: node scripts\/check-ui-size\.mjs[ \t]*(\n|$)/.test(b),
+  );
+  assert.ok(build >= 0, 'windows 作业没有 release 档的 npm run build:ui');
+  assert.ok(size > build, 'hm-ui 体积门禁要跑在 release 档 build:ui 之后');
+  assert.match(
+    steps[size]!,
+    /\n\s+shell: bash\n/,
+    '量法是 GNU gzip -9 -n：Windows runner 上走 Git Bash',
+  );
 });
 
 test('E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml 全部作业已绿，清单与作业名同步', () => {

@@ -11,6 +11,13 @@
  * 有登记时该种类的上限 = 实测 × (1 + headroom)（缺省 20%），且不超过 40 MiB 总闸；日志逐个打印与基线的差值。
  * 没有登记（首批实测之前）时仍按 40 MiB，并提示回填基线。
  *
+ * 主窗切到 WASM（r13 w3-switch）后的估计：frontendDist 多出 hm-ui 主窗包——wasm 原始约 2.8 MB（gzip -9 -n 上限 1 130 000 B，
+ * 见 crates/hm-ui/size-budget.json）、胶水 JS 约 66 KB、styles/ 约 0.3 MB、icons.svg 36 KB、内置纹理 13 KB。tauri-codegen 把 frontendDist
+ * 以 brotli 压进 exe（wasm 的 brotli 约为 gzip 的 0.75–0.85 倍），NSIS LZMA / MSI CAB 对已压缩数据几乎再压不动，
+ * 所以每个安装包预计 **+0.9～1.2 MB**；本波 TS 主窗仍随包（r14 删），悬浮层 PoC 包 / fixtures / samples / locales
+ * 不装配（stage 的 HM_UI_SKIP）。离 40 MiB 总闸仍有一倍以上余量，上限与基线规则不变；首批 WASM 主窗出包后照常把
+ * 实测回填 installer-size-baseline.json。
+ *
  * 用法：node scripts/check-installer-size.mjs [bundle 目录，缺省 target/release/bundle]
  * 找不到任何安装包也算失败（出包步骤悄悄没产物时不能静默放行）。
  */

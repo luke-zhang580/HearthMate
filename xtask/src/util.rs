@@ -13,12 +13,44 @@ use std::process::{Command, Stdio};
 use regex::Regex;
 use serde_json::{Map, Value};
 
-/// 仓库根（`xtask/` 的上一级）。JS 版的 `fileURLToPath(new URL('..', import.meta.url))`。
-pub fn repo_root() -> PathBuf {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    manifest
-        .parent()
-        .map_or_else(|| manifest.to_path_buf(), Path::to_path_buf)
+/// 仓库根（JS 版的 `fileURLToPath(new URL('..', import.meta.url))`），**运行期**定位（r13-xtask ①）。
+///
+/// 此前用编译期的 `env!("CARGO_MANIFEST_DIR")`：二进制里写死了编译它的那份检出的路径——同一个
+/// target 目录给多个 worktree 共用、或把构建出的二进制拿到另一份检出里对跑时，审计 / 扫描的是
+/// 编译时那份仓库，而不是当前这份。现在依次从
+///   1. 运行期环境变量 `CARGO_MANIFEST_DIR`（`cargo xtask` 即 `cargo run -p xtask`、`cargo test` 运行时由 cargo 设置）；
+///   2. 当前工作目录（直接执行构建出的二进制时，如 `scripts/xtask-parity.sh`）
+///
+/// 出发向上找，第一个同时含 `Cargo.toml` 与 `xtask/Cargo.toml` 的目录即仓库根；都找不到报错。
+pub fn repo_root() -> crate::Result<PathBuf> {
+    let mut starts = Vec::new();
+    if let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR").filter(|v| !v.is_empty()) {
+        starts.push(PathBuf::from(dir));
+    }
+    starts.push(std::env::current_dir()?);
+    find_repo_root(&starts).ok_or_else(|| {
+        let tried: Vec<String> = starts.iter().map(|p| p.display().to_string()).collect();
+        format!(
+            "找不到仓库根：从 {} 向上都没有同时含 Cargo.toml 与 xtask/Cargo.toml 的目录（请在仓库里运行）",
+            tried.join("、")
+        )
+        .into()
+    })
+}
+
+/// 仓库根的判据：工作区 `Cargo.toml` 与 `xtask/Cargo.toml` 同在。
+fn is_repo_root(dir: &Path) -> bool {
+    dir.join("Cargo.toml").is_file() && dir.join("xtask").join("Cargo.toml").is_file()
+}
+
+/// 按 `starts` 的顺序，各自向上（含自身）找第一个满足 [`is_repo_root`] 的目录。
+fn find_repo_root(starts: &[PathBuf]) -> Option<PathBuf> {
+    starts.iter().find_map(|start| {
+        start
+            .ancestors()
+            .find(|dir| is_repo_root(dir))
+            .map(Path::to_path_buf)
+    })
 }
 
 /// 读文本文件；非法 UTF-8 按 U+FFFD 替换（与 Node `readFileSync(…, 'utf8')` 同口径，BOM 原样保留）。
@@ -367,6 +399,35 @@ mod tests {
         let v: Value = serde_json::from_str(r#"{"b":1,"2":2,"a":3,"1":4,"01":5}"#).unwrap();
         let keys = js_object_keys(v.as_object().unwrap());
         assert_eq!(keys, ["1", "2", "b", "a", "01"]);
+    }
+
+    /// r13-xtask ①：仓库根按运行期起点向上找，不依赖编译期路径。
+    #[test]
+    fn repo_root_is_found_upward_at_runtime() {
+        // 编译期路径只在测试里拿来造起点，被测的 find_repo_root 不碰它
+        let compiled = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let repo = compiled.parent().unwrap().to_path_buf();
+        assert!(is_repo_root(&repo), "{}", repo.display());
+        assert!(!is_repo_root(compiled), "xtask/ 自己不是仓库根");
+        let deep = repo.join("crates").join("hm-core").join("src");
+        assert_eq!(
+            find_repo_root(std::slice::from_ref(&deep)),
+            Some(repo.clone())
+        );
+        assert_eq!(
+            find_repo_root(&[compiled.to_path_buf()]),
+            Some(repo.clone())
+        );
+        // 第一个起点找不到时退到下一个；都找不到给 None
+        let nowhere = PathBuf::from("/");
+        assert_eq!(find_repo_root(&[nowhere.clone(), deep]), Some(repo));
+        assert_eq!(find_repo_root(&[nowhere]), None);
+        // 运行期入口：cargo test 时 CARGO_MANIFEST_DIR / 当前目录都在本仓库里
+        let found = repo_root().unwrap();
+        assert!(found
+            .join("scripts")
+            .join("golden-diff-check.mjs")
+            .is_file());
     }
 
     #[test]
