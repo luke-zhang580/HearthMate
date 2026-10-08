@@ -11,14 +11,16 @@
 //! [`crate::types`]（P0-A 契约），本模块只补设置清洗。id 的字符串往返（`as_str` / `from_key`）
 //! 随类型迁到 `hm-contract`（2026-09-24，孤儿规则要求 inherent impl 与类型同 crate），调用写法不变。
 //!
-//! WASM 批 4（O-03）起悬浮层计数徽章由宿主判定（[`badges`]），渲染层原先独享的几条口径随之移到这里，
-//! 设置页与徽章共用一份：
+//! WASM 批 4（O-03）起悬浮层计数徽章由宿主判定（[`badges`]），渲染层原先独享的几条口径随之移到这里。「侧可显」与
+//! 「小节分组」两张表的**唯一定义**在 `hm_contract::counters_ui`（设置页 `hm-ui` 直接调、宿主 `set-ui-mode` 经
+//! `hm_core::counters_ui` 调）：本模块重导出 [`counter_side_available`]，[`counter_tone`] 由
+//! `counters_ui::counter_section` 一一映射（r13，NEW-r10-frames-02 / B-09：此前两边各抄一份、互不对拍）：
 //!
 //! | TS（`src/shared/counters.ts`） | Rust |
 //! | --- | --- |
 //! | `shouldShowCounter`（三态：never 压过一切、always 显示 0、auto 交给协同判定） | [`should_show_counter`] |
-//! | `SINGLETON_COUNTER_IDS` / `OPP_UNAVAILABLE_COUNTER_IDS` / `counterSideAvailable` | [`counter_side_available`] |
-//! | `CounterTone` / `SPECIAL_COUNTER_TONE`（设置页五小节 = 悬浮层徽章分组） | [`CounterBadgeTone`] / [`counter_tone`] |
+//! | `SINGLETON_COUNTER_IDS` / `OPP_UNAVAILABLE_COUNTER_IDS` / `counterSideAvailable` | [`counter_side_available`]（= `counters_ui` 那一份） |
+//! | `CounterTone` / `SPECIAL_COUNTER_TONE`（设置页五小节 = 悬浮层徽章分组） | [`CounterBadgeTone`] / [`counter_tone`]（映射 `counters_ui::counter_section`） |
 //!
 //! `counterVisSelectValue`（设置页下拉把未知值当 auto）仍只在渲染层；宿主读设置走更严的
 //! [`sanitize_counter_modes`]（未知值不覆盖）。
@@ -28,8 +30,11 @@ pub use crate::types::{
     SPECIAL_COUNTER_IDS,
 };
 pub use hm_contract::badges::CounterBadgeTone;
+/// 计数器在该侧是否可设置 / 可渲染（TS `counterSideAvailable`）：唯一定义在 `hm_contract::counters_ui`（设置页的专家补丁
+/// `hm-app::onboarding` 与悬浮层徽章 [`badges`] 读同一份）。
+pub use hm_contract::counters_ui::counter_side_available;
 
-use crate::ipc::CounterSide;
+use hm_contract::counters_ui::{counter_section, CounterSection};
 
 /// 悬浮层计数徽章（WASM 批 4，O-03）：`AppState.counterBadges` 的宿主口径。
 pub mod badges;
@@ -44,82 +49,16 @@ pub fn should_show_counter(mode: CounterVis, auto: bool) -> bool {
     }
 }
 
-/// 计数器在该侧是否可设置 / 可渲染（TS `counterSideAvailable`，`src/shared/counters.ts:116-119`）：我方恒可；
-/// 对手侧排除单例计数器（`SINGLETON_COUNTER_IDS` = 无界空宇，双方合计一份）与对手日志不可得的
-/// （`OPP_UNAVAILABLE_COUNTER_IDS` = 发现次数 / 手牌龙数；对手抽牌**张数**可得，`drawn` 不在内）。
-/// 设置页的专家补丁（`hm-app::onboarding`）与悬浮层徽章（[`badges`]）读同一份。
-#[must_use]
-pub fn counter_side_available(id: SpecialCounterId, side: CounterSide) -> bool {
-    side == CounterSide::Mine
-        || !matches!(
-            id,
-            SpecialCounterId::Ceaseless
-                | SpecialCounterId::Discovers
-                | SpecialCounterId::DragonsInHand
-        )
-}
-
-/// 计数器所属小节（TS `SPECIAL_COUNTER_TONE`；与悬浮层 `COUNTER_SPECS` 的 `tone` 逐项一致，`game` ≡ `match`）。
+/// 计数器所属小节的徽章色调（TS `SPECIAL_COUNTER_TONE`；与悬浮层 `COUNTER_SPECS` 的 `tone` 逐项一致，`game` ≡ `match`）：
+/// 按设置页小节表 `counters_ui::counter_section` 一一映射，不另抄一份 57 项的表（设置页五小节 = 悬浮层徽章分组）。
 #[must_use]
 pub fn counter_tone(id: SpecialCounterId) -> CounterBadgeTone {
-    use CounterBadgeTone as T;
-    use SpecialCounterId as C;
-    match id {
-        C::Played | C::Atk | C::Spells => T::Turn,
-        C::Died
-        | C::Drawn
-        | C::Schools
-        | C::HeroPower
-        | C::ClassPlayed
-        | C::Secrets
-        | C::Holy
-        | C::SpellsPlayed
-        | C::Combo
-        | C::OtherClass
-        | C::Shuffled
-        | C::Discovers
-        | C::HeroAttacks
-        | C::LocationsUsed
-        | C::DamageOnTurn
-        | C::NotInDeck => T::Match,
-        C::Fatigue
-        | C::Corpses
-        | C::CorpsesSpent
-        | C::MaxResources
-        | C::Overload
-        | C::OverloadGame
-        | C::SpellMana => T::Resource,
-        C::Dragons
-        | C::Elementals
-        | C::Menagerie
-        | C::ElementalStreak
-        | C::DragonsSummoned
-        | C::PiratesSummoned
-        | C::Treants
-        | C::TreantsDead
-        | C::EarthenGolem
-        | C::DragonsInHand
-        | C::Kindred => T::Tribe,
-        C::Excavate
-        | C::Cthun
-        | C::Jade
-        | C::Galakrond
-        | C::CthunShattered
-        | C::Pogo
-        | C::WatchPost
-        | C::Libram
-        | C::Relic
-        | C::AbyssalCurse
-        | C::Imbue
-        | C::Starship
-        | C::StarshipPieces
-        | C::VolatileSkeleton
-        | C::ElwynnBoar
-        | C::ChaoticTendril
-        | C::Ceaseless
-        | C::LibramReduction
-        | C::Herald
-        | C::Rafaam => T::Card,
+    match counter_section(id) {
+        CounterSection::Turn => CounterBadgeTone::Turn,
+        CounterSection::Match => CounterBadgeTone::Match,
+        CounterSection::Resource => CounterBadgeTone::Resource,
+        CounterSection::Tribe => CounterBadgeTone::Tribe,
+        CounterSection::Card => CounterBadgeTone::Card,
     }
 }
 
@@ -352,6 +291,32 @@ mod tests {
             .map(|id| (id.as_str(), counter_tone(*id)))
             .collect();
         assert_eq!(got, want);
+    }
+
+    /// NEW-r10-frames-02 / B-09（r13）：悬浮层徽章与设置页读的「侧可显」「小节分组」是同一份——57 项 × 两侧逐格对拍
+    /// 徽章路径（本模块）与设置页路径（`hm_core::counters_ui`，`hm-ui` 设置页与 `set-ui-mode` 用），徽章色调的线上字面量
+    /// 等于设置页小节的 `data-counter-tone`。哪天有人在这里另抄一份表又改了一边，这条先红（C-22 当年修过的同类分叉）。
+    #[test]
+    fn badge_tables_are_the_settings_tables() {
+        use super::{counter_side_available, counter_tone};
+        use crate::counters_ui;
+        use crate::ipc::CounterSide;
+        for id in SPECIAL_COUNTER_IDS {
+            for side in [CounterSide::Mine, CounterSide::Opp] {
+                assert_eq!(
+                    counter_side_available(id, side),
+                    counters_ui::counter_side_available(id, side),
+                    "{} / {side:?}",
+                    id.as_str()
+                );
+            }
+            assert_eq!(
+                serde_json::to_value(counter_tone(id)).expect("序列化"),
+                serde_json::json!(counters_ui::counter_section(id).as_str()),
+                "{} 的徽章色调与设置页小节不同",
+                id.as_str()
+            );
+        }
     }
 
     #[test]
