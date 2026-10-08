@@ -20,19 +20,20 @@
 //!   cargo xtask min-tests --run [--suite <名>]…         # 按 json 登记的命令逐套跑 cargo test，再判
 //!   cargo xtask min-tests --suite <名> --log <文件>     # 判一份已有的 cargo test 输出（stdout）
 //!
-//! `--run` 会编译并跑整套测试，属重型任务：共享开发机上整条命令经全机锁执行（如
-//! `/home/ubuntu/work/hm-wt/heavy.sh cargo xtask min-tests --run`）。
+//! `--run` 会编译并跑整套测试，属重型任务：共享开发机上先 `export HM_HEAVY=<全机锁脚本>`（本机为
+//! `/home/ubuntu/work/hm-wt/heavy.sh`），每套 cargo test 各自经它排一次锁；或整条命令经它跑。
 //!
 //! 退出码：0 = 达标；1 = 有问题（逐条打印）；2 = 参数错。
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{ExitCode, Stdio};
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::Value;
 
+use super::pre_push::{cargo_program, heavy_command};
 use crate::util;
 
 /// 下限 = 实测 × 0.95（向下取整）：删 10% 用例即红（同 run-tests.mjs 的 `FLOOR_RATIO`）。
@@ -249,15 +250,14 @@ fn load(root: &Path) -> crate::Result<Vec<Suite>> {
 // ── 运行 ──────────────────────────────────────────────────────────────────────────
 
 /// 跑一套：stdout 逐行转打到终端并收下来（libtest 的汇总行在 stdout），stderr 直通。
+/// 设了 `HM_HEAVY`（共享开发机的全机锁脚本）时每套各自经它排一次锁（见 pre_push 模块头）。
 fn run_suite(root: &Path, suite: &Suite) -> crate::Result<(String, Option<i32>)> {
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     println!(
         "[min-tests] {}：cargo {}",
         suite.name,
         suite.cargo.join(" ")
     );
-    let mut child = Command::new(&cargo)
-        .args(&suite.cargo)
+    let mut child = heavy_command(cargo_program(), &suite.cargo)
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

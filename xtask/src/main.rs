@@ -128,6 +128,11 @@ const TASKS: &[Task] = &[
         about: "cargo 测试用例数下限守卫（xtask/min-tests.json；--check / --run / --log，接替 run-tests.mjs 的 MIN_TESTS）",
     },
     Task {
+        names: &["pre-push"],
+        run: tasks::pre_push::run,
+        about: "推送前的 Rust 门禁组合：fmt → clippy（含 hm-ui wasm32）→ lint-attrs → i18n-audit → golden-diff → notices → min-tests；重型步骤经 $HM_HEAVY",
+    },
+    Task {
         names: &["de-npm-check", "no-npm"],
         run: tasks::de_npm_check::run,
         about: "去 npm 判据：受控 *.ts / *.mjs / package*.json / tsconfig*.json 计数与工作流里的 npm 调用（r15 期间预期为红）",
