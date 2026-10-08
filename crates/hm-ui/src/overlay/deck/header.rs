@@ -1,0 +1,551 @@
+//! 卡组面板头部两行（`overlay.html` 的 `.panel-title-row` / `.panel-sub-row`；TS `deck.ts` `renderDeckPanel` 头部段与
+//! `renderDeckRunes`、`ui.ts` `renderSubChips`）。
+//!
+//! 标题 / 职业点 / 职业色带 / DK 符文 / 副标题 chip 只在面板跟帧时更新（[`super::follow`]）；chip 放不下时按保留优先级
+//! 从低到高摘掉（「先后手 > W-L > 格式 > 职业」）——这是只能前端做的排版：TS 逐个 `remove()` 再量 `scrollWidth`，这里
+//! 先把全部 chip 画上，下一帧量一次各 chip 的盒宽与间距，按同一顺序推算要摘哪几枚（[`chips_to_drop`]，原生单测），
+//! 再按结果重画一次——不在 DOM 上试删，矩形上报的 MutationObserver 不会多看到一轮增删。
+
+use hm_contract::types::{CoinPlay, DeckRunes, DeckVM, GameVM};
+use leptos::prelude::*;
+
+use super::super::ctx::{use_overlay, PanelName};
+use super::super::hud::{HeroHpPills, Side};
+use super::super::layout::use_viewport;
+use super::super::tools::PanelTools;
+use super::{follow, DeckEnv};
+use crate::i18n::Tr;
+use crate::pages::t_or;
+
+/// 头部的一次渲染结果（标题行 + 符文；chip 另有 Memo，变了要重新量宽）。
+#[derive(Clone, Debug, PartialEq, Default)]
+pub(super) struct HeaderModel {
+    /// `#deck-title`
+    pub title: String,
+    /// 面板根与职业点的 `data-klass`（无职业写空串，同 TS `game.myClass ?? ''`）
+    pub klass: String,
+    /// 职业点的 `data-tip` + `title`（无职业时摘掉）
+    pub klass_tip: Option<String>,
+    /// `#deck-runes`：整组悬停说明 + 逐系色块（非 DK 卡组缺省，节点留空折叠）
+    pub runes: Option<RunesModel>,
+}
+
+/// DK 符文（宿主 `DeckVM.runes` 只在某一系 > 0 时给，「有即画」）。
+#[derive(Clone, Debug, PartialEq, Default)]
+pub(super) struct RunesModel {
+    pub tip: String,
+    /// `(类名, 数量)`：`rune-chip rune-blood` / `rune-frost` / `rune-unholy`，只列数量 > 0 的
+    pub chips: Vec<(&'static str, String)>,
+}
+
+/// 副标题的一枚 chip（TS `ui.ts` 的 `SubChip`：卡组面板 职业 1 < 格式 2 < W-L 3 < 先后手 4）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SubChip {
+    pub text: String,
+    pub prio: u8,
+}
+
+/// chip 删减结果：针对哪一组 chip 量的、逐枚是否摘掉（chip 内容一变就作废，回到全画）。
+#[derive(Clone, Debug, PartialEq, Default)]
+struct ChipCut {
+    chips: Vec<SubChip>,
+    drop: Vec<bool>,
+}
+
+/// 卡组名展示（TS `displayDeckName(deck?.name, game.gameType, t('overlay.myDeck'))`）：有字用原名（去首尾空白）；
+/// 竞技场局（宿主 `GameVM.isArena`）无名时用模式名 `gt.<gameType>`（缺译回原文）；否则「我的卡组」。
+/// 主窗 `pages::deck` 有同口径的一份私有函数，悬浮层包不链主窗页面，故在此另写（报告已列）。
+fn display_deck_name(tr: Tr, name: &str, game_type: Option<&str>, is_arena: bool) -> String {
+    let trimmed = name.trim();
+    if !trimmed.is_empty() {
+        return trimmed.to_owned();
+    }
+    let arena = is_arena
+        .then(|| tr.enum_or_empty("gt", game_type))
+        .filter(|label| !label.is_empty());
+    arena.unwrap_or_else(|| tr.get("overlay.myDeck"))
+}
+
+/// JS `String(n)`（W-7：不链 Rust 浮点格式化）：整数直接按整数写；非整数交给 JS `Number#toString`。
+/// `DeckRecord.rate` 是宿主 `round(w / decided * 100)`，恒为整数。
+fn js_number(n: f64) -> String {
+    if n.is_finite() && n.fract() == 0.0 && n.abs() < 1e15 {
+        // 整数且在 i64 精度内：与 JS 同串（含 -0 → "0"）
+        return (n as i64).to_string();
+    }
+    js_sys::Number::from(n)
+        .to_string(10)
+        .map(String::from)
+        .unwrap_or_default()
+}
+
+fn non_empty(s: Option<&str>) -> Option<&str> {
+    s.filter(|v| !v.is_empty())
+}
+
+/// 头部两行的内容（TS `renderDeckPanel` 整建分支的头部段 + `renderDeckRunes`）。
+fn header_model(tr: Tr, deck: Option<&DeckVM>, game: Option<&GameVM>) -> HeaderModel {
+    let my_class = game.and_then(|g| non_empty(g.my_class.as_deref()));
+    let title = display_deck_name(
+        tr,
+        deck.map_or("", |d| d.name.as_str()),
+        game.and_then(|g| g.game_type.as_deref()),
+        game.is_some_and(|g| g.is_arena == Some(true)),
+    );
+    HeaderModel {
+        title,
+        klass: game.and_then(|g| g.my_class.clone()).unwrap_or_default(),
+        klass_tip: my_class.map(|c| tr.enum_or_empty("class", Some(c))),
+        runes: deck
+            .and_then(|d| d.runes.as_ref())
+            .and_then(|r| runes_model(tr, r)),
+    }
+}
+
+/// `renderDeckRunes`：三系色块（血 / 霜 / 邪，各带数量）；全为 0 时不画（宿主本就不给）。
+fn runes_model(tr: Tr, runes: &DeckRunes) -> Option<RunesModel> {
+    let items = [
+        ("rune-blood", runes.blood),
+        ("rune-frost", runes.frost),
+        ("rune-unholy", runes.unholy),
+    ];
+    let chips: Vec<(&'static str, String)> = items
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(cls, n)| (cls, n.to_string()))
+        .collect();
+    (!chips.is_empty()).then(|| RunesModel {
+        tip: t_or(tr, "deck.runes", "Runes".to_owned()),
+        chips,
+    })
+}
+
+/// §6.2 行 2 的 chip（TS 顺序：职业、格式、本机战绩、先后手；空文案不出）。
+fn sub_chips(tr: Tr, deck: Option<&DeckVM>, game: Option<&GameVM>) -> Vec<SubChip> {
+    let mut chips = Vec::with_capacity(4);
+    if let Some(c) = game.and_then(|g| non_empty(g.my_class.as_deref())) {
+        chips.push(SubChip {
+            text: tr.enum_or_empty("class", Some(c)),
+            prio: 1,
+        });
+    }
+    if let Some(f) = game.and_then(|g| non_empty(g.format_type.as_deref())) {
+        chips.push(SubChip {
+            text: tr.enum_or_empty("ft", Some(f)),
+            prio: 2,
+        });
+    }
+    if let Some(r) = deck.and_then(|d| d.record.as_ref()) {
+        let (w, l, rate) = (r.w.to_string(), r.l.to_string(), js_number(r.rate));
+        chips.push(SubChip {
+            text: tr.fmt(
+                "decklib.record",
+                &[
+                    ("w", w.as_str()),
+                    ("l", l.as_str()),
+                    ("rate", rate.as_str()),
+                ],
+            ),
+            prio: 3,
+        });
+    }
+    match game.and_then(|g| g.coin_play) {
+        Some(CoinPlay::Play) => chips.push(SubChip {
+            text: tr.get("overlay.goesFirst"),
+            prio: 4,
+        }),
+        Some(CoinPlay::Coin) => chips.push(SubChip {
+            text: tr.get("overlay.goesSecond"),
+            prio: 4,
+        }),
+        None => {}
+    }
+    chips.retain(|c| !c.text.is_empty());
+    chips
+}
+
+/// TS `renderSubChips` 的溢出删减，按实测盒宽推算：`prios` / `widths` 按 DOM 顺序，`gap` 为 flex 间距，
+/// `scroll_w` / `client_w` 是全画时宿主的 `scrollWidth` / `clientWidth`。按保留优先级从低到高（同档按 DOM 序）逐枚摘，
+/// 每摘一枚内容宽少「盒宽 + 一个间距」（摘到只剩最后一枚时没有间距可少），直到放得下。`client_w` 为 0（面板隐藏、
+/// 量不到宽度）时全留，交给 CSS 裁切（同 TS `if (!host.clientWidth) return`）。
+pub(super) fn chips_to_drop(
+    prios: &[u8],
+    widths: &[f64],
+    gap: f64,
+    scroll_w: f64,
+    client_w: f64,
+) -> Vec<bool> {
+    let n = prios.len().min(widths.len());
+    let mut drop = vec![false; n];
+    if client_w <= 0.0 {
+        return drop;
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|&i| prios[i]);
+    let mut content = scroll_w;
+    let mut left = n;
+    for i in order {
+        if content <= client_w {
+            break;
+        }
+        drop[i] = true;
+        left -= 1;
+        content -= widths[i] + if left > 0 { gap } else { 0.0 };
+    }
+    drop
+}
+
+/// 量 `#deck-sub` 里全画的 chip：盒宽、相邻间距、宿主滚动宽 / 可视宽（`getBoundingClientRect` / `scrollWidth` /
+/// `clientWidth`，强制一次布局，与 TS 同步测量同价）。节点数与 chip 数对不上（还没画完）时不删。
+fn measure_cut(host: &web_sys::Element, chips: &[SubChip]) -> Option<Vec<bool>> {
+    let client_w = host.client_width();
+    if client_w <= 0 {
+        return None;
+    }
+    let mut boxes = Vec::with_capacity(chips.len());
+    let mut el = host.first_element_child();
+    while let Some(chip) = el {
+        let r = chip.get_bounding_client_rect();
+        boxes.push((r.left(), r.right()));
+        el = chip.next_element_sibling();
+    }
+    if boxes.len() != chips.len() {
+        return None;
+    }
+    let gap = match boxes.as_slice() {
+        [a, b, ..] => (b.0 - a.1).max(0.0),
+        _ => 0.0,
+    };
+    let widths: Vec<f64> = boxes.iter().map(|(l, r)| r - l).collect();
+    let prios: Vec<u8> = chips.iter().map(|c| c.prio).collect();
+    Some(chips_to_drop(
+        &prios,
+        &widths,
+        gap,
+        f64::from(host.scroll_width()),
+        f64::from(client_w),
+    ))
+}
+
+/// 头部 Memo（面板跟帧时更新；从未跟帧时 `None` = 节点保持 `overlay.html` 的空壳，不写 `data-klass`）。
+pub(super) fn header_memo(env: DeckEnv) -> Memo<Option<HeaderModel>> {
+    let DeckEnv { ctx, live, .. } = env;
+    let tr = ctx.tr;
+    follow(live, move || {
+        ctx.frame.deck.with(|d| {
+            ctx.frame
+                .game
+                .with(|g| Some(header_model(tr, d.as_ref(), g.as_ref())))
+        })
+    })
+}
+
+/// `.panel-title-row`：职业点、标题、锁 / 解锁角标（行为由 w4-tools 的全局委托接）、我方血量胶囊（w4-opp-b）。
+#[component]
+pub(super) fn DeckTitleRow(header: Memo<Option<HeaderModel>>) -> impl IntoView {
+    let tr = use_overlay().tr;
+    let klass = move || header.with(|h| h.as_ref().map(|h| h.klass.clone()));
+    let klass_tip = move || header.with(|h| h.as_ref().and_then(|h| h.klass_tip.clone()));
+    let title = move || header.with(|h| h.as_ref().map(|h| h.title.clone()).unwrap_or_default());
+    view! {
+        <div class="panel-title-row">
+            <span
+                class="klass-dot"
+                aria-hidden="true"
+                data-klass=klass
+                data-tip=klass_tip
+                title=klass_tip
+            ></span>
+            <span class="panel-title" id="deck-title">{title}</span>
+            <button
+                type="button"
+                class="lock-badge"
+                data-i18n-tip="overlay.lockBadge.tip"
+                data-i18n-aria="overlay.lockBadge.aria"
+                data-tip=tr.t("overlay.lockBadge.tip")
+                aria-label=tr.t("overlay.lockBadge.aria")
+            >
+                <svg class="ic xs" aria-hidden="true">
+                    <use href="#i-lock"></use>
+                </svg>
+            </button>
+            <span
+                class="unlock-badge"
+                data-i18n-tip="overlay.unlockedTip"
+                data-tip=tr.t("overlay.unlockedTip")
+                aria-hidden="true"
+            >
+                <svg class="ic xs" aria-hidden="true">
+                    <use href="#i-unlock"></use>
+                </svg>
+            </span>
+            <span class="hud-pills panel-hp" id="deck-hp">
+                <HeroHpPills side=Side::Mine/>
+            </span>
+        </div>
+    }
+}
+
+/// `.panel-sub-row`：DK 符文、副标题 chip（溢出删减）、工具条（w4-tools，末尾）。
+#[component]
+pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> impl IntoView {
+    let DeckEnv { ctx, live, .. } = env;
+    let tr = ctx.tr;
+    let chips = follow(live, move || {
+        ctx.frame.deck.with(|d| {
+            ctx.frame
+                .game
+                .with(|g| sub_chips(tr, d.as_ref(), g.as_ref()))
+        })
+    });
+    let cut = RwSignal::new(ChipCut::default());
+    let sub = NodeRef::<leptos::html::Span>::new();
+    let viewport = use_viewport();
+    let size = Memo::new(move |_| {
+        ctx.frame
+            .settings
+            .with(|s| s.as_ref().map(|s| s.overlay_size_deck.clone()))
+    });
+
+    // chip 变了 / 面板宽度、缩放、客户区变了 / 面板重新跟帧：先回到全画，下一帧量一次再删（TS 每次整建都重删一遍）
+    Effect::new(move |_| {
+        let all = chips.get();
+        viewport.track();
+        size.track();
+        if !live.get() {
+            return;
+        }
+        if cut.with_untracked(|c| !c.chips.is_empty()) {
+            cut.set(ChipCut::default());
+        }
+        if all.is_empty() {
+            return;
+        }
+        request_animation_frame(move || {
+            // 组件在这一帧之前被卸下：NodeRef 已销毁，不量（`try_*` 不 panic）
+            let Some(host) = sub.try_get_untracked().flatten() else {
+                return;
+            };
+            let Some(mask) = measure_cut(&host, &all) else {
+                return;
+            };
+            if mask.iter().any(|d| *d) {
+                cut.set(ChipCut {
+                    chips: all,
+                    drop: mask,
+                });
+            }
+        });
+    });
+
+    let shown = move || {
+        let all = chips.get();
+        cut.with(|c| {
+            let mask = (c.chips == all).then_some(c.drop.as_slice());
+            all.into_iter()
+                .enumerate()
+                .filter(|(i, _)| !mask.is_some_and(|d| d.get(*i).copied().unwrap_or(false)))
+                .map(|(_, SubChip { text, prio })| {
+                    view! { <span class="sub-chip" data-prio=prio.to_string()>{text}</span> }
+                        .into_any()
+                })
+                .collect_view()
+        })
+    };
+    let runes_tip = move || {
+        header.with(|h| {
+            h.as_ref()
+                .and_then(|h| h.runes.as_ref().map(|r| r.tip.clone()))
+        })
+    };
+    let runes = move || {
+        header.with(|h| {
+            h.as_ref()
+                .and_then(|h| h.runes.as_ref())
+                .map(|r| r.chips.clone())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(cls, n)| {
+                    view! { <span class=format!("rune-chip {cls}")>{n}</span> }.into_any()
+                })
+                .collect_view()
+        })
+    };
+    view! {
+        <div class="panel-sub-row">
+            <span class="deck-runes" id="deck-runes" data-tip=runes_tip title=runes_tip>{runes}</span>
+            <span class="panel-sub" id="deck-sub" node_ref=sub>{shown}</span>
+            <PanelTools panel=PanelName::Deck/>
+        </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use hm_contract::types::DeckRecord;
+
+    use super::*;
+    use crate::i18n::I18n;
+
+    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
+        let tr = Tr::default();
+        let dict: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        tr.set(I18n::new("zh-CN".to_owned(), dict));
+        tr
+    }
+
+    /// overlayR5Units / ui.ts `renderSubChips`：放不下时先摘职业（1）再摘格式（2），先后手（4）留到最后。
+    #[test]
+    fn chips_drop_lowest_priority_first_until_they_fit() {
+        // DOM 序：职业 1、格式 2、W-L 3、先后手 4；各 40px、间距 4：内容 4×40 + 3×4 = 172
+        let prios = [1, 2, 3, 4];
+        let widths = [40.0, 40.0, 40.0, 40.0];
+        assert_eq!(
+            chips_to_drop(&prios, &widths, 4.0, 172.0, 200.0),
+            [false; 4],
+            "放得下全留"
+        );
+        // 可视 130：摘职业 → 128 ≤ 130
+        assert_eq!(
+            chips_to_drop(&prios, &widths, 4.0, 172.0, 130.0),
+            [true, false, false, false]
+        );
+        // 可视 80：摘职业、格式 → 84 > 80 再摘 W-L → 40
+        assert_eq!(
+            chips_to_drop(&prios, &widths, 4.0, 172.0, 80.0),
+            [true, true, true, false]
+        );
+        // 可视 10：全摘（最后一枚没有间距可少）
+        assert_eq!(chips_to_drop(&prios, &widths, 4.0, 172.0, 10.0), [true; 4]);
+        // 量不到宽度（面板隐藏）：全留，交给 CSS
+        assert_eq!(chips_to_drop(&prios, &widths, 4.0, 172.0, 0.0), [false; 4]);
+        // 优先级不按 DOM 序时按优先级摘（对手面板的 chip 序与删除序不同）
+        assert_eq!(
+            chips_to_drop(&[4, 3, 1, 2], &widths, 4.0, 172.0, 130.0),
+            [false, false, true, false]
+        );
+    }
+
+    /// deck.ts 的 subChips：职业 / 格式走枚举翻译，战绩走 `decklib.record`，先后手两档；空文案不出。
+    #[test]
+    fn sub_chips_follow_deck_ts_order() {
+        let tr = tr_with(&[
+            ("class.MAGE", "法师"),
+            ("ft.FT_STANDARD", "标准"),
+            ("decklib.record", "{w}-{l}（{rate}%）"),
+            ("overlay.goesFirst", "先手"),
+            ("overlay.goesSecond", "后手"),
+        ]);
+        let game = GameVM {
+            my_class: Some("MAGE".to_owned()),
+            format_type: Some("FT_STANDARD".to_owned()),
+            coin_play: Some(CoinPlay::Coin),
+            ..GameVM::default()
+        };
+        let deck = DeckVM {
+            record: Some(DeckRecord {
+                w: 5,
+                l: 3,
+                rate: 63.0,
+                rate_tone: None,
+            }),
+            ..DeckVM::default()
+        };
+        let chips = sub_chips(tr, Some(&deck), Some(&game));
+        let got: Vec<(&str, u8)> = chips.iter().map(|c| (c.text.as_str(), c.prio)).collect();
+        assert_eq!(
+            got,
+            [("法师", 1), ("标准", 2), ("5-3（63%）", 3), ("后手", 4)]
+        );
+        // 缺译回原文（tEnumOr），没有对局信息时一枚都不出
+        let raw = sub_chips(
+            tr,
+            None,
+            Some(&GameVM {
+                my_class: Some("DRUID".to_owned()),
+                coin_play: Some(CoinPlay::Play),
+                ..GameVM::default()
+            }),
+        );
+        assert_eq!(raw[0].text, "DRUID");
+        assert_eq!(raw[1].text, "先手");
+        assert!(sub_chips(tr, None, None).is_empty());
+    }
+
+    #[test]
+    fn header_title_class_and_runes() {
+        let tr = tr_with(&[
+            ("overlay.myDeck", "我的卡组"),
+            ("gt.GT_ARENA", "竞技场"),
+            ("class.DEATHKNIGHT", "死亡骑士"),
+            ("deck.runes", "符文"),
+        ]);
+        let game = GameVM {
+            my_class: Some("DEATHKNIGHT".to_owned()),
+            game_type: Some("GT_ARENA".to_owned()),
+            is_arena: Some(true),
+            ..GameVM::default()
+        };
+        let deck = DeckVM {
+            name: "  ".to_owned(),
+            runes: Some(DeckRunes {
+                blood: 2,
+                frost: 0,
+                unholy: 1,
+            }),
+            ..DeckVM::default()
+        };
+        let h = header_model(tr, Some(&deck), Some(&game));
+        assert_eq!(h.title, "竞技场", "竞技场局无名：用模式名");
+        assert_eq!(h.klass, "DEATHKNIGHT");
+        assert_eq!(h.klass_tip.as_deref(), Some("死亡骑士"));
+        let runes = h.runes.expect("DK 卡组有符文");
+        assert_eq!(runes.tip, "符文");
+        assert_eq!(
+            runes.chips,
+            vec![
+                ("rune-blood", "2".to_owned()),
+                ("rune-unholy", "1".to_owned())
+            ]
+        );
+        // 无对局、无卡组：「我的卡组」，职业点 data-klass 写空串、不挂 tip
+        let empty = header_model(tr, None, None);
+        assert_eq!(empty.title, "我的卡组");
+        assert_eq!(empty.klass, "");
+        assert_eq!(empty.klass_tip, None);
+        assert_eq!(empty.runes, None);
+        // 有名字：原样（去首尾空白）
+        let named = DeckVM {
+            name: " 冰法 ".to_owned(),
+            ..DeckVM::default()
+        };
+        assert_eq!(header_model(tr, Some(&named), None).title, "冰法");
+        // tOr：字典缺 deck.runes 时写英文回退
+        let bare = tr_with(&[]);
+        assert_eq!(
+            runes_model(
+                bare,
+                &DeckRunes {
+                    blood: 1,
+                    frost: 0,
+                    unholy: 0
+                }
+            )
+            .map(|r| r.tip),
+            Some("Runes".to_owned())
+        );
+    }
+
+    #[test]
+    fn js_number_integers_match_string_of_number() {
+        assert_eq!(js_number(63.0), "63");
+        assert_eq!(js_number(0.0), "0");
+        assert_eq!(js_number(-0.0), "0");
+        assert_eq!(js_number(100.0), "100");
+    }
+}
