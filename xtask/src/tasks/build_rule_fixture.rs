@@ -21,7 +21,7 @@ use super::build_genpool::{clean_card_text, node, prettier};
 const URL: &str = "https://api.hearthstonejson.com/v1/latest/enUS/cards.json";
 
 pub fn run(args: &[String]) -> crate::Result<ExitCode> {
-    let root = node::repo_root();
+    let root = node::repo_root()?;
     let cards_path = node::arg(args, "--cards");
     let out_path = node::arg(args, "--out").map_or_else(
         || root.join("fixtures").join("rules").join("rule-cards.json"),

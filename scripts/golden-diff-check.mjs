@@ -10,18 +10,25 @@
  * 再拿允许清单卡一遍：只允许"在允许路径上新增子树"，其余任何增 / 删 / 改都算失败。
  *
  * 允许清单的一条规则写成 `[kinds:]path`：
- *   - `kinds` 是 `added` / `removed` / `changed` 的 `+` 分隔子集，缺省 `added`
+ *   - `kinds` 是 `added` / `removed` / `changed` / `reordered` 的 `+` 分隔子集，缺省 `added`
  *     （WP-3a 的「只允许新增」口径因此原样成立）；
- *   - `path` 里 `[*]` 匹配任意数组下标，命中该路径本身及其整棵子树。
+ *   - `path` 里 `[*]` 匹配任意数组下标，命中该路径本身及其整棵子树（`reordered` 例外，见下）。
  *
  * 改口径（而不是加字段）的轮次要显式写出 `changed`：值本身变了，git 那边同样看不出
  * 变的是哪条路径。缺省值的键在 `vm.json` 里不出现，所以「新口径算出 0」表现为 `removed`
  * ——同一条规则要把 `changed+removed` 一起放行，否则半数变动会被误判成越界。
  *
+ * `reordered`（r13-xtask ⑤）只放行「同一个数组换了顺序」：`path` **精确**指向数组本身，改前改后
+ * 长度相同、元素的多重集合相同、只是排列不同时，该数组下标子树里逐下标比出来的变动一并放行；
+ * 任何一个元素的内容变了就不算重排，照常交给别的规则判（见 `reorderedPaths`）。此前换序只能写
+ * `added+removed+changed:<数组>`，等于整棵子树任意改都放行（r10b 的 `secrets.candidates`）。
+ *
  * 用法：
  *   node scripts/golden-diff-check.mjs                 # 默认只允许 deck.hand 新增
  *   node scripts/golden-diff-check.mjs deck.hand opp.x # 自定义允许路径（可多个）
  *   node scripts/golden-diff-check.mjs --base <ref>    # 与别的基线比（默认 HEAD）
+ *   # r13-xtask ⑤：奥秘候选只换序（元素集合不变）
+ *   node scripts/golden-diff-check.mjs 'reordered:secrets.candidates'
  *   # 其它金标目录（CR-36：deckstring 编码补尾部 0x00）：--dir 下所有变动的 .json 都参与比对
  *   node scripts/golden-diff-check.mjs --dir fixtures/golden/deckstring \
  *     'changed:vectors[*].reencoded' 'changed:cases[*].code'
@@ -153,7 +160,11 @@ export function diffPaths(a, b, prefix, out, { elementwise = true } = {}) {
   return out;
 }
 
-const KINDS = ['added', 'removed', 'changed'];
+/**
+ * 规则里认的变动种类。`reordered`（r13-xtask ⑤）不是 diffPaths 产出的 kind，而是「整个数组只换了
+ * 顺序」的放行开关，见 `reorderedPaths`。与 `xtask/src/tasks/golden_diff.rs` 的 `KINDS` 同值（xtask 单测对拍）。
+ */
+const KINDS = ['added', 'removed', 'changed', 'reordered'];
 
 /** `[kinds:]path` → `{ kinds, pattern }`（kinds 缺省 `added`；冒号前不全是合法 kind 时整串当路径）。 */
 function splitRule(text) {
@@ -168,10 +179,11 @@ function splitRule(text) {
 }
 
 /**
- * 把一条 `[kinds:]path` 规则编译成 `{ kinds, text, re }`。
+ * 把一条 `[kinds:]path` 规则编译成 `{ kinds, text, re, exact }`。
  *
  * 路径里的 `[*]` 编译成 `\[\d+\]`；其余字符全部转义，故 `deck.hand` 只认 `deck.hand`，
- * 不认 `deckXhand`。尾部允许 `.子键` 或 `[下标]…`，即命中整棵子树。
+ * 不认 `deckXhand`。`re` 的尾部允许 `.子键` 或 `[下标]…`，即命中整棵子树；`exact` 只认路径
+ * 本身（`reordered` 用，见 `reorderedPaths`）。
  */
 export function compileRule(text) {
   const { kinds, pattern } = splitRule(text);
@@ -179,12 +191,78 @@ export function compileRule(text) {
     .split('[*]')
     .map((seg) => seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
     .join('\\[\\d+\\]');
-  return { kinds, text, re: new RegExp(`^${body}(\\..+|\\[\\d+\\].*)?$`) };
+  return {
+    kinds,
+    text,
+    re: new RegExp(`^${body}(\\..+|\\[\\d+\\].*)?$`),
+    exact: new RegExp(`^${body}$`),
+  };
 }
 
-/** 允许：某条规则同时命中这次变动的 kind 与路径。 */
-export function isAllowed(rules, entry) {
-  return rules.some((r) => r.kinds.includes(entry.kind) && r.re.test(entry.path));
+/**
+ * 允许：某条规则同时命中这次变动的 kind 与路径；或变动落在 `reordered`（`reorderedPaths` 的结果）
+ * 认定只换了序的某个数组的下标子树里。
+ */
+export function isAllowed(rules, entry, reordered = []) {
+  return (
+    rules.some((r) => r.kinds.includes(entry.kind) && r.re.test(entry.path)) ||
+    reordered.some((p) => entry.path.startsWith(`${p}[`))
+  );
+}
+
+/** 两个 JSON 值相同：与 diffPaths 同口径（对象键序无关、`0` 与 `-0` 相同）。 */
+function sameJson(a, b) {
+  return diffPaths(a, b, '', []).length === 0;
+}
+
+/**
+ * `b` 是 `a` 的一个**非恒等**重排：长度相同、元素的多重集合相同（逐元素按 sameJson 判等，
+ * 贪心配对——判等是等价关系，贪心即正确），且至少一个下标上的元素不同。
+ */
+export function isReordering(a, b) {
+  if (a.length !== b.length || a.every((x, i) => sameJson(x, b[i]))) return false;
+  const used = new Array(b.length).fill(false);
+  for (const x of a) {
+    const j = b.findIndex((y, k) => !used[k] && sameJson(x, y));
+    if (j === -1) return false;
+    used[j] = true;
+  }
+  return true;
+}
+
+/**
+ * `reordered:` 规则（r13-xtask ⑤）命中的数组路径（与 diffPaths 同写法）。
+ *
+ * 同时遍历改前 / 改后两份 JSON（对象只走两边都有的键，按改前一侧的 `Object.keys` 序；数组只走公共
+ * 下标），遇到两边都是数组、路径**精确**命中某条 `reordered` 规则（`exact`，不命中子树：写在父对象上
+ * 的 `reordered:secrets` 不放行其下数组的重排）、且 `isReordering` 成立的，记下该路径、不再往下走；
+ * 否则继续往下找（嵌套数组可以各自命中 `reordered:a[*].b` 一类规则）。
+ *
+ * 只认纯重排：元素内容有任何变化（加字段、改值、长度变化）都不算，那些变动照常交给别的规则判——
+ * 同一轮既加字段又换序时，要么拆成两次 bless，要么照旧显式写 `changed` 等规则。
+ */
+export function reorderedPaths(before, after, rules) {
+  const exact = rules.filter((r) => r.kinds.includes('reordered')).map((r) => r.exact);
+  const out = [];
+  if (exact.length === 0) return out;
+  const walk = (a, b, prefix) => {
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return;
+    if (Array.isArray(a) !== Array.isArray(b)) return;
+    if (Array.isArray(a)) {
+      if (exact.some((re) => re.test(prefix)) && isReordering(a, b)) {
+        out.push(prefix);
+        return;
+      }
+      const common = Math.min(a.length, b.length);
+      for (let i = 0; i < common; i++) walk(a[i], b[i], `${prefix}[${i}]`);
+      return;
+    }
+    for (const k of Object.keys(a)) {
+      if (Object.hasOwn(b, k)) walk(a[k], b[k], prefix ? `${prefix}.${k}` : k);
+    }
+  };
+  walk(before, after, '');
+  return out;
 }
 
 /** 打印用：`changed counters.myTribes（长度 1→0）`；根路径写作 `<根>`。 */
@@ -342,9 +420,15 @@ function short(rev) {
   return rev == null ? '工作区' : /^[0-9a-f]{40,64}$/.test(rev) ? rev.slice(0, 7) : rev;
 }
 
+/** 汇总用的「kind + 归一路径」键：下标归一成 `[*]`，根路径写作 `<根>`。 */
+function perPathKey(e) {
+  return `${e.kind} ${e.path.replace(/\[\d+\]/g, '[*]') || '<根>'}${e.detail ? '（长度变化）' : ''}`;
+}
+
 /**
  * 逐文件比对：from 版本 vs to 版本（to 为 null = 工作区），返回越界说明（空 = 全部放行）。
- * `perPath` 累积「kind + 归一路径」的出现次数，供汇总打印。`elementwise` 见 `diffPaths`。
+ * `perPath` 累积「kind + 归一路径」的出现次数，供汇总打印（`reordered` 规则命中的数组另记一条
+ * `reordered <数组>`，排在该文件的逐路径变动之后）。`elementwise` 见 `diffPaths`。
  */
 function checkFiles(cwd, from, to, files, rules, perPath, { elementwise = true } = {}) {
   const offenders = [];
@@ -366,9 +450,10 @@ function checkFiles(cwd, from, to, files, rules, perPath, { elementwise = true }
       continue;
     }
     const entries = diffPaths(before, after, '', [], { elementwise });
-    const bad = entries.filter((e) => !isAllowed(rules, e));
-    for (const e of entries) {
-      const key = `${e.kind} ${e.path.replace(/\[\d+\]/g, '[*]') || '<根>'}${e.detail ? '（长度变化）' : ''}`;
+    const reordered = reorderedPaths(before, after, rules);
+    const bad = entries.filter((e) => !isAllowed(rules, e, reordered));
+    for (const e of [...entries, ...reordered.map((p) => ({ kind: 'reordered', path: p }))]) {
+      const key = perPathKey(e);
       perPath.set(key, (perPath.get(key) ?? 0) + 1);
     }
     if (bad.length) {

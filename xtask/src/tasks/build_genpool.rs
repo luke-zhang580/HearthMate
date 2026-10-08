@@ -201,7 +201,7 @@ const TRIO: &str =
 const ONE_CLASS: &str = r"\b(Druid|Hunter|Mage|Paladin|Priest|Rogue|Shaman|Warlock|Warrior|Demon Hunter|Death Knight) (minions?|spells?|weapons?|cards?|secrets?)\b";
 
 pub fn run(args: &[String]) -> crate::Result<ExitCode> {
-    let root = node::repo_root();
+    let root = node::repo_root()?;
     let dry_run = args.iter().any(|a| a == "--dry-run");
     let cards_path = node::arg(args, "--cards");
     let out_path = node::arg(args, "--out").map_or_else(
@@ -2784,10 +2784,9 @@ pub(crate) mod node {
     use std::process::{Command, Stdio};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    /// 仓库根（xtask 的上一级）。
-    pub(crate) fn repo_root() -> PathBuf {
-        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-        manifest.parent().unwrap_or(manifest).to_path_buf()
+    /// 仓库根：运行期从 `CARGO_MANIFEST_DIR` 或当前目录向上找（同 [`crate::util::repo_root`]，r13-xtask ①）。
+    pub(crate) fn repo_root() -> crate::Result<PathBuf> {
+        crate::util::repo_root()
     }
 
     /// JS 版 `arg(name)`：`process.argv[process.argv.indexOf(name) + 1]`

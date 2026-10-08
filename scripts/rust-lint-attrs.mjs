@@ -1,5 +1,5 @@
 /**
- * Rust 源码的 lint 级别属性守卫（IR-G2-04-r1）：扫 `crates/**\/*.rs`，找出
+ * Rust 源码的 lint 级别属性守卫（IR-G2-04-r1）：扫 `crates/**\/*.rs` 与 `xtask/**\/*.rs`（r13-xtask ②），找出
  *   - `allow(…)`：外层 `#[allow]`、内层 `#![allow]`、`#[cfg_attr(…, allow(…))]` 一律不许；
  *   - 缺 `reason = "…"` 的 `expect(…)`；
  * 并数 `clippy::cognitive_complexity` 的 `#[expect]` 豁免站点（复杂度门禁基线，只降不升）。
@@ -27,6 +27,14 @@ const projectRoot = fileURLToPath(new URL('..', import.meta.url));
  * 的上限一起改。
  */
 export const COGNITIVE_COMPLEXITY_SITE_CAP = 2;
+
+/**
+ * lint 属性守卫扫的目录（相对仓库根）。r13-xtask ②：`xtask/` 是工作区成员（根 Cargo.toml `members`），
+ * 此前本守卫只扫 `crates/`，xtask 里其它平台 cfg 分支、内层 `#![allow]` 没人拦。
+ * `listRustFiles` 的缺省仍只扫 `crates/`（dead-pub-fns 的口径不变）。
+ * 与 `xtask/src/tasks/lint_attrs.rs` 的 `LINT_SCAN_DIRS` 同值（xtask 单测读本文件对拍）。
+ */
+export const LINT_SCAN_DIRS = ['crates', 'xtask'];
 
 const isIdentChar = (ch) => ch !== undefined && /[\p{L}\p{N}_]/u.test(ch);
 
@@ -194,8 +202,11 @@ export function findLintAttrs(masked) {
 
 const lineOf = (text, index) => text.slice(0, index).split('\n').length;
 
-/** `crates/` 下全部 `.rs`（跳过 `target`、`node_modules` 与点目录），相对仓库根、`/` 分隔、按字典序。 */
-export function listRustFiles(root = projectRoot) {
+/**
+ * `dirs`（缺省只有 `crates`）下全部 `.rs`（跳过 `target`、`node_modules` 与点目录），相对仓库根、
+ * `/` 分隔、按字典序。lint 属性守卫传 {@link LINT_SCAN_DIRS}；dead-pub-fns 用缺省（只看 crates）。
+ */
+export function listRustFiles(root = projectRoot, dirs = ['crates']) {
   const out = [];
   const walk = (dir) => {
     for (const ent of readdirSync(dir, { withFileTypes: true })) {
@@ -210,16 +221,16 @@ export function listRustFiles(root = projectRoot) {
       }
     }
   };
-  walk(path.join(root, 'crates'));
+  for (const dir of dirs) walk(path.join(root, dir));
   return out.sort();
 }
 
 /**
- * 扫全部 Rust 源码的 lint 级别属性。
+ * 扫全部 Rust 源码（{@link LINT_SCAN_DIRS}）的 lint 级别属性。
  * @returns {{ files: string[]; attrs: { file: string; line: number; index: number; kind: 'allow' | 'expect'; inner: boolean; lints: string[]; hasReason: boolean }[] }}
  */
 export function scanRustLintAttrs(root = projectRoot) {
-  const files = listRustFiles(root);
+  const files = listRustFiles(root, LINT_SCAN_DIRS);
   const attrs = [];
   for (const file of files) {
     const masked = maskRustSource(readFileSync(path.join(root, file), 'utf8'));
