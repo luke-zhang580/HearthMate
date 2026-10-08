@@ -254,7 +254,9 @@ fn SubChips(show: Memo<bool>) -> impl IntoView {
         })
     });
     let host = NodeRef::<leptos::html::Span>::new();
+    // 文案变了（哪怕留下的仍是那几枚）也要重量：金币从一位数变两位数就可能放不下（TS 每次重写后都量）
     Effect::new(move |_| {
+        chips.track();
         visible.track();
         request_animation_frame(move || fit_sub_chips(host, chips, dropped));
     });
