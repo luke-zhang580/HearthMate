@@ -354,11 +354,14 @@ function applyFrameChrome(s: AppSettings): void {
   // WASM 批 3「皮肤单源」：令牌表与宿主属性由宿主算好随 `skin` 分片下发（SkinFrameVM），这里只按
   // 本窗口（悬浮层 / 独立面板窗都取 overlay 那套）与系统深浅色（跟随系统时取 autoLight）挑一套写进去；
   // 分片对象没换、或换了对象但挑出来的内容相同，都不重写、不写 localStorage（UI-05）。
-  // 分片缺席（宿主恒给；只有老宿主 / 没带 skin 的 DOM 夹具）时回落到按设置派生（主窗那条路径，
-  // 指纹守卫 SKIN_FP_KEYS + 系统深浅色 + 宿主）。
+  // 分片缺席（宿主恒给；只有老宿主 / 没带 skin 的 DOM 夹具）或形状不对（`false`：不是完整的 SkinFrameVM，
+  // 只在契约漂移时出现，NEW-r12-ts-overlay-skin-01）时回落到按设置派生（主窗那条路径，指纹守卫
+  // SKIN_FP_KEYS + 系统深浅色 + 宿主）。形状不对的分片不记进 VM 守卫，下一帧照样先判再回落。
   try {
-    if (state!.skin) applySkinVMIfChanged(state!.skin);
-    else applySkinIfChanged({ ...s, overlayOpacity: s.overlayOpacity });
+    const frame = state!.skin;
+    if (frame == null || applySkinVMIfChanged(frame) === false) {
+      applySkinIfChanged({ ...s, overlayOpacity: s.overlayOpacity });
+    }
   } catch (err) {
     // 皮肤是装饰层：解析失败不能连累整帧渲染（否则悬浮层直接白屏挂 fatal 横幅）
     console.error('[overlay] applySkin failed:', err);
