@@ -320,7 +320,7 @@ mod tests {
                 .iter()
                 .zip(kept)
                 .filter(|(_, k)| **k)
-                .map(|(t, _)| width(t))
+                .map(|(t, _)| width(*t))
                 .sum();
             used <= 120
         });

@@ -67,7 +67,7 @@ pub(super) fn GuessSection() -> impl IntoView {
             .map(|g| (g, inferred))
     };
     // 导入卡组行：下标按「还有剩余 → 抽光」两段排；跨过 0 才是结构变化
-    let deck_order = Memo::new(move |_| {
+    let deck_idx = Memo::new(move |_| {
         ctx.frame.opp.with(|o| {
             o.as_ref()
                 .filter(|o| o.deck_imported)
@@ -75,7 +75,7 @@ pub(super) fn GuessSection() -> impl IntoView {
                 .unwrap_or_default()
         })
     });
-    let deck_len = Memo::new(move |_| deck_order.with(Vec::len));
+    let deck_len = Memo::new(move |_| deck_idx.with(Vec::len));
     // 概率列：设置开着且模型可信（同宿主 `decorate_opp` 的 odds_on；宿主没给列开关，报告「缺字段」）
     let odds_setting = Memo::new(move |_| {
         ctx.frame
@@ -83,7 +83,7 @@ pub(super) fn GuessSection() -> impl IntoView {
             .with(|s| s.as_ref().is_some_and(|s| s.overlay_draw_odds))
     });
     let pick_deck = move |i: usize| {
-        let j = deck_order.with(|order| order.get(i).copied())?;
+        let j = deck_idx.with(|idx| idx.get(i).copied())?;
         let odds = odds_setting.get();
         ctx.frame.opp.with(|o| {
             let o = o.as_ref()?;
