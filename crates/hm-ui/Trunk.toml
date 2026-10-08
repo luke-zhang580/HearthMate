@@ -14,7 +14,7 @@ target = "index.html"
 dist = "dist"
 # 从站点根取资源。与装配路径绑定（r13 w3-switch）：scripts/stage-tauri-frontend.mjs 把本产物装配在
 # frontendDist（dist/tauri）的**根**，主窗页 = tauri.conf.json 主窗 url `index.html`（TS 悬浮层在 renderer/ 下，
-# 互不同名）；装配路径改到子目录时这里要同步改成 "/<子目录>/"。实测脚本 tools/measure.mjs、D2 截图与
+# 互不同名）；装配路径改到子目录时这里要同步改成 "/<子目录>/"。实测脚本 hm-browser measure、D2 截图与
 # scripts/cascade-smoke 也都把产物挂在根上。
 public_url = "/"
 filehash = true

@@ -1,7 +1,7 @@
 //! `hm-browser cascade-smoke`：主窗「真层叠」冒烟套件（替代 `scripts/cascade-smoke/{run,harness,server,summarize,measure}.mjs`）。
 //!
-//! 起真实 Chromium 加载**已构建**的渲染层（`dist/tauri`），替身 Tauri 的 IPC 面（`scripts/cascade-smoke/tauri-mock.js`，
-//! 原样注入、不改），核对 happy-dom 量不到的层叠 / 布局回归：主窗 15 条 + 悬浮层几何 5 条，共 20 项（清单见 [`checks`]）；另有 A10 W-ovl 的 WASM 悬浮层（`overlay.html`）接线场景（[`wovl`]）与 W-main / W-main2 的主窗设置页接线场景（[`wmain`]），A10 W 类共 13 项。
+//! 起真实 Chromium 加载**已构建**的渲染层（`dist/tauri`），替身 Tauri 的 IPC 面（`crates/hm-browser/assets/tauri-mock.js`，
+//! 原样注入、不改），核对 happy-dom 量不到的层叠 / 布局回归：主窗 15 条 + 悬浮层几何 5 条，共 20 项（清单见 [`checks`]）；另有 A10 W-ovl 的 WASM 悬浮层（`overlay.html`）接线场景（[`wovl`] 及其子模块）、W-main / W-main2 的主窗设置页接线场景（[`wmain`]）与删 TS 前补锁场景（[`tsport_b`]）。
 //!
 //! 主窗（r13 w3-switch；r15 删 TS 主窗）：开 `crates/hm-app/tauri.conf.json` 的主窗——只能是 WASM 主窗 `index.html`；
 //! r13 的 `--main ts`（`HM_SMOKE_MAIN=ts`）对照随 TS 主窗删除（同 harness.mjs）。悬浮层几何五条开 hm-ui 悬浮层页
@@ -26,8 +26,8 @@ use crate::browser::{Ctx, PageOpts, Session, Tab, R};
 use crate::jobj;
 use crate::json::J;
 
-/// 宿主替身：原样注入（早于页面任何脚本执行）。r15-de-npm 删 `scripts/cascade-smoke/` 时把它 `git mv` 进本 crate 并改这一行。
-const MOCK_JS: &str = include_str!("../../../../scripts/cascade-smoke/tauri-mock.js");
+/// 宿主替身：原样注入（早于页面任何脚本执行）。
+const MOCK_JS: &str = include_str!("../../assets/tauri-mock.js");
 
 /// 主窗页（相对 frontendDist；`scripts/lib/mainWindow.mjs` 的 `MAIN_PAGE`）：WASM 主窗。
 const MAIN_PAGE: &str = "index.html";

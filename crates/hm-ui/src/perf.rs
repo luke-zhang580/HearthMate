@@ -15,7 +15,7 @@
 //! `applyMsRaf` / `applyMsNoRaf`（落窗 / 未落窗两组的应用耗时），见 [`raf_lag`] / [`RafSplit`]。
 //!
 //! 结果写进隐藏节点 `#hm-perf`（`data-state` = off / waiting / warmup / running / done，统计值在 data-*
-//! 与 textContent 的 JSON 里）并打到 console，供 CDP / playwright 读取（`tools/measure.mjs`）。
+//! 与 textContent 的 JSON 里）并打到 console，供 CDP / playwright 读取（`hm-browser measure`）。
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
