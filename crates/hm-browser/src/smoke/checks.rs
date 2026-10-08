@@ -994,13 +994,11 @@ impl OvlCase {
 }
 
 /// 面板实际缩放：与 shared/overlay/geometry.overlayEffectiveScale 同口径
-#[expect(clippy::cast_precision_loss, reason = "视口像素远小于 2^53")]
 fn effective_scale(user: f64, inner_h: i64) -> f64 {
     js_round((inner_h as f64 / 1080.0).clamp(0.8, 2.0) * user * 1000.0) / 1000.0
 }
 
 /// 我方面板停在屏顶右侧的像素落位（F-03 用它让面板与奥秘浮窗同处一排）
-#[expect(clippy::cast_precision_loss, reason = "视口像素远小于 2^53")]
 fn pinned_deck_pos(w: i64, h: i64, user: f64) -> J {
     let (wf, hf) = (w as f64, h as f64);
     let gap = 4f64.max(js_round(hf * 0.006));

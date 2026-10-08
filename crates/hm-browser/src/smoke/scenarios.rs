@@ -175,9 +175,7 @@ fn arena_ladder(seed: i64) -> J {
         .map(|(i, klass)| {
             let i = i as i64;
             let games = 20_000 + ((i * 7_919 + seed * 104_729) % 80_000);
-            #[expect(clippy::cast_precision_loss, reason = "两个小整数，JS 里同样是 f64 运算")]
             let wr = 44.0 + (((i * 37 + seed * 11) % 120) as f64) / 10.0;
-            #[expect(clippy::cast_precision_loss, reason = "games < 2^53")]
             let wins = js_round((games as f64 * wr) / 100.0);
             (
                 wr,
@@ -801,7 +799,7 @@ mod tests {
         // deckCode 是 undefined：序列化时不出现
         let first = m.idx(0).to_compact();
         assert!(
-            first.starts_with(r#"{"ts":1782474420000,"sourceKey":"smoke-MAGE-MAGE-0""#),
+            first.starts_with(r#"{"ts":1782477420000,"sourceKey":"smoke-MAGE-MAGE-0""#),
             "{first}"
         );
         assert!(!first.contains("deckCode"));

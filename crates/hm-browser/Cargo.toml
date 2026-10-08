@@ -26,6 +26,12 @@ tokio = { version = "=1.53.1", features = ["rt-multi-thread", "macros", "time", 
 [lints.rust]
 unsafe_code = "forbid"
 
+# 与根工作区 [workspace.lints.clippy] 同口径（本 crate 不在根工作区，继承不到）
+[lints.clippy]
+unwrap_used = "deny"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
 # chromiumoxide_cdp 是约 5 MB 的生成代码：依赖不带调试信息，压首编内存与 target 体积（本 crate 自身保留行号表，panic 栈可读）。
 [profile.dev]
 debug = "line-tables-only"

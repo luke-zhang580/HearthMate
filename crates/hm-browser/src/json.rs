@@ -307,6 +307,53 @@ fn quote(out: &mut String, s: &str) {
     out.push('"');
 }
 
+/// 最短往返十进制位串与指数（`d.ddd × 10^exp` 的 `ddd` 与 `exp`）。
+///
+/// Rust 的 `{:e}` 已是最短往返位数，但「两个同样短、同样近」（真值恰在两者正中，如 f32 转来的 706.44000244140625）时
+/// 取的是进位的那个；ECMA-262 Number::toString（V8 实现）取末位为偶数的那个。这里用精确展开判出这种平局并改取偶数。
+fn shortest_digits(a: f64) -> (String, i32) {
+    let parse = |sci: &str| {
+        let (mant, exp) = sci.split_once('e').unwrap_or((sci, "0"));
+        let digits: String = mant.chars().filter(char::is_ascii_digit).collect();
+        (digits, exp.parse::<i32>().unwrap_or(0))
+    };
+    let (digits, exp) = parse(&format!("{a:e}"));
+    let k = digits.len();
+    // 精确展开（f64 的十进制展开有限；多取 40 位足以判断第 k+1 位之后是否全零）
+    let (exact, exact_exp) = parse(&format!("{a:.*e}", k + 40));
+    let tail = exact.get(k..).unwrap_or_default();
+    let tie = exact_exp == exp && tail.starts_with('5') && tail[1..].bytes().all(|b| b == b'0');
+    if !tie {
+        return (digits, exp);
+    }
+    let trunc = &exact[..k];
+    let last_even = trunc.bytes().last().is_some_and(|b| (b - b'0') % 2 == 0);
+    if last_even {
+        let t = trunc.trim_end_matches('0');
+        return (if t.is_empty() { "0".to_owned() } else { t.to_owned() }, exp);
+    }
+    // 截断值末位加一（带进位）
+    let mut ds: Vec<u8> = trunc.bytes().collect();
+    let mut i = ds.len();
+    let mut exp = exp;
+    loop {
+        if i == 0 {
+            ds.insert(0, b'1');
+            exp += 1;
+            break;
+        }
+        i -= 1;
+        if ds[i] == b'9' {
+            ds[i] = b'0';
+        } else {
+            ds[i] += 1;
+            break;
+        }
+    }
+    let s = String::from_utf8(ds).unwrap_or_default();
+    (s.trim_end_matches('0').to_owned(), exp)
+}
+
 /// JS `Number#toString()`（十进制）：最短往返位数，按 ECMA-262 Number::toString 的版式排。
 pub fn js_num(x: f64) -> String {
     if x.is_nan() {
@@ -318,10 +365,7 @@ pub fn js_num(x: f64) -> String {
     if x.is_infinite() {
         return if x > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
     }
-    let sci = format!("{:e}", x.abs());
-    let (mant, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let exp: i32 = exp.parse().unwrap_or(0);
-    let digits: String = mant.chars().filter(char::is_ascii_digit).collect();
+    let (digits, exp) = shortest_digits(x.abs());
     let k = i32::try_from(digits.len()).unwrap_or(i32::MAX);
     let n = exp + 1;
     let zeros = |count: i32| "0".repeat(usize::try_from(count).unwrap_or(0));
@@ -464,7 +508,6 @@ impl From<f64> for J {
 macro_rules! from_int {
     ($($t:ty),*) => {$(
         impl From<$t> for J {
-            #[expect(clippy::cast_precision_loss, reason = "JS 数字就是 f64：场景里的整数都远小于 2^53")]
             fn from(n: $t) -> Self {
                 J::Num(n as f64)
             }
@@ -564,6 +607,9 @@ mod tests {
             (0.000_001, "0.000001"),
             (123_456_789_012.5, "123456789012.5"),
             (-0.0, "0"),
+            // f32 转来的值：精确展开 706.44000244140625 恰在两个 16 位候选正中，V8 取末位偶数
+            (f64::from(706.44_f32), "706.4400024414062"),
+            (f64::from(629.44_f32), "629.4400024414062"),
         ] {
             assert_eq!(js_num(x), want, "{x}");
         }
