@@ -19,7 +19,7 @@
 //!    wasm 文件头 `\0asm`、胶水 JS 的缺省导出）。
 //!
 //! **批 5 去 npm**：第 1 节的 package*.json 两段已删（r15-de-npm）；JS 版已随 de-npm 删除，两版对拍随之删除。
-//! 提示文本里的 `npm run build:ui` 尚未改成 `cargo xtask build-ui`（留给后续一步，连同 stage-tauri 的同类提示）。
+//! 提示文本统一写 `cargo xtask build-ui`（10-08 编排者收尾）。
 //!
 //! 路径一律按 Node `path.posix` 的字面口径拼接与规范化（不解析符号链接、保留尾部 `/`），报错里的仓库相对路径用 `/`。
 //!
@@ -502,14 +502,14 @@ fn check_main_window(root: &str, conf: &Value) -> crate::Result<()> {
     check_hm_ui_dist(root, &ui_csp)
 }
 
-/// hm-ui 产物（`crates/hm-ui/dist`，先跑 `npm run build:ui`）：主窗页、悬浮层页逐页自检，两个包的 wasm 文件头与胶水 JS。
+/// hm-ui 产物（`crates/hm-ui/dist`，先跑 `cargo xtask build-ui`）：主窗页、悬浮层页逐页自检，两个包的 wasm 文件头与胶水 JS。
 fn check_hm_ui_dist(root: &str, ui_csp: &str) -> crate::Result<()> {
     let dist = join(root, HM_UI_DIST);
     let index = join(&dist, MAIN_PAGE);
     ensure(exists(&index), || {
         format!(
             "主窗是 WASM（tauri.conf.json 主窗 url = {MAIN_PAGE}），缺 {HM_UI_DIST}/{MAIN_PAGE}——\
-             先跑 npm run build:ui"
+             先跑 cargo xtask build-ui"
         )
     })?;
     let in_dist = |rel: &str| exists(&join(&dist, rel));
@@ -526,7 +526,7 @@ fn check_hm_ui_dist(root: &str, ui_csp: &str) -> crate::Result<()> {
     let overlay_page = join(&dist, OVERLAY_PAGE);
     ensure(exists(&overlay_page), || {
         format!(
-            "缺 {HM_UI_DIST}/{OVERLAY_PAGE}（hm-ui 悬浮层页，index.html 的 copy-file 拷进 dist）——先跑 npm run build:ui"
+            "缺 {HM_UI_DIST}/{OVERLAY_PAGE}（hm-ui 悬浮层页，index.html 的 copy-file 拷进 dist）——先跑 cargo xtask build-ui"
         )
     })?;
     let overlay_html = read(&overlay_page)?;

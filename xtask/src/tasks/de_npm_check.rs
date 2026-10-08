@@ -60,16 +60,20 @@ pub(crate) fn classify(path: &str) -> Option<usize> {
     }
 }
 
-/// 一份文本里命中的行：`(行号, 命中的写法)`。整行注释（`#` 开头）不算。
+/// 本任务自己的子命令名：`-` 是 ASCII 词边界，`\bnpm\b` 会在 `de-npm-check` 里命中，扫描前先摘掉。
+const SELF_COMMAND: &str = "de-npm-check";
+
+/// 一份文本里命中的行：`(行号, 命中的写法)`。整行注释（`#` 开头）不算；本任务自己的调用（[`SELF_COMMAND`]）不算。
 pub(crate) fn line_hits(text: &str) -> Vec<(usize, Vec<&'static str>)> {
     let mut out = Vec::new();
     for (i, line) in text.lines().enumerate() {
         if line.trim_start().starts_with('#') {
             continue;
         }
+        let line = line.replace(SELF_COMMAND, "");
         let hits: Vec<&'static str> = WORKFLOW_PATTERNS
             .iter()
-            .filter(|(_, re)| re.is_match(line))
+            .filter(|(_, re)| re.is_match(&line))
             .map(|(name, _)| *name)
             .collect();
         if !hits.is_empty() {
@@ -318,6 +322,12 @@ mod tests {
         assert_eq!(hits[4].1, ["node scripts"]);
         assert_eq!(hits[5].1, ["npm"], "紧挨中文的 npm 也算");
         assert!(line_hits("      - run: cargo xtask i18n-audit --check\n").is_empty());
+        // 本任务自己的调用行不算命中（CI 里要能原样写 `cargo xtask de-npm-check`）
+        assert!(line_hits("        run: cargo xtask de-npm-check\n").is_empty());
+        assert_eq!(
+            line_hits("        run: cargo xtask de-npm-check && npm ci\n").len(),
+            1
+        );
     }
 
     #[test]

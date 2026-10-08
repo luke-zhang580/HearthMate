@@ -303,7 +303,7 @@ fn warn_if_hm_ui_stale(root: &Path, dist_dir: &Path) -> crate::Result<()> {
     }
     if !stale.is_empty() {
         eprintln!(
-            "[stage] {HM_UI_DIST} 比这些源旧：{}——装配进去的是上次构建的主窗，要最新的先跑 npm run build:ui",
+            "[stage] {HM_UI_DIST} 比这些源旧：{}——装配进去的是上次构建的主窗，要最新的先跑 cargo xtask build-ui",
             stale.join("、")
         );
     }
@@ -321,7 +321,7 @@ fn stage_hm_ui(
     let index_src = dist_dir.join(MAIN_PAGE);
     if !index_src.exists() {
         return Err(format!(
-            "缺少 {}——主窗是 WASM（tauri.conf.json 主窗 url = {MAIN_PAGE}），先跑 npm run build:ui",
+            "缺少 {}——主窗是 WASM（tauri.conf.json 主窗 url = {MAIN_PAGE}），先跑 cargo xtask build-ui",
             index_src.display()
         )
         .into());
@@ -369,7 +369,7 @@ fn stage_hm_ui(
     let overlay = next_root.join(OVERLAY_PAGE);
     if !overlay.exists() {
         return Err(format!(
-            "hm-ui 产物缺悬浮层页 {}（悬浮层 / 独立面板窗载它）——重跑 npm run build:ui",
+            "hm-ui 产物缺悬浮层页 {}（悬浮层 / 独立面板窗载它）——重跑 cargo xtask build-ui",
             dist_dir.join(OVERLAY_PAGE).display()
         )
         .into());
@@ -715,7 +715,7 @@ mod tests {
             &tmp.0.join("next4"),
             None
         ))
-        .contains("npm run build:ui"));
+        .contains("cargo xtask build-ui"));
         // 产物里出现 r15 已删的 TS 树目录即红（dist/tauri/renderer 不再出现）
         put(&dist, "renderer/x.js", "");
         assert!(err(stage_hm_ui(&dist, &tmp.0.join("next5"), None))

@@ -530,7 +530,7 @@ fn leak_problems(
         let n = count_occurrences(bytes, needle.as_bytes());
         if n > 0 {
             out.push(format!(
-                "{label} {file} 内嵌了构建机绝对路径「{needle}」{n} 处：不是经 scripts/build-ui.mjs\
+                "{label} {file} 内嵌了构建机绝对路径「{needle}」{n} 处：不是经 cargo xtask build-ui\
                  （release 档 --remap-path-prefix）构建的产物，体积含路径噪声，不作数"
             ));
         }
