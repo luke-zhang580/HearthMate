@@ -37,7 +37,6 @@ use wasm_bindgen::JsCast;
 use super::ctx::{panel_root_class, use_overlay, OverlayCtx, PanelName};
 use super::deck::AlertLine;
 use super::layout::bind_panel;
-use super::tip;
 use super::tools::{PanelToolPops, PanelTools};
 use crate::components::card_row::CardRowData;
 use crate::i18n::Tr;
@@ -155,6 +154,7 @@ fn lock_badges(tr: Tr) -> impl IntoView {
         <button
             type="button"
             class="lock-badge"
+            data-bound="1"
             data-i18n-tip="overlay.lockBadge.tip"
             data-i18n-aria="overlay.lockBadge.aria"
             data-tip=tr.t("overlay.lockBadge.tip")
@@ -283,21 +283,12 @@ fn SubChips(show: Memo<bool>) -> impl IntoView {
                         let tip = move || {
                             if kind == BgSubChipKind::Gold { gold_tip.get() } else { None }
                         };
-                        let chip_ref = NodeRef::<leptos::html::Span>::new();
-                        if kind == BgSubChipKind::Gold {
-                            // 金币在悬停中会变（C-46）：知会 tip 委托
-                            follow_tip(
-                                move || chip_ref.try_get_untracked().flatten().map(Into::into),
-                                tip,
-                            );
-                        }
                         view! {
                             <span
                                 class=sub_chip_class(kind)
                                 data-prio=prio.to_string()
                                 data-tip=tip
                                 title=tip
-                                node_ref=chip_ref
                             >
                                 {move || chip_text(kind)}
                             </span>
@@ -461,24 +452,6 @@ fn kv_tip(ctx: OverlayCtx, vm: &BgKvTipVM) -> Tip {
         .map(|r| (ui(ctx, &r.key), ui(ctx, &r.value)))
         .collect();
     Tip::kv(&rows, &title)
-}
-
-/// 提示属性原位改写后知会 tip 委托（审计 C-46，[`tip::anchor_retitled`]）：`title` 订阅提示值（返回节点上此刻该有的
-/// 原生 `title`），值变了（首次渲染不算）就把节点交过去——节点正是悬停中的锚点时，tip 委托把新 `title` 收进暂存
-/// （不叠系统气泡、移开时装回新值）并重绘已显示的 tip，不再停在旧文案。用在悬停中会变的几处：金币胶囊、血线行、
-/// 英雄行与名字、随从池图钉。
-fn follow_tip(
-    el: impl Fn() -> Option<web_sys::Element> + 'static,
-    title: impl Fn() -> Option<String> + 'static,
-) {
-    Effect::new(move |prev: Option<()>| {
-        let now = title();
-        if prev.is_some() {
-            if let Some(el) = el() {
-                tip::anchor_retitled(&el, now);
-            }
-        }
-    });
 }
 
 /// 折叠箭头（§0.1 #4：SVG 图标，不用 ▸ / ▾ 字符）。
@@ -758,46 +731,6 @@ mod tests {
         assert!(body.contains(".remove_attribute(\"style\")"), "量完复原");
         assert_eq!(body.matches("dropped.set(").count(), 1, "只记一次");
         assert!(!body.contains("n + 1"), "不再每帧只多摘一枚");
-    }
-
-    /// C-46 接线锁（tip 委托与 DOM 跑不到原生单测里）：悬停中会变的提示都经 `follow_tip` 知会 tip 委托；tip 委托那头
-    /// 在下一动画帧只认当前锚点、新 `title` 收进暂存并摘掉、已显示的 tip 重绘。
-    #[test]
-    fn hover_mutated_tips_notify_the_tip_delegate() {
-        let helper = include_str!("mod.rs");
-        let helper = &helper[helper.find("fn follow_tip(").expect("follow_tip")..];
-        let helper = &helper[..helper.find("\n}\n").expect("follow_tip 结尾")];
-        assert!(helper.contains("if prev.is_some()"), "首次渲染不算改写");
-        assert!(helper.contains("tip::anchor_retitled(&el, now)"));
-        for (file, src, sites) in [
-            ("mod.rs", include_str!("mod.rs"), 1),
-            ("env.rs", include_str!("env.rs"), 1),
-            ("heroes.rs", include_str!("heroes.rs"), 2),
-            ("pool.rs", include_str!("pool.rs"), 1),
-        ] {
-            let prod = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];
-            let calls = prod.matches("follow_tip(").count() - usize::from(file == "mod.rs");
-            assert_eq!(calls, sites, "{file} 里接 follow_tip 的处数");
-        }
-        let delegate = include_str!("../tip.rs");
-        let delegate = &delegate[delegate
-            .find("pub(crate) fn anchor_retitled(")
-            .expect("tip::anchor_retitled")..];
-        let delegate = &delegate[..delegate.find("\n}\n").expect("anchor_retitled 结尾")];
-        let raf = delegate
-            .find("request_animation_frame")
-            .expect("等属性写入落地");
-        let only_anchor = delegate.find("if !is_anchor(&el)").expect("只认当前锚点");
-        let stash = delegate
-            .find("STASHED_TITLE.with_borrow_mut(|s| *s = title)")
-            .expect("新 title 进暂存");
-        let strip = delegate
-            .find("el.remove_attribute(\"title\")")
-            .expect("不叠系统气泡");
-        let redraw = delegate
-            .find("render_tip(&tip, &el)")
-            .expect("重绘已显示的 tip");
-        assert!(raf < only_anchor && only_anchor < stash && stash < strip && strip < redraw);
     }
 
     /// R-8：告警行的输入是 Memo（每帧告警没变时等值不通知），不是每读一次就克隆一份的 `Signal::derive`。

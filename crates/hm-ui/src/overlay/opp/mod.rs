@@ -102,10 +102,11 @@ pub(crate) fn OppPanel(solo: bool) -> impl IntoView {
                     .with(|o| o.as_ref().is_some_and(|o| o.panels.opp)));
         active && ctx.frame.opp.with(Option::is_some)
     });
-    // 根与职业点的 `data-klass`（TS `oppPanel.dataset.klass = opp.klass ?? ''`）
-    let klass = Memo::new(move |_| {
+    // 根与职业点的 `data-klass`（TS `oppPanel.dataset.klass = opp.klass ?? ''`）。面板不跟帧（隐藏）时留着上次的值：
+    // TS 早退不碰它（审计 b #61）；从未跟过帧时不写
+    let klass = Memo::new(move |prev: Option<&Option<String>>| {
         if !live.get() {
-            return None;
+            return prev.cloned().flatten();
         }
         ctx.frame
             .opp
@@ -510,6 +511,23 @@ mod tests {
         assert!(memo.contains(".opp_panel"));
         assert!(!memo.contains("deck_panel"));
         assert!(!src.contains(concat!("INGEST_ALERT", "_KEYS")));
+    }
+
+    /// 源码锁（审计 b #61）：面板不跟帧时 `data-klass` 留上次的值（TS 早退不碰），不摘。
+    #[test]
+    fn klass_is_kept_while_not_live() {
+        let src = include_str!("mod.rs");
+        let body = src.split("fn OppPanel(").nth(1).unwrap_or_default();
+        let memo = body
+            .split("let klass = Memo::new(")
+            .nth(1)
+            .and_then(|m| m.split("});").next())
+            .unwrap_or_default();
+        let (idle, _) = memo.split_once("ctx.frame").unwrap_or_default();
+        assert!(
+            idle.contains("if !live.get()") && idle.contains("return prev.cloned().flatten();"),
+            "{memo}"
+        );
     }
 
     /// 行键：身份 + 同身份序号，重复 id 也唯一；没有身份的列表按下标。

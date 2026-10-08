@@ -269,6 +269,7 @@ pub(super) fn DeckTitleRow(header: Memo<Option<HeaderModel>>) -> impl IntoView {
             <button
                 type="button"
                 class="lock-badge"
+                data-bound="1"
                 data-i18n-tip="overlay.lockBadge.tip"
                 data-i18n-aria="overlay.lockBadge.aria"
                 data-tip=tr.t("overlay.lockBadge.tip")
@@ -350,6 +351,8 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
         });
     });
 
+    // 以（档位, 文案）为键的 `<For>`（审计 b §8 R4）：量完删减只卸被摘的那几枚，回到全画只插回它们，其余 chip 节点不动
+    // （原写法删减 / 复原都整组重建一遍）；文案变了的那枚换新节点
     let shown = move || {
         let all = chips.get();
         cut.with(|c| {
@@ -357,11 +360,8 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
             all.into_iter()
                 .enumerate()
                 .filter(|(i, _)| !mask.is_some_and(|d| d.get(*i).copied().unwrap_or(false)))
-                .map(|(_, SubChip { text, prio })| {
-                    view! { <span class="sub-chip" data-prio=prio.to_string()>{text}</span> }
-                        .into_any()
-                })
-                .collect_view()
+                .map(|(_, chip)| chip)
+                .collect::<Vec<SubChip>>()
         })
     };
     let runes_tip = move || {
@@ -386,7 +386,15 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
     view! {
         <div class="panel-sub-row">
             <span class="deck-runes" id="deck-runes" data-tip=runes_tip title=runes_tip>{runes}</span>
-            <span class="panel-sub" id="deck-sub" node_ref=sub>{shown}</span>
+            <span class="panel-sub" id="deck-sub" node_ref=sub>
+                <For
+                    each=shown
+                    key={|c: &SubChip| (c.prio, c.text.clone())}
+                    children={|SubChip { text, prio }: SubChip| {
+                        view! { <span class="sub-chip" data-prio=prio.to_string()>{text}</span> }.into_any()
+                    }}
+                />
+            </span>
             <PanelTools panel=PanelName::Deck/>
         </div>
     }
@@ -495,6 +503,20 @@ mod tests {
             .unwrap_or_default();
         assert!(measure.contains("offset_width()"));
         assert!(!measure.contains(concat!("get_bounding", "_client_rect")));
+    }
+
+    /// 源码锁（审计 b §8 R4）：副标题 chip 是以（档位, 文案）为键的 `<For>`，删减 / 复原只增删被摘的那几枚，
+    /// 不再是整组 `collect_view()` 重建。
+    #[test]
+    fn sub_chips_are_a_keyed_for() {
+        let src = include_str!("header.rs");
+        let body = src.split("fn DeckSubRow(").nth(1).unwrap_or_default();
+        let body = body.split("\n}\n").next().unwrap_or_default();
+        assert!(body.contains("<For"), "{body}");
+        assert!(body.contains("key={|c: &SubChip| (c.prio, c.text.clone())}"));
+        let shown = body.split("let shown = ").nth(1).unwrap_or_default();
+        let shown = shown.split("};").next().unwrap_or_default();
+        assert!(!shown.contains("collect_view()"), "{shown}");
     }
 
     /// deck.ts 的 subChips：职业 / 格式走枚举翻译，战绩走 `decklib.record`，先后手两档；空文案不出。

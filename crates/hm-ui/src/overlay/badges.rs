@@ -22,9 +22,6 @@ use super::ctx::use_overlay;
 use super::tip::{hide_text_pop, show_text_pop};
 use crate::ui_text;
 
-/// 默认最多露出的枚数（宿主 `visible` 同口径；展开 / 锁定穿透时全显）。
-const COUNTER_MAX_SHOWN: usize = 6;
-
 /// 小节 → 悬浮层 DOM 的 `tone-*` 类名。「对局」在悬浮层里叫 `game`（契约注释），其余与小节同名。
 pub(crate) const fn tone_class(tone: CounterBadgeTone) -> &'static str {
     match tone {
@@ -54,7 +51,8 @@ struct MorePlan {
     total: usize,
     shown: usize,
     hidden: usize,
-    /// 已展开且超过 6 枚：按钮留着、文案换「收起」（IR2-F-13）
+    /// 已展开且宿主默认档有收起的枚（`visible == false`，即超过 6 枚）：按钮留着、文案换「收起」（IR2-F-13）。
+    /// 「每侧前 6 枚」只在宿主 `counters/badges.rs` 定一份，这里不重复常量（r15-ovl-host-gaps #27）
     collapsible: bool,
 }
 
@@ -72,7 +70,7 @@ fn more_plan(items: &[CounterBadgeVM], expanded: bool, locked: bool) -> MorePlan
         items.iter().filter(|b| b.visible).count().min(total)
     };
     let hidden = total - shown;
-    let collapsible = hidden == 0 && expanded && total > COUNTER_MAX_SHOWN && !locked;
+    let collapsible = hidden == 0 && expanded && !locked && items.iter().any(|b| !b.visible);
     MorePlan {
         total,
         shown,
@@ -249,6 +247,9 @@ mod tests {
         }
     }
 
+    /// 宿主默认档每侧露出的枚数（宿主 `counters/badges.rs` 的「前 6 枚」；产品代码不再有这个常量，只读 `visible`）。
+    const COUNTER_MAX_SHOWN: usize = 6;
+
     /// 九枚：前 6 枚 visible，其余 3 枚计入「+N」（宿主 `at_most_six_visible_unless_click_through_locked` 的同形输入）。
     fn nine() -> Vec<CounterBadgeVM> {
         use SpecialCounterId as C;
@@ -341,5 +342,26 @@ mod tests {
         let p = more_plan(&[], false, false);
         assert_eq!((p.total, p.shown), (0, 0));
         assert!(p.button_hidden());
+    }
+
+    /// r15-ovl-host-gaps #27：「收起」读宿主 `visible`，不按总数与本地常量比——宿主全标 visible（锁定口径）时即使
+    /// 超过 6 枚也不出「收起」；宿主标了不可见的那一侧，展开后就有「收起」。
+    #[test]
+    fn collapse_reads_host_visible_not_a_local_count() {
+        let all_visible: Vec<_> = nine()
+            .into_iter()
+            .map(|b| CounterBadgeVM { visible: true, ..b })
+            .collect();
+        let p = more_plan(&all_visible, true, false);
+        assert_eq!((p.total, p.hidden), (9, 0));
+        assert!(!p.collapsible && p.button_hidden());
+        let few = [
+            badge(SpecialCounterId::Fatigue, true),
+            badge(SpecialCounterId::Died, false),
+        ];
+        assert_eq!(more_plan(&few, false, false).hidden, 1);
+        let p = more_plan(&few, true, false);
+        assert!(p.collapsible && !p.button_hidden());
+        assert_eq!(more_label(p, "收起").as_deref(), Some("收起"));
     }
 }

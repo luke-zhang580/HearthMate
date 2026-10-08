@@ -9,7 +9,7 @@ use hm_contract::bg_panel::{BgHeroBoardVM, BgHeroCloudVM, BgHeroTierVM, BgPlaceT
 use hm_contract::types::{BgBoardCardVM, BgHeroVM, UiText};
 use leptos::prelude::*;
 
-use super::{follow_tip, hero_memo, kv_tip, opt, panel_memo, ui, BoardCard, Tip, LINGER};
+use super::{hero_memo, kv_tip, opt, panel_memo, ui, BoardCard, Tip, LINGER};
 use crate::components::card_art_tile_css;
 use crate::components::card_row::CardRow;
 use crate::i18n::Tr;
@@ -188,17 +188,6 @@ fn HeroRow(ix: usize) -> impl IntoView {
     });
     // 名字：先 setTip(name, 英雄名)，有饰品再 setTipKv（title 被改写成键值表的降级文案）
     let name_tip = Memo::new(move |_| Tip::text(name()).then(kv.get()));
-    // 饰品名单在悬停中可能变（C-46）：知会 tip 委托
-    let row_ref = NodeRef::<leptos::html::Div>::new();
-    let name_ref = NodeRef::<leptos::html::Div>::new();
-    follow_tip(
-        move || row_ref.try_get_untracked().flatten().map(Into::into),
-        move || kv.with(|t| t.title.clone()),
-    );
-    follow_tip(
-        move || name_ref.try_get_untracked().flatten().map(Into::into),
-        move || name_tip.with(|t| t.title.clone()),
-    );
     view! {
         <div
             class=move || ident.with(|i| i.as_ref().map(hero_row_class).unwrap_or_default())
@@ -207,7 +196,6 @@ fn HeroRow(ix: usize) -> impl IntoView {
             data-tip-kv=move || kv.with(|t| t.kv.clone())
             data-tip-title=move || kv.with(|t| t.kv_title.clone())
             title=move || kv.with(|t| t.title.clone())
-            node_ref=row_ref
         >
             <div class="shade"></div>
             {move || place.get().flatten().map(|(n, p)| place_tile(ctx, n, &p))}
@@ -218,7 +206,6 @@ fn HeroRow(ix: usize) -> impl IntoView {
                 data-tip-kv=move || name_tip.with(|t| t.kv.clone())
                 data-tip-title=move || name_tip.with(|t| t.kv_title.clone())
                 title=move || name_tip.with(|t| t.title.clone())
-                node_ref=name_ref
             >
                 {name}
             </div>

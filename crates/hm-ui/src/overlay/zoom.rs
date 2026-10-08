@@ -8,8 +8,8 @@
 //!   [`synergy_repaint`]，本地重建时先经 [`reconcile_card_pop`] 核对大图锚点；
 //! - **内存读卡悬停**（TS `applyMemHover`）：`hs.memReader.hoverCardId` 变了才取详情，同一张牌按缓存键重涂；
 //!   弹层显示时一概不涂；
-//! - **meta 行**（TS `buildPopMetaLine`）：按卡 id 多键回查投影里的瘦身 `metaStats`（[`card_id_lookup_keys`] 平移自
-//!   `hm_core::card_id`，hm-ui 拿不到 hm-core），竞技场局样本不足时写「胜率 —（竞技场样本不足）」；
+//! - **meta 行**（TS `buildPopMetaLine`）：按卡 id 多键回查投影里的瘦身 `metaStats`（[`card_id_lookup_keys`] 取
+//!   `hm_contract::card_id`，与宿主同一份，D-17），竞技场局（宿主 `game.isArena`）样本不足时写「胜率 —（竞技场样本不足）」；
 //! - **文字模式入口**（TS `cardPopText.ts`）：[`show_text_pop`]（计数徽章说明）、[`show_text_pop_custom`]（工具条
 //!   图例）、[`text_pop_open`]、[`hide_text_pop`]——`#card-pop` 只由卡牌大图宿主一家管 class 与子节点，外部代码不直接写。
 //!
@@ -19,6 +19,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use hm_contract::card_id::{card_id_lookup_keys, strip_set_prefix};
 use hm_contract::types::CardDetailVM;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -38,41 +39,6 @@ const SYNERGY: &str = "synergy";
 const SYNERGY_SRC: &str = "synergy-src";
 const SYNERGY_LOCKED: &str = "synergy-locked";
 const SYNERGY_ANY_SEL: &str = ".synergy, .synergy-src, .synergy-locked";
-
-/* ───────────────────────── cardId 归一（平移自 hm_core::card_id，D-17） ───────────────────────── */
-
-/// 剥去 `CORE_` / `VAN_` 集合前缀（大小写不敏感，只剥一次；TS `stripSetPrefix`）。
-fn strip_set_prefix(card_id: &str) -> &str {
-    let bytes = card_id.as_bytes();
-    for prefix in ["CORE_", "VAN_"] {
-        let n = prefix.len();
-        // 前缀全是 ASCII：按字节比较命中后 `n` 必在字符边界上
-        if bytes.len() >= n && bytes[..n].eq_ignore_ascii_case(prefix.as_bytes()) {
-            return card_id.get(n..).unwrap_or(card_id);
-        }
-    }
-    card_id
-}
-
-/// `CORE_` / `VAN_` 复刻与基础 id 的互查键：`[原 id, 剥前缀 id, CORE_+剥前缀, VAN_+剥前缀]`，去重保序
-/// （TS `cardIdLookupKeys`；`hm_core::card_id::card_id_lookup_keys` 逐行平移）。
-fn card_id_lookup_keys(card_id: &str) -> Vec<String> {
-    if card_id.is_empty() {
-        return Vec::new();
-    }
-    let stripped = strip_set_prefix(card_id);
-    let mut keys = vec![card_id.to_owned()];
-    if stripped != card_id {
-        keys.push(stripped.to_owned());
-    }
-    for prefix in ["CORE_", "VAN_"] {
-        let alt = format!("{prefix}{stripped}");
-        if !keys.contains(&alt) {
-            keys.push(alt);
-        }
-    }
-    keys
-}
 
 /* ───────────────────────── 协同高亮（TS shared/overlay synergyKeySet / synergyLinked） ───────────────────────── */
 
@@ -404,7 +370,8 @@ fn meta_line_text(
     )
 }
 
-/// `OverlayZoomCfg::meta_line`：读本窗口帧（不订阅）的 `metaStats` / `metaStatsSample` / `game.gameType`。
+/// `OverlayZoomCfg::meta_line`：读本窗口帧（不订阅）的 `metaStats` / `metaStatsSample` / `game.isArena`（竞技场判定
+/// 读宿主结论，不在渲染层按 `gameType` 重判）。
 fn meta_line_for(card_id: &str) -> Option<String> {
     let ctx = zoom_ctx()?;
     let i18n = ctx.tr.now();
@@ -412,7 +379,7 @@ fn meta_line_for(card_id: &str) -> Option<String> {
         .try_with_untracked(|s| {
             let s = s.as_ref()?;
             let meta = meta_of(s.meta_stats.as_ref()?, card_id)?;
-            let arena = crate::app::is_arena_game_type(s.game.game_type.as_deref());
+            let arena = s.game.is_arena == Some(true);
             meta_line_text(meta, s.meta_stats_sample, arena, &i18n, &meta_num)
         })
         .flatten()
@@ -524,31 +491,36 @@ mod tests {
         ids.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    // hm-core/src/card_id.rs 99 行起：strips_core_and_van_case_insensitively
+    /// r15-ovl-host-gaps §3.1 / §3.2 换读锁：cardId 归一取 `hm_contract::card_id`（与宿主同一份，D-17；本文件不留副本，
+    /// 逐值用例在 hm-contract `card_id::tests`）；meta 行的竞技场判定读宿主 `game.isArena`，不按 `gameType` 重判。
     #[test]
-    fn strips_core_and_van_case_insensitively() {
-        assert_eq!(strip_set_prefix("CORE_EX1_609"), "EX1_609");
-        assert_eq!(strip_set_prefix("core_EX1_609"), "EX1_609");
-        assert_eq!(strip_set_prefix("VAN_EX1_609"), "EX1_609");
-        assert_eq!(strip_set_prefix("EX1_609"), "EX1_609");
-        assert_eq!(strip_set_prefix("CORE"), "CORE");
-        assert_eq!(strip_set_prefix(""), "");
-        // 只剥一次（TS 的 `replace` 非全局）
-        assert_eq!(strip_set_prefix("CORE_VAN_X"), "VAN_X");
+    fn card_id_and_arena_come_from_the_host() {
+        let src = include_str!("zoom.rs");
+        let prod = &src[..src.find("#[cfg(test)]").expect("tests 模块")];
+        assert!(prod.contains("use hm_contract::card_id::{card_id_lookup_keys, strip_set_prefix};"));
+        assert!(!prod.contains("fn strip_set_prefix("), "本地副本已删");
+        assert!(!prod.contains("fn card_id_lookup_keys("), "本地副本已删");
+        let meta = &prod[prod.find("fn meta_line_for(").expect("meta_line_for")..];
+        let meta = &meta[..meta.find("\n}\n").expect("meta_line_for 结尾")];
+        assert!(meta.contains("s.game.is_arena == Some(true)"), "{meta}");
+        assert!(!meta.contains("game_type"), "{meta}");
     }
 
-    // hm-core/src/card_id.rs 124 行起：lookup_keys_dedupe_and_keep_order
+    /// 审计 b §8 R7（不改，锁前提）：`CardRow` 行根 class 是按行数据算好的静态值，tachys 只在串变了时整串覆写（会抹掉
+    /// `.synergy*`）；行数据只随宿主帧变，壳在每个宿主帧排一只 rAF 重涂——覆写（帧到达后的微任务）与补涂（同一渲染帧、
+    /// 绘制前）落在同一帧，不闪。行根 class 一旦改成订阅不经宿主帧的信号，这里要重评（改 `classList.toggle` 写法）。
     #[test]
-    fn lookup_keys_dedupe_and_keep_order() {
-        assert_eq!(
-            card_id_lookup_keys("EX1_609"),
-            vec!["EX1_609", "CORE_EX1_609", "VAN_EX1_609"]
-        );
-        assert_eq!(
-            card_id_lookup_keys("CORE_EX1_609"),
-            vec!["CORE_EX1_609", "EX1_609", "VAN_EX1_609"]
-        );
-        assert!(card_id_lookup_keys("").is_empty());
+    fn row_class_rewrites_are_repainted_in_the_same_frame() {
+        let row = include_str!("../components/card_row.rs");
+        assert!(row.contains("let root_class = row_class(&style_class, &extra_class, &d);"));
+        assert!(row.contains("class=root_class"));
+        let shell = include_str!("mod.rs");
+        let install = &shell[shell
+            .find("fn install_synergy_repaint(")
+            .expect("install_synergy_repaint")..];
+        let install = &install[..install.find("\n}\n").expect("install_synergy_repaint 结尾")];
+        assert!(install.contains("seq.track()") && install.contains("request_repaint(false)"));
+        assert!(shell.contains("request_animation_frame(run_repaint)"));
     }
 
     // overlayFp.test.ts「synergyKeySet / synergyLinked：CORE_/VAN_ 归一；缓存键集合足以重涂」

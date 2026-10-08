@@ -9,7 +9,7 @@ use hm_contract::bg_panel::{BgEnvVM, BgHpCurveVM, BgShopChipVM, BgTribesVM};
 use hm_contract::types::BgCardRefVM;
 use leptos::prelude::*;
 
-use super::{bg_memo, follow_tip, kv_tip, opt, panel_memo, ui, Tip};
+use super::{bg_memo, kv_tip, opt, panel_memo, ui, Tip};
 use crate::overlay::ctx::{use_overlay, OverlayCtx};
 
 /// 环境区里一行的数据（`BgPanelVM.env` 的一部分；没有环境区时取缺省）。
@@ -235,19 +235,12 @@ fn hp_curve_row(
             </span>
         }
     });
-    // 悬停中每回合都会变（C-46）：知会 tip 委托，已显示的 tip 跟着换、新 title 不叠系统气泡
-    let curve_ref = NodeRef::<leptos::html::Div>::new();
-    follow_tip(
-        move || curve_ref.try_get_untracked().flatten().map(Into::into),
-        move || tip.with(|t| t.title.clone()),
-    );
     view! {
         <div
             class="bg-hp-curve"
             data-tip-kv=move || tip.with(|t| t.kv.clone())
             data-tip-title=move || tip.with(|t| t.kv_title.clone())
             title=move || tip.with(|t| t.title.clone())
-            node_ref=curve_ref
         >
             <svg class="bg-hp-plot" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
                 {opp_line}

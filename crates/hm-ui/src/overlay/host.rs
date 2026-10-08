@@ -134,12 +134,13 @@ pub(crate) fn focus_main(tab: &str, anchor: Option<&str>) {
     });
 }
 
-/// 教练提示真被看见了一次（TS `overlayHintShown`，主进程自增并落盘）。不等回包；会话内退化计数归 w4-tools
-/// （`tools::coach_visible`）。
-pub(crate) fn overlay_hint_shown() {
+/// 教练提示真被看见了一次（TS `overlayHintShown`，主进程自增并落盘）。不等回包；通道失败时调 `on_fail`——TS
+/// `.catch(() => sessionHintsSeen++)`：会话内退化计数（`tools::coach_visible`）只在落盘失败时涨（审计 a #105）。
+pub(crate) fn overlay_hint_shown(on_fail: fn()) {
     leptos::task::spawn_local(async move {
         if let Err(err) = bridge::call("overlay-hint-shown", Value::Null).await {
             bridge::report_error("overlay-hint-shown", &err);
+            on_fail();
         }
     });
 }

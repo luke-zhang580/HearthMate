@@ -499,9 +499,8 @@ fn on_lock_badge_click(ev: web_sys::Event) {
 /// 帧末上报教练提示（TS `reportCoachHintIfShown`，§6.13 / D2-03）：等待卡真的在屏上（卡片没收起、卡组面板也没被
 /// 藏、教练行有内容）才算用户看见，每轮等待态（`body[data-phase]` 出现到消失）只报一次。
 ///
-/// 会话内计数（TS `sessionHintsSeen`）每报一次 +1：宿主正常落盘时 `overlayHintsSeen` 同步 +1，
-/// `max(落盘, 会话)` 与只看落盘相同；通道失败时落盘值不动、会话计数照涨——与 TS「失败才 +1」同一结果
-/// （`host::overlay_hint_shown` 不回报成败，按这个口径不需要它回报）。
+/// 会话内计数（TS `sessionHintsSeen`）照 TS 只在通道失败时 +1（`host::overlay_hint_shown` 的失败回调，审计 a #105）：
+/// 此前每报一次就 +1，会话中途宿主把 `overlayHintsSeen` 清零（恢复默认）后本会话不再出教练行。
 fn report_coach_hint_if_shown() {
     let Some(doc) = document() else {
         return;
@@ -536,8 +535,7 @@ fn report_coach_hint_if_shown() {
         return;
     }
     COACH_REPORTED.set(true);
-    host::overlay_hint_shown();
-    session_hints().update(|n| *n += 1);
+    host::overlay_hint_shown(|| session_hints().update(|n| *n += 1));
 }
 
 fn add_doc_listener(doc: &web_sys::Document, event: &str, handler: fn(web_sys::Event)) {
@@ -676,11 +674,13 @@ mod tests {
             let start = prod[..at].rfind("<button").expect("锁定角标是按钮");
             let end = prod[at..].find('>').map_or(prod.len(), |i| at + i);
             let tag = &prod[start..end];
+            // `data-bound="1"`：TS `bindLockBadges` 绑过点击就打的标记（审计 a #101）；hm-ui 由全局委托接点击，静态照写
             for attr in [
                 "data-i18n-tip=\"overlay.lockBadge.tip\"",
                 "data-i18n-aria=\"overlay.lockBadge.aria\"",
                 "data-tip=",
                 "aria-label=",
+                "data-bound=\"1\"",
             ] {
                 assert!(tag.contains(attr), "{file} 的锁定角标缺 {attr}：{tag}");
             }
@@ -712,5 +712,35 @@ mod tests {
             "{locked}"
         );
         assert!(locked.contains("RootWrite::Remove"), "独立窗摘掉：{locked}");
+    }
+
+    /// 审计 a #105：会话内教练计数只在 `overlay-hint-shown` 失败时 +1（TS `.catch(() => sessionHintsSeen++)`），
+    /// 不再每报一次就 +1。
+    #[test]
+    fn coach_session_count_grows_only_on_failure() {
+        let report = include_str!("tools.rs")
+            .split("fn report_coach_hint_if_shown() {")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(
+            report.contains("host::overlay_hint_shown(|| session_hints().update(|n| *n += 1))"),
+            "{report}"
+        );
+        assert_eq!(
+            report.matches("session_hints()").count(),
+            1,
+            "不再无条件 +1"
+        );
+        let send = include_str!("host.rs")
+            .split("pub(crate) fn overlay_hint_shown(on_fail: fn()) {")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        let failed = send
+            .split_once("if let Err(err)")
+            .map(|(_, f)| f)
+            .unwrap_or_default();
+        assert!(failed.contains("on_fail()"), "{send}");
     }
 }
