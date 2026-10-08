@@ -10,7 +10,13 @@
 //! 差异两条：
 //! - 悬浮层没有模态框，不做 `dialog:modal` 的 inert 判定；
 //! - 移开时装回的原生 `title` 只在锚点**此刻没有** `title` 时才写：Rust 版的行是原位 patch 的（TS 每帧整建、
-//!   旧锚点早已脱离文档），hover 期间行数据变了、`CardRow` 已经写上新 `title` 时不能拿 hover 前的旧值盖回去。
+//!   旧锚点早已脱离文档），hover 期间别处给锚点写上了新 `title` 时不能拿 hover 前的旧值盖回去。
+//!
+//! 共用部件（`CardRow`）认锚点、改原生 `title` 走的是 `crate::app::is_tip_anchor` / `set_native_title`：[`install_tips`]
+//! 经 `crate::app::set_tip_host` 把本模块的锚点与 [`set_native_title`] 登记过去（fix14-prereq，合并报告 merge-r13-into-r14
+//! 风险点 5）。此前悬浮层里的 `CardRow` 读的是主窗委托的锚点（悬浮层里恒为空）：悬停中行提示变空时 R13-X3 的「DOM 现值相同
+//! 不写」短路照样生效（现值已被摘成 `None`），暂存的旧 `title` 移开时被 [`hide_tip`] 装回；悬停中改成新值时则直接写上属性，
+//! 系统气泡与自绘 tip 同时出现。
 //!
 //! 锁定穿透下 webview 收不到 mouseover，按住 Alt 时 w4-frame 在 mousemove 上调 [`show_tip_at_point`]
 //! 按坐标立即唤出（不等 350 ms）。
@@ -267,6 +273,21 @@ fn stash_native_title(target: &web_sys::Element) {
     }
 }
 
+/// 共用部件改原生 `title` 的入口：主窗 `app::delegates::set_native_title` 的悬浮层版，[`install_tips`] 经
+/// `crate::app::set_tip_host` 登记（见模块头）。元素正是当前锚点（计时中或 tip 已显示）时新值只进暂存、属性保持摘掉——
+/// 不叠系统气泡；提示变空即清空暂存，移开时 [`hide_tip`] 不再装回 hover 前的旧值。其余照常写 / 删属性。
+fn set_native_title(el: &web_sys::Element, title: Option<&str>) {
+    if is_anchor(el) {
+        STASHED_TITLE.with_borrow_mut(|s| *s = title.map(str::to_owned));
+        let _removed = el.remove_attribute("title");
+        return;
+    }
+    let _written = match title {
+        Some(t) => el.set_attribute("title", t),
+        None => el.remove_attribute("title"),
+    };
+}
+
 /// TS `showFor`。
 fn show_for(target: &web_sys::Element) {
     let Some(el) = tip_el() else {
@@ -373,6 +394,11 @@ pub(crate) fn install_tips() {
         return;
     };
     INSTALLED.set(true);
+    // 共用部件（CardRow）认锚点 / 改原生 title 走本窗口这份（回退开关开着时不登记：原生 title 照常直写）
+    crate::app::set_tip_host(crate::app::TipHost {
+        is_anchor,
+        set_title: set_native_title,
+    });
     let doc_target: &web_sys::EventTarget = doc.as_ref();
     let win_target: &web_sys::EventTarget = win.as_ref();
     add_listener(doc_target, "mouseover", true, on_over);
@@ -500,6 +526,58 @@ mod tests {
     fn int_px_writes_whole_pixels() {
         assert_eq!(int_px(90.0), "90px");
         assert_eq!(int_px(8.0), "8px");
+    }
+
+    /// fix14-prereq（merge-r13-into-r14 风险点 5，R13-X3 在悬浮层的同类）的接线锁（tip 委托与 DOM 跑不到原生单测里）。
+    /// 复现路径（修前）：悬浮层里悬停一行 `CardRow`（350 ms 后本委托摘下 `title` 暂存）→ 行数据原位重建、提示变空 →
+    /// `CardRow` 问 `crate::app::is_tip_anchor`，读的是主窗委托的锚点（悬浮层恒为空）→ `title_write_needed(false, None,
+    /// None)` 短路不写 → 移开时 [`hide_tip`] 见锚点没有 `title`，把暂存的旧值装回。现在：回退开关之外 [`install_tips`]
+    /// 把本模块的锚点与 [`set_native_title`] 登记给 `crate::app`，那两个入口先走登记的这一份；锚点上新值只进暂存。
+    #[test]
+    fn card_rows_ask_the_overlay_tip_delegate() {
+        fn body<'a>(prod: &'a str, head: &str) -> &'a str {
+            let at = &prod[prod.find(head).unwrap_or_else(|| panic!("缺 {head}"))..];
+            &at[..at.find("\n}\n").expect("函数结尾")]
+        }
+        let src = include_str!("tip.rs");
+        let prod = &src[..src.find("#[cfg(test)]").expect("测试段")];
+        let install = body(prod, "pub(crate) fn install_tips()");
+        let legacy = install.find("legacy()").expect("回退开关");
+        let hook = install
+            .find("crate::app::set_tip_host(crate::app::TipHost {")
+            .expect("登记本窗口的 tip 委托");
+        assert!(legacy < hook, "回退开关开着时不登记（原生 title 照常直写）");
+        assert!(install[hook..].contains("set_title: set_native_title"));
+
+        let set = body(
+            prod,
+            "fn set_native_title(el: &web_sys::Element, title: Option<&str>)",
+        );
+        let anchor = set.find("if is_anchor(el)").expect("先认锚点");
+        let stash = set
+            .find("STASHED_TITLE.with_borrow_mut(|s| *s = title.map(str::to_owned))")
+            .expect("锚点上新值只进暂存（变空即清空）");
+        let strip = set
+            .find("el.remove_attribute(\"title\")")
+            .expect("属性保持摘掉");
+        let done = set.find("return;").expect("锚点上不直写属性");
+        assert!(anchor < stash && stash < strip && strip < done);
+
+        let delegates = include_str!("../app/delegates.rs");
+        for head in [
+            "pub(crate) fn is_tip_anchor(",
+            "pub(crate) fn set_native_title(",
+        ] {
+            let at = &delegates[delegates.find(head).expect(head)..];
+            let first = at.lines().nth(1).unwrap_or_default();
+            assert!(
+                first.contains("if let Some(host) = TIP_HOST.get()"),
+                "{head} 先走本窗口登记的 tip 委托"
+            );
+        }
+        let card_row = include_str!("../components/card_row.rs");
+        assert!(card_row.contains("let hovered = crate::app::is_tip_anchor(&el);"));
+        assert!(card_row.contains("crate::app::set_native_title(&el, native.as_deref());"));
     }
 
     /// 锚点选择器与 TS `tipTarget` 逐字相同（四个属性，顺序无关）。
