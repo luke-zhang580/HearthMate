@@ -5,8 +5,9 @@ TS 原用例保留到 r15-del-ovl-ts 统一删除，两边并存期间同口径�
 
 **落点**
 
-- `cargo test -p xtask`：`xtask/src/locks/{overlay_ui,overlay_units,layout_locks,tokens,dom_i18n}.rs`（下表写作 `xtask locks::<模块>::<用例>`）。
-- `cargo test -p hm-contract`：`crates/hm-contract/tests/css_locks.rs`，共 7 条。这几条要用皮肤令牌派生（`skin_to_css_vars` / `derive_simple`）算对比度，放在 hm-contract 自己的集成测试里，xtask 就不必新增依赖。hm-contract 不依赖 regex，这几条的正则都是字面量或固定形状，改用子串比对或手写扫描。
+- `cargo test -p xtask`：`xtask/src/locks/{overlay_ui,overlay_units,layout_locks,tokens,dom_i18n,shell_fixes,copy}.rs`（下表写作 `xtask locks::<模块>::<用例>`）。
+- `cargo test -p hm-contract`：`crates/hm-contract/tests/css_locks.rs`，共 9 条。这几条要用皮肤令牌派生（`skin_to_css_vars` / `derive_simple`）算对比度，放在 hm-contract 自己的集成测试里，xtask 就不必新增依赖。hm-contract 不依赖 regex，这几条的正则都是字面量或固定形状，改用子串比对或手写扫描。
+- `cargo test -p hm-app`：`crates/hm-app/tests/settings_copy_locks.rs`，共 4 条。这几条要读宿主设置行表 `settings_ui_schema()`；TS 原来读的是 ts_contract 生成的对拍向量，随批 5 删除。
 
 **口径**
 
@@ -188,16 +189,67 @@ TS 原用例保留到 r15-del-ovl-ts 统一删除，两边并存期间同口径�
 | 第 2 档新增的悬浮层宿主节点都在                                                     | `xtask locks::dom_i18n::tier_2_overlay_host_nodes_present`                     | 改锚：查 hm-ui 悬浮层组件源码                                                                                            |
 | EN-17：宿主 HTML 的 CSP 不再放行 file:                                              | `xtask locks::dom_i18n::en_17_host_csp_has_no_file_scheme`                     | 改锚：查 hm-ui 两份 trunk 页的 CSP meta                                                                                  |
 
-### lightTileRowStates（3）、cssCascadeFixture（2）
+### lightTileRowStates（3）
 
-两份都靠 happy-dom 算层叠，按规约 §2.5 只能落 D2，共 5 条，不迁：
+| TS 用例                                                                                   | Rust 用例                                                                         | 处置                                                                                                                                                               |
+| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| IR-H2-02：浅色皮肤下卡图行三种行态的卡名、未知宝石「?」对比度 ≥4.5（全部预设 × 两个宿主） | `hm-contract tests/css_locks.rs::ir_h2_02_light_tile_row_states_reach_4_5`        | 改锚：TS 用例自带「按写明的选择器档位取值」的文本层叠，不是 happy-dom，整条可迁；悬浮层样式表顺序改看 hm-ui `boot.rs`，主窗读 `crates/hm-ui/index.html`（同 prep） |
+| IR-H2-02：反证——行态色压回 55% 黑底片时「象牙」下确实读不出                               | `hm-contract tests/css_locks.rs::ir_h2_02_counter_proof_black_backing_unreadable` | 等价                                                                                                                                                               |
+| IR-H2-02：上面核算的选择器咬得住 shared/cardRow 造出的真实行结构                          | —                                                                                 | D2（DOM 结构）                                                                                                                                                     |
 
-- IR-H2-02：浅色皮肤下卡图行三种行态的卡名、未知宝石「?」对比度 ≥4.5；
-- IR-H2-02：反证——行态色压回 55% 黑底片时「象牙」下确实读不出；
-- IR-H2-02：上面核算的选择器咬得住 shared/cardRow 造出的真实行结构；
-- NEW-overlay-03 两条：fixture 自身的缓存语义。
+### cssCascadeFixture（2）
+
+NEW-overlay-03 两条，锁的是 happy-dom 层叠夹具自身的缓存语义，夹具随 TS 删除。不迁，算入 D2。
+
+### 共享层 / 工具类里的文案锁（r15-test-ledger 台账记为「待迁·css」）
+
+`renderShellFixes`（prep 之后的行号；全部在 `xtask locks::shell_fixes::*`）：
+
+| TS 用例                                                                  | Rust 用例                                        | 处置                                                                                                                                                                |
+| ------------------------------------------------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P1-2：body.solo-panel 同时给出可拖标题栏与无边框窗内的圆角/边框/投影清零 | `p1_2_solo_panel_frame_reset_and_drag_header`    | 等价                                                                                                                                                                |
+| P2-21：交手阵容显隐交给 CSS :hover，重建 #bg-main 不再把展开态弄丢       | `p2_21_last_board_shown_by_css_hover`            | 改锚：`overlayBg/main.ts` 改看 hm-ui `overlay/bg/heroes.rs`。阵容浮层恒挂 `.bg-last-board`，不切 `hidden`；宽限用组上的 `linger` 类                                 |
+| P2-25：组卡器搜索框吃到深色输入框样式，且不改动战绩筛选区的行内尺寸      | `p2_25_search_input_dark_and_filters_unchanged`  | 等价                                                                                                                                                                |
+| X-07：组卡器标准过滤过期提示的文案                                       | `x_07_standard_sets_stale_copy`                  | 等价                                                                                                                                                                |
+| N02：卡组统计失败的两条文案齐备                                          | `n02_record_failed_copy`                         | 等价                                                                                                                                                                |
+| P2-26：组卡器结果行（<button>）拿到深色皮肤                              | `p2_26_builder_result_rows_skinned`              | 等价                                                                                                                                                                |
+| IR-E2-08：color-scheme:dark 只留 main.css 一份…                          | `ir_e2_08_color_scheme_only_in_main_css`         | 部分：只迁 CSS 一半，`skin.ts` 一半随 TS 删                                                                                                                         |
+| IR-H2-01：组卡器搜索结果行没有卡图贴底，卡名不得沿用「压卡图白字」色阶   | `ir_h2_01_builder_result_names_use_plain_text`   | 等价                                                                                                                                                                |
+| P2-27：名次分布柱按像素算高                                              | `p2_27_place_wall_fits_full_bar`                 | 部分：只迁 CSS 一半，柱高算法在 hm-ui `bg_stats.rs`                                                                                                                 |
+| P2-28：.panel-title 补 min-width:0，ellipsis 真正生效                    | `p2_28_panel_title_can_shrink`                   | 等价                                                                                                                                                                |
+| P2-29 的后继：面板行走 .row 五通道，屏上标记层走 .ohm-chip 胶囊          | `p2_29_rows_and_hand_marker_chips_stay_separate` | 等价                                                                                                                                                                |
+| P2-30：舞台有拖动手柄、被穿透白名单放行，CSS 不再写 max-width:100vw      | `p2_30_arena_stage_handle_and_whitelist`         | 部分：CSS 一半照搬；拖柄节点、拖拽落盘键、穿透白名单改看 hm-ui `arena/stage.rs`、`drag.rs`、`geometry.rs`。TS 接线（`bindDrag` / `arenaDraftStageRect` 调用点）随删 |
+| 留牌舞台：叠在展示牌上方、可拖、进入回合后由 duringMulligan 收起         | `mulligan_stage_above_cards_and_draggable`       | 部分：处理同上（改看 `stage/mulligan.rs`）；收起时机在宿主                                                                                                          |
+| P3：deck.source==='none' 不再显示成「自动检测」                          | `p3_deck_source_none_is_not_auto`                | 改锚：契约一半从 TS 生成物 `cards.ts` 改读 `hm-contract/src/types.rs` 的 `DeckSource` 三态                                                                          |
+| P2-30：舞台恒为 1.4H × H                                                 | —                                                | 无文本层断言（纯几何，已有 `geometry.rs` 原生用例）                                                                                                                 |
+
+其余文件：
+
+| TS 用例                                                                                      | Rust 用例                                                                         | 处置                                                                                                |
+| -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| uiMode「战场部件不吃鼠标 —— 否则会吞掉屏幕中央的游戏点击」                                   | `xtask locks::shell_fixes::board_widgets_ignore_pointer`                          | 等价（`slice(at, at + 2800)` 按 UTF-16 码元截）                                                     |
+| rendererI18nResidue「副标题 chip：图标走 <svg><use>…；locale 里也不留字符图标」              | `xtask locks::copy::locales_carry_no_glyph_icons`                                 | 部分：迁文案一半，DOM 一半由 hm-ui `sub_chips_follow_deck_ts_order` 承接                            |
+| rendererI18nResidue「D1-10：英文「{计数} 名词s」都有 .one 变体，调用点一律 fmtPlural」       | `xtask locks::copy::d1_10_counted_nouns_have_one_variant`                         | 改锚：文案一半照搬；调用点改扫 hm-ui：有 `.one` 的键不得走 `.fmt` / `.format` / `.format_or`        |
+| r7UiBUnits「IR2-G-20：设置行说明 ≤60 字…」                                                   | `hm-app tests/settings_copy_locks.rs::ir2_g_20_setting_hints_at_most_60_chars`    | 改锚：行表从 TS 对拍向量改读宿主 `settings_ui_schema()`                                             |
+| r7UiBUnits「IR2-G-20：确认框 / 状态行 / 设置说明不再列内部文件名」                           | `xtask locks::copy::ir2_g_20_copy_hides_internal_file_names`                      | 等价                                                                                                |
+| r7UiBUnits「IR2-G-20：带「实验」角标的行，标签里不再重复「实验性」」                         | `hm-app tests/settings_copy_locks.rs::ir2_g_20_badged_labels_do_not_repeat_badge` | 改锚：同上，读宿主行表                                                                              |
+| r7UiBUnits「IR2-E-34：两种复盘命名与图标可区分」                                             | `xtask locks::copy::ir2_e_34_replay_entries_are_named_apart`                      | 部分：迁文案一半                                                                                    |
+| rendererR5Units「IR-H2-10：三个键补 .one…」                                                  | `xtask locks::copy::ir_h2_10_one_variants_present`                                | 部分：迁文案一半，调用点随删                                                                        |
+| proxyPacHint「IR2-D-02 / IR2-G-20：代理行内提示 ≤60 字…」                                    | `xtask locks::copy::ir2_d_02_proxy_hint_short_and_current`                        | 等价                                                                                                |
+| proxyPacHint「IR2-D-02：「更多说明」两语种都在…」                                            | `hm-app tests/settings_copy_locks.rs::ir2_d_02_proxy_hint_more_explains_order`    | 改锚：读宿主行表                                                                                    |
+| proxyPacHint「IR2-D-02：契约注释与 README 写新口径…」                                        | `xtask locks::copy::ir2_d_02_contract_comment_and_readme_current`                 | 部分：TS 生成物 `settings.ts` 随删，只看真源 `types.rs` 与 README                                   |
+| copyR7a「IR2-D-11：对手面板「重逢战绩」主语是我方…」                                         | `xtask locks::copy::ir2_d_11_rematch_subject_is_me`                               | 等价                                                                                                |
+| copyR7a「IR2-D-12：「战棋时间窗」行的说明是时间窗自己的…」                                   | `hm-app tests/settings_copy_locks.rs::ir2_d_12_bg_time_slice_hint_is_its_own`     | 改锚：读宿主行表                                                                                    |
+| copyR7a「IR2-G-10：清除确认说明可撤销且撤销会重启…」                                         | `xtask locks::copy::ir2_g_10_undo_clear_has_own_copy`                             | 等价                                                                                                |
+| toolchainConfig「IR2-D-06 / D-07 / D-09：README 与设置提示的功能声明跟实现同口径…」          | `xtask locks::copy::ir2_d_06_d_07_d_09_readme_claims_match_impl`                  | 改锚：计数器数从 TS `counters.ts` 改读契约 `SPECIAL_COUNTER_IDS` 的长度                             |
+| licenseNotices「E1-13 / E1-14（D-11）：NOTICE 写明暴雪版权…」                                | `xtask locks::copy::e1_13_e1_14_notice_states_rights_and_sources`                 | 等价                                                                                                |
+| licenseNotices「F2-18 / C3-17：README 不再承诺战棋战斗模拟…」                                | `xtask locks::copy::f2_18_c3_17_readme_promises_no_combat_sim`                    | 等价                                                                                                |
+| installerHardening「IR-D-24：勾「删除应用程序数据」时一并删凭据管理器里的 HearthMate 凭据…」 | `xtask locks::copy::ir_d_24_uninstall_deletes_credentials`                        | 等价                                                                                                |
+| rendererReviewUi「战棋环境信息：每个环境项是 bg-chip，生命曲线独立于两行网格」               | —                                                                                 | 不迁：整条是 DOM 行为，没有文本层断言。hm-ui `env.rs` 的 `shop_chip_classes_follow_ts_order` 已覆盖 |
 
 ### 本族自测（非 TS 平移）
 
 - `xtask locks::rust_lex_skips_comments_chars_and_reads_raw_strings`：Rust 源码轻量词法的自测，确认注释、字符字面量、原始字符串处理正确。
+- `xtask locks::shell_fixes::utf16_window_counts_code_units`：按 UTF-16 码元截取的自测。
+- `xtask locks::copy::fill_keeps_unknown_placeholders`：模板填充自测，并检查 `PLURAL_EXEMPT` 白名单无重复键。
 - `hm-contract tests/css_locks.rs::selector_subset_matches_like_the_dom`：简单选择器匹配器的自测。
