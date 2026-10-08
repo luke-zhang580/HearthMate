@@ -22,7 +22,7 @@ use super::build_genpool::jsre::{self, js_trim, js_trim_end, split_crlf};
 use super::build_genpool::{node, sha256};
 
 /// 仓库根下的声明文件名（也是安装包资源目录里的文件名）。
-const THIRD_PARTY_NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
+pub(crate) const THIRD_PARTY_NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
 
 /// 声明覆盖的目标：安装包只出 Windows x64（msvc）。about.toml 的 `targets` 与此一致。
 const NOTICES_TARGET: &str = "x86_64-pc-windows-msvc";
@@ -671,6 +671,13 @@ fn notices_problems(
         }
     }
     problems
+}
+
+/// verify-production-build「许可与声明」一节的核对（JS `noticesProblems({ notices, cargoLock })`，不带 metadata）：
+/// 不调 cargo，「只改特性、锁不变」那一层由 `notices --check` 按 Windows 依赖闭包核。
+pub(crate) fn lock_sync_problems(notices: &str, cargo_lock: &str) -> crate::Result<Vec<String>> {
+    let checks = Checks::new()?;
+    Ok(notices_problems(Some(notices), cargo_lock, None, &checks))
 }
 
 /// 按声明文件的排版给多行文本加三格缩进（空行保持为空）。

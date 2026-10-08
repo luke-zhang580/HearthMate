@@ -92,7 +92,7 @@ thread_local! {
     /// hover 期间摘下的原生 `title`
     static STASHED_TITLE: RefCell<Option<String>> = const { RefCell::new(None) };
     /// 350 ms 出 tip 的计时
-    static TIMER: Cell<Option<TimeoutHandle>> = const { Cell::new(None) };
+    static TIMER: Cell<Option<crate::timers::Timer>> = const { Cell::new(None) };
     /// 委托已装（[`install_tips`] 幂等）
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
@@ -303,7 +303,7 @@ fn on_over(ev: web_sys::Event) {
     }
     hide_tip();
     ANCHOR.with_borrow_mut(|a| *a = Some(target.clone()));
-    let armed = set_timeout_with_handle(
+    let armed = crate::timers::timeout(
         move || {
             TIMER.set(None);
             show_for(&target);

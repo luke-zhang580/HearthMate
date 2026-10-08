@@ -209,7 +209,7 @@ fn flip(pending: &mut Vec<PendingFlip>, card_id: &str, vm_excluded: bool) {
 pub(super) struct SecretToggle {
     pending: RwSignal<Vec<PendingFlip>>,
     /// 回滚定时器（同一时刻只有一个；组件卸载时清掉）
-    timer: StoredValue<Option<TimeoutHandle>>,
+    timer: StoredValue<Option<crate::timers::Timer>>,
 }
 
 impl SecretToggle {
@@ -243,7 +243,7 @@ impl SecretToggle {
     fn arm_rollback(self) {
         self.clear_timer();
         let pending = self.pending;
-        let handle = set_timeout_with_handle(
+        let handle = crate::timers::timeout(
             move || {
                 // 组件已卸载时信号已释放：try_update 返回 None，不 panic
                 let _ = pending.try_update(Vec::clear);

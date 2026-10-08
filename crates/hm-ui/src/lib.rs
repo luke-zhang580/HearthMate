@@ -31,6 +31,7 @@ mod perf;
 mod skin;
 mod state;
 mod status;
+mod timers;
 mod ui_text;
 mod value_de;
 

@@ -164,14 +164,14 @@ struct ArenaMemory {
 
 thread_local! {
     static MEMORY: RefCell<ArenaMemory> = RefCell::new(ArenaMemory::default());
-    static REFETCH_TIMER: RefCell<Option<TimeoutHandle>> = const { RefCell::new(None) };
+    static REFETCH_TIMER: RefCell<Option<crate::timers::Timer>> = const { RefCell::new(None) };
     /// 当前挂载的那一页的信号（NEW-hmui-b1-12）：拉取回包 / 去抖定时器到点时写**此刻**挂着的页面，不写调度时捕获
     /// 的旧页（切走又在 150 ms 内切回时，旧定时器的结果此前只写进已释放的旧信号）
     static MOUNTED: Cell<Option<ArenaStore>> = const { Cell::new(None) };
     /// 参考榜「拉取中」计时（IR2-E-39 r8）：同 TS 模块级状态，切页往返不重置
     static REF_RETRY: RefCell<RefRetryClock> = RefCell::new(RefRetryClock::default());
     /// 「拉取中」到点重画的定时器（TS `arenaRefStallTimer`，同时只挂一个）
-    static REF_STALL_TIMER: RefCell<Option<TimeoutHandle>> = const { RefCell::new(None) };
+    static REF_STALL_TIMER: RefCell<Option<crate::timers::Timer>> = const { RefCell::new(None) };
 }
 
 /// 页面信号（`Copy`，可放进视图闭包）；初值取 [`ArenaMemory`]。
@@ -259,7 +259,7 @@ fn schedule_refetch(ctx: AppCtx) {
             handle.clear();
         }
     });
-    let handle = set_timeout_with_handle(
+    let handle = crate::timers::timeout(
         move || {
             REFETCH_TIMER.with_borrow_mut(|t| *t = None);
             if ctx.tab.with_untracked(|t| matches!(t, Tab::Arena)) {
@@ -1649,7 +1649,7 @@ fn arm_ref_stall_timer(st: ArenaStore, wait_ms: f64) {
     if REF_STALL_TIMER.with_borrow(Option::is_some) {
         return;
     }
-    let handle = set_timeout_with_handle(
+    let handle = crate::timers::timeout(
         move || {
             REF_STALL_TIMER.with_borrow_mut(|t| *t = None);
             let (changed, next) = REF_RETRY.with_borrow_mut(|c| c.tick(js_sys::Date::now()));

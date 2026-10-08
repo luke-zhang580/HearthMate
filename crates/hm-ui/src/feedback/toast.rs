@@ -130,7 +130,7 @@ thread_local! {
     static STORE: Cell<Option<Store>> = const { Cell::new(None) };
     static NEXT_ID: Cell<u64> = const { Cell::new(1) };
     static ACTIONS: RefCell<HashMap<u64, Rc<dyn Fn()>>> = RefCell::new(HashMap::new());
-    static TIMERS: RefCell<HashMap<u64, TimeoutHandle>> = RefCell::new(HashMap::new());
+    static TIMERS: RefCell<HashMap<u64, crate::timers::Timer>> = RefCell::new(HashMap::new());
 }
 
 fn clear_timer(id: u64) {
@@ -141,7 +141,7 @@ fn clear_timer(id: u64) {
 
 fn arm(id: u64, duration_ms: u32) {
     clear_timer(id);
-    match set_timeout_with_handle(
+    match crate::timers::timeout(
         move || remove(id),
         Duration::from_millis(u64::from(duration_ms)),
     ) {
@@ -311,7 +311,7 @@ pub fn ToastHost(tr: Tr) -> impl IntoView {
     STORE.set(Some(Store { items }));
     on_cleanup(|| {
         STORE.set(None);
-        let timers: Vec<TimeoutHandle> =
+        let timers: Vec<crate::timers::Timer> =
             TIMERS.with_borrow_mut(|t| t.drain().map(|(_, h)| h).collect());
         for handle in timers {
             handle.clear();

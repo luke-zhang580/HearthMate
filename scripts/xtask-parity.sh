@@ -25,7 +25,10 @@
 # 「信息」用例（异常输入：缺参数值、未知参数；r10 验收已列「异常输入差异」）只打印差异，不计入退出码。
 # 「报错」用例（r14-xtask-port）：JS 一侧以未捕获异常失败（stderr 是 V8 的栈），xtask 一侧打印
 # `[xtask <任务>] <正文>`——比退出码、stdout、产出，stderr 只要求「xtask 报错行之前的内容是 JS stderr 的开头」且
-# 「JS stderr 里含 `Error: <同一段正文>`」，计入退出码。
+# 「JS stderr 里含 `Error: <同一段正文>`」（r14-xtask-verify 起也认 `AssertionError [ERR_ASSERTION]: <正文>` 一类
+# 带错误码的写法：node:assert 抛的是它），计入退出码。
+# 「自动」用例（r14-xtask-verify）：结果取决于检出状态（如本检出有没有构建产物）——JS 一侧退出 0 按「对拍」比，
+# 否则按「报错」比，计入退出码。
 #
 # 用例选项（run_case）：--file <产出>（见下）；--env K=V / --unset K（两侧同样设 / 删环境变量）；
 # --sandbox <模板目录>（两侧各在模板的一份新拷贝里跑，拷贝放在同一路径 <OUT>/<id>/sandbox，跑完挪到
@@ -106,7 +109,7 @@ changed_lines() {
   tail -n +3 "$1" | grep -c '^[-+]'
 }
 
-# run_case <id> <compare|error|info> <JS 脚本> <xtask 任务> [选项…] -- [参数…]
+# run_case <id> <compare|error|auto|info> <JS 脚本> <xtask 任务> [选项…] -- [参数…]
 #
 # --file：该用例会写出的文件（相对仓库根或绝对路径）。跑之前先备份原文件；每一侧跑完立刻把产出收进
 # <OUT>/<id>/<js|xt>.files/<序号>，再还原原文件（原来没有就删掉），所以两侧看到的起点相同、仓库不留痕。
@@ -151,7 +154,7 @@ run_case() {
       extra+=" [$kv]"
     done
     [ ${#unsets[@]} -gt 0 ] && extra+=" [unset ${unsets[*]}]"
-    printf '  %-26s %-7s node scripts/%s ⇄ xtask %s %s%s\n' "$id" "$mode" "$script" "$task" "${args[*]}" "$extra"
+    printf '  %-30s %-7s node scripts/%s ⇄ xtask %s %s%s\n' "$id" "$mode" "$script" "$task" "${args[*]}" "$extra"
     return 0
   fi
 
@@ -183,20 +186,25 @@ run_case() {
     done
   done
 
-  local problems=() cj cx stream a b t n=0
+  local problems=() cj cx stream a b t n=0 judge=$mode
   cj=$(cat "$dir/js.code")
   cx=$(cat "$dir/xt.code")
+  # 「自动」：JS 成功按对拍比，失败按报错比
+  if [ "$mode" = auto ]; then
+    if [ "$cj" = 0 ]; then judge=compare; else judge=error; fi
+  fi
   if [ "$cj" = '?' ] || [ "$cx" = '?' ]; then problems+=("有一侧没跑起来（见 *.stderr）"); fi
   [ "$cj" = "$cx" ] || problems+=("退出码 js=$cj xtask=$cx")
   for stream in stdout stderr; do
-    [ "$mode" = error ] && [ "$stream" = stderr ] && continue
+    [ "$judge" = error ] && [ "$stream" = stderr ] && continue
     if ! cmp -s "$dir/js.$stream" "$dir/xt.$stream"; then
       diff -u --label "js.$stream" --label "xtask.$stream" "$dir/js.$stream" "$dir/xt.$stream" >"$dir/$stream.diff"
       problems+=("$stream $(changed_lines "$dir/$stream.diff") 行不同")
     fi
   done
-  if [ "$mode" = error ]; then
-    # xtask：[xtask <任务>] 之前的行（告警）+ 报错正文（去掉前缀）；JS：告警 + V8 栈（含 `Error: <正文>`）
+  if [ "$judge" = error ]; then
+    # xtask：[xtask <任务>] 之前的行（告警）+ 报错正文（去掉前缀）；JS：告警 + V8 栈（含 `Error: <正文>`，
+    # node:assert 抛的是 `AssertionError [ERR_ASSERTION]: <正文>`）
     local xt_pre xt_msg js_err
     xt_pre=$(awk '/^\[xtask [^]]*\] /{exit} {print}' "$dir/xt.stderr")
     xt_msg=$(awk 'f{print; next} /^\[xtask [^]]*\] /{sub(/^\[xtask [^]]*\] /, ""); f=1; print}' "$dir/xt.stderr")
@@ -204,8 +212,8 @@ run_case() {
     [ "$cj" != 0 ] || problems+=("报错用例 JS 一侧没有失败")
     if [ -z "$xt_msg" ]; then
       problems+=("xtask 一侧 stderr 没有 [xtask …] 报错行")
-    elif [[ "$js_err" != *"Error: $xt_msg"* ]]; then
-      problems+=("JS 的 stderr 里找不到「Error: <xtask 报错正文>」")
+    elif [[ "$js_err" != *"Error: $xt_msg"* && "$js_err" != *"Error ["*"]: $xt_msg"* ]]; then
+      problems+=("JS 的 stderr 里找不到「Error: <xtask 报错正文>」（或 AssertionError [ERR_ASSERTION]: …）")
     fi
     [[ "$js_err" == "$xt_pre"* ]] || problems+=("报错之前的 stderr（告警）不同")
   fi
@@ -252,8 +260,9 @@ run_case() {
 # ── 用例 ──────────────────────────────────────────────────────────────────────────
 # 写成函数：--list 与真跑共用同一张表。夹具路径都在 $PREP 下，由 prepare 准备。
 cases() {
-  local version
+  local version root_commit
   version=$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' package.json | head -n 1)
+  root_commit=$(git rev-list --max-parents=0 HEAD | tail -n 1)
 
   # 门禁类
   run_case lint-attrs compare rust-lint-attrs.mjs lint-attrs --
@@ -276,6 +285,10 @@ cases() {
   run_case ui-size-no-overlay-html compare check-ui-size.mjs ui-size -- --dist "$PREP/ui-dist-no-overlay-html"
   run_case ui-size-leak compare check-ui-size.mjs ui-size -- --dist "$PREP/ui-dist-leak"
   run_case ui-size-base compare check-ui-size.mjs ui-size -- --dist "$PREP/ui-dist-ok" --base HEAD
+  # R13-X7：基线无预算文件（取仓库的根提交）→ 明说跳过并记一条预警；预算副本悄悄放宽主窗 step → 相对 HEAD 逐处报改动
+  run_case ui-size-base-missing compare check-ui-size.mjs ui-size -- --dist "$PREP/ui-dist-ok" --base "$root_commit"
+  run_case ui-size-base-loose compare check-ui-size.mjs ui-size -- \
+    --dist "$PREP/ui-dist-ok" --budget "$PREP/ui-budget-loose.json" --base HEAD
   run_case ui-size-bad-budget compare check-ui-size.mjs ui-size -- \
     --dist "$PREP/ui-dist-ok" --budget "$PREP/ui-budget-bad.json"
   run_case ui-size-update compare check-ui-size.mjs ui-size --file "$PREP/ui-budget.json" -- \
@@ -372,6 +385,34 @@ cases() {
     --sandbox "$PREP/sb-stage-stale-no-ui" --tree dist/tauri --
   run_case stage-source-comment info stage-tauri-frontend.mjs stage-tauri \
     --sandbox "$PREP/sb-stage-source" --tree dist/tauri --
+  # r14-ovl-trial：悬浮层试用页 overlay.html 与悬浮层包随包（成功路径已在上面各用例的整棵比里）；切回 TS 主窗时
+  # live 里的根 overlay.html 被清；缺页 / 缺悬浮层样式 / 引导脚本不带 data-entry / 悬浮层页 CSP 走样即红
+  run_case stage-ts-clears-overlay compare stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-ts-ovl" --tree dist/tauri --
+  run_case stage-overlay-missing error stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-ovl-missing" --tree dist/tauri --
+  run_case stage-overlay-no-style error stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-ovl-style" --tree dist/tauri --
+  run_case stage-overlay-no-entry error stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-ovl-entry" --tree dist/tauri --
+  run_case stage-overlay-csp error stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-ovl-csp" --tree dist/tauri --
+
+  # verify-production-build（r14-xtask-verify）：沙箱 = 仓库真源文件（清单 / 版本 / 许可 / 安装器钩子 / data 与 locales 的
+  # 版本库文件 / 三份 CSP 源页）+ 假的 TS 产物树与 hm-ui 产物；成功路径比一行输出，失败路径按「报错」比（JS 是
+  # AssertionError / Error 的栈）。verify-build-repo 在本检出上跑：有没有构建产物都行（「自动」判定）
+  local vb=$PREP/sb-vb
+  run_case verify-build-repo auto verify-production-build.mjs verify-production-build --
+  run_case verify-build-ok compare verify-production-build.mjs verify-production-build --sandbox "$vb" --
+  run_case verify-build-minified compare verify-production-build.mjs verify-production-build --sandbox "$vb-minified" --
+  run_case verify-build-dev-comment compare verify-production-build.mjs verify-production-build --sandbox "$vb-dev" --
+  run_case verify-build-ts-main compare verify-production-build.mjs verify-production-build --sandbox "$vb-ts-main" --
+  local v
+  for v in no-git lock-version snapshot-big hooks forbidden notices-stale missing-product zombie bad-import \
+    html-entry dist-main main-url csp-src csp-host csp-overlay-src csp-dist inline-script no-ui no-overlay-page \
+    no-overlay-pkg overlay-not-wasm glue-no-default; do
+    run_case "verify-build-$v" error verify-production-build.mjs verify-production-build --sandbox "$vb-$v" --
+  done
 
   # 信息：异常输入（报错文本两侧可能不同，只看不判）
   run_case golden-base-missing info golden-diff-check.mjs golden-diff -- --base
@@ -430,7 +471,11 @@ prepare_fixtures() {
   printf '\0asm %s/crates/hm-contract/src/lib.rs' "$ROOT" >"$PREP/ui-dist-leak/hm-ui-0123456789abcdef_bg.wasm"
   cp crates/hm-ui/size-budget.json "$PREP/ui-budget.json"
   sed '0,/"max": [0-9]*,/s//"max": 1,/' crates/hm-ui/size-budget.json >"$PREP/ui-budget-bad.json"
+  # R13-X7：只改主窗 step（25000 → 50000）的副本——自检照过，--base HEAD 应报 packages.main.step 被改动
+  sed '0,/"step": 25000,/s//"step": 50000,/' crates/hm-ui/size-budget.json >"$PREP/ui-budget-loose.json"
+  grep -q '"step": 50000,' "$PREP/ui-budget-loose.json" || die "准备 ui-budget-loose.json 失败（预算文件里没有 \"step\": 25000）"
   prepare_ui_fixtures
+  prepare_verify_fixtures
   # 卡牌夹具：只在选中了用到它的用例时准备
   if selected genpool-dry-run || selected genpool-write || selected rule-fixture-offline; then
     if [ -n "${HM_PARITY_CARDS:-}" ]; then
@@ -485,7 +530,8 @@ fake_ts_dist() {
 }
 
 # hm-ui 产物（trunk 形状）：<页面写法> quoted = 带引号（debug 档不压缩的形状）、minified = release 去引号、
-# source = crates/hm-ui/index.html 原文（含 HTML 注释）插入引导脚本
+# source = crates/hm-ui/index.html 原文（含 HTML 注释）插入引导脚本。悬浮层页一律是 crates/hm-ui/overlay.html 原文
+# （trunk copy-file 原样拷，r14-ovl-trial 起随包并自检）
 fake_ui_dist() {
   local d=$1/crates/hm-ui/dist style=$2 csp js=hm-ui-0123456789abcdef.js wasm=hm-ui-0123456789abcdef_bg.wasm
   csp=$(sed -n 's/.*content="\([^"]*default-src[^"]*\)".*/\1/p' crates/hm-ui/index.html | head -n 1)
@@ -505,11 +551,11 @@ fake_ui_dist() {
   printf 'export { initSync, __wbg_init as default };\n' >"$d/$js"
   printf '\0asm' >"$d/$wasm"
   local f
-  for f in tokens components-main main overlay; do printf ':root{}\n' >"$d/styles/$f.css"; done
+  for f in tokens components-main main components-overlay overlay; do printf ':root{}\n' >"$d/styles/$f.css"; done
   printf '<svg></svg>\n' >"$d/icons.svg"
   printf 'jpg' >"$d/assets/skins/texture-1.jpg"
-  printf '<!doctype html>\n' >"$d/overlay.html"
-  printf '// overlay\n' >"$d/hm-ui-overlay.js"
+  cp crates/hm-ui/overlay.html "$d/overlay.html"
+  printf 'export { initSync, __wbg_init as default };\n' >"$d/hm-ui-overlay.js"
   printf '\0asm' >"$d/hm-ui-overlay_bg.wasm"
   printf '{}' >"$d/fixtures/deck-frame.json"
   printf '{}' >"$d/samples/appstate.sample.json"
@@ -549,6 +595,7 @@ STUB
   mkdir -p "$PREP/sb-stage-republish/dist/tauri/renderer/js"
   printf 'old-index' >"$PREP/sb-stage-republish/dist/tauri/renderer/index.html"
   printf 'old-wasm-index' >"$PREP/sb-stage-republish/dist/tauri/index.html"
+  printf 'old-wasm-overlay' >"$PREP/sb-stage-republish/dist/tauri/overlay.html"
   printf 'old' >"$PREP/sb-stage-republish/dist/tauri/hm-ui-fedcba9876543210_bg.wasm"
   printf 'stale' >"$PREP/sb-stage-republish/dist/tauri/renderer/js/stale.js"
 
@@ -589,6 +636,184 @@ STUB
   sed -i 's#<script type="module" src="/boot.js"[^>]*></script>##' \
     "$PREP/sb-stage-stale-no-ui/crates/hm-ui/dist/index.html"
   touch -d '2026-01-01 00:00:00' "$PREP/sb-stage-stale-no-ui/crates/hm-ui/dist/index.html"
+
+  # r14-ovl-trial：TS 主窗回退时 live 里上一次装配的根 overlay.html / 悬浮层包要被清；缺悬浮层页 / 缺悬浮层样式 /
+  # 引导脚本不带 data-entry / 悬浮层页 CSP 走样（只换 meta 那处：节首注释里也写着 'wasm-unsafe-eval'）
+  cp -a "$PREP/sb-stage-ts" "$PREP/sb-stage-ts-ovl"
+  mkdir -p "$PREP/sb-stage-ts-ovl/dist/tauri"
+  printf 'old-wasm-overlay' >"$PREP/sb-stage-ts-ovl/dist/tauri/overlay.html"
+  printf 'old-glue' >"$PREP/sb-stage-ts-ovl/dist/tauri/hm-ui-overlay.js"
+  cp -a "$PREP/sb-stage" "$PREP/sb-stage-ovl-missing"
+  rm "$PREP/sb-stage-ovl-missing/crates/hm-ui/dist/overlay.html"
+  cp -a "$PREP/sb-stage" "$PREP/sb-stage-ovl-style"
+  rm "$PREP/sb-stage-ovl-style/crates/hm-ui/dist/styles/components-overlay.css"
+  cp -a "$PREP/sb-stage" "$PREP/sb-stage-ovl-entry"
+  sed -i '/data-entry="overlay"/d' "$PREP/sb-stage-ovl-entry/crates/hm-ui/dist/overlay.html"
+  grep -q 'data-entry' "$PREP/sb-stage-ovl-entry/crates/hm-ui/dist/overlay.html" && die "沙箱 sb-stage-ovl-entry 删不掉 data-entry"
+  cp -a "$PREP/sb-stage" "$PREP/sb-stage-ovl-csp"
+  sed -i "s/script-src 'self' 'wasm-unsafe-eval'/script-src 'self' 'unsafe-eval'/" \
+    "$PREP/sb-stage-ovl-csp/crates/hm-ui/dist/overlay.html"
+  grep -q "script-src 'self' 'unsafe-eval'" "$PREP/sb-stage-ovl-csp/crates/hm-ui/dist/overlay.html" ||
+    die "沙箱 sb-stage-ovl-csp 改不了悬浮层页 CSP"
+}
+
+# verify-production-build 的夹具（r14-xtask-verify）：沙箱模板 <PREP>/sb-vb 与它的各个变体 <PREP>/sb-vb-<名>。
+
+# TS 两棵树（批 5 删）：源码树只看 .ts 文件名（.d.ts 与 shared/generated/ 不产 .js），产物树一一对应；两份宿主页取
+# src/renderer 的真页（只引各自的入口脚本）；相对 import 含静态 from / 副作用 import / 动态 import()，都能原样落到文件
+fake_verify_ts_build() {
+  local sb=$1 f
+  for f in shared/i18n shared/contract/types shared/generated/AppState renderer/src/app.entry renderer/src/app \
+    renderer/src/overlay.entry renderer/src/overlay; do
+    mkdir -p "$(dirname "$sb/src/$f")"
+    printf 'export {};\n' >"$sb/src/$f.ts"
+  done
+  printf 'export {};\n' >"$sb/src/shared/env.d.ts"
+  printf 'export {};\n' >"$sb/src/renderer/src/types.d.ts"
+  mkdir -p "$sb/dist/shared/contract" "$sb/dist/renderer/js" "$sb/dist/renderer/styles"
+  cp src/renderer/index.html src/renderer/overlay.html "$sb/dist/renderer/"
+  printf "import { start } from './app.js';\nstart();\n" >"$sb/dist/renderer/js/app.entry.js"
+  printf "import { t } from '../../shared/i18n.js';\nimport './overlay.js';\nexport const start = () => t;\n" \
+    >"$sb/dist/renderer/js/app.js"
+  printf "import { mount } from './overlay.js';\nmount();\n" >"$sb/dist/renderer/js/overlay.entry.js"
+  printf "export const mount = () => import('../../shared/i18n.js');\n" >"$sb/dist/renderer/js/overlay.js"
+  for f in tokens components-main components-overlay main overlay; do
+    printf ':root{}\n' >"$sb/dist/renderer/styles/$f.css"
+  done
+  printf '{"type":"module"}\n' >"$sb/dist/shared/package.json"
+  printf "export * from './contract/types.js';\nexport const t = 1;\n" >"$sb/dist/shared/i18n.js"
+  printf 'export declare const t: number;\n' >"$sb/dist/shared/i18n.d.ts"
+  printf '{}' >"$sb/dist/shared/i18n.js.map"
+  printf 'export const TYPES = 1;\n' >"$sb/dist/shared/contract/types.js"
+}
+
+# hm-ui 产物（两个入口页 + 两个包 + 样式 / 图标 / 纹理）：<主窗页写法> quoted = 带引号、minified = release 去引号、
+# dev = trunk dev 档（源码页原样保留 HTML 注释、注入引导脚本，另加一段写着字面 <script> 的说明注释）。悬浮层页取
+# crates/hm-ui/overlay.html 原文（trunk copy-file 原样拷）
+fake_verify_ui_dist() {
+  local d=$1/crates/hm-ui/dist style=$2 csp js=hm-ui-0123456789abcdef.js wasm=hm-ui-0123456789abcdef_bg.wasm f
+  csp=$(sed -n 's/.*content="\([^"]*default-src[^"]*\)".*/\1/p' crates/hm-ui/index.html | head -n 1)
+  [ -n "$csp" ] || die "读不出 crates/hm-ui/index.html 的 CSP"
+  rm -rf "$d"
+  mkdir -p "$d/styles" "$d/assets/skins" "$d/fixtures" "$d/locales"
+  case "$style" in
+    minified)
+      printf '<!doctype html><html lang=zh-CN><meta charset=utf-8><meta content="%s" http-equiv=Content-Security-Policy><title>HearthMate</title><link href=data:, rel=icon><script data-hm-boot data-js=/%s data-wasm=/%s src=/boot.js type=module></script><link crossorigin href=/%s integrity=sha384-x rel=modulepreload><link as=fetch crossorigin href=/%s rel=preload type=application/wasm></head><body></body></html>' \
+        "$csp" "$js" "$wasm" "$js" "$wasm" >"$d/index.html"
+      ;;
+    dev)
+      {
+        printf '<!-- 说明：trunk 默认注入内联 <script type="module">，这里改成外链 -->\n'
+        sed "s#</head>#<script type=\"module\" src=\"/boot.js\" data-hm-boot data-js=\"/$js\" data-wasm=\"/$wasm\"></script><link rel=\"modulepreload\" href=\"/$js\" crossorigin></head>#" \
+          crates/hm-ui/index.html
+      } >"$d/index.html"
+      grep -q 'data-hm-boot' "$d/index.html" || die "dev 档主窗页没注入引导脚本（crates/hm-ui/index.html 没有 </head>？）"
+      ;;
+    *)
+      printf '<!doctype html>\n<html lang="zh-CN">\n  <head>\n    <meta charset="utf-8" />\n    <meta\n      http-equiv="Content-Security-Policy"\n      content="%s"\n    />\n    <link rel="stylesheet" href="./styles/tokens.css" />\n    <script type="module" src="/boot.js" data-hm-boot data-js="/%s" data-wasm="/%s"></script>\n    <link rel="modulepreload" href="/%s" crossorigin>\n  </head>\n  <body></body>\n</html>\n' \
+        "$csp" "$js" "$wasm" "$js" >"$d/index.html"
+      ;;
+  esac
+  cp crates/hm-ui/overlay.html "$d/overlay.html"
+  printf '// boot\n' >"$d/boot.js"
+  printf 'export { initSync, __wbg_init as default };\n' >"$d/$js"
+  printf 'export { initSync, __wbg_init as default };\n' >"$d/hm-ui-overlay.js"
+  printf '\0asm\001' >"$d/$wasm"
+  printf '\0asm\001' >"$d/hm-ui-overlay_bg.wasm"
+  for f in tokens components-main main components-overlay overlay; do printf ':root{}\n' >"$d/styles/$f.css"; done
+  printf '<svg></svg>\n' >"$d/icons.svg"
+  printf 'jpg' >"$d/assets/skins/texture-1.jpg"
+  printf '{}' >"$d/fixtures/overlay-replay.json"
+  printf '{}' >"$d/locales/zh-CN.json"
+}
+
+# 沙箱模板：受控脚本 + verify 读的仓库真文件 + 假产物；data / locales 进沙箱自己的版本库索引（git ls-files 走真路径），
+# 另放一个未跟踪的草稿 data/archetypes.draft.json（有 git 时不该进核对；no-git 变体里退回整目录扫描就会报它）
+make_verify_sandbox() {
+  local sb=$1 hooks f
+  make_sandbox "$sb"
+  hooks=$(sed -n 's/.*"installerHooks": *"\([^"]*\)".*/\1/p' crates/hm-app/tauri.conf.json | head -n 1)
+  [ -n "$hooks" ] || die "读不出 tauri.conf.json 的 installerHooks"
+  for f in Cargo.toml Cargo.lock package.json package-lock.json LICENSE NOTICE THIRD-PARTY-NOTICES.txt \
+    "crates/hm-app/$hooks" src/renderer/index.html crates/hm-ui/index.html crates/hm-ui/overlay.html; do
+    mkdir -p "$(dirname "$sb/$f")"
+    cp "$f" "$sb/$f" || die "准备沙箱 $sb 时缺 $f"
+  done
+  git ls-files -z -- data locales | xargs -0 cp --parents -t "$sb"
+  fake_verify_ts_build "$sb"
+  fake_verify_ui_dist "$sb" quoted
+  { git -c init.defaultBranch=parity init -q "$sb" && git -C "$sb" add -- data locales; } ||
+    die "沙箱 $sb 建版本库索引失败"
+  printf '{}\n' >"$sb/data/archetypes.draft.json"
+}
+
+# 从模板拷一份变体，打印它的路径
+verify_variant() {
+  local to=$PREP/sb-vb-$1
+  rm -rf "$to"
+  cp -a "$PREP/sb-vb" "$to"
+  printf '%s' "$to"
+}
+
+prepare_verify_fixtures() {
+  local s hooks js=hm-ui-0123456789abcdef.js
+  hooks=$(sed -n 's/.*"installerHooks": *"\([^"]*\)".*/\1/p' crates/hm-app/tauri.conf.json | head -n 1)
+  make_verify_sandbox "$PREP/sb-vb"
+  # 通过：release 去引号的主窗页；dev 档带注释的主窗页；TS 主窗（没有 hm-ui 产物也不看）
+  s=$(verify_variant minified) && fake_verify_ui_dist "$s" minified
+  s=$(verify_variant dev) && fake_verify_ui_dist "$s" dev
+  s=$(verify_variant ts-main)
+  sed -i '0,/"url": "index.html"/s//"url": "renderer\/index.html"/' "$s/crates/hm-app/tauri.conf.json"
+  grep -q '"url": "renderer/index.html"' "$s/crates/hm-app/tauri.conf.json" || die "改不了 ts-main 变体的主窗 url"
+  rm -rf "$s/crates/hm-ui/dist"
+  # 失败：清单 / 快照 / 安装器 / 随包资源 / 声明
+  s=$(verify_variant no-git) && rm -rf "$s/.git"
+  s=$(verify_variant lock-version)
+  sed -i '0,/"version": "[^"]*"/s//"version": "0.0.0-parity"/' "$s/package-lock.json"
+  s=$(verify_variant snapshot-big) && truncate -s 4M "$s/data/cards-snapshot-zhCN.json.gz"
+  s=$(verify_variant hooks) && sed -i 's/NSIS_HOOK_POSTUNINSTALL/NSIS_HOOK_PARITY/g' "$s/crates/hm-app/$hooks"
+  s=$(verify_variant forbidden) && printf '// test\n' >"$s/data/rules/x.test.js"
+  s=$(verify_variant notices-stale)
+  printf '\n[[package]]\nname = "zzz-parity"\nversion = "0.0.1"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n' \
+    >>"$s/Cargo.lock"
+  # 失败：TS 产物树（缺文件 / 多余文件 / 解析不到的 import / 宿主页引错入口 / 残留 dist/main）
+  s=$(verify_variant missing-product) && rm -f "$s/dist/renderer/js/overlay.js"
+  s=$(verify_variant zombie) && printf 'export {};\n' >"$s/dist/shared/stale.js"
+  s=$(verify_variant bad-import) && printf "import './gone';\n" >>"$s/dist/renderer/js/app.js"
+  s=$(verify_variant html-entry) && sed -i 's#\./js/app\.entry\.js#./js/app.js#' "$s/dist/renderer/index.html"
+  s=$(verify_variant dist-main) && mkdir -p "$s/dist/main"
+  # 失败：主窗开关取值不认识（plain Error）、三份 CSP 不同源、hm-ui 产物
+  s=$(verify_variant main-url)
+  sed -i '0,/"url": "index.html"/s//"url": "wasm\/index.html"/' "$s/crates/hm-app/tauri.conf.json"
+  s=$(verify_variant csp-src) && sed -i "s/script-src 'self' 'wasm-unsafe-eval';/script-src 'self';/" \
+    "$s/crates/hm-ui/index.html"
+  s=$(verify_variant csp-host) && sed -i 's# https://asset\.localhost;#;#' "$s/crates/hm-app/tauri.conf.json"
+  s=$(verify_variant csp-overlay-src) && sed -i "s/script-src 'self' 'wasm-unsafe-eval';/script-src 'self';/" \
+    "$s/crates/hm-ui/overlay.html"
+  s=$(verify_variant csp-dist) && sed -i "s/form-action 'none'/form-action 'self'/" "$s/crates/hm-ui/dist/index.html"
+  s=$(verify_variant inline-script) && sed -i 's#</head>#<script>window.x = 1;</script></head>#' \
+    "$s/crates/hm-ui/dist/index.html"
+  s=$(verify_variant no-ui) && rm -rf "$s/crates/hm-ui/dist"
+  s=$(verify_variant no-overlay-page) && rm -f "$s/crates/hm-ui/dist/overlay.html"
+  s=$(verify_variant no-overlay-pkg) && rm -f "$s/crates/hm-ui/dist/hm-ui-overlay.js" "$s/crates/hm-ui/dist/hm-ui-overlay_bg.wasm"
+  s=$(verify_variant overlay-not-wasm) && printf '<!doctype html>\n' >"$s/crates/hm-ui/dist/hm-ui-overlay_bg.wasm"
+  s=$(verify_variant glue-no-default) && printf 'export function init() {}\n' >"$s/crates/hm-ui/dist/$js"
+  # 变体确实改到了（sed 没命中时两侧都会通过，「报错」用例就失去意义）
+  for s in csp-src csp-host csp-overlay-src csp-dist; do
+    cmp -s "$PREP/sb-vb/$(verify_changed_file "$s")" "$PREP/sb-vb-$s/$(verify_changed_file "$s")" &&
+      die "verify 变体 $s 没改到 $(verify_changed_file "$s")"
+  done
+  return 0
+}
+
+# 变体改的是哪个文件（只给 sed 改的几个变体用，自检用）
+verify_changed_file() {
+  case "$1" in
+    csp-src) printf 'crates/hm-ui/index.html' ;;
+    csp-host) printf 'crates/hm-app/tauri.conf.json' ;;
+    csp-overlay-src) printf 'crates/hm-ui/overlay.html' ;;
+    csp-dist) printf 'crates/hm-ui/dist/index.html' ;;
+  esac
 }
 
 if [ "$LIST_ONLY" = 1 ]; then
