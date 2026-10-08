@@ -6,7 +6,7 @@
 //!    （移开装回）；`data-tip-overflow` 只在内容真被截断时出、`data-tip-when-iconic` 只在按钮文案被
 //!    窄宽规则裁掉时出；滚动 / 失焦 / Esc 立即收起。回退开关 `hm.tip.legacy = "true"` 时不接管。
 //!    **350 ms 计时**同 TS 存 `setTimeout` 原样的 id、收起时原样 `clearTimeout`，回调再过一道代次闸
-//!    （[`TipArming`]）：收起 / 换锚点之后，先前挂上的计时不会再把 tip 显示出来（fix13-tip，见 [`arm_timer`]）。
+//!    （[`TipArming`]）：收起 / 换锚点之后，先前挂上的计时不会再把 tip 显示出来（fix13-tip；计时句柄见 [`crate::timers`]）。
 //!    卡牌行（w1-cards 的 `CardRow`）的 `data-tip` / `data-tip-kv` 就靠它显示。锚点按 `Element` 处理
 //!    （同 TS `closest()` 的返回），**不限 HTML 元素**：CardRow 品质 / 关联 / 来源图标是 `<svg>`，
 //!    早先 `dyn_into::<HtmlElement>()` 把它们整类拒掉、tip 全不显示（R9-X3）。
@@ -144,8 +144,8 @@ impl TipArming {
 thread_local! {
     static ANCHOR: RefCell<Option<web_sys::Element>> = const { RefCell::new(None) };
     static STASHED_TITLE: RefCell<Option<String>> = const { RefCell::new(None) };
-    /// 在途 350 ms 计时的 JS 原样 id（见 [`arm_timer`]）
-    static TIMER: RefCell<Option<JsValue>> = const { RefCell::new(None) };
+    /// 在途 350 ms 计时（存 `setTimeout` 原样的 id，不经 leptos 的 i32 句柄，见 [`crate::timers`]）
+    static TIMER: Cell<Option<crate::timers::Timer>> = const { Cell::new(None) };
     static ARMING: Cell<TipArming> = const { Cell::new(TipArming::new()) };
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
@@ -158,30 +158,6 @@ fn with_arming<R>(f: impl FnOnce(&mut TipArming) -> R) -> R {
         cell.set(arming);
         out
     })
-}
-
-/// 挂 tip 的 350 ms 计时，返回 `setTimeout` **原样**的计时 id（JS 数值，不转 i32）。
-///
-/// 不走 leptos 的计时句柄：它把 id 存成 i32，web-sys 按 ToInt32 截断 JS 返回值。D2 截图台（Playwright
-/// `clock.install`）的假时钟 id 从 1e12 起，截断后 `clearTimeout` 清不到（静默无效），移开 / 收起菜单后计时照样到点、
-/// tip 留在锚点上（r13 D2 `r7b-decklib-more-close` 偶发）。TS 存的是原数，这里同样原样存、原样清。
-fn arm_timer(cb: impl FnOnce() + 'static, ms: u32) -> Option<JsValue> {
-    let win = web_sys::window()?;
-    let args = js_sys::Array::of2(&Closure::once_into_js(cb), &JsValue::from(ms));
-    match bridge::call_js_method(win.as_ref(), "setTimeout", &args) {
-        Ok(id) => Some(id),
-        Err(err) => {
-            leptos::logging::warn!("[hm-ui] tip 计时失败：{err:?}");
-            None
-        }
-    }
-}
-
-fn clear_timer(id: &JsValue) {
-    if let Some(win) = web_sys::window() {
-        let _cleared =
-            bridge::call_js_method(win.as_ref(), "clearTimeout", &js_sys::Array::of1(id));
-    }
 }
 
 fn document() -> Option<web_sys::Document> {
@@ -206,8 +182,8 @@ fn is_same(a: &web_sys::Element, b: &web_sys::Element) -> bool {
 
 pub fn hide_tip() {
     with_arming(TipArming::cancel);
-    if let Some(id) = TIMER.with_borrow_mut(Option::take) {
-        clear_timer(&id);
+    if let Some(timer) = TIMER.take() {
+        timer.clear();
     }
     let anchor = ANCHOR.with_borrow_mut(Option::take);
     let stashed = STASHED_TITLE.with_borrow_mut(Option::take);
@@ -441,18 +417,21 @@ fn on_over(ev: web_sys::Event) {
     hide_tip();
     ANCHOR.with_borrow_mut(|a| *a = Some(target.clone()));
     let token = with_arming(TipArming::arm);
-    let armed = arm_timer(
+    let armed = crate::timers::timeout(
         move || {
             // 已收起 / 已换锚点的旧计时：什么都不做（不碰新计时的 id，也不出 tip）
             if !with_arming(|a| a.fire(token)) {
                 return;
             }
-            TIMER.with_borrow_mut(Option::take);
+            TIMER.set(None);
             show_for(&target);
         },
-        SHOW_DELAY_MS,
+        std::time::Duration::from_millis(u64::from(SHOW_DELAY_MS)),
     );
-    TIMER.with_borrow_mut(|t| *t = armed);
+    match armed {
+        Ok(timer) => TIMER.set(Some(timer)),
+        Err(err) => leptos::logging::warn!("[hm-ui] tip 计时失败：{err:?}"),
+    }
 }
 
 fn on_out(ev: web_sys::Event) {
@@ -701,8 +680,8 @@ mod tests {
         assert!(a.fire(tc));
     }
 
-    /// 源码锁（fix13-tip）：tip 计时不经 leptos 的 i32 计时句柄（截断后 `clearTimeout` 清不到），
-    /// 原样存 `setTimeout` 的 id、收起时原样清，回调先过代次闸。只看非注释行。
+    /// 源码锁（fix13-tip；r14-timers 起计时句柄走共用的 [`crate::timers`]）：tip 计时不经 leptos 的 i32 计时句柄
+    /// （截断后 `clearTimeout` 清不到），原样存 `setTimeout` 的 id、收起时原样清，回调先过代次闸。只看非注释行。
     #[test]
     fn tip_timer_keeps_raw_js_id_and_checks_generation() {
         let code: String = include_str!("delegates.rs")
@@ -717,9 +696,9 @@ mod tests {
             assert!(!code.contains(banned), "tip 计时不得用 {banned}");
         }
         for needed in [
-            "static TIMER: RefCell<Option<JsValue>>",
-            "\"setTimeout\"",
-            "\"clearTimeout\"",
+            "static TIMER: Cell<Option<crate::timers::Timer>>",
+            "crate::timers::timeout(",
+            "timer.clear()",
             "with_arming(TipArming::cancel)",
             "with_arming(|a| a.fire(token))",
         ] {
