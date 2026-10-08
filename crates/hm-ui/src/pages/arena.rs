@@ -1429,14 +1429,29 @@ fn two_line_row_view(row: TwoLineRow) -> impl IntoView {
 }
 
 /// 轮次头行的英雄 tile：安全占位图标常在，卡图按回退链逐档尝试，耗尽即移除（TS `bindImgSrcFallback`）。
+///
+/// `<img>` 是静态节点、回退在 `error` 回调里按当前 `src` 找下一档（w3-perf-churn）：此前图片挂在读回退档信号的
+/// 闭包里，轮次列表每次原位重建都整段换新 `<img>`（tachys 0.2.18 `reactive_graph/mod.rs:77–83`），重新请求卡图且
+/// 回退档归零。现在列表原位重建时 `src` 按值比较、没变不写，已回退到的档位留在节点上。
 fn hero_tile(card_id: Option<&str>) -> impl IntoView {
-    let urls = Arc::new(card_id.map(card_art_tile_urls).unwrap_or_default());
-    let step = RwSignal::new(0_usize);
-    let img = move || {
-        urls.get(step.get()).cloned().map(|src| {
-            view! { <img alt="" src=src on:error=move |_| step.update(|n| *n += 1) /> }
-        })
-    };
+    let urls = card_id.map(card_art_tile_urls).unwrap_or_default();
+    let img = urls.first().cloned().map(|src| {
+        let on_error = move |ev: web_sys::ErrorEvent| {
+            let img = event_target::<web_sys::Element>(&ev);
+            let current = img.get_attribute("src");
+            let next = urls
+                .iter()
+                .position(|u| current.as_deref() == Some(u.as_str()))
+                .and_then(|i| urls.get(i + 1));
+            match next {
+                Some(next) => {
+                    let _set = img.set_attribute("src", next);
+                }
+                None => img.remove(),
+            }
+        };
+        view! { <img alt="" src=src on:error=on_error /> }
+    });
     view! {
         <span class="arena-run-hero-tile" aria-hidden="true">
             {icon("i-arena", "ic")}
@@ -1466,8 +1481,8 @@ fn run_head(env: Env, frame: &ArenaFrame, run: &ArenaRunVM, done: bool) -> impl 
     let score = run
         .score
         .map(|s| view! { <span>{format!(" {}", run_score_text(tr, s))}</span> });
-    let in_progress =
-        (!done).then(|| view! { <span class="arena-run-badge">{tr.t("arena.inProgress")}</span> });
+    let in_progress = (!done)
+        .then(|| view! { <span class="arena-run-badge">{tr.t("arena.inProgress")()}</span> });
     // 地下竞技场重抽进行中：追加醒目徽章（复用 arena-run-badge 底样式）
     let redrafting = run.redrafting.unwrap_or(false).then(|| {
         let text = t_or(tr, "arena.redrafting", "Redrafting".to_owned());
@@ -1575,7 +1590,7 @@ fn draft_meta(env: Env, run: &ArenaRunVM) -> impl IntoView {
         <div class="arena-draft-meta">
             <div class="arena-picked">{picked}</div>
             <label class="arena-mode-wrap">
-                <span class="arena-mode-label">{tr.t("arena.mode.label")}</span>
+                <span class="arena-mode-label">{tr.t("arena.mode.label")()}</span>
                 {mode_select(env, run)}
             </label>
             {curve_chart(tr.t("arena.curveTitle")(), &host::curve(run), "arena-curve")}
@@ -1704,7 +1719,7 @@ fn offer_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM) -> impl IntoView 
     };
     view! {
         <div class="arena-offer">
-            <div class="arena-offer-title">{tr.t("arena.offerTitle")} {context}</div>
+            <div class="arena-offer-title">{tr.t("arena.offerTitle")()} {context}</div>
             {body}
         </div>
     }
@@ -1724,7 +1739,7 @@ fn redraft_panel(env: Env, redraft: &ArenaRedraftVM) -> impl IntoView {
         .collect_view();
     view! {
         <div class="arena-offer arena-redraft">
-            <div class="arena-offer-title">{tr.t("arena.redraftTitle")} {chip(context, "sample")}</div>
+            <div class="arena-offer-title">{tr.t("arena.redraftTitle")()} {chip(context, "sample")}</div>
             {note(NoteTone::Info, tr.fmt("arena.redraftSub", &[("n", n.as_str())]), None)}
             <div class="deck-list arena-picks arena-redraft-list">{rows}</div>
         </div>
@@ -1811,7 +1826,7 @@ fn ref_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM, collapsed: bool) ->
             >
                 <span class="arena-ref-title">
                     {icon(chevron, "ic sm")}
-                    <span>{tr.t("arena.refTitle")}</span>
+                    <span>{tr.t("arena.refTitle")()}</span>
                 </span>
                 <span class="arena-ref-sub">{sub}</span>
             </button>
