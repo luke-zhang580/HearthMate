@@ -893,3 +893,257 @@ fn ir2_f_12_unknown_gem_mark_reaches_4_5() {
         assert!(ratio >= 4.5, "「?」压 {stop} 只有 {ratio:.2}:1");
     }
 }
+
+/* ───────────────────────── lightTileRowStates ───────────────────────── */
+
+const LIGHT: &str = "html[data-base='light']";
+
+/// 主窗宿主页（`crates/hm-ui/index.html`，首帧骨架静态挂主窗三张表）按 `<link rel="stylesheet">` 顺序加载的样式表
+/// （`/<link rel="stylesheet" href="\.\/(styles\/[\w-]+\.css)"/g`）。
+fn index_sheets() -> Vec<String> {
+    let html = read("crates/hm-ui/index.html");
+    let head = "<link rel=\"stylesheet\" href=\"./styles/";
+    let hrefs: Vec<String> = html
+        .match_indices(head)
+        .filter_map(|(i, _)| {
+            let rest = &html[i + head.len()..];
+            let n = ident_len(rest);
+            (n > 0 && rest[n..].starts_with(".css\""))
+                .then(|| format!("src/renderer/styles/{}.css", &rest[..n]))
+        })
+        .collect();
+    assert!(
+        hrefs.len() >= 3,
+        "index.html 只找到 {} 张样式表，扫描不作数",
+        hrefs.len()
+    );
+    hrefs
+}
+
+/// 平铺出常规规则（去注释；`@media` / `@supports` 整块剔除）：（逗号拆开、压平空白的选择器, 规则体）。
+fn plain_rules(files: &[String]) -> Vec<(Vec<String>, String)> {
+    let mut out = Vec::new();
+    for rel in files {
+        let src = without_at_blocks(&strip_comments(&read(rel)));
+        for (selectors, body) in flat_rules(&src) {
+            let sels: Vec<String> = selectors
+                .split(',')
+                .map(|s| collapse_ws(s.trim_matches(is_js_space)))
+                .filter(|s| !s.is_empty())
+                .collect();
+            out.push((sels, body.to_string()));
+        }
+    }
+    assert!(out.len() > 100, "只平铺出 {} 条规则，扫描不作数", out.len());
+    out
+}
+
+/// 规则体里某属性的声明值（同体内后写的胜出；值里的空白压平）。
+fn decl_of(body: &str, prop: &str) -> Option<String> {
+    let mut found = None;
+    for d in body.split(';') {
+        let Some(i) = d.find(':') else {
+            continue;
+        };
+        if d[..i].trim_matches(is_js_space) == prop {
+            found = Some(collapse_ws(d[i + 1..].trim_matches(is_js_space)));
+        }
+    }
+    found
+}
+
+/// 按候选选择器从高到低取某属性：第一个有声明的档位胜出，档内按加载顺序后写的胜出（不重算特异性）。
+fn cascade_text(rules: &[(Vec<String>, String)], tiers: &[String], prop: &str) -> Option<String> {
+    tiers.iter().find_map(|selector| {
+        rules
+            .iter()
+            .filter(|(sels, _)| sels.contains(selector))
+            .filter_map(|(_, body)| decl_of(body, prop))
+            .last()
+    })
+}
+
+/// CSS 颜色值 → 颜色：`var(--x)`、`rgba(var(--x) / a)`（x 为 "r g b" 三元组）与字面色。
+fn resolve_css_color(value: &str, vars: &SkinVars) -> Rgb {
+    let v = value.trim_matches(is_js_space);
+    if let Some(name) = v.strip_prefix("var(").and_then(|r| r.strip_suffix(')')) {
+        if name.starts_with("--") && ident_len(name) == name.len() {
+            return resolve_css_color(var(vars, name), vars);
+        }
+    }
+    if let Some(inner) = v.strip_prefix("rgba(").and_then(|r| r.strip_suffix(')')) {
+        let inner = inner.trim_matches(is_js_space);
+        let parsed = inner.strip_prefix("var(").and_then(|r| {
+            let close = r.find(')')?;
+            let name = &r[..close];
+            let alpha = r[close + 1..]
+                .trim_matches(is_js_space)
+                .strip_prefix('/')?
+                .trim_matches(is_js_space);
+            let ok = name.starts_with("--")
+                && ident_len(name) == name.len()
+                && !alpha.is_empty()
+                && alpha.chars().all(|c| c.is_ascii_digit() || c == '.');
+            ok.then(|| (name, alpha))
+        });
+        if let Some((name, alpha)) = parsed {
+            let a: f64 = alpha.parse().unwrap_or(f64::NAN);
+            return triple(var(vars, name)).with_alpha(a);
+        }
+    }
+    parse_color(v).unwrap_or_else(|| panic!("解析不了颜色：{v}"))
+}
+
+/// 卡名底片下面的合成底：名牌区（shade .96）与卡图区（无 shade），卡图像素取黑白两端。
+fn underlays(vars: &SkinVars) -> Vec<(String, Rgb)> {
+    let shade = triple(var(vars, "--hm-shade-rgb")).with_alpha(0.96);
+    let mut out = Vec::new();
+    for px in [0.0, 255.0] {
+        out.push((format!("名牌区/卡图{px}"), over(shade, gray(px))));
+        out.push((format!("卡图区/卡图{px}"), gray(px)));
+    }
+    out
+}
+
+/// 每个预设在浅色基底下的皮肤令牌（底色取该预设的浅色底，避免 deriveSimple 按底色翻回深色）。
+fn light_vars(host: SkinHost) -> Vec<(&'static str, SkinVars)> {
+    PRESET_IDS
+        .into_iter()
+        .map(|preset| {
+            let s = settings(
+                preset,
+                SkinBase::Light,
+                Some(preset_bg_color(preset, SkinTone::Light)),
+            );
+            (preset, vars_of(&s, false, host))
+        })
+        .collect()
+}
+
+/// 行态 →（宿主, 行态类, 基类）。
+const ROW_STATES: [(&str, &str, &str); 7] = [
+    ("overlay", ".row.linked", ".row"),
+    ("overlay", ".row.known", ".row"),
+    ("overlay", ".row.unknown", ".row"),
+    ("overlay", ".row.depleted", ".row"),
+    ("main", ".deck-row.unknown", ".deck-row"),
+    ("main", ".deck-row.depleted", ".deck-row"),
+    ("main", ".hm-cardrow.depleted", ".hm-cardrow"),
+];
+
+/// 未知宝石「?」的字色候选（特异性从高到低；`.gem.r-unknown` 两个宿主都挂）。
+fn gem_tiers(row: &str) -> Vec<String> {
+    vec![
+        format!("{LIGHT} {row}.unknown .gem"),
+        format!("{LIGHT} .gem.r-unknown"),
+        format!("{row}.unknown .gem"),
+        ".gem.r-unknown".to_string(),
+    ]
+}
+
+/// 一个宿主下全部预设的卡名 / 宝石核算：低于 4.5 的写进 `bad`，返回核算组数。
+fn light_tile_failures(
+    host: &str,
+    rules: &[(Vec<String>, String)],
+    gem_stops: &[Rgb],
+    bad: &mut Vec<String>,
+) -> usize {
+    let (skin_host, row) = if host == "overlay" {
+        (SkinHost::Overlay, ".row")
+    } else {
+        (SkinHost::Main, ".deck-row")
+    };
+    let mut checked = 0;
+    for (preset, vars) in light_vars(skin_host) {
+        let unders = underlays(&vars);
+        for (_, cls, base) in ROW_STATES.iter().filter(|(h, _, _)| *h == host) {
+            let color_tiers = [
+                format!("{LIGHT} {cls} .name > span"),
+                format!("{cls} .name > span"),
+                format!("{LIGHT} {cls} .name"),
+                format!("{cls} .name"),
+            ];
+            let color = cascade_text(rules, &color_tiers, "color")
+                .unwrap_or_else(|| panic!("{host}：取不到 {cls} 的卡名字色，扫描不作数"));
+            let backing_tiers = [
+                format!("{LIGHT} {cls} .name > span"),
+                format!("{LIGHT} {base} .name > span"),
+            ];
+            let backing = cascade_text(rules, &backing_tiers, "background")
+                .unwrap_or_else(|| panic!("{host}：取不到 {cls} 卡名的浅色底片，扫描不作数"));
+            let fg = resolve_css_color(&color, &vars);
+            let bg = resolve_css_color(&backing, &vars);
+            for (label, under) in &unders {
+                checked += 1;
+                let ratio = contrast(fg, over(bg, *under));
+                if ratio < 4.5 {
+                    bad.push(format!(
+                        "{host}/{preset} {cls}（字 {color} · 底 {backing}）{label}：{ratio:.2}:1"
+                    ));
+                }
+            }
+        }
+        let gem = cascade_text(rules, &gem_tiers(row), "color")
+            .unwrap_or_else(|| panic!("{host}：取不到未知宝石的字色，扫描不作数"));
+        let gem_fg = resolve_css_color(&gem, &vars);
+        for stop in gem_stops {
+            checked += 1;
+            let ratio = contrast(gem_fg, *stop);
+            if ratio < 4.5 {
+                bad.push(format!(
+                    "{host}/{preset} 未知宝石「?」（{gem}）：{ratio:.2}:1"
+                ));
+            }
+        }
+    }
+    checked
+}
+
+/// lightTileRowStates「IR-H2-02：浅色皮肤下卡图行三种行态的卡名、未知宝石「?」对比度 ≥4.5（全部预设 × 两个宿主）」。
+/// 这条用的是 TS 用例自带的「按写明的选择器档位取值」文本层叠（不是 happy-dom），整条迁；悬浮层样式表顺序改读
+/// hm-ui `boot.rs`，主窗读 `crates/hm-ui/index.html`（同 prep）。
+#[test]
+fn ir_h2_02_light_tile_row_states_reach_4_5() {
+    let tokens = read(TOKENS);
+    // 合成模型的前提：名牌区 shade 恒 .96（改了这里要同步改 underlays）
+    assert!(
+        tokens.contains("rgba(var(--hm-shade-rgb) / 0.96) 100%"),
+        "名牌区 shade 不再是 .96"
+    );
+    // 未知宝石底：两端色标（皮肤不改它，浅色 B 段也不覆盖）
+    let gem_stops: Vec<Rgb> = gem_unknown_stops(&tokens)
+        .expect("取不到 --hm-gem-unknown 的两端色标")
+        .iter()
+        .map(|c| parse_color(c).expect("色标"))
+        .collect();
+    let overlay_rules = plain_rules(&overlay_sheets());
+    let main_rules = plain_rules(&index_sheets());
+    let mut bad = Vec::new();
+    let mut checked = 0;
+    checked += light_tile_failures("overlay", &overlay_rules, &gem_stops, &mut bad);
+    checked += light_tile_failures("main", &main_rules, &gem_stops, &mut bad);
+    assert!(checked > 100, "只核算了 {checked} 组，扫描不作数");
+    assert!(bad.is_empty(), "浅色皮肤下这些行态文字读不出：{bad:?}");
+}
+
+/// lightTileRowStates「IR-H2-02：反证——行态色压回 55% 黑底片时「象牙」下确实读不出（算术锁不是空转）」
+#[test]
+fn ir_h2_02_counter_proof_black_backing_unreadable() {
+    let (_, vars) = light_vars(SkinHost::Overlay)
+        .into_iter()
+        .find(|(preset, _)| *preset == "ivory")
+        .expect("预设表里没有 ivory");
+    let black = resolve_css_color(var(&vars, "--hm-tile-text-bg"), &vars);
+    assert!(
+        black.a > 0.5 && black.r.abs() < f64::EPSILON,
+        "浅色底片不再是黑底片，反证前提变了"
+    );
+    let (_, name_area) = underlays(&vars).into_iter().next().expect("名牌区");
+    for key in ["--hm-accent-text", "--hm-text-2", "--hm-text-3"] {
+        let ratio = contrast(
+            resolve_css_color(var(&vars, key), &vars),
+            over(black, name_area),
+        );
+        assert!(ratio < 3.0, "{key} 压黑底片 {ratio:.2}:1——反证不成立");
+    }
+}

@@ -18,10 +18,12 @@ use serde_json::{Map, Value};
 
 use crate::util::{js_re, read_text, repo_root};
 
+mod copy;
 mod dom_i18n;
 mod layout_locks;
 mod overlay_ui;
 mod overlay_units;
+mod shell_fixes;
 mod tokens;
 
 /// 两窗共用的令牌 + 卡牌行基组。
