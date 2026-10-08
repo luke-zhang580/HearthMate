@@ -204,6 +204,21 @@ fn self_managed(node: &Node) -> bool {
     el.is_some_and(|el| matches!(el.closest(SELF_MANAGED_SEL), Ok(Some(_))))
 }
 
+/// `document.fonts.ready` 落定后补量一次（[`layout::settle_once`]）。经 `Reflect` 取，不新增 web-sys 的
+/// `FontFaceSet` 特性；取不到 `fonts`（不支持 CSS Font Loading）或 `ready` 不是 Promise 时直接补量。
+fn settle_after_fonts() {
+    let fonts_ready = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| js_sys::Reflect::get(&d, &JsValue::from_str("fonts")).ok())
+        .filter(JsValue::is_object)
+        .and_then(|f| js_sys::Reflect::get(&f, &JsValue::from_str("ready")).ok())
+        .and_then(|r| r.dyn_into::<js_sys::Promise>().ok());
+    match fonts_ready {
+        Some(promise) => crate::bridge::on_settle(&promise, |_settled| layout::settle_once()),
+        None => layout::settle_once(),
+    }
+}
+
 /// 悬浮层页面（全屏悬浮层与独立面板窗共用）。入口签名同 PoC，`lib.rs` 不改。
 pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
     let solo = route::solo_panel();
@@ -250,6 +265,9 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
             }
         });
     }
+    // 样式表 / 字体就绪后补量一次（chip 宽、正文 zoom、对手手牌错排；r15 ②）：TS 的样式表是阻塞渲染的静态 `<link>`，
+    // resize 时 `scheduleRender` 整体重量；这里闸门全开后的下一帧再等 `document.fonts.ready` 落定
+    ready.on_all(|| request_animation_frame(settle_after_fonts));
     replay::start(&params, ready, state);
 
     let deck_solo = solo == Some(PanelName::Deck);
@@ -325,5 +343,21 @@ mod tests {
             matches!((reconcile, repaint), (Some(c), Some(r)) if c < r),
             "先核对锚点再重涂"
         );
+    }
+
+    /// r15 ②（源码锁）：闸门全开后的下一帧等 `document.fonts.ready` 落定再补量；取不到时直接补量。
+    #[test]
+    fn page_settles_layout_after_fonts_are_ready() {
+        assert!(fn_body("page")
+            .contains("ready.on_all(|| request_animation_frame(settle_after_fonts))"));
+        let settle = fn_body("settle_after_fonts");
+        for needle in [
+            "\"fonts\"",
+            "\"ready\"",
+            "bridge::on_settle(",
+            "None => layout::settle_once()",
+        ] {
+            assert!(settle.contains(needle), "{needle}");
+        }
     }
 }

@@ -12,7 +12,7 @@
 //! 的入口）由 [`prepare_document`] 摘掉换挂；`overlay.html` 没有静态样式表，照旧全部由这里插。文件本身由 trunk 从
 //! `src/renderer/styles/` 原样拷到 `dist/styles/`（CSS 零改动，DOM / 类名与 TS 渲染层 1:1，才能截图对拍）。
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
@@ -182,6 +182,8 @@ pub struct Ready {
     css_pending: Cell<u32>,
     icons: Cell<bool>,
     frame: Cell<bool>,
+    /// 闸门全开时各跑一次的回调（[`Ready::on_all`]；悬浮层据此在样式表 / 字体就绪后补量一次，r15 ②）
+    waiters: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
 
 impl Ready {
@@ -190,24 +192,48 @@ impl Ready {
             css_pending: Cell::new(css),
             icons: Cell::new(false),
             frame: Cell::new(false),
+            waiters: RefCell::new(Vec::new()),
         })
     }
 
     fn css_done(&self) {
         self.css_pending
             .set(self.css_pending.get().saturating_sub(1));
+        self.flush();
     }
 
     fn icons_done(&self) {
         self.icons.set(true);
+        self.flush();
     }
 
     pub fn frame_done(&self) {
         self.frame.set(true);
+        self.flush();
     }
 
     pub fn all(&self) -> bool {
         self.css_pending.get() == 0 && self.icons.get() && self.frame.get()
+    }
+
+    /// 闸门全开时跑一次 `f`：已全开就立即跑，否则排队、等 [`Ready::all`] 成立的那一刻跑（之后不再跑）。
+    pub fn on_all(&self, f: impl FnOnce() + 'static) {
+        if self.all() {
+            f();
+        } else {
+            self.waiters.borrow_mut().push(Box::new(f));
+        }
+    }
+
+    /// 闸门全开：清空等待队列并逐个执行（先取出再执行，回调里再调 [`Ready::on_all`] 不会重复借用）。
+    fn flush(&self) {
+        if !self.all() {
+            return;
+        }
+        let waiters = std::mem::take(&mut *self.waiters.borrow_mut());
+        for f in waiters {
+            f();
+        }
     }
 
     /// 写进性能节点的等待原因（排查「一直 waiting」用）。
@@ -496,5 +522,39 @@ mod tests {
         assert_eq!((p.frames, p.warmup, p.interval_ms), (10, 2, 1));
         assert_eq!(p.lang, "en-US");
         assert!(p.light);
+    }
+
+    /// r15 ②：闸门已全开时 `on_all` 立即执行。
+    #[test]
+    fn on_all_runs_at_once_when_already_ready() {
+        let ready = Ready::new(0);
+        ready.icons_done();
+        ready.frame_done();
+        assert!(ready.all());
+        let hits = Rc::new(Cell::new(0_u32));
+        let h = Rc::clone(&hits);
+        ready.on_all(move || h.set(h.get() + 1));
+        assert_eq!(hits.get(), 1);
+    }
+
+    /// r15 ②：闸门未全开时 `on_all` 排队，等 `all()` 成立的那一刻执行一次；之后各项再报完成不再执行。
+    #[test]
+    fn on_all_waits_until_ready_then_runs_once() {
+        let ready = Ready::new(2);
+        let hits = Rc::new(Cell::new(0_u32));
+        let h = Rc::clone(&hits);
+        ready.on_all(move || h.set(h.get() + 1));
+        ready.frame_done();
+        ready.icons_done();
+        ready.css_done();
+        assert!(!ready.all());
+        assert_eq!(hits.get(), 0, "还差一张样式表");
+        ready.css_done();
+        assert!(ready.all());
+        assert_eq!(hits.get(), 1, "全开时执行");
+        ready.frame_done();
+        ready.css_done();
+        ready.icons_done();
+        assert_eq!(hits.get(), 1, "只执行一次");
     }
 }

@@ -143,6 +143,24 @@ pub(crate) fn request_refit(p: PanelName) {
     schedule_pass();
 }
 
+/// 订阅样式表 / 字体就绪纪元（chip 量宽、对手手牌错排这类按文本宽度量的 Effect 里调：就绪后重跑一次）。
+pub(super) fn track_settled() {
+    SETTLED.with(|s| s.track());
+}
+
+/// 样式表与字体都就绪后补量一次（r15 ②）：纪元加一（订阅 [`track_settled`] 的量宽 Effect 重跑），并让卡组 / 对手
+/// 正文 zoom 重测。TS 的样式表是阻塞渲染的静态 `<link>`（`overlay.html` 16–18），首次测量就是真字体；这里样式表
+/// 异步插、Web 字体随后才到，首轮量的是回退字体，之后若没有别的输入变化就不再重量。只有第一次调用生效。
+pub(super) fn settle_once() {
+    let settled = SETTLED.with(Clone::clone);
+    if settled.get_untracked() != 0 {
+        return;
+    }
+    settled.update(|n| *n += 1);
+    request_refit(PanelName::Deck);
+    request_refit(PanelName::Opp);
+}
+
 /* ───────────────────────── 模块状态 ───────────────────────── */
 
 /// 引擎写的面板根节点属性（缓存下标 = `Prop as usize`）。
@@ -207,6 +225,8 @@ thread_local! {
     /// 客户区尺寸（`resize` 监听只挂一次，见 [`window_size`]）
     static WIN_SIZE: ArcRwSignal<(f64, f64)> = ArcRwSignal::new((0.0, 0.0));
     static SIZE_LISTENING: Cell<bool> = const { Cell::new(false) };
+    /// 样式表 / 字体就绪纪元（[`settle_once`] 只加一次；量文本宽度的 Effect 经 [`track_settled`] 订阅，就绪后重量一次）
+    static SETTLED: ArcRwSignal<u32> = ArcRwSignal::new(0);
 }
 
 /// 记下上下文（幂等）。三个入口各调一次，谁先到谁记。
@@ -1345,6 +1365,61 @@ mod tests {
     fn panel_index_order_matches_hotkey_table() {
         for (i, p) in PANELS.iter().enumerate() {
             assert_eq!(*p as usize, i);
+        }
+    }
+
+    /// r15 ②：`settle_once` 幂等——连调两次纪元只加一，首次调用让卡组 / 对手正文 zoom 重测。
+    /// 先占住 rAF 排程位（`scheduled = true`），`request_refit` 只记脏、不在原生测试里调 `requestAnimationFrame`。
+    #[test]
+    fn settle_once_bumps_the_epoch_only_once() {
+        LAYOUT.with_borrow_mut(|st| {
+            st.scheduled = true;
+            st.zoom_dirty = [false; 4];
+        });
+        let settled = SETTLED.with(Clone::clone);
+        assert_eq!(settled.get_untracked(), 0);
+        settle_once();
+        settle_once();
+        assert_eq!(settled.get_untracked(), 1, "只加一次");
+        let dirty = LAYOUT.with_borrow(|st| st.zoom_dirty);
+        assert!(dirty[PanelName::Deck as usize] && dirty[PanelName::Opp as usize]);
+        LAYOUT.with_borrow_mut(|st| st.zoom_dirty = [false; 4]);
+        settle_once();
+        assert_eq!(
+            LAYOUT.with_borrow(|st| st.zoom_dirty),
+            [false; 4],
+            "第二次起不再排重测"
+        );
+        assert_eq!(settled.get_untracked(), 1);
+        LAYOUT.with_borrow_mut(|st| st.scheduled = false);
+    }
+
+    /// r15 ②（源码锁）：量 chip 宽（卡组 / 对手副标题）与对手手牌错排的三处 Effect 都订阅就绪纪元。
+    #[test]
+    fn text_measuring_effects_track_the_settled_epoch() {
+        for (file, src, anchor) in [
+            (
+                "deck/header.rs",
+                include_str!("deck/header.rs"),
+                "fn DeckSubRow(",
+            ),
+            (
+                "opp/header.rs",
+                include_str!("opp/header.rs"),
+                "fn OppHeader(",
+            ),
+            (
+                "stage/hand_markers.rs",
+                include_str!("stage/hand_markers.rs"),
+                "fn install_relayout(",
+            ),
+        ] {
+            let body = src
+                .split(anchor)
+                .nth(1)
+                .and_then(|s| s.split("\n}\n").next())
+                .unwrap_or_default();
+            assert!(body.contains("track_settled();"), "{file}");
         }
     }
 }
