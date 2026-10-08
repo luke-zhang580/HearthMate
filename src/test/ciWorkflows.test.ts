@@ -175,8 +175,9 @@ test('跑 cargo 的作业都先显式装 rust-toolchain.toml 钉的工具链（w
   }
   // rust.yml 的 linux / windows-clippy / windows、release 的 build、windows-verify 的 test、bench 的 bench（IR2-H-08），
   // ci.yml 的 check 与 cascade-smoke 的 cascade-smoke（r13 w3-switch：先出 hm-ui 产物），
-  // windows-verify 的 deps-audit（r15 U6：cargo deny 替代 npm audit）
-  assert.equal(jobsWithCargo, 9);
+  // windows-verify 的 deps-audit（r15 U6：cargo deny 替代 npm audit），
+  // rust.yml 的 golden-audit（r15-ci-steps：并跑 xtask golden-diff）与 cascade-smoke-rs 的 cascade-smoke-rs（r15 U3：hm-browser）
+  assert.equal(jobsWithCargo, 11);
 });
 
 test('r13 w3-switch：先装配 dist/tauri 的作业都装 wasm32 目标与钉版 trunk，并先出 hm-ui 产物', () => {
@@ -213,8 +214,9 @@ test('r13 w3-switch：先装配 dist/tauri 的作业都装 wasm32 目标与钉�
       }
     }
   }
-  // ci.yml check、rust.yml linux / windows-clippy / windows、release build、windows-verify test、cascade-smoke
-  assert.equal(jobs, 7);
+  // ci.yml check、rust.yml linux / windows-clippy / windows、release build、windows-verify test、cascade-smoke、
+  // cascade-smoke-rs（r15 U3：hm-browser 版冒烟，与 JS 版同一套前端构建）
+  assert.equal(jobs, 8);
   // 出包的 beforeBuildCommand 第一步就是 build:ui（主窗为 TS 时脚本自己跳过）
   const conf = JSON.parse(read('crates/hm-app/tauri.conf.json')) as {
     build: { beforeBuildCommand: string; beforeDevCommand: { script: string } };
