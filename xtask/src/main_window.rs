@@ -4,9 +4,12 @@
 //! **唯一开关**是 `crates/hm-app/tauri.conf.json` 里 label = `main` 那扇窗的 `url`（相对 frontendDist）：
 //! `index.html` → WASM 主窗（hm-ui 主窗包装配在 `dist/tauri` 根）；`renderer/index.html` → TS 主窗（回退）。
 //!
-//! 只移植了 `build-ui` 与 `stage-tauri` 用到的部分；`cspAddToken` / `HM_UI_INDEX_SRC`（verify-production-build 用）、
-//! `OVERLAY_PAGE` 与 `smokeMainBuild`（cascade-smoke 用）等到移植对应脚本时再补（bin crate 里没人调用的 `pub`
-//! 会触发 `dead_code`）。报错文本照抄 JS 版。
+//! 只移植了 `build-ui` 与 `stage-tauri` 用到的部分；`cspAddToken` / `HM_UI_INDEX_SRC` / `HM_UI_OVERLAY_SRC`
+//! （verify-production-build 用）、`OVERLAY_PAGE` 与 `smokeMainBuild`（cascade-smoke 用）等到移植对应脚本时再补（bin
+//! crate 里没人调用的 `pub` 会触发 `dead_code`）。报错文本照抄 JS 版。
+//!
+//! r14-ovl-trial（JS 95f96ee2）：主窗是 WASM 时 hm-ui 悬浮层页 [`OVERLAY_PAGE_WASM`] 与悬浮层包也随包（[`HM_UI_SKIP`]
+//! 去掉两条）；入口页自检按 [`HmUiEntry`] 分主窗 / 悬浮层两套口径（JS `HM_UI_PAGES`）。
 
 use std::path::Path;
 
@@ -23,6 +26,9 @@ const MAIN_LABEL: &str = "main";
 pub const MAIN_PAGE_WASM: &str = "index.html";
 /// TS 主窗页（相对 frontendDist；`MAIN_PAGES.ts`）。
 pub const MAIN_PAGE_TS: &str = "renderer/index.html";
+/// r14 悬浮层试用页（相对 frontendDist 根；同 `windows.rs` 的 `OVERLAY_PAGE_WASM`）：hm-ui 的 `overlay.html`，只在设置
+/// `overlayEngine = "wasm"` 时由悬浮层 / 面板窗加载。与 TS 的 `renderer/overlay.html` 不同名，装配不会互相覆盖。
+pub const OVERLAY_PAGE_WASM: &str = "overlay.html";
 /// hm-ui crate 与它的 trunk 产物目录（相对仓库根）。
 pub const HM_UI_DIR: &str = "crates/hm-ui";
 pub const HM_UI_DIST: &str = "crates/hm-ui/dist";
@@ -88,7 +94,10 @@ pub fn main_build(root: &Path) -> crate::Result<MainBuild> {
 
 /// hm-ui 产物里**不进** frontendDist 的路径（相对 `crates/hm-ui/dist`，`/` 分隔）：（正则, 原因）。
 /// 正则与 JS 版 `HM_UI_SKIP` 的源码相同（只是 `\/` 写成 `/`）。
-const HM_UI_SKIP: [(&str, &str); 6] = [
+///
+/// r14-ovl-trial：悬浮层页 `overlay.html` 与悬浮层包 `hm-ui-overlay.js` / `hm-ui-overlay_bg.wasm` 从本表移出、随包
+/// （r13 时它们是没有窗口加载的 PoC）。改回「不随包」要同时把 JS 版的两条加回来、并拿掉两边 stage 的悬浮层页自检。
+const HM_UI_SKIP: [(&str, &str); 4] = [
     (r"(^|/)\.", "隐藏文件 / trunk 中断后残留的 .stage"),
     (
         r"^fixtures/",
@@ -98,14 +107,6 @@ const HM_UI_SKIP: [(&str, &str); 6] = [
     (
         r"^locales/",
         "无宿主时才读的字典（有宿主时字典随 get-state 来；随包字典另在 bundle.resources）",
-    ),
-    (
-        r"^overlay\.html$",
-        "悬浮层 PoC 页（本波悬浮层 / 独立面板仍是 TS 的 renderer/overlay.html）",
-    ),
-    (
-        r"^hm-ui-overlay(\.js|_bg\.wasm)$",
-        "悬浮层包（没有窗口加载它）",
     ),
 ];
 
@@ -140,6 +141,22 @@ pub const HM_UI_REQUIRED: [(&str, &str); 5] = [
     ("styles/components-main.css", "主窗组件层（boot.rs 插入）"),
     ("styles/main.css", "主窗样式（boot.rs 插入）"),
     ("icons.svg", "图标 sprite（boot.rs 注入）"),
+    (
+        "assets/skins/texture-1.jpg",
+        "皮肤内置纹理（skin.rs asset_url）",
+    ),
+];
+
+/// 悬浮层页（[`OVERLAY_PAGE_WASM`]）运行期按相对路径取的文件（相对页面目录，即 frontendDist 根）：（路径, 用途）。
+/// 悬浮层三张样式表由 `boot.rs` 的 `Page::Overlay` 按页插入（与主窗三张互斥）；图标与内置纹理同主窗。
+pub const HM_UI_OVERLAY_REQUIRED: [(&str, &str); 5] = [
+    ("styles/tokens.css", "设计令牌（boot.rs 插入）"),
+    (
+        "styles/components-overlay.css",
+        "悬浮层组件层（boot.rs 插入）",
+    ),
+    ("styles/overlay.css", "悬浮层样式（boot.rs 插入）"),
+    ("icons.svg", "图标 sprite（boot.js / boot.rs 注入）"),
     (
         "assets/skins/texture-1.jpg",
         "皮肤内置纹理（skin.rs asset_url）",
@@ -203,17 +220,19 @@ pub fn dist_rel_of(reference: Option<&str>) -> Option<String> {
     )
 }
 
-/// 主窗页里的一个 `<script>`。
+/// 入口页里的一个 `<script>`。
 pub struct ScriptRef {
     pub src: Option<String>,
     pub kind: Option<String>,
     pub boot: bool,
     pub js: Option<String>,
     pub wasm: Option<String>,
+    /// `data-entry`（悬浮层页的引导脚本固定 `overlay`，主窗页不带）
+    pub entry: Option<String>,
     pub inline: bool,
 }
 
-/// 主窗页里的入口引用：全部脚本、data-hm-boot 引导脚本（恰好一个时）、预载链接、CSP。
+/// 入口页里的入口引用：全部脚本、data-hm-boot 引导脚本（恰好一个时）、预载链接、CSP。
 pub struct EntryRefs {
     pub scripts: Vec<ScriptRef>,
     /// `scripts` 里那个引导脚本的下标（恰好一个时）。
@@ -243,6 +262,7 @@ pub fn hm_ui_entry_refs(raw_html: &str) -> EntryRefs {
                 boot: tag_attr(&tag, "data-hm-boot").is_some(),
                 js: tag_attr(&tag, "data-js"),
                 wasm: tag_attr(&tag, "data-wasm"),
+                entry: tag_attr(&tag, "data-entry"),
                 inline: !util::js_trim(&m[2]).is_empty(),
             }
         })
@@ -272,25 +292,74 @@ pub fn hm_ui_entry_refs(raw_html: &str) -> EntryRefs {
 /// 主窗包胶水 JS / wasm 的文件名（trunk `filehash = true` 时带十六进制 hash；悬浮层包 `hm-ui-overlay*` 不算）。
 const MAIN_JS_RE: &str = r"(^|/)hm-ui(-[0-9a-f]+)?\.js$";
 const MAIN_WASM_RE: &str = r"(^|/)hm-ui(-[0-9a-f]+)?_bg\.wasm$";
+/// 悬浮层包胶水 JS / wasm 的文件名（trunk 对 `data-type="worker"` 的链接不加 hash，固定名）。
+const OVERLAY_JS_RE: &str = r"(^|/)hm-ui-overlay\.js$";
+const OVERLAY_WASM_RE: &str = r"(^|/)hm-ui-overlay_bg\.wasm$";
 const BOOT_JS_RE: &str = r"(^|/)boot\.js$";
+
+/// hm-ui 的两个入口页（JS `HM_UI_PAGES` 的两个键 `main` / `overlay`；JS 版收到别的键当场抛，这里由类型排除）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HmUiEntry {
+    /// 主窗页 [`MAIN_PAGE_WASM`]
+    Main,
+    /// r14 悬浮层试用页 [`OVERLAY_PAGE_WASM`]
+    Overlay,
+}
+
+/// 一个入口页的核对口径（JS `HM_UI_PAGES[entry]`）：问题清单里的称呼、引导脚本要指向的包、`data-entry`
+/// （主窗页由 trunk 注入的引导脚本不带；悬浮层页固定 `overlay`，boot.js 据此直接载悬浮层包）、运行期必需文件。
+pub struct HmUiPage {
+    pub label: &'static str,
+    js: &'static str,
+    wasm: &'static str,
+    pub entry: Option<&'static str>,
+    pub required: &'static [(&'static str, &'static str)],
+}
+
+impl HmUiEntry {
+    pub const fn page(self) -> HmUiPage {
+        match self {
+            HmUiEntry::Main => HmUiPage {
+                label: "主窗",
+                js: MAIN_JS_RE,
+                wasm: MAIN_WASM_RE,
+                entry: None,
+                required: &HM_UI_REQUIRED,
+            },
+            HmUiEntry::Overlay => HmUiPage {
+                label: "悬浮层",
+                js: OVERLAY_JS_RE,
+                wasm: OVERLAY_WASM_RE,
+                entry: Some("overlay"),
+                required: &HM_UI_OVERLAY_REQUIRED,
+            },
+        }
+    }
+}
 
 /// JS 模板串里 `${x}` 对 `string | null` 的写法：`null` 打成 `null`。
 fn js_opt(v: Option<&str>) -> &str {
     v.unwrap_or("null")
 }
 
-/// 核一棵含 hm-ui 主窗页的目录（`crates/hm-ui/dist`，或装配后的 `dist/tauri`）：返回问题清单，空 = 通过。
-/// `exists(rel)`：相对页面目录的文件是否存在；`expect_csp` 给了就要求页面 CSP 与它逐字相同。
+/// 核一棵含 hm-ui 入口页的目录（`crates/hm-ui/dist`，或装配后的 `dist/tauri`）：返回问题清单，空 = 通过。
+/// `exists(rel)`：相对页面目录的文件是否存在；`expect_csp` 给了就要求页面 CSP 与它逐字相同；`entry` 选主窗页 /
+/// 悬浮层页口径（[`HmUiEntry::page`]，JS 的 `entry` 参数，缺省 `main`）。
 pub fn hm_ui_page_problems(
     html: &str,
     exists: &dyn Fn(&str) -> bool,
     expect_csp: Option<&str>,
+    entry: HmUiEntry,
 ) -> Vec<String> {
+    let spec = entry.page();
+    let label = spec.label;
     let mut out = Vec::new();
     let refs = hm_ui_entry_refs(html);
     for s in &refs.scripts {
         if s.inline {
-            out.push("主窗页有内联脚本（CSP script-src 不放行内联，会被拦下）".to_string());
+            out.push(format!(
+                "{label}页有内联脚本（CSP script-src 不放行内联，会被拦下）"
+            ));
         }
         if let Some(src) = &s.src {
             if js_opt(s.kind.as_deref()).to_lowercase() != "module" {
@@ -303,8 +372,8 @@ pub fn hm_ui_page_problems(
             let boot = &refs.scripts[i];
             for (attr, reference, re) in [
                 ("src", &boot.src, BOOT_JS_RE),
-                ("data-js", &boot.js, MAIN_JS_RE),
-                ("data-wasm", &boot.wasm, MAIN_WASM_RE),
+                ("data-js", &boot.js, spec.js),
+                ("data-wasm", &boot.wasm, spec.wasm),
             ] {
                 match dist_rel_of(reference.as_deref()) {
                     Some(rel) if util::js_re(re).is_match(&rel) => {
@@ -313,14 +382,22 @@ pub fn hm_ui_page_problems(
                         }
                     }
                     _ => out.push(format!(
-                        "引导脚本的 {attr}「{}」不是主窗包产物",
+                        "引导脚本的 {attr}「{}」不是{label}包产物",
                         js_opt(reference.as_deref())
                     )),
                 }
             }
+            // JS `(refs.boot.entry ?? null) !== spec.entry`：无值的 `data-entry` 是空串，与「不带」不同
+            if boot.entry.as_deref() != spec.entry {
+                out.push(format!(
+                    "{label}页引导脚本的 data-entry 应为 {}（实得 {}）",
+                    spec.entry.unwrap_or("（不带）"),
+                    boot.entry.as_deref().unwrap_or("（不带）")
+                ));
+            }
         }
         _ => out.push(format!(
-            "主窗页应有且只有一个 data-hm-boot 引导脚本（实得 {}）",
+            "{label}页应有且只有一个 data-hm-boot 引导脚本（实得 {}）",
             refs.boot_count
         )),
     }
@@ -334,15 +411,15 @@ pub fn hm_ui_page_problems(
             }
         }
     }
-    for (rel, why) in HM_UI_REQUIRED {
+    for (rel, why) in spec.required {
         if !exists(rel) {
             out.push(format!("缺 {rel}（{why}）"));
         }
     }
     match (&refs.csp, expect_csp) {
-        (None, _) => out.push("主窗页缺 CSP meta".to_string()),
+        (None, _) => out.push(format!("{label}页缺 CSP meta")),
         (Some(csp), Some(expect)) if csp != expect => out.push(format!(
-            "主窗页 CSP 与期望不一致\n    实际：{csp}\n    期望：{expect}"
+            "{label}页 CSP 与期望不一致\n    实际：{csp}\n    期望：{expect}"
         )),
         _ => {}
     }
@@ -420,8 +497,9 @@ mod tests {
         assert!(main_build(&util::repo_root().unwrap()).is_ok());
     }
 
+    /// r14-ovl-trial 起悬浮层页与悬浮层包随包（同 mainWindowSwitch.test.ts 的排除表用例）。
     #[test]
-    fn stage_plan_skips_poc_samples_locales_and_hidden() {
+    fn stage_plan_skips_samples_locales_and_hidden() {
         let plan = hm_ui_stage_plan(&[
             "index.html",
             "boot.js",
@@ -450,6 +528,9 @@ mod tests {
                 "styles/main.css",
                 "icons.svg",
                 "assets/skins/texture-1.jpg",
+                "overlay.html",
+                "hm-ui-overlay.js",
+                "hm-ui-overlay_bg.wasm",
                 "snippets/hm-ui-1/inline0.js",
             ]
         );
@@ -457,9 +538,6 @@ mod tests {
         assert_eq!(
             skipped,
             [
-                "overlay.html",
-                "hm-ui-overlay.js",
-                "hm-ui-overlay_bg.wasm",
                 "fixtures/deck-frame.json",
                 "samples/appstate.sample.json",
                 "locales/en-US.json",
@@ -546,35 +624,113 @@ mod tests {
         let has = |r: &str| all.iter().any(|a| a == r);
         let html = minified(&csp);
         assert_eq!(
-            hm_ui_page_problems(&html, &has, Some(&csp)),
+            hm_ui_page_problems(&html, &has, Some(&csp), HmUiEntry::Main),
             Vec::<String>::new()
         );
         let joined = |p: Vec<String>| p.join("\n");
         let without_wasm = |r: &str| r != WASM && has(r);
-        assert!(joined(hm_ui_page_problems(&html, &without_wasm, None))
-            .contains(&format!("data-wasm 指向的 {WASM} 不存在")));
+        assert!(joined(hm_ui_page_problems(
+            &html,
+            &without_wasm,
+            None,
+            HmUiEntry::Main
+        ))
+        .contains(&format!("data-wasm 指向的 {WASM} 不存在")));
         let without_tex = |r: &str| r != "assets/skins/texture-1.jpg" && has(r);
-        assert!(joined(hm_ui_page_problems(&html, &without_tex, None))
-            .contains("缺 assets/skins/texture-1.jpg（皮肤内置纹理（skin.rs asset_url））"));
-        assert!(
-            joined(hm_ui_page_problems(&html, &has, Some("default-src x")))
-                .contains("CSP 与期望不一致")
-        );
+        assert!(joined(hm_ui_page_problems(
+            &html,
+            &without_tex,
+            None,
+            HmUiEntry::Main
+        ))
+        .contains("缺 assets/skins/texture-1.jpg（皮肤内置纹理（skin.rs asset_url））"));
+        assert!(joined(hm_ui_page_problems(
+            &html,
+            &has,
+            Some("default-src x"),
+            HmUiEntry::Main
+        ))
+        .contains("CSP 与期望不一致"));
         let inline = html.replace("</head>", "<script>alert(1)</script></head>");
-        assert!(joined(hm_ui_page_problems(&inline, &has, None)).contains("内联脚本"));
+        assert!(
+            joined(hm_ui_page_problems(&inline, &has, None, HmUiEntry::Main)).contains("内联脚本")
+        );
         let overlay_js = html.replace(&format!("data-js=/{JS}"), "data-js=/hm-ui-overlay.js");
-        assert!(joined(hm_ui_page_problems(&overlay_js, &|_| true, None))
-            .contains("data-js「/hm-ui-overlay.js」不是主窗包产物"));
+        assert!(joined(hm_ui_page_problems(
+            &overlay_js,
+            &|_| true,
+            None,
+            HmUiEntry::Main
+        ))
+        .contains("data-js「/hm-ui-overlay.js」不是主窗包产物"));
         let no_boot = util::js_re(r"<script(?s:.)*?</script>").replace(&html, "");
-        assert!(joined(hm_ui_page_problems(&no_boot, &|_| true, None))
-            .contains("data-hm-boot 引导脚本（实得 0）"));
+        assert!(joined(hm_ui_page_problems(
+            &no_boot,
+            &|_| true,
+            None,
+            HmUiEntry::Main
+        ))
+        .contains("data-hm-boot 引导脚本（实得 0）"));
         // 没有 type 的外链脚本按 JS `String(null)` 报
         let no_type = html.replace(" type=module></script>", "></script>");
-        assert!(joined(hm_ui_page_problems(&no_type, &has, None))
-            .contains("脚本 /boot.js 必须是 type=module"));
         assert!(
-            joined(hm_ui_page_problems("<html></html>", &has, None)).contains("主窗页缺 CSP meta")
+            joined(hm_ui_page_problems(&no_type, &has, None, HmUiEntry::Main))
+                .contains("脚本 /boot.js 必须是 type=module")
         );
+        assert!(joined(hm_ui_page_problems(
+            "<html></html>",
+            &has,
+            None,
+            HmUiEntry::Main
+        ))
+        .contains("主窗页缺 CSP meta"));
+    }
+
+    /// 同 overlayEngineTrial.test.ts「CSP 一致……入口页口径各管各的包」的口径段：仓库悬浮层页源码按悬浮层口径零问题；
+    /// 缺 data-entry、指向主窗包、主窗页误带 data-entry 各报各的。
+    #[test]
+    fn overlay_entry_checks_its_own_bundle() {
+        let src =
+            util::read_text(&util::repo_root().unwrap().join("crates/hm-ui/overlay.html")).unwrap();
+        let csp = csp_of(&src).expect("crates/hm-ui/overlay.html 缺 CSP meta");
+        assert_eq!(csp, ui_csp(), "悬浮层页与主窗页源码 CSP 不同");
+        let all = |_: &str| true;
+        assert_eq!(
+            hm_ui_page_problems(&src, &all, Some(&csp), HmUiEntry::Overlay),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            hm_ui_entry_refs(&src)
+                .scripts
+                .iter()
+                .find(|s| s.boot)
+                .and_then(|s| s.entry.clone()),
+            Some("overlay".to_string())
+        );
+        let problems = |html: &str, entry| hm_ui_page_problems(html, &all, None, entry).join("\n");
+        let no_entry = util::js_re(r#"<ws>+data-entry="overlay""#).replace(&src, "");
+        assert!(problems(&no_entry, HmUiEntry::Overlay)
+            .contains("悬浮层页引导脚本的 data-entry 应为 overlay（实得 （不带））"));
+        let main_js = src.replace(
+            "data-js=\"/hm-ui-overlay.js\"",
+            &format!("data-js=\"/{JS}\""),
+        );
+        assert!(problems(&main_js, HmUiEntry::Overlay)
+            .contains(&format!("data-js「/{JS}」不是悬浮层包产物")));
+        let main_with_entry =
+            minified(&csp).replace("data-hm-boot ", "data-hm-boot data-entry=overlay ");
+        assert!(problems(&main_with_entry, HmUiEntry::Main)
+            .contains("主窗页引导脚本的 data-entry 应为 （不带）（实得 overlay）"));
+        // 悬浮层口径要悬浮层的三张样式表
+        let no_style = |r: &str| r != "styles/components-overlay.css";
+        assert!(
+            hm_ui_page_problems(&src, &no_style, None, HmUiEntry::Overlay)
+                .join("\n")
+                .contains("缺 styles/components-overlay.css（悬浮层组件层（boot.rs 插入））")
+        );
+        assert!(hm_ui_page_problems(&src, &all, None, HmUiEntry::Overlay)
+            .iter()
+            .all(|p| !p.contains("主窗")));
     }
 
     /// 常量与 `scripts/lib/mainWindow.mjs` 同值（同 r13-xtask ③）。
@@ -591,6 +747,26 @@ mod tests {
         );
         let required: Vec<&str> = HM_UI_REQUIRED.iter().flat_map(|(a, b)| [*a, *b]).collect();
         assert_eq!(js_consts::string_list(&js, "HM_UI_REQUIRED"), required);
+        assert_eq!(
+            js_consts::string(&js, "OVERLAY_PAGE_WASM"),
+            OVERLAY_PAGE_WASM
+        );
+        let overlay_required: Vec<&str> = HM_UI_OVERLAY_REQUIRED
+            .iter()
+            .flat_map(|(a, b)| [*a, *b])
+            .collect();
+        assert_eq!(
+            js_consts::string_list(&js, "HM_UI_OVERLAY_REQUIRED"),
+            overlay_required
+        );
+        // HM_UI_PAGES 里的字符串字面量：两页的称呼与悬浮层页的 data-entry（主窗页 entry: null）
+        let (main, overlay) = (HmUiEntry::Main.page(), HmUiEntry::Overlay.page());
+        assert_eq!(main.entry, None);
+        assert_eq!(
+            js_consts::string_list(&js, "HM_UI_PAGES"),
+            [main.label, overlay.label, overlay.entry.unwrap()]
+        );
+        assert!(js_consts::rhs(&js, "HM_UI_PAGES").contains("required: HM_UI_OVERLAY_REQUIRED,"));
         // HM_UI_SKIP：正则源码（`\/` 归一成 `/`）与原因逐条相同。正则字面量里有 `\//`，js_consts 会把它当成
         // 行注释，所以这里直接按「声明行 … 行首 `]);`」截取
         let start = js.find("export const HM_UI_SKIP = ").unwrap();
@@ -607,7 +783,12 @@ mod tests {
             .collect();
         assert_eq!(res, HM_UI_SKIP.map(|(re, _)| re));
         assert_eq!(whys, HM_UI_SKIP.map(|(_, why)| why));
-        for (name, rust) in [("MAIN_JS_RE", MAIN_JS_RE), ("MAIN_WASM_RE", MAIN_WASM_RE)] {
+        for (name, rust) in [
+            ("MAIN_JS_RE", MAIN_JS_RE),
+            ("MAIN_WASM_RE", MAIN_WASM_RE),
+            ("OVERLAY_JS_RE", OVERLAY_JS_RE),
+            ("OVERLAY_WASM_RE", OVERLAY_WASM_RE),
+        ] {
             let src = js_consts::rhs(&js, name);
             assert_eq!(
                 src.trim()
