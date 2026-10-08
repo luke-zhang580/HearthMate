@@ -1,8 +1,10 @@
 //! 回放驱动（`?frames=N`，批 4「帧应用 p95 ≤ 2 ms ⚑」与每帧 DOM 变更数的实测入口）：复用 `perf::start` 的计时与
-//! `#hm-perf` 打点，`apply` 把下一条回放帧写进 `ctx.state`（绕过合帧器——帧来源已是整帧）。
+//! `#hm-perf` 打点，`apply` 把下一条回放帧写进 `ctx.state`（不经合帧器：[`Cursor`] 在计时窗口外累积出整帧）。
 //!
 //! 回放帧来源依次是：
-//! 1. `fixtures/overlay-replay.json`（w4-d2 产出：数组，每项是一份完整 AppState 帧，已按宿主装饰）；
+//! 1. `fixtures/overlay-replay.json`（w4-d2 产出：数组，已按宿主装饰；第 0 项是完整 AppState 帧，其余每项只带相对上一帧
+//!    变了的顶层键，[`Cursor`] 按顶层键覆盖累积成整帧，循环回第 0 项时重置。不能改喂 `state::FrameMerger`：合帧器只沿用
+//!    7 个低频分片键，热键缺了不沿用上一帧——w4-d2 报告 §3.4）；
 //! 2. 没有 / 读不出 / 空数组时拿样例快照 `samples/appstate.sample.json` 做两帧交替（改 `game.turn` 与第一张牌的
 //!    `remaining`），至少有一行文本与一个计数器在变。
 //!
@@ -16,7 +18,7 @@ use std::sync::Arc;
 
 use leptos::prelude::Set;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::frame::OverlayState;
 use crate::boot::{Mode, Params, Ready};
@@ -50,12 +52,15 @@ pub(crate) fn sample_pair(sample: Value) -> Vec<Value> {
     vec![sample, second]
 }
 
-/// 帧序列的游标：按序循环，`seq` 从第一帧的 `seq` 起每帧 +1。
+/// 帧序列的游标：按序循环，`seq` 从第一帧的 `seq` 起每帧 +1。第 0 项是完整帧、其余是部分帧（只带变了的顶层键），
+/// 逐帧按顶层键覆盖累积出整帧（全是完整帧时累积结果就是该帧本身）。
 #[derive(Debug, Default)]
 pub(crate) struct Cursor {
     frames: Vec<Value>,
     next: usize,
     seq: i64,
+    /// 累积出的整帧
+    acc: Map<String, Value>,
 }
 
 impl Cursor {
@@ -69,19 +74,28 @@ impl Cursor {
             frames,
             next: 0,
             seq,
+            acc: Map::new(),
         }
     }
 
-    /// 下一帧（`seq` 已改写成递增的帧号）；空序列时 `None`。
+    /// 下一帧（累积后的整帧，`seq` 已改写成递增的帧号）；空序列时 `None`。整帧克隆发生在 `prepare`（计时窗口外）。
     pub(crate) fn advance(&mut self) -> Option<Value> {
         let n = self.frames.len();
-        let mut frame = self.frames.get(self.next % n.max(1))?.clone();
-        self.next = (self.next + 1) % n;
-        self.seq += 1;
-        if let Value::Object(map) = &mut frame {
-            map.insert("seq".to_owned(), Value::from(self.seq));
+        let i = self.next % n.max(1);
+        let Value::Object(part) = self.frames.get(i)? else {
+            return None;
+        };
+        if i == 0 {
+            // 循环回第 0 项（完整帧）：重置累积
+            self.acc.clear();
         }
-        Some(frame)
+        for (k, v) in part {
+            self.acc.insert(k.clone(), v.clone());
+        }
+        self.next = (i + 1) % n;
+        self.seq += 1;
+        self.acc.insert("seq".to_owned(), Value::from(self.seq));
+        Some(Value::Object(self.acc.clone()))
     }
 }
 
@@ -223,5 +237,38 @@ mod tests {
         assert_eq!((f2["seq"].clone(), f2["a"].clone()), (json!(12), json!(2)));
         assert_eq!((f3["seq"].clone(), f3["a"].clone()), (json!(13), json!(1)));
         assert!(Cursor::new(Vec::new()).advance().is_none());
+    }
+
+    /// 部分帧（w4-d2 回放格式）：按顶层键覆盖累积，循环回第 0 项时重置。
+    #[test]
+    fn cursor_accumulates_partial_frames_and_resets_on_wrap() {
+        let mut c = Cursor::new(vec![
+            json!({"seq": 1, "a": 1, "b": 1}),
+            json!({"b": 2}),
+            json!({"a": null}),
+        ]);
+        assert_eq!(c.advance(), Some(json!({"seq": 2, "a": 1, "b": 1})));
+        assert_eq!(c.advance(), Some(json!({"seq": 3, "a": 1, "b": 2})));
+        assert_eq!(c.advance(), Some(json!({"seq": 4, "a": null, "b": 2})));
+        assert_eq!(
+            c.advance(),
+            Some(json!({"seq": 5, "a": 1, "b": 1})),
+            "循环回完整帧"
+        );
+    }
+
+    /// 仓库里的回放帧（w4-d2，首帧完整 + 部分帧）：累积后每一帧都解得进投影——否则 perf 量到的是解码失败后的空转。
+    #[test]
+    fn repo_replay_fixture_accumulates_into_decodable_frames() {
+        let frames =
+            replay_frames(include_str!("../../fixtures/overlay-replay.json")).expect("回放帧文件");
+        let n = frames.len();
+        let mut c = Cursor::new(frames);
+        for i in 0..=n {
+            let frame = c.advance().expect("帧");
+            if let Err(err) = OverlayState::deserialize(&frame) {
+                panic!("第 {i} 帧累积后解不进投影：{err}");
+            }
+        }
     }
 }
