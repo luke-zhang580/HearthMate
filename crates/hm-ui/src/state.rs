@@ -319,9 +319,11 @@ impl FrameMerger {
     }
 }
 
-/// 合好的整帧 → 本窗口的解码类型（`&Value` 直接当 Deserializer，不再拷一份；帧里本窗口不读的键按未知字段跳过）。
+/// 合好的整帧 → 本窗口的解码类型（在 `&Value` 上就地解，不再拷一份；帧里本窗口不读的键按未知字段跳过）。后端是只认
+/// 对象形态结构体的 [`crate::value_de::ObjDe`]（与 `serde_json` 的 `&Value` 后端同口径，只少了「数组按位置读成结构体」
+/// 那一路的代码，w4-size）；回包解码（`bridge`）用同一个后端，契约类型在 wasm 里只编一份。
 pub fn decode_frame<F: Frame>(frame: &Value) -> Result<F, serde_json::Error> {
-    F::deserialize(frame)
+    F::deserialize(crate::value_de::ObjDe(frame))
 }
 
 /// 把一次合帧交付写进信号：先换字典 / 语言，再换整帧。交付的帧解不出契约时返回解码错误（调用方据此

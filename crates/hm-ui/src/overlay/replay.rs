@@ -17,14 +17,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use leptos::prelude::Set;
-use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::frame::OverlayState;
 use crate::boot::{Mode, Params, Ready};
 use crate::bridge;
 use crate::perf::{self, FrameHooks};
-use crate::state::FrameSignal;
+use crate::state::{decode_frame, FrameSignal};
 
 const REPLAY_URL: &str = "./fixtures/overlay-replay.json";
 const SAMPLE_URL: &str = "./samples/appstate.sample.json";
@@ -120,7 +119,7 @@ impl Replay {
         };
         self.next = match self.mode {
             Mode::Json => Prepared::Text(frame.to_string()),
-            Mode::Fine | Mode::Rebuild => match OverlayState::deserialize(&frame) {
+            Mode::Fine | Mode::Rebuild => match decode_frame::<OverlayState>(&frame) {
                 Ok(state) => Prepared::Decoded(Arc::new(state)),
                 Err(err) => {
                     leptos::logging::warn!("[hm-ui] 回放帧不符合契约：{err}");
@@ -136,7 +135,7 @@ impl Replay {
             Prepared::Decoded(state) => Some(state),
             Prepared::Text(text) => serde_json::from_str::<Value>(&text)
                 .ok()
-                .and_then(|v| crate::state::decode_frame::<OverlayState>(&v).ok())
+                .and_then(|v| decode_frame::<OverlayState>(&v).ok())
                 .map(Arc::new),
         }
     }
@@ -190,6 +189,7 @@ pub(crate) fn start(params: &Params, ready: Rc<Ready>, state: FrameSignal<Overla
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::Deserialize;
     use serde_json::json;
 
     const SAMPLE: &str = include_str!("../../../hm-core/tests/fixtures/appstate.sample.json");

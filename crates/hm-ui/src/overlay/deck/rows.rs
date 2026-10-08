@@ -14,13 +14,14 @@ use std::borrow::Cow;
 
 use hm_contract::deck_panel::{CardMetaVM, MetaNoteKind, MetaNotesVM};
 use hm_contract::overlay::spare_fold_key;
-use hm_contract::types::{CardVM, CreatedCardVM, DeckVM, SideboardGroupVM};
+use hm_contract::types::{CardVM, CreatedCardVM, SideboardGroupVM};
 use leptos::prelude::*;
 
 use super::super::ctx::{overlay_card_row, overlay_row_style, FoldHead, RowExtra};
 use super::{follow, DeckEnv, GainedShape};
 use crate::components::card_row::CardRowData;
 use crate::i18n::Tr;
+use crate::overlay::frame::OvlDeck as DeckVM;
 use crate::ui_text;
 
 /* ───────────────────────── 纯函数（与 TS 同口径） ───────────────────────── */
