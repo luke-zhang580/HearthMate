@@ -463,7 +463,8 @@ test('w0-channel：帧格式与 Rust 同一张表（流标签 i / h / s、格式
     'state-shard': mod.STATE_STREAM_TAGS.shard,
     state: mod.STATE_STREAM_TAGS.state,
   });
-  assert.deepEqual(mod.IPC_ARG_NAMES['subscribe-state-stream'], ['onFrame']);
+  // r14-frame-keys：`audience` 只有 hm-ui 主窗包传；本桥订阅时不带它（见下一条用例的入参原样断言）
+  assert.deepEqual(mod.IPC_ARG_NAMES['subscribe-state-stream'], ['onFrame', 'audience']);
 });
 
 test('w0-channel：订阅走 subscribe_state_stream（onFrame 是 core.Channel），三个状态事件不挂监听；rendererReady 等订阅回包', async () => {

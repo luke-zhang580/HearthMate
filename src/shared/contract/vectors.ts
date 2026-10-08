@@ -7569,7 +7569,8 @@ export const CONTRACT_VECTORS = {
     [
       "subscribe-state-stream",
       [
-        "onFrame"
+        "onFrame",
+        "audience"
       ]
     ],
     [

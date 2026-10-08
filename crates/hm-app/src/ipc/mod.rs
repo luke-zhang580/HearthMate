@@ -546,11 +546,12 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         validators: &[],
     },
     // WASM 批 0 ②（w0-channel）：三条状态流改走每窗 `tauri::ipc::Channel`。每扇窗都要收状态流，
-    // 所以三档角色都放行；入参是 tauri 的 Channel（不经本模块的校验器）
+    // 所以三档角色都放行；入参是 tauri 的 Channel（不经本模块的校验器）。r14-frame-keys 追加可选的 `audience`
+    // （订阅方声明的受众，`state::FrameAudience::of_subscription` 就地归一：不认识的值按没声明处理，不拒）
     ChannelPolicy {
         channel: "subscribe-state-stream",
         roles: ALL_WINDOWS,
-        args: &["onFrame"],
+        args: &["onFrame", "audience"],
         validators: &[],
     },
     // WASM 批 2（w2-host-status，M-02）：普通 / 专家模式的宿主原子写（首启第 5 步与设置页模式开关）。

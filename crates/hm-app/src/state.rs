@@ -71,7 +71,8 @@
 //!   全局 emit 没法按窗口给不同载荷）、去重指纹都用它——任一受众的内容变了，全量必然变；
 //! - [`StateFrame::views`] 是与全量不同的受众裁剪版；广播器把它们挂在热帧那条 [`Emit::views`] 上，
 //!   [`FrameChannels::deliver`] 按订阅窗口的受众挑字节（没列出的受众收全量）；
-//! - 分片 / 字典不裁剪；热帧照旧每次广播都发给每扇窗（渲染层靠热帧确认挂起的分片 / 字典，不能按受众跳过）。
+//! - 字典不裁剪；热帧照旧每次广播都发给每扇窗（渲染层靠热帧确认挂起的分片 / 字典，不能按受众跳过）；分片只对
+//!   「只收部分顶层键」的受众裁（见下「订阅时声明受众」），其余受众收全量。
 //!
 //! 两类对称（`app::scoped_fields`）：
 //!
@@ -79,6 +80,20 @@
 //!   `status.health` / `status.arenaContext`；
 //! - **悬浮层类专属**（[`ScopedField::overlay_only`]）：`overlay`（批 4 `OverlayVM`）——主窗的帧整键不带；批 4 的
 //!   `counterBadges`、批 5 的 `bgPanel`（战棋面板，只在有战棋 VM 的帧里有）照此一行挂上。
+//!
+//! # 订阅时声明受众（r14-frame-keys）
+//!
+//! 受众缺省按窗口 label 定（[`FrameAudience::of_label`]）。`subscribe-state-stream` 可以带 `audience`
+//! （[`FrameAudience::of_subscription`]）：hm-ui 主窗包声明 `hm_core::ipc::STATE_STREAM_AUDIENCE_MAIN`，这条订阅的受众
+//! 换成 [`FrameAudience::MainProjection`]——只收主窗投影解的顶层键（`hm_core::ipc::MAIN_PROJECTION_KEYS`，
+//! [`FrameAudience::keeps`]）：
+//!
+//! - 热帧按 [`HotBody`] 记下的字段区间挑字段（不再序列化一遍），少对局态 `secrets` / `grave` / `board` / `counters` /
+//!   `effects` / `discover` / `bg` 与悬浮层类字段；
+//! - 分片少 `metaStats` / `metaStatsSources` / `metaStatsSample` / `bgPool`（这一批里只有这几片变了时写 `{}`）。
+//!
+//! TS 桥（含主窗一行回退后的 TS 主窗 `renderer/index.html`）恒不声明，收到的字节与改造前相同；事件回落与
+//! `get-state` 回包不按订阅区分，仍是全量。
 //!
 //! # 成本口径（AR-06）
 //!
@@ -304,18 +319,28 @@ impl StateFrame {
 
 /* ─────────────────────── 按窗口裁剪（r10-gaps-b） ─────────────────────── */
 
-/// 热帧的受众（见模块头「按窗口裁剪」）。
+/// 热帧的受众（见模块头「按窗口裁剪」「订阅时声明受众」）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameAudience {
-    /// 主窗（label [`crate::windows::MAIN_LABEL`]）
+    /// 主窗（label [`crate::windows::MAIN_LABEL`]），订阅时没声明受众（TS 桥；含一行回退后的 TS 主窗）
     Main,
     /// 悬浮层与独立面板（都加载 `overlay.html`，同一套渲染层）
     Overlay,
+    /// 主窗、订阅时声明了按主窗投影解帧（hm-ui 主窗包，`hm_core::ipc::STATE_STREAM_AUDIENCE_MAIN`）：
+    /// 只收 [`Self::keeps`] 里的顶层键
+    MainProjection,
 }
+
+/// [`FrameAudience::MainProjection`] 收的顶层键（契约单源，hm-ui 合帧器用同一张表）。
+const MAIN_PROJECTION: &[&str] = &hm_core::ipc::MAIN_PROJECTION_KEYS;
 
 impl FrameAudience {
     /// 全部受众（[`assemble_scoped`] 逐个算裁剪版）。
-    pub const ALL: [FrameAudience; 2] = [FrameAudience::Main, FrameAudience::Overlay];
+    pub const ALL: [FrameAudience; 3] = [
+        FrameAudience::Main,
+        FrameAudience::Overlay,
+        FrameAudience::MainProjection,
+    ];
 
     /// 窗口 label → 受众：主窗之外一律按悬浮层。
     #[must_use]
@@ -325,6 +350,45 @@ impl FrameAudience {
         } else {
             FrameAudience::Overlay
         }
+    }
+
+    /// 订阅时的受众（`subscribe-state-stream` 的 `audience` 入参）：主窗声明了
+    /// `hm_core::ipc::STATE_STREAM_AUDIENCE_MAIN` 才是 [`FrameAudience::MainProjection`]；没声明（TS 桥恒不传）、`null`、
+    /// 不认识的值、非主窗声明主窗投影，一律照旧按 label（[`Self::of_label`]）——声明只会让宿主少写，不会多给。
+    #[must_use]
+    pub fn of_subscription(label: &str, declared: Option<&Value>) -> Self {
+        let by_label = Self::of_label(label);
+        match declared {
+            None | Some(Value::Null) => by_label,
+            Some(Value::String(s))
+                if s.as_str() == hm_core::ipc::STATE_STREAM_AUDIENCE_MAIN
+                    && by_label == FrameAudience::Main =>
+            {
+                FrameAudience::MainProjection
+            }
+            Some(other) => {
+                tracing::warn!(
+                    "[broadcast] 窗口 {label} 声明的状态流受众 {other} 不适用，按窗口 label 收帧"
+                );
+                by_label
+            }
+        }
+    }
+
+    /// 只收部分顶层键的受众：`Some(键表)`（线上名）——热帧与分片都只写表里的键；`None` = 不按键裁（按受众给不同值的
+    /// 字段另见 [`ScopedField`]）。
+    #[must_use]
+    pub fn keeps(self) -> Option<&'static [&'static str]> {
+        match self {
+            FrameAudience::MainProjection => Some(MAIN_PROJECTION),
+            FrameAudience::Main | FrameAudience::Overlay => None,
+        }
+    }
+
+    /// 这个受众收不收顶层键 `key`。
+    fn keeps_key(self, key: &str) -> bool {
+        self.keeps()
+            .is_none_or(|keys| keys.iter().any(|k| *k == key))
     }
 }
 
@@ -384,31 +448,102 @@ fn append_fields(body: &str, fields: &[(&str, &str)]) -> String {
     out
 }
 
-/// 把受众字段拼回热帧（`body` = 摘掉这些字段后的热帧 JSON）：交回全量热帧（各受众字段的并集，按 `scoped` 的顺序
+/// 一份热帧 JSON（[`hot_frame_body`]）与其中每个顶层字段 `"键":值` 的字节区间（按写出顺序，不含分隔的逗号）。
+///
+/// 区间让「只收部分顶层键」的受众（[`FrameAudience::keeps`]）按键挑字段拼出自己的那份，不必再序列化一遍。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HotBody {
+    /// 热帧 JSON（`{…}`，与 [`hot_frame_json`] 逐字节相同）
+    pub json: String,
+    /// 顶层字段：（线上键名，`json` 里 `"键":值` 的字节区间）
+    fields: Vec<(&'static str, std::ops::Range<usize>)>,
+}
+
+impl HotBody {
+    /// 空热帧 `{}`（序列化失败时的兜底，同 [`hot_frame_json`] 调用方的口径）。
+    #[must_use]
+    pub fn empty() -> Self {
+        HotBody {
+            json: "{}".to_string(),
+            fields: Vec::new(),
+        }
+    }
+
+    /// 顶层键（按写出顺序）。
+    pub fn keys(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.fields.iter().map(|(key, _)| *key)
+    }
+
+    /// 只留 `audience` 收的顶层字段（顺序不变），再按顺序追加 `extra`（同 [`append_fields`] 的写法）。
+    fn kept_for(&self, audience: FrameAudience, extra: &[(&str, &str)]) -> String {
+        let mut out = String::with_capacity(self.json.len());
+        out.push('{');
+        let mut first = true;
+        let kept = self
+            .fields
+            .iter()
+            .filter(|(key, _)| audience.keeps_key(key))
+            .map(|(_, span)| &self.json[span.clone()]);
+        for field in kept {
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            out.push_str(field);
+        }
+        for (key, value) in extra {
+            if !first {
+                out.push(',');
+            }
+            first = false;
+            out.push('"');
+            out.push_str(key);
+            out.push_str("\":");
+            out.push_str(value);
+        }
+        out.push('}');
+        out
+    }
+}
+
+/// 把受众字段拼回热帧（`body` = 摘掉这些字段后的热帧）：交回全量热帧（各受众字段的并集，按 `scoped` 的顺序
 /// 追加在末尾）与各受众的裁剪版——与全量相同的受众不列出（投递时用全量）。
+///
+/// 只收部分顶层键的受众（[`FrameAudience::keeps`]）：`body` 的字段与受众字段都只留它收的键（`body` 按区间挑，不再
+/// 序列化）；其余受众的 `body` 原样（与改造前逐字节相同）。
 #[must_use]
 pub fn assemble_scoped(
-    body: &str,
+    body: &HotBody,
     scoped: &[ScopedField],
 ) -> (String, Vec<(FrameAudience, Arc<str>)>) {
     let full_fields: Vec<(&str, &str)> = scoped
         .iter()
         .filter_map(|f| f.full.as_deref().map(|v| (f.key, v)))
         .collect();
-    let full = append_fields(body, &full_fields);
+    let full = append_fields(&body.json, &full_fields);
     let mut views = Vec::new();
     for audience in FrameAudience::ALL {
-        if scoped
-            .iter()
-            .all(|f| f.for_audience(audience) == f.full.as_deref())
-        {
+        let trims_body = body.keys().any(|key| !audience.keeps_key(key));
+        let same_fields = scoped.iter().all(|f| {
+            let mine = f
+                .for_audience(audience)
+                .filter(|_| audience.keeps_key(f.key));
+            mine == f.full.as_deref()
+        });
+        if !trims_body && same_fields {
             continue;
         }
         let fields: Vec<(&str, &str)> = scoped
             .iter()
+            .filter(|f| audience.keeps_key(f.key))
             .filter_map(|f| f.for_audience(audience).map(|v| (f.key, v)))
             .collect();
-        views.push((audience, Arc::from(append_fields(body, &fields))));
+        let view = if trims_body {
+            body.kept_for(audience, &fields)
+        } else {
+            append_fields(&body.json, &fields)
+        };
+        views.push((audience, Arc::from(view)));
     }
     (full, views)
 }
@@ -434,31 +569,51 @@ pub fn is_hot_skipped(key: &str) -> bool {
 pub fn hot_frame_json<T: serde::Serialize + ?Sized>(
     state: &T,
 ) -> Result<String, serde_json::Error> {
+    hot_frame_body(state).map(|body| body.json)
+}
+
+/// [`hot_frame_json`]，外加每个顶层字段的字节区间（[`HotBody`]；r14-frame-keys）：只收部分顶层键的受众按区间挑字段，
+/// 热帧仍只序列化一次。
+///
+/// 顶层对象由这里逐字段写（`{` · `"键":值` · `,` · … · `}`），键经 `serde_json` 转义、值经 `serde_json` 紧凑格式写出——
+/// 与 `serde_json` 序列化一个映射逐字节相同（`hot_frame_json_matches_the_value_tree_path` 对拍）。
+///
+/// # Errors
+///
+/// 同 [`hot_frame_json`]。
+pub fn hot_frame_body<T: serde::Serialize + ?Sized>(
+    state: &T,
+) -> Result<HotBody, serde_json::Error> {
     let mut out: Vec<u8> = Vec::with_capacity(16 * 1024);
+    let mut fields = Vec::new();
     state.serialize(HotFilter {
-        inner: &mut serde_json::Serializer::new(&mut out),
+        out: &mut out,
+        fields: &mut fields,
     })?;
-    String::from_utf8(out).map_err(<serde_json::Error as serde::ser::Error>::custom)
+    let json = String::from_utf8(out).map_err(<serde_json::Error as serde::ser::Error>::custom)?;
+    Ok(HotBody { json, fields })
 }
 
 fn not_a_struct() -> serde_json::Error {
     <serde_json::Error as serde::ser::Error>::custom("热帧只接受顶层结构体")
 }
 
-/// [`hot_frame_json`] 的顶层包装：只认结构体，别的形态一律报错。
-struct HotFilter<S> {
-    inner: S,
+/// 已写出的顶层字段：（键，`"键":值` 在输出里的字节区间）。
+type FieldSpans = Vec<(&'static str, std::ops::Range<usize>)>;
+
+/// [`hot_frame_body`] 的顶层包装：只认结构体，别的形态一律报错。
+struct HotFilter<'a> {
+    out: &'a mut Vec<u8>,
+    fields: &'a mut FieldSpans,
 }
 
-/// 热帧的顶层字段：跳过 [`is_hot_skipped`] 的键，其余照写进 JSON 对象。
-struct HotFields<M> {
-    map: M,
+/// 热帧的顶层字段：跳过 [`is_hot_skipped`] 的键，其余逐个写进 JSON 对象并记下区间。
+struct HotFields<'a> {
+    out: &'a mut Vec<u8>,
+    fields: &'a mut FieldSpans,
 }
 
-impl<M> serde::ser::SerializeStruct for HotFields<M>
-where
-    M: serde::ser::SerializeMap<Ok = (), Error = serde_json::Error>,
-{
+impl serde::ser::SerializeStruct for HotFields<'_> {
     type Ok = ();
     type Error = serde_json::Error;
 
@@ -470,20 +625,26 @@ where
         if is_hot_skipped(key) {
             return Ok(());
         }
-        self.map.serialize_entry(key, value)
+        if !self.fields.is_empty() {
+            self.out.push(b',');
+        }
+        let start = self.out.len();
+        serde_json::to_writer(&mut *self.out, key)?;
+        self.out.push(b':');
+        serde_json::to_writer(&mut *self.out, value)?;
+        self.fields.push((key, start..self.out.len()));
+        Ok(())
     }
 
     fn end(self) -> Result<(), serde_json::Error> {
-        self.map.end()
+        self.out.push(b'}');
+        Ok(())
     }
 }
 
 type NoCompound = serde::ser::Impossible<(), serde_json::Error>;
 
-impl<S> serde::Serializer for HotFilter<S>
-where
-    S: serde::Serializer<Ok = (), Error = serde_json::Error>,
-{
+impl<'a> serde::Serializer for HotFilter<'a> {
     type Ok = ();
     type Error = serde_json::Error;
     type SerializeSeq = NoCompound;
@@ -491,7 +652,7 @@ where
     type SerializeTupleStruct = NoCompound;
     type SerializeTupleVariant = NoCompound;
     type SerializeMap = NoCompound;
-    type SerializeStruct = HotFields<S::SerializeMap>;
+    type SerializeStruct = HotFields<'a>;
     type SerializeStructVariant = NoCompound;
 
     fn serialize_struct(
@@ -499,8 +660,10 @@ where
         _name: &'static str,
         _len: usize,
     ) -> Result<Self::SerializeStruct, serde_json::Error> {
+        self.out.push(b'{');
         Ok(HotFields {
-            map: self.inner.serialize_map(None)?,
+            out: self.out,
+            fields: self.fields,
         })
     }
 
@@ -640,7 +803,8 @@ pub struct Emit {
     pub channel: &'static str,
     /// 已序列化的 JSON 载荷（热帧是全量：事件回落与没列出的受众都收它）
     pub payload: Arc<str>,
-    /// 按受众裁剪过的载荷（只有热帧会有，r10-gaps-b）：经每窗 Channel 投给列出的受众时代替 `payload`
+    /// 按受众裁剪过的载荷：经每窗 Channel 投给列出的受众时代替 `payload`。热帧有（r10-gaps-b）；分片只对
+    /// 只收部分顶层键的受众有（r14-frame-keys，[`FrameAudience::keeps`]）；字典没有
     pub views: Vec<(FrameAudience, Arc<str>)>,
 }
 
@@ -709,6 +873,29 @@ impl Broadcaster {
         Arc::from(body)
     }
 
+    /// 分片载荷的受众裁剪版（r14-frame-keys）：只收部分顶层键的受众（[`FrameAudience::keeps`]）在这一批里有它不收的
+    /// 分片时列出，只拼它收的那几片（全不收时是 `{}`：渲染层照收、什么也不合）；全收的受众不列（投递时用全量）。
+    fn shard_views(
+        &mut self,
+        shards: &[(&'static str, &ShardValue)],
+    ) -> Vec<(FrameAudience, Arc<str>)> {
+        let mut out = Vec::new();
+        for audience in FrameAudience::ALL {
+            if audience.keeps().is_none() {
+                continue;
+            }
+            let kept: Vec<(&'static str, &ShardValue)> = shards
+                .iter()
+                .copied()
+                .filter(|(key, _)| audience.keeps_key(key))
+                .collect();
+            if kept.len() < shards.len() {
+                out.push((audience, self.shard_body(&kept)));
+            }
+        }
+        out
+    }
+
     /// 一次广播：算出这一帧要**全局**发出的消息（顺序已排好，D-4）。
     ///
     /// `i18n` 只在语言与已发的不一致时补发；分片只发 revision 变了的；热帧内容、分片、
@@ -734,10 +921,14 @@ impl Broadcaster {
         }
         if !delta.is_empty() {
             let body = self.shard_body(&delta);
+            let views = self.shard_views(&delta);
             for (k, v) in &delta {
                 self.shard_revs.insert(k, v.rev);
             }
-            out.push(Emit::all(STATE_SHARD_CHANNEL, body));
+            out.push(Emit {
+                views,
+                ..Emit::all(STATE_SHARD_CHANNEL, body)
+            });
         }
         out.push(Emit {
             views: frame.view_payloads(),
@@ -751,7 +942,8 @@ impl Broadcaster {
 
     /// 新窗口 / 刷新后立即补发当前快照（TS `pushStateToWindow`，由 `renderer-ready` 触发）。
     ///
-    /// 只定向发给这一扇窗：字典 + 全部分片 + 热帧，一定是全量。**不动全局水位**：
+    /// 只定向发给这一扇窗：字典 + 全部分片 + 热帧，一定是全量（分片与热帧照常带受众裁剪版，那扇窗经 Channel 收流时
+    /// 按自己的受众挑）。**不动全局水位**：
     /// 别的窗口还没收到这一帧，水位若被推进，下一次 [`Broadcaster::flush`] 会误判「没变」
     /// 而跳过它们（旧实现的补发饿死悬浮层就是这么来的）。
     pub fn on_renderer_ready(
@@ -776,7 +968,7 @@ impl Broadcaster {
                 target: target.clone(),
                 channel: STATE_SHARD_CHANNEL,
                 payload: self.shard_body(&shards),
-                views: Vec::new(),
+                views: self.shard_views(&shards),
             });
         }
         // 热帧带上各受众裁剪版：那扇窗经 Channel 收流就按它的受众挑，走定向事件（回落）则收全量
@@ -798,7 +990,7 @@ pub type FrameChannel = Channel<InvokeResponseBody>;
 /// 一扇窗的订阅。
 struct FrameSub {
     label: String,
-    /// 这扇窗收哪一份热帧（按 label 定，订阅时算好）
+    /// 这扇窗收哪一份热帧 / 分片（按 label 或订阅时的声明定，订阅时算好）
     audience: FrameAudience,
     channel: FrameChannel,
     /// 这一批里写失败过：本批其余消息不再写，批末摘掉
@@ -865,12 +1057,22 @@ impl std::fmt::Debug for ChannelDelivery {
 }
 
 impl FrameChannels {
-    /// 登记 `label` 这扇窗的 Channel。同一扇窗已有订阅（页面重载后重新订阅）即替换，交回旧的
-    /// （调用方在锁外丢弃）。
+    /// 登记 `label` 这扇窗的 Channel，受众按 label 定（没声明受众的订阅）。同一扇窗已有订阅（页面重载后重新订阅）即
+    /// 替换，交回旧的（调用方在锁外丢弃）。
     pub fn subscribe(&mut self, label: &str, channel: FrameChannel) -> Option<FrameChannel> {
+        self.subscribe_as(label, FrameAudience::of_label(label), channel)
+    }
+
+    /// 同 [`Self::subscribe`]，受众由订阅方声明（[`FrameAudience::of_subscription`]，r14-frame-keys）。
+    pub fn subscribe_as(
+        &mut self,
+        label: &str,
+        audience: FrameAudience,
+        channel: FrameChannel,
+    ) -> Option<FrameChannel> {
         let fresh = FrameSub {
             label: label.to_string(),
-            audience: FrameAudience::of_label(label),
+            audience,
             channel,
             failed: false,
         };
@@ -917,9 +1119,11 @@ impl FrameChannels {
                 continue;
             };
             let full = encode_stream_message(kind, &e.payload);
+            // 只编有订阅的受众那几份（r14-frame-keys：主窗投影那份在 TS 主窗回退 / 没有 hm-ui 主窗时没人收）
             let views: Vec<(FrameAudience, Vec<u8>)> = e
                 .views
                 .iter()
+                .filter(|(audience, _)| self.subs.iter().any(|s| s.audience == *audience))
                 .map(|(audience, payload)| (*audience, encode_stream_message(kind, payload)))
                 .collect();
             match &e.target {
@@ -1103,6 +1307,20 @@ mod tests {
 
     /// r10-gaps-b：受众字段按 `scoped` 的顺序追加在热帧末尾；全量是各受众的并集，与全量相同的受众不列出，
     /// 列出的受众按自己的版本拼（`None` = 整键不带）。
+    /// 测试用热帧主体：只有 `lang`（主窗投影收）。
+    #[derive(serde::Serialize)]
+    struct LangOnly {
+        lang: &'static str,
+    }
+
+    /// 测试用热帧主体：没有顶层字段（`{}`）。
+    #[derive(serde::Serialize)]
+    struct NoFields {}
+
+    fn lang_body() -> super::HotBody {
+        super::hot_frame_body(&LangOnly { lang: "zh-CN" }).expect("热帧")
+    }
+
     #[test]
     fn assemble_scoped_appends_fields_and_trims_per_audience() {
         let status = ScopedField {
@@ -1110,22 +1328,37 @@ mod tests {
             full: Some(r#"{"health":1,"page":{"rows":[]}}"#.to_string()),
             views: vec![(FrameAudience::Overlay, Some(r#"{"health":1}"#.to_string()))],
         };
-        let (full, views) = assemble_scoped(r#"{"lang":"zh-CN"}"#, std::slice::from_ref(&status));
+        let (full, views) = assemble_scoped(&lang_body(), std::slice::from_ref(&status));
         assert_eq!(
             full,
             r#"{"lang":"zh-CN","status":{"health":1,"page":{"rows":[]}}}"#
         );
-        assert_eq!(views.len(), 1, "主窗与全量相同：不列");
+        assert_eq!(
+            views.len(),
+            1,
+            "主窗与全量相同：不列；主窗投影收 lang / status，也与全量相同"
+        );
         assert_eq!(views[0].0, FrameAudience::Overlay);
         assert_eq!(&*views[0].1, r#"{"lang":"zh-CN","status":{"health":1}}"#);
 
-        // 悬浮层类专属字段（主窗整键不带，批 4 OverlayVM 的挂法）：两个受众各有一份裁剪版
+        // 悬浮层类专属字段（主窗整键不带，批 4 OverlayVM 的挂法）：三个受众各有一份裁剪版
         let overlay_only =
             ScopedField::overlay_only("overlay", Some(r#"{"phase":"game"}"#.to_string()));
-        let (full, views) = assemble_scoped("{}", &[status, overlay_only]);
+        let empty = super::hot_frame_body(&NoFields {}).expect("热帧");
+        assert_eq!(empty, super::HotBody::empty());
+        let (full, views) = assemble_scoped(&empty, &[status, overlay_only]);
         assert_eq!(
             full, r#"{"status":{"health":1,"page":{"rows":[]}},"overlay":{"phase":"game"}}"#,
             "空对象不补逗号"
+        );
+        assert_eq!(
+            views
+                .iter()
+                .find(|(a, _)| *a == FrameAudience::MainProjection)
+                .map(|(_, json)| json.to_string())
+                .as_deref(),
+            Some(r#"{"status":{"health":1,"page":{"rows":[]}}}"#),
+            "主窗投影：status 收整份、overlay 不在键表里"
         );
         let view = |audience: FrameAudience| {
             views
@@ -1145,13 +1378,13 @@ mod tests {
             serde_json::from_str::<Value>(json).expect("合法 JSON");
         }
 
-        // 没有受众字段 / 本帧没有这个键：原样，没有裁剪版
-        let (same, none) = assemble_scoped(r#"{"a":1}"#, &[]);
-        assert_eq!(same, r#"{"a":1}"#);
+        // 没有受众字段 / 本帧没有这个键：原样，没有裁剪版（热帧主体只有主窗投影收的键）
+        let (same, none) = assemble_scoped(&lang_body(), &[]);
+        assert_eq!(same, r#"{"lang":"zh-CN"}"#);
         assert!(none.is_empty());
         let (same, none) =
-            assemble_scoped(r#"{"a":1}"#, &[ScopedField::overlay_only("overlay", None)]);
-        assert_eq!(same, r#"{"a":1}"#);
+            assemble_scoped(&lang_body(), &[ScopedField::overlay_only("overlay", None)]);
+        assert_eq!(same, r#"{"lang":"zh-CN"}"#);
         assert!(none.is_empty(), "缺席的悬浮层字段不造出裁剪版");
         assert_eq!(FrameAudience::of_label("main"), FrameAudience::Main);
         assert_eq!(FrameAudience::of_label("overlay"), FrameAudience::Overlay);
@@ -1161,7 +1394,8 @@ mod tests {
         );
     }
 
-    /// r10-gaps-b：裁剪版只挂在热帧上（拼好 seq），字典 / 分片不裁剪；`renderer-ready` 的补发同样带上。
+    /// r10-gaps-b：裁剪版挂在热帧上（拼好 seq），字典不裁剪，分片只给只收部分键的受众（主窗投影，r14-frame-keys）裁；
+    /// `renderer-ready` 的补发同样带上。
     #[test]
     fn hot_frame_carries_audience_views_with_seq() {
         let mut f = frame(5, 1, json!({"a":1}));
@@ -1173,9 +1407,13 @@ mod tests {
             channels,
             vec![I18N_CHANNEL, STATE_SHARD_CHANNEL, STATE_CHANNEL]
         );
-        assert!(
-            out[..2].iter().all(|e| e.views.is_empty()),
-            "字典 / 分片不裁剪"
+        assert!(out[0].views.is_empty(), "字典不裁剪");
+        let shard_views: Vec<(FrameAudience, &str)> =
+            out[1].views.iter().map(|(a, j)| (*a, &**j)).collect();
+        assert_eq!(
+            shard_views,
+            vec![(FrameAudience::MainProjection, r#"{"settings":{"a":1}}"#)],
+            "分片只有主窗投影一份裁剪版（metaStats / bgPool 不收），悬浮层与没声明的主窗收全量"
         );
         assert_eq!(out[2].views.len(), 1);
         assert_eq!(&*out[2].views[0].1, r#"{"seq":5,"lang":"zh-CN"}"#);
@@ -1190,7 +1428,13 @@ mod tests {
             Some(1),
             "补发的热帧同样带裁剪版"
         );
-        assert!(ready[..ready.len() - 1].iter().all(|e| e.views.is_empty()));
+        assert!(ready[0].views.is_empty(), "补发的字典不裁剪");
+        assert_eq!(ready[1].channel, STATE_SHARD_CHANNEL);
+        assert_eq!(
+            ready[1].views.iter().map(|(a, _)| *a).collect::<Vec<_>>(),
+            vec![FrameAudience::MainProjection],
+            "补发的分片同样带主窗投影那份"
+        );
     }
 
     #[test]
@@ -1334,6 +1578,200 @@ mod tests {
             "悬浮层被饿死在旧帧上"
         );
         assert!(next.iter().all(|e| e.target == EmitTarget::All));
+    }
+
+    /* ─────────── r14-frame-keys：订阅时声明受众（主窗投影） ─────────── */
+
+    /// 对局态 7 键都有值的一帧（`seq` / 字典 / 分片照旧不进热帧主体；`status` 由受众字段另挂，同生产装配先摘下）。
+    fn in_game_state() -> hm_core::types::AppState {
+        use hm_core::types::{AppState, GameVM};
+        AppState {
+            seq: 9,
+            lang: "zh-CN".to_string(),
+            game: GameVM {
+                in_game: true,
+                turn: 4,
+                ..GameVM::default()
+            },
+            secrets: Some(Default::default()),
+            grave: Some(Default::default()),
+            board: Some(Default::default()),
+            counters: Some(Default::default()),
+            effects: Some(Default::default()),
+            discover: Some(Default::default()),
+            bg: Some(Default::default()),
+            session: Some(Default::default()),
+            meta_stats_sample: true,
+            ..AppState::default()
+        }
+    }
+
+    /// 热帧主体逐字段记下的区间：每段恰好是 `"键":值`，按序用逗号拼回即整串热帧；键序与旧路径（`to_value` → 摘键）相同。
+    #[test]
+    fn hot_frame_body_records_each_top_level_field() {
+        let st = in_game_state();
+        let body = super::hot_frame_body(&st).expect("直出");
+        assert_eq!(body.json, hot_frame_json(&st).expect("直出"));
+        let Value::Object(mut tree) = serde_json::to_value(&st).expect("旧路径") else {
+            unreachable!()
+        };
+        tree.retain(|k, _| !is_hot_skipped(k));
+        let keys: Vec<&str> = body.keys().collect();
+        let want: Vec<&str> = tree.keys().map(String::as_str).collect();
+        assert_eq!(keys, want, "键序同旧路径");
+        let mut rebuilt = String::from("{");
+        for (i, (key, span)) in body.fields.iter().enumerate() {
+            let text = &body.json[span.clone()];
+            let value = text
+                .strip_prefix(&format!("\"{key}\":"))
+                .unwrap_or_else(|| panic!("{key} 段不以 \"键\": 开头：{text}"));
+            assert_eq!(
+                serde_json::from_str::<Value>(value).expect("值是 JSON"),
+                tree[*key],
+                "{key}"
+            );
+            if i > 0 {
+                rebuilt.push(',');
+            }
+            rebuilt.push_str(text);
+        }
+        rebuilt.push('}');
+        assert_eq!(rebuilt, body.json);
+    }
+
+    /// 主窗投影只收 `MAIN_PROJECTION_KEYS`：热帧主体按区间挑（对局态 7 键不收）、受众字段里悬浮层类的不收、`status` 收整份；
+    /// 收下的每个键与全量逐值相同。没声明受众的主窗（TS 桥）这一帧与全量相同、不列裁剪版。
+    #[test]
+    fn main_projection_view_keeps_only_projection_keys() {
+        let st = in_game_state();
+        let body = super::hot_frame_body(&st).expect("直出");
+        let status = ScopedField {
+            key: "status",
+            full: Some(r#"{"health":1,"page":{"rows":[]}}"#.to_string()),
+            views: vec![(FrameAudience::Overlay, Some(r#"{"health":1}"#.to_string()))],
+        };
+        let overlay = ScopedField::overlay_only("overlay", Some(r#"{"phase":"game"}"#.to_string()));
+        // 只有悬浮层类字段挂在主窗外：没声明受众的主窗也有一份（少 overlay）
+        let (full, views) = assemble_scoped(&body, &[status.clone(), overlay]);
+        let full: Map<String, Value> = serde_json::from_str(&full).expect("合法 JSON");
+        let view = |audience: FrameAudience| -> Map<String, Value> {
+            let json = views
+                .iter()
+                .find(|(a, _)| *a == audience)
+                .map(|(_, json)| json.to_string())
+                .expect("该受众有裁剪版");
+            serde_json::from_str(&json).expect("合法 JSON")
+        };
+        let main = view(FrameAudience::Main);
+        let lean = view(FrameAudience::MainProjection);
+        let dropped: Vec<&str> = full
+            .keys()
+            .map(String::as_str)
+            .filter(|k| !lean.contains_key(*k))
+            .collect();
+        assert_eq!(
+            dropped,
+            ["secrets", "grave", "board", "counters", "effects", "discover", "bg", "overlay"],
+            "主窗投影少对局态 7 键与悬浮层类字段"
+        );
+        for (key, value) in &lean {
+            assert!(
+                hm_core::ipc::MAIN_PROJECTION_KEYS.contains(&key.as_str()),
+                "{key} 不在主窗投影键表里"
+            );
+            assert_eq!(value, &full[key], "{key} 与全量同值");
+        }
+        assert_eq!(lean["status"], full["status"], "status 收整份（含 page）");
+        // 没声明受众的主窗：对局态 7 键照收（与改造前相同），只少悬浮层类字段
+        let mut main_rest = full.clone();
+        main_rest.remove("overlay");
+        assert_eq!(main, main_rest);
+
+        // 没有悬浮层类字段时：没声明的主窗与全量相同（不列），主窗投影照样有自己那份
+        let (_, views) = assemble_scoped(&body, std::slice::from_ref(&status));
+        let audiences: Vec<FrameAudience> = views.iter().map(|(a, _)| *a).collect();
+        assert_eq!(
+            audiences,
+            [FrameAudience::Overlay, FrameAudience::MainProjection]
+        );
+    }
+
+    /// 声明的受众：只有主窗声明主窗投影才换成 `MainProjection`；没声明 / `null` / 不认识的值 / 非主窗声明，一律按 label。
+    #[test]
+    fn declared_audience_only_applies_main_projection_on_the_main_window() {
+        let main_projection = json!(hm_core::ipc::STATE_STREAM_AUDIENCE_MAIN);
+        assert_eq!(
+            FrameAudience::of_subscription("main", Some(&main_projection)),
+            FrameAudience::MainProjection
+        );
+        assert_eq!(
+            FrameAudience::of_subscription("main", None),
+            FrameAudience::Main,
+            "TS 桥恒不传"
+        );
+        assert_eq!(
+            FrameAudience::of_subscription("main", Some(&Value::Null)),
+            FrameAudience::Main
+        );
+        for odd in [json!("overlay"), json!(1), json!({ "keys": ["seq"] })] {
+            assert_eq!(
+                FrameAudience::of_subscription("main", Some(&odd)),
+                FrameAudience::Main,
+                "{odd}"
+            );
+        }
+        for label in ["overlay", "panel-deck"] {
+            assert_eq!(
+                FrameAudience::of_subscription(label, Some(&main_projection)),
+                FrameAudience::Overlay,
+                "{label} 声明主窗投影不认"
+            );
+        }
+        assert_eq!(FrameAudience::Main.keeps(), None);
+        assert_eq!(FrameAudience::Overlay.keeps(), None);
+        assert_eq!(
+            FrameAudience::MainProjection.keeps(),
+            Some(&hm_core::ipc::MAIN_PROJECTION_KEYS[..])
+        );
+    }
+
+    /// 分片对主窗投影只发 settings / cloud / skin：这一批只有 metaStats 类变了时它那份是 `{}`，只有它收的分片变了时
+    /// 不列裁剪版；悬浮层与没声明的主窗照旧收全量。
+    #[test]
+    fn shards_are_trimmed_for_the_main_projection_only() {
+        let mut b = Broadcaster::new();
+        let shard_view = |out: &[super::Emit]| -> Option<String> {
+            out.iter()
+                .find(|e| e.channel == STATE_SHARD_CHANNEL)
+                .and_then(|e| {
+                    e.views
+                        .iter()
+                        .find(|(a, _)| *a == FrameAudience::MainProjection)
+                        .map(|(_, json)| json.to_string())
+                })
+        };
+        let first = b.flush(&frame(1, 1, json!({"a":1})), &dict());
+        assert_eq!(
+            shard_view(&first).as_deref(),
+            Some(r#"{"settings":{"a":1}}"#)
+        );
+        assert_eq!(
+            first[1].payload_value(),
+            json!({ "settings": {"a":1}, "metaStats": {"a":1}, "bgPool": null }),
+            "全量照旧"
+        );
+        // 只有 metaStats 变了：主窗投影那份是空对象
+        let mut meta_only = state(2, 1, json!({"a":1}));
+        meta_only.insert("metaStats".to_string(), json!({ "b": 2 }));
+        let out = b.flush(&StateFrame::from_state_map(&meta_only), &dict());
+        assert_eq!(shard_view(&out).as_deref(), Some("{}"));
+        assert_eq!(out[0].payload_value(), json!({ "metaStats": { "b": 2 } }));
+        // 只有 settings 变了：主窗投影与全量相同，不列
+        let mut settings_only = state(3, 1, json!({"a":2}));
+        settings_only.insert("metaStats".to_string(), json!({ "b": 2 }));
+        let out = b.flush(&StateFrame::from_state_map(&settings_only), &dict());
+        assert_eq!(out[0].channel, STATE_SHARD_CHANNEL);
+        assert!(out[0].views.is_empty(), "主窗投影全收：不列");
     }
 }
 
@@ -1558,6 +1996,97 @@ mod channel_tests {
             decoded(&got_main).last().map(|(_, v)| v.clone()),
             Some(emits[2].payload_value())
         );
+    }
+
+    /// r14-frame-keys：声明了主窗投影的主窗订阅只收投影的键（热帧少对局态 7 键、分片少 metaStats / bgPool），整份补发
+    /// 同样；没声明受众的主窗（TS 桥，含一行回退后的 TS 主窗）与悬浮层收到的字节与事件载荷逐字节相同。
+    #[test]
+    fn declared_main_projection_gets_trimmed_bytes_and_undeclared_windows_do_not() {
+        use super::ShardValue;
+        let st = hm_core::types::AppState {
+            lang: "zh-CN".to_string(),
+            secrets: Some(Default::default()),
+            counters: Some(Default::default()),
+            bg: Some(Default::default()),
+            ..hm_core::types::AppState::default()
+        };
+        let body = super::hot_frame_body(&st).expect("直出");
+        let (hot_json, views) = super::assemble_scoped(&body, &[]);
+        let mut f = StateFrame::new(
+            3,
+            hot_json,
+            "zh-CN".to_string(),
+            vec![
+                ("settings", ShardValue::by_content(json!({ "a": 1 }))),
+                (
+                    "metaStats",
+                    ShardValue::by_content(json!({ "CS2_029": { "wr": 55.0 } })),
+                ),
+                ("bgPool", ShardValue::by_content(Value::Null)),
+            ],
+        );
+        f.views = views;
+        let mut b = Broadcaster::new();
+        let emits = b.flush(&f, &dict());
+        assert_eq!(emits.len(), 3);
+
+        // 两张表：订阅表按 label 一条，同一个 label 的两种订阅分开看
+        let declared = json!(hm_core::ipc::STATE_STREAM_AUDIENCE_MAIN);
+        let mut hm_ui = FrameChannels::default();
+        let (lean, got_lean) = capture();
+        hm_ui.subscribe_as(
+            "main",
+            FrameAudience::of_subscription("main", Some(&declared)),
+            lean,
+        );
+        let mut ts = FrameChannels::default();
+        let (main, got_main) = capture();
+        let (overlay, got_overlay) = capture();
+        ts.subscribe("main", main);
+        ts.subscribe("overlay", overlay);
+        hm_ui.deliver(&emits, &all_alive);
+        ts.deliver(&emits, &all_alive);
+
+        for got in [&got_main, &got_overlay] {
+            let raw = got.lock().expect("抓包");
+            assert_eq!(raw.len(), 3);
+            for (bytes, e) in raw.iter().zip(&emits) {
+                assert_eq!(
+                    &bytes[1..],
+                    e.payload.as_bytes(),
+                    "{} 逐字节同事件载荷",
+                    e.channel
+                );
+            }
+        }
+        let lean = decoded(&got_lean);
+        assert_eq!(lean[0].1, json!({ "k": "v" }), "字典不分受众");
+        assert_eq!(
+            lean[1].1,
+            json!({ "settings": { "a": 1 } }),
+            "分片只收 settings"
+        );
+        let full = emits[2].payload_value();
+        let mut want = full.as_object().expect("对象").clone();
+        for key in [
+            "secrets", "grave", "board", "counters", "effects", "discover", "bg",
+        ] {
+            assert!(want.remove(key).is_some(), "全量带 {key}");
+        }
+        assert_eq!(
+            lean[2].1,
+            Value::Object(want),
+            "热帧少对局态 7 键，其余同全量"
+        );
+        assert_eq!(lean[2].1["seq"], json!(3));
+
+        // 页面重载后的整份补发：同样按声明的受众收
+        hm_ui.deliver(&b.on_renderer_ready("main", &f, &dict()), &all_alive);
+        let lean = decoded(&got_lean);
+        assert_eq!(lean.len(), 6);
+        assert_eq!(lean[4].1, json!({ "settings": { "a": 1 } }));
+        assert!(lean[5].1.get("secrets").is_none());
+        assert!(lean[5].1.get("bg").is_none());
     }
 
     /// 非状态流的消息（热键 / 剪贴板 / 聚焦……）不经 Channel。

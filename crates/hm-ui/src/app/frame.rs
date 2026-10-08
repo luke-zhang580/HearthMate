@@ -86,6 +86,10 @@ pub struct MainState {
 }
 
 impl Frame for MainState {
+    // 投影的 14 个顶层键（线上名，按 `AppState` 声明序；契约单源，宿主按同一张表裁主窗投影的订阅，r14-frame-keys）
+    const KEYS: &'static [&'static str] = &hm_contract::ipc::MAIN_PROJECTION_KEYS;
+    const AUDIENCE: Option<&'static str> = Some(hm_contract::ipc::STATE_STREAM_AUDIENCE_MAIN);
+
     fn lang(&self) -> &str {
         &self.lang
     }

@@ -1383,7 +1383,8 @@ fn overlay_flags_of(
 /// 热帧**只序列化一次**（C1-08）：数据面按字段叠进同一份类型化 `AppState`，
 /// 由 [`crate::state::hot_frame_json`] 直接写成 JSON。S5 起这一步连 `Ctx` 锁都不持。
 /// 只给部分窗口的字段（`scoped_fields`）单独序列化后按受众拼回（r10-gaps-b 按窗口裁剪）：
-/// `hot_json` 是全量，`views` 是悬浮层 / 面板收的裁剪版。
+/// `hot_json` 是全量，`views` 是各受众收的裁剪版（悬浮层 / 面板、没声明受众的主窗，以及声明了主窗投影的 hm-ui 主窗——
+/// 后者只收 `hm_core::ipc::MAIN_PROJECTION_KEYS`，分片同样只收表里的，见 [`crate::state`] 模块头「订阅时声明受众」）。
 #[must_use]
 pub fn compose_frame(
     engine: EngineFrameInput,
@@ -1460,10 +1461,11 @@ pub fn compose_frame(
     );
     // 只给部分窗口的字段先摘下（r10-gaps-b）：其余字段照旧只序列化一次，再按受众拼回
     let scoped = scoped_fields(&mut snapshot);
-    // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_json` 跳过
-    let body = crate::state::hot_frame_json(&snapshot).unwrap_or_else(|e| {
+    // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_body` 跳过。顺手记下各顶层字段的
+    // 区间：只收部分顶层键的受众（声明了主窗投影的 hm-ui 主窗，r14-frame-keys）按区间挑字段，不再序列化一遍
+    let body = crate::state::hot_frame_body(&snapshot).unwrap_or_else(|e| {
         tracing::warn!("[broadcast] 热帧序列化失败：{e}");
-        "{}".to_string()
+        crate::state::HotBody::empty()
     });
     let (hot_json, views) = crate::state::assemble_scoped(&body, &scoped);
     let (settings_rev, settings) = shell.settings;
@@ -1518,6 +1520,11 @@ fn scoped_json<T: serde::Serialize>(key: &str, value: &T) -> String {
 ///   批 4 O-01 的 `deckPanel`（w4-host-deckpanel：卡组面板告警行 / 底栏胶囊）同此。逐行口径挂在 `deck` / `opp` 里，
 ///   不裁剪（主窗卡组页也读 `deck`）。
 ///   批 5 的 `bgPanel`（w5-host-bg，O-05 战棋面板）同样一行；它只在有战棋 VM 的帧里有。
+///
+/// 声明了主窗投影的订阅（[`crate::state::FrameAudience::MainProjection`]，hm-ui 主窗包；r14-frame-keys）不靠这里逐键登记：
+/// 它只收 `hm_core::ipc::MAIN_PROJECTION_KEYS` 里的顶层键，这里的悬浮层类字段与热帧主体里的对局态 7 键（`secrets` /
+/// `grave` / `board` / `counters` / `effects` / `discover` / `bg`）一并不收，`status` 收整份（同主窗）。没声明受众的主窗
+/// （TS 桥，含一行回退后的 TS 主窗）照旧收 [`crate::state::FrameAudience::Main`] 这一份。
 ///
 /// 键名写线上名（camelCase），与契约的 serde 名一致（`frame_scoped_fields_*` 用例对拍）。
 fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::ScopedField> {
@@ -4585,7 +4592,11 @@ mod tests {
             assert!(json.len() < frame.hot_json.len(), "{audience:?} 比全量小");
             serde_json::from_str(&json).expect("合法 JSON")
         };
-        assert_eq!(frame.views.len(), 2, "两个受众各一份裁剪版");
+        assert_eq!(
+            frame.views.len(),
+            3,
+            "三个受众各一份裁剪版（含声明了主窗投影的 hm-ui 主窗）"
+        );
         let mut main = view(crate::state::FrameAudience::Main);
         let mut lite = view(crate::state::FrameAudience::Overlay);
         assert!(main.get("overlay").is_none(), "主窗帧无 overlay");
@@ -4636,6 +4647,131 @@ mod tests {
         assert!(contract["status"].get("onboarding").is_some());
         assert!(contract.get("overlay").is_some());
         assert!(contract.get("deckPanel").is_some());
+    }
+
+    /// r14-frame-keys：生产装配的一帧里，声明了主窗投影的 hm-ui 主窗只收 `MAIN_PROJECTION_KEYS`——热帧恰好少对局态 7 键
+    /// （`secrets` / `grave` / `board` / `counters` / `effects` / `discover` / `bg`）与本帧在场的悬浮层类字段，`status` 收整份；
+    /// 分片恰好少 `metaStats` / `metaStatsSources` / `metaStatsSample` / `bgPool`。没声明受众的主窗（TS 桥）那份照旧带对局态 7 键。
+    #[test]
+    fn frame_main_projection_view_keeps_only_main_projection_keys() {
+        use crate::state::FrameAudience;
+        use serde_json::json;
+        type Obj = serde_json::Map<String, serde_json::Value>;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let data = DataPlane {
+            meta: crate::state::ShardValue::by_content(json!({ "CS2_029": { "wr": 55.0 } })),
+            meta_sample: true,
+            ..DataPlane::default()
+        };
+        let engine = super::EngineFrameInput {
+            snapshot: hm_core::types::AppState {
+                game: hm_core::types::GameVM {
+                    in_game: true,
+                    turn: 3,
+                    game_type: Some("GT_RANKED".to_string()),
+                    ..hm_core::types::GameVM::default()
+                },
+                secrets: Some(hm_core::types::SecretVM::default()),
+                grave: Some(hm_core::types::GraveVM::default()),
+                board: Some(hm_core::types::BoardVM::default()),
+                counters: Some(hm_core::types::CountersVM::default()),
+                effects: Some(hm_core::types::EffectsVM::default()),
+                discover: Some(hm_core::types::DiscoverVM::default()),
+                ..hm_core::types::AppState::default()
+            },
+            ..super::EngineFrameInput::default()
+        };
+        let frame = super::build_frame_with(&mut c, engine, 1, &data);
+        let full = frame.hot_map();
+        let view = |audience: FrameAudience| -> Obj {
+            let json = frame
+                .views
+                .iter()
+                .find(|(a, _)| *a == audience)
+                .map(|(_, json)| json.to_string())
+                .expect("该受众有裁剪版");
+            serde_json::from_str(&json).expect("合法 JSON")
+        };
+        let lean = view(FrameAudience::MainProjection);
+        let main = view(FrameAudience::Main);
+        const HOT_7: [&str; 7] = [
+            "secrets", "grave", "board", "counters", "effects", "discover", "bg",
+        ];
+        const OVERLAY_CLASS: [&str; 6] = [
+            "overlay",
+            "counterBadges",
+            "arenaDraft",
+            "oppPanel",
+            "deckPanel",
+            "bgPanel",
+        ];
+        for key in HOT_7 {
+            assert!(full.contains_key(key), "全量带 {key}");
+            assert_eq!(main.get(key), full.get(key), "没声明的主窗照收 {key}");
+            assert!(lean.get(key).is_none(), "主窗投影不收 {key}");
+        }
+        let dropped: Vec<&str> = full
+            .keys()
+            .map(String::as_str)
+            .filter(|k| !lean.contains_key(*k))
+            .collect();
+        assert!(
+            dropped
+                .iter()
+                .all(|k| HOT_7.contains(k) || OVERLAY_CLASS.contains(k)),
+            "只少对局态 7 键与悬浮层类字段：{dropped:?}"
+        );
+        for (key, value) in &lean {
+            assert!(
+                hm_core::ipc::MAIN_PROJECTION_KEYS.contains(&key.as_str()),
+                "{key} 不在主窗投影键表里"
+            );
+            if key != "seq" {
+                assert_eq!(Some(value), full.get(key), "{key} 与全量同值");
+            }
+        }
+        assert!(lean["status"].get("page").is_some(), "status 收整份");
+        // 投影里的热帧键（分片键与 seq 之外）本帧全都在
+        for key in hm_core::ipc::MAIN_PROJECTION_KEYS {
+            if key != "seq" && !crate::state::STATE_SHARD_KEYS.contains(&key) {
+                assert!(lean.contains_key(key), "主窗投影缺 {key}");
+            }
+        }
+
+        // 分片：整份补发里主窗投影那份恰好是 settings / cloud / skin
+        let mut b = crate::state::Broadcaster::new();
+        let replay = b.on_renderer_ready("main", &frame, &std::sync::Arc::from("{}"));
+        let shard = replay
+            .iter()
+            .find(|e| e.channel == crate::state::STATE_SHARD_CHANNEL)
+            .expect("分片");
+        let full_shards: Vec<String> = shard
+            .payload_value()
+            .as_object()
+            .expect("对象")
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(full_shards, crate::state::STATE_SHARD_KEYS, "全量七片照旧");
+        let lean_shards: serde_json::Value = shard
+            .views
+            .iter()
+            .find(|(a, _)| *a == FrameAudience::MainProjection)
+            .map(|(_, json)| serde_json::from_str(json).expect("合法 JSON"))
+            .expect("主窗投影有裁剪版");
+        let lean_keys: Vec<&str> = lean_shards
+            .as_object()
+            .expect("对象")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(lean_keys, ["settings", "cloud", "skin"]);
+        assert_eq!(
+            shard.views.len(),
+            1,
+            "只有主窗投影一份裁剪版：悬浮层与没声明的主窗收全量"
+        );
     }
 
     /// WASM 批 4 O-00：`overlay` 由帧装配叠上、进热帧——场景 / 本局标识读本帧对局态，阶段标记读设置里的
