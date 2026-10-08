@@ -11,6 +11,12 @@
 //! - 交付给订阅者的帧按 seq 去重（`deliveredSeq`）；交付的帧解不出契约（分片还没到时的热帧）时退回闸门
 //!   （[`FrameMerger::reject_delivery`]），晚到的快照 / 分片补齐后同一帧照样补交付。
 //!
+//! **按窗口的键集**（r14-frame-keys，w3-size-r13 §3.2）：合帧器只拷、只留本窗口解码的顶层键（[`Frame::KEYS`]，主窗是
+//! `hm_contract::ipc::MAIN_PROJECTION_KEYS` 的 14 键）——快照 / 热帧里别的键收下就丢、不进 `last`，推送来的分片不在表里的
+//! 不存，交付时不再每帧深拷贝主窗不读的 metaStats（宿主上限 1 万张卡，0.3–3 MB）与对局态子树。键表为空（缺省）时与
+//! 改造前逐行同义。订阅时另把 [`Frame::AUDIENCE`] 声明给宿主（`subscribe-state-stream` 的 `audience`），宿主经 Channel
+//! 就不再写这些键；事件回落 / `get-state` 回包仍是全量，由这里的键集兜住。
+//!
 //! 与 TS 的两处有意差异（行为等价，省拷贝）：
 //! 1. **字典不进 `AppState.i18n`**：交付的帧里 `i18n` 恒为空表，字典另走 [`crate::i18n::Tr`]（只在字典
 //!    真变了时换一次），免得每帧深拷贝几千条键值。页面取词一律用 `Tr`（主窗投影 [`MainState`] 里没有 `i18n`）。
@@ -19,9 +25,9 @@
 //!
 //! **解码类型按窗口分**（[`Frame`]；体积规约 W-10）：合帧器只碰 `serde_json::Value`，与解码类型无关；解码 /
 //! 交付 / 接线（[`start_frames`]）对 [`Frame`] 泛型，每个 bin 只单态化自己那一份。主窗包解成
-//! [`MainState`]——`AppState` 的主窗投影（只含主窗读的 14 个顶层字段，字段名 / 类型与 `AppState` 相同，见
-//! `app/frame.rs`），悬浮层专属与对局态子树不进主窗包的解码代码；悬浮层包（批 4 正式实现）定义自己的投影并实现
-//! [`Frame`] 即可复用同一套合帧与接线。
+//! [`MainState`]——`AppState` 的主窗投影（只含主窗读的 14 个顶层字段，顶层键名与线上口径同 `AppState`；子树可以是只含
+//! 主窗读到字段的精简结构，见 `app/frame.rs`），悬浮层专属与对局态子树不进主窗包的解码代码；悬浮层包（批 4 正式实现）
+//! 定义自己的投影并实现 [`Frame`]（含自己的 [`Frame::KEYS`]）即可复用同一套合帧与接线。
 //!
 //! 帧来源经 [`crate::bridge::subscribe_frames`]（w0-channel 的每窗 Channel，替身 / 订阅失败时回落事件；
 //! 两条路给出同样的消息，合帧器不区分）。
@@ -43,6 +49,14 @@ use crate::i18n::{I18n, Tr};
 
 /// 一个窗口的整帧解码类型：合好的整帧（`&Value`）按它反序列化后进 [`FrameSignal`]。主窗是 [`MainState`]。
 pub trait Frame: DeserializeOwned + Send + Sync + 'static {
+    /// 本窗口解码的顶层键（`AppState` 线上名）：合帧器只拷 / 只留这些（[`FrameMerger::with_keys`]）。缺省 `&[]` = 全部键
+    /// （与改造前相同）。要解的键漏在表外，必填字段会整帧解不出、可选字段恒为 `None`——各窗口用样例快照的守卫用例核对。
+    const KEYS: &'static [&'static str] = &[];
+
+    /// 订阅状态流时向宿主声明的受众（`subscribe-state-stream` 的 `audience`，取值见 `hm_contract::ipc`）：宿主据此只写
+    /// 本窗口收的键。缺省 `None` = 不声明（宿主按窗口 label 定受众，与改造前相同）。
+    const AUDIENCE: Option<&'static str> = None;
+
     /// 帧里的界面语言（`AppState.lang`）：交付时据此切 [`Tr`]。
     fn lang(&self) -> &str;
 
@@ -91,7 +105,9 @@ pub struct Delivery {
 /// 三条状态流的合帧器（纯逻辑，原生可测）。
 #[derive(Debug)]
 pub struct FrameMerger {
-    /// 已知最新的宿主快照（`lastPushed`，按 seq 单调；存时已摘掉 `i18n`）
+    /// 本窗口解码的顶层键（[`Frame::KEYS`]）：空 = 全部键
+    keys: &'static [&'static str],
+    /// 已知最新的宿主快照（`lastPushed`，按 seq 单调；存时已摘掉 `i18n`、只留 [`Self::keys`] 里的键）
     last: Option<Map<String, Value>>,
     /// `seqOf(lastPushed)`（未收到任何帧时为 0）
     last_seq: i64,
@@ -113,6 +129,7 @@ pub struct FrameMerger {
 impl Default for FrameMerger {
     fn default() -> Self {
         Self {
+            keys: &[],
             last: None,
             last_seq: 0,
             dict: None,
@@ -129,6 +146,19 @@ impl Default for FrameMerger {
 }
 
 impl FrameMerger {
+    /// 只拷 / 只留 `keys` 里顶层键的合帧器（[`Frame::KEYS`]；空表 = 全部键，同 [`Default`]）。
+    pub fn with_keys(keys: &'static [&'static str]) -> Self {
+        Self {
+            keys,
+            ..Self::default()
+        }
+    }
+
+    /// 本窗口解不解顶层键 `key`。
+    fn wants(&self, key: &str) -> bool {
+        self.keys.is_empty() || self.keys.iter().any(|k| *k == key)
+    }
+
     fn next_seq(&self) -> i64 {
         self.last_seq + 1
     }
@@ -166,15 +196,19 @@ impl FrameMerger {
         }
     }
 
-    /// `state-shard` 推送：总是最新的，照收，年龄记下界并挂起（TS `adoptPushedShards`）。
+    /// `state-shard` 推送：总是最新的，照收，年龄记下界并挂起（TS `adoptPushedShards`）。本窗口不解的分片不存；
+    /// 载荷按值拿走、不再拷贝。
     pub fn on_shard(&mut self, payload: Value) {
-        let Value::Object(map) = payload else {
+        let Value::Object(mut map) = payload else {
             return;
         };
         let next = self.next_seq();
         for key in SHARD_KEYS {
-            if let Some(v) = map.get(key) {
-                self.shards.insert(key.to_owned(), v.clone());
+            if !self.wants(key) {
+                continue;
+            }
+            if let Some(v) = map.remove(key) {
+                self.shards.insert(key.to_owned(), v);
                 self.shard_seq.insert(key, next);
                 if !self.pending_shards.contains(&key) {
                     self.pending_shards.push(key);
@@ -214,7 +248,8 @@ impl FrameMerger {
         }
     }
 
-    /// TS `keepNewest`：快照自带的字典 / 分片只收不比缓存旧的；seq 不小于已知最新才替换快照。
+    /// TS `keepNewest`：快照自带的字典 / 分片只收不比缓存旧的；seq 不小于已知最新才替换快照。本窗口不解的键（分片
+    /// 与其余顶层键）收下就丢。
     fn keep_newest(&mut self, payload: Value) {
         let seq = seq_of(&payload);
         let Value::Object(mut map) = payload else {
@@ -225,6 +260,9 @@ impl FrameMerger {
                 self.adopt_dict(dict);
                 self.dict_seq = seq;
             }
+        }
+        if !self.keys.is_empty() {
+            map.retain(|key, _| self.wants(key));
         }
         for key in SHARD_KEYS {
             let Some(v) = map.get(key) else {
@@ -242,10 +280,13 @@ impl FrameMerger {
         }
     }
 
-    /// TS `withI18n`：快照里缺的分片合回去；`i18n` 置空表（字典另走 `Tr`，见模块头）。
+    /// TS `withI18n`：快照里缺的分片合回去；`i18n` 置空表（字典另走 `Tr`，见模块头）。只拷本窗口解的键：`last` 与分片
+    /// 缓存里只存着这些，`i18n` 也只在键表要它时才放。
     fn compose(&self, last: &Map<String, Value>) -> Value {
         let mut out = last.clone();
-        out.insert("i18n".to_owned(), Value::Object(Map::new()));
+        if self.wants("i18n") {
+            out.insert("i18n".to_owned(), Value::Object(Map::new()));
+        }
         for key in SHARD_KEYS {
             if out.contains_key(key) {
                 continue;
@@ -339,7 +380,7 @@ fn deliver_to<F: Frame>(
 /// （横幅 + `renderer-log`；r13 w3-parity-fix P3，此前只进控制台、整窗停在空壳）。热帧解码失败维持只 warn、等下一帧。
 /// 订阅失败时不发 `renderer-ready`（同 TS：`ready` 拒绝则补发请求不出）。
 fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(String)>) {
-    let merger = Rc::new(RefCell::new(FrameMerger::default()));
+    let merger = Rc::new(RefCell::new(FrameMerger::with_keys(F::KEYS)));
     leptos::task::spawn_local(async move {
         let feed = {
             let merger = Rc::clone(&merger);
@@ -349,7 +390,7 @@ fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(
                 let _rejected = deliver_to(&merger, state, tr, delivery);
             }
         };
-        let subscribed = match bridge::subscribe_frames(feed).await {
+        let subscribed = match bridge::subscribe_frames(F::AUDIENCE, feed).await {
             Ok(transport) => {
                 leptos::logging::log!("[hm-ui] 状态流经 {transport:?} 订阅");
                 true
@@ -406,7 +447,7 @@ fn start_sample<F: Frame>(state: FrameSignal<F>, tr: Tr, lang: String) {
         };
         snapshot.insert("i18n".to_owned(), Value::Object(dict));
         snapshot.insert("lang".to_owned(), Value::String(lang));
-        let delivery = FrameMerger::default().on_snapshot(Value::Object(snapshot));
+        let delivery = FrameMerger::with_keys(F::KEYS).on_snapshot(Value::Object(snapshot));
         // 样例快照是完整的；解不出就只剩控制台那条 warn（没有后续帧可等）
         let _rejected = apply_delivery(state, tr, delivery);
     });
@@ -607,5 +648,128 @@ mod tests {
             d.dict.expect("字典").get("k").map(String::as_str),
             Some("v")
         );
+    }
+
+    /* ─────────── r14-frame-keys：按窗口的键集 ─────────── */
+
+    /// 不覆写键集 / 受众的解码类型（`Frame` 的缺省常量）：整帧照收。
+    #[derive(serde::Deserialize)]
+    #[serde(transparent)]
+    struct Whole {
+        frame: Value,
+    }
+
+    impl Frame for Whole {
+        fn lang(&self) -> &str {
+            self.frame["lang"].as_str().unwrap_or_default()
+        }
+    }
+
+    /// 主窗以外的对局态 / 悬浮层类热帧键与 metaStats 类分片（宿主对声明了主窗投影的订阅不写）。
+    const NOT_MAIN: [&str; 18] = [
+        "secrets",
+        "grave",
+        "board",
+        "counters",
+        "effects",
+        "discover",
+        "bg",
+        "overlay",
+        "counterBadges",
+        "arenaDraft",
+        "oppPanel",
+        "deckPanel",
+        "bgPanel",
+        "bgPool",
+        "metaStats",
+        "metaStatsSources",
+        "metaStatsSample",
+        "i18n",
+    ];
+
+    fn sorted_keys(frame: &Value) -> Vec<String> {
+        let mut keys: Vec<String> = frame.as_object().expect("对象").keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    /// 主窗声明投影的 14 键与受众（契约单源）；缺省常量是「全部键、不声明」。
+    #[test]
+    fn frame_types_declare_their_keys_and_audience() {
+        assert_eq!(MainState::KEYS, hm_contract::ipc::MAIN_PROJECTION_KEYS);
+        assert_eq!(
+            MainState::AUDIENCE,
+            Some(hm_contract::ipc::STATE_STREAM_AUDIENCE_MAIN)
+        );
+        assert!(<Whole as Frame>::KEYS.is_empty(), "缺省：全部键");
+        assert_eq!(<Whole as Frame>::AUDIENCE, None, "缺省：不声明受众");
+        assert!(
+            MainState::KEYS.iter().all(|k| !NOT_MAIN.contains(k)),
+            "主窗键表与宿主不写的键不相交"
+        );
+    }
+
+    /// 主窗的合帧器只拷 / 只留 14 键：交付的帧恰好是这 14 键（样例里全都有），解出的投影与缺省合帧器（整帧）的相同——键表没
+    /// 漏掉主窗要解的键（样例里投影的可选字段都有值，漏了会变 `None` 或整帧解不出）。
+    #[test]
+    fn keyed_merger_delivers_only_the_window_keys_and_decodes_the_same() {
+        let mut keyed = FrameMerger::with_keys(MainState::KEYS);
+        let d = keyed.on_snapshot(sample());
+        assert!(d.dict.is_some(), "字典照常交付");
+        let frame = d.frame.expect("首帧交付");
+        let mut want: Vec<String> = MainState::KEYS.iter().map(|k| (*k).to_owned()).collect();
+        want.sort();
+        assert_eq!(sorted_keys(&frame), want);
+        let full = FrameMerger::default()
+            .on_snapshot(sample())
+            .frame
+            .expect("整帧");
+        assert_eq!(
+            decode(&frame).expect("键集合帧解得出"),
+            decode(&full).expect("整帧解得出")
+        );
+        // 快照里的主窗不读的分片不进缓存；推送来的同样不存
+        assert!(!keyed.shards.contains_key("metaStats"));
+        assert!(!keyed.shards.contains_key("bgPool"));
+        keyed.on_shard(json!({
+            "metaStats": { "CS2_029": { "wr": 55.0 } },
+            "bgPool": null,
+            "cloud": sample()["cloud"].clone(),
+        }));
+        assert!(!keyed.shards.contains_key("metaStats"));
+        assert!(!keyed.shards.contains_key("bgPool"));
+        assert!(keyed.pending_shards.iter().all(|k| *k == "cloud"));
+        // 宿主经 Channel 给声明了主窗投影的订阅的热帧（不带主窗不读的键）：合回分片照样解出
+        let mut lean = hot(sample(), 18);
+        for key in NOT_MAIN {
+            lean.as_object_mut().expect("对象").remove(key);
+        }
+        let frame = keyed.on_state(lean).frame.expect("交付");
+        assert_eq!(sorted_keys(&frame), want);
+        assert_eq!(decode(&frame).expect("合帧后契约完整").seq, 18);
+        // 事件回落 / 没声明受众时宿主发全量热帧：收下就丢
+        let frame = keyed.on_state(hot(sample(), 19)).frame.expect("交付");
+        assert_eq!(sorted_keys(&frame), want);
+    }
+
+    /// 缺省键集（空表）与改造前同义：整帧照收、`i18n` 置空表、主窗不读的分片照存；`with_keys(&[])` 与 `default()` 逐帧相同。
+    #[test]
+    fn default_key_set_keeps_the_old_behaviour() {
+        let d = FrameMerger::default().on_snapshot(sample());
+        let frame = d.frame.expect("首帧交付");
+        assert_eq!(sorted_keys(&frame), sorted_keys(&sample()), "整帧照收");
+        assert_eq!(frame["i18n"], json!({}));
+        assert_eq!(frame["metaStats"], sample()["metaStats"]);
+        assert_eq!(
+            FrameMerger::with_keys(&[]).on_snapshot(sample()),
+            FrameMerger::default().on_snapshot(sample())
+        );
+        let mut m = FrameMerger::with_keys(<Whole as Frame>::KEYS);
+        let _ = m.on_snapshot(sample());
+        m.on_shard(json!({ "metaStats": { "x": 1 } }));
+        let frame = m.on_state(hot(sample(), 18)).frame.expect("交付");
+        assert_eq!(frame["metaStats"], json!({ "x": 1 }), "推送分片照收");
+        let whole = decode_frame::<Whole>(&frame).expect("整帧");
+        assert_eq!(whole.lang(), "zh-CN");
     }
 }

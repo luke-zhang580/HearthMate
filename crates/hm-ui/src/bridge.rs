@@ -613,13 +613,13 @@ fn channel_accepted(reply: &IpcReply<StateStreamSubscribed>) -> bool {
 }
 
 /// 走每窗 Channel 订阅（w0-channel）：`new __TAURI__.core.Channel()`，`onmessage` 按首字节分流，
-/// `invoke('subscribe_state_stream', { onFrame })`。成功返回 `true`；没有 `core.Channel` / 订阅失败返回
-/// `false`（Channel 回调就地停用，调用方改挂事件）。
+/// `invoke('subscribe_state_stream', { onFrame, audience? })`（`audience` 见 [`subscribe_frames`]）。成功返回 `true`；
+/// 没有 `core.Channel` / 订阅失败返回 `false`（Channel 回调就地停用，调用方改挂事件）。
 ///
 /// `onmessage` 里**绝不能 panic 或抛 JS 异常**：tauri 的 JS Channel 先调回调再推进消息序号，抛出去序号停住，
 /// 这扇窗此后的消息全部卡在重排缓冲里。解码失败一律丢帧（`message_bytes` / `decode_frame_bytes` 都返回
 /// `Option`，收件处 `try_borrow_mut`）。
-async fn subscribe_channel(sink: &FrameSink) -> bool {
+async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
     let Some(core) = tauri_namespace("core") else {
         return false;
     };
@@ -656,6 +656,18 @@ async fn subscribe_channel(sink: &FrameSink) -> bool {
         active.set(false);
         return false;
     }
+    if let Some(audience) = audience {
+        // 声明失败不挡订阅：宿主按窗口 label 定受众（全量帧），合帧器的键集照样兜住
+        if Reflect::set(
+            &args,
+            &JsValue::from_str("audience"),
+            &JsValue::from_str(audience),
+        )
+        .is_err()
+        {
+            leptos::logging::warn!("[hm-ui] 状态流订阅没能声明受众，按全量收帧");
+        }
+    }
     let args: JsValue = args.into();
     let reply = match invoke_with("subscribe_state_stream", Some(&args)) {
         Ok(promise) => promise_future(&promise).await,
@@ -674,14 +686,18 @@ async fn subscribe_channel(sink: &FrameSink) -> bool {
 /// 订阅三条状态流（WASM-BRIEF-w1 §2 `subscribe_frames(cb)`），挂上后返回实际传输——调用方随后
 /// `get-state`、再发 `renderer-ready`（w0-channel §2 的顺序：订阅 → get_state → renderer_ready）。
 ///
+/// `audience`：订阅 Channel 时向宿主声明的受众（`crate::state::Frame::AUDIENCE`，r14-frame-keys）；`None` = 不声明，宿主按
+/// 窗口 label 定受众。回落到事件时不起作用（全局事件没法按窗口给不同载荷）。
+///
 /// 先走每窗 Channel（原始字节 → `serde_json::from_slice`，不再过一遍 JS 对象）；没有 `core.Channel`
 /// （D2 / cascade 替身）或订阅失败时回落 `event.listen`（载荷是 JS 对象，先 `JSON.stringify` 再
 /// `serde_json`），与 TS `tauri/api.ts` 的 `subscribeStateStreams` 同口径。两条路产出同样的 [`FrameMsg`]。
 pub async fn subscribe_frames(
+    audience: Option<&str>,
     cb: impl FnMut(FrameMsg) + 'static,
 ) -> Result<FrameTransport, BridgeError> {
     let sink: FrameSink = Rc::new(RefCell::new(Box::new(cb)));
-    if subscribe_channel(&sink).await {
+    if subscribe_channel(&sink, audience).await {
         return Ok(FrameTransport::Channel);
     }
     // 回落：与 TS createStateBridge 同序 i18n → state-shard → state
