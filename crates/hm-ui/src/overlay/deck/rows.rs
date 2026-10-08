@@ -521,7 +521,10 @@ mod tests {
         c.draw_odds = None;
         let row = main_row(tr, "zh-CN", &deck, &c);
         assert_eq!(row.data.pct.as_deref(), Some(""));
-        assert_eq!(row.data.pct_title.as_deref(), Some("胜率 —（竞技场样本不足）"));
+        assert_eq!(
+            row.data.pct_title.as_deref(),
+            Some("胜率 —（竞技场样本不足）")
+        );
         // 注记种类在本帧注记表里缺：不出注记行（TS metaSampleSuffix 取不到来源时回空串）
         c.meta = Some(CardMetaVM {
             line: UiText::raw("胜率 50%"),
@@ -555,7 +558,10 @@ mod tests {
             cost: 3,
             count: 2,
         });
-        assert_eq!((g.name.as_str(), g.right.as_str(), g.cost), ("奥术智慧", "×2", 3));
+        assert_eq!(
+            (g.name.as_str(), g.right.as_str(), g.cost),
+            ("奥术智慧", "×2", 3)
+        );
         let mut spent = card("S1", "钢铁之翼", 0);
         spent.depleted = Some(true);
         let s = spare_row(&spent);

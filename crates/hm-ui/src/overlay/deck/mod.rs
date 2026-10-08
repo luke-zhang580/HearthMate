@@ -171,7 +171,8 @@ pub(crate) fn DeckPanel(solo: bool) -> impl IntoView {
         Some(_) => Memo::new(|_| false),
     };
     // 正文第一次可见之后才建（TS：从没渲染过的面板里只有 overlay.html 的等待卡）；建好后不再拆
-    let ever_live = Memo::new(move |prev: Option<&bool>| prev.copied().unwrap_or(false) || live.get());
+    let ever_live =
+        Memo::new(move |prev: Option<&bool>| prev.copied().unwrap_or(false) || live.get());
     let env = DeckEnv { ctx, live, solo };
 
     let shape = follow(live, move || {
@@ -433,7 +434,11 @@ mod tests {
     #[test]
     fn alert_view_follows_render_alert_line() {
         let empty = alert_view(None, &[]);
-        assert_eq!(empty, AlertView::default(), "从没告警过：节点保持 overlay.html 的空壳");
+        assert_eq!(
+            empty,
+            AlertView::default(),
+            "从没告警过：节点保持 overlay.html 的空壳"
+        );
 
         let items = vec![
             (StatusTone::Err, "日志读取异常".to_owned()),

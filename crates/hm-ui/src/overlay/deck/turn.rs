@@ -300,23 +300,27 @@ fn TurnClock(env: DeckEnv) -> impl IntoView {
 
     // 进度条只写 `--p`（TS：内联 transform 会压住 CSS，留自定义属性一份）；值没变不写
     let bar = NodeRef::<leptos::html::I>::new();
-    Effect::new(move |prev: Option<String>| {
+    Effect::new(move |prev: Option<Option<String>>| {
         let p = to_fixed4(clock.with(|c| c.bar));
-        if prev.as_deref() != Some(p.as_str()) {
-            if let Some(el) = bar.get() {
-                let _set = el.style().set_property("--p", &p);
-            }
+        // 节点还没挂上：不记账，挂上后（NodeRef 通知）照常写第一次
+        let el = bar.get()?;
+        if prev.flatten().as_deref() != Some(p.as_str()) {
+            let _set = el.style().set_property("--p", &p);
         }
-        p
+        Some(p)
     });
 
     let lang = ctx.frame.lang;
-    let shape = Memo::new(move |_| {
-        clock.with(|c| (c.match_text.is_some(), c.turn_text.is_some()))
-    });
+    let shape = Memo::new(move |_| clock.with(|c| (c.match_text.is_some(), c.turn_text.is_some())));
     let data_shape = move || {
         let (m, t) = shape.get();
-        lang.with(|l| format!("{}{}|{l}", if m { "m" } else { "" }, if t { "t" } else { "" }))
+        lang.with(|l| {
+            format!(
+                "{}{}|{l}",
+                if m { "m" } else { "" },
+                if t { "t" } else { "" }
+            )
+        })
     };
     let data_sig = move || {
         clock.with(|c| lang.with(|l| format!("{}|{l}", c.match_text.as_deref().unwrap_or(""))))
@@ -327,7 +331,10 @@ fn TurnClock(env: DeckEnv) -> impl IntoView {
         if let Some(m) = clock.with(|c| c.match_text.clone()) {
             rows.push((t_label(&tr.get("overlay.matchClock"), "t"), m));
         }
-        rows.push((tr.get("overlay.turnRope"), format!("{}s", TURN_BUDGET_SEC as i64)));
+        rows.push((
+            tr.get("overlay.turnRope"),
+            format!("{}s", TURN_BUDGET_SEC as i64),
+        ));
         tip_kv_attrs(&rows).unwrap_or_default()
     });
     let tone = Memo::new(move |_| clock.with(|c| c.tone));
@@ -490,12 +497,18 @@ mod tests {
             result: Some("LOST".to_owned()),
             ..GameVM::default()
         };
-        assert!(matches!(turn_model(tr, &lost, false).head, TurnHead::Result { tone: "loss", .. }));
+        assert!(matches!(
+            turn_model(tr, &lost, false).head,
+            TurnHead::Result { tone: "loss", .. }
+        ));
         let tied = GameVM {
             result: Some("TIED".to_owned()),
             ..GameVM::default()
         };
-        assert!(matches!(turn_model(tr, &tied, false).head, TurnHead::Result { tone: "draw", .. }));
+        assert!(matches!(
+            turn_model(tr, &tied, false).head,
+            TurnHead::Result { tone: "draw", .. }
+        ));
 
         // 局内 turn 0（调度前）：不出字；有对局起点且开了计时 → 有秒表
         let mull = GameVM {

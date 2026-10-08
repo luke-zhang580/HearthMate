@@ -94,9 +94,7 @@ fn header_model(tr: Tr, deck: Option<&DeckVM>, game: Option<&GameVM>) -> HeaderM
     );
     HeaderModel {
         title,
-        klass: game
-            .and_then(|g| g.my_class.clone())
-            .unwrap_or_default(),
+        klass: game.and_then(|g| g.my_class.clone()).unwrap_or_default(),
         klass_tip: my_class.map(|c| tr.enum_or_empty("class", Some(c))),
         runes: deck
             .and_then(|d| d.runes.as_ref())
@@ -142,7 +140,11 @@ fn sub_chips(tr: Tr, deck: Option<&DeckVM>, game: Option<&GameVM>) -> Vec<SubChi
         chips.push(SubChip {
             text: tr.fmt(
                 "decklib.record",
-                &[("w", w.as_str()), ("l", l.as_str()), ("rate", rate.as_str())],
+                &[
+                    ("w", w.as_str()),
+                    ("l", l.as_str()),
+                    ("rate", rate.as_str()),
+                ],
             ),
             prio: 3,
         });
@@ -230,9 +232,11 @@ pub(super) fn header_memo(env: DeckEnv) -> Memo<Option<HeaderModel>> {
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
     follow(live, move || {
-        ctx.frame
-            .deck
-            .with(|d| ctx.frame.game.with(|g| Some(header_model(tr, d.as_ref(), g.as_ref()))))
+        ctx.frame.deck.with(|d| {
+            ctx.frame
+                .game
+                .with(|g| Some(header_model(tr, d.as_ref(), g.as_ref())))
+        })
     })
 }
 
@@ -242,9 +246,7 @@ pub(super) fn DeckTitleRow(header: Memo<Option<HeaderModel>>) -> impl IntoView {
     let tr = use_overlay().tr;
     let klass = move || header.with(|h| h.as_ref().map(|h| h.klass.clone()));
     let klass_tip = move || header.with(|h| h.as_ref().and_then(|h| h.klass_tip.clone()));
-    let title = move || {
-        header.with(|h| h.as_ref().map(|h| h.title.clone()).unwrap_or_default())
-    };
+    let title = move || header.with(|h| h.as_ref().map(|h| h.title.clone()).unwrap_or_default());
     view! {
         <div class="panel-title-row">
             <span
@@ -290,9 +292,11 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
     let chips = follow(live, move || {
-        ctx.frame
-            .deck
-            .with(|d| ctx.frame.game.with(|g| sub_chips(tr, d.as_ref(), g.as_ref())))
+        ctx.frame.deck.with(|d| {
+            ctx.frame
+                .game
+                .with(|g| sub_chips(tr, d.as_ref(), g.as_ref()))
+        })
     });
     let cut = RwSignal::new(ChipCut::default());
     let sub = NodeRef::<leptos::html::Span>::new();
@@ -318,14 +322,18 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
             return;
         }
         request_animation_frame(move || {
-            let Some(host) = sub.get_untracked() else {
+            // 组件在这一帧之前被卸下：NodeRef 已销毁，不量（`try_*` 不 panic）
+            let Some(host) = sub.try_get_untracked().flatten() else {
                 return;
             };
-            let Some(drop) = measure_cut(&host, &all) else {
+            let Some(mask) = measure_cut(&host, &all) else {
                 return;
             };
-            if drop.iter().any(|d| *d) {
-                cut.set(ChipCut { chips: all, drop });
+            if mask.iter().any(|d| *d) {
+                cut.set(ChipCut {
+                    chips: all,
+                    drop: mask,
+                });
             }
         });
     });
@@ -333,17 +341,23 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
     let shown = move || {
         let all = chips.get();
         cut.with(|c| {
-            let drop = (c.chips == all).then_some(c.drop.as_slice());
+            let mask = (c.chips == all).then_some(c.drop.as_slice());
             all.into_iter()
                 .enumerate()
-                .filter(|(i, _)| !drop.is_some_and(|d| d.get(*i).copied().unwrap_or(false)))
+                .filter(|(i, _)| !mask.is_some_and(|d| d.get(*i).copied().unwrap_or(false)))
                 .map(|(_, SubChip { text, prio })| {
-                    view! { <span class="sub-chip" data-prio=prio.to_string()>{text}</span> }.into_any()
+                    view! { <span class="sub-chip" data-prio=prio.to_string()>{text}</span> }
+                        .into_any()
                 })
                 .collect_view()
         })
     };
-    let runes_tip = move || header.with(|h| h.as_ref().and_then(|h| h.runes.as_ref().map(|r| r.tip.clone())));
+    let runes_tip = move || {
+        header.with(|h| {
+            h.as_ref()
+                .and_then(|h| h.runes.as_ref().map(|r| r.tip.clone()))
+        })
+    };
     let runes = move || {
         header.with(|h| {
             h.as_ref()
@@ -391,7 +405,11 @@ mod tests {
         // DOM 序：职业 1、格式 2、W-L 3、先后手 4；各 40px、间距 4：内容 4×40 + 3×4 = 172
         let prios = [1, 2, 3, 4];
         let widths = [40.0, 40.0, 40.0, 40.0];
-        assert_eq!(chips_to_drop(&prios, &widths, 4.0, 172.0, 200.0), [false; 4], "放得下全留");
+        assert_eq!(
+            chips_to_drop(&prios, &widths, 4.0, 172.0, 200.0),
+            [false; 4],
+            "放得下全留"
+        );
         // 可视 130：摘职业 → 128 ≤ 130
         assert_eq!(
             chips_to_drop(&prios, &widths, 4.0, 172.0, 130.0),
@@ -440,13 +458,20 @@ mod tests {
         };
         let chips = sub_chips(tr, Some(&deck), Some(&game));
         let got: Vec<(&str, u8)> = chips.iter().map(|c| (c.text.as_str(), c.prio)).collect();
-        assert_eq!(got, [("法师", 1), ("标准", 2), ("5-3（63%）", 3), ("后手", 4)]);
+        assert_eq!(
+            got,
+            [("法师", 1), ("标准", 2), ("5-3（63%）", 3), ("后手", 4)]
+        );
         // 缺译回原文（tEnumOr），没有对局信息时一枚都不出
-        let raw = sub_chips(tr, None, Some(&GameVM {
-            my_class: Some("DRUID".to_owned()),
-            coin_play: Some(CoinPlay::Play),
-            ..GameVM::default()
-        }));
+        let raw = sub_chips(
+            tr,
+            None,
+            Some(&GameVM {
+                my_class: Some("DRUID".to_owned()),
+                coin_play: Some(CoinPlay::Play),
+                ..GameVM::default()
+            }),
+        );
         assert_eq!(raw[0].text, "DRUID");
         assert_eq!(raw[1].text, "先手");
         assert!(sub_chips(tr, None, None).is_empty());
@@ -483,7 +508,10 @@ mod tests {
         assert_eq!(runes.tip, "符文");
         assert_eq!(
             runes.chips,
-            vec![("rune-blood", "2".to_owned()), ("rune-unholy", "1".to_owned())]
+            vec![
+                ("rune-blood", "2".to_owned()),
+                ("rune-unholy", "1".to_owned())
+            ]
         );
         // 无对局、无卡组：「我的卡组」，职业点 data-klass 写空串、不挂 tip
         let empty = header_model(tr, None, None);
@@ -500,7 +528,15 @@ mod tests {
         // tOr：字典缺 deck.runes 时写英文回退
         let bare = tr_with(&[]);
         assert_eq!(
-            runes_model(bare, &DeckRunes { blood: 1, frost: 0, unholy: 0 }).map(|r| r.tip),
+            runes_model(
+                bare,
+                &DeckRunes {
+                    blood: 1,
+                    frost: 0,
+                    unholy: 0
+                }
+            )
+            .map(|r| r.tip),
             Some("Runes".to_owned())
         );
     }
