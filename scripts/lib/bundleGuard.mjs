@@ -13,6 +13,8 @@ export const FORBIDDEN_BUNDLE_RULES = [
   { re: /(^|\/)src\/test(\/|$)/, why: '测试目录（src/test）' },
   { re: /\.test\.[cm]?[jt]sx?$/i, why: '测试文件（*.test.*）' },
   { re: /\.map$/i, why: 'sourcemap（*.map）' },
+  // r14-infra：Rust 生成的跨语言对拍期望值，只有测试读；运行时代码不 import（stage 的 SHARED_SKIP 也排除）
+  { re: /(^|\/)contract\/vectors\.[cm]?[jt]s$/, why: '对拍向量（contract/vectors，仅测试用）' },
 ];
 
 /**

@@ -89,6 +89,9 @@ jobs:
         with:
           workspaces: 'crates/hm-ui -> target'
           cache-directories: ~/.cache/trunk
+          # r14-infra：release 档 hm-ui 带 --remap-path-prefix（RUSTFLAGS 进 cargo 指纹），映射口径变了就改这个后缀换键，
+          # 否则旧缓存命中即不回存、依赖每次重编。映射定义见 scripts/build-ui.mjs 的 REMAP_*
+          key: hm-ui-remap-v1
           cache-on-failure: true
       - name: Install trunk
         shell: bash

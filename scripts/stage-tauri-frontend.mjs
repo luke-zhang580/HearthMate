@@ -159,8 +159,11 @@ const walk = (dir, acc = []) => {
   return acc;
 };
 
-/** 共享层只拷运行时要用的 ESM 产物；声明件与增量构建缓存不进前端资产。 */
-const SHARED_SKIP = ['.d.ts', '.tsbuildinfo', '.map'];
+/**
+ * 共享层只拷运行时要用的 ESM 产物；声明件与增量构建缓存不进前端资产。
+ * `contract/vectors.js` 是 Rust 生成的对拍期望值、只有测试读，不随安装包发布；装配后由 bundleGuard 规则断言（见 forbidden 检查）。
+ */
+const SHARED_SKIP = ['.d.ts', '.tsbuildinfo', '.map', 'contract/vectors.js'];
 /** 入口 HTML：最后覆盖（见 {@link publishStage}）；根 `index.html` 是 WASM 主窗页，只在主窗是 WASM 时有。 */
 const HOST_FILES = ['renderer/index.html', 'renderer/overlay.html', MAIN_PAGES.wasm];
 
@@ -290,7 +293,10 @@ function main() {
   cpSync(rendererSrc, path.join(nextRoot, 'renderer'), { recursive: true });
   cpSync(sharedSrc, path.join(nextRoot, 'shared'), {
     recursive: true,
-    filter: (src) => !SHARED_SKIP.some((ext) => src.endsWith(ext)),
+    filter: (src) => {
+      const norm = src.replaceAll('\\', '/'); // Windows 的 cpSync 传反斜杠路径
+      return !SHARED_SKIP.some((ext) => norm.endsWith(ext));
+    },
   });
 
   for (const host of ['index.html', 'overlay.html']) {

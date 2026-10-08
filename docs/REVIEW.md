@@ -323,6 +323,7 @@ clippy / windows-gnu 交叉 clippy 均 0、bless 零差、金标审计 142 提�
 - **w-size-apply**（`ca55285e`）：W-0 列表行 `into_any` −55.7 KB、`IpcReply` 手写 `Value` 分派 + bridge 统一 −33.7 KB、**拆主窗 / 悬浮层双 wasm**（主窗 −52.2 KB）；DOM 与每帧变更逐字节相同；`erase_components` 按用户决定不启用。
 - **r10-d2-fix**（rebase 后 `9c0c4d42`）：w-d2b D-1 label 空白节点、D-2 摘要缺席且无构筑局收起趋势 / 四宫格、D-5 模态框外 tip 不出。
 - **r11-host-p3**（`6bfeb78e`）：M-09 `summary_reply` 缓存 + 体量基准；**双职业卡 `class_conflict` 误报（宿主 + TS 同修，改出货）**；`deck_rules` 跨语言向量 7 组；`compare_draft_cards` 收单；bg 会话桶单源；重投批次与清除竞态。
+  - M-09 `--release` 正式基准（r13 int13g @ c87c334d，aarch64 Linux）：2000 活动 + 1 万归档 open 552 ms、page(含归档) 首次 7.6 ms、summary_reply(含归档) 命中缓存 11.6 µs、落库后整份现算 31 ms、archetype_matrix 26 ms、all_records + CSV 2.40 s、RSS 增量 233 MB；旧记录首次 summary_reply 255 ms。完整表见 `crates/hm-data/tests/matches_volume.rs` 头注释。
 - **r11-hmui-status**（`016b180a`）：首启 / 14 动作 / 侧栏 / 回放纯函数 + 27 单测；`counter_pending` 待确认层随 `set-ui-mode`；就绪 n/5 口径；`status_rows` / health 收进测试；`HOTKEY_ROWS` 改取 `ui_schema` + 锚点防漂移；`set-ui-mode` × `set-setting` 交错端到端；失败信封落日志；预览按钮焦点。
 - **r11-hmui-pages**（`c1f9f932`）：hmui-b1-05～15、b2-02/03/05/06/08 共 16 条；删 `wr_tone` / `wr_shape` / `pages::art`。
 - **r10 收尾**（`9d14439e`）：R10-X2 文档、R10-X1 方案 ② + 皮肤 P3、R10-X1 用例回声 + `skinFrameVm` 向量。
