@@ -156,7 +156,7 @@ impl FrameMerger {
 
     /// 本窗口解不解顶层键 `key`。
     fn wants(&self, key: &str) -> bool {
-        self.keys.is_empty() || self.keys.iter().any(|k| *k == key)
+        self.keys.is_empty() || self.keys.contains(&key)
     }
 
     fn next_seq(&self) -> i64 {
