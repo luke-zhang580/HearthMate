@@ -879,7 +879,8 @@ pub(crate) fn OverlayCardZoomHost(env: ZoomEnv, cfg: OverlayZoomCfg) -> impl Int
     };
     let st = mount_store(env.tr, env.lang, env.kind, Some(host));
     install_overlay_listeners();
-    // 帧到达、面板更新之后跟随 / 找回锚点（TS renderOverlayFrame 末尾的 reconcileCardPop；这里按帧 seq 节拍）
+    // 帧到达、面板更新之后跟随 / 找回锚点（TS renderOverlayFrame 末尾的 reconcileCardPop；这里按帧 seq 节拍）。
+    // 不经宿主帧的本地重建由壳另排（`overlay::observe_local_rebuilds` → `reconcile_card_zoom`），同一帧时让给这里
     let tick = env.frame_tick;
     Effect::new(move |prev: Option<()>| {
         tick.track();

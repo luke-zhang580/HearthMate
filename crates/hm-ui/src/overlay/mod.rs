@@ -62,6 +62,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use leptos::prelude::*;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, JsValue};
+use web_sys::{Element, MutationObserver, MutationObserverInit, MutationRecord, Node};
 
 use self::ctx::{OverlayCtx, OverlayFrame, OverlayUi, PanelName};
 use self::frame::OverlayState;
@@ -70,20 +73,135 @@ use crate::i18n::Tr;
 use crate::skin;
 use crate::state::{self, FrameSignal};
 
-/// 每帧到达后（rAF：本帧面板渲染副作用已落到 DOM）重涂协同高亮；同一帧多次到达只排一次。
+/// 协同高亮重涂 / 卡牌大图锚点核对的排期（TS `renderOverlayFrame` 末尾 `anyDirty` 时的 `reconcileCardPop` +
+/// `popSynergy.repaint` + `applyMemHover`）：同一帧多次请求只排一只 rAF。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RepaintPlan {
+    /// 已排 rAF、尚未执行
+    scheduled: bool,
+    /// 本轮有宿主帧到达：锚点核对由卡牌大图宿主按同一帧 seq 做（`OverlayCardZoomHost`），这里不重复
+    frame: bool,
+    /// 本轮有本地重建（不经宿主帧的面板 DOM 增删，[`observe_local_rebuilds`]）
+    local: bool,
+}
+
+impl RepaintPlan {
+    /// 记一次请求；返回要不要新排一只 rAF。
+    fn request(&mut self, local: bool) -> bool {
+        if local {
+            self.local = true;
+        } else {
+            self.frame = true;
+        }
+        !std::mem::replace(&mut self.scheduled, true)
+    }
+
+    /// rAF 到点：复位，返回这一轮要不要由这里核对卡牌大图锚点（只有本地重建、没有宿主帧时）。
+    fn take(&mut self) -> bool {
+        let reconcile = self.local && !self.frame;
+        *self = Self::default();
+        reconcile
+    }
+}
+
+thread_local! {
+    static REPAINT: Cell<RepaintPlan> = const {
+        Cell::new(RepaintPlan {
+            scheduled: false,
+            frame: false,
+            local: false,
+        })
+    };
+}
+
+/// 排一次重涂（rAF：本帧面板渲染副作用已落到 DOM）。`local` = 本地重建（顺带核对卡牌大图锚点）。
+fn request_repaint(local: bool) {
+    let mut plan = REPAINT.get();
+    let arm = plan.request(local);
+    REPAINT.set(plan);
+    if arm {
+        request_animation_frame(run_repaint);
+    }
+}
+
+/// TS 同序：先核对卡牌大图锚点（跟随 / 找回 / 锚点丢了收起），再按缓存键重涂协同高亮与内存读卡悬停。
+fn run_repaint() {
+    let mut plan = REPAINT.get();
+    let reconcile = plan.take();
+    REPAINT.set(plan);
+    if reconcile {
+        zoom::reconcile_card_pop();
+    }
+    zoom::synergy_repaint();
+}
+
+/// 每帧到达后重涂协同高亮（锚点核对由卡牌大图宿主按同一 seq 做）。
 fn install_synergy_repaint(seq: Memo<i64>) {
-    let pending = Rc::new(Cell::new(false));
     Effect::new(move |_| {
         seq.track();
-        if pending.replace(true) {
-            return;
-        }
-        let pending = Rc::clone(&pending);
-        request_animation_frame(move || {
-            pending.set(false);
-            zoom::synergy_repaint();
-        });
+        request_repaint(false);
     });
+}
+
+/// 自己会增删子节点、又不是面板内容的子树：卡牌大图（裁行、文字浮窗）、自绘 tip、回放打点。它们的变化由重涂 / 核对 /
+/// 悬停本身引起，不算本地重建（防自激）。
+const SELF_MANAGED_SEL: &str = "#card-pop, #hm-tip, #hm-perf";
+
+/// 本地重建（r14 对等审计 a #136、c C-75）：折叠头、区块弹层翻格、墓地折叠、战棋随从池档 / 切种族 / 「上次战斗」展开
+/// 这类纯视图状态变化会增删面板行，却不经宿主帧——新建的行没有 `.synergy*` 与内存悬停高亮，钉住的卡牌大图还按旧矩形
+/// 停在被摘掉的行旁，要等下一条宿主推送（安静回合可能数秒）。TS 这些路径都同步 `render()`，帧末 `anyDirty` 时重涂。
+///
+/// 这里不逐个接视图信号（各面板的视图状态是面板包私有的），而是观察 `<body>` 子树的**子节点增删**：有一条不在
+/// [`SELF_MANAGED_SEL`] 里就排一次重涂 + 锚点核对；与宿主帧落在同一帧时合并成一次（核对交给卡牌大图宿主）。不看属性：
+/// 重涂只改 class、核对只改 `#card-pop` 的 style，看属性会自激。热键收起只翻面板根的 class、不增删行，协同 class 原样留着，
+/// 不需要重涂。
+fn observe_local_rebuilds() {
+    let Some(body) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.body())
+    else {
+        return;
+    };
+    let cb = Closure::<dyn FnMut(JsValue)>::new(move |records: JsValue| {
+        on_local_mutations(&records);
+    });
+    match MutationObserver::new(cb.as_ref().unchecked_ref()) {
+        Ok(observer) => {
+            let init = MutationObserverInit::new();
+            init.set_subtree(true);
+            init.set_child_list(true);
+            if let Err(err) = observer.observe_with_options(&body, &init) {
+                leptos::logging::warn!("[hm-ui] 本地重建观察启动失败：{err:?}");
+            }
+        }
+        // 无 MutationObserver 的宿主：退化为只跟宿主帧
+        Err(err) => leptos::logging::warn!("[hm-ui] 本地重建观察不可用：{err:?}"),
+    }
+    // 观察器与回调与页面同寿
+    cb.forget();
+}
+
+fn on_local_mutations(records: &JsValue) {
+    let Some(list) = records.dyn_ref::<js_sys::Array>() else {
+        return;
+    };
+    let local = list.iter().any(|rec| {
+        rec.unchecked_into::<MutationRecord>()
+            .target()
+            .is_some_and(|t| !self_managed(&t))
+    });
+    if local {
+        request_repaint(true);
+    }
+}
+
+/// 变更落在 [`SELF_MANAGED_SEL`] 的子树里（文本节点按父元素判）。
+fn self_managed(node: &Node) -> bool {
+    let el = match node.dyn_ref::<Element>() {
+        Some(el) => Some(el.clone()),
+        None => node.parent_element(),
+    };
+    el.is_some_and(|el| matches!(el.closest(SELF_MANAGED_SEL), Ok(Some(_))))
 }
 
 /// 悬浮层页面（全屏悬浮层与独立面板窗共用）。入口签名同 PoC，`lib.rs` 不改。
@@ -115,6 +233,7 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
     tools::install_tool_delegates();
     tip::install_tips();
     install_synergy_repaint(ctx.frame.seq);
+    observe_local_rebuilds();
 
     // 致命兜底的文案随字典（panic 路径不读信号，只读这份抄本）
     Effect::new(move |_| crate::fatal::remember_dict(tr.tracked()));
@@ -151,5 +270,60 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
         <zoom::OverlayZoom/>
         // 自绘 tooltip（§6.10）：锁定穿透时按住 Alt 由 w4-frame 按坐标唤出；pointer-events: none，不参与穿透判定
         <div id="hm-tip" class="tip" role="tooltip" hidden></div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 本文件里某个函数的源码（`fn name(` 到下一个顶格 `}`），源码锁用。
+    fn fn_body(name: &str) -> &'static str {
+        const SRC: &str = include_str!("mod.rs");
+        let head = format!("fn {name}(");
+        let Some(start) = SRC.find(&head) else {
+            panic!("找不到 {head}");
+        };
+        let rest = &SRC[start..];
+        &rest[..rest.find("\n}\n").unwrap_or(rest.len())]
+    }
+
+    /// 审计 a #136 / c C-75：同一帧的请求合并成一只 rAF；只有本地重建时由这里核对卡牌大图锚点，有宿主帧时交给卡牌大图
+    /// 宿主（不重复核对）；每轮执行后复位。
+    #[test]
+    fn repaint_plan_merges_and_reconciles_only_local_rebuilds() {
+        let mut plan = RepaintPlan::default();
+        assert!(plan.request(false), "首个请求排 rAF");
+        assert!(!plan.request(true), "同一帧合并");
+        assert!(!plan.take(), "有宿主帧：锚点核对交给卡牌大图宿主");
+        assert_eq!(plan, RepaintPlan::default());
+        assert!(plan.request(true));
+        assert!(!plan.request(true));
+        assert!(plan.take(), "只有本地重建：这里核对锚点");
+        assert!(plan.request(false));
+        assert!(!plan.take(), "只有宿主帧：只重涂");
+    }
+
+    /// 审计 a #136 / c C-75（源码锁）：壳装上本地重建观察；只看子节点增删、不看属性（防自激），卡牌大图 / tip / 回放打点
+    /// 子树排除；rAF 里先核对锚点再重涂（TS 同序）。
+    #[test]
+    fn local_rebuilds_trigger_repaint_and_reconcile() {
+        let page = fn_body("page");
+        assert!(page.contains("install_synergy_repaint(ctx.frame.seq)"));
+        assert!(page.contains("observe_local_rebuilds()"));
+        let observe = fn_body("observe_local_rebuilds");
+        assert!(observe.contains("set_subtree(true)") && observe.contains("set_child_list(true)"));
+        assert!(!observe.contains("set_attributes"), "看属性会自激");
+        for sel in ["#card-pop", "#hm-tip", "#hm-perf"] {
+            assert!(SELF_MANAGED_SEL.split(", ").any(|s| s == sel), "{sel}");
+        }
+        assert!(fn_body("on_local_mutations").contains("request_repaint(true)"));
+        let run = fn_body("run_repaint");
+        let reconcile = run.find("zoom::reconcile_card_pop()");
+        let repaint = run.find("zoom::synergy_repaint()");
+        assert!(
+            matches!((reconcile, repaint), (Some(c), Some(r)) if c < r),
+            "先核对锚点再重涂"
+        );
     }
 }

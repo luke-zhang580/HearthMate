@@ -1147,6 +1147,12 @@ pub(crate) fn card_zoom_pinned() -> bool {
     is_pinned()
 }
 
+/// 找回锚点并重新落位（TS `reconcile`）：悬浮层壳在本地重建（不经宿主帧的面板 DOM 增删）后经
+/// `overlay::zoom::reconcile_card_pop` 调；宿主帧路径各宿主按帧节拍自己调。
+pub(crate) fn reconcile_card_zoom() {
+    zoom_reconcile();
+}
+
 /* ───────────────────────── 事件委托（TS bindHoverContainer + window 键盘） ───────────────────────── */
 
 fn show_from_anchor(card_id: String, row: Element) {
