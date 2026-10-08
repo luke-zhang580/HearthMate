@@ -617,26 +617,47 @@ where
     })
 }
 
-/// 本帧下标 `at`（行键找到的位置，见 `heroes::row_at`）处的英雄：原样行 `bg.heroes[ix]` 与派生行 `bgPanel.heroes[ix]`
-/// （逐下标对齐）的一部分；行已移出或越界时 `None`。重排只改 `at`，内容没变则不通知。
+/// 一行英雄的宿主数据：原样行 `bg.heroes[ix]` + 派生行 `bgPanel.heroes[ix]`（逐下标对齐）。
+type HeroSrc = (BgHeroVM, BgHeroRowVM);
+
+/// [`hero_src`] 的一步（r15-ovl-perf-rows）：两份行在借用上与上一份比较，相等就原样留下（不克隆、不通知），不等才克隆。
+fn hero_step(
+    prev: Option<Option<HeroSrc>>,
+    next: Option<(&BgHeroVM, &BgHeroRowVM)>,
+) -> (Option<HeroSrc>, bool) {
+    match (prev, next) {
+        (Some(Some(p)), Some((h, r))) if p.0 == *h && p.1 == *r => (Some(p), false),
+        (Some(None), None) => (None, false),
+        (_, next) => (next.map(|(h, r)| (h.clone(), r.clone())), true),
+    }
+}
+
+/// 本帧下标 `at`（行键找到的位置，见 `heroes::row_at`）处的英雄的两份行（[`HeroSrc`]）；行已移出或越界时 `None`。
+/// 一个行组件建一份，各块 [`hero_memo`] 都读它：改前每块各自订阅整份 `bg` + `bgPanel`、每帧各克隆一次自己那块再比较
+/// （一行六块），改后每帧只在借用上比较一次本行，本行没变各块都不重算（r15-ovl-perf-rows）。
+fn hero_src(ctx: OverlayCtx, at: Memo<Option<usize>>) -> Memo<Option<HeroSrc>> {
+    Memo::new_owning(move |prev| {
+        let ix = at.get();
+        ctx.frame.bg.with(|bg| {
+            ctx.frame.bg_panel.with(|p| {
+                let next = ix.and_then(|ix| {
+                    Some((bg.as_ref()?.heroes.get(ix)?, p.as_ref()?.heroes.get(ix)?))
+                });
+                hero_step(prev, next)
+            })
+        })
+    })
+}
+
+/// 本行英雄（[`hero_src`]）的一部分；行已移出或越界时 `None`。重排只改 `at`，内容没变则不通知。
 fn hero_memo<T>(
-    ctx: OverlayCtx,
-    at: Memo<Option<usize>>,
+    src: Memo<Option<HeroSrc>>,
     f: impl Fn(&BgHeroVM, &BgHeroRowVM) -> T + Send + Sync + 'static,
 ) -> Memo<Option<T>>
 where
     T: PartialEq + Send + Sync + 'static,
 {
-    Memo::new(move |_| {
-        let ix = at.get()?;
-        ctx.frame.bg.with(|bg| {
-            ctx.frame.bg_panel.with(|p| {
-                let h = bg.as_ref()?.heroes.get(ix)?;
-                let r = p.as_ref()?.heroes.get(ix)?;
-                Some(f(h, r))
-            })
-        })
-    })
+    Memo::new(move |_| src.with(|s| s.as_ref().map(|(h, r)| f(h, r))))
 }
 
 #[cfg(test)]
@@ -873,5 +894,33 @@ mod tests {
         assert_eq!(plain.card_id.as_deref(), Some("BG_A"));
         assert_eq!(plain.pct, None, "不造 pct 列");
         assert_eq!(BoardCard::with_stats(&card).row_data().right, "3/4");
+    }
+
+    /// r15-ovl-perf-rows：一行英雄的两份行在借用上比较——相等不克隆、不通知；任一份变了、行出现 / 消失才通知。
+    #[test]
+    fn hero_step_skips_equal_rows() {
+        let h = BgHeroVM {
+            hero_card_id: "BG_A".to_owned(),
+            ..BgHeroVM::default()
+        };
+        let r = BgHeroRowVM {
+            hero_card_id: "BG_A".to_owned(),
+            hp_text: "30".to_owned(),
+            ..BgHeroRowVM::default()
+        };
+        let (first, changed) = hero_step(None, Some((&h, &r)));
+        assert!(changed);
+        let (same, changed) = hero_step(Some(first), Some((&h, &r)));
+        assert!(!changed);
+        let mut r2 = r.clone();
+        r2.hp_text = "25".to_owned();
+        let (next, changed) = hero_step(Some(same), Some((&h, &r2)));
+        assert!(changed);
+        assert_eq!(next.as_ref().map(|s| s.1.hp_text.as_str()), Some("25"));
+        let (gone, changed) = hero_step(Some(next), None);
+        assert!(changed);
+        assert_eq!(gone, None);
+        let (_, changed) = hero_step(Some(gone), None);
+        assert!(!changed);
     }
 }

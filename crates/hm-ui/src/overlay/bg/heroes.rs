@@ -12,7 +12,7 @@ use hm_contract::bg_panel::{
 use hm_contract::types::{BgBoardCardVM, UiText};
 use leptos::prelude::*;
 
-use super::{follow_tip, hero_memo, kv_tip, opt, panel_memo, ui, BoardCard, Tip, LINGER};
+use super::{follow_tip, hero_memo, hero_src, kv_tip, opt, panel_memo, ui, BoardCard, Tip, LINGER};
 use crate::components::card_art_tile_css;
 use crate::components::card_row::CardRow;
 use crate::i18n::Tr;
@@ -25,7 +25,16 @@ use crate::overlay::frame::OvlBgHero as BgHeroVM;
 pub(super) fn HeroList() -> impl IntoView {
     let ctx = use_overlay();
     // 结构：每个英雄一个行键（cardId + 同 cardId 第几个 + 带不带悬停阵容——决定外面包不包 `.bg-hero-group`）
-    let keys = panel_memo(ctx, |p| row_keys(&p.heroes));
+    // 在借用上比较（r15-ovl-perf-rows）：英雄序列没变不分配、不通知（改前每次 `bgPanel` 变都整份重建行键再比较）
+    let keys = Memo::new_owning(move |prev: Option<Vec<RowKey>>| {
+        ctx.frame.bg_panel.with(|p| {
+            let heroes = p.as_ref().map(|p| p.heroes.as_slice()).unwrap_or_default();
+            match prev {
+                Some(prev) if keys_match(&prev, heroes) => (prev, false),
+                _ => (row_keys(heroes), true),
+            }
+        })
+    });
     view! {
         {move || keys.with(Vec::is_empty).then(|| waiting_card(ctx.tr))}
         <For
@@ -65,6 +74,16 @@ fn row_keys(heroes: &[BgHeroRowVM]) -> Vec<RowKey> {
             grouped: h.board.is_some(),
         })
         .collect()
+}
+
+/// 上一份行键与本帧派生行对得上（不分配）：张数相同、逐个 cardId 与「带不带阵容」相同。`nth` 只由 cardId 序列决定，
+/// cardId 序列相同则 `nth` 逐个相同，不必再数。
+fn keys_match(prev: &[RowKey], heroes: &[BgHeroRowVM]) -> bool {
+    prev.len() == heroes.len()
+        && prev
+            .iter()
+            .zip(heroes)
+            .all(|(k, h)| k.card_id == h.hero_card_id && k.grouped == h.board.is_some())
 }
 
 /// 行键在本帧派生行里的下标：第 `nth` 个 cardId 为 `card_id` 的那行；已不在列表里时 `None`。
@@ -208,15 +227,15 @@ const fn hp_class(low: bool) -> &'static str {
 fn HeroRow(row: RowKey) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let at = row_at(ctx, row);
-    let ident = hero_memo(ctx, at, |h, _| HeroIdent::of(h));
-    let trinkets = hero_memo(ctx, at, |_, r| r.trinkets.clone());
-    let place = hero_memo(ctx, at, |h, r| {
+    let src = hero_src(ctx, row_at(ctx, row));
+    let ident = hero_memo(src, |h, _| HeroIdent::of(h));
+    let trinkets = hero_memo(src, |_, r| r.trinkets.clone());
+    let place = hero_memo(src, |h, r| {
         r.place.clone().map(|p| (h.place.unwrap_or_default(), p))
     });
-    let hp = hero_memo(ctx, at, |_, r| (r.hp_text.clone(), r.hp_low));
-    let tier = hero_memo(ctx, at, |h, r| h.tech_level.zip(r.tier.clone()));
-    let cloud = hero_memo(ctx, at, |_, r| r.cloud.clone());
+    let hp = hero_memo(src, |_, r| (r.hp_text.clone(), r.hp_low));
+    let tier = hero_memo(src, |h, r| h.tech_level.zip(r.tier.clone()));
+    let cloud = hero_memo(src, |_, r| r.cloud.clone());
     let card_id =
         Memo::new(move |_| ident.with(|i| i.as_ref().and_then(|i| opt(i.card_id.clone()))));
     let art = Memo::new(move |_| card_id.with(|id| id.as_deref().map(card_art_tile_css)));
@@ -418,8 +437,8 @@ fn board_view(h: &BgHeroVM, b: &BgHeroBoardVM) -> BoardView {
 fn HeroBoard(row: RowKey) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let at = row_at(ctx, row);
-    let board = hero_memo(ctx, at, |h, r| r.board.as_ref().map(|b| board_view(h, b)));
+    let src = hero_src(ctx, row_at(ctx, row));
+    let board = hero_memo(src, |h, r| r.board.as_ref().map(|b| board_view(h, b)));
     view! {
         <div class="bg-last-board">
             {move || {
@@ -664,5 +683,69 @@ mod tests {
             .unwrap_or_default();
         assert!(body.contains("<For"));
         assert!(!body.contains(concat!(".collect", "_view()")));
+    }
+
+    /// r15-ovl-perf-rows：`keys_match` 与「重建行键再比较」同判——英雄序列、带不带阵容、张数任一变了都不匹配；只有
+    /// 非结构字段（血量文案）变了照旧匹配（不分配、不通知）。
+    #[test]
+    fn keys_match_agrees_with_rebuilt_keys() {
+        let base = vec![
+            hero_row("A", false),
+            hero_row("B", true),
+            hero_row("A", false),
+        ];
+        let keys = row_keys(&base);
+        assert!(keys_match(&keys, &base));
+        let cases = [
+            vec![
+                hero_row("B", true),
+                hero_row("A", false),
+                hero_row("A", false),
+            ],
+            vec![
+                hero_row("A", false),
+                hero_row("B", false),
+                hero_row("A", false),
+            ],
+            vec![hero_row("A", false), hero_row("B", true)],
+            vec![
+                hero_row("A", false),
+                hero_row("B", true),
+                hero_row("C", false),
+            ],
+        ];
+        for heroes in &cases {
+            assert_ne!(row_keys(heroes), keys);
+            assert!(!keys_match(&keys, heroes), "{heroes:?}");
+        }
+        let mut hp = base.clone();
+        hp[1].hp_text = "12".to_owned();
+        assert!(keys_match(&keys, &hp));
+        assert_eq!(row_keys(&hp), keys);
+    }
+
+    /// r15-ovl-perf-rows 源码锁：英雄行 / 阵容各块都读本行的 `hero_src`（每帧只比较一次本行），不再每块各订阅整份帧子树。
+    #[test]
+    fn hero_blocks_read_one_row_source() {
+        let src = include_str!("heroes.rs");
+        for f in ["fn HeroRow(", "fn HeroBoard("] {
+            let body = src
+                .split(f)
+                .nth(1)
+                .and_then(|b| b.split("\n}\n").next())
+                .unwrap_or_default();
+            assert_eq!(
+                body.matches("hero_src(ctx, row_at(ctx, row))").count(),
+                1,
+                "{f}"
+            );
+            assert!(!body.contains("hero_memo(ctx,"), "{f}");
+        }
+        let list = src
+            .split("fn HeroList(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(list.contains("keys_match(&prev, heroes)"));
     }
 }
