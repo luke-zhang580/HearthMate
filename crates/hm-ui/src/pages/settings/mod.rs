@@ -34,7 +34,7 @@ use std::time::Duration;
 use hm_contract::ipc::IpcReply;
 use hm_contract::settings_ui::{
     deps_on, expert_active_anchors, SettingControl, SettingExpertActiveEntry, SettingGroup,
-    SettingGroupSchema, SettingsUiSchema,
+    SettingGroupSchema, SettingNormalWhen, SettingsUiSchema,
 };
 use hm_contract::skin::SkinIssueVM;
 use leptos::prelude::*;
@@ -76,7 +76,8 @@ pub(crate) struct SettingsCtx {
     pub(crate) schema: RwSignal<Option<Arc<SettingsUiSchema>>>,
     /// 元数据拉取失败（自动重试一次后仍失败）：卡片里挂 `.note.err` +「重试」，见 [`load_schema`]
     schema_failed: RwSignal<bool>,
-    /// 生效中的设置：帧里的落盘值 ⊕ 本页待确认写入（乱序回包不盖新值，TS `settingWrites.pending`）
+    /// 生效中的设置：帧里的落盘值 ⊕ 本页待确认写入（乱序回包不盖新值，TS `settingWrites.pending`；写成后等帧追平才撤，
+    /// 见 [`actions::Book`]）
     pub(crate) settings: Memo<SettingsMap>,
     /// 普通模式形态（`uiMode != expert`；首帧前按专家形态，同 TS 首帧前的静态 HTML）
     pub(crate) normal: Memo<bool>,
@@ -121,6 +122,11 @@ impl SettingsCtx {
             )
         });
         let book = RwSignal::new(actions::Book::default());
+        // r13 ①「帧追平才撤」：写成后等帧的键，帧里的值一离开写成那一刻的值（追上写入值 / 被宿主规整 / 别处改写）就撤
+        Effect::new(move |_| {
+            let now = frame.get();
+            book.maybe_update(|b| b.reconcile(&now));
+        });
         let settings = Memo::new(move |_| {
             let base = frame.get();
             book.with(|b| {
@@ -490,21 +496,36 @@ fn schema_note(env: SettingsCtx) -> impl IntoView {
 }
 
 /// 普通模式平铺（TS `enterNormalLayout`：`#settings-normal` 是卡片第一个子节点，行按 `normalOrder`）。
+///
+/// 「正在生效的专家设置」那一行（`normalWhen: expertActive`）单独跟着 `expert_active` 增删：切到普通模式时宿主补丁把专家
+/// 设置复位、`expert_active` 随帧翻转，若整块平铺跟着重建，模式开关会被二次重建、焦点掉到 body（r13 ①）。
 fn normal_host(env: SettingsCtx, schema: Arc<SettingsUiSchema>) -> impl IntoView {
     move || {
         env.normal.get().then(|| {
             let update_src = env.update_src.get();
-            let expert_active = env.expert_active.get();
             let flat = schema
                 .normal_order
                 .iter()
                 .filter_map(|id| schema.rows.iter().position(|r| &r.id == id))
-                .filter(|&idx| {
-                    schema.rows.get(idx).is_some_and(|r| {
-                        rows::place(r, true, update_src, expert_active) == rows::Place::Normal
-                    })
+                .filter_map(|idx| {
+                    let row = schema.rows.get(idx)?;
+                    if row.normal_when != Some(SettingNormalWhen::ExpertActive) {
+                        return (rows::place(row, true, update_src, false) == rows::Place::Normal)
+                            .then(|| rows::row_view(env, &schema, idx, true));
+                    }
+                    let schema = schema.clone();
+                    let gated = move || {
+                        let active = env.expert_active.get();
+                        schema
+                            .rows
+                            .get(idx)
+                            .is_some_and(|r| {
+                                rows::place(r, true, update_src, active) == rows::Place::Normal
+                            })
+                            .then(|| rows::row_view(env, &schema, idx, true))
+                    };
+                    Some(gated.into_any())
                 })
-                .map(|idx| rows::row_view(env, &schema, idx, true))
                 .collect_view();
             view! { <div id="settings-normal">{flat}</div> }
         })

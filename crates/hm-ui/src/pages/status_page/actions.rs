@@ -517,8 +517,9 @@ struct UiModeArgs {
 
 /// 切界面模式（首启第 5 步 TS `applyUiMode`；批 3 设置页模式开关 `writeUiMode` 也走这里）：宿主在设置串行闸下拼补丁、
 /// 按到达序写（宿主报告 §1.5）。入参由 `pages::counter_pending::ui_mode_request` 拼——计数器待确认层随请求带上
-/// （IR-E-22），首启另带本会话已发出、未回流的第 4 步落盘（TS `markedPreview`）。
-pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) {
+/// （IR-E-22），首启另带本会话已发出、未回流的第 4 步落盘（TS `markedPreview`）。返回是否写成（设置页据此决定模式预览撤不撤，
+/// r13 w3-settings-write ①）。
+pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) -> bool {
     let args = UiModeArgs { payload };
     let res = bridge::cmd::<UiModeArgs, IpcReply<SetUiModeReply>>(SET_UI_MODE, &args).await;
     match res {
@@ -533,16 +534,13 @@ pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) {
                     ),
                 );
             }
+            return true;
         }
-        Ok(IpcReply::Failed(refused)) => {
-            report_refused(SET_UI_MODE, refused.error.as_deref());
-            toast(ToastKind::Err, save_failed(tr));
-        }
-        Err(err) => {
-            bridge::report_error(SET_UI_MODE, &err);
-            toast(ToastKind::Err, save_failed(tr));
-        }
+        Ok(IpcReply::Failed(refused)) => report_refused(SET_UI_MODE, refused.error.as_deref()),
+        Err(err) => bridge::report_error(SET_UI_MODE, &err),
     }
+    toast(ToastKind::Err, save_failed(tr));
+    false
 }
 
 #[cfg(test)]

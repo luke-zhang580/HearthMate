@@ -44,6 +44,8 @@ const ROTATE_TOKEN: &str = "rotate-http-overlay-token";
 const PICK_IMAGE: &str = "skin-pick-image";
 const REMOVE_IMAGE: &str = "skin-remove-image";
 const PICK_HS_DIR: &str = "pick-hs-install-dir";
+/// 模式开关写的键（不挂 `data-setting`、不亮保存点，走 `set-ui-mode`）
+const UI_MODE: &str = "uiMode";
 /// 密钥占位（`src/shared/settingsMeta.ts` 的 `SECRET_PLACEHOLDER`）：保存成功后输入框回显它
 const SECRET_PLACEHOLDER: &str = "••••••";
 
@@ -58,33 +60,70 @@ pub(crate) enum Dot {
 }
 
 /// 写回事务（TS `shared/settingWrite.ts` 的 `SettingWriteBook` + 保存点）：每键独立序号，失败只回退最新一次，乱序回包不盖新值。
+///
+/// 待确认值的去留（r13 ①「帧追平才撤」）：预览与在途写入一直有效；写成后帧里已是写入值就撤，否则记下此刻帧里的值，等帧里
+/// 这一键动了（追上写入值，或被宿主规整 / 别处改写，[`Self::reconcile`]）再撤，最迟成功点淡出时兜底撤（[`Self::fade`]）；
+/// 写失败立即撤。TS 回包即撤、靠 `setIfIdle` 不回写持焦控件挡住旧帧；`prop:value` 不看焦点，这里改为等帧。
 #[derive(Debug, Default)]
 pub(crate) struct Book {
-    /// 待确认的值（写入在途 / 滑杆拖动中 / 文本输入中）：页面按它回显，帧里的旧值不盖上来
+    /// 待确认的值（写入在途 / 写成等帧 / 滑杆拖动中 / 文本输入中）：页面按它回显，帧里的旧值不盖上来
     pub(crate) pending: Map<String, Value>,
     seq: HashMap<String, u32>,
+    /// 写成、等帧追平的键 → 写成那一刻帧里的值
+    held: HashMap<String, Value>,
     pub(crate) dots: HashMap<String, Dot>,
     /// 最近一次写回失败的键
     pub(crate) failed: HashSet<String>,
 }
 
+/// 帧里的值与本页的值相同（数按数值比：serde_json 的 `6` 与 `6.0` 不相等）。
+fn same(a: &Value, b: &Value) -> bool {
+    a == b || matches!((a.as_f64(), b.as_f64()), (Some(x), Some(y)) if x == y)
+}
+
 impl Book {
-    /// 发出一次写入：序号 +1、记待确认值、亮「写入中」。返回这次的序号。
-    fn begin(&mut self, key: &str, value: Value) -> u32 {
+    /// 本键的下一个序号（同键先前的回包从此过期）。
+    fn bump(&mut self, key: &str) -> u32 {
         let seq = self.seq.get(key).copied().unwrap_or(0) + 1;
         self.seq.insert(key.to_owned(), seq);
-        self.pending.insert(key.to_owned(), value);
-        self.failed.remove(key);
-        self.dots.insert(key.to_owned(), Dot::Saving);
         seq
     }
 
-    /// 回包落定；`false` = 过期（同一键之后又发了新写入），什么也不改（TS `finishSettingWrite` 的 `stale`）。
-    fn finish(&mut self, key: &str, seq: u32, ok: bool) -> bool {
+    /// 发出一次写入：序号 +1、记待确认值、亮「写入中」。返回这次的序号。
+    fn begin(&mut self, key: &str, value: Value) -> u32 {
+        self.preview(key, value);
+        self.failed.remove(key);
+        self.dots.insert(key.to_owned(), Dot::Saving);
+        self.bump(key)
+    }
+
+    /// 本地预览值（滑杆拖动 / 文本输入中 / 模式开关重排）：不记序号、不亮保存点；接管这一键（不再等帧）。
+    fn preview(&mut self, key: &str, value: Value) {
+        self.pending.insert(key.to_owned(), value);
+        self.held.remove(key);
+    }
+
+    /// 回包落定后待确认值的去留（`now` = 此刻帧里这一键的值）；`false` = 过期（同键之后又发了新写入），什么也不改。
+    /// 本地值已不是这次写的（被更新的预览盖过）就不动它。
+    fn land(&mut self, key: &str, seq: u32, written: &Value, ok: bool, now: &Value) -> bool {
         if self.seq.get(key) != Some(&seq) {
             return false;
         }
-        self.pending.remove(key);
+        if self.pending.get(key) == Some(written) {
+            if ok && !same(now, written) {
+                self.held.insert(key.to_owned(), now.clone());
+            } else {
+                self.pending.remove(key);
+            }
+        }
+        true
+    }
+
+    /// 回包落定（[`Self::land`] + 保存点 / 失败记账）；`false` = 过期（TS `finishSettingWrite` 的 `stale`）。
+    fn finish(&mut self, key: &str, seq: u32, ok: bool, written: &Value, now: &Value) -> bool {
+        if !self.land(key, seq, written, ok, now) {
+            return false;
+        }
         self.dots
             .insert(key.to_owned(), if ok { Dot::Ok } else { Dot::Err });
         if ok {
@@ -95,16 +134,31 @@ impl Book {
         true
     }
 
-    /// 成功点 1.2 s 后淡出（期间又写过这一键就不动）。
-    fn fade(&mut self, key: &str, seq: u32) {
-        if self.seq.get(key) == Some(&seq) && self.dots.get(key) == Some(&Dot::Ok) {
-            self.dots.remove(key);
-        }
+    /// 新帧到了：等帧的键里，帧里的值已离开写成那一刻的值的，撤掉待确认值。返回是否撤了（要不要通知）。
+    pub(super) fn reconcile(&mut self, frame: &Map<String, Value>) -> bool {
+        let before = self.held.len();
+        let pending = &mut self.pending;
+        self.held.retain(|key, base| {
+            let wait = same(frame.get(key).unwrap_or(&Value::Null), base);
+            if !wait {
+                pending.remove(key);
+            }
+            wait
+        });
+        self.held.len() != before
     }
 
-    /// 本地预览值（滑杆拖动 / 文本输入中）：不记序号、不亮保存点。
-    fn preview(&mut self, key: &str, value: Value) {
-        self.pending.insert(key.to_owned(), value);
+    /// 成功后 1.2 s（期间又写过这一键就不动）：成功点淡出；还在等帧的待确认值兜底撤掉（宿主规整回原值时帧不会动）。
+    fn fade(&mut self, key: &str, seq: u32) {
+        if self.seq.get(key) != Some(&seq) {
+            return;
+        }
+        if self.dots.get(key) == Some(&Dot::Ok) {
+            self.dots.remove(key);
+        }
+        if self.held.remove(key).is_some() {
+            self.pending.remove(key);
+        }
     }
 }
 
@@ -190,12 +244,33 @@ pub(super) async fn write(env: SettingsCtx, patch: Map<String, Value>, quiet: bo
             None
         }
     };
-    settle(env, seqs, reply, quiet)
+    settle(env, &patch, seqs, reply, quiet)
 }
 
-/// 回包落定（TS `writeSettings.settle`）：宿主皮肤闸摘掉的 `skinAdvancedJson` 按失败记账、原因交给皮肤编辑器（P3-2）。
+/// 此刻帧里的落盘设置（回包落定时据此决定待确认值撤不撤）。
+fn frame_now(env: SettingsCtx) -> super::SettingsMap {
+    env.frame.try_get_untracked().unwrap_or_default()
+}
+
+/// 1.2 s 后淡出成功点、兜底撤掉仍在等帧的待确认值（[`Book::fade`]）。
+fn arm_fade(env: SettingsCtx, seqs: Vec<(String, u32)>) {
+    set_timeout(
+        move || {
+            env.book.try_update(|b| {
+                for (key, seq) in &seqs {
+                    b.fade(key, *seq);
+                }
+            });
+        },
+        Duration::from_millis(1200),
+    );
+}
+
+/// 回包落定（TS `writeSettings.settle`）：宿主皮肤闸摘掉的 `skinAdvancedJson` 按失败记账、原因交给皮肤编辑器（P3-2）；
+/// 写成的键等帧追平再撤待确认值（[`Book`]）。
 fn settle(
     env: SettingsCtx,
+    patch: &Map<String, Value>,
     seqs: Vec<(String, u32)>,
     reply: Option<IpcApplied>,
     quiet: bool,
@@ -209,29 +284,22 @@ fn settle(
     if let Some(list) = issues {
         env.skin_issues.try_set(Some(list));
     }
+    let (now, null) = (frame_now(env), Value::Null);
     let failed = env
         .book
         .try_update(|b| {
             let mut failed = false;
             for (key, seq) in &seqs {
                 let key_ok = ok && !(screened && key == "skinAdvancedJson");
-                if b.finish(key, *seq, key_ok) {
+                let written = patch.get(key).unwrap_or(&null);
+                if b.finish(key, *seq, key_ok, written, now.get(key).unwrap_or(&null)) {
                     failed |= !key_ok;
                 }
             }
             failed
         })
         .unwrap_or(false);
-    set_timeout(
-        move || {
-            env.book.try_update(|b| {
-                for (key, seq) in &seqs {
-                    b.fade(key, *seq);
-                }
-            });
-        },
-        Duration::from_millis(1200),
-    );
+    arm_fade(env, seqs);
     if failed && !quiet {
         feedback::toast(ToastKind::Err, setting_failed(tr));
     }
@@ -535,7 +603,8 @@ fn put_opp_name(frame: &mut Option<std::sync::Arc<crate::app::MainState>>, name:
 }
 
 /// 切界面模式（TS `writeUiMode`；WASM 起由宿主 `set-ui-mode` 在设置串行闸下拼补丁，计数器待确认层随请求带上）：先按目标
-/// 形态重排（不等往返），落定后撤掉本地值、以帧为准。重排会重建模式开关，原先聚焦在它上面就送回去。
+/// 形态重排（不等往返）；本地值与其他行同一套去留（[`Book::land`]：失败撤回、写成等帧追平再撤），所以形态只重排这一次
+/// （r13 ①：此前回包即撤，旧帧把形态排回去、新帧再排过来，共重建三次）。重排会重建模式开关，原先聚焦在它上面就送回去。
 pub(super) fn switch_mode(env: SettingsCtx, expert: bool) {
     let Some(state) = env.app.state.get_untracked() else {
         return;
@@ -552,16 +621,27 @@ pub(super) fn switch_mode(env: SettingsCtx, expert: bool) {
         &state.settings.counter_modes,
     );
     let local = Value::String(if expert { "expert" } else { "normal" }.to_owned());
-    env.book.update(|b| b.preview("uiMode", local.clone()));
+    let Some(seq) = env.book.try_update(|b| {
+        b.preview(UI_MODE, local.clone());
+        b.bump(UI_MODE)
+    }) else {
+        return;
+    };
     dom::keep_focus("set-ui-mode");
     let tr = env.app.tr;
     spawn_local(async move {
-        set_ui_mode(tr, req).await;
+        let ok = set_ui_mode(tr, req).await;
+        let now = frame_now(env);
         env.book.try_update(|b| {
-            if b.pending.get("uiMode") == Some(&local) {
-                b.pending.remove("uiMode");
-            }
+            b.land(
+                UI_MODE,
+                seq,
+                &local,
+                ok,
+                now.get(UI_MODE).unwrap_or(&Value::Null),
+            )
         });
+        arm_fade(env, vec![(UI_MODE.to_owned(), seq)]);
     });
 }
 
@@ -1308,30 +1388,143 @@ async fn browse_hs(env: SettingsCtx, btn: web_sys::Element) {
 mod tests {
     use super::*;
 
+    const KEY: &str = "overlayOpacity";
+
+    /// 帧里这一键的值（单键帧）。
+    fn frame(v: Value) -> Map<String, Value> {
+        one(KEY, v)
+    }
+
     /// TS `settingWrite`：每键独立序号，过期回包不改账；失败记错、成功清错；成功点只在没再写过时淡出。
     #[test]
     fn write_book_drops_stale_replies() {
         let mut book = Book::default();
-        let first = book.begin("overlayOpacity", json!(0.5));
-        let second = book.begin("overlayOpacity", json!(0.6));
-        assert_eq!(book.dots.get("overlayOpacity"), Some(&Dot::Saving));
-        assert!(!book.finish("overlayOpacity", first, false), "旧回包过期");
-        assert_eq!(book.pending.get("overlayOpacity"), Some(&json!(0.6)));
-        assert!(book.finish("overlayOpacity", second, false));
-        assert!(book.pending.is_empty());
-        assert!(book.failed.contains("overlayOpacity"));
-        assert_eq!(book.dots.get("overlayOpacity"), Some(&Dot::Err));
-        let third = book.begin("overlayOpacity", json!(0.7));
-        assert!(!book.failed.contains("overlayOpacity"), "再写一次先清错");
-        assert!(book.finish("overlayOpacity", third, true));
-        book.fade("overlayOpacity", second);
-        assert_eq!(
-            book.dots.get("overlayOpacity"),
-            Some(&Dot::Ok),
-            "旧序号不淡出新点"
+        let first = book.begin(KEY, json!(0.5));
+        let second = book.begin(KEY, json!(0.6));
+        assert_eq!(book.dots.get(KEY), Some(&Dot::Saving));
+        assert!(
+            !book.finish(KEY, first, false, &json!(0.5), &json!(0.4)),
+            "旧回包过期"
         );
-        book.fade("overlayOpacity", third);
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.6)));
+        assert!(book.finish(KEY, second, false, &json!(0.6), &json!(0.4)));
+        assert!(book.pending.is_empty(), "失败立即撤回");
+        assert!(book.failed.contains(KEY));
+        assert_eq!(book.dots.get(KEY), Some(&Dot::Err));
+        let third = book.begin(KEY, json!(0.7));
+        assert!(!book.failed.contains(KEY), "再写一次先清错");
+        assert!(book.finish(KEY, third, true, &json!(0.7), &json!(0.7)));
+        assert!(book.pending.is_empty(), "回包时帧已追上：当场撤");
+        book.fade(KEY, second);
+        assert_eq!(book.dots.get(KEY), Some(&Dot::Ok), "旧序号不淡出新点");
+        book.fade(KEY, third);
         assert!(book.dots.is_empty());
+    }
+
+    /// r13 ①「帧追平才撤」：回包早于帧（宿主广播 80 ms 去抖）时写成的值留着，旧帧不盖上来；帧里这一键动了才撤——
+    /// 追上写入值（数按数值比），或被宿主规整成别的值。
+    #[test]
+    fn written_value_holds_until_the_frame_moves() {
+        let mut book = Book::default();
+        let seq = book.begin(KEY, json!(0.6));
+        assert!(book.finish(KEY, seq, true, &json!(0.6), &json!(0.4)));
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.6)), "回包先到：不撤");
+        assert!(
+            !book.reconcile(&frame(json!(0.4))),
+            "帧没动（旧帧 / 无关热帧）"
+        );
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.6)));
+        assert!(book.reconcile(&frame(json!(0.6))), "帧追上");
+        assert!(book.pending.is_empty());
+        assert!(!book.reconcile(&frame(json!(0.4))), "撤过就不再管这一键");
+
+        let seq = book.begin(KEY, json!(0.95));
+        book.finish(KEY, seq, true, &json!(0.95), &json!(0.4));
+        assert!(
+            book.reconcile(&frame(json!(0.9))),
+            "宿主规整成别的值：以帧为准"
+        );
+        assert!(book.pending.is_empty());
+
+        let seq = book.begin("skinBgBlur", json!(6.0));
+        book.finish("skinBgBlur", seq, true, &json!(6.0), &json!(6));
+        assert!(book.pending.is_empty(), "整数帧值与浮点写入值同值");
+    }
+
+    /// 帧一直不动（宿主把值规整回原值、或帧迟迟不来）：成功点淡出时兜底撤；之后同键又写过就不动新的。
+    #[test]
+    fn fade_releases_what_the_frame_never_confirmed() {
+        let mut book = Book::default();
+        let first = book.begin(KEY, json!(2.0));
+        book.finish(KEY, first, true, &json!(2.0), &json!(1.0));
+        book.fade(KEY, first);
+        assert!(book.pending.is_empty() && book.dots.is_empty());
+
+        let first = book.begin(KEY, json!(0.5));
+        book.finish(KEY, first, true, &json!(0.5), &json!(1.0));
+        let second = book.begin(KEY, json!(0.6));
+        book.fade(KEY, first);
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.6)), "新写入在途");
+        assert_eq!(book.dots.get(KEY), Some(&Dot::Saving));
+        book.finish(KEY, second, true, &json!(0.6), &json!(1.0));
+        assert!(!book.reconcile(&frame(json!(1.0))));
+        assert!(book.reconcile(&frame(json!(0.6))));
+    }
+
+    /// 滑杆拖动没停：在途写入回包时本地值已被更新的预览盖过——成败都不动预览（失败照旧记错、亮错点）；预览接管等帧的键。
+    #[test]
+    fn replies_leave_newer_previews_alone() {
+        let mut book = Book::default();
+        let seq = book.begin(KEY, json!(0.5));
+        book.preview(KEY, json!(0.55));
+        assert!(book.finish(KEY, seq, true, &json!(0.5), &json!(0.4)));
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.55)));
+        assert!(!book.reconcile(&frame(json!(0.5))), "预览不等帧");
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.55)));
+
+        let seq = book.begin(KEY, json!(0.7));
+        book.preview(KEY, json!(0.72));
+        assert!(book.finish(KEY, seq, false, &json!(0.7), &json!(0.5)));
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.72)));
+        assert!(book.failed.contains(KEY));
+
+        let seq = book.begin(KEY, json!(0.8));
+        book.finish(KEY, seq, true, &json!(0.8), &json!(0.5));
+        book.preview(KEY, json!(0.85));
+        book.fade(KEY, seq);
+        assert_eq!(book.pending.get(KEY), Some(&json!(0.85)), "淡出也不撤预览");
+    }
+
+    /// 模式开关（不亮保存点、只有序号）：失败撤回；写成等帧；连切两次时前一次的回包过期。
+    #[test]
+    fn mode_preview_follows_the_same_book() {
+        let mut book = Book::default();
+        book.preview(UI_MODE, json!("normal"));
+        let seq = book.bump(UI_MODE);
+        assert!(book.land(UI_MODE, seq, &json!("normal"), false, &json!("expert")));
+        assert!(book.pending.is_empty(), "写失败：形态排回去");
+
+        book.preview(UI_MODE, json!("normal"));
+        let seq = book.bump(UI_MODE);
+        book.land(UI_MODE, seq, &json!("normal"), true, &json!("expert"));
+        assert_eq!(
+            book.pending.get(UI_MODE),
+            Some(&json!("normal")),
+            "回包先到：形态不回跳"
+        );
+        assert!(book.dots.is_empty());
+        let mut f = Map::new();
+        f.insert(UI_MODE.to_owned(), json!("normal"));
+        assert!(book.reconcile(&f));
+        assert!(book.pending.is_empty());
+
+        book.preview(UI_MODE, json!("expert"));
+        let first = book.bump(UI_MODE);
+        book.preview(UI_MODE, json!("normal"));
+        let second = book.bump(UI_MODE);
+        assert!(!book.land(UI_MODE, first, &json!("expert"), true, &json!("normal")));
+        assert!(book.land(UI_MODE, second, &json!("normal"), true, &json!("normal")));
+        assert!(book.pending.is_empty());
     }
 
     #[test]
