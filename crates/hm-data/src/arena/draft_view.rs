@@ -33,7 +33,8 @@
 //! # 数字口径
 //!
 //! TS 用 `String(n)` / `Math.round` / `toFixed` 格式化；这里逐个对应 `js_num` / `js_round` / `js_to_fixed`
-//! （`toFixed` 恰好一半时取大的那个，Rust `{:.N}` 取偶数——`52.25` 写 `52.3` 而不是 `52.2`）。宿主下发的
+//! （`toFixed` 恰好一半时取大的那个，Rust `{:.N}` 取偶数——`52.25` 写 `52.3` 而不是 `52.2`；r13 起用 `hm_core::jsfmt`
+//! 那一份，不再本地另写）。宿主下发的
 //! 胜率 / 影响值 / 评分都是有限数（`arena_pick_score` 只放行有限值），量级远小于 `1e21`，不涉及 JS 的指数写法。
 
 use hm_core::arena_draft::{
@@ -41,6 +42,7 @@ use hm_core::arena_draft::{
     ArenaDraftRowVM, ArenaDraftStageKind, ArenaDraftStageVM, ArenaDraftStatVM, ArenaDraftVM,
     ArenaDraftWidgetVM, ArenaStatTone,
 };
+use hm_core::jsfmt::js_to_fixed;
 use hm_core::types::{
     ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM, ArenaStatContext,
     ArenaStatsMode, ArenaWrKind, MemReaderVM, UiText,
@@ -594,33 +596,6 @@ fn js_round(x: f64) -> f64 {
         floor + 1.0
     } else {
         floor
-    }
-}
-
-/// JS `Number.prototype.toFixed(digits)`（`digits` ≤ 20）。
-///
-/// 与 Rust `format!("{:.N}")` 只差在**恰好一半**：两者都按二进制值的精确十进制展开取最近，平局时 JS 取绝对值
-/// 更大的那个（`(0.25).toFixed(1) === "0.3"`），Rust 取偶数（`"0.2"`）。平局只在 `|x|·10^d` 精确等于 `k + 0.5`
-/// 时出现——乘法用 `mul_add` 验证无舍入，避免把 `0.35`（实为 0.34999…）这类「乘出来恰好 .5」的值误判为平局。
-/// 口径同 `hm-ui` 的 `pages::to_fixed`。
-fn js_to_fixed(x: f64, digits: usize) -> String {
-    if !x.is_finite() {
-        return js_num(x);
-    }
-    let abs = x.abs();
-    let scale = 10_f64.powi(i32::try_from(digits).unwrap_or(0));
-    let scaled = abs * scale;
-    let exact = abs.mul_add(scale, -scaled) == 0.0;
-    let body = if exact && (scaled - scaled.floor()) == 0.5 {
-        format!("{:.*}", digits, (scaled.floor() + 1.0) / scale)
-    } else {
-        format!("{abs:.digits$}")
-    };
-    // JS 对负数先取绝对值再补 `-`；舍入后为 0 的负数也保留符号（`(-0.04).toFixed(1) === "-0.0"`），只有 `-0` 本身写 `0.0`
-    if x < 0.0 {
-        format!("-{body}")
-    } else {
-        body
     }
 }
 

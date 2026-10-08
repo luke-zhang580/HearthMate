@@ -31,6 +31,7 @@ pub use hm_contract::opp_panel::*;
 use serde_json::Value;
 
 use crate::game_type::is_arena_type;
+use crate::jsfmt::js_to_fixed;
 use crate::tracker::game_round;
 use crate::types::{
     BoardMinionVM, CloudArchetypeStat, EffectKind, EffectVM, GameVM, GraveCardVM, GraveKind,
@@ -493,36 +494,6 @@ fn table_label(table: &[(&str, &str)], value: &str) -> UiText {
     }
 }
 
-/// JS `Number.prototype.toFixed(1)`：按精确十进制展开四舍五入、恰好一半取大（Rust `{:.1}` 恰好一半取偶，`52.25` 会写成
-/// `52.2`，JS 写 `52.3`）。与 `hm-app` `status_page::js_fixed1` 同一写法（那份是 `pub(crate)`，hm-core 够不着）。
-fn js_fixed1(x: f64) -> String {
-    if !x.is_finite() {
-        return if x.is_nan() {
-            "NaN".to_string()
-        } else if x > 0.0 {
-            "Infinity".to_string()
-        } else {
-            "-Infinity".to_string()
-        };
-    }
-    // 双精度的精确十进制展开：胜率量级 60 位小数足够把全部有效位写出来
-    let exact = format!("{:.60}", x.abs());
-    let (int_part, frac) = exact.split_once('.').unwrap_or((exact.as_str(), ""));
-    let mut digits = frac.chars().map(|c| c.to_digit(10).unwrap_or(0));
-    let first = digits.next().unwrap_or(0);
-    let second = digits.next().unwrap_or(0);
-    let mut tenths = int_part.parse::<u128>().unwrap_or(0) * 10 + u128::from(first);
-    if second >= 5 {
-        tenths += 1;
-    }
-    let text = format!("{}.{}", tenths / 10, tenths % 10);
-    if x < 0.0 {
-        format!("-{text}")
-    } else {
-        text
-    }
-}
-
 /// 头部副标题：chip（§6.7 行 2：职业 / 昵称 / 疑似套路 / 历史交手；放不下时先删推断类，职业 / 昵称是对局事实，
 /// 留到最后——D2-04）与完整提示（各段 ` · ` 连接，存疑说明、云端环境胜率与切片各占一行）。
 fn header(opp: &OppVM, slice: Option<CloudSlice<'_>>) -> (Vec<OppSubChipVM>, Option<UiText>) {
@@ -575,7 +546,7 @@ fn header(opp: &OppVM, slice: Option<CloudSlice<'_>>) -> (Vec<OppSubChipVM>, Opt
         lines.push(UiText::with_vars(
             "cloud.archetypeWrSample",
             [
-                ("wr", UiText::raw(js_fixed1(stat.wr))),
+                ("wr", UiText::raw(js_to_fixed(stat.wr, 1))),
                 ("n", UiText::raw(stat.n.to_string())),
             ],
         ));
@@ -1180,14 +1151,6 @@ mod tests {
         // 形状不对的条目按查不到（不冒充 0）
         let broken = json!({ "archetypes": { "x": { "wr": "55" } } });
         assert_eq!(cloud_wr_of(&arch("x", None), &broken), None);
-    }
-
-    #[test]
-    fn js_fixed1_rounds_like_to_fixed() {
-        assert_eq!(js_fixed1(55.0), "55.0");
-        assert_eq!(js_fixed1(52.25), "52.3", "恰好一半取大");
-        assert_eq!(js_fixed1(0.15), "0.1", "0.15 的二进制略小于 0.15");
-        assert_eq!(js_fixed1(49.96), "50.0");
     }
 
     /* ── 头部：overlayOppDom (2) 存疑套路 / overlayOppArchetypeCloudDom 云端胜率 ── */

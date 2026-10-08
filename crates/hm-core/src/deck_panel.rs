@@ -44,6 +44,7 @@ use serde_json::Value;
 
 use crate::card_id::{card_id_lookup_keys, strip_set_prefix};
 use crate::game_type::{is_arena_type, is_battlegrounds_duo};
+use crate::jsfmt::js_to_fixed;
 use crate::types::{
     AppState, CardVM, CloudConstructedVM, CloudSource, CoinPlay, DeckKnownCardVM, DeckKnownSource,
     DeckPosition, DeckPositionNamed, DeckVM, GameVM, HsVM, MetaStatEntry, MetaStatSource,
@@ -268,7 +269,7 @@ fn format_draw_pct(p: f64) -> String {
     if !p.is_finite() {
         return String::new();
     }
-    format!("{}%", js_fixed1(p.clamp(0.0, 1.0) * 100.0))
+    format!("{}%", js_to_fixed(p.clamp(0.0, 1.0) * 100.0, 1))
 }
 
 /// 一行的概率组；已抽光 / 牌库空 → `None`（那一格留空，写 `0.0%` 会让人以为还有机会）。
@@ -287,35 +288,6 @@ fn draw_odds_vm(copies: i64, deck_size: i64) -> Option<DrawOddsVM> {
             })
             .collect(),
     })
-}
-
-/// JS `x.toFixed(1)`：按双精度的精确十进制值取舍，恰好一半时取大（与 `hm-app::status_page::js_fixed1` 同算法）。
-fn js_fixed1(x: f64) -> String {
-    if !x.is_finite() {
-        return if x.is_nan() {
-            "NaN".to_string()
-        } else if x > 0.0 {
-            "Infinity".to_string()
-        } else {
-            "-Infinity".to_string()
-        };
-    }
-    // 双精度的精确十进制展开：本用途的量级（< 2^53）60 位小数足够把全部有效位写出来
-    let exact = format!("{:.60}", x.abs());
-    let (int_part, frac) = exact.split_once('.').unwrap_or((exact.as_str(), ""));
-    let mut digits = frac.chars().map(|c| c.to_digit(10).unwrap_or(0));
-    let first = digits.next().unwrap_or(0);
-    let second = digits.next().unwrap_or(0);
-    let mut tenths = int_part.parse::<u128>().unwrap_or(0) * 10 + u128::from(first);
-    if second >= 5 {
-        tenths += 1;
-    }
-    let text = format!("{}.{}", tenths / 10, tenths % 10);
-    if x < 0.0 {
-        format!("-{text}")
-    } else {
-        text
-    }
 }
 
 /* ───────────────────────── 联动键 ───────────────────────── */
@@ -752,7 +724,7 @@ fn session_face(s: &SessionRecapVM, game_type: Option<&str>) -> UiText {
     } else {
         (s.bg_games, s.bg_top4, s.bg_avg_place)
     };
-    let avg = avg.map_or_else(|| "—".to_string(), js_fixed1);
+    let avg = avg.map_or_else(|| "—".to_string(), |a| js_to_fixed(a, 1));
     let rate = top.filter(|_| games > 0).map_or_else(
         || "—".to_string(),
         |top| format!("{}%", rate_pct(top, games)),
@@ -1766,16 +1738,17 @@ mod tests {
         assert_eq!(no_deck.deck_panel.expect("面板 VM").alerts.len(), 1);
     }
 
-    /// overlayCounters「overlayMetaNum」与 `toFixed(1)` 的取舍（恰好一半取大、按双精度精确值）。
+    /// overlayCounters「overlayMetaNum」与概率格的 `toFixed(1)` 取舍（恰好一半取大、按双精度精确值；`toFixed` 本身的
+    /// 逐值用例在 hm-contract `jsfmt::tests`）。
     #[test]
     fn meta_num_and_fixed1_follow_js() {
         assert_eq!(meta_num(12.0), "12");
         assert_eq!(meta_num(12.34), "12.3");
         assert_eq!(meta_num(48.25), "48.3");
-        assert_eq!(js_fixed1(3.25), "3.3");
-        assert_eq!(js_fixed1(0.35), "0.3", "0.35 的双精度略小于 0.35");
-        assert_eq!(js_fixed1(2.75), "2.8");
-        assert_eq!(js_fixed1(10.0), "10.0");
+        assert_eq!(format_draw_pct(0.0325), "3.3%", "3.25 恰好一半取大");
+        assert_eq!(format_draw_pct(1.0), "100.0%");
+        assert_eq!(format_draw_pct(1.5), "100.0%", "夹到 100");
+        assert_eq!(format_draw_pct(f64::NAN), "");
     }
 
     /// 设置读法：四项开关按 `!!` 口径，缺键 / 类型不符为 false。

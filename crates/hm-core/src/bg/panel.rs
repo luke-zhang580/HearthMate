@@ -41,6 +41,7 @@ use crate::bg::pool::bg_pool_base_id;
 use crate::bg::tribes::BG_TRIBE_RACES;
 use crate::bg::view::pick_opp_combat_source;
 use crate::card_id::strip_set_prefix;
+use crate::jsfmt::js_to_fixed;
 use crate::tracker::game_round;
 use crate::types::{
     BgBoardSnapVM, BgCardRefVM, BgHeroVM, BgHpCurvePointVM, BgOfferCandidateVM, BgOfferKind,
@@ -224,47 +225,6 @@ fn js_number(x: f64) -> String {
 /// JS `Math.round(x * 10) / 10` 再写成数字串（血线坐标）。
 fn js_round1(x: f64) -> String {
     js_number((x * 10.0 + 0.5).floor() / 10.0)
-}
-
-/// JS `Number.prototype.toFixed(digits)`：按**精确十进制展开**取最近、恰好一半取大（Rust 的 `{:.N}` 恰好一半时取偶，
-/// `0.125` 两位会差一位；同宿主 `status_page::js_fixed1` 的做法推广到 N 位）。只用于有限的小数（场均 / 百分比）。
-fn js_to_fixed(x: f64, digits: usize) -> String {
-    if !x.is_finite() {
-        return if x.is_nan() {
-            "NaN".to_string()
-        } else if x > 0.0 {
-            "Infinity".to_string()
-        } else {
-            "-Infinity".to_string()
-        };
-    }
-    // 双精度的精确十进制展开：本用途的量级 60 位小数足够把全部有效位写出来
-    let exact = format!("{:.60}", x.abs());
-    let (int_part, frac) = exact.split_once('.').unwrap_or((exact.as_str(), ""));
-    let digit = |k: usize| {
-        frac.as_bytes()
-            .get(k)
-            .map_or(0, |b| u128::from(b.saturating_sub(b'0')))
-    };
-    let mut scaled = int_part.parse::<u128>().unwrap_or(0);
-    for k in 0..digits {
-        scaled = scaled * 10 + digit(k);
-    }
-    if digit(digits) >= 5 {
-        scaled += 1;
-    }
-    let text = if digits == 0 {
-        scaled.to_string()
-    } else {
-        let pow = 10_u128.pow(u32::try_from(digits).unwrap_or(0));
-        format!("{}.{:0digits$}", scaled / pow, scaled % pow)
-    };
-    // 规范：x < 0 时先记负号再按 −x 算（`(-0.004).toFixed(2)` 是 "-0.00"）
-    if x < 0.0 {
-        format!("-{text}")
-    } else {
-        text
-    }
 }
 
 /// JS `String.prototype.trim`（多认一个 U+FEFF，`char::is_whitespace` 不含它）。
