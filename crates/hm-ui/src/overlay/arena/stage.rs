@@ -366,7 +366,7 @@ pub(super) fn stage_root() -> impl IntoView {
         if last == Some(g) {
             return last;
         }
-        let style = el.style();
+        let style = web_sys::HtmlElement::style(&el);
         for (prop, value) in [("width", g.w), ("height", g.h), ("left", g.x), ("top", g.y)] {
             if let Err(err) = style.set_property(prop, &px(value)) {
                 leptos::logging::warn!("[hm-ui] 竞技场舞台落位 {prop} 失败：{err:?}");
@@ -385,8 +385,7 @@ pub(super) fn stage_root() -> impl IntoView {
         if last == Some(scale) {
             return last;
         }
-        if let Err(err) = el
-            .style()
+        if let Err(err) = web_sys::HtmlElement::style(&el)
             .set_property("--arena-draft-font-scale", &js_num(scale))
         {
             leptos::logging::warn!("[hm-ui] 竞技场舞台字号倍率写入失败：{err:?}");

@@ -146,7 +146,7 @@ fn position_tile(
         );
     }
     let (left, top) = tile_pixels(&pos, def, vp);
-    let style = el.style();
+    let style = web_sys::HtmlElement::style(&el);
     for (prop, value) in [("left", int_px(left)), ("top", int_px(top))] {
         if style.get_property_value(prop).ok().as_deref() != Some(value.as_str()) {
             let _written = style.set_property(prop, &value);
