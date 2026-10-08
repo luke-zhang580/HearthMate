@@ -27,8 +27,9 @@
 //! `#bg-panel` → `#opp-hand-markers` → `#secret-cands` → `#card-pop` → `#hm-tip`。独立面板窗是同一份 DOM：别的面板照样
 //! 留在 DOM 里带 `hidden`（`ctx::panel_root_class`）。`?frames=N`（N > 0）时另有回放打点节点 `#hm-perf`（`replay`）。
 //!
-//! 启动失败（`get-state` 失败 / 快照解不进投影）走全局致命横幅（`fatal::show_fatal`，`#fatal-banner`）；TS 悬浮层是左上角
-//! `#overlay-fatal` 一行——两者只在失败态的 DOM 上不同（报告登记）。
+//! 致命兜底走悬浮层分支（[`page`] 开头 `fatal::set_overlay_host`，r14 对等审计 a #7 / #8）：启动失败（`get-state` 失败 /
+//! 快照解不进投影）、运行期异常与 panic 都落 TS 同形的左上角 `#overlay-fatal` 一行（穿透、不造按钮，运行期异常 8 s 收起），
+//! 不用主窗的通栏 `#fatal-banner`；全屏层 panic 时先发一条空矩形的 `overlay-set-ignore` 放开宿主命中矩形。
 
 mod arena;
 mod badges;
@@ -88,6 +89,8 @@ fn install_synergy_repaint(seq: Memo<i64>) {
 /// 悬浮层页面（全屏悬浮层与独立面板窗共用）。入口签名同 PoC，`lib.rs` 不改。
 pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
     let solo = route::solo_panel();
+    // 致命兜底改走悬浮层分支（`#overlay-fatal` 一行；全屏层 panic 时放开命中矩形）
+    crate::fatal::set_overlay_host(solo.is_none());
     // 首帧前用启动字典：缺键写空串，不把键名闪给用户（面板首帧前都带 hidden）
     let tr = Tr::boot();
     let state: FrameSignal<OverlayState> = RwSignal::new(None);
