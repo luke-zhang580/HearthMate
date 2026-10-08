@@ -15,7 +15,10 @@
  * 留空即可，`search_cards` / `decode_deck` / `get_card_details` 在空表下也不会抛错。
  *
  * 前置：window.__HM_SCENARIO__ = { label, state, matches, archived, deckLib, analyses,
- *        arenaRuns, aboutInfo, exportPath, fail: {cmd: 'reject'|value} }
+ *        arenaRuns, aboutInfo, exportPath, settingsUiSchema, fail: {cmd: 'reject'|value} }
+ * r13 w3-switch：同一份替身也驱动 WASM 主窗（hm-ui 的 bridge.rs 同一套命令名 / 具名参数；没有 core.Channel 时
+ * 回落三个事件）。hm-ui 按契约类型严格解码回包，所以回包要合契约形状（如 coinPlay 只认 coin / play），
+ * 战绩摘要另附宿主派生的 barRows / bgStats（见 summary()）。
  * 实现 src/renderer/src/tauri/api.ts 用到的最小面：
  *   window.__TAURI__.core.invoke / convertFileSrc、event.listen、webviewWindow.getCurrentWebviewWindow
  *   window.__TAURI_INTERNALS__.metadata.currentWebview.label
@@ -129,6 +132,71 @@
       if (place === 1) b.top1 += 1;
     }
   }
+  /* r13 w3-switch：WASM 主窗的战绩页只读宿主派生好的展示行（`MatchSummary.barRows` / `bgStats`，hm-data
+     `matches::panels` 的 match_bar_rows / match_bg_stats；TS 主窗不读这两个字段）。口径照抄宿主：胜率
+     round(w / (w + l) × 100)（无胜负记 0）、色阶 ≥56 高 / ≥45 中 / 其余低、0 < 局数 < 200 记样本少；职业 / 对阵 /
+     先后手按局数降序（稳定排序），时长固定 short / mid / long 在前；战棋桶的场均 / 前四率 / 第一率与名次墙。
+     缺省字段写 undefined，经 clone（JSON）去掉，对应契约的 Option 缺省。 */
+  const wrTone = (rate) => (rate >= 56 ? 'wr-high' : rate >= 45 ? 'wr-mid' : 'wr-low');
+  function barRow(key, b) {
+    const decided = b.w + b.l;
+    const rate = decided ? Math.round((b.w / decided) * 100) : 0;
+    return {
+      key,
+      w: b.w,
+      l: b.l,
+      tied: b.tied,
+      total: b.total,
+      rate,
+      rateTone: wrTone(rate),
+      lowSample: b.total > 0 && b.total < 200,
+    };
+  }
+  const rowsByTotal = (groups) =>
+    Object.entries(groups)
+      .map(([k, b]) => barRow(k, b))
+      .sort((a, b) => b.total - a.total);
+  const DURATION_ORDER = ['short', 'mid', 'long'];
+  function barRows(s) {
+    const d = s.byDuration;
+    const known = DURATION_ORDER.filter((k) => d[k]).map((k) => barRow(k, d[k]));
+    const rest = Object.entries(d)
+      .filter(([k]) => !DURATION_ORDER.includes(k))
+      .map(([k, b]) => barRow(k, b));
+    return {
+      byClass: rowsByTotal(s.byClass),
+      vsClass: rowsByTotal(s.vsClass),
+      byCoin: rowsByTotal(s.byCoin),
+      byDuration: known.concat(rest),
+    };
+  }
+  const pct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 100) : undefined);
+  const avgPlace = (sum, n) => (n > 0 ? sum / n : undefined);
+  function bgBucketStats(bg) {
+    const wall =
+      bg.places.length === 8 && bg.places.some((n) => n > 0)
+        ? bg.places.map((n) => Math.max(0, n))
+        : [];
+    const heroes = Object.entries(bg.heroes)
+      .sort((a, b) => b[1].games - a[1].games)
+      .map(([cardId, h]) => ({
+        cardId,
+        name: h.name,
+        games: h.games,
+        avg: avgPlace(h.placeSum, h.placeN),
+        topRate: pct(h.top4, h.placeN),
+        top1Rate: pct(h.top1, h.placeN),
+      }));
+    return {
+      games: bg.games,
+      placeN: bg.placeN,
+      avg: avgPlace(bg.placeSum, bg.placeN),
+      topRate: pct(bg.top4, bg.placeN),
+      top1Rate: pct(bg.top1, bg.placeN),
+      wall,
+      heroes,
+    };
+  }
   function summary(q = {}) {
     const recs = filterRecords(q);
     const s = {
@@ -182,6 +250,8 @@
       s.firstTs = recs[recs.length - 1].ts;
       s.lastTs = recs[0].ts;
     }
+    s.barRows = barRows(s);
+    s.bgStats = s.bg.games > 0 ? { solo: bgBucketStats(s.bg) } : {};
     return s;
   }
   function matchPage(q = {}) {
@@ -224,6 +294,8 @@
         buildDate: '2026-09-24',
         dataDir: 'C:\\Users\\player\\AppData\\Roaming\\HearthMate',
         logsDir: 'C:\\Users\\player\\AppData\\Roaming\\HearthMate\\logs',
+        // 契约 AboutInfo 的必填项（hm-ui 严格解码，缺了「关于」框打不开；TS 主窗不读）
+        licensesDir: 'C:\\Program Files\\HearthMate',
         updateRepo: '',
       },
     open_app_dir: ({ kind }) =>
@@ -299,6 +371,9 @@
       },
     }),
     skin_preset_list: () => ({ ok: true, schemaVersion: 1, presets: [] }),
+    // r13 w3-switch：WASM 设置页的行由宿主下发；run.mjs 按 HM_SMOKE_SETTINGS_SCHEMA 填进场景，没有时回失败信封
+    get_settings_ui_schema: () =>
+      clone(SC.settingsUiSchema ?? { ok: false, error: 'mock-no-schema' }),
     focus_main: () => ({ ok: true }),
     overlay_hint_shown: () => ({ ok: true }),
     overlay_notify: () => ({ ok: true }),

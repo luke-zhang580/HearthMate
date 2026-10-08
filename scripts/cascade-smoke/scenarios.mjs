@@ -48,7 +48,7 @@ function buildMatches(now) {
       turns: 8 + (i % 6),
       durationSec: 300 + (i % 5) * 240,
       deckCode: undefined,
-      coinPlay: i % 2 === 0 ? 'coin' : 'noCoin',
+      coinPlay: i % 2 === 0 ? 'coin' : 'play',
     });
   };
   // MAGE：126 胜 34 负（>100 胜，四位数字符宽度也覆盖到）——.bar-text 应显示「126-34（79%）」
@@ -102,7 +102,7 @@ function buildBgMatches(now) {
       result: i % 3 === 0 ? 'LOST' : 'WON',
       turns: 8 + (i % 6),
       durationSec: 300 + (i % 5) * 240,
-      coinPlay: i % 2 === 0 ? 'coin' : 'noCoin',
+      coinPlay: i % 2 === 0 ? 'coin' : 'play',
     });
   }
   return records;
@@ -160,6 +160,65 @@ function arenaLadder(seed) {
     const wr = 44 + ((i * 37 + seed * 11) % 120) / 10;
     return { playerClass: klass.toLowerCase(), games, wins: Math.round((games * wr) / 100), wr };
   }).sort((a, b) => b.wr - a.wr);
+}
+
+/**
+ * r13 w3-switch：WASM 主窗的状态页与侧栏胶囊读宿主算好的 `status.page` / `status.health`（hm-app
+ * `status_page.rs` / `status.rs`），TS 主窗不读它们（照旧按 hs / settings 现算）。夹具 appstate.sample.json 里那两份是
+ * 契约往返用的占位（文案键都是假的），状态页场景要换成与本场景一致的结论条、err 行与胶囊，WASM 主窗上的结论条
+ * 断言（IR-H-02 / IR2-E-01）才量得到与 TS 主窗同一类东西。口径照宿主：
+ * - 结论条：`status.hero.ok`、`status.hero.errRow`（「{row}：{reason}」）、`status.hero.errRows`（复数，「共 {n} 项错误 · …」）；
+ *   err 态的修复按钮沿用夹具里那颗（只为按钮行占位）；
+ * - 胶囊：`status.health.ok` / `status.health.errors`（复数，「{n} 项错误」，即结论条里那段计数）；
+ * - 只下发露出的行：这里只给 err 行（断言读 `.kv.err`），短因用原文；
+ * - 首启旅程卡（`status.onboarding`）去掉：宿主在旅程卡展开时不复述安装目录 / 日志配置 / 卡牌数据三行的错误。
+ * `errRows`：`[行 id, 组, 行名文案键, 短因原文]`，第一条是结论条复述的那条。
+ */
+function wasmStatus(state, { tone, errRows = [] }) {
+  const status = state.status;
+  if (!status?.page || !status?.health) return state;
+  const rows = errRows.map(([id, group, , reason]) => ({
+    id,
+    group,
+    tone: 'err',
+    text: { raw: reason },
+    actions: [],
+  }));
+  const first = errRows[0];
+  const vars = first ? { row: { key: first[2] }, reason: { raw: first[3] } } : undefined;
+  const lead =
+    tone === 'ok'
+      ? { key: 'status.hero.ok' }
+      : errRows.length > 1
+        ? { key: 'status.hero.errRows', vars, plural: errRows.length }
+        : { key: 'status.hero.errRow', vars };
+  const pill =
+    tone === 'ok'
+      ? { key: 'status.health.ok', plural: false }
+      : { key: 'status.health.errors', n: errRows.length, plural: true };
+  return {
+    ...state,
+    status: {
+      ...status,
+      onboarding: undefined,
+      health: {
+        ...status.health,
+        kind: tone,
+        err: errRows.length,
+        warn: 0,
+        unknown: 0,
+        firstErr: first ? first[0] : undefined,
+        firstWarn: undefined,
+        firstUnknown: undefined,
+        pill,
+      },
+      page: {
+        ...status.page,
+        rows,
+        hero: { tone, lead, fixes: tone === 'ok' ? [] : status.page.hero.fixes },
+      },
+    },
+  };
 }
 
 /**
@@ -247,7 +306,7 @@ function buildMixedMatches(now) {
         result: i % 2 ? 'WON' : 'LOST',
         turns: 9,
         durationSec: 480,
-        coinPlay: i % 2 ? 'coin' : 'noCoin',
+        coinPlay: i % 2 ? 'coin' : 'play',
         ...note,
       });
     }
@@ -524,15 +583,18 @@ export function scenario(name, opts) {
         "Configuration failed: EPERM: operation not permitted, open 'C:\\Users\\Alice\\AppData\\Local\\Blizzard\\Hearthstone\\log.config' · 2 errors in the last 5 minutes · retrying with backoff";
       return {
         label: 'main',
-        state: {
-          ...state,
-          hs: {
-            ...state.hs,
-            logConfigError: longErr,
-            logConfigChanged: false,
-            processRunning: false,
+        state: wasmStatus(
+          {
+            ...state,
+            hs: {
+              ...state.hs,
+              logConfigError: longErr,
+              logConfigChanged: false,
+              processRunning: false,
+            },
           },
-        },
+          { tone: 'err', errRows: [['st-logconfig', 'game', 'status.logConfig', longErr]] },
+        ),
         matches: [],
         archived: [],
       };
@@ -555,7 +617,7 @@ export function scenario(name, opts) {
       // IR2-E-01：出厂健康态的结论条——短文案 + 3 颗主动作 +「更多」
       return {
         label: 'main',
-        state: healthyState(base, state, lang, now),
+        state: wasmStatus(healthyState(base, state, lang, now), { tone: 'ok' }),
         matches: [],
         archived: [],
       };
@@ -564,7 +626,7 @@ export function scenario(name, opts) {
       // 战绩落库 / 存档；按优先级复述「存档」这一条（原因最长：两条存档问题 + 备份文件名），
       // 另有 warn（日志配置待重启 / 循环重启 / 原型库过期）与 unknown（本地玩家未识别）
       const healthy = healthyState(base, state, lang, now);
-      return {
+      const sc = {
         label: 'main',
         state: {
           ...healthy,
@@ -601,6 +663,23 @@ export function scenario(name, opts) {
         matches: [],
         archived: [],
       };
+      // WASM 主窗：同样复述「存档」这一条（宿主 pick_first_err 的优先级）、共 5 条 err 行
+      sc.state = wasmStatus(sc.state, {
+        tone: 'err',
+        errRows: [
+          [
+            'st-store',
+            'data',
+            'status.storeIssue',
+            'matches: corrupt, 3 / 1204 dropped (backup matches.json.corrupt-1789819200000) · decks: persist-failed (disk full)',
+          ],
+          ['st-process', 'game', 'status.process', 'process detection failed'],
+          ['st-pending-matches', 'data', 'status.pendingMatches', 'EACCES: permission denied'],
+          ['st-hotkey', 'system', 'status.hotkey', 'Control+Shift+Alt+F12'],
+          ['st-autolaunch', 'system', 'status.autoLaunch', 'registry write denied'],
+        ],
+      });
+      return sc;
     }
     case 'arena-ladder': {
       // IR2-E-02：竞技场右栏职业梯队（普通 / 地下各 11 行）。专家模式：竞技场页常驻侧栏，
