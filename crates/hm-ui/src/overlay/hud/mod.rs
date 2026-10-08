@@ -312,7 +312,8 @@ pub(super) fn hud_row(d: HudRowData) -> impl IntoView {
     }
 }
 
-/// 折叠标题前的 `<svg class="ic chev">`（TS `chevronize`；`bindOverlayFold` 本身不画它，每个调用点先 chevronize）。
+/// 折叠标题前的 `<svg class="ic chev">`（TS `chevronize`）。只给墓地区头用：墓地折叠态不在 `OverlayUi` 折叠表里，
+/// 区头是本包自己画的；走 `FoldHead` 的三个区块（奥秘 / 持续物 / 入场序）箭头由 `FoldHead` 画。
 pub(super) fn chev(collapsed: bool) -> impl IntoView {
     let href = if collapsed {
         "#i-chevron-right"
@@ -326,12 +327,12 @@ pub(super) fn chev(collapsed: bool) -> impl IntoView {
     }
 }
 
-/// 可折叠区块里最简单的一类（持续物 / 入场序）：`<div class=block>` > 折叠头（chevron + 标题文字）+ 行。
+/// 可折叠区块里最简单的一类（持续物 / 入场序）：`<div class=block>` > 折叠头（标题文字）+ 行。折叠头的 chevron、
+/// `aria-expanded`、点击 / 回车翻转都在 w4-shell 的 `FoldHead` 里（它按 `OverlayUi` 折叠表自己画箭头），这里不再画。
 pub(super) fn fold_block(
     block: &'static str,
     head: &'static str,
     key: &'static str,
-    collapsed: bool,
     title: String,
     rows: Vec<HudRowData>,
 ) -> AnyView {
@@ -342,7 +343,6 @@ pub(super) fn fold_block(
     view! {
         <div class=block>
             <FoldHead key=key.to_owned() class=head>
-                {chev(collapsed)}
                 {title}
             </FoldHead>
             {rows}

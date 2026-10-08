@@ -191,9 +191,10 @@ fn pill_view(p: Pill) -> impl IntoView {
     }
 }
 
-/// 英雄胶囊组：渲染头行里的 `<span class="hud-pills panel-hp" id="deck-hp|opp-hp">` 整个节点（面板包放在头行
-/// `.unlock-badge` 之后）。胶囊变了只改变了的那几枚（列表原位重建按值比较）；数量变了排一次所在面板的正文 zoom 适配
-/// （头行换行会改正文可用高度，TS 每帧在 `patchHeroHp` 之后量）。
+/// 英雄胶囊组的**内容**（逐枚 `.hud-pill`）：放进面板包画的宿主 `<span class="hud-pills panel-hp" id="deck-hp|opp-hp">`
+/// 里（w4-deck `deck/header.rs` / w4-opp-a `opp/header.rs`）。宿主上的 `data-sig` / `data-tip-kv` / `title` 由本组件按 id
+/// 同步（TS `patchHeroHp` 写在宿主上）。胶囊变了只改变了的那几枚（列表原位重建按值比较）；数量变了排一次所在面板的正文
+/// zoom 适配（头行换行会改正文可用高度，TS 每帧在 `patchHeroHp` 之后量）。
 #[component]
 pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
     let ctx = use_overlay();
@@ -251,28 +252,48 @@ pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
             request_refit(*p);
         }
     });
-    let id = match side {
+    // 宿主 `<span class="hud-pills panel-hp" id=…>` 是面板包画的外壳（r14 边界：外壳归面板包、HUD 只画里面）；
+    // TS 把签名与合并说明写在宿主本身，这里按 id 找到它同步三项属性（同值不写，避免多记 attributes 变更）
+    let host_key = host_id(side);
+    Effect::new(move |_| {
+        let a = attrs.get();
+        let host = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.get_element_by_id(host_key));
+        if let Some(host) = host {
+            sync_attr(&host, "data-sig", a.sig.as_deref());
+            sync_attr(&host, "data-tip-kv", a.kv.as_deref());
+            sync_attr(&host, "title", a.title.as_deref());
+        }
+    });
+    move || {
+        pills
+            .get()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| pill_view(p).into_any())
+            .collect_view()
+    }
+}
+
+/// 胶囊组宿主的 id（面板头行里那枚 `.hud-pills.panel-hp`）。
+const fn host_id(side: Side) -> &'static str {
+    match side {
         Side::Mine => "deck-hp",
         Side::Opp => "opp-hp",
-    };
-    view! {
-        <span
-            class="hud-pills panel-hp"
-            id=id
-            data-sig=move || attrs.with(|a| a.sig.clone())
-            data-tip-kv=move || attrs.with(|a| a.kv.clone())
-            title=move || attrs.with(|a| a.title.clone())
-        >
-            {move || {
-                pills
-                    .get()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|p| pill_view(p).into_any())
-                    .collect_view()
-            }}
-        </span>
     }
+}
+
+/// 属性值与目标不同才写（`None` = 摘掉）；TS `setAttribute` / `removeAttribute` 同口径。
+fn sync_attr(el: &web_sys::Element, name: &str, value: Option<&str>) {
+    if el.get_attribute(name).as_deref() == value {
+        return;
+    }
+    // 写失败只可能是属性名非法（这里都是字面量），与 TS 静默同口径
+    let _ = match value {
+        Some(v) => el.set_attribute(name, v),
+        None => el.remove_attribute(name),
+    };
 }
 
 #[cfg(test)]

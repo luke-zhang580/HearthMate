@@ -118,16 +118,7 @@ pub(crate) fn EffectsSection(side: Side, solo: bool) -> impl IntoView {
     swap_block(
         model,
         |m: &EffectsModel| rows_shape(m.collapsed, m.rows.iter().map(|r| r.card_id.as_str())),
-        move |m| {
-            fold_block(
-                "effects-block",
-                "sep effects-head",
-                key,
-                m.collapsed,
-                m.title,
-                m.rows,
-            )
-        },
+        move |m| fold_block("effects-block", "sep effects-head", key, m.title, m.rows),
         side.refit(),
     )
 }

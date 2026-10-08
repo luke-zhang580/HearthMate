@@ -16,7 +16,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::{
-    chev, hud_row, non_empty, row_class, rows_shape, swap_block, HudRowData, RowMarks, TrigChip,
+    hud_row, non_empty, row_class, rows_shape, swap_block, HudRowData, RowMarks, TrigChip,
 };
 use crate::i18n::Tr;
 use crate::overlay::ctx::{use_overlay, FoldHead, PanelName};
@@ -317,11 +317,12 @@ fn secrets_view(
     toggle: SecretToggle,
     source: Memo<Option<SecretSource>>,
 ) -> AnyView {
+    // 折叠态只进结构键（翻转时整块换新、焦点由 swap_block 找回），箭头与 aria-expanded 由 FoldHead 自己按折叠表画
     let SecretsModel {
         title,
         possible,
         hint,
-        collapsed,
+        collapsed: _,
         rows,
     } = m;
     let rows = rows
@@ -348,7 +349,6 @@ fn secrets_view(
                 attr:data-tip=hint.clone()
                 attr:title=hint
             >
-                {chev(collapsed)}
                 <span class="sep-label">{title}</span>
                 {pill}
             </FoldHead>

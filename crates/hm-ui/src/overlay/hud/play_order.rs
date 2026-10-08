@@ -135,7 +135,6 @@ pub(crate) fn PlayOrderSection(side: Side, solo: bool) -> impl IntoView {
                 "play-order-block",
                 "sep play-order-head",
                 key,
-                m.collapsed,
                 m.title,
                 m.rows,
             )
