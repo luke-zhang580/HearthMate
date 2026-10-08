@@ -1640,6 +1640,47 @@ mod tests {
     use hm_core::types::DipRect;
     use serde_json::json;
 
+    /// r13 w3-switch：主窗 url 是切换的唯一开关（`scripts/lib/mainWindow.mjs`，回退见
+    /// `docs/rust/main-window-switch.md`）。配置里只有主窗一扇窗、label 仍是 [`super::MAIN_LABEL`]（帧裁剪 / 托盘 /
+    /// 单实例 / 深链 / reload 都按 label，不看 URL），url 只取 WASM 主窗 `index.html` 或 TS 主窗
+    /// `renderer/index.html`——`build.rs` 的 `main_entry` 只认这两种；悬浮层 / 面板页不随开关走。
+    /// 宿主 CSP 只在 script-src 多 `'wasm-unsafe-eval'`，任何指令都不放行 `'unsafe-eval'` / `'unsafe-inline'`。
+    #[test]
+    fn tauri_conf_main_window_is_one_of_the_two_pages() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
+        let windows = conf["app"]["windows"].as_array().expect("app.windows");
+        assert_eq!(
+            windows.len(),
+            1,
+            "build.rs 的 main_entry 假定只有主窗写 url"
+        );
+        assert_eq!(windows[0]["label"], super::MAIN_LABEL);
+        let url = windows[0]["url"].as_str().expect("主窗 url");
+        assert!(
+            matches!(url, "index.html" | "renderer/index.html"),
+            "主窗 url 只能是 WASM 主窗或 TS 主窗：{url}"
+        );
+        assert_eq!(super::OVERLAY_PAGE, "renderer/overlay.html");
+        let csp = conf["app"]["security"]["csp"]
+            .as_str()
+            .expect("app.security.csp");
+        for directive in csp.split(';') {
+            let mut parts = directive.split_whitespace();
+            let name = parts.next().unwrap_or_default();
+            let tokens: Vec<&str> = parts.collect();
+            assert!(
+                !tokens.contains(&"'unsafe-eval'") && !tokens.contains(&"'unsafe-inline'"),
+                "{name} 放行了 unsafe-eval / unsafe-inline"
+            );
+            assert_eq!(
+                tokens.contains(&"'wasm-unsafe-eval'"),
+                name == "script-src",
+                "'wasm-unsafe-eval' 只许（且必须）出现在 script-src：{name}"
+            );
+        }
+    }
+
     /// A2-12 接线守卫：主窗显示之后要补扫剪贴板、重算轮询节拍（TS `mainWin.on('show')`）。
     /// `show_main_window` 绑死 `AppHandle<Wry>` 起不了单测，只能在源码上钉住这一步。
     #[test]
