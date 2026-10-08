@@ -10,7 +10,7 @@
 //!   教练提示计数归 w4-tools（`tools::deck_lib_has_decks` / `tools::coach_visible`），不在这里。
 //! - 面板根节点的 class 只经 [`panel_root_class`] 算（显隐 = 宿主 `OverlayVM` 的结论 + 热键收起 + 淡入），面板包
 //!   不自己判显隐、不在根节点写 `class:` / `style`（`style` 归 w4-frame 的 `bind_panel`）。
-//! - 折叠区块头一律用 [`FoldHead`]（TS `bindOverlayFold` + `makeKeyboardClickable`，一份实现；箭头由调用方放进 children）。
+//! - 折叠区块头一律用 [`FoldHead`]（TS `chevronize` + `bindOverlayFold` + `makeKeyboardClickable`，一份实现，箭头也由它画）。
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -386,11 +386,11 @@ pub(crate) fn overlay_row_style() -> CardRowStyle {
     }
 }
 
-/// 折叠区块头（TS `bindOverlayFold` + `makeKeyboardClickable`）：单一根元素 `<div class=… role="button" tabindex="0"
-/// aria-expanded data-focus-key="fold:<key>" style="cursor: pointer">`，里面只有 `children`。**不自带箭头**：TS `chevronize`
-/// 的 `.ic.chev`（收起 `#i-chevron-right` / 展开 `#i-chevron-down`）由调用方放在 `children` 最前面（读 `ui.collapsed(key)`）。
-/// 点击 / Enter / Space 翻转 `key`（点击不冒泡，同 TS `stopPropagation`）。节点不随折叠重建，焦点自然留在原处
-/// （TS `rerenderKeepingFocus` 不再需要）。根元素接 `attr:` 透传（组件根是单一元素，不是 Fragment）：备牌组的
+/// 折叠区块头（TS `chevronize` + `bindOverlayFold` + `makeKeyboardClickable`）：单一根元素 `<div class=… role="button"
+/// tabindex="0" aria-expanded data-focus-key="fold:<key>" style="cursor: pointer">`，**最前面是自己画的箭头**（TS `chevronize`
+/// 的 `<svg class="ic chev" aria-hidden="true">`：收起 `#i-chevron-right`、展开 `#i-chevron-down`，与 TS 同位置同 class），其后是
+/// `children`——调用方不要再放 `.chev`（编排者 10-08 裁定）。点击 / Enter / Space 翻转 `key`（点击不冒泡，同 TS
+/// `stopPropagation`）。节点不随折叠重建，焦点自然留在原处（TS `rerenderKeepingFocus` 不再需要）。根元素接 `attr:` 透传（组件根是单一元素，不是 Fragment）：备牌组的
 /// `data-spare-key`、奥秘区头的 `data-tip` 都这样挂——`<FoldHead key=k class="sep sideboard-head" attr:data-spare-key=k2>`。
 #[component]
 pub(crate) fn FoldHead(key: String, class: &'static str, children: Children) -> impl IntoView {
@@ -424,6 +424,11 @@ pub(crate) fn FoldHead(key: String, class: &'static str, children: Children) -> 
             on:click=on_click
             on:keydown=on_keydown
         >
+            <svg class="ic chev" aria-hidden="true">
+                <use href={move || {
+                    if collapsed.get() { "#i-chevron-right" } else { "#i-chevron-down" }
+                }}></use>
+            </svg>
             {children()}
         </div>
     }
