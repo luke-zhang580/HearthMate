@@ -264,7 +264,7 @@ fn normalize_query(raw: &str) -> String {
 
 /// 折叠组进页时展开与否（用户收起过的保持收起）。
 fn fold_open(key: &str) -> bool {
-    CLOSED_FOLDS.with_borrow(|closed| !closed.iter().any(|k| *k == key))
+    CLOSED_FOLDS.with_borrow(|closed| !closed.contains(&key))
 }
 
 /// 记下折叠组的开合（`toggle`）：用户点 summary 之外，导航点击 / 深链 / 搜索命中展开也会到这里——与 TS 常驻 DOM 里
