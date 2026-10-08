@@ -10,6 +10,7 @@
 //! - 按钮 loading 态只切 `.is-loading` 与 `disabled`，不先量宽写 `min-width`（CSP 下只能走 CSSOM，批 2 随 feedback 统一）。
 
 use std::cell::RefCell;
+use std::thread::LocalKey;
 
 use hm_contract::ipc::{DeckStats, IpcResult};
 use hm_contract::types::{
@@ -771,6 +772,11 @@ thread_local! {
     /// 我方导入表单的提示 `#import-msg`（TS 的 DOM 节点常驻、内容跨页保留）：放在页外的底账里，剪贴板横幅在别的页
     /// 导入时也写这里，回到卡组页照样看得到（IR2-G-08 三入口同一套反馈；NEW-hmui-b1-09）。不挂页面 Owner。
     static IMPORT_MSG: ArcRwSignal<Option<(bool, String)>> = ArcRwSignal::new(None);
+    /// 两张导入表单未提交的文字与对手表单的提示（r13 §6.2 用户裁定：TS 隐藏页签保留 DOM，切页回来原样在；hm-ui 切页
+    /// 整页重挂）：同 `IMPORT_MSG` 放页外底账、不挂页面 Owner。提交成功清空文字（[`clear_draft`]）或用户删光即清掉。
+    static IMPORT_TEXT: ArcRwSignal<String> = ArcRwSignal::new(String::new());
+    static OPP_TEXT: ArcRwSignal<String> = ArcRwSignal::new(String::new());
+    static OPP_MSG: ArcRwSignal<Option<(bool, String)>> = ArcRwSignal::new(None);
     /// 牌表两级重建的底账（[`list_branch`]）：上次的结构指纹与所在支。切走再切回时首次渲染随便落在哪一支都对。
     static LIST_BRANCH: RefCell<(String, bool)> = const { RefCell::new((String::new(), false)) };
 }
@@ -788,17 +794,29 @@ struct ImportForm {
     msg: RwSignal<Option<(bool, String)>>,
 }
 
+/// 提交成功清空表单文字：直接清底账（回包可能在切页之后才到，那时本页的句柄已随页面销毁）。
+fn clear_draft(draft: &'static LocalKey<ArcRwSignal<String>>) {
+    draft.with(|text| text.set(String::new()));
+}
+
 impl ImportForm {
-    fn new() -> Self {
-        Self::with_msg(RwSignal::new(None))
+    /// 文字与提示接页外底账（切页不丢，r13 §6.2）；`busy` 按页。
+    fn kept(text: &ArcRwSignal<String>, msg: &ArcRwSignal<Option<(bool, String)>>) -> Self {
+        Self {
+            text: RwSignal::from(text.clone()),
+            busy: RwSignal::new(false),
+            msg: RwSignal::from(msg.clone()),
+        }
     }
 
-    fn with_msg(msg: RwSignal<Option<(bool, String)>>) -> Self {
-        Self {
-            text: RwSignal::new(String::new()),
-            busy: RwSignal::new(false),
-            msg,
-        }
+    /// 我方表单（`#deck-import` / `#import-msg`；提示另由剪贴板横幅导入写）。
+    fn mine() -> Self {
+        IMPORT_TEXT.with(|text| IMPORT_MSG.with(|msg| Self::kept(text, msg)))
+    }
+
+    /// 对手表单（`#opp-deck-import` / `#opp-import-msg`）。
+    fn opp() -> Self {
+        OPP_TEXT.with(|text| OPP_MSG.with(|msg| Self::kept(text, msg)))
     }
 
     fn can_submit(self) -> bool {
@@ -820,7 +838,7 @@ fn import_mine(tr: Tr, form: ImportForm) {
                 form.msg.set(Some((true, tr.t("deck.import.ok")())));
                 // 成功文案与卡组库「使用」、剪贴板横幅同一个键（IR2-G-08）
                 toast(ToastKind::Ok, tr.t("decklib.used")());
-                form.text.set(String::new());
+                clear_draft(&IMPORT_TEXT);
             }
             Ok(r) => {
                 let err = import_err_text(tr, r.error.as_deref());
@@ -849,7 +867,7 @@ fn import_opp(tr: Tr, form: ImportForm) {
             Ok(r) if r.ok => {
                 form.msg.set(Some((true, tr.t("oppdeck.ok")())));
                 toast(ToastKind::Ok, tr.t("toast.imported")());
-                form.text.set(String::new());
+                clear_draft(&OPP_TEXT);
             }
             _ => {
                 form.msg.set(Some((false, tr.t("oppdeck.err")())));
@@ -900,9 +918,9 @@ pub fn DeckPage() -> impl IntoView {
     let ctx = use_app();
     let tr = ctx.tr;
     let frame = Memo::new(move |_| ctx.state.with(|s| DeckFrame::of(s.as_deref())));
-    // 我方表单的提示接页外底账（剪贴板横幅导入也写它）；对手表单照旧页内
-    let mine = ImportForm::with_msg(RwSignal::from(IMPORT_MSG.with(Clone::clone)));
-    let opp = ImportForm::new();
+    // 两张表单的文字与提示都接页外底账（切页不丢，r13 §6.2；我方提示剪贴板横幅导入也写）
+    let mine = ImportForm::mine();
+    let opp = ImportForm::opp();
     let import_ref = NodeRef::<leptos::html::Textarea>::new();
 
     start_analysis(frame);
@@ -1537,5 +1555,75 @@ mod tests {
         );
         assert_eq!(import_err_text(tr, Some("badcode")), "deck.import.err");
         assert_eq!(import_err_text(tr, None), "deck.import.err");
+    }
+
+    /// r13 §6.2 用户裁定：两张导入表单未提交的文字与对手表单的提示切页不丢（TS 隐藏页签保留 DOM）；提交成功清空文字即
+    /// 清掉底账，两张表单各记各的；`busy` 按页。页面 Owner 销毁 = 切走（页内句柄随之销毁，底账留着）。
+    #[test]
+    fn import_drafts_survive_leaving_the_page() {
+        let page = Owner::new();
+        page.with(|| {
+            let (mine, opp) = (ImportForm::mine(), ImportForm::opp());
+            mine.text.set("AAECAZ8F 我方".to_owned());
+            mine.busy.set(true);
+            opp.text.set("AAECAZ8F 对手".to_owned());
+            opp.msg.set(Some((false, "无法识别".to_owned())));
+        });
+        page.cleanup();
+
+        let back = Owner::new();
+        back.with(|| {
+            let (mine, opp) = (ImportForm::mine(), ImportForm::opp());
+            assert_eq!(
+                mine.text.get_untracked(),
+                "AAECAZ8F 我方",
+                "我方草稿切回来还在"
+            );
+            assert!(!mine.busy.get_untracked(), "busy 按页、不跨页");
+            assert_eq!(
+                opp.text.get_untracked(),
+                "AAECAZ8F 对手",
+                "对手草稿切回来还在"
+            );
+            assert_eq!(
+                opp.msg.get_untracked(),
+                Some((false, "无法识别".to_owned())),
+                "对手侧提示切回来还在"
+            );
+        });
+        back.cleanup();
+
+        // 提交成功（import_mine 的回包，可能在切页之后才到）
+        clear_draft(&IMPORT_TEXT);
+        let again = Owner::new();
+        again.with(|| {
+            assert_eq!(
+                ImportForm::mine().text.get_untracked(),
+                "",
+                "提交成功即清掉底账"
+            );
+            assert_eq!(
+                ImportForm::opp().text.get_untracked(),
+                "AAECAZ8F 对手",
+                "两张表单各记各的"
+            );
+        });
+        again.cleanup();
+
+        let src = include_str!("deck.rs");
+        let page_fn = &src[src.find("pub fn DeckPage()").expect("DeckPage 在")..];
+        assert!(
+            page_fn.contains("let mine = ImportForm::mine();")
+                && page_fn.contains("let opp = ImportForm::opp();"),
+            "卡组页的两张表单都要接底账"
+        );
+        for (submit, draft) in [
+            ("fn import_mine(", "clear_draft(&IMPORT_TEXT)"),
+            ("fn import_opp(", "clear_draft(&OPP_TEXT)"),
+        ] {
+            let body = &src[src.find(submit).expect("提交函数在")..];
+            let body = &body[..body.find("\n}\n").expect("提交函数的结尾")];
+            assert!(body.contains(draft), "{submit} 提交成功要清底账");
+        }
     }
 }
