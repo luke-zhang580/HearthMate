@@ -264,8 +264,10 @@ jobs:
       # frontendDist（dist/tauri）存在，所以先把前端产物装配出来
       - name: Build renderer (frontendDist)
         run: npm run build && npm run stage:tauri
-      # 侧车（crates/hm-memory）的 Win32 分支只有这里才真的参与编译
-      - run: cargo test --locked --workspace --all-features
+      # 侧车（crates/hm-memory）的 Win32 分支只有这里才真的参与编译。
+      # --no-fail-fast：一个测试二进制红了也接着跑完其余的，一次运行列出全部 Windows 专属失败
+      # （缺省遇到第一个红的二进制就停，2x 计费的作业每轮只暴露一处）；任一失败照样判红
+      - run: cargo test --locked --workspace --all-features --no-fail-fast
       # EN-10：精确版本 + --locked（原先 `^2` 每次源码编译且版本浮动）。Cargo.lock 里是 tauri 2.11.6
       # （E1-06：GHSA-w28w-mhc8-qvjv），tauri-cli 2.x 的最新稳定版仍是 2.11.5（同一小版本线）；
       # 升级 tauri 时一并核对这里。rust-cache 默认缓存 ~/.cargo/bin，
