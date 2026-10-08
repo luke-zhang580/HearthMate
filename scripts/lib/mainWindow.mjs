@@ -157,8 +157,14 @@ export function distRelOf(ref) {
   return ref.replace(/^\.?\/+/, '').split(/[?#]/)[0];
 }
 
-/** hm-ui 主窗页里的入口引用：全部脚本、data-hm-boot 引导脚本、预载链接、CSP。 */
-export function hmUiEntryRefs(html) {
+/**
+ * hm-ui 主窗页里的入口引用：全部脚本、data-hm-boot 引导脚本、预载链接、CSP。
+ * 先去掉 HTML 注释再扫：trunk dev 档（CI 的 `build:ui -- --dev`）不压缩、保留注释，`index.html` 的说明注释里
+ * 出现过字面 `<script type="module">`，不去注释时正则会从注释吞到真正引导脚本的 `</script>`，误判「有内联脚本、
+ * 引导脚本 0 个」（release 档压缩掉注释所以不触发）。
+ */
+export function hmUiEntryRefs(rawHtml) {
+  const html = rawHtml.replace(/<!--[\s\S]*?-->/g, '');
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].map((m) => {
     const tag = `<script ${m[1]}>`;
     return {

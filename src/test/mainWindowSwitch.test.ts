@@ -279,6 +279,14 @@ test('w3-switch ⑤：主窗页入口解析兼容 trunk 去掉引号的写法；
     assert.ok(refs.preloads.includes(`/${JS}`));
     assert.ok(refs.scripts.every((s) => !s.inline && s.type === 'module'));
   }
+  // trunk dev 档保留注释：注释里出现字面 <script …> 不能被当成脚本（CI `build:ui -- --dev` 之后的 verify / stage）
+  {
+    const commented = `<!-- 说明：trunk 默认注入内联 <script type="module">，这里改成外链 -->\n${MINIFIED(UI_CSP)}`;
+    const refs = hmUiEntryRefs(commented);
+    assert.equal(refs.bootCount, 1);
+    assert.ok(refs.scripts.every((s) => !s.inline));
+    assert.equal(refs.csp, UI_CSP);
+  }
   // 运行期必需文件里有皮肤内置纹理（parity P1-①）
   assert.ok(HM_UI_REQUIRED.some(([rel]) => rel === 'assets/skins/texture-1.jpg'));
 
