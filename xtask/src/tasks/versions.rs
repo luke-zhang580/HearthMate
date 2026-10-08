@@ -1,13 +1,21 @@
-//! `scripts/check-versions.mjs` 的移植：版本号三方一致（EN-11）——package.json == Cargo 工作区
-//! （`[workspace.package] version`）== crates/hm-app/tauri.conf.json；发版时再加一条 tag == 三者。
-//! 另锁 Cargo.lock 里工作区成员（`hm-*`、无 `source`）的版本，版本号本身还要是 MSI（WiX）收的形状
-//! （x.y.z 或 x.y.z-N，E1-03）。理由见 JS 版头注释。
+//! 版本号一致（EN-11）。`scripts/check-versions.mjs` 的移植，r15-xtask-finish 起改成去 npm 的口径：
+//!
+//! - **真源只有 Cargo 工作区**（根 `Cargo.toml` 的 `[workspace.package] version`），不再读 `package.json`；
+//! - `crates/hm-app/tauri.conf.json` 的 `version`（安装包文件名 / 安装器显示的版本）必须与真源相等；
+//! - Cargo.lock 里工作区成员（`hm-*`、无 `source`）的版本必须与真源相等（lock 没重算时提前给出可读原因）；
+//! - 真源本身要是 MSI（WiX）收的形状（x.y.z 或 x.y.z-N，E1-03）；
+//! - 发版时 tag（去掉 `refs/tags/`、`v` 前缀）也必须等于真源。
+//!
+//! 去 npm 之前（`package.json` 还在）保留对拍：它的 `version` 也必须等于真源，成功时的输出行与 JS 版
+//! 同形（`package.json / Cargo 工作区 / tauri.conf`），`scripts/xtask-parity.sh` 的三条用例照常可比。
+//! `package.json` 删掉之后这一项自动跳过，输出行里也不再列它。
 //!
 //! 用法：
-//!   cargo xtask versions              # 三方一致
-//!   cargo xtask versions --tag v0.9.0 # 发版：tag 去掉前缀（refs/tags/、v）后也必须相等
+//!   cargo xtask versions              # 一致性
+//!   cargo xtask versions --tag v0.9.0 # 发版：tag 也必须相等
 //!
-//! 退出码：0 = 一致；1 = 有不一致（逐条打印）。版本字段不是字符串时按 JS 的 `String(…)` / `!==` 口径处理。
+//! 退出码：0 = 一致；1 = 有不一致（逐条打印）。JSON 里的 version 不是字符串时按 JS 的 `String(…)` /
+//! `!==` 口径处理（与 JS 版同）。
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -160,9 +168,13 @@ fn js_not_strict_eq(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// 四份版本源的文本（JS `readVersionSources` 的返回值）；verify-production-build 也用。
+const TAURI_CONF: &str = "crates/hm-app/tauri.conf.json";
+const CARGO_SRC: &str = "Cargo.toml [workspace.package]";
+
+/// 版本源的文本；verify-production-build 也用。`package_json` 为 `None` = 仓库里已经没有 package.json
+/// （去 npm 之后），对拍项跳过。
 pub(crate) struct Sources {
-    package_json: String,
+    package_json: Option<String>,
     cargo_toml: String,
     cargo_lock: String,
     tauri_conf: String,
@@ -172,17 +184,22 @@ fn read_sources() -> crate::Result<Sources> {
     read_sources_in(&util::repo_root()?)
 }
 
-/// 从 `root` 读四份文件（JS `readVersionSources(root)`，verify-production-build 传它的仓库根）。
+/// 从 `root` 读版本源（verify-production-build 传它的仓库根）。`package.json` 不在不算错。
 pub(crate) fn read_sources_in(root: &Path) -> crate::Result<Sources> {
+    let pkg = root.join("package.json");
     Ok(Sources {
-        package_json: util::read_text(&root.join("package.json"))?,
+        package_json: if pkg.is_file() {
+            Some(util::read_text(&pkg)?)
+        } else {
+            None
+        },
         cargo_toml: util::read_text(&root.join("Cargo.toml"))?,
         cargo_lock: util::read_text(&root.join("Cargo.lock"))?,
-        tauri_conf: util::read_text(&root.join("crates/hm-app/tauri.conf.json"))?,
+        tauri_conf: util::read_text(&root.join(TAURI_CONF))?,
     })
 }
 
-fn tag_problem(tag: &str, pkg: Option<&Value>) -> Option<String> {
+fn tag_problem(tag: &str, cargo: Option<&str>) -> Option<String> {
     let tag_version = tag.strip_prefix("refs/tags/").unwrap_or(tag);
     let tag_version = tag_version.strip_prefix('v').unwrap_or(tag_version);
     if !TAG_RE.is_match(tag_version) {
@@ -191,55 +208,57 @@ fn tag_problem(tag: &str, pkg: Option<&Value>) -> Option<String> {
     if let Some(msi) = msi_version_problem(tag_version) {
         return Some(format!("tag {tag}：{msi}"));
     }
-    match pkg {
-        Some(p) if js_truthy(pkg) && js_not_strict_eq(&Value::String(tag_version.into()), p) => {
-            Some(format!(
-                "tag {tag} ≠ package.json {}",
-                util::js_value_string(p)
-            ))
-        }
+    match cargo {
+        Some(c) if c != tag_version => Some(format!("tag {tag} ≠ {CARGO_SRC} {c}")),
         _ => None,
     }
+}
+
+/// 去 npm 之前的对拍：package.json 的 version 必须等于真源。
+fn package_json_problem(text: &str, cargo: Option<&str>) -> crate::Result<Option<String>> {
+    let pkg = json_version(text, "package.json")?;
+    let Some(p) = pkg.as_ref().filter(|p| js_truthy(Some(*p))) else {
+        return Ok(Some(
+            "package.json 没有 version（去 npm 之前它仍须与 Cargo 工作区同步）".to_string(),
+        ));
+    };
+    Ok(cargo
+        .filter(|c| js_not_strict_eq(p, &Value::String((*c).to_string())))
+        .map(|c| {
+            format!(
+                "package.json {} ≠ {CARGO_SRC} {c}",
+                util::js_value_string(p)
+            )
+        }))
 }
 
 /// 给定各文件文本（与可选 tag），返回不一致清单（空 = 一致）。
 pub(crate) fn version_mismatches(src: &Sources, tag: Option<&str>) -> crate::Result<Vec<String>> {
     let mut problems = Vec::new();
-    let pkg = json_version(&src.package_json, "package.json")?;
     let cargo = cargo_workspace_version(&src.cargo_toml);
-    let tauri = json_version(&src.tauri_conf, "crates/hm-app/tauri.conf.json")?;
-    let pkg_ok = js_truthy(pkg.as_ref());
+    let tauri = json_version(&src.tauri_conf, TAURI_CONF)?;
     let tauri_ok = js_truthy(tauri.as_ref());
-    if !pkg_ok {
-        problems.push("package.json 没有 version".to_string());
-    }
     if cargo.is_none() {
         problems.push("Cargo.toml 的 [workspace.package] 没有 version".to_string());
     }
     if !tauri_ok {
-        problems.push("crates/hm-app/tauri.conf.json 没有 version".to_string());
+        problems.push(format!("{TAURI_CONF} 没有 version"));
     }
-    if let (Some(p), Some(c), true) = (&pkg, &cargo, pkg_ok) {
-        if js_not_strict_eq(p, &Value::String(c.clone())) {
+    if let (Some(c), Some(t), true) = (&cargo, &tauri, tauri_ok) {
+        if js_not_strict_eq(t, &Value::String(c.clone())) {
             problems.push(format!(
-                "package.json {} ≠ Cargo.toml [workspace.package] {c}",
-                util::js_value_string(p)
-            ));
-        }
-    }
-    if let (Some(p), Some(t), true) = (&pkg, &tauri, pkg_ok && tauri_ok) {
-        if js_not_strict_eq(p, t) {
-            problems.push(format!(
-                "package.json {} ≠ crates/hm-app/tauri.conf.json {}",
-                util::js_value_string(p),
+                "{TAURI_CONF} {} ≠ {CARGO_SRC} {c}",
                 util::js_value_string(t)
             ));
         }
     }
-    if let (Some(p), true) = (&pkg, pkg_ok) {
-        if let Some(msi) = msi_version_problem(&util::js_value_string(p)) {
-            problems.push(format!("package.json {}：{msi}", util::js_value_string(p)));
+    if let Some(c) = &cargo {
+        if let Some(msi) = msi_version_problem(c) {
+            problems.push(format!("{CARGO_SRC} {c}：{msi}"));
         }
+    }
+    if let Some(text) = &src.package_json {
+        problems.extend(package_json_problem(text, cargo.as_deref())?);
     }
     let members = cargo_lock_member_versions(&src.cargo_lock);
     if members.is_empty() {
@@ -255,9 +274,21 @@ pub(crate) fn version_mismatches(src: &Sources, tag: Option<&str>) -> crate::Res
         }
     }
     if let Some(t) = tag {
-        problems.extend(tag_problem(t, pkg.as_ref()));
+        problems.extend(tag_problem(t, cargo.as_deref()));
     }
     Ok(problems)
+}
+
+/// 一致时的输出行。package.json 还在时与 JS 版同形（对拍用例逐字比较）。
+fn ok_line(src: &Sources, tag: Option<&str>) -> String {
+    let version = cargo_workspace_version(&src.cargo_toml).unwrap_or_default();
+    let listed = if src.package_json.is_some() {
+        "package.json / Cargo 工作区 / tauri.conf"
+    } else {
+        "Cargo 工作区 / tauri.conf"
+    };
+    let tag_part = tag.map(|t| format!(" / tag {t}")).unwrap_or_default();
+    format!("[check-versions] 一致：{version}（{listed}{tag_part}）")
 }
 
 pub fn run(args: &[String]) -> crate::Result<ExitCode> {
@@ -267,21 +298,15 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         eprintln!("[check-versions] --tag 缺参数");
         return Ok(ExitCode::FAILURE);
     }
-    let problems = version_mismatches(&read_sources()?, tag)?;
+    let sources = read_sources()?;
+    let problems = version_mismatches(&sources, tag)?;
     if !problems.is_empty() {
         for p in &problems {
             eprintln!("[check-versions] {p}");
         }
         return Ok(ExitCode::FAILURE);
     }
-    // JS 版重读一遍 package.json 取版本号来打印
-    let version = json_version(&read_sources()?.package_json, "package.json")?
-        .map(|v| util::js_value_string(&v))
-        .unwrap_or_else(|| "undefined".to_string());
-    let tag_part = tag.map(|t| format!(" / tag {t}")).unwrap_or_default();
-    println!(
-        "[check-versions] 一致：{version}（package.json / Cargo 工作区 / tauri.conf{tag_part}）"
-    );
+    println!("{}", ok_line(&sources, tag));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -294,7 +319,7 @@ mod tests {
 
     fn fixture(version: &str) -> Sources {
         Sources {
-            package_json: format!("{{\"version\":\"{version}\"}}"),
+            package_json: Some(format!("{{\"version\":\"{version}\"}}")),
             cargo_toml: CARGO_TOML.replace("1.2.3", version),
             cargo_lock: CARGO_LOCK.replace("\"1.2.3\"", &format!("\"{version}\"")),
             tauri_conf: format!("{{\"version\":\"{version}\"}}"),
@@ -334,11 +359,12 @@ mod tests {
         let p = version_mismatches(&tauri, None).unwrap();
         assert_eq!(p.len(), 1);
         assert!(p[0].contains("tauri.conf.json 1.2.4"));
+        // 真源改了、其余没跟：tauri.conf、package.json、lock 两个成员各一条
         let cargo = Sources {
             cargo_toml: CARGO_TOML.replace("1.2.3", "1.3.0"),
             ..fixture("1.2.3")
         };
-        assert_eq!(version_mismatches(&cargo, None).unwrap().len(), 3);
+        assert_eq!(version_mismatches(&cargo, None).unwrap().len(), 4);
         assert_eq!(version_mismatches(&ok, Some("v1.2.4")).unwrap().len(), 1);
         assert!(version_mismatches(&ok, Some("release-1")).unwrap()[0].contains("不是 v<semver>"));
         let no_tauri = Sources {
@@ -355,6 +381,74 @@ mod tests {
             ..fixture("1.2.3")
         };
         assert!(version_mismatches(&crlf, None).unwrap().is_empty());
+    }
+
+    /// r15-xtask-finish：去 npm 之后（没有 package.json）只比 Cargo 真源、tauri.conf、lock 与 tag；
+    /// package.json 还在时它也必须等于真源，成功行与 JS 版同形。
+    #[test]
+    fn cargo_is_the_only_source_once_package_json_is_gone() {
+        let no_pkg = Sources {
+            package_json: None,
+            ..fixture("1.2.3")
+        };
+        assert!(version_mismatches(&no_pkg, None).unwrap().is_empty());
+        assert!(version_mismatches(&no_pkg, Some("v1.2.3"))
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            version_mismatches(&no_pkg, Some("v1.2.4")).unwrap(),
+            ["tag v1.2.4 ≠ Cargo.toml [workspace.package] 1.2.3"]
+        );
+        assert_eq!(
+            ok_line(&no_pkg, Some("v1.2.3")),
+            "[check-versions] 一致：1.2.3（Cargo 工作区 / tauri.conf / tag v1.2.3）"
+        );
+        assert_eq!(
+            ok_line(&fixture("1.2.3"), None),
+            "[check-versions] 一致：1.2.3（package.json / Cargo 工作区 / tauri.conf）"
+        );
+        let tauri = Sources {
+            tauri_conf: "{\"version\":\"1.2.4\"}".into(),
+            ..no_pkg
+        };
+        assert_eq!(
+            version_mismatches(&tauri, None).unwrap(),
+            ["crates/hm-app/tauri.conf.json 1.2.4 ≠ Cargo.toml [workspace.package] 1.2.3"]
+        );
+        // 真源本身的 MSI 形状照查（不再借 package.json 查）
+        let rc = Sources {
+            package_json: None,
+            ..fixture("1.0.0-rc.1")
+        };
+        assert!(version_mismatches(&rc, None).unwrap().iter().any(|p| p
+            .starts_with("Cargo.toml [workspace.package] 1.0.0-rc.1")
+            && p.contains("MSI")));
+        // package.json 还在：落后或缺 version 都报
+        let stale = Sources {
+            package_json: Some("{\"version\":\"1.2.2\"}".into()),
+            ..fixture("1.2.3")
+        };
+        assert_eq!(
+            version_mismatches(&stale, None).unwrap(),
+            ["package.json 1.2.2 ≠ Cargo.toml [workspace.package] 1.2.3"]
+        );
+        let missing = Sources {
+            package_json: Some("{}".into()),
+            ..fixture("1.2.3")
+        };
+        assert!(
+            version_mismatches(&missing, None).unwrap()[0].starts_with("package.json 没有 version")
+        );
+    }
+
+    /// 仓库实物：版本源一致（发版时 release.yml 的 `versions --tag` 再查一遍 tag）。
+    #[test]
+    fn repo_versions_are_consistent() {
+        let src = read_sources().unwrap();
+        assert_eq!(
+            version_mismatches(&src, None).unwrap(),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
