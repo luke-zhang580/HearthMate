@@ -2,7 +2,8 @@
  * R12-X1 / r11 NEW-02：hm-ui 两包体积门禁的锁。
  *
  * - 判定逻辑（预算校验 / 产物断言 / 路径残留 / 超限 · 预警 · 可下调 / --update / --base 新旧比较 / 命令行）走跨语言向量
- *   `src/test/fixtures/ui-size-vectors.json`——xtask 的 `ui_size.rs` 单测读同一份，两份实现的判定与文案逐字一致；
+ *   `xtask/fixtures/ui-size-vectors.json`——xtask 的 `ui_size.rs` 单测读同一份，两份实现的判定与文案逐字一致
+ *   （r15-xtask-finish 从 src/test/fixtures 搬到 xtask 侧：删 src/test 之后向量随 Rust 用例留下）；
  * - 仓库里的预算文件 `crates/hm-ui/size-budget.json` 合法、写回格式与提交的字节一致；
  * - `scripts/build-ui.mjs` 的路径前缀映射（只在 release 档、追加不覆盖已有 RUSTFLAGS）与 cargo 配置无 rustflags 的前提；
  * - `crates/hm-ui/tools/measure.mjs` 不再自带 600 KB 的旧口径。
@@ -158,7 +159,7 @@ interface Vectors {
   }[];
   cli: { argv: string[]; error?: string; opts?: Record<string, string | boolean | null> }[];
 }
-const VECTORS = JSON.parse(read('src/test/fixtures/ui-size-vectors.json')) as Vectors;
+const VECTORS = JSON.parse(read('xtask/fixtures/ui-size-vectors.json')) as Vectors;
 const budgetOf = (patch: Json | undefined) => mergePatch(VECTORS.budget, patch ?? {});
 
 test('R12-X1 向量：预算文件校验（字段 / 链 / 上调须 reason + approvedBy / max 必须等于 history 末条）', async () => {

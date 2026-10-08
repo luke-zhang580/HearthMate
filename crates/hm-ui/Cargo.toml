@@ -29,7 +29,8 @@ license = "MIT"
 publish = false
 
 # 独立工作区的根（见文件头）。lint 口径抄根工作区 [workspace.lints.clippy]（两边改动要同步）；
-# 成员以 `[lints] workspace = true` 继承——根仓库 src/test/rustLintAttrs.test.ts 要求 crates/*/Cargo.toml 都这么写。
+# 成员以 `[lints] workspace = true` 继承——根仓库 xtask 用例 `repo_locks::workspace_allow_lints_are_on_and_inherited`
+# 要求 crates/*/Cargo.toml 都这么写，并锁本表与根工作区的 [workspace.lints.clippy] 逐条相同。
 [workspace]
 
 [workspace.lints.clippy]

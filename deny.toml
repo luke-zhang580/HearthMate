@@ -1,0 +1,52 @@
+# cargo-deny 配置（r15 用户裁定 U6：CI 用 cargo deny 替代 `npm audit`）。
+#
+# 只用两项检查：`cargo deny check advisories licenses`。跑在 .github/workflows/windows-verify.yml 的 deps-audit 作业
+# （每周 / 发版 tag / 手动，与原 `npm audit --omit=dev` 同节奏）：根工作区与 crates/hm-ui（独立工作区）两份
+# Cargo.lock 各跑一遍，后者用 `--config deny.toml` 指回本文件。本地：`cargo install cargo-deny --locked` 后同样两条命令。
+# cargo-deny 是 CI 里装的工具，不是 crate 依赖，不进任何 Cargo.lock。
+
+[graph]
+# 出货平台：hm-app / hm-memory 只出 Windows x64（msvc，与 scripts/licenses/about.toml 的 targets 同口径），hm-ui 编到
+# wasm32。Linux 只是 CI 编测的平台，它独有的依赖（webkit2gtk / gtk-rs 一族）不进任何安装包，不审。
+targets = ["x86_64-pc-windows-msvc", "wasm32-unknown-unknown"]
+all-features = true
+# 开发依赖不进二进制（about.toml 的 ignore-dev-dependencies 同口径）；构建期依赖照审（许可证要能二进制分发之外，
+# 构建期代码在出包机器上执行，公告照样相关）。
+exclude-dev = true
+
+[advisories]
+version = 2
+# 漏洞公告一律红。「不再维护」只对工作区的直接依赖红（那是我们能换掉的）；传递依赖的不再维护要等上游换，
+# 让每周审计因此一直红只会把真正的漏洞淹掉。豁免必须逐条写 RUSTSEC 编号与理由，不整类放行。
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+version = 2
+# 与 scripts/licenses/about.toml 的 accepted 逐条相同（E1-12：运行期没有 GPL / LGPL）。新增依赖带来清单外的
+# 许可证时这里先红，人工确认其二进制分发条件后两处一起加。
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "OpenSSL",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "Zlib",
+]
+# about.toml 里有、当前依赖树里没出现的（如 OpenSSL / Unicode-DFS-2016）不告警：两份清单保持逐条相同更重要
+unused-allowed-license = "allow"
+
+[licenses.private]
+# 本仓库自己的 crate（publish = false）由根目录 LICENSE 覆盖，不审（about.toml 的 private 同口径）
+ignore = true

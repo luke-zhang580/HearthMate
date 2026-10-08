@@ -53,7 +53,7 @@ function xwinLicenseAccepted(env = process.env) {
 function xwinLicenseHint() {
   return (
     `msvc 目标要由 cargo-xwin 下载微软 CRT / Windows SDK，须先接受微软许可：${XWIN_LICENSE_URL}\n` +
-    '  阅读并同意后显式设置环境变量再重跑，例如：XWIN_ACCEPT_LICENSE=1 npm run rust:cross-win'
+    '  阅读并同意后显式设置环境变量再重跑，例如：XWIN_ACCEPT_LICENSE=1 cargo xtask cross-win'
   );
 }
 

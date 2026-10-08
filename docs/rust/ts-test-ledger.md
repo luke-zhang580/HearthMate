@@ -34,13 +34,13 @@
 
 | 状态       | 工具 17 个 | 共享层 25 个 | 锁类 5 个 | 合计    |
 | ---------- | ---------- | ------------ | --------- | ------- |
-| 已有       | 45         | 102          | 1         | **148** |
+| 已有       | 55         | 103          | 1         | **159** |
 | 已有·名    | 8          | 28           | 0         | **36**  |
 | 部分       | 15         | 18           | 0         | **33**  |
 | 运行期     | 9          | 2            | 1         | **12**  |
 | 随删       | 32         | 56           | 2         | **90**  |
 | 待迁·css   | 4          | 25           | 55        | **84**  |
-| 待迁·xtask | 39         | 4            | 0         | **43**  |
+| 待迁·xtask | 29         | 3            | 0         | **32**  |
 | D2         | 0          | 6            | 5         | **11**  |
 | 合计       | 152        | 241          | 64        | **457** |
 
@@ -49,7 +49,7 @@
 删 `src/test` 之前**必须先落地**的是「待迁」两类（127 条）：
 
 - 待迁·css 84 条归 r15-css-locks；
-- 待迁·xtask 43 条里，与 TS 无关、只是用例写在 TS 里的 Rust / 文档 / 配置锁有 8 条（toolchainConfig 337 / 421 / 529、rustLintAttrs 35、proxyPacHint 87、uiSizeBudget 409、buildManifest 331、installerHardening 271），漏迁就是静默丢锁；其余 35 条是工作流锁（ciWorkflows 13 条等）、test-floor / pre-push、golden-diff 的 git 端到端、U3 = B 的 smoke 包，以及几条扫描面要从 TS 换成 hm-ui 的锁。
+- 待迁·xtask 原 43 条（r15-xtask-finish 销 11 条：下面 8 条 + Q1 188 / E-13 346 / IR2-B-11 382，余 32 条；表里已改）里，与 TS 无关、只是用例写在 TS 里的 Rust / 文档 / 配置锁有 8 条（toolchainConfig 337 / 421 / 529、rustLintAttrs 35、proxyPacHint 87、uiSizeBudget 409、buildManifest 331、installerHardening 271），漏迁就是静默丢锁；其余 35 条是工作流锁（ciWorkflows 13 条等）、test-floor / pre-push、golden-diff 的 git 端到端、U3 = B 的 smoke 包，以及几条扫描面要从 TS 换成 hm-ui 的锁。
 
 ### 0.3 本包新增的 Rust 用例：16 条
 
@@ -311,68 +311,68 @@ xtask 侧只有纯函数单测、没有端到端用例的地方，原来靠 `scr
 
 #### `toolchainConfig.test.ts`（22）
 
-| TS 行 | TS 用例                                                                         | 状态       | Rust 落点 / 说明                                                                                                                                                                                   |
-| ----- | ------------------------------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 48    | Q9：TypeScript 单包，devDependencies 无 npm: 别名                               | 随删       | `package.json` 在 de-npm ① 删除                                                                                                                                                                    |
-| 60    | Q9：typescript 声明范围落在 typescript-eslint 的 peer 上界内                    | 随删       | 同上                                                                                                                                                                                               |
-| 83    | Q9：@types/node 主版本与 .nvmrc / engines / CI 一致                             | 随删       | 同上，`.nvmrc` 一并删除                                                                                                                                                                            |
-| 105   | Q9：eslint.config.mjs 头注释                                                    | 随删       | `eslint.config.mjs` 随 TS 删除                                                                                                                                                                     |
-| 115   | E-06：prefer-const / no-useless-assignment 升 error 并退出账本                  | 随删       | eslint                                                                                                                                                                                             |
-| 125   | E-06：no-misused-promises 等升 error                                            | 随删       | eslint                                                                                                                                                                                             |
-| 141   | docs/12 §5：no-unused-vars 等升 error                                           | 随删       | eslint                                                                                                                                                                                             |
-| 162   | E-09：三个根 tsconfig 开 noUnusedLocals / Parameters                            | 随删       | tsconfig ×6 在 de-npm ① 删除                                                                                                                                                                       |
-| 170   | E-09：test 变体靠 extends 继承                                                  | 随删       | 同上                                                                                                                                                                                               |
-| 188   | Q1：pre-push 与 CI 的门禁口径逐条一致                                           | 待迁·xtask | `cargo xtask pre-push`（r15-xtask-finish）应带一条对拍：pre-push 的步骤 ⊆ CI 步骤（§3.1 pre-push 行：fmt → clippy 含 wasm32 / xtask → lint-attrs → i18n-audit → golden-diff --audit → test-floor） |
-| 206   | Q1：CI 在所有分支 push 上触发，push 与 PR 归并到同一 concurrency 组             | 待迁·xtask | 工作流锁（读 `.github/workflows/ci.yml`），与 ciWorkflows 一起迁（r15-xtask-finish；r15-de-npm 改工作流时同步）                                                                                    |
-| 221   | IR-G2-03：rust.yml 的 concurrency 组用 github.ref_name 兜底                     | 待迁·xtask | 同上                                                                                                                                                                                               |
-| 230   | Q2：CI 与仓库里不再有任何 Electron 面                                           | 待迁·xtask | 并进 `xtask no-npm` 的工作流 / `git ls-files` 扫描（多一个 electron 判据）                                                                                                                         |
-| 256   | docs/12 §6-E：.prettierignore 只按目录划线                                      | 随删       | U5 = A：`.prettierignore` 删除                                                                                                                                                                     |
-| 280   | WP-H：.nvmrc / engines / README 的 Node 版本同源，.gitignore 覆盖三类产物       | 随删       | Node 版本源退场；`.gitignore` 的 node_modules / .test-dist / dist/renderer 行在 de-npm ③ 清理                                                                                                      |
-| 307   | R-01：typecheck:dts 门禁接入 build / CI / pre-push                              | 随删       | 作业在 CI 步骤 3 删除                                                                                                                                                                              |
-| 315   | R-01：tsconfig.dts.json 保持 skipLibCheck=false                                 | 随删       | 同上                                                                                                                                                                                               |
-| 337   | IR2-A-09：docs/rust 的命令数 = IPC_COMMANDS 长度，事件清单 = 宿主发射的全部通道 | 待迁·xtask | 读的是 `crates/hm-app/src/ipc/commands.rs`、`docs/rust/0{0,2}-*.md`，与 TS 无关，但用例本身是 TS，删前必须迁。建议做成 hm-app 集成测试（读 docs）或 xtask 文档锁                                   |
-| 378   | IR2-D-06 / D-07 / D-09：README 与设置提示的功能声明跟实现同口径                 | 待迁·css   | 文案锁（README / locales），U4 = A                                                                                                                                                                 |
-| 421   | IR2-B-02：计数器模式清洗只剩 hm-core 一份                                       | 待迁·xtask | 扫 `crates/**/*.rs` 的 Rust 源码锁（`sanitize_counter_modes` 唯一定义点、四个已删副本不回流、hm-app 调 hm-core 那份），与 TS 无关                                                                  |
-| 529   | IR2-A-04：命令回包类型化棘轮 `Result<Value, ()>` 只减不增                       | 待迁·xtask | 扫 hm-app ipc 源码的棘轮，与 TS 无关；数字由编排者回写                                                                                                                                             |
-| 560   | IR2-A-11：渲染层抄的上限 / 范围常量与宿主同值                                   | 随删       | TS 副本随删；hm-ui 侧抄的悬浮层白名单由 `crates/hm-ui/src/overlay/host.rs:217 whitelist_matches_host_constants` 锁                                                                                 |
+| TS 行 | TS 用例                                                                         | 状态       | Rust 落点 / 说明                                                                                                                                                                                    |
+| ----- | ------------------------------------------------------------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 48    | Q9：TypeScript 单包，devDependencies 无 npm: 别名                               | 随删       | `package.json` 在 de-npm ① 删除                                                                                                                                                                     |
+| 60    | Q9：typescript 声明范围落在 typescript-eslint 的 peer 上界内                    | 随删       | 同上                                                                                                                                                                                                |
+| 83    | Q9：@types/node 主版本与 .nvmrc / engines / CI 一致                             | 随删       | 同上，`.nvmrc` 一并删除                                                                                                                                                                             |
+| 105   | Q9：eslint.config.mjs 头注释                                                    | 随删       | `eslint.config.mjs` 随 TS 删除                                                                                                                                                                      |
+| 115   | E-06：prefer-const / no-useless-assignment 升 error 并退出账本                  | 随删       | eslint                                                                                                                                                                                              |
+| 125   | E-06：no-misused-promises 等升 error                                            | 随删       | eslint                                                                                                                                                                                              |
+| 141   | docs/12 §5：no-unused-vars 等升 error                                           | 随删       | eslint                                                                                                                                                                                              |
+| 162   | E-09：三个根 tsconfig 开 noUnusedLocals / Parameters                            | 随删       | tsconfig ×6 在 de-npm ① 删除                                                                                                                                                                        |
+| 170   | E-09：test 变体靠 extends 继承                                                  | 随删       | 同上                                                                                                                                                                                                |
+| 188   | Q1：pre-push 与 CI 的门禁口径逐条一致                                           | 已有       | `xtask/src/tasks/pre_push.rs` `ci_gates_are_covered`（r15-xtask-finish）：rust.yml / ci.yml 的每条 cargo fmt / clippy / test 与本地一步逐字相同或登记 CI 专属；CI 的 i18n / 金标 / 声明审计本地都有 |
+| 206   | Q1：CI 在所有分支 push 上触发，push 与 PR 归并到同一 concurrency 组             | 待迁·xtask | 工作流锁（读 `.github/workflows/ci.yml`），与 ciWorkflows 一起迁（r15-xtask-finish；r15-de-npm 改工作流时同步）                                                                                     |
+| 221   | IR-G2-03：rust.yml 的 concurrency 组用 github.ref_name 兜底                     | 待迁·xtask | 同上                                                                                                                                                                                                |
+| 230   | Q2：CI 与仓库里不再有任何 Electron 面                                           | 待迁·xtask | 并进 `xtask no-npm` 的工作流 / `git ls-files` 扫描（多一个 electron 判据）                                                                                                                          |
+| 256   | docs/12 §6-E：.prettierignore 只按目录划线                                      | 随删       | U5 = A：`.prettierignore` 删除                                                                                                                                                                      |
+| 280   | WP-H：.nvmrc / engines / README 的 Node 版本同源，.gitignore 覆盖三类产物       | 随删       | Node 版本源退场；`.gitignore` 的 node_modules / .test-dist / dist/renderer 行在 de-npm ③ 清理                                                                                                       |
+| 307   | R-01：typecheck:dts 门禁接入 build / CI / pre-push                              | 随删       | 作业在 CI 步骤 3 删除                                                                                                                                                                               |
+| 315   | R-01：tsconfig.dts.json 保持 skipLibCheck=false                                 | 随删       | 同上                                                                                                                                                                                                |
+| 337   | IR2-A-09：docs/rust 的命令数 = IPC_COMMANDS 长度，事件清单 = 宿主发射的全部通道 | 已有       | `xtask/src/repo_locks.rs` `ipc_command_count_and_event_list_match_docs`（r15-xtask-finish 迁）                                                                                                      |
+| 378   | IR2-D-06 / D-07 / D-09：README 与设置提示的功能声明跟实现同口径                 | 待迁·css   | 文案锁（README / locales），U4 = A                                                                                                                                                                  |
+| 421   | IR2-B-02：计数器模式清洗只剩 hm-core 一份                                       | 已有       | `repo_locks.rs` `counter_mode_sanitizer_has_a_single_definition`（r15-xtask-finish 迁；扫描跳过 target）                                                                                            |
+| 529   | IR2-A-04：命令回包类型化棘轮 `Result<Value, ()>` 只减不增                       | 已有       | `repo_locks.rs` `ipc_commands_stay_typed`（r15-xtask-finish 迁；`types.d.ts` 那句随 TS 删）                                                                                                         |
+| 560   | IR2-A-11：渲染层抄的上限 / 范围常量与宿主同值                                   | 随删       | TS 副本随删；hm-ui 侧抄的悬浮层白名单由 `crates/hm-ui/src/overlay/host.rs:217 whitelist_matches_host_constants` 锁                                                                                  |
 
 #### `buildManifest.test.ts`（13）
 
-| TS 行 | TS 用例                                                         | 状态       | Rust 落点 / 说明                                                                                                                                                                                                                                      |
-| ----- | --------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 82    | E-10：unused-exports 可被 import，按文件分组                    | 随删       | `unused-exports.mjs` 随 TS 删                                                                                                                                                                                                                         |
-| 130   | E-03：两棵构建树覆盖全部 tsconfig 输出                          | 随删       | wp14/r14-xtask-verify 的 `build_trees_and_expected_products_follow_js` 平移过，但 S2 后没有 TS 产物树，§3.1 规定 TS 专属段不移植                                                                                                                      |
-| 155   | E-03：相对 import 抽取（CJS / ESM / 动态）                      | 随删       | 同上（`import_specifiers_and_resolution_follow_js`）；hm-ui 产物的相对引用由 `xtask/src/tasks/stage_tauri.rs:703 relative_imports_must_resolve_inside_the_stage` 锁                                                                                   |
-| 211   | E-03：resolveRelativeImport 按 posix / win32 归一               | 随删       | 同上                                                                                                                                                                                                                                                  |
-| 246   | E-04：prune 覆盖三棵树                                          | 随删       | `prune-test-dist.mjs` 随 TS 删                                                                                                                                                                                                                        |
-| 268   | E-04：prune 端到端                                              | 随删       | 同上                                                                                                                                                                                                                                                  |
-| 303   | E-05：npm test 只写 .test-dist                                  | 随删       | 同上                                                                                                                                                                                                                                                  |
-| 331   | C3-21：npm run build 末尾自带 stage:tauri                       | 待迁·xtask | CI 步骤 2 把 `tauri.conf.json` 的 `before{Dev,Build}Command` 改成 `cargo xtask build-ui && cargo xtask stage-tauri && cargo xtask verify-bundle` 之后，要补一条配置锁：beforeBuildCommand 含 stage-tauri（r15-del-ovl-ts 改配置，锁放 verify-bundle） |
-| 346   | E-13：零匹配 / 零用例必须失败                                   | 待迁·xtask | `cargo xtask test-floor`（r15-xtask-finish），必须在 r15-de-npm 之前接进 CI（风险 7）                                                                                                                                                                 |
-| 382   | IR2-B-11：用例数下限跟着实测走（≥ 实测 × 0.95，落后 10% 即红）  | 待迁·xtask | 同上，`xtask/test-floor.json` 的自检                                                                                                                                                                                                                  |
-| 432   | Q4：run-tests.mjs 传 --test-timeout                             | 随删       | node:test 运行器专属                                                                                                                                                                                                                                  |
-| 478   | Q3：npm test -- --coverage 产出 lcov                            | 随删       | CI 步骤 3 删除该作业                                                                                                                                                                                                                                  |
-| 504   | E-12：typecheck:dts 独立存在；Electron 时代的脚本与配置一个不剩 | 随删       | TS 一半随删；Electron 那一半并入 toolchainConfig 230 的工作流锁                                                                                                                                                                                       |
+| TS 行 | TS 用例                                                         | 状态 | Rust 落点 / 说明                                                                                                                                                                              |
+| ----- | --------------------------------------------------------------- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 82    | E-10：unused-exports 可被 import，按文件分组                    | 随删 | `unused-exports.mjs` 随 TS 删                                                                                                                                                                 |
+| 130   | E-03：两棵构建树覆盖全部 tsconfig 输出                          | 随删 | wp14/r14-xtask-verify 的 `build_trees_and_expected_products_follow_js` 平移过，但 S2 后没有 TS 产物树，§3.1 规定 TS 专属段不移植                                                              |
+| 155   | E-03：相对 import 抽取（CJS / ESM / 动态）                      | 随删 | 同上（`import_specifiers_and_resolution_follow_js`）；hm-ui 产物的相对引用由 `xtask/src/tasks/stage_tauri.rs:703 relative_imports_must_resolve_inside_the_stage` 锁                           |
+| 211   | E-03：resolveRelativeImport 按 posix / win32 归一               | 随删 | 同上                                                                                                                                                                                          |
+| 246   | E-04：prune 覆盖三棵树                                          | 随删 | `prune-test-dist.mjs` 随 TS 删                                                                                                                                                                |
+| 268   | E-04：prune 端到端                                              | 随删 | 同上                                                                                                                                                                                          |
+| 303   | E-05：npm test 只写 .test-dist                                  | 随删 | 同上                                                                                                                                                                                          |
+| 331   | C3-21：npm run build 末尾自带 stage:tauri                       | 已有 | `repo_locks.rs` `bundling_stages_the_frontend`：`before{Build,Dev}Command` 先 build-ui 再 stage（npm / xtask 写法都认），build.rs 有 `warn_if_stage_is_stale`；`build:prototype` 那句随 U7 删 |
+| 346   | E-13：零匹配 / 零用例必须失败                                   | 已有 | `cargo xtask min-tests`（别名 test-floor）：`min_tests.rs` `tally_reads_top_level_libtest_summaries` / `zero_match_and_shortfalls_fail`；接进 CI 归 r15-de-npm                                |
+| 382   | IR2-B-11：用例数下限跟着实测走（≥ 实测 × 0.95，落后 10% 即红）  | 已有 | `min_tests.rs` `floors_follow_measurements` / `config_rules` / `repo_floor_file_is_valid`（下限文件 `xtask/min-tests.json`）                                                                  |
+| 432   | Q4：run-tests.mjs 传 --test-timeout                             | 随删 | node:test 运行器专属                                                                                                                                                                          |
+| 478   | Q3：npm test -- --coverage 产出 lcov                            | 随删 | CI 步骤 3 删除该作业                                                                                                                                                                          |
+| 504   | E-12：typecheck:dts 独立存在；Electron 时代的脚本与配置一个不剩 | 随删 | TS 一半随删；Electron 那一半并入 toolchainConfig 230 的工作流锁                                                                                                                               |
 
 #### `uiSizeBudget.test.ts`（13，int/r14 行号）→ `xtask/src/tasks/ui_size.rs` / `build_ui.rs`
 
-两边读同一份 `src/test/fixtures/ui-size-vectors.json`（`ui_size.rs:1282`）。**删 `src/test` 前要先把它搬到 `xtask/fixtures/`**（规约 §2.1，r15-xtask-finish）。
+两边读同一份跨语言向量：r15-xtask-finish 已从 `src/test/fixtures/` 搬到 `xtask/fixtures/ui-size-vectors.json`（`ui_size.rs` 的 `vectors()` 与 `uiSizeBudget.test.ts` 都改读新路径）。
 
-| TS 行 | TS 用例                                                     | 状态       | Rust 落点 / 说明                                                                                                                                      |
-| ----- | ----------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 164   | R12-X1 向量：预算文件校验                                   | 已有       | `ui_size.rs:1320 vectors_validate`                                                                                                                    |
-| 173   | R12-X1 向量：产物断言                                       | 已有       | `:1337 vectors_artifacts`                                                                                                                             |
-| 183   | R12-X1 向量：wasm 残留绝对路径                              | 已有       | `:1362 vectors_leak`                                                                                                                                  |
-| 196   | R12-X1 向量：超上限红 / 预警 / 提示下调                     | 已有       | `:1389 vectors_evaluate_and_lower`                                                                                                                    |
-| 209   | R12-X1 向量：--update 下调并追加 history                    | 已有       | `:1443 vectors_update`                                                                                                                                |
-| 224   | R13-X7 向量：max − last.gz > step 预警；基线无预算文件跳过  | 已有       | `:1494 vectors_stale_and_base_missing`                                                                                                                |
-| 241   | R13-X7：--base 比较锁全字段，仓库预算对自身无改动           | 已有       | `:1471 vectors_base`、`:1581 repo_budget_is_valid_and_round_trips`                                                                                    |
-| 261   | R12-X1 向量：--base 新旧比较                                | 已有       | `:1471 vectors_base`                                                                                                                                  |
-| 275   | R12-X1 向量：命令行                                         | 已有       | `:1556 vectors_cli`                                                                                                                                   |
-| 284   | R12-X1：仓库预算文件合法，写回字节一致                      | 已有       | `:1581 repo_budget_is_valid_and_round_trips`                                                                                                          |
-| 329   | R12-X1：build:ui 的路径前缀映射                             | 已有       | `build_ui.rs:372 remap_prefixes_dedupe_and_sort`、`:321 rustflags_are_appended_like_cargo_reads_them`、`:343 trunk_env_maps_target_dir_and_rustflags` |
-| 409   | R12-X1：映射经环境变量传，`.cargo/config.toml` 无 rustflags | 待迁·xtask | 配置锁：`.cargo/config.toml` 非注释行不含 rustflags，`crates/hm-ui/.cargo` 不存在。xtask 侧没有                                                       |
-| 422   | R12-X1：measure.mjs 不再自带 600 KB 预算                    | 随删       | `measure.mjs` 退场；U3 = B 改写成 Rust smoke 时注意不要再自带体积预算                                                                                 |
+| TS 行 | TS 用例                                                     | 状态 | Rust 落点 / 说明                                                                                                                                      |
+| ----- | ----------------------------------------------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 164   | R12-X1 向量：预算文件校验                                   | 已有 | `ui_size.rs:1320 vectors_validate`                                                                                                                    |
+| 173   | R12-X1 向量：产物断言                                       | 已有 | `:1337 vectors_artifacts`                                                                                                                             |
+| 183   | R12-X1 向量：wasm 残留绝对路径                              | 已有 | `:1362 vectors_leak`                                                                                                                                  |
+| 196   | R12-X1 向量：超上限红 / 预警 / 提示下调                     | 已有 | `:1389 vectors_evaluate_and_lower`                                                                                                                    |
+| 209   | R12-X1 向量：--update 下调并追加 history                    | 已有 | `:1443 vectors_update`                                                                                                                                |
+| 224   | R13-X7 向量：max − last.gz > step 预警；基线无预算文件跳过  | 已有 | `:1494 vectors_stale_and_base_missing`                                                                                                                |
+| 241   | R13-X7：--base 比较锁全字段，仓库预算对自身无改动           | 已有 | `:1471 vectors_base`、`:1581 repo_budget_is_valid_and_round_trips`                                                                                    |
+| 261   | R12-X1 向量：--base 新旧比较                                | 已有 | `:1471 vectors_base`                                                                                                                                  |
+| 275   | R12-X1 向量：命令行                                         | 已有 | `:1556 vectors_cli`                                                                                                                                   |
+| 284   | R12-X1：仓库预算文件合法，写回字节一致                      | 已有 | `:1581 repo_budget_is_valid_and_round_trips`                                                                                                          |
+| 329   | R12-X1：build:ui 的路径前缀映射                             | 已有 | `build_ui.rs:372 remap_prefixes_dedupe_and_sort`、`:321 rustflags_are_appended_like_cargo_reads_them`、`:343 trunk_env_maps_target_dir_and_rustflags` |
+| 409   | R12-X1：映射经环境变量传，`.cargo/config.toml` 无 rustflags | 已有 | `repo_locks.rs` `cargo_config_has_no_rustflags`（r15-xtask-finish 迁）                                                                                |
+| 422   | R12-X1：measure.mjs 不再自带 600 KB 预算                    | 随删 | `measure.mjs` 退场；U3 = B 改写成 Rust smoke 时注意不要再自带体积预算                                                                                 |
 
 #### `ciWorkflows.test.ts`（13，int/r14 行号）→ 工作流锁（待迁）
 
@@ -412,18 +412,18 @@ xtask 侧只有纯函数单测、没有端到端用例的地方，原来靠 `scr
 
 #### `installerHardening.test.ts`（10）→ `installer_size.rs` / `bundle_guard.rs` / verify-bundle
 
-| TS 行 | TS 用例                                           | 状态       | Rust 落点 / 说明                                                                                                      |
-| ----- | ------------------------------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------- |
-| 58    | E1-11：WebView2 引导程序随包（embedBootstrapper） | 部分       | wp14/r14-xtask-verify `repo_sources_pass_the_source_sections`（E1-11 节），待合入                                     |
-| 62    | E1-11：超上限的挑出来，恰好等于上限放行           | 已有·名    | `installer_size.rs:264 kinds_and_report_text`、`:232 baseline_tightens_limit`                                         |
-| 77    | IR2-H-16：按「实测 + 20%」收紧，坏基线按没有      | 已有       | `:232 baseline_tightens_limit`（x0-xtask-a：含 6 份坏基线）                                                           |
-| 121   | IR2-H-16：「禁止进包」清单                        | 已有       | `xtask/src/bundle_guard.rs:59 forbidden_paths_match_js_vectors`、`:92 rules_match_js`                                 |
-| 160   | E1-11：只认 msi/_.msi 与 nsis/_-setup.exe         | 已有       | `installer_size.rs:264`                                                                                               |
-| 183   | E1-11：rust.yml / release.yml 出包后跑体积预算    | 待迁·xtask | 工作流锁（同 ciWorkflows）                                                                                            |
-| 193   | F2-17：卸载勾删除数据时补删 %APPDATA%\HearthMate  | 部分       | wp14/r14-xtask-verify `repo_sources_pass_the_source_sections`（F2-17 节），待合入                                     |
-| 206   | IR-D-24：勾删除数据时一并删凭据                   | 待迁·css   | 安装器钩子 `.nsh` 的文本锁；verify 那份没收这一节                                                                     |
-| 240   | IR2-J-16：静默卸载 /DELETEAPPDATA，CI 真跑        | 待迁·xtask | 工作流锁 + 钩子文本                                                                                                   |
-| 271   | E1-16：交叉编译不替开发者接受微软 SDK 许可        | 待迁·xtask | `cross_win.rs:119` 有这条行为（只读 `XWIN_ACCEPT_LICENSE`、不替设），但没用例；`:239 constants_match_js` 只锁许可链接 |
+| TS 行 | TS 用例                                           | 状态       | Rust 落点 / 说明                                                                                        |
+| ----- | ------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------- |
+| 58    | E1-11：WebView2 引导程序随包（embedBootstrapper） | 部分       | wp14/r14-xtask-verify `repo_sources_pass_the_source_sections`（E1-11 节），待合入                       |
+| 62    | E1-11：超上限的挑出来，恰好等于上限放行           | 已有·名    | `installer_size.rs:264 kinds_and_report_text`、`:232 baseline_tightens_limit`                           |
+| 77    | IR2-H-16：按「实测 + 20%」收紧，坏基线按没有      | 已有       | `:232 baseline_tightens_limit`（x0-xtask-a：含 6 份坏基线）                                             |
+| 121   | IR2-H-16：「禁止进包」清单                        | 已有       | `xtask/src/bundle_guard.rs:59 forbidden_paths_match_js_vectors`、`:92 rules_match_js`                   |
+| 160   | E1-11：只认 msi/_.msi 与 nsis/_-setup.exe         | 已有       | `installer_size.rs:264`                                                                                 |
+| 183   | E1-11：rust.yml / release.yml 出包后跑体积预算    | 待迁·xtask | 工作流锁（同 ciWorkflows）                                                                              |
+| 193   | F2-17：卸载勾删除数据时补删 %APPDATA%\HearthMate  | 部分       | wp14/r14-xtask-verify `repo_sources_pass_the_source_sections`（F2-17 节），待合入                       |
+| 206   | IR-D-24：勾删除数据时一并删凭据                   | 待迁·css   | 安装器钩子 `.nsh` 的文本锁；verify 那份没收这一节                                                       |
+| 240   | IR2-J-16：静默卸载 /DELETEAPPDATA，CI 真跑        | 待迁·xtask | 工作流锁 + 钩子文本                                                                                     |
+| 271   | E1-16：交叉编译不替开发者接受微软 SDK 许可        | 已有       | `repo_locks.rs` `cross_build_never_accepts_the_sdk_license`（锁 xtask `cross_win.rs`，JS 版在时一并查） |
 
 #### `mainWindowSwitch.test.ts`（8）→ `xtask/src/main_window.rs` / `build_ui.rs` / `stage_tauri.rs` / hm-app `windows::tests`
 
@@ -471,7 +471,7 @@ U1 = B：不做 S1，r15-del-ovl-ts 直接删开关，这份用例整份随 S2 �
 |                       | 75           | 本仓库门禁零问题、族按代码值域登记                        | 运行期     | `cargo xtask i18n-audit --check`（ci.yml，CI 步骤 1）；族的证据改指 hm-ui / 宿主（r15-xtask-finish）                                                                                     |
 |                       | 97           | IR2-D-15：没有两边都不引用的文案键                        | 运行期     | 同上                                                                                                                                                                                     |
 |                       | 107          | IR-G1c-12：`#[path]` 挂进来的测试文件判为测试             | 已有       | `:848 test_file_rules`                                                                                                                                                                   |
-| `rustLintAttrs`       | 35           | IR-G2-04-r1：工作区开着两条 allow lint，成员 crate 全继承 | 待迁·xtask | 读 `Cargo.toml` / `crates/*/Cargo.toml` 的配置锁；`lint_attrs.rs` 没有。根 Cargo.toml 与 hm-ui Cargo.toml 的注释都写着由这份 TS 锁住                                                     |
+| `rustLintAttrs`       | 35           | IR-G2-04-r1：工作区开着两条 allow lint，成员 crate 全继承 | 已有       | `repo_locks.rs` `workspace_allow_lints_are_on_and_inherited`（另锁 hm-ui 的 lint 表与根逐条相同）；Cargo.toml 注释出处已改                                                               |
 |                       | 72           | r13-xtask ②：扫 crates/ 与 xtask/                         | 已有       | `lint_attrs.rs:478 scan_covers_xtask_but_dead_pub_fn_listing_does_not`                                                                                                                   |
 |                       | 87           | crates 下没有 allow 属性，expect 都写 reason              | 运行期     | `cargo xtask lint-attrs`；clippy 的 `allow_attributes*` 两条 lint 本身                                                                                                                   |
 |                       | 99           | cognitive_complexity 豁免站点 ≤ 基线                      | 运行期     | `lint-attrs` 的 `COGNITIVE_COMPLEXITY_SITE_CAP`；hm-core `cognitive_complexity_expect_sites_do_not_grow_silently` 只数 power.rs                                                          |
@@ -771,7 +771,7 @@ w3-host-skin 逐条 1:1 平移，w3-test-port §2.1 抽查过一半断言。行�
 | `proxyPacHint`         | 32                    | IR2-D-02：代理行内提示 ≤60 字                                      | 待迁·css   |                                                                                                                                                                            |
 |                        | 52                    | IR2-D-02：「更多说明」两语种都在                                   | 待迁·css   |                                                                                                                                                                            |
 |                        | 74                    | IR2-D-02：契约注释与 README 写新口径                               | 待迁·css   | 文案 / 注释锁                                                                                                                                                              |
-|                        | 87                    | IR2-D-02：宿主接了 WinHTTP 逐地址代理回调                          | 待迁·xtask | 读 Rust 源码签名的源码锁，与 TS 无关                                                                                                                                       |
+|                        | 87                    | IR2-D-02：宿主接了 WinHTTP 逐地址代理回调                          | 已有       | `repo_locks.rs` `system_proxy_uses_winhttp`（r15-xtask-finish 迁）                                                                                                         |
 | `cardMarkersShared`    | 10                    | T-11：MARKER_I18N 覆盖全部 TRACKED_MECHANICS，键形状 marker.<机制> | 运行期     | hm-ui 按 `marker.{m.as_str()}` 动态拼键（`overlay/opp/hand.rs:258`、`opp/lists.rs:287`）；i18n-audit 的 `marker.` 动态族按代码值域登记（i18nAudit 75）                     |
 |                        | 15                    | T-11 / O-03：showPossibleCount 是 re-export 非副本                 | 随删       | TS 源码锁                                                                                                                                                                  |
 |                        | 26                    | T-11：不再手拼 `marker.${m}`                                       | 随删       | TS 源码锁（hm-ui 现在就是按机制名拼，口径由 i18n-audit 管）                                                                                                                |
@@ -847,19 +847,20 @@ fix-a / fix-b 的「不修项」不是 P3，不在此列：#136 的热键收起�
 ### 6.2 删 `src/test` 前要先做的事
 
 1. **8 条与 TS 无关的锁**（§0.2）：toolchainConfig 337 / 421 / 529、rustLintAttrs 35、proxyPacHint 87、uiSizeBudget 409、buildManifest 331、installerHardening 271。它们读的是 Rust 源码、`Cargo.toml`、docs 或配置，只是用例写在 TS 里。漏迁就是静默丢锁。
-   - 根 `Cargo.toml` 第 81 / 92 行和 `crates/hm-ui/Cargo.toml` 第 32 行的注释都写着由 `src/test/rustLintAttrs.test.ts` 锁住。迁完后要把注释里的出处一起改掉。
-2. **`src/test/fixtures/ui-size-vectors.json`** 要先搬到 `xtask/fixtures/`（`xtask/src/tasks/ui_size.rs:1282` 读它），规约 §2.1 已列。
+   - **已做**（r15-xtask-finish）：8 条迁成 `xtask/src/repo_locks.rs` 的原生用例，用例名写在 §4 各行。
+   - 根 `Cargo.toml` 第 81 / 92 行和 `crates/hm-ui/Cargo.toml` 第 32 行的注释都写着由 `src/test/rustLintAttrs.test.ts` 锁住。迁完后要把注释里的出处一起改掉（已改，`docs/rust/02` §2 的出处同改）。
+2. **`src/test/fixtures/ui-size-vectors.json`** 要先搬到 `xtask/fixtures/`（`xtask/src/tasks/ui_size.rs:1282` 读它），规约 §2.1 已列。**已搬**（r15-xtask-finish）。
 3. **golden-diff 的 git 端到端**（§4.2 goldenDiffCheck 7 条待迁 + 4 条部分）：原来靠 `scripts/xtask-parity.sh` 两版对跑兜底，de-npm 删 parity 后就没有保护了。建议 r15-xtask-finish 先补 `xtask/tests/golden_diff_audit.rs`。
-4. **test-floor 要先接进 CI**（buildManifest 346 / 382；风险 7）。
+4. **test-floor 要先接进 CI**（buildManifest 346 / 382；风险 7）。任务已实现为 `cargo xtask min-tests`（别名 `test-floor`，下限文件 `xtask/min-tests.json`），接进 CI 归 r15-de-npm。
 
 ### 6.3 xtask 里还写着 npm 的提示文案
 
 de-npm 之后这些提示会指向不存在的命令，建议 r15-xtask-finish 或 r15-de-npm 一并改成 `cargo xtask …`：
 
-- `xtask/src/tasks/notices.rs:591`：「重新生成：npm run notices:third-party」；
+- `xtask/src/tasks/notices.rs:591`：「重新生成：npm run notices:third-party」（已改 `cargo xtask notices`，JS 版同改）；
 - `xtask/src/tasks/stage_tauri.rs:321` / `:379` / `:396`：「先跑 npm run build / build:ui」。`:696` 的用例和 `:766` 的 `constants_match_js` 锚点断言的就是这几句，要同提交改；
-- `xtask/src/tasks/ui_size.rs:1193`：「先 npm run build:ui」；
-- `xtask/src/tasks/cross_win.rs:38` / `:157`：「npm run rust:cross-win」「npm run build && npm run stage:tauri」。
+- `xtask/src/tasks/ui_size.rs:1193`：「先 npm run build:ui」（已改 `cargo xtask build-ui`，JS 版同改）；
+- `xtask/src/tasks/cross_win.rs:38` / `:157`：「npm run rust:cross-win」「npm run build && npm run stage:tauri」（`:38` 已改 `cargo xtask cross-win`；`:157` 查的是 TS 产物树，随 S2 一起改）。
 
 ### 6.4 其它
 

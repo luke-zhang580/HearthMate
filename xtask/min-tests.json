@@ -1,0 +1,27 @@
+{
+  "$comment": "cargo xtask min-tests 的用例数下限（E-13 / IR2-B-11 的 cargo 版，接替 scripts/run-tests.mjs 的 MIN_TESTS / MIN_TEST_FILES）。下限取在 [实测 × 0.95（向下取整）, 实测] 之间（初值取实测本身：r13 / r14 的旧数，r15 之后的用例只多不少，留出增长余量），删 10% 即红；实测超出下限 10% 以上本身即红，按报错把 measured 与下限回写到新实测（编排者按门禁实测回写，实现包不改）。调低必须是一次有意的、写进提交信息的决定。binaries = libtest 打出的 `test result:` 行数（含 doc-tests）。",
+  "suites": [
+    {
+      "name": "workspace",
+      "cargo": ["test", "--locked", "--workspace", "--all-features"],
+      "measured": {
+        "tests": 2686,
+        "binaries": 56,
+        "at": "int/r13 5d086cb2 门禁实测（impl/test-runs/r13/test.log，cargo test --workspace --all-features：56 个 test result 行 / 2686 passed / 9 ignored）"
+      },
+      "minTests": 2686,
+      "minBinaries": 56
+    },
+    {
+      "name": "hm-ui",
+      "cargo": ["test", "--locked", "--manifest-path", "crates/hm-ui/Cargo.toml"],
+      "measured": {
+        "tests": 407,
+        "binaries": 3,
+        "at": "int/r14 9e8cffad hm-ui 原生单测实测（impl/test-runs/r14/ui/test-native.log：3 个 test result 行 / 407 passed）"
+      },
+      "minTests": 407,
+      "minBinaries": 3
+    }
+  ]
+}

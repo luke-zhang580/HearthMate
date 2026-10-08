@@ -3,6 +3,7 @@
 //!
 //! 用法：`cargo xtask <任务> [参数…]`（别名在 `.cargo/config.toml`）；`cargo xtask help` 列出全部任务。
 //! 每个任务与对应的 JS 脚本同输入同退出码、同报错文本（迁移期两版并存，编排者对跑比较；CI 暂不切换）。
+//! 列表末尾几项（min-tests 等）是去 npm 时新加的，没有 JS 版。
 //! 对跑时直接执行构建出的二进制（`cargo run` 自己会往 stderr 打 Compiling / Running 行）。
 
 mod bundle_guard;
@@ -11,6 +12,8 @@ mod js_consts;
 #[cfg(test)]
 mod locks;
 mod main_window;
+#[cfg(test)]
+mod repo_locks;
 mod tasks;
 mod util;
 
@@ -56,7 +59,7 @@ const TASKS: &[Task] = &[
         names: &["versions", "check-versions"],
         run: tasks::versions::run,
         about:
-            "package.json / Cargo 工作区 / tauri.conf 版本一致，--tag（scripts/check-versions.mjs）",
+            "版本一致：Cargo 工作区（真源）/ tauri.conf / Cargo.lock，package.json 在时对拍，--tag（scripts/check-versions.mjs）",
     },
     Task {
         names: &["installer-size", "check-installer-size"],
@@ -121,6 +124,22 @@ const TASKS: &[Task] = &[
         names: &["build-sidecar", "sidecar"],
         run: tasks::build_sidecar::run,
         about: "构建内存侧车 HmReader（scripts/build-sidecar.mjs）",
+    },
+    // r15-xtask-finish：去 npm 之后才有的任务（没有对应的 JS 版）
+    Task {
+        names: &["min-tests", "test-floor"],
+        run: tasks::min_tests::run,
+        about: "cargo 测试用例数下限守卫（xtask/min-tests.json；--check / --run / --log，接替 run-tests.mjs 的 MIN_TESTS）",
+    },
+    Task {
+        names: &["pre-push"],
+        run: tasks::pre_push::run,
+        about: "推送前的 Rust 门禁组合：fmt → clippy（含 hm-ui wasm32）→ lint-attrs → i18n-audit → golden-diff → notices → min-tests；重型步骤经 $HM_HEAVY",
+    },
+    Task {
+        names: &["de-npm-check", "no-npm"],
+        run: tasks::de_npm_check::run,
+        about: "去 npm 判据：受控 *.ts / *.mjs / package*.json / tsconfig*.json 计数与工作流里的 npm 调用（r15 期间预期为红）",
     },
 ];
 

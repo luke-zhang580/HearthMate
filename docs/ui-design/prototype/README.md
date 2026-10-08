@@ -1,15 +1,14 @@
 # HearthMate 高保真原型
 
-按 [`../UI-DESIGN-SPEC.md`](../UI-DESIGN-SPEC.md)（FINAL-SPEC v1.1）画的 12 块画板，装配成一份可切换、可缩放的单文件 HTML。
+按 [`../UI-DESIGN-SPEC.md`](../UI-DESIGN-SPEC.md)（FINAL-SPEC v1.1）画的 12 块画板。
 
-```
-npm run build:prototype      # boards/*.html + 产品 CSS / 图标 → prototype.html
-```
-
-装配完用浏览器打开 `prototype.html`：左侧 rail 切画板，右上角切 0.75×/1×/1.5× 缩放，`↑`/`↓` 翻画板。
+**装配脚本已删除**（2026-10-08，r15 用户裁定 U7，去 npm）：原先 `npm run build:prototype`（`scripts/build-prototype.mjs`）
+把 `boards/*.html` 与产品 CSS / 图标装配成一份可切换、可缩放的单文件 `prototype.html`。去 npm 之后不再保留这条 Node 工具链，
+也不改写成 `cargo xtask`。画板片段仍留在 `boards/`，作为设计稿原件；要看装配效果，从删除前的提交（`git log -- scripts/build-prototype.mjs`）
+取回脚本临时跑一次即可，产物照旧不入版本库。
 
 `prototype.html` 是**装配产物，不入版本库**（2026-09-23，C3-21）：它内嵌产品的 CSS 与图标，产品样式
-每改一次入库的那份就过期一次，却没有任何检查会发现（原先入库 753 KB）。要看原型就现场装配一份。
+每改一次入库的那份就过期一次，却没有任何检查会发现（原先入库 753 KB）。
 
 ## 为什么不是静态图
 

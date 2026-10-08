@@ -8,6 +8,11 @@
 //!
 //! JS 版用 TypeScript 编译器 API 解析 .ts；这里用 `ts_scan` 的词法扫描取同样的字面量与调用
 //! （见该模块头注释）。`DYNAMIC_I18N_FAMILIES` 与 JS 版逐条相同，两边一起改。
+//!
+//! 去 TS 口径（r15-xtask-finish）：动态键族的证据文件改指 hm-ui / 宿主 Rust 源码（TS 文件仍列在前面，
+//! 还在时两者都算），值域改读 hm-contract 的 serde 枚举（TS 常量还在时取并集并对拍）。`src/` 整棵
+//! 删掉之后扫描面只剩 `crates/**/*.rs`，本任务照常可用；届时 TS 扫描段（`ts_scan`、`.ts` / `.html`
+//! 分支）与 FAMILIES 里的 `.ts` 证据由 r15-de-npm 一并清掉。
 
 mod ts_scan;
 
@@ -42,103 +47,265 @@ const CALL_NAMES: [&str; 8] = [
 const TEST_SUPPORT_GATED_FILES: [&str; 1] = ["crates/hm-core/src/test_support.rs"];
 
 type DomainFn = fn(&Path) -> crate::Result<Vec<String>>;
+/// 去 npm 之前的 TS 值域读法：文件不在了返回 `None`（不算错）。
+type TsDomainFn = fn(&Path) -> crate::Result<Option<Vec<String>>>;
 
-/// 动态键族登记（与 JS 版 `DYNAMIC_I18N_FAMILIES` 逐条相同）。`sources` 任一存在即可；
-/// `source_is_list` 只影响 `--json` 里 `source` 写成字符串还是数组。
+/// 动态键族登记（与 JS 版 `DYNAMIC_I18N_FAMILIES` 逐条相同）。
+///
+/// `sources` 是生产代码证据，任一存在即可；r15-xtask-finish 起每族都是「TS 渲染层文件在前、Rust 文件在后」
+/// 的列表（Rust 以 hm-ui 为主，键在宿主 / 契约里拼的指到那里），并且 **Rust 证据至少要有一份在**——
+/// 去 npm 删掉 TS 之后门禁不会因证据全失而红，Rust 证据改名 / 挪走在删 TS 之前就先红。
+/// `domain` 是 Rust 真源的值域读法；`ts_domain` 是同一值域的 TS 读法，TS 文件还在时两边取并集
+///（TS 序在前，与 JS 版输出相同），集合不一致另报一条门禁问题。
 struct Family {
     prefix: &'static str,
     sources: &'static [&'static str],
-    source_is_list: bool,
     keys: Option<&'static [&'static str]>,
     domain: Option<DomainFn>,
+    ts_domain: Option<TsDomainFn>,
 }
 
-const fn fam(prefix: &'static str, source: &'static [&'static str]) -> Family {
-    Family {
-        prefix,
-        sources: source,
-        source_is_list: false,
-        keys: None,
-        domain: None,
-    }
-}
-
-const fn fam_any(prefix: &'static str, sources: &'static [&'static str]) -> Family {
+const fn fam(prefix: &'static str, sources: &'static [&'static str]) -> Family {
     Family {
         prefix,
         sources,
-        source_is_list: true,
         keys: None,
         domain: None,
+        ts_domain: None,
     }
 }
 
-const COUNTER_SOURCES: &[&str] = &[
-    "src/renderer/src/app.ts",
-    "src/renderer/src/settingsCounters.ts",
-];
-
 const FAMILIES: &[Family] = &[
-    fam("arena.synergy.", &["src/shared/overlay/panel.ts"]),
+    fam(
+        "arena.synergy.",
+        &[
+            "src/shared/overlay/panel.ts",
+            "crates/hm-ui/src/pages/arena.rs",
+        ],
+    ),
     Family {
         domain: Some(bg_pool_remaining_doubt_domain),
         ..fam(
             "bg.poolRemainingDoubt.",
-            &["src/renderer/src/overlayBg/pool.ts"],
+            &[
+                "src/renderer/src/overlayBg/pool.ts",
+                "crates/hm-ui/src/overlay/bg/pool.rs",
+            ],
         )
     },
-    fam("class.", &["src/renderer/src/appBuilder.ts"]),
-    fam_any("counter.", COUNTER_SOURCES),
-    fam("counterTip.", &["src/renderer/src/overlayHud.ts"]),
-    fam("ft.", &["src/renderer/src/appDeck.ts"]),
-    fam("grave.pool.", &["src/renderer/src/overlayHud.ts"]),
-    fam("gt.", &["src/renderer/src/appMatches.ts"]),
+    fam(
+        "class.",
+        &[
+            "src/renderer/src/appBuilder.ts",
+            "crates/hm-ui/src/pages/builder.rs",
+        ],
+    ),
+    fam(
+        "counter.",
+        &[
+            "src/renderer/src/app.ts",
+            "src/renderer/src/settingsCounters.ts",
+            "crates/hm-ui/src/overlay/badges.rs",
+            "crates/hm-contract/src/counters_ui.rs",
+        ],
+    ),
+    fam(
+        "counterTip.",
+        &[
+            "src/renderer/src/overlayHud.ts",
+            "crates/hm-core/src/counters/badges.rs",
+        ],
+    ),
+    fam(
+        "ft.",
+        &[
+            "src/renderer/src/appDeck.ts",
+            "crates/hm-ui/src/pages/deck.rs",
+        ],
+    ),
+    fam(
+        "grave.pool.",
+        &[
+            "src/renderer/src/overlayHud.ts",
+            "crates/hm-ui/src/overlay/hud/grave.rs",
+        ],
+    ),
+    fam(
+        "gt.",
+        &[
+            "src/renderer/src/appMatches.ts",
+            "crates/hm-ui/src/pages/matches/table.rs",
+        ],
+    ),
     Family {
         domain: Some(marker_domain),
-        ..fam("marker.", &["src/shared/cardMarkers.ts"])
+        ts_domain: Some(marker_ts_domain),
+        ..fam(
+            "marker.",
+            &[
+                "src/shared/cardMarkers.ts",
+                "crates/hm-ui/src/overlay/opp/hand.rs",
+            ],
+        )
     },
-    fam("modal.", &["src/renderer/src/ui/modal.ts"]),
-    fam("onboard.uiMode.", &["src/renderer/src/app.ts"]),
+    fam(
+        "modal.",
+        &[
+            "src/renderer/src/ui/modal.ts",
+            "crates/hm-ui/src/pages/settings/actions.rs",
+        ],
+    ),
+    fam(
+        "onboard.uiMode.",
+        &[
+            "src/renderer/src/app.ts",
+            "crates/hm-ui/src/pages/onboarding.rs",
+        ],
+    ),
     fam(
         "overlay.unsupported.",
-        &["src/renderer/src/overlayConstructed/deck.ts"],
+        &[
+            "src/renderer/src/overlayConstructed/deck.ts",
+            "crates/hm-core/src/deck_panel.rs",
+        ],
     ),
-    fam("pool.", &["src/renderer/src/overlayConstructed/opp.ts"]),
-    fam("pop.pool_", &["src/renderer/src/shared/cardPop.ts"]),
-    fam("quality.", &["src/renderer/src/shared/cardRow.ts"]),
-    fam("race.", &["src/renderer/src/overlayBg/pool.ts"]),
-    fam("result.", &["src/renderer/src/appMatches.ts"]),
-    fam("scene.", &["src/shared/overlay/panel.ts"]),
-    fam("school.", &["src/renderer/src/overlayHud.ts"]),
-    fam("secretTrig.", &["src/renderer/src/overlayHud.ts"]),
-    fam_any("settings.counter.", COUNTER_SOURCES),
+    fam(
+        "pool.",
+        &[
+            "src/renderer/src/overlayConstructed/opp.ts",
+            "crates/hm-ui/src/overlay/opp/hand.rs",
+        ],
+    ),
+    fam(
+        "pop.pool_",
+        &[
+            "src/renderer/src/shared/cardPop.ts",
+            "crates/hm-ui/src/components/card_zoom.rs",
+        ],
+    ),
+    fam(
+        "quality.",
+        &[
+            "src/renderer/src/shared/cardRow.ts",
+            "crates/hm-ui/src/components/card_row.rs",
+        ],
+    ),
+    fam(
+        "race.",
+        &[
+            "src/renderer/src/overlayBg/pool.ts",
+            "crates/hm-ui/src/pages/arena.rs",
+        ],
+    ),
+    fam(
+        "result.",
+        &[
+            "src/renderer/src/appMatches.ts",
+            "crates/hm-ui/src/pages/matches/table.rs",
+        ],
+    ),
+    fam(
+        "scene.",
+        &[
+            "src/shared/overlay/panel.ts",
+            "crates/hm-ui/src/overlay/deck/waiting.rs",
+        ],
+    ),
+    fam(
+        "school.",
+        &[
+            "src/renderer/src/overlayHud.ts",
+            "crates/hm-core/src/counters/badges.rs",
+        ],
+    ),
+    fam(
+        "secretTrig.",
+        &[
+            "src/renderer/src/overlayHud.ts",
+            "crates/hm-ui/src/overlay/hud/secrets.rs",
+        ],
+    ),
+    fam(
+        "settings.counter.",
+        &[
+            "src/renderer/src/app.ts",
+            "src/renderer/src/settingsCounters.ts",
+            "crates/hm-ui/src/pages/settings/counters.rs",
+            "crates/hm-contract/src/counters_ui.rs",
+        ],
+    ),
     fam(
         "settings.hsPath.reject.",
-        &["src/renderer/src/appSettings.ts"],
+        &[
+            "src/renderer/src/appSettings.ts",
+            "crates/hm-ui/src/pages/settings/actions.rs",
+        ],
     ),
     Family {
         domain: Some(rank_tier_domain),
-        ..fam("rank.", &["src/renderer/src/ui/rankText.ts"])
+        ts_domain: Some(rank_tier_ts_domain),
+        ..fam(
+            "rank.",
+            &[
+                "src/renderer/src/ui/rankText.ts",
+                "crates/hm-ui/src/pages/matches/trend.rs",
+            ],
+        )
     },
     Family {
         keys: Some(&["skin.badExt", "skin.empty", "skin.tooBig"]),
-        ..fam("skin.", &["src/renderer/src/appSettings.ts"])
+        ..fam(
+            "skin.",
+            &[
+                "src/renderer/src/appSettings.ts",
+                "crates/hm-ui/src/pages/settings/actions.rs",
+            ],
+        )
     },
     Family {
         domain: Some(skin_issue_domain),
-        ..fam("skin.issue.", &["src/renderer/src/appSettings.ts"])
+        ts_domain: Some(skin_issue_ts_domain),
+        ..fam(
+            "skin.issue.",
+            &[
+                "src/renderer/src/appSettings.ts",
+                "crates/hm-ui/src/pages/settings/skin.rs",
+            ],
+        )
     },
-    fam("skin.preset.", &["src/renderer/src/appSettings.ts"]),
+    fam(
+        "skin.preset.",
+        &[
+            "src/renderer/src/appSettings.ts",
+            "crates/hm-ui/src/pages/settings/skin/gallery.rs",
+        ],
+    ),
     // TS 卡组库按字面量引用；hm-ui 卡组库按 `format!("slice.{value}")` 拼（r13 起 hm-ui 计入引用来源）
     fam("slice.", &["crates/hm-ui/src/pages/decklib/model.rs"]),
-    fam("status.catchup.", &["src/renderer/src/app.ts"]),
-    fam("status.store.", &["src/renderer/src/app.ts"]),
-    fam("tools.", &["src/renderer/src/overlay.ts"]),
+    fam(
+        "status.catchup.",
+        &[
+            "src/renderer/src/app.ts",
+            "crates/hm-app/src/status_page.rs",
+        ],
+    ),
+    fam(
+        "status.store.",
+        &[
+            "src/renderer/src/app.ts",
+            "crates/hm-app/src/status_page.rs",
+        ],
+    ),
+    fam(
+        "tools.",
+        &[
+            "src/renderer/src/overlay.ts",
+            "crates/hm-ui/src/overlay/tools.rs",
+        ],
+    ),
 ];
 
 static QUOTED_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"'([^']+)'"));
-static BG_DOUBT_RE: LazyLock<Regex> =
-    LazyLock::new(|| util::js_re(r"enum BgPoolRemainingDoubt \{([\s\S]*?)\n\}"));
 static RENAME_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r#"rename<ws>*=<ws>*"([^"]+)""#));
 static TS_TEST_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"\.test\.[cm]?[jt]s$"));
 static BLOCK_COMMENT_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"(?s)/\*.*?\*/"));
@@ -163,38 +330,35 @@ fn group1<'h>(re: &Regex, text: &'h str) -> Vec<&'h str> {
         .collect()
 }
 
-/// 从一段源码里取 `NAME = [ 'a', 'b' ] as const` 的字符串字面量（值域读法的公共部分）。
-fn const_string_array(root: &Path, file: &str, name: &str) -> crate::Result<Vec<String>> {
-    let text = util::read_text(&root.join(file))?;
+/// 从一段 TS 源码里取 `NAME = [ 'a', 'b' ] as const` 的字符串字面量（TS 值域读法的公共部分）。
+/// 文件不在（去 npm 之后）返回 `None`。
+fn ts_const_string_array(
+    root: &Path,
+    file: &str,
+    name: &str,
+) -> crate::Result<Option<Vec<String>>> {
+    let path = root.join(file);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let text = util::read_text(&path)?;
     let re = util::js_re(&format!(r"{name}<ws>*=<ws>*\[([\s\S]*?)\]"));
     let Some(body) = re.captures(&text).and_then(|c| c.get(1)) else {
-        return Ok(Vec::new());
+        return Ok(Some(Vec::new()));
     };
-    Ok(group1(&QUOTED_RE, body.as_str())
-        .into_iter()
-        .map(String::from)
-        .collect())
+    Ok(Some(
+        group1(&QUOTED_RE, body.as_str())
+            .into_iter()
+            .map(String::from)
+            .collect(),
+    ))
 }
 
-/// rank.<tier>：shared/matches.RANK_TIERS
-fn rank_tier_domain(root: &Path) -> crate::Result<Vec<String>> {
-    const_string_array(root, "src/shared/matches.ts", "RANK_TIERS")
-}
-
-/// skin.issue.<code>：shared/skin.SKIN_ISSUE_CODES
-fn skin_issue_domain(root: &Path) -> crate::Result<Vec<String>> {
-    const_string_array(root, "src/shared/skin.ts", "SKIN_ISSUE_CODES")
-}
-
-/// marker.<mechanic>：shared/cardMarkers.TRACKED_MECHANICS（IR-G1c-12）
-fn marker_domain(root: &Path) -> crate::Result<Vec<String>> {
-    const_string_array(root, "src/shared/cardMarkers.ts", "TRACKED_MECHANICS")
-}
-
-/// bg.poolRemainingDoubt.<v>：hm-contract 里 `enum BgPoolRemainingDoubt` 的 serde rename 值域。
-fn bg_pool_remaining_doubt_domain(root: &Path) -> crate::Result<Vec<String>> {
-    let text = util::read_text(&root.join("crates/hm-contract/src/types.rs"))?;
-    let body = BG_DOUBT_RE
+/// Rust 真源的值域：`enum NAME { … }`（到行首 `}`）里各变体的 serde `rename` 值，按声明序。
+fn serde_enum_renames(root: &Path, file: &str, name: &str) -> crate::Result<Vec<String>> {
+    let text = util::read_text(&root.join(file))?;
+    let re = util::js_re(&format!(r"enum {name} \{{([\s\S]*?)\n\}}"));
+    let body = re
         .captures(&text)
         .and_then(|c| c.get(1))
         .map_or("", |m| m.as_str());
@@ -202,6 +366,73 @@ fn bg_pool_remaining_doubt_domain(root: &Path) -> crate::Result<Vec<String>> {
         .into_iter()
         .map(String::from)
         .collect())
+}
+
+/// rank.<tier>：hm-contract `RankTier`（线上字面量与 locales 的 `rank.<tier>` 同名）
+fn rank_tier_domain(root: &Path) -> crate::Result<Vec<String>> {
+    serde_enum_renames(root, "crates/hm-contract/src/types.rs", "RankTier")
+}
+
+/// rank.<tier> 的 TS 读法：shared/matches.RANK_TIERS
+fn rank_tier_ts_domain(root: &Path) -> crate::Result<Option<Vec<String>>> {
+    ts_const_string_array(root, "src/shared/matches.ts", "RANK_TIERS")
+}
+
+/// skin.issue.<code>：hm-contract `SkinIssueCode`（`SKIN_ISSUE_CODES` 是全集）
+fn skin_issue_domain(root: &Path) -> crate::Result<Vec<String>> {
+    serde_enum_renames(root, "crates/hm-contract/src/skin.rs", "SkinIssueCode")
+}
+
+/// skin.issue.<code> 的 TS 读法：shared/skin.SKIN_ISSUE_CODES
+fn skin_issue_ts_domain(root: &Path) -> crate::Result<Option<Vec<String>>> {
+    ts_const_string_array(root, "src/shared/skin.ts", "SKIN_ISSUE_CODES")
+}
+
+/// marker.<mechanic>：hm-contract `TrackedMechanic`（IR-G1c-12；`TRACKED_MECHANICS` 与它同序同集）
+fn marker_domain(root: &Path) -> crate::Result<Vec<String>> {
+    serde_enum_renames(root, "crates/hm-contract/src/types.rs", "TrackedMechanic")
+}
+
+/// marker.<mechanic> 的 TS 读法：shared/cardMarkers.TRACKED_MECHANICS
+fn marker_ts_domain(root: &Path) -> crate::Result<Option<Vec<String>>> {
+    ts_const_string_array(root, "src/shared/cardMarkers.ts", "TRACKED_MECHANICS")
+}
+
+/// bg.poolRemainingDoubt.<v>：hm-contract 里 `enum BgPoolRemainingDoubt` 的 serde rename 值域。
+fn bg_pool_remaining_doubt_domain(root: &Path) -> crate::Result<Vec<String>> {
+    serde_enum_renames(
+        root,
+        "crates/hm-contract/src/types.rs",
+        "BgPoolRemainingDoubt",
+    )
+}
+
+/// TS 值域（还在时）与 Rust 值域取并集：TS 序在前（与 JS 版逐值相同），Rust 独有的追加在后。
+/// 两边集合不一致时第二项给出门禁问题。
+fn merge_domains(
+    prefix: &str,
+    ts: Option<Vec<String>>,
+    rust: Vec<String>,
+) -> (Vec<String>, Option<String>) {
+    let Some(ts) = ts else {
+        return (rust, None);
+    };
+    let only_ts: Vec<&str> = ts
+        .iter()
+        .filter(|v| !rust.contains(v))
+        .map(String::as_str)
+        .collect();
+    let only_rust: Vec<String> = rust.iter().filter(|v| !ts.contains(v)).cloned().collect();
+    let drift = (!only_ts.is_empty() || !only_rust.is_empty()).then(|| {
+        format!(
+            "{prefix}: 值域 TS 与 Rust 不一致（只在 TS：{}；只在 Rust：{}）",
+            only_ts.join(", "),
+            only_rust.join(", ")
+        )
+    });
+    let mut merged = ts;
+    merged.extend(only_rust);
+    (merged, drift)
 }
 
 /// 整份文件都算测试代码的路径（相对仓库根，`/` 分隔）。
@@ -494,6 +725,15 @@ fn source_files(root: &Path) -> crate::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+/// 族证据里的 Rust 文件（不是 TS 的那几份）。
+fn rust_sources(family: &Family) -> impl Iterator<Item = &'static str> {
+    family
+        .sources
+        .iter()
+        .copied()
+        .filter(|s| !s.ends_with(".ts"))
+}
+
 fn family_reports(
     root: &Path,
     zh_keys: &[String],
@@ -514,6 +754,12 @@ fn family_reports(
                 family.prefix,
                 family.sources.join(" / ")
             ));
+        } else if !rust_sources(family).any(|s| root.join(s).exists()) {
+            invalid.push(format!(
+                "{}: Rust 证据都不存在 {}",
+                family.prefix,
+                rust_sources(family).collect::<Vec<_>>().join(" / ")
+            ));
         }
         if keys.is_empty() {
             invalid.push(format!("{}: locales 中没有匹配键", family.prefix));
@@ -533,17 +779,18 @@ fn family_reports(
             ));
         }
         if let Some(domain) = family.domain {
+            let ts = match family.ts_domain {
+                Some(read) => read(root)?,
+                None => None,
+            };
+            let (values, drift) = merge_domains(family.prefix, ts, domain(root)?);
+            invalid.extend(drift);
             // 子族（skin.issue. 挂在 skin. 之下）的键不算父族的
-            invalid.extend(family_domain_problems(family.prefix, &domain(root)?, &keys));
+            invalid.extend(family_domain_problems(family.prefix, &values, &keys));
         }
-        let source = if family.source_is_list {
-            json!(family.sources)
-        } else {
-            json!(family.sources.first().copied().unwrap_or(""))
-        };
         reports.push(FamilyReport {
             prefix: family.prefix,
-            source,
+            source: json!(family.sources),
             keys,
         });
     }
@@ -742,8 +989,8 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
 mod tests {
     use super::*;
 
-    /// r13-xtask ③：复数类别、显式登记的测试文件、动态键族登记表与 JS 版逐条相同（前缀、证据文件、
-    /// 证据是否写成候选列表、收窄的键、是否有值域读法；值域读法本身各有用例）。
+    /// r13-xtask ③：复数类别、显式登记的测试文件、动态键族登记表与 JS 版逐条相同（前缀、证据文件列表、
+    /// 收窄的键、是否有值域读法；值域读法本身各有用例）。
     #[test]
     fn constants_match_js() {
         use crate::js_consts;
@@ -761,17 +1008,19 @@ mod tests {
         for (object, fam) in objects.iter().zip(FAMILIES) {
             let prefix = js_consts::field_string(object, "prefix");
             assert_eq!(prefix.as_deref(), Some(fam.prefix), "{object}");
-            let (sources, is_list) = match js_consts::field_list(object, "source") {
-                Some(list) => (list, true),
-                None => (
-                    js_consts::field_string(object, "source")
-                        .into_iter()
-                        .collect(),
-                    false,
+            // r15-xtask-finish：每族的证据都写成列表（TS 在前、Rust 在后）
+            assert_eq!(
+                js_consts::field_list(object, "source").as_deref(),
+                Some(
+                    fam.sources
+                        .iter()
+                        .map(|s| (*s).to_string())
+                        .collect::<Vec<_>>()
+                        .as_slice()
                 ),
-            };
-            assert_eq!(sources, fam.sources, "{} 的 source", fam.prefix);
-            assert_eq!(is_list, fam.source_is_list, "{} 的 source 形状", fam.prefix);
+                "{} 的 source",
+                fam.prefix
+            );
             assert_eq!(
                 js_consts::field_list(object, "keys"),
                 fam.keys
@@ -858,6 +1107,74 @@ mod tests {
         }
         assert!(!is_test_file("crates/hm-app/src/stores.rs"));
         assert!(!is_test_file("crates/hm-core/src/markers.rs"));
+    }
+
+    /// r15-xtask-finish：每族都有至少一份 Rust 证据（hm-ui 为主），删 TS 之后门禁不会因证据全失而红。
+    #[test]
+    fn every_family_has_rust_evidence_on_disk() {
+        let root = util::repo_root().unwrap();
+        for family in FAMILIES {
+            let rust: Vec<&str> = rust_sources(family).collect();
+            assert!(!rust.is_empty(), "{} 没有 Rust 证据", family.prefix);
+            assert!(
+                rust.iter().any(|s| root.join(s).is_file()),
+                "{} 的 Rust 证据都不在：{}",
+                family.prefix,
+                rust.join(" / ")
+            );
+            // 列表里 TS 在前、Rust 在后（删 TS 时整段裁掉前缀即可）
+            let first_rust = family.sources.iter().position(|s| !s.ends_with(".ts"));
+            assert!(
+                family.sources[first_rust.unwrap()..]
+                    .iter()
+                    .all(|s| !s.ends_with(".ts")),
+                "{} 的证据顺序",
+                family.prefix
+            );
+        }
+    }
+
+    /// r15-xtask-finish：值域改读 hm-contract 的 serde 枚举（不依赖 TS），TS 还在时与它取并集并对拍。
+    #[test]
+    fn domains_read_rust_enums_and_merge_with_ts() {
+        let root = util::repo_root().unwrap();
+        assert_eq!(
+            rank_tier_domain(&root).unwrap(),
+            ["bronze", "silver", "gold", "platinum", "diamond"]
+        );
+        assert_eq!(skin_issue_domain(&root).unwrap().len(), 19);
+        let markers = marker_domain(&root).unwrap();
+        assert_eq!(markers.len(), 18);
+        assert_eq!(markers.first().map(String::as_str), Some("TAUNT"));
+        assert_eq!(bg_pool_remaining_doubt_domain(&root).unwrap(), ["duo"]);
+        // TS 文件还在时与 Rust 同序同集（仓库实物）
+        for (ts, rust) in [
+            (rank_tier_ts_domain(&root), rank_tier_domain(&root)),
+            (skin_issue_ts_domain(&root), skin_issue_domain(&root)),
+            (marker_ts_domain(&root), marker_domain(&root)),
+        ] {
+            if let Some(ts) = ts.unwrap() {
+                assert_eq!(ts, rust.unwrap());
+            }
+        }
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(merge_domains("x.", None, s(&["a"])), (s(&["a"]), None));
+        assert_eq!(
+            merge_domains("x.", Some(s(&["b", "a"])), s(&["a", "b"])),
+            (s(&["b", "a"]), None)
+        );
+        assert_eq!(
+            merge_domains("x.", Some(s(&["a", "t"])), s(&["a", "r"])),
+            (
+                s(&["a", "t", "r"]),
+                Some("x.: 值域 TS 与 Rust 不一致（只在 TS：t；只在 Rust：r）".to_string())
+            )
+        );
+        // TS 文件不在：读法返回 None，不算错
+        assert_eq!(
+            ts_const_string_array(&root, "src/shared/__gone__.ts", "X").unwrap(),
+            None
+        );
     }
 
     #[test]

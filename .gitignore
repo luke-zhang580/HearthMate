@@ -14,7 +14,8 @@ coverage/
 crates/*/target/
 # 旧 ts-rs 对照件目录：D-1 起生成物入库在 src/shared/contract/，这条留着挡旧检出的残留
 src/shared/generated/
-# 高保真原型的装配产物（npm run build:prototype，C3-21）：依赖产品 CSS，入库即必然过期
+# 高保真原型的旧装配产物（C3-21；装配脚本 build-prototype.mjs 已于 2026-10-08 按 U7 删除）：留着这条，
+# 免得本地残留的旧产物被误提交
 docs/ui-design/prototype/prototype.html
 # tauri-build 生成的 capability JSON Schema（每次构建重算）
 crates/hm-app/gen/

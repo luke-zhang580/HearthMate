@@ -704,7 +704,7 @@ function main(argv) {
   }
 
   if (!fs.existsSync(distPath) || !fs.statSync(distPath).isDirectory()) {
-    console.error(`${TAG} 产物目录不存在：${distShown}（先 npm run build:ui）`);
+    console.error(`${TAG} 产物目录不存在：${distShown}（先 cargo xtask build-ui）`);
     console.error(`${TAG} 不通过：${errors + 1} 项`);
     return 1;
   }

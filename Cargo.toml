@@ -78,7 +78,7 @@ unwrap_used = "deny"
 # 目前是 2（`power.rs` 的 `handle_power` 43/40 与另一处 42/40），新增第 3 处必须同时把这条
 # 注释和 `hm-core::log::power::tests::cognitive_complexity_expect_sites_do_not_grow_silently`
 # 的上限一起改，不能只在源码里悄悄多加一个 `#[expect]`。IR-G2-04-r1：该用例只数 power.rs，
-# 全工作区的站点数由 `src/test/rustLintAttrs.test.ts` 数（上限同为 2），两处上限一起改。
+# 全工作区的站点数由 `cargo xtask lint-attrs`（`COGNITIVE_COMPLEXITY_SITE_CAP`）数（上限同为 2），两处上限一起改。
 cognitive_complexity = "warn"
 # IR-G2-04：C3-10 之后当天就有 4 处 `#[allow]` 回流（1 处属 pedantic 从未开启的死注解，已删；
 # 其余 3 处已改 `#[expect(…, reason)]`）。IR-G2-04-r1 起由下面两条 lint 拦回流（门禁 `-D warnings`，
@@ -89,8 +89,9 @@ cognitive_complexity = "warn"
 # 平台占位的写法：`pub` 项经 `pub mod` 对外可达，`dead_code` / `unused_imports` 本就不报，不加
 # 任何属性；只在 Windows 实现与测试里用的私有 helper 用 `#[cfg(any(windows, test))]` 只在那里编译。
 # 不要写 `#[cfg_attr(not(windows), expect(dead_code, …))]`：`--all-targets` 的测试构建里 helper
-# 被用例用到、期望落空，Linux clippy 会红。源码守卫 `src/test/rustLintAttrs.test.ts` 另扫全部
-# `crates/**/*.rs`（含 clippy 看不到的其它平台 cfg 分支），并锁住这两条 lint 仍在本表。
+# 被用例用到、期望落空，Linux clippy 会红。源码守卫 `cargo xtask lint-attrs` 另扫全部
+# `crates/**/*.rs`（含 clippy 看不到的其它平台 cfg 分支）；这两条 lint 仍在本表、成员全部继承由
+# xtask 用例 `repo_locks::workspace_allow_lints_are_on_and_inherited` 锁住（r15 从 rustLintAttrs.test.ts 迁来）。
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
 # 每个 unsafe 块紧挨一条 `// SAFETY:` 写明前置条件（IR-G3-08）：C3-11 只给 hm-memory 开了这条，

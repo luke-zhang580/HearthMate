@@ -21,66 +21,154 @@ const rel = (file) => path.relative(projectRoot, file).replaceAll('\\', '/');
  * 动态键必须在这里显式登记。prefix 是稳定的字面前缀；keys 仅用于前缀过宽、但动态值域
  * 已被 IPC / 枚举收窄的情况。source 是生产代码证据，门禁会验证文件仍存在。
  *
+ * r15-xtask-finish（去 npm 铺路）：source 一律写成「TS 渲染层文件在前、Rust 文件在后」的列表，
+ * 任一存在即可；另要求 **Rust 证据至少有一份在**（hm-ui 为主，键在宿主 / 契约里拼的指到那里）——
+ * 删掉 TS 之后门禁不会因证据全失而红，Rust 证据改名 / 挪走在删 TS 之前就先红。
+ * xtask 版（`xtask/src/tasks/i18n_audit.rs` 的 FAMILIES）逐条相同，由它的 constants_match_js 锁住。
+ *
  * domain（可选，C2-18）：值域可枚举的族给出「代码里的值域」读法，门禁对拍两件事——值域里的
  * 每个值都有键（漏译即红），族里的每个键都在值域里（`.one` 等复数变体按基键算；多出来的是孤儿）。
- * 此前只要求「locales 里至少有一个同前缀的键」，值域漏一个也看不出来。
+ * 此前只要求「locales 里至少有一个同前缀的键」，值域漏一个也看不出来。本脚本读 TS 一侧的值域；
+ * xtask 版读 hm-contract 的 serde 枚举，TS 还在时两边取并集并对拍。
  */
 export const DYNAMIC_I18N_FAMILIES = [
-  { prefix: 'arena.synergy.', source: 'src/shared/overlay/panel.ts' },
+  {
+    prefix: 'arena.synergy.',
+    source: ['src/shared/overlay/panel.ts', 'crates/hm-ui/src/pages/arena.rs'],
+  },
   {
     prefix: 'bg.poolRemainingDoubt.',
-    source: 'src/renderer/src/overlayBg/pool.ts',
+    source: ['src/renderer/src/overlayBg/pool.ts', 'crates/hm-ui/src/overlay/bg/pool.rs'],
     domain: bgPoolRemainingDoubtDomain,
   },
-  { prefix: 'class.', source: 'src/renderer/src/appBuilder.ts' },
+  {
+    prefix: 'class.',
+    source: ['src/renderer/src/appBuilder.ts', 'crates/hm-ui/src/pages/builder.rs'],
+  },
   // r5-ui 把计数器表从 app.ts 搬到了 settingsCounters.ts；两边并行开发期间用「任一存在
-  // 即可」的候选列表（见上面 source 校验逻辑），不用卡着搬迁提交同步这一行。
+  // 即可」的候选列表（见下面 source 校验逻辑），不用卡着搬迁提交同步这一行。
   {
     prefix: 'counter.',
-    source: ['src/renderer/src/app.ts', 'src/renderer/src/settingsCounters.ts'],
+    source: [
+      'src/renderer/src/app.ts',
+      'src/renderer/src/settingsCounters.ts',
+      'crates/hm-ui/src/overlay/badges.rs',
+      'crates/hm-contract/src/counters_ui.rs',
+    ],
   },
-  { prefix: 'counterTip.', source: 'src/renderer/src/overlayHud.ts' },
-  { prefix: 'ft.', source: 'src/renderer/src/appDeck.ts' },
-  { prefix: 'grave.pool.', source: 'src/renderer/src/overlayHud.ts' },
-  { prefix: 'gt.', source: 'src/renderer/src/appMatches.ts' },
+  {
+    prefix: 'counterTip.',
+    source: ['src/renderer/src/overlayHud.ts', 'crates/hm-core/src/counters/badges.rs'],
+  },
+  { prefix: 'ft.', source: ['src/renderer/src/appDeck.ts', 'crates/hm-ui/src/pages/deck.rs'] },
+  {
+    prefix: 'grave.pool.',
+    source: ['src/renderer/src/overlayHud.ts', 'crates/hm-ui/src/overlay/hud/grave.rs'],
+  },
+  {
+    prefix: 'gt.',
+    source: ['src/renderer/src/appMatches.ts', 'crates/hm-ui/src/pages/matches/table.rs'],
+  },
   {
     // IR-G1c-12：此前 source 登记的是 crates/hm-core/src/markers.rs——那是 TrackedMechanic
     // 枚举定义在 Rust 单源的说明文件，里面从来没有 `marker.` 字面量构造，门禁只查「source
     // 文件存在」，从不检查它是否真的构造过这个前缀，这条登记一直是错的也没被发现过。
-    // 真正构造 `marker.${TrackedMechanic}` 字典的是 shared/cardMarkers.ts 的 MARKER_I18N。
+    // 真正构造 `marker.${TrackedMechanic}` 字典的是 shared/cardMarkers.ts 的 MARKER_I18N；
+    // hm-ui 按 `format!("marker.{}", m.as_str())` 拼（overlay/opp/hand.rs）。
     prefix: 'marker.',
-    source: 'src/shared/cardMarkers.ts',
+    source: ['src/shared/cardMarkers.ts', 'crates/hm-ui/src/overlay/opp/hand.rs'],
     domain: markerDomain,
   },
-  { prefix: 'modal.', source: 'src/renderer/src/ui/modal.ts' },
-  { prefix: 'onboard.uiMode.', source: 'src/renderer/src/app.ts' },
-  { prefix: 'overlay.unsupported.', source: 'src/renderer/src/overlayConstructed/deck.ts' },
-  { prefix: 'pool.', source: 'src/renderer/src/overlayConstructed/opp.ts' },
-  { prefix: 'pop.pool_', source: 'src/renderer/src/shared/cardPop.ts' },
-  { prefix: 'quality.', source: 'src/renderer/src/shared/cardRow.ts' },
-  { prefix: 'race.', source: 'src/renderer/src/overlayBg/pool.ts' },
-  { prefix: 'result.', source: 'src/renderer/src/appMatches.ts' },
-  { prefix: 'scene.', source: 'src/shared/overlay/panel.ts' },
-  { prefix: 'school.', source: 'src/renderer/src/overlayHud.ts' },
-  { prefix: 'secretTrig.', source: 'src/renderer/src/overlayHud.ts' },
+  {
+    prefix: 'modal.',
+    source: ['src/renderer/src/ui/modal.ts', 'crates/hm-ui/src/pages/settings/actions.rs'],
+  },
+  {
+    prefix: 'onboard.uiMode.',
+    source: ['src/renderer/src/app.ts', 'crates/hm-ui/src/pages/onboarding.rs'],
+  },
+  {
+    prefix: 'overlay.unsupported.',
+    source: ['src/renderer/src/overlayConstructed/deck.ts', 'crates/hm-core/src/deck_panel.rs'],
+  },
+  {
+    prefix: 'pool.',
+    source: ['src/renderer/src/overlayConstructed/opp.ts', 'crates/hm-ui/src/overlay/opp/hand.rs'],
+  },
+  {
+    prefix: 'pop.pool_',
+    source: ['src/renderer/src/shared/cardPop.ts', 'crates/hm-ui/src/components/card_zoom.rs'],
+  },
+  {
+    prefix: 'quality.',
+    source: ['src/renderer/src/shared/cardRow.ts', 'crates/hm-ui/src/components/card_row.rs'],
+  },
+  {
+    prefix: 'race.',
+    source: ['src/renderer/src/overlayBg/pool.ts', 'crates/hm-ui/src/pages/arena.rs'],
+  },
+  {
+    prefix: 'result.',
+    source: ['src/renderer/src/appMatches.ts', 'crates/hm-ui/src/pages/matches/table.rs'],
+  },
+  {
+    prefix: 'scene.',
+    source: ['src/shared/overlay/panel.ts', 'crates/hm-ui/src/overlay/deck/waiting.rs'],
+  },
+  {
+    prefix: 'school.',
+    source: ['src/renderer/src/overlayHud.ts', 'crates/hm-core/src/counters/badges.rs'],
+  },
+  {
+    prefix: 'secretTrig.',
+    source: ['src/renderer/src/overlayHud.ts', 'crates/hm-ui/src/overlay/hud/secrets.rs'],
+  },
   {
     prefix: 'settings.counter.',
-    source: ['src/renderer/src/app.ts', 'src/renderer/src/settingsCounters.ts'],
+    source: [
+      'src/renderer/src/app.ts',
+      'src/renderer/src/settingsCounters.ts',
+      'crates/hm-ui/src/pages/settings/counters.rs',
+      'crates/hm-contract/src/counters_ui.rs',
+    ],
   },
-  { prefix: 'settings.hsPath.reject.', source: 'src/renderer/src/appSettings.ts' },
-  { prefix: 'rank.', source: 'src/renderer/src/ui/rankText.ts', domain: rankTierDomain },
+  {
+    prefix: 'settings.hsPath.reject.',
+    source: ['src/renderer/src/appSettings.ts', 'crates/hm-ui/src/pages/settings/actions.rs'],
+  },
+  {
+    prefix: 'rank.',
+    source: ['src/renderer/src/ui/rankText.ts', 'crates/hm-ui/src/pages/matches/trend.rs'],
+    domain: rankTierDomain,
+  },
   {
     prefix: 'skin.',
     keys: ['skin.badExt', 'skin.empty', 'skin.tooBig'],
-    source: 'src/renderer/src/appSettings.ts',
+    source: ['src/renderer/src/appSettings.ts', 'crates/hm-ui/src/pages/settings/actions.rs'],
   },
-  { prefix: 'skin.issue.', source: 'src/renderer/src/appSettings.ts', domain: skinIssueDomain },
-  { prefix: 'skin.preset.', source: 'src/renderer/src/appSettings.ts' },
+  {
+    prefix: 'skin.issue.',
+    source: ['src/renderer/src/appSettings.ts', 'crates/hm-ui/src/pages/settings/skin.rs'],
+    domain: skinIssueDomain,
+  },
+  {
+    prefix: 'skin.preset.',
+    source: ['src/renderer/src/appSettings.ts', 'crates/hm-ui/src/pages/settings/skin/gallery.rs'],
+  },
   // TS 卡组库按字面量引用；hm-ui 卡组库按 `format!("slice.{value}")` 拼（r13 起 hm-ui 计入引用来源）
-  { prefix: 'slice.', source: 'crates/hm-ui/src/pages/decklib/model.rs' },
-  { prefix: 'status.catchup.', source: 'src/renderer/src/app.ts' },
-  { prefix: 'status.store.', source: 'src/renderer/src/app.ts' },
-  { prefix: 'tools.', source: 'src/renderer/src/overlay.ts' },
+  { prefix: 'slice.', source: ['crates/hm-ui/src/pages/decklib/model.rs'] },
+  {
+    prefix: 'status.catchup.',
+    source: ['src/renderer/src/app.ts', 'crates/hm-app/src/status_page.rs'],
+  },
+  {
+    prefix: 'status.store.',
+    source: ['src/renderer/src/app.ts', 'crates/hm-app/src/status_page.rs'],
+  },
+  {
+    prefix: 'tools.',
+    source: ['src/renderer/src/overlay.ts', 'crates/hm-ui/src/overlay/tools.rs'],
+  },
 ];
 
 /** 从一段源码里取 `NAME = [ 'a', 'b' ] as const` 的字符串字面量（值域读法的公共部分） */
@@ -392,9 +480,13 @@ export function analyzeI18n() {
     // 分工重排时（如某族的构造代码从一个文件搬到新文件），改成数组能让门禁在新旧两种
     // 布局下都不红，不用卡着某一次具体的搬迁提交才能同步。
     const sources = Array.isArray(family.source) ? family.source : [family.source];
+    const rustSources = sources.filter((s) => !s.endsWith('.ts'));
     const keys = familyKeys(family, zhKeys);
     if (!sources.some((s) => existsSync(path.join(projectRoot, s))))
       invalidFamilies.push(`${family.prefix}: source 都不存在 ${sources.join(' / ')}`);
+    // r15-xtask-finish：去 npm 之后只剩 Rust 证据，现在就要求它在
+    else if (!rustSources.some((s) => existsSync(path.join(projectRoot, s))))
+      invalidFamilies.push(`${family.prefix}: Rust 证据都不存在 ${rustSources.join(' / ')}`);
     if (keys.length === 0) invalidFamilies.push(`${family.prefix}: locales 中没有匹配键`);
     if (family.keys) {
       const missing = family.keys.filter((key) => !localeKeySet.has(key));
