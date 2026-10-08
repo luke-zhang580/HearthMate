@@ -19,7 +19,7 @@ mod hand_markers;
 mod mulligan;
 
 pub(crate) use hand_markers::OppHandMarkers;
-pub(crate) use mulligan::{mulligan_avoid_rects, MulliganStage};
+pub(crate) use mulligan::MulliganStage;
 
 use leptos::prelude::*;
 

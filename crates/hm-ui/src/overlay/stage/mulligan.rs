@@ -16,10 +16,7 @@ use super::{install_stage_style, sticky, StageStyle, STAGE_MARGIN};
 use crate::i18n::Tr;
 use crate::overlay::ctx::{use_overlay, OverlayCtx};
 use crate::overlay::drag::{bind_stage_drag, StageKey};
-use crate::overlay::geometry::{
-    arena_draft_stage_pos, arena_draft_stage_rect, mulligan_stats_rects, overlay_stage_scale,
-    MulliganRectsInput, Rect, Xy,
-};
+use crate::overlay::geometry::{arena_draft_stage_pos, arena_draft_stage_rect, overlay_stage_scale};
 use crate::overlay::layout::{use_viewport, Viewport};
 use crate::ui_text;
 
@@ -53,50 +50,6 @@ fn stage_style(ctx: OverlayCtx, vp: Viewport) -> Option<StageStyle> {
             // 格内字号 = 字号倍率 × 悬浮层大小（IR2-F-18）；舞台几何仍按 vh 对位游戏换牌卡
             let font_scale = overlay_stage_scale(s.overlay_font_scale, s.overlay_scale);
             StageStyle::new("--mulligan-font-scale", font_scale, true, &rect, pos)
-        })
-    })
-}
-
-/// 留牌期评分格在屏上的估算矩形（TS `mulliganAvoidRects`，IR2-F-04）：给 w4-frame 的面板避让用——压到评分格的
-/// 面板本帧把上缘挪到评分格下方。舞台不出 / 独立面板窗时为空。
-///
-/// `held`：舞台正被拖着、或刚松手还没回显时拖柄引擎自己记的舞台左上角（TS `isPointerHeld` 时取
-/// `offsetLeft / offsetTop`、`resolvePendingPos` 的提交值）；`None` 时按设置值落位（与舞台本身同一套几何）。
-/// 只读帧里的状态、不读 DOM（TS 在 `layoutPanels` 里调用，早于本帧舞台渲染）；在响应式上下文里调用会订阅
-/// `overlay` / `settings`。
-pub(crate) fn mulligan_avoid_rects(ctx: OverlayCtx, vp: Viewport, held: Option<Xy>) -> Vec<Rect> {
-    if ctx.solo.is_some() {
-        return Vec::new();
-    }
-    let count = ctx.frame.overlay.with(|o| {
-        o.as_ref()
-            .filter(|o| o.panels.mulligan_stage)
-            .and_then(|o| o.mulligan.as_ref())
-            .map_or(0, |m| m.cards.len())
-    });
-    if count == 0 {
-        return Vec::new();
-    }
-    ctx.frame.settings.with(|s| {
-        let Some(s) = s.as_ref() else {
-            return Vec::new();
-        };
-        let pos = held.unwrap_or_else(|| {
-            let rect = arena_draft_stage_rect(vp.w, vp.h);
-            arena_draft_stage_pos(
-                Some(&s.overlay_pos_mulligan),
-                &rect,
-                vp.w,
-                vp.h,
-                STAGE_MARGIN,
-            )
-        });
-        mulligan_stats_rects(&MulliganRectsInput {
-            inner_h: vp.h,
-            stage_x: pos.x,
-            stage_y: pos.y,
-            count,
-            scale: overlay_stage_scale(s.overlay_font_scale, s.overlay_scale),
         })
     })
 }

@@ -73,10 +73,7 @@ fn js_number(n: f64) -> String {
         // 整数且在 i64 精度内：与 JS 同串（含 -0 → "0"）
         return (n as i64).to_string();
     }
-    js_sys::Number::from(n)
-        .to_string(10)
-        .map(String::from)
-        .unwrap_or_default()
+    crate::components::js_number_text(n)
 }
 
 fn non_empty(s: Option<&str>) -> Option<&str> {

@@ -379,13 +379,7 @@ pub(super) fn css_num(v: f64) -> String {
         let n = v as i64;
         return n.to_string();
     }
-    js_number_text(v)
-}
-
-fn js_number_text(v: f64) -> String {
-    js_sys::Number::from(v)
-        .to_string(10)
-        .map_or_else(|_| String::new(), String::from)
+    crate::components::js_number_text(v)
 }
 
 /// `z.toFixed(3)`（TS `--body-zoom` 的写法）。
