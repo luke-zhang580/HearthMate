@@ -227,8 +227,10 @@ export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
   'get-meta-decks': ['query'],
   // IR2-C-06：悬浮层工具条「下一套卡组」（宿主唯一实现，与热键同走）
   'deck-lib-next': [],
-  // WASM 批 0 ②（w0-channel）：状态流的每窗 Channel（入参是 core.Channel 实例，桥内部用，不在暴露面上）
-  'subscribe-state-stream': ['onFrame'],
+  // WASM 批 0 ②（w0-channel）：状态流的每窗 Channel（入参是 core.Channel 实例，桥内部用，不在暴露面上）。
+  // r14-frame-keys 追加可选的 `audience`（订阅方声明的受众，hm-ui 主窗包传）：本桥恒不传——宿主按窗口 label 定受众，
+  // 帧与改造前逐字节相同（主窗一行回退到本页时不受 hm-ui 主窗的裁剪影响）
+  'subscribe-state-stream': ['onFrame', 'audience'],
   // WASM 批 2（w2-host-status，M-02）：普通 / 专家模式的宿主原子写（hm-ui 首启 / 设置页用；TS 渲染层批 2 不切）
   'set-ui-mode': ['payload'],
   // WASM 批 3（w3-host-counters，M-08 ③）：「恢复上一个 / 恢复上次设置」的宿主原子写（hm-ui 设置页用；TS 渲染层不调）
