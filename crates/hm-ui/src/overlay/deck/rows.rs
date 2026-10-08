@@ -19,7 +19,7 @@ use leptos::prelude::*;
 
 use super::super::ctx::{overlay_row_style, FoldHead};
 use super::{follow, DeckEnv, GainedShape};
-use crate::components::card_row::{CardRow, CardRowData};
+use crate::components::card_row::{CardRow, CardRowData, CardRowStyle};
 use crate::i18n::Tr;
 use crate::ui_text;
 
@@ -195,15 +195,59 @@ pub(super) fn chevron(collapsed: Memo<bool>) -> impl IntoView {
     }
 }
 
+/// 卡组面板 `CardRow` 行根上 TS 事后补的属性：定位标记 `(属性名, 值)`（`data-deck-main` / `data-my-hand` /
+/// `data-deck-known` / `data-deck-gained`；备牌行没有，值 `None` 即不出属性）、flex `order`（`DECK_ORDER`；备牌行的
+/// `order` 在组外壳上，行上传空串 = 不写）、行级单句提示 `data-tip`（联动行）。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct RowExtra {
+    pub flag: (&'static str, Option<&'static str>),
+    pub order: &'static str,
+    pub tip: Option<String>,
+}
+
+/// 卡组面板的一行 `CardRow`（悬浮层样式 + [`RowExtra`] 透传到行根）。
+///
+/// 透传属性是 `CardRow` 视图类型的一部分：五种行各写一套就把 `CardRow` 的建 / 改代码单态化五份（W-1 / W-12）。这里一律
+/// 透传**同一组**属性，且与 w4-opp-a `opp_card_row` 的属性元组逐项同形（候选池三项本面板恒为 `None`），两块面板共用
+/// 一份单态化。
+pub(super) fn deck_card_row(
+    data: CardRowData,
+    style: CardRowStyle,
+    extra: RowExtra,
+) -> impl IntoView {
+    use leptos::tachys::html::attribute::custom::custom_attribute;
+    use leptos::tachys::html::style::style as inline_style;
+    let RowExtra {
+        flag: (flag_key, flag_value),
+        order,
+        tip,
+    } = extra;
+    let attrs = (
+        custom_attribute(flag_key, flag_value),
+        custom_attribute("data-possible-pool", None::<&'static str>),
+        custom_attribute("data-possible-ids", None::<String>),
+        custom_attribute("data-possible-json", None::<String>),
+        custom_attribute("data-tip", tip),
+        inline_style(("order", order)),
+    );
+    view! { <CardRow data=data style=style {..attrs} /> }
+}
+
 fn main_row_view(m: MainRowModel) -> impl IntoView {
     let MainRowModel { data, linked_tip } = m;
     let mut style = overlay_row_style();
     if linked_tip.is_some() {
         style.extra_class = with_extra(&style.extra_class, "linked");
     }
-    view! {
-        <CardRow data=data style=style attr:data-deck-main="1" attr:data-tip=linked_tip style:order="0"/>
-    }
+    deck_card_row(
+        data,
+        style,
+        RowExtra {
+            flag: ("data-deck-main", Some("1")),
+            order: "0",
+            tip: linked_tip,
+        },
+    )
 }
 
 /// 主列表（DECK_ORDER.main = 0）：结构 Memo 是可见行在 `deck.cards` 里的下标，变了才整列重建（同 TS 整建）。
@@ -317,8 +361,16 @@ fn SpareRow(env: DeckEnv, gi: usize, ri: usize) -> impl IntoView {
     });
     move || {
         let _dict = tr.tracked();
-        row.get()
-            .map(|data| view! { <CardRow data=data style=overlay_row_style()/> })
+        row.get().map(|data| {
+            deck_card_row(
+                data,
+                overlay_row_style(),
+                RowExtra {
+                    flag: ("data-deck-main", None),
+                    ..RowExtra::default()
+                },
+            )
+        })
     }
 }
 
@@ -354,7 +406,15 @@ fn GainedRow(env: DeckEnv, ix: usize) -> impl IntoView {
     move || {
         let _dict = tr.tracked();
         row.get().map(|data| {
-            view! { <CardRow data=data style=overlay_row_style() attr:data-deck-gained="1" style:order="3"/> }
+            deck_card_row(
+                data,
+                overlay_row_style(),
+                RowExtra {
+                    flag: ("data-deck-gained", Some("1")),
+                    order: "3",
+                    tip: None,
+                },
+            )
         })
     }
 }

@@ -11,9 +11,9 @@ use hm_contract::types::OwnHandCardVM;
 use leptos::prelude::*;
 
 use super::super::ctx::{overlay_row_style, FoldHead};
-use super::rows::{card_id, chevron, cost_i32};
+use super::rows::{card_id, chevron, cost_i32, deck_card_row, RowExtra};
 use super::{follow, DeckEnv};
-use crate::components::card_row::{CardRow, CardRowData, CostDelta, RowMark};
+use crate::components::card_row::{CardRowData, CostDelta, RowMark};
 use crate::i18n::Tr;
 use crate::pages::tip_kv_attrs;
 use crate::ui_text;
@@ -175,7 +175,15 @@ fn HandRow(env: DeckEnv, ix: usize) -> impl IntoView {
     move || {
         let _dict = tr.tracked();
         row.get().map(|data| {
-            view! { <CardRow data=data style=overlay_row_style() attr:data-my-hand="1" style:order="-1"/> }
+            deck_card_row(
+                data,
+                overlay_row_style(),
+                RowExtra {
+                    flag: ("data-my-hand", Some("1")),
+                    order: "-1",
+                    tip: None,
+                },
+            )
         })
     }
 }

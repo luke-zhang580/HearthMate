@@ -8,9 +8,9 @@ use hm_contract::types::DeckKnownCardVM;
 use leptos::prelude::*;
 
 use super::super::ctx::overlay_row_style;
-use super::rows::{card_id, cost_i32};
+use super::rows::{card_id, cost_i32, deck_card_row, RowExtra};
 use super::{follow, DeckEnv};
-use crate::components::card_row::{CardRow, CardRowData};
+use crate::components::card_row::CardRowData;
 use crate::i18n::Tr;
 use crate::ui_text;
 
@@ -89,7 +89,15 @@ fn KnownRow(env: DeckEnv, top: bool, ix: usize) -> impl IntoView {
     move || {
         let _dict = tr.tracked();
         row.get().map(|data| {
-            view! { <CardRow data=data style=overlay_row_style() attr:data-deck-known=flag style:order="1"/> }
+            deck_card_row(
+                data,
+                overlay_row_style(),
+                RowExtra {
+                    flag: ("data-deck-known", Some(flag)),
+                    order: "1",
+                    tip: None,
+                },
+            )
         })
     }
 }
