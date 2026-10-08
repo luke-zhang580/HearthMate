@@ -256,7 +256,10 @@ fn window_prompt(spec: &PromptSpec) -> Option<String> {
 
 /// 已挂的宿主（壳没挂时 `None`，调用方走原生退路）。
 fn host() -> Option<(Store, web_sys::HtmlDialogElement)> {
-    Some((STORE.get()?, element("hm-modal")?))
+    Some((
+        STORE.get()?,
+        element::<web_sys::HtmlDialogElement>("hm-modal")?,
+    ))
 }
 
 /// 同一时刻只允许一个：已开着就不再开。
