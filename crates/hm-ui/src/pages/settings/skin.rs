@@ -621,22 +621,6 @@ async fn with_busy<T>(id: &'static str, run: impl Future<Output = T>) -> T {
     out
 }
 
-/// TS `noteApplyErrors`：设置已落盘、部分副作用没生效。
-fn note_apply_errors(d: &I18n, errors: &[String]) {
-    if errors.is_empty() {
-        return;
-    }
-    let steps = errors.join(", ");
-    toast(
-        ToastKind::Warn,
-        d.format_or(
-            "toast.settingApplyFailed",
-            "Saved, but some features did not apply: {steps}",
-            &[("steps", steps.as_str())],
-        ),
-    );
-}
-
 /// core 包写回时被宿主皮肤闸摘掉的原因（`SettingsCtx::skin_issues`：`set-setting` 回包的 `skinIssues`，P3-2）→ 表单消息与
 /// 原因行（TS `writeSettings` 里的 `noteSkinIssues`）。core 包每次都是 `set(Some(…))`，同样的原因再来一次也照列。
 fn install_host_issues(env: SettingsCtx) {

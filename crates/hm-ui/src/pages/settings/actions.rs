@@ -17,7 +17,10 @@ use hm_contract::ipc::{
     PickHsInstallDirReply, RestoreDataReply, RotateHttpOverlayTokenReply, SkinPickImageReply,
     UiModeSource,
 };
-use hm_contract::prev_settings::{has_snapshot, RestorePrevSettingsReply, SettingsSnapshotKind};
+use hm_contract::prev_settings::{
+    has_snapshot, restore_patch, RestorePrevSettingsReply, SettingsSnapshotKind,
+    PREV_SETTINGS_SNAPSHOT_KEY,
+};
 use hm_contract::settings_ui::{detail_level_patch, expert_active_anchors, SettingControl};
 use hm_contract::skin::{base_switch_patch, preset_bg_color, resolve_skin_base, SkinSettings};
 use hm_contract::types::{SkinBase, UiMode};
@@ -158,6 +161,15 @@ impl Book {
         }
         if self.held.remove(key).is_some() {
             self.pending.remove(key);
+        }
+    }
+
+    /// 宿主一键没写（`restore-prev-settings` 回 `restored: false`）：撤掉这次的待确认值与「写入中」，不记成败；过期的不动。
+    fn drop_write(&mut self, key: &str, seq: u32, written: &Value) {
+        if self.land(key, seq, written, false, &Value::Null)
+            && self.dots.get(key) == Some(&Dot::Saving)
+        {
+            self.dots.remove(key);
         }
     }
 
@@ -1038,31 +1050,80 @@ async fn reset_overlay(tr: Tr) {
     }
 }
 
-/// 「恢复上次设置」（`mode` 快照，宿主 `restore-prev-settings` 在设置串行闸下按到达序写）：写成才提示「已保存」；宿主皮肤闸
-/// 摘了键（`skinIssues`）时照 TS 改提示「设置保存失败」并把原因交给皮肤编辑器。
+/// 「恢复上次设置」（`mode` 快照）：写成才提示「已保存」（保存点 / 失败提示 / 皮肤闸原因见 [`restore_snapshot`]）。
 async fn restore_prev(env: SettingsCtx) {
-    let tr = env.app.tr;
-    let args = json!({ "payload": { "kind": "mode" } });
-    match bridge::call(RESTORE_PREV, args)
+    if restore_snapshot(env, SettingsSnapshotKind::Mode).await {
+        toast_saved(env.app.tr);
+    }
+}
+
+/// `restore-prev-settings` 的具名参数：`{ payload: RestorePrevSettingsRequest { kind } }` 的线上形状。
+fn restore_args(kind: SettingsSnapshotKind) -> Value {
+    json!({ "payload": { "kind": kind.as_str() } })
+}
+
+/// `restore-prev-settings` 的回包 → 写回事务怎么落定：`Some(回包)` 交 [`settle`]（`Some(None)` = 失败信封 / 桥失败，各键记失败）；
+/// `None` = 宿主一键没写、也没摘高级层（`restored: false`：这一类已无可恢复的键，或整份补丁被更晚到达的写覆盖）——撤掉不记成败。
+fn restore_settlement(reply: Option<RestorePrevSettingsReply>) -> Option<Option<IpcApplied>> {
+    match reply {
+        None => Some(None),
+        Some(r) if !r.restored && r.skin_issues.is_none() => None,
+        Some(r) => Some(Some(IpcApplied {
+            ok: true,
+            apply_errors: r.apply_errors,
+            skin_issues: r.skin_issues,
+            ..IpcApplied::default()
+        })),
+    }
+}
+
+/// 两个「恢复」入口（系统组「恢复上次设置」= `mode`、皮肤画廊「恢复上一个」= `skin`）的写回事务，与其他行同一套保存点（TS
+/// `restorePrev` → `writeSettings`；LOG-r12 §6.2 P4「恢复上一个不亮保存点」）。补丁照旧由宿主 `restore-prev-settings` 在设置
+/// 串行闸下按落盘槽位拼、净化、按到达序写（r10 既定）；本页按帧里的槽位用同一个 `restore_patch` 拼出同一份补丁，逐键记账、亮
+/// 「写入中」、待确认值先回显，回包后照 [`settle`] 落定：写成亮「已保存」并等帧追平再撤，皮肤闸摘掉的 `skinAdvancedJson` 记失败、
+/// 原因交皮肤编辑器（`SettingsCtx::skin_issues`），有失败 toast `toast.settingFailed`（同 TS `writeSettings`），副作用没生效 warn。
+/// 这一类没有可恢复的键时不发命令（TS `if (!keys.length) return`）。返回是否写成（调用方据此提示「已保存」）。
+pub(super) async fn restore_snapshot(env: SettingsCtx, kind: SettingsSnapshotKind) -> bool {
+    let frame = frame_now(env);
+    let raw = frame
+        .get(PREV_SETTINGS_SNAPSHOT_KEY)
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let Some(patch) = restore_patch(raw, kind, |k| frame.contains_key(k)) else {
+        return false;
+    };
+    let Some(seqs) = env.book.try_update(|b| {
+        patch
+            .iter()
+            .map(|(k, v)| (k.clone(), b.begin(k, v.clone())))
+            .collect::<Vec<_>>()
+    }) else {
+        return false;
+    };
+    let reply = match bridge::call(RESTORE_PREV, restore_args(kind))
         .await
         .and_then(|v| bridge::decode_reply::<IpcReply<RestorePrevSettingsReply>>(RESTORE_PREV, &v))
     {
-        Ok(IpcReply::Data(reply)) => {
-            if let Some(issues) = reply.skin_issues {
-                env.skin_issues.try_set(Some(issues));
-                toast_save_failed(tr);
-            } else if reply.restored {
-                note_apply_errors(tr, reply.apply_errors.as_deref());
-                toast_saved(tr);
-            }
-        }
+        Ok(IpcReply::Data(reply)) => Some(reply),
         Ok(IpcReply::Failed(refused)) => {
             report_refused(RESTORE_PREV, refused.error.as_deref());
-            toast_save_failed(tr);
+            None
         }
         Err(err) => {
             bridge::report_error(RESTORE_PREV, &err);
-            toast_save_failed(tr);
+            None
+        }
+    };
+    let restored = reply.as_ref().is_some_and(|r| r.restored);
+    match restore_settlement(reply) {
+        Some(applied) => settle(env, &patch, seqs, applied, false) && restored,
+        None => {
+            env.book.try_update(|b| {
+                for (key, seq) in &seqs {
+                    b.drop_write(key, *seq, patch.get(key).unwrap_or(&Value::Null));
+                }
+            });
+            false
         }
     }
 }
@@ -1851,6 +1912,133 @@ mod tests {
         let mut empty = None;
         put_opp_name(&mut empty, Some("x".to_owned()));
         assert!(empty.is_none());
+    }
+
+    /// LOG-r12 §6.2 P4「恢复上一个不亮保存点」：两个「恢复」入口与其他行同一套写回事务（TS `restorePrev` → `writeSettings`）。
+    /// 补丁按帧里的槽位用宿主同一个 `restore_patch` 拼（快照里仍是现行设置的键 + 清掉这一类后的槽位），逐键亮「写入中」、先回显；
+    /// 写成照 `settle` 逐键落「已保存」；宿主一键没写时撤掉待确认值与「写入中」、不记成败，过期的不动。
+    #[test]
+    fn restore_writes_light_save_dots_like_other_rows() {
+        let frame = json_map(json!({
+            "showEffects": true,
+            "uiMode": "expert",
+            "prevSettingsSnapshot":
+                r##"{"__v":2,"mode":{"showEffects":false,"uiMode":"normal","gone":1},"skin":{"skinAccent":"#112233"}}"##,
+        }));
+        let raw = frame[PREV_SETTINGS_SNAPSHOT_KEY]
+            .as_str()
+            .unwrap_or_default();
+        let patch = restore_patch(raw, SettingsSnapshotKind::Mode, |k| frame.contains_key(k))
+            .expect("有可恢复的键");
+        let mut keys: Vec<&str> = patch.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [PREV_SETTINGS_SNAPSHOT_KEY, "showEffects", "uiMode"],
+            "现行键 + 槽位；已不是设置键的不写"
+        );
+        assert_eq!(
+            patch[PREV_SETTINGS_SNAPSHOT_KEY],
+            json!(r##"{"__v":2,"skin":{"skinAccent":"#112233"}}"##),
+            "只清这一类"
+        );
+        let begin = |book: &mut Book| -> Vec<(String, u32)> {
+            patch
+                .iter()
+                .map(|(k, v)| (k.clone(), book.begin(k, v.clone())))
+                .collect()
+        };
+
+        let mut book = Book::default();
+        let seqs = begin(&mut book);
+        assert!(
+            seqs.iter()
+                .all(|(k, _)| book.dots.get(k) == Some(&Dot::Saving)),
+            "逐键亮「写入中」"
+        );
+        assert_eq!(book.pending.get("uiMode"), Some(&json!("normal")), "先回显");
+        for (k, seq) in &seqs {
+            let now = frame.get(k).unwrap_or(&Value::Null);
+            assert!(book.finish(k, *seq, true, &patch[k.as_str()], now));
+        }
+        assert!(
+            seqs.iter().all(|(k, _)| book.dots.get(k) == Some(&Dot::Ok)),
+            "写成：逐键「已保存」"
+        );
+
+        let mut book = Book::default();
+        for (k, seq) in begin(&mut book) {
+            book.drop_write(&k, seq, &patch[k.as_str()]);
+        }
+        assert!(book.pending.is_empty() && book.dots.is_empty() && book.failed.is_empty());
+
+        let mut book = Book::default();
+        let first = book.begin(UI_MODE, json!("normal"));
+        book.begin(UI_MODE, json!("expert"));
+        book.drop_write(UI_MODE, first, &json!("normal"));
+        assert_eq!(
+            book.pending.get(UI_MODE),
+            Some(&json!("expert")),
+            "过期的不动"
+        );
+        assert_eq!(book.dots.get(UI_MODE), Some(&Dot::Saving));
+    }
+
+    /// 回包落定口径：写成 / 皮肤闸摘了高级层（哪怕 `restored: false`）→ 交 `settle`（`ok: true`，摘掉的那一键由 settle 记失败、
+    /// 副作用没生效照 warn）；失败信封 / 桥失败 → 交 `settle` 全记失败（`toast.settingFailed`）；宿主一键没写 → 撤掉。
+    #[test]
+    fn restore_reply_settles_like_write_settings() {
+        let reply = |restored: bool, screened: bool| RestorePrevSettingsReply {
+            ok: true,
+            restored,
+            skin_issues: screened.then(Vec::new),
+            ..RestorePrevSettingsReply::default()
+        };
+        let applied = restore_settlement(Some(RestorePrevSettingsReply {
+            apply_errors: Some(vec!["hotkey".to_owned()]),
+            ..reply(true, false)
+        }))
+        .flatten()
+        .expect("写成交 settle");
+        assert!(applied.ok && applied.skin_issues.is_none());
+        assert_eq!(applied.apply_errors, Some(vec!["hotkey".to_owned()]));
+        let screened = restore_settlement(Some(reply(false, true)))
+            .flatten()
+            .expect("摘了高级层交 settle");
+        assert!(screened.ok && screened.skin_issues.is_some());
+        assert!(restore_settlement(Some(reply(true, true)))
+            .flatten()
+            .is_some());
+        assert_eq!(
+            restore_settlement(None),
+            Some(None),
+            "失败：交 settle 全记失败"
+        );
+        assert_eq!(
+            restore_settlement(Some(reply(false, false))),
+            None,
+            "一键没写：撤掉"
+        );
+    }
+
+    /// 入参与 `RestorePrevSettingsRequest` 的序列化相同；两个入口都走同一个事务，画廊不再自发命令。
+    #[test]
+    fn both_restore_entries_share_one_write_path() {
+        for kind in SettingsSnapshotKind::ALL {
+            let req = hm_contract::prev_settings::RestorePrevSettingsRequest { kind };
+            assert_eq!(
+                restore_args(kind),
+                json!({ "payload": serde_json::to_value(req).expect("序列化") })
+            );
+        }
+        let actions = include_str!("actions.rs");
+        assert!(actions.contains("restore_snapshot(env, SettingsSnapshotKind::Mode)"));
+        let gallery = include_str!("skin/gallery.rs");
+        assert!(gallery.contains("actions::restore_snapshot(env, SettingsSnapshotKind::Skin)"));
+        assert!(
+            !gallery.contains("\"restore-prev-settings\""),
+            "画廊又自己发恢复命令了（不亮保存点）"
+        );
     }
 
     #[test]
