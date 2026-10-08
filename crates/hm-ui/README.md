@@ -96,7 +96,7 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
 - **整帧**：悬浮层投影 `overlay::frame::OverlayState`（`AppState` 32 个顶层键里的 24 个；`counters` / `metaStats` 是瘦身结构）。
   合帧器只拷 `OVERLAY_FRAME_KEYS`（`state::Frame::KEYS`）；受众不声明，宿主按窗口 label 给全量。
 - **上下文**：`overlay::ctx::use_overlay()` → `OverlayCtx { state, tr, solo, frame, ui }`。面板读 `ctx.frame.<子树>`（`Memo`，
-  子树内容不变不通知），渲染层状态在 `ctx.ui`（折叠表 / 热键收起 / Alt 窥视 / 工具弹层 / 指针操作 / 淡入 / 卡组库缓存）。面板根
+  子树内容不变不通知），渲染层状态在 `ctx.ui`（折叠表 / 热键收起 / Alt 窥视 / 工具弹层 / 指针操作 / 淡入）。面板根
   class 一律 `panel_root_class(PanelName::…, extra)`，折叠区块头一律 `FoldHead`，卡牌行一律 `CardRow` + `overlay_row_style()`。
   根上另 `provide_context(tr)` 给两窗通用的 `components::use_tr()`。
 - **根属性只有壳写**（`phase.rs`）：`html[lang|data-locked|data-calib|data-halo|data-peek]`、`--overlay-scale` /

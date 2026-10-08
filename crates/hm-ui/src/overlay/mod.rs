@@ -135,8 +135,8 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
     let bg_solo = solo == Some(PanelName::Bg);
     let arena_solo = solo == Some(PanelName::Arena);
     view! {
-        <tools::CalibZones/>
-        <tools::StreamerMasks/>
+        <calib::CalibZones/>
+        <streamer::StreamerMasks/>
         <deck::DeckPanel solo=deck_solo/>
         <opp::OppPanel solo=opp_solo/>
         <arena::ArenaDraftPanel solo=arena_solo/>

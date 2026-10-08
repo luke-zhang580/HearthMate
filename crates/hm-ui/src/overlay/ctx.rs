@@ -1,15 +1,16 @@
 //! 悬浮层窗口上下文（WASM-BRIEF-w4 §4.2）：壳在根上 `provide_context` 一份 [`OverlayCtx`]，面板包用
 //! [`use_overlay`] 取。**壳 → 面板只有这一个通道**：宿主数据（[`OverlayFrame`] 的子树记忆）+ 渲染层自己的状态
-//! （[`OverlayUi`]：折叠表、热键收起、Alt 窥视、工具弹层、指针操作态、淡入、卡组库缓存）。
+//! （[`OverlayUi`]：折叠表、热键收起、Alt 窥视、工具弹层、指针操作态、淡入）。
 //!
 //! - [`OverlayFrame`]：整帧信号按子树拆成 `Memo`——本帧子树与上一份相等就原样留下（不克隆、不通知，
 //!   [`Memo::new_owning`]），只有真变了的子树才通知它的读者。面板一律读这里，不直接 `ctx.state.with(..)`
 //!   （例外：`meta_stats` 整表不进 Memo，w4-zoom 用 `ctx.state.with_untracked` 现查）。
 //! - [`OverlayUi`]：TS 里散在 `overlay.ts` 模块级变量的渲染层状态（`overlayFold` / `hotkeyHiddenPanels` / 窥视 /
-//!   `toolsPop` …）。新一局复位的记账在 `phase.rs`（折叠）/ `hotkey.rs`（热键收起），面板不自己复位这几样。
+//!   `toolsPop` …）。新一局复位的记账在 `phase.rs`（折叠）/ `hotkey.rs`（热键收起），面板不自己复位这几样。卡组库缓存与
+//!   教练提示计数归 w4-tools（`tools::deck_lib_has_decks` / `tools::coach_visible`），不在这里。
 //! - 面板根节点的 class 只经 [`panel_root_class`] 算（显隐 = 宿主 `OverlayVM` 的结论 + 热键收起 + 淡入），面板包
 //!   不自己判显隐、不在根节点写 `class:` / `style`（`style` 归 w4-frame 的 `bind_panel`）。
-//! - 折叠区块头一律用 [`FoldHead`]（TS `chevronize` + `bindOverlayFold` + `makeKeyboardClickable`，一份实现）。
+//! - 折叠区块头一律用 [`FoldHead`]（TS `bindOverlayFold` + `makeKeyboardClickable`，一份实现；箭头由调用方放进 children）。
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -23,7 +24,7 @@ use hm_contract::opp_panel::OppPanelVM;
 use hm_contract::overlay::{overlay_fold_family, OverlayVM, OVERLAY_FOLD_KEYS};
 use hm_contract::types::{
     AppSettings, BgPoolVM, BgVM, BoardVM, DeckVM, DiscoverVM, EffectsVM, GameVM, GraveVM, HsVM,
-    OppVM, SavedDeck, SecretVM, UiMode,
+    OppVM, SecretVM, UiMode,
 };
 use leptos::prelude::*;
 
@@ -224,9 +225,6 @@ pub(crate) struct OverlayUi {
     pub pointer_op: RwSignal<Option<PanelName>>,
     /// 由隐到显的淡入（TS `markJustShown` 的 `.just-shown`，400 ms；壳在 `phase.rs` 记账），下标 = [`PanelName::index`]
     pub just_shown: RwSignal<[bool; 4]>,
-    /// 卡组库缓存（TS `deckLibCache`：`None` = 还没拉过；拉失败按空库）。工具条「切换卡组」弹层与无卡组等待卡的教练行
-    /// 共用，经 `host::load_deck_lib` / `host::probe_deck_lib` 填
-    pub deck_lib: RwSignal<Option<Vec<SavedDeck>>>,
 }
 
 /// 折叠表里某键是否收起（TS `overlayFold[key] ?? overlayFold[基键]`）：键没登记过时落回所属族的基键
@@ -237,16 +235,6 @@ pub(crate) fn fold_collapsed(folds: &HashMap<String, bool>, key: &str) -> bool {
     }
     let family = overlay_fold_family(key);
     family != key && folds.get(family).copied().unwrap_or(false)
-}
-
-/// 整族写成同一个折叠态（TS `setFoldFamily`）：基键 + 全部带后缀的动态键。
-pub(crate) fn set_family(folds: &mut HashMap<String, bool>, family: &str, collapsed: bool) {
-    folds.insert(family.to_owned(), collapsed);
-    for (key, value) in folds.iter_mut() {
-        if overlay_fold_family(key) == family {
-            *value = collapsed;
-        }
-    }
 }
 
 impl OverlayUi {
@@ -263,7 +251,6 @@ impl OverlayUi {
             tool_pop: RwSignal::new(None),
             pointer_op: RwSignal::new(None),
             just_shown: RwSignal::new([false; 4]),
-            deck_lib: RwSignal::new(None),
         }
     }
 
@@ -288,11 +275,6 @@ impl OverlayUi {
     pub(crate) fn toggle(self, key: &str) {
         let next = !self.folds.with_untracked(|m| fold_collapsed(m, key));
         self.set_collapsed(key, next);
-    }
-
-    /// 整族写同一个折叠态（TS `setFoldFamily`；工具面板里「备牌」那一格管整族 `spare`）。
-    pub(crate) fn set_fold_family(self, family: &str, collapsed: bool) {
-        self.folds.update(|m| set_family(m, family, collapsed));
     }
 
     /// 这块面板是否被热键收起（**订阅**）。卡组面板被收起时整局告警改走对手面板（IR-F-07-r1，w4-opp-a 读）；
@@ -404,11 +386,12 @@ pub(crate) fn overlay_row_style() -> CardRowStyle {
     }
 }
 
-/// 折叠区块头（TS `chevronize` + `bindOverlayFold` + `makeKeyboardClickable`）：`<div class=… role="button"
-/// tabindex="0" aria-expanded data-focus-key="fold:<key>">`，最前面是展开 / 收起箭头（`.ic.chev`），其后是 `children`。
+/// 折叠区块头（TS `bindOverlayFold` + `makeKeyboardClickable`）：单一根元素 `<div class=… role="button" tabindex="0"
+/// aria-expanded data-focus-key="fold:<key>" style="cursor: pointer">`，里面只有 `children`。**不自带箭头**：TS `chevronize`
+/// 的 `.ic.chev`（收起 `#i-chevron-right` / 展开 `#i-chevron-down`）由调用方放在 `children` 最前面（读 `ui.collapsed(key)`）。
 /// 点击 / Enter / Space 翻转 `key`（点击不冒泡，同 TS `stopPropagation`）。节点不随折叠重建，焦点自然留在原处
-/// （TS `rerenderKeepingFocus` 不再需要）。面板要在头上多挂属性（备牌组的 `data-spare-key`）用 `attr:` 透传：
-/// `<FoldHead key=k class="sep sideboard-head" attr:data-spare-key=k2>`。
+/// （TS `rerenderKeepingFocus` 不再需要）。根元素接 `attr:` 透传（组件根是单一元素，不是 Fragment）：备牌组的
+/// `data-spare-key`、奥秘区头的 `data-tip` 都这样挂——`<FoldHead key=k class="sep sideboard-head" attr:data-spare-key=k2>`。
 #[component]
 pub(crate) fn FoldHead(key: String, class: &'static str, children: Children) -> impl IntoView {
     let ui = use_overlay().ui;
@@ -441,11 +424,6 @@ pub(crate) fn FoldHead(key: String, class: &'static str, children: Children) -> 
             on:click=on_click
             on:keydown=on_keydown
         >
-            <svg class="ic chev" aria-hidden="true">
-                <use href={move || {
-                    if collapsed.get() { "#i-chevron-right" } else { "#i-chevron-down" }
-                }}></use>
-            </svg>
             {children()}
         </div>
     }
@@ -560,20 +538,6 @@ mod tests {
         m.insert("spare:ETC_080".into(), false);
         assert!(!fold_collapsed(&m, "spare:ETC_080"), "登记过以自己为准");
         assert!(!fold_collapsed(&m, "spareX"), "前缀不带冒号不归 spare 族");
-    }
-
-    /// TS `setFoldFamily`：基键与全部动态键一起写，别的族不动。
-    #[test]
-    fn set_family_touches_only_that_family() {
-        let mut m: HashMap<String, bool> = HashMap::new();
-        m.insert("spare:A".into(), false);
-        m.insert("spare:B".into(), true);
-        m.insert("myHand".into(), false);
-        set_family(&mut m, "spare", true);
-        assert_eq!(m.get("spare"), Some(&true));
-        assert_eq!(m.get("spare:A"), Some(&true));
-        assert_eq!(m.get("spare:B"), Some(&true));
-        assert_eq!(m.get("myHand"), Some(&false));
     }
 
     thread_local! {

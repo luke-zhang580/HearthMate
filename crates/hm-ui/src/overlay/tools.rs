@@ -17,14 +17,6 @@ pub(crate) fn PanelToolPops(panel: PanelName) -> impl IntoView {
     let _ = panel;
 }
 
-/// `#calib-zones`（桩：空）。
-#[component]
-pub(crate) fn CalibZones() -> impl IntoView {}
-
-/// `#streamer-mask` + `#streamer-mask-bg`（桩：空）。
-#[component]
-pub(crate) fn StreamerMasks() -> impl IntoView {}
-
 /// `.lock-badge` / `[data-tip]` / 弹层外点击收起的全局委托（桩：空操作）。
 pub(crate) fn install_tool_delegates() {}
 

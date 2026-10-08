@@ -4,7 +4,7 @@
 //! | 函数 | 通道 | 具名参数 |
 //! | --- | --- | --- |
 //! | [`set_setting`] / [`set_setting_detached`] | `set-setting` | `patch`（先过 [`filter_overlay_patch`] 白名单） |
-//! | [`deck_lib_list`] / [`load_deck_lib`] / [`probe_deck_lib`] | `deck-lib-list` | — |
+//! | [`deck_lib_list`] | `deck-lib-list` | — |
 //! | [`import_deck`] | `import-deck` | `text` |
 //! | [`deck_lib_next`] | `deck-lib-next` | — |
 //! | [`toggle_secret`] | `toggle-secret` | `cardId` |
@@ -20,7 +20,7 @@
 //! 失败口径照 TS：拖拽提交 / 置顶这类 fire-and-forget 失败只落日志（`bridge::report_error`），不弹 toast——悬浮层压在
 //! 游戏上，没有主窗那样的反馈宿主。
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 use hm_contract::bg_panel::{BgPinReply, BgPinRequest};
 use hm_contract::ipc::{IpcApplied, IpcReply, IpcResult};
@@ -28,7 +28,6 @@ use hm_contract::overlay::{OverlayHotkeyPayload, OverlayIgnoreRequest};
 use hm_contract::types::SavedDeck;
 use serde_json::{json, Map, Value};
 
-use super::ctx::OverlayUi;
 use crate::bridge::{self, BridgeError};
 
 /// 悬浮层 / 独立面板窗可写的设置键前缀（TS `OVERLAY_SETTING_KEY_PREFIXES`，宿主 `settings.rs` 同名常量）。
@@ -91,36 +90,8 @@ pub(crate) async fn deck_lib_list() -> Result<Vec<SavedDeck>, BridgeError> {
 }
 
 thread_local! {
-    /// [`probe_deck_lib`] 的在途标记（TS `deckLibProbe`）
-    static DECK_LIB_PROBING: Cell<bool> = const { Cell::new(false) };
-    /// [`overlay_hint_shown`] 通道失败时的会话内计数（TS `sessionHintsSeen`）
-    static SESSION_HINTS_SEEN: Cell<u32> = const { Cell::new(0) };
     /// 上一次发出的穿透上报（[`report_ignore`] 同内容不重发）
     static LAST_IGNORE: RefCell<Option<OverlayIgnoreRequest>> = const { RefCell::new(None) };
-}
-
-/// 重新拉一次卡组库写进 `ui.deck_lib`（TS `loadDeckLib`：工具条「切换卡组」弹层每次打开都拉）。失败按空库（按钮给
-/// 「卡组库为空」而不是静默什么都不做）。
-pub(crate) fn load_deck_lib(ui: OverlayUi) {
-    leptos::task::spawn_local(async move {
-        let decks = match deck_lib_list().await {
-            Ok(decks) => decks,
-            Err(err) => {
-                bridge::report_error("deck-lib-list", &err);
-                Vec::new()
-            }
-        };
-        ui.deck_lib.set(Some(decks));
-        DECK_LIB_PROBING.set(false);
-    });
-}
-
-/// 后台探测一次（TS `deckLibHasDecks` 的探测：缓存还没拉过、也没有在途的才拉；无卡组等待卡的教练行用）。
-pub(crate) fn probe_deck_lib(ui: OverlayUi) {
-    if ui.deck_lib.with_untracked(Option::is_some) || DECK_LIB_PROBING.replace(true) {
-        return;
-    }
-    load_deck_lib(ui);
 }
 
 /// 换上一套卡组（TS `importDeck`）。
@@ -163,22 +134,14 @@ pub(crate) fn focus_main(tab: &str, anchor: Option<&str>) {
     });
 }
 
-/// 教练提示真被看见了一次（TS `overlayHintShown`，主进程自增并落盘）。通道失败时退化为会话内计数
-/// （[`session_hints_seen`]，TS `sessionHintsSeen++`）。
+/// 教练提示真被看见了一次（TS `overlayHintShown`，主进程自增并落盘）。不等回包；会话内退化计数归 w4-tools
+/// （`tools::coach_visible`）。
 pub(crate) fn overlay_hint_shown() {
     leptos::task::spawn_local(async move {
-        if bridge::call("overlay-hint-shown", Value::Null)
-            .await
-            .is_err()
-        {
-            SESSION_HINTS_SEEN.set(SESSION_HINTS_SEEN.get().saturating_add(1));
+        if let Err(err) = bridge::call("overlay-hint-shown", Value::Null).await {
+            bridge::report_error("overlay-hint-shown", &err);
         }
     });
-}
-
-/// [`overlay_hint_shown`] 通道失败的次数（TS `coachVisible` 取 `max(overlayHintsSeen, sessionHintsSeen)`）。
-pub(crate) fn session_hints_seen() -> u32 {
-    SESSION_HINTS_SEEN.get()
 }
 
 /// 请主窗弹一条提示（TS `notifyMain(kind, key)`，主窗转 toast）。

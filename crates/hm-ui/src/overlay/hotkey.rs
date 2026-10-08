@@ -99,7 +99,10 @@ fn handle_peek(ctx: OverlayCtx, active: bool) {
     ctx.ui.peek.set(active);
     if !active {
         super::tip::hide_tip();
-        crate::components::card_zoom::hide_card_zoom();
+        // TS `if (cardPopCtl.activeCardId()) hideCardPop()`：钉住的也收
+        if crate::components::card_zoom::card_zoom_active() {
+            crate::components::card_zoom::hide_card_zoom();
+        }
     }
 }
 

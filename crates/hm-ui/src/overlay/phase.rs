@@ -368,7 +368,9 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
     });
     Effect::new(move |prev: Option<Option<bool>>| {
         let now = detached.get();
-        if detached_flipped(prev.flatten(), now) {
+        // TS `if (cardPopCtl.activeCardId()) hideCardPop()`
+        if detached_flipped(prev.flatten(), now) && crate::components::card_zoom::card_zoom_active()
+        {
             crate::components::card_zoom::hide_card_zoom();
         }
         now
