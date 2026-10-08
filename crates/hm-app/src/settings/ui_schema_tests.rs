@@ -1093,8 +1093,10 @@ fn former_frontend_special_cases_live_in_the_table() {
             )),
         ),
     ];
-    let pair =
-        |t: &Option<SettingSlotText>| t.as_ref().map(|t| (t.key.as_str(), t.fallback.as_str()));
+    // 返回值借自入参：闭包推不出高阶生命周期（E0521 / lifetime may not live long enough），写成 fn
+    fn pair(t: &Option<SettingSlotText>) -> Option<(&str, &str)> {
+        t.as_ref().map(|t| (t.key.as_str(), t.fallback.as_str()))
+    }
     let schema = schema();
     let mut px_rows = Vec::new();
     for r in &schema.rows {
