@@ -245,7 +245,7 @@ export const HM_UI_PAGES = Object.freeze({
  * - `entry`：`'main'`（缺省，主窗页）/ `'overlay'`（r14 悬浮层试用页），口径见 {@link HM_UI_PAGES}。
  */
 export function hmUiPageProblems({ html, exists, expectCsp, entry = 'main' }) {
-  const spec = HM_UI_PAGES[entry];
+  const spec = Object.hasOwn(HM_UI_PAGES, entry) ? HM_UI_PAGES[entry] : null;
   if (!spec)
     throw new Error(`hm-ui 入口页只认 ${Object.keys(HM_UI_PAGES).join(' / ')}（实得「${entry}」）`);
   const { label } = spec;
