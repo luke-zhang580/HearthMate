@@ -105,6 +105,23 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
 - **命令与事件**：`overlay::host`（`set-setting` 白名单与宿主 `settings.rs` 对拍、`overlay-set-ignore` 同内容不重发、
   `overlay-hotkey` / `overlay-peek` 只收本窗口的）。
 
+### `overlay/**` 模块树（WASM-BRIEF-w4 §1.2，压缩）
+
+| 路径                                                            | 内容                                                                                       |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `mod` / `frame` / `ctx` / `phase` / `route` / `host`            | 壳：根视图与帧接线、`OverlayState` 投影、`OverlayCtx`、阶段显隐、`?panel=` 路由、命令薄壳  |
+| `hotkey` / `chime` / `replay`                                   | 热键分派、回合提示音、`?frames=N` 回放驱动                                                 |
+| `layout` / `drag` / `hit` / `geometry`                          | 落位 / 缩放 / 自动高、拖拽 / 拉伸 / 待回显、穿透与命中矩形上报 / Alt 窥视、几何纯函数      |
+| `tools` / `tools_pop` / `legend` / `calib` / `streamer` / `tip` | 工具条与弹层、图例、校准层、主播遮罩、`#hm-tip` 自绘 tooltip 委托                          |
+| `deck/` · `opp/` · `hud/`                                       | 卡组面板（含等待卡 / 回合行 / 告警行 / 底栏）、对手面板、两面板共用 HUD 区块与贴屏奥秘候选 |
+| `badges` · `stage/`                                             | 计数徽章；留牌舞台与对手手牌标记层                                                         |
+| `zoom`（连同 `components/card_zoom`、`card_row`）               | 悬浮层卡牌大图宿主、协同高亮、内存读卡悬停（`components/**` 去掉对主窗 `AppCtx` 的硬依赖） |
+| `bg/` · `arena/`                                                | 战棋面板（全屏 + 独立窗）；竞技场三选一舞台与独立竞技场窗列表                              |
+
+### 体积预算
+
+悬浮层包上限由 150 000 B 放宽到 **580 000 B gz**（r14，`size-budget.json` history 已追加；批准人编排者 work-8f，已告用户）：批 4 + 批 5 悬浮层正式实现同波合入，规约 §7 估算约 477 KB（批 4 后）/ 约 572 KB（批 4 + 5），集成实测前先按估算放宽，**实测后按棘轮下调**；r15 计划做悬浮层二级投影，目标 ≤ 520 000。超限时先看 twiggy top，不得靠砍功能。主窗上限 1 130 000 B 不变（r14 二级投影后实测 1 079 979 B）。
+
 ## PoC 覆盖范围（批 0，保留作打点页）
 
 - **主窗状态页结论条**（`?page=status`）：侧栏 / 内容区外壳、页头、`.status-hero` 的档位类 / 图标 / 文案
