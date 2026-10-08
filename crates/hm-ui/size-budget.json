@@ -32,11 +32,11 @@
       "companions": [
         {
           "file": "^overlay\\.html$",
-          "why": "悬浮层页，加载悬浮层包"
+          "why": "悬浮层页，加载悬浮层包；r14 起随包装到 dist/tauri 根（隐藏设置键 overlayEngine = wasm 时悬浮层 / 面板窗载它）"
         },
         {
           "file": "^hm-ui-overlay\\.js$",
-          "why": "悬浮层包胶水 JS"
+          "why": "悬浮层包胶水 JS，boot.js 按 data-js 加载；r14 起与悬浮层包一起随包"
         }
       ],
       "max": 580000,

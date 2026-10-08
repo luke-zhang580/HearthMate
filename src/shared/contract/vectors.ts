@@ -7254,7 +7254,9 @@ export const CONTRACT_VECTORS = {
   "ipcArgNames": [
     [
       "get-state",
-      []
+      [
+        "audience"
+      ]
     ],
     [
       "renderer-ready",

@@ -263,6 +263,11 @@ contract! {
         /// 行内胜率引用到的来源注记（WASM 批 4 O-01，见 `CardMetaVM.note`）；没有行引用时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub meta_notes: Option<crate::deck_panel::MetaNotesVM>,
+        /// 当前卡组是卡组库里的哪一套（r14，`SavedDeck.id`；TS `overlay.ts` `currentDeckIndex` → `deckIndexOf`：先认
+        /// 卡组码文本相同的第一套，认不出再按牌表指纹认第一套）。悬浮层切换卡组弹层据此给那一行标 `.on`；
+        /// 没有卡组码、或库里没有同牌表的一套时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub lib_deck_id: Option<String>,
     }
 }
 
@@ -626,6 +631,10 @@ contract! {
         /// 由 hm-app 按本机表叠加（同 `history`）；非竞技场 / 没有命中时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub arena_package_hints: Option<Vec<ArenaPackageHintVM>>,
+        /// 导入卡组行的概率列开着（r14，同 `DeckVM.oddsColumn`；TS `opp.ts` 的 `oddsOn = overlayDrawOdds &&
+        /// deckModelReliable`）：概率设置开着且对手卡组模型可信（可信即已导入）。只写 `Some(true)`，由帧装配叠
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub odds_column: Option<bool>,
     }
 }
 
@@ -2998,6 +3007,21 @@ pub enum UiMode {
     Expert,
 }
 
+/// `AppSettings.overlayEngine`：悬浮层 / 独立面板窗载哪套渲染层（r14 悬浮层试用开关）。
+///
+/// `ts` = 出货的 TS 悬浮层（`renderer/overlay.html`，出厂值）；`wasm` = hm-ui 悬浮层包（frontendDist 根的
+/// `overlay.html`），供 Windows 真机验收批 4 / 5。宿主只在建悬浮层 / 面板窗时读一次（`hm-app` `windows.rs`），
+/// 不做热切换；设置页不露出（`hm-app` `settings::ui_schema::HIDDEN_SETTING_KEYS`），只能改配置文件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub enum OverlayEngine {
+    #[default]
+    #[serde(rename = "ts")]
+    Ts,
+    #[serde(rename = "wasm")]
+    Wasm,
+}
+
 /// 计数器三态可见性（`src/shared/counters.ts` 的 `CounterVis`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -3167,7 +3191,7 @@ pub fn default_counter_modes() -> CounterModes {
 }
 
 contract_custom_default! {
-    /// 应用设置。字段与 TS `AppSettings` 逐条对应（101 项，全部必填；D-5 删 showBgSim、WP-4C 追加三项置顶键、WP-4F 加 cnCardsFallback）。
+    /// 应用设置。字段与 TS `AppSettings` 逐条对应（102 项，全部必填；D-5 删 showBgSim、WP-4C 追加三项置顶键、WP-4F 加 cnCardsFallback、r14 加隐藏键 overlayEngine）。
     ///
     /// [`Default`] 实现照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`
     /// （皮肤段来自 `src/shared/skin.ts` 的 `SKIN_SETTING_DEFAULTS`）。
@@ -3391,6 +3415,11 @@ contract_custom_default! {
         /// 由主进程迁移管线维护，渲染进程不可写。
         /// /
         pub settings_version: i64,
+
+        // ───── r14：悬浮层试用开关（隐藏键，只能改配置文件） ─────
+        /// 悬浮层 / 独立面板窗的渲染层：`ts`（出厂，出货 TS 悬浮层）/ `wasm`（hm-ui 悬浮层包，真机验收用）。
+        /// 下次建悬浮层 / 面板窗时生效；包里没有 hm-ui 悬浮层页时宿主回落 `ts` 并告警
+        pub overlay_engine: OverlayEngine,
     }
 }
 
@@ -3555,6 +3584,7 @@ impl Default for AppSettings {
             bg_pinned_races: Vec::new(),
             bg_pins_remember: false,
             settings_version: CURRENT_SETTINGS_VERSION,
+            overlay_engine: OverlayEngine::Ts,
         }
     }
 }

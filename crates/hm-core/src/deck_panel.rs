@@ -24,6 +24,8 @@
 //! | `overlayConstructed/deck.ts` `buildDeckAlerts` + `panel.ts` `ingestAlertKeys` / `pendingOverflowShouldShow` + `ui.ts` `ALERT_RANK` | `deck_alerts` |
 //! | `shared/overlay/bg.ts` `bgSessionBucket` / `sessionPillFace`、`overlayHud.ts` `sessionPillText` / `sessionFootPill` | [`session_bg_bucket`] / `session_pill` |
 //! | `overlayHud.ts` `thinkLineText` / `panel.ts` `thinkLineShouldShow` / `shared/format.ts` `formatMmSs` | `think_text` / `format_mm_ss` |
+//! | `overlayConstructed/deck.ts` `renderTurnLine` 的回合档 + `panel.ts` `turnLineMode`（r14） | `turn_no`（`DeckPanelVM.turnNo`） |
+//! | `overlayConstructed/opp.ts` 导入卡组行的 `oddsOn`（r14） | `decorate_opp`（`OppVM.oddsColumn`） |
 //!
 //! 符文显隐（`deckRunesVisible`）不另设字段：`DeckVM.runes` 由 `Tracker::deck_vm` 只在某一系 > 0 时给出，「有即画」。
 //!
@@ -116,6 +118,7 @@ pub fn attach_deck_panel(state: &mut AppState, settings: DeckPanelSettings, meta
             .filter(|_| settings.show_session)
             .map(|s| session_pill(s, game_type)),
         think: think_text(&state.game, settings.show_timer),
+        turn_no: turn_no(&state.game),
     };
     state.deck_panel = Some(panel);
 }
@@ -204,6 +207,8 @@ fn decorate_deck(
 fn decorate_opp(opp: &mut OppVM, settings: DeckPanelSettings) {
     let reliable = opp.deck_model_reliable;
     let odds_on = settings.draw_odds && reliable;
+    // r14：导入卡组行的概率列开关随 VM 下发（TS `opp.ts` 316 / 667 的 `oddsOn`），渲染层不再拿设置与可信度自己合
+    opp.odds_column = odds_on.then_some(true);
     let left = opp.deck_count;
     for c in &mut opp.deck {
         c.depleted = (reliable && c.remaining == 0).then_some(true);
@@ -385,7 +390,13 @@ impl NotesUsed {
 
 /// 本帧构筑云统计摘要（`AppState.cloud.constructed`）；云统计关着 / 没有构筑段时 `None`。
 fn cloud_constructed(meta: &MetaTables<'_>) -> Option<CloudConstructedVM> {
-    let constructed = meta.cloud?.get("constructed")?;
+    constructed_of(meta.cloud?)
+}
+
+/// 云统计分片（`AppState.cloud` 的原值）里的构筑摘要；没有构筑段或形状不对时 `None`。留牌舞台的来源注记
+/// （`crate::overlay_stage`）与本模块同读这一处。
+pub(crate) fn constructed_of(cloud: &Value) -> Option<CloudConstructedVM> {
+    let constructed = cloud.get("constructed")?;
     if constructed.is_null() {
         return None;
     }
@@ -441,8 +452,9 @@ fn card_meta(
 }
 
 /// TS `metaSampleSuffix` 的分支：来源标着示例（或来源缺省而整表是示例数据）→ 示例注记；来源是云统计且有构筑摘要 →
-/// 云统计来源句（胜率从非切片的原型总表补回时不带切片）；其余不挂。
-fn note_kind(
+/// 云统计来源句（胜率从非切片的原型总表补回时不带切片）；其余不挂。留牌舞台的「留牌一句」（`crate::overlay_stage`）
+/// 走同一份分支。
+pub(crate) fn note_kind(
     source: Option<MetaStatSource>,
     sliced: Option<bool>,
     sample: bool,
@@ -467,7 +479,7 @@ fn meta_num(n: f64) -> String {
 }
 
 /// 云统计来源句（TS `metaSampleSuffix` 的云统计段）：命中单一原型且不是聚合表时说原型与命中张数，否则说切片。
-fn cloud_source_text(src: &CloudConstructedVM, sliced: bool) -> UiText {
+pub(crate) fn cloud_source_text(src: &CloudConstructedVM, sliced: bool) -> UiText {
     let updated = match src.updated_at {
         Some(ts) if ts != 0 => UiText::localized(UiTextFormat::LocalTime, ts as f64),
         _ => UiText::key("meta.sourceTimeUnknown"),
@@ -889,6 +901,14 @@ fn think_text(game: &GameVM, show_timer: bool) -> Option<UiText> {
             ("opp", UiText::raw(format_mm_ss(game.opp_think_sec))),
         ],
     ))
+}
+
+/// 回合行的「回合 N」（r14；TS `deck.ts` `renderTurnLine` 325–328 + `shared/overlay/panel.ts` `turnLineMode` 381–389）：
+/// 有结算结果时是结算态（渲染层画胜 / 负 / 平），否则对局中且 TURN > 0 才写回合；N 是游戏回合（[`game_round`]）。
+fn turn_no(game: &GameVM) -> Option<UiText> {
+    let has_result = game.result.as_deref().is_some_and(|r| !r.is_empty());
+    (!has_result && game.in_game && game.turn > 0)
+        .then(|| UiText::with_vars("overlay.turn", [("n", num(game_round(game.turn)))]))
 }
 
 /// TS `formatMmSs`：`m:ss`，满小时 `h:mm:ss`；负数按 0。
@@ -1916,6 +1936,61 @@ mod tests {
             .deck
             .iter()
             .all(|c| c.draw_odds.is_none() && c.depleted.is_none()));
+    }
+
+    /// r14 `OppVM.oddsColumn`：TS `opp.ts` 316 / 667 的 `oddsOn = !!s.overlayDrawOdds && opp.deckModelReliable`——
+    /// 设置开着且模型可信才开列（同 `DeckVM.oddsColumn` 只写 `true`）；任一不满足缺省，列关时行上也不给概率。
+    #[test]
+    fn opp_odds_column_follows_setting_and_reliability() {
+        let mut state = state_with(deck_of(vec![card("A", 1)]));
+        state.opp.deck = vec![card("O1", 2)];
+        state.opp.deck_count = 4;
+        state.opp.deck_imported = true;
+        state.opp.deck_model_reliable = true;
+        let s = attached(state.clone(), odds_on());
+        assert_eq!(s.opp.odds_column, Some(true));
+        assert!(s.opp.deck[0].draw_odds.is_some(), "列开着时行上有概率");
+        let no_odds = DeckPanelSettings {
+            draw_odds: false,
+            ..odds_on()
+        };
+        let s = attached(state.clone(), no_odds);
+        assert_eq!(s.opp.odds_column, None, "概率设置关");
+        assert!(s.opp.deck[0].draw_odds.is_none());
+        state.opp.deck_model_reliable = false;
+        let s = attached(state, odds_on());
+        assert_eq!(s.opp.odds_column, None, "模型不可信（≤N 上界）不开列");
+        // 没导入对手卡组：模型谈不上可信（tracker 的 deckModelReliable 以导入为前提），列不开
+        let s = attached(state_with(deck_of(vec![card("A", 1)])), odds_on());
+        assert_eq!(s.opp.odds_column, None);
+    }
+
+    /// r14 `DeckPanelVM.turnNo`：TS `deck.ts` `renderTurnLine` 325–328（`fmt('overlay.turn', { n: gameRound(turn) })`）
+    /// 与 `panel.ts` `turnLineMode` 381–389（有 result → 结算态；局内且 TURN > 0 → 回合；其余空）。
+    #[test]
+    fn turn_no_only_in_game_without_result() {
+        let turn_of = |in_game: bool, turn: i64, result: Option<&str>| {
+            let mut state = state_with(deck_of(vec![card("A", 1)]));
+            state.game.in_game = in_game;
+            state.game.turn = turn;
+            state.game.result = result.map(str::to_string);
+            attached(state, odds_on())
+                .deck_panel
+                .expect("面板 VM 恒给")
+                .turn_no
+        };
+        let round = |n: &str| Some(UiText::with_vars("overlay.turn", [("n", UiText::raw(n))]));
+        // 日志 TURN 双方各计一步：3 → 第 2 回合、4 → 第 2 回合、1 → 第 1 回合
+        assert_eq!(turn_of(true, 3, None), round("2"));
+        assert_eq!(turn_of(true, 4, None), round("2"));
+        assert_eq!(turn_of(true, 1, None), round("1"));
+        // TURN 0（调度期）与局外不写回合
+        assert_eq!(turn_of(true, 0, None), None);
+        assert_eq!(turn_of(false, 5, None), None);
+        // 有结算结果：结算态（局内刚出结果也一样），空串不算结果
+        assert_eq!(turn_of(false, 9, Some("WON")), None);
+        assert_eq!(turn_of(true, 9, Some("LOST")), None);
+        assert_eq!(turn_of(true, 9, Some("")), round("5"));
     }
 
     /// overlayConstructed/opp.ts 推测段：宿主给了逐张概率即「推测」，未见的牌写 `formatDrawPct(prob)`，已见的不写；

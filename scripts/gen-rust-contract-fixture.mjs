@@ -459,6 +459,8 @@ const state = {
     linkKeys: ['CS2_029'],
     oddsColumn: true,
     metaNotes: { sample: UI_TEXT_FULL, cloud: UI_TEXT_FULL, cloudUnsliced: UI_TEXT_FULL },
+    // r14-host-gaps：当前卡组在卡组库里那一套的 id（宿主查表面叠上）
+    libDeckId: '18f0a1b2c3d000000000001',
   },
   opp: {
     klass: 'MAGE',
@@ -557,6 +559,8 @@ const state = {
         rest: [cardLite('CS2_032', '暴风雪', 6)],
       },
     ],
+    // r14-host-gaps：导入卡组行的概率列开关（宿主口径只在模型可信时给，这里照样给出以覆盖路径）
+    oddsColumn: true,
   },
   game: {
     inGame: true,
@@ -1071,6 +1075,8 @@ const state = {
           keepText: UI_TEXT_FULL,
           wrText: UI_TEXT_FULL,
           sample: UI_TEXT_FULL,
+          // r14-host-gaps：格的整段悬停提示（卡名 · 留牌一句）
+          tip: UI_TEXT_FULL,
         },
       ],
       withHead: true,
@@ -1086,6 +1092,8 @@ const state = {
           name: '暴风城勇…',
           buffs: 2,
           aged: true,
+          // r14-host-gaps：入手的游戏回合
+          round: 2,
         },
       ],
     },
@@ -1162,6 +1170,10 @@ const state = {
     sections: { secrets: true, grave: true, effects: false, playOrder: true, guess: true },
     guessInferred: true,
     secrets: { title: UI_TEXT_FULL, possible: UI_TEXT_FULL, demo: false, floatReady: true },
+    // r14-host-gaps：对手面板告警（推算不可靠 / 整局三条）与推测分节键值提示
+    alerts: [{ tone: 'unknown', text: UI_TEXT_FULL }],
+    ingestAlerts: [{ tone: 'err', text: UI_TEXT_FULL }],
+    guessTip: [{ key: UI_TEXT_FULL, value: UI_TEXT_FULL }],
   },
   // WASM 批 4（w4-host-deckpanel，O-01）：卡组面板的面板级 VM（AppState.deckPanel）；三处 UiText 给满字段
   deckPanel: {
@@ -1171,6 +1183,8 @@ const state = {
       rows: [{ labelKey: 'session.bgAvg', labelTemplate: true, value: '3.3' }],
     },
     think: UI_TEXT_FULL,
+    // r14-host-gaps：回合行「回合 N」
+    turnNo: UI_TEXT_FULL,
   },
   // WASM 批 5（w5-host-bg，O-05）：战棋面板 BgPanelVM；可选字段都给值，UiText 一律满字段（每条 UiText 路径都要覆盖）
   bgPanel: {

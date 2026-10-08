@@ -26,20 +26,42 @@ use crate::ipc::reply;
 use crate::settings::{self, SettingsError};
 
 /// 通道 `get-state`：完整快照（含 i18n 字典），渲染层首帧用。
+///
+/// 可选入参 `audience`（r14-getstate-audience）：照本模块惯例是 `Option<Value>`，形状不对不拒，按没声明处理。取值与归一同
+/// `subscribe-state-stream`（[`crate::state::FrameAudience::of_subscription`]）：
+///
+/// - hm-ui 主窗包声明主窗投影时，回包只带 `MAIN_PROJECTION_KEYS` 里的顶层键与字典；
+/// - TS 桥与悬浮层包不传，回包与改造前逐字节相同。
 #[tauri::command]
-pub async fn get_state(app: AppHandle, window: Window) -> Result<IpcReply<AppStateSnapshot>, ()> {
+pub async fn get_state(
+    app: AppHandle,
+    window: Window,
+    audience: Option<Value>,
+) -> Result<IpcReply<AppStateSnapshot>, ()> {
     crate::ipc::blocking(app, move |app| {
-        get_state_blocking(window, app.state::<AppContext>())
+        get_state_blocking(window, app.state::<AppContext>(), audience.as_ref())
     })
     .await
 }
 
-fn get_state_blocking(window: Window, ctx: State<'_, AppContext>) -> IpcReply<AppStateSnapshot> {
+fn get_state_blocking(
+    window: Window,
+    ctx: State<'_, AppContext>,
+    audience: Option<&Value>,
+) -> IpcReply<AppStateSnapshot> {
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-state") {
         return IpcReply::Failed(denied);
     }
-    // 与广播同一条串行路径：seq 在构建时才取（AR-14）
-    IpcReply::Data(snapshot_reply(crate::app::state_snapshot(&ctx)))
+    IpcReply::Data(snapshot_for(&ctx, window.label(), audience))
+}
+
+/// `label` 这扇窗、声明了 `audience`（`get-state` 的入参）时的快照回包。
+///
+/// 受众按订阅的规则归一（[`crate::state::FrameAudience::of_subscription`]）。与广播走同一条串行路径，seq 在构建时才取
+/// （AR-14）。
+fn snapshot_for(ctx: &AppContext, label: &str, audience: Option<&Value>) -> AppStateSnapshot {
+    let audience = crate::state::FrameAudience::of_subscription(label, audience);
+    snapshot_reply(crate::app::state_snapshot_for(ctx, audience))
 }
 
 /// 快照 → `get-state` 的回包：原样携带那棵 JSON 树（`AppStateSnapshot` 是 `transparent`，线上字节不变）。
@@ -1588,6 +1610,64 @@ mod tests {
         assert_eq!(
             super::snapshot_reply(serde_json::Value::Null),
             AppStateSnapshot::default()
+        );
+    }
+
+    /// r14-getstate-audience：`get-state` 的 `audience` 与 `subscribe-state-stream` 同一套归一。
+    ///
+    /// - 没声明、`null`、不认识的值、非主窗声明：回包与改造前同字节（`seq` 除外，每取一次前进一格）；
+    /// - 主窗声明主窗投影：顶层键恰好是 `MAIN_PROJECTION_KEYS` 加 `i18n`，字典照带、与全量同值。
+    #[test]
+    fn get_state_trims_only_for_a_declared_main_projection() {
+        use hm_core::ipc::{AppStateSnapshot, MAIN_PROJECTION_KEYS, STATE_STREAM_AUDIENCE_MAIN};
+        use std::collections::BTreeSet;
+
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let locales = dir.path().join("locales");
+        std::fs::create_dir_all(&locales).expect("建字典目录");
+        std::fs::write(locales.join("zh-CN.json"), r#"{"status.title":"状态"}"#).expect("写字典");
+        ctx.with(|c| c.i18n = crate::context::I18n::read(&locales, "zh-CN"));
+        // 两次取快照之间只有 seq 会变：抹成同一个值再比字节（覆写已有键不改键序）
+        let same_seq = |mut snap: AppStateSnapshot| {
+            snap.0.insert("seq".to_string(), json!(0));
+            wire(&snap)
+        };
+        let old = {
+            let serde_json::Value::Object(map) = crate::app::state_snapshot(&ctx) else {
+                panic!("快照是对象")
+            };
+            same_seq(AppStateSnapshot(map))
+        };
+        let declared = json!(STATE_STREAM_AUDIENCE_MAIN);
+        for (label, audience) in [
+            ("main", None),
+            ("main", Some(serde_json::Value::Null)),
+            ("main", Some(json!("overlay"))),
+            ("main", Some(json!({ "keys": ["seq"] }))),
+            ("overlay", Some(declared.clone())),
+            ("panel-deck", Some(declared.clone())),
+        ] {
+            assert_eq!(
+                same_seq(super::snapshot_for(&ctx, label, audience.as_ref())),
+                old,
+                "{label} / {audience:?}：回包与改造前同字节"
+            );
+        }
+
+        let lean = super::snapshot_for(&ctx, "main", Some(&declared)).0;
+        let keys: BTreeSet<&str> = lean.keys().map(String::as_str).collect();
+        let mut want: BTreeSet<&str> = MAIN_PROJECTION_KEYS.into_iter().collect();
+        want.insert("i18n");
+        assert_eq!(keys, want, "主窗投影：14 键加字典");
+        assert_eq!(lean.keys().next().map(String::as_str), Some("seq"));
+        assert_eq!(lean.keys().next_back().map(String::as_str), Some("i18n"));
+        let full: serde_json::Value = serde_json::from_str(&old).expect("合法 JSON");
+        assert_eq!(lean["i18n"], full["i18n"], "字典不按受众裁");
+        assert_eq!(
+            lean["i18n"]["status.title"],
+            json!("状态"),
+            "字典照带：hm-ui 首帧靠它取词"
         );
     }
 }

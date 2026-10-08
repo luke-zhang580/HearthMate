@@ -711,6 +711,17 @@ impl MatchLite {
     }
 }
 
+/// 卡组库里一套的极简投影（[`StoreLookups::deck_lib`]，r14）：认「当前卡组是库里哪一套」只要 id、码与牌表指纹。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeckLibLite {
+    /// `SavedDeck.id`
+    pub id: String,
+    /// `SavedDeck.code`
+    pub code: String,
+    /// `code` 的牌表指纹（`hm_core::deckstring::deck_list_fingerprint`，随卡组库版本号算一次；解不开为 `None`）
+    pub fingerprint: Option<String>,
+}
+
 /// `Ctx` 锁**外**取好的查表面：帧装配时 [`crate::app::compose_frame`] 只做纯查表。
 ///
 /// 这几项的共同点是「要先有对局态才知道查什么」——卡组码、对手名、发现候选、战棋英雄
@@ -731,9 +742,31 @@ pub struct StoreLookups {
     pub bg_trinkets: IndexMap<String, hm_data::cloud::bg_trinkets::BgTrinketCloudStat>,
     /// WP-4C（F1-07）：本机战绩派生的饰品 / 黑暗赠礼统计（单人 / Duo 分桶）
     pub bg_offer_mine: hm_core::bg::offers::BgOfferPersonalStats,
+    /// r14：卡组库逐套的极简投影，顺序同 `deck-lib-list` 的回包（`DeckVM.libDeckId` 的数据源）
+    pub deck_lib: Vec<DeckLibLite>,
 }
 
 impl StoreLookups {
+    /// 当前卡组码在卡组库里是哪一套（TS `shared/overlay/panel.ts` `deckIndexOf` 884–893）：先认码文本相同的第一套
+    /// （常见路径），认不出再按牌表指纹认第一套（`sameDeckList`：同一张牌表的码可以有不止一种写法）；`code` 为空、
+    /// 或库里没有同牌表的一套时 `None`。`code_fingerprint` 是当前码的指纹（帧里只算一次）。
+    #[must_use]
+    pub fn deck_lib_id_of(&self, code: &str, code_fingerprint: Option<&str>) -> Option<&str> {
+        if code.is_empty() {
+            return None;
+        }
+        self.deck_lib
+            .iter()
+            .find(|d| d.code == code)
+            .or_else(|| {
+                let fp = code_fingerprint?;
+                self.deck_lib
+                    .iter()
+                    .find(|d| d.fingerprint.as_deref() == Some(fp))
+            })
+            .map(|d| d.id.as_str())
+    }
+
     /// `MetaStatsDb::get` 的同款归一化回退：先按归一 id 查，再按原样查。
     #[must_use]
     pub fn discover_wr_of(&self, card_id: &str) -> Option<(f64, Option<f64>)> {
@@ -760,6 +793,9 @@ struct Revisions {
     meta: AtomicI64,
     /// 云数据代际：每轮刷新落地、每次开关重配都 +1，供分片记忆化判「云数据变了」。
     cloud_generation: AtomicI64,
+    /// 卡组库版本号（r14）：[`Stores::with_deck_lib_mut`] 每次改完 +1，查表面（[`Stores::state_lookups`]）据此
+    /// 重取 [`StoreLookups::deck_lib`]。
+    deck_lib: AtomicI64,
     /// 云统计循环的代际（CR-30）：**只在** [`sync_cloud_stats`] 起新循环时 +1。
     ///
     /// 以前循环拿 `cloud_generation` 判「自己是不是最新那条」，而每轮刷新成功都会抬
@@ -1710,6 +1746,15 @@ impl Stores {
 
     pub fn with_deck_lib<R>(&self, f: impl FnOnce(&mut DeckLibrary) -> R) -> R {
         f(&mut lock_or_recover(&self.deck_lib))
+    }
+
+    /// 改卡组库（存 / 改 / 删，r14）：改完（锁已放开）抬卡组库版本号，下一帧的查表面据此重取
+    /// [`StoreLookups::deck_lib`]（`DeckVM.libDeckId` 跟着库变）。只读访问照旧走 [`Self::with_deck_lib`]——每帧的
+    /// 存档问题也在那里读，抬版本号会让查表面每帧重建。先改后抬：读者看到新版本号时库一定已是新内容。
+    pub fn with_deck_lib_mut<R>(&self, f: impl FnOnce(&mut DeckLibrary) -> R) -> R {
+        let out = f(&mut lock_or_recover(&self.deck_lib));
+        self.revisions.deck_lib.fetch_add(1, Ordering::Relaxed);
+        out
     }
 
     pub fn with_quality<R>(&self, f: impl FnOnce(&mut QualityStore) -> R) -> R {
@@ -2867,15 +2912,17 @@ impl Stores {
 
     /* ─────────────────── 状态分片 ─────────────────── */
 
-    /// 锁外取一份 [`StoreLookups`]（按四个版本号记忆化，未变则复用同一个 `Arc`）。
+    /// 锁外取一份 [`StoreLookups`]（按五个版本号记忆化，未变则复用同一个 `Arc`）。
     #[must_use]
     pub fn state_lookups(&self) -> Arc<StoreLookups> {
         let leaderboard_stamp = read_or_recover(&self.cloud_state).leaderboard_fetched_at;
+        // 卡组库版本号（r14）先于库内容读：改动是「先改后抬」，看到新号时内容一定已新；看到旧号配新内容只会多建一次
         let key = format!(
-            "{}|{}|{}|{leaderboard_stamp}",
+            "{}|{}|{}|{leaderboard_stamp}|{}",
             self.matches_revision(),
             self.meta_revision(),
             self.revisions.cloud_generation.load(Ordering::Relaxed),
+            self.revisions.deck_lib.load(Ordering::Relaxed),
         );
         let prev = {
             let memo = lock_or_recover(&self.memo);
@@ -2958,6 +3005,34 @@ impl Stores {
                 state.bg_trinkets.clone().unwrap_or_default(),
             )
         };
+        // r14 卡组库投影（`DeckVM.libDeckId`）：锁内只取 id 与码（顺序同 `deck-lib-list`），指纹沿用上一份查表面里
+        // 同码的那个、没有才在锁外现算（不计入战绩那一份的 `lookups_fingerprints`）
+        let lib_rows: Vec<(String, String)> =
+            self.with_deck_lib(|lib| lib.list().into_iter().map(|d| (d.id, d.code)).collect());
+        let known_lib: std::collections::HashMap<&str, &Option<String>> = prev
+            .as_deref()
+            .map(|p| {
+                p.deck_lib
+                    .iter()
+                    .map(|d| (d.code.as_str(), &d.fingerprint))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let deck_lib = lib_rows
+            .into_iter()
+            .map(|(id, code)| {
+                let fingerprint = match known_lib.get(code.as_str()) {
+                    Some(fp) => (*fp).clone(),
+                    None if code.is_empty() => None,
+                    None => hm_core::deckstring::deck_list_fingerprint(Some(code.as_str())),
+                };
+                DeckLibLite {
+                    id,
+                    code,
+                    fingerprint,
+                }
+            })
+            .collect::<Vec<_>>();
         let out = Arc::new(StoreLookups {
             matches,
             discover_wr,
@@ -2965,6 +3040,7 @@ impl Stores {
             leaderboard,
             bg_trinkets,
             bg_offer_mine,
+            deck_lib,
         });
         let mut memo = lock_or_recover(&self.memo);
         memo.lookups = Some((key, Arc::clone(&out)));
@@ -9246,6 +9322,66 @@ exports.RELATED_CARDS_DATA = {
             s.lookups_fingerprints_computed() - 50 <= 2,
             "追加一局只补算新行：{}",
             s.lookups_fingerprints_computed() - 50
+        );
+    }
+
+    /// r14 `DeckVM.libDeckId` 的数据源：查表面带卡组库逐套的 id / 码 / 牌表指纹（顺序同 `deck-lib-list`）；
+    /// 经 `with_deck_lib_mut` 存 / 删之后下一份查表面跟着变，只读的 `with_deck_lib`（每帧的存档问题）不让它重建。
+    #[test]
+    fn lookups_carry_the_deck_library_and_follow_its_revision() {
+        use hm_data::decklib::DeckPatch;
+        // 同一套德鲁伊牌的两种写法（码 / 分享整段）+ 另一套
+        const DECK_A: &str = "AAECAa0GAewHAoYIicMCAA==";
+        const DECK_A_SHARE: &str =
+            "### 我的卡组\n# 职业：德鲁伊\nAAECAa0GAewHAoYIicMCAA==\n# 1x 蓝腮战士";
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let save = |name: &str, code: &str| {
+            s.with_deck_lib_mut(|lib| {
+                lib.save(&DeckPatch {
+                    name: Some(name.to_string()),
+                    code: Some(code.to_string()),
+                    ..DeckPatch::default()
+                })
+            })
+            .expect("存卡组")
+        };
+        let empty = s.state_lookups();
+        assert!(empty.deck_lib.is_empty(), "空库");
+        let share = save("分享", DECK_A_SHARE);
+        let plain = save("原码", DECK_A);
+        let first = s.state_lookups();
+        assert!(!Arc::ptr_eq(&empty, &first), "存了卡组：换一份查表面");
+        let ids: Vec<&str> = first.deck_lib.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, [share.id.as_str(), plain.id.as_str()], "顺序同 list()");
+        assert_eq!(
+            first.deck_lib[1].fingerprint,
+            hm_core::deckstring::deck_list_fingerprint(Some(DECK_A))
+        );
+        assert_eq!(
+            first.deck_lib[0].fingerprint, first.deck_lib[1].fingerprint,
+            "分享整段与原码同牌表"
+        );
+        // 只读访问不抬版本号：查表面不重建
+        let _ = s.with_deck_lib(|lib| lib.list());
+        let _ = s.store_issues();
+        assert!(Arc::ptr_eq(&first, &s.state_lookups()), "只读不重建");
+        // 认当前那套：文本相同的先认，认不出按指纹
+        let fp = hm_core::deckstring::deck_list_fingerprint(Some(DECK_A));
+        assert_eq!(
+            first.deck_lib_id_of(DECK_A, fp.as_deref()),
+            Some(plain.id.as_str())
+        );
+        // 删掉原码那套：下一份查表面只剩分享整段，按指纹认它
+        assert!(s
+            .with_deck_lib_mut(|lib| lib.remove(&plain.id))
+            .expect("删除"));
+        let after = s.state_lookups();
+        assert!(!Arc::ptr_eq(&first, &after), "删了卡组：换一份查表面");
+        assert_eq!(after.deck_lib.len(), 1);
+        assert_eq!(
+            after.deck_lib_id_of(DECK_A, fp.as_deref()),
+            Some(share.id.as_str())
         );
     }
 }

@@ -4,7 +4,8 @@
  * - 唯一开关是 `crates/hm-app/tauri.conf.json` 主窗的 `url`（`scripts/lib/mainWindow.mjs`）：取值只认
  *   `index.html`（WASM）/ `renderer/index.html`（TS 回退），构建脚本、装配、自检、cascade-smoke 都从它推出；
  * - `scripts/build-ui.mjs` 的 trunk 参数 / 环境；
- * - hm-ui 产物的装配口径（排除悬浮层 PoC 与样例 / 字典、主窗页过 stageHtml、CSP 与宿主逐字相同、必需文件在位）；
+ * - hm-ui 产物的装配口径（排除样例 / 字典、主窗页过 stageHtml、CSP 与宿主逐字相同、必需文件在位；r14-ovl-trial 起悬浮层页
+ *   与悬浮层包随包，试用开关的锁在 overlayEngineTrial.test.ts）；
  * - 主窗页入口解析兼容 trunk `--release` 去掉引号的写法。
  *
  * 只用临时目录与字符串夹具，不跑 trunk / 浏览器。CSP 三份同源的锁在 tauriBridge.test.ts 的 D1-19，CI 作业的锁在
@@ -29,9 +30,15 @@ interface EntryRefs {
     boot: boolean;
     js: string | null;
     wasm: string | null;
+    entry: string | null;
     inline: boolean;
   }[];
-  boot: { src: string | null; js: string | null; wasm: string | null } | null;
+  boot: {
+    src: string | null;
+    js: string | null;
+    wasm: string | null;
+    entry: string | null;
+  } | null;
   bootCount: number;
   preloads: (string | null)[];
   csp: string | null;
@@ -52,6 +59,7 @@ interface MainWindowLib {
     html: string;
     exists: (rel: string) => boolean;
     expectCsp?: string;
+    entry?: 'main' | 'overlay';
   }): string[];
   smokeMainBuild(
     argv: string[],
@@ -102,7 +110,7 @@ const QUOTED = (csp: string) =>
   `<script type="module" src="/boot.js" data-hm-boot data-js="/${JS}" data-wasm="/${WASM}"></script>` +
   `<link crossorigin href="/${JS}" rel="modulepreload"></head><body></body></html>`;
 
-/** 一棵假的 hm-ui dist（含不该进包的悬浮层 PoC / 样例 / 字典 / trunk 残留）。 */
+/** 一棵假的 hm-ui dist（含不该进包的样例 / 字典 / trunk 残留；悬浮层页取仓库里的真源码——trunk copy-file 原样拷贝）。 */
 function fakeDist(dir: string, html: string, omit: string[] = []) {
   const files: Record<string, string> = {
     'index.html': html,
@@ -112,10 +120,11 @@ function fakeDist(dir: string, html: string, omit: string[] = []) {
     'styles/tokens.css': ':root{}',
     'styles/components-main.css': '.a{}',
     'styles/main.css': 'body{}',
+    'styles/components-overlay.css': '.b{}',
     'styles/overlay.css': 'body{}',
     'icons.svg': '<svg></svg>',
     'assets/skins/texture-1.jpg': 'jpg',
-    'overlay.html': '<!doctype html>',
+    'overlay.html': read('crates/hm-ui/overlay.html'),
     'hm-ui-overlay.js': '// overlay',
     'hm-ui-overlay_bg.wasm': '\0asm',
     'fixtures/deck-frame.json': '{}',
@@ -207,7 +216,7 @@ test('w3-switch ①：build:ui 的 trunk 参数 / 环境（release 缺省、--de
   assert.equal(pkg.scripts['build:ui'], 'node scripts/build-ui.mjs');
 });
 
-test('w3-switch ①③：hm-ui 产物排除悬浮层 PoC / 样例 / 字典 / 隐藏残留，其余进包（parity P1-③）', async () => {
+test('w3-switch ①③：hm-ui 产物排除样例 / 字典 / 隐藏残留，其余进包（parity P1-③；r14 起悬浮层页与悬浮层包随包）', async () => {
   const { hmUiStagePlan } = await lib();
   const plan = hmUiStagePlan([
     'index.html',
@@ -234,14 +243,14 @@ test('w3-switch ①③：hm-ui 产物排除悬浮层 PoC / 样例 / 字典 / 隐
     'styles/main.css',
     'icons.svg',
     'assets/skins/texture-1.jpg',
+    'overlay.html',
+    'hm-ui-overlay.js',
+    'hm-ui-overlay_bg.wasm',
     'snippets/hm-ui-1/inline0.js',
   ]);
   assert.deepEqual(
     plan.skip.map((s) => s.rel),
     [
-      'overlay.html',
-      'hm-ui-overlay.js',
-      'hm-ui-overlay_bg.wasm',
       'fixtures/deck-frame.json',
       'samples/appstate.sample.json',
       'locales/en-US.json',
@@ -278,6 +287,14 @@ test('w3-switch ⑤：主窗页入口解析兼容 trunk 去掉引号的写法；
     assert.equal(refs.csp, UI_CSP);
     assert.ok(refs.preloads.includes(`/${JS}`));
     assert.ok(refs.scripts.every((s) => !s.inline && s.type === 'module'));
+  }
+  // trunk dev 档保留注释：注释里出现字面 <script …> 不能被当成脚本（CI `build:ui -- --dev` 之后的 verify / stage）
+  {
+    const commented = `<!-- 说明：trunk 默认注入内联 <script type="module">，这里改成外链 -->\n${MINIFIED(UI_CSP)}`;
+    const refs = hmUiEntryRefs(commented);
+    assert.equal(refs.bootCount, 1);
+    assert.ok(refs.scripts.every((s) => !s.inline));
+    assert.equal(refs.csp, UI_CSP);
   }
   // 运行期必需文件里有皮肤内置纹理（parity P1-①）
   assert.ok(HM_UI_REQUIRED.some(([rel]) => rel === 'assets/skins/texture-1.jpg'));
@@ -321,7 +338,7 @@ test('w3-switch ⑤：主窗页入口解析兼容 trunk 去掉引号的写法；
   );
 });
 
-test('w3-switch ①③：stageHmUi 把 hm-ui 产物装到根、过 stageHtml、CSP 与宿主逐字相同，不碰 TS 的 renderer/', async () => {
+test('w3-switch ①③：stageHmUi 把 hm-ui 产物装到根、过 stageHtml、CSP 与宿主逐字相同，不碰 TS 的 renderer/（r14 起含悬浮层试用页）', async () => {
   const { tauriCsp, stageHmUi } = await loadScript<StageLib>('scripts/stage-tauri-frontend.mjs');
   const hostCsp = (
     JSON.parse(read('crates/hm-app/tauri.conf.json')) as { app: { security: { csp: string } } }
@@ -339,8 +356,8 @@ test('w3-switch ①③：stageHmUi 把 hm-ui 产物装到根、过 stageHtml、C
     fs.mkdirSync(path.join(next, 'renderer'), { recursive: true });
     fs.writeFileSync(path.join(next, 'renderer', 'overlay.html'), 'ts-overlay');
     const got = stageHmUi(dist, next, { expectCsp: hostCsp });
-    assert.equal(got.staged, 10);
-    assert.equal(got.skipped, 7);
+    assert.equal(got.staged, 14);
+    assert.equal(got.skipped, 4);
     for (const rel of [
       'boot.js',
       JS,
@@ -348,16 +365,12 @@ test('w3-switch ①③：stageHmUi 把 hm-ui 产物装到根、过 stageHtml、C
       'styles/main.css',
       'icons.svg',
       'assets/skins/texture-1.jpg',
-    ])
-      assert.ok(fs.existsSync(path.join(next, rel)), `${rel} 没装进来`);
-    for (const rel of [
       'overlay.html',
       'hm-ui-overlay.js',
-      'fixtures',
-      'samples',
-      'locales',
-      '.stage',
+      'hm-ui-overlay_bg.wasm',
     ])
+      assert.ok(fs.existsSync(path.join(next, rel)), `${rel} 没装进来`);
+    for (const rel of ['fixtures', 'samples', 'locales', '.stage'])
       assert.equal(fs.existsSync(path.join(next, rel)), false, `${rel} 不该进包`);
     assert.equal(
       fs.readFileSync(path.join(next, 'renderer', 'overlay.html'), 'utf8'),

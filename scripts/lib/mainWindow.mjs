@@ -9,7 +9,10 @@
  * `scripts/verify-production-build.mjs`（要不要核 hm-ui 产物）、`crates/hm-app/build.rs`（编译期核哪个入口）、
  * `scripts/cascade-smoke`（缺省开哪个主窗）都从这一行推出来——回退只改这一行（docs/rust/main-window-switch.md）。
  *
- * 悬浮层 / 独立面板本波仍是 TS（`crates/hm-app/src/windows.rs` 的 `OVERLAY_PAGE`），不受开关影响。
+ * 悬浮层 / 独立面板出货仍是 TS（`crates/hm-app/src/windows.rs` 的 `OVERLAY_PAGE`），不受主窗开关影响。
+ * r14-ovl-trial：主窗是 WASM 时 hm-ui 悬浮层页 `overlay.html` 与悬浮层包也装配进 `dist/tauri` 根（与 TS 的
+ * `renderer/overlay.html` 不同名），供隐藏设置键 `overlayEngine = "wasm"` 的真机试用；开关缺省 `ts`，悬浮层窗口照旧载 TS 页
+ * （`windows.rs` 的 `overlay_page_choice`，docs/Windows真机验收计划-2026-09-22.md §3.11）。
  *
  * 纯函数为主（文件访问由调用方注入），src/test/mainWindowSwitch.test.ts 直接锁它们。
  */
@@ -22,13 +25,20 @@ export const TAURI_CONF = 'crates/hm-app/tauri.conf.json';
 export const MAIN_LABEL = 'main';
 /** 两种主窗页（相对 frontendDist）。 */
 export const MAIN_PAGES = Object.freeze({ wasm: 'index.html', ts: 'renderer/index.html' });
-/** 悬浮层 / 独立面板页（相对 frontendDist；本波仍是 TS，同 `windows.rs` 的 `OVERLAY_PAGE`）。 */
+/** 悬浮层 / 独立面板页（相对 frontendDist；出货仍是 TS，同 `windows.rs` 的 `OVERLAY_PAGE`）。 */
 export const OVERLAY_PAGE = 'renderer/overlay.html';
+/**
+ * r14 悬浮层试用页（相对 frontendDist 根；同 `windows.rs` 的 `OVERLAY_PAGE_WASM`）：hm-ui 的 `overlay.html`，只在设置
+ * `overlayEngine = "wasm"` 时由悬浮层 / 面板窗加载。与 {@link OVERLAY_PAGE} 不同名，装配不会互相覆盖。
+ */
+export const OVERLAY_PAGE_WASM = 'overlay.html';
 /** hm-ui crate 与它的 trunk 产物目录（相对仓库根）。 */
 export const HM_UI_DIR = 'crates/hm-ui';
 export const HM_UI_DIST = 'crates/hm-ui/dist';
 /** hm-ui 主窗页的源码（CSP meta 的源头）。 */
 export const HM_UI_INDEX_SRC = 'crates/hm-ui/index.html';
+/** hm-ui 悬浮层页的源码（trunk copy-file 原样拷进 dist，CSP meta 须与主窗页源码逐字相同）。 */
+export const HM_UI_OVERLAY_SRC = 'crates/hm-ui/overlay.html';
 
 /** tauri 配置对象 → 主窗的 `url`；窗口没写 `url` 时按 Tauri 缺省 `index.html`。 */
 export function mainWindowUrl(conf) {
@@ -68,7 +78,11 @@ export function mainBuild(root) {
 /**
  * hm-ui 产物里**不进** frontendDist 的路径（相对 `crates/hm-ui/dist`，`/` 分隔）。
  * 产物整棵按「排除表」装配（不是白名单）：trunk 以后多拷一个运行期要用的目录也不会被静默漏掉，
- * 运行期必需的文件另由 {@link HM_UI_REQUIRED} 点名核对。
+ * 运行期必需的文件另由 {@link HM_UI_REQUIRED} / {@link HM_UI_OVERLAY_REQUIRED} 点名核对。
+ *
+ * r14-ovl-trial：悬浮层页 `overlay.html` 与悬浮层包 `hm-ui-overlay.js` / `hm-ui-overlay_bg.wasm` 从本表移出、随包
+ * （r13 时它们是没有窗口加载的 PoC，排除在外）。改回「不随包」只需把那两条规则加回来，并把 stage / verify 的悬浮层页自检
+ * 拿掉——宿主见包里没有 {@link OVERLAY_PAGE_WASM} 时回落 TS 悬浮层并告警，不会白屏。
  */
 export const HM_UI_SKIP = Object.freeze([
   { re: /(^|\/)\./, why: '隐藏文件 / trunk 中断后残留的 .stage' },
@@ -78,11 +92,6 @@ export const HM_UI_SKIP = Object.freeze([
     re: /^locales\//,
     why: '无宿主时才读的字典（有宿主时字典随 get-state 来；随包字典另在 bundle.resources）',
   },
-  {
-    re: /^overlay\.html$/,
-    why: '悬浮层 PoC 页（本波悬浮层 / 独立面板仍是 TS 的 renderer/overlay.html）',
-  },
-  { re: /^hm-ui-overlay(\.js|_bg\.wasm)$/, why: '悬浮层包（没有窗口加载它）' },
 ]);
 
 /** 装配计划：`keep` 进 frontendDist，`skip` 附原因。 */
@@ -110,6 +119,20 @@ export const HM_UI_REQUIRED = Object.freeze([
   ['styles/components-main.css', '主窗组件层（boot.rs 插入）'],
   ['styles/main.css', '主窗样式（boot.rs 插入）'],
   ['icons.svg', '图标 sprite（boot.rs 注入）'],
+  ['assets/skins/texture-1.jpg', '皮肤内置纹理（skin.rs asset_url）'],
+]);
+
+/**
+ * 悬浮层页（{@link OVERLAY_PAGE_WASM}）运行期按相对路径取的文件（相对页面目录，即 frontendDist 根）：
+ * - 悬浮层三张样式表：`crates/hm-ui/src/boot.rs` 的 `Page::Overlay` 按页插入（与主窗三张互斥）；
+ * - 图标 sprite：boot.js / boot.rs 注入；
+ * - 内置纹理：皮肤「photo」预设在悬浮层同样经 `skin.rs` 的 `asset_url` 按页面 baseURI 取。
+ */
+export const HM_UI_OVERLAY_REQUIRED = Object.freeze([
+  ['styles/tokens.css', '设计令牌（boot.rs 插入）'],
+  ['styles/components-overlay.css', '悬浮层组件层（boot.rs 插入）'],
+  ['styles/overlay.css', '悬浮层样式（boot.rs 插入）'],
+  ['icons.svg', '图标 sprite（boot.js / boot.rs 注入）'],
   ['assets/skins/texture-1.jpg', '皮肤内置纹理（skin.rs asset_url）'],
 ]);
 
@@ -157,8 +180,14 @@ export function distRelOf(ref) {
   return ref.replace(/^\.?\/+/, '').split(/[?#]/)[0];
 }
 
-/** hm-ui 主窗页里的入口引用：全部脚本、data-hm-boot 引导脚本、预载链接、CSP。 */
-export function hmUiEntryRefs(html) {
+/**
+ * hm-ui 主窗页里的入口引用：全部脚本、data-hm-boot 引导脚本、预载链接、CSP。
+ * 先去掉 HTML 注释再扫：trunk dev 档（CI 的 `build:ui -- --dev`）不压缩、保留注释，`index.html` 的说明注释里
+ * 出现过字面 `<script type="module">`，不去注释时正则会从注释吞到真正引导脚本的 `</script>`，误判「有内联脚本、
+ * 引导脚本 0 个」（release 档压缩掉注释所以不触发）。
+ */
+export function hmUiEntryRefs(rawHtml) {
+  const html = rawHtml.replace(/<!--[\s\S]*?-->/g, '');
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].map((m) => {
     const tag = `<script ${m[1]}>`;
     return {
@@ -167,6 +196,7 @@ export function hmUiEntryRefs(html) {
       boot: tagAttr(tag, 'data-hm-boot') !== null,
       js: tagAttr(tag, 'data-js'),
       wasm: tagAttr(tag, 'data-wasm'),
+      entry: tagAttr(tag, 'data-entry'),
       inline: m[2].trim().length > 0,
     };
   });
@@ -187,41 +217,76 @@ export function hmUiEntryRefs(html) {
 /** 主窗包胶水 JS / wasm 的文件名（trunk `filehash = true` 时带 16 位十六进制；悬浮层包 `hm-ui-overlay*` 不算）。 */
 export const MAIN_JS_RE = /(^|\/)hm-ui(-[0-9a-f]+)?\.js$/;
 export const MAIN_WASM_RE = /(^|\/)hm-ui(-[0-9a-f]+)?_bg\.wasm$/;
+/** 悬浮层包胶水 JS / wasm 的文件名（trunk 对 `data-type="worker"` 的链接不加 hash，固定名）。 */
+export const OVERLAY_JS_RE = /(^|\/)hm-ui-overlay\.js$/;
+export const OVERLAY_WASM_RE = /(^|\/)hm-ui-overlay_bg\.wasm$/;
 
 /**
- * 核一棵含 hm-ui 主窗页的目录（`crates/hm-ui/dist`，或装配后的 `dist/tauri`）：返回问题清单，空 = 通过。
- * - `html`：主窗页全文；`exists(rel)`：相对页面目录的文件是否存在；
- * - `expectCsp`：给了就要求页面 CSP 与它逐字相同（产物 = 源码 meta；装配后 = tauri.conf.json 的 csp）。
+ * hm-ui 的两个入口页的核对口径：页面（相对 frontendDist）、问题清单里的称呼、引导脚本要指向的包、`data-entry`
+ * （主窗页由 trunk 注入的引导脚本不带；悬浮层页固定 `overlay`，boot.js 据此直接载悬浮层包）、运行期必需文件。
  */
-export function hmUiPageProblems({ html, exists, expectCsp }) {
+export const HM_UI_PAGES = Object.freeze({
+  main: Object.freeze({
+    page: MAIN_PAGES.wasm,
+    label: '主窗',
+    js: MAIN_JS_RE,
+    wasm: MAIN_WASM_RE,
+    entry: null,
+    required: HM_UI_REQUIRED,
+  }),
+  overlay: Object.freeze({
+    page: OVERLAY_PAGE_WASM,
+    label: '悬浮层',
+    js: OVERLAY_JS_RE,
+    wasm: OVERLAY_WASM_RE,
+    entry: 'overlay',
+    required: HM_UI_OVERLAY_REQUIRED,
+  }),
+});
+
+/**
+ * 核一棵含 hm-ui 入口页的目录（`crates/hm-ui/dist`，或装配后的 `dist/tauri`）：返回问题清单，空 = 通过。
+ * - `html`：入口页全文；`exists(rel)`：相对页面目录的文件是否存在；
+ * - `expectCsp`：给了就要求页面 CSP 与它逐字相同（产物 = 源码 meta；装配后 = tauri.conf.json 的 csp）；
+ * - `entry`：`'main'`（缺省，主窗页）/ `'overlay'`（r14 悬浮层试用页），口径见 {@link HM_UI_PAGES}。
+ */
+export function hmUiPageProblems({ html, exists, expectCsp, entry = 'main' }) {
+  const spec = Object.hasOwn(HM_UI_PAGES, entry) ? HM_UI_PAGES[entry] : null;
+  if (!spec)
+    throw new Error(`hm-ui 入口页只认 ${Object.keys(HM_UI_PAGES).join(' / ')}（实得「${entry}」）`);
+  const { label } = spec;
   const out = [];
   const refs = hmUiEntryRefs(html);
   for (const s of refs.scripts) {
-    if (s.inline) out.push('主窗页有内联脚本（CSP script-src 不放行内联，会被拦下）');
+    if (s.inline) out.push(`${label}页有内联脚本（CSP script-src 不放行内联，会被拦下）`);
     if (s.src !== null && String(s.type).toLowerCase() !== 'module')
       out.push(`脚本 ${s.src} 必须是 type=module`);
   }
   if (refs.bootCount !== 1) {
-    out.push(`主窗页应有且只有一个 data-hm-boot 引导脚本（实得 ${refs.bootCount}）`);
+    out.push(`${label}页应有且只有一个 data-hm-boot 引导脚本（实得 ${refs.bootCount}）`);
   } else {
     for (const [attr, ref, re] of [
       ['src', refs.boot.src, /(^|\/)boot\.js$/],
-      ['data-js', refs.boot.js, MAIN_JS_RE],
-      ['data-wasm', refs.boot.wasm, MAIN_WASM_RE],
+      ['data-js', refs.boot.js, spec.js],
+      ['data-wasm', refs.boot.wasm, spec.wasm],
     ]) {
       const rel = distRelOf(ref);
-      if (!rel || !re.test(rel)) out.push(`引导脚本的 ${attr}「${ref}」不是主窗包产物`);
+      if (!rel || !re.test(rel)) out.push(`引导脚本的 ${attr}「${ref}」不是${label}包产物`);
       else if (!exists(rel)) out.push(`引导脚本的 ${attr} 指向的 ${rel} 不存在`);
     }
+    if ((refs.boot.entry ?? null) !== spec.entry)
+      out.push(
+        `${label}页引导脚本的 data-entry 应为 ${spec.entry ?? '（不带）'}（实得 ${refs.boot.entry ?? '（不带）'}）`,
+      );
   }
   for (const ref of refs.preloads) {
     const rel = distRelOf(ref);
     if (rel && !exists(rel)) out.push(`预载链接 ${ref} 指向的文件不存在`);
   }
-  for (const [rel, why] of HM_UI_REQUIRED) if (!exists(rel)) out.push(`缺 ${rel}（${why}）`);
-  if (refs.csp === null) out.push('主窗页缺 CSP meta');
+  for (const [rel, why] of spec.required) if (!exists(rel)) out.push(`缺 ${rel}（${why}）`);
+  if (refs.csp === null) out.push(`${label}页缺 CSP meta`);
   else if (expectCsp !== undefined && refs.csp !== expectCsp)
-    out.push(`主窗页 CSP 与期望不一致\n    实际：${refs.csp}\n    期望：${expectCsp}`);
+    out.push(`${label}页 CSP 与期望不一致\n    实际：${refs.csp}\n    期望：${expectCsp}`);
   return out;
 }
 

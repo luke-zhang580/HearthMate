@@ -411,6 +411,8 @@ roundtrip_default!(
     hm_core::opp_panel::OppPanelSectionsVM,
     hm_core::opp_panel::OppSecretsVM,
     hm_core::opp_panel::OppPanelVM,
+    // r14-host-gaps：对手面板推测分节的键值提示一行（OppPanelVM.guessTip）
+    hm_core::opp_panel::OppKvRowVM,
     StatusActionVM,
     StatusPageRowVM,
     StatusPageGroupVM,

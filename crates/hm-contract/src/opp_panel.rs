@@ -21,6 +21,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::deck_panel::PanelAlertVM;
 use crate::types::UiText;
 
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`）。
@@ -214,6 +215,28 @@ opp_contract! {
         /// 奥秘助手区块：本帧有真实奥秘、或用演示数据时才有
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub secrets: Option<OppSecretsVM>,
+        /// 对手面板自己的告警（r14，TS `opp.ts` `buildOppBody` 的 `alerts`）：只有「推算不可靠」一条（色档 unknown，
+        /// `overlay.oppDeckGuessUnreliable`）——牌库推测段显示、导入了对手卡组且模型不可信时；没有时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub alerts: Option<Vec<PanelAlertVM>>,
+        /// 「整局视图可能不可信」三条告警（r14，TS `opp.ts` `oppIngestAlerts` → `ingestAlertKeys`：本地玩家未解析 /
+        /// 追赶丢事件 / 日志摄入异常，与 `DeckPanelVM.alerts` 里那三条同一份口径），已按紧要程度排好（err > warn）；
+        /// 一条都没有时缺省。接不接由渲染层定（独立对手窗，或全屏层卡组面板被热键收起时接；卡组面板看得见时不重复）。
+        /// 接时排在 `alerts` 之前：这里只有 err / warn、`alerts` 只有 unknown，两段直接拼接即是告警行的全序
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub ingest_alerts: Option<Vec<PanelAlertVM>>,
+        /// 牌库推测分节标题的键值提示（r14，TS `opp.ts` `buildOppBody` 的 `sepTip`）：原型置信度（有才给）、「推测」的
+        /// 依据（`guessInferred` 时：本机样本局数，或只有核心牌先验）；牌库推测段不显示或两行都没有时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub guess_tip: Option<Vec<OppKvRowVM>>,
+    }
+}
+
+opp_contract! {
+    /// 键值提示的一行（TS `setTipKv` 的 `[键, 值]`；形状同 `crate::bg_panel::BgKvRowVM`）。
+    pub struct OppKvRowVM {
+        pub key: UiText,
+        pub value: UiText,
     }
 }
 
@@ -309,6 +332,47 @@ mod tests {
         assert_eq!(v, serde_json::json!({ "kind": "turn", "round": 3 }));
         let back: OppHandTurnLabelVM = serde_json::from_value(v).expect("反序列化");
         assert_eq!(back, turn);
+    }
+
+    /// r14 追加的三项（`alerts` / `ingestAlerts` / `guessTip`）都可缺省：缺省不写出、旧宿主的回包照样能解；
+    /// 有值时线上键名与形状同 `DeckPanelVM.alerts` / `setTipKv` 的 `[键, 值]`，往返不变。
+    #[test]
+    fn r14_alert_and_tip_fields_are_optional() {
+        let empty = serde_json::to_value(OppPanelVM::default()).expect("序列化");
+        for absent in ["alerts", "ingestAlerts", "guessTip"] {
+            assert!(
+                empty.get(absent).is_none(),
+                "缺省的 {absent} 不写出：{empty}"
+            );
+        }
+        let old: OppPanelVM = serde_json::from_value(empty).expect("没有新键也能解");
+        assert_eq!(old, OppPanelVM::default());
+        let vm = OppPanelVM {
+            alerts: Some(vec![PanelAlertVM {
+                tone: crate::types::StatusTone::Unknown,
+                text: UiText::key("overlay.oppDeckGuessUnreliable"),
+            }]),
+            ingest_alerts: Some(vec![PanelAlertVM {
+                tone: crate::types::StatusTone::Err,
+                text: UiText::key("overlay.localUnresolved"),
+            }]),
+            guess_tip: Some(vec![OppKvRowVM {
+                key: UiText::key("overlay.oppDeckGuess"),
+                value: UiText::raw("82"),
+            }]),
+            ..OppPanelVM::default()
+        };
+        let v = serde_json::to_value(&vm).expect("序列化");
+        assert_eq!(v["alerts"][0]["tone"], "unknown");
+        assert_eq!(v["ingestAlerts"][0]["tone"], "err");
+        assert_eq!(
+            v["ingestAlerts"][0]["text"]["key"],
+            "overlay.localUnresolved"
+        );
+        assert_eq!(v["guessTip"][0]["key"]["key"], "overlay.oppDeckGuess");
+        assert_eq!(v["guessTip"][0]["value"]["raw"], "82");
+        let back: OppPanelVM = serde_json::from_value(v).expect("反序列化");
+        assert_eq!(back, vm);
     }
 
     /// 演示表照 TS `demoSecrets`：三张同费 3，前两张仍可能、第三张已排除；id 是 `DEMO_SECRET_IDS` 的顺序。
