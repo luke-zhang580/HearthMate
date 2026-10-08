@@ -173,3 +173,5 @@ scripts/cascade-smoke/run.mjs`，最后 `node scripts/cascade-smoke/summarize.mj
   [REVIEW.md §1.11](REVIEW.md)。
   **批 0 余项、批 1、批 2 已随 r8 / r9 完成**（[REVIEW.md §1.12](REVIEW.md)）：命令 62 → 65 条（其余 59 条全部类型化，另加 `deck-lib-next`、`subscribe-state-stream`、`set-ui-mode`；无类型命令 0）、锁秩 30、r8 `cc01af80`（cargo 2193 / npm 1021 / smoke 20 / hm-ui 原生 128 / wasm gz 576.7 KB）、r9 `6fd4357b`（cargo 2285 / npm 1022 / smoke 20 / hm-ui 原生 255 / wasm gz 1 094.7 KB，超 600 KB 预算，批 3 前定预算）；**批 1–2 不切发布**，出货仍为 TS 主窗 / 悬浮层，批 3 末才切主窗；批 0 ④ xtask 已在 r10 完成。NEW-ui-css-03 用户 10-07 定保留；r8 / r9 已由 work-aa 有条件通过，r10 已通过 work-aa 验收（推送头 `9d14439e`）。
   **批 3 状态**：设置页 / 皮肤单源 / 主窗投影已合入（r12，[REVIEW.md §1.15](REVIEW.md)；r11 见 §1.14），主窗切换接线在 r13；主窗包阈值定 1 130 000 B、悬浮层 150 000 B（gzip -9 -n）；主窗侧 TS 删除放到真机验收后。
+  **批 3 补记**：**r13 主窗已切 WASM（待真机）**（[REVIEW.md §1.16](REVIEW.md)，`int/r13` @ `50be8a06`，work-18 验收中；回退只改 `tauri.conf.json` 主窗 url）；r14 做了主窗二级投影（主窗 1 079 979 B）。
+  **批 4 / 5 状态**：**r14 悬浮层正式实现已合入集成分支 `int/r14`、未切发布**（[REVIEW.md §1.17](REVIEW.md)，壳 / 构筑 / 留牌 / 卡牌大图 / 战棋 / 竞技场 12 包，集成编译修复与对等审计 P2 修复进行中）；悬浮层包上限 150 000 → 580 000 B gz，集成实测后按棘轮下调；出货仍是 TS 悬浮层，悬浮层整窗切换与删除全部 npm 物件待真机验收后。

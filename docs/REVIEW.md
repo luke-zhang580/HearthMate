@@ -362,6 +362,103 @@ fmt / clippy 0（0 警告）、windows-gnu 交叉 clippy 0、golden-audit 142 �
 
 **待办（进 r13）**：批 3 验收缺口（`main-settings-*` 全组展开 × 四主题 × 两语言截图对拍、对比度扫描含非文本、主窗全矩阵 diff 全有解释；Rust 单测平移 `skin.test.ts` / `uiMode.test.ts` / `rendererSettingsRows` / `rendererSettingsSnapshot` / `settingsSnapshotLimit`；真机项：主窗托盘 / 单实例 / 深链）；主窗切 WASM 发布（构建 / stage / tauri.conf / CSP / CI 接线，主窗侧 TS 删除放到真机验收后）；hm-ui 缺带输入框的确认框（皮肤预设命名暂用 `window.prompt`）；b2-09 失败短因；竞技场页每采样间隔约 281 条 childList、卡组页每帧约 160 条，批 4「每帧变更 ≤ TS」口径要求先查清；work-aa r10 P3、xtask 四项、BLESS.allow 换序规则过宽、主窗帧精简。
 
+### 1.16 第十一波 r13（2026-10-08，WASM 批 3 收尾：验收缺口 + 主窗切到 WASM 发布）
+
+数字取 `impl/r13/INT-r13.md` 与 `ir2/ACCEPT-REQUEST-r13.md` §0。基线 `49745b13`（r12）→ 集成分支 `int/r13`，头 **`50be8a06`**（最终门禁跑在 `c87c334d`，`50be8a06` 只多一次预算文件 `last` 刷新）。**未合进 `feat/rust-rewrite`**：r11 + r12 已放行，`feat/rust-rewrite` 本地在 `0d1ae8a2`，待用户推送；r13 放行后从 `0d1ae8a2` 快进到 `int/r13`。**验收状态：work-18 验收中**（结论与退回编号 `R13-X*` 发编排者 work-8f，产出 `ACCEPTANCE-LOG-r13`）。
+
+| 头                         | cargo                   | npm        | hm-ui 原生单测 | 主窗 gz（gzip -9 -n） | 悬浮层 gz | cascade-smoke（WASM 主窗） |
+| -------------------------- | ----------------------- | ---------- | -------------- | --------------------- | --------- | -------------------------- |
+| gate2 @ `c87c334d`（全绿） | 2682 过 / 0 败 / 9 忽略 | 140 / 1066 | 380            | 1 115 444 B           | 143 389 B | 20 / 20                    |
+
+fmt / clippy / windows-gnu 交叉 clippy 0、ts-bless / golden-bless 零差、golden-audit `--full` 通过、lint / format / i18n 0；npm 用例下限回写 133 / 1012。xtask-parity @ `350d49c6`：对拍 40 例一致 39，唯一差异是用例本身写错（dry-run 不写文件），`dff141d4` 已修。`cargo build --release -p hm-app`（int13g @ `c87c334d`）12 min 通过，产物 `hearthmate` 17.7 MB（aarch64 Linux），内嵌表里有 hm-ui wasm、`boot.js`、`renderer/overlay.html`、`assets/skins/texture-1.jpg`；Windows 安装包由 CI release.yml / 真机出。
+
+**主窗切到 WASM 发布（w3-switch，第一次用户可见的出货变化）**：
+
+- 构建：`npm run build:ui` 跑 trunk（release 档带 `--remap-path-prefix`），beforeBuild / DevCommand 第一步调它；stage 把 hm-ui 产物装到 `dist/tauri` 根，TS 悬浮层留在 `renderer/`；PoC 页、fixtures、samples、locales 不装，与 TS 同名时报错。
+- 主窗 URL：`tauri.conf.json` 的 `app.windows[0].url = "index.html"`（label 仍是 `main`），`build.rs` 入口判据跟这个 url 走。**回退只改 `tauri.conf.json` 第 20 行为 `"renderer/index.html"`。**
+- CSP：宿主 `script-src` 只加 `'wasm-unsafe-eval'`；hm-ui 页过 `stageHtml` 后与 `tauri.conf.json` 逐字相同，`verify-production-build` 断言。CI 7 个作业装 wasm32 + trunk 0.21.14。真机核对清单见 `docs/rust/main-window-switch.md`。
+- **主窗侧 TS 不删**，放 r15、真机之后。
+
+**R12-X1 / R12-X3 与 r12 LOG §6.2「切换前必收」的落点**：
+
+| 条目                                                     | 包                        | 合入                                            |
+| -------------------------------------------------------- | ------------------------- | ----------------------------------------------- |
+| R11-X1、R12-X2                                           | r12-accept-fix            | 内含 `int/r12` @ `0d1ae8a2`，work-18 已复核放行 |
+| **R12-X1** 阈值机制                                      | r13-size-ratchet          | `ac9984f6`                                      |
+| **R12-X3** 深链露出不收回                                | w3-settings-dom           | `0bfff7a8`                                      |
+| §6.2 ① 帧追平才撤待确认值 / ⑥ 热键 / ⑦ 外观预览          | w3-settings-write         | `f7e9e879`                                      |
+| §6.2 ② 输入预览收回                                      | w3-settings-write         | `f7e9e879`                                      |
+| §6.2 ③ schema 失败静默                                   | w3-parity-fix             | `28531c56`                                      |
+| §6.2 ④ 搜索高亮缺槽                                      | w3-settings-dom           | `0bfff7a8`                                      |
+| §6.2 ⑤ `window.prompt`                                   | w3-feedback-prompt        | `3b9a5fbd`                                      |
+| §6.2 ⑧ 皮肤分片形状回落（**出货 TS**）/ ⑨ 跨语言全矩阵锁 | w3-overlay-skin-lock      | `2dd0630c`                                      |
+| 对等审计 P1 ×3 / P2 ×4                                   | w3-switch / w3-parity-fix | `e0ebc8ca` / `28531c56`                         |
+
+R12-X1：预算进仓库 `crates/hm-ui/size-budget.json`，`scripts/check-ui-size.mjs` ≡ `cargo xtask ui-size`（共享判定向量），棘轮下调、上调须写理由与批准人、`--base` 只许追加、未映射路径的产物判「不作数」，CI windows 作业校验。w3-parity-audit：111 条行为，81 条等价，P1 3 / P2 4，真机清单 10 条。其余包：w3-test-port（15 例原生单测，111 个 TS 用例逐条映射）、r13-xtask、r13-host-p3（work-aa r10 P3 七项 + b2-09）、w3-perf-churn、w3-size-r13。
+
+**D2 终拍（主窗全矩阵 TS vs WASM，@ `c87c334d`）**：584 张中 **41 张有差异**，相对 @ `49745b13` 的 45 张。
+
+- 有意差异 35：导航高亮（r12 core / skin §5-4，同一批 35 张）。
+- 夹具 4：`r7a-g03-roundtrip-*` 替身缺 `set_ui_mode`；`h-firstrun-restarted-ok-*` 是静态 status。
+- **新增 2**：`r7b-decklib-more-close-{en,zh}`，卡组库「更多」菜单点外部收起后 WASM 偶发残留 `#hm-tip`，TS 稳定不出，时序相关；已派 fix13-tip（分支 `fix13/tip-linger`）查根因，修完作为 r13 追加提交交验收核 diff 与复拍。
+- 相对 @ `49745b13` 消失 6 张：纹理 404（w3-switch）、外观预览 ×3（⑦）、热键保存点 ×2（⑥）。
+- 对比度 72 页 12 050 行逐行同值（ratioDiff / onlyTs / onlyWasm 均 0，不达标 828 / 828 为存量）；深链 21 / 21 一致。
+- 测量说明：第一轮 584 / 584 全差是测量问题——`boot.rs` 发现 `<head>` 样式表与清单不符就整体重挂，把截图替身字体 `/__mock/harness.css` 挤掉；出货页没有外来 link，不算产品缺陷，harness 已改为轮询补回后重拍 WASM 半边。
+
+**M-09 正式数值**（`cargo test --release -p hm-data --test matches_volume -- --ignored --nocapture --test-threads=1`，int13g @ `c87c334d`，aarch64 Linux，3/3 通过，22.6 s；完整表见 `crates/hm-data/tests/matches_volume.rs` 头注释）：
+
+| 场景                    | 数值                                                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| 2000 活动 + 1 万归档    | open 552 ms；RSS +233 MB                                                                                                  |
+| summary（含归档）       | 首次 25.2 ms                                                                                                              |
+| summary_reply（含归档） | 首次（本体已缓存）9.9 ms，命中 11.6 µs；**落库后首次 31.0 ms**（dev 83 ms），不含归档 3.6 ms                              |
+| 其他                    | archetype_matrix 26.1 ms；deck_stats ×200 2.9 ms；page（含归档）首次 7.6 ms；page（不含归档）×10 34.9 ms                  |
+| 逐局落库                | 稳态 page 2.5 ms，每局落库 1.0–1.6 ms                                                                                     |
+| 旧格式记录              | summary / summary_reply 首次 **255–279 ms**，命中 13–19 µs；落库后含归档首次 274 ms（超「近百毫秒」判据，已提请验收定级） |
+
+**改变出货行为**：① 主窗由 TS 换成 WASM（设计目标视觉 / 行为对等，已知有意差异仅导航高亮）；② 悬浮层皮肤分片形状不对时回落设置派生（正常路径不可达，零变化）。
+
+**待办（进 r14 / r15）**：Windows 真机核对（托盘 / 单实例 / 深链 / 首帧）；二级投影（主窗再省约 35 KB，r14 已做，见 §1.17）；合帧器只拷本窗口要解码的键、宿主给主窗摘 7 个不读的热帧键（约 9.7 KB/帧）；work-aa r11 / r12 P3 / P4（LOG §6.2）；`vectors.ts` 随安装包发布（P4）；remap 的 rust-cache 键；Windows CI 上 gzip / 映射实测。
+
+### 1.17 第十二波 r14（2026-10-08，进行中：批 3 余项 + WASM 批 4 / 批 5 悬浮层正式实现）
+
+数字取 `impl/r14/` 各包报告与 `impl/agents.md`「r14」节。基线 `int/r13` @ `50be8a06` → 集成分支 `int/r14`，当前头 **`c249ce0b`**。规约：A 组 `IMPL-BRIEF-r14.md`，B 组 `WASM-BRIEF-w4.md`（含 §10 变更登记）。**状态：进行中**，B 组集成编译修复（fix14/compile）与审计 P2 修复（r14-ovl-fix-a/b/c）在途，全量门禁、D2 对拍、悬浮层实测体积均**待门禁**。
+
+**A 组（批 3 余项，5 包已合）**：
+
+| 包              | 合入       | 内容                                                                                                                                                                                                             |
+| --------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| r14-infra       | `d9dc9679` | `vectors.js` 不随安装包（stage `SHARED_SKIP` + `bundleGuard` 禁止规则）；rust-cache 加键 `hm-ui-remap-v1`；M-09 正式数值与 `main-window-switch.md` §9 门禁数字                                                   |
+| r14-proj2       | `306e6cb7` | **主窗二级投影**：`hs` / `opp` / `game` / `cards_db` 换成精简结构 `MainHs` / `MainOpp` / `MainGame` / `MainCardsDb`（保留 11/46、2/16、6/31、4/13 字段），行为零变化；每帧少解码对局中 `opp` 与 `hs` 的大量子 VM |
+| r14-frame-keys  | `9473b287` | 键集接口定 `Frame::KEYS` 关联常量，合帧器按本窗口键集拷贝                                                                                                                                                        |
+| r14-p3-settings | `366832db` | 设置页 P3                                                                                                                                                                                                        |
+| r14-p3-misc     | `9e8cffad` | 其余 P3                                                                                                                                                                                                          |
+
+主窗体积：ui-gate @ `306e6cb7` 的 ui 段全绿，主窗 **1 079 979 B**（相对 r13 的 1 115 444 B 少 35 465 B，A 组已合部分合计；上限仍 1 130 000）。A 组全量门禁 @ `9e8cffad` 排锁中，**待门禁**。
+
+**B 组（悬浮层，12 包已合入 `int/r14`，集成编译修复中）**：悬浮层 TS 渲染层（`overlay.ts` 等）按 `overlay/**` 模块树平移为 Rust → WASM，**本波不切发布，出货仍是 TS 悬浮层**。合入顺序与提交：
+
+- 合入：w4-zoom `b8faed5f`；w4-shell `d3018af7`（含 `d97b7414` FoldHead 画箭头）；w4-frame `f1962861`；
+- 其后：w4-tools `85999c61`、w4-opp-b `e36f05df`、w4-opp-a `ddc2c58f`、w4-badges `ae1bdc74`、w4-stage `a1c139ef`、w5-bg `39c16a06`、w5-arena `8b38f9ea`、w4-deck `36bd2599`；
+- 编排者：NodeList 去重 `963b2b24`。
+
+w4-d2（对拍 / 性能 / 体积测量）仍在做，测量结果**待门禁**。
+
+**三份对等审计**（w4-parity-audit-a/b/c，只读；TS 悬浮层 → hm-ui 逐条对照）：
+
+| 审计 | 范围                            | 条数 | P1  | P2  | P3  |
+| ---- | ------------------------------- | ---- | --- | --- | --- |
+| a    | 壳 / 落位 / 工具条 / 缩放等     | 146  | 0   | 2   | 4   |
+| b    | 卡组 / 对手 / HUD / 徽章 / 留牌 | 141  | 0   | 2   | 6   |
+| c    | 战棋 / 竞技场 / 舞台            | 76   | 0   | 0   | 5   |
+| 合计 |                                 | 363  | 0   | 4   | 15  |
+
+P2 四条：a-7 运行期异常横幅在悬浮层应落 TS 同形 `#overlay-fatal` 且 Unhandled 8 s 后收起（现为常驻通栏、命中白名单外按钮点不到）；a-8 panic 后命中矩形停摆致穿透失效（panic hook 先发空矩形）；b-10 副标题 chip 溢出删减把缩放后的 bounding rect 与布局像素混算；b-125 留牌格提示缺来源 / 切片说明（宿主 `MulliganStageCardVM` 需补 `tip`）。P3 约 15 条（各面板局部重绘不触发协同高亮重涂、拖动待回显守卫、`title`/`data-tip` 等）。四条 P2 的修复包已派（r14-ovl-fix-a/b/c，规约 `FIX-BRIEF-r14-ovl.md`，基线 `fix14/compile`；宿主缺字段另派 r14-host-gaps），P3 择要处理、其余进 r15。
+
+**阈值决定**：**悬浮层包上限 150 000 → 580 000 B gz**（`c249ce0b`，按 `size-budget.json` 规则追加 history；批准人记「编排者 work-8f（10-08，已告用户，用户可改）」）。理由：r13 末悬浮层仅 143 389 B 且含约 20–25 KB 将被删的 PoC；WASM-BRIEF-w4 §7 按 TS 行数折算，批 4（壳 / 构筑 / 留牌 / 计数徽章 / 卡牌大图悬浮层版，约 477 KB）加批 5（战棋约 1 450 行 TS + 竞技场，约 572 KB）同波落地，各包自估合计净增约 300–400 KB；悬浮层最多 5 个 webview 各实例化一次，冷启动另列真机项。主窗上限不变（1 130 000）。**集成实测后按棘轮下调**；r15 计划做悬浮层二级投影（预计 −30～45 KB，目标回到 ≤ 520 000）；若实测超 580 000，先看 twiggy top（投影解码、`AppSettings` / `HsVM` 反序列化、view 泛型），不得靠砍功能。
+
+**待办**：fix14/compile 合入后跑全量门禁、悬浮层体积实测；r14-ovl-fix 与 fix13-tip 验收；r14-getstate-audience（get-state 按窗口受众）、r14-xtask-port；真机项（悬浮层跟窗 / 失焦隐藏 / 多 webview 冷启动）；主窗侧 TS 删除（r15-del-main-ts，准备分支，真机后才合）。
+
 ## 2. 未修复的问题
 
 ### 2.1 功能缺口
