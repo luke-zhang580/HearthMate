@@ -556,6 +556,44 @@ mod tests {
         );
     }
 
+    /// r13 w3-parity-fix P3（a9a46a2e；R13-X5 补用例）：`get-state` 的完整快照合帧后仍解不进本窗口的类型（契约漂移，
+    /// 不是「分片还没到」）——`deliver_to` 把解码错误交回、帧不上屏、退回合帧闸门（之后契约完整的同 seq 快照照常交付）；
+    /// `start_host` 的快照分支据此经 `on_init_error` 挂 `fatal.init` 横幅并落 `renderer-log`（热帧分支仍只 warn）。
+    #[test]
+    fn drifted_snapshot_reports_decode_error_and_rearms_the_gate() {
+        let merger = RefCell::new(FrameMerger::default());
+        let state: FrameSignal<MainState> = RwSignal::new(None);
+        let tr = Tr::default();
+        let mut drifted = sample();
+        drifted["hs"] = json!("not an HsVM");
+        let delivery = merger.borrow_mut().on_snapshot(drifted);
+        assert!(
+            deliver_to(&merger, state, tr, delivery).is_some(),
+            "契约漂移：交回解码错误"
+        );
+        assert!(state.get_untracked().is_none(), "解不出的帧不上屏");
+        let delivery = merger.borrow_mut().on_snapshot(sample());
+        assert!(deliver_to(&merger, state, tr, delivery).is_none());
+        assert_eq!(
+            state.get_untracked().map(|s| s.seq),
+            Some(17),
+            "闸门已退回：同 seq 的完整快照照常交付"
+        );
+
+        let src = include_str!("state.rs");
+        let at = src.find("fn start_host<F: Frame>(").expect("start_host 在");
+        let host = &src[at..at + src[at..].find("\n}\n").expect("start_host 的结尾")];
+        let snapshot = host.find("Ok(snapshot) =>").expect("get-state 快照分支");
+        let report = host
+            .find("on_init_error(bridge::BridgeError::Decode(")
+            .expect("快照解不进契约要交给 on_init_error（fatal.init 横幅 + renderer-log）");
+        assert!(snapshot < report);
+        assert!(
+            host.contains("let _rejected = deliver_to("),
+            "热帧解码失败只退回闸门、不挂横幅"
+        );
+    }
+
     #[test]
     fn stale_and_duplicate_frames_are_dropped() {
         let mut m = FrameMerger::default();

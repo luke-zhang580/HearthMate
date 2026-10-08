@@ -168,7 +168,7 @@ impl SettingsCtx {
                         .is_some_and(|mode| mode != "expert")
                 })
             }),
-            query: RwSignal::new(String::new()),
+            query: RwSignal::new(normalize_query(&search_raw())),
             row_errors: RwSignal::new(HashMap::new()),
             skin_issues: RwSignal::new(None),
             frame,
@@ -176,7 +176,7 @@ impl SettingsCtx {
             update_src: Memo::new(move |_| hs.with(|h| h.update_src)),
             expert_active,
             book,
-            new_only: RwSignal::new(false),
+            new_only: RwSignal::from(NEW_ONLY.with(Clone::clone)),
             note: RwSignal::new((false, 0, 0)),
             nav: RwSignal::new(String::new()),
             http_url: http_overlay_url(app),
@@ -240,6 +240,42 @@ const SCHEMA_CMD: &str = "get-settings-ui-schema";
 thread_local! {
     /// 整窗口一份（元数据只随构建变）：再次打开设置页不再拉取
     static SCHEMA: RefCell<Option<Arc<SettingsUiSchema>>> = const { RefCell::new(None) };
+    /// 页外底账（r13 §6.2 用户裁定：TS 隐藏页签保留 DOM，搜索框原文、「只看新增」、手动收起的折叠组切页回来原样在；
+    /// hm-ui 切页整页重挂），进页时恢复。深链临时露出（`data-hm-revealed`，R12-X3）是另一回事、不进这里，照旧随切页收回。
+    static SEARCH_RAW: RefCell<String> = const { RefCell::new(String::new()) };
+    static NEW_ONLY: ArcRwSignal<bool> = ArcRwSignal::new(false);
+    /// 收起着的折叠组（`data-group`）；不在表里的组展开（出厂默认展开）
+    static CLOSED_FOLDS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 搜索框原文（进页时回填输入框）。
+fn search_raw() -> String {
+    SEARCH_RAW.with_borrow(Clone::clone)
+}
+
+fn remember_search(raw: &str) {
+    SEARCH_RAW.with_borrow_mut(|slot| raw.clone_into(slot));
+}
+
+/// 搜索词的过滤口径（TS `filterSettings`：去首尾空白、转小写）。
+fn normalize_query(raw: &str) -> String {
+    raw.trim().to_lowercase()
+}
+
+/// 折叠组进页时展开与否（用户收起过的保持收起）。
+fn fold_open(key: &str) -> bool {
+    CLOSED_FOLDS.with_borrow(|closed| !closed.contains(&key))
+}
+
+/// 记下折叠组的开合（`toggle`）：用户点 summary 之外，导航点击 / 深链 / 搜索命中展开也会到这里——与 TS 常驻 DOM 里
+/// `details.open` 的去留一致。
+fn remember_fold(key: &'static str, open: bool) {
+    CLOSED_FOLDS.with_borrow_mut(|closed| {
+        closed.retain(|k| *k != key);
+        if !open {
+            closed.push(key);
+        }
+    });
 }
 
 /// 元数据已到（深链在行还没铺出来时要不要延后，见 [`dom::reveal_anchor`]）。
@@ -347,15 +383,18 @@ pub fn SettingsPage() -> impl IntoView {
 /// 页头：标题、搜索框（Esc 清空）、「本版本新增」chip（TS `bindSettingsHeader`）。
 fn page_head(env: SettingsCtx, any_new: Memo<bool>) -> impl IntoView {
     let tr = env.app.tr;
+    // 原文进页外底账（切页回来回填输入框，r13 §6.2）
     let on_input = move |ev: web_sys::Event| {
         let raw = event_target::<web_sys::HtmlInputElement>(&ev).value();
-        env.query.set(raw.trim().to_lowercase());
+        remember_search(&raw);
+        env.query.set(normalize_query(&raw));
     };
     let on_key = move |ev: web_sys::KeyboardEvent| {
         if ev.key() != "Escape" {
             return;
         }
         event_target::<web_sys::HtmlInputElement>(&ev).set_value("");
+        remember_search("");
         env.query.set(String::new());
     };
     let hidden = move || !any_new.get();
@@ -373,6 +412,7 @@ fn page_head(env: SettingsCtx, any_new: Memo<bool>) -> impl IntoView {
                         data-i18n-placeholder="settings.searchPh"
                         aria-label=tr.t("a11y.settingsSearch")
                         placeholder=tr.t("settings.searchPh")
+                        prop:value=search_raw()
                         on:input=on_input
                         on:keydown=on_key
                     />
@@ -530,6 +570,7 @@ fn normal_host(env: SettingsCtx, schema: Arc<SettingsUiSchema>) -> impl IntoView
 }
 
 /// 一个折叠组（`details.settings-fold[data-group]`，默认展开；普通模式整组 `hidden` + `.hidden`，深链临时露出的除外）。
+/// 开合进页外底账（r13 §6.2）：进页按底账恢复，`toggle` 记下。
 fn fold_view(env: SettingsCtx, schema: &Arc<SettingsUiSchema>, g: &SettingGroupSchema) -> AnyView {
     let tr = env.app.tr;
     let key = group_key(g.group);
@@ -537,8 +578,18 @@ fn fold_view(env: SettingsCtx, schema: &Arc<SettingsUiSchema>, g: &SettingGroupS
     let text_key = label.clone();
     let hidden = move || env.normal.get();
     let body = fold_body(env, schema, g.group, key);
+    let on_toggle = move |ev: web_sys::Event| {
+        remember_fold(key, event_target::<web_sys::HtmlDetailsElement>(&ev).open());
+    };
     view! {
-        <details class="settings-fold" data-group=key open class:hidden=hidden hidden=hidden>
+        <details
+            class="settings-fold"
+            data-group=key
+            open=fold_open(key)
+            class:hidden=hidden
+            hidden=hidden
+            on:toggle=on_toggle
+        >
             <summary>
                 <h2 data-i18n=label>{rows::tr_key(tr, text_key)}</h2>
             </summary>

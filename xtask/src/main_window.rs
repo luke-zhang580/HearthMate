@@ -9,6 +9,9 @@
 //!
 //! r14-ovl-trial（JS 95f96ee2）：主窗是 WASM 时 hm-ui 悬浮层页 [`OVERLAY_PAGE_WASM`] 与悬浮层包也随包（[`HM_UI_SKIP`]
 //! 去掉两条）；入口页自检按 [`HmUiEntry`] 分主窗 / 悬浮层两套口径（JS `HM_UI_PAGES`）。
+//!
+//! R13-X1（int/r13 c33cd5ec）：`ui-size` 也经 [`main_build`] 判开关，主窗为 TS（回退）时校验完预算即跳过体积门禁。
+//! int/r13 那份同名文件只移植了开关判定一段（本文件的子集，同名同形），合进 int/r14 时取本文件。
 
 use std::path::Path;
 

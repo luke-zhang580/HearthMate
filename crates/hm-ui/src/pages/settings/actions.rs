@@ -23,7 +23,7 @@ use hm_contract::prev_settings::{
 };
 use hm_contract::settings_ui::{detail_level_patch, expert_active_anchors, SettingControl};
 use hm_contract::skin::{base_switch_patch, preset_bg_color, resolve_skin_base, SkinSettings};
-use hm_contract::types::{SkinBase, UiMode};
+use hm_contract::types::{SkinBase, UiMode, UiText};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{json, Map, Value};
@@ -1273,6 +1273,13 @@ async fn undo_clear(env: SettingsCtx) {
     restore_data(env.app.tr, None, json!({ "opts": { "preClear": true } })).await;
 }
 
+/// 宿主短因是不是通用的 `err.kind.other`（`status_page::user_err` 认不出的系统错误）。它的「（悬停查看详情）」是给状态行
+/// 写的（行上悬停有原文），toast 没法悬停：restore-data / 撤销清除的失败 toast 改用 toast 专用的 `err.kind.otherToast`
+/// （详情在宿主日志）。显示宿主短因本身是 r13 §6.2 用户裁定的有意差异（TS 只写「恢复失败」）。
+fn is_generic_reason(reason: &UiText) -> bool {
+    reason.key.as_deref() == Some("err.kind.other") && reason.vars.is_none()
+}
+
 /// 从备份恢复（TS `runRestoreData`：宿主选目录、确认、只暂存并写标记，随即自动重启）。
 async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
     let was = btn.as_ref().map(|b| dom::loading(b, true, false));
@@ -1298,12 +1305,16 @@ async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
                 report_refused(RESTORE_DATA, code);
                 // r13 b2-09：`write` 失败时宿主给 IO 原文的短因（`RestoreDataReply.reason`，TS `userErrText` 口径），
                 // 写 `status.restoreFailedWhy{err}`（TS `runRestoreData` 有短因时的句子）；没有短因照旧 `restoreFailed`。
-                // 短因只有「键 / 原文」两种形状、不含本地化数值，`lang` 用不上
+                // 短因只有「键 / 原文」两种形状、不含本地化数值，`lang` 用不上。通用短因换 toast 措辞（见 [`is_generic_reason`]）
                 let text = match reply.reason.as_ref() {
-                    Some(reason) => dict.format(
-                        "status.restoreFailedWhy",
-                        &[("err", crate::ui_text::render(tr, reason, "").as_str())],
-                    ),
+                    Some(reason) => {
+                        let err = if is_generic_reason(reason) {
+                            dict.text("err.kind.otherToast")
+                        } else {
+                            crate::ui_text::render(tr, reason, "")
+                        };
+                        dict.format("status.restoreFailedWhy", &[("err", err.as_str())])
+                    }
                     None => dict.text("status.restoreFailed"),
                 };
                 feedback::toast(ToastKind::Err, text);
@@ -2050,5 +2061,41 @@ mod tests {
     fn hs_reject_keys_fall_back_to_not_hs() {
         assert_eq!(hs_reject_key("missing"), "settings.hsPath.reject.missing");
         assert_eq!(hs_reject_key("weird"), "settings.hsPath.reject.notHs");
+    }
+
+    /// r13 §6.2 用户裁定：restore-data / 撤销清除失败的 toast 照旧显示宿主短因（有意差异），只是通用短因
+    /// `err.kind.other` 的「（悬停查看详情）」在 toast 里没法悬停——换 toast 专用的 `err.kind.otherToast`；状态行等能悬停的
+    /// 地方仍用原键。
+    #[test]
+    fn generic_restore_reason_uses_toast_wording() {
+        assert!(is_generic_reason(&UiText::key("err.kind.other")));
+        assert!(!is_generic_reason(&UiText::key("err.kind.perm")));
+        assert!(!is_generic_reason(&UiText::default()));
+
+        let src = include_str!("actions.rs");
+        let at = src.find("async fn restore_data(").expect("restore_data 在");
+        let body = &src[at..at + src[at..].find("\n}\n").expect("restore_data 的结尾")];
+        assert!(
+            body.contains("is_generic_reason(reason)")
+                && body.contains(r#"dict.text("err.kind.otherToast")"#),
+            "失败 toast 的通用短因换 toast 措辞"
+        );
+
+        for (locale, hover) in [
+            (include_str!("../../../../../locales/zh-CN.json"), "悬停"),
+            (include_str!("../../../../../locales/en-US.json"), "hover"),
+        ] {
+            let dict: Map<String, Value> = serde_json::from_str(locale).expect("字典是合法 JSON");
+            let text = |key: &str| {
+                dict.get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            let toast = text("err.kind.otherToast");
+            assert!(!toast.is_empty(), "两种语言都有 toast 措辞");
+            assert!(!toast.contains(hover), "toast 里不叫人悬停：{toast}");
+            assert!(text("err.kind.other").contains(hover), "能悬停处的原键不动");
+        }
     }
 }

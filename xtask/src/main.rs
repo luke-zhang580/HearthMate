@@ -64,7 +64,7 @@ const TASKS: &[Task] = &[
     Task {
         names: &["ui-size", "check-ui-size"],
         run: tasks::ui_size::run,
-        about: "hm-ui 两包体积门禁与棘轮，--update / --base（scripts/check-ui-size.mjs）",
+        about: "hm-ui 两包体积门禁与棘轮，--update / --base；主窗为 TS 时跳过、--force 照量（scripts/check-ui-size.mjs）",
     },
     Task {
         names: &["build-ui", "build:ui"],

@@ -1,4 +1,4 @@
-/* global document, performance, window, URL, location, fetch, console -- 浏览器模块脚本（trunk 拷进 dist，由 index.html / overlay.html 引用），不是 Node 脚本 */
+/* global document, performance, window, URL, location, fetch, console, localStorage -- 浏览器模块脚本（trunk 拷进 dist，由 index.html / overlay.html 引用），不是 Node 脚本 */
 // hm-ui 引导脚本：trunk 的 pattern_script（见 Trunk.toml）把默认的内联 <script type="module"> 换成
 // <script type="module" src="boot.js" data-hm-boot data-js=… data-wasm=…>，这里按那两个属性加载
 // wasm-bindgen 生成的 JS 胶水并初始化 wasm（CSP script-src 'self' 不放行内联脚本）。
@@ -48,12 +48,44 @@ function wantsOverlay() {
 }
 // </boot-rules>
 
+// 首屏预写皮肤（R13-X2；同 TS `skin.ts` primeSkinFromCache 与 src/skin.rs prime_from_cache 的口径）：主窗包在 import
+// 胶水 JS 之前就把上次生效的 token 铺到 <html> 上。此前只有挂载时的 prime_from_cache，要等 wasm 下载、编译、挂载之后才跑，
+// 浅色 / 自定义皮肤每次冷启动先看一段 tokens 默认深色。规则逐项同 TS：`hm.skin.enabled` 为 "false" 不写；`hm.skin.vars`
+// 只收键名合 `^--hm-[a-z0-9-]+$`、值是字符串且不超过 200 字的项（防被篡改的 localStorage 注入任意 CSS 属性）；
+// `hm.skin.meta` 的 base=light 挂 data-base 与 color-scheme，classScheme=frame 挂 data-class-scheme。localStorage 读不到、
+// 缓存损坏都静默跳过。悬浮层 / 状态页包不预写（TS 悬浮层本来就不调：缓存各宿主共用，面板面明暗按宿主而异）。
+// 挂载后 prime_from_cache 再按同一份缓存写一遍（幂等），并接手「上一批键」的记账。CSSOM 写法在 CSP style-src 'self' 下合法。
+function primeSkin() {
+  try {
+    if (localStorage.getItem('hm.skin.enabled') === 'false') return;
+    const raw = localStorage.getItem('hm.skin.vars');
+    if (!raw) return;
+    const vars = JSON.parse(raw);
+    if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return;
+    const root = document.documentElement;
+    for (const [key, value] of Object.entries(vars)) {
+      if (/^--hm-[a-z0-9-]+$/.test(key) && typeof value === 'string' && value.length <= 200)
+        root.style.setProperty(key, value);
+    }
+    const meta = JSON.parse(localStorage.getItem('hm.skin.meta') ?? '{}');
+    if (meta?.base === 'light') {
+      root.dataset.base = 'light';
+      root.style.setProperty('color-scheme', 'light');
+    }
+    if (meta?.classScheme === 'frame') root.dataset.classScheme = 'frame';
+  } catch {
+    // 缓存损坏 / localStorage 不可用：照常等挂载后的注入
+  }
+}
+
 let jsUrl = new URL(el?.dataset.js ?? './hm-ui.js', document.baseURI).href;
 let wasmUrl = new URL(el?.dataset.wasm ?? './hm-ui_bg.wasm', document.baseURI);
-if (el?.dataset.entry !== 'overlay' && wantsOverlay()) {
+const overlayPackage = el?.dataset.entry === 'overlay' || wantsOverlay();
+if (el?.dataset.entry !== 'overlay' && overlayPackage) {
   wasmUrl = new URL('hm-ui-overlay_bg.wasm', jsUrl);
   jsUrl = new URL('hm-ui-overlay.js', jsUrl).href;
 }
+if (!overlayPackage) primeSkin();
 // 图标 sprite（r13 w3-parity-fix P2-1）：与胶水 JS 并行取，赶在 wasm 挂载页面之前注入 body 最前——页面一挂上 `<use>`
 // 就能解析，不再先空一拍。改写同 src/boot.rs inject_icons：根元素 style="display: none" 在 CSP style-src 'self' 下
 // 被拦，换成 class="hidden"。取不到（null）就交给 boot.rs 照旧补取；boot.rs 见到 `body > svg > symbol` 就不再取。

@@ -38,21 +38,25 @@
  *   上一条的 `to`，第一条 `from` 为 null）；上调 / 初设的条目必须写 `reason`（至少 8 个字）与 `approvedBy`（谁批准的）。
  *   `--base <提交>` 再把预算文件与该提交里的那份比：`history` 只许追加（既有条目一字不改）、包不许删，并列出上限的变化
  *   ——补上「新旧上限比较」，改旧条目洗白上调也会红。
+ * - **跟主窗开关走（R13-X1）**：`crates/hm-app/tauri.conf.json` 主窗 url 是 TS 主窗（回退）时 hm-ui 不出货、`build:ui` 也跳过
+ *   （没有产物可量），校验完预算文件即打印跳过并退出 0，不量体积（`--base` / `--update` 也不生效）；`--force` 照量（同
+ *   `build-ui.mjs --force`）。开关判定用 `scripts/lib/mainWindow.mjs` 的 `mainBuild`，所以回退只改那一行、CI 的体积步骤不用动。
  *
  * `--update`（编排者在门禁放行后跑一次并提交预算文件）：没有不通过项时，按上面的规则下调，并把每包的 `last` 改成本次实测
  * （gz / raw / 日期 / 提交）；写回前先自检一遍。写回格式 = `JSON.stringify(…, null, 2)` + 换行（与 prettier 对这份文件的
  * 排版一致：只用对象、对象数组与标量）。
  *
  * 用法：node scripts/check-ui-size.mjs [--dist <目录>] [--budget <文件>] [--base <提交>]
- *         [--update [--date YYYY-MM-DD] [--commit <短哈希>]]
- * 退出码：0 通过（可有预警 / 可下调提示）；1 不通过（超上限、产物断言、路径未映射、预算文件不合法、新旧比较违规）；
- *         2 参数 / 环境（未知参数、缺值、找不到 GNU gzip、--base 不是提交）。
+ *         [--update [--date YYYY-MM-DD] [--commit <短哈希>]] [--force]
+ * 退出码：0 通过（可有预警 / 可下调提示），或主窗为 TS 时跳过；1 不通过（超上限、产物断言、路径未映射、预算文件不合法、
+ *         新旧比较违规）；2 参数 / 环境（未知参数、缺值、找不到 GNU gzip、--base 不是提交）。
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { remapPrefixes } from './build-ui.mjs';
+import { MAIN_PAGES, TAURI_CONF, mainBuild } from './lib/mainWindow.mjs';
 
 const projectRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -558,11 +562,23 @@ export function parseCli(argv) {
     ['--date', 'date'],
     ['--commit', 'commit'],
   ]);
-  const opts = { dist: null, budget: null, base: null, update: false, date: null, commit: null };
+  const opts = {
+    dist: null,
+    budget: null,
+    base: null,
+    update: false,
+    date: null,
+    commit: null,
+    force: false,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === '--update') {
       opts.update = true;
+      continue;
+    }
+    if (flag === '--force') {
+      opts.force = true;
       continue;
     }
     const key = valued.get(flag);
@@ -573,6 +589,18 @@ export function parseCli(argv) {
   }
   if (opts.date !== null && !isIsoDate(opts.date)) return { error: '--date 应是 YYYY-MM-DD' };
   return { opts };
+}
+
+/**
+ * R13-X1：主窗开关（`mainBuild` 的 `'wasm'` / `'ts'`）→ 要不要量。主窗是 TS（回退）且没带 `--force` 时返回跳过说明（一行，
+ * 不带 `[ui-size]` 前缀）；否则 null（照常量）。跨语言向量 `ui-size-vectors.json` 的 `mainWindow` 组锁文案与判定。
+ */
+export function mainWindowSkip(build, { force = false } = {}) {
+  if (build === 'wasm' || force) return null;
+  return (
+    `主窗是 TS（${TAURI_CONF} 主窗 url = ${MAIN_PAGES.ts}）：hm-ui 不出货、build:ui 也跳过，` +
+    '体积门禁跳过（预算文件已校验；--base / --update 不生效，--force 照量）'
+  );
 }
 
 /** `gzip --version` 首行（GNU gzip 才有 `gzip <版本>`）；不是 GNU gzip / 起不来返回 null。 */
@@ -663,6 +691,13 @@ function main(argv) {
     for (const p of invalid) console.error(`${TAG} 预算文件 ${budgetShown}：${p}`);
     console.error(`${TAG} 不通过：预算文件有 ${invalid.length} 处问题`);
     return 1;
+  }
+
+  // R13-X1：跟主窗开关走（同 build-ui.mjs）——回退到 TS 主窗时 build:ui 跳过、没有产物，这里也跳过且不红
+  const skip = mainWindowSkip(mainBuild(projectRoot), opts);
+  if (skip !== null) {
+    console.log(`${TAG} ${skip}`);
+    return 0;
   }
 
   const gzipVersion = gnuGzipVersion();
