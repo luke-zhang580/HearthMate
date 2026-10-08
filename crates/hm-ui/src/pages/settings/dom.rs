@@ -717,4 +717,128 @@ mod tests {
             "搜索词由页头转小写后才来"
         );
     }
+
+    /// r13 w3-parity-fix P2-3（8a0fa057；R13-X5 补用例）的接线锁（异步拉取 + 定时器 + DOM，原生单测里跑不到，同上一条
+    /// 的源码锁口径）：设置页元数据拉取失败（拒绝 / 失败信封 / 解码失败）时，进页那一拉先静默等 1 s 自动再拉一次，仍失败
+    /// 才置 `schema_failed` 并 err toast；卡片里挂 `.note.err` +「重试」，点了先收起再拉（不再自动重试）；页面卸载后回包 /
+    /// 定时器到点不 panic（一律 `try_*`）。
+    #[test]
+    fn schema_failure_retries_once_then_shows_note_with_retry() {
+        let page = include_str!("mod.rs");
+        let load = fn_body(page, "fn load_schema(env: SettingsCtx, auto_retry: bool)");
+        assert!(
+            load.contains("env.schema.try_with_untracked("),
+            "页面卸载后定时器到点会 panic"
+        );
+        let retry = load
+            .find("set_timeout(move || load_schema(env, false), Duration::from_secs(1))")
+            .expect("首轮失败没有 1 s 后自动再拉一次");
+        let failed = load
+            .find("env.schema_failed.try_set(true)")
+            .expect("重拉仍失败没有置 schema_failed");
+        assert!(retry < failed, "只有自动重试那一轮之后才挂提示");
+        assert!(
+            load.contains(
+                r#"feedback::toast(ToastKind::Err, env.app.tr.get("settings.schemaFailed"))"#
+            ),
+            "最终失败要 err toast"
+        );
+        assert!(
+            fn_body(page, "pub fn SettingsPage()").contains("load_schema(env, true)"),
+            "进页那一拉才自动重试"
+        );
+        let note = fn_body(page, "fn schema_note(env: SettingsCtx)");
+        assert!(
+            note.contains("NoteTone::Err")
+                && note.contains(r#"tr.get("settings.schemaFailed")"#)
+                && note.contains(r#"tr.get("act.retry")"#),
+            "页内提示是 .note.err +「重试」"
+        );
+        let hide = note
+            .find("env.schema_failed.set(false)")
+            .expect("点「重试」没有先收起提示");
+        let reload = note
+            .find("load_schema(env, false)")
+            .expect("点「重试」没有重拉（且不再自动重试）");
+        assert!(hide < reload);
+        assert!(
+            fn_body(page, "fn card_view(env: SettingsCtx)").contains("{schema_note(env)}"),
+            "提示挂在设置卡片里"
+        );
+        for locale in [
+            include_str!("../../../../../locales/zh-CN.json"),
+            include_str!("../../../../../locales/en-US.json"),
+        ] {
+            assert!(
+                locale.contains(r#""settings.schemaFailed":"#),
+                "两种语言都有提示文案"
+            );
+        }
+    }
+
+    /// r13 §6.2 用户裁定：设置页的搜索框原文、「只看新增」、手动收起的折叠组切页不丢（TS 隐藏页签保留 DOM）。底账与深链
+    /// 临时露出（R12-X3 的 `data-hm-revealed` 标记，随切页收回）分开记：露出 / 收回的代码不碰开合底账。
+    #[test]
+    fn search_new_only_and_closed_folds_survive_leaving_the_page() {
+        use super::super::{
+            fold_open, normalize_query, remember_fold, remember_search, search_raw, CLOSED_FOLDS,
+            NEW_ONLY,
+        };
+
+        remember_search("  OBS 浏览器源 ");
+        assert_eq!(search_raw(), "  OBS 浏览器源 ", "输入框回填原文");
+        assert_eq!(
+            normalize_query(&search_raw()),
+            "obs 浏览器源",
+            "过滤口径同 TS filterSettings"
+        );
+        remember_search("");
+        assert_eq!(search_raw(), "", "Esc 清空即清底账");
+
+        assert!(fold_open("system"), "出厂展开");
+        remember_fold("system", false);
+        remember_fold("data", false);
+        assert!(!fold_open("system") && !fold_open("data") && fold_open("overlay"));
+        remember_fold("system", true);
+        assert!(fold_open("system"), "再展开即删");
+        remember_fold("data", false);
+        assert_eq!(
+            CLOSED_FOLDS.with_borrow(Vec::len),
+            1,
+            "重复收起不重复记，各组各记各的"
+        );
+
+        let page = Owner::new();
+        page.with(|| RwSignal::from(NEW_ONLY.with(Clone::clone)).set(true));
+        page.cleanup();
+        assert!(
+            NEW_ONLY.with(|only| only.get_untracked()),
+            "「只看新增」页面销毁后还在"
+        );
+
+        let page_src = include_str!("mod.rs");
+        let ctx_new = fn_body(page_src, "fn new(app: AppCtx) -> Self");
+        assert!(ctx_new.contains("query: RwSignal::new(normalize_query(&search_raw()))"));
+        assert!(ctx_new.contains("new_only: RwSignal::from(NEW_ONLY.with(Clone::clone))"));
+        let head = fn_body(page_src, "fn page_head(");
+        assert!(head.contains("prop:value=search_raw()"), "输入框按底账回填");
+        assert_eq!(
+            head.matches("remember_search(").count(),
+            2,
+            "输入与 Esc 都写回"
+        );
+        let fold = fn_body(page_src, "fn fold_view(");
+        assert!(
+            fold.contains("open=fold_open(key)") && fold.contains("on:toggle=on_toggle"),
+            "折叠组按底账开合、toggle 记下"
+        );
+        let dom_prod = include_str!("dom.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap_or_default();
+        assert!(
+            !dom_prod.contains("remember_fold") && !dom_prod.contains("CLOSED_FOLDS"),
+            "深链露出 / 收回不碰手动开合底账"
+        );
+    }
 }

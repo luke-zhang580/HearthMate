@@ -319,6 +319,15 @@ fn marks_slot(all: Vec<RowMark>) -> impl IntoView {
     view! { <div class="marks">{icons}{more}</div> }
 }
 
+/// 原位重建时要不要经 tip 委托重写行根的原生 `title`（w3-perf-churn：与 DOM 现值相同就不写，省一条 attributes 变更）。
+///
+/// hover 中的锚点不走这个短路（R13-X3）：它的 `title` 已被委托摘下暂存，DOM 现值恒为 `None`；拿它判等，提示变空
+/// （`None`）时就会跳过写入，暂存的旧值留着、移开时被装回。必须照常交给委托把暂存改成新值（r11 NEW-hmui-b1-15 口径：
+/// 悬停中数据变空，移开后不再有 title）。
+fn title_write_needed(hovered: bool, current: Option<&str>, want: Option<&str>) -> bool {
+    hovered || current != want
+}
+
 /// 一行卡牌（TS `buildCardRow`）。
 ///
 /// 行数据按值给、行内不挂响应式闭包（w3-perf-churn）：行数据变了由调用方的列表闭包原位重建——tachys 对静态文本 /
@@ -356,11 +365,16 @@ pub fn CardRow(
     } = row_tip(&d.tip_kv, d.tip_title.as_deref());
     // 行根的原生 title（键值表的降级说明）经 tip 委托写：hover 中被摘掉 title 的锚点只改暂存值——行数据在悬停期间
     // 变了也不会让系统气泡与自绘 tip 同时出现，移开时也不会用旧值覆盖新值（NEW-hmui-b1-15）。原位重建时值没变就不写
-    // （setAttribute 写同值也记一条 attributes 变更）。
+    // （setAttribute 写同值也记一条 attributes 变更）；hover 锚点不走这个短路，见 [`title_write_needed`]（R13-X3）。
     let row_ref = NodeRef::<leptos::html::Div>::new();
     Effect::new(move |_| {
         if let Some(el) = row_ref.get() {
-            if el.get_attribute("title") != native {
+            let hovered = crate::app::is_tip_anchor(&el);
+            if title_write_needed(
+                hovered,
+                el.get_attribute("title").as_deref(),
+                native.as_deref(),
+            ) {
                 crate::app::set_native_title(&el, native.as_deref());
             }
         }
@@ -546,6 +560,70 @@ mod tests {
         assert_eq!(tip.title.as_deref(), Some("火球术"));
         assert_eq!(tip.native.as_deref(), Some("胜率 55%\n样本 1\"2"));
         assert_eq!(row_tip(&kv, Some("")).title, None);
+    }
+
+    /// R13-X3：悬停中的行提示变空 → 移开后不再有 title（r11 NEW-hmui-b1-15）。按 tip 委托的暂存口径模拟一行：悬停
+    /// 350 ms 后委托摘下 `title` 暂存（`stash_native_title`），`set_native_title` 在 hover 锚点上只改暂存、不在上面写属性，
+    /// 移开时 `hide_tip` 装回暂存值；行数据原位重建时由 [`title_write_needed`] 决定要不要交给委托。
+    #[test]
+    fn hovered_row_whose_tip_empties_gets_no_title_back() {
+        #[derive(Default)]
+        struct Row {
+            attr: Option<String>,
+            stash: Option<String>,
+            hovered: bool,
+        }
+        impl Row {
+            fn hover(&mut self) {
+                self.hovered = true;
+                if let Some(title) = self.attr.take() {
+                    self.stash = Some(title);
+                }
+            }
+            fn rebuild(&mut self, native: Option<&str>) {
+                if !title_write_needed(self.hovered, self.attr.as_deref(), native) {
+                    return;
+                }
+                if self.hovered {
+                    self.stash = native.map(str::to_owned);
+                    self.attr = None;
+                } else {
+                    self.attr = native.map(str::to_owned);
+                }
+            }
+            fn leave(&mut self) {
+                self.hovered = false;
+                if let Some(title) = self.stash.take() {
+                    self.attr = Some(title);
+                }
+            }
+        }
+        let old = Some("胜率 55%");
+        let mut row = Row::default();
+        row.rebuild(old);
+        row.hover();
+        row.rebuild(None);
+        row.leave();
+        assert_eq!(row.attr, None, "悬停中提示变空：移开后不能把旧 title 装回");
+
+        let mut row = Row::default();
+        row.rebuild(old);
+        row.hover();
+        row.rebuild(Some("胜率 60%"));
+        assert_eq!(row.attr, None, "悬停中只改暂存，不冒系统气泡");
+        row.leave();
+        assert_eq!(row.attr.as_deref(), Some("胜率 60%"), "移开装回的是新值");
+
+        assert!(
+            title_write_needed(true, None, None),
+            "hover 锚点的 DOM 现值恒为 None，不能拿它判等"
+        );
+        assert!(
+            !title_write_needed(false, old, old),
+            "未悬停且值没变：不写（w3-perf-churn）"
+        );
+        assert!(title_write_needed(false, old, None));
+        assert!(title_write_needed(false, None, old));
     }
 
     #[test]

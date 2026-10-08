@@ -1855,5 +1855,6 @@
   "status.restoreFailedWhy": "Restore failed: {err}",
   "settings.schemaFailed": "Failed to load the settings list; please retry. If this keeps happening, check the logs folder",
   "fatal.stalled": "The interface has stopped responding; reload to continue.",
-  "fatal.reload": "Reload"
+  "fatal.reload": "Reload",
+  "err.kind.otherToast": "System error (details are in the log)"
 }
