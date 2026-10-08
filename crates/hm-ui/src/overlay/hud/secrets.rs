@@ -589,4 +589,32 @@ mod tests {
         assert_eq!(ids, ["K1", "C2", "C1"]);
         assert!(rows[2].class.contains("excluded"));
     }
+
+    /// overlayR5Units「IR-F-11：竞技场局奥秘标题不再写『(全卡池)』」（r15-test-ledger G21）：宿主
+    /// `opp_panel::secrets_section` 在竞技场局给标题接 `overlay.secretsArenaNote`（hm-core
+    /// `live_secrets_title_count_and_float_gate` 锁键），这里锁两份字典里这句的措辞：说竞技场池，不说全卡池。
+    #[test]
+    fn arena_secret_note_says_arena_pool_in_both_locales() {
+        for (raw, banned, must) in [
+            (
+                include_str!("../../../../../locales/zh-CN.json"),
+                "全卡池",
+                "竞技场",
+            ),
+            (
+                include_str!("../../../../../locales/en-US.json"),
+                "full pool",
+                "arena",
+            ),
+        ] {
+            let dict: std::collections::HashMap<String, String> =
+                serde_json::from_str(raw).expect("字典");
+            let note = dict
+                .get("overlay.secretsArenaNote")
+                .expect("缺 overlay.secretsArenaNote")
+                .to_lowercase();
+            assert!(!note.contains(banned), "仍写「{banned}」：{note}");
+            assert!(note.contains(must), "没说「{must}」：{note}");
+        }
+    }
 }

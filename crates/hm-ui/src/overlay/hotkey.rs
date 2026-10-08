@@ -213,4 +213,48 @@ mod tests {
         // 键从无到有也算新一局
         assert!(b.step(true, Some(5)));
     }
+
+    /// 源码锁（overlayPanelsIrDom「IR-F-06：锁定翻转（托盘 / 主窗 / 热键任一来源）收起已固定的卡图大图、图例与工具弹层」，
+    /// r15-test-ledger G25）：
+    /// - 统一收起 `tools::collapse_floating_pops` 收工具弹层、图例、卡牌大图（`hide_card_zoom` 含钉住的）与自绘说明；
+    /// - 托盘 / 主窗 / 工具条锁定经设置回推：壳在「刚锁上」那一帧收（`phase::locked_just_now`，首帧与解锁不收，
+    ///   `phase::tests::lock_flip_ignores_first_frame` 锁判定）；
+    /// - 锁定热键：事件可能先于新一帧到，按翻转前的锁定值当场收（解锁方向改亮工具条）。
+    ///
+    /// DOM 层面的「三者真的 hidden」交 D2 探针（ts-test-ledger.md §3.3）。
+    #[test]
+    fn lock_paths_collapse_floating_pops() {
+        let fn_body = |src: &'static str, head: &str| -> &'static str {
+            src.split(head)
+                .nth(1)
+                .and_then(|b| b.split("\n}\n").next())
+                .unwrap_or_default()
+        };
+        let collapse = fn_body(
+            include_str!("tools.rs"),
+            "pub(crate) fn collapse_floating_pops() {",
+        );
+        for call in [
+            "close_tool_pops(ctx)",
+            "legend::hide_legend()",
+            "card_zoom::hide_card_zoom()",
+            "tip::hide_tip()",
+        ] {
+            assert!(collapse.contains(call), "统一收起缺 {call}：{collapse}");
+        }
+        let feedback = fn_body(
+            include_str!("hotkey.rs"),
+            "fn lock_feedback(was_locked: bool) {",
+        );
+        let (unlock, lock) = feedback.split_once("} else {").unwrap_or_default();
+        assert!(unlock.contains("flash_panel_tools()"), "{feedback}");
+        assert!(lock.contains("collapse_floating_pops()"), "{feedback}");
+        let phase = include_str!("phase.rs");
+        let effect = phase
+            .split("locked_just_now(prev.flatten(), now)")
+            .nth(1)
+            .and_then(|b| b.split("now\n").next())
+            .unwrap_or_default();
+        assert!(effect.contains("collapse_floating_pops()"), "{effect}");
+    }
 }
