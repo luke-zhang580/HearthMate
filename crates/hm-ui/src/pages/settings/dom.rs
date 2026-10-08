@@ -470,8 +470,9 @@ struct NavObserver {
 }
 
 /// 观察全部分组折叠块（TS `bindSettingsNav`：`rootMargin` 见 [`nav_margin`]、`threshold: 0`）：开始观察时浏览器即回调一次，就是
-/// 进页时的初始高亮。没有 IntersectionObserver 的环境只剩点击高亮与滚到底（同 TS）。
-fn observe_folds() {
+/// 进页时的初始高亮。没有 IntersectionObserver 的环境只剩点击高亮与滚到底（同 TS）。折叠组随宿主元数据一起铺出：设置页在
+/// 元数据到了之后的 DOM 落定帧里调（与延后深链重发同一个 Effect，不另起一个）。
+pub(super) fn observe_folds() {
     unobserve_folds();
     // rAF 晚到时设置页可能已卸载
     if NAV.get().is_none() {
@@ -541,20 +542,14 @@ fn bind_scroll() {
     }
 }
 
-/// 设置页挂载时调（TS `bindSettingsNav`）：滚动监听首帧上屏后装（只装一次）；分组折叠块随宿主元数据一起铺出，元数据到了、DOM
-/// 落定后的下一帧开始观察；页面卸载时断开。
-pub(super) fn track_nav(env: SettingsCtx) {
-    NAV.set(Some(env.nav));
+/// 设置页挂载时调（TS `bindSettingsNav`）：滚动监听首帧上屏后装（只装一次）；观察器由 [`observe_folds`] 装，页面卸载时断开。
+pub(super) fn track_nav(nav: RwSignal<String>) {
+    NAV.set(Some(nav));
     on_cleanup(|| {
         NAV.set(None);
         unobserve_folds();
     });
     request_animation_frame(bind_scroll);
-    Effect::new(move |_| {
-        if env.schema.with(Option::is_some) {
-            request_animation_frame(observe_folds);
-        }
-    });
 }
 
 /// 点左栏分组（TS `bindSettingsNav`）：展开该组、按吸顶避让量平滑滚过去、锁 900 ms、高亮它。
@@ -895,9 +890,13 @@ mod tests {
             assert!(!scroll.contains(banned), "滚动回调里不该有 `{banned}`");
         }
         assert!(fn_body(prod, "fn mark_nav(").contains("maybe_update"));
-        let track = fn_body(prod, "pub(super) fn track_nav(");
-        assert!(track.contains("observe_folds") && track.contains("unobserve_folds()"));
+        assert!(fn_body(prod, "pub(super) fn track_nav(").contains("unobserve_folds()"));
         assert!(fn_body(prod, "fn observe_folds()").contains("\"IntersectionObserver\""));
+        let page = fn_body(include_str!("mod.rs"), "pub fn SettingsPage()");
+        assert!(
+            page.contains("dom::observe_folds()"),
+            "元数据到了之后没装导航观察器"
+        );
         assert!(fn_body(prod, "fn on_intersect(").contains("NAV_LOCK"));
     }
 

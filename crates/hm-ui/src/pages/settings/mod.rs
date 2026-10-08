@@ -285,7 +285,7 @@ pub fn SettingsPage() -> impl IntoView {
     let env = SettingsCtx::new(app);
     provide_context(env);
     load_schema(env, true);
-    dom::track_nav(env);
+    dom::track_nav(env.nav);
 
     // 「本版本新增」：有没有一行标了当前版本（一行都没有时 chip 整个藏起来并退出「只看新增」，TS `syncNewInUi`）
     let any_new = Memo::new(move |_| {
@@ -317,12 +317,14 @@ pub fn SettingsPage() -> impl IntoView {
         request_animation_frame(move || dom::apply_filter(env));
     });
 
-    // 深链在元数据回包前到达（行还没铺出来）：元数据到了重发一次，壳照常展开 / 滚动 / 高亮
+    // 元数据到了（折叠组铺出来）的 DOM 落定帧：装导航高亮的观察器；深链在元数据回包前到达（行还没铺出来）的话重发一次，
+    // 壳照常展开 / 滚动 / 高亮
     Effect::new(move |_| {
         if env.schema.with(Option::is_none) {
             return;
         }
         request_animation_frame(move || {
+            dom::observe_folds();
             if let Some(anchor) = dom::take_deferred() {
                 crate::app::deep_link(app, Tab::Settings, Some(anchor));
             }
