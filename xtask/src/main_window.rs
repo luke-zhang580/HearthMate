@@ -1,5 +1,5 @@
-//! `scripts/lib/mainWindow.mjs` 的移植（r14-xtask-port；r15-rebase-main 去掉 TS 主窗）：主窗页与 hm-ui 产物口径，供
-//! `build-ui` / `stage-tauri` / `verify-production-build` 共用。
+//! JS 版 `mainWindow` 的移植（r14-xtask-port；r15-rebase-main 去掉 TS 主窗；JS 版已随 de-npm 删除）：主窗页与
+//! hm-ui 产物口径，供 `build-ui` / `stage-tauri` / `verify-production-build` 共用。
 //!
 //! `crates/hm-app/tauri.conf.json` 里 label = `main` 那扇窗的 `url`（相对 frontendDist）**只能**是 `index.html`
 //! ——WASM 主窗（hm-ui 主窗包装配在 `dist/tauri` 根）。r13 时还能一行改回 `renderer/index.html`（TS 主窗）；r15 删掉
@@ -457,7 +457,6 @@ pub fn hm_ui_page_problems(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::js_consts;
     use serde_json::json;
 
     /// hm-ui 主窗页源码 CSP（与 crates/hm-ui/index.html 同一串）。
@@ -770,86 +769,5 @@ mod tests {
         assert!(hm_ui_page_problems(&src, &all, None, HmUiEntry::Overlay)
             .iter()
             .all(|p| !p.contains("主窗")));
-    }
-
-    /// 常量与 `scripts/lib/mainWindow.mjs` 同值（同 r13-xtask ③）。
-    #[test]
-    fn constants_match_js() {
-        let js = js_consts::script("lib/mainWindow.mjs");
-        for (name, rust) in [
-            ("TAURI_CONF", TAURI_CONF),
-            ("MAIN_LABEL", MAIN_LABEL),
-            ("MAIN_PAGE", MAIN_PAGE),
-            ("REMOVED_TS_MAIN_PAGE", REMOVED_TS_MAIN_PAGE),
-            ("OVERLAY_PAGE", OVERLAY_PAGE),
-            ("HM_UI_DIR", HM_UI_DIR),
-            ("HM_UI_DIST", HM_UI_DIST),
-            ("HM_UI_INDEX_SRC", HM_UI_INDEX_SRC),
-            ("HM_UI_OVERLAY_SRC", HM_UI_OVERLAY_SRC),
-        ] {
-            assert_eq!(js_consts::string(&js, name), rust, "{name}");
-        }
-        let required: Vec<&str> = HM_UI_REQUIRED.iter().flat_map(|(a, b)| [*a, *b]).collect();
-        assert_eq!(js_consts::string_list(&js, "HM_UI_REQUIRED"), required);
-        let overlay_required: Vec<&str> = HM_UI_OVERLAY_REQUIRED
-            .iter()
-            .flat_map(|(a, b)| [*a, *b])
-            .collect();
-        assert_eq!(
-            js_consts::string_list(&js, "HM_UI_OVERLAY_REQUIRED"),
-            overlay_required
-        );
-        // HM_UI_PAGES 里的字符串字面量：两页的称呼与悬浮层页的 data-entry（主窗页 entry: null）
-        let (main, overlay) = (HmUiEntry::Main.page(), HmUiEntry::Overlay.page());
-        assert_eq!(main.entry, None);
-        assert_eq!(
-            js_consts::string_list(&js, "HM_UI_PAGES"),
-            [main.label, overlay.label, overlay.entry.unwrap()]
-        );
-        assert!(js_consts::rhs(&js, "HM_UI_PAGES").contains("required: HM_UI_OVERLAY_REQUIRED,"));
-        // HM_UI_SKIP：正则源码（`\/` 归一成 `/`）与原因逐条相同。正则字面量里有 `\//`，js_consts 会把它当成
-        // 行注释，所以这里直接按「声明行 … 行首 `]);`」截取
-        let start = js.find("export const HM_UI_SKIP = ").unwrap();
-        let skip = &js[start..start + js[start..].find("\n]);").unwrap()];
-        let res: Vec<String> = Regex::new(r"re:\s*/(.*?)/[a-z]*,")
-            .unwrap()
-            .captures_iter(skip)
-            .map(|c| c[1].replace(r"\/", "/"))
-            .collect();
-        let whys: Vec<String> = Regex::new(r"why:\s*'([^']*)'")
-            .unwrap()
-            .captures_iter(skip)
-            .map(|c| c[1].to_string())
-            .collect();
-        assert_eq!(res, HM_UI_SKIP.map(|(re, _)| re));
-        assert_eq!(whys, HM_UI_SKIP.map(|(_, why)| why));
-        for (name, rust) in [
-            ("MAIN_JS_RE", MAIN_JS_RE),
-            ("MAIN_WASM_RE", MAIN_WASM_RE),
-            ("OVERLAY_JS_RE", OVERLAY_JS_RE),
-            ("OVERLAY_WASM_RE", OVERLAY_WASM_RE),
-        ] {
-            let src = js_consts::rhs(&js, name);
-            assert_eq!(
-                src.trim()
-                    .trim_start_matches('/')
-                    .trim_end_matches('/')
-                    .replace(r"\/", "/"),
-                rust,
-                "{name}"
-            );
-        }
-        for needle in [
-            r"['src', refs.boot.src, /(^|\/)boot\.js$/]",
-            "`${label}页有内联脚本（CSP script-src 不放行内联，会被拦下）`",
-            "`${label}页应有且只有一个 data-hm-boot 引导脚本（实得 ${refs.bootCount}）`",
-            "`引导脚本的 ${attr}「${ref}」不是${label}包产物`",
-            "`${label}页 CSP 与期望不一致\\n    实际：${refs.csp}\\n    期望：${expectCsp}`",
-            "是 r15 已删除的 TS 主窗页——一行回退已不可用，",
-            "'回退需 revert 删除 TS 主窗的提交（docs/rust/main-window-switch.md §4）'",
-            "`${TAURI_CONF} 的主窗 url「${url}」不是 WASM 主窗（${MAIN_PAGE}）`",
-        ] {
-            assert!(js.contains(needle), "mainWindow.mjs 变了：{needle}");
-        }
     }
 }

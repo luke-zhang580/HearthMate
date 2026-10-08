@@ -1,4 +1,4 @@
-//! `scripts/verify-restore.mjs` 的 Rust 移植（批 0 ④，x0-xtask-b）。
+//! `verify-restore` 的 Rust 移植（批 0 ④，x0-xtask-b；JS 版已随 de-npm 删除）。
 //!
 //! 校验战绩备份是否包含恢复所需的全套文件（N10）：活动快照、WAL、归档、pending 与清除日志；
 //! 只报告，不改文件。参数与 JS 版相同：第一个参数是目录（缺省 `%APPDATA%\hearthmate`，没有 APPDATA
@@ -256,38 +256,7 @@ fn check_manifest(root: &Path) -> crate::Result<u64> {
 mod tests {
     use std::path::Path;
 
-    use super::{check_jsonl, join_like_node, Kind, EXPECTED};
-
-    /// r13-xtask ③：恢复核对的文件清单（名字 / 类型 / 是否必需）与 JS 版 `EXPECTED` 逐条相同。
-    #[test]
-    fn expected_files_match_js() {
-        use crate::js_consts;
-        let js = js_consts::script("verify-restore.mjs");
-        let objects = js_consts::object_list(&js, "EXPECTED");
-        assert_eq!(objects.len(), EXPECTED.len());
-        for (object, (name, kind, required)) in objects.iter().zip(EXPECTED) {
-            let js_kind = match kind {
-                Kind::JsonArray => "json-array",
-                Kind::OptionalText => "optional-text",
-                Kind::Jsonl => "jsonl",
-                Kind::JsonObject => "json-object",
-                Kind::Journal => "journal",
-            };
-            assert_eq!(
-                js_consts::field_string(object, "name").as_deref(),
-                Some(name)
-            );
-            assert_eq!(
-                js_consts::field_string(object, "kind").as_deref(),
-                Some(js_kind),
-                "{name}"
-            );
-            assert!(
-                object.contains(&format!("required: {required}")),
-                "{name}：{object}"
-            );
-        }
-    }
+    use super::{check_jsonl, join_like_node};
 
     #[test]
     fn jsonl_counts_half_lines_as_skipped() {

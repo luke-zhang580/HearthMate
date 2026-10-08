@@ -2,8 +2,8 @@
 //! JS 语义小件（空白字符集、`String.prototype.trim`、默认 `sort` 的 UTF-16 序、`Object.keys` 键序、
 //! `Number.prototype.toFixed` / `String(number)`）。
 //!
-//! 移植约定：各任务的报错文本、输出顺序与退出码照抄对应的 `scripts/*.mjs`；凡是 JS 与 Rust 语义
-//! 不同的地方（正则的 `\s` / `\d` / `.`、键序、数字格式）都经这里的函数取 JS 口径。
+//! 移植约定：各任务的报错文本、输出顺序与退出码照抄原先对应的 JS 脚本（JS 版已随 de-npm 删除）；凡是 JS 与 Rust
+//! 语义不同的地方（正则的 `\s` / `\d` / `.`、键序、数字格式）都经这里的函数取 JS 口径。
 
 use std::cmp::Ordering;
 use std::io::Write;
@@ -425,10 +425,7 @@ mod tests {
         assert_eq!(find_repo_root(&[nowhere]), None);
         // 运行期入口：cargo test 时 CARGO_MANIFEST_DIR / 当前目录都在本仓库里
         let found = repo_root().unwrap();
-        assert!(found
-            .join("scripts")
-            .join("golden-diff-check.mjs")
-            .is_file());
+        assert!(found.join("xtask").join("Cargo.toml").is_file());
     }
 
     #[test]

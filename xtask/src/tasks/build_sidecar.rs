@@ -1,4 +1,4 @@
-//! `scripts/build-sidecar.mjs` 的 Rust 移植（批 0 ④，x0-xtask-b）。
+//! `build-sidecar` 的 Rust 移植（批 0 ④，x0-xtask-b；JS 版已随 de-npm 删除）。
 //!
 //! 构建内存侧车（`crates/hm-memory` 的 `HmReader`）并发布不可变产物：
 //! `<outDir>/HmReader.<binaryHash 前 16 位>.exe` + `current.json`（字段 file / sourceHash / buildHash /

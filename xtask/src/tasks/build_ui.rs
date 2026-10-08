@@ -1,4 +1,4 @@
-//! `scripts/build-ui.mjs` 的移植（r14-xtask-port）：hm-ui 主窗包构建——在 `crates/hm-ui` 里跑
+//! `build-ui` 的移植（r14-xtask-port；JS 版已随 de-npm 删除）：hm-ui 主窗包构建——在 `crates/hm-ui` 里跑
 //! `trunk build [--release] [--locked]`，产物落 `crates/hm-ui/dist`，随后由 `stage-tauri` 装配进 `dist/tauri` 根。
 //!
 //! 规则照抄 JS 版（全文见其头注释）：
@@ -267,7 +267,6 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::js_consts;
 
     fn argv(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_string()).collect()
@@ -421,29 +420,5 @@ mod tests {
             remap_flags(&[("/a b".to_string(), REMAP_REPO)]),
             ["--remap-path-prefix=/a b=/hm"]
         );
-    }
-
-    /// 常量与 `scripts/build-ui.mjs` 同值（同 r13-xtask ③）。
-    #[test]
-    fn constants_match_js() {
-        let js = js_consts::script("build-ui.mjs");
-        assert_eq!(js_consts::string(&js, "REMAP_REPO"), REMAP_REPO);
-        assert_eq!(js_consts::string(&js, "REMAP_CARGO_HOME"), REMAP_CARGO_HOME);
-        assert_eq!(
-            js_consts::string(&js, "REMAP_RUSTUP_HOME"),
-            REMAP_RUSTUP_HOME
-        );
-        // trunk 参数、先核主窗页与提示文本照抄
-        for needle in [
-            "'--skip-version-check',\n    'build',",
-            "...(dev ? [] : ['--release'])",
-            "...(locked ? ['--locked'] : [])",
-            "\n  mainPage(projectRoot);\n",
-            "——先装 wasm32-unknown-unknown 目标与 trunk 0.21.14",
-            "'（crates/hm-ui/README.md「工具链」）'",
-            "trunk 退出码 ${r.status ?? `信号 ${r.signal}`}",
-        ] {
-            assert!(js.contains(needle), "build-ui.mjs 变了：{needle}");
-        }
     }
 }

@@ -1,4 +1,4 @@
-//! `scripts/check-ui-size.mjs` 的移植（r13-size-ratchet，R12-X1 / r11 NEW-02）：hm-ui 两个 wasm 包的体积门禁。
+//! `ui-size`（r13-size-ratchet，R12-X1 / r11 NEW-02）：hm-ui 两个 wasm 包的体积门禁。JS 版已随 de-npm 删除。
 //!
 //! 读同一份预算 `crates/hm-ui/size-budget.json` 与产物目录 `crates/hm-ui/dist`，规则、输出文本与退出码照抄 JS 版
 //! （规则全文见 JS 版头注释）：产物断言（各包 wasm 与伴随文件恰好一个）、量法 GNU `gzip -9 -n -c` 的输出字节数、
@@ -15,12 +15,8 @@
 //! 同源映射构建的主窗包 gz 仍有约 ±0.7 KB 噪声（r13 验收三份构建 1 114 846 / 1 115 444 / 1 114 771 B），远小于
 //! margin / step，判据不会被它来回翻。
 //!
-//! 为什么不让 xtask 直接调 JS 版：xtask 是脚本迁到 Rust 的去处（批 0 ④，迁完删 node 依赖），判定逻辑必须在 Rust
-//! 里有一份；两份的一致性由三处保证——
-//!   1. 常量与 JS 源码对拍（`js_consts`，同 r13-xtask ③）；
-//!   2. 判定 / 文案走跨语言向量 `xtask/fixtures/ui-size-vectors.json`（`src/test/uiSizeBudget.test.ts` 读同一份；
-//!      r15-xtask-finish 从 `src/test/fixtures/` 搬来，删 `src/test` 之后向量随本文件的单测留下）；
-//!   3. `scripts/xtask-parity.sh` 的 ui-size 用例两版对跑、逐字节比输出与 `--update` 写回的文件。
+//! JS 版删除后判定逻辑只剩这一份，原先保证两版一致的常量对拍与两版对跑随之删除。判定 / 文案仍走向量
+//! `xtask/fixtures/ui-size-vectors.json`（r15-xtask-finish 从 `src/test/fixtures/` 搬来，由本文件的单测读）。
 //!
 //! 与 JS 版的差别只在环境异常时的报错文字（gzip 中途失败：JS 是未捕获异常的栈，这里是 `[xtask ui-size] …`）。
 //! 写回用 `serde_json::to_string_pretty`（工作区开了 `preserve_order`，键序保持），与 `JSON.stringify(…, null, 2)`
@@ -1383,32 +1379,6 @@ fn check(root: &Path, opts: &Opts) -> crate::Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::js_consts;
-
-    /// 常量与 JS 版同值（一边改了另一边没改即红）。
-    #[test]
-    fn constants_match_js() {
-        let js = js_consts::script("check-ui-size.mjs");
-        assert_eq!(js_consts::string(&js, "BUDGET_FILE"), BUDGET_FILE);
-        assert_eq!(js_consts::string(&js, "DIST_DIR"), DIST_DIR);
-        assert_eq!(js_consts::string(&js, "METHOD_ID"), METHOD_ID);
-        assert_eq!(js_consts::string(&js, "TAG"), TAG);
-        assert_eq!(js_consts::string_list(&js, "GZIP_ARGS"), GZIP_ARGS);
-        assert_eq!(
-            js_consts::integer(&js, "MIN_REASON_CHARS"),
-            MIN_REASON_CHARS as u64
-        );
-        // R13-X7 余项：通用构建机绝对路径特征的三张字符表
-        assert_eq!(
-            js_consts::string_list(&js, "POSIX_BUILD_ROOTS"),
-            POSIX_BUILD_ROOTS
-        );
-        assert_eq!(js_consts::string(&js, "PATH_PUNCT_CHARS"), PATH_PUNCT_CHARS);
-        assert_eq!(
-            js_consts::string(&js, "SEGMENT_PUNCT_CHARS"),
-            SEGMENT_PUNCT_CHARS
-        );
-    }
 
     /// JSON Merge Patch（RFC 7386）：对象逐键合并、null 删键（其余键序不变）、其余整体替换。
     fn merge_patch(target: &Value, patch: &Value) -> Value {

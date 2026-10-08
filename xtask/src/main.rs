@@ -1,14 +1,10 @@
-//! HearthMate 的 `cargo xtask`（IR2 C.md §5.1 批 0 ④）：仓库脚本（`scripts/*.mjs`）的 Rust 实现，
-//! 按子命令分派。
+//! HearthMate 的 `cargo xtask`（IR2 C.md §5.1 批 0 ④）：仓库脚本的 Rust 实现，按子命令分派。
 //!
 //! 用法：`cargo xtask <任务> [参数…]`（别名在 `.cargo/config.toml`）；`cargo xtask help` 列出全部任务。
-//! 每个任务与对应的 JS 脚本同输入同退出码、同报错文本（迁移期两版并存，编排者对跑比较；CI 暂不切换）。
-//! 列表末尾几项（min-tests、mod-cycles 等）是去 npm 之后新加的，没有 JS 版。
-//! 对跑时直接执行构建出的二进制（`cargo run` 自己会往 stderr 打 Compiling / Running 行）。
+//! 各任务起初是对应 JS 脚本的移植（同输入同退出码、同报错文本）；JS 版已随 de-npm 删除，两版对拍随之删除，
+//! 这里是唯一实现。列表末尾几项（min-tests、mod-cycles 等）是去 npm 时新加的，本来就没有 JS 版。
 
 mod bundle_guard;
-#[cfg(test)]
-mod js_consts;
 #[cfg(test)]
 mod locks;
 mod main_window;
@@ -38,48 +34,48 @@ const TASKS: &[Task] = &[
         names: &["golden-diff", "golden-diff-check"],
         run: tasks::golden_diff::run,
         about:
-            "金标 bless 后逐路径 diff 核对 / --audit 逐提交审计（scripts/golden-diff-check.mjs）",
+            "金标 bless 后逐路径 diff 核对 / --audit 逐提交审计",
     },
     Task {
         names: &["lint-attrs", "rust-lint-attrs"],
         run: tasks::lint_attrs::run,
-        about: "Rust 源码 allow / 缺 reason 的 expect 守卫（scripts/rust-lint-attrs.mjs）",
+        about: "Rust 源码 allow / 缺 reason 的 expect 守卫",
     },
     Task {
         names: &["dead-pub-fns"],
         run: tasks::dead_pub_fns::run,
-        about: "生产不可达 pub fn 与 Result<_, String> 棘轮（scripts/dead-pub-fns.mjs）",
+        about: "生产不可达 pub fn 与 Result<_, String> 棘轮",
     },
     Task {
         names: &["i18n-audit"],
         run: tasks::i18n_audit::run,
-        about: "i18n 键对拍与引用审计，--check 门禁 / --json（scripts/i18n-audit.mjs）",
+        about: "i18n 键对拍与引用审计，--check 门禁 / --json",
     },
     Task {
         names: &["versions", "check-versions"],
         run: tasks::versions::run,
         about:
-            "版本一致：Cargo 工作区（真源）/ tauri.conf / Cargo.lock，--tag（scripts/check-versions.mjs）",
+            "版本一致：Cargo 工作区（真源）/ tauri.conf / Cargo.lock，--tag",
     },
     Task {
         names: &["installer-size", "check-installer-size"],
         run: tasks::installer_size::run,
-        about: "安装包体积预算（scripts/check-installer-size.mjs）",
+        about: "安装包体积预算",
     },
     Task {
         names: &["ui-size", "check-ui-size"],
         run: tasks::ui_size::run,
-        about: "hm-ui 两包体积门禁与棘轮，--update / --base；主窗为 TS 时跳过、--force 照量（scripts/check-ui-size.mjs）",
+        about: "hm-ui 两包体积门禁与棘轮，--update / --base",
     },
     Task {
         names: &["build-ui", "build:ui"],
         run: tasks::build_ui::run,
-        about: "hm-ui 主窗包 trunk 构建，--dev / --locked（scripts/build-ui.mjs）",
+        about: "hm-ui 主窗包 trunk 构建，--dev / --locked",
     },
     Task {
         names: &["stage-tauri", "stage-tauri-frontend", "stage:tauri"],
         run: tasks::stage_tauri::run,
-        about: "装配 Tauri 前端 dist/tauri（hm-ui 主窗页 / 悬浮层页与两个包，CSP 与自检）（scripts/stage-tauri-frontend.mjs）",
+        about: "装配 Tauri 前端 dist/tauri（hm-ui 主窗页 / 悬浮层页与两个包，CSP 与自检）",
     },
     Task {
         names: &[
@@ -88,48 +84,48 @@ const TASKS: &[Task] = &[
             "gen-rust-contract-fixture",
         ],
         run: tasks::gen_contract_fixture::run,
-        about: "生成 Rust 契约饱和夹具（scripts/gen-rust-contract-fixture.mjs）",
+        about: "生成 Rust 契约饱和夹具",
     },
     Task {
         names: &["build-rule-fixture", "rule-fixture"],
         run: tasks::build_rule_fixture::run,
-        about: "抽取规则表卡牌夹具（scripts/build-rule-fixture.mjs）",
+        about: "抽取规则表卡牌夹具",
     },
     Task {
         names: &["build-genpool", "genpool"],
         run: tasks::build_genpool::run,
-        about: "生成 data/rules/genPool.json（scripts/build-genpool.mjs）",
+        about: "生成 data/rules/genPool.json",
     },
     Task {
         names: &["notices", "gen-third-party-notices"],
         run: tasks::notices::run,
-        about: "生成 / --check 第三方声明（scripts/gen-third-party-notices.mjs）",
+        about: "生成 / --check 第三方声明",
     },
     Task {
         names: &["verify-production-build", "verify-build", "verify-bundle"],
         run: tasks::verify_production_build::run,
-        about: "生产构建自检：清单 / 版本 / 随包资源 / 许可 / 产物树 / 三份 CSP / hm-ui 两页（scripts/verify-production-build.mjs）",
+        about: "生产构建自检：清单 / 版本 / 随包资源 / 许可 / 产物树 / 三份 CSP / hm-ui 两页",
     },
     Task {
         names: &["verify-restore"],
         run: tasks::verify_restore::run,
-        about: "核对备份目录恢复所需文件（scripts/verify-restore.mjs）",
+        about: "核对备份目录恢复所需文件",
     },
     Task {
         names: &["cross-win", "cross-build-windows"],
         run: tasks::cross_win::run,
-        about: "Linux 交叉编译 Windows exe（scripts/cross-build-windows.mjs）",
+        about: "Linux 交叉编译 Windows exe",
     },
     Task {
         names: &["build-sidecar", "sidecar"],
         run: tasks::build_sidecar::run,
-        about: "构建内存侧车 HmReader（scripts/build-sidecar.mjs）",
+        about: "构建内存侧车 HmReader",
     },
     // r15-xtask-finish：去 npm 之后才有的任务（没有对应的 JS 版）
     Task {
         names: &["min-tests", "test-floor"],
         run: tasks::min_tests::run,
-        about: "cargo 测试用例数下限守卫（xtask/min-tests.json；--check / --run / --log，接替 run-tests.mjs 的 MIN_TESTS）",
+        about: "cargo 测试用例数下限守卫（xtask/min-tests.json；--check / --run / --log）",
     },
     Task {
         names: &["pre-push"],

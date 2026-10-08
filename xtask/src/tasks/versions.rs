@@ -1,4 +1,4 @@
-//! 版本号一致（EN-11）。`scripts/check-versions.mjs` 的移植，r15-xtask-finish 起改成去 npm 的口径：
+//! 版本号一致（EN-11）。原 `check-versions` 的移植（JS 版已随 de-npm 删除），r15-xtask-finish 起改成去 npm 的口径：
 //!
 //! - **真源只有 Cargo 工作区**（根 `Cargo.toml` 的 `[workspace.package] version`），不再读 `package.json`；
 //! - `crates/hm-app/tauri.conf.json` 的 `version`（安装包文件名 / 安装器显示的版本）必须与真源相等；

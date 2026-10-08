@@ -1,5 +1,5 @@
-//! `cargo xtask min-tests`（别名 `test-floor`）：cargo 测试的用例数下限守卫，接替 `scripts/run-tests.mjs`
-//! 的 `MIN_TESTS` / `MIN_TEST_FILES`（E-13 / IR2-B-11，r15-xtask-finish）。
+//! `cargo xtask min-tests`（别名 `test-floor`）：cargo 测试的用例数下限守卫，接替原 JS 测试
+//! 脚本（已随 de-npm 删除）的 `MIN_TESTS` / `MIN_TEST_FILES`（E-13 / IR2-B-11，r15-xtask-finish）。
 //!
 //! 为什么要它：`cargo test` 过滤串打错、集成测试文件改名后没编进来、`#[cfg]` 把整个模块关掉——这些都会让
 //! 跑到的用例静默变少而退出码照样是 0；整条门禁链（CI、pre-push）只看退出码，回归保护就悄悄归零了
@@ -38,9 +38,9 @@ use serde_json::Value;
 use super::pre_push::{cargo_program, heavy_command};
 use crate::util;
 
-/// 下限 = 实测 × 0.95（向下取整）：比实测少 5% 以上即红（同 run-tests.mjs 的 `FLOOR_RATIO`；外审 R4 订正旧注释「删 10%」）。
+/// 下限 = 实测 × 0.95（向下取整）：比实测少 5% 以上即红（沿用已删 JS 版 run-tests.mjs 的 `FLOOR_RATIO`；外审 R4 订正旧注释「删 10%」）。
 const FLOOR_RATIO: f64 = 0.95;
-/// 实测超过「下限 ÷ 0.9」即算下限过时，只预警（同 run-tests.mjs 的 `STALE_RATIO`）。
+/// 实测超过「下限 ÷ 0.9」即算下限过时，只预警（沿用已删 JS 版的 `STALE_RATIO`）。
 const STALE_RATIO: f64 = 0.9;
 /// 兜底红线：实测超过「下限 ÷ 0.8」（下限落后实测 25% 以上）即红。R4 把「过时」改成预警后，下限可以一直不回写，
 /// 删用例只要还在旧下限之上就不报——work-fe r15b1 验收建议加这道线，保证下限不会落后到形同虚设。

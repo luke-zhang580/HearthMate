@@ -1,4 +1,4 @@
-//! `scripts/stage-tauri-frontend.mjs` 的移植（r14-xtask-port；fix14-compile 补上 r14-ovl-trial 的悬浮层页，
+//! `stage-tauri-frontend` 的移植（JS 版已随 de-npm 删除；r14-xtask-port；fix14-compile 补上 r14-ovl-trial 的悬浮层页，
 //! r15-rebase-main 去掉 TS 主窗，r15-del-ovl-ts 去掉 TS 悬浮层）：Tauri 前端资产装配（`tauri.conf.json` 的
 //! beforeDev / beforeBuild 末步）。
 //!
@@ -448,7 +448,6 @@ pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::js_consts;
 
     /// 测试用临时目录（用完即删）。
     struct TempDir(PathBuf);
@@ -721,41 +720,5 @@ mod tests {
         put(&dist, "renderer/x.js", "");
         assert!(err(stage_hm_ui(&dist, &tmp.0.join("next5"), None))
             .contains("hm-ui 产物里出现了 r15 已删的 TS 树目录"));
-    }
-
-    /// 常量与 `scripts/stage-tauri-frontend.mjs` 同值（同 r13-xtask ③）。
-    #[test]
-    fn constants_match_js() {
-        let js = js_consts::script("stage-tauri-frontend.mjs");
-        assert_eq!(js_consts::string(&js, "STAGE_DIR"), STAGE_DIR);
-        assert_eq!(HOST_FILES, [MAIN_PAGE, OVERLAY_PAGE]);
-        assert_eq!(
-            js_consts::rhs(&js, "HOST_FILES").trim(),
-            "[MAIN_PAGE, OVERLAY_PAGE]"
-        );
-        let flat: Vec<&str> = TAURI_CSP_ADDITIONS
-            .iter()
-            .flat_map(|(name, tokens)| std::iter::once(*name).chain(tokens.iter().copied()))
-            .collect();
-        assert_eq!(js_consts::string_list(&js, "TAURI_CSP_ADDITIONS"), flat);
-        for rel in HM_UI_SOURCES {
-            assert!(js.contains(&format!("'{rel}',")), "stale 源清单变了：{rel}");
-        }
-        for needle in [
-            "tauri frontend staged: ${STAGE_DIR} (${files} files${detail})",
-            "`；主窗 WASM：hm-ui 装配 ${hmUi.staged} 个、排除 ${hmUi.skipped} 个，含悬浮层页 ${OVERLAY_PAGE}`",
-            "`hm-ui 产物缺悬浮层页 ${path.join(distDir, OVERLAY_PAGE)}（悬浮层 / 独立面板窗载它）` +",
-            "'——重跑 npm run build:ui',",
-            "`hm-ui 悬浮层装配自检失败（${OVERLAY_PAGE}）:\\n  ${overlayProblems.join('\\n  ')}`,",
-            "`hm-ui 产物里出现了 r15 已删的 TS 树目录:\\n  ${clash.join('\\n  ')}`",
-            "/^(renderer|shared)(\\/|$)/",
-            "'tauri.conf.json 缺 app.security.csp（hm-ui 两页的 CSP 要与它逐字相同）'",
-            "\n  assertMainPage(mainWindowUrl(conf));\n",
-        ] {
-            assert!(
-                js.contains(needle),
-                "stage-tauri-frontend.mjs 变了：{needle}"
-            );
-        }
     }
 }

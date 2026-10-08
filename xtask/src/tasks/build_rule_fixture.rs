@@ -1,4 +1,4 @@
-//! `scripts/build-rule-fixture.mjs` 的 Rust 移植（批 0 ④，x0-xtask-b）。
+//! `build-rule-fixture` 的 Rust 移植（批 0 ④，x0-xtask-b；JS 版已随 de-npm 删除）。
 //!
 //! 规则表一致性夹具（C-12）：从 HearthstoneJSON 全量 enUS cards.json 抽出
 //! `fixtures/rules/rule-cards.json`（prettier 排版，与 JS 版逐字节相同），供

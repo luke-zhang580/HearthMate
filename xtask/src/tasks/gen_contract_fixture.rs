@@ -1,4 +1,4 @@
-//! `scripts/gen-rust-contract-fixture.mjs` 的 Rust 移植（批 0 ④，x0-xtask-b）。
+//! `gen-rust-contract-fixture` 的 Rust 移植（批 0 ④，x0-xtask-b；JS 版已随 de-npm 删除）。
 //!
 //! 生成 hm-core 契约往返测试的 AppState 夹具 `crates/hm-core/tests/fixtures/appstate.sample.json`
 //! （`JSON.stringify(state, null, 2)` 加换行，与 JS 版逐字节相同）。三段来源与 JS 版相同：

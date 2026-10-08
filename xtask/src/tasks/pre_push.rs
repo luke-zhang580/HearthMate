@@ -297,17 +297,15 @@ mod tests {
             seen >= 4,
             "只在 CI 里找到 {seen} 条 cargo 门禁，解析口径可能坏了"
         );
+        // 只认 xtask 写法（含别名）：JS 版脚本与 npm 入口已随 de-npm 删除
         for (ci_pattern, step) in [
-            (r"i18n:audit|xtask i18n-audit", "i18n-audit"),
+            (r"xtask i18n-audit", "i18n-audit"),
+            (r"xtask golden-diff(?:-check)? --audit", "golden-diff"),
             (
-                r"golden-diff-check\.mjs --audit|xtask golden-diff --audit",
-                "golden-diff",
-            ),
-            (
-                r"gen-third-party-notices\.mjs --check|xtask notices --check",
+                r"xtask (?:notices|gen-third-party-notices) --check",
                 "notices",
             ),
-            (r"rust-lint-attrs|xtask lint-attrs", "lint-attrs"),
+            (r"xtask (?:rust-)?lint-attrs", "lint-attrs"),
             (r"xtask mod-cycles", "mod-cycles"),
         ] {
             if Regex::new(ci_pattern).unwrap().is_match(&ci) {

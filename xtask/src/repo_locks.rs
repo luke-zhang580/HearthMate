@@ -11,8 +11,8 @@
 //! | `workspace_allow_lints_are_on_and_inherited` | rustLintAttrs「IR-G2-04-r1：工作区开着两条 allow lint」 |
 //! | `system_proxy_uses_winhttp` | proxyPacHint「IR2-D-02：宿主真的接了 WinHTTP」 |
 //! | `cargo_config_has_no_rustflags` | uiSizeBudget「R12-X1：映射经环境变量传」 |
-//! | `bundling_stages_the_frontend` | buildManifest「C3-21」（改锁 `tauri.conf.json` 的 `before*Command`，npm / xtask 两种写法都认） |
-//! | `cross_build_never_accepts_the_sdk_license` | installerHardening「E1-16」（改锁 xtask `cross_win.rs`，JS 版还在时一并查） |
+//! | `bundling_stages_the_frontend` | buildManifest「C3-21」（改锁 `tauri.conf.json` 的 `before*Command`，只认 `cargo xtask` 写法） |
+//! | `cross_build_never_accepts_the_sdk_license` | installerHardening「E1-16」（改锁 xtask `cross_win.rs`；JS 版已随 de-npm 删除） |
 //!
 //! 另有一条新锁 `deny_toml_follows_the_license_policy`（r15 U6）：cargo-deny 的许可证白名单与 cargo-about 的
 //! accepted 逐条相同、CI 的 deps-audit 作业对两份 Cargo.lock 都跑。
@@ -345,7 +345,8 @@ fn ipc_commands_stay_typed() {
     );
 }
 
-/// `toml` 里某张表（`[header]` 一行到下一个 `[` 开头的行）的非空、非注释行（同 rust-lint-attrs.mjs 的 tomlTableLines）。
+/// `toml` 里某张表（`[header]` 一行到下一个 `[` 开头的行）的非空、非注释行（同原 JS 版 rust-lint-attrs 的
+/// `tomlTableLines`；JS 版已随 de-npm 删除）。
 fn toml_table_lines<'a>(toml: &'a str, header: &str) -> Vec<&'a str> {
     let lines: Vec<&str> = toml.lines().collect();
     let Some(start) = lines.iter().position(|l| l.trim() == header) else {
@@ -483,7 +484,8 @@ fn cargo_config_has_no_rustflags() {
 }
 
 /// C3-21：出包与开发启动前先出 hm-ui 产物、再装配 dist/tauri（hm-app 不会内嵌过期前端）；装配过期时
-/// build.rs 告警。npm 与 xtask 两种写法都认（r15-del-ovl-ts 把 `before*Command` 改成 cargo xtask）。
+/// build.rs 告警。只认 `cargo xtask` 写法（r15-del-ovl-ts 把 `before*Command` 改成 cargo xtask；npm 写法随
+/// de-npm 删除）。
 #[test]
 fn bundling_stages_the_frontend() {
     let conf: serde_json::Value =
@@ -492,8 +494,8 @@ fn bundling_stages_the_frontend() {
     let dev_cmd = conf["build"]["beforeDevCommand"]["script"]
         .as_str()
         .unwrap();
-    let build_ui = re(r"^(?:npm run build:ui|cargo xtask build-ui)\b");
-    let stage = re(r"^(?:npm run stage:tauri|cargo xtask stage-tauri)\b");
+    let build_ui = re(r"^cargo xtask build-ui\b");
+    let stage = re(r"^cargo xtask stage-tauri\b");
     for (which, cmd) in [
         ("beforeBuildCommand", build_cmd),
         ("beforeDevCommand", dev_cmd),
@@ -529,14 +531,6 @@ fn cross_build_never_accepts_the_sdk_license() {
         );
     }
     assert!(rust.contains(LICENSE_URL), "cross_win.rs 要给出许可链接");
-    // JS 版还在（去 npm 之前）时同样查一遍（原 TS 用例的口径）
-    let js = root().join("scripts/cross-build-windows.mjs");
-    if js.is_file() {
-        let text = util::read_text(&js).unwrap();
-        assert!(!re(r#"XWIN_ACCEPT_LICENSE\s*:\s*['"]"#).is_match(&text));
-        assert!(!re(r"env\.XWIN_ACCEPT_LICENSE\s*=[^=]").is_match(&text));
-        assert!(text.contains(LICENSE_URL));
-    }
 }
 
 /// `name = [ "a", "b", … ]` 里的字符串（TOML 数组，可跨行；行内 `#` 注释不含引号）。

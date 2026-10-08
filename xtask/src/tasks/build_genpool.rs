@@ -1,4 +1,4 @@
-//! `scripts/build-genpool.mjs` 的 Rust 移植（批 0 ④，x0-xtask-b）。
+//! `build-genpool` 的 Rust 移植（批 0 ④，x0-xtask-b；JS 版已随 de-npm 删除）。
 //!
 //! 从 HearthstoneJSON collectible 扫描可声明式编码的 Discover / 随机生成池：重写
 //! `data/rules/genPool.json` 的 generated 段（prettier 排版，与 JS 版逐字节相同），并写报表
@@ -379,7 +379,7 @@ fn str_array(items: &[&str]) -> JsValue {
     JsValue::Array(items.iter().copied().map(js_str).collect())
 }
 
-/// 卡文清洗（与 build-rule-fixture.mjs 同口径）：去 `[x]`、HTML 标签、`&nbsp;`，空白折叠后 trim。
+/// 卡文清洗（与 `build_rule_fixture.rs` 同口径）：去 `[x]`、HTML 标签、`&nbsp;`，空白折叠后 trim。
 pub(crate) fn clean_card_text(text: Option<&JsValue>) -> String {
     let raw = if truthy(text) {
         to_js_string(text)

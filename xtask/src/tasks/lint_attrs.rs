@@ -1,4 +1,4 @@
-//! `scripts/rust-lint-attrs.mjs` 的移植：扫 `crates/**/*.rs` 与 `xtask/**/*.rs`（r13-xtask ②），找出
+//! `rust-lint-attrs`（JS 版已随 de-npm 删除）：扫 `crates/**/*.rs` 与 `xtask/**/*.rs`（r13-xtask ②），找出
 //!   - `allow(…)`：外层 `#[allow]`、内层 `#![allow]`、`#[cfg_attr(…, allow(…))]` 一律不许；
 //!   - 缺 `reason = "…"` 的 `expect(…)`；
 //!
@@ -449,21 +449,6 @@ mod tests {
         assert_eq!(attrs[0].lints, ["clippy::cognitive_complexity"]);
         assert!(attrs[0].has_reason);
         assert_eq!(cognitive_complexity_sites(&attrs).len(), 1);
-    }
-
-    /// r13-xtask ③：复杂度豁免上限与扫描目录与 JS 版同值（一边改了另一边没改即红）。
-    #[test]
-    fn constants_match_js() {
-        use crate::js_consts;
-        let js = js_consts::script("rust-lint-attrs.mjs");
-        assert_eq!(
-            js_consts::integer(&js, "COGNITIVE_COMPLEXITY_SITE_CAP"),
-            u64::try_from(COGNITIVE_COMPLEXITY_SITE_CAP).unwrap()
-        );
-        assert_eq!(
-            js_consts::string_list(&js, "LINT_SCAN_DIRS"),
-            LINT_SCAN_DIRS
-        );
     }
 
     #[test]

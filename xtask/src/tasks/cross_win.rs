@@ -1,4 +1,4 @@
-//! `scripts/cross-build-windows.mjs` 的 Rust 移植（批 0 ④，x0-xtask-b）。
+//! `cross-build-windows` 的 Rust 移植（批 0 ④，x0-xtask-b；JS 版已随 de-npm 删除）。
 //!
 //! 在 Linux / macOS 上把 hm-app 交叉编译成 Windows exe（只出 exe，不出安装包）。目标优先级与依据见
 //! JS 版文件头：先试 `x86_64-pc-windows-msvc` + cargo-xwin（须开发者自己设 `XWIN_ACCEPT_LICENSE=1`
@@ -230,19 +230,6 @@ pub fn run(argv: &[String]) -> crate::Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::mib_one_decimal;
-
-    /// r13-xtask ③：两个目标三元组与微软许可链接与 JS 版同值。
-    #[test]
-    fn constants_match_js() {
-        use crate::js_consts;
-        let js = js_consts::script("cross-build-windows.mjs");
-        assert_eq!(js_consts::string(&js, "MSVC"), super::MSVC);
-        assert_eq!(js_consts::string(&js, "GNU"), super::GNU);
-        assert_eq!(
-            js_consts::string(&js, "XWIN_LICENSE_URL"),
-            super::XWIN_LICENSE_URL
-        );
-    }
 
     #[test]
     fn mib_rounds_like_to_fixed() {

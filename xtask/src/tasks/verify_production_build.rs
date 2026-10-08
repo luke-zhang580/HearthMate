@@ -1,4 +1,4 @@
-//! `scripts/verify-production-build.mjs` 的移植（r14-xtask-verify）：生产构建自检。r15-denpm-1 起是
+//! `verify-production-build` 的移植（r14-xtask-verify；JS 版已随 de-npm 删除）：生产构建自检。r15-denpm-1 起是
 //! tauri.conf.json `before*Command` 的末步：`cargo xtask build-ui [--dev] && cargo xtask stage-tauri &&
 //! cargo xtask verify-bundle`（去 npm 之前是 `npm run build` 的末步，在 stage-tauri 之前跑）。
 //!
@@ -11,21 +11,22 @@
 //! 4. 随包资源：`bundle.resources` 的源都在、禁止进包（[`bundle_guard`]）、`data/` 与 `locales/` 的版本库文件逐个
 //!    按同名路径进包（拿不到 git 时退回整目录扫描）；
 //! 5. 许可与声明：LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 随包且声明与 Cargo.lock 同步（[`notices`]）；
-//! 6. （r15 删）原「TS 两棵产物树与源码树一一对应、关键入口、相对 import、宿主页入口」一节：TS 主窗（r15-rebase-main）
-//!    与 TS 悬浮层（r15-del-ovl-ts）都已删除，TS 产物树不再进 frontendDist（stage 不装配），整节删除；
+//! 6. 反证：仓库里不得有 r15 已删的 TS 产物树 `dist/renderer/`（r15-denpm-2b 编排者裁定）。原「TS 两棵产物树与
+//!    源码树一一对应、关键入口、相对 import、宿主页入口」一节随 TS 主窗（r15-rebase-main）与 TS 悬浮层
+//!    （r15-del-ovl-ts）删除，TS 产物树不再进 frontendDist（stage 不装配）；
 //! 7. 主窗：主窗页只能是 WASM 主窗（r15 删 TS 主窗）；hm-ui 主窗页源码 CSP 的 script-src 带 `'wasm-unsafe-eval'`、
 //!    装配后等于 tauri.conf.json 的 csp，悬浮层页源码 CSP 与主窗页逐字相同；核 hm-ui 产物（主窗页与悬浮层页各自自检、
 //!    wasm 文件头 `\0asm`、胶水 JS 的缺省导出）。
 //!
-//! **批 5 去 npm**：第 1 节的 package*.json 两段已删（r15-de-npm）；提示文本里的 `npm run build:ui` 待 JS 版
-//! 删除时一并改成 `cargo xtask build-ui`。迁移期两版并存，文本与 JS 版逐字相同。
+//! **批 5 去 npm**：第 1 节的 package*.json 两段已删（r15-de-npm）；JS 版已随 de-npm 删除，两版对拍随之删除。
+//! 提示文本里的 `npm run build:ui` 尚未改成 `cargo xtask build-ui`（留给后续一步，连同 stage-tauri 的同类提示）。
 //!
 //! 路径一律按 Node `path.posix` 的字面口径拼接与规范化（不解析符号链接、保留尾部 `/`），报错里的仓库相对路径用 `/`。
 //!
-//! **共用库**（与 JS 的 import 同源）：`mainWindow.mjs` 那几样在 [`main_window`]（`cspAddToken` →
+//! **共用库**（原 JS 版 import 的同源模块）：`mainWindow` 那几样在 [`main_window`]（`cspAddToken` →
 //! [`main_window::csp_add_token`]、`hmUiEntryRefs` / `hmUiPageProblems` → [`main_window::hm_ui_entry_refs`] /
 //! [`main_window::hm_ui_page_problems`]（[`HmUiEntry`] 两口径）、`HM_UI_INDEX_SRC` / `HM_UI_OVERLAY_SRC` /
-//! `OVERLAY_PAGE` 等常量）；`tauriCsp` 同 JS 从 `stage-tauri-frontend.mjs` 取，即 `stage_tauri` 的 [`tauri_csp`]；
+//! `OVERLAY_PAGE` 等常量）；`tauriCsp` 同 JS 从 `stage-tauri-frontend` 取，即 `stage_tauri` 的 [`tauri_csp`]；
 //! 禁止进包规则在 [`bundle_guard`]。r14-xtask-verify 起初写的本地副本已由 fix14-compile 收拢删除。
 //!
 //! 用法：`cargo xtask verify-production-build`（参数忽略，同 JS 版）。
@@ -74,6 +75,8 @@ const RUNTIME_RESOURCES: [&str; 15] = [
 ];
 /// 随包的许可与声明（关于页从资源根目录读）。
 const LICENSE_FILES: [&str; 3] = ["LICENSE", "NOTICE", notices::THIRD_PARTY_NOTICES];
+/// r15 已删的 TS 产物树（相对仓库根；去 npm 前 TS 构建的输出）：第 6 节反证用，存在即失败。
+const REMOVED_TS_DIST: &str = "dist/renderer";
 
 pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
     let root = root_str(&util::repo_root()?);
@@ -92,6 +95,7 @@ fn verify(root: &str) -> crate::Result<()> {
     check_forbidden(root, &resources)?;
     check_runtime_resources(root, &resources)?;
     check_licenses(root, &resources)?;
+    check_no_ts_dist(root)?;
     check_main_window(root, &conf)
 }
 
@@ -454,6 +458,18 @@ fn check_licenses(root: &str, resources: &[Resource]) -> crate::Result<()> {
     ensure(problems.is_empty(), || problems.join("\n"))
 }
 
+// ── 6. 反证：TS 产物树不得残留（r15 删 TS 两窗；r15-denpm-2b 编排者裁定） ─────────────
+
+/// 仓库里有 [`REMOVED_TS_DIST`]（`dist/renderer/`，空目录也算）即失败：TS 两窗与 npm 构建链都已删除，这棵树只可能
+/// 是旧构建的残留（stage 不装配它），留着会让人误以为 TS 产物仍在随包。
+fn check_no_ts_dist(root: &str) -> crate::Result<()> {
+    ensure(!exists(&join(root, REMOVED_TS_DIST)), || {
+        format!(
+            "产物里不得存在 {REMOVED_TS_DIST}/（r15 已删的 TS 产物树，去 npm 后不再生成）——删掉该目录后重跑"
+        )
+    })
+}
+
 // ── 7. 主窗（r13 w3-switch；r15 删 TS 主窗）与悬浮层页（r14-ovl-trial 随包，r15 起唯一） ──
 
 /// 主窗页取值、hm-ui 两页源码 CSP 同源且装配后等于宿主 CSP，再核 hm-ui 产物（r15 起恒核）。
@@ -555,7 +571,6 @@ fn check_package_files(dist: &str, html: &str) -> crate::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::js_consts;
     use std::path::PathBuf;
 
     /// 测试用临时目录（用完即删）。
@@ -980,65 +995,23 @@ mod tests {
         );
     }
 
-    /// 常量、正则源码与报错文本和 JS 版同源（同 r13-xtask ③）。
+    /// 第 6 节反证：最小树通过；仓库里出现 r15 已删的 TS 产物树 `dist/renderer/`（空目录或带文件）即失败，删掉即恢复。
     #[test]
-    fn constants_match_js() {
-        let js = js_consts::script("verify-production-build.mjs");
-        assert_eq!(
-            js_consts::integer(&js, "CARDS_SNAPSHOT_MAX_BYTES"),
-            CARDS_SNAPSHOT_MAX_BYTES
-        );
-        assert_eq!(js_consts::string(&js, "TAURI_CONF_DIR"), TAURI_CONF_DIR);
-        assert_eq!(
-            js_consts::string_list(&js, "RUNTIME_RESOURCES"),
-            RUNTIME_RESOURCES
-        );
-        // r15：TS 产物树那几节（结构 / 关键入口 / 相对 import / 宿主页入口）随 TS 两窗删除，JS 里也不再有
-        for gone in ["BUILD_TREES", "HTML_ENTRY", "tsCsp", "buildTree.mjs"] {
-            assert!(
-                !js.contains(gone),
-                "verify-production-build.mjs 又出现了 TS 产物树一节：{gone}"
-            );
-        }
-        assert!(js.contains("for (const locale of ['zhCN', 'enUS'])"));
-        assert!(js.contains("for (const file of ['LICENSE', 'NOTICE', THIRD_PARTY_NOTICES])"));
-        for needle in [
-            r#"/NSIS_HOOK_POSTUNINSTALL[\s\S]*\$DeleteAppDataCheckboxState[\s\S]*RmDir \/r "\$APPDATA\\HearthMate"/"#,
-            r"/\bexport\s*\{[^}]*\bas default\b/",
-            "cspAddToken(uiCsp, 'script-src', \"'wasm-unsafe-eval'\")",
-            "`${HM_UI_INDEX_SRC} 的 CSP 的 script-src 缺 'wasm-unsafe-eval'（WebAssembly 编译所需）`",
-            "`${HM_UI_INDEX_SRC} 要有 CSP meta`",
-            "'production build manifest verified（主窗 WASM）'",
-            "\nassertMainPage(mainWindowUrl(tauriConf));\n",
-            "`hm-ui 悬浮层页自检（${HM_UI_DIST}/${OVERLAY_PAGE}）:\\n  ${overlayProblems.join('\\n  ')}`",
-            "`${refs.boot.wasm} 不是 WebAssembly 模块（文件头应为 \\\\0asm）`",
-        ] {
-            assert!(js.contains(needle), "verify-production-build.mjs 变了：{needle}");
-        }
-
-        let lib = js_consts::script("lib/mainWindow.mjs");
-        assert_eq!(js_consts::string(&lib, "HM_UI_INDEX_SRC"), HM_UI_INDEX_SRC);
-        assert_eq!(
-            js_consts::string(&lib, "HM_UI_OVERLAY_SRC"),
-            HM_UI_OVERLAY_SRC
-        );
-        assert_eq!(js_consts::string(&lib, "OVERLAY_PAGE"), OVERLAY_PAGE);
-        // HM_UI_OVERLAY_REQUIRED / *_JS_RE / *_WASM_RE 与 JS 同值由 main_window 的 constants_match_js 锁
-        for needle in [
-            r"['src', refs.boot.src, /(^|\/)boot\.js$/]",
-            "label: '主窗',",
-            "label: '悬浮层',",
-            "entry: 'overlay',",
-            "`${label}页有内联脚本（CSP script-src 不放行内联，会被拦下）`",
-            "`${label}页应有且只有一个 data-hm-boot 引导脚本（实得 ${refs.bootCount}）`",
-            "`引导脚本的 ${attr}「${ref}」不是${label}包产物`",
-            "`${label}页引导脚本的 data-entry 应为 ${spec.entry ?? '（不带）'}（实得 ${refs.boot.entry ?? '（不带）'}）`",
-            "`${label}页 CSP 与期望不一致\\n    实际：${refs.csp}\\n    期望：${expectCsp}`",
-            "throw new Error(`CSP 里没有 ${directive}`)",
-        ] {
-            assert!(lib.contains(needle), "mainWindow.mjs 变了：{needle}");
-        }
-
-        // TAURI_CSP_ADDITIONS 与 JS 同值由 stage_tauri 的 constants_match_js 锁
+    fn verify_rejects_leftover_ts_dist() {
+        let tmp = TempDir::new("verify-ts-dist");
+        let root = tmp.root();
+        minimal_tree(&root);
+        let run = |root: &str| verify(root).map_err(|e| e.to_string());
+        assert_eq!(run(&root), Ok(()));
+        let expected = "产物里不得存在 dist/renderer/（r15 已删的 TS 产物树，去 npm 后不再生成）——删掉该目录后重跑";
+        fs::create_dir_all(join(&root, REMOVED_TS_DIST)).unwrap();
+        assert_eq!(run(&root), Err(expected.to_string()));
+        put(&root, "dist/renderer/index.html", b"<!doctype html>");
+        assert_eq!(run(&root), Err(expected.to_string()));
+        fs::remove_dir_all(join(&root, REMOVED_TS_DIST)).unwrap();
+        assert_eq!(run(&root), Ok(()));
+        // hm-ui 的 frontendDist（dist/tauri）不受影响：只认 dist/renderer 这一棵
+        put(&root, "dist/tauri/index.html", b"<!doctype html>");
+        assert_eq!(run(&root), Ok(()));
     }
 }

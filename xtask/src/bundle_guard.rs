@@ -1,4 +1,4 @@
-//! `scripts/lib/bundleGuard.mjs` 的移植（r14-xtask-port）：「禁止进包」清单（IR2-H-16）——随包资源映射与前端产物里
+//! 「禁止进包」清单（IR2-H-16；r14-xtask-port 自 JS 版移植，JS 版已随 de-npm 删除）——随包资源映射与前端产物里
 //! 不得混进测试夹具、测试文件、测试目录、sourcemap、对拍向量。体积闸只看总量，`fixtures/` 误进 resources 时安装包
 //! 仍在上限以内，所以另按路径形状拦。`stage-tauri` 用（以后 verify-bundle 也用）。
 
@@ -52,11 +52,10 @@ pub fn forbidden_bundle_paths<S: AsRef<str>>(paths: &[S]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::js_consts;
 
     /// 同 src/test/installerHardening.test.ts「IR2-H-16」的样本。
     #[test]
-    fn forbidden_paths_match_js_vectors() {
+    fn forbidden_paths_follow_vectors() {
         let got = forbidden_bundle_paths(&[
             "data/rules/secrets.json",
             "locales/zh-CN.json",
@@ -85,29 +84,5 @@ mod tests {
                 "a/x.MAP（sourcemap（*.map））",
             ]
         );
-    }
-
-    /// 规则与 `scripts/lib/bundleGuard.mjs` 逐条同源（同 r13-xtask ③）。
-    #[test]
-    fn rules_match_js() {
-        let js = js_consts::script("lib/bundleGuard.mjs");
-        let objects = js_consts::object_list(&js, "FORBIDDEN_BUNDLE_RULES");
-        let re = Regex::new(r"re:\s*/(.*?)/([a-z]*),").unwrap();
-        let got: Vec<(String, bool, String)> = objects
-            .iter()
-            .map(|o| {
-                let c = re.captures(o).unwrap_or_else(|| panic!("{o}"));
-                (
-                    c[1].replace(r"\/", "/"),
-                    &c[2] == "i",
-                    js_consts::field_string(o, "why").unwrap(),
-                )
-            })
-            .collect();
-        let want: Vec<(String, bool, String)> = FORBIDDEN_BUNDLE_RULES
-            .iter()
-            .map(|(src, ci, why)| ((*src).to_string(), *ci, (*why).to_string()))
-            .collect();
-        assert_eq!(got, want);
     }
 }

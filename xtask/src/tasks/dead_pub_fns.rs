@@ -1,4 +1,4 @@
-//! `scripts/dead-pub-fns.mjs` 的移植：生产不可达的 `pub fn` 棘轮（IR2-B-09）与 `Result<_, String>`
+//! `dead-pub-fns`（JS 版已随 de-npm 删除）：生产不可达的 `pub fn` 棘轮（IR2-B-09）与 `Result<_, String>`
 //! 棘轮（IR2-B-04）。
 //!
 //! 扫 `hm-core` / `hm-data` / `hm-memory` / `hm-domain` 生产代码里定义的 `pub fn` / `pub(crate) fn`，统计名字在
@@ -22,11 +22,11 @@ use regex::Regex;
 use super::lint_attrs::{list_rust_files, mask_rust_source};
 use crate::util;
 
-/// 生产不可达的 `pub fn` 上限（零引用 + 仅测试引用），与 `scripts/dead-pub-fns.mjs` 的
-/// `DEAD_PUB_FN_MAX` 同值（r8：47；r10：45）。只许下调。
+/// 生产不可达的 `pub fn` 上限（零引用 + 仅测试引用；r8：47；r10：45）。只许下调。JS 版已随 de-npm 删除，
+/// 只剩这一处。
 const DEAD_PUB_FN_MAX: usize = 45;
 
-/// `Result<_, String>` 的棘轮上限，与 JS 版 `STRING_ERROR_RESULT_MAX` 同值（int/r7 实测 51）。只许减少。
+/// `Result<_, String>` 的棘轮上限（int/r7 实测 51）。只许减少。
 const STRING_ERROR_RESULT_MAX: usize = 51;
 
 static CFG_TEST_RE: LazyLock<Regex> =
@@ -45,11 +45,10 @@ static RESULT_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"(?-u:\b)Resul
 
 /// 定义方：这四个 crate 的生产 `pub fn`（hm-app 是二进制装配层，另有 rustc 的死代码告警兜着）。
 /// hm-domain（WP-2C P0-2）：从 hm-app 下沉的 `pub fn` 一出 hm-app 就没有 rustc 死代码告警兜着，不登记就静默漏数。
-/// 与 JS 版 `DEF_CRATES` 同值（单测对拍）。
 const DEF_CRATES: [&str; 4] = ["hm-core", "hm-data", "hm-memory", "hm-domain"];
-/// 不计引用的通用方法名（JS 版 `SKIP_NAMES`）。
+/// 不计引用的通用方法名。
 const SKIP_NAMES: [&str; 4] = ["new", "default", "fmt", "from"];
-/// 字符串错误棘轮统计的 crate（JS 版 `STRING_ERROR_CRATES`）。hm-domain（WP-2C P0-2）：hm-app 的
+/// 字符串错误棘轮统计的 crate。hm-domain（WP-2C P0-2）：hm-app 的
 /// `Result<_, String>` 随模块下沉搬过去时仍计数，不会从棘轮里静默消失；新 crate 起步计 0，上限不变。
 const STRING_ERROR_CRATES: [&str; 4] = ["hm-core", "hm-data", "hm-app", "hm-domain"];
 
@@ -339,28 +338,9 @@ pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
 mod tests {
     use super::*;
 
-    /// r13-xtask ③：两个棘轮上限与三张名单与 JS 版同值。棘轮由编排者回写时两边一起改，
-    /// 只改一边即红。
+    /// 不在根工作区里的 crate（hm-ui）按前缀排除，工作区内的 crate 照常扫描。
     #[test]
-    fn constants_match_js() {
-        use crate::js_consts;
-        let js = js_consts::script("dead-pub-fns.mjs");
-        assert_eq!(
-            js_consts::integer(&js, "DEAD_PUB_FN_MAX"),
-            u64::try_from(DEAD_PUB_FN_MAX).unwrap()
-        );
-        assert_eq!(
-            js_consts::integer(&js, "STRING_ERROR_RESULT_MAX"),
-            u64::try_from(STRING_ERROR_RESULT_MAX).unwrap()
-        );
-        assert_eq!(js_consts::string_list(&js, "DEF_CRATES"), DEF_CRATES);
-        assert_eq!(js_consts::string_list(&js, "SKIP_NAMES"), SKIP_NAMES);
-        assert_eq!(
-            js_consts::string_list(&js, "STRING_ERROR_CRATES"),
-            STRING_ERROR_CRATES
-        );
-        // isOutsideWorkspace 的前缀在 JS 里是行内字面量
-        assert!(js.contains("rel.startsWith('crates/hm-ui/')"));
+    fn hm_ui_is_outside_workspace() {
         assert!(is_outside_workspace("crates/hm-ui/src/main.rs"));
         assert!(!is_outside_workspace("crates/hm-core/src/lib.rs"));
     }

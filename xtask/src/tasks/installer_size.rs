@@ -1,4 +1,4 @@
-//! `scripts/check-installer-size.mjs` 的移植：安装包体积预算（E1-11 / EN-17；IR2-H-16 按实测基线收紧）。
+//! `check-installer-size`（JS 版已随 de-npm 删除）：安装包体积预算（E1-11 / EN-17；IR2-H-16 按实测基线收紧）。
 //!
 //! 单个安装包上限 40 MiB（总闸）；`scripts/installer-size-baseline.json` 登记了某种类（`msi` / `nsis`）
 //! 的实测时，该种类上限 = 实测 × (1 + headroom)（缺省 20%，向下取整），且不超过总闸。为什么是这些数，
@@ -215,21 +215,6 @@ mod tests {
     use super::*;
 
     const MIB: f64 = 1024.0 * 1024.0;
-
-    /// r13-xtask ③：体积总闸、基线文件、默认余量与 JS 版同值（一边改了另一边没改即红）。
-    #[test]
-    fn constants_match_js() {
-        use crate::js_consts;
-        let js = js_consts::script("check-installer-size.mjs");
-        assert_eq!(
-            js_consts::integer(&js, "INSTALLER_MAX_BYTES"),
-            INSTALLER_MAX_BYTES
-        );
-        assert_eq!(js_consts::string(&js, "BASELINE_FILE"), BASELINE_FILE);
-        assert!(
-            (js_consts::float(&js, "DEFAULT_HEADROOM") - DEFAULT_HEADROOM).abs() < f64::EPSILON
-        );
-    }
 
     /// 平移 `src/test/installerHardening.test.ts`「IR2-H-16 按实测基线收紧」。
     #[test]

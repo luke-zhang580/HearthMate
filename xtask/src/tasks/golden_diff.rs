@@ -1,4 +1,4 @@
-//! `scripts/golden-diff-check.mjs` 的移植：金标 bless 之后的逐路径 diff 核对（WP-3a）与逐提交审计
+//! `golden-diff-check`（JS 版已随 de-npm 删除）：金标 bless 之后的逐路径 diff 核对（WP-3a）与逐提交审计
 //! （EN-13c / A3-01 / IR2-B-01）。
 //!
 //! 每份变动文件的「之前」与「之后」都解析成 JSON 逐路径求差，再拿允许清单卡一遍。规则写成
@@ -21,7 +21,8 @@
 //! 退出码：0 = 全部变动都在允许范围内（审计模式下「无变动」也是 0）；1 = 有越界变动（逐条打印路径）。
 //!
 //! 「新口径分界」仍按 JS 版的做法取 `scripts/golden-diff-check.mjs` 自己源码里最早引入标记串的
-//! 提交（`git log -S`）：分界是历史事实，与执行审计的是哪一版实现无关。
+//! 提交（`git log -S`）：分界是历史事实，与执行审计的是哪一版实现无关；JS 版已随 de-npm 删除，按 git 历史照查
+//! （见 `MARKER_SCRIPT`）。
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -42,7 +43,8 @@ const BLESS_ALLOW_FILE: &str = "fixtures/golden/BLESS.allow";
 /// 越界提交的豁免清单（IR2-B-01）：一行 `<完整提交号> <理由>`，读被审 head 那一侧的版本。
 const AUDIT_WAIVE_FILE: &str = "fixtures/golden/AUDIT.waive";
 const README_FILE: &str = "fixtures/golden/README.md";
-/// 新口径分界标记所在的源码（`git log -S <标记> -- <它>`）。
+/// 新口径分界标记所在的源码（`git log -S <标记> -- <它>`）。JS 版已随 de-npm 删除，按历史照查：删除提交也会命中
+/// `-S`，但取的是最早一条（引入标记的提交），不受影响。
 const MARKER_SCRIPT: &str = "scripts/golden-diff-check.mjs";
 /// IR-G-01：raw 不再放行「修改」过的可比对 JSON，只对引入它之后的提交生效。
 const RAW_STRICT_MARKER: &str = "IR-G-01:raw-strict-since";
@@ -1622,61 +1624,6 @@ mod tests {
         let legacy = parse_bless_allow("cloud changed:\n", false).unwrap();
         assert!(legacy.errors.is_empty());
         assert_eq!(legacy.rules_for("cloud").unwrap(), ["changed:"]);
-    }
-
-    /// r13-xtask ③：路径、口径分界标记、规则种类、要剥掉的 git 环境变量、判定文案与 JS 版逐项相同
-    /// （一边改了另一边没改即红；为什么由 xtask 读 JS 源码见 `crate::js_consts`）。
-    #[test]
-    fn constants_match_js() {
-        use crate::js_consts;
-        let js = js_consts::script("golden-diff-check.mjs");
-        assert_eq!(js_consts::string(&js, "GOLDEN_ROOT"), GOLDEN_ROOT);
-        assert_eq!(js_consts::string(&js, "POWER_DIR"), POWER_DIR);
-        assert_eq!(js_consts::string(&js, "BLESS_ALLOW_FILE"), BLESS_ALLOW_FILE);
-        assert_eq!(js_consts::string(&js, "AUDIT_WAIVE_FILE"), AUDIT_WAIVE_FILE);
-        assert_eq!(
-            js_consts::string(&js, "RAW_STRICT_MARKER"),
-            RAW_STRICT_MARKER
-        );
-        assert_eq!(
-            js_consts::string(&js, "DIFF_STRICT_MARKER"),
-            DIFF_STRICT_MARKER
-        );
-        assert_eq!(js_consts::string_list(&js, "KINDS"), KINDS);
-        assert_eq!(
-            js_consts::string_list(&js, "GIT_LOCATION_ENV"),
-            GIT_LOCATION_ENV
-        );
-        // AUDIT_EXEMPT = new Set([BLESS_ALLOW_FILE, AUDIT_WAIVE_FILE, `${GOLDEN_ROOT}/README.md`])
-        let exempt = js_consts::rhs(&js, "AUDIT_EXEMPT");
-        assert!(
-            exempt.contains("BLESS_ALLOW_FILE") && exempt.contains("AUDIT_WAIVE_FILE"),
-            "{exempt}"
-        );
-        assert_eq!(js_consts::string_list(&js, "AUDIT_EXEMPT"), [README_FILE]);
-        // markerSinceCommit 的 `-- <脚本>` 与打印前缀在 JS 里是行内字面量
-        assert!(
-            js.contains(&format!("'{MARKER_SCRIPT}'")),
-            "{MARKER_SCRIPT}"
-        );
-        assert!(js.contains(TAG));
-        let verdict_text = js_consts::rhs(&js, "VERDICT_TEXT");
-        for v in [
-            Verdict::NoGolden,
-            Verdict::Historical,
-            Verdict::Pass,
-            Verdict::Fail,
-            Verdict::MergeInherited,
-            Verdict::MergePass,
-            Verdict::MergeFail,
-            Verdict::Waived,
-        ] {
-            assert!(
-                verdict_text.contains(&format!("'{}'", v.text())),
-                "JS VERDICT_TEXT 没有「{}」",
-                v.text()
-            );
-        }
     }
 
     #[test]
