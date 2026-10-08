@@ -5,12 +5,17 @@
 //! 走 CSSOM）> `span.calib-zone-label`。显隐只靠 CSS（`html[data-calib='preview']` / `html[data-dragging]`，
 //! 根属性由壳写），这里只在客户区尺寸变了时重建（TS 的 `lastCalibKey` = 尺寸 + 语言；语言变了只改标签文字）。
 //! 独立面板窗与首帧前不画（TS：`soloPanel` 早退、`applyFrameChrome` 首帧才跑）。
+//!
+//! 订阅面（r15-ovl-perf-rows）：只有客户区尺寸信号（`resize`）与「首帧到了没有」这一次性的闩；首帧之后不订阅任何帧子树。
+//! 改前经 `use_viewport` 订阅整份 `settings`、`started` 也订阅 `settings`——每帧都把这一层标脏、唤醒一次渲染副作用。
+//! 不按「校准模式开着」才建：避让区显隐只靠 CSS（`html[data-calib]` / `html[data-dragging]`），拖拽面板时也要露出，
+//! DOM 一直在（与 TS 同）。
 
 use leptos::prelude::*;
 
 use super::ctx::use_overlay;
 use super::geometry::overlay_avoid_zones;
-use super::layout::use_viewport;
+use super::layout::window_size;
 
 /// 五块避让区的 `data-zone` 与标签键，**顺序同 `overlay_avoid_zones` 的返回序**（TS `overlayAvoidZones`：
 /// 结束回合 / 出牌历史 / 对手英雄簇 / 我方英雄簇 / 对手手牌；两个英雄簇共用一个名字，TS `CALIB_ZONE_LABEL`）。
@@ -33,9 +38,13 @@ pub(crate) fn CalibZones() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let solo = ctx.solo.is_some();
-    let viewport = use_viewport();
-    let size = Memo::new(move |_| viewport.with(|v| (v.w, v.h)));
-    let started = Memo::new(move |_| ctx.frame.settings.with(Option::is_some));
+    // 只跟客户区尺寸（不经 `use_viewport`：那份还跟缩放设置，每帧被标脏）
+    let win = window_size();
+    let size = Memo::new(move |_| win.get());
+    // 首帧到了就闩上：之后不再读 `settings`、不再订阅帧（帧信号只会从 `None` 变 `Some`，不会退回）
+    let started = Memo::new(move |prev: Option<&bool>| {
+        prev.copied().unwrap_or(false) || ctx.frame.settings.with(Option::is_some)
+    });
     let zones = move || {
         if solo || !started.get() {
             return Vec::new();
@@ -86,6 +95,25 @@ mod tests {
     fn avoid_zones_pair_one_to_one_with_labels() {
         assert_eq!(overlay_avoid_zones(1920.0, 1080.0).len(), CALIB_ZONES.len());
         assert_eq!(overlay_avoid_zones(1280.0, 800.0).len(), CALIB_ZONES.len());
+    }
+
+    /// r15-ovl-perf-rows 源码锁：校准层不经 `use_viewport`（它订阅整份 `settings`），首帧闩上后不再读帧。
+    #[test]
+    fn calib_zones_do_not_follow_frames() {
+        let src = include_str!("calib.rs");
+        let body = src
+            .split("fn CalibZones(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(!body.contains(concat!("use_", "viewport(")));
+        assert!(body.contains("window_size()"));
+        assert!(body.contains("prev.copied().unwrap_or(false) || ctx.frame.settings"));
+        assert_eq!(
+            body.matches("ctx.frame.").count(),
+            1,
+            "只读一次帧（首帧闩）"
+        );
     }
 
     #[test]
