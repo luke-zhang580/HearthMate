@@ -9,7 +9,7 @@
 
 use hm_contract::ipc::{
     DiagnosticsExportReply, IpcApplied, IpcOpenResult, IpcReply, PickHsInstallDirReply,
-    RecheckLogConfigReply, SetUiModeReply, SetUiModeRequest,
+    RecheckLogConfigReply, SetUiModeReply, SetUiModeRequest, UiModeSource,
 };
 use hm_contract::types::{StatusActionKind, StatusActionVM, StatusPageRowVM, StatusTone};
 use js_sys::{Array, Promise, Reflect};
@@ -61,6 +61,15 @@ const EXPORT_DIAGNOSTICS: &str = "export-diagnostics";
 fn save_failed(tr: Tr) -> String {
     tr.now()
         .text_or("settings.saveFailed", "Failed to save setting")
+}
+
+/// `set-ui-mode` 写失败 toast 的文案键，照 TS 两个入口各自的写法（LOG-r13 §6.2）：设置页模式开关（`writeUiMode` →
+/// `writeSettings`）是 `toast.settingFailed`，首启第 5 步（`applyUiMode` → `writeSetting`）是 `settings.saveFailed`。
+fn ui_mode_failed_key(source: UiModeSource) -> &'static str {
+    match source {
+        UiModeSource::Settings => "toast.settingFailed",
+        UiModeSource::Onboarding => "settings.saveFailed",
+    }
 }
 
 /// 桥失败的可读文本（TS `errorText(err)`：reject 原文，超长截断到 200 字）。
@@ -520,6 +529,7 @@ struct UiModeArgs {
 /// （IR-E-22），首启另带本会话已发出、未回流的第 4 步落盘（TS `markedPreview`）。返回是否写成（设置页据此决定模式预览撤不撤，
 /// r13 w3-settings-write ①）。
 pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) -> bool {
+    let failed_key = ui_mode_failed_key(payload.source);
     let args = UiModeArgs { payload };
     let res = bridge::cmd::<UiModeArgs, IpcReply<SetUiModeReply>>(SET_UI_MODE, &args).await;
     match res {
@@ -539,7 +549,11 @@ pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) -> bool {
         Ok(IpcReply::Failed(refused)) => report_refused(SET_UI_MODE, refused.error.as_deref()),
         Err(err) => bridge::report_error(SET_UI_MODE, &err),
     }
-    toast(ToastKind::Err, save_failed(tr));
+    // 缺键时退 `settings.saveFailed`（同设置页 `actions::setting_failed`）
+    toast(
+        ToastKind::Err,
+        tr.now().text_or(failed_key, &save_failed(tr)),
+    );
     false
 }
 
@@ -732,5 +746,19 @@ mod tests {
             "EBUSY"
         );
         assert!(!err_text(&BridgeError::NoHost).is_empty());
+    }
+
+    /// LOG-r13 §6.2：`set-ui-mode` 写失败 toast 照 TS 分入口——设置页模式开关 `toast.settingFailed`（`writeSettings`），
+    /// 首启第 5 步 `settings.saveFailed`（`writeSetting`）。
+    #[test]
+    fn ui_mode_write_failure_toast_key_follows_ts() {
+        assert_eq!(
+            ui_mode_failed_key(UiModeSource::Settings),
+            "toast.settingFailed"
+        );
+        assert_eq!(
+            ui_mode_failed_key(UiModeSource::Onboarding),
+            "settings.saveFailed"
+        );
     }
 }

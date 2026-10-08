@@ -4,7 +4,8 @@
 //! （规则全文见 JS 版头注释）：产物断言（各包 wasm 与伴随文件恰好一个）、量法 GNU `gzip -9 -n -c` 的输出字节数、
 //! wasm 里残留构建机绝对路径即不作数、超上限红 / ≥ warnRatio 预警 / 较 last 涨超步长预警、低于上限超过步长时
 //! 提示下调（`--update` 自动下调并改写 last）、max 只能经 history 追加条目改动（上调须 reason + approvedBy）、
-//! `--base <提交>` 核 history 只许追加。
+//! `--base <提交>` 核 history 只许追加；跟主窗开关走（R13-X1）：主窗是 TS（回退）时校验完预算即跳过、退出 0，`--force`
+//! 照量（开关判定见 [`crate::main_window`]）。
 //!
 //! 为什么不让 xtask 直接调 JS 版：xtask 是脚本迁到 Rust 的去处（批 0 ④，迁完删 node 依赖），判定逻辑必须在 Rust
 //! 里有一份；两份的一致性由三处保证——
@@ -717,6 +718,7 @@ struct Opts {
     update: bool,
     date: Option<String>,
     commit: Option<String>,
+    force: bool,
 }
 
 fn parse_cli(args: &[String]) -> Result<Opts, String> {
@@ -726,6 +728,11 @@ fn parse_cli(args: &[String]) -> Result<Opts, String> {
         let flag = args[i].as_str();
         if flag == "--update" {
             opts.update = true;
+            i += 1;
+            continue;
+        }
+        if flag == "--force" {
+            opts.force = true;
             i += 1;
             continue;
         }
@@ -749,6 +756,19 @@ fn parse_cli(args: &[String]) -> Result<Opts, String> {
         }
     }
     Ok(opts)
+}
+
+/// R13-X1：主窗开关 → 要不要量（JS 版 `mainWindowSkip`）。主窗是 TS（回退）且没带 `--force` 时返回跳过说明（一行，
+/// 不带 `[ui-size]` 前缀）；否则 None（照常量）。跨语言向量 `ui-size-vectors.json` 的 `mainWindow` 组锁文案与判定。
+fn main_window_skip(build: crate::main_window::MainBuild, force: bool) -> Option<String> {
+    use crate::main_window::{MainBuild, MAIN_PAGE_TS, TAURI_CONF};
+    if build == MainBuild::Wasm || force {
+        return None;
+    }
+    Some(format!(
+        "主窗是 TS（{TAURI_CONF} 主窗 url = {MAIN_PAGE_TS}）：hm-ui 不出货、build:ui 也跳过，\
+         体积门禁跳过（预算文件已校验；--base / --update 不生效，--force 照量）"
+    ))
 }
 
 /// `gzip --version` 首行（GNU gzip 才有 `gzip <版本>`）；不是 GNU gzip / 起不来返回 None。
@@ -926,7 +946,11 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
             return Ok(ExitCode::from(2));
         }
     };
-    let root = util::repo_root()?;
+    check(&util::repo_root()?, &opts)
+}
+
+/// [`run`] 解析完命令行之后的主体；仓库根由调用方给（单测在临时树里跑）。
+fn check(root: &Path, opts: &Opts) -> crate::Result<ExitCode> {
     let resolve = |given: Option<&str>, default: &str| -> crate::Result<PathBuf> {
         match given {
             Some(p) if !p.is_empty() => util::resolve_path(p),
@@ -942,6 +966,11 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         Ok(budget) => budget,
         Err(code) => return Ok(code),
     };
+    // R13-X1：跟主窗开关走（同 build-ui）——回退到 TS 主窗时 build:ui 跳过、没有产物，这里也跳过且不红
+    if let Some(skip) = main_window_skip(crate::main_window::main_build(root)?, opts.force) {
+        println!("{TAG} {skip}");
+        return Ok(ExitCode::SUCCESS);
+    }
     let Some(gzip_version) = gnu_gzip_version() else {
         eprintln!(
             "{TAG} 找不到 GNU gzip（量法是 gzip -9 -n 的输出字节数；Windows 上在 Git Bash 里跑）"
@@ -955,7 +984,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     let mut errors = 0;
     let mut warnings = 0;
     if let Some(rev) = &opts.base {
-        match read_base_budget(&root, rev) {
+        match read_base_budget(root, rev) {
             BaseRead::NotCommit => {
                 eprintln!("{TAG} --base {rev} 不是可用的提交");
                 return Ok(ExitCode::from(2));
@@ -979,7 +1008,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         eprintln!("{TAG} 不通过：{} 项", errors + 1);
         return Ok(ExitCode::from(1));
     }
-    let (measured, dist_errors) = measure_dist(&root, &dist_path, &budget)?;
+    let (measured, dist_errors) = measure_dist(root, &dist_path, &budget)?;
     errors += dist_errors;
     for (level, text) in evaluate(&budget, &measured) {
         if level == Level::Error {
@@ -997,14 +1026,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         if errors > 0 {
             eprintln!("{TAG} 有不通过项，不写回 {budget_shown}");
         } else {
-            errors += write_update(
-                &opts,
-                &root,
-                &budget_path,
-                &budget_shown,
-                &budget,
-                &measured,
-            )?;
+            errors += write_update(opts, root, &budget_path, &budget_shown, &budget, &measured)?;
         }
     }
 
@@ -1302,9 +1324,79 @@ mod tests {
                 update: o["update"].as_bool().unwrap(),
                 date: field("date"),
                 commit: field("commit"),
+                force: o["force"].as_bool().unwrap(),
             };
             assert_eq!(got, Ok(expected), "{argv:?}");
         }
+    }
+
+    /// R13-X1：主窗为 TS 时跳过（文案与 JS 版同一份向量），WASM 或 `--force` 照量。
+    #[test]
+    fn vectors_main_window() {
+        use crate::main_window::MainBuild;
+        let v = vectors();
+        let all = cases(&v, "mainWindow");
+        assert!(all.iter().any(|c| !c["skip"].is_null()));
+        for case in all {
+            let build = match case["build"].as_str().unwrap() {
+                "wasm" => MainBuild::Wasm,
+                "ts" => MainBuild::Ts,
+                other => panic!("未知 build {other}"),
+            };
+            let force = case["force"].as_bool().unwrap();
+            assert_eq!(
+                main_window_skip(build, force),
+                case["skip"].as_str().map(str::to_string),
+                "{case}"
+            );
+        }
+    }
+
+    /// R13-X1：主窗为 TS（回退）时体积门禁跳过且退出 0——临时树里只有 TS 主窗的 tauri.conf.json 与仓库里的预算文件、
+    /// 没有 hm-ui 产物（同 CI 新检出、build:ui 已跳过）；对照：主窗为 WASM 或带 `--force` 时照常量，缺产物即不通过。
+    /// 跳过发生在找 gzip 之前，不依赖本机有没有 GNU gzip（有时缺产物退出 1，没有时退出 2，都不是 0）。
+    #[test]
+    fn ts_main_window_skips_and_exits_zero() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let tmp = std::env::temp_dir().join(format!(
+            "hm-ui-size-switch-{}-{nanos:x}",
+            std::process::id()
+        ));
+        let repo = util::repo_root().unwrap();
+        std::fs::create_dir_all(tmp.join("crates/hm-ui")).unwrap();
+        std::fs::create_dir_all(tmp.join("crates/hm-app")).unwrap();
+        std::fs::copy(repo.join(BUDGET_FILE), tmp.join(BUDGET_FILE)).unwrap();
+        let mut conf: Value = serde_json::from_str(
+            &util::read_text(&repo.join(crate::main_window::TAURI_CONF)).unwrap(),
+        )
+        .unwrap();
+        let mut write_conf = |url: &str| {
+            for w in conf["app"]["windows"].as_array_mut().unwrap() {
+                if w["label"] == "main" {
+                    w["url"] = Value::String(url.to_string());
+                }
+            }
+            std::fs::write(tmp.join(crate::main_window::TAURI_CONF), conf.to_string()).unwrap();
+        };
+        let success = format!("{:?}", ExitCode::SUCCESS);
+        let code = |opts: &Opts| format!("{:?}", check(&tmp, opts).unwrap());
+
+        write_conf("renderer/index.html");
+        assert_eq!(code(&Opts::default()), success);
+        let forced = Opts {
+            force: true,
+            ..Opts::default()
+        };
+        assert_ne!(code(&forced), success, "--force 照量：没有产物应不通过");
+        write_conf("index.html");
+        assert_ne!(
+            code(&Opts::default()),
+            success,
+            "主窗为 WASM 时缺产物应不通过"
+        );
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     /// 仓库里的预算文件合法，且 Rust 写回与提交的字节一致（与 JS `JSON.stringify(…, null, 2)` 同格式）。

@@ -84,13 +84,23 @@ beforeDevCommand 会按 debug 档重出一遍 hm-ui）。
 后编 hm-app）。各环节自动跟着走（`scripts/lib/mainWindow.mjs`）：
 
 - `npm run build:ui` 打印「主窗是 TS，跳过」并退出 0（不需要 trunk / wasm32）；
+- `node scripts/check-ui-size.mjs` / `cargo xtask ui-size`（`rust.yml` windows 作业的「hm-ui size budget」步骤）校验完预算
+  文件即打印「主窗是 TS …体积门禁跳过」并退出 0，不量体积（`--force` 照量，配合 `build:ui --force`）；
 - `stage:tauri` 不装配 hm-ui，产物与切换前相同；上一次装配留在 `dist/tauri` 根的 hm-ui 文件由清残骸步骤删掉；
 - `verify-production-build` 不再核 hm-ui 产物（CSP 同源的源码级核对照旧）；
 - `build.rs` 的 `main_entry` 认出 TS 主窗，核 `dist/tauri/renderer/index.html`；
 - cascade-smoke 缺省开 TS 主窗。
 
-不需要动的：宿主 CSP 里的 `'wasm-unsafe-eval'`（TS 页的 meta 不带它，取交集后不生效）、CI 里的 wasm32 / trunk 步骤
-（`build:ui` 自己跳过，只是多装了工具）、`beforeBuildCommand`。再切回 WASM 时把这一行改回 `"url": "index.html"`。
+不需要动的：宿主 CSP 里的 `'wasm-unsafe-eval'`（TS 页的 meta 不带它，取交集后不生效）、CI 工作流（wasm32 / trunk 照装，
+只是多装了工具；`build:ui` 与体积步骤自己跳过）、`beforeBuildCommand`。再切回 WASM 时把这一行改回 `"url": "index.html"`。
+
+**「只改一行」的前提**：凡读 hm-ui 产物（`crates/hm-ui/dist`）的脚本 / CI 步骤都先经 `scripts/lib/mainWindow.mjs`（xtask 侧
+`xtask/src/main_window.rs`）判开关。r13 首版不满足：r13-size-ratchet 在 w3-switch 之后往 `rust.yml` windows 作业加的体积
+步骤无条件跑 `check-ui-size`，回退后 `build:ui` 跳过 → 产物目录不存在 → 退出 1 → windows 作业红 → `release.yml` 的 ci-gate
+（要求该作业绿）拦发版，CI 也出不了 TS 对照安装包；本地门禁用 `build:ui --force` 构建，盖住了这一点（R13-X1）。修后脚本
+自己跟开关走，`src/test/uiSizeBudget.test.ts` 与 `xtask` 的 `ts_main_window_skips_and_exits_zero` 锁「主窗为 TS 时跳过且退出
+0」；本地回退演练（改 url → `build:ui` → `check-ui-size` → `npm run build`，再改回重跑）三步不红，日志在编排机
+`/data/build/hm-verify-r13/rollback-drill/`。以后新加读 hm-ui 产物的步骤同样要判开关。
 
 单测接受两种取值（`src/test/mainWindowSwitch.test.ts`、`windows.rs`），回退不必同时改测试。
 
@@ -128,12 +138,18 @@ beforeDevCommand 会按 debug 档重出一遍 hm-ui）。
 
 ## 7. 真机核对清单（Windows，WebView2）
 
-切换只能在真机上确认的项，逐条对照 TS 构建（回退那一行即可出 TS 对照包）：
+切换只能在真机上确认的项，逐条对照 TS 构建（回退那一行即可出 TS 对照包，R13-X1 起 CI 也能出，见第 10 条）。逐条的操作步骤、
+期望与失败时收集什么在 [Windows 真机验收计划 §3.10](../Windows真机验收计划-2026-09-22.md)（设置页细项——取名框中文输入法、
+普通 / 专家往返、外观即时预览与宿主回推、热键——也在那里），本节是切换本身的要点；对照来源：对等审计
+`impl/r13/reports/w3-parity-audit.md` §8.6、`w3-parity-fix.md` §8、`ir2/ACCEPTANCE-LOG-r13.md` §6.1。
 
 1. **首帧白屏时长**：冷启动从窗口 `show` 到首帧可交互（侧栏 + 状态页结论条）的时长，深 / 浅两种皮肤各量三次，记 TS 构建的同口径
-   数字；浅色皮肤是否先见深底（窗口底色 `#151517`）再变浅。「启动时最小化到托盘」后第一次唤起同样量。
+   数字。浅色 / 自定义皮肤从第一帧起就是本皮肤底色，不先见深底（窗口底色 `#151517`）再变浅（R13-X2 修后：要求 `boot.js` 在加载
+   wasm 之前按 `hm.skin.vars` / `hm.skin.meta` 缓存预写 `<html>`，同 TS `primeSkinFromCache`；修前要等 wasm 挂载才套缓存皮肤）。
+   「启动时最小化到托盘」后第一次唤起同样量。
 2. **托盘**：双击图标 / 菜单「显示」把主窗前置，内容不重载、页内状态（当前页签、滚动位置、展开的折叠组）保留；关窗藏进托盘时首次
-   常驻提示出现，「去设置」深链到托盘那一行。
+   常驻提示出现，「去设置」深链到托盘那一行；关掉「最小化到托盘」后点关闭是真退出：悬浮层与独立面板窗一并销毁、进程退出（审计
+   §8.6-3）。
 3. **单实例**：再启动一个实例，已有主窗前置、不重载；退出过程中再启动按 IR2-J-13 收尾后重启一次。
 4. **深链**：悬浮层「更多设置…」/ 状态页「去设置」（`focus-main`）在普通模式露出整组并高亮约 1.2 s；剪贴板卡组码横幅在主窗 `show`
    后出现。
@@ -144,14 +160,36 @@ beforeDevCommand 会按 debug 档重出一遍 hm-ui）。
 8. **渲染进程崩溃恢复**：结束 WebView2 渲染进程后宿主 `reload()`，hm-ui 重新订阅状态流、页面恢复。
 9. **安装包**：msi / nsis 体积较 TS 主窗包 +0.9～1.2 MB 左右（`scripts/check-installer-size.mjs` 头注释的估计），回填
    `scripts/installer-size-baseline.json`；装好的包 `--smoke` 通过（主窗与悬浮层都发 `renderer-ready`）。
+10. **回退包**（§4、R13-X1）：主窗 url 改 `renderer/index.html` 出一个 TS 对照包（本地 `cargo tauri build`，或推一个分支让
+    `rust.yml` windows 作业出 `hearthmate-windows-installers`）。装上后主窗 DevTools 里 `location.pathname` 是
+    `/renderer/index.html`，悬浮层 / 独立面板照旧；WASM 包与 TS 包互相覆盖安装（升级、降级各一次）后设置、战绩、竞技场、卡组库、
+    用户皮肤都在；两种包 `--smoke` 都过。
+11. **文件对话框全套**（审计 §8.6-7）：选安装目录、选底图、皮肤导入 / 导出、CSV、分享图、回放、诊断包、备份、恢复（两段式重启）
+    各做一次「成功」与「取消」：成功有反馈 toast，取消不弹错；原生对话框以主窗为父窗、在主窗之上；恢复重启后数据在。
+12. **剪贴板写入**（审计 §8.6-8）：四处 `navigator.clipboard.writeText`（复制卡组码、分享、复制配置、诊断等入口）在 WebView2 下
+    复制成功并有反馈、粘贴内容正确；权限被拒时有提示而不是静默。
+13. **主窗跟随系统深浅色**（审计 §8.6-9 前半）：基底「跟随系统」时切换 Windows 深 / 浅色、不重启，主窗立即换套；WebView2 不派发
+    `prefers-color-scheme` 的 `change` 时记录 Windows 版本。
+14. **panic 后「重新载入」**（审计 §8.6-10、w3-parity-fix §8-3、R13-X5）：开发构建里注入一次 panic：横幅出现、末尾带「界面已停止
+    响应…」、日志落盘；「重新载入」「关闭」可点，点「重新载入」能恢复。另做两种：先把内容区滚到底再 panic，以及确认框 / 取名框
+    开着时 panic——横幅都在视口内、能直接点（R13-X5 修后；修前横幅在滚动区顶端、对话框打开时处于 inert 区）。
+15. **wasm 起不来**（w3-parity-fix §8-2，开发构建）：删掉 `dist/tauri` 里的主窗 wasm 或改坏页面 CSP 后启动：出现启动失败横幅
+    （中英文各一句），主进程日志有 `[hm-ui] boot: …`，窗口不是空白。
+16. **设置页元数据失败**（w3-parity-fix §8-4，开发构建）：让 `get-settings-ui-schema` 被拒或回坏包：约 1 s 出 `.note.err` +
+    「重试」并有一条 err toast，点「重试」后恢复。
+17. **首帧回包坏**（w3-parity-fix §8-5，开发构建）：`get-state` 回包缺一个必填字段：出现 `fatal.init` 横幅，日志有
+    `[hm-ui] init: reply decode failed: …`。
+18. **卡牌行提示与英雄卡图**（R13-X3 / X4）：对局中悬停卡组页一行，等它的悬停提示数据变空（如该牌抽完、提示消失）后移开，行上不再
+    冒出旧的原生 title；竞技场英雄卡图某一档 404 时逐档回退，全部失败只剩占位，之后换英雄 / 网络恢复时槽位重新出图，不必切页
+    （修前回退耗尽后槽位永久丢图，要切页重挂才恢复）。
 
 ## 8. 遗留与后续
 
 - r14：真机验收通过后删 TS 主窗（`src/renderer/index.html`、`app*.ts` 等），届时 `MAIN_PAGES.ts` 与回退路径一并删除。
 - 主窗首帧骨架（静态样式表 + 底色）、`boot.js` 起不来时的横幅、panic 后重新载入、设置页元数据失败提示由 r13
   `w3-parity-fix` 处理（对等审计 P2）。
-- 下列文档里仍写着切换前的构建步骤 / 主窗 URL，由文档包或编排者合入后统一订正：`docs/rust/01-前端桥.md`（`url` 示例）、
-  `docs/rust/02-装配现状与出包.md`（构建命令）、根 `README.md`（`npm run build && npm run tauri:dev`）、`crates/hm-ui/README.md`
-  （「不接入现有构建、发布与 CI」）、`docs/REVIEW.md` / `docs/ROADMAP.md` 的切换状态。
+- 切换前的构建步骤 / 主窗 URL 已随 R13-X6 订正：`docs/rust/01-前端桥.md`（`url` 示例）、`docs/rust/02-装配现状与出包.md`
+  （构建命令）、根 `README.md`（`npm run build` 之前先 `npm run build:ui`）、`crates/hm-ui/README.md`（接入构建 / 发布 / CI、
+  取名框）、`docs/REVIEW.md` §1.16 / `docs/ROADMAP.md` 的切换状态、Windows 真机验收计划 §3.9 / §3.10。
 - `scripts/cross-build-windows.mjs` 与 `xtask/src/tasks/cross_win.rs` 编译前核的是 `dist/tauri/renderer/index.html`（TS 主窗本波仍随
   stage 产出，检查照样成立；权威判据在 `build.rs`），提示文案缺 `npm run build:ui`，随 r14 一起改。

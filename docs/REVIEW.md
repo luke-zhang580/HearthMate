@@ -361,6 +361,24 @@ fmt / clippy 0（0 警告）、windows-gnu 交叉 clippy 0、golden-audit 142 �
 
 **待办（进 r13）**：批 3 验收缺口（`main-settings-*` 全组展开 × 四主题 × 两语言截图对拍、对比度扫描含非文本、主窗全矩阵 diff 全有解释；Rust 单测平移 `skin.test.ts` / `uiMode.test.ts` / `rendererSettingsRows` / `rendererSettingsSnapshot` / `settingsSnapshotLimit`；真机项：主窗托盘 / 单实例 / 深链）；主窗切 WASM 发布（构建 / stage / tauri.conf / CSP / CI 接线，主窗侧 TS 删除放到真机验收后）；hm-ui 缺带输入框的确认框（皮肤预设命名暂用 `window.prompt`）；b2-09 失败短因；竞技场页每采样间隔约 281 条 childList、卡组页每帧约 160 条，批 4「每帧变更 ≤ TS」口径要求先查清；work-aa r10 P3、xtask 四项、BLESS.allow 换序规则过宽、主窗帧精简。
 
+### 1.16 第十一波 r13（2026-10-08，WASM 批 3 收尾：验收缺口 + 主窗切到 WASM 发布）
+
+（简版，写在 `int/r13` 上；`int/r14` 有同号同标题的完整版，合并时以那份为准。）数字取 `impl/r13/INT-r13.md` 与 `ir2/ACCEPTANCE-LOG-r13.md`。基线 `49745b13`（r12）→ 集成分支 `int/r13`，头 **`50be8a06`**（门禁跑在 `c87c334d`，`50be8a06` 只多一次预算文件 `last` 刷新），其后为验收退回项的追加提交（`484519a4` 起）。**验收状态**：work-18 验收中，退回 `R13-X1`～`X6`（修后快进），`X7` / `X8` 见 LOG 状态栏；未合进 `feat/rust-rewrite`。
+
+| 头                         | cargo                   | npm        | hm-ui 原生单测 | 主窗 gz（gzip -9 -n） | 悬浮层 gz | cascade-smoke（WASM 主窗） |
+| -------------------------- | ----------------------- | ---------- | -------------- | --------------------- | --------- | -------------------------- |
+| gate2 @ `c87c334d`（全绿） | 2682 过 / 0 败 / 9 忽略 | 140 / 1066 | 380            | 1 115 444 B           | 143 389 B | 20 / 20                    |
+
+**主窗切到 WASM 发布（w3-switch，第一次用户可见的出货变化）**：`tauri.conf.json` 主窗 url = `index.html`（label 仍是 `main`），beforeBuild / DevCommand 第一步 `npm run build:ui`（trunk，release 档带 `--remap-path-prefix`），stage 把 hm-ui 主窗包装进 `dist/tauri` 根、TS 悬浮层留在 `renderer/`；宿主 CSP `script-src` 只加 `'wasm-unsafe-eval'`；7 个 CI 作业装 wasm32 + trunk 0.21.14。悬浮层 / 独立面板仍出 TS；主窗侧 TS 不删（真机之后）。细节与真机清单见 [docs/rust/main-window-switch.md](rust/main-window-switch.md) §1–§7。
+
+**回退**：只改主窗 url 一行为 `renderer/index.html`。这一条在 `50be8a06` 上**不成立**（R13-X1）：r13-size-ratchet 之后加的 `rust.yml` windows 作业「hm-ui size budget」步骤不读开关，回退后 `build:ui` 跳过、`check-ui-size` 因产物不存在退出 1，作业红、`release.yml` ci-gate 拦发版；fix13-ci-docs 让 `check-ui-size` / `cargo xtask ui-size` 跟开关走（主窗为 TS 时跳过且退出 0，`--force` 照量），并在本地演练回退（三步全绿）。
+
+**验收退回（`ACCEPTANCE-LOG-r13` §6.1）**：R13-X1 一行回退（CI 体积步骤）；R13-X2 浅色皮肤冷启动先深后浅；R13-X3 CardRow 悬停中提示变空时旧 title 装回；R13-X4 竞技场英雄卡图回退耗尽后永久丢图；R13-X5 panic 横幅不吸顶 / 对话框打开时 inert；R13-X6 真机清单与文档未跟上切换（本节、ROADMAP、两份 README、真机验收计划 §3.9 / §3.10、main-window-switch §7）；R13-X9 主窗页入口扫描在 trunk dev 档误判（`484519a4` 已修）。「恢复上次设置」/ 设置页模式开关写失败 toast 已与 TS 对齐为 `toast.settingFailed`（LOG §6.2）。
+
+**改变出货行为**：① 主窗由 TS 换成 WASM（设计目标视觉 / 行为对等，已知有意差异仅导航高亮）；② 悬浮层皮肤分片形状不对时回落设置派生（正常路径不可达）。
+
+**待办**：Windows 真机核对（[真机验收计划 §3.10](Windows真机验收计划-2026-09-22.md)，含回退包）；LOG §6.2 待用户裁决两项（切页即丢的页内状态、restore-data 短因）；§6.3 的 P3 / P4 登记进 r14。
+
 ## 2. 未修复的问题
 
 ### 2.1 功能缺口

@@ -1039,7 +1039,8 @@ async fn reset_overlay(tr: Tr) {
 }
 
 /// 「恢复上次设置」（`mode` 快照，宿主 `restore-prev-settings` 在设置串行闸下按到达序写）：写成才提示「已保存」；宿主皮肤闸
-/// 摘了键（`skinIssues`）时照 TS 改提示「设置保存失败」并把原因交给皮肤编辑器。
+/// 摘了键（`skinIssues`）时照 TS 改提示「设置保存失败」并把原因交给皮肤编辑器。失败 toast 与 TS `restorePrev` →
+/// `writeSettings` 同键 `toast.settingFailed`（LOG-r13 §6.2：此前用的 `settings.saveFailed` 英文措辞不同）。
 async fn restore_prev(env: SettingsCtx) {
     let tr = env.app.tr;
     let args = json!({ "payload": { "kind": "mode" } });
@@ -1050,7 +1051,7 @@ async fn restore_prev(env: SettingsCtx) {
         Ok(IpcReply::Data(reply)) => {
             if let Some(issues) = reply.skin_issues {
                 env.skin_issues.try_set(Some(issues));
-                toast_save_failed(tr);
+                feedback::toast(ToastKind::Err, setting_failed(tr));
             } else if reply.restored {
                 note_apply_errors(tr, reply.apply_errors.as_deref());
                 toast_saved(tr);
@@ -1058,11 +1059,11 @@ async fn restore_prev(env: SettingsCtx) {
         }
         Ok(IpcReply::Failed(refused)) => {
             report_refused(RESTORE_PREV, refused.error.as_deref());
-            toast_save_failed(tr);
+            feedback::toast(ToastKind::Err, setting_failed(tr));
         }
         Err(err) => {
             bridge::report_error(RESTORE_PREV, &err);
-            toast_save_failed(tr);
+            feedback::toast(ToastKind::Err, setting_failed(tr));
         }
     }
 }
