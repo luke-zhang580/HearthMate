@@ -127,6 +127,11 @@ const TASKS: &[Task] = &[
         run: tasks::min_tests::run,
         about: "cargo 测试用例数下限守卫（xtask/min-tests.json；--check / --run / --log，接替 run-tests.mjs 的 MIN_TESTS）",
     },
+    Task {
+        names: &["de-npm-check", "no-npm"],
+        run: tasks::de_npm_check::run,
+        about: "去 npm 判据：受控 *.ts / *.mjs / package*.json / tsconfig*.json 计数与工作流里的 npm 调用（r15 期间预期为红）",
+    },
 ];
 
 fn usage() -> String {
