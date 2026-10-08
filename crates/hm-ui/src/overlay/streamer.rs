@@ -73,6 +73,24 @@ fn timer_delay_ms(until: i64, now_ms: f64) -> f64 {
     (until as f64 - now_ms + TIMER_PAD_MS).max(TIMER_PAD_MS)
 }
 
+/// 到点计时器的代际键：(局内, 收起时刻)。离局（TS `clear`）或宿主换了收起时刻（对局中途关开主播模式、20 s 内连开
+/// 两局）时，旧计时器作废（审计 a #113）。
+type TimerKey = (bool, Option<i64>);
+
+fn timer_key(i: &MaskInputs) -> TimerKey {
+    (i.in_game, i.until)
+}
+
+/// 要不要有一只到点计时器：默认档主贴片显示中、局内、宿主给了收起时刻。
+fn timer_wanted(show_main: bool, i: &MaskInputs) -> bool {
+    show_main && i.in_game && !i.always && i.until.is_some()
+}
+
+/// 这一轮先清掉旧计时器：不再需要，或代际键变了。
+fn timer_stale(prev: Option<TimerKey>, key: TimerKey, wanted: bool) -> bool {
+    !wanted || prev.is_some_and(|p| p != key)
+}
+
 /// 比例坐标的三态（TS `ratioPosState`，O-12；与 `geometry::ratio_pos_state` 同口径，那份签名 §4.8 未定死，
 /// 这里只用来分「合法 / 用默认 / 非法」三路）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,15 +223,22 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
         }
     });
 
-    // 默认档：窗口期内挂一只到期计时器，到点重算（render 自愈重挂，幂等）
-    Effect::new(move |_| {
+    // 默认档：窗口期内挂一只到期计时器，到点重算。按 (局内, 收起时刻) 换代：键变了先清旧的再挂新的；到点后 `tick`
+    // 直接驱动这里（显隐 Memo 没变时不通知），仍在窗口内就再挂一只——同 TS 每帧 render「显示中且没有计时器就重挂」
+    Effect::new(move |prev: Option<TimerKey>| {
+        tick.track();
         let (show_main, _) = visible.get();
         let i = inputs.get();
-        if !(show_main && i.in_game && !i.always) || MASK_TIMER.get().is_some() {
-            return;
+        let key = timer_key(&i);
+        let wanted = timer_wanted(show_main, &i);
+        if timer_stale(prev, key, wanted) {
+            clear_mask_timer();
+        }
+        if !wanted || MASK_TIMER.get().is_some() {
+            return key;
         }
         let Some(until) = i.until else {
-            return;
+            return key;
         };
         let delay = timer_delay_ms(until, js_sys::Date::now());
         let armed = set_timeout_with_handle(
@@ -227,6 +252,7 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
             Ok(handle) => MASK_TIMER.set(Some(handle)),
             Err(err) => leptos::logging::warn!("[hm-ui] 主播遮罩计时失败：{err:?}"),
         }
+        key
     });
     on_cleanup(clear_mask_timer);
 
@@ -366,6 +392,67 @@ mod tests {
         assert_eq!(timer_delay_ms(1_020_000, 1_000_000.0), 20_250.0);
         assert_eq!(timer_delay_ms(1_000_000, 1_000_000.0), 250.0);
         assert_eq!(timer_delay_ms(999_000, 1_000_000.0), 250.0);
+    }
+
+    /// 审计 a #113：到点计时按 (局内, 收起时刻) 换代——对局中途关开主播模式（宿主把收起时刻重置为 now + 20 s）、
+    /// 20 s 内连开两局时旧计时器作废重挂；不再需要时清掉；同键且仍需要时保留。
+    #[test]
+    fn mask_timer_rekeys_on_game_or_deadline_change() {
+        let shown = MaskInputs {
+            in_game: true,
+            until: Some(1_020_000),
+            ..inputs()
+        };
+        assert!(timer_wanted(true, &shown));
+        assert!(!timer_wanted(false, &shown), "主贴片没显示");
+        assert!(!timer_wanted(
+            true,
+            &MaskInputs {
+                always: true,
+                ..shown
+            }
+        ));
+        assert!(!timer_wanted(
+            true,
+            &MaskInputs {
+                until: None,
+                ..shown
+            }
+        ));
+        let key = timer_key(&shown);
+        assert_eq!(key, (true, Some(1_020_000)));
+        assert!(!timer_stale(None, key, true), "首轮");
+        assert!(!timer_stale(Some(key), key, true), "同键仍需要：保留");
+        assert!(
+            timer_stale(Some((true, Some(1_000_000))), key, true),
+            "宿主重置了收起时刻"
+        );
+        assert!(
+            timer_stale(Some((false, Some(1_020_000))), key, true),
+            "离局后又进局"
+        );
+        assert!(timer_stale(Some(key), key, false), "不再需要");
+    }
+
+    /// 审计 a #113（源码锁）：计时 Effect 直接跟 `tick`（到点后显隐没变也回来自愈重挂），先按换代清旧计时器再挂。
+    #[test]
+    fn mask_timer_effect_tracks_tick_and_rekeys() {
+        const SRC: &str = include_str!("streamer.rs");
+        let head = ["Effect::new(move |prev: Option<", "TimerKey>| {"].concat();
+        let Some(start) = SRC.find(&head) else {
+            panic!("找不到计时 Effect");
+        };
+        let body = &SRC[start..];
+        let body = &body[..body.find("\n    });\n").unwrap_or(body.len())];
+        let track = body.find("tick.track()");
+        let stale = body.find("timer_stale(prev, key, wanted)");
+        let clear = body.find("clear_mask_timer()");
+        let arm = body.find("set_timeout_with_handle(");
+        assert!(track.is_some());
+        assert!(
+            matches!((stale, clear, arm), (Some(s), Some(c), Some(a)) if s < c && c < a),
+            "先判换代、清旧，再挂新"
+        );
     }
 
     /// TS ratioPosState（O-12）：负值用默认、0–1 合法、> 1 非法。
