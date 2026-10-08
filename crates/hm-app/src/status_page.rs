@@ -3001,6 +3001,45 @@ mod tests {
         assert_eq!(render(&vm.sub), "session.gamesToday|n=0");
     }
 
+    /// NEW-r10-panels-02（r13）：会话条三格的 `labelKey` 是不带占位的完整标签——「键 + 值」行统一形状里 `labelTemplate`
+    /// 缺省（= 直接 `t(labelKey)`）的那一类（悬浮层两处短句行给 `true`，见 hm-core `deck_panel` / `bg::panel` 的同名守卫）；
+    /// 两种语言、两个桶都锁住，免得哪天换成 `session.bgAvg` 一类短句而 hm-ui 照旧直接取词。
+    #[test]
+    fn session_metric_labels_are_plain_keys() {
+        let s = SessionRecapVM {
+            bg_avg_place: Some(3.5),
+            bg_top1: Some(0),
+            bg_top4: Some(1),
+            bg_duo_games: Some(2),
+            bg_duo_avg_place: Some(2.0),
+            bg_duo_top1: Some(1),
+            bg_duo_top2: Some(1),
+            ..session(0, 0, 2)
+        };
+        let keys: Vec<String> = [SessionBgBucket::Solo, SessionBgBucket::Duo]
+            .into_iter()
+            .flat_map(|bucket| session_metrics(&s, bucket))
+            .map(|m| m.label_key)
+            .collect();
+        assert_eq!(keys.len(), 6, "两桶各三格");
+        for lang in ["zh-CN", "en-US"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../locales")
+                .join(format!("{lang}.json"));
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("读 {} 失败：{e}", path.display()));
+            let dict: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(&text).expect("字典是扁平的 JSON 对象");
+            for key in &keys {
+                let raw = dict
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_else(|| panic!("{lang} 缺键 {key}"));
+                assert!(!raw.contains('{'), "{lang} {key}：标签带占位（{raw}）");
+            }
+        }
+    }
+
     /// MB 数走 JS `toFixed(1)` 口径（`hm_core::jsfmt::js_to_fixed`，逐值用例在 hm-contract `jsfmt::tests`）：
     /// 精确展开后恰好一半取大（Rust `{:.1}` 取偶）。
     #[test]

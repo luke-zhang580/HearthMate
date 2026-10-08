@@ -1628,6 +1628,74 @@ mod tests {
         assert_eq!(s.deck_panel.and_then(|p| p.session), None);
     }
 
+    /// 读 `locales/<lang>.json`（扁平键 → 文案）。
+    fn locale(lang: &str) -> serde_json::Map<String, Value> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../locales")
+            .join(format!("{lang}.json"));
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("读 {} 失败：{e}", path.display()));
+        serde_json::from_str(&text).expect("字典是扁平的 JSON 对象")
+    }
+
+    /// TS `overlayHud.ts` 的 `tLabel` / `overlayBg/session.ts` 的 `label`：去掉 `{n}`、去掉句尾 `×`、修剪，空串回退原文。
+    fn t_label(raw: &str) -> String {
+        let cut = raw.replace("{n}", "");
+        let cut = cut.trim_end();
+        let cut = cut.strip_suffix('×').unwrap_or(cut).trim();
+        if cut.is_empty() {
+            raw.to_string()
+        } else {
+            cut.to_string()
+        }
+    }
+
+    /// NEW-r10-panels-02（r13）：「键 + 值」行的统一形状——`labelTemplate` 为 `true` 当且仅当键文案（两种语言）带 `{n}`
+    /// 占位，且按 `tLabel` 裁剪后不空、不残留占位与句尾 `×`；缺省的键原样就是标签。战棋面板今日一行的同一守卫在
+    /// `bg::panel_tests`，主窗状态页会话条（只用不带占位的标签键）在 `hm-app` `status_page`。
+    #[test]
+    fn session_row_template_flag_matches_locale_placeholder() {
+        let solo = pill_of(bg_only());
+        let duo = pill_of(SessionRecapVM {
+            bg_duo_games: Some(2),
+            bg_duo_avg_place: Some(2.5),
+            bg_duo_top1: Some(0),
+            bg_duo_top2: Some(1),
+            bg_duo_rating_delta: Some(-15),
+            ..SessionRecapVM::default()
+        });
+        let all: Vec<&SessionPillRowVM> = solo.rows.iter().chain(duo.rows.iter()).collect();
+        assert_eq!(
+            all.len(),
+            12,
+            "单人 / Duo 两桶各六行（场均 / 第一 / 前四或前二 / 率 / 段位 / 局数）"
+        );
+        for lang in ["zh-CN", "en-US"] {
+            let dict = locale(lang);
+            for row in &all {
+                let text = dict
+                    .get(&row.label_key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| panic!("{lang} 缺键 {}", row.label_key));
+                let template = row.label_template == Some(true);
+                assert_eq!(
+                    template,
+                    text.contains("{n}"),
+                    "{lang} {}：labelTemplate 与文案是否带 {{n}} 不一致（{text}）",
+                    row.label_key
+                );
+                if template {
+                    let key = t_label(text);
+                    assert!(
+                        !key.contains('{') && !key.ends_with('×') && key != text,
+                        "{lang} {}：裁剪后的键 {key:?}",
+                        row.label_key
+                    );
+                }
+            }
+        }
+    }
+
     /// `bgSessionBucket`（IR-B-06）：Duo 局里有 Duo 数据看 Duo，否则单人优先，只有 Duo 局看 Duo，两桶都空 → 无。
     #[test]
     fn session_bucket_prefers_duo_only_in_duo_games() {

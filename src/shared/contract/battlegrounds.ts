@@ -444,7 +444,12 @@ labelKey: string,
 /**
  * 值（JS `String(n)`；段位变化带正号）
  */
-value: string, };
+value: string, 
+/**
+ * 键文案是带 `{n}` 占位的行内短句：键值表的键去掉 `{n}` 与句尾的 `×` 再修剪（空串时回退原文；TS `overlayBg/session.ts`
+ * 的 `label`、`overlayHud.ts` 的 `tLabel`）；同 [`crate::deck_panel::SessionPillRowVM::label_template`]（r13 追加，恒 `true`）
+ */
+labelTemplate?: boolean, };
 
 export type BgSessionLineVM = { bucket: SessionBgBucket, 
 /**

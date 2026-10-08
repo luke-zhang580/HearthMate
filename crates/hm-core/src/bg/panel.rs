@@ -1235,6 +1235,8 @@ fn session_line(session: &SessionRecapVM, game_type: Option<&str>) -> Option<BgS
             value.map(|value| BgSessionMetricVM {
                 label_key: key.to_string(),
                 value,
+                // 四项都是带 `{n}` 的行内短句（与卡组面板「今日」胶囊同一形状，r13）
+                label_template: Some(true),
             })
         })
         .collect();
