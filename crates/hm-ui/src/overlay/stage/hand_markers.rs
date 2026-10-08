@@ -665,8 +665,8 @@ fn chip_view(r: &ChipRow) -> impl IntoView {
             class=r.class.clone()
             style:left=r.left.clone()
             style:top=r.top.clone()
-            style:margin-top=r.margin_top.clone()
             style=("--ohm-z", r.z.clone())
+            style:margin-top=r.margin_top.clone()
             data-card-id=r.card_id.clone()
             data-possible-pool=r.possible_pool.then_some("1")
             data-possible-ids=r.possible_ids.clone()
@@ -1039,6 +1039,27 @@ mod tests {
             .unwrap_or_default();
         assert!(body.contains("sizing.track()"));
         assert!(!body.contains(concat!("settings", ".track()")));
+    }
+
+    /// 源码锁（审计 b #132）：胶囊内联样式的先后照 TS `renderOppHandMarkers` + `layoutChipRows`——left / top /
+    /// `--ohm-z` 建时写，`margin-top` 错排量完后写；D2 逐字比 `style` 串时顺序一致。
+    #[test]
+    fn chip_inline_style_order_matches_ts() {
+        let src = include_str!("hand_markers.rs");
+        let view = src
+            .split("fn chip_view(")
+            .nth(1)
+            .and_then(|v| v.split("\n}\n").next())
+            .unwrap_or_default();
+        let at = |p: &str| view.find(p).unwrap_or_else(|| panic!("缺 {p}：{view}"));
+        let order = [
+            "style:left=",
+            "style:top=",
+            "style=(\"--ohm-z\"",
+            "style:margin-top=",
+        ]
+        .map(at);
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
     }
 
     /// 源码锁（w4-parity-audit-b §8 R1）：胶囊列表是按下标的带键 `<For>`，对手抽 / 打一张不整列重建。
