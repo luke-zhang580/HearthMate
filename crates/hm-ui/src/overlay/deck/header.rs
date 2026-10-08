@@ -5,13 +5,19 @@
 //! 从低到高摘掉（「先后手 > W-L > 格式 > 职业」）——这是只能前端做的排版：TS 逐个 `remove()` 再量 `scrollWidth`，这里
 //! 先把全部 chip 画上，下一帧量一次各 chip 的盒宽与间距，按同一顺序推算要摘哪几枚（[`chips_to_drop`]，原生单测），
 //! 再按结果重画一次——不在 DOM 上试删，矩形上报的 MutationObserver 不会多看到一轮增删。
+//!
+//! 量宽一律用布局像素（`offsetLeft` / `offsetWidth`，与 `scrollWidth` / `clientWidth` 同一单位）：全屏层面板根有
+//! `transform: scale(..)`，`getBoundingClientRect` 是缩放后的屏上像素，混算会在 scale ≠ 1 时少删 / 多删
+//! （w4-parity-audit-b #10）。量在落位引擎写好面板宽之后（同一帧里先排落位轮次、再排量宽，#11）。
 
 use hm_contract::types::{CoinPlay, DeckRunes, DeckVM, GameVM};
 use leptos::prelude::*;
 
+use wasm_bindgen::JsCast;
+
 use super::super::ctx::{use_overlay, PanelName};
 use super::super::hud::{HeroHpPills, Side};
-use super::super::layout::use_viewport;
+use super::super::layout::{request_refit, use_viewport};
 use super::super::tools::PanelTools;
 use super::{follow, DeckEnv};
 use crate::i18n::Tr;
@@ -192,8 +198,18 @@ pub(super) fn chips_to_drop(
     drop
 }
 
-/// 量 `#deck-sub` 里全画的 chip：盒宽、相邻间距、宿主滚动宽 / 可视宽（`getBoundingClientRect` / `scrollWidth` /
-/// `clientWidth`，强制一次布局，与 TS 同步测量同价）。节点数与 chip 数对不上（还没画完）时不删。
+/// chip 的布局盒（`(offsetLeft, offsetWidth)`，按 DOM 序）→ 逐枚宽与 flex 间距（前两枚：后一枚左缘 − 前一枚右缘）。
+/// 全是布局像素，与宿主的 `scrollWidth` / `clientWidth` 同一单位，面板根的 `transform: scale` 不进来。
+pub(super) fn chip_metrics(boxes: &[(i32, i32)]) -> (Vec<f64>, f64) {
+    let gap = match boxes {
+        [a, b, ..] => f64::from(b.0 - (a.0 + a.1)).max(0.0),
+        _ => 0.0,
+    };
+    (boxes.iter().map(|&(_, w)| f64::from(w)).collect(), gap)
+}
+
+/// 量 `#deck-sub` 里全画的 chip：布局盒（`offsetLeft` / `offsetWidth`）与宿主滚动宽 / 可视宽（`scrollWidth` /
+/// `clientWidth`），强制一次布局，与 TS 同步测量同价。节点数与 chip 数对不上（还没画完）时不删。
 fn measure_cut(host: &web_sys::Element, chips: &[SubChip]) -> Option<Vec<bool>> {
     let client_w = host.client_width();
     if client_w <= 0 {
@@ -202,18 +218,14 @@ fn measure_cut(host: &web_sys::Element, chips: &[SubChip]) -> Option<Vec<bool>> 
     let mut boxes = Vec::with_capacity(chips.len());
     let mut el = host.first_element_child();
     while let Some(chip) = el {
-        let r = chip.get_bounding_client_rect();
-        boxes.push((r.left(), r.right()));
+        let html = chip.dyn_ref::<web_sys::HtmlElement>()?;
+        boxes.push((html.offset_left(), html.offset_width()));
         el = chip.next_element_sibling();
     }
     if boxes.len() != chips.len() {
         return None;
     }
-    let gap = match boxes.as_slice() {
-        [a, b, ..] => (b.0 - a.1).max(0.0),
-        _ => 0.0,
-    };
-    let widths: Vec<f64> = boxes.iter().map(|(l, r)| r - l).collect();
+    let (widths, gap) = chip_metrics(&boxes);
     let prios: Vec<u8> = chips.iter().map(|c| c.prio).collect();
     Some(chips_to_drop(
         &prios,
@@ -318,6 +330,9 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
         if all.is_empty() {
             return;
         }
+        // 先排落位轮次、再排量宽（#11）：rAF 回调按登记先后执行，落位引擎（w4-frame `run_pass`）本帧若还没排，
+        // `request_refit` 现在排上、排在量宽之前；已排的本就更早——量到的是本帧写好的面板宽，不是旧宽
+        request_refit(PanelName::Deck);
         request_animation_frame(move || {
             // 组件在这一帧之前被卸下：NodeRef 已销毁，不量（`try_*` 不 panic）
             let Some(host) = sub.try_get_untracked().flatten() else {
@@ -426,6 +441,60 @@ mod tests {
             chips_to_drop(&[4, 3, 1, 2], &widths, 4.0, 172.0, 130.0),
             [false, false, true, false]
         );
+    }
+
+    /// w4-parity-audit-b #10（P2-1）：面板根 `transform: scale(s)` 下，chip 量布局像素（offsetLeft / offsetWidth）后与
+    /// TS 逐枚 `remove()` 比 `scrollWidth ≤ clientWidth`（同一单位）摘同样几枚；换成屏上像素（getBoundingClientRect，
+    /// 已乘 s）与布局像素的 scrollWidth / clientWidth 混算，s = 1.33 少删、s = 0.75 多删。
+    #[test]
+    fn chip_cut_uses_layout_pixels_under_panel_scale() {
+        // 布局像素：四枚各 40、间距 4、自 0 起排；可视 120（TS：172 → 摘职业 128 > 120 → 摘格式 84，摘两枚）
+        let boxes = [(0, 40), (44, 40), (88, 40), (132, 40)];
+        assert_eq!(chip_metrics(&boxes), (vec![40.0; 4], 4.0));
+        let (widths, gap) = chip_metrics(&boxes);
+        let prios = [1, 2, 3, 4];
+        // 可视 120：TS 172 → 摘职业 128 > 120 → 摘格式 84，摘两枚；可视 130：摘职业 128 ≤ 130，摘一枚
+        for (client, ts) in [
+            (120.0, [true, true, false, false]),
+            (130.0, [true, false, false, false]),
+        ] {
+            assert_eq!(chips_to_drop(&prios, &widths, gap, 172.0, client), ts);
+        }
+        // 布局盒与缩放无关：任何 s 下都同 TS。屏上盒乘了 s，混算就偏：1.33 少删（末枚被裁）、0.75 多删
+        for (scale, client, wrong) in [
+            (1.33, 120.0, [true, false, false, false]),
+            (0.75, 130.0, [true, true, false, false]),
+        ] {
+            let screen: Vec<f64> = widths.iter().map(|w| w * scale).collect();
+            assert_eq!(
+                chips_to_drop(&prios, &screen, gap * scale, 172.0, client),
+                wrong,
+                "scale {scale} 屏上像素混算的旧口径"
+            );
+        }
+        // 一枚：没有间距
+        assert_eq!(chip_metrics(&[(3, 50)]), (vec![50.0], 0.0));
+        assert_eq!(chip_metrics(&[]), (Vec::new(), 0.0));
+        // 换行 / 重叠（后一枚左缘在前一枚右缘之前）：间距按 0
+        assert_eq!(chip_metrics(&[(0, 40), (10, 40)]), (vec![40.0, 40.0], 0.0));
+    }
+
+    /// 源码锁（#11）：量宽前先 `request_refit(PanelName::Deck)`——rAF 按登记先后执行，落位轮次排在量宽之前；量宽用
+    /// offsetWidth，不再用 getBoundingClientRect。
+    #[test]
+    fn chip_measure_runs_after_the_layout_pass() {
+        let src = include_str!("header.rs");
+        let body = src.split("fn DeckSubRow(").nth(1).unwrap_or_default();
+        let refit = body.find("request_refit(PanelName::Deck)");
+        let raf = body.find("request_animation_frame(");
+        assert!(refit.is_some() && raf.is_some() && refit < raf);
+        let measure = src
+            .split("fn measure_cut(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(measure.contains("offset_width()"));
+        assert!(!measure.contains(concat!("get_bounding", "_client_rect")));
     }
 
     /// deck.ts 的 subChips：职业 / 格式走枚举翻译，战绩走 `decklib.record`，先后手两档；空文案不出。
