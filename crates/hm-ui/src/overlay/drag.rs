@@ -115,6 +115,11 @@ pub(crate) fn resolve_pending_ratio(el: &Element, saved: OverlayRatioPos) -> Ove
 /// 提交值带锚点（D-7），合并口径同 TS `{ ...saved, ...pending }`。
 pub(crate) fn resolve_pending_pixel(el: &Element, saved: OverlayPixelPos) -> OverlayPixelPos {
     track_epoch();
+    pending_pixel_untracked(el, saved)
+}
+
+/// 不订阅的 [`resolve_pending_pixel`]（落位引擎在 rAF 里用：响应式上下文之外读信号，debug 构建会告警）。
+pub(super) fn pending_pixel_untracked(el: &Element, saved: OverlayPixelPos) -> OverlayPixelPos {
     match take_pending(el, (saved.x, saved.y), js_sys::Date::now()) {
         Some(p) => OverlayPixelPos {
             x: p.x,

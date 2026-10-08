@@ -524,18 +524,12 @@ fn load_explicit_h(solo: Option<PanelName>, p: PanelName, deck_h: f64, opp_h: f6
     }
 }
 
-/// `getComputedStyle(..).paddingTop` 一类的像素文本 → 数（TS `parseFloat(..) || 0`）。
-fn css_px(v: &str) -> f64 {
-    let n = v
-        .trim()
-        .trim_end_matches("px")
-        .trim()
-        .parse::<f64>()
-        .unwrap_or(0.0);
-    if n.is_finite() {
-        n
-    } else {
+/// TS `parseFloat(..) || 0`：NaN（与 0）一律按 0（解析交给 JS `parseFloat`，不链入 Rust 的浮点解析）。
+fn or_zero(v: f64) -> f64 {
+    if v.is_nan() {
         0.0
+    } else {
+        v
     }
 }
 
@@ -653,7 +647,7 @@ fn place(
     if drag::held_untracked(node) {
         return Some(offset_of(&el));
     }
-    let want = drag::resolve_pending_pixel(node, saved.clone());
+    let want = drag::pending_pixel_untracked(node, saved.clone());
     let pos = place_xy(&PlaceInput {
         saved: &want,
         def,
@@ -716,7 +710,7 @@ fn mulligan_avoid_rects(ctx: OverlayCtx, g: &Geo, env: &Env) -> Vec<Rect> {
     let pos = if drag::held_untracked(node) {
         offset_of(&stage)
     } else {
-        let saved = drag::resolve_pending_pixel(node, g.pos_mulligan.clone());
+        let saved = drag::pending_pixel_untracked(node, g.pos_mulligan.clone());
         arena_draft_stage_pos(
             Some(&saved),
             &arena_draft_stage_rect(env.vw, env.vh),
@@ -997,7 +991,10 @@ fn measure_content_h(win: &web_sys::Window, body: &HtmlElement) -> f64 {
         .ok()
         .flatten()
         .map_or(0.0, |cs| {
-            let read = |name: &str| cs.get_property_value(name).map_or(0.0, |v| css_px(&v));
+            let read = |name: &str| {
+                cs.get_property_value(name)
+                    .map_or(0.0, |v| or_zero(js_sys::parse_float(&v)))
+            };
             read("padding-top") + read("padding-bottom")
         });
     measure_visible_span(&items, pad)
@@ -1198,12 +1195,10 @@ mod tests {
     }
 
     #[test]
-    fn computed_padding_text_parses_like_parse_float() {
-        assert_eq!(css_px("4px"), 4.0);
-        assert_eq!(css_px("4.5px"), 4.5);
-        assert_eq!(css_px(" 0px "), 0.0);
-        assert_eq!(css_px(""), 0.0);
-        assert_eq!(css_px("auto"), 0.0);
+    fn parse_float_fallback_is_zero_for_nan() {
+        assert_eq!(or_zero(f64::NAN), 0.0);
+        assert_eq!(or_zero(4.5), 4.5);
+        assert_eq!(or_zero(0.0), 0.0);
     }
 
     #[test]
