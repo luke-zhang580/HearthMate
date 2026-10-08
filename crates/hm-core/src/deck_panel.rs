@@ -1861,7 +1861,7 @@ mod tests {
         assert_eq!(
             format_draw_pct(0.0625),
             "6.3%",
-            "6.25 恰好一半取大（Rust `{:.1}` 写 6.2）"
+            "6.25 恰好一半取大（Rust `{{:.1}}` 写 6.2）"
         );
         assert_eq!(format_draw_pct(1.0), "100.0%");
         assert_eq!(format_draw_pct(1.5), "100.0%", "夹到 100");

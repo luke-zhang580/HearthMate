@@ -1174,6 +1174,8 @@ const state = {
   },
   // WASM 批 5（w5-host-bg，O-05）：战棋面板 BgPanelVM；可选字段都给值，UiText 一律满字段（每条 UiText 路径都要覆盖）
   bgPanel: {
+    // r13-host-p3 ⑤（IR-F-07）：战棋告警行，形状同卡组面板 alerts
+    alerts: [{ tone: 'err', text: UI_TEXT_FULL }],
     sub: [{ kind: 'turn', text: UI_TEXT_FULL, prio: 1 }],
     goldTip: UI_TEXT_FULL,
     env: {
@@ -1237,7 +1239,8 @@ const state = {
     session: {
       bucket: 'duo',
       text: UI_TEXT_FULL,
-      metrics: [{ labelKey: 'session.duoAvg', value: '2.3' }],
+      // r13-host-p3 ②：labelTemplate 与卡组面板「今日」胶囊同一种形状
+      metrics: [{ labelKey: 'session.duoAvg', labelTemplate: true, value: '2.3' }],
       places: '1×1 · 4×1',
     },
     pins: { minions: ['BG_MECH'], races: ['MURLOC'], remember: true },

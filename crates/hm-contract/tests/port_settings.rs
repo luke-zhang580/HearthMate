@@ -238,7 +238,7 @@ fn english_skin_notes_are_english() {
     let mut notes: Vec<SkinIssue> = checked.errors;
     let mut warnings = checked.warnings;
     let skin = if ok { checked.skin } else { simple.clone() };
-    skin_to_css_vars(&skin, SkinHost::Main, Some(&mut warnings));
+    let _vars = skin_to_css_vars(&skin, SkinHost::Main, Some(&mut warnings));
     notes.extend(warnings);
     assert!(!notes.is_empty(), "炭金预设应产出至少一条回退原因");
     assert!(

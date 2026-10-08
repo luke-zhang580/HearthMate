@@ -3032,6 +3032,33 @@ const STATE_TEMPLATE: &str = r##"{
     }
   },
   "bgPanel": {
+    "alerts": [
+      {
+        "tone": "err",
+        "text": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
+      }
+    ],
     "sub": [
       {
         "kind": "turn",
@@ -3752,6 +3779,7 @@ const STATE_TEMPLATE: &str = r##"{
       "metrics": [
         {
           "labelKey": "session.duoAvg",
+          "labelTemplate": true,
           "value": "2.3"
         }
       ],
