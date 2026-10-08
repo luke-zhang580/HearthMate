@@ -3,7 +3,7 @@
 //!
 //! - 矩阵：行 = 对手原型（宿主按当前原型库与界面语言解析名字），列 = 我的卡组（同牌表合并），格 = 胜负与胜率；
 //!   自己拉 `get-archetype-matrix`，入参 = `MatchesCtx.query`（十项筛选）+ `includeArchived`，与战绩摘要同范围。
-//!   筛选 / 范围 / 战绩版本（`MatchesCtx.rev`）变化即重拉，序号丢弃乱序旧响应；失败保留上一份并
+//!   筛选 / 范围 / 战绩版本（`MatchesCtx.rev`）变化即重拉（口径见 [`matrix_due`]），序号丢弃乱序旧响应；失败保留上一份并
 //!   `bridge::report_error`。手上没有矩阵时三态之一：在途骨架、失败错误态 +「重试」、拉到了但范围里没有构筑对战
 //!   出空态（IR2-E-28）；已有一份时重拉不闪骨架。
 //! - 刷新：`refresh-archetypes { action: "draft" }` 先出草稿（不改原型库），用户确认才 `apply`；云统计关着时按钮
@@ -38,13 +38,15 @@ use crate::pages::{icon, t_enum, wire_str};
 
 /* ───────────────────────── 拉取 ───────────────────────── */
 
-/// 页内底账（TS 模块级 `mx`）：切走再切回先显示上一份矩阵，进页即重拉。
+/// 页内底账（TS 模块级 `mx`）：切走再切回先显示上一份矩阵；拉不拉见 [`matrix_due`]。
 struct MatrixMemory {
     data: Option<Arc<ArchetypeMatrix>>,
     /// 拉取序号：筛选连改时丢弃乱序到达的旧结果
     seq: u64,
     loading: bool,
     failed: bool,
+    /// 矩阵上一次对齐到的（战绩版本, 筛选, 含归档）；`None` = 本页还没挂载过
+    synced: Option<MatrixKey>,
 }
 
 thread_local! {
@@ -54,8 +56,30 @@ thread_local! {
             seq: 0,
             loading: false,
             failed: false,
+            synced: None,
         })
     };
+}
+
+/// 决定矩阵要不要重拉的三项：`MatchesCtx.rev`（首页每成功一次 +1）、十项筛选、「含归档」。
+#[derive(Clone, Debug, PartialEq)]
+struct MatrixKey {
+    rev: u64,
+    filter: MatchQuery,
+    include_archived: bool,
+}
+
+/// 这一轮要不要拉矩阵（N-1 残余分支，LOG-r12 NEW-r12-mainstate-03），并把基准更新成 `now`。对照 TS 的两处调用：
+/// - 首页拉取成功（`appMatches.ts:707`）：`rev` 变了即拉；
+/// - 改筛选 / 统计范围（`:753` `bumpMatchFilters`）：立刻拉，**不看首页成功过没有**——首页首拉失败或还在途时改筛选，
+///   TS 照样出矩阵（此前 hm-ui 在 `rev == 0` 时一律不拉）；
+/// - 切页再切回：TS 的 DOM 常驻、不是一次拉取；WASM 页面重挂时 Effect 首跑，三项与上次对齐的相同就不拉（此前进页即重拉，
+///   多一次 IPC）。不在本页期间首页又成功过（在途请求切页后才到，或回页补拉）时 `rev` 不同，照拉；
+/// - 首次挂载且首页还没成功过（`rev == 0`）：只记基准，等首页成功或筛选变化（N-1 主分支，`:707` 之前不拉）。
+fn matrix_due(synced: &mut Option<MatrixKey>, now: MatrixKey) -> bool {
+    let due = synced.as_ref().map_or(now.rev != 0, |prev| *prev != now);
+    *synced = Some(now);
+    due
 }
 
 /// 页面信号（`Copy`）；初值取 [`MatrixMemory`]。
@@ -830,16 +854,18 @@ pub(crate) fn ArchetypeMatrixCard() -> impl IntoView {
         revert_busy: RwSignal::new(false),
     };
 
-    // 筛选 / 范围 / 战绩版本变化即重拉；同一轮里连改几个信号只跑一次。
-    // N-1（w3-d2）：同 TS——首页拉取成功之前不拉矩阵（`appMatches.ts:707` 只在首页成功后调
-    // `refreshArchetypeMatrix`；`rev` 在每次首页成功时自增，0 即还没成功过），之后筛选变化与分页并行拉（`:753`）
+    // 筛选 / 范围 / 战绩版本变化即重拉；同一轮里连改几个信号只跑一次。三个信号每轮都读（订阅），拉不拉由
+    // [`matrix_due`] 对照 TS 判（N-1：首页成功之前只在改筛选时拉；重挂进页不重拉）
     Effect::new(move |_| {
-        let filter = mc.query.get();
-        let include_archived = mc.include_archived.get();
-        if mc.rev.get() == 0 {
-            return;
+        let now = MatrixKey {
+            rev: mc.rev.get(),
+            filter: mc.query.get(),
+            include_archived: mc.include_archived.get(),
+        };
+        let (filter, include_archived) = (now.filter.clone(), now.include_archived);
+        if MEMORY.with_borrow_mut(|m| matrix_due(&mut m.synced, now)) {
+            spawn_local(refetch(st, filter, include_archived));
         }
-        spawn_local(refetch(st, filter, include_archived));
     });
 
     let table = Memo::new(move |_| {
@@ -1337,5 +1363,70 @@ mod tests {
             v["query"]["gameType"], "",
             "十项筛选恒在（同 TS matchFilterQuery）"
         );
+    }
+
+    fn key(rev: u64, month: &str, include_archived: bool) -> MatrixKey {
+        MatrixKey {
+            rev,
+            filter: MatchQuery {
+                month: month.to_owned(),
+                ..MatchQuery::default()
+            },
+            include_archived,
+        }
+    }
+
+    /// N-1 残余分支（NEW-r12-mainstate-03）：首页首拉失败 / 在途（`rev` 一直是 0）时，TS 改筛选照样拉矩阵
+    /// （`appMatches.ts:753` 不看首页成过没有）；首次挂载本身不拉，等首页成功（`:707`）。
+    #[test]
+    fn filter_change_fetches_the_matrix_before_any_first_page_success() {
+        let mut synced = None;
+        assert!(
+            !matrix_due(&mut synced, key(0, "", false)),
+            "首次挂载、首页未成功：不拉"
+        );
+        assert!(
+            matrix_due(&mut synced, key(0, "2026-10", false)),
+            "首页还没成功过也照拉（改筛选）"
+        );
+        assert!(
+            matrix_due(&mut synced, key(0, "2026-10", true)),
+            "改统计范围同改筛选"
+        );
+        assert!(
+            !matrix_due(&mut synced, key(0, "2026-10", true)),
+            "什么都没变：不拉"
+        );
+        assert!(
+            matrix_due(&mut synced, key(1, "2026-10", true)),
+            "首页成功（rev 自增）：拉"
+        );
+    }
+
+    /// 进页即重拉的预存差异：TS 切页不重建 DOM、不拉；WASM 重挂时三项与上次对齐的相同就不拉。切走期间首页又成功过
+    /// （在途请求切页后才到 / 回页补拉）时 `rev` 不同，照拉。
+    #[test]
+    fn remount_with_nothing_changed_does_not_refetch() {
+        let mut synced = None;
+        assert!(!matrix_due(&mut synced, key(0, "", false)));
+        assert!(matrix_due(&mut synced, key(1, "", false)), "首页成功");
+        // 切走再切回：Effect 首跑，三项同上次
+        assert!(!matrix_due(&mut synced, key(1, "", false)), "重挂不重拉");
+        // 切走期间首页刷新成功
+        assert!(
+            matrix_due(&mut synced, key(2, "", false)),
+            "回页时 rev 已涨：拉"
+        );
+        // 改回此前用过的筛选也算变化（TS 每次改筛选都拉）
+        assert!(matrix_due(&mut synced, key(2, "2026-09", false)));
+        assert!(matrix_due(&mut synced, key(2, "", false)));
+    }
+
+    /// 理论上首挂时首页已成功过（底账 `rev > 0`、本页从没挂过矩阵卡）：照 TS 首页成功即拉。
+    #[test]
+    fn first_mount_after_a_first_page_success_fetches() {
+        let mut synced = None;
+        assert!(matrix_due(&mut synced, key(3, "", false)));
+        assert_eq!(synced, Some(key(3, "", false)), "基准记成本轮");
     }
 }
