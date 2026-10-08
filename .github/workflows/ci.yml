@@ -6,6 +6,11 @@
 # 这里先用 trunk 的 debug 档出一份（见「Build hm-ui」步骤），因此本作业也装 Rust 工具链 + wasm32 + trunk。
 # 历史上的完整 Windows 双矩阵 + 打包 + smoke 版本见 `git show ca826d8:.github/workflows/ci.yml`。
 #
+# 2026-10-08（r15-ci-steps，规约 IMPL-BRIEF-r15 §3.3 步骤 1–2 的并存期）：已有 xtask 等价物的步骤，JS 与 xtask
+# 各跑一遍。JS 步骤原文不动、排在前面（TS 锁 toolchainConfig Q1 / R-01 锁着它们的原文，出包的 before*Command
+# 也仍走 JS）；xtask 步骤紧跟在后、同样阻塞，步骤名带「(xtask)」。删 npm 时（r15-de-npm）的收尾：删掉 setup-node、
+# Install 与标了「r15-de-npm 删」的 JS 步骤，「(xtask)」步骤原样留下；Build xtask 一步保留（--locked 编译的入口）。
+#
 # 2026-09-19（docs/12 §5 Q1）：触发范围从「只 master push / PR」扩到全部分支——feature
 # 分支推送此前零 CI，作者连续三次提交前未跑 format:check 一次都没被拦住。
 #
@@ -42,6 +47,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # r15-de-npm 删（§3.3 步骤 4）：连同下面的 Install 一步
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           # 与 .nvmrc / package.json engines 同源（26.8.1）
@@ -50,17 +56,24 @@ jobs:
       # --ignore-scripts：本仓库已没有靠 postinstall 拉二进制的依赖，保留该开关是供应链习惯
       - name: Install
         run: npm ci --ignore-scripts
+      # r15-de-npm 删（§3.3 步骤 3，随 TS 删）：lint / lint:baseline 两步；Rust 侧由 rust.yml 的 clippy -D warnings 接替
       - run: npm run lint
       - run: npm run lint:baseline
+      # U5（10-08 裁定）：格式门禁只留 cargo fmt（rust.yml linux 作业的根工作区与 hm-ui 两条），CSS / HTML / MD /
+      # YAML / JSON 去 npm 后不再有格式门禁。本步是 TS 存在期的门禁，暂留；r15-de-npm 删（同提交删
+      # .prettierrc / .prettierignore，以及 toolchainConfig 里「ci.yml 自己都不跑 format:check 了？」那条 Q1 断言）
       - run: npm run format:check
       # EN-09：文案键审计（缺键 / 孤儿键 / 占位符不一致）——ROADMAP 写成门禁但此前 CI 从不跑
+      # 并存期：xtask 版「i18n-audit (xtask)」在后面装好 Rust 工具链之后跑；r15-de-npm 删本步
       - run: npm run i18n:audit
       # R-01 门禁：对项目自己的 .d.ts 用 skipLibCheck=false 查重复声明（也在 npm run build 里，这里提前快速失败）
+      # r15-de-npm 删（随 TS 删）
       - run: npm run typecheck:dts
       # --coverage 只产出 lcov，不设阈值、不参与判绿：渲染层现状是零执行测试（docs/12 §5 Q3），
       # 设阈值只会逼出为达标而写的测试。artifact 供人看趋势。
       # 口径提示：测试树不产 sourcemap，lcov 里的 SF: 指向 .test-dist 下的编译产物而非 src/。
       # 本机实测带 --coverage 的一次完整跑约 48 s（不带约 46 s）。
+      # r15-de-npm 删（随 TS 删，连同下面的覆盖率上传）：用例数下限由 rust.yml linux 作业的 xtask min-tests 接替
       - run: npm test -- --coverage
       # EN-14：测试红了也照样传覆盖率（便于看是哪块掉了），但 lcov 没生成时（编译就挂了）不再报噪声
       - name: Upload coverage (lcov, no threshold)
@@ -91,8 +104,12 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          # hm-ui 是独立工作区（根 Cargo.toml 的 exclude），目标目录在 crates/hm-ui/target
-          workspaces: 'crates/hm-ui -> target'
+          # hm-ui 是独立工作区（根 Cargo.toml 的 exclude），目标目录在 crates/hm-ui/target。
+          # r15-ci-steps：根工作区一行给 xtask——本作业在根 target/ 里只编 xtask 及其两个依赖（regex / serde_json），
+          # 缓存命中后「Build xtask」只剩链接。多了这一行，缓存键随之变化，首跑冷编一次
+          workspaces: |
+            . -> target
+            crates/hm-ui -> target
           cache-directories: ~/.cache/trunk
           cache-on-failure: true
       - name: Install trunk
@@ -103,9 +120,24 @@ jobs:
           else
             cargo install trunk --version 0.21.14 --locked
           fi
+      # r15-de-npm 删（§3.3 步骤 2 / 4）：这两个 JS 构建步骤由后面的「(xtask)」构建链接替
       - name: Build hm-ui (main window, trunk debug)
         run: npm run build:ui -- --dev
       - run: npm run build
+      # r15-ci-steps（§3.3 步骤 1–2 并存期）：上面 JS 步骤的 xtask 版。
+      # · 先 --locked 编好 xtask（同 scripts/pre-push.sh 的做法）：`cargo xtask` 别名是 `run --package xtask --`，自己
+      #   不带 --locked；先过这一步，Cargo.lock 没跟上就在这里红，后面的 cargo xtask 只跑已编好的二进制。
+      # · 构建链与规约 §3.3 步骤 2 的终态同形：build-ui --dev → verify-production-build → stage-tauri（verify 照 JS 的
+      #   build 脚本放在 stage 之前；它仍核 TS 两棵产物树，所以要排在 JS 的 build 之后）。三条各打 [任务名] 前缀，
+      #   日志里分得清是哪一段红的。trunk 在 CI 下自动带 --locked（CI=true）。
+      # · r15-de-npm 收尾：这三步原样保留；S2（r15-del-ovl-ts）之后 verify 的 TS 树一节整节失效，任务名届时
+      #   改成 verify-bundle（三个名字现在就是别名）。
+      - name: Build xtask
+        run: cargo build --locked -p xtask
+      - name: i18n-audit (xtask)
+        run: cargo xtask i18n-audit --check
+      - name: Build hm-ui + verify + stage frontendDist (xtask, trunk debug)
+        run: cargo xtask build-ui --dev && cargo xtask verify-production-build && cargo xtask stage-tauri
       # EN-14：lint / test / build 都不该让工作区变脏（含未跟踪文件；dist 等产物已在 .gitignore）
       - name: Working tree must stay clean
         shell: bash
