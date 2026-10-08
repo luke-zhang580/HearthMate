@@ -15,8 +15,8 @@ const MOCK_JS = fs.readFileSync(path.join(HERE, 'tauri-mock.js'), 'utf8');
 
 /**
  * 主窗页（相对 dist/tauri）：tauri.conf.json 的主窗 url，只能是 WASM 主窗 `index.html`（scripts/lib/mainWindow.mjs）。
- * r13 的 `--main ts` / `HM_SMOKE_MAIN=ts` 对照随 r15 删除 TS 主窗一并去掉；悬浮层 / 独立面板窗始终是 TS 的
- * `renderer/overlay.html`。
+ * r13 的 `--main ts` / `HM_SMOKE_MAIN=ts` 对照随 r15 删除 TS 主窗一并去掉；悬浮层 / 独立面板窗是 hm-ui 悬浮层页
+ * `overlay.html`（r15 起唯一的悬浮层，TS 的 `renderer/overlay.html` 已删）。
  */
 export const MAIN_PAGE = mainPage(path.resolve(HERE, '..', '..'));
 /** summary.json 每条结果的 `main` 字段（summarize.mjs 读来写进作业摘要）：r15 起主窗只有 WASM 一种。 */
@@ -34,7 +34,7 @@ export async function launch() {
  * 按场景开页。
  * opts: { origin, scenario, viewport, colorScheme, page?, query? }
  *   page：'index'（主窗，缺省；页面路径见 {@link MAIN_PAGE}）或 'overlay'（悬浮层 / 独立面板窗，
- *   IR2 r7-overlay 起，`renderer/overlay.html`）；
+ *   IR2 r7-overlay 起；页面路径见 mainWindow.mjs 的 `OVERLAY_PAGE`，r15 起是 hm-ui 的 `overlay.html`）；
  *   query：独立面板窗用 'panel=deck' 之类（入口在 import 期读 location.search）。
  */
 export async function openScenario(browser, opts) {

@@ -4,7 +4,8 @@
 //! 原样注入、不改），核对 happy-dom 量不到的层叠 / 布局回归：主窗 15 条 + 悬浮层几何 5 条，共 20 项（清单见 [`checks`]）；另有 A10 W-ovl 的 WASM 悬浮层（`overlay.html`）接线场景（[`wovl`]）与 W-main / W-main2 的主窗设置页接线场景（[`wmain`]），A10 W 类共 13 项。
 //!
 //! 主窗（r13 w3-switch；r15 删 TS 主窗）：开 `crates/hm-app/tauri.conf.json` 的主窗——只能是 WASM 主窗 `index.html`；
-//! r13 的 `--main ts`（`HM_SMOKE_MAIN=ts`）对照随 TS 主窗删除（同 harness.mjs）。悬浮层几何五条始终开 `renderer/overlay.html`。
+//! r13 的 `--main ts`（`HM_SMOKE_MAIN=ts`）对照随 TS 主窗删除（同 harness.mjs）。悬浮层几何五条开 hm-ui 悬浮层页
+//! `overlay.html`（r15 起唯一的悬浮层，TS 的 `renderer/overlay.html` 已删；DOM / 类名与 TS 1:1，选择器不变）。
 //! WASM 设置页的行由宿主 `get-settings-ui-schema` 下发：设置页 10 条（IR2-E 4 条 + A10-W-04 ~ 06、11 ~ 13）要 `HM_SMOKE_SETTINGS_SCHEMA=<settings_ui_schema() 产出的
 //! JSON>`，没给时记 SKIP（`skip: true`，不算失败；汇总时每条发 `::warning`）。
 //! 输出：`<out>/summary.json`（与 JS 版同构，键序相同）+ 控制台逐条 PASS / FAIL / SKIP；退出码：任一断言未过 → 1，
@@ -32,8 +33,9 @@ const MOCK_JS: &str = include_str!("../../../../scripts/cascade-smoke/tauri-mock
 const MAIN_PAGE: &str = "index.html";
 /// r15 已删除的 TS 主窗页（`REMOVED_TS_MAIN_PAGE`）：只用来把 r13 的「一行回退」写法报成可读的错。
 const REMOVED_TS_MAIN_PAGE: &str = "renderer/index.html";
-/// 悬浮层 / 独立面板页（相对 frontendDist）。
-pub const OVERLAY_PAGE: &str = "renderer/overlay.html";
+/// 悬浮层 / 独立面板页（相对 frontendDist 根；`scripts/lib/mainWindow.mjs` 的 `OVERLAY_PAGE`）：hm-ui 悬浮层页。
+/// r15 起是唯一的悬浮层页（TS 的 `renderer/overlay.html` 已删）。
+pub const OVERLAY_PAGE: &str = "overlay.html";
 const TAURI_CONF: &str = "crates/hm-app/tauri.conf.json";
 
 /// tauri.conf.json 的主窗 `url` 必须是 [`MAIN_PAGE`]（`scripts/lib/mainWindow.mjs` 的 mainPage / assertMainPage）。
@@ -222,7 +224,7 @@ pub async fn run(args: &Args) -> R<i32> {
     let dist = args.dist();
     let build = main_build(args.main.as_deref(), &args.repo)?;
     let main_page = MAIN_PAGE;
-    for page in [main_page, OVERLAY_PAGE, wovl::OVERLAY_PAGE_WASM] {
+    for page in [main_page, OVERLAY_PAGE] {
         if !dist.join(page).is_file() {
             eprintln!(
                 "[cascade-smoke] {} 不存在——先构建前端产物（`npm run build:ui && npm run build && npm run stage:tauri`，\

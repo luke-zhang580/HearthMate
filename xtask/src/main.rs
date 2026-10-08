@@ -79,7 +79,7 @@ const TASKS: &[Task] = &[
     Task {
         names: &["stage-tauri", "stage-tauri-frontend", "stage:tauri"],
         run: tasks::stage_tauri::run,
-        about: "装配 Tauri 前端 dist/tauri（TS 悬浮层两棵树 + hm-ui 主窗页 / 悬浮层页，CSP 与自检）（scripts/stage-tauri-frontend.mjs）",
+        about: "装配 Tauri 前端 dist/tauri（hm-ui 主窗页 / 悬浮层页与两个包，CSP 与自检）（scripts/stage-tauri-frontend.mjs）",
     },
     Task {
         names: &[

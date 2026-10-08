@@ -24,6 +24,8 @@ const rel = (file) => path.relative(projectRoot, file).replaceAll('\\', '/');
  * r15-xtask-finish（去 npm 铺路）：source 一律写成「TS 渲染层文件在前、Rust 文件在后」的列表，
  * 任一存在即可；另要求 **Rust 证据至少有一份在**（hm-ui 为主，键在宿主 / 契约里拼的指到那里）——
  * 删掉 TS 之后门禁不会因证据全失而红，Rust 证据改名 / 挪走在删 TS 之前就先红。
+ * r15-del-ovl-ts：TS 悬浮层随之删除，原先指向悬浮层 TS（overlay.ts / overlayHud.ts / overlayBg/pool.ts /
+ * overlayConstructed/{deck,opp}.ts）的证据一并去掉，这些族只剩 Rust 证据。
  * xtask 版（`xtask/src/tasks/i18n_audit.rs` 的 FAMILIES）逐条相同，由它的 constants_match_js 锁住。
  *
  * domain（可选，C2-18）：值域可枚举的族给出「代码里的值域」读法，门禁对拍两件事——值域里的
@@ -38,7 +40,7 @@ export const DYNAMIC_I18N_FAMILIES = [
   },
   {
     prefix: 'bg.poolRemainingDoubt.',
-    source: ['src/renderer/src/overlayBg/pool.ts', 'crates/hm-ui/src/overlay/bg/pool.rs'],
+    source: ['crates/hm-ui/src/overlay/bg/pool.rs'],
     domain: bgPoolRemainingDoubtDomain,
   },
   // r15：TS 主窗（app*.ts / settings*.ts / ui/*）删除后，原登记在那里的 TS 证据去掉，只剩 hm-ui / 宿主里真正拼前缀的那一处
@@ -50,12 +52,12 @@ export const DYNAMIC_I18N_FAMILIES = [
   },
   {
     prefix: 'counterTip.',
-    source: ['src/renderer/src/overlayHud.ts', 'crates/hm-core/src/counters/badges.rs'],
+    source: ['crates/hm-core/src/counters/badges.rs'],
   },
   { prefix: 'ft.', source: ['crates/hm-ui/src/pages/deck.rs'] },
   {
     prefix: 'grave.pool.',
-    source: ['src/renderer/src/overlayHud.ts', 'crates/hm-ui/src/overlay/hud/grave.rs'],
+    source: ['crates/hm-ui/src/overlay/hud/grave.rs'],
   },
   { prefix: 'gt.', source: ['crates/hm-ui/src/pages/matches/table.rs'] },
   {
@@ -85,11 +87,11 @@ export const DYNAMIC_I18N_FAMILIES = [
   { prefix: 'onboard.uiMode.', source: ['crates/hm-ui/src/pages/onboarding.rs'] },
   {
     prefix: 'overlay.unsupported.',
-    source: ['src/renderer/src/overlayConstructed/deck.ts', 'crates/hm-core/src/deck_panel.rs'],
+    source: ['crates/hm-core/src/deck_panel.rs'],
   },
   {
     prefix: 'pool.',
-    source: ['src/renderer/src/overlayConstructed/opp.ts', 'crates/hm-ui/src/overlay/opp/hand.rs'],
+    source: ['crates/hm-ui/src/overlay/opp/hand.rs'],
   },
   {
     prefix: 'pop.pool_',
@@ -101,7 +103,7 @@ export const DYNAMIC_I18N_FAMILIES = [
   },
   {
     prefix: 'race.',
-    source: ['src/renderer/src/overlayBg/pool.ts', 'crates/hm-ui/src/pages/arena.rs'],
+    source: ['crates/hm-ui/src/pages/arena.rs'],
   },
   { prefix: 'result.', source: ['crates/hm-ui/src/pages/matches/table.rs'] },
   {
@@ -110,11 +112,11 @@ export const DYNAMIC_I18N_FAMILIES = [
   },
   {
     prefix: 'school.',
-    source: ['src/renderer/src/overlayHud.ts', 'crates/hm-core/src/counters/badges.rs'],
+    source: ['crates/hm-core/src/counters/badges.rs'],
   },
   {
     prefix: 'secretTrig.',
-    source: ['src/renderer/src/overlayHud.ts', 'crates/hm-ui/src/overlay/hud/secrets.rs'],
+    source: ['crates/hm-ui/src/overlay/hud/secrets.rs'],
   },
   {
     prefix: 'settings.counter.',
@@ -164,7 +166,7 @@ export const DYNAMIC_I18N_FAMILIES = [
   { prefix: 'status.twitchSecretIssue.', source: ['crates/hm-app/src/status_page.rs'] },
   {
     prefix: 'tools.',
-    source: ['src/renderer/src/overlay.ts', 'crates/hm-ui/src/overlay/tools.rs'],
+    source: ['crates/hm-ui/src/overlay/tools.rs'],
   },
 ];
 
@@ -342,7 +344,11 @@ function staticCallKey(node) {
 /** Intl.PluralRules 的非 other 类别：fmtPlural(key, n) 会按类别查 `<key>.<类别>` */
 const PLURAL_CATEGORIES = ['zero', 'one', 'two', 'few', 'many'];
 
-/** Rust 侧的复数调用：hm-ui `tr.fmt_plural("k", …)` / `dict.format_plural("k", …)`、宿主 `UiText::plural("k", …)`。 */
+/**
+ * Rust 侧的复数调用：hm-ui `tr.fmt_plural("k", …)` / `dict.format_plural("k", …)`、宿主 `UiText::plural("k", …)`
+ * （TS fmtPlural 的 Rust 对应）。r15 删 TS 悬浮层之后，`<k>.one` 一类变体在 TS 里的 fmtPlural 调用点没了，只剩这里能认出
+ * 它们的隐式引用（与 prep/r15-del-main-ts 的同名改动逐字相同）。
+ */
 const RUST_PLURAL_CALL = /\b(?:fmt_plural|format_plural|plural)\(\s*"([a-zA-Z][a-zA-Z0-9_.-]*)"/g;
 
 /** fmtPlural('<key>', …) / 注入的 plural('<key>', …) 的字面键；其余调用返回 null */

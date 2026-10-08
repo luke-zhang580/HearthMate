@@ -24,7 +24,8 @@
  * 见工作流文件）；跑完 `node scripts/cascade-smoke/summarize.mjs` 把 `out/summary.json` 汇总成 PASS / FAIL 表。
  *
  * 主窗（r13 w3-switch；r15 删 TS 主窗）：开 tauri.conf.json 的主窗——只能是 WASM 主窗 `index.html`；r13 的
- * `--main ts` 对照随 TS 主窗删除。悬浮层几何五条始终开 TS 的 `renderer/overlay.html`。每条结果带 `main` 字段（恒为 wasm）。
+ * `--main ts` 对照随 TS 主窗删除。悬浮层几何五条开 hm-ui 悬浮层页 `overlay.html`（r15 起唯一的悬浮层，TS 的
+ * `renderer/overlay.html` 已删；DOM / 类名与 TS 1:1，选择器不变）。每条结果带 `main` 字段（恒为 wasm）。
  * WASM 设置页的行由宿主 `get-settings-ui-schema` 下发：设置页四条（`needsSettingsSchema`）在 WASM 主窗上要
  * `HM_SMOKE_SETTINGS_SCHEMA=<宿主 settings_ui_schema() 产出的 JSON>`，没给时记 SKIP（`skip: true`，不算失败）。
  * 退出码：任一断言未过 → 1。工作流里本步是 step 级 continue-on-error，失败由 summarize.mjs
@@ -53,7 +54,7 @@ for (const page of [MAIN_PAGE, OVERLAY_PAGE]) {
     console.error(
       `[cascade-smoke] ${path.join(DIST, page)} 不存在——先跑 ` +
         '"npm run build:ui && npm run build && npm run stage:tauri" 产出前端产物' +
-        '（WASM 主窗页由 build:ui 产出、stage:tauri 装配到 dist/tauri 根）',
+        '（hm-ui 主窗页与悬浮层页由 build:ui 产出、stage:tauri 装配到 dist/tauri 根）',
     );
     process.exit(2);
   }

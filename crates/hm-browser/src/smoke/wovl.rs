@@ -25,8 +25,9 @@ use crate::json::J;
 #[path = "wovl_ovlpre1.rs"]
 mod ovlpre1;
 
-/// WASM 悬浮层页（相对 frontendDist；同 xtask `main_window::OVERLAY_PAGE_WASM`）。
-pub const OVERLAY_PAGE_WASM: &str = "overlay.html";
+/// WASM 悬浮层页（相对 frontendDist）。r15 删 TS 悬浮层后它就是唯一的悬浮层页 [`super::OVERLAY_PAGE`]，这里留同名别名，
+/// A10 W-ovl 各场景的写法不变。
+pub const OVERLAY_PAGE_WASM: &str = super::OVERLAY_PAGE;
 const REPLAY: &str = "crates/hm-ui/fixtures/overlay-replay.ndjson";
 /// 待回显超时（hm-ui `overlay::drag::PENDING_ECHO_TIMEOUT_MS` = 1500）之后再留的余量。
 const ECHO_TIMEOUT_MS: u64 = 1500;

@@ -32,7 +32,7 @@
       "companions": [
         {
           "file": "^overlay\\.html$",
-          "why": "悬浮层页，加载悬浮层包；r14 起随包装到 dist/tauri 根（隐藏设置键 overlayEngine = wasm 时悬浮层 / 面板窗载它）"
+          "why": "悬浮层页，加载悬浮层包；r14 起随包装到 dist/tauri 根，r15 起是悬浮层 / 独立面板唯一的页（TS 悬浮层与试用开关 overlayEngine 已删）"
         },
         {
           "file": "^hm-ui-overlay\\.js$",

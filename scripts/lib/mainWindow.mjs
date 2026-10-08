@@ -8,10 +8,10 @@
  * `scripts/build-ui.mjs`、`scripts/stage-tauri-frontend.mjs`、`scripts/verify-production-build.mjs`、`scripts/cascade-smoke`
  * 都经本模块读这一行并核对；`crates/hm-app/build.rs` 编译期核 `dist/tauri/index.html`。
  *
- * 悬浮层 / 独立面板出货仍是 TS（`crates/hm-app/src/windows.rs` 的 `OVERLAY_PAGE`），不受主窗页影响。
- * r14-ovl-trial：hm-ui 悬浮层页 `overlay.html` 与悬浮层包也随主窗包装配进 `dist/tauri` 根（与 TS 的
- * `renderer/overlay.html` 不同名），供隐藏设置键 `overlayEngine = "wasm"` 的真机试用；开关缺省 `ts`，悬浮层窗口照旧载 TS 页
- * （`windows.rs` 的 `overlay_page_choice`，docs/Windows真机验收计划-2026-09-22.md §3.11）。
+ * 悬浮层 / 独立面板恒为 hm-ui 悬浮层页 {@link OVERLAY_PAGE}（frontendDist 根的 `overlay.html`，同
+ * `crates/hm-app/src/windows.rs` 的 `OVERLAY_PAGE`）。r15（U1 一步到位）删掉 TS 悬浮层 `renderer/overlay.html` 与 r14 的
+ * 试用开关 `overlayEngine`；连同 r15 删掉的 TS 主窗，`dist/tauri` 里只剩 hm-ui 产物（主窗页 + 悬浮层页 + 两个包），
+ * build-ui 恒构建、stage 恒装配、verify 恒核对，TS 产物树 `dist/renderer` / `dist/shared` 不再进 frontendDist。
  *
  * 纯函数为主（文件访问由调用方注入），src/test/mainWindowSwitch.test.ts 直接锁它们。
  */
@@ -26,13 +26,11 @@ export const MAIN_LABEL = 'main';
 export const MAIN_PAGE = 'index.html';
 /** r15 已删除的 TS 主窗页（相对 frontendDist）；只用于把「一行回退」的旧写法报成可读的错。 */
 export const REMOVED_TS_MAIN_PAGE = 'renderer/index.html';
-/** 悬浮层 / 独立面板页（相对 frontendDist；出货仍是 TS，同 `windows.rs` 的 `OVERLAY_PAGE`）。 */
-export const OVERLAY_PAGE = 'renderer/overlay.html';
 /**
- * r14 悬浮层试用页（相对 frontendDist 根；同 `windows.rs` 的 `OVERLAY_PAGE_WASM`）：hm-ui 的 `overlay.html`，只在设置
- * `overlayEngine = "wasm"` 时由悬浮层 / 面板窗加载。与 {@link OVERLAY_PAGE} 不同名，装配不会互相覆盖。
+ * 悬浮层 / 独立面板页（相对 frontendDist 根；同 `windows.rs` 的 `OVERLAY_PAGE`）：hm-ui 的 `overlay.html`，面板窗拼
+ * `?panel=deck|opp|bg|arena`。r15 起是唯一的悬浮层页（TS 的 `renderer/overlay.html` 已删，r14 时它是本常量的值）。
  */
-export const OVERLAY_PAGE_WASM = 'overlay.html';
+export const OVERLAY_PAGE = 'overlay.html';
 /** hm-ui crate 与它的 trunk 产物目录（相对仓库根）。 */
 export const HM_UI_DIR = 'crates/hm-ui';
 export const HM_UI_DIST = 'crates/hm-ui/dist';
@@ -86,9 +84,8 @@ export function mainPage(root) {
  * 产物整棵按「排除表」装配（不是白名单）：trunk 以后多拷一个运行期要用的目录也不会被静默漏掉，
  * 运行期必需的文件另由 {@link HM_UI_REQUIRED} / {@link HM_UI_OVERLAY_REQUIRED} 点名核对。
  *
- * r14-ovl-trial：悬浮层页 `overlay.html` 与悬浮层包 `hm-ui-overlay.js` / `hm-ui-overlay_bg.wasm` 从本表移出、随包
- * （r13 时它们是没有窗口加载的 PoC，排除在外）。改回「不随包」只需把那两条规则加回来，并把 stage / verify 的悬浮层页自检
- * 拿掉——宿主见包里没有 {@link OVERLAY_PAGE_WASM} 时回落 TS 悬浮层并告警，不会白屏。
+ * 悬浮层页 `overlay.html` 与悬浮层包 `hm-ui-overlay.js` / `hm-ui-overlay_bg.wasm` 不在本表里：r14 起随包（当时供试用开关），
+ * r15 起是唯一的悬浮层，缺了悬浮层 / 独立面板窗即白屏——stage / verify 的悬浮层页自检缺页即红。
  */
 export const HM_UI_SKIP = Object.freeze([
   { re: /(^|\/)\./, why: '隐藏文件 / trunk 中断后残留的 .stage' },
@@ -129,7 +126,7 @@ export const HM_UI_REQUIRED = Object.freeze([
 ]);
 
 /**
- * 悬浮层页（{@link OVERLAY_PAGE_WASM}）运行期按相对路径取的文件（相对页面目录，即 frontendDist 根）：
+ * 悬浮层页（{@link OVERLAY_PAGE}）运行期按相对路径取的文件（相对页面目录，即 frontendDist 根）：
  * - 悬浮层三张样式表：`crates/hm-ui/src/boot.rs` 的 `Page::Overlay` 按页插入（与主窗三张互斥）；
  * - 图标 sprite：boot.js / boot.rs 注入；
  * - 内置纹理：皮肤「photo」预设在悬浮层同样经 `skin.rs` 的 `asset_url` 按页面 baseURI 取。
@@ -241,7 +238,7 @@ export const HM_UI_PAGES = Object.freeze({
     required: HM_UI_REQUIRED,
   }),
   overlay: Object.freeze({
-    page: OVERLAY_PAGE_WASM,
+    page: OVERLAY_PAGE,
     label: '悬浮层',
     js: OVERLAY_JS_RE,
     wasm: OVERLAY_WASM_RE,
@@ -254,7 +251,7 @@ export const HM_UI_PAGES = Object.freeze({
  * 核一棵含 hm-ui 入口页的目录（`crates/hm-ui/dist`，或装配后的 `dist/tauri`）：返回问题清单，空 = 通过。
  * - `html`：入口页全文；`exists(rel)`：相对页面目录的文件是否存在；
  * - `expectCsp`：给了就要求页面 CSP 与它逐字相同（产物 = 源码 meta；装配后 = tauri.conf.json 的 csp）；
- * - `entry`：`'main'`（缺省，主窗页）/ `'overlay'`（r14 悬浮层试用页），口径见 {@link HM_UI_PAGES}。
+ * - `entry`：`'main'`（缺省，主窗页）/ `'overlay'`（悬浮层页），口径见 {@link HM_UI_PAGES}。
  */
 export function hmUiPageProblems({ html, exists, expectCsp, entry = 'main' }) {
   const spec = Object.hasOwn(HM_UI_PAGES, entry) ? HM_UI_PAGES[entry] : null;

@@ -9,20 +9,21 @@
 //! 4. 随包资源：`bundle.resources` 的源都在、禁止进包（[`bundle_guard`]）、`data/` 与 `locales/` 的版本库文件逐个
 //!    按同名路径进包（拿不到 git 时退回整目录扫描）；
 //! 5. 许可与声明：LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 随包且声明与 Cargo.lock 同步（[`notices`]）；
-//! 6. TS 两棵产物树（r15 起只剩悬浮层）与源码树一一对应、关键入口在位、TS 主窗页与主窗专用样式表不在 TS 树里、
-//!    没有 `dist/main`、相对 import 可解析、TS 悬浮层页只引自己的入口；
-//! 7. 主窗：主窗页只能是 WASM 主窗（r15 删 TS 主窗）、三份 CSP 同源（TS 一侧的基线是悬浮层页）、hm-ui 悬浮层页源码
-//!    CSP 与主窗页源码逐字相同；核 hm-ui 产物（主窗页与悬浮层页各自自检、wasm 文件头 `\0asm`、胶水 JS 的缺省导出）。
+//! 6. （r15 删）原「TS 两棵产物树与源码树一一对应、关键入口、相对 import、宿主页入口」一节：TS 主窗（r15-rebase-main）
+//!    与 TS 悬浮层（r15-del-ovl-ts）都已删除，TS 产物树不再进 frontendDist（stage 不装配），整节删除；
+//! 7. 主窗：主窗页只能是 WASM 主窗（r15 删 TS 主窗）；hm-ui 主窗页源码 CSP 的 script-src 带 `'wasm-unsafe-eval'`、
+//!    装配后等于 tauri.conf.json 的 csp，悬浮层页源码 CSP 与主窗页逐字相同；核 hm-ui 产物（主窗页与悬浮层页各自自检、
+//!    wasm 文件头 `\0asm`、胶水 JS 的缺省导出）。
 //!
-//! **批 5 去 TS 时**：第 1 节的 package*.json 两段、第 6 节整节、第 7 节里与 TS 页 CSP 的那一比随 TS 渲染层删除
-//! （届时提示文本里的 `npm run build:ui` 改成 `cargo xtask build-ui`）。迁移期两版并存，文本与 JS 版逐字相同。
+//! **批 5 去 npm 时**：第 1 节的 package*.json 两段随 npm 删除（届时提示文本里的 `npm run build:ui` 改成
+//! `cargo xtask build-ui`）。迁移期两版并存，文本与 JS 版逐字相同。
 //!
 //! 路径一律按 Node `path.posix` 的字面口径拼接与规范化（不解析符号链接、保留尾部 `/`），报错里的仓库相对路径用 `/`。
 //!
 //! **共用库**（与 JS 的 import 同源）：`mainWindow.mjs` 那几样在 [`main_window`]（`cspAddToken` →
 //! [`main_window::csp_add_token`]、`hmUiEntryRefs` / `hmUiPageProblems` → [`main_window::hm_ui_entry_refs`] /
 //! [`main_window::hm_ui_page_problems`]（[`HmUiEntry`] 两口径）、`HM_UI_INDEX_SRC` / `HM_UI_OVERLAY_SRC` /
-//! `OVERLAY_PAGE_WASM` 等常量）；`tauriCsp` 同 JS 从 `stage-tauri-frontend.mjs` 取，即 `stage_tauri` 的 [`tauri_csp`]；
+//! `OVERLAY_PAGE` 等常量）；`tauriCsp` 同 JS 从 `stage-tauri-frontend.mjs` 取，即 `stage_tauri` 的 [`tauri_csp`]；
 //! 禁止进包规则在 [`bundle_guard`]。r14-xtask-verify 起初写的本地副本已由 fix14-compile 收拢删除。
 //!
 //! 用法：`cargo xtask verify-production-build`（参数忽略，同 JS 版）。
@@ -33,17 +34,15 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::LazyLock;
 
-use regex::Regex;
 use serde_json::{Map, Value};
 
 use super::stage_tauri::tauri_csp;
 use super::{notices, versions};
 use crate::bundle_guard;
 use crate::main_window::{
-    self, ascii_ci, csp_add_token, hm_ui_entry_refs, hm_ui_page_problems, js_opt, HmUiEntry,
-    HM_UI_DIST, HM_UI_INDEX_SRC, HM_UI_OVERLAY_SRC, MAIN_PAGE, OVERLAY_PAGE_WASM,
+    self, csp_add_token, hm_ui_entry_refs, hm_ui_page_problems, js_opt, HmUiEntry, HM_UI_DIST,
+    HM_UI_INDEX_SRC, HM_UI_OVERLAY_SRC, MAIN_PAGE, OVERLAY_PAGE,
 };
 use crate::util;
 
@@ -76,69 +75,6 @@ const RUNTIME_RESOURCES: [&str; 15] = [
 /// 随包的许可与声明（关于页从资源根目录读）。
 const LICENSE_FILES: [&str; 3] = ["LICENSE", "NOTICE", notices::THIRD_PARTY_NOTICES];
 
-/// 一棵 TS 产物树（`scripts/lib/buildTree.mjs` 的 `BUILD_TREES`）：`exclude` 是源码相对路径的排除前缀。
-struct BuildTree {
-    src: &'static str,
-    out: &'static str,
-    esm: bool,
-    exclude: Option<&'static str>,
-}
-
-const BUILD_TREES: [BuildTree; 2] = [
-    // generated/ 是 `cargo test -p hm-app --test ts_contract` 写出的契约对照件（未入版本库），tsconfig 同样跳过
-    BuildTree {
-        src: "src/shared",
-        out: "dist/shared",
-        esm: true,
-        exclude: Some("generated/"),
-    },
-    BuildTree {
-        src: "src/renderer/src",
-        out: "dist/renderer/js",
-        esm: true,
-        exclude: None,
-    },
-];
-/// ESM 树里解析不到的说明符附的说明。
-const ESM_HINT: &str = "（ESM 树：说明符必须带扩展名、原样存在）";
-
-/// 结构断言之外的显式点名（相对仓库根, 称呼）。r15：TS 树只剩悬浮层 / 独立面板窗。
-const KEY_ENTRIES: [(&str, &str); 7] = [
-    ("dist/renderer/overlay.html", "overlay HTML"),
-    (
-        "dist/renderer/js/overlay.entry.js",
-        "overlay 入口脚本（overlay.html 引用）",
-    ),
-    ("dist/renderer/js/overlay.js", "overlay 脚本"),
-    (
-        "dist/renderer/styles/tokens.css",
-        "设计令牌（overlay.html 先引它，缺了整套界面退回无样式）",
-    ),
-    (
-        "dist/renderer/styles/components-overlay.css",
-        "悬浮层组件层（overlay.html 在 overlay.css 之前引）",
-    ),
-    ("dist/renderer/styles/overlay.css", "overlay 样式"),
-    ("dist/shared/package.json", "共享目录 ESM 标记"),
-];
-/// 反证：r15 删掉的 TS 主窗页与主窗专用样式表不得回到 TS 树（主窗样式表只随 hm-ui 产物进包，见 copy-assets.mjs）。
-const REMOVED_TS_MAIN: [&str; 3] = [
-    "dist/renderer/index.html",
-    "dist/renderer/styles/components-main.css",
-    "dist/renderer/styles/main.css",
-];
-/// TS 宿主页恰好引用它自己的入口（D1-14）；r15 起只剩悬浮层页。
-const HTML_ENTRY: [(&str, &str); 1] = [("dist/renderer/overlay.html", "./js/overlay.entry.js")];
-/// TS 页的源码 CSP 基线（r15 起只剩悬浮层页，与原 TS 主窗页同一份 meta）。
-const TS_PAGE_SRC: &str = "src/renderer/overlay.html";
-
-/// 产物里相对模块说明符（静态 import / 动态 import() / require()；`buildTree.mjs` 的 `SPEC_RE`）。
-static SPEC_RE: LazyLock<Regex> = LazyLock::new(|| {
-    util::js_re(
-        r#"(?:(?-u:\b)from<ws>*|(?-u:\b)import<ws>*|(?-u:\b)import<ws>*\(<ws>*|(?-u:\b)require<ws>*\(<ws>*)['"](\.{1,2}/[^'"]*)['"]"#,
-    )
-});
-
 pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
     let root = root_str(&util::repo_root()?);
     verify(&root)?;
@@ -156,10 +92,6 @@ fn verify(root: &str) -> crate::Result<()> {
     check_forbidden(root, &resources)?;
     check_runtime_resources(root, &resources)?;
     check_licenses(root, &resources)?;
-    check_build_trees(root)?;
-    check_entries(root)?;
-    check_imports(root)?;
-    check_html_entries(root)?;
     check_main_window(root, &conf)
 }
 
@@ -208,15 +140,6 @@ fn normalize(p: &str) -> String {
 fn join(a: &str, b: &str) -> String {
     let parts: Vec<&str> = [a, b].into_iter().filter(|s| !s.is_empty()).collect();
     normalize(&parts.join("/"))
-}
-
-/// `path.posix.dirname`（输入是规范化后的路径）。
-fn dirname(p: &str) -> &str {
-    match p.trim_end_matches('/').rfind('/') {
-        Some(0) => "/",
-        Some(i) => &p[..i],
-        None => ".",
-    }
 }
 
 /// `path.posix.relative(from, to)`（两者都是规范化后的绝对路径）。
@@ -588,190 +511,22 @@ fn check_licenses(root: &str, resources: &[Resource]) -> crate::Result<()> {
     ensure(problems.is_empty(), || problems.join("\n"))
 }
 
-// ── 6. TS 产物树（E-03）、关键入口、相对 import、宿主页入口（批 5 整节删） ─────────
+// ── 7. 主窗（r13 w3-switch；r15 删 TS 主窗）与悬浮层页（r14-ovl-trial 随包，r15 起唯一） ──
 
-/// 源码相对路径 → 期望的 .js 产物相对路径（`.d.ts` 与排除前缀不产 .js；`expectedProducts`）。
-fn expected_products(tree: &BuildTree, sources: &[String]) -> Vec<String> {
-    sources
-        .iter()
-        .filter(|rel| !rel.ends_with(".d.ts") && !tree.exclude.is_some_and(|p| rel.starts_with(p)))
-        .filter_map(|rel| rel.strip_suffix(".ts"))
-        .map(|stem| format!("{stem}.js"))
-        .collect()
-}
-
-fn check_build_trees(root: &str) -> crate::Result<()> {
-    for tree in &BUILD_TREES {
-        let src_root = join(root, tree.src);
-        let out_root = join(root, tree.out);
-        let sources: Vec<String> = walk(&src_root)?
-            .iter()
-            .map(|f| relative(&src_root, f))
-            .filter(|f| f.ends_with(".ts"))
-            .collect();
-        let expected = unique(expected_products(tree, &sources));
-        let actual = unique(
-            walk(&out_root)?
-                .iter()
-                .map(|f| relative(&out_root, f))
-                .filter(|f| f.ends_with(".js"))
-                .collect(),
-        );
-        let expected_set: HashSet<&str> = expected.iter().map(String::as_str).collect();
-        let actual_set: HashSet<&str> = actual.iter().map(String::as_str).collect();
-        let missing: Vec<&str> = expected
-            .iter()
-            .map(String::as_str)
-            .filter(|f| !actual_set.contains(f))
-            .collect();
-        let zombies: Vec<&str> = actual
-            .iter()
-            .map(String::as_str)
-            .filter(|f| !expected_set.contains(f))
-            .collect();
-        ensure(missing.is_empty(), || {
-            format!("{} 缺少源文件对应的产物: {}", tree.out, missing.join(", "))
-        })?;
-        ensure(zombies.is_empty(), || {
-            format!(
-                "{} 存在无源文件的僵尸产物（测试 / 已删模块残留）: {}",
-                tree.out,
-                zombies.join(", ")
-            )
-        })?;
-        ensure(expected.len() == actual.len(), || {
-            format!(
-                "{} 产物数 {} != 源文件数 {}",
-                tree.out,
-                actual.len(),
-                expected.len()
-            )
-        })?;
-    }
-    Ok(())
-}
-
-fn check_entries(root: &str) -> crate::Result<()> {
-    for (rel, description) in KEY_ENTRIES {
-        ensure(exists(&join(root, rel)), || {
-            format!("生产构建缺少{description}")
-        })?;
-    }
-    for rel in REMOVED_TS_MAIN {
-        ensure(!exists(&join(root, rel)), || {
-            format!("{rel} 不该再出现在 TS 树里（TS 主窗 r15 已删）")
-        })?;
-    }
-    ensure(!exists(&join(root, "dist/main")), || {
-        "生产构建不得再生成 dist/main（Electron 主进程已归档到 archive/electron-ts）".to_string()
-    })
-}
-
-/// 一份 JS 产物里全部相对模块说明符（`importSpecifiers`）。
-fn import_specifiers(source: &str) -> Vec<String> {
-    SPEC_RE
-        .captures_iter(source)
-        .map(|c| c[1].to_string())
-        .collect()
-}
-
-/// 按模块格式找文件（`resolveRelativeImport`）：CJS 依次试原样 / `.js` / `.json` / `/index.js`；ESM 只认原样路径。
-fn resolve_relative_import(
-    from_dir: &str,
-    spec: &str,
-    exists: &dyn Fn(&str) -> bool,
-    esm: bool,
-) -> Option<String> {
-    let base = join(from_dir, spec);
-    let candidates = if esm {
-        vec![base]
-    } else {
-        vec![
-            base.clone(),
-            format!("{base}.js"),
-            format!("{base}.json"),
-            join(&base, "index.js"),
-        ]
-    };
-    candidates.into_iter().find(|c| exists(c))
-}
-
-fn check_imports(root: &str) -> crate::Result<()> {
-    let mut missing = Vec::new();
-    for tree in &BUILD_TREES {
-        for file in walk(&join(root, tree.out))?
-            .iter()
-            .filter(|f| f.ends_with(".js"))
-        {
-            let source = read(file)?;
-            for spec in import_specifiers(&source) {
-                if resolve_relative_import(dirname(file), &spec, &exists, tree.esm).is_none() {
-                    let hint = if tree.esm { ESM_HINT } else { "" };
-                    missing.push(format!("{} -> {spec}{hint}", relative(root, file)));
-                }
-            }
-        }
-    }
-    ensure(missing.is_empty(), || {
-        format!("产物相对 import 无法解析: {}", missing.join(", "))
-    })
-}
-
-/// 宿主 HTML 恰好引用它自己的入口，且引用的脚本存在、是 `type=module`（只认带引号的 `src`，同 JS）。
-fn check_html_entries(root: &str) -> crate::Result<()> {
-    let tag_re = util::js_re(&format!("<{}(?-u:\\b)[^>]*>", ascii_ci("script")));
-    let src_re = util::js_re(&format!(
-        r#"(?:^|<ws>){}=["']([^"']+)["']"#,
-        ascii_ci("src")
-    ));
-    let type_re = util::js_re(&format!(
-        r#"{}=["']{}["']"#,
-        ascii_ci("type"),
-        ascii_ci("module")
-    ));
-    for (html_rel, entry) in HTML_ENTRY {
-        let html_path = join(root, html_rel);
-        let html = read(&html_path)?;
-        let mut srcs: Vec<&str> = Vec::new();
-        for tag in tag_re.find_iter(&html).map(|m| m.as_str()) {
-            let Some(src) = src_re.captures(tag).and_then(|c| c.get(1)) else {
-                continue;
-            };
-            let src = src.as_str();
-            srcs.push(src);
-            ensure(exists(&join(dirname(&html_path), src)), || {
-                format!("{html_rel} 引用的脚本不存在: {src}")
-            })?;
-            ensure(type_re.is_match(tag), || {
-                format!("{html_rel} 的 {src} 必须是 type=module")
-            })?;
-        }
-        ensure(srcs == [entry], || {
-            format!(
-                "{html_rel} 必须且只能引用入口 {entry}（实为 {}）",
-                srcs.join(", ")
-            )
-        })?;
-    }
-    Ok(())
-}
-
-// ── 7. 主窗（r13 w3-switch；r15 删 TS 主窗）与悬浮层试用页（r14-ovl-trial） ──────
-
-/// 主窗页取值、三份 CSP 同源、悬浮层页源码 CSP 与主窗页逐字相同，再核 hm-ui 产物（r15 起恒核）。
+/// 主窗页取值、hm-ui 两页源码 CSP 同源且装配后等于宿主 CSP，再核 hm-ui 产物（r15 起恒核）。
 fn check_main_window(root: &str, conf: &Value) -> crate::Result<()> {
     // 主窗页 = tauri.conf.json 主窗 url；不是 WASM 主窗页（含 r13 的回退值）直接报错
     main_window::assert_main_page(&main_window::main_window_url(conf)?)?;
-    // TS 页的源码 CSP 基线：r15 起只剩悬浮层页 overlay.html（与原 TS 主窗页同一份 meta）
-    let ts_csp = main_window::csp_of(&read(&join(root, TS_PAGE_SRC))?);
-    let ui_csp = main_window::csp_of(&read(&join(root, HM_UI_INDEX_SRC))?);
-    let (Some(ts_csp), Some(ui_csp)) = (ts_csp, ui_csp) else {
-        return Err(format!("{TS_PAGE_SRC} 与 {HM_UI_INDEX_SRC} 都要有 CSP meta").into());
+    let Some(ui_csp) = main_window::csp_of(&read(&join(root, HM_UI_INDEX_SRC))?) else {
+        return Err(format!("{HM_UI_INDEX_SRC} 要有 CSP meta").into());
     };
-    // 页面 meta 与宿主响应头取交集：hm-ui 页只许比 TS 页多 WebAssembly 编译这一项
-    let widened = csp_add_token(&ts_csp, "script-src", "'wasm-unsafe-eval'")?;
-    ensure(ui_csp == widened, || {
-        format!("{HM_UI_INDEX_SRC} 的 CSP 只能比 TS 页多 script-src 的 'wasm-unsafe-eval'")
+    // r15：TS 两份宿主页都已删除，原「hm-ui 页只比 TS 页多 script-src 的 'wasm-unsafe-eval'」改为直接核这一项在位
+    //（再追加一次不变 = 已有；WebAssembly 编译所需）
+    let with_wasm = csp_add_token(&ui_csp, "script-src", "'wasm-unsafe-eval'")?;
+    ensure(ui_csp == with_wasm, || {
+        format!(
+            "{HM_UI_INDEX_SRC} 的 CSP 的 script-src 缺 'wasm-unsafe-eval'（WebAssembly 编译所需）"
+        )
     })?;
     let host_csp = opt(opt(prop(conf, "app")?, "security"), "csp");
     ensure(
@@ -808,18 +563,18 @@ fn check_hm_ui_dist(root: &str, ui_csp: &str) -> crate::Result<()> {
         )
     })?;
     check_package_files(&dist, &html)?;
-    // r14-ovl-trial：悬浮层试用页（stage 装到 dist/tauri 根，overlayEngine = "wasm" 时悬浮层 / 面板窗载它）
-    let overlay_page = join(&dist, OVERLAY_PAGE_WASM);
+    // 悬浮层页（stage 装到 dist/tauri 根，悬浮层 / 独立面板窗载它；r15 起是唯一的悬浮层页）
+    let overlay_page = join(&dist, OVERLAY_PAGE);
     ensure(exists(&overlay_page), || {
         format!(
-            "缺 {HM_UI_DIST}/{OVERLAY_PAGE_WASM}（hm-ui 悬浮层页，index.html 的 copy-file 拷进 dist）——先跑 npm run build:ui"
+            "缺 {HM_UI_DIST}/{OVERLAY_PAGE}（hm-ui 悬浮层页，index.html 的 copy-file 拷进 dist）——先跑 npm run build:ui"
         )
     })?;
     let overlay_html = read(&overlay_page)?;
     let problems = hm_ui_page_problems(&overlay_html, &in_dist, Some(ui_csp), HmUiEntry::Overlay);
     ensure(problems.is_empty(), || {
         format!(
-            "hm-ui 悬浮层页自检（{HM_UI_DIST}/{OVERLAY_PAGE_WASM}）:\n  {}",
+            "hm-ui 悬浮层页自检（{HM_UI_DIST}/{OVERLAY_PAGE}）:\n  {}",
             problems.join("\n  ")
         )
     })?;
@@ -943,76 +698,8 @@ mod tests {
         assert_eq!(relative("/r", "/r/data/a.json"), "data/a.json");
         assert_eq!(relative("/r/s", "/r/x/y"), "../x/y");
         assert_eq!(relative("/r", "/r"), "");
-        assert_eq!(dirname("/r/a.js"), "/r");
-        assert_eq!(dirname("/a"), "/");
-        assert_eq!(dirname("a"), ".");
         assert_eq!(root_str(Path::new("/r/")), "/r");
         assert_eq!(root_str(Path::new("/")), "/");
-    }
-
-    /// 平移 buildManifest.test.ts「E-03：两棵构建树覆盖全部 tsconfig 输出，.d.ts 不产 .js」。
-    #[test]
-    fn build_trees_and_expected_products_follow_js() {
-        let shape: Vec<(&str, bool)> = BUILD_TREES.iter().map(|t| (t.out, t.esm)).collect();
-        assert_eq!(shape, [("dist/shared", true), ("dist/renderer/js", true)]);
-        let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
-        let shared = &BUILD_TREES[0];
-        assert_eq!(
-            expected_products(shared, &s(&["format.ts", "env.d.ts", "notes.md"])),
-            ["format.js"]
-        );
-        assert_eq!(
-            expected_products(shared, &s(&["generated/AppState.ts", "types.ts"])),
-            ["types.js"]
-        );
-        let renderer = &BUILD_TREES[1];
-        assert_eq!(
-            expected_products(renderer, &s(&["app.ts", "types.d.ts", "generated/x.ts"])),
-            ["app.js", "generated/x.js"]
-        );
-    }
-
-    /// 平移 buildManifest.test.ts「E-03：相对 import 抽取…；CJS 树兜底、ESM 树不兜底」（posix 那一半）。
-    #[test]
-    fn import_specifiers_and_resolution_follow_js() {
-        let src = [
-            r#"const a = require("./tracker");"#,
-            "const b = require('../shared/format.js');",
-            "import { x } from './hs/powerLog.js';",
-            "import './side-effect.js';",
-            "const c = await import('./lazy');",
-            "const notImport = path.join(__dirname, './bgSimPro.worker.js');",
-            "const external = require('electron');",
-        ]
-        .join("\n");
-        assert_eq!(
-            import_specifiers(&src),
-            [
-                "./tracker",
-                "../shared/format.js",
-                "./hs/powerLog.js",
-                "./side-effect.js",
-                "./lazy"
-            ]
-        );
-        let files = ["/d/tracker.js", "/d/lazy/index.js", "/shared/format.js"];
-        let has = |p: &str| files.contains(&p);
-        let r = |spec: &str, esm: bool| resolve_relative_import("/d", spec, &has, esm);
-        assert_eq!(r("./tracker", false).as_deref(), Some("/d/tracker.js"));
-        assert_eq!(r("./lazy", false).as_deref(), Some("/d/lazy/index.js"));
-        assert_eq!(
-            r("../shared/format.js", false).as_deref(),
-            Some("/shared/format.js")
-        );
-        assert_eq!(r("./missing", false), None);
-        // ESM 树：没有扩展名补全、没有目录 index
-        assert_eq!(r("./tracker", true), None);
-        assert_eq!(r("./lazy", true), None);
-        assert_eq!(r("./tracker.js", true).as_deref(), Some("/d/tracker.js"));
-        assert_eq!(
-            r("../shared/format.js", true).as_deref(),
-            Some("/shared/format.js")
-        );
     }
 
     /// 平移 mainWindowSwitch.test.ts ⑤ 的 cspAddToken 三条。
@@ -1183,14 +870,14 @@ mod tests {
         );
     }
 
-    /// 仓库里的三份 CSP 同源（平移 tauriBridge.test.ts D1-19 与 overlayEngineTrial.test.ts 的仓库断言；r15 起 TS 一侧
-    /// 是悬浮层页）。
+    /// 仓库里的 CSP 同源（平移 tauriBridge.test.ts D1-19 与 overlayEngineTrial.test.ts 的仓库断言；r15 起 TS 两份宿主页
+    /// 都已删除，只剩 hm-ui 两页与宿主 CSP）。
     #[test]
     fn repo_csps_are_one_source() {
-        let ts = main_window::csp_of(&repo_text(TS_PAGE_SRC)).unwrap();
+        // r15：TS 两份宿主页都已删除，「hm-ui 页只比 TS 页多 'wasm-unsafe-eval'」改为直接核 script-src 已带它
         let ui = ui_csp();
         assert_eq!(
-            csp_add_token(&ts, "script-src", "'wasm-unsafe-eval'").unwrap(),
+            csp_add_token(&ui, "script-src", "'wasm-unsafe-eval'").unwrap(),
             ui
         );
         let conf: Value = serde_json::from_str(&repo_text(main_window::TAURI_CONF)).unwrap();
@@ -1226,7 +913,7 @@ mod tests {
         assert_eq!(bundled_path_of(&resources, "fixtures/x.json"), None);
     }
 
-    /// 一棵能过全部检查的最小树：仓库的真源文件 + 假的 TS 产物树与 hm-ui 产物。
+    /// 一棵能过全部检查的最小树：仓库的真源文件 + 假的 hm-ui 产物。
     fn minimal_tree(dir: &str) {
         let real = real_root();
         let conf: Value = serde_json::from_str(&repo_text(main_window::TAURI_CONF)).unwrap();
@@ -1242,7 +929,6 @@ mod tests {
             "NOTICE",
             notices::THIRD_PARTY_NOTICES,
             main_window::TAURI_CONF,
-            TS_PAGE_SRC,
             HM_UI_INDEX_SRC,
             HM_UI_OVERLAY_SRC,
         ]
@@ -1255,46 +941,7 @@ mod tests {
         for rel in &files {
             put(dir, rel, &fs::read(join(&real, rel)).unwrap());
         }
-        for rel in [
-            "src/shared/i18n.ts",
-            "src/shared/contract/types.ts",
-            "src/shared/env.d.ts",
-            "src/shared/generated/AppState.ts",
-            "src/renderer/src/overlay.entry.ts",
-            "src/renderer/src/overlay.ts",
-            "src/renderer/src/types.d.ts",
-        ] {
-            put(dir, rel, b"export {};\n");
-        }
-        // r15：TS 树只剩悬浮层（没有 TS 主窗页与主窗专用样式表）
-        put(
-            dir,
-            "dist/renderer/overlay.html",
-            &fs::read(join(&real, TS_PAGE_SRC)).unwrap(),
-        );
-        for (rel, body) in [
-            (
-                "dist/renderer/js/overlay.entry.js",
-                "import { mount } from './overlay.js';\nmount();\n",
-            ),
-            (
-                "dist/renderer/js/overlay.js",
-                "export const mount = () => import('../../shared/i18n.js');\n",
-            ),
-            ("dist/renderer/styles/tokens.css", ":root{}"),
-            ("dist/renderer/styles/components-overlay.css", ":root{}"),
-            ("dist/renderer/styles/overlay.css", ":root{}"),
-            ("dist/shared/package.json", "{\"type\":\"module\"}\n"),
-            (
-                "dist/shared/i18n.js",
-                "export * from './contract/types.js';\nexport const t = 1;\n",
-            ),
-            ("dist/shared/i18n.d.ts", "export declare const t: number;\n"),
-            ("dist/shared/i18n.js.map", "{}"),
-            ("dist/shared/contract/types.js", "export const TYPES = 1;\n"),
-        ] {
-            put(dir, rel, body.as_bytes());
-        }
+        // r15：TS 两窗都已删除，TS 产物树不再核（verify 第 6 节整节删除），最小树里只放 hm-ui 产物
         let dist = |rel: &str| format!("{HM_UI_DIST}/{rel}");
         put(dir, &dist("index.html"), minified(&ui_csp()).as_bytes());
         put(
@@ -1321,8 +968,8 @@ mod tests {
         }
     }
 
-    /// 端到端：最小树通过；缺产物 / 僵尸产物 / TS 主窗页回到 TS 树 / 解析不到的 import / 内联脚本 / 缺悬浮层页 /
-    /// 悬浮层包缺 wasm / 胶水 JS 没有缺省导出 / 主窗 url 写回 TS 主窗逐一报出（r15 起没有不看 hm-ui 产物的分支）。
+    /// 端到端：最小树通过；内联脚本 / 缺悬浮层页 / 悬浮层包缺 wasm / 胶水 JS 没有缺省导出 / 主窗 url 写回 TS 主窗逐一
+    /// 报出（r15 起没有不看 hm-ui 产物的分支；TS 产物树那几节随 TS 两窗删除）。
     #[test]
     fn verify_end_to_end_on_a_minimal_tree() {
         let tmp = TempDir::new("verify-e2e");
@@ -1332,40 +979,6 @@ mod tests {
         assert_eq!(run(&root), Ok(()));
         let err = |root: &str| verify(root).unwrap_err().to_string();
         let path = |rel: &str| PathBuf::from(join(&root, rel));
-
-        fs::rename(path("dist/renderer/js/overlay.js"), path("overlay.js.bak")).unwrap();
-        assert_eq!(
-            err(&root),
-            "dist/renderer/js 缺少源文件对应的产物: overlay.js"
-        );
-        fs::rename(path("overlay.js.bak"), path("dist/renderer/js/overlay.js")).unwrap();
-
-        put(&root, "dist/shared/stale.js", b"");
-        assert_eq!(
-            err(&root),
-            "dist/shared 存在无源文件的僵尸产物（测试 / 已删模块残留）: stale.js"
-        );
-        fs::remove_file(path("dist/shared/stale.js")).unwrap();
-
-        // r15：TS 主窗页 / 主窗专用样式表回到 TS 树即红
-        put(&root, "dist/renderer/styles/main.css", b":root{}");
-        assert_eq!(
-            err(&root),
-            "dist/renderer/styles/main.css 不该再出现在 TS 树里（TS 主窗 r15 已删）"
-        );
-        fs::remove_file(path("dist/renderer/styles/main.css")).unwrap();
-
-        let overlay_js = fs::read_to_string(path("dist/renderer/js/overlay.js")).unwrap();
-        put(
-            &root,
-            "dist/renderer/js/overlay.js",
-            format!("{overlay_js}import './gone';\n").as_bytes(),
-        );
-        assert_eq!(
-            err(&root),
-            format!("产物相对 import 无法解析: dist/renderer/js/overlay.js -> ./gone{ESM_HINT}")
-        );
-        put(&root, "dist/renderer/js/overlay.js", overlay_js.as_bytes());
 
         let index = fs::read_to_string(path("crates/hm-ui/dist/index.html")).unwrap();
         let inline = index.replace("</head>", "<script>alert(1)</script></head>");
@@ -1439,61 +1052,28 @@ mod tests {
             js_consts::string_list(&js, "RUNTIME_RESOURCES"),
             RUNTIME_RESOURCES
         );
-        let html_entry: Vec<&str> = HTML_ENTRY.iter().flat_map(|(a, b)| [*a, *b]).collect();
-        assert_eq!(js_consts::string_list(&js, "HTML_ENTRY"), html_entry);
-        for (rel, description) in KEY_ENTRIES {
-            assert!(js.contains(&format!("'{rel}'")), "关键入口变了：{rel}");
+        // r15：TS 产物树那几节（结构 / 关键入口 / 相对 import / 宿主页入口）随 TS 两窗删除，JS 里也不再有
+        for gone in ["BUILD_TREES", "HTML_ENTRY", "tsCsp", "buildTree.mjs"] {
             assert!(
-                js.contains(&format!("'{description}'")),
-                "关键入口称呼变了：{description}"
+                !js.contains(gone),
+                "verify-production-build.mjs 又出现了 TS 产物树一节：{gone}"
             );
         }
-        for rel in REMOVED_TS_MAIN {
-            assert!(
-                js.contains(&format!("  '{rel}',\n")),
-                "r15 反证清单变了：{rel}"
-            );
-        }
-        assert!(js.contains(&format!("const tsCsp = cspOf(read('{TS_PAGE_SRC}'));")));
         assert!(js.contains("for (const locale of ['zhCN', 'enUS'])"));
         assert!(js.contains("for (const file of ['LICENSE', 'NOTICE', THIRD_PARTY_NOTICES])"));
         for needle in [
             r#"/NSIS_HOOK_POSTUNINSTALL[\s\S]*\$DeleteAppDataCheckboxState[\s\S]*RmDir \/r "\$APPDATA\\HearthMate"/"#,
-            r"html.matchAll(/<script\b[^>]*>/gi)",
-            r#"/(?:^|\s)src=["']([^"']+)["']/i.exec(tag[0])"#,
-            r#"/type=["']module["']/i"#,
             r"/\bexport\s*\{[^}]*\bas default\b/",
-            "cspAddToken(tsCsp, 'script-src', \"'wasm-unsafe-eval'\")",
-            "'（ESM 树：说明符必须带扩展名、原样存在）'",
+            "cspAddToken(uiCsp, 'script-src', \"'wasm-unsafe-eval'\")",
+            "`${HM_UI_INDEX_SRC} 的 CSP 的 script-src 缺 'wasm-unsafe-eval'（WebAssembly 编译所需）`",
+            "`${HM_UI_INDEX_SRC} 要有 CSP meta`",
             "'production build manifest verified（主窗 WASM）'",
-            "`${relativePath} 不该再出现在 TS 树里（TS 主窗 r15 已删）`",
             "\nassertMainPage(mainWindowUrl(tauriConf));\n",
-            "`src/renderer/overlay.html 与 ${HM_UI_INDEX_SRC} 都要有 CSP meta`",
-            "`${tree.out} 产物数 ${actual.size} != 源文件数 ${expected.size}`",
-            "`hm-ui 悬浮层页自检（${HM_UI_DIST}/${OVERLAY_PAGE_WASM}）:\\n  ${overlayProblems.join('\\n  ')}`",
+            "`hm-ui 悬浮层页自检（${HM_UI_DIST}/${OVERLAY_PAGE}）:\\n  ${overlayProblems.join('\\n  ')}`",
             "`${refs.boot.wasm} 不是 WebAssembly 模块（文件头应为 \\\\0asm）`",
         ] {
             assert!(js.contains(needle), "verify-production-build.mjs 变了：{needle}");
         }
-
-        let tree = js_consts::script("lib/buildTree.mjs");
-        let shared = &BUILD_TREES[0];
-        assert!(tree.contains(&format!(
-            "src: '{}',\n    out: '{}',\n    esm: {},\n    exclude: (rel) => rel.startsWith('{}'),",
-            shared.src,
-            shared.out,
-            shared.esm,
-            shared.exclude.unwrap()
-        )));
-        let renderer = &BUILD_TREES[1];
-        assert!(renderer.exclude.is_none());
-        assert!(tree.contains(&format!(
-            "{{ src: '{}', out: '{}', esm: {} }},",
-            renderer.src, renderer.out, renderer.esm
-        )));
-        assert!(tree.contains(
-            r#"/(?:\bfrom\s*|\bimport\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)['"](\.{1,2}\/[^'"]*)['"]/g;"#
-        ));
 
         let lib = js_consts::script("lib/mainWindow.mjs");
         assert_eq!(js_consts::string(&lib, "HM_UI_INDEX_SRC"), HM_UI_INDEX_SRC);
@@ -1501,10 +1081,7 @@ mod tests {
             js_consts::string(&lib, "HM_UI_OVERLAY_SRC"),
             HM_UI_OVERLAY_SRC
         );
-        assert_eq!(
-            js_consts::string(&lib, "OVERLAY_PAGE_WASM"),
-            OVERLAY_PAGE_WASM
-        );
+        assert_eq!(js_consts::string(&lib, "OVERLAY_PAGE"), OVERLAY_PAGE);
         // HM_UI_OVERLAY_REQUIRED / *_JS_RE / *_WASM_RE 与 JS 同值由 main_window 的 constants_match_js 锁
         for needle in [
             r"['src', refs.boot.src, /(^|\/)boot\.js$/]",

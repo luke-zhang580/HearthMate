@@ -17,11 +17,13 @@
  * 所以每个安装包预计 **+0.9～1.2 MB**；fixtures / samples / locales 不装配（stage 的 HM_UI_SKIP）。离 40 MiB 总闸仍有一倍
  * 以上余量，上限与基线规则不变；首批 WASM 主窗出包后照常把实测回填 installer-size-baseline.json。
  *
- * r14-ovl-trial：hm-ui 悬浮层页 `overlay.html` 与悬浮层包（`hm-ui-overlay_bg.wasm` + 胶水 JS）也随包（隐藏设置键
+ * r14-ovl-trial：hm-ui 悬浮层页 `overlay.html` 与悬浮层包（`hm-ui-overlay_bg.wasm` + 胶水 JS）也随包（当时供隐藏设置键
  * `overlayEngine = "wasm"` 的真机试用；样式表 / 图标 / 纹理与主窗共用，不重复）。悬浮层包 gz 上限 580 000 B（批 4 + 5 估算
- * 约 477～572 KB，见 crates/hm-ui/size-budget.json），brotli 内嵌后约 0.75–0.85 倍，胶水 JS 与页面再加约 0.02 MB →
- * 每个安装包再 **+0.4～0.5 MB**（合计较 r12 约 +1.3～1.7 MB）。TS 悬浮层仍随包，切发布后随 TS 一起删时回收。
- * 只在试用构建里装的替代做法见 impl/r14/reports/r14-ovl-trial.md（交编排者定）；常量与基线规则不变。
+ * 约 477～572 KB，fix14-compile 实测约 823 KB，上调待 U2，见 crates/hm-ui/size-budget.json），brotli 内嵌后约
+ * 0.75–0.85 倍，胶水 JS 与页面再加约 0.02 MB → 每个安装包再 **+0.4～0.7 MB**（合计较 r12 约 +1.3～1.9 MB）。
+ * r15（U1 一步到位）删 TS 悬浮层：`renderer/overlay.html`（约 73 KB，含内联 sprite）、悬浮层专用 29 个 TS 模块的 JS
+ * 产物（源码约 0.42 MB，tsc 产物同量级）与 TS 树里的悬浮层两张样式表（约 110 KB）不再随包，原始体积约 −0.6 MB、brotli
+ * 后约 −0.1～0.15 MB（粗估，以出包实测为准）；常量与基线规则不变。
  *
  * r15 删 TS 主窗：TS 树少了主窗页与 52 个模块（源码约 0.88 MB，gzip 约 0.26 MB，tsc 产物去类型后更小）与主窗两张样式表
  * 的副本（约 0.12 MB），安装包相对 r14 估计再少约 0.2～0.3 MB；上限与基线规则不变。

@@ -45,19 +45,21 @@ export const TEST_ROOT = '.test-dist/test';
  *   - **下限落后实测 10% 以上本身即红**（`STALE_RATIO`）：用例涨了而常量没跟，门禁直接报出该调到
  *     多少，不再靠下一轮审阅发现。合并后超出时按报错把 `MEASURED` 与两个下限回写到新实测。
  * 调低必须是一次有意的、写进提交信息的决定。
+ *
+ * r15-prep-stack（r15-rebase-main 删 TS 主窗 + r15-del-ovl-ts 删 TS 悬浮层，叠在一起）：src/test 剩 44 个 *.test.ts，
+ * 词法计数（顶层 test + 子用例）约 409，按 int/r13 实测 / 词法之比（1066 / 1038）估约 420 个用例。下面是**预期值，待编排者
+ * 实测回写**（实测落在 399～443 之间时 IR2-B-11 两条都不红，超出就按报错回写）。整份脚本随 r15-de-npm 删除，「防零匹配
+ * 假绿」由 `cargo xtask min-tests` 接替。
  */
-// r15（删 TS 主窗，r15-rebase-main）：下面是**预期值，待编排者实测回写**——删 41 个主窗用例文件、收窄 21 个，
-// src/test 剩 102 个 *.test.ts；用例数按 int/r13 实测 1066 减去词法计数之差（1038 → 695）估约 720。
-// 门禁实测后按 IR2-B-11 的报错把 MEASURED 与两个下限回写成实数（实测落在 684～761 之间时不红）。
 export const MEASURED = Object.freeze({
-  files: 102,
-  tests: 720,
-  at: 'r15-rebase-main 预期值（102 个文件 / 约 720 个用例，词法估算），待编排者实测回写',
+  files: 44,
+  tests: 420,
+  at: 'r15-prep-stack 预期值（44 个文件 / 约 420 个用例，词法估算），待编排者实测回写',
 });
 export const FLOOR_RATIO = 0.95;
 export const STALE_RATIO = 0.9;
-export const MIN_TEST_FILES = 96;
-export const MIN_TESTS = 684;
+export const MIN_TEST_FILES = 41;
+export const MIN_TESTS = 399;
 
 /**
  * 单个用例的超时上限（Q4）。node --test 的默认值是 Infinity：任一用例挂死（未 resolve 的

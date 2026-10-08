@@ -8,8 +8,8 @@
 # 不进 release.yml 的 ci-gate 清单：`src/test/ciWorkflows.test.ts` 的必需项清单只扫描
 # ci.yml / rust.yml 两个文件，本工作流刻意单开一个文件，不在扫描范围内，两头都不用为它改动。
 # 2026-10-07（r13 w3-switch）：主窗切到 WASM（hm-ui）。套件缺省开 tauri.conf.json 的主窗（出货的那个，现为
-# WASM 主窗 `index.html`），悬浮层几何五条照旧开 TS 的 `renderer/overlay.html`。r15 删掉 TS 主窗后不再有
-# `--main ts` 对照（主窗只有 WASM 一种）。设置页四条在 WASM 主窗上要宿主
+# WASM 主窗 `index.html`），悬浮层几何五条开 hm-ui 悬浮层页 `overlay.html`（r15 起唯一的悬浮层，TS 悬浮层已删）。r15 删掉
+# TS 主窗后不再有 `--main ts` 对照（主窗只有 WASM 一种）。设置页四条在 WASM 主窗上要宿主
 # `settings_ui_schema()` 的真实产出（环境变量 HM_SMOKE_SETTINGS_SCHEMA 指向 JSON），CI 没有这份夹具时记 SKIP（不算失败）。
 # r13 验收 P3：SKIP 不再静默——Summarize 对每条 SKIP 发一条 ::warning 注解，并在作业摘要顶部与「SKIP」一节单列
 #（CI 上设置页四条因此每次都会挂 4 条 warning，直到有人给 CI 配上 schema 夹具）。

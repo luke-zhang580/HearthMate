@@ -7,11 +7,10 @@
 //!
 //! 只移植了三个任务用到的部分（bin crate 里没人调用的 `pub` 会触发 `dead_code`）。报错文本照抄 JS 版。
 //!
-//! r14-ovl-trial（JS 95f96ee2）：主窗是 WASM 时 hm-ui 悬浮层页 [`OVERLAY_PAGE_WASM`] 与悬浮层包也随包（[`HM_UI_SKIP`]
-//! 去掉两条）；入口页自检按 [`HmUiEntry`] 分主窗 / 悬浮层两套口径（JS `HM_UI_PAGES`）。
-//!
-//! R13-X1（int/r13 c33cd5ec）：`ui-size` 也经 [`main_build`] 判开关，主窗为 TS（回退）时校验完预算即跳过体积门禁。
-//! int/r13 那份同名文件只移植了开关判定一段（本文件的子集，同名同形），合进 int/r14 时取本文件。
+//! r14-ovl-trial（JS 95f96ee2）起 hm-ui 悬浮层页 [`OVERLAY_PAGE`] 与悬浮层包随包（[`HM_UI_SKIP`] 去掉两条）；入口页自检按
+//! [`HmUiEntry`] 分主窗 / 悬浮层两套口径（JS `HM_UI_PAGES`）。r15（U1 一步到位）删 TS 悬浮层与试用开关 `overlayEngine`：
+//! [`OVERLAY_PAGE`] 是悬浮层 / 独立面板唯一的页；连同 r15 删掉的 TS 主窗，frontendDist 里只剩 hm-ui 产物，build-ui 恒构建、
+//! stage 恒装配、verify 恒核对。
 
 use std::path::Path;
 
@@ -29,11 +28,9 @@ pub const MAIN_PAGE: &str = "index.html";
 /// r15 已删除的 TS 主窗页（相对 frontendDist；`REMOVED_TS_MAIN_PAGE`）：只用来把「一行回退」的旧写法报成可读的错，
 /// 以及 stage / verify 反证 TS 树里没有它。
 pub const REMOVED_TS_MAIN_PAGE: &str = "renderer/index.html";
-/// 悬浮层 / 独立面板页（相对 frontendDist；出货仍是 TS，同 `windows.rs` 的 `OVERLAY_PAGE`）。
-pub const OVERLAY_PAGE: &str = "renderer/overlay.html";
-/// r14 悬浮层试用页（相对 frontendDist 根；同 `windows.rs` 的 `OVERLAY_PAGE_WASM`）：hm-ui 的 `overlay.html`，只在设置
-/// `overlayEngine = "wasm"` 时由悬浮层 / 面板窗加载。与 TS 的 `renderer/overlay.html` 不同名，装配不会互相覆盖。
-pub const OVERLAY_PAGE_WASM: &str = "overlay.html";
+/// 悬浮层 / 独立面板页（相对 frontendDist 根；同 `windows.rs` 的 `OVERLAY_PAGE`）：hm-ui 的 `overlay.html`，面板窗拼
+/// `?panel=…`。r15 起是唯一的悬浮层页（TS 的 `renderer/overlay.html` 已删，r14 时它是本常量的值）。
+pub const OVERLAY_PAGE: &str = "overlay.html";
 /// hm-ui crate 与它的 trunk 产物目录（相对仓库根）。
 pub const HM_UI_DIR: &str = "crates/hm-ui";
 pub const HM_UI_DIST: &str = "crates/hm-ui/dist";
@@ -96,8 +93,8 @@ pub fn main_page(root: &Path) -> crate::Result<&'static str> {
 /// hm-ui 产物里**不进** frontendDist 的路径（相对 `crates/hm-ui/dist`，`/` 分隔）：（正则, 原因）。
 /// 正则与 JS 版 `HM_UI_SKIP` 的源码相同（只是 `\/` 写成 `/`）。
 ///
-/// r14-ovl-trial：悬浮层页 `overlay.html` 与悬浮层包 `hm-ui-overlay.js` / `hm-ui-overlay_bg.wasm` 从本表移出、随包
-/// （r13 时它们是没有窗口加载的 PoC）。改回「不随包」要同时把 JS 版的两条加回来、并拿掉两边 stage 的悬浮层页自检。
+/// 悬浮层页 `overlay.html` 与悬浮层包 `hm-ui-overlay.js` / `hm-ui-overlay_bg.wasm` 不在本表里：r14 起随包，r15 起是唯一的
+/// 悬浮层，缺了悬浮层 / 独立面板窗即白屏——两边 stage / verify 的悬浮层页自检缺页即红。
 const HM_UI_SKIP: [(&str, &str); 4] = [
     (r"(^|/)\.", "隐藏文件 / trunk 中断后残留的 .stage"),
     (
@@ -148,7 +145,7 @@ pub const HM_UI_REQUIRED: [(&str, &str); 5] = [
     ),
 ];
 
-/// 悬浮层页（[`OVERLAY_PAGE_WASM`]）运行期按相对路径取的文件（相对页面目录，即 frontendDist 根）：（路径, 用途）。
+/// 悬浮层页（[`OVERLAY_PAGE`]）运行期按相对路径取的文件（相对页面目录，即 frontendDist 根）：（路径, 用途）。
 /// 悬浮层三张样式表由 `boot.rs` 的 `Page::Overlay` 按页插入（与主窗三张互斥）；图标与内置纹理同主窗。
 pub const HM_UI_OVERLAY_REQUIRED: [(&str, &str); 5] = [
     ("styles/tokens.css", "设计令牌（boot.rs 插入）"),
@@ -332,7 +329,7 @@ const BOOT_JS_RE: &str = r"(^|/)boot\.js$";
 pub enum HmUiEntry {
     /// 主窗页 [`MAIN_PAGE`]
     Main,
-    /// r14 悬浮层试用页 [`OVERLAY_PAGE_WASM`]
+    /// 悬浮层页 [`OVERLAY_PAGE`]
     Overlay,
 }
 
@@ -785,7 +782,6 @@ mod tests {
             ("MAIN_PAGE", MAIN_PAGE),
             ("REMOVED_TS_MAIN_PAGE", REMOVED_TS_MAIN_PAGE),
             ("OVERLAY_PAGE", OVERLAY_PAGE),
-            ("OVERLAY_PAGE_WASM", OVERLAY_PAGE_WASM),
             ("HM_UI_DIR", HM_UI_DIR),
             ("HM_UI_DIST", HM_UI_DIST),
             ("HM_UI_INDEX_SRC", HM_UI_INDEX_SRC),
