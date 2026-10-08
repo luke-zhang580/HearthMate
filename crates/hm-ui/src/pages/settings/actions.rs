@@ -1463,6 +1463,7 @@ async fn pick_image(env: SettingsCtx, btn: web_sys::Element) {
             toast_saved(tr);
         }
         Ok(IpcReply::Failed(refused)) => {
+            super::skin::report_skin_refusal(PICK_IMAGE, refused.error.as_deref());
             let code = refused.error.unwrap_or_default();
             if code != "cancel" {
                 feedback::toast(ToastKind::Err, image_err(&dict, &code));
@@ -1489,7 +1490,10 @@ async fn remove_image(env: SettingsCtx, btn: web_sys::Element) {
             feedback::toast(ToastKind::Ok, dict.text_or("toast.cleared", "Cleared"));
             return;
         }
-        Ok(reply) => reply.error.unwrap_or_else(|| "imageFailed".to_owned()),
+        Ok(reply) => {
+            super::skin::report_skin_refusal(REMOVE_IMAGE, reply.error.as_deref());
+            reply.error.unwrap_or_else(|| "imageFailed".to_owned())
+        }
         Err(err) => {
             bridge::report_error(REMOVE_IMAGE, &err);
             "imageFailed".to_owned()
@@ -2032,7 +2036,8 @@ mod tests {
             );
         }
         let actions = include_str!("actions.rs");
-        assert!(actions.contains("restore_snapshot(env, SettingsSnapshotKind::Mode)"));
+        let prod = actions.split("#[cfg(test)]").next().unwrap_or(actions);
+        assert!(prod.contains("restore_snapshot(env, SettingsSnapshotKind::Mode)"));
         let gallery = include_str!("skin/gallery.rs");
         assert!(gallery.contains("actions::restore_snapshot(env, SettingsSnapshotKind::Skin)"));
         assert!(

@@ -64,6 +64,7 @@ use super::{use_settings, SettingsCtx};
 use crate::bridge::{self, BridgeError};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::{I18n, Tr};
+use crate::pages::status_page::report_refused;
 use crate::pages::{js_num, wire};
 
 /* ───────────────────────── 组件 ───────────────────────── */
@@ -601,15 +602,31 @@ fn id_args(id: &str) -> Value {
     Value::Object(args)
 }
 
-/// 皮肤 IPC 的回包：失败信封与 IPC 本身失败都按失败（TS `skinCall` 回 `null` / `!res.ok`）；IPC 本身失败另落主进程日志。
+/// 皮肤 IPC 的回包：失败信封与 IPC 本身失败都按失败（TS `skinCall` 回 `null` / `!res.ok`），两者都落宿主日志。
 fn reply_data<T>(name: &str, res: Result<IpcReply<T>, BridgeError>) -> Option<T> {
     match res {
         Ok(IpcReply::Data(data)) => Some(data),
-        Ok(IpcReply::Failed(_)) => None,
+        Ok(IpcReply::Failed(refused)) => {
+            report_skin_refusal(name, refused.error.as_deref());
+            None
+        }
         Err(err) => {
             bridge::report_error(name, &err);
             None
         }
+    }
+}
+
+/// 失败信封算不算要落日志的失败：用户取消（`cancel`）不算。
+fn is_refusal(code: Option<&str>) -> bool {
+    code != Some("cancel")
+}
+
+/// 皮肤 IPC 的失败信封（`{ ok: false, error }`）落宿主日志（NEW-hmui-b2-01 口径，与热键 / 计数器写入同一条 `renderer_log`；
+/// LOG-r12 §6.2 P4 counters-skin NEW-04：此前只回 `None` / 只弹 toast，诊断包里看不出宿主拒了什么）。用户取消不落。
+pub(super) fn report_skin_refusal(name: &str, code: Option<&str>) {
+    if is_refusal(code) {
+        report_refused(name, code);
     }
 }
 
@@ -934,5 +951,44 @@ mod tests {
         let host = hm_contract::skin::skin_frame_vm(&ss, 0.9);
         assert_eq!(live.vm, host.main);
         assert!(live.errors.is_empty());
+    }
+
+    /// LOG-r12 §6.2 P4（counters-skin NEW-04）：皮肤 IPC 的失败信封落宿主日志，与热键 / 计数器写入同口径（用户取消不算失败）；
+    /// 各调用点都接上——`reply_data`（预设列表 / 选用 / 改名 / 另存）、删除预设、导入 / 导出、选图 / 移除底图。
+    #[test]
+    fn skin_ipc_refusals_reach_the_host_log() {
+        assert!(is_refusal(Some("write")));
+        assert!(is_refusal(Some("baddata")));
+        assert!(is_refusal(None));
+        assert!(!is_refusal(Some("cancel")), "用户取消不落日志");
+        // 只看生产代码（本用例自己的字面量不算）
+        let prod = |src: &'static str| src.split("#[cfg(test)]").next().unwrap_or(src);
+        let skin = prod(include_str!("skin.rs"));
+        assert!(!skin.contains("Ok(IpcReply::Failed(_)) => None"));
+        assert!(skin.contains("report_skin_refusal(name, refused.error.as_deref())"));
+        for (file, src, names) in [
+            (
+                "skin/gallery.rs",
+                include_str!("skin/gallery.rs"),
+                &["DELETE_PRESET"][..],
+            ),
+            (
+                "skin/advanced.rs",
+                include_str!("skin/advanced.rs"),
+                &["IMPORT", "EXPORT"][..],
+            ),
+            (
+                "actions.rs",
+                include_str!("actions.rs"),
+                &["PICK_IMAGE", "REMOVE_IMAGE"][..],
+            ),
+        ] {
+            for name in names {
+                assert!(
+                    prod(src).contains(&format!("report_skin_refusal({name}, ")),
+                    "{file}：{name} 的失败信封没落日志"
+                );
+            }
+        }
     }
 }

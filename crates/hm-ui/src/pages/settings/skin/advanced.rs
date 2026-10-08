@@ -22,8 +22,9 @@ use wasm_bindgen::JsCast;
 use super::{
     apply_live, closest, document, event_element, forget_live, install_live_notes, issue_text,
     js_pretty, msg_text, note_host_issues, notes_of, payload_args, prompt_name, reload_presets,
-    reply_data, select_user_preset, set_notes, show_msg, skin_json_text, skin_settings_map,
-    skin_snapshot, sto, with_busy, with_settings, LiveSig, MsgText, SettingsCtx, Tone,
+    reply_data, report_skin_refusal, select_user_preset, set_notes, show_msg, skin_json_text,
+    skin_settings_map, skin_snapshot, sto, with_busy, with_settings, LiveSig, MsgText, SettingsCtx,
+    Tone,
 };
 use crate::bridge;
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
@@ -301,6 +302,7 @@ async fn import(env: SettingsCtx) {
     let reply = match res {
         Ok(IpcReply::Data(reply)) => reply,
         Ok(IpcReply::Failed(failed)) => {
+            report_skin_refusal(IMPORT, failed.error.as_deref());
             // `baddata` 是文件形状不对（扩展名 / 超长 / 不是 JSON / 顶层不是对象），`cancel` 静默，其余是读文件失败
             match failed.error.as_deref() {
                 Some("cancel") => {}
@@ -374,7 +376,10 @@ async fn export(env: SettingsCtx) {
     match res {
         Ok(reply) if reply.ok => toast(ToastKind::Ok, d.text_or("toast.exported", "Exported")),
         Ok(reply) if reply.error.as_deref() == Some("cancel") => {}
-        Ok(_) => toast(ToastKind::Err, d.text("skin.err.export")),
+        Ok(reply) => {
+            report_skin_refusal(EXPORT, reply.error.as_deref());
+            toast(ToastKind::Err, d.text("skin.err.export"));
+        }
         Err(err) => {
             bridge::report_error(EXPORT, &err);
             toast(ToastKind::Err, d.text("skin.err.export"));

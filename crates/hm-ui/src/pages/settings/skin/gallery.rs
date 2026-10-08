@@ -26,8 +26,8 @@ use serde_json::{Map, Value};
 use super::super::dom::hl_owned;
 use super::{
     apply_live, closest, event_element, id_args, patch_skin, payload_args, prompt_name,
-    reload_presets, reply_data, select_user_preset, skin_snapshot, sto, with_settings, LiveSig,
-    SettingsCtx, SKIN_KEYS,
+    reload_presets, reply_data, report_skin_refusal, select_user_preset, skin_snapshot, sto,
+    with_settings, LiveSig, SettingsCtx, SKIN_KEYS,
 };
 use crate::bridge;
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
@@ -479,7 +479,12 @@ async fn remove_user_skin(tr: Tr, preset: UserSkinPreset) {
         .await
         .and_then(|v| bridge::decode_reply::<IpcResult>(DELETE_PRESET, &v));
     let deleted = match res {
-        Ok(reply) => reply.ok,
+        Ok(reply) => {
+            if !reply.ok {
+                report_skin_refusal(DELETE_PRESET, reply.error.as_deref());
+            }
+            reply.ok
+        }
         Err(err) => {
             bridge::report_error(DELETE_PRESET, &err);
             false
