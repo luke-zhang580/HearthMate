@@ -188,6 +188,10 @@ deck_panel_contract! {
         /// 底栏思考时间胶囊（`counter.think`，`{my}` / `{opp}` 为 `m:ss`）；设置关掉、局外无结算或局外双 0 时不给
         #[serde(skip_serializing_if = "Option::is_none")]
         pub think: Option<UiText>,
+        /// 回合行的「回合 N」（r14，TS `deck.ts` `renderTurnLine` 的 `turn` 档：`overlay.turn`，`{n}` = 游戏回合，日志
+        /// TURN 半回合已折算）：没有结算结果、对局中且 TURN > 0 时才给（TS `turnLineMode` 为 `turn`）；结算态与局外缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub turn_no: Option<UiText>,
     }
 }
 
@@ -234,5 +238,14 @@ mod tests {
         assert_eq!(v["labelTemplate"], true);
         let back: SessionPillRowVM = serde_json::from_value(v).expect("反序列化");
         assert_eq!(back, row);
+        // r14 追加的 turnNo：缺省不写出（上面 `{ alerts: [] }` 已锁），有值时往返不变
+        let panel = DeckPanelVM {
+            turn_no: Some(UiText::key("overlay.turn")),
+            ..DeckPanelVM::default()
+        };
+        let v = serde_json::to_value(&panel).expect("序列化");
+        assert_eq!(v["turnNo"]["key"], "overlay.turn");
+        let back: DeckPanelVM = serde_json::from_value(v).expect("反序列化");
+        assert_eq!(back, panel);
     }
 }

@@ -399,6 +399,8 @@ impl Tracker {
             history: None,
             // 本机「传说 → 组卡」表在 hm-app（WP-4D），由 `attach_arena_package_hints` 叠加
             arena_package_hints: None,
+            // 导入卡组行的概率列开关要读设置，由帧装配叠（`crate::deck_panel`，r14）
+            odds_column: None,
         }
     }
 

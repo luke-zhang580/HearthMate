@@ -1,7 +1,9 @@
 //! 我方 / 对手卡组导入与卡组库 CRUD（TS `mainIpcHandlers.registerDeckIpc`）。
 //!
 //! 卡组码编解码走 `hm_core::deckstring`，卡组分析走 `hm_data::cards::analysis`；
-//! 卡组库 CRUD 走 [`crate::stores::Stores::with_deck_lib`]（`hm_data::decklib::DeckLibrary`）。
+//! 卡组库 CRUD 走 [`crate::stores::Stores::with_deck_lib`]（`hm_data::decklib::DeckLibrary`）；存 / 改 / 删走
+//! [`crate::stores::Stores::with_deck_lib_mut`]（抬卡组库版本号，查表面据此重取 `DeckVM.libDeckId` 的数据源，r14），
+//! 成功后推一帧。
 //!
 //! | 通道 | 实现 |
 //! | --- | --- |
@@ -322,9 +324,19 @@ pub async fn deck_lib_save(
     payload: Option<Value>,
 ) -> Result<IpcResult, ()> {
     crate::ipc::blocking_reply(app, move |app| {
-        deck_lib_save_blocking(window, app.state::<AppContext>(), payload)
+        let reply = deck_lib_save_blocking(window, app.state::<AppContext>(), payload);
+        broadcast_on_lib_change(&app, &reply);
+        reply
     })
     .await
+}
+
+/// 卡组库改动成功后推一帧（r14）：`DeckVM.libDeckId`（悬浮层切换卡组弹层的「当前那套」）随库变，局外没有别的
+/// 帧时也要及时到达。存 / 改 / 删 / 存当前四条通道共用；失败（含越权、删不到）不推。
+fn broadcast_on_lib_change(app: &AppHandle, reply: &IpcResult) {
+    if reply.ok {
+        crate::app::broadcast(app);
+    }
 }
 
 fn deck_lib_save_blocking(
@@ -365,7 +377,7 @@ fn deck_lib_save_blocking(
         }),
         notes: parsed["notes"].as_str().map(str::to_owned),
     };
-    match stores.with_deck_lib(|lib| lib.save(&patch)) {
+    match stores.with_deck_lib_mut(|lib| lib.save(&patch)) {
         Ok(_) => IpcResult::success(),
         Err(e) => decklib_failure(&e),
     }
@@ -397,7 +409,9 @@ pub async fn deck_lib_update(
     payload: Option<Value>,
 ) -> Result<IpcResult, ()> {
     crate::ipc::blocking_reply(app, move |app| {
-        deck_lib_update_blocking(window, app.state::<AppContext>(), payload)
+        let reply = deck_lib_update_blocking(window, app.state::<AppContext>(), payload);
+        broadcast_on_lib_change(&app, &reply);
+        reply
     })
     .await
 }
@@ -427,7 +441,10 @@ fn deck_lib_update_blocking(
         }),
         notes: p.get("notes").and_then(Value::as_str).map(str::to_owned),
     };
-    match ctx.stores().with_deck_lib(|lib| lib.update(&id, &patch)) {
+    match ctx
+        .stores()
+        .with_deck_lib_mut(|lib| lib.update(&id, &patch))
+    {
         Ok(Some(_)) => IpcResult::success(),
         Ok(None) => IpcResult::failure("notfound"),
         Err(e) => decklib_failure(&e),
@@ -442,7 +459,9 @@ pub async fn deck_lib_delete(
     id: Option<Value>,
 ) -> Result<IpcResult, ()> {
     crate::ipc::blocking_reply(app, move |app| {
-        deck_lib_delete_blocking(window, app.state::<AppContext>(), id)
+        let reply = deck_lib_delete_blocking(window, app.state::<AppContext>(), id);
+        broadcast_on_lib_change(&app, &reply);
+        reply
     })
     .await
 }
@@ -457,7 +476,7 @@ fn deck_lib_delete_blocking(
     }
     let id = validate::parse_card_id(id.as_ref());
     // 删不到也是 `{ ok:false, error:null }`（TS `ipcOkFlag`），与其它错误码不同构
-    match ctx.stores().with_deck_lib(|lib| lib.remove(&id)) {
+    match ctx.stores().with_deck_lib_mut(|lib| lib.remove(&id)) {
         Ok(removed) => IpcResult::flag(removed),
         Err(e) => decklib_failure(&e),
     }
@@ -467,7 +486,9 @@ fn deck_lib_delete_blocking(
 #[tauri::command]
 pub async fn deck_lib_save_current(app: AppHandle, window: Window) -> Result<IpcResult, ()> {
     crate::ipc::blocking_reply(app, move |app| {
-        deck_lib_save_current_blocking(window, app.state::<AppContext>())
+        let reply = deck_lib_save_current_blocking(window, app.state::<AppContext>());
+        broadcast_on_lib_change(&app, &reply);
+        reply
     })
     .await
 }
@@ -513,7 +534,7 @@ fn deck_lib_save_current_blocking(window: Window, ctx: State<'_, AppContext>) ->
         tags: None,
         notes: None,
     };
-    match stores.with_deck_lib(|lib| lib.save(&patch)) {
+    match stores.with_deck_lib_mut(|lib| lib.save(&patch)) {
         Ok(_) => IpcResult::success(),
         Err(e) => decklib_failure(&e),
     }

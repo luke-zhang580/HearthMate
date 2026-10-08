@@ -23,6 +23,8 @@
 //! | `opp.ts` `oppHandCountText`、`buildOppHandSection` 的调度标签 | `handCount` / `mulligan` |
 //! | `opp.ts` `buildOppBody` 的区块显隐（`gravePanelVisible` / `oppDeckGuessVisible`）与 `inferred` | `sections` / `guessInferred` |
 //! | `overlayHud.ts` `secretSection` / `demoSecrets`（`secretsUseDemo`）、`overlayBoard.ts` `renderSecretCandidates` 的显示门与标题行 | `secrets` |
+//! | `opp.ts` `buildOppBody` 的「推算不可靠」告警、`oppIngestAlerts`（r14） | `alerts` / `ingestAlerts` |
+//! | `opp.ts` `buildOppBody` 牌库推测分节的 `sepTip`（r14） | `guessTip` |
 //!
 //! 逐行的文字拼装（卡名、`×N`、`#N`、图标、键值表提示的行序）留给渲染层：它们读的都是这里给好的语义字段。
 
@@ -30,13 +32,14 @@ pub use hm_contract::opp_panel::*;
 
 use serde_json::Value;
 
+use crate::deck_panel::{sort_alerts, IngestAlertFlags, PanelAlertVM};
 use crate::game_type::is_arena_type;
 use crate::jsfmt::js_to_fixed;
 use crate::tracker::game_round;
 use crate::types::{
     BoardMinionVM, CloudArchetypeStat, EffectKind, EffectVM, GameVM, GraveCardVM, GraveKind,
     GravePoolBadgeVM, GravePoolsVM, GraveVM, OppArchetypeVM, OppHandCardVM, OppHandOrigin, OppVM,
-    SecretCardVM, SecretVM, UiText,
+    SecretCardVM, SecretVM, StatusTone, UiText,
 };
 
 /* ─────────────────────────── 对手手牌（OppHandCardVM） ─────────────────────────── */
@@ -389,6 +392,8 @@ pub struct OppPanelInput<'a> {
     /// 构筑云统计切片（[`CloudSlice::from_cloud_json`]）；只在原型查到云端胜率时用
     pub slice: Option<CloudSlice<'a>>,
     pub flags: OppPanelFlags,
+    /// 「整局视图可能不可信」三条告警的判定输入（`IngestAlertFlags::of(game, hs)`，与卡组面板 / 战棋面板告警行同一份；r14）
+    pub ingest: IngestAlertFlags,
 }
 
 /// 本帧的对手面板（`AppState.oppPanel`）。纯函数：同输入同输出、不读时钟。
@@ -399,28 +404,97 @@ pub fn opp_panel_vm(input: &OppPanelInput<'_>) -> OppPanelVM {
     let (hand_count, mulligan) = hand_head(opp);
     let has_guess = opp.guess.as_ref().is_some_and(|g| !g.is_empty());
     let flags = input.flags;
+    let sections = OppPanelSectionsVM {
+        // 普通模式只回答「对手打出过什么」：奥秘候选搬去贴屏浮窗
+        secrets: flags.expert && flags.show_secrets,
+        // TS `gravePanelVisible`：墓地不是专家专属，普通模式（含「简洁」档）必显
+        grave: !flags.expert || flags.show_grave,
+        effects: flags.show_effects,
+        play_order: flags.show_play_order,
+        // TS `oppDeckGuessVisible`
+        guess: flags.show_opp_deck_guess && (opp.deck_imported || has_guess),
+    };
+    // WP-4A / F1-09：宿主给了逐张概率 = 这一段是推测，不让百分比冒充确定结论
+    let guess_inferred = !opp.deck_imported
+        && opp
+            .guess
+            .as_ref()
+            .is_some_and(|g| g.iter().any(|c| c.prob.is_some()));
     OppPanelVM {
         chips,
         sub_tip,
         hand_count,
         mulligan,
-        sections: OppPanelSectionsVM {
-            // 普通模式只回答「对手打出过什么」：奥秘候选搬去贴屏浮窗
-            secrets: flags.expert && flags.show_secrets,
-            // TS `gravePanelVisible`：墓地不是专家专属，普通模式（含「简洁」档）必显
-            grave: !flags.expert || flags.show_grave,
-            effects: flags.show_effects,
-            play_order: flags.show_play_order,
-            // TS `oppDeckGuessVisible`
-            guess: flags.show_opp_deck_guess && (opp.deck_imported || has_guess),
+        alerts: opp_alerts(opp, sections.guess),
+        ingest_alerts: ingest_alerts(input.ingest),
+        // TS 只在推测段显示时建这枚分节标题
+        guess_tip: if sections.guess {
+            guess_tip(opp, guess_inferred)
+        } else {
+            None
         },
-        // WP-4A / F1-09：宿主给了逐张概率 = 这一段是推测，不让百分比冒充确定结论
-        guess_inferred: !opp.deck_imported
-            && opp
-                .guess
-                .as_ref()
-                .is_some_and(|g| g.iter().any(|c| c.prob.is_some())),
+        sections,
+        guess_inferred,
         secrets: secrets_section(input),
+    }
+}
+
+/// 对手面板自己的告警（TS `opp.ts` `buildOppBody` 657–660）：牌库推测段显示时，导入了对手卡组但模型不可信 →
+/// 「推算不可靠」（unknown；不再在列表里占一行 `.placeholder`，合并进告警行）。
+fn opp_alerts(opp: &OppVM, guess_shown: bool) -> Option<Vec<PanelAlertVM>> {
+    (guess_shown && opp.deck_imported && !opp.deck_model_reliable).then(|| {
+        vec![PanelAlertVM {
+            tone: StatusTone::Unknown,
+            text: UiText::key("overlay.oppDeckGuessUnreliable"),
+        }]
+    })
+}
+
+/// 对手面板要带的整局告警（TS `opp.ts` `oppIngestAlerts` 124–134 → `ingestAlertKeys`；排序同 `renderAlertLine` 的
+/// `ALERT_RANK`）。「接不接」（独立对手窗 / 卡组面板被热键收起）是窗口里的会话状态，留给渲染层；这里恒按本帧事实给。
+fn ingest_alerts(ingest: IngestAlertFlags) -> Option<Vec<PanelAlertVM>> {
+    let mut alerts = ingest.alerts();
+    sort_alerts(&mut alerts);
+    (!alerts.is_empty()).then_some(alerts)
+}
+
+/// 牌库推测分节标题的键值提示（TS `opp.ts` `buildOppBody` 606–627 的 `sepTip`）：原型置信度
+/// （`Math.round(confidence × 100)`，有才给）；「推测」时再给依据（本机样本局数 > 0 写复数句，否则「核心牌先验」）。
+fn guess_tip(opp: &OppVM, inferred: bool) -> Option<Vec<OppKvRowVM>> {
+    let archetype = opp.archetype.as_ref();
+    let mut rows = Vec::new();
+    if let Some(confidence) = archetype.and_then(|a| a.confidence) {
+        let n = js_round(confidence * 100.0) as i64;
+        rows.push(OppKvRowVM {
+            key: UiText::key("overlay.oppDeckGuess"),
+            value: UiText::with_vars(
+                "overlay.archetypeConfidence",
+                [("n", UiText::raw(n.to_string()))],
+            ),
+        });
+    }
+    if inferred {
+        let games = archetype.and_then(|a| a.history_games).unwrap_or(0);
+        let no_vars: [(&'static str, UiText); 0] = [];
+        rows.push(OppKvRowVM {
+            key: UiText::key("overlay.guessInferred"),
+            value: if games > 0 {
+                UiText::plural("overlay.guessBasis", games, no_vars)
+            } else {
+                UiText::key("overlay.guessBasisCore")
+            },
+        });
+    }
+    (!rows.is_empty()).then_some(rows)
+}
+
+/// JS `Math.round`：恰好一半时朝 +∞（Rust `round` 是远离 0）。
+fn js_round(x: f64) -> f64 {
+    let floor = x.floor();
+    if x - floor >= 0.5 {
+        floor + 1.0
+    } else {
+        floor
     }
 }
 
@@ -1162,6 +1236,7 @@ mod tests {
             game,
             slice: None,
             flags,
+            ingest: IngestAlertFlags::default(),
         }
     }
 
@@ -1427,6 +1502,201 @@ mod tests {
             ..OppVM::default()
         };
         assert!(!opp_panel_vm(&input(&imported_with_prob, &game, all_on)).guess_inferred);
+    }
+
+    /* ── r14 告警行：opp.ts `buildOppBody` 657–660（推算不可靠）+ 124–134 `oppIngestAlerts`（整局告警） ── */
+
+    /// 「推算不可靠」：推测段显示（`oppDeckGuessVisible`）、导入了对手卡组、模型不可信三者同时才有；色档 unknown。
+    /// 平移 `overlayOppDom` 的 opp.ts 末尾分支（hm-ui 过渡读法 `guess::unreliable_alert` 同式）。
+    #[test]
+    fn unreliable_guess_alert_needs_shown_imported_and_unreliable() {
+        let game = GameVM::default();
+        let guess_on = OppPanelFlags {
+            show_opp_deck_guess: true,
+            ..OppPanelFlags::default()
+        };
+        let imported = OppVM {
+            deck_imported: true,
+            deck_model_reliable: false,
+            ..OppVM::default()
+        };
+        assert_eq!(
+            opp_panel_vm(&input(&imported, &game, guess_on)).alerts,
+            Some(vec![PanelAlertVM {
+                tone: StatusTone::Unknown,
+                text: UiText::key("overlay.oppDeckGuessUnreliable"),
+            }])
+        );
+        // 模型可信：不报
+        let reliable = OppVM {
+            deck_model_reliable: true,
+            ..imported.clone()
+        };
+        assert_eq!(
+            opp_panel_vm(&input(&reliable, &game, guess_on)).alerts,
+            None
+        );
+        // 推测段关着（showOppDeckGuess 关）：段不出、告警也不出（TS 在段内 push）
+        assert_eq!(
+            opp_panel_vm(&input(&imported, &game, OppPanelFlags::default())).alerts,
+            None
+        );
+        // 没导入：推测行的「不可靠」不是这一条
+        let guessing = OppVM {
+            guess: Some(vec![OppGuessCardVM::default()]),
+            ..OppVM::default()
+        };
+        assert_eq!(
+            opp_panel_vm(&input(&guessing, &game, guess_on)).alerts,
+            None
+        );
+    }
+
+    /// 整局告警：`ingestAlertKeys` 出处序（本地玩家未解析 err → 追赶丢事件 warn → 日志摄入异常 err）按
+    /// `ALERT_RANK` 稳定排好（err 两条保持出处序在前、warn 在后），与 `DeckPanelVM.alerts` 里那三条逐字相同；
+    /// 一条都没有时缺省。平移 `overlayR5Dom` IR-F-07-r1 / `overlaySoloEntryDom` IR-F-07 的告警内容
+    /// （接不接归渲染层）。
+    #[test]
+    fn ingest_alerts_are_ranked_and_match_the_deck_panel_three() {
+        let game = GameVM::default();
+        let opp = OppVM::default();
+        let all = IngestAlertFlags {
+            local_unresolved: true,
+            pending_overflow: true,
+            log_ingest: true,
+        };
+        let vm = opp_panel_vm(&OppPanelInput {
+            ingest: all,
+            ..input(&opp, &game, OppPanelFlags::default())
+        });
+        let got: Vec<(StatusTone, Option<String>)> = vm
+            .ingest_alerts
+            .expect("三条都在")
+            .into_iter()
+            .map(|a| (a.tone, a.text.key))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (StatusTone::Err, Some("overlay.localUnresolved".to_string())),
+                (StatusTone::Err, Some("overlay.logIngest".to_string())),
+                (
+                    StatusTone::Warn,
+                    Some("overlay.pendingOverflow".to_string())
+                ),
+            ]
+        );
+        // 只有追赶丢事件一条
+        let vm = opp_panel_vm(&OppPanelInput {
+            ingest: IngestAlertFlags {
+                pending_overflow: true,
+                ..IngestAlertFlags::default()
+            },
+            ..input(&opp, &game, OppPanelFlags::default())
+        });
+        assert_eq!(vm.ingest_alerts.map(|a| a.len()), Some(1), "单条也照给");
+        // 没有告警：缺省（不是空表）
+        assert_eq!(
+            opp_panel_vm(&input(&opp, &game, OppPanelFlags::default())).ingest_alerts,
+            None
+        );
+        // 判定输入与卡组面板同一份：`of(game, hs)` 读 game.localUnresolved / inGame + pendingOverflow / hs.logIngestError
+        let live = GameVM {
+            in_game: true,
+            local_unresolved: Some(true),
+            pending_overflow: Some(true),
+            ..GameVM::default()
+        };
+        let hs = crate::types::HsVM {
+            log_ingest_error: Some("boom".to_string()),
+            ..crate::types::HsVM::default()
+        };
+        assert_eq!(IngestAlertFlags::of(&live, &hs), all);
+    }
+
+    /* ── r14 推测分节提示：opp.ts `buildOppBody` 606–627 的 `sepTip` ── */
+
+    /// 置信度行：`Math.round(confidence × 100)`（0.825 → 83，JS 平局朝 +∞）；「推测」行：本机样本局数 > 0 写
+    /// `fmtPlural('overlay.guessBasis', games)`，否则 `overlay.guessBasisCore`；两行都没有、或推测段不显示时缺省。
+    /// 平移 `overlayOppGuessDom` ①（hm-ui 过渡读法 `guess::guess_sep_tip` 同式）。
+    #[test]
+    fn guess_tip_rows_follow_confidence_and_basis() {
+        let game = GameVM::default();
+        let guess_on = OppPanelFlags {
+            show_opp_deck_guess: true,
+            ..OppPanelFlags::default()
+        };
+        let guess = |prob: Option<f64>| {
+            Some(vec![OppGuessCardVM {
+                card_id: "G".into(),
+                prob,
+                ..OppGuessCardVM::default()
+            }])
+        };
+        let archetype = |confidence: Option<f64>, games: Option<i64>| OppArchetypeVM {
+            confidence,
+            history_games: games,
+            ..arch("奥秘法", None)
+        };
+        let inferred = |a: OppArchetypeVM| OppVM {
+            archetype: Some(a),
+            guess: guess(Some(0.4)),
+            ..OppVM::default()
+        };
+        let conf_row = |n: &str| OppKvRowVM {
+            key: UiText::key("overlay.oppDeckGuess"),
+            value: UiText::with_vars("overlay.archetypeConfidence", [("n", raw(n))]),
+        };
+        let no_vars: [(&'static str, UiText); 0] = [];
+        let basis_row = |value: UiText| OppKvRowVM {
+            key: UiText::key("overlay.guessInferred"),
+            value,
+        };
+
+        let opp = inferred(archetype(Some(0.825), Some(9)));
+        let vm = opp_panel_vm(&input(&opp, &game, guess_on));
+        assert!(vm.guess_inferred);
+        assert_eq!(
+            vm.guess_tip,
+            Some(vec![
+                conf_row("83"),
+                basis_row(UiText::plural("overlay.guessBasis", 9, no_vars)),
+            ])
+        );
+        // 没有本机样本局：核心牌先验
+        let opp = inferred(archetype(Some(0.5), None));
+        assert_eq!(
+            opp_panel_vm(&input(&opp, &game, guess_on)).guess_tip,
+            Some(vec![
+                conf_row("50"),
+                basis_row(UiText::key("overlay.guessBasisCore")),
+            ])
+        );
+        // 旧口径（只给核心牌、没有概率）：不是推测，只剩置信度行
+        let legacy = OppVM {
+            archetype: Some(archetype(Some(0.3), Some(4))),
+            guess: guess(None),
+            ..OppVM::default()
+        };
+        assert_eq!(
+            opp_panel_vm(&input(&legacy, &game, guess_on)).guess_tip,
+            Some(vec![conf_row("30")])
+        );
+        // 没有置信度也不是推测：两行都没有 → 缺省
+        let bare = OppVM {
+            archetype: Some(archetype(None, Some(4))),
+            guess: guess(None),
+            ..OppVM::default()
+        };
+        assert_eq!(opp_panel_vm(&input(&bare, &game, guess_on)).guess_tip, None);
+        // 推测段不显示：不给
+        let opp = inferred(archetype(Some(0.825), Some(9)));
+        assert_eq!(
+            opp_panel_vm(&input(&opp, &game, OppPanelFlags::default())).guess_tip,
+            None
+        );
+        assert_eq!(js_round(82.5), 83.0);
+        assert_eq!(js_round(-0.5), 0.0);
     }
 
     /* ── 奥秘助手：overlayCounters.test.ts「secretsUseDemo」+ secretSection 标题 + overlayBoard 浮窗门 ── */

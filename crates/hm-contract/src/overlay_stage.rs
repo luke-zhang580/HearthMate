@@ -62,6 +62,13 @@ stage_contract! {
         /// 格子头行的样本量（样本 1.2k）；没有样本量缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub sample: Option<UiText>,
+        /// 格的整段悬停提示（r14，TS `mulligan.ts` 182：`[c.name || c.cardId, advice.keepTitle].filter(Boolean).join(' · ')`），
+        /// 渲染层原样写进 `data-tip` / `title`。卡名（空时用 cardId）之后，有留牌率时再接 ` · ` 与「留牌一句」
+        ///（`mulliganAdvice` 99–112 的 `keepTitle`）：`meta.keep`（留牌率 / 留牌胜率）+ 来源注记（换行接示例数据或云统计
+        /// 来源句；留牌率与留牌胜率有一项从非切片总表补回时不带切片）+ ` · ` 样本 N（原值，不压缩）。卡名、cardId 与
+        /// 留牌数据全空时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub tip: Option<UiText>,
     }
 }
 
@@ -113,6 +120,10 @@ stage_contract! {
         /// 久持（在手满 4 个游戏回合）：只压一档字色；只写 true
         #[serde(skip_serializing_if = "Option::is_none")]
         pub aged: Option<bool>,
+        /// 入手的游戏回合（r14）：与 `turn` 胶囊文字里的数同一个（悬停键值表「入手回合」行用它，不必从 `turn` 的变量里
+        /// 抠）；调度期（起手、或回合标签还没落地）缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub round: Option<i64>,
     }
 }
 
@@ -161,7 +172,7 @@ mod tests {
         assert_eq!(v["tone"], "keep");
         assert_eq!(v["lowSample"], false);
         assert_eq!(v["keepText"]["raw"], "61.5%");
-        for absent in ["pos", "keepWr", "sample"] {
+        for absent in ["pos", "keepWr", "sample", "tip"] {
             assert!(v.get(absent).is_none(), "缺省的 {absent} 不写出：{v}");
         }
         let back: MulliganStageCardVM = serde_json::from_value(v).expect("反序列化");
@@ -174,10 +185,33 @@ mod tests {
         };
         let v = serde_json::to_value(&chip).expect("序列化");
         assert_eq!(v["badge"], "created");
-        for absent in ["prepared", "cost", "name", "buffs", "aged"] {
+        for absent in ["prepared", "cost", "name", "buffs", "aged", "round"] {
             assert!(v.get(absent).is_none(), "缺省的 {absent} 不写出：{v}");
         }
         let back: OppHandMarkerChipVM = serde_json::from_value(v).expect("反序列化");
         assert_eq!(back, chip);
+
+        // r14 追加的 tip / round：有值时线上键名 camelCase，往返不变
+        let titled = MulliganStageCardVM {
+            tip: Some(UiText::join(
+                vec![UiText::raw("火球术"), UiText::key("meta.keep")],
+                " · ",
+            )),
+            ..card
+        };
+        let v = serde_json::to_value(&titled).expect("序列化");
+        assert_eq!(v["tip"]["parts"][0]["raw"], "火球术");
+        assert_eq!(v["tip"]["sep"], " · ");
+        let back: MulliganStageCardVM = serde_json::from_value(v).expect("反序列化");
+        assert_eq!(back, titled);
+        let entered = OppHandMarkerChipVM {
+            turn: UiText::key("overlay.oppHandMarkTurn"),
+            round: Some(3),
+            ..OppHandMarkerChipVM::default()
+        };
+        let v = serde_json::to_value(&entered).expect("序列化");
+        assert_eq!(v["round"], 3);
+        let back: OppHandMarkerChipVM = serde_json::from_value(v).expect("反序列化");
+        assert_eq!(back, entered);
     }
 }

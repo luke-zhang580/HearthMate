@@ -418,8 +418,9 @@ fn golden_overlay(vm: &Value) -> Result<Value, String> {
 /// showOppDeckGuess 开、showEffects / showPlayOrder 关），云统计关（没有云端胜率与切片行），不脱敏。对局态（`game` /
 /// `opp` / `secrets`）从本 case 已产出的 VM 读回，与生产帧装配读同一组字段。
 fn golden_opp_panel(vm: &Value) -> Result<Value, String> {
+    use hm_core::deck_panel::IngestAlertFlags;
     use hm_core::opp_panel::{opp_panel_vm, OppPanelFlags, OppPanelInput};
-    use hm_core::types::{AppSettings, GameVM, OppVM, SecretVM, UiMode};
+    use hm_core::types::{AppSettings, GameVM, HsVM, OppVM, SecretVM, UiMode};
     let game: GameVM =
         serde_json::from_value(vm["game"].clone()).map_err(|e| format!("game 读回：{e}"))?;
     let opp: OppVM =
@@ -441,6 +442,8 @@ fn golden_opp_panel(vm: &Value) -> Result<Value, String> {
             show_opp_deck_guess: d.show_opp_deck_guess,
             overlay_preview: d.overlay_preview,
         },
+        // r14 整局告警（`ingestAlerts`）：与卡组面板 / 战棋面板同口径读 `game` 与缺省 `hs`（金标不带 `hs`）
+        ingest: IngestAlertFlags::of(&game, &HsVM::default()),
     });
     serde_json::to_value(panel).map_err(|e| format!("oppPanel 序列化：{e}"))
 }
