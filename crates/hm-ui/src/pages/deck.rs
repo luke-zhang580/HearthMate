@@ -9,10 +9,13 @@
 //! - 分析 / 战绩统计缓存与卡组库页共用 [`super::analysis_cache`]（TS `appDeckLib` 的模块级 Map 同口径）；
 //! - 按钮 loading 态只切 `.is-loading` 与 `disabled`，不先量宽写 `min-width`（CSP 下只能走 CSSOM，批 2 随 feedback 统一）。
 
+use std::cell::RefCell;
+
 use hm_contract::ipc::{DeckStats, IpcResult};
 use hm_contract::types::{
     CardVM, CreatedCardVM, DeckAnalysis, DeckRunes, DeckSource, DeckVM, WlBarRowVM,
 };
+use leptos::either::Either;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::de::IgnoredAny;
@@ -390,6 +393,41 @@ enum ListItem {
     Unknown(i64),
 }
 
+/// 牌表的结构键（TS `deckPanelStructureSlice` / `deckPanelValueSlice` 的分界）：行的种类、卡牌 id 与卡名、分隔文案，
+/// 不含剩余张数（`×N` / 抽光是数值）。键只决定「整块换新还是原位改」：同键时原位重建照样把任何差异改对，
+/// 所以费用 / 稀有度这类同 id 内的变化不进键也不会画错，只是多记几条变更。
+fn list_key(items: &[ListItem]) -> String {
+    let mut key = String::new();
+    for item in items {
+        match item {
+            ListItem::Row { data, main } => {
+                key.push(if *main { 'm' } else { 'r' });
+                key.push_str(data.card_id.as_deref().unwrap_or_default());
+                key.push('\u{1f}');
+                key.push_str(&data.name);
+            }
+            ListItem::Sep(text) => {
+                key.push('s');
+                key.push_str(text);
+            }
+            ListItem::Unknown(_) => key.push('u'),
+        }
+        key.push('\u{1e}');
+    }
+    key
+}
+
+/// 牌表两级重建（TS `renderDeck` 的结构 / 数值两级指纹，P2-15b）选哪一支：结构键没变留在原支（原位重建，静态行只改
+/// 剩余张数与抽光 class），变了换到另一支。`last` = 上次的结构键与所在支。
+fn list_branch(last: &mut (String, bool), items: &[ListItem]) -> bool {
+    let key = list_key(items);
+    if last.0 != key {
+        last.0 = key;
+        last.1 = !last.1;
+    }
+    last.1
+}
+
 fn main_row(c: &CardVM) -> CardRowData {
     CardRowData {
         cost: c.cost as i32,
@@ -733,6 +771,8 @@ thread_local! {
     /// 我方导入表单的提示 `#import-msg`（TS 的 DOM 节点常驻、内容跨页保留）：放在页外的底账里，剪贴板横幅在别的页
     /// 导入时也写这里，回到卡组页照样看得到（IR2-G-08 三入口同一套反馈；NEW-hmui-b1-09）。不挂页面 Owner。
     static IMPORT_MSG: ArcRwSignal<Option<(bool, String)>> = ArcRwSignal::new(None);
+    /// 牌表两级重建的底账（[`list_branch`]）：上次的结构指纹与所在支。切走再切回时首次渲染随便落在哪一支都对。
+    static LIST_BRANCH: RefCell<(String, bool)> = const { RefCell::new((String::new(), false)) };
 }
 
 /// 写卡组页 `#import-msg`（壳的剪贴板横幅导入用：TS `app.ts` 的 `#clipboard-import` 也写这个槽）。
@@ -897,20 +937,30 @@ pub fn DeckPage() -> impl IntoView {
         })
     };
 
-    // 牌表：行是静态视图（`CardRow` 不挂闭包），帧切片变了就原位重建、只改变了的文本 / 属性。订阅字典：行内的品质名 /
-    // 关联标记 / 分隔文案随字典换新（组件体不跟踪信号，见 `CardRow`）
+    // 牌表（`#deck-cards` 整个元素）：行是静态视图（`CardRow` 不挂闭包）。两级重建同 TS `renderDeck`——
+    // - 只有剩余张数变了：留在同一支原位重建，tachys 按值比较，只改 `×N` 文本与抽光 class（悬停锚点天然保持）；
+    // - 结构变了（换卡组 / 行集合或顺序变了）：换到另一支，tachys 跨分支 rebuild 在脱离文档时建好整个新列表再换下旧的
+    //   （tachys 0.2.18 `src/view/either.rs:38–49`），只记 2 条 childList；原位逐行改写要几十上百条。
+    // 订阅字典：行内的品质名 / 关联标记 / 分隔文案随字典换新（组件体不跟踪信号，见 `CardRow`）。
     let cards = move || {
         let _dict = tr.tracked();
-        frame
-            .with(|f| {
-                f.deck
-                    .as_ref()
-                    .map(|deck| deck_list_items(tr, deck))
-                    .unwrap_or_default()
-            })
+        let items = frame.with(|f| {
+            f.deck
+                .as_ref()
+                .map(|deck| deck_list_items(tr, deck))
+                .unwrap_or_default()
+        });
+        let left = LIST_BRANCH.with_borrow_mut(|b| list_branch(b, &items));
+        let rows = items
             .into_iter()
             .map(|item| list_item_view(tr, item))
-            .collect_view()
+            .collect_view();
+        let list = view! { <div id="deck-cards" class="deck-list">{rows}</div> };
+        if left {
+            Either::Left(list)
+        } else {
+            Either::Right(list)
+        }
     };
 
     let matchup = Memo::new(move |_| {
@@ -987,7 +1037,7 @@ pub fn DeckPage() -> impl IntoView {
                     </div>
                 </div>
                 <div class="card" id="deck-cards-card" class:hidden=empty>
-                    <div id="deck-cards" class="deck-list">{cards}</div>
+                    {cards}
                 </div>
             </div>
             <aside class="card-grid is-sticky col-5">
@@ -1448,6 +1498,34 @@ mod tests {
             matchup_model(tr, Some(&deck), Some(&empty), false),
             Matchup::Empty
         );
+    }
+
+    /// w3-perf-churn：牌表两级重建——只有剩余张数变了留在原支（原位改数值），行集合 / 顺序 / 静态展示位变了换支（整块换新）。
+    #[test]
+    fn list_branch_flips_only_when_structure_changes() {
+        let tr = tr_with(&[]);
+        let deck = |cards: Vec<CardVM>| DeckVM {
+            cards,
+            ..DeckVM::default()
+        };
+        let mut last = (String::new(), false);
+        let first = list_branch(
+            &mut last,
+            &deck_list_items(tr, &deck(vec![card("A", 1, 2, 2)])),
+        );
+        assert!(first, "首个非空牌表换一次支");
+        let drawn = deck_list_items(tr, &deck(vec![card("A", 1, 2, 0)]));
+        assert_eq!(
+            list_branch(&mut last, &drawn),
+            first,
+            "只少了剩余张数：原位"
+        );
+        let more = deck_list_items(tr, &deck(vec![card("A", 1, 2, 0), card("B", 2, 1, 1)]));
+        assert_ne!(list_branch(&mut last, &more), first, "多了一行：换支");
+        let mut renamed = deck(vec![card("A", 1, 2, 0), card("B", 2, 1, 1)]);
+        renamed.cards[1].name = "改名".to_owned();
+        let flipped = list_branch(&mut last, &deck_list_items(tr, &renamed));
+        assert_eq!(flipped, first, "卡名属结构：再换一次支");
     }
 
     #[test]
