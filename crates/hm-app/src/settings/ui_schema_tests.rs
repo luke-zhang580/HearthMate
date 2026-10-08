@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use hm_core::settings_ui::{
     deps_on, detail_level_of, detail_level_patch, expert_active_anchors, SettingAside,
     SettingControl, SettingGroup, SettingNormalWhen, SettingRowMode, SettingRowSchema,
-    SettingsUiSchema,
+    SettingSlotText, SettingsUiSchema,
 };
 use hm_core::types::UiMode;
 use serde_json::{json, Map, Value};
@@ -236,7 +236,7 @@ fn numeric_controls_take_ranges_from_setting_num_ranges() {
     let mut seen = Vec::new();
     for r in &schema.rows {
         let (min, max, step) = match r.control {
-            SettingControl::Range { min, max, step }
+            SettingControl::Range { min, max, step, .. }
             | SettingControl::Number { min, max, step, .. } => (min, max, step),
             _ => continue,
         };
@@ -973,6 +973,9 @@ fn every_i18n_key_exists_in_both_locales() {
         {
             add(k);
         }
+        for slot in [&r.label_text, &r.hint_text].into_iter().flatten() {
+            add(&slot.key);
+        }
         for a in r.before.iter().chain(r.after.iter()) {
             match a {
                 SettingAside::SectionTitle { label_key }
@@ -1062,4 +1065,146 @@ fn schema_round_trips_and_keeps_the_wire_shape() {
     assert_eq!(wire["normalOrder"][15], json!("set-ui-mode"));
     let back: SettingsUiSchema = serde_json::from_value(wire).expect("读回");
     assert_eq!(back, schema);
+}
+
+/// r14（LOG-r12 §6.2 P3「4 处设置行特判可进 schema」）：此前 hm-ui 通用行按行 id / 键名写死的四处改由表给，TS 原值写死对拍：
+/// ① 页面现场填字的三个槽（TS `renderSettings` 的 `tOr`：好友对战的标签 / 说明、「没配更新源」说明）；② 「没配更新源」说明
+/// 只在没配时露出（`hintHiddenWhen`）；③ 「检查更新」只在配了更新源时可用（`enabledWhen`）；④ 底图模糊的数值标签按 px
+/// （TS `PX_RANGE_KEYS = new Set(['skinBgBlur'])`）。每一项只出现在 TS 那几行上，其余行一律缺省（前端对各行一视同仁）。
+#[test]
+fn former_frontend_special_cases_live_in_the_table() {
+    type Slot = Option<(&'static str, &'static str)>;
+    // (行 id, 标签槽, 说明槽)：(文案键, 缺键回退句)，取 TS appSettings.ts `renderSettings` 的 tOr 原值
+    let ts_slots: [(&str, Slot, Slot); 2] = [
+        (
+            "set-updates",
+            None,
+            Some((
+                "settings.checkUpdates.noSource",
+                "Update source not configured; this feature is unavailable",
+            )),
+        ),
+        (
+            "set-record-friendly",
+            Some(("settings.recordFriendly", "Count friendly matches in stats")),
+            Some((
+                "settings.recordFriendlyHint",
+                "When off, matches against friends are no longer recorded in stats",
+            )),
+        ),
+    ];
+    let pair =
+        |t: &Option<SettingSlotText>| t.as_ref().map(|t| (t.key.as_str(), t.fallback.as_str()));
+    let schema = schema();
+    let mut px_rows = Vec::new();
+    for r in &schema.rows {
+        let want = ts_slots.iter().find(|(id, ..)| *id == r.id);
+        assert_eq!(
+            pair(&r.label_text),
+            want.and_then(|w| w.1),
+            "#{} 的标签槽文案",
+            r.id
+        );
+        assert_eq!(
+            pair(&r.hint_text),
+            want.and_then(|w| w.2),
+            "#{} 的说明槽文案",
+            r.id
+        );
+        // 现场文案只填进槽（槽不挂 data-i18n）：与固定文案键二选一，且必有槽 id；有槽 id 的行必有一种文案
+        if r.label_text.is_some() {
+            assert!(r.label_key.is_none() && r.label_id.is_some(), "#{}", r.id);
+        }
+        if r.hint_text.is_some() {
+            assert!(r.hint_key.is_none() && r.hint_id.is_some(), "#{}", r.id);
+        }
+        if r.label_id.is_some() {
+            assert!(r.label_text.is_some(), "#{} 的标签槽没有文案", r.id);
+        }
+        if r.hint_id.is_some() {
+            assert!(
+                r.hint_text.is_some() || r.hint_key.is_some(),
+                "#{} 的说明槽没有文案",
+                r.id
+            );
+        }
+        let gated = (r.id == "set-updates").then_some(SettingNormalWhen::UpdateSourceConfigured);
+        assert_eq!(r.enabled_when, gated, "#{} 的可用条件", r.id);
+        assert_eq!(r.hint_hidden_when, gated, "#{} 的说明槽显隐条件", r.id);
+        if let SettingControl::Range { unit, .. } = &r.control {
+            if unit.is_some() {
+                px_rows.push(r.key.as_deref().unwrap_or_default());
+            }
+            assert!(
+                unit.as_deref().is_none_or(|u| u == "px"),
+                "#{} 的单位",
+                r.id
+            );
+        }
+    }
+    assert_eq!(px_rows, ["skinBgBlur"], "TS PX_RANGE_KEYS");
+    // 说明槽默认藏着（TS hintClass `hint hidden`），露不露由 hintHiddenWhen 接管
+    assert_eq!(
+        row(&schema, "set-updates").hint_class.as_deref(),
+        Some("hint hidden")
+    );
+}
+
+/// LOG-r12 core §2-1 的风险项：hm-ui 设置页按按钮 id 分派动作（`actions::click_button`），宿主改了表里的按钮 id 时前端不报错、
+/// 按钮照样渲染却点了没反应。扫 hm-ui 的分派表：每个 `"btn-…" =>` 分支要么是表里某行的按钮（「浏览…」/ 底图选 · 移 /
+/// 备份三件套 / 「查看」），要么是 hm-ui 照 index.html 手写的按钮（设置页 `mod.rs` 里有同名字面量）；表里的按钮也都接了。
+#[test]
+fn hm_ui_click_dispatch_ids_exist() {
+    let schema = schema();
+    let mut table: BTreeSet<String> = BTreeSet::new();
+    for r in &schema.rows {
+        match &r.control {
+            SettingControl::Text {
+                browse: Some(b), ..
+            } => {
+                table.insert(b.id.clone());
+            }
+            SettingControl::Image { pick, remove, .. } => {
+                table.insert(pick.id.clone());
+                table.insert(remove.id.clone());
+            }
+            SettingControl::Actions { buttons } => {
+                table.extend(buttons.iter().map(|b| b.id.clone()));
+            }
+            SettingControl::ExpertActive { view, .. } => {
+                table.insert(view.id.clone());
+            }
+            _ => {}
+        }
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hm-ui/src/pages/settings");
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).expect("读 hm-ui 设置页源码");
+    let actions = read("actions.rs");
+    let page = read("mod.rs");
+    let body = actions
+        .split("fn click_button(")
+        .nth(1)
+        .and_then(|b| b.split("\n}\n").next())
+        .expect("hm-ui 设置页没有 click_button");
+    let arms: Vec<&str> = body
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix('"'))
+        .filter_map(|l| l.split_once("\" =>"))
+        .map(|(id, _)| id)
+        .collect();
+    assert!(arms.len() >= 10, "分派分支没扫到：{arms:?}");
+    let unknown: Vec<&str> = arms
+        .iter()
+        .copied()
+        .filter(|id| !table.contains(*id) && !page.contains(&format!("\"{id}\"")))
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "hm-ui 分派了表里与页面上都没有的按钮：{unknown:?}"
+    );
+    let unwired: Vec<&String> = table
+        .iter()
+        .filter(|id| !arms.contains(&id.as_str()))
+        .collect();
+    assert!(unwired.is_empty(), "表里的按钮 hm-ui 没接动作：{unwired:?}");
 }
