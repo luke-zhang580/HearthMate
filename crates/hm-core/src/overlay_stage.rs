@@ -21,7 +21,7 @@
 //! | `overlayMath.ts` `metaOf` / `metaSourceOf(id, 'mullKeep')`（`cardIdLookupKeys` 多键回查） | `meta_entry` / `keep_source_of` |
 //! | `panel.ts` `mullKeepTone` / `mullKeepAdviceTrusted` | 复用 [`crate::tracker::mulligan::mulligan_advice_of_keep`] / [`crate::tracker::mulligan::mull_keep_advice_trusted`]（战绩调度建议同一份） |
 //! | `mulligan.ts` `mulliganAdvice`（徽章文案 / 可信 / 低样本 / 数值 / 样本量） | `stage_card` |
-//! | `mulligan.ts` `mulliganAdvice` 的 `keepTitle`（r14；`overlayMath.ts` `metaSourceOf` / `metaSampleSuffix`） | `keep_source_of` / `keep_title`（来源注记复用 `crate::deck_panel`） |
+//! | `mulligan.ts` 182 的格提示 + `mulliganAdvice` 的 `keepTitle`（r14；`overlayMath.ts` `metaSourceOf` / `metaSampleSuffix`） | `cell_tip` / `keep_source_of` / `keep_title`（来源注记复用 `crate::deck_panel`） |
 //! | `mulligan.ts` `renderMulliganOnCards` 的 `withHead` | [`mulligan_stage_vm`] 的 `with_head` |
 //! | `panel.ts` `overlayMetaNum`、`format.ts` `compactCount` | `meta_num` / `compact_count` |
 //! | `oppHandMarkers.ts` `sourceIcon` / `buildMarkerChip` 的各格显隐 | `marker_badge` / `marker_chip` |
@@ -122,7 +122,7 @@ fn mulligan_offer_cards(hand: &[CardLiteVM]) -> Vec<&CardLiteVM> {
 /// - 有留牌率但不可信（演示 / 非切片补回 / 未标可靠或无样本数 / 云端跨原型聚合）：写原因、挂 ○，数值照常；
 /// - 可信：按 55 / 45 给色阶与建议。
 ///
-/// 有留牌率时另给悬停提示的「留牌一句」（[`keep_title`]）。
+/// 悬停提示整段（[`cell_tip`]）：卡名，有留牌率时再接「留牌一句」（[`keep_title`]）。
 fn stage_card(
     c: &CardLiteVM,
     i: &MulliganStageInput<'_>,
@@ -139,6 +139,7 @@ fn stage_card(
         wr_text: UiText::raw(EMPTY_CELL),
         sample: sample_n
             .map(|n| UiText::with_vars("meta.sampleN", [("n", UiText::raw(compact_count(n)))])),
+        tip: cell_tip(c, None),
         ..MulliganStageCardVM::default()
     };
     let Some(keep) = meta.mull_keep else {
@@ -152,7 +153,10 @@ fn stage_card(
         card.wr_text = pct_text(wr);
     }
     let keep_source = keep_source_of(i.sources, &c.card_id);
-    card.keep_title = Some(keep_title(keep, &meta, keep_source, i.sample, constructed));
+    card.tip = cell_tip(
+        c,
+        Some(keep_title(keep, &meta, keep_source, i.sample, constructed)),
+    );
     // 跨原型聚合只对云端数据有意义（TS `keepSource === 'cloud' && aggregate`）
     let cloud_aggregate = i.cloud_aggregate && keep_source == Some(MetaStatSource::Cloud);
     let trusted = mull_keep_advice_trusted(
@@ -208,6 +212,21 @@ fn keep_source_of(sources: &Value, card_id: &str) -> Option<MetaStatSource> {
         .find_map(|key| map.get(key.as_str()).filter(|v| v.is_object()))
         .and_then(|v| MetaStatSourceEntry::deserialize(v).ok())
         .and_then(|s| s.mull_keep)
+}
+
+/// 格的整段悬停提示（TS `mulligan.ts` 182：`setTip(widget, [c.name || c.cardId, advice.keepTitle].filter(Boolean)
+/// .join(' · '))`）：卡名（空时用 cardId），有「留牌一句」时以 ` · ` 相接；两样都没有时 `None`。
+fn cell_tip(c: &CardLiteVM, keep_line: Option<UiText>) -> Option<UiText> {
+    let label = if c.name.is_empty() {
+        c.card_id.as_str()
+    } else {
+        c.name.as_str()
+    };
+    let label = (!label.is_empty()).then(|| UiText::raw(label));
+    match (label, keep_line) {
+        (Some(label), Some(keep)) => Some(UiText::join(vec![label, keep], " · ")),
+        (label, keep) => label.or(keep),
+    }
 }
 
 /// 悬停提示的「留牌一句」（TS `mulligan.ts` `mulliganAdvice` 99–112 的 `keepTitle`）：
@@ -796,10 +815,11 @@ mod tests {
         );
     }
 
-    /// r14 `MulliganStageCardVM.keepTitle`：TS `mulligan.ts` `mulliganAdvice` 99–112——
-    /// `fmt('meta.keep', { mullKeep, mullWr })` + `metaSampleSuffix(keepSource, { sliced })` + ` · ` 样本 N。
+    /// r14 `MulliganStageCardVM.tip`：TS `mulligan.ts` 182 的 `[c.name || c.cardId, keepTitle].join(' · ')`，其中
+    /// keepTitle 照 `mulliganAdvice` 99–112——`fmt('meta.keep', { mullKeep, mullWr })` +
+    /// `metaSampleSuffix(keepSource, { sliced })` + ` · ` 样本 N。
     #[test]
-    fn keep_title_carries_source_note_and_sample() {
+    fn tip_carries_name_keep_line_source_note_and_sample() {
         let keep_line = |keep: &str, wr: &str| {
             UiText::with_vars(
                 "meta.keep",
@@ -819,9 +839,11 @@ mod tests {
             })
             .expect("三张候选应出舞台")
             .cards[0]
-                .keep_title
+                .tip
                 .clone()
         };
+        // 第一格是「甲」：卡名在前，` · ` 接留牌一句
+        let named = |keep: UiText| Some(UiText::join(vec![UiText::raw("甲"), keep], " · "));
 
         // 本地来源、无样本数：只有正文；没有留牌胜率写「—」
         assert_eq!(
@@ -831,7 +853,7 @@ mod tests {
                 false,
                 None
             ),
-            Some(keep_line("61.5", "—"))
+            named(keep_line("61.5", "—"))
         );
         // 演示数据（来源缺省 + 整表示例）：换行接示例注记，再接样本 N（原值 12345，不压缩成 12.3k）
         assert_eq!(
@@ -841,7 +863,7 @@ mod tests {
                 true,
                 None
             ),
-            Some(UiText::join(
+            named(UiText::join(
                 vec![
                     keep_line("52.3", "61"),
                     UiText::raw("\n"),
@@ -860,7 +882,7 @@ mod tests {
                 false,
                 None
             ),
-            Some(keep_line("55", "—"))
+            named(keep_line("55", "—"))
         );
 
         // 云端来源：来源句与卡组面板胜率行同一份（`cloud_source_text`），按切片标记决定带不带切片
@@ -872,7 +894,7 @@ mod tests {
             serde_json::from_value(cloud["constructed"].clone()).expect("构筑摘要");
         let cloud_src = json!({ "A1": { "mullKeep": "cloud" } });
         let titled = |sliced_note: UiText| {
-            Some(UiText::join(
+            named(UiText::join(
                 vec![keep_line("58", "51"), UiText::raw("\n"), sliced_note],
                 "",
             ))
@@ -904,7 +926,7 @@ mod tests {
                 false,
                 Some(&cloud)
             ),
-            Some(UiText::join(
+            named(UiText::join(
                 vec![
                     keep_line("58", "—"),
                     UiText::raw("\n"),
@@ -916,12 +938,28 @@ mod tests {
         // 云端来源但没有构筑摘要（云统计关着）：不挂来源句
         assert_eq!(
             one(json!({ "mullKeep": 58.0 }), cloud_src, false, None),
-            Some(keep_line("58", "—"))
+            named(keep_line("58", "—"))
         );
-        // 没有留牌率：不给（TS 的 keepTitle 只在 `mullKeep != null` 的分支里赋值）
+        // 没有留牌率：只有卡名（TS 的 keepTitle 只在 `mullKeep != null` 的分支里赋值，`filter(Boolean)` 滤掉）
         assert_eq!(
             one(json!({ "mullKeepN": 80 }), Value::Null, false, None),
-            None
+            Some(UiText::raw("甲"))
+        );
+        // 卡名空时用 cardId；两样都空且没有留牌一句时不给
+        let nameless = lite("X9", "", 1, None);
+        assert_eq!(cell_tip(&nameless, None), Some(UiText::raw("X9")));
+        assert_eq!(
+            cell_tip(&nameless, Some(keep_line("50", "—"))),
+            Some(UiText::join(
+                vec![UiText::raw("X9"), keep_line("50", "—")],
+                " · "
+            ))
+        );
+        let blank = lite("", "", 1, None);
+        assert_eq!(cell_tip(&blank, None), None);
+        assert_eq!(
+            cell_tip(&blank, Some(keep_line("50", "—"))),
+            Some(keep_line("50", "—"))
         );
     }
 

@@ -62,11 +62,13 @@ stage_contract! {
         /// 格子头行的样本量（样本 1.2k）；没有样本量缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub sample: Option<UiText>,
-        /// 悬停提示里的「留牌一句」（r14，TS `mulligan.ts` `mulliganAdvice` 的 `keepTitle`）：`meta.keep`（留牌率 /
-        /// 留牌胜率）+ 来源注记（换行接示例数据或云统计来源句；留牌率与留牌胜率有一项从非切片总表补回时不带切片）+
-        /// ` · ` 样本 N（原值，不压缩）。只在有留牌率时给；渲染层的提示 = `name`，有它时再接 ` · ` 与它
+        /// 格的整段悬停提示（r14，TS `mulligan.ts` 182：`[c.name || c.cardId, advice.keepTitle].filter(Boolean).join(' · ')`），
+        /// 渲染层原样写进 `data-tip` / `title`。卡名（空时用 cardId）之后，有留牌率时再接 ` · ` 与「留牌一句」
+        ///（`mulliganAdvice` 99–112 的 `keepTitle`）：`meta.keep`（留牌率 / 留牌胜率）+ 来源注记（换行接示例数据或云统计
+        /// 来源句；留牌率与留牌胜率有一项从非切片总表补回时不带切片）+ ` · ` 样本 N（原值，不压缩）。卡名、cardId 与
+        /// 留牌数据全空时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub keep_title: Option<UiText>,
+        pub tip: Option<UiText>,
     }
 }
 
@@ -170,7 +172,7 @@ mod tests {
         assert_eq!(v["tone"], "keep");
         assert_eq!(v["lowSample"], false);
         assert_eq!(v["keepText"]["raw"], "61.5%");
-        for absent in ["pos", "keepWr", "sample", "keepTitle"] {
+        for absent in ["pos", "keepWr", "sample", "tip"] {
             assert!(v.get(absent).is_none(), "缺省的 {absent} 不写出：{v}");
         }
         let back: MulliganStageCardVM = serde_json::from_value(v).expect("反序列化");
@@ -189,13 +191,17 @@ mod tests {
         let back: OppHandMarkerChipVM = serde_json::from_value(v).expect("反序列化");
         assert_eq!(back, chip);
 
-        // r14 追加的 keepTitle / round：有值时线上键名 camelCase，往返不变
+        // r14 追加的 tip / round：有值时线上键名 camelCase，往返不变
         let titled = MulliganStageCardVM {
-            keep_title: Some(UiText::key("meta.keep")),
+            tip: Some(UiText::join(
+                vec![UiText::raw("火球术"), UiText::key("meta.keep")],
+                " · ",
+            )),
             ..card
         };
         let v = serde_json::to_value(&titled).expect("序列化");
-        assert_eq!(v["keepTitle"]["key"], "meta.keep");
+        assert_eq!(v["tip"]["parts"][0]["raw"], "火球术");
+        assert_eq!(v["tip"]["sep"], " · ");
         let back: MulliganStageCardVM = serde_json::from_value(v).expect("反序列化");
         assert_eq!(back, titled);
         let entered = OppHandMarkerChipVM {
