@@ -1853,5 +1853,7 @@
   "status.net.cnReason.api": "官网接口返回错误",
   "status.net.cnReason.payload": "官网数据格式有变",
   "status.restoreFailedWhy": "恢复失败：{err}",
-  "settings.schemaFailed": "设置项加载失败，请重试；若持续出现，请查看日志目录"
+  "settings.schemaFailed": "设置项加载失败，请重试；若持续出现，请查看日志目录",
+  "fatal.stalled": "界面已停止响应，请重新载入。",
+  "fatal.reload": "重新载入"
 }
