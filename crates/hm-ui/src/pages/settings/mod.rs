@@ -39,7 +39,6 @@ use hm_contract::settings_ui::{
 use hm_contract::skin::SkinIssueVM;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::app::{use_app, AppCtx, Tab};
@@ -114,12 +113,11 @@ pub(crate) fn use_settings() -> SettingsCtx {
 
 impl SettingsCtx {
     fn new(app: AppCtx) -> Self {
+        // 帧里 `settings` 的线上形状由交付时留下（`MainState::settings_json`，不再每帧整份序列化一遍）
         let frame = Memo::new(move |_| {
-            Arc::new(
-                app.state
-                    .with(|s| s.as_deref().map(|s| to_map(&s.settings)))
-                    .unwrap_or_default(),
-            )
+            app.state
+                .with(|s| s.as_deref().map(|s| Arc::clone(&s.settings_json)))
+                .unwrap_or_default()
         });
         let book = RwSignal::new(actions::Book::default());
         // r13 ①「帧追平才撤」：写成后等帧的键，帧里的值一离开写成那一刻的值（追上写入值 / 被宿主规整 / 别处改写）就撤
@@ -210,14 +208,6 @@ impl SettingsCtx {
     }
 }
 
-/// 设置结构 → JSON 映射（序列化失败按空表）。
-fn to_map<T: Serialize>(settings: &T) -> Map<String, Value> {
-    match serde_json::to_value(settings) {
-        Ok(Value::Object(map)) => map,
-        _ => Map::new(),
-    }
-}
-
 /// 「正在生效的专家设置」那一行的表项（TS `EXPERT_ACTIVE`）；元数据里没有这一行时为空。
 fn expert_entries(schema: &SettingsUiSchema) -> &[SettingExpertActiveEntry] {
     schema
@@ -265,7 +255,10 @@ fn load_schema(env: SettingsCtx, auto_retry: bool) {
         return;
     }
     spawn_local(async move {
-        match bridge::cmd::<(), IpcReply<SettingsUiSchema>>(SCHEMA_CMD, &()).await {
+        match bridge::call(SCHEMA_CMD, Value::Null)
+            .await
+            .and_then(|v| bridge::decode_reply::<IpcReply<SettingsUiSchema>>(SCHEMA_CMD, &v))
+        {
             Ok(IpcReply::Data(schema)) => {
                 let schema = Arc::new(schema);
                 SCHEMA.with_borrow_mut(|slot| *slot = Some(schema.clone()));

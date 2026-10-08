@@ -57,7 +57,6 @@ use hm_contract::types::{AppSettings, SkinBgMode};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::de::DeserializeOwned;
-use serde::Serialize;
 use serde_json::{Map, Value};
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -65,7 +64,7 @@ use super::{use_settings, SettingsCtx};
 use crate::bridge::{self, BridgeError};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::{I18n, Tr};
-use crate::pages::{js_num, wire, NoArgs};
+use crate::pages::{js_num, wire};
 
 /* ───────────────────────── 组件 ───────────────────────── */
 
@@ -577,16 +576,23 @@ fn install_live_preview(env: SettingsCtx) {
 
 /* ───────────────────────── IPC ───────────────────────── */
 
+// 皮肤 IPC 的具名参数直接拼成 JSON 树交给非泛型的 `bridge::call`（r13 w3-size-r13；形状与此前的 `Payload` / `IdArgs` /
+// `NoArgs` 结构体序列化结果逐字节相同，键序同字段序）。
+const LIST_PRESETS: &str = "skin-preset-list";
+const SELECT_PRESET: &str = "skin-preset-select";
+
 /// `{ payload }`（TS `IPC_ARG_NAMES`：`skin-preset-save` / `-rename` / `skin-export` / `restore-prev-settings`）。
-#[derive(Serialize)]
-struct Payload<T> {
-    payload: T,
+fn payload_args(payload: Map<String, Value>) -> Value {
+    let mut args = Map::new();
+    args.insert("payload".to_owned(), Value::Object(payload));
+    Value::Object(args)
 }
 
 /// `{ id }`（`skin-preset-select` / `skin-preset-delete`）。
-#[derive(Serialize)]
-struct IdArgs<'a> {
-    id: &'a str,
+fn id_args(id: &str) -> Value {
+    let mut args = Map::new();
+    args.insert("id".to_owned(), Value::from(id));
+    Value::Object(args)
 }
 
 /// 皮肤 IPC 的回包：失败信封与 IPC 本身失败都按失败（TS `skinCall` 回 `null` / `!res.ok`）；IPC 本身失败另落主进程日志。
@@ -648,11 +654,13 @@ fn ensure_presets(tr: Tr) {
 /// TS `reloadUserSkinPresets`：失败提示「读取预设失败」（IR-E-15：按动作各一句）；没有宿主（D2 静态预览 / 单测）时
 /// 静默保留内置预设（TS「假 api 没有这条通道」）。
 async fn reload_presets(tr: Tr) -> bool {
-    let res = bridge::cmd::<_, IpcReply<SkinPresetListReply>>("skin-preset-list", &NoArgs {}).await;
+    let res = bridge::call(LIST_PRESETS, Value::Object(Map::new()))
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcReply<SkinPresetListReply>>(LIST_PRESETS, &v));
     if matches!(res, Err(BridgeError::NoHost)) {
         return false;
     }
-    let Some(reply) = reply_data("skin-preset-list", res) else {
+    let Some(reply) = reply_data(LIST_PRESETS, res) else {
         toast(ToastKind::Err, tr.now().text("skin.err.presetLoad"));
         return false;
     };
@@ -663,12 +671,12 @@ async fn reload_presets(tr: Tr) -> bool {
 /// 选用户预设（TS `selectUserSkinPreset`）：宿主写 `skinPreset = custom:<id>` + 槽内高级层 / 底图，本页按回包即时预览。
 async fn select_user_preset(env: SettingsCtx, id: String) {
     let tr = env.app.tr;
-    let res = bridge::cmd::<_, IpcReply<SkinPresetSelectionReply>>(
-        "skin-preset-select",
-        &IdArgs { id: &id },
-    )
-    .await;
-    let Some(reply) = reply_data("skin-preset-select", res) else {
+    let res = bridge::call(SELECT_PRESET, id_args(&id))
+        .await
+        .and_then(|v| {
+            bridge::decode_reply::<IpcReply<SkinPresetSelectionReply>>(SELECT_PRESET, &v)
+        });
+    let Some(reply) = reply_data(SELECT_PRESET, res) else {
         toast(ToastKind::Err, tr.now().text("skin.err.presetSelect"));
         return;
     };
@@ -749,6 +757,41 @@ mod tests {
 
     fn issue(code: SkinIssueCode, params: Vec<(&'static str, SkinIssueParam)>) -> SkinIssueVM {
         SkinIssue { code, params }.to_vm()
+    }
+
+    /// 皮肤 IPC 的具名参数改为直接拼 JSON 树（r13 w3-size-r13）：与此前 `IdArgs` / `Payload<…>` / `NoArgs` 结构体的序列化
+    /// 逐字节相同（含键序）。
+    #[test]
+    fn ipc_args_match_the_former_structs() {
+        #[derive(serde::Serialize)]
+        struct IdArgs<'a> {
+            id: &'a str,
+        }
+        #[derive(serde::Serialize)]
+        struct Payload<T> {
+            payload: T,
+        }
+        let text = |v: &Value| serde_json::to_string(v).expect("序列化");
+        assert_eq!(
+            text(&id_args("custom:a\"b")),
+            serde_json::to_string(&IdArgs { id: "custom:a\"b" }).expect("序列化")
+        );
+        let mut body = Map::new();
+        body.insert("kind".to_owned(), json!("skin"));
+        assert_eq!(
+            text(&payload_args(body)),
+            serde_json::to_string(&Payload {
+                payload: hm_contract::prev_settings::RestorePrevSettingsRequest {
+                    kind: SettingsSnapshotKind::Skin,
+                },
+            })
+            .expect("序列化")
+        );
+        assert_eq!(
+            text(&Value::Object(Map::new())),
+            serde_json::to_string(&crate::pages::NoArgs {}).expect("序列化"),
+            "无参皮肤命令（skin-preset-list / skin-import）照旧发 {{}}"
+        );
     }
 
     /// TS `skinIssueText`：数参按 `String(n)`（不带 `.0`）、`n` 是数时走复数（英文 1 取 `.one`）。
