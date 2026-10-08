@@ -29,6 +29,7 @@ mod skin;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use hm_contract::ipc::IpcReply;
 use hm_contract::settings_ui::{
@@ -43,8 +44,9 @@ use serde_json::{Map, Value};
 
 use crate::app::{use_app, AppCtx, Tab};
 use crate::bridge;
-use crate::pages::icon;
+use crate::feedback::{self, ToastKind};
 use crate::pages::status_page::{http_overlay_url, masked_http_overlay_url, report_refused};
+use crate::pages::{icon, note, NoteTone};
 
 // 深链露出（壳在 `highlight_anchor` 之前调，TS `revealSettingAnchor`）
 pub(crate) use dom::reveal_anchor;
@@ -72,6 +74,8 @@ pub(crate) struct SettingsCtx {
     pub(crate) app: AppCtx,
     /// 宿主元数据（`get-settings-ui-schema`；首次打开设置页回包前为 `None`）
     pub(crate) schema: RwSignal<Option<Arc<SettingsUiSchema>>>,
+    /// 元数据拉取失败（自动重试一次后仍失败）：卡片里挂 `.note.err` +「重试」，见 [`load_schema`]
+    schema_failed: RwSignal<bool>,
     /// 生效中的设置：帧里的落盘值 ⊕ 本页待确认写入（乱序回包不盖新值，TS `settingWrites.pending`）
     pub(crate) settings: Memo<SettingsMap>,
     /// 普通模式形态（`uiMode != expert`；首帧前按专家形态，同 TS 首帧前的静态 HTML）
@@ -151,6 +155,7 @@ impl SettingsCtx {
         Self {
             app,
             schema,
+            schema_failed: RwSignal::new(false),
             settings,
             normal: Memo::new(move |_| {
                 settings.with(|m| {
@@ -246,24 +251,29 @@ fn schema_cached() -> bool {
     SCHEMA.with_borrow(Option::is_some)
 }
 
-fn load_schema(env: SettingsCtx) {
-    if env.schema.with_untracked(Option::is_some) {
+/// 拉宿主元数据。失败（拒绝 / 失败信封 / 解码失败）照旧落日志；`auto_retry` 时先静默等 1 s 再拉一次，仍失败才在卡片里挂
+/// `.note.err` +「重试」并 err toast 一次（r13 w3-parity-fix P2-3：此前只落日志，76 行通用行全不出、页面无提示，
+/// 只能切走再切回）。「重试」按钮调本函数（不再自动重试）。回包 / 定时器到点时页面可能已卸载：一律 `try_*`。
+fn load_schema(env: SettingsCtx, auto_retry: bool) {
+    if env.schema.try_with_untracked(Option::is_some) != Some(false) {
         return;
     }
     spawn_local(async move {
-        let schema = match bridge::cmd::<(), IpcReply<SettingsUiSchema>>(SCHEMA_CMD, &()).await {
-            Ok(IpcReply::Data(schema)) => Arc::new(schema),
-            Ok(IpcReply::Failed(refused)) => {
-                report_refused(SCHEMA_CMD, refused.error.as_deref());
+        match bridge::cmd::<(), IpcReply<SettingsUiSchema>>(SCHEMA_CMD, &()).await {
+            Ok(IpcReply::Data(schema)) => {
+                let schema = Arc::new(schema);
+                SCHEMA.with_borrow_mut(|slot| *slot = Some(schema.clone()));
+                env.schema.try_set(Some(schema));
                 return;
             }
-            Err(err) => {
-                bridge::report_error(SCHEMA_CMD, &err);
-                return;
-            }
-        };
-        SCHEMA.with_borrow_mut(|slot| *slot = Some(schema.clone()));
-        env.schema.try_set(Some(schema));
+            Ok(IpcReply::Failed(refused)) => report_refused(SCHEMA_CMD, refused.error.as_deref()),
+            Err(err) => bridge::report_error(SCHEMA_CMD, &err),
+        }
+        if auto_retry {
+            set_timeout(move || load_schema(env, false), Duration::from_secs(1));
+        } else if env.schema_failed.try_set(true).is_none() {
+            feedback::toast(ToastKind::Err, env.app.tr.get("settings.schemaFailed"));
+        }
     });
 }
 
@@ -275,7 +285,7 @@ pub fn SettingsPage() -> impl IntoView {
     let app = use_app();
     let env = SettingsCtx::new(app);
     provide_context(env);
-    load_schema(env);
+    load_schema(env, true);
     dom::track_nav(env.nav);
 
     // 「本版本新增」：有没有一行标了当前版本（一行都没有时 chip 整个藏起来并退出「只看新增」，TS `syncNewInUi`）
@@ -454,9 +464,28 @@ fn card_view(env: SettingsCtx) -> impl IntoView {
             on:input=move |ev: web_sys::Event| actions::on_input(env, &ev)
             on:keydown=move |ev: web_sys::KeyboardEvent| actions::on_keydown(env, &ev)
         >
+            {schema_note(env)}
             {body}
             {filter_note()}
         </div>
+    }
+}
+
+/// 元数据拉取失败的页内提示（[`load_schema`]）：`.note.err` +「重试」；点了先收起再重拉，成功后不再出现。
+fn schema_note(env: SettingsCtx) -> impl IntoView {
+    let tr = env.app.tr;
+    move || {
+        env.schema_failed.get().then(|| {
+            let retry = move || {
+                env.schema_failed.set(false);
+                load_schema(env, false);
+            };
+            note(
+                NoteTone::Err,
+                tr.get("settings.schemaFailed"),
+                Some((tr.get("act.retry"), Box::new(retry) as Box<dyn Fn()>)),
+            )
+        })
     }
 }
 
