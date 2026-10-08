@@ -71,7 +71,7 @@ fn env_block(ctx: OverlayCtx) -> impl IntoView {
                         let hint = opt(tr.get("bg.tripleNearHint"));
                         view! {
                             <div class="bg-chip bg-env-triples" data-tip=hint.clone() title=hint.clone()>
-                                <span class="bg-env-label" data-tip=hint.clone() title=hint>
+                                <span class="bg-env-label" data-tip=hint.clone() title=hint.clone()>
                                     {tr.get("bg.tripleNear")}
                                 </span>
                                 {ref_chips(list)}
@@ -124,7 +124,7 @@ fn tribes_row(ctx: OverlayCtx, t: &BgTribesVM) -> impl IntoView {
         .collect_view();
     view! {
         <div class=class data-tip=tip.clone() title=tip.clone()>
-            <span class="bg-env-label" data-tip=tip.clone() title=tip>
+            <span class="bg-env-label" data-tip=tip.clone() title=tip.clone()>
                 {ui(ctx, &t.label)}
             </span>
             {chips}
