@@ -506,6 +506,23 @@ mod tests {
         assert!(!meta.contains("game_type"), "{meta}");
     }
 
+    /// 审计 b §8 R7（不改，锁前提）：`CardRow` 行根 class 是按行数据算好的静态值，tachys 只在串变了时整串覆写（会抹掉
+    /// `.synergy*`）；行数据只随宿主帧变，壳在每个宿主帧排一只 rAF 重涂——覆写（帧到达后的微任务）与补涂（同一渲染帧、
+    /// 绘制前）落在同一帧，不闪。行根 class 一旦改成订阅不经宿主帧的信号，这里要重评（改 `classList.toggle` 写法）。
+    #[test]
+    fn row_class_rewrites_are_repainted_in_the_same_frame() {
+        let row = include_str!("../components/card_row.rs");
+        assert!(row.contains("let root_class = row_class(&style_class, &extra_class, &d);"));
+        assert!(row.contains("class=root_class"));
+        let shell = include_str!("mod.rs");
+        let install = &shell[shell
+            .find("fn install_synergy_repaint(")
+            .expect("install_synergy_repaint")..];
+        let install = &install[..install.find("\n}\n").expect("install_synergy_repaint 结尾")];
+        assert!(install.contains("seq.track()") && install.contains("request_repaint(false)"));
+        assert!(shell.contains("request_animation_frame(run_repaint)"));
+    }
+
     // overlayFp.test.ts「synergyKeySet / synergyLinked：CORE_/VAN_ 归一；缓存键集合足以重涂」
     #[test]
     fn synergy_key_set_and_linked_match_ts() {

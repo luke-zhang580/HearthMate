@@ -598,6 +598,25 @@ mod tests {
         assert!(body.contains("(m.head != TurnHead::Idle, m.clock)"));
     }
 
+    /// 审计 b §8 R6（不改，锁前提）：秒表每秒写两处文本与 `data-sig` / `data-tip-kv` / `title` 三个属性（TS 另写
+    /// `data-tip-title`，这里只在换语言时写），变更数 ≤ TS。命中矩形观察只看 class / style / hidden / data-locked，
+    /// 这几项每秒写入不触发矩形重采；要把对局钟挪出键值表会改掉 tip 内容（与 TS 不同），不做。悬停秒表时 tip 委托的
+    /// 锚点观察按新属性重绘（C-46）。
+    #[test]
+    fn per_second_attrs_stay_out_of_hit_observation() {
+        let hit = include_str!("../hit.rs");
+        let line = hit
+            .lines()
+            .find(|l| l.starts_with("const OBSERVED_ATTRS"))
+            .expect("hit.rs OBSERVED_ATTRS");
+        for attr in ["data-sig", "data-tip-kv", "title", "data-shape"] {
+            assert!(!line.contains(&format!("\"{attr}\"")), "{attr}：{line}");
+        }
+        let src = include_str!("turn.rs");
+        let clock = src.split("fn TurnClock(").nth(1).unwrap_or_default();
+        assert!(clock.contains("data-tip-title=tr.t(\"overlay.turnBudgetTip\")"));
+    }
+
     #[test]
     fn tone_classes() {
         assert_eq!(elapsed_class(TimerTone::Ok), "turn-elapsed");

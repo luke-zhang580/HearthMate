@@ -257,4 +257,27 @@ mod tests {
             .unwrap_or_default();
         assert!(effect.contains("collapse_floating_pops()"), "{effect}");
     }
+
+    /// r15 重评 r14-ovl-fix-a §2「热键收起不接重涂」——保持现状：TS `toggle-panel` 虽调 `render()`，宿主帧没变时各面板
+    /// 指纹早退、`anyDirty` 为假，不跑 `reconcileCardPop` / `popSynergy.repaint`（`overlay.ts` 715–723）；只有真的重建了
+    /// 内容（放回竞技场舞台时 `invalidateOverlayFps(['arena'])`、卡组面板收起后对手面板接手整局告警）才重涂。hm-ui 的热键
+    /// 收起只翻面板根 class；真有行增删时由壳的本地重建观察（`<body>` 子树的子节点增删）排重涂 + 锚点核对——两边都是
+    /// 「重建才重涂」。热键路径不直接重涂 / 核对：锚点行在 `display:none` 下矩形全 0，核对会把大图挪到视口边距处。
+    #[test]
+    fn toggle_panel_only_flips_hotkey_hidden() {
+        let src = include_str!("hotkey.rs");
+        let body = &src[src.find("fn handle_hotkey(").expect("handle_hotkey")..];
+        let body = &body[..body.find("\n}\n").expect("handle_hotkey 结尾")];
+        assert!(body.contains("HotkeyEvent::TogglePanel(p) => ctx.ui.toggle_hotkey_hidden(p),"));
+        assert!(
+            !body.contains("repaint") && !body.contains("reconcile"),
+            "{body}"
+        );
+        let shell = include_str!("mod.rs");
+        let observe = &shell[shell
+            .find("fn observe_local_rebuilds(")
+            .expect("observe_local_rebuilds")..];
+        let observe = &observe[..observe.find("\n}\n").expect("observe_local_rebuilds 结尾")];
+        assert!(observe.contains("set_subtree(true)") && observe.contains("set_child_list(true)"));
+    }
 }
