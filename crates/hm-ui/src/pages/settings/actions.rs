@@ -387,8 +387,8 @@ fn click_button(env: SettingsCtx, ev: &web_sys::MouseEvent, btn: web_sys::Elemen
         "btn-settings-restore" => spawn_local(restore_data(tr, Some(btn), Value::Null)),
         "btn-settings-open-backups" => spawn_local(open_backups(tr)),
         "btn-expert-active-view" => reveal_expert_active(env),
-        "btn-skin-bg-pick" => spawn_local(pick_image(tr, btn)),
-        "btn-skin-bg-remove" => spawn_local(remove_image(tr, btn)),
+        "btn-skin-bg-pick" => spawn_local(pick_image(env, btn)),
+        "btn-skin-bg-remove" => spawn_local(remove_image(env, btn)),
         "btn-hspath-browse" => {
             // 按钮在 <label> 行里：别让这次点击顺带把焦点 / 激活转给输入框
             ev.prevent_default();
@@ -679,18 +679,34 @@ fn seg_pick(env: SettingsCtx, item: &web_sys::Element) {
     let Some((schema, idx)) = env.row_of(&seg.id()) else {
         return;
     };
-    let patch = match schema.rows.get(idx).map(|r| (&r.control, r.key.as_deref())) {
-        Some((SettingControl::DetailLevel { keys, levels }, _)) => levels
-            .iter()
-            .find(|l| l.value == value)
-            .map(|l| detail_level_patch(keys, l)),
-        Some((SettingControl::Seg { .. }, Some("skinBase"))) => base_patch(env, &value),
-        Some((SettingControl::Seg { .. }, Some(key))) => Some(one(key, Value::String(value))),
-        _ => None,
-    };
-    if let Some(patch) = patch {
-        spawn_write(env, patch);
+    match schema.rows.get(idx).map(|r| (&r.control, r.key.as_deref())) {
+        Some((SettingControl::DetailLevel { keys, levels }, _)) => {
+            if let Some(level) = levels.iter().find(|l| l.value == value) {
+                spawn_write(env, detail_level_patch(keys, level));
+            }
+        }
+        // 外观组的两个分段（基底 / 背景模式）：写回同时即时换肤（TS `bindSkinSeg`）
+        Some((SettingControl::Seg { .. }, Some(key))) => write_skin(
+            env,
+            if key == "skinBase" {
+                base_patch(env, &value)
+            } else {
+                one(key, Value::String(value))
+            },
+        ),
+        _ => {}
     }
+}
+
+/// 外观组不经 input / select 的控件写回（分段 / 色点 / 「恢复默认」，r13 ⑦）：当场换肤（TS `applyLiveSkin({ ...s, ...patch })`，
+/// [`super::skin::preview_patch`]），写失败扳回宿主那一套（同画廊预设）；写成后以宿主回推为准。
+fn write_skin(env: SettingsCtx, patch: Map<String, Value>) {
+    super::skin::preview_patch(env, &patch);
+    spawn_local(async move {
+        if !env.write(patch).await {
+            crate::skin::reapply();
+        }
+    });
 }
 
 fn skin_settings(env: SettingsCtx) -> Option<SkinSettings> {
@@ -701,7 +717,7 @@ fn skin_settings(env: SettingsCtx) -> Option<SkinSettings> {
 }
 
 /// 切基底时背景色与新基底明暗相反就一并换掉（`auto` 按点下时的系统偏好落档）。
-fn base_patch(env: SettingsCtx, value: &str) -> Option<Map<String, Value>> {
+fn base_patch(env: SettingsCtx, value: &str) -> Map<String, Value> {
     let next = match value {
         "light" => SkinBase::Light,
         "auto" => SkinBase::Auto,
@@ -713,7 +729,7 @@ fn base_patch(env: SettingsCtx, value: &str) -> Option<Map<String, Value>> {
     {
         patch.insert("skinBgColor".to_owned(), Value::String(color));
     }
-    Some(patch)
+    patch
 }
 
 /// 色点 / 「恢复默认」对应的设置键：同一行取色器的 `data-setting`。
@@ -727,7 +743,7 @@ fn color_key(el: &web_sys::Element) -> Option<String> {
 
 fn pick_color(env: SettingsCtx, dot: &web_sys::Element, color: String) {
     if let Some(key) = color_key(dot) {
-        spawn_write(env, one(&key, Value::String(color)));
+        write_skin(env, one(&key, Value::String(color)));
     }
 }
 
@@ -747,7 +763,7 @@ fn reset_color(env: SettingsCtx, btn: &web_sys::Element) {
         btn.get_attribute("data-color")
     };
     if let Some(color) = color.filter(|c| !c.is_empty()) {
-        spawn_write(env, one(&key, Value::String(color)));
+        write_skin(env, one(&key, Value::String(color)));
     }
 }
 
@@ -1327,13 +1343,28 @@ fn image_err(dict: &I18n, code: &str) -> String {
     dict.text_or(&format!("skin.{code}"), &fallback)
 }
 
-async fn pick_image(tr: Tr, btn: web_sys::Element) {
+/// 选底图（`url` = 宿主回的底图地址）/ 移除底图（空串）后宿主写下的两个皮肤键（TS `{ skinBgImage, skinBgMode }`）。
+fn image_patch(url: &str) -> Map<String, Value> {
+    let mode = if url.is_empty() { "color" } else { "image" };
+    json_map(json!({ "skinBgImage": url, "skinBgMode": mode }))
+}
+
+/// 选底图 / 移除底图成功后当场换肤（TS 回包后 `applyLiveSkin`，r13 ⑦）；底图缩略图照旧等帧。
+fn preview_image(env: SettingsCtx, url: &str) {
+    super::skin::preview_patch(env, &image_patch(url));
+}
+
+async fn pick_image(env: SettingsCtx, btn: web_sys::Element) {
+    let tr = env.app.tr;
     let was = dom::loading(&btn, true, false);
     let res = bridge::cmd::<(), IpcReply<SkinPickImageReply>>(PICK_IMAGE, &()).await;
     dom::loading(&btn, false, was);
     let dict = tr.now();
     match res {
-        Ok(IpcReply::Data(_)) => toast_saved(tr),
+        Ok(IpcReply::Data(reply)) => {
+            preview_image(env, &reply.url);
+            toast_saved(tr);
+        }
         Ok(IpcReply::Failed(refused)) => {
             let code = refused.error.unwrap_or_default();
             if code != "cancel" {
@@ -1347,13 +1378,15 @@ async fn pick_image(tr: Tr, btn: web_sys::Element) {
     }
 }
 
-async fn remove_image(tr: Tr, btn: web_sys::Element) {
+async fn remove_image(env: SettingsCtx, btn: web_sys::Element) {
+    let tr = env.app.tr;
     let was = dom::loading(&btn, true, false);
     let res = bridge::cmd::<(), IpcResult>(REMOVE_IMAGE, &()).await;
     dom::loading(&btn, false, was);
     let dict = tr.now();
     let code = match res {
         Ok(reply) if reply.ok => {
+            preview_image(env, "");
             feedback::toast(ToastKind::Ok, dict.text_or("toast.cleared", "Cleared"));
             return;
         }
@@ -1578,6 +1611,20 @@ mod tests {
         );
         book.preview("skinAccent", json!("#00ff00"));
         assert!(book.drop_preview("skinAccent"), "写失败之后的预览照样收回");
+    }
+
+    /// r13 ⑦：选图 / 移除底图成功后预览用的补丁与宿主写下的两键一致（TS `{ ...s, skinBgImage: res.url, skinBgMode: 'image' }`
+    /// / `{ skinBgImage: '', skinBgMode: 'color' }`）。
+    #[test]
+    fn image_preview_patch_matches_what_the_host_writes() {
+        assert_eq!(
+            Value::Object(image_patch("file:///C:/u/skins/current/bg.png")),
+            json!({ "skinBgImage": "file:///C:/u/skins/current/bg.png", "skinBgMode": "image" })
+        );
+        assert_eq!(
+            Value::Object(image_patch("")),
+            json!({ "skinBgImage": "", "skinBgMode": "color" })
+        );
     }
 
     #[test]

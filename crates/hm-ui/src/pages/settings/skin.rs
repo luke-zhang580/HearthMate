@@ -16,7 +16,8 @@
 //! 待确认层 / 失败 toast / `skinIssues` 记账，TS `writeSettings`）；core 包写回时被宿主皮肤闸摘掉的原因落在
 //! `SettingsCtx::skin_issues`，本组件据此列 `#skin-msg` 与原因行（TS `noteSkinIssues`，[`install_host_issues`]）；编辑框按
 //! `SettingsCtx::settings`（落盘 ⊕ 待确认层）回填。基底分段的 D2-01 连带写底色、背景色「恢复默认」的 `presetBgColor`、底色
-//! 「跟随基底」回显、底图缩略图与选图 / 移除都在 core 包的通用行里（直接调 `hm_contract::skin`）。
+//! 「跟随基底」回显、底图缩略图与选图 / 移除都在 core 包的通用行里（直接调 `hm_contract::skin`）；这几处不经 input / select
+//! 的控件的即时换肤由 core 调本模块的 [`preview_patch`]（r13 ⑦）。
 //!
 //! # 皮肤只有宿主一份实现
 //!
@@ -468,6 +469,17 @@ fn preview_with(env: SettingsCtx, edit: impl FnOnce(&mut SkinSettings)) {
     }
 }
 
+/// 外观组里不经 input / select 的控件（基底 / 背景模式分段、色点、颜色「恢复默认」、选图 / 移除底图）当场换肤（TS 各处
+/// `applyLiveSkin({ ...s, ...patch })`，r13 ⑦）：按当前帧改补丁里的皮肤键后预览（非皮肤键不认）。宿主回推的那一套照常
+/// 按值守卫应用（以宿主为准）；写回失败由调用方 `crate::skin::reapply` 扳回。
+pub(super) fn preview_patch(env: SettingsCtx, patch: &Map<String, Value>) {
+    preview_with(env, |ss| {
+        for (key, value) in patch {
+            patch_skin(ss, key, value);
+        }
+    });
+}
+
 /// 帧回流时重算原因行（TS `renderSettings` 每轮的 `applyLiveSkin(s)`；签名没变即跳过）。
 fn install_live_notes(env: SettingsCtx) {
     let state = env.app.state;
@@ -821,6 +833,27 @@ mod tests {
         patch_skin(&mut ss, "skinBgMask", &json!("0.5"));
         patch_skin(&mut ss, "overlayOpacity", &json!(0.3));
         assert_eq!(ss, before);
+    }
+
+    /// r13 ⑦：外观组非 input 控件（基底 / 背景模式分段、色点、「恢复默认」、选图 / 移除）写的键都能落到皮肤输入上——
+    /// `preview_patch` 按同一份 `patch_skin` 预览，键名对不上就会漏预览。
+    #[test]
+    fn non_input_control_keys_patch_the_skin_input() {
+        let mut ss = SkinSettings::default();
+        for (key, value) in [
+            ("skinBase", json!("light")),
+            ("skinBgColor", json!("#f4f1ea")),
+            ("skinBgMode", json!("image")),
+            ("skinBgImage", json!("file:///C:/u/skins/current/bg.png")),
+            ("skinAccent", json!("#ff7a00")),
+        ] {
+            patch_skin(&mut ss, key, &value);
+        }
+        assert_eq!(ss.skin_base, SkinBase::Light);
+        assert_eq!(ss.skin_bg_color, "#f4f1ea");
+        assert_eq!(ss.skin_bg_mode, SkinBgMode::Image);
+        assert_eq!(ss.skin_bg_image, "file:///C:/u/skins/current/bg.png");
+        assert_eq!(ss.skin_accent, "#ff7a00");
     }
 
     /// 补丁再落回皮肤输入是恒等的（预设 / 重置 / 恢复的预览都靠这一步）。
