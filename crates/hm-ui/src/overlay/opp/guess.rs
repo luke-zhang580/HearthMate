@@ -180,10 +180,15 @@ pub(super) fn guess_row(tr: Tr, g: &OppGuessCardVM, inferred: bool) -> GuessRow 
             lines.push(tr.get("overlay.guessUnplayable"));
         }
     }
+    let tip = (!lines.is_empty()).then(|| lines.join("\n"));
     GuessRow {
-        data,
+        // 行级单句提示的原生 `title` 半边（#30；`data-tip` 半边经 RowExtra 透传）
+        data: CardRowData {
+            tip: tip.clone(),
+            ..data
+        },
         unplayable,
-        tip: (!lines.is_empty()).then(|| lines.join("\n")),
+        tip,
     }
 }
 
@@ -339,6 +344,10 @@ mod tests {
         assert_eq!(row.data.pct.as_deref(), Some("50.0%"));
         assert!(row.unplayable);
         assert_eq!(row.tip.as_deref(), Some("本机历史学到\n下回合打不出"));
+        assert_eq!(
+            row.data.tip, row.tip,
+            "原生 title 同 data-tip（TS setTip，#30）"
+        );
 
         let c = OppGuessCardVM {
             core: Some(true),

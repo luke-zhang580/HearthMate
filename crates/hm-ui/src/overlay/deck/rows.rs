@@ -110,6 +110,7 @@ pub(super) struct MainRowModel {
 /// `.pct`（抽光 / 牌库空的行给空串、不写 0.0%），关着时整列不造。
 pub(super) fn main_row(tr: Tr, lang: &str, deck: &DeckVM, c: &CardVM) -> MainRowModel {
     let tainted = deck.model_tainted == Some(true);
+    let linked_tip = (c.linked == Some(true)).then(|| tr.get("overlay.linked"));
     let pct = (deck.odds_column == Some(true)).then(|| {
         c.draw_odds
             .as_ref()
@@ -128,9 +129,11 @@ pub(super) fn main_row(tr: Tr, lang: &str, deck: &DeckVM, c: &CardVM) -> MainRow
             rarity: c.rarity.clone(),
             depleted: c.depleted == Some(true),
             premium: premium_u8(c.premium),
+            // 行级单句提示的原生 `title` 半边（#30；`data-tip` 半边经 RowExtra 透传）
+            tip: linked_tip.clone(),
             ..CardRowData::default()
         },
-        linked_tip: (c.linked == Some(true)).then(|| tr.get("overlay.linked")),
+        linked_tip,
     }
 }
 
@@ -596,6 +599,11 @@ mod tests {
         c.linked = Some(true);
         let row = main_row(zh(), "zh-CN", &DeckVM::default(), &c);
         assert_eq!(row.linked_tip.as_deref(), Some("卡组联动"));
+        assert_eq!(
+            row.data.tip.as_deref(),
+            Some("卡组联动"),
+            "原生 title 同 data-tip（TS setTip，#30）"
+        );
         assert!(!row.data.linked);
         assert_eq!(with_extra(&Cow::Borrowed(""), "linked"), "linked");
         assert_eq!(with_extra(&Cow::Borrowed("x"), "linked"), "x linked");

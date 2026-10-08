@@ -308,6 +308,7 @@ pub(super) fn summoned_row(tr: Tr, c: &OppSummonedVM) -> SummonedRow {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
+    let tip = (!tip.is_empty()).then_some(tip);
     SummonedRow {
         data: CardRowData {
             cost: cost_i32(c.cost),
@@ -323,10 +324,12 @@ pub(super) fn summoned_row(tr: Tr, c: &OppSummonedVM) -> SummonedRow {
             } else {
                 Vec::new()
             },
+            // 行级单句提示的原生 `title` 半边（#30；`data-tip` 半边经 RowExtra 透传）
+            tip: tip.clone(),
             ..CardRowData::default()
         },
         gift,
-        tip: (!tip.is_empty()).then_some(tip),
+        tip,
     }
 }
 
@@ -503,6 +506,10 @@ mod tests {
         assert_eq!(row.data.marks[0].id, "i-gift");
         assert_eq!(row.data.marks[0].label, None);
         assert_eq!(row.tip.as_deref(), Some("由 兽群呼唤 生成"));
+        assert_eq!(
+            row.data.tip, row.tip,
+            "原生 title 同 data-tip（TS setTip，#30）"
+        );
 
         let bare = OppSummonedVM {
             card_id: "S2".to_owned(),
@@ -513,5 +520,6 @@ mod tests {
         let row = summoned_row(tr, &bare);
         assert_eq!(row.data.right, "×3");
         assert_eq!(row.tip, None);
+        assert_eq!(row.data.tip, None);
     }
 }
