@@ -1180,6 +1180,69 @@ mod tests {
         assert_eq!(place_xy(&i).y, 100.0);
     }
 
+    /// overlayR7Dom「IR2-F-04」：1280×800 调度期，缺省对手面板（屏上宽 224）让到留牌评分格下方；调度结束回 80。
+    #[test]
+    fn opp_panel_yields_below_mulligan_cells_at_1280x800() {
+        let (vw, vh) = (1280.0, 800.0);
+        let scale = overlay_effective_scale(1.0, vh);
+        let w = PANEL_W * scale;
+        assert_eq!(w, 224.0);
+        let sentinel = pos(-1.0, -1.0);
+        let stage = arena_draft_stage_pos(
+            Some(&sentinel),
+            &arena_draft_stage_rect(vw, vh),
+            vw,
+            vh,
+            VIEW_MARGIN,
+        );
+        let rects = mulligan_stats_rects(&MulliganRectsInput {
+            inner_h: vh,
+            stage_x: stage.x,
+            stage_y: stage.y,
+            count: 4,
+            scale: overlay_stage_scale(1.0, 1.0),
+        });
+        let def = overlay_default_panel_pos(PanelSide::Left, w, vw, vh);
+        let mut i = input(&sentinel, def, w, vw, vh);
+        i.scale = scale;
+        // 调度结束（没有评分格）：上缘 10%
+        assert_eq!(place_xy(&i).y, 80.0);
+        i.avoid = &rects;
+        let want = overlay_panel_top_avoiding(
+            Rect {
+                x: def.x,
+                y: 80.0,
+                w,
+                h: 0.0,
+            },
+            &rects,
+            AVOID_GAP,
+        );
+        assert!(want > 80.0, "前置：缺省对手面板压着最左一格");
+        assert_eq!(place_xy(&i).y, want);
+    }
+
+    /// overlayPanelsIrDom「IR-F-08」：自动高度上限按缩放与上缘折算，放大 / 拖低之后底栏仍在屏内。
+    #[test]
+    fn auto_max_height_keeps_footer_on_screen() {
+        let vh = 1080.0;
+        for (top, user) in [(108.0, 1.6), (500.0, 1.3)] {
+            let scale = overlay_effective_scale(user, vh);
+            let HeightRule::Auto(max_h) = height_rule(-1.0, top, vh, scale) else {
+                panic!("自动高度应写上限");
+            };
+            assert!(
+                top + max_h * scale <= vh,
+                "top {top} × {user}：底栏落到屏外"
+            );
+        }
+        // 固定高度的面板走自己的夹高路径，上限解除（max-height: none）
+        assert!(matches!(
+            height_rule(400.0, 108.0, vh, 1.0),
+            HeightRule::Fixed(_)
+        ));
+    }
+
     #[test]
     fn height_rule_matches_apply_size() {
         // h > 0：固定高，夹进视口剩余 / scale
