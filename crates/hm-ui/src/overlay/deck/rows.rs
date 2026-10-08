@@ -628,8 +628,9 @@ mod tests {
         }
     }
 
-    /// r15-ovl-perf-rows 源码锁：每张牌一行的组件只订阅本行那一片（`follow_slice` 在借用上比较），不再每行
+    /// r15-ovl-perf-rows 源码锁：主列表 / 备牌 / 手牌行只订阅本行那一片（`follow_slice` 在借用上比较），不再每行
     /// `deck.with(|d| 整行重算)`——卡组里别处变了（手牌 / 已知牌 / 别的行）不重拼本行的卡名、概率悬停、胜率行。
+    /// 已知牌行、衍生行不收窄（平时 0～2 行 / 只克隆两段字符串，不值一种新 Memo 值类型的单态化）。
     #[test]
     fn card_rows_follow_only_their_own_slice() {
         let files = [
