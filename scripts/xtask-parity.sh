@@ -21,11 +21,21 @@
 #                          缺省从 data/cards-snapshot-enUS.json.gz 取 .cards（快照不带卡牌文本，genpool 只覆盖到
 #                          「全部跳过」的报表路径）
 #
-# 退出码：0 = 全部「对拍」用例两侧一致；1 = 有差异或某一侧没跑起来；2 = 准备步骤失败。
+# 退出码：0 = 全部「对拍」「报错」用例两侧一致；1 = 有差异或某一侧没跑起来；2 = 准备步骤失败。
 # 「信息」用例（异常输入：缺参数值、未知参数；r10 验收已列「异常输入差异」）只打印差异，不计入退出码。
+# 「报错」用例（r14-xtask-port）：JS 一侧以未捕获异常失败（stderr 是 V8 的栈），xtask 一侧打印
+# `[xtask <任务>] <正文>`——比退出码、stdout、产出，stderr 只要求「xtask 报错行之前的内容是 JS stderr 的开头」且
+# 「JS stderr 里含 `Error: <同一段正文>`」，计入退出码。
+#
+# 用例选项（run_case）：--file <产出>（见下）；--env K=V / --unset K（两侧同样设 / 删环境变量）；
+# --sandbox <模板目录>（两侧各在模板的一份新拷贝里跑，拷贝放在同一路径 <OUT>/<id>/sandbox，跑完挪到
+# js.sandbox / xt.sandbox——两侧看到的绝对路径相同；xtask 一侧去掉 CARGO_MANIFEST_DIR、按 cwd 找仓库根，模板里有
+# Cargo.toml 与 xtask/Cargo.toml 两个空标记）；--tree <沙箱内相对路径>（两侧跑完后该目录逐字节比，diff -r）。
 #
 # 不跑的路径：cross-win / build-sidecar 的正常路径（真编译 Windows 目标）、notices 写盘模式（调 cargo-about
-# 改写 THIRD-PARTY-NOTICES.txt）——只对跑它们动手之前就退出的参数校验分支。gen-contract-fixture 会改写
+# 改写 THIRD-PARTY-NOTICES.txt）——只对跑它们动手之前就退出的参数校验分支。build-ui 不真编译：PATH 前面放一个
+# 假 trunk（<OUT>/_prep/bin/trunk，只打印收到的工作目录 / 参数 / 相关环境变量后按要求退出）。stage-tauri 在沙箱里
+# 用假产物树（dist/{renderer,shared} 与 crates/hm-ui/dist）跑，不需要先构建。gen-contract-fixture 会改写
 # crates/hm-core/tests/fixtures/appstate.sample.json：每一侧跑完立刻收走产出并还原原文件。
 set -uo pipefail
 
@@ -57,6 +67,7 @@ PREP=$OUT/_prep
 
 PASS=()
 FAIL=()
+# 「报错」用例与「对拍」用例同样计入 PASS / FAIL
 INFO_SAME=()
 INFO_DIFF=()
 
@@ -95,18 +106,35 @@ changed_lines() {
   tail -n +3 "$1" | grep -c '^[-+]'
 }
 
-# run_case <id> <compare|info> <JS 脚本> <xtask 任务> [--file <产出路径>]… -- [参数…]
+# run_case <id> <compare|error|info> <JS 脚本> <xtask 任务> [选项…] -- [参数…]
 #
 # --file：该用例会写出的文件（相对仓库根或绝对路径）。跑之前先备份原文件；每一侧跑完立刻把产出收进
 # <OUT>/<id>/<js|xt>.files/<序号>，再还原原文件（原来没有就删掉），所以两侧看到的起点相同、仓库不留痕。
+# --env / --unset / --sandbox / --tree：见文件头。
 run_case() {
   local id=$1 mode=$2 script=$3 task=$4
   shift 4
-  local files=()
+  local files=() sets=() unsets=() trees=() sandbox=''
   while [ $# -gt 0 ] && [ "$1" != "--" ]; do
     case "$1" in
       --file)
         files+=("$2")
+        shift 2
+        ;;
+      --env)
+        sets+=("$2")
+        shift 2
+        ;;
+      --unset)
+        unsets+=("$2")
+        shift 2
+        ;;
+      --sandbox)
+        sandbox=$2
+        shift 2
+        ;;
+      --tree)
+        trees+=("$2")
         shift 2
         ;;
       *) die "run_case $id：未知选项 $1" ;;
@@ -116,21 +144,38 @@ run_case() {
   local args=("$@")
   selected "$id" || return 0
   if [ "$LIST_ONLY" = 1 ]; then
-    printf '  %-26s %-7s node scripts/%s ⇄ xtask %s %s\n' "$id" "$mode" "$script" "$task" "${args[*]}"
+    local extra='' kv
+    [ -n "$sandbox" ] && extra+=" [沙箱 ${sandbox##*/}]"
+    for kv in "${sets[@]}"; do
+      [ ${#kv} -gt 40 ] && kv="${kv:0:37}…"
+      extra+=" [$kv]"
+    done
+    [ ${#unsets[@]} -gt 0 ] && extra+=" [unset ${unsets[*]}]"
+    printf '  %-26s %-7s node scripts/%s ⇄ xtask %s %s%s\n' "$id" "$mode" "$script" "$task" "${args[*]}" "$extra"
     return 0
   fi
 
-  local dir=$OUT/$id i side f
+  local dir=$OUT/$id i side f u pre
   mkdir -p "$dir/backup" "$dir/js.files" "$dir/xt.files"
   for i in "${!files[@]}"; do
     if [ -e "${files[$i]}" ]; then cp -p "${files[$i]}" "$dir/backup/$i"; fi
   done
   for side in js xt; do
-    if [ "$side" = js ]; then
-      heavy_capture "$dir/js" node "scripts/$script" "${args[@]}"
-    else
-      heavy_capture "$dir/xt" "$XTASK" "$task" "${args[@]}"
+    # env 前缀：沙箱（同一路径的新拷贝、xtask 按 cwd 找仓库根）→ 删 → 设
+    pre=(env)
+    if [ -n "$sandbox" ]; then
+      rm -rf "$dir/sandbox" "$dir/$side.sandbox"
+      cp -a "$sandbox" "$dir/sandbox"
+      pre+=(-C "$dir/sandbox" -u CARGO_MANIFEST_DIR)
     fi
+    for u in "${unsets[@]}"; do pre+=(-u "$u"); done
+    pre+=("${sets[@]}")
+    if [ "$side" = js ]; then
+      heavy_capture "$dir/js" "${pre[@]}" node "scripts/$script" "${args[@]}"
+    else
+      heavy_capture "$dir/xt" "${pre[@]}" "$XTASK" "$task" "${args[@]}"
+    fi
+    if [ -n "$sandbox" ]; then mv "$dir/sandbox" "$dir/$side.sandbox"; fi
     for i in "${!files[@]}"; do
       f=${files[$i]}
       if [ -e "$f" ]; then cp -p "$f" "$dir/$side.files/$i"; fi
@@ -138,15 +183,41 @@ run_case() {
     done
   done
 
-  local problems=() cj cx stream a b
+  local problems=() cj cx stream a b t n=0
   cj=$(cat "$dir/js.code")
   cx=$(cat "$dir/xt.code")
   if [ "$cj" = '?' ] || [ "$cx" = '?' ]; then problems+=("有一侧没跑起来（见 *.stderr）"); fi
   [ "$cj" = "$cx" ] || problems+=("退出码 js=$cj xtask=$cx")
   for stream in stdout stderr; do
+    [ "$mode" = error ] && [ "$stream" = stderr ] && continue
     if ! cmp -s "$dir/js.$stream" "$dir/xt.$stream"; then
       diff -u --label "js.$stream" --label "xtask.$stream" "$dir/js.$stream" "$dir/xt.$stream" >"$dir/$stream.diff"
       problems+=("$stream $(changed_lines "$dir/$stream.diff") 行不同")
+    fi
+  done
+  if [ "$mode" = error ]; then
+    # xtask：[xtask <任务>] 之前的行（告警）+ 报错正文（去掉前缀）；JS：告警 + V8 栈（含 `Error: <正文>`）
+    local xt_pre xt_msg js_err
+    xt_pre=$(awk '/^\[xtask [^]]*\] /{exit} {print}' "$dir/xt.stderr")
+    xt_msg=$(awk 'f{print; next} /^\[xtask [^]]*\] /{sub(/^\[xtask [^]]*\] /, ""); f=1; print}' "$dir/xt.stderr")
+    js_err=$(cat "$dir/js.stderr")
+    [ "$cj" != 0 ] || problems+=("报错用例 JS 一侧没有失败")
+    if [ -z "$xt_msg" ]; then
+      problems+=("xtask 一侧 stderr 没有 [xtask …] 报错行")
+    elif [[ "$js_err" != *"Error: $xt_msg"* ]]; then
+      problems+=("JS 的 stderr 里找不到「Error: <xtask 报错正文>」")
+    fi
+    [[ "$js_err" == "$xt_pre"* ]] || problems+=("报错之前的 stderr（告警）不同")
+  fi
+  for t in "${trees[@]}"; do
+    n=$((n + 1))
+    a=$dir/js.sandbox/$t
+    b=$dir/xt.sandbox/$t
+    if [ ! -e "$a" ] && [ ! -e "$b" ]; then continue; fi
+    if [ ! -e "$a" ] || [ ! -e "$b" ]; then
+      problems+=("产出树 $t 只有一侧有")
+    elif ! diff -r "$a" "$b" >"$dir/tree$n.diff" 2>&1; then
+      problems+=("产出树 $t 有 $(grep -c '' "$dir/tree$n.diff") 行差异（tree$n.diff）")
     fi
   done
   for i in "${!files[@]}"; do
@@ -250,6 +321,58 @@ cases() {
   run_case sidecar-target-missing compare build-sidecar.mjs build-sidecar -- --target
   run_case sidecar-unknown-arg compare build-sidecar.mjs build-sidecar -- --bogus
 
+  # build-ui（r14-xtask-port）：PATH 前面是假 trunk；默认清掉会影响参数的环境变量，各用例再单独设
+  local stub="PATH=$PREP/bin:$PATH"
+  local clean=(--unset RUSTFLAGS --unset CARGO_ENCODED_RUSTFLAGS --unset HM_UI_TARGET_DIR --env CI=)
+  run_case build-ui-release compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" --
+  run_case build-ui-dev compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" -- --dev
+  run_case build-ui-flags compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" -- --locked --force --bogus
+  run_case build-ui-ci-locked compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" --env CI=true --
+  run_case build-ui-ci-false compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" --env CI=FALSE --
+  run_case build-ui-rustflags compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" \
+    --env "RUSTFLAGS=  -C debuginfo=0  -C opt-level=1 " --
+  run_case build-ui-encoded-rustflags compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" \
+    --env "CARGO_ENCODED_RUSTFLAGS=-Ca"$'\x1f'"-Cb" --env RUSTFLAGS=-Cignored --
+  run_case build-ui-encoded-empty compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" \
+    --env CARGO_ENCODED_RUSTFLAGS= --env RUSTFLAGS=-Cignored --
+  run_case build-ui-target-dir compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" \
+    --env HM_UI_TARGET_DIR=/tmp/hm-ui-target-parity -- --dev
+  run_case build-ui-homes compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" \
+    --env CARGO_HOME=rel/../cargo-home --env RUSTUP_HOME= --
+  run_case build-ui-trunk-fails compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" --env STUB_TRUNK_EXIT=3 --
+  run_case build-ui-trunk-signal compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" \
+    --env STUB_TRUNK_SIGNAL=TERM --
+  # 找不到 trunk：PATH 只留 node 所在目录（那里若恰好也有 trunk 就不跑这条，免得真编译）
+  local node_dir
+  node_dir=$(dirname "$(command -v node)")
+  if [ ! -e "$node_dir/trunk" ]; then
+    run_case build-ui-no-trunk compare build-ui.mjs build-ui --env "PATH=$node_dir" "${clean[@]}" --
+  fi
+  run_case build-ui-ts-skip compare build-ui.mjs build-ui --sandbox "$PREP/sb-ts" --
+  run_case build-ui-ts-force compare build-ui.mjs build-ui --sandbox "$PREP/sb-ts" --env "$stub" "${clean[@]}" -- --force
+
+  # stage-tauri（r14-xtask-port）：沙箱里的假产物树；成功路径比 dist/tauri 整棵，失败路径按「报错」比
+  run_case stage-wasm compare stage-tauri-frontend.mjs stage-tauri --sandbox "$PREP/sb-stage" --tree dist/tauri --
+  run_case stage-wasm-minified compare stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-min" --tree dist/tauri --
+  run_case stage-republish compare stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-republish" --tree dist/tauri --
+  run_case stage-ts-main compare stage-tauri-frontend.mjs stage-tauri --sandbox "$PREP/sb-stage-ts" --tree dist/tauri --
+  run_case stage-stale-warn compare stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-stale" --tree dist/tauri --
+  run_case stage-no-ts-build error stage-tauri-frontend.mjs stage-tauri --sandbox "$PREP/sb-stage-no-ts" --tree dist/tauri --
+  run_case stage-no-ui-build error stage-tauri-frontend.mjs stage-tauri --sandbox "$PREP/sb-stage-no-ui" --tree dist/tauri --
+  run_case stage-bad-import error stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-bad-import" --tree dist/tauri --
+  run_case stage-csp-mismatch error stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-csp" --tree dist/tauri --
+  run_case stage-forbidden error stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-forbidden" --tree dist/tauri --
+  run_case stage-stale-no-ui error stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-stale-no-ui" --tree dist/tauri --
+  run_case stage-source-comment info stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-source" --tree dist/tauri --
+
   # 信息：异常输入（报错文本两侧可能不同，只看不判）
   run_case golden-base-missing info golden-diff-check.mjs golden-diff -- --base
   run_case golden-dir-missing info golden-diff-check.mjs golden-diff -- --dir
@@ -307,6 +430,7 @@ prepare_fixtures() {
   printf '\0asm %s/crates/hm-contract/src/lib.rs' "$ROOT" >"$PREP/ui-dist-leak/hm-ui-0123456789abcdef_bg.wasm"
   cp crates/hm-ui/size-budget.json "$PREP/ui-budget.json"
   sed '0,/"max": [0-9]*,/s//"max": 1,/' crates/hm-ui/size-budget.json >"$PREP/ui-budget-bad.json"
+  prepare_ui_fixtures
   # 卡牌夹具：只在选中了用到它的用例时准备
   if selected genpool-dry-run || selected genpool-write || selected rule-fixture-offline; then
     if [ -n "${HM_PARITY_CARDS:-}" ]; then
@@ -321,6 +445,150 @@ prepare_fixtures() {
       [ "$(cat "$PREP/cards-prep.code")" = 0 ] || die "从快照准备卡牌夹具失败（见 $PREP/cards-prep.stderr）"
     fi
   fi
+}
+
+# build-ui / stage-tauri 的夹具（r14-xtask-port）：假 trunk 与沙箱模板 <PREP>/sb-*。
+# 沙箱 = 最小仓库骨架：两个仓库根标记、scripts/ 下受控的 .mjs、tauri.conf.json（主窗 WASM 或改成 TS）。
+make_sandbox() {
+  local sb=$1 main=${2:-wasm}
+  rm -rf "$sb"
+  mkdir -p "$sb/xtask" "$sb/crates/hm-app" "$sb/crates/hm-ui"
+  : >"$sb/Cargo.toml"
+  : >"$sb/xtask/Cargo.toml"
+  git ls-files -z -- 'scripts/*.mjs' | xargs -0 cp --parents -t "$sb"
+  if [ "$main" = ts ]; then
+    sed '0,/"url": "index.html"/s//"url": "renderer\/index.html"/' crates/hm-app/tauri.conf.json \
+      >"$sb/crates/hm-app/tauri.conf.json"
+    grep -q '"url": "renderer/index.html"' "$sb/crates/hm-app/tauri.conf.json" || die "沙箱 $sb 改不了主窗 url"
+  else
+    cp crates/hm-app/tauri.conf.json "$sb/crates/hm-app/tauri.conf.json"
+  fi
+}
+
+# TS 两棵产物树（只要求结构：两份带 CSP 的入口页、能解析的相对 import、shared 里该跳过的件）
+fake_ts_dist() {
+  local d=$1/dist
+  mkdir -p "$d/renderer/js" "$d/renderer/styles" "$d/renderer/assets/skins" "$d/shared/contract"
+  cp src/renderer/index.html src/renderer/overlay.html "$d/renderer/"
+  printf "import { start } from './app.js';\nstart();\n" >"$d/renderer/js/app.entry.js"
+  printf "import { t } from '../../shared/i18n.js';\nexport function start() {\n  return t;\n}\n" >"$d/renderer/js/app.js"
+  printf "import { t } from '../../shared/i18n.js';\nvoid t;\n" >"$d/renderer/js/overlay.entry.js"
+  printf 'body{}\n' >"$d/renderer/styles/main.css"
+  printf 'jpg' >"$d/renderer/assets/skins/texture-1.jpg"
+  printf '{"type":"module"}\n' >"$d/shared/package.json"
+  printf "export * from './contract/types.js';\nexport const t = 1;\n" >"$d/shared/i18n.js"
+  printf 'export declare const t: number;\n' >"$d/shared/i18n.d.ts"
+  printf '{}' >"$d/shared/i18n.js.map"
+  printf '{}' >"$d/shared/.tsbuildinfo"
+  printf 'export const TYPES = 1;\n' >"$d/shared/contract/types.js"
+  printf 'export const VECTORS = [];\n' >"$d/shared/contract/vectors.js"
+}
+
+# hm-ui 产物（trunk 形状）：<页面写法> quoted = 带引号（debug 档不压缩的形状）、minified = release 去引号、
+# source = crates/hm-ui/index.html 原文（含 HTML 注释）插入引导脚本
+fake_ui_dist() {
+  local d=$1/crates/hm-ui/dist style=$2 csp js=hm-ui-0123456789abcdef.js wasm=hm-ui-0123456789abcdef_bg.wasm
+  csp=$(sed -n 's/.*content="\([^"]*default-src[^"]*\)".*/\1/p' crates/hm-ui/index.html | head -n 1)
+  [ -n "$csp" ] || die "读不出 crates/hm-ui/index.html 的 CSP"
+  mkdir -p "$d/styles" "$d/assets/skins" "$d/fixtures" "$d/samples" "$d/locales" "$d/snippets/hm-ui-1" "$d/.stage"
+  if [ "$style" = minified ]; then
+    printf '<!doctype html><html lang=zh-CN><meta charset=utf-8><meta content="%s" http-equiv=Content-Security-Policy><title>HearthMate</title><link href=data:, rel=icon><script data-hm-boot data-js=/%s data-wasm=/%s src=/boot.js type=module></script><link crossorigin href=/%s integrity=sha384-x rel=modulepreload><link as=fetch crossorigin href=/%s rel=preload type=application/wasm></head><body></body></html>' \
+      "$csp" "$js" "$wasm" "$js" "$wasm" >"$d/index.html"
+  elif [ "$style" = source ]; then
+    sed "s#</head>#<script type=\"module\" src=\"/boot.js\" data-hm-boot data-js=\"/$js\" data-wasm=\"/$wasm\"></script><link rel=\"modulepreload\" href=\"/$js\" crossorigin></head>#" \
+      crates/hm-ui/index.html >"$d/index.html"
+  else
+    printf '<!doctype html>\n<html lang="zh-CN">\n  <head>\n    <meta charset="utf-8" />\n    <meta\n      http-equiv="Content-Security-Policy"\n      content="%s"\n    />\n    <link rel="stylesheet" href="./styles/tokens.css" />\n    <script type="module" src="/boot.js" data-hm-boot data-js="/%s" data-wasm="/%s"></script>\n    <link rel="modulepreload" href="/%s" crossorigin>\n  </head>\n  <body></body>\n</html>\n' \
+      "$csp" "$js" "$wasm" "$js" >"$d/index.html"
+  fi
+  printf '// boot\n' >"$d/boot.js"
+  printf 'export { initSync, __wbg_init as default };\n' >"$d/$js"
+  printf '\0asm' >"$d/$wasm"
+  local f
+  for f in tokens components-main main overlay; do printf ':root{}\n' >"$d/styles/$f.css"; done
+  printf '<svg></svg>\n' >"$d/icons.svg"
+  printf 'jpg' >"$d/assets/skins/texture-1.jpg"
+  printf '<!doctype html>\n' >"$d/overlay.html"
+  printf '// overlay\n' >"$d/hm-ui-overlay.js"
+  printf '\0asm' >"$d/hm-ui-overlay_bg.wasm"
+  printf '{}' >"$d/fixtures/deck-frame.json"
+  printf '{}' >"$d/samples/appstate.sample.json"
+  printf '{}' >"$d/locales/zh-CN.json"
+  printf '// inline\n' >"$d/snippets/hm-ui-1/inline0.js"
+  printf '' >"$d/.stage/leftover.js"
+}
+
+prepare_ui_fixtures() {
+  # 假 trunk：打印工作目录、参数、三个相关环境变量（\x1f 显示成 |），按 STUB_TRUNK_SIGNAL / STUB_TRUNK_EXIT 退出
+  mkdir -p "$PREP/bin"
+  cat >"$PREP/bin/trunk" <<'STUB'
+#!/bin/sh
+printf 'stub-trunk cwd=%s\n' "$(pwd)"
+printf 'stub-trunk argv=%s\n' "$*"
+for k in CARGO_TARGET_DIR RUSTFLAGS CARGO_ENCODED_RUSTFLAGS; do
+  if v=$(printenv "$k"); then :; else v='<unset>'; fi
+  printf 'stub-trunk %s=%s\n' "$k" "$(printf '%s' "$v" | tr '\037' '|')"
+done
+if [ -n "${STUB_TRUNK_SIGNAL:-}" ]; then kill -s "$STUB_TRUNK_SIGNAL" $$; fi
+exit "${STUB_TRUNK_EXIT:-0}"
+STUB
+  chmod +x "$PREP/bin/trunk"
+
+  make_sandbox "$PREP/sb-ts" ts
+
+  make_sandbox "$PREP/sb-stage"
+  fake_ts_dist "$PREP/sb-stage"
+  fake_ui_dist "$PREP/sb-stage" quoted
+
+  make_sandbox "$PREP/sb-stage-min"
+  fake_ts_dist "$PREP/sb-stage-min"
+  fake_ui_dist "$PREP/sb-stage-min" minified
+
+  # 已有上一次的装配：旧入口页、旧 hm-ui 产物、残骸（要被覆盖 / 清掉）
+  cp -a "$PREP/sb-stage" "$PREP/sb-stage-republish"
+  mkdir -p "$PREP/sb-stage-republish/dist/tauri/renderer/js"
+  printf 'old-index' >"$PREP/sb-stage-republish/dist/tauri/renderer/index.html"
+  printf 'old-wasm-index' >"$PREP/sb-stage-republish/dist/tauri/index.html"
+  printf 'old' >"$PREP/sb-stage-republish/dist/tauri/hm-ui-fedcba9876543210_bg.wasm"
+  printf 'stale' >"$PREP/sb-stage-republish/dist/tauri/renderer/js/stale.js"
+
+  # 主窗页是源码原文：注释里的「内联 <script type="module">」会被入口正则当成脚本（只看两侧是否同样处理）
+  make_sandbox "$PREP/sb-stage-source"
+  fake_ts_dist "$PREP/sb-stage-source"
+  fake_ui_dist "$PREP/sb-stage-source" source
+
+  make_sandbox "$PREP/sb-stage-ts" ts
+  fake_ts_dist "$PREP/sb-stage-ts"
+  fake_ui_dist "$PREP/sb-stage-ts" quoted
+
+  # 源比产物新：hm-ui 的 src 与 icons.svg 新于主窗页，契约 src 旧于主窗页（只告警前两项）
+  cp -a "$PREP/sb-stage" "$PREP/sb-stage-stale"
+  mkdir -p "$PREP/sb-stage-stale/crates/hm-ui/src" "$PREP/sb-stage-stale/crates/hm-contract/src" \
+    "$PREP/sb-stage-stale/src/renderer"
+  printf '// lib\n' >"$PREP/sb-stage-stale/crates/hm-ui/src/lib.rs"
+  printf '// lib\n' >"$PREP/sb-stage-stale/crates/hm-contract/src/lib.rs"
+  printf '<svg></svg>\n' >"$PREP/sb-stage-stale/src/renderer/icons.svg"
+  touch -d '2026-01-01 00:00:00' "$PREP/sb-stage-stale/crates/hm-ui/dist/index.html"
+  touch -d '2026-01-02 00:00:00' "$PREP/sb-stage-stale/crates/hm-ui/src/lib.rs" \
+    "$PREP/sb-stage-stale/src/renderer/icons.svg"
+  touch -d '2025-12-31 00:00:00' "$PREP/sb-stage-stale/crates/hm-contract/src/lib.rs"
+
+  # 失败路径：没跑 TS 构建 / 没跑 build:ui / 解析不到的 import / CSP 对不上宿主 / 混进 sourcemap /
+  # 告警之后再失败（源新于产物 + 主窗页缺引导脚本）
+  make_sandbox "$PREP/sb-stage-no-ts"
+  fake_ui_dist "$PREP/sb-stage-no-ts" quoted
+  make_sandbox "$PREP/sb-stage-no-ui"
+  fake_ts_dist "$PREP/sb-stage-no-ui"
+  cp -a "$PREP/sb-stage" "$PREP/sb-stage-bad-import"
+  printf "export { gone } from './gone.js';\n" >>"$PREP/sb-stage-bad-import/dist/renderer/js/app.js"
+  cp -a "$PREP/sb-stage" "$PREP/sb-stage-csp"
+  sed -i "s/'wasm-unsafe-eval'//" "$PREP/sb-stage-csp/crates/hm-ui/dist/index.html"
+  cp -a "$PREP/sb-stage" "$PREP/sb-stage-forbidden"
+  printf '{}' >"$PREP/sb-stage-forbidden/dist/renderer/js/app.js.map"
+  cp -a "$PREP/sb-stage-stale" "$PREP/sb-stage-stale-no-ui"
+  sed -i 's#<script type="module" src="/boot.js"[^>]*></script>##' \
+    "$PREP/sb-stage-stale-no-ui/crates/hm-ui/dist/index.html"
+  touch -d '2026-01-01 00:00:00' "$PREP/sb-stage-stale-no-ui/crates/hm-ui/dist/index.html"
 }
 
 if [ "$LIST_ONLY" = 1 ]; then

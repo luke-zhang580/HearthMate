@@ -129,7 +129,8 @@ impl CmdError {
     }
 }
 
-fn spawn_message(program: &str, err: &std::io::Error) -> String {
+/// 子进程起不来时的 Node 口径文本（`spawnSync <程序> ENOENT` / `EACCES`；其余照操作系统描述）。
+pub fn spawn_message(program: &str, err: &std::io::Error) -> String {
     let code = match err.kind() {
         std::io::ErrorKind::NotFound => "ENOENT".to_string(),
         std::io::ErrorKind::PermissionDenied => "EACCES".to_string(),
