@@ -11,8 +11,9 @@
 //! 品质 > 关联 > 来源，超过两枚时只画 1 枚 + 「+n」（IR-H2-06）。
 //!
 //! 与 TS 的差异（报告里逐条列出）：卡图背景同步写入（TS 列表构建期可挂 IntersectionObserver 懒加载，
-//! hm-ui 的 web-sys 特性里没有 IntersectionObserver）；悬停卡牌大图不在行上绑定，由
-//! `card_zoom::CardZoomHost` 在 `#content` 上统一委托（同 TS `bindHoverContainer`）。
+//! hm-ui 的 web-sys 特性里没有 IntersectionObserver）；悬停卡牌大图不在行上绑定，由卡牌大图宿主统一委托
+//! （主窗 `card_zoom::CardZoomHost` 认 `#content`、悬浮层 `card_zoom::OverlayCardZoomHost` 认各面板正文，同 TS
+//! `bindHoverContainer`）。两窗通用：取词经 `super::use_tr()`，不依赖主窗 `AppCtx`。
 
 use std::borrow::Cow;
 
@@ -31,15 +32,9 @@ pub struct RowMark {
     pub label: Option<String>,
 }
 
-/// 通道 ③ 费用变化（TS `costDelta: 'down' | 'up'`）：宝石数字色 + 角标，宝石底不换色。
+/// 通道 ③ 费用变化（TS `costDelta: 'down' | 'up'`）：宝石数字色 + 角标，宝石底不换色。TS 里只有悬浮层传
+/// （我方手牌行，WASM 批 4 w4-deck）；主窗页面不用。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "批 1 的主窗页面（卡组页 / 竞技场页）不用费用变化通道，TS 里只有悬浮层传 costDelta；批 4 悬浮层接入后删掉本属性"
-    )
-)]
 pub enum CostDelta {
     /// 减费（`cost-down`）
     Down,
@@ -334,7 +329,7 @@ pub fn CardRow(
     #[prop(optional)]
     style: CardRowStyle,
 ) -> impl IntoView {
-    let tr = crate::app::use_app().tr;
+    let tr = super::use_tr();
     let CardRowStyle {
         row_class: style_class,
         extra_class,

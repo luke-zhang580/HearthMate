@@ -1,8 +1,11 @@
 //! 公共卡牌部件（WASM 批 1，包 w1-cards；台账 `ir2/raw/C.md` §5.1 批 1 行）。
 //!
 //! 两个子模块：`card_row` 是 `src/renderer/src/shared/cardRow.ts` 的 `buildCardRow` 移植（卡组页 /
-//! 竞技场页共用，悬浮层批 4 复用）；`card_zoom` 是 O-07b 卡牌大图（`shared/cardPop.ts` 的主窗配置：
-//! 定位、翻边、钉住、关联卡、衍生物、动态关联与生成池浏览器）。
+//! 竞技场页与悬浮层各面板共用）；`card_zoom` 是 O-07b 卡牌大图（`shared/cardPop.ts`：主窗 `#main-card-pop` 与
+//! 悬浮层 `#card-pop` 两个宿主，定位、翻边、钉住、关联卡、衍生物、动态关联与生成池浏览器）。
+//!
+//! 两窗通用（WASM 批 4，w4-zoom）：本模块不依赖主窗的 `AppCtx`——取词经 [`use_tr`]（悬浮层壳
+//! `provide_context(Tr)`，主窗退回 `AppCtx.tr`），卡牌大图的宿主环境经 `card_zoom::ZoomEnv` 注入。
 //!
 //! 本文件放两者共用的卡图地址口径（`src/shared/cardArt.ts` + `renderer/src/shared/dom.ts` 的卡图段 +
 //! `src/shared/overlay/pop.ts` 的三家 CDN 格式化），全是纯函数，原生 `cargo test` 可跑；唯一碰 JS 的是
@@ -15,7 +18,27 @@ pub mod card_zoom;
 
 use std::cell::OnceCell;
 
+use leptos::prelude::{expect_context, use_context};
 use wasm_bindgen::{JsCast, JsValue};
+
+use crate::i18n::Tr;
+
+/// 两窗通用的取词句柄（WASM-BRIEF-w4 §4.5）：悬浮层壳在根组件 `provide_context(tr)`；主窗没有单独提供，
+/// 退回 `AppCtx.tr`（同一个句柄，主窗行为不变）。两者都没有时按 `expect_context::<Tr>()` 报错。
+pub(crate) fn use_tr() -> Tr {
+    use_context::<Tr>()
+        .or_else(|| use_context::<crate::app::AppCtx>().map(|app| app.tr))
+        .unwrap_or_else(expect_context::<Tr>)
+}
+
+/// JS `String(n)`（W-7：浮点格式化走 `Number.prototype.toString`，不链 Rust 的 `f64` 格式化）。悬浮层的卡牌大图
+/// （裁高的「还有 N 张」、卡图 `max-height`、meta 行数字）共用；只在 wasm 里有意义，原生单测不调它。
+pub(crate) fn js_number_text(n: f64) -> String {
+    js_sys::Number::from(n)
+        .to_string_with_radix(10)
+        .map(String::from)
+        .unwrap_or_default()
+}
 
 /// 卡图协议名（Rust 宿主 `register_uri_scheme_protocol("card-art")`）。
 const CARD_ART_SCHEME: &str = "card-art";

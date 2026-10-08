@@ -14,8 +14,15 @@
 //! 所以壳只需挂一次 `CardZoomHost`，各页的 `CardRow` 不用绑任何事件。
 //! 程序化入口是 `show_card_zoom` / `hide_card_zoom`。
 //!
-//! 未移植（悬浮层专属，批 4 复用本组件时补）：文字模式（`cardPopText.ts`）、「可能的牌」池、
-//! 协同高亮、meta 行、穿透窗口的 mousemove 模拟 Ctrl、点击行即钉住、裁高分页（`fitPop*`）。
+//! **两个宿主**（WASM 批 4，w4-zoom）：主窗 [`CardZoomHost`]（`#main-card-pop`，签名与 DOM 不变）与悬浮层
+//! [`OverlayCardZoomHost`]（`#card-pop`，子模块 `overlay_host`；TS `createOverlayCardPop` 的选项：偏左落位 +
+//! 裁高分页 `fitPop*`、`guardPopLeave`、「可能的牌」池与纯池子锚点、点击行即钉住、穿透窗口 mousemove 模拟 Ctrl、
+//! 卡图异步加载后重定位、详情到达时锚点已丢则收起、meta 行、协同高亮回调、文字模式）。两窗共用这里的会话 /
+//! 事件 / 视图；悬浮层的差异只经会话里的 [`overlay_host::OverlayHost`]（函数指针表 + 悬浮层自己的信号）进来，
+//! 而它只由 `OverlayCardZoomHost` 装进会话——悬浮层专属代码不在主窗包的调用图里（链接期剥掉），主窗包只多出几处
+//! `Option` 判断与间接调用。
+
+mod overlay_host;
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -38,14 +45,22 @@ use web_sys::{
 };
 
 use super::{art_locale, card_art_pop_urls, card_art_render_urls, premium_tier};
-use crate::app::MainState;
 use crate::i18n::Tr;
+use overlay_host::OverlayHost;
+pub(crate) use overlay_host::{
+    close_text_pop, open_text_pop, text_pop_is_open, OverlayCardZoomHost, OverlayZoomCfg, TextBody,
+    TextPlace,
+};
 
 /// 弹层根的选择器（`index.html` 的 `<div id="main-card-pop" class="hidden">`，TS `mainCardPop`）；
 /// 元素本身经 `ZoomStore::pop_ref` 取，不按 id 查（壳若另留一个同 id 的静态节点也不会量错元素）。
+/// 悬浮层是 `#card-pop`（[`overlay_host::POP_SEL`]），按会话里的宿主种类取（[`pop_sel`]）。
 const POP_SEL: &str = "#main-card-pop";
 /// 能唤出大图的锚点（TS `CARD_POP_ANCHOR_SEL`）。
 const ANCHOR_SEL: &str = "[data-card-id],[data-possible-pool]";
+/// 纯池子锚点（只有「可能的牌」、没有卡面身份）在会话里的占位身份（TS `POOL_ONLY_CARD_ID`）：
+/// `hover_card_id` 参与可见性 / 找回判定，空串会让弹层「显示着却判定为不可见」。
+const POOL_ONLY_CARD_ID: &str = "__pool_only__";
 /// 悬停委托的容器（TS `bindHoverContainer($('#content'))`）；缺失时退到 body。
 const CONTENT_ID: &str = "content";
 /// 重建后找回锚点的范围（TS `findAnchor`：限当前 tab）。
@@ -471,6 +486,28 @@ fn head(cards: &[CardLiteVM], n: usize) -> &[CardLiteVM] {
     cards.get(..n).unwrap_or(cards)
 }
 
+/* ───────────────────────── 宿主环境 ───────────────────────── */
+
+/// 卡牌大图宿主的种类：主窗 `#main-card-pop` / 悬浮层 `#card-pop`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ZoomHostKind {
+    Main,
+    Overlay,
+}
+
+/// 宿主环境（WASM-BRIEF-w4 §4.5）：两窗各自的取词、卡图语言与帧节拍。悬浮层由 `overlay::zoom::OverlayZoom`
+/// 从 `OverlayCtx` 构造后交给 [`OverlayCardZoomHost`]；主窗 [`CardZoomHost`] 签名不变、内部直接读 `AppCtx`
+/// （帧跟随照旧订阅整帧信号，不经这里）。
+#[derive(Clone, Copy)]
+pub(crate) struct ZoomEnv {
+    pub tr: Tr,
+    /// 卡图语言段（`art_locale`）的来源：本窗口帧里的 `lang`
+    pub lang: Signal<String>,
+    /// 帧到达（seq 变化）后找回锚点 / 重新定位
+    pub frame_tick: Signal<i64>,
+    pub kind: ZoomHostKind,
+}
+
 /* ───────────────────────── 状态 ───────────────────────── */
 
 /// 正在显示的那张牌。每次 show 都整体写入（`RwSignal::set` 不比较、必通知），`.pop-main` 随之重建，
@@ -483,6 +520,8 @@ struct Shown {
     row_name: String,
     row_cost: String,
     locale: &'static str,
+    /// 纯池子锚点（悬浮层 TS `showPoolOnly`）：没有 `.pop-main`，只铺「可能的牌」；主窗恒为 false
+    pool_only: bool,
 }
 
 /// 详情请求的三态（TS：详情到达前只有卡图；失败保持「仅卡图」）。
@@ -500,8 +539,10 @@ struct ZoomStore {
     shown: RwSignal<Option<Shown>>,
     detail: RwSignal<Detail>,
     pinned: RwSignal<bool>,
-    state: RwSignal<Option<Arc<MainState>>>,
+    /// 本窗口帧里的 `lang`（只在 show 时不订阅地读一次，定卡图语言段）
+    lang: Signal<String>,
     tr: Tr,
+    kind: ZoomHostKind,
 }
 
 /// 锚点矩形（只留落位要用的三条边）。
@@ -539,6 +580,8 @@ struct Session {
     pending_anchor: Option<Element>,
     show_seq: u64,
     pointer_focus: bool,
+    /// 悬浮层差异（只有 [`OverlayCardZoomHost`] 装；主窗为 `None`）
+    ovl: Option<OverlayHost>,
 }
 
 thread_local! {
@@ -551,6 +594,19 @@ fn with_session<R>(f: impl FnOnce(&mut Session) -> R) -> R {
 
 fn store() -> Option<ZoomStore> {
     with_session(|s| s.store)
+}
+
+/// 会话里的悬浮层差异（先拷出来再调里面的函数指针：回调会再进会话，不能在借用里调）。
+fn overlay() -> Option<OverlayHost> {
+    with_session(|s| s.ovl)
+}
+
+/// 弹层根选择器：主窗 `#main-card-pop`，悬浮层 `#card-pop`（TS `cfg.popSelector`）。
+fn pop_sel() -> &'static str {
+    match store().map(|st| st.kind) {
+        Some(ZoomHostKind::Overlay) => overlay_host::POP_SEL,
+        Some(ZoomHostKind::Main) | None => POP_SEL,
+    }
 }
 
 /// 值没变就不写（`RwSignal::set` 不比较、写了就通知）；信号已销毁时什么也不做。
@@ -574,16 +630,27 @@ fn pop_visible() -> bool {
         })
 }
 
+/// TS `setPinned`：值变了才写；悬浮层另把变化告诉协同高亮（`onPinChange`，收起走 `onHide` 不再发 false）。
 fn set_pinned(next: bool) {
-    if let Some(st) = store() {
-        set_if_ne(st.pinned, next);
+    let Some(st) = store() else {
+        return;
+    };
+    if !st
+        .pinned
+        .try_with_untracked(|cur| *cur != next)
+        .unwrap_or(false)
+    {
+        return;
+    }
+    st.pinned.set(next);
+    if let Some(o) = overlay() {
+        (o.ops.on_pin_change)(&o, next);
     }
 }
 
 fn current_locale(st: ZoomStore) -> &'static str {
-    st.state
-        .try_with_untracked(|s| s.as_ref().map(|s| art_locale(&s.lang)))
-        .flatten()
+    st.lang
+        .try_with_untracked(|lang| art_locale(lang))
         .unwrap_or(DEFAULT_LOCALE)
 }
 
@@ -623,19 +690,24 @@ fn matches_closest(el: &Element, selector: &str) -> bool {
     el.closest(selector).ok().flatten().is_some()
 }
 
+/// 节点在不在悬停容器里：主窗是 `#content`（缺失时 body），悬浮层是 `OVERLAY_HOVER_CONTAINERS` 那几块。
+fn hover_root_contains(node: &Node) -> bool {
+    match overlay() {
+        Some(o) => (o.ops.in_hover_root)(&o, node),
+        None => content_root().is_some_and(|root| root.contains(Some(node))),
+    }
+}
+
 /// 事件目标是否落在悬停容器里（TS 的监听器挂在容器上，天然只收容器内的事件）。
 fn in_container(target: Option<EventTarget>) -> bool {
-    let Some(node) = node_of(target) else {
-        return false;
-    };
-    content_root().is_some_and(|root| root.contains(Some(&node)))
+    node_of(target).is_some_and(|node| hover_root_contains(&node))
 }
 
 /// 容器里、弹层外的锚点（TS `closest(CARD_POP_ANCHOR_SEL)` + `container.contains(row)`）。
 fn anchor_in_container(target: Option<EventTarget>) -> Option<Element> {
     let row = element_of(target)?.closest(ANCHOR_SEL).ok().flatten()?;
     let row_node: &Node = row.as_ref();
-    if !content_root()?.contains(Some(row_node)) {
+    if !hover_root_contains(row_node) {
         return None;
     }
     if pop_element().is_some_and(|pop| pop.contains(Some(row_node))) {
@@ -665,6 +737,14 @@ fn find_anchor(card_id: &str) -> Option<Element> {
     match doc.query_selector(ACTIVE_TAB_SEL).ok().flatten() {
         Some(tab) => tab.query_selector(&selector).ok().flatten(),
         None => doc.query_selector(&selector).ok().flatten(),
+    }
+}
+
+/// 找回锚点：主窗限当前 tab（[`find_anchor`]），悬浮层全文档（TS `findCardRow`）。
+fn find_anchor_any(card_id: &str) -> Option<Element> {
+    match overlay() {
+        Some(o) => (o.ops.find_anchor)(card_id),
+        None => find_anchor(card_id),
     }
 }
 
@@ -768,7 +848,8 @@ fn current_anchor_box() -> Option<AnchorBox> {
     }
 }
 
-/// TS `positionMainPop`：量弹层尺寸（量不到用 270×360），靠右落位，CSSOM 写 left / top。
+/// TS `positionMainPop` / 悬浮层 `positionPop`：悬浮层先裁高（`fitPopToViewport`），再量弹层尺寸（量不到用
+/// 270×360）落位——主窗靠右、悬浮层偏左，CSSOM 写 left / top。
 fn position_now() {
     if !pop_visible() {
         return;
@@ -776,9 +857,18 @@ fn position_now() {
     let (Some(pop), Some(anchor)) = (pop_element(), current_anchor_box()) else {
         return;
     };
+    let ovl = overlay();
+    if let Some(o) = ovl {
+        (o.ops.fit)(&pop);
+    }
+    place_pop(&pop, anchor, ovl.is_some());
+}
+
+/// 按锚点矩形把弹层落位（TS `cardPopPosition` + 写 `style.left / top`）。
+fn place_pop(pop: &HtmlElement, anchor: AnchorBox, prefer_left: bool) {
     let (inner_w, inner_h) = viewport_size();
     let (x, y) = card_pop_position(&PopPlacement {
-        prefer_left: false,
+        prefer_left,
         anchor_left: anchor.left,
         anchor_right: anchor.right,
         anchor_top: anchor.top,
@@ -791,14 +881,20 @@ fn position_now() {
     });
     let style = pop.style();
     for (prop, value) in [("left", x), ("top", y)] {
-        if let Err(err) = style.set_property(prop, &format!("{value}px")) {
+        let value = format!("{value}px");
+        // 位置没变就不写（悬浮层每帧 reconcile 都会走到这里；写同值也算一条 style 变更）
+        if style.get_property_value(prop).ok().as_deref() == Some(value.as_str()) {
+            continue;
+        }
+        if let Err(err) = style.set_property(prop, &value) {
             leptos::logging::warn!("[hm-ui] 卡牌大图定位 {prop} 失败：{err:?}");
         }
     }
 }
 
-/// TS `hide`：清定时器与会话、摘固定态、收起。
-fn zoom_hide() {
+/// 会话与卡牌态清空（TS `hide` 去掉 `onHide` 的那部分）：清定时器与会话、摘固定态、收起卡图内容。
+/// 悬浮层打开文字浮窗时也走它（卡图与文字模式互斥，文字浮窗收起时才走完整的 [`zoom_hide`]）。
+fn clear_card_session() -> Option<ZoomStore> {
     clear_hover_timer();
     with_session(|s| {
         s.hover_card_id = None;
@@ -806,9 +902,7 @@ fn zoom_hide() {
         s.anchor_box = None;
         s.anchor_card_id = None;
     });
-    let Some(st) = store() else {
-        return;
-    };
+    let st = store()?;
     set_if_ne(st.pinned, false);
     set_if_ne(st.shown, None);
     if st
@@ -817,6 +911,17 @@ fn zoom_hide() {
         .unwrap_or(false)
     {
         st.detail.set(Detail::Pending);
+    }
+    Some(st)
+}
+
+/// TS `hide`：清定时器与会话、摘固定态、收起；悬浮层另清文字模式 / 「可能的牌」/ meta 行并发 `onHide`（协同高亮）。
+fn zoom_hide() {
+    if clear_card_session().is_none() {
+        return;
+    }
+    if let Some(o) = overlay() {
+        (o.ops.on_hide)(&o);
     }
 }
 
@@ -841,10 +946,10 @@ fn should_keep_on_leave(to: Option<&Element>, ctrl: bool) -> bool {
         set_pinned(true);
         return true;
     }
-    to.is_some_and(|el| matches_closest(el, ANCHOR_SEL) || matches_closest(el, POP_SEL))
+    to.is_some_and(|el| matches_closest(el, ANCHOR_SEL) || matches_closest(el, pop_sel()))
 }
 
-/// TS `reconcile`：锚点还在就跟随；被重建了就在当前 tab 里按 cardId 找回；都找不到才收起
+/// TS `reconcile`：锚点还在就跟随；被重建了就按 cardId 找回（主窗限当前 tab、悬浮层全文档）；都找不到才收起
 /// （程序化入口只给矩形时没有可找回的行，保持原位）。
 fn zoom_reconcile() {
     if !pop_visible() {
@@ -859,7 +964,7 @@ fn zoom_reconcile() {
     });
     let live = anchor
         .filter(|a| a.is_connected())
-        .or_else(|| key.as_deref().and_then(find_anchor));
+        .or_else(|| key.as_deref().and_then(find_anchor_any));
     match live {
         Some(row) => {
             with_session(|s| s.anchor = Some(row));
@@ -876,7 +981,7 @@ struct ShowReq {
     anchor_box: Option<AnchorBox>,
     /// 点关联卡：换牌不换锚点（TS `retainAnchor`）
     retain_anchor: bool,
-    /// 详情落定后钉住（TS 点关联卡的 `.then(() => setPinned(true))`）
+    /// 详情落定后钉住（TS 点关联卡 / 悬浮层点击行的 `.then(() => setPinned(true))`）
     pin_after: bool,
 }
 
@@ -885,6 +990,15 @@ fn zoom_show(req: ShowReq) {
     let Some(st) = store() else {
         return;
     };
+    let ovl = overlay();
+    // 没有卡面身份的锚点：悬浮层铺「可能的牌」（TS showPoolOnly）；主窗没有这个池，收起
+    if req.card_id.is_empty() || req.card_id == POOL_ONLY_CARD_ID {
+        match ovl {
+            Some(o) => (o.ops.show_pool_only)(&o, req),
+            None => zoom_hide(),
+        }
+        return;
+    }
     let ShowReq {
         card_id,
         anchor,
@@ -892,10 +1006,8 @@ fn zoom_show(req: ShowReq) {
         retain_anchor,
         pin_after,
     } = req;
-    // 主窗没有「可能的牌」池：没有卡面身份的锚点收起（TS showPoolOnly 在 possiblePool=false 时 hide）
-    if card_id.is_empty() {
-        zoom_hide();
-        return;
+    if let Some(o) = ovl {
+        (o.ops.begin_show)(&o, anchor.as_ref(), retain_anchor);
     }
     let meta = if retain_anchor {
         AnchorMeta::bare(&card_id)
@@ -919,6 +1031,7 @@ fn zoom_show(req: ShowReq) {
         row_name: meta.name,
         row_cost: meta.cost,
         locale: current_locale(st),
+        pool_only: false,
     }));
     // 渲染在微任务里落 DOM，rAF 回调早于绘制：量到的是新内容、首帧就在正确位置
     request_animation_frame(position_now);
@@ -933,7 +1046,8 @@ struct CardDetailsArgs {
     premium: u8,
 }
 
-async fn fetch_details(card_id: String, premium: u8) -> Option<CardDetailVM> {
+/// `get-card-details`（悬浮层的内存读卡悬停也经它取详情，`overlay::zoom`）。
+pub(crate) async fn fetch_details(card_id: String, premium: u8) -> Option<CardDetailVM> {
     let args = CardDetailsArgs { card_id, premium };
     // 回包是 CardDetailVM 或 null（空 id）；越权 / 非法入参回失败信封（按信封收，不算形状不符）。三者与桥拒绝
     // 一并按失败处理（大图只留卡图）；真正的形状不符由桥按命令名落宿主日志（NEW-hmui-b1-05）
@@ -943,17 +1057,36 @@ async fn fetch_details(card_id: String, premium: u8) -> Option<CardDetailVM> {
     }
 }
 
+/// 锚点丢了（TS `!document.contains(hoverAnchor)`）：行脱离了 DOM；程序化入口只给矩形时不算丢。
+fn anchor_lost() -> bool {
+    with_session(|s| match &s.anchor {
+        Some(a) => !a.is_connected(),
+        None => s.anchor_box.is_none(),
+    })
+}
+
 async fn load_details(st: ZoomStore, card_id: String, premium: u8, seq: u64, pin_after: bool) {
-    let details = fetch_details(card_id.clone(), premium).await;
+    let details = fetch_details(card_id.clone(), premium).await.map(Arc::new);
     let current =
         with_session(|s| s.show_seq == seq && s.hover_card_id.as_deref() == Some(card_id.as_str()));
     if current {
+        let ovl = overlay();
+        // 悬浮层：协同高亮记键集合、meta 行（TS onDetails / buildMetaLine）
+        if let (Some(o), Some(det)) = (ovl, details.as_deref()) {
+            (o.ops.after_details)(&o, &card_id, det);
+        }
+        let ready = details.is_some();
         st.detail.set(match details {
-            Some(det) => Detail::Ready(Arc::new(det)),
+            Some(det) => Detail::Ready(det),
             None => Detail::Failed,
         });
-        // 主窗 hideWhenDetailAnchorLost=false：锚点丢了也按旧矩形定位，不收起
-        request_animation_frame(position_now);
+        // 主窗 hideWhenDetailAnchorLost=false：锚点丢了也按旧矩形定位，不收起；
+        // 悬浮层为 true：等详情期间列表重建、锚点已脱离 DOM 时收起，免得大图按旧矩形跳位
+        if ready && ovl.is_some() && anchor_lost() {
+            zoom_hide();
+        } else {
+            request_animation_frame(position_now);
+        }
     }
     if pin_after && with_session(|s| s.hover_card_id.as_deref() == Some(card_id.as_str())) {
         set_pinned(true);
@@ -962,10 +1095,10 @@ async fn load_details(st: ZoomStore, card_id: String, premium: u8, seq: u64, pin
 
 /* ───────────────────────── 公开入口 ───────────────────────── */
 
-/// 在 `anchor` 旁显示 `card_id` 的大图（靠右，放不下翻左）。
+/// 在 `anchor` 旁显示 `card_id` 的大图（主窗靠右、悬浮层偏左，放不下翻边）。
 ///
 /// 悬停委托也走这里；程序化调用时按矩形中心找对应的行（找到就读它的卡名 / 费用 / 品质并在帧到达后
-/// 跟随它），找不到就按矩形定位、帧到达时保持原位。`CardZoomHost` 未挂载时什么也不做。
+/// 跟随它），找不到就按矩形定位、帧到达时保持原位。宿主未挂载时什么也不做。
 pub fn show_card_zoom(card_id: &str, anchor: DomRect) {
     let row = take_pending_anchor(card_id).or_else(|| anchor_at_point(&anchor, card_id));
     zoom_show(ShowReq {
@@ -977,9 +1110,20 @@ pub fn show_card_zoom(card_id: &str, anchor: DomRect) {
     });
 }
 
-/// 收起大图（含钉住态）。
+/// 收起大图（含钉住态；悬浮层连文字模式一起收）。
 pub fn hide_card_zoom() {
     zoom_hide();
+}
+
+/// 有没有正在显示 / 悬停中的牌（TS `cardPopCtl.activeCardId()` 的真假）：悬浮层的内存读卡悬停在它为真时不涂，
+/// 壳在 Alt 窥视退出 / 面板分离翻转时据此决定要不要收起。
+pub(crate) fn card_zoom_active() -> bool {
+    with_session(|s| s.hover_card_id.is_some())
+}
+
+/// 是否已钉住（TS `cardPopCtl.isPinned()`）：协同高亮重涂时决定要不要 `.synergy-locked`。
+pub(crate) fn card_zoom_pinned() -> bool {
+    is_pinned()
 }
 
 /* ───────────────────────── 事件委托（TS bindHoverContainer + window 键盘） ───────────────────────── */
@@ -1054,7 +1198,7 @@ fn on_focusout(ev: &Event) {
     if node_of(to.clone()).is_some_and(|n| node_contains(&row, &n)) {
         return;
     }
-    if element_of(to).is_some_and(|el| matches_closest(&el, POP_SEL)) {
+    if element_of(to).is_some_and(|el| matches_closest(&el, pop_sel())) {
         return;
     }
     if is_pinned() {
@@ -1136,6 +1280,12 @@ fn install_listeners() {
 }
 
 fn on_pop_leave(ev: &MouseEvent) {
+    // 悬浮层 guardPopLeave：落点仍在弹层里 / 指针几何上没离开弹层（穿透区的假 mouseleave，O-10）时保持
+    if let (Some(o), Some(pop)) = (overlay(), pop_element()) {
+        if (o.ops.guard_leave)(&pop, ev) {
+            return;
+        }
+    }
     let to = element_of(ev.related_target());
     if should_keep_on_leave(to.as_ref(), ev.ctrl_key()) {
         return;
@@ -1282,7 +1432,14 @@ fn related_section(det: &CardDetailVM, tr: Tr, locale: &'static str) -> Option<A
 }
 
 /// 对局动态关联区块（TS `dynamicSection`）：备牌区 / 受影响的牌 / 抽牌池 / 预言 / 生成池。
-fn dynamic_section(det: &CardDetailVM, tr: Tr, locale: &'static str) -> Option<AnyView> {
+/// `search`：生成池浏览器带不带搜索框（TS `genPoolSearch`：主窗恒带；全屏悬浮层 focusable:false 拿不到键盘，
+/// 只在独立面板窗带，P2-24）。
+fn dynamic_section(
+    det: &CardDetailVM,
+    tr: Tr,
+    locale: &'static str,
+    search: bool,
+) -> Option<AnyView> {
     let dy = det.dynamic.as_ref()?;
     if !dynamic_visible(dy) {
         return None;
@@ -1292,7 +1449,7 @@ fn dynamic_section(det: &CardDetailVM, tr: Tr, locale: &'static str) -> Option<A
     let keys = oracle_pop_keys(dy.oracle_kind);
     let unknown = dy.unknown_count.filter(|n| *n > 0);
     let body = if genpool {
-        gen_pool_browser(dy, tr, locale).into_any()
+        gen_pool_browser(dy, tr, locale, search).into_any()
     } else if !dy.cards.is_empty() {
         let title = tr.fmt(
             dynamic_title_key(dy.kind, dy.affect_kind, dy.oracle_kind),
@@ -1605,8 +1762,14 @@ fn pool_pager(data: &PoolData, ctl: PoolCtl, tr: Tr) -> Option<AnyView> {
     )
 }
 
-/// 生成池浏览器（TS `appendGenPoolSection`，主窗带搜索框）：[分支页签] [搜索] 筛选 chip、网格、翻页。
-fn gen_pool_browser(dy: &DynamicRelatedVM, tr: Tr, locale: &'static str) -> impl IntoView {
+/// 生成池浏览器（TS `appendGenPoolSection`）：[分支页签] [搜索] 筛选 chip、网格、翻页；`search=false` 时不造
+/// 搜索框（费用 / 属性 chip 与翻页照常）。
+fn gen_pool_browser(
+    dy: &DynamicRelatedVM,
+    tr: Tr,
+    locale: &'static str,
+    search: bool,
+) -> impl IntoView {
     let data = Arc::new(PoolData {
         branches: dy.branches.clone().unwrap_or_default(),
         cards: dy.cards.clone(),
@@ -1630,19 +1793,24 @@ fn gen_pool_browser(dy: &DynamicRelatedVM, tr: Tr, locale: &'static str) -> impl
         move || pool_list(&data, ctl, tr, locale)
     };
     let pager = move || pool_pager(&data, ctl, tr);
+    let search_box = search.then(|| {
+        view! {
+            <input
+                type="search"
+                class="pop-gen-search"
+                placeholder=tr.t("pop.genPoolSearch")
+                on:input=move |ev| {
+                    let query = event_target_value(&ev).trim().to_owned();
+                    ctl.filter.update(|f| f.query = query);
+                    ctl.page.set(0);
+                }
+                on:click=move |ev| ev.stop_propagation()
+            />
+        }
+    });
     view! {
         {tabs}
-        <input
-            type="search"
-            class="pop-gen-search"
-            placeholder=tr.t("pop.genPoolSearch")
-            on:input=move |ev| {
-                let query = event_target_value(&ev).trim().to_owned();
-                ctl.filter.update(|f| f.query = query);
-                ctl.page.set(0);
-            }
-            on:click=move |ev| ev.stop_propagation()
-        />
+        {search_box}
         <div class="pop-cost-chips">{chips}</div>
         <div>{list}</div>
         <div class="pop-gen-pager">{pager}</div>
@@ -1659,13 +1827,14 @@ fn side_view(st: ZoomStore) -> impl IntoView {
             .unwrap_or(DEFAULT_LOCALE);
         let mut blocks: Vec<AnyView> = Vec::with_capacity(2);
         blocks.extend(related_section(&det, st.tr, locale));
-        blocks.extend(dynamic_section(&det, st.tr, locale));
+        blocks.extend(dynamic_section(&det, st.tr, locale, true));
         (!blocks.is_empty()).then(|| view! { <div class="pop-side">{blocks}</div> })
     }
 }
 
 /// 卡图区（TS `buildPopArt` + `upgradePremiumArt`）：`.pop-art[.pq-N] > img`，回退链逐档试，全失败换文字。
-fn pop_art(shown: &Shown, st: ZoomStore) -> impl IntoView {
+/// `async_art`：悬浮层的 `img.decoding = 'async'`（TS `asyncArt`；加载完后的重定位由悬浮层宿主的捕获监听做）。
+fn pop_art(shown: &Shown, st: ZoomStore, async_art: bool) -> impl IntoView {
     let premium = shown.premium;
     let plain = card_art_render_urls(shown.locale, &shown.card_id, 0, 512);
     let chain = RwSignal::new(card_art_pop_urls(shown.locale, &shown.card_id, premium));
@@ -1725,6 +1894,7 @@ fn pop_art(shown: &Shown, st: ZoomStore) -> impl IntoView {
             Either::Right(view! {
                 <img
                     alt=alt.clone()
+                    decoding=async_art.then_some("async")
                     src=move || chain.with(|urls| urls.get(idx.get()).cloned())
                     on:load=move |_| loaded.set(true)
                     on:error=move |_| {
@@ -1773,7 +1943,7 @@ fn main_view(st: ZoomStore) -> impl IntoView {
         st.shown.get().map(|shown| {
             view! {
                 <div class="pop-main">
-                    {pop_art(&shown, st)}
+                    {pop_art(&shown, st, false)}
                     {pin_chrome(st)}
                 </div>
             }
@@ -1781,19 +1951,27 @@ fn main_view(st: ZoomStore) -> impl IntoView {
     }
 }
 
-/// 卡牌大图宿主：由主窗壳挂一次（`index.html` 里 `#main-card-pop` 的位置，`#content` 之外）。
-#[component]
-pub fn CardZoomHost() -> impl IntoView {
-    let app = crate::app::use_app();
+/// 建弹层状态并登记进会话（两个宿主共用）：`ovl` 是悬浮层差异，主窗传 `None`。组件卸载时清会话，
+/// 文档级监听器常驻（闸门保留），之后的事件因 store 为空而空转。
+fn mount_store(
+    tr: Tr,
+    lang: Signal<String>,
+    kind: ZoomHostKind,
+    ovl: Option<OverlayHost>,
+) -> ZoomStore {
     let st = ZoomStore {
         pop_ref: NodeRef::new(),
         shown: RwSignal::new(None),
         detail: RwSignal::new(Detail::Pending),
         pinned: RwSignal::new(false),
-        state: app.state,
-        tr: app.tr,
+        lang,
+        tr,
+        kind,
     };
-    with_session(|s| s.store = Some(st));
+    with_session(|s| {
+        s.store = Some(st);
+        s.ovl = ovl;
+    });
     on_cleanup(|| {
         let _ = SESSION.try_with(|cell| {
             if let Ok(mut s) = cell.try_borrow_mut() {
@@ -1807,6 +1985,19 @@ pub fn CardZoomHost() -> impl IntoView {
         });
     });
     install_listeners();
+    st
+}
+
+/// 卡牌大图宿主：由主窗壳挂一次（`index.html` 里 `#main-card-pop` 的位置，`#content` 之外）。
+#[component]
+pub fn CardZoomHost() -> impl IntoView {
+    let app = crate::app::use_app();
+    let state = app.state;
+    // 卡图语言段只在 show 时不订阅地读一次；首帧前为空串，`art_locale` 落到 zhCN（同此前的 DEFAULT_LOCALE）
+    let lang = Signal::derive(move || {
+        state.with(|s| s.as_ref().map(|s| s.lang.clone()).unwrap_or_default())
+    });
+    let st = mount_store(app.tr, lang, ZoomHostKind::Main, None);
     // 切页先收起（TS activateTab → hideCardPop：原 tab 隐藏后不会触发 mouseout，大图会残留）
     let tab = app.tab;
     Effect::new(move |prev: Option<()>| {
@@ -1816,7 +2007,6 @@ pub fn CardZoomHost() -> impl IntoView {
         }
     });
     // 帧到达、各页重渲染之后跟随 / 找回锚点（TS 各页 render 末尾的 reconcileMainCardPop）
-    let state = app.state;
     Effect::new(move |prev: Option<()>| {
         state.track();
         if prev.is_some() {
