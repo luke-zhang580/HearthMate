@@ -213,6 +213,50 @@ overlay_contract! {
     }
 }
 
+/* ───────────── 悬浮层 ↔ 宿主的命令入参与事件载荷（WASM 批 4，w4-shell 追加） ─────────────
+ *
+ * 此前只在 `hm-app`（`policy::InteractiveRect` / `policy::OverlayHotkeyPayload`）与 TS 手写类型里，WASM 悬浮层（`hm-ui`
+ * 只依赖本 crate）拿不到。这里给同形的一份：serde 形状与 `hm-app` 现有类型逐字节相同（`hm-app` `policy.rs` 的对拍用例
+ * `contract_overlay_payloads_match_policy_types` 锁住）。不进 TS 生成物（TS 侧已有手写类型，`ts_contract.rs` 不导出）。
+ */
+
+/// 可交互矩形（`overlay-set-ignore` 入参的一项）：逻辑像素、相对悬浮层左上角（TS `OverlayRect`、`hm-app`
+/// `policy::InteractiveRect` 同形）。
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct OverlayRectVM {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// `overlay-set-ignore` 的入参（命令参数名 `payload`，TS `OverlayIgnorePayload`）：`ignore` 是 webview 自己的命中结论，
+/// `rects` 是宿主命中测试的权威依据。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct OverlayIgnoreRequest {
+    pub ignore: bool,
+    pub rects: Vec<OverlayRectVM>,
+}
+
+/// 全局热键推给悬浮层的动作（`overlay-hotkey` 事件，TS `OverlayHotkeyAction`；`hm-app` `policy::OverlayHotkeyAction` 同形）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OverlayHotkeyAction {
+    ToggleLock,
+    TogglePanel,
+    NextDeck,
+}
+
+/// `overlay-hotkey` 事件载荷（TS `OverlayHotkeyPayload`）：`panel` 只在 `toggle-panel` 时有意义，取值 `deck` / `opp` /
+/// `bg` / `arena`（`hm-app` `policy::ExtraPanel` 的小写名）。这里收成字符串：别的动作带了认不出的 `panel` 时照收
+/// （TS `parseOverlayHotkey` 只在 `toggle-panel` 时校验 `panel`），白名单校验在渲染层。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayHotkeyPayload {
+    pub action: OverlayHotkeyAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
