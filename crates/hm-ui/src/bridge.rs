@@ -152,13 +152,12 @@ pub fn command_name(channel: &str) -> String {
     channel.replace('-', "_")
 }
 
-/// 请求 → Tauri 具名参数对象。`null`（`()` / `None`）= 不带参数，与 TS 桥「undefined 整键省略」同口径。
-fn encode_args<Req: Serialize + ?Sized>(req: &Req) -> Result<Option<JsValue>, BridgeError> {
-    let value = serde_json::to_value(req).map_err(|e| BridgeError::Encode(e.to_string()))?;
+/// 请求（已序列化成 JSON 树）→ Tauri 具名参数对象。`null`（`()` / `None`）= 不带参数，与 TS 桥「undefined 整键省略」同口径。
+fn encode_args(value: &Value) -> Result<Option<JsValue>, BridgeError> {
     if value.is_null() {
         return Ok(None);
     }
-    let text = serde_json::to_string(&value).map_err(|e| BridgeError::Encode(e.to_string()))?;
+    let text = serde_json::to_string(value).map_err(|e| BridgeError::Encode(e.to_string()))?;
     js_sys::JSON::parse(&text)
         .map(Some)
         .map_err(|e| BridgeError::Encode(js_error_text(&e)))
@@ -195,21 +194,42 @@ fn invoke_with(cmd: &str, args: Option<&JsValue>) -> Result<Promise, BridgeError
 ///
 /// 失败信封 `{ ok: false, error }` 不在这里拆：要区分就把 `Resp` 写成
 /// `hm_contract::ipc::IpcReply<T>`。
+///
+/// 只是 [`call`] + [`decode_reply`] 的薄壳（r13 w3-size-r13）：发命令、等回包的异步状态机全窗口只有 [`call`] 一份，
+/// 每个 `<Req, Resp>` 只单态化请求序列化与回包解码两小段。
 pub async fn cmd<Req, Resp>(name: &str, req: &Req) -> Result<Resp, BridgeError>
 where
     Req: Serialize + ?Sized,
     Resp: DeserializeOwned,
 {
-    let args = encode_args(req)?;
+    let args = serde_json::to_value(req).map_err(|e| BridgeError::Encode(e.to_string()))?;
+    let reply = call(name, args).await?;
+    decode_reply(name, &reply)
+}
+
+/// 非泛型命令调用：`args` 是已序列化的具名参数对象（`Value::Null` = 不带参数），回包只解析成 JSON 树、不按契约解码
+/// （再交给 [`decode_reply`]）。失败的口径与 [`cmd`] 相同：`Encode` / `NoHost` / `Rejected`，回包连 JSON 都解析不出时
+/// `Decode` 并按命令名上报（[`report_decode`]）。
+pub async fn call(name: &str, args: Value) -> Result<Value, BridgeError> {
+    let args = encode_args(&args)?;
     let promise = invoke_with(&command_name(name), args.as_ref())?;
     let value = promise_future(&promise)
         .await
         .map_err(|e| BridgeError::Rejected(js_error_text(&e)))?;
-    let decoded = decode_text(&reply_text(&value));
-    if let Err(err) = &decoded {
-        report_decode(name, err);
-    }
-    decoded
+    serde_json::from_str::<Value>(&reply_text(&value))
+        .map_err(|e| decode_failed(name, e.to_string()))
+}
+
+/// [`call`] 的回包树 → 契约类型（`&Value` 后端，同 [`decode_text`]）；形状不符时按命令名上报，口径同 [`cmd`]。
+pub fn decode_reply<T: DeserializeOwned>(name: &str, reply: &Value) -> Result<T, BridgeError> {
+    T::deserialize(reply).map_err(|e| decode_failed(name, e.to_string()))
+}
+
+/// 回包解码失败：上报（[`report_decode`]）并给出 `Decode` 错误。
+fn decode_failed(name: &str, detail: String) -> BridgeError {
+    let err = BridgeError::Decode(detail);
+    report_decode(name, &err);
+    err
 }
 
 thread_local! {
@@ -241,7 +261,7 @@ fn send_renderer_log(message: String) {
     }
     leptos::task::spawn_local(async move {
         let args = serde_json::json!({ "payload": { "level": "error", "message": message } });
-        let _ = cmd::<Value, Value>("renderer_log", &args).await;
+        let _ = call("renderer_log", args).await;
     });
 }
 
@@ -259,7 +279,7 @@ fn decode_text<T: DeserializeOwned>(text: &str) -> Result<T, BridgeError> {
 /// 发出命令、不等回包（`renderer-ready` 一类）：失败只记日志。
 pub fn fire(name: &'static str) {
     leptos::task::spawn_local(async move {
-        if let Err(err) = cmd::<(), Value>(name, &()).await {
+        if let Err(err) = call(name, Value::Null).await {
             leptos::logging::warn!("[hm-ui] {name} 失败：{err}");
         }
     });
@@ -890,6 +910,9 @@ mod tests {
             let direct: IpcReply<StateStreamSubscribed> =
                 serde_json::from_str(reply).expect("回包");
             assert_eq!(via_value, direct, "{reply}");
+            // `cmd` = `call`（回包解析成树）+ `decode_reply`：成功路径与 `decode_text` 同结果
+            let tree: Value = serde_json::from_str(reply).expect("回包");
+            assert_eq!(decode_reply("get-state", &tree), Ok(direct), "{reply}");
         }
         assert_eq!(decode_text::<()>("null"), Ok(()));
         assert!(matches!(

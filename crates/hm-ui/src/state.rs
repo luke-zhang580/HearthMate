@@ -352,7 +352,7 @@ fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(
                 false
             }
         };
-        match bridge::cmd::<(), Value>("get-state", &()).await {
+        match bridge::call("get-state", Value::Null).await {
             Ok(snapshot) => {
                 let delivery = merger.borrow_mut().on_snapshot(snapshot);
                 if let Some(err) = deliver_to(&merger, state, tr, delivery) {
