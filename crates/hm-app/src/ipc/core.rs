@@ -10,7 +10,7 @@
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
 use hm_core::bg::panel::{
-    bg_pin_plan, BgPanelSettings, BgPinPlan, BgPinReply, BgPinRequest, BgPinsVM,
+    bg_pin_plan, bg_pins_vm, BgPanelSettings, BgPinPlan, BgPinReply, BgPinRequest, BgPins, BgPinsVM,
 };
 use hm_core::ipc::{AppStateSnapshot, IpcApplied, IpcReply, IpcResult, SetUiModeReply};
 use hm_core::prev_settings::{
@@ -551,7 +551,8 @@ pub(crate) struct BgPinWrite<'a> {
     pub prev_hotkey: String,
     /// 净化后、按到达序剔除过期键之后真正写下的补丁（副作用按它算）；只换本局置顶时为空
     pub patch: Map<String, Value>,
-    /// 这次之后生效的置顶（回包；渲染层以下一帧的 `bgPanel.pins` 为准）
+    /// 回包的置顶：**提交时的快照**——写完后仍在设置串行闸内重读设置与本局置顶（与帧 `bgPanel.pins` 同口径）。补丁被更晚
+    /// 到达的写部分 / 全部剔除时，它是实际生效值，不是决策值（NEW-r10-panels-04）
     pub pins: BgPinsVM,
     /// 写入结论：`None` = 没有要写的设置（只换本局置顶或什么都没变）；`Some(Ok(false))` = 整份补丁已被更晚到达的写覆盖
     pub saved: Option<Result<bool, SettingsError>>,
@@ -575,18 +576,11 @@ pub(crate) fn write_bg_pin<'a>(
             c.settings.text("hotkeyToggleOverlay").to_string(),
         )
     });
-    let session = ctx
-        .engine()
-        .read(|e| {
-            let bg = &e.tracker().bg;
-            bg.bg_mode.then(|| bg.bg_session_pins.clone())
-        })
-        .flatten()
-        .unwrap_or_default();
+    let session = session_bg_pins(ctx);
     let BgPinPlan {
         session: next_session,
         patch,
-        pins,
+        pins: _planned,
     } = bg_pin_plan(req, &current, &session)?;
     if let Some(next) = next_session {
         let _ = ctx.engine().with(|e| {
@@ -598,6 +592,13 @@ pub(crate) fn write_bg_pin<'a>(
     }
     let mut patch = settings::sanitize_settings_patch(&Value::Object(patch));
     let saved = (!patch.is_empty()).then(|| ctx.write_settings_ordered(&mut patch, seq, false));
+    // NEW-r10-panels-04：回包取提交时的快照。`write_settings_ordered` 会剔除已被更晚到达的写覆盖的键（`drop_stale`），
+    // 此时决策值（`_planned`）比实际生效值说得多；串行闸仍在手里（同键的设置写都排这把闸），此刻重读到的就是本次提交后的
+    // 状态，与随后那一帧的 `bgPanel.pins` 一致。不在战棋局时本局置顶不落，重读也按空表（决策值会说「已置顶」）。
+    let pins = bg_pins_vm(
+        &ctx.with(|c| BgPanelSettings::from_settings_map(c.settings.raw())),
+        &session_bg_pins(ctx),
+    );
     Some(BgPinWrite {
         serial,
         prev_hotkey,
@@ -605,6 +606,17 @@ pub(crate) fn write_bg_pin<'a>(
         pins,
         saved,
     })
+}
+
+/// 战棋会话里的本局置顶：引擎未装配 / 不在战棋局时按空表。
+fn session_bg_pins(ctx: &AppContext) -> BgPins {
+    ctx.engine()
+        .read(|e| {
+            let bg = &e.tracker().bg;
+            bg.bg_mode.then(|| bg.bg_session_pins.clone())
+        })
+        .flatten()
+        .unwrap_or_default()
 }
 
 /// 设置写入失败（入参非法 `invalid` / 没写成 `write`）：与 `{ ok: false, error }` 同形（`applyErrors` 缺省）。
@@ -2184,5 +2196,74 @@ mod bg_pin_tests {
             ..BgPinRequest::default()
         };
         assert!(write_bg_pin(&ctx, &incomplete, ctx.settings_order().fresh()).is_none());
+    }
+
+    /// NEW-r10-panels-04：`bg-pin` 先到达、命令体后跑，期间一条更晚到达的 `set-setting` 已先写了同一个置顶键——按到达序
+    /// 本次补丁整份被剔除（`Ok(false)`），回包必须是提交时的快照（那条后到的写的值），不是决策值「再加一项」；
+    /// 部分剔除（打开「记住」的三个键里只有一个被后到的写盖掉）时同理，回包与设置 / 下一帧的 `bgPanel.pins` 一致。
+    #[test]
+    fn bg_pin_reply_is_the_committed_snapshot_when_a_later_write_wins() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        ctx.engine().install(crate::test_support::test_engine());
+        let _ = ctx.engine().with(|e| e.tracker_mut().bg.bg_mode = true);
+        let read = |key: &str| ctx.with(|c| c.settings.get(key).cloned());
+        let write = |patch: serde_json::Value, seq: u64| {
+            let mut patch = patch.as_object().cloned().expect("补丁是对象");
+            ctx.write_settings_ordered(&mut patch, seq, false)
+        };
+
+        // 开着「记住」、设置里置顶了 BG_X
+        write(
+            json!({ "bgPinsRemember": true, "bgPinnedMinions": ["BG_X"] }),
+            ctx.settings_order().fresh(),
+        )
+        .expect("写设置");
+        // bg-pin 先领号；随后到达的 set-setting 先跑完，把随从置顶改成 BG_Z
+        let pin_seq = ctx.settings_order().fresh();
+        write(
+            json!({ "bgPinnedMinions": ["BG_Z"] }),
+            ctx.settings_order().fresh(),
+        )
+        .expect("写设置");
+        let w = write_bg_pin(&ctx, &toggle(BgPinKind::Minion, "BG_Y"), pin_seq).expect("入参齐全");
+        assert!(
+            matches!(w.saved, Some(Ok(false))),
+            "整份补丁已被后到的写覆盖：{:?}",
+            w.saved
+        );
+        assert_eq!(
+            w.pins.minions,
+            ["BG_Z"],
+            "回包是生效值，不是决策值 [BG_Z, BG_Y]"
+        );
+        assert!(w.pins.remember);
+        drop(w);
+        assert_eq!(read("bgPinnedMinions"), Some(json!(["BG_Z"])));
+
+        // 部分剔除：「关掉记住」先领号，另一扇窗随后到达的 `{bgPinsRemember: true}` 先跑完——本次三个键里
+        // bgPinsRemember 被剔除、两份列表照写清空。决策值会说「记住已关、本局置顶 [BG_Z]」，实际生效的是
+        // 「记住仍开、设置里两份已空」：回包随实际
+        let pin_seq = ctx.settings_order().fresh();
+        write(
+            json!({ "bgPinsRemember": true }),
+            ctx.settings_order().fresh(),
+        )
+        .expect("写设置");
+        let w = write_bg_pin(&ctx, &remember(false), pin_seq).expect("入参齐全");
+        assert!(matches!(w.saved, Some(Ok(true))), "{:?}", w.saved);
+        assert!(
+            !w.patch.contains_key("bgPinsRemember"),
+            "被后到的写盖过的键已剔除"
+        );
+        assert!(w.pins.remember, "记住仍开着");
+        assert!(
+            w.pins.minions.is_empty() && w.pins.races.is_empty(),
+            "{:?}",
+            w.pins
+        );
+        drop(w);
+        assert_eq!(read("bgPinsRemember"), Some(json!(true)));
+        assert_eq!(read("bgPinnedMinions"), Some(json!([])));
     }
 }

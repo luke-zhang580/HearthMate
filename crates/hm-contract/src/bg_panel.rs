@@ -488,7 +488,8 @@ bg_panel_contract! {
     pub struct BgPinReply {
         #[cfg_attr(feature = "ts-export", ts(type = "true"))]
         pub ok: bool,
-        /// 这次之后生效的置顶（渲染层以下一帧的 `bgPanel.pins` 为准）
+        /// 这次之后生效的置顶：宿主写完后在设置串行闸内重读的「提交时快照」，与随后那一帧的 `bgPanel.pins` 同口径（同键被更晚
+        /// 到达的写覆盖时即那次写的值，r13）
         pub pins: BgPinsVM,
         /// 设置已落盘、但没生效的副作用名（同 `IpcApplied.applyErrors`）
         #[serde(skip_serializing_if = "Option::is_none")]

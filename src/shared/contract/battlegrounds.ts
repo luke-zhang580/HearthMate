@@ -555,7 +555,8 @@ on?: boolean, };
 
 export type BgPinReply = { ok: true, 
 /**
- * 这次之后生效的置顶（渲染层以下一帧的 `bgPanel.pins` 为准）
+ * 这次之后生效的置顶：宿主写完后在设置串行闸内重读的「提交时快照」，与随后那一帧的 `bgPanel.pins` 同口径（同键被更晚
+ * 到达的写覆盖时即那次写的值，r13）
  */
 pins: BgPinsVM, 
 /**

@@ -192,11 +192,7 @@ pub fn bg_panel_vm(i: &BgPanelInput<'_>) -> BgPanelVM {
         last_combat: last_combat_vm(bg),
         session,
         pool: i.pool.map(|p| pool_vm(p, &pins)),
-        pins: BgPinsVM {
-            minions: pins.minions,
-            races: pins.races,
-            remember: s.pins_remember,
-        },
+        pins: bg_pins_vm(s, i.session_pins),
     }
 }
 
@@ -426,6 +422,16 @@ fn pins_vm(pins: &BgPins, remember: bool) -> BgPinsVM {
     }
 }
 
+/// 此刻生效的置顶（契约形状）：帧里 `bgPanel.pins` 与 `bg-pin` 回包同一口径——打开「记住」用设置里的两份列表，否则用本局
+/// 置顶（[`bg_pins_effective`]）。`bg-pin` 写完后在同一把设置串行闸下用它重读，回包即「提交时的快照」（NEW-r10-panels-04）。
+#[must_use]
+pub fn bg_pins_vm(settings: &BgPanelSettings, session: &BgPins) -> BgPinsVM {
+    pins_vm(
+        &bg_pins_effective(settings, session),
+        settings.pins_remember,
+    )
+}
+
 /// `bg-pin` 一次的决策：本局置顶换成什么、设置写什么。宿主在设置串行闸下读到当前设置与本局置顶后调。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BgPinPlan {
@@ -433,7 +439,8 @@ pub struct BgPinPlan {
     pub session: Option<BgPins>,
     /// 写进设置的补丁（`bgPinsRemember` / `bgPinnedMinions` / `bgPinnedRaces`）；空 = 不写
     pub patch: Map<String, Value>,
-    /// 这次之后生效的置顶（命令回包）
+    /// 决策预期的置顶（补丁全部写成时的生效值）。命令回包不用它：补丁可能被更晚到达的写按到达序剔除，宿主写完后
+    /// 用 [`bg_pins_vm`] 重读提交时的快照（NEW-r10-panels-04）
     pub pins: BgPinsVM,
 }
 
