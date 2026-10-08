@@ -197,6 +197,18 @@ cases() {
   run_case installer-size-empty compare check-installer-size.mjs installer-size -- "$PREP/bundle-empty"
   run_case installer-size-sample compare check-installer-size.mjs installer-size -- "$PREP/bundle-sample"
   run_case installer-size-oversize compare check-installer-size.mjs installer-size -- "$PREP/bundle-big"
+  # hm-ui 体积门禁（R12-X1）：default 读本检出的 crates/hm-ui/dist（没构建过时两侧同样报「产物目录不存在」）；
+  # 其余用 $PREP 下的假产物（体积很小，会提示可下调）；update 在预算文件副本上写回并逐字节比
+  run_case ui-size-default compare check-ui-size.mjs ui-size --
+  run_case ui-size-sample compare check-ui-size.mjs ui-size -- --dist "$PREP/ui-dist-ok"
+  run_case ui-size-two-main compare check-ui-size.mjs ui-size -- --dist "$PREP/ui-dist-two-main"
+  run_case ui-size-no-overlay-html compare check-ui-size.mjs ui-size -- --dist "$PREP/ui-dist-no-overlay-html"
+  run_case ui-size-leak compare check-ui-size.mjs ui-size -- --dist "$PREP/ui-dist-leak"
+  run_case ui-size-base compare check-ui-size.mjs ui-size -- --dist "$PREP/ui-dist-ok" --base HEAD
+  run_case ui-size-bad-budget compare check-ui-size.mjs ui-size -- \
+    --dist "$PREP/ui-dist-ok" --budget "$PREP/ui-budget-bad.json"
+  run_case ui-size-update compare check-ui-size.mjs ui-size --file "$PREP/ui-budget.json" -- \
+    --dist "$PREP/ui-dist-ok" --budget "$PREP/ui-budget.json" --update --date 2026-12-31 --commit parity
 
   # 金标：手工模式（只读）与审计模式（只读）
   run_case golden-manual-default compare golden-diff-check.mjs golden-diff --
@@ -242,6 +254,7 @@ cases() {
   run_case golden-dir-missing info golden-diff-check.mjs golden-diff -- --dir
   run_case versions-tag-missing info check-versions.mjs versions -- --tag
   run_case i18n-audit-unknown-arg info i18n-audit.mjs i18n-audit -- --bogus
+  run_case ui-size-unknown-arg info check-ui-size.mjs ui-size -- --bogus
 }
 
 # ── 准备 ──────────────────────────────────────────────────────────────────────────
@@ -277,6 +290,22 @@ prepare_fixtures() {
   rm -rf "$PREP/restore-missing"
   # build-rule-fixture：直接给 id 列表（--ids），不走 cargo 导出
   printf '["EX1_287","EX1_289","EX1_294","SCH_706","CORE_CS3_016"]\n' >"$PREP/rule-ids.json"
+  # ui-size：两包 + 伴随文件齐全的假产物；主窗 wasm 两个；缺 overlay.html；wasm 里留着本检出的绝对路径（未映射）；
+  # 预算文件副本（update 用例写回它）与一份上限对不上 history 的坏预算
+  local d
+  for d in ui-dist-ok ui-dist-two-main ui-dist-no-overlay-html ui-dist-leak; do
+    mkdir -p "$PREP/$d"
+    printf '\0asm main' >"$PREP/$d/hm-ui-0123456789abcdef_bg.wasm"
+    printf 'export {};\n' >"$PREP/$d/hm-ui-0123456789abcdef.js"
+    printf '\0asm overlay' >"$PREP/$d/hm-ui-overlay_bg.wasm"
+    printf 'export {};\n' >"$PREP/$d/hm-ui-overlay.js"
+    printf '<!doctype html>\n' >"$PREP/$d/overlay.html"
+  done
+  printf '\0asm main 2' >"$PREP/ui-dist-two-main/hm-ui-fedcba9876543210_bg.wasm"
+  rm -f "$PREP/ui-dist-no-overlay-html/overlay.html"
+  printf '\0asm %s/crates/hm-contract/src/lib.rs' "$ROOT" >"$PREP/ui-dist-leak/hm-ui-0123456789abcdef_bg.wasm"
+  cp crates/hm-ui/size-budget.json "$PREP/ui-budget.json"
+  sed '0,/"max": [0-9]*,/s//"max": 1,/' crates/hm-ui/size-budget.json >"$PREP/ui-budget-bad.json"
   # 卡牌夹具：只在选中了用到它的用例时准备
   if selected genpool-dry-run || selected genpool-write || selected rule-fixture-offline; then
     if [ -n "${HM_PARITY_CARDS:-}" ]; then
