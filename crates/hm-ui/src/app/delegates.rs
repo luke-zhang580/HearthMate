@@ -277,12 +277,16 @@ fn stash_native_title(target: &web_sys::Element) {
     }
 }
 
+/// `el` 正是 hover 中的 tip 锚点（350 ms 计时中或 tip 已显示）：它的原生 `title` 归委托管（已摘下暂存或即将摘下）。
+pub(crate) fn is_tip_anchor(el: &web_sys::Element) -> bool {
+    ANCHOR.with_borrow(|a| a.as_ref().is_some_and(|a| is_same(a, el)))
+}
+
 /// 反应式改原生 `title` 的入口（NEW-hmui-b1-15，卡牌行等「行数据会变」的锚点用）：元素正是 hover 中的 tip 锚点时
 /// 只改暂存值、属性保持摘掉——自绘 tip 期间不冒系统气泡，移开时 [`hide_tip`] 装回的是新值而不是 hover 前的旧值；
 /// 其余照常写 / 删属性。
 pub(crate) fn set_native_title(el: &web_sys::Element, title: Option<&str>) {
-    let hovered = ANCHOR.with_borrow(|a| a.as_ref().is_some_and(|a| is_same(a, el)));
-    if hovered {
+    if is_tip_anchor(el) {
         STASHED_TITLE.with_borrow_mut(|s| *s = title.map(str::to_owned));
         let _removed = el.remove_attribute("title");
         return;
