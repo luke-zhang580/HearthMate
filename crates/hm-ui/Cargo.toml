@@ -78,6 +78,9 @@ web-sys = { version = "=0.3.105", features = [
   "MessageChannel",
   "MessagePort",
   "Node",
+  # NodeList：`querySelectorAll` 的返回类型（悬浮层卡牌大图 w4-zoom：协同高亮逐个 `[data-card-id]` 涂三档 class、
+  # 裁高时逐个网格删行、`findCardRow` 的遍历回退，TS 同为 querySelectorAll）；不改 Cargo.lock
+  "NodeList",
   "Performance",
   "Response",
   "Window",
