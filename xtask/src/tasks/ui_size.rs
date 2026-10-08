@@ -2,7 +2,9 @@
 //!
 //! 读同一份预算 `crates/hm-ui/size-budget.json` 与产物目录 `crates/hm-ui/dist`，规则、输出文本与退出码照抄 JS 版
 //! （规则全文见 JS 版头注释）：产物断言（各包 wasm 与伴随文件恰好一个）、量法 GNU `gzip -9 -n -c` 的输出字节数、
-//! wasm 里残留构建机绝对路径即不作数、超上限红 / ≥ warnRatio 预警 / 较 last 涨超步长预警、低于上限超过步长时
+//! wasm 里残留构建机绝对路径即不作数（本机三前缀，外加通用特征 `/home/` `/Users/` `/data/` `/root/` `/tmp/` 与盘符
+//! `X:\` / `X:/`，只认「路径起点」、特征后至少一段目录名再接分隔符，见 [`generic_leaks`]；R13-X7 余项）、
+//! 超上限红 / ≥ warnRatio 预警 / 较 last 涨超步长预警、低于上限超过步长时
 //! 提示下调（`--update` 自动下调并改写 last）、max 只能经 history 追加条目改动（上调须 reason + approvedBy）、
 //! `--base <提交>` 核 history 只许追加；跟主窗开关走（R13-X1）：主窗是 TS（回退）时校验完预算即跳过、退出 0，`--force`
 //! 照量（开关判定见 [`crate::main_window`]）。
@@ -404,7 +406,92 @@ fn count_occurrences(hay: &[u8], needle: &[u8]) -> usize {
     n
 }
 
-/// wasm 里残留的构建机绝对路径（搜「源路径 + 分隔符」）。
+/// 通用构建机绝对路径特征的 POSIX 部分（[`generic_leaks`]；JS 版同名常量对拍）。
+const POSIX_BUILD_ROOTS: [&str; 5] = ["/home/", "/Users/", "/data/", "/root/", "/tmp/"];
+/// 路径 / URL 字符（「路径起点」判定）：ASCII 字母数字，加上这些（JS 版同名常量对拍）。
+const PATH_PUNCT_CHARS: &str = "-._~%+@$:/\\";
+/// 目录名字符：ASCII 字母数字，加上这些（JS 版同名常量对拍）。
+const SEGMENT_PUNCT_CHARS: &str = "._~$+@-";
+
+fn is_path_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || PATH_PUNCT_CHARS.as_bytes().contains(&b)
+}
+
+fn is_segment_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || SEGMENT_PUNCT_CHARS.as_bytes().contains(&b)
+}
+
+/// `at` 处的通用特征（不判起点）：命中返回聚合键（特征 + 第一段目录名 + 分隔符）的结束位置。
+fn generic_root_end(bytes: &[u8], at: usize) -> Option<usize> {
+    let rest = &bytes[at..];
+    let (mut i, seps): (usize, &[u8]) = if let Some(root) = POSIX_BUILD_ROOTS
+        .iter()
+        .find(|r| rest.starts_with(r.as_bytes()))
+    {
+        (at + root.len(), b"/".as_slice())
+    } else if rest.len() >= 3
+        && rest[0].is_ascii_alphabetic()
+        && rest[1] == b':'
+        && matches!(rest[2], b'\\' | b'/')
+    {
+        (at + 3, b"\\/".as_slice())
+    } else {
+        return None;
+    };
+    let start = i;
+    while i < bytes.len() && is_segment_char(bytes[i]) {
+        i += 1;
+    }
+    (i > start && i < bytes.len() && seps.contains(&bytes[i])).then_some(i + 1)
+}
+
+/// wasm 里**通用的**构建机绝对路径特征（R13-X7 余项；规则全文同 JS 版 `genericLeaks` 的注释）：本机映射表只认本机
+/// 三个前缀，别的机器的家目录、没映射的 CARGO_TARGET_DIR / OUT_DIR 之类会漏过去。返回（聚合键, 次数），按首次出现排列。
+///
+/// - 特征：[`POSIX_BUILD_ROOTS`]，或盘符 `X:\` / `X:/`（X 为 ASCII 字母）；
+/// - 只认「路径起点」：在缓冲区开头，或前一个字节不是路径 / URL 字符（ASCII 字母数字与 [`PATH_PUNCT_CHARS`]）——rustc 把
+///   panic 位置的文件名以 NUL 结尾逐个排进数据段，真泄漏的路径前一个字节是 NUL；URL 里的路径段、URL 协议、`file:///C:/`、
+///   crate 源码树里恰好叫 data / tmp 的子目录前一个字节都是路径字符，不算；
+/// - 特征之后至少一段目录名（ASCII 字母数字与 [`SEGMENT_PUNCT_CHARS`]）再接分隔符（POSIX 只认 `/`，盘符认 `\` 或 `/`），
+///   如 `/data/build/`、`C:\Users\`；单独一个 `/tmp/`、`https://` 的 `s:/`（之后还是 `/`）不算，MIME 与 `data:` URI 不含这些段；
+/// - 起点处正好是本机映射表的前缀（`from + sep`）的跳过（本机那条已报过）；命中后从聚合键末尾接着扫（不重叠）。
+fn generic_leaks(
+    bytes: &[u8],
+    prefixes: &[(String, &'static str)],
+    sep: &str,
+) -> Vec<(String, usize)> {
+    let local: Vec<String> = prefixes
+        .iter()
+        .map(|(from, _)| format!("{from}{sep}"))
+        .collect();
+    let mut found: Vec<(String, usize)> = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let end = if at == 0 || !is_path_char(bytes[at - 1]) {
+            generic_root_end(bytes, at)
+        } else {
+            None
+        };
+        let Some(end) = end else {
+            at += 1;
+            continue;
+        };
+        if !local
+            .iter()
+            .any(|needle| bytes[at..].starts_with(needle.as_bytes()))
+        {
+            let key = String::from_utf8_lossy(&bytes[at..end]).into_owned();
+            match found.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, n)) => *n += 1,
+                None => found.push((key, 1)),
+            }
+        }
+        at = end;
+    }
+    found
+}
+
+/// wasm 里残留的构建机绝对路径：先按本机映射表（搜「源路径 + 分隔符」），再按通用特征（[`generic_leaks`]）。
 fn leak_problems(
     label: &str,
     file: &str,
@@ -422,6 +509,12 @@ fn leak_problems(
                  （release 档 --remap-path-prefix）构建的产物，体积含路径噪声，不作数"
             ));
         }
+    }
+    for (root, n) in generic_leaks(bytes, prefixes, sep) {
+        out.push(format!(
+            "{label} {file} 内嵌了构建机绝对路径「{root}」{n} 处（通用特征，不在本机映射表里）：不是经 scripts/build-ui.mjs\
+             （release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数"
+        ));
     }
     out
 }
@@ -1275,6 +1368,16 @@ mod tests {
         assert_eq!(
             js_consts::integer(&js, "MIN_REASON_CHARS"),
             MIN_REASON_CHARS as u64
+        );
+        // R13-X7 余项：通用构建机绝对路径特征的三张字符表
+        assert_eq!(
+            js_consts::string_list(&js, "POSIX_BUILD_ROOTS"),
+            POSIX_BUILD_ROOTS
+        );
+        assert_eq!(js_consts::string(&js, "PATH_PUNCT_CHARS"), PATH_PUNCT_CHARS);
+        assert_eq!(
+            js_consts::string(&js, "SEGMENT_PUNCT_CHARS"),
+            SEGMENT_PUNCT_CHARS
         );
     }
 
