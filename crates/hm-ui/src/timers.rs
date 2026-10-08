@@ -185,6 +185,31 @@ mod tests {
             .join("\n")
     }
 
+    /// `src/` 下全部 `.rs`（`*_tests.rs` 整个文件不算）：（相对 `src/` 的路径, [`production_code`]）。
+    fn production_sources() -> Vec<(String, String)> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![root.clone()];
+        let mut out = Vec::new();
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("读 src 目录") {
+                let path = entry.expect("目录项").path();
+                let rel = path
+                    .strip_prefix(&root)
+                    .expect("在 src 下")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") && !rel.ends_with("_tests.rs")
+                {
+                    let text = std::fs::read_to_string(&path).expect("读源码");
+                    out.push((rel, production_code(&text)));
+                }
+            }
+        }
+        out
+    }
+
     /// 源码锁（r14-timers）：hm-ui 生产代码里不再出现 leptos 的 i32 计时句柄 / 挂计时入口与 web-sys 的 i32 清除入口，
     /// 要存句柄的计时一律经本模块（[`timeout`] / [`interval`] / [`timeout_js`]）。
     #[test]
@@ -197,34 +222,12 @@ mod tests {
             "clear_timeout_with_handle",
             "clear_interval_with_handle",
         ];
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut stack = vec![root.clone()];
-        let mut scanned = 0usize;
-        let mut users = 0usize;
+        let sources = production_sources();
         let mut hits = Vec::new();
-        while let Some(dir) = stack.pop() {
-            for entry in std::fs::read_dir(&dir).expect("读 src 目录") {
-                let path = entry.expect("目录项").path();
-                if path.is_dir() {
-                    stack.push(path);
-                    continue;
-                }
-                let rel = path
-                    .strip_prefix(&root)
-                    .expect("在 src 下")
-                    .to_string_lossy();
-                if path.extension().is_none_or(|e| e != "rs") || rel.ends_with("_tests.rs") {
-                    continue;
-                }
-                let code = production_code(&std::fs::read_to_string(&path).expect("读源码"));
-                scanned += 1;
-                if code.contains("crate::timers::") {
-                    users += 1;
-                }
-                for banned in BANNED {
-                    if code.contains(banned) {
-                        hits.push(format!("src/{rel}：{banned}"));
-                    }
+        for (rel, code) in &sources {
+            for banned in BANNED {
+                if code.contains(banned) {
+                    hits.push(format!("src/{rel}：{banned}"));
                 }
             }
         }
@@ -234,7 +237,11 @@ mod tests {
             hits.join("\n")
         );
         // 扫描口径失效（目录变了 / 全被当成注释）时先红，不让上面空转成绿
-        assert!(scanned > 50, "只扫到 {scanned} 个源码文件");
+        assert!(sources.len() > 50, "只扫到 {} 个源码文件", sources.len());
+        let users = sources
+            .iter()
+            .filter(|(_, code)| code.contains("crate::timers::"))
+            .count();
         assert!(users >= 10, "只有 {users} 个文件经 crate::timers 挂计时");
     }
 
