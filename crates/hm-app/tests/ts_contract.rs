@@ -1220,7 +1220,7 @@ fn nullable_fields_render_as_null_unions() {
 
 /* ───────────── IR-G-11：往返夹具覆盖契约的每一条字段路径 ───────────── */
 
-/// hm-core 契约往返测试的饱和样本（`node scripts/gen-rust-contract-fixture.mjs` 生成）。
+/// hm-core 契约往返测试的饱和样本（`cargo xtask gen-contract-fixture` 生成）。
 const APPSTATE_SAMPLE: &str = "crates/hm-core/tests/fixtures/appstate.sample.json";
 
 /// 去掉块注释（ts-rs 的字段文档是 `/** … */`）。
@@ -1468,7 +1468,7 @@ impl PathCoverage {
 /// gameBuild`、`session.bgDuo*` 等）——嵌套结构体加 / 改字段时往返测试照绿。现在按生成物（前端 import 的
 /// 同一份声明）从 `AppState` 逐层遍历：每条字段路径（数组元素 / 映射值里的嵌套字段按「任一实例出现即算」）
 /// 在夹具里至少出现一次，`T | null` 的对象字段与对象数组 / 映射至少给一个非空值。契约加了字段而夹具没补，
-/// 这里红；补法见 `scripts/gen-rust-contract-fixture.mjs`。
+/// 这里红；补法见 `cargo xtask gen-contract-fixture`。
 #[test]
 fn appstate_sample_covers_every_contract_path() {
     let decls = contract_decls();
@@ -1495,7 +1495,7 @@ fn appstate_sample_covers_every_contract_path() {
         .collect();
     assert!(
         missing.is_empty(),
-        "{APPSTATE_SAMPLE} 没覆盖 {} 条契约路径（改 scripts/gen-rust-contract-fixture.mjs 补值后重跑）：\n{}",
+        "{APPSTATE_SAMPLE} 没覆盖 {} 条契约路径（改契约样本生成器补值后重跑 cargo xtask gen-contract-fixture）：\n{}",
         missing.len(),
         missing
             .iter()

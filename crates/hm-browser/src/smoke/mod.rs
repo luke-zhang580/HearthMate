@@ -227,7 +227,7 @@ pub async fn run(args: &Args) -> R<i32> {
     for page in [main_page, OVERLAY_PAGE] {
         if !dist.join(page).is_file() {
             eprintln!(
-                "[cascade-smoke] {} 不存在——先构建前端产物（`npm run build:ui && npm run build && npm run stage:tauri`，\
+                "[cascade-smoke] {} 不存在——先构建前端产物（`cargo xtask build-ui && cargo xtask stage-tauri`，\
                  或 `cargo xtask build-ui && cargo xtask stage-tauri`）；或用 --dist 指向已装配的 frontendDist",
                 dist.join(page).display()
             );

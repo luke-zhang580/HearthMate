@@ -39,9 +39,8 @@ fn ensure_frontend_dist() {
     eprintln!(
         "\n\nerror: 缺少前端产物 {}\n\n\
          hm-app 在编译期内嵌 frontendDist（tauri.conf.json 的 build.frontendDist = ../../dist/tauri），\n\
-         请先在仓库根执行：\n\n    npm run build:ui && npm run build && npm run stage:tauri\n\n\
-         （build:ui 出 hm-ui 主窗包 crates/hm-ui/dist，npm run build 只出悬浮层的 dist/{{renderer,shared}}，\n\
-         stage:tauri 才把它们并成 dist/tauri）\n",
+         请先在仓库根执行：\n\n    cargo xtask build-ui && cargo xtask stage-tauri\n\n\
+         （build-ui 出 hm-ui 主窗包 crates/hm-ui/dist，stage-tauri 再把它装配成 dist/tauri）\n",
         entry.display()
     );
     std::process::exit(1);
@@ -98,7 +97,7 @@ fn warn_if_stage_is_stale(dist: &std::path::Path) {
         if source > staged {
             println!(
                 "cargo:warning=dist/renderer、dist/shared 或 crates/hm-ui/dist 比 dist/tauri 新：hm-app 内嵌的是上一次装配的旧前端。\
-                 请在仓库根执行 npm run stage:tauri（或 npm run build，末尾已含装配）后再编译"
+                 请在仓库根执行 cargo xtask stage-tauri 后再编译"
             );
         }
     }

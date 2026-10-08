@@ -1,9 +1,7 @@
-node_modules/
 dist/
-.test-dist/
 build/
 .cache/
-# node --test --experimental-test-coverage 的 lcov 产物（npm test -- --coverage / CI artifact）
+# 覆盖率产物（CI artifact）
 coverage/
 *.log
 # 金标产物里的日志输入（随仓库提交；bless / 重录由 Rust 侧的金标工具负责）
@@ -21,8 +19,6 @@ docs/ui-design/prototype/prototype.html
 crates/hm-app/gen/
 data/archetypes.draft.json
 
-# tsc -b 在仓库根留下的增量信息（正常流程不产生）
-*.tsbuildinfo
 # 末尾这条不是上面 node_modules/ 的重复：带斜杠的规则只匹配真目录，
 # 而 git worktree 里 node_modules 常是指向主仓库的符号链接（此时只有无斜杠写法能忽略它）。
 node_modules

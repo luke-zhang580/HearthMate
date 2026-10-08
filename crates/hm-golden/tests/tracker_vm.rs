@@ -674,7 +674,7 @@ fn tracker_vm_matches_golden() {
         for name in &rewritten {
             println!("  {name}");
         }
-        println!("下一步：node scripts/golden-diff-check.mjs 核对 diff 只落在预期路径上");
+        println!("下一步：cargo xtask golden-diff 核对 diff 只落在预期路径上");
     }
     println!("── 构筑 VM 金标对拍（全集，无掩码）──");
     println!(

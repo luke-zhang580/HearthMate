@@ -1097,7 +1097,7 @@ fn appstate_sample_is_saturated_at_the_top_level() {
         .collect();
     assert!(
         missing.is_empty(),
-        "饱和样本缺这些顶层键或值为 null（`node scripts/gen-rust-contract-fixture.mjs` 重新生成，生成器里补上）：{missing:?}"
+        "饱和样本缺这些顶层键或值为 null（`cargo xtask gen-contract-fixture` 重新生成，生成器里补上）：{missing:?}"
     );
     let extra: Vec<&String> = sample
         .keys()

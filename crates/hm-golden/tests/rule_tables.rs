@@ -166,7 +166,7 @@ fn every_table_id_exists_in_hsjson_fixture() {
     }
     assert!(
         missing.is_empty(),
-        "夹具缺 id（改卡 / 拼错？先核对 HSJSON，再 node scripts/build-rule-fixture.mjs）：{missing:?}"
+        "夹具缺 id（改卡 / 拼错？先核对 HSJSON，再 cargo xtask build-rule-fixture）：{missing:?}"
     );
     // 夹具不含表外 id（除全部可收藏奥秘外）：多出来说明表删了 id 但没重生成夹具
     let referenced = all_rule_card_ids(&tables);
@@ -177,7 +177,7 @@ fn every_table_id_exists_in_hsjson_fixture() {
         .collect();
     assert!(
         extra.is_empty(),
-        "夹具有表外 id：重跑 node scripts/build-rule-fixture.mjs：{extra:?}"
+        "夹具有表外 id：重跑 cargo xtask build-rule-fixture：{extra:?}"
     );
 }
 
