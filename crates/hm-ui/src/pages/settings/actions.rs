@@ -662,6 +662,8 @@ pub(super) fn switch_mode(env: SettingsCtx, expert: bool) {
     let tr = env.app.tr;
     spawn_local(async move {
         let ok = set_ui_mode(tr, req).await;
+        // 写失败时形态要排回去（又一次重建）：焦点同样送回
+        dom::keep_focus("set-ui-mode");
         let now = frame_now(env);
         env.book.try_update(|b| {
             b.land(
