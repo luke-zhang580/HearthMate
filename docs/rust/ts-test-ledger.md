@@ -22,7 +22,7 @@
 | D   | 6    | 原生用例 3 条（G23 数据 + 源码锁、G25 / G26 源码锁）；D2 探针待补 3 条（G22 / G24 / G27，其中 G27 另有源码锁）    |
 | R   | 1    | 登记随功能删（G28），附理由；同一条 TS 用例里的 `counterBadgeTitle` 另有宿主落点                                  |
 | C   | 23   | 只登记现状：12 条文本层、11 条依赖层叠。U4 = A，交 r15-css-locks。G36 的逻辑半边本包已补原生                      |
-| X   | 2    | 只登记，交 r15-contract-rs 固化 reference-data Race 夹具                                                          |
+| X   | 2    | 只登记；r15-contract-rs 已交稿（Race 夹具 + 两条用例，待合入）                                                    |
 
 另外：
 
@@ -165,10 +165,14 @@ U4 = A（2026-10-08 用户裁定）：文本层的 CSS / 文案锁由 **r15-css-
 
 ### 2.6 X：外部真源对拍（2）
 
-| #   | TS 用例                                                                                    | 处置                                                                                                                                                                                                                                                                                           |
-| --- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| G52 | `bgTribes:49` B-17：Rust `BG_TAG_RACE_INT` 与 `@firestone-hs/reference-data` Race 逐值一致 | 登记，交 **r15-contract-rs**：把 reference-data 3.0.211 的 Race 表固化成 `crates/hm-core/tests/fixtures/` 下的夹具，Rust 用例读它；升级 reference-data 时手工刷新夹具并写进 README（规约 §2.4 X、风险 13）。现有 `crates/hm-core/src/bg/tribes.rs:134 race_ints_round_trip` 只是 Rust 内部往返 |
-| G53 | `bgTribes:66` CR-16 / B3-17：ABERRATION 进白名单，TAG_RACE 整型 126                        | 同上，夹具里带上 126 这一项                                                                                                                                                                                                                                                                    |
+本包只登记。r15-contract-rs 已交稿（`wp15/r15-contract-rs` `9520d4e7`，待合入）：把 reference-data 3.0.211 的 `Race` 表固化成夹具 `crates/hm-core/tests/fixtures/reference-data-race.json`，用例在新的集成测试 `crates/hm-core/tests/bg_tribes_reference.rs`。合入前，现有 `crates/hm-core/src/bg/tribes.rs:134 race_ints_round_trip` 只是 Rust 内部往返。
+
+| #   | TS 用例                                                                                    | 落点（r15-contract-rs）                                                                                   |
+| --- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| G52 | `bgTribes:49` B-17：Rust `BG_TAG_RACE_INT` 与 `@firestone-hs/reference-data` Race 逐值一致 | `b17_tag_race_ints_match_reference_data`                                                                  |
+| G53 | `bgTribes:66` CR-16 / B3-17：ABERRATION 进白名单，TAG_RACE 整型 126                        | `cr16_aberration_is_126_and_unmapped_tribes_have_no_int`（宿主那一半；`tribesForDisplay` 那一句属渲染层） |
+
+升级 reference-data 时用 `refresh_fixture_from_race_js`（设 `HM_REFDATA_RACE_JS`）刷新夹具（规约风险 13）。
 
 ### 2.7 表内只落 D2 的 19 条
 
