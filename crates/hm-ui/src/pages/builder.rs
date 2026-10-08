@@ -112,7 +112,7 @@ thread_local! {
     /// 主窗上下文（根上建的，整个会话有效）：挂过一次就记下，供页外的 [`open_in_builder`] 与异步任务取词 / 读帧
     static PAGE_CTX: Cell<Option<AppCtx>> = const { Cell::new(None) };
     /// 搜卡框 200 ms 防抖
-    static SEARCH_TIMER: RefCell<Option<TimeoutHandle>> = const { RefCell::new(None) };
+    static SEARCH_TIMER: RefCell<Option<crate::timers::Timer>> = const { RefCell::new(None) };
     static PRIME: RefCell<Option<PrimeObserver>> = const { RefCell::new(None) };
     /// 卡名整理序（IR2-A-12）：`Intl.Collator(['zh-Hans-CN','zh']).compare`，与 TS `CARD_NAME_COLLATOR`、
     /// 宿主 `hm_core::collate::compare_card_name` 同口径。只建一次（`compare` getter 返回已绑定的函数）
@@ -222,7 +222,7 @@ fn schedule_search() {
             handle.clear();
         }
     });
-    let handle = set_timeout_with_handle(
+    let handle = crate::timers::timeout(
         || {
             SEARCH_TIMER.with_borrow_mut(|t| *t = None);
             spawn_local(run_search());
@@ -553,7 +553,7 @@ fn flash_row(ev: &web_sys::MouseEvent) {
     // 读一次布局强制回流：连点同一行时动画能重放
     let _ = row.get_bounding_client_rect();
     let _ = classes.add_1("just-added");
-    let _ = set_timeout_with_handle(
+    set_timeout(
         move || {
             let _ = row.class_list().remove_1("just-added");
         },

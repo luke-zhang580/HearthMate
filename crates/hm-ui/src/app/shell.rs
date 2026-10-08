@@ -89,7 +89,7 @@ thread_local! {
     /// 下一次页签同步后要高亮的深链锚点
     static PENDING_ANCHOR: RefCell<Option<String>> = const { RefCell::new(None) };
     /// 深链高亮的收尾计时器（连点同一个深链时先清旧的，动画才会重放）
-    static HIT_TIMER: RefCell<Option<(web_sys::Element, TimeoutHandle)>> = const { RefCell::new(None) };
+    static HIT_TIMER: RefCell<Option<(web_sys::Element, crate::timers::Timer)>> = const { RefCell::new(None) };
     /// 托盘提示本次运行只给一次
     static TRAY_HINT_SHOWN: Cell<bool> = const { Cell::new(false) };
 }
@@ -160,7 +160,7 @@ fn highlight_anchor(anchor: &str) {
     let _rect = hit.get_bounding_client_rect();
     let _added = classes.add_1("deeplink-hit");
     let target = hit.clone();
-    match set_timeout_with_handle(
+    match crate::timers::timeout(
         move || {
             HIT_TIMER.with_borrow_mut(|slot| *slot = None);
             let _removed = target.class_list().remove_1("deeplink-hit");

@@ -563,7 +563,7 @@ pub(super) fn seg_step(key: &str, at: usize, len: usize) -> Option<usize> {
 
 thread_local! {
     /// 滑杆去抖提交（同一时刻只会拖一根）
-    static RANGE_TIMER: RefCell<Option<TimeoutHandle>> = const { RefCell::new(None) };
+    static RANGE_TIMER: RefCell<Option<crate::timers::Timer>> = const { RefCell::new(None) };
 }
 
 fn cancel_range_commit() {
@@ -578,7 +578,7 @@ fn arm_range_commit(env: SettingsCtx, key: String, value: f64) {
         RANGE_TIMER.with_borrow_mut(|slot| *slot = None);
         spawn_write(env, one(&key, Value::from(value)));
     };
-    match set_timeout_with_handle(commit, Duration::from_millis(200)) {
+    match crate::timers::timeout(commit, Duration::from_millis(200)) {
         Ok(handle) => RANGE_TIMER.with_borrow_mut(|slot| *slot = Some(handle)),
         Err(err) => leptos::logging::warn!("[hm-ui] 滑杆去抖计时失败：{err:?}"),
     }
