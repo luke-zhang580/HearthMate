@@ -232,16 +232,53 @@ test('R12-X1：rust.yml 的 windows 作业在 release 档 build:ui 之后跑 hm-
   const steps = stepBlocks(jobBlocks(read('.github/workflows/rust.yml')).get('windows') ?? '');
   // release 档：`npm run build:ui` 后面不带 `-- --dev`（debug 档不代表体积）
   const build = steps.findIndex((b) => /\n\s+run: npm run build:ui[ \t]*(\n|$)/.test(b));
-  const size = steps.findIndex((b) =>
-    /\n\s+run: node scripts\/check-ui-size\.mjs[ \t]*(\n|$)/.test(b),
-  );
+  const size = steps.findIndex((b) => /\n\s+- name: hm-ui size budget\n/.test(`\n${b}`));
   assert.ok(build >= 0, 'windows 作业没有 release 档的 npm run build:ui');
   assert.ok(size > build, 'hm-ui 体积门禁要跑在 release 档 build:ui 之后');
+  assert.match(
+    steps[size]!,
+    /\n\s+node scripts\/check-ui-size\.mjs |out=\$\(node scripts\/check-ui-size\.mjs /,
+  );
   assert.match(
     steps[size]!,
     /\n\s+shell: bash\n/,
     '量法是 GNU gzip -9 -n：Windows runner 上走 Git Bash',
   );
+});
+
+test('R13-X7：windows 作业的体积门禁带 --base <上一放行头>（推放行分支取 before，其余取与放行分支的 merge-base）', () => {
+  const job = jobBlocks(read('.github/workflows/rust.yml')).get('windows') ?? '';
+  const steps = stepBlocks(job);
+  // merge-base 与 git show 基线提交里的预算文件都要完整历史
+  const checkout = steps.find((b) => /uses:\s*actions\/checkout@/.test(b));
+  assert.ok(checkout, 'windows 作业没有 checkout');
+  assert.match(
+    checkout,
+    /\n\s+fetch-depth:\s*0\n/,
+    'windows 作业要 fetch-depth: 0（--base 要历史）',
+  );
+  const resolve = steps.findIndex((b) => /\n\s+id: sizebase\n/.test(b));
+  const size = steps.findIndex((b) => /- name: hm-ui size budget\n/.test(b));
+  assert.ok(resolve >= 0 && size > resolve, '先算上一放行头，再跑体积门禁');
+  const r = steps[resolve]!;
+  assert.match(r, /PUSH_BEFORE: \$\{\{ github\.event\.before \}\}/);
+  assert.match(r, /rel=feat\/rust-rewrite\n/);
+  assert.match(r, /\[ "\$BRANCH" = "\$rel" \]/, '只有推放行分支本身才取 before');
+  assert.match(r, /git merge-base HEAD "refs\/remotes\/origin\/\$rel"/);
+  assert.match(r, /echo "base=\$base" >> "\$GITHUB_OUTPUT"/);
+  assert.match(r, /::warning title=hm-ui size budget::算不出上一放行头/);
+  const sz = steps[size]!;
+  assert.match(sz, /SIZE_BASE: \$\{\{ steps\.sizebase\.outputs\.base \}\}/);
+  assert.match(sz, /args=\(--base "\$SIZE_BASE"\)/);
+  assert.match(sz, /node scripts\/check-ui-size\.mjs "\$\{args\[@\]\}"/);
+  // 预警（含「基线无预算文件、--base 没有生效」）进注解；退出码照脚本的
+  assert.match(sz, /grep -F '预警：'/);
+  assert.match(sz, /::warning title=hm-ui size budget::/);
+  assert.match(sz, /\n\s+exit "\$rc"\n?/);
+  // 事件字段只经 env 传，脚本里不直接内插表达式（分支名可被推送者控制）
+  for (const b of [r, sz]) assert.doesNotMatch(b.slice(b.indexOf('run: |')), /\$\{\{/);
+  // 不在预算文件里记 releasedAt（被检的改动能顺手改掉自己的基线）
+  assert.doesNotMatch(read('crates/hm-ui/size-budget.json'), /releasedAt/);
 });
 
 test('E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml 全部作业已绿，清单与作业名同步', () => {
