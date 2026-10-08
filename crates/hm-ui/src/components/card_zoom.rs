@@ -580,6 +580,8 @@ struct Session {
     pending_anchor: Option<Element>,
     show_seq: u64,
     pointer_focus: bool,
+    /// 上次落位写进弹层的 (left, top)（数值，[`place_pop`] 同值不写用）；会话清空（收起 / 文字浮窗接管）时作废
+    placed: Option<(f64, f64)>,
     /// 悬浮层差异（只有 [`OverlayCardZoomHost`] 装；主窗为 `None`）
     ovl: Option<OverlayHost>,
 }
@@ -879,16 +881,33 @@ fn place_pop(pop: &HtmlElement, anchor: AnchorBox, prefer_left: bool) {
         gap: POP_GAP,
         margin: POP_MARGIN,
     });
+    // 位置没变就不写（悬浮层每帧 reconcile 都会走到这里；写同值也算一条 style 变更，`#card-pop` 的 style 变更又让命中
+    // 矩形重采）。按上次写入的数值比、不回读 CSSOM（审计 a #127）：锚点在 transform: scale 的面板里，坐标多是小数，
+    // 回读按 6 位有效数字序列化，与写入串比较恒不等
+    let prev = with_session(|s| s.placed.replace((x, y)));
     let style = pop.style();
-    for (prop, value) in [("left", x), ("top", y)] {
-        let value = format!("{value}px");
-        // 位置没变就不写（悬浮层每帧 reconcile 都会走到这里；写同值也算一条 style 变更）
-        if style.get_property_value(prop).ok().as_deref() == Some(value.as_str()) {
+    for ((prop, value), changed) in [("left", x), ("top", y)]
+        .into_iter()
+        .zip(place_changes(prev, (x, y)))
+    {
+        if !changed {
             continue;
         }
+        // JS `${n}px` 同口径（W-7：不链 Rust 浮点格式化）
+        let mut value = super::js_number_text(value);
+        value.push_str("px");
         if let Err(err) = style.set_property(prop, &value) {
             leptos::logging::warn!("[hm-ui] 卡牌大图定位 {prop} 失败：{err:?}");
         }
+    }
+}
+
+/// 落位两条（left, top）各要不要写（审计 a #127）：与上次写入的数值逐轴比，变了才写；没有上次（新会话 / 收起后 /
+/// 文字浮窗接管后）两条都写。
+fn place_changes(prev: Option<(f64, f64)>, next: (f64, f64)) -> [bool; 2] {
+    match prev {
+        Some((px, py)) => [px != next.0, py != next.1],
+        None => [true, true],
     }
 }
 
@@ -901,6 +920,8 @@ fn clear_card_session() -> Option<ZoomStore> {
         s.anchor = None;
         s.anchor_box = None;
         s.anchor_card_id = None;
+        // 之后可能有别人写 left / top（图例的自定义落位）：下次落位两条都写
+        s.placed = None;
     });
     let st = store()?;
     set_if_ne(st.pinned, false);
@@ -1124,6 +1145,12 @@ pub(crate) fn card_zoom_active() -> bool {
 /// 是否已钉住（TS `cardPopCtl.isPinned()`）：协同高亮重涂时决定要不要 `.synergy-locked`。
 pub(crate) fn card_zoom_pinned() -> bool {
     is_pinned()
+}
+
+/// 找回锚点并重新落位（TS `reconcile`）：悬浮层壳在本地重建（不经宿主帧的面板 DOM 增删）后经
+/// `overlay::zoom::reconcile_card_pop` 调；宿主帧路径各宿主按帧节拍自己调。
+pub(crate) fn reconcile_card_zoom() {
+    zoom_reconcile();
 }
 
 /* ───────────────────────── 事件委托（TS bindHoverContainer + window 键盘） ───────────────────────── */
@@ -2109,6 +2136,38 @@ mod tests {
             place(false, (400.0, 480.0, 40.0), (270.0, 900.0), (800.0, 600.0)),
             (490.0, 8.0)
         );
+    }
+
+    /// 审计 a #127：落位「同值不写」按上次写入的数值逐轴比（不回读 CSSOM）——小数坐标（transform: scale 面板里的锚点）
+    /// 同值时两条都不写；只变一轴只写那一轴；会话清空后（没有上次）两条都写。
+    #[test]
+    fn place_changes_compare_numbers_not_cssom_text() {
+        let at = (123.456, 40.25);
+        assert_eq!(place_changes(Some(at), at), [false, false]);
+        assert_eq!(place_changes(Some(at), (at.0, 41.5)), [false, true]);
+        assert_eq!(place_changes(Some(at), (120.0, at.1)), [true, false]);
+        assert_eq!(place_changes(None, at), [true, true]);
+    }
+
+    /// 审计 a #127（源码锁）：`place_pop` 不再回读 `getPropertyValue` 比较、也不走 Rust 浮点 `format!`；会话清空时作废记忆。
+    #[test]
+    fn place_pop_uses_numeric_memo() {
+        const SRC: &str = include_str!("card_zoom.rs");
+        let body_of = |name: &str| -> &'static str {
+            let head = format!("fn {name}(");
+            let Some(start) = SRC.find(&head) else {
+                panic!("找不到 {head}");
+            };
+            let rest = &SRC[start..];
+            &rest[..rest.find("\n}\n").unwrap_or(rest.len())]
+        };
+        let body = body_of("place_pop");
+        assert!(body.contains("s.placed.replace((x, y))"));
+        assert!(body.contains("place_changes(prev, (x, y))"));
+        assert!(body.contains("js_number_text(value)"));
+        assert!(!body.contains("get_property_value"), "不回读 CSSOM");
+        assert!(!body.contains("format!("), "不链 Rust 浮点格式化（W-7）");
+        assert!(body_of("clear_card_session").contains("s.placed = None"));
     }
 
     #[test]

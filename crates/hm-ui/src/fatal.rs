@@ -21,6 +21,13 @@
 //! 没有就照 TS `ensureBanner` 造一个（`banner err fatal fatal-banner hidden`、`role="alert"`、图标 + `.txt` 文案 +
 //! `.btn.ghost` 关闭钮，最小内联样式经 CSSOM 写——CSP 安全）。文案：字典就绪时用 `fatal.init` / `fatal.unhandled` /
 //! `fatal.dismiss`，否则英文回退同 TS；字典由壳在换字典时经 [`remember_dict`] 抄一份进来。
+//!
+//! **悬浮层分支**（r14 对等审计 a #7 / #8）：悬浮层壳开头调 [`set_overlay_host`] 后，三类错误都改走 TS 悬浮层
+//! `overlay.ts` `showFatalBanner` 的口径——左上角一行 `#overlay-fatal`（`role="alert"`，文案 `head: msg`，不造按钮；
+//! 样式在 `overlay.css`：`pointer-events: none`，不挡游戏点击），运行期错误（`Unhandled`）8 s 后自动收起，启动失败与
+//! panic 常驻；不复用主窗的通栏 `#fatal-banner`（44 px 整宽、不在命中白名单里、锁定时点不到「关闭」）。全屏穿透层
+//! panic 时先发一条空矩形的 `overlay-set-ignore`（宿主对空矩形恒穿透），再画提示：trap 之后命中矩形不再上报，
+//! 宿主若沿用最后一次的矩形，面板区域会一直吞掉游戏点击。独立面板窗不走穿透，不发。
 
 use std::cell::{Cell, RefCell};
 
@@ -65,12 +72,34 @@ impl FatalKind {
     }
 }
 
+/// 悬浮层致命行的 id（TS `overlay.ts` `showFatalBanner`；样式 `overlay.css` `#overlay-fatal`）。
+const OVERLAY_FATAL_ID: &str = "overlay-fatal";
+/// 运行期错误提示的自动收起（TS `setTimeout(…, 8000)`：「不长期挡住游戏画面」）。
+const OVERLAY_HIDE_MS: i32 = 8000;
+
+/// 悬浮层模式（[`set_overlay_host`]）。两段悬浮层专属代码走函数指针、只经 [`set_overlay_host`] 装进来：主窗包不调它，
+/// 这两段不在主窗包的调用图里，链接期剥掉（同 `card_zoom` 的 `OPS` 做法）。
+#[derive(Clone, Copy)]
+struct OverlayFatal {
+    /// 全屏穿透层（非独立面板窗）：panic 时要先放开宿主的命中矩形
+    click_through: bool,
+    /// 画悬浮层致命行（[`overlay_line`]）
+    paint: fn(&I18n, FatalKind, &str),
+    /// 放开命中矩形（[`release_click_through`]）
+    release: fn(),
+}
+
 thread_local! {
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
     /// 已经因 panic 挂过横幅：之后的 `error`（多半就是 trap 冒出来的 `unreachable`）不再改写它
     static PANICKED: Cell<bool> = const { Cell::new(false) };
     /// 壳最近一次的字典快照（[`remember_dict`]）
     static DICT: RefCell<Option<I18n>> = const { RefCell::new(None) };
+    /// 悬浮层模式：`None` = 主窗 / 状态页（通栏 `#fatal-banner`）
+    static OVERLAY: Cell<Option<OverlayFatal>> = const { Cell::new(None) };
+    /// `#overlay-fatal` 的自动收起计时：(setTimeout 句柄, 到点时刻 epoch ms)。到点时刻用来判断句柄是否还活着
+    /// （回调是纯 JS 绑定函数，到点后不回 wasm 清这一格）
+    static OVERLAY_HIDE_TIMER: Cell<Option<(i32, f64)>> = const { Cell::new(None) };
 }
 
 /* ───────────────────────── 纯函数（原生单测） ───────────────────────── */
@@ -103,6 +132,28 @@ pub fn banner_text(dict: &I18n, kind: FatalKind, detail: &str) -> String {
             dict.format_or("fatal.unhandled", "Unexpected error: {err}", &vars)
         }
     }
+}
+
+/// 悬浮层致命行文案（TS `overlay.ts` `showFatalBanner`：`${head}: ${msg}`，`head` 走 `tOr` 两档）。panic 用运行期那档
+/// （TS 没有 panic）；不追加主窗那句「请重新载入」——悬浮层上没有可点的按钮。
+fn overlay_fatal_text(dict: &I18n, kind: FatalKind, detail: &str) -> String {
+    let head = match kind {
+        FatalKind::Init => dict.text_or("overlay.fatalBoot", "HearthMate overlay failed to start"),
+        FatalKind::Unhandled | FatalKind::Panic => {
+            dict.text_or("overlay.fatalUnhandled", "HearthMate overlay error")
+        }
+    };
+    format!("{head}: {detail}")
+}
+
+/// 悬浮层致命行要不要到点收起（TS：启动失败常驻、运行期偶发错误几秒后收起）。panic 之后界面已冻住，常驻。
+fn overlay_auto_hide(kind: FatalKind) -> bool {
+    kind == FatalKind::Unhandled
+}
+
+/// 上一只收起计时还没到点（到点后句柄已失效，不再 `clearTimeout`，免得误清别人复用的句柄）。
+fn hide_timer_live(due_ms: f64, now_ms: f64) -> bool {
+    now_ms < due_ms
 }
 
 /// panic 横幅追加的一句与「重新载入」钮的文案（P2-4）。字典里没有这两个键（panic 早于首个字典、借用冲突退回空字典、
@@ -298,6 +349,89 @@ fn paint_banner(text: &str, dismiss_label: &str, reload_label: Option<&str>) {
     }
 }
 
+/* ───────────────────────── 悬浮层分支 ───────────────────────── */
+
+/// 悬浮层壳挂载前登记（`overlay::page` 开头调一次）：之后的致命错误走 `#overlay-fatal` 一行。
+/// `click_through` = 全屏穿透层（独立面板窗为 false：不走穿透，panic 时不发空矩形）。
+pub fn set_overlay_host(click_through: bool) {
+    let mode = OverlayFatal {
+        click_through,
+        paint: overlay_line,
+        release: release_click_through,
+    };
+    let _set = OVERLAY.try_with(|o| o.set(Some(mode)));
+}
+
+/// 悬浮层致命行：文案（[`overlay_fatal_text`]）+ 落 DOM，运行期错误 8 s 收起（审计 a #7）。
+fn overlay_line(dict: &I18n, kind: FatalKind, detail: &str) {
+    paint_overlay_line(
+        &overlay_fatal_text(dict, kind, detail),
+        overlay_auto_hide(kind),
+    );
+}
+
+fn overlay_mode() -> Option<OverlayFatal> {
+    OVERLAY.try_with(Cell::get).ok().flatten()
+}
+
+/// 悬浮层致命行（TS `overlay.ts` `showFatalBanner`，同步、只碰 DOM）：`#overlay-fatal` 没有就造一个追加到 `<body>`
+/// 末尾（`role="alert"`），写文案、摘 `hidden`；上一条的收起计时作废；`auto_hide` 时 8 s 后加回 `hidden`——回调是
+/// `classList.add.bind(classList, "hidden")` 纯 JS 绑定函数（不回 wasm，panic 路径也安全）。
+fn paint_overlay_line(text: &str, auto_hide: bool) {
+    let Some(win) = web_sys::window() else {
+        return;
+    };
+    let Some(doc) = win.document() else {
+        return;
+    };
+    let el = match doc.get_element_by_id(OVERLAY_FATAL_ID) {
+        Some(el) => el,
+        None => {
+            let (Ok(el), Some(body)) = (doc.create_element("div"), doc.body()) else {
+                return;
+            };
+            el.set_id(OVERLAY_FATAL_ID);
+            let _role = el.set_attribute("role", "alert");
+            if body.append_child(&el).is_err() {
+                return;
+            }
+            el
+        }
+    };
+    el.set_text_content(Some(text));
+    let _shown = el.class_list().remove_1("hidden");
+    let now = js_sys::Date::now();
+    if let Some((handle, due)) = OVERLAY_HIDE_TIMER.try_with(Cell::take).ok().flatten() {
+        if hide_timer_live(due, now) {
+            win.clear_timeout_with_handle(handle);
+        }
+    }
+    if !auto_hide {
+        return;
+    }
+    let list: JsValue = el.class_list().into();
+    let Some(hide) = js_bound(&list, "add", &[JsValue::from_str("hidden")]) else {
+        return;
+    };
+    if let Ok(handle) =
+        win.set_timeout_with_callback_and_timeout_and_arguments_0(&hide, OVERLAY_HIDE_MS)
+    {
+        let due = now + f64::from(OVERLAY_HIDE_MS);
+        let _armed = OVERLAY_HIDE_TIMER.try_with(|t| t.set(Some((handle, due))));
+    }
+}
+
+/// panic 时放开全屏穿透层的命中矩形：`overlay-set-ignore { payload: { ignore: true, rects: [] } }`（宿主对空矩形恒
+/// 穿透；同 `overlay/host.rs` `report_ignore` 的通道与载荷形状）。同步发出、不等回包、不回 wasm。
+fn release_click_through() {
+    let payload = Object::new();
+    let _ignore = Reflect::set(&payload, &JsValue::from_str("ignore"), &JsValue::TRUE);
+    let _rects = Reflect::set(&payload, &JsValue::from_str("rects"), &Array::new());
+    let args = Object::new();
+    let _payload = Reflect::set(&args, &JsValue::from_str("payload"), &payload);
+    let _sent = crate::bridge::invoke_detached("overlay-set-ignore", &args);
+}
+
 /// 经 `renderer-log` 落主进程日志（同步发出、不等回包；无宿主时什么都不做）。
 fn report(message: &str) {
     let payload = Object::new();
@@ -327,6 +461,11 @@ fn raise(kind: FatalKind, detail: &str, log: &str) {
     }
     report(&log_text(kind, log));
     let dict = dict_snapshot();
+    if let Some(mode) = overlay_mode() {
+        // 悬浮层（审计 a #7）：左上一行、穿透、不造按钮；运行期错误 8 s 收起
+        (mode.paint)(&dict, kind, &error_text(detail, DETAIL_MAX_CHARS));
+        return;
+    }
     let mut text = banner_text(&dict, kind, &error_text(detail, DETAIL_MAX_CHARS));
     // panic = "abort"：hook 返回即 trap，界面从此冻住——说清楚，并给一颗 trap 后仍能点的「重新载入」（P2-4）
     let reload = (kind == FatalKind::Panic).then(|| {
@@ -398,6 +537,10 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
     if PANICKED.try_with(|p| p.replace(true)).unwrap_or(true) {
         // 同一实例第二次 panic（或 TLS 不可用）：不再碰 DOM
         return;
+    }
+    // 全屏穿透层（审计 a #8）：trap 后命中矩形不再上报——先报一条空矩形让宿主整窗穿透，再画提示
+    if let Some(mode) = overlay_mode().filter(|m| m.click_through) {
+        (mode.release)();
     }
     let detail = panic_message(info.payload());
     raise(FatalKind::Panic, &detail, &info.to_string());
@@ -524,6 +667,132 @@ mod tests {
         assert_eq!(
             log_text(FatalKind::Panic, &long).chars().count(),
             RENDERER_LOG_MAX_CHARS
+        );
+    }
+
+    /// 本文件里某个函数的源码（`fn name(` 到下一个顶格 `}`），源码锁用。
+    fn fn_body(name: &str) -> &'static str {
+        const SRC: &str = include_str!("fatal.rs");
+        let head = format!("fn {name}(");
+        let start = SRC.find(&head).unwrap_or_else(|| panic!("找不到 {head}"));
+        let len = SRC[start..].find("\n}\n").unwrap_or(SRC.len() - start);
+        &SRC[start..start + len]
+    }
+
+    /// 审计 a #7：悬浮层致命行文案同 TS `overlay.ts` `showFatalBanner`（`${head}: ${msg}`，head 走 `tOr` 两档），
+    /// 英文回退与 `locales/en-US.json` 同文；panic 用运行期那档、不追加「请重新载入」。
+    #[test]
+    fn overlay_fatal_text_matches_ts() {
+        let empty = I18n::default();
+        assert_eq!(
+            overlay_fatal_text(&empty, FatalKind::Init, "boom"),
+            "HearthMate overlay failed to start: boom"
+        );
+        assert_eq!(
+            overlay_fatal_text(&empty, FatalKind::Unhandled, "boom"),
+            "HearthMate overlay error: boom"
+        );
+        assert_eq!(
+            overlay_fatal_text(&empty, FatalKind::Panic, "index out of bounds"),
+            "HearthMate overlay error: index out of bounds"
+        );
+        let zh = dict(&[
+            ("overlay.fatalBoot", "HearthMate 悬浮层启动失败"),
+            ("overlay.fatalUnhandled", "HearthMate 悬浮层出错"),
+        ]);
+        assert_eq!(
+            overlay_fatal_text(&zh, FatalKind::Init, "x"),
+            "HearthMate 悬浮层启动失败: x"
+        );
+        assert_eq!(
+            overlay_fatal_text(&zh, FatalKind::Panic, "y"),
+            "HearthMate 悬浮层出错: y"
+        );
+        let en: serde_json::Value =
+            serde_json::from_str(include_str!("../../../locales/en-US.json")).unwrap_or_default();
+        assert_eq!(
+            en["overlay.fatalBoot"].as_str(),
+            Some("HearthMate overlay failed to start")
+        );
+        assert_eq!(
+            en["overlay.fatalUnhandled"].as_str(),
+            Some("HearthMate overlay error")
+        );
+    }
+
+    /// 审计 a #7：启动失败与 panic 常驻，运行期错误 8 s 收起（TS `kind !== 'boot'` 才挂计时）；到点后的句柄不再清。
+    #[test]
+    fn overlay_line_auto_hides_only_runtime_errors() {
+        assert!(overlay_auto_hide(FatalKind::Unhandled));
+        assert!(!overlay_auto_hide(FatalKind::Init));
+        assert!(!overlay_auto_hide(FatalKind::Panic));
+        assert_eq!(OVERLAY_HIDE_MS, 8000);
+        assert!(hide_timer_live(10_000.0, 9_999.0));
+        assert!(!hide_timer_live(10_000.0, 10_000.0));
+        assert!(!hide_timer_live(10_000.0, 12_000.0));
+    }
+
+    /// 审计 a #7（源码锁）：悬浮层模式在画通栏横幅之前分流；致命行同 TS 骨架（`#overlay-fatal`、`role="alert"`、追加到
+    /// body 末尾、不造按钮），收起回调是纯 JS 绑定函数。
+    #[test]
+    fn overlay_mode_paints_ts_overlay_line() {
+        let raise = fn_body("raise");
+        let branch = raise.find("(mode.paint)(");
+        let banner = raise.find("paint_banner(");
+        assert!(
+            matches!((branch, banner), (Some(b), Some(p)) if b < p),
+            "悬浮层分支须在通栏横幅之前 return"
+        );
+        assert_eq!(OVERLAY_FATAL_ID, "overlay-fatal");
+        let host = fn_body("set_overlay_host");
+        assert!(host.contains("paint: overlay_line"));
+        let line = fn_body("overlay_line");
+        assert!(line.contains("overlay_fatal_text(") && line.contains("overlay_auto_hide(kind)"));
+        let paint = fn_body("paint_overlay_line");
+        for needle in [
+            "OVERLAY_FATAL_ID",
+            "\"role\", \"alert\"",
+            "body.append_child",
+            "remove_1(\"hidden\")",
+            "js_bound(&list, \"add\"",
+            "clear_timeout_with_handle",
+        ] {
+            assert!(paint.contains(needle), "{needle}");
+        }
+        assert!(!paint.contains("\"button\""), "悬浮层致命行不造按钮");
+    }
+
+    /// 审计 a #8（源码锁）：panic hook 在全屏穿透层先发空矩形的 `overlay-set-ignore`、再画提示；通道与载荷形状同
+    /// `overlay/host.rs` 的 `report_ignore`（`{ payload: { ignore, rects } }`）。
+    #[test]
+    fn panic_releases_click_through_before_painting() {
+        let hook = fn_body("on_panic");
+        let release = hook.find("(mode.release)()");
+        let paint = hook.find("raise(FatalKind::Panic");
+        assert!(
+            matches!((release, paint), (Some(r), Some(p)) if r < p),
+            "先放开命中矩形再画提示"
+        );
+        assert!(hook.contains("m.click_through"), "独立面板窗不发");
+        assert!(fn_body("set_overlay_host").contains("release: release_click_through"));
+        let body = fn_body("release_click_through");
+        for needle in [
+            "invoke_detached(\"overlay-set-ignore\"",
+            "\"ignore\"",
+            "JsValue::TRUE",
+            "\"rects\"",
+            "Array::new()",
+            "\"payload\"",
+        ] {
+            assert!(body.contains(needle), "{needle}");
+        }
+        let host = include_str!("overlay/host.rs");
+        assert!(host.contains("bridge::call(\"overlay-set-ignore\""));
+        assert!(host.contains("\"payload\": req"));
+        let page = include_str!("overlay/mod.rs");
+        assert!(
+            page.contains("crate::fatal::set_overlay_host(solo.is_none())"),
+            "悬浮层壳登记悬浮层模式（全屏层才穿透）"
         );
     }
 

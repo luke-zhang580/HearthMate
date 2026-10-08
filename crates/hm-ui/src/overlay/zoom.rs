@@ -4,7 +4,8 @@
 //!
 //! - **协同高亮**（TS `shared/synergy.ts` + `overlay.ts` 1634–1700 的 `popSynergy` / `applyMemSynergy`）：三档 class
 //!   `.synergy`（受影响）/ `.synergy-src`（来源）/ `.synergy-locked`（钉住整组）；键集合只留 `HashSet`（O-21），
-//!   面板重建后按缓存重涂——壳每帧 rAF 末尾调 [`synergy_repaint`]；
+//!   面板重建后按缓存重涂——壳在每帧与本地重建（折叠 / 视图状态等不经宿主帧的 DOM 增删）后的 rAF 里调
+//!   [`synergy_repaint`]，本地重建时先经 [`reconcile_card_pop`] 核对大图锚点；
 //! - **内存读卡悬停**（TS `applyMemHover`）：`hs.memReader.hoverCardId` 变了才取详情，同一张牌按缓存键重涂；
 //!   弹层显示时一概不涂；
 //! - **meta 行**（TS `buildPopMetaLine`）：按卡 id 多键回查投影里的瘦身 `metaStats`（[`card_id_lookup_keys`] 平移自
@@ -329,6 +330,12 @@ pub(crate) fn synergy_repaint() {
         }
     });
     apply_mem_hover();
+}
+
+/// 本地重建后核对卡牌大图锚点（TS `reconcileCardPop`：跟随 / 按 cardId 找回 / 锚点丢了收起）。壳在不经宿主帧的面板
+/// DOM 增删后调（`overlay::observe_local_rebuilds`，审计 a #136、c C-75）；宿主帧路径由卡牌大图宿主按帧 seq 自己做。
+pub(crate) fn reconcile_card_pop() {
+    card_zoom::reconcile_card_zoom();
 }
 
 /* ───────────────────────── meta 行（TS buildPopMetaLine） ───────────────────────── */
