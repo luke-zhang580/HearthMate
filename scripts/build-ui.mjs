@@ -40,9 +40,17 @@ export function parseArgs(argv, env) {
   };
 }
 
-/** trunk 的参数（工作目录 `crates/hm-ui`，入口由 Trunk.toml 的 `target = "index.html"` 定）。 */
+/**
+ * trunk 的参数（工作目录 `crates/hm-ui`，入口由 Trunk.toml 的 `target = "index.html"` 定）。
+ * `--skip-version-check`：trunk 每次启动缺省去 crates.io 查新版本（联网、与构建无关），构建链里不要它。
+ */
 export function trunkArgs({ dev = false, locked = false } = {}) {
-  return ['build', ...(dev ? [] : ['--release']), ...(locked ? ['--locked'] : [])];
+  return [
+    '--skip-version-check',
+    'build',
+    ...(dev ? [] : ['--release']),
+    ...(locked ? ['--locked'] : []),
+  ];
 }
 
 /** trunk 子进程的环境：`HM_UI_TARGET_DIR` → `CARGO_TARGET_DIR`。 */
