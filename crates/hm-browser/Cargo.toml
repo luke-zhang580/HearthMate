@@ -1,0 +1,27 @@
+# hm-browser：无头 Chrome 驱动的浏览器工具（r15，用户 10-08 裁定 U3：cascade-smoke / measure 改写成 Rust，驱动选 chromiumoxide）。
+#
+# 与 hm-ui 同理，**不是**根工作区成员（根 Cargo.toml `exclude`），自带 [workspace] 与 Cargo.lock：
+#   · chromiumoxide 带一整套 CDP 生成代码 + tokio 运行时，进根工作区会拖慢 `cargo test --workspace`
+#     与 winclippy，且根 Cargo.lock / `--locked` 门禁要跟着变；
+#   · 这些工具只在本机 / CI 的冒烟与测量作业里用，不随安装包发布。
+# 版本：chromiumoxide 钉 0.9.1（2026-02-25 发布，MSRV 1.85，MIT OR Apache-2.0）；tokio / serde_json 钉成根 Cargo.lock
+# 同版，复用本机缓存。依赖由编排者联网拉取并提交本 crate 的 Cargo.lock，实现代理不联网、不改版本。
+[package]
+name = "hm-browser"
+description = "HearthMate 浏览器工具：cascade-smoke（WASM 主窗 / 悬浮层冒烟）与 measure（帧耗时 / DOM 变更数测量），无头 Chrome 经 CDP 驱动"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+chromiumoxide = { version = "=0.9.1", default-features = false }
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "=1.0.151"
+tokio = { version = "=1.53.1", features = ["rt-multi-thread", "macros", "time", "fs", "process", "net", "io-util"] }
+
+[lints.rust]
+unsafe_code = "forbid"
