@@ -1914,4 +1914,16 @@ mod tests {
         near(turn_progress_scale(-5.0), 0.0);
         near(turn_progress_scale(f64::NAN), 0.0);
     }
+
+    /// rendererShared「OVERLAY_IGNORE_CLOSEST_SEL：固定态提示条 .pop-pin-hint 可点击」与「衍生牌完整卡面 .pop-rel-card
+    /// 可点击」（r15-test-ledger §4.3）：两项都在穿透白名单里；它们不是拖柄，锁定态的矩形选择器也照样上报。
+    #[test]
+    fn pinned_pop_hint_and_related_cards_stay_clickable() {
+        let all = selectors(OVERLAY_IGNORE_CLOSEST_SEL);
+        let locked = selectors(overlay_rect_selector(true));
+        for sel in [".pop-pin-hint", ".pop-rel-card"] {
+            assert!(all.contains(&sel), "{sel} 不在穿透白名单里");
+            assert!(locked.contains(&sel), "锁定态不该剔掉 {sel}");
+        }
+    }
 }
