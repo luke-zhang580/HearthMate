@@ -161,7 +161,9 @@ export function ipcCommandName(channel: string): string {
  * 的形参名。Rust 侧 `#[tauri::command] fn set_arena_mode(payload: ArenaModePayload)` 照此写。
  */
 export const IPC_ARG_NAMES: Readonly<Record<string, readonly string[]>> = {
-  'get-state': [],
+  // r14-getstate-audience 追加可选的 `audience`（同 `subscribe-state-stream`，hm-ui 主窗包传）：本桥恒不传，
+  // `getState()` 的入参仍是 `{}`，回包与改造前逐字节相同
+  'get-state': ['audience'],
   'renderer-ready': [],
   'set-lang': ['lang'],
   'set-setting': ['patch'],

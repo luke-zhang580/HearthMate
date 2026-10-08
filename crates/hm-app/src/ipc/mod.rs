@@ -150,10 +150,12 @@ impl ChannelPolicy {
 /// 新增通道必须先在此登记，否则 `tests::command_list_matches_policy` 会红。
 /// 顺序照抄 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`，便于逐行对照审阅。
 pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
+    // r14-getstate-audience 追加可选的 `audience`：取值与归一同 `subscribe-state-stream`，在命令体里就地归一，
+    // 不认识的值按没声明处理，不拒。TS 桥恒不传
     ChannelPolicy {
         channel: "get-state",
         roles: ALL_WINDOWS,
-        args: &[],
+        args: &["audience"],
         validators: &[],
     },
     // 渲染层就绪信号。TS 里是 `ipcMain.on`（无返回值）；Tauri 没有 on/handle 之分，

@@ -2463,10 +2463,21 @@ pub fn prewarm_frame_memos(ctx: &AppContext) {
 /// `get-state` 的完整快照（含 i18n 字典），经同一条串行路径（AR-14）。
 ///
 /// 不再按窗口记账（D-4）：字典随快照给出，之后的换语言由全局 `i18n` 事件补上。
+///
+/// 全量：同 [`state_snapshot_for`] 的 [`crate::state::FrameAudience::Main`]，即没声明受众的 `get-state`。
 #[must_use]
 pub fn state_snapshot(ctx: &AppContext) -> Value {
+    state_snapshot_for(ctx, crate::state::FrameAudience::Main)
+}
+
+/// 按受众出的 `get-state` 快照（r14-getstate-audience）：热帧与分片按
+/// [`crate::state::StateFrame::to_state_map_for`] 合回；字典不按受众裁，同状态流。
+///
+/// 只有主窗投影只带 `MAIN_PROJECTION_KEYS`。其余受众与 [`state_snapshot`] 同字节，`seq` 除外，因为每次取都会前进。
+#[must_use]
+pub fn state_snapshot_for(ctx: &AppContext, audience: crate::state::FrameAudience) -> Value {
     let mut sf = serial_frame(ctx, true);
-    let mut state = sf.frame.to_state_map();
+    let mut state = sf.frame.to_state_map_for(audience);
     state.insert(
         "i18n".to_string(),
         sf.dict.take().unwrap_or_else(|| Value::Object(Map::new())),

@@ -1844,6 +1844,9 @@ mod w0_typed_a_tests {
 ///
 /// 读侧（WASM 前端）直接按 `IpcReply<AppState>` 反序列化（键序无关；本类型接受任意对象，读不出失败信封）。
 /// 不导出到 TS：渲染层按 `AppState` 声明 `getState()`。
+///
+/// 例外是声明了 [`STATE_STREAM_AUDIENCE_MAIN`] 的 `get-state`（r14-getstate-audience）：回的是子集，只有
+/// [`MAIN_PROJECTION_KEYS`] 与 `i18n`，按主窗投影读（hm-ui 的 `MainState`），不能按 `AppState` 读。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct AppStateSnapshot(pub serde_json::Map<String, serde_json::Value>);
@@ -2405,7 +2408,7 @@ pub fn decode_stream_message(bytes: &[u8]) -> Option<(StreamKind, &[u8])> {
  * 不声明（TS 桥恒不传）：宿主照旧按窗口 label 定受众（主窗 / 悬浮层类），帧与改造前逐字节相同——主窗一行回退到 TS
  * 主窗（`renderer/index.html`）时它收到的帧不受下面的裁剪影响。声明 [`STATE_STREAM_AUDIENCE_MAIN`]（hm-ui 主窗包；只在
  * 主窗 label 上认）：宿主经这条 Channel 只写 [`MAIN_PROJECTION_KEYS`] 里的顶层键——热帧少对局态 7 键与悬浮层类字段，
- * 分片少 metaStats 三片与 bgPool。事件回落、`get-state` 回包不裁（没有按订阅区分的余地，仍是全量）。
+ * 分片少 metaStats 三片与 bgPool。事件回落不裁（没有按订阅区分的余地，仍是全量）；`get-state` 回包见下（r14-getstate-audience）。
  */
 
 /// `subscribe-state-stream` 入参 `audience` 的取值：订阅方按主窗投影解帧（hm-ui 主窗包的 `MainState`）。
@@ -2430,6 +2433,14 @@ pub const MAIN_PROJECTION_KEYS: [&str; 14] = [
     "status",
     "skin",
 ];
+
+/* `get-state` 同样可声明受众（r14-getstate-audience）：可缺省的具名入参 `audience`，取值与归一同 `subscribe-state-stream`
+ * （只在主窗 label 上认 [`STATE_STREAM_AUDIENCE_MAIN`]；没声明、`null`、不认识的值、非主窗声明，一律按没声明处理）。
+ *
+ * 声明了：回包（完整快照）只带 [`MAIN_PROJECTION_KEYS`] 里的顶层键，外加字典 `i18n`（字典不按受众裁，同状态流）——热帧部分
+ * 就是这扇窗经 Channel 收的那份，分片只留 `settings` / `cloud` / `skin`。不声明（TS 桥恒不传、悬浮层包不传）：回包与改造前
+ * 逐字节相同。没有新增类型，只是入参：ts-rs 生成物不变。
+ */
 
 ipc_contract! {
     /// `subscribe-state-stream` 的成功回包：`{ ok: true, format }`。`format` 是宿主写出的帧格式版本

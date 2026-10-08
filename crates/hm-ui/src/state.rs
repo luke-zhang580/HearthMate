@@ -15,7 +15,8 @@
 //! `hm_contract::ipc::MAIN_PROJECTION_KEYS` 的 14 键）——快照 / 热帧里别的键收下就丢、不进 `last`，推送来的分片不在表里的
 //! 不存，交付时不再每帧深拷贝主窗不读的 metaStats（宿主上限 1 万张卡，0.3–3 MB）与对局态子树。键表为空（缺省）时与
 //! 改造前逐行同义。订阅时另把 [`Frame::AUDIENCE`] 声明给宿主（`subscribe-state-stream` 的 `audience`），宿主经 Channel
-//! 就不再写这些键；事件回落 / `get-state` 回包仍是全量，由这里的键集兜住。
+//! 就不再写这些键；首帧 `get-state` 带同一声明（`snapshot_args`，r14-getstate-audience），回包同样只有这些键与字典。
+//! 事件回落仍是全量（全局事件只有一份载荷），由这里的键集兜住。
 //!
 //! 与 TS 的两处有意差异（行为等价，省拷贝）：
 //! 1. **字典不进 `AppState.i18n`**：交付的帧里 `i18n` 恒为空表，字典另走 [`crate::i18n::Tr`]（只在字典
@@ -373,8 +374,19 @@ fn deliver_to<F: Frame>(
     rejected
 }
 
+/// `get-state` 的具名参数（r14-getstate-audience）：声明了受众（[`Frame::AUDIENCE`]）的窗口带上 `audience`，宿主按同一张
+/// 键表只回本窗口收的顶层键与字典；不声明时不带参数（`null`），与 TS 桥同口径，回包与改造前相同。
+fn snapshot_args(audience: Option<&str>) -> Value {
+    audience.map_or(Value::Null, |audience| {
+        let mut args = Map::new();
+        args.insert("audience".to_owned(), Value::String(audience.to_owned()));
+        Value::Object(args)
+    })
+}
+
 /// 接宿主（w0-channel §2 的顺序）：订阅三条流（每窗 Channel，失败回落事件）→ `get-state` 首帧 →
 /// `renderer-ready`（等订阅生效后再发：宿主据此把整份快照补发进这条订阅，防订阅窗口期漏帧）。
+/// 订阅与 `get-state` 都带本窗口的 [`Frame::AUDIENCE`]（[`snapshot_args`]）。
 /// `get-state` 失败即初始化失败（TS `main().catch(showFatalBanner(err, 'init'))`），交给 `on_init_error`
 /// 落致命横幅；`get-state` 的完整快照合帧后仍解不进本窗口的解码类型（契约漂移，不是「分片还没到」）同样交给它
 /// （横幅 + `renderer-log`；r13 w3-parity-fix P3，此前只进控制台、整窗停在空壳）。热帧解码失败维持只 warn、等下一帧。
@@ -400,7 +412,7 @@ fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(
                 false
             }
         };
-        match bridge::call("get-state", Value::Null).await {
+        match bridge::call("get-state", snapshot_args(F::AUDIENCE)).await {
             Ok(snapshot) => {
                 let delivery = merger.borrow_mut().on_snapshot(snapshot);
                 if let Some(err) = deliver_to(&merger, state, tr, delivery) {
@@ -771,5 +783,55 @@ mod tests {
         assert_eq!(frame["metaStats"], json!({ "x": 1 }), "推送分片照收");
         let whole = decode_frame::<Whole>(&frame).expect("整帧");
         assert_eq!(whole.lang(), "zh-CN");
+    }
+
+    /* ─────────── r14-getstate-audience：首帧 `get-state` 带受众 ─────────── */
+
+    /// 首帧 `get-state` 带本窗口声明的受众：主窗是 `{"audience":"mainProjection"}`；不声明的窗口不带参数（`null`），同改造前。
+    /// 接线：`start_host` 那次调用传的就是 `F::AUDIENCE`。
+    #[test]
+    fn first_snapshot_request_declares_the_window_audience() {
+        assert_eq!(
+            snapshot_args(MainState::AUDIENCE),
+            json!({ "audience": hm_contract::ipc::STATE_STREAM_AUDIENCE_MAIN })
+        );
+        assert_eq!(
+            snapshot_args(<Whole as Frame>::AUDIENCE),
+            Value::Null,
+            "不声明：不带参数"
+        );
+        let src = include_str!("state.rs");
+        let start_host = src
+            .split("fn start_host<")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("start_host 函数体");
+        assert!(
+            start_host.contains("bridge::call(\"get-state\", snapshot_args(F::AUDIENCE))"),
+            "首帧 get-state 必须带 F::AUDIENCE"
+        );
+        assert!(
+            !start_host.contains("bridge::call(\"get-state\", Value::Null)"),
+            "首帧不得再发不带受众的 get-state"
+        );
+    }
+
+    /// 宿主按主窗投影裁过的 `get-state` 回包（14 键 + 字典）：字典照收、首帧不闪键名；合出的帧与整份快照合出的逐键相同。
+    #[test]
+    fn trimmed_snapshot_reply_merges_like_the_full_one() {
+        let mut lean = sample();
+        lean.as_object_mut()
+            .expect("对象")
+            .retain(|key, _| key == "i18n" || MainState::KEYS.contains(&key.as_str()));
+        let d = FrameMerger::with_keys(MainState::KEYS).on_snapshot(lean);
+        let dict = d.dict.expect("裁剪回包仍带字典");
+        assert_eq!(dict.get("status.title").map(String::as_str), Some("状态"));
+        let frame = d.frame.expect("首帧交付");
+        let full = FrameMerger::with_keys(MainState::KEYS)
+            .on_snapshot(sample())
+            .frame
+            .expect("整份快照");
+        assert_eq!(frame, full, "与整份快照合出的帧相同");
+        assert_eq!(decode(&frame).expect("契约反序列化").seq, 17);
     }
 }
