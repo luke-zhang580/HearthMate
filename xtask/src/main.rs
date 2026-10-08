@@ -8,6 +8,8 @@
 mod bundle_guard;
 #[cfg(test)]
 mod js_consts;
+#[cfg(test)]
+mod locks;
 mod main_window;
 mod tasks;
 mod util;
