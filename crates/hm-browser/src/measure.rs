@@ -212,8 +212,10 @@ async fn run_scenario(session: &Session, origin: &str, page: &str, mode: &str, o
     };
     let attempt = async {
         tab.goto(&format!("{origin}/index.html?{query}")).await?;
-        // waitForSelector(state: 'attached')
+        // waitForSelector(state: 'attached')：照 Playwright 从驱动端按 0 / 20 / 50 / 100 / 100 / 500… 毫秒退避轮询
+        // （首版每 16 ms 发一次 Runtime.evaluate，与 16 ms 一帧的帧驱动争主线程，见报告 §4.3）
         let start = Instant::now();
+        let mut attempt = 0usize;
         loop {
             if tab.eval("!!document.querySelector('#hm-perf[data-state=\"done\"]')").await?.truthy() {
                 break;
@@ -224,7 +226,8 @@ async fn run_scenario(session: &Session, origin: &str, page: &str, mode: &str, o
                     js_num(timeout)
                 ));
             }
-            crate::browser::sleep(16).await;
+            crate::browser::sleep([0, 20, 50, 100, 100].get(attempt).copied().unwrap_or(500)).await;
+            attempt += 1;
         }
         tab.eval(
             "(() => { const node = document.getElementById('hm-perf'); \
