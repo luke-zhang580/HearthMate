@@ -444,7 +444,8 @@ fn nav_button(env: SettingsCtx, g: &SettingGroupSchema) -> impl IntoView {
     }
 }
 
-/// `.card.settings`：普通模式平铺容器 + 7 个折叠组 + 过滤脚注；行内控件的 click / change / input / keydown 都委托在这里（W-2）。
+/// `.card.settings`：普通模式平铺容器 + 7 个折叠组 + 过滤脚注；行内控件的 click / change / input / keydown / focusout 都委托在
+/// 这里（W-2）。
 fn card_view(env: SettingsCtx) -> impl IntoView {
     let normal = env.normal;
     let body = move || {
@@ -469,6 +470,7 @@ fn card_view(env: SettingsCtx) -> impl IntoView {
             on:change=move |ev: web_sys::Event| actions::on_change(env, &ev)
             on:input=move |ev: web_sys::Event| actions::on_input(env, &ev)
             on:keydown=move |ev: web_sys::KeyboardEvent| actions::on_keydown(env, &ev)
+            on:focusout=move |ev: web_sys::FocusEvent| actions::on_focusout(env, &ev)
         >
             {schema_note(env)}
             {body}

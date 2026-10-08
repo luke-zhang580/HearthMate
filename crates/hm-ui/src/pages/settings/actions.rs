@@ -160,6 +160,13 @@ impl Book {
             self.pending.remove(key);
         }
     }
+
+    /// 收回只在本地的预览（文本 / 取色改了又改回原样、没发 change 就离开，r13 ②）；在途与等帧的写入不动。返回是否撤了。
+    fn drop_preview(&mut self, key: &str) -> bool {
+        self.dots.get(key) != Some(&Dot::Saving)
+            && !self.held.contains_key(key)
+            && self.pending.remove(key).is_some()
+    }
 }
 
 fn one(key: &str, value: Value) -> Map<String, Value> {
@@ -469,6 +476,22 @@ pub(super) fn on_input(env: SettingsCtx, ev: &web_sys::Event) {
         }
         SettingControl::Secret { .. } => set_validity(&t, ""),
         _ => {}
+    }
+}
+
+/// 卡片 focusout：文本 / 取色离开时收回只在本地的预览（r13 ②：改了又改回原样时浏览器不发 change，预览会一直盖住帧——
+/// 「浏览…」、恢复上次设置、皮肤预设对这一键的改动都被挡住）。TS 的预览只在 DOM 里、失焦后按落盘值回显与校验
+/// （`syncHsPathUi` 等只跳过持焦的框）。发过 change 的已转成写入（在途 / 等帧），不动。
+pub(super) fn on_focusout(env: SettingsCtx, ev: &web_sys::Event) {
+    let Some((schema, idx)) = target(ev).and_then(|t| env.row_of(&t.id())) else {
+        return;
+    };
+    if let Some(row) = schema.rows.get(idx) {
+        if let (SettingControl::Text { .. } | SettingControl::Color { .. }, Some(key)) =
+            (&row.control, &row.key)
+        {
+            env.book.maybe_update(|b| b.drop_preview(key));
+        }
     }
 }
 
@@ -1525,6 +1548,36 @@ mod tests {
         assert!(!book.land(UI_MODE, first, &json!("expert"), true, &json!("normal")));
         assert!(book.land(UI_MODE, second, &json!("normal"), true, &json!("normal")));
         assert!(book.pending.is_empty());
+    }
+
+    /// r13 ②：文本 / 取色离开时只收回纯本地预览（打一个字又删掉、没发 change）；发过 change 的写入在途 / 等帧时不动；
+    /// 写成等帧后又改（预览接管）再改回原样离开，照样收回。
+    #[test]
+    fn leaving_a_field_drops_only_local_previews() {
+        let mut book = Book::default();
+        book.preview("hsPath", json!(r"C:\HS"));
+        assert!(book.drop_preview("hsPath"));
+        assert!(book.pending.is_empty());
+        assert!(!book.drop_preview("hsPath"), "没有预览可收");
+
+        let seq = book.begin("hsPath", json!(r"D:\HS"));
+        assert!(!book.drop_preview("hsPath"), "change 已发、写入在途");
+        book.finish("hsPath", seq, true, &json!(r"D:\HS"), &json!(""));
+        assert!(!book.drop_preview("hsPath"), "写成、等帧");
+        assert_eq!(book.pending.get("hsPath"), Some(&json!(r"D:\HS")));
+        book.preview("hsPath", json!(r"D:\HS"));
+        assert!(book.drop_preview("hsPath"));
+
+        let seq = book.begin("skinAccent", json!("#ff0000"));
+        book.finish(
+            "skinAccent",
+            seq,
+            false,
+            &json!("#ff0000"),
+            &json!("#3b8de0"),
+        );
+        book.preview("skinAccent", json!("#00ff00"));
+        assert!(book.drop_preview("skinAccent"), "写失败之后的预览照样收回");
     }
 
     #[test]
