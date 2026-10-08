@@ -1028,4 +1028,4 @@ TOKENS.css 同步改动：`--hm-text-3`（深 .5 / 浅 .62）；兜底公式改 
 ### B.3 其它
 
 - 图标：本目录 `icons.svg` 是设计稿时的 85 枚；产品 sprite `src/renderer/icons.svg` 其后新增到 91 枚，以产品为准。
-- 高保真原型 `prototype/prototype.html` 改为装配产物、不入版本库（`npm run build:prototype`，见 `prototype/README.md`）。
+- 高保真原型 `prototype/prototype.html` 改为装配产物、不入版本库（C3-21）；装配脚本 `scripts/build-prototype.mjs` 已于 2026-10-08 删除（r15 U7，去 npm），画板片段留在 `prototype/boards/`，见 `prototype/README.md`。

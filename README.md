@@ -240,7 +240,6 @@ npm run rust:fixture         # 重新生成契约往返夹具
 npm run rust:cross-win       # Linux/macOS 上交叉编译 Windows exe（cargo-xwin，只出 exe）
 npm run build:sidecar        # 构建外部工具用的 HmReader.exe 并发布不可变产物（HmReader.<hash>.exe + current.json，应用本体不消费）
 npm run notices:third-party  # 依赖变了之后重新生成 THIRD-PARTY-NOTICES.txt（需 cargo install cargo-about --locked --features cli）
-npm run build:prototype      # 装配 docs/ui-design/prototype/prototype.html（产物不入版本库）
 npm run verify-restore -- "%APPDATA%\HearthMate"   # 核对用户数据目录的 JSON / JSONL 能解析、清除日志不处于中断态
 ```
 

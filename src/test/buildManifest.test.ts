@@ -339,8 +339,8 @@ test('C3-21：npm run build 末尾自带 stage:tauri，hm-app 不会内嵌过期
   const buildRs = fs.readFileSync(path.join(REPO_ROOT, 'crates/hm-app/build.rs'), 'utf8');
   assert.match(buildRs, /rerun-if-changed=\.\.\/\.\.\/dist\/renderer/);
   assert.match(buildRs, /fn warn_if_stage_is_stale/);
-  // 原型装配脚本有正式入口，产物不入版本库（依赖产品 CSS，入库即必然过期）
-  assert.equal(pkg.scripts['build:prototype'], 'node scripts/build-prototype.mjs');
+  // 原型装配脚本 build-prototype.mjs 已按 r15 U7 删除（去 npm），入口随之撤掉
+  assert.equal(pkg.scripts['build:prototype'], undefined);
 });
 
 test('E-13：npm test 走用例数下限守卫，零匹配 / 零用例必须失败（旧写法在这里退出 0）', async () => {
