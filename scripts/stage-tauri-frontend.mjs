@@ -21,11 +21,13 @@
  * r13 w3-switch：主窗切到 WASM（hm-ui）后，tauri.conf.json 主窗 url = `index.html` 时再把 hm-ui 的 trunk 产物
  * （`crates/hm-ui/dist`，先跑 `npm run build:ui`）装配到 `dist/tauri` **根**（`Trunk.toml` 的 `public_url = "/"`），
  * 与 TS 的 `renderer/`、`shared/` 并存：
- *   - 悬浮层 / 独立面板本波仍是 TS（`renderer/overlay.html`）；hm-ui 产物里的悬浮层 PoC（`overlay.html`、
- *     `hm-ui-overlay*`）与 `fixtures/` / `samples/` / `locales/` 按 `HM_UI_SKIP` 排除（parity P1-③）；
- *   - hm-ui 主窗页同样过 {@link stageHtml}（源码 meta 已带 `'wasm-unsafe-eval'`），装配后的 CSP 必须与
- *     tauri.conf.json 的 `app.security.csp` **逐字相同**，否则构建红（页面 meta 与宿主响应头取交集，parity P1-②）；
- *   - 主窗页的引导脚本 / 胶水 JS / wasm / 预载与运行期必需文件（样式表、图标、内置纹理）逐个核对在位。
+ *   - 悬浮层 / 独立面板出货仍是 TS（`renderer/overlay.html`）；hm-ui 产物里的 `fixtures/` / `samples/` / `locales/`
+ *     按 `HM_UI_SKIP` 排除（parity P1-③）；
+ *   - r14-ovl-trial：hm-ui 悬浮层页 `overlay.html` 与悬浮层包 `hm-ui-overlay.js` / `hm-ui-overlay_bg.wasm` 随包装到根
+ *     （与 TS 的 `renderer/overlay.html` 不同名），隐藏设置键 `overlayEngine = "wasm"` 时悬浮层 / 面板窗载它；
+ *   - hm-ui 两个入口页（主窗页、悬浮层页）都过 {@link stageHtml}（源码 meta 已带 `'wasm-unsafe-eval'`），装配后的 CSP
+ *     必须与 tauri.conf.json 的 `app.security.csp` **逐字相同**，否则构建红（页面 meta 与宿主响应头取交集，parity P1-②）；
+ *   - 两页的引导脚本 / 胶水 JS / wasm / 预载与运行期必需文件（样式表、图标、内置纹理）逐个核对在位。
  * 主窗 url 是 TS 主窗（回退）时不装配 hm-ui，产物与切换前相同（scripts/lib/mainWindow.mjs）。
  */
 import {
@@ -45,6 +47,7 @@ import { forbiddenBundlePaths } from './lib/bundleGuard.mjs';
 import {
   HM_UI_DIST,
   MAIN_PAGES,
+  OVERLAY_PAGE_WASM,
   hmUiPageProblems,
   hmUiStagePlan,
   mainBuildOf,
@@ -164,8 +167,16 @@ const walk = (dir, acc = []) => {
  * `contract/vectors.js` 是 Rust 生成的对拍期望值、只有测试读，不随安装包发布；装配后由 bundleGuard 规则断言（见 forbidden 检查）。
  */
 const SHARED_SKIP = ['.d.ts', '.tsbuildinfo', '.map', 'contract/vectors.js'];
-/** 入口 HTML：最后覆盖（见 {@link publishStage}）；根 `index.html` 是 WASM 主窗页，只在主窗是 WASM 时有。 */
-const HOST_FILES = ['renderer/index.html', 'renderer/overlay.html', MAIN_PAGES.wasm];
+/**
+ * 入口 HTML：最后覆盖（见 {@link publishStage}）；根 `index.html` 是 WASM 主窗页、根 `overlay.html` 是 WASM 悬浮层试用页，
+ * 只在主窗是 WASM 时有。
+ */
+const HOST_FILES = [
+  'renderer/index.html',
+  'renderer/overlay.html',
+  MAIN_PAGES.wasm,
+  OVERLAY_PAGE_WASM,
+];
 
 /**
  * 把已完整自检的临时树发布到 live stage。
@@ -197,8 +208,9 @@ export function publishStage(nextRoot, stageRoot) {
 /**
  * 把 hm-ui 产物装配进旁路树根（主窗是 WASM 时由 {@link main} 调；单测直接调）。
  *
- * 按 `HM_UI_SKIP` 排除不进包的路径，其余原样拷贝；主窗页过 {@link stageHtml} 后整体自检（`hmUiPageProblems`）。
- * `expectCsp` 给了就要求装配后的主窗页 CSP 与它逐字相同（生产路径传 tauri.conf.json 的 csp）。
+ * 按 `HM_UI_SKIP` 排除不进包的路径，其余原样拷贝；主窗页与悬浮层页（r14 试用，`OVERLAY_PAGE_WASM`）各过
+ * {@link stageHtml} 后整体自检（`hmUiPageProblems`，悬浮层页按 `entry: 'overlay'` 口径）。
+ * `expectCsp` 给了就要求装配后两页的 CSP 都与它逐字相同（生产路径传 tauri.conf.json 的 csp）。
  * 返回 `{ staged, skipped }`（文件数）。
  */
 export function stageHmUi(distDir, nextRoot, { expectCsp } = {}) {
@@ -218,16 +230,34 @@ export function stageHmUi(distDir, nextRoot, { expectCsp } = {}) {
     mkdirSync(path.dirname(to), { recursive: true });
     copyFileSync(path.join(distDir, rel), to);
   }
+  const exists = (rel) => existsSync(path.join(nextRoot, rel));
   const index = path.join(nextRoot, MAIN_PAGES.wasm);
   const html = stageHtml(readFileSync(index, 'utf8'));
   writeFileSync(index, html, 'utf8');
-  const problems = hmUiPageProblems({
-    html,
-    exists: (rel) => existsSync(path.join(nextRoot, rel)),
-    expectCsp,
-  });
+  const problems = hmUiPageProblems({ html, exists, expectCsp });
   if (problems.length) {
     throw new Error(`hm-ui 主窗装配自检失败（${MAIN_PAGES.wasm}）:\n  ${problems.join('\n  ')}`);
+  }
+  // r14-ovl-trial：悬浮层试用页与主窗页同一做法（过 stageHtml、CSP 与宿主逐字相同、引用与必需文件在位）
+  const overlay = path.join(nextRoot, OVERLAY_PAGE_WASM);
+  if (!existsSync(overlay)) {
+    throw new Error(
+      `hm-ui 产物缺悬浮层页 ${path.join(distDir, OVERLAY_PAGE_WASM)}（overlayEngine = "wasm" 时悬浮层窗口载它）` +
+        '——重跑 npm run build:ui',
+    );
+  }
+  const overlayHtml = stageHtml(readFileSync(overlay, 'utf8'));
+  writeFileSync(overlay, overlayHtml, 'utf8');
+  const overlayProblems = hmUiPageProblems({
+    html: overlayHtml,
+    exists,
+    expectCsp,
+    entry: 'overlay',
+  });
+  if (overlayProblems.length) {
+    throw new Error(
+      `hm-ui 悬浮层装配自检失败（${OVERLAY_PAGE_WASM}）:\n  ${overlayProblems.join('\n  ')}`,
+    );
   }
   return { staged: plan.keep.length, skipped: plan.skip.length };
 }
@@ -250,6 +280,7 @@ function warnIfHmUiStale(distDir) {
   const sources = [
     'crates/hm-ui/src',
     'crates/hm-ui/index.html',
+    'crates/hm-ui/overlay.html',
     'crates/hm-ui/boot.js',
     'crates/hm-ui/Trunk.toml',
     'crates/hm-ui/Cargo.toml',
@@ -328,7 +359,8 @@ function main() {
     );
   }
 
-  // WASM 主窗（r13 w3-switch）：hm-ui 产物装配到根；装配后的 CSP 必须与宿主 CSP 逐字相同
+  // WASM 主窗（r13 w3-switch）：hm-ui 产物装配到根（r14 起连同悬浮层试用页 / 悬浮层包）；装配后两页的 CSP 必须与宿主
+  // CSP 逐字相同
   let hmUi = null;
   if (build === 'wasm') {
     const distDir = path.join(projectRoot, HM_UI_DIST);
@@ -352,7 +384,7 @@ function main() {
   rmSync(nextRoot, { recursive: true, force: true });
   const files = walk(stageRoot).length;
   const detail = hmUi
-    ? `；主窗 WASM：hm-ui 装配 ${hmUi.staged} 个、排除 ${hmUi.skipped} 个`
+    ? `；主窗 WASM：hm-ui 装配 ${hmUi.staged} 个、排除 ${hmUi.skipped} 个，含悬浮层试用页 ${OVERLAY_PAGE_WASM}`
     : `；主窗 TS（${MAIN_PAGES.ts}）`;
   console.log(`tauri frontend staged: ${STAGE_DIR} (${files} files${detail})`);
 }
