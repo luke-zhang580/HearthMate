@@ -11,7 +11,7 @@ use hm_contract::types::OwnHandCardVM;
 use leptos::prelude::*;
 
 use super::super::ctx::{overlay_row_style, FoldHead};
-use super::rows::{card_id, chevron, cost_i32, deck_card_row, RowExtra};
+use super::rows::{card_id, cost_i32, deck_card_row, RowExtra};
 use super::{follow, DeckEnv};
 use crate::components::card_row::{CardRowData, CostDelta, RowMark};
 use crate::i18n::Tr;
@@ -149,7 +149,6 @@ pub(super) fn HandSection(env: DeckEnv, count: Memo<usize>) -> impl IntoView {
                     attr:title=move || tip.with(|t| t.1.clone())
                     style:order="-1"
                 >
-                    {chevron(collapsed)}
                     <span class="sep-label">{label}</span>
                 </FoldHead>
                 {rows}

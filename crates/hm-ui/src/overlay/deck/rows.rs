@@ -13,7 +13,7 @@
 use std::borrow::Cow;
 
 use hm_contract::deck_panel::{CardMetaVM, MetaNoteKind, MetaNotesVM};
-use hm_contract::overlay::{spare_fold_key, OverlayFoldKey};
+use hm_contract::overlay::spare_fold_key;
 use hm_contract::types::{CardVM, CreatedCardVM, DeckVM, SideboardGroupVM};
 use leptos::prelude::*;
 
@@ -179,22 +179,6 @@ fn with_extra(base: &Cow<'static, str>, extra: &'static str) -> Cow<'static, str
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-/// 折叠标题前的 `<svg class="ic chev">`（TS `ui.ts` 的 `chevronize`：收起 `i-chevron-right`、展开 `i-chevron-down`）。
-pub(super) fn chevron(collapsed: Memo<bool>) -> impl IntoView {
-    let href = move || {
-        if collapsed.get() {
-            "#i-chevron-right"
-        } else {
-            "#i-chevron-down"
-        }
-    };
-    view! {
-        <svg class="ic chev" aria-hidden="true">
-            <use href=href></use>
-        </svg>
-    }
-}
-
 /// 卡组面板 `CardRow` 行根上 TS 事后补的属性：定位标记 `(属性名, 值)`（`data-deck-main` / `data-my-hand` /
 /// `data-deck-known` / `data-deck-gained`；备牌行没有，值 `None` 即不出属性）、flex `order`（`DECK_ORDER`；备牌行的
 /// `order` 在组外壳上，行上传空串 = 不写）、行级单句提示 `data-tip`（联动行）。
@@ -314,18 +298,10 @@ fn SpareBlock(env: DeckEnv, gi: usize, owner: String) -> impl IntoView {
                 .map_or(0, |g| g.cards.len())
         })
     });
+    // 该组还没有自己的钥匙时落回基键 `spare`（壳的 `fold_collapsed` 按族回落，TS `overlayFold[key] ?? spareDefault`）
     let collapsed = {
         let key = fold_key.clone();
-        Memo::new(move |_| {
-            ctx.ui.folds.with(|folds| {
-                folds.get(&key).copied().unwrap_or_else(|| {
-                    folds
-                        .get(OverlayFoldKey::Spare.as_str())
-                        .copied()
-                        .unwrap_or(false)
-                })
-            })
-        })
+        Memo::new(move |_| ctx.ui.collapsed(&key))
     };
     let rows = move || {
         let n = if collapsed.get() { 0 } else { rows_n.get() };
@@ -338,7 +314,6 @@ fn SpareBlock(env: DeckEnv, gi: usize, owner: String) -> impl IntoView {
     view! {
         <div class="sideboard-block" style:order="2">
             <FoldHead key=fold_key class="sep sideboard-head" attr:data-spare-key=spare_attr>
-                {chevron(collapsed)}
                 <span class="sep-label">{move || head.with(|h| h.0.clone())}</span>
                 <span class="sep-count">{move || head.with(|h| h.1.clone())}</span>
             </FoldHead>

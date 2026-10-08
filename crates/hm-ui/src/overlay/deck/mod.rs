@@ -44,7 +44,7 @@ use hm_contract::types::{DeckVM, StatusTone};
 use leptos::prelude::*;
 
 use super::badges::CounterBadges;
-use super::ctx::{panel_root_class, use_overlay, OverlayCtx, PanelName};
+use super::ctx::{panel_root_class, panel_visible, use_overlay, OverlayCtx, PanelName};
 use super::hud::Side;
 use super::layout::{bind_panel, request_refit};
 use super::tools::PanelToolPops;
@@ -64,7 +64,7 @@ use self::waiting::WaitingCard;
 pub(super) struct DeckEnv {
     /// 悬浮层窗口上下文（帧子树 Memo、取词、渲染层状态）
     pub ctx: OverlayCtx,
-    /// 本面板此刻跟帧：全屏层看 `overlay.panels.deck`，独立卡组窗首帧后恒真，别的独立面板窗恒假
+    /// 本面板此刻跟帧：全屏层看 `overlay.panels.deck`，独立卡组窗有帧即真，别的独立面板窗恒假
     pub live: Memo<bool>,
     /// 本窗口是卡组面板的独立窗（透传给 HUD 区块）
     pub solo: bool,
@@ -160,16 +160,14 @@ pub(crate) fn DeckPanel(solo: bool) -> impl IntoView {
     let root = NodeRef::<leptos::html::Div>::new();
     bind_panel(PanelName::Deck, root, true);
 
-    // 本窗口里卡组面板跟不跟帧（窗口生命期内 `ctx.solo` 不变，三支各建一个 Memo）
-    let live = match ctx.solo {
-        None => Memo::new(move |_| {
-            ctx.frame
-                .overlay
-                .with(|o| o.as_ref().is_some_and(|o| o.panels.deck))
-        }),
-        Some(PanelName::Deck) => Memo::new(move |_| ctx.state.with(Option::is_some)),
-        Some(_) => Memo::new(|_| false),
-    };
+    // 本窗口里卡组面板跟不跟帧：宿主结论（全屏层 `overlay.panels.deck`、独立卡组窗恒显、别的独立窗恒隐），不叠热键收起
+    // （TS 热键收起是渲染之后再藏，`renderDeckPanel` 照跑）
+    let live = Memo::new(move |_| {
+        ctx.frame.overlay.with(|o| {
+            o.as_ref()
+                .is_some_and(|vm| panel_visible(ctx.solo, PanelName::Deck, vm))
+        })
+    });
     // 正文第一次可见之后才建（TS：从没渲染过的面板里只有 overlay.html 的等待卡）；建好后不再拆
     let ever_live =
         Memo::new(move |prev: Option<&bool>| prev.copied().unwrap_or(false) || live.get());
