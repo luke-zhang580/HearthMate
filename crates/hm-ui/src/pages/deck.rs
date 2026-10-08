@@ -659,7 +659,7 @@ fn list_item_view(tr: Tr, item: ListItem) -> AnyView {
                 <div class="shade"></div>
                 <div class="gem r-unknown">"?"</div>
                 <div class="name">
-                    <span>{tr.t("deck.unknown")}</span>
+                    <span>{tr.t("deck.unknown")()}</span>
                 </div>
                 <div class="cnt">{format!("×{count}")}</div>
             </div>
@@ -897,7 +897,10 @@ pub fn DeckPage() -> impl IntoView {
         })
     };
 
+    // 牌表：行是静态视图（`CardRow` 不挂闭包），帧切片变了就原位重建、只改变了的文本 / 属性。订阅字典：行内的品质名 /
+    // 关联标记 / 分隔文案随字典换新（组件体不跟踪信号，见 `CardRow`）
     let cards = move || {
+        let _dict = tr.tracked();
         frame
             .with(|f| {
                 f.deck
