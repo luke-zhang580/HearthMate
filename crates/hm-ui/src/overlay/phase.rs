@@ -417,7 +417,7 @@ fn install_folds(ctx: OverlayCtx) {
 fn install_just_shown(ctx: OverlayCtx) {
     for p in PanelName::ALL {
         let shown = Memo::new(move |_| ctx.panel_shown(p));
-        let timer: Rc<Cell<Option<TimeoutHandle>>> = Rc::new(Cell::new(None));
+        let timer: Rc<Cell<Option<crate::timers::Timer>>> = Rc::new(Cell::new(None));
         let set = move |on: bool| {
             if ctx.ui.just_shown.with_untracked(|j| j[p.index()] != on) {
                 ctx.ui.just_shown.update(|j| j[p.index()] = on);
@@ -439,7 +439,7 @@ fn install_just_shown(ctx: OverlayCtx) {
                     }
                     set(true);
                     let slot = Rc::clone(&timer);
-                    match set_timeout_with_handle(
+                    match crate::timers::timeout(
                         move || {
                             slot.set(None);
                             set(false);

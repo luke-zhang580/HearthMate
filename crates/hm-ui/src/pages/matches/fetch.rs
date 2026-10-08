@@ -378,7 +378,7 @@ fn schedule_retry(ctx: AppCtx) {
     let Some(delay) = delay else {
         return;
     };
-    let handle = set_timeout_with_handle(
+    let handle = crate::timers::timeout(
         move || {
             book(|b| b.retry_timer = None);
             maybe_refetch(ctx, true);
@@ -499,7 +499,7 @@ fn schedule_summary_retry(key: String) {
     let Some(delay) = delay else {
         return;
     };
-    let handle = set_timeout_with_handle(
+    let handle = crate::timers::timeout(
         move || {
             book(|b| b.summary_retry_timer = None);
             if key == store::current_filter_key() {

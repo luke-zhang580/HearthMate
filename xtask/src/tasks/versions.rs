@@ -9,6 +9,7 @@
 //!
 //! 退出码：0 = 一致；1 = 有不一致（逐条打印）。版本字段不是字符串时按 JS 的 `String(…)` / `!==` 口径处理。
 
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::LazyLock;
 
@@ -159,7 +160,8 @@ fn js_not_strict_eq(a: &Value, b: &Value) -> bool {
     }
 }
 
-struct Sources {
+/// 四份版本源的文本（JS `readVersionSources` 的返回值）；verify-production-build 也用。
+pub(crate) struct Sources {
     package_json: String,
     cargo_toml: String,
     cargo_lock: String,
@@ -167,7 +169,11 @@ struct Sources {
 }
 
 fn read_sources() -> crate::Result<Sources> {
-    let root = util::repo_root()?;
+    read_sources_in(&util::repo_root()?)
+}
+
+/// 从 `root` 读四份文件（JS `readVersionSources(root)`，verify-production-build 传它的仓库根）。
+pub(crate) fn read_sources_in(root: &Path) -> crate::Result<Sources> {
     Ok(Sources {
         package_json: util::read_text(&root.join("package.json"))?,
         cargo_toml: util::read_text(&root.join("Cargo.toml"))?,
@@ -197,7 +203,7 @@ fn tag_problem(tag: &str, pkg: Option<&Value>) -> Option<String> {
 }
 
 /// 给定各文件文本（与可选 tag），返回不一致清单（空 = 一致）。
-fn version_mismatches(src: &Sources, tag: Option<&str>) -> crate::Result<Vec<String>> {
+pub(crate) fn version_mismatches(src: &Sources, tag: Option<&str>) -> crate::Result<Vec<String>> {
     let mut problems = Vec::new();
     let pkg = json_version(&src.package_json, "package.json")?;
     let cargo = cargo_workspace_version(&src.cargo_toml);

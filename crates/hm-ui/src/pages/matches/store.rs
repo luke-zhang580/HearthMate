@@ -150,7 +150,7 @@ pub(super) struct Book {
     pub(super) fetch_seq: u64,
     pub(super) in_flight: Option<String>,
     pub(super) retry_delay_ms: u64,
-    pub(super) retry_timer: Option<TimeoutHandle>,
+    pub(super) retry_timer: Option<crate::timers::Timer>,
     /// 本页不可见期间攒下的刷新（IR2-H-05）
     pub(super) stale: bool,
     /// 本页最近一次见到的 `matchesRevision`（不在本页期间涨了即补拉）
@@ -159,7 +159,7 @@ pub(super) struct Book {
     pub(super) summary_in_flight: Option<String>,
     pub(super) summary_failed_key: String,
     pub(super) summary_retry_delay_ms: u64,
-    pub(super) summary_retry_timer: Option<TimeoutHandle>,
+    pub(super) summary_retry_timer: Option<crate::timers::Timer>,
     /// 归档概览已拉取（或在途）的战绩版本号
     pub(super) archive_rev: Option<i64>,
     pub(super) archive_seq: u64,

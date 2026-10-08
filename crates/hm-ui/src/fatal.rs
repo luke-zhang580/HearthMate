@@ -97,9 +97,9 @@ thread_local! {
     static DICT: RefCell<Option<I18n>> = const { RefCell::new(None) };
     /// 悬浮层模式：`None` = 主窗 / 状态页（通栏 `#fatal-banner`）
     static OVERLAY: Cell<Option<OverlayFatal>> = const { Cell::new(None) };
-    /// `#overlay-fatal` 的自动收起计时：(setTimeout 句柄, 到点时刻 epoch ms)。到点时刻用来判断句柄是否还活着
-    /// （回调是纯 JS 绑定函数，到点后不回 wasm 清这一格）
-    static OVERLAY_HIDE_TIMER: Cell<Option<(i32, f64)>> = const { Cell::new(None) };
+    /// `#overlay-fatal` 的自动收起计时：(setTimeout 句柄, 到点时刻 epoch ms)。句柄存 JS 原样的 id（[`crate::timers`]，
+    /// 不经 i32）；到点时刻用来判断句柄是否还活着（回调是纯 JS 绑定函数，到点后不回 wasm 清这一格）
+    static OVERLAY_HIDE_TIMER: Cell<Option<(crate::timers::Timer, f64)>> = const { Cell::new(None) };
 }
 
 /* ───────────────────────── 纯函数（原生单测） ───────────────────────── */
@@ -403,7 +403,7 @@ fn paint_overlay_line(text: &str, auto_hide: bool) {
     let now = js_sys::Date::now();
     if let Some((handle, due)) = OVERLAY_HIDE_TIMER.try_with(Cell::take).ok().flatten() {
         if hide_timer_live(due, now) {
-            win.clear_timeout_with_handle(handle);
+            handle.clear();
         }
     }
     if !auto_hide {
@@ -413,9 +413,7 @@ fn paint_overlay_line(text: &str, auto_hide: bool) {
     let Some(hide) = js_bound(&list, "add", &[JsValue::from_str("hidden")]) else {
         return;
     };
-    if let Ok(handle) =
-        win.set_timeout_with_callback_and_timeout_and_arguments_0(&hide, OVERLAY_HIDE_MS)
-    {
+    if let Ok(handle) = crate::timers::timeout_js(&hide, f64::from(OVERLAY_HIDE_MS)) {
         let due = now + f64::from(OVERLAY_HIDE_MS);
         let _armed = OVERLAY_HIDE_TIMER.try_with(|t| t.set(Some((handle, due))));
     }
@@ -755,7 +753,8 @@ mod tests {
             "body.append_child",
             "remove_1(\"hidden\")",
             "js_bound(&list, \"add\"",
-            "clear_timeout_with_handle",
+            "crate::timers::timeout_js(&hide",
+            "handle.clear()",
         ] {
             assert!(paint.contains(needle), "{needle}");
         }

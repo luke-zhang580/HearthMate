@@ -90,7 +90,7 @@ fn int_px(v: f64) -> String {
 
 thread_local! {
     /// 主贴片默认档的到点计时（同一时刻只有一只，TS `streamerMaskTimer`）
-    static MASK_TIMER: Cell<Option<TimeoutHandle>> = const { Cell::new(None) };
+    static MASK_TIMER: Cell<Option<crate::timers::Timer>> = const { Cell::new(None) };
 }
 
 fn clear_mask_timer() {
@@ -219,7 +219,7 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
             return key;
         };
         let delay = timer_delay_ms(until, js_sys::Date::now());
-        let armed = set_timeout_with_handle(
+        let armed = crate::timers::timeout(
             move || {
                 MASK_TIMER.set(None);
                 tick.update(|n| *n = n.wrapping_add(1));
@@ -425,7 +425,7 @@ mod tests {
         let track = body.find("tick.track()");
         let stale = body.find("timer_stale(prev, key, wanted)");
         let clear = body.find("clear_mask_timer()");
-        let arm = body.find("set_timeout_with_handle(");
+        let arm = body.find("crate::timers::timeout(");
         assert!(track.is_some());
         assert!(
             matches!((stale, clear, arm), (Some(s), Some(c), Some(a)) if s < c && c < a),

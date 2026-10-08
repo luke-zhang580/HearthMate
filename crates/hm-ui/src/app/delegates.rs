@@ -5,6 +5,8 @@
 //!    图例列表），350 ms 延迟，贴锚点上方居中、越界翻到下方并夹进视口；hover 期间摘掉原生 `title`
 //!    （移开装回）；`data-tip-overflow` 只在内容真被截断时出、`data-tip-when-iconic` 只在按钮文案被
 //!    窄宽规则裁掉时出；滚动 / 失焦 / Esc 立即收起。回退开关 `hm.tip.legacy = "true"` 时不接管。
+//!    **350 ms 计时**同 TS 存 `setTimeout` 原样的 id、收起时原样 `clearTimeout`，回调再过一道代次闸
+//!    （[`TipArming`]）：收起 / 换锚点之后，先前挂上的计时不会再把 tip 显示出来（fix13-tip；计时句柄见 [`crate::timers`]）。
 //!    卡牌行（w1-cards 的 `CardRow`）的 `data-tip` / `data-tip-kv` 就靠它显示。锚点按 `Element` 处理
 //!    （同 TS `closest()` 的返回），**不限 HTML 元素**：CardRow 品质 / 关联 / 来源图标是 `<svg>`，
 //!    早先 `dyn_into::<HtmlElement>()` 把它们整类拒掉、tip 全不显示（R9-X3）。
@@ -17,15 +19,13 @@
 //! 两者都挂在 document 上（捕获阶段），页面重建节点也不用重新绑定；安装一次，伴随页面整个生命周期。
 
 use std::cell::{Cell, RefCell};
-use std::time::Duration;
 
-use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::bridge;
 
-const SHOW_DELAY_MS: u64 = 350;
+const SHOW_DELAY_MS: u32 = 350;
 const EDGE: f64 = 8.0;
 /// 带任一属性的元素就是 tip 锚点（TS `tipTarget` 的选择器 `[data-tip], [data-tip-kv], [data-tip-legend],
 /// [data-tip-title]`）；[`nearest_tip_anchor`] 按这张表判定。
@@ -100,13 +100,64 @@ pub fn nearest_tip_anchor<N>(
     None
 }
 
+/// 350 ms 计时的代次闸（TS `hideTip` 里 `clearTimeout(timer)` 的语义：收起 / 换锚点之后，先前挂上的计时**不再**
+/// 出 tip）。TS 只靠清计时；这里计时回调先核对自己仍是在途的那一次再显示，清计时没生效时旧回调照样到点，
+/// 也只会被这道闸挡掉（fix13-tip）。纯逻辑，原生单测覆盖。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TipArming {
+    last: u64,
+    pending: Option<u64>,
+}
+
+impl TipArming {
+    pub const fn new() -> Self {
+        Self {
+            last: 0,
+            pending: None,
+        }
+    }
+
+    /// 挂一次新计时，返回它的代次；之前在途的那次随之作废。
+    pub fn arm(&mut self) -> u64 {
+        self.last = self.last.wrapping_add(1);
+        self.pending = Some(self.last);
+        self.last
+    }
+
+    /// 收起：在途的计时作废。
+    pub fn cancel(&mut self) {
+        self.pending = None;
+    }
+
+    /// 计时到点：是在途的那一次才放行（放行即消费，同一代次只出一次）。
+    pub fn fire(&mut self, token: u64) -> bool {
+        if self.pending != Some(token) {
+            return false;
+        }
+        self.pending = None;
+        true
+    }
+}
+
 /* ───────────────────────── tooltip ───────────────────────── */
 
 thread_local! {
     static ANCHOR: RefCell<Option<web_sys::Element>> = const { RefCell::new(None) };
     static STASHED_TITLE: RefCell<Option<String>> = const { RefCell::new(None) };
-    static TIMER: Cell<Option<TimeoutHandle>> = const { Cell::new(None) };
+    /// 在途 350 ms 计时（存 `setTimeout` 原样的 id，不经 leptos 的 i32 句柄，见 [`crate::timers`]）
+    static TIMER: Cell<Option<crate::timers::Timer>> = const { Cell::new(None) };
+    static ARMING: Cell<TipArming> = const { Cell::new(TipArming::new()) };
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 代次闸的读改写（`Cell` 里存的是 `Copy` 值）。
+fn with_arming<R>(f: impl FnOnce(&mut TipArming) -> R) -> R {
+    ARMING.with(|cell| {
+        let mut arming = cell.get();
+        let out = f(&mut arming);
+        cell.set(arming);
+        out
+    })
 }
 
 fn document() -> Option<web_sys::Document> {
@@ -130,8 +181,9 @@ fn is_same(a: &web_sys::Element, b: &web_sys::Element) -> bool {
 }
 
 pub fn hide_tip() {
-    if let Some(handle) = TIMER.take() {
-        handle.clear();
+    with_arming(TipArming::cancel);
+    if let Some(timer) = TIMER.take() {
+        timer.clear();
     }
     let anchor = ANCHOR.with_borrow_mut(Option::take);
     let stashed = STASHED_TITLE.with_borrow_mut(Option::take);
@@ -364,15 +416,20 @@ fn on_over(ev: web_sys::Event) {
     }
     hide_tip();
     ANCHOR.with_borrow_mut(|a| *a = Some(target.clone()));
-    let armed = set_timeout_with_handle(
+    let token = with_arming(TipArming::arm);
+    let armed = crate::timers::timeout(
         move || {
+            // 已收起 / 已换锚点的旧计时：什么都不做（不碰新计时的 id，也不出 tip）
+            if !with_arming(|a| a.fire(token)) {
+                return;
+            }
             TIMER.set(None);
             show_for(&target);
         },
-        Duration::from_millis(SHOW_DELAY_MS),
+        std::time::Duration::from_millis(u64::from(SHOW_DELAY_MS)),
     );
     match armed {
-        Ok(handle) => TIMER.set(Some(handle)),
+        Ok(timer) => TIMER.set(Some(timer)),
         Err(err) => leptos::logging::warn!("[hm-ui] tip 计时失败：{err:?}"),
     }
 }
@@ -601,6 +658,53 @@ mod tests {
     #[test]
     fn tip_target_is_typed_on_element() {
         let _typed: fn(Option<web_sys::EventTarget>) -> Option<web_sys::Element> = tip_target;
+    }
+
+    /// fix13-tip：收起（hide_tip）之后到点的旧计时不放行；换锚点后旧计时作废、新计时放行且只放行一次。
+    #[test]
+    fn tip_arming_drops_cancelled_and_superseded_timers() {
+        let mut a = TipArming::new();
+        // 悬停 ⋯ → 350 ms 内点到菜单外（mouseout / focusout → hide_tip）→ 旧计时到点
+        let t1 = a.arm();
+        a.cancel();
+        assert!(!a.fire(t1), "收起后旧计时不得再出 tip");
+        // 悬停 A → 移到 B：A 的计时作废，B 的放行一次
+        let ta = a.arm();
+        let tb = a.arm();
+        assert!(!a.fire(ta), "换锚点后旧计时作废");
+        assert!(a.fire(tb), "当前计时放行");
+        assert!(!a.fire(tb), "同一代次只放行一次");
+        // 旧计时晚到不影响随后挂上的新计时
+        let tc = a.arm();
+        assert!(!a.fire(tb));
+        assert!(a.fire(tc));
+    }
+
+    /// 源码锁（fix13-tip；r14-timers 起计时句柄走共用的 [`crate::timers`]）：tip 计时不经 leptos 的 i32 计时句柄
+    /// （截断后 `clearTimeout` 清不到），原样存 `setTimeout` 的 id、收起时原样清，回调先过代次闸。只看非注释行。
+    #[test]
+    fn tip_timer_keeps_raw_js_id_and_checks_generation() {
+        let code: String = include_str!("delegates.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        // R13-X10：once_into_js 只在被调用时释放，取消的计时会泄漏闭包与锚点元素
+        for banned in ["set_timeout_with_handle", "TimeoutHandle", "once_into_js"] {
+            assert!(!code.contains(banned), "tip 计时不得用 {banned}");
+        }
+        for needed in [
+            "static TIMER: Cell<Option<crate::timers::Timer>>",
+            "crate::timers::timeout(",
+            "timer.clear()",
+            "with_arming(TipArming::cancel)",
+            "with_arming(|a| a.fire(token))",
+        ] {
+            assert!(code.contains(needed), "缺 {needed}");
+        }
     }
 
     #[test]

@@ -569,7 +569,7 @@ impl AnchorBox {
 struct Session {
     store: Option<ZoomStore>,
     listening: bool,
-    hover_timer: Option<TimeoutHandle>,
+    hover_timer: Option<crate::timers::Timer>,
     hover_card_id: Option<String>,
     /// 定位锚点（悬停的行）；程序化入口只给矩形时为 `None`
     anchor: Option<Element>,
@@ -1173,7 +1173,7 @@ fn on_mouseover(ev: &Event) {
     }
     let card_id = row.get_attribute("data-card-id").unwrap_or_default();
     clear_hover_timer();
-    match set_timeout_with_handle(move || show_from_anchor(card_id, row), HOVER_DELAY) {
+    match crate::timers::timeout(move || show_from_anchor(card_id, row), HOVER_DELAY) {
         Ok(handle) => with_session(|s| s.hover_timer = Some(handle)),
         Err(err) => leptos::logging::warn!("[hm-ui] 卡牌大图定时器失败：{err:?}"),
     }

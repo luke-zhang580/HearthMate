@@ -134,9 +134,9 @@ thread_local! {
     static CTX: Cell<Option<OverlayCtx>> = const { Cell::new(None) };
     /// 解锁热键后工具条亮几秒（`.panel-tools.show`）
     static FLASH: ArcRwSignal<bool> = ArcRwSignal::new(false);
-    static FLASH_TIMER: Cell<Option<TimeoutHandle>> = const { Cell::new(None) };
+    static FLASH_TIMER: Cell<Option<crate::timers::Timer>> = const { Cell::new(None) };
     static TIP_ONCE: ArcRwSignal<TipOnce> = ArcRwSignal::new(TipOnce::default());
-    static TIP_ONCE_TIMER: Cell<Option<TimeoutHandle>> = const { Cell::new(None) };
+    static TIP_ONCE_TIMER: Cell<Option<crate::timers::Timer>> = const { Cell::new(None) };
     /// 「锁定前提示一次」：本会话第一次点锁只出提示行（§6.1 ③）
     static LOCK_HINT_SHOWN: Cell<bool> = const { Cell::new(false) };
     /// 卡组库缓存（TS `deckLibCache`）：切换卡组弹层与无卡组卡的教练行共用；`None` = 还没拉过
@@ -222,7 +222,7 @@ pub(super) fn show_tip_once(panel: PanelName, text: String, ms: u64) {
     if let Some(handle) = TIP_ONCE_TIMER.take() {
         handle.clear();
     }
-    let armed = set_timeout_with_handle(
+    let armed = crate::timers::timeout(
         || {
             TIP_ONCE_TIMER.set(None);
             tip_once_signal().update(|t| t.shown = None);
@@ -284,7 +284,7 @@ pub(crate) fn flash_panel_tools() {
     if let Some(handle) = FLASH_TIMER.take() {
         handle.clear();
     }
-    let armed = set_timeout_with_handle(
+    let armed = crate::timers::timeout(
         || {
             FLASH_TIMER.set(None);
             flash_signal().set(false);

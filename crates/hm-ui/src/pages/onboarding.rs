@@ -58,7 +58,7 @@ struct Session {
 
 thread_local! {
     static SESSION: Cell<Option<Session>> = const { Cell::new(None) };
-    static COLLAPSE_TIMER: Cell<Option<TimeoutHandle>> = const { Cell::new(None) };
+    static COLLAPSE_TIMER: Cell<Option<crate::timers::Timer>> = const { Cell::new(None) };
     /// 上一帧看到的 `onboardingDone`：true → false 那一跳是「重新显示引导」
     static LAST_DONE: Cell<Option<bool>> = const { Cell::new(None) };
 }
@@ -244,7 +244,7 @@ fn start_collapse(tr: Tr, ses: Session) {
             let _saved = write_setting(tr, json!({ "onboardingDone": true })).await;
         });
     };
-    match set_timeout_with_handle(fire, Duration::from_millis(400)) {
+    match crate::timers::timeout(fire, Duration::from_millis(400)) {
         Ok(handle) => COLLAPSE_TIMER.set(Some(handle)),
         Err(err) => leptos::logging::warn!("[hm-ui] 首启折叠计时失败：{err:?}"),
     }
