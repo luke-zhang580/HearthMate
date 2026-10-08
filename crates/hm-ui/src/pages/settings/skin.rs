@@ -457,6 +457,26 @@ fn forget_live() {
     LIVE_SIG.with_borrow_mut(|last| *last = None);
 }
 
+/// 外观组写回失败（分段 / 色点 / 「恢复默认」、画廊预设、「全部重置外观」；NEW-r13-settings-03）：令牌表扳回宿主那一套，
+/// 签名与原因行按落盘值重算。对齐 TS：`writeSettings` 失败 → `settle` 清 `lastSettingsFp` 并 `scheduleRender` →
+/// `renderSettings` 的 `applyLiveSkin(落盘值)`，`lastSkinSig` 随之换成落盘值的签名。此前只扳令牌表：`LIVE_SIG` 停在
+/// 失败那次预览上，紧接着重点同一项时 [`apply_live`] 按签名相同短路、没有当场换肤，原因行也停在失败预览的结果上。
+pub(super) fn revert_failed_write(env: SettingsCtx) {
+    crate::skin::reapply();
+    let saved = with_settings(env, |s, lang| {
+        LiveSig::new(
+            SkinSettings::from_settings(s),
+            s,
+            lang,
+            crate::skin::prefers_light_now(),
+        )
+    });
+    match saved {
+        Some(saved) => apply_live(saved, false),
+        None => forget_live(),
+    }
+}
+
 /// 按当前设置改几个皮肤键后预览（TS `applyLiveSkin({ ...s, ...patch })`）。
 fn preview_with(env: SettingsCtx, edit: impl FnOnce(&mut SkinSettings)) {
     let sig = with_settings(env, |s, lang| {
@@ -951,6 +971,67 @@ mod tests {
         let host = hm_contract::skin::skin_frame_vm(&ss, 0.9);
         assert_eq!(live.vm, host.main);
         assert!(live.errors.is_empty());
+    }
+
+    /// NEW-r13-settings-03（LOG-r13 §6.3 P4，fix14-prereq）：外观组写回失败后签名按落盘值复位，对齐 TS「失败 →
+    /// `renderSettings` → `applyLiveSkin(落盘值)`」。预览一项（坏的高级层 JSON，带原因行）→ 写失败按落盘值复位 → 原因行按
+    /// 落盘值重算、签名已不是失败那次预览，紧接着重点同一项时 [`apply_live`] 不再短路。接线：三处写失败（分段 / 色点 /
+    /// 「恢复默认」、画廊预设、「全部重置外观」）都经 [`revert_failed_write`]，不再只扳令牌表。
+    #[test]
+    fn failed_write_resets_live_sig_to_the_saved_settings() {
+        let s = AppSettings::default();
+        let saved = LiveSig::new(SkinSettings::from_settings(&s), &s, "zh-CN", false);
+        let mut shown = SkinSettings::from_settings(&s);
+        patch_skin(&mut shown, "skinAdvancedJson", &json!("{not json"));
+        let preview = LiveSig::new(shown, &s, "zh-CN", false);
+        assert_ne!(preview, saved);
+        let current = || LIVE_SIG.with_borrow(Clone::clone);
+        let has_err = || sto(|st| st.notes.get_untracked().iter().any(|n| n.tone == Tone::Err));
+
+        forget_live();
+        apply_live(preview.clone(), false);
+        assert_eq!(current(), Some(preview.clone()));
+        assert!(has_err(), "坏的高级层 JSON：预览出 .note.err");
+        // 写回失败：revert_failed_write 扳回令牌表（DOM）之后按落盘值重算的那一步
+        apply_live(saved.clone(), false);
+        assert_eq!(current(), Some(saved), "签名换成落盘值");
+        assert!(!has_err(), "原因行按落盘值重算，不停在失败那次预览上");
+        assert_ne!(
+            current(),
+            Some(preview),
+            "重点同一项：签名不同，apply_live 不短路"
+        );
+
+        let prod = |src: &'static str| src.split("#[cfg(test)]").next().unwrap_or(src);
+        let own = prod(include_str!("skin.rs"));
+        let body = &own[own
+            .find("pub(super) fn revert_failed_write(env: SettingsCtx)")
+            .expect("revert_failed_write")..];
+        let body = &body[..body.find("\n}\n").expect("revert_failed_write 结尾")];
+        let reapply = body.find("crate::skin::reapply()").expect("先扳回令牌表");
+        let resync = body
+            .find("Some(saved) => apply_live(saved, false)")
+            .expect("再按落盘值重算签名与原因行");
+        assert!(reapply < resync);
+        assert!(
+            body.contains("SkinSettings::from_settings(s)"),
+            "签名取落盘值"
+        );
+        for (file, src) in [
+            ("actions.rs", include_str!("actions.rs")),
+            ("skin/gallery.rs", include_str!("skin/gallery.rs")),
+            ("skin/advanced.rs", include_str!("skin/advanced.rs")),
+        ] {
+            let code = prod(src);
+            assert!(
+                !code.contains("crate::skin::reapply()"),
+                "{file}：写失败不能只扳令牌表（签名也要复位）"
+            );
+            assert!(
+                code.contains("revert_failed_write(env)"),
+                "{file}：写失败经 revert_failed_write"
+            );
+        }
     }
 
     /// LOG-r12 §6.2 P4（counters-skin NEW-04）：皮肤 IPC 的失败信封落宿主日志，与热键 / 计数器写入同口径（用户取消不算失败）；

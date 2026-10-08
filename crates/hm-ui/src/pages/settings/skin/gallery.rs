@@ -400,7 +400,8 @@ fn preset_patch(id: &str) -> Map<String, Value> {
 }
 
 /// 应用内置预设（TS `applyPreset`）：先把当前皮肤存进「上一个」槽（§7.4 回滚入口），写回与预览同时发出。写回失败扳回
-/// 宿主那一套（TS 此处预览会一直留着，直到下次皮肤输入变化）。
+/// 宿主那一套，签名与原因行按落盘值复位（[`super::revert_failed_write`]，同 TS 失败后 `renderSettings` 的
+/// `applyLiveSkin(落盘值)`；NEW-r13-settings-03）。
 fn apply_preset(env: SettingsCtx, id: &str) {
     if !PRESET_IDS.contains(&id) {
         return;
@@ -425,7 +426,7 @@ fn apply_preset(env: SettingsCtx, id: &str) {
     };
     spawn_local(async move {
         if !env.write(patch).await {
-            crate::skin::reapply();
+            super::revert_failed_write(env);
         }
     });
     apply_live(sig, true);

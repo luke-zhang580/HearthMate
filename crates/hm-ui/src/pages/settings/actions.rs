@@ -725,12 +725,13 @@ fn seg_pick(env: SettingsCtx, item: &web_sys::Element) {
 }
 
 /// 外观组不经 input / select 的控件写回（分段 / 色点 / 「恢复默认」，r13 ⑦）：当场换肤（TS `applyLiveSkin({ ...s, ...patch })`，
-/// [`super::skin::preview_patch`]），写失败扳回宿主那一套（同画廊预设）；写成后以宿主回推为准。
+/// [`super::skin::preview_patch`]），写失败扳回宿主那一套、签名与原因行按落盘值复位（同画廊预设，
+/// [`super::skin::revert_failed_write`]）；写成后以宿主回推为准。
 fn write_skin(env: SettingsCtx, patch: Map<String, Value>) {
     super::skin::preview_patch(env, &patch);
     spawn_local(async move {
         if !env.write(patch).await {
-            crate::skin::reapply();
+            super::skin::revert_failed_write(env);
         }
     });
 }
