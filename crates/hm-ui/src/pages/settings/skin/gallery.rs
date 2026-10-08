@@ -13,8 +13,8 @@ use std::cell::RefCell;
 
 use hm_contract::ipc::{IpcReply, IpcResult, SkinPresetRenameReply, UserSkinPreset};
 use hm_contract::prev_settings::{
-    has_snapshot, read_snapshot, restore_patch, RestorePrevSettingsReply,
-    RestorePrevSettingsRequest, SettingsSnapshotKind, PREV_SETTINGS_SNAPSHOT_KEY,
+    has_snapshot, read_snapshot, restore_patch, RestorePrevSettingsReply, SettingsSnapshotKind,
+    PREV_SETTINGS_SNAPSHOT_KEY,
 };
 use hm_contract::skin::{
     class_color, default_skin, derive_simple, preset_skin, resolve_color, resolve_skin, SkinJson,
@@ -22,14 +22,13 @@ use hm_contract::skin::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::super::dom::hl_owned;
 use super::{
-    apply_live, closest, event_element, note_apply_errors, note_host_issues, patch_skin,
-    prompt_name, reload_presets, reply_data, select_user_preset, skin_snapshot, sto, with_settings,
-    IdArgs, LiveSig, Payload, SettingsCtx, SKIN_KEYS,
+    apply_live, closest, event_element, id_args, note_apply_errors, note_host_issues, patch_skin,
+    payload_args, prompt_name, reload_presets, reply_data, select_user_preset, skin_snapshot, sto,
+    with_settings, LiveSig, SettingsCtx, SKIN_KEYS,
 };
 use crate::bridge;
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
@@ -431,11 +430,23 @@ fn apply_preset(env: SettingsCtx, id: &str) {
     apply_live(sig, true);
 }
 
-/// `skin-preset-rename` 的载荷。
-#[derive(Serialize)]
-struct RenameBody<'a> {
-    id: &'a str,
-    name: &'a str,
+const RENAME_PRESET: &str = "skin-preset-rename";
+const DELETE_PRESET: &str = "skin-preset-delete";
+const RESTORE_PREV: &str = "restore-prev-settings";
+
+/// `skin-preset-rename` 的具名参数 `{ payload: { id, name } }`。
+fn rename_args(id: &str, name: String) -> Value {
+    let mut body = Map::new();
+    body.insert("id".to_owned(), Value::from(id));
+    body.insert("name".to_owned(), Value::String(name));
+    payload_args(body)
+}
+
+/// `restore-prev-settings` 只恢复皮肤类：`{ payload: RestorePrevSettingsRequest { kind: Skin } }` 的线上形状。
+fn restore_skin_args() -> Value {
+    let mut body = Map::new();
+    body.insert("kind".to_owned(), Value::from("skin"));
+    payload_args(body)
 }
 
 /// 用户预设改名（TS `renameUserSkin`）：名字没变 / 取消不发；失败提示「改名失败」。
@@ -448,14 +459,10 @@ async fn rename_user_skin(tr: Tr, preset: UserSkinPreset) {
     if name.is_empty() || name == preset.name {
         return;
     }
-    let args = Payload {
-        payload: RenameBody {
-            id: &preset.id,
-            name: &name,
-        },
-    };
-    let res = bridge::cmd::<_, IpcReply<SkinPresetRenameReply>>("skin-preset-rename", &args).await;
-    if reply_data("skin-preset-rename", res).is_none() {
+    let res = bridge::call(RENAME_PRESET, rename_args(&preset.id, name))
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcReply<SkinPresetRenameReply>>(RENAME_PRESET, &v));
+    if reply_data(RENAME_PRESET, res).is_none() {
         toast(ToastKind::Err, d.text("skin.err.presetRename"));
         return;
     }
@@ -475,11 +482,13 @@ async fn remove_user_skin(tr: Tr, preset: UserSkinPreset) {
     if !confirmed {
         return;
     }
-    let res = bridge::cmd::<_, IpcResult>("skin-preset-delete", &IdArgs { id: &preset.id }).await;
+    let res = bridge::call(DELETE_PRESET, id_args(&preset.id))
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcResult>(DELETE_PRESET, &v));
     let deleted = match res {
         Ok(reply) => reply.ok,
         Err(err) => {
-            bridge::report_error("skin-preset-delete", &err);
+            bridge::report_error(DELETE_PRESET, &err);
             false
         }
     };
@@ -512,13 +521,9 @@ async fn restore_prev(env: SettingsCtx) {
     let Some(next) = next else {
         return;
     };
-    let args = Payload {
-        payload: RestorePrevSettingsRequest {
-            kind: SettingsSnapshotKind::Skin,
-        },
-    };
-    let res =
-        bridge::cmd::<_, IpcReply<RestorePrevSettingsReply>>("restore-prev-settings", &args).await;
+    let res = bridge::call(RESTORE_PREV, restore_skin_args())
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcReply<RestorePrevSettingsReply>>(RESTORE_PREV, &v));
     let d = tr.now();
     let failed = || {
         toast(
@@ -526,7 +531,7 @@ async fn restore_prev(env: SettingsCtx) {
             d.text_or("toast.settingFailed", "Failed to save setting"),
         );
     };
-    let Some(reply) = reply_data("restore-prev-settings", res) else {
+    let Some(reply) = reply_data(RESTORE_PREV, res) else {
         failed();
         return;
     };
@@ -584,6 +589,40 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// 改名 / 「恢复上一个」的具名参数与此前 `Payload<RenameBody>` / `Payload<RestorePrevSettingsRequest>` 的序列化逐字节相同。
+    #[test]
+    fn rename_and_restore_args_match_the_former_structs() {
+        #[derive(serde::Serialize)]
+        struct Payload<T> {
+            payload: T,
+        }
+        #[derive(serde::Serialize)]
+        struct RenameBody<'a> {
+            id: &'a str,
+            name: &'a str,
+        }
+        let text = |v: &Value| serde_json::to_string(v).expect("序列化");
+        assert_eq!(
+            text(&rename_args("custom-1", "新名字".to_owned())),
+            serde_json::to_string(&Payload {
+                payload: RenameBody {
+                    id: "custom-1",
+                    name: "新名字",
+                },
+            })
+            .expect("序列化")
+        );
+        assert_eq!(
+            text(&restore_skin_args()),
+            serde_json::to_string(&Payload {
+                payload: hm_contract::prev_settings::RestorePrevSettingsRequest {
+                    kind: SettingsSnapshotKind::Skin,
+                },
+            })
+            .expect("序列化")
+        );
+    }
 
     #[test]
     fn preset_label_camel_cases_ids() {

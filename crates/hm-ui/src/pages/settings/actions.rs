@@ -239,7 +239,10 @@ pub(super) async fn write(env: SettingsCtx, patch: Map<String, Value>, quiet: bo
     } else {
         (SET_SETTING, json!({ "patch": patch }))
     };
-    let reply = match bridge::cmd::<_, IpcApplied>(name, &args).await {
+    let reply = match bridge::call(name, args)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcApplied>(name, &v))
+    {
         Ok(reply) => {
             if !reply.ok {
                 report_refused(name, reply.error.as_deref());
@@ -809,7 +812,10 @@ async fn save_secret(tr: Tr, input: web_sys::Element, key: String) {
     let value = value_of(&input);
     set_validity(&input, "");
     let args = json!({ "patch": one(&key, Value::String(value)) });
-    let ok = match bridge::cmd::<_, IpcApplied>(SET_SETTING, &args).await {
+    let ok = match bridge::call(SET_SETTING, args)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcApplied>(SET_SETTING, &v))
+    {
         Ok(reply) if reply.ok => true,
         Ok(reply) => {
             report_refused(SET_SETTING, reply.error.as_deref());
@@ -1016,7 +1022,10 @@ async fn reset_overlay(tr: Tr) {
         return;
     }
     let args = json!({ "patch": layout_reset_patch() });
-    match bridge::cmd::<_, IpcApplied>(SET_SETTING, &args).await {
+    match bridge::call(SET_SETTING, args)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcApplied>(SET_SETTING, &v))
+    {
         Ok(reply) if reply.ok => toast_saved(tr),
         Ok(reply) => {
             report_refused(SET_SETTING, reply.error.as_deref());
@@ -1034,7 +1043,10 @@ async fn reset_overlay(tr: Tr) {
 async fn restore_prev(env: SettingsCtx) {
     let tr = env.app.tr;
     let args = json!({ "payload": { "kind": "mode" } });
-    match bridge::cmd::<_, IpcReply<RestorePrevSettingsReply>>(RESTORE_PREV, &args).await {
+    match bridge::call(RESTORE_PREV, args)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcReply<RestorePrevSettingsReply>>(RESTORE_PREV, &v))
+    {
         Ok(IpcReply::Data(reply)) => {
             if let Some(issues) = reply.skin_issues {
                 env.skin_issues.try_set(Some(issues));
@@ -1084,7 +1096,9 @@ async fn rotate_http(env: SettingsCtx, btn: web_sys::Element) {
         return;
     }
     let was = dom::loading(&btn, true, false);
-    let res = bridge::cmd::<(), IpcReply<RotateHttpOverlayTokenReply>>(ROTATE_TOKEN, &()).await;
+    let res = bridge::call(ROTATE_TOKEN, Value::Null).await.and_then(|v| {
+        bridge::decode_reply::<IpcReply<RotateHttpOverlayTokenReply>>(ROTATE_TOKEN, &v)
+    });
     dom::loading(&btn, false, was);
     let refused = match res {
         Ok(IpcReply::Data(reply)) if reply.ok => {
@@ -1153,7 +1167,9 @@ async fn clear_matches(env: SettingsCtx, btn: web_sys::Element) {
         return;
     }
     let was = dom::loading(&btn, true, false);
-    let res = bridge::cmd::<(), IpcReply<ClearMatchesReply>>(CLEAR_MATCHES, &()).await;
+    let res = bridge::call(CLEAR_MATCHES, Value::Null)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcReply<ClearMatchesReply>>(CLEAR_MATCHES, &v));
     dom::loading(&btn, false, was);
     let dict = tr.now();
     let reply = match res {
@@ -1199,7 +1215,9 @@ async fn undo_clear(env: SettingsCtx) {
 /// 从备份恢复（TS `runRestoreData`：宿主选目录、确认、只暂存并写标记，随即自动重启）。
 async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
     let was = btn.as_ref().map(|b| dom::loading(b, true, false));
-    let res = bridge::cmd::<_, RestoreDataReply>(RESTORE_DATA, &args).await;
+    let res = bridge::call(RESTORE_DATA, args)
+        .await
+        .and_then(|v| bridge::decode_reply::<RestoreDataReply>(RESTORE_DATA, &v));
     if let (Some(b), Some(was)) = (&btn, was) {
         dom::loading(b, false, was);
     }
@@ -1240,7 +1258,9 @@ async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
 /// 立即备份（TS `runBackupData`）：成功说出落在哪个目录、toast 带「打开备份目录」。
 async fn backup(tr: Tr, btn: web_sys::Element) {
     let was = dom::loading(&btn, true, false);
-    let res = bridge::cmd::<(), IpcReply<BackupDataReply>>(BACKUP_DATA, &()).await;
+    let res = bridge::call(BACKUP_DATA, Value::Null)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcReply<BackupDataReply>>(BACKUP_DATA, &v));
     dom::loading(&btn, false, was);
     let dict = tr.now();
     let reply = match res {
@@ -1282,7 +1302,10 @@ async fn backup(tr: Tr, btn: web_sys::Element) {
 
 /// 打开 `userData/backups`（TS `openBackupsFolder`）。
 async fn open_backups(tr: Tr) {
-    let ok = match bridge::cmd::<(), IpcOpenResult>(OPEN_BACKUPS, &()).await {
+    let ok = match bridge::call(OPEN_BACKUPS, Value::Null)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcOpenResult>(OPEN_BACKUPS, &v))
+    {
         Ok(reply) => reply.ok,
         Err(err) => {
             bridge::report_error(OPEN_BACKUPS, &err);
@@ -1368,7 +1391,9 @@ fn preview_image(env: SettingsCtx, url: &str) {
 async fn pick_image(env: SettingsCtx, btn: web_sys::Element) {
     let tr = env.app.tr;
     let was = dom::loading(&btn, true, false);
-    let res = bridge::cmd::<(), IpcReply<SkinPickImageReply>>(PICK_IMAGE, &()).await;
+    let res = bridge::call(PICK_IMAGE, Value::Null)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcReply<SkinPickImageReply>>(PICK_IMAGE, &v));
     dom::loading(&btn, false, was);
     let dict = tr.now();
     match res {
@@ -1392,7 +1417,9 @@ async fn pick_image(env: SettingsCtx, btn: web_sys::Element) {
 async fn remove_image(env: SettingsCtx, btn: web_sys::Element) {
     let tr = env.app.tr;
     let was = dom::loading(&btn, true, false);
-    let res = bridge::cmd::<(), IpcResult>(REMOVE_IMAGE, &()).await;
+    let res = bridge::call(REMOVE_IMAGE, Value::Null)
+        .await
+        .and_then(|v| bridge::decode_reply::<IpcResult>(REMOVE_IMAGE, &v));
     dom::loading(&btn, false, was);
     let dict = tr.now();
     let code = match res {
@@ -1415,7 +1442,9 @@ async fn browse_hs(env: SettingsCtx, btn: web_sys::Element) {
     const ROW: &str = "set-hspath";
     let tr = env.app.tr;
     let was = dom::loading(&btn, true, false);
-    let res = bridge::cmd::<(), PickHsInstallDirReply>(PICK_HS_DIR, &()).await;
+    let res = bridge::call(PICK_HS_DIR, Value::Null)
+        .await
+        .and_then(|v| bridge::decode_reply::<PickHsInstallDirReply>(PICK_HS_DIR, &v));
     dom::loading(&btn, false, was);
     let reply = match res {
         Ok(reply) => reply,
