@@ -20,7 +20,7 @@
 //! 失败口径照 TS：拖拽提交 / 置顶这类 fire-and-forget 失败只落日志（`bridge::report_error`），不弹 toast——悬浮层压在
 //! 游戏上，没有主窗那样的反馈宿主。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use hm_contract::bg_panel::{BgPinReply, BgPinRequest};
 use hm_contract::ipc::{IpcApplied, IpcReply, IpcResult};
@@ -170,9 +170,24 @@ pub(crate) fn report_ignore(req: &OverlayIgnoreRequest) {
     let args = json!({ "payload": req });
     leptos::task::spawn_local(async move {
         if let Err(err) = bridge::call("overlay-set-ignore", args).await {
-            bridge::report_error("overlay-set-ignore", &err);
+            if ignore_error_worth_logging(&err, &NO_HOST_LOGGED) {
+                bridge::report_error("overlay-set-ignore", &err);
+            }
         }
     });
+}
+
+thread_local! {
+    /// 无宿主（普通浏览器 / 回放测量页）时的 `overlay-set-ignore` 失败已经报过一次（w4-d2 §10.1：此前每帧一条 console.error）
+    static NO_HOST_LOGGED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 穿透上报失败要不要落日志：无宿主只报第一次，其余失败（宿主拒绝等）照旧每次都报。
+fn ignore_error_worth_logging(
+    err: &BridgeError,
+    no_host_logged: &'static std::thread::LocalKey<Cell<bool>>,
+) -> bool {
+    *err != BridgeError::NoHost || !no_host_logged.replace(true)
 }
 
 /// 订阅 `overlay-hotkey`（全局热键推送，载荷形状不符的丢弃并记一条日志）。无宿主时不挂。壳根上订阅一次。
@@ -243,6 +258,20 @@ mod tests {
         assert_eq!(filter_overlay_patch(Map::new()), None);
         assert!(overlay_setting_allowed("overlayPosStreamerMaskBg"));
         assert!(!overlay_setting_allowed("overlayEnabled"), "前缀之外不放行");
+    }
+
+    /// w4-d2 §10.1：无宿主时 `overlay-set-ignore` 失败只报第一次；宿主拒绝等其余失败每次照报（有宿主时行为不变）。
+    #[test]
+    fn set_ignore_no_host_is_logged_once() {
+        thread_local! {
+            static SAID: Cell<bool> = const { Cell::new(false) };
+        }
+        let rejected = BridgeError::Rejected("x".to_owned());
+        assert!(ignore_error_worth_logging(&rejected, &SAID));
+        assert!(ignore_error_worth_logging(&BridgeError::NoHost, &SAID));
+        assert!(!ignore_error_worth_logging(&BridgeError::NoHost, &SAID));
+        assert!(!ignore_error_worth_logging(&BridgeError::NoHost, &SAID));
+        assert!(ignore_error_worth_logging(&rejected, &SAID), "其余失败照报");
     }
 
     #[test]
