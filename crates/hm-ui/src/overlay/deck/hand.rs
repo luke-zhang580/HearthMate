@@ -135,11 +135,15 @@ pub(super) fn HandSection(env: DeckEnv, count: Memo<usize>) -> impl IntoView {
                 tip_kv_attrs(&[(tr.get("overlay.hand"), tr.get("overlay.myHandTip"))])
                     .unwrap_or_default()
             });
-            let rows = move || {
-                let n = if collapsed.get() { 0 } else { count.get() };
-                (0..n)
-                    .map(|ix| view! { <HandRow env=env ix=ix/> }.into_any())
-                    .collect_view()
+            // 按下标的带键 `<For>`：我方抽一张只在末尾加一行、打出一张只卸末行（其后各行按值原位改），不整段重建
+            // （w4-parity-audit-b §8 R1）
+            let shown_n = Memo::new(move |_| if collapsed.get() { 0 } else { count.get() });
+            let rows = view! {
+                <For
+                    each={move || 0..shown_n.get()}
+                    key={|ix: &usize| *ix}
+                    children={move |ix: usize| view! { <HandRow env=env ix=ix/> }.into_any()}
+                />
             };
             view! {
                 <FoldHead
@@ -220,6 +224,19 @@ mod tests {
             ("overlay.oppHandStart", "起手"),
             ("overlay.oppHandAged", "已在手 {n} 回合"),
         ])
+    }
+
+    /// 源码锁（w4-parity-audit-b §8 R1）：我方手牌行是按下标的带键 `<For>`（抽一张只加一行），不再整段 `collect_view`。
+    #[test]
+    fn hand_rows_are_keyed_for() {
+        let src = include_str!("hand.rs");
+        let body = src
+            .split("fn HandSection(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(body.contains("<For"));
+        assert!(!body.contains(concat!(".collect", "_view()")));
     }
 
     /// overlayHandHighlightDom 的渲染半边：减费行「现费←原费」+ 角标，生成 / 锻造两枚标记，键值表逐行。

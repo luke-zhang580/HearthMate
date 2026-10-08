@@ -234,14 +234,16 @@ fn main_row_view(m: MainRowModel) -> impl IntoView {
     )
 }
 
-/// 主列表（DECK_ORDER.main = 0）：结构 Memo 是可见行在 `deck.cards` 里的下标，变了才整列重建（同 TS 整建）。
+/// 主列表（DECK_ORDER.main = 0）：结构 Memo 是可见行在 `deck.cards` 里的下标，以它为键的 `<For>`——隐藏档里一张牌抽光
+/// 只卸那一行、回来只插那一行（w4-parity-audit-b §8 R1），其余行节点不动。
 #[component]
 pub(super) fn MainRows(env: DeckEnv, keys: Memo<Vec<usize>>) -> impl IntoView {
-    move || {
-        keys.get()
-            .into_iter()
-            .map(|src| view! { <MainRow env=env src=src/> }.into_any())
-            .collect_view()
+    view! {
+        <For
+            each={move || keys.get()}
+            key={|src: &usize| *src}
+            children={move |src: usize| view! { <MainRow env=env src=src/> }.into_any()}
+        />
     }
 }
 
@@ -265,15 +267,18 @@ fn MainRow(env: DeckEnv, src: usize) -> impl IntoView {
     }
 }
 
-/// 备牌区（DECK_ORDER.spare = 2）：每组一个 `.sideboard-block`，组集合变了才重建。
+/// 备牌区（DECK_ORDER.spare = 2）：每组一个 `.sideboard-block`，按（组下标, 主人卡 id）为键的 `<For>`，组集合变了
+/// 只增删变了的那几组。
 #[component]
 pub(super) fn Sideboards(env: DeckEnv, keys: Memo<Vec<String>>) -> impl IntoView {
-    move || {
-        keys.get()
-            .into_iter()
-            .enumerate()
-            .map(|(gi, owner)| view! { <SpareBlock env=env gi=gi owner=owner/> }.into_any())
-            .collect_view()
+    view! {
+        <For
+            each={move || keys.get().into_iter().enumerate().collect::<Vec<_>>()}
+            key={|group: &(usize, String)| group.clone()}
+            children={move |(gi, owner): (usize, String)| {
+                view! { <SpareBlock env=env gi=gi owner=owner/> }.into_any()
+            }}
+        />
     }
 }
 
@@ -303,11 +308,13 @@ fn SpareBlock(env: DeckEnv, gi: usize, owner: String) -> impl IntoView {
         let key = fold_key.clone();
         Memo::new(move |_| ctx.ui.collapsed(&key))
     };
-    let rows = move || {
-        let n = if collapsed.get() { 0 } else { rows_n.get() };
-        (0..n)
-            .map(|ri| view! { <SpareRow env=env gi=gi ri=ri/> }.into_any())
-            .collect_view()
+    let shown_n = Memo::new(move |_| if collapsed.get() { 0 } else { rows_n.get() });
+    let rows = view! {
+        <For
+            each={move || 0..shown_n.get()}
+            key={|ri: &usize| *ri}
+            children={move |ri: usize| view! { <SpareRow env=env gi=gi ri=ri/> }.into_any()}
+        />
     };
     // `data-spare-key`：用例与工具面板「备牌」开关按它找组（TS `sep.dataset.spareKey = foldKey`）
     let spare_attr = fold_key.clone();
@@ -351,19 +358,29 @@ fn SpareRow(env: DeckEnv, gi: usize, ri: usize) -> impl IntoView {
 
 /// 「获得 / 洗入」（DECK_ORDER.gained = 3）：普通档不出分节标题、行照留（衍生牌就在牌库里，底栏「牌库 N」算它们）；
 /// 专家档有衍生或未知牌时出 `.sep` 标题。未知身份的牌两档都是一条「未知牌 ×N」裸行。
+///
+/// 标题 / 衍生行 / 未知行三段各自更新（§8 R1 / R3）：衍生行是按下标的带键 `<For>`（多洗入一张只插一行），标题与
+/// 未知行只在出没时建 / 卸，换语言只改标题文字。
 #[component]
 pub(super) fn Gained(env: DeckEnv, shape: Memo<GainedShape>) -> impl IntoView {
     let tr = env.ctx.tr;
-    move || {
-        let s = shape.get();
-        let head = (s.expert && (s.created > 0 || s.unknown)).then(|| {
-            view! { <div class="sep" style:order="3">{tr.get("overlay.created")}</div> }
-        });
-        let rows = (0..s.created)
-            .map(|i| view! { <GainedRow env=env ix=i/> }.into_any())
-            .collect_view();
-        let unknown = s.unknown.then(|| view! { <UnknownRow env=env/> });
-        view! { {head}{rows}{unknown} }
+    let head_on = Memo::new(move |_| shape.with(|s| s.expert && (s.created > 0 || s.unknown)));
+    let created = Memo::new(move |_| shape.with(|s| s.created));
+    let unknown = Memo::new(move |_| shape.with(|s| s.unknown));
+    let head = move || {
+        head_on
+            .get()
+            .then(|| view! { <div class="sep" style:order="3">{tr.t("overlay.created")}</div> })
+    };
+    let unknown_row = move || unknown.get().then(|| view! { <UnknownRow env=env/> });
+    view! {
+        {head}
+        <For
+            each={move || 0..created.get()}
+            key={|i: &usize| *i}
+            children={move |i: usize| view! { <GainedRow env=env ix=i/> }.into_any()}
+        />
+        {unknown_row}
     }
 }
 
@@ -582,6 +599,26 @@ mod tests {
         assert!(!row.data.linked);
         assert_eq!(with_extra(&Cow::Borrowed(""), "linked"), "linked");
         assert_eq!(with_extra(&Cow::Borrowed("x"), "linked"), "x linked");
+    }
+
+    /// 源码锁（w4-parity-audit-b §8 R1）：主列表 / 备牌组 / 备牌行 / 衍生行都是带键 `<For>`，不再整段 `collect_view`。
+    #[test]
+    fn deck_lists_are_keyed_for() {
+        let src = include_str!("rows.rs");
+        for f in [
+            "fn MainRows(",
+            "fn Sideboards(",
+            "fn SpareBlock(",
+            "fn Gained(",
+        ] {
+            let body = src
+                .split(f)
+                .nth(1)
+                .and_then(|b| b.split("\n}\n").next())
+                .unwrap_or_default();
+            assert!(body.contains("<For"), "{f}");
+            assert!(!body.contains(concat!(".collect", "_view()")), "{f}");
+        }
     }
 
     /// overlayDeckDom (1)(3)：衍生行 `×count`；备牌行 `×剩余`、抽光灰显；分组标题「主人 · 备牌」+ 组内剩余合计。

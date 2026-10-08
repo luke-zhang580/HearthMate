@@ -40,6 +40,9 @@ pub(super) fn known_row(tr: Tr, lang: &str, c: &DeckKnownCardVM) -> CardRowData 
 
 /// 一段已知牌（DECK_ORDER.known = 1，紧跟主列表）：`.sep.deck-known-head` 标题（「牌库顶 ×n」）+ 逐行。
 /// `top` = 牌库顶（`data-deck-known="top"`），否则牌库底（`"bottom"`）。
+///
+/// 段只在出没时建 / 卸；张数变了只改标题里的 `×n` 与增删那一行（按下标的带键 `<For>`），换语言只改标题文字——不再整段
+/// 新建 + 卸旧（w4-parity-audit-b §8 R1 / R3）。
 #[component]
 pub(super) fn KnownSection(env: DeckEnv, top: bool, count: Memo<usize>) -> impl IntoView {
     let tr = env.ctx.tr;
@@ -48,19 +51,19 @@ pub(super) fn KnownSection(env: DeckEnv, top: bool, count: Memo<usize>) -> impl 
     } else {
         ("bottom", "overlay.deckBottomKnown")
     };
+    let present = Memo::new(move |_| count.get() > 0);
     move || {
-        let n = count.get();
-        (n > 0).then(|| {
-            let title = tr.get(title_key);
-            let rows = (0..n)
-                .map(|ix| view! { <KnownRow env=env top=top ix=ix/> }.into_any())
-                .collect_view();
+        present.get().then(|| {
             view! {
                 <div class="sep deck-known-head" data-deck-known=flag style:order="1">
-                    <span class="sep-label">{title}</span>
-                    <span class="sep-count">{format!("×{n}")}</span>
+                    <span class="sep-label">{tr.t(title_key)}</span>
+                    <span class="sep-count">{move || format!("×{}", count.get())}</span>
                 </div>
-                {rows}
+                <For
+                    each={move || 0..count.get()}
+                    key={|ix: &usize| *ix}
+                    children={move |ix: usize| view! { <KnownRow env=env top=top ix=ix/> }.into_any()}
+                />
             }
         })
     }
@@ -119,6 +122,21 @@ mod tests {
             .collect();
         tr.set(I18n::new("zh-CN".to_owned(), dict));
         tr
+    }
+
+    /// 源码锁（w4-parity-audit-b §8 R1 / R3）：已知牌行是带键 `<For>`；段外层闭包只看「有没有」，标题文字走取词闭包。
+    #[test]
+    fn known_rows_are_keyed_for() {
+        let src = include_str!("known.rs");
+        let body = src
+            .split("fn KnownSection(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(body.contains("<For"));
+        assert!(body.contains("present.get().then("));
+        assert!(body.contains("tr.t(title_key)"));
+        assert!(!body.contains(concat!(".collect", "_view()")));
     }
 
     /// overlayDeckDom (2)：牌库顶两行右端写已知来源；键值表来源 + 位置。
