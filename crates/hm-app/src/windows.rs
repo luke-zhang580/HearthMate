@@ -48,9 +48,12 @@ pub const OVERLAY_LABEL: &str = "overlay";
 
 /// 悬浮层 / 独立面板加载的页面，**相对 `build.frontendDist`**。
 ///
-/// 前端产物布局是 `dist/tauri/renderer/{index,overlay}.html`
-/// （主窗的 `app.windows[0].url` 同样是 `renderer/index.html`）。
-/// 这两个窗口是运行期建的，路径只能写在这里——改前端布局要跟着改这一行。
+/// 前端产物布局（`scripts/stage-tauri-frontend.mjs`）：TS 渲染层在 `dist/tauri/renderer/{index,overlay}.html`，
+/// hm-ui（WASM）主窗页在 `dist/tauri/index.html`。主窗页由 `tauri.conf.json` 的 `app.windows[0].url` 决定
+/// （r13 w3-switch 起是 `index.html`；回退 TS 主窗只改那一行为 `renderer/index.html`，见
+/// `docs/rust/main-window-switch.md`），本模块不写主窗 URL——托盘 / 单实例 / 深链 / 渲染进程崩溃后的 `reload()`
+/// 都按 label [`MAIN_LABEL`] 找窗、不导航。
+/// 悬浮层与独立面板本波仍是 TS，且是运行期建的窗口，路径只能写在这里——改前端布局要跟着改这一行。
 pub const OVERLAY_PAGE: &str = "renderer/overlay.html";
 
 /// 独立面板最小尺寸（TS `EXTRA_WIN_MIN_*`）。

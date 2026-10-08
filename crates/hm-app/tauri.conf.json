@@ -17,7 +17,7 @@
       {
         "label": "main",
         "title": "HearthMate",
-        "url": "renderer/index.html",
+        "url": "index.html",
         "width": 1000,
         "height": 700,
         "minWidth": 820,
