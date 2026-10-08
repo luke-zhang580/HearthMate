@@ -1,8 +1,96 @@
-//! **桩**（w4-shell 放，WASM-BRIEF-w4 §1.2 / §4）：校准层 `#calib-zones`（O-07f）。只含 §4 约定签名，函数体返回空视图 / `()`，让壳单独可编；
-//! w4-tools 交付时整文件覆盖（合并时「双方新增」冲突一律取 w4-tools 的版本）。
+//! O-07f 布局校准层 `#calib-zones`（TS `overlay.ts` 431–467 `renderCalibZones`，UX-1 / WP-3A）。
+//!
+//! 按当前客户区画出游戏界面里悬浮层不该压住的五块避让区（几何单源 `geometry::overlay_avoid_zones`，
+//! TS `shared/overlay.overlayAvoidZones`）：`div.calib-zone[data-zone]`（`left` / `top` / `width` / `height`
+//! 走 CSSOM）> `span.calib-zone-label`。显隐只靠 CSS（`html[data-calib='preview']` / `html[data-dragging]`，
+//! 根属性由壳写），这里只在客户区尺寸变了时重建（TS 的 `lastCalibKey` = 尺寸 + 语言；语言变了只改标签文字）。
+//! 独立面板窗与首帧前不画（TS：`soloPanel` 早退、`applyFrameChrome` 首帧才跑）。
 
 use leptos::prelude::*;
 
-/// `#calib-zones`（桩：空。§4.5 写在 `tools.rs`，w4-tools 实际放在本文件，壳按 `calib::CalibZones` 调）。
+use super::ctx::use_overlay;
+use super::geometry::overlay_avoid_zones;
+use super::layout::use_viewport;
+
+/// 五块避让区的 `data-zone` 与标签键，**顺序同 `overlay_avoid_zones` 的返回序**（TS `overlayAvoidZones`：
+/// 结束回合 / 出牌历史 / 对手英雄簇 / 我方英雄簇 / 对手手牌；两个英雄簇共用一个名字，TS `CALIB_ZONE_LABEL`）。
+const CALIB_ZONES: [(&str, &str); 5] = [
+    ("endTurn", "overlay.zone.endTurn"),
+    ("history", "overlay.zone.history"),
+    ("heroOpp", "overlay.zone.hero"),
+    ("heroMine", "overlay.zone.hero"),
+    ("oppHand", "overlay.zone.oppHand"),
+];
+
+/// 几何给的是已取整的客户区像素（TS `box()` 里 `Math.round`）：按整数写，不链接 Rust 浮点 `Display`（W-7）。
+fn int_px(v: f64) -> String {
+    format!("{}px", v as i64)
+}
+
+/// 布局校准层（壳把它放在骨架里 `#calib-zones` 的位置：图标 sprite 之后、主播遮罩之前）。
 #[component]
-pub(crate) fn CalibZones() -> impl IntoView {}
+pub(crate) fn CalibZones() -> impl IntoView {
+    let ctx = use_overlay();
+    let tr = ctx.tr;
+    let solo = ctx.solo.is_some();
+    let viewport = use_viewport();
+    let size = Memo::new(move |_| viewport.with(|v| (v.w, v.h)));
+    let started = Memo::new(move |_| ctx.frame.settings.with(Option::is_some));
+    let zones = move || {
+        if solo || !started.get() {
+            return Vec::new();
+        }
+        let (w, h) = size.get();
+        overlay_avoid_zones(w, h)
+            .into_iter()
+            .zip(CALIB_ZONES)
+            .map(|(zone, (id, label))| {
+                view! {
+                    <div
+                        class="calib-zone"
+                        data-zone=id
+                        style:left=int_px(zone.x)
+                        style:top=int_px(zone.y)
+                        style:width=int_px(zone.w)
+                        style:height=int_px(zone.h)
+                    >
+                        <span class="calib-zone-label">{tr.t(label)}</span>
+                    </div>
+                }
+                .into_any()
+            })
+            .collect::<Vec<_>>()
+    };
+    view! { <div id="calib-zones" class="calib-zones" aria-hidden="true">{zones}</div> }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calib_zone_table_matches_ts_labels() {
+        assert_eq!(
+            CALIB_ZONES.map(|z| z.0),
+            ["endTurn", "history", "heroOpp", "heroMine", "oppHand"]
+        );
+        // 两个英雄簇共用一个名字
+        assert_eq!(CALIB_ZONES[2].1, CALIB_ZONES[3].1);
+        for (_, key) in CALIB_ZONES {
+            assert!(key.starts_with("overlay.zone."), "{key}");
+        }
+    }
+
+    /// 几何返回的五块与本表一一对应（按下标配对，见 `CALIB_ZONES` 注释）。
+    #[test]
+    fn avoid_zones_pair_one_to_one_with_labels() {
+        assert_eq!(overlay_avoid_zones(1920.0, 1080.0).len(), CALIB_ZONES.len());
+        assert_eq!(overlay_avoid_zones(1280.0, 800.0).len(), CALIB_ZONES.len());
+    }
+
+    #[test]
+    fn int_px_writes_whole_pixels() {
+        assert_eq!(int_px(1385.0), "1385px");
+        assert_eq!(int_px(0.0), "0px");
+    }
+}
