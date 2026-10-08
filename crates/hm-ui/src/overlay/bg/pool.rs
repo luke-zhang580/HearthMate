@@ -16,7 +16,7 @@ use hm_contract::bg_panel::{
 use hm_contract::types::{BgPoolRemainingDoubt, BgPoolVM};
 use leptos::prelude::*;
 
-use super::{opt, pins, pressed, tiles, toggle_head, ui, BgView};
+use super::{follow_tip, opt, pins, pressed, tiles, toggle_head, ui, BgView};
 use crate::i18n::Tr;
 use crate::overlay::ctx::{use_overlay, OverlayCtx};
 
@@ -400,6 +400,12 @@ fn PoolRow(tier: i64, card_id: String) -> impl IntoView {
             }
         });
     }
+    // 点图钉后指针多半还停在按钮上（C-46）：文案翻成「取消置顶」时知会 tip 委托，自绘 tip 跟着换、不叠系统气泡
+    let pin_ref = NodeRef::<leptos::html::Button>::new();
+    follow_tip(
+        move || pin_ref.try_get_untracked().flatten().map(Into::into),
+        move || Some(label()),
+    );
     let data_id = (!card_id.is_empty()).then_some(card_id);
     view! {
         <div class=move || row_class(flags.get().0) data-card-id=data_id node_ref=row_ref>
@@ -416,6 +422,7 @@ fn PoolRow(tier: i64, card_id: String) -> impl IntoView {
                 aria-label=label
                 data-tip=label
                 title=label
+                node_ref=pin_ref
             >
                 <svg class="ic xs" aria-hidden="true">
                     <use href="#i-pin"></use>

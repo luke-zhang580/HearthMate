@@ -404,6 +404,37 @@ pub(crate) fn show_tip_at_point(x: f64, y: f64) -> bool {
     true
 }
 
+/* ───────────────────────── 锚点属性原位改写（审计 C-46，r14-ovl-fix-c 追加） ───────────────────────── */
+
+/// 面板原位改写了某节点的提示属性：TS 整建换节点，悬停中的旧锚点随之脱离文档；hm-ui 原位 patch，hover 期间写上的
+/// 新 `title` 会叠出系统气泡、自绘 tip 停在旧文案。面板在提示值变化后调这里，`title` = 节点上此刻该有的原生 `title`。
+///
+/// 下一动画帧（属性写入已落地）若该节点仍是当前锚点：`title` 收进暂存并从节点上摘掉（移开时 [`hide_tip`] 装回的是
+/// 新值），已显示的 tip 按新属性重绘、没东西可显示就收起；计时中的到点由 [`show_for`] 读新属性。不是当前锚点不动。
+pub(crate) fn anchor_retitled(el: &web_sys::Element, title: Option<String>) {
+    let el = el.clone();
+    request_animation_frame(move || {
+        if !is_anchor(&el) {
+            return;
+        }
+        STASHED_TITLE.with_borrow_mut(|s| *s = title);
+        if el.has_attribute("title") {
+            let _removed = el.remove_attribute("title");
+        }
+        let Some(tip) = tip_el() else {
+            return;
+        };
+        if tip.hidden() {
+            return;
+        }
+        if render_tip(&tip, &el) {
+            place(&tip, &el);
+        } else {
+            hide_tip();
+        }
+    });
+}
+
 /* ───────────────────────── 计数徽章文字浮窗（转调 w4-zoom） ───────────────────────── */
 
 /// 计数徽章的文字浮窗（TS `showTextPop(title, body, anchor)`）：`#card-pop` 的文字模式，由 w4-zoom 实现。
