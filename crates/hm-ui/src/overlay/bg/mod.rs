@@ -82,8 +82,9 @@ pub(crate) fn BgPanel(solo: bool) -> impl IntoView {
         race: RwSignal::new(None),
         combat_collapsed: RwSignal::new(true),
     };
-    // 告警行（TS `renderBgAlert`，IR-F-07）：三条已由宿主排好，形状同卡组面板告警行
-    let alerts = Signal::derive(move || {
+    // 告警行（TS `renderBgAlert`，IR-F-07）：三条已由宿主排好，形状同卡组面板告警行。用 Memo（审计 R-8）：
+    // 每帧金币 / 血量变了告警没变时等值不通知，`AlertLine` 不再每帧克隆一份再比
+    let alerts = Memo::new(move |_| {
         if !show.get() {
             return Vec::new();
         }
@@ -797,6 +798,16 @@ mod tests {
             .find("render_tip(&tip, &el)")
             .expect("重绘已显示的 tip");
         assert!(raf < only_anchor && only_anchor < stash && stash < strip && strip < redraw);
+    }
+
+    /// R-8：告警行的输入是 Memo（每帧告警没变时等值不通知），不是每读一次就克隆一份的 `Signal::derive`。
+    #[test]
+    fn alert_line_input_is_memoized() {
+        let src = include_str!("mod.rs");
+        let panel = &src[src.find("pub(crate) fn BgPanel(").expect("BgPanel")..];
+        let panel = &panel[..panel.find("\n}\n").expect("BgPanel 结尾")];
+        assert!(panel.contains("let alerts = Memo::new("));
+        assert!(!panel.contains("Signal::derive"));
     }
 
     /// `ui/tip.ts`：setTip 空串不写；setTipKv 空表不写、有标题才写 data-tip-title；先 setTip 再 setTipKv 时 title 被改写。

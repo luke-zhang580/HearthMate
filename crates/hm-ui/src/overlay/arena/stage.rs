@@ -249,7 +249,8 @@ fn widget_view(w: Widget) -> impl IntoView {
         });
         view! {
             <div class="arena-draft-card-head">
-                <span class="sample">{h.sample}</span>
+                // 没有样本量时不留空文本节点（审计 C-49：TS `span.sample` 无子节点）
+                <span class="sample">{(!h.sample.is_empty()).then_some(h.sample)}</span>
                 {low}
             </div>
         }
@@ -795,6 +796,17 @@ mod tests {
             "顺序同 TS layoutArenaDraftStage"
         );
         assert!(!body.contains("last == Some(g)"), "不按上次写入值去重");
+    }
+
+    /// C-49（P4）：本张没有样本量时 `span.sample` 不写文本节点（TS 无子节点；模型里仍是空串，三格行高一致）。
+    #[test]
+    fn empty_sample_writes_no_text_node() {
+        let src = include_str!("stage.rs");
+        let view = &src[src.find("fn widget_view(").expect("widget_view")..];
+        let view = &view[..view.find("\n}\n").expect("widget_view 结尾")];
+        assert!(view.contains(
+            r#"<span class="sample">{(!h.sample.is_empty()).then_some(h.sample)}</span>"#
+        ));
     }
 
     /// 几何写法同 TS 模板串 `${n}px`：整数不带小数点、负数照写（舞台默认居中可为负）。
