@@ -152,8 +152,11 @@ fn legend_rows() -> AnyView {
     view! { {channels} {marks} {shapes} }.into_any()
 }
 
-/// 打开图例（TS `showLegend`），锚在被点的图例按钮上。
+/// 打开图例（TS `showLegend`），锚在被点的图例按钮上。先完整收起卡牌大图会话（TS `cardPopCtl.hide()` → `onHide`
+/// → `popSynergy.clear()`，审计 a #110）：文字模式本身只清卡图会话、不发 `onHide`，不先收的话悬停 / 钉住那张牌的
+/// 协同描边会一直亮到图例收起。
 fn show_legend(tr: Tr, anchor: &web_sys::HtmlElement) {
+    crate::components::card_zoom::hide_card_zoom();
     LEGEND_TR.set(Some(tr));
     LEGEND_OPEN.set(true);
     let title = tr.now().text("legend.title");
@@ -209,6 +212,25 @@ mod tests {
             assert!(tone.is_some(), "{class}");
             assert_eq!(key.strip_prefix("legend.shape."), tone);
         }
+    }
+
+    /// 审计 a #110（源码锁）：打开图例前先完整收起卡牌大图（含 `onHide` 清协同高亮），再进文字模式——同 TS `showLegend`
+    /// 的 `cardPopCtl.hide()` 在前。
+    #[test]
+    fn show_legend_hides_card_zoom_first() {
+        const SRC: &str = include_str!("legend.rs");
+        let head = ["fn show_legend", "(tr: Tr"].concat();
+        let Some(start) = SRC.find(&head) else {
+            panic!("找不到 show_legend");
+        };
+        let body = &SRC[start..];
+        let body = &body[..body.find("\n}\n").unwrap_or(body.len())];
+        let hide = body.find("card_zoom::hide_card_zoom()");
+        let open = body.find("show_text_pop_custom(");
+        assert!(
+            matches!((hide, open), (Some(h), Some(o)) if h < o),
+            "先 hide_card_zoom 再 show_text_pop_custom"
+        );
     }
 
     #[test]
