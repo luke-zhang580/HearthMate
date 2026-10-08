@@ -31,3 +31,6 @@ crates/hm-app/tests/fixtures/
 # cargo-about 的 handlebars 模板（E1-12）：输出是纯文本许可证清单，prettier 的 glimmer 解析器
 # 不认三重花括号的原样插值，也不该去改模板里有意义的空行
 scripts/licenses/
+# hm-ui 回放 / 状态页夹具（r14 w4-d2）：overlay-replay.json 由 replay-build 脚本从宿主帧流导出（2 MB，JSON.stringify 排版），
+# 随 trunk copy-dir 进 dist 供 ?frames= 回放与 measure 用；prettier 一排版体积翻倍、重新导出又红，同金标 / 契约夹具按目录豁免
+crates/hm-ui/fixtures/
