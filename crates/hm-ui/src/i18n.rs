@@ -193,6 +193,19 @@ impl Tr {
         self.0.with(|d| d.text(key))
     }
 
+    /// 字典里有没有这个键（订阅字典）。「缺键走回退」一律按它判，不按「取词结果 == 键名」判：首帧前的启动字典缺键写
+    /// 空串，按键名判会把空串当成译文、不走回退（NEW-r11-hmui-03）。
+    pub fn has(self, key: &str) -> bool {
+        self.0.with(|d| d.has(key))
+    }
+
+    /// 缺键时回退给定文案（同 TS `tOr`：`i18n[key] ?? fallback`，订阅字典）；首帧前的启动字典同样走回退。
+    pub fn get_or(self, key: &str, fallback: String) -> String {
+        self.0
+            .with(|d| d.dict.get(key).cloned())
+            .unwrap_or(fallback)
+    }
+
     /// 当前字典的快照（不订阅；事件回调 / 异步任务里取词用，`Arc` 克隆是 O(1)）。
     pub fn now(self) -> I18n {
         self.0.get_untracked()
@@ -259,6 +272,31 @@ mod tests {
             "deck.title",
             "宿主字典照旧回显键名"
         );
+    }
+
+    /// NEW-r11-hmui-03：「缺键走回退」按字典有没有这个键判——首帧前的启动字典缺键写空串，按「取词结果 == 键名」判会把
+    /// 空串当成译文、不走回退（`pages::t_or`、`ui_text::render` 的 `fallback` 都改调这两个方法）。
+    #[test]
+    fn fallback_checks_presence_not_echo_even_before_the_first_frame() {
+        let tr = Tr::default();
+        tr.set(I18n::boot());
+        assert_eq!(tr.get("deck.title"), "", "启动字典缺键写空串");
+        assert!(!tr.has("deck.title"));
+        assert_eq!(
+            tr.get_or("deck.title", "Deck".to_owned()),
+            "Deck",
+            "首帧前缺键走回退"
+        );
+        assert!(tr.has("nav.deck"));
+        assert_eq!(tr.get_or("nav.deck", "x".to_owned()), "Deck");
+        tr.set(dict("zh-CN", &[("a.b", "甲")]));
+        assert_eq!(tr.get_or("a.b", "F".to_owned()), "甲");
+        assert_eq!(
+            tr.get_or("x.y", "F".to_owned()),
+            "F",
+            "宿主字典缺键同 TS tOr"
+        );
+        assert!(!tr.has("x.y"));
     }
 
     #[test]

@@ -10,7 +10,7 @@
 //!    `bytes`（`shared/format.ts` 的 `formatByteCount`）；
 //! 5. 全缺省 → 空串。
 //!
-//! 取词经 [`Tr`]（在响应式闭包里调用即订阅字典）；「字典缺键」按取词回显键名判定（同 `pages::t_or`）。
+//! 取词经 [`Tr`]（在响应式闭包里调用即订阅字典）；「字典缺键」按键在不在判定（[`Tr::has`]，同 `pages::t_or`）。
 
 use hm_contract::types::{UiText, UiTextFormat};
 use wasm_bindgen::JsValue;
@@ -35,12 +35,13 @@ pub(crate) fn render(tr: Tr, t: &UiText, lang: &str) -> String {
         return out;
     }
     if let Some(key) = &t.key {
-        let text = tr.get(key);
-        if text == *key {
-            if let Some(fallback) = &t.fallback {
+        // 字典缺这个键才走 fallback：按键在不在判（首帧前的启动字典缺键写空串、不等于键名，NEW-r11-hmui-03）
+        if let Some(fallback) = &t.fallback {
+            if !tr.has(key) {
                 return render(tr, fallback, lang);
             }
         }
+        let text = tr.get(key);
         if t.plural.is_none() && t.vars.is_none() {
             return text;
         }
@@ -263,6 +264,25 @@ mod tests {
         };
         assert_eq!(render(tr, &scene("HUB"), "zh-CN"), "酒馆");
         assert_eq!(render(tr, &scene("FOO"), "zh-CN"), "未知场景（FOO）");
+    }
+
+    /// NEW-r11-hmui-03：首帧前的启动字典缺键写空串（不是键名），`fallback` 照样生效；没给 `fallback` 时仍是空串。
+    #[test]
+    fn fallback_applies_under_the_boot_dict() {
+        let tr = Tr::default();
+        tr.set(I18n::boot());
+        let text = k("status.scene").or_missing(UiText::raw("Scene"));
+        assert_eq!(render(tr, &text, "en-US"), "Scene");
+        assert_eq!(
+            render(tr, &k("status.scene"), "en-US"),
+            "",
+            "无回退：启动字典写空串"
+        );
+        assert_eq!(
+            render(tr, &k("nav.deck").or_missing(UiText::raw("x")), "en-US"),
+            "Deck",
+            "启动字典里有的键不回退"
+        );
     }
 
     /// 宿主 `store_line`：各条以 `t('list.sepClause')` 连接；`parts` 先于 `key`
