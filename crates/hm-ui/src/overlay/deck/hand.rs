@@ -12,7 +12,7 @@ use leptos::prelude::*;
 
 use super::super::ctx::{overlay_card_row, overlay_row_style, FoldHead, RowExtra};
 use super::rows::{card_id, cost_i32};
-use super::{follow, DeckEnv};
+use super::{follow, follow_slice, DeckEnv};
 use crate::components::card_row::{CardRowData, CostDelta, RowMark};
 use crate::i18n::Tr;
 use crate::pages::tip_kv_attrs;
@@ -165,15 +165,12 @@ pub(super) fn HandSection(env: DeckEnv, count: Memo<usize>) -> impl IntoView {
 fn HandRow(env: DeckEnv, ix: usize) -> impl IntoView {
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
+    // 窄订阅：本张手牌（在借用上比较，卡组别处变了不通知）；行数据只在它或语言变了时重拼（r15-ovl-perf-rows）
+    let card = follow_slice(env, move |d| d.hand.as_ref().and_then(|h| h.get(ix)));
     let row = follow(live, move || {
-        ctx.frame.lang.with(|lang| {
-            ctx.frame.deck.with(|d| {
-                d.as_ref()
-                    .and_then(|d| d.hand.as_ref())
-                    .and_then(|h| h.get(ix))
-                    .map(|c| hand_row(tr, lang, c))
-            })
-        })
+        ctx.frame
+            .lang
+            .with(|lang| card.with(|c| c.as_ref().map(|c| hand_row(tr, lang, c))))
     });
     move || {
         let _dict = tr.tracked();

@@ -47,7 +47,7 @@ use hm_contract::types::StatusTone;
 use leptos::prelude::*;
 
 use super::badges::CounterBadges;
-use super::ctx::{panel_root_class, panel_visible, use_overlay, OverlayCtx, PanelName};
+use super::ctx::{memo_step, panel_root_class, panel_visible, use_overlay, OverlayCtx, PanelName};
 use super::hud::{install_grave_reset, Side};
 use super::layout::{bind_panel, request_refit};
 use super::tools::PanelToolPops;
@@ -90,6 +90,28 @@ where
         let next = f();
         let changed = prev.as_ref() != Some(&next);
         (next, changed)
+    })
+}
+
+/// 行级窄订阅（r15-ovl-perf-rows）：同 [`follow`] 在面板不可见时冻结（不订阅帧子树），值是整份卡组投影里本行的那一片。
+/// `pick` 在借用上取片，与上一次相等就原样留下（不克隆、不通知，下游的行 Memo 不重算），不等才克隆一份（[`memo_step`]，
+/// 与帧子树记忆同口径）。改前每行 `deck.with(|d| 整行重拼字符串 + 比较)`：卡组里任何一处变了（手牌、已知牌、别的行），
+/// 每一行都把卡名 / 概率悬停 / 胜率行重拼一遍；改后只有本行那一片真的变了才重拼。
+pub(super) fn follow_slice<T>(
+    env: DeckEnv,
+    pick: impl Fn(&DeckVM) -> Option<&T> + Send + Sync + 'static,
+) -> Memo<Option<T>>
+where
+    T: Clone + PartialEq + Send + Sync + 'static,
+{
+    let DeckEnv { ctx, live, .. } = env;
+    Memo::new_owning(move |prev: Option<Option<T>>| {
+        if !live.get() {
+            return (prev.flatten(), false);
+        }
+        ctx.frame
+            .deck
+            .with(|d| memo_step(prev, d.as_ref().and_then(&pick)))
     })
 }
 

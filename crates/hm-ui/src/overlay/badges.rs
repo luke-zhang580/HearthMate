@@ -15,11 +15,12 @@
 
 use hm_contract::badges::{CounterBadgeTone, CounterBadgeVM};
 use hm_contract::ipc::CounterSide;
-use hm_contract::types::SpecialCounterId;
+use hm_contract::types::{SpecialCounterId, UiText};
 use leptos::prelude::*;
 
-use super::ctx::use_overlay;
+use super::ctx::{memo_step, use_overlay};
 use super::tip::{hide_text_pop, show_text_pop};
+use crate::i18n::Tr;
 use crate::ui_text;
 
 /// 默认最多露出的枚数（宿主 `visible` 同口径；展开 / 锁定穿透时全显）。
@@ -92,6 +93,20 @@ fn more_label(plan: MorePlan, collapse_text: &str) -> Option<String> {
     }
 }
 
+/// 本侧徽章表的一步（`Memo::new_owning` 的函数体，r15-ovl-perf-rows）：在借用上与上一份逐枚比较，相等就原样留下
+/// （不克隆、不通知），不等才克隆本侧那几枚。改前 `counterBadges` 每变一次（哪一侧变都算）两侧都整份克隆再比较。
+fn side_step(
+    prev: Option<Vec<CounterBadgeVM>>,
+    all: &[CounterBadgeVM],
+    side: CounterSide,
+) -> (Vec<CounterBadgeVM>, bool) {
+    let mine = || all.iter().filter(move |b| b.side == side);
+    match prev {
+        Some(prev) if prev.iter().eq(mine()) => (prev, false),
+        _ => (mine().cloned().collect(), true),
+    }
+}
+
 /// 一侧的徽章容器（含常驻的 `.counter-more`）。`side` 决定读哪一侧、以及 `deck-` / `opp-` 前缀。
 #[component]
 pub(crate) fn CounterBadges(side: CounterSide) -> impl IntoView {
@@ -100,11 +115,8 @@ pub(crate) fn CounterBadges(side: CounterSide) -> impl IntoView {
         CounterSide::Mine => ("deck-counters", "deck-counter-more"),
         CounterSide::Opp => ("opp-counters", "opp-counter-more"),
     };
-    let items: Memo<Vec<CounterBadgeVM>> = Memo::new(move |_| {
-        ctx.frame
-            .badges
-            .with(|all| all.iter().filter(|b| b.side == side).cloned().collect())
-    });
+    let items: Memo<Vec<CounterBadgeVM>> =
+        Memo::new_owning(move |prev| ctx.frame.badges.with(|all| side_step(prev, all, side)));
     let expanded = RwSignal::new(false);
     // 换局把「展开」复位
     Effect::new(move |prev: Option<String>| {
@@ -161,38 +173,52 @@ pub(crate) fn CounterBadges(side: CounterSide) -> impl IntoView {
     }
 }
 
-/// 单枚徽章：按 id 在本侧表里取自己的那一项，字段各自派生 Memo，只有变化的节点才写 DOM。
+fn label_of(b: &CounterBadgeVM) -> Option<&UiText> {
+    Some(&b.label)
+}
+
+fn text_of(b: &CounterBadgeVM) -> Option<&UiText> {
+    Some(&b.text)
+}
+
+fn tip_of(b: &CounterBadgeVM) -> Option<&UiText> {
+    b.tip.as_ref()
+}
+
+/// 徽章的一段文案（r15-ovl-perf-rows）：本枚徽章或语言变了时渲染（缺省空串）。改前三段各写一份闭包、每段 `lang.get()`
+/// 克隆一次语言串；改后 `lang.with` 不克隆，`pick` 用函数指针、三段共用一份单态化（体积不增）。不再按本段 `UiText`
+/// 二级收窄：那要多一种 `Memo<Option<UiText>>` 值类型的单态化，省下的只是数值变时标签的一次渲染。
+fn badge_text(
+    tr: Tr,
+    lang: Memo<String>,
+    item: Memo<Option<CounterBadgeVM>>,
+    pick: fn(&CounterBadgeVM) -> Option<&UiText>,
+) -> Memo<String> {
+    Memo::new(move |_| {
+        lang.with(|lang| {
+            item.with(|i| {
+                i.as_ref()
+                    .and_then(pick)
+                    .map(|t| ui_text::render(tr, t, lang))
+                    .unwrap_or_default()
+            })
+        })
+    })
+}
+
+/// 单枚徽章：按 id 在本侧表里取自己的那一项（在借用上比较，别的徽章变了不克隆、不通知），字段各自派生 Memo，只有变化的
+/// 节点才写 DOM。
 #[component]
 fn Badge(id: SpecialCounterId, items: Memo<Vec<CounterBadgeVM>>) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let lang = ctx.frame.lang;
-    let item = Memo::new(move |_| items.with(|v| v.iter().find(|b| b.id == id).cloned()));
-    let label = Memo::new(move |_| {
-        let lang = lang.get();
-        item.with(|i| {
-            i.as_ref()
-                .map(|b| ui_text::render(tr, &b.label, &lang))
-                .unwrap_or_default()
-        })
+    let item = Memo::new_owning(move |prev: Option<Option<CounterBadgeVM>>| {
+        items.with(|v| memo_step(prev, v.iter().find(|b| b.id == id)))
     });
-    let value = Memo::new(move |_| {
-        let lang = lang.get();
-        item.with(|i| {
-            i.as_ref()
-                .map(|b| ui_text::render(tr, &b.text, &lang))
-                .unwrap_or_default()
-        })
-    });
-    let tip = Memo::new(move |_| {
-        let lang = lang.get();
-        item.with(|i| {
-            i.as_ref()
-                .and_then(|b| b.tip.as_ref())
-                .map(|t| ui_text::render(tr, t, &lang))
-                .unwrap_or_default()
-        })
-    });
+    let label = badge_text(tr, lang, item, label_of);
+    let value = badge_text(tr, lang, item, text_of);
+    let tip = badge_text(tr, lang, item, tip_of);
     let class = Memo::new(move |_| {
         item.with(|i| {
             i.as_ref().map_or_else(String::new, |b| {
@@ -267,6 +293,53 @@ mod tests {
         .enumerate()
         .map(|(i, id)| badge(id, i < COUNTER_MAX_SHOWN))
         .collect()
+    }
+
+    /// r15-ovl-perf-rows：本侧表在借用上比较——别的那一侧变了不克隆、不通知；本侧变了才克隆本侧那几枚。
+    #[test]
+    fn side_step_skips_the_other_sides_changes() {
+        let mut all = nine();
+        all[7].side = CounterSide::Opp;
+        all[8].side = CounterSide::Opp;
+        let (mine, changed) = side_step(None, &all, CounterSide::Mine);
+        assert!(changed);
+        assert_eq!(mine.len(), 7);
+        // 对手一侧的数值变了：我方不通知
+        all[8].text = UiText::raw("3");
+        let (mine, changed) = side_step(Some(mine), &all, CounterSide::Mine);
+        assert!(!changed);
+        // 我方一枚变了：通知、内容跟上
+        all[0].text = UiText::raw("2");
+        let (mine, changed) = side_step(Some(mine), &all, CounterSide::Mine);
+        assert!(changed);
+        assert_eq!(mine[0].text, UiText::raw("2"));
+        // 我方少了一枚（同前缀）：通知
+        all.remove(6);
+        let (mine, changed) = side_step(Some(mine), &all, CounterSide::Mine);
+        assert!(changed);
+        assert_eq!(mine.len(), 6);
+        let (opp, _) = side_step(None, &all, CounterSide::Opp);
+        assert_eq!(opp.len(), 2);
+    }
+
+    /// r15-ovl-perf-rows 源码锁：单枚徽章不再整枚克隆（`find(..).cloned()`），三段文案走 `badge_text`（按本段输入收窄）。
+    #[test]
+    fn badge_memos_are_narrow() {
+        let src = include_str!("badges.rs");
+        let body = src
+            .split("fn Badge(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(!body.contains(concat!(".find(|b| b.id == id)", ".cloned()")));
+        assert_eq!(body.matches("badge_text(tr, lang, item, ").count(), 3);
+        assert!(!body.contains(concat!("lang", ".get()")));
+        assert_eq!(text_of(&nine()[0]), Some(&UiText::default()));
+        assert_eq!(tip_of(&nine()[0]), None);
+        assert_eq!(
+            label_of(&nine()[0]),
+            Some(&UiText::key("counter.fatigue".to_owned()))
+        );
     }
 
     /// 五个小节的悬浮层类名：契约 `Match` 在悬浮层 DOM 里叫 `game`，其余同名。

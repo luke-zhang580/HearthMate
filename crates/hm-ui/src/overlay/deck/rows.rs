@@ -18,7 +18,7 @@ use hm_contract::types::{CardVM, CreatedCardVM, SideboardGroupVM};
 use leptos::prelude::*;
 
 use super::super::ctx::{overlay_card_row, overlay_row_style, FoldHead, RowExtra};
-use super::{follow, DeckEnv, GainedShape};
+use super::{follow, follow_slice, DeckEnv, GainedShape};
 use crate::components::card_row::CardRowData;
 use crate::i18n::Tr;
 use crate::overlay::frame::OvlDeck as DeckVM;
@@ -81,7 +81,10 @@ fn meta_line(tr: Tr, lang: &str, notes: Option<&MetaNotesVM>, meta: &CardMetaVM)
 }
 
 /// pct 格的悬停（TS `deckRowPct` 的 lines）：下一抽、2 / 3 抽内累计各一行，胜率行接在最后；全空时不挂。
-fn pct_tip(tr: Tr, lang: &str, deck: &DeckVM, c: &CardVM) -> Option<String> {
+///
+/// TS 每次整建 / 原位 patch 都当场算 `pctTitle` 写进 DOM（不是悬停时才算），这里同样随行 Memo 算好；只是行 Memo 的输入收窄成
+/// 本行的 `CardVM` + [`RowFlags`]，别处变了不重算（r15-ovl-perf-rows）。
+fn pct_tip(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> Option<String> {
     let mut lines = Vec::new();
     if let Some(odds) = &c.draw_odds {
         lines.push(format!("{} {}", tr.get("overlay.drawNext"), odds.pct));
@@ -95,9 +98,31 @@ fn pct_tip(tr: Tr, lang: &str, deck: &DeckVM, c: &CardVM) -> Option<String> {
         }
     }
     if let Some(meta) = &c.meta {
-        lines.push(meta_line(tr, lang, deck.meta_notes.as_ref(), meta));
+        lines.push(meta_line(tr, lang, flags.notes.as_ref(), meta));
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// 主列表各行共用的面板级输入：宿主 `DeckVM` 上行数据要读的三处（污染标记、概率列开关、胜率来源注记表）。主列表建一份，
+/// 行 Memo 只在它或本行的 `CardVM` 变了时重算（r15-ovl-perf-rows：改前每行订阅整份 `deck`）。
+#[derive(Clone, Debug, PartialEq, Default)]
+pub(super) struct RowFlags {
+    /// `DeckVM.modelTainted`（B2-16）：张数写上界
+    pub tainted: bool,
+    /// `DeckVM.oddsColumn`：造不造 `.pct` 列
+    pub odds: bool,
+    /// `DeckVM.metaNotes`：胜率行的来源注记
+    pub notes: Option<MetaNotesVM>,
+}
+
+impl RowFlags {
+    pub(super) fn of(deck: &DeckVM) -> Self {
+        Self {
+            tainted: deck.model_tainted == Some(true),
+            odds: deck.odds_column == Some(true),
+            notes: deck.meta_notes.clone(),
+        }
+    }
 }
 
 /// 主列表一行的渲染数据：行数据 + `.linked` 时根节点的悬停（TS `setTip(rowEl, t('overlay.linked'))`）。
@@ -109,16 +134,16 @@ pub(super) struct MainRowModel {
 
 /// 主列表一行（TS `buildDeckBody` 的循环体 + `deckRowPct`）。概率列有无看宿主 `DeckVM.oddsColumn`：开着时每行都造
 /// `.pct`（抽光 / 牌库空的行给空串、不写 0.0%），关着时整列不造。
-pub(super) fn main_row(tr: Tr, lang: &str, deck: &DeckVM, c: &CardVM) -> MainRowModel {
-    let tainted = deck.model_tainted == Some(true);
+pub(super) fn main_row(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> MainRowModel {
+    let tainted = flags.tainted;
     let linked_tip = (c.linked == Some(true)).then(|| tr.get("overlay.linked"));
-    let pct = (deck.odds_column == Some(true)).then(|| {
+    let pct = flags.odds.then(|| {
         c.draw_odds
             .as_ref()
             .map(|o| o.pct.clone())
             .unwrap_or_default()
     });
-    let pct_title = pct.as_ref().and_then(|_| pct_tip(tr, lang, deck, c));
+    let pct_title = pct.as_ref().and_then(|_| pct_tip(tr, lang, flags, c));
     MainRowModel {
         data: CardRowData {
             cost: cost_i32(c.cost),
@@ -205,26 +230,32 @@ fn main_row_view(m: MainRowModel) -> impl IntoView {
 /// 只卸那一行、回来只插那一行（w4-parity-audit-b §8 R1），其余行节点不动。
 #[component]
 pub(super) fn MainRows(env: DeckEnv, keys: Memo<Vec<usize>>) -> impl IntoView {
+    let DeckEnv { ctx, live, .. } = env;
+    // 面板级行输入整个主列表一份（不是每行一份）
+    let flags = follow(live, move || {
+        ctx.frame
+            .deck
+            .with(|d| d.as_ref().map(RowFlags::of).unwrap_or_default())
+    });
     view! {
         <For
             each={move || keys.get()}
             key={|src: &usize| *src}
-            children={move |src: usize| view! { <MainRow env=env src=src/> }.into_any()}
+            children={move |src: usize| view! { <MainRow env=env flags=flags src=src/> }.into_any()}
         />
     }
 }
 
-/// 主列表一行：行级 Memo（内容不变不通知）→ 原位重建（tachys 按值比较，只改变了的文本 / 属性）。
+/// 主列表一行：窄 Memo（本行的 `CardVM`，在借用上比较，别的行 / 别的区块变了不通知）→ 行级 Memo（只在本行的卡、
+/// 面板级输入或语言变了时重拼，内容不变不通知）→ 原位重建（tachys 按值比较，只改变了的文本 / 属性）。
 #[component]
-fn MainRow(env: DeckEnv, src: usize) -> impl IntoView {
+fn MainRow(env: DeckEnv, flags: Memo<RowFlags>, src: usize) -> impl IntoView {
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
+    let card = follow_slice(env, move |d| d.cards.get(src));
     let row = follow(live, move || {
         ctx.frame.lang.with(|lang| {
-            ctx.frame.deck.with(|d| {
-                d.as_ref()
-                    .and_then(|d| d.cards.get(src).map(|c| main_row(tr, lang, d, c)))
-            })
+            card.with(|c| flags.with(|f| c.as_ref().map(|c| main_row(tr, lang, f, c))))
         })
     });
     move || {
@@ -298,16 +329,12 @@ fn SpareBlock(env: DeckEnv, gi: usize, owner: String) -> impl IntoView {
 
 #[component]
 fn SpareRow(env: DeckEnv, gi: usize, ri: usize) -> impl IntoView {
-    let DeckEnv { ctx, live, .. } = env;
+    let DeckEnv { ctx, .. } = env;
     let tr = ctx.tr;
-    let row = follow(live, move || {
-        ctx.frame.deck.with(|d| {
-            d.as_ref()
-                .and_then(|d| d.sideboards.get(gi))
-                .and_then(|g| g.cards.get(ri))
-                .map(spare_row)
-        })
+    let card = follow_slice(env, move |d| {
+        d.sideboards.get(gi).and_then(|g| g.cards.get(ri))
     });
+    let row = Memo::new(move |_| card.with(|c| c.as_ref().map(spare_row)));
     move || {
         let _dict = tr.tracked();
         row.get().map(|data| {
@@ -355,6 +382,7 @@ pub(super) fn Gained(env: DeckEnv, shape: Memo<GainedShape>) -> impl IntoView {
 fn GainedRow(env: DeckEnv, ix: usize) -> impl IntoView {
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
+    // 不走 `follow_slice`：`gained_row` 只克隆两段字符串，多一种 `Memo<Option<CreatedCardVM>>` 值类型的单态化不划算
     let row = follow(live, move || {
         ctx.frame.deck.with(|d| {
             d.as_ref()
@@ -468,7 +496,7 @@ mod tests {
         };
         let mut a = card("A", "奥术飞弹", 2);
         a.draw_odds = Some(odds("66.7%", &[(2, "100.0%"), (3, "100.0%")]));
-        let row = main_row(tr, "zh-CN", &deck, &a);
+        let row = main_row(tr, "zh-CN", &RowFlags::of(&deck), &a);
         assert_eq!(row.data.right, "×2");
         assert_eq!(row.data.pct.as_deref(), Some("66.7%"));
         assert_eq!(
@@ -482,7 +510,7 @@ mod tests {
         // 抽光：宿主不给概率、标灰显 → 列里留空串（不写 0.0%），没有悬停
         let mut b = card("B", "火球术", 0);
         b.depleted = Some(true);
-        let row = main_row(tr, "zh-CN", &deck, &b);
+        let row = main_row(tr, "zh-CN", &RowFlags::of(&deck), &b);
         assert_eq!(row.data.right, "×0");
         assert_eq!(row.data.pct.as_deref(), Some(""));
         assert_eq!(row.data.pct_title, None);
@@ -490,7 +518,10 @@ mod tests {
 
         // ⑤ 概率列关掉：整列不造
         let off = DeckVM::default();
-        assert_eq!(main_row(tr, "zh-CN", &off, &a).data.pct, None);
+        assert_eq!(
+            main_row(tr, "zh-CN", &RowFlags::of(&off), &a).data.pct,
+            None
+        );
     }
 
     /// overlayDeckDom ⑧（B2-16）：污染后张数写上界、抽光写空串、不压暗（宿主不标 depleted）、无概率列。
@@ -503,7 +534,7 @@ mod tests {
             model_tainted: Some(true),
             ..DeckVM::default()
         };
-        let row = main_row(zh(), "zh-CN", &deck, &card("C", "炎爆术", 1));
+        let row = main_row(zh(), "zh-CN", &RowFlags::of(&deck), &card("C", "炎爆术", 1));
         assert_eq!(row.data.right, "≤1");
         assert_eq!(row.data.pct, None);
     }
@@ -527,7 +558,7 @@ mod tests {
             note: Some(MetaNoteKind::Sample),
             sample_n: Some(40),
         });
-        let row = main_row(tr, "zh-CN", &deck, &c);
+        let row = main_row(tr, "zh-CN", &RowFlags::of(&deck), &c);
         assert_eq!(
             row.data.pct_title.as_deref(),
             Some("下一抽 10.0%\n胜率 58%\n（示例数据） · 样本 40")
@@ -539,7 +570,7 @@ mod tests {
             sample_n: None,
         });
         c.draw_odds = None;
-        let row = main_row(tr, "zh-CN", &deck, &c);
+        let row = main_row(tr, "zh-CN", &RowFlags::of(&deck), &c);
         assert_eq!(row.data.pct.as_deref(), Some(""));
         assert_eq!(
             row.data.pct_title.as_deref(),
@@ -552,7 +583,10 @@ mod tests {
             sample_n: None,
         });
         assert_eq!(
-            main_row(tr, "zh-CN", &deck, &c).data.pct_title.as_deref(),
+            main_row(tr, "zh-CN", &RowFlags::of(&deck), &c)
+                .data
+                .pct_title
+                .as_deref(),
             Some("胜率 50%")
         );
     }
@@ -562,7 +596,7 @@ mod tests {
     fn linked_rows_get_root_tip_not_mark() {
         let mut c = card("A", "奥术飞弹", 1);
         c.linked = Some(true);
-        let row = main_row(zh(), "zh-CN", &DeckVM::default(), &c);
+        let row = main_row(zh(), "zh-CN", &RowFlags::of(&DeckVM::default()), &c);
         assert_eq!(row.linked_tip.as_deref(), Some("卡组联动"));
         assert_eq!(
             row.data.tip.as_deref(),
@@ -591,6 +625,92 @@ mod tests {
                 .unwrap_or_default();
             assert!(body.contains("<For"), "{f}");
             assert!(!body.contains(concat!(".collect", "_view()")), "{f}");
+        }
+    }
+
+    /// r15-ovl-perf-rows 源码锁：主列表 / 备牌 / 手牌行只订阅本行那一片（`follow_slice` 在借用上比较），不再每行
+    /// `deck.with(|d| 整行重算)`——卡组里别处变了（手牌 / 已知牌 / 别的行）不重拼本行的卡名、概率悬停、胜率行。
+    /// 已知牌行、衍生行不收窄（平时 0～2 行 / 只克隆两段字符串，不值一种新 Memo 值类型的单态化）。
+    #[test]
+    fn card_rows_follow_only_their_own_slice() {
+        let files = [
+            (
+                include_str!("rows.rs"),
+                ["fn MainRow(", "fn SpareRow("].as_slice(),
+            ),
+            (include_str!("hand.rs"), ["fn HandRow("].as_slice()),
+        ];
+        for (src, fns) in files {
+            for f in fns {
+                let body = src
+                    .split(f)
+                    .nth(1)
+                    .and_then(|b| b.split("\n}\n").next())
+                    .unwrap_or_default();
+                assert!(body.contains("follow_slice(env, move |d|"), "{f}");
+                assert!(!body.contains(concat!("frame.deck", ".with")), "{f}");
+                assert!(!body.contains(concat!(".deck", "\n")), "{f}");
+            }
+        }
+        // 面板级行输入整列一份：在主列表组件里建，不在每行里建
+        let rows = include_str!("rows.rs");
+        let main_rows = rows
+            .split("fn MainRows(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(main_rows.contains("RowFlags::of"));
+    }
+
+    /// 行数据的输入只有本行 `CardVM` + [`RowFlags`]：卡组别的字段（手牌、已知牌、剩余合计、别的行）变了，面板级输入
+    /// 相等、行数据相等（窄订阅不丢输入）；三处面板级输入任一变了，`RowFlags` 不等（行 Memo 会重算）。
+    #[test]
+    fn row_flags_are_the_only_deck_level_inputs() {
+        let base = DeckVM {
+            odds_column: Some(true),
+            meta_notes: Some(MetaNotesVM {
+                sample: Some(UiText::key("meta.sampleTag")),
+                ..MetaNotesVM::default()
+            }),
+            ..DeckVM::default()
+        };
+        let mut other = base.clone();
+        other.total_remaining = 9;
+        other.cards = vec![card("X", "别的牌", 1)];
+        other.unknown_count = 2;
+        assert_eq!(RowFlags::of(&base), RowFlags::of(&other));
+        let mut c = card("A", "奥术飞弹", 2);
+        c.draw_odds = Some(odds("10.0%", &[(2, "19.0%")]));
+        c.meta = Some(CardMetaVM {
+            line: UiText::raw("胜率 50%"),
+            note: Some(MetaNoteKind::Sample),
+            sample_n: None,
+        });
+        let tr = zh();
+        assert_eq!(
+            main_row(tr, "zh-CN", &RowFlags::of(&base), &c),
+            main_row(tr, "zh-CN", &RowFlags::of(&other), &c)
+        );
+        let flips = [
+            DeckVM {
+                model_tainted: Some(true),
+                ..base.clone()
+            },
+            DeckVM {
+                odds_column: None,
+                ..base.clone()
+            },
+            DeckVM {
+                meta_notes: None,
+                ..base.clone()
+            },
+        ];
+        for d in &flips {
+            assert_ne!(RowFlags::of(d), RowFlags::of(&base));
+            assert_ne!(
+                main_row(tr, "zh-CN", &RowFlags::of(d), &c),
+                main_row(tr, "zh-CN", &RowFlags::of(&base), &c)
+            );
         }
     }
 

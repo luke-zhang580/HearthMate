@@ -268,7 +268,9 @@ pub(super) fn init(ctx: OverlayCtx) {
     }
 }
 
-fn window_size() -> ArcRwSignal<(f64, f64)> {
+/// 客户区尺寸信号（全窗口一份，`resize` 时写）。只要尺寸、不要缩放的读者（校准层）直接订阅它，不经 [`use_viewport`]
+/// ——后者还订阅整份 `settings` 子树，每帧都会被标脏。
+pub(super) fn window_size() -> ArcRwSignal<(f64, f64)> {
     let size = WIN_SIZE.with(Clone::clone);
     if !SIZE_LISTENING.replace(true) {
         size.set(inner_size());
