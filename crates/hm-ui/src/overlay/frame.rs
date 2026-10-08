@@ -409,6 +409,13 @@ mod tests {
         assert_eq!(narrow, OverlayState::deserialize(&v).expect("整帧"));
     }
 
+    /// 整帧解码走只认对象的后端（`value_de::ObjDe`，`state::decode_frame`）：样例逐路径换类型 / 删键，与 `serde_json`
+    /// 的 `&Value` 后端同成败、同值、同报错原文。
+    #[test]
+    fn decodes_through_obj_de_like_the_value_backend() {
+        crate::value_de::parity::check_frame_type::<OverlayState>(3);
+    }
+
     /// 悬浮层不读的子树坏了不挡帧（整帧契约会整帧拒收）；`counters` 里瘦身结构之外的字段坏了也不挡；悬浮层读的字段坏了
     /// 照旧拒收。
     #[test]

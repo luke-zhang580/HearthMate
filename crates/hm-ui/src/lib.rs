@@ -32,6 +32,7 @@ mod skin;
 mod state;
 mod status;
 mod ui_text;
+mod value_de;
 
 // 源码门禁（原生单测）：i18n 键存在性、`view!` 属性值里的裸 `>`（r14-p3-misc）
 #[cfg(test)]

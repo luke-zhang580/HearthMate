@@ -41,6 +41,8 @@ use serde_json::Value;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
+use crate::value_de::ObjDe;
+
 type Settle = Box<dyn FnOnce(Result<JsValue, JsValue>)>;
 
 /* ───────────────────────── 全局面 ───────────────────────── */
@@ -221,10 +223,10 @@ pub async fn call(name: &str, args: Value) -> Result<Value, BridgeError> {
         .map_err(|e| decode_failed(name, e.to_string()))
 }
 
-/// [`call`] 的回包树 → 契约类型（`&Value` 后端，同 [`decode_text`]）；形状不符时按命令名上报，口径同 [`cmd`]。
+/// [`call`] 的回包树 → 契约类型（[`ObjDe`] 后端，同 [`decode_text`]）；形状不符时按命令名上报，口径同 [`cmd`]。
 /// 回包是 `IpcReply<T>` 时用 [`decode_ipc_reply`]。
 pub fn decode_reply<T: DeserializeOwned>(name: &str, reply: &Value) -> Result<T, BridgeError> {
-    T::deserialize(reply).map_err(|e| decode_failed(name, e.to_string()))
+    T::deserialize(ObjDe(reply)).map_err(|e| decode_failed(name, e.to_string()))
 }
 
 /// 类型化命令，回包是「数据或失败信封」：同 `cmd::<Req, IpcReply<T>>`，解码走 [`decode_ipc_reply`]（大回包少一份整树
@@ -256,10 +258,10 @@ pub fn decode_ipc_reply<T: DeserializeOwned>(
 
 /// [`decode_ipc_reply`] 的纯函数部分（不上报，原生可测）。
 fn ipc_reply_from_tree<T: DeserializeOwned>(reply: &Value) -> Result<IpcReply<T>, &'static str> {
-    if let Ok(data) = T::deserialize(reply) {
+    if let Ok(data) = T::deserialize(ObjDe(reply)) {
         return Ok(IpcReply::Data(data));
     }
-    <IpcResult as serde::Deserialize>::deserialize(reply)
+    <IpcResult as serde::Deserialize>::deserialize(ObjDe(reply))
         .map(IpcReply::Failed)
         .map_err(|_| IPC_REPLY_MISMATCH)
 }
@@ -304,15 +306,14 @@ fn send_renderer_log(message: String) {
     });
 }
 
-/// JSON 文本 → `T`：先解成 `serde_json::Value`，再 `T::deserialize(&value)`。
+/// JSON 文本 → `T`：先解成 `serde_json::Value`，再在树上解（[`ObjDe`]）。
 ///
-/// 整个 wasm 里契约类型只走 `&Value` 这一个反序列化后端（整帧 `AppState` 本来就是 `&Value` 解的，见
-/// `state.rs`）：直接 `from_str::<T>` 会给每个回包类型再编一份 `&str` 后端，单类型解码代码翻倍（w-size 报告
+/// 整个 wasm 里契约类型只走「`Value` 树 + [`ObjDe`]」这一个反序列化后端（整帧也是，见 `state.rs::decode_frame`）：直接 `from_str::<T>` 会给每个回包类型再编一份 `&str` 后端，单类型解码代码翻倍（w-size 报告
 /// §3.6 / §10.6、写法规约 W-9）。解码成功时结果与 `from_str::<T>` 相同；失败时的报错文本不带行列号。
 fn decode_text<T: DeserializeOwned>(text: &str) -> Result<T, BridgeError> {
     let tree =
         serde_json::from_str::<Value>(text).map_err(|e| BridgeError::Decode(e.to_string()))?;
-    T::deserialize(&tree).map_err(|e| BridgeError::Decode(e.to_string()))
+    T::deserialize(ObjDe(&tree)).map_err(|e| BridgeError::Decode(e.to_string()))
 }
 
 /// 发出命令、不等回包（`renderer-ready` 一类）：失败只记日志。
@@ -533,7 +534,7 @@ pub fn listen_event<T: DeserializeOwned + 'static>(
     })
 }
 
-/// JS 值 → `T`（经 JSON 文本，同 [`cmd`] 走 `&Value` 后端）。
+/// JS 值 → `T`（经 JSON 文本，同 [`cmd`] 走 [`ObjDe`] 后端）。
 pub fn decode_value<T: DeserializeOwned>(value: &JsValue) -> Result<T, BridgeError> {
     decode_text(&reply_text(value))
 }
