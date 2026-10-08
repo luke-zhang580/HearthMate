@@ -113,7 +113,7 @@ fn compressed_len(cmd: &str, args: &[&str], file: &Path) -> Option<u64> {
         .stderr(Stdio::null())
         .output()
         .ok()?;
-    out.status.success().then(|| out.stdout.len() as u64)
+    out.status.success().then_some(out.stdout.len() as u64)
 }
 
 fn size_report(dist: &Path) -> R<J> {

@@ -1220,6 +1220,11 @@ async fn scroll_table_under_head(tab: &Tab, table: &str, offset_of: impl Fn(&J) 
     Ok(after.spread(jobj! { "wantTableTop" => want, "targetScrollTop" => target }))
 }
 
+/// JS `!(a < b)`（含 NaN 时为真）
+fn not_lt(a: f64, b: f64) -> bool {
+    a.partial_cmp(&b) != Some(std::cmp::Ordering::Less)
+}
+
 /// 一个滚动状态的量取 + 判定（run.mjs `stickyState`）
 async fn sticky_state(tab: &Tab, table: &str, state: &str) -> R<J> {
     let m = match state {
@@ -1233,13 +1238,10 @@ async fn sticky_state(tab: &Tab, table: &str, state: &str) -> R<J> {
         _ => {
             scroll_table_under_head(tab, table, |b| {
                 let th = b.get("thBottom").num() - b.get("thTop").num();
-                // Math.max(40, Math.min(600, Math.floor(x)))：NaN 一路传下去（f64::min / max 会吞掉 NaN）
-                let v = ((b.get("tableHeight").num() - th) / 2.0).floor();
-                if v.is_nan() {
-                    v
-                } else {
-                    v.min(600.0).max(40.0)
-                }
+                // Math.max(40, Math.min(600, Math.floor(x)))：f64::clamp 同样让 NaN 原样传下去
+                ((b.get("tableHeight").num() - th) / 2.0)
+                    .floor()
+                    .clamp(40.0, 600.0)
             })
             .await?
         }
@@ -1253,7 +1255,7 @@ async fn sticky_state(tab: &Tab, table: &str, state: &str) -> R<J> {
         reasons.push("表头钻到页头底下（thTop < 页头底）".to_owned());
     }
     if state == "top" {
-        if !(n("thTop") < n("firstRowTop")) {
+        if not_lt(n("thTop"), n("firstRowTop")) {
             reasons.push("表头压在首行上（thTop >= 首行.top）".to_owned());
         }
         if n("thBottom") > n("firstRowTop") + 2.0 {
@@ -1273,7 +1275,7 @@ async fn sticky_state(tab: &Tab, table: &str, state: &str) -> R<J> {
         if !m.get("thOnTop").truthy() {
             reasons.push("表头中点被别的元素盖住".to_owned());
         }
-        if state == "shallow" && !(n("thTop") < n("firstRowTop")) {
+        if state == "shallow" && not_lt(n("thTop"), n("firstRowTop")) {
             reasons.push("表头压在首行上".to_owned());
         }
         if state == "deep"

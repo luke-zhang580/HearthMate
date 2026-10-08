@@ -327,10 +327,20 @@ fn shortest_digits(a: f64) -> (String, i32) {
         return (digits, exp);
     }
     let trunc = &exact[..k];
-    let last_even = trunc.bytes().last().is_some_and(|b| (b - b'0') % 2 == 0);
+    let last_even = trunc
+        .bytes()
+        .last()
+        .is_some_and(|b| (b - b'0').is_multiple_of(2));
     if last_even {
         let t = trunc.trim_end_matches('0');
-        return (if t.is_empty() { "0".to_owned() } else { t.to_owned() }, exp);
+        return (
+            if t.is_empty() {
+                "0".to_owned()
+            } else {
+                t.to_owned()
+            },
+            exp,
+        );
     }
     // 截断值末位加一（带进位）
     let mut ds: Vec<u8> = trunc.bytes().collect();
