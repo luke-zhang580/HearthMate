@@ -77,11 +77,16 @@ const OVERLAY_FATAL_ID: &str = "overlay-fatal";
 /// 运行期错误提示的自动收起（TS `setTimeout(…, 8000)`：「不长期挡住游戏画面」）。
 const OVERLAY_HIDE_MS: i32 = 8000;
 
-/// 悬浮层模式（[`set_overlay_host`]）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 悬浮层模式（[`set_overlay_host`]）。两段悬浮层专属代码走函数指针、只经 [`set_overlay_host`] 装进来：主窗包不调它，
+/// 这两段不在主窗包的调用图里，链接期剥掉（同 `card_zoom` 的 `OPS` 做法）。
+#[derive(Clone, Copy)]
 struct OverlayFatal {
     /// 全屏穿透层（非独立面板窗）：panic 时要先放开宿主的命中矩形
     click_through: bool,
+    /// 画悬浮层致命行（[`overlay_line`]）
+    paint: fn(&I18n, FatalKind, &str),
+    /// 放开命中矩形（[`release_click_through`]）
+    release: fn(),
 }
 
 thread_local! {
@@ -349,7 +354,20 @@ fn paint_banner(text: &str, dismiss_label: &str, reload_label: Option<&str>) {
 /// 悬浮层壳挂载前登记（`overlay::page` 开头调一次）：之后的致命错误走 `#overlay-fatal` 一行。
 /// `click_through` = 全屏穿透层（独立面板窗为 false：不走穿透，panic 时不发空矩形）。
 pub fn set_overlay_host(click_through: bool) {
-    let _set = OVERLAY.try_with(|o| o.set(Some(OverlayFatal { click_through })));
+    let mode = OverlayFatal {
+        click_through,
+        paint: overlay_line,
+        release: release_click_through,
+    };
+    let _set = OVERLAY.try_with(|o| o.set(Some(mode)));
+}
+
+/// 悬浮层致命行：文案（[`overlay_fatal_text`]）+ 落 DOM，运行期错误 8 s 收起（审计 a #7）。
+fn overlay_line(dict: &I18n, kind: FatalKind, detail: &str) {
+    paint_overlay_line(
+        &overlay_fatal_text(dict, kind, detail),
+        overlay_auto_hide(kind),
+    );
 }
 
 fn overlay_mode() -> Option<OverlayFatal> {
@@ -443,10 +461,9 @@ fn raise(kind: FatalKind, detail: &str, log: &str) {
     }
     report(&log_text(kind, log));
     let dict = dict_snapshot();
-    if overlay_mode().is_some() {
+    if let Some(mode) = overlay_mode() {
         // 悬浮层（审计 a #7）：左上一行、穿透、不造按钮；运行期错误 8 s 收起
-        let text = overlay_fatal_text(&dict, kind, &error_text(detail, DETAIL_MAX_CHARS));
-        paint_overlay_line(&text, overlay_auto_hide(kind));
+        (mode.paint)(&dict, kind, &error_text(detail, DETAIL_MAX_CHARS));
         return;
     }
     let mut text = banner_text(&dict, kind, &error_text(detail, DETAIL_MAX_CHARS));
@@ -522,8 +539,8 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
         return;
     }
     // 全屏穿透层（审计 a #8）：trap 后命中矩形不再上报——先报一条空矩形让宿主整窗穿透，再画提示
-    if overlay_mode().is_some_and(|m| m.click_through) {
-        release_click_through();
+    if let Some(mode) = overlay_mode().filter(|m| m.click_through) {
+        (mode.release)();
     }
     let detail = panic_message(info.payload());
     raise(FatalKind::Panic, &detail, &info.to_string());
@@ -720,13 +737,17 @@ mod tests {
     #[test]
     fn overlay_mode_paints_ts_overlay_line() {
         let raise = fn_body("raise");
-        let branch = raise.find("overlay_mode().is_some()");
+        let branch = raise.find("(mode.paint)(");
         let banner = raise.find("paint_banner(");
         assert!(
             matches!((branch, banner), (Some(b), Some(p)) if b < p),
             "悬浮层分支须在通栏横幅之前 return"
         );
         assert_eq!(OVERLAY_FATAL_ID, "overlay-fatal");
+        let host = fn_body("set_overlay_host");
+        assert!(host.contains("paint: overlay_line"));
+        let line = fn_body("overlay_line");
+        assert!(line.contains("overlay_fatal_text(") && line.contains("overlay_auto_hide(kind)"));
         let paint = fn_body("paint_overlay_line");
         for needle in [
             "OVERLAY_FATAL_ID",
@@ -746,13 +767,14 @@ mod tests {
     #[test]
     fn panic_releases_click_through_before_painting() {
         let hook = fn_body("on_panic");
-        let release = hook.find("release_click_through()");
+        let release = hook.find("(mode.release)()");
         let paint = hook.find("raise(FatalKind::Panic");
         assert!(
             matches!((release, paint), (Some(r), Some(p)) if r < p),
             "先放开命中矩形再画提示"
         );
         assert!(hook.contains("m.click_through"), "独立面板窗不发");
+        assert!(fn_body("set_overlay_host").contains("release: release_click_through"));
         let body = fn_body("release_click_through");
         for needle in [
             "invoke_detached(\"overlay-set-ignore\"",
