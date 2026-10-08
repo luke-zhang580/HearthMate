@@ -12,6 +12,11 @@ import { execFileSync } from 'node:child_process';
  *   Cargo.lock 同步（依赖变了没重新生成即红）、不含 SPDX 模板占位（IR-G3-04）。这里不调 cargo
  *   （ci.yml 的 TS 作业没有 Rust 工具链），「只改特性、锁不变」那一层由 rust.yml 的
  *   `node scripts/gen-third-party-notices.mjs --check` 按 Windows 依赖闭包核对（IR-G3-05）。
+ * - 主窗（r13 w3-switch）：tauri.conf.json 主窗 url 只能是 WASM 主窗 `index.html` 或 TS 主窗
+ *   `renderer/index.html`；hm-ui 主窗页源码 CSP 只比 TS 页多 script-src 的 `'wasm-unsafe-eval'`，装配后
+ *   （`tauriCsp`）与 tauri.conf.json 的 csp 逐字相同；主窗是 WASM 时核 hm-ui 产物（`crates/hm-ui/dist`，先
+ *   `npm run build:ui`）：引导脚本 / 胶水 JS / wasm（文件头 `\0asm`）/ 预载在位、无内联脚本、CSP 与源码一致、
+ *   样式表 / 图标 / 内置纹理 `assets/skins/texture-1.jpg` 在位。
  *
  * 2026-09-22：Electron 主进程归档到 archive/electron-ts 后，打包面（E-02）与打包布局（E-14）
  * 两节随 electron-builder 配置一并删除——Tauri 的出包与装卸验证在 .github/workflows/rust.yml
@@ -24,6 +29,19 @@ import { fileURLToPath } from 'node:url';
 import { readVersionSources, versionMismatches } from './check-versions.mjs';
 import { noticesProblems, THIRD_PARTY_NOTICES } from './gen-third-party-notices.mjs';
 import { forbiddenBundlePaths } from './lib/bundleGuard.mjs';
+import {
+  HM_UI_DIST,
+  HM_UI_INDEX_SRC,
+  MAIN_PAGES,
+  cspAddToken,
+  cspOf,
+  distRelOf,
+  hmUiEntryRefs,
+  hmUiPageProblems,
+  mainBuildOf,
+  mainWindowUrl,
+} from './lib/mainWindow.mjs';
+import { tauriCsp } from './stage-tauri-frontend.mjs';
 import {
   BUILD_TREES,
   expectedProducts,
@@ -326,4 +344,54 @@ for (const [htmlRel, entry] of Object.entries(HTML_ENTRY)) {
   );
 }
 
-console.log('production build manifest verified');
+/* ---------- 主窗（r13 w3-switch）：开关取值、三份 CSP 同源、WASM 主窗时核 hm-ui 产物 ---------- */
+// 开关 = tauri.conf.json 主窗 url（scripts/lib/mainWindow.mjs）；认不出的取值直接抛
+const mainBuild = mainBuildOf(mainWindowUrl(tauriConf));
+{
+  const read = (relativePath) => readFileSync(path.join(projectRoot, relativePath), 'utf8');
+  const tsCsp = cspOf(read('src/renderer/index.html'));
+  const uiCsp = cspOf(read(HM_UI_INDEX_SRC));
+  assert.ok(tsCsp && uiCsp, `src/renderer/index.html 与 ${HM_UI_INDEX_SRC} 都要有 CSP meta`);
+  // 页面 meta 与宿主响应头取交集：hm-ui 页只许比 TS 页多 WebAssembly 编译这一项，其余一律不放宽
+  assert.equal(
+    uiCsp,
+    cspAddToken(tsCsp, 'script-src', "'wasm-unsafe-eval'"),
+    `${HM_UI_INDEX_SRC} 的 CSP 只能比 TS 页多 script-src 的 'wasm-unsafe-eval'`,
+  );
+  assert.equal(
+    tauriConf.app?.security?.csp,
+    tauriCsp(uiCsp),
+    'tauri.conf.json 的 app.security.csp 必须等于 hm-ui 主窗页 CSP 装配后（stageHtml）的样子',
+  );
+  if (mainBuild === 'wasm') {
+    const dist = path.join(projectRoot, HM_UI_DIST);
+    const index = path.join(dist, MAIN_PAGES.wasm);
+    assert.ok(
+      existsSync(index),
+      `主窗是 WASM（tauri.conf.json 主窗 url = ${MAIN_PAGES.wasm}），缺 ${HM_UI_DIST}/${MAIN_PAGES.wasm}——` +
+        '先跑 npm run build:ui',
+    );
+    const html = readFileSync(index, 'utf8');
+    const problems = hmUiPageProblems({
+      html,
+      exists: (relativePath) => existsSync(path.join(dist, relativePath)),
+      expectCsp: uiCsp,
+    });
+    assert.deepEqual(problems, [], `hm-ui 产物自检（${HM_UI_DIST}）:\n  ${problems.join('\n  ')}`);
+    // 文件头是 wasm（不是 404 页 / 空文件）；胶水 JS 是 wasm-bindgen 的 ESM（有缺省导出的 init）
+    const refs = hmUiEntryRefs(html);
+    const wasm = readFileSync(path.join(dist, distRelOf(refs.boot.wasm)));
+    assert.deepEqual(
+      [...wasm.subarray(0, 4)],
+      [0x00, 0x61, 0x73, 0x6d],
+      `${refs.boot.wasm} 不是 WebAssembly 模块（文件头应为 \\0asm）`,
+    );
+    assert.match(
+      readFileSync(path.join(dist, distRelOf(refs.boot.js)), 'utf8'),
+      /\bexport\s*\{[^}]*\bas default\b/,
+      `${refs.boot.js} 不像 wasm-bindgen（--target web）的胶水 JS（缺缺省导出的 init）`,
+    );
+  }
+}
+
+console.log(`production build manifest verified（主窗 ${mainBuild === 'wasm' ? 'WASM' : 'TS'}）`);

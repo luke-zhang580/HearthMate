@@ -1090,6 +1090,37 @@ test('装配：publishStage 覆盖入口并清理残骸，不要求先删除 liv
   }
 });
 
+test('r13 w3-switch：根 index.html（WASM 主窗页）随入口 HTML 最后发布；切回 TS 主窗时 live 里的旧页与 hm-ui 产物被清掉', async () => {
+  const { publishStage } = await loadScript<StageModule>('scripts/stage-tauri-frontend.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-stage-'));
+  try {
+    const next = path.join(root, 'next');
+    const live = path.join(root, 'live');
+    const wasm = 'hm-ui-0123456789abcdef_bg.wasm';
+    fs.mkdirSync(path.join(next, 'renderer'), { recursive: true });
+    fs.writeFileSync(path.join(next, 'renderer', 'index.html'), 'ts-index');
+    fs.writeFileSync(path.join(next, 'renderer', 'overlay.html'), 'ts-overlay');
+    fs.writeFileSync(path.join(next, 'index.html'), 'wasm-index');
+    fs.writeFileSync(path.join(next, wasm), 'wasm');
+    publishStage(next, live);
+    assert.equal(fs.readFileSync(path.join(live, 'index.html'), 'utf8'), 'wasm-index');
+    assert.equal(fs.readFileSync(path.join(live, wasm), 'utf8'), 'wasm');
+    assert.equal(
+      fs.readFileSync(path.join(live, 'renderer', 'overlay.html'), 'utf8'),
+      'ts-overlay',
+    );
+    // 回退（主窗 url 改回 renderer/index.html）：装配不再产出根页与 hm-ui 产物
+    fs.rmSync(path.join(next, 'index.html'));
+    fs.rmSync(path.join(next, wasm));
+    publishStage(next, live);
+    assert.equal(fs.existsSync(path.join(live, 'index.html')), false, '旧的 WASM 主窗页没清掉');
+    assert.equal(fs.existsSync(path.join(live, wasm)), false, '旧的 hm-ui 产物没清掉');
+    assert.equal(fs.readFileSync(path.join(live, 'renderer', 'index.html'), 'utf8'), 'ts-index');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('装配：CSP 追加 IPC 与资产来源且幂等；缺 CSP meta 的 HTML 直接失败', async () => {
   const { tauriCsp, stageHtml } = await loadScript<StageModule>('scripts/stage-tauri-frontend.mjs');
   const out = tauriCsp("default-src 'self'; img-src 'self' card-art: data:; script-src 'self'");
@@ -1142,7 +1173,7 @@ test('D2-26：「底图示例」的 asset:texture-1.jpg 随包附带，并映射
 
 /* ═══════════════ CSP（D1-19） ═══════════════ */
 
-test('D1-19：两份 HTML 零内联 style=""、style-src 去掉 \'unsafe-inline\'；tauri.conf.json 写同一份装配后的 CSP 作纵深', async () => {
+test('D1-19：两份 HTML 零内联 style=""、style-src 去掉 \'unsafe-inline\'；tauri.conf.json 写装配后的 CSP 作纵深（r13 起跟 WASM 主窗页）', async () => {
   const { tauriCsp } = await loadScript<StageModule>('scripts/stage-tauri-frontend.mjs');
   const metas: string[] = [];
   for (const host of ['index', 'overlay']) {
@@ -1161,14 +1192,40 @@ test('D1-19：两份 HTML 零内联 style=""、style-src 去掉 \'unsafe-inline\
     metas.push(csp);
   }
   assert.equal(metas[0], metas[1], '两个宿主的 CSP 应当同一份');
+  // r13 w3-switch：主窗切到 WASM（hm-ui）。它的主窗页 meta 只比 TS 页多 script-src 的 'wasm-unsafe-eval'
+  //（WebAssembly 编译所需；页面无内联脚本，其余一律不放宽）
+  const uiHtml = fs.readFileSync(path.join(ROOT, 'crates/hm-ui/index.html'), 'utf8');
+  const uiCsp = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(uiHtml)?.[1];
+  assert.ok(uiCsp, 'crates/hm-ui/index.html 缺 CSP meta');
+  assert.equal(
+    uiCsp,
+    metas[0]!.replace("script-src 'self';", "script-src 'self' 'wasm-unsafe-eval';"),
+    'hm-ui 主窗页的 CSP 只能比 TS 页多 script-src 的 wasm-unsafe-eval',
+  );
   const conf = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'crates/hm-app/tauri.conf.json'), 'utf8'),
   ) as {
-    app: { security: { csp: unknown } };
+    app: { security: { csp: string } };
   };
+  const csp = conf.app.security.csp;
   assert.equal(
-    conf.app.security.csp,
-    tauriCsp(metas[0]!),
-    'tauri.conf.json 的 csp 应等于装配后的 meta（宿主注入响应头作纵深，meta 仍保留）',
+    csp,
+    tauriCsp(uiCsp),
+    'tauri.conf.json 的 csp 应等于 hm-ui 主窗页装配后的 meta（宿主注入响应头作纵深，meta 仍保留；stage 构建期逐字比对）',
   );
+  for (const part of csp.split(';')) {
+    const [name, ...tokens] = part.trim().split(/\s+/);
+    assert.ok(
+      !tokens.includes("'unsafe-eval'") && !tokens.includes("'unsafe-inline'"),
+      `${name} 放行了 unsafe-eval / unsafe-inline`,
+    );
+    if (name !== 'script-src')
+      assert.ok(
+        !tokens.includes("'wasm-unsafe-eval'"),
+        `wasm-unsafe-eval 只许出现在 script-src（${name}）`,
+      );
+  }
+  assert.match(csp, /(^|; )script-src 'self' 'wasm-unsafe-eval' /);
+  // TS 两页装配后 = 宿主 CSP 去掉 'wasm-unsafe-eval'：页面 meta 与响应头取交集，TS 页上 wasm 照旧编译不了
+  assert.equal(tauriCsp(metas[0]!), csp.replace(" 'wasm-unsafe-eval'", ''));
 });

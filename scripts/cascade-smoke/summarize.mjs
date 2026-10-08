@@ -53,18 +53,27 @@ if (!results) {
     `::error title=cascade-smoke::套件没跑完，没读到 summary.json（${annot(loadError)}）`,
   );
 } else {
-  const bad = results.filter((r) => !r.pass);
+  // r13 w3-switch：`skip` 的条目（WASM 设置页缺宿主元数据夹具）不算失败，单列 SKIP
+  const bad = results.filter((r) => !r.pass && !r.skip);
+  const skipped = results.filter((r) => r.skip);
+  const ran = results.length - skipped.length;
   failed = bad.length;
+  const main = results.find((r) => r.main)?.main;
   lines.push(
+    `主窗：${main ? cell(main) : '未知'}${skipped.length ? `；${skipped.length} 条 SKIP（见表）` : ''}`,
+    '',
     bad.length
-      ? `**${bad.length} / ${results.length} 条 FAIL**（「Run cascade smoke」步骤结论：${RUN_OUTCOME || '未知'}）`
-      : `全部 ${results.length} 条 PASS`,
+      ? `**${bad.length} / ${ran} 条 FAIL**（「Run cascade smoke」步骤结论：${RUN_OUTCOME || '未知'}）`
+      : `已跑的 ${ran} 条全部 PASS`,
     '',
     '| 结果 | 条目 | 说明 |',
     '| --- | --- | --- |',
   );
-  for (const r of results)
-    lines.push(`| ${r.pass ? 'PASS' : '**FAIL**'} | ${cell(r.id)} | ${cell(r.title)} |`);
+  for (const r of results) {
+    const mark = r.pass ? 'PASS' : r.skip ? 'SKIP' : '**FAIL**';
+    const why = r.skip && r.detail?.reason ? `（SKIP：${r.detail.reason}）` : '';
+    lines.push(`| ${mark} | ${cell(r.id)} | ${cell(r.title)}${cell(why)} |`);
+  }
   for (const r of bad) {
     lines.push(
       '',

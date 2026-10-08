@@ -40,7 +40,8 @@ jobs:
   test:
     name: Windows 单测、前端构建与侧车产物
     runs-on: windows-latest
-    timeout-minutes: 30
+    # r13 w3-switch：npm run build 要 hm-ui 产物，多了源码装 trunk（rust-cache 命中后跳过）与 hm-ui debug 构建——30 → 60
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -54,12 +55,11 @@ jobs:
       # 保留这一步作阻塞门禁，防止有人把运行时依赖加回 dependencies。
       - run: npm audit --omit=dev
       - run: npm test
-      - run: npm run build
-      # crates/hm-memory：应用本体按 lib 进程内调用（REVIEW §3.1），这里单独跑它的单测，并按 msvc 目标
-      # 出外部工具用的 HmReader.exe——Win32 分支只有 Windows 能真编真跑。
       # 工具链与 rust.yml 同一种装法（A3 未覆盖提示）：EN-10 起版本只在 rust-toolchain.toml 写一处，原先这里
       # 只 `rustup target add`，工具链本身靠 rustup 对 toolchain 文件的自动安装，行为随 runner 镜像的 rustup
       # 版本而定（1.28.0 关掉过自动安装）。现在读出版本显式装上；host 即 msvc，targets 写明，不回落 gnu。
+      # r13 w3-switch：主窗是 WASM，npm run build 末段的 verify / stage 要 hm-ui 产物，所以工具链挪到它前面并加
+      # wasm32 目标（原先只在侧车两步前装）。
       - name: Read pinned toolchain
         id: toolchain
         shell: bash
@@ -67,7 +67,29 @@ jobs:
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
-          targets: x86_64-pc-windows-msvc
+          targets: x86_64-pc-windows-msvc, wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          # 只缓存 hm-ui（独立工作区）与 trunk：侧车两步照旧冷编（体量小）
+          workspaces: 'crates/hm-ui -> target'
+          # trunk 的工具缓存（%LOCALAPPDATA%\trunkrs\trunk\cache）：wasm-bindgen-cli 0.2.128 / binaryen version_123
+          cache-directories: ~/AppData/Local/trunkrs/trunk/cache
+          cache-on-failure: true
+      # trunk 钉 0.21.14（Trunk.toml 的 trunk-version >=0.21.14 实际所用版本），装进 ~/.cargo/bin、由 rust-cache 缓存
+      - name: Install trunk
+        shell: bash
+        run: |
+          if trunk --version 2>/dev/null | grep -qx 'trunk 0.21.14'; then
+            echo "trunk 0.21.14 已在缓存里"
+          else
+            cargo install trunk --version 0.21.14 --locked
+          fi
+      # 本工作流只核前端构建与装配自检，hm-ui 用 trunk 的 debug 档（--dev）；release 档在 rust.yml 的 windows 出包作业
+      - name: Build hm-ui (main window, trunk debug)
+        run: npm run build:ui -- --dev
+      - run: npm run build
+      # crates/hm-memory：应用本体按 lib 进程内调用（REVIEW §3.1），这里单独跑它的单测，并按 msvc 目标
+      # 出外部工具用的 HmReader.exe——Win32 分支只有 Windows 能真编真跑。
       - name: Sidecar unit tests
         run: cargo test --locked -p hm-memory --manifest-path crates/hm-memory/Cargo.toml
       - run: npm run build:sidecar
