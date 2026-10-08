@@ -84,13 +84,23 @@ beforeDevCommand 会按 debug 档重出一遍 hm-ui）。
 后编 hm-app）。各环节自动跟着走（`scripts/lib/mainWindow.mjs`）：
 
 - `npm run build:ui` 打印「主窗是 TS，跳过」并退出 0（不需要 trunk / wasm32）；
+- `node scripts/check-ui-size.mjs` / `cargo xtask ui-size`（`rust.yml` windows 作业的「hm-ui size budget」步骤）校验完预算
+  文件即打印「主窗是 TS …体积门禁跳过」并退出 0，不量体积（`--force` 照量，配合 `build:ui --force`）；
 - `stage:tauri` 不装配 hm-ui，产物与切换前相同；上一次装配留在 `dist/tauri` 根的 hm-ui 文件由清残骸步骤删掉；
 - `verify-production-build` 不再核 hm-ui 产物（CSP 同源的源码级核对照旧）；
 - `build.rs` 的 `main_entry` 认出 TS 主窗，核 `dist/tauri/renderer/index.html`；
 - cascade-smoke 缺省开 TS 主窗。
 
-不需要动的：宿主 CSP 里的 `'wasm-unsafe-eval'`（TS 页的 meta 不带它，取交集后不生效）、CI 里的 wasm32 / trunk 步骤
-（`build:ui` 自己跳过，只是多装了工具）、`beforeBuildCommand`。再切回 WASM 时把这一行改回 `"url": "index.html"`。
+不需要动的：宿主 CSP 里的 `'wasm-unsafe-eval'`（TS 页的 meta 不带它，取交集后不生效）、CI 工作流（wasm32 / trunk 照装，
+只是多装了工具；`build:ui` 与体积步骤自己跳过）、`beforeBuildCommand`。再切回 WASM 时把这一行改回 `"url": "index.html"`。
+
+**「只改一行」的前提**：凡读 hm-ui 产物（`crates/hm-ui/dist`）的脚本 / CI 步骤都先经 `scripts/lib/mainWindow.mjs`（xtask 侧
+`xtask/src/main_window.rs`）判开关。r13 首版不满足：r13-size-ratchet 在 w3-switch 之后往 `rust.yml` windows 作业加的体积
+步骤无条件跑 `check-ui-size`，回退后 `build:ui` 跳过 → 产物目录不存在 → 退出 1 → windows 作业红 → `release.yml` 的 ci-gate
+（要求该作业绿）拦发版，CI 也出不了 TS 对照安装包；本地门禁用 `build:ui --force` 构建，盖住了这一点（R13-X1）。修后脚本
+自己跟开关走，`src/test/uiSizeBudget.test.ts` 与 `xtask` 的 `ts_main_window_skips_and_exits_zero` 锁「主窗为 TS 时跳过且退出
+0」；本地回退演练（改 url → `build:ui` → `check-ui-size` → `npm run build`，再改回重跑）三步不红，日志在编排机
+`/data/build/hm-verify-r13/rollback-drill/`。以后新加读 hm-ui 产物的步骤同样要判开关。
 
 单测接受两种取值（`src/test/mainWindowSwitch.test.ts`、`windows.rs`），回退不必同时改测试。
 
