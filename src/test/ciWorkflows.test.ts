@@ -228,6 +228,22 @@ test('r13 w3-switch：先装配 dist/tauri 的作业都装 wasm32 目标与钉�
   );
 });
 
+test('R12-X1：rust.yml 的 windows 作业在 release 档 build:ui 之后跑 hm-ui 体积门禁（Git Bash 的 GNU gzip）', () => {
+  const steps = stepBlocks(jobBlocks(read('.github/workflows/rust.yml')).get('windows') ?? '');
+  // release 档：`npm run build:ui` 后面不带 `-- --dev`（debug 档不代表体积）
+  const build = steps.findIndex((b) => /\n\s+run: npm run build:ui[ \t]*(\n|$)/.test(b));
+  const size = steps.findIndex((b) =>
+    /\n\s+run: node scripts\/check-ui-size\.mjs[ \t]*(\n|$)/.test(b),
+  );
+  assert.ok(build >= 0, 'windows 作业没有 release 档的 npm run build:ui');
+  assert.ok(size > build, 'hm-ui 体积门禁要跑在 release 档 build:ui 之后');
+  assert.match(
+    steps[size]!,
+    /\n\s+shell: bash\n/,
+    '量法是 GNU gzip -9 -n：Windows runner 上走 Git Bash',
+  );
+});
+
 test('E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml 全部作业已绿，清单与作业名同步', () => {
   const release = read('.github/workflows/release.yml');
   const jobs = jobBlocks(release);

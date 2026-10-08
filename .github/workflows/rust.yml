@@ -302,6 +302,13 @@ jobs:
           fi
       - name: Build hm-ui (main window, release)
         run: npm run build:ui
+      # R12-X1：hm-ui 两包体积门禁——上限 / 量法 / 棘轮都在 crates/hm-ui/size-budget.json（与编排者 ui-gate、
+      # cargo xtask ui-size 同一份）。挑本作业：CI 里只有它（与 release.yml）出 release 档 hm-ui，debug 档不代表体积；
+      # 上一步经 build:ui 构建（release 档带 --remap-path-prefix），wasm 里残留构建机路径时脚本直接红。
+      # 量法是 GNU gzip -9 -n 的输出字节数：Windows runner 用 Git Bash 自带的 GNU gzip，所以走 bash。
+      - name: hm-ui size budget
+        shell: bash
+        run: node scripts/check-ui-size.mjs
       # 同 linux 作业：`cargo test` 会编 hm-app，而 `generate_context!` 编译期就要
       # frontendDist（dist/tauri）存在，所以先把前端产物装配出来
       - name: Build renderer (frontendDist)
