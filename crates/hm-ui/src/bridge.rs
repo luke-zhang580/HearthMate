@@ -968,12 +968,12 @@ mod tests {
     /// 成败、变体、报错文本与它逐例相同（输入形状同 hm-contract `ipc_reply_deserialize_matches_derived_untagged`）。
     #[test]
     fn ipc_reply_from_tree_matches_the_contract_impl() {
-        use serde::Deserialize;
-
         fn same<T>(input: &str)
         where
             T: DeserializeOwned + PartialEq + fmt::Debug,
         {
+            use serde::Deserialize;
+
             let tree: Value = serde_json::from_str(input).expect("合法 JSON");
             let ours = ipc_reply_from_tree::<T>(&tree).map_err(str::to_owned);
             let theirs = IpcReply::<T>::deserialize(&tree).map_err(|e| e.to_string());
