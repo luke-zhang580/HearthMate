@@ -22,11 +22,11 @@ use hm_contract::bg_panel::BgPanelVM;
 use hm_contract::deck_panel::DeckPanelVM;
 use hm_contract::opp_panel::OppPanelVM;
 use hm_contract::overlay::{overlay_fold_family, OverlayVM, OVERLAY_FOLD_KEYS};
-use hm_contract::types::{BgPoolVM, BoardVM, DiscoverVM, EffectsVM, GraveVM, SecretVM, UiMode};
+use hm_contract::types::{BgPoolVM, DiscoverVM, EffectsVM, GraveVM, SecretVM, UiMode};
 use leptos::prelude::*;
 
 use super::frame::{
-    CountersLite, OverlayState, OvlBg, OvlDeck, OvlGame, OvlHs, OvlOpp, OvlSettings,
+    CountersLite, OverlayState, OvlBg, OvlBoard, OvlDeck, OvlGame, OvlHs, OvlOpp, OvlSettings,
 };
 use crate::components::card_row::{CardRow, CardRowData, CardRowStyle};
 use crate::i18n::Tr;
@@ -96,7 +96,7 @@ pub(crate) struct OverlayFrame {
     pub game: Memo<Option<OvlGame>>,
     pub secrets: Memo<Option<SecretVM>>,
     pub grave: Memo<Option<GraveVM>>,
-    pub board: Memo<Option<BoardVM>>,
+    pub board: Memo<Option<OvlBoard>>,
     pub counters: Memo<Option<CountersLite>>,
     pub effects: Memo<Option<EffectsVM>>,
     pub discover: Memo<Option<DiscoverVM>>,

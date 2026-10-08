@@ -5,12 +5,12 @@
 
 use hm_contract::opp_panel::BoardKeywordMark;
 use hm_contract::overlay::OverlayFoldKey;
-use hm_contract::types::BoardMinionVM;
 use leptos::prelude::*;
 
 use super::{fold_block, non_empty, row_class, rows_shape, swap_block, HudRowData, Side};
 use crate::i18n::Tr;
 use crate::overlay::ctx::use_overlay;
+use crate::overlay::frame::OvlBoardMinion as BoardMinionVM;
 
 fn fold_key(side: Side) -> &'static str {
     match side {

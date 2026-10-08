@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use hm_contract::bg_panel::{BgHeroRowVM, BgKvTipVM, BgPanelVM, BgSubChipKind};
 use hm_contract::overlay::OverlayVM;
-use hm_contract::types::{BgBoardCardVM, BgHeroVM, UiText};
+use hm_contract::types::{BgBoardCardVM, UiText};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -41,7 +41,7 @@ use super::tip;
 use super::tools::{PanelToolPops, PanelTools};
 use crate::components::card_row::CardRowData;
 use crate::i18n::Tr;
-use crate::overlay::frame::OvlBg as BgVM;
+use crate::overlay::frame::{OvlBg as BgVM, OvlBgHero as BgHeroVM};
 
 /// 英雄行移出后交手阵容的宽限（TS `overlayBg/main.ts` 的 150 ms `.linger`）。
 const LINGER: Duration = Duration::from_millis(150);

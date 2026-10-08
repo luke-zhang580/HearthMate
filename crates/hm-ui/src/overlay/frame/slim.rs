@@ -4,8 +4,10 @@
 //! 口径与契约 `hm_contract::types::{AppSettings, HsVM, GameVM, OppVM, DeckVM, BgVM}` 逐字段相同：字段名（`camelCase`）、
 //! 类型、serde 属性照抄；`Option` 缺键取 `None`，非 `Option` 照旧必填（缺键 / 类型不对即整帧解不出、退回合帧闸门，与契约
 //! 一样）。帧里其余的键由 serde 按未知字段跳过（`&Value` 上是 O(1) 的 `visit_unit`，不解码、不分配），那些字段的反序列化、
-//! `Clone` / `PartialEq`（子树记忆 `ctx::subtree` 要用）与析构代码不再链进悬浮层包。`hs` 里再收两层：`memReader` 只取
-//! 悬停卡、`hsWindow` 只看有无（[`OvlMemReader`] / [`OvlHsWindow`]）。
+//! `Clone` / `PartialEq`（子树记忆 `ctx::subtree` 要用）与析构代码不再链进悬浮层包。再往里收的几层：`hs.memReader` 只取
+//! 悬停卡、`hs.hsWindow` 只看有无、`hs.arenaOffer` / `arenaRedraft` 只读卡表且卡只留候选 / 重抽行用到的字段、
+//! `bg.heroes[]` 与 `board`（随从入场序）同理（[`OvlMemReader`] / [`OvlHsWindow`] / [`OvlOfferCard`] / [`OvlRedraftCard`] /
+//! [`OvlBgHero`] / [`OvlBoard`] / [`OvlBoardMinion`]）；`board` 是第七个换类型的顶层子树。
 //!
 //! 与契约的唯一差别同一级投影：这些子树里悬浮层不读的字段坏了，以前整帧拒收，现在照收（宿主序列化的是同一份契约，
 //! 不会产出这种帧）。不派生 `Serialize`（产品代码不序列化整帧；单测要按线上名逐字段核对，才在 `cfg(test)` 下派生，
@@ -21,11 +23,12 @@
 //! 传进面板函数（类型不同，编不过）。
 
 use hm_contract::deck_panel::MetaNotesVM;
+use hm_contract::opp_panel::BoardKeywordMark;
 use hm_contract::types::{
-    AppSettings, ArenaOfferVM, ArenaPackageHintVM, ArenaRedraftVM, BgBoardSnapVM, BgCardRefVM,
-    BgDuoBoardsVM, BgHeroVM, CardVM, CoinPlay, CreatedCardVM, DeckKnownCardVM, DeckRecord,
-    DeckRunes, OppCardVM, OppGuessCardVM, OppHandCardVM, OppSummonedVM, OverlayPixelPos,
-    OverlayRatioPos, OverlaySize, OwnHandCardVM, SideboardGroupVM, UiMode,
+    AppSettings, ArenaPackageHintVM, BgBoardCardVM, BgBoardSnapVM, BgCardRefVM, BgDuoBoardsVM,
+    CardVM, CoinPlay, CreatedCardVM, DeckKnownCardVM, DeckRecord, DeckRunes, OppCardVM,
+    OppGuessCardVM, OppHandCardVM, OppSummonedVM, OverlayPixelPos, OverlayRatioPos, OverlaySize,
+    OwnHandCardVM, SideboardGroupVM, UiMode, WrTone,
 };
 use serde::Deserialize;
 
@@ -138,10 +141,10 @@ pub struct OvlHs {
     pub mem_reader: Option<OvlMemReader>,
     /// 有无炉石窗口矩形：`stage/hand_markers`
     pub hs_window: Option<OvlHsWindow>,
-    /// 独立竞技场窗三选一候选卡表：`arena/list`
-    pub arena_offer: Option<ArenaOfferVM>,
-    /// 独立竞技场窗重抽参考卡表：`arena/list`
-    pub arena_redraft: Option<ArenaRedraftVM>,
+    /// 独立竞技场窗三选一候选卡表：`arena/list`（只读 `cards`，见 [`OvlArenaOffer`]）
+    pub arena_offer: Option<OvlArenaOffer>,
+    /// 独立竞技场窗重抽参考卡表：`arena/list`（只读 `cards`，见 [`OvlArenaRedraft`]）
+    pub arena_redraft: Option<OvlArenaRedraft>,
 }
 
 /// `hs.memReader` 的悬浮层精简结构（契约 `MemReaderVM` 只取悬停卡）。
@@ -279,8 +282,8 @@ pub struct OvlDeck {
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "camelCase")]
 pub struct OvlBg {
-    /// 英雄表：`bg`
-    pub heroes: Vec<BgHeroVM>,
+    /// 英雄表：`bg`、`bg/heroes`（见 [`OvlBgHero`]）
+    pub heroes: Vec<OvlBgHero>,
     /// 畸变：`bg/env`
     pub anomaly: Option<BgCardRefVM>,
     /// 我方饰品：`bg/env`
@@ -291,4 +294,91 @@ pub struct OvlBg {
     pub my_combat_board: Option<BgBoardSnapVM>,
     /// 双打两队盘面：`bg/combat`
     pub duo_boards: Option<BgDuoBoardsVM>,
+}
+
+/// `hs.arenaOffer` 的悬浮层精简结构：独立竞技场窗只读三选一候选卡表（`arena/list`）。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct OvlArenaOffer {
+    pub cards: Vec<OvlOfferCard>,
+}
+
+/// `hs.arenaOffer.cards[]` 的悬浮层精简结构（契约 `ArenaOfferCard` 29 个字段里的 9 个；`arena/list` 的候选行）。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct OvlOfferCard {
+    pub card_id: String,
+    pub name: String,
+    pub cost: i64,
+    pub rarity: Option<String>,
+    pub wr: Option<f64>,
+    pub wr_tone: Option<WrTone>,
+    pub low_data: Option<bool>,
+    pub recommended: Option<bool>,
+    pub is_package_card: Option<bool>,
+}
+
+/// `hs.arenaRedraft` 的悬浮层精简结构：独立竞技场窗只读重抽参考卡表（`arena/list`）。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct OvlArenaRedraft {
+    pub cards: Vec<OvlRedraftCard>,
+}
+
+/// `hs.arenaRedraft.cards[]` 的悬浮层精简结构（契约 `ArenaRedraftCardVM` 11 个字段里的 5 个；`arena/list` 的重抽行）。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct OvlRedraftCard {
+    pub card_id: String,
+    pub name: String,
+    pub cost: i64,
+    pub low_data: Option<bool>,
+    pub replace_count: Option<i64>,
+}
+
+/// `bg.heroes[]` 的悬浮层精简结构（契约 `BgHeroVM` 线上 15 个字段里的 9 个；英雄行 / 盘面提示读宿主 `BgPanelVM`
+/// 之外的这几项：`bg`、`bg/heroes`）。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct OvlBgHero {
+    pub hero_card_id: String,
+    pub name: String,
+    pub tech_level: Option<i64>,
+    pub place: Option<i64>,
+    pub is_mine: Option<bool>,
+    pub is_next_opponent: Option<bool>,
+    pub last_board: Option<Vec<BgBoardCardVM>>,
+    pub boards: Option<Vec<BgBoardSnapVM>>,
+    pub is_teammate: Option<bool>,
+}
+
+/// `board` 的悬浮层精简结构（随从入场序：`hud/play_order`）。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct OvlBoard {
+    pub mine: Vec<OvlBoardMinion>,
+    pub opp: Vec<OvlBoardMinion>,
+}
+
+/// `board.mine[]` / `board.opp[]` 的悬浮层精简结构（契约 `BoardMinionVM` 21 个字段里的 7 个；关键词角标读宿主
+/// 算好的 `marks`、身材读 `atkHp`，逐项布尔不读：`hud/play_order`）。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct OvlBoardMinion {
+    pub card_id: String,
+    pub name: String,
+    pub cost: i64,
+    pub play_index: i64,
+    pub titan_used: Option<i64>,
+    #[serde(default)]
+    pub marks: Option<Vec<BoardKeywordMark>>,
+    #[serde(default)]
+    pub atk_hp: Option<String>,
 }

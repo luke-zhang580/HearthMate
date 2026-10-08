@@ -15,7 +15,7 @@ use hm_contract::arena_draft::{
     ArenaDraftListKind, ArenaDraftListVM, ArenaDraftRedraftRowVM, ArenaDraftRedraftVM,
     ArenaDraftRowVM,
 };
-use hm_contract::types::{ArenaOfferCard, ArenaRedraftCardVM, WrTone};
+use hm_contract::types::WrTone;
 use leptos::prelude::*;
 
 use super::{text, text_opt};
@@ -23,6 +23,7 @@ use crate::components::card_art_tile_css;
 use crate::i18n::Tr;
 use crate::overlay::ctx::{panel_root_class, use_overlay, PanelName};
 use crate::overlay::frame::OvlHs as HsVM;
+use crate::overlay::frame::{OvlOfferCard as ArenaOfferCard, OvlRedraftCard as ArenaRedraftCardVM};
 use crate::overlay::layout::bind_panel;
 
 /* ───────────────────────── 模型（纯函数，原生单测） ───────────────────────── */
@@ -812,15 +813,13 @@ mod tests {
     /// Memo 不通知、不重算整张 ListModel；卡表本身变了投影跟着变。缺 `hs` / 缺卡表时为空表。
     #[test]
     fn hs_projections_only_follow_the_two_card_lists() {
-        use hm_contract::types::{ArenaOfferVM, ArenaRedraftVM};
+        use crate::overlay::frame::{OvlArenaOffer, OvlArenaRedraft};
         let hs = HsVM {
-            arena_offer: Some(ArenaOfferVM {
+            arena_offer: Some(OvlArenaOffer {
                 cards: offer_cards(),
-                ..ArenaOfferVM::default()
             }),
-            arena_redraft: Some(ArenaRedraftVM {
+            arena_redraft: Some(OvlArenaRedraft {
                 cards: redraft_cards(),
-                ..ArenaRedraftVM::default()
             }),
             ..HsVM::default()
         };

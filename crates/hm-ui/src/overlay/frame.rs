@@ -32,11 +32,17 @@ use hm_contract::deck_panel::DeckPanelVM;
 use hm_contract::opp_panel::OppPanelVM;
 use hm_contract::overlay::OverlayVM;
 use hm_contract::skin::SkinFrameVM;
-use hm_contract::types::{BgPoolVM, BoardVM, DiscoverVM, EffectsVM, GraveVM, SecretVM};
+use hm_contract::types::{BgPoolVM, DiscoverVM, EffectsVM, GraveVM, SecretVM};
 use serde::Deserialize;
 
 mod slim;
-pub(crate) use slim::{OvlBg, OvlDeck, OvlGame, OvlHs, OvlOpp, OvlSettings};
+pub(crate) use slim::{
+    OvlBg, OvlBgHero, OvlBoard, OvlBoardMinion, OvlDeck, OvlGame, OvlHs, OvlOfferCard, OvlOpp,
+    OvlRedraftCard, OvlSettings,
+};
+// 只有单测要按类型名构造（`arena/list.rs`）；产品代码经 `OvlHs` 的字段读
+#[cfg(test)]
+pub(crate) use slim::{OvlArenaOffer, OvlArenaRedraft};
 
 /// 悬浮层窗口要解码的顶层键（线上名）：交给合帧器只拷这些键（`state::Frame::KEYS`）。顺序 = `AppState` 声明序。
 pub(crate) const OVERLAY_FRAME_KEYS: [&str; 24] = [
@@ -82,7 +88,7 @@ pub struct OverlayState {
     pub game: OvlGame,
     pub secrets: Option<SecretVM>,
     pub grave: Option<GraveVM>,
-    pub board: Option<BoardVM>,
+    pub board: Option<OvlBoard>,
     /// 只取血量胶囊法力回退用的两项（`CountersVM` 其余字段不解码）
     pub counters: Option<CountersLite>,
     pub effects: Option<EffectsVM>,
@@ -135,8 +141,9 @@ mod tests {
     use super::slim::{OvlHsWindow, OvlMemReader};
     use super::*;
     use hm_contract::types::{
-        AppSettings, AppState, BgVM, CountersVM, DeckVM, GameVM, HsVM, HsWindowVM, MemReaderVM,
-        MetaStatEntry, OppVM,
+        AppSettings, AppState, ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM,
+        BgHeroVM, BgVM, BoardMinionVM, BoardVM, CountersVM, DeckVM, GameVM, HsVM, HsWindowVM,
+        MemReaderVM, MetaStatEntry, OppVM,
     };
     use serde::de::DeserializeOwned;
     use serde::Serialize;
@@ -173,13 +180,21 @@ mod tests {
     }
 
     /// 契约子 VM → 悬浮层精简结构，逐字段**同名**搬：`same_name!(h => OvlHs { a, b; c => f })` 展开成
-    /// `OvlHs { a: h.a, b: h.b, c: h.c.map(f) }`（按值拿，`h` 是拥有所有权的契约值；`;` 之后是嵌套精简结构的 `Option`
-    /// 字段，经 `f` 再搬一层）。结构体字面量不带 `..`，精简结构的字段一个都不能漏；契约里没有同名字段、或类型不同，
+    /// `OvlHs { a: h.a, b: h.b, c: f(h.c) }`（按值拿，`h` 是拥有所有权的契约值；`;` 之后是嵌套精简结构的字段，经 `f`
+    /// 再搬一层——`Option` 用 [`opt`]、`Vec` 用 [`each`] 包同名搬函数）。结构体字面量不带 `..`，精简结构的字段一个都不能漏；契约里没有同名字段、或类型不同，
     /// 都编不过（二级投影的编译期防漂移守卫，同 `app/frame.rs`）。
     macro_rules! same_name {
         ($src:ident => $slim:ident { $($field:ident),* $(,)? $(; $($nested:ident => $f:expr),+ $(,)?)? }) => {
-            $slim { $($field: $src.$field,)* $($($nested: $src.$nested.map($f),)+)? }
+            $slim { $($field: $src.$field,)* $($($nested: ($f)($src.$nested),)+)? }
         };
+    }
+
+    fn opt<A, B>(f: fn(A) -> B) -> impl Fn(Option<A>) -> Option<B> {
+        move |a| a.map(f)
+    }
+
+    fn each<A, B>(f: fn(A) -> B) -> impl Fn(Vec<A>) -> Vec<B> {
+        move |v| v.into_iter().map(f).collect()
     }
 
     fn settings_of(s: AppSettings) -> OvlSettings {
@@ -225,11 +240,67 @@ mod tests {
         same_name!(h => OvlHs {
             scene,
             process_running,
-            extra_deck_window_ready,
-            arena_offer,
-            arena_redraft;
-            mem_reader => mem_reader_of,
-            hs_window => hs_window_of,
+            extra_deck_window_ready;
+            mem_reader => opt(mem_reader_of),
+            hs_window => opt(hs_window_of),
+            arena_offer => opt(arena_offer_of),
+            arena_redraft => opt(arena_redraft_of),
+        })
+    }
+
+    fn arena_offer_of(o: ArenaOfferVM) -> OvlArenaOffer {
+        same_name!(o => OvlArenaOffer { ; cards => each(offer_card_of) })
+    }
+
+    fn offer_card_of(c: ArenaOfferCard) -> OvlOfferCard {
+        same_name!(c => OvlOfferCard {
+            card_id,
+            name,
+            cost,
+            rarity,
+            wr,
+            wr_tone,
+            low_data,
+            recommended,
+            is_package_card,
+        })
+    }
+
+    fn arena_redraft_of(r: ArenaRedraftVM) -> OvlArenaRedraft {
+        same_name!(r => OvlArenaRedraft { ; cards => each(redraft_card_of) })
+    }
+
+    fn redraft_card_of(c: ArenaRedraftCardVM) -> OvlRedraftCard {
+        same_name!(c => OvlRedraftCard { card_id, name, cost, low_data, replace_count })
+    }
+
+    fn board_of(b: BoardVM) -> OvlBoard {
+        same_name!(b => OvlBoard { ; mine => each(minion_of), opp => each(minion_of) })
+    }
+
+    fn minion_of(m: BoardMinionVM) -> OvlBoardMinion {
+        same_name!(m => OvlBoardMinion {
+            card_id,
+            name,
+            cost,
+            play_index,
+            titan_used,
+            marks,
+            atk_hp,
+        })
+    }
+
+    fn bg_hero_of(h: BgHeroVM) -> OvlBgHero {
+        same_name!(h => OvlBgHero {
+            hero_card_id,
+            name,
+            tech_level,
+            place,
+            is_mine,
+            is_next_opponent,
+            last_board,
+            boards,
+            is_teammate,
         })
     }
 
@@ -301,12 +372,12 @@ mod tests {
 
     fn bg_of(b: BgVM) -> OvlBg {
         same_name!(b => OvlBg {
-            heroes,
             anomaly,
             my_trinkets,
             triples_near,
             my_combat_board,
-            duo_boards,
+            duo_boards;
+            heroes => each(bg_hero_of),
         })
     }
 
@@ -322,7 +393,7 @@ mod tests {
             game: game_of(a.game.clone()),
             secrets: a.secrets.clone(),
             grave: a.grave.clone(),
-            board: a.board.clone(),
+            board: a.board.clone().map(board_of),
             counters: a.counters.as_ref().map(counters_lite),
             effects: a.effects.clone(),
             discover: a.discover.clone(),
@@ -451,6 +522,11 @@ mod tests {
         v["opp"]["history"] = Value::from(1);
         v["deck"]["mulliganHand"] = Value::String("x".to_owned());
         v["bg"]["hpCurve"] = Value::Bool(false);
+        v["bg"]["heroes"][0]["health"] = Value::Null;
+        v["board"]["mine"][0]["taunt"] = Value::String("x".to_owned());
+        v["hs"]["arenaOffer"]["source"] = Value::from(7);
+        v["hs"]["arenaOffer"]["cards"][0]["pickRate"] = Value::String("x".to_owned());
+        v["hs"]["arenaRedraft"]["runId"] = Value::Null;
         assert!(AppState::deserialize(&v).is_err());
         let ovl = OverlayState::deserialize(&v).expect("子树里悬浮层不读的字段不挡帧");
         assert!(ovl.hs.hs_window.is_some(), "hsWindow 只看有无：对象照收");
@@ -461,6 +537,7 @@ mod tests {
             ("opp", "deckImported"),
             ("deck", "name"),
             ("bg", "heroes"),
+            ("board", "mine"),
         ] {
             let mut bad = sample();
             if let Value::Object(sub) = &mut bad[key] {
@@ -494,6 +571,17 @@ mod tests {
         check_slim::<OppVM, OvlOpp>(&v, "/opp", opp_of);
         check_slim::<DeckVM, OvlDeck>(&v, "/deck", deck_of);
         check_slim::<BgVM, OvlBg>(&v, "/bg", bg_of);
+        check_slim::<BgHeroVM, OvlBgHero>(&v, "/bg/heroes/0", bg_hero_of);
+        check_slim::<BoardVM, OvlBoard>(&v, "/board", board_of);
+        check_slim::<BoardMinionVM, OvlBoardMinion>(&v, "/board/mine/0", minion_of);
+        check_slim::<ArenaOfferVM, OvlArenaOffer>(&v, "/hs/arenaOffer", arena_offer_of);
+        check_slim::<ArenaOfferCard, OvlOfferCard>(&v, "/hs/arenaOffer/cards/0", offer_card_of);
+        check_slim::<ArenaRedraftVM, OvlArenaRedraft>(&v, "/hs/arenaRedraft", arena_redraft_of);
+        check_slim::<ArenaRedraftCardVM, OvlRedraftCard>(
+            &v,
+            "/hs/arenaRedraft/cards/0",
+            redraft_card_of,
+        );
         // 精简结构的缺省与契约相同（`OvlSettings` 是 TS 出厂值）
         assert_eq!(OvlSettings::default(), settings_of(AppSettings::default()));
         assert_eq!(OvlHs::default(), hs_of(HsVM::default()));
