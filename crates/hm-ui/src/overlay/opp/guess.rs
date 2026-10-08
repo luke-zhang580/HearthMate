@@ -1,25 +1,24 @@
 //! 牌库推测段（TS `opp.ts` `buildOppBody` 的 `oppDeckGuessVisible` 分支）：分节标题（「推测」标签 + 依据提示）、
-//! 原型推测行（未导入对手卡组时）与导入卡组行（还有剩余的在前、抽光的沉底），以及「推算不可靠」告警的判定。
+//! 原型推测行（未导入对手卡组时）与导入卡组行（还有剩余的在前、抽光的沉底）。
 //!
-//! 宿主口径都在 VM 上：段的显隐 `OppPanelVM.sections.guess`、是否推测 `OppPanelVM.guessInferred`、推测行的百分比
-//! `OppGuessCardVM.probPct`、导入卡组行的抽牌概率 `CardVM.drawOdds` 与灰显 `CardVM.depleted`。留在这里的是行内固定
-//! 格式（`×n` / `≤n`、概率悬停的「下一抽」「n 抽内」两个固定标签）与排版（两段排、概率列有无）。
+//! 宿主口径都在 VM 上：段的显隐 `OppPanelVM.sections.guess`、是否推测 `OppPanelVM.guessInferred`、分节标题的键值提示
+//! `OppPanelVM.guessTip`、「推算不可靠」告警 `OppPanelVM.alerts`（在面板告警行里拼）、推测行的百分比
+//! `OppGuessCardVM.probPct`、导入卡组行的概率列开关 `OppVM.oddsColumn`、抽牌概率 `CardVM.drawOdds` 与灰显
+//! `CardVM.depleted`。留在这里的是行内固定格式（`×n` / `≤n`、概率悬停的「下一抽」「n 抽内」两个固定标签）与排版（两段排）。
 
 use hm_contract::deck_panel::DrawOddsVM;
-use hm_contract::types::{CardVM, OppArchetypeVM, OppGuessCardVM, OppVM};
+use hm_contract::opp_panel::OppKvRowVM;
+use hm_contract::types::{CardVM, OppGuessCardVM};
 use leptos::prelude::*;
 
 use super::super::ctx::use_overlay;
-use super::{card_id_opt, cost_i32, indexed_rows, opp_card_row, order, row_style, times, RowExtra};
+use super::{
+    card_id_opt, cost_i32, keyed_rows, opp_card_row, order, row_keys, row_style, times, ui,
+    RowExtra,
+};
 use crate::components::card_row::CardRowData;
 use crate::i18n::Tr;
-use crate::pages::{js_round, tip_kv_attrs};
-
-/// 「推算不可靠」告警（TS：段可见、导入了对手卡组、`deckModelReliable` 为假时一条 `unknown`；
-/// 不可靠推算不在列表里占一行 `.placeholder`，并进头部下的告警行，§6.4）。
-pub(super) fn unreliable_alert(guess_on: bool, opp: &OppVM) -> bool {
-    guess_on && opp.deck_imported && !opp.deck_model_reliable
-}
+use crate::pages::tip_kv_attrs;
 
 /// 牌库推测段（段的显隐由调用方按 `sections.guess` 判）。
 #[component]
@@ -32,11 +31,14 @@ pub(super) fn GuessSection() -> impl IntoView {
             .with(|p| p.as_ref().is_some_and(|p| p.guess_inferred))
     });
     let sep_tip = Memo::new(move |_| {
-        let inferred = inferred.get();
-        let rows = ctx
-            .frame
-            .opp
-            .with(|o| guess_sep_tip(tr, o.as_ref().and_then(|o| o.archetype.as_ref()), inferred));
+        let rows = ctx.frame.opp_panel.with(|p| {
+            guess_tip_rows(
+                tr,
+                p.as_ref()
+                    .and_then(|p| p.guess_tip.as_deref())
+                    .unwrap_or_default(),
+            )
+        });
         tip_kv_attrs(&rows)
     });
     let sep_kv = move || sep_tip.with(|t| t.as_ref().map(|(kv, _)| kv.clone()));
@@ -50,13 +52,15 @@ pub(super) fn GuessSection() -> impl IntoView {
         })
     };
 
-    // 推测行：未导入对手卡组且有推测（旧宿主只给核心牌，新宿主带逐张概率）
-    let guess_len = Memo::new(move |_| {
+    // 推测行：未导入对手卡组且有推测（旧宿主只给核心牌，新宿主带逐张概率）；行键 = cardId
+    let guess_keys = Memo::new(move |_| {
         ctx.frame.opp.with(|o| {
-            o.as_ref()
+            let guess = o
+                .as_ref()
                 .filter(|o| !o.deck_imported)
-                .and_then(|o| o.guess.as_ref())
-                .map_or(0, Vec::len)
+                .and_then(|o| o.guess.as_deref())
+                .unwrap_or_default();
+            row_keys(guess.iter().map(|g| g.card_id.as_str()))
         })
     });
     let pick_guess = move |i: usize| {
@@ -75,24 +79,27 @@ pub(super) fn GuessSection() -> impl IntoView {
                 .unwrap_or_default()
         })
     });
-    let deck_len = Memo::new(move |_| deck_idx.with(Vec::len));
-    // 概率列：设置开着且模型可信（同宿主 `decorate_opp` 的 odds_on；宿主没给列开关，报告「缺字段」）
-    let odds_setting = Memo::new(move |_| {
-        ctx.frame
-            .settings
-            .with(|s| s.as_ref().is_some_and(|s| s.overlay_draw_odds))
+    // 行键 = 显示次序上的 cardId：一张牌抽光沉底是一次挪动，不牵动其间各行
+    let deck_keys = Memo::new(move |_| {
+        deck_idx.with(|idx| {
+            ctx.frame.opp.with(|o| {
+                let deck = o.as_ref().map_or(&[][..], |o| o.deck.as_slice());
+                row_keys(
+                    idx.iter()
+                        .map(|&j| deck.get(j).map_or("", |c| c.card_id.as_str())),
+                )
+            })
+        })
     });
+    // 概率列：宿主 `OppVM.oddsColumn`（TS `oddsOn = overlayDrawOdds && deckModelReliable`，宿主 `decorate_opp` 同式）
     let pick_deck = move |i: usize| {
         let j = deck_idx.with(|idx| idx.get(i).copied())?;
-        let odds = odds_setting.get();
         ctx.frame.opp.with(|o| {
             let o = o.as_ref()?;
-            let c = o.deck.get(j)?.clone();
-            let reliable = o.deck_model_reliable;
             Some(DeckRowIn {
-                card: c,
-                reliable,
-                odds_on: odds && reliable,
+                card: o.deck.get(j)?.clone(),
+                reliable: o.deck_model_reliable,
+                odds_on: o.odds_column == Some(true),
             })
         })
     };
@@ -102,36 +109,17 @@ pub(super) fn GuessSection() -> impl IntoView {
             {tr.t("overlay.oppDeckGuess")}
             {tag}
         </div>
-        {indexed_rows(tr, guess_len, pick_guess, guess_row_view)}
-        {indexed_rows(tr, deck_len, pick_deck, deck_row_view)}
+        {keyed_rows(tr, guess_keys, pick_guess, guess_row_view)}
+        {keyed_rows(tr, deck_keys, pick_deck, deck_row_view)}
     }
 }
 
-/// 分节标题的键值提示：原型置信度（有才给）、「推测」的依据（本机样本局数 / 只有核心牌先验）。
-pub(super) fn guess_sep_tip(
-    tr: Tr,
-    archetype: Option<&OppArchetypeVM>,
-    inferred: bool,
-) -> Vec<(String, String)> {
-    let mut rows = Vec::new();
-    if let Some(confidence) = archetype.and_then(|a| a.confidence) {
-        // TS `Math.round(confidence * 100)`：整数，不走浮点格式化（W-7）
-        let n = (js_round(confidence * 100.0) as i64).to_string();
-        rows.push((
-            tr.get("overlay.oppDeckGuess"),
-            tr.fmt("overlay.archetypeConfidence", &[("n", n.as_str())]),
-        ));
-    }
-    if inferred {
-        let games = archetype.and_then(|a| a.history_games).unwrap_or(0);
-        let basis = if games > 0 {
-            tr.fmt_plural("overlay.guessBasis", games, &[])
-        } else {
-            tr.get("overlay.guessBasisCore")
-        };
-        rows.push((tr.get("overlay.guessInferred"), basis));
-    }
-    rows
+/// 分节标题的键值提示（宿主 `OppPanelVM.guessTip`：原型置信度、「推测」的依据，行序同 TS `sepTip`）：键与值各自取词，
+/// 交给 `tip_kv_attrs`（空表不挂）。
+pub(super) fn guess_tip_rows(tr: Tr, rows: &[OppKvRowVM]) -> Vec<(String, String)> {
+    rows.iter()
+        .map(|r| (ui(tr, &r.key), ui(tr, &r.value)))
+        .collect()
 }
 
 /// 导入卡组行的显示次序：还有剩余的在前、抽光的沉底，各段内保持宿主顺序（TS `[...alive, ...gone]`）。
@@ -381,41 +369,57 @@ mod tests {
         assert!(seen.data.depleted);
     }
 
-    /// overlayOppGuessDom ①：分节提示写置信度与推测依据（本机局数 / 只有核心牌先验）；什么都没有时不挂键值表。
+    /// overlayOppGuessDom ①：分节提示读宿主 `OppPanelVM.guessTip`（置信度 + 推测依据，宿主
+    /// `guess_tip_rows_follow_confidence_and_basis` 锁行序与取整），这里只取词；没有时不挂键值表。
     #[test]
     fn sep_tip_rows() {
+        use hm_contract::types::UiText;
         let tr = zh();
-        let arch = OppArchetypeVM {
-            name: "攻击德".to_owned(),
-            matched_count: 2,
-            confidence: Some(0.7),
-            history_games: Some(6),
-            ..OppArchetypeVM::default()
-        };
+        let no_vars: [(&'static str, UiText); 0] = [];
+        let rows = [
+            OppKvRowVM {
+                key: UiText::key("overlay.oppDeckGuess"),
+                value: UiText::with_vars("overlay.archetypeConfidence", [("n", UiText::raw("70"))]),
+            },
+            OppKvRowVM {
+                key: UiText::key("overlay.guessInferred"),
+                value: UiText::plural("overlay.guessBasis", 6, no_vars),
+            },
+        ];
         assert_eq!(
-            guess_sep_tip(tr, Some(&arch), true),
+            guess_tip_rows(tr, &rows),
             [
                 ("牌库（推算）".to_owned(), "置信 70%".to_owned()),
                 ("推测".to_owned(), "依据：本机 6 局".to_owned()),
             ]
         );
-        let core_only = OppArchetypeVM {
-            confidence: None,
-            history_games: None,
-            ..arch
-        };
+        let core = [OppKvRowVM {
+            key: UiText::key("overlay.guessInferred"),
+            value: UiText::key("overlay.guessBasisCore"),
+        }];
         assert_eq!(
-            guess_sep_tip(tr, Some(&core_only), true),
+            guess_tip_rows(tr, &core),
             [("推测".to_owned(), "依据：核心牌先验".to_owned())]
         );
-        assert!(guess_sep_tip(tr, Some(&core_only), false).is_empty());
-        assert!(guess_sep_tip(tr, None, false).is_empty());
-        // Math.round 恰好一半朝 +∞
-        let half = OppArchetypeVM {
-            confidence: Some(0.125),
-            ..OppArchetypeVM::default()
-        };
-        assert_eq!(guess_sep_tip(tr, Some(&half), false)[0].1, "置信 13%");
+        assert!(guess_tip_rows(tr, &[]).is_empty());
+        assert!(tip_kv_attrs(&guess_tip_rows(tr, &[])).is_none());
+    }
+
+    /// 源码锁（r14-host-gaps 换读法）：概率列读宿主 `OppVM.oddsColumn`，不再订阅 `settings.overlayDrawOdds` 自己合；
+    /// 分节提示读 `guessTip`，前端不再按原型置信度 / 样本局数拼。
+    #[test]
+    fn guess_section_reads_host_fields() {
+        let src = include_str!("guess.rs");
+        let body = src
+            .split("fn GuessSection(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(body.contains("o.odds_column == Some(true)"));
+        assert!(!body.contains(concat!("overlay_draw", "_odds")));
+        assert!(body.contains(".guess_tip"));
+        assert!(!src.contains(concat!("fn guess_sep", "_tip")));
+        assert!(!src.contains(concat!("fn unreliable", "_alert")));
     }
 
     /// 导入卡组：还有剩余的在前、抽光的沉底，段内保持宿主顺序；负数剩余不出（TS 只收 > 0 与 === 0）。
@@ -506,27 +510,5 @@ mod tests {
         assert_eq!(unsure_gone.right, "");
         assert!(!unsure_gone.cnt_upper);
         assert!(!unsure_gone.depleted);
-    }
-
-    /// 「推算不可靠」告警：段可见 + 导入了卡组 + 模型不可信，三者缺一不出。
-    #[test]
-    fn unreliable_alert_gate() {
-        let opp = OppVM {
-            deck_imported: true,
-            deck_model_reliable: false,
-            ..OppVM::default()
-        };
-        assert!(unreliable_alert(true, &opp));
-        assert!(!unreliable_alert(false, &opp));
-        let reliable = OppVM {
-            deck_model_reliable: true,
-            ..opp.clone()
-        };
-        assert!(!unreliable_alert(true, &reliable));
-        let not_imported = OppVM {
-            deck_imported: false,
-            ..opp
-        };
-        assert!(!unreliable_alert(true, &not_imported));
     }
 }
