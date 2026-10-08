@@ -165,9 +165,20 @@ fn with_arming<R>(f: impl FnOnce(&mut TipArming) -> R) -> R {
 /// 不走 leptos 的计时句柄：它把 id 存成 i32，web-sys 按 ToInt32 截断 JS 返回值。D2 截图台（Playwright
 /// `clock.install`）的假时钟 id 从 1e12 起，截断后 `clearTimeout` 清不到（静默无效），移开 / 收起菜单后计时照样到点、
 /// tip 留在锚点上（r13 D2 `r7b-decklib-more-close` 偶发）。TS 存的是原数，这里同样原样存、原样清。
+///
+/// 回调闭包照 leptos `closure_once`（`leptos_dom` helpers.rs）的做法：`Closure::new(FnMut 包 FnOnce)` +
+/// `into_js_value()`，JS 函数被回收时 Rust 闭包随之释放（弱引用），**被 `clearTimeout` 取消、从未调用的计时也
+/// 一样**。不用 `Closure::once_into_js`：它只在被调用时释放，取消的计时连同捕获的锚点元素永久泄漏（R13-X10）。
+/// 也不把 `Closure` 存进 `TIMER` 在 clear 时 drop：回调里经 `show_for` 嵌套到 `hide_tip` 时会 drop 正在执行的闭包。
 fn arm_timer(cb: impl FnOnce() + 'static, ms: u32) -> Option<JsValue> {
     let win = web_sys::window()?;
-    let args = js_sys::Array::of2(&Closure::once_into_js(cb), &JsValue::from(ms));
+    let mut once: Option<Box<dyn FnOnce()>> = Some(Box::new(cb));
+    let closure = Closure::<dyn FnMut()>::new(move || {
+        if let Some(cb) = once.take() {
+            cb();
+        }
+    });
+    let args = js_sys::Array::of2(&closure.into_js_value(), &JsValue::from(ms));
     match bridge::call_js_method(win.as_ref(), "setTimeout", &args) {
         Ok(id) => Some(id),
         Err(err) => {
@@ -717,9 +728,14 @@ mod tests {
             .filter(|l| !l.trim_start().starts_with("//"))
             .collect::<Vec<_>>()
             .join("\n");
-        for banned in ["set_timeout_with_handle", "TimeoutHandle"] {
+        // R13-X10：once_into_js 只在被调用时释放，取消的计时会泄漏闭包与锚点元素
+        for banned in ["set_timeout_with_handle", "TimeoutHandle", "once_into_js"] {
             assert!(!code.contains(banned), "tip 计时不得用 {banned}");
         }
+        assert!(
+            code.contains("into_js_value()"),
+            "tip 计时闭包须 into_js_value（GC 可回收）"
+        );
         for needed in [
             "static TIMER: RefCell<Option<JsValue>>",
             "\"setTimeout\"",
