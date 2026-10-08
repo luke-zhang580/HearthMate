@@ -3,6 +3,7 @@
 // 构筑对局：对手、奥秘、墓地、场面、计数器、持续物、发现、对局与今日会话
 
 import type { CardLiteVM, CardVM, DeckKnownCardVM, TrackedMechanic } from './cards.js';
+import type { PanelAlertVM } from './deckPanel.js';
 import type { CounterSide } from './ipc.js';
 import type { SpecialCounterId } from './settings.js';
 import type { CloudArchetypeStat, UiText } from './state.js';
@@ -197,7 +198,12 @@ deckKnown: Array<DeckKnownCardVM>,
  * 竞技场对局：对手打出了本机「传说 → 组卡」表里某组的牌时，列出同组其余的牌。
  * 由 hm-app 按本机表叠加（同 `history`）；非竞技场 / 没有命中时缺省
  */
-arenaPackageHints?: Array<ArenaPackageHintVM>, };
+arenaPackageHints?: Array<ArenaPackageHintVM>, 
+/**
+ * 导入卡组行的概率列开着（r14，同 `DeckVM.oddsColumn`；TS `opp.ts` 的 `oddsOn = overlayDrawOdds &&
+ * deckModelReliable`）：概率设置开着且对手卡组模型可信（可信即已导入）。只写 `Some(true)`，由帧装配叠
+ */
+oddsColumn?: boolean, };
 
 export type SecretCardVM = { cardId: string, name: string, cost: number, possible: boolean, 
 /**
@@ -311,7 +317,26 @@ guessInferred: boolean,
 /**
  * 奥秘助手区块：本帧有真实奥秘、或用演示数据时才有
  */
-secrets?: OppSecretsVM, };
+secrets?: OppSecretsVM, 
+/**
+ * 对手面板自己的告警（r14，TS `opp.ts` `buildOppBody` 的 `alerts`）：只有「推算不可靠」一条（色档 unknown，
+ * `overlay.oppDeckGuessUnreliable`）——牌库推测段显示、导入了对手卡组且模型不可信时；没有时缺省
+ */
+alerts?: Array<PanelAlertVM>, 
+/**
+ * 「整局视图可能不可信」三条告警（r14，TS `opp.ts` `oppIngestAlerts` → `ingestAlertKeys`：本地玩家未解析 /
+ * 追赶丢事件 / 日志摄入异常，与 `DeckPanelVM.alerts` 里那三条同一份口径），已按紧要程度排好（err > warn）；
+ * 一条都没有时缺省。接不接由渲染层定（独立对手窗，或全屏层卡组面板被热键收起时接；卡组面板看得见时不重复）。
+ * 接时排在 `alerts` 之前：这里只有 err / warn、`alerts` 只有 unknown，两段直接拼接即是告警行的全序
+ */
+ingestAlerts?: Array<PanelAlertVM>, 
+/**
+ * 牌库推测分节标题的键值提示（r14，TS `opp.ts` `buildOppBody` 的 `sepTip`）：原型置信度（有才给）、「推测」的
+ * 依据（`guessInferred` 时：本机样本局数，或只有核心牌先验）；牌库推测段不显示或两行都没有时缺省
+ */
+guessTip?: Array<OppKvRowVM>, };
+
+export type OppKvRowVM = { key: UiText, value: UiText, };
 
 export type GraveKind = "died" | "discarded" | "milled";
 

@@ -477,4 +477,11 @@ bgPinsRemember: boolean,
  * 由主进程迁移管线维护，渲染进程不可写。
  * /
  */
-settingsVersion: number, };
+settingsVersion: number, 
+/**
+ * 悬浮层 / 独立面板窗的渲染层：`ts`（出厂，出货 TS 悬浮层）/ `wasm`（hm-ui 悬浮层包，真机验收用）。
+ * 下次建悬浮层 / 面板窗时生效；包里没有 hm-ui 悬浮层页时宿主回落 `ts` 并告警
+ */
+overlayEngine: OverlayEngine, };
+
+export type OverlayEngine = "ts" | "wasm";
