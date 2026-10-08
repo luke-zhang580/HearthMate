@@ -222,6 +222,8 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'AppSettings.extraWinBgBounds': '宿主专用设置键',
   'AppSettings.extraWinArenaBounds': '宿主专用设置键',
   'AppSettings.settingsVersion': '宿主专用设置键',
+  // r14-ovl-trial：悬浮层引擎试用开关，宿主建悬浮层 / 面板窗时读（windows.rs），设置页不露出、只能改配置文件
+  'AppSettings.overlayEngine': '宿主专用设置键',
   // ── 诊断：进诊断包 / 日志，界面不展示 ──
   'HsWindowVM.monitorWork': '诊断',
   'HsWindowVM.dpi': '诊断',

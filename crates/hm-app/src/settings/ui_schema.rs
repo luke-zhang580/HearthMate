@@ -1200,10 +1200,12 @@ pub enum HiddenReason {
     Internal,
     /// 只有一个合法值、无可选项（战棋 MMR 切片）
     Fixed,
+    /// 试用开关：只能改配置文件（`settings.json`），普通 / 专家模式都不露出（r14 悬浮层引擎 `overlayEngine`）
+    ConfigFileOnly,
 }
 
 /// 没有设置行的 `SETTING_SCHEMA` 键（表驱动测试：每个键恰好一行或在这里登记）。
-pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 28] = [
+pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 29] = [
     ("overlayPreview", HiddenReason::OtherSurface),
     ("counterModes", HiddenReason::OtherSurface),
     ("overlayPosDeck", HiddenReason::Geometry),
@@ -1232,6 +1234,8 @@ pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 28] = [
     ("bgPinnedRaces", HiddenReason::OtherSurface),
     ("bgPinsRemember", HiddenReason::OtherSurface),
     ("settingsVersion", HiddenReason::Internal),
+    // r14-ovl-trial：WASM 悬浮层真机验收的试用开关，出货前不给普通用户入口（切发布后随 TS 悬浮层一起删）
+    ("overlayEngine", HiddenReason::ConfigFileOnly),
 ];
 
 /// 某个设置键在设置页上那一行的控件 id（TS `SETTING_ROWS.find((row) => row.key === key)?.id`）；没有这一行的键 `None`。

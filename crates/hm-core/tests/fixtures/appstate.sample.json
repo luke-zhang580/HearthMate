@@ -417,7 +417,8 @@
     "bgPinnedMinions": [],
     "bgPinnedRaces": [],
     "bgPinsRemember": false,
-    "settingsVersion": 3
+    "settingsVersion": 3,
+    "overlayEngine": "ts"
   },
   "hs": {
     "appVersion": "0.9.0",

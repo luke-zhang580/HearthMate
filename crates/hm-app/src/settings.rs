@@ -216,6 +216,9 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("settingsVersion", SettingKind::Version),
     // WP-4F / F1-08：国服官网卡库兜底（缺省关）
     ("cnCardsFallback", SettingKind::Bool),
+    // r14-ovl-trial：悬浮层引擎试用开关（隐藏键，`ui_schema::HIDDEN_SETTING_KEYS`；宿主建悬浮层 / 面板窗时读，
+    // `windows::overlay_page_choice`）
+    ("overlayEngine", SettingKind::Enum),
 ];
 
 /// 键 → kind；未登记返回 `None`。
@@ -255,6 +258,8 @@ pub fn setting_enum_values(key: &str) -> Option<&'static [&'static str]> {
         "skinClassScheme" => &["wow", "frame"],
         "skinSemanticScheme" => &["default", "deuteranopia", "tritanopia", "high-contrast"],
         "uiMode" => &["normal", "expert"],
+        // 契约 `OverlayEngine`（r14 悬浮层试用开关）
+        "overlayEngine" => &["ts", "wasm"],
         _ => return None,
     })
 }

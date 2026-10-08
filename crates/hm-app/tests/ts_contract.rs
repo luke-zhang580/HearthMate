@@ -401,6 +401,8 @@ fn modules() -> Vec<Module> {
                 CounterSideModes,
                 SpecialCounterId,
                 AppSettings,
+                // r14-ovl-trial：悬浮层引擎试用开关（AppSettings.overlayEngine）
+                OverlayEngine,
             ],
         },
         Module {
