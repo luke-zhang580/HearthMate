@@ -588,7 +588,7 @@ fn notices_problems(
     checks: &Checks,
 ) -> Vec<String> {
     let regen =
-        "重新生成：npm run notices:third-party（需 cargo install cargo-about --locked --features cli）";
+        "重新生成：cargo xtask notices（需 cargo install cargo-about --locked --features cli）";
     let Some(notices) = notices else {
         return vec![format!(
             "缺 {THIRD_PARTY_NOTICES}（安装包必须附第三方许可证声明，E1-12）；{regen}"

@@ -1191,7 +1191,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     }
 
     if !dist_path.is_dir() {
-        eprintln!("{TAG} 产物目录不存在：{dist_shown}（先 npm run build:ui）");
+        eprintln!("{TAG} 产物目录不存在：{dist_shown}（先 cargo xtask build-ui）");
         eprintln!("{TAG} 不通过：{} 项", errors + 1);
         return Ok(ExitCode::from(1));
     }

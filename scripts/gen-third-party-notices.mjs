@@ -371,7 +371,7 @@ function listedCrates(notices) {
  */
 export function noticesProblems({ notices, cargoLock, metadata }) {
   const regen =
-    '重新生成：npm run notices:third-party（需 cargo install cargo-about --locked --features cli）';
+    '重新生成：cargo xtask notices（需 cargo install cargo-about --locked --features cli）';
   if (notices === null)
     return [`缺 ${THIRD_PARTY_NOTICES}（安装包必须附第三方许可证声明，E1-12）；${regen}`];
   const problems = [];
