@@ -20,6 +20,7 @@
 //! | `overlayBg/pool.ts` `renderBgPoolSection` / `poolMinionRow`；`shared/overlay/bg.ts` `bgPoolRaces` / `bgPoolPinnedMinions` | `pool_vm` |
 //! | `overlayBg/pins.ts` `toggleBgPin` / `setBgPinsRemember` / `syncBgPinsSession`；`shared/overlay/bg.ts` `bgPinsToggle` / `bgPinsEffective` / `bgMinionPinned` / `bgRacePinned` / `bgPinRace` / `bgBaseMinionId` | [`bg_pin_plan`]；`bg_pins_toggle` / `bg_pins_effective` / `bg_minion_pinned` / `bg_race_pinned` / `bg_pin_race` / `bg_base_minion_id` |
 //! | `overlayMath.ts` `cloudSliceLabel`、`overlay.ts` `tEnum` | `cloud_slice_label`、`enum_text` |
+//! | `overlayBg.ts` `renderBgAlert`；`shared/overlay/panel.ts` `ingestAlertKeys`（IR-F-07，r13 补） | `bg_alerts`；[`crate::deck_panel::IngestAlertFlags`]（与卡组面板告警行同一份） |
 //!
 //! # 置顶的读写口径
 //!
@@ -41,6 +42,7 @@ use crate::bg::pool::bg_pool_base_id;
 use crate::bg::tribes::BG_TRIBE_RACES;
 use crate::bg::view::pick_opp_combat_source;
 use crate::card_id::strip_set_prefix;
+use crate::deck_panel::{sort_alerts, IngestAlertFlags, PanelAlertVM};
 use crate::jsfmt::js_to_fixed;
 use crate::tracker::game_round;
 use crate::types::{
@@ -164,6 +166,8 @@ pub struct BgPanelInput<'a> {
     /// 宿主内存里的本局置顶
     pub session_pins: &'a BgPins,
     pub settings: &'a BgPanelSettings,
+    /// 「整局视图可能不可信」三条告警的判定输入（`IngestAlertFlags::of(game, hs)`，与卡组面板告警行同一份；r13）
+    pub ingest: IngestAlertFlags,
 }
 
 /* ═════════════════════════ 入口 ═════════════════════════ */
@@ -193,7 +197,16 @@ pub fn bg_panel_vm(i: &BgPanelInput<'_>) -> BgPanelVM {
         session,
         pool: i.pool.map(|p| pool_vm(p, &pins)),
         pins: bg_pins_vm(s, i.session_pins),
+        alerts: bg_alerts(i.ingest),
     }
+}
+
+/// 战棋面板告警行（IR-F-07，TS `overlayBg.ts` `renderBgAlert`）：只有「整局视图可能不可信」三条（战棋局卡组面板整块隐藏，
+/// 这三条在战棋局里只能画在 `#bg-alert`），按紧要程度排好；一条都没有时缺省（收起）。NEW-r10-panels-06。
+fn bg_alerts(ingest: IngestAlertFlags) -> Option<Vec<PanelAlertVM>> {
+    let mut alerts = ingest.alerts();
+    sort_alerts(&mut alerts);
+    (!alerts.is_empty()).then_some(alerts)
 }
 
 /* ═════════════════════════ 通用 ═════════════════════════ */

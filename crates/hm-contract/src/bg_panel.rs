@@ -24,6 +24,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::deck_panel::PanelAlertVM;
 use crate::types::{BgBoardSnapVM, BgOfferKind, BgPoolMinionVM, SessionBgBucket, UiText};
 
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`：`Option` 字段导出为 TS 可选字段）。
@@ -462,6 +463,11 @@ bg_panel_contract! {
         /// 随从池的置顶 / 种族派生；本帧没有随从池时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pool: Option<BgPoolPanelVM>,
+        /// 告警行（IR-F-07，TS `overlayBg.ts` `renderBgAlert`，`#bg-alert`）：「整局视图可能不可信」三条——本地玩家未解析（err）/
+        /// 追赶丢事件（warn）/ 日志摄入异常（err），口径与卡组面板告警行的同名三条单源（`ingestAlertKeys`），已按紧要程度排好
+        ///（渲染层同卡组面板：上行第一条、其余计入「+n」）；一条都没有时缺省 = 收起告警行（r13 追加，NEW-r10-panels-06）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub alerts: Option<Vec<PanelAlertVM>>,
     }
 }
 

@@ -660,27 +660,72 @@ fn deck_alerts(game: &GameVM, hs: &HsVM, deck: Option<&DeckVM>) -> Vec<PanelAler
         };
         alerts.push(alert(StatusTone::Unknown, key));
     }
-    if game.local_unresolved == Some(true) {
-        alerts.push(alert(StatusTone::Err, "overlay.localUnresolved"));
-    }
-    if game.in_game && game.pending_overflow == Some(true) {
-        alerts.push(alert(StatusTone::Warn, "overlay.pendingOverflow"));
-    }
-    if hs
-        .log_ingest_error
-        .as_deref()
-        .is_some_and(|e| !e.is_empty())
-    {
-        alerts.push(alert(StatusTone::Err, "overlay.logIngest"));
-    }
+    alerts.extend(IngestAlertFlags::of(game, hs).alerts());
     if game.in_game && game.play_timeline_truncated == Some(true) {
         alerts.push(alert(StatusTone::Unknown, "overlay.playTimelineTruncated"));
     }
     if deck.and_then(|d| d.model_tainted) == Some(true) {
         alerts.push(alert(StatusTone::Unknown, "overlay.deckModelTainted"));
     }
-    alerts.sort_by_key(|a| std::cmp::Reverse(alert_rank(a.tone)));
+    sort_alerts(&mut alerts);
     alerts
+}
+
+/// 「整局视图可能不可信」三条告警的判定输入（TS `shared/overlay/panel.ts` `ingestAlertKeys` 的入参）：卡组面板告警行
+/// （[`deck_alerts`]）与战棋面板告警行（IR-F-07，`crate::bg::panel` 的 `BgPanelVM.alerts`）同一份口径（r13 抽出）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct IngestAlertFlags {
+    /// 本地玩家未解析（`game.localUnresolved`）
+    pub local_unresolved: bool,
+    /// 局内追赶丢了事件（TS `pendingOverflowShouldShow(game.inGame, game.pendingOverflow)`）
+    pub pending_overflow: bool,
+    /// 日志摄入异常（`hs.logIngestError` 非空）
+    pub log_ingest: bool,
+}
+
+impl IngestAlertFlags {
+    /// 从本帧叠好的 `game` / `hs` 读。
+    #[must_use]
+    pub fn of(game: &GameVM, hs: &HsVM) -> Self {
+        Self {
+            local_unresolved: game.local_unresolved == Some(true),
+            pending_overflow: game.in_game && game.pending_overflow == Some(true),
+            log_ingest: hs
+                .log_ingest_error
+                .as_deref()
+                .is_some_and(|e| !e.is_empty()),
+        }
+    }
+
+    /// TS `ingestAlertKeys`：本地玩家未解析（err）→ 追赶丢事件（warn）→ 日志摄入异常（err），出处顺序、未按紧要程度排。
+    #[must_use]
+    pub fn alerts(self) -> Vec<PanelAlertVM> {
+        [
+            (
+                self.local_unresolved,
+                StatusTone::Err,
+                "overlay.localUnresolved",
+            ),
+            (
+                self.pending_overflow,
+                StatusTone::Warn,
+                "overlay.pendingOverflow",
+            ),
+            (self.log_ingest, StatusTone::Err, "overlay.logIngest"),
+        ]
+        .into_iter()
+        .filter(|(on, _, _)| *on)
+        .map(|(_, tone, key)| PanelAlertVM {
+            tone,
+            text: UiText::key(key),
+        })
+        .collect()
+    }
+}
+
+/// 告警行按紧要程度稳定排序（TS `renderAlertLine` 的 `ALERT_RANK`，同档保持出处顺序）：卡组面板与战棋面板共用。
+pub(crate) fn sort_alerts(alerts: &mut [PanelAlertVM]) {
+    alerts.sort_by_key(|a| std::cmp::Reverse(alert_rank(a.tone)));
 }
 
 /// TS `ui.ts` 的 `ALERT_RANK`（数字越大越紧要；`sample` 档状态色里没有，卡组面板也不出）。

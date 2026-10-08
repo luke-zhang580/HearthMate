@@ -1784,6 +1784,7 @@ fn attach_bg_panel(
     settings: &Value,
 ) {
     use hm_core::bg::panel::{bg_panel_vm, BgPanelInput, BgPanelSettings};
+    use hm_core::deck_panel::IngestAlertFlags;
     let settings = BgPanelSettings::from_settings_json(settings);
     let panel = snapshot.bg.as_ref().map(|bg| {
         bg_panel_vm(&BgPanelInput {
@@ -1794,6 +1795,8 @@ fn attach_bg_panel(
             game_type: snapshot.game.game_type.as_deref(),
             session_pins,
             settings: &settings,
+            // IR-F-07：告警行读叠好的 `game` / `hs`（`attach_shell_vm` 之后才有 `hs.logIngestError`）
+            ingest: IngestAlertFlags::of(&snapshot.game, &snapshot.hs),
         })
     });
     snapshot.bg_panel = panel;

@@ -181,6 +181,7 @@ fn panel(
         game_type: None,
         session_pins,
         settings: s,
+        ingest: IngestAlertFlags::default(),
     })
 }
 
@@ -841,6 +842,7 @@ fn env_has_mmr_and_shop_while_gold_lives_in_the_header() {
         game_type: Some("GT_BATTLEGROUNDS"),
         session_pins: &BgPins::default(),
         settings: &factory(),
+        ingest: IngestAlertFlags::default(),
     });
     let env = vm.env.expect("环境区");
     assert_eq!(
@@ -1257,6 +1259,7 @@ fn session_of(session: &SessionRecapVM, game_type: &str, show: bool) -> Option<B
         game_type: Some(game_type),
         session_pins: &BgPins::default(),
         settings: &s,
+        ingest: IngestAlertFlags::default(),
     })
     .session
 }
@@ -1377,6 +1380,75 @@ fn session_metrics_share_the_template_row_shape() {
             );
         }
     }
+}
+
+/// NEW-r10-panels-06 / IR-F-07（TS `overlayBg.ts` `renderBgAlert` + `shared/overlay/panel.ts` `ingestAlertKeys`）：战棋面板
+/// 告警行只有「整局视图可能不可信」三条，判定与卡组面板同一份（`IngestAlertFlags::of`），按紧要程度排好（err 在 warn 前、
+/// 同档保持出处顺序）；一条都没有时缺省。追赶丢事件只在局内算，日志摄入错误是空串不算。
+#[test]
+fn bg_alert_line_carries_the_three_ingest_alerts() {
+    use crate::types::{GameVM, HsVM, StatusTone};
+
+    let game = GameVM {
+        in_game: true,
+        local_unresolved: Some(true),
+        pending_overflow: Some(true),
+        ..GameVM::default()
+    };
+    let hs = HsVM {
+        log_ingest_error: Some("tail failed".to_string()),
+        ..HsVM::default()
+    };
+    let flags = IngestAlertFlags::of(&game, &hs);
+    assert_eq!(
+        flags,
+        IngestAlertFlags {
+            local_unresolved: true,
+            pending_overflow: true,
+            log_ingest: true,
+        }
+    );
+    let vm = bg_panel_vm(&BgPanelInput {
+        bg: &BgVM::default(),
+        pool: None,
+        session: None,
+        turn: 3,
+        game_type: Some("GT_BATTLEGROUNDS"),
+        session_pins: &BgPins::default(),
+        settings: &factory(),
+        ingest: flags,
+    });
+    let alerts: Vec<(StatusTone, String)> = vm
+        .alerts
+        .expect("有告警行")
+        .into_iter()
+        .map(|a| (a.tone, a.text.key.unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        alerts,
+        [
+            (StatusTone::Err, "overlay.localUnresolved".to_string()),
+            (StatusTone::Err, "overlay.logIngest".to_string()),
+            (StatusTone::Warn, "overlay.pendingOverflow".to_string()),
+        ]
+    );
+    // 局外的追赶丢事件不算；空的日志摄入错误不算；三条都不成立 → 缺省（收起，线上不写这个键）
+    let quiet = IngestAlertFlags::of(
+        &GameVM {
+            in_game: false,
+            pending_overflow: Some(true),
+            ..GameVM::default()
+        },
+        &HsVM {
+            log_ingest_error: Some(String::new()),
+            ..HsVM::default()
+        },
+    );
+    assert_eq!(quiet, IngestAlertFlags::default());
+    let vm = panel(&BgVM::default(), None, &BgPins::default(), &factory());
+    assert_eq!(vm.alerts, None);
+    let wire = serde_json::to_value(&vm).expect("序列化");
+    assert!(wire.get("alerts").is_none(), "缺省不写出");
 }
 
 #[test]

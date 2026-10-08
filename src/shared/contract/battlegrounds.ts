@@ -3,6 +3,7 @@
 // 酒馆战棋：英雄行、阵容、面板与随从池
 
 import type { CardLiteVM } from './cards.js';
+import type { PanelAlertVM } from './deckPanel.js';
 import type { SessionBgBucket, UiText } from './state.js';
 
 export type BgBoardCardVM = { cardId: string, name: string, 
@@ -537,7 +538,13 @@ pins: BgPinsVM,
 /**
  * 随从池的置顶 / 种族派生；本帧没有随从池时缺省
  */
-pool?: BgPoolPanelVM, };
+pool?: BgPoolPanelVM, 
+/**
+ * 告警行（IR-F-07，TS `overlayBg.ts` `renderBgAlert`，`#bg-alert`）：「整局视图可能不可信」三条——本地玩家未解析（err）/
+ * 追赶丢事件（warn）/ 日志摄入异常（err），口径与卡组面板告警行的同名三条单源（`ingestAlertKeys`），已按紧要程度排好
+ *（渲染层同卡组面板：上行第一条、其余计入「+n」）；一条都没有时缺省 = 收起告警行（r13 追加，NEW-r10-panels-06）
+ */
+alerts?: Array<PanelAlertVM>, };
 
 export type BgPinRequest = { op: BgPinOp, 
 /**
