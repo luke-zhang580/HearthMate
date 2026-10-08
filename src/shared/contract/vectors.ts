@@ -1314,7 +1314,8 @@ export const CONTRACT_VECTORS = {
         "kind": "range",
         "min": 0.0,
         "max": 20.0,
-        "step": 1.0
+        "step": 1.0,
+        "unit": "px"
       },
       "before": [],
       "after": [],
@@ -2247,7 +2248,13 @@ export const CONTRACT_VECTORS = {
       "before": [],
       "after": [],
       "mode": "both",
-      "normalWhen": "updateSourceConfigured"
+      "normalWhen": "updateSourceConfigured",
+      "hintText": {
+        "key": "settings.checkUpdates.noSource",
+        "fallback": "Update source not configured; this feature is unavailable"
+      },
+      "enabledWhen": "updateSourceConfigured",
+      "hintHiddenWhen": "updateSourceConfigured"
     },
     {
       "id": "set-proxy-mode",
@@ -2848,7 +2855,15 @@ export const CONTRACT_VECTORS = {
       },
       "before": [],
       "after": [],
-      "mode": "expertOnly"
+      "mode": "expertOnly",
+      "labelText": {
+        "key": "settings.recordFriendly",
+        "fallback": "Count friendly matches in stats"
+      },
+      "hintText": {
+        "key": "settings.recordFriendlyHint",
+        "fallback": "When off, matches against friends are no longer recorded in stats"
+      }
     },
     {
       "id": "set-meta-demo-mode",
@@ -7938,6 +7953,7 @@ export const CONTRACT_VECTORS = {
     "SettingRowMode",
     "SettingRowSchema",
     "SettingRowTag",
+    "SettingSlotText",
     "SettingsSnapshotKind",
     "SettingsUiSchema",
     "SideboardGroupVM",

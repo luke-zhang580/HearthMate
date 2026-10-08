@@ -147,6 +147,15 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'SettingDepRule.equals': 'WASM 页面读（TS 不读）',
   'SettingsUiSchema.depRules': 'WASM 页面读（TS 不读）',
   'SettingsUiSchema.normalOrder': 'WASM 页面读（TS 不读）',
+  // r14-p3-settings：hm-ui 通用行原先按行 id / 键名写死的四处改由宿主表给（现场填字槽的文案、「检查更新」可用条件、
+  // 「没配更新源」说明的显隐、底图模糊的 px 单位）；TS 渲染层照旧在 renderSettings / PX_RANGE_KEYS 里写死
+  'SettingRowSchema.hintText': 'WASM 页面读（TS 不读）',
+  'SettingRowSchema.enabledWhen': 'WASM 页面读（TS 不读）',
+  'SettingRowSchema.hintHiddenWhen': 'WASM 页面读（TS 不读）',
+  'SettingRowSchema.labelText': COLLISION, // appMatches/charts.ts 的局部变量
+  'SettingControl.unit': COLLISION, // appSettings.ts 过滤单元的局部变量
+  'SettingSlotText.key': COLLISION,
+  'SettingSlotText.fallback': COLLISION,
   // ── 待接：界面少一条应有的提示（IR2-D-14 点名，归 UI / 悬浮层包） ──
   'MetaStatEntry.mullWrN': '待接：界面缺提示', // 调度留牌胜率不给样本量
   'MetaStatEntry.mullWrReliable': '待接：界面缺提示', // 调度留牌胜率不标「样本少」

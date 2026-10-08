@@ -15,7 +15,7 @@ fn range_fill_and_echo_follow_the_ts_points() {
     assert_eq!(fill_pct(0.7, 0.4, 1.0), "50%", "中值应写 50%");
     assert_eq!(fill_pct(1.0, 0.4, 1.0), "100%", "max 值应写 100%");
     assert_eq!(
-        range_label(0.6, false),
+        range_label(0.6, None),
         "60%",
         "range 的百分比回显槽要跟着走"
     );

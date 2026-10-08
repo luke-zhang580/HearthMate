@@ -46,7 +46,11 @@ factory: boolean,
  */
 anchor: string, };
 
-export type SettingControl = { "kind": "switch" } | { "kind": "range", min: number, max: number, step: number, } | { "kind": "number", min: number, max: number, step: number, defaultValue: number, } | { "kind": "select", options: Array<SettingOption>, } | { "kind": "text", placeholder?: string, autocompleteOff: boolean, browse?: SettingButton, } | { "kind": "lang", options: Array<SettingLangOption>, } | { "kind": "seg", options: Array<SettingOption>, } | { "kind": "color", resetId: string, resetColor: string, resetAriaKey: string, 
+export type SettingControl = { "kind": "switch" } | { "kind": "range", min: number, max: number, step: number, 
+/**
+ * 回显单位：缺省 = 百分比；给出 = 原值取整加此单位（TS `PX_RANGE_KEYS` 的 `px`）
+ */
+unit?: string, } | { "kind": "number", min: number, max: number, step: number, defaultValue: number, } | { "kind": "select", options: Array<SettingOption>, } | { "kind": "text", placeholder?: string, autocompleteOff: boolean, browse?: SettingButton, } | { "kind": "lang", options: Array<SettingLangOption>, } | { "kind": "seg", options: Array<SettingOption>, } | { "kind": "color", resetId: string, resetColor: string, resetAriaKey: string, 
 /**
  * 取色器右侧的十六进制回显槽（只有背景色行有）
  */
@@ -100,7 +104,23 @@ normalLabelKey?: string,
 /**
  * 普通模式平铺里按条件出现
  */
-normalWhen?: SettingNormalWhen, };
+normalWhen?: SettingNormalWhen, 
+/**
+ * 标签槽（`labelId`）现场填的文案（与 `labelKey` 二选一）
+ */
+labelText?: SettingSlotText, 
+/**
+ * 说明槽（`hintId`）现场填的文案（与 `hintKey` 二选一）
+ */
+hintText?: SettingSlotText, 
+/**
+ * 控件只在条件成立时可用（TS `#set-updates` 没配更新源时禁用），与 `deps` 同时生效
+ */
+enabledWhen?: SettingNormalWhen, 
+/**
+ * 说明槽在条件成立时藏起、不填字（TS `#set-updates-nosource` 配了更新源就切 `.hidden`）
+ */
+hintHiddenWhen?: SettingNormalWhen, };
 
 export type SettingDepRule = { 
 /**
@@ -121,3 +141,9 @@ rows: Array<SettingRowSchema>, depRules: Array<SettingDepRule>,
  * 普通模式平铺的行 id 顺序（模式开关行固定收尾）
  */
 normalOrder: Array<string>, };
+
+export type SettingSlotText = { key: string, 
+/**
+ * 字典缺键时的回退句（TS `tOr` 的第二参）
+ */
+fallback: string, };

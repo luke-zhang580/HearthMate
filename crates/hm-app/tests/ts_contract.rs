@@ -627,6 +627,8 @@ fn modules() -> Vec<Module> {
                 SettingRowSchema,
                 SettingDepRule,
                 SettingsUiSchema,
+                // r14-p3-settings：页面现场填字槽的文案（行的 labelText / hintText）
+                SettingSlotText,
             ],
         },
         // w4-host-deckpanel（WASM 批 4，O-01）：卡组面板的逐行口径类型与 AppState.deckPanel

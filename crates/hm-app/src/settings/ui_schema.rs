@@ -31,7 +31,7 @@ use hm_core::settings_ui::{
     SettingAside, SettingButton, SettingButtonVariant, SettingColorDot, SettingControl,
     SettingDepRule, SettingDetailLevel, SettingExpertActiveEntry, SettingGroup, SettingGroupSchema,
     SettingLangOption, SettingNormalWhen, SettingOption, SettingRowMode, SettingRowSchema,
-    SettingRowTag, SettingsUiSchema,
+    SettingRowTag, SettingSlotText, SettingsUiSchema,
 };
 use hm_core::types::UiMode;
 use serde_json::{Map, Value};
@@ -61,6 +61,12 @@ struct RowDef {
     mode: SettingRowMode,
     normal_label_key: Option<&'static str>,
     normal_when: Option<SettingNormalWhen>,
+    /// 标签槽现场填的文案：`(文案键, 缺键回退句)`（TS `renderSettings` 的 `tOr`）
+    label_text: Option<(&'static str, &'static str)>,
+    /// 说明槽现场填的文案：`(文案键, 缺键回退句)`
+    hint_text: Option<(&'static str, &'static str)>,
+    enabled_when: Option<SettingNormalWhen>,
+    hint_hidden_when: Option<SettingNormalWhen>,
 }
 
 /// 控件的静态定义（对应 `SettingControl`；min·max、选项值、默认值、出厂色由构建时补）。
@@ -69,6 +75,8 @@ enum Ctl {
     Switch,
     Range {
         step: f64,
+        /// 回显单位（缺省 = 百分比；TS `PX_RANGE_KEYS` 的行写 `px`）
+        unit: Option<&'static str>,
     },
     Number {
         step: f64,
@@ -140,6 +148,10 @@ const BASE: RowDef = RowDef {
     mode: SettingRowMode::ExpertOnly,
     normal_label_key: None,
     normal_when: None,
+    label_text: None,
+    hint_text: None,
+    enabled_when: None,
+    hint_hidden_when: None,
 };
 
 /* ─────────────────────────────── 组与依赖规则 ─────────────────────────────── */
@@ -361,7 +373,10 @@ const ROWS: &[RowDef] = &[
         deps: &[D_SKIN_IMAGE],
         tag: SettingRowTag::Div,
         new_in: V091,
-        control: Ctl::Range { step: 0.05 },
+        control: Ctl::Range {
+            step: 0.05,
+            unit: None,
+        },
         ..BASE
     },
     RowDef {
@@ -372,7 +387,11 @@ const ROWS: &[RowDef] = &[
         deps: &[D_SKIN_IMAGE],
         tag: SettingRowTag::Div,
         new_in: V091,
-        control: Ctl::Range { step: 1.0 },
+        // 数值标签按 px 显示（TS `PX_RANGE_KEYS`）
+        control: Ctl::Range {
+            step: 1.0,
+            unit: Some("px"),
+        },
         ..BASE
     },
     RowDef {
@@ -432,7 +451,10 @@ const ROWS: &[RowDef] = &[
         group: SettingGroup::Overlay,
         label_key: Some("settings.overlayOpacity"),
         deps: &[D_OVERLAY],
-        control: Ctl::Range { step: 0.02 },
+        control: Ctl::Range {
+            step: 0.02,
+            unit: None,
+        },
         mode: SettingRowMode::Both,
         ..BASE
     },
@@ -442,7 +464,10 @@ const ROWS: &[RowDef] = &[
         group: SettingGroup::Overlay,
         label_key: Some("settings.overlayScale"),
         deps: &[D_OVERLAY],
-        control: Ctl::Range { step: 0.05 },
+        control: Ctl::Range {
+            step: 0.05,
+            unit: None,
+        },
         mode: SettingRowMode::Both,
         ..BASE
     },
@@ -452,7 +477,10 @@ const ROWS: &[RowDef] = &[
         group: SettingGroup::Overlay,
         label_key: Some("settings.fontScale"),
         deps: &[D_OVERLAY],
-        control: Ctl::Range { step: 0.05 },
+        control: Ctl::Range {
+            step: 0.05,
+            unit: None,
+        },
         ..BASE
     },
     RowDef {
@@ -599,7 +627,10 @@ const ROWS: &[RowDef] = &[
         group: SettingGroup::Overlay,
         label_key: Some("settings.turnSoundVolume"),
         deps: &[D_TURN_SOUND, D_OVERLAY],
-        control: Ctl::Range { step: 0.05 },
+        control: Ctl::Range {
+            step: 0.05,
+            unit: None,
+        },
         after: &[Aside::Hint("settings.hint2")],
         ..BASE
     },
@@ -809,6 +840,13 @@ const ROWS: &[RowDef] = &[
         hint_class: Some("hint hidden"),
         mode: SettingRowMode::Both,
         normal_when: Some(SettingNormalWhen::UpdateSourceConfigured),
+        // TS `renderSettings`：没配更新源时禁用开关、说明槽露出并填字（r14 起由表给，前端不再按行 id 特判）
+        hint_text: Some((
+            "settings.checkUpdates.noSource",
+            "Update source not configured; this feature is unavailable",
+        )),
+        enabled_when: Some(SettingNormalWhen::UpdateSourceConfigured),
+        hint_hidden_when: Some(SettingNormalWhen::UpdateSourceConfigured),
         ..BASE
     },
     RowDef {
@@ -1077,6 +1115,11 @@ const ROWS: &[RowDef] = &[
         label_id: Some("set-record-friendly-label"),
         hint_id: Some("set-record-friendly-hint"),
         hint_class: Some("hint"),
+        label_text: Some(("settings.recordFriendly", "Count friendly matches in stats")),
+        hint_text: Some((
+            "settings.recordFriendlyHint",
+            "When off, matches against friends are no longer recorded in stats",
+        )),
         ..BASE
     },
     RowDef {
@@ -1260,6 +1303,17 @@ fn build_row(def: &RowDef, defaults: &Map<String, Value>) -> SettingRowSchema {
         mode: def.mode,
         normal_label_key: opt(def.normal_label_key),
         normal_when: def.normal_when,
+        label_text: def.label_text.map(slot_text),
+        hint_text: def.hint_text.map(slot_text),
+        enabled_when: def.enabled_when,
+        hint_hidden_when: def.hint_hidden_when,
+    }
+}
+
+fn slot_text((key, fallback): (&str, &str)) -> SettingSlotText {
+    SettingSlotText {
+        key: s(key),
+        fallback: s(fallback),
     }
 }
 
@@ -1322,9 +1376,14 @@ fn default_str(defaults: &Map<String, Value>, key: Option<&str>) -> String {
 fn build_control(key: Option<&str>, ctl: Ctl, defaults: &Map<String, Value>) -> SettingControl {
     match ctl {
         Ctl::Switch => SettingControl::Switch,
-        Ctl::Range { step } => {
+        Ctl::Range { step, unit } => {
             let (min, max) = num_range(key);
-            SettingControl::Range { min, max, step }
+            SettingControl::Range {
+                min,
+                max,
+                step,
+                unit: opt(unit),
+            }
         }
         Ctl::Number { step } => {
             let (min, max) = num_range(key);

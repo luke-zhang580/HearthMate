@@ -298,15 +298,18 @@ fn fold_view(
 pub(crate) fn CountersSection() -> impl IntoView {
     let ctx = use_app();
     let tr = ctx.tr;
+    let env = super::use_settings();
     // 待确认层写入后的页内修订号（层本身不带响应式）
     let rev = RwSignal::new(0u64);
     // 搜索藏起的行（bit = `SPECIAL_COUNTER_IDS` 下标）；只在搜索框输入时改写（TS 换语言不重放搜索）
     let masked = RwSignal::new(0u64);
 
-    // 整张表：先按帧里的落盘值撤掉已追平的格，再派生（TS 同一轮 `syncCounterModesUi` 里先撤层再 `syncToneFolds`）
+    // 整张表：先按帧里的落盘值撤掉已追平的格，再派生（TS 同一轮 `syncCounterModesUi` 里先撤层再 `syncToneFolds`）。
+    // 只随落盘设置（`env.frame` 按值去重）与待确认层修订号重算——LOG-r12 §6.2 P4：此前订阅整帧，每个热帧都重建 57 行
     let table = Memo::new(move |_| {
         rev.track();
-        ctx.state.with(|s| {
+        env.frame.track();
+        ctx.state.with_untracked(|s| {
             let s = s.as_deref();
             let empty = CounterModes::default();
             let (saved, mode) = match s {
@@ -328,7 +331,7 @@ pub(crate) fn CountersSection() -> impl IntoView {
 
     let note = move || table.with(|t| ui_text::render(tr, &t.note, ""));
     // `#counter-modes-changed` 在 `.counter-modes-wrap` 单元里，是 TS `highlightUnit` 会画的 `.hnt` 槽（LOG-r12 §6.2 ④）
-    let query = super::use_settings().query;
+    let query = env.query;
 
     // 一个 change 委托管 114 个下拉（TS `visSelect` 的 change）
     let on_change = move |ev: web_sys::Event| {
@@ -564,5 +567,59 @@ mod tests {
         }
         assert_eq!(side_from_attr(""), CounterSide::Mine);
         assert_eq!(side_from_attr("OPP"), CounterSide::Mine);
+    }
+
+    /// 源码里从 `from` 起到其后第一个 `to` 之间的一段（源码锁用）。
+    fn between<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+        let start = src
+            .find(from)
+            .unwrap_or_else(|| panic!("源码里找不到 `{from}`"));
+        let rest = &src[start..];
+        &rest[..rest.find(to).unwrap_or(rest.len())]
+    }
+
+    /// LOG-r12 §6.2 P4「若干 Memo 每热帧重算」：计数器表、皮肤原因行签名、画廊三个标记只随输入变化重算——订阅 `env.frame`
+    /// （按值去重的落盘设置，热帧里设置没变就不通知），整帧只 `with_untracked` 读；「恢复上一个」可用态从快照槽位 Memo 派生、
+    /// 不再自己读帧。于是热帧不再重建 57 行（57 次 `format!`）、不克隆 ≤64 KB 的高级层、不解析 ≤16 KB 的快照 JSON。
+    /// 响应式图在原生单测里跑不到，同 `port_tests` 的源码锁口径。
+    #[test]
+    fn hot_frames_do_not_rerun_settings_memos() {
+        let table = between(
+            include_str!("counters.rs"),
+            "let table = Memo::new(",
+            "let note =",
+        );
+        assert!(
+            table.contains("env.frame.track();"),
+            "计数器表没订阅落盘设置"
+        );
+        assert!(table.contains("ctx.state.with_untracked("));
+        assert!(!table.contains("ctx.state.with(|"), "计数器表又订阅整帧了");
+
+        let notes = between(
+            include_str!("skin.rs"),
+            "fn install_live_notes(",
+            "Effect::new(",
+        );
+        assert!(
+            notes.contains("env.frame.track();"),
+            "原因行签名没订阅落盘设置"
+        );
+        assert!(notes.contains("env.app.tr.tracked()"), "换语言不重算原因行");
+        assert!(notes.contains("state.with_untracked("));
+        assert!(!notes.contains("state.with(|"), "原因行签名又订阅整帧了");
+
+        let marks = between(
+            include_str!("skin/gallery.rs"),
+            "pub(super) fn gallery(",
+            "let cards =",
+        );
+        assert_eq!(marks.matches("frame.track();").count(), 2, "槽位 / 选中项");
+        assert!(!marks.contains("state.with(|"), "画廊标记又订阅整帧了");
+        let restore = between(marks, "restore_on:", "query:");
+        assert!(
+            restore.contains("slot.with(") && !restore.contains("state"),
+            "「恢复上一个」可用态要从快照槽位派生"
+        );
     }
 }

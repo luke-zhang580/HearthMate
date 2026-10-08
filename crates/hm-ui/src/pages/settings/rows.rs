@@ -18,7 +18,7 @@ use hm_contract::settings_ui::{
     deps_on, detail_level_of, expert_active_anchors, SettingAside, SettingButton,
     SettingButtonVariant, SettingColorDot, SettingControl, SettingExpertActiveEntry, SettingGroup,
     SettingNormalWhen, SettingNoteTone, SettingRowMode, SettingRowSchema, SettingRowTag,
-    SettingsUiSchema,
+    SettingSlotText, SettingsUiSchema,
 };
 use hm_contract::skin::{derive_simple, resolve_color, SkinSettings};
 use hm_contract::types::{AppSettings, SkinBgMode};
@@ -170,12 +170,11 @@ pub(super) fn hit_range(text: &str, q: &str) -> Option<(usize, usize)> {
     (text.is_char_boundary(start) && text.is_char_boundary(end)).then_some((start, end))
 }
 
-/// 滑杆数值标签（TS `rangeLabelText`）：px 型（底图模糊）写 `6px`，其余百分比。
-pub(super) fn range_label(value: f64, px: bool) -> String {
-    if px {
-        format!("{}px", js_round(value) as i64)
-    } else {
-        format!("{}%", js_round(value * 100.0) as i64)
+/// 滑杆数值标签（TS `rangeLabelText`）：行给了单位（底图模糊 `px`）写原值取整加单位（`6px`），否则百分比。
+pub(super) fn range_label(value: f64, unit: Option<&str>) -> String {
+    match unit {
+        Some(unit) => format!("{}{unit}", js_round(value) as i64),
+        None => format!("{}%", js_round(value * 100.0) as i64),
     }
 }
 
@@ -211,40 +210,24 @@ fn checked_of(v: &Value) -> bool {
     v.as_bool().unwrap_or(false) || v.as_str() == Some("expert")
 }
 
-/// 页面现场填字的槽（TS `renderSettings` 按 id 写的 `tOr`；这几行没有固定文案键）：(槽 id, 文案键, 缺键回退)。
-const SLOTS: [(&str, &str, &str); 3] = [
-    (
-        "set-record-friendly-label",
-        "settings.recordFriendly",
-        "Count friendly matches in stats",
-    ),
-    (
-        "set-record-friendly-hint",
-        "settings.recordFriendlyHint",
-        "When off, matches against friends are no longer recorded in stats",
-    ),
-    (
-        "set-updates-nosource",
-        "settings.checkUpdates.noSource",
-        "Update source not configured; this feature is unavailable",
-    ),
-];
-
-/// 没配更新源时才露出的说明槽（TS：`#set-updates-nosource` 按 `hs.updateSourceConfigured` 切 `.hidden`）。
-const NO_SOURCE_HINT: &str = "set-updates-nosource";
-
-fn slot_text(tr: Tr, id: &str) -> Option<String> {
-    SLOTS
-        .iter()
-        .find(|(slot, ..)| *slot == id)
-        .map(|(_, key, fallback)| t_or(tr, key, (*fallback).to_owned()))
+/// 页面现场填字的槽的文字（TS `renderSettings` 按槽 id 写的 `tOr`；文案键与回退句由宿主表的 `labelText` / `hintText` 给）。
+fn slot_text(tr: Tr, slot: &SettingSlotText) -> String {
+    t_or(tr, &slot.key, slot.fallback.clone())
 }
 
 /// 行标签文字（文案键，或页面现场填字的槽）。
-fn label_of(tr: Tr, key: Option<&str>, label_id: Option<&str>) -> String {
+fn label_of(tr: Tr, key: Option<&str>, slot: Option<&SettingSlotText>) -> String {
     key.map(|k| tr.get(k))
-        .or_else(|| label_id.and_then(|id| slot_text(tr, id)))
+        .or_else(|| slot.map(|s| slot_text(tr, s)))
         .unwrap_or_default()
+}
+
+/// 行上的条件此刻成立否（`normalWhen` / `enabledWhen` / `hintHiddenWhen` 共用一种取值；只订阅用到的那一个信号）。
+fn holds(env: SettingsCtx, when: SettingNormalWhen) -> bool {
+    match when {
+        SettingNormalWhen::UpdateSourceConfigured => env.update_src.get(),
+        SettingNormalWhen::ExpertActive => env.expert_active.get(),
+    }
 }
 
 /// 「正在生效的专家设置」里点名的行标签（TS `anchorLabel`：取那一行的标签本身，取不到退回锚点 id）。
@@ -253,7 +236,7 @@ fn anchor_label(tr: Tr, schema: &SettingsUiSchema, anchor: &str) -> String {
         .rows
         .iter()
         .find(|r| r.id == anchor)
-        .map(|r| label_of(tr, r.label_key.as_deref(), r.label_id.as_deref()))
+        .map(|r| label_of(tr, r.label_key.as_deref(), r.label_text.as_ref()))
         .unwrap_or_default();
     let text = text.trim();
     if text.is_empty() {
@@ -299,13 +282,12 @@ fn hint_text(env: SettingsCtx, schema: &SettingsUiSchema, row: &SettingRowSchema
     {
         return expert_summary(env, schema, summary_key, entries);
     }
-    if let Some(id) = row.hint_id.as_deref() {
-        if id == NO_SOURCE_HINT && env.update_src.get() {
-            return String::new();
-        }
-        if let Some(text) = slot_text(tr, id) {
-            return text;
-        }
+    // 藏起时不填字（TS 只在没配更新源时写 `#set-updates-nosource`）
+    if row.hint_hidden_when.is_some_and(|w| holds(env, w)) {
+        return String::new();
+    }
+    if let Some(slot) = &row.hint_text {
+        return slot_text(tr, slot);
     }
     row.hint_key
         .as_deref()
@@ -348,7 +330,7 @@ fn bg_echo(s: &AppSettings, prefers_light: bool) -> (String, bool) {
 pub(super) struct RowMeta {
     /// 依赖未开（行根 `.off`，TS `syncDepDisabled`）
     off: bool,
-    /// 控件禁用（依赖未开，或「检查更新」在没配更新源时）
+    /// 控件禁用（依赖未开，或行的 `enabledWhen` 不成立：「检查更新」在没配更新源时）
     disabled: bool,
     dot: Option<Dot>,
     /// 这一键最近一次写回失败（TS `syncSettingErrorUi` 的 `.setting-error-msg.hint`）
@@ -384,7 +366,13 @@ fn meta_memo(env: SettingsCtx, schema: Arc<SettingsUiSchema>, idx: usize) -> Mem
         let off = !env
             .settings
             .with(|m| deps_on(&row.deps, &schema.dep_rules, m));
-        let (dot, failed) = row.key.as_ref().map_or((None, false), |k| {
+        // 模式开关不挂 data-setting（TS 的保存点 / 写回失败都按 `[data-setting]` 找行）：「恢复上次设置」的补丁带 `uiMode`
+        // 时这一键照常记账，但这一行不亮点、不挂失败
+        let dotted = row
+            .key
+            .as_ref()
+            .filter(|_| !matches!(row.control, SettingControl::UiMode));
+        let (dot, failed) = dotted.map_or((None, false), |k| {
             env.book
                 .with(|b| (b.dots.get(k).copied(), b.failed.contains(k)))
         });
@@ -394,7 +382,7 @@ fn meta_memo(env: SettingsCtx, schema: Arc<SettingsUiSchema>, idx: usize) -> Mem
             .or_else(|| actions::check_error(env, row.key.as_deref()));
         RowMeta {
             off,
-            disabled: off || (row.id == "set-updates" && !env.update_src.get()),
+            disabled: off || row.enabled_when.is_some_and(|w| !holds(env, w)),
             dot,
             failed,
             err,
@@ -573,10 +561,10 @@ pub(super) fn row_view(
 
     let lbl = {
         let key = label_key.clone();
-        let slot = row.label_id.clone();
+        let slot = row.label_text.clone();
         view! {
             <span class="lbl" id=lbl_id data-i18n=label_key data-expert-i18n=expert_key>
-                {dom::hl_slot(env.query, move || label_of(tr, key.as_deref(), slot.as_deref()))}
+                {dom::hl_slot(env.query, move || label_of(tr, key.as_deref(), slot.as_ref()))}
             </span>
         }
     };
@@ -654,8 +642,8 @@ fn hint_view(
     if row.hint_key.is_none() && row.hint_id.is_none() && !expert {
         return None;
     }
-    let no_source = row.hint_id.as_deref() == Some(NO_SOURCE_HINT);
-    // `.hidden` 只给「没配更新源」那一槽按宿主切，其余照抄 TS 的附加类
+    // 带 `hintHiddenWhen` 的槽（「没配更新源」说明）`.hidden` 按条件切、附加类里的 `hidden` 只是初值；其余照抄 TS 的附加类
+    let hide_when = row.hint_hidden_when;
     let mut class = String::from("hnt");
     for part in row
         .hint_class
@@ -663,7 +651,7 @@ fn hint_view(
         .unwrap_or_default()
         .split_whitespace()
     {
-        if part != "hidden" {
+        if part != "hidden" || hide_when.is_none() {
             class.push(' ');
             class.push_str(part);
         }
@@ -674,7 +662,7 @@ fn hint_view(
             class=class
             id=row.hint_id.clone()
             data-i18n=row.hint_key.clone()
-            class:hidden=move || no_source && env.update_src.get()
+            class:hidden=move || hide_when.is_some_and(|w| holds(env, w))
         >
             {dom::hl_slot(env.query, move || {
                 schema
@@ -760,9 +748,12 @@ fn control_view(
         SettingControl::Switch => switch_view(id, key, aria, val, meta, false),
         // 模式开关不挂 data-setting（写走 set-ui-mode）
         SettingControl::UiMode => switch_view(id, None, aria, val, meta, true),
-        SettingControl::Range { min, max, step } => {
-            range_view(id, key, aria, [*min, *max, *step], val, meta)
-        }
+        SettingControl::Range {
+            min,
+            max,
+            step,
+            unit,
+        } => range_view(id, key, aria, [*min, *max, *step], unit.clone(), val, meta),
         SettingControl::Number {
             min,
             max,
@@ -904,17 +895,18 @@ fn switch_view(
         .into_any()
 }
 
-/// 滑杆 + 数值回显槽 `#<id>-v`（`--fill` 已填段经 CSSOM 写，CSP 不许 style 字面属性）。`range` = [min, max, step]。
+/// 滑杆 + 数值回显槽 `#<id>-v`（`--fill` 已填段经 CSSOM 写，CSP 不许 style 字面属性）。`range` = [min, max, step]；
+/// `unit` = 回显单位（宿主表给，缺省百分比）。
 fn range_view(
     id: String,
     key: Option<String>,
     aria: Option<String>,
     range: [f64; 3],
+    unit: Option<String>,
     val: Memo<Value>,
     meta: Memo<RowMeta>,
 ) -> AnyView {
     let [min, max, step] = range;
-    let px = key.as_deref() == Some("skinBgBlur");
     let num = move || val.with(num_of);
     let label_id = format!("{id}-v");
     view! {
@@ -931,7 +923,7 @@ fn range_view(
                 style=("--fill", move || fill_pct(num(), min, max))
                 disabled=dis(meta)
             />
-            <em class="val" id=label_id>{move || range_label(num(), px)}</em>
+            <em class="val" id=label_id>{move || range_label(num(), unit.as_deref())}</em>
         </span>
     }
     .into_any()
@@ -1431,14 +1423,79 @@ mod tests {
     /// TS `rangeLabelText` / `rangeFillPercent`。
     #[test]
     fn range_echo_matches_ts() {
-        assert_eq!(range_label(0.94, false), "94%");
-        assert_eq!(range_label(0.555, false), "56%");
-        assert_eq!(range_label(6.0, true), "6px");
+        assert_eq!(range_label(0.94, None), "94%");
+        assert_eq!(range_label(0.555, None), "56%");
+        assert_eq!(range_label(6.0, Some("px")), "6px");
+        assert_eq!(range_label(6.4, Some("px")), "6px");
         assert_eq!(fill_pct(0.6, 0.3, 0.9), "50%");
         assert_eq!(fill_pct(1.0, 0.3, 0.9), "100%");
         assert_eq!(fill_pct(0.1, 0.3, 0.9), "0%");
         assert_eq!(fill_pct(0.5, 1.0, 1.0), "50%", "min == max 算不出");
         assert_eq!(fill_pct(f64::NAN, 0.0, 1.0), "50%");
+    }
+
+    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
+        let tr = Tr::default();
+        let dict = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        tr.set(crate::i18n::I18n::new("zh-CN".to_owned(), dict));
+        tr
+    }
+
+    /// r14：页面现场填字的槽（宿主表的 `labelText` / `hintText`）照 TS `tOr`：字典有键取译文、缺键写表给的回退句；
+    /// 有固定文案键的行仍按键取词。
+    #[test]
+    fn slot_text_follows_ts_t_or() {
+        let slot = SettingSlotText {
+            key: "settings.recordFriendly".to_owned(),
+            fallback: "Count friendly matches in stats".to_owned(),
+        };
+        let zh = tr_with(&[
+            ("settings.recordFriendly", "好友对战计入战绩"),
+            ("settings.checkUpdates", "检查更新"),
+        ]);
+        assert_eq!(label_of(zh, None, Some(&slot)), "好友对战计入战绩");
+        assert_eq!(
+            label_of(tr_with(&[]), None, Some(&slot)),
+            "Count friendly matches in stats",
+            "缺键写回退句"
+        );
+        assert_eq!(label_of(zh, None, None), "");
+        assert_eq!(
+            label_of(zh, Some("settings.checkUpdates"), Some(&slot)),
+            "检查更新"
+        );
+    }
+
+    /// r14（LOG-r12 §6.2「4 处设置行特判可进 schema」）：通用行对各行一视同仁——生产代码不再按行 id / 设置键名写死分支
+    /// （现场填字槽、「检查更新」可用条件、「没配更新源」说明显隐、底图模糊的 px 由宿主表的 `labelText` / `hintText` /
+    /// `enabledWhen` / `hintHiddenWhen` / `Range.unit` 给，宿主 `ui_schema_tests` 对拍 TS 原值）。
+    #[test]
+    fn generic_rows_hold_no_row_id_or_key_special_cases() {
+        let src = include_str!("rows.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
+        for needle in [
+            "\"set-",
+            "\"skinBgBlur\"",
+            "row.id ==",
+            "key.as_deref() == Some(",
+            "hint_id.as_deref() == Some(",
+        ] {
+            assert!(
+                !prod.contains(needle),
+                "通用行又按行 id / 键名特判了：{needle}"
+            );
+        }
+        for field in [
+            "row.label_text",
+            "row.hint_text",
+            "row.enabled_when",
+            "row.hint_hidden_when",
+        ] {
+            assert!(prod.contains(field), "通用行没读宿主表的 {field}");
+        }
     }
 
     #[test]
@@ -1452,6 +1509,16 @@ mod tests {
         assert!(!handwritten(&SettingControl::Switch));
         assert!(id_on_root(&SettingControl::Actions { buttons: vec![] }));
         assert!(!id_on_root(&SettingControl::Switch));
+        let src = include_str!("rows.rs");
+        let meta = src
+            .split("fn meta_memo(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(
+            meta.contains("!matches!(row.control, SettingControl::UiMode)"),
+            "模式开关行不亮保存点（TS 的模式开关不挂 data-setting）"
+        );
         assert!(checked_of(&Value::Bool(true)));
         assert!(checked_of(&Value::String("expert".to_owned())));
         assert!(!checked_of(&Value::String("normal".to_owned())));

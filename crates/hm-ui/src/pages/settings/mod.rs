@@ -98,7 +98,7 @@ pub(crate) struct SettingsCtx {
     new_only: RwSignal<bool>,
     /// 过滤脚注：(在过滤, 露出的单元数, 专家模式里另有的命中数)
     note: RwSignal<(bool, usize, usize)>,
-    /// 左侧导航当前高亮的组
+    /// 左侧导航当前高亮的组（点击 / IntersectionObserver 观察带 / 滚到底写，值没变不通知，见 [`dom::track_nav`]）
     nav: RwSignal<String>,
     /// HTTP 浏览器源地址（带 token，不进帧；拉取式）
     http_url: RwSignal<Option<String>>,
@@ -317,12 +317,14 @@ pub fn SettingsPage() -> impl IntoView {
         request_animation_frame(move || dom::apply_filter(env));
     });
 
-    // 深链在元数据回包前到达（行还没铺出来）：元数据到了重发一次，壳照常展开 / 滚动 / 高亮
+    // 元数据到了（折叠组铺出来）的 DOM 落定帧：装导航高亮的观察器；深链在元数据回包前到达（行还没铺出来）的话重发一次，
+    // 壳照常展开 / 滚动 / 高亮
     Effect::new(move |_| {
         if env.schema.with(Option::is_none) {
             return;
         }
         request_animation_frame(move || {
+            dom::observe_folds();
             if let Some(anchor) = dom::take_deferred() {
                 crate::app::deep_link(app, Tab::Settings, Some(anchor));
             }

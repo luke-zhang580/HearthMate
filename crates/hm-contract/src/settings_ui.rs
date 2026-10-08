@@ -84,7 +84,8 @@ settings_ui_literal! {
 }
 
 settings_ui_literal! {
-    /// 普通模式平铺里**按条件**出现的行（TS `normalRowWanted` / `normalRow`）。
+    /// 普通模式平铺里**按条件**出现的行（TS `normalRowWanted` / `normalRow`）。行上的 `enabledWhen` / `hintHiddenWhen`
+    /// 用同一种条件取值（r14：此前 hm-ui 按行 id 特判 `set-updates`）。
     pub enum SettingNormalWhen {
         /// 只在本构建配置了更新源时出（`hs.updateSourceConfigured`，IR2-G-15：出厂构建不放一行死开关）
         #[default]
@@ -143,6 +144,16 @@ settings_ui_contract! {
     pub struct SettingColorDot {
         pub color: String,
         pub aria_key: String,
+    }
+}
+
+settings_ui_contract! {
+    /// 页面现场填字的槽的文案（TS `renderSettings` 按槽 id 写的 `tOr(key, fallback)`：好友对战行的标签 / 说明、「没配更新源」
+    /// 说明）：槽不挂 `data-i18n`（同 TS），字典里缺这个键时写回退句。
+    pub struct SettingSlotText {
+        pub key: String,
+        /// 字典缺键时的回退句（TS `tOr` 的第二参）
+        pub fallback: String,
     }
 }
 
@@ -224,7 +235,14 @@ pub enum SettingControl {
     #[default]
     Switch,
     /// 滑杆 + 数值回显槽（`<id>-v`）；min / max 即宿主 `SETTING_NUM_RANGES`
-    Range { min: f64, max: f64, step: f64 },
+    Range {
+        min: f64,
+        max: f64,
+        step: f64,
+        /// 回显单位：缺省 = 百分比；给出 = 原值取整加此单位（TS `PX_RANGE_KEYS` 的 `px`）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit: Option<String>,
+    },
     /// 数字框；min / max 即宿主 `SETTING_NUM_RANGES`，默认值即出厂值
     Number {
         min: f64,
@@ -346,6 +364,18 @@ settings_ui_contract! {
         /// 普通模式平铺里按条件出现
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub normal_when: Option<SettingNormalWhen>,
+        /// 标签槽（`labelId`）现场填的文案（与 `labelKey` 二选一）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub label_text: Option<SettingSlotText>,
+        /// 说明槽（`hintId`）现场填的文案（与 `hintKey` 二选一）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub hint_text: Option<SettingSlotText>,
+        /// 控件只在条件成立时可用（TS `#set-updates` 没配更新源时禁用），与 `deps` 同时生效
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub enabled_when: Option<SettingNormalWhen>,
+        /// 说明槽在条件成立时藏起、不填字（TS `#set-updates-nosource` 配了更新源就切 `.hidden`）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub hint_hidden_when: Option<SettingNormalWhen>,
     }
 }
 
@@ -472,6 +502,11 @@ from_object!(SettingColorDot, "struct SettingColorDot" {
     aria_key: req("ariaKey"),
 });
 
+from_object!(SettingSlotText, "struct SettingSlotText" {
+    key: req("key"),
+    fallback: req("fallback"),
+});
+
 from_object!(SettingButton, "struct SettingButton" {
     id: req("id"),
     label_key: req("labelKey"),
@@ -513,6 +548,10 @@ from_object!(SettingRowSchema, "struct SettingRowSchema" {
     mode: req("mode"),
     normal_label_key: dflt("normalLabelKey"),
     normal_when: dflt("normalWhen"),
+    label_text: dflt("labelText"),
+    hint_text: dflt("hintText"),
+    enabled_when: dflt("enabledWhen"),
+    hint_hidden_when: dflt("hintHiddenWhen"),
 });
 
 from_object!(SettingDepRule, "struct SettingDepRule" {
@@ -555,6 +594,7 @@ fn control_from_value(value: &Value) -> Result<SettingControl, serde_json::Error
             min: req(m, "min")?,
             max: req(m, "max")?,
             step: req(m, "step")?,
+            unit: dflt(m, "unit")?,
         },
         "number" => SettingControl::Number {
             min: req(m, "min")?,
@@ -719,8 +759,8 @@ mod tests {
     use super::{
         dep_rule_on, deps_on, detail_level_of, detail_level_patch, expert_active_anchors,
         SettingAside, SettingButton, SettingButtonVariant, SettingControl, SettingDepRule,
-        SettingDetailLevel, SettingExpertActiveEntry, SettingGroup, SettingRowMode,
-        SettingRowSchema, SettingRowTag, SettingsUiSchema,
+        SettingDetailLevel, SettingExpertActiveEntry, SettingGroup, SettingNormalWhen,
+        SettingRowMode, SettingRowSchema, SettingRowTag, SettingSlotText, SettingsUiSchema,
     };
     use serde_json::{json, Map, Value};
 
@@ -869,11 +909,23 @@ mod tests {
             min: 0.4,
             max: 1.0,
             step: 0.02,
+            unit: None,
         })
         .expect("序列化");
         assert_eq!(
             range,
-            json!({ "kind": "range", "min": 0.4, "max": 1.0, "step": 0.02 })
+            json!({ "kind": "range", "min": 0.4, "max": 1.0, "step": 0.02 }),
+            "百分比滑杆不写出 unit（线上字节同旧版）"
+        );
+        assert_eq!(
+            serde_json::to_value(SettingControl::Range {
+                min: 0.0,
+                max: 20.0,
+                step: 1.0,
+                unit: Some("px".to_string()),
+            })
+            .expect("序列化"),
+            json!({ "kind": "range", "min": 0.0, "max": 20.0, "step": 1.0, "unit": "px" })
         );
         assert_eq!(
             serde_json::to_value(SettingControl::Switch).expect("序列化"),
@@ -937,6 +989,7 @@ mod tests {
                 min: 0.1,
                 max: 1.0,
                 step: 0.05,
+                unit: None,
             },
             after: vec![SettingAside::Hint {
                 label_key: "settings.hint2".to_string(),
@@ -975,6 +1028,62 @@ mod tests {
         assert_eq!(back, schema);
     }
 
+    /// r14（LOG-r12 §6.2「4 处设置行特判可进 schema」）：现场填字槽的文案、可用条件、说明槽显隐条件按 camelCase 写在行末，
+    /// 缺省一律不写出（没用到的行线上字节同旧版）；往返不失真。
+    #[test]
+    fn slot_text_and_row_conditions_wire_shape() {
+        let slot = |key: &str, fallback: &str| SettingSlotText {
+            key: key.to_string(),
+            fallback: fallback.to_string(),
+        };
+        let row = SettingRowSchema {
+            id: "set-updates".to_string(),
+            key: Some("checkUpdates".to_string()),
+            group: SettingGroup::System,
+            hint_id: Some("set-updates-nosource".to_string()),
+            mode: SettingRowMode::Both,
+            hint_text: Some(slot("settings.checkUpdates.noSource", "No source")),
+            enabled_when: Some(SettingNormalWhen::UpdateSourceConfigured),
+            hint_hidden_when: Some(SettingNormalWhen::UpdateSourceConfigured),
+            ..SettingRowSchema::default()
+        };
+        let wire = serde_json::to_value(&row).expect("序列化");
+        assert_eq!(
+            wire["hintText"],
+            json!({ "key": "settings.checkUpdates.noSource", "fallback": "No source" })
+        );
+        assert_eq!(wire["enabledWhen"], json!("updateSourceConfigured"));
+        assert_eq!(wire["hintHiddenWhen"], json!("updateSourceConfigured"));
+        assert!(wire.get("labelText").is_none(), "缺省不写出");
+        let back: SettingRowSchema = serde_json::from_value(wire).expect("读回");
+        assert_eq!(back, row);
+
+        let friendly = SettingRowSchema {
+            label_text: Some(slot("settings.recordFriendly", "Count")),
+            ..SettingRowSchema::default()
+        };
+        let wire = serde_json::to_value(&friendly).expect("序列化");
+        assert_eq!(
+            wire["labelText"],
+            json!({ "key": "settings.recordFriendly", "fallback": "Count" })
+        );
+        for key in ["hintText", "enabledWhen", "hintHiddenWhen"] {
+            assert!(wire.get(key).is_none(), "{key} 缺省不写出");
+        }
+        let plain = serde_json::to_value(SettingRowSchema::default()).expect("序列化");
+        let keys: Vec<&str> = plain
+            .as_object()
+            .expect("对象")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            ["id", "group", "col", "deps", "tag", "control", "before", "after", "mode"],
+            "新字段都是可缺省的尾项"
+        );
+    }
+
     /// 改造前的 derive 版（`#[serde(tag = "kind")]` 内部打标），作手写 `impl Deserialize` 的对照；字段类型与本模块相同，
     /// 同样派生 `Serialize`，两边结果按序列化后的 JSON 比（同一线上形状即同一值）。
     mod derived {
@@ -999,6 +1108,7 @@ mod tests {
         mirror! { pub(super) struct SettingOption { value: String, label_key: String } }
         mirror! { pub(super) struct SettingLangOption { value: String, label: String } }
         mirror! { pub(super) struct SettingColorDot { color: String, aria_key: String } }
+        mirror! { pub(super) struct SettingSlotText { key: String, fallback: String } }
         mirror! {
             pub(super) struct SettingButton {
                 id: String,
@@ -1049,6 +1159,14 @@ mod tests {
                 normal_label_key: Option<String>,
                 #[serde(default, skip_serializing_if = "Option::is_none")]
                 normal_when: Option<SettingNormalWhen>,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                label_text: Option<SettingSlotText>,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                hint_text: Option<SettingSlotText>,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                enabled_when: Option<SettingNormalWhen>,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                hint_hidden_when: Option<SettingNormalWhen>,
             }
         }
         mirror! {
@@ -1099,6 +1217,8 @@ mod tests {
                 min: f64,
                 max: f64,
                 step: f64,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                unit: Option<String>,
             },
             Number {
                 min: f64,
@@ -1200,6 +1320,9 @@ mod tests {
             r#"{"kind":"range","min":0,"max":1}"#.to_string(),
             r#"{"kind":"range","min":null,"max":1,"step":0.1}"#.to_string(),
             r#"{"kind":"range","min":"0","max":1,"step":0.1}"#.to_string(),
+            r#"{"kind":"range","min":0,"max":20,"step":1,"unit":"px"}"#.to_string(),
+            r#"{"kind":"range","min":0,"max":20,"step":1,"unit":null}"#.to_string(),
+            r#"{"kind":"range","min":0,"max":20,"step":1,"unit":2}"#.to_string(),
             r#"{"kind":"number","min":1024,"max":65535,"step":1,"defaultValue":9666}"#.to_string(),
             r#"{"kind":"number","min":1024,"max":65535,"step":1}"#.to_string(),
             r#"{"kind":"select","options":[{"value":"a","labelKey":"k.a"},{"value":"b","labelKey":"k.b"}]}"#.to_string(),
@@ -1284,7 +1407,7 @@ mod tests {
     /// 依赖规则的完整形状、缺省字段缺键 / 为 `null`、多余字段、缺必填、类型不对、非对象输入，结果都与 derive 版相同。
     #[test]
     fn structs_deserialize_like_the_derived_versions() {
-        let row = r#"{"id":"set-turn-volume","key":"turnSoundVolume","group":"overlay","labelKey":"settings.turnSoundVolume","labelId":"l","hintKey":"h","hintId":"hi","hintClass":"hint hidden","hintTipKey":"t","col":true,"deps":["dep-turn-sound","dep-overlay"],"tag":"label","newIn":"0.9.1","badgeKey":"b","keywordsKey":"kw","control":{"kind":"range","min":0.1,"max":1,"step":0.05},"before":[{"kind":"sectionTitle","labelKey":"s"}],"after":[{"kind":"hint","labelKey":"settings.hint2"}],"mode":"both","normalLabelKey":"n","normalWhen":"expertActive"}"#;
+        let row = r#"{"id":"set-turn-volume","key":"turnSoundVolume","group":"overlay","labelKey":"settings.turnSoundVolume","labelId":"l","hintKey":"h","hintId":"hi","hintClass":"hint hidden","hintTipKey":"t","col":true,"deps":["dep-turn-sound","dep-overlay"],"tag":"label","newIn":"0.9.1","badgeKey":"b","keywordsKey":"kw","control":{"kind":"range","min":0.1,"max":1,"step":0.05},"before":[{"kind":"sectionTitle","labelKey":"s"}],"after":[{"kind":"hint","labelKey":"settings.hint2"}],"mode":"both","normalLabelKey":"n","normalWhen":"expertActive","labelText":{"key":"lk","fallback":"Label"},"hintText":{"key":"hk","fallback":"Hint"},"enabledWhen":"updateSourceConfigured","hintHiddenWhen":"updateSourceConfigured"}"#;
         let minimal = r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly"}"#;
         let rows = [
             row.to_string(),
@@ -1293,6 +1416,10 @@ mod tests {
             r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","col":null}"#.to_string(),
             r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","deps":null}"#.to_string(),
             r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","before":[{"kind":"nope"}]}"#.to_string(),
+            r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","labelText":null,"hintText":null,"enabledWhen":null,"hintHiddenWhen":null}"#.to_string(),
+            r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","hintText":{"key":"k"}}"#.to_string(),
+            r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","labelText":"k"}"#.to_string(),
+            r#"{"id":"set-x","group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly","enabledWhen":"always"}"#.to_string(),
             r#"{"group":"system","tag":"div","control":{"kind":"switch"},"mode":"expertOnly"}"#.to_string(),
             r#"{"id":"set-x","tag":"div","control":{"kind":"switch"},"mode":"expertOnly"}"#.to_string(),
             r#"{"id":"set-x","group":"system","control":{"kind":"switch"},"mode":"expertOnly"}"#.to_string(),
@@ -1364,6 +1491,16 @@ mod tests {
             r##"{"color":"#f00"}"##,
         ] {
             same_as_derived::<super::SettingColorDot, derived::SettingColorDot>(input);
+        }
+        for input in [
+            r#"{"key":"settings.recordFriendly","fallback":"Count friendly matches in stats"}"#,
+            r#"{"key":"k","fallback":"f","extra":1}"#,
+            r#"{"key":"k"}"#,
+            r#"{"fallback":"f"}"#,
+            r#"{"key":1,"fallback":"f"}"#,
+            "[]",
+        ] {
+            same_as_derived::<super::SettingSlotText, derived::SettingSlotText>(input);
         }
         for input in [
             r#"{"value":"zh-CN","label":"简体中文"}"#,
