@@ -136,12 +136,10 @@ pub(crate) fn match_page_payload(
             (!before.is_empty()).then_some(before.as_str()),
             include_archived,
         );
-        // IR-E-09：含归档时标出哪几行来自归档（渲染层把它们的笔记改成只读并说明原因）
+        // IR-E-09：含归档时标出哪几行来自归档（渲染层把它们的笔记改成只读并说明原因）。
+        // M-09：活动集的键取自存储的内存记忆（旧实现在锁内逐条现算，无 sourceKey 的旧记录每条一次 SHA-256）
         let active: std::collections::HashSet<String> = if include_archived {
-            m.records()
-                .iter()
-                .map(hm_data::matches::record::match_record_key)
-                .collect()
+            m.active_key_set()
         } else {
             std::collections::HashSet::new()
         };
