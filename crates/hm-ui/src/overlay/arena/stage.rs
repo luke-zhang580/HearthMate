@@ -5,17 +5,20 @@
 //! （TS `applyHotkeyPanelHides` 里「全屏层的『显隐：竞技场面板』收的是舞台」，IR-F-09）。几何与格内字号是前端排版：
 //! 舞台宽高 = 1.4H × H、落位按 `overlayPosArena`（`arena_draft_stage_rect` / `arena_draft_stage_pos`），字号倍率 =
 //! 字号 × 悬浮层大小（`overlay_stage_scale`，IR2-F-18），全部经 CSSOM 写在舞台根节点上（CSP 不许 `style="…"`）。
-//! 拖柄的拖动 / 写回设置 / 待回显归 w4-frame 的 `bind_stage_drag`。
+//! 拖柄的拖动 / 写回设置归 w4-frame 的 `bind_stage_drag`；落位时照 TS `layoutArenaDraftStage` 先问 `pointer_held`
+//! （拖动中整帧不碰）、再过待回显（松手到回显之间用提交值；宿主拒写 / 夹取时 1.5 s 后回到设置值），写之前与行内样式
+//! 当前值比（拖动直接改过 left / top，不能按「上次写入值」去重，审计 C-57）。
 
 use hm_contract::arena_draft::{
     ArenaDraftStageKind, ArenaDraftStageVM, ArenaDraftStatVM, ArenaDraftWidgetVM, ArenaStatTone,
 };
+use hm_contract::types::OverlayPixelPos;
 use leptos::prelude::*;
 
 use super::{text, text_opt};
 use crate::i18n::Tr;
 use crate::overlay::ctx::{use_overlay, PanelName};
-use crate::overlay::drag::{bind_stage_drag, StageKey};
+use crate::overlay::drag::{bind_stage_drag, pending_pixel_untracked, pointer_held, StageKey};
 use crate::overlay::geometry::{
     arena_draft_stage_pos, arena_draft_stage_rect, overlay_stage_scale,
 };
@@ -184,6 +187,28 @@ fn px(n: f64) -> String {
     format!("{}px", js_num(n))
 }
 
+/// 舞台几何（TS `layoutArenaDraftStage`）：宽高 1.4H × H，落位按 `pos`（已过待回显；`None` = 首帧前，用缺省居中）。
+fn stage_geom(vw: f64, vh: f64, pos: Option<&OverlayPixelPos>) -> StageGeom {
+    let rect = arena_draft_stage_rect(vw, vh);
+    let at = arena_draft_stage_pos(pos, &rect, vw, vh, STAGE_GRAB_MARGIN);
+    StageGeom {
+        w: rect.width,
+        h: rect.height,
+        x: at.x,
+        y: at.y,
+    }
+}
+
+/// 要改写的行内样式（属性, 值）：与节点上**当前**值相同的不写（C-57 / WASM-BRIEF-w4 §10「舞台包 left / top 不得做
+/// 本地去重」——拖动直接改过 left / top，宿主拒写时设置值没变，按「上次写入值」去重就弹不回去）。
+fn style_writes(g: StageGeom, current: impl Fn(&str) -> String) -> Vec<(&'static str, String)> {
+    [("width", g.w), ("height", g.h), ("left", g.x), ("top", g.y)]
+        .into_iter()
+        .map(|(prop, v)| (prop, px(v)))
+        .filter(|(prop, v)| current(prop) != *v)
+        .collect()
+}
+
 /* ───────────────────────── 视图 ───────────────────────── */
 
 fn stat_view(c: StatCell) -> impl IntoView {
@@ -224,7 +249,8 @@ fn widget_view(w: Widget) -> impl IntoView {
         });
         view! {
             <div class="arena-draft-card-head">
-                <span class="sample">{h.sample}</span>
+                // 没有样本量时不留空文本节点（审计 C-49：TS `span.sample` 无子节点）
+                <span class="sample">{(!h.sample.is_empty()).then_some(h.sample)}</span>
                 {low}
             </div>
         }
@@ -315,29 +341,17 @@ pub(super) fn stage_root() -> impl IntoView {
         prev.cloned().unwrap_or_default()
     });
 
-    // 几何：视口 / overlayPosArena 变了才重算（TS 每帧算、几何键相同则早退）
+    // 落位输入：视口 / overlayPosArena 变了才重排（TS 每帧算、几何键相同则早退）
     let viewport = use_viewport();
-    let geom = Memo::new(move |_| {
+    let input = Memo::new(move |_| {
         if !active.get() {
             return None;
         }
         let vp = viewport.get();
-        let rect = arena_draft_stage_rect(vp.w, vp.h);
-        let at = frame.settings.with(|s| {
-            arena_draft_stage_pos(
-                s.as_ref().map(|s| &s.overlay_pos_arena),
-                &rect,
-                vp.w,
-                vp.h,
-                STAGE_GRAB_MARGIN,
-            )
-        });
-        Some(StageGeom {
-            w: rect.width,
-            h: rect.height,
-            x: at.x,
-            y: at.y,
-        })
+        let saved = frame
+            .settings
+            .with(|s| s.as_ref().map(|s| s.overlay_pos_arena.clone()));
+        Some((vp.w, vp.h, saved))
     });
     // 格内字号倍率 = 字号 × 悬浮层大小（IR2-F-18）
     let font_scale = Memo::new(move |_| {
@@ -354,25 +368,29 @@ pub(super) fn stage_root() -> impl IntoView {
     let handle_ref = NodeRef::<leptos::html::Div>::new();
     bind_stage_drag(StageKey::Arena, stage_ref, handle_ref);
 
-    // 舞台不在屏上时不碰 style（TS 只在渲染舞台时落位）；上次写入的几何跨隐藏保留，回来时同值不重写
-    Effect::new(move |prev: Option<Option<StageGeom>>| {
-        let last = prev.flatten();
-        let Some(g) = geom.get() else {
-            return last;
+    // 落位（TS `layoutArenaDraftStage`）：舞台不在屏上时不碰 style（TS 只在渲染舞台时落位）。拖动中的舞台归指针管
+    // （`pointer_held` 早退，同时订阅拖拽纪元：松手提交、待回显超时都会再排一次）；松手到回显之间用提交值，宿主拒写 /
+    // 夹取时超时后回到设置值（TS `resolvePendingPos`，1.5 s）；与行内样式当前值比，相同不写
+    Effect::new(move |_| {
+        let Some((vw, vh, saved)) = input.get() else {
+            return;
         };
         let Some(el) = stage_ref.get() else {
-            return last;
+            return;
         };
-        if last == Some(g) {
-            return last;
+        if pointer_held(&el) {
+            return;
         }
+        let pos = saved.map(|s| pending_pixel_untracked(&el, s));
         let style = web_sys::HtmlElement::style(&el);
-        for (prop, value) in [("width", g.w), ("height", g.h), ("left", g.x), ("top", g.y)] {
-            if let Err(err) = style.set_property(prop, &px(value)) {
+        let writes = style_writes(stage_geom(vw, vh, pos.as_ref()), |prop| {
+            style.get_property_value(prop).unwrap_or_default()
+        });
+        for (prop, value) in writes {
+            if let Err(err) = style.set_property(prop, &value) {
                 leptos::logging::warn!("[hm-ui] 竞技场舞台落位 {prop} 失败：{err:?}");
             }
         }
-        Some(g)
     });
     Effect::new(move |prev: Option<Option<f64>>| {
         let last = prev.flatten();
@@ -717,6 +735,78 @@ mod tests {
             None,
             "空提示摘属性（TS setTip(el, '')）"
         );
+    }
+
+    /// C-57：与节点上当前值比——拖动把 left / top 改到别处、宿主拒写（设置值没变）时照样写回设置值（TS 1.5 s 后弹回）；
+    /// 当前值相同的属性不写。几何同 TS：1.4H × H，没拖过（{-1,-1}）水平居中。
+    #[test]
+    fn stage_style_writes_compare_with_current_dom() {
+        let never = OverlayPixelPos {
+            x: -1.0,
+            y: -1.0,
+            anchor: None,
+        };
+        let g = stage_geom(1920.0, 1080.0, Some(&never));
+        assert_eq!((g.w, g.h, g.x, g.y), (1512.0, 1080.0, 204.0, 0.0));
+        assert_eq!(stage_geom(1920.0, 1080.0, None), g, "首帧前同缺省居中");
+        let dom = |left: &'static str| {
+            move |prop: &str| match prop {
+                "width" => "1512px".to_owned(),
+                "height" => "1080px".to_owned(),
+                "left" => left.to_owned(),
+                "top" => "0px".to_owned(),
+                _ => String::new(),
+            }
+        };
+        assert!(style_writes(g, dom("204px")).is_empty(), "同值不写");
+        assert_eq!(
+            style_writes(g, dom("640px")),
+            [("left", "204px".to_owned())],
+            "拖到别处、设置没变：写回设置值"
+        );
+        assert_eq!(
+            style_writes(g, |_: &str| String::new()).len(),
+            4,
+            "首次落位四项都写"
+        );
+        let dragged = OverlayPixelPos {
+            x: 640.0,
+            y: 40.0,
+            anchor: None,
+        };
+        assert_eq!(
+            style_writes(stage_geom(1920.0, 1080.0, Some(&dragged)), dom("204px")),
+            [("left", "640px".to_owned()), ("top", "40px".to_owned())]
+        );
+    }
+
+    /// C-57 接线锁（DOM / 拖拽纪元跑不到原生单测里）：落位 Effect 先问 `pointer_held`、再过待回显，不再按上次写入值去重。
+    #[test]
+    fn stage_layout_waits_for_pointer_and_pending_echo() {
+        let src = include_str!("stage.rs");
+        let body = &src[src.find("pub(super) fn stage_root()").expect("stage_root")..];
+        let body = &body[..body.find("\n}\n").expect("stage_root 结尾")];
+        let held = body.find("pointer_held(&el)").expect("拖动中早退");
+        let pending = body
+            .find("pending_pixel_untracked(&el, s)")
+            .expect("松手到回显之间用提交值");
+        let write = body.find("style_writes(").expect("与当前值比");
+        assert!(
+            held < pending && pending < write,
+            "顺序同 TS layoutArenaDraftStage"
+        );
+        assert!(!body.contains("last == Some(g)"), "不按上次写入值去重");
+    }
+
+    /// C-49（P4）：本张没有样本量时 `span.sample` 不写文本节点（TS 无子节点；模型里仍是空串，三格行高一致）。
+    #[test]
+    fn empty_sample_writes_no_text_node() {
+        let src = include_str!("stage.rs");
+        let view = &src[src.find("fn widget_view(").expect("widget_view")..];
+        let view = &view[..view.find("\n}\n").expect("widget_view 结尾")];
+        assert!(view.contains(
+            r#"<span class="sample">{(!h.sample.is_empty()).then_some(h.sample)}</span>"#
+        ));
     }
 
     /// 几何写法同 TS 模板串 `${n}px`：整数不带小数点、负数照写（舞台默认居中可为负）。

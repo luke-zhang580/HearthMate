@@ -9,7 +9,8 @@
 //! - 今日战棋键值表「键」的模板裁剪（契约注明留在渲染层）。
 //!
 //! 子模块：`env`（环境区 + 生命曲线）、`offer`（选人候选 + 饰品 / 黑暗赠礼候选）、`heroes`（等待卡 + 英雄列表 + 交手阵容）、
-//! `combat`（「上次战斗」）、`session`（今日战棋一行）、`pool`（随从池）、`pins`（置顶命令 `bg-pin` 与置顶操作条）。
+//! `combat`（「上次战斗」）、`session`（今日战棋一行）、`pool`（随从池）、`pins`（置顶命令 `bg-pin` 与置顶操作条）、
+//! `tiles`（随从池行卡图懒加载）。
 //!
 //! 更新粒度（WASM-BRIEF-w4 §5.5）：每块内容各有自己的 `Memo`（内容不变不通知），结构（行集合）与行内数值分开——
 //! 金币每次变只改 `#bg-sub` 金币胶囊的一个文本节点、血线只改两条 `points` 与图例文本、英雄血量只改各行 `.hp`，
@@ -23,6 +24,7 @@ mod offer;
 mod pins;
 mod pool;
 mod session;
+mod tiles;
 
 use std::time::Duration;
 
@@ -35,6 +37,7 @@ use wasm_bindgen::JsCast;
 use super::ctx::{panel_root_class, use_overlay, OverlayCtx, PanelName};
 use super::deck::AlertLine;
 use super::layout::bind_panel;
+use super::tip;
 use super::tools::{PanelToolPops, PanelTools};
 use crate::components::card_row::CardRowData;
 use crate::i18n::Tr;
@@ -79,8 +82,9 @@ pub(crate) fn BgPanel(solo: bool) -> impl IntoView {
         race: RwSignal::new(None),
         combat_collapsed: RwSignal::new(true),
     };
-    // 告警行（TS `renderBgAlert`，IR-F-07）：三条已由宿主排好，形状同卡组面板告警行
-    let alerts = Signal::derive(move || {
+    // 告警行（TS `renderBgAlert`，IR-F-07）：三条已由宿主排好，形状同卡组面板告警行。用 Memo（审计 R-8）：
+    // 每帧金币 / 血量变了告警没变时等值不通知，`AlertLine` 不再每帧克隆一份再比
+    let alerts = Memo::new(move |_| {
         if !show.get() {
             return Vec::new();
         }
@@ -208,8 +212,9 @@ fn sub_visible(chips: &[SubChip], dropped: usize) -> Vec<(BgSubChipKind, i64)> {
 
 /// `#bg-sub`：回合 · 酒馆 · 金币三枚胶囊（宿主给好文案与优先级），金币胶囊挂说明（金币 · 下回合 · 血宝石）。
 ///
-/// 结构（哪几枚）与文本分开：金币一变只改金币胶囊的文本节点。溢出摘除照 TS 逐枚来——量宽要等 DOM 更新完，放在
-/// `request_animation_frame` 里量，放不下就多摘一枚、下一帧再量；摘除数按胶囊文案记账，文案一变从 0 重来（同 TS 每次重写后重量）。
+/// 结构（哪几枚）与文本分开：金币一变只改金币胶囊的文本节点。溢出摘除照 TS 一次摘够——量宽要等 DOM 更新完，放在
+/// `request_animation_frame` 里量，同一帧里逐枚量完再记摘除数（[`fit_sub_chips`]，审计 C-06）；摘除数按胶囊文案记账，
+/// 文案一变从 0 重来（同 TS 每次重写后重量）。
 #[component]
 fn SubChips(show: Memo<bool>) -> impl IntoView {
     let ctx = use_overlay();
@@ -278,12 +283,21 @@ fn SubChips(show: Memo<bool>) -> impl IntoView {
                         let tip = move || {
                             if kind == BgSubChipKind::Gold { gold_tip.get() } else { None }
                         };
+                        let chip_ref = NodeRef::<leptos::html::Span>::new();
+                        if kind == BgSubChipKind::Gold {
+                            // 金币在悬停中会变（C-46）：知会 tip 委托
+                            follow_tip(
+                                move || chip_ref.try_get_untracked().flatten().map(Into::into),
+                                tip,
+                            );
+                        }
                         view! {
                             <span
                                 class=sub_chip_class(kind)
                                 data-prio=prio.to_string()
                                 data-tip=tip
                                 title=tip
+                                node_ref=chip_ref
                             >
                                 {move || chip_text(kind)}
                             </span>
@@ -296,7 +310,19 @@ fn SubChips(show: Memo<bool>) -> impl IntoView {
     }
 }
 
-/// 量一次 `#bg-sub`：内容溢出就多摘一枚（TS `scrollWidth > clientWidth`）；量不到宽度（面板隐藏）时全留给 CSS 裁切。
+/// 屏上胶囊再摘的顺序（`shown` 的下标 = `#bg-sub` 子元素顺序）：按保留优先级从小到大，同优先级保持页面顺序。
+/// 摘掉其中前 k 枚与 [`sub_visible`] 摘除数加 k 的结果一致（原生单测对拍）。
+fn drop_order(shown: &[(BgSubChipKind, i64)]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..shown.len()).collect();
+    order.sort_by_key(|&i| shown.get(i).map_or(0, |c| c.1));
+    order
+}
+
+/// 量 `#bg-sub` 并一次摘够（TS `renderSubChips`：同步循环里按保留优先级逐枚摘、每摘一枚重量 `scrollWidth > clientWidth`）。
+///
+/// 胶囊节点归 leptos 管，这里不删节点：同一个动画帧里把要摘的逐枚临时 `display:none` 再量，量完复原、一次记下摘除数；
+/// 记账引起的重绘在微任务里落地、赶在这一帧绘制之前（审计 C-06：此前每个 rAF 只多摘一枚，要摘 ≥2 枚时多出 1–2 帧溢出态）。
+/// 量不到宽度（面板隐藏）时全留给 CSS 裁切；屏上节点数与模型对不上（重绘还没落地）时不量，等下一次。
 fn fit_sub_chips(
     host: NodeRef<leptos::html::Span>,
     chips: Memo<Vec<SubChip>>,
@@ -305,20 +331,57 @@ fn fit_sub_chips(
     let Some(Some(el)) = host.try_get_untracked() else {
         return;
     };
-    let width = el.client_width();
-    if width <= 0 || el.scroll_width() <= width {
+    let overflows = || {
+        let width = el.client_width();
+        width > 0 && el.scroll_width() > width
+    };
+    if !overflows() {
         return;
     }
-    let next = chips
-        .try_with_untracked(|c| {
-            let n = dropped
-                .try_with_untracked(|(key, n)| if key == c { *n } else { 0 })
-                .unwrap_or(0);
-            (n < c.len()).then(|| (c.clone(), n + 1))
-        })
-        .flatten();
-    if let Some(next) = next {
-        dropped.set(next);
+    let Some(Some((key, base))) = chips.try_with_untracked(|c| {
+        let n = dropped
+            .try_with_untracked(|(key, n)| if key == c { *n } else { 0 })
+            .unwrap_or(0);
+        (n < c.len()).then(|| (c.clone(), n))
+    }) else {
+        return;
+    };
+    let shown = sub_visible(&key, base);
+    let mut nodes = Vec::with_capacity(shown.len());
+    let mut next = el.first_element_child();
+    while let Some(node) = next {
+        next = node.next_element_sibling();
+        nodes.push(node);
+    }
+    if nodes.len() != shown.len() {
+        return;
+    }
+    let mut hidden: Vec<web_sys::HtmlElement> = Vec::new();
+    for i in drop_order(&shown) {
+        if !overflows() {
+            break;
+        }
+        let Some(node) = nodes
+            .get(i)
+            .and_then(|n| n.dyn_ref::<web_sys::HtmlElement>())
+        else {
+            break;
+        };
+        if web_sys::HtmlElement::style(node)
+            .set_property("display", "none")
+            .is_err()
+        {
+            break;
+        }
+        hidden.push(node.clone());
+    }
+    let extra = hidden.len();
+    for node in hidden {
+        // 胶囊本来没有行内样式：整条摘掉，不留空 `style=""`
+        let _restored = node.remove_attribute("style");
+    }
+    if extra > 0 {
+        dropped.set((key, base + extra));
     }
 }
 
@@ -398,6 +461,24 @@ fn kv_tip(ctx: OverlayCtx, vm: &BgKvTipVM) -> Tip {
         .map(|r| (ui(ctx, &r.key), ui(ctx, &r.value)))
         .collect();
     Tip::kv(&rows, &title)
+}
+
+/// 提示属性原位改写后知会 tip 委托（审计 C-46，[`tip::anchor_retitled`]）：`title` 订阅提示值（返回节点上此刻该有的
+/// 原生 `title`），值变了（首次渲染不算）就把节点交过去——节点正是悬停中的锚点时，tip 委托把新 `title` 收进暂存
+/// （不叠系统气泡、移开时装回新值）并重绘已显示的 tip，不再停在旧文案。用在悬停中会变的几处：金币胶囊、血线行、
+/// 英雄行与名字、随从池图钉。
+fn follow_tip(
+    el: impl Fn() -> Option<web_sys::Element> + 'static,
+    title: impl Fn() -> Option<String> + 'static,
+) {
+    Effect::new(move |prev: Option<()>| {
+        let now = title();
+        if prev.is_some() {
+            if let Some(el) = el() {
+                tip::anchor_retitled(&el, now);
+            }
+        }
+    });
 }
 
 /// 折叠箭头（§0.1 #4：SVG 图标，不用 ▸ / ▾ 字符）。
@@ -623,6 +704,110 @@ mod tests {
         let odd = [chip(BgSubChipKind::Gold, 3), chip(BgSubChipKind::Turn, 1)];
         assert_eq!(sub_visible(&odd, 1), vec![(BgSubChipKind::Gold, 3)]);
         assert_eq!(sub_chip_class(BgSubChipKind::Gold), "sub-chip bg-sub-gold");
+    }
+
+    /// C-06：同一帧里一次摘够——DOM 上按 [`drop_order`] 临时藏掉前 k 枚，与记账摘除数加 k 后 [`sub_visible`] 留下的
+    /// 一致（含页面顺序与优先级不一致、已摘过若干枚的起点）。
+    #[test]
+    fn drop_order_matches_sub_visible_after_more_drops() {
+        let sets = [
+            vec![
+                chip(BgSubChipKind::Turn, 1),
+                chip(BgSubChipKind::Tier, 2),
+                chip(BgSubChipKind::Gold, 3),
+            ],
+            vec![
+                chip(BgSubChipKind::Gold, 3),
+                chip(BgSubChipKind::Turn, 1),
+                chip(BgSubChipKind::Tier, 1),
+            ],
+        ];
+        for chips in &sets {
+            for base in 0..=chips.len() {
+                let shown = sub_visible(chips, base);
+                let order = drop_order(&shown);
+                for k in 0..=shown.len() {
+                    let gone = &order[..k];
+                    let kept: Vec<_> = shown
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| !gone.contains(i))
+                        .map(|(_, c)| *c)
+                        .collect();
+                    assert_eq!(kept, sub_visible(chips, base + k), "base {base} + {k}");
+                }
+            }
+        }
+        assert_eq!(
+            drop_order(&[(BgSubChipKind::Gold, 3), (BgSubChipKind::Turn, 1)]),
+            [1, 0]
+        );
+    }
+
+    /// C-06 接线锁（量宽跑不到原生单测里）：一个 rAF 里循环量完、只记一次摘除数，临时样式整条摘掉。
+    #[test]
+    fn fit_sub_chips_drops_all_in_one_frame() {
+        let src = include_str!("mod.rs");
+        let body = &src[src.find("fn fit_sub_chips(").expect("fit_sub_chips")..];
+        let body = &body[..body.find("\n}\n").expect("fit_sub_chips 结尾")];
+        assert!(
+            body.contains("for i in drop_order(&shown)"),
+            "同一帧里逐枚量"
+        );
+        assert!(body.contains(".set_property(\"display\", \"none\")"));
+        assert!(body.contains(".remove_attribute(\"style\")"), "量完复原");
+        assert_eq!(body.matches("dropped.set(").count(), 1, "只记一次");
+        assert!(!body.contains("n + 1"), "不再每帧只多摘一枚");
+    }
+
+    /// C-46 接线锁（tip 委托与 DOM 跑不到原生单测里）：悬停中会变的提示都经 `follow_tip` 知会 tip 委托；tip 委托那头
+    /// 在下一动画帧只认当前锚点、新 `title` 收进暂存并摘掉、已显示的 tip 重绘。
+    #[test]
+    fn hover_mutated_tips_notify_the_tip_delegate() {
+        let helper = include_str!("mod.rs");
+        let helper = &helper[helper.find("fn follow_tip(").expect("follow_tip")..];
+        let helper = &helper[..helper.find("\n}\n").expect("follow_tip 结尾")];
+        assert!(helper.contains("if prev.is_some()"), "首次渲染不算改写");
+        assert!(helper.contains("tip::anchor_retitled(&el, now)"));
+        for (file, src, sites) in [
+            ("mod.rs", include_str!("mod.rs"), 1),
+            ("env.rs", include_str!("env.rs"), 1),
+            ("heroes.rs", include_str!("heroes.rs"), 2),
+            ("pool.rs", include_str!("pool.rs"), 1),
+        ] {
+            let prod = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];
+            let calls = prod.matches("follow_tip(").count() - usize::from(file == "mod.rs");
+            assert_eq!(calls, sites, "{file} 里接 follow_tip 的处数");
+        }
+        let delegate = include_str!("../tip.rs");
+        let delegate = &delegate[delegate
+            .find("pub(crate) fn anchor_retitled(")
+            .expect("tip::anchor_retitled")..];
+        let delegate = &delegate[..delegate.find("\n}\n").expect("anchor_retitled 结尾")];
+        let raf = delegate
+            .find("request_animation_frame")
+            .expect("等属性写入落地");
+        let only_anchor = delegate.find("if !is_anchor(&el)").expect("只认当前锚点");
+        let stash = delegate
+            .find("STASHED_TITLE.with_borrow_mut(|s| *s = title)")
+            .expect("新 title 进暂存");
+        let strip = delegate
+            .find("el.remove_attribute(\"title\")")
+            .expect("不叠系统气泡");
+        let redraw = delegate
+            .find("render_tip(&tip, &el)")
+            .expect("重绘已显示的 tip");
+        assert!(raf < only_anchor && only_anchor < stash && stash < strip && strip < redraw);
+    }
+
+    /// R-8：告警行的输入是 Memo（每帧告警没变时等值不通知），不是每读一次就克隆一份的 `Signal::derive`。
+    #[test]
+    fn alert_line_input_is_memoized() {
+        let src = include_str!("mod.rs");
+        let panel = &src[src.find("pub(crate) fn BgPanel(").expect("BgPanel")..];
+        let panel = &panel[..panel.find("\n}\n").expect("BgPanel 结尾")];
+        assert!(panel.contains("let alerts = Memo::new("));
+        assert!(!panel.contains("Signal::derive"));
     }
 
     /// `ui/tip.ts`：setTip 空串不写；setTipKv 空表不写、有标题才写 data-tip-title；先 setTip 再 setTipKv 时 title 被改写。

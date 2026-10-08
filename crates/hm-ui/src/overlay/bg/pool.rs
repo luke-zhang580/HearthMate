@@ -6,8 +6,9 @@
 //! （`hm_contract::bg_panel::bg_pool_effective_race` / `bg_pool_race_matches`），不重写。折叠 / 手风琴 / 选中种族是渲染层的
 //! [`BgView`]（跨局保留，同 TS）。
 //!
-//! 与 TS 的差异：TS 任何变化都整建整个区块（`innerHTML = ''`）并经 IntersectionObserver 懒加载行背景；这里结构（档位 /
-//! 行集合）与行内数值（「余 n」、置顶标记）分开更新，行背景随行同步写（hm-ui 不开 IntersectionObserver，同 `CardRow`）。
+//! 与 TS 的差异：TS 任何变化都整建整个区块（`innerHTML = ''`）；这里结构（档位 / 行集合）与行内数值（「余 n」、置顶标记）
+//! 分开更新。行卡图照 TS 经 IntersectionObserver 懒加载（[`super::tiles`]，审计 C-41）：视口外的行先挂 `data-tile-src`、
+//! 背景留空，本窗口回填过的同一张直接写。
 
 use hm_contract::bg_panel::{
     bg_pool_effective_race, bg_pool_race_matches, BgPoolPanelVM, BgPoolPinnedVM, BgRaceChipVM,
@@ -15,8 +16,7 @@ use hm_contract::bg_panel::{
 use hm_contract::types::{BgPoolRemainingDoubt, BgPoolVM};
 use leptos::prelude::*;
 
-use super::{opt, pins, pressed, toggle_head, ui, BgView};
-use crate::components::card_art_tile_css;
+use super::{follow_tip, opt, pins, pressed, tiles, toggle_head, ui, BgView};
 use crate::i18n::Tr;
 use crate::overlay::ctx::{use_overlay, OverlayCtx};
 
@@ -354,7 +354,7 @@ const fn pin_class(on: bool) -> &'static str {
     }
 }
 
-/// 随从池一行（TS `poolMinionRow`）：悬浮层卡牌行（宝石写酒馆等级——战棋随从 cost 多为 0）+ 行尾图钉按钮。
+/// 随从池一行（TS `poolMinionRow`）：悬浮层卡牌行（宝石写酒馆等级——战棋随从 cost 多为 0，卡图背景懒加载）+ 行尾图钉按钮。
 ///
 /// DOM 与 `CardRow`（`overlay_row_style()`，`.row`）这一档完全相同——`[.shade][.gem][.name > span][.cnt]`，没有品质 / 稀有度 /
 /// 标记 / pct——外加 TS 事后 `row.append(btn)` 的 `button.bg-pin`；`CardRow` 不收子节点，所以这一种行在这里照它的 DOM 写一份
@@ -385,10 +385,30 @@ fn PoolRow(tier: i64, card_id: String) -> impl IntoView {
             "bg.pin.pin"
         })
     };
-    let art = (!card_id.is_empty()).then(|| card_art_tile_css(&card_id));
+    let row_ref = NodeRef::<leptos::html::Div>::new();
+    if !card_id.is_empty() {
+        // 卡图背景（TS `mkRow` → `bgPoolTiles.prepare`）：挂上后交懒加载器，卸下时停止观察（TS 整建前 `reset()`）
+        let tile_id = card_id.clone();
+        Effect::new(move |_| {
+            if let Some(row) = row_ref.get() {
+                tiles::prepare(&row, &tile_id);
+            }
+        });
+        on_cleanup(move || {
+            if let Some(Some(row)) = row_ref.try_get_untracked() {
+                tiles::forget(&row);
+            }
+        });
+    }
+    // 点图钉后指针多半还停在按钮上（C-46）：文案翻成「取消置顶」时知会 tip 委托，自绘 tip 跟着换、不叠系统气泡
+    let pin_ref = NodeRef::<leptos::html::Button>::new();
+    follow_tip(
+        move || pin_ref.try_get_untracked().flatten().map(Into::into),
+        move || Some(label()),
+    );
     let data_id = (!card_id.is_empty()).then_some(card_id);
     view! {
-        <div class=move || row_class(flags.get().0) data-card-id=data_id style:background-image=art>
+        <div class=move || row_class(flags.get().0) data-card-id=data_id node_ref=row_ref>
             <div class="shade"></div>
             <div class="gem">{tier.to_string()}</div>
             <div class="name" data-tip=name_tip title=name_tip data-tip-overflow="">
@@ -402,6 +422,7 @@ fn PoolRow(tier: i64, card_id: String) -> impl IntoView {
                 aria-label=label
                 data-tip=label
                 title=label
+                node_ref=pin_ref
             >
                 <svg class="ic xs" aria-hidden="true">
                     <use href="#i-pin"></use>
@@ -514,6 +535,20 @@ mod tests {
             "等级对不上时全池找"
         );
         assert_eq!(find_minion(Some(&p), 1, "BG_NONE"), None);
+    }
+
+    /// C-41 接线锁（观察器跑不到原生单测里）：行背景不再随行同步写，挂上后交懒加载器、卸下时停止观察。
+    #[test]
+    fn pool_row_tiles_go_through_lazy_loader() {
+        let src = include_str!("pool.rs");
+        let body = &src[src.find("fn PoolRow(").expect("PoolRow")..];
+        let body = &body[..body.find("\n}\n").expect("PoolRow 结尾")];
+        assert!(
+            body.contains("tiles::prepare(&row, &tile_id)"),
+            "挂上后交懒加载器"
+        );
+        assert!(body.contains("tiles::forget(&row)"), "卸下时停止观察");
+        assert!(!body.contains("style:background-image"), "不再同步写行背景");
     }
 
     /// `overlay.bgPoolLeft`：`{n}` 剩余、`{seen}` 我方占用（缺省 0）；份数未知时空串。
