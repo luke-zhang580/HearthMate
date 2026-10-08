@@ -1707,7 +1707,8 @@ mod tests {
         let tmp = TempDir::new("verify-e2e");
         let root = tmp.root();
         minimal_tree(&root);
-        assert!(matches!(verify(&root), Ok(MainBuild::Wasm)));
+        let run = |root: &str| verify(root).map_err(|e| e.to_string());
+        assert_eq!(run(&root), Ok(MainBuild::Wasm));
         let err = |root: &str| verify(root).unwrap_err().to_string();
         let path = |rel: &str| PathBuf::from(join(&root, rel));
 
@@ -1790,7 +1791,7 @@ mod tests {
         );
         put(&root, main_window::TAURI_CONF, conf.as_bytes());
         fs::remove_dir_all(path(HM_UI_DIST)).unwrap();
-        assert!(matches!(verify(&root), Ok(MainBuild::Ts)));
+        assert_eq!(run(&root), Ok(MainBuild::Ts));
     }
 
     /// 常量、正则源码与报错文本和 JS 版同源（同 r13-xtask ③）。
