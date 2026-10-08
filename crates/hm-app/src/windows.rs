@@ -52,9 +52,9 @@ use crate::window_handles::{main_window, overlay_window};
 
 /// 悬浮层 / 独立面板加载的页面，**相对 `build.frontendDist`**。
 ///
-/// 前端产物布局（`scripts/stage-tauri-frontend.mjs`）：TS 渲染层在 `dist/tauri/renderer/{index,overlay}.html`，
-/// hm-ui（WASM）主窗页在 `dist/tauri/index.html`。主窗页由 `tauri.conf.json` 的 `app.windows[0].url` 决定
-/// （r13 w3-switch 起是 `index.html`；回退 TS 主窗只改那一行为 `renderer/index.html`，见
+/// 前端产物布局（`scripts/stage-tauri-frontend.mjs`）：TS 渲染层（r15 起只剩悬浮层）在
+/// `dist/tauri/renderer/overlay.html`，hm-ui（WASM）主窗页在 `dist/tauri/index.html`。主窗页由 `tauri.conf.json` 的
+/// `app.windows[0].url` 决定（只能是 `index.html`；r15 删掉 TS 主窗，回退需 revert 删除提交，见
 /// `docs/rust/main-window-switch.md`），本模块不写主窗 URL——托盘 / 单实例 / 深链 / 渲染进程崩溃后的 `reload()`
 /// 都按 label [`MAIN_LABEL`] 找窗、不导航。
 /// 悬浮层与独立面板本波仍是 TS，且是运行期建的窗口，路径只能写在这里——改前端布局要跟着改这一行。
@@ -2161,26 +2161,22 @@ mod tests {
     use hm_core::types::DipRect;
     use serde_json::json;
 
-    /// r13 w3-switch：主窗 url 是切换的唯一开关（`scripts/lib/mainWindow.mjs`，回退见
-    /// `docs/rust/main-window-switch.md`）。配置里只有主窗一扇窗、label 仍是 [`super::MAIN_LABEL`]（帧裁剪 / 托盘 /
-    /// 单实例 / 深链 / reload 都按 label，不看 URL），url 只取 WASM 主窗 `index.html` 或 TS 主窗
-    /// `renderer/index.html`——`build.rs` 的 `main_entry` 只认这两种；悬浮层 / 面板页不随开关走。
+    /// r13 w3-switch 切到 WASM 主窗，r15 删掉 TS 主窗（`scripts/lib/mainWindow.mjs`，回退见
+    /// `docs/rust/main-window-switch.md` §4）。配置里只有主窗一扇窗、label 仍是 [`super::MAIN_LABEL`]（帧裁剪 / 托盘 /
+    /// 单实例 / 深链 / reload 都按 label，不看 URL），url 只能是 WASM 主窗 `index.html`——与 `build.rs` 的
+    /// `MAIN_ENTRY` 同一页；悬浮层 / 面板页仍是 TS。
     /// 宿主 CSP 只在 script-src 多 `'wasm-unsafe-eval'`，任何指令都不放行 `'unsafe-eval'` / `'unsafe-inline'`。
     #[test]
-    fn tauri_conf_main_window_is_one_of_the_two_pages() {
+    fn tauri_conf_main_window_is_the_wasm_page() {
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
         let windows = conf["app"]["windows"].as_array().expect("app.windows");
-        assert_eq!(
-            windows.len(),
-            1,
-            "build.rs 的 main_entry 假定只有主窗写 url"
-        );
+        assert_eq!(windows.len(), 1, "tauri.conf.json 只该声明主窗一扇窗");
         assert_eq!(windows[0]["label"], super::MAIN_LABEL);
         let url = windows[0]["url"].as_str().expect("主窗 url");
-        assert!(
-            matches!(url, "index.html" | "renderer/index.html"),
-            "主窗 url 只能是 WASM 主窗或 TS 主窗：{url}"
+        assert_eq!(
+            url, "index.html",
+            "主窗 url 只能是 WASM 主窗（TS 主窗 renderer/index.html 已在 r15 删除）"
         );
         assert_eq!(super::OVERLAY_PAGE, "renderer/overlay.html");
         let csp = conf["app"]["security"]["csp"]

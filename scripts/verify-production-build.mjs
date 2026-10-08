@@ -12,13 +12,14 @@ import { execFileSync } from 'node:child_process';
  *   Cargo.lock 同步（依赖变了没重新生成即红）、不含 SPDX 模板占位（IR-G3-04）。这里不调 cargo
  *   （ci.yml 的 TS 作业没有 Rust 工具链），「只改特性、锁不变」那一层由 rust.yml 的
  *   `node scripts/gen-third-party-notices.mjs --check` 按 Windows 依赖闭包核对（IR-G3-05）。
- * - 主窗（r13 w3-switch）：tauri.conf.json 主窗 url 只能是 WASM 主窗 `index.html` 或 TS 主窗
- *   `renderer/index.html`；hm-ui 主窗页源码 CSP 只比 TS 页多 script-src 的 `'wasm-unsafe-eval'`，装配后
- *   （`tauriCsp`）与 tauri.conf.json 的 csp 逐字相同；主窗是 WASM 时核 hm-ui 产物（`crates/hm-ui/dist`，先
- *   `npm run build:ui`）：引导脚本 / 胶水 JS / wasm（文件头 `\0asm`）/ 预载在位、无内联脚本、CSP 与源码一致、
- *   样式表 / 图标 / 内置纹理 `assets/skins/texture-1.jpg` 在位。
+ * - 主窗（r13 w3-switch；r15 删 TS 主窗）：tauri.conf.json 主窗 url 只能是 WASM 主窗 `index.html`（写回 r13 的
+ *   回退值 `renderer/index.html` 直接红）；hm-ui 主窗页源码 CSP 只比 TS 悬浮层页多 script-src 的
+ *   `'wasm-unsafe-eval'`，装配后（`tauriCsp`）与 tauri.conf.json 的 csp 逐字相同；核 hm-ui 产物（`crates/hm-ui/dist`，
+ *   先 `npm run build:ui`）：引导脚本 / 胶水 JS / wasm（文件头 `\0asm`）/ 预载在位、无内联脚本、CSP 与源码一致、
+ *   样式表 / 图标 / 内置纹理 `assets/skins/texture-1.jpg` 在位。TS 树（dist/renderer）只剩悬浮层：不得再有
+ *   TS 主窗页与主窗专用样式表（`components-main.css` / `main.css` 只随 hm-ui 产物进包）。
  * - 悬浮层试用页（r14-ovl-trial）：hm-ui 悬浮层页源码 `crates/hm-ui/overlay.html` 的 CSP 与主窗页源码逐字相同（装配后
- *   因此同样等于 tauri.conf.json 的 csp）；主窗是 WASM 时核 `crates/hm-ui/dist/overlay.html`：引导脚本带
+ *   因此同样等于 tauri.conf.json 的 csp）；核 `crates/hm-ui/dist/overlay.html`：引导脚本带
  *   `data-entry="overlay"`、指向悬浮层包 `hm-ui-overlay.js` / `hm-ui-overlay_bg.wasm`（文件头 `\0asm`）、无内联脚本、
  *   悬浮层三张样式表 / 图标 / 内置纹理在位——stage 把它与悬浮层包一起装进 `dist/tauri` 根。
  *
@@ -37,14 +38,14 @@ import {
   HM_UI_DIST,
   HM_UI_INDEX_SRC,
   HM_UI_OVERLAY_SRC,
-  MAIN_PAGES,
+  MAIN_PAGE,
   OVERLAY_PAGE_WASM,
+  assertMainPage,
   cspAddToken,
   cspOf,
   distRelOf,
   hmUiEntryRefs,
   hmUiPageProblems,
-  mainBuildOf,
   mainWindowUrl,
 } from './lib/mainWindow.mjs';
 import { tauriCsp } from './stage-tauri-frontend.mjs';
@@ -279,25 +280,33 @@ for (const tree of BUILD_TREES) {
 }
 
 /* ---------- 关键入口（结构断言之外的显式点名，便于失败可读） ---------- */
+// r15：TS 树只剩悬浮层 / 独立面板窗；主窗是 hm-ui（产物在 crates/hm-ui/dist，见文末主窗一节）
 for (const [relativePath, description] of [
-  ['dist/renderer/index.html', '主窗口 HTML'],
   ['dist/renderer/overlay.html', 'overlay HTML'],
-  // 入口只做取桥 + 启动（D1-14）；编排逻辑在 app.js / overlay.js，由入口 import
-  ['dist/renderer/js/app.entry.js', '主窗口入口脚本（index.html 引用）'],
-  ['dist/renderer/js/app.js', '主窗口脚本'],
+  // 入口只做取桥 + 启动（D1-14）；编排逻辑在 overlay.js，由入口 import
   ['dist/renderer/js/overlay.entry.js', 'overlay 入口脚本（overlay.html 引用）'],
   ['dist/renderer/js/overlay.js', 'overlay 脚本'],
-  ['dist/renderer/styles/tokens.css', '设计令牌（两个宿主都先引它，缺了整套界面退回无样式）'],
-  ['dist/renderer/styles/components-main.css', '主窗组件层（index.html 在 main.css 之前引）'],
+  ['dist/renderer/styles/tokens.css', '设计令牌（overlay.html 先引它，缺了整套界面退回无样式）'],
   [
     'dist/renderer/styles/components-overlay.css',
     '悬浮层组件层（overlay.html 在 overlay.css 之前引）',
   ],
-  ['dist/renderer/styles/main.css', '主窗口样式'],
   ['dist/renderer/styles/overlay.css', 'overlay 样式'],
   ['dist/shared/package.json', '共享目录 ESM 标记'],
 ]) {
   assert.ok(existsSync(path.join(projectRoot, relativePath)), `生产构建缺少${description}`);
+}
+// 反证：TS 主窗页与主窗专用样式表不得回到 TS 树（r15 删除；主窗样式表只随 hm-ui 产物进包，见 copy-assets.mjs）
+for (const relativePath of [
+  'dist/renderer/index.html',
+  'dist/renderer/styles/components-main.css',
+  'dist/renderer/styles/main.css',
+]) {
+  assert.equal(
+    existsSync(path.join(projectRoot, relativePath)),
+    false,
+    `${relativePath} 不该再出现在 TS 树里（TS 主窗 r15 已删）`,
+  );
 }
 assert.equal(
   existsSync(path.join(projectRoot, 'dist', 'main')),
@@ -326,9 +335,8 @@ for (const tree of BUILD_TREES) {
 assert.equal(missingImports.length, 0, `产物相对 import 无法解析: ${missingImports.join(', ')}`);
 
 /* ---------- HTML 脚本引用 ---------- */
-// 每个宿主 HTML 恰好引用它自己的入口（D1-14：引成 app.js / overlay.js 会只加载工厂、不启动，整窗空白）
+// 宿主 HTML 恰好引用它自己的入口（D1-14：引成 overlay.js 会只加载工厂、不启动，整窗空白）；r15 起 TS 宿主只剩 overlay.html
 const HTML_ENTRY = {
-  'dist/renderer/index.html': './js/app.entry.js',
   'dist/renderer/overlay.html': './js/overlay.entry.js',
 };
 for (const [htmlRel, entry] of Object.entries(HTML_ENTRY)) {
@@ -350,14 +358,15 @@ for (const [htmlRel, entry] of Object.entries(HTML_ENTRY)) {
   );
 }
 
-/* ---------- 主窗（r13 w3-switch）：开关取值、三份 CSP 同源、WASM 主窗时核 hm-ui 产物 ---------- */
-// 开关 = tauri.conf.json 主窗 url（scripts/lib/mainWindow.mjs）；认不出的取值直接抛
-const mainBuild = mainBuildOf(mainWindowUrl(tauriConf));
+/* ---------- 主窗（r13 w3-switch；r15 删 TS 主窗）：主窗页取值、三份 CSP 同源、核 hm-ui 产物 ---------- */
+// 主窗页 = tauri.conf.json 主窗 url（scripts/lib/mainWindow.mjs）；不是 WASM 主窗页（含 r13 的回退值）直接抛
+assertMainPage(mainWindowUrl(tauriConf));
 {
   const read = (relativePath) => readFileSync(path.join(projectRoot, relativePath), 'utf8');
-  const tsCsp = cspOf(read('src/renderer/index.html'));
+  // TS 页的源码 CSP 基线：r15 起只剩悬浮层页 overlay.html（与原 TS 主窗页同一份 meta）
+  const tsCsp = cspOf(read('src/renderer/overlay.html'));
   const uiCsp = cspOf(read(HM_UI_INDEX_SRC));
-  assert.ok(tsCsp && uiCsp, `src/renderer/index.html 与 ${HM_UI_INDEX_SRC} 都要有 CSP meta`);
+  assert.ok(tsCsp && uiCsp, `src/renderer/overlay.html 与 ${HM_UI_INDEX_SRC} 都要有 CSP meta`);
   // 页面 meta 与宿主响应头取交集：hm-ui 页只许比 TS 页多 WebAssembly 编译这一项，其余一律不放宽
   assert.equal(
     uiCsp,
@@ -375,65 +384,63 @@ const mainBuild = mainBuildOf(mainWindowUrl(tauriConf));
     uiCsp,
     `${HM_UI_OVERLAY_SRC} 的 CSP 必须与 ${HM_UI_INDEX_SRC} 逐字相同`,
   );
-  if (mainBuild === 'wasm') {
-    const dist = path.join(projectRoot, HM_UI_DIST);
-    const index = path.join(dist, MAIN_PAGES.wasm);
-    assert.ok(
-      existsSync(index),
-      `主窗是 WASM（tauri.conf.json 主窗 url = ${MAIN_PAGES.wasm}），缺 ${HM_UI_DIST}/${MAIN_PAGES.wasm}——` +
-        '先跑 npm run build:ui',
-    );
-    const html = readFileSync(index, 'utf8');
-    const problems = hmUiPageProblems({
-      html,
-      exists: (relativePath) => existsSync(path.join(dist, relativePath)),
-      expectCsp: uiCsp,
-    });
-    assert.deepEqual(problems, [], `hm-ui 产物自检（${HM_UI_DIST}）:\n  ${problems.join('\n  ')}`);
-    // 文件头是 wasm（不是 404 页 / 空文件）；胶水 JS 是 wasm-bindgen 的 ESM（有缺省导出的 init）
-    const refs = hmUiEntryRefs(html);
-    const wasm = readFileSync(path.join(dist, distRelOf(refs.boot.wasm)));
-    assert.deepEqual(
-      [...wasm.subarray(0, 4)],
-      [0x00, 0x61, 0x73, 0x6d],
-      `${refs.boot.wasm} 不是 WebAssembly 模块（文件头应为 \\0asm）`,
-    );
-    assert.match(
-      readFileSync(path.join(dist, distRelOf(refs.boot.js)), 'utf8'),
-      /\bexport\s*\{[^}]*\bas default\b/,
-      `${refs.boot.js} 不像 wasm-bindgen（--target web）的胶水 JS（缺缺省导出的 init）`,
-    );
-    // r14-ovl-trial：悬浮层试用页（stage 装到 dist/tauri 根，overlayEngine = "wasm" 时悬浮层 / 面板窗载它）
-    const overlayPage = path.join(dist, OVERLAY_PAGE_WASM);
-    assert.ok(
-      existsSync(overlayPage),
-      `缺 ${HM_UI_DIST}/${OVERLAY_PAGE_WASM}（hm-ui 悬浮层页，index.html 的 copy-file 拷进 dist）——先跑 npm run build:ui`,
-    );
-    const overlayHtml = readFileSync(overlayPage, 'utf8');
-    const overlayProblems = hmUiPageProblems({
-      html: overlayHtml,
-      exists: (relativePath) => existsSync(path.join(dist, relativePath)),
-      expectCsp: uiCsp,
-      entry: 'overlay',
-    });
-    assert.deepEqual(
-      overlayProblems,
-      [],
-      `hm-ui 悬浮层页自检（${HM_UI_DIST}/${OVERLAY_PAGE_WASM}）:\n  ${overlayProblems.join('\n  ')}`,
-    );
-    const overlayRefs = hmUiEntryRefs(overlayHtml);
-    const overlayWasm = readFileSync(path.join(dist, distRelOf(overlayRefs.boot.wasm)));
-    assert.deepEqual(
-      [...overlayWasm.subarray(0, 4)],
-      [0x00, 0x61, 0x73, 0x6d],
-      `${overlayRefs.boot.wasm} 不是 WebAssembly 模块（文件头应为 \\0asm）`,
-    );
-    assert.match(
-      readFileSync(path.join(dist, distRelOf(overlayRefs.boot.js)), 'utf8'),
-      /\bexport\s*\{[^}]*\bas default\b/,
-      `${overlayRefs.boot.js} 不像 wasm-bindgen（--target web）的胶水 JS（缺缺省导出的 init）`,
-    );
-  }
+  const dist = path.join(projectRoot, HM_UI_DIST);
+  const index = path.join(dist, MAIN_PAGE);
+  assert.ok(
+    existsSync(index),
+    `主窗是 WASM（tauri.conf.json 主窗 url = ${MAIN_PAGE}），缺 ${HM_UI_DIST}/${MAIN_PAGE}——` +
+      '先跑 npm run build:ui',
+  );
+  const html = readFileSync(index, 'utf8');
+  const problems = hmUiPageProblems({
+    html,
+    exists: (relativePath) => existsSync(path.join(dist, relativePath)),
+    expectCsp: uiCsp,
+  });
+  assert.deepEqual(problems, [], `hm-ui 产物自检（${HM_UI_DIST}）:\n  ${problems.join('\n  ')}`);
+  // 文件头是 wasm（不是 404 页 / 空文件）；胶水 JS 是 wasm-bindgen 的 ESM（有缺省导出的 init）
+  const refs = hmUiEntryRefs(html);
+  const wasm = readFileSync(path.join(dist, distRelOf(refs.boot.wasm)));
+  assert.deepEqual(
+    [...wasm.subarray(0, 4)],
+    [0x00, 0x61, 0x73, 0x6d],
+    `${refs.boot.wasm} 不是 WebAssembly 模块（文件头应为 \\0asm）`,
+  );
+  assert.match(
+    readFileSync(path.join(dist, distRelOf(refs.boot.js)), 'utf8'),
+    /\bexport\s*\{[^}]*\bas default\b/,
+    `${refs.boot.js} 不像 wasm-bindgen（--target web）的胶水 JS（缺缺省导出的 init）`,
+  );
+  // r14-ovl-trial：悬浮层试用页（stage 装到 dist/tauri 根，overlayEngine = "wasm" 时悬浮层 / 面板窗载它）
+  const overlayPage = path.join(dist, OVERLAY_PAGE_WASM);
+  assert.ok(
+    existsSync(overlayPage),
+    `缺 ${HM_UI_DIST}/${OVERLAY_PAGE_WASM}（hm-ui 悬浮层页，index.html 的 copy-file 拷进 dist）——先跑 npm run build:ui`,
+  );
+  const overlayHtml = readFileSync(overlayPage, 'utf8');
+  const overlayProblems = hmUiPageProblems({
+    html: overlayHtml,
+    exists: (relativePath) => existsSync(path.join(dist, relativePath)),
+    expectCsp: uiCsp,
+    entry: 'overlay',
+  });
+  assert.deepEqual(
+    overlayProblems,
+    [],
+    `hm-ui 悬浮层页自检（${HM_UI_DIST}/${OVERLAY_PAGE_WASM}）:\n  ${overlayProblems.join('\n  ')}`,
+  );
+  const overlayRefs = hmUiEntryRefs(overlayHtml);
+  const overlayWasm = readFileSync(path.join(dist, distRelOf(overlayRefs.boot.wasm)));
+  assert.deepEqual(
+    [...overlayWasm.subarray(0, 4)],
+    [0x00, 0x61, 0x73, 0x6d],
+    `${overlayRefs.boot.wasm} 不是 WebAssembly 模块（文件头应为 \\0asm）`,
+  );
+  assert.match(
+    readFileSync(path.join(dist, distRelOf(overlayRefs.boot.js)), 'utf8'),
+    /\bexport\s*\{[^}]*\bas default\b/,
+    `${overlayRefs.boot.js} 不像 wasm-bindgen（--target web）的胶水 JS（缺缺省导出的 init）`,
+  );
 }
 
-console.log(`production build manifest verified（主窗 ${mainBuild === 'wasm' ? 'WASM' : 'TS'}）`);
+console.log('production build manifest verified（主窗 WASM）');

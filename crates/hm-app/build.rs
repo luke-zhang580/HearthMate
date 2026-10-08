@@ -16,36 +16,23 @@
 // `IPC_COMMANDS`：与 `hm_app::ipc` 同源（`src/ipc/commands.rs`，AR-13）。
 include!("src/ipc/commands.rs");
 
-/// 主窗入口（相对 frontendDist）：跟 `tauri.conf.json` 主窗的 `url` 走——WASM 主窗 `index.html`，回退时 TS 主窗
-/// `renderer/index.html`（r13 w3-switch：回退只改 tauri.conf.json 那一行，这里不用跟着改）。
+/// 主窗入口（相对 frontendDist）：WASM 主窗 `index.html`（hm-ui 主窗包，装配在 `dist/tauri` 根）。
 ///
-/// build-dependencies 只有 tauri-build，不为一个字段引 JSON 解析库：逐个看 `"url"` 键的值，认出 TS 主窗就用它，
-/// 否则按 WASM 主窗。配置里只有主窗一扇窗写 `url`，且取值只在这两者之间（`windows.rs` 的
-/// `tauri_conf_main_window_is_one_of_the_two_pages` 锁住）。
-fn main_entry(conf: &str) -> &'static str {
-    let ts = conf.split("\"url\"").skip(1).any(|rest| {
-        rest.trim_start()
-            .strip_prefix(':')
-            .is_some_and(|v| v.trim_start().starts_with("\"renderer/index.html\""))
-    });
-    if ts {
-        "renderer/index.html"
-    } else {
-        "index.html"
-    }
-}
+/// r13 w3-switch 时这里跟 `tauri.conf.json` 主窗 `url` 走，还认回退值 `renderer/index.html`（TS 主窗）；r15 删掉
+/// TS 主窗后主窗只有这一种，`url` 写别的由构建脚本（`scripts/lib/mainWindow.mjs` 的 `assertMainPage`）与
+/// `windows.rs` 的 `tauri_conf_main_window_is_the_wasm_page` 拦下。回退需 revert 删除提交（docs/rust/main-window-switch.md §4）。
+const MAIN_ENTRY: &str = "index.html";
 
 /// 前端产物缺失时给出可读报错（EN-16）。
 ///
 /// 否则 `tauri::generate_context!` 会在编译 lib 时报一句「proc macro panicked」，
-/// 看不出要先装配前端。判据选主窗入口（`tauri.conf.json` 的 `app.windows[0].url`，见 [`main_entry`]）。
+/// 看不出要先装配前端。判据选主窗入口（[`MAIN_ENTRY`]）。
 fn ensure_frontend_dist() {
     let manifest_dir = std::path::PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| ".".into()),
     );
-    let conf = std::fs::read_to_string(manifest_dir.join("tauri.conf.json")).unwrap_or_default();
     let dist = manifest_dir.join("../../dist/tauri");
-    let entry = dist.join(main_entry(&conf));
+    let entry = dist.join(MAIN_ENTRY);
     if entry.is_file() {
         return;
     }
@@ -53,8 +40,8 @@ fn ensure_frontend_dist() {
         "\n\nerror: 缺少前端产物 {}\n\n\
          hm-app 在编译期内嵌 frontendDist（tauri.conf.json 的 build.frontendDist = ../../dist/tauri），\n\
          请先在仓库根执行：\n\n    npm run build:ui && npm run build && npm run stage:tauri\n\n\
-         （build:ui 出 hm-ui 主窗包 crates/hm-ui/dist，npm run build 只出 dist/{{renderer,shared}}，\n\
-         stage:tauri 才把它们并成 dist/tauri；主窗是 TS 时 build:ui 自动跳过）\n",
+         （build:ui 出 hm-ui 主窗包 crates/hm-ui/dist，npm run build 只出悬浮层的 dist/{{renderer,shared}}，\n\
+         stage:tauri 才把它们并成 dist/tauri）\n",
         entry.display()
     );
     std::process::exit(1);
@@ -236,7 +223,7 @@ fn main() {
     println!("cargo:rerun-if-changed=../../dist/renderer");
     println!("cargo:rerun-if-changed=../../dist/shared");
     println!("cargo:rerun-if-changed=../hm-ui/dist");
-    // 主窗入口跟 tauri.conf.json 主窗 url 走（main_entry）
+    // tauri-build 读 tauri.conf.json（窗口、CSP、frontendDist）
     println!("cargo:rerun-if-changed=tauri.conf.json");
     let manifest_dir = std::path::PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| ".".into()),

@@ -5,18 +5,15 @@
  * 做的事：在 `crates/hm-ui` 里跑 `trunk build [--release] [--locked]`，产物落 `crates/hm-ui/dist`，随后由
  * `scripts/stage-tauri-frontend.mjs` 装配进 `dist/tauri` 根（与 TS 悬浮层并存）。
  *
- * - **跟开关走**：tauri.conf.json 的主窗 url 是 TS 主窗（回退）时直接跳过（`--force` 照跑），所以回退只改那一行，
- *   不必同时把 trunk 从构建链里摘掉（scripts/lib/mainWindow.mjs）。
+ * - **先核主窗页**：tauri.conf.json 的主窗 url 必须是 WASM 主窗 `index.html`（`scripts/lib/mainWindow.mjs` 的
+ *   `assertMainPage`）。r13 的「主窗是 TS 时跳过、`--force` 照跑」随 r15 删除 TS 主窗一并去掉：主窗只有这一种构建。
  * - **档位**：缺省 `--release`（出包口径：opt-level z + LTO + wasm-opt，ui-gate 量体积的也是它）；`--dev` 走 trunk 的
  *   debug 档（不跑 LTO / wasm-opt，增量快几倍、带 debug 断言，wasm 大很多、不代表体积与帧耗时）——给
  *   beforeDevCommand 与只要「frontendDist 存在」的 CI 作业（编译 / clippy hm-app、TS 构建自检）用。
- * - **测量包**（W10）：`--measure` 给 trunk 加 `--features replay`，把回放驱动（`?frames=N`）、状态页 PoC（`?page=status`）
- *   与帧耗时打点 `#hm-perf` 编进悬浮层包，给 `crates/hm-ui/tools/measure.mjs` / `hm-browser measure` 用；产物同样落
- *   `crates/hm-ui/dist`，体积不作数（`check-ui-size` 会超限），出货 / 量体积前不带 `--measure` 重建。
  * - **锁文件**：`--locked`，或环境变量 `CI` 为真（GitHub Actions 恒设）时自动加：hm-ui 是独立工作区，
  *   `crates/hm-ui/Cargo.lock` 没跟上依赖时 CI 直接红，不在 runner 上悄悄改锁。
- * - **目标目录**：环境变量 `HM_UI_TARGET_DIR` 给了就作为 trunk 子进程的 `CARGO_TARGET_DIR`（建议放大盘，
- *   如 `<大盘>/hm-target-hmui`，与根工作区的目标目录分开）；没给就照常继承
+ * - **目标目录**：环境变量 `HM_UI_TARGET_DIR` 给了就作为 trunk 子进程的 `CARGO_TARGET_DIR`（本机约定放 /data，
+ *   如编排者门禁用的 `/data/build/hm-target-hmui`，与根工作区的目标目录分开）；没给就照常继承
  *   `CARGO_TARGET_DIR` / cargo 配置 / 缺省的 `crates/hm-ui/target`。
  * - **路径前缀映射（R12-X1 / r11 NEW-02，只在 release 档）**：wasm 里的 panic 定位串内嵌构建机绝对路径——hm-ui
  *   工作区外的 path 依赖（`crates/hm-contract`，cargo 传绝对路径）带仓库根，crates.io 依赖带 `$CARGO_HOME/registry/src/…`；
@@ -36,12 +33,12 @@
  * 前置工具：wasm32-unknown-unknown 目标、trunk 0.21.14（`Trunk.toml` 的 trunk-version >=0.21.14），
  * wasm-bindgen-cli / wasm-opt 由 trunk 按 hm-ui 的 Cargo.lock 与 Trunk.toml 自取（crates/hm-ui/README.md）。
  *
- * 用法：node scripts/build-ui.mjs [--dev] [--measure] [--locked] [--force]
+ * 用法：node scripts/build-ui.mjs [--dev] [--locked]
  */
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HM_UI_DIR, MAIN_PAGES, mainBuild } from './lib/mainWindow.mjs';
+import { HM_UI_DIR, mainPage } from './lib/mainWindow.mjs';
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 
@@ -52,23 +49,19 @@ const truthy = (v) => v !== undefined && v !== '' && v !== '0' && v.toLowerCase(
 export function parseArgs(argv, env) {
   return {
     dev: argv.includes('--dev'),
-    measure: argv.includes('--measure'),
     locked: argv.includes('--locked') || truthy(env.CI),
-    force: argv.includes('--force'),
   };
 }
 
 /**
- * trunk 的参数（工作目录 `crates/hm-ui`，入口由 Trunk.toml 的 `target = "index.html"` 定）。`measure`：测量包
- * （cargo feature `replay`，见头注释）。
+ * trunk 的参数（工作目录 `crates/hm-ui`，入口由 Trunk.toml 的 `target = "index.html"` 定）。
  * `--skip-version-check`：trunk 每次启动缺省去 crates.io 查新版本（联网、与构建无关），构建链里不要它。
  */
-export function trunkArgs({ dev = false, measure = false, locked = false } = {}) {
+export function trunkArgs({ dev = false, locked = false } = {}) {
   return [
     '--skip-version-check',
     'build',
     ...(dev ? [] : ['--release']),
-    ...(measure ? ['--features', 'replay'] : []),
     ...(locked ? ['--locked'] : []),
   ];
 }
@@ -147,13 +140,8 @@ export function trunkEnv(
 
 function main(argv) {
   const opts = parseArgs(argv, process.env);
-  const build = mainBuild(projectRoot);
-  if (build !== 'wasm' && !opts.force) {
-    console.log(
-      `[build-ui] 主窗是 TS（tauri.conf.json 主窗 url = ${MAIN_PAGES.ts}），跳过 hm-ui 构建（--force 照跑）`,
-    );
-    return 0;
-  }
+  // 主窗 url 不是 WASM 主窗页（含 r13 的回退值 renderer/index.html）直接抛：r15 起没有可跳过的另一种主窗
+  mainPage(projectRoot);
   const args = trunkArgs(opts);
   const env = trunkEnv(process.env, { dev: opts.dev });
   const remap = opts.dev

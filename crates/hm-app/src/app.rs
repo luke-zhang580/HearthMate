@@ -1450,7 +1450,7 @@ fn scoped_json<T: serde::Serialize>(key: &str, value: &T) -> String {
 /// 声明了主窗投影的订阅（[`crate::state::FrameAudience::MainProjection`]，hm-ui 主窗包；r14-frame-keys）不靠这里逐键登记：
 /// 它只收 `hm_core::ipc::MAIN_PROJECTION_KEYS` 里的顶层键，这里的悬浮层类字段与热帧主体里的对局态 7 键（`secrets` /
 /// `grave` / `board` / `counters` / `effects` / `discover` / `bg`）一并不收，`status` 收整份（同主窗）。没声明受众的主窗
-/// （TS 桥，含一行回退后的 TS 主窗）照旧收 [`crate::state::FrameAudience::Main`] 这一份。
+/// （r15 删 TS 主窗前的 TS 桥；现只剩旧宿主协议的兜底）照旧收 [`crate::state::FrameAudience::Main`] 这一份。
 ///
 /// 键名写线上名（camelCase），与契约的 serde 名一致（`frame_scoped_fields_*` 用例对拍）。
 fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::ScopedField> {

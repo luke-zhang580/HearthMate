@@ -121,10 +121,12 @@ const args = parseArgs(process.argv.slice(2));
 // dist/renderer 与 dist/shared 是 `npm run build` 直出的两棵并列树，`npm run stage:tauri`
 // 才把它们并成 dist/tauri/{renderer,shared} 这一棵，见 scripts/stage-tauri-frontend.mjs 头注释）。
 // generate_context! 在编译期就要求 frontendDist 指向的目录存在，缺了报错很难懂，这里先给一句人话。
-if (!fs.existsSync(path.join(projectRoot, 'dist', 'tauri', 'renderer', 'index.html'))) {
+// 判据与 crates/hm-app/build.rs 同口径：主窗入口 dist/tauri/index.html（WASM 主窗页；r15 起 TS 主窗页
+// dist/tauri/renderer/index.html 不再产出）。
+if (!fs.existsSync(path.join(projectRoot, 'dist', 'tauri', 'index.html'))) {
   fail(
-    'dist/tauri/renderer/index.html 不存在——先跑 `npm run build && npm run stage:tauri`' +
-      '（tauri.conf.json 的 frontendDist 指向 dist/tauri，不是 npm run build 直出的 dist/renderer）',
+    'dist/tauri/index.html 不存在——先跑 `npm run build:ui && npm run build && npm run stage:tauri`' +
+      '（tauri.conf.json 的 frontendDist 指向 dist/tauri，主窗页是 hm-ui 产物，装配在它的根）',
   );
 }
 if (!has('cargo')) fail('未找到 cargo（安装 rustup 后重试：https://rustup.rs）');

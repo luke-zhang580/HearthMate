@@ -2412,8 +2412,8 @@ pub fn decode_stream_message(bytes: &[u8]) -> Option<(StreamKind, &[u8])> {
 
 /* 订阅时声明受众（r14-frame-keys，w3-size-r13 §3.2）：`subscribe-state-stream` 的可选入参 `audience`。
  *
- * 不声明（TS 桥恒不传）：宿主照旧按窗口 label 定受众（主窗 / 悬浮层类），帧与改造前逐字节相同——主窗一行回退到 TS
- * 主窗（`renderer/index.html`）时它收到的帧不受下面的裁剪影响。声明 [`STATE_STREAM_AUDIENCE_MAIN`]（hm-ui 主窗包；只在
+ * 不声明（TS 桥恒不传，r15 起只有悬浮层 / 独立面板窗）：宿主照旧按窗口 label 定受众（主窗 / 悬浮层类），帧与改造前
+ * 逐字节相同。声明 [`STATE_STREAM_AUDIENCE_MAIN`]（hm-ui 主窗包；只在
  * 主窗 label 上认）：宿主经这条 Channel 只写 [`MAIN_PROJECTION_KEYS`] 里的顶层键——热帧少对局态 7 键与悬浮层类字段，
  * 分片少 metaStats 三片与 bgPool。事件回落不裁（没有按订阅区分的余地，仍是全量）；`get-state` 回包见下（r14-getstate-audience）。
  */

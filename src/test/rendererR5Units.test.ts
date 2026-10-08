@@ -87,8 +87,8 @@ test('IR-E-04：设置页计数器五小节的分类表与悬浮层 COUNTER_SPEC
       SPECIAL_COUNTER_IDS.some((id) => SPECIAL_COUNTER_TONE[id] === tone),
       `${tone} 小节是空的`,
     );
-  // 「五个小节在 index.html 里都有宿主」随 TS 主窗在 r15 删除：hm-ui 设置页按宿主 counters_ui 小节表铺
-  // （hm_contract::counters_ui::tests::sections_partition_all_counters_in_ts_order）
+  // 「五个小节在 index.html 里都有宿主」随 TS 主窗在 r15 删除：Rust 落点 crates/hm-ui/src/pages/settings/counters.rs:228/301
+  // （行按 counter_section 挂 data-counter-tone、CountersSection 按小节铺；小节表与宿主同源见 hm_contract::counters_ui）
 });
 
 /* ───────────────────────── IR-H2-10 ───────────────────────── */

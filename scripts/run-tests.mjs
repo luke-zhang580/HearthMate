@@ -46,15 +46,18 @@ export const TEST_ROOT = '.test-dist/test';
  *     多少，不再靠下一轮审阅发现。合并后超出时按报错把 `MEASURED` 与两个下限回写到新实测。
  * 调低必须是一次有意的、写进提交信息的决定。
  */
+// r15（删 TS 主窗，r15-rebase-main）：下面是**预期值，待编排者实测回写**——删 41 个主窗用例文件、收窄 21 个，
+// src/test 剩 102 个 *.test.ts；用例数按 int/r13 实测 1066 减去词法计数之差（1038 → 695）估约 720。
+// 门禁实测后按 IR2-B-11 的报错把 MEASURED 与两个下限回写成实数（实测落在 684～761 之间时不红）。
 export const MEASURED = Object.freeze({
-  files: 140,
-  tests: 1066,
-  at: 'int/r13 9f203ac4 门禁实测（140 个文件 / 1066 个用例）',
+  files: 102,
+  tests: 720,
+  at: 'r15-rebase-main 预期值（102 个文件 / 约 720 个用例，词法估算），待编排者实测回写',
 });
 export const FLOOR_RATIO = 0.95;
 export const STALE_RATIO = 0.9;
-export const MIN_TEST_FILES = 133;
-export const MIN_TESTS = 1012;
+export const MIN_TEST_FILES = 96;
+export const MIN_TESTS = 684;
 
 /**
  * 单个用例的超时上限（Q4）。node --test 的默认值是 Infinity：任一用例挂死（未 resolve 的

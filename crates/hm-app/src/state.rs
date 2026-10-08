@@ -92,7 +92,7 @@
 //!   `effects` / `discover` / `bg` 与悬浮层类字段；
 //! - 分片少 `metaStats` / `metaStatsSources` / `metaStatsSample` / `bgPool`（这一批里只有这几片变了时写 `{}`）。
 //!
-//! TS 桥（含主窗一行回退后的 TS 主窗 `renderer/index.html`）恒不声明，收到的字节与改造前相同；事件回落不按订阅区分，
+//! TS 桥（r15 起只剩悬浮层 / 独立面板窗；TS 主窗已删）恒不声明，收到的字节与改造前相同；事件回落不按订阅区分，
 //! 仍是全量（全局 emit 只有一份载荷；hm-ui 主窗在真宿主上走 Channel，只在替身宿主没有 `core.Channel`、或订阅失败时回落，
 //! 由 hm-ui 合帧器的键集兜住）。
 //!
@@ -416,7 +416,7 @@ impl StateFrame {
 /// 热帧的受众（见模块头「按窗口裁剪」「订阅时声明受众」）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameAudience {
-    /// 主窗（label [`hm_domain::labels::MAIN_LABEL`]），订阅时没声明受众（TS 桥；含一行回退后的 TS 主窗）
+    /// 主窗（label [`hm_domain::labels::MAIN_LABEL`]），订阅时没声明受众（r15 删 TS 主窗前的 TS 桥；现只剩协议兜底）
     Main,
     /// 悬浮层与独立面板（都加载 `overlay.html`，同一套渲染层）
     Overlay,
@@ -1212,7 +1212,7 @@ impl FrameChannels {
                 continue;
             };
             let full = encode_stream_message(kind, &e.payload);
-            // 只编有订阅的受众那几份（r14-frame-keys：主窗投影那份在 TS 主窗回退 / 没有 hm-ui 主窗时没人收）
+            // 只编有订阅的受众那几份（r14-frame-keys：主窗投影那份在没有 hm-ui 主窗订阅时没人收）
             let views: Vec<(FrameAudience, Vec<u8>)> = e
                 .views
                 .iter()
@@ -2185,7 +2185,7 @@ mod channel_tests {
     }
 
     /// r14-frame-keys：声明了主窗投影的主窗订阅只收投影的键（热帧少对局态 7 键、分片少 metaStats / bgPool），整份补发
-    /// 同样；没声明受众的主窗（TS 桥，含一行回退后的 TS 主窗）与悬浮层收到的字节与事件载荷逐字节相同。
+    /// 同样；没声明受众的主窗（协议兜底；r15 起没有 TS 主窗）与悬浮层收到的字节与事件载荷逐字节相同。
     #[test]
     fn declared_main_projection_gets_trimmed_bytes_and_undeclared_windows_do_not() {
         use super::ShardValue;

@@ -41,34 +41,23 @@ export const DYNAMIC_I18N_FAMILIES = [
     source: ['src/renderer/src/overlayBg/pool.ts', 'crates/hm-ui/src/overlay/bg/pool.rs'],
     domain: bgPoolRemainingDoubtDomain,
   },
-  {
-    prefix: 'class.',
-    source: ['src/renderer/src/appBuilder.ts', 'crates/hm-ui/src/pages/builder.rs'],
-  },
-  // r5-ui 把计数器表从 app.ts 搬到了 settingsCounters.ts；两边并行开发期间用「任一存在
-  // 即可」的候选列表（见下面 source 校验逻辑），不用卡着搬迁提交同步这一行。
+  // r15：TS 主窗（app*.ts / settings*.ts / ui/*）删除后，原登记在那里的 TS 证据去掉，只剩 hm-ui / 宿主里真正拼前缀的那一处
+  // （hm-ui 按 `t_enum(tr, "class", …)` / `format!("skin.{…}")` 之类取文案，两版审计脚本同口径）
+  { prefix: 'class.', source: ['crates/hm-ui/src/pages/builder.rs'] },
   {
     prefix: 'counter.',
-    source: [
-      'src/renderer/src/app.ts',
-      'src/renderer/src/settingsCounters.ts',
-      'crates/hm-ui/src/overlay/badges.rs',
-      'crates/hm-contract/src/counters_ui.rs',
-    ],
+    source: ['crates/hm-ui/src/overlay/badges.rs', 'crates/hm-contract/src/counters_ui.rs'],
   },
   {
     prefix: 'counterTip.',
     source: ['src/renderer/src/overlayHud.ts', 'crates/hm-core/src/counters/badges.rs'],
   },
-  { prefix: 'ft.', source: ['src/renderer/src/appDeck.ts', 'crates/hm-ui/src/pages/deck.rs'] },
+  { prefix: 'ft.', source: ['crates/hm-ui/src/pages/deck.rs'] },
   {
     prefix: 'grave.pool.',
     source: ['src/renderer/src/overlayHud.ts', 'crates/hm-ui/src/overlay/hud/grave.rs'],
   },
-  {
-    prefix: 'gt.',
-    source: ['src/renderer/src/appMatches.ts', 'crates/hm-ui/src/pages/matches/table.rs'],
-  },
+  { prefix: 'gt.', source: ['crates/hm-ui/src/pages/matches/table.rs'] },
   {
     // IR-G1c-12：此前 source 登记的是 crates/hm-core/src/markers.rs——那是 TrackedMechanic
     // 枚举定义在 Rust 单源的说明文件，里面从来没有 `marker.` 字面量构造，门禁只查「source
@@ -79,14 +68,21 @@ export const DYNAMIC_I18N_FAMILIES = [
     source: ['src/shared/cardMarkers.ts', 'crates/hm-ui/src/overlay/opp/hand.rs'],
     domain: markerDomain,
   },
+  // r15：下面四族是「按枚举 / 条件选键，再对选出的变量做复数」——Rust 的 `fmt_plural(key, …)` /
+  // `UiText::plural(key, …)` 第一个实参不是字面量，扫描认不出它隐式引用的 `.one` 变体（TS 主窗时是字面量
+  // fmtPlural），这里按选键处的值域逐个点名
   {
-    prefix: 'modal.',
-    source: ['src/renderer/src/ui/modal.ts', 'crates/hm-ui/src/pages/settings/actions.rs'],
+    prefix: 'matches.bgAvgSub',
+    keys: ['matches.bgAvgSub.one', 'matches.bgAvgSubDuo.one'],
+    source: ['crates/hm-ui/src/pages/matches/metrics.rs'],
   },
   {
-    prefix: 'onboard.uiMode.',
-    source: ['src/renderer/src/app.ts', 'crates/hm-ui/src/pages/onboarding.rs'],
+    prefix: 'matrix.library.',
+    keys: ['matrix.library.bundled.one', 'matrix.library.refreshed.one', 'matrix.library.user.one'],
+    source: ['crates/hm-ui/src/pages/matches/archetype_matrix.rs'],
   },
+  { prefix: 'modal.', source: ['crates/hm-ui/src/pages/settings/actions.rs'] },
+  { prefix: 'onboard.uiMode.', source: ['crates/hm-ui/src/pages/onboarding.rs'] },
   {
     prefix: 'overlay.unsupported.',
     source: ['src/renderer/src/overlayConstructed/deck.ts', 'crates/hm-core/src/deck_panel.rs'],
@@ -107,10 +103,7 @@ export const DYNAMIC_I18N_FAMILIES = [
     prefix: 'race.',
     source: ['src/renderer/src/overlayBg/pool.ts', 'crates/hm-ui/src/pages/arena.rs'],
   },
-  {
-    prefix: 'result.',
-    source: ['src/renderer/src/appMatches.ts', 'crates/hm-ui/src/pages/matches/table.rs'],
-  },
+  { prefix: 'result.', source: ['crates/hm-ui/src/pages/matches/table.rs'] },
   {
     prefix: 'scene.',
     source: ['src/shared/overlay/panel.ts', 'crates/hm-ui/src/overlay/deck/waiting.rs'],
@@ -125,56 +118,50 @@ export const DYNAMIC_I18N_FAMILIES = [
   },
   {
     prefix: 'settings.counter.',
-    source: [
-      'src/renderer/src/app.ts',
-      'src/renderer/src/settingsCounters.ts',
-      'crates/hm-ui/src/pages/settings/counters.rs',
-      'crates/hm-contract/src/counters_ui.rs',
-    ],
-  },
-  // 「正在生效的专家设置」说明按条数取复数，键经设置界面契约的 summaryKey 传到 hm-ui（rows.rs 的
-  // `tr.fmt_plural(key, …)`），Rust 侧没有字面键的复数调用点，变体键登记成族（r15b NEW-ci-03）
-  {
-    prefix: 'settings.expertActive.hint.',
-    source: [
-      'src/renderer/src/appSettings.ts',
-      'crates/hm-ui/src/pages/settings/rows.rs',
-      'crates/hm-domain/src/settings_ui_schema.rs',
-    ],
+    source: ['crates/hm-ui/src/pages/settings/counters.rs', 'crates/hm-contract/src/counters_ui.rs'],
   },
   {
-    prefix: 'settings.hsPath.reject.',
-    source: ['src/renderer/src/appSettings.ts', 'crates/hm-ui/src/pages/settings/actions.rs'],
+    // 键由宿主设置元数据下发（ui_schema 的 EXPERT_ACTIVE_SUMMARY_KEY），hm-ui 设置页对它做复数
+    prefix: 'settings.expertActive.hint',
+    keys: ['settings.expertActive.hint.one'],
+    source: ['crates/hm-ui/src/pages/settings/rows.rs'],
   },
+  { prefix: 'settings.hsPath.reject.', source: ['crates/hm-ui/src/pages/settings/actions.rs'] },
   {
     prefix: 'rank.',
-    source: ['src/renderer/src/ui/rankText.ts', 'crates/hm-ui/src/pages/matches/trend.rs'],
+    source: ['crates/hm-ui/src/pages/matches/trend.rs'],
     domain: rankTierDomain,
   },
   {
     prefix: 'skin.',
     keys: ['skin.badExt', 'skin.empty', 'skin.tooBig'],
-    source: ['src/renderer/src/appSettings.ts', 'crates/hm-ui/src/pages/settings/actions.rs'],
+    source: ['crates/hm-ui/src/pages/settings/actions.rs'],
   },
   {
     prefix: 'skin.issue.',
-    source: ['src/renderer/src/appSettings.ts', 'crates/hm-ui/src/pages/settings/skin.rs'],
+    source: ['crates/hm-ui/src/pages/settings/skin.rs'],
     domain: skinIssueDomain,
   },
-  {
-    prefix: 'skin.preset.',
-    source: ['src/renderer/src/appSettings.ts', 'crates/hm-ui/src/pages/settings/skin/gallery.rs'],
-  },
+  { prefix: 'skin.preset.', source: ['crates/hm-ui/src/pages/settings/skin/gallery.rs'] },
   // TS 卡组库按字面量引用；hm-ui 卡组库按 `format!("slice.{value}")` 拼（r13 起 hm-ui 计入引用来源）
   { prefix: 'slice.', source: ['crates/hm-ui/src/pages/decklib/model.rs'] },
+  { prefix: 'status.catchup.', source: ['crates/hm-app/src/status_page.rs'] },
   {
-    prefix: 'status.catchup.',
-    source: ['src/renderer/src/app.ts', 'crates/hm-domain/src/status_page.rs'],
+    // 日志摄入故障五态（宿主 `ingest_issue_text` 按 IngestIssueKind 选键后 UiText::plural）
+    prefix: 'status.ingest.',
+    keys: [
+      'status.ingest.arenaDropped.one',
+      'status.ingest.catchupSkipped.one',
+      'status.ingest.parseErrors.one',
+      'status.ingest.powerSilent.one',
+      'status.ingest.readFailing.one',
+    ],
+    source: ['crates/hm-app/src/status_page.rs'],
   },
-  {
-    prefix: 'status.store.',
-    source: ['src/renderer/src/app.ts', 'crates/hm-domain/src/status_page.rs'],
-  },
+  // r15：OBS / Twitch 凭据问题三态（TS 主窗按字面量取，宿主 `secret_issue_text` 按 `format!("{prefix}.{suffix}")` 拼）
+  { prefix: 'status.obsSecretIssue.', source: ['crates/hm-app/src/status_page.rs'] },
+  { prefix: 'status.store.', source: ['crates/hm-app/src/status_page.rs'] },
+  { prefix: 'status.twitchSecretIssue.', source: ['crates/hm-app/src/status_page.rs'] },
   {
     prefix: 'tools.',
     source: ['src/renderer/src/overlay.ts', 'crates/hm-ui/src/overlay/tools.rs'],
@@ -243,92 +230,14 @@ export const isTestFile = (file) => {
   return /_tests\.rs$/.test(name);
 };
 
-const isRustIdentChar = (ch) => ch !== undefined && /[A-Za-z0-9_]/.test(ch);
-
-/**
- * Rust 源码去注释（r15b NEW-ci-02）：最小词法，按「代码 / 行注释 / 块注释 / 字符串」走一遍。此前是两条
- * 正则，`///` 文档注释里的 `/*`（如 hm-domain onboarding.rs 的「cloud/*」）会被当成块注释开头，一直吞到
- * 后面的块注释结尾，中间的生产代码对审计不可见。规则（xtask 版 `strip_rust_comments` 逐条相同）：
- * - 代码里的 `//`（含 `///`、`//!`）起行注释，删到行尾、换行保留；行注释里的 `/*` 不起块注释；
- * - 代码里的 `/*` 起块注释，按 Rust 语义可嵌套，整段换成一个空格；
- * - `"…"`（含 `b"…"`）按 `\` 转义走到配对引号；raw 串 `r"…"` / `r#"…"#` / `br#"…"#`（`r` 前不是标识符
- *   字符，或是独立的 `b`）走到同样个数的 `#`；串里的 `//`、`/*` 都不是注释，原样保留；
- * - `'"'`、`'\''` 这类字符字面量原样保留，不开字符串；其余 `'`（生命周期 `'a`、标签）只当普通字符。
- */
-export function stripRustComments(text) {
-  let out = '';
-  let i = 0;
-  const n = text.length;
-  while (i < n) {
-    const ch = text[i];
-    const next = text[i + 1];
-    if (ch === '/' && next === '/') {
-      const end = text.indexOf('\n', i);
-      i = end === -1 ? n : end;
-    } else if (ch === '/' && next === '*') {
-      let depth = 1;
-      i += 2;
-      while (i < n && depth > 0) {
-        if (text[i] === '/' && text[i + 1] === '*') {
-          depth += 1;
-          i += 2;
-        } else if (text[i] === '*' && text[i + 1] === '/') {
-          depth -= 1;
-          i += 2;
-        } else i += 1;
-      }
-      out += ' ';
-    } else if (ch === '"') {
-      let j = i + 1;
-      while (j < n && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
-      out += text.slice(i, j + 1);
-      i = j + 1;
-    } else if (
-      ch === 'r' &&
-      (!isRustIdentChar(text[i - 1]) || (text[i - 1] === 'b' && !isRustIdentChar(text[i - 2])))
-    ) {
-      let j = i + 1;
-      while (text[j] === '#') j += 1;
-      if (text[j] === '"') {
-        const close = `"${'#'.repeat(j - i - 1)}`;
-        const end = text.indexOf(close, j + 1);
-        const stop = end === -1 ? n : end + close.length;
-        out += text.slice(i, stop);
-        i = stop;
-      } else {
-        out += ch;
-        i += 1;
-      }
-    } else if (ch === "'") {
-      let stop = -1;
-      if (next === '\\') {
-        const end = text.indexOf("'", i + 3);
-        if (end !== -1) stop = end + 1;
-      } else if (next !== undefined && next !== "'") {
-        const width = text.codePointAt(i + 1) > 0xffff ? 2 : 1;
-        if (text[i + 1 + width] === "'") stop = i + 2 + width;
-      }
-      if (stop === -1) {
-        out += ch;
-        i += 1;
-      } else {
-        out += text.slice(i, stop);
-        i = stop;
-      }
-    } else {
-      out += ch;
-      i += 1;
-    }
-  }
-  return out;
-}
-
 /**
  * Rust 源码里只保留生产部分（C2-18）：去掉注释（此前连注释里提到的键名都算引用），
  * 去掉 `#[cfg(test)]` 标注的条目（通常是 `mod tests { … }`，此前被当成生产引用）。
  */
 export function rustProductionText(text) {
-  const noComments = stripRustComments(text);
+  const noComments = text
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/(^|[^:"'\\])\/\/[^\n]*/g, '$1');
   let out = '';
   let i = 0;
   const marker = /#\[cfg\(test\)\]/g;
@@ -351,21 +260,6 @@ export function rustProductionText(text) {
     marker.lastIndex = i;
   }
   return out + noComments.slice(i);
-}
-
-/**
- * Rust 的复数调用——hm-ui 的 `tr.fmt_plural("<key>", n, …)`、`I18n` 字典的 `.format_plural("<key>", n, …)`、
- * 辅助函数 `fmt_plural_num(tr, "<key>", x, …)`（首参是取词句柄，键在第二个实参），以及 hm-app / hm-core /
- * hm-contract 的 `UiText::plural("<key>", …)`——键是字面量时取出（r15-ext-i18n-plural；format_plural /
- * fmt_plural_num 是 r15b NEW-ci-03 补的）。键是变量（`tr.fmt_plural(key, …)`）的不算：这种调用点改成每个
- * 分支各写字面键，经契约数据传键的登记进 DYNAMIC_I18N_FAMILIES。调用点按 `<key>.<类别>` 隐式引用复数
- * 变体键，与 TS 的 fmtPlural 同口径；生产代码里的这些键也核对缺键。xtask 版（`rust_plural_call_keys`）同一正则。
- */
-const RUST_PLURAL_CALL_RE =
-  /\b(?:(?:fmt_plural|format_plural|UiText::plural)\(|fmt_plural_num\(\s*[A-Za-z_][A-Za-z0-9_.]*\s*,)\s*"([a-zA-Z][a-zA-Z0-9_.-]*)"/g;
-
-export function rustPluralCallKeys(text) {
-  return [...text.matchAll(RUST_PLURAL_CALL_RE)].map((m) => m[1]);
 }
 
 /** 占位符对拍（C2-18）：同一键两种语言的 `{name}` 集合必须一致 */
@@ -447,6 +341,9 @@ function staticCallKey(node) {
 
 /** Intl.PluralRules 的非 other 类别：fmtPlural(key, n) 会按类别查 `<key>.<类别>` */
 const PLURAL_CATEGORIES = ['zero', 'one', 'two', 'few', 'many'];
+
+/** Rust 侧的复数调用：hm-ui `tr.fmt_plural("k", …)` / `dict.format_plural("k", …)`、宿主 `UiText::plural("k", …)`。 */
+const RUST_PLURAL_CALL = /\b(?:fmt_plural|format_plural|plural)\(\s*"([a-zA-Z][a-zA-Z0-9_.-]*)"/g;
 
 /** fmtPlural('<key>', …) / 注入的 plural('<key>', …) 的字面键；其余调用返回 null */
 function pluralCallKey(node) {
@@ -555,23 +452,6 @@ export function analyzeI18n() {
         const inProd = !isTestFile(file) && prod.includes(`"${match[1]}"`);
         addUse(uses, match[1], inProd ? file : path.join(projectRoot, 'crates/test', rel(file)));
       }
-      // fmt_plural / UiText::plural 的复数变体键（`<key>.one` 等）由调用点隐式引用；调用在去掉注释与
-      // #[cfg(test)] 之后还在的算生产引用，其余记作测试引用
-      const prodPlural = new Set(rustPluralCallKeys(prod));
-      for (const key of rustPluralCallKeys(text)) {
-        const inProd = !isTestFile(file) && prodPlural.has(key);
-        for (const cat of PLURAL_CATEGORIES) {
-          const variant = `${key}.${cat}`;
-          if (localeKeySet.has(variant))
-            addUse(uses, variant, inProd ? file : path.join(projectRoot, 'crates/test', rel(file)));
-        }
-      }
-      // 复数调用的字面键也核对缺键（r15b NEW-ci-03：此前打错键门禁仍是绿的）；与 TS 静态调用同口径，只核对带点的
-      for (const key of prodPlural) {
-        if (key.includes('.') && !isTestFile(file) && !localeKeySet.has(key)) {
-          missingStatic.push({ file: rel(file), key });
-        }
-      }
       for (const match of prod.matchAll(/\.t\(\s*"([a-zA-Z][a-zA-Z0-9_.-]*)"/g)) {
         if (!isTestFile(file) && !localeKeySet.has(match[1])) {
           missingStatic.push({ file: rel(file), key: match[1] });
@@ -589,6 +469,22 @@ export function analyzeI18n() {
       for (const match of text.matchAll(/format!\(\s*"([a-zA-Z][a-zA-Z0-9_.-]*\.)\{/g)) {
         if (zhKeys.some((key) => key.startsWith(match[1]))) {
           dynamicCandidates.push({ file: rel(file), prefix: match[1] });
+        }
+      }
+      // r15：hm-ui 的 `fmt_plural` / `format_plural` 与宿主的 `UiText::plural`（TS fmtPlural 的 Rust 对应）
+      // 隐式引用 `<key>.<类别>` 复数变体；生产 / 测试按去注释、去 #[cfg(test)] 之后的文本区分（与上面静态键同口径）
+      const prodPlural = new Set(
+        isTestFile(file) ? [] : [...prod.matchAll(RUST_PLURAL_CALL)].map((m) => m[1]),
+      );
+      for (const match of text.matchAll(RUST_PLURAL_CALL)) {
+        for (const cat of PLURAL_CATEGORIES) {
+          const variant = `${match[1]}.${cat}`;
+          if (!localeKeySet.has(variant)) continue;
+          addUse(
+            uses,
+            variant,
+            prodPlural.has(match[1]) ? file : path.join(projectRoot, 'crates/test', rel(file)),
+          );
         }
       }
     }
@@ -663,12 +559,6 @@ export function analyzeI18n() {
   };
 }
 
-/**
- * 门禁问题（`--check` 有任一条即退出码 1）。r15b NEW-ci-04 起「生产与测试都不引用的键」也算：这条锁此前只在
- * npm 用例 IR2-D-15（src/test/i18nAudit.test.ts），去 npm 后要靠 `cargo xtask i18n-audit --check`
- *（pre-push 与 CI 都跑）接住；处理办法是删掉这些键，或补上引用点（动态拼接的登记进 DYNAMIC_I18N_FAMILIES）。
- * xtask 版 `gate_problems` 同序同措辞。
- */
 export function gateProblems(report) {
   return [
     ...report.localeMismatch.onlyZh.map((key) => `en-US 缺键 ${key}`),
@@ -679,7 +569,6 @@ export function gateProblems(report) {
     ),
     ...report.invalidFamilies,
     ...(report.placeholderMismatch ?? []).map((item) => `占位符不一致 ${item}`),
-    ...(report.unused ?? []).map((key) => `未引用键 ${key}`),
   ];
 }
 

@@ -16,7 +16,15 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { SETTING_ROWS } from '../shared/settingsMeta';
+import { CONTRACT_VECTORS } from '../shared/contract/vectors.js';
+import type { SettingRowSchema } from '../shared/contract/index.js';
+
+/**
+ * 设置页行表：r15 起唯一来源是宿主 `settings_ui_schema().rows`（TS `settingsMeta.SETTING_ROWS` 随主窗删除），
+ * 经 ts_contract 生成的对拍向量读（宿主改行表不 bless 即红）。
+ */
+const SETTING_ROWS = (CONTRACT_VECTORS as unknown as { settingsUiRows: SettingRowSchema[] })
+  .settingsUiRows;
 
 const ROOT = path.resolve(__dirname, '../..');
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -174,7 +182,7 @@ test('r14-ovl-trial：隐藏键只走设置登记面（SETTING_SCHEMA 末尾追�
   assert.equal(
     SETTING_ROWS.some((row) => row.key === 'overlayEngine'),
     false,
-    'TS 设置页不该有 overlayEngine 行',
+    '设置页（宿主 settings_ui_schema 行表）不该有 overlayEngine 行',
   );
   // 悬浮层 / 面板角色的可写白名单不含它（WASM 悬浮层不能自己翻开关）
   const writable = /const OVERLAY_INPANEL_KEYS: \[&str; \d+\] = \[([\s\S]*?)\];/.exec(
@@ -285,7 +293,8 @@ test('r14-ovl-trial：发布——根 overlay.html 随入口最后发布；切�
   });
   assert.match(
     read('scripts/stage-tauri-frontend.mjs'),
-    /const HOST_FILES = \[\s*'renderer\/index\.html',\s*'renderer\/overlay\.html',\s*MAIN_PAGES\.wasm,\s*OVERLAY_PAGE_WASM,\s*\];/,
+    // r15：TS 主窗页 renderer/index.html 已删，入口只剩 TS 悬浮层页 + hm-ui 两页
+    /const HOST_FILES = \[\s*'renderer\/overlay\.html',\s*MAIN_PAGE,\s*OVERLAY_PAGE_WASM,?\s*\];/,
   );
 });
 

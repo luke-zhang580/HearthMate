@@ -1,11 +1,11 @@
-//! `scripts/lib/mainWindow.mjs` 的移植（r14-xtask-port）：主窗开关与 hm-ui 产物口径，供 `build-ui` / `stage-tauri`
-//! 共用。
+//! `scripts/lib/mainWindow.mjs` 的移植（r14-xtask-port；r15-rebase-main 去掉 TS 主窗）：主窗页与 hm-ui 产物口径，供
+//! `build-ui` / `stage-tauri` / `verify-production-build` 共用。
 //!
-//! **唯一开关**是 `crates/hm-app/tauri.conf.json` 里 label = `main` 那扇窗的 `url`（相对 frontendDist）：
-//! `index.html` → WASM 主窗（hm-ui 主窗包装配在 `dist/tauri` 根）；`renderer/index.html` → TS 主窗（回退）。
+//! `crates/hm-app/tauri.conf.json` 里 label = `main` 那扇窗的 `url`（相对 frontendDist）**只能**是 `index.html`
+//! ——WASM 主窗（hm-ui 主窗包装配在 `dist/tauri` 根）。r13 时还能一行改回 `renderer/index.html`（TS 主窗）；r15 删掉
+//! TS 主窗后写回去直接报错（[`assert_main_page`]），回退需 revert 删除提交（docs/rust/main-window-switch.md §4）。
 //!
-//! 只移植了 `build-ui` / `stage-tauri` / `verify-production-build` 用到的部分；`OVERLAY_PAGE` 与 `smokeMainBuild`
-//! （cascade-smoke 用）等到移植对应脚本时再补（bin crate 里没人调用的 `pub` 会触发 `dead_code`）。报错文本照抄 JS 版。
+//! 只移植了三个任务用到的部分（bin crate 里没人调用的 `pub` 会触发 `dead_code`）。报错文本照抄 JS 版。
 //!
 //! r14-ovl-trial（JS 95f96ee2）：主窗是 WASM 时 hm-ui 悬浮层页 [`OVERLAY_PAGE_WASM`] 与悬浮层包也随包（[`HM_UI_SKIP`]
 //! 去掉两条）；入口页自检按 [`HmUiEntry`] 分主窗 / 悬浮层两套口径（JS `HM_UI_PAGES`）。
@@ -24,10 +24,13 @@ use crate::util;
 pub const TAURI_CONF: &str = "crates/hm-app/tauri.conf.json";
 /// 主窗 label（与 `windows.rs` 的 `MAIN_LABEL` 一致）。
 const MAIN_LABEL: &str = "main";
-/// WASM 主窗页（相对 frontendDist；`MAIN_PAGES.wasm`）。
-pub const MAIN_PAGE_WASM: &str = "index.html";
-/// TS 主窗页（相对 frontendDist；`MAIN_PAGES.ts`）。
-pub const MAIN_PAGE_TS: &str = "renderer/index.html";
+/// 主窗页（相对 frontendDist；`MAIN_PAGE`）：WASM 主窗（hm-ui 主窗包）。
+pub const MAIN_PAGE: &str = "index.html";
+/// r15 已删除的 TS 主窗页（相对 frontendDist；`REMOVED_TS_MAIN_PAGE`）：只用来把「一行回退」的旧写法报成可读的错，
+/// 以及 stage / verify 反证 TS 树里没有它。
+pub const REMOVED_TS_MAIN_PAGE: &str = "renderer/index.html";
+/// 悬浮层 / 独立面板页（相对 frontendDist；出货仍是 TS，同 `windows.rs` 的 `OVERLAY_PAGE`）。
+pub const OVERLAY_PAGE: &str = "renderer/overlay.html";
 /// r14 悬浮层试用页（相对 frontendDist 根；同 `windows.rs` 的 `OVERLAY_PAGE_WASM`）：hm-ui 的 `overlay.html`，只在设置
 /// `overlayEngine = "wasm"` 时由悬浮层 / 面板窗加载。与 TS 的 `renderer/overlay.html` 不同名，装配不会互相覆盖。
 pub const OVERLAY_PAGE_WASM: &str = "overlay.html";
@@ -38,19 +41,6 @@ pub const HM_UI_DIST: &str = "crates/hm-ui/dist";
 pub const HM_UI_INDEX_SRC: &str = "crates/hm-ui/index.html";
 /// hm-ui 悬浮层页的源码（trunk copy-file 原样拷进 dist，CSP meta 须与主窗页源码逐字相同）。
 pub const HM_UI_OVERLAY_SRC: &str = "crates/hm-ui/overlay.html";
-
-/// 主窗是哪一种构建（JS 版的 `'wasm'` / `'ts'`）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MainBuild {
-    Wasm,
-    Ts,
-}
-
-/// `MAIN_PAGES` 的条目顺序（`Object.entries` 序：wasm 在前）。
-const MAIN_PAGES: [(MainBuild, &str); 2] = [
-    (MainBuild::Wasm, MAIN_PAGE_WASM),
-    (MainBuild::Ts, MAIN_PAGE_TS),
-];
 
 /// tauri 配置对象 → 主窗的 `url`；窗口没写 `url`（或不是字符串）时按 Tauri 缺省 `index.html`。
 pub fn main_window_url(conf: &Value) -> Result<String, String> {
@@ -65,24 +55,27 @@ pub fn main_window_url(conf: &Value) -> Result<String, String> {
         })?;
     Ok(match main.get("url") {
         Some(Value::String(url)) => url.clone(),
-        _ => MAIN_PAGE_WASM.to_string(),
+        _ => MAIN_PAGE.to_string(),
     })
 }
 
-/// 主窗 `url` → 构建种类：去掉开头的 `/`、`?` / `#` 之后的部分再比。认不出的一律报错——宁可构建期红，也不装配出
-/// 一个主窗页不存在的 frontendDist。
-pub fn main_build_of(url: &str) -> Result<MainBuild, String> {
+/// 主窗 `url` 必须是 WASM 主窗页，返回 [`MAIN_PAGE`]：去掉开头的 `/`、`?` / `#` 之后的部分再比。认不出的一律报错
+/// ——宁可构建期红，也不装配出一个主窗页不存在的 frontendDist。写回 r13 的回退值 `renderer/index.html` 时单独说明。
+pub fn assert_main_page(url: &str) -> Result<&'static str, String> {
     let clean = url.trim_start_matches('/');
     let clean = clean.split(['?', '#']).next().unwrap_or_default();
-    MAIN_PAGES
-        .iter()
-        .find(|(_, page)| clean == *page)
-        .map(|(build, _)| *build)
-        .ok_or_else(|| {
-            format!(
-                "{TAURI_CONF} 的主窗 url「{url}」既不是 WASM 主窗（{MAIN_PAGE_WASM}）也不是 TS 主窗（{MAIN_PAGE_TS}）"
-            )
-        })
+    if clean == MAIN_PAGE {
+        return Ok(MAIN_PAGE);
+    }
+    if clean == REMOVED_TS_MAIN_PAGE {
+        return Err(format!(
+            "{TAURI_CONF} 的主窗 url「{url}」是 r15 已删除的 TS 主窗页——一行回退已不可用，\
+             回退需 revert 删除 TS 主窗的提交（docs/rust/main-window-switch.md §4）"
+        ));
+    }
+    Err(format!(
+        "{TAURI_CONF} 的主窗 url「{url}」不是 WASM 主窗（{MAIN_PAGE}）"
+    ))
 }
 
 /// 读仓库里的 tauri 配置。
@@ -91,9 +84,11 @@ pub fn read_tauri_conf(root: &Path) -> crate::Result<Value> {
     Ok(serde_json::from_str(&text)?)
 }
 
-/// 仓库当前的主窗构建。
-pub fn main_build(root: &Path) -> crate::Result<MainBuild> {
-    Ok(main_build_of(&main_window_url(&read_tauri_conf(root)?)?)?)
+/// 仓库当前的主窗页（读 tauri.conf.json 并按 [`assert_main_page`] 核对）。
+pub fn main_page(root: &Path) -> crate::Result<&'static str> {
+    Ok(assert_main_page(&main_window_url(&read_tauri_conf(
+        root,
+    )?)?)?)
 }
 
 // ── hm-ui 产物的装配口径 ─────────────────────────────────────────────────────────
@@ -335,7 +330,7 @@ const BOOT_JS_RE: &str = r"(^|/)boot\.js$";
 /// hm-ui 的两个入口页（JS `HM_UI_PAGES` 的两个键 `main` / `overlay`；JS 版收到别的键当场抛，这里由类型排除）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HmUiEntry {
-    /// 主窗页 [`MAIN_PAGE_WASM`]
+    /// 主窗页 [`MAIN_PAGE`]
     Main,
     /// r14 悬浮层试用页 [`OVERLAY_PAGE_WASM`]
     Overlay,
@@ -502,8 +497,9 @@ mod tests {
         )
     }
 
+    /// 同 mainWindowSwitch.test.ts「w3-switch ④ / r15：主窗页只认 index.html（WASM）」。
     #[test]
-    fn main_switch_accepts_only_the_two_pages() {
+    fn main_page_accepts_only_the_wasm_page() {
         let conf = |url: Option<&str>| {
             let mut main = json!({ "label": "main" });
             if let Some(url) = url {
@@ -522,15 +518,25 @@ mod tests {
         assert!(main_window_url(&json!({}))
             .unwrap_err()
             .contains("app.windows"));
-        assert_eq!(main_build_of("index.html"), Ok(MainBuild::Wasm));
-        assert_eq!(main_build_of("/index.html?x=1"), Ok(MainBuild::Wasm));
-        assert_eq!(main_build_of("renderer/index.html"), Ok(MainBuild::Ts));
-        assert_eq!(main_build_of("index.html#a"), Ok(MainBuild::Wasm));
+        assert_eq!(assert_main_page("index.html"), Ok(MAIN_PAGE));
+        assert_eq!(assert_main_page("/index.html?x=1"), Ok(MAIN_PAGE));
+        assert_eq!(assert_main_page("index.html#a"), Ok(MAIN_PAGE));
+        // TS 主窗 r15 已删：写回一行回退要报得出「回退需 revert」
+        let removed = assert_main_page("renderer/index.html").unwrap_err();
+        assert!(
+            removed.contains("r15 已删除的 TS 主窗页") && removed.contains("revert"),
+            "{removed}"
+        );
         for bad in ["renderer/overlay.html", "wasm/index.html", ""] {
-            assert!(main_build_of(bad).unwrap_err().contains("既不是"), "{bad}");
+            assert!(
+                assert_main_page(bad)
+                    .unwrap_err()
+                    .contains("不是 WASM 主窗（index.html）"),
+                "{bad}"
+            );
         }
-        // 仓库里的开关取值合法
-        assert!(main_build(&util::repo_root().unwrap()).is_ok());
+        // 仓库里的主窗页取值合法
+        assert_eq!(main_page(&util::repo_root().unwrap()).unwrap(), MAIN_PAGE);
     }
 
     /// r14-ovl-trial 起悬浮层页与悬浮层包随包（同 mainWindowSwitch.test.ts 的排除表用例）。
@@ -773,20 +779,22 @@ mod tests {
     #[test]
     fn constants_match_js() {
         let js = js_consts::script("lib/mainWindow.mjs");
-        assert_eq!(js_consts::string(&js, "TAURI_CONF"), TAURI_CONF);
-        assert_eq!(js_consts::string(&js, "MAIN_LABEL"), MAIN_LABEL);
-        assert_eq!(js_consts::string(&js, "HM_UI_DIR"), HM_UI_DIR);
-        assert_eq!(js_consts::string(&js, "HM_UI_DIST"), HM_UI_DIST);
-        assert_eq!(
-            js_consts::string_list(&js, "MAIN_PAGES"),
-            [MAIN_PAGE_WASM, MAIN_PAGE_TS]
-        );
+        for (name, rust) in [
+            ("TAURI_CONF", TAURI_CONF),
+            ("MAIN_LABEL", MAIN_LABEL),
+            ("MAIN_PAGE", MAIN_PAGE),
+            ("REMOVED_TS_MAIN_PAGE", REMOVED_TS_MAIN_PAGE),
+            ("OVERLAY_PAGE", OVERLAY_PAGE),
+            ("OVERLAY_PAGE_WASM", OVERLAY_PAGE_WASM),
+            ("HM_UI_DIR", HM_UI_DIR),
+            ("HM_UI_DIST", HM_UI_DIST),
+            ("HM_UI_INDEX_SRC", HM_UI_INDEX_SRC),
+            ("HM_UI_OVERLAY_SRC", HM_UI_OVERLAY_SRC),
+        ] {
+            assert_eq!(js_consts::string(&js, name), rust, "{name}");
+        }
         let required: Vec<&str> = HM_UI_REQUIRED.iter().flat_map(|(a, b)| [*a, *b]).collect();
         assert_eq!(js_consts::string_list(&js, "HM_UI_REQUIRED"), required);
-        assert_eq!(
-            js_consts::string(&js, "OVERLAY_PAGE_WASM"),
-            OVERLAY_PAGE_WASM
-        );
         let overlay_required: Vec<&str> = HM_UI_OVERLAY_REQUIRED
             .iter()
             .flat_map(|(a, b)| [*a, *b])
@@ -835,6 +843,17 @@ mod tests {
                 "{name}"
             );
         }
-        assert!(js.contains(r"['src', refs.boot.src, /(^|\/)boot\.js$/]"));
+        for needle in [
+            r"['src', refs.boot.src, /(^|\/)boot\.js$/]",
+            "`${label}页有内联脚本（CSP script-src 不放行内联，会被拦下）`",
+            "`${label}页应有且只有一个 data-hm-boot 引导脚本（实得 ${refs.bootCount}）`",
+            "`引导脚本的 ${attr}「${ref}」不是${label}包产物`",
+            "`${label}页 CSP 与期望不一致\\n    实际：${refs.csp}\\n    期望：${expectCsp}`",
+            "是 r15 已删除的 TS 主窗页——一行回退已不可用，",
+            "'回退需 revert 删除 TS 主窗的提交（docs/rust/main-window-switch.md §4）'",
+            "`${TAURI_CONF} 的主窗 url「${url}」不是 WASM 主窗（${MAIN_PAGE}）`",
+        ] {
+            assert!(js.contains(needle), "mainWindow.mjs 变了：{needle}");
+        }
     }
 }

@@ -2,7 +2,8 @@
 //! `trunk build [--release] [--locked]`，产物落 `crates/hm-ui/dist`，随后由 `stage-tauri` 装配进 `dist/tauri` 根。
 //!
 //! 规则照抄 JS 版（全文见其头注释）：
-//! - **跟开关走**：tauri.conf.json 的主窗 url 是 TS 主窗（回退）时直接跳过（`--force` 照跑）；
+//! - **先核主窗页**：tauri.conf.json 的主窗 url 必须是 WASM 主窗 `index.html`（[`main_window::main_page`]）；r13 的
+//!   「主窗是 TS 时跳过、`--force` 照跑」随 r15 删除 TS 主窗一并去掉（`--force` 与其它未知参数一样忽略）；
 //! - **档位**：缺省 `--release`；`--dev` 走 trunk 的 debug 档；
 //! - **测量包**（W10）：`--measure` 给 trunk 加 `--features replay`（回放驱动 / 状态页 PoC / `#hm-perf` 打点进悬浮层包，
 //!   给 `measure.mjs` / `hm-browser measure` 用；产物同落 `crates/hm-ui/dist`，体积不作数）；
@@ -12,15 +13,15 @@
 //!   `CARGO_ENCODED_RUSTFLAGS` 追加 `--remap-path-prefix`（已有的 `CARGO_ENCODED_RUSTFLAGS` / `RUSTFLAGS` 原样保留在前，
 //!   并删掉 `RUSTFLAGS`）。`ui-size` 的「未映射」断言共用这里的映射表（[`local_prefixes`]）。
 //!
-//! 用法：`cargo xtask build-ui [--dev] [--measure] [--locked] [--force]`（未知参数忽略，同 JS 版）。
-//! 与 JS 版的差别：trunk 退出码超出 0–255（只在 Windows 上可能）时退出码记 1；主窗开关读不出时报
+//! 用法：`cargo xtask build-ui [--dev] [--measure] [--locked]`（未知参数忽略，同 JS 版）。
+//! 与 JS 版的差别：trunk 退出码超出 0–255（只在 Windows 上可能）时退出码记 1；主窗页读不出 / 不是 WASM 主窗时报
 //! `[xtask build-ui] …`（JS 是未捕获异常的栈）。
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus};
 
-use crate::main_window::{self, MainBuild};
+use crate::main_window;
 use crate::util;
 
 /// 路径前缀映射的目标（`ui-size` 的「未映射」断言共用）。
@@ -35,7 +36,6 @@ struct Opts {
     /// 测量包：trunk `--features replay`
     measure: bool,
     locked: bool,
-    force: bool,
 }
 
 /// 环境变量按「真」读：未设、空串、`0`、`false`（不分大小写）为假。
@@ -50,7 +50,6 @@ fn parse_args(argv: &[String], ci: Option<&str>) -> Opts {
         dev: has("--dev"),
         measure: has("--measure"),
         locked: has("--locked") || truthy(ci),
-        force: has("--force"),
     }
 }
 
@@ -201,13 +200,8 @@ fn signal_name(_status: &ExitStatus) -> Option<String> {
 pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     let root = util::repo_root()?;
     let opts = parse_args(args, env_lossy("CI").as_deref());
-    if main_window::main_build(&root)? != MainBuild::Wasm && !opts.force {
-        println!(
-            "[build-ui] 主窗是 TS（tauri.conf.json 主窗 url = {}），跳过 hm-ui 构建（--force 照跑）",
-            main_window::MAIN_PAGE_TS
-        );
-        return Ok(ExitCode::SUCCESS);
-    }
+    // 主窗 url 不是 WASM 主窗页（含 r13 的回退值 renderer/index.html）直接报错：r15 起没有可跳过的另一种主窗
+    main_window::main_page(&root)?;
     let trunk = trunk_args(opts);
     let prefixes = if opts.dev {
         Vec::new()
@@ -322,17 +316,16 @@ mod tests {
             Opts {
                 dev: true,
                 measure: false,
-                locked: false,
-                force: false
+                locked: false
             }
         );
+        // r15：`--force`（主窗是 TS 时照跑）随 TS 主窗删除，与其它未知参数一样忽略
         assert_eq!(
             parse_args(&argv(&["--locked", "--force", "--bogus"]), None),
             Opts {
                 dev: false,
                 measure: false,
-                locked: true,
-                force: true
+                locked: true
             }
         );
         assert!(parse_args(&argv(&["--measure"]), None).measure);
@@ -440,12 +433,12 @@ mod tests {
             js_consts::string(&js, "REMAP_RUSTUP_HOME"),
             REMAP_RUSTUP_HOME
         );
-        // trunk 参数与两条提示文本照抄
+        // trunk 参数、先核主窗页与提示文本照抄
         for needle in [
             "'--skip-version-check',\n    'build',",
             "...(dev ? [] : ['--release'])",
             "...(locked ? ['--locked'] : [])",
-            "跳过 hm-ui 构建（--force 照跑）",
+            "\n  mainPage(projectRoot);\n",
             "——先装 wasm32-unknown-unknown 目标与 trunk 0.21.14",
             "'（crates/hm-ui/README.md「工具链」）'",
             "trunk 退出码 ${r.status ?? `信号 ${r.signal}`}",

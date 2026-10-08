@@ -11,25 +11,20 @@
  * 有登记时该种类的上限 = 实测 × (1 + headroom)（缺省 20%），且不超过 40 MiB 总闸；日志逐个打印与基线的差值。
  * 没有登记（首批实测之前）时仍按 40 MiB，并提示回填基线。
  *
- * 主窗切到 WASM（r13 w3-switch）后的估计：frontendDist 多出 hm-ui 主窗包——wasm 原始约 2.8 MB（gzip -9 -n 上限 r13 时 1 130 000 B、r14 起降到 1 050 000 B，
+ * 主窗切到 WASM（r13 w3-switch）后的估计：frontendDist 多出 hm-ui 主窗包——wasm 原始约 2.8 MB（gzip -9 -n 上限 1 130 000 B，
  * 见 crates/hm-ui/size-budget.json）、胶水 JS 约 66 KB、styles/ 约 0.3 MB、icons.svg 36 KB、内置纹理 13 KB。tauri-codegen 把 frontendDist
  * 以 brotli 压进 exe（wasm 的 brotli 约为 gzip 的 0.75–0.85 倍），NSIS LZMA / MSI CAB 对已压缩数据几乎再压不动，
- * 所以每个安装包预计 **+0.9～1.2 MB**；本波 TS 主窗仍随包（r14 删），fixtures / samples / locales 不装配（stage 的
- * HM_UI_SKIP）。离 40 MiB 总闸仍有一倍以上余量，上限与基线规则不变；首批 WASM 主窗出包后照常把实测回填
- * installer-size-baseline.json。
+ * 所以每个安装包预计 **+0.9～1.2 MB**；fixtures / samples / locales 不装配（stage 的 HM_UI_SKIP）。离 40 MiB 总闸仍有一倍
+ * 以上余量，上限与基线规则不变；首批 WASM 主窗出包后照常把实测回填 installer-size-baseline.json。
  *
  * r14-ovl-trial：hm-ui 悬浮层页 `overlay.html` 与悬浮层包（`hm-ui-overlay_bg.wasm` + 胶水 JS）也随包（隐藏设置键
- * `overlayEngine = "wasm"` 的真机试用；样式表 / 图标 / 纹理与主窗共用，不重复）。悬浮层包 gz 上限 760 000 B（r14 实测 750 518 B，见
- * crates/hm-ui/size-budget.json；旧估 +0.4～0.5 MB 是按 580 000 上限估的，已作废）：悬浮层包 gz 750 518 B / raw 1 973 267 B 随包，
- * 安装包实测以推送后 Windows CI 产物为准。TS 悬浮层仍随包，切发布后随 TS 一起删时回收。
+ * `overlayEngine = "wasm"` 的真机试用；样式表 / 图标 / 纹理与主窗共用，不重复）。悬浮层包 gz 上限 580 000 B（批 4 + 5 估算
+ * 约 477～572 KB，见 crates/hm-ui/size-budget.json），brotli 内嵌后约 0.75–0.85 倍，胶水 JS 与页面再加约 0.02 MB →
+ * 每个安装包再 **+0.4～0.5 MB**（合计较 r12 约 +1.3～1.7 MB）。TS 悬浮层仍随包，切发布后随 TS 一起删时回收。
  * 只在试用构建里装的替代做法见 impl/r14/reports/r14-ovl-trial.md（交编排者定）；常量与基线规则不变。
  *
- * C13（2026-10-10 用户裁定，含 PDB）：hearthmate.pdb 与 hearthmate.exe 并列装进 NSIS / MSI（release 档
- * strip = "none" + debug = "line-tables-only"，见根 Cargo.toml）。估算：只有行表与函数名、不带类型与局部变量的
- * PDB 约为 exe 的 1.5～2.5 倍（exe 按 Linux 同档剥离产物约 17.7 MB 估，PDB 约 25～45 MB）；内容主要是符号名、
- * 行表 / 内联点与 MSF 页内填充，LZMA / CAB 约压到 1/4，每个安装包预计 **+6～11 MB**（中值约 8 MB）。离 40 MiB
- * 总闸仍有余量，上限常量不变；回填 installer-size-baseline.json 时以含 PDB 的实测为准（CI「Release PDB present
- * (C13)」步骤打印 PDB 原始体积）。
+ * r15 删 TS 主窗：TS 树少了主窗页与 52 个模块（源码约 0.88 MB，gzip 约 0.26 MB，tsc 产物去类型后更小）与主窗两张样式表
+ * 的副本（约 0.12 MB），安装包相对 r14 估计再少约 0.2～0.3 MB；上限与基线规则不变。
  *
  * 用法：node scripts/check-installer-size.mjs [bundle 目录，缺省 target/release/bundle]
  * 找不到任何安装包也算失败（出包步骤悄悄没产物时不能静默放行）。

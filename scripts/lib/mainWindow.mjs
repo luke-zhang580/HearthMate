@@ -1,19 +1,15 @@
 /**
- * 主窗切换（r13 w3-switch）：唯一开关与 hm-ui 产物口径。
+ * 主窗页（r13 w3-switch 切到 WASM，r15 删掉 TS 主窗）与 hm-ui 产物口径。
  *
- * **唯一开关**是 `crates/hm-app/tauri.conf.json` 里 label = `main` 那扇窗的 `url`（相对 frontendDist）：
- *   - `index.html`          → WASM 主窗（hm-ui 主窗包；trunk 产物装配在 `dist/tauri` 根，`Trunk.toml` 的
- *                             `public_url = "/"` 与之对应）；
- *   - `renderer/index.html` → TS 主窗（回退）。
- * `scripts/build-ui.mjs`（要不要跑 trunk）、`scripts/stage-tauri-frontend.mjs`（要不要装配 hm-ui）、
- * `scripts/verify-production-build.mjs`（要不要核 hm-ui 产物）、`scripts/check-ui-size.mjs` / `cargo xtask ui-size`（要不要
- * 量体积，R13-X1）、`crates/hm-app/build.rs`（编译期核哪个入口）、`scripts/cascade-smoke`（缺省开哪个主窗）都从这一行推出来，
- * 所以回退只改这一行、CI 工作流不用动。这一条成立的前提是**凡读 hm-ui 产物的脚本 / CI 步骤都先经本模块判开关**：r13 首版
- * `rust.yml` windows 作业的「hm-ui size budget」步骤没接开关，回退后 build:ui 跳过、该步骤因产物不存在退出 1，作业红、
- * release.yml 的 ci-gate 拦发版（R13-X1，已修）。以后新加读 hm-ui 产物的地方同样要判开关（docs/rust/main-window-switch.md §4）。
+ * `crates/hm-app/tauri.conf.json` 里 label = `main` 那扇窗的 `url`（相对 frontendDist）**只能**是 `index.html`
+ * ——WASM 主窗（hm-ui 主窗包；trunk 产物装配在 `dist/tauri` 根，`Trunk.toml` 的 `public_url = "/"` 与之对应）。
+ * r13 时还可以一行改回 `renderer/index.html`（TS 主窗）；r15 删掉 TS 主窗后该页不存在，写回去在构建期直接抛
+ * （`assertMainPage`），回退需 revert 删除提交（docs/rust/main-window-switch.md §4）。
+ * `scripts/build-ui.mjs`、`scripts/stage-tauri-frontend.mjs`、`scripts/verify-production-build.mjs`、`scripts/cascade-smoke`
+ * 都经本模块读这一行并核对；`crates/hm-app/build.rs` 编译期核 `dist/tauri/index.html`。
  *
- * 悬浮层 / 独立面板出货仍是 TS（`crates/hm-app/src/windows.rs` 的 `OVERLAY_PAGE`），不受主窗开关影响。
- * r14-ovl-trial：主窗是 WASM 时 hm-ui 悬浮层页 `overlay.html` 与悬浮层包也装配进 `dist/tauri` 根（与 TS 的
+ * 悬浮层 / 独立面板出货仍是 TS（`crates/hm-app/src/windows.rs` 的 `OVERLAY_PAGE`），不受主窗页影响。
+ * r14-ovl-trial：hm-ui 悬浮层页 `overlay.html` 与悬浮层包也随主窗包装配进 `dist/tauri` 根（与 TS 的
  * `renderer/overlay.html` 不同名），供隐藏设置键 `overlayEngine = "wasm"` 的真机试用；开关缺省 `ts`，悬浮层窗口照旧载 TS 页
  * （`windows.rs` 的 `overlay_page_choice`，docs/Windows真机验收计划-2026-09-22.md §3.11）。
  *
@@ -26,8 +22,10 @@ import path from 'node:path';
 export const TAURI_CONF = 'crates/hm-app/tauri.conf.json';
 /** 主窗 label（与 `windows.rs` 的 `MAIN_LABEL` 一致）。 */
 export const MAIN_LABEL = 'main';
-/** 两种主窗页（相对 frontendDist）。 */
-export const MAIN_PAGES = Object.freeze({ wasm: 'index.html', ts: 'renderer/index.html' });
+/** 主窗页（相对 frontendDist）：WASM 主窗（hm-ui 主窗包）。 */
+export const MAIN_PAGE = 'index.html';
+/** r15 已删除的 TS 主窗页（相对 frontendDist）；只用于把「一行回退」的旧写法报成可读的错。 */
+export const REMOVED_TS_MAIN_PAGE = 'renderer/index.html';
 /** 悬浮层 / 独立面板页（相对 frontendDist；出货仍是 TS，同 `windows.rs` 的 `OVERLAY_PAGE`）。 */
 export const OVERLAY_PAGE = 'renderer/overlay.html';
 /**
@@ -49,21 +47,26 @@ export function mainWindowUrl(conf) {
   if (!Array.isArray(windows)) throw new Error(`${TAURI_CONF} 缺 app.windows`);
   const main = windows.find((w) => w?.label === MAIN_LABEL);
   if (!main) throw new Error(`${TAURI_CONF} 的 app.windows 里没有 label="${MAIN_LABEL}" 的窗口`);
-  return typeof main.url === 'string' ? main.url : MAIN_PAGES.wasm;
+  return typeof main.url === 'string' ? main.url : MAIN_PAGE;
 }
 
 /**
- * 主窗 `url` → `'wasm'` / `'ts'`。认不出的一律抛：宁可构建期红，也不装配出一个主窗页不存在的 frontendDist
- * （Tauri 找不到资源时回落根 `index.html`，主窗会悄悄换成别的页面或白屏）。
+ * 主窗 `url` 必须是 WASM 主窗页，返回 {@link MAIN_PAGE}。认不出的一律抛：宁可构建期红，也不装配出一个主窗页不存在的
+ * frontendDist（Tauri 找不到资源时回落根 `index.html`，主窗会悄悄换成别的页面或白屏）。写回 r13 的回退值
+ * `renderer/index.html` 时单独说明：TS 主窗 r15 已删。
  */
-export function mainBuildOf(url) {
+export function assertMainPage(url) {
   const clean = String(url ?? '')
     .replace(/^\/+/, '')
     .split(/[?#]/)[0];
-  for (const [build, page] of Object.entries(MAIN_PAGES)) if (clean === page) return build;
-  throw new Error(
-    `${TAURI_CONF} 的主窗 url「${url}」既不是 WASM 主窗（${MAIN_PAGES.wasm}）也不是 TS 主窗（${MAIN_PAGES.ts}）`,
-  );
+  if (clean === MAIN_PAGE) return MAIN_PAGE;
+  if (clean === REMOVED_TS_MAIN_PAGE) {
+    throw new Error(
+      `${TAURI_CONF} 的主窗 url「${url}」是 r15 已删除的 TS 主窗页——一行回退已不可用，` +
+        '回退需 revert 删除 TS 主窗的提交（docs/rust/main-window-switch.md §4）',
+    );
+  }
+  throw new Error(`${TAURI_CONF} 的主窗 url「${url}」不是 WASM 主窗（${MAIN_PAGE}）`);
 }
 
 /** 读仓库里的 tauri 配置。 */
@@ -71,9 +74,9 @@ export function readTauriConf(root) {
   return JSON.parse(readFileSync(path.join(root, TAURI_CONF), 'utf8'));
 }
 
-/** 仓库当前的主窗构建（`'wasm'` / `'ts'`）。 */
-export function mainBuild(root) {
-  return mainBuildOf(mainWindowUrl(readTauriConf(root)));
+/** 仓库当前的主窗页（读 tauri.conf.json 并按 {@link assertMainPage} 核对）。 */
+export function mainPage(root) {
+  return assertMainPage(mainWindowUrl(readTauriConf(root)));
 }
 
 /* ───────────────────────── hm-ui 产物的装配口径 ───────────────────────── */
@@ -230,7 +233,7 @@ export const OVERLAY_WASM_RE = /(^|\/)hm-ui-overlay_bg\.wasm$/;
  */
 export const HM_UI_PAGES = Object.freeze({
   main: Object.freeze({
-    page: MAIN_PAGES.wasm,
+    page: MAIN_PAGE,
     label: '主窗',
     js: MAIN_JS_RE,
     wasm: MAIN_WASM_RE,
@@ -291,19 +294,4 @@ export function hmUiPageProblems({ html, exists, expectCsp, entry = 'main' }) {
   else if (expectCsp !== undefined && refs.csp !== expectCsp)
     out.push(`${label}页 CSP 与期望不一致\n    实际：${refs.csp}\n    期望：${expectCsp}`);
   return out;
-}
-
-/* ───────────────────────── cascade-smoke 开哪个主窗 ───────────────────────── */
-
-/**
- * cascade-smoke 的主窗页（相对 `dist/tauri`）：`--main ts|wasm`（或环境变量 `HM_SMOKE_MAIN`）优先，
- * 缺省跟 tauri.conf.json 的主窗走（出货的那个）。TS 主窗本波仍随 stage 产出，`ts` 供对照。
- */
-export function smokeMainBuild(argv, env, confBuild) {
-  const i = argv.indexOf('--main');
-  const flag = i >= 0 ? argv[i + 1] : argv.find((a) => a.startsWith('--main='))?.slice(7);
-  const want = flag ?? env.HM_SMOKE_MAIN ?? confBuild;
-  if (!Object.hasOwn(MAIN_PAGES, want))
-    throw new Error(`cascade-smoke 的主窗只认 wasm / ts（实得「${want}」）`);
-  return want;
 }

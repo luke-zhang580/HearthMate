@@ -74,12 +74,12 @@ const TASKS: &[Task] = &[
     Task {
         names: &["build-ui", "build:ui"],
         run: tasks::build_ui::run,
-        about: "hm-ui 主窗包 trunk 构建，--dev / --locked / --force（scripts/build-ui.mjs）",
+        about: "hm-ui 主窗包 trunk 构建，--dev / --locked（scripts/build-ui.mjs）",
     },
     Task {
         names: &["stage-tauri", "stage-tauri-frontend", "stage:tauri"],
         run: tasks::stage_tauri::run,
-        about: "装配 Tauri 前端 dist/tauri（TS 两棵树 + hm-ui 主窗，CSP 与自检）（scripts/stage-tauri-frontend.mjs）",
+        about: "装配 Tauri 前端 dist/tauri（TS 悬浮层两棵树 + hm-ui 主窗页 / 悬浮层页，CSP 与自检）（scripts/stage-tauri-frontend.mjs）",
     },
     Task {
         names: &[

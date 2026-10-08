@@ -1,7 +1,7 @@
 /**
  * 图标 sprite 注入（FINAL-SPEC v1.1 §2.4）。
  *
- * `src/renderer/icons.svg` 是唯一图标源，本脚本把它全文写进两份 HTML 的
+ * `src/renderer/icons.svg` 是唯一图标源，本脚本把它全文写进 TS 宿主 HTML（r15 起只剩 overlay.html）的
  * `icons:start` / `icons:end` 标记之间。
  *
  * 用法：`node scripts/sync-icons.mjs`（改过 icons.svg 后跑）；
@@ -23,7 +23,7 @@
  * 2. **外链失败是静默的**：目标文件不存在时控制台一条日志都没有，图标直接不画。
  *    要改就必须同时钉死那个 fuse 并补一条 e2e 断言（检查若干 `<use>` 的 getBBox().width>0），
  *    否则回归极难发现。
- * 3. 构建链目前不拷 icons.svg 到 dist/renderer（copy-assets.mjs 只拷两份 HTML 与 styles/），
+ * 3. 构建链目前不拷 icons.svg 到 dist/renderer（copy-assets.mjs 只拷宿主 HTML 与 styles/），
  *    改之前要先补。
  *
  * 换算下来两份 HTML 合计可省约 70 KB。真要做，正路是迁到自定义 `app://` 协议
@@ -38,7 +38,8 @@ const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 const at = (...p) => path.join(projectRoot, ...p);
 
 export const ICONS_SRC = 'src/renderer/icons.svg';
-export const ICON_HOSTS = ['src/renderer/index.html', 'src/renderer/overlay.html'];
+// r15：TS 主窗页 index.html 已删（hm-ui 主窗启动时由 boot.js / boot.rs 注入同一份 icons.svg），只剩悬浮层页
+export const ICON_HOSTS = ['src/renderer/overlay.html'];
 export const MARK_START = '<!-- icons:start';
 export const MARK_END = '<!-- icons:end -->';
 

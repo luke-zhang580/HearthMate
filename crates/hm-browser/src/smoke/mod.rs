@@ -3,8 +3,8 @@
 //! 起真实 Chromium 加载**已构建**的渲染层（`dist/tauri`），替身 Tauri 的 IPC 面（`scripts/cascade-smoke/tauri-mock.js`，
 //! 原样注入、不改），核对 happy-dom 量不到的层叠 / 布局回归：主窗 15 条 + 悬浮层几何 5 条，共 20 项（清单见 [`checks`]）；另有 A10 W-ovl 的 WASM 悬浮层（`overlay.html`）接线场景（[`wovl`]）与 W-main / W-main2 的主窗设置页接线场景（[`wmain`]），A10 W 类共 13 项。
 //!
-//! 主窗（r13 w3-switch）：缺省开 `crates/hm-app/tauri.conf.json` 的主窗（现为 WASM 主窗 `index.html`），`--main ts`（或
-//! `HM_SMOKE_MAIN=ts`）开 TS 主窗 `renderer/index.html` 作对照；悬浮层几何五条始终开 `renderer/overlay.html`。
+//! 主窗（r13 w3-switch；r15 删 TS 主窗）：开 `crates/hm-app/tauri.conf.json` 的主窗——只能是 WASM 主窗 `index.html`；
+//! r13 的 `--main ts`（`HM_SMOKE_MAIN=ts`）对照随 TS 主窗删除（同 harness.mjs）。悬浮层几何五条始终开 `renderer/overlay.html`。
 //! WASM 设置页的行由宿主 `get-settings-ui-schema` 下发：设置页 10 条（IR2-E 4 条 + A10-W-04 ~ 06、11 ~ 13）要 `HM_SMOKE_SETTINGS_SCHEMA=<settings_ui_schema() 产出的
 //! JSON>`，没给时记 SKIP（`skip: true`，不算失败；汇总时每条发 `::warning`）。
 //! 输出：`<out>/summary.json`（与 JS 版同构，键序相同）+ 控制台逐条 PASS / FAIL / SKIP；退出码：任一断言未过 → 1，
@@ -28,21 +28,16 @@ use crate::json::J;
 /// 宿主替身：原样注入（早于页面任何脚本执行）。r15-de-npm 删 `scripts/cascade-smoke/` 时把它 `git mv` 进本 crate 并改这一行。
 const MOCK_JS: &str = include_str!("../../../../scripts/cascade-smoke/tauri-mock.js");
 
-/// 两种主窗页（相对 frontendDist）。
-const MAIN_PAGES: [(&str, &str); 2] = [("wasm", "index.html"), ("ts", "renderer/index.html")];
+/// 主窗页（相对 frontendDist；`scripts/lib/mainWindow.mjs` 的 `MAIN_PAGE`）：WASM 主窗。
+const MAIN_PAGE: &str = "index.html";
+/// r15 已删除的 TS 主窗页（`REMOVED_TS_MAIN_PAGE`）：只用来把 r13 的「一行回退」写法报成可读的错。
+const REMOVED_TS_MAIN_PAGE: &str = "renderer/index.html";
 /// 悬浮层 / 独立面板页（相对 frontendDist）。
 pub const OVERLAY_PAGE: &str = "renderer/overlay.html";
 const TAURI_CONF: &str = "crates/hm-app/tauri.conf.json";
 
-fn main_page_of(build: &str) -> Option<&'static str> {
-    MAIN_PAGES
-        .iter()
-        .find(|(b, _)| *b == build)
-        .map(|(_, p)| *p)
-}
-
-/// tauri.conf.json 的主窗 `url` → `wasm` / `ts`（`scripts/lib/mainWindow.mjs` 的 mainBuild）。
-fn conf_main_build(repo: &Path) -> R<&'static str> {
+/// tauri.conf.json 的主窗 `url` 必须是 [`MAIN_PAGE`]（`scripts/lib/mainWindow.mjs` 的 mainPage / assertMainPage）。
+fn conf_main_page(repo: &Path) -> R<&'static str> {
     let conf = scenarios::load_json(repo, TAURI_CONF)?;
     let windows = conf.at(&["app", "windows"]);
     if !matches!(windows, J::Arr(_)) {
@@ -59,25 +54,35 @@ fn conf_main_build(repo: &Path) -> R<&'static str> {
         .split(['?', '#'])
         .next()
         .unwrap_or_default();
-    MAIN_PAGES.iter().find(|(_, p)| *p == clean).map(|(b, _)| *b).ok_or_else(|| {
-        format!("{TAURI_CONF} 的主窗 url「{url}」既不是 WASM 主窗（index.html）也不是 TS 主窗（renderer/index.html）")
-    })
+    if clean == MAIN_PAGE {
+        return Ok(MAIN_PAGE);
+    }
+    if clean == REMOVED_TS_MAIN_PAGE {
+        return Err(format!(
+            "{TAURI_CONF} 的主窗 url「{url}」是 r15 已删除的 TS 主窗页——一行回退已不可用，\
+             回退需 revert 删除 TS 主窗的提交（docs/rust/main-window-switch.md §4）"
+        ));
+    }
+    Err(format!(
+        "{TAURI_CONF} 的主窗 url「{url}」不是 WASM 主窗（{MAIN_PAGE}）"
+    ))
 }
 
-/// `--main ts|wasm`（或 `HM_SMOKE_MAIN`）优先，缺省跟 tauri.conf.json 的主窗走。
+/// summary.json 每条的 `main` 字段（summarize 读来写进作业摘要）：r15 起主窗只有 WASM 一种，恒为 `wasm`。
+/// 先按 tauri.conf.json 核主窗页；`--main` / `HM_SMOKE_MAIN` 只认 `wasm`（r13 的 `ts` 对照随 TS 主窗删除）。
 pub fn main_build(flag: Option<&str>, repo: &Path) -> R<&'static str> {
     let env = std::env::var("HM_SMOKE_MAIN")
         .ok()
         .filter(|s| !s.is_empty());
-    let want = match flag.map(str::to_owned).or(env) {
-        Some(w) => w,
-        None => conf_main_build(repo)?.to_owned(),
-    };
-    MAIN_PAGES
-        .iter()
-        .find(|(b, _)| *b == want)
-        .map(|(b, _)| *b)
-        .ok_or_else(|| format!("cascade-smoke 的主窗只认 wasm / ts（实得「{want}」）"))
+    if let Some(want) = flag.map(str::to_owned).or(env) {
+        if want != "wasm" {
+            return Err(format!(
+                "cascade-smoke 的主窗只认 wasm（实得「{want}」；r15 起 TS 主窗已删）"
+            ));
+        }
+    }
+    conf_main_page(repo)?;
+    Ok("wasm")
 }
 
 /// 开页参数（run.mjs `withPage` 的 opts）。
@@ -216,7 +221,7 @@ fn settings_schema() -> R<Option<J>> {
 pub async fn run(args: &Args) -> R<i32> {
     let dist = args.dist();
     let build = main_build(args.main.as_deref(), &args.repo)?;
-    let main_page = main_page_of(build).unwrap_or("index.html");
+    let main_page = MAIN_PAGE;
     for page in [main_page, OVERLAY_PAGE, wovl::OVERLAY_PAGE_WASM] {
         if !dist.join(page).is_file() {
             eprintln!(
@@ -245,7 +250,7 @@ pub async fn run(args: &Args) -> R<i32> {
     println!("[cascade-smoke] 主窗：{build}（{main_page}），悬浮层：{OVERLAY_PAGE}");
     let mut results = Vec::new();
     for check in checks::CHECKS {
-        if check.needs_settings_schema && smoke.main_build == "wasm" && smoke.schema.is_none() {
+        if check.needs_settings_schema && smoke.schema.is_none() {
             results.push(jobj! {
                 "id" => check.id,
                 "title" => check.title,
@@ -347,8 +352,8 @@ pub async fn probe(args: &Args) -> R<i32> {
     let light = a.get(4).map(String::as_str) == Some("light");
     let actions = a.get(6).cloned().unwrap_or_default();
     let build = main_build(args.main.as_deref(), &args.repo)?;
-    let main_page = main_page_of(build).unwrap_or("index.html");
-    let server = crate::server::start(&args.dist(), 0, "index.html", false).await?;
+    let main_page = MAIN_PAGE;
+    let server = crate::server::start(&args.dist(), 0, MAIN_PAGE, false).await?;
     let session = Session::launch().await?;
     let smoke = Smoke {
         repo: args.repo.clone(),
@@ -421,8 +426,8 @@ pub async fn serve(args: &Args) -> R<i32> {
             other => return Err(format!("未知参数 {other}")),
         }
     }
-    let build = main_build(args.main.as_deref(), &args.repo)?;
-    let index = main_page_of(build).unwrap_or("index.html");
+    main_build(args.main.as_deref(), &args.repo)?;
+    let index = MAIN_PAGE;
     let server = crate::server::start(&root, port, index, false).await?;
     println!(
         "cascade-smoke static server: {} (root {})",

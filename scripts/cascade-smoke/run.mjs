@@ -19,13 +19,12 @@
  * （`.github/workflows/cascade-smoke.yml`）或人工本机执行，不在本仓库任何 `npm test` /
  * `cargo test` 门禁路径上，也不需要实现代理跑它来验证自己的改动。
  *
- * 用法：`node scripts/cascade-smoke/run.mjs [--main ts|wasm]`（需要先
+ * 用法：`node scripts/cascade-smoke/run.mjs`（需要先
  * `npm run build:ui && npm run build && npm run stage:tauri` 产出 `dist/tauri`，并安装 `playwright-core` + Chromium，
  * 见工作流文件）；跑完 `node scripts/cascade-smoke/summarize.mjs` 把 `out/summary.json` 汇总成 PASS / FAIL 表。
  *
- * 主窗（r13 w3-switch）：缺省开 tauri.conf.json 的主窗（现为 WASM 主窗 `index.html`），`--main ts`（或
- * `HM_SMOKE_MAIN=ts`）开 TS 主窗 `renderer/index.html` 作对照——两者 DOM / 类名 1:1，断言与选择器不分构建；
- * 悬浮层几何五条始终开 TS 的 `renderer/overlay.html`。每条结果带 `main` 字段记本次开的是哪个。
+ * 主窗（r13 w3-switch；r15 删 TS 主窗）：开 tauri.conf.json 的主窗——只能是 WASM 主窗 `index.html`；r13 的
+ * `--main ts` 对照随 TS 主窗删除。悬浮层几何五条始终开 TS 的 `renderer/overlay.html`。每条结果带 `main` 字段（恒为 wasm）。
  * WASM 设置页的行由宿主 `get-settings-ui-schema` 下发：设置页四条（`needsSettingsSchema`）在 WASM 主窗上要
  * `HM_SMOKE_SETTINGS_SCHEMA=<宿主 settings_ui_schema() 产出的 JSON>`，没给时记 SKIP（`skip: true`，不算失败）。
  * 退出码：任一断言未过 → 1。工作流里本步是 step 级 continue-on-error，失败由 summarize.mjs
@@ -54,7 +53,7 @@ for (const page of [MAIN_PAGE, OVERLAY_PAGE]) {
     console.error(
       `[cascade-smoke] ${path.join(DIST, page)} 不存在——先跑 ` +
         '"npm run build:ui && npm run build && npm run stage:tauri" 产出前端产物' +
-        '（WASM 主窗页只在 tauri.conf.json 主窗 url = index.html 时装配）',
+        '（WASM 主窗页由 build:ui 产出、stage:tauri 装配到 dist/tauri 根）',
     );
     process.exit(2);
   }
@@ -1289,7 +1288,7 @@ async function main() {
   console.log(`[cascade-smoke] 主窗：${MAIN_BUILD}（${MAIN_PAGE}），悬浮层：${OVERLAY_PAGE}`);
   try {
     for (const check of checks) {
-      if (check.needsSettingsSchema && MAIN_BUILD === 'wasm' && !SETTINGS_SCHEMA) {
+      if (check.needsSettingsSchema && !SETTINGS_SCHEMA) {
         results.push({
           id: check.id,
           title: check.title,

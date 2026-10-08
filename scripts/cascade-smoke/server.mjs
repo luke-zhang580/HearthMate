@@ -13,7 +13,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MAIN_PAGES, mainBuild } from '../lib/mainWindow.mjs';
+import { MAIN_PAGE, mainPage } from '../lib/mainWindow.mjs';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -29,7 +29,7 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
-export function startServer({ root, port = 0, index = MAIN_PAGES.wasm } = {}) {
+export function startServer({ root, port = 0, index = MAIN_PAGE } = {}) {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
@@ -65,7 +65,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const root = path.resolve(opt('--root', 'dist/tauri'));
   const port = Number(opt('--port', '4790'));
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-  const index = MAIN_PAGES[mainBuild(repoRoot)];
+  const index = mainPage(repoRoot);
   const { origin } = await startServer({ root, port, index });
   console.log(`cascade-smoke static server: ${origin} (root ${root})`);
 }

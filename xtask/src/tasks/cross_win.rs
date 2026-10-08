@@ -146,16 +146,13 @@ pub fn run(argv: &[String]) -> crate::Result<ExitCode> {
         Err(code) => return Ok(code),
     };
 
-    // IR-G2-07：tauri.conf.json 的 frontendDist 指向 dist/tauri；generate_context! 在编译期就要求它存在
-    let index = root
-        .join("dist")
-        .join("tauri")
-        .join("renderer")
-        .join("index.html");
+    // IR-G2-07：tauri.conf.json 的 frontendDist 指向 dist/tauri；generate_context! 在编译期就要求它存在。
+    // 判据与 hm-app build.rs 同口径：主窗入口 dist/tauri/index.html（WASM 主窗页；r15 起不再产出 TS 主窗页）
+    let index = root.join("dist").join("tauri").join("index.html");
     if !index.exists() {
         return Ok(fail(
-            "dist/tauri/renderer/index.html 不存在——先跑 `npm run build && npm run stage:tauri`\
-             （tauri.conf.json 的 frontendDist 指向 dist/tauri，不是 npm run build 直出的 dist/renderer）",
+            "dist/tauri/index.html 不存在——先跑 `npm run build:ui && npm run build && npm run stage:tauri`\
+             （tauri.conf.json 的 frontendDist 指向 dist/tauri，主窗页是 hm-ui 产物，装配在它的根）",
         ));
     }
     if !has("cargo", &["--version"]) {

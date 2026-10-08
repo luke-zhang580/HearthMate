@@ -8,23 +8,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
-import { MAIN_PAGES, OVERLAY_PAGE, mainBuild, smokeMainBuild } from '../lib/mainWindow.mjs';
+import { OVERLAY_PAGE, mainPage } from '../lib/mainWindow.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MOCK_JS = fs.readFileSync(path.join(HERE, 'tauri-mock.js'), 'utf8');
 
 /**
- * 本次开哪个主窗（r13 w3-switch）：`--main ts|wasm` 或环境变量 `HM_SMOKE_MAIN` 优先，缺省跟
- * tauri.conf.json 的主窗 url 走（出货的那个，现为 WASM 主窗 `index.html`）。TS 主窗本波仍随 stage 产出，
- * `--main ts` 供对照；悬浮层 / 独立面板窗始终是 TS 的 `renderer/overlay.html`。
+ * 主窗页（相对 dist/tauri）：tauri.conf.json 的主窗 url，只能是 WASM 主窗 `index.html`（scripts/lib/mainWindow.mjs）。
+ * r13 的 `--main ts` / `HM_SMOKE_MAIN=ts` 对照随 r15 删除 TS 主窗一并去掉；悬浮层 / 独立面板窗始终是 TS 的
+ * `renderer/overlay.html`。
  */
-export const MAIN_BUILD = smokeMainBuild(
-  process.argv.slice(2),
-  process.env,
-  mainBuild(path.resolve(HERE, '..', '..')),
-);
-/** 主窗页（相对 dist/tauri）。 */
-export const MAIN_PAGE = MAIN_PAGES[MAIN_BUILD];
+export const MAIN_PAGE = mainPage(path.resolve(HERE, '..', '..'));
+/** summary.json 每条结果的 `main` 字段（summarize.mjs 读来写进作业摘要）：r15 起主窗只有 WASM 一种。 */
+export const MAIN_BUILD = 'wasm';
 
 export async function launch() {
   // 不钉具体 revision 路径：CI 步骤用同一个 playwright-core 版本装的 chromium，

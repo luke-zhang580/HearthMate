@@ -370,8 +370,8 @@ cases() {
   if [ ! -e "$node_dir/trunk" ]; then
     run_case build-ui-no-trunk compare build-ui.mjs build-ui --env "PATH=$node_dir" "${clean[@]}" --
   fi
-  run_case build-ui-ts-skip compare build-ui.mjs build-ui --sandbox "$PREP/sb-ts" --
-  run_case build-ui-ts-force compare build-ui.mjs build-ui --sandbox "$PREP/sb-ts" --env "$stub" "${clean[@]}" -- --force
+  # r15：主窗 url 写回 r13 的回退值 renderer/index.html → 两侧同样报「r15 已删除的 TS 主窗页」（不再有跳过 / --force）
+  run_case build-ui-ts-main error build-ui.mjs build-ui --sandbox "$PREP/sb-ts" --env "$stub" "${clean[@]}" --
 
   # stage-tauri（r14-xtask-port）：沙箱里的假产物树；成功路径比 dist/tauri 整棵，失败路径按「报错」比
   run_case stage-wasm compare stage-tauri-frontend.mjs stage-tauri --sandbox "$PREP/sb-stage" --tree dist/tauri --
@@ -379,7 +379,7 @@ cases() {
     --sandbox "$PREP/sb-stage-min" --tree dist/tauri --
   run_case stage-republish compare stage-tauri-frontend.mjs stage-tauri \
     --sandbox "$PREP/sb-stage-republish" --tree dist/tauri --
-  run_case stage-ts-main compare stage-tauri-frontend.mjs stage-tauri --sandbox "$PREP/sb-stage-ts" --tree dist/tauri --
+  run_case stage-ts-main error stage-tauri-frontend.mjs stage-tauri --sandbox "$PREP/sb-stage-ts" --tree dist/tauri --
   run_case stage-stale-warn compare stage-tauri-frontend.mjs stage-tauri \
     --sandbox "$PREP/sb-stage-stale" --tree dist/tauri --
   run_case stage-no-ts-build error stage-tauri-frontend.mjs stage-tauri --sandbox "$PREP/sb-stage-no-ts" --tree dist/tauri --
@@ -392,12 +392,13 @@ cases() {
     --sandbox "$PREP/sb-stage-forbidden" --tree dist/tauri --
   run_case stage-stale-no-ui error stage-tauri-frontend.mjs stage-tauri \
     --sandbox "$PREP/sb-stage-stale-no-ui" --tree dist/tauri --
+  # r15：TS 主窗页回到 TS 树即红（缺悬浮层页 / 缺悬浮层组件层样式表见下面 r14-ovl-trial 的 stage-overlay-* 几条）
+  run_case stage-ts-page error stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-ts-page" --tree dist/tauri --
   run_case stage-source-comment info stage-tauri-frontend.mjs stage-tauri \
     --sandbox "$PREP/sb-stage-source" --tree dist/tauri --
-  # r14-ovl-trial：悬浮层试用页 overlay.html 与悬浮层包随包（成功路径已在上面各用例的整棵比里）；切回 TS 主窗时
-  # live 里的根 overlay.html 被清；缺页 / 缺悬浮层样式 / 引导脚本不带 data-entry / 悬浮层页 CSP 走样即红
-  run_case stage-ts-clears-overlay compare stage-tauri-frontend.mjs stage-tauri \
-    --sandbox "$PREP/sb-stage-ts-ovl" --tree dist/tauri --
+  # r14-ovl-trial：悬浮层试用页 overlay.html 与悬浮层包随包（成功路径已在上面各用例的整棵比里）；缺页 / 缺悬浮层样式 /
+  # 引导脚本不带 data-entry / 悬浮层页 CSP 走样即红（r15：「切回 TS 主窗时清根 overlay.html」随 TS 主窗回退删掉）
   run_case stage-overlay-missing error stage-tauri-frontend.mjs stage-tauri \
     --sandbox "$PREP/sb-stage-ovl-missing" --tree dist/tauri --
   run_case stage-overlay-no-style error stage-tauri-frontend.mjs stage-tauri \
@@ -415,11 +416,10 @@ cases() {
   run_case verify-build-ok compare verify-production-build.mjs verify-production-build --sandbox "$vb" --
   run_case verify-build-minified compare verify-production-build.mjs verify-production-build --sandbox "$vb-minified" --
   run_case verify-build-dev-comment compare verify-production-build.mjs verify-production-build --sandbox "$vb-dev" --
-  run_case verify-build-ts-main compare verify-production-build.mjs verify-production-build --sandbox "$vb-ts-main" --
   local v
   for v in no-git lock-version snapshot-big hooks forbidden notices-stale missing-product zombie bad-import \
-    html-entry dist-main main-url csp-src csp-host csp-overlay-src csp-dist inline-script no-ui no-overlay-page \
-    no-overlay-pkg overlay-not-wasm glue-no-default; do
+    html-entry ts-main-page main-css dist-main main-url ts-main csp-src csp-host csp-overlay-src csp-dist \
+    inline-script no-ui no-overlay-page no-overlay-pkg overlay-not-wasm glue-no-default; do
     run_case "verify-build-$v" error verify-production-build.mjs verify-production-build --sandbox "$vb-$v" --
   done
 
@@ -504,7 +504,8 @@ prepare_fixtures() {
 }
 
 # build-ui / stage-tauri 的夹具（r14-xtask-port）：假 trunk 与沙箱模板 <PREP>/sb-*。
-# 沙箱 = 最小仓库骨架：两个仓库根标记、scripts/ 下受控的 .mjs、tauri.conf.json（主窗 WASM 或改成 TS）。
+# 沙箱 = 最小仓库骨架：两个仓库根标记、scripts/ 下受控的 .mjs、tauri.conf.json（主窗 WASM，或改成 r13 的 TS 回退值——
+# r15 起两侧都应报错）。
 make_sandbox() {
   local sb=$1 main=${2:-wasm}
   rm -rf "$sb"
@@ -521,15 +522,14 @@ make_sandbox() {
   fi
 }
 
-# TS 两棵产物树（只要求结构：两份带 CSP 的入口页、能解析的相对 import、shared 里该跳过的件）
+# TS 两棵产物树（只要求结构：带 CSP 的悬浮层页、能解析的相对 import、shared 里该跳过的件；r15 起没有 TS 主窗页）
 fake_ts_dist() {
   local d=$1/dist
   mkdir -p "$d/renderer/js" "$d/renderer/styles" "$d/renderer/assets/skins" "$d/shared/contract"
-  cp src/renderer/index.html src/renderer/overlay.html "$d/renderer/"
-  printf "import { start } from './app.js';\nstart();\n" >"$d/renderer/js/app.entry.js"
-  printf "import { t } from '../../shared/i18n.js';\nexport function start() {\n  return t;\n}\n" >"$d/renderer/js/app.js"
-  printf "import { t } from '../../shared/i18n.js';\nvoid t;\n" >"$d/renderer/js/overlay.entry.js"
-  printf 'body{}\n' >"$d/renderer/styles/main.css"
+  cp src/renderer/overlay.html "$d/renderer/"
+  printf "import { start } from './overlay.js';\nstart();\n" >"$d/renderer/js/overlay.entry.js"
+  printf "import { t } from '../../shared/i18n.js';\nexport function start() {\n  return t;\n}\n" >"$d/renderer/js/overlay.js"
+  printf 'body{}\n' >"$d/renderer/styles/overlay.css"
   printf 'jpg' >"$d/renderer/assets/skins/texture-1.jpg"
   printf '{"type":"module"}\n' >"$d/shared/package.json"
   printf "export * from './contract/types.js';\nexport const t = 1;\n" >"$d/shared/i18n.js"
@@ -565,6 +565,7 @@ fake_ui_dist() {
   for f in tokens components-main main components-overlay overlay; do printf ':root{}\n' >"$d/styles/$f.css"; done
   printf '<svg></svg>\n' >"$d/icons.svg"
   printf 'jpg' >"$d/assets/skins/texture-1.jpg"
+  # 悬浮层试用页（r14-ovl-trial）：取 crates/hm-ui/overlay.html 原文（trunk copy-file 原样拷）
   cp crates/hm-ui/overlay.html "$d/overlay.html"
   printf 'export { initSync, __wbg_init as default };\n' >"$d/hm-ui-overlay.js"
   printf '\0asm' >"$d/hm-ui-overlay_bg.wasm"
@@ -601,7 +602,7 @@ STUB
   fake_ts_dist "$PREP/sb-stage-min"
   fake_ui_dist "$PREP/sb-stage-min" minified
 
-  # 已有上一次的装配：旧入口页、旧 hm-ui 产物、残骸（要被覆盖 / 清掉）
+  # 已有上一次的装配：旧入口页（含 r15 前的 TS 主窗页）、旧 hm-ui 产物、残骸（要被覆盖 / 清掉）
   cp -a "$PREP/sb-stage" "$PREP/sb-stage-republish"
   mkdir -p "$PREP/sb-stage-republish/dist/tauri/renderer/js"
   printf 'old-index' >"$PREP/sb-stage-republish/dist/tauri/renderer/index.html"
@@ -638,22 +639,19 @@ STUB
   make_sandbox "$PREP/sb-stage-no-ui"
   fake_ts_dist "$PREP/sb-stage-no-ui"
   cp -a "$PREP/sb-stage" "$PREP/sb-stage-bad-import"
-  printf "export { gone } from './gone.js';\n" >>"$PREP/sb-stage-bad-import/dist/renderer/js/app.js"
+  printf "export { gone } from './gone.js';\n" >>"$PREP/sb-stage-bad-import/dist/renderer/js/overlay.js"
   cp -a "$PREP/sb-stage" "$PREP/sb-stage-csp"
   sed -i "s/'wasm-unsafe-eval'//" "$PREP/sb-stage-csp/crates/hm-ui/dist/index.html"
   cp -a "$PREP/sb-stage" "$PREP/sb-stage-forbidden"
-  printf '{}' >"$PREP/sb-stage-forbidden/dist/renderer/js/app.js.map"
+  printf '{}' >"$PREP/sb-stage-forbidden/dist/renderer/js/overlay.js.map"
   cp -a "$PREP/sb-stage-stale" "$PREP/sb-stage-stale-no-ui"
   sed -i 's#<script type="module" src="/boot.js"[^>]*></script>##' \
     "$PREP/sb-stage-stale-no-ui/crates/hm-ui/dist/index.html"
   touch -d '2026-01-01 00:00:00' "$PREP/sb-stage-stale-no-ui/crates/hm-ui/dist/index.html"
 
-  # r14-ovl-trial：TS 主窗回退时 live 里上一次装配的根 overlay.html / 悬浮层包要被清；缺悬浮层页 / 缺悬浮层样式 /
-  # 引导脚本不带 data-entry / 悬浮层页 CSP 走样（只换 meta 那处：节首注释里也写着 'wasm-unsafe-eval'）
-  cp -a "$PREP/sb-stage-ts" "$PREP/sb-stage-ts-ovl"
-  mkdir -p "$PREP/sb-stage-ts-ovl/dist/tauri"
-  printf 'old-wasm-overlay' >"$PREP/sb-stage-ts-ovl/dist/tauri/overlay.html"
-  printf 'old-glue' >"$PREP/sb-stage-ts-ovl/dist/tauri/hm-ui-overlay.js"
+  # r14-ovl-trial：缺悬浮层页 / 缺悬浮层样式 / 引导脚本不带 data-entry / 悬浮层页 CSP 走样（只换 meta 那处：节首注释里也写着
+  # 'wasm-unsafe-eval'）；r15：TS 主窗页回到 TS 树（copy-assets 回归）。r15 删掉 TS 主窗回退后「切回 TS 主窗时清根 overlay.html」
+  # 那条随 stage-ts-main 一起改成报错用例，不再单列
   cp -a "$PREP/sb-stage" "$PREP/sb-stage-ovl-missing"
   rm "$PREP/sb-stage-ovl-missing/crates/hm-ui/dist/overlay.html"
   cp -a "$PREP/sb-stage" "$PREP/sb-stage-ovl-style"
@@ -666,29 +664,30 @@ STUB
     "$PREP/sb-stage-ovl-csp/crates/hm-ui/dist/overlay.html"
   grep -q "script-src 'self' 'unsafe-eval'" "$PREP/sb-stage-ovl-csp/crates/hm-ui/dist/overlay.html" ||
     die "沙箱 sb-stage-ovl-csp 改不了悬浮层页 CSP"
+  cp -a "$PREP/sb-stage" "$PREP/sb-stage-ts-page"
+  cp src/renderer/overlay.html "$PREP/sb-stage-ts-page/dist/renderer/index.html"
 }
 
 # verify-production-build 的夹具（r14-xtask-verify）：沙箱模板 <PREP>/sb-vb 与它的各个变体 <PREP>/sb-vb-<名>。
 
-# TS 两棵树（批 5 删）：源码树只看 .ts 文件名（.d.ts 与 shared/generated/ 不产 .js），产物树一一对应；两份宿主页取
-# src/renderer 的真页（只引各自的入口脚本）；相对 import 含静态 from / 副作用 import / 动态 import()，都能原样落到文件
+# TS 两棵树（批 5 删；r15 起只剩悬浮层）：源码树只看 .ts 文件名（.d.ts 与 shared/generated/ 不产 .js），产物树一一
+# 对应；宿主页取 src/renderer 的真悬浮层页（只引自己的入口脚本）；相对 import 含静态 from / 副作用 import / 动态
+# import()，都能原样落到文件；没有 TS 主窗页与主窗专用样式表
 fake_verify_ts_build() {
   local sb=$1 f
-  for f in shared/i18n shared/contract/types shared/generated/AppState renderer/src/app.entry renderer/src/app \
-    renderer/src/overlay.entry renderer/src/overlay; do
+  for f in shared/i18n shared/contract/types shared/generated/AppState renderer/src/overlay.entry \
+    renderer/src/overlay; do
     mkdir -p "$(dirname "$sb/src/$f")"
     printf 'export {};\n' >"$sb/src/$f.ts"
   done
   printf 'export {};\n' >"$sb/src/shared/env.d.ts"
   printf 'export {};\n' >"$sb/src/renderer/src/types.d.ts"
   mkdir -p "$sb/dist/shared/contract" "$sb/dist/renderer/js" "$sb/dist/renderer/styles"
-  cp src/renderer/index.html src/renderer/overlay.html "$sb/dist/renderer/"
-  printf "import { start } from './app.js';\nstart();\n" >"$sb/dist/renderer/js/app.entry.js"
-  printf "import { t } from '../../shared/i18n.js';\nimport './overlay.js';\nexport const start = () => t;\n" \
-    >"$sb/dist/renderer/js/app.js"
-  printf "import { mount } from './overlay.js';\nmount();\n" >"$sb/dist/renderer/js/overlay.entry.js"
+  cp src/renderer/overlay.html "$sb/dist/renderer/"
+  printf "import { mount } from './overlay.js';\nimport '../../shared/i18n.js';\nmount();\n" \
+    >"$sb/dist/renderer/js/overlay.entry.js"
   printf "export const mount = () => import('../../shared/i18n.js');\n" >"$sb/dist/renderer/js/overlay.js"
-  for f in tokens components-main components-overlay main overlay; do
+  for f in tokens components-overlay overlay; do
     printf ':root{}\n' >"$sb/dist/renderer/styles/$f.css"
   done
   printf '{"type":"module"}\n' >"$sb/dist/shared/package.json"
@@ -746,7 +745,7 @@ make_verify_sandbox() {
   hooks=$(sed -n 's/.*"installerHooks": *"\([^"]*\)".*/\1/p' crates/hm-app/tauri.conf.json | head -n 1)
   [ -n "$hooks" ] || die "读不出 tauri.conf.json 的 installerHooks"
   for f in Cargo.toml Cargo.lock package.json package-lock.json LICENSE NOTICE THIRD-PARTY-NOTICES.txt \
-    "crates/hm-app/$hooks" src/renderer/index.html crates/hm-ui/index.html crates/hm-ui/overlay.html; do
+    "crates/hm-app/$hooks" src/renderer/overlay.html crates/hm-ui/index.html crates/hm-ui/overlay.html; do
     mkdir -p "$(dirname "$sb/$f")"
     cp "$f" "$sb/$f" || die "准备沙箱 $sb 时缺 $f"
   done
@@ -770,13 +769,9 @@ prepare_verify_fixtures() {
   local s hooks js=hm-ui-0123456789abcdef.js
   hooks=$(sed -n 's/.*"installerHooks": *"\([^"]*\)".*/\1/p' crates/hm-app/tauri.conf.json | head -n 1)
   make_verify_sandbox "$PREP/sb-vb"
-  # 通过：release 去引号的主窗页；dev 档带注释的主窗页；TS 主窗（没有 hm-ui 产物也不看）
+  # 通过：release 去引号的主窗页；dev 档带注释的主窗页
   s=$(verify_variant minified) && fake_verify_ui_dist "$s" minified
   s=$(verify_variant dev) && fake_verify_ui_dist "$s" dev
-  s=$(verify_variant ts-main)
-  sed -i '0,/"url": "index.html"/s//"url": "renderer\/index.html"/' "$s/crates/hm-app/tauri.conf.json"
-  grep -q '"url": "renderer/index.html"' "$s/crates/hm-app/tauri.conf.json" || die "改不了 ts-main 变体的主窗 url"
-  rm -rf "$s/crates/hm-ui/dist"
   # 失败：清单 / 快照 / 安装器 / 随包资源 / 声明
   s=$(verify_variant no-git) && rm -rf "$s/.git"
   s=$(verify_variant lock-version)
@@ -787,15 +782,22 @@ prepare_verify_fixtures() {
   s=$(verify_variant notices-stale)
   printf '\n[[package]]\nname = "zzz-parity"\nversion = "0.0.1"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n' \
     >>"$s/Cargo.lock"
-  # 失败：TS 产物树（缺文件 / 多余文件 / 解析不到的 import / 宿主页引错入口 / 残留 dist/main）
+  # 失败：TS 产物树（缺文件 / 多余文件 / 解析不到的 import / 宿主页引错入口 / r15 删掉的 TS 主窗页或主窗样式表回到
+  # TS 树 / 残留 dist/main）
   s=$(verify_variant missing-product) && rm -f "$s/dist/renderer/js/overlay.js"
   s=$(verify_variant zombie) && printf 'export {};\n' >"$s/dist/shared/stale.js"
-  s=$(verify_variant bad-import) && printf "import './gone';\n" >>"$s/dist/renderer/js/app.js"
-  s=$(verify_variant html-entry) && sed -i 's#\./js/app\.entry\.js#./js/app.js#' "$s/dist/renderer/index.html"
+  s=$(verify_variant bad-import) && printf "import './gone';\n" >>"$s/dist/renderer/js/overlay.js"
+  s=$(verify_variant html-entry) &&
+    sed -i 's#\./js/overlay\.entry\.js#./js/overlay.js#' "$s/dist/renderer/overlay.html"
+  s=$(verify_variant ts-main-page) && cp src/renderer/overlay.html "$s/dist/renderer/index.html"
+  s=$(verify_variant main-css) && printf ':root{}\n' >"$s/dist/renderer/styles/main.css"
   s=$(verify_variant dist-main) && mkdir -p "$s/dist/main"
-  # 失败：主窗开关取值不认识（plain Error）、三份 CSP 不同源、hm-ui 产物
+  # 失败：主窗页取值不认识 / 写回 r13 的 TS 回退值（plain Error）、三份 CSP 不同源、hm-ui 产物
   s=$(verify_variant main-url)
   sed -i '0,/"url": "index.html"/s//"url": "wasm\/index.html"/' "$s/crates/hm-app/tauri.conf.json"
+  s=$(verify_variant ts-main)
+  sed -i '0,/"url": "index.html"/s//"url": "renderer\/index.html"/' "$s/crates/hm-app/tauri.conf.json"
+  grep -q '"url": "renderer/index.html"' "$s/crates/hm-app/tauri.conf.json" || die "改不了 ts-main 变体的主窗 url"
   s=$(verify_variant csp-src) && sed -i "s/script-src 'self' 'wasm-unsafe-eval';/script-src 'self';/" \
     "$s/crates/hm-ui/index.html"
   s=$(verify_variant csp-host) && sed -i 's# https://asset\.localhost;#;#' "$s/crates/hm-app/tauri.conf.json"

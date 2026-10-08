@@ -1,8 +1,9 @@
 /**
- * r13 w3-switch：主窗切到 WASM（hm-ui）的接线锁。
+ * r13 w3-switch：主窗切到 WASM（hm-ui）的接线锁；r15 删掉 TS 主窗后去掉了一行回退。
  *
- * - 唯一开关是 `crates/hm-app/tauri.conf.json` 主窗的 `url`（`scripts/lib/mainWindow.mjs`）：取值只认
- *   `index.html`（WASM）/ `renderer/index.html`（TS 回退），构建脚本、装配、自检、cascade-smoke 都从它推出；
+ * - `crates/hm-app/tauri.conf.json` 主窗的 `url`（`scripts/lib/mainWindow.mjs`）只能是 `index.html`（WASM）：写回 r13 的
+ *   回退值 `renderer/index.html` 在构建期即抛（TS 主窗已删，回退需 revert 删除提交），构建脚本、装配、自检、
+ *   cascade-smoke 都经它核对；
  * - `scripts/build-ui.mjs` 的 trunk 参数 / 环境；
  * - hm-ui 产物的装配口径（排除样例 / 字典、主窗页过 stageHtml、CSP 与宿主逐字相同、必需文件在位；r14-ovl-trial 起悬浮层页
  *   与悬浮层包随包，试用开关的锁在 overlayEngineTrial.test.ts）；
@@ -44,11 +45,13 @@ interface EntryRefs {
   csp: string | null;
 }
 interface MainWindowLib {
-  MAIN_PAGES: { wasm: string; ts: string };
+  MAIN_PAGE: string;
+  REMOVED_TS_MAIN_PAGE: string;
   OVERLAY_PAGE: string;
   HM_UI_REQUIRED: readonly (readonly [string, string])[];
   mainWindowUrl(conf: unknown): string;
-  mainBuildOf(url: string): 'wasm' | 'ts';
+  assertMainPage(url: string): string;
+  mainPage(root: string): string;
   hmUiStagePlan(paths: string[]): { keep: string[]; skip: { rel: string; why: string }[] };
   tagAttr(tag: string, name: string): string | null;
   cspOf(html: string): string | null;
@@ -61,18 +64,13 @@ interface MainWindowLib {
     expectCsp?: string;
     entry?: 'main' | 'overlay';
   }): string[];
-  smokeMainBuild(
-    argv: string[],
-    env: Record<string, string | undefined>,
-    confBuild: string,
-  ): string;
 }
 interface BuildUiLib {
   parseArgs(
     argv: string[],
     env: Record<string, string | undefined>,
-  ): { dev: boolean; measure: boolean; locked: boolean; force: boolean };
-  trunkArgs(opts?: { dev?: boolean; measure?: boolean; locked?: boolean }): string[];
+  ): { dev: boolean; locked: boolean };
+  trunkArgs(opts?: { dev?: boolean; locked?: boolean }): string[];
   trunkEnv(env: Record<string, string | undefined>): Record<string, string | undefined>;
 }
 interface StageLib {
@@ -139,9 +137,11 @@ function fakeDist(dir: string, html: string, omit: string[] = []) {
   }
 }
 
-test('w3-switch ④：主窗开关只认 index.html（WASM）/ renderer/index.html（TS），其余取值直接抛', async () => {
-  const { mainWindowUrl, mainBuildOf, MAIN_PAGES, OVERLAY_PAGE } = await lib();
-  assert.deepEqual(MAIN_PAGES, { wasm: 'index.html', ts: 'renderer/index.html' });
+test('w3-switch ④ / r15：主窗页只认 index.html（WASM），r13 的回退值 renderer/index.html 与其余取值直接抛', async () => {
+  const { mainWindowUrl, assertMainPage, MAIN_PAGE, REMOVED_TS_MAIN_PAGE, OVERLAY_PAGE } =
+    await lib();
+  assert.equal(MAIN_PAGE, 'index.html');
+  assert.equal(REMOVED_TS_MAIN_PAGE, 'renderer/index.html');
   assert.equal(OVERLAY_PAGE, 'renderer/overlay.html');
   const conf = (url?: string) => ({
     app: {
@@ -155,36 +155,40 @@ test('w3-switch ④：主窗开关只认 index.html（WASM）/ renderer/index.ht
   assert.equal(mainWindowUrl(conf()), 'index.html', 'Tauri 缺省 url 是 index.html');
   assert.throws(() => mainWindowUrl({ app: { windows: [{ label: 'x' }] } }), /label="main"/);
   assert.throws(() => mainWindowUrl({}), /app\.windows/);
-  assert.equal(mainBuildOf('index.html'), 'wasm');
-  assert.equal(mainBuildOf('/index.html?x=1'), 'wasm');
-  assert.equal(mainBuildOf('renderer/index.html'), 'ts');
-  assert.throws(() => mainBuildOf('renderer/overlay.html'), /既不是/);
-  assert.throws(() => mainBuildOf('wasm/index.html'), /既不是/);
+  assert.equal(assertMainPage('index.html'), 'index.html');
+  assert.equal(assertMainPage('/index.html?x=1'), 'index.html');
+  // TS 主窗 r15 已删：写回一行回退要报得出「回退需 revert」，而不是装配出一个主窗页不存在的 frontendDist
+  assert.throws(() => assertMainPage('renderer/index.html'), /r15 已删除的 TS 主窗页[\s\S]*revert/);
+  assert.throws(() => assertMainPage('renderer/overlay.html'), /不是 WASM 主窗/);
+  assert.throws(() => assertMainPage('wasm/index.html'), /不是 WASM 主窗/);
 });
 
-test('w3-switch ②④：tauri.conf.json 只有主窗一扇窗、label 仍是 main，url 是两种主窗页之一；悬浮层页不随开关走', async () => {
-  const { mainWindowUrl, mainBuildOf } = await lib();
+test('w3-switch ②④ / r15：tauri.conf.json 只有主窗一扇窗、label 仍是 main，url 是 WASM 主窗页；悬浮层页仍是 TS', async () => {
+  const { mainWindowUrl, assertMainPage, mainPage } = await lib();
   const conf = JSON.parse(read('crates/hm-app/tauri.conf.json')) as {
     app: { windows: { label: string; url?: string }[] };
   };
   assert.equal(conf.app.windows.length, 1);
   assert.equal(conf.app.windows[0]!.label, 'main');
-  // 回退只改这一行（docs/rust/main-window-switch.md）：两种取值都合法，build.rs 的 main_entry 也只认这两种
-  assert.ok(['wasm', 'ts'].includes(mainBuildOf(mainWindowUrl(conf))));
+  assert.equal(assertMainPage(mainWindowUrl(conf)), 'index.html');
+  assert.equal(mainPage(ROOT), 'index.html');
   assert.match(
     read('crates/hm-app/src/windows.rs'),
     /pub const OVERLAY_PAGE: &str = "renderer\/overlay\.html";/,
   );
+  // build.rs 编译期核的主窗入口与构建脚本同一页
   const buildRs = read('crates/hm-app/build.rs');
-  assert.match(buildRs, /fn main_entry\(conf: &str\) -> &'static str/);
-  assert.match(buildRs, /dist\.join\(main_entry\(&conf\)\)/);
+  assert.match(buildRs, /const MAIN_ENTRY: &str = "index\.html";/);
+  assert.match(buildRs, /dist\.join\(MAIN_ENTRY\)/);
   assert.doesNotMatch(
     buildRs,
     /dist\.join\("renderer\/index\.html"\)/,
     'build.rs 又写死了 TS 主窗',
   );
-  // 文档写明回退的那一行
-  assert.match(read('docs/rust/main-window-switch.md'), /"url": "renderer\/index\.html"/);
+  // 文档写明 TS 主窗已删、回退需 revert（不再是改一行）
+  const doc = read('docs/rust/main-window-switch.md');
+  assert.match(doc, /回退需 revert/);
+  assert.doesNotMatch(doc, /回退只改这一行/);
 });
 
 test('w3-switch ①：build:ui 的 trunk 参数 / 环境（release 缺省、--dev、CI 自动 --locked、HM_UI_TARGET_DIR）', async () => {
@@ -197,28 +201,9 @@ test('w3-switch ①：build:ui 的 trunk 参数 / 环境（release 缺省、--de
     '--release',
     '--locked',
   ]);
-  // W10：测量包 = trunk --features replay（与 xtask 版同序）
-  assert.deepEqual(trunkArgs({ measure: true, locked: true }), [
-    '--skip-version-check',
-    'build',
-    '--release',
-    '--features',
-    'replay',
-    '--locked',
-  ]);
-  assert.deepEqual(parseArgs(['--dev'], {}), {
-    dev: true,
-    measure: false,
-    locked: false,
-    force: false,
-  });
-  assert.deepEqual(parseArgs(['--locked', '--force'], {}), {
-    dev: false,
-    measure: false,
-    locked: true,
-    force: true,
-  });
-  assert.equal(parseArgs(['--measure'], {}).measure, true);
+  assert.deepEqual(parseArgs(['--dev'], {}), { dev: true, locked: false });
+  // r15：主窗只有 WASM 一种，`--force`（主窗是 TS 时照跑）随之去掉
+  assert.deepEqual(parseArgs(['--locked'], {}), { dev: false, locked: true });
   assert.equal(parseArgs([], { CI: 'true' }).locked, true);
   for (const off of ['', '0', 'false', 'FALSE'])
     assert.equal(parseArgs([], { CI: off }).locked, false, off);
@@ -412,18 +397,21 @@ test('w3-switch ①③：stageHmUi 把 hm-ui 产物装到根、过 stageHtml、C
   }
 });
 
-test('w3-switch ⑦：cascade-smoke 缺省开 tauri.conf.json 的主窗，--main / HM_SMOKE_MAIN 可切 TS 对照', async () => {
-  const { smokeMainBuild } = await lib();
-  assert.equal(smokeMainBuild([], {}, 'wasm'), 'wasm');
-  assert.equal(smokeMainBuild([], {}, 'ts'), 'ts');
-  assert.equal(smokeMainBuild(['--main', 'ts'], {}, 'wasm'), 'ts');
-  assert.equal(smokeMainBuild(['--main=wasm'], { HM_SMOKE_MAIN: 'ts' }, 'ts'), 'wasm');
-  assert.equal(smokeMainBuild([], { HM_SMOKE_MAIN: 'ts' }, 'wasm'), 'ts');
-  assert.throws(() => smokeMainBuild(['--main', 'electron'], {}, 'wasm'), /wasm \/ ts/);
+test('w3-switch ⑦ / r15：cascade-smoke 开 tauri.conf.json 的主窗（只有 WASM 一种），不再有 --main ts 对照', async () => {
+  const lib7 = (await lib()) as unknown as Record<string, unknown>;
+  assert.equal(
+    lib7.smokeMainBuild,
+    undefined,
+    'mainWindow.mjs 又长出了切 TS 主窗的 smokeMainBuild',
+  );
   const harness = read('scripts/cascade-smoke/harness.mjs');
+  assert.match(harness, /export const MAIN_PAGE = mainPage\(/);
   assert.match(harness, /opts\.page === 'overlay' \? OVERLAY_PAGE : MAIN_PAGE/);
+  assert.doesNotMatch(harness, /smokeMainBuild|MAIN_PAGES/);
   assert.doesNotMatch(harness, /\/renderer\/\$\{html\}/, 'harness 又写死了 renderer/ 下的主窗');
-  assert.match(read('scripts/cascade-smoke/server.mjs'), /'\.wasm': 'application\/wasm'/);
+  const server = read('scripts/cascade-smoke/server.mjs');
+  assert.match(server, /'\.wasm': 'application\/wasm'/);
+  assert.match(server, /index = MAIN_PAGE/);
 });
 
 test('w3-switch ⑤：verify-production-build 接了 hm-ui 产物自检与三份 CSP 同源；hm-ui 页拷内置纹理（parity P1-①）', () => {
@@ -431,6 +419,16 @@ test('w3-switch ⑤：verify-production-build 接了 hm-ui 产物自检与三份
   assert.match(verify, /hmUiPageProblems\(\{/);
   assert.match(verify, /cspAddToken\(tsCsp, 'script-src', "'wasm-unsafe-eval'"\)/);
   assert.match(verify, /tauriCsp\(uiCsp\)/);
+  // r15：TS 页的 CSP 基线改取悬浮层页；hm-ui 产物恒核（不再按主窗是不是 WASM 分支）；TS 树不得再有 TS 主窗页
+  assert.match(verify, /const tsCsp = cspOf\(read\('src\/renderer\/overlay\.html'\)\)/);
+  assert.doesNotMatch(verify, /mainBuild ===|MAIN_PAGES/);
+  assert.match(verify, /'dist\/renderer\/index\.html',/);
+  const copy = read('scripts/copy-assets.mjs');
+  assert.doesNotMatch(copy, /from\('index\.html'\)/, 'copy-assets 又拷了 TS 主窗页');
+  assert.match(
+    copy,
+    /MAIN_ONLY_STYLES = Object\.freeze\(\['components-main\.css', 'main\.css'\]\)/,
+  );
   // copy-dir 紧跟在 styles 那条之后（w3-parity-fix 只动 icon 下方与 <body>，两包不撞行）
   const index = read('crates/hm-ui/index.html');
   const styles = index.indexOf(
