@@ -83,7 +83,7 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
   - `HotkeyRow`（`hotkey.rs`）：`capture_keydown` / `hotkey_clash` / 注册失败提示；
   - `SkinEditor(children)`（`skin.rs` / `skin/`）：画廊 / 简单层即时预览 / 高级层校验导入导出 / 用户预设（命名暂用 `window.prompt`，缺带输入框的确认框）。
 - **主窗投影 `MainState`**（`src/app/frame.rs`）：主窗整帧解码只保留 14 个顶层字段——`seq` / `arena_revision` / `matches_revision` / `lang` / `settings` / `hs` / `cards_db` / `deck` / `opp` / `game` / `session` / `cloud` / `status` / `skin`；悬浮层 / 对局态的 18 个子树不解码（主窗包 gz 1 013 628 → 919 230 B）。页面要读投影外的字段时先在 `frame.rs` 加。
-- **两包体积门禁口径**：量法 `gzip -9 -n`；主窗包 ≤ **1 130 000 B**、悬浮层包 ≤ **150 000 B**（阈值只降不升）；单次涨幅主窗超过 25 KB、悬浮层超过 10 KB 时警告。r12 终轮实测主窗 1 122 921 B / 悬浮层 142 089 B；构建路径影响 panic 串约 1 KB gz，跨波比较以固定路径为准。
+- **两包体积门禁口径**（R12-X1 起进仓库）：上限、量法、步长 / 余量 / 预警比例、上次实测与每次改上限的理由都在 [`size-budget.json`](size-budget.json)（唯一来源，当前值以文件为准），校验 `node scripts/check-ui-size.mjs`（同口径 `cargo xtask ui-size`；CI 在 rust.yml 的 windows 作业、release 档构建之后跑）：量法 GNU `gzip -9 -n` 的输出字节数；断言主窗 wasm 恰好一个、`overlay.html` 与悬浮层 JS / wasm 在位；超上限红、≥ 90% 预警、比登记的上次实测涨超步长预警；实测比上限低超过步长时 `--update` 自动下调，上调只能手改预算文件并在 `history` 追加 reason + approvedBy（`--base <提交>` 核 history 只许追加）。产物须经 `npm run build:ui` 构建（release 档带 `--remap-path-prefix`，消掉随 worktree / 机器浮动的构建路径）；直调 trunk 的产物会被判「路径未映射、不作数」。
 
 ## PoC 覆盖范围（批 0，保留作打点页）
 

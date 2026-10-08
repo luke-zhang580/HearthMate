@@ -1,0 +1,89 @@
+{
+  "about": "hm-ui 两个 wasm 包（主窗 / 悬浮层）的体积预算（R12-X1），唯一来源：编排者 ui-gate、CI（rust.yml 的 windows 作业）、node scripts/check-ui-size.mjs 与 cargo xtask ui-size 共读这一份。规则见 scripts/check-ui-size.mjs 头注释：gz 超 max 即红，≥ warnRatio × max 预警；实测比 max 低超过 step 时，--update 把 max 下调到 floor((实测 + margin) / roundTo) × roundTo；max 只许经 history 追加条目改动，上调须手写 reason 与 approvedBy（谁批准的），--base 比较时既有条目一字不许改。",
+  "method": {
+    "id": "gnu-gzip-9n",
+    "description": "GNU gzip -9 -n -c <文件> 的输出字节数（= gzip -9 -n -c <文件> | wc -c）。不用 Node 的 zlib：GNU gzip 的 deflate 是自己的实现，分块时机与 zlib 不同，字节数对不上。产物须经 npm run build:ui 的 release 档构建（--remap-path-prefix 把仓库根 / CARGO_HOME / RUSTUP_HOME 映射成固定前缀），wasm 里残留构建机绝对路径即不作数。"
+  },
+  "warnRatio": 0.9,
+  "roundTo": 1000,
+  "packages": {
+    "main": {
+      "label": "主窗包",
+      "wasm": "^hm-ui-[0-9a-f]+_bg\\.wasm$",
+      "companions": [
+        {
+          "file": "^hm-ui-[0-9a-f]+\\.js$",
+          "why": "主窗包胶水 JS，boot.js 按 data-js 加载"
+        }
+      ],
+      "max": 1130000,
+      "step": 25000,
+      "margin": 10000,
+      "last": {
+        "gz": 1124778,
+        "raw": 2807552,
+        "date": "2026-10-08",
+        "commit": "3b9a5fbd",
+        "note": "编排者 ui-gate（int13g 直调 trunk，未做路径映射）；首次经 build:ui 映射构建放行后用 --update 刷新"
+      }
+    },
+    "overlay": {
+      "label": "悬浮层包",
+      "wasm": "^hm-ui-overlay_bg\\.wasm$",
+      "companions": [
+        {
+          "file": "^overlay\\.html$",
+          "why": "悬浮层页，加载悬浮层包"
+        },
+        {
+          "file": "^hm-ui-overlay\\.js$",
+          "why": "悬浮层包胶水 JS"
+        }
+      ],
+      "max": 150000,
+      "step": 10000,
+      "margin": 5000,
+      "last": {
+        "gz": 142089,
+        "raw": 340970,
+        "date": "2026-10-08",
+        "commit": "3b9a5fbd",
+        "note": "编排者 ui-gate（int13g 直调 trunk，未做路径映射）；首次经 build:ui 映射构建放行后用 --update 刷新"
+      }
+    }
+  },
+  "history": [
+    {
+      "date": "2026-10-07",
+      "package": "main",
+      "from": null,
+      "to": 1020000,
+      "reason": "r11 拆主窗 / 悬浮层双 wasm 后首次按包设限：主窗包实测 1 013 284 B（INT-r11 全量 @ d19e0e53），留约 6.7 KB",
+      "approvedBy": "编排者（INT-r11）"
+    },
+    {
+      "date": "2026-10-07",
+      "package": "overlay",
+      "from": null,
+      "to": 150000,
+      "reason": "r11 拆包后悬浮层包首次设限：实测 141 959 B（INT-r11 全量 @ d19e0e53）",
+      "approvedBy": "编排者（INT-r11）"
+    },
+    {
+      "date": "2026-10-07",
+      "package": "main",
+      "from": 1020000,
+      "to": 1060000,
+      "reason": "r12 批 3（设置页三包 + 主窗投影）的批末目标：设置页合入后主窗包涨约 245 KB（预算约 140 KB），投影省约 94 KB 后仍约 1 160 KB，定 1 060 000 并派 w3-size-settings 瘦身",
+      "approvedBy": "编排者（IMPL-BRIEF-r12）"
+    },
+    {
+      "date": "2026-10-07",
+      "package": "main",
+      "from": 1060000,
+      "to": 1130000,
+      "reason": "批 3 末实测 1 122 921 B（r12 终轮 @ 9ffea898）：1 060 000 在不砍设置页功能、不开 erase_components（用户 10-07 决定不开）的前提下不可达（原规划 1 150 000）；定 1 130 000，此后只降不升",
+      "approvedBy": "用户 10-07；r12 验收 §2-6 认可（docs/REVIEW.md §1.15「阈值决定」）"
+    }
+  ]
+}

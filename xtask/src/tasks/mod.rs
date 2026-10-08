@@ -12,6 +12,7 @@ pub mod golden_diff;
 pub mod i18n_audit;
 pub mod installer_size;
 pub mod lint_attrs;
+pub mod ui_size;
 pub mod versions;
 
 // 生成 / 构建类（x0-xtask-b）

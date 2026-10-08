@@ -1,7 +1,9 @@
 /* global process, console, URL, URLSearchParams, document, window, MutationObserver -- 本文件是 Node 脚本；addInitScript / page.evaluate 的回调被 Playwright 序列化后在浏览器页面里执行，用的是页面全局 */
 /**
  * hm-ui PoC 实测驱动（r7-wasm0b）：
- *   1. 量 `dist/` 里 .wasm / .js 的原始、gzip -9、brotli -11 体积，对照台账 C.md §4.3 的 gz ≤ 600 KB ⚑；
+ *   1. 量 `dist/` 里 .wasm / .js 的原始、gzip -9、brotli -11 体积（只作参考：gzip 列是 Node zlib level 9，与门禁口径
+ *      GNU gzip -9 -n 可能差几十字节；体积门禁 = `node scripts/check-ui-size.mjs`，上限在 `crates/hm-ui/size-budget.json`，
+ *      R12-X1 起本脚本不再自带预算——原先的「两包合计 ≤ 600 KB」是拆包前的台账口径，已作废）；
  *   2. 起本地静态服务（.wasm 以 application/wasm 发出，走 instantiateStreaming）+ Chromium，
  *      逐个场景（page × mode）打开 trunk 产物，等 `#hm-perf[data-state="done"]`，读帧耗时统计；
  *   3. 页面外挂一个 MutationObserver，只在 `data-state="running"` 期间数 DOM 变更记录（不含 #hm-perf 自身），
@@ -15,7 +17,7 @@
  * 用法：node crates/hm-ui/tools/measure.mjs [--dist <dir>] [--pages overlay,status]
  *         [--modes fine,json,rebuild] [--frames 600] [--warmup 30] [--interval 16] [--runs 3]
  *         [--out <结果.json>] [--sizes-only] [--timeout-ms <毫秒>]
- * 退出码：0 全部场景完成；1 有场景超时 / 出错；2 参数或环境问题。体积超预算只报告，不改退出码。
+ * 退出码：0 全部场景完成；1 有场景超时 / 出错；2 参数或环境问题。体积不判定（见第 1 条）。
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -25,7 +27,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CRATE_DIR = path.resolve(HERE, '..');
-const WASM_GZ_BUDGET = 600 * 1024;
 
 function parseArgs(argv) {
   const opts = {
@@ -81,7 +82,7 @@ function sizeReport(dist) {
   }
   const wasm = rows.filter((r) => r.file.endsWith('.wasm'));
   const wasmGzip = wasm.reduce((sum, r) => sum + r.gzip, 0);
-  return { rows, wasmGzip, budget: WASM_GZ_BUDGET, withinBudget: wasmGzip <= WASM_GZ_BUDGET };
+  return { rows, wasmGzip };
 }
 
 const MIME = {
@@ -241,7 +242,8 @@ async function main() {
     );
   }
   console.log(
-    `wasm gzip 合计 ${kb(sizes.wasmGzip)} / 预算 ${kb(sizes.budget)} ⚑ → ${sizes.withinBudget ? '预算内' : '超预算'}`,
+    `wasm gzip 合计 ${kb(sizes.wasmGzip)}（zlib level 9，两包相加，只作参考；分包门禁：node scripts/check-ui-size.mjs，` +
+      '上限见 crates/hm-ui/size-budget.json）',
   );
   const report = { generatedAt: new Date().toISOString(), options: opts, sizes, scenarios: [] };
   let failed = 0;

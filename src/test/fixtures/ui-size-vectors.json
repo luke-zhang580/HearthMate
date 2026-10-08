@@ -1,0 +1,672 @@
+{
+  "about": "hm-ui 体积门禁的跨语言判定向量（R12-X1）：src/test/uiSizeBudget.test.ts（scripts/check-ui-size.mjs）与 xtask/src/tasks/ui_size.rs（cargo xtask ui-size）读同一份，两边的判定与文案一边改了另一边没改即红。各用例的 budget 是对顶层 budget 的 JSON Merge Patch（RFC 7386：对象逐键合并，null 删键，数组整体替换）；raw / baseRaw 直接给值（不合并）。",
+  "budget": {
+    "method": { "id": "gnu-gzip-9n" },
+    "warnRatio": 0.9,
+    "roundTo": 1000,
+    "packages": {
+      "main": {
+        "label": "主窗包",
+        "wasm": "^hm-ui-[0-9a-f]+_bg\\.wasm$",
+        "companions": [{ "file": "^hm-ui-[0-9a-f]+\\.js$", "why": "主窗胶水 JS" }],
+        "max": 1130000,
+        "step": 25000,
+        "margin": 10000,
+        "last": { "gz": 1100000, "raw": 2800000, "date": "2026-10-08", "commit": "aaaa1111" }
+      },
+      "overlay": {
+        "label": "悬浮层包",
+        "wasm": "^hm-ui-overlay_bg\\.wasm$",
+        "companions": [
+          { "file": "^overlay\\.html$", "why": "悬浮层页" },
+          { "file": "^hm-ui-overlay\\.js$", "why": "悬浮层胶水 JS" }
+        ],
+        "max": 150000,
+        "step": 10000,
+        "margin": 5000
+      }
+    },
+    "history": [
+      {
+        "date": "2026-10-07",
+        "package": "main",
+        "from": null,
+        "to": 1020000,
+        "reason": "首次分包设限（夹具）",
+        "approvedBy": "夹具"
+      },
+      {
+        "date": "2026-10-07",
+        "package": "overlay",
+        "from": null,
+        "to": 150000,
+        "reason": "首次分包设限（夹具）",
+        "approvedBy": "夹具"
+      },
+      {
+        "date": "2026-10-08",
+        "package": "main",
+        "from": 1020000,
+        "to": 1130000,
+        "reason": "批 3 末上调（夹具）",
+        "approvedBy": "夹具"
+      }
+    ]
+  },
+  "validate": [
+    { "name": "合法夹具", "budget": {}, "problems": [] },
+    { "name": "顶层不是对象", "raw": [], "problems": ["预算文件顶层不是对象"] },
+    {
+      "name": "量法不认",
+      "budget": { "method": { "id": "zlib-9" } },
+      "problems": [
+        "method.id 不是 \"gnu-gzip-9n\"（只支持这一种量法：GNU gzip -9 -n 的输出字节数）"
+      ]
+    },
+    {
+      "name": "warnRatio 与 roundTo",
+      "budget": { "warnRatio": 1.5, "roundTo": 0 },
+      "problems": ["warnRatio 应是 (0, 1] 之间的数", "roundTo 应是正整数"]
+    },
+    {
+      "name": "packages 缺失时不再查 history",
+      "budget": { "packages": null },
+      "problems": ["packages 应是非空对象"]
+    },
+    {
+      "name": "包字段",
+      "budget": {
+        "packages": {
+          "main": {
+            "label": "",
+            "wasm": "hm-ui.wasm",
+            "companions": [{ "file": "^x$" }],
+            "step": 5000,
+            "last": { "gz": 0, "date": "10/08", "commit": "" }
+          }
+        }
+      },
+      "problems": [
+        "packages.main.label 应是非空字符串",
+        "packages.main.wasm 应是以 ^ 开头、以 $ 结尾的合法正则",
+        "packages.main.companions[0].why 应是非空字符串",
+        "packages.main.margin 应满足 roundTo ≤ margin ≤ step（下调后的上限不低于实测，也不会立刻再触发下调）",
+        "packages.main.last.gz 应是正整数",
+        "packages.main.last.date 应是 YYYY-MM-DD",
+        "packages.main.last.commit 应是非空字符串"
+      ]
+    },
+    {
+      "name": "改了上限没追加 history",
+      "budget": { "packages": { "main": { "max": 1200000 } } },
+      "problems": [
+        "packages.main.max（1200000）与 history 里 main 最后一条的 to（1130000）不一致：改上限只能追加 history 条目，上调写 reason + approvedBy"
+      ]
+    },
+    {
+      "name": "上调缺理由与批准人",
+      "budget": {
+        "packages": { "main": { "max": 1200000 } },
+        "history": [
+          {
+            "date": "2026-10-07",
+            "package": "main",
+            "from": null,
+            "to": 1020000,
+            "reason": "首次分包设限（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-07",
+            "package": "overlay",
+            "from": null,
+            "to": 150000,
+            "reason": "首次分包设限（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-08",
+            "package": "main",
+            "from": 1020000,
+            "to": 1130000,
+            "reason": "批 3 末上调（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-09",
+            "package": "main",
+            "from": 1130000,
+            "to": 1200000,
+            "reason": "太紧"
+          }
+        ]
+      },
+      "problems": [
+        "history[3] 是上调 / 初设：reason 至少 8 个字（写清为什么必须放宽）",
+        "history[3] 是上调 / 初设：approvedBy 不能为空（写谁批准的）"
+      ]
+    },
+    {
+      "name": "日期倒序 / 链断 / 同值 / 下调缺理由 / 未知包",
+      "budget": {
+        "history": [
+          {
+            "date": "2026-10-07",
+            "package": "main",
+            "from": null,
+            "to": 1020000,
+            "reason": "首次分包设限（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-07",
+            "package": "overlay",
+            "from": null,
+            "to": 150000,
+            "reason": "首次分包设限（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-06",
+            "package": "main",
+            "from": 1000000,
+            "to": 1130000,
+            "reason": "批 3 末上调（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-08",
+            "package": "main",
+            "from": 1130000,
+            "to": 1130000,
+            "reason": "x"
+          },
+          { "date": "2026-10-08", "package": "main", "from": 1130000, "to": 1100000 },
+          { "date": "2026-10-08", "package": "side", "from": null, "to": 1 },
+          {
+            "date": "2026-10-08",
+            "package": "main",
+            "from": 1100000,
+            "to": 1130000,
+            "reason": "回到 1 130 000（夹具）",
+            "approvedBy": "夹具"
+          }
+        ]
+      },
+      "problems": [
+        "history[2].date 早于上一条（history 只许按时间顺序追加）",
+        "history[2].from 应等于 main 上一条的 to（1020000）",
+        "history[3] 的 from 与 to 相同（不是改动）",
+        "history[4].reason 不能为空",
+        "history[5].package 不是 packages 里的包"
+      ]
+    },
+    {
+      "name": "第一条不是初设",
+      "budget": {
+        "history": [
+          {
+            "date": "2026-10-07",
+            "package": "main",
+            "from": 1000000,
+            "to": 1130000,
+            "reason": "批 3 末上调（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-07",
+            "package": "overlay",
+            "from": null,
+            "to": 150000,
+            "reason": "首次分包设限（夹具）",
+            "approvedBy": "夹具"
+          }
+        ]
+      },
+      "problems": ["history[0].from 应为 null（main 的第一条是初设）"]
+    },
+    {
+      "name": "上限没有来历",
+      "budget": {
+        "history": [
+          {
+            "date": "2026-10-07",
+            "package": "main",
+            "from": null,
+            "to": 1130000,
+            "reason": "首次分包设限（夹具）",
+            "approvedBy": "夹具"
+          }
+        ]
+      },
+      "problems": ["packages.overlay.max 没有来历：history 里没有 overlay 的条目"]
+    }
+  ],
+  "artifacts": [
+    {
+      "name": "齐全",
+      "names": [
+        "boot.js",
+        "hm-ui-0123456789abcdef.js",
+        "hm-ui-0123456789abcdef_bg.wasm",
+        "hm-ui-overlay.js",
+        "hm-ui-overlay_bg.wasm",
+        "index.html",
+        "overlay.html"
+      ],
+      "files": { "main": "hm-ui-0123456789abcdef_bg.wasm", "overlay": "hm-ui-overlay_bg.wasm" },
+      "problems": []
+    },
+    {
+      "name": "主窗 wasm 两个、缺 overlay.html",
+      "names": [
+        "hm-ui-0123456789abcdef.js",
+        "hm-ui-0123456789abcdef_bg.wasm",
+        "hm-ui-fedcba9876543210_bg.wasm",
+        "hm-ui-overlay.js",
+        "hm-ui-overlay_bg.wasm"
+      ],
+      "files": { "main": null, "overlay": "hm-ui-overlay_bg.wasm" },
+      "problems": [
+        "主窗包：匹配 ^hm-ui-[0-9a-f]+_bg\\.wasm$ 的文件应恰好 1 个（wasm），实得 2 个：hm-ui-0123456789abcdef_bg.wasm、hm-ui-fedcba9876543210_bg.wasm",
+        "悬浮层包：匹配 ^overlay\\.html$ 的文件应恰好 1 个（悬浮层页），实得 0 个"
+      ]
+    },
+    {
+      "name": "空目录",
+      "names": [],
+      "files": { "main": null, "overlay": null },
+      "problems": [
+        "主窗包：匹配 ^hm-ui-[0-9a-f]+_bg\\.wasm$ 的文件应恰好 1 个（wasm），实得 0 个",
+        "主窗包：匹配 ^hm-ui-[0-9a-f]+\\.js$ 的文件应恰好 1 个（主窗胶水 JS），实得 0 个",
+        "悬浮层包：匹配 ^hm-ui-overlay_bg\\.wasm$ 的文件应恰好 1 个（wasm），实得 0 个",
+        "悬浮层包：匹配 ^overlay\\.html$ 的文件应恰好 1 个（悬浮层页），实得 0 个",
+        "悬浮层包：匹配 ^hm-ui-overlay\\.js$ 的文件应恰好 1 个（悬浮层胶水 JS），实得 0 个"
+      ]
+    }
+  ],
+  "leak": [
+    {
+      "name": "POSIX：仓库根与 CARGO_HOME 各两处",
+      "bytes": "\u0000asm /r/crates/hm-contract/src/lib.rs /r/x /rr/ /c/registry/a /c/registry/b",
+      "prefixes": [
+        { "from": "/r", "to": "/hm" },
+        { "from": "/c", "to": "/cargo" }
+      ],
+      "sep": "/",
+      "label": "主窗包",
+      "file": "w.wasm",
+      "problems": [
+        "主窗包 w.wasm 内嵌了构建机绝对路径「/r/」2 处：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，体积含路径噪声，不作数",
+        "主窗包 w.wasm 内嵌了构建机绝对路径「/c/」2 处：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，体积含路径噪声，不作数"
+      ]
+    },
+    {
+      "name": "Windows 分隔符",
+      "bytes": "D:\\a\\repo\\crates\\x.rs",
+      "prefixes": [{ "from": "D:\\a\\repo", "to": "/hm" }],
+      "sep": "\\",
+      "label": "主窗包",
+      "file": "w.wasm",
+      "problems": [
+        "主窗包 w.wasm 内嵌了构建机绝对路径「D:\\a\\repo\\」1 处：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，体积含路径噪声，不作数"
+      ]
+    },
+    {
+      "name": "已映射",
+      "bytes": "/hm/crates/x.rs /cargo/registry/src/y.rs",
+      "prefixes": [
+        { "from": "/r", "to": "/hm" },
+        { "from": "/c", "to": "/cargo" }
+      ],
+      "sep": "/",
+      "label": "主窗包",
+      "file": "w.wasm",
+      "problems": []
+    }
+  ],
+  "evaluate": [
+    {
+      "name": "主窗近上限预警、悬浮层可下调",
+      "budget": {},
+      "measured": {
+        "main": { "file": "hm-ui-0123456789abcdef_bg.wasm", "gz": 1124778, "raw": 2807552 },
+        "overlay": { "file": "hm-ui-overlay_bg.wasm", "gz": 130000, "raw": 300000 }
+      },
+      "lines": [
+        {
+          "level": "info",
+          "text": "主窗包 hm-ui-0123456789abcdef_bg.wasm：gz 1124778 B / 上限 1130000 B（99.5%；raw 2807552 B）"
+        },
+        { "level": "warn", "text": "预警：主窗包 已到上限的 99.5%（≥ 90%），余量 5222 B" },
+        {
+          "level": "info",
+          "text": "悬浮层包 hm-ui-overlay_bg.wasm：gz 130000 B / 上限 150000 B（86.7%；raw 300000 B）"
+        },
+        {
+          "level": "info",
+          "text": "可下调：悬浮层包 比上限低 20000 B（> 步长 10000 B）；--update 把上限下调到 135000 B（实测 + 余量 5000 B，按 1000 B 向下取整）"
+        }
+      ],
+      "proposals": [{ "name": "overlay", "from": 150000, "to": 135000 }]
+    },
+    {
+      "name": "超上限 + 较上次涨超步长（没有实测的包跳过）",
+      "budget": {},
+      "measured": {
+        "main": { "file": "hm-ui-0123456789abcdef_bg.wasm", "gz": 1131000, "raw": 2810000 }
+      },
+      "lines": [
+        {
+          "level": "info",
+          "text": "主窗包 hm-ui-0123456789abcdef_bg.wasm：gz 1131000 B / 上限 1130000 B（100.1%；raw 2810000 B）"
+        },
+        {
+          "level": "error",
+          "text": "超上限：主窗包 gz 1131000 B > 上限 1130000 B（超出 1000 B）。上限只降不升：先削减；确需放宽，在 crates/hm-ui/size-budget.json 的 history 追加一条上调（reason + approvedBy）并改 max"
+        },
+        {
+          "level": "warn",
+          "text": "预警：主窗包 比登记的上次实测（aaaa1111，2026-10-08，gz 1100000 B）增长 31000 B，超过步长 25000 B"
+        }
+      ],
+      "proposals": []
+    },
+    {
+      "name": "余量恰好等于步长不提示下调",
+      "budget": {},
+      "measured": {
+        "main": { "file": "hm-ui-0123456789abcdef_bg.wasm", "gz": 1105000, "raw": 2790000 },
+        "overlay": { "file": "hm-ui-overlay_bg.wasm", "gz": 140000, "raw": 330000 }
+      },
+      "lines": [
+        {
+          "level": "info",
+          "text": "主窗包 hm-ui-0123456789abcdef_bg.wasm：gz 1105000 B / 上限 1130000 B（97.8%；raw 2790000 B）"
+        },
+        { "level": "warn", "text": "预警：主窗包 已到上限的 97.8%（≥ 90%），余量 25000 B" },
+        {
+          "level": "info",
+          "text": "悬浮层包 hm-ui-overlay_bg.wasm：gz 140000 B / 上限 150000 B（93.3%；raw 330000 B）"
+        },
+        { "level": "warn", "text": "预警：悬浮层包 已到上限的 93.3%（≥ 90%），余量 10000 B" }
+      ],
+      "proposals": []
+    },
+    {
+      "name": "warnRatio 0.85 + 主窗可下调",
+      "budget": { "warnRatio": 0.85 },
+      "measured": {
+        "main": { "file": "hm-ui-0123456789abcdef_bg.wasm", "gz": 1000000, "raw": 2500000 }
+      },
+      "lines": [
+        {
+          "level": "info",
+          "text": "主窗包 hm-ui-0123456789abcdef_bg.wasm：gz 1000000 B / 上限 1130000 B（88.5%；raw 2500000 B）"
+        },
+        { "level": "warn", "text": "预警：主窗包 已到上限的 88.5%（≥ 85%），余量 130000 B" },
+        {
+          "level": "info",
+          "text": "可下调：主窗包 比上限低 130000 B（> 步长 25000 B）；--update 把上限下调到 1010000 B（实测 + 余量 10000 B，按 1000 B 向下取整）"
+        }
+      ],
+      "proposals": [{ "name": "main", "from": 1130000, "to": 1010000 }]
+    }
+  ],
+  "lower": [
+    { "gz": 1093000, "margin": 10000, "roundTo": 1000, "to": 1103000 },
+    { "gz": 1093456, "margin": 10000, "roundTo": 1000, "to": 1103000 },
+    { "gz": 142089, "margin": 5000, "roundTo": 1000, "to": 147000 },
+    { "gz": 999, "margin": 1000, "roundTo": 1000, "to": 1000 }
+  ],
+  "update": [
+    {
+      "name": "主窗下调、悬浮层只记 last",
+      "budget": {},
+      "measured": {
+        "main": { "file": "hm-ui-0123456789abcdef_bg.wasm", "gz": 1000000, "raw": 2500000 },
+        "overlay": { "file": "hm-ui-overlay_bg.wasm", "gz": 142089, "raw": 340970 }
+      },
+      "date": "2026-10-09",
+      "commit": "bbbb2222",
+      "expect": {
+        "packages": {
+          "main": {
+            "max": 1010000,
+            "last": { "gz": 1000000, "raw": 2500000, "date": "2026-10-09", "commit": "bbbb2222" }
+          },
+          "overlay": {
+            "last": { "gz": 142089, "raw": 340970, "date": "2026-10-09", "commit": "bbbb2222" }
+          }
+        },
+        "history": [
+          {
+            "date": "2026-10-07",
+            "package": "main",
+            "from": null,
+            "to": 1020000,
+            "reason": "首次分包设限（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-07",
+            "package": "overlay",
+            "from": null,
+            "to": 150000,
+            "reason": "首次分包设限（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-08",
+            "package": "main",
+            "from": 1020000,
+            "to": 1130000,
+            "reason": "批 3 末上调（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-09",
+            "package": "main",
+            "from": 1130000,
+            "to": 1010000,
+            "reason": "棘轮下调：实测 1000000 B + 余量 10000 B，按 1000 B 向下取整",
+            "commit": "bbbb2222"
+          }
+        ]
+      },
+      "changes": ["已下调：主窗包 上限 1130000 → 1010000 B"]
+    }
+  ],
+  "base": [
+    {
+      "name": "只追加一条下调",
+      "rev": "abc123",
+      "baseBudget": {},
+      "budget": {
+        "packages": { "main": { "max": 1100000 } },
+        "history": [
+          {
+            "date": "2026-10-07",
+            "package": "main",
+            "from": null,
+            "to": 1020000,
+            "reason": "首次分包设限（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-07",
+            "package": "overlay",
+            "from": null,
+            "to": 150000,
+            "reason": "首次分包设限（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-08",
+            "package": "main",
+            "from": 1020000,
+            "to": 1130000,
+            "reason": "批 3 末上调（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-09",
+            "package": "main",
+            "from": 1130000,
+            "to": 1100000,
+            "reason": "棘轮下调（夹具）"
+          }
+        ]
+      },
+      "errors": [],
+      "infos": [
+        "相对 abc123：主窗包 上限 1130000 → 1100000 B（下调）",
+        "相对 abc123：history 追加 1 条"
+      ]
+    },
+    {
+      "name": "改旧条目洗白上调",
+      "rev": "abc123",
+      "baseBudget": {},
+      "budget": {
+        "packages": { "main": { "max": 1200000 } },
+        "history": [
+          {
+            "date": "2026-10-07",
+            "package": "main",
+            "from": null,
+            "to": 1020000,
+            "reason": "首次分包设限（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-07",
+            "package": "overlay",
+            "from": null,
+            "to": 150000,
+            "reason": "首次分包设限（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-08",
+            "package": "main",
+            "from": 1020000,
+            "to": 1200000,
+            "reason": "批 3 末上调（夹具）",
+            "approvedBy": "夹具"
+          }
+        ]
+      },
+      "errors": ["相对 abc123：history[2] 被改动（只许追加）"],
+      "infos": ["相对 abc123：主窗包 上限 1130000 → 1200000 B（上调）"]
+    },
+    {
+      "name": "删包 + 少条目",
+      "rev": "abc123",
+      "baseBudget": {},
+      "budget": {
+        "packages": { "overlay": null },
+        "history": [
+          {
+            "date": "2026-10-07",
+            "package": "main",
+            "from": null,
+            "to": 1020000,
+            "reason": "首次分包设限（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-08",
+            "package": "main",
+            "from": 1020000,
+            "to": 1130000,
+            "reason": "批 3 末上调（夹具）",
+            "approvedBy": "夹具"
+          }
+        ]
+      },
+      "errors": ["相对 abc123：删掉了包 overlay", "相对 abc123：history 少了 1 条（只许追加）"],
+      "infos": []
+    },
+    {
+      "name": "键序不同不算改动",
+      "rev": "abc123",
+      "baseBudget": {},
+      "budget": {
+        "history": [
+          {
+            "approvedBy": "夹具",
+            "reason": "首次分包设限（夹具）",
+            "to": 1020000,
+            "from": null,
+            "package": "main",
+            "date": "2026-10-07"
+          },
+          {
+            "date": "2026-10-07",
+            "package": "overlay",
+            "from": null,
+            "to": 150000,
+            "reason": "首次分包设限（夹具）",
+            "approvedBy": "夹具"
+          },
+          {
+            "date": "2026-10-08",
+            "package": "main",
+            "from": 1020000,
+            "to": 1130000,
+            "reason": "批 3 末上调（夹具）",
+            "approvedBy": "夹具"
+          }
+        ]
+      },
+      "errors": [],
+      "infos": []
+    },
+    {
+      "name": "基线形状不对",
+      "rev": "abc123",
+      "baseRaw": { "packages": [] },
+      "budget": {},
+      "errors": [],
+      "infos": ["基线 abc123 的预算文件形状不对，跳过新旧比较"]
+    }
+  ],
+  "cli": [
+    { "argv": ["--bogus"], "error": "未知参数 --bogus" },
+    { "argv": ["--dist"], "error": "--dist 缺值" },
+    { "argv": ["--update", "--date", "2026-1-1"], "error": "--date 应是 YYYY-MM-DD" },
+    {
+      "argv": [
+        "--dist",
+        "d",
+        "--base",
+        "HEAD~1",
+        "--update",
+        "--date",
+        "2026-10-09",
+        "--commit",
+        "abc"
+      ],
+      "opts": {
+        "dist": "d",
+        "budget": null,
+        "base": "HEAD~1",
+        "update": true,
+        "date": "2026-10-09",
+        "commit": "abc"
+      }
+    },
+    {
+      "argv": [],
+      "opts": {
+        "dist": null,
+        "budget": null,
+        "base": null,
+        "update": false,
+        "date": null,
+        "commit": null
+      }
+    }
+  ]
+}
