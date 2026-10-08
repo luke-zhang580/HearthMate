@@ -1855,5 +1855,6 @@
   "status.restoreFailedWhy": "恢复失败：{err}",
   "settings.schemaFailed": "设置项加载失败，请重试；若持续出现，请查看日志目录",
   "fatal.stalled": "界面已停止响应，请重新载入。",
-  "fatal.reload": "重新载入"
+  "fatal.reload": "重新载入",
+  "err.kind.otherToast": "发生系统错误（详情已记入日志）"
 }
