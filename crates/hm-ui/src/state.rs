@@ -147,9 +147,17 @@ impl FrameMerger {
     /// `i18n` 推送：照收，年龄记下界并挂起（TS `listenOwn(I18N_CHANNEL)`）。
     pub fn on_i18n(&mut self, payload: Value) {
         if let Value::Object(map) = payload {
-            self.dict = Some(map);
+            self.adopt_dict(map);
             self.dict_seq = self.next_seq();
             self.pending_dict = true;
+        }
+    }
+
+    /// 收下一份字典；与缓存逐键相同时不置脏（w3-perf-churn：整帧补发 / 快照每次都自带同一份字典时，此前每帧都
+    /// 换一次 `Tr`，订阅字典的视图闭包——竞技场轮次列表、壳的 `<html lang>` 与标题——每帧整段重跑）。
+    fn adopt_dict(&mut self, dict: Map<String, Value>) {
+        if self.dict.as_ref() != Some(&dict) {
+            self.dict = Some(dict);
             self.dict_dirty = true;
         }
     }
@@ -210,9 +218,8 @@ impl FrameMerger {
         };
         if let Some(Value::Object(dict)) = map.remove("i18n") {
             if seq >= self.dict_seq {
-                self.dict = Some(dict);
+                self.adopt_dict(dict);
                 self.dict_seq = seq;
-                self.dict_dirty = true;
             }
         }
         for key in SHARD_KEYS {
@@ -537,6 +544,29 @@ mod tests {
             d.dict.expect("字典").get("a.b").map(String::as_str),
             Some("c")
         );
+    }
+
+    /// w3-perf-churn：每帧都自带同一份字典（整帧补发、get-state 回包、D2 替身的 `state` 推送）时只在首帧交付字典；
+    /// 内容变了（同 seq 快照 / `i18n` 推送 / 带新字典的帧）照常交付。
+    #[test]
+    fn identical_dict_is_not_redelivered() {
+        let mut m = FrameMerger::default();
+        assert!(m.on_snapshot(sample()).dict.is_some(), "首帧带字典");
+        let mut again = sample();
+        again["seq"] = json!(18);
+        let d = m.on_state(again);
+        assert!(d.frame.is_some(), "帧照常交付");
+        assert!(d.dict.is_none(), "字典逐键相同不再交付");
+        m.on_i18n(sample()["i18n"].clone());
+        assert!(
+            m.on_state(hot(sample(), 19)).dict.is_none(),
+            "同内容的 i18n 推送不再交付"
+        );
+        let mut changed = sample();
+        changed["seq"] = json!(20);
+        changed["i18n"]["status.title"] = json!("Status");
+        let dict = m.on_state(changed).dict.expect("内容变了照常交付");
+        assert_eq!(dict.get("status.title").map(String::as_str), Some("Status"));
     }
 
     #[test]
