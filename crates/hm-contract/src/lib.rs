@@ -95,3 +95,7 @@ pub mod bg_panel;
 /// JS 数字串口径的纯函数（r13，NEW-r10-panels-03）：`Number.prototype.toFixed` 一份实现，宿主（经 `hm_core::jsfmt`
 /// 重导出）与 `hm-ui` 共用，取代此前散在五个模块里的七份手写副本。
 pub mod jsfmt;
+
+/// cardId 集合前缀归一与多键互查（D-17 唯一实现，r15 从 `hm_core::card_id` 移来）：宿主经 `hm_core::card_id` 重导出，
+/// `hm-ui` 卡牌大图 meta 行直接调，取代它此前逐行平移的副本。
+pub mod card_id;

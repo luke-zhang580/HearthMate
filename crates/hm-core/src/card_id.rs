@@ -8,26 +8,16 @@
 //! | `groupIdSet`（`hs/handPools.ts` / `cards.ts` 各一份） | [`group_id_set`] |
 //!
 //! D-17 的唯一实现：别处不得再写 `replace(/^(CORE_|VAN_)/i, '')` 或自造多键查找。
+//!
+//! r15 起 [`strip_set_prefix`] / [`card_id_lookup_keys`] 定义在 [`hm_contract::card_id`]（纯函数、可编到 wasm32），
+//! 这里重导出，宿主全部调用点照旧走 `hm_core::card_id::…`；`hm-ui`（只依赖 hm-contract）直接调同一份，
+//! 不再自己平移。逐值用例在 hm-contract `card_id::tests`，本模块的两条同名用例留作「重导出仍是这一口径」的守卫。
 
 use std::sync::OnceLock;
 
 use regex::Regex;
 
-/// 剥去 `CORE_` / `VAN_` 集合前缀（大小写不敏感）。
-///
-/// TS 返回新串；Rust 返回入参的切片（零拷贝），调用方需要 `String` 时自行 `to_owned`。
-#[must_use]
-pub fn strip_set_prefix(card_id: &str) -> &str {
-    let bytes = card_id.as_bytes();
-    for prefix in ["CORE_", "VAN_"] {
-        let n = prefix.len();
-        // 按字节比较：前缀全是 ASCII，命中后 `n` 必然落在字符边界上，切片不会 panic。
-        if bytes.len() >= n && bytes[..n].eq_ignore_ascii_case(prefix.as_bytes()) {
-            return &card_id[n..];
-        }
-    }
-    card_id
-}
+pub use hm_contract::card_id::{card_id_lookup_keys, strip_set_prefix};
 
 /// 开局幸运币（后手判定）。
 ///
@@ -54,29 +44,6 @@ fn coin_re() -> &'static Regex {
     })
 }
 
-/// `CORE_` / `VAN_` 复刻与基础 id 的互查键：
-/// `[原 id, 剥前缀 id, CORE_+剥前缀, VAN_+剥前缀]`，去重保序。
-///
-/// 查表两端都用它建键 / 取键即可对上（解包键、云端表键与对局 id 前缀写法不一致）。
-#[must_use]
-pub fn card_id_lookup_keys(card_id: &str) -> Vec<String> {
-    if card_id.is_empty() {
-        return Vec::new();
-    }
-    let stripped = strip_set_prefix(card_id);
-    let mut keys = vec![card_id.to_owned()];
-    if stripped != card_id {
-        keys.push(stripped.to_owned());
-    }
-    for prefix in ["CORE_", "VAN_"] {
-        let alt = format!("{prefix}{stripped}");
-        if !keys.contains(&alt) {
-            keys.push(alt);
-        }
-    }
-    keys
-}
-
 /// 把一组 id 展成多键集合（每个 id 的 [`card_id_lookup_keys`] 求并，保序去重）。
 ///
 /// 手牌具名池（`hm_core::rules::hand_pools`）与卡库的 Firestone 分组判定共用（TD-03）。
@@ -93,6 +60,8 @@ pub fn group_id_set<S: AsRef<str>>(ids: &[S]) -> indexmap::IndexSet<String> {
 
 #[cfg(test)]
 mod tests {
+    // `strip_set_prefix` / `card_id_lookup_keys` 经 `super` 取的是重导出（r15 起定义在 hm-contract）：这两条锁的是
+    // 宿主路径 `hm_core::card_id::…` 仍指向同一口径；逐值向量在 hm-contract `card_id::tests`。
     use super::{card_id_lookup_keys, is_the_coin, strip_set_prefix};
 
     #[test]
