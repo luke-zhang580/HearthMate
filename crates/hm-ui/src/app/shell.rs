@@ -102,6 +102,9 @@ fn document() -> Option<web_sys::Document> {
 /// mouseout，大图会残留在新页上。
 fn activate(ctx: AppCtx, tab: Tab) {
     hide_card_zoom();
+    // 上一次深链在设置页临时露出的组到此为止（TS `activateTab` → `clearRevealedSettingFolds`；同页深链不重建设置页，
+    // 不收回会越积越多）；本次深链要露的在 `sync_active_section` 的 rAF 里重新露
+    crate::pages::settings::clear_revealed();
     ctx.tab.set(tab);
 }
 

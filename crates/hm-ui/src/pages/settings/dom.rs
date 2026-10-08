@@ -30,7 +30,18 @@ thread_local! {
     static NAV_LOCK: Cell<f64> = const { Cell::new(0.0) };
     /// 元数据回包前到达的深链锚点（行还没铺出来）
     static DEFERRED: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// 上一次过滤时的形态（普通 → 专家那一下摘掉深链露出的标记，TS `exitNormalLayout`）
+    static WAS_NORMAL: Cell<bool> = const { Cell::new(false) };
 }
+
+/// 深链临时露出的标记（TS `dataset.hmRevealed`）。
+const REVEALED_ATTR: &str = "data-hm-revealed";
+/// 打了露出标记的全部节点（TS `querySelectorAll('[data-hm-revealed]')`，全文档）。
+const REVEALED_SEL: &str = "[data-hm-revealed]";
+/// 普通形态下「另有 N 项在专家模式下」要数的组：藏着的折叠组，深链临时露出的那组已经可见、不算（TS `hiddenMatchCount`）。
+const HIDDEN_FOLDS_SEL: &str = "#tab-settings .settings-fold:not([data-hm-revealed])";
+/// 普通形态下保持露出的组（TS `enterNormalLayout` 只藏 `:not([data-hm-revealed])` 的组）。
+const REVEALED_FOLDS_SEL: &str = "#tab-settings .settings-fold[data-hm-revealed]";
 
 pub(super) fn document() -> Option<web_sys::Document> {
     web_sys::window()?.document()
@@ -119,6 +130,9 @@ fn unit_matches(unit: &Element, q: &str, new_only: bool, dict: &I18n) -> bool {
 
 /// 过滤一遍（TS `applySettingsFilter`）：专家形态逐组扫、没有命中的组整组收起、有命中的组展开；普通形态只扫平铺容器，
 /// 另数藏起来的组里还有多少条命中（深链临时露出的组不算），交给过滤脚注。
+///
+/// 形态刚切换时先照 TS `applyUiModeLayout` 处置深链露出的标记（R12-X3，见 [`reveal_upkeep`]）：设置页的过滤 Effect 订阅
+/// `normal`，每次切形态都会在 DOM 落定后的 rAF 里跑到这里。
 pub(super) fn apply_filter(env: SettingsCtx) {
     let (Some(q), Some(new_only), Some(normal)) = (
         env.query.try_get_untracked(),
@@ -130,6 +144,15 @@ pub(super) fn apply_filter(env: SettingsCtx) {
     let Some(doc) = document() else {
         return;
     };
+    let (drop_marks, reshow) = reveal_upkeep(WAS_NORMAL.replace(normal), normal);
+    if drop_marks {
+        unreveal(&doc, false);
+    }
+    if reshow {
+        for fold in select_all(doc.as_ref(), REVEALED_FOLDS_SEL) {
+            set_hidden(&fold, false);
+        }
+    }
     let dict = env.app.tr.now();
     let filtering = !q.is_empty() || new_only;
     let hosts = if normal {
@@ -159,18 +182,15 @@ pub(super) fn apply_filter(env: SettingsCtx) {
         }
     }
     let hidden: usize = if normal {
-        select_all(
-            doc.as_ref(),
-            "#tab-settings .settings-fold:not([data-hm-revealed])",
-        )
-        .iter()
-        .map(|fold| {
-            units(fold)
-                .iter()
-                .filter(|u| unit_matches(u, &q, new_only, &dict))
-                .count()
-        })
-        .sum()
+        select_all(doc.as_ref(), HIDDEN_FOLDS_SEL)
+            .iter()
+            .map(|fold| {
+                units(fold)
+                    .iter()
+                    .filter(|u| unit_matches(u, &q, new_only, &dict))
+                    .count()
+            })
+            .sum()
     } else {
         0
     };
@@ -182,6 +202,10 @@ pub(super) fn apply_filter(env: SettingsCtx) {
 /// 深链前就地露出锚点（TS `revealSettingAnchor`；壳在 `highlight_anchor` 之前调）：祖先链上的 `<details>` 展开；在设置页
 /// 范围内摘掉 `.hidden`（普通模式整组收起）并打 `data-hm-revealed`——不改 uiMode、不落盘，排障入口不必先懂「模式」。
 /// 设置页别处的 `.hidden` 各有理由，不碰。锚点不在（设置页首次打开、元数据还在路上）时记下，元数据到了重发一次深链。
+///
+/// 收回（R12-X3，与 TS 同时机）：壳的切页入口每次先调 [`clear_revealed`]（TS `activateTab` → `clearRevealedSettingFolds`，
+/// 含同页再点、同页深链），退出普通形态时在 [`apply_filter`] 里摘标（TS `exitNormalLayout`）；离开设置页整页卸载。
+/// 「查看」（TS `revealExpertActive`）连露几行、不先收回，同 TS。
 pub(crate) fn reveal_anchor(anchor: &str) -> bool {
     let Some(doc) = document() else {
         return false;
@@ -199,7 +223,7 @@ pub(crate) fn reveal_anchor(anchor: &str) -> bool {
             details.set_open(true);
         }
         if in_settings && p.class_list().contains("hidden") {
-            let _marked = p.set_attribute("data-hm-revealed", "1");
+            let _marked = p.set_attribute(REVEALED_ATTR, "1");
             set_hidden(&p, false);
         }
         if p.id() == "tab-settings" {
@@ -208,6 +232,36 @@ pub(crate) fn reveal_anchor(anchor: &str) -> bool {
         node = p.parent_element();
     }
     true
+}
+
+/// 收回上一次深链临时露出的节点（TS `clearRevealedSettingFolds`）：壳的切页入口 `activate` 每次都先调（导航点击、深链，
+/// 含同页再点 / 同页深链），本次深链要露的在页签上屏后的 rAF 里重新露。摘标；仍是普通形态（平铺容器 `#settings-normal`
+/// 只在普通形态渲染）时藏回去——折叠组的 `class:hidden` 记着的正是「藏」，这里把 [`reveal_anchor`] 命令式摘掉的补回。
+/// 不在设置页时文档里没有标记，空转。
+pub(crate) fn clear_revealed() {
+    if let Some(doc) = document() {
+        let normal = doc.get_element_by_id("settings-normal").is_some();
+        unreveal(&doc, normal);
+    }
+}
+
+/// 摘掉全部深链露出标记；`rehide` 时把节点藏回去（TS `setHidden(el, true)`）。
+fn unreveal(doc: &web_sys::Document, rehide: bool) {
+    for el in select_all(doc.as_ref(), REVEALED_SEL) {
+        let _removed = el.remove_attribute(REVEALED_ATTR);
+        if rehide {
+            set_hidden(&el, true);
+        }
+    }
+}
+
+/// 过滤时（形态可能刚变）对深链露出标记的处置，返回（摘掉全部标记, 让打了标的折叠组露出）——TS `applyUiModeLayout`：
+/// - 普通 → 专家：`exitNormalLayout` 摘掉全部标记（专家形态折叠组本来都露着；留着会让下次切回普通时那一组被
+///   `class:hidden` 藏回去、却又不算进「另有 N 项」）；
+/// - 普通形态下：`enterNormalLayout` 只藏 `:not([data-hm-revealed])` 的组；这里的 `class:hidden` 一切到普通就整组都藏，
+///   对打了标的组补一次露出（平时它们本来就露着，空转）。
+fn reveal_upkeep(was_normal: bool, normal: bool) -> (bool, bool) {
+    (was_normal && !normal, normal)
 }
 
 /// 取走延后的深链锚点。

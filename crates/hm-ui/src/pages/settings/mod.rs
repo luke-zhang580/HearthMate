@@ -48,8 +48,8 @@ use crate::feedback::{self, ToastKind};
 use crate::pages::status_page::{http_overlay_url, masked_http_overlay_url, report_refused};
 use crate::pages::{icon, note, NoteTone};
 
-// 深链露出（壳在 `highlight_anchor` 之前调，TS `revealSettingAnchor`）
-pub(crate) use dom::reveal_anchor;
+// 深链露出（壳在 `highlight_anchor` 之前调，TS `revealSettingAnchor`）与收回（壳的切页入口调，TS `clearRevealedSettingFolds`）
+pub(crate) use dom::{clear_revealed, reveal_anchor};
 
 /// 一份设置的 JSON 映射（`AppSettings` 的线上形状，camelCase 键）：依赖规则 / 档位等纯函数按键名取值。
 pub(crate) type SettingsMap = Arc<Map<String, Value>>;
