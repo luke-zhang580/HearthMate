@@ -534,4 +534,38 @@ mod tests {
         assert_eq!(alert_state(StatusTone::Ok), "ok");
         assert_eq!(alert_icon(StatusTone::Info), "i-info-f");
     }
+
+    /// overlayR5Units「IR-F-12：告警行正文不再按 12 个 UTF-16 单元硬截，截断交给 CSS 按宽度省略」的逻辑半边
+    /// （r15-test-ledger G36；`.alert-line` / `.txt` 的 nowrap + ellipsis + min-width:0 那半边是 CSS 源码锁，交
+    /// r15-css-locks）：英文三条长告警整句进 `.txt`，tip 是全部文案。
+    #[test]
+    fn alert_text_is_never_hard_truncated() {
+        let en: HashMap<String, String> =
+            serde_json::from_str(include_str!("../../../../../locales/en-US.json")).expect("字典");
+        for key in [
+            "overlay.logIngest",
+            "overlay.localUnresolved",
+            "overlay.deckModelTainted",
+        ] {
+            let text = en.get(key).expect("英文字典缺键").clone();
+            assert!(
+                text.chars().count() > 12,
+                "{key} 不超过 12 个字符，用例不作数"
+            );
+            let v = alert_view(None, &[(StatusTone::Err, text.clone())]);
+            assert_eq!(v.text, text, "{key} 被截断了");
+            assert_eq!(v.tip.as_deref(), Some(text.as_str()));
+        }
+        // 中文同理（宿主已按紧要度排好序，最紧要的一条整句进 `.txt`）
+        let zh = "本地玩家尚未识别，本局视图可能为空或不可靠".to_owned();
+        let v = alert_view(
+            None,
+            &[
+                (StatusTone::Err, zh.clone()),
+                (StatusTone::Warn, "追赶丢了事件".to_owned()),
+            ],
+        );
+        assert_eq!(v.text, zh);
+        assert_eq!(v.more, "+1");
+    }
 }

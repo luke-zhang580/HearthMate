@@ -577,4 +577,53 @@ mod tests {
         assert!(plan.reset);
         assert_eq!(plan.expand, [OverlayFoldKey::Secrets], "手牌豁免");
     }
+
+    /* ── r15-test-ledger：删悬浮层 TS 前补齐（docs/rust/ts-test-ledger.md G11 / G12） ── */
+
+    /// overlayPanelsIrDom「UI-07：面板实际不透明度低于 .7 时窗壳打 data-halo，浅色预设按钳制后的值判」（G11）：
+    /// 钳制本身由 hm-contract `tests/skin.rs` 的 `panel_alpha_clamp_and_literal_css_floor` /
+    /// `skin_frame_vm_matches_the_injector` 锁；这里把「钳制 → 判光晕」两段接起来，并锁住 `data-halo` 读的是
+    /// 本窗口皮肤 VM 里钳过的 `panel_alpha`，而不是设置里的原值。
+    #[test]
+    fn halo_follows_the_clamped_light_alpha() {
+        use hm_contract::skin::{clamp_panel_alpha, SkinTone};
+        let ivory = clamp_panel_alpha(0.4, "ivory", SkinTone::Light);
+        assert!((0.55..0.7).contains(&ivory), "象牙浅色钳制后 {ivory}");
+        assert!(halo_on(Some(ivory), false), "设置 .4、实际 .55：照样要光晕");
+        assert!(halo_on(Some(0.55), false));
+        assert!(!halo_on(Some(0.7), false), ".7 起不需要光晕");
+        assert!(!halo_on(Some(0.94), false));
+
+        let src = include_str!("phase.rs");
+        let halo = src
+            .split("\"data-halo\",")
+            .nth(1)
+            .and_then(|b| b.split("root_attr(").next())
+            .unwrap_or_default();
+        assert!(halo.contains("overlay_vm(f, light).panel_alpha"), "{halo}");
+        assert!(halo.contains("halo_on(alpha, solo)"), "{halo}");
+    }
+
+    /// overlayR5Dom「IR-F-15：窗壳每帧注入 --overlay-font-scale」（G12）：注入值是「字号」的 JS 数字写法（1.15 / 0.9 /
+    /// 缺省 1，坏值按 1）；面板行内字号与它同源（13 × 1.15 → 15 px，`geometry::overlay_font_px`）。
+    #[test]
+    fn font_scale_var_writes_js_numbers() {
+        assert_eq!(js_num(font_scale_var(1.15)), "1.15");
+        assert_eq!(js_num(font_scale_var(0.9)), "0.9");
+        assert_eq!(js_num(font_scale_var(1.0)), "1");
+        assert_eq!(js_num(font_scale_var(f64::NAN)), "1");
+        let px = super::super::geometry::overlay_font_px(1.15, 13.0);
+        assert!((px - 15.0).abs() < 1e-9, "{px}");
+
+        let src = include_str!("phase.rs");
+        let var = src
+            .split("\"--overlay-font-scale\",")
+            .nth(1)
+            .and_then(|b| b.split("root_var(").next())
+            .unwrap_or_default();
+        assert!(
+            var.contains("font_scale_var(s.overlay_font_scale)"),
+            "{var}"
+        );
+    }
 }

@@ -515,4 +515,57 @@ mod tests {
         }
         assert_eq!(TIP_SELECTOR.matches('[').count(), 4);
     }
+
+    /// 源码锁（cardRowTipDom「卡名 tip：没截断不出（原生 title 也暂摘），截断了才出完整卡名」，r15-test-ledger G27）：
+    /// - 卡牌行卡名 `.name` 同时挂 `data-tip`、`title`、`data-tip-overflow`（`CardRow` 与悬浮层自绘的四种卡名行同写法）；
+    /// - `show_for` 遇 `data-tip-overflow` 且内容没溢出（`scrollWidth <= clientWidth`）时只摘原生 `title`、不亮 `#hm-tip`，
+    ///   要出 tip 的那支同样摘 `title`；
+    /// - `hide_tip` 把暂存的 `title` 装回锚点（锚点在 `show_for` 之前已登记，两支都装得回）。
+    ///
+    /// 量宽是 DOM 行为，长名 / 短名两行的悬停实测交 D2 探针（ts-test-ledger.md §3.3）。
+    #[test]
+    fn name_tip_only_when_truncated_and_title_is_stashed() {
+        for (file, src) in [
+            (
+                "components/card_row.rs",
+                include_str!("../components/card_row.rs"),
+            ),
+            ("opp/hand.rs", include_str!("opp/hand.rs")),
+            ("hud/mod.rs", include_str!("hud/mod.rs")),
+            ("bg/pool.rs", include_str!("bg/pool.rs")),
+            ("arena/list.rs", include_str!("arena/list.rs")),
+        ] {
+            let ok = src.lines().any(|l| {
+                l.contains("<div class=\"name\"")
+                    && l.contains("data-tip=")
+                    && l.contains("title=")
+                    && l.contains("data-tip-overflow")
+            });
+            assert!(ok, "{file}：卡名缺 data-tip / title / data-tip-overflow");
+        }
+        let me = include_str!("tip.rs");
+        let body = |head: &str| -> &'static str {
+            me.split(head)
+                .nth(1)
+                .and_then(|b| b.split("\n}\n").next())
+                .unwrap_or_default()
+        };
+        let truncated = body("fn hidden_unless_truncated(target: &web_sys::Element) -> bool {");
+        assert!(
+            truncated.contains("has_attribute(\"data-tip-overflow\")")
+                && truncated.contains("scroll_width() <= target.client_width()"),
+            "{truncated}"
+        );
+        let show = body("fn show_for(target: &web_sys::Element) {");
+        let (hidden, shown) = show.split_once("el.set_hidden(false);").unwrap_or_default();
+        assert!(
+            hidden.contains("hidden_unless_truncated(target)")
+                && hidden.contains("stash_native_title(target);")
+                && hidden.contains("return;"),
+            "{hidden}"
+        );
+        assert!(shown.contains("stash_native_title(target)"), "{shown}");
+        let hide = body("pub(crate) fn hide_tip() {");
+        assert!(hide.contains("set_attribute(\"title\", &title)"), "{hide}");
+    }
 }

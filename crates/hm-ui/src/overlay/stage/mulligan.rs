@@ -495,4 +495,35 @@ mod tests {
         assert!(view.contains("<For"), "{view}");
         assert!(!src.contains(concat!("(0..count.get()).map(", "|i| mull_cell")));
     }
+
+    /// overlayHandHighlightDom「调度舞台：贴牌评分块带 data-card-id，才能成为协同高亮的悬停落点」（r15-test-ledger
+    /// G23）：每格的 `card_id` 取自宿主那张牌；格根 `<section>` 的开标签上挂 `data-card-id`，评分块
+    /// `.mulligan-card-stats` 在格根里面（`closest('[data-card-id]')` 找得到）。悬停容器表登记
+    /// `#mulligan-options` → `.mulligan-card-stats` 由 `geometry::tests::d1_02_hover_containers_hit_blocks_are_in_the_whitelist` 锁。
+    #[test]
+    fn widget_root_carries_card_id_around_the_stats() {
+        let tr = tr_zh();
+        let ids: Vec<String> = three_cells()
+            .iter()
+            .map(|c| cell_data(tr, "zh-CN", c, true).card_id)
+            .collect();
+        assert_eq!(ids, ["CS2_029", "CS2_033", "LOOT_062"]);
+
+        let src = include_str!("mulligan.rs");
+        let body = src
+            .split("fn cell_view(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        let open = body.find("<section").expect("格根是 <section>");
+        let tag_end = body[open..]
+            .find('>')
+            .map(|i| open + i)
+            .expect("格根开标签收尾");
+        let open_tag = &body[open..tag_end];
+        assert!(open_tag.contains("data-card-id=c.card_id"), "{open_tag}");
+        let stats = body.find("class=\"mulligan-card-stats\"").expect("评分块");
+        let close = body.rfind("</section>").expect("格根收尾");
+        assert!(tag_end < stats && stats < close, "评分块不在格根里");
+    }
 }

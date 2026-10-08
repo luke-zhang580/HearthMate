@@ -604,4 +604,67 @@ mod tests {
         assert_eq!(elapsed_class(TimerTone::Rope), "turn-elapsed rope");
         assert_eq!(progress_class(TimerTone::Warn), "turn-progress warn");
     }
+
+    /* ── r15-test-ledger：删悬浮层 TS 前补齐的逐点向量（docs/rust/ts-test-ledger.md G01 / G08 / G18） ── */
+
+    /// overlayCounters「回合计时预算：75 秒拉绳、最后 20 秒预警、进度封顶」逐点（G01：上面
+    /// `timer_tone_progress_and_tick_alignment` 只取了 10 / 55 / 75，这里补 54.9 / 74.9 两个边界与 -5 / NaN）。
+    #[test]
+    fn budget_tone_and_progress_boundaries_match_ts() {
+        assert!(near(TURN_BUDGET_SEC, 75.0));
+        assert_eq!(turn_timer_tone(0.0), TimerTone::Ok);
+        assert_eq!(turn_timer_tone(54.9), TimerTone::Ok);
+        assert_eq!(turn_timer_tone(55.0), TimerTone::Warn);
+        assert_eq!(turn_timer_tone(74.9), TimerTone::Warn);
+        assert_eq!(turn_timer_tone(75.0), TimerTone::Rope);
+        assert!(near(turn_progress_pct(-5.0), 0.0));
+        assert!(near(turn_progress_pct(f64::NAN), 0.0));
+        assert!(near(turn_progress_pct(37.5), 50.0));
+        assert!(near(turn_progress_pct(200.0), 100.0));
+    }
+
+    /// overlayFp「turnTickDelayMs：对齐 startedAt 的整秒边界；跨秒瞬间恰好翻转」原样的向量（G08）：真实量级的起点、
+    /// 差 1 ms 到边界、起点 0 与缺省同为墙钟整秒、时钟回拨落在 (0, 1000]、逐跳累加 5 跳不漂移。
+    #[test]
+    fn tick_delay_matches_ts_vectors_and_never_drifts() {
+        let start: i64 = 1_700_000_000_123;
+        let s = 1_700_000_000_123.0_f64;
+        assert!(near(turn_tick_delay_ms(s + 400.0, Some(start)), 600.0));
+        assert!(near(turn_tick_delay_ms(s + 3000.0, Some(start)), 1000.0));
+        assert!(near(turn_tick_delay_ms(s + 999.0, Some(start)), 1.0));
+        assert!(near(turn_tick_delay_ms(1_000_250.0, None), 750.0));
+        assert!(near(turn_tick_delay_ms(1_000_250.0, Some(0)), 750.0));
+        let back = turn_tick_delay_ms(s - 300.0, Some(start));
+        assert!(back > 0.0 && back <= 1000.0, "{back}");
+        let mut now = s + 1.0;
+        for _ in 0..5 {
+            now += turn_tick_delay_ms(now, Some(start));
+            assert!(near((now - s) % 1000.0, 0.0), "{now}");
+        }
+    }
+
+    /// overlayFp「turnTimerShouldRun：局外 / 关计时 / 无起点都停，其余活」（G18）：hm-ui 没有同名纯函数，秒表组件
+    /// `TurnClock` 只在 `TurnModel.clock` 为真时挂上（`TurnLine` 的 `clock_on`），定时器随组件卸载清掉；这里按 TS 的
+    /// 六个向量锁 `turn_model` 的 `clock` 位。
+    #[test]
+    fn clock_gate_ports_turn_timer_should_run() {
+        let tr = Tr::default();
+        let game = |in_game: bool, turn_at: Option<i64>, match_at: Option<i64>| GameVM {
+            in_game,
+            turn_started_at: turn_at,
+            match_started_at: match_at,
+            ..GameVM::default()
+        };
+        let clock =
+            |g: &GameVM, show_timer: bool| turn_model(tr, "zh-CN", g, None, show_timer).clock;
+        assert!(clock(&game(true, Some(5), None), true));
+        assert!(clock(&game(true, None, Some(5)), true));
+        assert!(!clock(&game(false, Some(5), None), true), "局外");
+        assert!(!clock(&game(true, Some(5), None), false), "关计时");
+        assert!(!clock(&game(true, None, None), true), "无起点");
+        assert!(
+            !clock(&game(true, Some(0), None), true),
+            "起点 0 与缺省同为没有（JS 真值）"
+        );
+    }
 }

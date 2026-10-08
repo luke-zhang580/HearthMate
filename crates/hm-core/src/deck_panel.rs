@@ -2047,4 +2047,70 @@ mod tests {
         let twice = attached(once.clone(), settings);
         assert_eq!(once, twice);
     }
+
+    /* ── r15-test-ledger：删悬浮层 TS 前补齐（docs/rust/ts-test-ledger.md G14 ③ / G17） ── */
+
+    /// overlayR5Dom「IR-G1c-04」③：构筑卡组的胜率样本不可信（`wrReliable: false`）时，胜率行接「样本少」，样本数照带
+    /// （`meta_notes_cover_sample_and_cloud_slices` 锁了 ① ② 两支、`overlay_stage` 锁了 ④ 留牌格，这一支此前没有用例）。
+    #[test]
+    fn unreliable_wr_line_marks_low_sample() {
+        let stats = json!({
+            "A": { "wr": 60, "wrN": 12, "wrReliable": false },
+            "B": { "wr": 55.5, "wrN": 1200, "wrReliable": true },
+        });
+        let meta = MetaTables {
+            stats: Some(&stats),
+            ..MetaTables::default()
+        };
+        let mut s = state_with(deck_of(vec![card("A", 1), card("B", 1)]));
+        attach_deck_panel(&mut s, odds_on(), &meta);
+        assert_eq!(
+            line_of(&s, 0),
+            Some(("胜率 60% · 样本少".to_string(), None, Some(12)))
+        );
+        assert_eq!(
+            line_of(&s, 1),
+            Some(("胜率 55.5%".to_string(), None, Some(1200))),
+            "可信样本不挂「样本少」"
+        );
+    }
+
+    /// overlayCounters「DECK_KNOWN_SOURCE_I18N：DeckKnownCardVM.source 五个取值一个不缺」（G17）：`decorate_known` 的
+    /// `match` 对枚举穷尽（少一支编不过），这里再锁线上字面量全集，以及每个取值都落到 `overlay.deckKnown.<字面量>`。
+    #[test]
+    fn deck_known_source_covers_five_wire_literals() {
+        let all = [
+            DeckKnownSource::Reveal,
+            DeckKnownSource::Joust,
+            DeckKnownSource::Copied,
+            DeckKnownSource::ShuffledByMe,
+            DeckKnownSource::Dredge,
+        ];
+        let mut wire: Vec<String> = Vec::new();
+        for source in all {
+            let lit = serde_json::to_value(source)
+                .expect("序列化")
+                .as_str()
+                .expect("字符串字面量")
+                .to_string();
+            let mut c = DeckKnownCardVM {
+                source,
+                ..DeckKnownCardVM::default()
+            };
+            decorate_known(&mut c);
+            // 不写成 `format!` 拼键：i18n-audit 会把测试里的 `format!("前缀.{…}")` 也当成未登记的动态键族
+            let key = c.source_text.and_then(|t| t.key).unwrap_or_default();
+            assert_eq!(
+                key.strip_prefix("overlay.deckKnown."),
+                Some(lit.as_str()),
+                "{lit}"
+            );
+            wire.push(lit);
+        }
+        wire.sort();
+        assert_eq!(
+            wire,
+            ["copied", "dredge", "joust", "reveal", "shuffledByMe"]
+        );
+    }
 }

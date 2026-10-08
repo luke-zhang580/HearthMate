@@ -461,4 +461,36 @@ mod tests {
         assert_eq!(scene_text(tr, ""), "");
         assert_eq!(scene_text(tr_with(&[]), "BACON"), "Unknown scene (BACON)");
     }
+
+    /// overlayEntryDom「教练行（F2-02）：热键说成『显示 / 隐藏整个悬浮层』并带实际按键，不再说锁定 / 解锁」
+    /// （r15-test-ledger G19）：用真字典（`locales/zh-CN.json`）跑一遍，插值与留空两支都看；锁定提示与锁定 toast
+    /// 同样不得再说「按 Alt+H 解锁」。按键取自 `settings.hotkeyToggleOverlay`（`WaitingCard` 里 trim 后传入）。
+    #[test]
+    fn coach_line_names_the_toggle_overlay_hotkey_with_real_dict() {
+        let tr = crate::overlay::hud::test_util::zh();
+        let m = waiting_model(tr, OverlayPhase::Waiting, &inputs("HUB", "Ctrl+Shift+H"));
+        assert_eq!(m.coach.len(), 3);
+        assert_eq!(
+            m.coach[2],
+            tr.fmt("waiting.coach3", &[("hotkey", "Ctrl+Shift+H")])
+        );
+        assert!(m.coach[2].contains("Ctrl+Shift+H"), "{}", m.coach[2]);
+        assert!(m.coach[2].contains("整个悬浮层"), "{}", m.coach[2]);
+        for line in &m.coach {
+            assert!(
+                !line.contains("锁定或解锁") && !line.contains("按 Alt+H 锁定"),
+                "教练行仍把热键说成锁定键：{line}"
+            );
+        }
+        let none = waiting_model(tr, OverlayPhase::Waiting, &inputs("HUB", ""));
+        assert_eq!(none.coach[2], tr.get("waiting.coach3.noHotkey"));
+        assert!(!none.coach[2].contains("{hotkey}"), "{}", none.coach[2]);
+        for key in ["tools.lockHint", "tools.lockedToast"] {
+            let text = tr.get(key);
+            assert!(
+                !text.contains("Alt+H") && !text.contains("热键解锁"),
+                "{key} 仍说热键能解锁：{text}"
+            );
+        }
+    }
 }
