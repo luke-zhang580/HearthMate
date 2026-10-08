@@ -1119,9 +1119,11 @@ impl FrameChannels {
                 continue;
             };
             let full = encode_stream_message(kind, &e.payload);
+            // 只编有订阅的受众那几份（r14-frame-keys：主窗投影那份在 TS 主窗回退 / 没有 hm-ui 主窗时没人收）
             let views: Vec<(FrameAudience, Vec<u8>)> = e
                 .views
                 .iter()
+                .filter(|(audience, _)| self.subs.iter().any(|s| s.audience == *audience))
                 .map(|(audience, payload)| (*audience, encode_stream_message(kind, payload)))
                 .collect();
             match &e.target {
