@@ -20,11 +20,10 @@
       "step": 25000,
       "margin": 10000,
       "last": {
-        "gz": 1124778,
-        "raw": 2807552,
+        "gz": 1115444,
+        "raw": 2780595,
         "date": "2026-10-08",
-        "commit": "3b9a5fbd",
-        "note": "编排者 ui-gate（int13g 直调 trunk，未做路径映射）；首次经 build:ui 映射构建放行后用 --update 刷新"
+        "commit": "c87c334d"
       }
     },
     "overlay": {
@@ -44,11 +43,10 @@
       "step": 10000,
       "margin": 5000,
       "last": {
-        "gz": 142089,
-        "raw": 340970,
+        "gz": 143389,
+        "raw": 343424,
         "date": "2026-10-08",
-        "commit": "3b9a5fbd",
-        "note": "编排者 ui-gate（int13g 直调 trunk，未做路径映射）；首次经 build:ui 映射构建放行后用 --update 刷新"
+        "commit": "c87c334d"
       }
     }
   },
