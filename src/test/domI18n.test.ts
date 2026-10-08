@@ -267,4 +267,3 @@ test('icons.svg：symbol id 唯一，且覆盖规范 §2.4 的 68 枚清单', ()
   ])
     assert.ok(new Set(ids).has(id), `icons.svg 缺 §2.4 清单里的 ${id}`);
 });
-
