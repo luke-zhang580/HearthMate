@@ -2684,7 +2684,7 @@ mod tests {
         let ok = sanitize_settings_patch(&json!({ "overlayEngine": "wasm" }));
         assert_eq!(ok.get("overlayEngine"), Some(&json!("wasm")));
         for bad in [json!("electron"), json!(""), json!(1), json!(null)] {
-            let out = sanitize_settings_patch(&json!({ "overlayEngine": bad }));
+            let out = sanitize_settings_patch(&json!({ "overlayEngine": bad.clone() }));
             assert!(!out.contains_key("overlayEngine"), "{bad} 不该过净化");
         }
 
