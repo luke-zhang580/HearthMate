@@ -81,6 +81,12 @@ web-sys = { version = "=0.3.105", features = [
   "Performance",
   "Response",
   "Window",
+  # 悬浮层命中矩形上报（w4-frame `overlay/hit.rs`，TS tauri/api.ts createIgnoreReporter）：观察 <html> 子树的
+  # class / style / hidden / data-locked 与增删节点，变了才重采矩形（不每帧强制布局）；NodeList = querySelectorAll
+  "MutationObserver",
+  "MutationObserverInit",
+  "MutationRecord",
+  "NodeList",
 ] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
