@@ -184,8 +184,11 @@ pub(crate) fn parse_config(text: &str) -> crate::Result<Vec<Suite>> {
         let cargo = item
             .get("cargo")
             .and_then(Value::as_array)
-            .map(|a| a.iter().map(|v| v.as_str().map(String::from)).collect())
-            .and_then(|v: Option<Vec<String>>| v)
+            .and_then(|a| {
+                a.iter()
+                    .map(|v| v.as_str().map(String::from))
+                    .collect::<Option<Vec<String>>>()
+            })
             .ok_or_else(|| format!("{FLOOR_FILE}：{ctx} 的 cargo 不是字符串数组"))?;
         let measured = item
             .get("measured")
