@@ -17,6 +17,16 @@
  *      白白扩大 Electron 侧的攻击面；
  *   ② 校验装配后每个相对 import 都能在 `dist/tauri` 内落到文件——这正是本脚本要防的那类
  *      404，静默漏拷会在运行期变成一屏空白，必须在构建期红。
+ *
+ * r13 w3-switch：主窗切到 WASM（hm-ui）后，tauri.conf.json 主窗 url = `index.html` 时再把 hm-ui 的 trunk 产物
+ * （`crates/hm-ui/dist`，先跑 `npm run build:ui`）装配到 `dist/tauri` **根**（`Trunk.toml` 的 `public_url = "/"`），
+ * 与 TS 的 `renderer/`、`shared/` 并存：
+ *   - 悬浮层 / 独立面板本波仍是 TS（`renderer/overlay.html`）；hm-ui 产物里的悬浮层 PoC（`overlay.html`、
+ *     `hm-ui-overlay*`）与 `fixtures/` / `samples/` / `locales/` 按 `HM_UI_SKIP` 排除（parity P1-③）；
+ *   - hm-ui 主窗页同样过 {@link stageHtml}（源码 meta 已带 `'wasm-unsafe-eval'`），装配后的 CSP 必须与
+ *     tauri.conf.json 的 `app.security.csp` **逐字相同**，否则构建红（页面 meta 与宿主响应头取交集，parity P1-②）；
+ *   - 主窗页的引导脚本 / 胶水 JS / wasm / 预载与运行期必需文件（样式表、图标、内置纹理）逐个核对在位。
+ * 主窗 url 是 TS 主窗（回退）时不装配 hm-ui，产物与切换前相同（scripts/lib/mainWindow.mjs）。
  */
 import {
   copyFileSync,
@@ -32,6 +42,15 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { forbiddenBundlePaths } from './lib/bundleGuard.mjs';
+import {
+  HM_UI_DIST,
+  MAIN_PAGES,
+  hmUiPageProblems,
+  hmUiStagePlan,
+  mainBuildOf,
+  mainWindowUrl,
+  readTauriConf,
+} from './lib/mainWindow.mjs';
 
 const projectRoot = fileURLToPath(new URL('..', import.meta.url));
 
@@ -142,7 +161,8 @@ const walk = (dir, acc = []) => {
 
 /** 共享层只拷运行时要用的 ESM 产物；声明件与增量构建缓存不进前端资产。 */
 const SHARED_SKIP = ['.d.ts', '.tsbuildinfo', '.map'];
-const HOST_FILES = ['renderer/index.html', 'renderer/overlay.html'];
+/** 入口 HTML：最后覆盖（见 {@link publishStage}）；根 `index.html` 是 WASM 主窗页，只在主窗是 WASM 时有。 */
+const HOST_FILES = ['renderer/index.html', 'renderer/overlay.html', MAIN_PAGES.wasm];
 
 /**
  * 把已完整自检的临时树发布到 live stage。
@@ -166,11 +186,93 @@ export function publishStage(nextRoot, stageRoot) {
     if (!expected.has(path.relative(stageRoot, file))) rmSync(file, { force: true });
   }
   for (const rel of HOST_FILES) {
-    copyFileSync(path.join(nextRoot, rel), path.join(stageRoot, rel));
+    const from = path.join(nextRoot, rel);
+    if (existsSync(from)) copyFileSync(from, path.join(stageRoot, rel));
+  }
+}
+
+/**
+ * 把 hm-ui 产物装配进旁路树根（主窗是 WASM 时由 {@link main} 调；单测直接调）。
+ *
+ * 按 `HM_UI_SKIP` 排除不进包的路径，其余原样拷贝；主窗页过 {@link stageHtml} 后整体自检（`hmUiPageProblems`）。
+ * `expectCsp` 给了就要求装配后的主窗页 CSP 与它逐字相同（生产路径传 tauri.conf.json 的 csp）。
+ * 返回 `{ staged, skipped }`（文件数）。
+ */
+export function stageHmUi(distDir, nextRoot, { expectCsp } = {}) {
+  if (!existsSync(path.join(distDir, MAIN_PAGES.wasm))) {
+    throw new Error(
+      `缺少 ${path.join(distDir, MAIN_PAGES.wasm)}——主窗是 WASM（tauri.conf.json 主窗 url = ` +
+        `${MAIN_PAGES.wasm}），先跑 npm run build:ui`,
+    );
+  }
+  const plan = hmUiStagePlan(walk(distDir).map((f) => path.relative(distDir, f)));
+  const clash = plan.keep.filter((rel) => /^(renderer|shared)(\/|$)/.test(rel));
+  if (clash.length) {
+    throw new Error(`hm-ui 产物与 TS 树同名（会互相覆盖）:\n  ${clash.join('\n  ')}`);
+  }
+  for (const rel of plan.keep) {
+    const to = path.join(nextRoot, rel);
+    mkdirSync(path.dirname(to), { recursive: true });
+    copyFileSync(path.join(distDir, rel), to);
+  }
+  const index = path.join(nextRoot, MAIN_PAGES.wasm);
+  const html = stageHtml(readFileSync(index, 'utf8'));
+  writeFileSync(index, html, 'utf8');
+  const problems = hmUiPageProblems({
+    html,
+    exists: (rel) => existsSync(path.join(nextRoot, rel)),
+    expectCsp,
+  });
+  if (problems.length) {
+    throw new Error(`hm-ui 主窗装配自检失败（${MAIN_PAGES.wasm}）:\n  ${problems.join('\n  ')}`);
+  }
+  return { staged: plan.keep.length, skipped: plan.skip.length };
+}
+
+/** 目录树里最新的修改时间（毫秒）；目录不存在为 0。 */
+function newestMtime(dir) {
+  let newest = 0;
+  for (const file of walk(dir)) newest = Math.max(newest, statSync(file).mtimeMs);
+  return newest;
+}
+
+/**
+ * hm-ui 源比产物新时告警（不拦）：改了 hm-ui / 契约 / 共用样式却没重跑 `npm run build:ui`，装配进去的是旧主窗。
+ * trunk 每次构建最后才写主窗页，它的修改时间即「上次构建」。
+ */
+function warnIfHmUiStale(distDir) {
+  const built = existsSync(path.join(distDir, MAIN_PAGES.wasm))
+    ? statSync(path.join(distDir, MAIN_PAGES.wasm)).mtimeMs
+    : 0;
+  const sources = [
+    'crates/hm-ui/src',
+    'crates/hm-ui/index.html',
+    'crates/hm-ui/boot.js',
+    'crates/hm-ui/Trunk.toml',
+    'crates/hm-ui/Cargo.toml',
+    'crates/hm-contract/src',
+    'src/renderer/styles',
+    'src/renderer/assets',
+    'src/renderer/icons.svg',
+  ];
+  const stale = sources.filter((rel) => {
+    const abs = path.join(projectRoot, rel);
+    if (!existsSync(abs)) return false;
+    const t = statSync(abs).isDirectory() ? newestMtime(abs) : statSync(abs).mtimeMs;
+    return t > built;
+  });
+  if (stale.length) {
+    console.warn(
+      `[stage] ${HM_UI_DIST} 比这些源旧：${stale.join('、')}——装配进去的是上次构建的主窗，` +
+        '要最新的先跑 npm run build:ui',
+    );
   }
 }
 
 function main() {
+  // 主窗开关（tauri.conf.json 主窗 url）：WASM 时装配 hm-ui，TS 时与切换前相同
+  const conf = readTauriConf(projectRoot);
+  const build = mainBuildOf(mainWindowUrl(conf));
   const stageRoot = path.join(projectRoot, STAGE_DIR);
   const nextRoot = path.join(projectRoot, 'dist', `.tauri-next-${process.pid}`);
   const rendererSrc = path.join(projectRoot, 'dist', 'renderer');
@@ -196,9 +298,14 @@ function main() {
     writeFileSync(file, stageHtml(readFileSync(file, 'utf8')), 'utf8');
   }
 
-  // 装配后自检：每个相对 import 都要能在 dist/tauri 内落到文件（本脚本存在的理由）
+  // 装配后自检：每个相对 import 都要能在 dist/tauri 内落到文件（本脚本存在的理由）。只扫 TS 两棵树：
+  // hm-ui 的胶水 JS / 引导脚本另由 stageHmUi 按入口引用核对
   const missing = [];
-  for (const file of walk(nextRoot).filter((f) => f.endsWith('.js'))) {
+  const tsTrees = [
+    ...walk(path.join(nextRoot, 'renderer')),
+    ...walk(path.join(nextRoot, 'shared')),
+  ];
+  for (const file of tsTrees.filter((f) => f.endsWith('.js'))) {
     const code = readFileSync(file, 'utf8');
     for (const m of code.matchAll(
       /(?:^|[\s;(])(?:import|export)\b[^'"]*?from\s*['"](\.[^'"]+)['"]/g,
@@ -215,6 +322,18 @@ function main() {
     );
   }
 
+  // WASM 主窗（r13 w3-switch）：hm-ui 产物装配到根；装配后的 CSP 必须与宿主 CSP 逐字相同
+  let hmUi = null;
+  if (build === 'wasm') {
+    const distDir = path.join(projectRoot, HM_UI_DIST);
+    const hostCsp = conf.app?.security?.csp;
+    if (typeof hostCsp !== 'string') {
+      throw new Error('tauri.conf.json 缺 app.security.csp（WASM 主窗页的 CSP 要与它逐字相同）');
+    }
+    warnIfHmUiStale(distDir);
+    hmUi = stageHmUi(distDir, nextRoot, { expectCsp: hostCsp });
+  }
+
   // 禁止进包（IR2-H-16）：frontendDist 整棵进安装包，测试夹具 / 测试文件 / sourcemap 混进来要在构建期红
   const forbidden = forbiddenBundlePaths(
     walk(nextRoot).map((f) => path.relative(nextRoot, f).replaceAll('\\', '/')),
@@ -226,7 +345,10 @@ function main() {
   publishStage(nextRoot, stageRoot);
   rmSync(nextRoot, { recursive: true, force: true });
   const files = walk(stageRoot).length;
-  console.log(`tauri frontend staged: ${STAGE_DIR} (${files} files)`);
+  const detail = hmUi
+    ? `；主窗 WASM：hm-ui 装配 ${hmUi.staged} 个、排除 ${hmUi.skipped} 个`
+    : `；主窗 TS（${MAIN_PAGES.ts}）`;
+  console.log(`tauri frontend staged: ${STAGE_DIR} (${files} files${detail})`);
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
