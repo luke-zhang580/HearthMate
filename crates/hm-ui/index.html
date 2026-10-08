@@ -23,6 +23,13 @@
     <title>HearthMate</title>
     <!-- 不发 /favicon.ico 请求（实测脚本把 4xx 记作页面错误） -->
     <link rel="icon" href="data:," />
+    <!-- 首帧骨架（r13 w3-parity-fix P2-1）：主窗三张样式表静态挂上（与 TS src/renderer/index.html 同序同路径），wasm
+         下载 / 编译期间页面已是 tokens.css 的 body 底色 var(--hm-base) = #151517（与宿主窗口 backgroundColor 同色；
+         html 无底色时画布取 body 底色），没有无样式闪烁。转载悬浮层包的入口（?page=overlay、非 main 窗口）由
+         src/boot.rs 摘掉这三张、换挂悬浮层三张；图标 sprite 由 boot.js 在 wasm 挂载前注入。 -->
+    <link rel="stylesheet" href="./styles/tokens.css" />
+    <link rel="stylesheet" href="./styles/components-main.css" />
+    <link rel="stylesheet" href="./styles/main.css" />
 
     <!-- WASM 本体：release 档 wasm-opt（只在 --release 时跑）。Rust 1.82+ 的 wasm32 目标默认开这几项特性，
          wasm-opt 要显式放行，否则校验失败。

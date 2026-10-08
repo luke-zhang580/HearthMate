@@ -13,6 +13,9 @@
 //! `renderer-log` 的 Promise 交给 JS 内建 `Boolean` 收尾（[`crate::bridge::invoke_detached`]），落定时不回 wasm；
 //! 「关闭」按钮的点击处理是 `classList.toggle.bind(classList, "hidden", true)`——纯 JS 绑定函数，trap 之后也能关。
 //! panic 之后再来的 `error`（trap 本身会以 `RuntimeError: unreachable` 冒到 window）不再改写横幅。
+//! trap 后整窗停止响应（帧不再更新、按钮全失效；TS 的异常只中断一个回调），所以 panic 横幅在文案后追加一句
+//! 「界面已停止响应」，并在「关闭」前加一颗「重新载入」，点击处理是 `location.reload.bind(location)`（同样是纯 JS
+//! 绑定函数；r13 w3-parity-fix P2-4）。普通（非 panic）错误的横幅不变。
 //!
 //! 横幅 DOM / 类名同 TS：页面已有 `#fatal-banner`（主窗壳 / 状态页 PoC 照 `index.html` 渲染的静态节点）就复用，
 //! 没有就照 TS `ensureBanner` 造一个（`banner err fatal fatal-banner hidden`、`role="alert"`、图标 + `.txt` 文案 +
@@ -102,6 +105,18 @@ pub fn banner_text(dict: &I18n, kind: FatalKind, detail: &str) -> String {
     }
 }
 
+/// panic 横幅追加的一句与「重新载入」钮的文案（P2-4）。字典里没有这两个键（panic 早于首个字典、借用冲突退回空字典、
+/// 首帧前的启动字典）时用内置双语，英文在前、中文在后。
+fn panic_texts(dict: &I18n) -> (String, String) {
+    (
+        dict.text_or(
+            "fatal.stalled",
+            "The interface has stopped responding; reload to continue. 界面已停止响应，请重新载入。",
+        ),
+        dict.text_or("fatal.reload", "Reload · 重新载入"),
+    )
+}
+
 /// 一条异常的上报正文（TS `rendererLogText`）：`[hm-ui] <种类>: <正文>`，截到 [`RENDERER_LOG_MAX_CHARS`]。
 pub fn log_text(kind: FatalKind, body: &str) -> String {
     format!("[hm-ui] {}: {body}", kind.label())
@@ -152,6 +167,24 @@ fn svg_icon(doc: &web_sys::Document, name: &str, class: &str) -> Option<web_sys:
     Some(svg)
 }
 
+/// `target[method].bind(target, ...args)`：纯 JS 绑定函数。挂到按钮的 `onclick` 后点击不经 wasm，trap 之后照样能用。
+fn js_bound(target: &JsValue, method: &str, args: &[JsValue]) -> Option<Function> {
+    let func = Reflect::get(target, &JsValue::from_str(method)).ok()?;
+    let bind: Function = Reflect::get(&func, &JsValue::from_str("bind"))
+        .ok()?
+        .dyn_into()
+        .ok()?;
+    let list = Array::new();
+    list.push(target);
+    for arg in args {
+        list.push(arg);
+    }
+    Reflect::apply(&bind, &func, &list)
+        .ok()?
+        .dyn_into::<Function>()
+        .ok()
+}
+
 /// 「关闭」：`banner.classList.toggle.bind(banner.classList, "hidden", true)` 挂到按钮的 `onclick`
 /// （纯 JS 绑定函数，trap 之后也能关；属性赋值天然幂等，重复挂不会叠监听）。
 fn bind_dismiss(button: &web_sys::Element, banner: &web_sys::Element) {
@@ -159,24 +192,43 @@ fn bind_dismiss(button: &web_sys::Element, banner: &web_sys::Element) {
         return;
     };
     let list: JsValue = banner.class_list().into();
-    let hide = Reflect::get(&list, &JsValue::from_str("toggle"))
-        .ok()
-        .and_then(|toggle| {
-            let bind: Function = Reflect::get(&toggle, &JsValue::from_str("bind"))
-                .ok()?
-                .dyn_into()
-                .ok()?;
-            let args = Array::new();
-            args.push(&list);
-            args.push(&JsValue::from_str("hidden"));
-            args.push(&JsValue::TRUE);
-            Reflect::apply(&bind, &toggle, &args)
-                .ok()?
-                .dyn_into::<Function>()
-                .ok()
-        });
-    if let Some(hide) = hide {
+    let args = [JsValue::from_str("hidden"), JsValue::TRUE];
+    if let Some(hide) = js_bound(&list, "toggle", &args) {
         button.set_onclick(Some(&hide));
+    }
+}
+
+/// panic 横幅的「重新载入」（P2-4）：`.btn.secondary`（同更新横幅的动作钮）+ 刷新图标 + 文案，点击处理是
+/// `location.reload.bind(location)`。`margin-left: auto` 经 CSSOM 写，把它和「关闭」并到右侧（主窗 `.fatal-banner`
+/// 是 `justify-content: space-between`，三个子节点时它会落在正中）。
+fn reload_button(doc: &web_sys::Document, label: &str) -> Option<web_sys::Element> {
+    let button = doc.create_element("button").ok()?;
+    button.set_attribute("type", "button").ok()?;
+    button.set_id("fatal-banner-reload");
+    button.set_class_name("btn secondary");
+    let icon = svg_icon(doc, "i-refresh", "ic")?;
+    let text = doc.create_element("span").ok()?;
+    text.set_text_content(Some(label));
+    button.append_child(&icon).ok()?;
+    button.append_child(&text).ok()?;
+    let html = button.dyn_ref::<web_sys::HtmlElement>()?;
+    let _margin = html.style().set_property("margin-left", "auto");
+    let location: JsValue = web_sys::window()?.location().into();
+    html.set_onclick(Some(&js_bound(&location, "reload", &[])?));
+    Some(button)
+}
+
+/// 「重新载入」插在「关闭」之前（已经有就不再加：每个实例只 panic 一次，这里只是防御）。
+fn add_reload(doc: &web_sys::Document, banner: &web_sys::Element, label: &str) {
+    if doc.get_element_by_id("fatal-banner-reload").is_some() {
+        return;
+    }
+    let Some(button) = reload_button(doc, label) else {
+        return;
+    };
+    let dismiss = doc.get_element_by_id("fatal-banner-dismiss");
+    if banner.insert_before(&button, dismiss.as_deref()).is_err() {
+        let _appended = banner.append_child(&button);
     }
 }
 
@@ -227,8 +279,8 @@ fn ensure_banner(doc: &web_sys::Document, dismiss_label: &str) -> Option<BannerN
     Some(BannerNodes { banner, text })
 }
 
-/// 写横幅（同步，只碰 DOM）：重复调用覆盖为最新一条。
-fn paint_banner(text: &str, dismiss_label: &str) {
+/// 写横幅（同步，只碰 DOM）：重复调用覆盖为最新一条。`reload_label` 有值（panic）时加「重新载入」。
+fn paint_banner(text: &str, dismiss_label: &str, reload_label: Option<&str>) {
     let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
         return;
     };
@@ -236,6 +288,9 @@ fn paint_banner(text: &str, dismiss_label: &str) {
         return;
     };
     nodes.text.set_text_content(Some(text));
+    if let Some(label) = reload_label {
+        add_reload(&doc, &nodes.banner, label);
+    }
     let _shown = nodes.banner.class_list().remove_1("hidden");
     // .hidden 由各窗口 CSS 定义；动态造的横幅清掉内联 display 兜底（同 TS `style.display = ''`）
     if let Some(html) = nodes.banner.dyn_ref::<web_sys::HtmlElement>() {
@@ -272,8 +327,19 @@ fn raise(kind: FatalKind, detail: &str, log: &str) {
     }
     report(&log_text(kind, log));
     let dict = dict_snapshot();
-    let text = banner_text(&dict, kind, &error_text(detail, DETAIL_MAX_CHARS));
-    paint_banner(&text, &dict.text_or("fatal.dismiss", "Dismiss"));
+    let mut text = banner_text(&dict, kind, &error_text(detail, DETAIL_MAX_CHARS));
+    // panic = "abort"：hook 返回即 trap，界面从此冻住——说清楚，并给一颗 trap 后仍能点的「重新载入」（P2-4）
+    let reload = (kind == FatalKind::Panic).then(|| {
+        let (stalled, reload) = panic_texts(&dict);
+        text.push(' ');
+        text.push_str(&stalled);
+        reload
+    });
+    paint_banner(
+        &text,
+        &dict.text_or("fatal.dismiss", "Dismiss"),
+        reload.as_deref(),
+    );
 }
 
 /// 页面主动报致命错误（壳的入口初始化失败等）。
@@ -412,6 +478,25 @@ mod tests {
         assert_eq!(
             banner_text(&zh, FatalKind::Panic, "y"),
             "发生未处理的错误：y"
+        );
+    }
+
+    /// P2-4：panic 横幅的追加句与「重新载入」——字典有键用译文，没有（含首帧前的启动字典）用内置双语。
+    #[test]
+    fn panic_texts_use_locale_or_bilingual_fallback() {
+        let (stalled, reload) = panic_texts(&I18n::default());
+        assert!(stalled.contains("stopped responding") && stalled.contains("界面已停止响应"));
+        assert!(reload.contains("Reload") && reload.contains("重新载入"));
+        let zh = dict(&[
+            ("fatal.stalled", "界面已停止响应，请重新载入。"),
+            ("fatal.reload", "重新载入"),
+        ]);
+        assert_eq!(
+            panic_texts(&zh),
+            (
+                "界面已停止响应，请重新载入。".to_owned(),
+                "重新载入".to_owned()
+            )
         );
     }
 
