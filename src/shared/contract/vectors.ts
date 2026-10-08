@@ -3289,6 +3289,96 @@ export const CONTRACT_VECTORS = {
       "encodeProblem": null,
       "canEncode": true,
       "legal": true
+    },
+    {
+      "klass": "MAGE",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 2,
+          "classes": [
+            "DEATHKNIGHT",
+            "HUNTER"
+          ]
+        },
+        {
+          "dbfId": 2,
+          "count": 28
+        }
+      ],
+      "problems": [
+        "classConflict"
+      ],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": false
+    },
+    {
+      "klass": "MAGE",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 2,
+          "cardClass": "NEUTRAL",
+          "classes": [
+            "DEATHKNIGHT",
+            "HUNTER"
+          ]
+        },
+        {
+          "dbfId": 2,
+          "count": 28
+        }
+      ],
+      "problems": [
+        "classConflict"
+      ],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": false
+    },
+    {
+      "klass": "HUNTER",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 2,
+          "classes": [
+            "DEATHKNIGHT",
+            "HUNTER"
+          ]
+        },
+        {
+          "dbfId": 2,
+          "count": 28
+        }
+      ],
+      "problems": [],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": true
+    },
+    {
+      "klass": "hunter",
+      "cards": [
+        {
+          "dbfId": 1,
+          "count": 2,
+          "cardClass": "NEUTRAL",
+          "classes": [
+            "DEATHKNIGHT",
+            "HUNTER"
+          ]
+        },
+        {
+          "dbfId": 2,
+          "count": 28
+        }
+      ],
+      "problems": [],
+      "encodeProblem": null,
+      "canEncode": true,
+      "legal": true
     }
   ],
   "builderDraftProblemsByKinds": [
