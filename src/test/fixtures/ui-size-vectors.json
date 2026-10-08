@@ -247,7 +247,7 @@
         "ruleChanges": [
           {
             "date": "2026-10-09",
-            "paths": ["packages.main.step", "packages.overlay.companions[0].why"],
+            "path": "packages.overlay.companions",
             "reason": "改规则的理由（夹具）",
             "approvedBy": "夹具"
           }
@@ -257,7 +257,7 @@
     },
     {
       "name": "R13-X7 ruleChanges 不是数组",
-      "budget": { "ruleChanges": { "paths": ["warnRatio"] } },
+      "budget": { "ruleChanges": { "path": "warnRatio" } },
       "problems": ["ruleChanges 应是数组"]
     },
     {
@@ -267,22 +267,22 @@
           "x",
           {
             "date": "2026-10-09",
-            "paths": ["warnRatio"],
+            "path": "warnRatio",
             "reason": "改规则的理由（夹具）",
             "approvedBy": "夹具"
           },
-          { "date": "2026-10-08", "paths": [], "reason": "太短", "approvedBy": " " },
-          { "date": "10/09", "paths": ["roundTo", ""], "reason": "改规则的理由（夹具）" }
+          { "date": "2026-10-08", "path": "", "reason": "太短", "approvedBy": " " },
+          { "date": "10/09", "path": ["roundTo"], "reason": "改规则的理由（夹具）" }
         ]
       },
       "problems": [
         "ruleChanges[0] 应是对象",
         "ruleChanges[2].date 早于上一条（ruleChanges 只许按时间顺序追加）",
-        "ruleChanges[2].paths 应是非空数组，每项是改动处的路径（如 packages.main.step）",
+        "ruleChanges[2].path 应是非空字符串（改动处的路径，如 packages.main.step）",
         "ruleChanges[2]：reason 至少 8 个字（写清为什么改规则）",
         "ruleChanges[2]：approvedBy 不能为空（写谁批准的）",
         "ruleChanges[3].date 应是 YYYY-MM-DD",
-        "ruleChanges[3].paths 应是非空数组，每项是改动处的路径（如 packages.main.step）",
+        "ruleChanges[3].path 应是非空字符串（改动处的路径，如 packages.main.step）",
         "ruleChanges[3]：approvedBy 不能为空（写谁批准的）"
       ]
     }
@@ -759,10 +759,10 @@
         }
       },
       "errors": [
-        "相对 abc123：warnRatio 被改动（0.9 → 0.95）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）",
-        "相对 abc123：packages.main.step 被改动（25000 → 50000）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）",
-        "相对 abc123：packages.main.margin 被改动（10000 → 20000）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）",
-        "相对 abc123：packages.overlay.wasm 被改动——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）"
+        "相对 abc123：warnRatio 被改动（0.9 → 0.95）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）",
+        "相对 abc123：packages.main.step 被改动（25000 → 50000）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）",
+        "相对 abc123：packages.main.margin 被改动（10000 → 20000）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）",
+        "相对 abc123：packages.overlay.wasm 被改动——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）"
       ],
       "infos": []
     },
@@ -785,7 +785,7 @@
         "ruleChanges": [
           {
             "date": "2026-10-09",
-            "paths": ["packages.overlay.companions[0].why"],
+            "path": "packages.overlay.companions[0].why",
             "reason": "说明文字随出货布局更新（夹具）",
             "approvedBy": "夹具"
           }
@@ -817,16 +817,16 @@
         "ruleChanges": [
           {
             "date": "2026-10-09",
-            "paths": ["packages.main.companions[0]"],
+            "path": "packages.main.companions[0]",
             "reason": "只登记了第一项（夹具）",
             "approvedBy": "夹具"
           }
         ]
       },
       "errors": [
-        "相对 abc123：method.description 被改动（新增）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）",
-        "相对 abc123：packages.main.companions 被改动——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）",
-        "相对 abc123：packages.side 被改动（新增）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）"
+        "相对 abc123：method.description 被改动（新增）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）",
+        "相对 abc123：packages.main.companions 被改动——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）",
+        "相对 abc123：packages.side 被改动（新增）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）"
       ],
       "infos": ["相对 abc123：ruleChanges 追加 1 条"]
     },
@@ -837,7 +837,7 @@
         "ruleChanges": [
           {
             "date": "2026-10-08",
-            "paths": ["packages.main.margin"],
+            "path": "packages.main.margin",
             "reason": "旧登记（夹具）——只许追加",
             "approvedBy": "夹具"
           }
@@ -848,7 +848,7 @@
         "ruleChanges": [
           {
             "date": "2026-10-08",
-            "paths": ["packages.main.margin"],
+            "path": "packages.main.margin",
             "reason": "旧登记（夹具）——改了这一条",
             "approvedBy": "夹具"
           }
@@ -856,7 +856,7 @@
       },
       "errors": [
         "相对 abc123：ruleChanges[0] 被改动（只许追加）",
-        "相对 abc123：packages.main.margin 被改动（删除）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）"
+        "相对 abc123：packages.main.margin 被改动（删除）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）"
       ],
       "infos": []
     },

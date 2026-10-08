@@ -292,7 +292,8 @@ fn validate_budget(raw: &Value) -> Vec<String> {
 }
 
 /// R13-X7：`ruleChanges`（可选）的自检（JS 版 `ruleChangesProblems`）——除 `last` / `max` / `history` 外的字段改动的
-/// 登记簿，每条 `{ date, paths, reason, approvedBy }`，`--base` 比较时只认相对基线追加的条目。
+/// 登记簿，每条 `{ date, path, reason, approvedBy }`（`path` 是字符串：写回格式与 prettier 一致，见 JS 版头注释），
+/// `--base` 比较时只认相对基线追加的条目。
 fn rule_changes_problems(list: Option<&Value>) -> Vec<String> {
     let items = match list {
         None => return Vec::new(),
@@ -318,11 +319,9 @@ fn rule_changes_problems(list: Option<&Value>) -> Vec<String> {
             }
             _ => out.push(format!("{at}.date 应是 YYYY-MM-DD")),
         }
-        let paths_ok = matches!(r.get("paths"), Some(Value::Array(paths))
-            if !paths.is_empty() && paths.iter().all(|p| is_text(Some(p))));
-        if !paths_ok {
+        if !is_text(r.get("path")) {
             out.push(format!(
-                "{at}.paths 应是非空数组，每项是改动处的路径（如 packages.main.step）"
+                "{at}.path 应是非空字符串（改动处的路径，如 packages.main.step）"
             ));
         }
         let reason_ok = matches!(r.get("reason"), Some(Value::String(s))
@@ -862,13 +861,9 @@ fn compare_with_base(base: &Value, cur: &Value, rev: &str) -> (Vec<String>, Vec<
     changed_paths(base, cur, "", &skip, &mut changes);
     for (path, note) in changes {
         let hit = new_rules.iter().position(|r| {
-            r.get("paths")
-                .and_then(Value::as_array)
-                .is_some_and(|paths| {
-                    paths
-                        .iter()
-                        .any(|p| p.as_str().is_some_and(|p| covers(p, &path)))
-                })
+            r.get("path")
+                .and_then(Value::as_str)
+                .is_some_and(|p| covers(p, &path))
         });
         match hit {
             Some(i) => infos.push(format!(
@@ -878,7 +873,7 @@ fn compare_with_base(base: &Value, cur: &Value, rev: &str) -> (Vec<String>, Vec<
             )),
             None => errors.push(format!(
                 "相对 {rev}：{path} 被改动{note}——预算文件除 last、history 追加与随 history 改动的 max 外\
-                 一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）"
+                 一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）"
             )),
         }
     }

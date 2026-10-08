@@ -23,8 +23,10 @@
  *     approvedBy 由上面的自检管），并列出上限的变化——改旧条目洗白上调也会红；
  *   · 其余字段（`step` / `margin` / `roundTo` / `warnRatio` / 各包正则 / `companions` / `method` / 说明文字 / 新增的包……）
  *     **一字不许改**，逐处报出改动路径。确需改规则时在顶层 `ruleChanges` 追加一条
- *     `{ date, paths: [改动处路径，如 "packages.main.step"], reason（至少 8 个字）, approvedBy }`：路径本身或其下的改动
- *     算已登记（列为信息行）；`ruleChanges` 同样只许追加。没有这一步时，`step` / `margin` / 正则这类放宽可以悄悄混进来。
+ *     `{ date, path: 改动处路径（如 "packages.main.step"）, reason（至少 8 个字）, approvedBy }`：路径本身或其下的改动
+ *     算已登记（列为信息行；一处一条，或写共同的上级路径）；`ruleChanges` 同样只许追加。`path` 用字符串而不是字符串数组：
+ *     这份文件只用对象、对象数组与标量，`--update` 写回（JSON.stringify）才与 prettier 的排版逐字节一致。没有这一步时，
+ *     `step` / `margin` / 正则这类放宽可以悄悄混进来。
  *   · 基线提交里还没有预算文件（r13 之前的提交）：明确报「基线无预算文件，跳过 --base 比较」并记一条预警，退出码不受影响；
  *     基线的预算文件形状不对（不是放行头该有的样子）判不通过。
  * - **静态校验（R13-X7）**：`max − last.gz > step`（上限比登记的上次实测高出一个步长以上——上调后还没实测、或实测后
@@ -204,7 +206,7 @@ export function validateBudget(raw) {
 
 /**
  * R13-X7：`ruleChanges`（可选）——除 `last` / `max` / `history` 外的字段改动的登记簿，`--base` 比较时只认相对基线**追加**的
- * 条目。每条 `{ date, paths, reason, approvedBy }`：`paths` 是改动处的路径（`packages.main.step`、
+ * 条目。每条 `{ date, path, reason, approvedBy }`：`path` 是改动处的路径（`packages.main.step`、
  * `packages.overlay.companions[0].why`、`warnRatio`……，覆盖该路径本身及其下的改动），`reason` 至少 8 个字、`approvedBy` 必填。
  */
 function ruleChangesProblems(list) {
@@ -224,8 +226,8 @@ function ruleChangesProblems(list) {
       if (r.date < prevDate) out.push(`${at}.date 早于上一条（ruleChanges 只许按时间顺序追加）`);
       prevDate = r.date;
     }
-    if (!Array.isArray(r.paths) || r.paths.length === 0 || !r.paths.every(isText))
-      out.push(`${at}.paths 应是非空数组，每项是改动处的路径（如 packages.main.step）`);
+    if (!isText(r.path))
+      out.push(`${at}.path 应是非空字符串（改动处的路径，如 packages.main.step）`);
     if (!(typeof r.reason === 'string' && [...r.reason.trim()].length >= MIN_REASON_CHARS))
       out.push(`${at}：reason 至少 ${MIN_REASON_CHARS} 个字（写清为什么改规则）`);
     if (!isText(r.approvedBy)) out.push(`${at}：approvedBy 不能为空（写谁批准的）`);
@@ -511,7 +513,7 @@ export function compareWithBase(base, cur, rev) {
   }
   for (const name of removed) skip.add(`packages.${name}`);
   for (const c of changedPaths(base, cur, '', skip, [])) {
-    const i = newRules.findIndex((r) => r.paths.some((p) => ruleCovers(p, c.path)));
+    const i = newRules.findIndex((r) => ruleCovers(r.path, c.path));
     if (i >= 0) {
       infos.push(
         `相对 ${rev}：${c.path} 被改动${changeNote(c)}，已登记于 ruleChanges[${baseRules.length + i}]` +
@@ -520,7 +522,7 @@ export function compareWithBase(base, cur, rev) {
     } else {
       errors.push(
         `相对 ${rev}：${c.path} 被改动${changeNote(c)}——预算文件除 last、history 追加与随 history 改动的 max 外` +
-          '一字不许改；确需改规则，在 ruleChanges 追加一条（paths 写改动处，带 reason + approvedBy）',
+          '一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）',
       );
     }
   }
