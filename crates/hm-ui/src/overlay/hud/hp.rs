@@ -1,0 +1,375 @@
+//! 面板头行 1 右端的英雄胶囊组 `#deck-hp` / `#opp-hp`（TS `overlayHud.ts` `patchHeroHp` 349–510，§6.2）：生命（+护甲）/
+//! 攻 / 法伤 / 法力，对手一侧再加牌库 / 手牌 / 奥秘数。
+//!
+//! 没有宿主 VM（台账 §6「血量胶囊法力回退」：宿主不改）：读 `GameVM` 的英雄字段，本回合水晶数缺省时回退投影里
+//! `counters` 的 `myMaxResources` / `oppMaxResources`；对手的手牌 / 牌库读 `OppVM`，奥秘数读 `SecretVM.count`（宿主没给
+//! `SecretVM` = 没有权威奥秘数据，不把未知写成 0）。胶囊怎么拆、低血阈值、法力「当前/上限」写法照 TS（排版口径）。
+//! 局外整组清空、摘掉说明属性（TS 同）。
+
+use leptos::prelude::*;
+
+use super::Side;
+use crate::i18n::Tr;
+use crate::overlay::ctx::use_overlay;
+use crate::overlay::layout::request_refit;
+use crate::pages::tip_kv_attrs;
+
+/// §6.2：生命低于此值时生命胶囊转 err 态并补 ▼ 形状
+const HP_LOW_THRESHOLD: i64 = 15;
+
+/// 一侧胶囊组要读的数（TS `fillHud` 的 opts；`None` = 该项不出）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+struct HpInput {
+    hp: Option<i64>,
+    armor: Option<i64>,
+    atk: Option<i64>,
+    spell_power: Option<i64>,
+    mana: Option<i64>,
+    mana_max: Option<i64>,
+    deck_count: Option<i64>,
+    hand_size: Option<i64>,
+    secret_count: Option<i64>,
+}
+
+/// 一枚胶囊。
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+struct Pill {
+    /// `hud-pill <cls>`
+    cls: &'static str,
+    /// `icons.svg` 里的 symbol id
+    icon: &'static str,
+    text: String,
+    /// 护甲（`--hm-text-2` 次级，跟在生命后）
+    armor: Option<String>,
+    /// 低血：`data-hp-low="1"` + `.shape.bad`
+    low: bool,
+    /// 胶囊的键值表说明
+    tip: Vec<(String, String)>,
+}
+
+/// TS `manaCrystalLine`：两项都没有（或上限 ≤ 0）不出；缺一项只写另一项；都有写「当前/上限」。
+fn mana_line(current: Option<i64>, max: Option<i64>) -> Option<String> {
+    let max = max.filter(|m| *m > 0);
+    match (current, max) {
+        (None, None) => None,
+        (None, Some(max)) => Some(max.to_string()),
+        (Some(current), None) => Some(current.to_string()),
+        (Some(current), Some(max)) => Some(format!("{current}/{max}")),
+    }
+}
+
+/// 胶囊组（TS `fillHud` 的 pills 段）。DOM 次序即让位次序：牌库排在手牌前面（NEW-overlay-02）。
+fn build_pills(tr: Tr, i: &HpInput) -> Vec<Pill> {
+    let mut out = Vec::new();
+    if let Some(hp) = i.hp {
+        let armor = i.armor.unwrap_or(0);
+        let mut tip = vec![(tr.get("overlay.hudHp"), hp.to_string())];
+        if armor > 0 {
+            tip.push((tr.get("overlay.hudArmor"), armor.to_string()));
+        }
+        out.push(Pill {
+            cls: "hp",
+            icon: "i-heart-f",
+            text: hp.to_string(),
+            armor: (armor > 0).then(|| format!("+{armor}")),
+            low: hp < HP_LOW_THRESHOLD,
+            tip,
+        });
+    }
+    if let Some(atk) = i.atk.filter(|a| *a > 0) {
+        out.push(Pill {
+            cls: "atk",
+            icon: "i-sword",
+            text: atk.to_string(),
+            tip: vec![(tr.get("overlay.heroAtk"), atk.to_string())],
+            ..Pill::default()
+        });
+    }
+    if let Some(sp) = i.spell_power.filter(|s| *s > 0) {
+        let text = format!("+{sp}");
+        out.push(Pill {
+            cls: "spell",
+            icon: "i-spell",
+            tip: vec![(tr.get("overlay.spellPower"), text.clone())],
+            text,
+            ..Pill::default()
+        });
+    }
+    if let Some(text) = mana_line(i.mana, i.mana_max) {
+        out.push(Pill {
+            cls: "mana",
+            icon: "i-mana",
+            tip: vec![(tr.get("overlay.hudMana"), text.clone())],
+            text,
+            ..Pill::default()
+        });
+    }
+    let counted = [
+        (i.deck_count, "deck", "i-deck", "overlay.deckCount"),
+        (i.hand_size, "hand", "i-hand", "overlay.handCount"),
+        (i.secret_count, "secret", "i-secret", "overlay.secrets"),
+    ];
+    for (n, cls, icon, key) in counted {
+        if let Some(n) = n {
+            let label = tr.get(key);
+            out.push(Pill {
+                cls,
+                icon,
+                text: format!("{label} {n}"),
+                tip: vec![(label, n.to_string())],
+                ..Pill::default()
+            });
+        }
+    }
+    out
+}
+
+/// 胶囊组宿主上的三项属性（TS：`data-sig` 签名、`data-tip-kv` + 降级 `title` 为全部胶囊说明的合并表）。
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+struct HostAttrs {
+    sig: Option<String>,
+    kv: Option<String>,
+    title: Option<String>,
+}
+
+/// 局外（`None`）三项都摘；局内签名照 TS 拼（`cls:text[armor][!]` 以 `|` 连，没有胶囊时是空串）。
+fn host_attrs(pills: Option<&[Pill]>) -> HostAttrs {
+    let Some(pills) = pills else {
+        return HostAttrs::default();
+    };
+    let sig = pills
+        .iter()
+        .map(|p| {
+            format!(
+                "{}:{}{}{}",
+                p.cls,
+                p.text,
+                p.armor.as_deref().unwrap_or(""),
+                if p.low { "!" } else { "" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("|");
+    let all: Vec<(String, String)> = pills.iter().flat_map(|p| p.tip.iter().cloned()).collect();
+    let (kv, title) = match tip_kv_attrs(&all) {
+        Some((kv, title)) => (Some(kv), Some(title)),
+        None => (None, None),
+    };
+    HostAttrs {
+        sig: Some(sig),
+        kv,
+        title,
+    }
+}
+
+fn pill_view(p: Pill) -> impl IntoView {
+    let Pill {
+        cls,
+        icon,
+        text,
+        armor,
+        low,
+        tip,
+    } = p;
+    let (kv, title) = match tip_kv_attrs(&tip) {
+        Some((kv, title)) => (Some(kv), Some(title)),
+        None => (None, None),
+    };
+    let class = format!("hud-pill {cls}");
+    let href = format!("#{icon}");
+    let armor = armor.map(|a| view! { <span class="armor">{a}</span> });
+    let low_shape = low.then(|| view! { <span class="shape bad" aria-hidden="true"></span> });
+    view! {
+        <span class=class data-tip-kv=kv title=title data-hp-low=low.then_some("1")>
+            <svg class="ic" aria-hidden="true">
+                <use href=href></use>
+            </svg>
+            <span>{text}</span>
+            {armor}
+            {low_shape}
+        </span>
+    }
+}
+
+/// 英雄胶囊组：渲染头行里的 `<span class="hud-pills panel-hp" id="deck-hp|opp-hp">` 整个节点（面板包放在头行
+/// `.unlock-badge` 之后）。胶囊变了只改变了的那几枚（列表原位重建按值比较）；数量变了排一次所在面板的正文 zoom 适配
+/// （头行换行会改正文可用高度，TS 每帧在 `patchHeroHp` 之后量）。
+#[component]
+pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
+    let ctx = use_overlay();
+    let tr = ctx.tr;
+    let pills = Memo::new(move |_| -> Option<Vec<Pill>> {
+        let input: Option<HpInput> = ctx.frame.game.with(|g| {
+            g.as_ref().filter(|g| g.in_game).map(|g| match side {
+                Side::Mine => HpInput {
+                    hp: g.my_hero_hp,
+                    armor: g.my_hero_armor,
+                    atk: g.my_hero_atk,
+                    spell_power: g.my_spell_power,
+                    mana: g.my_mana,
+                    mana_max: g.my_mana_max,
+                    ..HpInput::default()
+                },
+                Side::Opp => HpInput {
+                    hp: g.opp_hero_hp,
+                    armor: g.opp_hero_armor,
+                    atk: g.opp_hero_atk,
+                    spell_power: g.opp_spell_power,
+                    mana: g.opp_mana,
+                    mana_max: g.opp_mana_max,
+                    ..HpInput::default()
+                },
+            })
+        });
+        let mut input = input?;
+        if input.mana_max.is_none() {
+            input.mana_max = ctx.frame.counters.with(|c| {
+                c.as_ref().map(|c| match side {
+                    Side::Mine => c.my_max_resources,
+                    Side::Opp => c.opp_max_resources,
+                })
+            });
+        }
+        if side == Side::Opp {
+            let (hand, deck) = ctx
+                .frame
+                .opp
+                .with(|o| o.as_ref().map(|o| (o.hand_size, o.deck_count)))
+                .unzip();
+            input.hand_size = hand;
+            input.deck_count = deck;
+            input.secret_count = ctx.frame.secrets.with(|s| s.as_ref().map(|s| s.count));
+        }
+        Some(build_pills(tr, &input))
+    });
+    let attrs = Memo::new(move |_| pills.with(|p| host_attrs(p.as_deref())));
+    let count = Memo::new(move |_| pills.with(|p| p.as_ref().map_or(0, Vec::len)));
+    let panel = side.refit();
+    Effect::new(move |_| {
+        count.track();
+        for p in panel {
+            request_refit(*p);
+        }
+    });
+    let id = match side {
+        Side::Mine => "deck-hp",
+        Side::Opp => "opp-hp",
+    };
+    view! {
+        <span
+            class="hud-pills panel-hp"
+            id=id
+            data-sig=move || attrs.with(|a| a.sig.clone())
+            data-tip-kv=move || attrs.with(|a| a.kv.clone())
+            title=move || attrs.with(|a| a.title.clone())
+        >
+            {move || {
+                pills
+                    .get()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| pill_view(p).into_any())
+                    .collect_view()
+            }}
+        </span>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::zh;
+    use super::*;
+
+    #[test]
+    fn mana_line_matches_ts_mana_crystal_line() {
+        assert_eq!(mana_line(None, None), None);
+        assert_eq!(mana_line(None, Some(0)), None);
+        assert_eq!(mana_line(None, Some(5)), Some("5".to_owned()));
+        assert_eq!(mana_line(Some(3), None), Some("3".to_owned()));
+        assert_eq!(mana_line(Some(3), Some(-1)), Some("3".to_owned()));
+        assert_eq!(mana_line(Some(2), Some(7)), Some("2/7".to_owned()));
+    }
+
+    #[test]
+    fn pills_order_low_hp_armor_and_opp_counts() {
+        let tr = zh();
+        let mine = HpInput {
+            hp: Some(14),
+            armor: Some(3),
+            atk: Some(0),
+            spell_power: Some(1),
+            mana: Some(2),
+            mana_max: Some(7),
+            ..HpInput::default()
+        };
+        let p = build_pills(tr, &mine);
+        let classes: Vec<&str> = p.iter().map(|p| p.cls).collect();
+        assert_eq!(classes, ["hp", "spell", "mana"], "攻 0 不出");
+        assert!(p[0].low, "生命 < 15 转低血");
+        assert_eq!(p[0].armor.as_deref(), Some("+3"));
+        assert_eq!(
+            p[0].tip,
+            vec![
+                (tr.get("overlay.hudHp"), "14".to_owned()),
+                (tr.get("overlay.hudArmor"), "3".to_owned()),
+            ]
+        );
+        assert_eq!(p[1].text, "+1");
+        assert_eq!(p[2].text, "2/7");
+
+        let opp = HpInput {
+            hp: Some(30),
+            armor: Some(0),
+            deck_count: Some(20),
+            hand_size: Some(4),
+            secret_count: Some(1),
+            ..HpInput::default()
+        };
+        let p = build_pills(tr, &opp);
+        let classes: Vec<&str> = p.iter().map(|p| p.cls).collect();
+        assert_eq!(
+            classes,
+            ["hp", "deck", "hand", "secret"],
+            "牌库排在手牌前面"
+        );
+        assert!(!p[0].low);
+        assert_eq!(p[0].armor, None, "护甲 0 不写");
+        assert_eq!(p[1].text, format!("{} 20", tr.get("overlay.deckCount")));
+        // 没有权威奥秘数据（SecretVM 缺省）时不出奥秘胶囊
+        let none = HpInput {
+            secret_count: None,
+            ..opp
+        };
+        assert!(build_pills(tr, &none).iter().all(|p| p.cls != "secret"));
+    }
+
+    #[test]
+    fn host_attrs_sig_and_merged_tip() {
+        let tr = zh();
+        assert_eq!(host_attrs(None), HostAttrs::default(), "局外三项都摘");
+        let no_pills: &[Pill] = &[];
+        let empty = host_attrs(Some(no_pills));
+        assert_eq!(empty.sig.as_deref(), Some(""), "局内没有胶囊：签名是空串");
+        assert_eq!(empty.kv, None);
+        let p = build_pills(
+            tr,
+            &HpInput {
+                hp: Some(10),
+                armor: Some(2),
+                mana: Some(1),
+                mana_max: Some(1),
+                ..HpInput::default()
+            },
+        );
+        let a = host_attrs(Some(&p));
+        assert_eq!(a.sig.as_deref(), Some("hp:10+2!|mana:1/1"));
+        let hp = tr.get("overlay.hudHp");
+        let armor = tr.get("overlay.hudArmor");
+        let mana = tr.get("overlay.hudMana");
+        assert_eq!(
+            a.title.as_deref(),
+            Some(format!("{hp} 10\n{armor} 2\n{mana} 1/1").as_str())
+        );
+        assert!(a.kv.as_deref().is_some_and(|kv| kv.starts_with("[[")));
+    }
+}

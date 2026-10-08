@@ -1,0 +1,218 @@
+//! 场上持续物区块（TS `overlayHud.ts` `effectsSection` 230–274）：武器 / 任务进度 / 地标的紧凑小区块。
+//!
+//! 只读宿主：武器行右端的「攻/剩余耐久」或「耐久 N」是 `EffectVM.atkDurability`（`UiText`），任务达成是
+//! `EffectVM.done`（进度 ≥ 目标且目标 > 0）；任务进度与地标次数 / 冷却只是把 VM 里的整数填进文案。
+
+use hm_contract::overlay::OverlayFoldKey;
+use hm_contract::types::{EffectKind, EffectVM};
+use leptos::prelude::*;
+
+use super::{fold_block, row_class, rows_shape, swap_block, HudRowData, RowMarks, Side};
+use crate::i18n::Tr;
+use crate::overlay::ctx::use_overlay;
+use crate::ui_text;
+
+fn fold_key(side: Side) -> &'static str {
+    match side {
+        Side::Mine => OverlayFoldKey::FxMine.as_str(),
+        Side::Opp => OverlayFoldKey::FxOpp.as_str(),
+    }
+}
+
+/// 一行持续物（TS `effectsSection` 的行）：任务达成时右端计数走 `.cnt.best` 的 ok 色并补一枚 `i-ok-f`
+/// （形状通道，不只靠颜色），行挂 `data-quest-done="1"`。
+pub(super) fn effect_row(tr: Tr, lang: &str, e: &EffectVM) -> HudRowData {
+    let right = match e.kind {
+        EffectKind::Quest => {
+            let x = e.progress.unwrap_or(0).to_string();
+            let y = e.total.unwrap_or(0).to_string();
+            tr.fmt(
+                "overlay.questProgress",
+                &[("x", x.as_str()), ("y", y.as_str())],
+            )
+        }
+        EffectKind::Weapon => e
+            .atk_durability
+            .as_ref()
+            .map(|t| ui_text::render(tr, t, lang))
+            .unwrap_or_default(),
+        EffectKind::Location => {
+            let uses = e.uses.map(|n| {
+                let n = n.to_string();
+                tr.fmt("overlay.locationUses", &[("n", n.as_str())])
+            });
+            let cooldown = e.cooldown.map(|n| {
+                let n = n.to_string();
+                tr.fmt("overlay.locationCooldown", &[("n", n.as_str())])
+            });
+            [uses, cooldown]
+                .into_iter()
+                .flatten()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+    };
+    let done = e.done == Some(true);
+    HudRowData {
+        cost: e.cost,
+        name: e.name.clone(),
+        right,
+        card_id: e.card_id.clone(),
+        class: row_class(false, &[]),
+        quest_done: done,
+        cnt_best: done,
+        marks: if done {
+            RowMarks::Added("i-ok-f")
+        } else {
+            RowMarks::None
+        },
+        ..HudRowData::default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct EffectsModel {
+    title: String,
+    collapsed: bool,
+    rows: Vec<HudRowData>,
+}
+
+/// 本侧持续物区块（`.effects-block`；卡组面板 / 对手面板的常驻宿主 `.sec-host` 里放它）。门：`OppPanelVM.sections.effects`
+/// （showEffects，两侧同一口径）且本侧有持续物；门关着不留节点。折叠键 `fxMine` / `fxOpp`。`solo` 不参与分支。
+#[component]
+pub(crate) fn EffectsSection(side: Side, solo: bool) -> impl IntoView {
+    let _ = solo;
+    let ctx = use_overlay();
+    let tr = ctx.tr;
+    let key = fold_key(side);
+    let model = Memo::new(move |_| -> Option<EffectsModel> {
+        let on = ctx
+            .frame
+            .opp_panel
+            .with(|p| p.as_ref().is_some_and(|p| p.sections.effects));
+        if !on {
+            return None;
+        }
+        let collapsed = ctx.ui.collapsed(key);
+        let lang = ctx.frame.lang.get();
+        let rows: Option<Vec<HudRowData>> = ctx.frame.effects.with(|e| {
+            e.as_ref()
+                .map(|e| side.of(&e.mine, &e.opp))
+                .filter(|list| !list.is_empty())
+                .map(|list| {
+                    if collapsed {
+                        Vec::new()
+                    } else {
+                        list.iter().map(|x| effect_row(tr, &lang, x)).collect()
+                    }
+                })
+        });
+        let rows = rows?;
+        Some(EffectsModel {
+            title: tr.get("overlay.effects"),
+            collapsed,
+            rows,
+        })
+    });
+    swap_block(
+        model,
+        |m: &EffectsModel| rows_shape(m.collapsed, m.rows.iter().map(|r| r.card_id.as_str())),
+        move |m| {
+            fold_block(
+                "effects-block",
+                "sep effects-head",
+                key,
+                m.collapsed,
+                m.title,
+                m.rows,
+            )
+        },
+        side.refit(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::zh;
+    use super::*;
+
+    fn effect(id: &str, kind: EffectKind) -> EffectVM {
+        EffectVM {
+            card_id: id.to_owned(),
+            name: id.to_owned(),
+            cost: 1,
+            kind,
+            ..EffectVM::default()
+        }
+    }
+
+    /// overlayHudDom「持续物行：任务进度达成（progress >= total）有形状 + 色两条通道」逐条平移。
+    /// 达成态由宿主给（`EffectVM.done`，`hm_core::opp_panel::decorate_effect` 有 total 为 0 不算达成的用例）。
+    #[test]
+    fn quest_done_has_shape_and_tone_channels() {
+        let tr = zh();
+        let going = EffectVM {
+            progress: Some(2),
+            total: Some(5),
+            ..effect("Q1", EffectKind::Quest)
+        };
+        let done = EffectVM {
+            progress: Some(5),
+            total: Some(5),
+            done: Some(true),
+            ..effect("Q2", EffectKind::Quest)
+        };
+        let weapon = EffectVM {
+            atk: Some(3),
+            durability: Some(2),
+            atk_durability: Some(hm_contract::types::UiText::raw("3/2")),
+            ..effect("W1", EffectKind::Weapon)
+        };
+        let rows: Vec<HudRowData> = [going, done, weapon]
+            .iter()
+            .map(|e| effect_row(tr, "zh-CN", e))
+            .collect();
+        let progress = |x: &str, y: &str| tr.fmt("overlay.questProgress", &[("x", x), ("y", y)]);
+        let rights: Vec<&str> = rows.iter().map(|r| r.right.as_str()).collect();
+        assert_eq!(
+            rights,
+            [progress("2", "5"), progress("5", "5"), "3/2".to_owned()]
+        );
+        // 进行中：没有达成态
+        assert!(!rows[0].quest_done && !rows[0].cnt_best);
+        assert_eq!(rows[0].marks, RowMarks::None);
+        // 达成：.cnt.best + i-ok-f + data-quest-done，行本身不挂 arena-offer-best
+        assert!(rows[1].quest_done && rows[1].cnt_best);
+        assert_eq!(rows[1].marks, RowMarks::Added("i-ok-f"));
+        assert_eq!(rows[1].class, "row");
+        // 武器行不受影响
+        assert!(!rows[2].quest_done);
+    }
+
+    #[test]
+    fn location_uses_and_cooldown_join_with_space() {
+        let tr = zh();
+        let loc = EffectVM {
+            uses: Some(2),
+            cooldown: Some(1),
+            ..effect("L1", EffectKind::Location)
+        };
+        let n = |key: &str, v: &str| tr.fmt(key, &[("n", v)]);
+        assert_eq!(
+            effect_row(tr, "zh-CN", &loc).right,
+            format!(
+                "{} {}",
+                n("overlay.locationUses", "2"),
+                n("overlay.locationCooldown", "1")
+            )
+        );
+        let bare = effect("L2", EffectKind::Location);
+        assert_eq!(effect_row(tr, "zh-CN", &bare).right, "");
+        // 宿主没给武器文案（两项都缺）时右端留空
+        assert_eq!(
+            effect_row(tr, "zh-CN", &effect("W2", EffectKind::Weapon)).right,
+            ""
+        );
+    }
+}
