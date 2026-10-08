@@ -6,9 +6,10 @@
 //! 包内再按 [`Entry::page`] 收口：主窗包只挂主窗，悬浮层包挂悬浮层或 PoC 状态页结论条（`?page=status`，帧耗时打点页）。
 //! 拆包依据：w-size 报告 §3.5 / §10.5（悬浮层包 gz 约 122 KB，合包时悬浮层窗要载整份主窗代码）。
 //!
-//! 主窗与悬浮层的样式表互斥（overlay.css 与 main.css 都给 body 定样式），所以不在 index.html 里静态
-//! `<link>`，而是由这里按页插入——文件本身由 trunk 从 `src/renderer/styles/` 原样拷到 `dist/styles/`
-//! （CSS 零改动，DOM / 类名与 TS 渲染层 1:1，才能截图对拍）。
+//! 主窗与悬浮层的样式表互斥（overlay.css 与 main.css 都给 body 定样式）。`index.html` 为首帧骨架静态挂着主窗三张
+//! （r13 w3-parity-fix P2-1：wasm 下载 / 编译期间页面已有 tokens 底色、无样式闪烁），本页要的不是这三张时（转载悬浮层包
+//! 的入口）由 [`prepare_document`] 摘掉换挂；`overlay.html` 没有静态样式表，照旧全部由这里插。文件本身由 trunk 从
+//! `src/renderer/styles/` 原样拷到 `dist/styles/`（CSS 零改动，DOM / 类名与 TS 渲染层 1:1，才能截图对拍）。
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -244,7 +245,11 @@ pub fn set_root_attr(name: &str, value: &str) {
     }
 }
 
-/// 文档准备：`<html>` 属性、按页挂三张样式表、异步注入图标 sprite。返回就绪闸门。
+/// 文档准备：`<html>` 属性、按页挂三张样式表、注入图标 sprite。返回就绪闸门。
+///
+/// 样式表（P2-1）：页面里现有的样式表正好是本页要的三张且同序（`index.html` 的主窗包、`index.html?page=status`）就
+/// 原样沿用；不是（`index.html` 转载悬浮层包的 `?page=overlay` / 非 main 窗口，或 `overlay.html` 一张都没有）就摘掉
+/// 现有的、按页插——三条路最终挂的样式表与改前「全部由这里插」相同。
 pub fn prepare_document(params: &Params) -> Rc<Ready> {
     let sheets = params.page.stylesheets();
     let ready = Ready::new(sheets.len() as u32);
@@ -258,10 +263,23 @@ pub fn prepare_document(params: &Params) -> Rc<Ready> {
     let head = document().and_then(|d| d.head().map(|h| (d, h)));
     match head {
         Some((doc, head)) => {
-            for name in sheets {
-                if let Err(err) = append_stylesheet(&doc, &head, name, &ready) {
-                    leptos::logging::warn!("[hm-ui] 样式表 {name} 挂载失败：{err:?}");
+            let present = head_stylesheets(&head);
+            let hrefs: Vec<String> = present.iter().map(web_sys::HtmlLinkElement::href).collect();
+            if sheets_match(&hrefs, &sheets) {
+                // 静态 <link> 在 boot.js（模块脚本）执行前已落定：模块脚本要等文档里「阻塞脚本的样式表」加载完
+                // （或失败）才执行（HTML 规范 the end 一节 / script-blocking style sheet），直接记为就绪
+                for _ in sheets {
                     ready.css_done();
+                }
+            } else {
+                for link in present {
+                    link.remove();
+                }
+                for name in sheets {
+                    if let Err(err) = append_stylesheet(&doc, &head, name, &ready) {
+                        leptos::logging::warn!("[hm-ui] 样式表 {name} 挂载失败：{err:?}");
+                        ready.css_done();
+                    }
                 }
             }
         }
@@ -273,6 +291,30 @@ pub fn prepare_document(params: &Params) -> Rc<Ready> {
     }
     inject_icons(Rc::clone(&ready));
     ready
+}
+
+/// `<head>` 里现有的样式表链接（文档序）。
+fn head_stylesheets(head: &web_sys::HtmlHeadElement) -> Vec<web_sys::HtmlLinkElement> {
+    let mut out = Vec::new();
+    let mut next = head.first_element_child();
+    while let Some(el) = next {
+        next = el.next_element_sibling();
+        if let Ok(link) = el.dyn_into::<web_sys::HtmlLinkElement>() {
+            if link.rel() == "stylesheet" {
+                out.push(link);
+            }
+        }
+    }
+    out
+}
+
+/// 现有样式表（解析后的 `href`，文档序）是否正好是 `wanted` 那几张 `styles/<名>`、且同序。
+fn sheets_match(hrefs: &[String], wanted: &[&str]) -> bool {
+    hrefs.len() == wanted.len()
+        && hrefs.iter().zip(wanted).all(|(href, &name)| {
+            href.strip_suffix(name)
+                .is_some_and(|dir| dir.ends_with("/styles/"))
+        })
 }
 
 fn append_stylesheet(
@@ -310,7 +352,15 @@ fn append_stylesheet(
 
 /// 图标 sprite：`icons.svg` 由 trunk 拷进 dist，启动时注入一次（台账 §4.5，取代 sync-icons.mjs
 /// 「全文写进两份 HTML」）。插在 body 最前，与 TS 两份 HTML 的位置相同，`<use href="#i-*">` 照旧解析。
+/// `boot.js` 已在 wasm 挂载前注入（P2-1：页面一挂上图标就在）时不再取；它没取到才由这里补。
 fn inject_icons(ready: Rc<Ready>) {
+    let injected = document()
+        .and_then(|d| d.query_selector("body > svg > symbol").ok().flatten())
+        .is_some();
+    if injected {
+        ready.icons_done();
+        return;
+    }
     bridge::fetch_text("./icons.svg", move |res| {
         match res {
             Ok(svg) => {
@@ -378,6 +428,32 @@ mod tests {
             Entry::Overlay.page(Params::parse("?page=status&frames=0", false, None).page),
             Page::Status
         );
+    }
+
+    /// P2-1：index.html 静态挂的主窗三张只在本页要的正是它们时沿用；悬浮层页 / 顺序不同 / 一张都没有都要重挂。
+    #[test]
+    fn static_sheets_kept_only_when_they_are_the_pages_own() {
+        let main: Vec<String> = ["tokens.css", "components-main.css", "main.css"]
+            .iter()
+            .map(|n| format!("http://localhost/styles/{n}"))
+            .collect();
+        assert!(sheets_match(&main, &Page::Main.stylesheets()));
+        assert!(
+            sheets_match(&main, &Page::Status.stylesheets()),
+            "状态页 PoC 用主窗三张"
+        );
+        assert!(!sheets_match(&main, &Page::Overlay.stylesheets()));
+        assert!(
+            !sheets_match(&[], &Page::Overlay.stylesheets()),
+            "overlay.html 没有静态样式表"
+        );
+        let swapped = [main[1].clone(), main[0].clone(), main[2].clone()];
+        assert!(
+            !sheets_match(&swapped, &Page::Main.stylesheets()),
+            "顺序不同"
+        );
+        let elsewhere: Vec<String> = main.iter().map(|h| h.replace("/styles/", "/x/")).collect();
+        assert!(!sheets_match(&elsewhere, &Page::Main.stylesheets()));
     }
 
     #[test]

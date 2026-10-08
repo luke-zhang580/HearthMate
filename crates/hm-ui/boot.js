@@ -1,4 +1,4 @@
-/* global document, performance, window, URL, location -- 浏览器模块脚本（trunk 拷进 dist，由 index.html / overlay.html 引用），不是 Node 脚本 */
+/* global document, performance, window, URL, location, fetch -- 浏览器模块脚本（trunk 拷进 dist，由 index.html / overlay.html 引用），不是 Node 脚本 */
 // hm-ui 引导脚本：trunk 的 pattern_script（见 Trunk.toml）把默认的内联 <script type="module"> 换成
 // <script type="module" src="boot.js" data-hm-boot data-js=… data-wasm=…>，这里按那两个属性加载
 // wasm-bindgen 生成的 JS 胶水并初始化 wasm（CSP script-src 'self' 不放行内联脚本）。
@@ -49,8 +49,21 @@ if (el?.dataset.entry !== 'overlay' && wantsOverlay()) {
   wasmUrl = new URL('hm-ui-overlay_bg.wasm', jsUrl);
   jsUrl = new URL('hm-ui-overlay.js', jsUrl).href;
 }
+// 图标 sprite（r13 w3-parity-fix P2-1）：与胶水 JS 并行取，赶在 wasm 挂载页面之前注入 body 最前——页面一挂上 `<use>`
+// 就能解析，不再先空一拍。改写同 src/boot.rs inject_icons：根元素 style="display: none" 在 CSP style-src 'self' 下
+// 被拦，换成 class="hidden"。取不到（null）就交给 boot.rs 照旧补取；boot.rs 见到 `body > svg > symbol` 就不再取。
+const icons = fetch(new URL('icons.svg', document.baseURI))
+  .then((res) => (res.ok ? res.text() : null))
+  .catch(() => null);
 const t0 = performance.now();
 const { default: init } = await import(jsUrl);
+const svg = await icons;
+if (svg)
+  document.body.insertAdjacentHTML(
+    'afterbegin',
+    svg.replace('style="display: none"', 'class="hidden"'),
+  );
 await init({ module_or_path: wasmUrl });
-// 冷启动：取 JS 胶水 + 取 wasm + 编译实例化 + main() 同步部分（首帧数据是异步的，不含在内）
+// 冷启动：取 JS 胶水 + 取 wasm + 编译实例化 + main() 同步部分（首帧数据是异步的，不含在内）；r13 起含等图标 sprite
+// 与注入它（与胶水 JS 并行取，通常先到；注入原先在 main() 之后异步做）
 window.__HM_BOOT__ = { initMs: performance.now() - t0 };
