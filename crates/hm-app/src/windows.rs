@@ -54,7 +54,17 @@ pub const OVERLAY_LABEL: &str = "overlay";
 /// `docs/rust/main-window-switch.md`），本模块不写主窗 URL——托盘 / 单实例 / 深链 / 渲染进程崩溃后的 `reload()`
 /// 都按 label [`MAIN_LABEL`] 找窗、不导航。
 /// 悬浮层与独立面板本波仍是 TS，且是运行期建的窗口，路径只能写在这里——改前端布局要跟着改这一行。
+/// 出货页：设置 `overlayEngine` 缺省 / `"ts"` 时一律载它（r14 试用开关见 [`OVERLAY_PAGE_WASM`]）。
 pub const OVERLAY_PAGE: &str = "renderer/overlay.html";
+
+/// r14 悬浮层试用：hm-ui（WASM）悬浮层页，**相对 `build.frontendDist`** 根。`scripts/stage-tauri-frontend.mjs`
+/// 把 `crates/hm-ui/dist/overlay.html` 过 `stageHtml`（CSP 与 `tauri.conf.json` 逐字相同）后装到
+/// `dist/tauri/overlay.html`，悬浮层包 `hm-ui-overlay.js` / `_bg.wasm` 同在根下；与 TS 的 [`OVERLAY_PAGE`] 不同名。
+/// 只在设置 `overlayEngine = "wasm"` 时载（[`overlay_page_choice`]），只在下次建悬浮层 / 面板窗时生效。
+pub const OVERLAY_PAGE_WASM: &str = "overlay.html";
+
+/// 选悬浮层引擎的设置键（契约 `AppSettings.overlayEngine`，隐藏键：设置页不露出，只能改 settings.json）。
+const OVERLAY_ENGINE_KEY: &str = "overlayEngine";
 
 /// 独立面板最小尺寸（TS `EXTRA_WIN_MIN_*`）。
 pub const EXTRA_WIN_MIN_WIDTH: f64 = 240.0;
@@ -649,6 +659,69 @@ pub(crate) mod destroy_probe {
     }
 }
 
+/// 悬浮层 / 面板窗载哪个页（设置 `overlayEngine`，r14 悬浮层试用开关）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OverlayPageChoice {
+    /// 出货 TS 悬浮层（`overlayEngine` 缺省 / `"ts"` / 认不出的值）
+    Ts,
+    /// hm-ui 悬浮层（`overlayEngine = "wasm"`，且安装包里有 [`OVERLAY_PAGE_WASM`]）
+    Wasm,
+    /// 要 WASM，但安装包里没有 hm-ui 悬浮层页（主窗是 TS 的构建不装配 hm-ui）：回落 TS 并告警
+    WasmMissing,
+}
+
+impl OverlayPageChoice {
+    /// 建窗 URL 的页面部分（相对 frontendDist；面板再拼 `?panel=…`）。
+    fn page(self) -> &'static str {
+        match self {
+            Self::Wasm => OVERLAY_PAGE_WASM,
+            Self::Ts | Self::WasmMissing => OVERLAY_PAGE,
+        }
+    }
+}
+
+/// 设置值 → 选页（纯函数）。只有取值恰好是 `"wasm"` 才去问 `wasm_packaged`：缺省路径不碰资源表，
+/// 出货行为（页面、日志、开销）与加开关之前相同。
+fn overlay_page_choice(
+    engine: Option<&Value>,
+    wasm_packaged: impl FnOnce() -> bool,
+) -> OverlayPageChoice {
+    if engine.and_then(Value::as_str) != Some("wasm") {
+        return OverlayPageChoice::Ts;
+    }
+    if wasm_packaged() {
+        OverlayPageChoice::Wasm
+    } else {
+        OverlayPageChoice::WasmMissing
+    }
+}
+
+/// 安装包（frontendDist 内嵌资源）里有没有 hm-ui 悬浮层页。不能用 `AssetResolver::get` 判：找不到时 Tauri 依次回落
+/// `<路径>.html` / `<路径>/index.html` / 根 `index.html`（tauri-2.11.6 `src/manager/mod.rs` `get_asset`），WASM 主窗页
+/// 会被当成「有」，悬浮层窗就载成了主窗页。逐个比资源键（键带不带前导 `/` 都认）。
+fn wasm_overlay_packaged(app: &AppHandle) -> bool {
+    let resolver = app.asset_resolver();
+    let mut assets = resolver.iter();
+    assets.any(|(key, _)| key.trim_start_matches('/') == OVERLAY_PAGE_WASM)
+}
+
+/// 本次建窗用的页（悬浮层与 4 扇面板共用；`label` 只进日志）。`engine` 是设置 `overlayEngine` 的当前值，建窗时读
+/// 一次——不做热切换，改了要等下次建窗（重启应用最直接）。选 TS 时不记日志。
+fn overlay_page_for(app: &AppHandle, label: &str, engine: Option<&Value>) -> &'static str {
+    let choice = overlay_page_choice(engine, || wasm_overlay_packaged(app));
+    match choice {
+        OverlayPageChoice::Ts => {}
+        OverlayPageChoice::Wasm => tracing::info!(
+            "[windows] {label} 载 WASM 悬浮层（overlayEngine=wasm → {OVERLAY_PAGE_WASM}）"
+        ),
+        OverlayPageChoice::WasmMissing => tracing::warn!(
+            "[windows] overlayEngine=wasm，但安装包里没有 {OVERLAY_PAGE_WASM}（主窗是 TS 的构建不装配 hm-ui），\
+             {label} 回落 TS 悬浮层 {OVERLAY_PAGE}"
+        ),
+    }
+    choice.page()
+}
+
 /// 建全屏透明置顶不可聚焦窗（TS `createOverlayWindow`）。
 ///
 /// `transparent + decorations(false) + always_on_top + skip_taskbar + focusable(false) + focused(false)`
@@ -675,21 +748,25 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), WindowError> {
         return Ok(());
     }
     let target = crate::overlay::overlay_bounds_target(app);
-    let win =
-        tauri::WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::App(OVERLAY_PAGE.into()))
-            .title("HearthMate Overlay")
-            .transparent(true)
-            .decorations(false)
-            .resizable(false)
-            .skip_taskbar(true)
-            // 点击不激活（WS_EX_NOACTIVATE）+ 显示不激活，理由见函数文档（IR2-J-02）
-            .focusable(false)
-            .focused(false)
-            .shadow(false)
-            .visible(false)
-            .inner_size(target.width, target.height)
-            .position(target.x, target.y)
-            .build()?;
+    // r14 悬浮层试用开关：缺省 / "ts" 仍是 OVERLAY_PAGE
+    let engine = app
+        .try_state::<AppContext>()
+        .and_then(|ctx| ctx.with(|c| c.settings.get(OVERLAY_ENGINE_KEY).cloned()));
+    let page = overlay_page_for(app, OVERLAY_LABEL, engine.as_ref());
+    let win = tauri::WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::App(page.into()))
+        .title("HearthMate Overlay")
+        .transparent(true)
+        .decorations(false)
+        .resizable(false)
+        .skip_taskbar(true)
+        // 点击不激活（WS_EX_NOACTIVATE）+ 显示不激活，理由见函数文档（IR2-J-02）
+        .focusable(false)
+        .focused(false)
+        .shadow(false)
+        .visible(false)
+        .inner_size(target.width, target.height)
+        .position(target.x, target.y)
+        .build()?;
     let _ = win.set_always_on_top(crate::policy::OVERLAY_ALWAYS_ON_TOP);
     // 建窗即「期望忽略鼠标」，但**不在这里下发**：窗口还没 show 过，GTK 上还没 realize，
     // 此时调 set_ignore_cursor_events 会让 tao 在 extern "C" 回调里 panic 并 abort
@@ -739,7 +816,7 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err(WindowError::NoContext);
     };
-    let (saved, anchor, title) = ctx.with(|c| {
+    let (saved, anchor, title, engine) = ctx.with(|c| {
         let v = c.settings.get(panel.bounds_setting_key());
         (
             SavedBounds::from_value(v),
@@ -747,8 +824,11 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
             c.i18n
                 .t(panel.title_key(), panel.title_fallback())
                 .to_string(),
+            c.settings.get(OVERLAY_ENGINE_KEY).cloned(),
         )
     });
+    // r14 悬浮层试用开关：缺省 / "ts" 仍是 OVERLAY_PAGE（与全屏层同一口径）
+    let page = overlay_page_for(app, panel.label(), engine.as_ref());
     // A2-03 / IR2-J-05：按面板保存时所在的显示器复位（显示器几何在锁外取：问的是主线程）
     let placement = resolve_extra_panel_placement(
         saved,
@@ -761,7 +841,7 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     let win = tauri::WebviewWindowBuilder::new(
         app,
         panel.label(),
-        WebviewUrl::App(format!("{OVERLAY_PAGE}?{}", panel.search()).into()),
+        WebviewUrl::App(format!("{page}?{}", panel.search()).into()),
     )
     .title(title)
     .decorations(false)
@@ -2525,5 +2605,120 @@ mod tests {
         );
         assert_eq!(b.x, 0.0, "拔掉副屏后面板要回到主屏");
         assert_eq!(b.y, 440.0, "500+600 超出 1040，回退到刚好放得下");
+    }
+
+    /// r14-ovl-trial：悬浮层引擎开关关闭（出厂 / 缺省 / `"ts"` / 认不出的值）时页面恒是出货的 TS 悬浮层，且**不去问**
+    /// 资源表（缺省路径与加开关前相同）；只有 `"wasm"` 且包里有 hm-ui 悬浮层页才载它，没有就回落 TS。
+    #[test]
+    fn overlay_engine_switch_keeps_the_shipped_ts_page_unless_wasm_is_packaged() {
+        use super::{overlay_page_choice, OverlayPageChoice as C, OVERLAY_PAGE, OVERLAY_PAGE_WASM};
+        use std::cell::Cell;
+        // 出货页锁死（scripts/lib/mainWindow.mjs 的 OVERLAY_PAGE 同值）；试用页在 frontendDist 根，与 TS 页不同名
+        assert_eq!(OVERLAY_PAGE, "renderer/overlay.html");
+        assert_eq!(OVERLAY_PAGE_WASM, "overlay.html");
+
+        let factory = crate::settings::default_settings_map();
+        // 资源表探针：记被问了几次
+        let asked = Cell::new(0);
+        let counter = &asked;
+        let probe = move |packaged: bool| {
+            move || {
+                counter.set(counter.get() + 1);
+                packaged
+            }
+        };
+        for off in [
+            None,
+            factory.get("overlayEngine"),
+            Some(&json!("ts")),
+            Some(&json!("TS")),
+            Some(&json!("Wasm")),
+            Some(&json!("electron")),
+            Some(&json!(true)),
+            Some(&json!(null)),
+        ] {
+            let choice = overlay_page_choice(off, probe(true));
+            assert_eq!(choice, C::Ts, "{off:?}");
+            assert_eq!(choice.page(), "renderer/overlay.html", "{off:?}");
+        }
+        assert_eq!(asked.get(), 0, "开关关闭时不该去查资源表");
+
+        let on = json!("wasm");
+        assert_eq!(overlay_page_choice(Some(&on), probe(true)), C::Wasm);
+        assert_eq!(C::Wasm.page(), "overlay.html");
+        assert_eq!(overlay_page_choice(Some(&on), probe(false)), C::WasmMissing);
+        assert_eq!(
+            C::WasmMissing.page(),
+            "renderer/overlay.html",
+            "包里没有 hm-ui 悬浮层页时回落出货页"
+        );
+        assert_eq!(asked.get(), 2);
+    }
+
+    /// r14-ovl-trial：开关是走设置登记面的隐藏键——契约枚举 `OverlayEngine` 两值、出厂 `ts`、净化只放行两值、
+    /// 设置页不露出（隐藏登记「只能改配置文件」），悬浮层 / 面板角色写不了它（WASM 悬浮层不能自己翻开关）。
+    #[test]
+    fn overlay_engine_is_a_hidden_two_value_setting_only_the_config_file_changes() {
+        use crate::settings::ui_schema::{HiddenReason, HIDDEN_SETTING_KEYS};
+        use crate::settings::{
+            default_settings_map, overlay_setting_key_writable, sanitize_settings_patch,
+            setting_enum_values, setting_kind, SettingKind,
+        };
+        use hm_core::types::{AppSettings, OverlayEngine};
+
+        assert_eq!(setting_kind("overlayEngine"), Some(SettingKind::Enum));
+        let values = setting_enum_values("overlayEngine").expect("overlayEngine 的值域");
+        assert_eq!(values, ["ts", "wasm"]);
+        for (raw, want) in values.iter().zip([OverlayEngine::Ts, OverlayEngine::Wasm]) {
+            let parsed: OverlayEngine =
+                serde_json::from_value(json!(raw)).expect("值域与契约枚举一致");
+            assert_eq!(parsed, want);
+            assert_eq!(serde_json::to_value(parsed).expect("序列化"), json!(raw));
+        }
+        assert_eq!(AppSettings::default().overlay_engine, OverlayEngine::Ts);
+        assert_eq!(
+            default_settings_map().get("overlayEngine"),
+            Some(&json!("ts"))
+        );
+
+        let ok = sanitize_settings_patch(&json!({ "overlayEngine": "wasm" }));
+        assert_eq!(ok.get("overlayEngine"), Some(&json!("wasm")));
+        for bad in [json!("electron"), json!(""), json!(1), json!(null)] {
+            let out = sanitize_settings_patch(&json!({ "overlayEngine": bad }));
+            assert!(!out.contains_key("overlayEngine"), "{bad} 不该过净化");
+        }
+
+        assert!(
+            HIDDEN_SETTING_KEYS
+                .iter()
+                .any(|(key, why)| *key == "overlayEngine" && *why == HiddenReason::ConfigFileOnly),
+            "overlayEngine 应登记为只能改配置文件的隐藏键"
+        );
+        assert!(
+            !overlay_setting_key_writable("overlayEngine"),
+            "悬浮层 / 面板角色不许写悬浮层引擎开关"
+        );
+    }
+
+    /// r14-ovl-trial 接线守卫：全屏悬浮层与面板都经 `overlay_page_for` 按设置 `overlayEngine` 选页（面板再拼
+    /// `?panel=`），不再直接写死 [`super::OVERLAY_PAGE`]。两个建窗函数绑死 `AppHandle<Wry>`，只能在源码上钉住。
+    #[test]
+    fn overlay_and_panel_windows_pick_their_page_through_the_engine_switch() {
+        let src = include_str!("windows.rs");
+        let overlay = fn_body(src, "pub fn create_overlay_window(");
+        assert!(overlay.contains("c.settings.get(OVERLAY_ENGINE_KEY)"));
+        assert!(overlay.contains("overlay_page_for(app, OVERLAY_LABEL, engine.as_ref())"));
+        assert!(overlay.contains("WebviewUrl::App(page.into())"));
+        let panel = fn_body(src, "pub fn create_extra_panel_window(");
+        assert!(panel.contains("c.settings.get(OVERLAY_ENGINE_KEY)"));
+        assert!(panel.contains("overlay_page_for(app, panel.label(), engine.as_ref())"));
+        assert!(panel.contains(r#"WebviewUrl::App(format!("{page}?{}", panel.search()).into())"#));
+        for body in [overlay, panel] {
+            assert!(
+                !body.contains("OVERLAY_PAGE.into()") && !body.contains("{OVERLAY_PAGE}?"),
+                "建窗又绕过了悬浮层引擎开关"
+            );
+        }
+        assert_eq!(super::OVERLAY_ENGINE_KEY, "overlayEngine");
     }
 }
