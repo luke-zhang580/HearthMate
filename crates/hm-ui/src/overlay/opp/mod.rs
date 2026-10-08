@@ -415,7 +415,7 @@ fn opp_card_row(data: CardRowData, style: CardRowStyle, extra: RowExtra) -> impl
         custom_attribute("data-tip", tip),
         inline_style(("order", order)),
     );
-    view! { <CardRow data=data style=style {..attrs} /> }
+    view! { <CardRow data=data style={style} {..attrs} /> }
 }
 
 /// 生成牌的候选池（TS `row.dataset.possiblePool / possibleIds / possibleJson`，交给 `#card-pop` 展开）：

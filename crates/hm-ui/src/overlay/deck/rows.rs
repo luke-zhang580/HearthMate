@@ -214,7 +214,7 @@ pub(super) fn deck_card_row(
         custom_attribute("data-tip", tip),
         inline_style(("order", order)),
     );
-    view! { <CardRow data=data style=style {..attrs} /> }
+    view! { <CardRow data=data style={style} {..attrs} /> }
 }
 
 fn main_row_view(m: MainRowModel) -> impl IntoView {
