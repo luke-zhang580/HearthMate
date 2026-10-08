@@ -127,7 +127,7 @@ pub fn hm_ui_stage_plan<S: AsRef<str>>(rel_paths: &[S]) -> StagePlan {
     for raw in rel_paths {
         let rel = raw.as_ref().replace('\\', "/");
         match rules.iter().find(|(re, _)| re.is_match(&rel)) {
-            Some((_, why)) => plan.skip.push((rel, why)),
+            Some((_, why)) => plan.skip.push((rel, *why)),
             None => plan.keep.push(rel),
         }
     }
