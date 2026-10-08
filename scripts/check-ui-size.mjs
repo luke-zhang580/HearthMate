@@ -18,6 +18,22 @@
  * - **棘轮（只降不升）**：max − gz > step 时提示可下调；`--update` 时自动下调到
  *   `floor((gz + margin) / roundTo) × roundTo`，并在 `history` 追加一条下调。预算文件要求 `roundTo ≤ margin ≤ step`：
  *   下调后的上限 ≥ 实测（margin ≥ roundTo），且 max − gz ≤ margin ≤ step，不会立刻再触发下调。
+ * - **`--base <提交>`（R13-X7：除 last 与 history 追加外一字不许改）**：把预算文件与该提交（上一放行头）里的那份比——
+ *   · `history` 只许追加（既有条目一字不改）、包不许删；上限变了的包必须有追加的 history 条目（上调的 reason +
+ *     approvedBy 由上面的自检管），并列出上限的变化——改旧条目洗白上调也会红；
+ *   · 其余字段（`step` / `margin` / `roundTo` / `warnRatio` / 各包正则 / `companions` / `method` / 说明文字 / 新增的包……）
+ *     **一字不许改**，逐处报出改动路径。确需改规则时在顶层 `ruleChanges` 追加一条
+ *     `{ date, path: 改动处路径（如 "packages.main.step"）, reason（至少 8 个字）, approvedBy }`：路径本身或其下的改动
+ *     算已登记（列为信息行；一处一条，或写共同的上级路径）；`ruleChanges` 同样只许追加。`path` 用字符串而不是字符串数组：
+ *     这份文件只用对象、对象数组与标量，`--update` 写回（JSON.stringify）才与 prettier 的排版逐字节一致。没有这一步时，
+ *     `step` / `margin` / 正则这类放宽可以悄悄混进来。
+ *   · 基线提交里还没有预算文件（r13 之前的提交）：明确报「基线无预算文件，跳过 --base 比较」并记一条预警，退出码不受影响；
+ *     基线的预算文件形状不对（不是放行头该有的样子）判不通过。
+ * - **静态校验（R13-X7）**：`max − last.gz > step`（上限比登记的上次实测高出一个步长以上——上调后还没实测、或实测后
+ *   忘了 `--update`）记预警「应 --update 下调」，不判红。
+ * - **噪声量级**：同一源码、同一映射的 release 构建，主窗包 gz 仍有约 ±0.7 KB 的浮动（r13 验收：三份构建 1 114 846 /
+ *   1 115 444 / 1 114 771 B，raw 差在 code 段）。所以 `margin`（主窗 10 000）与 `step`（主窗 25 000）都远大于它：
+ *   预警 / 下调的判据不会被噪声来回翻；但「涨了几百字节」不能当作代码变化的证据。
  * - **上调只能手改预算文件**：`max` 必须等于 `history` 里该包最后一条的 `to`，`history` 前后相接（每条的 `from` = 该包
  *   上一条的 `to`，第一条 `from` 为 null）；上调 / 初设的条目必须写 `reason`（至少 8 个字）与 `approvedBy`（谁批准的）。
  *   `--base <提交>` 再把预算文件与该提交里的那份比：`history` 只许追加（既有条目一字不改）、包不许删，并列出上限的变化
@@ -184,6 +200,55 @@ export function validateBudget(raw) {
   for (const [name, pkg] of Object.entries(packages))
     out.push(...packageProblems(name, pkg, raw.roundTo));
   out.push(...historyProblems(raw.history, packages));
+  out.push(...ruleChangesProblems(raw.ruleChanges));
+  return out;
+}
+
+/**
+ * R13-X7：`ruleChanges`（可选）——除 `last` / `max` / `history` 外的字段改动的登记簿，`--base` 比较时只认相对基线**追加**的
+ * 条目。每条 `{ date, path, reason, approvedBy }`：`path` 是改动处的路径（`packages.main.step`、
+ * `packages.overlay.companions[0].why`、`warnRatio`……，覆盖该路径本身及其下的改动），`reason` 至少 8 个字、`approvedBy` 必填。
+ */
+function ruleChangesProblems(list) {
+  if (list === undefined) return [];
+  if (!Array.isArray(list)) return ['ruleChanges 应是数组'];
+  const out = [];
+  let prevDate = '';
+  list.forEach((r, i) => {
+    const at = `ruleChanges[${i}]`;
+    if (!isObject(r)) {
+      out.push(`${at} 应是对象`);
+      return;
+    }
+    if (!isIsoDate(r.date)) {
+      out.push(`${at}.date 应是 YYYY-MM-DD`);
+    } else {
+      if (r.date < prevDate) out.push(`${at}.date 早于上一条（ruleChanges 只许按时间顺序追加）`);
+      prevDate = r.date;
+    }
+    if (!isText(r.path))
+      out.push(`${at}.path 应是非空字符串（改动处的路径，如 packages.main.step）`);
+    if (!(typeof r.reason === 'string' && [...r.reason.trim()].length >= MIN_REASON_CHARS))
+      out.push(`${at}：reason 至少 ${MIN_REASON_CHARS} 个字（写清为什么改规则）`);
+    if (!isText(r.approvedBy)) out.push(`${at}：approvedBy 不能为空（写谁批准的）`);
+  });
+  return out;
+}
+
+/**
+ * R13-X7 静态校验（只看预算文件）：`max − last.gz > step` 的包——上限比登记的上次实测高出一个步长以上（上调后还没实测，
+ * 或实测后忘了 `--update`）。返回预警行（不带 `[ui-size]` 前缀），不判红。只对合法预算调用。
+ */
+export function staleMaxWarnings(budget) {
+  const out = [];
+  for (const pkg of Object.values(budget.packages)) {
+    if (!isObject(pkg.last) || pkg.max - pkg.last.gz <= pkg.step) continue;
+    const to = lowerTarget(pkg.last.gz, pkg.margin, budget.roundTo);
+    out.push(
+      `预警：${pkg.label} 上限 ${pkg.max} B 比登记的上次实测（${pkg.last.commit}，${pkg.last.date}，gz ${pkg.last.gz} B）` +
+        `高 ${pkg.max - pkg.last.gz} B，超过步长 ${pkg.step} B：应 --update 下调（按上次实测算是 ${to} B）`,
+    );
+  }
   return out;
 }
 
@@ -348,39 +413,140 @@ export function jsonEqual(a, b) {
 }
 
 /**
+ * `--base` 比较的字段差异（R13-X7）：`a` 是基线、`b` 是当前，跳过 `skip` 里的路径；对象按 `a` 的键序逐键比、再补 `b` 新增的键，
+ * 数组等长时逐项比、不等长整体算一处。返回 `[{ path, kind: 'changed' | 'added' | 'removed', from?, to? }]`。
+ */
+function changedPaths(a, b, at, skip, out) {
+  const child = (k) => (at === '' ? k : `${at}.${k}`);
+  if (isObject(a) && isObject(b)) {
+    for (const k of Object.keys(a)) {
+      const p = child(k);
+      if (skip.has(p)) continue;
+      if (!Object.hasOwn(b, k)) out.push({ path: p, kind: 'removed' });
+      else changedPaths(a[k], b[k], p, skip, out);
+    }
+    for (const k of Object.keys(b)) {
+      const p = child(k);
+      if (!Object.hasOwn(a, k) && !skip.has(p)) out.push({ path: p, kind: 'added' });
+    }
+  } else if (Array.isArray(a) && Array.isArray(b) && a.length === b.length) {
+    a.forEach((x, i) => changedPaths(x, b[i], `${at}[${i}]`, skip, out));
+  } else if (!jsonEqual(a, b)) {
+    out.push({ path: at, kind: 'changed', from: a, to: b });
+  }
+  return out;
+}
+
+/** 改动说明后缀：新增 / 删除；两边都是数时写出新旧值。 */
+function changeNote(c) {
+  if (c.kind === 'added') return '（新增）';
+  if (c.kind === 'removed') return '（删除）';
+  if (typeof c.from === 'number' && typeof c.to === 'number') return `（${c.from} → ${c.to}）`;
+  return '';
+}
+
+/** `ruleChanges` 里的路径 `p` 是否覆盖改动处 `path`（路径本身或其下）。 */
+export function ruleCovers(p, path) {
+  return path === p || path.startsWith(`${p}.`) || path.startsWith(`${p}[`);
+}
+
+/**
+ * 只许追加的列表（`history` / `ruleChanges`）：基线的条目须原样排在前面。违规写进 `errors`；返回当前多出来的条目，
+ * 前缀不完整时返回 null。
+ */
+function appendedEntries(baseList, curList, key, rev, errors) {
+  if (curList.length < baseList.length) {
+    errors.push(`相对 ${rev}：${key} 少了 ${baseList.length - curList.length} 条（只许追加）`);
+    return null;
+  }
+  let intact = true;
+  baseList.forEach((h, i) => {
+    if (!jsonEqual(h, curList[i])) {
+      errors.push(`相对 ${rev}：${key}[${i}] 被改动（只许追加）`);
+      intact = false;
+    }
+  });
+  return intact ? curList.slice(baseList.length) : null;
+}
+
+/**
  * 新旧比较：`base` 是 `--base` 提交里的预算（JSON.parse 结果，可能形状不对），`cur` 是已校验的当前预算。
- * 返回 `{ errors, infos }`（不带 `[ui-size]` 前缀）。
+ * 返回 `{ errors, infos }`（不带 `[ui-size]` 前缀）。R13-X7：除各包 `last`、`history` / `ruleChanges` 追加与随 history 改动的
+ * `max` 外一字不许改；其余改动须由相对基线追加的 `ruleChanges` 条目覆盖（覆盖的列为信息行）。
  */
 export function compareWithBase(base, cur, rev) {
   const errors = [];
   const infos = [];
-  if (!isObject(base) || !isObject(base.packages) || !Array.isArray(base.history)) {
-    infos.push(`基线 ${rev} 的预算文件形状不对，跳过新旧比较`);
+  if (
+    !isObject(base) ||
+    !isObject(base.packages) ||
+    !Array.isArray(base.history) ||
+    (base.ruleChanges !== undefined && !Array.isArray(base.ruleChanges))
+  ) {
+    errors.push(`基线 ${rev} 的预算文件形状不对，没法做新旧比较（放行头上的预算文件应当合法）`);
     return { errors, infos };
   }
-  for (const name of Object.keys(base.packages)) {
-    if (!Object.hasOwn(cur.packages, name)) errors.push(`相对 ${rev}：删掉了包 ${name}`);
-  }
-  if (cur.history.length < base.history.length) {
-    errors.push(
-      `相对 ${rev}：history 少了 ${base.history.length - cur.history.length} 条（只许追加）`,
-    );
-  } else {
-    base.history.forEach((h, i) => {
-      if (!jsonEqual(h, cur.history[i]))
-        errors.push(`相对 ${rev}：history[${i}] 被改动（只许追加）`);
-    });
-  }
+  const removed = Object.keys(base.packages).filter((name) => !Object.hasOwn(cur.packages, name));
+  for (const name of removed) errors.push(`相对 ${rev}：删掉了包 ${name}`);
+  const baseRules = base.ruleChanges ?? [];
+  const curRules = cur.ruleChanges ?? [];
+  const newHistory = appendedEntries(base.history, cur.history, 'history', rev, errors);
+  const newRules = appendedEntries(baseRules, curRules, 'ruleChanges', rev, errors) ?? [];
   for (const [name, b] of Object.entries(base.packages)) {
     const c = cur.packages[name];
     if (!isObject(b) || !isPosInt(b.max) || !Object.hasOwn(cur.packages, name)) continue;
-    if (c.max > b.max) infos.push(`相对 ${rev}：${c.label} 上限 ${b.max} → ${c.max} B（上调）`);
-    else if (c.max < b.max)
-      infos.push(`相对 ${rev}：${c.label} 上限 ${b.max} → ${c.max} B（下调）`);
+    if (c.max === b.max) continue;
+    infos.push(
+      `相对 ${rev}：${c.label} 上限 ${b.max} → ${c.max} B（${c.max > b.max ? '上调' : '下调'}）`,
+    );
+    if (newHistory !== null && !newHistory.some((h) => isObject(h) && h.package === name)) {
+      errors.push(
+        `相对 ${rev}：${c.label} 上限变了，但 history 没有追加 ${name} 的条目` +
+          '（上限只能经 history 追加条目改动，上调须 reason + approvedBy）',
+      );
+    }
+  }
+  const skip = new Set(['history', 'ruleChanges']);
+  for (const name of [...Object.keys(base.packages), ...Object.keys(cur.packages)]) {
+    skip.add(`packages.${name}.last`);
+    skip.add(`packages.${name}.max`);
+  }
+  for (const name of removed) skip.add(`packages.${name}`);
+  for (const c of changedPaths(base, cur, '', skip, [])) {
+    const i = newRules.findIndex((r) => ruleCovers(r.path, c.path));
+    if (i >= 0) {
+      infos.push(
+        `相对 ${rev}：${c.path} 被改动${changeNote(c)}，已登记于 ruleChanges[${baseRules.length + i}]` +
+          `（批准人：${newRules[i].approvedBy}）`,
+      );
+    } else {
+      errors.push(
+        `相对 ${rev}：${c.path} 被改动${changeNote(c)}——预算文件除 last、history 追加与随 history 改动的 max 外` +
+          '一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）',
+      );
+    }
   }
   const added = cur.history.length - base.history.length;
   if (added > 0) infos.push(`相对 ${rev}：history 追加 ${added} 条`);
+  if (curRules.length > baseRules.length)
+    infos.push(`相对 ${rev}：ruleChanges 追加 ${curRules.length - baseRules.length} 条`);
   return { errors, infos };
+}
+
+/**
+ * `--base` 指向的提交里还没有预算文件（r13 之前）：明确说跳过，并记一条预警（这次「只许追加」没生效）。
+ * 返回输出行 `{ level: 'info' | 'warn', text }`（不带 `[ui-size]` 前缀）。
+ */
+export function baseMissingLines(rev) {
+  return [
+    { level: 'info', text: `基线 ${rev} 无预算文件（${BUDGET_FILE}），跳过 --base 比较` },
+    {
+      level: 'warn',
+      text:
+        `预警：--base ${rev} 没有生效——本次没核「除 last、history 追加外一字不许改」；` +
+        '--base 应指向已带预算文件的放行头',
+    },
+  ];
 }
 
 /** 命令行 → `{ opts }` 或 `{ error }`。 */
@@ -519,13 +685,22 @@ function main(argv) {
       return 2;
     }
     if (base.missing) {
-      console.log(`${TAG} 基线 ${opts.base} 里没有 ${BUDGET_FILE}，跳过新旧比较`);
+      // R13-X7：不再静默跳过——明说跳过并记一条预警（退出码不受影响）
+      for (const line of baseMissingLines(opts.base)) {
+        console.log(`${TAG} ${line.text}`);
+        if (line.level === 'warn') warnings += 1;
+      }
     } else {
       const cmp = compareWithBase(base.budget, budget, opts.base);
       for (const line of cmp.infos) console.log(`${TAG} ${line}`);
       for (const line of cmp.errors) console.error(`${TAG} ${line}`);
       errors += cmp.errors.length;
     }
+  }
+  // R13-X7 静态校验：上限比登记的上次实测高出一个步长以上 → 预警「应 --update 下调」（不判红）
+  for (const text of staleMaxWarnings(budget)) {
+    console.log(`${TAG} ${text}`);
+    warnings += 1;
   }
 
   if (!fs.existsSync(distPath) || !fs.statSync(distPath).isDirectory()) {

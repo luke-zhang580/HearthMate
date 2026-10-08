@@ -28,9 +28,10 @@
 //! 逐局落库后（`bench_page_after_each_new_match`）：稳态 page(不含归档) 2.48 ms，list() 33.6 ms，
 //! 单局落库约 1.0～1.6 ms，落库后 page(不含归档) 约 2.4～2.5 ms，page(含归档) 7.3～7.5 ms，VmRSS 238 MB。
 //!
-//! 旧记录（无轻量字段，`bench_summary_reply_legacy_records`）：open 509.6 ms，page(含归档) 首次 3.71 s，
+//! 旧记录（无 `sourceKey`，`bench_summary_reply_legacy_records`）：open 509.6 ms，page(含归档) 首次 3.71 s，
 //! summary(含归档) 首次 263.9 ms，summary_reply(含归档) 首次（本体已缓存）254.7 ms / 命中缓存 19.1 µs，
-//! 落库后整份现算 274.0 ms。
+//! 落库后整份现算 274.0 ms。这一组是 **r14-m09 修复前**的数值（NEW-r13-host-02，P2）：`scope(true)` 每次为活动集
+//! 2000 条旧记录重算去重键（≈245 ms）。r14-m09 起活动集键做内存增量记忆，期望见该基准的注释，数值待编排者实跑回填。
 //!
 //! 原始日志：`impl/test-runs/r13/bench-m09-release.log`。
 
@@ -262,8 +263,32 @@ fn summary_reply_timings(store: &mut MatchStore, filter: &hm_data::matches::filt
     });
 }
 
-/// M-09 变体：活动集全是没有 `sourceKey` 的旧记录——「含归档」的范围每次为活动集 2000 条各做一次 JSON + SHA-256
-/// （验收估计 +20–100 ms 量级），回包缓存之后只在每局落库后的首次付这笔。
+/// M-09 变体（NEW-r13-host-02）：活动集与归档全是没有 `sourceKey` 的旧记录——去重键要把双方出牌 JSON 序列化后再
+/// SHA-256（release 约 120 µs / 条）。
+///
+/// r13 实测（修复前）：`scope(true)` **每次**为活动集 2000 条重算一遍（≈245 ms，持 matches 锁），不只是首次——每次
+/// 落库后、每个新筛选、每次 `page(含归档)` / `archetype_matrix(含归档)` / 归档行 `find_record` 都再付；`set_note` /
+/// `patch_missing_sidecar` 按键找活动集那一条也逐条现算。
+///
+/// r14-m09 起活动集键做内存增量记忆（不改写 `sourceKey`、不改落盘格式）：第一次含归档的取数现建一次（并进
+/// 「page(含归档) 首次」，那一行仍以加载归档缓存的 1 万条 legacy 键为主，≈3.7 s 一次性），之后由写入点增量维护。
+/// 期望（`--release`，编排者实跑后把实测回填到这里与文件头）：
+///
+/// | 项 | r13（修复前） | 期望（r14-m09 后） | 实测 |
+/// | --- | --- | --- | --- |
+/// | page(含归档) 首次 | 3.71 s | ≈3.7 s（一次性：归档缓存 + 记忆现建） | 待回填 |
+/// | summary(含归档) 首次 | 263.9 ms | 首次后 < 30 ms（≈ 主路径 25 ms） | 待回填 |
+/// | summary_reply(含归档) 首次（本体已缓存） | 254.7 ms | < 15 ms（≈ 主路径 9.9 ms） | 待回填 |
+/// | summary_reply(含归档, 带筛选) 首次 | 278.5 ms | < 15 ms | 待回填 |
+/// | 落库后 summary_reply(含归档) 首次 | 274.0 ms | < 40 ms（≈ 主路径 31 ms） | 待回填 |
+/// | page(含归档) ×10 | 未测（推算 ≈2.5 s） | ≈ 主路径 100 ms | 待回填 |
+/// | 「加载更早」游标翻页 ×10 | 未测 | < 150 ms | 待回填 |
+/// | archetype_matrix(含归档) | 未测（推算 ≈270 ms） | < 30 ms（≈ 主路径 26 ms） | 待回填 |
+/// | find_record(归档行, 含归档) | 未测（推算 ≈490 ms） | < 15 ms | 待回填 |
+/// | set_note（旧记录） | 未测（推算 ≈245 ms） | < 10 ms（WAL fsync 为主） | 待回填 |
+/// | 改笔记后 summary_reply(含归档) 首次 | 未测（≈ 落库后 274 ms） | < 40 ms | 待回填 |
+///
+/// 判据：记忆建好之后，上面每一项都不应再出现「≈245 ms × 次数」的台阶；若仍接近百毫秒级，说明有调用点绕开了记忆。
 #[test]
 #[ignore = "体量基准：cargo test --release -- --ignored --nocapture"]
 fn bench_summary_reply_legacy_records() {
@@ -282,6 +307,55 @@ fn bench_summary_reply_legacy_records() {
         ..hm_data::matches::filter::MatchFilter::default()
     };
     summary_reply_timings(&mut store, &filter);
+    legacy_scope_timings(&mut store);
+}
+
+/// M-09（r14-m09）：旧记录路径上 `summary_reply` 之外每次都要「含归档」范围或按键找活动集的调用（修复前每次 ≈245 ms
+/// 或更多，基准此前没测）。期望见 [`bench_summary_reply_legacy_records`] 的表。
+fn legacy_scope_timings(store: &mut MatchStore) {
+    time(
+        "page(含归档) ×10（旧记录，「加载更早」按偏移连点十次）",
+        || {
+            for k in 0..10 {
+                let _ = store.page(PAGE * k, PAGE, None, None, true);
+            }
+        },
+    );
+    // 游标翻页：渲染层带着已持有的最旧一条的键要更早的一页（旧记录接受 `ts:<ts>`，这里用它免得计时里混进键的计算）
+    time(
+        "「加载更早」游标翻页 ×10（旧记录，含归档）",
+        || {
+            let mut page = store.page(0, PAGE, None, None, true);
+            for _ in 0..10 {
+                let Some(oldest) = page.records.first() else {
+                    break;
+                };
+                let cursor = format!("ts:{}", oldest.ts);
+                page = store.page(0, PAGE, None, Some(cursor.as_str()), true);
+            }
+        },
+    );
+    let label_of = |_: &str| -> Option<hm_data::archetypes::db::ArchetypeLabel> { None };
+    let (m, _) = time("archetype_matrix(含归档)（旧记录）", || {
+        store.archetype_matrix(None, true, &label_of)
+    });
+    eprintln!("  rows={} total={}", m.rows.len(), m.total);
+    // 归档里最旧的一局（不在活动集）：先在活动集按键找一遍，再在含归档的范围里找
+    let archived_key = hm_data::matches::match_record_key(
+        &hm_data::matches::sanitize_match_record(&legacy_heavy_rec(0)).expect("合法"),
+    );
+    let (found, _) = time("find_record(归档行, 含归档)（旧记录）", || {
+        store.find_record(&archived_key, true).is_some()
+    });
+    eprintln!("  found={found}");
+    let note_key = format!("ts:{}", store.list()[1000].ts);
+    time(
+        "set_note（旧记录，按 ts: 键找活动集中间一条）",
+        || store.set_note(&note_key, "复盘").expect("写笔记"),
+    );
+    time("改笔记后 summary_reply(含归档) 首次", || {
+        store.summary_reply(None, true)
+    });
 }
 
 /// 满 2000 条之后的「每局一次」：新局落库 → 最旧一条滚进归档 → 渲染层随即拉
