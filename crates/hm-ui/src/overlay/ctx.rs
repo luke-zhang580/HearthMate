@@ -374,10 +374,11 @@ pub(crate) fn root_class(extra: &str, shown: bool, just_shown: bool) -> String {
 /// 面板根节点 class（面板包在根上写 `class=panel_root_class(PanelName::Deck, "")`）：`panel` + 显隐（`hidden`）+
 /// 淡入（`just-shown`）+ `extra`（面板自己的固定类，可空）。显隐见 [`OverlayCtx::panel_shown`]。面板包只调它，不自己判
 /// 显隐，也不在同一节点上再写 `class:x`（字符串 class 变化时整串覆写，会抹掉 `class:x` 加上的类）。须在组件体里调用。
+/// 返回类型比 §4.2 多 `Send + Sync`：tachys 的响应式属性要求闭包 `Send`（`ReactiveFunction: Send`），不写出来调用方用不了。
 pub(crate) fn panel_root_class(
     p: PanelName,
     extra: &'static str,
-) -> impl Fn() -> String + Copy + 'static {
+) -> impl Fn() -> String + Copy + Send + Sync + 'static {
     let ctx = use_overlay();
     move || {
         let shown = ctx.panel_shown(p);
