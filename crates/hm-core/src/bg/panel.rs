@@ -20,6 +20,7 @@
 //! | `overlayBg/pool.ts` `renderBgPoolSection` / `poolMinionRow`；`shared/overlay/bg.ts` `bgPoolRaces` / `bgPoolPinnedMinions` | `pool_vm` |
 //! | `overlayBg/pins.ts` `toggleBgPin` / `setBgPinsRemember` / `syncBgPinsSession`；`shared/overlay/bg.ts` `bgPinsToggle` / `bgPinsEffective` / `bgMinionPinned` / `bgRacePinned` / `bgPinRace` / `bgBaseMinionId` | [`bg_pin_plan`]；`bg_pins_toggle` / `bg_pins_effective` / `bg_minion_pinned` / `bg_race_pinned` / `bg_pin_race` / `bg_base_minion_id` |
 //! | `overlayMath.ts` `cloudSliceLabel`、`overlay.ts` `tEnum` | `cloud_slice_label`、`enum_text` |
+//! | `overlayBg.ts` `renderBgAlert`；`shared/overlay/panel.ts` `ingestAlertKeys`（IR-F-07，r13 补） | `bg_alerts`；[`crate::deck_panel::IngestAlertFlags`]（与卡组面板告警行同一份） |
 //!
 //! # 置顶的读写口径
 //!
@@ -41,6 +42,8 @@ use crate::bg::pool::bg_pool_base_id;
 use crate::bg::tribes::BG_TRIBE_RACES;
 use crate::bg::view::pick_opp_combat_source;
 use crate::card_id::strip_set_prefix;
+use crate::deck_panel::{sort_alerts, IngestAlertFlags, PanelAlertVM};
+use crate::jsfmt::js_to_fixed;
 use crate::tracker::game_round;
 use crate::types::{
     BgBoardSnapVM, BgCardRefVM, BgHeroVM, BgHpCurvePointVM, BgOfferCandidateVM, BgOfferKind,
@@ -163,6 +166,8 @@ pub struct BgPanelInput<'a> {
     /// 宿主内存里的本局置顶
     pub session_pins: &'a BgPins,
     pub settings: &'a BgPanelSettings,
+    /// 「整局视图可能不可信」三条告警的判定输入（`IngestAlertFlags::of(game, hs)`，与卡组面板告警行同一份；r13）
+    pub ingest: IngestAlertFlags,
 }
 
 /* ═════════════════════════ 入口 ═════════════════════════ */
@@ -191,12 +196,17 @@ pub fn bg_panel_vm(i: &BgPanelInput<'_>) -> BgPanelVM {
         last_combat: last_combat_vm(bg),
         session,
         pool: i.pool.map(|p| pool_vm(p, &pins)),
-        pins: BgPinsVM {
-            minions: pins.minions,
-            races: pins.races,
-            remember: s.pins_remember,
-        },
+        pins: bg_pins_vm(s, i.session_pins),
+        alerts: bg_alerts(i.ingest),
     }
+}
+
+/// 战棋面板告警行（IR-F-07，TS `overlayBg.ts` `renderBgAlert`）：只有「整局视图可能不可信」三条（战棋局卡组面板整块隐藏，
+/// 这三条在战棋局里只能画在 `#bg-alert`），按紧要程度排好；一条都没有时缺省（收起）。NEW-r10-panels-06。
+fn bg_alerts(ingest: IngestAlertFlags) -> Option<Vec<PanelAlertVM>> {
+    let mut alerts = ingest.alerts();
+    sort_alerts(&mut alerts);
+    (!alerts.is_empty()).then_some(alerts)
 }
 
 /* ═════════════════════════ 通用 ═════════════════════════ */
@@ -224,47 +234,6 @@ fn js_number(x: f64) -> String {
 /// JS `Math.round(x * 10) / 10` 再写成数字串（血线坐标）。
 fn js_round1(x: f64) -> String {
     js_number((x * 10.0 + 0.5).floor() / 10.0)
-}
-
-/// JS `Number.prototype.toFixed(digits)`：按**精确十进制展开**取最近、恰好一半取大（Rust 的 `{:.N}` 恰好一半时取偶，
-/// `0.125` 两位会差一位；同宿主 `status_page::js_fixed1` 的做法推广到 N 位）。只用于有限的小数（场均 / 百分比）。
-fn js_to_fixed(x: f64, digits: usize) -> String {
-    if !x.is_finite() {
-        return if x.is_nan() {
-            "NaN".to_string()
-        } else if x > 0.0 {
-            "Infinity".to_string()
-        } else {
-            "-Infinity".to_string()
-        };
-    }
-    // 双精度的精确十进制展开：本用途的量级 60 位小数足够把全部有效位写出来
-    let exact = format!("{:.60}", x.abs());
-    let (int_part, frac) = exact.split_once('.').unwrap_or((exact.as_str(), ""));
-    let digit = |k: usize| {
-        frac.as_bytes()
-            .get(k)
-            .map_or(0, |b| u128::from(b.saturating_sub(b'0')))
-    };
-    let mut scaled = int_part.parse::<u128>().unwrap_or(0);
-    for k in 0..digits {
-        scaled = scaled * 10 + digit(k);
-    }
-    if digit(digits) >= 5 {
-        scaled += 1;
-    }
-    let text = if digits == 0 {
-        scaled.to_string()
-    } else {
-        let pow = 10_u128.pow(u32::try_from(digits).unwrap_or(0));
-        format!("{}.{:0digits$}", scaled / pow, scaled % pow)
-    };
-    // 规范：x < 0 时先记负号再按 −x 算（`(-0.004).toFixed(2)` 是 "-0.00"）
-    if x < 0.0 {
-        format!("-{text}")
-    } else {
-        text
-    }
 }
 
 /// JS `String.prototype.trim`（多认一个 U+FEFF，`char::is_whitespace` 不含它）。
@@ -466,6 +435,16 @@ fn pins_vm(pins: &BgPins, remember: bool) -> BgPinsVM {
     }
 }
 
+/// 此刻生效的置顶（契约形状）：帧里 `bgPanel.pins` 与 `bg-pin` 回包同一口径——打开「记住」用设置里的两份列表，否则用本局
+/// 置顶（[`bg_pins_effective`]）。`bg-pin` 写完后在同一把设置串行闸下用它重读，回包即「提交时的快照」（NEW-r10-panels-04）。
+#[must_use]
+pub fn bg_pins_vm(settings: &BgPanelSettings, session: &BgPins) -> BgPinsVM {
+    pins_vm(
+        &bg_pins_effective(settings, session),
+        settings.pins_remember,
+    )
+}
+
 /// `bg-pin` 一次的决策：本局置顶换成什么、设置写什么。宿主在设置串行闸下读到当前设置与本局置顶后调。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BgPinPlan {
@@ -473,7 +452,8 @@ pub struct BgPinPlan {
     pub session: Option<BgPins>,
     /// 写进设置的补丁（`bgPinsRemember` / `bgPinnedMinions` / `bgPinnedRaces`）；空 = 不写
     pub patch: Map<String, Value>,
-    /// 这次之后生效的置顶（命令回包）
+    /// 决策预期的置顶（补丁全部写成时的生效值）。命令回包不用它：补丁可能被更晚到达的写按到达序剔除，宿主写完后
+    /// 用 [`bg_pins_vm`] 重读提交时的快照（NEW-r10-panels-04）
     pub pins: BgPinsVM,
 }
 
@@ -1275,6 +1255,8 @@ fn session_line(session: &SessionRecapVM, game_type: Option<&str>) -> Option<BgS
             value.map(|value| BgSessionMetricVM {
                 label_key: key.to_string(),
                 value,
+                // 四项都是带 `{n}` 的行内短句（与卡组面板「今日」胶囊同一形状，r13）
+                label_template: Some(true),
             })
         })
         .collect();

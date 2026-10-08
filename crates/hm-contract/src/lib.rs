@@ -91,3 +91,7 @@ pub mod deck_panel;
 /// 悬浮层战棋面板 `AppState.bgPanel` 与置顶命令 `bg-pin` 的契约（WASM 批 5 O-05），外加 `hm-ui` 随从池筛选直接调的两条
 /// 纯规则；宿主经 `hm_core::bg::panel` 判定并重导出。
 pub mod bg_panel;
+
+/// JS 数字串口径的纯函数（r13，NEW-r10-panels-03）：`Number.prototype.toFixed` 一份实现，宿主（经 `hm_core::jsfmt`
+/// 重导出）与 `hm-ui` 共用，取代此前散在五个模块里的七份手写副本。
+pub mod jsfmt;

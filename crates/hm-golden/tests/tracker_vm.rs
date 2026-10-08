@@ -450,7 +450,8 @@ fn golden_opp_panel(vm: &Value) -> Result<Value, String> {
 /// `bg` / `bgPool` / `game` 从本 case 已产出的 VM 读回，与生产帧装配读同一组字段。非战棋 case（`bg` 为 null）为 null。
 fn golden_bg_panel(vm: &Value) -> Result<Value, String> {
     use hm_core::bg::panel::{bg_panel_vm, BgPanelInput, BgPanelSettings, BgPins};
-    use hm_core::types::{AppSettings, BgPoolVM, BgVM, GameVM};
+    use hm_core::deck_panel::IngestAlertFlags;
+    use hm_core::types::{AppSettings, BgPoolVM, BgVM, GameVM, HsVM};
     let bg: Option<BgVM> =
         serde_json::from_value(vm["bg"].clone()).map_err(|e| format!("bg 读回：{e}"))?;
     let Some(bg) = bg else {
@@ -471,6 +472,8 @@ fn golden_bg_panel(vm: &Value) -> Result<Value, String> {
         game_type: game.game_type.as_deref(),
         session_pins: &BgPins::default(),
         settings: &settings,
+        // 告警行（IR-F-07）：与卡组面板同口径读 `game` 与缺省 `hs`（金标不带 `hs`，同 `golden_deck_panel_settings` 的约定）
+        ingest: IngestAlertFlags::of(&game, &HsVM::default()),
     });
     serde_json::to_value(panel).map_err(|e| format!("bgPanel 序列化：{e}"))
 }

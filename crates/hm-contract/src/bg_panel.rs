@@ -18,12 +18,13 @@
 //!
 //! 折叠 / 展开态（随从池、等级手风琴、「上次战斗」）、随从池当前选中的种族（视图状态；生效值与筛选用本模块的
 //! [`bg_pool_effective_race`] / [`bg_pool_race_matches`]）、血线之外的几何、悬停延时、键值表「键」的取词裁剪
-//! （今日战棋的 [`BgSessionMetricVM::label_key`]：文案模板去掉 `{n}` 与尾部 `×`）。
+//! （今日战棋的 [`BgSessionMetricVM::label_key`]：[`BgSessionMetricVM::label_template`] 为 `true` 时文案模板去掉 `{n}` 与尾部 `×`）。
 //!
 //! 只放纯类型与两条不含业务计算的筛选规则（同 [`crate::overlay`] 的例外）：`hm-ui` 只依赖本 crate。
 
 use serde::{Deserialize, Serialize};
 
+use crate::deck_panel::PanelAlertVM;
 use crate::types::{BgBoardSnapVM, BgOfferKind, BgPoolMinionVM, SessionBgBucket, UiText};
 
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`：`Option` 字段导出为 TS 可选字段）。
@@ -370,11 +371,19 @@ bg_panel_contract! {
 
 bg_panel_contract! {
     /// 今日战棋的一项（TS `bgSessionBits` 的一项）：行内 `fmt(labelKey, {n: value})`；键值表的键 = 文案模板去掉 `{n}` 与尾部 `×`。
+    ///
+    /// 「键 + 值」行的下发形状与卡组面板「今日」胶囊的 [`crate::deck_panel::SessionPillRowVM`] 统一（r13，NEW-r10-panels-02）：
+    /// `labelKey` + `labelTemplate`（缺省 = 键值表的键直接 `t(labelKey)`；`true` = `labelKey` 是带 `{n}` 的行内短句，键值表的键
+    /// 按 TS `tLabel` 裁剪）。本表四项都是短句，恒给 `true`。
     pub struct BgSessionMetricVM {
         /// 文案键：单人 `session.bgAvg` / `bgTop1` / `bgTop4` / `bgRating`，Duo `session.duoAvg` / `duoTop1` / `duoTop2` / `duoRating`
         pub label_key: String,
         /// 值（JS `String(n)`；段位变化带正号）
         pub value: String,
+        /// 键文案是带 `{n}` 占位的行内短句：键值表的键去掉 `{n}` 与句尾的 `×` 再修剪（空串时回退原文；TS `overlayBg/session.ts`
+        /// 的 `label`、`overlayHud.ts` 的 `tLabel`）；同 [`crate::deck_panel::SessionPillRowVM::label_template`]（r13 追加，恒 `true`）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub label_template: Option<bool>,
     }
 }
 
@@ -454,6 +463,11 @@ bg_panel_contract! {
         /// 随从池的置顶 / 种族派生；本帧没有随从池时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pool: Option<BgPoolPanelVM>,
+        /// 告警行（IR-F-07，TS `overlayBg.ts` `renderBgAlert`，`#bg-alert`）：「整局视图可能不可信」三条——本地玩家未解析（err）/
+        /// 追赶丢事件（warn）/ 日志摄入异常（err），口径与卡组面板告警行的同名三条单源（`ingestAlertKeys`），已按紧要程度排好
+        ///（渲染层同卡组面板：上行第一条、其余计入「+n」）；一条都没有时缺省 = 收起告警行（r13 追加，NEW-r10-panels-06）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub alerts: Option<Vec<PanelAlertVM>>,
     }
 }
 
@@ -480,7 +494,8 @@ bg_panel_contract! {
     pub struct BgPinReply {
         #[cfg_attr(feature = "ts-export", ts(type = "true"))]
         pub ok: bool,
-        /// 这次之后生效的置顶（渲染层以下一帧的 `bgPanel.pins` 为准）
+        /// 这次之后生效的置顶：宿主写完后在设置串行闸内重读的「提交时快照」，与随后那一帧的 `bgPanel.pins` 同口径（同键被更晚
+        /// 到达的写覆盖时即那次写的值，r13）
         pub pins: BgPinsVM,
         /// 设置已落盘、但没生效的副作用名（同 `IpcApplied.applyErrors`）
         #[serde(skip_serializing_if = "Option::is_none")]

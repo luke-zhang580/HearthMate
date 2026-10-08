@@ -44,6 +44,7 @@ use serde_json::Value;
 
 use crate::card_id::{card_id_lookup_keys, strip_set_prefix};
 use crate::game_type::{is_arena_type, is_battlegrounds_duo};
+use crate::jsfmt::js_to_fixed;
 use crate::types::{
     AppState, CardVM, CloudConstructedVM, CloudSource, CoinPlay, DeckKnownCardVM, DeckKnownSource,
     DeckPosition, DeckPositionNamed, DeckVM, GameVM, HsVM, MetaStatEntry, MetaStatSource,
@@ -268,7 +269,7 @@ fn format_draw_pct(p: f64) -> String {
     if !p.is_finite() {
         return String::new();
     }
-    format!("{}%", js_fixed1(p.clamp(0.0, 1.0) * 100.0))
+    format!("{}%", js_to_fixed(p.clamp(0.0, 1.0) * 100.0, 1))
 }
 
 /// 一行的概率组；已抽光 / 牌库空 → `None`（那一格留空，写 `0.0%` 会让人以为还有机会）。
@@ -287,35 +288,6 @@ fn draw_odds_vm(copies: i64, deck_size: i64) -> Option<DrawOddsVM> {
             })
             .collect(),
     })
-}
-
-/// JS `x.toFixed(1)`：按双精度的精确十进制值取舍，恰好一半时取大（与 `hm-app::status_page::js_fixed1` 同算法）。
-fn js_fixed1(x: f64) -> String {
-    if !x.is_finite() {
-        return if x.is_nan() {
-            "NaN".to_string()
-        } else if x > 0.0 {
-            "Infinity".to_string()
-        } else {
-            "-Infinity".to_string()
-        };
-    }
-    // 双精度的精确十进制展开：本用途的量级（< 2^53）60 位小数足够把全部有效位写出来
-    let exact = format!("{:.60}", x.abs());
-    let (int_part, frac) = exact.split_once('.').unwrap_or((exact.as_str(), ""));
-    let mut digits = frac.chars().map(|c| c.to_digit(10).unwrap_or(0));
-    let first = digits.next().unwrap_or(0);
-    let second = digits.next().unwrap_or(0);
-    let mut tenths = int_part.parse::<u128>().unwrap_or(0) * 10 + u128::from(first);
-    if second >= 5 {
-        tenths += 1;
-    }
-    let text = format!("{}.{}", tenths / 10, tenths % 10);
-    if x < 0.0 {
-        format!("-{text}")
-    } else {
-        text
-    }
 }
 
 /* ───────────────────────── 联动键 ───────────────────────── */
@@ -688,27 +660,72 @@ fn deck_alerts(game: &GameVM, hs: &HsVM, deck: Option<&DeckVM>) -> Vec<PanelAler
         };
         alerts.push(alert(StatusTone::Unknown, key));
     }
-    if game.local_unresolved == Some(true) {
-        alerts.push(alert(StatusTone::Err, "overlay.localUnresolved"));
-    }
-    if game.in_game && game.pending_overflow == Some(true) {
-        alerts.push(alert(StatusTone::Warn, "overlay.pendingOverflow"));
-    }
-    if hs
-        .log_ingest_error
-        .as_deref()
-        .is_some_and(|e| !e.is_empty())
-    {
-        alerts.push(alert(StatusTone::Err, "overlay.logIngest"));
-    }
+    alerts.extend(IngestAlertFlags::of(game, hs).alerts());
     if game.in_game && game.play_timeline_truncated == Some(true) {
         alerts.push(alert(StatusTone::Unknown, "overlay.playTimelineTruncated"));
     }
     if deck.and_then(|d| d.model_tainted) == Some(true) {
         alerts.push(alert(StatusTone::Unknown, "overlay.deckModelTainted"));
     }
-    alerts.sort_by_key(|a| std::cmp::Reverse(alert_rank(a.tone)));
+    sort_alerts(&mut alerts);
     alerts
+}
+
+/// 「整局视图可能不可信」三条告警的判定输入（TS `shared/overlay/panel.ts` `ingestAlertKeys` 的入参）：卡组面板告警行
+/// （[`deck_alerts`]）与战棋面板告警行（IR-F-07，`crate::bg::panel` 的 `BgPanelVM.alerts`）同一份口径（r13 抽出）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct IngestAlertFlags {
+    /// 本地玩家未解析（`game.localUnresolved`）
+    pub local_unresolved: bool,
+    /// 局内追赶丢了事件（TS `pendingOverflowShouldShow(game.inGame, game.pendingOverflow)`）
+    pub pending_overflow: bool,
+    /// 日志摄入异常（`hs.logIngestError` 非空）
+    pub log_ingest: bool,
+}
+
+impl IngestAlertFlags {
+    /// 从本帧叠好的 `game` / `hs` 读。
+    #[must_use]
+    pub fn of(game: &GameVM, hs: &HsVM) -> Self {
+        Self {
+            local_unresolved: game.local_unresolved == Some(true),
+            pending_overflow: game.in_game && game.pending_overflow == Some(true),
+            log_ingest: hs
+                .log_ingest_error
+                .as_deref()
+                .is_some_and(|e| !e.is_empty()),
+        }
+    }
+
+    /// TS `ingestAlertKeys`：本地玩家未解析（err）→ 追赶丢事件（warn）→ 日志摄入异常（err），出处顺序、未按紧要程度排。
+    #[must_use]
+    pub fn alerts(self) -> Vec<PanelAlertVM> {
+        [
+            (
+                self.local_unresolved,
+                StatusTone::Err,
+                "overlay.localUnresolved",
+            ),
+            (
+                self.pending_overflow,
+                StatusTone::Warn,
+                "overlay.pendingOverflow",
+            ),
+            (self.log_ingest, StatusTone::Err, "overlay.logIngest"),
+        ]
+        .into_iter()
+        .filter(|(on, _, _)| *on)
+        .map(|(_, tone, key)| PanelAlertVM {
+            tone,
+            text: UiText::key(key),
+        })
+        .collect()
+    }
+}
+
+/// 告警行按紧要程度稳定排序（TS `renderAlertLine` 的 `ALERT_RANK`，同档保持出处顺序）：卡组面板与战棋面板共用。
+pub(crate) fn sort_alerts(alerts: &mut [PanelAlertVM]) {
+    alerts.sort_by_key(|a| std::cmp::Reverse(alert_rank(a.tone)));
 }
 
 /// TS `ui.ts` 的 `ALERT_RANK`（数字越大越紧要；`sample` 档状态色里没有，卡组面板也不出）。
@@ -752,7 +769,7 @@ fn session_face(s: &SessionRecapVM, game_type: Option<&str>) -> UiText {
     } else {
         (s.bg_games, s.bg_top4, s.bg_avg_place)
     };
-    let avg = avg.map_or_else(|| "—".to_string(), js_fixed1);
+    let avg = avg.map_or_else(|| "—".to_string(), |a| js_to_fixed(a, 1));
     let rate = top.filter(|_| games > 0).map_or_else(
         || "—".to_string(),
         |top| format!("{}%", rate_pct(top, games)),
@@ -1656,6 +1673,74 @@ mod tests {
         assert_eq!(s.deck_panel.and_then(|p| p.session), None);
     }
 
+    /// 读 `locales/<lang>.json`（扁平键 → 文案）。
+    fn locale(lang: &str) -> serde_json::Map<String, Value> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../locales")
+            .join(format!("{lang}.json"));
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("读 {} 失败：{e}", path.display()));
+        serde_json::from_str(&text).expect("字典是扁平的 JSON 对象")
+    }
+
+    /// TS `overlayHud.ts` 的 `tLabel` / `overlayBg/session.ts` 的 `label`：去掉 `{n}`、去掉句尾 `×`、修剪，空串回退原文。
+    fn t_label(raw: &str) -> String {
+        let cut = raw.replace("{n}", "");
+        let cut = cut.trim_end();
+        let cut = cut.strip_suffix('×').unwrap_or(cut).trim();
+        if cut.is_empty() {
+            raw.to_string()
+        } else {
+            cut.to_string()
+        }
+    }
+
+    /// NEW-r10-panels-02（r13）：「键 + 值」行的统一形状——`labelTemplate` 为 `true` 当且仅当键文案（两种语言）带 `{n}`
+    /// 占位，且按 `tLabel` 裁剪后不空、不残留占位与句尾 `×`；缺省的键原样就是标签。战棋面板今日一行的同一守卫在
+    /// `bg::panel_tests`，主窗状态页会话条（只用不带占位的标签键）在 `hm-app` `status_page`。
+    #[test]
+    fn session_row_template_flag_matches_locale_placeholder() {
+        let solo = pill_of(bg_only());
+        let duo = pill_of(SessionRecapVM {
+            bg_duo_games: Some(2),
+            bg_duo_avg_place: Some(2.5),
+            bg_duo_top1: Some(0),
+            bg_duo_top2: Some(1),
+            bg_duo_rating_delta: Some(-15),
+            ..SessionRecapVM::default()
+        });
+        let all: Vec<&SessionPillRowVM> = solo.rows.iter().chain(duo.rows.iter()).collect();
+        assert_eq!(
+            all.len(),
+            12,
+            "单人 / Duo 两桶各六行（场均 / 第一 / 前四或前二 / 率 / 段位 / 局数）"
+        );
+        for lang in ["zh-CN", "en-US"] {
+            let dict = locale(lang);
+            for row in &all {
+                let text = dict
+                    .get(&row.label_key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_else(|| panic!("{lang} 缺键 {}", row.label_key));
+                let template = row.label_template == Some(true);
+                assert_eq!(
+                    template,
+                    text.contains("{n}"),
+                    "{lang} {}：labelTemplate 与文案是否带 {{n}} 不一致（{text}）",
+                    row.label_key
+                );
+                if template {
+                    let key = t_label(text);
+                    assert!(
+                        !key.contains('{') && !key.ends_with('×') && key != text,
+                        "{lang} {}：裁剪后的键 {key:?}",
+                        row.label_key
+                    );
+                }
+            }
+        }
+    }
+
     /// `bgSessionBucket`（IR-B-06）：Duo 局里有 Duo 数据看 Duo，否则单人优先，只有 Duo 局看 Duo，两桶都空 → 无。
     #[test]
     fn session_bucket_prefers_duo_only_in_duo_games() {
@@ -1766,16 +1851,21 @@ mod tests {
         assert_eq!(no_deck.deck_panel.expect("面板 VM").alerts.len(), 1);
     }
 
-    /// overlayCounters「overlayMetaNum」与 `toFixed(1)` 的取舍（恰好一半取大、按双精度精确值）。
+    /// overlayCounters「overlayMetaNum」与概率格的 `toFixed(1)` 取舍（恰好一半取大、按双精度精确值；`toFixed` 本身的
+    /// 逐值用例在 hm-contract `jsfmt::tests`）。
     #[test]
     fn meta_num_and_fixed1_follow_js() {
         assert_eq!(meta_num(12.0), "12");
         assert_eq!(meta_num(12.34), "12.3");
         assert_eq!(meta_num(48.25), "48.3");
-        assert_eq!(js_fixed1(3.25), "3.3");
-        assert_eq!(js_fixed1(0.35), "0.3", "0.35 的双精度略小于 0.35");
-        assert_eq!(js_fixed1(2.75), "2.8");
-        assert_eq!(js_fixed1(10.0), "10.0");
+        assert_eq!(
+            format_draw_pct(0.0625),
+            "6.3%",
+            "6.25 恰好一半取大（Rust `{:.1}` 写 6.2）"
+        );
+        assert_eq!(format_draw_pct(1.0), "100.0%");
+        assert_eq!(format_draw_pct(1.5), "100.0%", "夹到 100");
+        assert_eq!(format_draw_pct(f64::NAN), "");
     }
 
     /// 设置读法：四项开关按 `!!` 口径，缺键 / 类型不符为 false。

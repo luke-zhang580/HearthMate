@@ -156,3 +156,9 @@ pub mod deck_panel;
 pub mod test_support;
 
 pub use cards_db::CardsDb;
+
+/// JS 数字串口径（`toFixed`，r13）：定义在 [`hm_contract::jsfmt`]（纯函数，`hm-ui` 直接调），这里重导出给宿主——
+/// 状态页 MB 数 / 场均、卡组面板抽牌概率、对手面板云端胜率、留牌舞台、战棋面板、竞技场选秀同一份取舍口径。
+pub mod jsfmt {
+    pub use hm_contract::jsfmt::*;
+}

@@ -26,6 +26,7 @@
 
 use std::sync::LazyLock;
 
+use hm_core::jsfmt::js_to_fixed;
 use hm_core::types::{
     CardsDbRelatedError, CardsDbStatus, CardsDbVM, CatchupPhase, GameVM, HotkeyFailureReason,
     HotkeyRegisterFailure, HsVM, HsWindowMode, IngestIssue, IngestIssueKind, MemReaderVM,
@@ -317,40 +318,9 @@ fn tip_of(raw: Option<&str>) -> Option<UiText> {
     raw.map(js_trim).filter(|t| !t.is_empty()).map(UiText::raw)
 }
 
-/// JS `Number.prototype.toFixed(1)`：按**精确十进制展开**四舍五入、恰好一半时取大的那个（Rust 的 `{:.1}` 在恰好
-/// 一半时取偶数，`3.25` 会写成 `3.2`，JS 写 `3.3`）。只用于有限的小数（场均名次 / MB 数）。
-pub(crate) fn js_fixed1(x: f64) -> String {
-    if !x.is_finite() {
-        return if x.is_nan() {
-            "NaN".to_string()
-        } else if x > 0.0 {
-            "Infinity".to_string()
-        } else {
-            "-Infinity".to_string()
-        };
-    }
-    // 双精度的精确十进制展开：对本用途的量级（< 2^53）60 位小数足够把全部有效位写出来
-    let exact = format!("{:.60}", x.abs());
-    let (int_part, frac) = exact.split_once('.').unwrap_or((exact.as_str(), ""));
-    let mut digits = frac.chars().map(|c| c.to_digit(10).unwrap_or(0));
-    let first = digits.next().unwrap_or(0);
-    let second = digits.next().unwrap_or(0);
-    let mut tenths = int_part.parse::<u128>().unwrap_or(0) * 10 + u128::from(first);
-    if second >= 5 {
-        tenths += 1;
-    }
-    let text = format!("{}.{}", tenths / 10, tenths % 10);
-    // 规范：x < 0 时先记负号再按 −x 算（`(-0.04).toFixed(1)` 是 "-0.0"）
-    if x < 0.0 {
-        format!("-{text}")
-    } else {
-        text
-    }
-}
-
 /// 字节 → MB（一位小数，`app.ts:1417-1419` 的 `mbText`）。
 fn mb_text(bytes: i64) -> String {
-    js_fixed1(bytes.max(0) as f64 / (1024.0 * 1024.0))
+    js_to_fixed(bytes.max(0) as f64 / (1024.0 * 1024.0), 1)
 }
 
 /* ───────────────────────────── 宿主错误原文 → 短因（`ui/errText.ts`） ───────────────────────────── */
@@ -1702,7 +1672,7 @@ fn session_metrics(s: &SessionRecapVM, bucket: SessionBgBucket) -> Vec<StatusSes
             } else {
                 "session.metric.bgAvg"
             },
-            avg.map(js_fixed1),
+            avg.map(|avg| js_to_fixed(avg, 1)),
         ),
         metric(
             "bgTop4",
@@ -3031,20 +3001,53 @@ mod tests {
         assert_eq!(render(&vm.sub), "session.gamesToday|n=0");
     }
 
-    /// JS `toFixed(1)` 口径：精确展开后恰好一半取大（Rust `{:.1}` 取偶）；不是恰好一半的按精确值。
+    /// NEW-r10-panels-02（r13）：会话条三格的 `labelKey` 是不带占位的完整标签——「键 + 值」行统一形状里 `labelTemplate`
+    /// 缺省（= 直接 `t(labelKey)`）的那一类（悬浮层两处短句行给 `true`，见 hm-core `deck_panel` / `bg::panel` 的同名守卫）；
+    /// 两种语言、两个桶都锁住，免得哪天换成 `session.bgAvg` 一类短句而 hm-ui 照旧直接取词。
     #[test]
-    fn js_fixed1_matches_to_fixed() {
-        assert_eq!(js_fixed1(3.25), "3.3");
-        assert_eq!(js_fixed1(3.7), "3.7");
-        assert_eq!(js_fixed1(0.35), "0.3", "0.35 的双精度略小于 0.35");
-        assert_eq!(js_fixed1(1.45), "1.4");
-        assert_eq!(js_fixed1(2.75), "2.8");
-        assert_eq!(js_fixed1(10.0), "10.0");
-        assert_eq!(js_fixed1(0.0), "0.0");
-        assert_eq!(js_fixed1(-0.04), "-0.0");
+    fn session_metric_labels_are_plain_keys() {
+        let s = SessionRecapVM {
+            bg_avg_place: Some(3.5),
+            bg_top1: Some(0),
+            bg_top4: Some(1),
+            bg_duo_games: Some(2),
+            bg_duo_avg_place: Some(2.0),
+            bg_duo_top1: Some(1),
+            bg_duo_top2: Some(1),
+            ..session(0, 0, 2)
+        };
+        let keys: Vec<String> = [SessionBgBucket::Solo, SessionBgBucket::Duo]
+            .into_iter()
+            .flat_map(|bucket| session_metrics(&s, bucket))
+            .map(|m| m.label_key)
+            .collect();
+        assert_eq!(keys.len(), 6, "两桶各三格");
+        for lang in ["zh-CN", "en-US"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../locales")
+                .join(format!("{lang}.json"));
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("读 {} 失败：{e}", path.display()));
+            let dict: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(&text).expect("字典是扁平的 JSON 对象");
+            for key in &keys {
+                let raw = dict
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_else(|| panic!("{lang} 缺键 {key}"));
+                assert!(!raw.contains('{'), "{lang} {key}：标签带占位（{raw}）");
+            }
+        }
+    }
+
+    /// MB 数走 JS `toFixed(1)` 口径（`hm_core::jsfmt::js_to_fixed`，逐值用例在 hm-contract `jsfmt::tests`）：
+    /// 精确展开后恰好一半取大（Rust `{:.1}` 取偶）。
+    #[test]
+    fn mb_text_rounds_like_to_fixed() {
         // 追赶进度的 MB：1.25 MB 恰好一半
         assert_eq!(mb_text(1_310_720), "1.3");
         assert_eq!(mb_text(-5), "0.0");
+        assert_eq!(mb_text(3 * 1024 * 1024 + 734_003), "3.7");
     }
 
     /// `ui/errText.ts` 的 `userErrText`：认得出的换短因，像系统错误串的换「发生错误」，其余原样；ASCII 词界。

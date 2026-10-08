@@ -73,34 +73,9 @@ pub(crate) fn js_round(x: f64) -> f64 {
     }
 }
 
-/// JS `Number.prototype.toFixed(digits)`。
-///
-/// 与 Rust `format!("{:.N}")` 只差在**恰好一半**：两者都按二进制值的精确十进制展开取最近，但平局时
-/// JS 取绝对值更大的那个（`(0.25).toFixed(1) === "0.3"`），Rust 取偶数（`"0.2"`）。平局只在
-/// `|x|·10^d` 精确等于 `k + 0.5` 时出现——乘法用 `mul_add` 验证无舍入，避免把 `0.35`（实为
-/// 0.34999…）这类「浮点乘出来恰好 .5」的值误判为平局。
-pub(crate) fn to_fixed(x: f64, digits: u32) -> String {
-    if !x.is_finite() {
-        return js_num(x);
-    }
-    let d = digits as usize;
-    let abs = x.abs();
-    let scale = 10_f64.powi(digits as i32);
-    let scaled = abs * scale;
-    let exact = abs.mul_add(scale, -scaled) == 0.0;
-    let body = if exact && (scaled - scaled.floor()) == 0.5 {
-        format!("{:.*}", d, (scaled.floor() + 1.0) / scale)
-    } else {
-        format!("{abs:.d$}")
-    };
-    // JS 对负数先取绝对值再补 `-`；舍入后为 0 的负数也保留符号（`(-0.04).toFixed(1) === "-0.0"`），
-    // 只有 `-0` 本身写 `0.0`
-    if x < 0.0 {
-        format!("-{body}")
-    } else {
-        body
-    }
-}
+/// JS `Number.prototype.toFixed(digits)`：与宿主同一份（`hm_contract::jsfmt::js_to_fixed`，r13 收成单源，
+/// NEW-r10-panels-03）。恰好一半取大、`mul_add` 判平局的说明与逐值用例都在那边；本模块的用例照旧锁调用口径。
+pub(crate) use hm_contract::jsfmt::js_to_fixed as to_fixed;
 
 /* ───────────────────────── 宿主新字段的线上读法 ───────────────────────── */
 

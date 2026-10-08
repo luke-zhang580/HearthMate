@@ -147,6 +147,10 @@ deck_panel_contract! {
 
 deck_panel_contract! {
     /// 「今日」胶囊键值表的一行（`SessionPillVM.rows` 的元素）。
+    ///
+    /// 「键 + 值」行的统一形状（r13，NEW-r10-panels-02）：`labelKey` + 可选 `labelTemplate`，战棋面板今日一行的
+    /// [`crate::bg_panel::BgSessionMetricVM`] 同形（那边四项恒为短句、恒给 `true`）；主窗状态页的
+    /// `StatusSessionMetricVM` 只用不带占位的标签键，按同一规则即「缺省 = `t(labelKey)`」。
     pub struct SessionPillRowVM {
         /// 键的文案键
         pub label_key: String,
