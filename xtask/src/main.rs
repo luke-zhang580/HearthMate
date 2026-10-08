@@ -3,6 +3,7 @@
 //!
 //! 用法：`cargo xtask <任务> [参数…]`（别名在 `.cargo/config.toml`）；`cargo xtask help` 列出全部任务。
 //! 每个任务与对应的 JS 脚本同输入同退出码、同报错文本（迁移期两版并存，编排者对跑比较；CI 暂不切换）。
+//! 列表末尾几项（min-tests 等）是去 npm 时新加的，没有 JS 版。
 //! 对跑时直接执行构建出的二进制（`cargo run` 自己会往 stderr 打 Compiling / Running 行）。
 
 mod bundle_guard;
@@ -119,6 +120,12 @@ const TASKS: &[Task] = &[
         names: &["build-sidecar", "sidecar"],
         run: tasks::build_sidecar::run,
         about: "构建内存侧车 HmReader（scripts/build-sidecar.mjs）",
+    },
+    // r15-xtask-finish：去 npm 之后才有的任务（没有对应的 JS 版）
+    Task {
+        names: &["min-tests", "test-floor"],
+        run: tasks::min_tests::run,
+        about: "cargo 测试用例数下限守卫（xtask/min-tests.json；--check / --run / --log，接替 run-tests.mjs 的 MIN_TESTS）",
     },
 ];
 

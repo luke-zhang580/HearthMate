@@ -26,3 +26,6 @@ pub mod notices;
 pub mod stage_tauri;
 pub mod verify_production_build;
 pub mod verify_restore;
+
+// 去 npm（r15-xtask-finish）：没有 JS 版的新任务
+pub mod min_tests;
