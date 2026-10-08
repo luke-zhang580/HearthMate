@@ -122,8 +122,9 @@ jobs:
     name: build installers (windows)
     needs: [ci-gate, golden-audit]
     runs-on: windows-latest
-    # 不用缓存、每次冷编译（源码装 tauri-cli + release LTO），2 核 runner 估 50–60 分钟：75 → 90 留余量
-    timeout-minutes: 90
+    # 不用缓存、每次冷编译（源码装 tauri-cli + release LTO），2 核 runner 估 50–60 分钟：75 → 90 留余量。
+    # r13 w3-switch：再加源码装 trunk（约 10–15 分钟）与 hm-ui release 构建（fat LTO + wasm-opt，约 5–12 分钟）——90 → 120
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
@@ -150,11 +151,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
+          # hm-ui 主窗包（r13 w3-switch）
+          targets: wasm32-unknown-unknown
+      # r13 w3-switch：主窗是 WASM，beforeBuildCommand 第一步 npm run build:ui 要 trunk（钉 0.21.14 = Trunk.toml 的
+      # trunk-version >=0.21.14 实际所用版本）。本作业不读写缓存（E1-01），每次按 --locked 从 crates.io 源码装；
+      # wasm-bindgen-cli 0.2.128 / binaryen version_123 由 trunk 构建时从 GitHub Releases 现下（同样不缓存）。
+      # CI 环境下 build:ui 自动加 --locked（crates/hm-ui/Cargo.lock 没跟上即红）。
+      - name: Install trunk
+        run: cargo install trunk --version 0.21.14 --locked
       # 版本与 rust.yml 同一处（升级 tauri 时两处一起改；tauri 2.11.6 配 tauri-cli 2.11.5，后者是 2.x 最新稳定版）；
       # 不走缓存，每次按 --locked 从 crates.io 源码装
       - name: Install tauri-cli
         run: cargo install tauri-cli --version 2.11.5 --locked
-      # beforeBuildCommand 会先跑 `npm run build && npm run stage:tauri`（含 verify-production-build）
+      # beforeBuildCommand 会先跑 `npm run build:ui && npm run build && npm run stage:tauri`（含 verify-production-build）
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
       # E1-11：安装包体积预算（上限与理由见脚本头注释），超标不发版
