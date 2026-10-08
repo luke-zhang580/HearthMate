@@ -16,7 +16,9 @@ use super::{install_stage_style, sticky, StageStyle, STAGE_MARGIN};
 use crate::i18n::Tr;
 use crate::overlay::ctx::{use_overlay, OverlayCtx};
 use crate::overlay::drag::{bind_stage_drag, StageKey};
-use crate::overlay::geometry::{arena_draft_stage_pos, arena_draft_stage_rect, overlay_stage_scale};
+use crate::overlay::geometry::{
+    arena_draft_stage_pos, arena_draft_stage_rect, overlay_stage_scale,
+};
 use crate::overlay::layout::{use_viewport, Viewport};
 use crate::ui_text;
 

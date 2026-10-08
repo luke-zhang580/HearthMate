@@ -7,8 +7,9 @@
 //!   `.resize-grip` 拉伸尺寸。拖动 / 拉伸中位置与尺寸归指针管（UI-04），落位引擎整帧不碰这块节点。
 //! - **舞台与遮罩**（[`bind_stage_drag`]）：留牌 / 三选一 / 手牌标记三枚专属拖柄（相对居中缺省记 `center` 锚点），
 //!   主播遮罩两片（整块即拖柄，比例键存 0–1 屏幕比例，TS `RATIO_POS_KEYS`）。舞台 / 遮罩的落位由调用方按几何写，
-//!   调用方在自己的落位里先问 [`pointer_held`]（拖动中不写）、再过 [`resolve_pending_pixel`] /
-//!   [`resolve_pending_ratio`]（松手到回显之间用提交值，不闪回）。
+//!   调用方在自己的落位里先问 [`pointer_held`]（拖动中不写）、再过 [`resolve_pending_ratio`]（比例键；松手到回显之间
+//!   用提交值，不闪回）。像素键的舞台尚未接待回显（WASM-BRIEF-w4 §10 w4-stage 待办 ①），只有落位引擎走
+//!   [`pending_pixel_untracked`]。
 //! - **待回显**（TS `pendingPos` / `pendingSize`，按节点身份记）：`set-setting` 是异步的，松手后的头几帧设置里还是
 //!   旧值；记下提交值直到设置回显出同值，或超过 [`PENDING_ECHO_TIMEOUT_MS`]（主进程拒写 / 夹取）才让位。
 //!   TS 是惰性的（下一帧渲染时才判超时），这里另挂一次定时器在超时后通知订阅方重算（没有新帧也会让位）。
@@ -111,14 +112,8 @@ pub(crate) fn resolve_pending_ratio(el: &Element, saved: OverlayRatioPos) -> Ove
     }
 }
 
-/// 本帧该用的像素位置（TS `resolvePendingPos` 的像素键版本，舞台与面板用）：同 [`resolve_pending_ratio`]；
-/// 提交值带锚点（D-7），合并口径同 TS `{ ...saved, ...pending }`。
-pub(crate) fn resolve_pending_pixel(el: &Element, saved: OverlayPixelPos) -> OverlayPixelPos {
-    track_epoch();
-    pending_pixel_untracked(el, saved)
-}
-
-/// 不订阅的 [`resolve_pending_pixel`]（落位引擎在 rAF 里用：响应式上下文之外读信号，debug 构建会告警）。
+/// 本帧该用的像素位置（TS `resolvePendingPos` 的像素键版本），不订阅（落位引擎在 rAF 里用：响应式上下文之外读信号，
+/// debug 构建会告警）：同 [`resolve_pending_ratio`]；提交值带锚点（D-7），合并口径同 TS `{ ...saved, ...pending }`。
 pub(super) fn pending_pixel_untracked(el: &Element, saved: OverlayPixelPos) -> OverlayPixelPos {
     match take_pending(el, (saved.x, saved.y), js_sys::Date::now()) {
         Some(p) => OverlayPixelPos {

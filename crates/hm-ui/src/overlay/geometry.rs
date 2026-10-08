@@ -2,8 +2,7 @@
 //!
 //! 无 DOM、无 web-sys、无宿主调用：调用方负责把算出来的数写进 style / 窗口几何 IPC。
 //! 单位（像素 / 比例 / vh）与 TS 相同；TS 的默认实参在 Rust 里写成显式实参，调用方照 TS 缺省传
-//! （`margin` 60、`gap` 6、`min_h` 160、`fallback` 280、`base` 13、`min_w` 220 / `max_w` 420、`max_drop` 4、`slop` 2、
-//! `track_px` [`BG_PLACE_WALL_TRACK_PX`]）。
+//! （`margin` 60、`gap` 6、`min_h` 160、`fallback` 280、`base` 13、`min_w` 220 / `max_w` 420、`max_drop` 4、`slop` 2）。
 //!
 //! JS 语义对位：`Math.round` 是「半数向 +∞」（Rust `f64::round` 是向远离 0），统一走 [`js_round`]；
 //! `Math.min` / `Math.max` 遇 NaN 得 NaN（Rust `f64::min` / `max` 吞掉 NaN），统一走 [`mn`] / [`mx`]。
@@ -109,11 +108,6 @@ fn pos_or_one(v: f64) -> f64 {
 /// 徽章数量或宿主高度变了才重测固定高度缩放；纯数字刷新（场攻）不重测。入参 `(count, height)`。
 pub(crate) fn counter_host_needs_refit(prev: (usize, f64), next: (usize, f64)) -> bool {
     prev.0 != next.0 || prev.1 != next.1
-}
-
-/// 固定高度面板 body zoom 夹在 0.7–2.2。
-pub(crate) fn clamp_body_zoom(v: f64) -> f64 {
-    mx(0.7, mn(v, 2.2))
 }
 
 /* ───────────────────────── D-7：锚边 + 比例 ───────────────────────── */
@@ -793,20 +787,6 @@ pub(crate) fn hand_markers_stage_rect(inner_w: f64, inner_h: f64) -> StageRect {
 
 /* ───────────────────────── 内容高度与正文缩放 ───────────────────────── */
 
-pub(crate) fn measure_content_span(first_top: f64, last_top: f64, last_h: f64, pad: f64) -> f64 {
-    last_top + last_h - first_top + pad
-}
-
-/// 战棋名次分布柱的绘图轨道高度（px），与 main.css `.bg-place-wall{height:60px}` 配套。
-pub(crate) const BG_PLACE_WALL_TRACK_PX: f64 = 40.0;
-
-/// 名次分布柱高（P2-27）：按轨道像素算，不依赖包含块高度解析。`track_px` 缺省 [`BG_PLACE_WALL_TRACK_PX`]。
-pub(crate) fn bg_place_bar_height_px(count: f64, max: f64, track_px: f64) -> f64 {
-    let m = mx(1.0, max);
-    let n = mx(0.0, count);
-    mx(2.0, js_round((n / m) * mx(2.0, track_px)))
-}
-
 /// 字号像素：`round(base × scale)`（`base` TS 缺省 13；`scale` 的 `undefined` 由调用方先取 1）。
 pub(crate) fn overlay_font_px(scale: f64, base: f64) -> f64 {
     js_round(base * scale)
@@ -831,10 +811,6 @@ pub(crate) fn overlay_drag_pos(
         x: mx(0.0, mn(client_x - dx, inner_w - margin)),
         y: mx(0.0, mn(client_y - dy, inner_h - margin)),
     }
-}
-
-pub(crate) fn body_zoom_from_measure(avail: f64, natural: f64) -> f64 {
-    clamp_body_zoom(avail / natural)
 }
 
 /// 内容区自然高度（IR2-F-06）：**可见**子元素里最低的下缘 − 最高的上缘 + 上下内距。
@@ -908,7 +884,9 @@ pub(crate) const OVERLAY_HOVER_CONTAINERS: &[(&str, &str)] = &[
     ("#opp-hand-markers", ".ohm-chips .ohm-chip"),
 ];
 
-/// 三枚舞台拖柄（WP-3A · D-8）：只服务「校准落位」，锁定态淡出且**不上报命中矩形**。
+/// 三枚舞台拖柄（WP-3A · D-8）：只服务「校准落位」，锁定态淡出且**不上报命中矩形**。运行期用的是由它派生的
+/// [`OVERLAY_RECT_SEL_LOCKED`]，这张表只给用例核对派生关系。
+#[cfg(test)]
 pub(crate) const OVERLAY_DRAG_HANDLE_SELS: &[&str] =
     &[".arena-draft-handle", ".mulligan-handle", ".ohm-handle"];
 
@@ -1739,9 +1717,6 @@ mod tests {
         assert!(counter_host_needs_refit((3, 40.0), (4, 40.0)));
         assert!(counter_host_needs_refit((3, 40.0), (3, 41.0)));
         assert!(!counter_host_needs_refit((3, 40.0), (3, 40.0)));
-        near(clamp_body_zoom(0.1), 0.7);
-        near(clamp_body_zoom(9.0), 2.2);
-        near(clamp_body_zoom(1.3), 1.3);
         near(overlay_panel_width(0.0, 280.0), 280.0);
         near(overlay_panel_width(300.0, 280.0), 300.0);
         near(
@@ -1770,22 +1745,12 @@ mod tests {
             40.0,
             1020.0,
         );
-        near(body_zoom_from_measure(100.0, 1000.0), 0.7);
         assert!(body_zoom_needs_fix(100.0, 110.0, 2.0));
         assert!(!body_zoom_needs_fix(100.0, 101.0, 2.0));
         assert!(!body_zoom_needs_fix(0.0, 110.0, 2.0));
-        near(measure_content_span(8.0, 300.0, 40.0, 8.0), 340.0);
         near(turn_progress_scale(50.0), 0.5);
         near(turn_progress_scale(250.0), 1.0);
         near(turn_progress_scale(f64::NAN), 0.0);
-        near(
-            bg_place_bar_height_px(5.0, 10.0, BG_PLACE_WALL_TRACK_PX),
-            20.0,
-        );
-        near(
-            bg_place_bar_height_px(0.0, 10.0, BG_PLACE_WALL_TRACK_PX),
-            2.0,
-        );
         near(mask_tile_pixel(0.5, 1920.0, 60.0), 960.0);
         near(mask_tile_pixel(1.0, 1920.0, 60.0), 1860.0);
     }

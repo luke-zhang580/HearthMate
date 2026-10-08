@@ -103,11 +103,6 @@ const fn tip_once_id(panel: PanelName) -> &'static str {
     }
 }
 
-/// 开在 `.tools-pop` 里的三种（锁定 / 图例不是弹层）。
-const fn is_pop_kind(kind: ToolKind) -> bool {
-    matches!(kind, ToolKind::Deck | ToolKind::Adjust | ToolKind::Blocks)
-}
-
 /// 停留时长按字数放宽（TS `readingMs`）：≥ 字数（码点）× 60 ms，且不短于 `min_ms`。
 fn reading_ms(text: &str, min_ms: u64) -> u64 {
     let chars = u64::try_from(text.chars().count()).unwrap_or(u64::MAX);
@@ -447,11 +442,7 @@ pub(crate) fn PanelTools(panel: PanelName) -> impl IntoView {
 pub(crate) fn PanelToolPops(panel: PanelName) -> impl IntoView {
     let ctx = use_overlay();
     remember(ctx);
-    let open = Memo::new(move |_| {
-        ctx.ui
-            .tool_pop
-            .with(|t| t.is_some_and(|(p, kind)| p == panel && is_pop_kind(kind)))
-    });
+    let open = Memo::new(move |_| ctx.ui.tool_pop.with(|t| t.is_some_and(|(p, _)| p == panel)));
     let tip_state = tip_once_signal();
     let tip_shown = {
         let tip_state = tip_state.clone();
@@ -631,15 +622,6 @@ mod tests {
             assert_eq!(pop_id(p), format!("{}-tools-pop", p.as_str()));
             assert_eq!(tip_once_id(p), format!("{}-tool-tip", p.as_str()));
         }
-    }
-
-    #[test]
-    fn only_three_kinds_open_in_tools_pop() {
-        assert!(is_pop_kind(ToolKind::Deck));
-        assert!(is_pop_kind(ToolKind::Adjust));
-        assert!(is_pop_kind(ToolKind::Blocks));
-        assert!(!is_pop_kind(ToolKind::Lock));
-        assert!(!is_pop_kind(ToolKind::Legend));
     }
 
     /// TS `readingMs`：按码点计字（`[...text].length`），每字 60 ms，不短于下限（r7UiBUnits 的锁定提示断言）。

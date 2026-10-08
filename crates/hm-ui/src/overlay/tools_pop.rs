@@ -540,7 +540,7 @@ pub(super) fn pop_body(ctx: OverlayCtx, panel: PanelName) -> impl IntoView {
                 Some(ToolKind::Adjust) => adjust_view(ctx, panel, &tr),
                 Some(ToolKind::Blocks) => blocks_view(ctx, panel, &tr),
                 Some(ToolKind::Deck) => deck_view(ctx, panel, &tr, decks),
-                Some(ToolKind::Lock | ToolKind::Legend) | None => ().into_any(),
+                None => ().into_any(),
             }
         })
     }

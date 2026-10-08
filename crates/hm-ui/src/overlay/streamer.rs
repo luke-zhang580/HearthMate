@@ -25,7 +25,7 @@ use leptos::prelude::*;
 
 use super::ctx::use_overlay;
 use super::drag::{bind_stage_drag, pointer_held, resolve_pending_ratio, StageKey};
-use super::geometry::{mask_tile_pixel, mask_tile_ratio, Xy};
+use super::geometry::{mask_tile_pixel, mask_tile_ratio, ratio_pos_state, RatioPosState, Xy};
 use super::layout::{use_viewport, Viewport};
 
 /// 默认落位（屏幕比例，TS `STREAMER_MASK_DEF` / `STREAMER_MASK_BG_DEF`）。
@@ -73,31 +73,9 @@ fn timer_delay_ms(until: i64, now_ms: f64) -> f64 {
     (until as f64 - now_ms + TIMER_PAD_MS).max(TIMER_PAD_MS)
 }
 
-/// 比例坐标的三态（TS `ratioPosState`，O-12；与 `geometry::ratio_pos_state` 同口径，那份签名 §4.8 未定死，
-/// 这里只用来分「合法 / 用默认 / 非法」三路）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RatioState {
-    /// `{-1,-1}` 一类负值：用默认
-    Default,
-    /// 两轴都在 0–1
-    Ratio,
-    /// 像素值误入（> 1）
-    Invalid,
-}
-
-fn ratio_state(pos: &OverlayRatioPos) -> RatioState {
-    if pos.x < 0.0 || pos.y < 0.0 {
-        RatioState::Default
-    } else if pos.x <= 1.0 && pos.y <= 1.0 {
-        RatioState::Ratio
-    } else {
-        RatioState::Invalid
-    }
-}
-
 /// 一片遮罩此刻该落的客户区像素（TS `positionMaskTile` 的换算段）：非法 / 默认整体回退默认，不做单轴混用。
 fn tile_pixels(pos: &OverlayRatioPos, def: Xy, vp: &Viewport) -> (f64, f64) {
-    let usable = (ratio_state(pos) == RatioState::Ratio).then_some(pos);
+    let usable = (ratio_pos_state(Some(pos)) == RatioPosState::Ratio).then_some(pos);
     let r = mask_tile_ratio(usable, def);
     (
         mask_tile_pixel(r.x, vp.w, MARGIN_X),
@@ -137,7 +115,7 @@ fn position_tile(
         return;
     }
     let pos = resolve_pending_ratio(&el, saved);
-    if ratio_state(&pos) == RatioState::Invalid && !warned.replace(true) {
+    if ratio_pos_state(Some(&pos)) == RatioPosState::Invalid && !warned.replace(true) {
         // 坐标经 serde_json 转串（不用 `{:?}`：那会链接 Rust 浮点格式化，W-7）
         leptos::logging::warn!(
             "[overlay] ratio position out of range (pixel value stored?): {} {}",
@@ -372,12 +350,13 @@ mod tests {
     #[test]
     fn ratio_state_three_ways() {
         let p = |x, y| OverlayRatioPos { x, y };
-        assert_eq!(ratio_state(&p(-1.0, -1.0)), RatioState::Default);
-        assert_eq!(ratio_state(&p(-1.0, 0.5)), RatioState::Default);
-        assert_eq!(ratio_state(&p(0.0, 1.0)), RatioState::Ratio);
-        assert_eq!(ratio_state(&p(0.72, 0.58)), RatioState::Ratio);
-        assert_eq!(ratio_state(&p(1385.0, 626.0)), RatioState::Invalid);
-        assert_eq!(ratio_state(&p(0.5, 300.0)), RatioState::Invalid);
+        let st = |x, y| ratio_pos_state(Some(&p(x, y)));
+        assert_eq!(st(-1.0, -1.0), RatioPosState::Default);
+        assert_eq!(st(-1.0, 0.5), RatioPosState::Default);
+        assert_eq!(st(0.0, 1.0), RatioPosState::Ratio);
+        assert_eq!(st(0.72, 0.58), RatioPosState::Ratio);
+        assert_eq!(st(1385.0, 626.0), RatioPosState::Invalid);
+        assert_eq!(st(0.5, 300.0), RatioPosState::Invalid);
     }
 
     #[test]

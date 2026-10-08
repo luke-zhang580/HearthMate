@@ -19,8 +19,8 @@
 //! wasm-bindgen-futures 直接依赖——依赖白名单只放行 hm-contract）；`async fn` 由
 //! `leptos::task::spawn_local` 驱动。
 //!
-//! PoC 时代的回调式接口（[`invoke`] / [`listen`] / [`on_settle`] / [`fetch_text`]）保留给
-//! `overlay.rs` / `status.rs` 的帧打点页面（批 2 / 4 再替换）。
+//! PoC 时代的回调式接口（[`invoke`] / [`on_settle`] / [`fetch_text`]）保留给 `status.rs` 的帧打点页面与
+//! `boot.rs` 的图标表（PoC 悬浮层的 `listen` 随批 4 正式实现删除）。
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -508,11 +508,6 @@ fn listen_with(
     // 订阅伴随页面整个生命周期（主窗 / 悬浮层都不退订），回调闭包交给 JS GC
     handler.forget();
     Ok(promise)
-}
-
-/// `window.__TAURI__.event.listen(event, handler)`（Any 目标，PoC 页面用），回调收到 `event.payload`。
-pub fn listen(event: &str, on_payload: impl FnMut(JsValue) + 'static) -> Result<Promise, JsValue> {
-    listen_with(event, None, on_payload)
 }
 
 /// 只收本窗口的事件（同 TS `listenOwn`），回调收到原始 `event.payload`。
