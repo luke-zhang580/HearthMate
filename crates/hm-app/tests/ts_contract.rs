@@ -1467,6 +1467,30 @@ fn deck_rules_vectors() -> DeckRulesVectors {
         ("MAGE", draft(&[(1, 21, None, None), (2, 20, None, None)])),
         ("MAGE", draft(&[(1, 20, None, None), (2, 20, None, None)])),
         ("MAGE", draft(&[(1, 31, None, None)])),
+        // R11-X1：cardClass 缺省或 NEUTRAL 的多职业牌，classes 不含所选职业 -> classConflict（修前不报）；
+        // 所选职业在 classes 里则不冲突。预期：MAGE x2 -> ["classConflict"]，HUNTER x2 -> []
+        (
+            "MAGE",
+            draft(&[(1, 2, None, Some(DK_HUNTER)), (2, 28, None, None)]),
+        ),
+        (
+            "MAGE",
+            draft(&[
+                (1, 2, Some("NEUTRAL"), Some(DK_HUNTER)),
+                (2, 28, None, None),
+            ]),
+        ),
+        (
+            "HUNTER",
+            draft(&[(1, 2, None, Some(DK_HUNTER)), (2, 28, None, None)]),
+        ),
+        (
+            "hunter",
+            draft(&[
+                (1, 2, Some("NEUTRAL"), Some(DK_HUNTER)),
+                (2, 28, None, None),
+            ]),
+        ),
     ];
     let draft_problem_rows: Vec<Value> = problem_cases
         .iter()
