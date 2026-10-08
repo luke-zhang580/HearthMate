@@ -28,7 +28,7 @@ use wasm_bindgen::JsCast;
 
 use super::{install_stage_style, px, stage_pos, sticky, StageStyle, STAGE_MARGIN};
 use crate::i18n::Tr;
-use crate::overlay::ctx::{use_overlay, OverlayCtx};
+use crate::overlay::ctx::{memo_step, use_overlay, OverlayCtx};
 use crate::overlay::drag::{bind_stage_drag, StageKey};
 use crate::overlay::geometry::{
     arena_draft_stage_pos, hand_arc_offset_vh, hand_markers_stage_rect, js_round,
@@ -68,16 +68,21 @@ const fn source_key(s: OppHandSource) -> &'static str {
 }
 
 /// 标记层的内容（门开着才有）：独立面板窗里恒 `None`（TS `oppHandMarkersShouldShow` 的 `soloPanel` 条件）。
+///
+/// 在借用上与上一份比较（[`memo_step`]，r15-ovl-perf-rows）：`overlay` 子树别处变了（多半每帧都变）不克隆、不通知；
+/// 改前每帧先整份克隆 `handMarkers` 再比较。
 fn markers_vm(ctx: OverlayCtx) -> Memo<Option<OppHandMarkersVM>> {
     let solo = ctx.solo.is_some();
-    Memo::new(move |_| {
+    Memo::new_owning(move |prev: Option<Option<OppHandMarkersVM>>| {
         if solo {
-            return None;
+            return memo_step(prev, None);
         }
         ctx.frame.overlay.with(|o| {
-            o.as_ref()
+            let next = o
+                .as_ref()
                 .filter(|o| o.panels.opp_hand_markers)
-                .and_then(|o| o.hand_markers.clone())
+                .and_then(|o| o.hand_markers.as_ref());
+            memo_step(prev, next)
         })
     })
 }
@@ -677,6 +682,9 @@ fn chip_row(
 }
 
 /// 第 `ix` 枚胶囊：胶囊级 Memo 合本张的宿主胶囊、`opp.hand[ix]`、张数与错排结果，值没变就不碰 DOM。
+///
+/// 三路输入都先收窄到本张（r15-ovl-perf-rows）：`card` / `chip` 在借用上比较（[`memo_step`]，别的牌 / 对手面板别处变了
+/// 不克隆、不通知；改前每帧 `.cloned()` 整张再比较），`drop` 只取本张的错排（别的胶囊错排变了不重拼本张）。
 fn marker_chip(
     ix: usize,
     count: Memo<usize>,
@@ -686,17 +694,20 @@ fn marker_chip(
     let ctx = use_overlay();
     let tr = ctx.tr;
     // 只在本张变了时通知：对手面板其余字段（已打出、推测…）每帧变也不牵动胶囊
-    let card = Memo::new(move |_| {
+    let card = Memo::new_owning(move |prev: Option<Option<OppHandCardVM>>| {
         ctx.frame
             .opp
-            .with(|o| o.as_ref().and_then(|o| o.hand.get(ix).cloned()))
+            .with(|o| memo_step(prev, o.as_ref().and_then(|o| o.hand.get(ix))))
     });
-    let chip = Memo::new(move |_| vm.with(|v| v.as_ref().and_then(|v| v.chips.get(ix).cloned())));
+    let chip = Memo::new_owning(move |prev: Option<Option<OppHandMarkerChipVM>>| {
+        vm.with(|v| memo_step(prev, v.as_ref().and_then(|v| v.chips.get(ix))))
+    });
+    let drop = Memo::new(move |_| layout.with(|l| l.drops.get(ix).map(|&d| (d, l.row_step))));
     let row = Memo::new(move |_| {
         let slot = Slot {
             ix,
             n: count.get(),
-            drop: layout.with(|l| l.drops.get(ix).map(|&d| (d, l.row_step))),
+            drop: drop.get(),
         };
         ctx.frame.lang.with(|lang| {
             card.with(|c| {
@@ -1259,6 +1270,25 @@ mod tests {
         let loop_at = measure.find("chip_size(&chip, font_px)");
         assert!(begin.is_some() && loop_at.is_some() && begin < loop_at);
         assert!(measure.contains("settled: settled_epoch(),"));
+    }
+
+    /// r15-ovl-perf-rows 源码锁：胶囊的三路输入都在借用上比较 / 只取本张，不再每帧 `.cloned()` 整张再比较。
+    #[test]
+    fn chip_inputs_are_narrow() {
+        fn body(anchor: &str) -> &'static str {
+            include_str!("hand_markers.rs")
+                .split(anchor)
+                .nth(1)
+                .and_then(|b| b.split("\n}\n").next())
+                .unwrap_or_default()
+        }
+        let chip = body("fn marker_chip(");
+        assert_eq!(chip.matches("memo_step(prev, ").count(), 2);
+        assert!(!chip.contains(".cloned()"));
+        assert!(chip.contains("drop: drop.get(),"));
+        let vm = body("fn markers_vm(");
+        assert!(vm.contains("memo_step(prev, next)"));
+        assert!(!vm.contains(concat!("hand_markers", ".clone()")));
     }
 
     /// 源码锁（w4-parity-audit-b §8 R1）：胶囊列表是按下标的带键 `<For>`，对手抽 / 打一张不整列重建。
