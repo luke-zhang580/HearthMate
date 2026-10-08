@@ -76,6 +76,8 @@ export const DYNAMIC_I18N_FAMILIES = [
   },
   { prefix: 'skin.issue.', source: 'src/renderer/src/appSettings.ts', domain: skinIssueDomain },
   { prefix: 'skin.preset.', source: 'src/renderer/src/appSettings.ts' },
+  // TS 卡组库按字面量引用；hm-ui 卡组库按 `format!("slice.{value}")` 拼（r13 起 hm-ui 计入引用来源）
+  { prefix: 'slice.', source: 'crates/hm-ui/src/pages/decklib/model.rs' },
   { prefix: 'status.catchup.', source: 'src/renderer/src/app.ts' },
   { prefix: 'status.store.', source: 'src/renderer/src/app.ts' },
   { prefix: 'tools.', source: 'src/renderer/src/overlay.ts' },
@@ -318,10 +320,8 @@ export function analyzeI18n() {
 
   const sourceFiles = [
     ...walk(path.join(projectRoot, 'src'), ['.ts', '.html']),
-    // hm-ui（WASM PoC，根工作区 exclude、不进构建）不算引用来源：否则只有 PoC 用到的键会被当成「已引用」（R7-X3）
-    ...walk(path.join(projectRoot, 'crates'), ['.rs']).filter(
-      (f) => !f.split(path.sep).join('/').includes('/crates/hm-ui/'),
-    ),
+    // hm-ui 自 r13 主窗切到 WASM 起是出货代码，算引用来源（R7-X3 时它还是不进构建的 PoC，曾整目录排除）
+    ...walk(path.join(projectRoot, 'crates'), ['.rs']),
   ];
   for (const file of sourceFiles) {
     const text = readFileSync(file, 'utf8');
