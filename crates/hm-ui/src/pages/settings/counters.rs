@@ -327,6 +327,8 @@ pub(crate) fn CountersSection() -> impl IntoView {
     });
 
     let note = move || table.with(|t| ui_text::render(tr, &t.note, ""));
+    // `#counter-modes-changed` 在 `.counter-modes-wrap` 单元里，是 TS `highlightUnit` 会画的 `.hnt` 槽（LOG-r12 §6.2 ④）
+    let query = super::use_settings().query;
 
     // 一个 change 委托管 114 个下拉（TS `visSelect` 的 change）
     let on_change = move |ev: web_sys::Event| {
@@ -413,7 +415,7 @@ pub(crate) fn CountersSection() -> impl IntoView {
         <fieldset class="counter-modes-wrap" on:change=on_change>
             <legend data-i18n="settings.counterModes">{tr.t("settings.counterModes")}</legend>
             <p class="hnt hint" id="counter-modes-changed">
-                {note}
+                {super::dom::hl_slot(query, note)}
             </p>
             <div id="counter-modes" class="counter-modes">
                 <span class="cm-head"></span>

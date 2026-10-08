@@ -25,6 +25,7 @@ use leptos::task::spawn_local;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use super::super::dom::hl_owned;
 use super::{
     apply_live, closest, event_element, note_apply_errors, note_host_issues, patch_skin,
     prompt_name, reload_presets, reply_data, select_user_preset, skin_snapshot, sto, with_settings,
@@ -58,6 +59,8 @@ struct Marks {
     selected: Memo<String>,
     /// 皮肤快照可恢复（「恢复上一个」可用）
     restore_on: Memo<bool>,
+    /// 设置页搜索词：卡片的 `.name` / `.desc` 是 TS `highlightUnit` 会画的槽（`.skin-presets` 单元，LOG-r12 §6.2 ④）
+    query: RwSignal<String>,
 }
 
 pub(super) fn gallery(env: SettingsCtx) -> impl IntoView {
@@ -92,6 +95,7 @@ pub(super) fn gallery(env: SettingsCtx) -> impl IntoView {
                 })
             })
         }),
+        query: env.query,
     };
     let cards = move || {
         slot.track();
@@ -277,8 +281,8 @@ fn card(c: Card, marks: Marks) -> impl IntoView {
                 <span class="skin-thumb-klass"></span>
                 <span class="skin-thumb-dot"></span>
             </span>
-            <span class="name">{name}</span>
-            <span class="desc">{desc}</span>
+            <span class="name">{hl_owned(marks.query, name)}</span>
+            <span class="desc">{hl_owned(marks.query, desc)}</span>
             {restore.then(|| icon("i-undo", "ic"))}
         </button>
     }

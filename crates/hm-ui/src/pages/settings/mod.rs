@@ -48,8 +48,8 @@ use crate::feedback::{self, ToastKind};
 use crate::pages::status_page::{http_overlay_url, masked_http_overlay_url, report_refused};
 use crate::pages::{icon, note, NoteTone};
 
-// 深链露出（壳在 `highlight_anchor` 之前调，TS `revealSettingAnchor`）
-pub(crate) use dom::reveal_anchor;
+// 深链露出（壳在 `highlight_anchor` 之前调，TS `revealSettingAnchor`）与收回（壳的切页入口调，TS `clearRevealedSettingFolds`）
+pub(crate) use dom::{clear_revealed, reveal_anchor};
 
 /// 一份设置的 JSON 映射（`AppSettings` 的线上形状，camelCase 键）：依赖规则 / 档位等纯函数按键名取值。
 pub(crate) type SettingsMap = Arc<Map<String, Value>>;
@@ -680,16 +680,17 @@ fn data_tail(env: SettingsCtx) -> impl IntoView {
             {plain_button(env, "btn-clear-matches", "i-trash", "btn.clearMatches", "btn danger")}
             <span id="clear-matches-msg" class="hint">{move || env.clear_msg.get()}</span>
         </div>
+        // 三段说明在 `.fold` 单元里，是 TS `highlightUnit` 会画的 `.hnt` 槽（LOG-r12 §6.2 ④）
         <details class="fold" id="backup-restore-fold">
             <summary data-i18n="settings.backupRestore">{tr.t("settings.backupRestore")}</summary>
             <p class="hnt hint" data-i18n="settings.clearMatchesHint1">
-                {tr.t("settings.clearMatchesHint1")}
+                {dom::hl_slot(env.query, tr.t("settings.clearMatchesHint1"))}
             </p>
             <p class="hnt hint" data-i18n="settings.clearMatchesHint2">
-                {tr.t("settings.clearMatchesHint2")}
+                {dom::hl_slot(env.query, tr.t("settings.clearMatchesHint2"))}
             </p>
             <p class="hnt hint" data-i18n="settings.clearMatchesHint3">
-                {tr.t("settings.clearMatchesHint3")}
+                {dom::hl_slot(env.query, tr.t("settings.clearMatchesHint3"))}
             </p>
             <div class="btn-row">
                 {plain_button(env, "btn-restore-doc", "i-note", "settings.restoreHint", "btn ghost")}
