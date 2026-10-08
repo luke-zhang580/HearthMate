@@ -223,7 +223,11 @@ pub struct EntryRefs {
     pub csp: Option<String>,
 }
 
-pub fn hm_ui_entry_refs(html: &str) -> EntryRefs {
+pub fn hm_ui_entry_refs(raw_html: &str) -> EntryRefs {
+    // 同 JS `hmUiEntryRefs`：先去 HTML 注释再扫（trunk dev 档保留注释，注释里的字面 `<script …>` 会被当成脚本）
+    let comment_re = util::js_re(r"<!--(?s:.)*?-->");
+    let html_owned = comment_re.replace_all(raw_html, "");
+    let html: &str = &html_owned;
     let script_re = util::js_re(&format!(
         r"<{}(?-u:\b)([^>]*)>((?s:.)*?)</{}<ws>*>",
         ascii_ci("script"),
@@ -527,6 +531,15 @@ mod tests {
                 .iter()
                 .all(|s| !s.inline && s.kind.as_deref() == Some("module")));
         }
+        // trunk dev 档保留注释：注释里的字面 <script …> 不算脚本（同 JS mainWindowSwitch 用例）
+        let commented = format!(
+            "<!-- 说明：trunk 默认注入内联 <script type=\"module\">，这里改成外链 -->\n{}",
+            minified(&csp)
+        );
+        let refs = hm_ui_entry_refs(&commented);
+        assert_eq!(refs.boot_count, 1);
+        assert!(refs.scripts.iter().all(|s| !s.inline));
+        assert_eq!(refs.csp.as_deref(), Some(&*csp));
 
         let mut all: Vec<String> = vec!["boot.js".into(), JS.into(), WASM.into()];
         all.extend(HM_UI_REQUIRED.iter().map(|(rel, _)| rel.to_string()));
