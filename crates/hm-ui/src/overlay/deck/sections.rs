@@ -1,9 +1,13 @@
 //! 卡组面板正文里的 HUD 区块挂点（TS `deck.ts` 的 `buildDeckStageSections` 与 `sections.ts` 的常驻宿主）。
 //!
 //! 区块内容是 w4-opp-b 的组件（`DiscoverSection` / `SecretsSection` / `EffectsSection` / `PlayOrderSection` /
-//! `GraveSection`）；本文件只管 TS 由卡组面板决定的三件事：插入位置（append 顺序）、内联 `order`（`DECK_ORDER`）、
-//! 「该不该在卡组面板出」的门（奥秘助手退到卡组面板读宿主 `overlay.panels.secretsInDeck`、入场序看 `showPlayOrder`，
-//! 同 TS 在调用点判的那两处）。区块自己的显隐 / 无数据判断在区块组件里。
+//! `GraveSection`）；本文件只管 TS 由卡组面板决定的三件事：插入位置（append 顺序）、内联 `order`（`DECK_ORDER`，经属性
+//! 展开写到区块根上，同 TS `setOrder(sec, …)`）、「该不该在卡组面板出」的门（奥秘助手退到卡组面板读宿主
+//! `overlay.panels.secretsInDeck`——区块组件不知道自己在哪块面板里）。区块自己的门（`showDiscover` /
+//! `OppPanelVM.sections.*`）与无数据判断在区块组件里，门关时不留节点。
+//!
+//! 外壳边界（编排者 r14 统一）：`.sec-host` 外壳由面板包画、HUD 组件只画外壳里面的内容。TS 里只有墓地与持续物有这层
+//! 宿主容器；发现 / 奥秘 / 入场序在 TS 是区块根直接进 `#deck-body`（无外壳），这里照 DOM 不另加外壳。
 //!
 //! 墓地与持续物是**常驻宿主**（`.empty-slot.sec-host[data-sec-host="grave:mine"]`，空的时候 CSS 折 0 高）：TS 为了让
 //! 「墓地多一张牌」不连累整面板重建而单独做的指纹宿主；这里区块本来就是独立组件，宿主节点照 DOM 留着。
@@ -76,13 +80,6 @@ pub(super) fn StageSections(env: DeckEnv) -> impl IntoView {
                 .overlay
                 .with(|o| o.as_ref().is_some_and(|o| o.panels.secrets_in_deck))
     });
-    let play_order_on = Memo::new(move |_| {
-        live.get()
-            && ctx
-                .frame
-                .settings
-                .with(|s| s.as_ref().is_some_and(|s| s.show_play_order))
-    });
     let discover = move || {
         live.get()
             .then(|| view! { <DiscoverSection solo=solo style:order="-1"/> })
@@ -93,8 +90,7 @@ pub(super) fn StageSections(env: DeckEnv) -> impl IntoView {
             .then(|| view! { <SecretsSection solo=solo style:order="-1"/> })
     };
     let play_order = move || {
-        play_order_on
-            .get()
+        live.get()
             .then(|| view! { <PlayOrderSection side=Side::Mine solo=solo style:order="6"/> })
     };
     view! {

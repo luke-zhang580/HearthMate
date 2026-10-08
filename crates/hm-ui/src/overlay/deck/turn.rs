@@ -433,22 +433,26 @@ mod tests {
         assert_eq!(format_mm_ss(f64::NAN), "0:00");
     }
 
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
     #[test]
     fn timer_tone_progress_and_tick_alignment() {
         assert_eq!(turn_timer_tone(10.0), TimerTone::Ok);
         assert_eq!(turn_timer_tone(55.0), TimerTone::Warn);
         assert_eq!(turn_timer_tone(75.0), TimerTone::Rope);
-        assert_eq!(turn_progress_pct(0.0), 0.0);
-        assert_eq!(turn_progress_pct(37.5), 50.0);
-        assert_eq!(turn_progress_pct(0.37), 0.0);
-        assert_eq!(turn_progress_pct(0.38), 1.0, "Math.round 半数进位");
-        assert_eq!(turn_progress_pct(200.0), 100.0);
+        assert!(near(turn_progress_pct(0.0), 0.0));
+        assert!(near(turn_progress_pct(37.5), 50.0));
+        assert!(near(turn_progress_pct(0.37), 0.0));
+        assert!(near(turn_progress_pct(0.38), 1.0), "Math.round 半数进位");
+        assert!(near(turn_progress_pct(200.0), 100.0));
         // 对齐起点整秒边界：起点 1000、此刻 3250 → 还差 750
-        assert_eq!(turn_tick_delay_ms(3250.0, Some(1000)), 750.0);
-        assert_eq!(turn_tick_delay_ms(3000.0, Some(1000)), 1000.0);
+        assert!(near(turn_tick_delay_ms(3250.0, Some(1000)), 750.0));
+        assert!(near(turn_tick_delay_ms(3000.0, Some(1000)), 1000.0));
         // 无起点按 0 对齐；时钟在起点之前（时钟回拨）照样落在 (0, 1000]
-        assert_eq!(turn_tick_delay_ms(2400.0, None), 600.0);
-        assert_eq!(turn_tick_delay_ms(800.0, Some(1000)), 200.0);
+        assert!(near(turn_tick_delay_ms(2400.0, None), 600.0));
+        assert!(near(turn_tick_delay_ms(800.0, Some(1000)), 200.0));
     }
 
     /// overlayDeckDom ⑥「回合行跟着更新」+ overlaySoloSettleDom 的结果行档位。
