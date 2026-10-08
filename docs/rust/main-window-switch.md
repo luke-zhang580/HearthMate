@@ -107,6 +107,7 @@ beforeDevCommand 会按 debug 档重出一遍 hm-ui）。
 | `windows-verify.yml` test         | `--dev`    | `npm run build`                                                  |
 | `cascade-smoke.yml`               | release    | 冒烟开 WASM 主窗，与出货同口径                                   |
 
+- release 档 hm-ui 带 `--remap-path-prefix`（经 RUSTFLAGS 进 cargo 指纹）：`rust.yml` windows 与 `cascade-smoke.yml` 的 rust-cache 加 `key: hm-ui-remap-v1`，映射口径变了就改后缀换键。
 - 工具链按 `rust-toolchain.toml` 装并加 `targets: wasm32-unknown-unknown`。
 - trunk 钉 **0.21.14**（`Trunk.toml` 的 `trunk-version = ">=0.21.14"` 实际所用版本），`cargo install trunk --version 0.21.14 --locked`
   装进 `~/.cargo/bin`；Swatinem/rust-cache 缓存 `~/.cargo/bin`，命中即跳过源码编译。
@@ -155,3 +156,17 @@ beforeDevCommand 会按 debug 档重出一遍 hm-ui）。
   （「不接入现有构建、发布与 CI」）、`docs/REVIEW.md` / `docs/ROADMAP.md` 的切换状态。
 - `scripts/cross-build-windows.mjs` 与 `xtask/src/tasks/cross_win.rs` 编译前核的是 `dist/tauri/renderer/index.html`（TS 主窗本波仍随
   stage 产出，检查照样成立；权威判据在 `build.rs`），提示文案缺 `npm run build:ui`，随 r14 一起改。
+
+## 9. r13 门禁数字（gate2 @ c87c334d，全绿；来源 `impl/r13/INT-r13.md` §4）
+
+- **hm-ui**：build:ui（release，带路径映射）与 wasm32 clippy 0 警告；原生单测 380 条全过。
+- **体积（check-ui-size，gz）**：
+  - 主窗 **1 115 444 B**（上限 1 130 000，98.7% 预警，余量 14 556）；
+  - 悬浮层 **143 389 B**（上限 150 000，95.6% 预警）；
+  - 50be8a06 把实测写回 `size-budget.json` 的 `last`，上限不动，余量不足一个 step。
+- **根门禁**：npm build / stage / ts-bless / golden-bless 0，bless 后零差异；npm test **140 / 1066**（下限回写为 133 / 1012）；
+  lint / format / i18n 0；fmt / clippy 0 警告；cargo test **2682 / 0 / 9**；winclippy 0；golden-audit `--full` 通过。
+- **cascade-smoke（WASM 主窗）**：@17634609 与 @c87c334d 均 **20/20 PASS**，设置页四条用宿主真实 schema。
+- **xtask-parity** @350d49c6：对拍 40 例一致 39；唯一差异是用例本身写错（dry-run 不写文件），dff141d4 已修；信息用例 5 例，其中 2 例为异常输入报错文本不同（r10 已登记）。
+- **release 构建**：`cargo build --release -p hm-app`，12 min 通过，产出 `hearthmate` 17.7 MB（aarch64 Linux），内嵌资源表含 `hm-ui-<hash>_bg.wasm`、`boot.js`、`renderer/overlay.html`、`assets/skins/texture-1.jpg`。Windows 安装包由 CI release.yml / 真机出。
+- **棘轮**：死 pub fn / String 错误 / 无类型命令 / 命令数 / 锁秩用例全过。

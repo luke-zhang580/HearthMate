@@ -287,6 +287,9 @@ jobs:
             crates/hm-ui -> target
           # trunk 的工具缓存（Windows 上是 %LOCALAPPDATA%\trunkrs\trunk\cache）：wasm-bindgen-cli 与 binaryen
           cache-directories: ~/AppData/Local/trunkrs/trunk/cache
+          # r14-infra：release 档 hm-ui 带 --remap-path-prefix（RUSTFLAGS 进 cargo 指纹），映射口径变了就改这个后缀换键，
+          # 否则旧缓存命中即不回存、依赖每次重编。映射定义见 scripts/build-ui.mjs 的 REMAP_*
+          key: hm-ui-remap-v1
           # 缺省只在作业成功时存缓存：后面的步骤（装包 smoke、覆盖率…）一红，依赖产物就白编了，
           # 下一次（含「重跑失败作业」）又是冷编译。只缓存依赖、不缓存工作区 crate，存失败现场也安全
           cache-on-failure: true

@@ -6,6 +6,33 @@
 //! CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
 //!   nice -n 10 cargo test --release -p hm-data --test matches_volume -- --ignored --nocapture --test-threads=1
 //! ```
+//!
+//! # M-09 正式基准（`--release`，r13 int13g @ c87c334d，aarch64 Linux，3 项全过，总耗时 22.57 s）
+//!
+//! 2000 活动 + 1 万归档（`bench_matches_volume`）：
+//!
+//! | 项 | 实测 |
+//! | --- | --- |
+//! | open | 551.8 ms |
+//! | page(不含归档) 首次 / ×10 | 2.376 s / 34.9 ms |
+//! | page(含归档) 首次 / ×10（「加载更早」连点） | 7.57 ms / 100.7 ms |
+//! | summary(含归档) 首次 / 带筛选首次 / 带筛选命中缓存 | 25.2 ms / 22.2 ms / 9.4 µs |
+//! | summary_reply(含归档) 首次（本体已缓存）/ 命中缓存 | 9.92 ms / 11.6 µs |
+//! | summary_reply(含归档, 带筛选) 首次 / 命中缓存 | 9.21 ms / 9.3 µs |
+//! | 落库后 summary_reply 含归档首次（整份现算）/ 不含归档首次 / 含归档命中缓存 | 30.95 ms / 3.57 ms / 16.9 µs |
+//! | archetype_matrix(含归档) | 26.1 ms |
+//! | deck_stats ×200 | 2.86 ms |
+//! | all_records(含归档) + CSV | 2.40 s |
+//! | RSS 增量 | 233 MB |
+//!
+//! 逐局落库后（`bench_page_after_each_new_match`）：稳态 page(不含归档) 2.48 ms，list() 33.6 ms，
+//! 单局落库约 1.0～1.6 ms，落库后 page(不含归档) 约 2.4～2.5 ms，page(含归档) 7.3～7.5 ms，VmRSS 238 MB。
+//!
+//! 旧记录（无轻量字段，`bench_summary_reply_legacy_records`）：open 509.6 ms，page(含归档) 首次 3.71 s，
+//! summary(含归档) 首次 263.9 ms，summary_reply(含归档) 首次（本体已缓存）254.7 ms / 命中缓存 19.1 µs，
+//! 落库后整份现算 274.0 ms。
+//!
+//! 原始日志：`impl/test-runs/r13/bench-m09-release.log`。
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
