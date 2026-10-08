@@ -17,13 +17,14 @@
 //! 对这份文件（对象 / 对象数组 / 整数 / 小数 / 字符串 / null）逐字节相同。
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf, MAIN_SEPARATOR_STR};
 use std::process::{Command, ExitCode, Stdio};
 
 use regex::Regex;
 use serde_json::{Map, Value};
 
+use super::build_ui::local_prefixes;
 use crate::util;
 
 /// 预算文件与产物目录（相对仓库根）。
@@ -35,10 +36,6 @@ const METHOD_ID: &str = "gnu-gzip-9n";
 const GZIP_ARGS: [&str; 3] = ["-9", "-n", "-c"];
 /// 上调 / 初设条目的 `reason` 最少字数（码点数，去掉首尾空白）。
 const MIN_REASON_CHARS: usize = 8;
-/// 路径前缀映射的目标（`scripts/build-ui.mjs` 的同名常量）。
-const REMAP_REPO: &str = "/hm";
-const REMAP_CARGO_HOME: &str = "/cargo";
-const REMAP_RUSTUP_HOME: &str = "/rustup";
 
 const TAG: &str = "[ui-size]";
 
@@ -372,53 +369,6 @@ fn leak_problems(
         }
     }
     out
-}
-
-/// 构建机绝对路径 → 固定前缀（`scripts/build-ui.mjs` 的 `remapPrefixes`）：同一目录只留第一条，按 `from` 的
-/// 长度（UTF-16 码元数，与 JS `.length` 同口径）升序稳定排序。入参是已解析好的目录（None = 取不到）。
-fn remap_prefixes(
-    root: String,
-    cargo_home: Option<String>,
-    rustup_home: Option<String>,
-) -> Vec<(String, &'static str)> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for (from, to) in [
-        (Some(root), REMAP_REPO),
-        (cargo_home, REMAP_CARGO_HOME),
-        (rustup_home, REMAP_RUSTUP_HOME),
-    ] {
-        let Some(from) = from.filter(|f| !f.is_empty()) else {
-            continue;
-        };
-        if seen.insert(from.clone()) {
-            out.push((from, to));
-        }
-    }
-    out.sort_by_key(|(from, _)| from.encode_utf16().count());
-    out
-}
-
-/// 本机的映射表：仓库根、`$CARGO_HOME`（缺省 `<家目录>/.cargo`）、`$RUSTUP_HOME`（缺省 `<家目录>/.rustup`）；
-/// 家目录 Windows 取 `USERPROFILE`、其余取 `HOME`（cargo / rustup 同口径）。
-fn local_prefixes(root: &Path) -> crate::Result<Vec<(String, &'static str)>> {
-    let env = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
-    let home = env(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    let dir_of = |key: &str, fallback: &str| -> crate::Result<Option<String>> {
-        if let Some(explicit) = env(key) {
-            let resolved = util::resolve_path(&explicit.to_string_lossy())?;
-            return Ok(Some(resolved.to_string_lossy().into_owned()));
-        }
-        Ok(home.as_ref().map(|h| {
-            let joined: PathBuf = Path::new(h).join(fallback).components().collect();
-            joined.to_string_lossy().into_owned()
-        }))
-    };
-    Ok(remap_prefixes(
-        root.to_string_lossy().into_owned(),
-        dir_of("CARGO_HOME", ".cargo")?,
-        dir_of("RUSTUP_HOME", ".rustup")?,
-    ))
 }
 
 // ── 判定 / 下调 / 写回 ───────────────────────────────────────────────────────────
@@ -1039,16 +989,6 @@ mod tests {
             js_consts::integer(&js, "MIN_REASON_CHARS"),
             MIN_REASON_CHARS as u64
         );
-        let build_ui = js_consts::script("build-ui.mjs");
-        assert_eq!(js_consts::string(&build_ui, "REMAP_REPO"), REMAP_REPO);
-        assert_eq!(
-            js_consts::string(&build_ui, "REMAP_CARGO_HOME"),
-            REMAP_CARGO_HOME
-        );
-        assert_eq!(
-            js_consts::string(&build_ui, "REMAP_RUSTUP_HOME"),
-            REMAP_RUSTUP_HOME
-        );
     }
 
     /// JSON Merge Patch（RFC 7386）：对象逐键合并、null 删键（其余键序不变）、其余整体替换。
@@ -1315,36 +1255,5 @@ mod tests {
         let budget: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(validate_budget(&budget), Vec::<String>::new());
         assert_eq!(serialize_budget(&budget).unwrap(), text);
-    }
-
-    #[test]
-    fn remap_prefixes_dedupe_and_sort() {
-        assert_eq!(
-            remap_prefixes(
-                "/w/repo".into(),
-                Some("/home/u/.cargo".into()),
-                Some("/home/u/.rustup".into())
-            ),
-            vec![
-                ("/w/repo".to_string(), REMAP_REPO),
-                ("/home/u/.cargo".to_string(), REMAP_CARGO_HOME),
-                ("/home/u/.rustup".to_string(), REMAP_RUSTUP_HOME),
-            ]
-        );
-        assert_eq!(
-            remap_prefixes(
-                "/w/repo".into(),
-                Some("/w/repo/.cargo-home".into()),
-                Some("/w/repo".into())
-            ),
-            vec![
-                ("/w/repo".to_string(), REMAP_REPO),
-                ("/w/repo/.cargo-home".to_string(), REMAP_CARGO_HOME),
-            ]
-        );
-        assert_eq!(
-            remap_prefixes("/w/repo".into(), None, Some(String::new())),
-            vec![("/w/repo".to_string(), REMAP_REPO)]
-        );
     }
 }

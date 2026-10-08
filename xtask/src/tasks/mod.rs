@@ -19,6 +19,7 @@ pub mod versions;
 pub mod build_genpool;
 pub mod build_rule_fixture;
 pub mod build_sidecar;
+pub mod build_ui;
 pub mod cross_win;
 pub mod gen_contract_fixture;
 pub mod notices;
