@@ -21,7 +21,10 @@
 //! 「全部重置外观」先 [`clear`]。系统深浅色的信号由 [`prefers_light`] / [`prefers_light_now`] 读（编辑器派生
 //! `auto` 基底时要用）。宿主帧里没有 `skin`（老宿主）时不注入，界面停在首屏预写 / tokens.css 静态默认值。
 //!
-//! 本模块只给主窗用（悬浮层包批 4 另接 `SkinFrameVM.overlay`，那时再补 `--panel-alpha`）。
+//! 两个注入点（WASM 批 4 起，w4-shell）：主窗 [`install`]（取 `main` / `autoLight.main`，底图失败给 warn toast）与悬浮层 /
+//! 独立面板窗 [`install_with`]`(…, `[`overlay_vm`]`, …)`（取 `overlay` / `autoLight.overlay`；那一套带 `panelAlpha`，注入时另写
+//! `--panel-alpha`，TS `injectSkinVM`；底图失败不提示——TS 悬浮层没注册 `onSkinImageFailed`）。缓存 `hm.skin.vars` /
+//! `hm.skin.meta` 两边共用同一对键（TS 同口径：各宿主写的都是本窗口刚注入的那一套，悬浮层不调首屏预写）。
 
 use std::cell::{Cell, RefCell};
 
@@ -285,6 +288,8 @@ thread_local! {
     static SCHEME: ArcRwSignal<bool> = ArcRwSignal::new(false);
     /// 底图失败 toast 的取词句柄（[`install`] 时记下，主窗根上建的，整个会话有效）
     static TR: Cell<Option<Tr>> = const { Cell::new(None) };
+    /// 底图加载失败时的提示（主窗 [`install`] 挂 warn toast；悬浮层不挂，toast 代码不进悬浮层包）
+    static ON_IMAGE_FAILED: Cell<Option<fn()>> = const { Cell::new(None) };
 }
 
 fn root() -> Option<web_sys::HtmlElement> {
@@ -382,6 +387,15 @@ fn apply_vm(vm: &SkinVM) {
         *image = host_bg_image_css(image);
     }
     write_vars(&root, &vars);
+    // 悬浮层 / 独立面板窗那一套才有（§7.7 预设钳制后的面板不透明度）；主窗的 VM 不带
+    if let Some(alpha) = vm.panel_alpha {
+        if let Err(err) = root
+            .style()
+            .set_property("--panel-alpha", &crate::pages::js_num(alpha))
+        {
+            leptos::logging::warn!("[hm-ui] setProperty --panel-alpha 失败：{err:?}");
+        }
+    }
     let image = vars.get(PANEL_IMAGE).map_or("none", String::as_str);
     toggle_bg_image(image != "none");
     if image != "none" {
@@ -493,11 +507,8 @@ fn probe_bg_image(css_value: &str) {
             return;
         }
         drop_bg_image();
-        if let Some(tr) = TR.get() {
-            let text = tr
-                .now()
-                .text_or("skin.imageFailed", "Background image failed");
-            feedback::toast(ToastKind::Warn, text);
+        if let Some(on_failed) = ON_IMAGE_FAILED.get() {
+            on_failed();
         }
     })
     .into_js_value();
@@ -548,21 +559,30 @@ pub(crate) fn prefers_light_now() -> bool {
     SCHEME.with(|s| s.get_untracked())
 }
 
-/// 主窗皮肤注入：宿主 `AppState.skin` 或系统深浅色变了、挑出的那一套与上次应用的不同才注入。须在响应式 Owner 下调用
-/// （壳组件体内）。
-pub fn install(state: StateSignal, tr: Tr) {
-    TR.set(Some(tr));
+/// 主窗底图失败的 warn toast（TS `app.ts` 的 `onSkinImageFailed`）。
+fn toast_image_failed() {
+    if let Some(tr) = TR.get() {
+        let text = tr
+            .now()
+            .text_or("skin.imageFailed", "Background image failed");
+        feedback::toast(ToastKind::Warn, text);
+    }
+}
+
+/// 两个注入点共用的接线：系统深浅色监听 + 「挑出的那一套与上次应用的不同才注入」的 Effect。`read` 把本窗口的皮肤分片
+/// （有才调）借给回调——主窗直接从整帧借、不克隆分片（与 r12 起的行为相同）。
+fn install_core(
+    read: impl Fn(&mut dyn FnMut(&SkinFrameVM)) + 'static,
+    pick: fn(&SkinFrameVM, bool) -> &SkinVM,
+) {
     let scheme = SCHEME.with(Clone::clone);
     scheme.set(media_prefers_light());
     let writer = scheme.clone();
     on_system_scheme_change(move || writer.set(media_prefers_light()));
     Effect::new(move |_| {
         let light = scheme.get();
-        state.with(|s| {
-            let Some(frame) = s.as_ref().and_then(|s| s.skin.as_ref()) else {
-                return;
-            };
-            let vm = main_vm(frame, light);
+        read(&mut |frame: &SkinFrameVM| {
+            let vm = pick(frame, light);
             if HOST_VM.with_borrow(|last| last.as_ref() == Some(vm)) {
                 return;
             }
@@ -570,6 +590,56 @@ pub fn install(state: StateSignal, tr: Tr) {
             apply_vm(vm);
         });
     });
+}
+
+/// 主窗皮肤注入：宿主 `AppState.skin` 或系统深浅色变了、挑出的那一套与上次应用的不同才注入。须在响应式 Owner 下调用
+/// （壳组件体内）。与 [`install_with`] 同一份接线（[`install_core`]），只是直接从整帧借分片（不克隆），并挂底图失败 toast。
+pub fn install(state: StateSignal, tr: Tr) {
+    TR.set(Some(tr));
+    ON_IMAGE_FAILED.set(Some(toast_image_failed));
+    install_core(
+        move |apply: &mut dyn FnMut(&SkinFrameVM)| {
+            state.with(|s| {
+                if let Some(frame) = s.as_ref().and_then(|s| s.skin.as_ref()) {
+                    apply(frame);
+                }
+            });
+        },
+        main_vm,
+    );
+}
+
+/// 悬浮层 / 独立面板窗该用的那一套（同 [`main_vm`]，取 `overlay` / `autoLight.overlay`；独立面板窗与悬浮层同表）。
+pub fn overlay_vm(frame: &SkinFrameVM, prefers_light: bool) -> &SkinVM {
+    match &frame.auto_light {
+        Some(light) if prefers_light => &light.overlay,
+        _ => &frame.overlay,
+    }
+}
+
+/// 通用注入（WASM-BRIEF-w4 §4.4）：`skin` 是本窗口的皮肤分片（悬浮层传子树 Memo，分片不变不通知）、`pick` 选主窗 / 悬浮层
+/// 那一套。底图失败不提示（悬浮层压在游戏上，没有 toast 宿主）；`tr` 只记下供本模块取词。须在响应式 Owner 下调用。
+pub fn install_with(
+    skin: Signal<Option<SkinFrameVM>>,
+    pick: fn(&SkinFrameVM, bool) -> &SkinVM,
+    tr: Tr,
+) {
+    TR.set(Some(tr));
+    install_core(
+        move |apply: &mut dyn FnMut(&SkinFrameVM)| {
+            skin.with(|s| {
+                if let Some(frame) = s.as_ref() {
+                    apply(frame);
+                }
+            });
+        },
+        pick,
+    );
+}
+
+/// 皮肤注入开着（`hm.skin.enabled` 不是 `"false"`）：悬浮层据此判本窗口有没有真注入 `--panel-alpha`（`data-halo`）。
+pub(crate) fn enabled() -> bool {
+    skin_enabled()
 }
 
 #[cfg(test)]
@@ -694,6 +764,33 @@ mod tests {
                 .map(String::as_str),
             Some("#333333"),
             "系统浅色用 autoLight.main，不是悬浮层那套"
+        );
+    }
+
+    /// 悬浮层挑哪一套：同主窗口径，但取 `overlay` / `autoLight.overlay`。
+    #[test]
+    fn overlay_vm_takes_overlay_sets() {
+        let fixed = SkinFrameVM {
+            main: vm_with_accent("#111111"),
+            overlay: vm_with_accent("#222222"),
+            auto_light: None,
+        };
+        assert_eq!(overlay_vm(&fixed, true), &fixed.overlay);
+        assert_eq!(overlay_vm(&fixed, false), &fixed.overlay);
+        let auto = SkinFrameVM {
+            auto_light: Some(SkinHostsVM {
+                main: vm_with_accent("#333333"),
+                overlay: vm_with_accent("#444444"),
+            }),
+            ..fixed.clone()
+        };
+        assert_eq!(overlay_vm(&auto, false), &auto.overlay);
+        assert_eq!(
+            overlay_vm(&auto, true)
+                .css_vars
+                .get("--hm-accent")
+                .map(String::as_str),
+            Some("#444444")
         );
     }
 

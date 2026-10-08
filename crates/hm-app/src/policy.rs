@@ -2730,4 +2730,109 @@ mod tests {
         assert_eq!(crash.reason_name(), "crashed");
         assert_eq!(RenderProcessFailure::default().kind_name(), "unreadable");
     }
+
+    /// w4-shell（r14）：`hm_contract::overlay` 给 WASM 悬浮层的同形类型（`OverlayHotkeyPayload` / `OverlayRectVM` /
+    /// `OverlayIgnoreRequest`）与本模块 / `ipc::validate` 的口径逐字节相同：两份类型对同一组值序列化相等，契约那份序列化出的
+    /// `overlay-set-ignore` 入参经宿主校验器解回同一组矩形。
+    #[test]
+    fn contract_overlay_payloads_match_policy_types() {
+        use hm_core::overlay_vm as contract;
+
+        let actions = [
+            (
+                OverlayHotkeyAction::ToggleLock,
+                contract::OverlayHotkeyAction::ToggleLock,
+            ),
+            (
+                OverlayHotkeyAction::TogglePanel,
+                contract::OverlayHotkeyAction::TogglePanel,
+            ),
+            (
+                OverlayHotkeyAction::NextDeck,
+                contract::OverlayHotkeyAction::NextDeck,
+            ),
+        ];
+        for (ours, theirs) in actions {
+            assert_eq!(
+                serde_json::to_string(&ours).expect("序列化"),
+                serde_json::to_string(&theirs).expect("序列化")
+            );
+        }
+        for (key, payload) in OVERLAY_HOTKEY_BINDINGS {
+            let wire = serde_json::to_string(&payload).expect("序列化");
+            let theirs: contract::OverlayHotkeyPayload =
+                serde_json::from_str(&wire).expect("契约类型解得出宿主载荷");
+            assert_eq!(
+                serde_json::to_string(&theirs).expect("序列化"),
+                wire,
+                "{key}"
+            );
+            let back: OverlayHotkeyPayload = serde_json::from_str(&wire).expect("往返");
+            assert_eq!(back, payload, "{key}");
+        }
+        for panel in EXTRA_PANELS {
+            let ours = OverlayHotkeyPayload {
+                action: OverlayHotkeyAction::TogglePanel,
+                panel: Some(panel),
+            };
+            let name = serde_json::to_value(panel).expect("序列化");
+            let theirs = contract::OverlayHotkeyPayload {
+                action: contract::OverlayHotkeyAction::TogglePanel,
+                panel: name.as_str().map(str::to_owned),
+            };
+            assert_eq!(
+                serde_json::to_string(&ours).expect("序列化"),
+                serde_json::to_string(&theirs).expect("序列化")
+            );
+        }
+
+        let rects = [
+            (
+                InteractiveRect {
+                    x: 12.0,
+                    y: 40.0,
+                    w: 280.0,
+                    h: 512.0,
+                },
+                contract::OverlayRectVM {
+                    x: 12.0,
+                    y: 40.0,
+                    w: 280.0,
+                    h: 512.0,
+                },
+            ),
+            (
+                InteractiveRect {
+                    x: -3.5,
+                    y: 0.25,
+                    w: 1.0,
+                    h: 2.0,
+                },
+                contract::OverlayRectVM {
+                    x: -3.5,
+                    y: 0.25,
+                    w: 1.0,
+                    h: 2.0,
+                },
+            ),
+        ];
+        for (ours, theirs) in rects {
+            assert_eq!(
+                serde_json::to_string(&ours).expect("序列化"),
+                serde_json::to_string(&theirs).expect("序列化")
+            );
+        }
+        let req = contract::OverlayIgnoreRequest {
+            ignore: true,
+            rects: rects.iter().map(|(_, c)| *c).collect(),
+        };
+        let wire = serde_json::to_value(&req).expect("序列化");
+        assert!(crate::ipc::validate::parse_overlay_ignore(
+            wire.get("ignore")
+        ));
+        assert_eq!(
+            crate::ipc::validate::parse_overlay_rects(wire.get("rects")),
+            rects.iter().map(|(r, _)| *r).collect::<Vec<_>>()
+        );
+    }
 }

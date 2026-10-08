@@ -14,16 +14,17 @@ HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR +
 入口按「主窗 main + 悬浮层 overlay」组织（C.md §4.5），**两个 wasm 包**（w-size 报告 §3.5 / §10.5：悬浮层窗最多
 5 个 webview 各实例化一次，只该载自己的代码）：
 
-| 包       | bin（Cargo `[[bin]]`）                        | 页面           | 内容                                                                                  |
-| -------- | --------------------------------------------- | -------------- | ------------------------------------------------------------------------------------- |
-| 主窗包   | `hm-ui`（`src/main.rs`）                      | `index.html`   | `run_main_window`：主窗壳与全部页签                                                   |
-| 悬浮层包 | `hm-ui-overlay`（`src/bin/hm-ui-overlay.rs`） | `overlay.html` | `run_overlay_window`：悬浮层 PoC；`?page=status` 时是状态页结论条 PoC（帧耗时打点页） |
+| 包       | bin（Cargo `[[bin]]`）                        | 页面           | 内容                                                                              |
+| -------- | --------------------------------------------- | -------------- | --------------------------------------------------------------------------------- |
+| 主窗包   | `hm-ui`（`src/main.rs`）                      | `index.html`   | `run_main_window`：主窗壳与全部页签                                               |
+| 悬浮层包 | `hm-ui-overlay`（`src/bin/hm-ui-overlay.rs`） | `overlay.html` | `run_overlay_window`：悬浮层与独立面板窗；`?page=status` 时是状态页 PoC（打点页） |
 
 全部模块在库（`src/lib.rs`，模块都是私有 `mod`）里，两个 bin 各调一个入口函数；悬浮层包的调用图里没有主窗页面，
 链接期剥掉。选包在 `boot.js`：`overlay.html` 直接载悬浮层包；`index.html` 若带 `?page=overlay|status`，或 Tauri
 窗口 label 不是 `main`（规则同 `src/boot.rs` 的 `Params::parse`：`?page=` 优先，其次 label），改载悬浮层包，
 其余载主窗包——所以旧的 `index.html?page=overlay` / `?page=status` 入口照旧可用（同一文档、DOM 不变）。
-包内再由 `boot::Entry::page` 收口：主窗包只挂主窗，悬浮层包挂悬浮层或状态页 PoC。
+包内再由 `boot::Entry::page` 收口：主窗包只挂主窗，悬浮层包挂悬浮层或状态页 PoC。悬浮层包内再按 `?panel=deck|opp|bg|arena`
+（`src/overlay/route.rs`，不进 `boot::Params`）分全屏悬浮层与 4 扇独立面板窗——同一份 DOM，独立窗只显示自己那一块。
 
 | 路径                                       | 归属         | 内容                                                                                                                                 |
 | ------------------------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
@@ -37,13 +38,14 @@ HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR +
 | `src/state.rs`                             | w1-shell     | 三流合帧器 `FrameMerger`（复刻 TS `createStateBridge`）→ `AppCtx.state`                                                              |
 | `src/bridge.rs`                            | w1-shell     | 类型化命令 `cmd<Req, Resp>`、`subscribe_frames`、单播事件、Promise → Future、同源 fetch、localStorage                                |
 | `src/i18n.rs`                              | w1-shell     | 字典信号 `Tr`：`t` / `get` / `fmt` / `fmt_plural` / `enum_or_empty` / `now`（zh / en 两档手写复数）                                  |
-| `src/skin.rs`                              | w1-shell     | 主窗皮肤注入（批 1 过渡：首屏预写 + 缓存 token 表 + 宿主属性；批 3 换宿主 `SkinVM`）                                                 |
+| `src/skin.rs`                              | w1-shell     | 皮肤注入：宿主 `SkinFrameVM` 挑一套写 token / 宿主属性 / 缓存（主窗 `install`，悬浮层 `install_with` + `overlay_vm`）                |
 | `src/feedback/`                            | w1-shell     | M-09：`toast` / `toast_with_action` / `confirm(ConfirmSpec)` 与 `#toast-host` / `#hm-modal` / `#hm-info` 宿主                        |
 | `src/components/`                          | w1-cards     | 公共卡牌行 `CardRow` + O-07b 卡牌大图 `CardZoomHost` / `show_card_zoom` / `hide_card_zoom`                                           |
 | `src/pages/`                               | w1-pages     | M-03 `DeckPage`、M-07 `ArenaPage`、M-10 `share::build_share_image`                                                                   |
-| `src/overlay.rs` / `src/status.rs`         | PoC          | 悬浮层包：悬浮层卡组面板（`overlay.html` 或 `?page=overlay`，批 4 正式实现）/ 状态页结论条（`?page=status`，帧耗时打点页）           |
-| `src/perf.rs`                              | PoC          | 帧驱动与打点，结果写 `#hm-perf` 隐藏节点                                                                                             |
-| `fixtures/*.json`                          | PoC          | 悬浮层 / 状态页样例帧（AppState 子集）                                                                                               |
+| `src/overlay/`                             | w4-shell 等  | 悬浮层（批 4 / 5）：壳 `mod` / `frame` / `ctx` / `phase` / `route` / `host` / `hotkey` / `chime` / `replay`，面板分包                |
+| `src/status.rs`                            | PoC          | 悬浮层包：状态页结论条（`?page=status`，帧耗时打点页）                                                                               |
+| `src/perf.rs`                              | PoC          | 帧驱动与打点，结果写 `#hm-perf` 隐藏节点（状态页 PoC 与悬浮层回放 `overlay/replay.rs` 共用）                                         |
+| `fixtures/*.json`                          | PoC / w4-d2  | 状态页样例帧 `status-frame.json`；悬浮层回放帧 `overlay-replay.json`（w4-d2 产出；没有时用样例快照两帧交替）                         |
 | `tools/measure.mjs`                        | PoC          | 实测驱动：体积 + Chromium 读帧耗时 + 每帧 DOM 变更数                                                                                 |
 
 无宿主时主窗的样例整帧是 `crates/hm-core/tests/fixtures/appstate.sample.json`（契约往返测试那份），由 `index.html`
@@ -85,16 +87,29 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
 - **主窗投影 `MainState`**（`src/app/frame.rs`）：主窗整帧解码只保留 14 个顶层字段——`seq` / `arena_revision` / `matches_revision` / `lang` / `settings` / `hs` / `cards_db` / `deck` / `opp` / `game` / `session` / `cloud` / `status` / `skin`；悬浮层 / 对局态的 18 个子树不解码（主窗包 gz 1 013 628 → 919 230 B）。页面要读投影外的字段时先在 `frame.rs` 加。
 - **两包体积门禁口径**（R12-X1 起进仓库）：上限、量法、步长 / 余量 / 预警比例、上次实测与每次改上限的理由都在 [`size-budget.json`](size-budget.json)（唯一来源，当前值以文件为准），校验 `node scripts/check-ui-size.mjs`（同口径 `cargo xtask ui-size`；CI 在 rust.yml 的 windows 作业、release 档构建之后跑）：量法 GNU `gzip -9 -n` 的输出字节数；断言主窗 wasm 恰好一个、`overlay.html` 与悬浮层 JS / wasm 在位；超上限红、≥ 90% 预警、比登记的上次实测涨超步长预警；实测比上限低超过步长时 `--update` 自动下调，上调只能手改预算文件并在 `history` 追加 reason + approvedBy（`--base <提交>` 核 history 只许追加）。产物须经 `npm run build:ui` 构建（release 档带 `--remap-path-prefix`，消掉随 worktree / 机器浮动的构建路径）；直调 trunk 的产物会被判「路径未映射、不作数」。
 
+## 批 4 / 5 悬浮层（r14，WASM-BRIEF-w4）
+
+本波不切发布：出货仍是 TS 悬浮层（`src/renderer/overlay.html` + `overlay.entry.ts`），WASM 悬浮层真机验收后再切。
+
+- **入口**：`overlay::page(params, ready)`（签名同 PoC，`lib.rs` 不改）。PoC 的 `DeckStore` / 宽松镜像类型 / 合成帧与
+  `fixtures/deck-frame.json` 已删。模块与归属表见 `src/overlay/mod.rs` 头注释。
+- **整帧**：悬浮层投影 `overlay::frame::OverlayState`（`AppState` 32 个顶层键里的 24 个；`counters` / `metaStats` 是瘦身结构）。
+  合帧器只拷 `OVERLAY_FRAME_KEYS`（`state::Frame::KEYS`）；受众不声明，宿主按窗口 label 给全量。
+- **上下文**：`overlay::ctx::use_overlay()` → `OverlayCtx { state, tr, solo, frame, ui }`。面板读 `ctx.frame.<子树>`（`Memo`，
+  子树内容不变不通知），渲染层状态在 `ctx.ui`（折叠表 / 热键收起 / Alt 窥视 / 工具弹层 / 指针操作 / 淡入）。面板根
+  class 一律 `panel_root_class(PanelName::…, extra)`，折叠区块头一律 `FoldHead`，卡牌行一律 `CardRow` + `overlay_row_style()`。
+  根上另 `provide_context(tr)` 给两窗通用的 `components::use_tr()`。
+- **根属性只有壳写**（`phase.rs`）：`html[lang|data-locked|data-calib|data-halo|data-peek]`、`--overlay-scale` /
+  `--overlay-user-scale` / `--overlay-font-scale`、`body[data-phase]`、`body.solo-panel`。阶段与显隐的结论读宿主 `OverlayVM`，
+  前端只留帧间记账（每局每个折叠键只自动展开一次、热键收起本局有效、淡入）。
+- **命令与事件**：`overlay::host`（`set-setting` 白名单与宿主 `settings.rs` 对拍、`overlay-set-ignore` 同内容不重发、
+  `overlay-hotkey` / `overlay-peek` 只收本窗口的）。
+
 ## PoC 覆盖范围（批 0，保留作打点页）
 
-- **悬浮层卡组面板**（`?page=overlay`）：标题、职业点、副标题 chip、工具条按钮（静态）、主列表卡牌行
-  （`.shade/.gem/.name/.marks/.cnt/.pct`：稀有度宝石、品质标记、剩余计数、抽光压暗、模型污染降级、抽牌概率列
-  与悬停提示）、底栏「牌库 / 手牌」。宿主帧进来时按「结构没变只写行级信号、结构变了整表重建」打补丁。
 - **主窗状态页结论条**（`?page=status`）：侧栏 / 内容区外壳、页头、`.status-hero` 的档位类 / 图标 / 文案
   （口径同 `app.ts` `renderStatusHero`）、常驻三颗按钮 + 「更多」菜单三项。
-- **未覆盖**（批 2–4 正式实现）：回合行、告警行、阶段区块、手牌区、牌库顶 / 底已知、备牌 / 衍生 / 墓地、计数器徽章、
-  今日 / 思考胶囊、chip 溢出截断、关联高亮、拖拽 / 缩放 / 落位几何（面板固定在左上 24px / 96px）、卡图懒加载、
-  状态页四组行 / 首启引导 / err 态修复按钮。
+- 悬浮层卡组面板 PoC 已由批 4 正式实现取代（见上节）。
 
 ## URL 参数
 
@@ -103,6 +118,7 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
 | `page`     | `main` / `overlay` / `status` | 按窗口 label，无则 `main` | 根页面（Tauri 窗口 `main` → 主窗，其余窗口 → 悬浮层）；`index.html` 上选 `overlay` / `status` 时 `boot.js` 改载悬浮层包，`overlay.html` 只认 `status`（其余都是悬浮层） |
 | `mode`     | `fine` / `json` / `rebuild`   | `fine`                    | 帧更新方式：细粒度信号 / 每帧先 `serde_json::from_str` 整帧 / 每帧整表重建（对照 TS 现状）                                                                              |
 | `frames`   | 整数                          | 无宿主 600，有宿主 0      | 计入统计的帧数；`0` = 不开帧驱动（静态页，截图对拍用）                                                                                                                  |
+| `panel`    | `deck`/`opp`/`bg`/`arena`     | 全屏悬浮层                | 悬浮层包：独立面板窗（宿主开窗时带上，白名单外按全屏层）；`frames` > 0 时悬浮层的帧驱动是回放（`src/overlay/replay.rs`）                                                |
 | `warmup`   | 整数                          | 30                        | 预热帧（不计入）                                                                                                                                                        |
 | `interval` | 毫秒                          | 16                        | 帧间隔                                                                                                                                                                  |
 | `lang`     | `zh-CN` / `en-US`             | `zh-CN`                   | 无宿主时读哪份字典（主窗的样例整帧也按它改 `lang`）                                                                                                                     |
@@ -211,7 +227,7 @@ HM_CHROMIUM=$HOME/.cache/ms-playwright/chromium-1228/chrome-linux/chrome \
   不含打点节点）与 `window.__HM_BOOT__.initMs`（取胶水 JS + wasm + 编译实例化 + `main()` 同步部分）。
 - 对照指标（台账 §5.1 批 4 ⚑）：**帧应用耗时 p95 ≤ 2 ms**；每帧 DOM 变更数 ≤ TS 版（TS 版需用同一 MutationObserver
   在 D2 的悬浮层场景上另量）。`rebuild` 模式是「整表重建」对照组，预期明显慢于 `fine`。
-- 手动读法：打开 `http://<服务>/index.html?page=overlay&mode=fine&frames=600`，CDP / devtools 里
+- 手动读法：打开 `http://<服务>/overlay.html?mode=fine&frames=300`（悬浮层回放 `fixtures/overlay-replay.json`），CDP / devtools 里
   `document.getElementById('hm-perf').dataset`。
 
 ### 5. 截图对拍（可选）
@@ -219,7 +235,8 @@ HM_CHROMIUM=$HOME/.cache/ms-playwright/chromium-1228/chrome-linux/chrome \
 `?frames=0` 是静态页（不开帧驱动）。有 `window.__TAURI__` 替身时页面走 `get_state`，所以 D2 的
 `mock/tauri-mock.js` + 场景数据可原样驱动 WASM 页面。主窗（批 1 验收：D2 `main-{deck,arena}-*` 场景）整页对拍：替身里
 `get_state` 回完整快照、`__TAURI__.event.listen` 可以不推流；替身没有 `webviewWindow` 时按主窗处理（或显式 `?page=main`）。
-悬浮层 PoC 对拍取元素截图（`#deck-panel`），因为 PoC 的面板落位与 TS 的几何算法不同。
+悬浮层（批 4）整页对拍：D2 场景须带宿主新 VM（`overlay` / `deckPanel` / `oppPanel` / `counterBadges` / `bgPanel` / `arenaDraft`，
+w4-d2 的 `--ovl-vm` 夹具导出），否则面板整面空白。
 皮肤：批 1 的 WASM 主窗读 TS 注入器写在 localStorage 的 token 缓存（`hm.skin.vars` / `hm.skin.meta`）——D2 每个场景是
 新上下文、没有这份缓存，对拍前需在同一上下文先跑一次 TS 构建，或往 localStorage 写入同场景 TS 构建注入的 token 表；
 否则 WASM 构建显示 `tokens.css` 的静态默认值。

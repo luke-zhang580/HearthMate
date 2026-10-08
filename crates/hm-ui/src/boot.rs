@@ -25,7 +25,7 @@ use crate::bridge;
 pub enum Page {
     /// 主窗（`index.html` 的 `#app`：侧栏 + 页签 + 反馈宿主），见 `app::MainApp`
     Main,
-    /// 悬浮层卡组面板（`overlay.html` 的 `#deck-panel` 最小复刻；PoC，批 4 正式实现）
+    /// 悬浮层正式实现（全屏悬浮层与独立面板窗 `?panel=`，见 `overlay` 模块；WASM 批 4 / 5）
     Overlay,
     /// 主窗状态页结论条（PoC 帧耗时打点页；正式状态页批 2 进主窗）
     Status,
