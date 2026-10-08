@@ -32,6 +32,7 @@ interface Rule {
   kinds: string[];
   text: string;
   re: RegExp;
+  exact: RegExp;
 }
 interface AuditedCommit {
   sha: string | null;
@@ -63,7 +64,9 @@ interface GoldenDiffCheckLib {
     out: DiffEntry[],
     opts?: { elementwise?: boolean },
   ): DiffEntry[];
-  isAllowed(rules: Rule[], entry: DiffEntry): boolean;
+  isAllowed(rules: Rule[], entry: DiffEntry, reordered?: string[]): boolean;
+  isReordering(a: unknown[], b: unknown[]): boolean;
+  reorderedPaths(before: unknown, after: unknown, rules: Rule[]): string[];
   auditHistory(opts: {
     cwd: string;
     excludes: string[];
@@ -305,6 +308,69 @@ test('IR2-B-08：路径为空的规则（`cloud changed:`）判清单语法错�
   const legacy = lib.parseBlessAllow('cloud changed:\n', { strict: false });
   assert.deepEqual(legacy.errors, []);
   assert.deepEqual(legacy.rules.get('cloud'), ['changed:']);
+});
+
+// r13-xtask ⑤：与 xtask golden_diff.rs 的 reordered_rule_allows_pure_permutation_only 同组样本、同口径
+test('r13-xtask ⑤：reordered 只放行精确路径上数组的纯重排（元素多重集合不变），内容 / 长度 / 多重集合变了都不算', async () => {
+  const lib = await load();
+  const rules = [lib.compileRule('reordered:secrets.candidates')];
+  assert.deepEqual(rules[0]!.kinds, ['reordered']);
+  const aEl = { cardId: 'A', possible: false, triggers: ['X'] };
+  const bEl = { cardId: 'B', possible: true };
+  // 键序不同不算内容变化（canonical JSON 本就排序，这里锁判等口径）
+  const bElKeys = { possible: true, cardId: 'B' };
+  const doc = (items: unknown[]) => ({ secrets: { candidates: items, count: 1 } });
+  const before = doc([aEl, bEl, aEl]);
+  // 稳定划分：仍可能的在前
+  const after = doc([bElKeys, aEl, aEl]);
+  const reordered = lib.reorderedPaths(before, after, rules);
+  assert.deepEqual(reordered, ['secrets.candidates']);
+  const entries = lib.diffPaths(before, after, '', []);
+  assert.equal(entries.length, 6, JSON.stringify(entries));
+  for (const e of entries) {
+    assert.equal(lib.isAllowed(rules, e), false, `reordered 不直接命中任何 diff 条目：${e.path}`);
+    assert.equal(lib.isAllowed(rules, e, reordered), true, e.path);
+  }
+  assert.equal(
+    lib.isAllowed(rules, { kind: 'changed', path: 'secrets.candidatesX[0]' }, reordered),
+    false,
+  );
+  assert.equal(lib.isAllowed(rules, { kind: 'added', path: 'secrets.count' }, reordered), false);
+
+  // 多重集合不同（A 两个 → 一个）、换序同时改了元素内容、长度变化、原样未动：都不算重排
+  const tweaked = { ...bEl, possible: false };
+  for (const other of [
+    doc([bEl, aEl, bEl]),
+    doc([tweaked, aEl, aEl]),
+    doc([bEl, aEl]),
+    JSON.parse(JSON.stringify(before)) as unknown,
+  ]) {
+    assert.deepEqual(lib.reorderedPaths(before, other, rules), [], JSON.stringify(other));
+  }
+  assert.equal(lib.isReordering([1, 2, 2], [2, 1, 2]), true);
+  assert.equal(lib.isReordering([1, 1, 2], [1, 2, 2]), false);
+  assert.equal(lib.isReordering([1, 2], [1, 2]), false, '恒等排列不算重排');
+  // 路径精确：写在父对象上不放行其下数组的重排；数字按值判等
+  assert.deepEqual(lib.reorderedPaths(before, after, [lib.compileRule('reordered:secrets')]), []);
+  assert.deepEqual(
+    lib.reorderedPaths({ n: [1, 2.0] }, { n: [2, 1] }, [lib.compileRule('reordered:n')]),
+    ['n'],
+  );
+  // [*] 嵌套：各行的数组各自判
+  assert.deepEqual(
+    lib.reorderedPaths(
+      { rows: [{ cards: [1, 2] }, { cards: [3, 4] }, { cards: [5, 6] }] },
+      { rows: [{ cards: [2, 1] }, { cards: [3, 4] }, { cards: [6, 7] }] },
+      [lib.compileRule('reordered:rows[*].cards')],
+    ),
+    ['rows[0].cards'],
+  );
+  // 与别的种类合写：added 照常按子树放行
+  const mixed = lib.compileRule('added+reordered:x');
+  assert.deepEqual(mixed.kinds, ['added', 'reordered']);
+  assert.equal(lib.isAllowed([mixed], { kind: 'added', path: 'x[0].y' }), true);
+  // 空路径的 reordered 同样判语法错误
+  assert.equal(lib.parseBlessAllow('reordered:\n').errors.length, 1);
 });
 
 // ── A3-01：逐提交审计（在临时 git 仓库里造真实历史，跑真的 auditHistory） ──────────────
@@ -874,6 +940,56 @@ test('A3-01：合并提交——改动都来自父提交时交给原提交审；
     );
     assert.equal(bad.commits[2]!.sha, sneaky);
     assert.match(bad.commits[2]!.offenders.join('\n'), /counters\.z/);
+  } finally {
+    repo.dispose();
+  }
+});
+
+test('r13-xtask ⑤：审计里 reordered 只放行纯重排，换序时夹带改值越界；旧的宽规则照旧放行（历史提交审计结论不变）', async () => {
+  const lib = await load();
+  const repo = new TempRepo();
+  const a = { cardId: 'A', cost: 1, possible: false };
+  const b = { cardId: 'B', cost: 3, possible: true };
+  const vm = (candidates: object[], extra: object = {}) => ({
+    secrets: { candidates, count: 1, ...extra },
+  });
+  try {
+    repo.write(VM_A, vm([a, b]));
+    repo.write(ALLOW, '# 当前：无金标变动\n');
+    const intro = repo.commit('引入清单 + 初版');
+    // r10b 那一轮的真实形态：仍可能的在前（纯重排）+ 同轮新增 possibleCount
+    repo.write(VM_A, vm([b, a], { possibleCount: 1 }));
+    repo.write(ALLOW, 'reordered:secrets.candidates\nadded:secrets.possibleCount\n');
+    const pure = repo.commit('只换序 + 新增字段');
+    // 换回去的同时改了一个元素的 cost：不再是纯重排，越界
+    repo.write(VM_A, vm([a, { ...b, cost: 9 }], { possibleCount: 1 }));
+    repo.write(ALLOW, 'reordered:secrets.candidates\n# 本轮：夹带改值\n');
+    const sneaky = repo.commit('换序时夹带改值');
+    // 同样的改动写旧的宽规则 added+removed+changed：照旧放行——新种类不改变既有种类的口径，
+    // 历史提交（按各自提交里的 BLESS.allow 审）的结论不变
+    repo.write(
+      VM_A,
+      vm(
+        [
+          { ...b, cost: 9 },
+          { ...a, cost: 2 },
+        ],
+        { possibleCount: 1 },
+      ),
+    );
+    repo.write(ALLOW, 'added+removed+changed:secrets.candidates\n');
+    const wide = repo.commit('旧的宽规则');
+
+    const r = lib.auditHistory({ cwd: repo.dir, excludes: [intro], ...quiet });
+    const byShaVerdict = new Map(verdicts(r) as [string, string][]);
+    assert.equal(byShaVerdict.get(pure), 'pass', JSON.stringify(r.commits, null, 1));
+    assert.equal(byShaVerdict.get(sneaky), 'fail');
+    assert.match(
+      r.commits.find((c) => c.sha === sneaky)!.offenders.join('\n'),
+      /changed secrets\.candidates\[\d\]\.(cardId|cost)/,
+    );
+    assert.equal(byShaVerdict.get(wide), 'pass');
+    assert.equal(r.bad, 1);
   } finally {
     repo.dispose();
   }

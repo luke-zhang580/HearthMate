@@ -10,7 +10,9 @@
 #   <子目录> <规则>         作用于 <子目录>/** 下的 .json，例：deckstring changed:vectors[*].reencoded
 #   raw <glob>              放行 JSON 比对管不到的文件（input.log / events.jsonl / meta.json /
 #                           Arena.log、新增或删除的 case），相对 fixtures/golden/，* 不跨目录、** 跨
-# <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed，+ 连接，缺省 added）。
+# <规则> 即 golden-diff-check 的 `[kinds:]path`（kinds ∈ added / removed / changed / reordered，+ 连接，缺省 added）。
+#   reordered（r13-xtask ⑤）：path 精确指向一个数组，只放行「元素多重集合不变、只是换了顺序」；
+#   元素内容有任何变化（加字段 / 改值 / 长度变化）都不算重排，照常交给别的规则判。
 #
 # 本轮：WASM 批 4 / 5 宿主侧（r10b）——tracker_vm 金标再增三棵顶层子树与对局态 VM 的语义字段（全部只增），奥秘候选改稳定排序
 #   - w4-host-opppanel（O-02）：`oppPanel`；`opp.hand[]` 的 sourceKind / turnLabel / known、`grave` 合计与池徽章 / 池标记、
@@ -42,7 +44,9 @@ added:board.opp[*].atkHp
 added:board.mine[*].marks
 added:effects.mine[*].atkDurability
 added:secrets.possibleCount
-added+removed+changed:secrets.candidates
+# r13-xtask ⑤：原写作 `added+removed+changed:secrets.candidates`（过宽：整棵候选子树任意增删改都放行）。
+# 换序只用新种类；本轮提交 97943011 仍按它自己提交里的清单审计，结论不变（见 README「reordered」）。
+reordered:secrets.candidates
 added:deck.hand[*].sourceKind
 added:deck.hand[*].turnLabel
 added:deck.hand[*].costDelta

@@ -19,8 +19,16 @@ cargo test -p hm-golden --test tracker_vm                     # 3. 不带开关�
 ```
 
 - 写回用 `hm_golden::canonical_json_file`，与初版导出器的 canonical JSON 逐字节同口径；
-- `golden-diff-check` 的规则写法、`added` / `removed` / `changed` 的含义见脚本头注释；
+- `golden-diff-check` 的规则写法、`added` / `removed` / `changed` / `reordered` 的含义见脚本头注释；
   改口径（而不是加字段）的轮次必须显式写出 `changed`（缺省值的键不出现，常要连带 `removed`）；
+- **只换序的数组写 `reordered:<数组路径>`**（r13-xtask ⑤）：路径精确指向数组本身（可带 `[*]`，如
+  `reordered:rows[*].cards`，不命中子树），改前改后长度相同、元素的多重集合相同（逐元素判等，对象
+  键序无关）、只是排列不同时，该数组下标子树里逐下标比出来的变动一并放行；任何一个元素的内容变了
+  （加字段、改值、长度变化）就不算重排，照常交给别的规则判——同一轮既加字段又换序时拆成两次 bless，
+  或照旧显式写规则。此前换序只能写 `added+removed+changed:<数组>`，等于整棵子树任意改都放行（r10b
+  的 `secrets.candidates`）。`reordered` 是新种类、不改变既有三种的口径，历史提交按各自提交里的清单
+  审计结论不变，无需 `AUDIT.waive`；
+  - 两版实现（`scripts/golden-diff-check.mjs` 与 `cargo xtask golden-diff`）同口径，各有同组样本的单测；
 - bless 不是门禁的一部分：它跳过比对直接写工作区，由人看 `git diff` 与核对结论决定收不收，
   提交信息里写明允许清单与理由；
 - 其它 kind（deckstring / rules / matches / arena / cloud / time / counters）目前没有 bless 开关，
@@ -87,6 +95,7 @@ node scripts/golden-diff-check.mjs --audit --pr-base <PR base> --push-before <pu
   ```text
   added:deck.hand                              # 缺省作用于 power/<case>/vm.json
   deckstring changed:vectors[*].reencoded      # <子目录> <规则>
+  reordered:secrets.candidates                 # 只放行该数组的纯重排（元素多重集合不变）
   raw power/*/events.jsonl                     # glob 相对 fixtures/golden/，* 不跨目录、** 跨；
                                                 # 不放行「修改」过的 vm.json / records.json 等
                                                 # 可比对 JSON（IR-G-01），只放行比对管不到的

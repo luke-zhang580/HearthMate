@@ -2,8 +2,9 @@
 //! （EN-13c / A3-01 / IR2-B-01）。
 //!
 //! 每份变动文件的「之前」与「之后」都解析成 JSON 逐路径求差，再拿允许清单卡一遍。规则写成
-//! `[kinds:]path`：`kinds` 是 `added` / `removed` / `changed` 的 `+` 分隔子集（缺省 `added`），
-//! `path` 里 `[*]` 匹配任意数组下标，命中该路径本身及其整棵子树。审计模式下每个改了
+//! `[kinds:]path`：`kinds` 是 `added` / `removed` / `changed` / `reordered` 的 `+` 分隔子集（缺省
+//! `added`），`path` 里 `[*]` 匹配任意数组下标，命中该路径本身及其整棵子树；`reordered`（r13-xtask ⑤）
+//! 只放行「`path` 精确指向的数组只换了顺序、元素多重集合不变」（见 [`reordered_paths`]）。审计模式下每个改了
 //! `fixtures/golden/**` 的提交用**该提交自己的** `BLESS.allow` 核对**该提交自己的**改动。
 //! 口径细节（strict 分界、合并提交、豁免清单）见 JS 版注释，这里逐项照抄。
 //!
@@ -11,6 +12,7 @@
 //!   cargo xtask golden-diff                          # 默认只允许 deck.hand 新增
 //!   cargo xtask golden-diff deck.hand opp.x          # 自定义允许路径（可多个）
 //!   cargo xtask golden-diff --base <ref>             # 与别的基线比（默认 HEAD）
+//!   cargo xtask golden-diff 'reordered:secrets.candidates'   # 奥秘候选只换序（元素集合不变）
 //!   cargo xtask golden-diff --dir fixtures/golden/deckstring 'changed:vectors[*].reencoded'
 //!   cargo xtask golden-diff --audit --base <ref>     # <ref>..HEAD 逐提交审计 + 工作区
 //!   cargo xtask golden-diff --audit --pr-base <sha> --push-before <sha> --branch <name>   # CI
@@ -194,8 +196,12 @@ fn diff_objects(
     }
 }
 
+/// 规则里认的变动种类（与 JS 版 `KINDS` 同值）。`reordered`（r13-xtask ⑤）不是 diff 产出的 kind，
+/// 而是「整个数组只换了顺序」的放行开关，见 [`reordered_paths`]。
+const KINDS: [&str; 4] = ["added", "removed", "changed", "reordered"];
+
 fn is_kind(k: &str) -> bool {
-    matches!(k, "added" | "removed" | "changed")
+    KINDS.contains(&k)
 }
 
 /// `[kinds:]path` → `(kinds, pattern)`（kinds 缺省 `added`；冒号前不全是合法 kind 时整串当路径）。
@@ -215,11 +221,14 @@ fn split_rule(text: &str) -> (Vec<String>, &str) {
 struct Rule {
     kinds: Vec<String>,
     text: String,
+    /// 命中路径本身及其整棵子树。
     re: Regex,
+    /// 只命中路径本身（`reordered` 用）。
+    exact: Regex,
 }
 
-/// 把一条 `[kinds:]path` 规则编译成正则：`[*]` → `\[\d+\]`，其余字符全部转义；尾部允许
-/// `.子键` 或 `[下标]…`，即命中整棵子树。
+/// 把一条 `[kinds:]path` 规则编译成正则：`[*]` → `\[\d+\]`，其余字符全部转义；`re` 的尾部允许
+/// `.子键` 或 `[下标]…`，即命中整棵子树；`exact` 只认路径本身。
 fn compile_rule(text: &str) -> crate::Result<Rule> {
     let (kinds, pattern) = split_rule(text);
     let body = pattern
@@ -231,10 +240,12 @@ fn compile_rule(text: &str) -> crate::Result<Rule> {
         r"^{body}(?:\.{dot}+|\[[0-9]+\]{dot}*)?$",
         dot = util::JS_DOT
     ))?;
+    let exact = Regex::new(&format!("^{body}$"))?;
     Ok(Rule {
         kinds,
         text: text.to_string(),
         re,
+        exact,
     })
 }
 
@@ -243,6 +254,81 @@ fn is_allowed(rules: &[Rule], entry: &Entry) -> bool {
     rules
         .iter()
         .any(|r| r.kinds.iter().any(|k| k.as_str() == entry.kind) && r.re.is_match(&entry.path))
+}
+
+/// 变动落在 [`reordered_paths`] 认定只换了序的某个数组的下标子树里（JS 版 `isAllowed` 的第三个参数）。
+fn in_reordered(reordered: &[String], path: &str) -> bool {
+    reordered.iter().any(|p| {
+        path.strip_prefix(p.as_str())
+            .is_some_and(|rest| rest.starts_with('['))
+    })
+}
+
+/// 两个 JSON 值相同：与 [`diff_paths`] 同口径（对象键序无关、`0` 与 `-0` 相同）。
+fn same_json(a: &Value, b: &Value) -> bool {
+    let mut out = Vec::new();
+    diff_paths(a, b, "", &mut out, true);
+    out.is_empty()
+}
+
+/// `b` 是 `a` 的一个**非恒等**重排：长度相同、元素的多重集合相同（逐元素按 [`same_json`] 判等，
+/// 贪心配对——判等是等价关系，贪心即正确），且至少一个下标上的元素不同（JS 版 `isReordering`）。
+fn is_reordering(a: &[Value], b: &[Value]) -> bool {
+    if a.len() != b.len() || a.iter().zip(b).all(|(x, y)| same_json(x, y)) {
+        return false;
+    }
+    let mut used = vec![false; b.len()];
+    for x in a {
+        let Some(j) = (0..b.len()).find(|&k| !used[k] && same_json(x, &b[k])) else {
+            return false;
+        };
+        used[j] = true;
+    }
+    true
+}
+
+/// `reordered:` 规则（r13-xtask ⑤）命中的数组路径，口径同 JS 版 `reorderedPaths`：同时遍历改前 /
+/// 改后（对象只走两边都有的键、按改前一侧的 `Object.keys` 序；数组只走公共下标），两边都是数组、
+/// 路径精确命中某条 `reordered` 规则且 [`is_reordering`] 成立的记下、不再往下走。元素内容有任何变化
+/// 都不算重排，那些变动照常交给别的规则判。
+fn reordered_paths(before: &Value, after: &Value, rules: &[Rule]) -> Vec<String> {
+    let exact: Vec<&Regex> = rules
+        .iter()
+        .filter(|r| r.kinds.iter().any(|k| k == "reordered"))
+        .map(|r| &r.exact)
+        .collect();
+    let mut out = Vec::new();
+    if !exact.is_empty() {
+        walk_reordered(before, after, "", &exact, &mut out);
+    }
+    out
+}
+
+fn walk_reordered(a: &Value, b: &Value, prefix: &str, exact: &[&Regex], out: &mut Vec<String>) {
+    match (a, b) {
+        (Value::Array(xa), Value::Array(xb)) => {
+            if exact.iter().any(|re| re.is_match(prefix)) && is_reordering(xa, xb) {
+                out.push(prefix.to_string());
+                return;
+            }
+            for (i, (x, y)) in xa.iter().zip(xb).enumerate() {
+                walk_reordered(x, y, &format!("{prefix}[{i}]"), exact, out);
+            }
+        }
+        (Value::Object(ma), Value::Object(mb)) => {
+            for k in util::js_object_keys(ma) {
+                if let (Some(x), Some(y)) = (ma.get(k), mb.get(k)) {
+                    let p = if prefix.is_empty() {
+                        k.to_string()
+                    } else {
+                        format!("{prefix}.{k}")
+                    };
+                    walk_reordered(x, y, &p, exact, out);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// 打印用：`changed counters.myTribes（长度 1→0）`；根路径写作 `<根>`。
@@ -595,9 +681,17 @@ fn check_files(
         };
         let mut entries = Vec::new();
         diff_paths(&before, &after, "", &mut entries, elementwise);
-        let bad: Vec<&Entry> = entries.iter().filter(|e| !is_allowed(rules, e)).collect();
+        let reordered = reordered_paths(&before, &after, rules);
+        let bad: Vec<&Entry> = entries
+            .iter()
+            .filter(|e| !is_allowed(rules, e) && !in_reordered(&reordered, &e.path))
+            .collect();
         for e in &entries {
             per_path.bump(per_path_key(e));
+        }
+        // `reordered` 规则命中的数组另记一条，排在本文件逐路径变动之后（同 JS 版）
+        for p in &reordered {
+            per_path.bump(per_path_key(&Entry::new("reordered", p.clone())));
         }
         if !bad.is_empty() {
             offenders.push(bad_report(rel, &bad));
@@ -1433,6 +1527,85 @@ mod tests {
         let bad: Vec<&Entry> = out.iter().filter(|e| !is_allowed(&rules, e)).collect();
         assert_eq!(bad.len(), 1);
         assert_eq!(format_entry(bad[0]), "changed [1].id");
+    }
+
+    /// r13-xtask ⑤：`reordered:` 只放行精确路径上数组的纯重排（元素多重集合不变），与 JS 版
+    /// `src/test/goldenDiffCheck.test.ts`「r13-xtask ⑤」同组样本、同口径。
+    #[test]
+    fn reordered_rule_allows_pure_permutation_only() {
+        let rules = [compile_rule("reordered:secrets.candidates").unwrap()];
+        assert_eq!(rules[0].kinds, ["reordered"]);
+        let a_el = json!({ "cardId": "A", "possible": false, "triggers": ["X"] });
+        let b_el = json!({ "cardId": "B", "possible": true });
+        // 键序不同不算内容变化（canonical JSON 本就排序，这里锁判等口径）
+        let b_el_keys = json!({ "possible": true, "cardId": "B" });
+        let doc = |items: Vec<Value>| json!({ "secrets": { "candidates": items, "count": 1 } });
+        let before = doc(vec![a_el.clone(), b_el.clone(), a_el.clone()]);
+        // 稳定划分：仍可能的在前
+        let after = doc(vec![b_el_keys, a_el.clone(), a_el.clone()]);
+        let reordered = reordered_paths(&before, &after, &rules);
+        assert_eq!(reordered, ["secrets.candidates"]);
+        let mut entries = Vec::new();
+        diff_paths(&before, &after, "", &mut entries, true);
+        assert_eq!(entries.len(), 6, "{entries:?}");
+        for e in &entries {
+            assert!(
+                !is_allowed(&rules, e),
+                "reordered 不直接命中任何 diff 条目：{e:?}"
+            );
+            assert!(in_reordered(&reordered, &e.path), "{e:?}");
+        }
+        assert!(!in_reordered(&reordered, "secrets.candidatesX[0]"));
+        assert!(!in_reordered(&reordered, "secrets.count"));
+
+        // 多重集合不同（A 两个 → 一个）、换序同时改了元素内容、长度变化、原样未动：都不算重排
+        let mut tweaked = b_el.clone();
+        tweaked["possible"] = json!(false);
+        for other in [
+            doc(vec![b_el.clone(), a_el.clone(), b_el.clone()]),
+            doc(vec![tweaked, a_el.clone(), a_el.clone()]),
+            doc(vec![b_el.clone(), a_el.clone()]),
+            before.clone(),
+        ] {
+            assert!(
+                reordered_paths(&before, &other, &rules).is_empty(),
+                "{other}"
+            );
+        }
+        // 路径精确：写在父对象上不放行其下数组的重排；数字按值判等（2.0 与 2 相同）
+        let parent = [compile_rule("reordered:secrets").unwrap()];
+        assert!(reordered_paths(&before, &after, &parent).is_empty());
+        let nums = [compile_rule("reordered:n").unwrap()];
+        assert_eq!(
+            reordered_paths(&json!({ "n": [1, 2.0] }), &json!({ "n": [2, 1] }), &nums),
+            ["n"]
+        );
+        // [*] 嵌套：各行的数组各自判
+        let nested = [compile_rule("reordered:rows[*].cards").unwrap()];
+        let rows_a =
+            json!({ "rows": [{ "cards": [1, 2] }, { "cards": [3, 4] }, { "cards": [5, 6] }] });
+        let rows_b =
+            json!({ "rows": [{ "cards": [2, 1] }, { "cards": [3, 4] }, { "cards": [6, 7] }] });
+        assert_eq!(
+            reordered_paths(&rows_a, &rows_b, &nested),
+            ["rows[0].cards"]
+        );
+        // 与别的种类合写：added 照常按子树放行
+        let mixed = compile_rule("added+reordered:x").unwrap();
+        assert_eq!(mixed.kinds, ["added", "reordered"]);
+        assert!(is_allowed(&[mixed], &Entry::new("added", "x[0].y".into())));
+        // 空路径的 reordered 同样判语法错误；汇总键与其它种类同写法
+        assert_eq!(
+            parse_bless_allow("reordered:\n", true)
+                .unwrap()
+                .errors
+                .len(),
+            1
+        );
+        assert_eq!(
+            per_path_key(&Entry::new("reordered", "rows[3].cards".into())),
+            "reordered rows[*].cards"
+        );
     }
 
     #[test]
