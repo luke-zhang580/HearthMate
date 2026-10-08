@@ -29,7 +29,6 @@ use leptos::prelude::*;
 use serde::Deserialize;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen::JsCast;
 
 use super::{
     app_version_label, clipboard_preview, delegates, has_arena_context, nav_tab_shown,
@@ -380,11 +379,11 @@ fn sidebar(
         }
         banner_dismissed.set(false);
         request_animation_frame(|| {
-            let banner = document()
-                .and_then(|d| d.get_element_by_id("update-banner"))
-                .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok());
+            let banner = document().and_then(|d| d.get_element_by_id("update-banner"));
             if let Some(banner) = banner {
-                let _focused = banner.focus();
+                // TS `banner.focus({ preventScroll: true })`：聚焦不跳滚，滚动只交给下面那次平滑的 nearest
+                // （LOG-r13 §6.3 P3；此前裸 `focus()` 先瞬跳一次再平滑滚）
+                let _focused = feedback::focus_quietly(&banner);
                 scroll_into_view(&banner, "nearest", true);
             }
         });

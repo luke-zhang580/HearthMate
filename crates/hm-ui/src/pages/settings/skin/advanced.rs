@@ -418,7 +418,8 @@ async fn reset_appearance(env: SettingsCtx) {
     });
     spawn_local(async move {
         if !env.write(patch).await {
-            crate::skin::reapply();
+            // 扳回宿主那一套，签名与原因行按落盘值复位（NEW-r13-settings-03）
+            super::revert_failed_write(env);
         }
     });
     crate::skin::clear();
