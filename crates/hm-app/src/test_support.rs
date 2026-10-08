@@ -226,7 +226,8 @@ mod gated {
 /// - 不用 `alias` / 单向 `skip_serializing` / `skip_deserializing`：那样本表与实际发出的键对不上，
 ///   调用方的严格相等断言随即变红（不会假绿）。
 ///
-/// 并存期（TS 未删）由本文件 `tests::rust_field_tables_match_ts_contract` 逐类型对拍两份口径。
+/// 并存期（TS 未删）曾由本文件的 `rust_field_tables_match_ts_contract` 逐类型对拍两份口径（Rust 真源 ↔ ts-rs 生成物，
+/// 11 张表全同）；r15 删 `src/shared/contract` 时连同 TS 扫描一并删除，本函数是唯一口径。
 pub fn contract_fields<T: serde::de::DeserializeOwned>() -> std::collections::BTreeSet<String> {
     let mut seen = None;
     let probe = T::deserialize(FieldProbe(&mut seen));
@@ -266,92 +267,6 @@ impl<'de> serde::Deserializer<'de> for FieldProbe<'_> {
         bytes byte_buf option unit unit_struct newtype_struct seq tuple
         tuple_struct map enum identifier ignored_any
     }
-}
-
-/* ─────────────── TS 契约扫描（并存期对拍专用；S2 删 src/shared 时连同下面的对拍用例一并删） ─────────────── */
-
-/// 生成物 `src/shared/contract/*.ts` 里 `export type <name> = { … }` 的**顶层**字段名（D-1）。
-///
-/// r15 起运行期契约测试改读 Rust 真源 [`contract_fields`]；这里只剩并存期对拍
-/// （`tests::rust_field_tables_match_ts_contract`）一个调用方，证明两份口径逐类型相同。
-/// ts-rs 的对象形状是 `{ a: T, b?: U, }`：顶层按逗号切分。
-pub fn ts_contract_fields(name: &str) -> std::collections::BTreeSet<String> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/shared/contract");
-    let head = format!("export type {name} = {{");
-    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
-        .expect("读 src/shared/contract")
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "ts"))
-        .collect();
-    files.sort();
-    for path in files {
-        let src = strip_ts_comments(&std::fs::read_to_string(&path).expect("读生成物"));
-        let Some(start) = src.find(&head) else {
-            continue;
-        };
-        let body = &src[start + head.len()..];
-        let mut out = std::collections::BTreeSet::new();
-        let mut depth = 1usize;
-        let mut seg = String::new();
-        let flush = |seg: &mut String, out: &mut std::collections::BTreeSet<String>| {
-            if let Some((key, _)) = seg.trim().split_once(':') {
-                let key = key
-                    .trim()
-                    .trim_start_matches("readonly ")
-                    .trim_end_matches('?')
-                    .trim();
-                if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                    out.insert(key.to_string());
-                }
-            }
-            seg.clear();
-        };
-        for ch in body.chars() {
-            match ch {
-                '{' | '[' | '(' | '<' => {
-                    depth += 1;
-                    seg.push(ch);
-                }
-                '}' | ']' | ')' | '>' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
-                    }
-                    seg.push(ch);
-                }
-                ',' if depth == 1 => flush(&mut seg, &mut out),
-                _ => seg.push(ch),
-            }
-        }
-        flush(&mut seg, &mut out);
-        out.retain(|f| !f.starts_with("__"));
-        return out;
-    }
-    panic!("src/shared/contract 里没有 export type {name}");
-}
-
-fn strip_ts_comments(src: &str) -> String {
-    let chars: Vec<char> = src.chars().collect();
-    let mut out = String::with_capacity(src.len());
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
-            while i < chars.len() && chars[i] != '\n' {
-                i += 1;
-            }
-        } else if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
-            i += 2;
-            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
-                i += 1;
-            }
-            i += 2;
-        } else {
-            out.push(chars[i]);
-            i += 1;
-        }
-    }
-    out
 }
 
 /* ─────────────── 引擎夹具（WP-2B：引擎宿主 / 接线测试） ─────────────── */
@@ -394,7 +309,7 @@ pub fn mock_app_with_ctx(labels: &[&str]) -> (tauri::App<MockRuntime>, tempfile:
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{contract_fields, ts_contract_fields};
+    use super::contract_fields;
 
     fn set(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|n| (*n).to_string()).collect()
@@ -440,39 +355,5 @@ mod tests {
             _rest: std::collections::HashMap<String, serde_json::Value>,
         }
         let _ = contract_fields::<Flat>();
-    }
-
-    /// 并存期对拍：C1-01 运行期契约测试改读的 Rust 真源字段表，与此前读的 ts-rs 生成物
-    /// （`src/shared/contract/*.ts`）逐类型相同——换真源不换口径。前 8 个是运行期契约测试实际用到的
-    /// 类型，后 3 个是字段最多的几张表，压一压反射口径。
-    ///
-    /// S2（r15-del-ovl-ts）删 `src/shared/contract` 时，连同 [`ts_contract_fields`] 一起删掉本用例。
-    #[test]
-    fn rust_field_tables_match_ts_contract() {
-        macro_rules! same {
-            ($($ty:ident),+ $(,)?) => {$(
-                let rust = contract_fields::<hm_core::types::$ty>();
-                let ts = ts_contract_fields(stringify!($ty));
-                assert!(!rust.is_empty(), concat!(stringify!($ty), "：Rust 字段表为空"));
-                assert_eq!(
-                    rust,
-                    ts,
-                    concat!(stringify!($ty), "：Rust 真源字段表与 ts-rs 生成物不一致")
-                );
-            )+};
-        }
-        same!(
-            HsVM,
-            CardsDbVM,
-            CloudVM,
-            CloudConstructedVM,
-            CloudArenaClassesVM,
-            CloudArenaClassRow,
-            CloudArchetypeStat,
-            MetaStatSourceEntry,
-            AppState,
-            AppSettings,
-            CountersVM,
-        );
     }
 }
