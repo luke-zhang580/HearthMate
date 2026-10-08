@@ -124,89 +124,19 @@ fn pool_label(tr: Tr, pool_key: &str) -> String {
 
 /// 一张对手手牌 → 行数据。宿主口径（来源 / 已知 / 久持 / 入手回合）直接读 VM 上的语义字段。
 pub(super) fn hand_row(tr: Tr, c: &OppHandCardVM) -> HandRow {
-    let source = c.source_kind.unwrap_or_default();
     let known = c.known == Some(true);
     let aged = c.aged == Some(true);
-    let flag = |v: Option<bool>| v == Some(true);
-    let aged_text = || tr.fmt_plural("overlay.oppHandAged", c.turns_in_hand.unwrap_or(0), &[]);
-    let buffs = c.buffs.as_deref().unwrap_or_default();
-
-    // 来源只给「非常规」两种上图标：起手 / 抽到是默认路径，右端胶囊已经说清楚了
-    let mut marks: Vec<(&'static str, String)> = Vec::new();
-    if source == OppHandSource::Created {
-        marks.push(("i-sparkle", tr.get("legend.mark.created")));
-    }
-    if source == OppHandSource::Stolen {
-        marks.push(("i-steal", tr.get("legend.mark.stolen")));
-    }
-    if flag(c.forged) {
-        marks.push(("i-forge", tr.get("legend.mark.forged")));
-    }
-    if flag(c.prepared) {
-        marks.push((PREPARED_ICON, tr.get("legend.mark.prepared")));
-    }
-    if flag(c.gift) {
-        marks.push(("i-gift", tr.get("legend.mark.gift")));
-    }
-    if !buffs.is_empty() {
-        let n = buffs.len().to_string();
-        marks.push(("i-buff", tr.fmt("overlay.handBuffs", &[("n", n.as_str())])));
-    }
-    if aged {
-        marks.push(("i-hourglass", aged_text()));
-    }
-
     let turn = c.turn_label.clone().unwrap_or_default();
-    let round = turn.round.unwrap_or(0).to_string();
-    let entered = || tr.fmt("overlay.turn", &[("n", round.as_str())]);
     let right = match turn.kind {
         OppHandTurnKind::Start => tr.get("overlay.oppHandStart"),
-        OppHandTurnKind::Turn => entered(),
+        OppHandTurnKind::Turn => turn_text(tr, turn.round),
     };
     let pool = c
         .pool_key
         .as_deref()
         .filter(|k| !k.is_empty())
         .map(|k| pool_label(tr, k));
-
-    let mut kv = vec![(tr.get("overlay.oppHandSource"), tr.get(source_key(source)))];
-    if turn.kind == OppHandTurnKind::Turn {
-        kv.push((tr.get("overlay.oppHandEntered"), entered()));
-    }
-    // 久持写成「在手 · 已在手 N 回合」：键值表的值才是会被读出来的那一格
-    if aged {
-        kv.push((tr.get("overlay.oppHandHeld"), aged_text()));
-    }
-    if let Some(p) = &pool {
-        kv.push((tr.get("pop.possiblePool"), p.clone()));
-    }
-    if flag(c.prepared) {
-        kv.push((
-            tr.get("legend.mark.prepared"),
-            tr.get("overlay.oppHandPrepared"),
-        ));
-    }
-    if let Some(creator) = c.creator_name.as_deref().filter(|n| !n.is_empty()) {
-        kv.push((
-            tr.get("legend.mark.created"),
-            tr.fmt("overlay.createdBy", &[("name", creator)]),
-        ));
-    }
-    // 附魔：标记只说得出「有几个」，名字得在提示里给全
-    if !buffs.is_empty() {
-        let names: Vec<&str> = buffs.iter().map(|b| b.name.as_str()).collect();
-        kv.push((tr.get("legend.mark.buffed"), names.join(" · ")));
-    }
-    let markers: Vec<String> = c
-        .markers
-        .iter()
-        .flatten()
-        .map(|m| tr.get(&format!("marker.{}", m.as_str())))
-        .collect();
-    let markers = markers.join(" ");
-    if !markers.is_empty() {
-        kv.push((tr.get("overlay.oppHandMarkers"), markers));
-    }
+    let kv = hand_tip_rows(tr, c, turn.kind, pool.as_deref());
 
     let mut class = String::from(if known { "row known" } else { "row unknown" });
     if aged {
@@ -220,6 +150,7 @@ pub(super) fn hand_row(tr: Tr, c: &OppHandCardVM) -> HandRow {
             c.name.clone().unwrap_or_default(),
         )
     } else {
+        // 未知身份：宝石改成 `?` 的 unknown 档（与未知牌行同口径），不硬写一个 0 费
         (
             None,
             "gem r-unknown",
@@ -233,11 +164,102 @@ pub(super) fn hand_row(tr: Tr, c: &OppHandCardVM) -> HandRow {
         gem_class,
         gem,
         name,
-        marks,
+        marks: hand_marks(tr, c),
         pool,
         right,
         kv,
     }
+}
+
+/// 「回合 N」（宿主已把 TURN 半回合折成游戏回合）。
+fn turn_text(tr: Tr, round: Option<i64>) -> String {
+    let n = round.unwrap_or(0).to_string();
+    tr.fmt("overlay.turn", &[("n", n.as_str())])
+}
+
+/// 「已在手 N 回合」（`turnsInHand` 是游戏回合数，缺省按 0）。
+fn aged_text(tr: Tr, c: &OppHandCardVM) -> String {
+    tr.fmt_plural("overlay.oppHandAged", c.turns_in_hand.unwrap_or(0), &[])
+}
+
+/// marks 槽：来源只给「非常规」两种上图标（起手 / 抽到是默认路径，右端胶囊已经说清楚了），其后锻造 / 预备 / 礼物 /
+/// 增益 / 久持，先后同 TS。
+fn hand_marks(tr: Tr, c: &OppHandCardVM) -> Vec<(&'static str, String)> {
+    let on = |v: Option<bool>| v == Some(true);
+    let buffs = c.buffs.as_deref().unwrap_or_default().len();
+    let source = c.source_kind.unwrap_or_default();
+    let mut marks: Vec<(&'static str, String)> = Vec::new();
+    match source {
+        OppHandSource::Created => marks.push(("i-sparkle", tr.get("legend.mark.created"))),
+        OppHandSource::Stolen => marks.push(("i-steal", tr.get("legend.mark.stolen"))),
+        OppHandSource::Start | OppHandSource::Drawn => {}
+    }
+    let flags = [
+        (on(c.forged), "i-forge", "legend.mark.forged"),
+        (on(c.prepared), PREPARED_ICON, "legend.mark.prepared"),
+        (on(c.gift), "i-gift", "legend.mark.gift"),
+    ];
+    for (_, icon, key) in flags.into_iter().filter(|(set, _, _)| *set) {
+        marks.push((icon, tr.get(key)));
+    }
+    if buffs > 0 {
+        let n = buffs.to_string();
+        marks.push(("i-buff", tr.fmt("overlay.handBuffs", &[("n", n.as_str())])));
+    }
+    if on(c.aged) {
+        marks.push(("i-hourglass", aged_text(tr, c)));
+    }
+    marks
+}
+
+/// 行级键值提示（TS `setTipKv(row, rows)`）：来源必给，其后入手回合 / 久持 / 具名池 / 预备 / 创建者 / 附魔名 / 机制标记，
+/// 有才给。久持写成「在手 · 已在手 N 回合」：键值表的值才是会被读出来的那一格。
+fn hand_tip_rows(
+    tr: Tr,
+    c: &OppHandCardVM,
+    turn: OppHandTurnKind,
+    pool: Option<&str>,
+) -> Vec<(String, String)> {
+    let source = c.source_kind.unwrap_or_default();
+    let mut kv = vec![(tr.get("overlay.oppHandSource"), tr.get(source_key(source)))];
+    if turn == OppHandTurnKind::Turn {
+        let round = c.turn_label.as_ref().and_then(|t| t.round);
+        kv.push((tr.get("overlay.oppHandEntered"), turn_text(tr, round)));
+    }
+    if c.aged == Some(true) {
+        kv.push((tr.get("overlay.oppHandHeld"), aged_text(tr, c)));
+    }
+    if let Some(p) = pool {
+        kv.push((tr.get("pop.possiblePool"), p.to_owned()));
+    }
+    if c.prepared == Some(true) {
+        kv.push((
+            tr.get("legend.mark.prepared"),
+            tr.get("overlay.oppHandPrepared"),
+        ));
+    }
+    if let Some(creator) = c.creator_name.as_deref().filter(|n| !n.is_empty()) {
+        kv.push((
+            tr.get("legend.mark.created"),
+            tr.fmt("overlay.createdBy", &[("name", creator)]),
+        ));
+    }
+    // 附魔：标记只说得出「有几个」，名字得在提示里给全
+    let buffs: Vec<&str> = c.buffs.iter().flatten().map(|b| b.name.as_str()).collect();
+    if !buffs.is_empty() {
+        kv.push((tr.get("legend.mark.buffed"), buffs.join(" · ")));
+    }
+    let markers: Vec<String> = c
+        .markers
+        .iter()
+        .flatten()
+        .map(|m| tr.get(&format!("marker.{}", m.as_str())))
+        .collect();
+    let markers = markers.join(" ");
+    if !markers.is_empty() {
+        kv.push((tr.get("overlay.oppHandMarkers"), markers));
+    }
+    kv
 }
 
 /// marks 槽实际画几枚与「+n」（TS `marksShownCount` / `buildMarks`）：≤2 枚原样，超过 2 枚只画 1 枚、其余合成「+n」，
