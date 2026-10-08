@@ -65,12 +65,12 @@
     <link data-trunk rel="copy-file" href="boot.js" />
     <!-- 悬浮层页（静态，不经 trunk 改写；引导脚本固定指向悬浮层包） -->
     <link data-trunk rel="copy-file" href="overlay.html" />
-    <!-- 现有样式表原样拷到 dist/styles/（CSS 零改动）；按页挂哪三张由 src/boot.rs 在启动时插入 -->
+    <!-- 现有样式表原样拷到 dist/styles/（CSS 零改动）；主窗三张在上面静态挂着，转载悬浮层包的入口由 src/boot.rs 换挂 -->
     <link data-trunk rel="copy-dir" href="../../src/renderer/styles" />
     <!-- 随包资源：皮肤内置纹理（预设「photo」的 asset:texture-1.jpg）→ dist/assets/skins/，src/skin.rs 的 asset_url
          按本页 baseURI 解析到这里（r13 parity P1-①） -->
     <link data-trunk rel="copy-dir" href="../../src/renderer/assets" />
-    <!-- 图标 sprite：启动时 fetch 后注入 body 最前（src/boot.rs） -->
+    <!-- 图标 sprite：boot.js 与胶水 JS 并行取、wasm 挂载前注入 body 最前（没取到由 src/boot.rs 补） -->
     <link data-trunk rel="copy-file" href="../../src/renderer/icons.svg" />
     <!-- 字典：无宿主时读（有宿主时字典随 get_state 回包来） -->
     <link data-trunk rel="copy-file" href="../../locales/zh-CN.json" data-target-path="locales" />
