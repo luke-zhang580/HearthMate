@@ -717,4 +717,62 @@ mod tests {
             "搜索词由页头转小写后才来"
         );
     }
+
+    /// r13 w3-parity-fix P2-3（8a0fa057；R13-X5 补用例）的接线锁（异步拉取 + 定时器 + DOM，原生单测里跑不到，同上一条
+    /// 的源码锁口径）：设置页元数据拉取失败（拒绝 / 失败信封 / 解码失败）时，进页那一拉先静默等 1 s 自动再拉一次，仍失败
+    /// 才置 `schema_failed` 并 err toast；卡片里挂 `.note.err` +「重试」，点了先收起再拉（不再自动重试）；页面卸载后回包 /
+    /// 定时器到点不 panic（一律 `try_*`）。
+    #[test]
+    fn schema_failure_retries_once_then_shows_note_with_retry() {
+        let page = include_str!("mod.rs");
+        let load = fn_body(page, "fn load_schema(env: SettingsCtx, auto_retry: bool)");
+        assert!(
+            load.contains("env.schema.try_with_untracked("),
+            "页面卸载后定时器到点会 panic"
+        );
+        let retry = load
+            .find("set_timeout(move || load_schema(env, false), Duration::from_secs(1))")
+            .expect("首轮失败没有 1 s 后自动再拉一次");
+        let failed = load
+            .find("env.schema_failed.try_set(true)")
+            .expect("重拉仍失败没有置 schema_failed");
+        assert!(retry < failed, "只有自动重试那一轮之后才挂提示");
+        assert!(
+            load.contains(
+                r#"feedback::toast(ToastKind::Err, env.app.tr.get("settings.schemaFailed"))"#
+            ),
+            "最终失败要 err toast"
+        );
+        assert!(
+            fn_body(page, "pub fn SettingsPage()").contains("load_schema(env, true)"),
+            "进页那一拉才自动重试"
+        );
+        let note = fn_body(page, "fn schema_note(env: SettingsCtx)");
+        assert!(
+            note.contains("NoteTone::Err")
+                && note.contains(r#"tr.get("settings.schemaFailed")"#)
+                && note.contains(r#"tr.get("act.retry")"#),
+            "页内提示是 .note.err +「重试」"
+        );
+        let hide = note
+            .find("env.schema_failed.set(false)")
+            .expect("点「重试」没有先收起提示");
+        let reload = note
+            .find("load_schema(env, false)")
+            .expect("点「重试」没有重拉（且不再自动重试）");
+        assert!(hide < reload);
+        assert!(
+            fn_body(page, "fn card_view(env: SettingsCtx)").contains("{schema_note(env)}"),
+            "提示挂在设置卡片里"
+        );
+        for locale in [
+            include_str!("../../../../../locales/zh-CN.json"),
+            include_str!("../../../../../locales/en-US.json"),
+        ] {
+            assert!(
+                locale.contains(r#""settings.schemaFailed":"#),
+                "两种语言都有提示文案"
+            );
+        }
+    }
 }
