@@ -228,8 +228,9 @@ cases() {
   # 生成类（产出写到 $PREP 或写完即还原）
   run_case contract-fixture compare gen-rust-contract-fixture.mjs gen-contract-fixture \
     --file crates/hm-core/tests/fixtures/appstate.sample.json --
+  # --dry-run 不写 genPool.json（两侧都不写才是对的），只比报表
   run_case genpool-dry-run compare build-genpool.mjs build-genpool \
-    --file "$PREP/genpool-report.json" --file "$PREP/genPool.json" -- \
+    --file "$PREP/genpool-report.json" -- \
     --cards "$PREP/cards.json" --dry-run --out "$PREP/genPool.json" \
     --report "$PREP/genpool-report.json" --date 2026-01-01
   run_case genpool-write compare build-genpool.mjs build-genpool \
