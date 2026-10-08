@@ -90,12 +90,12 @@ fn pin_height_value(cur_h: f64, panel_offset_h: f64) -> i64 {
     }
 }
 
-/// 当前生效卡组在库里的下标（TS `deckIndexOf`）：只认卡组码文本相同。TS 认不出时再按牌表指纹找
-/// （`sameDeckList`，要解码卡组码，口径在 `hm-core::deckstring::deck_list_fingerprint`，hm-ui 拿不到），
-/// 这一档缺宿主字段，见报告「缺字段清单」。
-fn deck_index_of(decks: &[SavedDeck], current: Option<&str>) -> Option<usize> {
-    let current = current.filter(|c| !c.is_empty())?;
-    decks.iter().position(|d| d.code == current)
+/// 当前生效卡组在库里的下标（TS `deckIndexOf`）：认哪一套是宿主的结论 `DeckVM.libDeckId`（库里那套的
+/// `SavedDeck.id`；宿主先比卡组码文本、认不出再比牌表指纹，r14-host-gaps），这里只按 id 找行。
+/// 没有卡组码、或库里没有同牌表的一套时宿主缺省，没有一行标 `.on`。
+fn deck_index_of(decks: &[SavedDeck], lib_deck_id: Option<&str>) -> Option<usize> {
+    let id = lib_deck_id.filter(|id| !id.is_empty())?;
+    decks.iter().position(|d| d.id == id)
 }
 
 /// 卡组库一行的显示名（TS `displayDeckName(d.name, undefined, t('overlay.myDeck'))`：去首尾空白，空名退回缺省）。
@@ -116,8 +116,12 @@ pub(super) struct DeckPickRow {
     on: bool,
 }
 
-fn deck_pick_rows(decks: &[SavedDeck], current: Option<&str>, fallback: &str) -> Vec<DeckPickRow> {
-    let cur = deck_index_of(decks, current);
+fn deck_pick_rows(
+    decks: &[SavedDeck],
+    lib_deck_id: Option<&str>,
+    fallback: &str,
+) -> Vec<DeckPickRow> {
+    let cur = deck_index_of(decks, lib_deck_id);
     decks
         .iter()
         .enumerate()
@@ -203,13 +207,14 @@ pub(super) fn render_pop(ctx: OverlayCtx, panel: PanelName, kind: ToolKind) {
     }
     leptos::task::spawn_local(async move {
         let decks = load_deck_lib().await;
-        let current = ctx
+        // 「当前那套」读宿主 `deck.libDeckId`（库存 / 改 / 删成功后宿主另推一帧，局外也是新的）
+        let lib_deck_id = ctx
             .frame
             .deck
-            .try_with_untracked(|d| d.as_ref().and_then(|d| d.code.clone()))
+            .try_with_untracked(|d| d.as_ref().and_then(|d| d.lib_deck_id.clone()))
             .flatten();
         let fallback = ctx.tr.now().text("overlay.myDeck");
-        let rows = deck_pick_rows(&decks, current.as_deref(), &fallback);
+        let rows = deck_pick_rows(&decks, lib_deck_id.as_deref(), &fallback);
         pop_state(panel).maybe_update(|s| {
             let still = s.rev == rev && s.kind == Some(ToolKind::Deck);
             if still {
@@ -550,8 +555,9 @@ pub(super) fn pop_body(ctx: OverlayCtx, panel: PanelName) -> impl IntoView {
 mod tests {
     use super::*;
 
-    fn saved(name: &str, code: &str) -> SavedDeck {
+    fn saved(id: &str, name: &str, code: &str) -> SavedDeck {
         SavedDeck {
+            id: id.to_owned(),
             name: name.to_owned(),
             code: code.to_owned(),
             ..SavedDeck::default()
@@ -611,27 +617,59 @@ mod tests {
         assert_eq!(pos_key(PanelName::Arena), "overlayPosArena");
     }
 
-    /// overlayNextDeckDom：库里同牌表存了两份 + 另一套——当前那套（文本相同的第一份）标 `.on`，空名退回缺省名。
+    /// overlayNextDeckDom：库里同牌表存了两份 + 另一套——标 `.on` 的是宿主 `deck.libDeckId` 指的那一套（宿主按 TS
+    /// `deckIndexOf` 先文本后牌表指纹认出，可以是副本那份，前端不再按卡组码比对），空名退回缺省名。
     #[test]
     fn deck_pick_rows_mark_current_and_trim_names() {
         let decks = [
-            saved("  冰法 ", "AAECAR8AAAA="),
-            saved("冰法（副本）", "AAECAR8AAAA="),
-            saved("", "AAECAR8BAAA="),
+            saved("d1", "  冰法 ", "AAECAR8AAAA="),
+            saved("d2", "冰法（副本）", "### 冰法\nAAECAR8AAAA="),
+            saved("d3", "", "AAECAR8BAAA="),
         ];
-        let rows = deck_pick_rows(&decks, Some("AAECAR8AAAA="), "我的卡组");
+        let marks = |id: Option<&str>| {
+            deck_pick_rows(&decks, id, "我的卡组")
+                .into_iter()
+                .map(|r| (r.name, r.on))
+                .collect::<Vec<_>>()
+        };
+        let named = |on: [bool; 3]| {
+            vec![
+                ("冰法".to_owned(), on[0]),
+                ("冰法（副本）".to_owned(), on[1]),
+                ("我的卡组".to_owned(), on[2]),
+            ]
+        };
+        assert_eq!(marks(Some("d1")), named([true, false, false]));
         assert_eq!(
-            rows.iter()
-                .map(|r| (r.name.as_str(), r.on))
-                .collect::<Vec<_>>(),
-            [("冰法", true), ("冰法（副本）", false), ("我的卡组", false)]
+            marks(Some("d2")),
+            named([false, true, false]),
+            "宿主按牌表指纹认出的分享整段那份"
         );
-        assert_eq!(rows[2].code, "AAECAR8BAAA=");
-        assert!(deck_pick_rows(&decks, None, "x").iter().all(|r| !r.on));
-        assert!(deck_pick_rows(&decks, Some(""), "x").iter().all(|r| !r.on));
-        assert!(deck_pick_rows(&decks, Some("OTHER"), "x")
-            .iter()
-            .all(|r| !r.on));
+        assert_eq!(
+            deck_pick_rows(&decks, Some("d3"), "x")[2].code,
+            "AAECAR8BAAA="
+        );
+        assert_eq!(marks(None), named([false; 3]), "宿主缺省：没有一行标 .on");
+        assert_eq!(marks(Some("")), named([false; 3]));
+        assert_eq!(marks(Some("gone")), named([false; 3]), "库里已删掉的 id");
+        assert_eq!(
+            marks(Some("AAECAR8AAAA=")),
+            named([false; 3]),
+            "按 id 找，不再拿卡组码文本比"
+        );
+    }
+
+    /// 源码锁：「当前那套」只读宿主 `libDeckId`，前端不再按 `deck.code` 自己比对（r14-host-gaps §4 换读法）。
+    #[test]
+    fn deck_pick_reads_host_lib_deck_id() {
+        let src = include_str!("tools_pop.rs");
+        let render = &src[src.find("pub(super) fn render_pop(").expect("render_pop")..];
+        let render = &render[..render.find("\n}\n").expect("render_pop 结尾")];
+        assert!(render.contains("d.lib_deck_id.clone()"), "读宿主 libDeckId");
+        assert!(!render.contains("d.code.clone()"), "不再取卡组码比对");
+        let index_of = &src[src.find("fn deck_index_of(").expect("deck_index_of")..];
+        let index_of = &index_of[..index_of.find("\n}\n").expect("deck_index_of 结尾")];
+        assert!(index_of.contains("d.id == id") && !index_of.contains("d.code"));
     }
 
     /// overlayEntryDom deckBlocks：卡组面板五格（手牌 / 备牌整族 / 持续物 / 入场序 / 墓地），对手面板四格，战棋无格。
