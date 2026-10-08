@@ -2098,9 +2098,11 @@ mod tests {
                 ..DeckKnownCardVM::default()
             };
             decorate_known(&mut c);
+            // 不写成 `format!` 拼键：i18n-audit 会把测试里的 `format!("前缀.{…}")` 也当成未登记的动态键族
+            let key = c.source_text.and_then(|t| t.key).unwrap_or_default();
             assert_eq!(
-                c.source_text.and_then(|t| t.key),
-                Some(format!("overlay.deckKnown.{lit}")),
+                key.strip_prefix("overlay.deckKnown."),
+                Some(lit.as_str()),
                 "{lit}"
             );
             wire.push(lit);
