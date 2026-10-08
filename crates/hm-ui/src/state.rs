@@ -45,6 +45,10 @@ use crate::i18n::{I18n, Tr};
 pub trait Frame: DeserializeOwned + Send + Sync + 'static {
     /// 帧里的界面语言（`AppState.lang`）：交付时据此切 [`Tr`]。
     fn lang(&self) -> &str;
+
+    /// 解码成功后把这一帧的原始 JSON 交过来（随后即丢弃，可以按值拿走子树、不必拷贝）：要保留某个子树原始形状的
+    /// 窗口在这里取（主窗留 `settings`，见 `app/frame.rs`）。缺省什么也不做。
+    fn keep_raw(&mut self, _frame: Value) {}
 }
 
 /// 某个窗口的整帧信号：首帧到达前为 `None`。
@@ -286,7 +290,8 @@ fn apply_delivery<F: Frame>(
         return None;
     };
     match decode_frame::<F>(&frame) {
-        Ok(app) => {
+        Ok(mut app) => {
+            app.keep_raw(frame);
             match dict {
                 Some(dict) => tr.set(I18n::new(app.lang().to_owned(), dict)),
                 None => tr.set_lang(app.lang()),

@@ -30,15 +30,23 @@
 //! `meta_stats` / `meta_stats_sources` / `meta_stats_sample`；悬浮层专属 `overlay` / `counter_badges` /
 //! `arena_draft` / `opp_panel` / `deck_panel` / `bg_panel`。
 //!
+//! **设置的原始 JSON**（[`MainState::settings_json`]，r13 w3-size-r13）：设置页的依赖规则 / 档位 / 行值按 camelCase 键名取值，
+//! 要一份 `AppSettings` 线上形状的映射。此前设置页每帧把 `settings` 整份再序列化一遍（`AppSettings: Serialize` 只为这一处
+//! 链进主窗包）；现在交付时把帧里的 `settings` 子树原样拿走（[`Frame::keep_raw`]，按值移出、不拷贝），只把数规整成
+//! `AppSettings` 序列化会给的形态（[`settings_wire_map`]），两者逐键相等（单测锁住）。不进 serde：投影字段、线上键都不变。
+//!
 //! 维护：`AppState` 增删顶层字段时 `tests::every_app_state_field_is_classified` 失败——主窗要读就加进
 //! `MainState`（类型照抄 `AppState`，并在上表补读点），不读就加进 `DROPPED`。字段类型与 `AppState` 不一致时
 //! `tests::project` 编不过。
+
+use std::sync::Arc;
 
 use hm_contract::skin::SkinFrameVM;
 use hm_contract::types::{
     AppSettings, CardsDbVM, CloudVM, DeckVM, GameVM, HsVM, OppVM, SessionRecapVM, StatusVM,
 };
 use serde::Deserialize;
+use serde_json::{Map, Value};
 
 use crate::state::Frame;
 
@@ -62,11 +70,58 @@ pub struct MainState {
     pub cloud: Option<CloudVM>,
     pub status: Option<StatusVM>,
     pub skin: Option<SkinFrameVM>,
+    /// `settings` 的线上形状（camelCase 键 → 值，与 `serde_json::to_value(&self.settings)` 逐键相等；见模块头）。
+    /// 不是帧里的键：交付时由 [`Frame::keep_raw`] 填，单测里手搭的帧为空表。
+    #[serde(skip)]
+    pub settings_json: Arc<Map<String, Value>>,
 }
 
 impl Frame for MainState {
     fn lang(&self) -> &str {
         &self.lang
+    }
+
+    fn keep_raw(&mut self, frame: Value) {
+        if let Value::Object(mut frame) = frame {
+            if let Some(Value::Object(settings)) = frame.remove("settings") {
+                self.settings_json = Arc::new(settings_wire_map(settings));
+            }
+        }
+    }
+}
+
+/// `AppSettings` 里的整数（`i64`）键；其余的数（含位置 / 尺寸等嵌套对象里的）全是 `f64`。
+/// `tests::settings_wire_map_equals_serialized_settings` 按 `AppSettings` 的序列化结果核对这张表。
+const SETTINGS_INT_KEYS: [&str; 4] = [
+    "httpOverlayPort",
+    "onboardingStep",
+    "overlayHintsSeen",
+    "settingsVersion",
+];
+
+/// 帧里的 `settings` 对象 → `AppSettings` 序列化会给的形态：`f64` 键上写成整数字面量的数（经 JS 往返的帧——`get-state`
+/// 回包、事件回落——里 `1.0` 会变成 `1`）改成浮点数，与 `serde_json::to_value(&AppSettings)` 逐键相等（解码已保证
+/// 101 个键都在、类型都对）。
+fn settings_wire_map(mut settings: Map<String, Value>) -> Map<String, Value> {
+    for (key, value) in &mut settings {
+        if !SETTINGS_INT_KEYS.contains(&key.as_str()) {
+            floats_in(value);
+        }
+    }
+    settings
+}
+
+/// 把 `value` 里所有的数改成浮点形态（数值不变）。
+fn floats_in(value: &mut Value) {
+    match value {
+        Value::Number(n) if !n.is_f64() => {
+            if let Some(f) = n.as_f64() {
+                *value = Value::from(f);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(floats_in),
+        Value::Object(map) => map.values_mut().for_each(floats_in),
+        _ => {}
     }
 }
 
@@ -117,6 +172,7 @@ mod tests {
             cloud: a.cloud.clone(),
             status: a.status.clone(),
             skin: a.skin.clone(),
+            settings_json: Arc::default(),
         }
     }
 
@@ -178,5 +234,62 @@ mod tests {
             MainState::deserialize(&bad).is_err(),
             "主窗读的字段照旧必填"
         );
+    }
+
+    /// 浮点数里值为整数的写成整数字面量（`JSON.stringify` 的口径：`1.0` → `1`）。
+    fn js_numbers(value: &mut Value) {
+        match value {
+            Value::Number(n) => {
+                if let Some(f) = n.as_f64().filter(|f| n.is_f64() && f.fract() == 0.0) {
+                    *value = Value::from(f as i64);
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(js_numbers),
+            Value::Object(map) => map.values_mut().for_each(js_numbers),
+            _ => {}
+        }
+    }
+
+    /// 交付时留下的 `settings_json` 与此前设置页每帧做的 `serde_json::to_value(&settings)` 逐键相等：宿主直出的字节
+    /// （Channel）与经 JS 往返的形态（`get-state` 回包 / 事件回落：整数值的浮点数丢了 `.0`）两种来源都成立；整数键表
+    /// 与 `AppSettings` 的 `i64` 字段一致。
+    #[test]
+    fn settings_wire_map_equals_serialized_settings() {
+        let mut v = sample();
+        // 样例里把 f64 键与嵌套位置都放成整数值，JS 往返才会丢 `.0`
+        v["settings"]["overlayScale"] = Value::from(1.0);
+        v["settings"]["overlayPosDeck"] = serde_json::json!({ "x": -1.0, "y": 40.0 });
+        let typed = AppSettings::deserialize(&v["settings"]).expect("样例设置");
+        let Value::Object(expected) = serde_json::to_value(&typed).expect("序列化") else {
+            panic!("设置序列化成对象");
+        };
+        for js in [false, true] {
+            let mut frame = v.clone();
+            if js {
+                js_numbers(&mut frame);
+                assert!(
+                    frame["settings"]["overlayScale"].is_u64(),
+                    "夹具确实丢了 .0"
+                );
+            }
+            let mut main = MainState::deserialize(&frame).expect("主窗投影");
+            assert!(main.settings_json.is_empty(), "解码本身不填");
+            main.keep_raw(frame);
+            assert_eq!(*main.settings_json, expected, "js = {js}");
+            assert_eq!(main.settings, typed);
+        }
+        let ints: Vec<&str> = expected
+            .iter()
+            .filter(|(_, v)| v.is_i64() || v.is_u64())
+            .map(|(k, _)| k.as_str())
+            .collect();
+        assert_eq!(
+            ints, SETTINGS_INT_KEYS,
+            "整数键表与 AppSettings 的 i64 字段一致"
+        );
+
+        let mut no_settings = MainState::default();
+        no_settings.keep_raw(Value::Null);
+        assert!(no_settings.settings_json.is_empty());
     }
 }
