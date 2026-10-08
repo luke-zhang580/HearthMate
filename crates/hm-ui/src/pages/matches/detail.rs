@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use hm_contract::ipc::{IpcReply, IpcResult, IpcSavedPath, MatchPageRow};
+use hm_contract::ipc::{IpcResult, IpcSavedPath, MatchPageRow};
 use hm_contract::types::{CoinPlay, MatchMulliganViewVM, MatchRecord, MulliganAdvice};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -354,7 +354,7 @@ fn save_note(key: String, value: String, hint: RwSignal<Hint>, seq: Rc<Cell<u64>
                 note: value.as_str(),
             },
         };
-        let res = reply(bridge::cmd::<_, IpcReply<bool>>("set-match-note", &args).await);
+        let res = reply(bridge::cmd_reply::<_, bool>("set-match-note", &args).await);
         if !matches!(res, Ok(true)) {
             if let Err(err) = &res {
                 bridge::report_error("set-match-note", err);

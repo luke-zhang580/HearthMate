@@ -1034,3 +1034,74 @@ fn literal_enums_roundtrip_every_value() {
         ],
     );
 }
+
+/// serde 派生的 `Deserialize` 把结构体的全部线上字段名（按 `rename_all` 改名后、含别名）交给
+/// `Deserializer::deserialize_struct`；这个反序列化器只记下它们就报错收工——不靠夹具、不手抄就拿到完整的键集。
+struct FieldNamesOf<'a>(&'a mut Option<&'static [&'static str]>);
+
+impl<'de> serde::Deserializer<'de> for FieldNamesOf<'_> {
+    type Error = serde::de::value::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
+        Err(serde::de::Error::custom("只认结构体"))
+    }
+
+    fn deserialize_struct<V: serde::de::Visitor<'de>>(
+        self,
+        _: &'static str,
+        fields: &'static [&'static str],
+        _: V,
+    ) -> Result<V::Value, Self::Error> {
+        *self.0 = Some(fields);
+        Err(serde::de::Error::custom("字段名已记下"))
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map enum identifier ignored_any
+    }
+}
+
+/// 派生 `Deserialize` 的结构体的线上字段名（无 `flatten` 时 serde 走 `deserialize_struct`）。
+fn serde_field_names<T: serde::de::DeserializeOwned>() -> &'static [&'static str] {
+    let mut fields = None;
+    let probe = T::deserialize(FieldNamesOf(&mut fields));
+    assert!(probe.is_err(), "探针反序列化器不产出值");
+    fields.expect(
+        "派生的 Deserialize 经 deserialize_struct 报出字段表（有 flatten 时走 map，这里不适用）",
+    )
+}
+
+/// LOG-r12 NEW-r12-mainstate-01：饱和样本的**顶层**也必须饱和——`AppState` 的每个线上键都在、且值不是 `null`。
+/// 主窗投影的归类守卫（hm-ui `app::frame` 的 `every_app_state_field_is_classified`）从「样本反序列化再序列化」取顶层键：
+/// 带 `skip_serializing_if` 的新字段在样本里缺席时序列化后键就消失，守卫照样绿；可空字段写成 `null` 时上面的往返用例
+/// 也覆盖不到它的子树。键集取自 serde 自己的字段表（[`serde_field_names`]），`AppState` 加字段而样本没跟上即红。
+#[test]
+fn appstate_sample_is_saturated_at_the_top_level() {
+    let original: Value = serde_json::from_str(SAMPLE).expect("夹具不是合法 JSON");
+    let sample = original.as_object().expect("夹具顶层是对象");
+    let fields = serde_field_names::<AppState>();
+    assert!(
+        fields.len() >= 32,
+        "AppState 字段表读少了：{}",
+        fields.len()
+    );
+    let missing: Vec<&str> = fields
+        .iter()
+        .copied()
+        .filter(|k| sample.get(*k).is_none_or(Value::is_null))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "饱和样本缺这些顶层键或值为 null（`node scripts/gen-rust-contract-fixture.mjs` 重新生成，生成器里补上）：{missing:?}"
+    );
+    let extra: Vec<&String> = sample
+        .keys()
+        .filter(|k| !fields.contains(&k.as_str()))
+        .collect();
+    assert!(
+        extra.is_empty(),
+        "样本里有 AppState 没有的顶层键：{extra:?}"
+    );
+}

@@ -113,14 +113,9 @@ pub(crate) fn t_enum(tr: Tr, prefix: &str, raw: Option<&str>) -> String {
     }
 }
 
-/// `tOr(key, fallback)`：字典里没有这个键（取词回显键名）时用回退文案。
+/// `tOr(key, fallback)`：字典里没有这个键时用回退文案（按键在不在判，首帧前的启动字典同样回退，NEW-r11-hmui-03）。
 pub(crate) fn t_or(tr: Tr, key: &str, fallback: String) -> String {
-    let text = tr.get(key);
-    if text == key {
-        fallback
-    } else {
-        text
-    }
+    tr.get_or(key, fallback)
 }
 
 /// `fmtPlural(key, n)`，n 可以是小数（赛季场均胜场）：整数走 `Tr::fmt_plural`（en 的 1 取 `.one`）；

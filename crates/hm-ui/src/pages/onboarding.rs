@@ -192,6 +192,14 @@ fn memory(ses: Session) -> Memory {
     }
 }
 
+/// 「不再显示」写入落定（b2-41 #2）：点击时先收起（同 TS `classList.add('hidden')`），写失败再露出——引导仍未完成，
+/// 藏着的卡片下次启动又会出现，不如当场露出（失败原因由 `write_setting` 提示）；写成功等宿主回流 `onboardingDone`。
+fn settle_dismiss(ses: Session, saved: bool) {
+    if !saved {
+        ses.dismissed.set(false);
+    }
+}
+
 /// 复位会话记忆（TS `resetOnboardCard`）。
 fn reset(ses: Session) {
     if let Some(handle) = COLLAPSE_TIMER.take() {
@@ -490,9 +498,8 @@ pub(crate) fn onboard_card(env: Env, lang: Memo<String>) -> impl IntoView {
     let dismiss = move |_| {
         ses.dismissed.set(true);
         spawn_local(async move {
-            if !write_setting(tr, json!({ "onboardingDone": true })).await {
-                ses.dismissed.set(false);
-            }
+            let saved = write_setting(tr, json!({ "onboardingDone": true })).await;
+            settle_dismiss(ses, saved);
         });
     };
     // 折叠行本身就是「重看引导」按钮（D1-11）：与设置页那颗按钮同一个写入
@@ -823,6 +830,22 @@ mod tests {
         assert_eq!(session_ready(3, false, true), 3, "预览还开着");
         assert_eq!(session_ready(4, true, false), 4, "宿主已算进去");
         ses.open_seen.set(false);
+    }
+
+    /// NEW-r11-hmui-05（b2-41 #2）：「不再显示」先收起，写设置失败回滚露出；写成功保持收起（等宿主回流）。
+    #[test]
+    fn dismiss_rolls_back_when_the_write_fails() {
+        let ses = Session {
+            open_seen: RwSignal::new(false),
+            marked: RwSignal::new(false),
+            collapsed: RwSignal::new(false),
+            dismissed: RwSignal::new(true),
+        };
+        settle_dismiss(ses, false);
+        assert!(!ses.dismissed.get_untracked(), "写失败：卡片重新露出");
+        ses.dismissed.set(true);
+        settle_dismiss(ses, true);
+        assert!(ses.dismissed.get_untracked(), "写成功：保持收起");
     }
 
     /// rendererSeg「方向键移焦并选中，两端回环；上下与左右等价」「Home / End 直接定位两端」「无关按键不拦截」。

@@ -2,7 +2,8 @@
 //!
 //! 入口按「主窗 main + 悬浮层 overlay」组织（台账 C.md §4.5）：两个 wasm 包（[`Entry`]）。选页规则——
 //! `?page=` 优先，其次 Tauri 窗口 label（`main` → 主窗，其余窗口 → 悬浮层），都没有时是主窗——由 `boot.js` 用来
-//! 选包（`index.html` 的 `?page=overlay|status` 改载悬浮层包），[`Params::parse`] 是同一规则的 Rust 侧（有单测）；
+//! 选包（`index.html` 的 `?page=overlay|status` 改载悬浮层包），[`Params::parse`] 是同一规则的 Rust 侧（两侧读同一份向量
+//! `boot-vectors.json` 对拍）；
 //! 包内再按 [`Entry::page`] 收口：主窗包只挂主窗，悬浮层包挂悬浮层或 PoC 状态页结论条（`?page=status`，帧耗时打点页）。
 //! 拆包依据：w-size 报告 §3.5 / §10.5（悬浮层包 gz 约 122 KB，合包时悬浮层窗要载整份主窗代码）。
 //!
@@ -48,10 +49,11 @@ impl Page {
     }
 
     /// 没写 `?page=` 时按窗口 label 选：`main` → 主窗；悬浮层 / 独立面板窗（`overlay`、`panel-*`）→
-    /// 悬浮层；取不到 label（普通浏览器 / 审阅替身）→ 主窗。
+    /// 悬浮层；取不到 label（普通浏览器 / 审阅替身）或空串 → 主窗（同 `boot.js` 的 `windowLabel`：空串视为没有；
+    /// `bridge::current_window_label` 本来也滤掉空串，这里收进规则本身，共享向量才能覆盖到）。
     pub fn for_window(label: Option<&str>) -> Self {
         match label {
-            None | Some("main") => Self::Main,
+            None | Some("" | "main") => Self::Main,
             Some(_) => Self::Overlay,
         }
     }
@@ -410,6 +412,30 @@ mod tests {
             Page::Main
         );
         assert_eq!(Params::parse("?page=bogus", false, None).page, Page::Main);
+    }
+
+    /// NEW-r11-size-split-04：`boot.js` 的选包规则（`pageParam` / `windowLabel` / `wantsOverlay`）与本文件的
+    /// [`Params::parse`] 对拍——共享向量 `crates/hm-ui/boot-vectors.json`，JS 一侧 `src/test/hmUiBootRules.test.ts`
+    /// 读同一份（boot.js 选悬浮层包 ⇔ 这里解析出的页不是主窗）。
+    #[test]
+    fn page_rules_match_the_shared_boot_vectors() {
+        let vectors: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../boot-vectors.json")).expect("向量是 JSON 数组");
+        assert!(vectors.len() >= 20, "向量太少：{}", vectors.len());
+        for v in &vectors {
+            let search = v["search"].as_str().expect("search 是字符串");
+            let page = Params::parse(search, true, v["label"].as_str()).page;
+            assert_eq!(
+                page.as_str(),
+                v["page"].as_str().expect("page 是字符串"),
+                "{v}"
+            );
+            assert_eq!(
+                page != Page::Main,
+                v["overlay"].as_bool().expect("overlay 是布尔"),
+                "{v}"
+            );
+        }
     }
 
     #[test]

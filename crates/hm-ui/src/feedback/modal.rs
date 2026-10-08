@@ -134,16 +134,35 @@ pub(crate) fn focus_quietly(el: &web_sys::Element) -> bool {
         .is_some_and(|a| a.is_same_node(Some(node)))
 }
 
-/// 按焦点键找重建后的新节点并聚焦（TS `refocusKey`）。
-fn refocus_key(key: &str) -> bool {
+/// 文档里全部同键节点（`querySelectorAll`，文档序；它要 web-sys 的 NodeList 特性，经 Reflect 调）。
+fn focus_key_nodes(key: &str) -> Vec<web_sys::Element> {
     let escaped = key.replace('\\', "\\\\").replace('"', "\\\"");
-    document()
-        .and_then(|d| {
-            d.query_selector(&format!("[data-focus-key=\"{escaped}\"]"))
-                .ok()
-                .flatten()
+    let Some(doc) = document() else {
+        return Vec::new();
+    };
+    let args = js_sys::Array::new();
+    args.push(&JsValue::from_str(&format!(
+        "[data-focus-key=\"{escaped}\"]"
+    )));
+    bridge::call_js_method(doc.as_ref(), "querySelectorAll", &args)
+        .map(|list| {
+            js_sys::Array::from(&list)
+                .iter()
+                .filter_map(|node| node.dyn_into::<web_sys::Element>().ok())
+                .collect()
         })
-        .is_some_and(|el| focus_quietly(&el))
+        .unwrap_or_default()
+}
+
+/// 依次试候选，焦点真的落上去即停（TS `refocusKey` 的循环）；返回有没有一个成功。
+fn first_focused<T>(candidates: &[T], focus: impl FnMut(&T) -> bool) -> bool {
+    candidates.iter().any(focus)
+}
+
+/// 按焦点键找重建后的新节点并聚焦（TS `refocusKey`）：同键节点**逐个**试，第一个聚焦不上（隐藏 / 禁用 / 不可聚焦）时
+/// 接着试下一个，都不行才算找不回（NEW-r11-hmui-04：此前只试第一个，失败就直接落到页标题）。
+fn refocus_key(key: &str) -> bool {
+    first_focused(&focus_key_nodes(key), focus_quietly)
 }
 
 /// 当前页标题聚焦（TS `focusHeading(document.querySelector('.tab.active'))`：补 `tabindex=-1`、不滚动）。
@@ -495,6 +514,26 @@ mod tests {
         );
         assert_eq!(pick_focus_key(s(""), s("")), None);
         assert_eq!(pick_focus_key(None, None), None);
+    }
+
+    /// NEW-r11-hmui-04：同键节点逐个试（TS `refocusKey` 遍历 `querySelectorAll`），第一个聚焦不上接着试下一个，
+    /// 落上即停；全都不行才退到页标题。
+    #[test]
+    fn refocus_tries_every_same_key_node_until_one_takes_focus() {
+        let mut tried = Vec::new();
+        let ok = first_focused(&["hidden", "live", "later"], |el| {
+            tried.push(*el);
+            *el == "live"
+        });
+        assert!(ok);
+        assert_eq!(tried, ["hidden", "live"], "第一个失败接着试，成功即停");
+        let mut none = 0;
+        assert!(!first_focused(&["a", "b"], |_| {
+            none += 1;
+            false
+        }));
+        assert_eq!(none, 2, "全部试过才算找不回");
+        assert!(!first_focused::<&str>(&[], |_| true), "没有同键节点");
     }
 
     #[test]

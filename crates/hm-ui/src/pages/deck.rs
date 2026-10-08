@@ -806,7 +806,8 @@ impl ImportForm {
     }
 }
 
-/// 「导入」我方卡组（`#btn-import`）。
+/// 「导入」我方卡组（`#btn-import`）。结果写页外底账（[`show_import_msg`]），不写页面的 `form.msg` 句柄：回包在切页后
+/// 才到时页面 Owner 已释放，写句柄是空操作，回到卡组页就看不到这次的结果（NEW-r11-hmui-02）。
 fn import_mine(tr: Tr, form: ImportForm) {
     let text = form.text.get_untracked();
     if text.trim().is_empty() || form.busy.get_untracked() {
@@ -817,18 +818,18 @@ fn import_mine(tr: Tr, form: ImportForm) {
         let res: Result<IpcResult, _> = bridge::cmd("import_deck", &TextArgs { text }).await;
         match res {
             Ok(r) if r.ok => {
-                form.msg.set(Some((true, tr.t("deck.import.ok")())));
+                show_import_msg(true, tr.t("deck.import.ok")());
                 // 成功文案与卡组库「使用」、剪贴板横幅同一个键（IR2-G-08）
                 toast(ToastKind::Ok, tr.t("decklib.used")());
                 form.text.set(String::new());
             }
             Ok(r) => {
                 let err = import_err_text(tr, r.error.as_deref());
-                form.msg.set(Some((false, err.clone())));
+                show_import_msg(false, err.clone());
                 toast(ToastKind::Err, err);
             }
             Err(_) => {
-                form.msg.set(Some((false, tr.t("deck.import.err")())));
+                show_import_msg(false, tr.t("deck.import.err")());
                 toast(ToastKind::Err, tr.t("deck.import.err")());
             }
         }
@@ -860,8 +861,8 @@ fn import_opp(tr: Tr, form: ImportForm) {
     });
 }
 
-/// 「清除手动卡组」（`#btn-clear-manual`）：确认后清；失败文案不再说「无法识别卡组码」（IR-E-15）。
-fn clear_mine(tr: Tr, form: ImportForm) {
+/// 「清除手动卡组」（`#btn-clear-manual`）：确认后清；失败文案不再说「无法识别卡组码」（IR-E-15），同样写页外底账。
+fn clear_mine(tr: Tr) {
     spawn_local(async move {
         if !confirm(clear_deck_spec(tr)).await {
             return;
@@ -870,7 +871,7 @@ fn clear_mine(tr: Tr, form: ImportForm) {
         match res {
             Ok(_) => toast(ToastKind::Ok, tr.t("toast.cleared")()),
             Err(_) => {
-                form.msg.set(Some((false, tr.t("deck.clear.err")())));
+                show_import_msg(false, tr.t("deck.clear.err")());
                 toast(ToastKind::Err, tr.t("deck.clear.err")());
             }
         }
@@ -1073,7 +1074,7 @@ pub fn DeckPage() -> impl IntoView {
                             id="btn-clear-manual"
                             class="btn"
                             disabled=move || !frame.with(DeckFrame::manual_deck)
-                            on:click=move |_| clear_mine(tr, mine)
+                            on:click=move |_| clear_mine(tr)
                         >
                             {icon("i-trash", "ic")}
                             <span data-i18n="btn.clearManual">{tr.t("btn.clearManual")}</span>
@@ -1537,5 +1538,32 @@ mod tests {
         );
         assert_eq!(import_err_text(tr, Some("badcode")), "deck.import.err");
         assert_eq!(import_err_text(tr, None), "deck.import.err");
+    }
+
+    /// NEW-r11-hmui-02：卡组页自己的导入回包在切页后才到——页面那份 arena 句柄已随页面 Owner 释放，写它是空操作；
+    /// 结果写页外底账（`import_mine` / `clear_mine` 改调 [`show_import_msg`]），回到卡组页新包的句柄照样读得到。
+    #[test]
+    fn import_result_arriving_after_leaving_the_page_reaches_the_ledger() {
+        IMPORT_MSG.with(|m| m.set(None));
+        let page = Owner::new();
+        let stale = page.with(|| RwSignal::from(IMPORT_MSG.with(Clone::clone)));
+        page.cleanup();
+        stale.set(Some((true, "旧写法".to_owned())));
+        assert_eq!(
+            IMPORT_MSG.with(|m| m.get_untracked()),
+            None,
+            "写已释放的页面句柄进不了底账（缺陷本身）"
+        );
+
+        show_import_msg(true, "导入成功".to_owned());
+        let back = Owner::new();
+        let again = back.with(|| RwSignal::from(IMPORT_MSG.with(Clone::clone)));
+        assert_eq!(
+            again.get_untracked(),
+            Some((true, "导入成功".to_owned())),
+            "回到卡组页看得到切页期间到的结果"
+        );
+        back.cleanup();
+        IMPORT_MSG.with(|m| m.set(None));
     }
 }

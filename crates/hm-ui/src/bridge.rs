@@ -31,7 +31,8 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 use hm_contract::ipc::{
-    decode_stream_message, IpcReply, StateStreamSubscribed, StreamKind, STATE_STREAM_FORMAT,
+    decode_stream_message, IpcReply, IpcResult, StateStreamSubscribed, StreamKind,
+    STATE_STREAM_FORMAT,
 };
 use js_sys::{Array, Function, Object, Promise, Reflect};
 use serde::de::DeserializeOwned;
@@ -192,8 +193,8 @@ fn invoke_with(cmd: &str, args: Option<&JsValue>) -> Result<Promise, BridgeError
 ///   无参命令传 `&()`（序列化为 `null` → 不带参数）；
 /// - `Resp`：回包类型（`hm_contract::ipc::*` / `hm_contract::types::*`）；命令返回 `()` 时写 `()`。
 ///
-/// 失败信封 `{ ok: false, error }` 不在这里拆：要区分就把 `Resp` 写成
-/// `hm_contract::ipc::IpcReply<T>`。
+/// 失败信封 `{ ok: false, error }` 不在这里拆：要区分就用 [`cmd_reply`]（回包 `hm_contract::ipc::IpcReply<T>`，
+/// 不经它的 `Deserialize` 深拷贝回包树）；把 `Resp` 直接写成 `IpcReply<T>` 也行，只是大回包多一份拷贝。
 ///
 /// 只是 [`call`] + [`decode_reply`] 的薄壳（r13 w3-size-r13）：发命令、等回包的异步状态机全窗口只有 [`call`] 一份，
 /// 每个 `<Req, Resp>` 只单态化请求序列化与回包解码两小段。
@@ -221,8 +222,46 @@ pub async fn call(name: &str, args: Value) -> Result<Value, BridgeError> {
 }
 
 /// [`call`] 的回包树 → 契约类型（`&Value` 后端，同 [`decode_text`]）；形状不符时按命令名上报，口径同 [`cmd`]。
+/// 回包是 `IpcReply<T>` 时用 [`decode_ipc_reply`]。
 pub fn decode_reply<T: DeserializeOwned>(name: &str, reply: &Value) -> Result<T, BridgeError> {
     T::deserialize(reply).map_err(|e| decode_failed(name, e.to_string()))
+}
+
+/// 类型化命令，回包是「数据或失败信封」：同 `cmd::<Req, IpcReply<T>>`，解码走 [`decode_ipc_reply`]（大回包少一份整树
+/// 深拷贝，NEW-r11-size-split-01）。
+pub async fn cmd_reply<Req, T>(name: &str, req: &Req) -> Result<IpcReply<T>, BridgeError>
+where
+    Req: Serialize + ?Sized,
+    T: DeserializeOwned,
+{
+    let args = serde_json::to_value(req).map_err(|e| BridgeError::Encode(e.to_string()))?;
+    let reply = call(name, args).await?;
+    decode_ipc_reply(name, &reply)
+}
+
+/// `IpcReply` 两个变体都不匹配时的报错（`hm_contract::ipc::IpcReply` 手写 `Deserialize` 的原文案，逐字相同）。
+const IPC_REPLY_MISMATCH: &str = "data did not match any variant of untagged enum IpcReply";
+
+/// [`call`] 的回包树 → `IpcReply<T>`：与 `hm_contract::ipc::IpcReply` 手写的 `Deserialize` 同序同义——先试数据形状 `T`，
+/// 再试失败信封 `IpcResult`，都不是时报 untagged 原文案（成败与报错文本逐例对拍，见单测）。区别只在路径：那份 impl
+/// 要对任意反序列化器通用，第一步先把输入整棵读成一份新的 `Value` 才能逐变体试；输入本来就是 [`call`] 给的树时，
+/// 这一步等于把整个回包深拷贝一遍（战绩分页 / 摘要 / 原型矩阵 / 卡组库这类大回包的内存峰值多一份，
+/// NEW-r11-size-split-01）。这里直接在同一棵树上试两次，不拷贝。
+pub fn decode_ipc_reply<T: DeserializeOwned>(
+    name: &str,
+    reply: &Value,
+) -> Result<IpcReply<T>, BridgeError> {
+    ipc_reply_from_tree(reply).map_err(|detail| decode_failed(name, detail.to_owned()))
+}
+
+/// [`decode_ipc_reply`] 的纯函数部分（不上报，原生可测）。
+fn ipc_reply_from_tree<T: DeserializeOwned>(reply: &Value) -> Result<IpcReply<T>, &'static str> {
+    if let Ok(data) = T::deserialize(reply) {
+        return Ok(IpcReply::Data(data));
+    }
+    <IpcResult as serde::Deserialize>::deserialize(reply)
+        .map(IpcReply::Failed)
+        .map_err(|_| IPC_REPLY_MISMATCH)
 }
 
 /// 回包解码失败：上报（[`report_decode`]）并给出 `Decode` 错误。
@@ -939,5 +978,51 @@ mod tests {
             decode_text::<StateStreamSubscribed>("[1]"),
             Err(BridgeError::Decode(_))
         ));
+    }
+
+    /// NEW-r11-size-split-01：[`decode_ipc_reply`] 不经 `IpcReply` 的手写 `Deserialize`（那一路先把回包树深拷贝一份），
+    /// 成败、变体、报错文本与它逐例相同（输入形状同 hm-contract `ipc_reply_deserialize_matches_derived_untagged`）。
+    #[test]
+    fn ipc_reply_from_tree_matches_the_contract_impl() {
+        fn same<T>(input: &str)
+        where
+            T: DeserializeOwned + PartialEq + fmt::Debug,
+        {
+            use serde::Deserialize;
+
+            let tree: Value = serde_json::from_str(input).expect("合法 JSON");
+            let ours = ipc_reply_from_tree::<T>(&tree).map_err(str::to_owned);
+            let theirs = IpcReply::<T>::deserialize(&tree).map_err(|e| e.to_string());
+            assert_eq!(ours, theirs, "{input} as {}", std::any::type_name::<T>());
+        }
+        for input in [
+            r#"{"ok":true,"format":1}"#,
+            r#"{"ok":false,"error":"forbidden"}"#,
+            r#"{"ok":true,"error":null}"#,
+            r#"{"ok":false}"#,
+            r#"{"error":"x"}"#,
+            "{}",
+            "null",
+            "[]",
+            "[1,2]",
+            "42",
+            "1.5",
+            r#""text""#,
+            "true",
+        ] {
+            same::<StateStreamSubscribed>(input);
+            same::<()>(input);
+            same::<Option<String>>(input);
+            same::<Vec<i64>>(input);
+            same::<bool>(input);
+            same::<Value>(input);
+        }
+        let tree: Value =
+            serde_json::from_str(r#"{"ok":false,"error":"forbidden"}"#).expect("JSON");
+        assert_eq!(
+            ipc_reply_from_tree::<StateStreamSubscribed>(&tree),
+            Ok(IpcReply::failed("forbidden")),
+            "失败信封落 Failed"
+        );
     }
 }

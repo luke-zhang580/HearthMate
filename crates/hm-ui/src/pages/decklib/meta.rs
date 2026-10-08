@@ -49,7 +49,7 @@ async fn load_meta(ctx: AppCtx) {
             format: format.as_str(),
         },
     };
-    let res: Result<IpcReply<MetaDecksReply>, _> = bridge::cmd("get_meta_decks", &args).await;
+    let res: Result<IpcReply<MetaDecksReply>, _> = bridge::cmd_reply("get_meta_decks", &args).await;
     if let Err(err) = &res {
         bridge::report_error("get-meta-decks", err);
     }

@@ -263,7 +263,8 @@ async fn reload(tr: Tr, force: bool) {
     if analysis_cache::with_cache_mut(|c| c.stats.clear_failures()) {
         analysis_cache::touch(Part::Stats);
     }
-    let res: Result<IpcReply<Vec<SavedDeck>>, _> = bridge::cmd("deck_lib_list", &NoArgs {}).await;
+    let res: Result<IpcReply<Vec<SavedDeck>>, _> =
+        bridge::cmd_reply("deck_lib_list", &NoArgs {}).await;
     // 越权 / 存储不可用的失败信封与 IPC 拒绝同按「加载失败」；IPC 本身失败另落主进程日志（w-d2）
     let list = match res {
         Ok(IpcReply::Data(list)) => Some(list),
