@@ -85,6 +85,10 @@ pub struct CardRowData {
     pub tip_title: Option<String>,
     /// 行级键值 tip（`data-tip-kv` JSON + 原生 `title` 降级文案）
     pub tip_kv: Vec<(String, String)>,
+    /// 行级单句提示（TS `setTip(row, text)` 的原生 `title` 半边）：没有键值表时作行根 `title`（行根的 `title` 归本组件
+    /// 管，调用方透传的会被抹掉）；`data-tip` 半边仍由调用方透传。只有悬浮层的三种行用（卡组联动行、对手推测行、
+    /// 对手衍生行），主窗页面恒缺省
+    pub tip: Option<String>,
 }
 
 /// 两窗 / 各页的差异（TS `CardRowStyle` + 调用方事后 `classList.add` 的规范类）。
@@ -275,6 +279,11 @@ struct RowTip {
     native: Option<String>,
 }
 
+/// 行根原生 `title`：键值表的降级说明优先，没有键值表时用行级单句提示（空串不算）。
+fn native_title(kv_native: Option<String>, tip: Option<&str>) -> Option<String> {
+    kv_native.or_else(|| non_empty(tip).map(str::to_owned))
+}
+
 fn row_tip(kv: &[(String, String)], title: Option<&str>) -> RowTip {
     if kv.is_empty() {
         return RowTip::default();
@@ -349,6 +358,7 @@ pub fn CardRow(
         title: tip_title,
         native,
     } = row_tip(&d.tip_kv, d.tip_title.as_deref());
+    let native = native_title(native, d.tip.as_deref());
     // 行根的原生 title（键值表的降级说明）经 tip 委托写：hover 中被摘掉 title 的锚点只改暂存值——行数据在悬停期间
     // 变了也不会让系统气泡与自绘 tip 同时出现，移开时也不会用旧值覆盖新值（NEW-hmui-b1-15）。原位重建时值没变就不写
     // （setAttribute 写同值也记一条 attributes 变更）。
@@ -524,6 +534,22 @@ mod tests {
     fn mark_icon_class_only_quality_is_tinted() {
         assert_eq!(mark_icon_class(None), "ic");
         assert_eq!(mark_icon_class(Some(3)), "ic q q-3");
+    }
+
+    /// w4-parity-audit-b #30：行级单句提示（TS `setTip(row, …)` = `data-tip` + 原生 `title`）在没有键值表时作行根
+    /// `title`；有键值表时仍是键值表的降级说明；空串不挂。
+    #[test]
+    fn native_title_falls_back_to_the_row_tip() {
+        assert_eq!(
+            native_title(None, Some("卡组联动")).as_deref(),
+            Some("卡组联动")
+        );
+        assert_eq!(
+            native_title(Some("来源 抽到".to_owned()), Some("卡组联动")).as_deref(),
+            Some("来源 抽到")
+        );
+        assert_eq!(native_title(None, Some("")), None);
+        assert_eq!(native_title(None, None), None);
     }
 
     #[test]

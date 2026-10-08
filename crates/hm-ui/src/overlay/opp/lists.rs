@@ -11,8 +11,8 @@ use leptos::prelude::*;
 
 use super::super::ctx::use_overlay;
 use super::{
-    card_id_opt, cost_i32, indexed_rows, order, overlay_card_row, possible_attrs, premium_u8,
-    row_style, times, ui, RowExtra,
+    card_id_opt, cost_i32, keyed_rows, order, overlay_card_row, possible_attrs, premium_u8,
+    row_keys, row_style, times, ui, RowExtra, RowKey,
 };
 use crate::components::card_row::{CardRowData, RowMark};
 use crate::i18n::Tr;
@@ -26,11 +26,13 @@ use crate::pages::tip_kv_attrs;
 pub(super) fn KnownSection() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let len = Memo::new(move |_| {
-        ctx.frame
-            .opp
-            .with(|o| o.as_ref().map_or(0, |o| o.deck_known.len()))
+    let keys = Memo::new(move |_| {
+        ctx.frame.opp.with(|o| {
+            let known = o.as_ref().map_or(&[][..], |o| o.deck_known.as_slice());
+            row_keys(known.iter().map(|c| c.card_id.as_str()))
+        })
     });
+    let len = Memo::new(move |_| keys.with(Vec::len));
     let has = Memo::new(move |_| len.get() > 0);
     let count = move || times(i64::try_from(len.get()).unwrap_or(i64::MAX));
     let pick = move |i: usize| {
@@ -45,7 +47,7 @@ pub(super) fn KnownSection() -> impl IntoView {
                     <span class="sep-label">{tr.t("overlay.oppDeckKnown")}</span>
                     <span class="sep-count">{count}</span>
                 </div>
-                {indexed_rows(tr, len, pick, known_row_view)}
+                {keyed_rows(tr, keys, pick, known_row_view)}
             }
         })
     }
@@ -187,12 +189,14 @@ fn package_block(tr: Tr, h: &ArenaPackageHintVM) -> impl IntoView {
 pub(super) fn PlayedSection() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let len = Memo::new(move |_| {
-        ctx.frame
-            .opp
-            .with(|o| o.as_ref().map_or(0, |o| o.played.len()))
+    // 行键 = cardId（宿主按费用 / 卡名排序，新打出的牌插在中间：只插那一行，其余行节点不动）
+    let keys: Memo<Vec<RowKey>> = Memo::new(move |_| {
+        ctx.frame.opp.with(|o| {
+            let played = o.as_ref().map_or(&[][..], |o| o.played.as_slice());
+            row_keys(played.iter().map(|c| c.card_id.as_str()))
+        })
     });
-    let has = Memo::new(move |_| len.get() > 0);
+    let has = Memo::new(move |_| keys.with(|k| !k.is_empty()));
     let pick = move |i: usize| ctx.frame.opp.with(|o| o.as_ref()?.played.get(i).cloned());
     let placeholder = move || format!("{} —", tr.get("overlay.played"));
     move || {
@@ -201,7 +205,7 @@ pub(super) fn PlayedSection() -> impl IntoView {
                 <div class="sep primary" style:order={order::PLAYED}>
                     {tr.t("overlay.played")}
                 </div>
-                {indexed_rows(tr, len, pick, played_row_view)}
+                {keyed_rows(tr, keys, pick, played_row_view)}
             }
             .into_any()
         } else {
@@ -243,12 +247,13 @@ fn played_row_view(_tr: Tr, c: &OppCardVM) -> impl IntoView {
 pub(super) fn SummonedSection() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let len = Memo::new(move |_| {
-        ctx.frame
-            .opp
-            .with(|o| o.as_ref().map_or(0, |o| o.summoned.len()))
+    let keys: Memo<Vec<RowKey>> = Memo::new(move |_| {
+        ctx.frame.opp.with(|o| {
+            let summoned = o.as_ref().map_or(&[][..], |o| o.summoned.as_slice());
+            row_keys(summoned.iter().map(|c| c.card_id.as_str()))
+        })
     });
-    let has = Memo::new(move |_| len.get() > 0);
+    let has = Memo::new(move |_| keys.with(|k| !k.is_empty()));
     let pick = move |i: usize| ctx.frame.opp.with(|o| o.as_ref()?.summoned.get(i).cloned());
     move || {
         has.get().then(|| {
@@ -256,7 +261,7 @@ pub(super) fn SummonedSection() -> impl IntoView {
                 <div class="sep" style:order={order::SUMMONED}>
                     {tr.t("overlay.oppSummoned")}
                 </div>
-                {indexed_rows(tr, len, pick, summoned_row_view)}
+                {keyed_rows(tr, keys, pick, summoned_row_view)}
             }
         })
     }
@@ -303,6 +308,7 @@ pub(super) fn summoned_row(tr: Tr, c: &OppSummonedVM) -> SummonedRow {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
+    let tip = (!tip.is_empty()).then_some(tip);
     SummonedRow {
         data: CardRowData {
             cost: cost_i32(c.cost),
@@ -318,10 +324,12 @@ pub(super) fn summoned_row(tr: Tr, c: &OppSummonedVM) -> SummonedRow {
             } else {
                 Vec::new()
             },
+            // 行级单句提示的原生 `title` 半边（#30；`data-tip` 半边经 RowExtra 透传）
+            tip: tip.clone(),
             ..CardRowData::default()
         },
         gift,
-        tip: (!tip.is_empty()).then_some(tip),
+        tip,
     }
 }
 
@@ -498,6 +506,10 @@ mod tests {
         assert_eq!(row.data.marks[0].id, "i-gift");
         assert_eq!(row.data.marks[0].label, None);
         assert_eq!(row.tip.as_deref(), Some("由 兽群呼唤 生成"));
+        assert_eq!(
+            row.data.tip, row.tip,
+            "原生 title 同 data-tip（TS setTip，#30）"
+        );
 
         let bare = OppSummonedVM {
             card_id: "S2".to_owned(),
@@ -508,5 +520,6 @@ mod tests {
         let row = summoned_row(tr, &bare);
         assert_eq!(row.data.right, "×3");
         assert_eq!(row.tip, None);
+        assert_eq!(row.data.tip, None);
     }
 }

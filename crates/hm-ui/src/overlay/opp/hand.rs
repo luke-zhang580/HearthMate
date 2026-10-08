@@ -13,7 +13,7 @@ use hm_contract::types::OppHandCardVM;
 use leptos::prelude::*;
 
 use super::super::ctx::use_overlay;
-use super::{indexed_rows, order, possible_attrs, ui};
+use super::{index_keys, keyed_rows, order, possible_attrs, ui};
 use crate::components::card_art_tile_css;
 use crate::i18n::Tr;
 use crate::pages::tip_kv_attrs;
@@ -32,6 +32,8 @@ pub(super) fn HandSection() -> impl IntoView {
             .with(|o| o.as_ref().map_or(0, |o| o.hand.len()))
     });
     let has = Memo::new(move |_| len.get() > 0);
+    // 行键：手牌没有稳定身份，按下标（对手抽一张 = 末尾加一行；打出一张 = 卸末行、其后各行按值原位改）
+    let keys = Memo::new(move |_| index_keys(len.get()));
     // 「已知 M / N」：逐张列表漏了牌才有（IR2-F-19）；「调度换 N 张」：真换过才有
     let count = Memo::new(move |_| {
         ctx.frame
@@ -73,7 +75,7 @@ pub(super) fn HandSection() -> impl IntoView {
                     {count_view}
                     {mulligan_view}
                 </div>
-                {indexed_rows(tr, len, pick, hand_row_view)}
+                {keyed_rows(tr, keys, pick, hand_row_view)}
             }
         })
     }

@@ -7,6 +7,8 @@
 use hm_contract::deck_panel::SessionPillVM;
 use leptos::prelude::*;
 
+use super::super::ctx::PanelName;
+use super::super::layout::request_refit;
 use super::turn::t_label;
 use super::{follow, DeckEnv};
 use crate::i18n::Tr;
@@ -70,6 +72,20 @@ pub(super) fn DeckFooter(env: DeckEnv) -> impl IntoView {
                     .map(|t| ui_text::render(tr, t, lang))
             })
         })
+    });
+
+    // 胶囊出没（「今日」首次出现、局中切换 showTimer、有无主列表）改变底栏高度、即正文可用高度：排一次正文 zoom
+    // 适配（w4-parity-audit-b #58；不改 `DeckShape`，面板的结构 Effect 管不到）
+    let pills = Memo::new(move |_| {
+        (
+            deck.with(Option::is_some),
+            today.with(Option::is_some),
+            think.with(Option::is_some),
+        )
+    });
+    Effect::new(move |_| {
+        pills.track();
+        request_refit(PanelName::Deck);
     });
 
     let deck_pill = move || {
@@ -138,6 +154,27 @@ mod tests {
             .collect();
         tr.set(I18n::new("zh-CN".to_owned(), dict));
         tr
+    }
+
+    /// 源码锁（#58）：三枚胶囊的有无变了就排一次卡组面板正文 zoom 适配。
+    #[test]
+    fn footer_pills_request_refit() {
+        let src = include_str!("footer.rs");
+        let body = src.split("fn DeckFooter(").nth(1).unwrap_or_default();
+        let effect = body
+            .split("Effect::new(")
+            .nth(1)
+            .and_then(|e| e.split("});").next())
+            .unwrap_or_default();
+        assert!(effect.contains("pills.track()"));
+        assert!(effect.contains("request_refit(PanelName::Deck)"));
+        for pill in [
+            "deck.with(Option::is_some)",
+            "today.with(Option::is_some)",
+            "think.with(Option::is_some)",
+        ] {
+            assert!(body.contains(pill), "{pill}");
+        }
     }
 
     /// overlayTodayBgSplitDom / overlaySessionRecapDom 的渲染半边：面文案、键值表的键去占位与句尾 ×。

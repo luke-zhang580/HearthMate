@@ -14,8 +14,8 @@
 //! # 更新粒度（台账批 4 ⚑：帧应用 p95 ≤ 2 ms、每帧 DOM 变更数 ≤ TS）
 //!
 //! TS 的结构 / 数值两级指纹 + `patchDeckPanelValues` 在细粒度信号下改写成：
-//! - **结构 Memo**（[`DeckShape`]：主列表可见行的下标、手牌张数、已知牌段长度、备牌组、衍生 / 未知）——只有它变了才
-//!   重建对应列表（同 TS 整建）；
+//! - **结构 Memo**（[`DeckShape`]：主列表可见行的下标、手牌张数、已知牌段长度、备牌组、衍生 / 未知）——它变了对应列表
+//!   按键增删（带键 `<For>`：只增删 / 挪动变了的那几行，不整段新建 + 卸旧，w4-parity-audit-b §8 R1）；
 //! - **行级 Memo**（每行一份 `CardRowData`，内容不变不通知）——结构没变时只有数据变了的那几行原位重建，tachys 按值比较，
 //!   只改真正变了的文本 / 属性（TS 的原位 patch 每帧对每行都写 `textContent`）。
 //!
@@ -38,14 +38,17 @@ pub(crate) mod sections;
 mod turn;
 mod waiting;
 
+use std::collections::HashMap;
+
 use hm_contract::deck_panel::PanelAlertVM;
 use hm_contract::ipc::CounterSide;
+use hm_contract::overlay::{overlay_fold_family, OverlayFoldKey};
 use hm_contract::types::{DeckVM, StatusTone};
 use leptos::prelude::*;
 
 use super::badges::CounterBadges;
 use super::ctx::{panel_root_class, panel_visible, use_overlay, OverlayCtx, PanelName};
-use super::hud::Side;
+use super::hud::{install_grave_reset, Side};
 use super::layout::{bind_panel, request_refit};
 use super::tools::PanelToolPops;
 use crate::ui_text;
@@ -151,6 +154,30 @@ pub(super) fn deck_shape(deck: Option<&DeckVM>, expert: bool) -> DeckShape {
     }
 }
 
+/// 卡组面板正文用到的折叠族（我方手牌、备牌组、奥秘退路、我方持续物 / 入场序）。
+const DECK_FOLD_FAMILIES: [OverlayFoldKey; 5] = [
+    OverlayFoldKey::MyHand,
+    OverlayFoldKey::Spare,
+    OverlayFoldKey::Secrets,
+    OverlayFoldKey::FxMine,
+    OverlayFoldKey::PoMine,
+];
+
+/// 折叠表里卡组面板用到的那几项（按键排好序；Memo 的值）：对手面板的 `fxOpp` / `poOpp` 翻转不让卡组面板重量正文
+/// zoom（w4-parity-audit-b §8 R8：此前订阅整张折叠表）。
+fn deck_folds(folds: &HashMap<String, bool>) -> Vec<(String, bool)> {
+    let mut mine: Vec<(String, bool)> = folds
+        .iter()
+        .filter(|(k, _)| {
+            let family = overlay_fold_family(k);
+            DECK_FOLD_FAMILIES.iter().any(|f| f.as_str() == family)
+        })
+        .map(|(k, v)| (k.clone(), *v))
+        .collect();
+    mine.sort();
+    mine
+}
+
 /// 卡组面板（`#deck-panel` 整块）。根节点交 w4-frame 的 `bind_panel` 管 `style`；显隐 / 淡入 / 拖拽态类走壳的
 /// `panel_root_class`。`solo` = 本窗口是卡组面板的独立窗。
 #[component]
@@ -159,6 +186,8 @@ pub(crate) fn DeckPanel(solo: bool) -> impl IntoView {
     let tr = ctx.tr;
     let root = NodeRef::<leptos::html::Div>::new();
     bind_panel(PanelName::Deck, root, true);
+    // 新一局两侧墓地回到展开：卡组面板在每个窗口里恰好常驻一份，复位挂这里（墓地区块可能跨局未挂，#103）
+    install_grave_reset();
 
     // 本窗口里卡组面板跟不跟帧：宿主结论（全屏层 `overlay.panels.deck`、独立卡组窗恒显、别的独立窗恒隐），不叠热键收起
     // （TS 热键收起是渲染之后再藏，`renderDeckPanel` 照跑）
@@ -192,11 +221,12 @@ pub(crate) fn DeckPanel(solo: bool) -> impl IntoView {
     });
     let header = header_memo(env);
 
-    // 结构变了（行集合 / 区块出没 / 折叠翻转）排一次正文 zoom 适配（TS 整建后 `enqueueZoom(deckPanel, dirty)`）
+    // 结构变了（行集合 / 区块出没 / 本面板的折叠翻转）排一次正文 zoom 适配（TS 整建后 `enqueueZoom(deckPanel, dirty)`）
+    let folds = Memo::new(move |_| ctx.ui.folds.with(deck_folds));
     Effect::new(move |_| {
         shape.track();
         alerts.track();
-        ctx.ui.folds.track();
+        folds.track();
         request_refit(PanelName::Deck);
     });
 
@@ -463,6 +493,38 @@ mod tests {
         assert_eq!(gone.more, "");
         assert_eq!(gone.icon, Some("i-err-f"));
         assert_eq!(gone.tip, shown.tip);
+    }
+
+    /// §8 R8：refit 只跟卡组面板用到的折叠键（含备牌组的动态键 `spare:<id>`），对手面板的键不算；结果按键排序（Memo
+    /// 比较与 HashMap 遍历序无关）。
+    #[test]
+    fn deck_folds_keep_only_this_panels_keys() {
+        let folds: HashMap<String, bool> = [
+            ("fxOpp", true),
+            ("poOpp", false),
+            ("myHand", true),
+            ("spare:ETC_080", false),
+            ("secrets", true),
+            ("poMine", false),
+            ("fxMine", true),
+            ("spareX", true),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+        let mine = deck_folds(&folds);
+        let got: Vec<(&str, bool)> = mine.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        assert_eq!(
+            got,
+            [
+                ("fxMine", true),
+                ("myHand", true),
+                ("poMine", false),
+                ("secrets", true),
+                ("spare:ETC_080", false),
+            ]
+        );
+        assert!(deck_folds(&HashMap::new()).is_empty());
     }
 
     #[test]

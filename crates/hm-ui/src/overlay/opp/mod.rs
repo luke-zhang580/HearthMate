@@ -17,17 +17,17 @@
 //!
 //! # 更新粒度（§5.5）
 //!
-//! TS 靠「结构指纹 + 数值指纹 + `patchOppPanelValues`」三件套避免整面板重建。这里每个列表都是「结构 Memo（行数）+
-//! 行级 Memo（按下标取本行 VM）」（[`indexed_rows`]）：对手抽一张牌只改手牌分区的计数胶囊，打出一张牌只改那一行的
-//! `×n`；行内容变了由 tachys 按值比对原位改写，行节点不换。面板不在屏上（全屏层 `overlay.panels.opp` 关、或本窗口是
+//! TS 靠「结构指纹 + 数值指纹 + `patchOppPanelValues`」三件套避免整面板重建。这里每个列表都是「带键 `<For>`（行键
+//! 序列）+ 行级 Memo（按行键取本行 VM）」（[`keyed_rows`]）：对手抽一张牌只在手牌分区末尾加一行、打出一张牌只卸那一行
+//! （或只改那一行的 `×n`），其余行节点不换；行内容变了由 tachys 按值比对原位改写。面板不在屏上（全屏层 `overlay.panels.opp` 关、或本窗口是
 //! 别的面板的独立窗）时正文整块不挂，宿主帧不会在隐藏面板里空转（TS 同样在这些分支早退）。
 //!
 //! # 与 TS 的差异
 //!
 //! - 副标题 chip 的溢出删减挪到 `requestAnimationFrame` 里量（面板落位 / 宽度由 w4-frame 在同一帧写好之后）；
 //! - 卡图背景同步写入（TS 列表构建期挂 IntersectionObserver 懒加载；与 `CardRow` 同一处差异）；
-//! - 推测行 / 衍生行的行级单句提示只写 `data-tip`：`CardRow` 的原生 `title` 由组件自己按键值表管理，透传的 `title`
-//!   会被它抹掉（`CardRow` 缺「行级单句提示」通道，报告「缺口」一节）。
+//! - 推测行 / 衍生行的行级单句提示（TS `setTip(row, …)`）拆两半：`data-tip` 经行根透传，原生 `title` 走
+//!   `CardRowData.tip`（`CardRow` 的行根 `title` 归组件管，透传的会被抹掉；w4-parity-audit-b #30）。
 
 mod guess;
 mod hand;
@@ -38,8 +38,8 @@ use std::borrow::Cow;
 
 use hm_contract::deck_panel::PanelAlertVM;
 use hm_contract::ipc::CounterSide;
-use hm_contract::opp_panel::OppPanelSectionsVM;
-use hm_contract::types::{OppVM, PossibleCardVM, StatusTone, UiText};
+use hm_contract::opp_panel::{OppPanelSectionsVM, OppPanelVM};
+use hm_contract::types::{OppVM, PossibleCardVM, UiText};
 use leptos::prelude::*;
 
 use self::guess::GuessSection;
@@ -81,13 +81,6 @@ mod order {
     pub(super) const GRAVE: &str = "8";
 }
 
-/// 「整局视图可能不可信」三条告警的文案键（宿主 `hm_core::deck_panel::IngestAlertFlags::alerts` 的出处）。
-const INGEST_ALERT_KEYS: [&str; 3] = [
-    "overlay.localUnresolved",
-    "overlay.pendingOverflow",
-    "overlay.logIngest",
-];
-
 /// 对手面板（整块 `#opp-panel`）。`solo` = 本窗口是独立对手窗（`?panel=opp`）。
 ///
 /// 根节点的 `style` 归 w4-frame（[`bind_panel`]），本组件不写；显隐类经 [`panel_root_class`]（全屏层看
@@ -122,18 +115,12 @@ pub(crate) fn OppPanel(solo: bool) -> impl IntoView {
         if !live.get() {
             return Vec::new();
         }
-        let unreliable = ctx.frame.opp.with(|o| {
-            o.as_ref()
-                .is_some_and(|o| guess::unreliable_alert(section_on(ctx, |s| s.guess), o))
-        });
         // 卡组面板看不见时接手整局告警：独立对手窗（IR-F-07）/ 全屏层卡组面板被热键收起（IR-F-07-r1）
         let ingest = solo || (ctx.solo.is_none() && ctx.ui.panel_hidden_by_hotkey(PanelName::Deck));
-        ctx.frame.deck_panel.with(|d| {
-            opp_alerts(
-                unreliable,
-                ingest,
-                d.as_ref().map_or(&[][..], |d| d.alerts.as_slice()),
-            )
+        ctx.frame.opp_panel.with(|p| {
+            p.as_ref()
+                .map(|p| opp_alerts(p, ingest))
+                .unwrap_or_default()
         })
     });
     // 内容高度变了（区块增删 / 行数变 / 告警行出没）：排一次正文 zoom 适配（TS 整建后 `fitBodyZoom`）
@@ -250,36 +237,19 @@ fn section_on(ctx: OverlayCtx, pick: impl FnOnce(&OppPanelSectionsVM) -> bool) -
         .with(|p| p.as_ref().is_some_and(|p| pick(&p.sections)))
 }
 
-/// 对手面板告警行（TS `buildOppBody` 末尾的 `alerts`，交给 `renderAlertLine` 排序上行）。
+/// 对手面板告警行（TS `buildOppBody` 末尾的 `alerts`，交给 `renderAlertLine`）：宿主给好的两段直接拼，不再排序。
 ///
-/// - `ingest`：卡组面板此刻看不见（独立对手窗 / 全屏层卡组面板被热键收起）时接手三条整局告警。宿主只在卡组面板告警行
-///   （`DeckPanelVM.alerts`）里给出这三条，这里按文案键从中挑出（已按紧要程度排好，同档保持出处顺序）；
-/// - `unreliable`：导入了对手卡组、推算不可靠（[`guess::unreliable_alert`]）时一条 `unknown`——紧要程度最低，接在最后
-///   即是 `ALERT_RANK` 排序后的位置。
-///
-/// 宿主 `OppPanelVM` 尚无告警字段（报告「缺字段」），这里是过渡读法：只挑选、不判定。
-fn opp_alerts(unreliable: bool, ingest: bool, deck_alerts: &[PanelAlertVM]) -> Vec<PanelAlertVM> {
-    let mut out: Vec<PanelAlertVM> = if ingest {
-        deck_alerts
-            .iter()
-            .filter(|a| {
-                a.text
-                    .key
-                    .as_deref()
-                    .is_some_and(|k| INGEST_ALERT_KEYS.contains(&k))
-            })
-            .cloned()
-            .collect()
-    } else {
-        Vec::new()
-    };
-    if unreliable {
-        out.push(PanelAlertVM {
-            tone: StatusTone::Unknown,
-            text: UiText::key("overlay.oppDeckGuessUnreliable"),
-        });
-    }
-    out
+/// - `ingest`：卡组面板此刻看不见（独立对手窗 / 全屏层卡组面板被热键收起）时先接宿主 `OppPanelVM.ingestAlerts`
+///   （「整局视图可能不可信」三条，只有 err / warn，已按紧要程度排好）；「接不接」是窗口里的会话状态，归渲染层；
+/// - 再接本面板的 `OppPanelVM.alerts`（只有「推算不可靠」一条 unknown，紧要程度最低）——拼接即是告警行的全序。
+fn opp_alerts(p: &OppPanelVM, ingest: bool) -> Vec<PanelAlertVM> {
+    p.ingest_alerts
+        .iter()
+        .flatten()
+        .filter(|_| ingest)
+        .chain(p.alerts.iter().flatten())
+        .cloned()
+        .collect()
 }
 
 /// 正文的形状（只用于「内容高度变了 → 请求 zoom 适配」）：区块有无、各列表行数、告警行有无。
@@ -322,11 +292,34 @@ impl BodyShape {
 
 /* ───────────────────────── 面板内共用小件 ───────────────────────── */
 
-/// 列表的两级更新（§4.5）：`len` 变了才增删行；每行一个行级 Memo（按下标取本行数据），内容变了只原位重建那一行
-/// （tachys 按值比对，只写变了的文本 / 属性）。行视图一律 `.into_any()`（W-0）。
-fn indexed_rows<T, V>(
+/// 列表的行键：行身份（卡牌 id；没有身份的列表用空串）+ 同身份的第几个——同一 id 重复出现也唯一（`<For>` 的键必须
+/// 唯一）。没有身份的列表（对手手牌）即按下标。
+pub(super) type RowKey = (String, usize);
+
+/// 按显示顺序由各行身份算行键（O(n²)，n 是一段列表的行数，几十以内）。
+pub(super) fn row_keys<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<RowKey> {
+    let ids: Vec<&str> = ids.into_iter().collect();
+    ids.iter()
+        .enumerate()
+        .map(|(i, id)| {
+            let nth = ids[..i].iter().filter(|prev| *prev == id).count();
+            ((*id).to_owned(), nth)
+        })
+        .collect()
+}
+
+/// 没有行身份的列表（对手手牌）：键即下标。
+pub(super) fn index_keys(len: usize) -> Vec<RowKey> {
+    row_keys(std::iter::repeat_n("", len))
+}
+
+/// 列表的两级更新（§4.5 + w4-parity-audit-b §8 R1）：带键 `<For>`——键序列变了只增删 / 挪动变化的那几行（对手抽一张 =
+/// 末尾加一行、打出一张 = 卸那一行），不整段新建 + 卸旧；每行一个行级 Memo（按行键找到本帧下标、`pick` 取本行数据），
+/// 内容变了只原位重建那一行（tachys 按值比对，只写变了的文本 / 属性）。行闭包订阅字典：`CardRow` 体内的品质卡名提示与
+/// 标记说明随换语言换新（#84；组件体本身不跟踪信号）。行视图一律 `.into_any()`（W-0）。
+fn keyed_rows<T, V>(
     tr: Tr,
-    len: Memo<usize>,
+    keys: Memo<Vec<RowKey>>,
     pick: impl Fn(usize) -> Option<T> + Copy + Send + Sync + 'static,
     row: fn(Tr, &T) -> V,
 ) -> impl IntoView
@@ -334,13 +327,22 @@ where
     T: Clone + PartialEq + Send + Sync + 'static,
     V: IntoView + 'static,
 {
-    move || {
-        (0..len.get())
-            .map(|i| {
-                let data = Memo::new(move |_| pick(i));
-                (move || data.with(|d| d.as_ref().map(|d| row(tr, d)))).into_any()
-            })
-            .collect_view()
+    view! {
+        <For
+            each={move || keys.get()}
+            key={|k: &RowKey| k.clone()}
+            children={move |k: RowKey| {
+                let data = Memo::new(move |_| {
+                    let ix = keys.with(|ks| ks.iter().position(|x| *x == k))?;
+                    pick(ix)
+                });
+                (move || {
+                    let _dict = tr.tracked();
+                    data.with(|d| d.as_ref().map(|d| row(tr, d)))
+                })
+                    .into_any()
+            }}
+        />
     }
 }
 
@@ -423,6 +425,8 @@ mod test_util {
 
 #[cfg(test)]
 mod tests {
+    use hm_contract::types::StatusTone;
+
     use super::*;
 
     fn alert(tone: StatusTone, key: &str) -> PanelAlertVM {
@@ -439,18 +443,28 @@ mod tests {
             .collect()
     }
 
-    /// overlayR5Dom「IR-F-07-r1」/ overlaySoloEntryDom「IR-F-07」：卡组面板看不见时三条整局告警转到对手面板，
-    /// 卡组面板自己的告警（截断 / 模型污染 / 不支持模式）不跟过来；看得见时不重复。
+    /// 宿主 `opp_panel_vm` 的两段告警：整局三条（已排好，err > warn）+ 「推算不可靠」。
+    fn panel(ingest: bool, unreliable: bool) -> OppPanelVM {
+        OppPanelVM {
+            ingest_alerts: ingest.then(|| {
+                vec![
+                    alert(StatusTone::Err, "overlay.localUnresolved"),
+                    alert(StatusTone::Err, "overlay.logIngest"),
+                    alert(StatusTone::Warn, "overlay.pendingOverflow"),
+                ]
+            }),
+            alerts: unreliable
+                .then(|| vec![alert(StatusTone::Unknown, "overlay.oppDeckGuessUnreliable")]),
+            ..OppPanelVM::default()
+        }
+    }
+
+    /// overlayR5Dom「IR-F-07-r1」/ overlaySoloEntryDom「IR-F-07」：卡组面板看不见时宿主 `ingestAlerts` 三条转到对手面板
+    /// （顺序沿用宿主排好的，最紧要的 err 上行）；看得见时不重复。
     #[test]
     fn ingest_alerts_follow_deck_panel_visibility() {
-        let deck = vec![
-            alert(StatusTone::Err, "overlay.localUnresolved"),
-            alert(StatusTone::Err, "overlay.logIngest"),
-            alert(StatusTone::Warn, "overlay.pendingOverflow"),
-            alert(StatusTone::Unknown, "overlay.playTimelineTruncated"),
-            alert(StatusTone::Unknown, "overlay.deckModelTainted"),
-        ];
-        let moved = opp_alerts(false, true, &deck);
+        let p = panel(true, false);
+        let moved = opp_alerts(&p, true);
         assert_eq!(
             keys(&moved),
             [
@@ -459,24 +473,90 @@ mod tests {
                 "overlay.pendingOverflow"
             ]
         );
-        // 最紧要的 err 上行、其余两条进「+2」（顺序沿用宿主排好的）
         assert_eq!(moved[0].tone, StatusTone::Err);
-        assert!(opp_alerts(false, false, &deck).is_empty());
-        assert!(opp_alerts(false, true, &[]).is_empty());
+        assert!(opp_alerts(&p, false).is_empty());
+        assert!(opp_alerts(&OppPanelVM::default(), true).is_empty());
     }
 
-    /// TS `buildOppBody`：导入了对手卡组且推算不可靠时一条 `unknown`，排在整局告警之后（`ALERT_RANK` 最低）。
+    /// TS `buildOppBody`：「推算不可靠」（宿主 `OppPanelVM.alerts`）接在整局告警之后（`ALERT_RANK` 最低）；不接整局
+    /// 告警时只剩它。
     #[test]
     fn unreliable_guess_alert_goes_last() {
-        let deck = vec![alert(StatusTone::Warn, "overlay.pendingOverflow")];
-        let both = opp_alerts(true, true, &deck);
+        let both = opp_alerts(&panel(true, true), true);
         assert_eq!(
             keys(&both),
-            ["overlay.pendingOverflow", "overlay.oppDeckGuessUnreliable"]
+            [
+                "overlay.localUnresolved",
+                "overlay.logIngest",
+                "overlay.pendingOverflow",
+                "overlay.oppDeckGuessUnreliable"
+            ]
         );
-        assert_eq!(both[1].tone, StatusTone::Unknown);
-        let only = opp_alerts(true, false, &deck);
+        assert_eq!(both[3].tone, StatusTone::Unknown);
+        let only = opp_alerts(&panel(true, true), false);
         assert_eq!(keys(&only), ["overlay.oppDeckGuessUnreliable"]);
+    }
+
+    /// 源码锁（r14-host-gaps 换读法）：告警行只读 `oppPanel`，不再从 `deckPanel.alerts` 按文案键挑。
+    #[test]
+    fn alerts_read_the_opp_panel_vm() {
+        let src = include_str!("mod.rs");
+        let body = src.split("fn OppPanel(").nth(1).unwrap_or_default();
+        let memo = body
+            .split("let alerts = Memo::new(")
+            .nth(1)
+            .and_then(|m| m.split("});").next())
+            .unwrap_or_default();
+        assert!(memo.contains(".opp_panel"));
+        assert!(!memo.contains("deck_panel"));
+        assert!(!src.contains(concat!("INGEST_ALERT", "_KEYS")));
+    }
+
+    /// 行键：身份 + 同身份序号，重复 id 也唯一；没有身份的列表按下标。
+    #[test]
+    fn row_keys_are_unique_per_list() {
+        let k = row_keys(["A", "B", "A", "", "A"]);
+        assert_eq!(
+            k,
+            [
+                ("A".to_owned(), 0),
+                ("B".to_owned(), 0),
+                ("A".to_owned(), 1),
+                (String::new(), 0),
+                ("A".to_owned(), 2),
+            ]
+        );
+        assert_eq!(
+            index_keys(3),
+            [(String::new(), 0), (String::new(), 1), (String::new(), 2)]
+        );
+        assert!(row_keys(Vec::<&str>::new()).is_empty());
+        // 打出中间一张（已使用按费用 / 卡名排序，新牌插在中间）：其余行的键不变，只多出那一行
+        let before = row_keys(["A", "C"]);
+        let after = row_keys(["A", "B", "C"]);
+        assert!(before.iter().all(|k| after.contains(k)));
+    }
+
+    /// 源码锁（§8 R1 / #84）：列表走带键 `<For>`、行闭包订阅字典；旧的「`(0..len)` 整段换新」写法不再出现。
+    #[test]
+    fn lists_are_keyed_and_track_the_dictionary() {
+        let src = include_str!("mod.rs");
+        let helper = src
+            .split("fn keyed_rows<")
+            .nth(1)
+            .and_then(|h| h.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(helper.contains("<For"));
+        assert!(helper.contains("let _dict = tr.tracked();"));
+        assert!(!src.contains(concat!("fn indexed", "_rows")));
+        for (file, src) in [
+            ("hand.rs", include_str!("hand.rs")),
+            ("guess.rs", include_str!("guess.rs")),
+            ("lists.rs", include_str!("lists.rs")),
+        ] {
+            assert!(src.contains("keyed_rows("), "{file}");
+            assert!(!src.contains(concat!("indexed", "_rows(")), "{file}");
+        }
     }
 
     #[test]

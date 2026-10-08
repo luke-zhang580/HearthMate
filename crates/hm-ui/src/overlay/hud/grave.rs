@@ -5,7 +5,9 @@
 //! （`GraveCardVM.poolMarks`）都由 `hm_core::opp_panel::decorate_grave` 给，行序是宿主 VM 的序（kind → cost → 卡名）。
 //!
 //! 折叠态不在壳的折叠表里，是本包的 [`super::grave_collapsed`]（工具条「区块」弹层也读写它），新一局（`OverlayVM.matchKey`
-//! 变了）回到展开（TS `applyDefaultBlockSets` 的 `setGraveCollapsed(…, false)`）。
+//! 变了）回到展开（TS `applyDefaultBlockSets` 的 `setGraveCollapsed(…, false)`）。复位由 [`install_grave_reset`] 在常驻的
+//! 卡组面板根组件里挂一次，与墓地区块此刻挂没挂上无关（w4-parity-audit-b #103：区块跨局未挂——战棋局、局中关对手
+//! 面板、专家档关墓地——重新挂上时不该把上一局的收起态带进新局）。
 
 use hm_contract::opp_panel::GravePoolKey;
 use hm_contract::types::{GraveCardVM, GraveKind, GravePoolBadgeVM, GravePoolsVM, GraveVM};
@@ -230,6 +232,25 @@ fn grave_view(m: GraveModel, side: Side) -> AnyView {
     .into_any()
 }
 
+/// 换局才复位：上次见到的本局键与本帧不同；首跑（`prev` 为 `None`）只记下本局键。
+fn grave_reset_due(prev: Option<&str>, now: &str) -> bool {
+    prev.is_some_and(|p| p != now)
+}
+
+/// 新一局两侧墓地回到展开（TS `overlay.ts` `applyDefaultBlockSets` 777–797：全局每帧比 `matchKey`，与面板渲染与否无关）。
+/// 由常驻的卡组面板根组件调用一次（每个窗口恰好一份，独立窗里同样常驻）。
+pub(crate) fn install_grave_reset() {
+    let ctx = use_overlay();
+    Effect::new(move |prev: Option<String>| {
+        let key = ctx.frame.match_key.get();
+        if grave_reset_due(prev.as_deref(), &key) {
+            set_grave_collapsed(Side::Mine, false);
+            set_grave_collapsed(Side::Opp, false);
+        }
+        key
+    });
+}
+
 /// 本侧墓地区块（`.grave-block`；卡组 / 对手面板末尾的常驻宿主 `.sec-host` 里放它）。门：`OppPanelVM.sections.grave`
 /// （普通模式恒出、专家模式看 showGrave；两侧同一口径）且本侧有牌；门关着不留节点。`solo` 不参与分支。
 #[component]
@@ -237,14 +258,7 @@ pub(crate) fn GraveSection(side: Side, solo: bool) -> impl IntoView {
     let _ = solo;
     let ctx = use_overlay();
     let tr = ctx.tr;
-    // 新一局回到展开：首次运行只记下本局键
-    Effect::new(move |prev: Option<String>| {
-        let key = ctx.frame.match_key.get();
-        if prev.is_some_and(|p| p != key) {
-            set_grave_collapsed(side, false);
-        }
-        key
-    });
+    // 新一局回到展开：不在这里（区块可能跨局未挂），见 [`install_grave_reset`]
     let model = Memo::new(move |_| -> Option<GraveModel> {
         let on = ctx
             .frame
@@ -452,5 +466,32 @@ mod tests {
             ]
         );
         assert!(m.badges.is_empty(), "没有池数据不出徽章");
+    }
+
+    /// w4-parity-audit-b #103：换局复位只看「上次见到的键」与本帧比——首跑只记键；同一局不复位；换局复位。
+    #[test]
+    fn grave_reset_only_on_a_new_match() {
+        assert!(!grave_reset_due(None, "m1"), "首跑只记键");
+        assert!(!grave_reset_due(Some("m1"), "m1"));
+        assert!(grave_reset_due(Some("m1"), "m2"));
+        assert!(
+            grave_reset_due(Some("m1"), ""),
+            "回到局外也是换局（TS 比 matchKey）"
+        );
+    }
+
+    /// 源码锁（#103）：复位挂在常驻的卡组面板根组件里，`GraveSection` 体内不再自带按 matchKey 复位的 Effect。
+    #[test]
+    fn grave_reset_is_installed_by_the_resident_deck_panel() {
+        let deck = include_str!("../deck/mod.rs");
+        let panel = deck.split("fn DeckPanel(").nth(1).unwrap_or_default();
+        assert!(panel.contains("install_grave_reset();"));
+        let src = include_str!("grave.rs");
+        let section = src
+            .split("fn GraveSection(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(!section.contains("match_key"));
     }
 }

@@ -1,20 +1,23 @@
 //! 回合行 `#turn-line`（§6.2 行 3）与回合秒表（TS `deck.ts` 的 `renderTurnLine`、`overlayHud.ts` 640–777 的
 //! `updateTurnElapsed` / `ensureTurnElapsedTimer`）。
 //!
-//! 回合行只看 `game.{result, inGame, turn, myTurn}` 与秒表开关，不连累主列表（TS docs/12 §4.4 单列指纹，这里本来就是
-//! 独立 Memo）。秒表读墙钟，宿主口径里没有（VM 是本帧事实的纯函数），只能前端走：定时器对齐回合 / 对局起点的整秒
+//! 回合行只看 `game.{result, myTurn}`、宿主 `DeckPanelVM.turnNo`（「回合 N」，半回合已折算）与秒表开关，不连累主列表
+//! （TS docs/12 §4.4 单列指纹，这里本来就是独立 Memo）。秒表读墙钟，宿主口径里没有（VM 是本帧事实的纯函数），只能前端走：定时器对齐回合 / 对局起点的整秒
 //! 边界逐跳（TS `turnTickDelayMs`），局外 / 关计时 / 面板不跟帧时停；每跳只改文本节点与几个属性（R7-X2：不重建子节点，
 //! 矩形上报的 MutationObserver 不因秒表整表重采），进度条只写 `--p`（CSSOM `setProperty`，同 TS）。
 
 use std::time::Duration;
 
-use hm_contract::types::GameVM;
+use hm_contract::types::{GameVM, UiText};
 use leptos::prelude::*;
 
+use super::super::ctx::PanelName;
 use super::super::geometry::turn_progress_scale;
+use super::super::layout::request_refit;
 use super::{follow, DeckEnv};
 use crate::i18n::Tr;
 use crate::pages::tip_kv_attrs;
+use crate::ui_text;
 
 /// 回合预算（TS `TURN_BUDGET_SEC`）。
 const TURN_BUDGET_SEC: f64 = 75.0;
@@ -43,18 +46,21 @@ struct TurnModel {
     clock: bool,
 }
 
-/// TS `gameRound`：日志 TURN 双方各计一步，界面「回合 N」= 除 2 上取整。
-const fn game_round(turn: i64) -> i64 {
-    (turn + 1).div_euclid(2)
-}
-
 /// 宿主时间戳的 JS 真值判定（`g.turnStartedAt || g.matchStartedAt`：缺省与 0 都算没有）。
 fn stamp(v: Option<i64>) -> Option<i64> {
     v.filter(|t| *t != 0)
 }
 
-/// TS `renderTurnLine` 的结构部分（`turnLineMode` + 结果色档 + 秒表有无）。
-fn turn_model(tr: Tr, g: &GameVM, show_timer: bool) -> TurnModel {
+/// TS `renderTurnLine` 的结构部分（`turnLineMode` + 结果色档 + 秒表有无）。回合档读宿主 `DeckPanelVM.turnNo`
+/// （`turn_no`：宿主只在没有结算结果、对局中且 TURN > 0 时给，「回合 N」的 N 已按游戏回合折算），「我方 / 对方回合」
+/// 与 `mine` 仍读 `game.myTurn`。
+fn turn_model(
+    tr: Tr,
+    lang: &str,
+    g: &GameVM,
+    turn_no: Option<&UiText>,
+    show_timer: bool,
+) -> TurnModel {
     let clock = show_timer
         && g.in_game
         && (stamp(g.turn_started_at).is_some() || stamp(g.match_started_at).is_some());
@@ -73,11 +79,10 @@ fn turn_model(tr: Tr, g: &GameVM, show_timer: bool) -> TurnModel {
             clock,
         };
     }
-    if g.in_game && g.turn > 0 {
-        let n = game_round(g.turn).to_string();
+    if let Some(no) = turn_no {
         return TurnModel {
             head: TurnHead::Turn {
-                no: tr.fmt("overlay.turn", &[("n", n.as_str())]),
+                no: ui_text::render(tr, no, lang),
                 who: tr.get(if g.my_turn {
                     "overlay.myTurn"
                 } else {
@@ -224,13 +229,25 @@ pub(super) fn TurnLine(env: DeckEnv) -> impl IntoView {
             .frame
             .settings
             .with(|s| s.as_ref().is_some_and(|s| s.show_timer));
-        ctx.frame.game.with(|g| {
-            g.as_ref()
-                .map(|g| turn_model(tr, g, show_timer))
-                .unwrap_or_default()
+        ctx.frame.lang.with(|lang| {
+            ctx.frame.deck_panel.with(|p| {
+                let turn_no = p.as_ref().and_then(|p| p.turn_no.as_ref());
+                ctx.frame.game.with(|g| {
+                    g.as_ref()
+                        .map(|g| turn_model(tr, lang, g, turn_no, show_timer))
+                        .unwrap_or_default()
+                })
+            })
         })
     });
     let clock_on = Memo::new(move |_| model.with(|m| m.clock));
+    // 回合行出没 / 秒表出没改变正文可用高度：排一次正文 zoom 适配（w4-parity-audit-b #58；TS 每次整建都
+    // `enqueueZoom`，固定高度的面板不重算会裁掉末行或留空）
+    let line_shape = Memo::new(move |_| model.with(|m| (m.head != TurnHead::Idle, m.clock)));
+    Effect::new(move |_| {
+        line_shape.track();
+        request_refit(PanelName::Deck);
+    });
     let class = move || {
         if model.with(|m| m.mine) {
             "panel-turn mine"
@@ -455,7 +472,13 @@ mod tests {
         assert!(near(turn_tick_delay_ms(800.0, Some(1000)), 200.0));
     }
 
-    /// overlayDeckDom ⑥「回合行跟着更新」+ overlaySoloSettleDom 的结果行档位。
+    /// 宿主 `DeckPanelVM.turnNo`（hm-core `turn_no`：TURN 5 = 第 3 回合）。
+    fn turn_no(n: &str) -> UiText {
+        UiText::with_vars("overlay.turn", [("n", UiText::raw(n))])
+    }
+
+    /// overlayDeckDom ⑥「回合行跟着更新」+ overlaySoloSettleDom 的结果行档位。回合档读宿主 `turnNo`（半回合折算在
+    /// 宿主 `turn_no_only_in_game_without_result` 锁），前端不再自己折算。
     #[test]
     fn turn_model_three_modes() {
         let tr = tr_with(&[
@@ -471,7 +494,8 @@ mod tests {
             my_turn: false,
             ..GameVM::default()
         };
-        let m = turn_model(tr, &turn, false);
+        let no = turn_no("3");
+        let m = turn_model(tr, "zh-CN", &turn, Some(&no), false);
         assert_eq!(
             m.head,
             TurnHead::Turn {
@@ -487,7 +511,7 @@ mod tests {
             turn: 9,
             ..GameVM::default()
         };
-        let m = turn_model(tr, &won, true);
+        let m = turn_model(tr, "zh-CN", &won, None, true);
         assert_eq!(
             m.head,
             TurnHead::Result {
@@ -502,7 +526,7 @@ mod tests {
             ..GameVM::default()
         };
         assert!(matches!(
-            turn_model(tr, &lost, false).head,
+            turn_model(tr, "zh-CN", &lost, None, false).head,
             TurnHead::Result { tone: "loss", .. }
         ));
         let tied = GameVM {
@@ -510,7 +534,7 @@ mod tests {
             ..GameVM::default()
         };
         assert!(matches!(
-            turn_model(tr, &tied, false).head,
+            turn_model(tr, "zh-CN", &tied, None, false).head,
             TurnHead::Result { tone: "draw", .. }
         ));
 
@@ -520,7 +544,7 @@ mod tests {
             match_started_at: Some(1_758_600_000_000),
             ..GameVM::default()
         };
-        let m = turn_model(tr, &mull, true);
+        let m = turn_model(tr, "zh-CN", &mull, None, true);
         assert_eq!(m.head, TurnHead::Idle);
         assert!(m.clock);
         // 起点为 0 按没有算（JS 真值）
@@ -529,7 +553,12 @@ mod tests {
             turn_started_at: Some(0),
             ..GameVM::default()
         };
-        assert!(!turn_model(tr, &zero, true).clock);
+        assert!(!turn_model(tr, "zh-CN", &zero, None, true).clock);
+        // 局内 TURN > 0 但宿主没给 turnNo（旧宿主 / 结算前一帧）：不出回合字，不在前端补算
+        assert_eq!(
+            turn_model(tr, "zh-CN", &turn, None, false).head,
+            TurnHead::Idle
+        );
     }
 
     #[test]
@@ -554,13 +583,25 @@ mod tests {
         assert_eq!(t_label("{n}", "n"), "{n}", "去光了用原文");
     }
 
+    /// 源码锁（#58）：回合行的「有无字 / 有无秒表」变了就排一次卡组面板正文 zoom 适配。
+    #[test]
+    fn turn_line_shape_requests_refit() {
+        let src = include_str!("turn.rs");
+        let body = src.split("fn TurnLine(").nth(1).unwrap_or_default();
+        let effect = body
+            .split("Effect::new(")
+            .nth(1)
+            .and_then(|e| e.split("});").next())
+            .unwrap_or_default();
+        assert!(effect.contains("line_shape.track()"));
+        assert!(effect.contains("request_refit(PanelName::Deck)"));
+        assert!(body.contains("(m.head != TurnHead::Idle, m.clock)"));
+    }
+
     #[test]
     fn tone_classes() {
         assert_eq!(elapsed_class(TimerTone::Ok), "turn-elapsed");
         assert_eq!(elapsed_class(TimerTone::Rope), "turn-elapsed rope");
         assert_eq!(progress_class(TimerTone::Warn), "turn-progress warn");
-        assert_eq!(game_round(1), 1);
-        assert_eq!(game_round(2), 1);
-        assert_eq!(game_round(3), 2);
     }
 }

@@ -3,7 +3,7 @@
 //! 门与胶囊内容是宿主的：`OverlayVM.panels.oppHandMarkers`（悬浮层与开关都开着、构筑对局中、对手有手牌）+
 //! `OverlayVM.handMarkers`（逐张入手回合 / 来源角标 / 预备 / 宝石 / 卡名缩写 / 增益计数 / 久持，拥挤态已裁好，
 //! `hm_core::overlay_stage`）。`chips[i]` 与 `opp.hand[i]` 同下标：弹层锚点（`data-card-id` / 「可能的牌」三件套）
-//! 与悬停键值表读 `opp.hand[i]` 的原始字段（来源档用宿主的 `sourceKind`，入手回合用胶囊上宿主给的回合数）。
+//! 与悬停键值表读 `opp.hand[i]` 的原始字段（来源档用宿主的 `sourceKind`，入手回合用胶囊上宿主给的 `round`）。
 //!
 //! 前端只做几何（O-07e，照 TS）：舞台 `min(W,H) × 0.1H` 居中方形条（`hand_markers_stage_rect`，拖过按设置落位），
 //! 每枚胶囊 `left: calc(50% + Lvh); top: Tvh`（Firestone 扇形表 `hand_arc_offset_vh`）、`--ohm-z` 叠序，以及拥挤错排：
@@ -12,6 +12,9 @@
 //! 量在 `request_animation_frame` 里做（帧应用的 DOM 更新都落定之后、绘制之前），先量全部再一次写回，与 TS
 //! `layoutChipRows` 同序。缩放只作用到胶囊自身（`--ohm-scale`），舞台恒 1:1。
 //!
+//! 胶囊列表是按下标的带键 `<For>`：对手抽 / 打一张只增删末尾那一枚，其余胶囊按值原位改（扇形落位随张数变，本就要改
+//! `left` / `top`），不整列重建（w4-parity-audit-b §8 R1）。
+//!
 //! [LOCK] 舞台不挂 `.panel`；只有 `.ohm-chip` 与 `.ohm-handle` 吃指针（穿透白名单在 `overlay::geometry`）。
 
 use std::cell::Cell;
@@ -19,11 +22,11 @@ use std::rc::Rc;
 
 use hm_contract::opp_panel::OppHandSource;
 use hm_contract::overlay_stage::{OppHandMarkerBadge, OppHandMarkerChipVM, OppHandMarkersVM};
-use hm_contract::types::{OppHandCardVM, UiText};
+use hm_contract::types::OppHandCardVM;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
-use super::{install_stage_style, px, sticky, StageStyle, STAGE_MARGIN};
+use super::{install_stage_style, px, stage_pos, sticky, StageStyle, STAGE_MARGIN};
 use crate::i18n::Tr;
 use crate::overlay::ctx::{use_overlay, OverlayCtx};
 use crate::overlay::drag::{bind_stage_drag, StageKey};
@@ -43,8 +46,6 @@ const BUFF_ICON: &str = "#i-buff";
 const MAX_DROP: u32 = 4;
 /// 胶囊里的图标（`.ic`）是 16px 定宽，不随胶囊字号缩放（tokens.css `.ic`）。
 const OHM_ICON_PX: f64 = 16.0;
-/// 胶囊回合格的「第 N 回合」文案键（宿主 `marker_turn`；调度期是 `overlay.oppHandMarkMull`）。
-const MARKER_TURN_KEY: &str = "overlay.oppHandMarkTurn";
 
 /// 来源角标 → 图标（TS `sourceIcon`；优先级由宿主排好）。
 const fn badge_icon(b: OppHandMarkerBadge) -> &'static str {
@@ -82,20 +83,16 @@ fn markers_vm(ctx: OverlayCtx) -> Memo<Option<OppHandMarkersVM>> {
 }
 
 /// 舞台几何 + `--ohm-scale`（TS `layoutStage` + `stage.style.setProperty('--ohm-scale', String(s.overlayScale))`）。
-fn stage_style(ctx: OverlayCtx, vp: Viewport) -> Option<StageStyle> {
-    ctx.frame.settings.with(|s| {
-        s.as_ref().map(|s| {
-            let rect = hand_markers_stage_rect(vp.w, vp.h);
-            let pos = arena_draft_stage_pos(
-                Some(&s.overlay_pos_opp_hand_markers),
-                &rect,
-                vp.w,
-                vp.h,
-                STAGE_MARGIN,
-            );
-            StageStyle::new("--ohm-scale", s.overlay_scale, false, &rect, pos)
-        })
-    })
+/// 位置先过待回显（[`stage_pos`]：松手到回显之前用提交值，宿主拒写超时后回到设置值）。
+fn stage_style(ctx: OverlayCtx, vp: Viewport, el: &web_sys::Element) -> Option<StageStyle> {
+    let (saved, scale) = ctx.frame.settings.with(|s| {
+        s.as_ref()
+            .map(|s| (s.overlay_pos_opp_hand_markers.clone(), s.overlay_scale))
+    })?;
+    let rect = hand_markers_stage_rect(vp.w, vp.h);
+    let saved = stage_pos(el, saved);
+    let pos = arena_draft_stage_pos(Some(&saved), &rect, vp.w, vp.h, STAGE_MARGIN);
+    Some(StageStyle::new("--ohm-scale", scale, false, &rect, pos))
 }
 
 /// 拖柄文案（TS `renderOppHandMarkers` 末尾）：跟窗快照缺省时悬浮层按显示器铺满、vh 坐标对不上客户区，提示要拖一次校准。
@@ -129,14 +126,11 @@ pub(crate) fn OppHandMarkers() -> impl IntoView {
         })
     });
     let vp = use_viewport();
-    let style = Memo::new(move |prev: Option<&Option<StageStyle>>| {
-        sticky(shown.get(), prev, || stage_style(ctx, vp.get()))
-    });
     let layout = RwSignal::new(ChipLayout::default());
     let stage_ref = NodeRef::<leptos::html::Div>::new();
     let handle_ref = NodeRef::<leptos::html::Div>::new();
     let chips_ref = NodeRef::<leptos::html::Div>::new();
-    install_stage_style(stage_ref, style);
+    install_stage_style(stage_ref, shown, move |el| stage_style(ctx, vp.get(), el));
     // 独立面板窗用标题栏拖窗口本身，舞台不绑拖拽（TS `bindDrag` 早退）
     if ctx.solo.is_none() {
         bind_stage_drag(StageKey::OppHandMarkers, stage_ref, handle_ref);
@@ -169,11 +163,11 @@ pub(crate) fn OppHandMarkers() -> impl IntoView {
                 </span>
             </div>
             <div class="ohm-chips" id="opp-hand-markers-chips" node_ref=chips_ref>
-                {move || {
-                    (0..count.get())
-                        .map(|i| marker_chip(i, count, vm, layout).into_any())
-                        .collect_view()
-                }}
+                <For
+                    each={move || 0..count.get()}
+                    key={|i: &usize| *i}
+                    children={move |i: usize| marker_chip(i, count, vm, layout).into_any()}
+                />
             </div>
         </div>
     }
@@ -344,11 +338,17 @@ fn install_relayout(
     layout: RwSignal<ChipLayout>,
 ) {
     let queued = Rc::new(Cell::new(false));
+    // 只跟会改胶囊尺寸的两项设置（w4-parity-audit-b §8 R9：订阅整份 settings 时拖拽回显等任一设置变化都多量一轮）
+    let sizing = Memo::new(move |_| {
+        ctx.frame
+            .settings
+            .with(|s| s.as_ref().map(|s| (s.overlay_font_scale, s.overlay_scale)))
+    });
     Effect::new(move |_| {
         let n = vm.with(|v| v.as_ref().map_or(0, |v| v.chips.len()));
         let _dict = ctx.tr.tracked();
         vp.track();
-        ctx.frame.settings.track();
+        sizing.track();
         if n == 0 {
             if layout.with_untracked(|l| !l.drops.is_empty()) {
                 layout.set(ChipLayout::default());
@@ -449,18 +449,6 @@ fn possible_pool(c: &OppHandCardVM) -> (bool, Option<String>, Option<String>) {
     (unknown_created || list.is_some(), ids, json)
 }
 
-/// 胶囊上宿主给的入手游戏回合（`overlay.oppHandMarkTurn` 的 `n`）；调度期（起手 / 回合标签未落地）为 `None`。
-/// 键值表「入手回合」行与胶囊左端同一口径（TS 两处都用 `oppHandMarkerTurn`），不另算。
-fn marker_round(tr: Tr, lang: &str, turn: &UiText) -> Option<String> {
-    if turn.key.as_deref() != Some(MARKER_TURN_KEY) {
-        return None;
-    }
-    turn.vars
-        .as_ref()?
-        .get("n")
-        .map(|n| ui_text::render(tr, n, lang))
-}
-
 /// 具名生成池的名字（TS `poolKeyLabel`：`pool.<key>`，表里没有的池退回原始键名）。
 fn pool_key_label(tr: Tr, key: &str) -> String {
     let full = format!("pool.{key}");
@@ -477,20 +465,18 @@ fn pool_key_label(tr: Tr, key: &str) -> String {
 ///
 /// 「在手」行：宿主 `turnsInHand` 已是游戏回合（契约与 `hm_core::opp_panel` 注释），这里原样写；TS 胶囊提示又过了
 /// 一次 `gameRound`（折半）——与对手面板行（不折半）两套单位，见报告「偏离」。
-fn chip_tip_rows(
-    tr: Tr,
-    lang: &str,
-    c: &OppHandCardVM,
-    chip: &OppHandMarkerChipVM,
-) -> Vec<(String, String)> {
+///
+/// 「入手回合」行读宿主 `OppHandMarkerChipVM.round`（与胶囊左端「T N」同一判定，调度期缺省），不从胶囊文案的变量里抠。
+fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(String, String)> {
     let mut rows = vec![(
         tr.get("overlay.oppHandSource"),
         tr.get(source_key(c.source_kind.unwrap_or_default())),
     )];
-    if let Some(round) = marker_round(tr, lang, &chip.turn) {
+    if let Some(round) = chip.round {
+        let n = round.to_string();
         rows.push((
             tr.get("overlay.oppHandEntered"),
-            tr.fmt("overlay.turn", &[("n", &round)]),
+            tr.fmt("overlay.turn", &[("n", n.as_str())]),
         ));
     }
     let creator = c
@@ -542,11 +528,10 @@ fn chip_tip_rows(
 /// 键值表 → `data-tip-kv` / `data-tip-title` / 原生 `title`（TS `setTipKv(chip, rows, c.name ?? t('overlay.oppHandUnknown'))`）。
 fn chip_tip(
     tr: Tr,
-    lang: &str,
     c: &OppHandCardVM,
     chip: &OppHandMarkerChipVM,
 ) -> (Option<String>, Option<String>, Option<String>) {
-    let rows = chip_tip_rows(tr, lang, c, chip);
+    let rows = chip_tip_rows(tr, c, chip);
     let title = match c.name.as_deref() {
         Some(name) => name.to_owned(),
         None => tr.get("overlay.oppHandUnknown"),
@@ -575,8 +560,7 @@ fn chip_row(
     let (left_vh, top_vh) = hand_arc_offset_vh(slot.n, slot.ix);
     let drop = slot.drop.map(|(d, _)| d);
     let (pool, pool_ids, pool_json) = card.map_or((false, None, None), possible_pool);
-    let (tip_kv, tip_title, title) =
-        card.map_or((None, None, None), |c| chip_tip(tr, lang, c, chip));
+    let (tip_kv, tip_title, title) = card.map_or((None, None, None), |c| chip_tip(tr, c, chip));
     ChipRow {
         class: chip_class(
             chip.cost.is_some(),
@@ -706,7 +690,7 @@ fn chip_view(r: &ChipRow) -> impl IntoView {
 mod tests {
     use super::*;
     use crate::i18n::I18n;
-    use hm_contract::types::{CardBuffVM, OppHandOrigin, PossibleCardVM, TrackedMechanic};
+    use hm_contract::types::{CardBuffVM, OppHandOrigin, PossibleCardVM, TrackedMechanic, UiText};
     use std::collections::HashMap;
 
     fn tr_zh() -> Tr {
@@ -745,8 +729,16 @@ mod tests {
         UiText::key("overlay.oppHandMarkMull")
     }
 
-    fn turn(n: &str) -> UiText {
-        UiText::with_vars(MARKER_TURN_KEY, [("n", UiText::raw(n))])
+    /// 第 `n` 回合入手的胶囊（宿主 `marker_turn` / `marker_round` 同一判定：文案「T n」+ `round`）。
+    fn entered(n: i64) -> OppHandMarkerChipVM {
+        OppHandMarkerChipVM {
+            turn: UiText::with_vars(
+                "overlay.oppHandMarkTurn",
+                [("n", UiText::raw(n.to_string()))],
+            ),
+            round: Some(n),
+            ..OppHandMarkerChipVM::default()
+        }
     }
 
     fn card(turn: i64, origin: OppHandOrigin) -> OppHandCardVM {
@@ -812,28 +804,24 @@ mod tests {
                 ..OppHandMarkerChipVM::default()
             },
             OppHandMarkerChipVM {
-                turn: turn("3"),
                 cost: Some(7),
                 name: Some("暴风城勇…".to_owned()),
-                ..OppHandMarkerChipVM::default()
+                ..entered(3)
             },
             OppHandMarkerChipVM {
-                turn: turn("4"),
                 badge: Some(OppHandMarkerBadge::Created),
-                ..OppHandMarkerChipVM::default()
+                ..entered(4)
             },
             OppHandMarkerChipVM {
-                turn: turn("5"),
                 badge: Some(OppHandMarkerBadge::Stolen),
                 cost: Some(1),
                 name: Some("奥术飞弹".to_owned()),
-                ..OppHandMarkerChipVM::default()
+                ..entered(5)
             },
             OppHandMarkerChipVM {
-                turn: turn("2"),
                 buffs: Some(1),
                 aged: Some(true),
-                ..OppHandMarkerChipVM::default()
+                ..entered(2)
             },
         ];
         [a, b, c, d, e].into_iter().zip(chips).collect()
@@ -936,11 +924,8 @@ mod tests {
         c.pool_key = Some("CONCOCTIONS".to_owned());
         c.possible_cards = Some(vec![PossibleCardVM::default(); 3]);
         c.markers = Some(vec![TrackedMechanic::Secret, TrackedMechanic::Taunt]);
-        let chip = OppHandMarkerChipVM {
-            turn: turn("4"),
-            ..OppHandMarkerChipVM::default()
-        };
-        let rows = chip_tip_rows(tr, "zh-CN", &c, &chip);
+        let chip = entered(4);
+        let rows = chip_tip_rows(tr, &c, &chip);
         let expect: Vec<(String, String)> = [
             ("来源", "生成"),
             ("入手回合", "回合 4"),
@@ -963,7 +948,6 @@ mod tests {
         plain.pool_key = Some("UNKNOWN_POOL".to_owned());
         let rows = chip_tip_rows(
             tr,
-            "zh-CN",
             &plain,
             &OppHandMarkerChipVM {
                 turn: mull(),
@@ -978,15 +962,7 @@ mod tests {
         // 标题：卡名空串不挂 data-tip-title；原生 title 是「键 值」逐行
         let mut blank = card(3, OppHandOrigin::Drawn);
         blank.name = Some(String::new());
-        let (kv, title, native) = chip_tip(
-            tr,
-            "zh-CN",
-            &blank,
-            &OppHandMarkerChipVM {
-                turn: turn("2"),
-                ..OppHandMarkerChipVM::default()
-            },
-        );
+        let (kv, title, native) = chip_tip(tr, &blank, &entered(2));
         assert_eq!(
             kv.as_deref(),
             Some(r#"[["来源","抽到"],["入手回合","回合 2"]]"#)
@@ -1028,15 +1004,57 @@ mod tests {
         assert!(!possible_pool(&c).0);
     }
 
+    /// r14-host-gaps：「入手回合」行读宿主 `OppHandMarkerChipVM.round`，不再从胶囊文案 `UiText` 的变量里抠——文案键
+    /// 或变量名变了也不丢行；宿主没给 `round`（调度期）不写这一行，哪怕文案里有数字。
     #[test]
-    fn marker_round_reads_the_host_round() {
+    fn entered_row_reads_the_host_round() {
         let tr = tr_zh();
-        assert_eq!(marker_round(tr, "zh-CN", &turn("6")).as_deref(), Some("6"));
-        assert_eq!(marker_round(tr, "zh-CN", &mull()), None);
-        assert_eq!(
-            marker_round(tr, "zh-CN", &UiText::key(MARKER_TURN_KEY)),
-            None
-        );
+        let c = card(11, OppHandOrigin::Drawn);
+        let rows = chip_tip_rows(tr, &c, &entered(6));
+        assert_eq!(rows[1], ("入手回合".to_owned(), "回合 6".to_owned()));
+        let text_only = OppHandMarkerChipVM {
+            round: None,
+            ..entered(6)
+        };
+        let keys: Vec<String> = chip_tip_rows(tr, &c, &text_only)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(keys, ["来源"]);
+        let renamed = OppHandMarkerChipVM {
+            turn: UiText::raw("R6"),
+            ..entered(6)
+        };
+        assert_eq!(chip_tip_rows(tr, &c, &renamed)[1].1, "回合 6");
+    }
+
+    /// 源码锁（§8 R9）：错排重量只跟字号倍率 / 悬浮层大小两项设置，不订阅整份 settings。
+    #[test]
+    fn relayout_tracks_only_sizing_settings() {
+        let src = include_str!("hand_markers.rs");
+        let body = src
+            .split("fn install_relayout(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(body.contains("sizing.track()"));
+        assert!(!body.contains(concat!("settings", ".track()")));
+    }
+
+    /// 源码锁（w4-parity-audit-b §8 R1）：胶囊列表是按下标的带键 `<For>`，对手抽 / 打一张不整列重建。
+    #[test]
+    fn chips_are_a_keyed_for() {
+        let src = include_str!("hand_markers.rs");
+        let view = src
+            .split("id=\"opp-hand-markers-chips\"")
+            .nth(1)
+            .and_then(|v| v.split("</div>").next())
+            .unwrap_or_default();
+        assert!(view.contains("<For"), "{view}");
+        assert!(!src.contains(concat!(
+            "(0..count.get())\n",
+            "                        .map(|i| marker_chip"
+        )));
     }
 
     /// TS 用例里的胶囊盒模型（`overlayOppHandDenseDom` 的 `chipSize`）：回合文字 + 图标数 + 宝石 + 增益。
@@ -1180,15 +1198,7 @@ mod tests {
             }
             // 渲染值：只有下移过的胶囊带 .lower，margin-top 与 data-drop 同步
             let hand: Vec<(OppHandCardVM, OppHandMarkerChipVM)> = (0..9)
-                .map(|_| {
-                    (
-                        card(3, OppHandOrigin::Drawn),
-                        OppHandMarkerChipVM {
-                            turn: turn("2"),
-                            ..OppHandMarkerChipVM::default()
-                        },
-                    )
-                })
+                .map(|_| (card(3, OppHandOrigin::Drawn), entered(2)))
                 .collect();
             for (i, r) in rows_for(&hand, Some(&layout)).iter().enumerate() {
                 let d = layout.drops[i];
