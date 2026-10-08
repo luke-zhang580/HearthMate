@@ -17,7 +17,7 @@ use wasm_bindgen::JsCast;
 
 use super::super::ctx::{use_overlay, PanelName};
 use super::super::hud::{HeroHpPills, Side};
-use super::super::layout::{request_refit, use_viewport};
+use super::super::layout::{request_refit, track_settled, use_viewport};
 use super::super::tools::PanelTools;
 use super::{follow, DeckEnv};
 use crate::i18n::Tr;
@@ -322,6 +322,8 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
         let all = chips.get();
         viewport.track();
         size.track();
+        // 样式表 / 字体就绪后重量一次（首轮量的可能是回退字体，r15 ②）
+        track_settled();
         if !live.get() {
             return;
         }

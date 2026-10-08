@@ -34,7 +34,7 @@ use crate::overlay::geometry::{
     arena_draft_stage_pos, hand_arc_offset_vh, hand_markers_stage_rect, js_round,
     opp_hand_marker_drops, opp_hand_marker_font_px, OhmChipBox,
 };
-use crate::overlay::layout::{use_viewport, Viewport};
+use crate::overlay::layout::{track_settled, use_viewport, Viewport};
 use crate::pages::js_num;
 use crate::ui_text;
 
@@ -349,6 +349,8 @@ fn install_relayout(
         let _dict = ctx.tr.tracked();
         vp.track();
         sizing.track();
+        // 样式表 / 字体就绪后重排一次（胶囊尺寸按文本量，首轮量的可能是回退字体，r15 ②）
+        track_settled();
         if n == 0 {
             if layout.with_untracked(|l| !l.drops.is_empty()) {
                 layout.set(ChipLayout::default());
