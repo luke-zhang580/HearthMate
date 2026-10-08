@@ -15,6 +15,7 @@ use leptos::prelude::*;
 
 use super::super::ctx::{use_overlay, PanelName};
 use super::super::hud::{HeroHpPills, Side};
+use super::super::layout::{request_refit, use_viewport};
 use super::super::tools::PanelTools;
 use super::ui;
 use crate::i18n::Tr;
@@ -76,12 +77,23 @@ pub(super) fn OppHeader(live: Memo<bool>, klass: Memo<Option<String>>) -> impl I
     });
     // 面板从不可见变可见时重量一次（TS：隐藏时量不到宽度就全挂，交给 CSS 裁切）
     let visible = Memo::new(move |_| live.get() && !ctx.ui.panel_hidden_by_hotkey(PanelName::Opp));
+    // 面板宽 / 缩放 / 客户区变了也重删（w4-parity-audit-b #66；TS 每次整建都重删，拉伸 / 改大小后很快被修正）：
+    // 与卡组面板副标题同法，跟客户区（含有效缩放、字号倍率）与「对手面板尺寸」设置
+    let viewport = use_viewport();
+    let size = Memo::new(move |_| {
+        ctx.frame
+            .settings
+            .with(|s| s.as_ref().map(|s| s.overlay_size_opp.clone()))
+    });
     let sub = NodeRef::<leptos::html::Span>::new();
     Effect::new(move |_| {
         let list = chips.get();
         visible.track();
+        viewport.track();
+        size.track();
         if let Some(host) = sub.get() {
-            // 面板的宽度 / 缩放由落位引擎在本帧写好之后再量
+            // 面板的宽度 / 缩放由落位引擎在本帧写好之后再量：先排落位轮次（rAF 按登记先后执行），再排量宽
+            request_refit(PanelName::Opp);
             request_animation_frame(move || paint_chips(&host, &list));
         }
     });
@@ -337,6 +349,25 @@ mod tests {
         });
         assert_eq!(none, [false; 4]);
         assert_eq!(n, 4);
+    }
+
+    /// 源码锁（w4-parity-audit-b #66）：重删的 Effect 跟客户区与「对手面板尺寸」，量宽前先排落位轮次。
+    #[test]
+    fn chips_retrim_on_viewport_and_panel_size() {
+        let src = include_str!("header.rs");
+        let body = src.split("fn OppHeader(").nth(1).unwrap_or_default();
+        let effect = body
+            .split("Effect::new(")
+            .nth(1)
+            .and_then(|e| e.split("});").next())
+            .unwrap_or_default();
+        for needle in ["viewport.track()", "size.track()", "visible.track()"] {
+            assert!(effect.contains(needle), "{needle}");
+        }
+        assert!(body.contains("s.overlay_size_opp.clone()"));
+        let refit = effect.find("request_refit(PanelName::Opp)");
+        let raf = effect.find("request_animation_frame(");
+        assert!(refit.is_some() && raf.is_some() && refit < raf);
     }
 
     /// 删除次序按 prio 升序；同 prio 保持 DOM 先后（稳定排序）。
