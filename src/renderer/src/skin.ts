@@ -335,6 +335,51 @@ function forgetSkinVM(): void {
   lastVmKey = '';
 }
 
+/** 上一个被形状闸拒掉的分片：同一个对象只告警一次（回落之后每帧都会再判一次，日志不能每帧刷） */
+let lastRejectedFrame: unknown;
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+const SKIN_TONES: readonly unknown[] = ['dark', 'light'];
+
+/**
+ * 一套 `SkinVM` 的形状：令牌表是「键 → 字符串」的对象，两个明暗档是 dark / light，两个方案是字符串，
+ * `panelAlpha` 是有限数。`needAlpha`：悬浮层那套必须带 `panelAlpha`（宿主 host_vm 只给非主窗、且总给），
+ * 缺了 `--panel-alpha` 就停在上一套或缺省、光晕判定跟着错。
+ */
+function isSkinVM(v: unknown, needAlpha: boolean): boolean {
+  if (!isPlainObject(v)) return false;
+  const vars = v.cssVars;
+  if (!isPlainObject(vars)) return false;
+  for (const value of Object.values(vars)) if (typeof value !== 'string') return false;
+  const alpha = v.panelAlpha;
+  const alphaOk =
+    alpha === undefined ? !needAlpha : typeof alpha === 'number' && Number.isFinite(alpha);
+  return (
+    alphaOk &&
+    SKIN_TONES.includes(v.base) &&
+    SKIN_TONES.includes(v.tileTone) &&
+    typeof v.classScheme === 'string' &&
+    typeof v.semanticScheme === 'string'
+  );
+}
+
+/**
+ * 宿主皮肤分片的形状闸（NEW-r12-ts-overlay-skin-01）：`main` / `overlay` 两套齐全且各自成形，`autoLight`
+ * 缺省或同样两套齐全。只在分片对象 / 系统深浅色 / 宿主换了时判（守卫快路径之后），热帧不付这笔账。
+ * 宿主恒给 serde 结构完整的 SkinFrameVM 或 null（`skin_vm.rs` 序列化失败回 null），所以出货里走不到
+ * 「不成形」——只防契约漂移。
+ */
+function isSkinFrameVM(frame: unknown): frame is SkinFrameVM {
+  const hostsOk = (h: unknown): boolean =>
+    isPlainObject(h) && isSkinVM(h.main, false) && isSkinVM(h.overlay, true);
+  if (!isPlainObject(frame) || !hostsOk(frame)) return false;
+  // 宿主在基底不是「跟随系统」时整键不发（serde skip）；null 与缺省同义（pickSkinVM 也这么挑）
+  return frame.autoLight === undefined || frame.autoLight === null || hostsOk(frame.autoLight);
+}
+
 /**
  * 从宿主皮肤分片里挑本窗口那一套：基底「跟随系统」（宿主才给 `autoLight`）且系统偏好浅色时取浅色两套，
  * 否则取默认两套（auto 时即系统深色那两套）；主窗取 `main`，悬浮层与独立面板窗取 `overlay`
@@ -346,14 +391,28 @@ function pickSkinVM(frame: SkinFrameVM, prefersLight: boolean, host: SkinHost): 
 }
 
 /**
- * 按宿主下发的皮肤 VM 注入（悬浮层每帧的窗壳刷新走这里）。本窗口该用的那一套内容没变就什么都不做，返回 null；
- * 否则写进文档并返回那一套（未经底图改写的原样）。系统深浅色变化由调用方订阅
- * （onSystemSchemeChange → 重渲染），这里每次按当时的系统偏好挑。
+ * 按宿主下发的皮肤 VM 注入（悬浮层每帧的窗壳刷新走这里）。返回：
+ *   · 那一套（未经底图改写的原样）——写进了文档；
+ *   · `null`——本窗口该用的那一套内容没变，什么都没做；
+ *   · `false`——分片不是完整的 SkinFrameVM（形状闸 {@link isSkinFrameVM}）。什么都没写，**也不记进守卫**：
+ *     调用方照「分片缺席」回落按设置派生（overlay.ts applyFrameChrome）；下一帧同一个对象再到时重新判一次，
+ *     仍不对就仍回落（回落路径自己的设置指纹守卫保证不重复写文档），设置变了照样跟着重新派生。
+ * 系统深浅色变化由调用方订阅（onSystemSchemeChange → 重渲染），这里每次按当时的系统偏好挑。
  */
-export function applySkinVMIfChanged(frame: SkinFrameVM): SkinVM | null {
+export function applySkinVMIfChanged(frame: unknown): SkinVM | null | false {
   const light = prefersLightScheme();
   const host = currentHost();
   if (frame === lastVmFrame && light === lastVmLight && host === lastVmHost) return null;
+  // 形状闸在记守卫之前（NEW-r12-ts-overlay-skin-01）：此前先记下分片对象再挑那一套，形状不对时
+  // `undefined.cssVars` 抛错，overlay.ts 的 catch 只补 --panel-alpha；下一帧同一个对象走快路径返回 null，
+  // 整窗停在 tokens.css 缺省值或上一套，既不回落设置派生、也不再重试
+  if (!isSkinFrameVM(frame)) {
+    if (frame !== lastRejectedFrame) {
+      lastRejectedFrame = frame;
+      console.warn('[skin] 宿主皮肤分片不是完整的 SkinFrameVM，按设置派生');
+    }
+    return false;
+  }
   lastVmFrame = frame;
   lastVmLight = light;
   lastVmHost = host;
