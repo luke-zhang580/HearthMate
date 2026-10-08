@@ -1,0 +1,687 @@
+//! O-05 战棋面板（WASM 批 5，包 w5-bg）：`#bg-panel` 整块，全屏悬浮层与独立战棋窗（`?panel=bg`）共用一份 DOM。
+//!
+//! 平移 TS `overlayBg.ts` + `overlayBg/{main,pool,combat,session,pins,state}.ts`（约 1 450 行）。判定与拼句全在宿主：
+//! `AppState.bgPanel`（[`BgPanelVM`]，`hm_core::bg::panel` 产出），本模块只读它与原样数据（`bg` 英雄 / 阵容 / 异常 / 饰品、
+//! `bgPool` 随从池档位与「余 n」）画 DOM，按下标或 cardId 对齐，不在前端重算宿主口径。渲染层自己的只有：
+//! - 视图状态（[`BgView`]：随从池折叠 / 等级手风琴 / 种族筛选 / 「上次战斗」折叠，同 TS 的模块级变量，面板生命期内保留、跨局不复位）；
+//! - 悬停延时（英雄行交手阵容 150 ms 的 `.linger`）；
+//! - 头部胶囊放不下时按保留优先级摘除（TS `renderSubChips`，只能前端量宽）；
+//! - 今日战棋键值表「键」的模板裁剪（契约注明留在渲染层）。
+//!
+//! 子模块：`env`（环境区 + 生命曲线）、`offer`（选人候选 + 饰品 / 黑暗赠礼候选）、`heroes`（等待卡 + 英雄列表 + 交手阵容）、
+//! `combat`（「上次战斗」）、`session`（今日战棋一行）、`pool`（随从池）、`pins`（置顶命令 `bg-pin` 与置顶操作条）。
+//!
+//! 更新粒度（WASM-BRIEF-w4 §5.5）：每块内容各有自己的 `Memo`（内容不变不通知），结构（行集合）与行内数值分开——
+//! 金币每次变只改 `#bg-sub` 金币胶囊的一个文本节点、血线只改两条 `points` 与图例文本、英雄血量只改各行 `.hp`，
+//! 不再像 TS 那样按指纹整建 `#bg-main`（因此也不再需要 TS 的 `restoreScrollTop`：节点不整块换新，滚动位置不被钳回 0）。
+//! 面板根节点的 `style` 归落位引擎（`bind_panel`），本模块不写。
+
+mod combat;
+mod env;
+mod heroes;
+mod offer;
+mod pins;
+mod pool;
+mod session;
+
+use std::time::Duration;
+
+use hm_contract::bg_panel::{BgHeroRowVM, BgKvTipVM, BgPanelVM, BgSubChipKind};
+use hm_contract::overlay::OverlayVM;
+use hm_contract::types::{BgBoardCardVM, BgHeroVM, BgVM, UiText};
+use leptos::prelude::*;
+use wasm_bindgen::JsCast;
+
+use super::ctx::{panel_root_class, use_overlay, OverlayCtx, PanelName};
+use super::deck::AlertLine;
+use super::layout::bind_panel;
+use super::tools::{PanelToolPops, PanelTools};
+use crate::components::card_row::CardRowData;
+use crate::i18n::Tr;
+
+/// 英雄行移出后交手阵容的宽限（TS `overlayBg/main.ts` 的 150 ms `.linger`）。
+const LINGER: Duration = Duration::from_millis(150);
+
+/// 渲染层自己的视图状态（TS 各模块的模块级变量）：建在面板组件体里，面板显隐 / 换局都不复位（同 TS）。
+#[derive(Clone, Copy)]
+struct BgView {
+    /// 随从池区块收起（TS `bgPoolCollapsed`，缺省收起）
+    pool_collapsed: RwSignal<bool>,
+    /// 随从池已展开的酒馆等级（TS `bgPoolOpenTiers`，缺省全收起）
+    open_tiers: RwSignal<Vec<i64>>,
+    /// 随从池种族筛选的原始选择（TS `bgPoolRaceFilter`：`None` / `ALL` = 全部；生效值经 `bg_pool_effective_race`）
+    race: RwSignal<Option<String>>,
+    /// 「上次战斗」收起（TS `bgCombatCollapsed`，缺省收起）
+    combat_collapsed: RwSignal<bool>,
+}
+
+/// 战棋面板（TS `renderBgPanel`）：整块 `#bg-panel`，静态骨架同 `overlay.html` 2407–2492 行。
+///
+/// `solo` = 本窗口是独立战棋窗。内容只在面板该出时渲染（TS 不在显示时根本不调 `renderBgPanel`）：全屏层看
+/// `overlay.panels.bg`、独立战棋窗看 `overlay.solo.bg`、别的独立面板窗里恒不出；根节点 class（含显隐与热键收起）一律
+/// 交给 [`panel_root_class`]。
+#[component]
+pub(crate) fn BgPanel(solo: bool) -> impl IntoView {
+    let ctx = use_overlay();
+    let tr = ctx.tr;
+    let root = NodeRef::<leptos::html::Div>::new();
+    bind_panel(PanelName::Bg, root, false);
+    let other_solo = ctx.solo.is_some() && !solo;
+    let show = Memo::new(move |_| {
+        ctx.frame
+            .overlay
+            .with(|ov| panel_shown(solo, other_solo, ov.as_ref()))
+            && ctx.frame.bg_panel.with(Option::is_some)
+    });
+    let st = BgView {
+        pool_collapsed: RwSignal::new(true),
+        open_tiers: RwSignal::new(Vec::new()),
+        race: RwSignal::new(None),
+        combat_collapsed: RwSignal::new(true),
+    };
+    // 告警行（TS `renderBgAlert`，IR-F-07）：三条已由宿主排好，形状同卡组面板告警行
+    let alerts = Signal::derive(move || {
+        if !show.get() {
+            return Vec::new();
+        }
+        ctx.frame.bg_panel.with(|p| {
+            p.as_ref()
+                .and_then(|p| p.alerts.clone())
+                .unwrap_or_default()
+        })
+    });
+    view! {
+        <div id="bg-panel" class=panel_root_class(PanelName::Bg, "") node_ref=root>
+            <div class="panel-header">
+                <div class="panel-title-row">
+                    <span class="panel-title" id="bg-title">
+                        {move || show.get().then(|| tr.get("overlay.bgTitle"))}
+                    </span>
+                    {lock_badges(tr)}
+                </div>
+                <div class="panel-sub-row">
+                    <SubChips show=show/>
+                    <PanelTools panel=PanelName::Bg/>
+                </div>
+            </div>
+            <PanelToolPops panel=PanelName::Bg/>
+            <AlertLine id="bg-alert" alerts=alerts/>
+            <div class="panel-body" id="bg-body">
+                <session::SessionLine show=show/>
+                <div id="bg-main">{move || show.get().then(|| main_view(st))}</div>
+                <div id="bg-pool-host">
+                    {move || show.get().then(|| view! { <pool::PoolHost st=st/> })}
+                </div>
+            </div>
+            <div class="resize-grip" aria-hidden="true">
+                <svg class="ic xs" aria-hidden="true">
+                    <use href="#i-resize"></use>
+                </svg>
+            </div>
+        </div>
+    }
+}
+
+/// `#bg-main` 的各块，顺序同 TS `renderBgMain`：环境区 → 生命曲线 → 选人候选 → 饰品 / 黑暗赠礼 → 等待卡 / 英雄列表 → 上次战斗。
+fn main_view(st: BgView) -> impl IntoView {
+    view! {
+        <env::EnvRow/>
+        <env::HpCurveRow/>
+        <offer::HeroPicks/>
+        <offer::OfferBlock/>
+        <heroes::HeroList/>
+        <combat::CombatBlock st=st/>
+    }
+}
+
+/// 面板该不该出（内容渲染的闸门；根节点显隐另由 [`panel_root_class`] 管）。
+fn panel_shown(solo: bool, other_solo: bool, ov: Option<&OverlayVM>) -> bool {
+    ov.is_some_and(|ov| {
+        if solo {
+            ov.solo.bg
+        } else {
+            !other_solo && ov.panels.bg
+        }
+    })
+}
+
+/// 标题行的两枚锁角标（`overlay.html` 静态节点；点击由工具条的全局委托接管）。`data-i18n-*` 照写，最终属性值随字典更新。
+fn lock_badges(tr: Tr) -> impl IntoView {
+    view! {
+        <button
+            type="button"
+            class="lock-badge"
+            data-i18n-tip="overlay.lockBadge.tip"
+            data-i18n-aria="overlay.lockBadge.aria"
+            data-tip=tr.t("overlay.lockBadge.tip")
+            aria-label=tr.t("overlay.lockBadge.aria")
+        >
+            <svg class="ic xs" aria-hidden="true">
+                <use href="#i-lock"></use>
+            </svg>
+        </button>
+        <span
+            class="unlock-badge"
+            data-i18n-tip="overlay.unlockedTip"
+            aria-hidden="true"
+            data-tip=tr.t("overlay.unlockedTip")
+        >
+            <svg class="ic xs" aria-hidden="true">
+                <use href="#i-unlock"></use>
+            </svg>
+        </span>
+    }
+}
+
+/* ───────────────────────── 头部胶囊（TS `renderBgSub`） ───────────────────────── */
+
+/// 一枚已取词的头部胶囊。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SubChip {
+    kind: BgSubChipKind,
+    prio: i64,
+    text: String,
+}
+
+/// 胶囊的 class（TS `sub-chip ${cls}`）。
+const fn sub_chip_class(kind: BgSubChipKind) -> &'static str {
+    match kind {
+        BgSubChipKind::Turn => "sub-chip bg-sub-turn",
+        BgSubChipKind::Tier => "sub-chip bg-sub-tier",
+        BgSubChipKind::Gold => "sub-chip bg-sub-gold",
+    }
+}
+
+/// 放不下时的摘除（TS `renderSubChips`）：按保留优先级从小到大（同优先级保持页面顺序，JS 稳定排序）摘掉前 `dropped` 枚，
+/// 余下的按页面顺序返回（种类 + 优先级）。
+fn sub_visible(chips: &[SubChip], dropped: usize) -> Vec<(BgSubChipKind, i64)> {
+    let mut order: Vec<usize> = (0..chips.len()).collect();
+    order.sort_by_key(|&i| chips.get(i).map_or(0, |c| c.prio));
+    let gone: Vec<usize> = order.into_iter().take(dropped).collect();
+    chips
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !gone.contains(i))
+        .map(|(_, c)| (c.kind, c.prio))
+        .collect()
+}
+
+/// `#bg-sub`：回合 · 酒馆 · 金币三枚胶囊（宿主给好文案与优先级），金币胶囊挂说明（金币 · 下回合 · 血宝石）。
+///
+/// 结构（哪几枚）与文本分开：金币一变只改金币胶囊的文本节点。溢出摘除照 TS 逐枚来——量宽要等 DOM 更新完，放在
+/// `request_animation_frame` 里量，放不下就多摘一枚、下一帧再量；摘除数按胶囊文案记账，文案一变从 0 重来（同 TS 每次重写后重量）。
+#[component]
+fn SubChips(show: Memo<bool>) -> impl IntoView {
+    let ctx = use_overlay();
+    let chips = Memo::new(move |_| {
+        if !show.get() {
+            return Vec::new();
+        }
+        ctx.frame.bg_panel.with(|p| {
+            p.as_ref()
+                .map(|p| {
+                    p.sub
+                        .iter()
+                        .map(|c| SubChip {
+                            kind: c.kind,
+                            prio: c.prio,
+                            text: ui(ctx, &c.text),
+                        })
+                        .filter(|c| !c.text.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+    });
+    let gold_tip = Memo::new(move |_| {
+        if !show.get() {
+            return None;
+        }
+        ctx.frame
+            .bg_panel
+            .with(|p| {
+                p.as_ref()
+                    .and_then(|p| p.gold_tip.as_ref())
+                    .map(|t| ui(ctx, t))
+            })
+            .filter(|t| !t.is_empty())
+    });
+    let dropped = RwSignal::new((Vec::<SubChip>::new(), 0_usize));
+    let visible = Memo::new(move |_| {
+        chips.with(|c| {
+            let n = dropped.with(|(key, n)| if key == c { *n } else { 0 });
+            sub_visible(c, n)
+        })
+    });
+    let host = NodeRef::<leptos::html::Span>::new();
+    Effect::new(move |_| {
+        visible.track();
+        request_animation_frame(move || fit_sub_chips(host, chips, dropped));
+    });
+    let chip_text = move |kind: BgSubChipKind| {
+        chips.with(|c| {
+            c.iter()
+                .find(|x| x.kind == kind)
+                .map(|x| x.text.clone())
+                .unwrap_or_default()
+        })
+    };
+    view! {
+        <span class="panel-sub" id="bg-sub" node_ref=host>
+            {move || {
+                visible
+                    .get()
+                    .into_iter()
+                    .map(|(kind, prio)| {
+                        let tip = move || {
+                            if kind == BgSubChipKind::Gold { gold_tip.get() } else { None }
+                        };
+                        view! {
+                            <span
+                                class=sub_chip_class(kind)
+                                data-prio=prio.to_string()
+                                data-tip=tip
+                                title=tip
+                            >
+                                {move || chip_text(kind)}
+                            </span>
+                        }
+                            .into_any()
+                    })
+                    .collect_view()
+            }}
+        </span>
+    }
+}
+
+/// 量一次 `#bg-sub`：内容溢出就多摘一枚（TS `scrollWidth > clientWidth`）；量不到宽度（面板隐藏）时全留给 CSS 裁切。
+fn fit_sub_chips(
+    host: NodeRef<leptos::html::Span>,
+    chips: Memo<Vec<SubChip>>,
+    dropped: RwSignal<(Vec<SubChip>, usize)>,
+) {
+    let Some(Some(el)) = host.try_get_untracked() else {
+        return;
+    };
+    let width = el.client_width();
+    if width <= 0 || el.scroll_width() <= width {
+        return;
+    }
+    let next = chips
+        .try_with_untracked(|c| {
+            let n = dropped
+                .try_with_untracked(|(key, n)| if key == c { *n } else { 0 })
+                .unwrap_or(0);
+            (n < c.len()).then(|| (c.clone(), n + 1))
+        })
+        .flatten();
+    if let Some(next) = next {
+        dropped.set(next);
+    }
+}
+
+/* ───────────────────────── 共用小件 ───────────────────────── */
+
+/// 渲染一段宿主文案（[`crate::ui_text::render`]；在响应式闭包里调用即订阅字典）。语言只给本地化数值用，不订阅。
+fn ui(ctx: OverlayCtx, text: &UiText) -> String {
+    ctx.frame
+        .lang
+        .with_untracked(|lang| crate::ui_text::render(ctx.tr, text, lang))
+}
+
+/// 非空串（TS `setTip(el, '')` 等于摘掉属性）。
+fn opt(text: String) -> Option<String> {
+    (!text.is_empty()).then_some(text)
+}
+
+/// 一个节点上的 tooltip 属性（TS `ui/tip.ts` 的 `setTip` / `setTipKv` 写的四个属性）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Tip {
+    /// `data-tip`
+    tip: Option<String>,
+    /// `data-tip-kv`
+    kv: Option<String>,
+    /// `data-tip-title`
+    kv_title: Option<String>,
+    /// 原生 `title`
+    title: Option<String>,
+}
+
+impl Tip {
+    /// `setTip(el, text)`：`data-tip` + `title`；空串不写。
+    fn text(text: String) -> Self {
+        match opt(text) {
+            Some(t) => Self {
+                tip: Some(t.clone()),
+                title: Some(t),
+                ..Self::default()
+            },
+            None => Self::default(),
+        }
+    }
+
+    /// `setTipKv(el, rows, title)`：`data-tip-kv` JSON + `data-tip-title`（标题非空时）+ 降级 `title`（逐行「键 值」）；空表不写。
+    fn kv(rows: &[(String, String)], title: &str) -> Self {
+        match crate::pages::tip_kv_attrs(rows) {
+            Some((json, native)) => Self {
+                tip: None,
+                kv: Some(json),
+                kv_title: opt(title.to_owned()),
+                title: Some(native),
+            },
+            None => Self::default(),
+        }
+    }
+
+    /// 同一节点先 `setTip` 再 `setTipKv`：后者写了的属性覆盖前者。
+    fn then(self, later: Self) -> Self {
+        Self {
+            tip: later.tip.or(self.tip),
+            kv: later.kv.or(self.kv),
+            kv_title: later.kv_title.or(self.kv_title),
+            title: later.title.or(self.title),
+        }
+    }
+}
+
+/// 宿主键值提示 [`BgKvTipVM`]：有行 = `setTipKv(el, rows, title)`，没行 = `setTip(el, title)`。
+fn kv_tip(ctx: OverlayCtx, vm: &BgKvTipVM) -> Tip {
+    let title = ui(ctx, &vm.title);
+    if vm.rows.is_empty() {
+        return Tip::text(title);
+    }
+    let rows: Vec<(String, String)> = vm
+        .rows
+        .iter()
+        .map(|r| (ui(ctx, &r.key), ui(ctx, &r.value)))
+        .collect();
+    Tip::kv(&rows, &title)
+}
+
+/// 折叠箭头（§0.1 #4：SVG 图标，不用 ▸ / ▾ 字符）。
+const fn chev_href(collapsed: bool) -> &'static str {
+    if collapsed {
+        "#i-chevron-right"
+    } else {
+        "#i-chevron-down"
+    }
+}
+
+/// 按下态（`aria-pressed`）。
+const fn pressed(on: bool) -> &'static str {
+    if on {
+        "true"
+    } else {
+        "false"
+    }
+}
+
+/// TS `makeKeyboardClickable` 的键盘半边：Enter / Space 等于点击（`el.click()`，走同一个点击处理）。
+fn key_activate(ev: web_sys::KeyboardEvent) {
+    let key = ev.key();
+    if key != "Enter" && key != " " {
+        return;
+    }
+    ev.prevent_default();
+    if let Some(el) = ev
+        .current_target()
+        .and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
+    {
+        el.click();
+    }
+}
+
+/// 可点的折叠头（随从池头 / 等级头 / 「上次战斗」头，W-1 一份实现）：`.sep …` + 折叠箭头 + 标签；内联 `cursor:pointer`、
+/// `tabindex=0`、`role=button` 同 TS（`head.style.cursor` + `makeKeyboardClickable`）。点击翻转本地视图状态并止住冒泡（同 TS）。
+fn toggle_head(
+    class: &'static str,
+    collapsed: Signal<bool>,
+    toggle: Box<dyn Fn()>,
+    label: AnyView,
+) -> impl IntoView {
+    view! {
+        <div
+            class=class
+            style:cursor="pointer"
+            tabindex="0"
+            role="button"
+            on:click=move |ev: web_sys::MouseEvent| {
+                ev.stop_propagation();
+                toggle();
+            }
+            on:keydown=key_activate
+        >
+            <svg class="ic chev" aria-hidden="true">
+                <use href=move || chev_href(collapsed.get())></use>
+            </svg>
+            {label}
+        </div>
+    }
+}
+
+/// 阵容里的一张（`.row` 卡牌行的数据：交手阵容 `right` 为空，「上次战斗」是身材）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct BoardCard {
+    cost: i64,
+    name: String,
+    card_id: String,
+    right: String,
+}
+
+impl BoardCard {
+    /// 交手阵容行（TS `mkRow({cost, name, right: '', cardId})`）。
+    fn plain(c: &BgBoardCardVM) -> Self {
+        Self {
+            cost: c.cost,
+            name: c.name.clone(),
+            card_id: c.card_id.clone(),
+            right: String::new(),
+        }
+    }
+
+    /// 「上次战斗」列里的行：右侧是身材（TS `bgCombatAtkHp`）。
+    fn with_stats(c: &BgBoardCardVM) -> Self {
+        Self {
+            right: atk_hp(c.atk, c.health),
+            ..Self::plain(c)
+        }
+    }
+
+    /// 悬浮层卡牌行数据（`CardRow` + `overlay_row_style()`）。
+    fn row_data(self) -> CardRowData {
+        CardRowData {
+            cost: i32::try_from(self.cost).unwrap_or_default(),
+            name: self.name,
+            right: self.right,
+            card_id: Some(self.card_id),
+            ..CardRowData::default()
+        }
+    }
+}
+
+/// 身材「攻/血」（TS `bgCombatAtkHp`）：两项都有才写，否则空串。原样拼数字，不是宿主口径。
+fn atk_hp(atk: Option<i64>, health: Option<i64>) -> String {
+    match (atk, health) {
+        (Some(a), Some(h)) => format!("{a}/{h}"),
+        _ => String::new(),
+    }
+}
+
+/* ───────────────────────── 子树记忆 ───────────────────────── */
+
+/// 战棋面板 VM 的一部分（没有 VM 时取缺省）。内容不变不通知。
+fn panel_memo<T>(ctx: OverlayCtx, f: impl Fn(&BgPanelVM) -> T + Send + Sync + 'static) -> Memo<T>
+where
+    T: Default + PartialEq + Send + Sync + 'static,
+{
+    Memo::new(move |_| {
+        ctx.frame
+            .bg_panel
+            .with(|p| p.as_ref().map(&f).unwrap_or_default())
+    })
+}
+
+/// 原样战棋数据 `bg` 的一部分（没有时取缺省）。
+fn bg_memo<T>(ctx: OverlayCtx, f: impl Fn(&BgVM) -> T + Send + Sync + 'static) -> Memo<T>
+where
+    T: Default + PartialEq + Send + Sync + 'static,
+{
+    Memo::new(move |_| {
+        ctx.frame
+            .bg
+            .with(|b| b.as_ref().map(&f).unwrap_or_default())
+    })
+}
+
+/// 第 `ix` 个英雄：原样行 `bg.heroes[ix]` 与派生行 `bgPanel.heroes[ix]`（逐下标对齐）的一部分；越界时 `None`。
+fn hero_memo<T>(
+    ctx: OverlayCtx,
+    ix: usize,
+    f: impl Fn(&BgHeroVM, &BgHeroRowVM) -> T + Send + Sync + 'static,
+) -> Memo<Option<T>>
+where
+    T: PartialEq + Send + Sync + 'static,
+{
+    Memo::new(move |_| {
+        ctx.frame.bg.with(|bg| {
+            ctx.frame.bg_panel.with(|p| {
+                let h = bg.as_ref()?.heroes.get(ix)?;
+                let r = p.as_ref()?.heroes.get(ix)?;
+                Some(f(h, r))
+            })
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hm_contract::overlay::{OverlayPanelsVM, OverlaySoloVM};
+
+    fn chip(kind: BgSubChipKind, prio: i64) -> SubChip {
+        SubChip {
+            kind,
+            prio,
+            text: format!("{kind:?}"),
+        }
+    }
+
+    /// TS `renderBgPanel`：非战棋独立窗里整块隐藏；全屏层看 panels.bg，独立战棋窗看 solo.bg。
+    #[test]
+    fn shown_follows_window_kind() {
+        let ov = OverlayVM {
+            panels: OverlayPanelsVM {
+                bg: true,
+                ..OverlayPanelsVM::default()
+            },
+            ..OverlayVM::default()
+        };
+        assert!(panel_shown(false, false, Some(&ov)));
+        assert!(
+            !panel_shown(false, true, Some(&ov)),
+            "卡组 / 对手独立窗里不出"
+        );
+        assert!(!panel_shown(true, false, Some(&ov)), "独立战棋窗看 solo.bg");
+        let solo = OverlayVM {
+            solo: OverlaySoloVM {
+                bg: true,
+                ..OverlaySoloVM::default()
+            },
+            ..OverlayVM::default()
+        };
+        assert!(panel_shown(true, false, Some(&solo)));
+        assert!(!panel_shown(false, false, Some(&solo)));
+        assert!(!panel_shown(false, false, None), "首帧前不出");
+    }
+
+    /// D2-30 #4：放不下时按保留优先级从回合开始摘（金币 > 酒馆 > 回合），余下保持页面顺序。
+    #[test]
+    fn sub_chips_drop_lowest_priority_first() {
+        let chips = [
+            chip(BgSubChipKind::Turn, 1),
+            chip(BgSubChipKind::Tier, 2),
+            chip(BgSubChipKind::Gold, 3),
+        ];
+        assert_eq!(
+            sub_visible(&chips, 0),
+            vec![
+                (BgSubChipKind::Turn, 1),
+                (BgSubChipKind::Tier, 2),
+                (BgSubChipKind::Gold, 3)
+            ]
+        );
+        assert_eq!(
+            sub_visible(&chips, 1),
+            vec![(BgSubChipKind::Tier, 2), (BgSubChipKind::Gold, 3)]
+        );
+        assert_eq!(sub_visible(&chips, 2), vec![(BgSubChipKind::Gold, 3)]);
+        assert!(sub_visible(&chips, 3).is_empty());
+        assert!(sub_visible(&chips, 9).is_empty());
+        // 页面顺序与优先级不一致时：仍按优先级摘、按页面顺序留
+        let odd = [chip(BgSubChipKind::Gold, 3), chip(BgSubChipKind::Turn, 1)];
+        assert_eq!(sub_visible(&odd, 1), vec![(BgSubChipKind::Gold, 3)]);
+        assert_eq!(sub_chip_class(BgSubChipKind::Gold), "sub-chip bg-sub-gold");
+    }
+
+    /// `ui/tip.ts`：setTip 空串不写；setTipKv 空表不写、有标题才写 data-tip-title；先 setTip 再 setTipKv 时 title 被改写。
+    #[test]
+    fn tip_attrs_follow_set_tip_and_set_tip_kv() {
+        assert_eq!(Tip::text(String::new()), Tip::default());
+        let plain = Tip::text("英雄".to_owned());
+        assert_eq!(plain.tip.as_deref(), Some("英雄"));
+        assert_eq!(plain.title.as_deref(), Some("英雄"));
+        assert_eq!(plain.kv, None);
+        assert_eq!(Tip::kv(&[], "标题"), Tip::default());
+        let rows = [("饰品".to_owned(), "甲 · 乙".to_owned())];
+        let kv = Tip::kv(&rows, "英雄");
+        assert_eq!(kv.kv.as_deref(), Some(r#"[["饰品","甲 · 乙"]]"#));
+        assert_eq!(kv.kv_title.as_deref(), Some("英雄"));
+        assert_eq!(kv.title.as_deref(), Some("饰品 甲 · 乙"));
+        assert_eq!(kv.tip, None);
+        assert_eq!(
+            Tip::kv(&rows, "").kv_title,
+            None,
+            "没有标题不写 data-tip-title"
+        );
+        let both = plain.then(kv);
+        assert_eq!(both.tip.as_deref(), Some("英雄"), "data-tip 保留");
+        assert_eq!(
+            both.title.as_deref(),
+            Some("饰品 甲 · 乙"),
+            "title 被键值表降级文案改写"
+        );
+        assert_eq!(both.kv_title.as_deref(), Some("英雄"));
+    }
+
+    #[test]
+    fn small_mappings() {
+        assert_eq!(chev_href(true), "#i-chevron-right");
+        assert_eq!(chev_href(false), "#i-chevron-down");
+        assert_eq!(pressed(true), "true");
+        assert_eq!(pressed(false), "false");
+        // TS bgCombatAtkHp：两项都有才写
+        assert_eq!(atk_hp(Some(3), Some(4)), "3/4");
+        assert_eq!(atk_hp(Some(3), None), "");
+        assert_eq!(atk_hp(None, Some(4)), "");
+    }
+
+    /// 阵容行 → 悬浮层卡牌行：费用 / 名字 / cardId 原样，交手阵容右列为空，「上次战斗」右列是身材。
+    #[test]
+    fn board_cards_map_to_row_data() {
+        let card = BgBoardCardVM {
+            card_id: "BG_A".to_owned(),
+            name: "随从甲".to_owned(),
+            cost: 2,
+            atk: Some(3),
+            health: Some(4),
+            ..BgBoardCardVM::default()
+        };
+        let plain = BoardCard::plain(&card).row_data();
+        assert_eq!(plain.cost, 2);
+        assert_eq!(plain.name, "随从甲");
+        assert_eq!(plain.right, "");
+        assert_eq!(plain.card_id.as_deref(), Some("BG_A"));
+        assert_eq!(plain.pct, None, "不造 pct 列");
+        assert_eq!(BoardCard::with_stats(&card).row_data().right, "3/4");
+    }
+}
