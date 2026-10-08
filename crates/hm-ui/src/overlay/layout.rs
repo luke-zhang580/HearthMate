@@ -1032,13 +1032,7 @@ mod tests {
         OverlayPixelPos { x, y, anchor: None }
     }
 
-    fn input<'a>(
-        saved: &'a OverlayPixelPos,
-        def: Xy,
-        width: f64,
-        vw: f64,
-        vh: f64,
-    ) -> PlaceInput<'a> {
+    fn input(saved: &OverlayPixelPos, def: Xy, width: f64, vw: f64, vh: f64) -> PlaceInput<'_> {
         PlaceInput {
             saved,
             def,
