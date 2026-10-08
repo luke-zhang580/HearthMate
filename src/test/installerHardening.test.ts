@@ -130,6 +130,8 @@ test('IR2-H-16：随包资源与前端产物的「禁止进包」清单——测
       'src/test/rendererDeckLib.test.ts',
       'renderer\\js\\app.js.map',
       'renderer/js/foo.test.js',
+      'shared/contract/vectors.js',
+      'shared/contract/types.js',
     ]).map((p) => p.split('（')[0]),
     [
       'fixtures/golden/power/real-bg-1.log',
@@ -137,6 +139,7 @@ test('IR2-H-16：随包资源与前端产物的「禁止进包」清单——测
       'src/test/rendererDeckLib.test.ts',
       'renderer/js/app.js.map',
       'renderer/js/foo.test.js',
+      'shared/contract/vectors.js',
     ],
   );
   // 当前的 bundle.resources 映射干净（verify-production-build 在构建期逐文件再核一遍）
