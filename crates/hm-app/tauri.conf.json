@@ -6,10 +6,10 @@
   "build": {
     "frontendDist": "../../dist/tauri",
     "beforeDevCommand": {
-      "script": "npm run build && npm run stage:tauri",
+      "script": "npm run build:ui -- --dev && npm run build && npm run stage:tauri",
       "wait": true
     },
-    "beforeBuildCommand": "npm run build && npm run stage:tauri"
+    "beforeBuildCommand": "npm run build:ui && npm run build && npm run stage:tauri"
   },
   "app": {
     "withGlobalTauri": true,
