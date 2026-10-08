@@ -236,6 +236,80 @@ impl Tr {
 mod tests {
     use super::*;
 
+    /// 一段源码里对字典信号的**追踪**读（`Tr` 上订阅字典的方法；`tr.now()` 是快照、不算）。
+    fn tracked_dict_reads(body: &str) -> Vec<&'static str> {
+        const READS: [&str; 8] = [
+            "tr.get(",
+            "tr.has(",
+            "tr.fmt(",
+            "tr.fmt_plural(",
+            "tr.get_or(",
+            "tr.enum_or_empty(",
+            "tr.tracked(",
+            "tr.t(",
+        ];
+        READS
+            .into_iter()
+            .filter(|pat| {
+                body.match_indices(pat).any(|(i, _)| {
+                    !body[..i].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                })
+            })
+            .collect()
+    }
+
+    /// r15（源码锁）：组件体与 rAF / 量布局回调都不在追踪上下文里，在这些地方追踪读字典信号 debug 构建每次都打
+    /// `log_warning`（reactive_graph `Track::track` 的「outside a reactive tracking context」，不是已释放——已释放的信号
+    /// `track` 直接返回、不告警）。悬浮层每帧重建的卡牌行（`CardRow` 组件体）是 300 帧回放里 200 ms `console.warn`
+    /// 的来源；下列回调现在也没有，锁住不回潮。要当前值一律 `tr.now()`。
+    #[test]
+    fn untracked_contexts_read_the_dict_by_snapshot() {
+        let card_row = include_str!("components/card_row.rs");
+        let layout = include_str!("overlay/layout.rs");
+        let markers = include_str!("overlay/stage/hand_markers.rs");
+        let deck_header = include_str!("overlay/deck/header.rs");
+        let opp_header = include_str!("overlay/opp/header.rs");
+        let overlay = include_str!("overlay/mod.rs");
+        let zoom = include_str!("overlay/zoom.rs");
+        let fn_end = "\n}\n";
+        let spots: [(&str, &str, &str, &str); 13] = [
+            (
+                "CardRow 组件体",
+                card_row,
+                "pub fn CardRow(",
+                "\n    view! {",
+            ),
+            ("run_pass", layout, "fn run_pass(", fn_end),
+            ("fit_zoom", layout, "fn fit_zoom(", fn_end),
+            ("counters_refit", layout, "fn counters_refit(", fn_end),
+            ("counter_sig", layout, "fn counter_sig(", fn_end),
+            ("fit_bodies_zoom", layout, "fn fit_bodies_zoom(", fn_end),
+            ("measure_layout", markers, "fn measure_layout(", fn_end),
+            ("chip_size", markers, "fn chip_size(", fn_end),
+            ("measure_cut", deck_header, "fn measure_cut(", fn_end),
+            ("paint_chips", opp_header, "fn paint_chips(", fn_end),
+            ("chip_element", opp_header, "fn chip_element(", fn_end),
+            ("run_repaint", overlay, "fn run_repaint(", fn_end),
+            ("synergy_repaint", zoom, "fn synergy_repaint(", fn_end),
+        ];
+        for (name, src, anchor, end) in spots {
+            let body = src
+                .split(anchor)
+                .nth(1)
+                .and_then(|s| s.split(end).next())
+                .unwrap_or_default();
+            assert!(!body.is_empty(), "{name}：锚点没找到");
+            assert!(
+                tracked_dict_reads(body).is_empty(),
+                "{name}：{:?}",
+                tracked_dict_reads(body)
+            );
+        }
+        // 自检：判据认得出追踪读，也不把 `attr.get(` 这类别的标识符算进来
+        assert_eq!(tracked_dict_reads("let a = tr.fmt(k, &[]);"), ["tr.fmt("]);
+        assert!(tracked_dict_reads("attr.get(x); tr.now().text(k)").is_empty());
+    }
+
     fn dict(lang: &str, pairs: &[(&str, &str)]) -> I18n {
         I18n::new(
             lang.to_owned(),

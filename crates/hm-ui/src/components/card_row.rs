@@ -385,10 +385,13 @@ pub fn CardRow(
         }
     });
     let gem = gem_class(d.rarity.as_deref(), p, d.cost_delta);
+    // 组件体不在追踪上下文里（`untrack_with_diagnostics`）：字典按快照读（`now()`，不订阅），与改前取到的值相同，只是
+    // 不再走追踪读——debug 构建里每次行重建都会打一条「outside a reactive tracking context」（r15：300 帧回放 200 ms）。
+    let i18n = tr.now();
     // setTip(name, 卡名)；品质卡改挂「卡名（品质）」（两窗键不同，经 style 注入）
-    let quality = (p > 0).then(|| tr.fmt(&format!("quality.{p}"), &[]));
+    let quality = (p > 0).then(|| i18n.format(&format!("quality.{p}"), &[]));
     let name_tip = match &quality {
-        Some(q) => Some(tr.fmt(
+        Some(q) => Some(i18n.format(
             premium_title_key,
             &[
                 (premium_name_var, d.name.as_str()),
@@ -397,7 +400,7 @@ pub fn CardRow(
         )),
         None => non_empty(Some(d.name.as_str())).map(str::to_owned),
     };
-    let linked_label = d.linked.then(|| tr.t("legend.mark.linked")());
+    let linked_label = d.linked.then(|| i18n.text("legend.mark.linked"));
     let marks = merged_marks(p, quality, linked_label, &d.marks);
     let marks_view = (!marks.is_empty()).then(|| marks_slot(marks));
     let cnt = cnt_class(d.cnt_upper, d.best);

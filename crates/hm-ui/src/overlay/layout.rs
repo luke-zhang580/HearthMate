@@ -148,6 +148,11 @@ pub(super) fn track_settled() {
     SETTLED.with(|s| s.track());
 }
 
+/// 样式表 / 字体就绪纪元的当前值（不订阅；rAF 回调里给量宽缓存换代用）。
+pub(super) fn settled_epoch() -> u32 {
+    SETTLED.with(|s| s.get_untracked())
+}
+
 /// 样式表与字体都就绪后补量一次（r15 ②）：纪元加一（订阅 [`track_settled`] 的量宽 Effect 重跑），并让卡组 / 对手
 /// 正文 zoom 重测。TS 的样式表是阻塞渲染的静态 `<link>`（`overlay.html` 16–18），首次测量就是真字体；这里样式表
 /// 异步插、Web 字体随后才到，首轮量的是回退字体，之后若没有别的输入变化就不再重量。只有第一次调用生效。
@@ -212,10 +217,37 @@ struct LayoutState {
     zoom_keys: [String; 4],
     /// 上次写进奥秘浮窗的 (left, width)（TS `lastSecretGeom`）
     last_secret: Option<(f64, f64)>,
-    /// 计数徽章宿主上次的 (子元素数, 高)（TS `host.dataset.count` / `dataset.h`；None = 首帧，必重测）
-    counter_keys: [Option<(usize, f64)>; 4],
+    /// 计数徽章宿主上次的输入签名与读数（TS `host.dataset.count` / `dataset.h`，见 [`CounterSlot`]）
+    counters: [CounterSlot; 4],
     /// 已排 rAF、尚未执行
     scheduled: bool,
+}
+
+/// 计数徽章宿主一格：上次量时的输入签名（[`counter_sig`]）+ 读数 (子元素数, 高)（`None` = 首帧，必重测）。
+#[derive(Default)]
+struct CounterSlot {
+    sig: String,
+    key: Option<(usize, f64)>,
+}
+
+impl CounterSlot {
+    /// 本轮是否按「内容变了」重测缩放。签名与上次相同（且量过）就沿用上次读数、不调 `measure`——不读 `offsetHeight`、
+    /// 不强制布局（TS `patchCounters` 的 `plan === 'none'` 零布局读）；签名变了才量一次，按 [`counter_host_needs_refit`]
+    /// 判。读数只在变了时记（同 TS `dataset.count` / `dataset.h`），所以签名不变时的判定与每轮都量完全一致。
+    fn refit(&mut self, sig: String, measure: impl FnOnce() -> (usize, f64)) -> bool {
+        if self.key.is_some() && self.sig == sig {
+            return false;
+        }
+        self.sig = sig;
+        let next = measure();
+        let changed = self
+            .key
+            .is_none_or(|prev| counter_host_needs_refit(prev, next));
+        if changed {
+            self.key = Some(next);
+        }
+        changed
+    }
 }
 
 thread_local! {
@@ -852,7 +884,7 @@ fn fit_zoom(ctx: OverlayCtx, g: &Geo, env: &Env) {
             std::mem::take(&mut st.load_dirty),
         )
     });
-    for (p, refit) in counters_refit(ctx.solo) {
+    for (p, refit) in counters_refit(ctx.solo, env) {
         dirty[p as usize] |= refit;
     }
     let mut jobs: Vec<(PanelName, bool)> = Vec::new();
@@ -881,9 +913,9 @@ fn fit_zoom(ctx: OverlayCtx, g: &Geo, env: &Env) {
 }
 
 /// 计数徽章宿主的 refit 判定（TS `patchCounters` 返回的 `{ deck, opp }`）：独立对手窗不看我方徽章、独立卡组窗
-/// 不看对手徽章；宿主不在 DOM 里的不算。读 `offsetHeight` 会强制布局——放在本轮写完落位之后、测缩放之前，与测缩放
-/// 共用一次布局。
-fn counters_refit(solo: Option<PanelName>) -> Vec<(PanelName, bool)> {
+/// 不看对手徽章；宿主不在 DOM 里的不算。读 `offsetHeight` 会强制布局——只在输入签名变了时读（[`CounterSlot::refit`]，
+/// r15：改前每轮都读，300 帧回放里这一处强制布局占 244 ms），且放在本轮写完落位之后、测缩放之前，与测缩放共用一次布局。
+fn counters_refit(solo: Option<PanelName>, env: &Env) -> Vec<(PanelName, bool)> {
     let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
         return Vec::new();
     };
@@ -900,21 +932,52 @@ fn counters_refit(solo: Option<PanelName>) -> Vec<(PanelName, bool)> {
         else {
             continue;
         };
-        let next = (
-            host.child_element_count() as usize,
-            f64::from(host.offset_height()),
-        );
-        let refit = LAYOUT.with_borrow_mut(|st| {
-            let slot = &mut st.counter_keys[p as usize];
-            let changed = slot.is_none_or(|prev| counter_host_needs_refit(prev, next));
-            if changed {
-                *slot = Some(next);
-            }
-            changed
+        let sig = counter_sig(&host, env);
+        // 量在借用外做（不在 RefCell 借用里碰 DOM）
+        let mut slot = LAYOUT.with_borrow_mut(|st| std::mem::take(&mut st.counters[p as usize]));
+        let refit = slot.refit(sig, || {
+            (
+                host.child_element_count() as usize,
+                f64::from(host.offset_height()),
+            )
         });
+        LAYOUT.with_borrow_mut(|st| st.counters[p as usize] = slot);
         out.push((p, refit));
     }
     out
+}
+
+/// 计数徽章宿主高度的输入签名（只读 DOM 文本 / 属性，不读布局）：宿主子树（徽章集合 / 文案 / 数值 / 展开态 / 隐藏类，
+/// `outerHTML`）、各级祖先的全部属性（面板根的行内宽 / 字号 / `--body-zoom` / class、`body[data-phase]`、`html` 的皮肤
+/// 变量 / `lang` / 字号倍率…）、客户区与像素比、样式表 / 字体就绪纪元。这些都没变，宿主的高就不会变。
+fn counter_sig(host: &HtmlElement, env: &Env) -> String {
+    let mut sig = host.outer_html();
+    let mut up = host.parent_element();
+    while let Some(el) = up {
+        sig.push('\u{1}');
+        for name in el
+            .get_attribute_names()
+            .iter()
+            .filter_map(|n| n.as_string())
+        {
+            let value = el.get_attribute(&name).unwrap_or_default();
+            sig.push_str(&name);
+            sig.push('=');
+            sig.push_str(&value);
+            sig.push('\u{2}');
+        }
+        up = el.parent_element();
+    }
+    let dpr = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio());
+    // 浮点按位进签名（整数格式化，不链 Rust 的 f64 格式化，W-7）
+    sig.push_str(&format!(
+        "\u{1}{}x{}@{}#{}",
+        env.vw.to_bits(),
+        env.vh.to_bits(),
+        dpr.to_bits(),
+        settled_epoch()
+    ));
+    sig
 }
 
 /// TS `enqueueZoom`：隐藏的面板不测；内容没重建且缩放指纹没变就跳过。
@@ -1392,6 +1455,70 @@ mod tests {
         );
         assert_eq!(settled.get_untracked(), 1);
         LAYOUT.with_borrow_mut(|st| st.scheduled = false);
+    }
+
+    /// r15（布局抖动）：签名不变就不量（`measure` 不被调用 = 不读 `offsetHeight`、不强制布局）；签名变了才量一次。
+    #[test]
+    fn counter_slot_measures_only_when_the_signature_changes() {
+        let calls = std::cell::Cell::new(0_u32);
+        let read = |v: (usize, f64)| {
+            calls.set(calls.get() + 1);
+            v
+        };
+        let mut slot = CounterSlot::default();
+        assert!(
+            slot.refit("a".to_owned(), || read((3, 40.0))),
+            "首帧必量、必重测"
+        );
+        assert_eq!(calls.get(), 1);
+        assert!(
+            !slot.refit("a".to_owned(), || read((9, 99.0))),
+            "签名不变：沿用读数"
+        );
+        assert_eq!(calls.get(), 1, "签名不变不读布局");
+        assert!(
+            !slot.refit("b".to_owned(), || read((3, 40.0))),
+            "纯数值刷新：量了、高没变"
+        );
+        assert_eq!(calls.get(), 2);
+        assert!(slot.refit("c".to_owned(), || read((3, 58.0))), "高变了");
+        assert!(!slot.refit("c".to_owned(), || read((3, 58.0))));
+        assert_eq!(calls.get(), 3);
+    }
+
+    /// r15（布局抖动）：读数是签名的函数时（签名覆盖宿主高度的全部输入），逐轮判定与改前「每轮都量」完全一致——
+    /// 落到 `fit_bodies_zoom` 的任务集合不变，最终 zoom 不变。
+    #[test]
+    fn counter_slot_matches_measuring_every_pass() {
+        let reading = |sig: &str| (sig.len() % 3, if sig.contains('x') { 58.0 } else { 40.0 });
+        let seq = ["a", "a", "ab", "ax", "ax", "a", "abc", "abc", "x", "a", "a"];
+        let mut slot = CounterSlot::default();
+        let mut every_pass: Option<(usize, f64)> = None;
+        for sig in seq {
+            let next = reading(sig);
+            let want = every_pass.is_none_or(|prev| counter_host_needs_refit(prev, next));
+            if want {
+                every_pass = Some(next);
+            }
+            assert_eq!(slot.refit(sig.to_owned(), || reading(sig)), want, "{sig}");
+        }
+    }
+
+    /// r15（布局抖动，源码锁）：计数徽章宿主的 `offsetHeight` 只在 [`CounterSlot::refit`] 的量闭包里读，先算签名。
+    #[test]
+    fn counter_height_is_read_only_behind_the_signature() {
+        let src = include_str!("layout.rs");
+        let body = src
+            .split("fn counters_refit(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .unwrap_or_default();
+        let sig = body.find("counter_sig(&host, env)");
+        let refit = body.find("slot.refit(sig, ||");
+        let read = body.find("host.offset_height()");
+        assert!(sig.is_some() && refit.is_some() && read.is_some());
+        assert!(sig < refit && refit < read, "签名 → refit → 量闭包里读");
+        assert_eq!(body.matches("offset_height()").count(), 1);
     }
 
     /// r15 ②（源码锁）：量 chip 宽（卡组 / 对手副标题）与对手手牌错排的三处 Effect 都订阅就绪纪元。
