@@ -18,9 +18,11 @@ use serde_json::{Map, Value};
 
 use crate::util::{js_re, read_text, repo_root};
 
+mod dom_i18n;
 mod layout_locks;
 mod overlay_ui;
 mod overlay_units;
+mod tokens;
 
 /// 两窗共用的令牌 + 卡牌行基组。
 const TOKENS: &str = "src/renderer/styles/tokens.css";
@@ -258,7 +260,7 @@ fn rust_lex(src: &str) -> RustLex {
     let char_lit = js_re(r"^'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'");
     let raw_head = js_re(r#"^r(#*)""#);
     let mut code: Vec<char> = chars.clone();
-    let mut strings = Vec::new();
+    let mut strings: Vec<String> = Vec::new();
     let blank = |code: &mut [char], from: usize, to: usize| {
         for c in code.iter_mut().take(to).skip(from) {
             if *c != '\n' {
