@@ -881,7 +881,12 @@ fn place_pop(pop: &HtmlElement, anchor: AnchorBox, prefer_left: bool) {
     });
     let style = pop.style();
     for (prop, value) in [("left", x), ("top", y)] {
-        if let Err(err) = style.set_property(prop, &format!("{value}px")) {
+        let value = format!("{value}px");
+        // 位置没变就不写（悬浮层每帧 reconcile 都会走到这里；写同值也算一条 style 变更）
+        if style.get_property_value(prop).ok().as_deref() == Some(value.as_str()) {
+            continue;
+        }
+        if let Err(err) = style.set_property(prop, &value) {
             leptos::logging::warn!("[hm-ui] 卡牌大图定位 {prop} 失败：{err:?}");
         }
     }

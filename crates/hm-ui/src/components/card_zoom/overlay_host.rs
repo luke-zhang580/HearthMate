@@ -578,7 +578,11 @@ fn fit_pop_to_viewport(pop: &HtmlElement) {
         .filter(|cur| cur.is_finite() && *cur > 0.0)
         .unwrap_or(ART_START_VH);
     let vh = pop_art_max_height_vh(over_px, f64::from(art.offset_height()), inner_h, start);
-    let _set = style.set_property("max-height", &format!("{}vh", js_number_text(vh)));
+    let value = format!("{}vh", js_number_text(vh));
+    // 到下限后每帧算出的值不再变：同值不写（写同值也算一条 style 变更）
+    if style.get_property_value("max-height").ok().as_deref() != Some(value.as_str()) {
+        let _set = style.set_property("max-height", &value);
+    }
 }
 
 /* ───────────────────────── 文字模式（TS cardPopText.ts） ───────────────────────── */
@@ -731,7 +735,7 @@ fn on_load(ev: &Event) {
         return;
     }
     let anchored = with_session(|s| {
-        s.hover_card_id.is_some() && s.anchor.as_ref().is_some_and(Element::is_connected)
+        s.hover_card_id.is_some() && s.anchor.as_ref().is_some_and(|a| a.is_connected())
     });
     if anchored {
         position_now();
