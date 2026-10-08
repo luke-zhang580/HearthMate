@@ -680,16 +680,17 @@ fn data_tail(env: SettingsCtx) -> impl IntoView {
             {plain_button(env, "btn-clear-matches", "i-trash", "btn.clearMatches", "btn danger")}
             <span id="clear-matches-msg" class="hint">{move || env.clear_msg.get()}</span>
         </div>
+        // 三段说明在 `.fold` 单元里，是 TS `highlightUnit` 会画的 `.hnt` 槽（LOG-r12 §6.2 ④）
         <details class="fold" id="backup-restore-fold">
             <summary data-i18n="settings.backupRestore">{tr.t("settings.backupRestore")}</summary>
             <p class="hnt hint" data-i18n="settings.clearMatchesHint1">
-                {tr.t("settings.clearMatchesHint1")}
+                {dom::hl_slot(env.query, tr.t("settings.clearMatchesHint1"))}
             </p>
             <p class="hnt hint" data-i18n="settings.clearMatchesHint2">
-                {tr.t("settings.clearMatchesHint2")}
+                {dom::hl_slot(env.query, tr.t("settings.clearMatchesHint2"))}
             </p>
             <p class="hnt hint" data-i18n="settings.clearMatchesHint3">
-                {tr.t("settings.clearMatchesHint3")}
+                {dom::hl_slot(env.query, tr.t("settings.clearMatchesHint3"))}
             </p>
             <div class="btn-row">
                 {plain_button(env, "btn-restore-doc", "i-note", "settings.restoreHint", "btn ghost")}

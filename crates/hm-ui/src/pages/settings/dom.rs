@@ -1,6 +1,7 @@
-//! 设置页对 DOM 的命令式小段（与 TS 同算法）：搜索过滤（TS `applySettingsFilter` / `settingUnits`）、深链露出（TS
-//! `revealSettingAnchor`）、左侧导航随滚动高亮（TS `bindSettingsNav` 的 IntersectionObserver 观察带）、按钮 loading、剪贴板、
-//! 底图缩略图地址（改写交 `crate::skin::host_bg_image_css`）。
+//! 设置页对 DOM 的命令式小段（与 TS 同算法）：搜索过滤（TS `applySettingsFilter` / `settingUnits`）与命中词高亮槽
+//! （TS `highlightUnit`）、深链露出与收回（TS `revealSettingAnchor` / `clearRevealedSettingFolds`）、左侧导航随滚动高亮
+//! （TS `bindSettingsNav` 的 IntersectionObserver 观察带）、按钮 loading、剪贴板、底图缩略图地址（改写交
+//! `crate::skin::host_bg_image_css`）。
 //!
 //! 过滤单元里有计数器 / 皮肤两包渲染的节点，只能按选择器扫；`querySelectorAll` / `scrollIntoView(options)` /
 //! `navigator.clipboard` 这些 web-sys 没开特性的 API 一律经 `js_sys::Reflect` 调，不改 Cargo.toml。
@@ -84,6 +85,25 @@ fn is_hidden(el: &Element) -> bool {
 }
 
 /* ───────────────────────── 搜索过滤 ───────────────────────── */
+
+/// 命中词高亮的纯文本槽（TS `highlightUnit` 画过滤单元**后代**里的 `.lbl` / `.hnt` / `.name` / `.desc`；口径同 TS：搜索词
+/// 已去首尾空白转小写，原文小写后找第一处，不做拼音）：文字随取词闭包与搜索词更新，命中段包 `<mark>`。
+///
+/// 文字闭包先装箱，所有槽共用这一个响应式闭包类型（体积：每个不同类型的 `move ||` 子节点都要单独实例化一份 RenderEffect）。
+/// TS 只在露出的单元里画；这里命中即画——藏着的单元看不见，差别只在普通形态下深链露出的组（TS 不把它当过滤宿主，
+/// 不过滤也不画；这里同样不过滤，但命中词照画）。
+pub(super) fn hl_slot(
+    query: RwSignal<String>,
+    text: impl Fn() -> String + Send + 'static,
+) -> AnyView {
+    let text: Box<dyn Fn() -> String + Send> = Box::new(text);
+    (move || super::rows::hl(text(), &query.get())).into_any()
+}
+
+/// 固定文字的高亮槽（皮肤卡的名称 / 说明）：同一个闭包类型，多处共用一份实例化。
+pub(super) fn hl_owned(query: RwSignal<String>, text: String) -> AnyView {
+    hl_slot(query, move || text.clone())
+}
 
 /// 一个宿主里的过滤单元：命中选择器、且不在另一个单元里面的（文档序里祖先先出现，只比最近收下的那个即可）。
 fn units(host: &Element) -> Vec<Element> {

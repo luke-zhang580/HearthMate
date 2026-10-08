@@ -313,8 +313,8 @@ fn hint_text(env: SettingsCtx, schema: &SettingsUiSchema, row: &SettingRowSchema
         .unwrap_or_default()
 }
 
-/// 文字里的搜索命中词包一层 `<mark>`（TS `highlightUnit`）。
-fn hl(text: String, q: &str) -> AnyView {
+/// 文字里的搜索命中词包一层 `<mark>`（TS `highlightUnit`）；槽位经 [`dom::hl_slot`] 接搜索词。
+pub(super) fn hl(text: String, q: &str) -> AnyView {
     match hit_range(&text, q) {
         Some((start, end)) => {
             let pre = text[..start].to_owned();
@@ -576,7 +576,7 @@ pub(super) fn row_view(
         let slot = row.label_id.clone();
         view! {
             <span class="lbl" id=lbl_id data-i18n=label_key data-expert-i18n=expert_key>
-                {move || hl(label_of(tr, key.as_deref(), slot.as_deref()), &env.query.get())}
+                {dom::hl_slot(env.query, move || label_of(tr, key.as_deref(), slot.as_deref()))}
             </span>
         }
     };
@@ -676,14 +676,13 @@ fn hint_view(
             data-i18n=row.hint_key.clone()
             class:hidden=move || no_source && env.update_src.get()
         >
-            {move || {
-                let text = schema
+            {dom::hl_slot(env.query, move || {
+                schema
                     .rows
                     .get(idx)
                     .map(|r| hint_text(env, &schema, r))
-                    .unwrap_or_default();
-                hl(text, &env.query.get())
-            }}
+                    .unwrap_or_default()
+            })}
         </span>
     })
 }
@@ -1076,9 +1075,14 @@ fn secret_view(
     let [id, eye_id, eye_key] = ids;
     let eye_label = eye_key.clone();
     let disabled = dis(meta);
+    // 「已设置」也是 TS `highlightUnit` 会画的 `.hnt` 槽（在 `.setting-row` 单元里）
+    let query = super::use_settings().query;
     let set = move || {
         val.with(|v| v.as_str().is_some_and(|s| !s.is_empty()))
-            .then(|| view! { <span class="hnt secret-set">{t_or(tr, "settings.secretSet", "Set".to_owned())}</span> })
+            .then(|| {
+                let text = move || t_or(tr, "settings.secretSet", "Set".to_owned());
+                view! { <span class="hnt secret-set">{dom::hl_slot(query, text)}</span> }
+            })
     };
     let input = field_input(
         Field {
