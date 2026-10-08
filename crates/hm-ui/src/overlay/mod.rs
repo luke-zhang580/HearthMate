@@ -256,11 +256,17 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
         crate::fatal::remember_dict(tr.now());
         crate::fatal::show_fatal(crate::fatal::FatalKind::Init, &err);
     });
-    // 就绪闸门：首帧上屏（回放驱动据此开始计时）
+    // 就绪闸门：首帧上屏（回放驱动据此开始计时）。报过一次就不再读 `state`——本轮没有订阅任何信号，Effect 自动退订，
+    // 不再每帧为幂等的 `frame_done` 跑一遍（r15 ④）
     {
         let ready = Rc::clone(&ready);
+        let framed = Cell::new(false);
         Effect::new(move |_| {
+            if framed.get() {
+                return;
+            }
             if state.with(Option::is_some) {
+                framed.set(true);
                 ready.frame_done();
             }
         });
@@ -359,5 +365,19 @@ mod tests {
         ] {
             assert!(settle.contains(needle), "{needle}");
         }
+    }
+
+    /// r15 ④（源码锁）：就绪 Effect 首次见到帧、报过 `frame_done` 后置位并提前返回，不再读 `state`（自动退订）。
+    #[test]
+    fn ready_effect_retires_after_the_first_frame() {
+        let page = fn_body("page");
+        let retired = page.find("if framed.get() {");
+        let read = page.find("state.with(Option::is_some)");
+        let mark = page.find("framed.set(true);");
+        assert!(
+            matches!((retired, read, mark), (Some(a), Some(b), Some(c)) if a < b && b < c),
+            "先判退订标记、再读 state、见到帧后置位"
+        );
+        assert!(page.contains("ready.frame_done();"));
     }
 }
