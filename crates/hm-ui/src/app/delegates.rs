@@ -692,7 +692,8 @@ mod tests {
             .filter(|l| !l.trim_start().starts_with("//"))
             .collect::<Vec<_>>()
             .join("\n");
-        for banned in ["set_timeout_with_handle", "TimeoutHandle"] {
+        // R13-X10：once_into_js 只在被调用时释放，取消的计时会泄漏闭包与锚点元素
+        for banned in ["set_timeout_with_handle", "TimeoutHandle", "once_into_js"] {
             assert!(!code.contains(banned), "tip 计时不得用 {banned}");
         }
         for needed in [

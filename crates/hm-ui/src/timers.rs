@@ -79,8 +79,10 @@ pub(crate) fn timeout(cb: impl FnOnce() + 'static, delay: Duration) -> Result<Ti
 }
 
 fn timeout_boxed(cb: Box<dyn FnOnce()>, delay: Duration) -> Result<Timer, JsValue> {
-    // 同 leptos `closure_once`（`helpers.rs:153`）：包成可多次调用、只跑一次的闭包再交给 JS GC。不用
-    // `Closure::once_into_js`：它的闭包只有被调用才释放，清掉的计时（去抖 / 悬停最常见）会连同捕获的元素一起泄漏
+    // 同 leptos `closure_once`（`helpers.rs:150-161`）：FnMut 包 FnOnce 的 `Closure::new` + `into_js_value()`，JS 函数被
+    // 回收时 Rust 闭包随之释放，被 clear 取消、从未调用的计时也一样（R13-X10，与 int/r13 49ef34b1 的 tip 计时同写法）。
+    // 不用 `Closure::once_into_js`：它只在被调用时释放，取消的计时（去抖 / 悬停最常见）连同捕获的元素永久泄漏。
+    // 也不把 `Closure` 存进 [`Timer`]、clear 时 drop：回调里嵌套触发 clear 会 drop 正在执行的闭包（[`Timer`] 只存 id）。
     let mut cb = Some(cb);
     let js = Closure::<dyn FnMut()>::new(move || {
         if let Some(cb) = cb.take() {
@@ -214,13 +216,15 @@ mod tests {
     /// 要存句柄的计时一律经本模块（[`timeout`] / [`interval`] / [`timeout_js`]）。
     #[test]
     fn hm_ui_source_has_no_i32_timer_handles() {
-        const BANNED: [&str; 6] = [
+        const BANNED: [&str; 7] = [
             "TimeoutHandle",
             "IntervalHandle",
             "set_timeout_with_handle",
             "set_interval_with_handle",
             "clear_timeout_with_handle",
             "clear_interval_with_handle",
+            // R13-X10：只在被调用时释放，被 clear 取消的计时连同捕获的元素泄漏
+            "once_into_js",
         ];
         let sources = production_sources();
         let mut hits = Vec::new();
@@ -256,9 +260,14 @@ mod tests {
             "\"clearInterval\"",
             "id.as_f64()",
             "JsValue::from_f64(self.id())",
+            // R13-X10：回调闭包同 leptos closure_once，交给 JS GC
+            "Closure::<dyn FnMut()>::new(",
+            ".into_js_value()",
         ] {
             assert!(code.contains(needed), "缺 {needed}");
         }
         assert!(!code.contains("i32"), "计时 id 不得经 i32");
+        // 句柄只存 id、不持有 `Closure`（clear 时 drop 闭包会砸掉正在执行的回调；`Timer: Copy` 另由编译期断言锁住）
+        assert!(!code.contains("Closure<"), "Timer 不得持有 Closure");
     }
 }
