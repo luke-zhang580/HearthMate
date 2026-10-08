@@ -17,6 +17,10 @@ import { execFileSync } from 'node:child_process';
  *   （`tauriCsp`）与 tauri.conf.json 的 csp 逐字相同；主窗是 WASM 时核 hm-ui 产物（`crates/hm-ui/dist`，先
  *   `npm run build:ui`）：引导脚本 / 胶水 JS / wasm（文件头 `\0asm`）/ 预载在位、无内联脚本、CSP 与源码一致、
  *   样式表 / 图标 / 内置纹理 `assets/skins/texture-1.jpg` 在位。
+ * - 悬浮层试用页（r14-ovl-trial）：hm-ui 悬浮层页源码 `crates/hm-ui/overlay.html` 的 CSP 与主窗页源码逐字相同（装配后
+ *   因此同样等于 tauri.conf.json 的 csp）；主窗是 WASM 时核 `crates/hm-ui/dist/overlay.html`：引导脚本带
+ *   `data-entry="overlay"`、指向悬浮层包 `hm-ui-overlay.js` / `hm-ui-overlay_bg.wasm`（文件头 `\0asm`）、无内联脚本、
+ *   悬浮层三张样式表 / 图标 / 内置纹理在位——stage 把它与悬浮层包一起装进 `dist/tauri` 根。
  *
  * 2026-09-22：Electron 主进程归档到 archive/electron-ts 后，打包面（E-02）与打包布局（E-14）
  * 两节随 electron-builder 配置一并删除——Tauri 的出包与装卸验证在 .github/workflows/rust.yml
@@ -32,7 +36,9 @@ import { forbiddenBundlePaths } from './lib/bundleGuard.mjs';
 import {
   HM_UI_DIST,
   HM_UI_INDEX_SRC,
+  HM_UI_OVERLAY_SRC,
   MAIN_PAGES,
+  OVERLAY_PAGE_WASM,
   cspAddToken,
   cspOf,
   distRelOf,
@@ -363,6 +369,12 @@ const mainBuild = mainBuildOf(mainWindowUrl(tauriConf));
     tauriCsp(uiCsp),
     'tauri.conf.json 的 app.security.csp 必须等于 hm-ui 主窗页 CSP 装配后（stageHtml）的样子',
   );
+  // r14-ovl-trial：悬浮层试用页与主窗页同一份 CSP（装配后因此也与宿主逐字相同）
+  assert.equal(
+    cspOf(read(HM_UI_OVERLAY_SRC)),
+    uiCsp,
+    `${HM_UI_OVERLAY_SRC} 的 CSP 必须与 ${HM_UI_INDEX_SRC} 逐字相同`,
+  );
   if (mainBuild === 'wasm') {
     const dist = path.join(projectRoot, HM_UI_DIST);
     const index = path.join(dist, MAIN_PAGES.wasm);
@@ -390,6 +402,36 @@ const mainBuild = mainBuildOf(mainWindowUrl(tauriConf));
       readFileSync(path.join(dist, distRelOf(refs.boot.js)), 'utf8'),
       /\bexport\s*\{[^}]*\bas default\b/,
       `${refs.boot.js} 不像 wasm-bindgen（--target web）的胶水 JS（缺缺省导出的 init）`,
+    );
+    // r14-ovl-trial：悬浮层试用页（stage 装到 dist/tauri 根，overlayEngine = "wasm" 时悬浮层 / 面板窗载它）
+    const overlayPage = path.join(dist, OVERLAY_PAGE_WASM);
+    assert.ok(
+      existsSync(overlayPage),
+      `缺 ${HM_UI_DIST}/${OVERLAY_PAGE_WASM}（hm-ui 悬浮层页，index.html 的 copy-file 拷进 dist）——先跑 npm run build:ui`,
+    );
+    const overlayHtml = readFileSync(overlayPage, 'utf8');
+    const overlayProblems = hmUiPageProblems({
+      html: overlayHtml,
+      exists: (relativePath) => existsSync(path.join(dist, relativePath)),
+      expectCsp: uiCsp,
+      entry: 'overlay',
+    });
+    assert.deepEqual(
+      overlayProblems,
+      [],
+      `hm-ui 悬浮层页自检（${HM_UI_DIST}/${OVERLAY_PAGE_WASM}）:\n  ${overlayProblems.join('\n  ')}`,
+    );
+    const overlayRefs = hmUiEntryRefs(overlayHtml);
+    const overlayWasm = readFileSync(path.join(dist, distRelOf(overlayRefs.boot.wasm)));
+    assert.deepEqual(
+      [...overlayWasm.subarray(0, 4)],
+      [0x00, 0x61, 0x73, 0x6d],
+      `${overlayRefs.boot.wasm} 不是 WebAssembly 模块（文件头应为 \\0asm）`,
+    );
+    assert.match(
+      readFileSync(path.join(dist, distRelOf(overlayRefs.boot.js)), 'utf8'),
+      /\bexport\s*\{[^}]*\bas default\b/,
+      `${overlayRefs.boot.js} 不像 wasm-bindgen（--target web）的胶水 JS（缺缺省导出的 init）`,
     );
   }
 }

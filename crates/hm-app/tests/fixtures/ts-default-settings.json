@@ -378,5 +378,6 @@
   "bgPinnedMinions": [],
   "bgPinnedRaces": [],
   "bgPinsRemember": false,
-  "settingsVersion": 3
+  "settingsVersion": 3,
+  "overlayEngine": "ts"
 }
