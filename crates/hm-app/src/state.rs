@@ -426,7 +426,7 @@ impl FrameAudience {
     /// 这个受众收不收顶层键 `key`。
     fn keeps_key(self, key: &str) -> bool {
         self.keeps()
-            .is_none_or(|keys| keys.iter().any(|k| *k == key))
+            .is_none_or(|keys| keys.contains(&key))
     }
 }
 
