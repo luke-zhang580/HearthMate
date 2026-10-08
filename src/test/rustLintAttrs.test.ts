@@ -17,6 +17,8 @@ interface LintAttr {
 }
 interface RustLintAttrsLib {
   COGNITIVE_COMPLEXITY_SITE_CAP: number;
+  LINT_SCAN_DIRS: string[];
+  listRustFiles(root?: string, dirs?: string[]): string[];
   maskRustSource(src: string): string;
   findLintAttrs(masked: string): LintAttr[];
   scanRustLintAttrs(root?: string): { files: string[]; attrs: LintAttr[] };
@@ -58,6 +60,28 @@ test('IR-G2-04-r1：工作区开着 allow_attributes / allow_attributes_without_
       `crates/${name}/Cargo.toml 缺 [lints] workspace = true`,
     );
   }
+  // r13-xtask ②：xtask 也是工作区成员，同样继承工作区 lint
+  assert.ok(
+    lib.inheritsWorkspaceLints(
+      fs.readFileSync(path.join(REPO_ROOT, 'xtask', 'Cargo.toml'), 'utf8'),
+    ),
+    'xtask/Cargo.toml 缺 [lints] workspace = true',
+  );
+});
+
+test('r13-xtask ②：lint 属性守卫扫 crates/ 与 xtask/，listRustFiles 缺省仍只看 crates/（dead-pub-fns 口径）', async () => {
+  const lib = await load();
+  assert.deepEqual(lib.LINT_SCAN_DIRS, ['crates', 'xtask']);
+  const { files } = lib.scanRustLintAttrs(REPO_ROOT);
+  assert.ok(files.includes('xtask/src/main.rs'), '没扫到 xtask/src/main.rs');
+  assert.ok(files.includes('xtask/src/tasks/lint_attrs.rs'));
+  assert.ok(files.every((f) => f.startsWith('crates/') || f.startsWith('xtask/')));
+  const cratesOnly = lib.listRustFiles(REPO_ROOT);
+  assert.ok(cratesOnly.length > 0 && cratesOnly.every((f) => f.startsWith('crates/')));
+  assert.equal(
+    cratesOnly.length + files.filter((f) => f.startsWith('xtask/')).length,
+    files.length,
+  );
 });
 
 test('IR-G2-04-r1：crates 下没有 allow 属性（含 cfg_attr 与内层 #![allow]），expect 都写了 reason', async () => {

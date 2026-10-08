@@ -1,4 +1,4 @@
-//! `scripts/rust-lint-attrs.mjs` 的移植：扫 `crates/**/*.rs`，找出
+//! `scripts/rust-lint-attrs.mjs` 的移植：扫 `crates/**/*.rs` 与 `xtask/**/*.rs`（r13-xtask ②），找出
 //!   - `allow(…)`：外层 `#[allow]`、内层 `#![allow]`、`#[cfg_attr(…, allow(…))]` 一律不许；
 //!   - 缺 `reason = "…"` 的 `expect(…)`；
 //!
@@ -22,6 +22,10 @@ use crate::util;
 /// Cargo.toml 注释、`hm-core::log::power::tests::cognitive_complexity_expect_sites_do_not_grow_silently`
 /// 的上限一起改）。
 const COGNITIVE_COMPLEXITY_SITE_CAP: usize = 2;
+
+/// lint 属性守卫扫的目录（相对仓库根，与 JS 版 `LINT_SCAN_DIRS` 同值）：r13-xtask ② 把工作区成员
+/// `xtask/` 纳入。[`list_rust_files`]（dead-pub-fns 也用）仍只扫 `crates/`。
+const LINT_SCAN_DIRS: [&str; 2] = ["crates", "xtask"];
 
 static ATTR_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"#(!?)<ws>*\["));
 static LEVEL_RE: LazyLock<Regex> =
@@ -307,18 +311,25 @@ fn walk_rs(root: &Path, dir: &Path, out: &mut Vec<String>) -> crate::Result<()> 
     Ok(())
 }
 
-/// `crates/` 下全部 `.rs`（跳过 `target`、`node_modules` 与点目录、不跟随符号链接），
-/// 相对仓库根、`/` 分隔、按 JS 默认排序（UTF-16 序）。
-pub(crate) fn list_rust_files(root: &Path) -> crate::Result<Vec<String>> {
+/// `dirs` 下全部 `.rs`（跳过 `target`、`node_modules` 与点目录、不跟随符号链接），
+/// 相对仓库根、`/` 分隔、按 JS 默认排序（UTF-16 序；多个目录合起来排）。
+fn list_rust_files_in(root: &Path, dirs: &[&str]) -> crate::Result<Vec<String>> {
     let mut out = Vec::new();
-    walk_rs(root, &root.join("crates"), &mut out)?;
+    for dir in dirs {
+        walk_rs(root, &root.join(dir), &mut out)?;
+    }
     out.sort_by(|a, b| util::cmp_utf16(a, b));
     Ok(out)
 }
 
-/// 扫全部 Rust 源码的 lint 级别属性：返回 `(文件清单, 属性)`。
+/// `crates/` 下全部 `.rs`（JS 版 `listRustFiles` 的缺省口径；dead-pub-fns 用）。
+pub(crate) fn list_rust_files(root: &Path) -> crate::Result<Vec<String>> {
+    list_rust_files_in(root, &["crates"])
+}
+
+/// 扫全部 Rust 源码（[`LINT_SCAN_DIRS`]）的 lint 级别属性：返回 `(文件清单, 属性)`。
 fn scan_rust_lint_attrs(root: &Path) -> crate::Result<(Vec<String>, Vec<LintAttr>)> {
-    let files = list_rust_files(root)?;
+    let files = list_rust_files_in(root, &LINT_SCAN_DIRS)?;
     let mut attrs = Vec::new();
     for file in &files {
         let masked = mask_rust_source(&util::read_text(&root.join(file))?);
@@ -445,6 +456,39 @@ mod tests {
         // `// 注释😀` 五个基本平面字符 + 一个增补平面字符 → 7 个空格；`"x😀"` → 5 个；`'c'` → 3 个
         let masked = mask_rust_source("a // 注释😀\nb \"x😀\" 'c'");
         assert_eq!(masked, format!("a{}\nb{}", " ".repeat(8), " ".repeat(10)));
+    }
+
+    /// r13-xtask ②：守卫扫 crates/ 与 xtask/；dead-pub-fns 用的 list_rust_files 仍只看 crates/。
+    #[test]
+    fn scan_covers_xtask_but_dead_pub_fn_listing_does_not() {
+        let root = util::repo_root().unwrap();
+        let (files, attrs) = scan_rust_lint_attrs(&root).unwrap();
+        assert!(
+            files.iter().any(|f| f == "xtask/src/main.rs"),
+            "没扫到 xtask"
+        );
+        assert!(files.iter().any(|f| f == "xtask/src/tasks/lint_attrs.rs"));
+        assert!(files.iter().any(|f| f.starts_with("crates/hm-core/")));
+        assert!(
+            files
+                .iter()
+                .all(|f| f.starts_with("crates/") || f.starts_with("xtask/")),
+            "只扫 LINT_SCAN_DIRS"
+        );
+        assert!(
+            files
+                .windows(2)
+                .all(|w| util::cmp_utf16(&w[0], &w[1]).is_lt()),
+            "两个目录合起来按 UTF-16 序排、无重复"
+        );
+        assert_eq!(lint_attr_violations(&attrs), Vec::<String>::new());
+        let crates_only = list_rust_files(&root).unwrap();
+        assert!(!crates_only.is_empty());
+        assert!(crates_only.iter().all(|f| f.starts_with("crates/")));
+        assert_eq!(
+            crates_only.len() + files.iter().filter(|f| f.starts_with("xtask/")).count(),
+            files.len()
+        );
     }
 
     #[test]
