@@ -17,6 +17,9 @@ import * as path from 'node:path';
 
 const REPO_ROOT = path.join(__dirname, '..', '..');
 
+/** 词法口径撞名：字段名在渲染层作为 i18n 键 / 泛名出现，词法扫描算它「有读者」，但 TS 并不读契约里的这个字段。 */
+const COLLISION = '词法撞名（i18n 键 / 泛名），TS 不读';
+
 type Category =
   | '宿主自用'
   | '诊断'
@@ -24,7 +27,8 @@ type Category =
   | '宿主专用设置键'
   | '待接：界面缺提示'
   | '待接或删'
-  | 'WASM 页面读（TS 不读）';
+  | 'WASM 页面读（TS 不读）'
+  | typeof COLLISION;
 
 /** 渲染层零读取的契约字段 → 归类（`类型.字段`）。有了读点就从这里删掉。 */
 const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
@@ -61,14 +65,20 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'SetUiModeReply.snapshotSkipped': 'WASM 页面读（TS 不读）',
   // ── r10-gaps-a：批 2 宿主补缺（hm-ui 战绩页 / 卡组库读宿主口径；TS 渲染层照旧本地算） ──
   'DeckStats.rateTone': 'WASM 页面读（TS 不读）',
+  'DeckStats.lowSample': COLLISION,
   'MatchShareCardVM.rateTone': 'WASM 页面读（TS 不读）',
+  'MatchShareCardVM.lowSample': COLLISION,
   'BgPlaceHeadlineVM.avgTone': 'WASM 页面读（TS 不读）',
   'MatchBgOnlyMetricsVM.avgTone': 'WASM 页面读（TS 不读）',
   'MatchSummary.barRows': 'WASM 页面读（TS 不读）',
   'MatchSummary.bgStats': 'WASM 页面读（TS 不读）',
   'MulliganGroupStat.winRate': 'WASM 页面读（TS 不读）',
   'MulliganGroupStat.adviceRate': 'WASM 页面读（TS 不读）',
+  'MulliganCardStat.keepRate': COLLISION,
+  'MulliganCardStat.keptWr': COLLISION,
+  'MulliganCardStat.replacedWr': COLLISION,
   'MulliganCardStat.adviceRate': 'WASM 页面读（TS 不读）',
+  'ArchiveSummaryReply.rate': COLLISION,
   'ArchiveSummaryReply.nonBgWl': 'WASM 页面读（TS 不读）',
   'ArchiveSummaryReply.monthRows': 'WASM 页面读（TS 不读）',
   'ArchetypeMatrix.thinMin': 'WASM 页面读（TS 不读）',
@@ -282,11 +292,17 @@ test('IR2-D-14：契约里渲染层零读取的字段都有归类（新加的死
   const known = new Set(fields);
   const stale = Object.keys(UNREAD_CONTRACT_FIELDS).filter((f) => !known.has(f));
   assert.deepEqual(stale, [], '这些登记项在契约里已不存在');
-  // 登记项必须仍是零读取（同一词法口径下渲染层已出现该字段名，登记就过时了——有了读点就删掉）
-  const nowRead = Object.keys(UNREAD_CONTRACT_FIELDS).filter((f) =>
-    ids.has(f.slice(f.indexOf('.') + 1)),
-  );
+  // 登记项必须仍是零读取（同一词法口径下渲染层已出现该字段名，登记就过时了——有了读点就删掉）；
+  // 「词法撞名」一类例外：它本来就是词法命中而 TS 不读
+  const nowRead = Object.entries(UNREAD_CONTRACT_FIELDS)
+    .filter(([f, cat]) => cat !== COLLISION && ids.has(f.slice(f.indexOf('.') + 1)))
+    .map(([f]) => f);
   assert.deepEqual(nowRead, [], '这些登记项渲染层已有读者，从 UNREAD_CONTRACT_FIELDS 删掉');
+  // 反向：归「词法撞名」的字段名必须确实在渲染层词法命中，否则不再撞名，应改回普通归类
+  const notColliding = Object.entries(UNREAD_CONTRACT_FIELDS)
+    .filter(([f, cat]) => cat === COLLISION && !ids.has(f.slice(f.indexOf('.') + 1)))
+    .map(([f]) => f);
+  assert.deepEqual(notColliding, [], '这些登记项已不再撞名（渲染层零命中），改回普通归类');
   // 验收口径：零读取数 ≤ 已归类数
   assert.ok(unread.length <= Object.keys(UNREAD_CONTRACT_FIELDS).length);
 });
