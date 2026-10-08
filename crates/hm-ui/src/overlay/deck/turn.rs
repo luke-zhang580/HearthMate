@@ -1,0 +1,549 @@
+//! 回合行 `#turn-line`（§6.2 行 3）与回合秒表（TS `deck.ts` 的 `renderTurnLine`、`overlayHud.ts` 640–777 的
+//! `updateTurnElapsed` / `ensureTurnElapsedTimer`）。
+//!
+//! 回合行只看 `game.{result, inGame, turn, myTurn}` 与秒表开关，不连累主列表（TS docs/12 §4.4 单列指纹，这里本来就是
+//! 独立 Memo）。秒表读墙钟，宿主口径里没有（VM 是本帧事实的纯函数），只能前端走：定时器对齐回合 / 对局起点的整秒
+//! 边界逐跳（TS `turnTickDelayMs`），局外 / 关计时 / 面板不跟帧时停；每跳只改文本节点与几个属性（R7-X2：不重建子节点，
+//! 矩形上报的 MutationObserver 不因秒表整表重采），进度条只写 `--p`（CSSOM `setProperty`，同 TS）。
+
+use std::time::Duration;
+
+use hm_contract::types::GameVM;
+use leptos::prelude::*;
+
+use super::super::geometry::turn_progress_scale;
+use super::{follow, DeckEnv};
+use crate::i18n::Tr;
+use crate::pages::tip_kv_attrs;
+
+/// 回合预算（TS `TURN_BUDGET_SEC`）。
+const TURN_BUDGET_SEC: f64 = 75.0;
+/// 预警档：最后 20 秒（TS `TURN_ROPE_WARN_SEC`）。
+const TURN_ROPE_WARN_SEC: f64 = 20.0;
+
+/// 回合行左段（TS `turnLineMode` 三态）。
+#[derive(Clone, Debug, PartialEq, Default)]
+enum TurnHead {
+    /// 局外且无结果：不出字
+    #[default]
+    Idle,
+    /// 结算态：`turn-result win|loss|draw`，永远带字
+    Result { tone: &'static str, text: String },
+    /// 局内：「回合 N」+「我方回合 / 对方回合」
+    Turn { no: String, who: String, mine: bool },
+}
+
+/// 回合行的一次渲染结果。
+#[derive(Clone, Debug, PartialEq, Default)]
+struct TurnModel {
+    head: TurnHead,
+    /// `#turn-line.mine`：我方回合，或结算为胜
+    mine: bool,
+    /// 有秒表（TS `turnElapsedShouldShow`）
+    clock: bool,
+}
+
+/// TS `gameRound`：日志 TURN 双方各计一步，界面「回合 N」= 除 2 上取整。
+const fn game_round(turn: i64) -> i64 {
+    (turn + 1).div_euclid(2)
+}
+
+/// 宿主时间戳的 JS 真值判定（`g.turnStartedAt || g.matchStartedAt`：缺省与 0 都算没有）。
+fn stamp(v: Option<i64>) -> Option<i64> {
+    v.filter(|t| *t != 0)
+}
+
+/// TS `renderTurnLine` 的结构部分（`turnLineMode` + 结果色档 + 秒表有无）。
+fn turn_model(tr: Tr, g: &GameVM, show_timer: bool) -> TurnModel {
+    let clock = show_timer
+        && g.in_game
+        && (stamp(g.turn_started_at).is_some() || stamp(g.match_started_at).is_some());
+    if let Some(result) = g.result.as_deref().filter(|r| !r.is_empty()) {
+        let tone = match result {
+            "WON" => "win",
+            "LOST" => "loss",
+            _ => "draw",
+        };
+        return TurnModel {
+            head: TurnHead::Result {
+                tone,
+                text: tr.enum_or_empty("result", Some(result)),
+            },
+            mine: result == "WON",
+            clock,
+        };
+    }
+    if g.in_game && g.turn > 0 {
+        let n = game_round(g.turn).to_string();
+        return TurnModel {
+            head: TurnHead::Turn {
+                no: tr.fmt("overlay.turn", &[("n", n.as_str())]),
+                who: tr.get(if g.my_turn {
+                    "overlay.myTurn"
+                } else {
+                    "overlay.oppTurn"
+                }),
+                mine: g.my_turn,
+            },
+            mine: g.my_turn,
+            clock,
+        };
+    }
+    TurnModel {
+        head: TurnHead::Idle,
+        mine: false,
+        clock,
+    }
+}
+
+/// `shared/format.ts` 的 `formatMmSs`：`m:ss`，满小时 `h:mm:ss`（负数按 0）。
+pub(super) fn format_mm_ss(total_sec: f64) -> String {
+    let sec = if total_sec.is_finite() && total_sec > 0.0 {
+        total_sec.floor() as i64
+    } else {
+        0
+    };
+    let (h, m, s) = (sec / 3600, (sec % 3600) / 60, sec % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// 秒表色档（TS `turnTimerTone`）：≥ 75 s 超时、最后 20 s 预警。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum TimerTone {
+    #[default]
+    Ok,
+    Warn,
+    Rope,
+}
+
+fn turn_timer_tone(elapsed_sec: f64) -> TimerTone {
+    if elapsed_sec >= TURN_BUDGET_SEC {
+        TimerTone::Rope
+    } else if elapsed_sec >= TURN_BUDGET_SEC - TURN_ROPE_WARN_SEC {
+        TimerTone::Warn
+    } else {
+        TimerTone::Ok
+    }
+}
+
+/// 回合进度条百分比（TS `turnProgressPct`：0–100 整数，超时封顶；`Math.round` = 加 0.5 取下整）。
+fn turn_progress_pct(elapsed_sec: f64) -> f64 {
+    if !elapsed_sec.is_finite() || elapsed_sec <= 0.0 {
+        return 0.0;
+    }
+    (elapsed_sec / TURN_BUDGET_SEC * 100.0 + 0.5)
+        .floor()
+        .clamp(0.0, 100.0)
+}
+
+/// 下一跳的延时（TS `turnTickDelayMs`）：对齐起点的整秒边界，异常值回落 1000 ms。
+fn turn_tick_delay_ms(now: f64, started_at: Option<i64>) -> f64 {
+    let base = started_at.filter(|t| *t > 0).map_or(0.0, |t| t as f64);
+    let d = now - base;
+    let phase = d % 1000.0 + if d < 0.0 { 1000.0 } else { 0.0 };
+    let delay = 1000.0 - phase;
+    if delay <= 0.0 || delay > 1000.0 {
+        1000.0
+    } else {
+        delay
+    }
+}
+
+/// TS `tLabel`：带占位的文案模板 → 键值表的「键」（去掉 `{ph}` 与句尾 `×`，修剪；去光了就用原文）。
+pub(super) fn t_label(raw: &str, ph: &str) -> String {
+    let stripped = raw.replace(&format!("{{{ph}}}"), "");
+    let tail = stripped.trim_end();
+    let tail = tail.strip_suffix('×').unwrap_or(tail);
+    let label = tail.trim();
+    if label.is_empty() {
+        raw.to_owned()
+    } else {
+        label.to_owned()
+    }
+}
+
+/// 秒表一跳的读数（TS `updateTurnElapsed` 局内分支）。
+#[derive(Clone, Debug, PartialEq, Default)]
+struct ClockModel {
+    /// 对局总时长（有对局起点才有）
+    match_text: Option<String>,
+    /// 本回合（有回合起点才有）
+    turn_text: Option<String>,
+    tone: TimerTone,
+    /// 进度条 `--p`（0–1）
+    bar: f64,
+}
+
+fn clock_model(now: f64, turn_at: Option<i64>, match_at: Option<i64>) -> ClockModel {
+    let since = |t: i64| (now - t as f64) / 1000.0;
+    let match_text = match_at.map(|t| format_mm_ss(since(t)));
+    let Some(t) = turn_at else {
+        return ClockModel {
+            match_text,
+            ..ClockModel::default()
+        };
+    };
+    let sec = since(t);
+    ClockModel {
+        match_text,
+        turn_text: Some(format_mm_ss(sec)),
+        tone: turn_timer_tone(sec),
+        bar: turn_progress_scale(turn_progress_pct(sec)),
+    }
+}
+
+/// 秒表的 class（TS `setClassIfChanged` 写的 `warn` / `rope`）。
+const fn elapsed_class(tone: TimerTone) -> &'static str {
+    match tone {
+        TimerTone::Ok => "turn-elapsed",
+        TimerTone::Warn => "turn-elapsed warn",
+        TimerTone::Rope => "turn-elapsed rope",
+    }
+}
+
+/// 进度条轨道的 class（同上）。
+const fn progress_class(tone: TimerTone) -> &'static str {
+    match tone {
+        TimerTone::Ok => "turn-progress",
+        TimerTone::Warn => "turn-progress warn",
+        TimerTone::Rope => "turn-progress rope",
+    }
+}
+
+/// `#turn-line`：结果 / 回合两段 + 秒表。节点常驻（`overlay.html` 里就有）；面板不跟帧时停在最后一次。
+#[component]
+pub(super) fn TurnLine(env: DeckEnv) -> impl IntoView {
+    let DeckEnv { ctx, live, .. } = env;
+    let tr = ctx.tr;
+    let model = follow(live, move || {
+        let show_timer = ctx
+            .frame
+            .settings
+            .with(|s| s.as_ref().is_some_and(|s| s.show_timer));
+        ctx.frame.game.with(|g| {
+            g.as_ref()
+                .map(|g| turn_model(tr, g, show_timer))
+                .unwrap_or_default()
+        })
+    });
+    let clock_on = Memo::new(move |_| model.with(|m| m.clock));
+    let class = move || {
+        if model.with(|m| m.mine) {
+            "panel-turn mine"
+        } else {
+            "panel-turn"
+        }
+    };
+    let head = move || {
+        model.with(|m| match &m.head {
+            TurnHead::Idle => ().into_any(),
+            TurnHead::Result { tone, text } => {
+                let cls = format!("turn-result {tone}");
+                view! { <span class=cls>{text.clone()}</span> }.into_any()
+            }
+            TurnHead::Turn { no, who, mine } => {
+                let who_cls = if *mine { "turn-who mine" } else { "turn-who" };
+                view! {
+                    <span class="turn-no">{no.clone()}</span>
+                    <span class=who_cls>{who.clone()}</span>
+                }
+                .into_any()
+            }
+        })
+    };
+    let clock = move || clock_on.get().then(|| view! { <TurnClock env=env/> });
+    view! { <div class=class id="turn-line">{head}{clock}</div> }
+}
+
+/// 秒表 `#turn-elapsed` + 进度条 `.turn-progress > #turn-progress`（只在回合行有秒表时挂上）。
+#[component]
+fn TurnClock(env: DeckEnv) -> impl IntoView {
+    let DeckEnv { ctx, live, .. } = env;
+    let tr = ctx.tr;
+    let stamps = follow(live, move || {
+        ctx.frame.game.with(|g| {
+            g.as_ref()
+                .map(|g| (stamp(g.turn_started_at), stamp(g.match_started_at)))
+                .unwrap_or_default()
+        })
+    });
+    let now = RwSignal::new(js_sys::Date::now());
+    let clock = Memo::new(move |_| {
+        let (turn_at, match_at) = stamps.get();
+        clock_model(now.get(), turn_at, match_at)
+    });
+
+    // 逐跳定时器：起点变了（新回合）立刻刷一次并重新对齐；面板不跟帧时停（TS 局外 / 关计时自停，O-16）
+    let handle = StoredValue::new(None::<TimeoutHandle>);
+    let anchor = Memo::new(move |_| stamps.with(|(t, m)| t.or(*m)));
+    Effect::new(move |_| {
+        stamps.track();
+        let on = live.get();
+        if let Some(h) = handle.try_get_value().flatten() {
+            h.clear();
+            handle.set_value(None);
+        }
+        if on {
+            now.set(js_sys::Date::now());
+            schedule_tick(now, anchor, live, handle);
+        }
+    });
+    on_cleanup(move || {
+        if let Some(h) = handle.try_get_value().flatten() {
+            h.clear();
+        }
+    });
+
+    // 进度条只写 `--p`（TS：内联 transform 会压住 CSS，留自定义属性一份）；值没变不写
+    let bar = NodeRef::<leptos::html::I>::new();
+    Effect::new(move |prev: Option<String>| {
+        let p = to_fixed4(clock.with(|c| c.bar));
+        if prev.as_deref() != Some(p.as_str()) {
+            if let Some(el) = bar.get() {
+                let _set = el.style().set_property("--p", &p);
+            }
+        }
+        p
+    });
+
+    let lang = ctx.frame.lang;
+    let shape = Memo::new(move |_| {
+        clock.with(|c| (c.match_text.is_some(), c.turn_text.is_some()))
+    });
+    let data_shape = move || {
+        let (m, t) = shape.get();
+        lang.with(|l| format!("{}{}|{l}", if m { "m" } else { "" }, if t { "t" } else { "" }))
+    };
+    let data_sig = move || {
+        clock.with(|c| lang.with(|l| format!("{}|{l}", c.match_text.as_deref().unwrap_or(""))))
+    };
+    // 键值表：对局钟一行（有才给）+ 回合预算一行，标题是预算说明（三条孤儿键）
+    let tip = Memo::new(move |_| {
+        let mut rows = Vec::with_capacity(2);
+        if let Some(m) = clock.with(|c| c.match_text.clone()) {
+            rows.push((t_label(&tr.get("overlay.matchClock"), "t"), m));
+        }
+        rows.push((tr.get("overlay.turnRope"), format!("{}s", TURN_BUDGET_SEC as i64)));
+        tip_kv_attrs(&rows).unwrap_or_default()
+    });
+    let tone = Memo::new(move |_| clock.with(|c| c.tone));
+    let parts = move || {
+        let (m, t) = shape.get();
+        let match_part = m.then(|| {
+            view! { <span data-part="match">{move || clock.with(|c| c.match_text.clone().unwrap_or_default())}</span> }
+        });
+        let turn_part = t.then(|| {
+            view! {
+                <svg class="ic" aria-hidden="true">
+                    <use href="#i-timer"></use>
+                </svg>
+                <span data-part="turn">{move || clock.with(|c| c.turn_text.clone().unwrap_or_default())}</span>
+            }
+        });
+        (match_part, turn_part)
+    };
+    view! {
+        <span
+            id="turn-elapsed"
+            class=move || elapsed_class(tone.get())
+            data-shape=data_shape
+            data-sig=data_sig
+            data-tip-kv=move || tip.with(|t| t.0.clone())
+            data-tip-title=tr.t("overlay.turnBudgetTip")
+            title=move || tip.with(|t| t.1.clone())
+        >
+            {parts}
+        </span>
+        <div class=move || progress_class(tone.get())>
+            <i id="turn-progress" node_ref=bar></i>
+        </div>
+    }
+}
+
+/// 进度条值的 `toFixed(4)`（W-7：走 JS `Number#toFixed`，不链 Rust 浮点格式化）。
+fn to_fixed4(x: f64) -> String {
+    js_sys::Number::from(x)
+        .to_fixed(4)
+        .map(String::from)
+        .unwrap_or_default()
+}
+
+/// 排下一跳：到点记一次墙钟；仍该走就接着排。窗口 / 组件已销毁时信号读写都是 `try_*`，不 panic。
+fn schedule_tick(
+    now: RwSignal<f64>,
+    anchor: Memo<Option<i64>>,
+    live: Memo<bool>,
+    handle: StoredValue<Option<TimeoutHandle>>,
+) {
+    let Some(start) = anchor.try_get_untracked() else {
+        return;
+    };
+    let delay = turn_tick_delay_ms(js_sys::Date::now(), start);
+    let tick = move || {
+        handle.set_value(None);
+        if now.try_set(js_sys::Date::now()).is_some() {
+            return;
+        }
+        if live.try_get_untracked() == Some(true) {
+            schedule_tick(now, anchor, live, handle);
+        }
+    };
+    if let Ok(h) = set_timeout_with_handle(tick, Duration::from_millis(delay as u64)) {
+        handle.set_value(Some(h));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::i18n::I18n;
+
+    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
+        let tr = Tr::default();
+        let dict: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        tr.set(I18n::new("zh-CN".to_owned(), dict));
+        tr
+    }
+
+    /// hm-core `deck_panel` 1778–1782 的 `formatMmSs` 向量（同一份 TS `shared/format.ts`）。
+    #[test]
+    fn format_mm_ss_matches_ts() {
+        assert_eq!(format_mm_ss(0.0), "0:00");
+        assert_eq!(format_mm_ss(65.0), "1:05");
+        assert_eq!(format_mm_ss(65.9), "1:05");
+        assert_eq!(format_mm_ss(-3.0), "0:00");
+        assert_eq!(format_mm_ss(3600.0), "1:00:00");
+        assert_eq!(format_mm_ss(3661.0), "1:01:01");
+        assert_eq!(format_mm_ss(f64::NAN), "0:00");
+    }
+
+    #[test]
+    fn timer_tone_progress_and_tick_alignment() {
+        assert_eq!(turn_timer_tone(10.0), TimerTone::Ok);
+        assert_eq!(turn_timer_tone(55.0), TimerTone::Warn);
+        assert_eq!(turn_timer_tone(75.0), TimerTone::Rope);
+        assert_eq!(turn_progress_pct(0.0), 0.0);
+        assert_eq!(turn_progress_pct(37.5), 50.0);
+        assert_eq!(turn_progress_pct(0.37), 0.0);
+        assert_eq!(turn_progress_pct(0.38), 1.0, "Math.round 半数进位");
+        assert_eq!(turn_progress_pct(200.0), 100.0);
+        // 对齐起点整秒边界：起点 1000、此刻 3250 → 还差 750
+        assert_eq!(turn_tick_delay_ms(3250.0, Some(1000)), 750.0);
+        assert_eq!(turn_tick_delay_ms(3000.0, Some(1000)), 1000.0);
+        // 无起点按 0 对齐；时钟在起点之前（时钟回拨）照样落在 (0, 1000]
+        assert_eq!(turn_tick_delay_ms(2400.0, None), 600.0);
+        assert_eq!(turn_tick_delay_ms(800.0, Some(1000)), 200.0);
+    }
+
+    /// overlayDeckDom ⑥「回合行跟着更新」+ overlaySoloSettleDom 的结果行档位。
+    #[test]
+    fn turn_model_three_modes() {
+        let tr = tr_with(&[
+            ("overlay.turn", "回合 {n}"),
+            ("overlay.myTurn", "我方回合"),
+            ("overlay.oppTurn", "对方回合"),
+            ("result.WON", "胜利"),
+            ("result.LOST", "失败"),
+        ]);
+        let turn = GameVM {
+            in_game: true,
+            turn: 5,
+            my_turn: false,
+            ..GameVM::default()
+        };
+        let m = turn_model(tr, &turn, false);
+        assert_eq!(
+            m.head,
+            TurnHead::Turn {
+                no: "回合 3".to_owned(),
+                who: "对方回合".to_owned(),
+                mine: false
+            }
+        );
+        assert!(!m.mine && !m.clock);
+
+        let won = GameVM {
+            result: Some("WON".to_owned()),
+            turn: 9,
+            ..GameVM::default()
+        };
+        let m = turn_model(tr, &won, true);
+        assert_eq!(
+            m.head,
+            TurnHead::Result {
+                tone: "win",
+                text: "胜利".to_owned()
+            }
+        );
+        assert!(m.mine, "胜局回合行走 mine 档");
+        assert!(!m.clock, "局外不出秒表");
+        let lost = GameVM {
+            result: Some("LOST".to_owned()),
+            ..GameVM::default()
+        };
+        assert!(matches!(turn_model(tr, &lost, false).head, TurnHead::Result { tone: "loss", .. }));
+        let tied = GameVM {
+            result: Some("TIED".to_owned()),
+            ..GameVM::default()
+        };
+        assert!(matches!(turn_model(tr, &tied, false).head, TurnHead::Result { tone: "draw", .. }));
+
+        // 局内 turn 0（调度前）：不出字；有对局起点且开了计时 → 有秒表
+        let mull = GameVM {
+            in_game: true,
+            match_started_at: Some(1_758_600_000_000),
+            ..GameVM::default()
+        };
+        let m = turn_model(tr, &mull, true);
+        assert_eq!(m.head, TurnHead::Idle);
+        assert!(m.clock);
+        // 起点为 0 按没有算（JS 真值）
+        let zero = GameVM {
+            in_game: true,
+            turn_started_at: Some(0),
+            ..GameVM::default()
+        };
+        assert!(!turn_model(tr, &zero, true).clock);
+    }
+
+    #[test]
+    fn clock_model_reads_both_stamps() {
+        let m = clock_model(100_000.0, Some(40_000), Some(10_000));
+        assert_eq!(m.match_text.as_deref(), Some("1:30"));
+        assert_eq!(m.turn_text.as_deref(), Some("1:00"));
+        assert_eq!(m.tone, TimerTone::Warn);
+        assert!((m.bar - 0.8).abs() < 1e-9);
+        let only_match = clock_model(100_000.0, None, Some(10_000));
+        assert_eq!(only_match.turn_text, None);
+        assert_eq!(only_match.tone, TimerTone::Ok);
+        assert!((only_match.bar).abs() < 1e-9);
+    }
+
+    #[test]
+    fn t_label_strips_placeholder_and_tail_cross() {
+        assert_eq!(t_label("对局 {t}", "t"), "对局");
+        assert_eq!(t_label("Match {t}", "t"), "Match");
+        assert_eq!(t_label("前四 ×{n}", "n"), "前四");
+        assert_eq!(t_label("Top 4 ×{n}", "n"), "Top 4");
+        assert_eq!(t_label("{n}", "n"), "{n}", "去光了用原文");
+    }
+
+    #[test]
+    fn tone_classes() {
+        assert_eq!(elapsed_class(TimerTone::Ok), "turn-elapsed");
+        assert_eq!(elapsed_class(TimerTone::Rope), "turn-elapsed rope");
+        assert_eq!(progress_class(TimerTone::Warn), "turn-progress warn");
+        assert_eq!(game_round(1), 1);
+        assert_eq!(game_round(2), 1);
+        assert_eq!(game_round(3), 2);
+    }
+}
