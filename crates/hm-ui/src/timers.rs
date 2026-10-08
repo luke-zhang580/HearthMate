@@ -79,14 +79,18 @@ pub(crate) fn timeout(cb: impl FnOnce() + 'static, delay: Duration) -> Result<Ti
 }
 
 fn timeout_boxed(cb: Box<dyn FnOnce()>, delay: Duration) -> Result<Timer, JsValue> {
-    // 同 leptos：调试构建里回调在「非响应区」跑，回调里读信号不报「在响应上下文外读取」的告警
-    #[cfg(debug_assertions)]
-    let cb: Box<dyn FnOnce()> = Box::new(move || {
-        let _zone = leptos::reactive::diagnostics::SpecialNonReactiveZone::enter();
-        cb();
-    });
-    // 回调交给 JS GC（同 leptos：到点调用一次后释放；清掉的计时不再被调用）
-    let js = Closure::<dyn FnMut()>::once_into_js(cb);
+    // 同 leptos `closure_once`（`helpers.rs:153`）：包成可多次调用、只跑一次的闭包再交给 JS GC。不用
+    // `Closure::once_into_js`：它的闭包只有被调用才释放，清掉的计时（去抖 / 悬停最常见）会连同捕获的元素一起泄漏
+    let mut cb = Some(cb);
+    let js = Closure::<dyn FnMut()>::new(move || {
+        if let Some(cb) = cb.take() {
+            // 同 leptos：调试构建里回调在「非响应区」跑，回调里读信号不报「在响应上下文外读取」的告警
+            #[cfg(debug_assertions)]
+            let _zone = leptos::reactive::diagnostics::SpecialNonReactiveZone::enter();
+            cb();
+        }
+    })
+    .into_js_value();
     arm("setTimeout", &js, millis(delay), false)
 }
 
@@ -95,17 +99,14 @@ pub(crate) fn interval(cb: impl FnMut() + 'static, every: Duration) -> Result<Ti
     interval_boxed(Box::new(cb), every)
 }
 
-fn interval_boxed(cb: Box<dyn FnMut()>, every: Duration) -> Result<Timer, JsValue> {
-    #[cfg(debug_assertions)]
-    let cb: Box<dyn FnMut()> = {
-        let mut inner = cb;
-        Box::new(move || {
-            let _zone = leptos::reactive::diagnostics::SpecialNonReactiveZone::enter();
-            inner();
-        })
-    };
-    // 回调交给 JS GC（同 leptos `set_interval_with_handle`）
-    let js = Closure::<dyn FnMut()>::wrap(cb).into_js_value();
+fn interval_boxed(mut cb: Box<dyn FnMut()>, every: Duration) -> Result<Timer, JsValue> {
+    // 回调交给 JS GC（同 leptos `set_interval_with_handle`，`helpers.rs:469`）
+    let js = Closure::<dyn FnMut()>::new(move || {
+        #[cfg(debug_assertions)]
+        let _zone = leptos::reactive::diagnostics::SpecialNonReactiveZone::enter();
+        cb();
+    })
+    .into_js_value();
     arm("setInterval", &js, millis(every), true)
 }
 
