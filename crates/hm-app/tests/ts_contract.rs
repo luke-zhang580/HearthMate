@@ -30,7 +30,8 @@
 //! 真正序列化出 `null` 的字段（`AppState.deck` 等）逐个标 `ts(optional = false)`，渲染成 `f: T | null`。
 //!
 //! 运行期契约测试（`app.rs` 的 `production_hs_covers_every_ts_field`、`stores.rs` 的卡库帧测试）
-//! 读的也是这里的生成物（`test_support::ts_contract_fields`），不是手写 TS。
+//! r15 起改读 Rust 真源字段表（`test_support::contract_fields`，serde 派生的字段名表反射），不再读这里的
+//! 生成物；并存期由 `test_support::tests::rust_field_tables_match_ts_contract` 锁两份口径相同（随删 TS 一并删）。
 //!
 //! # Rust 不读手写 TS（r7-wasm0a，WASM 重写批 0）
 //!

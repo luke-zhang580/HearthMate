@@ -3,13 +3,22 @@
 //! 生成 hm-core 契约往返测试的 AppState 夹具 `crates/hm-core/tests/fixtures/appstate.sample.json`
 //! （`JSON.stringify(state, null, 2)` 加换行，与 JS 版逐字节相同）。三段来源与 JS 版相同：
 //! `settings` 沿用夹具里已有的那一段（设置默认值由 Rust `AppSettings::default()` 独占），再给像素
-//! 位置补上出厂值没有的 `anchor`；`counters` 由生成物 `src/shared/contract/constructed.ts` 的
-//! `CountersVM` 逐字段铺满；其余各 VM 是本文件末尾 `STATE_TEMPLATE` 里「每个可选字段都有值」的
+//! 位置补上出厂值没有的 `anchor`；`counters` 由契约类型 `CountersVM` 逐字段铺满；其余各 VM 是本文件末尾
+//! `STATE_TEMPLATE` 里「每个可选字段都有值」的
 //! 饱和样本——由 JS 版对象字面量逐字段转写（`cardLite` / `UI_TEXT_FULL` / `SKIN_VM_MAIN` /
 //! `SKIN_VM_OVERLAY` / 展开语法已展开；转写基准是 int/r10 的 JS 版，含 status.page / onboarding、
 //! overlay、counterBadges、skin、arenaDraft、oppPanel、deck 逐行口径与 deckPanel、bgPanel），`settings` / `counters` 两处是 null 占位。
 //! 模板 = JS 版产出的样本把这两处置 null（编排者合并时按此重建）。契约加了字段，在模板里
 //! 补上值再跑本任务。
+//!
+//! # 字段从哪来（r15-contract-rs）
+//!
+//! 「哪些设置键是像素位置」「`CountersVM` 有哪些字段、各是什么类型」取自 **Rust 契约源码**
+//! `crates/hm-contract/src/types.rs`（[`CONTRACT_SOURCE`]），不再读 ts-rs 生成物
+//! `src/shared/contract/{settings,constructed}.ts`——删 TS 之后本任务照样能跑。JS 版仍读生成物；
+//! 生成物的字段序就是 Rust 声明序、类型一一对应（`i64` ↔ `number`、`bool` ↔ `boolean`、
+//! `Vec<T>` ↔ `Array<T>`，`Option<T>` 只多一个 `?`），两版产出逐字节相同，由 `xtask-parity.sh` 的
+//! `contract-fixture` 一例对跑锁住。
 //!
 //! 用法：无参数。
 
@@ -18,9 +27,10 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use super::build_genpool::json::{self, js_str, obj, JsObject, JsValue};
-use super::build_genpool::{jsre, node};
+use super::build_genpool::node;
 
-const COUNTERS_HEAD: &str = "export type CountersVM = {";
+/// Rust 契约源码（相对仓库根）：`AppSettings` / `CountersVM` 都定义在这里。
+const CONTRACT_SOURCE: &str = "crates/hm-contract/src/types.rs";
 
 pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
     let root = node::repo_root()?;
@@ -76,25 +86,111 @@ fn has_anchor(value: &JsValue) -> bool {
     matches!(value, JsValue::Object(o) if o.contains("anchor"))
 }
 
-/// 像素位置设置（`OverlayPixelPos`）的可选 `anchor`：出厂值没有它，饱和样本补一个（已有的不动）。
-/// 键从生成物 settings.ts 里按类型取——主播遮罩两项是 `OverlayRatioPos`，没有 anchor。
-fn with_anchors(root: &Path, settings: &JsValue) -> crate::Result<JsValue> {
-    let text = node::read_text(
-        &root
-            .join("src")
-            .join("shared")
-            .join("contract")
-            .join("settings.ts"),
-    )?;
-    let re = jsre::js_regex(r"(\w+): OverlayPixelPos\b", "g")?;
-    let pixel_keys: Vec<String> = re
-        .captures_iter(&text)
-        .filter_map(|c| c.get(1))
-        .map(|m| m.as_str().to_string())
-        .collect();
-    if pixel_keys.is_empty() {
-        return Err("生成物 settings.ts 里找不到 OverlayPixelPos 字段".into());
+/// Rust 契约源码全文。
+fn contract_source(root: &Path) -> crate::Result<String> {
+    Ok(node::read_text(&root.join(CONTRACT_SOURCE))?)
+}
+
+/// serde `rename_all = "camelCase"` 的换算（与 serde_derive `RenameRule::CamelCase` 同一算法：先按 `_`
+/// 切词转 PascalCase，再把首字母改小写；`r#` 原始标识符先去前缀）。
+fn camel_case(field: &str) -> String {
+    let field = field.strip_prefix("r#").unwrap_or(field);
+    let mut pascal = String::with_capacity(field.len());
+    let mut capitalize = true;
+    for ch in field.chars() {
+        if ch == '_' {
+            capitalize = true;
+        } else if capitalize {
+            pascal.push(ch.to_ascii_uppercase());
+            capitalize = false;
+        } else {
+            pascal.push(ch);
+        }
     }
+    let mut chars = pascal.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_ascii_lowercase(), chars.as_str()),
+        None => String::new(),
+    }
+}
+
+/// Rust 契约结构体 `pub struct <name> { … }` 的字段：`(线上名, Rust 类型)`，按声明序（= ts-rs 生成序）。
+///
+/// 只认契约宏（`contract!` / `contract_custom_default!`，都带 `rename_all = "camelCase"`）里的写法：
+/// 字段一行 `pub snake_name: Type,`，属性一行一条、注释整行。线上名按 camelCase 换算，紧挨着的
+/// `#[serde(rename = "…")]` 覆盖它；`#[serde(skip)]` 的字段跳过（serde 与 ts-rs 都不导出）；
+/// `skip_serializing_if` / `default` / `*with` 不影响字段集合，照常收。`flatten`、`alias`、单向的
+/// `skip_serializing` / `skip_deserializing`、其它认不出的 serde 字段属性与认不出的行一律报错——字段集合
+/// 不再是「一行一个、平铺、线上名可推」时，宁可失败也不铺出错的样本。
+fn rust_struct_fields(src: &str, name: &str) -> crate::Result<Vec<(String, String)>> {
+    let head = format!("pub struct {name} {{");
+    let Some(start) = src.find(&head) else {
+        return Err(format!("{CONTRACT_SOURCE} 里找不到 pub struct {name}").into());
+    };
+    let mut out = Vec::new();
+    let mut rename: Option<String> = None;
+    let mut skip = false;
+    for raw in src[start + head.len()..].lines() {
+        let line = raw.trim();
+        if line == "}" {
+            return Ok(out);
+        }
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        if let Some(args) = line
+            .strip_prefix("#[serde(")
+            .and_then(|rest| rest.strip_suffix(")]"))
+        {
+            for arg in args.split(',').map(str::trim) {
+                if arg == "skip" {
+                    skip = true;
+                } else if let Some(wire) = arg
+                    .strip_prefix("rename = \"")
+                    .and_then(|rest| rest.strip_suffix('"'))
+                {
+                    rename = Some(wire.to_string());
+                } else if ![
+                    "skip_serializing_if",
+                    "default",
+                    "with",
+                    "serialize_with",
+                    "deserialize_with",
+                ]
+                .iter()
+                .any(|ok| arg.starts_with(ok))
+                {
+                    return Err(format!("{name} 里认不出的 serde 字段属性（{arg}）：{line}").into());
+                }
+            }
+            continue;
+        }
+        if line.starts_with("#[") {
+            // `cfg_attr(feature = "ts-export", ts(…))` 一类：只管 TS 可选性，不改线上名
+            continue;
+        }
+        let Some((field, ty)) = line
+            .strip_prefix("pub ")
+            .and_then(|decl| decl.split_once(": "))
+        else {
+            return Err(format!("{name} 里认不出的行：{line}").into());
+        };
+        let Some(ty) = ty.strip_suffix(',') else {
+            return Err(format!("{name}.{field} 的类型不在一行内：{line}").into());
+        };
+        let wire = rename.take().unwrap_or_else(|| camel_case(field));
+        if !std::mem::take(&mut skip) {
+            out.push((wire, ty.trim().to_string()));
+        }
+    }
+    Err(format!("pub struct {name} 没有收尾的 }}").into())
+}
+
+/// 像素位置设置（`OverlayPixelPos`）的可选 `anchor`：出厂值没有它，饱和样本补一个（已有的不动）。
+/// 键从 Rust 契约 `AppSettings` 里按类型取（必填的 `OverlayPixelPos` 字段，即生成物里 `key: OverlayPixelPos`
+/// 的那几项）——主播遮罩两项是 `OverlayRatioPos`，没有 anchor。
+fn with_anchors(root: &Path, settings: &JsValue) -> crate::Result<JsValue> {
+    let pixel_keys = pixel_pos_keys(&contract_source(root)?)?;
     let mut out = spread(settings);
     for key in &pixel_keys {
         let anchored = match out.get(key) {
@@ -117,69 +213,53 @@ fn with_anchors(root: &Path, settings: &JsValue) -> crate::Result<JsValue> {
     Ok(JsValue::Object(out))
 }
 
-/// `.replace(/\/\*[\s\S]*?\*\//g, '')`
-fn strip_block_comments(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(start) = rest.find("/*") {
-        let Some(len) = rest[start + 2..].find("*/") else {
-            break;
-        };
-        out.push_str(&rest[..start]);
-        rest = &rest[start + 2 + len + 2..];
+/// `AppSettings` 里必填的 `OverlayPixelPos` 字段（线上名，声明序）。可选的 `Option<OverlayPixelPos>`
+/// 在生成物里写成 `key?: OverlayPixelPos`，JS 版的 `(\w+): OverlayPixelPos\b` 不认它，这里同样不收。
+fn pixel_pos_keys(src: &str) -> crate::Result<Vec<String>> {
+    let keys: Vec<String> = rust_struct_fields(src, "AppSettings")?
+        .into_iter()
+        .filter(|(_, ty)| ty == "OverlayPixelPos")
+        .map(|(wire, _)| wire)
+        .collect();
+    if keys.is_empty() {
+        return Err("契约 AppSettings 里找不到 OverlayPixelPos 字段".into());
     }
-    out.push_str(rest);
-    out
+    Ok(keys)
 }
 
-/// 从生成物 constructed.ts 里把 CountersVM 的字段铺满（ts-rs 的对象形状是 `{ a: T, b?: U, }`，
-/// 字段注释是块注释）。
-fn saturated_counters(root: &Path) -> crate::Result<JsValue> {
-    let raw = node::read_text(
-        &root
-            .join("src")
-            .join("shared")
-            .join("contract")
-            .join("constructed.ts"),
-    )?;
-    let text = strip_block_comments(&raw);
-    let Some(start) = text.find(COUNTERS_HEAD) else {
-        return Err("生成物里找不到 CountersVM".into());
-    };
-    // text.slice(start + head.length, text.indexOf('};', start))：找不到时 indexOf 为 -1，
-    // slice 的负数终点即去掉最后一个字符
-    let end = text[start..].find("};").map_or_else(
-        || text.char_indices().next_back().map_or(0, |(i, _)| i),
-        |i| start + i,
-    );
-    let body = text.get(start + COUNTERS_HEAD.len()..end).unwrap_or("");
-    let field = jsre::js_regex(r"^\s*(\w+)\??:\s*(.+?)\s*$", "")?;
+/// 把契约 `CountersVM` 的字段按声明序铺满（`Option<T>` 按 `T` 铺：饱和样本里可选字段也要有值）。
+/// 数值依次给 1、2、3…，布尔按同一个计数取奇偶，字符串数组给两个部落、法术学派数组给两条——
+/// 与 JS 版按生成物（`number` / `boolean` / `Array<string>` / `Array<SpellSchoolCountVM>`）铺出的逐字节相同。
+fn saturated_counters_from(src: &str) -> crate::Result<JsValue> {
     let mut out = JsObject::new();
     let mut n: u64 = 1;
-    for raw_field in body.split(',') {
-        let Some(caps) = field.captures(raw_field) else {
-            continue;
-        };
-        let name = caps.get(1).map_or("", |m| m.as_str());
-        let ty = caps.get(2).map_or("", |m| m.as_str());
-        match ty {
-            "number" => {
-                out.set(name, JsValue::Number(n as f64));
+    for (name, ty) in rust_struct_fields(src, "CountersVM")? {
+        let inner = ty
+            .strip_prefix("Option<")
+            .and_then(|t| t.strip_suffix('>'))
+            .unwrap_or(ty.as_str());
+        match inner {
+            "i64" | "i32" | "u32" | "u64" | "f64" => {
+                out.set(&name, JsValue::Number(n as f64));
                 n += 1;
             }
-            "boolean" => {
-                out.set(name, JsValue::Bool(n.is_multiple_of(2)));
+            "bool" => {
+                out.set(&name, JsValue::Bool(n.is_multiple_of(2)));
                 n += 1;
             }
-            "Array<string>" => out.set(
-                name,
+            "Vec<String>" => out.set(
+                &name,
                 JsValue::Array(vec![js_str("MURLOC"), js_str("BEAST")]),
             ),
-            "Array<SpellSchoolCountVM>" => out.set(name, spell_schools()),
+            "Vec<SpellSchoolCountVM>" => out.set(&name, spell_schools()),
             _ => return Err(format!("CountersVM.{name} 的类型没见过：{ty}").into()),
         }
     }
     Ok(JsValue::Object(out))
+}
+
+fn saturated_counters(root: &Path) -> crate::Result<JsValue> {
+    saturated_counters_from(&contract_source(root)?)
 }
 
 fn spell_schools() -> JsValue {
@@ -3876,7 +3956,11 @@ const STATE_TEMPLATE: &str = r##"{
 #[cfg(test)]
 mod tests {
     use super::super::build_genpool::json::{self, stringify, JsValue};
-    use super::{strip_block_comments, STATE_TEMPLATE};
+    use super::super::build_genpool::node;
+    use super::{
+        camel_case, contract_source, pixel_pos_keys, rust_struct_fields, saturated_counters_from,
+        with_anchors, STATE_TEMPLATE,
+    };
 
     #[test]
     fn template_round_trips_through_js_stringify() {
@@ -3886,9 +3970,120 @@ mod tests {
         assert_eq!(state.get("counters"), Some(&JsValue::Null));
     }
 
+    /// 与 serde_derive 的 `RenameRule::CamelCase` 同口径（契约宏的 `rename_all = "camelCase"`）。
     #[test]
-    fn block_comments_strip_like_the_js_regex() {
-        assert_eq!(strip_block_comments("a/* x */b/*/c*/d"), "abd");
-        assert_eq!(strip_block_comments("a/* open"), "a/* open");
+    fn camel_case_follows_serde_rename_all() {
+        assert_eq!(camel_case("my_fatigue"), "myFatigue");
+        assert_eq!(
+            camel_case("overlay_pos_opp_hand_markers"),
+            "overlayPosOppHandMarkers"
+        );
+        assert_eq!(camel_case("lang"), "lang");
+        assert_eq!(camel_case("r#type"), "type");
+        assert_eq!(camel_case("my_2d_view"), "my2dView");
+        assert_eq!(camel_case("_leading"), "leading");
+    }
+
+    /// 契约宏写法：注释 / 属性整行跳过，`rename` 覆盖线上名，`skip` 的字段不收，按声明序。
+    #[test]
+    fn struct_fields_follow_contract_macro_layout() {
+        let src = "contract! {\n    /// 文档里有 { 花括号 }\n    pub struct Demo {\n        \
+                   /// 字段文档\n        pub my_count: i64,\n        \
+                   #[serde(skip_serializing_if = \"Option::is_none\")]\n        \
+                   pub opp_flag: Option<bool>,\n        // 普通注释\n\n        \
+                   #[serde(skip)]\n        pub internal: String,\n        \
+                   #[serde(rename = \"wire\")]\n        pub renamed_field: Vec<String>,\n        \
+                   #[cfg_attr(feature = \"ts-export\", ts(optional = false))]\n        \
+                   pub last_one: Option<i64>,\n    }\n}\n\npub struct Other {\n    pub x: i64,\n}\n";
+        let got = rust_struct_fields(src, "Demo").unwrap();
+        let want: Vec<(String, String)> = [
+            ("myCount", "i64"),
+            ("oppFlag", "Option<bool>"),
+            ("wire", "Vec<String>"),
+            ("lastOne", "Option<i64>"),
+        ]
+        .iter()
+        .map(|(a, b)| ((*a).to_string(), (*b).to_string()))
+        .collect();
+        assert_eq!(got, want);
+        assert_eq!(
+            rust_struct_fields(src, "Other").unwrap(),
+            vec![("x".to_string(), "i64".to_string())]
+        );
+        assert!(rust_struct_fields(src, "Missing").is_err());
+    }
+
+    /// 字段集合不是「一行一个平铺字段」时宁可报错，不铺出错的样本。
+    #[test]
+    fn struct_fields_refuse_flatten_and_wrapped_lines() {
+        let flat =
+            "pub struct F {\n    pub a: i64,\n    #[serde(flatten)]\n    pub rest: Extra,\n}\n";
+        assert!(rust_struct_fields(flat, "F").is_err());
+        let wrapped =
+            "pub struct W {\n    pub m: IndexMap<\n        String,\n        i64,\n    >,\n}\n";
+        assert!(rust_struct_fields(wrapped, "W").is_err());
+        let unclosed = "pub struct U {\n    pub a: i64,\n";
+        assert!(rust_struct_fields(unclosed, "U").is_err());
+        // 别名 / 单向跳过：线上字段集合推不准，报错
+        for attr in ["alias = \"old\"", "skip_serializing", "skip_deserializing"] {
+            let src = format!("pub struct A {{\n    #[serde({attr})]\n    pub a: i64,\n}}\n");
+            assert!(rust_struct_fields(&src, "A").is_err(), "{attr} 应报错");
+        }
+        // 不影响字段集合的属性照常收
+        let fine =
+            "pub struct B {\n    #[serde(default, skip_serializing_if = \"Vec::is_empty\")]\n    \
+                    pub list: Vec<String>,\n}\n";
+        assert_eq!(
+            rust_struct_fields(fine, "B").unwrap(),
+            vec![("list".to_string(), "Vec<String>".to_string())]
+        );
+        let src = "pub struct CountersVM {\n    pub my_mystery: Option<Mystery>,\n}\n";
+        assert!(saturated_counters_from(src).is_err(), "没见过的类型要报错");
+    }
+
+    /// 真契约源码：像素位置键是那 6 个；按 Rust 契约铺出的 `counters` 与仓库夹具里的 `counters` 段逐字节相同
+    /// （夹具由本任务 / JS 版按生成物铺出，两边口径一致才相同）；夹具的 `settings` 段已经补齐了 anchor
+    /// （再过一遍 `with_anchors` 不变）。契约加了计数器字段却没重新生成夹具，这里红。
+    #[test]
+    fn real_contract_matches_the_committed_fixture() {
+        let root = node::repo_root().unwrap();
+        let src = contract_source(&root).unwrap();
+        assert_eq!(
+            pixel_pos_keys(&src).unwrap(),
+            [
+                "overlayPosDeck",
+                "overlayPosOpp",
+                "overlayPosBg",
+                "overlayPosArena",
+                "overlayPosMulligan",
+                "overlayPosOppHandMarkers",
+            ]
+        );
+        let fixture = json::parse(
+            &node::read_text(
+                &root
+                    .join("crates")
+                    .join("hm-core")
+                    .join("tests")
+                    .join("fixtures")
+                    .join("appstate.sample.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let counters = saturated_counters_from(&src).unwrap();
+        assert!(
+            json::entries(&counters).len() >= 200,
+            "CountersVM 字段读少了"
+        );
+        assert_eq!(
+            stringify(&counters, "  "),
+            stringify(fixture.get("counters").unwrap(), "  ")
+        );
+        let settings = fixture.get("settings").unwrap();
+        assert_eq!(
+            stringify(&with_anchors(&root, settings).unwrap(), "  "),
+            stringify(settings, "  ")
+        );
     }
 }

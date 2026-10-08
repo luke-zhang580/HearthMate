@@ -27,7 +27,8 @@ pub const BG_TRIBE_RACES: [&str; 11] = [
     "UNDEAD",
 ];
 
-/// 白名单里尚无 `TAG_RACE` 整型的部落（`src/test/bgTribes.test.ts` 读本表核对 reference-data 仍无其整型）。
+/// 白名单里尚无 `TAG_RACE` 整型的部落（`tests/bg_tribes_reference.rs` 读本表核对 reference-data 仍无其整型；
+/// 删 TS 前 `src/test/bgTribes.test.ts` 也照样核对）。
 /// 畸变补上 126 之后为空（B3-17）；保留这张表给下一个新部落用。
 pub const BG_TRIBES_WITHOUT_RACE_INT: [&str; 0] = [];
 
@@ -37,7 +38,8 @@ pub const MAX_VALID_TRIBES: usize = BG_TRIBE_RACES.len();
 /// HearthSim `TAG_RACE` → 战棋部落。只收录会进酒馆的种族。
 ///
 /// 手写值必须与 `@firestone-hs/reference-data` 的 `Race` 枚举逐值一致
-/// （`src/test/bgTribes.test.ts` 直接读本表与 `Race` 枚举逐值对拍，B-17）。
+/// （`tests/bg_tribes_reference.rs` 拿本表与仓库内夹具 `tests/fixtures/reference-data-race.json`——该包 `Race`
+/// 枚举的固化副本——逐值对拍，B-17；删 TS 前 `src/test/bgTribes.test.ts` 另直接读 npm 包对拍）。
 pub const BG_TAG_RACE_INT: [(i64, &str); 11] = [
     (11, "UNDEAD"),
     (14, "MURLOC"),
