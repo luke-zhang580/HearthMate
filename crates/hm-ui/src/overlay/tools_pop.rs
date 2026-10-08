@@ -583,7 +583,9 @@ mod tests {
     #[test]
     fn steps_active_picks_nearest_first_on_ties() {
         assert_eq!(steps_active(&OPACITY_STEPS, 0.700_000_000_000_000_1), 0.7);
-        assert_eq!(steps_active(&OPACITY_STEPS, 0.94), 0.86);
+        // 0.92 距 0.86 为 0.06、距 1.0 为 0.08；0.94 反过来（0.08 / 0.06）
+        assert_eq!(steps_active(&OPACITY_STEPS, 0.92), 0.86);
+        assert_eq!(steps_active(&OPACITY_STEPS, 0.94), 1.0);
         assert_eq!(steps_active(&OPACITY_STEPS, 0.97), 1.0);
         // 0.48 距 0.4 与 0.56 同为 0.08：取先出现的 0.4
         assert_eq!(steps_active(&[0.4, 0.56], 0.48), 0.4);
