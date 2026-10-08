@@ -1827,6 +1827,10 @@ fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLooku
         if let Some(code) = deck.code.as_deref().filter(|c| !c.is_empty()) {
             // 当前码的指纹每帧只算一次；每行那一份在 `Stores::state_lookups()` 里按版本号算过了
             let code_fingerprint = hm_core::deckstring::deck_list_fingerprint(Some(code));
+            // r14 `deck.libDeckId`：当前卡组是卡组库里的哪一套（TS `deckIndexOf`，悬浮层切换卡组弹层标 `.on`）
+            let lib_deck_id = lk
+                .deck_lib_id_of(code, code_fingerprint.as_deref())
+                .map(str::to_owned);
             // IR2-I-01：战棋 / 佣兵不用构筑卡组——旧版本「先构筑后战棋」时把卡组码照写进了这类记录
             // （盘上不动，R2），读时排除，否则战棋前四（WON）会算进这副卡组的战绩。
             // 主窗「当前卡组」与悬浮层卡组面板读的都是这一个 `deck.record`。
@@ -1847,6 +1851,7 @@ fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLooku
                 // WASM 批 1：卡组页战绩胶囊的形状通道（TS `wrShapeClass(deck.record.rate)`）
                 rate_tone: Some(hm_data::matches::record::wr_tone(wl.rate as f64)),
             });
+            deck.lib_deck_id = lib_deck_id;
         }
     }
 
@@ -4000,6 +4005,71 @@ mod tests {
         };
         attach_store_lookups(&mut snap, &lookups());
         assert!(snap.deck.as_ref().and_then(|d| d.record.as_ref()).is_none());
+        assert!(
+            snap.deck
+                .as_ref()
+                .and_then(|d| d.lib_deck_id.as_ref())
+                .is_none(),
+            "没有卡组码不认库里哪一套"
+        );
+    }
+
+    /// r14 `deck.libDeckId`：TS `shared/overlay/panel.ts` `deckIndexOf` 884–893（`overlay.ts` 1264 `currentDeckIndex`）——
+    /// 先认码文本相同的第一套（同牌表的分享整段排在前面也不抢），认不出再按牌表指纹（`sameDeckList`）认第一套；
+    /// 库里没有同牌表的一套时缺省。
+    #[test]
+    fn lib_deck_id_prefers_text_then_deck_list_fingerprint() {
+        use crate::stores::DeckLibLite;
+        let lite = |id: &str, code: &str| DeckLibLite {
+            id: id.to_string(),
+            code: code.to_string(),
+            fingerprint: hm_core::deckstring::deck_list_fingerprint(Some(code)),
+        };
+        let current = |code: &str, lib: Vec<DeckLibLite>| {
+            let mut snap = hm_core::types::AppState {
+                deck: Some(hm_core::types::DeckVM {
+                    code: Some(code.to_string()),
+                    ..hm_core::types::DeckVM::default()
+                }),
+                ..hm_core::types::AppState::default()
+            };
+            let lk = StoreLookups {
+                deck_lib: lib,
+                ..StoreLookups::default()
+            };
+            attach_store_lookups(&mut snap, &lk);
+            snap.deck.and_then(|d| d.lib_deck_id)
+        };
+        let full = || {
+            vec![
+                lite("b", DECK_B),
+                lite("share", DECK_A_SHARE),
+                lite("a", DECK_A),
+            ]
+        };
+        assert_eq!(
+            current(DECK_A, full()).as_deref(),
+            Some("a"),
+            "文本相同的先认"
+        );
+        assert_eq!(
+            current(DECK_A, vec![lite("b", DECK_B), lite("share", DECK_A_SHARE)]).as_deref(),
+            Some("share"),
+            "文本认不出：按牌表指纹认分享整段那一套"
+        );
+        assert_eq!(current(DECK_B, full()).as_deref(), Some("b"));
+        assert_eq!(
+            current(DECK_B, vec![lite("a", DECK_A)]),
+            None,
+            "库里没有同牌表的一套"
+        );
+        // 解不开的码：只有文本相同才认（TS `a === b` 先于指纹）
+        assert_eq!(
+            current("not-a-deck", vec![lite("x", "not-a-deck")]).as_deref(),
+            Some("x")
+        );
+        assert_eq!(current("not-a-deck", vec![lite("y", "also-bad")]), None);
+        assert_eq!(current(DECK_A, Vec::new()), None, "空库");
     }
 
     /// IR2-I-01：旧版本「同一次启动先构筑后战棋」时，把构筑卡组码写进了战棋记录（佣兵同理）。
