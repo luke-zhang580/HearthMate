@@ -44,16 +44,23 @@ static DEF_RE: LazyLock<Regex> = LazyLock::new(|| {
 static RESULT_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"(?-u:\b)Result<"));
 
 /// 定义方：这三个 crate 的生产 `pub fn`（hm-app 是二进制装配层，另有 rustc 的死代码告警兜着）。
+/// 与 JS 版 `DEF_CRATES` 同值（单测对拍）。
+const DEF_CRATES: [&str; 3] = ["hm-core", "hm-data", "hm-memory"];
+/// 不计引用的通用方法名（JS 版 `SKIP_NAMES`）。
+const SKIP_NAMES: [&str; 4] = ["new", "default", "fmt", "from"];
+/// 字符串错误棘轮统计的 crate（JS 版 `STRING_ERROR_CRATES`）。
+const STRING_ERROR_CRATES: [&str; 3] = ["hm-core", "hm-data", "hm-app"];
+
 fn is_def_crate(name: &str) -> bool {
-    matches!(name, "hm-core" | "hm-data" | "hm-memory")
+    DEF_CRATES.contains(&name)
 }
 
 fn is_skip_name(name: &str) -> bool {
-    matches!(name, "new" | "default" | "fmt" | "from")
+    SKIP_NAMES.contains(&name)
 }
 
 fn is_string_error_crate(name: &str) -> bool {
-    matches!(name, "hm-core" | "hm-data" | "hm-app")
+    STRING_ERROR_CRATES.contains(&name)
 }
 
 /// 不在根工作区里的 crate（根 Cargo.toml `exclude`）：既不定义也不引用生产 `pub fn`。
@@ -329,6 +336,32 @@ pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// r13-xtask ③：两个棘轮上限与三张名单与 JS 版同值。棘轮由编排者回写时两边一起改，
+    /// 只改一边即红。
+    #[test]
+    fn constants_match_js() {
+        use crate::js_consts;
+        let js = js_consts::script("dead-pub-fns.mjs");
+        assert_eq!(
+            js_consts::integer(&js, "DEAD_PUB_FN_MAX"),
+            u64::try_from(DEAD_PUB_FN_MAX).unwrap()
+        );
+        assert_eq!(
+            js_consts::integer(&js, "STRING_ERROR_RESULT_MAX"),
+            u64::try_from(STRING_ERROR_RESULT_MAX).unwrap()
+        );
+        assert_eq!(js_consts::string_list(&js, "DEF_CRATES"), DEF_CRATES);
+        assert_eq!(js_consts::string_list(&js, "SKIP_NAMES"), SKIP_NAMES);
+        assert_eq!(
+            js_consts::string_list(&js, "STRING_ERROR_CRATES"),
+            STRING_ERROR_CRATES
+        );
+        // isOutsideWorkspace 的前缀在 JS 里是行内字面量
+        assert!(js.contains("rel.startsWith('crates/hm-ui/')"));
+        assert!(is_outside_workspace("crates/hm-ui/src/main.rs"));
+        assert!(!is_outside_workspace("crates/hm-core/src/lib.rs"));
+    }
 
     /// 平移 `src/test/deadPubFns.test.ts`「#[cfg(test)] 条目逐行标成测试代码」。
     #[test]

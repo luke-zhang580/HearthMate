@@ -1624,6 +1624,61 @@ mod tests {
         assert_eq!(legacy.rules_for("cloud").unwrap(), ["changed:"]);
     }
 
+    /// r13-xtask ③：路径、口径分界标记、规则种类、要剥掉的 git 环境变量、判定文案与 JS 版逐项相同
+    /// （一边改了另一边没改即红；为什么由 xtask 读 JS 源码见 `crate::js_consts`）。
+    #[test]
+    fn constants_match_js() {
+        use crate::js_consts;
+        let js = js_consts::script("golden-diff-check.mjs");
+        assert_eq!(js_consts::string(&js, "GOLDEN_ROOT"), GOLDEN_ROOT);
+        assert_eq!(js_consts::string(&js, "POWER_DIR"), POWER_DIR);
+        assert_eq!(js_consts::string(&js, "BLESS_ALLOW_FILE"), BLESS_ALLOW_FILE);
+        assert_eq!(js_consts::string(&js, "AUDIT_WAIVE_FILE"), AUDIT_WAIVE_FILE);
+        assert_eq!(
+            js_consts::string(&js, "RAW_STRICT_MARKER"),
+            RAW_STRICT_MARKER
+        );
+        assert_eq!(
+            js_consts::string(&js, "DIFF_STRICT_MARKER"),
+            DIFF_STRICT_MARKER
+        );
+        assert_eq!(js_consts::string_list(&js, "KINDS"), KINDS);
+        assert_eq!(
+            js_consts::string_list(&js, "GIT_LOCATION_ENV"),
+            GIT_LOCATION_ENV
+        );
+        // AUDIT_EXEMPT = new Set([BLESS_ALLOW_FILE, AUDIT_WAIVE_FILE, `${GOLDEN_ROOT}/README.md`])
+        let exempt = js_consts::rhs(&js, "AUDIT_EXEMPT");
+        assert!(
+            exempt.contains("BLESS_ALLOW_FILE") && exempt.contains("AUDIT_WAIVE_FILE"),
+            "{exempt}"
+        );
+        assert_eq!(js_consts::string_list(&js, "AUDIT_EXEMPT"), [README_FILE]);
+        // markerSinceCommit 的 `-- <脚本>` 与打印前缀在 JS 里是行内字面量
+        assert!(
+            js.contains(&format!("'{MARKER_SCRIPT}'")),
+            "{MARKER_SCRIPT}"
+        );
+        assert!(js.contains(TAG));
+        let verdict_text = js_consts::rhs(&js, "VERDICT_TEXT");
+        for v in [
+            Verdict::NoGolden,
+            Verdict::Historical,
+            Verdict::Pass,
+            Verdict::Fail,
+            Verdict::MergeInherited,
+            Verdict::MergePass,
+            Verdict::MergeFail,
+            Verdict::Waived,
+        ] {
+            assert!(
+                verdict_text.contains(&format!("'{}'", v.text())),
+                "JS VERDICT_TEXT 没有「{}」",
+                v.text()
+            );
+        }
+    }
+
     #[test]
     fn waive_and_excludes() {
         let sha = "0123456789abcdef0123456789abcdef01234567";

@@ -909,6 +909,33 @@ mod tests {
         target_cfg_matches, trim_source_header_licenses, Checks,
     };
 
+    /// r13-xtask ③：声明文件名、目标、锁文件行前缀、WebView2 版本与校验和、模板占位清单与 JS 版同值。
+    #[test]
+    fn constants_match_js() {
+        use crate::js_consts;
+        let js = js_consts::script("gen-third-party-notices.mjs");
+        for (name, value) in [
+            ("THIRD_PARTY_NOTICES", super::THIRD_PARTY_NOTICES),
+            ("NOTICES_TARGET", super::NOTICES_TARGET),
+            ("LOCK_LINE_PREFIX", super::LOCK_LINE_PREFIX),
+            ("WEBVIEW2_SDK_VERSION", super::WEBVIEW2_SDK_VERSION),
+            ("WEBVIEW2_LICENSE_SHA256", super::WEBVIEW2_LICENSE_SHA256),
+        ] {
+            assert_eq!(js_consts::string(&js, name), value, "{name}");
+        }
+        assert_eq!(
+            js_consts::string(&js, "WEBVIEW2_LICENSE_FILE"),
+            format!(
+                "Microsoft.Web.WebView2-{}-LICENSE.txt",
+                super::WEBVIEW2_SDK_VERSION
+            )
+        );
+        assert_eq!(
+            js_consts::string_list(&js, "TEMPLATE_PLACEHOLDERS"),
+            super::TEMPLATE_PLACEHOLDERS
+        );
+    }
+
     #[test]
     fn lock_hash_only_counts_external_packages() {
         let lock =

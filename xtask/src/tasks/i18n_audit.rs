@@ -744,6 +744,52 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
 mod tests {
     use super::*;
 
+    /// r13-xtask ③：复数类别、显式登记的测试文件、动态键族登记表与 JS 版逐条相同（前缀、证据文件、
+    /// 证据是否写成候选列表、收窄的键、是否有值域读法；值域读法本身各有用例）。
+    #[test]
+    fn constants_match_js() {
+        use crate::js_consts;
+        let js = js_consts::script("i18n-audit.mjs");
+        assert_eq!(
+            js_consts::string_list(&js, "PLURAL_CATEGORIES"),
+            PLURAL_CATEGORIES
+        );
+        assert_eq!(
+            js_consts::string_list(&js, "TEST_SUPPORT_GATED_FILES"),
+            TEST_SUPPORT_GATED_FILES
+        );
+        let objects = js_consts::object_list(&js, "DYNAMIC_I18N_FAMILIES");
+        assert_eq!(objects.len(), FAMILIES.len(), "族的条数");
+        for (object, fam) in objects.iter().zip(FAMILIES) {
+            let prefix = js_consts::field_string(object, "prefix");
+            assert_eq!(prefix.as_deref(), Some(fam.prefix), "{object}");
+            let (sources, is_list) = match js_consts::field_list(object, "source") {
+                Some(list) => (list, true),
+                None => (
+                    js_consts::field_string(object, "source")
+                        .into_iter()
+                        .collect(),
+                    false,
+                ),
+            };
+            assert_eq!(sources, fam.sources, "{} 的 source", fam.prefix);
+            assert_eq!(is_list, fam.source_is_list, "{} 的 source 形状", fam.prefix);
+            assert_eq!(
+                js_consts::field_list(object, "keys"),
+                fam.keys
+                    .map(|keys| keys.iter().map(|k| (*k).to_string()).collect::<Vec<_>>()),
+                "{} 的 keys",
+                fam.prefix
+            );
+            assert_eq!(
+                object.contains("domain:"),
+                fam.domain.is_some(),
+                "{} 的 domain",
+                fam.prefix
+            );
+        }
+    }
+
     /// 平移 `src/test/i18nAudit.test.ts` ①：Rust 的注释与 #[cfg(test)] 条目从生产文本里剥掉。
     #[test]
     fn rust_production_text_strips_comments_and_cfg_test() {

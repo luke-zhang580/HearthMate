@@ -451,6 +451,21 @@ mod tests {
         assert_eq!(cognitive_complexity_sites(&attrs).len(), 1);
     }
 
+    /// r13-xtask ③：复杂度豁免上限与扫描目录与 JS 版同值（一边改了另一边没改即红）。
+    #[test]
+    fn constants_match_js() {
+        use crate::js_consts;
+        let js = js_consts::script("rust-lint-attrs.mjs");
+        assert_eq!(
+            js_consts::integer(&js, "COGNITIVE_COMPLEXITY_SITE_CAP"),
+            u64::try_from(COGNITIVE_COMPLEXITY_SITE_CAP).unwrap()
+        );
+        assert_eq!(
+            js_consts::string_list(&js, "LINT_SCAN_DIRS"),
+            LINT_SCAN_DIRS
+        );
+    }
+
     #[test]
     fn mask_keeps_newlines_and_utf16_width() {
         // `// 注释😀` 五个基本平面字符 + 一个增补平面字符 → 7 个空格；`"x😀"` → 5 个；`'c'` → 3 个
