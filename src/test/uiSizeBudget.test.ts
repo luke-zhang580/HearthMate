@@ -52,6 +52,12 @@ interface CheckLib {
   METHOD_ID: string;
   GZIP_ARGS: string[];
   MIN_REASON_CHARS: number;
+  /** R13-X7：静态校验 max − last.gz > step 的预警行 */
+  staleMaxWarnings(budget: Json): string[];
+  /** R13-X7：--base 基线无预算文件时的输出行（含一条预警） */
+  baseMissingLines(rev: string): Line[];
+  /** R13-X7：ruleChanges 的路径是否覆盖改动处 */
+  ruleCovers(rule: string, path: string): boolean;
   validateBudget(raw: unknown): string[];
   findArtifacts(
     names: string[],
@@ -129,6 +135,9 @@ interface Vectors {
     proposals: { name: string; from: number; to: number }[];
   }[];
   lower: { gz: number; margin: number; roundTo: number; to: number }[];
+  stale: { name: string; budget: Json; warnings: string[] }[];
+  baseMissing: { rev: string; lines: Line[] }[];
+  covers: { rule: string; path: string; covered: boolean }[];
   update: {
     name: string;
     budget: Json;
@@ -210,6 +219,43 @@ test('R12-X1 向量：--update 下调并追加 history、改写 last，不改入
     // 下调之后不会立刻再提示下调（max − gz ≤ margin ≤ step）
     assert.deepEqual(evaluate(r.budget, v.measured).proposals, [], v.name);
   }
+});
+
+test('R13-X7 向量：静态校验 max − last.gz > step 记预警；基线无预算文件明说跳过并记预警；ruleChanges 路径覆盖', async () => {
+  const { staleMaxWarnings, baseMissingLines, ruleCovers } = await check();
+  assert.ok(VECTORS.stale.some((v) => v.warnings.length > 0));
+  for (const v of VECTORS.stale)
+    assert.deepEqual(staleMaxWarnings(budgetOf(v.budget)), v.warnings, v.name);
+  for (const v of VECTORS.baseMissing) {
+    const lines = baseMissingLines(v.rev);
+    assert.deepEqual(lines, v.lines, v.rev);
+    assert.ok(
+      lines.some((l) => l.level === 'warn'),
+      '基线无预算文件不能静默跳过：须记一条预警',
+    );
+  }
+  for (const v of VECTORS.covers)
+    assert.equal(ruleCovers(v.rule, v.path), v.covered, `${v.rule} ⊇ ${v.path}`);
+});
+
+test('R13-X7：--base 比较锁全字段——向量覆盖 step / margin / warnRatio / 正则 / companions / method / 新增包 / 删字段，且仓库预算对自身无改动', async () => {
+  const { compareWithBase } = await check();
+  const names = VECTORS.base.map((v) => v.name).join('\n');
+  for (const what of ['warnRatio', 'step', 'margin', '正则', 'ruleChanges', '新增包', '删字段'])
+    assert.ok(names.includes(what), `--base 向量缺「${what}」一类`);
+  const flagged = VECTORS.base.flatMap((v) => v.errors).join('\n');
+  for (const path of [
+    'warnRatio',
+    'packages.main.step',
+    'packages.main.margin',
+    'packages.overlay.wasm',
+    'packages.main.companions',
+    'method.description',
+    'packages.side',
+  ])
+    assert.ok(flagged.includes(`：${path} 被改动`), `--base 向量没锁到 ${path} 的改动`);
+  const repo = JSON.parse(read('crates/hm-ui/size-budget.json')) as Json;
+  assert.deepEqual(compareWithBase(repo, repo, 'HEAD'), { errors: [], infos: [] });
 });
 
 test('R12-X1 向量：--base 新旧比较（history 只许追加、包不许删、列出上限变化；键序不算改动）', async () => {

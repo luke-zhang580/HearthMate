@@ -265,6 +265,45 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # R13-X7：hm-ui 体积门禁带 --base（上一放行头），要放行分支的历史（merge-base）与基线提交里的预算文件
+          #（git show），浅克隆拿不到。仓库打包约 32 MB，全量检出多几秒
+          fetch-depth: 0
+      # R13-X7：hm-ui 体积门禁的 --base = 上一放行头，即放行分支 feat/rust-rewrite 上、本次改动之前的那个头：
+      # - 推放行分支本身：推送前的分支头（github.event.before；强推后不在引用上时按 SHA 补取一次）；
+      # - 其余（PR、推 int/* / wp* 等分支，以及首推 / 取不到 before）：本提交与 origin/feat/rust-rewrite 的 merge-base
+      #  （分出点上的放行头）——同一分支红过一次再推也还是对放行头比，不会被「对上一次推送比」洗绿。
+      # 不在预算文件里记 releasedAt：被检的改动能顺手把自己的基线改掉（先提交放宽、再把 releasedAt 指过去）。
+      # 算不出（没有放行分支）时输出为空，体积步骤不带 --base；取成了本提交自己时 --base 是空转。两种都打 ::warning::。
+      - name: Resolve size-budget base (previous release head)
+        id: sizebase
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          rel=feat/rust-rewrite
+          base=''
+          how=''
+          if [ "$EVENT" = push ] && [ "$BRANCH" = "$rel" ] && [ -n "${PUSH_BEFORE//0/}" ]; then
+            git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null || git fetch --no-tags --quiet origin "$PUSH_BEFORE" || true
+            if git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
+              base=$PUSH_BEFORE
+              how="推送前的 $rel 头（github.event.before）"
+            fi
+          fi
+          if [ -z "$base" ] && git rev-parse --verify --quiet "refs/remotes/origin/$rel^{commit}" >/dev/null; then
+            base=$(git merge-base HEAD "refs/remotes/origin/$rel" || true)
+            how="HEAD 与 origin/$rel 的 merge-base"
+          fi
+          if [ -z "$base" ]; then
+            echo "::warning title=hm-ui size budget::算不出上一放行头（没有 origin/$rel），体积门禁本次不带 --base"
+          elif [ "$(git rev-parse "$base")" = "$(git rev-parse HEAD)" ]; then
+            echo "::warning title=hm-ui size budget::上一放行头取成了本提交自己（$how），--base 比较是空转"
+          fi
+          echo "上一放行头：${base:-（无）} ${how}"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
@@ -311,7 +350,21 @@ jobs:
       # 量法是 GNU gzip -9 -n 的输出字节数：Windows runner 用 Git Bash 自带的 GNU gzip，所以走 bash。
       - name: hm-ui size budget
         shell: bash
-        run: node scripts/check-ui-size.mjs
+        env:
+          # R13-X7：上一放行头（Resolve size-budget base 步骤）；为空时不带 --base（那一步已打 ::warning::）
+          SIZE_BASE: ${{ steps.sizebase.outputs.base }}
+        run: |
+          args=()
+          if [ -n "$SIZE_BASE" ]; then args=(--base "$SIZE_BASE"); fi
+          set +e
+          out=$(node scripts/check-ui-size.mjs "${args[@]}" 2>&1)
+          rc=$?
+          set -e
+          printf '%s\n' "$out"
+          # 预警行（含「基线无预算文件、--base 没有生效」「应 --update 下调」）进 Actions 注解，PR 检查面上看得见
+          printf '%s\n' "$out" | grep -F '预警：' \
+            | sed -e 's/%/%25/g' -e 's/^\[ui-size\] /::warning title=hm-ui size budget::/' || true
+          exit "$rc"
       # 同 linux 作业：`cargo test` 会编 hm-app，而 `generate_context!` 编译期就要
       # frontendDist（dist/tauri）存在，所以先把前端产物装配出来
       - name: Build renderer (frontendDist)

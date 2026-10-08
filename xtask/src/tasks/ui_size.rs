@@ -6,6 +6,12 @@
 //! 提示下调（`--update` 自动下调并改写 last）、max 只能经 history 追加条目改动（上调须 reason + approvedBy）、
 //! `--base <提交>` 核 history 只许追加。
 //!
+//! R13-X7（`--base` 守卫补全，同 JS 版头注释）：`--base` 比较时除各包 `last`、`history` / `ruleChanges` 追加与随 history
+//! 改动的 `max` 外一字不许改（改动逐处报路径，确需改规则须在 `ruleChanges` 追加登记），上限变了的包必须有追加的
+//! history 条目；基线无预算文件时明说跳过并记一条预警；静态校验 `max − last.gz > step` 记预警「应 --update 下调」。
+//! 同源映射构建的主窗包 gz 仍有约 ±0.7 KB 噪声（r13 验收三份构建 1 114 846 / 1 115 444 / 1 114 771 B），远小于
+//! margin / step，判据不会被它来回翻。
+//!
 //! 为什么不让 xtask 直接调 JS 版：xtask 是脚本迁到 Rust 的去处（批 0 ④，迁完删 node 依赖），判定逻辑必须在 Rust
 //! 里有一份；两份的一致性由三处保证——
 //!   1. 常量与 JS 源码对拍（`js_consts`，同 r13-xtask ③）；
@@ -17,7 +23,7 @@
 //! 对这份文件（对象 / 对象数组 / 整数 / 小数 / 字符串 / null）逐字节相同。
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf, MAIN_SEPARATOR_STR};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -281,6 +287,54 @@ fn validate_budget(raw: &Value) -> Vec<String> {
         out.extend(package_problems(name, &packages[name], round_to));
     }
     out.extend(history_problems(raw.get("history"), packages));
+    out.extend(rule_changes_problems(raw.get("ruleChanges")));
+    out
+}
+
+/// R13-X7：`ruleChanges`（可选）的自检（JS 版 `ruleChangesProblems`）——除 `last` / `max` / `history` 外的字段改动的
+/// 登记簿，每条 `{ date, path, reason, approvedBy }`（`path` 是字符串：写回格式与 prettier 一致，见 JS 版头注释），
+/// `--base` 比较时只认相对基线追加的条目。
+fn rule_changes_problems(list: Option<&Value>) -> Vec<String> {
+    let items = match list {
+        None => return Vec::new(),
+        Some(Value::Array(items)) => items,
+        Some(_) => return vec!["ruleChanges 应是数组".to_string()],
+    };
+    let mut out = Vec::new();
+    let mut prev_date = String::new();
+    for (i, r) in items.iter().enumerate() {
+        let at = format!("ruleChanges[{i}]");
+        let Value::Object(r) = r else {
+            out.push(format!("{at} 应是对象"));
+            continue;
+        };
+        match r.get("date") {
+            Some(Value::String(d)) if iso_date_re().is_match(d) => {
+                if d.as_str() < prev_date.as_str() {
+                    out.push(format!(
+                        "{at}.date 早于上一条（ruleChanges 只许按时间顺序追加）"
+                    ));
+                }
+                prev_date.clone_from(d);
+            }
+            _ => out.push(format!("{at}.date 应是 YYYY-MM-DD")),
+        }
+        if !is_text(r.get("path")) {
+            out.push(format!(
+                "{at}.path 应是非空字符串（改动处的路径，如 packages.main.step）"
+            ));
+        }
+        let reason_ok = matches!(r.get("reason"), Some(Value::String(s))
+            if util::js_trim(s).chars().count() >= MIN_REASON_CHARS);
+        if !reason_ok {
+            out.push(format!(
+                "{at}：reason 至少 {MIN_REASON_CHARS} 个字（写清为什么改规则）"
+            ));
+        }
+        if !is_text(r.get("approvedBy")) {
+            out.push(format!("{at}：approvedBy 不能为空（写谁批准的）"));
+        }
+    }
     out
 }
 
@@ -429,6 +483,36 @@ fn propose(budget: &Value, measured: &HashMap<String, Measure>) -> Vec<Proposal>
                 to: lower_target(m.gz, num(pkg, "margin"), round_to),
             });
         }
+    }
+    out
+}
+
+/// R13-X7 静态校验（只看预算文件，JS 版 `staleMaxWarnings`）：`max − last.gz > step` 的包——上限比登记的上次实测高出
+/// 一个步长以上（上调后还没实测，或实测后忘了 `--update`）。返回预警行（不带 `[ui-size]` 前缀），不判红。
+fn stale_max_warnings(budget: &Value) -> Vec<String> {
+    let round_to = num(budget, "roundTo");
+    let mut out = Vec::new();
+    let Some(packages) = budget.get("packages").and_then(Value::as_object) else {
+        return out;
+    };
+    for name in util::js_object_keys(packages) {
+        let pkg = &packages[name];
+        let Some(last) = pkg.get("last").filter(|l| l.is_object()) else {
+            continue;
+        };
+        let (max, step, gz) = (num(pkg, "max"), num(pkg, "step"), num(last, "gz"));
+        if max <= gz || max - gz <= step {
+            continue;
+        }
+        let to = lower_target(gz, num(pkg, "margin"), round_to);
+        out.push(format!(
+            "预警：{} 上限 {max} B 比登记的上次实测（{}，{}，gz {gz} B）高 {} B，超过步长 {step} B：\
+             应 --update 下调（按上次实测算是 {to} B）",
+            str_of(pkg, "label"),
+            str_of(last, "commit"),
+            str_of(last, "date"),
+            max - gz
+        ));
     }
     out
 }
@@ -591,14 +675,117 @@ fn json_equal(a: &Value, b: &Value) -> bool {
     }
 }
 
+/// `--base` 比较的字段差异（R13-X7，JS 版 `changedPaths`）：`a` 是基线、`b` 是当前，跳过 `skip` 里的路径；对象按 `a` 的
+/// 键序逐键比、再补 `b` 新增的键，数组等长时逐项比、不等长整体算一处。每处记（路径, 说明后缀）：新增 / 删除，两边都是
+/// 数时写出新旧值。
+fn changed_paths(
+    a: &Value,
+    b: &Value,
+    at: &str,
+    skip: &HashSet<String>,
+    out: &mut Vec<(String, String)>,
+) {
+    let child = |k: &str| {
+        if at.is_empty() {
+            k.to_string()
+        } else {
+            format!("{at}.{k}")
+        }
+    };
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            for k in util::js_object_keys(x) {
+                let p = child(k);
+                if skip.contains(&p) {
+                    continue;
+                }
+                match y.get(k) {
+                    None => out.push((p, "（删除）".to_string())),
+                    Some(w) => changed_paths(&x[k], w, &p, skip, out),
+                }
+            }
+            for k in util::js_object_keys(y) {
+                let p = child(k);
+                if !x.contains_key(k) && !skip.contains(&p) {
+                    out.push((p, "（新增）".to_string()));
+                }
+            }
+        }
+        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => {
+            for (i, (p, q)) in x.iter().zip(y).enumerate() {
+                changed_paths(p, q, &format!("{at}[{i}]"), skip, out);
+            }
+        }
+        _ if !json_equal(a, b) => {
+            let note = if a.is_number() && b.is_number() {
+                format!(
+                    "（{} → {}）",
+                    util::js_value_string(a),
+                    util::js_value_string(b)
+                )
+            } else {
+                String::new()
+            };
+            out.push((at.to_string(), note));
+        }
+        _ => {}
+    }
+}
+
+/// `ruleChanges` 里的路径 `p` 是否覆盖改动处 `path`（路径本身或其下）。
+fn covers(p: &str, path: &str) -> bool {
+    path.strip_prefix(p)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.') || rest.starts_with('['))
+}
+
+/// 只许追加的列表（`history` / `ruleChanges`）：基线的条目须原样排在前面。违规写进 `errors`；返回当前多出来的条目，
+/// 前缀不完整时返回 None。
+fn appended_entries<'a>(
+    base: &[Value],
+    cur: &'a [Value],
+    key: &str,
+    rev: &str,
+    errors: &mut Vec<String>,
+) -> Option<&'a [Value]> {
+    if cur.len() < base.len() {
+        errors.push(format!(
+            "相对 {rev}：{key} 少了 {} 条（只许追加）",
+            base.len() - cur.len()
+        ));
+        return None;
+    }
+    let mut intact = true;
+    for (i, (b, c)) in base.iter().zip(cur).enumerate() {
+        if !json_equal(b, c) {
+            errors.push(format!("相对 {rev}：{key}[{i}] 被改动（只许追加）"));
+            intact = false;
+        }
+    }
+    if intact {
+        Some(&cur[base.len()..])
+    } else {
+        None
+    }
+}
+
 /// 新旧比较：`base` 是 `--base` 提交里的预算（可能形状不对），`cur` 是已校验的当前预算 → （errors, infos）。
+/// R13-X7：除各包 `last`、`history` / `ruleChanges` 追加与随 history 改动的 `max` 外一字不许改；其余改动须由相对基线
+/// 追加的 `ruleChanges` 条目覆盖（覆盖的列为信息行）。
 fn compare_with_base(base: &Value, cur: &Value, rev: &str) -> (Vec<String>, Vec<String>) {
     let mut errors = Vec::new();
     let mut infos = Vec::new();
-    let (Some(Value::Object(bp)), Some(Value::Array(bh))) =
-        (base.get("packages"), base.get("history"))
+    let empty_list = Vec::new();
+    let base_rules = match base.get("ruleChanges") {
+        None => Some(&empty_list),
+        Some(Value::Array(rules)) => Some(rules),
+        Some(_) => None,
+    };
+    let (Some(Value::Object(bp)), Some(Value::Array(bh)), Some(base_rules)) =
+        (base.get("packages"), base.get("history"), base_rules)
     else {
-        infos.push(format!("基线 {rev} 的预算文件形状不对，跳过新旧比较"));
+        errors.push(format!(
+            "基线 {rev} 的预算文件形状不对，没法做新旧比较（放行头上的预算文件应当合法）"
+        ));
         return (errors, infos);
     };
     let empty_map = Map::new();
@@ -606,28 +793,24 @@ fn compare_with_base(base: &Value, cur: &Value, rev: &str) -> (Vec<String>, Vec<
         .get("packages")
         .and_then(Value::as_object)
         .unwrap_or(&empty_map);
-    let empty_list = Vec::new();
     let ch = cur
         .get("history")
         .and_then(Value::as_array)
         .unwrap_or(&empty_list);
-    for name in util::js_object_keys(bp) {
-        if !cp.contains_key(name) {
-            errors.push(format!("相对 {rev}：删掉了包 {name}"));
-        }
+    let cur_rules = cur
+        .get("ruleChanges")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty_list);
+    let removed: Vec<&str> = util::js_object_keys(bp)
+        .into_iter()
+        .filter(|name| !cp.contains_key(*name))
+        .collect();
+    for name in &removed {
+        errors.push(format!("相对 {rev}：删掉了包 {name}"));
     }
-    if ch.len() < bh.len() {
-        errors.push(format!(
-            "相对 {rev}：history 少了 {} 条（只许追加）",
-            bh.len() - ch.len()
-        ));
-    } else {
-        for (i, (b, c)) in bh.iter().zip(ch).enumerate() {
-            if !json_equal(b, c) {
-                errors.push(format!("相对 {rev}：history[{i}] 被改动（只许追加）"));
-            }
-        }
-    }
+    let new_history = appended_entries(bh, ch, "history", rev, &mut errors);
+    let new_rules =
+        appended_entries(base_rules, cur_rules, "ruleChanges", rev, &mut errors).unwrap_or(&[]);
     for name in util::js_object_keys(bp) {
         let b = &bp[name];
         let (Some(bmax), Some(c)) = (
@@ -637,15 +820,61 @@ fn compare_with_base(base: &Value, cur: &Value, rev: &str) -> (Vec<String>, Vec<
             continue;
         };
         let cmax = num(c, "max");
+        if cmax == bmax {
+            continue;
+        }
         let label = str_of(c, "label");
-        match cmax.cmp(&bmax) {
-            Ordering::Greater => infos.push(format!(
-                "相对 {rev}：{label} 上限 {bmax} → {cmax} B（上调）"
+        let way = match cmax.cmp(&bmax) {
+            Ordering::Greater => "上调",
+            _ => "下调",
+        };
+        infos.push(format!(
+            "相对 {rev}：{label} 上限 {bmax} → {cmax} B（{way}）"
+        ));
+        let unrecorded = new_history.is_some_and(|added| {
+            !added
+                .iter()
+                .any(|h| h.get("package").and_then(Value::as_str) == Some(name))
+        });
+        if unrecorded {
+            errors.push(format!(
+                "相对 {rev}：{label} 上限变了，但 history 没有追加 {name} 的条目\
+                 （上限只能经 history 追加条目改动，上调须 reason + approvedBy）"
+            ));
+        }
+    }
+    let mut skip: HashSet<String> = ["history", "ruleChanges"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    for name in util::js_object_keys(bp)
+        .into_iter()
+        .chain(util::js_object_keys(cp))
+    {
+        skip.insert(format!("packages.{name}.last"));
+        skip.insert(format!("packages.{name}.max"));
+    }
+    for name in &removed {
+        skip.insert(format!("packages.{name}"));
+    }
+    let mut changes = Vec::new();
+    changed_paths(base, cur, "", &skip, &mut changes);
+    for (path, note) in changes {
+        let hit = new_rules.iter().position(|r| {
+            r.get("path")
+                .and_then(Value::as_str)
+                .is_some_and(|p| covers(p, &path))
+        });
+        match hit {
+            Some(i) => infos.push(format!(
+                "相对 {rev}：{path} 被改动{note}，已登记于 ruleChanges[{}]（批准人：{}）",
+                base_rules.len() + i,
+                str_of(&new_rules[i], "approvedBy")
             )),
-            Ordering::Less => infos.push(format!(
-                "相对 {rev}：{label} 上限 {bmax} → {cmax} B（下调）"
+            None => errors.push(format!(
+                "相对 {rev}：{path} 被改动{note}——预算文件除 last、history 追加与随 history 改动的 max 外\
+                 一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）"
             )),
-            Ordering::Equal => {}
         }
     }
     if ch.len() > bh.len() {
@@ -654,7 +883,30 @@ fn compare_with_base(base: &Value, cur: &Value, rev: &str) -> (Vec<String>, Vec<
             ch.len() - bh.len()
         ));
     }
+    if cur_rules.len() > base_rules.len() {
+        infos.push(format!(
+            "相对 {rev}：ruleChanges 追加 {} 条",
+            cur_rules.len() - base_rules.len()
+        ));
+    }
     (errors, infos)
+}
+
+/// `--base` 指向的提交里还没有预算文件（r13 之前，JS 版 `baseMissingLines`）：明确说跳过，并记一条预警。
+fn base_missing_lines(rev: &str) -> Vec<(Level, String)> {
+    vec![
+        (
+            Level::Info,
+            format!("基线 {rev} 无预算文件（{BUDGET_FILE}），跳过 --base 比较"),
+        ),
+        (
+            Level::Warn,
+            format!(
+                "预警：--base {rev} 没有生效——本次没核「除 last、history 追加外一字不许改」；\
+                 --base 应指向已带预算文件的放行头"
+            ),
+        ),
+    ]
 }
 
 // ── 命令行与主流程 ───────────────────────────────────────────────────────────────
@@ -910,7 +1162,15 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
                 eprintln!("{TAG} --base {rev} 不是可用的提交");
                 return Ok(ExitCode::from(2));
             }
-            BaseRead::Missing => println!("{TAG} 基线 {rev} 里没有 {BUDGET_FILE}，跳过新旧比较"),
+            BaseRead::Missing => {
+                // R13-X7：不再静默跳过——明说跳过并记一条预警（退出码不受影响）
+                for (level, text) in base_missing_lines(rev) {
+                    println!("{TAG} {text}");
+                    if level == Level::Warn {
+                        warnings += 1;
+                    }
+                }
+            }
             BaseRead::Found(base) => {
                 let (errs, infos) = compare_with_base(&base, &budget, rev);
                 for line in &infos {
@@ -922,6 +1182,11 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
                 errors += errs.len();
             }
         }
+    }
+    // R13-X7 静态校验：上限比登记的上次实测高出一个步长以上 → 预警「应 --update 下调」（不判红）
+    for text in stale_max_warnings(&budget) {
+        println!("{TAG} {text}");
+        warnings += 1;
     }
 
     if !dist_path.is_dir() {
@@ -1221,6 +1486,70 @@ mod tests {
         let c: Value = serde_json::from_str(r#"{"a":[]}"#).unwrap();
         let d: Value = serde_json::from_str(r#"{"a":{}}"#).unwrap();
         assert!(!json_equal(&c, &d));
+    }
+
+    /// R13-X7：静态校验 `max − last.gz > step` 记预警；基线无预算文件时明说跳过并记一条预警；`ruleChanges` 路径覆盖口径
+    /// （与 JS 版同一份向量）。
+    #[test]
+    fn vectors_stale_and_base_missing() {
+        let v = vectors();
+        for case in cases(&v, "stale") {
+            let budget = budget_of(&v, &case["budget"]);
+            assert_eq!(
+                stale_max_warnings(&budget),
+                strings(&case["warnings"]),
+                "{}",
+                case["name"]
+            );
+        }
+        for case in cases(&v, "baseMissing") {
+            let lines: Vec<(String, String)> = base_missing_lines(case["rev"].as_str().unwrap())
+                .into_iter()
+                .map(|(level, text)| {
+                    let level = match level {
+                        Level::Info => "info",
+                        Level::Warn => "warn",
+                        Level::Error => "error",
+                    };
+                    (level.to_string(), text)
+                })
+                .collect();
+            let expected: Vec<(String, String)> = case["lines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|l| {
+                    (
+                        l["level"].as_str().unwrap().to_string(),
+                        l["text"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect();
+            assert_eq!(lines, expected, "{}", case["rev"]);
+            assert!(
+                lines.iter().any(|(level, _)| level == "warn"),
+                "须记一条预警"
+            );
+        }
+        let repo: Value = serde_json::from_str(
+            &util::read_text(&util::repo_root().unwrap().join(BUDGET_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            compare_with_base(&repo, &repo, "HEAD"),
+            (Vec::new(), Vec::new()),
+            "仓库预算对自身不该有改动"
+        );
+        for case in cases(&v, "covers") {
+            assert_eq!(
+                covers(
+                    case["rule"].as_str().unwrap(),
+                    case["path"].as_str().unwrap()
+                ),
+                case["covered"].as_bool().unwrap(),
+                "{case}"
+            );
+        }
     }
 
     #[test]
