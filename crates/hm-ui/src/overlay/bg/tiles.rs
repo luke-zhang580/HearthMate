@@ -62,8 +62,11 @@ fn set_tile(row: &web_sys::HtmlElement, card_id: &str) {
     }
 }
 
+/// 观察器实例与它的回调闭包（闭包须与观察器同寿）。
+type ObserverParts = (Option<JsValue>, Option<Closure<dyn FnMut(JsValue)>>);
+
 /// 建观察器（TS `new IntersectionObserver(cb, { rootMargin })`）；环境没有时两项都是 `None`。
-fn new_observer() -> (Option<JsValue>, Option<Closure<dyn FnMut(JsValue)>>) {
+fn new_observer() -> ObserverParts {
     let ctor = web_sys::window()
         .and_then(|w| Reflect::get(&w, &JsValue::from_str("IntersectionObserver")).ok())
         .and_then(|c| c.dyn_into::<Function>().ok());
