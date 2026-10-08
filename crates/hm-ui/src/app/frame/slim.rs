@@ -1,0 +1,95 @@
+//! 主窗二级投影（r14-proj2；w3-size-r13 报告 §3.1）：[`super::MainState`] 里只部分读取的四个子树
+//! `hs` / `opp` / `game` / `cardsDb` 换成这里的精简结构，只声明主窗读到的字段。
+//!
+//! 口径与契约 `hm_contract::types::{HsVM, OppVM, GameVM, CardsDbVM}` 逐字段相同：字段名（`camelCase`）、类型照抄；
+//! `Option` 缺键取 `None`，非 `Option` 照旧必填（缺键 / 类型不对即整帧解不出、退回合帧闸门，与契约一样）。帧里其余的键
+//! 由 serde 按未知字段跳过（`&Value` 上是 O(1) 的 `visit_unit`，不解码、不分配）——那些字段的反序列化代码（如
+//! `opp.deck` / `played` / `hand` 的 `CardVM` 列表、`hs` 的十几个状态子 VM）不再链进主窗包。
+//!
+//! 与契约的唯一差别同一级投影：这些子树里主窗不读的字段坏了，以前整帧拒收，现在照收（宿主序列化的是同一份契约，
+//! 不会产出这种帧）。不派生 `Serialize`（产品代码不序列化整帧；单测要按线上名逐字段核对，才在 `cfg(test)` 下派生，
+//! 不带 `skip_serializing_if`，`None` 写成 `null`）。
+//!
+//! 每个字段的读点（@ 50be8a06）写在字段文档里。防漂移由 `super::tests` 两处守卫：`same_name!` 逐字段同名搬（字段名或
+//! 类型与契约不一致即编不过）；`slim_fields_match_the_contract` 按样例快照核线上名、形状与「必填 / 缺省」。
+//! 主窗要读这几个子树的新字段：照抄契约字段加在这里（`super::tests` 的 `same_name!` 列表同步补上），文档写上读点。
+
+use hm_contract::types::{
+    ArenaOfferVM, ArenaRedraftVM, ArenaSeasonVM, CardsDbStatus, HotkeyRegisterFailure,
+};
+use serde::Deserialize;
+
+/// `hs` 的主窗精简结构（契约 `HsVM` 46 个字段里的 11 个）。状态页的运行状态行已改读宿主 `status.page`，
+/// 不再读 `hs` 的子 VM。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainHs {
+    /// 壳的版本号（`app/shell.rs:368`）、关于页回落版本（`pages/status_page/about.rs:36`）、设置页「本版本新增」
+    /// （`pages/settings/mod.rs:145`）
+    pub app_version: Option<String>,
+    /// 设置页安装目录行的行内错误（`pages/settings/mod.rs:144` → `actions.rs:949`）
+    pub hs_path_rejected: Option<String>,
+    /// 壳的更新横幅（`app/shell.rs:692`）
+    pub update_available: Option<String>,
+    /// 设置页更新检查行的可用态（`pages/settings/mod.rs:143`）
+    pub update_source_configured: bool,
+    /// 设置页热键行内错误的旧字段（`pages/settings/hotkey.rs:113`）
+    pub hotkey_register_error: Option<String>,
+    /// 状态页 HTTP 浏览器源地址（`pages/status_page.rs:274`）、设置页同一行（`pages/settings/mod.rs:146`）
+    pub http_overlay_ready: Option<bool>,
+    /// 竞技场页本赛季摘要（`pages/arena.rs:142`）
+    pub arena_season: Option<ArenaSeasonVM>,
+    /// 竞技场页三选一评分（`pages/arena.rs:140`）
+    pub arena_offer: Option<ArenaOfferVM>,
+    /// 组卡器「标准过滤表可能已过期」（`pages/builder.rs:1178`）
+    pub card_sets_degraded: Option<bool>,
+    /// 竞技场页重抽排序（`pages/arena.rs:141`）
+    pub arena_redraft: Option<ArenaRedraftVM>,
+    /// 设置页热键行内错误（`pages/settings/hotkey.rs:104`）
+    pub hotkey_register_failures: Option<Vec<HotkeyRegisterFailure>>,
+}
+
+/// `opp` 的主窗精简结构（契约 `OppVM` 16 个字段里的 2 个）。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainOpp {
+    /// 设置页主播模式乐观脱敏：开启前取原名（`pages/settings/actions.rs:606`），就地换成占位 / 失败还原
+    /// （`actions.rs:636`）
+    pub name: Option<String>,
+    /// 卡组页对手卡组导入态（`pages/deck.rs:77`）
+    pub deck_imported: bool,
+}
+
+/// `game` 的主窗精简结构（契约 `GameVM` 31 个字段里的 6 个）。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainGame {
+    /// 卡组页「对局中」（`pages/deck.rs:69`）
+    pub in_game: bool,
+    /// 卡组页卡组名回退的模式名（`pages/deck.rs:65`）
+    pub game_type: Option<String>,
+    /// 卡组页（`pages/deck.rs:68`）
+    pub format_type: Option<String>,
+    /// 卡组页（`pages/deck.rs:67`）、组卡器职业下拉初值（`pages/builder.rs:178`）
+    pub my_class: Option<String>,
+    /// 卡组页结算画面（`pages/deck.rs:69`）、战绩页对局结束重拉（`pages/matches/fetch.rs:88`）
+    pub result: Option<String>,
+    /// 卡组页竞技场局（`pages/deck.rs:66`）
+    pub is_arena: Option<bool>,
+}
+
+/// `cardsDb` 的主窗精简结构（契约 `CardsDbVM` 13 个字段里的 4 个）：卡组页 / 卡组库的分析缓存卡库代次
+/// （`pages/deck.rs:61-75`、`pages/decklib.rs:71-81`），`locale` 另进组卡器搜索语言键（`pages/builder/model.rs:525`）。
+/// 卡库下载 / 出错的状态行由宿主 `status.page` 给，主窗不读其余字段。
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(rename_all = "camelCase")]
+pub struct MainCardsDb {
+    pub status: CardsDbStatus,
+    pub locale: String,
+    pub count: i64,
+    pub build: Option<i64>,
+}

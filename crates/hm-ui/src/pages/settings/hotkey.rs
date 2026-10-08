@@ -20,12 +20,13 @@
 
 use hm_contract::hotkey::{capture_keydown, hotkey_clash, HotkeyCapture, HotkeyKeydown};
 use hm_contract::settings_ui::{SettingControl, SettingRowSchema};
-use hm_contract::types::{AppSettings, HotkeyFailureReason, HsVM};
+use hm_contract::types::{AppSettings, HotkeyFailureReason};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Map, Value};
 
 use super::{use_settings, SettingsCtx};
+use crate::app::MainHs;
 use crate::feedback::{confirm, ConfirmSpec};
 use crate::i18n::Tr;
 use crate::pages::{icon, t_or};
@@ -100,7 +101,7 @@ fn label_key_of<'a>(rows: &'a [SettingRowSchema], key: &str) -> Option<&'a str> 
 
 /// 宿主报给这一行的注册失败（TS `hotkeyFailuresOf(hs).find(f => f.key === key)`）：（加速键, 重复时先占用的设置键）。
 /// `hotkeyRegisterFailures` 非空时只看它；否则旧字段 `hotkeyRegisterError`（非空）记在整层开关那一行。
-fn host_failure<'a>(hs: &'a HsVM, key: &str) -> Option<(&'a str, Option<&'a str>)> {
+fn host_failure<'a>(hs: &'a MainHs, key: &str) -> Option<(&'a str, Option<&'a str>)> {
     match hs.hotkey_register_failures.as_deref() {
         Some(list) if !list.is_empty() => list.iter().find(|f| f.key == key).map(|f| {
             let dup = matches!(f.reason, Some(HotkeyFailureReason::Duplicate));
@@ -577,13 +578,13 @@ mod tests {
     /// TS `hotkeyFailuresOf`：新列表非空时只看列表；否则旧字段只记在整层开关那一行；`duplicate` 带上先占用的键。
     #[test]
     fn host_failure_reads_the_list_then_the_legacy_field() {
-        let hs = HsVM {
+        let hs = MainHs {
             hotkey_register_error: Some("Alt+H".to_owned()),
-            ..HsVM::default()
+            ..MainHs::default()
         };
         assert_eq!(host_failure(&hs, TOGGLE_OVERLAY), Some(("Alt+H", None)));
         assert_eq!(host_failure(&hs, "hotkeyToggleLock"), None);
-        let hs = HsVM {
+        let hs = MainHs {
             hotkey_register_error: Some("Alt+H".to_owned()),
             hotkey_register_failures: Some(vec![
                 HotkeyRegisterFailure {
@@ -598,7 +599,7 @@ mod tests {
                     conflicts_with: Some("hotkeyToggleLock".to_owned()),
                 },
             ]),
-            ..HsVM::default()
+            ..MainHs::default()
         };
         assert_eq!(
             host_failure(&hs, TOGGLE_OVERLAY),
@@ -613,10 +614,10 @@ mod tests {
             host_failure(&hs, "hotkeyNextDeck"),
             Some(("Ctrl+L", Some("hotkeyToggleLock")))
         );
-        let empty = HsVM {
+        let empty = MainHs {
             hotkey_register_error: Some(String::new()),
             hotkey_register_failures: Some(Vec::new()),
-            ..HsVM::default()
+            ..MainHs::default()
         };
         assert_eq!(host_failure(&empty, TOGGLE_OVERLAY), None);
     }

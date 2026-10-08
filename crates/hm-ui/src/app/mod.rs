@@ -24,15 +24,16 @@ use crate::i18n::Tr;
 pub(crate) use delegates::set_native_title;
 // 深链入口（切页 + 锚点高亮；页面经它跳设置行 / 状态页按钮，r10-gaps-b）
 pub(crate) use shell::deep_link;
-// 主窗整帧的解码类型（`AppState` 的主窗投影，体积规约 W-10）：页面里要写帧类型时用它
-pub use frame::MainState;
+// 主窗整帧的解码类型（`AppState` 的主窗投影，体积规约 W-10）：页面里要写帧类型时用它；`hs` 子树是主窗精简结构
+// `MainHs`（二级投影，`frame/slim.rs`），设置页热键行按它取宿主报的注册失败
+pub use frame::{MainHs, MainState};
 pub use shell::MainApp;
 
 /// 主窗上下文（WASM-BRIEF-w1 §2 约定字段）。
 #[derive(Clone, Copy)]
 pub struct AppCtx {
-    /// 宿主整帧的主窗投影（合帧后；首帧前为 `None`）：只有主窗读的顶层字段（[`MainState`]），字段名 / 类型与
-    /// `AppState` 相同；不含 `i18n`——取词一律用 [`AppCtx::tr`]
+    /// 宿主整帧的主窗投影（合帧后；首帧前为 `None`）：只有主窗读的顶层字段（[`MainState`]），字段名与 `AppState`
+    /// 相同（`hs` / `cards_db` / `opp` / `game` 是只含主窗读的字段的精简结构）；不含 `i18n`——取词一律用 [`AppCtx::tr`]
     pub state: RwSignal<Option<Arc<MainState>>>,
     pub tr: Tr,
     /// 当前页签。页面可直接 `set`：切到当前模式下不可见的竞技场 / 卡组库等于「点名」，壳会就地露出
@@ -310,10 +311,12 @@ mod tests {
             !has_arena_context(&MainState::default()),
             "没有 status 按没有上下文"
         );
-        let mut s = MainState::default();
-        s.hs.arena_runs_total = Some(3);
-        s.status = Some(StatusVM::default());
-        assert!(!has_arena_context(&s), "宿主说没有就没有，不拿 hs 字段重算");
+        // 主窗投影的 `hs` 里没有竞技场轮次等字段（二级投影），前端无从重算
+        let mut s = MainState {
+            status: Some(StatusVM::default()),
+            ..MainState::default()
+        };
+        assert!(!has_arena_context(&s), "宿主说没有就没有");
         s.status = Some(StatusVM {
             arena_context: true,
             ..StatusVM::default()
