@@ -14,6 +14,9 @@
 //! | `bundling_stages_the_frontend` | buildManifest「C3-21」（改锁 `tauri.conf.json` 的 `before*Command`，npm / xtask 两种写法都认） |
 //! | `cross_build_never_accepts_the_sdk_license` | installerHardening「E1-16」（改锁 xtask `cross_win.rs`，JS 版还在时一并查） |
 //!
+//! 另有一条新锁 `deny_toml_follows_the_license_policy`（r15 U6）：cargo-deny 的许可证白名单与 cargo-about 的
+//! accepted 逐条相同、CI 的 deps-audit 作业对两份 Cargo.lock 都跑。
+//!
 //! 新文件放在 `xtask/src/` 下而不是 `xtask/tests/`：后者是 r15-css-locks 的领地；锁只读仓库文本，不需要集成测试的形态。
 
 use std::collections::BTreeMap;
@@ -481,4 +484,48 @@ fn cross_build_never_accepts_the_sdk_license() {
         assert!(!re(r"env\.XWIN_ACCEPT_LICENSE\s*=[^=]").is_match(&text));
         assert!(text.contains(LICENSE_URL));
     }
+}
+
+/// `name = [ "a", "b", … ]` 里的字符串（TOML 数组，可跨行；行内 `#` 注释不含引号）。
+fn toml_string_array(toml: &str, name: &str) -> Vec<String> {
+    let body = re(&format!(r"(?m)^{name}\s*=\s*\[([^\]]*)\]"))
+        .captures(toml)
+        .unwrap_or_else(|| panic!("找不到 {name} = [ … ]"))[1]
+        .to_string();
+    re(r#""([^"]+)""#)
+        .captures_iter(&body)
+        .map(|c| c[1].to_string())
+        .collect()
+}
+
+/// r15 U6：cargo-deny 的许可证白名单与 cargo-about 的 accepted 逐条相同（两处一起改），范围限出货平台、
+/// 只审 advisories + licenses；CI 的 deps-audit 作业对根工作区与 hm-ui 各跑一遍。
+#[test]
+fn deny_toml_follows_the_license_policy() {
+    let deny = read("deny.toml");
+    let about = read("scripts/licenses/about.toml");
+    let allow = toml_string_array(&deny, "allow");
+    assert!(allow.len() >= 10, "{allow:?}");
+    assert_eq!(allow, toml_string_array(&about, "accepted"));
+    assert_eq!(
+        toml_string_array(&deny, "targets"),
+        ["x86_64-pc-windows-msvc", "wasm32-unknown-unknown"]
+    );
+    assert_eq!(
+        toml_string_array(&about, "targets"),
+        ["x86_64-pc-windows-msvc"],
+        "about.toml 的 Windows 目标与 deny.toml 同口径"
+    );
+    for line in ["exclude-dev = true", "ignore = true", "version = 2"] {
+        assert!(
+            deny.lines().any(|l| l.trim() == line),
+            "deny.toml 缺 {line}"
+        );
+    }
+    let workflow = read(".github/workflows/windows-verify.yml");
+    assert!(workflow.contains("run: cargo deny --locked check advisories licenses"));
+    assert!(workflow.contains(
+        "run: cargo deny --locked --manifest-path crates/hm-ui/Cargo.toml check --config deny.toml advisories licenses"
+    ));
+    assert!(workflow.contains("tool: cargo-deny"));
 }

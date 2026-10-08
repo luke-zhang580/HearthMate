@@ -8,7 +8,7 @@
 #（electron-builder 打包、NSIS 静默装卸、便携版与 asar 内 require(esm) 的 smoke）整体删除——
 # 出包与装卸现在是 Tauri 的事，由 .github/workflows/rust.yml 的 windows 作业出 msi + nsis。
 # 这里只剩下 rust.yml 覆盖不到的那一段：Windows 上跑一遍 TS 单测与前端构建，外加侧车
-#（crates/hm-memory）按发布口径的 msvc 产物与清单。
+#（crates/hm-memory）按发布口径的 msvc 产物与清单；以及依赖审计（deps-audit 作业，cargo deny，r15 U6）。
 #
 # 成本约束（仓库保持私有）：私有仓库的 Actions 分钟按套餐扣，且 **windows runner 按 2 倍计费**。
 # 因此本工作流**不在每次 push 上跑**，只在下面三种情况触发：
@@ -103,3 +103,28 @@ jobs:
           retention-days: 14
           # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
           overwrite: true
+  # r15 用户裁定 U6：`npm audit --omit=dev`（上面 test 作业）的替代。去 npm 后那一步随 npm 作业删掉，依赖审计改由
+  # cargo-deny 做：RustSec 公告（advisories）+ 许可证（licenses，口径同 scripts/licenses/about.toml 的 accepted），
+  # 配置在仓库根 deny.toml（范围限出货平台、排除开发依赖）。根工作区与 hm-ui（独立工作区）两份 Cargo.lock 各跑一遍。
+  # 只跑 cargo metadata、不编译，用 ubuntu（1x 计费）；公告库每天在变，跟本工作流的周期（每周 / 发版 tag / 手动）跑。
+  deps-audit:
+    name: cargo deny（advisories + licenses）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      # 预编译二进制（同 rust.yml 装 cargo-llvm-cov 的方式），不走 cargo install 源码编译
+      - uses: taiki-e/install-action@dfae9bf3d6f6c6f20ef4ebb3486c01a51341ff12 # v2.87.18
+        with:
+          tool: cargo-deny
+      - name: cargo deny (workspace)
+        run: cargo deny --locked check advisories licenses
+      - name: cargo deny (hm-ui)
+        run: cargo deny --locked --manifest-path crates/hm-ui/Cargo.toml check --config deny.toml advisories licenses
