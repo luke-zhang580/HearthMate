@@ -1,0 +1,422 @@
+//! `hm-browser cascade-smoke`：主窗「真层叠」冒烟套件（替代 `scripts/cascade-smoke/{run,harness,server,summarize,measure}.mjs`）。
+//!
+//! 起真实 Chromium 加载**已构建**的渲染层（`dist/tauri`），替身 Tauri 的 IPC 面（`scripts/cascade-smoke/tauri-mock.js`，
+//! 原样注入、不改），核对 happy-dom 量不到的层叠 / 布局回归：主窗 15 条 + 悬浮层几何 5 条，共 20 项（清单见 [`checks`]）。
+//!
+//! 主窗（r13 w3-switch）：缺省开 `crates/hm-app/tauri.conf.json` 的主窗（现为 WASM 主窗 `index.html`），`--main ts`（或
+//! `HM_SMOKE_MAIN=ts`）开 TS 主窗 `renderer/index.html` 作对照；悬浮层几何五条始终开 `renderer/overlay.html`。
+//! WASM 设置页的行由宿主 `get-settings-ui-schema` 下发：设置页四条要 `HM_SMOKE_SETTINGS_SCHEMA=<settings_ui_schema() 产出的
+//! JSON>`，没给时记 SKIP（`skip: true`，不算失败；汇总时每条发 `::warning`）。
+//! 输出：`<out>/summary.json`（与 JS 版同构，键序相同）+ 控制台逐条 PASS / FAIL / SKIP；退出码：任一断言未过 → 1，
+//! 产物缺页 → 2。`summarize` 子命令把 summary.json 写成作业摘要 + 注解（同 summarize.mjs）。
+
+pub mod checks;
+pub mod scenarios;
+pub mod summary;
+
+use std::path::{Path, PathBuf};
+
+use crate::browser::{Ctx, PageOpts, Session, Tab, R};
+use crate::jobj;
+use crate::json::J;
+
+/// 宿主替身：原样注入（早于页面任何脚本执行）。r15-de-npm 删 `scripts/cascade-smoke/` 时把它 `git mv` 进本 crate 并改这一行。
+const MOCK_JS: &str = include_str!("../../../../scripts/cascade-smoke/tauri-mock.js");
+
+/// 两种主窗页（相对 frontendDist）。
+const MAIN_PAGES: [(&str, &str); 2] = [("wasm", "index.html"), ("ts", "renderer/index.html")];
+/// 悬浮层 / 独立面板页（相对 frontendDist）。
+pub const OVERLAY_PAGE: &str = "renderer/overlay.html";
+const TAURI_CONF: &str = "crates/hm-app/tauri.conf.json";
+
+fn main_page_of(build: &str) -> Option<&'static str> {
+    MAIN_PAGES
+        .iter()
+        .find(|(b, _)| *b == build)
+        .map(|(_, p)| *p)
+}
+
+/// tauri.conf.json 的主窗 `url` → `wasm` / `ts`（`scripts/lib/mainWindow.mjs` 的 mainBuild）。
+fn conf_main_build(repo: &Path) -> R<&'static str> {
+    let conf = scenarios::load_json(repo, TAURI_CONF)?;
+    let windows = conf.at(&["app", "windows"]);
+    if !matches!(windows, J::Arr(_)) {
+        return Err(format!("{TAURI_CONF} 缺 app.windows"));
+    }
+    let main = windows
+        .items()
+        .iter()
+        .find(|w| w.get("label").as_str() == Some("main"))
+        .ok_or_else(|| format!("{TAURI_CONF} 的 app.windows 里没有 label=\"main\" 的窗口"))?;
+    let url = main.get("url").as_str().unwrap_or("index.html");
+    let clean = url
+        .trim_start_matches('/')
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default();
+    MAIN_PAGES.iter().find(|(_, p)| *p == clean).map(|(b, _)| *b).ok_or_else(|| {
+        format!("{TAURI_CONF} 的主窗 url「{url}」既不是 WASM 主窗（index.html）也不是 TS 主窗（renderer/index.html）")
+    })
+}
+
+/// `--main ts|wasm`（或 `HM_SMOKE_MAIN`）优先，缺省跟 tauri.conf.json 的主窗走。
+pub fn main_build(flag: Option<&str>, repo: &Path) -> R<&'static str> {
+    let env = std::env::var("HM_SMOKE_MAIN")
+        .ok()
+        .filter(|s| !s.is_empty());
+    let want = match flag.map(str::to_owned).or(env) {
+        Some(w) => w,
+        None => conf_main_build(repo)?.to_owned(),
+    };
+    MAIN_PAGES
+        .iter()
+        .find(|(b, _)| *b == want)
+        .map(|(b, _)| *b)
+        .ok_or_else(|| format!("cascade-smoke 的主窗只认 wasm / ts（实得「{want}」）"))
+}
+
+/// 开页参数（run.mjs `withPage` 的 opts）。
+pub struct OpenOpts {
+    pub page_overlay: bool,
+    pub lang: String,
+    pub width: i64,
+    pub height: i64,
+    pub light: bool,
+    pub settings: J,
+    pub query: Option<String>,
+}
+
+impl OpenOpts {
+    pub fn main(width: i64, height: i64, lang: &str) -> Self {
+        Self {
+            page_overlay: false,
+            lang: lang.to_owned(),
+            width,
+            height,
+            light: false,
+            settings: J::obj(),
+            query: None,
+        }
+    }
+}
+
+pub struct Smoke {
+    repo: PathBuf,
+    origin: String,
+    session: Session,
+    main_build: &'static str,
+    main_page: &'static str,
+    schema: Option<J>,
+}
+
+impl Smoke {
+    /// run.mjs `withPage` + harness.mjs `openScenario`：新上下文、注入场景与替身、开页、等稳定、量、关页。
+    pub async fn with_page<T>(
+        &self,
+        name: &str,
+        opts: OpenOpts,
+        f: impl AsyncFnOnce(&Tab) -> R<T>,
+    ) -> R<T> {
+        let mut sc = scenarios::scenario(name, &self.repo, &opts.lang, &opts.settings)?;
+        if let Some(schema) = &self.schema {
+            sc.set("settingsUiSchema", schema.clone());
+        }
+        let locale = sc.at(&["state", "lang"]);
+        let locale = if locale.is_nullish() {
+            "zh-CN".to_owned()
+        } else {
+            locale.js_string()
+        };
+        let tab = self
+            .session
+            .new_tab(&PageOpts {
+                width: opts.width,
+                height: opts.height,
+                color_scheme: if opts.light { "light" } else { "dark" },
+                locale: Some(locale),
+                timezone: Some("Asia/Shanghai"),
+                init_scripts: vec![
+                    format!("window.__HM_SCENARIO__ = {};", sc.to_compact()),
+                    MOCK_JS.to_owned(),
+                ],
+                collect_logs: false,
+            })
+            .await?;
+        let html = if opts.page_overlay {
+            OVERLAY_PAGE
+        } else {
+            self.main_page
+        };
+        let qs = opts
+            .query
+            .as_deref()
+            .map_or_else(String::new, |q| format!("?{q}"));
+        let url = format!("{}/{html}{qs}", self.origin);
+        let result = async {
+            tab.goto(&url).await?;
+            tab.settle(250).await?;
+            f(&tab).await
+        }
+        .await;
+        self.session.close_tab(tab).await;
+        result
+    }
+}
+
+/// 子命令公共参数。
+pub struct Args {
+    pub repo: PathBuf,
+    pub dist: Option<PathBuf>,
+    pub out: Option<PathBuf>,
+    pub main: Option<String>,
+    pub rest: Vec<String>,
+}
+
+impl Args {
+    fn dist(&self) -> PathBuf {
+        self.dist
+            .clone()
+            .unwrap_or_else(|| self.repo.join("dist/tauri"))
+    }
+
+    fn out(&self) -> PathBuf {
+        self.out
+            .clone()
+            .unwrap_or_else(|| self.repo.join("target/cascade-smoke"))
+    }
+}
+
+/// 设置页宿主元数据：`HM_SMOKE_SETTINGS_SCHEMA` 指向宿主 `settings_ui_schema()` 真实产出的 JSON；没给为 None。
+fn settings_schema() -> R<Option<J>> {
+    match std::env::var_os("HM_SMOKE_SETTINGS_SCHEMA") {
+        Some(p) if !p.is_empty() => {
+            let path = PathBuf::from(p);
+            let text = std::fs::read_to_string(&path).ctx(&format!("读 {}", path.display()))?;
+            Ok(Some(
+                J::parse(&text).ctx(&format!("解析 {}", path.display()))?,
+            ))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// 跑全部断言（run.mjs `main`），返回退出码。
+pub async fn run(args: &Args) -> R<i32> {
+    let dist = args.dist();
+    let build = main_build(args.main.as_deref(), &args.repo)?;
+    let main_page = main_page_of(build).unwrap_or("index.html");
+    for page in [main_page, OVERLAY_PAGE] {
+        if !dist.join(page).is_file() {
+            eprintln!(
+                "[cascade-smoke] {} 不存在——先构建前端产物（`npm run build:ui && npm run build && npm run stage:tauri`，\
+                 或 `cargo xtask build-ui && cargo xtask stage-tauri`）；或用 --dist 指向已装配的 frontendDist",
+                dist.join(page).display()
+            );
+            return Ok(2);
+        }
+    }
+    let schema = settings_schema()?;
+    let out_dir = args.out();
+    let _ = std::fs::remove_dir_all(&out_dir);
+    std::fs::create_dir_all(&out_dir).ctx(&format!("建 {}", out_dir.display()))?;
+
+    let server = crate::server::start(&dist, 0, main_page, false).await?;
+    let session = Session::launch().await?;
+    let smoke = Smoke {
+        repo: args.repo.clone(),
+        origin: server.origin.clone(),
+        session,
+        main_build: build,
+        main_page,
+        schema,
+    };
+    println!("[cascade-smoke] 主窗：{build}（{main_page}），悬浮层：{OVERLAY_PAGE}");
+    let mut results = Vec::new();
+    for check in checks::CHECKS {
+        if check.needs_settings_schema && smoke.main_build == "wasm" && smoke.schema.is_none() {
+            results.push(jobj! {
+                "id" => check.id,
+                "title" => check.title,
+                "main" => smoke.main_build,
+                "pass" => false,
+                "skip" => true,
+                "detail" => jobj! {
+                    "reason" => "WASM 设置页的行由宿主 get-settings-ui-schema 下发，替身没有这份回包：\
+                                 设 HM_SMOKE_SETTINGS_SCHEMA=<settings_ui_schema() 产出的 JSON> 再跑",
+                },
+                "expect" => "（未跑）",
+            });
+            continue;
+        }
+        let head = jobj! { "id" => check.id, "title" => check.title, "main" => smoke.main_build };
+        let row = match smoke.run_check(check.run).await {
+            Ok(o) => {
+                head.spread(jobj! { "pass" => o.pass, "detail" => o.detail, "expect" => o.expect })
+            }
+            Err(e) => head.spread(jobj! { "pass" => false, "detail" => jobj! { "error" => e } }),
+        };
+        results.push(row);
+    }
+    let Smoke { session, .. } = smoke;
+    session.close().await;
+    drop(server);
+
+    let results = J::Arr(results);
+    let summary_file = out_dir.join("summary.json");
+    std::fs::write(
+        &summary_file,
+        results.stringify_indent(2).unwrap_or_default(),
+    )
+    .ctx(&format!("写 {}", summary_file.display()))?;
+    let (mut bad, mut skipped) = (0, 0);
+    for r in results.items() {
+        let mark = if r.get("pass").truthy() {
+            "PASS"
+        } else if r.get("skip").truthy() {
+            "SKIP"
+        } else {
+            "FAIL"
+        };
+        if r.get("skip").truthy() {
+            skipped += 1;
+        } else if !r.get("pass").truthy() {
+            bad += 1;
+        }
+        println!(
+            "[{mark}] {} {}",
+            r.get("id").js_string(),
+            r.get("title").js_string()
+        );
+        let expect = r.get("expect");
+        println!(
+            "       期望: {}",
+            if expect.is_nullish() {
+                String::new()
+            } else {
+                expect.js_string()
+            }
+        );
+        println!("       实测: {}", r.get("detail").to_compact());
+    }
+    let ran = results.len() - skipped;
+    println!(
+        "\ncascade-smoke（主窗 {build}）: {}/{ran} passed{}",
+        ran - bad,
+        if skipped > 0 {
+            format!("，{skipped} 条 SKIP")
+        } else {
+            String::new()
+        }
+    );
+    Ok(i32::from(bad > 0))
+}
+
+/// `summarize`：同 summarize.mjs（`SMOKE_OUTCOME` 是「跑」那一步的结论）。
+pub fn summarize(args: &Args) -> i32 {
+    summary::cli(&args.out().join("summary.json"))
+}
+
+/// `probe`：单场景量取（同 scripts/cascade-smoke/measure.mjs，调试 / 复现用）。
+/// 参数：`<scenario> <lang> <w> <h> <theme> '<js 表达式>' [actions]`，actions 用 `;;` 分隔的 `click::<sel>` / `eval::<js>`。
+pub async fn probe(args: &Args) -> R<i32> {
+    let a = &args.rest;
+    let (Some(name), Some(expr)) = (a.first(), a.get(5)) else {
+        eprintln!("用法: hm-browser cascade-smoke probe <scenario> <lang> <w> <h> <theme> '<js 表达式>' [actions]");
+        return Ok(2);
+    };
+    let lang = a.get(1).map_or("zh-CN", String::as_str);
+    let num = |i: usize, def: i64| {
+        a.get(i)
+            .and_then(|v| v.parse().ok())
+            .filter(|v| *v != 0)
+            .unwrap_or(def)
+    };
+    let (w, h) = (num(2, 1280), num(3, 800));
+    let light = a.get(4).map(String::as_str) == Some("light");
+    let actions = a.get(6).cloned().unwrap_or_default();
+    let build = main_build(args.main.as_deref(), &args.repo)?;
+    let main_page = main_page_of(build).unwrap_or("index.html");
+    let server = crate::server::start(&args.dist(), 0, "index.html", false).await?;
+    let session = Session::launch().await?;
+    let smoke = Smoke {
+        repo: args.repo.clone(),
+        origin: server.origin.clone(),
+        session,
+        main_build: build,
+        main_page,
+        schema: None,
+    };
+    let opts = OpenOpts {
+        light,
+        ..OpenOpts::main(w, h, lang)
+    };
+    let res = smoke
+        .with_page(name, opts, async |tab: &Tab| {
+            for act in actions.split(";;").filter(|s| !s.is_empty()) {
+                let mut parts = act.split("::");
+                let kind = parts.next().unwrap_or_default();
+                let sel = parts.next().unwrap_or_default();
+                match kind {
+                    "click" => tab.click(sel, false).await?,
+                    "eval" => {
+                        tab.eval(sel).await?;
+                    }
+                    _ => {}
+                }
+                crate::browser::sleep(300).await;
+            }
+            tab.settle(150).await?;
+            tab.eval(expr).await
+        })
+        .await;
+    let Smoke { session, .. } = smoke;
+    session.close().await;
+    drop(server);
+    let res = res?;
+    println!(
+        "{}",
+        res.stringify_indent(1)
+            .unwrap_or_else(|| "undefined".to_owned())
+    );
+    Ok(0)
+}
+
+/// `dump-scenario <name> [lang] [settings-json]`：打印注入页面的场景 JSON（与 JS 版逐字对拍用）。
+pub fn dump_scenario(args: &Args) -> R<i32> {
+    let Some(name) = args.rest.first() else {
+        eprintln!("用法: hm-browser cascade-smoke dump-scenario <scenario> [lang] [settings-json]");
+        return Ok(2);
+    };
+    let lang = args.rest.get(1).map_or("zh-CN", String::as_str);
+    let settings = match args.rest.get(2) {
+        Some(s) => J::parse(s).ctx("settings-json")?,
+        None => J::obj(),
+    };
+    let sc = scenarios::scenario(name, &args.repo, lang, &settings)?;
+    println!("{}", sc.to_compact());
+    Ok(0)
+}
+
+/// `serve [--root <dir>] [--port 4790]`：只起静态服务（同 `node scripts/cascade-smoke/server.mjs`）。
+pub async fn serve(args: &Args) -> R<i32> {
+    let mut root = args.dist();
+    let mut port = 4790u16;
+    let mut it = args.rest.iter();
+    while let Some(flag) = it.next() {
+        match flag.as_str() {
+            "--root" => root = PathBuf::from(it.next().cloned().unwrap_or_default()),
+            "--port" => port = it.next().and_then(|p| p.parse().ok()).unwrap_or(port),
+            other => return Err(format!("未知参数 {other}")),
+        }
+    }
+    let build = main_build(args.main.as_deref(), &args.repo)?;
+    let index = main_page_of(build).unwrap_or("index.html");
+    let server = crate::server::start(&root, port, index, false).await?;
+    println!(
+        "cascade-smoke static server: {} (root {})",
+        server.origin,
+        root.display()
+    );
+    std::future::pending::<()>().await;
+    Ok(0)
+}

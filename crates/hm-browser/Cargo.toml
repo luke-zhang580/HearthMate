@@ -25,3 +25,10 @@ tokio = { version = "=1.53.1", features = ["rt-multi-thread", "macros", "time", 
 
 [lints.rust]
 unsafe_code = "forbid"
+
+# chromiumoxide_cdp 是约 5 MB 的生成代码：依赖不带调试信息，压首编内存与 target 体积（本 crate 自身保留行号表，panic 栈可读）。
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
