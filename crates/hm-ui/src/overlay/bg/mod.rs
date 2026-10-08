@@ -617,16 +617,18 @@ where
     })
 }
 
-/// 第 `ix` 个英雄：原样行 `bg.heroes[ix]` 与派生行 `bgPanel.heroes[ix]`（逐下标对齐）的一部分；越界时 `None`。
+/// 本帧下标 `at`（行键找到的位置，见 `heroes::row_at`）处的英雄：原样行 `bg.heroes[ix]` 与派生行 `bgPanel.heroes[ix]`
+/// （逐下标对齐）的一部分；行已移出或越界时 `None`。重排只改 `at`，内容没变则不通知。
 fn hero_memo<T>(
     ctx: OverlayCtx,
-    ix: usize,
+    at: Memo<Option<usize>>,
     f: impl Fn(&BgHeroVM, &BgHeroRowVM) -> T + Send + Sync + 'static,
 ) -> Memo<Option<T>>
 where
     T: PartialEq + Send + Sync + 'static,
 {
     Memo::new(move |_| {
+        let ix = at.get()?;
         ctx.frame.bg.with(|bg| {
             ctx.frame.bg_panel.with(|p| {
                 let h = bg.as_ref()?.heroes.get(ix)?;

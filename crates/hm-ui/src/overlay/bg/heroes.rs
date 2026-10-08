@@ -2,10 +2,13 @@
 //! 我方或队友圆点 / 下个对手箭头 / 血量 · 酒馆等级 · 云端场均），带交手阵容时整行与 `.bg-last-board` 包进 `.bg-hero-group`。
 //!
 //! 原样数据（身份 / 名字 / 名次数字 / 等级数字 / 阵容卡牌）读 `bg.heroes[i]`，派生（名次色档、血量文案、升本回合、云端胶囊、
-//! 饰品名、阵容取哪份）读与之逐下标对齐的 `bgPanel.heroes[i]`。结构 = 每个下标一项 + 该项带不带阵容；行内每块各有 `Memo`：
-//! 战斗阶段每帧只有各行 `.hp` 的文本 / class 在变，名次 / 等级 / 场均 / 阵容只在自己变了时重建那一小块。
+//! 饰品名、阵容取哪份）读与之逐下标对齐的 `bgPanel.heroes[i]`。结构 = 以 [`RowKey`]（cardId + 同 cardId 第几个 + 带不带阵容）
+//! 为键的 `<For>`：宿主每帧按名次重排时只挪行节点，不整段新建 + 卸旧（r15-ovl-perf ①）；每行按行键找本帧下标（`row_at`）。
+//! 行内每块各有 `Memo`：战斗阶段每帧只有各行 `.hp` 的文本 / class 在变，名次 / 等级 / 场均 / 阵容只在自己变了时重建那一小块。
 
-use hm_contract::bg_panel::{BgHeroBoardVM, BgHeroCloudVM, BgHeroTierVM, BgPlaceTone, BgPlaceVM};
+use hm_contract::bg_panel::{
+    BgHeroBoardVM, BgHeroCloudVM, BgHeroRowVM, BgHeroTierVM, BgPlaceTone, BgPlaceVM,
+};
 use hm_contract::types::{BgBoardCardVM, UiText};
 use leptos::prelude::*;
 
@@ -17,32 +20,67 @@ use crate::overlay::ctx::{overlay_row_style, use_overlay, OverlayCtx};
 use crate::overlay::frame::OvlBgHero as BgHeroVM;
 
 /// `#bg-main` 的英雄段：英雄列表还没解析出来时是等待卡（§6.13 `.waiting-card`），否则逐个英雄一行 / 一组。
+/// 行集合是以 [`RowKey`] 为键的 `<For>`：名次变了只挪节点；`grouped` 翻转 = 键变 = 整行换新（同改前）。
 #[component]
 pub(super) fn HeroList() -> impl IntoView {
     let ctx = use_overlay();
-    // 结构：每个下标一项，值 = 该行带不带悬停阵容（决定外面包不包 `.bg-hero-group`）
-    let keys = panel_memo(ctx, |p| {
-        p.heroes
-            .iter()
-            .map(|h| h.board.is_some())
-            .collect::<Vec<bool>>()
-    });
+    // 结构：每个英雄一个行键（cardId + 同 cardId 第几个 + 带不带悬停阵容——决定外面包不包 `.bg-hero-group`）
+    let keys = panel_memo(ctx, |p| row_keys(&p.heroes));
     view! {
         {move || keys.with(Vec::is_empty).then(|| waiting_card(ctx.tr))}
-        {move || {
-            keys.get()
-                .into_iter()
-                .enumerate()
-                .map(|(ix, grouped)| {
-                    if grouped {
-                        view! { <HeroGroup ix=ix/> }.into_any()
-                    } else {
-                        view! { <HeroRow ix=ix/> }.into_any()
-                    }
-                })
-                .collect_view()
-        }}
+        <For
+            each={move || keys.get()}
+            key={|k: &RowKey| k.clone()}
+            children={move |row: RowKey| {
+                if row.grouped {
+                    view! { <HeroGroup row=row/> }.into_any()
+                } else {
+                    view! { <HeroRow row=row/> }.into_any()
+                }
+            }}
+        />
     }
+}
+
+/// 英雄行的键：英雄 cardId（`bgPanel.heroes[i].heroCardId`）+ 同一 cardId 在列表里第几次出现（选人前的占位英雄可能重复，
+/// 靠它保证 `<For>` 的键唯一）+ 该行带不带交手阵容（翻转即换键，整行换新）。
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct RowKey {
+    card_id: String,
+    nth: usize,
+    grouped: bool,
+}
+
+/// 按显示顺序由派生行算行键（O(n²)，n 是英雄数，至多 8）。
+fn row_keys(heroes: &[BgHeroRowVM]) -> Vec<RowKey> {
+    heroes
+        .iter()
+        .enumerate()
+        .map(|(i, h)| RowKey {
+            card_id: h.hero_card_id.clone(),
+            nth: heroes[..i]
+                .iter()
+                .filter(|prev| prev.hero_card_id == h.hero_card_id)
+                .count(),
+            grouped: h.board.is_some(),
+        })
+        .collect()
+}
+
+/// 行键在本帧派生行里的下标：第 `nth` 个 cardId 为 `card_id` 的那行；已不在列表里时 `None`。
+fn row_index(heroes: &[BgHeroRowVM], card_id: &str, nth: usize) -> Option<usize> {
+    heroes
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| h.hero_card_id == card_id)
+        .nth(nth)
+        .map(|(i, _)| i)
+}
+
+/// 一行的本帧下标（`hero_memo` 的输入）：重排后跟着走，内容不变的行各块 `Memo` 不通知。
+fn row_at(ctx: OverlayCtx, row: RowKey) -> Memo<Option<usize>> {
+    let RowKey { card_id, nth, .. } = row;
+    panel_memo(ctx, move |p| row_index(&p.heroes, &card_id, nth))
 }
 
 /// 空态（刚进战棋、英雄列表还没解析出来）：图标 + 标题 + 状态行。
@@ -63,7 +101,8 @@ fn waiting_card(tr: Tr) -> impl IntoView {
 /// 英雄行与阵容浮层的 hover 容器（P2-21）：展开由 CSS `.bg-hero-group:hover` 驱动，JS 只留 150 ms 的 `.linger` 宽限
 /// （斜向滑出 / 短暂越界不闪没）。同一时刻至多一个计时器，组件卸载时清掉。
 #[component]
-fn HeroGroup(ix: usize) -> impl IntoView {
+fn HeroGroup(row: RowKey) -> impl IntoView {
+    let board_row = row.clone();
     let linger = RwSignal::new(false);
     let timer = StoredValue::new(None::<crate::timers::Timer>);
     let clear = move || {
@@ -96,8 +135,8 @@ fn HeroGroup(ix: usize) -> impl IntoView {
     };
     view! {
         <div class=move || group_class(linger.get()) on:mouseenter=enter on:mouseleave=leave>
-            <HeroRow ix=ix/>
-            <HeroBoard ix=ix/>
+            <HeroRow row=row/>
+            <HeroBoard row=board_row/>
         </div>
     }
 }
@@ -164,19 +203,20 @@ const fn hp_class(low: bool) -> &'static str {
     }
 }
 
-/// 一个英雄行 `.bg-hero-row`（第 `ix` 个英雄）。
+/// 一个英雄行 `.bg-hero-row`（行键 `row` 的英雄，本帧下标见 `row_at`）。
 #[component]
-fn HeroRow(ix: usize) -> impl IntoView {
+fn HeroRow(row: RowKey) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let ident = hero_memo(ctx, ix, |h, _| HeroIdent::of(h));
-    let trinkets = hero_memo(ctx, ix, |_, r| r.trinkets.clone());
-    let place = hero_memo(ctx, ix, |h, r| {
+    let at = row_at(ctx, row);
+    let ident = hero_memo(ctx, at, |h, _| HeroIdent::of(h));
+    let trinkets = hero_memo(ctx, at, |_, r| r.trinkets.clone());
+    let place = hero_memo(ctx, at, |h, r| {
         r.place.clone().map(|p| (h.place.unwrap_or_default(), p))
     });
-    let hp = hero_memo(ctx, ix, |_, r| (r.hp_text.clone(), r.hp_low));
-    let tier = hero_memo(ctx, ix, |h, r| h.tech_level.zip(r.tier.clone()));
-    let cloud = hero_memo(ctx, ix, |_, r| r.cloud.clone());
+    let hp = hero_memo(ctx, at, |_, r| (r.hp_text.clone(), r.hp_low));
+    let tier = hero_memo(ctx, at, |h, r| h.tech_level.zip(r.tier.clone()));
+    let cloud = hero_memo(ctx, at, |_, r| r.cloud.clone());
     let card_id =
         Memo::new(move |_| ident.with(|i| i.as_ref().and_then(|i| opt(i.card_id.clone()))));
     let art = Memo::new(move |_| card_id.with(|id| id.as_deref().map(card_art_tile_css)));
@@ -375,10 +415,11 @@ fn board_view(h: &BgHeroVM, b: &BgHeroBoardVM) -> BoardView {
 
 /// `.bg-last-board`：标题 + 最近一次阵容（卡牌行）+ 最近 2–3 次历史（标题 + 随从名）+ 交手次数。显隐全交给 CSS。
 #[component]
-fn HeroBoard(ix: usize) -> impl IntoView {
+fn HeroBoard(row: RowKey) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let board = hero_memo(ctx, ix, |h, r| r.board.as_ref().map(|b| board_view(h, b)));
+    let at = row_at(ctx, row);
+    let board = hero_memo(ctx, at, |h, r| r.board.as_ref().map(|b| board_view(h, b)));
     view! {
         <div class="bg-last-board">
             {move || {
@@ -524,5 +565,104 @@ mod tests {
             ["乙", "丙"]
         );
         assert!(board_view(&BgHeroVM::default(), &latest).latest.is_empty());
+    }
+
+    fn hero_row(id: &str, grouped: bool) -> BgHeroRowVM {
+        BgHeroRowVM {
+            hero_card_id: id.to_owned(),
+            board: grouped.then(BgHeroBoardVM::default),
+            ..BgHeroRowVM::default()
+        }
+    }
+
+    fn key(id: &str, nth: usize, grouped: bool) -> RowKey {
+        RowKey {
+            card_id: id.to_owned(),
+            nth,
+            grouped,
+        }
+    }
+
+    /// r15-ovl-perf ①：选人前占位英雄 cardId 重复时靠 `nth` 区分，键两两不同；`row_index` 按 (cardId, nth) 找回各自下标。
+    #[test]
+    fn hero_row_keys_unique_with_duplicate_card_ids() {
+        let heroes = [
+            hero_row("TB_P", false),
+            hero_row("H1", false),
+            hero_row("TB_P", false),
+            hero_row("TB_P", true),
+        ];
+        let keys = row_keys(&heroes);
+        assert_eq!(
+            keys,
+            [
+                key("TB_P", 0, false),
+                key("H1", 0, false),
+                key("TB_P", 1, false),
+                key("TB_P", 2, true),
+            ]
+        );
+        for (i, k) in keys.iter().enumerate() {
+            assert!(keys[..i].iter().all(|prev| prev != k), "键重复：{k:?}");
+            assert_eq!(row_index(&heroes, &k.card_id, k.nth), Some(i));
+        }
+        assert_eq!(row_index(&heroes, "TB_P", 3), None);
+        assert_eq!(row_index(&heroes, "H9", 0), None);
+        assert!(row_keys(&[]).is_empty());
+    }
+
+    /// 宿主按名次重排：键集合不变、只换顺序（`<For>` 只挪节点），各键的 `row_index` 跟到新位置。
+    #[test]
+    fn hero_row_keys_follow_reorder() {
+        let before = [
+            hero_row("A", false),
+            hero_row("B", true),
+            hero_row("C", false),
+        ];
+        let after = [
+            hero_row("C", false),
+            hero_row("A", false),
+            hero_row("B", true),
+        ];
+        let kb = row_keys(&before);
+        let ka = row_keys(&after);
+        assert_eq!(ka, [kb[2].clone(), kb[0].clone(), kb[1].clone()]);
+        assert_eq!(row_index(&after, "A", 0), Some(1));
+        assert_eq!(row_index(&after, "B", 0), Some(2));
+        assert_eq!(row_index(&after, "C", 0), Some(0));
+        // 重复 cardId 换位：nth 按显示顺序重编，同 (cardId, nth) 仍是唯一一行
+        let dup = [
+            hero_row("P", false),
+            hero_row("Q", false),
+            hero_row("P", false),
+        ];
+        assert_eq!(row_index(&dup, "P", 1), Some(2));
+    }
+
+    /// 带不带交手阵容翻转 = 键变（整行换新、外面包 / 不包 `.bg-hero-group`，同改前）；`row_index` 不看 grouped。
+    #[test]
+    fn hero_row_key_changes_when_grouped_flips() {
+        let plain = row_keys(&[hero_row("A", false), hero_row("B", false)]);
+        let grouped = row_keys(&[hero_row("A", true), hero_row("B", false)]);
+        assert_ne!(plain[0], grouped[0]);
+        assert_eq!(grouped[0], key("A", 0, true));
+        assert_eq!(plain[1], grouped[1], "没翻转的行键不变");
+        assert_eq!(
+            row_index(&[hero_row("A", true)], "A", 0),
+            row_index(&[hero_row("A", false)], "A", 0)
+        );
+    }
+
+    /// 源码锁（r15-ovl-perf ①）：英雄列表是带键 `<For>`（重排只挪节点），不再整段 `collect_view` 重建。
+    #[test]
+    fn hero_list_is_keyed_for() {
+        let src = include_str!("heroes.rs");
+        let body = src
+            .split("fn HeroList(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(body.contains("<For"));
+        assert!(!body.contains(concat!(".collect", "_view()")));
     }
 }
