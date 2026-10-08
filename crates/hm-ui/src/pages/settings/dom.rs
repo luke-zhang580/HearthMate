@@ -534,3 +534,187 @@ pub(super) fn click_id(id: &str) {
         btn.click();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 源码里从 `sig` 起到第一个顶格 `}` 的函数体（源码锁用）。
+    fn fn_body<'a>(src: &'a str, sig: &str) -> &'a str {
+        let start = src
+            .find(sig)
+            .unwrap_or_else(|| panic!("源码里找不到 `{sig}`"));
+        let body = &src[start..];
+        let end = body.find("\n}\n").map_or(body.len(), |e| e + 3);
+        &body[..end]
+    }
+
+    /// R12-X3 / TS `applyUiModeLayout`：普通 → 专家摘掉全部标记（`exitNormalLayout`）；普通形态下打了标的组保持露出
+    /// （`enterNormalLayout` 只藏 `:not([data-hm-revealed])`）；专家形态里不动标记（TS 只在上面两处与 `activateTab` 动）。
+    #[test]
+    fn reveal_upkeep_follows_ts_apply_ui_mode_layout() {
+        assert_eq!(reveal_upkeep(true, false), (true, false), "普通 → 专家");
+        assert_eq!(reveal_upkeep(false, false), (false, false), "一直专家");
+        assert_eq!(reveal_upkeep(false, true), (false, true), "专家 → 普通");
+        assert_eq!(reveal_upkeep(true, true), (false, true), "一直普通");
+    }
+
+    /// 打标 / 摘标 / 数「另有 N 项」/ 保持露出四处认同一个属性（属性名一处改了别处没跟，收回就会漏）。
+    #[test]
+    fn reveal_selectors_share_one_attribute() {
+        assert_eq!(
+            REVEALED_ATTR, "data-hm-revealed",
+            "与 TS `dataset.hmRevealed` 同名"
+        );
+        assert_eq!(REVEALED_SEL, format!("[{REVEALED_ATTR}]"));
+        assert_eq!(
+            HIDDEN_FOLDS_SEL,
+            format!("#tab-settings .settings-fold:not({REVEALED_SEL})")
+        );
+        assert_eq!(
+            REVEALED_FOLDS_SEL,
+            format!("#tab-settings .settings-fold{REVEALED_SEL}")
+        );
+    }
+
+    /// R12-X3 收回时机的接线锁（DOM 副作用跑不到原生单测里，同 `port_tests` 的源码锁口径），逐条对照 TS：
+    /// - `activateTab` 每次先 `clearRevealedSettingFolds`（`app.ts:455`）→ 壳的 `activate` 在 `tab.set` 之前调
+    ///   `clear_revealed`；导航点击与深链（toast「去设置」、悬浮层「更多设置…」、托盘提示、延后重发）都经 `activate`；
+    /// - `exitNormalLayout` 摘标（`appSettings.ts:3068-3070`）→ 设置页过滤 Effect 订阅 `normal` 并跑 `apply_filter`；
+    /// - `revealExpertActive`（「查看」）连露、不收回 → `reveal_expert_active` 不调 `clear_revealed`。
+    #[test]
+    fn reveal_marks_are_cleared_at_the_ts_trigger_points() {
+        let shell = include_str!("../../app/shell.rs");
+        let activate = fn_body(shell, "fn activate(ctx: AppCtx, tab: Tab)");
+        let clear = activate
+            .find("clear_revealed()")
+            .expect("切页入口没有收回深链露出");
+        let set = activate
+            .find(".tab.set(tab)")
+            .expect("切页入口没有 tab.set");
+        assert!(clear < set, "收回要在切页之前（本次深链在 rAF 里重新露）");
+        assert!(
+            fn_body(shell, "pub(crate) fn deep_link(").contains("activate(ctx, tab)"),
+            "深链没走切页入口"
+        );
+        assert!(
+            fn_body(shell, "fn nav_button(").contains("activate(ctx, tab)"),
+            "导航点击没走切页入口"
+        );
+
+        let page = include_str!("mod.rs");
+        assert!(
+            page.lines()
+                .any(|l| l.starts_with("pub(crate) use dom::") && l.contains("clear_revealed")),
+            "设置页没把 clear_revealed 交给壳"
+        );
+        let filter = fn_body(page, "pub fn SettingsPage()");
+        assert!(
+            filter.contains("env.normal.track();") && filter.contains("dom::apply_filter(env)"),
+            "过滤 Effect 不再随形态重跑：退出普通形态时摘不掉标记"
+        );
+
+        let actions = include_str!("actions.rs");
+        let view_all = fn_body(actions, "fn reveal_expert_active(");
+        assert!(view_all.contains("dom::reveal_anchor("));
+        assert!(
+            !view_all.contains("clear_revealed"),
+            "「查看」连露几行、不先收回（TS revealExpertActive）"
+        );
+    }
+
+    /// TS `highlightUnit` 画的四种纯文本槽。
+    fn is_slot_class(class: &str) -> bool {
+        class
+            .split_whitespace()
+            .any(|c| matches!(c, "lbl" | "hnt" | "name" | "desc"))
+    }
+
+    /// 源码里每个字面量 `class="…"` 带高亮槽类的节点：从类名起到下一个 `</` 的源码片段。
+    fn slot_literals(src: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let mut rest = src;
+        while let Some(at) = rest.find("class=\"") {
+            let tail = &rest[at + "class=\"".len()..];
+            let Some(end) = tail.find('"') else {
+                break;
+            };
+            if is_slot_class(&tail[..end]) {
+                out.push(&tail[..tail.find("</").unwrap_or(tail.len())]);
+            }
+            rest = &tail[end..];
+        }
+        out
+    }
+
+    /// LOG-r12 §6.2 ④ 的守卫：设置页每个字面量高亮槽（`.lbl` / `.hnt` / `.name` / `.desc`）都经 `hl_slot` / `hl_owned` 出字，
+    /// 除了 TS 也不画的四处——TS `highlightUnit` 只扫过滤单元的**后代**，槽本身就是单元（`p.hnt.hint` 直接挂在组 / 行宿主里）
+    /// 的不画，不在过滤宿主里的过滤脚注也不画。新加槽忘了接高亮、或豁免项被删改，这里就红。
+    #[test]
+    fn search_highlight_covers_the_ts_highlight_unit_slots() {
+        // (标记, 为什么 TS 不画)
+        const EXEMPT: [(&str, &str); 4] = [
+            ("\"settings.hint1\"", "系统组末尾的 p.hnt.hint 本身是单元"),
+            (
+                "\"settings.counterModesHint\"",
+                "计数器组的说明 p.hnt.hint 本身是单元",
+            ),
+            (
+                "data-i18n=label_key.clone()",
+                "行宿主里的小节说明（TS asideNode）本身是单元",
+            ),
+            ("{text}", "过滤脚注挂在卡片末尾、不在任何过滤宿主里"),
+        ];
+        let sources = [
+            ("mod.rs", include_str!("mod.rs")),
+            ("rows.rs", include_str!("rows.rs")),
+            ("counters.rs", include_str!("counters.rs")),
+            ("hotkey.rs", include_str!("hotkey.rs")),
+            ("actions.rs", include_str!("actions.rs")),
+            ("skin.rs", include_str!("skin.rs")),
+            ("skin/gallery.rs", include_str!("skin/gallery.rs")),
+            ("skin/advanced.rs", include_str!("skin/advanced.rs")),
+        ];
+        let mut lit = 0;
+        let mut exempt_hits = [0usize; EXEMPT.len()];
+        let mut misses = Vec::new();
+        for (file, src) in sources {
+            for body in slot_literals(src) {
+                if ["hl_slot(", "hl_owned(", "hl("]
+                    .iter()
+                    .any(|f| body.contains(f))
+                {
+                    lit += 1;
+                } else if let Some(i) = EXEMPT.iter().position(|(m, _)| body.contains(m)) {
+                    exempt_hits[i] += 1;
+                } else {
+                    misses.push(format!("{file}: {}", body.lines().next().unwrap_or("")));
+                }
+            }
+        }
+        assert!(misses.is_empty(), "这些高亮槽没接搜索高亮：{misses:#?}");
+        for ((marker, why), hits) in EXEMPT.iter().zip(exempt_hits) {
+            assert_eq!(hits, 1, "豁免项 `{marker}`（{why}）应恰好命中一处");
+        }
+        // 通用行 `.lbl`、密钥「已设置」、备份说明 3 段、计数器改动说明、皮肤卡名称 / 说明
+        assert!(lit >= 8, "扫到的已高亮槽只有 {lit} 处，扫描失灵了？");
+        // 通用行说明槽的类名是拼出来的（`hint_class`），不在字面量里：单独锁住它也走 hl_slot
+        let rows = include_str!("rows.rs");
+        assert!(rows.contains("String::from(\"hnt\")"));
+        assert!(fn_body(rows, "fn hint_view(").contains("dom::hl_slot(env.query"));
+    }
+
+    /// 命中口径同 TS（`original.toLowerCase().indexOf(q)`，`q` 已去首尾空白转小写）：只画第一处、不分大小写、不做拼音。
+    #[test]
+    fn highlight_hits_the_first_occurrence_like_ts() {
+        use super::super::rows::hit_range;
+        assert_eq!(hit_range("Overlay · overlay", "overlay"), Some((0, 7)));
+        assert_eq!(hit_range("备份文件夹里的备份", "备份"), Some((0, 6)));
+        assert_eq!(hit_range("备份", "beifen"), None, "不做拼音");
+        assert_eq!(
+            hit_range("Backup", "BACK"),
+            None,
+            "搜索词由页头转小写后才来"
+        );
+    }
+}
