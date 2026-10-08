@@ -1460,7 +1460,9 @@ const STATE_TEMPLATE: &str = r##"{
         "atk": 5,
         "cooldown": 1,
         "uses": 2,
-        "atkDurability": "5/3",
+        "atkDurability": {
+          "raw": "5/3"
+        },
         "done": true
       }
     ],
@@ -1483,7 +1485,14 @@ const STATE_TEMPLATE: &str = r##"{
         "atk": 3,
         "cooldown": 0,
         "uses": 1,
-        "atkDurability": "3/0",
+        "atkDurability": {
+          "key": "overlay.weaponDurability",
+          "vars": {
+            "n": {
+              "raw": "3"
+            }
+          }
+        },
         "done": true
       }
     ]

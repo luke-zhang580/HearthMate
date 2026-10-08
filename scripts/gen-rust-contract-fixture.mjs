@@ -741,8 +741,9 @@ const state = {
         atk: 5,
         cooldown: 1,
         uses: 2,
-        // WASM 批 4（O-02）：武器攻/剩余耐久、任务达成（饱和样本，两项同给）
-        atkDurability: '5/3',
+        // WASM 批 4（O-02）：武器攻/剩余耐久、任务达成（饱和样本，两项同给）；r13-host-p3 ① 起是 UiText——
+        // 有攻击时原样串（raw），只有耐久时文案键 + 变量（下面 opp 那条），两种形状各给一条
+        atkDurability: { raw: '5/3' },
         done: true,
       },
     ],
@@ -760,7 +761,7 @@ const state = {
         atk: 3,
         cooldown: 0,
         uses: 1,
-        atkDurability: '3/0',
+        atkDurability: { key: 'overlay.weaponDurability', vars: { n: { raw: '3' } } },
         done: true,
       },
     ],
