@@ -265,7 +265,7 @@ async fn fetch_first_page(ctx: AppCtx, plan: FetchPlan, q: MatchQuery, archived:
             include_archived: archived,
         },
     };
-    let res = reply(bridge::cmd::<_, IpcReply<MatchPageReply>>("get-match-page", &args).await);
+    let res = reply(bridge::cmd_reply::<_, MatchPageReply>("get-match-page", &args).await);
     let current = book(|b| b.fetch_seq == plan.seq);
     match res {
         Ok(page) => {
@@ -443,7 +443,7 @@ pub(super) fn refresh_summary() {
                 include_archived: archived,
             },
         };
-        let res = reply(bridge::cmd::<_, IpcReply<MatchSummary>>("get-match-summary", &args).await);
+        let res = reply(bridge::cmd_reply::<_, MatchSummary>("get-match-summary", &args).await);
         let accept = book(|b| b.summary_seq == seq) && key == store::current_filter_key();
         match res {
             Ok(summary) if accept => apply_summary(summary),
@@ -546,7 +546,7 @@ pub(super) async fn load_older(ctx: AppCtx, tr: Tr) {
             include_archived: archived,
         },
     };
-    let res = reply(bridge::cmd::<_, IpcReply<MatchPageReply>>("get-match-page", &args).await);
+    let res = reply(bridge::cmd_reply::<_, MatchPageReply>("get-match-page", &args).await);
     match res {
         Ok(page) => {
             let stale = book(|b| b.fetch_seq) != seq
@@ -598,9 +598,8 @@ fn refresh_archive(ctx: AppCtx) {
         return;
     };
     spawn_local(async move {
-        let res = reply(
-            bridge::cmd::<_, IpcReply<ArchiveSummaryReply>>("get-archive-summary", &()).await,
-        );
+        let res =
+            reply(bridge::cmd_reply::<_, ArchiveSummaryReply>("get-archive-summary", &()).await);
         if book(|b| b.archive_seq) != seq {
             return;
         }

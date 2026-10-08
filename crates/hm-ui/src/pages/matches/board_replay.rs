@@ -86,7 +86,7 @@ fn toggle(key: String) {
         });
     });
     spawn_local(async move {
-        let res = bridge::cmd::<_, IpcReply<MatchReplayReply>>(
+        let res = bridge::cmd_reply::<_, MatchReplayReply>(
             "get-match-replay",
             &KeyArgs { key: key.as_str() },
         )

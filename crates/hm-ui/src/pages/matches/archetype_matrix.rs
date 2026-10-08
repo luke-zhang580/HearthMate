@@ -132,7 +132,7 @@ async fn refetch(st: MatrixStore, filter: MatchQuery, include_archived: bool) {
         },
     };
     let res: Result<IpcReply<ArchetypeMatrix>, BridgeError> =
-        bridge::cmd("get_archetype_matrix", &args).await;
+        bridge::cmd_reply("get_archetype_matrix", &args).await;
     let (fresh, error) = match res {
         Ok(IpcReply::Data(data)) => (Some(Arc::new(data)), None),
         // 越权等失败信封：当没拿到，照样落日志
