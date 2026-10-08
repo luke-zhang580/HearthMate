@@ -5,18 +5,20 @@
 //! `renderMulliganOnCards` 写出的 DOM（类名 / 文本），外加舞台几何（与竞技场三选一舞台同一套 1.4H × H，
 //! `overlay::geometry::arena_draft_stage_*`）与格内字号倍率 `--mulligan-font-scale`（IR2-F-18）。
 //!
-//! 更新：结构 Memo（格数）+ 格级 Memo（按下标取本格 VM 渲染出的文本 / 类名），格内容没变就不碰 DOM（TS 的
-//! `contentFp` 指纹早退在细粒度信号下就是 Memo 的相等比较）。
+//! 更新：格列表是按下标的带键 `<For>`（格数 ±1 只增删那一格，不整列重建）+ 格级 Memo（按下标取本格 VM 渲染出的文本 /
+//! 类名），格内容没变就不碰 DOM（TS 的 `contentFp` 指纹早退在细粒度信号下就是 Memo 的相等比较）。
 
 use hm_contract::overlay_stage::{MulliganStageCardVM, MulliganStageVM};
 use hm_contract::types::MulliganAdvice;
 use leptos::prelude::*;
 
-use super::{install_stage_style, sticky, StageStyle, STAGE_MARGIN};
+use super::{install_stage_style, stage_pos, sticky, StageStyle, STAGE_MARGIN};
 use crate::i18n::Tr;
 use crate::overlay::ctx::{use_overlay, OverlayCtx};
 use crate::overlay::drag::{bind_stage_drag, StageKey};
-use crate::overlay::geometry::{arena_draft_stage_pos, arena_draft_stage_rect, overlay_stage_scale};
+use crate::overlay::geometry::{
+    arena_draft_stage_pos, arena_draft_stage_rect, overlay_stage_scale,
+};
 use crate::overlay::layout::{use_viewport, Viewport};
 use crate::ui_text;
 
@@ -35,23 +37,28 @@ fn stage_vm(ctx: OverlayCtx) -> Memo<Option<MulliganStageVM>> {
     })
 }
 
-/// 舞台几何 + 格内字号倍率（TS `layoutMulliganStage` + `--mulligan-font-scale`）。首帧前没有设置时 `None`。
-fn stage_style(ctx: OverlayCtx, vp: Viewport) -> Option<StageStyle> {
-    ctx.frame.settings.with(|s| {
+/// 舞台几何 + 格内字号倍率（TS `layoutMulliganStage` + `--mulligan-font-scale`）。位置先过待回显（[`stage_pos`]：
+/// 松手到回显之前用提交值，宿主拒写超时后回到设置值）。首帧前没有设置时 `None`。
+fn stage_style(ctx: OverlayCtx, vp: Viewport, el: &web_sys::Element) -> Option<StageStyle> {
+    let (saved, font_scale) = ctx.frame.settings.with(|s| {
         s.as_ref().map(|s| {
-            let rect = arena_draft_stage_rect(vp.w, vp.h);
-            let pos = arena_draft_stage_pos(
-                Some(&s.overlay_pos_mulligan),
-                &rect,
-                vp.w,
-                vp.h,
-                STAGE_MARGIN,
-            );
             // 格内字号 = 字号倍率 × 悬浮层大小（IR2-F-18）；舞台几何仍按 vh 对位游戏换牌卡
-            let font_scale = overlay_stage_scale(s.overlay_font_scale, s.overlay_scale);
-            StageStyle::new("--mulligan-font-scale", font_scale, true, &rect, pos)
+            (
+                s.overlay_pos_mulligan.clone(),
+                overlay_stage_scale(s.overlay_font_scale, s.overlay_scale),
+            )
         })
-    })
+    })?;
+    let rect = arena_draft_stage_rect(vp.w, vp.h);
+    let saved = stage_pos(el, saved);
+    let pos = arena_draft_stage_pos(Some(&saved), &rect, vp.w, vp.h, STAGE_MARGIN);
+    Some(StageStyle::new(
+        "--mulligan-font-scale",
+        font_scale,
+        true,
+        &rect,
+        pos,
+    ))
 }
 
 /// `#mulligan-stage`：舞台 + 左上角拖柄 + `#mulligan-options` 评分格。DOM 同 `overlay.html` 2390–2405 行与 TS
@@ -68,12 +75,9 @@ pub(crate) fn MulliganStage() -> impl IntoView {
         sticky(shown.get(), prev, || Some(count.get().to_string()))
     });
     let vp = use_viewport();
-    let style = Memo::new(move |prev: Option<&Option<StageStyle>>| {
-        sticky(shown.get(), prev, || stage_style(ctx, vp.get()))
-    });
     let stage_ref = NodeRef::<leptos::html::Div>::new();
     let handle_ref = NodeRef::<leptos::html::Div>::new();
-    install_stage_style(stage_ref, style);
+    install_stage_style(stage_ref, shown, move |el| stage_style(ctx, vp.get(), el));
     // 独立面板窗用标题栏拖窗口本身，舞台不绑拖拽（TS `bindDrag` 早退）
     if ctx.solo.is_none() {
         bind_stage_drag(StageKey::Mulligan, stage_ref, handle_ref);
@@ -103,7 +107,11 @@ pub(crate) fn MulliganStage() -> impl IntoView {
                 </span>
             </div>
             <div id="mulligan-options" class="mulligan-options" data-count=move || count_attr.get()>
-                {move || (0..count.get()).map(|i| mull_cell(vm, i).into_any()).collect_view()}
+                <For
+                    each={move || 0..count.get()}
+                    key={|i: &usize| *i}
+                    children={move |i: usize| mull_cell(vm, i).into_any()}
+                />
             </div>
         </div>
     }
@@ -175,15 +183,13 @@ fn widget_class(c: &MulliganStageCardVM) -> String {
     class
 }
 
-/// 格的悬停提示（TS `[c.name || c.cardId, advice.keepTitle].filter(Boolean).join(' · ')`）。宿主 VM 没有
-/// `keepTitle`（留牌率 / 留牌胜率 / 切片后缀 / 样本量那一句），只写卡名——见报告「缺字段清单」。
-fn cell_tip(c: &MulliganStageCardVM) -> Option<String> {
-    let base = if c.name.is_empty() {
-        &c.card_id
-    } else {
-        &c.name
-    };
-    (!base.is_empty()).then(|| base.clone())
+/// 格的悬停提示（TS `[c.name || c.cardId, advice.keepTitle].filter(Boolean).join(' · ')`）：宿主整段给好
+/// （`MulliganStageCardVM.tip`：卡名，有留牌率时再接「留牌率 / 留牌胜率 + 来源 / 切片注记 · 样本 N」），这里只取词。
+fn cell_tip(tr: Tr, lang: &str, c: &MulliganStageCardVM) -> Option<String> {
+    c.tip
+        .as_ref()
+        .map(|t| ui_text::render(tr, t, lang))
+        .filter(|s| !s.is_empty())
 }
 
 fn cell_data(tr: Tr, lang: &str, c: &MulliganStageCardVM, with_head: bool) -> CellData {
@@ -197,7 +203,7 @@ fn cell_data(tr: Tr, lang: &str, c: &MulliganStageCardVM, with_head: bool) -> Ce
     CellData {
         class: widget_class(c),
         card_id: c.card_id.clone(),
-        tip: cell_tip(c),
+        tip: cell_tip(tr, lang, c),
         badge_class,
         sample_shape: c.low_sample,
         badge_text: ui_text::render(tr, &c.advice, lang),
@@ -430,15 +436,63 @@ mod tests {
         );
     }
 
+    /// w4-parity-audit-b #125（P2-2）：格悬停读宿主整段 `MulliganStageCardVM.tip`（TS `mulligan.ts` 182：卡名 ·
+    /// 留牌一句），`data-tip` 与 `title` 同写它；宿主没给（卡名、cardId 与留牌数据全空）或取词后为空时不挂。
     #[test]
-    fn cell_tip_falls_back_to_card_id() {
+    fn cell_tip_reads_the_host_sentence() {
+        let tr = tr_zh();
         let [trusted, ..] = three_cells();
-        assert_eq!(cell_tip(&trusted).as_deref(), Some("火球术"));
-        let nameless = MulliganStageCardVM {
-            card_id: "NEW_001".to_owned(),
+        let titled = MulliganStageCardVM {
+            tip: Some(UiText::join(
+                vec![
+                    UiText::raw("火球术"),
+                    UiText::join(
+                        vec![
+                            UiText::raw("留牌 70% · 留牌胜率 55%"),
+                            UiText::raw(" · "),
+                            UiText::with_vars("meta.sampleN", [("n", UiText::raw("5200"))]),
+                        ],
+                        "",
+                    ),
+                ],
+                " · ",
+            )),
+            ..trusted.clone()
+        };
+        let want = "火球术 · 留牌 70% · 留牌胜率 55% · 样本 5200";
+        assert_eq!(cell_tip(tr, "zh-CN", &titled).as_deref(), Some(want));
+        assert_eq!(
+            cell_data(tr, "zh-CN", &titled, true).tip.as_deref(),
+            Some(want)
+        );
+        // 宿主只给卡名（无留牌数据）：原样
+        let name_only = MulliganStageCardVM {
+            tip: Some(UiText::raw("NEW_001")),
             ..MulliganStageCardVM::default()
         };
-        assert_eq!(cell_tip(&nameless).as_deref(), Some("NEW_001"));
-        assert_eq!(cell_tip(&MulliganStageCardVM::default()), None);
+        assert_eq!(
+            cell_tip(tr, "zh-CN", &name_only).as_deref(),
+            Some("NEW_001")
+        );
+        // 宿主没给：不挂（不再在前端拼卡名）
+        assert_eq!(cell_tip(tr, "zh-CN", &trusted), None);
+        let blank = MulliganStageCardVM {
+            tip: Some(UiText::raw("")),
+            ..MulliganStageCardVM::default()
+        };
+        assert_eq!(cell_tip(tr, "zh-CN", &blank), None);
+    }
+
+    /// 源码锁（w4-parity-audit-b §8 R1）：格列表是按下标的带键 `<For>`，格数 ±1 不整列重建。
+    #[test]
+    fn cells_are_a_keyed_for() {
+        let src = include_str!("mulligan.rs");
+        let view = src
+            .split("id=\"mulligan-options\"")
+            .nth(1)
+            .and_then(|v| v.split("</div>").next())
+            .unwrap_or_default();
+        assert!(view.contains("<For"), "{view}");
+        assert!(!src.contains(concat!("(0..count.get()).map(", "|i| mull_cell")));
     }
 }
