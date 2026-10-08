@@ -77,11 +77,11 @@ const GEOM_PROPS: [&str; 4] = ["width", "height", "left", "top"];
 /// 本次要写的属性（`(属性名, 值)`，先后同 TS：留牌舞台先自定义属性后几何，标记层先几何后自定义属性）。`current` 读节点
 /// 上当前的行内值，相同的跳过（TS 几何键相同整帧不碰；写同值的自定义属性在 TS 里也是空操作）。`held` = 舞台正被
 /// 拖着：几何归指针管，只剩自定义属性（TS `layoutStage` 早退，`--ohm-scale` / `--mulligan-font-scale` 照写）。
-fn stage_style_writes<'a>(
-    next: &'a StageStyle,
+fn stage_style_writes(
+    next: &StageStyle,
     held: bool,
     current: impl Fn(&str) -> String,
-) -> Vec<(&'static str, &'a str)> {
+) -> Vec<(&'static str, &str)> {
     let var = (next.var_name, next.var_value.as_str());
     let geom = GEOM_PROPS
         .iter()
@@ -190,7 +190,7 @@ mod tests {
         }
     }
 
-    fn names<'a>(writes: &[(&'static str, &'a str)]) -> Vec<&'static str> {
+    fn names(writes: &[(&'static str, &str)]) -> Vec<&'static str> {
         writes.iter().map(|(n, _)| *n).collect()
     }
 
