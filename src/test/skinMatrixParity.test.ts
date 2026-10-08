@@ -30,6 +30,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { importRenderer, withDom } from './fixtures/dom';
 import {
   PRESET_IDS,
   SKIN_SETTING_DEFAULTS,
@@ -379,4 +380,48 @@ test('皮肤全矩阵：4 个对比度用例喂进注入器的每一份设置都
     [],
     `这些对比度输入不在全矩阵里（TS / Rust 两边的派生不一致，或用例加了新组合）：Rust 侧补 skin_matrix_contrast_cases 后 ${BLESS_HINT}`,
   );
+});
+
+/** 不加载的 Image：注入器只拿它探测底图能否加载（矩阵里有 file:// / data: / asset: 三种底图） */
+class InertImage {
+  src = '';
+  onerror: unknown = null;
+}
+
+test('皮肤全矩阵：宿主的每一份分片都原样通过悬浮层的形状闸（正常路径不会被误判成「不成形」而回落设置派生）', async () => {
+  const { cases } = loadMatrix();
+  await withDom('<div></div>', async ({ document }) => {
+    document.documentElement.dataset.host = 'overlay';
+    const g = globalThis as unknown as { Image: unknown };
+    const origImage = g.Image;
+    g.Image = InertImage;
+    try {
+      const skin = await importRenderer<{ applySkinVMIfChanged(frame: unknown): unknown }>(
+        'skin.js',
+        { fresh: true },
+      );
+      const rejected = cases
+        .filter((c) => skin.applySkinVMIfChanged(c.vm) === false)
+        .map((c) => c.name);
+      assert.deepEqual(
+        rejected,
+        [],
+        '形状闸把宿主的正常产出判成不成形：出货悬浮层会一直回落按设置派生（skin.ts isSkinFrameVM 与 SkinFrameVM 契约不符）',
+      );
+      // 反证：闸确实在判（不是对什么都放行）；拒收时那条一次性告警这里不打到测试输出
+      const warns: string[] = [];
+      const origWarn = console.warn;
+      console.warn = (...args: unknown[]): void => {
+        warns.push(args.map(String).join(' '));
+      };
+      try {
+        assert.equal(skin.applySkinVMIfChanged({}), false, '形状闸没拦住 {}');
+      } finally {
+        console.warn = origWarn;
+      }
+      assert.equal(warns.length, 1, '拒收不成形分片时应告警一次');
+    } finally {
+      g.Image = origImage;
+    }
+  });
 });

@@ -150,10 +150,10 @@ test('皮肤分片非 null 但形状不对（{} / 缺 overlay / overlay 字段�
       const mod = await importRenderer<OverlayModule>('overlay.js');
       const ov = mod.createOverlay(bridge.api);
       await ov.start();
-      const show = (skin: SkinFrameVM | null, settings: Partial<AppSettings> = {}): void => {
+      const show = (skin: SkinFrameVM | null, patch: Partial<AppSettings> = {}): void => {
         const next: AppState = {
           ...bridge.state,
-          settings: { ...bridge.state.settings, ...settings },
+          settings: { ...bridge.state.settings, ...patch },
           skin: skin as SkinFrameVM,
         };
         bridge.push(next);
