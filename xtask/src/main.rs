@@ -10,6 +10,8 @@ mod bundle_guard;
 #[cfg(test)]
 mod js_consts;
 mod main_window;
+#[cfg(test)]
+mod repo_locks;
 mod tasks;
 mod util;
 
