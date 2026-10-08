@@ -676,11 +676,13 @@ mod tests {
             let start = prod[..at].rfind("<button").expect("锁定角标是按钮");
             let end = prod[at..].find('>').map_or(prod.len(), |i| at + i);
             let tag = &prod[start..end];
+            // `data-bound="1"`：TS `bindLockBadges` 绑过点击就打的标记（审计 a #101）；hm-ui 由全局委托接点击，静态照写
             for attr in [
                 "data-i18n-tip=\"overlay.lockBadge.tip\"",
                 "data-i18n-aria=\"overlay.lockBadge.aria\"",
                 "data-tip=",
                 "aria-label=",
+                "data-bound=\"1\"",
             ] {
                 assert!(tag.contains(attr), "{file} 的锁定角标缺 {attr}：{tag}");
             }

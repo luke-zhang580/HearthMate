@@ -269,6 +269,7 @@ pub(super) fn DeckTitleRow(header: Memo<Option<HeaderModel>>) -> impl IntoView {
             <button
                 type="button"
                 class="lock-badge"
+                data-bound="1"
                 data-i18n-tip="overlay.lockBadge.tip"
                 data-i18n-aria="overlay.lockBadge.aria"
                 data-tip=tr.t("overlay.lockBadge.tip")

@@ -117,6 +117,7 @@ pub(super) fn OppHeader(live: Memo<bool>, klass: Memo<Option<String>>) -> impl I
                 <button
                     type="button"
                     class="lock-badge"
+                    data-bound="1"
                     data-i18n-tip="overlay.lockBadge.tip"
                     data-i18n-aria="overlay.lockBadge.aria"
                     data-tip=lock_tip
