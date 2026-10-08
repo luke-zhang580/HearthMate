@@ -8,8 +8,12 @@
 // src/boot.rs 的 Params::parse / Page::for_window 相同：URL 里有 `page` 参数（取最后一个）时只看它，
 // overlay / status → 悬浮层包；没有时看 Tauri 窗口 label，存在且不是 main → 悬浮层包；其余主窗包。
 // 悬浮层包的文件名固定（trunk 第二条 rel="rust" 链接的产物不加 hash），与主窗胶水 JS 同目录。
+// 两侧规则的对拍：共享向量 boot-vectors.json，Rust 原生单测 boot::tests::page_rules_match_the_shared_boot_vectors 与
+// src/test/hmUiBootRules.test.ts 各读一份；JS 用例截取下面两行标记之间的三个函数放进沙箱跑（段内只放只读 location /
+// window 的纯函数，别引用段外的名字）。
 const el = document.querySelector('script[data-hm-boot]');
 
+// <boot-rules>
 function pageParam() {
   let page = null;
   for (const pair of location.search.replace(/^\?+/, '').split('&')) {
@@ -42,6 +46,7 @@ function wantsOverlay() {
   const label = windowLabel();
   return label !== null && label !== 'main';
 }
+// </boot-rules>
 
 let jsUrl = new URL(el?.dataset.js ?? './hm-ui.js', document.baseURI).href;
 let wasmUrl = new URL(el?.dataset.wasm ?? './hm-ui_bg.wasm', document.baseURI);
