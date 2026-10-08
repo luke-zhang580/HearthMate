@@ -15,7 +15,7 @@ use hm_contract::arena_draft::{
     ArenaDraftListKind, ArenaDraftListVM, ArenaDraftRedraftRowVM, ArenaDraftRedraftVM,
     ArenaDraftRowVM,
 };
-use hm_contract::types::{ArenaOfferCard, ArenaRedraftCardVM, WrTone};
+use hm_contract::types::{ArenaOfferCard, ArenaRedraftCardVM, HsVM, WrTone};
 use leptos::prelude::*;
 
 use super::{text, text_opt};
@@ -239,6 +239,20 @@ fn redraft_section(
     }
 }
 
+/// 本帧 `hs` 里三选一候选卡表的投影（R-6：列表只订阅它，`hs` 其余字段变化不重算整张 [`ListModel`]）。
+fn offer_cards_of(hs: Option<&HsVM>) -> Vec<ArenaOfferCard> {
+    hs.and_then(|h| h.arena_offer.as_ref())
+        .map(|o| o.cards.clone())
+        .unwrap_or_default()
+}
+
+/// 本帧 `hs` 里重抽参考卡表的投影（同 [`offer_cards_of`]）。
+fn redraft_cards_of(hs: Option<&HsVM>) -> Vec<ArenaRedraftCardVM> {
+    hs.and_then(|h| h.arena_redraft.as_ref())
+        .map(|r| r.cards.clone())
+        .unwrap_or_default()
+}
+
 /// `ArenaDraftListVM` + 本帧 `hs` 的两份卡表 → 面板内容（TS `renderArenaDraftListPanel` 的三支）。
 pub(super) fn list_model(
     tr: Tr,
@@ -411,6 +425,10 @@ pub(super) fn list_root(solo: bool) -> impl IntoView {
     let panel_ref = NodeRef::<leptos::html::Div>::new();
     bind_panel(PanelName::Arena, panel_ref, false);
 
+    // 只投影两张卡表（R-6）：`hs` 其余字段（内存读卡心跳等）变化时投影等值不通知，不重算整张 ListModel。
+    // 只在 `model` 读到时才算（全屏层与别的独立窗里 `model` 不读它们）
+    let offer_cards = Memo::new(move |_| frame.hs.with(|hs| offer_cards_of(hs.as_ref())));
+    let redraft_cards = Memo::new(move |_| frame.hs.with(|hs| redraft_cards_of(hs.as_ref())));
     // 内容：只在独立竞技场窗、宿主判定选秀进行中时跟 VM 走；其余时候保留上一次（TS 隐藏面板不清内容，
     // 全屏层与别的独立窗从不画它——标题 / 正文一直是空的，同 TS）
     let model = Memo::new(move |prev: Option<&Option<ListModel>>| {
@@ -422,17 +440,9 @@ pub(super) fn list_root(solo: bool) -> impl IntoView {
             let fresh = frame.arena_draft.with(|d| {
                 d.as_ref().map(|d| {
                     frame.lang.with(|lang| {
-                        frame.hs.with(|hs| {
-                            let hs = hs.as_ref();
-                            let offer = hs
-                                .and_then(|h| h.arena_offer.as_ref())
-                                .map(|o| o.cards.as_slice())
-                                .unwrap_or_default();
-                            let redraft = hs
-                                .and_then(|h| h.arena_redraft.as_ref())
-                                .map(|r| r.cards.as_slice())
-                                .unwrap_or_default();
-                            list_model(tr, lang, &d.list, offer, redraft)
+                        offer_cards.with(|offer| {
+                            redraft_cards
+                                .with(|redraft| list_model(tr, lang, &d.list, offer, redraft))
                         })
                     })
                 })
@@ -795,5 +805,43 @@ mod tests {
             None,
             "空 id 不写 data-card-id"
         );
+    }
+
+    /// R-6：列表只订阅 `hs` 里两张卡表的投影——`hs` 其余字段（这里拿 `appVersion` 代表心跳类字段）变了投影等值，
+    /// Memo 不通知、不重算整张 ListModel；卡表本身变了投影跟着变。缺 `hs` / 缺卡表时为空表。
+    #[test]
+    fn hs_projections_only_follow_the_two_card_lists() {
+        use hm_contract::types::{ArenaOfferVM, ArenaRedraftVM};
+        let hs = HsVM {
+            arena_offer: Some(ArenaOfferVM {
+                cards: offer_cards(),
+                ..ArenaOfferVM::default()
+            }),
+            arena_redraft: Some(ArenaRedraftVM {
+                cards: redraft_cards(),
+                ..ArenaRedraftVM::default()
+            }),
+            ..HsVM::default()
+        };
+        assert_eq!(offer_cards_of(Some(&hs)), offer_cards());
+        assert_eq!(redraft_cards_of(Some(&hs)), redraft_cards());
+        let beat = HsVM {
+            app_version: Some("9.9.9".to_owned()),
+            ..hs.clone()
+        };
+        assert_ne!(beat, hs);
+        assert_eq!(offer_cards_of(Some(&beat)), offer_cards_of(Some(&hs)));
+        assert_eq!(redraft_cards_of(Some(&beat)), redraft_cards_of(Some(&hs)));
+        assert!(offer_cards_of(None).is_empty());
+        assert!(redraft_cards_of(Some(&HsVM::default())).is_empty());
+
+        // 接线锁：`model` 读两份投影，不再直接订阅整个 `hs`
+        let src = include_str!("list.rs");
+        let root = &src[src.find("pub(super) fn list_root(").expect("list_root")..];
+        let root = &root[..root.find("\n}\n").expect("list_root 结尾")];
+        let model = &root[root.find("let model = Memo::new(").expect("model")..];
+        let model = &model[..model.find("\n    });\n").expect("model 结尾")];
+        assert!(model.contains("offer_cards.with(") && model.contains("redraft_cards"));
+        assert!(!model.contains("frame.hs"), "model 不订阅整个 hs");
     }
 }
