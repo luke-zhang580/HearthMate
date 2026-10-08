@@ -16,7 +16,7 @@
          做法保留这份 meta：装配时 stage-tauri-frontend.mjs 的 stageHtml 追加 Tauri 专属来源（ipc: / *.localhost /
          asset: 等，TAURI_CSP_ADDITIONS），装配后必须与 crates/hm-app/tauri.conf.json 的 csp（宿主响应头，script-src
          同样带 'wasm-unsafe-eval'）逐字相同，否则构建红——页面 meta 与响应头同时生效、取交集。
-         trunk 默认注入的是内联 <script type="module">，会被 script-src 'self' 拦下，所以 Trunk.toml 用
+         trunk 默认注入的是内联的模块脚本标签，会被 script-src 'self' 拦下，所以 Trunk.toml 用
          pattern_script 换成外链的 boot.js（同源）；页面里没有任何内联脚本，'wasm-unsafe-eval' 之外不需要再放宽。 -->
     <meta
       http-equiv="Content-Security-Policy"
