@@ -34,13 +34,18 @@ use crate::ipc::validate;
 #[derive(Debug, Default)]
 pub struct CardArtLimiter(pub Mutex<validate::RateLimiter>);
 
-/// 通道 `refresh-cards`：重新拉取 / 重建卡库。**无返回值**（TS handler 也不返回）。
+/// 通道 `refresh-cards`：重新拉取 / 重建卡库。成功**无返回值**（线上 `null`，TS handler 也不返回）。
 ///
 /// 副作用顺序与 TS 一致：
 /// 1. `refresh_related` 是 fire-and-forget（官网卡牌库 API，慢且可失败，完成后自己广播）；
 /// 2. 只 `await` `CardsDb::load(locale, force = true)`；
 /// 3. 待绑定的竞技场开局码再试一轮（dbfId → cardId 现在查得到了）；
 /// 4. 重载本地 meta 并抬 `metaStatsRevision`（让 `buildState` 的记忆化失效）。
+///
+/// r13（b2-09）：本次强制下载失败（卡库留着 `error`）时，副作用照跑完，回失败信封
+/// `{ ok: false, error: "download", reason }`——`reason` 是宿主按原文判定的短因（[`refresh_failed_reply`]，与状态行
+/// `cards.error{err}` 同一个 `status_page::user_err`）。出货 TS 渲染层不读这个回包（`runRefreshCards` 只在 reject 时
+/// 提示），可见行为不变；WASM 状态页按它写「卡牌数据加载失败：短因」。
 #[tauri::command]
 pub async fn refresh_cards(app: AppHandle, window: Window) -> Result<IpcReply<()>, ()> {
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "refresh-cards") {
@@ -87,8 +92,21 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
     // 4. 本地 meta 重载 + 版本号
     stores.reload_local_meta(demo_mode);
     crate::app::broadcast(&app);
-    // 无返回值：线上 `null`
-    IpcReply::Data(())
+    // 本次下载失败：卡库只在成功装上新表时清 `error`（`mark_loaded`），强制下载失败时写上原文
+    let failed = stores.with_cards(|db| db.error.clone());
+    refresh_failed_reply(failed.as_deref())
+}
+
+/// `refresh-cards` 的回包（r13，b2-09）：本次强制下载留下的错误原文为空 → 成功（线上 `null`）；否则失败信封
+/// `{ ok: false, error: "download", reason: <短因> }`，短因与状态行同一个 `status_page::user_err`（TS `userErrText` 口径）。
+fn refresh_failed_reply(error: Option<&str>) -> IpcReply<()> {
+    match error.filter(|e| !crate::status_page::js_trim(e).is_empty()) {
+        None => IpcReply::Data(()),
+        Some(raw) => IpcReply::Failed(
+            hm_core::ipc::IpcResult::failure("download")
+                .with_reason(crate::status_page::user_err(raw)),
+        ),
+    }
 }
 
 /// 通道 `get-card-details`：卡面详情（本地数据 + 可选外联插画）。
@@ -685,5 +703,31 @@ mod tests {
         assert_eq!(stats.total, 0);
         let q = validate::parse_deck_stats_query(Some(&json!("")));
         assert_eq!(q["deckCode"], json!(""), "空码 → 命令回 baddata");
+    }
+
+    /// r13 b2-09：`refresh-cards` 本次强制下载失败 → 失败信封带宿主短因（与状态行 `cards.error{err}` 同一个
+    /// `user_err`，TS `userErrText` 口径）；没有错误原文（或只剩空白）→ 成功 `null`，线上字节与旧版相同。
+    #[test]
+    fn refresh_reply_carries_the_short_reason_of_a_failed_download() {
+        use hm_core::types::UiText;
+        assert_eq!(wire(&super::refresh_failed_reply(None)), json!(null));
+        assert_eq!(wire(&super::refresh_failed_reply(Some("  "))), json!(null));
+        let failed = super::refresh_failed_reply(Some(
+            "error sending request for url (https://api.hearthstonejson.com/v1/latest/zhCN/cards.json): dns error",
+        ));
+        assert_eq!(
+            wire(&failed),
+            json!({ "ok": false, "error": "download", "reason": { "key": "err.kind.net" } })
+        );
+        // 认不出、也不像系统错误串的原文（宿主已本地化 / 短码）原样作短因
+        match super::refresh_failed_reply(Some("HTTP 503")) {
+            IpcReply::Failed(f) => assert_eq!(f.reason, Some(UiText::raw("HTTP 503"))),
+            IpcReply::Data(()) => panic!("有错误原文应回失败信封"),
+        }
+        // 像系统错误串（Windows 路径）但认不出种类 → 通用「发生错误」
+        match super::refresh_failed_reply(Some("weird failure at C:\\cards\\x.json")) {
+            IpcReply::Failed(f) => assert_eq!(f.reason, Some(UiText::key("err.kind.other"))),
+            IpcReply::Data(()) => panic!("有错误原文应回失败信封"),
+        }
     }
 }

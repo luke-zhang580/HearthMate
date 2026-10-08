@@ -239,27 +239,37 @@ pub(crate) fn refresh_cards(env: Env) {
     }
     busy.set(true);
     let tr = env.ctx.tr;
+    let ctx = env.ctx;
     spawn_local(async move {
         let res = call::<IpcReply<()>>(REFRESH_CARDS, Value::Null).await;
         busy.set(false);
-        if let Err(err) = res {
-            // TS `userErr(errorText(err))`：短因由宿主判定（`hm_app::status_page::user_err`），渲染层不复刻正则；
-            // 拒绝原文为空时同 TS 写空，否则写通用短因（原文已进宿主日志）
-            let dict = tr.now();
-            let short = if err_text(&err).trim().is_empty() {
-                String::new()
-            } else {
-                dict.text("err.kind.other")
-            };
-            toast(
-                ToastKind::Err,
-                dict.format_or(
-                    "cards.error",
-                    "Card data error: {err}",
-                    &[("err", short.as_str())],
-                ),
-            );
-        }
+        let short = match res {
+            Ok(IpcReply::Data(())) => return,
+            // r13 b2-09：本次强制下载失败时宿主在信封里给短因（`IpcResult.reason`，与状态行同一个
+            // `hm_app::status_page::user_err`，TS `userErrText` 口径），渲染层只取词；没有短因的信封（越权）照 TS 不提示
+            Ok(IpcReply::Failed(failed)) => {
+                report_refused(REFRESH_CARDS, failed.error.as_deref());
+                let Some(reason) = failed.reason else {
+                    return;
+                };
+                let lang = ctx.state.with_untracked(|s| {
+                    lang_or_default(s.as_deref().map_or("", |s| s.lang.as_str()))
+                });
+                untrack(|| ui_text::render(tr, &reason, &lang))
+            }
+            // 桥拒绝（TS `userErr(errorText(err))`）：拒绝原文不经宿主，渲染层不复刻正则——原文为空时同 TS 写空，
+            // 否则写通用短因（原文已进宿主日志）
+            Err(err) if err_text(&err).trim().is_empty() => String::new(),
+            Err(_) => tr.now().text("err.kind.other"),
+        };
+        toast(
+            ToastKind::Err,
+            tr.now().format_or(
+                "cards.error",
+                "Card data error: {err}",
+                &[("err", short.as_str())],
+            ),
+        );
     });
 }
 

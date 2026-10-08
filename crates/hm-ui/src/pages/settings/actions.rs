@@ -1087,7 +1087,17 @@ async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
             Some("empty") => feedback::toast(ToastKind::Err, dict.text("status.restoreEmpty")),
             code => {
                 report_refused(RESTORE_DATA, code);
-                feedback::toast(ToastKind::Err, dict.text("status.restoreFailed"));
+                // r13 b2-09：`write` 失败时宿主给 IO 原文的短因（`RestoreDataReply.reason`，TS `userErrText` 口径），
+                // 写 `status.restoreFailedWhy{err}`（TS `runRestoreData` 有短因时的句子）；没有短因照旧 `restoreFailed`。
+                // 短因只有「键 / 原文」两种形状、不含本地化数值，`lang` 用不上
+                let text = match reply.reason.as_ref() {
+                    Some(reason) => dict.format(
+                        "status.restoreFailedWhy",
+                        &[("err", crate::ui_text::render(tr, reason, "").as_str())],
+                    ),
+                    None => dict.text("status.restoreFailed"),
+                };
+                feedback::toast(ToastKind::Err, text);
             }
         },
         Err(err) => {

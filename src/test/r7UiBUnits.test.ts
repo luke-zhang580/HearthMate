@@ -224,3 +224,22 @@ test('IR2-E-34：「逐条显示出牌」与「场面复盘（日志重放）」
   assert.doesNotMatch(board, /icon:\s*'i-play'/, '场面复盘仍与出牌回放同用 ▷ 图标');
   assert.match(read('src/renderer/src/appMatches/replay.ts'), /replayButton\('i-play'/);
 });
+
+test('r13 b2-09：refresh-cards / restore-data 失败信封里的宿主短因与 TS userErrText 同口径（Rust 用例的同一组原文）', async () => {
+  const { userErrText } = await importRenderer<ErrTextModule>('ui/errText.js');
+  const t = (key: string): string => `<${key}>`;
+  // 左列逐字取自 hm-app `ipc/cards.rs` `refresh_reply_carries_the_short_reason_of_a_failed_download` 与
+  // `ipc/data.rs` `restore_write_failure_carries_the_short_reason`（后者是 FsError 的 Display：`{op} {path} 失败：{io}`）
+  const cases: [string, string][] = [
+    [
+      'error sending request for url (https://api.hearthstonejson.com/v1/latest/zhCN/cards.json): dns error',
+      '<err.kind.net>',
+    ],
+    ['HTTP 503', 'HTTP 503'],
+    ['weird failure at C:\\cards\\x.json', '<err.kind.other>'],
+    ['rename /ud/.restore-staging/matches.json 失败：permission denied', '<err.kind.perm>'],
+    ['rename /ud/backup/arena.json 失败：timed out', '<err.kind.timeout>'],
+    ['rename C:\\Users\\x\\AppData\\matches.json 失败：other error', '<err.kind.other>'],
+  ];
+  for (const [raw, want] of cases) assert.equal(userErrText(raw, t), want, raw);
+});
