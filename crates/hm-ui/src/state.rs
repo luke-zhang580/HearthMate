@@ -822,7 +822,7 @@ mod tests {
         let mut lean = sample();
         lean.as_object_mut()
             .expect("对象")
-            .retain(|key, _| key == "i18n" || MainState::KEYS.iter().any(|k| *k == key.as_str()));
+            .retain(|key, _| key == "i18n" || MainState::KEYS.contains(&key.as_str()));
         let d = FrameMerger::with_keys(MainState::KEYS).on_snapshot(lean);
         let dict = d.dict.expect("裁剪回包仍带字典");
         assert_eq!(dict.get("status.title").map(String::as_str), Some("状态"));

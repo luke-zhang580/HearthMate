@@ -1879,9 +1879,7 @@ mod tests {
         );
         for (key, value) in &lean {
             assert!(
-                hm_core::ipc::MAIN_PROJECTION_KEYS
-                    .iter()
-                    .any(|k| *k == key.as_str()),
+                hm_core::ipc::MAIN_PROJECTION_KEYS.contains(&key.as_str()),
                 "{key} 不在主窗投影键表里"
             );
             assert_eq!(Some(value), whole.get(key), "{key} 与全量同值");
