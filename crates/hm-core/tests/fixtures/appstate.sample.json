@@ -1923,7 +1923,26 @@
         "cooldown": 1,
         "uses": 2,
         "atkDurability": {
-          "raw": "5/3"
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
         },
         "done": true
       }
@@ -1948,12 +1967,26 @@
         "cooldown": 0,
         "uses": 1,
         "atkDurability": {
-          "key": "overlay.weaponDurability",
+          "key": "status.row.text",
           "vars": {
             "n": {
-              "raw": "3"
+              "num": 2.5
             }
-          }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
         },
         "done": true
       }

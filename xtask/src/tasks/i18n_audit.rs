@@ -1,6 +1,6 @@
 //! `scripts/i18n-audit.mjs` 的移植：i18n 使用审计。
 //!   - 对拍 locales/zh-CN.json 与 en-US.json（键集与 `{占位符}` 集合）；
-//!   - 扫描 src/（.ts / .html）与 crates/（.rs，hm-ui 除外）中的静态引用；
+//!   - 扫描 src/（.ts / .html）与 crates/（.rs，含 hm-ui）中的静态引用；
 //!   - 用显式登记表覆盖模板串 / enum helper / Rust `format!` 产生的动态键族（可登记值域）；
 //!   - 区分生产引用、仅测试引用与真正未引用，不自动删除任何键。
 //!
@@ -129,6 +129,8 @@ const FAMILIES: &[Family] = &[
         ..fam("skin.issue.", &["src/renderer/src/appSettings.ts"])
     },
     fam("skin.preset.", &["src/renderer/src/appSettings.ts"]),
+    // TS 卡组库按字面量引用；hm-ui 卡组库按 `format!("slice.{value}")` 拼（r13 起 hm-ui 计入引用来源）
+    fam("slice.", &["crates/hm-ui/src/pages/decklib/model.rs"]),
     fam("status.catchup.", &["src/renderer/src/app.ts"]),
     fam("status.store.", &["src/renderer/src/app.ts"]),
     fam("tools.", &["src/renderer/src/overlay.ts"]),
@@ -487,12 +489,8 @@ fn source_files(root: &Path) -> crate::Result<Vec<PathBuf>> {
     walk(&root.join("src"), &[".ts", ".html"], &mut files)?;
     let mut rust = Vec::new();
     walk(&root.join("crates"), &[".rs"], &mut rust)?;
-    // hm-ui（WASM，根工作区 exclude、不进构建）不算引用来源（R7-X3）
-    files.extend(rust.into_iter().filter(|f| {
-        !f.to_string_lossy()
-            .replace('\\', "/")
-            .contains("/crates/hm-ui/")
-    }));
+    // hm-ui 自 r13 主窗切到 WASM 起是出货代码，算引用来源（R7-X3 时它还是不进构建的 PoC，曾整目录排除）
+    files.extend(rust);
     Ok(files)
 }
 
