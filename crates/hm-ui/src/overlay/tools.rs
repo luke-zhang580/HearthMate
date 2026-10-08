@@ -390,7 +390,7 @@ fn tool_button(tr: Tr, panel: PanelName, def: ToolDef, solo: bool) -> impl IntoV
     view! {
         <button
             type="button"
-            class=if solo_lock { "btn icon xs hidden" } else { "btn icon xs" }
+            class={if solo_lock { "btn icon xs hidden" } else { "btn icon xs" }}
             id=format!("{}-tool-{}", panel.as_str(), def.kind)
             data-tool=def.kind
             data-i18n-aria=def.key

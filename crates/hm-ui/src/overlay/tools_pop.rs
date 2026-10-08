@@ -333,7 +333,7 @@ fn adjust_view(ctx: OverlayCtx, panel: PanelName, tr: &I18n) -> AnyView {
                 <span>{label.clone()}</span>
                 <button
                     type="button"
-                    class=if cur_h > 0.0 { "btn ghost xs on" } else { "btn ghost xs" }
+                    class={if cur_h > 0.0 { "btn ghost xs on" } else { "btn ghost xs" }}
                     data-tip=label.clone()
                     title=label
                     on:click=on_pin
@@ -401,7 +401,7 @@ fn deck_view(
             let code = d.code;
             view! {
                 <div
-                    class=if d.on { "trow clickable on" } else { "trow clickable" }
+                    class={if d.on { "trow clickable on" } else { "trow clickable" }}
                     tabindex="0"
                     role="button"
                     on:click=move |ev: web_sys::MouseEvent| {
