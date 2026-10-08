@@ -6314,7 +6314,8 @@ mod tests {
     }
 
     /// C1-01 / C2-06 运行期契约：生产的 `cardsDb`（每个来源都有值、正在下载）键集必须等于
-    /// 生成物里的 `CardsDbVM`——`downloadedBytes` / `totalBytes` 就是这样漏掉的。
+    /// 契约类型 `CardsDbVM` 的字段表（Rust 真源 `test_support::contract_fields`）——`downloadedBytes` /
+    /// `totalBytes` 就是这样漏掉的。
     #[test]
     fn cards_db_vm_covers_every_ts_field() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -6339,8 +6340,11 @@ mod tests {
         let vm = serde_json::to_value(s.cards_db_vm()).expect("序列化");
         let got: std::collections::BTreeSet<String> =
             vm.as_object().expect("对象").keys().cloned().collect();
-        let want = crate::test_support::ts_contract_fields("CardsDbVM");
-        assert_eq!(got, want, "生产 cardsDb 与生成物 CardsDbVM 不一致");
+        let want = crate::test_support::contract_fields::<hm_core::types::CardsDbVM>();
+        assert_eq!(
+            got, want,
+            "生产 cardsDb 与契约类型 CardsDbVM 的字段表不一致"
+        );
         assert_eq!(vm["downloadedBytes"], json!(1024));
         assert_eq!(vm["totalBytes"], json!(4096));
     }
@@ -7861,8 +7865,8 @@ exports.RELATED_CARDS_DATA = {
     }
 
     /// IR-D-30 / IR-G-12：`cloud` 与 `metaStatsSources` 两片按契约类型构造——装满每个可选字段后，
-    /// 生产分片（含嵌套）的键集与生成物逐层一致。旧实现 `cloud` 手拼 `Map`、`metaStatsSources` 走
-    /// hm-data 的同形副本：改键名 / 大小写时 ts_contract 与 roundtrip 都绿，渲染层静默缺值。
+    /// 生产分片（含嵌套）的键集与契约类型的字段表（Rust 真源）逐层一致。旧实现 `cloud` 手拼 `Map`、
+    /// `metaStatsSources` 走 hm-data 的同形副本：改键名 / 大小写时 ts_contract 与 roundtrip 都绿，渲染层静默缺值。
     #[test]
     fn production_cloud_and_meta_sources_cover_every_ts_field() {
         use hm_data::cloud::parse::{
@@ -7914,18 +7918,26 @@ exports.RELATED_CARDS_DATA = {
                 .cloned()
                 .collect()
         };
-        let fields = crate::test_support::ts_contract_fields;
+        // 字段表取 Rust 真源（r15 起不再读 ts-rs 生成物）
+        use crate::test_support::contract_fields as fields;
+        use hm_core::types as contract;
         let v = &cloud.value;
-        assert_eq!(keys(v), fields("CloudVM"), "cloud：{v}");
-        assert_eq!(keys(&v["constructed"]), fields("CloudConstructedVM"));
-        assert_eq!(keys(&v["arenaClasses"]), fields("CloudArenaClassesVM"));
+        assert_eq!(keys(v), fields::<contract::CloudVM>(), "cloud：{v}");
+        assert_eq!(
+            keys(&v["constructed"]),
+            fields::<contract::CloudConstructedVM>()
+        );
+        assert_eq!(
+            keys(&v["arenaClasses"]),
+            fields::<contract::CloudArenaClassesVM>()
+        );
         assert_eq!(
             keys(&v["arenaClasses"]["normal"][0]),
-            fields("CloudArenaClassRow")
+            fields::<contract::CloudArenaClassRow>()
         );
         assert_eq!(
             keys(&v["archetypes"]["pure-paladin"]),
-            fields("CloudArchetypeStat")
+            fields::<contract::CloudArchetypeStat>()
         );
         assert_eq!(v["constructed"]["coinPlay"], json!("coin"));
         assert_eq!(v["constructed"]["source"], json!("Firestone"));
@@ -7957,7 +7969,7 @@ exports.RELATED_CARDS_DATA = {
         let sources = s.meta_sources_shard(None);
         assert_eq!(
             keys(&sources.value["CS2_029"]),
-            fields("MetaStatSourceEntry"),
+            fields::<contract::MetaStatSourceEntry>(),
             "metaStatsSources：{}",
             sources.value
         );

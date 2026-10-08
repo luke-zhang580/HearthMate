@@ -208,13 +208,73 @@ mod gated {
     }
 }
 
-/* ─────────────── TS 契约扫描（C1-01 运行期契约测试） ─────────────── */
+/* ─────────────── 契约字段表（C1-01 运行期契约测试的 Rust 真源，r15-contract-rs） ─────────────── */
+
+/// 契约类型 `T` 的**顶层**线上字段名（serde 名，即 `rename_all = "camelCase"` 之后的那一份）。
+///
+/// 运行期契约测试（C1-01）拿它对生产实际发出的 JSON 键集：手拼 / 漏填 / `#[serde(skip)]` 错放这类
+/// 「类型对、实际发出的键不对」的问题只有对着真实帧才照得出。字段表直接从 Rust 类型反射，不读任何 TS
+/// （r15 起；此前读 ts-rs 生成物 `src/shared/contract/*.ts`，删 TS 后那条路会零匹配或整片变红）。
+///
+/// 取法与 hm-core `tests/contract_roundtrip.rs` 的 `serde_field_names` 同一机关：serde 派生的结构体
+/// 反序列化把全部字段名（`const FIELDS`）交给 `Deserializer::deserialize_struct`，[`FieldProbe`] 只认
+/// 这一个入口，记下字段名就报错收手——不构造值，所以不要样本、也不要求 `T: Default`。
+///
+/// 与 ts-rs 生成物同一口径的前提（hm-contract `types.rs` 头注释的约定，现状零例外）：
+/// - `#[serde(skip)]` 的字段两边都没有；带 `skip_serializing_if` 的字段两边都有（TS 里是 `f?: T`）；
+/// - 不用 `flatten`、手写 `Deserialize`：那样不走 `deserialize_struct`，这里直接 panic，不会静默给空表；
+/// - 不用 `alias` / 单向 `skip_serializing` / `skip_deserializing`：那样本表与实际发出的键对不上，
+///   调用方的严格相等断言随即变红（不会假绿）。
+///
+/// 并存期（TS 未删）由本文件 `tests::rust_field_tables_match_ts_contract` 逐类型对拍两份口径。
+pub fn contract_fields<T: serde::de::DeserializeOwned>() -> std::collections::BTreeSet<String> {
+    let mut seen = None;
+    let probe = T::deserialize(FieldProbe(&mut seen));
+    let name = std::any::type_name::<T>();
+    let fields = match (probe, seen) {
+        (Err(_), Some(fields)) => fields,
+        (Err(e), None) => panic!(
+            "{name} 不走 deserialize_struct（flatten / 手写 Deserialize / 非结构体），取不到字段表：{e}"
+        ),
+        (Ok(_), _) => panic!("{name}：字段探针不该产出值"),
+    };
+    fields.iter().map(|f| (*f).to_string()).collect()
+}
+
+/// [`contract_fields`] 的探针：只认 `deserialize_struct`，记下字段名表就报错收工。
+struct FieldProbe<'a>(&'a mut Option<&'static [&'static str]>);
+
+impl<'de> serde::Deserializer<'de> for FieldProbe<'_> {
+    type Error = serde::de::value::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
+        Err(serde::de::Error::custom("只认结构体"))
+    }
+
+    fn deserialize_struct<V: serde::de::Visitor<'de>>(
+        self,
+        _: &'static str,
+        fields: &'static [&'static str],
+        _: V,
+    ) -> Result<V::Value, Self::Error> {
+        *self.0 = Some(fields);
+        Err(serde::de::Error::custom("字段名已记下"))
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map enum identifier ignored_any
+    }
+}
+
+/* ─────────────── TS 契约扫描（并存期对拍专用；S2 删 src/shared 时连同下面的对拍用例一并删） ─────────────── */
 
 /// 生成物 `src/shared/contract/*.ts` 里 `export type <name> = { … }` 的**顶层**字段名（D-1）。
 ///
-/// 运行期契约测试（C1-01）拿它对生产实际发出的 JSON 键集：生成物本身由 `tests/ts_contract.rs`
-/// 锁在 Rust 类型上，而手拼 / 漏填 / `#[serde(skip)]` 错放这类「类型对、实际发出的键不对」的问题
-/// 只有对着真实帧才照得出。ts-rs 的对象形状是 `{ a: T, b?: U, }`：顶层按逗号切分。
+/// r15 起运行期契约测试改读 Rust 真源 [`contract_fields`]；这里只剩并存期对拍
+/// （`tests::rust_field_tables_match_ts_contract`）一个调用方，证明两份口径逐类型相同。
+/// ts-rs 的对象形状是 `{ a: T, b?: U, }`：顶层按逗号切分。
 pub fn ts_contract_fields(name: &str) -> std::collections::BTreeSet<String> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/shared/contract");
     let head = format!("export type {name} = {{");
@@ -325,4 +385,91 @@ pub fn mock_app_with_ctx(labels: &[&str]) -> (tauri::App<MockRuntime>, tempfile:
     let app = mock_app(labels);
     app.manage(crate::context::test_context(dir.path()));
     (app, dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::{contract_fields, ts_contract_fields};
+
+    fn set(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|n| (*n).to_string()).collect()
+    }
+
+    /// [`contract_fields`] 的口径自测（不依赖任何 TS）：按 `rename_all` / `rename` 改名、
+    /// `skip_serializing_if` 的字段在表里、`#[serde(skip)]` 的不在。
+    #[test]
+    fn contract_fields_reflects_serde_names() {
+        // 字段名带前导 `_` 只为不触发「字段从未读取」；serde 的 camelCase 规则会把前导 `_` 吞掉
+        #[derive(serde::Serialize, serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Probe {
+            _plain_value: i64,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            _maybe_value: Option<String>,
+            #[serde(rename = "explicitName")]
+            _renamed: Vec<Option<i64>>,
+            #[serde(skip)]
+            _internal: bool,
+        }
+        assert_eq!(
+            contract_fields::<Probe>(),
+            set(&["plainValue", "maybeValue", "explicitName"])
+        );
+        // 真契约类型：字段名是 serde 改名后的 camelCase
+        let hs = contract_fields::<hm_core::types::HsVM>();
+        assert!(hs.contains("processRunning") && hs.contains("hotkeyRegisterFailures"));
+        assert!(
+            !hs.iter().any(|f| f.contains('_')),
+            "应是 camelCase：{hs:?}"
+        );
+    }
+
+    /// 用了 `flatten` 的类型不走 `deserialize_struct`：取不到字段表时必须响亮地失败，不能给空表假绿。
+    #[test]
+    #[should_panic(expected = "取不到字段表")]
+    fn contract_fields_refuses_flattened_types() {
+        #[derive(serde::Deserialize)]
+        struct Flat {
+            _a: i64,
+            #[serde(flatten)]
+            _rest: std::collections::HashMap<String, serde_json::Value>,
+        }
+        let _ = contract_fields::<Flat>();
+    }
+
+    /// 并存期对拍：C1-01 运行期契约测试改读的 Rust 真源字段表，与此前读的 ts-rs 生成物
+    /// （`src/shared/contract/*.ts`）逐类型相同——换真源不换口径。前 8 个是运行期契约测试实际用到的
+    /// 类型，后 3 个是字段最多的几张表，压一压反射口径。
+    ///
+    /// S2（r15-del-ovl-ts）删 `src/shared/contract` 时，连同 [`ts_contract_fields`] 一起删掉本用例。
+    #[test]
+    fn rust_field_tables_match_ts_contract() {
+        macro_rules! same {
+            ($($ty:ident),+ $(,)?) => {$(
+                let rust = contract_fields::<hm_core::types::$ty>();
+                let ts = ts_contract_fields(stringify!($ty));
+                assert!(!rust.is_empty(), concat!(stringify!($ty), "：Rust 字段表为空"));
+                assert_eq!(
+                    rust,
+                    ts,
+                    concat!(stringify!($ty), "：Rust 真源字段表与 ts-rs 生成物不一致")
+                );
+            )+};
+        }
+        same!(
+            HsVM,
+            CardsDbVM,
+            CloudVM,
+            CloudConstructedVM,
+            CloudArenaClassesVM,
+            CloudArenaClassRow,
+            CloudArchetypeStat,
+            MetaStatSourceEntry,
+            AppState,
+            AppSettings,
+            CountersVM,
+        );
+    }
 }

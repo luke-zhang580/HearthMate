@@ -5545,7 +5545,8 @@ mod tests {
     }
 
     /// C1-01 运行期契约：**生产实际发出的** `hs`（`build_frame` 的热帧）必须覆盖
-    /// 生成物（`src/shared/contract/state.ts`）里 `HsVM` 的全部字段，且不多出 TS 不认识的键。
+    /// 契约类型 `HsVM` 的全部字段，且不多出契约不认识的键。字段表取 Rust 真源
+    /// （`test_support::contract_fields`，r15 起不再读 ts-rs 生成物 `src/shared/contract/state.ts`）。
     ///
     /// 夹具把每一个输入都填上（设置开着三个集成、引擎里有场景 / 追赶 / 内存侧车、数据面
     /// 每个字段都有值）：只要有字段在装配链上被丢掉（手拼漏键、数据面没带、集成状态拿不到），
@@ -5558,17 +5559,17 @@ mod tests {
         let hot = frame.hot_map();
         let hs = hot["hs"].as_object().expect("hs 是对象");
         let got: std::collections::BTreeSet<String> = hs.keys().cloned().collect();
-        let want = crate::test_support::ts_contract_fields("HsVM");
+        let want = crate::test_support::contract_fields::<hm_core::types::HsVM>();
         assert!(
             want.len() >= 35,
-            "扫描器失灵：HsVM 只扫到 {} 个字段",
+            "字段表读少了：HsVM 只取到 {} 个字段",
             want.len()
         );
         let missing: Vec<_> = want.difference(&got).collect();
         let extra: Vec<_> = got.difference(&want).collect();
         assert!(
             missing.is_empty() && extra.is_empty(),
-            "生产 hs 与生成物 HsVM（src/shared/contract/state.ts）不一致：缺 {missing:?}，多 {extra:?}"
+            "生产 hs 与契约类型 HsVM 的字段表不一致：缺 {missing:?}，多 {extra:?}"
         );
     }
 
