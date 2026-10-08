@@ -45,7 +45,7 @@ use leptos::prelude::*;
 
 use super::badges::CounterBadges;
 use super::ctx::{panel_root_class, panel_visible, use_overlay, OverlayCtx, PanelName};
-use super::hud::Side;
+use super::hud::{install_grave_reset, Side};
 use super::layout::{bind_panel, request_refit};
 use super::tools::PanelToolPops;
 use crate::ui_text;
@@ -159,6 +159,8 @@ pub(crate) fn DeckPanel(solo: bool) -> impl IntoView {
     let tr = ctx.tr;
     let root = NodeRef::<leptos::html::Div>::new();
     bind_panel(PanelName::Deck, root, true);
+    // 新一局两侧墓地回到展开：卡组面板在每个窗口里恰好常驻一份，复位挂这里（墓地区块可能跨局未挂，#103）
+    install_grave_reset();
 
     // 本窗口里卡组面板跟不跟帧：宿主结论（全屏层 `overlay.panels.deck`、独立卡组窗恒显、别的独立窗恒隐），不叠热键收起
     // （TS 热键收起是渲染之后再藏，`renderDeckPanel` 照跑）
