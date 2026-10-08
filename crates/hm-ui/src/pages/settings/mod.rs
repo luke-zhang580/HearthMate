@@ -98,7 +98,7 @@ pub(crate) struct SettingsCtx {
     new_only: RwSignal<bool>,
     /// 过滤脚注：(在过滤, 露出的单元数, 专家模式里另有的命中数)
     note: RwSignal<(bool, usize, usize)>,
-    /// 左侧导航当前高亮的组
+    /// 左侧导航当前高亮的组（点击 / IntersectionObserver 观察带 / 滚到底写，值没变不通知，见 [`dom::track_nav`]）
     nav: RwSignal<String>,
     /// HTTP 浏览器源地址（带 token，不进帧；拉取式）
     http_url: RwSignal<Option<String>>,
@@ -285,7 +285,7 @@ pub fn SettingsPage() -> impl IntoView {
     let env = SettingsCtx::new(app);
     provide_context(env);
     load_schema(env, true);
-    dom::track_nav(env.nav);
+    dom::track_nav(env);
 
     // 「本版本新增」：有没有一行标了当前版本（一行都没有时 chip 整个藏起来并退出「只看新增」，TS `syncNewInUi`）
     let any_new = Memo::new(move |_| {

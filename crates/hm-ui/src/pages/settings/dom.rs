@@ -4,11 +4,11 @@
 //! `crate::skin::host_bg_image_css`）。
 //!
 //! 过滤单元里有计数器 / 皮肤两包渲染的节点，只能按选择器扫；`querySelectorAll` / `scrollIntoView(options)` /
-//! `navigator.clipboard` 这些 web-sys 没开特性的 API 一律经 `js_sys::Reflect` 调，不改 Cargo.toml。
+//! `navigator.clipboard` / `IntersectionObserver` 这些 web-sys 没开特性的 API 一律经 `js_sys::Reflect` 调，不改 Cargo.toml。
 
 use std::cell::{Cell, RefCell};
 
-use js_sys::{Array, Object, Promise, Reflect};
+use js_sys::{Array, Function, Object, Promise, Reflect};
 use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -29,6 +29,8 @@ thread_local! {
     static NAV_BOUND: Cell<bool> = const { Cell::new(false) };
     /// 点导航后的「导航锁」截止时刻（ms，IR2-E-14）：平滑滚动途中不让观察带把高亮改回途经的组
     static NAV_LOCK: Cell<f64> = const { Cell::new(0.0) };
+    /// 设置页在时观察分组折叠块的 IntersectionObserver（回调与它同寿命；页面卸载时断开）
+    static NAV_IO: RefCell<Option<NavObserver>> = const { RefCell::new(None) };
     /// 元数据回包前到达的深链锚点（行还没铺出来）
     static DEFERRED: RefCell<Option<String>> = const { RefCell::new(None) };
     /// 上一次过滤时的形态（普通 → 专家那一下摘掉深链露出的标记，TS `exitNormalLayout`）
@@ -351,76 +353,207 @@ fn sticky_offset(doc: &web_sys::Document, win: &web_sys::Window) -> f64 {
     px(style(&tab, "--hm-page-head-h"), 56.0) + px(style(&tab, "--hm-tab-gap"), 16.0)
 }
 
-/// 此刻该高亮的组：滚到底时是最后一个露着的组（再短的末组也够不到观察带）；否则是与观察带
-/// （吸顶避让量 ~ 视口 40%，TS IntersectionObserver 的 `rootMargin: -offset 0 -60% 0`）相交的最上面一组。
-fn current_group() -> Option<String> {
+/// 设置页的分组折叠块（导航高亮的观察对象，文档序）。
+const FOLDS_SEL: &str = "#tab-settings .settings-fold[data-group]";
+/// 点导航后锁多久（TS `NAV_LOCK_MS`）。
+const NAV_LOCK_MS: f64 = 900.0;
+/// 锁定期间仍在滚动就顺延到停下后多久（TS `NAV_LOCK_SETTLE_MS`）。
+const NAV_LOCK_SETTLE_MS: f64 = 200.0;
+
+/// 观察带（TS `bindSettingsNav` 的 `rootMargin`）：上沿让开吸顶页头，下沿收到视口上 40%。
+fn nav_margin(offset: f64) -> String {
+    format!("-{}px 0px -60% 0px", js_num(offset))
+}
+
+/// `#content` 是否已滚到底（TS `settingsScrolledToBottom`：没有可滚动余量——内容不足一屏——不算到底）。
+fn at_bottom(top: i32, height: i32, client: i32) -> bool {
+    height > client && top + client >= height - 2
+}
+
+fn scrolled_to_bottom() -> bool {
+    document()
+        .and_then(|d| d.get_element_by_id("content"))
+        .is_some_and(|c| at_bottom(c.scroll_top(), c.scroll_height(), c.client_height()))
+}
+
+/// 最后一个露着的组（TS `lastVisibleGroup`：滚到底时高亮它，再短的末组也够不到观察带）。
+fn last_visible_group() -> Option<String> {
     let doc = document()?;
-    let win = web_sys::window()?;
-    let folds: Vec<Element> = select_all(doc.as_ref(), "#tab-settings .settings-fold[data-group]")
-        .into_iter()
-        .filter(|f| !is_hidden(f))
-        .collect();
-    let content = doc.get_element_by_id("content")?;
-    let (top, height, client) = (
-        content.scroll_top(),
-        content.scroll_height(),
-        content.client_height(),
-    );
-    if height > client && top + client >= height - 2 {
-        return folds.last()?.get_attribute("data-group");
-    }
-    let offset = sticky_offset(&doc, &win);
-    let band = win.inner_height().ok()?.as_f64()? * 0.4;
-    folds
+    select_all(doc.as_ref(), FOLDS_SEL)
         .iter()
-        .filter_map(|f| {
-            let r = f.get_bounding_client_rect();
-            (r.bottom() > offset && r.top() < band).then_some((r.top(), f))
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .and_then(|(_, f)| f.get_attribute("data-group"))
+        .rev()
+        .find(|f| !is_hidden(f))
+        .and_then(|f| f.get_attribute("data-group"))
+        .filter(|g| !g.is_empty())
 }
 
-fn sync_nav() {
-    let Some(nav) = NAV.get() else {
-        return;
-    };
-    if let Some(group) = current_group() {
-        nav.try_set(group);
+/// 观察回调里该高亮的组（TS：正在相交的条目按 `boundingClientRect.top` 升序取首个的 `data-group`；并列取先到的，同 JS 的
+/// 稳定排序）。条目 = (相交, 上沿, 组)。
+fn topmost_group(entries: impl IntoIterator<Item = (bool, f64, Option<String>)>) -> Option<String> {
+    entries
+        .into_iter()
+        .filter(|(hit, ..)| *hit)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .and_then(|(.., group)| group)
+        .filter(|g| !g.is_empty())
+}
+
+/// 高亮切到 `group`：值没变不通知（导航七个按钮的高亮闭包不随每次回调重跑）；页面已卸载时空转。
+fn mark_nav(group: String) {
+    if let Some(nav) = NAV.get() {
+        nav.maybe_update(|cur| {
+            let changed = *cur != group;
+            if changed {
+                *cur = group;
+            }
+            changed
+        });
     }
 }
 
+fn js_prop(target: &JsValue, key: &str) -> Option<JsValue> {
+    Reflect::get(target, &JsValue::from_str(key)).ok()
+}
+
+/// IntersectionObserver 回调（TS `bindSettingsNav`）：导航锁期间不动；滚到底高亮最后一个露着的组；否则高亮这批条目里正在相交的
+/// 最上面一组。条目的 `boundingClientRect` 由浏览器随回调算好，读它不强制布局。
+fn on_intersect(entries: JsValue) {
+    if js_sys::Date::now() < NAV_LOCK.get() {
+        return;
+    }
+    if scrolled_to_bottom() {
+        if let Some(last) = last_visible_group() {
+            mark_nav(last);
+            return;
+        }
+    }
+    let entries = Array::from(&entries);
+    let group = topmost_group(entries.iter().map(|entry| {
+        let hit = js_prop(&entry, "isIntersecting").and_then(|v| v.as_bool());
+        let top = js_prop(&entry, "boundingClientRect")
+            .and_then(|r| js_prop(&r, "top"))
+            .and_then(|v| v.as_f64());
+        let group = js_prop(&entry, "target")
+            .and_then(|t| t.dyn_into::<Element>().ok())
+            .and_then(|t| t.get_attribute("data-group"));
+        (hit == Some(true), top.unwrap_or(0.0), group)
+    }));
+    if let Some(group) = group {
+        mark_nav(group);
+    }
+}
+
+/// `#content` 的滚动（TS `bindSettingsNav` 的 scroll 监听）：导航锁期间顺延锁；否则只在设置页上、且已滚到底时高亮最后一组
+/// （IR2-E-14）。各组的几何交给 IntersectionObserver——LOG-r12 §6.2 P3：此前每个滚动事件都 querySelectorAll、最多 7 次
+/// `getBoundingClientRect`、2 次 `getComputedStyle`，值没变也通知导航按钮重跑。
 fn on_scroll() {
     let now = js_sys::Date::now();
     let lock = NAV_LOCK.get();
     if now < lock {
         // 滚动还在进行就顺延，停下 200 ms 后才解锁
-        NAV_LOCK.set(lock.max(now + 200.0));
+        NAV_LOCK.set(lock.max(now + NAV_LOCK_SETTLE_MS));
         return;
     }
-    sync_nav();
+    // 设置页只在 `Tab::Settings` 时挂载，NAV 在 = TS 的 `#tab-settings.active`
+    if NAV.get().is_none() || !scrolled_to_bottom() {
+        return;
+    }
+    if let Some(last) = last_visible_group() {
+        mark_nav(last);
+    }
 }
 
-/// 设置页挂载时调：导航高亮跟随 `#content` 滚动；首帧上屏后先算一次。
-pub(super) fn track_nav(nav: RwSignal<String>) {
-    NAV.set(Some(nav));
-    on_cleanup(|| NAV.set(None));
-    request_animation_frame(|| {
-        if !NAV_BOUND.get() {
-            let content = document().and_then(|d| d.get_element_by_id("content"));
-            if let Some(content) = content {
-                let cb = Closure::<dyn FnMut()>::new(on_scroll);
-                if content
-                    .add_event_listener_with_callback("scroll", cb.as_ref().unchecked_ref())
-                    .is_ok()
-                {
-                    NAV_BOUND.set(true);
-                    // 监听伴随页面整个生命周期（只装一次，回调里按当前设置页的信号写）
-                    cb.forget();
-                }
-            }
+/// 观察回调闭包与观察器同寿命。
+struct NavObserver {
+    observer: JsValue,
+    _callback: Closure<dyn FnMut(JsValue)>,
+}
+
+/// 观察全部分组折叠块（TS `bindSettingsNav`：`rootMargin` 见 [`nav_margin`]、`threshold: 0`）：开始观察时浏览器即回调一次，就是
+/// 进页时的初始高亮。没有 IntersectionObserver 的环境只剩点击高亮与滚到底（同 TS）。
+fn observe_folds() {
+    unobserve_folds();
+    // rAF 晚到时设置页可能已卸载
+    if NAV.get().is_none() {
+        return;
+    }
+    let (Some(doc), Some(win)) = (document(), web_sys::window()) else {
+        return;
+    };
+    let folds = select_all(doc.as_ref(), FOLDS_SEL);
+    let ctor =
+        js_prop(win.as_ref(), "IntersectionObserver").and_then(|c| c.dyn_into::<Function>().ok());
+    let Some(ctor) = ctor.filter(|_| !folds.is_empty()) else {
+        return;
+    };
+    let callback = Closure::<dyn FnMut(JsValue)>::new(on_intersect);
+    let opts = Object::new();
+    let _margin = Reflect::set(
+        &opts,
+        &JsValue::from_str("rootMargin"),
+        &JsValue::from_str(&nav_margin(sticky_offset(&doc, &win))),
+    );
+    let _threshold = Reflect::set(
+        &opts,
+        &JsValue::from_str("threshold"),
+        &JsValue::from_f64(0.0),
+    );
+    let args = Array::new();
+    args.push(callback.as_ref());
+    args.push(&opts);
+    let Ok(observer) = Reflect::construct(&ctor, &args) else {
+        return;
+    };
+    for fold in &folds {
+        let target: &JsValue = fold.as_ref();
+        let _observed = js_call(&observer, "observe", &[target]);
+    }
+    NAV_IO.with_borrow_mut(|slot| {
+        *slot = Some(NavObserver {
+            observer,
+            _callback: callback,
+        });
+    });
+}
+
+/// 断开观察并释放回调（设置页卸载、或重新观察之前）。
+fn unobserve_folds() {
+    if let Some(io) = NAV_IO.with_borrow_mut(Option::take) {
+        let _disconnected = js_call(&io.observer, "disconnect", &[]);
+    }
+}
+
+/// 滚动监听只装一次、伴随整个应用（回调里按当前设置页的信号写）。
+fn bind_scroll() {
+    if NAV_BOUND.get() {
+        return;
+    }
+    let Some(content) = document().and_then(|d| d.get_element_by_id("content")) else {
+        return;
+    };
+    let cb = Closure::<dyn FnMut()>::new(on_scroll);
+    if content
+        .add_event_listener_with_callback("scroll", cb.as_ref().unchecked_ref())
+        .is_ok()
+    {
+        NAV_BOUND.set(true);
+        cb.forget();
+    }
+}
+
+/// 设置页挂载时调（TS `bindSettingsNav`）：滚动监听首帧上屏后装（只装一次）；分组折叠块随宿主元数据一起铺出，元数据到了、DOM
+/// 落定后的下一帧开始观察；页面卸载时断开。
+pub(super) fn track_nav(env: SettingsCtx) {
+    NAV.set(Some(env.nav));
+    on_cleanup(|| {
+        NAV.set(None);
+        unobserve_folds();
+    });
+    request_animation_frame(bind_scroll);
+    Effect::new(move |_| {
+        if env.schema.with(Option::is_some) {
+            request_animation_frame(observe_folds);
         }
-        sync_nav();
     });
 }
 
@@ -447,7 +580,7 @@ pub(super) fn nav_click(env: SettingsCtx, ev: &web_sys::MouseEvent) {
         let margin = format!("{}px", js_num(sticky_offset(&doc, &win)));
         let _set = el.style().set_property("scroll-margin-top", &margin);
     }
-    NAV_LOCK.set(js_sys::Date::now() + 900.0);
+    NAV_LOCK.set(js_sys::Date::now() + NAV_LOCK_MS);
     scroll_to(&fold, "start", true);
     env.nav.set(group);
 }
@@ -702,6 +835,70 @@ mod tests {
         let rows = include_str!("rows.rs");
         assert!(rows.contains("String::from(\"hnt\")"));
         assert!(fn_body(rows, "fn hint_view(").contains("dom::hl_slot(env.query"));
+    }
+
+    /// LOG-r12 §6.2 P3「导航高亮每次滚动强制布局」改走 IntersectionObserver 后的纯函数部分，对照 TS `bindSettingsNav`：观察带
+    /// `rootMargin: -避让量 0 -60% 0`；滚到底同 `settingsScrolledToBottom`（差 2 px 以内算到底、内容不足一屏不算）；回调取正在
+    /// 相交的条目里上沿最小的那一组，并列取先到的（JS 稳定排序取 [0]），那一条没有组名就不改高亮。
+    #[test]
+    fn nav_highlight_follows_ts_bind_settings_nav() {
+        assert_eq!(nav_margin(72.0), "-72px 0px -60% 0px");
+        assert_eq!(nav_margin(16.0), "-16px 0px -60% 0px");
+        assert!(at_bottom(600, 1000, 400));
+        assert!(at_bottom(598, 1000, 400), "差 2 px 以内算到底");
+        assert!(!at_bottom(597, 1000, 400));
+        assert!(!at_bottom(0, 400, 400), "没有可滚动余量不算到底");
+        let g = |s: &str| Some(s.to_owned());
+        assert_eq!(
+            topmost_group([
+                (true, 120.0, g("system")),
+                (true, -40.0, g("overlay")),
+                (false, -300.0, g("appearance")),
+            ]),
+            g("overlay")
+        );
+        assert_eq!(
+            topmost_group([(true, 10.0, g("modules")), (true, 10.0, g("counters"))]),
+            g("modules"),
+            "并列取先到的"
+        );
+        assert_eq!(
+            topmost_group([(false, 0.0, g("data"))]),
+            None,
+            "没有相交的不改高亮"
+        );
+        assert_eq!(
+            topmost_group([(true, 0.0, None), (true, 5.0, g("data"))]),
+            None,
+            "最上面那条没有组名：同 TS 不改高亮"
+        );
+        assert_eq!(topmost_group(Vec::new()), None);
+    }
+
+    /// 滚动回调不再逐组量几何、不读计算样式（交给 IntersectionObserver，条目几何由浏览器随回调给出）；高亮值没变不通知；
+    /// 观察器随设置页挂载 / 卸载装上 / 断开。DOM / 观察器跑不到原生单测里，源码锁。
+    #[test]
+    fn scrolling_no_longer_measures_every_group() {
+        let src = include_str!("dom.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
+        assert!(
+            !prod.contains("get_bounding_client_rect"),
+            "导航高亮又在逐组量几何"
+        );
+        let scroll = fn_body(prod, "fn on_scroll()");
+        for banned in [
+            "sticky_offset",
+            "get_computed_style",
+            "select_all",
+            "try_set",
+        ] {
+            assert!(!scroll.contains(banned), "滚动回调里不该有 `{banned}`");
+        }
+        assert!(fn_body(prod, "fn mark_nav(").contains("maybe_update"));
+        let track = fn_body(prod, "pub(super) fn track_nav(");
+        assert!(track.contains("observe_folds") && track.contains("unobserve_folds()"));
+        assert!(fn_body(prod, "fn observe_folds()").contains("\"IntersectionObserver\""));
+        assert!(fn_body(prod, "fn on_intersect(").contains("NAV_LOCK"));
     }
 
     /// 命中口径同 TS（`original.toLowerCase().indexOf(q)`，`q` 已去首尾空白转小写）：只画第一处、不分大小写、不做拼音。
