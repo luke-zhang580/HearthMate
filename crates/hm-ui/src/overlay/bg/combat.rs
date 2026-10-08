@@ -5,12 +5,13 @@
 //! [`super::BgView::combat_collapsed`]（缺省收起）；收起时列不建，`Memo` 也不算。
 
 use hm_contract::bg_panel::{BgCombatSide, BgLastCombatVM};
-use hm_contract::types::{BgBoardSnapVM, BgVM, UiText};
+use hm_contract::types::{BgBoardSnapVM, UiText};
 use leptos::prelude::*;
 
 use super::{panel_memo, toggle_head, ui, BgView, BoardCard};
 use crate::components::card_row::CardRow;
 use crate::overlay::ctx::{overlay_row_style, use_overlay, OverlayCtx};
+use crate::overlay::frame::OvlBg as BgVM;
 
 /// 一列：标题 + 要画的卡（空 = 写「—」）。
 #[derive(Clone, Debug, PartialEq)]

@@ -231,7 +231,7 @@ fn root_var(name: &'static str, value: Memo<RootWrite>) {
 /// 设置在手时按 `f` 写，首帧前不碰。
 fn when_settings(
     ctx: OverlayCtx,
-    f: impl Fn(&hm_contract::types::AppSettings) -> RootWrite + Send + Sync + 'static,
+    f: impl Fn(&super::frame::OvlSettings) -> RootWrite + Send + Sync + 'static,
 ) -> Memo<RootWrite> {
     Memo::new(move |_| {
         ctx.frame

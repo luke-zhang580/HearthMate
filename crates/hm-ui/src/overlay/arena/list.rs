@@ -15,13 +15,14 @@ use hm_contract::arena_draft::{
     ArenaDraftListKind, ArenaDraftListVM, ArenaDraftRedraftRowVM, ArenaDraftRedraftVM,
     ArenaDraftRowVM,
 };
-use hm_contract::types::{ArenaOfferCard, ArenaRedraftCardVM, HsVM, WrTone};
+use hm_contract::types::{ArenaOfferCard, ArenaRedraftCardVM, WrTone};
 use leptos::prelude::*;
 
 use super::{text, text_opt};
 use crate::components::card_art_tile_css;
 use crate::i18n::Tr;
 use crate::overlay::ctx::{panel_root_class, use_overlay, PanelName};
+use crate::overlay::frame::OvlHs as HsVM;
 use crate::overlay::layout::bind_panel;
 
 /* ───────────────────────── 模型（纯函数，原生单测） ───────────────────────── */
@@ -807,7 +808,7 @@ mod tests {
         );
     }
 
-    /// R-6：列表只订阅 `hs` 里两张卡表的投影——`hs` 其余字段（这里拿 `appVersion` 代表心跳类字段）变了投影等值，
+    /// R-6：列表只订阅 `hs` 里两张卡表的投影——`hs` 其余字段（这里拿 `scene` 代表心跳类字段；`appVersion` 不在悬浮层投影里）变了投影等值，
     /// Memo 不通知、不重算整张 ListModel；卡表本身变了投影跟着变。缺 `hs` / 缺卡表时为空表。
     #[test]
     fn hs_projections_only_follow_the_two_card_lists() {
@@ -826,7 +827,7 @@ mod tests {
         assert_eq!(offer_cards_of(Some(&hs)), offer_cards());
         assert_eq!(redraft_cards_of(Some(&hs)), redraft_cards());
         let beat = HsVM {
-            app_version: Some("9.9.9".to_owned()),
+            scene: Some("GAMEPLAY".to_owned()),
             ..hs.clone()
         };
         assert_ne!(beat, hs);

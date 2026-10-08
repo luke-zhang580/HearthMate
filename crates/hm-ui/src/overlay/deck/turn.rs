@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use hm_contract::types::{GameVM, UiText};
+use hm_contract::types::UiText;
 use leptos::prelude::*;
 
 use super::super::ctx::PanelName;
@@ -16,6 +16,7 @@ use super::super::geometry::turn_progress_scale;
 use super::super::layout::request_refit;
 use super::{follow, DeckEnv};
 use crate::i18n::Tr;
+use crate::overlay::frame::OvlGame as GameVM;
 use crate::pages::tip_kv_attrs;
 use crate::ui_text;
 
@@ -488,9 +489,9 @@ mod tests {
             ("result.WON", "胜利"),
             ("result.LOST", "失败"),
         ]);
+        // `game.turn` 不在悬浮层投影里（回合数只读宿主 `turnNo`，前端结构上无从补算）
         let turn = GameVM {
             in_game: true,
-            turn: 5,
             my_turn: false,
             ..GameVM::default()
         };
@@ -508,7 +509,6 @@ mod tests {
 
         let won = GameVM {
             result: Some("WON".to_owned()),
-            turn: 9,
             ..GameVM::default()
         };
         let m = turn_model(tr, "zh-CN", &won, None, true);
@@ -554,7 +554,7 @@ mod tests {
             ..GameVM::default()
         };
         assert!(!turn_model(tr, "zh-CN", &zero, None, true).clock);
-        // 局内 TURN > 0 但宿主没给 turnNo（旧宿主 / 结算前一帧）：不出回合字，不在前端补算
+        // 局内但宿主没给 turnNo（旧宿主 / 结算前一帧）：不出回合字，不在前端补算
         assert_eq!(
             turn_model(tr, "zh-CN", &turn, None, false).head,
             TurnHead::Idle

@@ -22,13 +22,12 @@ use hm_contract::bg_panel::BgPanelVM;
 use hm_contract::deck_panel::DeckPanelVM;
 use hm_contract::opp_panel::OppPanelVM;
 use hm_contract::overlay::{overlay_fold_family, OverlayVM, OVERLAY_FOLD_KEYS};
-use hm_contract::types::{
-    AppSettings, BgPoolVM, BgVM, BoardVM, DeckVM, DiscoverVM, EffectsVM, GameVM, GraveVM, HsVM,
-    OppVM, SecretVM, UiMode,
-};
+use hm_contract::types::{BgPoolVM, BoardVM, DiscoverVM, EffectsVM, GraveVM, SecretVM, UiMode};
 use leptos::prelude::*;
 
-use super::frame::{CountersLite, OverlayState};
+use super::frame::{
+    CountersLite, OverlayState, OvlBg, OvlDeck, OvlGame, OvlHs, OvlOpp, OvlSettings,
+};
 use crate::components::card_row::{CardRow, CardRowData, CardRowStyle};
 use crate::i18n::Tr;
 use crate::state::FrameSignal;
@@ -90,18 +89,18 @@ pub(crate) enum ToolKind {
 pub(crate) struct OverlayFrame {
     pub seq: Memo<i64>,
     pub lang: Memo<String>,
-    pub settings: Memo<Option<AppSettings>>,
-    pub hs: Memo<Option<HsVM>>,
-    pub deck: Memo<Option<DeckVM>>,
-    pub opp: Memo<Option<OppVM>>,
-    pub game: Memo<Option<GameVM>>,
+    pub settings: Memo<Option<OvlSettings>>,
+    pub hs: Memo<Option<OvlHs>>,
+    pub deck: Memo<Option<OvlDeck>>,
+    pub opp: Memo<Option<OvlOpp>>,
+    pub game: Memo<Option<OvlGame>>,
     pub secrets: Memo<Option<SecretVM>>,
     pub grave: Memo<Option<GraveVM>>,
     pub board: Memo<Option<BoardVM>>,
     pub counters: Memo<Option<CountersLite>>,
     pub effects: Memo<Option<EffectsVM>>,
     pub discover: Memo<Option<DiscoverVM>>,
-    pub bg: Memo<Option<BgVM>>,
+    pub bg: Memo<Option<OvlBg>>,
     pub bg_pool: Memo<Option<BgPoolVM>>,
     pub overlay: Memo<Option<OverlayVM>>,
     /// `counterBadges`（缺省 → 空表）
