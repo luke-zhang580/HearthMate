@@ -69,8 +69,8 @@ pub(crate) struct Book {
     /// 待确认的值（写入在途 / 写成等帧 / 滑杆拖动中 / 文本输入中）：页面按它回显，帧里的旧值不盖上来
     pub(crate) pending: Map<String, Value>,
     seq: HashMap<String, u32>,
-    /// 写成、等帧追平的键 → 写成那一刻帧里的值
-    held: HashMap<String, Value>,
+    /// 写成、等帧追平的键 → 写成那一刻帧里的值（与 `pending` 同一种映射，不另单态化一份 `HashMap<String, Value>`）
+    held: Map<String, Value>,
     pub(crate) dots: HashMap<String, Dot>,
     /// 最近一次写回失败的键
     pub(crate) failed: HashSet<String>,
@@ -494,12 +494,13 @@ pub(super) fn on_focusout(env: SettingsCtx, ev: &web_sys::Event) {
     let Some((schema, idx)) = env.row_of(&t.id()) else {
         return;
     };
-    if let Some(row) = schema.rows.get(idx) {
-        if let (SettingControl::Text { .. } | SettingControl::Color { .. }, Some(key)) =
-            (&row.control, &row.key)
-        {
-            env.book.maybe_update(|b| b.drop_preview(key));
-        }
+    let Some(row) = schema.rows.get(idx) else {
+        return;
+    };
+    if let (SettingControl::Text { .. } | SettingControl::Color { .. }, Some(key)) =
+        (&row.control, &row.key)
+    {
+        env.book.maybe_update(|b| b.drop_preview(key));
     }
 }
 
