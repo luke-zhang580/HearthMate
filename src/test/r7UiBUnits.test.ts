@@ -112,14 +112,13 @@ test('IR2-G-20：带「实验」角标的行，标签里不再重复「实验性
   }
 });
 
-test('IR2-G-20：一次性提示按字数停留（≥ 字数 × 60 ms），悬浮层锁定说明走它', () => {
+// r15-del-ovl-ts：后半段「悬浮层锁定说明走 readingMs（overlay.ts 源码锁）」随 TS 悬浮层删除 → hm-ui
+// `crates/hm-ui/src/overlay/tools.rs` reading_ms_scales_with_characters（ledger §4.3 r7UiBUnits 115）。
+test('IR2-G-20：一次性提示按字数停留（≥ 字数 × 60 ms）', () => {
   assert.equal(readingMs('短句', 2600), 2600);
   assert.equal(readingMs('字'.repeat(89), 2600), 89 * 60);
   const hint = ZH['tools.lockHint']!;
   assert.ok(readingMs(hint, 2600) >= chars(hint) * 60);
-  const src = read('src/renderer/src/overlay.ts');
-  assert.match(src, /readingMs\(hint, 2600\)/, '锁定说明仍固定停 2.6 s');
-  assert.doesNotMatch(src, /t\('tools\.lockHint'\), 2600\)/);
 });
 
 test('IR2-E-34：「逐条显示出牌」与「场面复盘（日志重放）」命名与图标可区分', () => {

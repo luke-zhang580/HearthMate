@@ -533,14 +533,6 @@ test('cardPop：键盘 Tab 到卡牌行出大图，焦点离开且未固定即�
   );
 });
 
-test('UI-19：悬浮层图标构造与 shared/dom.svgIcon 是同一个函数，不再各抄一份（主窗那两份 r15 随 TS 主窗删除）', async () => {
-  await withDom('<div></div>', async () => {
-    const dom = await importRenderer<{ svgIcon: unknown }>('shared/dom.js');
-    const ui = await importRenderer<{ icon: unknown }>('overlayConstructed/ui.js');
-    assert.equal(typeof dom.svgIcon, 'function');
-    assert.equal(ui.icon, dom.svgIcon, 'overlayConstructed/ui 又长出了自己的图标实现');
-  });
-});
 
 test('UI-19：Tauri 命中矩形白名单与 webview 穿透白名单是同一张表', async () => {
   await withDom('<div></div>', async () => {
@@ -551,23 +543,8 @@ test('UI-19：Tauri 命中矩形白名单与 webview 穿透白名单是同一张
   });
 });
 
-test('UI-19：折叠箭头直出图标——标题文字里不再先拼 ▸ / ▾ 字符', async () => {
-  await withDom(
-    '<div id="h" class="sep"><span class="sep-label">奥秘 ×2</span></div>',
-    async ({ byId }) => {
-      const ui = await importRenderer<{ chevronize(h: HTMLElement, collapsed: boolean): void }>(
-        'overlayConstructed/ui.js',
-      );
-      const head = byId('h');
-      ui.chevronize(head, true);
-      assert.equal(head.querySelector('.chev use')?.getAttribute('href'), '#i-chevron-right');
-      ui.chevronize(head, false);
-      assert.equal(head.querySelectorAll('.chev').length, 1, '重复调用要幂等');
-      assert.equal(head.querySelector('.chev use')?.getAttribute('href'), '#i-chevron-down');
-      assert.equal(head.textContent, '奥秘 ×2');
-    },
-  );
-});
+// r15-del-ovl-ts：「UI-19：折叠箭头直出图标——标题文字里不再先拼 ▸ / ▾ 字符」驱动的是已删的 overlayConstructed/ui.ts
+// （chevronize）→ hm-ui `FoldHead` 自绘 `.chev`，DOM 归 D2（ledger §4.3 rendererDom 554）。
 
 test('图标 helper 只剩一份：两窗共用的 cardRow 从 shared/dom 取 svgIcon', async () => {
   await withDom('<div id="host"></div>', async ({ byId }) => {

@@ -171,21 +171,16 @@ test('overlay.css：兜底公式确实用上了（0.7 缩放下不得低于 9px�
 
 /* ───────────────────────── 两个宿主都挂上了 tokens.css ───────────────────────── */
 
-// r15：TS 主窗页 src/renderer/index.html 已删，主窗一侧改锁出货的 WASM 主窗页 crates/hm-ui/index.html
-// （首帧骨架静态挂同样三张表、同序同路径，r13 w3-parity-fix P2-1）
-test('两个宿主页各自按 tokens → 组件层 → 自有样式的顺序加载，且不串宿主', () => {
+// r15：TS 主窗页 src/renderer/index.html（r15-rebase-main）与 TS 悬浮层页 overlay.html（r15-del-ovl-ts）都已删除。
+// 主窗一侧改锁出货的 WASM 主窗页 crates/hm-ui/index.html（首帧骨架静态挂同样三张表、同序同路径，r13 w3-parity-fix P2-1）；
+// 悬浮层一侧（含 html[data-host="overlay"]）→ hm-ui `boot.rs` 的 Page::stylesheets，见 xtask locks::tokens 的同名用例。
+test('hm-ui 主窗页按 tokens → 组件层 → 自有样式的顺序加载，且不串宿主', () => {
   for (const [rel, comp, own, foreign] of [
     [
       'crates/hm-ui/index.html',
       'styles/components-main.css',
       'styles/main.css',
       'components-overlay',
-    ],
-    [
-      'src/renderer/overlay.html',
-      'styles/components-overlay.css',
-      'styles/overlay.css',
-      'components-main',
     ],
   ] as const) {
     const html = read(rel);
@@ -201,8 +196,6 @@ test('两个宿主页各自按 tokens → 组件层 → 自有样式的顺序加
     // 拆分的全部收益在这一条：别的宿主那份组件层不该被加载
     assert.ok(!html.includes(foreign), `${rel} 不该加载 ${foreign}`);
   }
-  // A' 段的 --hm-surface-rgb: 15 16 22 挂在 html[data-host="overlay"] 上
-  assert.match(read('src/renderer/overlay.html'), /<html[^>]*data-host="overlay"/);
   assert.doesNotMatch(read('crates/hm-ui/index.html'), /<html[^>]*data-host=/);
 });
 
@@ -318,8 +311,6 @@ function stripComments(text: string): string {
  * 扫进来会让本机与 CI 两个结论（IR-G-13）。D-1 的生成物在 src/shared/contract，照常扫。
  */
 const STALE_GENERATED_DIR = 'src/shared/generated';
-/** Rust 生成的展示口径对拍向量（C1-11）：纯数据，不产出 class */
-const CONTRACT_VECTORS_FILE = 'src/shared/contract/vectors.ts';
 
 function walkTs(dir: string, out: string[]): string[] {
   for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
@@ -341,7 +332,7 @@ test('被删的 38 个变量名不再出现在任何 CSS / HTML / TS 里（注�
     OVERLAY,
     COMP_OVERLAY,
     'src/renderer/styles/components-main.css',
-    'src/renderer/overlay.html',
+    // r15：TS 两份宿主页都已删除（hm-ui 两页的同类扫描在 xtask locks::tokens）
     'docs/ui-design/tokens.css',
     ...fs
       .readdirSync(path.join(ROOT, 'docs/ui-design/prototype/boards'))
@@ -862,201 +853,15 @@ test('IR-E2-05：胜率 / 胜负「原色作字」都必须走 -text，且在卡
 /* ───────── D1-15（= C2-16）：选择器必须有来源；同一选择器不在组件层与页面层各写一份 ───────── */
 
 /**
- * 悬浮层舞台与 HUD 区的死选择器 / 冲突组交接表：2026-09-24 IR-F-14（r5-overlay）已清零——
- * 死选择器（.hud-pill.sp / .arena-draft-cards / .arena-draft-stats / .nm / .l）删除，
- * 8 组同名选择器的重叠属性各留一份。表保留为空：再有交接项登记进来，修掉后照旧必须删。
+ * 悬浮层舞台与 HUD 区的冲突组交接表：2026-09-24 IR-F-14（r5-overlay）已清零——8 组同名选择器的重叠属性各留一份。
+ * 表保留为空：再有交接项登记进来，修掉后照旧必须删。
+ *
+ * r15-del-ovl-ts：「D1-15：五份 CSS 的每个类选择器都有 DOM 来源（死样式清零；悬浮层待交接项单列）」连同它的来源收集器
+ * （classProducers、PENDING_DEAD_OVERLAY、CSS_FILES）删除：悬浮层两张样式表的 DOM 来源原是 TS 悬浮层页与 TS 悬浮层源码，
+ * 随悬浮层 TS 删除后只剩 hm-ui，留着这条只会把 overlay.css / components-overlay.css 的类全判成死样式。
+ * → xtask locks::tokens::d1_15_every_class_selector_has_a_dom_source（来源 = hm-ui 源码 + 两份 trunk 页 + boot.js；ledger §8）。
  */
-const PENDING_DEAD_OVERLAY: ReadonlySet<string> = new Set<string>();
 const PENDING_DUP_OVERLAY: ReadonlySet<string> = new Set<string>();
-
-/**
- * Rust 源码里的字符串字面量（普通 / 原始 `r#"…"#` / 字节串），跳过注释与字符字面量；转义序列换成空格
- * （`"a\nb"` 不能拼成一个 `anb`）。只给 {@link classProducers} 收集候选 class 用，不是完整的词法分析。
- */
-function rustStrings(src: string): string[] {
-  const out: string[] = [];
-  let i = 0;
-  while (i < src.length) {
-    const c = src[i]!;
-    const next = src[i + 1];
-    if (c === '/' && next === '/') {
-      const nl = src.indexOf('\n', i);
-      i = nl < 0 ? src.length : nl;
-      continue;
-    }
-    if (c === '/' && next === '*') {
-      const end = src.indexOf('*/', i + 2);
-      i = end < 0 ? src.length : end + 2;
-      continue;
-    }
-    if (c === "'") {
-      // 字符字面量（'"'、'\''、'\u{2022}'）整个跳过；否则是生命周期 'a，只跳引号
-      const m = /^'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/.exec(
-        src.slice(i, i + 12),
-      );
-      i += m ? m[0].length : 1;
-      continue;
-    }
-    if (c === 'r' && (next === '"' || next === '#') && !/[A-Za-z0-9_]/.test(src[i - 1] ?? '')) {
-      const m = /^r(#*)"/.exec(src.slice(i, i + 12));
-      if (m) {
-        const close = `"${m[1]}`;
-        const start = i + m[0].length;
-        const end = src.indexOf(close, start);
-        out.push(src.slice(start, end < 0 ? src.length : end));
-        i = end < 0 ? src.length : end + close.length;
-        continue;
-      }
-    }
-    if (c === '"') {
-      let j = i + 1;
-      let s = '';
-      while (j < src.length && src[j] !== '"') {
-        if (src[j] === '\\') {
-          s += ' ';
-          j += 2;
-        } else {
-          s += src[j];
-          j += 1;
-        }
-      }
-      out.push(s);
-      i = j + 1;
-      continue;
-    }
-    i += 1;
-  }
-  return out;
-}
-
-/**
- * 渲染层能产出的 class 名：HTML 属性值、TS 字符串 / 模板静态段（含动态前后缀）、Rust 输出的 HTML，
- * 以及 hm-ui（r13 起出货的 WASM 主窗；r15 删 TS 主窗后它是 main.css / components-main.css 唯一的 DOM 来源）：
- * Rust 字符串字面量（`view!` 的 `class="…"`、`format!` 的静态段按占位符切出前后缀）、`class:名=` 开关、
- * 两份 trunk 入口页的属性与 boot.js 的字符串。
- */
-async function classProducers(): Promise<{
-  tokens: Set<string>;
-  prefixes: Set<string>;
-  suffixes: Set<string>;
-}> {
-  const ts = await import('typescript');
-  const tokens = new Set<string>();
-  const prefixes = new Set<string>();
-  const suffixes = new Set<string>();
-  const add = (s: string): void => {
-    for (const t of s.split(/[\s"'`,;:()[\]{}<>=]+/)) if (t) tokens.add(t.replace(/^\./, ''));
-  };
-  for (const f of [
-    'src/renderer/overlay.html',
-    'crates/hm-ui/index.html',
-    'crates/hm-ui/overlay.html',
-  ])
-    for (const m of read(f).matchAll(/\s[a-zA-Z-]+="([^"]*)"/g)) add(m[1]!);
-  for (const m of read('crates/hm-ui/boot.js').matchAll(/'([^'\n]*)'|"([^"\n]*)"|`([^`]*)`/g))
-    add(m[1] ?? m[2] ?? m[3] ?? '');
-  const walk = (dir: string, ext: string, out: string[] = []): string[] => {
-    for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
-      const rel = path.join(dir, e.name);
-      if (e.isDirectory() && rel.replaceAll('\\', '/') === STALE_GENERATED_DIR) continue;
-      if (e.isDirectory()) walk(rel, ext, out);
-      else if (e.name.endsWith(ext) && !e.name.endsWith('.d.ts')) out.push(rel);
-    }
-    return out;
-  };
-  // 对拍向量（C1-11）是 Rust 算出的期望值 JSON，属性名（`"w"` / `"l"`…）不是 DOM 产出，不算来源
-  const tsFiles = [...walk('src/renderer/src', '.ts'), ...walk('src/shared', '.ts')].filter(
-    (f) => f.replaceAll('\\', '/') !== CONTRACT_VECTORS_FILE,
-  );
-  assert.ok(tsFiles.length > 60, `只扫到 ${tsFiles.length} 个 TS 文件`);
-  for (const f of tsFiles) {
-    const sf = ts.createSourceFile(
-      f,
-      fs.readFileSync(path.join(ROOT, f), 'utf8'),
-      ts.ScriptTarget.Latest,
-      true,
-    );
-    const visit = (n: import('typescript').Node): void => {
-      if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) add(n.text);
-      if (ts.isTemplateExpression(n)) {
-        const parts = [n.head.text, ...n.templateSpans.map((s) => s.literal.text)];
-        parts.forEach((p, i) => {
-          add(p);
-          const tail = /([A-Za-z0-9_-]+)$/.exec(p);
-          if (i < parts.length - 1 && tail && tail[1]!.length >= 2) prefixes.add(tail[1]!);
-          const head = /^([A-Za-z0-9_-]+)/.exec(p);
-          if (i > 0 && head && head[1]!.length >= 2) suffixes.add(head[1]!);
-        });
-      }
-      if (
-        ts.isBinaryExpression(n) &&
-        n.operatorToken.kind === ts.SyntaxKind.PlusToken &&
-        ts.isStringLiteral(n.left)
-      ) {
-        const tail = /([A-Za-z0-9_-]+)$/.exec(n.left.text);
-        if (tail && tail[1]!.length >= 2) prefixes.add(tail[1]!);
-      }
-      ts.forEachChild(n, visit);
-    };
-    visit(sf);
-  }
-  // hm-ui（主窗 / 悬浮层 WASM 页面）的 view! 里同样写 class="…"；r15 起有只在 hm-ui 里产出的类（外审 U4 引导开关等）
-  for (const f of [...walk('crates/hm-app/src', '.rs'), ...walk('crates/hm-ui/src', '.rs')])
-    for (const m of fs.readFileSync(path.join(ROOT, f), 'utf8').matchAll(/class=\\?"([^"\\]*)/g))
-      add(m[1]!);
-  // hm-ui（r15）：字符串字面量照 TS 的口径全收；`format!` 的 `{…}` 占位符当模板插值，切出动态前后缀
-  const uiFiles = walk('crates/hm-ui/src', '.rs');
-  assert.ok(uiFiles.length > 50, `hm-ui 只扫到 ${uiFiles.length} 个 .rs，扫描不作数`);
-  for (const f of uiFiles) {
-    const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
-    for (const m of src.matchAll(/\bclass:([A-Za-z_][A-Za-z0-9_-]*)/g)) tokens.add(m[1]!);
-    for (const s of rustStrings(src)) {
-      const parts = s.replace(/\{\{|\}\}/g, ' ').split(/\{[^{}]*\}/);
-      parts.forEach((p, i) => {
-        add(p);
-        const tail = /([A-Za-z0-9_-]+)$/.exec(p);
-        if (i < parts.length - 1 && tail && tail[1]!.length >= 2) prefixes.add(tail[1]!);
-        const head = /^([A-Za-z0-9_-]+)/.exec(p);
-        if (i > 0 && head && head[1]!.length >= 2) suffixes.add(head[1]!);
-      });
-    }
-  }
-  return { tokens, prefixes, suffixes };
-}
-
-const CSS_FILES = [TOKENS, 'src/renderer/styles/components-main.css', MAIN, COMP_OVERLAY, OVERLAY];
-
-test('D1-15：五份 CSS 的每个类选择器都有 DOM 来源（死样式清零；悬浮层待交接项单列）', async () => {
-  const { tokens, prefixes, suffixes } = await classProducers();
-  assert.ok(tokens.size > 1500, `只收集到 ${tokens.size} 个候选 class，扫描不作数`);
-  const dead = new Map<string, string>();
-  let classes = 0;
-  for (const rel of CSS_FILES) {
-    const css = read(rel).replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
-    for (const m of css.matchAll(/([^{}]+)\{/g)) {
-      const sel = m[1]!;
-      if (/^\s*@/.test(sel)) continue;
-      for (const cm of sel.matchAll(/\.(-?[_a-zA-Z][_a-zA-Z0-9-]*)/g)) {
-        const name = cm[1]!;
-        classes += 1;
-        if (tokens.has(name)) continue;
-        if ([...prefixes].some((p) => name.startsWith(p) && name.length > p.length)) continue;
-        if ([...suffixes].some((s) => name.endsWith(s) && name.length > s.length)) continue;
-        if (!dead.has(name)) {
-          const line = css.slice(0, (m.index ?? 0) + (cm.index ?? 0)).split('\n').length;
-          dead.set(name, `${rel}:${line}`);
-        }
-      }
-    }
-  }
-  assert.ok(classes > 1500, `只扫到 ${classes} 处类选择器，扫描不作数`);
-  const unexpected = [...dead]
-    .filter(([n]) => !PENDING_DEAD_OVERLAY.has(n))
-    .map(([n, at]) => `.${n}（${at}）`);
-  assert.deepEqual(unexpected, [], '这些选择器全仓零来源：');
-  const resolved = [...PENDING_DEAD_OVERLAY].filter((n) => !dead.has(n));
-  assert.deepEqual(resolved, [], '交接表里这些已经有来源 / 已删，请从 PENDING_DEAD_OVERLAY 移除：');
-});
 
 /** 规则体按选择器拆开（@media 内的规则不参与：那是有意的条件覆盖） */
 function topLevelRules(rel: string): Map<string, Map<string, string>> {
@@ -1134,11 +939,12 @@ test('D1-15：C 段退役的 13 个旧名在渲染层零残留（声明与 var()
     OVERLAY,
     COMP_OVERLAY,
     'src/renderer/styles/components-main.css',
-    'src/renderer/overlay.html',
+    // r15：TS 两份宿主页都已删除（hm-ui 两页的同类扫描在 xtask locks::tokens）
     ...walkTs('src/renderer/src', []),
     ...walkTs('src/shared', []),
   ];
-  assert.ok(files.length > 60, `扫描面只有 ${files.length} 个文件，扫描不作数`);
+  // r15：TS 两窗删后只剩两窗共用的共享 TS（约 45 个）+ 5 张样式表，守卫按实数降到 40（本用例随 r15-de-npm 删除）
+  assert.ok(files.length > 40, `扫描面只有 ${files.length} 个文件，扫描不作数`);
   const hits: string[] = [];
   for (const rel of files) {
     const text = stripComments(fs.readFileSync(path.join(ROOT, rel), 'utf8'));

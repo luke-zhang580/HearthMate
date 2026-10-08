@@ -52,11 +52,21 @@ interface Rule {
 const LIGHT = "html[data-base='light']";
 
 /**
- * 宿主页按 `<link rel="stylesheet">` 顺序加载的样式表（相对仓库根）。r15 起主窗只有 WASM 页
- * `crates/hm-ui/index.html`（首帧骨架静态挂主窗三张表，trunk 把 src/renderer/styles 原样拷进产物 styles/）。
+ * 宿主按序加载的样式表（相对仓库根）。主窗：r15 起只有 WASM 页 `crates/hm-ui/index.html`（首帧骨架静态挂主窗三张表，
+ * trunk 把 src/renderer/styles 原样拷进产物 styles/），按其 `<link rel="stylesheet">` 顺序。
+ * 悬浮层：r15 起 TS 悬浮层页 `src/renderer/overlay.html` 已删，hm-ui 悬浮层页不挂静态样式表、由 `boot.rs` 按页插入，
+ * 所以改读 `crates/hm-ui/src/boot.rs` 的 `Self::Overlay => [ … ]`（同 hm-contract `tests/css_locks.rs` 的 `overlay_sheets`）。
  */
 function hostSheets(host: 'index' | 'overlay'): string[] {
-  const html = read(host === 'index' ? 'crates/hm-ui/index.html' : 'src/renderer/overlay.html');
+  if (host === 'overlay') {
+    const list = /Self::Overlay => \[([^\]]*)\]/.exec(read('crates/hm-ui/src/boot.rs'))?.[1] ?? '';
+    const sheets = [...list.matchAll(/"([\w-]+\.css)"/g)].map(
+      (m) => `src/renderer/styles/${m[1]!}`,
+    );
+    assert.ok(sheets.length >= 3, `boot.rs 的悬浮层只找到 ${sheets.length} 张样式表，扫描不作数`);
+    return sheets;
+  }
+  const html = read('crates/hm-ui/index.html');
   const hrefs = [...html.matchAll(/<link rel="stylesheet" href="\.\/(styles\/[\w-]+\.css)"/g)].map(
     (m) => `src/renderer/${m[1]!}`,
   );

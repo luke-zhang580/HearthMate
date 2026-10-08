@@ -38,17 +38,8 @@ import {
   counterVisSelectValue,
   shouldShowCounter,
 } from '../shared/counters.js';
-import { lookupArchetypeStat, lookupOppArchetypeStat } from '../shared/lookup.js';
 import { countPlaysByCard, playsThroughStep } from '../shared/matches.js';
 import { SKIN_SETTING_DEFAULTS } from '../shared/skin.js';
-import {
-  STREAMER_MASK_SHOW_MS,
-  streamerMaskBgVisible,
-  streamerMaskGameStartAction,
-  streamerMaskMainVisible,
-  streamerMaskTimerDelay,
-  streamerMaskWithinWindow,
-} from '../shared/streamer.js';
 
 const REPO = path.resolve(__dirname, '../..');
 const read = (rel: string): string =>
@@ -111,36 +102,13 @@ test('IR-G3-02 ①：对手侧不可得 / 单例计数器表——两集合都�
     SPECIAL_COUNTER_IDS.length - SINGLETON_COUNTER_IDS.size - OPP_UNAVAILABLE_COUNTER_IDS.size,
   );
 
-  // 悬浮层真的查这一张表（按侧跳过徽章），不是各写一份。设置页那一侧（原 settingsCounters.ts 禁用对手侧下拉）
-  // r15 随 TS 主窗删除：hm-ui 设置页读宿主 counters_ui 的「对手侧可设置」列，宿主表与 hm-core 的对拍见
-  // hm_core::counters::tests::counter_side_available_matches_the_shared_tables
-  const hud = read('src/renderer/src/overlayHud.ts');
-  assert.match(hud, /if \(!counterSideAvailable\(spec\.id, side\)\) continue;/);
-  assert.doesNotMatch(hud, /'discovers',\s*'dragonsInHand'|'dragonsInHand',\s*'discovers'/);
+  // r15：两个消费方都已删除——悬浮层一侧（overlayHud.ts 按侧跳过徽章）随 TS 悬浮层、设置页一侧（settingsCounters.ts
+  // 禁用对手侧下拉）随 TS 主窗；宿主表与 hm-core 的对拍见 hm_core::counters::tests::counter_side_available_matches_the_shared_tables，
+  // hm-ui 设置页读宿主 counters_ui 的「对手侧可设置」列。这里只剩共享表本身的口径。
 });
 
-test('IR-G3-02 ②：每个 SPECIAL_COUNTER_IDS 在悬浮层 COUNTER_SPECS 里恰好登记一次徽章', () => {
-  // 类型只保证 spec.id 合法、不保证齐全：从 COUNTER_SPECS 删掉一项（如 rafaam）类型照过，
-  // 设置页多出一行可选、悬浮层永远不显示。这里按源码扫描：对象字面量 `id: 'x'` 或
-  // cardCounter / synergyCounter 工厂的首参。rendererR5Units「IR-E-04」核 tone，这里核齐全与唯一。
-  const hud = read('src/renderer/src/overlayHud.ts');
-  const start = hud.indexOf('const COUNTER_SPECS: readonly CounterSpec[] = [');
-  assert.ok(start > 0, '找不到 COUNTER_SPECS');
-  const end = hud.indexOf('\n];\n', start);
-  assert.ok(end > start, 'COUNTER_SPECS 没有按 `];` 收尾');
-  const body = hud.slice(start, end);
-  const counts = new Map<string, number>();
-  for (const m of body.matchAll(/\bid:\s*'(\w+)'|\b(?:cardCounter|synergyCounter)\(\s*'(\w+)'/g)) {
-    const id = m[1] ?? m[2]!;
-    counts.set(id, (counts.get(id) ?? 0) + 1);
-  }
-  assert.ok(counts.size >= 50, `只扫描到 ${counts.size} 个计数器 id，扫描面塌了`);
-  const known = new Set<string>(SPECIAL_COUNTER_IDS);
-  for (const id of counts.keys()) assert.ok(known.has(id), `COUNTER_SPECS 里有未登记的 id ${id}`);
-  for (const id of SPECIAL_COUNTER_IDS) {
-    assert.equal(counts.get(id), 1, `${id} 在 COUNTER_SPECS 里登记了 ${counts.get(id) ?? 0} 次`);
-  }
-});
+// r15-del-ovl-ts：「IR-G3-02 ②：每个 SPECIAL_COUNTER_IDS 在悬浮层 COUNTER_SPECS 里恰好登记一次徽章」扫的是已删的
+// overlayHud.ts → `crates/hm-core/src/counters/badges.rs` every_counter_id_has_exactly_one_badge_under_always（ledger §4.3 sharedModules 122）。
 
 /* ───────────────────── 皮肤出厂值：TS 常量 ↔ 出厂设置夹具 ↔ Rust ───────────────────── */
 
@@ -238,79 +206,14 @@ test('IR-G3-02：卡图协议前缀可注入 / 复位，cardArtUrl / cardArtCss 
 
 /* ───────────────────── 主播模式遮罩（对手名） ───────────────────── */
 
-test('IR-G3-02：主播遮罩的起点动作、窗口期、显隐与定时器口径', () => {
-  // 离局即清、无起点则记、中途开开关则重置、其余保持
-  assert.equal(streamerMaskGameStartAction(false, true, true, false), 'clear');
-  assert.equal(streamerMaskGameStartAction(true, false, false, null), 'set');
-  assert.equal(streamerMaskGameStartAction(true, true, true, false), 'reset');
-  assert.equal(streamerMaskGameStartAction(true, true, true, true), 'keep');
-  assert.equal(streamerMaskGameStartAction(true, true, true, null), 'keep', '首帧不算「中途打开」');
-  assert.equal(streamerMaskGameStartAction(true, true, false, true), 'keep', '关掉开关不重置起点');
-
-  assert.equal(STREAMER_MASK_SHOW_MS, 20_000, '默认档覆盖 VS 加载画面约 20 秒');
-  assert.equal(streamerMaskWithinWindow(0, 5_000), false, '没有起点不算窗口内');
-  assert.equal(streamerMaskWithinWindow(1_000, 1_000), true);
-  assert.equal(streamerMaskWithinWindow(1_000, 1_000 + STREAMER_MASK_SHOW_MS - 1), true);
-  assert.equal(streamerMaskWithinWindow(1_000, 1_000 + STREAMER_MASK_SHOW_MS), false, '右开区间');
-  assert.equal(streamerMaskWithinWindow(1_000, 5_000, 3_000), false, '自定义窗口');
-
-  const main = (patch: Partial<Parameters<typeof streamerMaskMainVisible>[0]>) =>
-    streamerMaskMainVisible({
-      enabled: true,
-      preview: false,
-      inGame: true,
-      always: false,
-      withinWindow: false,
-      ...patch,
-    });
-  assert.equal(main({ enabled: false, preview: true, always: true }), false, '总开关压过一切');
-  assert.equal(main({ inGame: false, preview: true }), true, '预览时局外也显示');
-  assert.equal(main({ inGame: false, always: true, withinWindow: true }), false, '局外不显示');
-  assert.equal(main({ always: true }), true);
-  assert.equal(main({ withinWindow: true }), true);
-  assert.equal(main({}), false, '局内但窗口已过且非常驻');
-
-  const bg = (patch: Partial<Parameters<typeof streamerMaskBgVisible>[0]>) =>
-    streamerMaskBgVisible({ enabled: true, preview: false, inGame: true, hasBg: true, ...patch });
-  assert.equal(bg({}), true);
-  assert.equal(bg({ hasBg: false }), false);
-  assert.equal(bg({ inGame: false, hasBg: true }), false);
-  assert.equal(bg({ inGame: false, preview: true, hasBg: false }), true);
-  assert.equal(bg({ enabled: false, preview: true }), false);
-
-  // 到期再补一次刷新：startTs + 窗口 − now + pad，最少 pad
-  assert.equal(streamerMaskTimerDelay(1_000, 1_000), STREAMER_MASK_SHOW_MS + 250);
-  assert.equal(streamerMaskTimerDelay(1_000, 11_000), STREAMER_MASK_SHOW_MS - 10_000 + 250);
-  assert.equal(streamerMaskTimerDelay(1_000, 99_000), 250, '已过期也至少等 pad');
-  assert.equal(streamerMaskTimerDelay(0, 0, 1_000, 10), 1_010);
-});
+// r15-del-ovl-ts：「IR-G3-02：主播遮罩的起点动作、窗口期、显隐与定时器口径」测的是已删的 src/shared/streamer.ts（悬浮层专用）→
+// 宿主 `crates/hm-core/src/overlay_stage.rs` streamer_mask_start_reset_clear_keep、hm-ui `overlay/streamer.rs`
+// mask_timer_rekeys_on_game_or_deadline_change（ledger §4.3 sharedModules 241）。
 
 /* ───────────────────── 其余口径函数 ───────────────────── */
 
-test('IR-G3-02：原型统计三级回退（精确 → 小写 → 连字符 slug），假值不穿透、原型链键不命中', () => {
-  const map: Record<string, number> = { 'Aggro Druid': 1, 'big-shaman': 2, zero: 0 };
-  assert.equal(lookupArchetypeStat('Aggro Druid', map), 1);
-  assert.equal(lookupArchetypeStat('BIG-SHAMAN', map), 2, '小写');
-  assert.equal(lookupArchetypeStat('Big Shaman', map), 2, '空白改连字符');
-  assert.equal(lookupArchetypeStat('zero', map), 0, '0 不当「没有」');
-  assert.equal(lookupArchetypeStat('big_shaman', map), undefined, '不反向猜 slug');
-  assert.equal(lookupArchetypeStat('constructor', map), undefined);
-  assert.equal(lookupArchetypeStat('__proto__', map), undefined);
-  assert.equal(lookupArchetypeStat('', map), undefined);
-  assert.equal(lookupArchetypeStat('Aggro Druid', null), undefined);
-  // IR-G3-01：宿主给了云端键就只按键查（中文显示名按名字永远查不到 slug）
-  const cloud: Record<string, number> = { 'treant-druid': 55 };
-  assert.equal(
-    lookupOppArchetypeStat({ name: '攻击德（树人德）', cloudKey: 'treant-druid' }, cloud),
-    55,
-  );
-  assert.equal(
-    lookupOppArchetypeStat({ name: 'Treant Druid', cloudKey: 'other' }, cloud),
-    undefined,
-  );
-  assert.equal(lookupOppArchetypeStat({ name: 'Treant Druid' }, cloud), 55, '旧宿主退回按名字');
-  assert.equal(lookupOppArchetypeStat(null, cloud), undefined);
-});
+// r15：「IR-G3-02：法力曲线八档与已选牌汇总」（shared/curve.ts，随 TS 主窗删除）与「IR-G3-02：原型统计三级回退」
+// （shared/lookup.ts，悬浮层专用，随 TS 悬浮层删除）两条随模块删除，落点见 docs/rust/ts-test-ledger.md。
 
 test('IR-G3-02：对局回放「截至第 N 步」的出牌切片与按卡计数', () => {
   const events = [

@@ -22,7 +22,7 @@ import {
   rankMedalUnreliable,
 } from '../shared/matches.js';
 import { errorText } from '../shared/format.js';
-import { OVERLAY_IGNORE_CLOSEST_SEL, hsArtTileCss, ingestAlertKeys } from '../shared/overlay.js';
+import { OVERLAY_IGNORE_CLOSEST_SEL, hsArtTileCss } from '../shared/overlay.js';
 import { makeScopedSlot } from '../shared/scopedSlot.js';
 import { arenaHighWinRuns } from '../shared/arena.js';
 
@@ -248,67 +248,18 @@ test('O-03：src/shared/overlay.ts 的每个导出都有生产消费者（不是
   );
 });
 
-test('O-03：悬浮层不再持有 shared/overlay 的「同口径」手抄副本（源码锁）', () => {
+test('O-03：渲染层共用模块不再持有 shared/overlay 的「同口径」手抄副本（源码锁）', () => {
   const SRC = path.resolve(__dirname, '../../src');
-  const owned = [
-    'renderer/src/overlay.ts',
-    'renderer/src/overlayHud.ts',
-    'renderer/src/overlayFrame.ts',
-    'renderer/src/overlayMath.ts',
-    'renderer/src/overlayBg.ts',
-    'renderer/src/overlayBg/main.ts',
-    'renderer/src/overlayBg/pool.ts',
-    'renderer/src/overlayBg/combat.ts',
-    'renderer/src/overlayConstructed/deck.ts',
-    'renderer/src/overlayConstructed/opp.ts',
-    'renderer/src/shared/i18n.ts',
-  ];
+  // r15：原名单里的悬浮层模块（overlay / overlayHud / overlayFrame / overlayMath / overlayBg* /
+  // overlayConstructed/{deck,opp}）随 TS 悬浮层删除、shared/format.ts 随 TS 主窗删除；两窗共用的 shared/i18n.ts 仍在，留着锁。
+  const owned = ['renderer/src/shared/i18n.ts'];
   for (const rel of owned) {
     const src = fs.readFileSync(path.join(SRC, rel), 'utf8');
     // 「与 overlayCounters.X 同口径」这句话本身就是手抄的自述：单源化后一处不应剩
     assert.doesNotMatch(src, /overlayCounters\./, `${rel} 仍有 overlayCounters.* 同口径注释/副本`);
   }
-  // opp.ts 的「renderer 不能 import main」是过时说法（overlayMath 一直在 import shared）
-  const opp = fs.readFileSync(path.join(SRC, 'renderer/src/overlayConstructed/opp.ts'), 'utf8');
-  assert.doesNotMatch(opp, /renderer 不能 import main/);
-  assert.doesNotMatch(opp, /HAND_ARC_LEFT_RAW/, '扇形偏移表必须只留 shared 一份');
 });
 
-test('L-23：本地玩家未解析在悬浮层与主窗状态区各有一行告警（源码锁 + i18n 键存在）', () => {
-  const SRC = path.resolve(__dirname, '../../src');
-  const deck = fs.readFileSync(path.join(SRC, 'renderer/src/overlayConstructed/deck.ts'), 'utf8');
-  // 主窗状态区那一行（原锁 app.ts 的 state.game.localUnresolved 与 index.html 的 #st-local-unresolved-row）
-  // r15 随 TS 主窗删除：宿主 hm_app::status_page 出这一行，hm-ui 状态页按宿主行表铺（status_page::tests::
-  // row_table_matches_host_slots）；这里只留悬浮层一侧与两份文案键
-  // 主列表口径带上「已抽走灰显」开关（overlayShowDrawn）：两个指纹与两条渲染路径共用
-  assert.match(deck, /deckTrackerVisibleCards\(\s*deck\.cards,/);
-  assert.match(deck, /game\.localUnresolved/);
-  // IR-F-07 把三条整局告警的文案键收进 shared/overlay/panel.ingestAlertKeys 单源（战棋面板、
-  // 独立对手窗同用），deck.ts 不再直写键名：锁「卡组面板把 localUnresolved 喂给单源」+
-  // 「单源真的出 overlay.localUnresolved 这一行（err 档），不置位时不出」
-  assert.match(deck, /ingestAlertKeys\(\{[^}]*localUnresolved: game\.localUnresolved/);
-  assert.deepEqual(
-    ingestAlertKeys({ inGame: true, localUnresolved: true }).filter(
-      (a) => a.key === 'overlay.localUnresolved',
-    ),
-    [{ state: 'err', key: 'overlay.localUnresolved' }],
-  );
-  assert.ok(
-    !ingestAlertKeys({ inGame: true, localUnresolved: false }).some(
-      (a) => a.key === 'overlay.localUnresolved',
-    ),
-    '未置位时不该出本地玩家未解析告警',
-  );
-  // 告警显隐必须进卡组面板结构指纹，否则整局不重建就永远看不到
-  assert.match(deck, /localUnresolved: !!s\.game\.localUnresolved/);
-  for (const locale of ['zh-CN', 'en-US']) {
-    const dict = JSON.parse(
-      fs.readFileSync(path.resolve(__dirname, `../../locales/${locale}.json`), 'utf8'),
-    ) as Record<string, string>;
-    assert.ok(dict['overlay.localUnresolved'], `${locale} 缺 overlay.localUnresolved`);
-    assert.ok(dict['status.localUnresolved'], `${locale} 缺 status.localUnresolved`);
-  }
-});
 
 test('R06：同键失效后释放在途所有权；旧回包不能清新请求的标记', async () => {
   const ctl = { matchesSummarySeq: 0, matchesSummaryInFlightKey: null as string | null };

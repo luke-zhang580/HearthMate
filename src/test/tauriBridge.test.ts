@@ -1124,20 +1124,19 @@ test('装配：publishStage 覆盖入口并清理残骸，不要求先删除 liv
     fs.mkdirSync(path.join(next, 'renderer'), { recursive: true });
     fs.mkdirSync(path.join(next, 'shared'), { recursive: true });
     fs.mkdirSync(path.join(live, 'renderer'), { recursive: true });
-    // r15：TS 宿主页只剩 renderer/overlay.html；入口另有根 index.html（WASM 主窗页）
-    fs.writeFileSync(path.join(next, 'renderer', 'overlay.html'), 'new-overlay');
+    // r15：TS 两窗都已删除（TS 主窗 r15-rebase-main、TS 悬浮层 r15-del-ovl-ts），入口只剩根 index.html（WASM 主窗页）
+    // 与根 overlay.html（hm-ui 悬浮层页）；r15 前留在 live 里的 TS 悬浮层页被清掉
     fs.writeFileSync(path.join(next, 'index.html'), 'new-index');
+    fs.writeFileSync(path.join(next, 'overlay.html'), 'new-overlay');
     fs.writeFileSync(path.join(next, 'shared', 'i18n.js'), 'new-js');
-    fs.writeFileSync(path.join(live, 'renderer', 'overlay.html'), 'old-overlay');
+    fs.writeFileSync(path.join(live, 'renderer', 'overlay.html'), 'old-ts-overlay');
     fs.writeFileSync(path.join(live, 'index.html'), 'old-index');
     fs.writeFileSync(path.join(live, 'stale.js'), 'stale');
     publishStage(next, live);
-    assert.equal(
-      fs.readFileSync(path.join(live, 'renderer', 'overlay.html'), 'utf8'),
-      'new-overlay',
-    );
     assert.equal(fs.readFileSync(path.join(live, 'index.html'), 'utf8'), 'new-index');
+    assert.equal(fs.readFileSync(path.join(live, 'overlay.html'), 'utf8'), 'new-overlay');
     assert.equal(fs.readFileSync(path.join(live, 'shared', 'i18n.js'), 'utf8'), 'new-js');
+    assert.equal(fs.existsSync(path.join(live, 'renderer', 'overlay.html')), false, 'r15 前装配的 TS 悬浮层页没清掉');
     assert.equal(fs.existsSync(path.join(live, 'stale.js')), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -1160,20 +1159,23 @@ test('r13 w3-switch / r15：根 index.html（WASM 主窗页）随入口 HTML 最
     fs.writeFileSync(path.join(live, oldWasm), 'old-wasm');
     // next：r15 起的装配（TS 树只有悬浮层页）
     fs.mkdirSync(path.join(next, 'renderer'), { recursive: true });
-    fs.writeFileSync(path.join(next, 'renderer', 'overlay.html'), 'ts-overlay');
+    // r15-del-ovl-ts：悬浮层恒为 hm-ui 的根 overlay.html（TS 的 renderer/overlay.html 已删）
+    fs.writeFileSync(path.join(next, 'overlay.html'), 'wasm-overlay');
     fs.writeFileSync(path.join(next, 'index.html'), 'wasm-index');
     fs.writeFileSync(path.join(next, wasm), 'wasm');
     publishStage(next, live);
     assert.equal(fs.readFileSync(path.join(live, 'index.html'), 'utf8'), 'wasm-index');
     assert.equal(fs.readFileSync(path.join(live, wasm), 'utf8'), 'wasm');
-    assert.equal(
-      fs.readFileSync(path.join(live, 'renderer', 'overlay.html'), 'utf8'),
-      'ts-overlay',
-    );
+    assert.equal(fs.readFileSync(path.join(live, 'overlay.html'), 'utf8'), 'wasm-overlay');
     assert.equal(
       fs.existsSync(path.join(live, 'renderer', 'index.html')),
       false,
       'r15 前装配的 TS 主窗页没清掉',
+    );
+    assert.equal(
+      fs.existsSync(path.join(live, 'renderer', 'overlay.html')),
+      false,
+      'r15 前装配的 TS 悬浮层页没清掉',
     );
     assert.equal(fs.existsSync(path.join(live, oldWasm)), false, '上一版 hm-ui 产物没清掉');
   } finally {
@@ -1235,33 +1237,19 @@ test('D2-26：「底图示例」的 asset:texture-1.jpg 随包附带，并映射
 
 test('D1-19：TS 宿主页零内联 style=""、style-src 去掉 \'unsafe-inline\'；tauri.conf.json 写装配后的 CSP 作纵深（r13 起跟 WASM 主窗页）', async () => {
   const { tauriCsp } = await loadScript<StageModule>('scripts/stage-tauri-frontend.mjs');
-  const metas: string[] = [];
-  // r15：TS 主窗页 index.html 已删，TS 宿主页只剩悬浮层 / 独立面板窗的 overlay.html
-  for (const host of ['overlay']) {
-    const html = fs.readFileSync(path.join(ROOT, `src/renderer/${host}.html`), 'utf8');
-    const inline = html.match(/\sstyle="[^"]*"/g) ?? [];
-    assert.deepEqual(
-      inline,
-      [],
-      `${host}.html 仍有内联 style（去掉 'unsafe-inline' 后会被 CSP 拦下）`,
-    );
-    const csp = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(html)?.[1];
-    assert.ok(csp, `${host}.html 缺 CSP meta`);
-    const styleSrc = /style-src([^;]*)/.exec(csp)?.[1] ?? '';
-    assert.ok(styleSrc.includes("'self'"), `${host}.html 的 style-src 缺 'self'`);
-    assert.doesNotMatch(styleSrc, /'unsafe-inline'/, `${host}.html 的 style-src 仍放行内联样式`);
-    metas.push(csp);
-  }
-  assert.equal(metas.length, 1, 'TS 宿主页扫描面塌了');
-  // r13 w3-switch：主窗切到 WASM（hm-ui）。它的主窗页 meta 只比 TS 页多 script-src 的 'wasm-unsafe-eval'
-  //（WebAssembly 编译所需；页面无内联脚本，其余一律不放宽）
+  // r15：TS 主窗页（r15-rebase-main）与 TS 悬浮层页（r15-del-ovl-ts）都已删除，TS 宿主页零内联 style / CSP 基线那一半
+  // 随之删除（del-ovl-ts-prep 报告 §8）；hm-ui 两页无内联 style 由 xtask locks 与 stage / verify 的入口页自检锁。
+  // r13 w3-switch：主窗切到 WASM（hm-ui）。主窗页 meta 的 script-src 只多 'wasm-unsafe-eval'（WebAssembly 编译所需；
+  // 页面无内联脚本，其余一律不放宽），style-src 不放行内联样式
   const uiHtml = fs.readFileSync(path.join(ROOT, 'crates/hm-ui/index.html'), 'utf8');
   const uiCsp = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(uiHtml)?.[1];
   assert.ok(uiCsp, 'crates/hm-ui/index.html 缺 CSP meta');
+  assert.doesNotMatch(/style-src([^;]*)/.exec(uiCsp)?.[1] ?? '', /'unsafe-inline'/);
+  const uiOverlay = fs.readFileSync(path.join(ROOT, 'crates/hm-ui/overlay.html'), 'utf8');
   assert.equal(
+    /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(uiOverlay)?.[1],
     uiCsp,
-    metas[0]!.replace("script-src 'self';", "script-src 'self' 'wasm-unsafe-eval';"),
-    'hm-ui 主窗页的 CSP 只能比 TS 页多 script-src 的 wasm-unsafe-eval',
+    'hm-ui 悬浮层页与主窗页应当同一份 CSP',
   );
   const conf = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'crates/hm-app/tauri.conf.json'), 'utf8'),
@@ -1287,6 +1275,4 @@ test('D1-19：TS 宿主页零内联 style=""、style-src 去掉 \'unsafe-inline\
       );
   }
   assert.match(csp, /(^|; )script-src 'self' 'wasm-unsafe-eval' /);
-  // TS 宿主页（overlay.html）装配后 = 宿主 CSP 去掉 'wasm-unsafe-eval'：页面 meta 与响应头取交集，TS 页上 wasm 照旧编译不了
-  assert.equal(tauriCsp(metas[0]!), csp.replace(" 'wasm-unsafe-eval'", ''));
 });

@@ -62,15 +62,8 @@ test('P1-2：body.solo-panel 同时给出可拖标题栏与无边框窗内的圆
 /* ───────────────────────── P2-21：战棋交手阵容悬停展开 ───────────────────────── */
 
 test('P2-21：交手阵容显隐交给 CSS :hover，重建 #bg-main 不再把展开态弄丢', () => {
-  const src = readSrc('src/renderer/src/overlayBg/main.ts');
-  // 新建元素不再带 hidden，也不再靠 mouseenter 才 remove('hidden')
-  assert.match(src, /board\.className = 'bg-last-board';/);
-  assert.doesNotMatch(src, /bg-last-board hidden/);
-  assert.doesNotMatch(src, /board\.classList\.(remove|add)\('hidden'\)/);
-  // 150ms 宽限保留，改成 group 上的 linger 类
-  assert.match(src, /group\.classList\.add\('linger'\)/);
-  assert.match(src, /group\.classList\.remove\('linger'\)/);
-
+  // r15-del-ovl-ts：渲染一半（overlayBg/main.ts 不再切 hidden、宽限走 group 的 linger 类）随 TS 悬浮层删除 → 改锚
+  // hm-ui `overlay/bg/heroes.rs`，见 xtask locks::shell_fixes::p2_21_last_board_shown_by_css_hover（ledger §8）；这里只留 CSS 一半。
   const css = readSrc('src/renderer/styles/overlay.css');
   assert.match(
     css,
@@ -114,17 +107,6 @@ test('P2-22：arenaSynergyI18nKey 把种族 slug 指向现成的 race.* 字典�
   }
 });
 
-test('P2-22：协同标签不得手拼 arena.synergy.${s}，一律走 arenaSynergyI18nKey', () => {
-  // 原先这条还锁死了「恰好 3 处调用」与实参必须叫 s。U9 给候选行加了行内协同 chip 之后
-  // 调用点变成 5 处，计数当场失效——而它本来也拦不住任何真问题（改名实参即可绕过）。
-  // 留下真正有意义的那一半：不得再有手拼 key。r15 起只剩悬浮层这一处 TS 调用点（主窗 appArena.ts 与它的
-  // DOM 用例 rendererArena.test.ts 随 TS 主窗删除；hm-ui 竞技场页同口径在 pages/arena.rs 的 synergy_label）。
-  for (const rel of ['src/renderer/src/overlayConstructed/arena.ts']) {
-    const src = readSrc(rel);
-    assert.doesNotMatch(src, /arena\.synergy\.\$\{/, rel);
-    assert.match(src, /arenaSynergyI18nKey\(/, `${rel} 一处都没调，扫描不作数`);
-  }
-});
 
 /* ───────────────────────── P2-24：全屏悬浮层不渲染拿不到焦点的搜索框 ───────────── */
 
@@ -133,21 +115,13 @@ test('P2-24：生成池搜索框只在可聚焦的独立面板窗渲染', () => 
   assert.equal(genPoolSearchEnabled(undefined), false);
   assert.equal(genPoolSearchEnabled(''), false);
   for (const p of SOLO_PANEL_NAMES) assert.equal(genPoolSearchEnabled(p), true, p);
-
-  const overlay = readSrc('src/renderer/src/overlay.ts');
-  assert.match(overlay, /genPoolSearch: genPoolSearchEnabled\(soloPanel\)/);
-  assert.match(overlay, /grid\.closest\('\.pop-genpool'\)/);
-  assert.doesNotMatch(overlay, /querySelector\('\.pop-gen-search'\)/);
-
+  // r15-del-ovl-ts：接线一半（overlay.ts 按 soloPanel 传 genPoolSearch）随 TS 悬浮层删除 → hm-ui
+  // `crates/hm-ui/src/overlay/zoom.rs` gen_pool_search_only_in_solo_panels（ledger §4.3 renderShellFixes 131）。
   // cardPop 的「不渲染搜索框 + .pop-genpool 打标」由 rendererDom happy-dom 用例断言真 DOM。
 });
 
-test('记牌器启用点击固定，裁高时不裁收藏式画廊', () => {
-  // cardPop 的画廊结构、相关卡点击与 clickToPin 生命周期由 rendererDom happy-dom 用例覆盖。
-  const overlay = readSrc('src/renderer/src/overlay.ts');
-  assert.match(overlay, /clickToPin: true/);
-  assert.match(overlay, /:not\(\.gallery\)/);
-});
+// r15-del-ovl-ts：「记牌器启用点击固定，裁高时不裁收藏式画廊」只锁已删的 overlay.ts（clickToPin / :not(.gallery)）→ 随删；
+// 行为由 hm-ui `components/card_zoom.rs` gallery_and_paging_match_ts 与 D2 承接（ledger §4.3 renderShellFixes 145）。
 
 /* ───────────────────────── P2-25 / P2-26 / P2-27：主窗样式三条 ───────────────────── */
 
@@ -380,14 +354,9 @@ test('P2-30：舞台有拖动手柄、被穿透白名单放行，CSS 不再写 m
   assert.ok(!rule.includes('transform:'), '.arena-draft-stage 仍靠 transform 居中');
   assert.ok(rule.includes('pointer-events: none;'), '舞台必须继续穿透游戏点击');
   assert.match(css, /\.arena-draft-stage \.arena-draft-handle \{[^}]*pointer-events: auto;/);
-
-  const html = readSrc('src/renderer/overlay.html');
-  assert.match(html, /id="arena-draft-handle"/);
-  const overlay = readSrc('src/renderer/src/overlay.ts');
-  assert.match(overlay, /bindDrag\(arenaDraftStage, 'overlayPosArena', arenaHandle\)/);
-  const arena = readSrc('src/renderer/src/overlayConstructed/arena.ts');
-  assert.match(arena, /arenaDraftStageRect\(innerWidth, innerHeight\)/);
-  assert.match(arena, /arenaDraftStagePos\(saved, rect, innerWidth, innerHeight\)/);
+  // r15-del-ovl-ts：拖柄节点（overlay.html）与 bindDrag / arenaDraftStageRect 接线（overlay.ts、overlayConstructed/arena.ts）
+  // 随 TS 悬浮层删除 → hm-ui `overlay/arena/stage.rs`、`overlay/drag.rs`（xtask locks::shell_fixes::
+  // p2_30_arena_stage_handle_and_whitelist 改锚；ledger §4.3 renderShellFixes 375 / §8）。
 
   // 手柄必须在穿透白名单里，否则鼠标压根点不到它
   assert.ok(OVERLAY_IGNORE_CLOSEST_SEL.includes('.arena-draft-handle'));
@@ -404,17 +373,9 @@ test('留牌舞台：叠在展示牌上方、可拖、进入回合后由 duringM
   assert.ok(rule.includes('pointer-events: none;'), '舞台必须继续穿透游戏点击');
   assert.match(css, /\.mulligan-stage \.mulligan-handle \{[^}]*pointer-events: auto;/);
   assert.match(css, /\.mulligan-options \{[^}]*top: 16vh;/);
-
-  const html = readSrc('src/renderer/overlay.html');
-  assert.match(html, /id="mulligan-handle"/);
-  assert.match(html, /id="mulligan-options"/);
-  const overlay = readSrc('src/renderer/src/overlay.ts');
-  assert.match(overlay, /bindDrag\(mulliganStage, 'overlayPosMulligan', mullHandle\)/);
-  const mull = readSrc('src/renderer/src/overlayConstructed/mulligan.ts');
-  assert.match(mull, /arenaDraftStageRect\(innerWidth, innerHeight\)/);
-  assert.match(mull, /arenaDraftStagePos\(saved, rect, innerWidth, innerHeight\)/);
-  assert.match(mull, /mulliganSectionVisible\(/);
-  assert.match(mull, /duringMulligan/);
+  // r15-del-ovl-ts：拖柄 / 选项节点（overlay.html）与 bindDrag、舞台几何、duringMulligan 接线（overlay.ts、
+  // overlayConstructed/mulligan.ts）随 TS 悬浮层删除 → hm-ui `overlay/stage/mulligan.rs`、`drag.rs`，收起时机在宿主
+  // hm-core overlay_stage（xtask locks::shell_fixes::mulligan_stage_above_cards_and_draggable 改锚；ledger §4.3 renderShellFixes 397）。
 
   assert.ok(OVERLAY_IGNORE_CLOSEST_SEL.includes('.mulligan-handle'));
 });

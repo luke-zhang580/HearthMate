@@ -62,38 +62,23 @@ test('helpLevel 已彻底删除（留着会和模式开关重复调同一个复�
   const files = [...walk('src/shared'), ...walk('src/renderer/src')].filter(
     (f) => !f.endsWith('uiMode.test.ts'),
   );
-  // r15 起两棵树只剩悬浮层与共享层（74 个 .ts）
-  assert.ok(files.length > 60, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
+  // r15 起两棵树只剩两窗共用的共享层（约 45 个 .ts），守卫按实数降到 40（本用例随 r15-de-npm 删除）
+  assert.ok(files.length > 40, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
   // 遍历时不能用 read() 的体积守卫：两棵树里合法地存在只有几行的再导出桩，
-  // 套 200 字节门槛会无关地红。这里该守的是「文件数」（上面已断言 > 60），不是每个文件的大小。
+  // 套 200 字节门槛会无关地红。这里该守的是「文件数」（上面已断言 > 40），不是每个文件的大小。
   const hits = files.filter((f) => /helpLevel/i.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
   assert.deepEqual(hits, [], `仍引用 helpLevel：${hits.join(', ')}`);
-  for (const rel of ['locales/zh-CN.json', 'locales/en-US.json', 'src/renderer/overlay.html']) {
+  // r15：TS 悬浮层页已删，宿主页一侧改扫 hm-ui 悬浮层页
+  for (const rel of ['locales/zh-CN.json', 'locales/en-US.json', 'crates/hm-ui/overlay.html']) {
     assert.doesNotMatch(read(rel), /helpLevel/i, `${rel} 仍含 helpLevel`);
   }
 });
 
 /* ───────────────── 判定口径 ───────────────── */
 
-test('模式判定一律写 !== expert —— 缺 state 时必须安全地落到普通', () => {
-  const files = walk('src/renderer/src');
-  // 与 helpLevel 那条同理：遍历全量文件时守的是「文件数」，不是每个文件的大小
-  //（renderer 里合法地存在只有几行的再导出桩，套 read() 的 200 字节门槛会无关地红）
-  assert.ok(files.length > 30, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
-  let checked = 0;
-  const bad: string[] = [];
-  for (const rel of files) {
-    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-    for (const m of src.matchAll(/uiMode\s*(===|!==)\s*'(normal|expert)'/g)) {
-      checked++;
-      // 允许 `=== 'expert'`（判专家）与 `!== 'expert'`（判普通）；
-      // `=== 'normal'` 会在 uiMode 缺值时判成专家，等于把全套复杂界面塞给新用户
-      if (m[2] === 'normal') bad.push(`${rel}: ${m[0]}`);
-    }
-  }
-  assert.ok(checked >= 5, `只扫到 ${checked} 处 uiMode 判定，扫描不作数`);
-  assert.deepEqual(bad, [], `这些判定在缺值时会倒向专家：\n${bad.join('\n')}`);
-});
+// r15：「模式判定一律写 !== expert」扫的是 TS 渲染层（src/renderer/src）的 uiMode 判定点，TS 两窗删后扫描面只剩共享层、
+// 判定点为零，整条删除；hm-ui 侧口径在 hm_app::onboarding / hm-ui 设置页的 UiMode 枚举（不再有字符串比较）。
+
 
 /* ───────────────── 关键牌已彻底移除 ───────────────── */
 
@@ -101,7 +86,7 @@ test('关键牌（gameChangers）已彻底移除 —— 留半截比没有更糟
   const files = [...walk('src/shared'), ...walk('src/renderer/src')].filter(
     (f) => !f.endsWith('uiMode.test.ts'),
   );
-  assert.ok(files.length > 60, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
+  assert.ok(files.length > 40, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
   const hits = files.filter((f) =>
     /gameChanger/i.test(fs.readFileSync(path.join(ROOT, f), 'utf8')),
   );
@@ -109,7 +94,8 @@ test('关键牌（gameChangers）已彻底移除 —— 留半截比没有更糟
   for (const rel of [
     'locales/zh-CN.json',
     'locales/en-US.json',
-    'src/renderer/overlay.html',
+    // r15：TS 悬浮层页已删，宿主页一侧改扫 hm-ui 悬浮层页（DOM 由 hm-ui 声明式渲染，另由 port_settings.rs:110 扫源码）
+    'crates/hm-ui/overlay.html',
     'src/renderer/styles/overlay.css',
   ])
     assert.doesNotMatch(read(rel), /gameChanger|gc-strip|gc-card/i, `${rel} 仍有关键牌残留`);
@@ -127,7 +113,7 @@ test('抽牌概率只回来「每行下一抽 %」这一处，整块记牌器区
   const files = [...walk('src/shared'), ...walk('src/renderer/src')].filter(
     (f) => !f.endsWith('uiMode.test.ts'),
   );
-  assert.ok(files.length > 60, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
+  assert.ok(files.length > 40, `只收集到 ${files.length} 个 TS 文件，扫描不作数`);
   const banned = /drawStats|drawBucket|COST_BUCKETS|manaCurveMini/;
   const hits = files.filter((f) => banned.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
   assert.deepEqual(hits, [], `仍引用已删的记牌器区块 / 费用段：${hits.join(', ')}`);
@@ -143,18 +129,8 @@ test('抽牌概率只回来「每行下一抽 %」这一处，整块记牌器区
 
 /* ───────────────── 战场宿主节点 ───────────────── */
 
-test('战场部件的宿主节点都在，且初始 hidden（TS 侧一律「缺节点就跳过」）', () => {
-  const html = read('src/renderer/overlay.html');
-  for (const id of ['secret-cands']) {
-    const re = new RegExp(`id="${id}"[^>]*class="[^"]*hidden`);
-    assert.match(html, re, `overlay.html 缺 #${id}，或它没带 hidden`);
-  }
-  // 这个节点不该带 data-i18n：内容全由 TS 渲染，applyI18n 会把子节点抹掉
-  for (const id of ['secret-cands']) {
-    const tag = html.slice(html.indexOf(`id="${id}"`) - 200, html.indexOf(`id="${id}"`) + 200);
-    assert.doesNotMatch(tag, new RegExp(`id="${id}"[^>]*data-i18n`), `#${id} 不该带 data-i18n`);
-  }
-});
+// r15-del-ovl-ts：「战场部件的宿主节点都在，且初始 hidden…」锁的是已删的 TS 悬浮层页 overlay.html → 随删；hm-ui 声明式
+// 渲染，节点有无归 D2 对拍（docs/rust/ts-test-ledger.md §4.3 uiMode 146）。
 
 test('战场部件不吃鼠标 —— 否则会吞掉屏幕中央的游戏点击', () => {
   const css = read('src/renderer/styles/overlay.css');
@@ -172,52 +148,22 @@ test('战场部件不吃鼠标 —— 否则会吞掉屏幕中央的游戏点击
 
 /* ───────────────── 战场部件的闸门与节流（D1 / D2 / D6） ───────────────── */
 
-test('贴屏浮窗闸门：inGame + showSecrets，且不得再套外层指纹', () => {
-  const ov = read('src/renderer/src/overlay.ts');
-  const at = ov.indexOf('const boardBase =');
-  assert.ok(at > 0, 'overlay.ts 缺 boardBase 闸门');
-  const gate = ov.slice(at, at + 400);
-  // handMarksShouldShow 同口径：少了 inGame，对局结束后这两块会继续糊在游戏画面上
-  assert.match(gate, /state\.game\.inGame/, 'boardBase 缺 inGame');
-  assert.match(gate, /!soloPanel/, 'boardBase 缺 soloPanel');
-  assert.match(gate, /!drafting/, 'boardBase 缺 drafting');
-  assert.match(gate, /overlayEnabled/, 'boardBase 缺 overlayEnabled');
-  // 简洁档（show* 全关）必须真的关掉它
-  assert.match(gate, /boardBase && !!s\.showSecrets/, '奥秘候选浮窗未吃 showSecrets');
-
-  // 外层指纹漏字段会把内容冻住（D1 的教训）：节流单点收在 overlayBoard 内部那份上。
-  const fnAt = ov.indexOf('function renderOverlayBoard(');
-  assert.ok(fnAt > 0, '找不到 renderOverlayBoard');
-  const body = ov.slice(fnAt, ov.indexOf('\n}', fnAt));
-  assert.doesNotMatch(body, /contentFp|lastBoardFp/, 'renderOverlayBoard 不得自带指纹早退（D1）');
-});
+// r15-del-ovl-ts：「贴屏浮窗闸门：inGame + showSecrets，且不得再套外层指纹」锁的是已删的 overlay.ts → 宿主
+// `crates/hm-core/src/opp_panel.rs` live_secrets_title_count_and_float_gate（float_ready；ledger §4.3 uiMode 175）。
 
 /* ───────────────── 「显示内容」只有两档（D14） ───────────────── */
 
-test('墓地：悬浮层两块面板的墓地走 gravePanelVisible（普通模式 / 简洁档的口径在宿主）', () => {
-  // 「墓地不进 NORMAL_MODULE_OFF、简洁档也打开」那一半原锁 shared/uiMode + appSettings.DETAIL_ON（r15 随 TS 主窗
-  // 删除），口径在宿主：hm_app::onboarding::tests::ui_mode_show_patch_matches_ts（showGrave 开）、
-  // ui_schema_tests::detail_levels_port_ir_e_17（简洁档含墓地 / 战棋面板 / 对手手牌标记）
-  const deck = read('src/renderer/src/overlayConstructed/deck.ts');
-  const opp = read('src/renderer/src/overlayConstructed/opp.ts');
-  assert.match(deck, /gravePanelVisible/, '卡组面板墓地须走 gravePanelVisible，不得只认 showGrave');
-  assert.match(opp, /gravePanelVisible/, '对手面板墓地须走 gravePanelVisible');
-  assert.doesNotMatch(
-    deck.slice(deck.indexOf('function buildDeckBody')),
-    /if\s*\(\s*!normal[\s\S]{0,200}showGrave/,
-    '卡组面板不得用 !normal 包墓地',
-  );
-});
+// r15：「墓地不进普通模式关掉的模块清单 / 悬浮层两块面板的墓地走 gravePanelVisible」两半各随 TS 主窗（shared/uiMode、
+// appSettings）与 TS 悬浮层（overlayConstructed/{deck,opp}）删除，整条删除；口径在宿主 hm_app::onboarding::tests::
+// ui_mode_show_patch_matches_ts 与 ui_schema_tests::detail_levels_port_ir_e_17。
+
 
 /* ───────────────── 已排除候选复用现成类名（D9） ───────────────── */
 
-test('奥秘候选的「已排除」走 buildCardRow 的 excluded，不另造同义类名', () => {
-  // IR-F-21：浮窗与专家面板的候选行收成一份（overlayConstructed/secretRows.ts）
-  const rows = read('src/renderer/src/overlayConstructed/secretRows.ts');
-  assert.match(rows, /excluded: !c\.possible/, '候选行没用 buildCardRow 的 excluded');
-  const board = read('src/renderer/src/overlayBoard.ts');
-  for (const src of [rows, board])
-    assert.doesNotMatch(src, /classList\.add\('out'\)/, '仍在造平行类名 .out');
+// r15-del-ovl-ts：原用例「奥秘候选的『已排除』走 buildCardRow 的 excluded…」的渲染一半锁的是已删的
+// overlayConstructed/secretRows.ts、overlayBoard.ts → hm-ui `overlay/hud/mod.rs` row_class_order_matches_ts_class_list_adds
+// （ledger §4.3 uiMode 214）；这里只留样式表一半。
+test('奥秘候选的「已排除」不另造同义类名（样式表一侧不留 .row.out）', () => {
   assert.doesNotMatch(read('src/renderer/styles/overlay.css'), /\.secret-cands \.row\.out/);
 });
 
@@ -247,31 +193,15 @@ test('对手手牌标记层两档都出 —— 设置键在宿主登记、悬浮
   const geom = read('src/shared/overlay/geometry.ts');
   assert.match(geom, /export function handMarkersStageRect\(/, '缺舞台几何纯函数');
   assert.match(geom, /export function handArcOffsetVh\(/, '缺 Firestone 扇形落位表');
-  const overlayHtml = read('src/renderer/overlay.html');
-  assert.match(overlayHtml, /id="opp-hand-markers"/, 'overlay.html 缺标记层宿主');
-  assert.match(overlayHtml, /id="opp-hand-markers-handle"/, '缺校准拖柄（本机唯一校准手段）');
-  // 宿主不得挂 .panel：Tauri 侧按矩形做命中测试，会把整条透明带变成点击黑洞
-  const host = /<div id="opp-hand-markers"[^>]*>/.exec(overlayHtml);
-  assert.ok(host, '找不到标记层宿主开标签');
-  assert.doesNotMatch(host[0], /class="[^"]*\bpanel\b/, '标记层宿主不得挂 .panel');
+  // r15-del-ovl-ts：「标记层宿主 / 校准拖柄在位、宿主不挂 .panel」锁的是已删的 TS 悬浮层页 overlay.html →
+  // hm-ui `overlay/stage/hand_markers.rs` 的用例（拖柄与几何）；登记面另有 port_settings_schema.rs:129（ledger §4.3 uiMode 226）。
 });
 
 test('回合单位单源 —— TURN tag 与 NUM_TURNS_IN_HAND 都要过 gameRound', () => {
   // gameRound 随 shared/overlay 拆分落到 overlay/panel.ts（overlay.ts 现在只是再导出桶）
   const shared = read('src/shared/overlay/panel.ts');
   assert.match(shared, /export function gameRound\(turn: number\): number/, '缺 gameRound');
-  // 真机报过「回合 5 / 在手 10 回合」：同屏两套单位，就是漏了这一步换算
-  const deck = read('src/renderer/src/overlayConstructed/deck.ts');
-  assert.match(
-    deck,
-    /fmt\('overlay\.turn', \{ n: gameRound\(game\.turn\) \}\)/,
-    '回合行未过 gameRound',
-  );
-  // 我方手牌区已去掉，NUM_TURNS_IN_HAND 不再上屏；回合行仍必须走 gameRound。
-  // 除 2 上取整只许有这一处实现
-  for (const rel of [
-    'src/renderer/src/overlayConstructed/deck.ts',
-    'src/renderer/src/overlayHud.ts',
-  ])
-    assert.doesNotMatch(read(rel), /Math\.ceil\([^)]*turn[^)]*\/ 2\)/i, `${rel} 自己又除了一次 2`);
+  // r15-del-ovl-ts：「回合行过 gameRound、除 2 上取整只此一处」锁的是已删的 overlayConstructed/deck.ts、overlayHud.ts →
+  // 宿主 opp_panel.rs opp_hand_turn_label_folds_half_turns、deck_panel.rs turn_no_only_in_game_without_result、
+  // overlay_stage.rs marker_round_matches_the_chip_turn（ledger §4.3 uiMode 259）。
 });

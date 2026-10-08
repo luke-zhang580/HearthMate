@@ -66,22 +66,12 @@ test('IR-G1c-05：race.* 覆盖卡库里可收集卡用到的全部种族（含�
 
 /* ───────────────────────── IR-E-04 ───────────────────────── */
 
-test('IR-E-04：设置页计数器五小节的分类表与悬浮层 COUNTER_SPECS 的 tone 逐项一致', () => {
-  const hud = read('src/renderer/src/overlayHud.ts');
-  const start = hud.indexOf('const COUNTER_SPECS');
-  assert.ok(start > 0, '找不到 COUNTER_SPECS');
-  const body = hud.slice(start);
-  const re =
-    /\{\s*id:\s*'(\w+)',[\s\S]*?tone:\s*'(\w+)'|(?:cardCounter|synergyCounter)\(\s*'(\w+)',\s*'(\w+)'/g;
-  const fromHud = new Map<string, string>();
-  for (const m of body.matchAll(re)) {
-    const id = m[1] ?? m[3]!;
-    const tone = m[2] ?? m[4]!;
-    if (!fromHud.has(id)) fromHud.set(id, tone === 'game' ? 'match' : tone);
-  }
-  assert.equal(fromHud.size, SPECIAL_COUNTER_IDS.length, `悬浮层表只解析出 ${fromHud.size} 项`);
+// r15-del-ovl-ts：原名「IR-E-04：设置页计数器五小节的分类表与悬浮层 COUNTER_SPECS 的 tone 逐项一致」。悬浮层一侧
+// （解析已删的 overlayHud.ts 的 COUNTER_SPECS）→ `crates/hm-core/src/counters.rs` counter_tone_matches_special_counter_tone、
+// badge_tables_are_the_settings_tables（r13-host-p3 ⑥ 收成单源；ledger §4.3 rendererR5Units 69）。这里只留设置页一侧。
+test('IR-E-04：设置页计数器五小节每节都有计数器，且在 index.html 里都有宿主', () => {
   for (const id of SPECIAL_COUNTER_IDS)
-    assert.equal(SPECIAL_COUNTER_TONE[id], fromHud.get(id), `${id} 的小节与悬浮层 tone 不一致`);
+    assert.ok(COUNTER_TONES.includes(SPECIAL_COUNTER_TONE[id]), `${id} 没归进五个小节`);
   for (const tone of COUNTER_TONES)
     assert.ok(
       SPECIAL_COUNTER_IDS.some((id) => SPECIAL_COUNTER_TONE[id] === tone),

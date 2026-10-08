@@ -24,10 +24,10 @@ import * as path from 'node:path';
 const ROOT = path.resolve(__dirname, '../..');
 const read = (rel: string): string =>
   fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
-/** 仍是 TS 的宿主 HTML（r15 起只剩悬浮层 / 独立面板窗这一份）。 */
-const HOSTS = ['src/renderer/overlay.html'] as const;
-
-import { BG_TRIBE_RACES } from '../shared/bgTribes';
+// r15-prep-stack：TS 主窗页（r15-rebase-main）与 TS 悬浮层页（r15-del-ovl-ts）都已删除，仓库里不再有 TS 宿主 HTML。
+// 只扫宿主 HTML 的几条（data-i18n 无子元素、data-i18n* 键在位、#i-* 引用与内联 sprite、第 2 档宿主节点、EN-17 CSP）
+// 随之整条删除：hm-ui 两页的同类扫描在 xtask locks::dom_i18n（host_use_refs_resolve_and_sprite_comes_from_icons_svg、
+// en_17_host_csp_has_no_file_scheme 等）；「渲染层 TS 里写死的 #i-*」的扫描面（TS 渲染层）也已不在，同删。
 
 const locale = (lang: string): Record<string, string> =>
   JSON.parse(read(`locales/${lang}.json`)) as Record<string, string>;
@@ -59,66 +59,6 @@ const locale = (lang: string): Record<string, string> =>
 // 各 1841 键、键集合相同。其中 r7-infra 删 26、r7-ui-b 保留的 5 个零引用旧键在集成时删掉（D-15 锁
 // 「未引用 0」）、r7-ui-a 重新引用的 onboard.hint.hsPath / onboard.hint.cards 保留。
 export const EXPECTED_I18N_KEYS = 1841;
-
-/* ───────────────────────── 1. data-i18n 节点无子元素 ───────────────────────── */
-
-/**
- * 抓出每个 `[data-i18n]` 开标签到其闭合标签之间的内容。
- * 用栈式扫描而不是正则配对：`<span data-i18n=…><svg>…</svg></span>` 这种嵌套正则抓不准。
- */
-function i18nNodeContents(html: string): { key: string; tag: string; inner: string }[] {
-  const out: { key: string; tag: string; inner: string }[] = [];
-  const openRe = /<([a-z][\w-]*)\b([^>]*\bdata-i18n="([^"]+)"[^>]*)>/g;
-  const VOID = new Set(['input', 'img', 'br', 'hr', 'meta', 'link', 'source', 'use', 'path']);
-  for (const m of html.matchAll(openRe)) {
-    const tag = m[1]!;
-    const key = m[3]!;
-    if (VOID.has(tag) || m[0].endsWith('/>')) {
-      out.push({ key, tag, inner: '' });
-      continue;
-    }
-    // 从开标签之后起，按同名标签计数找到配对的闭合标签
-    let depth = 1;
-    let i = m.index! + m[0].length;
-    const start = i;
-    const scan = new RegExp(`</?${tag}\\b`, 'g');
-    scan.lastIndex = i;
-    let hit: RegExpExecArray | null;
-    while ((hit = scan.exec(html))) {
-      depth += hit[0].startsWith('</') ? -1 : 1;
-      if (depth === 0) {
-        i = hit.index;
-        break;
-      }
-    }
-    out.push({ key, tag, inner: html.slice(start, i) });
-  }
-  return out;
-}
-
-/**
- * 唯一豁免：`.skel` 占位条。§9.1 S15 要求状态页 `.k` **不写默认中文**（否则英文用户
- * 先闪一下中文再被 applyI18n 覆盖），改放 48×12 灰条；这条灰条**本来就该**被
- * `textContent` 抹掉，属设计如此，不是「图标被吃掉」那类事故。
- * （这些占位条都在已删的 TS 主窗状态页里；r15 起 overlay.html 没有占位条，豁免保留给以后的同类节点。）
- */
-const SKEL_ONLY = /^\s*<span class="skel"[^>]*><\/span>\s*$/;
-
-test('[data-i18n] 节点内不得有子元素（applyI18n 写 textContent 会抹掉它们）', () => {
-  let total = 0;
-  for (const rel of HOSTS) {
-    const nodes = i18nNodeContents(read(rel));
-    total += nodes.length;
-    const bad = nodes
-      .filter((n) => /<[a-z]/i.test(n.inner))
-      .filter((n) => !SKEL_ONLY.test(n.inner))
-      .map((n) => `${rel} data-i18n="${n.key}" 内含子元素：${n.inner.trim().slice(0, 60)}`);
-    assert.deepEqual(bad, [], bad.join('\n'));
-  }
-  // 零匹配守卫：r15 起只扫 overlay.html（静态 data-i18n 3 个，其余文案由悬浮层 TS 现场写），一个都
-  // 扫不到说明扫描本身坏了
-  assert.ok(total >= 3, `只扫到 ${total} 个 [data-i18n] 节点，扫描不作数`);
-});
 
 /* ───────────────────────── 2. i18n 键集合 ───────────────────────── */
 
@@ -155,16 +95,8 @@ test('zh-CN 与 en-US 键集合完全一致，且总数不低于合并后回填�
   }
 });
 
-test('战棋种族白名单每一族都有 race.* 文案键（缺键时随从池 chip 走 tEnum 回退）', () => {
-  assert.ok(BG_TRIBE_RACES.length > 0, '扫描面非空');
-  for (const lang of ['zh-CN', 'en-US']) {
-    const dict = locale(lang);
-    const missing = BG_TRIBE_RACES.filter((r) => !(`race.${r}` in dict));
-    assert.deepEqual(missing, [], `${lang} 缺 race.* 键`);
-  }
-  assert.equal(locale('zh-CN')['race.ABERRATION'], '畸变');
-  assert.equal(locale('en-US')['race.ABERRATION'], 'Aberration');
-});
+// r15-del-ovl-ts：「战棋种族白名单每一族都有 race.* 文案键…」读的是已删的 src/shared/bgTribes.ts（悬浮层专用）→
+// xtask locks::dom_i18n::every_bg_tribe_has_race_copy（白名单以 Rust BG_TRIBE_RACES 为真源；ledger §4.4 domI18n 158 / §8）。
 
 test('破坏性动作只确认一遍：清除战绩没有原生对话框的文案键', () => {
   // 「清除全部战绩」原先确认两遍——渲染层 modal 一遍、主进程 dialog.showMessageBox 一遍，
@@ -251,23 +183,6 @@ test('UI 升级新增的文案分组都在（每组抽查，防整组漏收）',
   }
 });
 
-test('data-i18n* 引用的键在两份 locale 里都存在（含 -aria / -tip）', () => {
-  const zh = locale('zh-CN');
-  const en = locale('en-US');
-  let seen = 0;
-  for (const rel of HOSTS) {
-    const html = read(rel);
-    for (const m of html.matchAll(/\bdata-i18n(?:-placeholder|-aria|-tip)?="([^"]+)"/g)) {
-      const key = m[1]!;
-      seen += 1;
-      assert.ok(zh[key], `${rel} 引用了 zh-CN 里没有的键 ${key}`);
-      assert.ok(en[key], `${rel} 引用了 en-US 里没有的键 ${key}`);
-    }
-  }
-  // r15 起只扫 overlay.html：含 -aria / -tip / -placeholder 共 28 处
-  assert.ok(seen >= 20, `只扫到 ${seen} 处 data-i18n* 引用，扫描不作数`);
-});
-
 test('页头与侧栏同名（§10 末段：nav 与 *.title 值统一）', () => {
   for (const lang of ['zh-CN', 'en-US']) {
     const d = locale(lang);
@@ -284,10 +199,6 @@ test('页头与侧栏同名（§10 末段：nav 与 *.title 值统一）', () =>
 });
 
 /* ───────────────────────── 3. 图标 sprite ───────────────────────── */
-
-function symbolIds(svg: string): Set<string> {
-  return new Set([...svg.matchAll(/<symbol\s+id="(i-[a-z0-9-]+)"/g)].map((m) => m[1]!));
-}
 
 test('icons.svg：symbol id 唯一，且覆盖规范 §2.4 的 68 枚清单', () => {
   const svg = read('src/renderer/icons.svg');
@@ -357,128 +268,3 @@ test('icons.svg：symbol id 唯一，且覆盖规范 §2.4 的 68 枚清单', ()
     assert.ok(new Set(ids).has(id), `icons.svg 缺 §2.4 清单里的 ${id}`);
 });
 
-test('宿主 HTML 引用的每个 #i-* 都能解析到 symbol；sprite 与 icons.svg 同步', () => {
-  const ids = symbolIds(read('src/renderer/icons.svg'));
-  let refs = 0;
-  for (const rel of HOSTS) {
-    const html = read(rel);
-    // 内联 sprite 与源文件一致（去空白比较，prettier 会重排这段）
-    const start = html.indexOf('<!-- icons:start');
-    const end = html.indexOf('<!-- icons:end -->');
-    assert.ok(start > 0 && end > start, `${rel} 缺 icons:start / icons:end 标记`);
-    const inlined = symbolIds(html.slice(start, end));
-    assert.deepEqual(
-      [...inlined].sort(),
-      [...ids].sort(),
-      `${rel} 内联的 sprite 与 icons.svg 不同步，请跑 node scripts/sync-icons.mjs`,
-    );
-
-    // 标记之外的正文里的每个 <use href="#i-*"> 都必须能解析
-    const bodyOnly = html.slice(0, start) + html.slice(end);
-    const used = [...bodyOnly.matchAll(/<use\s+href="#(i-[a-z0-9-]+)"/g)].map((m) => m[1]!);
-    refs += used.length;
-    const missing = [...new Set(used)].filter((id) => !ids.has(id));
-    assert.deepEqual(missing, [], `${rel} 引用了不存在的图标：${missing.join(', ')}`);
-  }
-  // r15 起只扫 overlay.html：sprite 之外 26 处 <use href="#i-*">
-  assert.ok(refs > 20, `宿主 HTML 一共只引用了 ${refs} 处图标，扫描不作数`);
-});
-
-/**
- * 只在**代码里的字符串字面量**中找 `#i-*`：注释里的 `<use href="#i-x"/>` 是写法示例，
- * 不是真引用，连它一起扫会让这条锁变成「注释拼写检查」。逐字符走一遍，
- * 跟踪「在不在字符串 / 注释里」，把注释整段抹成空格（保留长度与换行，报错行号不漂）。
- */
-function stripComments(src: string): string {
-  const out = src.split('');
-  let i = 0;
-  let quote: string | null = null;
-  while (i < src.length) {
-    const c = src[i]!;
-    const next = src[i + 1];
-    if (quote) {
-      if (c === '\\') i += 2;
-      else {
-        if (c === quote) quote = null;
-        i++;
-      }
-      continue;
-    }
-    if (c === "'" || c === '"' || c === '`') {
-      quote = c;
-      i++;
-      continue;
-    }
-    if (c === '/' && next === '/') {
-      while (i < src.length && src[i] !== '\n') out[i++] = ' ';
-      continue;
-    }
-    if (c === '/' && next === '*') {
-      const end = src.indexOf('*/', i + 2);
-      const stop = end < 0 ? src.length : end + 2;
-      for (; i < stop; i++) if (src[i] !== '\n') out[i] = ' ';
-      continue;
-    }
-    i++;
-  }
-  return out.join('');
-}
-
-test('渲染层 TS 里写死的 #i-* 也都存在（<use href> 与 setAttribute 两种写法）', () => {
-  const ids = symbolIds(read('src/renderer/icons.svg'));
-  const dir = path.join(ROOT, 'src/renderer/src');
-  const files: string[] = [];
-  const walk = (d: string): void => {
-    for (const name of fs.readdirSync(d)) {
-      const full = path.join(d, name);
-      if (fs.statSync(full).isDirectory()) walk(full);
-      else if (full.endsWith('.ts')) files.push(full);
-    }
-  };
-  walk(dir);
-  assert.ok(files.length > 20, `只收集到 ${files.length} 个渲染层 TS 文件，扫描不作数`);
-  const missing: string[] = [];
-  let scanned = 0;
-  for (const file of files) {
-    const src = stripComments(fs.readFileSync(file, 'utf8'));
-    // 两种写法：`<use href="#i-ok-f">` 的 '#i-*'，以及传给图标助手的裸 id 'i-ok-f'
-    for (const m of src.matchAll(/['"`]#?(i-[a-z0-9-]+)['"`]/g)) {
-      scanned++;
-      if (!ids.has(m[1]!)) missing.push(`${path.relative(ROOT, file)}: #${m[1]}`);
-    }
-  }
-  // 零匹配守卫：注释剥离写坏了会把整份源码吃掉，扫描随之静默全绿
-  assert.ok(scanned > 20, `TS 里只扫到 ${scanned} 处 i-* 图标字面量，扫描不作数`);
-  assert.deepEqual(missing, [], `TS 引用了不存在的图标：\n${missing.join('\n')}`);
-});
-
-/* ───────────────────────── 4. 第 2 档新节点存在 ───────────────────────── */
-
-test('第 2 档新增的悬浮层宿主节点都在（TS 侧全部按「缺节点就跳过」降级，少一个就是静默失效；主窗节点 r15 起归 hm-ui）', () => {
-  const overlay = read('src/renderer/overlay.html');
-  for (const cls of [
-    'panel-title-row',
-    'panel-sub-row',
-    'panel-tools',
-    'tools-pop',
-    'alert-line',
-    'waiting-card',
-    'counter-more',
-    'resize-grip',
-    'klass-dot',
-  ])
-    assert.ok(overlay.includes(cls), `overlay.html 缺 .${cls}`);
-});
-
-test('EN-17：宿主 HTML 的 CSP 不再放行 file:（Tauri 下皮肤底图经 convertFileSrc 走 asset 协议）', () => {
-  for (const rel of HOSTS) {
-    const html = read(rel);
-    const csp = /content="([^"]*img-src[^"]*)"/.exec(html)?.[1];
-    assert.ok(csp, `${rel} 缺 CSP meta`);
-    const imgSrc = /img-src([^;]*)/.exec(csp)?.[1] ?? '';
-    assert.ok(imgSrc.includes('data:'), `${rel} 的 img-src 丢了 data:`);
-    // file:// 在 Tauri 页面源（tauri: / http://tauri.localhost）下本就被 webview 按跨源拦截，
-    // 留着只是多开一个口子；asset: 来源由 stage-tauri-frontend 的 TAURI_CSP_ADDITIONS 追加
-    assert.doesNotMatch(csp, /(^|[\s;])file:/, `${rel} 的 CSP 不该再放行 file:`);
-  }
-});

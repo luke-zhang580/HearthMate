@@ -10,8 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { HTMLElement } from 'happy-dom';
-import { hostBodyHtml, importRenderer, withDom } from './fixtures/dom';
+import { importRenderer, withDom } from './fixtures/dom';
 
 const ROOT = path.resolve(__dirname, '../..');
 const load = (lang: string): Record<string, string> =>
@@ -59,57 +58,14 @@ test('每个 .one 变体都有基键，且两种语言成对（复数变体不�
   }
 });
 
-test('悬浮层：工具条按钮与三枚拖柄的 aria-label 全部来自 locale，切语言跟着变', async () => {
-  await withDom(hostBodyHtml('overlay'), async ({ document: doc }) => {
-    const ctx = await importRenderer<ContextModule>('shared/context.js');
-    const { applyI18nAttrs } = await importRenderer<I18nModule>('shared/i18n.js');
-    let st = { lang: 'zh-CN', i18n: ZH };
-    ctx.initSharedState(() => st);
-    const labelled = [...doc.querySelectorAll('[data-i18n-aria]')] as unknown as HTMLElement[];
-    assert.ok(labelled.length >= 16, `只扫到 ${labelled.length} 个 data-i18n-aria，扫描不作数`);
-    // HTML 里不再有写死的 aria-label（运行期由 TS 写的除外，那不在 HTML 源里）
-    assert.equal(
-      doc.querySelectorAll('[aria-label]').length,
-      0,
-      'overlay.html 仍有写死的 aria-label',
-    );
+// r15-del-ovl-ts：「悬浮层：工具条按钮与三枚拖柄的 aria-label 全部来自 locale…」读的是已删的 TS 悬浮层页 overlay.html →
+// hm-ui `overlay/tools.rs` tool_buttons_match_overlay_html、`stage/hand_markers.rs` handle_label_follows_window_tracking；
+// 键存在由 hm-ui source_gate_tests.rs 管（docs/rust/ts-test-ledger.md §4.3 rendererI18nResidue 62）。
 
-    applyI18nAttrs(doc);
-    const zhLabels = labelled.map((el) => el.getAttribute('aria-label'));
-    for (const [i, el] of labelled.entries()) {
-      const key = el.dataset.i18nAria!;
-      assert.ok(key in ZH && key in EN, `${key} 不在 locale 里`);
-      assert.equal(zhLabels[i], ZH[key]);
-    }
-    st = { lang: 'en-US', i18n: EN };
-    applyI18nAttrs(doc);
-    const enLabels = labelled.map((el) => el.getAttribute('aria-label'));
-    assert.notDeepEqual(enLabels, zhLabels, '切到英文后读屏名没变');
-    assert.equal(
-      doc.getElementById('deck-tool-lock')!.getAttribute('aria-label'),
-      EN['tools.lock'],
-    );
-  });
-});
-
-test('副标题 chip：图标走 <svg><use>，不再拿 ⚔ 之类字符当图标；locale 里也不留字符图标', async () => {
-  await withDom('<div id="sub"></div>', async ({ byId }) => {
-    const ui = await importRenderer<{
-      renderSubChips(
-        host: HTMLElement,
-        chips: { text: string; prio: number; icon?: string }[],
-      ): void;
-    }>('overlayConstructed/ui.js');
-    const host = byId('sub');
-    ui.renderSubChips(host, [
-      { text: '法师', prio: 1 },
-      { text: '3W-2L', prio: 3, icon: 'i-sword' },
-    ]);
-    const chips = [...host.querySelectorAll('.sub-chip')] as unknown as HTMLElement[];
-    assert.equal(chips.length, 2);
-    assert.equal(chips[1]!.querySelector('use')?.getAttribute('href'), '#i-sword');
-    assert.equal(chips[1]!.textContent, '3W-2L');
-  });
+// r15-del-ovl-ts：原用例前半段「副标题 chip 图标走 <svg><use>」驱动的是已删的 overlayConstructed/ui.ts →
+// hm-ui `overlay/deck/header.rs` sub_chips_follow_deck_ts_order；这里只留 locale 一半（另见 xtask
+// locks::copy::locales_carry_no_glyph_icons，docs/rust/ts-test-ledger.md §4.3 rendererI18nResidue 95）。
+test('副标题 chip：locale 里不留 ⚔ 之类字符图标，英文历史交手短版放得进 chip', () => {
   for (const [lang, dict] of [
     ['zh-CN', ZH],
     ['en-US', EN],
@@ -159,78 +115,9 @@ test('D1-10：英文「{计数} 名词s」都有 .one 变体，调用点一律 f
   }
   assert.deepEqual(need, [], '这些键英文 n = 1 时读作「1 games」：');
 
-  // 调用点：有 .one 变体的键不得再用 fmt / fmtOr 直接格式化
-  const srcFiles: string[] = [];
-  const walk = (dir: string): void => {
-    for (const f of fs.readdirSync(dir)) {
-      const p = path.join(dir, f);
-      if (fs.statSync(p).isDirectory()) walk(p);
-      else if (p.endsWith('.ts') && !p.endsWith('.d.ts')) srcFiles.push(p);
-    }
-  };
-  walk(path.join(ROOT, 'src/renderer/src'));
-  // r15 起只剩悬浮层与共享渲染模块（38 个 .ts）
-  assert.ok(srcFiles.length > 30, `只扫到 ${srcFiles.length} 个源文件`);
-  const pluralKeys = Object.keys(EN)
-    .filter((k) => k.endsWith('.one'))
-    .map((k) => k.slice(0, -'.one'.length));
-  const misuse: string[] = [];
-  for (const file of srcFiles) {
-    const text = fs.readFileSync(file, 'utf8');
-    for (const key of pluralKeys) {
-      const esc = key.replace(/\./g, '\\.');
-      if (new RegExp(`\\b(?:fmt|fmtOr|i18n\\.fmt)\\(\\s*'${esc}'`).test(text))
-        misuse.push(`${path.relative(ROOT, file)}：${key}`);
-    }
-  }
-  assert.deepEqual(misuse, [], '有 .one 变体的键仍用 fmt 格式化：');
+  // r15：「调用点一律 fmtPlural」那一半扫的是 TS 渲染层（src/renderer/src），TS 两窗删后只剩十余个共享模块、扫描面不作数，
+  // 随之删除；hm-ui 调用点由 i18n-audit 的 RUST_PLURAL 识别与 hm-ui source_gate_tests 管。
 });
 
-test('D1-10：渲染层界面字符串不写死全角标点（、；（）拼接进 locale 模板），日志 / 异常除外', async () => {
-  const ts = await import('typescript');
-  const files: string[] = [];
-  const walk = (dir: string): void => {
-    for (const f of fs.readdirSync(dir)) {
-      const p = path.join(dir, f);
-      if (fs.statSync(p).isDirectory()) walk(p);
-      else if (p.endsWith('.ts') && !p.endsWith('.d.ts')) files.push(p);
-    }
-  };
-  walk(path.join(ROOT, 'src/renderer/src'));
-  const hits: string[] = [];
-  let scanned = 0;
-  for (const file of files) {
-    const sf = ts.createSourceFile(
-      file,
-      fs.readFileSync(file, 'utf8'),
-      ts.ScriptTarget.Latest,
-      true,
-    );
-    const devOnly = (n: import('typescript').Node): boolean => {
-      for (let p = n.parent; p; p = p.parent) {
-        if (ts.isCallExpression(p) && /^console\./.test(p.expression.getText(sf))) return true;
-        if (ts.isNewExpression(p) && /Error$/.test(p.expression.getText(sf))) return true;
-      }
-      return false;
-    };
-    const visit = (n: import('typescript').Node): void => {
-      if (
-        ts.isStringLiteral(n) ||
-        ts.isNoSubstitutionTemplateLiteral(n) ||
-        ts.isTemplateHead(n) ||
-        ts.isTemplateMiddle(n) ||
-        ts.isTemplateTail(n)
-      ) {
-        scanned += 1;
-        if (/[、；（）]/.test(n.text) && !devOnly(n)) {
-          const { line } = sf.getLineAndCharacterOfPosition(n.getStart(sf));
-          hits.push(`${path.relative(ROOT, file)}:${line + 1} ${JSON.stringify(n.text)}`);
-        }
-      }
-      ts.forEachChild(n, visit);
-    };
-    visit(sf);
-  }
-  assert.ok(scanned > 2000, `只扫到 ${scanned} 个字符串字面量，扫描不作数`);
-  assert.deepEqual(hits, [], '英文界面会出现中文标点：');
-});
+// r15：「D1-10：渲染层界面字符串不写死全角标点」扫的是 TS 渲染层字符串字面量（守卫 > 2000），TS 两窗删后扫描面不作数，
+// 整条删除；hm-ui 的同类检查归 xtask locks（ledger §4.3 rendererI18nResidue）。

@@ -23,11 +23,5 @@ test('T-11 / O-03：shared/overlay 的 showPossibleCount 就是 cardMarkers 的�
   assert.equal(showPossibleCount(undefined, 0), false);
 });
 
-test('T-11：渲染层机制标记文案查 MARKER_I18N，不再手拼 `marker.${m}`（源码锁）', () => {
-  for (const rel of ['renderer/src/overlayConstructed/opp.ts']) {
-    const src = fs.readFileSync(path.join(SRC, rel), 'utf8');
-    assert.match(src, /from '\.\.\/\.\.\/\.\.\/shared\/cardMarkers\.js'/, rel);
-    assert.doesNotMatch(src, /`marker\.\$\{/, `${rel} 仍在手拼 marker.<机制>`);
-    assert.match(src, /MARKER_I18N\[m\]/, rel);
-  }
-});
+// r15-del-ovl-ts：「T-11：渲染层机制标记文案查 MARKER_I18N…（源码锁）」锁的是已删的 overlayConstructed/opp.ts → 随删；
+// hm-ui 按机制名拼 marker.<m>，键全集由 i18n-audit 的 marker. 动态族管（docs/rust/ts-test-ledger.md §4.3）。

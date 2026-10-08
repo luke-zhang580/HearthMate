@@ -164,26 +164,8 @@ export async function withDom<T>(
   }
 }
 
-/**
- * 仍是 TS 的宿主窗口 HTML。r15 起只有悬浮层 / 独立面板窗的 `overlay.html`：TS 主窗页 `index.html` 随 TS 主窗删除，
- * 主窗 DOM 由 hm-ui 现场产出（没有静态 body 可取），收窄类型让遗留的 `hostBodyHtml('index')` 在编译期就红。
- */
-export type RendererHost = 'overlay';
-
-/**
- * 取宿主 HTML 的 `<body>` 片段。
- * `<script>` 整段剔除：脚本产物由用例自己 importRenderer()，不能让 happy-dom 去抓文件；
- * 片段为空即判失败，避免 HTML 结构变了之后用例对着空文档「全绿」。
- */
-export function hostBodyHtml(host: RendererHost): string {
-  const file = path.join(REPO_ROOT, 'src', 'renderer', `${host}.html`);
-  const html = fs.readFileSync(file, 'utf8');
-  const body = /<body[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1];
-  if (!body) throw new Error(`${host}.html 里找不到 <body>`);
-  const fragment = body.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').trim();
-  if (!fragment) throw new Error(`${host}.html 的 <body> 片段为空`);
-  return fragment;
-}
+// r15-prep-stack：TS 主窗页（r15-rebase-main）与 TS 悬浮层页（r15-del-ovl-ts）都已删除，仓库里不再有 TS 宿主 HTML，
+// `RendererHost` / `hostBodyHtml()` 随之删除（最后的调用方 rendererReviewUi / overlayR5Dom 两份用例整份删除）。
 
 let freshCounter = 0;
 
