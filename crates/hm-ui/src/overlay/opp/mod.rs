@@ -47,12 +47,15 @@ use self::hand::HandSection;
 use self::header::OppHeader;
 use self::lists::{KnownSection, PackageSection, PlayedSection, SummonedSection};
 use super::badges::CounterBadges;
-use super::ctx::{overlay_row_style, panel_root_class, use_overlay, OverlayCtx, PanelName};
+use super::ctx::{
+    overlay_card_row, overlay_row_style, panel_root_class, use_overlay, OverlayCtx, PanelName,
+    RowExtra,
+};
 use super::deck::AlertLine;
 use super::hud::{EffectsSection, GraveSection, PlayOrderSection, SecretsSection, Side};
 use super::layout::{bind_panel, request_refit};
 use super::tools::PanelToolPops;
-use crate::components::card_row::{CardRow, CardRowData, CardRowStyle};
+use crate::components::card_row::CardRowStyle;
 use crate::i18n::Tr;
 
 /// 对手面板各区块的 flex `order`（TS `ui.ts` 的 `OPP_ORDER`）：与 `overlay.css` 的类级 order 同一坐标系，同档内按
@@ -377,45 +380,6 @@ fn row_style(extra: &'static str) -> CardRowStyle {
         };
     }
     style
-}
-
-/// `CardRow` 行根上 TS 事后补的属性（定位标记、`order`、行级单句提示、候选池）。
-///
-/// 对手面板六种 `CardRow` 行（已使用 / 导入卡组 / 推测 / 已知 / 传说组 / 衍生）一律经 [`opp_card_row`] 透传**同一组**
-/// 属性（键在运行时给，缺的值写 `None` 即不出属性）：透传属性是 `CardRow` 视图类型的一部分，六种写法各不相同就会把
-/// `CardRow` 的建 / 改代码单态化六份（W-1 / W-12）。
-#[derive(Clone, Debug, Default, PartialEq)]
-struct RowExtra {
-    /// 定位标记 `(属性名, 值)`：`data-opp-played` / `data-opp-deck` / `data-opp-package` / `data-deck-known`；
-    /// 推测行 / 衍生行没有（值 `None`）
-    flag: (&'static str, Option<&'static str>),
-    /// flex `order`（[`order`]）
-    order: &'static str,
-    /// 行级单句提示 `data-tip`（TS `setTip(row, …)`；原生 `title` 由 `CardRow` 按键值表管，见模块头「与 TS 的差异」）
-    tip: Option<String>,
-    /// 生成牌的候选池（[`possible_attrs`]）
-    possible: (Option<&'static str>, Option<String>, Option<String>),
-}
-
-/// 对手面板的一行 `CardRow`（悬浮层样式 + [`RowExtra`] 透传到行根）。
-fn opp_card_row(data: CardRowData, style: CardRowStyle, extra: RowExtra) -> impl IntoView {
-    use leptos::tachys::html::attribute::custom::custom_attribute;
-    use leptos::tachys::html::style::style as inline_style;
-    let RowExtra {
-        flag: (flag_key, flag_value),
-        order,
-        tip,
-        possible: (pool, ids, json),
-    } = extra;
-    let attrs = (
-        custom_attribute(flag_key, flag_value),
-        custom_attribute("data-possible-pool", pool),
-        custom_attribute("data-possible-ids", ids),
-        custom_attribute("data-possible-json", json),
-        custom_attribute("data-tip", tip),
-        inline_style(("order", order)),
-    );
-    view! { <CardRow data=data style={style} {..attrs} /> }
 }
 
 /// 生成牌的候选池（TS `row.dataset.possiblePool / possibleIds / possibleJson`，交给 `#card-pop` 展开）：

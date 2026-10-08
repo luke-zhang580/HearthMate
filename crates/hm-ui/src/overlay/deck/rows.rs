@@ -17,9 +17,9 @@ use hm_contract::overlay::spare_fold_key;
 use hm_contract::types::{CardVM, CreatedCardVM, DeckVM, SideboardGroupVM};
 use leptos::prelude::*;
 
-use super::super::ctx::{overlay_row_style, FoldHead};
+use super::super::ctx::{overlay_card_row, overlay_row_style, FoldHead, RowExtra};
 use super::{follow, DeckEnv, GainedShape};
-use crate::components::card_row::{CardRow, CardRowData, CardRowStyle};
+use crate::components::card_row::CardRowData;
 use crate::i18n::Tr;
 use crate::ui_text;
 
@@ -169,7 +169,7 @@ pub(super) fn gained_row(c: &CreatedCardVM) -> CardRowData {
 
 /// 行根追加类（`.linked`：CSS 左缘 accent 线）。不走 `CardRowData.linked`——那条通道会在 marks 槽补 `i-link` 标记，
 /// TS 卡组主列表的联动行只加类、不加标记（`deck.ts` 事后 `classList.add('linked')`）。
-fn with_extra(base: &Cow<'static, str>, extra: &'static str) -> Cow<'static, str> {
+fn with_extra(base: &str, extra: &'static str) -> Cow<'static, str> {
     if base.is_empty() {
         Cow::Borrowed(extra)
     } else {
@@ -179,57 +179,20 @@ fn with_extra(base: &Cow<'static, str>, extra: &'static str) -> Cow<'static, str
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-/// 卡组面板 `CardRow` 行根上 TS 事后补的属性：定位标记 `(属性名, 值)`（`data-deck-main` / `data-my-hand` /
-/// `data-deck-known` / `data-deck-gained`；备牌行没有，值 `None` 即不出属性）、flex `order`（`DECK_ORDER`；备牌行的
-/// `order` 在组外壳上，行上传空串 = 不写）、行级单句提示 `data-tip`（联动行）。
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct RowExtra {
-    pub flag: (&'static str, Option<&'static str>),
-    pub order: &'static str,
-    pub tip: Option<String>,
-}
-
-/// 卡组面板的一行 `CardRow`（悬浮层样式 + [`RowExtra`] 透传到行根）。
-///
-/// 透传属性是 `CardRow` 视图类型的一部分：五种行各写一套就把 `CardRow` 的建 / 改代码单态化五份（W-1 / W-12）。这里一律
-/// 透传**同一组**属性，且与 w4-opp-a `opp_card_row` 的属性元组逐项同形（候选池三项本面板恒为 `None`），两块面板共用
-/// 一份单态化。
-pub(super) fn deck_card_row(
-    data: CardRowData,
-    style: CardRowStyle,
-    extra: RowExtra,
-) -> impl IntoView {
-    use leptos::tachys::html::attribute::custom::custom_attribute;
-    use leptos::tachys::html::style::style as inline_style;
-    let RowExtra {
-        flag: (flag_key, flag_value),
-        order,
-        tip,
-    } = extra;
-    let attrs = (
-        custom_attribute(flag_key, flag_value),
-        custom_attribute("data-possible-pool", None::<&'static str>),
-        custom_attribute("data-possible-ids", None::<String>),
-        custom_attribute("data-possible-json", None::<String>),
-        custom_attribute("data-tip", tip),
-        inline_style(("order", order)),
-    );
-    view! { <CardRow data=data style={style} {..attrs} /> }
-}
-
 fn main_row_view(m: MainRowModel) -> impl IntoView {
     let MainRowModel { data, linked_tip } = m;
     let mut style = overlay_row_style();
     if linked_tip.is_some() {
         style.extra_class = with_extra(&style.extra_class, "linked");
     }
-    deck_card_row(
+    overlay_card_row(
         data,
         style,
         RowExtra {
             flag: ("data-deck-main", Some("1")),
             order: "0",
             tip: linked_tip,
+            ..RowExtra::default()
         },
     )
 }
@@ -337,7 +300,7 @@ fn SpareRow(env: DeckEnv, gi: usize, ri: usize) -> impl IntoView {
     move || {
         let _dict = tr.tracked();
         row.get().map(|data| {
-            deck_card_row(
+            overlay_card_row(
                 data,
                 overlay_row_style(),
                 RowExtra {
@@ -381,13 +344,14 @@ fn GainedRow(env: DeckEnv, ix: usize) -> impl IntoView {
     move || {
         let _dict = tr.tracked();
         row.get().map(|data| {
-            deck_card_row(
+            overlay_card_row(
                 data,
                 overlay_row_style(),
                 RowExtra {
                     flag: ("data-deck-gained", Some("1")),
                     order: "3",
                     tip: None,
+                    ..RowExtra::default()
                 },
             )
         })
@@ -580,8 +544,8 @@ mod tests {
         let row = main_row(zh(), "zh-CN", &DeckVM::default(), &c);
         assert_eq!(row.linked_tip.as_deref(), Some("卡组联动"));
         assert!(!row.data.linked);
-        assert_eq!(with_extra(&Cow::Borrowed(""), "linked"), "linked");
-        assert_eq!(with_extra(&Cow::Borrowed("x"), "linked"), "x linked");
+        assert_eq!(with_extra("", "linked"), "linked");
+        assert_eq!(with_extra("x", "linked"), "x linked");
     }
 
     /// overlayDeckDom (1)(3)：衍生行 `×count`；备牌行 `×剩余`、抽光灰显；分组标题「主人 · 备牌」+ 组内剩余合计。

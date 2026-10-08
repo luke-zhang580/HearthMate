@@ -11,7 +11,7 @@ use leptos::prelude::*;
 
 use super::super::ctx::use_overlay;
 use super::{
-    card_id_opt, cost_i32, indexed_rows, opp_card_row, order, possible_attrs, premium_u8,
+    card_id_opt, cost_i32, indexed_rows, order, overlay_card_row, possible_attrs, premium_u8,
     row_style, times, ui, RowExtra,
 };
 use crate::components::card_row::{CardRowData, RowMark};
@@ -79,7 +79,7 @@ fn known_row_view(tr: Tr, c: &DeckKnownCardVM) -> impl IntoView {
         order: order::DECK_KNOWN,
         ..RowExtra::default()
     };
-    opp_card_row(known_row(tr, c), row_style(""), extra)
+    overlay_card_row(known_row(tr, c), row_style(""), extra)
 }
 
 /* ───────────────────────── 传说组提示 ───────────────────────── */
@@ -169,7 +169,7 @@ fn package_block(tr: Tr, h: &ArenaPackageHintVM) -> impl IntoView {
                 order: order::GUESS,
                 ..RowExtra::default()
             };
-            opp_card_row(package_row(tr, c), row_style(""), extra).into_any()
+            overlay_card_row(package_row(tr, c), row_style(""), extra).into_any()
         })
         .collect_view();
     view! {
@@ -233,7 +233,7 @@ fn played_row_view(_tr: Tr, c: &OppCardVM) -> impl IntoView {
         order: order::PLAYED,
         ..RowExtra::default()
     };
-    opp_card_row(played_row(c), row_style(""), extra)
+    overlay_card_row(played_row(c), row_style(""), extra)
 }
 
 /* ───────────────────────── 衍生 / 召唤 ───────────────────────── */
@@ -334,7 +334,7 @@ fn summoned_row_view(tr: Tr, c: &OppSummonedVM) -> impl IntoView {
         possible: possible_attrs(c.possible_cards.as_ref()),
         ..RowExtra::default()
     };
-    opp_card_row(data, style, extra)
+    overlay_card_row(data, style, extra)
 }
 
 #[cfg(test)]

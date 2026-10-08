@@ -29,7 +29,7 @@ use hm_contract::types::{
 use leptos::prelude::*;
 
 use super::frame::{CountersLite, OverlayState};
-use crate::components::card_row::CardRowStyle;
+use crate::components::card_row::{CardRow, CardRowData, CardRowStyle};
 use crate::i18n::Tr;
 use crate::state::FrameSignal;
 
@@ -74,14 +74,13 @@ impl PanelName {
     }
 }
 
-/// 当前打开的工具弹层种类（同一时刻至多一个，w4-tools 写 [`OverlayUi::tool_pop`]）。
+/// 当前打开的工具弹层种类（同一时刻至多一个，w4-tools 写 [`OverlayUi::tool_pop`]；锁定不是弹层，图例走 `#card-pop`
+/// 文字模式、开合记在 `legend.rs`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ToolKind {
     Deck,
     Adjust,
     Blocks,
-    Lock,
-    Legend,
 }
 
 /* ───────────────────────── 宿主数据：子树记忆 ───────────────────────── */
@@ -104,7 +103,6 @@ pub(crate) struct OverlayFrame {
     pub discover: Memo<Option<DiscoverVM>>,
     pub bg: Memo<Option<BgVM>>,
     pub bg_pool: Memo<Option<BgPoolVM>>,
-    pub meta_sample: Memo<bool>,
     pub overlay: Memo<Option<OverlayVM>>,
     /// `counterBadges`（缺省 → 空表）
     pub badges: Memo<Vec<CounterBadgeVM>>,
@@ -175,9 +173,6 @@ impl OverlayFrame {
             discover: subtree(state, |s| s.discover.as_ref()),
             bg: subtree(state, |s| s.bg.as_ref()),
             bg_pool: subtree(state, |s| s.bg_pool.as_ref()),
-            meta_sample: Memo::new(move |_| {
-                state.with(|s| s.as_ref().is_some_and(|s| s.meta_stats_sample))
-            }),
             overlay,
             badges: Memo::new_owning(move |prev: Option<Vec<CounterBadgeVM>>| {
                 state.with(|s| {
@@ -219,7 +214,7 @@ pub(crate) struct OverlayUi {
     pub hotkey_hidden: RwSignal<[bool; 4]>,
     /// 锁定态按住 Alt 的窥视（宿主 `overlay-peek`；壳据此写 `html[data-peek]`）
     pub peek: RwSignal<bool>,
-    /// 当前打开的工具弹层（同一时刻至多一个；图例也算一种）
+    /// 当前打开的工具弹层（同一时刻至多一个；图例不算，见 [`ToolKind`]）
     pub tool_pop: RwSignal<Option<(PanelName, ToolKind)>>,
     /// 拖拽 / 拉伸进行中（w4-frame 写；面板与命中上报读）
     pub pointer_op: RwSignal<Option<PanelName>>,
@@ -384,6 +379,45 @@ pub(crate) fn overlay_row_style() -> CardRowStyle {
         premium_name_var: "name",
         premium_quality_var: "quality",
     }
+}
+
+/// 悬浮层 `CardRow` 行根上 TS 事后补的属性：定位标记 `(属性名, 值)`（`data-deck-main` / `data-my-hand` /
+/// `data-deck-known` / `data-deck-gained` / `data-opp-played` / `data-opp-deck` / `data-opp-package`；没有时值 `None`
+/// 即不出属性）、flex `order`（空串 = 不写）、行级单句提示 `data-tip`、生成牌的候选池三项（`data-possible-pool` /
+/// `-ids` / `-json`，只有对手面板给）。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct RowExtra {
+    pub flag: (&'static str, Option<&'static str>),
+    pub order: &'static str,
+    pub tip: Option<String>,
+    pub possible: (Option<&'static str>, Option<String>, Option<String>),
+}
+
+/// 悬浮层的一行 `CardRow`（行样式 + [`RowExtra`] 透传到行根）。透传属性是 `CardRow` 视图类型的一部分：卡组 / 对手
+/// 两块面板的十一种行一律透传**同一组**属性（键在运行时给），`CardRow` 的建 / 改代码只单态化一份（W-1 / W-12）。
+pub(crate) fn overlay_card_row(
+    data: CardRowData,
+    style: CardRowStyle,
+    extra: RowExtra,
+) -> impl IntoView {
+    use leptos::tachys::html::attribute::custom::custom_attribute;
+    use leptos::tachys::html::style::style as inline_style;
+    let RowExtra {
+        flag: (flag_key, flag_value),
+        order,
+        tip,
+        possible: (pool, ids, json),
+    } = extra;
+    let attrs = (
+        custom_attribute(flag_key, flag_value),
+        custom_attribute("data-possible-pool", pool),
+        custom_attribute("data-possible-ids", ids),
+        custom_attribute("data-possible-json", json),
+        custom_attribute("data-tip", tip),
+        inline_style(("order", order)),
+    );
+    // `style={…}` 必须带花括号：`style=style {..attrs}` 会被 rstml 读成结构体字面量 `style { ..attrs }`
+    view! { <CardRow data=data style={style} {..attrs} /> }
 }
 
 /// 折叠区块头（TS `chevronize` + `bindOverlayFold` + `makeKeyboardClickable`）：单一根元素 `<div class=… role="button"

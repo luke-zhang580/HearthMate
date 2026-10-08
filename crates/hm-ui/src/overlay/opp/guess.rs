@@ -10,7 +10,9 @@ use hm_contract::types::{CardVM, OppArchetypeVM, OppGuessCardVM, OppVM};
 use leptos::prelude::*;
 
 use super::super::ctx::use_overlay;
-use super::{card_id_opt, cost_i32, indexed_rows, opp_card_row, order, row_style, times, RowExtra};
+use super::{
+    card_id_opt, cost_i32, indexed_rows, order, overlay_card_row, row_style, times, RowExtra,
+};
 use crate::components::card_row::CardRowData;
 use crate::i18n::Tr;
 use crate::pages::{js_round, tip_kv_attrs};
@@ -211,7 +213,7 @@ fn guess_row_view(tr: Tr, input: &(OppGuessCardVM, bool)) -> impl IntoView {
         tip,
         ..RowExtra::default()
     };
-    opp_card_row(data, style, extra)
+    overlay_card_row(data, style, extra)
 }
 
 /// 导入卡组行的输入：行 VM + 模型可信 + 概率列开着。
@@ -275,7 +277,7 @@ fn deck_row_view(tr: Tr, input: &DeckRowIn) -> impl IntoView {
         order: order::GUESS,
         ..RowExtra::default()
     };
-    opp_card_row(deck_row(tr, input), row_style(""), extra)
+    overlay_card_row(deck_row(tr, input), row_style(""), extra)
 }
 
 #[cfg(test)]

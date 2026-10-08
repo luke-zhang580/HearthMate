@@ -10,8 +10,8 @@ use hm_contract::overlay::OverlayFoldKey;
 use hm_contract::types::OwnHandCardVM;
 use leptos::prelude::*;
 
-use super::super::ctx::{overlay_row_style, FoldHead};
-use super::rows::{card_id, cost_i32, deck_card_row, RowExtra};
+use super::super::ctx::{overlay_card_row, overlay_row_style, FoldHead, RowExtra};
+use super::rows::{card_id, cost_i32};
 use super::{follow, DeckEnv};
 use crate::components::card_row::{CardRowData, CostDelta, RowMark};
 use crate::i18n::Tr;
@@ -174,13 +174,14 @@ fn HandRow(env: DeckEnv, ix: usize) -> impl IntoView {
     move || {
         let _dict = tr.tracked();
         row.get().map(|data| {
-            deck_card_row(
+            overlay_card_row(
                 data,
                 overlay_row_style(),
                 RowExtra {
                     flag: ("data-my-hand", Some("1")),
                     order: "-1",
                     tip: None,
+                    ..RowExtra::default()
                 },
             )
         })
