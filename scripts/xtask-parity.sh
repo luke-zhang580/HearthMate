@@ -385,6 +385,18 @@ cases() {
     --sandbox "$PREP/sb-stage-stale-no-ui" --tree dist/tauri --
   run_case stage-source-comment info stage-tauri-frontend.mjs stage-tauri \
     --sandbox "$PREP/sb-stage-source" --tree dist/tauri --
+  # r14-ovl-trial：悬浮层试用页 overlay.html 与悬浮层包随包（成功路径已在上面各用例的整棵比里）；切回 TS 主窗时
+  # live 里的根 overlay.html 被清；缺页 / 缺悬浮层样式 / 引导脚本不带 data-entry / 悬浮层页 CSP 走样即红
+  run_case stage-ts-clears-overlay compare stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-ts-ovl" --tree dist/tauri --
+  run_case stage-overlay-missing error stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-ovl-missing" --tree dist/tauri --
+  run_case stage-overlay-no-style error stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-ovl-style" --tree dist/tauri --
+  run_case stage-overlay-no-entry error stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-ovl-entry" --tree dist/tauri --
+  run_case stage-overlay-csp error stage-tauri-frontend.mjs stage-tauri \
+    --sandbox "$PREP/sb-stage-ovl-csp" --tree dist/tauri --
 
   # verify-production-build（r14-xtask-verify）：沙箱 = 仓库真源文件（清单 / 版本 / 许可 / 安装器钩子 / data 与 locales 的
   # 版本库文件 / 三份 CSP 源页）+ 假的 TS 产物树与 hm-ui 产物；成功路径比一行输出，失败路径按「报错」比（JS 是
@@ -518,7 +530,8 @@ fake_ts_dist() {
 }
 
 # hm-ui 产物（trunk 形状）：<页面写法> quoted = 带引号（debug 档不压缩的形状）、minified = release 去引号、
-# source = crates/hm-ui/index.html 原文（含 HTML 注释）插入引导脚本
+# source = crates/hm-ui/index.html 原文（含 HTML 注释）插入引导脚本。悬浮层页一律是 crates/hm-ui/overlay.html 原文
+# （trunk copy-file 原样拷，r14-ovl-trial 起随包并自检）
 fake_ui_dist() {
   local d=$1/crates/hm-ui/dist style=$2 csp js=hm-ui-0123456789abcdef.js wasm=hm-ui-0123456789abcdef_bg.wasm
   csp=$(sed -n 's/.*content="\([^"]*default-src[^"]*\)".*/\1/p' crates/hm-ui/index.html | head -n 1)
@@ -538,11 +551,11 @@ fake_ui_dist() {
   printf 'export { initSync, __wbg_init as default };\n' >"$d/$js"
   printf '\0asm' >"$d/$wasm"
   local f
-  for f in tokens components-main main overlay; do printf ':root{}\n' >"$d/styles/$f.css"; done
+  for f in tokens components-main main components-overlay overlay; do printf ':root{}\n' >"$d/styles/$f.css"; done
   printf '<svg></svg>\n' >"$d/icons.svg"
   printf 'jpg' >"$d/assets/skins/texture-1.jpg"
-  printf '<!doctype html>\n' >"$d/overlay.html"
-  printf '// overlay\n' >"$d/hm-ui-overlay.js"
+  cp crates/hm-ui/overlay.html "$d/overlay.html"
+  printf 'export { initSync, __wbg_init as default };\n' >"$d/hm-ui-overlay.js"
   printf '\0asm' >"$d/hm-ui-overlay_bg.wasm"
   printf '{}' >"$d/fixtures/deck-frame.json"
   printf '{}' >"$d/samples/appstate.sample.json"
@@ -582,6 +595,7 @@ STUB
   mkdir -p "$PREP/sb-stage-republish/dist/tauri/renderer/js"
   printf 'old-index' >"$PREP/sb-stage-republish/dist/tauri/renderer/index.html"
   printf 'old-wasm-index' >"$PREP/sb-stage-republish/dist/tauri/index.html"
+  printf 'old-wasm-overlay' >"$PREP/sb-stage-republish/dist/tauri/overlay.html"
   printf 'old' >"$PREP/sb-stage-republish/dist/tauri/hm-ui-fedcba9876543210_bg.wasm"
   printf 'stale' >"$PREP/sb-stage-republish/dist/tauri/renderer/js/stale.js"
 
@@ -622,6 +636,25 @@ STUB
   sed -i 's#<script type="module" src="/boot.js"[^>]*></script>##' \
     "$PREP/sb-stage-stale-no-ui/crates/hm-ui/dist/index.html"
   touch -d '2026-01-01 00:00:00' "$PREP/sb-stage-stale-no-ui/crates/hm-ui/dist/index.html"
+
+  # r14-ovl-trial：TS 主窗回退时 live 里上一次装配的根 overlay.html / 悬浮层包要被清；缺悬浮层页 / 缺悬浮层样式 /
+  # 引导脚本不带 data-entry / 悬浮层页 CSP 走样（只换 meta 那处：节首注释里也写着 'wasm-unsafe-eval'）
+  cp -a "$PREP/sb-stage-ts" "$PREP/sb-stage-ts-ovl"
+  mkdir -p "$PREP/sb-stage-ts-ovl/dist/tauri"
+  printf 'old-wasm-overlay' >"$PREP/sb-stage-ts-ovl/dist/tauri/overlay.html"
+  printf 'old-glue' >"$PREP/sb-stage-ts-ovl/dist/tauri/hm-ui-overlay.js"
+  cp -a "$PREP/sb-stage" "$PREP/sb-stage-ovl-missing"
+  rm "$PREP/sb-stage-ovl-missing/crates/hm-ui/dist/overlay.html"
+  cp -a "$PREP/sb-stage" "$PREP/sb-stage-ovl-style"
+  rm "$PREP/sb-stage-ovl-style/crates/hm-ui/dist/styles/components-overlay.css"
+  cp -a "$PREP/sb-stage" "$PREP/sb-stage-ovl-entry"
+  sed -i '/data-entry="overlay"/d' "$PREP/sb-stage-ovl-entry/crates/hm-ui/dist/overlay.html"
+  grep -q 'data-entry' "$PREP/sb-stage-ovl-entry/crates/hm-ui/dist/overlay.html" && die "沙箱 sb-stage-ovl-entry 删不掉 data-entry"
+  cp -a "$PREP/sb-stage" "$PREP/sb-stage-ovl-csp"
+  sed -i "s/script-src 'self' 'wasm-unsafe-eval'/script-src 'self' 'unsafe-eval'/" \
+    "$PREP/sb-stage-ovl-csp/crates/hm-ui/dist/overlay.html"
+  grep -q "script-src 'self' 'unsafe-eval'" "$PREP/sb-stage-ovl-csp/crates/hm-ui/dist/overlay.html" ||
+    die "沙箱 sb-stage-ovl-csp 改不了悬浮层页 CSP"
 }
 
 # verify-production-build 的夹具（r14-xtask-verify）：沙箱模板 <PREP>/sb-vb 与它的各个变体 <PREP>/sb-vb-<名>。

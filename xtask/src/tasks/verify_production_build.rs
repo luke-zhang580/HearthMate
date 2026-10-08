@@ -18,11 +18,11 @@
 //!
 //! 路径一律按 Node `path.posix` 的字面口径拼接与规范化（不解析符号链接、保留尾部 `/`），报错里的仓库相对路径用 `/`。
 //!
-//! **共用库的本地副本**：本包与 fix14-compile（把 r14-ovl-trial 移植进 `stage-tauri` 与共用库）并行，按编排者要求
-//! 不改 `main_window.rs` / `bundle_guard.rs` / `stage_tauri.rs`。下面这些是 JS 同名函数 / 常量的本地副本，合并时收拢到
-//! 共用库：[`csp_add_token`]（`cspAddToken`）、[`tauri_csp`] 与 `TAURI_CSP_ADDITIONS`（`stage_tauri` 里是私有的）、
-//! [`entry_refs`] / [`page_problems`]（`hmUiEntryRefs` / `hmUiPageProblems`，多了 `data-entry` 与悬浮层页口径）、
-//! `HM_UI_INDEX_SRC` / `HM_UI_OVERLAY_SRC` / `OVERLAY_PAGE_WASM` / `HM_UI_OVERLAY_REQUIRED` / `*_JS_RE` / `*_WASM_RE`。
+//! **共用库**（与 JS 的 import 同源）：`mainWindow.mjs` 那几样在 [`main_window`]（`cspAddToken` →
+//! [`main_window::csp_add_token`]、`hmUiEntryRefs` / `hmUiPageProblems` → [`main_window::hm_ui_entry_refs`] /
+//! [`main_window::hm_ui_page_problems`]（[`HmUiEntry`] 两口径）、`HM_UI_INDEX_SRC` / `HM_UI_OVERLAY_SRC` /
+//! `OVERLAY_PAGE_WASM` 等常量）；`tauriCsp` 同 JS 从 `stage-tauri-frontend.mjs` 取，即 `stage_tauri` 的 [`tauri_csp`]；
+//! 禁止进包规则在 [`bundle_guard`]。r14-xtask-verify 起初写的本地副本已由 fix14-compile 收拢删除。
 //!
 //! 用法：`cargo xtask verify-production-build`（参数忽略，同 JS 版）。
 //! 与 JS 版的差别：失败时打印 `[xtask verify-production-build] <原因>`（JS 打未捕获的 `AssertionError` / `Error` 的
@@ -37,9 +37,13 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
+use super::stage_tauri::tauri_csp;
 use super::{notices, versions};
 use crate::bundle_guard;
-use crate::main_window::{self, MainBuild, HM_UI_DIST, HM_UI_REQUIRED, MAIN_PAGE_WASM};
+use crate::main_window::{
+    self, ascii_ci, csp_add_token, hm_ui_entry_refs, hm_ui_page_problems, js_opt, HmUiEntry,
+    MainBuild, HM_UI_DIST, HM_UI_INDEX_SRC, HM_UI_OVERLAY_SRC, MAIN_PAGE_WASM, OVERLAY_PAGE_WASM,
+};
 use crate::util;
 
 /// tauri 配置所在目录（相对仓库根；`bundle.resources` 与 `installerHooks` 相对它）。
@@ -131,89 +135,6 @@ const KEY_ENTRIES: [(&str, &str); 12] = [
 const HTML_ENTRY: [(&str, &str); 2] = [
     ("dist/renderer/index.html", "./js/app.entry.js"),
     ("dist/renderer/overlay.html", "./js/overlay.entry.js"),
-];
-
-// ── 共用库的本地副本（见模块注释） ──────────────────────────────────────────────
-
-/// hm-ui 主窗页的源码（CSP meta 的源头；`mainWindow.mjs` 的 `HM_UI_INDEX_SRC`）。
-const HM_UI_INDEX_SRC: &str = "crates/hm-ui/index.html";
-/// hm-ui 悬浮层页的源码（trunk copy-file 原样拷进 dist；`HM_UI_OVERLAY_SRC`）。
-const HM_UI_OVERLAY_SRC: &str = "crates/hm-ui/overlay.html";
-/// r14 悬浮层试用页（相对 frontendDist 根；`OVERLAY_PAGE_WASM`）。
-const OVERLAY_PAGE_WASM: &str = "overlay.html";
-/// 悬浮层页运行期按相对路径取的文件（`HM_UI_OVERLAY_REQUIRED`）：（路径, 用途）。
-const HM_UI_OVERLAY_REQUIRED: [(&str, &str); 5] = [
-    ("styles/tokens.css", "设计令牌（boot.rs 插入）"),
-    (
-        "styles/components-overlay.css",
-        "悬浮层组件层（boot.rs 插入）",
-    ),
-    ("styles/overlay.css", "悬浮层样式（boot.rs 插入）"),
-    ("icons.svg", "图标 sprite（boot.js / boot.rs 注入）"),
-    (
-        "assets/skins/texture-1.jpg",
-        "皮肤内置纹理（skin.rs asset_url）",
-    ),
-];
-/// 主窗包 / 悬浮层包胶水 JS 与 wasm 的文件名，引导脚本的文件名（正则源码与 JS 相同，`\/` 写成 `/`）。
-const MAIN_JS_RE: &str = r"(^|/)hm-ui(-[0-9a-f]+)?\.js$";
-const MAIN_WASM_RE: &str = r"(^|/)hm-ui(-[0-9a-f]+)?_bg\.wasm$";
-const OVERLAY_JS_RE: &str = r"(^|/)hm-ui-overlay\.js$";
-const OVERLAY_WASM_RE: &str = r"(^|/)hm-ui-overlay_bg\.wasm$";
-const BOOT_JS_RE: &str = r"(^|/)boot\.js$";
-/// `data-entry` 不带时报错里的写法。
-const NO_ENTRY: &str = "（不带）";
-
-/// Tauri 下必须追加的 CSP 来源（`stage-tauri-frontend.mjs` 的 `TAURI_CSP_ADDITIONS`，键序即 JS 对象的键序）。
-const TAURI_CSP_ADDITIONS: [(&str, &[&str]); 5] = [
-    (
-        "default-src",
-        &[
-            "tauri:",
-            "http://tauri.localhost",
-            "https://tauri.localhost",
-        ],
-    ),
-    (
-        "script-src",
-        &[
-            "tauri:",
-            "http://tauri.localhost",
-            "https://tauri.localhost",
-        ],
-    ),
-    (
-        "style-src",
-        &[
-            "tauri:",
-            "http://tauri.localhost",
-            "https://tauri.localhost",
-        ],
-    ),
-    (
-        "img-src",
-        &[
-            "tauri:",
-            "http://tauri.localhost",
-            "https://tauri.localhost",
-            "http://card-art.localhost",
-            "https://card-art.localhost",
-            "asset:",
-            "http://asset.localhost",
-            "https://asset.localhost",
-        ],
-    ),
-    (
-        "connect-src",
-        &[
-            "ipc:",
-            "http://ipc.localhost",
-            "https://ipc.localhost",
-            "tauri:",
-            "http://tauri.localhost",
-            "https://tauri.localhost",
-        ],
-    ),
 ];
 
 /// 产物里相对模块说明符（静态 import / 动态 import() / require()；`buildTree.mjs` 的 `SPEC_RE`）。
@@ -442,24 +363,6 @@ fn invalid_path_arg(v: Option<&Value>) -> String {
         Some(Value::String(_)) | Some(Value::Null) | None => "undefined".to_string(),
     };
     format!("The \"path\" argument must be of type string. Received {received}")
-}
-
-/// 正则片段：ASCII 字母按 JS 非 Unicode 模式的 `i` 标志展开成 `[aA]`（同 `main_window` 的私有 `ascii_ci`）。
-fn ascii_ci(name: &str) -> String {
-    name.chars()
-        .map(|c| {
-            if c.is_ascii_alphabetic() {
-                format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase())
-            } else {
-                regex::escape(&c.to_string())
-            }
-        })
-        .collect()
-}
-
-/// JS 模板串里 `${x}` 对 `string | null` 的写法：`null` 打成 `null`。
-fn js_opt(v: Option<&str>) -> &str {
-    v.unwrap_or("null")
 }
 
 // ── 1. 清单一致性 ──────────────────────────────────────────────────────────────
@@ -904,7 +807,7 @@ fn check_hm_ui_dist(root: &str, ui_csp: &str) -> crate::Result<()> {
     })?;
     let in_dist = |rel: &str| exists(&join(&dist, rel));
     let html = read(&index)?;
-    let problems = page_problems(&html, &in_dist, Some(ui_csp), Entry::Main);
+    let problems = hm_ui_page_problems(&html, &in_dist, Some(ui_csp), HmUiEntry::Main);
     ensure(problems.is_empty(), || {
         format!(
             "hm-ui 产物自检（{HM_UI_DIST}）:\n  {}",
@@ -920,7 +823,7 @@ fn check_hm_ui_dist(root: &str, ui_csp: &str) -> crate::Result<()> {
         )
     })?;
     let overlay_html = read(&overlay_page)?;
-    let problems = page_problems(&overlay_html, &in_dist, Some(ui_csp), Entry::Overlay);
+    let problems = hm_ui_page_problems(&overlay_html, &in_dist, Some(ui_csp), HmUiEntry::Overlay);
     ensure(problems.is_empty(), || {
         format!(
             "hm-ui 悬浮层页自检（{HM_UI_DIST}/{OVERLAY_PAGE_WASM}）:\n  {}",
@@ -934,7 +837,7 @@ fn check_hm_ui_dist(root: &str, ui_csp: &str) -> crate::Result<()> {
 /// wasm-bindgen 的 ESM（有缺省导出的 init）。
 fn check_package_files(dist: &str, html: &str) -> crate::Result<()> {
     const UNREACHABLE: &str = "hm-ui 页面自检已通过却取不到引导脚本的引用";
-    let refs = entry_refs(html);
+    let refs = hm_ui_entry_refs(html);
     let boot = refs
         .boot
         .and_then(|i| refs.scripts.get(i))
@@ -956,282 +859,6 @@ fn check_package_files(dist: &str, html: &str) -> crate::Result<()> {
             js_opt(boot.js.as_deref())
         )
     })
-}
-
-// ── 共用库本地副本：CSP ────────────────────────────────────────────────────────
-
-/// 给 CSP 的某条指令追加一个来源（`cspAddToken`）：已有则该条原样保留；同名指令每一条都追加；指令不存在时报错。
-fn csp_add_token(csp: &str, directive: &str, token: &str) -> Result<String, String> {
-    let mut found = false;
-    let mut out: Vec<String> = Vec::new();
-    for part in csp.split(';').map(util::js_trim).filter(|p| !p.is_empty()) {
-        let mut words = part.split(util::is_js_space).filter(|w| !w.is_empty());
-        let name = words.next().unwrap_or_default();
-        if name != directive {
-            out.push(part.to_string());
-            continue;
-        }
-        found = true;
-        let tokens: Vec<&str> = words.collect();
-        if tokens.contains(&token) {
-            out.push(part.to_string());
-        } else {
-            let all: Vec<&str> = std::iter::once(name)
-                .chain(tokens)
-                .chain(std::iter::once(token))
-                .collect();
-            out.push(all.join(" "));
-        }
-    }
-    if !found {
-        return Err(format!("CSP 里没有 {directive}"));
-    }
-    Ok(out.join("; "))
-}
-
-/// `"a 'self'; b x"` → `[(a, ['self']), (b, [x])]`（保序，供原样回写；`stage-tauri-frontend.mjs` 的 `parseCsp`）。
-fn parse_csp(csp: &str) -> Vec<(String, Vec<String>)> {
-    csp.split(';')
-        .map(util::js_trim)
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            let mut words = part
-                .split(util::is_js_space)
-                .filter(|w| !w.is_empty())
-                .map(str::to_string);
-            let name = words.next().unwrap_or_default();
-            (name, words.collect())
-        })
-        .collect()
-}
-
-/// 给 CSP 追加 Tauri 来源（`tauriCsp`）：`connect-src` 没有显式声明时先用 `default-src` 的 token 做种子；同名指令按
-/// JS `new Map(directives)` 的口径查、改**最后**一条。
-fn tauri_csp(csp: &str) -> String {
-    let mut directives = parse_csp(csp);
-    let last = |ds: &[(String, Vec<String>)], name: &str| ds.iter().rposition(|(n, _)| n == name);
-    if last(&directives, "connect-src").is_none() {
-        if let Some(i) = last(&directives, "default-src") {
-            let seeded = directives[i].1.clone();
-            directives.push(("connect-src".to_string(), seeded));
-        }
-    }
-    for (name, additions) in TAURI_CSP_ADDITIONS {
-        let Some(i) = last(&directives, name) else {
-            continue;
-        };
-        for token in additions {
-            if !directives[i].1.iter().any(|t| t == token) {
-                directives[i].1.push((*token).to_string());
-            }
-        }
-    }
-    directives
-        .iter()
-        .map(|(name, tokens)| {
-            std::iter::once(name.as_str())
-                .chain(tokens.iter().map(String::as_str))
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .collect::<Vec<_>>()
-        .join("; ")
-}
-
-// ── 共用库本地副本：hm-ui 入口页 ───────────────────────────────────────────────
-
-/// hm-ui 的两个入口页（`HM_UI_PAGES` 的键）。
-#[derive(Clone, Copy)]
-enum Entry {
-    Main,
-    Overlay,
-}
-
-/// 一个入口页的核对口径：问题清单里的称呼、引导脚本要指向的包、`data-entry`、运行期必需文件。
-struct PageSpec {
-    label: &'static str,
-    js: &'static str,
-    wasm: &'static str,
-    entry: Option<&'static str>,
-    required: &'static [(&'static str, &'static str)],
-}
-
-impl Entry {
-    fn spec(self) -> PageSpec {
-        match self {
-            Entry::Main => PageSpec {
-                label: "主窗",
-                js: MAIN_JS_RE,
-                wasm: MAIN_WASM_RE,
-                entry: None,
-                required: &HM_UI_REQUIRED,
-            },
-            Entry::Overlay => PageSpec {
-                label: "悬浮层",
-                js: OVERLAY_JS_RE,
-                wasm: OVERLAY_WASM_RE,
-                entry: Some("overlay"),
-                required: &HM_UI_OVERLAY_REQUIRED,
-            },
-        }
-    }
-}
-
-/// 入口页里的一个 `<script>`。
-struct Script {
-    src: Option<String>,
-    kind: Option<String>,
-    boot: bool,
-    js: Option<String>,
-    wasm: Option<String>,
-    entry: Option<String>,
-    inline: bool,
-}
-
-/// 入口页里的引用：全部脚本、data-hm-boot 引导脚本（恰好一个时的下标）、预载链接、CSP。
-struct Refs {
-    scripts: Vec<Script>,
-    boot: Option<usize>,
-    boot_count: usize,
-    preloads: Vec<Option<String>>,
-    csp: Option<String>,
-}
-
-/// `hmUiEntryRefs`：先去 HTML 注释再扫（trunk dev 档保留注释，注释里的字面 `<script …>` 会被当成脚本）。
-fn entry_refs(raw_html: &str) -> Refs {
-    let html_owned = util::js_re(r"<!--(?s:.)*?-->").replace_all(raw_html, "");
-    let html: &str = &html_owned;
-    let script_re = util::js_re(&format!(
-        r"<{}(?-u:\b)([^>]*)>((?s:.)*?)</{}<ws>*>",
-        ascii_ci("script"),
-        ascii_ci("script")
-    ));
-    let scripts: Vec<Script> = script_re
-        .captures_iter(html)
-        .map(|m| {
-            let tag = format!("<script {}>", &m[1]);
-            Script {
-                src: main_window::tag_attr(&tag, "src"),
-                kind: main_window::tag_attr(&tag, "type"),
-                boot: main_window::tag_attr(&tag, "data-hm-boot").is_some(),
-                js: main_window::tag_attr(&tag, "data-js"),
-                wasm: main_window::tag_attr(&tag, "data-wasm"),
-                entry: main_window::tag_attr(&tag, "data-entry"),
-                inline: !util::js_trim(&m[2]).is_empty(),
-            }
-        })
-        .collect();
-    let link_re = util::js_re(&format!(r"<{}(?-u:\b)[^>]*>", ascii_ci("link")));
-    let preload_re = util::js_re(&format!(
-        "^({}|{})$",
-        ascii_ci("modulepreload"),
-        ascii_ci("preload")
-    ));
-    let preloads = link_re
-        .find_iter(html)
-        .map(|m| m.as_str())
-        .filter(|tag| preload_re.is_match(&main_window::tag_attr(tag, "rel").unwrap_or_default()))
-        .map(|tag| main_window::tag_attr(tag, "href"))
-        .collect();
-    let boots: Vec<usize> = (0..scripts.len()).filter(|&i| scripts[i].boot).collect();
-    Refs {
-        boot: (boots.len() == 1).then(|| boots[0]),
-        boot_count: boots.len(),
-        scripts,
-        preloads,
-        csp: main_window::csp_of(html),
-    }
-}
-
-/// `hmUiPageProblems`：核一个 hm-ui 入口页，返回问题清单（空 = 通过）。`exists(rel)` 是相对页面目录的文件是否存在；
-/// `expect_csp` 给了就要求页面 CSP 与它逐字相同。
-fn page_problems(
-    html: &str,
-    exists: &dyn Fn(&str) -> bool,
-    expect_csp: Option<&str>,
-    entry: Entry,
-) -> Vec<String> {
-    let spec = entry.spec();
-    let label = spec.label;
-    let mut out = Vec::new();
-    let refs = entry_refs(html);
-    for s in &refs.scripts {
-        if s.inline {
-            out.push(format!(
-                "{label}页有内联脚本（CSP script-src 不放行内联，会被拦下）"
-            ));
-        }
-        if let Some(src) = &s.src {
-            if js_opt(s.kind.as_deref()).to_lowercase() != "module" {
-                out.push(format!("脚本 {src} 必须是 type=module"));
-            }
-        }
-    }
-    match refs.boot.and_then(|i| refs.scripts.get(i)) {
-        Some(boot) if refs.boot_count == 1 => boot_problems(boot, &spec, exists, &mut out),
-        _ => out.push(format!(
-            "{label}页应有且只有一个 data-hm-boot 引导脚本（实得 {}）",
-            refs.boot_count
-        )),
-    }
-    for reference in &refs.preloads {
-        if let Some(rel) = main_window::dist_rel_of(reference.as_deref()).filter(|r| !r.is_empty())
-        {
-            if !exists(&rel) {
-                out.push(format!(
-                    "预载链接 {} 指向的文件不存在",
-                    js_opt(reference.as_deref())
-                ));
-            }
-        }
-    }
-    for &(rel, why) in spec.required {
-        if !exists(rel) {
-            out.push(format!("缺 {rel}（{why}）"));
-        }
-    }
-    match (&refs.csp, expect_csp) {
-        (None, _) => out.push(format!("{label}页缺 CSP meta")),
-        (Some(csp), Some(expect)) if csp != expect => out.push(format!(
-            "{label}页 CSP 与期望不一致\n    实际：{csp}\n    期望：{expect}"
-        )),
-        _ => {}
-    }
-    out
-}
-
-/// 引导脚本的 `src` / `data-js` / `data-wasm` 指向本页的包且在位，`data-entry` 合本页口径。
-fn boot_problems(
-    boot: &Script,
-    spec: &PageSpec,
-    exists: &dyn Fn(&str) -> bool,
-    out: &mut Vec<String>,
-) {
-    let label = spec.label;
-    for (attr, reference, re) in [
-        ("src", &boot.src, BOOT_JS_RE),
-        ("data-js", &boot.js, spec.js),
-        ("data-wasm", &boot.wasm, spec.wasm),
-    ] {
-        match main_window::dist_rel_of(reference.as_deref()) {
-            Some(rel) if !rel.is_empty() && util::js_re(re).is_match(&rel) => {
-                if !exists(&rel) {
-                    out.push(format!("引导脚本的 {attr} 指向的 {rel} 不存在"));
-                }
-            }
-            _ => out.push(format!(
-                "引导脚本的 {attr}「{}」不是{label}包产物",
-                js_opt(reference.as_deref())
-            )),
-        }
-    }
-    if boot.entry.as_deref() != spec.entry {
-        out.push(format!(
-            "{label}页引导脚本的 data-entry 应为 {}（实得 {}）",
-            spec.entry.unwrap_or(NO_ENTRY),
-            boot.entry.as_deref().unwrap_or(NO_ENTRY)
-        ));
-    }
 }
 
 #[cfg(test)]
@@ -1421,7 +1048,7 @@ mod tests {
         );
     }
 
-    /// 平移 tauriBridge.test.ts「装配：CSP 追加 IPC 与资产来源且幂等」（本地副本与 stage_tauri 同口径）。
+    /// 平移 tauriBridge.test.ts「装配：CSP 追加 IPC 与资产来源且幂等」（verify 经 JS 同源的 `stage_tauri::tauri_csp` 用它）。
     #[test]
     fn tauri_csp_seeds_connect_src_and_is_idempotent() {
         let out =
@@ -1442,7 +1069,7 @@ mod tests {
     fn main_page_problems_follow_js() {
         let csp = ui_csp();
         for html in [minified(&csp), quoted(&csp)] {
-            let refs = entry_refs(&html);
+            let refs = hm_ui_entry_refs(&html);
             assert_eq!(refs.boot_count, 1);
             let boot = &refs.scripts[refs.boot.unwrap()];
             assert_eq!(boot.src.as_deref(), Some("/boot.js"));
@@ -1461,16 +1088,20 @@ mod tests {
             "<!-- 说明：trunk 默认注入内联 <script type=\"module\">，这里改成外链 -->\n{}",
             minified(&csp)
         );
-        let refs = entry_refs(&commented);
+        let refs = hm_ui_entry_refs(&commented);
         assert_eq!(refs.boot_count, 1);
         assert!(refs.scripts.iter().all(|s| !s.inline));
 
         let mut all: Vec<String> = vec!["boot.js".into(), JS.into(), WASM.into()];
-        all.extend(HM_UI_REQUIRED.iter().map(|(rel, _)| (*rel).to_string()));
+        all.extend(
+            main_window::HM_UI_REQUIRED
+                .iter()
+                .map(|(rel, _)| (*rel).to_string()),
+        );
         let has = |r: &str| all.iter().any(|a| a == r);
         let html = minified(&csp);
         let p = |html: &str, exists: &dyn Fn(&str) -> bool, expect: Option<&str>| {
-            page_problems(html, exists, expect, Entry::Main).join("\n")
+            hm_ui_page_problems(html, exists, expect, HmUiEntry::Main).join("\n")
         };
         assert_eq!(p(&html, &has, Some(&csp)), "");
         assert_eq!(p(&commented, &has, Some(&csp)), "");
@@ -1504,7 +1135,10 @@ mod tests {
     fn overlay_page_problems_follow_js() {
         let overlay_src = repo_text(HM_UI_OVERLAY_SRC);
         let overlay_csp = main_window::csp_of(&overlay_src).unwrap();
-        let rels: Vec<&str> = HM_UI_OVERLAY_REQUIRED.iter().map(|(rel, _)| *rel).collect();
+        let rels: Vec<&str> = main_window::HM_UI_OVERLAY_REQUIRED
+            .iter()
+            .map(|(rel, _)| *rel)
+            .collect();
         assert_eq!(
             rels,
             [
@@ -1516,39 +1150,42 @@ mod tests {
             ]
         );
         let all = |_: &str| true;
-        let p = |html: &str, entry: Entry| page_problems(html, &all, None, entry).join("\n");
+        let p =
+            |html: &str, entry: HmUiEntry| hm_ui_page_problems(html, &all, None, entry).join("\n");
         assert_eq!(
-            page_problems(&overlay_src, &all, Some(&overlay_csp), Entry::Overlay),
+            hm_ui_page_problems(&overlay_src, &all, Some(&overlay_csp), HmUiEntry::Overlay),
             Vec::<String>::new()
         );
-        assert_eq!(entry_refs(&overlay_src).boot_count, 1);
+        assert_eq!(hm_ui_entry_refs(&overlay_src).boot_count, 1);
         let no_entry = util::js_re(r#"<ws>+data-entry="overlay""#).replace(&overlay_src, "");
         assert_eq!(
-            p(&no_entry, Entry::Overlay),
+            p(&no_entry, HmUiEntry::Overlay),
             "悬浮层页引导脚本的 data-entry 应为 overlay（实得 （不带））"
         );
         let main_js = overlay_src.replace(
             "data-js=\"/hm-ui-overlay.js\"",
             &format!("data-js=\"/{JS}\""),
         );
-        assert!(p(&main_js, Entry::Overlay).contains(&format!("data-js「/{JS}」不是悬浮层包产物")));
+        assert!(
+            p(&main_js, HmUiEntry::Overlay).contains(&format!("data-js「/{JS}」不是悬浮层包产物"))
+        );
         let main_html = minified(&ui_csp());
-        assert_eq!(p(&main_html, Entry::Main), "");
+        assert_eq!(p(&main_html, HmUiEntry::Main), "");
         let tagged = main_html.replace("data-hm-boot ", "data-hm-boot data-entry=overlay ");
         assert_eq!(
-            p(&tagged, Entry::Main),
+            p(&tagged, HmUiEntry::Main),
             "主窗页引导脚本的 data-entry 应为 （不带）（实得 overlay）"
         );
         // 无值的 data-entry：取到空串（不是「不带」）
         let bare = main_html.replace("data-hm-boot ", "data-hm-boot data-entry ");
         assert_eq!(
-            p(&bare, Entry::Main),
+            p(&bare, HmUiEntry::Main),
             "主窗页引导脚本的 data-entry 应为 （不带）（实得 ）"
         );
         // 悬浮层页缺悬浮层组件层样式表
         let no_css = |r: &str| r != "styles/components-overlay.css";
         assert_eq!(
-            page_problems(&overlay_src, &no_css, None, Entry::Overlay),
+            hm_ui_page_problems(&overlay_src, &no_css, None, HmUiEntry::Overlay),
             ["缺 styles/components-overlay.css（悬浮层组件层（boot.rs 插入））"]
         );
     }
@@ -1863,30 +1500,7 @@ mod tests {
             js_consts::string(&lib, "OVERLAY_PAGE_WASM"),
             OVERLAY_PAGE_WASM
         );
-        let required: Vec<&str> = HM_UI_OVERLAY_REQUIRED
-            .iter()
-            .flat_map(|(a, b)| [*a, *b])
-            .collect();
-        assert_eq!(
-            js_consts::string_list(&lib, "HM_UI_OVERLAY_REQUIRED"),
-            required
-        );
-        for (name, rust) in [
-            ("MAIN_JS_RE", MAIN_JS_RE),
-            ("MAIN_WASM_RE", MAIN_WASM_RE),
-            ("OVERLAY_JS_RE", OVERLAY_JS_RE),
-            ("OVERLAY_WASM_RE", OVERLAY_WASM_RE),
-        ] {
-            let src = js_consts::rhs(&lib, name);
-            assert_eq!(
-                src.trim()
-                    .trim_start_matches('/')
-                    .trim_end_matches('/')
-                    .replace(r"\/", "/"),
-                rust,
-                "{name}"
-            );
-        }
+        // HM_UI_OVERLAY_REQUIRED / *_JS_RE / *_WASM_RE 与 JS 同值由 main_window 的 constants_match_js 锁
         for needle in [
             r"['src', refs.boot.src, /(^|\/)boot\.js$/]",
             "label: '主窗',",
@@ -1902,11 +1516,6 @@ mod tests {
             assert!(lib.contains(needle), "mainWindow.mjs 变了：{needle}");
         }
 
-        let stage = js_consts::script("stage-tauri-frontend.mjs");
-        let flat: Vec<&str> = TAURI_CSP_ADDITIONS
-            .iter()
-            .flat_map(|(name, tokens)| std::iter::once(*name).chain(tokens.iter().copied()))
-            .collect();
-        assert_eq!(js_consts::string_list(&stage, "TAURI_CSP_ADDITIONS"), flat);
+        // TAURI_CSP_ADDITIONS 与 JS 同值由 stage_tauri 的 constants_match_js 锁
     }
 }

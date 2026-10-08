@@ -5,8 +5,9 @@
 //! 1. 把 TS 的两棵产物树 `dist/{renderer,shared}` 并进旁路目录 `dist/.tauri-next-<pid>/{renderer,shared}`（shared
 //!    跳过声明件、增量缓存、sourcemap 与对拍向量），两份 TS 页的 CSP 追加 Tauri 专属来源，并校验每个相对 import
 //!    都落在 frontendDist 内；
-//! 2. 主窗是 WASM 时把 hm-ui 产物（`crates/hm-ui/dist`）按排除表装配到旁路树根，主窗页同样追加 CSP 并整体自检
-//!    （CSP 必须与 tauri.conf.json 的 `app.security.csp` 逐字相同）；hm-ui 源比产物新时只告警；
+//! 2. 主窗是 WASM 时把 hm-ui 产物（`crates/hm-ui/dist`）按排除表装配到旁路树根（r14-ovl-trial 起连同悬浮层试用页
+//!    `overlay.html` 与悬浮层包），主窗页与悬浮层页各追加 CSP 并整体自检（两页的 CSP 都必须与 tauri.conf.json 的
+//!    `app.security.csp` 逐字相同）；hm-ui 源比产物新时只告警；
 //! 3. 「禁止进包」检查（IR2-H-16）后发布到 `dist/tauri`：不先删 live 目录，运行时文件先覆盖、入口 HTML 最后覆盖，
 //!    再清掉新树里没有的旧文件。
 //!
@@ -26,7 +27,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use crate::bundle_guard;
-use crate::main_window::{self, MainBuild, HM_UI_DIST, MAIN_PAGE_TS, MAIN_PAGE_WASM};
+use crate::main_window::{
+    self, HmUiEntry, MainBuild, HM_UI_DIST, MAIN_PAGE_TS, MAIN_PAGE_WASM, OVERLAY_PAGE_WASM,
+};
 use crate::util;
 
 /// 装配根（相对仓库根）。
@@ -86,16 +89,19 @@ const TAURI_CSP_ADDITIONS: [(&str, &[&str]); 5] = [
 
 /// 共享层不进前端资产的后缀（声明件、增量缓存、sourcemap、只有测试读的对拍向量）。
 const SHARED_SKIP: [&str; 4] = [".d.ts", ".tsbuildinfo", ".map", "contract/vectors.js"];
-/// 入口 HTML：最后覆盖（见 [`publish_stage`]）；根 `index.html` 是 WASM 主窗页，只在主窗是 WASM 时有。
-const HOST_FILES: [&str; 3] = [
+/// 入口 HTML：最后覆盖（见 [`publish_stage`]）；根 `index.html` 是 WASM 主窗页、根 `overlay.html` 是 WASM 悬浮层试用页，
+/// 只在主窗是 WASM 时有。
+const HOST_FILES: [&str; 4] = [
     "renderer/index.html",
     "renderer/overlay.html",
     MAIN_PAGE_WASM,
+    OVERLAY_PAGE_WASM,
 ];
 /// hm-ui 产物的源（相对仓库根）：任何一项比产物新就告警。
-const HM_UI_SOURCES: [&str; 9] = [
+const HM_UI_SOURCES: [&str; 10] = [
     "crates/hm-ui/src",
     "crates/hm-ui/index.html",
+    "crates/hm-ui/overlay.html",
     "crates/hm-ui/boot.js",
     "crates/hm-ui/Trunk.toml",
     "crates/hm-ui/Cargo.toml",
@@ -123,11 +129,11 @@ fn parse_csp(csp: &str) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// 给 CSP 追加 Tauri 来源。`connect-src` 在源码 CSP 里没有显式声明（回落到 `default-src`）时，先用
+/// 给 CSP 追加 Tauri 来源（JS `tauriCsp`；verify-production-build 同 JS 从这里取）。`connect-src` 在源码 CSP 里没有显式声明（回落到 `default-src`）时，先用
 /// `default-src` 的 token 做种子——否则新增一条只含 `ipc:` 的 `connect-src` 会收紧其它连接。
 ///
 /// 同名指令出现多次时与 JS 的 `new Map(directives)` 同口径：查的、改的都是**最后**一条。
-fn tauri_csp(csp: &str) -> String {
+pub(crate) fn tauri_csp(csp: &str) -> String {
     let mut directives = parse_csp(csp);
     let last = |ds: &[(String, Vec<String>)], name: &str| ds.iter().rposition(|(n, _)| n == name);
     if last(&directives, "connect-src").is_none() {
@@ -383,8 +389,9 @@ fn warn_if_hm_ui_stale(root: &Path, dist_dir: &Path) -> crate::Result<()> {
     Ok(())
 }
 
-/// 把 hm-ui 产物装配进旁路树根：按排除表跳过不进包的路径，其余原样拷贝；主窗页过 [`stage_html`] 后整体自检。
-/// `expect_csp` 给了就要求装配后的主窗页 CSP 与它逐字相同。返回（装配数, 排除数）。
+/// 把 hm-ui 产物装配进旁路树根：按排除表跳过不进包的路径，其余原样拷贝；主窗页与悬浮层页（r14 试用，
+/// [`OVERLAY_PAGE_WASM`]）各过 [`stage_html`] 后整体自检（悬浮层页按 [`HmUiEntry::Overlay`] 口径）。
+/// `expect_csp` 给了就要求装配后两页的 CSP 都与它逐字相同。返回（装配数, 排除数）。
 fn stage_hm_ui(
     dist_dir: &Path,
     next_root: &Path,
@@ -424,15 +431,35 @@ fn stage_hm_ui(
         }
         fs::copy(dist_dir.join(rel), to)?;
     }
+    let exists = |rel: &str| next_root.join(rel).exists();
     let index = next_root.join(MAIN_PAGE_WASM);
     let html = stage_html(&util::read_text(&index)?)?;
     fs::write(index, &html)?;
-    let exists = |rel: &str| next_root.join(rel).exists();
-    let problems = main_window::hm_ui_page_problems(&html, &exists, expect_csp);
+    let problems = main_window::hm_ui_page_problems(&html, &exists, expect_csp, HmUiEntry::Main);
     if !problems.is_empty() {
         return Err(format!(
             "hm-ui 主窗装配自检失败（{MAIN_PAGE_WASM}）:\n  {}",
             problems.join("\n  ")
+        )
+        .into());
+    }
+    // r14-ovl-trial：悬浮层试用页与主窗页同一做法（过 stage_html、CSP 与宿主逐字相同、引用与必需文件在位）
+    let overlay = next_root.join(OVERLAY_PAGE_WASM);
+    if !overlay.exists() {
+        return Err(format!(
+            "hm-ui 产物缺悬浮层页 {}（overlayEngine = \"wasm\" 时悬浮层窗口载它）——重跑 npm run build:ui",
+            dist_dir.join(OVERLAY_PAGE_WASM).display()
+        )
+        .into());
+    }
+    let overlay_html = stage_html(&util::read_text(&overlay)?)?;
+    fs::write(overlay, &overlay_html)?;
+    let overlay_problems =
+        main_window::hm_ui_page_problems(&overlay_html, &exists, expect_csp, HmUiEntry::Overlay);
+    if !overlay_problems.is_empty() {
+        return Err(format!(
+            "hm-ui 悬浮层装配自检失败（{OVERLAY_PAGE_WASM}）:\n  {}",
+            overlay_problems.join("\n  ")
         )
         .into());
     }
@@ -488,7 +515,7 @@ pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
     let files = walk(&stage_root)?.len();
     let detail = match hm_ui {
         Some((staged, skipped)) => {
-            format!("；主窗 WASM：hm-ui 装配 {staged} 个、排除 {skipped} 个")
+            format!("；主窗 WASM：hm-ui 装配 {staged} 个、排除 {skipped} 个，含悬浮层试用页 {OVERLAY_PAGE_WASM}")
         }
         None => format!("；主窗 TS（{MAIN_PAGE_TS}）"),
     };
@@ -582,6 +609,42 @@ mod tests {
         );
     }
 
+    /// 同 overlayEngineTrial.test.ts「CSP 一致」：hm-ui 悬浮层页源码 CSP 与主窗页逐字相同、装配后等于宿主 CSP；
+    /// 宿主 CSP 里 `'wasm-unsafe-eval'` 只在 script-src，且不放行 `'unsafe-eval'` / `'unsafe-inline'`；与 TS 悬浮层页相比
+    /// 只多 script-src 的 `'wasm-unsafe-eval'`（放宽只落在 hm-ui 页上：页面 meta 与响应头取交集）。
+    #[test]
+    fn overlay_page_csp_matches_host_and_only_adds_wasm_unsafe_eval() {
+        let (ui, host) = csps();
+        let overlay = main_window::csp_of(&repo_text("crates/hm-ui/overlay.html")).unwrap();
+        assert_eq!(overlay, ui, "悬浮层页与主窗页源码 CSP 不同");
+        assert_eq!(tauri_csp(&overlay), host);
+        for (name, tokens) in parse_csp(&host) {
+            assert!(
+                !tokens
+                    .iter()
+                    .any(|t| t == "'unsafe-eval'" || t == "'unsafe-inline'"),
+                "{name}"
+            );
+            assert_eq!(
+                tokens.iter().any(|t| t == "'wasm-unsafe-eval'"),
+                name == "script-src",
+                "{name}"
+            );
+        }
+        let ts = main_window::csp_of(&repo_text("src/renderer/overlay.html")).unwrap();
+        let mut widened = parse_csp(&ts);
+        for (name, tokens) in &mut widened {
+            if name == "script-src" {
+                tokens.push("'wasm-unsafe-eval'".to_string());
+            }
+        }
+        assert_eq!(
+            widened,
+            parse_csp(&overlay),
+            "hm-ui 悬浮层页只能比 TS 页多 script-src 的 'wasm-unsafe-eval'"
+        );
+    }
+
     /// 同 tauriBridge.test.ts 的两条 publishStage 用例。
     #[test]
     fn publish_overwrites_hosts_last_and_cleans_leftovers() {
@@ -610,13 +673,31 @@ mod tests {
         assert!(!live.join("index.html").exists());
         assert!(!live.join(wasm).exists());
         assert_eq!(read(&live, "renderer/overlay.html"), "new-overlay");
+
+        // r14-ovl-trial：根 overlay.html 随入口最后发布、不碰 TS 的 renderer/overlay.html；切回 TS 主窗时被清
+        put(&next, OVERLAY_PAGE_WASM, "wasm-overlay");
+        put(&next, "hm-ui-overlay.js", "glue");
+        publish_stage(&next, &live).unwrap();
+        assert_eq!(read(&live, OVERLAY_PAGE_WASM), "wasm-overlay");
+        assert_eq!(read(&live, "renderer/overlay.html"), "new-overlay");
+        fs::remove_file(next.join(OVERLAY_PAGE_WASM)).unwrap();
+        fs::remove_file(next.join("hm-ui-overlay.js")).unwrap();
+        publish_stage(&next, &live).unwrap();
+        assert!(!live.join(OVERLAY_PAGE_WASM).exists());
+        assert!(!live.join("hm-ui-overlay.js").exists());
     }
 
     const JS: &str = "hm-ui-341cfd74561944d8.js";
     const WASM: &str = "hm-ui-341cfd74561944d8_bg.wasm";
 
-    /// 一棵假的 hm-ui dist（同 mainWindowSwitch.test.ts 的 fakeDist）。
+    /// 一棵假的 hm-ui dist（同 mainWindowSwitch.test.ts / overlayEngineTrial.test.ts 的 fakeDist）：悬浮层页是仓库
+    /// 真源码（trunk copy-file 原样拷）。`overlay` 给了就替换悬浮层页全文。
     fn fake_dist(dir: &Path, csp: &str, omit: &[&str]) {
+        fake_dist_with(dir, csp, omit, None);
+    }
+
+    fn fake_dist_with(dir: &Path, csp: &str, omit: &[&str], overlay: Option<&str>) {
+        let overlay_src = repo_text("crates/hm-ui/overlay.html");
         let html = format!(
             "<!doctype html><html lang=zh-CN><meta charset=utf-8><meta content=\"{csp}\" http-equiv=Content-Security-Policy>\
              <script data-hm-boot data-js=/{JS} data-wasm=/{WASM} src=/boot.js type=module></script>\
@@ -630,11 +711,15 @@ mod tests {
             ("styles/tokens.css", ":root{}"),
             ("styles/components-main.css", ".a{}"),
             ("styles/main.css", "body{}"),
+            ("styles/components-overlay.css", ".b{}"),
             ("styles/overlay.css", "body{}"),
             ("icons.svg", "<svg></svg>"),
             ("assets/skins/texture-1.jpg", "jpg"),
-            ("overlay.html", "<!doctype html>"),
-            ("hm-ui-overlay.js", "// overlay"),
+            ("overlay.html", overlay.unwrap_or(overlay_src.as_str())),
+            (
+                "hm-ui-overlay.js",
+                "export { initSync, __wbg_init as default };",
+            ),
             ("hm-ui-overlay_bg.wasm", "\0asm"),
             ("fixtures/deck-frame.json", "{}"),
             ("samples/appstate.sample.json", "{}"),
@@ -656,7 +741,7 @@ mod tests {
         let (dist, next) = (tmp.0.join("dist"), tmp.0.join("next"));
         fake_dist(&dist, &ui, &[]);
         put(&next, "renderer/overlay.html", "ts-overlay");
-        assert_eq!(stage_hm_ui(&dist, &next, Some(&host)).unwrap(), (10, 7));
+        assert_eq!(stage_hm_ui(&dist, &next, Some(&host)).unwrap(), (14, 4));
         for rel in [
             "boot.js",
             JS,
@@ -664,22 +749,57 @@ mod tests {
             "styles/main.css",
             "icons.svg",
             "assets/skins/texture-1.jpg",
+            OVERLAY_PAGE_WASM,
+            "hm-ui-overlay.js",
+            "hm-ui-overlay_bg.wasm",
+            "styles/components-overlay.css",
         ] {
             assert!(next.join(rel).exists(), "{rel} 没装进来");
         }
-        for rel in [
-            "overlay.html",
-            "hm-ui-overlay.js",
-            "fixtures",
-            "samples",
-            "locales",
-            ".stage",
-        ] {
+        for rel in ["fixtures", "samples", "locales", ".stage"] {
             assert!(!next.join(rel).exists(), "{rel} 不该进包");
         }
-        assert_eq!(read(&next, "renderer/overlay.html"), "ts-overlay");
+        assert_eq!(
+            read(&next, "renderer/overlay.html"),
+            "ts-overlay",
+            "TS 悬浮层页被覆盖了"
+        );
         let staged = read(&next, "index.html");
         assert!(staged.contains(&format!("content=\"{host}\"")));
+        // 悬浮层页：CSP 换成宿主那份、data-entry 照旧，其余逐字是源码
+        let overlay = read(&next, OVERLAY_PAGE_WASM);
+        assert_eq!(
+            main_window::csp_of(&overlay).as_deref(),
+            Some(host.as_str())
+        );
+        assert!(overlay.contains("script-src 'self' 'wasm-unsafe-eval' tauri:"));
+        assert!(overlay.contains("connect-src 'self' ipc: http://ipc.localhost"));
+        let src = repo_text("crates/hm-ui/overlay.html");
+        let src_csp = main_window::csp_of(&src).unwrap();
+        assert_eq!(overlay.replace(&host, ""), src.replace(&src_csp, ""));
+
+        // 缺悬浮层页 / 缺悬浮层样式 / 缺悬浮层 wasm / 悬浮层页 CSP 走样：构建期红
+        let err_of = |omit: &[&str], page: Option<&str>, i: usize| {
+            let d = tmp.0.join(format!("dist-ovl-{i}"));
+            fake_dist_with(&d, &ui, omit, page);
+            stage_hm_ui(&d, &tmp.0.join(format!("next-ovl-{i}")), Some(&host))
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(err_of(&[OVERLAY_PAGE_WASM], None, 0).contains("缺悬浮层页"));
+        let e = err_of(&["styles/components-overlay.css"], None, 1);
+        assert!(
+            e.contains("悬浮层装配自检失败") && e.contains("components-overlay.css"),
+            "{e}"
+        );
+        assert!(err_of(&["hm-ui-overlay_bg.wasm"], None, 2)
+            .contains("data-wasm 指向的 hm-ui-overlay_bg.wasm 不存在"));
+        // 只换 meta 里那一处（节首注释里也写着 'wasm-unsafe-eval'）
+        let bad = src.replace(
+            "script-src 'self' 'wasm-unsafe-eval'",
+            "script-src 'self' 'unsafe-eval'",
+        );
+        assert!(err_of(&[], Some(&bad), 3).contains("悬浮层页 CSP 与期望不一致"));
 
         let err = |r: crate::Result<(usize, usize)>| r.unwrap_err().to_string();
         assert!(
@@ -749,9 +869,15 @@ mod tests {
         assert_eq!(
             js_consts::string_list(&js, "HOST_FILES"),
             &HOST_FILES[..2],
-            "第三项是 MAIN_PAGES.wasm"
+            "第三、四项是 MAIN_PAGES.wasm / OVERLAY_PAGE_WASM"
         );
-        assert!(js_consts::rhs(&js, "HOST_FILES").ends_with("MAIN_PAGES.wasm]"));
+        let host_files: String = js_consts::rhs(&js, "HOST_FILES")
+            .split_whitespace()
+            .collect();
+        assert!(
+            host_files.ends_with("MAIN_PAGES.wasm,OVERLAY_PAGE_WASM,]"),
+            "{host_files}"
+        );
         let flat: Vec<&str> = TAURI_CSP_ADDITIONS
             .iter()
             .flat_map(|(name, tokens)| std::iter::once(*name).chain(tokens.iter().copied()))
@@ -762,7 +888,10 @@ mod tests {
         }
         for needle in [
             "tauri frontend staged: ${STAGE_DIR} (${files} files${detail})",
-            "`；主窗 WASM：hm-ui 装配 ${hmUi.staged} 个、排除 ${hmUi.skipped} 个`",
+            "`；主窗 WASM：hm-ui 装配 ${hmUi.staged} 个、排除 ${hmUi.skipped} 个，含悬浮层试用页 ${OVERLAY_PAGE_WASM}`",
+            "`hm-ui 产物缺悬浮层页 ${path.join(distDir, OVERLAY_PAGE_WASM)}（overlayEngine = \"wasm\" 时悬浮层窗口载它）` +",
+            "'——重跑 npm run build:ui',",
+            "`hm-ui 悬浮层装配自检失败（${OVERLAY_PAGE_WASM}）:\\n  ${overlayProblems.join('\\n  ')}`,",
             "`缺少 ${label}——先跑 npm run build`",
             "/(?:^|[\\s;(])(?:import|export)\\b[^'\"]*?from\\s*['\"](\\.[^'\"]+)['\"]/g",
         ] {
