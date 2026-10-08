@@ -73,24 +73,6 @@ fn timer_delay_ms(until: i64, now_ms: f64) -> f64 {
     (until as f64 - now_ms + TIMER_PAD_MS).max(TIMER_PAD_MS)
 }
 
-/// 到点计时器的代际键：(局内, 收起时刻)。离局（TS `clear`）或宿主换了收起时刻（对局中途关开主播模式、20 s 内连开
-/// 两局）时，旧计时器作废（审计 a #113）。
-type TimerKey = (bool, Option<i64>);
-
-fn timer_key(i: &MaskInputs) -> TimerKey {
-    (i.in_game, i.until)
-}
-
-/// 要不要有一只到点计时器：默认档主贴片显示中、局内、宿主给了收起时刻。
-fn timer_wanted(show_main: bool, i: &MaskInputs) -> bool {
-    show_main && i.in_game && !i.always && i.until.is_some()
-}
-
-/// 这一轮先清掉旧计时器：不再需要，或代际键变了。
-fn timer_stale(prev: Option<TimerKey>, key: TimerKey, wanted: bool) -> bool {
-    !wanted || prev.is_some_and(|p| p != key)
-}
-
 /// 比例坐标的三态（TS `ratioPosState`，O-12；与 `geometry::ratio_pos_state` 同口径，那份签名 §4.8 未定死，
 /// 这里只用来分「合法 / 用默认 / 非法」三路）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,6 +119,24 @@ fn clear_mask_timer() {
     if let Some(handle) = MASK_TIMER.take() {
         handle.clear();
     }
+}
+
+/// 到点计时器的代际键：(局内, 收起时刻)。离局（TS `clear`）或宿主换了收起时刻（对局中途关开主播模式、20 s 内连开
+/// 两局）时，旧计时器作废（审计 a #113）。
+type TimerKey = (bool, Option<i64>);
+
+fn timer_key(i: &MaskInputs) -> TimerKey {
+    (i.in_game, i.until)
+}
+
+/// 要不要有一只到点计时器：默认档主贴片显示中、局内、宿主给了收起时刻。
+fn timer_wanted(show_main: bool, i: &MaskInputs) -> bool {
+    show_main && i.in_game && !i.always && i.until.is_some()
+}
+
+/// 这一轮先清掉旧计时器：不再需要，或代际键变了。
+fn timer_stale(prev: Option<TimerKey>, key: TimerKey, wanted: bool) -> bool {
+    !wanted || prev.is_some_and(|p| p != key)
 }
 
 /// 把一片遮罩落到位（TS `positionMaskTile`）：拖动中整片不碰；松手后到回显之前用已提交的比例；
