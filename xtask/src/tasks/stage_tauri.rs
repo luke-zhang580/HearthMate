@@ -272,7 +272,7 @@ fn publish_stage(next_root: &Path, stage_root: &Path) -> crate::Result<()> {
     for rel in HOST_FILES {
         let from = next_root.join(rel);
         if from.exists() {
-            fs::copy(&from, stage_root.join(rel))?;
+            fs::copy(from, stage_root.join(rel))?;
         }
     }
     Ok(())
@@ -332,7 +332,7 @@ fn stage_ts_trees(root: &Path, next_root: &Path) -> crate::Result<()> {
     for host in ["index.html", "overlay.html"] {
         let file = next_root.join("renderer").join(host);
         let html = stage_html(&util::read_text(&file)?)?;
-        fs::write(&file, html)?;
+        fs::write(file, html)?;
     }
     let missing = import_problems(next_root)?;
     if !missing.is_empty() {
@@ -354,7 +354,7 @@ fn newest_mtime(path: &Path) -> crate::Result<SystemTime> {
     }
     let mut newest = UNIX_EPOCH;
     for file in walk(path)? {
-        newest = newest.max(fs::metadata(&file)?.modified()?);
+        newest = newest.max(fs::metadata(file)?.modified()?);
     }
     Ok(newest)
 }
@@ -363,7 +363,7 @@ fn newest_mtime(path: &Path) -> crate::Result<SystemTime> {
 fn warn_if_hm_ui_stale(root: &Path, dist_dir: &Path) -> crate::Result<()> {
     let index = dist_dir.join(MAIN_PAGE_WASM);
     let built = if index.exists() {
-        fs::metadata(&index)?.modified()?
+        fs::metadata(index)?.modified()?
     } else {
         UNIX_EPOCH
     };
@@ -422,11 +422,11 @@ fn stage_hm_ui(
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::copy(dist_dir.join(rel), &to)?;
+        fs::copy(dist_dir.join(rel), to)?;
     }
     let index = next_root.join(MAIN_PAGE_WASM);
     let html = stage_html(&util::read_text(&index)?)?;
-    fs::write(&index, &html)?;
+    fs::write(index, &html)?;
     let exists = |rel: &str| next_root.join(rel).exists();
     let problems = main_window::hm_ui_page_problems(&html, &exists, expect_csp);
     if !problems.is_empty() {

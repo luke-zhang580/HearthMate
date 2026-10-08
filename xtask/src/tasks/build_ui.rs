@@ -229,7 +229,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         main_window::HM_UI_DIR
     );
     let mut cmd = Command::new("trunk");
-    cmd.args(&trunk)
+    cmd.args(trunk)
         .current_dir(root.join(main_window::HM_UI_DIR));
     for (key, value) in &changes {
         match value {
