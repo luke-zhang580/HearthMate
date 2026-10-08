@@ -1,4 +1,4 @@
-/* global document, performance, window, URL, location, fetch -- 浏览器模块脚本（trunk 拷进 dist，由 index.html / overlay.html 引用），不是 Node 脚本 */
+/* global document, performance, window, URL, location, fetch, console -- 浏览器模块脚本（trunk 拷进 dist，由 index.html / overlay.html 引用），不是 Node 脚本 */
 // hm-ui 引导脚本：trunk 的 pattern_script（见 Trunk.toml）把默认的内联 <script type="module"> 换成
 // <script type="module" src="boot.js" data-hm-boot data-js=… data-wasm=…>，这里按那两个属性加载
 // wasm-bindgen 生成的 JS 胶水并初始化 wasm（CSP script-src 'self' 不放行内联脚本）。
@@ -55,15 +55,62 @@ if (el?.dataset.entry !== 'overlay' && wantsOverlay()) {
 const icons = fetch(new URL('icons.svg', document.baseURI))
   .then((res) => (res.ok ? res.text() : null))
   .catch(() => null);
-const t0 = performance.now();
-const { default: init } = await import(jsUrl);
-const svg = await icons;
-if (svg)
-  document.body.insertAdjacentHTML(
-    'afterbegin',
-    svg.replace('style="display: none"', 'class="hidden"'),
-  );
-await init({ module_or_path: wasmUrl });
-// 冷启动：取 JS 胶水 + 取 wasm + 编译实例化 + main() 同步部分（首帧数据是异步的，不含在内）；r13 起含等图标 sprite
-// 与注入它（与胶水 JS 并行取，通常先到；注入原先在 main() 之后异步做）
-window.__HM_BOOT__ = { initMs: performance.now() - t0 };
+// wasm 起不来（胶水 JS / wasm 404、CSP 拦下 WebAssembly 编译、wasm 校验或实例化失败、main() 同步段 panic 后 trap）时，
+// wasm 里的致命兜底（src/fatal.rs）还没装上或已随 trap 停摆（r13 w3-parity-fix P2-2）。这里尽力经 renderer_log 落主进程
+// 日志（参数形状同 fatal.rs report：{ payload: { level, message } }），再往 body 写一条静态横幅：id / 类名 / role 同
+// fatal.rs ensure_banner（banner err fatal fatal-banner），英文、中文各一句，不依赖字典；兜底内联样式经 CSSOM 写（CSP
+// style-src 'self' 下合法，与 fatal.rs FALLBACK_CSS 逐字相同）。wasm 的 panic 兜底已经挂出横幅时不覆盖它。
+const FALLBACK_CSS =
+  'position:fixed;top:0;left:0;right:0;z-index:var(--z-fatal,1100);display:flex;' +
+  'align-items:center;gap:12px;min-height:44px;padding:0 16px;' +
+  'background:var(--hm-err-soft,rgba(120,24,32,.94));color:var(--hm-err-text,#fff);' +
+  'border-bottom:1px solid var(--hm-err-line,transparent);' +
+  'font:13px/1.4 var(--hm-font,sans-serif)';
+
+function bootFailed(err) {
+  console.error('[hm-ui] boot failed', err);
+  let detail = String(err?.message ?? err ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!detail) detail = 'Unknown error';
+  try {
+    const message = `[hm-ui] boot: ${detail}${err?.stack ? `\n${err.stack}` : ''}`.slice(0, 4000);
+    window.__TAURI__?.core
+      ?.invoke?.('renderer_log', { payload: { level: 'error', message } })
+      ?.catch?.(() => {});
+  } catch {
+    // 日志通道本身失败不再上报
+  }
+  let banner = document.getElementById('fatal-banner');
+  if (banner && !banner.classList.contains('hidden')) return;
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'fatal-banner';
+    banner.className = 'banner err fatal fatal-banner';
+    banner.setAttribute('role', 'alert');
+    banner.style.cssText = FALLBACK_CSS;
+    document.body.prepend(banner);
+  }
+  const shown = detail.length > 200 ? `${detail.slice(0, 199)}…` : detail;
+  (document.getElementById('fatal-banner-text') ?? banner).textContent =
+    `HearthMate failed to start: ${shown}. Restart the app; if this keeps happening, check the logs folder. ` +
+    'HearthMate 界面启动失败，请重启应用；若持续出现，请查看日志目录。';
+  banner.classList.remove('hidden');
+}
+
+try {
+  const t0 = performance.now();
+  const { default: init } = await import(jsUrl);
+  const svg = await icons;
+  if (svg)
+    document.body.insertAdjacentHTML(
+      'afterbegin',
+      svg.replace('style="display: none"', 'class="hidden"'),
+    );
+  await init({ module_or_path: wasmUrl });
+  // 冷启动：取 JS 胶水 + 取 wasm + 编译实例化 + main() 同步部分（首帧数据是异步的，不含在内）；r13 起含等图标 sprite
+  // 与注入它（与胶水 JS 并行取，通常先到；注入原先在 main() 之后异步做）
+  window.__HM_BOOT__ = { initMs: performance.now() - t0 };
+} catch (err) {
+  bootFailed(err);
+}
