@@ -1745,7 +1745,11 @@ mod tests {
         assert_eq!(meta_num(12.0), "12");
         assert_eq!(meta_num(12.34), "12.3");
         assert_eq!(meta_num(48.25), "48.3");
-        assert_eq!(format_draw_pct(0.0325), "3.3%", "3.25 恰好一半取大");
+        assert_eq!(
+            format_draw_pct(0.0625),
+            "6.3%",
+            "6.25 恰好一半取大（Rust `{:.1}` 写 6.2）"
+        );
         assert_eq!(format_draw_pct(1.0), "100.0%");
         assert_eq!(format_draw_pct(1.5), "100.0%", "夹到 100");
         assert_eq!(format_draw_pct(f64::NAN), "");
