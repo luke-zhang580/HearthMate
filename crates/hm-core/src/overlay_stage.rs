@@ -18,13 +18,14 @@
 //! | TS | Rust |
 //! | --- | --- |
 //! | `panel.ts` `mulliganOfferCards` | `mulligan_offer_cards`（卡名比较用 [`crate::collate::compare_card_name`]，TS 是 `localeCompare`） |
-//! | `overlayMath.ts` `metaOf` / `metaSourceOf(id, 'mullKeep')`（`cardIdLookupKeys` 多键回查） | `meta_entry` / `keep_from_cloud` |
+//! | `overlayMath.ts` `metaOf` / `metaSourceOf(id, 'mullKeep')`（`cardIdLookupKeys` 多键回查） | `meta_entry` / `keep_source_of` |
 //! | `panel.ts` `mullKeepTone` / `mullKeepAdviceTrusted` | 复用 [`crate::tracker::mulligan::mulligan_advice_of_keep`] / [`crate::tracker::mulligan::mull_keep_advice_trusted`]（战绩调度建议同一份） |
 //! | `mulligan.ts` `mulliganAdvice`（徽章文案 / 可信 / 低样本 / 数值 / 样本量） | `stage_card` |
+//! | `mulligan.ts` `mulliganAdvice` 的 `keepTitle`（r14；`overlayMath.ts` `metaSourceOf` / `metaSampleSuffix`） | `keep_source_of` / `keep_title`（来源注记复用 `crate::deck_panel`） |
 //! | `mulligan.ts` `renderMulliganOnCards` 的 `withHead` | [`mulligan_stage_vm`] 的 `with_head` |
 //! | `panel.ts` `overlayMetaNum`、`format.ts` `compactCount` | `meta_num` / `compact_count` |
 //! | `oppHandMarkers.ts` `sourceIcon` / `buildMarkerChip` 的各格显隐 | `marker_badge` / `marker_chip` |
-//! | `panel.ts` `oppHandMarkerTurn` / `oppHandMarkerName` / `oppHandKnown` / `oppHandAged` | `marker_turn` / `marker_name` / `marker_chip` |
+//! | `panel.ts` `oppHandMarkerTurn` / `oppHandMarkerName` / `oppHandKnown` / `oppHandAged` | `marker_turn` / `marker_round`（r14） / `marker_name` / `marker_chip` |
 //! | `geometry.ts` `oppHandMarkerCompact` | `opp_hand_markers_vm` 的 `compact` |
 //! | `streamer.ts` `streamerMaskGameStartAction` + `overlayHud.ts` `noteStreamerGameFlow` | [`StreamerMaskClock`] |
 //!
@@ -43,12 +44,13 @@ use serde_json::Value;
 
 use crate::card_id::{card_id_lookup_keys, is_the_coin};
 use crate::collate::compare_card_name;
+use crate::deck_panel::{cloud_source_text, constructed_of, note_kind, MetaNoteKind};
 use crate::jsfmt::js_to_fixed;
 use crate::tracker::game_round;
 use crate::tracker::mulligan::{mull_keep_advice_trusted, mulligan_advice_of_keep};
 use crate::types::{
-    CardLiteVM, MetaStatEntry, MetaStatSource, MetaStatSourceEntry, MulliganAdvice, OppHandCardVM,
-    OppHandOrigin, UiText,
+    CardLiteVM, CloudConstructedVM, MetaStatEntry, MetaStatSource, MetaStatSourceEntry,
+    MulliganAdvice, OppHandCardVM, OppHandOrigin, UiText,
 };
 
 /* ═════════════════════════ O-04 留牌贴牌舞台 ═════════════════════════ */
@@ -69,6 +71,8 @@ pub struct MulliganStageInput<'a> {
     pub sample: bool,
     /// `cloud.constructed.aggregate`：云端构筑是跨原型聚合（没匹配到原型）
     pub cloud_aggregate: bool,
+    /// `AppState.cloud` 分片原值（无数据时 `null` / `None`）：「留牌一句」的云统计来源句读其中的 `constructed`（r14）
+    pub cloud: Option<&'a Value>,
 }
 
 /// 留牌贴牌舞台的逐格内容（TS `renderMulliganOnCards` + `mulliganAdvice`）。候选不足 3 张时 `None`
@@ -79,7 +83,12 @@ pub fn mulligan_stage_vm(i: &MulliganStageInput<'_>) -> Option<MulliganStageVM> 
     if offer.is_empty() {
         return None;
     }
-    let cards: Vec<MulliganStageCardVM> = offer.into_iter().map(|c| stage_card(c, i)).collect();
+    // 云统计构筑摘要整帧只解一次（只有来源是云端的格子用得到）
+    let constructed = i.cloud.and_then(constructed_of);
+    let cards: Vec<MulliganStageCardVM> = offer
+        .into_iter()
+        .map(|c| stage_card(c, i, constructed.as_ref()))
+        .collect();
     // 样本量写进格子（D1-13）：有一格有就都出头行
     let with_head = cards.iter().any(|c| c.sample.is_some());
     Some(MulliganStageVM { cards, with_head })
@@ -112,7 +121,13 @@ fn mulligan_offer_cards(hand: &[CardLiteVM]) -> Vec<&CardLiteVM> {
 /// - 无留牌率：无统计，两格写占位；
 /// - 有留牌率但不可信（演示 / 非切片补回 / 未标可靠或无样本数 / 云端跨原型聚合）：写原因、挂 ○，数值照常；
 /// - 可信：按 55 / 45 给色阶与建议。
-fn stage_card(c: &CardLiteVM, i: &MulliganStageInput<'_>) -> MulliganStageCardVM {
+///
+/// 有留牌率时另给悬停提示的「留牌一句」（[`keep_title`]）。
+fn stage_card(
+    c: &CardLiteVM,
+    i: &MulliganStageInput<'_>,
+    constructed: Option<&CloudConstructedVM>,
+) -> MulliganStageCardVM {
     let meta = meta_entry(i.meta, &c.card_id).unwrap_or_default();
     let sample_n = meta.mull_keep_n.filter(|&n| n != 0);
     let mut card = MulliganStageCardVM {
@@ -136,8 +151,10 @@ fn stage_card(c: &CardLiteVM, i: &MulliganStageInput<'_>) -> MulliganStageCardVM
         card.keep_wr = Some(wr);
         card.wr_text = pct_text(wr);
     }
+    let keep_source = keep_source_of(i.sources, &c.card_id);
+    card.keep_title = Some(keep_title(keep, &meta, keep_source, i.sample, constructed));
     // 跨原型聚合只对云端数据有意义（TS `keepSource === 'cloud' && aggregate`）
-    let cloud_aggregate = i.cloud_aggregate && keep_from_cloud(i.sources, &c.card_id);
+    let cloud_aggregate = i.cloud_aggregate && keep_source == Some(MetaStatSource::Cloud);
     let trusted = mull_keep_advice_trusted(
         i.sample,
         cloud_aggregate,
@@ -183,17 +200,68 @@ fn meta_entry(meta: &Value, card_id: &str) -> Option<MetaStatEntry> {
     MetaStatEntry::deserialize(hit).ok()
 }
 
-/// 这张牌的留牌率来自云端（TS `metaSourceOf(id, 'mullKeep') === 'cloud'`：依次找第一个有值的来源条目）。
-fn keep_from_cloud(sources: &Value, card_id: &str) -> bool {
-    let Some(map) = sources.as_object() else {
-        return false;
-    };
+/// 这张牌留牌率的来源（TS `metaSourceOf(id, 'mullKeep')`：依次找第一个有值的来源条目，取其 `mullKeep`）。
+fn keep_source_of(sources: &Value, card_id: &str) -> Option<MetaStatSource> {
+    let map = sources.as_object()?;
     card_id_lookup_keys(card_id)
         .into_iter()
         .find_map(|key| map.get(key.as_str()).filter(|v| v.is_object()))
         .and_then(|v| MetaStatSourceEntry::deserialize(v).ok())
         .and_then(|s| s.mull_keep)
-        == Some(MetaStatSource::Cloud)
+}
+
+/// 悬停提示的「留牌一句」（TS `mulligan.ts` `mulliganAdvice` 99–112 的 `keepTitle`）：
+///
+/// - 正文 `meta.keep`：`{mullKeep}` 留牌率、`{mullWr}` 留牌胜率（缺省写「—」），数值走 `overlayMetaNum`；
+/// - 来源注记（`metaSampleSuffix(keepSource, { sliced })`）：换行接示例数据或云统计来源句；这一行同时写留牌率与留牌
+///   胜率，两项有一项是从非切片总表补回的就不按切片标（IR-G1c-04），分支与卡组面板胜率行同一份
+///   （[`crate::deck_panel::note_kind`] / [`crate::deck_panel::cloud_source_text`]）；
+/// - 有样本数（非 0）时再接 ` · ` + `meta.sampleN`（原值，不压缩——格子头行那一份才压缩）。
+fn keep_title(
+    keep: f64,
+    meta: &MetaStatEntry,
+    source: Option<MetaStatSource>,
+    sample: bool,
+    constructed: Option<&CloudConstructedVM>,
+) -> UiText {
+    let mull_wr = meta.mull_wr.map_or_else(|| EMPTY_CELL.to_owned(), meta_num);
+    let line = UiText::with_vars(
+        "meta.keep",
+        [
+            ("mullKeep", UiText::raw(meta_num(keep))),
+            ("mullWr", UiText::raw(mull_wr)),
+        ],
+    );
+    let unsliced = meta.mull_keep_sliced == Some(false)
+        || (meta.mull_wr.is_some() && meta.mull_wr_sliced == Some(false));
+    let note = note_kind(
+        source,
+        unsliced.then_some(false),
+        sample,
+        constructed.is_some(),
+    )
+    .and_then(|kind| match kind {
+        MetaNoteKind::Sample => Some(UiText::key("meta.sampleTag")),
+        MetaNoteKind::Cloud => constructed.map(|src| cloud_source_text(src, true)),
+        MetaNoteKind::CloudUnsliced => constructed.map(|src| cloud_source_text(src, false)),
+    });
+    let sample_n = meta.mull_keep_n.filter(|&n| n != 0);
+    if note.is_none() && sample_n.is_none() {
+        return line;
+    }
+    let mut parts = vec![line];
+    if let Some(note) = note {
+        parts.push(UiText::raw("\n"));
+        parts.push(note);
+    }
+    if let Some(n) = sample_n {
+        parts.push(UiText::raw(" · "));
+        parts.push(UiText::with_vars(
+            "meta.sampleN",
+            [("n", UiText::raw(n.to_string()))],
+        ));
+    }
+    UiText::join(parts, "")
 }
 
 /// 百分数格（TS `` `${metaNum(v)}%` ``）。
@@ -297,7 +365,14 @@ fn marker_chip(c: &OppHandCardVM, compact: bool) -> OppHandMarkerChipVM {
             .map(|b| i64::try_from(b.len()).unwrap_or(i64::MAX)),
         // TS `oppHandAged`：缺省（刚入手 / 无 tag）按 0 计
         aged: (c.turns_in_hand.unwrap_or(0) >= OPP_HAND_AGED_TURNS).then_some(true),
+        round: marker_round(c),
     }
+}
+
+/// 入手的游戏回合（r14；TS `oppHandMarkerTurn` 的 `{ kind: 'turn', round }`，键值表「入手回合」行用它，
+/// `oppHandMarkers.ts` `chipTipRows` 72–75）：与 [`marker_turn`] 同一判定，调度期缺省。
+fn marker_round(c: &OppHandCardVM) -> Option<i64> {
+    (c.origin != OppHandOrigin::Start && c.turn > 0).then(|| game_round(c.turn))
 }
 
 /// 来源角标（TS `sourceIcon`）：偷取优先于锻造、礼品与生成。
@@ -318,13 +393,12 @@ fn marker_badge(c: &OppHandCardVM) -> Option<OppHandMarkerBadge> {
 /// 左端入手回合（TS `oppHandMarkerTurn`）：起手与回合标签还没落的牌（`turn <= 0`）归调度期，写「回合 0」是假精度；
 /// 其余写游戏回合（TURN 是半回合，过 [`game_round`]）。
 fn marker_turn(c: &OppHandCardVM) -> UiText {
-    if c.origin == OppHandOrigin::Start || c.turn <= 0 {
-        UiText::key("overlay.oppHandMarkMull")
-    } else {
-        UiText::with_vars(
+    match marker_round(c) {
+        None => UiText::key("overlay.oppHandMarkMull"),
+        Some(round) => UiText::with_vars(
             "overlay.oppHandMarkTurn",
-            [("n", UiText::raw(game_round(c.turn).to_string()))],
-        )
+            [("n", UiText::raw(round.to_string()))],
+        ),
     }
 }
 
@@ -489,6 +563,7 @@ mod tests {
             sources,
             sample,
             cloud_aggregate: aggregate,
+            cloud: None,
         })
         .expect("三张候选应出舞台")
     }
@@ -627,9 +702,15 @@ mod tests {
         );
         assert_eq!(meta_entry(&Value::Null, "A1"), None);
         let sources = json!({ "CORE_A1": null, "A1": { "mullKeep": "cloud" } });
-        assert!(keep_from_cloud(&sources, "CORE_A1"));
-        assert!(!keep_from_cloud(&json!({ "A1": { "wr": "cloud" } }), "A1"));
-        assert!(!keep_from_cloud(&Value::Null, "A1"));
+        assert_eq!(
+            keep_source_of(&sources, "CORE_A1"),
+            Some(MetaStatSource::Cloud)
+        );
+        assert_eq!(
+            keep_source_of(&json!({ "A1": { "wr": "cloud" } }), "A1"),
+            None
+        );
+        assert_eq!(keep_source_of(&Value::Null, "A1"), None);
     }
 
     /// `overlayMetaNum` / `compactCount` / `toFixed(1)` 的口径（JS 平局朝绝对值大的一侧）。
@@ -692,6 +773,156 @@ mod tests {
         // 混排：两个汉字（2）+ 四个字母（2）正好用满
         assert_eq!(marker_name("火球Bolt"), "火球Bolt");
         assert_eq!(marker_name("火球Bolts"), "火球Bolt…");
+    }
+
+    /// r14 `OppHandMarkerChipVM.round`：TS `oppHandMarkers.ts` `chipTipRows` 72–75（`turn.kind === 'turn'` 才出「入手
+    /// 回合」行，值 `fmt('overlay.turn', { n: turn.round })`）——与胶囊左端 `oppHandMarkerTurn` 同一个数、同一判定。
+    #[test]
+    fn marker_round_matches_the_chip_turn() {
+        assert_eq!(marker_round(&opp_card(0, OppHandOrigin::Created)), None);
+        assert_eq!(marker_round(&opp_card(4, OppHandOrigin::Start)), None);
+        assert_eq!(marker_round(&opp_card(5, OppHandOrigin::Drawn)), Some(3));
+        assert_eq!(marker_round(&opp_card(2, OppHandOrigin::Created)), Some(1));
+        let vm = opp_hand_markers_vm(&[
+            opp_card(0, OppHandOrigin::Start),
+            opp_card(5, OppHandOrigin::Drawn),
+        ]);
+        let rounds: Vec<Option<i64>> = vm.chips.iter().map(|c| c.round).collect();
+        assert_eq!(rounds, [None, Some(3)]);
+        assert_eq!(
+            vm.chips[1].turn,
+            turn_text("3"),
+            "胶囊文字与 round 同一个数"
+        );
+    }
+
+    /// r14 `MulliganStageCardVM.keepTitle`：TS `mulligan.ts` `mulliganAdvice` 99–112——
+    /// `fmt('meta.keep', { mullKeep, mullWr })` + `metaSampleSuffix(keepSource, { sliced })` + ` · ` 样本 N。
+    #[test]
+    fn keep_title_carries_source_note_and_sample() {
+        let keep_line = |keep: &str, wr: &str| {
+            UiText::with_vars(
+                "meta.keep",
+                [("mullKeep", UiText::raw(keep)), ("mullWr", UiText::raw(wr))],
+            )
+        };
+        let sample_n = |n: &str| UiText::with_vars("meta.sampleN", [("n", UiText::raw(n))]);
+        let one = |entry: Value, sources: Value, sample: bool, cloud: Option<&Value>| {
+            let meta = json!({ "A1": entry });
+            mulligan_stage_vm(&MulliganStageInput {
+                hand: &three(),
+                meta: &meta,
+                sources: &sources,
+                sample,
+                cloud_aggregate: false,
+                cloud,
+            })
+            .expect("三张候选应出舞台")
+            .cards[0]
+                .keep_title
+                .clone()
+        };
+
+        // 本地来源、无样本数：只有正文；没有留牌胜率写「—」
+        assert_eq!(
+            one(
+                json!({ "mullKeep": 61.5 }),
+                json!({ "A1": { "mullKeep": "local" } }),
+                false,
+                None
+            ),
+            Some(keep_line("61.5", "—"))
+        );
+        // 演示数据（来源缺省 + 整表示例）：换行接示例注记，再接样本 N（原值 12345，不压缩成 12.3k）
+        assert_eq!(
+            one(
+                json!({ "mullKeep": 52.25, "mullWr": 61.04, "mullKeepN": 12_345 }),
+                Value::Null,
+                true,
+                None
+            ),
+            Some(UiText::join(
+                vec![
+                    keep_line("52.3", "61"),
+                    UiText::raw("\n"),
+                    UiText::key("meta.sampleTag"),
+                    UiText::raw(" · "),
+                    sample_n("12345"),
+                ],
+                ""
+            ))
+        );
+        // 样本数 0 不写样本段
+        assert_eq!(
+            one(
+                json!({ "mullKeep": 55.0, "mullKeepN": 0 }),
+                Value::Null,
+                false,
+                None
+            ),
+            Some(keep_line("55", "—"))
+        );
+
+        // 云端来源：来源句与卡组面板胜率行同一份（`cloud_source_text`），按切片标记决定带不带切片
+        let cloud = json!({ "constructed": {
+            "source": "Firestone", "format": "standard", "rank": "legend", "time": "last-patch",
+            "aggregate": false, "coinPlay": "coin",
+        }});
+        let src: CloudConstructedVM =
+            serde_json::from_value(cloud["constructed"].clone()).expect("构筑摘要");
+        let cloud_src = json!({ "A1": { "mullKeep": "cloud" } });
+        let titled = |sliced_note: UiText| {
+            Some(UiText::join(
+                vec![keep_line("58", "51"), UiText::raw("\n"), sliced_note],
+                "",
+            ))
+        };
+        assert_eq!(
+            one(
+                json!({ "mullKeep": 58.0, "mullWr": 51.0 }),
+                cloud_src.clone(),
+                false,
+                Some(&cloud)
+            ),
+            titled(cloud_source_text(&src, true))
+        );
+        // 留牌胜率从非切片总表补回（mullWrSliced: false）：整行不带切片（IR-G1c-04）
+        assert_eq!(
+            one(
+                json!({ "mullKeep": 58.0, "mullWr": 51.0, "mullWrSliced": false }),
+                cloud_src.clone(),
+                false,
+                Some(&cloud)
+            ),
+            titled(cloud_source_text(&src, false))
+        );
+        // 没有留牌胜率时 mullWrSliced 不算数
+        assert_eq!(
+            one(
+                json!({ "mullKeep": 58.0, "mullWrSliced": false }),
+                cloud_src.clone(),
+                false,
+                Some(&cloud)
+            ),
+            Some(UiText::join(
+                vec![
+                    keep_line("58", "—"),
+                    UiText::raw("\n"),
+                    cloud_source_text(&src, true),
+                ],
+                ""
+            ))
+        );
+        // 云端来源但没有构筑摘要（云统计关着）：不挂来源句
+        assert_eq!(
+            one(json!({ "mullKeep": 58.0 }), cloud_src, false, None),
+            Some(keep_line("58", "—"))
+        );
+        // 没有留牌率：不给（TS 的 keepTitle 只在 `mullKeep != null` 的分支里赋值）
+        assert_eq!(
+            one(json!({ "mullKeepN": 80 }), Value::Null, false, None),
+            None
+        );
     }
 
     /// `overlayOppHandMarkersDom`「逐张胶囊……」③ 的胶囊内容：5 张（起手已知 / 抽到已知 / 生成带候选池 /

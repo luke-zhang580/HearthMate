@@ -68,7 +68,7 @@ use hm_core::ipc::*;
 use hm_core::match_views::*;
 // WASM 批 4 O-02：对手面板的契约在 `hm_contract::opp_panel`（hm-core 经 `opp_panel` 重导出）
 use hm_core::opp_panel::{
-    BoardKeywordMark, GravePoolKey, OppHandSource, OppHandTurnKind, OppHandTurnLabelVM,
+    BoardKeywordMark, GravePoolKey, OppHandSource, OppHandTurnKind, OppHandTurnLabelVM, OppKvRowVM,
     OppPanelSectionsVM, OppPanelVM, OppSecretsVM, OppSubChipKind, OppSubChipVM,
 };
 use hm_core::overlay_vm::{
@@ -195,6 +195,8 @@ fn modules() -> Vec<Module> {
                 OppPanelSectionsVM,
                 OppSecretsVM,
                 OppPanelVM,
+                // r14-host-gaps：对手面板推测分节的键值提示一行（OppPanelVM.guessTip）
+                OppKvRowVM,
                 GraveKind,
                 // WASM 批 4（O-02）：墓地机制池键（GravePoolsVM.badges / GraveCardVM.poolMarks）
                 GravePoolKey,

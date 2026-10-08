@@ -1668,8 +1668,9 @@ fn attach_overlay_vm(
 /// 留牌贴牌舞台的逐格评分（WASM 批 4 O-04，[`hm_core::overlay_stage::mulligan_stage_vm`]）：`AppState.overlay.mulligan`。
 ///
 /// 只在 `overlay.panels.mulliganStage` 为真时给（门由 [`attach_overlay_vm`] 判好，这里不重判）。评分读的是下发给渲染层的
-/// 同一组分片——`metaStats` / `metaStatsSources` / `metaStatsSample` 与云统计分片的 `constructed.aggregate`（TS
-/// `mulliganAdvice` 读的就是这几项）——所以要在数据面到手之后叠，不能放进对局态 VM。纯计算、不读时钟。
+/// 同一组分片——`metaStats` / `metaStatsSources` / `metaStatsSample` 与云统计分片的 `constructed`（`aggregate` 定可信，
+/// 整段给「留牌一句」的来源句，r14；TS `mulliganAdvice` 读的就是这几项）——所以要在数据面到手之后叠，不能放进对局态
+/// VM。纯计算、不读时钟。
 fn attach_mulligan_stage(snapshot: &mut hm_core::types::AppState, data: &DataPlane) {
     let Some(overlay) = snapshot.overlay.as_mut() else {
         return;
@@ -1695,6 +1696,8 @@ fn attach_mulligan_stage(snapshot: &mut hm_core::types::AppState, data: &DataPla
             sources: &data.meta_sources.value,
             sample: data.meta_sample,
             cloud_aggregate,
+            // r14「留牌一句」的云统计来源句（TS `metaSampleSuffix` 读 `state.cloud.constructed`）
+            cloud: Some(&*data.cloud.value),
         });
 }
 
@@ -1745,6 +1748,7 @@ fn attach_arena_draft(snapshot: &mut hm_core::types::AppState, settings: &Value)
 /// `secrets` / `game`，云统计分片原值（TS 读 `state.cloud?.archetypes` / `.constructed`，关着时分片是 `null`）与下发给
 /// 渲染层的那份脱敏设置分片（`uiMode` / `show*` / `overlayPreview` 都不是密钥）；不读时钟，内容不变时热帧去重照常生效。
 fn attach_opp_panel(snapshot: &mut hm_core::types::AppState, settings: &Value, cloud: &Value) {
+    use hm_core::deck_panel::IngestAlertFlags;
     use hm_core::opp_panel::{cloud_wr_of, opp_panel_vm, CloudSlice, OppPanelFlags, OppPanelInput};
     if let Some(archetype) = snapshot.opp.archetype.as_mut() {
         archetype.cloud_wr = cloud_wr_of(archetype, cloud);
@@ -1755,6 +1759,8 @@ fn attach_opp_panel(snapshot: &mut hm_core::types::AppState, settings: &Value, c
         game: &snapshot.game,
         slice: CloudSlice::from_cloud_json(cloud),
         flags: OppPanelFlags::from_settings_json(settings),
+        // r14 `oppPanel.ingestAlerts`：读叠好的 `game` / `hs`（`attach_shell_vm` 之后才有 `hs.logIngestError`）
+        ingest: IngestAlertFlags::of(&snapshot.game, &snapshot.hs),
     });
     snapshot.opp_panel = Some(panel);
 }

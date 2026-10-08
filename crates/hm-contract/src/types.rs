@@ -263,6 +263,11 @@ contract! {
         /// 行内胜率引用到的来源注记（WASM 批 4 O-01，见 `CardMetaVM.note`）；没有行引用时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub meta_notes: Option<crate::deck_panel::MetaNotesVM>,
+        /// 当前卡组是卡组库里的哪一套（r14，`SavedDeck.id`；TS `overlay.ts` `currentDeckIndex` → `deckIndexOf`：先认
+        /// 卡组码文本相同的第一套，认不出再按牌表指纹认第一套）。悬浮层切换卡组弹层据此给那一行标 `.on`；
+        /// 没有卡组码、或库里没有同牌表的一套时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub lib_deck_id: Option<String>,
     }
 }
 
@@ -626,6 +631,10 @@ contract! {
         /// 由 hm-app 按本机表叠加（同 `history`）；非竞技场 / 没有命中时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub arena_package_hints: Option<Vec<ArenaPackageHintVM>>,
+        /// 导入卡组行的概率列开着（r14，同 `DeckVM.oddsColumn`；TS `opp.ts` 的 `oddsOn = overlayDrawOdds &&
+        /// deckModelReliable`）：概率设置开着且对手卡组模型可信（可信即已导入）。只写 `Some(true)`，由帧装配叠
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub odds_column: Option<bool>,
     }
 }
 
