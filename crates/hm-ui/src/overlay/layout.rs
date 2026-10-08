@@ -32,12 +32,12 @@ use super::ctx::{use_overlay, OverlayCtx, PanelName};
 use super::drag::{self, LegacyJob, StageKey, Target};
 use super::geometry::{
     arena_draft_stage_pos, arena_draft_stage_rect, body_zoom_fit, body_zoom_needs_fix,
-    body_zoom_refit, clamp_overlay_panel_pos, hand_markers_stage_rect, measure_visible_span,
-    mulligan_stats_rects, overlay_default_panel_pos, overlay_effective_scale, overlay_font_px,
-    overlay_panel_auto_max_height, overlay_panel_fixed_height, overlay_panel_top_avoiding,
-    overlay_panel_width, overlay_panel_zoom_key, overlay_stage_scale, resolve_overlay_panel_pos,
-    secret_cands_placement, AnchorMode, MulliganRectsInput, PanelSide, Rect, SecretCandsInput, Xy,
-    ZoomKeyInput,
+    body_zoom_refit, clamp_overlay_panel_pos, counter_host_needs_refit, hand_markers_stage_rect,
+    measure_visible_span, mulligan_stats_rects, overlay_default_panel_pos, overlay_effective_scale,
+    overlay_font_px, overlay_panel_auto_max_height, overlay_panel_fixed_height,
+    overlay_panel_top_avoiding, overlay_panel_width, overlay_panel_zoom_key, overlay_stage_scale,
+    resolve_overlay_panel_pos, secret_cands_placement, AnchorMode, MulliganRectsInput, PanelSide,
+    Rect, SecretCandsInput, Xy, ZoomKeyInput,
 };
 
 /* ───────────────────────── 常量（TS 缺省实参） ───────────────────────── */
@@ -58,6 +58,12 @@ const ZOOM_SLOP: f64 = 2.0;
 const ARENA_LIST_EDGE: f64 = 28.0;
 /// 贴屏奥秘候选浮窗（TS `placeSecretCands` 的 `getElementById('secret-cands')`）。
 const SECRET_CANDS_ID: &str = "secret-cands";
+/// 计数徽章宿主（w4-badges 渲染；TS `patchCounters` 的 `deck-counters` / `opp-counters`）。徽章在 `.panel-body`
+/// 外，增减会改变正文可用高度：枚数或宿主高度变了，该面板本轮按「内容变了」重测缩放。
+const COUNTER_HOSTS: [(PanelName, &str); 2] = [
+    (PanelName::Deck, "deck-counters"),
+    (PanelName::Opp, "opp-counters"),
+];
 
 /// 四块面板，下标 = `PanelName as usize`（与 `OverlayUi::hotkey_hidden` 同口径）。
 const PANELS: [PanelName; 4] = [
@@ -188,6 +194,8 @@ struct LayoutState {
     zoom_keys: [String; 4],
     /// 上次写进奥秘浮窗的 (left, width)（TS `lastSecretGeom`）
     last_secret: Option<(f64, f64)>,
+    /// 计数徽章宿主上次的 (子元素数, 高)（TS `host.dataset.count` / `dataset.h`；None = 首帧，必重测）
+    counter_keys: [Option<(usize, f64)>; 4],
     /// 已排 rAF、尚未执行
     scheduled: bool,
 }
@@ -824,12 +832,15 @@ fn place_secret_cands(ctx: OverlayCtx, g: &Geo, env: &Env, deck: Option<Xy>) {
 
 /// TS `enqueueZoom` × 2 + `scheduleFitFromLoad` 的合并：本轮要测缩放的面板与它是否固定高度。
 fn fit_zoom(ctx: OverlayCtx, g: &Geo, env: &Env) {
-    let (dirty, loads) = LAYOUT.with_borrow_mut(|st| {
+    let (mut dirty, loads) = LAYOUT.with_borrow_mut(|st| {
         (
             std::mem::take(&mut st.zoom_dirty),
             std::mem::take(&mut st.load_dirty),
         )
     });
+    for (p, refit) in counters_refit(ctx.solo) {
+        dirty[p as usize] |= refit;
+    }
     let mut jobs: Vec<(PanelName, bool)> = Vec::new();
     match ctx.solo {
         Some(p @ (PanelName::Deck | PanelName::Opp)) => {
@@ -853,6 +864,43 @@ fn fit_zoom(ctx: OverlayCtx, g: &Geo, env: &Env) {
     if !jobs.is_empty() {
         fit_bodies_zoom(&jobs);
     }
+}
+
+/// 计数徽章宿主的 refit 判定（TS `patchCounters` 返回的 `{ deck, opp }`）：独立对手窗不看我方徽章、独立卡组窗
+/// 不看对手徽章；宿主不在 DOM 里的不算。读 `offsetHeight` 会强制布局——放在本轮写完落位之后、测缩放之前，与测缩放
+/// 共用一次布局。
+fn counters_refit(solo: Option<PanelName>) -> Vec<(PanelName, bool)> {
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(COUNTER_HOSTS.len());
+    for (p, id) in COUNTER_HOSTS {
+        let skip = matches!(
+            (solo, p),
+            (Some(PanelName::Opp), PanelName::Deck) | (Some(PanelName::Deck), PanelName::Opp)
+        );
+        let Some(host) = (!skip)
+            .then(|| doc.get_element_by_id(id))
+            .flatten()
+            .and_then(|el| el.dyn_into::<HtmlElement>().ok())
+        else {
+            continue;
+        };
+        let next = (
+            host.child_element_count() as usize,
+            f64::from(host.offset_height()),
+        );
+        let refit = LAYOUT.with_borrow_mut(|st| {
+            let slot = &mut st.counter_keys[p as usize];
+            let changed = slot.is_none_or(|prev| counter_host_needs_refit(prev, next));
+            if changed {
+                *slot = Some(next);
+            }
+            changed
+        });
+        out.push((p, refit));
+    }
+    out
 }
 
 /// TS `enqueueZoom`：隐藏的面板不测；内容没重建且缩放指纹没变就跳过。
