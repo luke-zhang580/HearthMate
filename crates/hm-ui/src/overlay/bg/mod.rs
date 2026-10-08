@@ -208,8 +208,9 @@ fn sub_visible(chips: &[SubChip], dropped: usize) -> Vec<(BgSubChipKind, i64)> {
 
 /// `#bg-sub`：回合 · 酒馆 · 金币三枚胶囊（宿主给好文案与优先级），金币胶囊挂说明（金币 · 下回合 · 血宝石）。
 ///
-/// 结构（哪几枚）与文本分开：金币一变只改金币胶囊的文本节点。溢出摘除照 TS 逐枚来——量宽要等 DOM 更新完，放在
-/// `request_animation_frame` 里量，放不下就多摘一枚、下一帧再量；摘除数按胶囊文案记账，文案一变从 0 重来（同 TS 每次重写后重量）。
+/// 结构（哪几枚）与文本分开：金币一变只改金币胶囊的文本节点。溢出摘除照 TS 一次摘够——量宽要等 DOM 更新完，放在
+/// `request_animation_frame` 里量，同一帧里逐枚量完再记摘除数（[`fit_sub_chips`]，审计 C-06）；摘除数按胶囊文案记账，
+/// 文案一变从 0 重来（同 TS 每次重写后重量）。
 #[component]
 fn SubChips(show: Memo<bool>) -> impl IntoView {
     let ctx = use_overlay();
@@ -296,7 +297,19 @@ fn SubChips(show: Memo<bool>) -> impl IntoView {
     }
 }
 
-/// 量一次 `#bg-sub`：内容溢出就多摘一枚（TS `scrollWidth > clientWidth`）；量不到宽度（面板隐藏）时全留给 CSS 裁切。
+/// 屏上胶囊再摘的顺序（`shown` 的下标 = `#bg-sub` 子元素顺序）：按保留优先级从小到大，同优先级保持页面顺序。
+/// 摘掉其中前 k 枚与 [`sub_visible`] 摘除数加 k 的结果一致（原生单测对拍）。
+fn drop_order(shown: &[(BgSubChipKind, i64)]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..shown.len()).collect();
+    order.sort_by_key(|&i| shown.get(i).map_or(0, |c| c.1));
+    order
+}
+
+/// 量 `#bg-sub` 并一次摘够（TS `renderSubChips`：同步循环里按保留优先级逐枚摘、每摘一枚重量 `scrollWidth > clientWidth`）。
+///
+/// 胶囊节点归 leptos 管，这里不删节点：同一个动画帧里把要摘的逐枚临时 `display:none` 再量，量完复原、一次记下摘除数；
+/// 记账引起的重绘在微任务里落地、赶在这一帧绘制之前（审计 C-06：此前每个 rAF 只多摘一枚，要摘 ≥2 枚时多出 1–2 帧溢出态）。
+/// 量不到宽度（面板隐藏）时全留给 CSS 裁切；屏上节点数与模型对不上（重绘还没落地）时不量，等下一次。
 fn fit_sub_chips(
     host: NodeRef<leptos::html::Span>,
     chips: Memo<Vec<SubChip>>,
@@ -305,20 +318,57 @@ fn fit_sub_chips(
     let Some(Some(el)) = host.try_get_untracked() else {
         return;
     };
-    let width = el.client_width();
-    if width <= 0 || el.scroll_width() <= width {
+    let overflows = || {
+        let width = el.client_width();
+        width > 0 && el.scroll_width() > width
+    };
+    if !overflows() {
         return;
     }
-    let next = chips
-        .try_with_untracked(|c| {
-            let n = dropped
-                .try_with_untracked(|(key, n)| if key == c { *n } else { 0 })
-                .unwrap_or(0);
-            (n < c.len()).then(|| (c.clone(), n + 1))
-        })
-        .flatten();
-    if let Some(next) = next {
-        dropped.set(next);
+    let Some(Some((key, base))) = chips.try_with_untracked(|c| {
+        let n = dropped
+            .try_with_untracked(|(key, n)| if key == c { *n } else { 0 })
+            .unwrap_or(0);
+        (n < c.len()).then(|| (c.clone(), n))
+    }) else {
+        return;
+    };
+    let shown = sub_visible(&key, base);
+    let mut nodes = Vec::with_capacity(shown.len());
+    let mut next = el.first_element_child();
+    while let Some(node) = next {
+        next = node.next_element_sibling();
+        nodes.push(node);
+    }
+    if nodes.len() != shown.len() {
+        return;
+    }
+    let mut hidden: Vec<web_sys::HtmlElement> = Vec::new();
+    for i in drop_order(&shown) {
+        if !overflows() {
+            break;
+        }
+        let Some(node) = nodes
+            .get(i)
+            .and_then(|n| n.dyn_ref::<web_sys::HtmlElement>())
+        else {
+            break;
+        };
+        if web_sys::HtmlElement::style(node)
+            .set_property("display", "none")
+            .is_err()
+        {
+            break;
+        }
+        hidden.push(node.clone());
+    }
+    let extra = hidden.len();
+    for node in hidden {
+        // 胶囊本来没有行内样式：整条摘掉，不留空 `style=""`
+        let _restored = node.remove_attribute("style");
+    }
+    if extra > 0 {
+        dropped.set((key, base + extra));
     }
 }
 
@@ -623,6 +673,60 @@ mod tests {
         let odd = [chip(BgSubChipKind::Gold, 3), chip(BgSubChipKind::Turn, 1)];
         assert_eq!(sub_visible(&odd, 1), vec![(BgSubChipKind::Gold, 3)]);
         assert_eq!(sub_chip_class(BgSubChipKind::Gold), "sub-chip bg-sub-gold");
+    }
+
+    /// C-06：同一帧里一次摘够——DOM 上按 [`drop_order`] 临时藏掉前 k 枚，与记账摘除数加 k 后 [`sub_visible`] 留下的
+    /// 一致（含页面顺序与优先级不一致、已摘过若干枚的起点）。
+    #[test]
+    fn drop_order_matches_sub_visible_after_more_drops() {
+        let sets = [
+            vec![
+                chip(BgSubChipKind::Turn, 1),
+                chip(BgSubChipKind::Tier, 2),
+                chip(BgSubChipKind::Gold, 3),
+            ],
+            vec![
+                chip(BgSubChipKind::Gold, 3),
+                chip(BgSubChipKind::Turn, 1),
+                chip(BgSubChipKind::Tier, 1),
+            ],
+        ];
+        for chips in &sets {
+            for base in 0..=chips.len() {
+                let shown = sub_visible(chips, base);
+                let order = drop_order(&shown);
+                for k in 0..=shown.len() {
+                    let gone = &order[..k];
+                    let kept: Vec<_> = shown
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| !gone.contains(i))
+                        .map(|(_, c)| *c)
+                        .collect();
+                    assert_eq!(kept, sub_visible(chips, base + k), "base {base} + {k}");
+                }
+            }
+        }
+        assert_eq!(
+            drop_order(&[(BgSubChipKind::Gold, 3), (BgSubChipKind::Turn, 1)]),
+            [1, 0]
+        );
+    }
+
+    /// C-06 接线锁（量宽跑不到原生单测里）：一个 rAF 里循环量完、只记一次摘除数，临时样式整条摘掉。
+    #[test]
+    fn fit_sub_chips_drops_all_in_one_frame() {
+        let src = include_str!("mod.rs");
+        let body = &src[src.find("fn fit_sub_chips(").expect("fit_sub_chips")..];
+        let body = &body[..body.find("\n}\n").expect("fit_sub_chips 结尾")];
+        assert!(
+            body.contains("for i in drop_order(&shown)"),
+            "同一帧里逐枚量"
+        );
+        assert!(body.contains(".set_property(\"display\", \"none\")"));
+        assert!(body.contains(".remove_attribute(\"style\")"), "量完复原");
+        assert_eq!(body.matches("dropped.set(").count(), 1, "只记一次");
+        assert!(!body.contains("n + 1"), "不再每帧只多摘一枚");
     }
 
     /// `ui/tip.ts`：setTip 空串不写；setTipKv 空表不写、有标题才写 data-tip-title；先 setTip 再 setTipKv 时 title 被改写。
