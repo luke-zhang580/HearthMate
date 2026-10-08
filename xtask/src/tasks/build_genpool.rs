@@ -2183,31 +2183,9 @@ pub(crate) mod jsre {
 pub(crate) mod prettier {
     use std::path::Path;
 
-    use super::json::{self, number_to_string, quote, stringify, JsObject, JsValue};
-    use super::node;
+    use super::json::{number_to_string, quote, stringify, JsObject, JsValue};
 
     const JSON_STRINGIFY_FILES: [&str; 3] = ["package.json", "package-lock.json", "composer.json"];
-
-    /// 其它写法的 prettier 配置文件：遇到就报错，不猜
-    const OTHER_CONFIG_FILES: [&str; 17] = [
-        "package.yaml",
-        ".prettierrc.yaml",
-        ".prettierrc.yml",
-        ".prettierrc.json5",
-        ".prettierrc.js",
-        ".prettierrc.ts",
-        ".prettierrc.mjs",
-        ".prettierrc.mts",
-        ".prettierrc.cjs",
-        ".prettierrc.cts",
-        "prettier.config.js",
-        "prettier.config.ts",
-        "prettier.config.mjs",
-        "prettier.config.mts",
-        "prettier.config.cjs",
-        "prettier.config.cts",
-        ".prettierrc.toml",
-    ];
 
     pub(crate) struct Options {
         pub(crate) print_width: usize,
@@ -2227,11 +2205,10 @@ pub(crate) mod prettier {
         }
     }
 
-    /// 仓库根 `.prettierrc`（`printWidth: 100`、`endOfLine: "auto"`，其余缺省）的内联值（r15-xtask-finish，
-    /// 规约风险 6）：去 npm 删掉 `.prettierrc` 之后，genpool / rule-fixture 生成物的排版不变，金标不出 diff。
-    /// 查找时一路向上到**仓库根**为止：仓库根上也没有配置文件，就用这份（不再继续往仓库外找，免得捡到
-    /// 检出目录之外的配置）。`.prettierrc` 还在时仍照 prettier 的查找顺序读它（与 JS 版同口径），单测锁
-    /// 「它 = 这份内联值」，只改一边即红。
+    /// 生成物排版用的 prettier 选项：原仓库根 `.prettierrc`（`printWidth: 100`、`endOfLine: "auto"`，
+    /// `singleQuote` 对 JSON 不起作用，其余缺省）的内联值（r15-xtask-finish，规约风险 6）。去 npm 删掉
+    /// `.prettierrc` 之后（r15-denpm-1）不再查找任何 prettier 配置文件，genpool / rule-fixture 生成物恒照
+    /// 这份排版，金标不出 diff；单测直接锁这几个值。
     pub(crate) const REPO_OPTIONS: Options = Options {
         print_width: 100,
         tab_width: 2,
@@ -2239,14 +2216,14 @@ pub(crate) mod prettier {
         eol: "\n",
     };
 
-    /// `prettier.format(JSON.stringify(value[, null, 2]), { ...resolveConfig(file), filepath: file })`。
+    /// `prettier.format(JSON.stringify(value[, null, 2]), { ...REPO_OPTIONS, filepath: file })`。
     /// `expanded` 为 true 表示输入是带缩进的 JSON.stringify（对象全部按原文保持展开）。
     pub(crate) fn format_json(
         value: &JsValue,
         expanded: bool,
         file: &Path,
     ) -> crate::Result<String> {
-        let opts = resolve_options(file)?;
+        let opts = &REPO_OPTIONS;
         let name = file
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -2265,83 +2242,7 @@ pub(crate) mod prettier {
                 format!("Rust 版 prettier 排版只支持 .json 文件：{}", file.display()).into(),
             );
         }
-        Ok(render(value, expanded, &opts))
-    }
-
-    /// 按 prettier 的配置查找顺序，从文件所在目录逐级向上找第一份配置（只认 JSON 写法）；到仓库根
-    /// （同时有 `Cargo.toml` 与 `xtask/Cargo.toml`）还没找到就用 [`REPO_OPTIONS`]。
-    pub(crate) fn resolve_options(file: &Path) -> crate::Result<Options> {
-        let mut opts = Options::default();
-        let abs = node::resolve(file)?;
-        let mut dir = abs.parent();
-        while let Some(d) = dir {
-            if let Some(cfg) = read_config(d)? {
-                apply(&mut opts, &cfg)?;
-                return Ok(opts);
-            }
-            if d.join("Cargo.toml").is_file() && d.join("xtask").join("Cargo.toml").is_file() {
-                return Ok(REPO_OPTIONS);
-            }
-            dir = d.parent();
-        }
-        Ok(opts)
-    }
-
-    fn read_config(dir: &Path) -> crate::Result<Option<JsValue>> {
-        let pkg = dir.join("package.json");
-        if pkg.is_file() {
-            if let Ok(doc) = json::parse(&node::read_text(&pkg)?) {
-                if let Some(cfg) = doc.get("prettier") {
-                    return Ok(Some(cfg.clone()));
-                }
-            }
-        }
-        for name in [".prettierrc", ".prettierrc.json"] {
-            let path = dir.join(name);
-            if path.is_file() {
-                return match json::parse(&node::read_text(&path)?) {
-                    Ok(cfg) => Ok(Some(cfg)),
-                    Err(e) => Err(format!(
-                        "{}：Rust 版只认 JSON 写法的 prettier 配置（{e}）",
-                        path.display()
-                    )
-                    .into()),
-                };
-            }
-        }
-        for name in OTHER_CONFIG_FILES {
-            let path = dir.join(name);
-            if path.is_file() {
-                return Err(
-                    format!("{}：Rust 版不支持这种 prettier 配置文件", path.display()).into(),
-                );
-            }
-        }
-        Ok(None)
-    }
-
-    fn apply(opts: &mut Options, cfg: &JsValue) -> crate::Result<()> {
-        let JsValue::Object(cfg) = cfg else {
-            return Err("prettier 配置不是对象（Rust 版不支持共享配置名）".into());
-        };
-        if let Some(JsValue::Number(n)) = cfg.get("printWidth") {
-            opts.print_width = *n as usize;
-        }
-        if let Some(JsValue::Number(n)) = cfg.get("tabWidth") {
-            opts.tab_width = *n as usize;
-        }
-        if let Some(JsValue::Bool(b)) = cfg.get("useTabs") {
-            opts.use_tabs = *b;
-        }
-        if let Some(JsValue::String(eol)) = cfg.get("endOfLine") {
-            // auto：按输入猜，JSON.stringify 的产物里没有 \r，恒为 lf
-            opts.eol = match eol.as_str() {
-                "crlf" => "\r\n",
-                "cr" => "\r",
-                _ => "\n",
-            };
-        }
-        Ok(())
+        Ok(render(value, expanded, opts))
     }
 
     /// 排版主体：值 → doc → 文本（末尾带换行）。
@@ -3083,39 +2984,20 @@ mod tests {
         }
     }
 
-    /// r15-xtask-finish（规约风险 6）：仓库 `.prettierrc` 还在时它与内联值逐项相同；删掉之后（仓库根
-    /// 上没有任何配置）生成物照内联值排版。
+    /// r15-denpm-1：仓库 `.prettierrc` 已随 npm 删除，生成物恒照内联值排版；直接锁内联值（= 原
+    /// `.prettierrc` 的 `printWidth: 100`、`endOfLine: "auto"`，其余为 prettier 缺省）。
     #[test]
     fn repo_prettier_options_are_inlined() {
-        use super::prettier::{resolve_options, REPO_OPTIONS};
-        let same = |o: &Options| {
-            (o.print_width, o.tab_width, o.use_tabs, o.eol)
-                == (
-                    REPO_OPTIONS.print_width,
-                    REPO_OPTIONS.tab_width,
-                    REPO_OPTIONS.use_tabs,
-                    REPO_OPTIONS.eol,
-                )
-        };
-        let root = crate::util::repo_root().unwrap();
-        // 仓库实物：genPool 的落点按现有配置解析，结果等于内联值
-        assert!(same(
-            &resolve_options(&root.join("data/rules/genPool.json")).unwrap()
-        ));
-        // 一个没有 .prettierrc 的「仓库」：到仓库根即用内联值，不再往外找
-        let dir = std::env::temp_dir().join(format!("hm-xtask-prettier-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("xtask")).unwrap();
-        std::fs::create_dir_all(dir.join("data/rules")).unwrap();
-        std::fs::write(dir.join("Cargo.toml"), "[workspace]\n").unwrap();
-        std::fs::write(dir.join("xtask/Cargo.toml"), "[package]\n").unwrap();
-        let bare = resolve_options(&dir.join("data/rules/genPool.json")).unwrap();
-        assert!(same(&bare), "仓库根没有配置时用内联值");
-        // 子目录里的配置照 prettier 口径优先
-        std::fs::write(dir.join("data/.prettierrc"), "{\"printWidth\": 60}").unwrap();
-        let nested = resolve_options(&dir.join("data/rules/genPool.json")).unwrap();
-        assert_eq!(nested.print_width, 60);
-        std::fs::remove_dir_all(&dir).unwrap();
+        use super::prettier::REPO_OPTIONS;
+        assert_eq!(
+            (
+                REPO_OPTIONS.print_width,
+                REPO_OPTIONS.tab_width,
+                REPO_OPTIONS.use_tabs,
+                REPO_OPTIONS.eol,
+            ),
+            (100, 2, false, "\n")
+        );
     }
 
     #[test]

@@ -99,28 +99,6 @@ fn fixture_names_its_source_and_holds_the_whole_enum() {
     }
 }
 
-/// 仓库还钉着 npm 包时（去 npm 之前），夹具版本必须与 `package.json` 钉的版本相同——升级了包却没刷新
-/// 夹具，这里红。去 npm 后 `package.json` 不在（或不再列这个包），夹具就是唯一真源，本条无可比对。
-#[test]
-fn fixture_version_matches_the_pinned_npm_package() {
-    let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../package.json");
-    let Ok(text) = std::fs::read_to_string(&pkg) else {
-        return;
-    };
-    let manifest: Value = serde_json::from_str(&text).expect("package.json 不是 JSON");
-    let pinned = ["dependencies", "devDependencies"]
-        .iter()
-        .find_map(|section| manifest[*section][PACKAGE].as_str());
-    let Some(pinned) = pinned else {
-        return;
-    };
-    assert_eq!(
-        Some(pinned),
-        fixture()["source"]["version"].as_str(),
-        "package.json 钉的 {PACKAGE} 与夹具版本不一致：按 tests/fixtures/README.md 刷新夹具"
-    );
-}
-
 /// B-17（G52，原 `bgTribes.test.ts:49`）：Rust `BG_TAG_RACE_INT` 与 reference-data `Race` 逐值一致——
 /// 正查 `Race[race] == n`、反查 `Race[n] == race`；映射表覆盖全部有整型的部落。
 #[test]

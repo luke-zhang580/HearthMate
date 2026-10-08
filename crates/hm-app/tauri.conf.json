@@ -6,10 +6,10 @@
   "build": {
     "frontendDist": "../../dist/tauri",
     "beforeDevCommand": {
-      "script": "npm run build:ui -- --dev && npm run build && npm run stage:tauri",
+      "script": "cargo xtask build-ui --dev && cargo xtask stage-tauri && cargo xtask verify-bundle",
       "wait": true
     },
-    "beforeBuildCommand": "npm run build:ui && npm run build && npm run stage:tauri"
+    "beforeBuildCommand": "cargo xtask build-ui && cargo xtask stage-tauri && cargo xtask verify-bundle"
   },
   "app": {
     "withGlobalTauri": true,

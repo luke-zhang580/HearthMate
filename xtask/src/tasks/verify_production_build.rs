@@ -1,9 +1,11 @@
-//! `scripts/verify-production-build.mjs` 的移植（r14-xtask-verify）：生产构建自检（`npm run build` 末步，在
-//! stage-tauri 之前跑）。
+//! `scripts/verify-production-build.mjs` 的移植（r14-xtask-verify）：生产构建自检。r15-denpm-1 起是
+//! tauri.conf.json `before*Command` 的末步：`cargo xtask build-ui [--dev] && cargo xtask stage-tauri &&
+//! cargo xtask verify-bundle`（去 npm 之前是 `npm run build` 的末步，在 stage-tauri 之前跑）。
 //!
 //! 逐节照抄 JS 版，顺序、判据与报错文本相同（理由全文见其头注释）。遇到第一处不合格即失败（JS 是第一条
 //! `assert` 抛出）：
-//! 1. 清单：package.json / package-lock.json 一致、没有生产依赖；版本号三方一致（[`versions`]）；
+//! 1. 清单：版本号三方一致（Cargo.toml / Cargo.lock / tauri.conf.json，[`versions`]）；原 package.json /
+//!    package-lock.json 两段（一致、零生产依赖、reference-data 开发依赖、Node engines）随 npm 删除（r15-de-npm）；
 //! 2. 内置卡库快照在位且不超过 3 MiB；
 //! 3. Windows 安装器形状：`embedBootstrapper`，NSIS 卸载钩子在勾选时删 `$APPDATA\HearthMate`；
 //! 4. 随包资源：`bundle.resources` 的源都在、禁止进包（[`bundle_guard`]）、`data/` 与 `locales/` 的版本库文件逐个
@@ -15,8 +17,8 @@
 //!    装配后等于 tauri.conf.json 的 csp，悬浮层页源码 CSP 与主窗页逐字相同；核 hm-ui 产物（主窗页与悬浮层页各自自检、
 //!    wasm 文件头 `\0asm`、胶水 JS 的缺省导出）。
 //!
-//! **批 5 去 npm 时**：第 1 节的 package*.json 两段随 npm 删除（届时提示文本里的 `npm run build:ui` 改成
-//! `cargo xtask build-ui`）。迁移期两版并存，文本与 JS 版逐字相同。
+//! **批 5 去 npm**：第 1 节的 package*.json 两段已删（r15-de-npm）；提示文本里的 `npm run build:ui` 待 JS 版
+//! 删除时一并改成 `cargo xtask build-ui`。迁移期两版并存，文本与 JS 版逐字相同。
 //!
 //! 路径一律按 Node `path.posix` 的字面口径拼接与规范化（不解析符号链接、保留尾部 `/`），报错里的仓库相对路径用 `/`。
 //!
@@ -52,8 +54,6 @@ const TAURI_CONF_DIR: &str = "crates/hm-app";
 const CARDS_SNAPSHOT_MAX_BYTES: u64 = 3 * 1024 * 1024;
 /// 内置卡库快照的语言（JS 的循环顺序）。
 const SNAPSHOT_LOCALES: [&str; 2] = ["zhCN", "enUS"];
-/// 唯一允许的直接开发依赖（bgTribes 测试的交叉核对源）。
-const REFERENCE_DATA: &str = "@firestone-hs/reference-data";
 /// hm-app / hm-data 按文件名去读的随包资源（另点名：文件被误删时报错更可读）。
 const RUNTIME_RESOURCES: [&str; 15] = [
     "data/cards-snapshot-zhCN.json.gz",
@@ -230,19 +230,6 @@ fn opt<'a>(v: Option<&'a Value>, key: &str) -> Option<&'a Value> {
     v.and_then(|v| v.get(key))
 }
 
-/// `a === b`（两份独立解析出来的值：对象 / 数组永远不全等；`None` 即 undefined）。
-fn strict_eq(a: Option<&Value>, b: Option<&Value>) -> bool {
-    match (a, b) {
-        (None, None) | (Some(Value::Null), Some(Value::Null)) => true,
-        (Some(Value::Bool(x)), Some(Value::Bool(y))) => x == y,
-        (Some(Value::Number(x)), Some(Value::Number(y))) => {
-            matches!((x.as_f64(), y.as_f64()), (Some(x), Some(y)) if x == y)
-        }
-        (Some(Value::String(x)), Some(Value::String(y))) => x == y,
-        _ => false,
-    }
-}
-
 /// JS 真值。
 fn truthy(v: Option<&Value>) -> bool {
     match v {
@@ -251,16 +238,6 @@ fn truthy(v: Option<&Value>) -> bool {
         Some(Value::Number(n)) => n.as_f64().is_some_and(|x| x != 0.0),
         Some(Value::String(s)) => !s.is_empty(),
         Some(Value::Array(_) | Value::Object(_)) => true,
-    }
-}
-
-/// `Object.keys(v ?? {}).length > 0`（字符串 / 数组按下标算键）。
-fn has_keys(v: Option<&Value>) -> bool {
-    match v {
-        Some(Value::Object(map)) => !map.is_empty(),
-        Some(Value::Array(items)) => !items.is_empty(),
-        Some(Value::String(s)) => !s.is_empty(),
-        _ => false,
     }
 }
 
@@ -282,42 +259,8 @@ fn invalid_path_arg(v: Option<&Value>) -> String {
 // ── 1. 清单一致性 ──────────────────────────────────────────────────────────────
 
 fn check_manifest(root: &str) -> crate::Result<()> {
-    let pkg = read_json(root, "package.json")?;
-    let lock = read_json(root, "package-lock.json")?;
-    let root_lock = opt(prop(&lock, "packages")?, "");
-    ensure(
-        strict_eq(prop(&lock, "version")?, prop(&pkg, "version")?),
-        || "package-lock 顶层版本必须与 package.json 一致".to_string(),
-    )?;
-    ensure(
-        strict_eq(opt(root_lock, "version"), prop(&pkg, "version")?),
-        || "package-lock 根包版本必须与 package.json 一致".to_string(),
-    )?;
-    // TD-04：运行时是 Tauri 的 WebView + Rust 宿主，node_modules 不进安装包，生产依赖应为零
-    ensure(!has_keys(prop(&pkg, "dependencies")?), || {
-        "package.json 不应再有生产依赖（node_modules 不进 Tauri 安装包）".to_string()
-    })?;
-    ensure(!has_keys(opt(root_lock, "dependencies")), || {
-        "package-lock 根包不应再有生产依赖".to_string()
-    })?;
-    let pkg_ref = opt(prop(&pkg, "devDependencies")?, REFERENCE_DATA);
-    ensure(truthy(pkg_ref), || {
-        "reference-data 应在 devDependencies（bgTribes 测试的交叉核对源）".to_string()
-    })?;
-    ensure(
-        strict_eq(
-            opt(opt(root_lock, "devDependencies"), REFERENCE_DATA),
-            pkg_ref,
-        ),
-        || "reference-data 必须是同步到 lockfile 的直接开发依赖".to_string(),
-    )?;
-    ensure(
-        strict_eq(
-            opt(opt(root_lock, "engines"), "node"),
-            opt(prop(&pkg, "engines")?, "node"),
-        ),
-        || "Node engines 必须同步到 lockfile".to_string(),
-    )?;
+    // r15-de-npm：package.json / package-lock.json 两段（一致性、零生产依赖、reference-data 直接开发依赖、Node engines）
+    // 随 npm 删除；reference-data 的 Race 表已固化成 hm-core tests/fixtures 夹具（r15-contract-rs）。
     // EN-11：三处版本号（安装包 / 启动日志 / 更新检查各读一处）必须一致
     let sources = versions::read_sources_in(Path::new(root))?;
     ensure(
@@ -923,8 +866,6 @@ mod tests {
         let mut files: Vec<String> = [
             "Cargo.toml",
             "Cargo.lock",
-            "package.json",
-            "package-lock.json",
             "LICENSE",
             "NOTICE",
             notices::THIRD_PARTY_NOTICES,

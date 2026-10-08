@@ -59,7 +59,7 @@ const TASKS: &[Task] = &[
         names: &["versions", "check-versions"],
         run: tasks::versions::run,
         about:
-            "版本一致：Cargo 工作区（真源）/ tauri.conf / Cargo.lock，package.json 在时对拍，--tag（scripts/check-versions.mjs）",
+            "版本一致：Cargo 工作区（真源）/ tauri.conf / Cargo.lock，--tag（scripts/check-versions.mjs）",
     },
     Task {
         names: &["installer-size", "check-installer-size"],
