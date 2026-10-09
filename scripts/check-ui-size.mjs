@@ -16,7 +16,9 @@
  *   体积含随 worktree / 机器浮动的路径噪声。本机三前缀之外另扫**通用的构建机绝对路径特征**（R13-X7 余项）：`/home/`
  *   `/Users/` `/data/` `/root/` `/tmp/` 与盘符 `X:\` / `X:/`，防误报的判定规则见 {@link genericLeaks}（只认「路径起点」、
  *   特征后至少一段目录名再接分隔符；URL / URL 协议 / `file:///C:/` / MIME / crate 源码树里的同名子目录都不算）。
- * - **超上限**（gz > max）红；**gz ≥ warnRatio × max** 预警；比预算文件里登记的上次实测（`last`）涨了超过 `step` 也预警。
+ * - **超上限**（gz > max）红；**余量（max − gz）< warnRatio × 该包 margin** 预警；比预算文件里登记的上次实测（`last`）
+ *   涨了超过 `step` 也预警。预警按余量、不按「到上限的百分比」：棘轮把上限定在 `实测 + margin`，下调后天然在 99% 上下，
+ *   旧口径（gz ≥ 90% × max）每次构建都报、等于没报（r14 后 CI 两包常驻「已到上限 98.8% / 99.2%」）。
  * - **棘轮（只降不升）**：max − gz > step 时提示可下调；`--update` 时自动下调到
  *   `floor((gz + margin) / roundTo) × roundTo`，并在 `history` 追加一条下调。预算文件要求 `roundTo ≤ margin ≤ step`：
  *   下调后的上限 ≥ 实测（margin ≥ roundTo），且 max − gz ≤ margin ≤ step，不会立刻再触发下调。
@@ -431,10 +433,12 @@ export function evaluate(budget, measured) {
           `超上限：${pkg.label} gz ${gz} B > 上限 ${pkg.max} B（超出 ${gz - pkg.max} B）。上限只降不升：先削减；` +
           `确需放宽，在 ${BUDGET_FILE} 的 history 追加一条上调（reason + approvedBy）并改 max`,
       });
-    } else if (gz >= budget.warnRatio * pkg.max) {
+    } else if (pkg.max - gz < budget.warnRatio * pkg.margin) {
       lines.push({
         level: 'warn',
-        text: `预警：${pkg.label} 已到上限的 ${pct(gz, pkg.max)}%（≥ ${ratioPct}%），余量 ${pkg.max - gz} B`,
+        text:
+          `预警：${pkg.label} 余量 ${pkg.max - gz} B，已不足余量基准 ${pkg.margin} B 的 ${ratioPct}%` +
+          `（已到上限的 ${pct(gz, pkg.max)}%）`,
       });
     }
     if (isObject(pkg.last) && gz - pkg.last.gz > pkg.step) {

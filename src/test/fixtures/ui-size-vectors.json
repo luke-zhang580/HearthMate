@@ -421,7 +421,10 @@
           "level": "info",
           "text": "主窗包 hm-ui-0123456789abcdef_bg.wasm：gz 1124778 B / 上限 1130000 B（99.5%；raw 2807552 B）"
         },
-        { "level": "warn", "text": "预警：主窗包 已到上限的 99.5%（≥ 90%），余量 5222 B" },
+        {
+          "level": "warn",
+          "text": "预警：主窗包 余量 5222 B，已不足余量基准 10000 B 的 90%（已到上限的 99.5%）"
+        },
         {
           "level": "info",
           "text": "悬浮层包 hm-ui-overlay_bg.wasm：gz 130000 B / 上限 150000 B（86.7%；raw 300000 B）"
@@ -456,7 +459,7 @@
       "proposals": []
     },
     {
-      "name": "余量恰好等于步长不提示下调",
+      "name": "余量恰好等于步长不提示下调；余量 ≥ warnRatio × margin 不预警（到上限 97.8% / 93.3% 也不报）",
       "budget": {},
       "measured": {
         "main": { "file": "hm-ui-0123456789abcdef_bg.wasm", "gz": 1105000, "raw": 2790000 },
@@ -467,17 +470,15 @@
           "level": "info",
           "text": "主窗包 hm-ui-0123456789abcdef_bg.wasm：gz 1105000 B / 上限 1130000 B（97.8%；raw 2790000 B）"
         },
-        { "level": "warn", "text": "预警：主窗包 已到上限的 97.8%（≥ 90%），余量 25000 B" },
         {
           "level": "info",
           "text": "悬浮层包 hm-ui-overlay_bg.wasm：gz 140000 B / 上限 150000 B（93.3%；raw 330000 B）"
-        },
-        { "level": "warn", "text": "预警：悬浮层包 已到上限的 93.3%（≥ 90%），余量 10000 B" }
+        }
       ],
       "proposals": []
     },
     {
-      "name": "warnRatio 0.85 + 主窗可下调",
+      "name": "warnRatio 0.85 + 主窗可下调（余量远大于 margin，不预警）",
       "budget": { "warnRatio": 0.85 },
       "measured": {
         "main": { "file": "hm-ui-0123456789abcdef_bg.wasm", "gz": 1000000, "raw": 2500000 }
@@ -487,13 +488,35 @@
           "level": "info",
           "text": "主窗包 hm-ui-0123456789abcdef_bg.wasm：gz 1000000 B / 上限 1130000 B（88.5%；raw 2500000 B）"
         },
-        { "level": "warn", "text": "预警：主窗包 已到上限的 88.5%（≥ 85%），余量 130000 B" },
         {
           "level": "info",
           "text": "可下调：主窗包 比上限低 130000 B（> 步长 25000 B）；--update 把上限下调到 1010000 B（实测 + 余量 10000 B，按 1000 B 向下取整）"
         }
       ],
       "proposals": [{ "name": "main", "from": 1130000, "to": 1010000 }]
+    },
+    {
+      "name": "warnRatio 1 边界：余量 < margin 才预警（主窗 9999 < 10000 报，悬浮层 5000 = 5000 不报）",
+      "budget": { "warnRatio": 1 },
+      "measured": {
+        "main": { "file": "hm-ui-0123456789abcdef_bg.wasm", "gz": 1120001, "raw": 2790000 },
+        "overlay": { "file": "hm-ui-overlay_bg.wasm", "gz": 145000, "raw": 330000 }
+      },
+      "lines": [
+        {
+          "level": "info",
+          "text": "主窗包 hm-ui-0123456789abcdef_bg.wasm：gz 1120001 B / 上限 1130000 B（99.1%；raw 2790000 B）"
+        },
+        {
+          "level": "warn",
+          "text": "预警：主窗包 余量 9999 B，已不足余量基准 10000 B 的 100%（已到上限的 99.1%）"
+        },
+        {
+          "level": "info",
+          "text": "悬浮层包 hm-ui-overlay_bg.wasm：gz 145000 B / 上限 150000 B（96.7%；raw 330000 B）"
+        }
+      ],
+      "proposals": []
     }
   ],
   "lower": [
