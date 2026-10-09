@@ -324,11 +324,27 @@ fn drop_order(shown: &[(BgSubChipKind, i64)]) -> Vec<usize> {
 /// 胶囊节点归 leptos 管，这里不删节点：同一个动画帧里把要摘的逐枚临时 `display:none` 再量，量完复原、一次记下摘除数；
 /// 记账引起的重绘在微任务里落地、赶在这一帧绘制之前（审计 C-06：此前每个 rAF 只多摘一枚，要摘 ≥2 枚时多出 1–2 帧溢出态）。
 /// 量不到宽度（面板隐藏）时全留给 CSS 裁切；屏上节点数与模型对不上（重绘还没落地）时不量，等下一次。
+///
+/// 回声不量（r15 s3）：本函数记了摘除数 → `visible` 变 → Effect 又排一轮。这一轮若胶囊仍是记账的那一组，屏上正是刚才
+/// 量到「放得下」的状态（临时 `display:none` 与 leptos 摘掉节点是同一个布局，[`drop_order`] 与 [`sub_visible`] 对拍），
+/// 再读宽必然放得下，跳过；只跳紧接着的那一轮，胶囊变了（键对不上）或之后别的触发照量。
 fn fit_sub_chips(
     host: NodeRef<leptos::html::Span>,
     chips: Memo<Vec<SubChip>>,
     dropped: RwSignal<(Vec<SubChip>, usize)>,
 ) {
+    thread_local! {
+        /// 上一轮刚记过摘除数（下一轮是它引起的回声）
+        static ECHO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    let echo = ECHO.replace(false)
+        && chips
+            .try_with_untracked(|c| dropped.try_with_untracked(|(key, n)| *n > 0 && key == c))
+            .flatten()
+            .unwrap_or(false);
+    if echo {
+        return;
+    }
     let Some(Some(el)) = host.try_get_untracked() else {
         return;
     };
@@ -382,6 +398,7 @@ fn fit_sub_chips(
         let _restored = node.remove_attribute("style");
     }
     if extra > 0 {
+        ECHO.set(true);
         dropped.set((key, base + extra));
     }
 }
@@ -857,6 +874,14 @@ mod tests {
         assert!(body.contains(".remove_attribute(\"style\")"), "量完复原");
         assert_eq!(body.matches("dropped.set(").count(), 1, "只记一次");
         assert!(!body.contains("n + 1"), "不再每帧只多摘一枚");
+        // r15 s3：记账引起的那一轮回声不读宽——先判回声、再读 clientWidth；回声标记只在记账处置位
+        let echo = body.find("let echo = ECHO.replace(false)");
+        let read = body.find("el.client_width()");
+        assert!(echo.is_some() && read.is_some() && echo < read);
+        let set = body.find("ECHO.set(true);");
+        let record = body.find("dropped.set(");
+        assert!(set.is_some() && set < record);
+        assert_eq!(body.matches("ECHO.set(true)").count(), 1);
     }
 
     /// C-46 接线锁（tip 委托与 DOM 跑不到原生单测里）：悬停中会变的提示都经 `follow_tip` 知会 tip 委托；tip 委托那头

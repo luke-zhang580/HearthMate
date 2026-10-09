@@ -17,7 +17,7 @@ use wasm_bindgen::JsCast;
 
 use super::super::ctx::{use_overlay, PanelName};
 use super::super::hud::{HeroHpPills, Side};
-use super::super::layout::{request_refit, track_settled, use_viewport};
+use super::super::layout::{on_frame, request_refit, track_settled, use_viewport};
 use super::super::tools::PanelTools;
 use super::{follow, DeckEnv};
 use crate::i18n::Tr;
@@ -184,8 +184,12 @@ pub(super) fn chips_to_drop(
     if client_w <= 0.0 {
         return drop;
     }
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by_key(|&i| prios[i]);
+    // 插入排序（插到同档最后一枚之后 = 稳定）：至多四枚 chip，不链标准库稳定排序的整套单态化（r15 s3，体积约 −2.8 KB）
+    let mut order: Vec<usize> = Vec::with_capacity(n);
+    for i in 0..n {
+        let at = order.partition_point(|&j| prios[j] <= prios[i]);
+        order.insert(at, i);
+    }
     let mut content = scroll_w;
     let mut left = n;
     for i in order {
@@ -333,10 +337,10 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
         if all.is_empty() {
             return;
         }
-        // 先排落位轮次、再排量宽（#11）：rAF 回调按登记先后执行，落位引擎（w4-frame `run_pass`）本帧若还没排，
+        // 先排落位轮次、再排量宽（#11）：`on_frame` 按登记先后执行，落位引擎（w4-frame `run_pass`）本帧若还没排，
         // `request_refit` 现在排上、排在量宽之前；已排的本就更早——量到的是本帧写好的面板宽，不是旧宽
         request_refit(PanelName::Deck);
-        request_animation_frame(move || {
+        on_frame(move || {
             // 组件在这一帧之前被卸下：NodeRef 已销毁，不量（`try_*` 不 panic）
             let Some(host) = sub.try_get_untracked().flatten() else {
                 return;
@@ -444,6 +448,15 @@ mod tests {
             chips_to_drop(&[4, 3, 1, 2], &widths, 4.0, 172.0, 130.0),
             [false, false, true, false]
         );
+        // 同档按 DOM 先后摘（稳定）：可视 130 只摘一枚，摘的是同为 1 档里靠前的那枚
+        assert_eq!(
+            chips_to_drop(&[2, 1, 3, 1], &widths, 4.0, 172.0, 130.0),
+            [false, true, false, false]
+        );
+        assert_eq!(
+            chips_to_drop(&[2, 1, 3, 1], &widths, 4.0, 172.0, 80.0),
+            [true, true, false, true]
+        );
     }
 
     /// w4-parity-audit-b #10（P2-1）：面板根 `transform: scale(s)` 下，chip 量布局像素（offsetLeft / offsetWidth）后与
@@ -489,7 +502,7 @@ mod tests {
         let src = include_str!("header.rs");
         let body = src.split("fn DeckSubRow(").nth(1).unwrap_or_default();
         let refit = body.find("request_refit(PanelName::Deck)");
-        let raf = body.find("request_animation_frame(");
+        let raf = body.find("on_frame(");
         assert!(refit.is_some() && raf.is_some() && refit < raf);
         let measure = src
             .split("fn measure_cut(")
