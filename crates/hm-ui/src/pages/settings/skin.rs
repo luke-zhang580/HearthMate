@@ -61,6 +61,7 @@ use serde_json::{Map, Value};
 use wasm_bindgen::{JsCast, JsValue};
 
 use super::{use_settings, SettingsCtx};
+use crate::app::MainState;
 use crate::bridge::{self, BridgeError};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::{I18n, Tr};
@@ -510,27 +511,33 @@ pub(super) fn preview_patch(env: SettingsCtx, patch: &Map<String, Value>) {
 /// 签名只随它的输入重算：落盘设置（`env.frame` 按值去重，12 个皮肤键与 `overlayOpacity`）、语言（换语言时 `Tr` 先换）、系统
 /// 深浅色。LOG-r12 §6.2 P4：此前订阅整帧，每个热帧都克隆 12 个皮肤键（高级层最大 64 KB）再比一遍。
 fn install_live_notes(env: SettingsCtx) {
-    let state = env.app.state;
-    let sig = Memo::new(move |_| {
-        env.frame.track();
-        let _lang = env.app.tr.tracked();
-        let light = crate::skin::prefers_light();
-        state.with_untracked(|s| {
-            s.as_ref().map(|s| {
-                LiveSig::new(
-                    SkinSettings::from_settings(&s.settings),
-                    &s.settings,
-                    &s.lang,
-                    light,
-                )
-            })
-        })
-    });
+    let sig = live_sig_memo(env.frame, env.app.state, env.app.tr);
     Effect::new(move |_| {
         if let Some(sig) = sig.get() {
             apply_live(sig, false);
         }
     });
+}
+
+/// [`install_live_notes`] 的签名记忆：经 [`settled_memo`](super::counters::settled_memo) 订阅落盘设置（`frame`），另订阅
+/// 语言（`tr`）与系统深浅色；整帧只 `with_untracked` 读，热帧（设置没变）不重算。
+fn live_sig_memo(
+    frame: Memo<super::SettingsMap>,
+    state: RwSignal<Option<Arc<MainState>>>,
+    tr: Tr,
+) -> Memo<Option<LiveSig>> {
+    super::counters::settled_memo(
+        frame,
+        state,
+        move || {
+            let _lang = tr.tracked();
+            let _light = crate::skin::prefers_light();
+        },
+        |s: &Option<Arc<MainState>>| {
+            let light = crate::skin::prefers_light_now();
+            s.as_ref().map(|s| saved_sig(&s.settings, &s.lang, light))
+        },
+    )
 }
 
 /// 事件目标若是简单层的皮肤控件，回 (设置键, 原始值)（TS `bindSkinLivePreview` 的筛法：`[data-setting]` 以 `skin` 开头、
@@ -1026,5 +1033,46 @@ mod tests {
         assert!(is_refusal(Some("baddata")));
         assert!(is_refusal(None));
         assert!(!is_refusal(Some("cancel")), "用户取消不落日志");
+    }
+
+    /// LOG-r12 §6.2 P4（A10：源码锁改行为）：原因行签名只随落盘设置与语言重算；热帧（整帧换了、落盘设置没变）不重算，
+    /// 重算时读最新一帧。
+    #[test]
+    fn live_notes_follow_only_settled_settings() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let saved = RwSignal::new(Arc::new(Map::new()));
+            let frame = Memo::new(move |_| saved.get());
+            let frame_of = |opacity: f64, lang: &str| {
+                let mut s = MainState {
+                    lang: lang.to_owned(),
+                    ..MainState::default()
+                };
+                s.settings.overlay_opacity = opacity;
+                Some(Arc::new(s))
+            };
+            let state = RwSignal::new(frame_of(0.5, "zh-CN"));
+            let tr = Tr::default();
+            let sig = live_sig_memo(frame, state, tr);
+            let read = move || sig.with(|s| s.as_ref().map(|s| (s.opacity, s.lang.clone())));
+            let first = Some((0.5, "zh-CN".to_owned()));
+
+            assert_eq!(read(), first);
+            state.set(frame_of(0.75, "en-US"));
+            assert_eq!(read(), first, "热帧：落盘设置没变不重算");
+            let mut changed = Map::new();
+            changed.insert("overlayOpacity".to_owned(), json!(0.75));
+            saved.set(Arc::new(changed.clone()));
+            let second = Some((0.75, "en-US".to_owned()));
+            assert_eq!(read(), second, "落盘设置变：重算、读最新帧");
+            state.set(frame_of(0.25, "zh-CN"));
+            saved.set(Arc::new(changed));
+            assert_eq!(read(), second, "同内容的落盘设置（按值去重）不重算");
+            tr.set(dict("zh-CN", &[]));
+            assert_eq!(read(), Some((0.25, "zh-CN".to_owned())), "换语言：重算");
+            state.set(None);
+            saved.set(Arc::new(Map::new()));
+            assert_eq!(read(), None, "没有帧：签名作废");
+        });
     }
 }
