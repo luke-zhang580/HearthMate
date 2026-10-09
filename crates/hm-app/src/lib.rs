@@ -103,6 +103,8 @@
 #![deny(missing_debug_implementations)]
 
 pub mod app;
+/// 阻塞池凭证（IR2-J-08 / IR2-J-11）：托盘开关、热键动作、进程探测的文件 IO 只在 `spawn_blocking` 里调得到。
+pub mod blocking;
 pub mod card_art;
 pub mod clipboard;
 pub mod context;
@@ -529,7 +531,7 @@ mod tests {
         );
     }
 
-    /// A10 白名单：待编排者裁——`run()` 第一步与 Win32 错误模式位只在 Windows 目标上存在，无行为替身。
+    /// A10 白名单：Windows 专属——`run()` 首行必须先关系统错误弹窗，Win32 错误模式位只在 Windows 目标上存在，无替身可测（编排者 10-09 裁 K）。
     ///
     /// IR2-J-08：进程最早处就设好错误模式（此后任何文件探测都不弹「驱动器中没有磁盘」），
     /// Windows 实现确实设了 `SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX`。
@@ -562,7 +564,9 @@ mod tests {
     ///
     /// IR2-J-10 接线守卫：事件循环主线程上的入口（托盘菜单 / 托盘图标、全局热键、窗口事件、
     /// `RunEvent` 各分支、单实例回调）一律经 `supervise::guard_main` 进入。MockRuntime 不派发这些
-    /// 事件，只能在源码上钉住；`guard_main` 本身的行为见 `supervise::tests`。
+    /// 事件，只能在源码上钉住；`guard_main` 本身的行为见 `supervise::tests`。托盘图标与全局热键两个
+    /// 回调自 `tray::tests::tray_menu_toggles_run_off_the_main_thread` /
+    /// `hotkeys::tests::hotkey_callback_only_dispatches_off_the_main_thread` 并入（A10 第二轮 R7）。
     #[test]
     fn main_thread_entry_points_are_guarded() {
         let lib = include_str!("lib.rs");
@@ -612,6 +616,25 @@ mod tests {
             !prod.contains("on_window_event(move |event| match"),
             "还有未经 guard_main 的窗口事件闭包"
         );
+        for (name, src, head) in [
+            (
+                "托盘图标",
+                include_str!("tray.rs"),
+                ".on_tray_icon_event(move |_tray: &TrayIcon, event| {",
+            ),
+            (
+                "全局热键",
+                include_str!("hotkeys.rs"),
+                ".on_shortcut(shortcut, move |_app, _sc, event| {",
+            ),
+        ] {
+            let body = src.split(head).nth(1).expect("回调闭包");
+            assert!(
+                body.trim_start()
+                    .starts_with("crate::supervise::guard_main("),
+                "{name}回调没有经 guard_main 兜住 panic（IR2-J-10）"
+            );
+        }
     }
 
     /// EN-07：启动失败框写明原因、WebView2 提示与日志位置（双语，此时 i18n 未加载）。
