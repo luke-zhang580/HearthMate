@@ -728,6 +728,28 @@ text: UiText,
  */
 action?: StatusActionVM, };
 
+export type OnboardToggleVM = { 
+/**
+ * 设置键（`memoryReaderEnabled` / `cloudStatsEnabled`）
+ */
+key: string, 
+/**
+ * 开关 `input` 的 id；标签 id 为 `<id>-lbl`、说明 id 为 `<id>-hint`
+ */
+id: string, 
+/**
+ * 标签文案键（开关叫什么、用来做什么）
+ */
+labelKey: string, 
+/**
+ * 说明文案键（读取 / 下载什么、关掉少什么）
+ */
+hintKey: string, 
+/**
+ * 设置当前值
+ */
+on: boolean, };
+
 export type OnboardingVM = { 
 /**
  * 引导未完成（`!settings.onboardingDone`）：卡片展开、侧栏胶囊让位给就绪进度
@@ -757,7 +779,11 @@ previewMarkDue: boolean,
 /**
  * 第 4 步落盘时要写的 `onboardingStep`（保留已选档那一位，IR-E-06 的位编码由宿主算）
  */
-previewStepValue: number, };
+previewStepValue: number, 
+/**
+ * 卡片底部的就地开关（外审 U4，恒两项、页面顺序：内存读取、云统计）。跳过引导不另弹窗，状态页照旧
+ */
+toggles: Array<OnboardToggleVM>, };
 
 export type AppState = { 
 /**

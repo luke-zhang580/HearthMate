@@ -2170,12 +2170,31 @@ export const CONTRACT_VECTORS = {
       "mode": "expertOnly"
     },
     {
+      "id": "set-tray-resident",
+      "key": "trayResident",
+      "group": "system",
+      "labelKey": "settings.trayResident",
+      "hintKey": "settings.trayResidentHint",
+      "col": false,
+      "deps": [],
+      "tag": "label",
+      "control": {
+        "kind": "switch"
+      },
+      "before": [],
+      "after": [],
+      "mode": "both"
+    },
+    {
       "id": "set-tray",
       "key": "minimizeToTray",
       "group": "system",
       "labelKey": "settings.tray",
+      "hintKey": "settings.trayHint",
       "col": false,
-      "deps": [],
+      "deps": [
+        "dep-tray-resident"
+      ],
       "tag": "label",
       "control": {
         "kind": "switch"
@@ -7867,6 +7886,7 @@ export const CONTRACT_VECTORS = {
     "MulliganSummary",
     "NetHealthVM",
     "OnboardStepVM",
+    "OnboardToggleVM",
     "OnboardingVM",
     "OppArchetypeVM",
     "OppCardVM",

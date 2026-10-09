@@ -214,11 +214,15 @@ hotkeyPanelDeck: string, hotkeyPanelOpp: string, hotkeyPanelBg: string, hotkeyPa
  */
 hotkeyNextDeck: string, 
 /**
- * 关闭主窗口时最小化到托盘而非退出
+ * 常驻托盘图标（r15 U3）；false 时不建托盘，`minimize_to_tray` 随之被纠正为 false
+ */
+trayResident: boolean, 
+/**
+ * 关闭主窗口时最小化到托盘而非退出（需同时开启 trayResident）
  */
 minimizeToTray: boolean, 
 /**
- * 启动时直接最小化到托盘（需同时开启 minimizeToTray）
+ * 启动时直接最小化到托盘（需同时开启关窗最小化到托盘 minimizeToTray）
  */
 startMinimized: boolean, 
 /**
