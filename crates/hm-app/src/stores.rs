@@ -4173,22 +4173,32 @@ impl Stores {
     /// B4-11：写失败不再每拍（250 ms）重试——磁盘满 / 只读 / 被占用时那是每秒 4 次
     /// 「建临时文件 + fsync + rename 失败」直到退出。品质按 TS 口径 250 ms × 2ⁿ 退避、
     /// 连败 3 次（`persist_gave_up`）后停到下一次学习；竞技场按同一公式退避（上限 60 s，不放弃）。
+    ///
+    /// 退避从**这次写完**的时刻起算：原子写对 rename 的 EACCES 类错误自带 10 / 40 / 160 ms 重试
+    /// （`hm_data::fs::atomic`），Windows 上 rename 撞目录 / 被占用正是 ERROR_ACCESS_DENIED——一次失败的写
+    /// 本身就要 ≥ 210 ms，按写前时刻起算的 250 ms 退避写完就几乎到期，下一拍立刻再试，退避形同虚设。
     pub fn flush_dirty(&self) {
-        self.flush_dirty_at(Clock::System.now_ms());
+        self.flush_dirty_with(Clock::System.now_ms(), || Clock::System.now_ms());
     }
 
-    /// [`Stores::flush_dirty`] 的可注入时刻版（测试用）。
+    /// [`Stores::flush_dirty`] 的可注入时刻版（测试用）：判到期与退避起点都用注入的 `now`。
+    #[cfg(test)]
     pub(crate) fn flush_dirty_at(&self, now: i64) {
+        self.flush_dirty_with(now, || now);
+    }
+
+    /// `now` 判到期 / 合并窗，`done_at()` 是失败后退避的起点（写完那一刻）。
+    fn flush_dirty_with(&self, now: i64, done_at: impl Fn() -> i64) {
         if now >= self.flush_backoff.arena_next_at.load(Ordering::Relaxed) {
             if let Some(ok) = self.flush_arena_coalesced(now) {
-                self.flush_backoff.note_arena(ok, now);
+                self.flush_backoff.note_arena(ok, done_at());
             }
         }
         if now >= self.flush_backoff.quality_next_at.load(Ordering::Relaxed) {
             let (dirty, gave_up) = self.with_quality(|q| (q.is_dirty(), q.persist_gave_up()));
             if dirty && !gave_up {
                 let (ok, retries) = self.flush_quality();
-                self.flush_backoff.note_quality(ok, retries, now);
+                self.flush_backoff.note_quality(ok, retries, done_at());
             }
         }
     }
@@ -7567,6 +7577,30 @@ exports.RELATED_CARDS_DATA = {
         assert!(s.with_quality(|q| q.set("deck", 1, 3)));
         s.flush_dirty_at(t0 + 3_600_001);
         assert_eq!(s.with_quality(|q| q.persist_retries()), 1);
+        std::fs::remove_dir(dir.path().join("quality.json")).expect("移除占位");
+    }
+
+    /// 退避从写完起算：失败的写本身比首档退避（250 ms）还慢时（Windows 上 rename 撞目录是 ERROR_ACCESS_DENIED，
+    /// 原子写自带 10 / 40 / 160 ms 重试），紧接着的下一拍不得再试。按写前时刻起算时这里会立刻第 2 次写，
+    /// 上面那条用例在 Windows runner 上就是这样红的（10 拍里试了 2 次）。
+    #[test]
+    fn quality_flush_backoff_starts_when_the_failed_write_finishes() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        assert!(s.with_quality(|q| q.set("deck", 1, 2)));
+        std::fs::create_dir(dir.path().join("quality.json")).expect("占位目录");
+        super::quality_io_probe::set(Some(Box::new(|| {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        })));
+        s.flush_dirty();
+        super::quality_io_probe::set(None);
+        assert_eq!(s.with_quality(|q| q.persist_retries()), 1, "夹具：首写失败");
+        s.flush_dirty();
+        assert_eq!(
+            s.with_quality(|q| q.persist_retries()),
+            1,
+            "慢失败写完后的下一拍仍在退避期内"
+        );
         std::fs::remove_dir(dir.path().join("quality.json")).expect("移除占位");
     }
 
