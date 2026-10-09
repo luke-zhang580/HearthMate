@@ -256,8 +256,10 @@ pub fn decode_ipc_reply<T: DeserializeOwned>(
     ipc_reply_from_tree(reply).map_err(|detail| decode_failed(name, detail.to_owned()))
 }
 
-/// [`decode_ipc_reply`] 的纯函数部分（不上报，原生可测）。
-fn ipc_reply_from_tree<T: DeserializeOwned>(reply: &Value) -> Result<IpcReply<T>, &'static str> {
+/// [`decode_ipc_reply`] 的纯函数部分（不上报，原生可测；`size_main_tests` 也对拍它）。
+pub(crate) fn ipc_reply_from_tree<T: DeserializeOwned>(
+    reply: &Value,
+) -> Result<IpcReply<T>, &'static str> {
     if let Ok(data) = T::deserialize(ObjDe(reply)) {
         return Ok(IpcReply::Data(data));
     }

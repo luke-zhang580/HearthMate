@@ -288,11 +288,9 @@ pub(crate) fn http_overlay_url(ctx: AppCtx) -> RwSignal<Option<String>> {
             return;
         }
         spawn_local(async move {
-            let res = bridge::cmd::<Value, IpcReply<Option<String>>>(
-                "get-http-overlay-url",
-                &Value::Null,
-            )
-            .await;
+            let res =
+                bridge::cmd_reply::<Value, Option<String>>("get-http-overlay-url", &Value::Null)
+                    .await;
             // 页面已卸载（信号已释放）或又换了一轮条件：丢弃
             if seq.try_get_untracked() != Some(mine) {
                 return;

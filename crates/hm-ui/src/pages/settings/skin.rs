@@ -683,7 +683,7 @@ fn ensure_presets(tr: Tr) {
 async fn reload_presets(tr: Tr) -> bool {
     let res = bridge::call(LIST_PRESETS, Value::Object(Map::new()))
         .await
-        .and_then(|v| bridge::decode_reply::<IpcReply<SkinPresetListReply>>(LIST_PRESETS, &v));
+        .and_then(|v| bridge::decode_ipc_reply::<SkinPresetListReply>(LIST_PRESETS, &v));
     if matches!(res, Err(BridgeError::NoHost)) {
         return false;
     }
@@ -700,9 +700,7 @@ async fn select_user_preset(env: SettingsCtx, id: String) {
     let tr = env.app.tr;
     let res = bridge::call(SELECT_PRESET, id_args(&id))
         .await
-        .and_then(|v| {
-            bridge::decode_reply::<IpcReply<SkinPresetSelectionReply>>(SELECT_PRESET, &v)
-        });
+        .and_then(|v| bridge::decode_ipc_reply::<SkinPresetSelectionReply>(SELECT_PRESET, &v));
     let Some(reply) = reply_data(SELECT_PRESET, res) else {
         toast(ToastKind::Err, tr.now().text("skin.err.presetSelect"));
         return;

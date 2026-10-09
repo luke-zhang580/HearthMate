@@ -312,7 +312,7 @@ async fn fetch_stats(key: String, code: String, name: String, rev: i64) {
             deck_name: name,
         },
     };
-    let res: Result<IpcReply<DeckStatsReply>, _> = bridge::cmd("get_deck_stats", &args).await;
+    let res: Result<IpcReply<DeckStatsReply>, _> = bridge::cmd_reply("get_deck_stats", &args).await;
     if let Err(err) = &res {
         bridge::report_error("get-deck-stats", err);
     }
@@ -333,7 +333,7 @@ async fn fetch_stats(key: String, code: String, name: String, rev: i64) {
 /// `rememberDeckAnalysis(code, null)`），卡组库只撤在途位、下次可重试（R-07）。返回是否被拒（调用方据此给反馈）。
 pub(crate) async fn fetch_analysis(key: String, code: String, remember_rejection: bool) -> bool {
     let res: Result<IpcReply<Option<DeckAnalysis>>, _> =
-        bridge::cmd("analyze_deck", &CodeArgs { code }).await;
+        bridge::cmd_reply("analyze_deck", &CodeArgs { code }).await;
     if let Err(err) = &res {
         bridge::report_error("analyze-deck", err);
     }

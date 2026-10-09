@@ -11,7 +11,7 @@
 
 use std::cell::RefCell;
 
-use hm_contract::ipc::{IpcReply, IpcResult, SkinPresetRenameReply, UserSkinPreset};
+use hm_contract::ipc::{IpcResult, SkinPresetRenameReply, UserSkinPreset};
 use hm_contract::prev_settings::{
     has_snapshot, read_snapshot, restore_patch, SettingsSnapshotKind, PREV_SETTINGS_SNAPSHOT_KEY,
 };
@@ -455,7 +455,7 @@ async fn rename_user_skin(tr: Tr, preset: UserSkinPreset) {
     }
     let res = bridge::call(RENAME_PRESET, rename_args(&preset.id, name))
         .await
-        .and_then(|v| bridge::decode_reply::<IpcReply<SkinPresetRenameReply>>(RENAME_PRESET, &v));
+        .and_then(|v| bridge::decode_ipc_reply::<SkinPresetRenameReply>(RENAME_PRESET, &v));
     if reply_data(RENAME_PRESET, res).is_none() {
         toast(ToastKind::Err, d.text("skin.err.presetRename"));
         return;

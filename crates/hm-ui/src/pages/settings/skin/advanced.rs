@@ -295,7 +295,7 @@ async fn import(env: SettingsCtx) {
     let res = with_busy("btn-skin-import", async {
         bridge::call(IMPORT, Value::Object(Map::new()))
             .await
-            .and_then(|v| bridge::decode_reply::<IpcReply<SkinImportReply>>(IMPORT, &v))
+            .and_then(|v| bridge::decode_ipc_reply::<SkinImportReply>(IMPORT, &v))
     })
     .await;
     let d = env.app.tr.now();
@@ -491,7 +491,7 @@ async fn save_as_preset(env: SettingsCtx) {
     );
     let res = bridge::call(SAVE_PRESET, payload_args(body))
         .await
-        .and_then(|v| bridge::decode_reply::<IpcReply<SkinPresetSelectionReply>>(SAVE_PRESET, &v));
+        .and_then(|v| bridge::decode_ipc_reply::<SkinPresetSelectionReply>(SAVE_PRESET, &v));
     let Some(reply) = reply_data(SAVE_PRESET, res) else {
         toast(ToastKind::Err, d.text("skin.err.presetSave"));
         return;
