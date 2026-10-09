@@ -36,7 +36,7 @@ r13 `w3-switch`（2026-10-07，基线 int/r12 `49745b13`）：出货的主窗从
 
 ### 2.1 装配口径
 
-- **排除表**（`scripts/lib/mainWindow.mjs` 的 `HM_UI_SKIP`，其余整棵装配）：悬浮层 PoC 页 `overlay.html` 与悬浮层包
+- **排除表**（`scripts/lib/mainWindow.mjs` 的 `HM_UI_SKIP`，其余整棵装配）：悬浮层页 `overlay.html`（r14 起是正式实现，经 `overlayEngine: "wasm"` 试用开关启用，出厂仍 TS） 与悬浮层包
   `hm-ui-overlay.js` / `hm-ui-overlay_bg.wasm`（本波没有窗口加载它们，也绝不能覆盖 TS 的 `renderer/overlay.html`）、
   `fixtures/`（测试夹具）、`samples/`（无宿主时的样例整帧）、`locales/`（有宿主时字典随 `get-state` 来）、隐藏文件。
 - **主窗页过 `stageHtml`**：与 TS 两页同一做法，源码 meta 追加 Tauri 专属来源（`ipc:` / `*.localhost` / `asset:` 等），装配后
