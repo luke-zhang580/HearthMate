@@ -2018,7 +2018,11 @@ mod tests {
             on_panel_geometry_event(&d, p, &fx);
         }
         let timer = format!("timer {}", p.label());
-        assert_eq!(fx.0.take(), std::slice::from_ref(&timer), "一阵拖动只起一个定时器");
+        assert_eq!(
+            fx.0.take(),
+            std::slice::from_ref(&timer),
+            "一阵拖动只起一个定时器"
+        );
         // 定时器：第一觉期间又来了事件 → 再睡一轮；第二觉静止 → 返回（随后落盘）
         let mut naps = 0;
         settle_bounds_timer(&d, p, || {
