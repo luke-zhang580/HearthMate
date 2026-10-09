@@ -271,6 +271,11 @@ mod tests {
         kept.sort();
         rest.sort();
         assert_eq!(kept, rest, "AppState 顶层键 = 投影字段 ⊔ DROPPED");
+        // 宿主按 MAIN_PROJECTION_KEYS 裁主窗订阅：MainState 新增字段忘了登记键表，宿主就不发它（同悬浮层「合帧键集 = 投影字段」）
+        let mut keys: Vec<&str> = hm_contract::ipc::MAIN_PROJECTION_KEYS.to_vec();
+        keys.sort_unstable();
+        let kept: Vec<&str> = kept.iter().map(|k| k.as_str()).collect();
+        assert_eq!(keys, kept, "主窗字段集 = MAIN_PROJECTION_KEYS");
         assert!(
             DROPPED.iter().all(|k| all.contains_key(*k)),
             "DROPPED 里没有 AppState 已经删掉的键"
