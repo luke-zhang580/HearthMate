@@ -5,6 +5,8 @@
 //! - [`OverlayFrame`]：整帧信号按子树拆成 `Memo`——本帧子树与上一份相等就原样留下（不克隆、不通知，
 //!   [`Memo::new_owning`]），只有真变了的子树才通知它的读者。面板一律读这里，不直接 `ctx.state.with(..)`
 //!   （例外：`meta_stats` 整表不进 Memo，w4-zoom 用 `ctx.state.with_untracked` 现查）。
+//!   段记忆不订阅整帧信号（r15-s4-fanout）：[`FrameSplit`] 是整帧信号的立即订阅者，换帧时在帧应用路径上把每段
+//!   「上一帧 / 本帧」比一次，变了才涨该段的版本；段记忆只订阅自己的段版本，没变的段连同它下游的 Memo / Effect 都不被唤醒。
 //! - [`OverlayUi`]：TS 里散在 `overlay.ts` 模块级变量的渲染层状态（`overlayFold` / `hotkeyHiddenPanels` / 窥视 /
 //!   `toolsPop` …）。新一局复位的记账在 `phase.rs`（折叠）/ `hotkey.rs`（热键收起），面板不自己复位这几样。卡组库缓存与
 //!   教练提示计数归 w4-tools（`tools::deck_lib_has_decks` / `tools::coach_visible`），不在这里。
@@ -14,6 +16,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use hm_contract::arena_draft::ArenaDraftVM;
@@ -116,6 +119,8 @@ pub(crate) struct OverlayFrame {
     pub expert: Memo<bool>,
     /// `overlay.matchKey`（新一局复位用；首帧前空串）
     pub match_key: Memo<String>,
+    /// `overlay` 里决定面板显隐的五个开关（首帧前 `None`）：[`OverlayCtx::panel_shown`] 读它，`overlay` 其余字段变了不重跑
+    pub panel_flags: Memo<Option<PanelFlags>>,
 }
 
 /// 子树记忆的一步（`Memo::new_owning` 的函数体）：上一份与本帧子树相等就原样留下（不克隆、不通知读者），不等才克隆一份
@@ -130,7 +135,9 @@ pub(crate) fn memo_step<T: Clone + PartialEq>(
     }
 }
 
-/// 子树记忆（[`memo_step`]）。`pick` 用函数指针——每种子树类型只单态化一份（体积规约 W-11）。
+/// 单独一段的子树记忆：自带一个只管这一段的分段器（[`FrameSplit`]），给壳在根上另派生的子树用（`mod.rs` 的皮肤分片）。
+/// 改前它直接订阅整帧信号，每帧都重算、深比较、把下游（皮肤注入 / 阶段记账）全部唤醒；现在每帧只在分段器里比一次，
+/// 段没变不标脏、下游不唤醒（r15-s4-fanout）。`pick` 用函数指针——每种子树类型只单态化一份（体积规约 W-11）。
 pub(crate) fn subtree<T>(
     state: FrameSignal<OverlayState>,
     pick: fn(&OverlayState) -> Option<&T>,
@@ -138,21 +145,155 @@ pub(crate) fn subtree<T>(
 where
     T: Clone + PartialEq + Send + Sync + 'static,
 {
-    Memo::new_owning(move |prev: Option<Option<T>>| {
-        state.with(|s| memo_step(prev, s.as_deref().and_then(pick)))
-    })
+    let mut split = FrameSplit::default();
+    let memo = split.subtree(state, pick);
+    split.install(state);
+    memo
+}
+
+/* ───────────────────────── 分段器（r15-s4-fanout） ───────────────────────── */
+
+/// 段记忆从未求值（没人读）：分段器不替它比。
+const UNSEEN: u32 = u32::MAX;
+
+/// 「上一帧 / 本帧这一段相等吗」（缺帧按 `None` 比，与 [`memo_step`] 同口径）。
+type SameFn = Box<dyn Fn(Option<&OverlayState>, Option<&OverlayState>) -> bool + Send + Sync>;
+
+/// 分段器名下的一段。
+struct Seg {
+    /// 段版本：分段器每见到一次「上一帧 ≠ 本帧」加一（首帧前 0）。段记忆只订阅它
+    ver: RwSignal<u32>,
+    /// 段记忆上次求值时对齐到的版本（[`UNSEEN`] = 从未求值）
+    seen: Arc<AtomicU32>,
+    same: SameFn,
+}
+
+/// 段记忆手里的那一头：订阅段版本、记下本次对齐到的版本。
+struct SegKey {
+    ver: RwSignal<u32>,
+    seen: Arc<AtomicU32>,
+}
+
+impl SegKey {
+    /// 段记忆求值的第一步：订阅段版本（整帧信号一律 `with_untracked`），返回（本次版本, 上次求值时的版本）。
+    fn sync(&self) -> (u32, u32) {
+        let now = self.ver.get();
+        (now, self.seen.swap(now, Ordering::Relaxed))
+    }
+}
+
+/// 段记忆的一步：段版本自上次求值后只涨了一次（`once`）= 分段器刚比出「上一份所在的帧 ≠ 本帧」，上一份必与本帧不等，
+/// 直接克隆并通知、不再比第二遍；涨了不止一次（中间没人读，可能又变回去了）或首次求值，照 [`memo_step`] 比。
+pub(crate) fn split_step<T: Clone + PartialEq>(
+    prev: Option<Option<T>>,
+    next: Option<&T>,
+    once: bool,
+) -> (Option<T>, bool) {
+    match prev {
+        Some(_) if once => (next.cloned(), true),
+        prev => memo_step(prev, next),
+    }
+}
+
+/// 分段器（r15-s4-fanout）：整帧信号的**立即**订阅者（[`ImmediateEffect`]，在写信号的那一次 `set` 里同步跑，即帧应用
+/// 路径上，不挪进解码 / `prepare`）。换帧时把每个有人读过的段「上一帧 / 本帧」比一次，不等才涨该段版本。
+///
+/// 改前每帧整帧信号把 20 多个段记忆全部标脏，它们下游的 Memo / Effect 全部被唤醒、各自回头重算段记忆再深比较；现在整帧
+/// 信号只剩 `seq` 与两个分段器（这里 + 皮肤分片的 [`subtree`]）三个订阅者，没变的段不标脏、下游不唤醒。比较总数不增（每段每帧仍至多一次深比较），
+/// 变了的段在段记忆里不再比第二遍（[`split_step`]）。
+///
+/// 不少更新：段内任一字段变了，`same` 就不等（它就是段记忆原来用的同一个 `PartialEq`），版本必涨，段记忆必被标脏并在下次
+/// 读时按最新整帧重算——原来的读者照旧收到通知。段记忆求值时读到的段内容恒等于「对齐版本」那一刻的内容：分段器在 `set`
+/// 里同步跑完才有人（异步的 Effect）读段记忆；之后每次相邻帧不等都会涨版本，版本没涨即与上一份相等（相等可传递）。
+#[derive(Default)]
+struct FrameSplit {
+    segs: Vec<Seg>,
+}
+
+impl FrameSplit {
+    fn seg(
+        &mut self,
+        same: impl Fn(Option<&OverlayState>, Option<&OverlayState>) -> bool + Send + Sync + 'static,
+    ) -> SegKey {
+        let ver = RwSignal::new(0);
+        let seen = Arc::new(AtomicU32::new(UNSEEN));
+        self.segs.push(Seg {
+            ver,
+            seen: Arc::clone(&seen),
+            same: Box::new(same),
+        });
+        SegKey { ver, seen }
+    }
+
+    /// 段记忆（[`split_step`]）。`pick` 用函数指针——每种子树类型只单态化一份（体积规约 W-11）。
+    fn subtree<T>(
+        &mut self,
+        state: FrameSignal<OverlayState>,
+        pick: fn(&OverlayState) -> Option<&T>,
+    ) -> Memo<Option<T>>
+    where
+        T: Clone + PartialEq + Send + Sync + 'static,
+    {
+        let key = self.seg(move |a, b| a.and_then(pick) == b.and_then(pick));
+        Memo::new_owning(move |prev: Option<Option<T>>| {
+            let (now, last) = key.sync();
+            state.with_untracked(|s| {
+                split_step(
+                    prev,
+                    s.as_deref().and_then(pick),
+                    now == last.wrapping_add(1),
+                )
+            })
+        })
+    }
+
+    /// 装上分段器（段全部登记完之后调一次）。创建时立即跑一遍，记下当时的整帧（首帧前 `None`）。
+    fn install(self, state: FrameSignal<OverlayState>) {
+        let segs = self.segs;
+        let mut last: Option<Arc<OverlayState>> = None;
+        ImmediateEffect::new_mut_scoped(move || {
+            let cur = state.get();
+            // 同一份整帧重写一遍（同一个 `Arc`）：段段相等，不比
+            if matches!((&last, &cur), (Some(a), Some(b)) if Arc::ptr_eq(a, b)) {
+                return;
+            }
+            for seg in &segs {
+                // 没人读过的段不比：它首次求值照 `memo_step` 从整帧现取，之后的相邻帧才开始比
+                if seg.seen.load(Ordering::Relaxed) != UNSEEN
+                    && !(seg.same)(last.as_deref(), cur.as_deref())
+                {
+                    seg.ver.update(|v| *v = v.wrapping_add(1));
+                }
+            }
+            last = cur;
+        });
+    }
+}
+
+fn lang_of(s: Option<&OverlayState>) -> &str {
+    s.map_or("", |s| s.lang.as_str())
+}
+
+fn badges_of(s: Option<&OverlayState>) -> &[CounterBadgeVM] {
+    s.and_then(|s| s.counter_badges.as_deref())
+        .unwrap_or_default()
 }
 
 impl OverlayFrame {
-    /// 从整帧信号派生全部 Memo（壳在根上调用一次）。Memo 惰性：没人读的子树不计算。
+    /// 从整帧信号派生全部 Memo（壳在根上调用一次）。Memo 惰性：没人读的子树不计算。除每帧都变的 `seq` 外，段记忆只订阅
+    /// [`FrameSplit`] 的段版本、整帧一律 `with_untracked` 读（r15-s4-fanout）。
     pub(crate) fn new(state: FrameSignal<OverlayState>) -> Self {
-        let settings = subtree(state, |s| Some(&s.settings));
-        let overlay = subtree(state, |s| s.overlay.as_ref());
-        Self {
+        let mut split = FrameSplit::default();
+        let settings = split.subtree(state, |s| Some(&s.settings));
+        let overlay = split.subtree(state, |s| s.overlay.as_ref());
+        let lang = split.seg(|a, b| lang_of(a) == lang_of(b));
+        let badges = split.seg(|a, b| badges_of(a) == badges_of(b));
+        let frame = Self {
             seq: Memo::new(move |_| state.with(|s| s.as_ref().map_or(0, |s| s.seq))),
             lang: Memo::new_owning(move |prev: Option<String>| {
-                state.with(|s| {
-                    let next = s.as_ref().map_or("", |s| s.lang.as_str());
+                lang.sync();
+                state.with_untracked(|s| {
+                    let next = lang_of(s.as_deref());
                     match prev {
                         Some(prev) if prev == next => (prev, false),
                         _ => (next.to_owned(), true),
@@ -160,35 +301,33 @@ impl OverlayFrame {
                 })
             }),
             settings,
-            hs: subtree(state, |s| Some(&s.hs)),
-            deck: subtree(state, |s| s.deck.as_ref()),
-            opp: subtree(state, |s| Some(&s.opp)),
-            game: subtree(state, |s| Some(&s.game)),
-            secrets: subtree(state, |s| s.secrets.as_ref()),
-            grave: subtree(state, |s| s.grave.as_ref()),
-            board: subtree(state, |s| s.board.as_ref()),
-            counters: subtree(state, |s| s.counters.as_ref()),
-            effects: subtree(state, |s| s.effects.as_ref()),
-            discover: subtree(state, |s| s.discover.as_ref()),
-            bg: subtree(state, |s| s.bg.as_ref()),
-            bg_pool: subtree(state, |s| s.bg_pool.as_ref()),
+            hs: split.subtree(state, |s| Some(&s.hs)),
+            deck: split.subtree(state, |s| s.deck.as_ref()),
+            opp: split.subtree(state, |s| Some(&s.opp)),
+            game: split.subtree(state, |s| Some(&s.game)),
+            secrets: split.subtree(state, |s| s.secrets.as_ref()),
+            grave: split.subtree(state, |s| s.grave.as_ref()),
+            board: split.subtree(state, |s| s.board.as_ref()),
+            counters: split.subtree(state, |s| s.counters.as_ref()),
+            effects: split.subtree(state, |s| s.effects.as_ref()),
+            discover: split.subtree(state, |s| s.discover.as_ref()),
+            bg: split.subtree(state, |s| s.bg.as_ref()),
+            bg_pool: split.subtree(state, |s| s.bg_pool.as_ref()),
             overlay,
             badges: Memo::new_owning(move |prev: Option<Vec<CounterBadgeVM>>| {
-                state.with(|s| {
-                    let next = s
-                        .as_ref()
-                        .and_then(|s| s.counter_badges.as_deref())
-                        .unwrap_or_default();
+                badges.sync();
+                state.with_untracked(|s| {
+                    let next = badges_of(s.as_deref());
                     match prev {
                         Some(prev) if prev.as_slice() == next => (prev, false),
                         _ => (next.to_vec(), true),
                     }
                 })
             }),
-            arena_draft: subtree(state, |s| s.arena_draft.as_ref()),
-            opp_panel: subtree(state, |s| s.opp_panel.as_ref()),
-            deck_panel: subtree(state, |s| s.deck_panel.as_ref()),
-            bg_panel: subtree(state, |s| s.bg_panel.as_ref()),
+            arena_draft: split.subtree(state, |s| s.arena_draft.as_ref()),
+            opp_panel: split.subtree(state, |s| s.opp_panel.as_ref()),
+            deck_panel: split.subtree(state, |s| s.deck_panel.as_ref()),
+            bg_panel: split.subtree(state, |s| s.bg_panel.as_ref()),
             locked: Memo::new(move |_| {
                 settings.with(|s| s.as_ref().is_some_and(|s| s.click_through_locked))
             }),
@@ -198,7 +337,10 @@ impl OverlayFrame {
             match_key: Memo::new(move |_| {
                 overlay.with(|o| o.as_ref().map(|o| o.match_key.clone()).unwrap_or_default())
             }),
-        }
+            panel_flags: Memo::new(move |_| overlay.with(|o| o.as_ref().map(PanelFlags::of))),
+        };
+        split.install(state);
+        frame
     }
 }
 
@@ -304,8 +446,8 @@ impl OverlayCtx {
         let solo = self.solo;
         let base = self
             .frame
-            .overlay
-            .with(|o| o.as_ref().is_some_and(|vm| panel_visible(solo, p, vm)));
+            .panel_flags
+            .with(|f| f.is_some_and(|f| panel_visible_by(solo, p, f)));
         base && !self.ui.panel_hidden_by_hotkey(p)
     }
 }
@@ -321,18 +463,45 @@ pub(crate) fn use_overlay() -> OverlayCtx {
 /// - 独立面板窗：只有本窗口那一块可能显示——卡组 / 对手两扇窗本面板恒显（TS `layoutPanels` 的 solo 分支），
 ///   战棋 / 竞技场窗看 `solo.bg` / `solo.arena`；其余面板留在 DOM 里带 `hidden`。
 pub(crate) fn panel_visible(solo: Option<PanelName>, p: PanelName, vm: &OverlayVM) -> bool {
+    panel_visible_by(solo, p, PanelFlags::of(vm))
+}
+
+/// `OverlayVM` 里 [`panel_visible`] 读的全部五项（r15-s4-fanout）：四块面板的显隐只随这五项变，面板根 class / 阶段记账
+/// 读这份窄记忆（[`OverlayFrame::panel_flags`]），`overlay` 别的字段（留牌建议、阶段标记、对局键……）变了不重跑。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PanelFlags {
+    deck: bool,
+    opp: bool,
+    bg: bool,
+    solo_bg: bool,
+    solo_arena: bool,
+}
+
+impl PanelFlags {
+    fn of(vm: &OverlayVM) -> Self {
+        Self {
+            deck: vm.panels.deck,
+            opp: vm.panels.opp,
+            bg: vm.panels.bg,
+            solo_bg: vm.solo.bg,
+            solo_arena: vm.solo.arena,
+        }
+    }
+}
+
+fn panel_visible_by(solo: Option<PanelName>, p: PanelName, f: PanelFlags) -> bool {
     match solo {
         None => match p {
-            PanelName::Deck => vm.panels.deck,
-            PanelName::Opp => vm.panels.opp,
-            PanelName::Bg => vm.panels.bg,
+            PanelName::Deck => f.deck,
+            PanelName::Opp => f.opp,
+            PanelName::Bg => f.bg,
             PanelName::Arena => false,
         },
         Some(own) if own != p => false,
         Some(_) => match p {
             PanelName::Deck | PanelName::Opp => true,
-            PanelName::Bg => vm.solo.bg,
-            PanelName::Arena => vm.solo.arena,
+            PanelName::Bg => f.solo_bg,
+            PanelName::Arena => f.solo_arena,
         },
     }
 }
@@ -502,6 +671,38 @@ mod tests {
         }
     }
 
+    /// r15-s4-fanout：面板显隐的窄记忆只随五个开关变——`overlay` 其余字段变了开关相等（读者不重跑）；任一开关变了就不等
+    /// （读者照旧收到通知）。`panel_shown` 读窄记忆、不再读整份 `overlay`。
+    #[test]
+    fn panel_flags_change_only_with_the_five_switches() {
+        let base = vm(OverlayPanelsVM::default(), OverlaySoloVM::default());
+        let other = OverlayVM {
+            match_key: "另一局".to_owned(),
+            ..base.clone()
+        };
+        assert_ne!(base, other);
+        assert_eq!(PanelFlags::of(&base), PanelFlags::of(&other));
+        let flips: [fn(&mut OverlayVM); 5] = [
+            |v| v.panels.deck = !v.panels.deck,
+            |v| v.panels.opp = !v.panels.opp,
+            |v| v.panels.bg = !v.panels.bg,
+            |v| v.solo.bg = !v.solo.bg,
+            |v| v.solo.arena = !v.solo.arena,
+        ];
+        for flip in flips {
+            let mut changed = base.clone();
+            flip(&mut changed);
+            assert_ne!(PanelFlags::of(&base), PanelFlags::of(&changed));
+        }
+        let src = include_str!("ctx.rs");
+        let shown = src
+            .split(concat!("fn panel_shown(self, p: ", "PanelName) -> bool {"))
+            .nth(1)
+            .and_then(|rest| rest.split("\n    }\n").next())
+            .expect("panel_shown 在");
+        assert!(shown.contains(".panel_flags") && !shown.contains(".overlay"));
+    }
+
     /// 全屏层：三块列表面板照宿主结论；竞技场列表面板恒隐藏（全屏层选秀走卡下舞台）。
     #[test]
     fn fullscreen_visibility_follows_host_panels() {
@@ -624,6 +825,141 @@ mod tests {
         assert!(!changed, "一直没有不通知");
         let (_, changed) = memo_step(None, None::<&Sub>);
         assert!(changed, "首次求值总算一次变化（Memo 的初值）");
+    }
+
+    /// r15-s4-fanout：版本只涨一次时直接克隆、不再比（分段器已比出不等）；涨了不止一次或首次求值照 `memo_step` 比。
+    #[test]
+    fn split_step_clones_once_without_comparing() {
+        CLONES.set(0);
+        let (next, changed) = split_step(Some(Some(Sub(1))), Some(&Sub(2)), true);
+        assert!(changed);
+        assert_eq!(next, Some(Sub(2)));
+        assert_eq!(CLONES.get(), 1);
+        let (same, changed) = split_step(Some(next), Some(&Sub(2)), false);
+        assert!(
+            !changed,
+            "涨了不止一次（可能又变回去）：照 memo_step 比，相等不通知"
+        );
+        assert_eq!(same, Some(Sub(2)));
+        assert_eq!(CLONES.get(), 1, "相等不克隆");
+        let (_, changed) = split_step(None, None::<&Sub>, true);
+        assert!(changed, "首次求值总算一次变化（Memo 的初值）");
+    }
+
+    static PICKS: AtomicU32 = AtomicU32::new(0);
+    static IDLE_PICKS: AtomicU32 = AtomicU32::new(0);
+    static PROBE_RUNS: AtomicU32 = AtomicU32::new(0);
+
+    /// 计数的段选择器（只有 `split_memo_follows_only_its_own_segment` 用）。
+    fn counted_counters(s: &OverlayState) -> Option<&CountersLite> {
+        PICKS.fetch_add(1, Ordering::Relaxed);
+        s.counters.as_ref()
+    }
+
+    fn counted_effects(s: &OverlayState) -> Option<&EffectsVM> {
+        IDLE_PICKS.fetch_add(1, Ordering::Relaxed);
+        s.effects.as_ref()
+    }
+
+    fn frame_with(seq: i64, mana: Option<i64>) -> Option<Arc<OverlayState>> {
+        Some(Arc::new(OverlayState {
+            seq,
+            counters: mana.map(|m| CountersLite {
+                my_max_resources: m,
+                opp_max_resources: 0,
+            }),
+            ..OverlayState::default()
+        }))
+    }
+
+    /// r15-s4-fanout：段记忆只跟自己的段版本——段没变不重算、不通知下游；变一次只取一次、克隆、通知；中间没人读、变了又
+    /// 变回去照 `memo_step` 比、不通知；没人读过的段分段器不比；同一个 `Arc` 重写不比。
+    #[test]
+    fn split_memo_follows_only_its_own_segment() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let state: FrameSignal<OverlayState> = RwSignal::new(None);
+            let mut split = FrameSplit::default();
+            let mana = split.subtree(state, counted_counters);
+            let _idle = split.subtree(state, counted_effects);
+            split.install(state);
+            let probe = Memo::new(move |_| {
+                PROBE_RUNS.fetch_add(1, Ordering::Relaxed);
+                mana.with(|c| c.as_ref().map(|c| c.my_max_resources))
+            });
+            let picks = || PICKS.load(Ordering::Relaxed);
+            let runs = || PROBE_RUNS.load(Ordering::Relaxed);
+
+            assert_eq!(probe.get(), None);
+            assert_eq!(
+                (picks(), runs()),
+                (0, 1),
+                "首帧前：段记忆求值一次（无帧不取）"
+            );
+
+            state.set(frame_with(1, None));
+            assert_eq!(picks(), 1, "分段器比一次（上一帧缺，只取本帧一侧）");
+            assert_eq!(probe.get(), None);
+            assert_eq!(
+                (picks(), runs()),
+                (1, 1),
+                "段仍为 None：段记忆不重算、不通知"
+            );
+
+            state.set(frame_with(2, Some(5)));
+            assert_eq!(picks(), 3);
+            assert_eq!(probe.get(), Some(5));
+            assert_eq!(
+                (picks(), runs()),
+                (4, 2),
+                "变一次：段记忆只取一次、克隆、通知"
+            );
+
+            state.set(frame_with(3, Some(5)));
+            assert_eq!(probe.get(), Some(5));
+            assert_eq!((picks(), runs()), (6, 2), "同内容新帧：只有分段器比");
+
+            state.set(frame_with(4, Some(6)));
+            state.set(frame_with(5, Some(5)));
+            assert_eq!(picks(), 10);
+            assert_eq!(probe.get(), Some(5));
+            assert_eq!(
+                (picks(), runs()),
+                (11, 2),
+                "没人读时变了又变回去：照 memo_step 比，相等不通知"
+            );
+
+            state.set(state.get_untracked());
+            assert_eq!(picks(), 11, "同一个 Arc 重写不比");
+            assert_eq!(
+                IDLE_PICKS.load(Ordering::Relaxed),
+                0,
+                "没人读过的段分段器不比"
+            );
+        });
+    }
+
+    /// r15-s4-fanout 源码锁：段记忆不订阅整帧信号——`OverlayFrame::new` 里只有每帧都变的 `seq` 一处追踪读整帧，其余一律
+    /// `with_untracked`、一律经 `split`，分段器在段全部登记完之后装上。
+    #[test]
+    fn frame_memos_do_not_subscribe_to_the_whole_frame() {
+        let src = include_str!("ctx.rs");
+        let body = src
+            .split(concat!(
+                "pub(crate) fn new(state: FrameSignal",
+                "<OverlayState>) -> Self {"
+            ))
+            .nth(1)
+            .and_then(|rest| rest.split("\n    }\n}").next())
+            .expect("OverlayFrame::new 在");
+        assert_eq!(body.matches("state.with(").count(), 1, "只有 seq 追踪整帧");
+        assert!(
+            !body.contains(": subtree(") && !body.contains("= subtree("),
+            "段记忆一律 split.subtree"
+        );
+        assert!(body
+            .trim_end()
+            .ends_with("split.install(state);\n        frame"));
     }
 
     #[test]
