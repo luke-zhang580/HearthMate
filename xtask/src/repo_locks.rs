@@ -17,11 +17,16 @@
 //! 另有一条新锁 `deny_toml_follows_the_license_policy`（r15 U6）：cargo-deny 的许可证白名单与 cargo-about 的
 //! accepted 逐条相同、CI 的 deps-audit 作业对两份 Cargo.lock 都跑。
 //!
+//! 文件尾部是 A10 守卫（r15 第二轮 G）：`source_text_locks_are_allowlisted` 要求 `crates/**/*.rs` 里读 `.rs` 源码
+//! 断言文本的用例都登记在 `xtask/source-locks.d/*.allow`（口径见该目录的 README），以及接第一轮 L7 删掉的源码锁的
+//! 三条 hm-app crate 级 lint（常驻计时器不补拍、热键插件调用点、主线程回调经 `guard_main`）。
+//!
 //! 新文件放在 `xtask/src/` 下而不是 `xtask/tests/`：后者是 r15-css-locks 的领地；锁只读仓库文本，不需要集成测试的形态。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use regex::Regex;
 
@@ -567,4 +572,1249 @@ fn deny_toml_follows_the_license_policy() {
         "run: cargo deny --locked --manifest-path crates/hm-ui/Cargo.toml check --config deny.toml advisories licenses"
     ));
     assert!(workflow.contains("tool: cargo-deny"));
+}
+
+// ── A10 守卫（r15 第二轮 G）：源码文本锁必须登记白名单 ─────────────────────────────────────────────
+//
+// 口径（与 `xtask/source-locks.d/README.md` 同步改）：
+// - 只在「代码视图」上找：注释与字符串 / 原始串 / 字符字面量的内容先抹成空格（字节偏移不变）；
+// - 锁站点：`include_str!` / `include_bytes!` 的实参里有以 `.rs` 结尾的字面量；`read_to_string(` 的实参里有，
+//   或它所在的最内层函数体里有 `.rs` / 恰为 `"rs"` 的字面量（路径变量、目录扫描）；本文件的读文件助手
+//   （函数体含 `read_to_string` 的 `fn`，或 `let 名 = |…|` 闭包）被以 `.rs` 字面量调用；
+// - 归属用例：最内层函数是 `#[test]` / `#[…::test]` / `#[wasm_bindgen_test]` 用例 → 它；内嵌在别的函数里 → 按外层算
+//   （同名的内嵌助手不串到兄弟用例）；顶层助手 → 本文件里调用它的函数逐层上溯；不在函数里（模块级
+//   `const` / `static`）→ 本文件整词引用该名的函数上溯；上溯不到 → 记助手 / 常量自己的名字。
+
+/// 白名单片段目录（相对仓库根）。
+const SOURCE_LOCKS_DIR: &str = "xtask/source-locks.d";
+
+static FN_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\bfn\s+([A-Za-z_]\w*)"));
+static TEST_ATTR_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"#\[\s*(?:\w+::)*(?:test|wasm_bindgen_test)\s*[\](]"));
+static INCLUDE_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\binclude_(?:str|bytes)!\s*\("));
+static READ_TO_STRING_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\bread_to_string\s*\("));
+static CLOSURE_LET_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\blet\s+([A-Za-z_]\w*)\s*=\s*(?:move\s*)?\|"));
+static MODULE_ITEM_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\b(?:const|static)\s+([A-Za-z_]\w*)\s*:"));
+static ALLOW_KEY_RE: LazyLock<Regex> = LazyLock::new(|| re(r"^[^\s#:/][^\s#:]*\.rs::[^\s#:]+$"));
+
+/// Rust 源文件的「代码视图」：注释、字符串 / 原始串 / 字符字面量的内容逐字节抹成空格（换行保留，字节偏移
+/// 与原文一致），正则与括号配对只在 `code` 上做；`lits` 另记全部字符串字面量（内容的字节区间与内容）。
+struct CodeView {
+    code: String,
+    lits: Vec<(usize, usize, String)>,
+}
+
+/// 词法里要抹掉的一段：抹 `[from, to)`，`lit` 为真时这段是字符串内容，下一步从 `next` 继续。
+struct Lexed {
+    from: usize,
+    to: usize,
+    lit: bool,
+    next: usize,
+}
+
+fn is_ident_byte(c: u8) -> bool {
+    c == b'_' || c.is_ascii_alphanumeric() || c >= 0x80
+}
+
+fn find_bytes(b: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
+    b.get(from..)?
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .map(|p| p + from)
+}
+
+/// 抹成空格（换行保留）。
+fn blank(bytes: &mut [u8]) {
+    for c in bytes {
+        if *c != b'\n' {
+            *c = b' ';
+        }
+    }
+}
+
+/// `//` 行注释与可嵌套的 `/* */` 块注释。
+fn lex_comment(b: &[u8], i: usize) -> Option<Lexed> {
+    if b[i] != b'/' {
+        return None;
+    }
+    match b.get(i + 1) {
+        Some(b'/') => {
+            let end = find_bytes(b, i, b"\n").unwrap_or(b.len());
+            Some(Lexed {
+                from: i,
+                to: end,
+                lit: false,
+                next: end,
+            })
+        }
+        Some(b'*') => {
+            let (mut depth, mut j) = (1_u32, i + 2);
+            while j < b.len() && depth > 0 {
+                if b[j..].starts_with(b"/*") {
+                    depth += 1;
+                    j += 2;
+                } else if b[j..].starts_with(b"*/") {
+                    depth -= 1;
+                    j += 2;
+                } else {
+                    j += 1;
+                }
+            }
+            Some(Lexed {
+                from: i,
+                to: j,
+                lit: false,
+                next: j,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// 原始串 `r"…"` / `r#"…"#` 及 `br` / `cr` 前缀。
+fn lex_raw_string(b: &[u8], i: usize) -> Option<Lexed> {
+    if i > 0 && is_ident_byte(b[i - 1]) {
+        return None;
+    }
+    let mut j = match (b[i], b.get(i + 1)) {
+        (b'b' | b'c', Some(b'r')) => i + 2,
+        (b'r', _) => i + 1,
+        _ => return None,
+    };
+    let hashes_from = j;
+    while b.get(j) == Some(&b'#') {
+        j += 1;
+    }
+    if b.get(j) != Some(&b'"') {
+        return None;
+    }
+    let mut close = vec![b'"'];
+    close.resize(1 + j - hashes_from, b'#');
+    let end = find_bytes(b, j + 1, &close).unwrap_or(b.len());
+    Some(Lexed {
+        from: j + 1,
+        to: end,
+        lit: true,
+        next: (end + close.len()).min(b.len()),
+    })
+}
+
+/// 普通 / 字节 / C 字符串（`b` / `c` 前缀不在这里处理，下一字节的 `"` 照常进来）。
+fn lex_string(b: &[u8], i: usize) -> Option<Lexed> {
+    if b[i] != b'"' {
+        return None;
+    }
+    let mut j = i + 1;
+    while j < b.len() && b[j] != b'"' {
+        j += if b[j] == b'\\' { 2 } else { 1 };
+    }
+    let end = j.min(b.len());
+    Some(Lexed {
+        from: i + 1,
+        to: end,
+        lit: true,
+        next: end + 1,
+    })
+}
+
+/// 字符 / 字节字面量（`'"'`、`'{'`、`'\''`、`'中'`）；`'a` 生命周期不动，照代码看。
+fn lex_char(b: &[u8], i: usize) -> Option<Lexed> {
+    if b[i] != b'\'' {
+        return None;
+    }
+    if b.get(i + 1) == Some(&b'\\') {
+        let end = find_bytes(b, i + 3, b"'")?;
+        return Some(Lexed {
+            from: i + 1,
+            to: end,
+            lit: false,
+            next: end + 1,
+        });
+    }
+    let width = match *b.get(i + 1)? {
+        0xf0..=0xff => 4,
+        0xe0..=0xef => 3,
+        0xc0..=0xdf => 2,
+        _ => 1,
+    };
+    let end = i + 1 + width;
+    (b.get(end) == Some(&b'\'')).then_some(Lexed {
+        from: i + 1,
+        to: end,
+        lit: false,
+        next: end + 1,
+    })
+}
+
+impl CodeView {
+    fn new(src: &str) -> Self {
+        let b = src.as_bytes();
+        let mut code = b.to_vec();
+        let mut lits = Vec::new();
+        let mut i = 0;
+        while i < b.len() {
+            let lexed = lex_comment(b, i)
+                .or_else(|| lex_raw_string(b, i))
+                .or_else(|| lex_string(b, i))
+                .or_else(|| lex_char(b, i));
+            let Some(t) = lexed else {
+                i += 1;
+                continue;
+            };
+            blank(&mut code[t.from..t.to]);
+            if t.lit {
+                let text = String::from_utf8_lossy(&b[t.from..t.to]).into_owned();
+                lits.push((t.from, t.to, text));
+            }
+            i = t.next;
+        }
+        Self {
+            code: String::from_utf8(code).expect("代码视图只在字符边界上抹，仍是 UTF-8"),
+            lits,
+        }
+    }
+
+    /// `[from, to]` 里有以 `.rs` 结尾的字符串字面量（`bare_ext` 时恰为 `"rs"` 的也算）。
+    fn has_rs_literal(&self, from: usize, to: usize, bare_ext: bool) -> bool {
+        self.lits.iter().any(|(start, end, text)| {
+            from <= *start && *end <= to && (text.ends_with(".rs") || (bare_ext && text == "rs"))
+        })
+    }
+}
+
+/// `open` 处的开括号到与之配对的闭括号（找不到时为文本末尾）。
+fn match_close(b: &[u8], open: usize, opener: u8, closer: u8) -> usize {
+    let mut depth = 0_usize;
+    for (j, &c) in b.iter().enumerate().skip(open) {
+        if c == opener {
+            depth += 1;
+        } else if c == closer {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return j;
+            }
+        }
+    }
+    b.len()
+}
+
+/// 从 `from` 起这条语句的末尾：深度 0 的 `;`，或把深度带到负数的闭括号（块的末尾）；都没有时为文本末尾。
+fn stmt_end(b: &[u8], from: usize) -> usize {
+    let mut depth = 0_i32;
+    for (j, &c) in b.iter().enumerate().skip(from) {
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                if depth < 0 {
+                    return j;
+                }
+            }
+            b';' if depth == 0 => return j,
+            _ => {}
+        }
+    }
+    b.len()
+}
+
+/// `pos` 之前紧挨着的记号（标识符，或单个标点）与它的起点。
+fn token_before(b: &[u8], pos: usize) -> (usize, &str) {
+    let mut end = pos;
+    while end > 0 && b[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0 && is_ident_byte(b[start - 1]) {
+        start -= 1;
+    }
+    if start == end {
+        start = end.saturating_sub(1);
+    }
+    (
+        start,
+        std::str::from_utf8(&b[start..end]).unwrap_or_default(),
+    )
+}
+
+/// `pos` 处的整词是方法 / 字段（`.名`）或定义处（`fn / const / static / let (mut) 名`），不算引用。
+fn is_definition_or_member(b: &[u8], pos: usize) -> bool {
+    let (start, token) = token_before(b, pos);
+    match token {
+        "." | "fn" | "const" | "static" | "let" => true,
+        "mut" => token_before(b, start).1 == "let",
+        _ => false,
+    }
+}
+
+/// 调用 `(` 的实参区间：(`(` 的位置, 配对 `)` 的位置)。
+fn call_args(b: &[u8], open: usize) -> (usize, usize) {
+    (open, match_close(b, open, b'(', b')'))
+}
+
+fn line_of(code: &str, pos: usize) -> usize {
+    code.as_bytes()[..pos]
+        .iter()
+        .filter(|&&c| c == b'\n')
+        .count()
+        + 1
+}
+
+/// 带函数体的 `fn`：名字、`fn` 关键字的位置、函数体 `{` 与配对 `}` 的位置、是否用例。
+struct FnItem {
+    name: String,
+    at: usize,
+    open: usize,
+    close: usize,
+    is_test: bool,
+}
+
+/// 签名之后函数体的 `{`：圆括号 / 方括号深度 0 的第一个 `{`；先遇 `;` 是无体声明。
+fn body_open(b: &[u8], from: usize) -> Option<usize> {
+    let mut depth = 0_i32;
+    for (j, &c) in b.iter().enumerate().skip(from) {
+        match c {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth -= 1,
+            b'{' if depth == 0 => return Some(j),
+            b';' if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 文件里全部带体的 `fn`；用例 = 该 `fn` 到前一个 `{` / `}` / `;` 之间有测试属性（`cfg(test)` 不算）。
+fn fn_items(code: &str) -> Vec<FnItem> {
+    let b = code.as_bytes();
+    FN_RE
+        .captures_iter(code)
+        .filter_map(|cap| {
+            let whole = cap.get(0)?;
+            let open = body_open(b, whole.end())?;
+            let attrs_from = code[..whole.start()]
+                .rfind(['{', '}', ';'])
+                .map_or(0, |p| p + 1);
+            Some(FnItem {
+                name: cap[1].to_string(),
+                at: whole.start(),
+                open,
+                close: match_close(b, open, b'{', b'}'),
+                is_test: TEST_ATTR_RE.is_match(&code[attrs_from..whole.start()]),
+            })
+        })
+        .collect()
+}
+
+/// 包住 `pos` 的最内层函数（函数体严格包含 `pos`）。
+fn enclosing_fn(fns: &[FnItem], pos: usize) -> Option<usize> {
+    fns.iter()
+        .enumerate()
+        .filter(|(_, f)| f.open < pos && pos < f.close)
+        .max_by_key(|(_, f)| f.open)
+        .map(|(i, _)| i)
+}
+
+/// 一个文件的代码视图与函数表，归属上溯用。
+struct FileScan<'a> {
+    code: &'a str,
+    fns: Vec<FnItem>,
+}
+
+impl FileScan<'_> {
+    /// `idx` 号函数归属的用例：用例 → 它自己；内嵌 → 按外层算；顶层助手 → 调用它的函数上溯（可能为空）。
+    fn fn_owners(&self, idx: usize, seen: &mut BTreeSet<String>) -> BTreeSet<String> {
+        let f = &self.fns[idx];
+        if f.is_test {
+            return BTreeSet::from([f.name.clone()]);
+        }
+        match enclosing_fn(&self.fns, f.at) {
+            Some(outer) => self.fn_owners(outer, seen),
+            None => self.callers(&f.name, seen),
+        }
+    }
+
+    /// 本文件里整词引用 `name` 的函数（跳过 `.名`、定义处与自引用）上溯到的用例。
+    fn callers(&self, name: &str, seen: &mut BTreeSet<String>) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        if !seen.insert(name.to_string()) {
+            return out;
+        }
+        let word = re(&format!(r"\b{}\b", regex::escape(name)));
+        for m in word.find_iter(self.code) {
+            if is_definition_or_member(self.code.as_bytes(), m.start()) {
+                continue;
+            }
+            if let Some(g) =
+                enclosing_fn(&self.fns, m.start()).filter(|&g| self.fns[g].name != name)
+            {
+                out.extend(self.fn_owners(g, seen));
+            }
+        }
+        out
+    }
+
+    /// 站点 `pos` 归属的用例；上溯不到时记助手（最外层函数）/ 模块级常量自己的名字。
+    fn owners_at(&self, pos: usize) -> BTreeSet<String> {
+        let mut seen = BTreeSet::new();
+        let (found, fallback) = match enclosing_fn(&self.fns, pos) {
+            Some(idx) => {
+                let mut top = idx;
+                while let Some(outer) = enclosing_fn(&self.fns, self.fns[top].at) {
+                    top = outer;
+                }
+                (self.fn_owners(idx, &mut seen), self.fns[top].name.clone())
+            }
+            None => match MODULE_ITEM_RE.captures_iter(&self.code[..pos]).last() {
+                Some(cap) => (self.callers(&cap[1], &mut seen), cap[1].to_string()),
+                None => (BTreeSet::new(), "<模块级>".to_string()),
+            },
+        };
+        if found.is_empty() {
+            BTreeSet::from([fallback])
+        } else {
+            found
+        }
+    }
+}
+
+/// 本文件的读文件助手：函数体含 `read_to_string` 的 `fn`，以及 `let 名 = (move)? |…|` 到语句末含它的闭包。
+fn file_readers(code: &str, fns: &[FnItem]) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = fns
+        .iter()
+        .filter(|f| READ_TO_STRING_RE.is_match(&code[f.open..f.close]))
+        .map(|f| f.name.clone())
+        .collect();
+    for cap in CLOSURE_LET_RE.captures_iter(code) {
+        let from = cap.get(0).map_or(0, |m| m.end());
+        let to = stmt_end(code.as_bytes(), from);
+        if READ_TO_STRING_RE.is_match(&code[from..to]) {
+            out.insert(cap[1].to_string());
+        }
+    }
+    out
+}
+
+/// 一个文件里的锁站点：(位置, 种类)。
+fn lock_sites(view: &CodeView, fns: &[FnItem]) -> Vec<(usize, String)> {
+    let code = view.code.as_str();
+    let b = code.as_bytes();
+    let mut sites = Vec::new();
+    for m in INCLUDE_RE.find_iter(code) {
+        let (open, close) = call_args(b, m.end() - 1);
+        if view.has_rs_literal(open, close, false) {
+            let kind = m.as_str().split('(').next().unwrap_or_default().trim_end();
+            sites.push((m.start(), kind.to_string()));
+        }
+    }
+    for m in READ_TO_STRING_RE.find_iter(code) {
+        let (open, close) = call_args(b, m.end() - 1);
+        if view.has_rs_literal(open, close, false) {
+            sites.push((m.start(), "read_to_string".to_string()));
+        } else if let Some(f) = enclosing_fn(fns, m.start()) {
+            if view.has_rs_literal(fns[f].open, fns[f].close, true) {
+                sites.push((m.start(), "read_to_string（路径经变量）".to_string()));
+            }
+        }
+    }
+    for name in file_readers(code, fns) {
+        for m in re(&format!(r"\b{}\s*\(", regex::escape(&name))).find_iter(code) {
+            let (_, before) = token_before(b, m.start());
+            let (open, close) = call_args(b, m.end() - 1);
+            if before != "." && before != "fn" && view.has_rs_literal(open, close, false) {
+                sites.push((m.start(), format!("读文件助手 {name}")));
+            }
+        }
+    }
+    sites
+}
+
+/// (行号, 种类) 的列表。
+type LockSites = Vec<(usize, String)>;
+
+/// 一个文件里的源码文本锁：用例名 → 站点。
+fn source_locks_in(src: &str) -> BTreeMap<String, LockSites> {
+    let view = CodeView::new(src);
+    let scan = FileScan {
+        code: &view.code,
+        fns: fn_items(&view.code),
+    };
+    let mut out: BTreeMap<String, LockSites> = BTreeMap::new();
+    for (pos, kind) in lock_sites(&view, &scan.fns) {
+        let line = line_of(&view.code, pos);
+        for owner in scan.owners_at(pos) {
+            out.entry(owner).or_default().push((line, kind.clone()));
+        }
+    }
+    out
+}
+
+/// 解析白名单片段（片段文件名, 内容）：键 → (片段文件, 行号)；格式错 / 缺理由 / 理由为空 / 重复各记一条。
+fn parse_allow_fragments(
+    fragments: &[(String, String)],
+    errors: &mut Vec<String>,
+) -> BTreeMap<String, (String, usize)> {
+    let mut entries: BTreeMap<String, (String, usize)> = BTreeMap::new();
+    for (file, text) in fragments {
+        for (n, line) in text.lines().enumerate() {
+            let at = format!("{file}:{}", n + 1);
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let Some((key, reason)) = line.split_once('#') else {
+                errors.push(format!(
+                    "  {at} 缺理由（应为 `<路径>::<用例名>  # <理由>`）：{line}"
+                ));
+                continue;
+            };
+            let key = key.trim_end();
+            if !ALLOW_KEY_RE.is_match(key) {
+                errors.push(format!(
+                    "  {at} 格式错（应为 `<相对仓库根的 .rs 路径>::<用例名>  # <理由>`）：{line}"
+                ));
+            } else if reason.trim().is_empty() {
+                errors.push(format!("  {at} 理由为空：{key}"));
+            } else if let Some((first, first_line)) = entries.get(key) {
+                errors.push(format!(
+                    "  {at} 重复登记 {key}（首次见 {first}:{first_line}）"
+                ));
+            } else {
+                entries.insert(key.to_string(), (file.clone(), n + 1));
+            }
+        }
+    }
+    entries
+}
+
+/// A10 守卫判定：`sources`（相对仓库根的路径, 源码）里的每个源码文本锁 `<文件>::<用例>` 都在白名单片段
+/// （片段文件名, 内容）的并集里，白名单条目也都还对得上一处锁。通过时返回锁的键数。
+fn check_source_locks(
+    sources: &[(String, String)],
+    allow_files: &[(String, String)],
+) -> Result<usize, String> {
+    let mut errors = Vec::new();
+    let allow = parse_allow_fragments(allow_files, &mut errors);
+    let mut found: BTreeMap<String, LockSites> = BTreeMap::new();
+    for (path, src) in sources {
+        for (case, sites) in source_locks_in(src) {
+            found
+                .entry(format!("{path}::{case}"))
+                .or_default()
+                .extend(sites);
+        }
+    }
+    let missing: Vec<String> = found
+        .iter()
+        .filter(|(key, _)| !allow.contains_key(*key))
+        .map(|(key, sites)| {
+            let at: Vec<String> = sites
+                .iter()
+                .map(|(line, kind)| format!("第 {line} 行 {kind}"))
+                .collect();
+            format!("  {key}（{}）", at.join("、"))
+        })
+        .collect();
+    let dangling: Vec<String> = allow
+        .iter()
+        .filter(|(key, _)| !found.contains_key(*key))
+        .map(|(key, (file, line))| format!("  {file}:{line} {key}"))
+        .collect();
+    let mut report = Vec::new();
+    if !errors.is_empty() {
+        report.push(format!(
+            "白名单片段格式问题（{SOURCE_LOCKS_DIR}/*.allow）：\n{}",
+            errors.join("\n")
+        ));
+    }
+    if !missing.is_empty() {
+        report.push(format!(
+            "{} 个用例读 .rs 源码断言文本、没登记白名单——改成行为测试，或确属安全 / 合规不变量（A10 K 类）才登记进 \
+             {SOURCE_LOCKS_DIR}/<包>.allow：\n{}",
+            missing.len(),
+            missing.join("\n")
+        ));
+    }
+    if !dangling.is_empty() {
+        report.push(format!(
+            "{} 条白名单悬空（对应的锁已不在）——删锁时同步删白名单：\n{}",
+            dangling.len(),
+            dangling.join("\n")
+        ));
+    }
+    if report.is_empty() {
+        Ok(found.len())
+    } else {
+        Err(report.join("\n\n"))
+    }
+}
+
+/// A10 守卫（r15 第二轮 G）：`crates/**/*.rs` 里读 `.rs` 源码断言文本的用例都登记在
+/// `xtask/source-locks.d/*.allow` 的并集里，白名单条目也都对得上；口径与 K 类准入见该目录的 README。
+#[test]
+fn source_text_locks_are_allowlisted() {
+    let mut sources = Vec::new();
+    rust_sources(&root().join("crates"), &mut sources);
+    let fragments: Vec<(String, String)> = util::sorted_dir_names(&root().join(SOURCE_LOCKS_DIR))
+        .unwrap()
+        .into_iter()
+        .filter(|name| name.ends_with(".allow"))
+        .map(|name| {
+            let rel = format!("{SOURCE_LOCKS_DIR}/{name}");
+            let text = read(&rel);
+            (rel, text)
+        })
+        .collect();
+    if let Err(report) = check_source_locks(&sources, &fragments) {
+        panic!("{report}");
+    }
+}
+
+// ── hm-app crate 级 lint（A10 第二轮 G，接第一轮 L7 删掉 / 留给 xtask 的源码锁） ─────────────────────
+//
+// 按整个 crate 的 `src/` 扫生产代码，不写死文件名；「生产代码」= 代码视图再抹掉 `#[cfg(test)]` /
+// `#[cfg(all(test, …))]` / `#[test]` 项，`#[cfg(test)] mod x;` 声明的文件（含 `#[path]`、其下子模块文件）与
+// `#![cfg(test)]` 文件整个不算。
+
+static TEST_GATE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"#\s*\[\s*(?:cfg\s*\(\s*(?:all\s*\(\s*)?test\b|(?:\w+::)*(?:test|wasm_bindgen_test)\s*[\](])",
+    )
+});
+static WHOLE_FILE_TEST_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"#!\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]"));
+static MOD_DECL_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\bmod\s+([A-Za-z_]\w*)\s*;"));
+static PATH_ATTR_RE: LazyLock<Regex> = LazyLock::new(|| re(r"#\s*\[\s*path\s*="));
+static INTERVAL_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\b(?:tokio::)?time::interval(?:_at)?\s*\("));
+static LET_BINDING_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^let\s+(?:mut\s+)?([A-Za-z_]\w*)\s*(?::[^=]*)?=$"));
+static UNREGISTER_ALL_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\bunregister_all\s*\("));
+static GLOBAL_SHORTCUT_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\bglobal_shortcut\s*\(\s*\)"));
+static PLUGIN_BACKEND_IMPL_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\bimpl\b[^{;]*\bHotkeyBackend\s+for\s+PluginBackend\b[^{;]*\{"));
+/// 回调闭包体必须以 `guard_main(` 开头的注册点。
+static STRICT_CALLBACK_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\.\s*(?:on_window_event|on_tray_icon_event|on_menu_event|on_shortcut)\s*\(|single_instance::init\s*\(",
+    )
+});
+/// 回调先按事件过滤（`if` / 读参数）再进 `guard_main` 的注册点：实参里必须有 `guard_main(`。
+static FILTERED_CALLBACK_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\.\s*on_page_load\s*\(|\bProcessFailedEventHandler::create\s*\("));
+static GUARD_HEAD_RE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:\w+::)*guard_main\s*\("));
+
+/// `attr` 处的属性（及紧随其后的属性）所修饰那一项的终点（不含）：带块的项到配对 `}` 之后，声明到 `;`
+/// 之后；字段 / 分支先碰到外层的闭括号就停在它前面。
+fn attributed_item_end(b: &[u8], attr: usize) -> usize {
+    let mut p = attr;
+    while b.get(p) == Some(&b'#') {
+        let Some(open) = b[p..].iter().position(|&c| c == b'[') else {
+            return p;
+        };
+        p = match_close(b, p + open, b'[', b']') + 1;
+        while p < b.len() && b[p].is_ascii_whitespace() {
+            p += 1;
+        }
+    }
+    let mut depth = 0_usize;
+    for (j, &c) in b.iter().enumerate().skip(p) {
+        match c {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' | b'}' if depth == 0 => return j,
+            b')' | b']' => depth -= 1,
+            b'{' if depth == 0 => return (match_close(b, j, b'{', b'}') + 1).min(b.len()),
+            b';' if depth == 0 => return j + 1,
+            _ => {}
+        }
+    }
+    b.len()
+}
+
+/// `mod name;` 对应的候选文件（`#[path]` 相对声明文件所在目录；否则 `lib.rs` / `main.rs` / `mod.rs` 旁边，
+/// 或 `foo.rs` 的 `foo/` 目录下的 `name.rs` / `name/mod.rs`）。
+fn child_module_paths(parent: &str, name: &str, path_attr: Option<&str>) -> Vec<String> {
+    let (dir, file) = parent.rsplit_once('/').unwrap_or(("", parent));
+    if let Some(path) = path_attr {
+        return vec![format!("{dir}/{path}")];
+    }
+    let base = if matches!(file, "lib.rs" | "main.rs" | "mod.rs") {
+        dir
+    } else {
+        parent.trim_end_matches(".rs")
+    };
+    vec![format!("{base}/{name}.rs"), format!("{base}/{name}/mod.rs")]
+}
+
+/// `mod` 声明（位置 `at`）前面属性里 `#[path = "…"]` 的值。
+fn path_attr(view: &CodeView, at: usize) -> Option<String> {
+    let from = view.code[..at].rfind([';', '{', '}']).map_or(0, |p| p + 1);
+    let attr = PATH_ATTR_RE.find(&view.code[from..at])?;
+    let value_from = from + attr.end();
+    view.lits
+        .iter()
+        .find(|(start, _, _)| (value_from..at).contains(start))
+        .map(|(_, _, text)| text.clone())
+}
+
+/// 生产代码视图（相对路径, 代码）：见本节开头的口径。
+fn production_code(sources: &[(String, String)]) -> Vec<(String, String)> {
+    let mut test_files = BTreeSet::new();
+    // (声明文件, 候选子模块文件, 声明是否在测试门控里)
+    let mut decls: Vec<(String, Vec<String>, bool)> = Vec::new();
+    let mut views = Vec::new();
+    for (path, src) in sources {
+        let view = CodeView::new(src);
+        if WHOLE_FILE_TEST_RE.is_match(&view.code) {
+            test_files.insert(path.clone());
+        }
+        let b = view.code.as_bytes();
+        let spans: Vec<(usize, usize)> = TEST_GATE_RE
+            .find_iter(&view.code)
+            .map(|m| (m.start(), attributed_item_end(b, m.start())))
+            .collect();
+        for cap in MOD_DECL_RE.captures_iter(&view.code) {
+            let at = cap.get(0).map_or(0, |m| m.start());
+            let gated = spans.iter().any(|(from, to)| (*from..*to).contains(&at));
+            let children = child_module_paths(path, &cap[1], path_attr(&view, at).as_deref());
+            decls.push((path.clone(), children, gated));
+        }
+        let mut code = b.to_vec();
+        for (from, to) in spans {
+            blank(&mut code[from..to]);
+        }
+        views.push((
+            path.clone(),
+            String::from_utf8(code).expect("只在 ASCII 边界上抹"),
+        ));
+    }
+    loop {
+        let before = test_files.len();
+        for (parent, children, gated) in &decls {
+            if *gated || test_files.contains(parent) {
+                test_files.extend(children.iter().cloned());
+            }
+        }
+        if test_files.len() == before {
+            break;
+        }
+    }
+    views.retain(|(path, _)| !test_files.contains(path));
+    views
+}
+
+/// `crates/<crate>/src` 下全部 `.rs` 的生产代码视图。
+fn crate_production_code(krate: &str) -> Vec<(String, String)> {
+    let mut sources = Vec::new();
+    rust_sources(&root().join(format!("crates/{krate}/src")), &mut sources);
+    production_code(&sources)
+}
+
+/// 常驻计时器不补拍（接 L7 删掉的 overlay.rs `resident_intervals_set_missed_tick_behavior`）：每个
+/// `tokio::time::interval(` / `interval_at(` 都绑定到变量，且紧接的下一条语句就是
+/// `<变量>.set_missed_tick_behavior(…)`——默认的 Burst 在休眠唤醒 / 退避后会连补一串过期的 tick。
+/// 返回 (查过的处数, 违规行)。
+fn interval_violations(prod: &[(String, String)]) -> (usize, Vec<String>) {
+    let mut checked = 0;
+    let mut bad = Vec::new();
+    for (path, code) in prod {
+        let b = code.as_bytes();
+        for m in INTERVAL_RE.find_iter(code) {
+            checked += 1;
+            let at = format!("{path}:{}", line_of(code, m.start()));
+            let stmt = code[..m.start()]
+                .rfind([';', '{', '}'])
+                .map_or(0, |p| p + 1);
+            let Some(binding) = LET_BINDING_RE.captures(code[stmt..m.start()].trim()) else {
+                bad.push(format!(
+                    "  {at} 计时器没绑定到变量，设不了 set_missed_tick_behavior"
+                ));
+                continue;
+            };
+            let name = &binding[1];
+            let end = stmt_end(b, m.start());
+            let next = code.get(end + 1..stmt_end(b, end + 1)).unwrap_or_default();
+            let setter = re(&format!(
+                r"^{}\s*\.\s*set_missed_tick_behavior\s*\(",
+                regex::escape(name)
+            ));
+            if !setter.is_match(next.trim_start()) {
+                bad.push(format!(
+                    "  {at} `{name}` 的下一条语句不是 `{name}.set_missed_tick_behavior(…)`"
+                ));
+            }
+        }
+    }
+    (checked, bad)
+}
+
+/// 热键插件调用点（接 L7 删掉的 hotkeys.rs `hotkey_plugin_calls_only_run_inside_main_thread_tasks`）：生产代码
+/// 不调 `unregister_all(`（插件的 `shortcuts` 锁与主线程按键回调互等，见 hotkeys.rs 模块注释），
+/// `global_shortcut()` 只出现在 `impl HotkeyBackend for PluginBackend` 里（主线程任务由它统一投递）。
+/// 返回 (查过的 `global_shortcut()` 处数, 违规行)。
+fn hotkey_plugin_violations(prod: &[(String, String)]) -> (usize, Vec<String>) {
+    let mut checked = 0;
+    let mut bad = Vec::new();
+    for (path, code) in prod {
+        let b = code.as_bytes();
+        for m in UNREGISTER_ALL_RE.find_iter(code) {
+            bad.push(format!(
+                "  {path}:{} 调了 unregister_all（改按键逐个注销）",
+                line_of(code, m.start())
+            ));
+        }
+        let backends: Vec<(usize, usize)> = PLUGIN_BACKEND_IMPL_RE
+            .find_iter(code)
+            .map(|m| (m.end() - 1, match_close(b, m.end() - 1, b'{', b'}')))
+            .collect();
+        for m in GLOBAL_SHORTCUT_RE.find_iter(code) {
+            checked += 1;
+            if !backends
+                .iter()
+                .any(|&(open, close)| open < m.start() && m.start() < close)
+            {
+                bad.push(format!(
+                    "  {path}:{} global_shortcut() 不在 impl HotkeyBackend for PluginBackend 里",
+                    line_of(code, m.start())
+                ));
+            }
+        }
+    }
+    (checked, bad)
+}
+
+/// 闭包实参的函数体开头（跳过参数表、`-> 类型` 与块的 `{`）。
+fn closure_body_head(args: &str) -> Option<&str> {
+    let params = args.find('|')?;
+    let rest = &args[params + 1..];
+    let mut body = rest[rest.find('|')? + 1..].trim_start();
+    if body.starts_with("->") {
+        body = &body[body.find('{')?..];
+    }
+    Some(body.strip_prefix('{').unwrap_or(body).trim_start())
+}
+
+/// 主线程回调经 `guard_main` 进入（接 L7 未处理的 tray.rs `tray_menu_toggles_run_off_the_main_thread` 与
+/// hotkeys.rs `hotkey_callback_only_dispatches_off_the_main_thread` 里「回调以 guard_main 开头」那一半）：
+/// `.on_window_event(` / `.on_tray_icon_event(` / `.on_menu_event(` / `.on_shortcut(` / `single_instance::init(`
+/// 的闭包体以 `guard_main(`（可带路径）开头；先按事件过滤的 `.on_page_load(` /
+/// `ProcessFailedEventHandler::create(` 实参里要有 `guard_main(`。返回 (查过的注册点数, 违规行)。
+fn guard_main_violations(prod: &[(String, String)]) -> (usize, Vec<String>) {
+    let mut checked = 0;
+    let mut bad = Vec::new();
+    for (path, code) in prod {
+        let b = code.as_bytes();
+        for (strict, m) in STRICT_CALLBACK_RE
+            .find_iter(code)
+            .map(|m| (true, m))
+            .chain(FILTERED_CALLBACK_RE.find_iter(code).map(|m| (false, m)))
+        {
+            checked += 1;
+            let (open, close) = call_args(b, m.end() - 1);
+            let args = &code[open + 1..close.max(open + 1)];
+            let ok = if strict {
+                closure_body_head(args).is_some_and(|head| GUARD_HEAD_RE.is_match(head))
+            } else {
+                args.contains("guard_main(")
+            };
+            if !ok {
+                let what = m.as_str().trim_start_matches('.').trim_start();
+                let rule = if strict {
+                    "回调体不以 guard_main( 开头"
+                } else {
+                    "回调里没有 guard_main("
+                };
+                bad.push(format!(
+                    "  {path}:{} {what}… {rule}",
+                    line_of(code, m.start())
+                ));
+            }
+        }
+    }
+    (checked, bad)
+}
+
+#[test]
+fn hm_app_intervals_skip_missed_ticks_explicitly() {
+    let (checked, bad) = interval_violations(&crate_production_code("hm-app"));
+    assert!(
+        checked > 0,
+        "hm-app 生产代码里一处 tokio::time::interval 都没扫到，口径可能坏了"
+    );
+    assert!(
+        bad.is_empty(),
+        "常驻计时器要紧接着设 set_missed_tick_behavior：\n{}",
+        bad.join("\n")
+    );
+}
+
+#[test]
+fn hm_app_hotkey_plugin_calls_stay_in_the_plugin_backend() {
+    let (checked, bad) = hotkey_plugin_violations(&crate_production_code("hm-app"));
+    assert!(
+        checked > 0,
+        "hm-app 生产代码里一处 global_shortcut() 都没扫到，口径可能坏了"
+    );
+    assert!(bad.is_empty(), "热键插件调用点越界：\n{}", bad.join("\n"));
+}
+
+#[test]
+fn hm_app_main_thread_callbacks_enter_through_guard_main() {
+    let (checked, bad) = guard_main_violations(&crate_production_code("hm-app"));
+    assert!(
+        checked >= 2,
+        "hm-app 生产代码里只扫到 {checked} 个主线程回调注册点，口径可能坏了"
+    );
+    assert!(
+        bad.is_empty(),
+        "主线程回调没经 guard_main 兜 panic（IR2-J-10）：\n{}",
+        bad.join("\n")
+    );
+}
+
+// ── 守卫与 lint 的单测（内存假文件树，不读仓库） ───────────────────────────────────────────────────
+
+/// 假文件树：(相对仓库根的路径, 源码)。
+fn fake_tree(files: &[(&str, &str)]) -> Vec<(String, String)> {
+    files
+        .iter()
+        .map(|(path, src)| ((*path).to_string(), (*src).to_string()))
+        .collect()
+}
+
+/// 守卫单测用的假源文件：注释 / 字符串 / 原始串 / 字符字面量里的假锁、模块级 `static`、顶层与内嵌助手、
+/// 目录扫描、读文件助手与闭包、只读非 `.rs` 文件的用例。
+const FAKE_LOCKS: &str = r##"
+// include_str!("comment.rs") 注释里的不算
+/* 块注释 /* 嵌套 */ include_str!("block.rs") */
+const NOTE: &str = "include_str!(\"string.rs\")";
+const RAW: &str = r#"include_str!("raw.rs")"#;
+const QUOTE: char = '"';
+static SRC: &str = include_str!("module_const.rs");
+
+fn lifetime<'a>(s: &'a str) -> &'a str {
+    let _brace = '{';
+    s
+}
+
+fn top_helper() -> String {
+    std::fs::read_to_string("helper.rs").unwrap()
+}
+
+fn read_src(rel: &str) -> String {
+    std::fs::read_to_string(rel).unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_include() {
+        assert!(include_str!("direct.rs").contains('x'));
+    }
+
+    #[test]
+    fn uses_module_const() {
+        assert!(SRC.contains('y'));
+    }
+
+    #[test]
+    fn via_top_helper() {
+        assert!(top_helper().contains('z'));
+    }
+
+    #[test]
+    fn nested_helper_a() {
+        fn body() -> usize {
+            include_bytes!("nested.rs").len()
+        }
+        assert!(body() > 0);
+    }
+
+    #[test]
+    fn nested_helper_b() {
+        fn body() -> usize {
+            0
+        }
+        assert_eq!(body(), 0);
+    }
+
+    #[test]
+    fn scans_a_directory() {
+        for entry in std::fs::read_dir("src").unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "rs") {
+                assert!(!std::fs::read_to_string(&path).unwrap().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn through_reader_fn() {
+        assert!(read_src("reader.rs").contains('w'));
+    }
+
+    #[test]
+    fn through_reader_closure() {
+        let load = |rel: &str| std::fs::read_to_string(rel).unwrap();
+        assert!(load("closure.rs").contains('v'));
+    }
+
+    #[tokio::test]
+    async fn reads_json_only() {
+        let _ = std::fs::read_to_string("data.json");
+        let _ = include_str!("fixture.txt");
+    }
+
+    #[test]
+    fn plain_behaviour() {
+        assert_eq!(lifetime("a"), "a");
+    }
+}
+"##;
+
+/// [`FAKE_LOCKS`] 里应当找到的全部用例。
+const FAKE_LOCK_CASES: [&str; 7] = [
+    "direct_include",
+    "nested_helper_a",
+    "scans_a_directory",
+    "through_reader_closure",
+    "through_reader_fn",
+    "uses_module_const",
+    "via_top_helper",
+];
+
+/// 把 `crates/demo/src/lib.rs` 的这些用例登记成一个白名单片段（带注释行与空行）。
+fn demo_allow(cases: &[&str], extra: &str) -> Vec<(String, String)> {
+    let lines: Vec<String> = cases
+        .iter()
+        .map(|case| format!("crates/demo/src/lib.rs::{case}  # 假锁"))
+        .collect();
+    vec![(
+        "xtask/source-locks.d/demo.allow".to_string(),
+        format!("# 注释行\n\n{}\n{extra}", lines.join("\n")),
+    )]
+}
+
+#[test]
+fn code_view_blanks_comments_and_literals_in_place() {
+    let src = r##"let a = '"'; // x"y
+let b = r#"t"#; /* /* z */ " */ let c = '{'; let d: &'static str = "q\"";"##;
+    let view = CodeView::new(src);
+    assert_eq!(view.code.len(), src.len());
+    assert_eq!(view.code.lines().count(), 2);
+    assert!(view.code.starts_with("let a = ' ';"), "{}", view.code);
+    assert!(view.code.contains("let c = ' ';"), "{}", view.code);
+    assert!(view.code.contains("&'static str"), "{}", view.code);
+    for gone in ["x", "y", "t\"", "z", "q"] {
+        assert!(!view.code.contains(gone), "{gone} 没抹掉：{}", view.code);
+    }
+    let texts: Vec<&str> = view.lits.iter().map(|(_, _, text)| text.as_str()).collect();
+    assert_eq!(texts, ["t", r#"q\""#]);
+}
+
+#[test]
+fn source_lock_scan_finds_sites_and_their_owning_cases() {
+    let locks = source_locks_in(FAKE_LOCKS);
+    let cases: Vec<&str> = locks.keys().map(String::as_str).collect();
+    assert_eq!(cases, FAKE_LOCK_CASES, "{locks:?}");
+    assert_eq!(
+        locks["uses_module_const"],
+        [(7, "include_str!".to_string())]
+    );
+    assert_eq!(
+        locks["via_top_helper"],
+        [(15, "read_to_string".to_string())]
+    );
+    assert_eq!(locks["direct_include"], [(28, "include_str!".to_string())]);
+    assert!(
+        locks["through_reader_fn"][0].1.contains("read_src"),
+        "{locks:?}"
+    );
+    assert!(
+        locks["through_reader_closure"]
+            .iter()
+            .any(|(_, kind)| kind.contains("load")),
+        "{locks:?}"
+    );
+}
+
+#[test]
+fn source_lock_guard_reports_unlisted_and_dangling_entries() {
+    let tree = fake_tree(&[
+        ("crates/demo/src/lib.rs", FAKE_LOCKS),
+        (
+            "crates/demo/src/plain.rs",
+            "pub fn f() -> &'static str {\n    \"x.rs\"\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        check_source_locks(&tree, &demo_allow(&FAKE_LOCK_CASES, "")),
+        Ok(7)
+    );
+
+    let err = check_source_locks(&tree, &demo_allow(&FAKE_LOCK_CASES[1..], "")).unwrap_err();
+    assert!(
+        err.contains("1 个用例读 .rs 源码断言文本、没登记白名单"),
+        "{err}"
+    );
+    assert!(
+        err.contains("  crates/demo/src/lib.rs::direct_include（第 28 行 include_str!）"),
+        "{err}"
+    );
+    assert!(!err.contains("悬空"), "{err}");
+
+    let mut allow = demo_allow(&FAKE_LOCK_CASES, "");
+    allow.push((
+        "xtask/source-locks.d/other.allow".to_string(),
+        "crates/demo/src/lib.rs::gone  # 锁早删了\n".to_string(),
+    ));
+    let err = check_source_locks(&tree, &allow).unwrap_err();
+    assert!(err.contains("1 条白名单悬空"), "{err}");
+    assert!(
+        err.contains("  xtask/source-locks.d/other.allow:1 crates/demo/src/lib.rs::gone"),
+        "{err}"
+    );
+    assert!(!err.contains("没登记"), "{err}");
+}
+
+#[test]
+fn source_lock_guard_rejects_malformed_allow_entries() {
+    let tree = fake_tree(&[("crates/demo/src/lib.rs", FAKE_LOCKS)]);
+    // 第 1–2 行是注释与空行，登记的 4 条占第 3–6 行，下面几行从第 7 行起
+    let extra = "crates/demo/src/lib.rs::direct_include\n\
+                 crates/demo/src/lib.rs::uses_module_const  #   \n\
+                 /abs/path.rs::case  # 绝对路径\n\
+                 crates/demo/src/lib.rs::via_top_helper  # 第一次\n\
+                 crates/demo/src/lib.rs::via_top_helper  # 第二次\n";
+    let err = check_source_locks(&tree, &demo_allow(&FAKE_LOCK_CASES[1..5], extra)).unwrap_err();
+    for needle in [
+        "xtask/source-locks.d/demo.allow:7 缺理由",
+        "xtask/source-locks.d/demo.allow:8 理由为空：crates/demo/src/lib.rs::uses_module_const",
+        "xtask/source-locks.d/demo.allow:9 格式错",
+        "xtask/source-locks.d/demo.allow:11 重复登记 crates/demo/src/lib.rs::via_top_helper（首次见 xtask/source-locks.d/demo.allow:10）",
+        "2 个用例读 .rs 源码断言文本",
+    ] {
+        assert!(err.contains(needle), "缺「{needle}」：\n{err}");
+    }
+}
+
+#[test]
+fn production_code_drops_test_items_and_test_only_files() {
+    let lib = "pub fn live() {}\n\
+               #[cfg(test)]\nmod wiring_tests;\n\
+               #[cfg(test)]\n#[path = \"demo_lock_tests.rs\"]\nmod lock_tests;\n\
+               mod gated;\nmod engine;\n\
+               #[cfg(all(test, windows))]\nmod tests {\n    fn gone_a() {}\n}\n\
+               #[test]\nfn gone_b() {}\n\
+               pub struct S {\n    #[cfg(test)]\n    probe: u8,\n}\n\
+               pub fn after() {}\n";
+    let prod = production_code(&fake_tree(&[
+        ("crates/demo/src/lib.rs", lib),
+        (
+            "crates/demo/src/wiring_tests.rs",
+            "mod deeper;\nfn gone_c() {}\n",
+        ),
+        ("crates/demo/src/wiring_tests/deeper.rs", "fn gone_d() {}\n"),
+        ("crates/demo/src/demo_lock_tests.rs", "fn gone_e() {}\n"),
+        (
+            "crates/demo/src/gated.rs",
+            "#![cfg(test)]\nfn gone_f() {}\n",
+        ),
+        (
+            "crates/demo/src/engine.rs",
+            "pub fn tick() {}\n#[cfg(test)]\nmod tests;\n",
+        ),
+        ("crates/demo/src/engine/tests.rs", "fn gone_g() {}\n"),
+    ]));
+    let paths: Vec<&str> = prod.iter().map(|(path, _)| path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["crates/demo/src/lib.rs", "crates/demo/src/engine.rs"]
+    );
+    let code = &prod[0].1;
+    for kept in ["pub fn live()", "pub struct S {", "pub fn after()"] {
+        assert!(code.contains(kept), "{kept}：\n{code}");
+    }
+    for gone in ["gone_a", "gone_b", "probe"] {
+        assert!(!code.contains(gone), "{gone}：\n{code}");
+    }
+}
+
+/// 只有 `crates/demo/src/lib.rs` 一个文件的生产代码视图。
+fn demo_production(src: &str) -> Vec<(String, String)> {
+    production_code(&fake_tree(&[("crates/demo/src/lib.rs", src)]))
+}
+
+#[test]
+fn interval_lint_wants_the_setter_as_the_next_statement() {
+    let good = "fn f() {\n    let mut t =\n        tokio::time::interval(d);\n    // 注释不算语句\n    \
+                t.set_missed_tick_behavior(Skip);\n    let mut p = time::interval_at(s, d);\n    \
+                p.set_missed_tick_behavior(Delay);\n}\n\
+                #[cfg(test)]\nmod tests {\n    fn t() {\n        let _x = tokio::time::interval(d);\n    }\n}\n";
+    assert_eq!(interval_violations(&demo_production(good)), (2, Vec::new()));
+    let forgot = "fn f() {\n    let mut t = tokio::time::interval(d);\n    loop {}\n}\n";
+    let other = "fn f() {\n    let mut a = tokio::time::interval(d);\n    b.set_missed_tick_behavior(Skip);\n}\n";
+    let unbound = "fn f() {\n    spawn(tokio::time::interval(d));\n}\n";
+    for (src, needle) in [
+        (forgot, "lib.rs:2 `t` 的下一条语句"),
+        (other, "lib.rs:2 `a` 的下一条语句"),
+        (unbound, "lib.rs:2 计时器没绑定到变量"),
+    ] {
+        let (checked, bad) = interval_violations(&demo_production(src));
+        assert_eq!((checked, bad.len()), (1, 1), "{src}\n{bad:?}");
+        assert!(bad[0].contains(needle), "{bad:?}");
+    }
+}
+
+#[test]
+fn hotkey_plugin_lint_confines_the_plugin_to_its_backend() {
+    let good = "impl HotkeyBackend for PluginBackend {\n    fn unregister(&self, s: S) {\n        \
+                self.app.global_shortcut().unregister(s);\n    }\n}\n\
+                #[cfg(test)]\nmod tests {\n    fn t(app: &App) {\n        app.global_shortcut().unregister_all();\n    }\n}\n";
+    assert_eq!(
+        hotkey_plugin_violations(&demo_production(good)),
+        (1, Vec::new())
+    );
+    let bad = "fn reset(app: &App) {\n    app.global_shortcut().unregister_all();\n}\n";
+    let (checked, found) = hotkey_plugin_violations(&demo_production(bad));
+    assert_eq!((checked, found.len()), (1, 2), "{found:?}");
+    assert!(
+        found
+            .iter()
+            .any(|l| l.contains("lib.rs:2 调了 unregister_all")),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|l| l.contains("lib.rs:2 global_shortcut() 不在")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn guard_main_lint_checks_main_thread_callbacks() {
+    let good = "fn wire(win: W, b: B) {\n    win.on_window_event(move |event| {\n        // 注释\n        \
+                crate::supervise::guard_main(\"窗口\", || on(event));\n    });\n    \
+                b.on_menu_event(|app, e| supervise::guard_main(\"菜单\", || menu(app, e)));\n    \
+                b.on_page_load(|w, p| {\n        if p.started() {\n            guard_main(\"页面\", || load(w));\n        }\n    });\n}\n";
+    assert_eq!(
+        guard_main_violations(&demo_production(good)),
+        (3, Vec::new())
+    );
+    let bad = "fn wire(win: W, b: B) {\n    win.on_window_event(move |event| {\n        log(&event);\n        \
+               guard_main(\"迟了\", || on(event));\n    });\n    b.on_page_load(|w, p| load(w, p));\n}\n";
+    let (checked, found) = guard_main_violations(&demo_production(bad));
+    assert_eq!((checked, found.len()), (2, 2), "{found:?}");
+    assert!(
+        found[0].contains("lib.rs:2 on_window_event(… 回调体不以 guard_main( 开头"),
+        "{found:?}"
+    );
+    assert!(
+        found[1].contains("lib.rs:6 on_page_load(… 回调里没有 guard_main("),
+        "{found:?}"
+    );
 }
