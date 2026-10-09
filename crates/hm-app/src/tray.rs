@@ -15,6 +15,7 @@ use tauri::menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, Predefined
 use tauri::tray::{TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager as _};
 
+use crate::blocking::OnBlockingPool;
 use crate::context::AppContext;
 
 /// 托盘图标尺寸：Windows 托盘按 DPI 取 16/20/24/32，给 32 让系统自己缩。
@@ -280,55 +281,129 @@ pub fn on_menu_event(app: &AppHandle, id: &str) {
 }
 
 /// 把托盘动作挪出事件循环主线程（IR2-J-11）：读改写与落盘在阻塞池里，panic 只废掉这一次动作。
-fn off_main(app: &AppHandle, action: fn(&AppHandle)) {
+/// 两个开关要 [`OnBlockingPool`] 作入参，主线程上直接调编译不过。
+fn off_main(app: &AppHandle, action: fn(&AppHandle, OnBlockingPool)) {
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || action(&handle));
+    crate::blocking::spawn(move |pool| action(&handle, pool));
+}
+
+/// 托盘的两个勾选开关（托盘项与热键共用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TrayToggle {
+    /// 悬浮层总开关（`overlayEnabled`）。
+    Overlay,
+    /// 锁定鼠标穿透（`clickThroughLocked`，O5）。
+    ClickThroughLock,
+}
+
+impl TrayToggle {
+    const fn setting_key(self) -> &'static str {
+        match self {
+            TrayToggle::Overlay => "overlayEnabled",
+            TrayToggle::ClickThroughLock => "clickThroughLocked",
+        }
+    }
+
+    const fn failure_text(self) -> &'static str {
+        match self {
+            TrayToggle::Overlay => "切换悬浮层失败",
+            TrayToggle::ClickThroughLock => "切换锁定失败",
+        }
+    }
+}
+
+/// 托盘开关一次翻转的执行面（A10：替掉钉两个开关 `Err` 分支的源码锁）。生产接 [`TauriTrayToggle`]，
+/// 测试接记录型替身（可注入写设置失败）。
+pub(crate) trait TrayToggleEffects {
+    /// 读、取反、改内存一次持锁（A2-10，[`AppContext::toggle_setting_flag`]）。`Ok(None)` = 此刻已有
+    /// 更晚到达的写生效，不切换；`Err` = 设置落盘失败（内存已回滚）。
+    fn toggle_flag(&self, key: &str) -> Result<Option<bool>, String>;
+    /// 锁定开关翻转后立即把穿透态下发到悬浮层。
+    fn apply_click_through(&self, locked: bool);
+    /// 按实际设置重建托盘菜单（[`sync_tray_menu`]）。
+    fn sync_menu(&self);
+    /// 广播一帧。
+    fn broadcast(&self);
+}
+
+/// 托盘开关的可测主体。写设置失败时也重建菜单（U9）：勾选项点下去时系统已自行翻转勾选态，
+/// 设置没写成（内存已回滚）就按实际值扳回来。
+pub(crate) fn tray_toggle_steps(toggle: TrayToggle, fx: &impl TrayToggleEffects) {
+    let on = match fx.toggle_flag(toggle.setting_key()) {
+        Ok(Some(on)) => on,
+        Ok(None) => return,
+        Err(e) => {
+            tracing::warn!("[tray] {}：{e}", toggle.failure_text());
+            fx.sync_menu();
+            return;
+        }
+    };
+    if toggle == TrayToggle::ClickThroughLock {
+        fx.apply_click_through(on);
+    }
+    fx.sync_menu();
+    fx.broadcast();
+}
+
+/// 生产的 [`TrayToggleEffects`]（阻塞池线程上）。
+struct TauriTrayToggle<'a> {
+    app: &'a AppHandle,
+    ctx: &'a AppContext,
+}
+
+impl TrayToggleEffects for TauriTrayToggle<'_> {
+    fn toggle_flag(&self, key: &str) -> Result<Option<bool>, String> {
+        self.ctx.toggle_setting_flag(key).map_err(|e| e.to_string())
+    }
+
+    fn apply_click_through(&self, locked: bool) {
+        // 与 set-setting 同口径：先把 ignoring 置成与目标相反，apply 才会真的下发
+        self.ctx.with(|c| {
+            c.overlay_ignoring = crate::policy::overlay_ignoring_force_refresh_seed(locked);
+        });
+        crate::overlay::apply_overlay_ignore(self.app, true);
+    }
+
+    fn sync_menu(&self) {
+        sync_tray_menu(self.app);
+    }
+
+    fn broadcast(&self) {
+        crate::app::broadcast(self.app);
+    }
 }
 
 /// 悬浮层总开关（托盘项与热键 `hotkeyToggleOverlay` 共用；两处都在阻塞池里调，IR2-J-11）。
 ///
 /// 读、取反、改内存是一次持锁（A2-10，[`AppContext::toggle_setting_flag`]；写盘在 `Ctx` 锁外，C1-06）：旧实现读与写分两次进 `Ctx`，
 /// 中间插进一条同键的 `set-setting` 就会被这里的旧值取反覆盖。主线程上**不取** `settings_serial`。
-pub fn toggle_overlay_enabled(app: &AppHandle) {
+pub fn toggle_overlay_enabled(app: &AppHandle, _pool: OnBlockingPool) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    match ctx.toggle_setting_flag("overlayEnabled") {
-        Ok(Some(_)) => {}
-        Ok(None) => return,
-        Err(e) => {
-            tracing::warn!("[tray] 切换悬浮层失败：{e}");
-            // U9：勾选项点下去时系统已自行翻转；设置没写成（内存已回滚）就按实际值重建菜单扳回来
-            sync_tray_menu(app);
-            return;
-        }
-    }
-    sync_tray_menu(app);
-    crate::app::broadcast(app);
+    tray_toggle_steps(
+        TrayToggle::Overlay,
+        &TauriTrayToggle {
+            app,
+            ctx: ctx.inner(),
+        },
+    );
 }
 
 /// 锁定 / 解锁鼠标穿透（O5）：**权威动作在主进程**，改设置后立即应用到悬浮层。
 ///
 /// 读改写同 [`toggle_overlay_enabled`]（A2-10）。
-pub fn toggle_click_through_lock(app: &AppHandle) {
+pub fn toggle_click_through_lock(app: &AppHandle, _pool: OnBlockingPool) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let locked = match ctx.toggle_setting_flag("clickThroughLocked") {
-        Ok(Some(locked)) => locked,
-        Ok(None) => return,
-        Err(e) => {
-            tracing::warn!("[tray] 切换锁定失败：{e}");
-            // U9：勾选项点下去时系统已自行翻转；设置没写成（内存已回滚）就按实际值重建菜单扳回来
-            sync_tray_menu(app);
-            return;
-        }
-    };
-    // 与 set-setting 同口径：先把 ignoring 置成与目标相反，apply 才会真的下发
-    ctx.with(|c| c.overlay_ignoring = crate::policy::overlay_ignoring_force_refresh_seed(locked));
-    crate::overlay::apply_overlay_ignore(app, true);
-    sync_tray_menu(app);
-    crate::app::broadcast(app);
+    tray_toggle_steps(
+        TrayToggle::ClickThroughLock,
+        &TauriTrayToggle {
+            app,
+            ctx: ctx.inner(),
+        },
+    );
 }
 
 /// 按 `trayResident` 建 / 拆托盘（TS `syncTray`；r15 U3 起与「关窗最小化」`minimizeToTray` 分开，
@@ -364,61 +439,83 @@ pub fn sync_tray(app: &AppHandle) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{draw_tray_icon_bitmap, TRAY_BAND, TRAY_BG, TRAY_CARD, TRAY_ICON_SIZE};
+    use std::cell::RefCell;
 
-    /// U9 接线守卫：两个开关写设置失败时也要 `sync_tray_menu`——勾选项点击时系统已自行翻转勾选态，
-    /// 不重建菜单就和（已回滚的）设置对不上。
-    #[test]
-    fn tray_toggle_failures_resync_the_menu() {
-        let src = include_str!("tray.rs");
-        for head in [
-            "pub fn toggle_overlay_enabled(",
-            "pub fn toggle_click_through_lock(",
-        ] {
-            let err_arm = src
-                .split(head)
-                .nth(1)
-                .and_then(|s| s.split("\n}\n").next())
-                .and_then(|body| body.split("Err(e) => {").nth(1))
-                .and_then(|arm| arm.split("return;").next())
-                .expect("Err 分支");
-            assert!(
-                err_arm.contains("sync_tray_menu(app);"),
-                "{head}：写设置失败后没有扳回勾选态"
-            );
+    use super::{
+        draw_tray_icon_bitmap, tray_toggle_steps, TrayToggle, TRAY_BAND, TRAY_BG, TRAY_CARD,
+        TRAY_ICON_SIZE,
+    };
+
+    /// 记录型 [`super::TrayToggleEffects`]：`result` 是注入的写设置结论。
+    struct ToggleRecorder {
+        result: Result<Option<bool>, String>,
+        steps: RefCell<Vec<String>>,
+    }
+
+    impl ToggleRecorder {
+        fn new(result: Result<Option<bool>, String>) -> Self {
+            ToggleRecorder {
+                result,
+                steps: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn run(self, toggle: TrayToggle) -> Vec<String> {
+            tray_toggle_steps(toggle, &self);
+            self.steps.into_inner()
         }
     }
 
-    /// IR2-J-11 接线守卫：托盘菜单在事件循环主线程上，两个开关（写设置 / 凭据）只投递到阻塞池，
-    /// 分发体里不直接出现读改写、引擎或存储调用；托盘图标事件经 `guard_main` 兜 panic（IR2-J-10）。
-    #[test]
-    fn tray_menu_toggles_run_off_the_main_thread() {
-        let src = include_str!("tray.rs");
-        let body = |head: &str| {
-            src.split(head)
-                .nth(1)
-                .and_then(|s| s.split("\n}\n").next())
-                .unwrap_or_else(|| panic!("找不到 {head}"))
-        };
-        let dispatch = body("pub fn on_menu_event(");
-        assert!(dispatch.contains("MENU_OVERLAY => off_main(app, toggle_overlay_enabled)"));
-        assert!(dispatch.contains("MENU_LOCK => off_main(app, toggle_click_through_lock)"));
-        for forbidden in ["toggle_setting_flag(", ".engine()", ".stores()"] {
-            assert!(
-                !dispatch.contains(forbidden),
-                "主线程上直接做了 {forbidden}"
-            );
+    impl super::TrayToggleEffects for ToggleRecorder {
+        fn toggle_flag(&self, key: &str) -> Result<Option<bool>, String> {
+            self.steps.borrow_mut().push(format!("toggle {key}"));
+            self.result.clone()
         }
-        assert!(body("fn off_main(").contains("spawn_blocking("));
-        let tray = body("pub fn create_tray(");
-        let icon = tray
-            .split(".on_tray_icon_event(move |_tray: &TrayIcon, event| {")
-            .nth(1)
-            .expect("托盘图标回调");
-        assert!(
-            icon.trim_start()
-                .starts_with("crate::supervise::guard_main("),
-            "托盘图标回调没有经 guard_main 兜住 panic（IR2-J-10）"
+
+        fn apply_click_through(&self, locked: bool) {
+            self.steps.borrow_mut().push(format!("apply {locked}"));
+        }
+
+        fn sync_menu(&self) {
+            self.steps.borrow_mut().push("menu".to_string());
+        }
+
+        fn broadcast(&self) {
+            self.steps.borrow_mut().push("broadcast".to_string());
+        }
+    }
+
+    /// U9：两个开关写设置失败时也要重建菜单——勾选项点击时系统已自行翻转勾选态，不重建菜单就和
+    /// （已回滚的）设置对不上；失败时不下发穿透、不广播。A10：经效果替身注入失败，替掉钉 `Err` 分支的源码锁。
+    #[test]
+    fn tray_toggle_failures_resync_the_menu() {
+        let failed = || Err("磁盘满".to_string());
+        assert_eq!(
+            ToggleRecorder::new(failed()).run(TrayToggle::Overlay),
+            ["toggle overlayEnabled", "menu"]
+        );
+        assert_eq!(
+            ToggleRecorder::new(failed()).run(TrayToggle::ClickThroughLock),
+            ["toggle clickThroughLocked", "menu"]
+        );
+        // 成功：锁定开关先下发穿透再重建菜单、广播；悬浮层开关不碰穿透
+        assert_eq!(
+            ToggleRecorder::new(Ok(Some(true))).run(TrayToggle::ClickThroughLock),
+            [
+                "toggle clickThroughLocked",
+                "apply true",
+                "menu",
+                "broadcast"
+            ]
+        );
+        assert_eq!(
+            ToggleRecorder::new(Ok(Some(false))).run(TrayToggle::Overlay),
+            ["toggle overlayEnabled", "menu", "broadcast"]
+        );
+        // 更晚到达的写已生效（不切换）：什么也不做
+        assert_eq!(
+            ToggleRecorder::new(Ok(None)).run(TrayToggle::ClickThroughLock),
+            ["toggle clickThroughLocked"]
         );
     }
 

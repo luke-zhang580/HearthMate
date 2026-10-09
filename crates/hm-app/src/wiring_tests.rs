@@ -11,7 +11,7 @@
 //! | CR-53 主窗销毁 → 悬浮层 / 面板一并销毁 | [`main_window_destroyed_tears_down_overlay_and_panels`]（事件那一跳见 `windows::tests` 的源码守卫） |
 //! | AR-01 set-setting 同键读改写串行 | [`set_setting_read_modify_write_is_serialized_but_geometry_is_not`] |
 //! | AR-05 穿透循环 panic 兜底 | [`click_through_panic_falls_back_to_force_click_through`] |
-//! | CR-54 / IR-D-07 进程探测随拍查显示器、安装目录变了要广播 | [`process_check_tick_polls_display_changes`]（[`crate::app::ProcessIoEffects`]；IO 交 `spawn_blocking` 见白名单源码守卫 [`process_check_tick_keeps_file_io_off_the_async_worker`]） |
+//! | CR-54 / IR-D-07 进程探测随拍查显示器、安装目录变了要广播 | [`process_check_tick_polls_display_changes`]（[`crate::app::ProcessIoEffects`]；IO 交阻塞池由类型钉住：`hs_process_io_tick` 要 [`crate::blocking::OnBlockingPool`] 作入参） |
 //! | 广播：引擎写入 → 每扇窗收到热帧 + FrameHub | [`deliver_frame_carries_engine_writes_to_every_window`] |
 //! | 广播走每窗 Channel（w0-channel）：订阅了的窗口经 Channel 收热帧、其余收事件 | [`deliver_frame_writes_subscribed_windows_through_their_channel`] |
 //! | 按窗口裁剪（r10-gaps-b）：悬浮层 / 面板的 Channel 帧无 `status.page` / `.onboarding`，主窗的无 `overlay`，`get-state` 全量 | [`channel_frames_are_trimmed_per_window_class`] |
@@ -401,34 +401,6 @@ fn process_check_tick_broadcasts_install_dir_changes() {
         fx.take(),
         ["logs", "install_dir", "refit"],
         "变了也照样查显示器"
-    );
-}
-
-/// A10 白名单：待编排者裁——「IO 不占 tokio 工作线程」无运行期替身（MockRuntime 跑不起 Win32 进程探测）。
-///
-/// IR2-J-08：进程探测的 async 拍体里不直接做文件 IO（安装目录候选 / log.config / Logs 探测都在
-/// `spawn_blocking` 里的 `hs_process_io_tick`），tokio 工作线程不会被断开的网络盘挂住。
-#[test]
-fn process_check_tick_keeps_file_io_off_the_async_worker() {
-    let src = include_str!("app.rs");
-    let tick = src
-        .split("async fn hs_process_check_tick(")
-        .nth(1)
-        .and_then(|s| s.split("\n}\n").next())
-        .expect("hs_process_check_tick 的函数体");
-    for io in [
-        "refresh_hs_install_dir(",
-        "run_hs_log_config(",
-        "refresh_hs_logs_silent(",
-        "refit_on_display_change(",
-    ] {
-        assert!(!tick.contains(io), "async 拍体里直接调了 {io}");
-    }
-    assert!(tick.contains("spawn_blocking(move ||"));
-    // 自 `process_check_tick_polls_display_changes` 并入：文件 IO 与窗口 getter 整体交阻塞池里的 hs_process_io_tick
-    assert!(
-        tick.contains("hs_process_io_tick(&io_handle, exited, smoke)"),
-        "进程探测一拍没有把 IO 交给阻塞池"
     );
 }
 

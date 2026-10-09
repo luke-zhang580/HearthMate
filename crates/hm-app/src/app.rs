@@ -280,7 +280,7 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     }
     tracing::debug!("[boot] 自启");
     // 启动期只修 Run 值，不改任务管理器里的「已禁用」（IR2-J-06）
-    if let Err(e) = apply_auto_launch(app, AutoLaunchSource::Boot) {
+    if let Err(e) = apply_auto_launch_on_boot(app) {
         tracing::warn!("[boot] 自启：{e}");
     }
     apply_start_visibility(app);
@@ -1028,12 +1028,43 @@ pub enum AutoLaunchSource {
     UserToggle,
 }
 
-/// 开机自启（M8）：只在值真的变化时写登录项。
+/// 启动期的自启例行对账（[`AutoLaunchSource::Boot`]，IR2-J-06）：只修 Run 值，不改任务管理器里的「已禁用」。
 ///
 /// # Errors
 ///
 /// 平台不支持 / 写失败时返回错误串，同时写进 `autoLaunchError` 供状态页提示。
-pub fn apply_auto_launch(app: &AppHandle, source: AutoLaunchSource) -> Result<(), String> {
+pub fn apply_auto_launch_on_boot(app: &AppHandle) -> Result<(), String> {
+    auto_launch_on_boot(|source| apply_auto_launch(app, source))
+}
+
+/// 设置页主动改了「开机自启」（[`AutoLaunchSource::UserToggle`]，IR2-J-06）：打开时连同任务管理器的
+/// 「已禁用」一起置回启用。
+///
+/// # Errors
+///
+/// 平台不支持 / 写失败时返回错误串，同时写进 `autoLaunchError` 供状态页提示。
+pub fn apply_auto_launch_user_toggle(app: &AppHandle) -> Result<(), String> {
+    auto_launch_user_toggle(|source| apply_auto_launch(app, source))
+}
+
+/// 两个入口各自定死来源（A10：替掉钉 `boot` 与 `ipc::core` 实参的源码锁）：调用方不再传
+/// [`AutoLaunchSource`]，入口与来源的对应（接上真判定）由单测按行为断言。
+fn auto_launch_on_boot<T>(apply: impl FnOnce(AutoLaunchSource) -> T) -> T {
+    apply(AutoLaunchSource::Boot)
+}
+
+/// 见 [`auto_launch_on_boot`]。
+fn auto_launch_user_toggle<T>(apply: impl FnOnce(AutoLaunchSource) -> T) -> T {
+    apply(AutoLaunchSource::UserToggle)
+}
+
+/// 开机自启（M8）：只在值真的变化时写登录项。入口见 [`apply_auto_launch_on_boot`] /
+/// [`apply_auto_launch_user_toggle`]。
+///
+/// # Errors
+///
+/// 平台不支持 / 写失败时返回错误串，同时写进 `autoLaunchError` 供状态页提示。
+fn apply_auto_launch(app: &AppHandle, source: AutoLaunchSource) -> Result<(), String> {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err("上下文未装配".to_string());
     };
@@ -2799,12 +2830,11 @@ async fn hs_process_check_tick(handle: &AppHandle) {
     });
     // 文件 IO（log.config 读改写、Logs 目录探测、安装目录候选与 product.db）与跨线程窗口 getter
     // 整体进阻塞池（IR2-J-08）：断开的映射网络盘上 `exists` 可同步阻塞数十秒，不能占住与穿透轮询 /
-    // 集成共用的 tokio 工作线程。阻塞池里的 panic 原样续抛，交给外层 `tick_async` 记账重启（AR-05）
+    // 集成共用的 tokio 工作线程。阻塞池里的 panic 原样续抛，交给外层 `tick_async` 记账重启（AR-05）。
+    // `hs_process_io_tick` 要阻塞池凭证作入参：在这个 async 拍体里直接调编译不过
     let io_handle = handle.clone();
-    match tauri::async_runtime::spawn_blocking(move || {
-        hs_process_io_tick(&io_handle, exited, smoke)
-    })
-    .await
+    match crate::blocking::spawn(move |pool| hs_process_io_tick(&io_handle, exited, smoke, pool))
+        .await
     {
         Ok(changed) => should_broadcast |= changed,
         Err(tauri::Error::JoinError(e)) if e.is_panic() => {
@@ -2819,7 +2849,12 @@ async fn hs_process_check_tick(handle: &AppHandle) {
 }
 
 /// 进程探测一拍里的文件 IO 与显示器轮询（阻塞池里，IR2-J-08）；返回是否该广播。
-fn hs_process_io_tick(handle: &AppHandle, exited: bool, smoke: bool) -> bool {
+fn hs_process_io_tick(
+    handle: &AppHandle,
+    exited: bool,
+    smoke: bool,
+    pool: crate::blocking::OnBlockingPool,
+) -> bool {
     let Some(ctx) = handle.try_state::<AppContext>() else {
         return false;
     };
@@ -2829,6 +2864,7 @@ fn hs_process_io_tick(handle: &AppHandle, exited: bool, smoke: bool) -> bool {
             handle,
             ctx: &ctx,
             smoke,
+            _pool: pool,
         },
     )
 }
@@ -2861,11 +2897,12 @@ pub(crate) fn process_io_steps(exited: bool, fx: &impl ProcessIoEffects) -> bool
     should_broadcast
 }
 
-/// 生产的 [`ProcessIoEffects`]（阻塞池线程上）。
+/// 生产的 [`ProcessIoEffects`]（阻塞池线程上：没有 [`crate::blocking::OnBlockingPool`] 造不出来，IR2-J-08）。
 struct TauriProcessIo<'a> {
     handle: &'a AppHandle,
     ctx: &'a AppContext,
     smoke: bool,
+    _pool: crate::blocking::OnBlockingPool,
 }
 
 impl ProcessIoEffects for TauriProcessIo<'_> {
@@ -3549,22 +3586,32 @@ mod tests {
         );
     }
 
-    /// A10 白名单：待编排者裁——自启来源的接线实参（启动期 `Boot` / 设置页 `UserToggle`，IR2-J-06）
-    /// 无行为替身：`apply_auto_launch` 绑 `AppHandle<Wry>`，Windows 分支走 winreg；判定本身见
-    /// `boot_reconcile_respects_task_manager_disabled`。
+    /// IR2-J-06：两个自启入口各自定死来源——启动期对账不把任务管理器里的「已禁用」改回启用，
+    /// 设置页主动打开才一并置回启用。A10：入口经闭包驱动、接上真判定，替掉钉 `boot` 与
+    /// `ipc::core` 实参的源码锁（`AutoLaunchSource` 不再由调用方传）。
     #[test]
     fn auto_launch_sources_are_wired_boot_and_user_toggle() {
-        let core = include_str!("ipc/core.rs");
-        assert!(core.contains(
-            "SideEffect::ApplyAutoLaunch => {\n            crate::app::apply_auto_launch(app, crate::app::AutoLaunchSource::UserToggle)"
-        ));
-        let src = include_str!("app.rs");
-        let boot = src
-            .split("pub fn boot(app: &AppHandle, smoke: bool) {")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("boot 的函数体");
-        assert!(boot.contains("apply_auto_launch(app, AutoLaunchSource::Boot)"));
+        use super::{
+            auto_launch_on_boot, auto_launch_user_toggle, windows_autostart_plan, AutoLaunchSource,
+            WindowsAutostartPlan as P,
+        };
+        let cmd = r#""C:\Program Files\HearthMate\hearthmate.exe""#;
+        // Run 值完好、任务管理器里已禁用、设置要开
+        let plan = |source: AutoLaunchSource| {
+            windows_autostart_plan(Some(cmd), true, true, Some(cmd), source)
+        };
+        assert_eq!(auto_launch_on_boot(|s| s), AutoLaunchSource::Boot);
+        assert_eq!(auto_launch_user_toggle(|s| s), AutoLaunchSource::UserToggle);
+        assert_eq!(
+            auto_launch_on_boot(plan),
+            P::Keep,
+            "启动期对账不得把任务管理器里的「已禁用」改回启用"
+        );
+        assert_eq!(
+            auto_launch_user_toggle(plan),
+            P::Write,
+            "设置页主动打开：连同「已禁用」一起置回启用"
+        );
     }
 
     /// E1-07：StartupApproved 值的「禁用」判定（与 auto-launch 同口径：末 8 字节全零 = 启用）。

@@ -538,14 +538,47 @@ fn flash_hwnd(hwnd: windows_sys::Win32::Foundation::HWND, flashing: bool) {
 /// 读剪贴板可能要等别的进程放手，而 [`crate::clipboard::sync_clipboard_watch`] 问可见性时
 /// 要主线程回包。
 pub fn show_main_window(app: &AppHandle) {
-    let Some(w) = main_window(app) else { return };
-    let _ = w.unminimize();
-    let _ = w.show();
-    let _ = w.set_focus();
-    let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::clipboard::on_main_window_shown(&handle);
-    });
+    show_main_window_steps(&TauriMainWindowShow { app });
+}
+
+/// [`show_main_window`] 的执行面（A10：替掉钉函数体的源码锁）。生产接 [`TauriMainWindowShow`]，
+/// 测试接记录型替身。
+pub(crate) trait MainWindowShowEffects {
+    /// 取消最小化、显示、聚焦；主窗不存在返回 `false`。
+    fn raise(&self) -> bool;
+    /// 显示之后补扫剪贴板、重算轮询节拍（交阻塞池，A2-12）。
+    fn after_shown(&self);
+}
+
+/// [`show_main_window`] 的可测主体：主窗确实显示了才补 `mainWin.on('show')` 那两步。
+pub(crate) fn show_main_window_steps(fx: &impl MainWindowShowEffects) {
+    if fx.raise() {
+        fx.after_shown();
+    }
+}
+
+/// 生产的 [`MainWindowShowEffects`]。
+struct TauriMainWindowShow<'a> {
+    app: &'a AppHandle,
+}
+
+impl MainWindowShowEffects for TauriMainWindowShow<'_> {
+    fn raise(&self) -> bool {
+        let Some(w) = main_window(self.app) else {
+            return false;
+        };
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        true
+    }
+
+    fn after_shown(&self) {
+        let handle = self.app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::clipboard::on_main_window_shown(&handle);
+        });
+    }
 }
 
 /// 关窗被拦成「藏进托盘」时推给主窗的事件（IR2-G-13）。无载荷；是否提示、只提示一次由渲染层决定
@@ -567,45 +600,69 @@ pub fn attach_main_window(app: &AppHandle) {
     let handle = app.clone();
     // 窗口事件在事件循环主线程上派发：经 guard_main 兜住 panic（IR2-J-10）
     win.on_window_event(move |event| {
-        crate::supervise::guard_main("主窗窗口事件", || match event {
-            tauri::WindowEvent::CloseRequested { api, .. } => {
-                let Some(ctx) = handle.try_state::<AppContext>() else {
-                    return;
-                };
-                let hide = ctx.with(|c| {
-                    crate::policy::main_window_close_should_hide(
-                        c.is_quitting,
-                        c.settings.flag("minimizeToTray"),
-                        c.tray_present,
-                    )
-                });
-                if hide {
-                    api.prevent_close();
-                    if let Some(w) = main_window(&handle) {
-                        let _ = w.hide();
-                        if let Err(e) = crate::app::emit_to_window(
-                            &handle,
-                            w.label(),
-                            MAIN_HIDDEN_TO_TRAY_EVENT,
-                            (),
-                        ) {
-                            tracing::warn!("[windows] 托盘驻留提示推送失败：{e}");
+        crate::supervise::guard_main("主窗窗口事件", || {
+            match main_window_event_plan(event) {
+                MainWindowEventPlan::CloseRequested(api) => {
+                    let Some(ctx) = handle.try_state::<AppContext>() else {
+                        return;
+                    };
+                    let hide = ctx.with(|c| {
+                        crate::policy::main_window_close_should_hide(
+                            c.is_quitting,
+                            c.settings.flag("minimizeToTray"),
+                            c.tray_present,
+                        )
+                    });
+                    if hide {
+                        api.prevent_close();
+                        if let Some(w) = main_window(&handle) {
+                            let _ = w.hide();
+                            if let Err(e) = crate::app::emit_to_window(
+                                &handle,
+                                w.label(),
+                                MAIN_HIDDEN_TO_TRAY_EVENT,
+                                (),
+                            ) {
+                                tracing::warn!("[windows] 托盘驻留提示推送失败：{e}");
+                            }
                         }
+                        crate::clipboard::sync_clipboard_watch(&handle);
                     }
-                    crate::clipboard::sync_clipboard_watch(&handle);
                 }
-            }
-            // 主窗真的关了（没拦成隐藏）：悬浮层与独立面板一并销毁（TS `mainWin.on('closed')`），
-            // 窗口全关后由 `ExitRequested` 决定退出还是托盘驻留（CR-53）
-            tauri::WindowEvent::Destroyed => on_main_window_closed(&handle),
-            tauri::WindowEvent::Focused(true) => {
-                if let Err(e) = set_main_taskbar_flashing(&handle, false) {
-                    tracing::warn!("[windows] 停止任务栏闪烁失败：{e}");
+                MainWindowEventPlan::TearDown => on_main_window_closed(&handle),
+                MainWindowEventPlan::StopFlash => {
+                    if let Err(e) = set_main_taskbar_flashing(&handle, false) {
+                        tracing::warn!("[windows] 停止任务栏闪烁失败：{e}");
+                    }
                 }
+                MainWindowEventPlan::Ignore => {}
             }
-            _ => {}
         });
     });
+}
+
+/// 主窗窗口事件的分流（A2-17；A10：替掉钉回调体的源码锁）。回调对它做穷尽 match，判定本身直接测。
+#[derive(Debug)]
+enum MainWindowEventPlan<'a> {
+    /// 关窗请求：按「最小化到托盘」拦成隐藏，或放行。
+    CloseRequested(&'a tauri::CloseRequestApi),
+    /// 主窗真的关了（没拦成隐藏）：悬浮层与独立面板一并销毁（TS `mainWin.on('closed')`），
+    /// 窗口全关后由 `ExitRequested` 决定退出还是托盘驻留（CR-53，[`on_main_window_closed`]）。
+    TearDown,
+    /// 主窗得到焦点：停止任务栏闪烁。
+    StopFlash,
+    /// 其余事件不管。
+    Ignore,
+}
+
+/// [`MainWindowEventPlan`] 的判定。
+fn main_window_event_plan(event: &tauri::WindowEvent) -> MainWindowEventPlan<'_> {
+    match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => MainWindowEventPlan::CloseRequested(api),
+        tauri::WindowEvent::Destroyed => MainWindowEventPlan::TearDown,
+        tauri::WindowEvent::Focused(true) => MainWindowEventPlan::StopFlash,
+        _ => MainWindowEventPlan::Ignore,
+    }
 }
 
 /// 主窗销毁后的收尾（TS `mainWin.on('closed')`）：取消待补建、悬浮层记为我方销毁后销毁、
@@ -613,8 +670,8 @@ pub fn attach_main_window(app: &AppHandle) {
 /// 关掉主窗后进程无窗无托盘地活着（CR-53）。
 ///
 /// C1-09 / A2-17：对 `R: Runtime` 泛型，MockRuntime 下有接线测试（`wiring_tests`）；
-/// 「`Destroyed` 事件 → 本函数」那一跳由 `windows::tests` 的源码守卫钉住
-/// （MockRuntime 不派发窗口事件）。
+/// 「`Destroyed` 事件 → 本函数」那一跳经 [`main_window_event_plan`] 分流，判定由
+/// `windows::tests::main_window_destroyed_event_routes_to_teardown` 断言（MockRuntime 不派发窗口事件）。
 pub(crate) fn on_main_window_closed<R: tauri::Runtime>(app: &AppHandle<R>) {
     // 主窗的状态流 Channel 随窗口作废（w0-channel）；悬浮层 / 面板的各在自己的 Destroyed 里摘
     crate::app::forget_frame_channel(app, MAIN_LABEL);
@@ -725,6 +782,39 @@ fn overlay_page_for(app: &AppHandle, label: &str, engine: Option<&Value>) -> &'s
     choice.page()
 }
 
+/// 建窗的两个焦点参数（IR2-J-02 / IR2-J-03；A10：替掉钉两个建窗函数 builder 链的源码锁）。
+/// 两个建窗函数只经 [`FocusSpec::apply`] 设焦点：常量的取值由单测断言；谁绕过它在 builder 上直接写，
+/// 常量就成了死代码，`-D warnings` 下的 clippy 拦住。MockRuntime 的 builder 丢掉这两个参数，测不到窗口本身。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FocusSpec {
+    /// `false` = 点它也不激活（Windows 上 `WS_EX_NOACTIVATE`）。
+    focusable: bool,
+    /// `false` = 建窗与之后每次 `show()` 都不抢焦点（`SW_SHOWNOACTIVATE`）。
+    focused: bool,
+}
+
+impl FocusSpec {
+    fn apply<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
+        self,
+        builder: tauri::WebviewWindowBuilder<'a, R, M>,
+    ) -> tauri::WebviewWindowBuilder<'a, R, M> {
+        builder.focusable(self.focusable).focused(self.focused)
+    }
+}
+
+/// 全屏悬浮层：点击不激活、显示不激活（IR2-J-02，见 [`create_overlay_window`]）。
+const OVERLAY_FOCUS: FocusSpec = FocusSpec {
+    focusable: false,
+    focused: false,
+};
+
+/// 独立面板：显示不激活，但仍可聚焦——搜索框、键盘导航要收键盘（IR2-J-03，见
+/// [`create_extra_panel_window`]）。`focusable: true` 即 tao 的缺省值。
+const PANEL_FOCUS: FocusSpec = FocusSpec {
+    focusable: true,
+    focused: false,
+};
+
 /// 建全屏透明置顶不可聚焦窗（TS `createOverlayWindow`）。
 ///
 /// `transparent + decorations(false) + always_on_top + skip_taskbar + focusable(false) + focused(false)`
@@ -756,15 +846,16 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), WindowError> {
         .try_state::<AppContext>()
         .and_then(|ctx| ctx.with(|c| c.settings.get(OVERLAY_ENGINE_KEY).cloned()));
     let page = overlay_page_for(app, OVERLAY_LABEL, engine.as_ref());
-    let win = tauri::WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::App(page.into()))
-        .title("HearthMate Overlay")
-        .transparent(true)
-        .decorations(false)
-        .resizable(false)
-        .skip_taskbar(true)
-        // 点击不激活（WS_EX_NOACTIVATE）+ 显示不激活，理由见函数文档（IR2-J-02）
-        .focusable(false)
-        .focused(false)
+    let builder =
+        tauri::WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::App(page.into()))
+            .title("HearthMate Overlay")
+            .transparent(true)
+            .decorations(false)
+            .resizable(false)
+            .skip_taskbar(true);
+    // 点击不激活（WS_EX_NOACTIVATE）+ 显示不激活，理由见函数文档（IR2-J-02）
+    let win = OVERLAY_FOCUS
+        .apply(builder)
         .shadow(false)
         .visible(false)
         .inner_size(target.width, target.height)
@@ -841,7 +932,7 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
         &primary_work_area(app),
     );
     let b = placement.logical;
-    let win = tauri::WebviewWindowBuilder::new(
+    let builder = tauri::WebviewWindowBuilder::new(
         app,
         panel.label(),
         WebviewUrl::App(format!("{page}?{}", panel.search()).into()),
@@ -849,14 +940,15 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     .title(title)
     .decorations(false)
     .resizable(true)
-    .skip_taskbar(false)
+    .skip_taskbar(false);
     // 显示不激活（IR2-J-03）；仍可聚焦，理由见函数文档
-    .focused(false)
-    .visible(false)
-    .inner_size(b.width, b.height)
-    .position(b.x, b.y)
-    .min_inner_size(EXTRA_WIN_MIN_WIDTH, EXTRA_WIN_MIN_HEIGHT)
-    .build()?;
+    let win = PANEL_FOCUS
+        .apply(builder)
+        .visible(false)
+        .inner_size(b.width, b.height)
+        .position(b.x, b.y)
+        .min_inner_size(EXTRA_WIN_MIN_WIDTH, EXTRA_WIN_MIN_HEIGHT)
+        .build()?;
     if let Some(fix) = placement.physical_fix {
         // tao 按逻辑坐标挑的不是保存时那块屏（IR2-J-05）：按物理像素摆回去，再按逻辑尺寸设一次
         // （换屏后按新屏缩放）。窗口此刻还没显示，用户看不到这一跳
@@ -947,16 +1039,9 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
                 // 全屏悬浮层拦下（IR2-J-02）：它的开关是托盘 / 热键 / 设置，放行只会销毁后 400 ms 补建，
                 // WebView 重载、钉住的大图与展开的弹层全丢，还白占补建预算
                 CloseRequestPlan::Prevent => api.prevent_close(),
+                // 用户关的面板（Alt+F4 / 任务栏「关闭窗口」）：记下来、同步落一次几何
                 CloseRequestPlan::UserClose(p) => {
-                    // 用户关的面板（Alt+F4 / 任务栏「关闭窗口」）：记下来，随后的 Destroyed 不补建
-                    if let Some(ctx) = handle.try_state::<AppContext>() {
-                        ctx.recovery()
-                            .note_user_close(crate::policy::LostWindow::Panel(p));
-                    }
-                    // 关面板时同步落一次几何（IR-D-22，TS 同）：拖完 500 ms 内就关，最后的位置也不丢；
-                    // 在途的防抖定时器随之作废这一轮
-                    BOUNDS_SAVE.cancel(p);
-                    save_panel_bounds_now(&handle, p);
+                    on_panel_user_close(&BOUNDS_SAVE, p, &TauriBoundsSave { app: &handle });
                 }
             },
             tauri::WindowEvent::Destroyed => {
@@ -1405,21 +1490,89 @@ static BOUNDS_SAVE: BoundsSaveDebouncer = BoundsSaveDebouncer::new();
 ///
 /// 真防抖（IR-D-22）：每个面板只有一个在途定时器，见 [`BoundsSaveDebouncer`]。
 fn schedule_save_bounds(app: &AppHandle, panel: ExtraPanel) {
-    if !BOUNDS_SAVE.note_event(panel) {
-        // 已有在途定时器：它醒来看到代际变了会再睡一轮
-        return;
+    on_panel_geometry_event(&BOUNDS_SAVE, panel, &TauriBoundsSave { app });
+}
+
+/// 面板几何落盘的执行面（IR-D-22；A10：替掉钉 `schedule_save_bounds` 与面板 `CloseRequested`
+/// 分支的源码锁）。生产接 [`TauriBoundsSave`]，测试接记录型替身。
+trait BoundsSaveEffects {
+    /// 起该面板的落盘定时器：[`settle_bounds_timer`] 等到静止，随后 `save_now`。
+    fn start_timer(&self, panel: ExtraPanel);
+    /// 立即读当前几何写设置（[`save_panel_bounds_now`]）。
+    fn save_now(&self, panel: ExtraPanel);
+    /// 记「用户关闭」：随后的 `Destroyed` 不补建。
+    fn note_user_close(&self, panel: ExtraPanel);
+}
+
+/// 一个 Moved / Resized 事件：只有当前没有在途定时器才起一个（真防抖）；已有在途的，
+/// 它醒来看到代际变了会再睡一轮。
+fn on_panel_geometry_event(
+    debouncer: &BoundsSaveDebouncer,
+    panel: ExtraPanel,
+    fx: &impl BoundsSaveEffects,
+) {
+    if debouncer.note_event(panel) {
+        fx.start_timer(panel);
     }
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            let seen = BOUNDS_SAVE.generation(panel);
-            tokio::time::sleep(std::time::Duration::from_millis(EXTRA_PANEL_BOUNDS_SAVE_MS)).await;
-            if BOUNDS_SAVE.settle(panel, seen) == BoundsSettle::Save {
-                break;
-            }
+}
+
+/// 落盘定时器的循环体：每轮记下代际、睡一觉，期间来过新事件就再睡一轮；静止了才返回。
+async fn settle_bounds_timer<F>(
+    debouncer: &BoundsSaveDebouncer,
+    panel: ExtraPanel,
+    mut sleep: impl FnMut() -> F,
+) where
+    F: std::future::Future<Output = ()>,
+{
+    loop {
+        let seen = debouncer.generation(panel);
+        sleep().await;
+        if debouncer.settle(panel, seen) == BoundsSettle::Save {
+            return;
         }
-        save_panel_bounds_now(&handle, panel);
-    });
+    }
+}
+
+/// 用户关面板（[`CloseRequestPlan::UserClose`]）：记下用户关闭（随后的 `Destroyed` 不补建），
+/// 同步落一次几何（IR-D-22，TS 同：拖完 500 ms 内就关，最后的位置也不丢），在途的防抖定时器随之
+/// 作废这一轮。
+fn on_panel_user_close(
+    debouncer: &BoundsSaveDebouncer,
+    panel: ExtraPanel,
+    fx: &impl BoundsSaveEffects,
+) {
+    fx.note_user_close(panel);
+    debouncer.cancel(panel);
+    fx.save_now(panel);
+}
+
+/// 生产的 [`BoundsSaveEffects`]。
+struct TauriBoundsSave<'a> {
+    app: &'a AppHandle,
+}
+
+impl BoundsSaveEffects for TauriBoundsSave<'_> {
+    fn start_timer(&self, panel: ExtraPanel) {
+        let handle = self.app.clone();
+        tauri::async_runtime::spawn(async move {
+            settle_bounds_timer(&BOUNDS_SAVE, panel, || {
+                tokio::time::sleep(std::time::Duration::from_millis(EXTRA_PANEL_BOUNDS_SAVE_MS))
+            })
+            .await;
+            save_panel_bounds_now(&handle, panel);
+        });
+    }
+
+    fn save_now(&self, panel: ExtraPanel) {
+        save_panel_bounds_now(self.app, panel);
+    }
+
+    fn note_user_close(&self, panel: ExtraPanel) {
+        if let Some(ctx) = self.app.try_state::<AppContext>() {
+            ctx.recovery()
+                .note_user_close(crate::policy::LostWindow::Panel(panel));
+        }
+    }
 }
 
 /// 立即把面板当前几何写进设置（合并写 + 排一次落盘）。窗口已不在就什么也不做。
@@ -1764,70 +1917,140 @@ mod tests {
         }
     }
 
-    /// A2-12 接线守卫：主窗显示之后要补扫剪贴板、重算轮询节拍（TS `mainWin.on('show')`）。
-    /// `show_main_window` 绑死 `AppHandle<Wry>` 起不了单测，只能在源码上钉住这一步。
+    /// 记录型效果替身共用的步骤表。
+    #[derive(Default)]
+    struct Steps(std::cell::RefCell<Vec<String>>);
+
+    impl Steps {
+        fn push(&self, step: String) {
+            self.0.borrow_mut().push(step);
+        }
+
+        fn take(&self) -> Vec<String> {
+            self.0.take()
+        }
+    }
+
+    /// 记录型 [`super::MainWindowShowEffects`]：`present` = 主窗在不在。
+    struct ShowRecorder {
+        present: bool,
+        steps: Steps,
+    }
+
+    impl super::MainWindowShowEffects for ShowRecorder {
+        fn raise(&self) -> bool {
+            self.steps.push("raise".to_string());
+            self.present
+        }
+
+        fn after_shown(&self) {
+            self.steps.push("clipboard".to_string());
+        }
+    }
+
+    /// A2-12：主窗显示之后要补扫剪贴板、重算轮询节拍（TS `mainWin.on('show')`）；主窗不在就不补。
+    /// A10：经效果替身断言调用序列，替掉钉 `show_main_window` 函数体的源码锁。
     #[test]
     fn show_main_window_resyncs_the_clipboard_watch() {
-        let src = include_str!("windows.rs");
-        let body = src
-            .split("pub fn show_main_window(")
-            .nth(1)
-            .and_then(|s| s.split("\npub fn ").next())
-            .expect("show_main_window 的函数体");
-        assert!(
-            body.contains("crate::clipboard::on_main_window_shown("),
-            "显示主窗后没有补扫剪贴板 / 重算节拍"
-        );
+        for (present, want) in [(true, &["raise", "clipboard"][..]), (false, &["raise"][..])] {
+            let fx = ShowRecorder {
+                present,
+                steps: Steps::default(),
+            };
+            super::show_main_window_steps(&fx);
+            assert_eq!(fx.steps.take(), want, "主窗在不在：{present}");
+        }
     }
 
     /// A2-17（CR-53 接线）：主窗 `Destroyed` 必须走 `on_main_window_closed`（悬浮层与独立面板一并
-    /// 销毁）。MockRuntime 不派发窗口事件，这一跳只能在源码上钉住；收尾本身的行为由
-    /// `wiring_tests::main_window_destroyed_tears_down_overlay_and_panels` 在 MockRuntime 下断言。
+    /// 销毁），得到焦点停闪，其余事件不管。A10：分流抽成 `main_window_event_plan`，回调对它穷尽
+    /// match；收尾本身的行为由 `wiring_tests::main_window_destroyed_tears_down_overlay_and_panels`
+    /// 在 MockRuntime 下断言。
     #[test]
     fn main_window_destroyed_event_routes_to_teardown() {
-        let src = include_str!("windows.rs");
-        let body = src
-            .split("pub fn attach_main_window(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("attach_main_window 的函数体");
+        use super::{main_window_event_plan as plan, MainWindowEventPlan as P};
+        use tauri::WindowEvent as E;
         assert!(
-            body.contains("tauri::WindowEvent::Destroyed => on_main_window_closed(&handle)"),
-            "主窗销毁后悬浮层 / 面板没有一并销毁（CR-53）"
+            matches!(plan(&E::Destroyed), P::TearDown),
+            "主窗销毁没有收尾（CR-53）"
         );
+        assert!(matches!(plan(&E::Focused(true)), P::StopFlash));
+        assert!(matches!(plan(&E::Focused(false)), P::Ignore));
+        assert!(matches!(
+            plan(&E::Moved(tauri::PhysicalPosition::new(10, 20))),
+            P::Ignore
+        ));
     }
 
-    /// IR-D-22 接线守卫：面板几何「500 ms 防抖」必须是真防抖——每个面板只留一个待落盘定时器
-    /// （旧实现每个 Moved / Resized 事件各起一个任务、各自做三次跨线程 getter 加一次合并写，
-    /// 拖 3 s ≈ 180 个任务）；关面板（`CloseRequested`）时同步落一次几何（拖完 500 ms 内就关，
-    /// 最后的位置不再丢）。事件回调绑死 `AppHandle<Wry>`，只能在源码上钉住；防抖器本身的行为见
+    /// 记录型 [`super::BoundsSaveEffects`]。
+    #[derive(Default)]
+    struct BoundsRecorder(Steps);
+
+    impl super::BoundsSaveEffects for BoundsRecorder {
+        fn start_timer(&self, panel: ExtraPanel) {
+            self.0.push(format!("timer {}", panel.label()));
+        }
+
+        fn save_now(&self, panel: ExtraPanel) {
+            self.0.push(format!("save {}", panel.label()));
+        }
+
+        fn note_user_close(&self, panel: ExtraPanel) {
+            self.0.push(format!("user-close {}", panel.label()));
+        }
+    }
+
+    /// IR-D-22：面板几何「500 ms 防抖」是真防抖——一阵 Moved / Resized 只起一个定时器（旧实现每个事件
+    /// 各起一个任务，拖 3 s ≈ 180 个），定时器睡着期间来过事件就再睡一轮、静止了才返回落盘；关面板
+    /// （`CloseRequested` 放行）时记用户关闭、同步落一次几何，在途定时器这一轮作废。A10：经效果替身与
+    /// 注入的睡眠驱动，替掉钉 `schedule_save_bounds` / `CloseRequested` 分支的源码锁；防抖器本身见
     /// `bounds_save_debouncer_lands_once_per_burst`。
-    #[test]
-    fn panel_bounds_save_is_debounced_and_flushed_on_close() {
-        let src = include_str!("windows.rs");
-        let schedule = src
-            .split("fn schedule_save_bounds(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("schedule_save_bounds 的函数体");
+    #[tokio::test]
+    async fn panel_bounds_save_is_debounced_and_flushed_on_close() {
+        use super::{
+            on_panel_geometry_event, on_panel_user_close, settle_bounds_timer, BoundsSaveDebouncer,
+            BoundsSettle,
+        };
+        let d = BoundsSaveDebouncer::new();
+        let p = ExtraPanel::Deck;
+        let fx = BoundsRecorder::default();
+        for _ in 0..100 {
+            on_panel_geometry_event(&d, p, &fx);
+        }
+        let timer = format!("timer {}", p.label());
+        assert_eq!(fx.0.take(), [timer.clone()], "一阵拖动只起一个定时器");
+        // 定时器：第一觉期间又来了事件 → 再睡一轮；第二觉静止 → 返回（随后落盘）
+        let mut naps = 0;
+        settle_bounds_timer(&d, p, || {
+            naps += 1;
+            if naps == 1 {
+                on_panel_geometry_event(&d, p, &fx);
+            }
+            std::future::ready(())
+        })
+        .await;
+        assert_eq!(naps, 2, "睡着期间来过事件要再睡一轮");
         assert!(
-            schedule.contains("BOUNDS_SAVE.note_event(panel)"),
-            "每个事件都起任务：不是防抖"
+            fx.0.take().is_empty(),
+            "定时器在途，睡着期间的事件不另起定时器"
         );
-        assert!(schedule.contains("BOUNDS_SAVE.settle(panel, seen)"));
-        let watcher = src
-            .split("fn attach_lost_window_watcher(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("attach_lost_window_watcher 的函数体");
-        let close = watcher
-            .split("tauri::WindowEvent::CloseRequested")
-            .nth(1)
-            .and_then(|s| s.split("tauri::WindowEvent::Destroyed").next())
-            .expect("CloseRequested 分支");
-        assert!(
-            close.contains("save_panel_bounds_now(&handle, p)"),
-            "关面板时没有同步落几何"
+        // 定时器退场后再动：起新的
+        on_panel_geometry_event(&d, p, &fx);
+        assert_eq!(fx.0.take(), [timer]);
+        // 关面板：记用户关闭、同步落一次，在途定时器这一轮作废
+        let seen = d.generation(p);
+        on_panel_user_close(&d, p, &fx);
+        assert_eq!(
+            fx.0.take(),
+            [
+                format!("user-close {}", p.label()),
+                format!("save {}", p.label())
+            ]
+        );
+        assert_eq!(
+            d.settle(p, seen),
+            BoundsSettle::Wait,
+            "关面板后在途定时器不再落旧几何"
         );
     }
 
@@ -1868,35 +2091,27 @@ mod tests {
         ctx.with(|c| assert_eq!(c.settings.get(key), Some(&now.to_value())));
     }
 
-    /// 源码里 `head` 起、到下一个顶格 `}` 为止的函数体（接线守卫用）。
-    fn fn_body<'a>(src: &'a str, head: &str) -> &'a str {
-        src.split(head)
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .unwrap_or_else(|| panic!("找不到 {head} 的函数体"))
-    }
-
-    /// IR2-J-02 / IR2-J-03 接线守卫：全屏悬浮层**点击不激活**（`focusable(false)`，Windows 上即
-    /// `WS_EX_NOACTIVATE`）且**显示不激活**（`focused(false)`）；独立面板显示不激活，但**仍可聚焦**
-    /// （搜索框、键盘导航要收键盘）。两个建窗函数绑死 `AppHandle<Wry>`，MockRuntime 的 builder
-    /// 又把这两个参数直接丢掉，只能在源码上钉住。
+    /// IR2-J-02 / IR2-J-03：全屏悬浮层**点击不激活**（`focusable(false)`，Windows 上即
+    /// `WS_EX_NOACTIVATE`：未锁定时点面板会抢走炉石前台，Alt+F4 关掉的是悬浮层）且**显示不激活**
+    /// （`focused(false)`）；独立面板显示不激活（否则每次重新显示都走 `SW_SHOW`：抢炉石前台或让任务栏
+    /// 按钮闪烁），但**仍可聚焦**（搜索框、键盘导航只放在面板窗）。A10：两个建窗函数只经
+    /// `FocusSpec::apply` 设焦点（T），这里断言取值，替掉钉 builder 链的源码锁。
     #[test]
     fn overlay_and_panel_windows_do_not_steal_focus() {
-        let src = include_str!("windows.rs");
-        let overlay = fn_body(src, "pub fn create_overlay_window(");
-        assert!(
-            overlay.contains(".focusable(false)"),
-            "悬浮层可被点击激活：未锁定时点面板会抢走炉石前台，Alt+F4 关掉的是悬浮层（IR2-J-02）"
+        use super::{FocusSpec, OVERLAY_FOCUS, PANEL_FOCUS};
+        assert_eq!(
+            OVERLAY_FOCUS,
+            FocusSpec {
+                focusable: false,
+                focused: false
+            }
         );
-        assert!(overlay.contains(".focused(false)"), "悬浮层显示时会抢焦点");
-        let panel = fn_body(src, "pub fn create_extra_panel_window(");
-        assert!(
-            panel.contains(".focused(false)"),
-            "面板每次重新显示都走 SW_SHOW：抢炉石前台或让任务栏按钮闪烁（IR2-J-03）"
-        );
-        assert!(
-            !panel.contains(".focusable("),
-            "独立面板必须保持可聚焦（搜索框、键盘导航只放在面板窗）"
+        assert_eq!(
+            PANEL_FOCUS,
+            FocusSpec {
+                focusable: true,
+                focused: false
+            }
         );
     }
 

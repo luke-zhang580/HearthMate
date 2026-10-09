@@ -342,26 +342,30 @@ fn on_hotkey_event(app: &AppHandle, state: ShortcutState, payload: Option<Overla
         return;
     }
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::blocking::spawn(move |pool| {
         // settings 读失败拒写会返回 Err；阻塞池里的 panic 只废掉这一次动作
-        if let Err(e) = run_hotkey(&handle, payload) {
+        if let Err(e) = run_hotkey(&handle, payload, pool) {
             tracing::warn!("[hotkey] 动作失败：{e}");
         }
     });
 }
 
-/// 一次热键动作（阻塞池里）。
+/// 一次热键动作（阻塞池里：要 [`crate::blocking::OnBlockingPool`] 作入参，主线程回调里直接调编译不过）。
 ///
 /// `toggle-lock` 与 `next-deck` 的**权威动作在主进程**（改设置 / 换卡组），
 /// 推送只是让悬浮层能就地给一句反馈；`toggle-panel` 纯粹是渲染层的显隐，主进程只转发。
-fn run_hotkey(app: &AppHandle, payload: Option<OverlayHotkeyPayload>) -> Result<(), String> {
+fn run_hotkey(
+    app: &AppHandle,
+    payload: Option<OverlayHotkeyPayload>,
+    pool: crate::blocking::OnBlockingPool,
+) -> Result<(), String> {
     let Some(payload) = payload else {
         // 整层开关
-        crate::tray::toggle_overlay_enabled(app);
+        crate::tray::toggle_overlay_enabled(app, pool);
         return Ok(());
     };
     match payload.action {
-        OverlayHotkeyAction::ToggleLock => crate::tray::toggle_click_through_lock(app),
+        OverlayHotkeyAction::ToggleLock => crate::tray::toggle_click_through_lock(app, pool),
         OverlayHotkeyAction::NextDeck => switch_to_next_deck(app)?,
         OverlayHotkeyAction::TogglePanel => {}
     }
@@ -725,53 +729,6 @@ mod tests {
     fn seven_hotkeys_total() {
         // 六个绑定 + 整层开关
         assert_eq!(OVERLAY_HOTKEY_BINDINGS.len() + 1, 7);
-    }
-
-    /// 源码里 `head` 起、到下一个顶格 `}` 为止的函数体（接线守卫用）。
-    fn fn_body<'a>(src: &'a str, head: &str) -> &'a str {
-        src.split(head)
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .unwrap_or_else(|| panic!("找不到 {head}"))
-    }
-
-    fn prod(src: &str) -> &str {
-        src.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(src)
-    }
-
-    /// IR2-J-11 / IR2-J-10 源码守卫：热键回调体以 `guard_main(` 开头，只做投递——写设置 / 卡组库 /
-    /// 引擎锁都在 `spawn_blocking` 里。
-    #[test]
-    fn hotkey_callback_only_dispatches_off_the_main_thread() {
-        let src = prod(include_str!("hotkeys.rs"));
-        let plugin_impl = fn_body(src, "impl HotkeyBackend for PluginBackend {");
-        let callback = plugin_impl
-            .split(".on_shortcut(shortcut, move |_app, _sc, event| {")
-            .nth(1)
-            .expect("on_shortcut 回调");
-        assert!(
-            callback
-                .trim_start()
-                .starts_with("crate::supervise::guard_main("),
-            "热键回调没有经 guard_main 兜住 panic（IR2-J-10）"
-        );
-        let body = fn_body(src, "fn on_hotkey_event(");
-        let (before, after) = body
-            .split_once("spawn_blocking(move ||")
-            .expect("回调体要投到阻塞池");
-        for forbidden in [
-            "run_hotkey(",
-            "toggle_setting_flag(",
-            ".engine()",
-            ".stores()",
-            "toggle_",
-        ] {
-            assert!(
-                !before.contains(forbidden),
-                "主线程上直接做了 {forbidden}（IR2-J-11）"
-            );
-        }
-        assert!(after.contains("run_hotkey(&handle, payload)"));
     }
 }
 
