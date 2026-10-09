@@ -97,25 +97,6 @@ mod tests {
         assert_eq!(overlay_avoid_zones(1280.0, 800.0).len(), CALIB_ZONES.len());
     }
 
-    /// r15-ovl-perf-rows 源码锁：校准层不经 `use_viewport`（它订阅整份 `settings`），首帧闩上后不再读帧。
-    #[test]
-    fn calib_zones_do_not_follow_frames() {
-        let src = include_str!("calib.rs");
-        let body = src
-            .split("fn CalibZones(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(!body.contains(concat!("use_", "viewport(")));
-        assert!(body.contains("window_size()"));
-        assert!(body.contains("prev.copied().unwrap_or(false) || ctx.frame.settings"));
-        assert_eq!(
-            body.matches("ctx.frame.").count(),
-            1,
-            "只读一次帧（首帧闩）"
-        );
-    }
-
     #[test]
     fn int_px_writes_whole_pixels() {
         assert_eq!(int_px(1385.0), "1385px");

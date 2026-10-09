@@ -73,6 +73,17 @@ pub(crate) fn halo_on(alpha: Option<f64>, solo: bool) -> bool {
     !solo && alpha.is_some_and(|a| a.is_finite() && a < HALO_ALPHA_BELOW)
 }
 
+/// `html[data-halo]` 的值：`frame` 是本窗口生效的皮肤分片（皮肤关着 / 宿主没给分片时为 `None`），判光晕用它在当前
+/// 明暗下那一套钳过的 `panel_alpha`（与注入的 `--panel-alpha` 同源），不用设置里的原值。
+pub(crate) fn halo_value(frame: Option<&SkinFrameVM>, light: bool, solo: bool) -> &'static str {
+    let alpha = frame.and_then(|f| skin::overlay_vm(f, light).panel_alpha);
+    if halo_on(alpha, solo) {
+        "on"
+    } else {
+        "off"
+    }
+}
+
 /// `--overlay-font-scale`：非有限值按 1（TS `Number.isFinite(s.overlayFontScale) ? … : 1`）。
 pub(crate) fn font_scale_var(v: f64) -> f64 {
     if v.is_finite() {
@@ -80,6 +91,11 @@ pub(crate) fn font_scale_var(v: f64) -> f64 {
     } else {
         1.0
     }
+}
+
+/// `--overlay-font-scale` 写进窗壳的值：用户字号倍率的 JS 数字写法（坏值按 1）。
+pub(crate) fn font_scale_css(s: &super::frame::OvlSettings) -> String {
+    js_num(font_scale_var(s.overlay_font_scale))
 }
 
 /// 锁定态这一帧是不是「刚锁上」（TS `locked && lastChromeLocked === false`；首帧不算翻转）。
@@ -289,12 +305,9 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
                 return RootWrite::Keep;
             }
             let light = skin::prefers_light();
-            let alpha = skin_frame.with(|f| {
-                f.as_ref()
-                    .filter(|_| skin::enabled())
-                    .and_then(|f| skin::overlay_vm(f, light).panel_alpha)
-            });
-            RootWrite::Set(if halo_on(alpha, solo) { "on" } else { "off" }.to_owned())
+            let halo = skin_frame
+                .with(|f| halo_value(f.as_ref().filter(|_| skin::enabled()), light, solo));
+            RootWrite::Set(halo.to_owned())
         }),
     );
     let peek = ctx.ui.peek;
@@ -332,9 +345,7 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
     );
     root_var(
         "--overlay-font-scale",
-        when_settings(ctx, |s| {
-            RootWrite::Set(js_num(font_scale_var(s.overlay_font_scale)))
-        }),
+        when_settings(ctx, |s| RootWrite::Set(font_scale_css(s))),
     );
 
     // body[data-phase]
@@ -582,8 +593,8 @@ mod tests {
 
     /// overlayPanelsIrDom「UI-07：面板实际不透明度低于 .7 时窗壳打 data-halo，浅色预设按钳制后的值判」（G11）：
     /// 钳制本身由 hm-contract `tests/skin.rs` 的 `panel_alpha_clamp_and_literal_css_floor` /
-    /// `skin_frame_vm_matches_the_injector` 锁；这里把「钳制 → 判光晕」两段接起来，并锁住 `data-halo` 读的是
-    /// 本窗口皮肤 VM 里钳过的 `panel_alpha`，而不是设置里的原值。
+    /// `skin_frame_vm_matches_the_injector` 锁；这里把「钳制 → 判光晕」两段接起来，并用 `halo_value`（`data-halo`
+    /// 的取值函数）锁住它读的是本窗口皮肤 VM 在当前明暗下钳过的 `panel_alpha`，而不是设置里的原值。
     #[test]
     fn halo_follows_the_clamped_light_alpha() {
         use hm_contract::skin::{clamp_panel_alpha, SkinTone};
@@ -594,14 +605,49 @@ mod tests {
         assert!(!halo_on(Some(0.7), false), ".7 起不需要光晕");
         assert!(!halo_on(Some(0.94), false));
 
-        let src = include_str!("phase.rs");
-        let halo = src
-            .split("\"data-halo\",")
-            .nth(1)
-            .and_then(|b| b.split("root_attr(").next())
-            .unwrap_or_default();
-        assert!(halo.contains("overlay_vm(f, light).panel_alpha"), "{halo}");
-        assert!(halo.contains("halo_on(alpha, solo)"), "{halo}");
+        // 设置原值 .4 不进 VM；系统深色用 overlay（.94），系统浅色用 autoLight.overlay（钳过的 ivory）
+        let with_alpha = |a: f64| hm_contract::skin::SkinVM {
+            panel_alpha: Some(a),
+            ..Default::default()
+        };
+        let frame = SkinFrameVM {
+            main: Default::default(),
+            overlay: with_alpha(0.94),
+            auto_light: Some(hm_contract::skin::SkinHostsVM {
+                main: Default::default(),
+                overlay: with_alpha(ivory),
+            }),
+        };
+        assert_eq!(
+            halo_value(Some(&frame), true, false),
+            "on",
+            "浅色读钳过的 {ivory}"
+        );
+        assert_eq!(halo_value(Some(&frame), false, false), "off", "深色读 .94");
+        assert_eq!(
+            halo_value(Some(&frame), true, true),
+            "off",
+            "独立面板窗恒 off"
+        );
+        assert_eq!(halo_value(None, true, false), "off", "皮肤关着 / 没分片");
+        let fixed = SkinFrameVM {
+            auto_light: None,
+            ..frame.clone()
+        };
+        assert_eq!(
+            halo_value(Some(&fixed), true, false),
+            "off",
+            "基底不是 auto：浅色也用 overlay"
+        );
+        let unset = SkinFrameVM {
+            overlay: Default::default(),
+            ..fixed
+        };
+        assert_eq!(
+            halo_value(Some(&unset), false, false),
+            "off",
+            "VM 没给 panel_alpha"
+        );
     }
 
     /// overlayR5Dom「IR-F-15：窗壳每帧注入 --overlay-font-scale」（G12）：注入值是「字号」的 JS 数字写法（1.15 / 0.9 /
@@ -615,15 +661,16 @@ mod tests {
         let px = super::super::geometry::overlay_font_px(1.15, 13.0);
         assert!((px - 15.0).abs() < 1e-9, "{px}");
 
-        let src = include_str!("phase.rs");
-        let var = src
-            .split("\"--overlay-font-scale\",")
-            .nth(1)
-            .and_then(|b| b.split("root_var(").next())
-            .unwrap_or_default();
-        assert!(
-            var.contains("font_scale_var(s.overlay_font_scale)"),
-            "{var}"
-        );
+        // 窗壳实际写的值（`--overlay-font-scale` 的取值函数）：读的是字号倍率，不是悬浮层大小倍率
+        let css = |font: f64| {
+            font_scale_css(&super::super::frame::OvlSettings {
+                overlay_scale: 1.3,
+                overlay_font_scale: font,
+                ..Default::default()
+            })
+        };
+        assert_eq!(css(1.15), "1.15");
+        assert_eq!(css(0.9), "0.9");
+        assert_eq!(css(f64::NAN), "1");
     }
 }

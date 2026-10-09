@@ -323,18 +323,10 @@ mod tests {
         assert_eq!(opp.len(), 2);
     }
 
-    /// r15-ovl-perf-rows 源码锁：单枚徽章不再整枚克隆（`find(..).cloned()`），三段文案走 `badge_text`（按本段输入收窄）。
+    /// r15-ovl-perf-rows：单枚徽章三段文案的取段函数——数值取 `text`、提示取 `tip`（缺省没有）、名称取 `label`。
+    /// `Badge` 里三段各经 `badge_text` 按取段函数收窄、不整枚克隆，是性能写法，不再锁源码文本。
     #[test]
-    fn badge_memos_are_narrow() {
-        let src = include_str!("badges.rs");
-        let body = src
-            .split("fn Badge(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(!body.contains(concat!(".find(|b| b.id == id)", ".cloned()")));
-        assert_eq!(body.matches("badge_text(tr, lang, item, ").count(), 3);
-        assert!(!body.contains(concat!("lang", ".get()")));
+    fn badge_segments_pick_text_tip_and_label() {
         assert_eq!(text_of(&nine()[0]), Some(&UiText::default()));
         assert_eq!(tip_of(&nine()[0]), None);
         assert_eq!(

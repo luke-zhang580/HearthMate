@@ -178,21 +178,31 @@ pub(crate) fn report_ignore(req: &OverlayIgnoreRequest, settled: impl FnOnce(boo
         return;
     }
     let args = json!({ "payload": req });
-    leptos::task::spawn_local(async move {
-        if crate::fatal::panicked() {
-            return;
-        }
-        let resend = match bridge::call("overlay-set-ignore", args).await {
-            Ok(_) => false,
-            Err(err) => {
-                if ignore_error_worth_logging(&err, &NO_HOST_LOGGED) {
-                    bridge::report_error("overlay-set-ignore", &err);
-                }
-                ignore_error_needs_resend(&err)
+    leptos::task::spawn_local(send_ignore(
+        move || bridge::call("overlay-set-ignore", args),
+        settled,
+    ));
+}
+
+/// [`report_ignore`] 的异步段：`send` 在首次轮询时才调（真发），真发之前再看一眼 panic 标记——panic 之前排下、还没发出的
+/// 那次不发、也不回调；发完把「要不要重发」交给 `settled`。不另记去重（只有 `hit.rs` 那一份）。
+async fn send_ignore<F>(send: impl FnOnce() -> F, settled: impl FnOnce(bool))
+where
+    F: std::future::Future<Output = Result<Value, BridgeError>>,
+{
+    if crate::fatal::panicked() {
+        return;
+    }
+    let resend = match send().await {
+        Ok(_) => false,
+        Err(err) => {
+            if ignore_error_worth_logging(&err, &NO_HOST_LOGGED) {
+                bridge::report_error("overlay-set-ignore", &err);
             }
-        };
-        settled(resend);
-    });
+            ignore_error_needs_resend(&err)
+        }
+    };
+    settled(resend);
 }
 
 thread_local! {
@@ -236,14 +246,12 @@ pub(crate) fn on_overlay_peek(cb: impl FnMut(bool) + 'static) {
 mod tests {
     use super::*;
 
-    const HOST_SETTINGS: &str = include_str!("../../../hm-app/src/settings.rs");
-
-    /// 宿主 `settings.rs` 里 `const <name>: [&str; N] = [ … ];` 的全部字符串字面量（与 TS `tauriBridge.test.ts` 同一做法：
+    /// 宿主源码 `src` 里 `const <name>: [&str; N] = [ … ];` 的全部字符串字面量（与 TS `tauriBridge.test.ts` 同一做法：
     /// 读宿主源码逐项对拍，宿主加了可写键而这里没跟时失败）。
-    fn host_const(name: &str) -> Vec<String> {
+    fn host_const(src: &str, name: &str) -> Vec<String> {
         let head = format!("const {name}:");
-        let start = HOST_SETTINGS.find(&head).expect("宿主有这个常量");
-        let rest = &HOST_SETTINGS[start..];
+        let start = src.find(&head).expect("宿主有这个常量");
+        let rest = &src[start..];
         let body = &rest[rest.find("= [").expect("数组字面量")..rest.find("];").expect("数组结尾")];
         body.split('"')
             .skip(1)
@@ -252,13 +260,19 @@ mod tests {
             .collect()
     }
 
+    /// A10 白名单：IPC 能力最小化——悬浮层可写设置键白名单必须与宿主 `settings.rs` 同表（hm-app 下沉后改 T：常量放进
+    /// hm-contract 两侧共用）。
     #[test]
     fn whitelist_matches_host_constants() {
+        const HOST_SETTINGS: &str = include_str!("../../../hm-app/src/settings.rs");
         assert_eq!(
-            host_const("OVERLAY_SETTING_KEY_PREFIXES"),
+            host_const(HOST_SETTINGS, "OVERLAY_SETTING_KEY_PREFIXES"),
             OVERLAY_SETTING_KEY_PREFIXES
         );
-        assert_eq!(host_const("OVERLAY_INPANEL_KEYS"), OVERLAY_INPANEL_KEYS);
+        assert_eq!(
+            host_const(HOST_SETTINGS, "OVERLAY_INPANEL_KEYS"),
+            OVERLAY_INPANEL_KEYS
+        );
     }
 
     #[test]
@@ -314,15 +328,46 @@ mod tests {
         )));
     }
 
-    /// NEW-r14-ovl-shell-01：已 panic 时上报函数什么都不做（不排发送、不回调）；源码锁同步段开头、异步段真发之前
-    /// 各有一道 `panicked()` 早退。W4：上报函数不另记去重（只有 `hit.rs` 那一份），落定结局在真发之后交回调用方。
+    /// NEW-r14-ovl-shell-01：已 panic 时上报什么都不做——同步段第一句就早退（不排发送、不回调）；panic 之前排下、还没
+    /// 发出的那次在真发之前再看一眼，不发、不回调。没 panic 时真发一次，落定结局在真发之后交回调用方。
+    /// W4「上报函数不另记去重」：去重只有 hit.rs 一份，由 `rejected_report_is_resent_on_next_sample` 锁。
     #[test]
     fn report_ignore_is_silent_after_panic() {
+        use std::future::{ready, Future};
+        use std::task::{Context, Waker};
         thread_local! {
-            static SETTLED: Cell<bool> = const { Cell::new(false) };
+            static SENT: Cell<u32> = const { Cell::new(0) };
+            static SETTLED: Cell<Option<bool>> = const { Cell::new(None) };
         }
+        fn run(fut: impl Future<Output = ()>) -> bool {
+            let mut fut = std::pin::pin!(fut);
+            fut.as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_ready()
+        }
+        let send = |reply: Result<Value, BridgeError>| {
+            move || {
+                SENT.set(SENT.get() + 1);
+                ready(reply)
+            }
+        };
+        let settle = |resend: bool| SETTLED.set(Some(resend));
         assert!(!crate::fatal::panicked());
+
+        // 没 panic：真发一次，落定结局交回调用方（成功 / 无宿主都不重发）
+        assert!(run(send_ignore(send(Ok(Value::Null)), settle)));
+        assert_eq!((SENT.get(), SETTLED.take()), (1, Some(false)));
+        NO_HOST_LOGGED.set(true); // 无宿主已报过一次：这次不落日志（不碰 JS）
+        assert!(run(send_ignore(send(Err(BridgeError::NoHost)), settle)));
+        assert_eq!((SENT.get(), SETTLED.take()), (2, Some(false)));
+
+        // panic 之前排下、还没轮询的那次：真发之前再看一眼
+        let late = send_ignore(send(Ok(Value::Null)), settle);
         crate::fatal::mark_panicked();
+        assert!(run(late));
+        assert_eq!((SENT.get(), SETTLED.take()), (2, None), "不发、不回调");
+
+        // 已 panic：同步段就早退（不走 spawn_local）
         let req = OverlayIgnoreRequest {
             ignore: false,
             rects: vec![hm_contract::overlay::OverlayRectVM {
@@ -332,31 +377,8 @@ mod tests {
                 h: 4.0,
             }],
         };
-        report_ignore(&req, |_| SETTLED.set(true));
-        assert!(!SETTLED.get(), "已 panic：不排发送、不回调");
-        let body = include_str!("host.rs")
-            .split("fn report_ignore(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert_eq!(
-            body.lines().nth(1).map(str::trim),
-            Some("if crate::fatal::panicked() {"),
-            "同步段第一句就早退"
-        );
-        assert!(!body.contains("with_borrow"), "上报函数不另记去重");
-        let spawn = body.find("spawn_local(").expect("异步发送");
-        let gate = body[spawn..].find("crate::fatal::panicked()");
-        let call = body[spawn..].find("bridge::call(");
-        assert!(
-            matches!((gate, call), (Some(g), Some(c)) if g < c),
-            "异步段真发之前再看一眼"
-        );
-        let settle = body[spawn..].find("settled(resend)");
-        assert!(
-            matches!((call, settle), (Some(c), Some(s)) if c < s),
-            "落定结局在真发之后交回调用方"
-        );
+        report_ignore(&req, settle);
+        assert_eq!((SENT.get(), SETTLED.take()), (2, None), "不排发送、不回调");
     }
 
     #[test]
