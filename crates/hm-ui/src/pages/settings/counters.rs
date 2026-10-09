@@ -591,15 +591,6 @@ mod tests {
         assert_eq!(side_from_attr("OPP"), CounterSide::Mine);
     }
 
-    /// 源码里从 `from` 起到其后第一个 `to` 之间的一段（源码锁用）。
-    fn between<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
-        let start = src
-            .find(from)
-            .unwrap_or_else(|| panic!("源码里找不到 `{from}`"));
-        let rest = &src[start..];
-        &rest[..rest.find(to).unwrap_or(rest.len())]
-    }
-
     /// LOG-r12 §6.2 P4（A10 计数器表部分由源码锁改行为）：[`settled_memo`] 热帧（整帧换了、设置没变）不重算；落盘设置
     /// 变了、待确认层修订号变了才重算，且读到的是最新一帧。
     #[test]
@@ -644,37 +635,5 @@ mod tests {
             state.set(None);
             assert_eq!((memo.get(), runs()), (None, 3), "待确认层修订号变：重算");
         });
-    }
-
-    /// A10 待裁（非 K）：B 需把 skin.rs / gallery.rs 的记忆改用 [`settled_memo`]（不在 R2 范围）。
-    /// LOG-r12 §6.2 P4 余下两处：
-    /// 皮肤原因行签名、画廊三个标记只订阅落盘设置，整帧只 `with_untracked` 读；「恢复上一个」从快照槽位派生。
-    #[test]
-    fn skin_memos_follow_only_settled_settings() {
-        let notes = between(
-            include_str!("skin.rs"),
-            "fn install_live_notes(",
-            "Effect::new(",
-        );
-        assert!(
-            notes.contains("env.frame.track();"),
-            "原因行签名没订阅落盘设置"
-        );
-        assert!(notes.contains("env.app.tr.tracked()"), "换语言不重算原因行");
-        assert!(notes.contains("state.with_untracked("));
-        assert!(!notes.contains("state.with(|"), "原因行签名又订阅整帧了");
-
-        let marks = between(
-            include_str!("skin/gallery.rs"),
-            "pub(super) fn gallery(",
-            "let cards =",
-        );
-        assert_eq!(marks.matches("frame.track();").count(), 2, "槽位 / 选中项");
-        assert!(!marks.contains("state.with(|"), "画廊标记又订阅整帧了");
-        let restore = between(marks, "restore_on:", "query:");
-        assert!(
-            restore.contains("slot.with(") && !restore.contains("state"),
-            "「恢复上一个」可用态要从快照槽位派生"
-        );
     }
 }

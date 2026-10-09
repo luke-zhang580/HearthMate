@@ -10,6 +10,7 @@
 //!   `style` 属性），几何在 main.css 的 `.skin-thumb-*`。
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use hm_contract::ipc::{IpcReply, IpcResult, SkinPresetRenameReply, UserSkinPreset};
 use hm_contract::prev_settings::{
@@ -23,12 +24,15 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Map, Value};
 
+use super::super::counters::settled_memo;
 use super::super::dom::hl_owned;
+use super::super::SettingsMap;
 use super::{
     apply_live, closest, event_element, id_args, patch_skin, payload_args, prompt_name,
     reload_presets, reply_data, report_skin_refusal, select_user_preset, skin_snapshot, sto,
     with_settings, LiveSig, SettingsCtx, SKIN_KEYS,
 };
+use crate::app::MainState;
 use crate::bridge;
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
 use crate::i18n::{I18n, Tr};
@@ -63,38 +67,10 @@ struct Marks {
 
 pub(super) fn gallery(env: SettingsCtx) -> impl IntoView {
     let tr = env.app.tr;
-    let state = env.app.state;
-    // 三个标记只随落盘设置重算（`env.frame` 按值去重，热帧里设置没变就不通知；LOG-r12 §6.2 P4：此前每个热帧都克隆一遍
-    // ≤16 KB 的快照槽位、再整段解析一次 JSON 判「恢复上一个」可用）
-    let frame = env.frame;
-    let slot = Memo::new(move |_| {
-        frame.track();
-        state.with_untracked(|s| {
-            s.as_ref().map(|s| {
-                (
-                    custom_id(&s.settings.skin_preset).to_owned(),
-                    s.settings.prev_settings_snapshot.clone(),
-                )
-            })
-        })
-    });
+    let (slot, selected, restore_on) = settled_marks(env.frame, env.app.state);
     let marks = Marks {
-        selected: Memo::new(move |_| {
-            frame.track();
-            state.with_untracked(|s| {
-                s.as_ref()
-                    .map(|s| s.settings.skin_preset.clone())
-                    .unwrap_or_default()
-            })
-        }),
-        // 快照槽位变了才解析
-        restore_on: Memo::new(move |_| {
-            slot.with(|s| {
-                s.as_ref().is_some_and(|(_, snapshot)| {
-                    has_snapshot(snapshot, SettingsSnapshotKind::Skin, is_skin_key)
-                })
-            })
-        }),
+        selected,
+        restore_on,
         query: env.query,
     };
     let cards = move || {
@@ -115,6 +91,49 @@ pub(super) fn gallery(env: SettingsCtx) -> impl IntoView {
             {cards}
         </div>
     }
+}
+
+/// 快照槽位：(用户槽 id, `prevSettingsSnapshot` 原文)；没有帧时 `None`。
+type Slot = Option<(String, String)>;
+
+/// 画廊的槽位 / 选中项 / 「恢复上一个」可用态。前两个经 [`settled_memo`] 只随落盘设置重算（`frame` 按值去重，热帧里设置
+/// 没变就不通知；LOG-r12 §6.2 P4：此前每个热帧都克隆一遍 ≤16 KB 的快照槽位、再整段解析一次 JSON 判「恢复上一个」可用）；
+/// 可用态只从槽位派生，槽位变了才解析。
+fn settled_marks(
+    frame: Memo<SettingsMap>,
+    state: RwSignal<Option<Arc<MainState>>>,
+) -> (Memo<Slot>, Memo<String>, Memo<bool>) {
+    let slot = settled_memo(
+        frame,
+        state,
+        || {},
+        |s: &Option<Arc<MainState>>| {
+            s.as_ref().map(|s| {
+                (
+                    custom_id(&s.settings.skin_preset).to_owned(),
+                    s.settings.prev_settings_snapshot.clone(),
+                )
+            })
+        },
+    );
+    let selected = settled_memo(
+        frame,
+        state,
+        || {},
+        |s: &Option<Arc<MainState>>| {
+            s.as_ref()
+                .map(|s| s.settings.skin_preset.clone())
+                .unwrap_or_default()
+        },
+    );
+    let restore_on = Memo::new(move |_| {
+        slot.with(|s| {
+            s.as_ref().is_some_and(|(_, snapshot)| {
+                has_snapshot(snapshot, SettingsSnapshotKind::Skin, is_skin_key)
+            })
+        })
+    });
+    (slot, selected, restore_on)
 }
 
 /// 画廊的全部卡片：首位「恢复上一个」→ 九个内置预设 → 用户预设（TS `renderPresetGallery` 重建段）。
@@ -570,6 +589,55 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// LOG-r12 §6.2 P4（A10：源码锁改行为）：槽位 / 选中项只随落盘设置重算，热帧（整帧换了、落盘设置没变）不重算，重算时
+    /// 读最新一帧；「恢复上一个」可用态跟着槽位走（槽位里有皮肤快照才可用）。
+    #[test]
+    fn gallery_marks_follow_only_settled_settings() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let saved = RwSignal::new(SettingsMap::default());
+            let frame = Memo::new(move |_| saved.get());
+            let frame_of = |preset: &str, snapshot: &str| {
+                let mut s = MainState::default();
+                s.settings.skin_preset = preset.to_owned();
+                s.settings.prev_settings_snapshot = snapshot.to_owned();
+                Some(Arc::new(s))
+            };
+            let snap = r#"{"__v":2,"skin":{"skinPreset":"dusk"}}"#;
+            let state = RwSignal::new(frame_of("custom:u1", "{}"));
+            let (slot, selected, restore_on) = settled_marks(frame, state);
+            let read = move || (slot.get(), selected.get(), restore_on.get());
+            let first = (
+                Some(("u1".to_owned(), "{}".to_owned())),
+                "custom:u1".to_owned(),
+                false,
+            );
+
+            assert_eq!(read(), first);
+            state.set(frame_of("dusk", snap));
+            assert_eq!(read(), first, "热帧：落盘设置没变不重算");
+            let mut changed = Map::new();
+            changed.insert("skinPreset".to_owned(), json!("dusk"));
+            saved.set(Arc::new(changed.clone()));
+            let second = (
+                Some((String::new(), snap.to_owned())),
+                "dusk".to_owned(),
+                true,
+            );
+            assert_eq!(read(), second, "落盘设置变：重算、读最新帧");
+            state.set(frame_of("custom:u1", "{}"));
+            saved.set(Arc::new(changed));
+            assert_eq!(read(), second, "同内容的落盘设置（按值去重）不重算");
+            state.set(None);
+            saved.set(SettingsMap::default());
+            assert_eq!(
+                read(),
+                (None, String::new(), false),
+                "没有帧：无槽位、无选中、不可恢复"
+            );
+        });
+    }
 
     /// 改名的具名参数与此前 `Payload<RenameBody>` 的序列化逐字节相同（「恢复上一个」的入参见 `actions` 的同类用例）。
     #[test]
