@@ -37,7 +37,6 @@ use hm_core::ipc::{
 };
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
-use tauri_plugin_dialog::DialogExt as _;
 use tauri_plugin_opener::OpenerExt as _;
 
 use crate::context::AppContext;
@@ -134,7 +133,7 @@ fn open_logs_dir_blocking(app: AppHandle) -> IpcOpenResult {
                 .to_string()
         });
         // 非阻塞：blocking_show 会把命令线程钉住
-        app.dialog().message(msg).show(|_| {});
+        crate::ipc::data::message_dialog(&app, msg).show(|_| {});
         return reply::open_dir_result(false, None);
     }
     let opened = app.opener().open_path(&dir, None::<&str>);
@@ -463,8 +462,7 @@ pub async fn skin_pick_image(
         return Ok(IpcReply::Failed(denied));
     }
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .file()
+    crate::ipc::data::file_dialog(&app)
         .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
         .pick_file(move |p| {
             let _ = tx.send(p);
@@ -664,8 +662,7 @@ pub async fn skin_import(app: AppHandle, window: Window) -> Result<IpcReply<Skin
         return Ok(IpcReply::Failed(denied));
     }
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .file()
+    crate::ipc::data::file_dialog(&app)
         .add_filter("JSON", &["json"])
         .pick_file(move |p| {
             let _ = tx.send(p);

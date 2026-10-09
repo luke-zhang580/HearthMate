@@ -509,6 +509,37 @@ fn arena_mode_reply(result: hm_data::arena::store::SetRunModeResult) -> ArenaMod
 
 /* ─────────────────────────── 文件对话框 ─────────────────────────── */
 
+/// 原生对话框的父窗（UI6）：主窗在、可见且没最小化时返回主窗。
+///
+/// 挂了父窗，对话框才会压在主窗之上、模态挡住主窗，不会掉到主窗背后让人以为程序卡住。
+/// 主窗藏在托盘或最小化时不挂：挂到看不见的窗口上，对话框可能跟着看不见。
+/// 取窗与两个取值都不碰 `Ctx` 锁，调用方也都不在锁内。
+fn dialog_parent(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    crate::windows::main_window(app)
+        .filter(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
+}
+
+/// 文件对话框的唯一构造入口：主窗可见时设为父窗（UI6）。
+pub(crate) fn file_dialog(app: &AppHandle) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
+    let dialog = app.dialog().file();
+    match dialog_parent(app) {
+        Some(main) => dialog.set_parent(&main),
+        None => dialog,
+    }
+}
+
+/// 消息框的唯一构造入口：主窗可见时设为父窗（UI6）。
+pub(crate) fn message_dialog(
+    app: &AppHandle,
+    message: impl Into<String>,
+) -> tauri_plugin_dialog::MessageDialogBuilder<tauri::Wry> {
+    let dialog = app.dialog().message(message);
+    match dialog_parent(app) {
+        Some(main) => dialog.parent(&main),
+        None => dialog,
+    }
+}
+
 /// 保存对话框；取消返回 `None`。
 ///
 /// 用异步回调 + oneshot 而不是 `blocking_*`：`blocking_save_file` 在主线程上调用会死锁，
@@ -520,8 +551,7 @@ pub(crate) async fn pick_save_file(
     extensions: &[&str],
 ) -> Option<std::path::PathBuf> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .file()
+    file_dialog(app)
         .set_file_name(default_name)
         .add_filter(filter_name, extensions)
         .save_file(move |p| {
@@ -541,7 +571,7 @@ pub(crate) async fn pick_folder_from(
     start: Option<&std::path::Path>,
 ) -> Option<std::path::PathBuf> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let mut dialog = app.dialog().file();
+    let mut dialog = file_dialog(app);
     if let Some(dir) = start {
         dialog = dialog.set_directory(dir);
     }
@@ -1008,8 +1038,7 @@ async fn confirm_dialog(
 ) -> bool {
     use tauri_plugin_dialog::MessageDialogButtons;
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .message(message)
+    message_dialog(app, message)
         .title(title)
         .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
@@ -1101,6 +1130,24 @@ mod tests {
         IpcReply, IpcSavedPath, MatchPageReply, RestoreDataReply,
     };
     use serde_json::json;
+
+    /// UI6：原生对话框一律经 `file_dialog` / `message_dialog` 构造，主窗可见时才挂得上父窗。
+    /// 直接调插件入口的只许是这两个构造函数本身（data.rs 里各一处），shell.rs 一处都不许有。
+    #[test]
+    fn native_dialogs_go_through_parented_builders() {
+        // 拼出来的 needle：本断言自己的源码里不出现完整的调用串
+        let needle = concat!(".dia", "log()");
+        assert_eq!(
+            include_str!("data.rs").matches(needle).count(),
+            2,
+            "data.rs 只许 file_dialog / message_dialog 直接调插件入口"
+        );
+        assert_eq!(
+            include_str!("shell.rs").matches(needle).count(),
+            0,
+            "shell.rs 的对话框须走 crate::ipc::data::file_dialog / message_dialog"
+        );
+    }
 
     /// 回包的线上形状（命令经 Tauri 序列化出去的就是它）。
     fn wire<T: serde::Serialize>(x: &T) -> serde_json::Value {
