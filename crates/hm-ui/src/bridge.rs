@@ -708,9 +708,12 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
         Ok(promise) => promise_future(&promise).await,
         Err(err) => Err(JsValue::from_str(&err.to_string())),
     };
+    // 同 `decode_value` 解 `IpcReply`（JSON 文本 → 树 → 解码），只是树上直接按变体试（[`ipc_reply_from_tree`]）、
+    // 不经 `IpcReply` 手写的 `Deserialize`：那一路会给 `IpcResult` / `UiText` 多编一份 `serde_json` `&Value` 后端（r15 s3-size）
     let accepted = reply
         .ok()
-        .and_then(|v| decode_value::<IpcReply<StateStreamSubscribed>>(&v).ok())
+        .and_then(|v| serde_json::from_str::<Value>(&reply_text(&v)).ok())
+        .and_then(|tree| ipc_reply_from_tree::<StateStreamSubscribed>(&tree).ok())
         .is_some_and(|r| channel_accepted(&r));
     if !accepted {
         active.set(false);
@@ -1012,6 +1015,24 @@ mod tests {
             same::<Vec<i64>>(input);
             same::<bool>(input);
             same::<Value>(input);
+            // r15 s3-size：悬浮层包改走树上解码的四个回包类型（`set-setting` / `deck-lib-list` / `bg-pin` /
+            // `get-card-details`）
+            same::<hm_contract::ipc::IpcApplied>(input);
+            same::<Vec<hm_contract::types::SavedDeck>>(input);
+            same::<hm_contract::bg_panel::BgPinReply>(input);
+            same::<Option<hm_contract::types::CardDetailVM>>(input);
+        }
+        // 上面四个类型的真实形状（成功 / 部分生效 / 失败信封带短因）
+        for input in [
+            r#"{"ok":true,"error":null,"applyErrors":["hotkeys"]}"#,
+            r#"{"ok":false,"error":"invalid","reason":{"key":"err.kind.other"}}"#,
+            r#"{"ok":true,"pins":{}}"#,
+            r#"{"ok":true,"pins":{"minions":["BG_1"]},"unknownCount":2}"#,
+        ] {
+            same::<hm_contract::ipc::IpcApplied>(input);
+            same::<hm_contract::bg_panel::BgPinReply>(input);
+            same::<Option<hm_contract::types::CardDetailVM>>(input);
+            same::<Vec<hm_contract::types::SavedDeck>>(input);
         }
         let tree: Value =
             serde_json::from_str(r#"{"ok":false,"error":"forbidden"}"#).expect("JSON");
@@ -1020,5 +1041,39 @@ mod tests {
             Ok(IpcReply::failed("forbidden")),
             "失败信封落 Failed"
         );
+    }
+
+    /// r15 s3-size 源码锁：悬浮层包里「数据或失败信封」回包一律在树上按变体试（[`cmd_reply`] / [`decode_ipc_reply`] /
+    /// [`ipc_reply_from_tree`]），不把 `IpcReply` 交给泛型解码入口（`cmd` / `decode_reply` / `decode_value` /
+    /// `decode_text`）——那会经 `IpcReply` 手写的 `Deserialize`，给该类型连同 `IpcResult` / `UiText` 整套多编一份
+    /// `serde_json` `&Value` 后端（twiggy @30915638：`&Value` 后端合计约 28 K raw，全部来自这几处）。
+    #[test]
+    fn overlay_ipc_replies_skip_the_contract_deserialize() {
+        fn prod(src: &str) -> &str {
+            src.split("#[cfg(test)]").next().unwrap_or_default()
+        }
+        for (file, src) in [
+            ("bridge.rs", prod(include_str!("bridge.rs"))),
+            ("overlay/host.rs", prod(include_str!("overlay/host.rs"))),
+            (
+                "components/card_zoom.rs",
+                prod(include_str!("components/card_zoom.rs")),
+            ),
+        ] {
+            for entry in ["cmd", "decode_reply", "decode_value", "decode_text"] {
+                for ty in ["IpcReply<", "_, IpcReply<"] {
+                    let bad = format!("{entry}::<{ty}");
+                    assert!(!src.contains(&bad), "{file} 生产代码里有 `{bad}`");
+                }
+            }
+        }
+        let host = prod(include_str!("overlay/host.rs"));
+        assert!(host.contains(r#"bridge::decode_ipc_reply("set-setting", &r)"#));
+        assert!(host.contains(r#"bridge::cmd_reply::<_, Vec<SavedDeck>>("deck-lib-list""#));
+        assert!(host.contains(r#"bridge::cmd_reply("bg-pin""#));
+        let zoom = prod(include_str!("components/card_zoom.rs"));
+        assert!(zoom.contains("bridge::cmd_reply::<_, Option<CardDetailVM>>(DETAILS_CMD"));
+        let bridge = prod(include_str!("bridge.rs"));
+        assert!(bridge.contains("ipc_reply_from_tree::<StateStreamSubscribed>(&tree)"));
     }
 }

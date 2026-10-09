@@ -1071,8 +1071,10 @@ struct CardDetailsArgs {
 pub(crate) async fn fetch_details(card_id: String, premium: u8) -> Option<CardDetailVM> {
     let args = CardDetailsArgs { card_id, premium };
     // 回包是 CardDetailVM 或 null（空 id）；越权 / 非法入参回失败信封（按信封收，不算形状不符）。三者与桥拒绝
-    // 一并按失败处理（大图只留卡图）；真正的形状不符由桥按命令名落宿主日志（NEW-hmui-b1-05）
-    match crate::bridge::cmd::<_, IpcReply<Option<CardDetailVM>>>(DETAILS_CMD, &args).await {
+    // 一并按失败处理（大图只留卡图）；真正的形状不符由桥按命令名落宿主日志（NEW-hmui-b1-05）。
+    // `cmd_reply` 而不是把 `IpcReply` 当 `cmd` 的回包类型（r15 s3-size）：后者经 `IpcReply` 手写的 `Deserialize`，卡面详情整棵
+    // 类型多编一份 `serde_json` `&Value` 后端；两路成败 / 变体 / 报错文本相同（`bridge::ipc_reply_from_tree` 单测）
+    match crate::bridge::cmd_reply::<_, Option<CardDetailVM>>(DETAILS_CMD, &args).await {
         Ok(IpcReply::Data(det)) => det,
         Ok(IpcReply::Failed(_)) | Err(_) => None,
     }
