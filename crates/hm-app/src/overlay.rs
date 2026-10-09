@@ -384,9 +384,34 @@ pub fn sync_overlay_ignore_after_show<R: tauri::Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// 炉石没在跑、悬浮层也不可见时的穿透轮询节拍（C14）。
+///
+/// 这时每拍都是空操作（[`click_through_tick`] 见不可见即返回），60 fps 只是白白唤醒；
+/// 降到 4 Hz 后，炉石一起来或悬浮层一显示，最迟一个慢拍（≤ 250 ms）就回到 16 ms。
+const CLICK_THROUGH_IDLE_POLL_MS: u64 = 250;
+
+/// 穿透轮询下一拍的间隔（C14）。
+///
+/// 只要**炉石在跑或悬浮层可见**就保持 60 fps：
+/// - 炉石在跑：悬浮层随时会（重新）显示，显示后不能留一段慢拍吃鼠标的空窗；
+/// - 悬浮层可见（如 `overlayPreview` 下炉石没开）：用户正在点悬浮层，命中测试照旧。
+///
+/// 非 Windows 平台进程探测恒判「在跑」（[`crate::hs_path::hs_process_running_from_probe`]），
+/// 节拍与改动前一致。悬浮层显隐逻辑不读这里，只读不改。
+#[must_use]
+fn click_through_poll_ms(hs_running: bool, overlay_visible: bool) -> u64 {
+    if hs_running || overlay_visible {
+        policy::CLICK_THROUGH_POLL_MS
+    } else {
+        CLICK_THROUGH_IDLE_POLL_MS
+    }
+}
+
 /// 启动 60 fps 穿透命中测试轮询（规格 §2.4）。
 ///
 /// 锁定态没按 Alt 时直接忽略（连 `GetCursorPos` 都不调）；读不到光标时保持穿透（fail-open 到游戏可操作）。
+/// 炉石没在跑且悬浮层不可见时降到 `CLICK_THROUGH_IDLE_POLL_MS` 一拍（C14，见 `click_through_poll_ms`）；
+/// 慢拍里命中测试照跑一拍，只是拉长间隔。
 ///
 /// 每拍经 [`crate::supervise::Supervisor::tick`] 隔离 panic（AR-05）：panic 后**先强制下发一次
 /// `ignore = true`**（循环恰好死在「不穿透」态时整屏吃鼠标、游戏点不动），再按退避重启。
@@ -396,14 +421,20 @@ pub fn spawn_click_through_loop(app: &AppHandle) {
         let mut ticker = tokio::time::interval(std::time::Duration::from_millis(
             policy::CLICK_THROUGH_POLL_MS,
         ));
+        // 退避 / 休眠唤醒后不补拍（C6）：默认 Burst 会以 0 间隔连打一串命中测试
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
             let Some(ctx) = handle.try_state::<AppContext>() else {
                 continue;
             };
-            if ctx.with(|c| c.is_quitting) {
+            let (quitting, hs_running) = ctx.with(|c| (c.is_quitting, c.hs_process_running));
+            if quitting {
                 return;
             }
+            // C14：下一拍间隔在这一拍前定好（几何缓存一把小锁，AR-09）
+            let overlay_visible = ctx.overlay_geom().is_some_and(|g| g.visible);
+            let period_ms = click_through_poll_ms(hs_running, overlay_visible);
             let backoff = click_through_step(
                 ctx.supervisor(),
                 ctx.now_ms(),
@@ -413,6 +444,11 @@ pub fn spawn_click_through_loop(app: &AppHandle) {
             if let Some(backoff_ms) = backoff {
                 crate::app::broadcast(&handle);
                 tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
+            }
+            // 慢拍：下一拍推到 period_ms 之后，此后 interval 仍按 16 ms 走——
+            // 下一拍读到炉石在跑 / 悬浮层可见就不再推，自然回到 60 fps
+            if period_ms > policy::CLICK_THROUGH_POLL_MS {
+                ticker.reset_after(std::time::Duration::from_millis(period_ms));
             }
         }
     });
@@ -586,6 +622,84 @@ mod tests {
         assert!(body.contains("click_through_step("));
         assert!(body.contains("|| click_through_tick(&handle)"));
         assert!(body.contains("|| force_click_through(&handle)"));
+    }
+
+    /// C6 接线守卫：hm-app 里这几处常驻 tokio interval 每处都设了 `MissedTickBehavior`。
+    /// 默认 Burst 在退避 sleep / 系统休眠唤醒后会以 0 间隔连补一串拍（16 ms 穿透一次能补上千拍）。
+    #[test]
+    fn resident_intervals_set_missed_tick_behavior() {
+        // 拆开写，免得本文件自己的字面量被算进去
+        let interval = concat!("tokio::time::", "interval(");
+        let missed = concat!(".set_missed_", "tick_behavior(");
+        for (name, src) in [
+            ("overlay.rs", include_str!("overlay.rs")),
+            ("engine.rs", include_str!("engine.rs")),
+            ("stores.rs", include_str!("stores.rs")),
+            ("memory.rs", include_str!("memory.rs")),
+            ("app.rs", include_str!("app.rs")),
+            ("clipboard.rs", include_str!("clipboard.rs")),
+        ] {
+            let mut rest = src;
+            let mut seen = 0;
+            while let Some(at) = rest.find(interval) {
+                rest = &rest[at + interval.len()..];
+                // 紧跟在 interval 构造之后（同一条语句结束后的下一条）
+                let next = rest.split(';').nth(1).unwrap_or_default();
+                assert!(
+                    next.contains(missed),
+                    "{name} 第 {} 处 interval 没紧跟 set_missed_tick_behavior（C6）",
+                    seen + 1
+                );
+                seen += 1;
+            }
+            assert!(
+                seen > 0,
+                "{name} 里没找到常驻 interval：守卫失效，改名了要同步"
+            );
+        }
+    }
+
+    /// C14：炉石没在跑**且**悬浮层不可见才降频；任一为真都是 16 ms。慢拍不超过 250 ms，
+    /// 炉石启动后最迟一个慢拍回到 60 fps。
+    #[test]
+    fn click_through_poll_slows_only_when_hs_down_and_overlay_hidden() {
+        use super::click_through_poll_ms;
+        use crate::policy::CLICK_THROUGH_POLL_MS;
+        assert_eq!(click_through_poll_ms(true, true), CLICK_THROUGH_POLL_MS);
+        assert_eq!(
+            click_through_poll_ms(true, false),
+            CLICK_THROUGH_POLL_MS,
+            "炉石在跑"
+        );
+        assert_eq!(
+            click_through_poll_ms(false, true),
+            CLICK_THROUGH_POLL_MS,
+            "悬浮层可见（预览）照旧 60 fps"
+        );
+        let idle = click_through_poll_ms(false, false);
+        assert!(idle > CLICK_THROUGH_POLL_MS, "空闲要降频");
+        assert!(idle <= 250, "炉石启动后须 250 ms 内恢复 16 ms 轮询");
+    }
+
+    /// C14 接线守卫：穿透循环按 [`super::click_through_poll_ms`] 定下一拍，慢拍用 `reset_after`
+    /// 推迟而不是跳过这一拍（命中测试 `click_through_step` 每拍照跑）。
+    #[test]
+    fn click_through_loop_uses_idle_poll_interval() {
+        let src = include_str!("overlay.rs");
+        let body = src
+            .split("pub fn spawn_click_through_loop(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("函数体");
+        assert!(body.contains("c.hs_process_running"));
+        assert!(body.contains("ctx.overlay_geom()"));
+        let pick = body.find("click_through_poll_ms(").expect("按纯函数定间隔");
+        let step = body.find("click_through_step(").expect("每拍照跑");
+        let reset = body.find("ticker.reset_after(").expect("慢拍推迟下一拍");
+        assert!(
+            pick < step && step < reset,
+            "先定间隔、再跑这一拍、最后推迟"
+        );
     }
 
     #[cfg(not(windows))]
