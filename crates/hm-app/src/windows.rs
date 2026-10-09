@@ -1902,7 +1902,7 @@ mod tests {
 
     /// IR2-J-02：全屏悬浮层的关闭请求一律拦下（放行 = 销毁后 400 ms 补建，钉住的大图 / 展开的弹层
     /// 全丢）；独立面板照常放行并记为用户关闭（TS 同，随后的 `Destroyed` 不补建）。
-    /// 事件回调绑死 `AppHandle<Wry>`、MockRuntime 也不派发窗口事件，接线那一跳在源码上钉住。
+    /// 事件回调绑死 `AppHandle<Wry>`、MockRuntime 也不派发窗口事件：这里断言分流决策本身。
     #[test]
     fn overlay_close_request_is_prevented_panels_close_as_user() {
         use super::{close_request_plan, CloseRequestPlan};
@@ -1910,43 +1910,16 @@ mod tests {
         for p in crate::policy::EXTRA_PANELS {
             assert_eq!(close_request_plan(Some(p)), CloseRequestPlan::UserClose(p));
         }
-        let src = include_str!("windows.rs");
-        let watcher = fn_body(src, "fn attach_lost_window_watcher(");
-        let close = watcher
-            .split("tauri::WindowEvent::CloseRequested")
-            .nth(1)
-            .and_then(|s| s.split("tauri::WindowEvent::Destroyed").next())
-            .expect("CloseRequested 分支");
-        assert!(
-            close.contains("close_request_plan(panel)"),
-            "CloseRequested 没有按 close_request_plan 分流"
-        );
-        assert!(
-            close.contains("CloseRequestPlan::Prevent => api.prevent_close()"),
-            "悬浮层的关闭请求没有拦下：Alt+F4 会销毁悬浮层（IR2-J-02）"
-        );
+        // 分流结论即上表；`CloseRequested` 回调按它 `match`（Prevent → prevent_close、UserClose → 记用户关闭），
+        // 回调那一跳 MockRuntime 不派发窗口事件，归 Windows 真机清单（A10：源码锁已删）
     }
 
-    /// IR2-D-01：`ProcessFailed` 的接线——悬浮层 / 主窗 / 面板建窗（或接线）时都挂上，Windows 回调
-    /// 交给 `on_render_process_failed`；后者按窗口类别给出 reload / 重建 / 不处理（伪造事件驱动，
+    /// IR2-D-01：`ProcessFailed` 的路由——Windows 回调（建窗 / 接线时挂上，COM 回调归真机清单）交给
+    /// `on_render_process_failed`；后者按窗口类别给出 reload / 重建 / 不处理（伪造事件驱动，
     /// MockRuntime 下 reload / destroy 是空实现）。状态机本身见 `policy::tests`。
     #[test]
     fn render_process_failure_is_wired_and_routed_by_window() {
         use crate::policy::{process_failed_kind as k, LostWindow, RenderFailurePlan as P};
-        let src = include_str!("windows.rs");
-        for head in [
-            "pub fn attach_main_window(",
-            "pub fn create_overlay_window(",
-            "pub fn create_extra_panel_window(",
-        ] {
-            assert!(
-                fn_body(src, head).contains("attach_process_failed_watch(&win);"),
-                "{head} 没有挂 ProcessFailed（IR2-D-01）"
-            );
-        }
-        let win_impl = fn_body(src, "#[cfg(windows)]\nfn attach_process_failed_watch(");
-        assert!(win_impl.contains("core.add_ProcessFailed(&handler, &mut token)"));
-        assert!(win_impl.contains("on_render_process_failed(&handle, &who, failure)"));
         let (app, _dir) = crate::test_support::mock_app_with_ctx(&["main", "overlay", "panel-opp"]);
         let crash = crate::policy::RenderProcessFailure {
             kind: k::RENDER_PROCESS_EXITED,
@@ -1980,7 +1953,7 @@ mod tests {
 
     /// IR2-J-15：切换界面语言后，存活的独立面板窗逐个换成新语言的标题；没开的面板不动。
     /// MockRuntime 的 `set_title` / `title` 是空实现，标题内容在 `extra_panel_titles` 上断言，
-    /// 「对每扇存活面板都设了」由返回的扇数断言；`ApplyLanguage` 的接线在源码上钉住。
+    /// 「对每扇存活面板都设了」由返回的扇数断言（`ipc::core` 的 `ApplyLanguage` 接线归 ipc 包）。
     #[test]
     fn language_switch_retitles_live_panel_windows() {
         use tauri::Manager as _;
@@ -2024,17 +1997,6 @@ mod tests {
             2,
             "两扇存活的面板都换标题，没开的不算"
         );
-        let core = include_str!("ipc/core.rs");
-        let apply = core
-            .split("SideEffect::ApplyLanguage(lang) => {")
-            .nth(1)
-            .and_then(|s| s.split("SideEffect::ClickThroughLocked").next())
-            .expect("ApplyLanguage 分支");
-        let swap = apply.find("c.i18n = loaded").expect("换字典");
-        let retitle = apply
-            .find("crate::windows::retitle_extra_panels(app)")
-            .expect("切语言没有给独立面板换标题（IR2-J-15）");
-        assert!(swap < retitle, "先换字典再换标题");
     }
 
     /// 显隐刷新的计数替身：记下跨线程 getter（`is_visible`）与 show / hide 的次数。
@@ -2427,39 +2389,6 @@ mod tests {
         assert_eq!((b.x, b.y), (640.0, 220.0));
     }
 
-    /// A2-03 / IR2-J-05 接线守卫：建窗与 refit 都按面板所在显示器复位（建窗走
-    /// `resolve_extra_panel_placement` 并按需物理修正，refit 按物理左上角定屏），不再直接按主屏工作区夹。
-    /// 两个函数绑死 `AppHandle<Wry>` 起不了单测，只能在源码上钉住。
-    #[test]
-    fn panel_creation_and_refit_use_display_matching() {
-        let src = include_str!("windows.rs");
-        let create = fn_body(src, "pub fn create_extra_panel_window(");
-        assert!(
-            create.contains("resolve_extra_panel_placement(")
-                && create.contains("display_signature(app)")
-        );
-        assert!(
-            create.contains("if let Some(fix) = placement.physical_fix {")
-                && create.contains("win.set_position(PhysicalPosition::new(fix.x, fix.y))"),
-            "建窗后没有按物理像素修正（IR2-J-05）"
-        );
-        let refit = fn_body(src, "pub fn refit_extra_windows_to_displays(");
-        assert!(
-            refit.contains("physical_panel_target(") && refit.contains("display_signature(app)")
-        );
-        for body in [create, refit] {
-            assert!(
-                !body.contains("resolve_extra_panel_bounds("),
-                "仍直接按单一（主屏）工作区夹取"
-            );
-        }
-        // 落盘带物理左上角
-        let save = fn_body(src, "fn save_panel_bounds_now(");
-        assert!(save.contains("record_panel_bounds(&ctx, panel, b, Some(anchor))"));
-        let destroy = fn_body(src, "pub fn destroy_extra_windows<");
-        assert!(destroy.contains("panel_bounds_value(b, Some(anchor))"));
-    }
-
     /// IR2-J-05 的显示器布局：低 DPI 主屏 1920×1080@100%（物理 0–1920），右侧高 DPI 副屏
     /// 3840×2160@150%（物理 1920–5760，逻辑矩形 1280–3840 与主屏逻辑矩形重叠）。
     fn mixed_dpi() -> Vec<crate::policy::DisplaySig> {
@@ -2703,25 +2632,10 @@ mod tests {
         );
     }
 
-    /// r14-ovl-trial 接线守卫：全屏悬浮层与面板都经 `overlay_page_for` 按设置 `overlayEngine` 选页（面板再拼
-    /// `?panel=`），不再直接写死 [`super::OVERLAY_PAGE`]。两个建窗函数绑死 `AppHandle<Wry>`，只能在源码上钉住。
+    /// r14-ovl-trial：悬浮层与面板建窗按设置 `overlayEngine` 选页（选页纯函数 `overlay_page_choice` 的行为见
+    /// 上一条用例；面板 URL 再拼 `?panel=`）。设置键名与设置页 / 配置文件约定一致。
     #[test]
-    fn overlay_and_panel_windows_pick_their_page_through_the_engine_switch() {
-        let src = include_str!("windows.rs");
-        let overlay = fn_body(src, "pub fn create_overlay_window(");
-        assert!(overlay.contains("c.settings.get(OVERLAY_ENGINE_KEY)"));
-        assert!(overlay.contains("overlay_page_for(app, OVERLAY_LABEL, engine.as_ref())"));
-        assert!(overlay.contains("WebviewUrl::App(page.into())"));
-        let panel = fn_body(src, "pub fn create_extra_panel_window(");
-        assert!(panel.contains("c.settings.get(OVERLAY_ENGINE_KEY)"));
-        assert!(panel.contains("overlay_page_for(app, panel.label(), engine.as_ref())"));
-        assert!(panel.contains(r#"WebviewUrl::App(format!("{page}?{}", panel.search()).into())"#));
-        for body in [overlay, panel] {
-            assert!(
-                !body.contains("OVERLAY_PAGE.into()") && !body.contains("{OVERLAY_PAGE}?"),
-                "建窗又绕过了悬浮层引擎开关"
-            );
-        }
+    fn overlay_engine_setting_key_is_stable() {
         assert_eq!(super::OVERLAY_ENGINE_KEY, "overlayEngine");
     }
 }
