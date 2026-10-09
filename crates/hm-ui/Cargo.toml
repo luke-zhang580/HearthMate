@@ -89,6 +89,8 @@ web-sys = { version = "=0.3.105", features = [
   "MutationObserver",
   "MutationObserverInit",
   "MutationRecord",
+  # 命中节点尺寸观察（r15-ovl-perf-s2）：面板内部的行增删不再排整轮采样，面板尺寸真变了才重量
+  "ResizeObserver",
 ] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
