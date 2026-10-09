@@ -23,14 +23,21 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "=1.0.151"
 tokio = { version = "=1.53.1", features = ["rt-multi-thread", "macros", "time", "fs", "process", "net", "io-util"] }
 
-[lints.rust]
+# 独立工作区的根（同 hm-ui）：lint 口径抄根工作区 [workspace.lints.clippy]（两边改动要同步），本包以
+# `[lints] workspace = true` 继承——根仓库 xtask 用例 `repo_locks::workspace_allow_lints_are_on_and_inherited`
+# 与 npm IR-G2-04-r1 要求 crates/*/Cargo.toml 都这么写。
+[workspace.lints.rust]
 unsafe_code = "forbid"
 
-# 与根工作区 [workspace.lints.clippy] 同口径（本 crate 不在根工作区，继承不到）
-[lints.clippy]
+[workspace.lints.clippy]
 unwrap_used = "deny"
+cognitive_complexity = "warn"
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[lints]
+workspace = true
 
 # chromiumoxide_cdp 是约 5 MB 的生成代码：依赖不带调试信息，压首编内存与 target 体积（本 crate 自身保留行号表，panic 栈可读）。
 [profile.dev]

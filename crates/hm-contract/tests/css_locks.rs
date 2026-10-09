@@ -500,12 +500,11 @@ fn compound_matches(s: &str, el: &El<'_>) -> Option<bool> {
         } else if let Some(r) = rest.strip_prefix(":root") {
             ok &= el.parent.is_none();
             rest = r;
-        } else if let Some(r) = rest.strip_prefix(":not(") {
+        } else {
+            let r = rest.strip_prefix(":not(")?;
             let end = r.find(')')?;
             ok &= !compound_matches(&r[..end], el)?;
             rest = &r[end + 1..];
-        } else {
-            return None;
         }
     }
     Some(ok)
@@ -959,7 +958,7 @@ fn cascade_text(rules: &[(Vec<String>, String)], tiers: &[String], prop: &str) -
             .iter()
             .filter(|(sels, _)| sels.contains(selector))
             .filter_map(|(_, body)| decl_of(body, prop))
-            .last()
+            .next_back()
     })
 }
 
@@ -984,7 +983,7 @@ fn resolve_css_color(value: &str, vars: &SkinVars) -> Rgb {
                 && ident_len(name) == name.len()
                 && !alpha.is_empty()
                 && alpha.chars().all(|c| c.is_ascii_digit() || c == '.');
-            ok.then(|| (name, alpha))
+            ok.then_some((name, alpha))
         });
         if let Some((name, alpha)) = parsed {
             let a: f64 = alpha.parse().unwrap_or(f64::NAN);
