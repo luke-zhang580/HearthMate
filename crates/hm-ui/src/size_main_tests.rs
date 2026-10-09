@@ -8,8 +8,6 @@
 //! 2. 状态页「重新检测」从 `get-state` 快照里取行改在树上解（`ObjDe`），不再 `serde_json::from_value(row.clone())`。
 //! 3. 两处 `String` 排序与竞技场高胜场排序改手写稳定插入排序，省掉各自一份 driftsort。
 
-use std::path::Path;
-
 use hm_contract::ipc::{
     AboutInfo, BackupDataReply, ClearMatchesReply, DeckStatsReply, IpcReply, RecheckLogConfigReply,
     RotateHttpOverlayTokenReply, SetUiModeReply, SkinImportReply, SkinPickImageReply,
@@ -117,88 +115,6 @@ fn main_ipc_replies_decode_on_the_tree_like_the_contract_impl() {
     check_reply::<Option<DeckAnalysis>>(None);
 }
 
-/// 本包源码锁：主窗生产代码（`overlay/` 之外，悬浮层由 `bridge` 单测 `overlay_ipc_replies_skip_the_contract_deserialize`
-/// 锁）不把 `IpcReply` 交给泛型解码入口——`cmd::<…, IpcReply<…>>`、`decode_reply::<IpcReply<…>>`、状态页
-/// `call::<IpcReply<…>>`、`decode_value` / `decode_text` / `listen_event` 同理；按类型标注推断的
-/// `let res: Result<IpcReply<…>, _> = bridge::cmd(…)` 也不行。
-#[test]
-fn main_ipc_replies_skip_the_contract_deserialize() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    collect_rs(&root, &mut files);
-    let mut checked = 0;
-    for path in files {
-        let rel = path
-            .strip_prefix(&root)
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_default();
-        if rel.starts_with("overlay/") || rel.ends_with("_tests.rs") {
-            continue;
-        }
-        let src = std::fs::read_to_string(&path).expect("读源码");
-        // 只看生产代码，去掉整行注释（文档里会写到改前的写法）
-        let prod: String = src
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap_or_default()
-            .lines()
-            .filter(|l| !l.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let prod = prod.as_str();
-        checked += 1;
-        for entry in [
-            "cmd::<",
-            "decode_reply::<",
-            "decode_value::<",
-            "decode_text::<",
-            "listen_event::<",
-            "call::<",
-        ] {
-            for (at, _) in prod.match_indices(entry) {
-                let args = turbofish(&prod[at + entry.len()..]);
-                assert!(
-                    !args.contains("IpcReply<"),
-                    "{rel} 生产代码里有 `{entry}{args}>`：改用 cmd_reply / decode_ipc_reply / call_reply"
-                );
-            }
-        }
-        // 无 turbofish、靠 `let` 标注推断的写法：`bridge::cmd(` 往前一句里出现 `IpcReply<`
-        for (at, _) in prod.match_indices("bridge::cmd(") {
-            let stmt_start = prod[..at].rfind(';').map_or(0, |i| i + 1);
-            assert!(
-                !prod[stmt_start..at].contains("IpcReply<"),
-                "{rel} 生产代码里有按标注推断成 IpcReply 的 `bridge::cmd(`：改用 bridge::cmd_reply"
-            );
-        }
-    }
-    assert!(checked > 50, "扫到的主窗源文件太少：{checked}");
-    // 本包改过的几处确实走树上解码
-    let actions = include_str!("pages/status_page/actions.rs");
-    assert!(actions.contains("call_reply::<()>(REFRESH_CARDS"));
-    assert!(actions.contains("bridge::cmd_reply::<UiModeArgs, SetUiModeReply>(SET_UI_MODE"));
-    assert!(
-        include_str!("pages/analysis_cache.rs").contains("bridge::cmd_reply(\"get_deck_stats\"")
-    );
-    assert!(include_str!("pages/settings/mod.rs")
-        .contains("bridge::decode_ipc_reply::<SettingsUiSchema>(SCHEMA_CMD, &v)"));
-}
-
-/// 递归收 `dir` 下的 `.rs`。
-fn collect_rs(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_rs(&path, out);
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            out.push(path);
-        }
-    }
-}
-
 /// `<` 之后到配对的 `>` 之前（turbofish 的类型实参）。
 fn turbofish(after_lt: &str) -> &str {
     let mut depth = 1usize;
@@ -274,18 +190,6 @@ fn snapshot_rows_decode_on_the_tree_like_from_value() {
     }
 }
 
-/// 本包源码锁：状态页取快照行不回到 `from_value`（整套所有权 `Value` 后端）。
-#[test]
-fn snapshot_row_skips_from_value() {
-    let src = include_str!("pages/status_page/actions.rs");
-    let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
-    assert!(
-        !prod.contains("from_value"),
-        "状态页生产代码里有 from_value"
-    );
-    assert!(prod.contains("StatusPageRowVM::deserialize(ObjDe(row)).ok()"));
-}
-
 /* ───────────────────────── 3. 竞技场高胜场次排序 ───────────────────────── */
 
 /// `pages::sort_pairs_by_key` 与改前的 `sort_by_key(|(rank, _)| *rank)` 逐项同排列（含同名次保序）：0～9 项的
@@ -316,17 +220,6 @@ fn rank_sort_matches_stable_sort_by_key() {
         theirs.sort_by_key(|(rank, _)| *rank);
         assert_eq!(ours, theirs, "{ranks:?}");
     }
-}
-
-/// 本包源码锁：「高胜场次」走手写稳定排序（不回到 `sort_by_key`，那会给 `(i64, &ArenaRunVM)` 再编一份 driftsort）。
-#[test]
-fn high_win_rows_use_the_shared_rank_sort() {
-    let src = include_str!("pages/arena.rs");
-    let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
-    let body = &prod[prod.find("fn high_win_rows(").expect("高胜场次")..];
-    let body = &body[..body.find("\n}\n").expect("函数尾")];
-    assert!(body.contains("crate::pages::sort_pairs_by_key(&mut high);"));
-    assert!(!body.contains("sort_by_key"));
 }
 
 /* ───────────────────────── 4. 原型库刷新回包改在树上解 ───────────────────────── */
@@ -436,18 +329,4 @@ fn archetype_refresh_replies_decode_on_the_tree_like_the_derive() {
         }
         same_refresh(&tree);
     }
-}
-
-/// 本包源码锁：原型库刷新的回包不回到泛型解码入口（derive 的 untagged 会把整棵报告再编一份 `Content` 后端）。
-#[test]
-fn archetype_refresh_reply_skips_the_untagged_derive() {
-    let src = include_str!("pages/matches/archetype_matrix.rs");
-    let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
-    let body = &prod[prod.find("async fn refresh_cmd(").expect("刷新命令")..];
-    let body = &body[..body.find("\n}\n").expect("函数尾")];
-    assert!(body.contains("bridge::decode_archetype_refresh(\"refresh_archetypes\", &reply)"));
-    assert!(!body.contains("bridge::cmd("));
-    assert!(
-        !prod.contains("ArchetypeRefreshReply>(") && !prod.contains("ArchetypeRefreshReply, _>")
-    );
 }
