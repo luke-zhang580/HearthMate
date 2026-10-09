@@ -259,6 +259,8 @@ thread_local! {
     static SIZE_LISTENING: Cell<bool> = const { Cell::new(false) };
     /// 样式表 / 字体就绪纪元（[`settle_once`] 只加一次；量文本宽度的 Effect 经 [`track_settled`] 订阅，就绪后重量一次）
     static SETTLED: ArcRwSignal<u32> = ArcRwSignal::new(0);
+    /// 下一动画帧要执行的任务（[`on_frame`]；非空 = 已排 rAF）
+    static FRAME_JOBS: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// 记下上下文（幂等）。三个入口各调一次，谁先到谁记。
@@ -591,10 +593,33 @@ fn or_zero(v: f64) -> f64 {
 
 /* ───────────────────────── 每帧一轮 ───────────────────────── */
 
+/// 下一动画帧执行 `job`（r15 s3）：悬浮层自己排的 rAF——落位轮次、对手手牌错排、命中矩形采样、卡组 / 对手副标题量宽——
+/// 合进同一个 `requestAnimationFrame` 回调，按登记先后执行（与各自排 rAF 的先后相同，#11「先落位、再量宽」不变）。
+///
+/// 读写分离：各任务经信号写回的 DOM（错排的 `margin-top`、副标题 chip 删减）在 Leptos 的微任务里落地。改前每个 rAF
+/// 回调之间都有一次微任务检查点，前一个任务的写回先落地、后一个任务再读布局就得重排一次版；合进一个回调后，这些写回
+/// 都排在本帧全部读之后（一次微任务检查点、一次排版），也少几次 `requestAnimationFrame` 登记与 JS 闭包。回调执行中
+/// 再登记的任务进下一帧（同 rAF 语义）；队列先整条取出再执行，不在 `RefCell` 借用里跑任务。
+pub(super) fn on_frame(job: impl FnOnce() + 'static) {
+    let first = FRAME_JOBS.with_borrow_mut(|q| {
+        q.push(Box::new(job));
+        q.len() == 1
+    });
+    if first {
+        request_animation_frame(run_frame);
+    }
+}
+
+fn run_frame() {
+    for job in FRAME_JOBS.with_borrow_mut(std::mem::take) {
+        job();
+    }
+}
+
 fn schedule_pass() {
     let already = LAYOUT.with_borrow_mut(|st| std::mem::replace(&mut st.scheduled, true));
     if !already {
-        request_animation_frame(run_pass);
+        on_frame(run_pass);
     }
 }
 
@@ -1564,6 +1589,47 @@ mod tests {
         ));
         assert!(!load_explicit_h(None, PanelName::Deck, 0.0, 300.0));
         assert!(load_explicit_h(None, PanelName::Opp, 0.0, 300.0));
+    }
+
+    /// r15 s3（源码锁）：悬浮层自己的 rAF 读写都经 [`on_frame`] 合进一个回调——全仓只此一处排 `request_animation_frame`
+    /// 给这几类任务，落位轮次与量宽同队、按登记先后执行（#11）。
+    #[test]
+    fn frame_jobs_share_one_animation_frame() {
+        for (file, src, needle) in [
+            ("layout.rs", include_str!("layout.rs"), "on_frame(run_pass)"),
+            ("hit.rs", include_str!("hit.rs"), "on_frame(send)"),
+            (
+                "stage/hand_markers.rs",
+                include_str!("stage/hand_markers.rs"),
+                "on_frame(move || {",
+            ),
+            (
+                "deck/header.rs",
+                include_str!("deck/header.rs"),
+                "on_frame(move || {",
+            ),
+            (
+                "opp/header.rs",
+                include_str!("opp/header.rs"),
+                "on_frame(move || paint_chips(&host, &list))",
+            ),
+        ] {
+            let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
+            assert!(prod.contains(needle), "{file}");
+            let rafs = prod.matches("request_animation_frame(").count();
+            let want = usize::from(file == "layout.rs");
+            assert_eq!(rafs, want, "{file}：rAF 只在 on_frame 里排");
+        }
+        let src = include_str!("layout.rs");
+        let run = src
+            .split("fn run_frame(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(
+            run.contains("FRAME_JOBS.with_borrow_mut(std::mem::take)"),
+            "先整条取出再执行"
+        );
     }
 
     /// r15 ②（源码锁）：量 chip 宽（卡组 / 对手副标题）与对手手牌错排的三处 Effect 都订阅就绪纪元。

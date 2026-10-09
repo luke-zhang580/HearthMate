@@ -17,7 +17,7 @@ use wasm_bindgen::JsCast;
 
 use super::super::ctx::{use_overlay, PanelName};
 use super::super::hud::{HeroHpPills, Side};
-use super::super::layout::{request_refit, track_settled, use_viewport};
+use super::super::layout::{on_frame, request_refit, track_settled, use_viewport};
 use super::super::tools::PanelTools;
 use super::{follow, DeckEnv};
 use crate::i18n::Tr;
@@ -333,10 +333,10 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
         if all.is_empty() {
             return;
         }
-        // 先排落位轮次、再排量宽（#11）：rAF 回调按登记先后执行，落位引擎（w4-frame `run_pass`）本帧若还没排，
+        // 先排落位轮次、再排量宽（#11）：`on_frame` 按登记先后执行，落位引擎（w4-frame `run_pass`）本帧若还没排，
         // `request_refit` 现在排上、排在量宽之前；已排的本就更早——量到的是本帧写好的面板宽，不是旧宽
         request_refit(PanelName::Deck);
-        request_animation_frame(move || {
+        on_frame(move || {
             // 组件在这一帧之前被卸下：NodeRef 已销毁，不量（`try_*` 不 panic）
             let Some(host) = sub.try_get_untracked().flatten() else {
                 return;
@@ -489,7 +489,7 @@ mod tests {
         let src = include_str!("header.rs");
         let body = src.split("fn DeckSubRow(").nth(1).unwrap_or_default();
         let refit = body.find("request_refit(PanelName::Deck)");
-        let raf = body.find("request_animation_frame(");
+        let raf = body.find("on_frame(");
         assert!(refit.is_some() && raf.is_some() && refit < raf);
         let measure = src
             .split("fn measure_cut(")

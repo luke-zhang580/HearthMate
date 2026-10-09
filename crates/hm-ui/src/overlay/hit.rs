@@ -247,7 +247,7 @@ fn schedule() {
         return;
     }
     if !HIT.with_borrow_mut(|h| std::mem::replace(&mut h.scheduled, true)) {
-        request_animation_frame(send);
+        layout::on_frame(send);
     }
 }
 
@@ -839,7 +839,7 @@ mod tests {
             assert_eq!(first, Some("if crate::fatal::panicked() {"), "{name}");
         }
         for wiring in [
-            "request_animation_frame(send)",
+            "layout::on_frame(send)",
             "on_mutations(&records)",
             "move |_: JsValue| schedule()",
             "\"resize\", |_| schedule()",

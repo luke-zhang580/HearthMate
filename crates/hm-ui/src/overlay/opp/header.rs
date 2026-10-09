@@ -15,7 +15,7 @@ use leptos::prelude::*;
 
 use super::super::ctx::{use_overlay, PanelName};
 use super::super::hud::{HeroHpPills, Side};
-use super::super::layout::{request_refit, track_settled, use_viewport};
+use super::super::layout::{on_frame, request_refit, track_settled, use_viewport};
 use super::super::tools::PanelTools;
 use super::ui;
 use crate::i18n::Tr;
@@ -94,9 +94,9 @@ pub(super) fn OppHeader(live: Memo<bool>, klass: Memo<Option<String>>) -> impl I
         // 样式表 / 字体就绪后重量一次（首轮量的可能是回退字体，r15 ②）
         track_settled();
         if let Some(host) = sub.get() {
-            // 面板的宽度 / 缩放由落位引擎在本帧写好之后再量：先排落位轮次（rAF 按登记先后执行），再排量宽
+            // 面板的宽度 / 缩放由落位引擎在本帧写好之后再量：先排落位轮次（`on_frame` 按登记先后执行），再排量宽
             request_refit(PanelName::Opp);
-            request_animation_frame(move || paint_chips(&host, &list));
+            on_frame(move || paint_chips(&host, &list));
         }
     });
 
@@ -368,7 +368,7 @@ mod tests {
         }
         assert!(body.contains("s.overlay_size_opp.clone()"));
         let refit = effect.find("request_refit(PanelName::Opp)");
-        let raf = effect.find("request_animation_frame(");
+        let raf = effect.find("on_frame(");
         assert!(refit.is_some() && raf.is_some() && refit < raf);
     }
 

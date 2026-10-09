@@ -34,7 +34,7 @@ use crate::overlay::geometry::{
     arena_draft_stage_pos, hand_arc_offset_vh, hand_markers_stage_rect, js_round,
     opp_hand_marker_drops, opp_hand_marker_font_px, OhmChipBox,
 };
-use crate::overlay::layout::{settled_epoch, track_settled, use_viewport, Viewport};
+use crate::overlay::layout::{on_frame, settled_epoch, track_settled, use_viewport, Viewport};
 use crate::pages::js_num;
 use crate::ui_text;
 
@@ -481,7 +481,7 @@ fn measure_layout(
 
 /// 错排的触发面（TS 指纹里会改变胶囊尺寸 / 落位的那几项）：胶囊内容（逐枚量宽键 [`size_keys`]，含字典 / 语言对回合
 /// 文案的影响）、客户区、字号倍率 / 悬浮层大小、样式表 / 字体就绪。任一变化就排一次 `request_animation_frame`（同一时刻
-/// 至多一个），在回调里量、写回 [`ChipLayout`]。层收起时清空。
+/// 至多一个；经 [`on_frame`] 与落位 / 采样同一个回调），在回调里量、写回 [`ChipLayout`]。层收起时清空。
 fn install_relayout(
     ctx: OverlayCtx,
     keys: Memo<Vec<String>>,
@@ -512,7 +512,7 @@ fn install_relayout(
             return;
         }
         let queued = Rc::clone(&queued);
-        request_animation_frame(move || {
+        on_frame(move || {
             queued.set(false);
             let Some(next) = measure_layout(ctx, keys, vp, chips) else {
                 return;
