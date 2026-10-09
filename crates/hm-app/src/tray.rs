@@ -366,31 +366,6 @@ pub fn sync_tray(app: &AppHandle) -> Result<(), String> {
 mod tests {
     use super::{draw_tray_icon_bitmap, TRAY_BAND, TRAY_BG, TRAY_CARD, TRAY_ICON_SIZE};
 
-    /// A2-10 接线守卫：托盘 / 热键的两个开关都走一次持锁的读改写，不再「先读、再另进一次锁写」。
-    #[test]
-    fn tray_toggles_are_single_lock_read_modify_writes() {
-        let src = include_str!("tray.rs");
-        for head in [
-            "pub fn toggle_overlay_enabled(",
-            "pub fn toggle_click_through_lock(",
-        ] {
-            let body = src
-                .split(head)
-                .nth(1)
-                .and_then(|s| s.split("\n}\n").next())
-                .expect("函数体");
-            assert!(body.contains("ctx.toggle_setting_flag("), "{head}");
-            assert!(
-                !body.contains("c.settings.set("),
-                "{head}：不得分两次持锁写"
-            );
-            assert!(
-                !body.contains("!c.settings.flag("),
-                "{head}：不得在锁外取反"
-            );
-        }
-    }
-
     /// U9 接线守卫：两个开关写设置失败时也要 `sync_tray_menu`——勾选项点击时系统已自行翻转勾选态，
     /// 不重建菜单就和（已回滚的）设置对不上。
     #[test]

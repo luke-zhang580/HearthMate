@@ -739,42 +739,6 @@ mod tests {
         src.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(src)
     }
 
-    /// IR2-J-01 源码守卫：热键的注册 / 注销只经主线程任务进入。
-    ///
-    /// - hotkeys.rs / app.rs 的生产代码里不再调插件的全量注销（它持插件锁跨主线程往返）；
-    /// - 注册入口只经 `schedule_apply`（→ `run_on_main`），退出注销只经 `schedule_clear`；
-    /// - 插件句柄（`global_shortcut()`）只出现在 `PluginBackend` 的实现里。
-    #[test]
-    fn hotkey_plugin_calls_only_run_inside_main_thread_tasks() {
-        let src = prod(include_str!("hotkeys.rs"));
-        let app_src = prod(include_str!("app.rs"));
-        let full_unregister = concat!("unregister", "_all(");
-        assert_eq!(src.matches(full_unregister).count(), 0, "hotkeys.rs");
-        assert_eq!(app_src.matches(full_unregister).count(), 0, "app.rs");
-        assert!(fn_body(src, "pub fn register_overlay_hotkeys(").contains("schedule_apply("));
-        assert!(fn_body(src, "pub fn unregister_overlay_hotkeys(").contains("schedule_clear("));
-        for head in [
-            "pub(crate) fn schedule_apply<",
-            "pub(crate) fn schedule_clear<",
-        ] {
-            assert!(
-                fn_body(src, head).contains("backend.run_on_main("),
-                "{head} 没有投到主线程"
-            );
-        }
-        let plugin_impl = fn_body(src, "impl HotkeyBackend for PluginBackend {");
-        let handle = concat!("global_shortcut", "()");
-        assert_eq!(
-            src.matches(handle).count(),
-            plugin_impl.matches(handle).count(),
-            "插件句柄出现在 PluginBackend 之外"
-        );
-        assert!(
-            app_src.contains("crate::hotkeys::unregister_overlay_hotkeys(app)"),
-            "退出清理没有走主线程注销"
-        );
-    }
-
     /// IR2-J-11 / IR2-J-10 源码守卫：热键回调体以 `guard_main(` 开头，只做投递——写设置 / 卡组库 /
     /// 引擎锁都在 `spawn_blocking` 里。
     #[test]

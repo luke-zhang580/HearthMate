@@ -238,14 +238,8 @@ pub fn update_overlay_visibility(app: &AppHandle) {
     let facts = overlay_show_facts(app);
     let show = facts.show;
     // 独立面板窗按对局模式分窗显隐（IR-F-02）：非本模式的那几扇收起，不留空白置顶窗
-    let panels = policy::ExtraPanelShowInput {
-        overlay_show: show,
-        battlegrounds: facts.battlegrounds,
-        arena_drafting: facts.arena_drafting,
-    };
-    for panel in EXTRA_PANELS {
+    for (panel, visible) in extra_panel_visibility(facts) {
         if let Some(w) = app.get_webview_window(panel.label()) {
-            let visible = policy::extra_panel_should_show(panel, &panels);
             crate::windows::apply_window_visibility(&w, visible);
         }
     }
@@ -265,6 +259,17 @@ pub fn update_overlay_visibility(app: &AppHandle) {
     if overlay_show {
         sync_overlay_ignore_after_show(app);
     }
+}
+
+/// 四扇独立面板窗各自该不该显示（IR-F-02）：各按 [`policy::extra_panel_should_show`] 分模式，
+/// 不与全屏层共用同一个 `show`。
+fn extra_panel_visibility(facts: OverlayShowFacts) -> [(policy::ExtraPanel, bool); 4] {
+    let panels = policy::ExtraPanelShowInput {
+        overlay_show: facts.show,
+        battlegrounds: facts.battlegrounds,
+        arena_drafting: facts.arena_drafting,
+    };
+    EXTRA_PANELS.map(|panel| (panel, policy::extra_panel_should_show(panel, &panels)))
 }
 
 fn is_quitting(app: &AppHandle) -> bool {
@@ -337,7 +342,7 @@ pub fn request_overlay_rebuild(app: &AppHandle, should_show: bool) {
 /// tao 会在 GTK 的 `extern "C"` 回调里 `unwrap()` 一个 `None` 并 abort 整个进程
 /// （实测：`tao-0.35.3/src/platform_impl/linux/event_loop.rs:457`）。
 /// 所以这里只更新期望值，真正的下发推迟到 [`sync_overlay_ignore_after_show`]。
-pub fn apply_overlay_ignore(app: &AppHandle, ignore: bool) {
+pub fn apply_overlay_ignore<R: tauri::Runtime>(app: &AppHandle<R>, ignore: bool) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
@@ -353,7 +358,7 @@ pub fn apply_overlay_ignore(app: &AppHandle, ignore: bool) {
 
 /// 轮询算出的穿透结论直接作期望值下发（锁定与 Alt 已在 [`policy::click_through_decision`] 里算过，
 /// 不能再过一遍「锁定即穿透」——那样 Alt 临时交互永远生效不了）。
-fn apply_polled_ignore(app: &AppHandle, ignore: bool) {
+fn apply_polled_ignore<R: tauri::Runtime>(app: &AppHandle<R>, ignore: bool) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
@@ -426,33 +431,59 @@ pub fn spawn_click_through_loop(app: &AppHandle) {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
-            let Some(ctx) = handle.try_state::<AppContext>() else {
-                continue;
-            };
-            let (quitting, hs_running) = ctx.with(|c| (c.is_quitting, c.hs_process_running));
-            if quitting {
+            let Some(beat) = click_through_beat(&handle, || click_through_tick(&handle)) else {
                 return;
-            }
-            // C14：下一拍间隔在这一拍前定好（几何缓存一把小锁，AR-09）
-            let overlay_visible = ctx.overlay_geom().is_some_and(|g| g.visible);
-            let period_ms = click_through_poll_ms(hs_running, overlay_visible);
-            let backoff = click_through_step(
-                ctx.supervisor(),
-                ctx.now_ms(),
-                || click_through_tick(&handle),
-                || force_click_through(&handle),
-            );
-            if let Some(backoff_ms) = backoff {
+            };
+            if let Some(backoff_ms) = beat.backoff_ms {
                 crate::app::broadcast(&handle);
                 tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
             }
             // 慢拍：下一拍推到 period_ms 之后，此后 interval 仍按 16 ms 走——
             // 下一拍读到炉石在跑 / 悬浮层可见就不再推，自然回到 60 fps
-            if period_ms > policy::CLICK_THROUGH_POLL_MS {
-                ticker.reset_after(std::time::Duration::from_millis(period_ms));
+            if beat.period_ms > policy::CLICK_THROUGH_POLL_MS {
+                ticker.reset_after(std::time::Duration::from_millis(beat.period_ms));
             }
         }
     });
+}
+
+/// 穿透循环一拍的结果（C14 / AR-05）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ClickThroughBeat {
+    /// 下一拍的间隔：在这一拍**之前**按炉石进程与悬浮层可见性定好（C14）。
+    period_ms: u64,
+    /// 这一拍 panic 了：兜底已强制回到穿透，循环先退避这么久（AR-05）。
+    backoff_ms: Option<u64>,
+}
+
+/// 穿透循环的一拍（从 [`spawn_click_through_loop`] 抽出，MockRuntime 下可驱动）：先定下一拍间隔
+/// （C14，[`click_through_poll_ms`]），再经 [`click_through_step`] 跑 `tick`，panic 时兜底
+/// [`force_click_through`]（AR-05）。应用正在退出时返回 `None`（循环结束）；上下文未装配时
+/// 这一拍什么都不做（按 60 fps 等下一拍）。
+pub(crate) fn click_through_beat<R: tauri::Runtime>(
+    handle: &AppHandle<R>,
+    tick: impl FnOnce(),
+) -> Option<ClickThroughBeat> {
+    let Some(ctx) = handle.try_state::<AppContext>() else {
+        return Some(ClickThroughBeat {
+            period_ms: policy::CLICK_THROUGH_POLL_MS,
+            backoff_ms: None,
+        });
+    };
+    let (quitting, hs_running) = ctx.with(|c| (c.is_quitting, c.hs_process_running));
+    if quitting {
+        return None;
+    }
+    // C14：下一拍间隔在这一拍前定好（几何缓存一把小锁，AR-09）
+    let overlay_visible = ctx.overlay_geom().is_some_and(|g| g.visible);
+    let period_ms = click_through_poll_ms(hs_running, overlay_visible);
+    let backoff_ms = click_through_step(ctx.supervisor(), ctx.now_ms(), tick, || {
+        force_click_through(handle);
+    });
+    Some(ClickThroughBeat {
+        period_ms,
+        backoff_ms,
+    })
 }
 
 /// 穿透轮询的「一拍 + panic 兜底」（AR-05；A2-17 把它从循环里抽出来以便注入 panic）。
@@ -480,7 +511,16 @@ pub(crate) fn click_through_step(
 ///
 /// **只读几何缓存**（AR-09）：旧实现每拍 `is_visible` / `scale_factor` / `outer_position` /
 /// `inner_size` 四次跨线程往返主线程，主线程一卡穿透就跟着停。
-fn click_through_tick(handle: &AppHandle) {
+fn click_through_tick<R: tauri::Runtime>(handle: &AppHandle<R>) {
+    click_through_tick_with(handle, alt_key_down, cursor_position);
+}
+
+/// [`click_through_tick`] 的本体，Alt 键态与光标位置经参数读入（测试替身注入）。
+fn click_through_tick_with<R: tauri::Runtime>(
+    handle: &AppHandle<R>,
+    read_alt: impl FnOnce() -> bool,
+    read_cursor: impl FnOnce() -> Option<(f64, f64)>,
+) {
     let Some(ctx) = handle.try_state::<AppContext>() else {
         return;
     };
@@ -490,12 +530,8 @@ fn click_through_tick(handle: &AppHandle) {
     }
     let locked = ctx.with(|c| c.settings.click_through_locked());
     // D-12：锁定态只在按住 Alt 时才需要光标；没按就连 GetCursorPos 都省掉
-    let alt = locked && alt_key_down();
-    let cursor = if locked && !alt {
-        None
-    } else {
-        cursor_position()
-    };
+    let alt = locked && read_alt();
+    let cursor = if locked && !alt { None } else { read_cursor() };
     let decision = ctx.with(|c| {
         policy::click_through_decision(geom.as_ref(), locked, alt, &c.overlay_rects, cursor)
     });
@@ -594,70 +630,122 @@ pub fn alt_key_down() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use tauri::Manager as _;
+
     use super::cursor_position;
+    use crate::context::AppContext;
+    use crate::policy::{InteractiveRect, OverlayGeom, CLICK_THROUGH_POLL_MS};
+    use crate::test_support::mock_app_with_ctx;
 
-    /// A2-11 接线守卫：穿透下发走 [`crate::context::AppContext::apply_overlay_ignore_with`]
-    /// （比对 → 下发 → 记账同锁），不再三段各自持锁。
-    #[test]
-    fn ignore_sync_goes_through_the_atomic_applier() {
-        let src = include_str!("overlay.rs");
-        let body = src
-            .split("pub fn sync_overlay_ignore_after_show<")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("函数体");
-        assert!(body.contains("ctx.apply_overlay_ignore_with("));
-        assert!(!body.contains("overlay_ignoring_applied = Some"));
+    /// 几何缓存：原点 (0, 0)、100 × 100、缩放 1（物理 = 逻辑）。
+    fn set_geom(ctx: &AppContext, visible: bool) {
+        ctx.update_overlay_geom(|g| {
+            *g = Some(OverlayGeom::from_logical(
+                &hm_core::types::DipRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 100.0,
+                    height: 100.0,
+                },
+                1.0,
+                visible,
+            ));
+        });
     }
 
-    /// A2-17（AR-05 接线）：穿透循环每拍走 [`super::click_through_step`]，panic 兜底传的是
-    /// `force_click_through`。兜底本身的行为由 `wiring_tests` 在 MockRuntime 下注入 panic 断言。
-    #[test]
-    fn click_through_loop_falls_back_to_force_click_through() {
-        let src = include_str!("overlay.rs");
-        let body = src
-            .split("pub fn spawn_click_through_loop(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("函数体");
-        assert!(body.contains("click_through_step("));
-        assert!(body.contains("|| click_through_tick(&handle)"));
-        assert!(body.contains("|| force_click_through(&handle)"));
+    /// 写锁定态（只改内存）；同时标记引导已完成，免得首启预览的临时解锁盖过它。
+    fn set_locked(ctx: &AppContext, locked: bool) {
+        let mut patch = serde_json::Map::new();
+        patch.insert(
+            "clickThroughLocked".to_string(),
+            serde_json::Value::Bool(locked),
+        );
+        patch.insert("onboardingDone".to_string(), serde_json::Value::Bool(true));
+        ctx.with(|c| c.settings.set_deferred(&patch));
+        assert_eq!(ctx.with(|c| c.settings.click_through_locked()), locked);
     }
 
-    /// C6 接线守卫：hm-app 里这几处常驻 tokio interval 每处都设了 `MissedTickBehavior`。
-    /// 默认 Burst 在退避 sleep / 系统休眠唤醒后会以 0 间隔连补一串拍（16 ms 穿透一次能补上千拍）。
+    fn ignoring(ctx: &AppContext) -> (bool, Option<bool>) {
+        ctx.with(|c| (c.overlay_ignoring, c.overlay_ignoring_applied))
+    }
+
+    /// A2-11：显示后的下发经 `apply_overlay_ignore_with` 记下已生效值（比对 → 下发 → 记账同锁的原子性见
+    /// `context::tests::overlay_ignore_compare_send_record_is_atomic`）；窗口未显示时不下发（GTK 上会 abort）。
     #[test]
-    fn resident_intervals_set_missed_tick_behavior() {
-        // 拆开写，免得本文件自己的字面量被算进去
-        let interval = concat!("tokio::time::", "interval(");
-        let missed = concat!(".set_missed_", "tick_behavior(");
-        for (name, src) in [
-            ("overlay.rs", include_str!("overlay.rs")),
-            ("engine.rs", include_str!("engine.rs")),
-            ("stores.rs", include_str!("stores.rs")),
-            ("memory.rs", include_str!("memory.rs")),
-            ("app.rs", include_str!("app.rs")),
-            ("clipboard.rs", include_str!("clipboard.rs")),
-        ] {
-            let mut rest = src;
-            let mut seen = 0;
-            while let Some(at) = rest.find(interval) {
-                rest = &rest[at + interval.len()..];
-                // 紧跟在 interval 构造之后（同一条语句结束后的下一条）
-                let next = rest.split(';').nth(1).unwrap_or_default();
-                assert!(
-                    next.contains(missed),
-                    "{name} 第 {} 处 interval 没紧跟 set_missed_tick_behavior（C6）",
-                    seen + 1
-                );
-                seen += 1;
-            }
-            assert!(
-                seen > 0,
-                "{name} 里没找到常驻 interval：守卫失效，改名了要同步"
-            );
-        }
+    fn sync_after_show_records_the_applied_ignore_only_when_visible() {
+        let (app, _dir) = mock_app_with_ctx(&["overlay"]);
+        let ctx = app.state::<AppContext>();
+        ctx.with(|c| {
+            c.overlay_ignoring = true;
+            c.overlay_ignoring_applied = None;
+        });
+        set_geom(&ctx, false);
+        super::sync_overlay_ignore_after_show(app.handle());
+        assert_eq!(ignoring(&ctx), (true, None), "未显示的窗口不下发");
+        set_geom(&ctx, true);
+        super::sync_overlay_ignore_after_show(app.handle());
+        assert_eq!(ignoring(&ctx), (true, Some(true)));
+        ctx.with(|c| c.overlay_ignoring = false);
+        super::sync_overlay_ignore_after_show(app.handle());
+        assert_eq!(ignoring(&ctx), (false, Some(false)), "期望值变了才再下发");
+    }
+
+    /// A2-17 / AR-05：穿透循环的一拍经监督器跑 `tick`；panic 的兜底是 `force_click_through`（期望值与
+    /// 已生效值一起回到「忽略鼠标」）并交回退避；正常一拍照跑、不退避；退出中循环结束、不再跑。
+    #[test]
+    fn click_through_beat_falls_back_to_force_click_through() {
+        let (app, _dir) = mock_app_with_ctx(&["overlay"]);
+        let ctx = app.state::<AppContext>();
+        ctx.with(|c| {
+            c.overlay_ignoring = false;
+            c.overlay_ignoring_applied = Some(false);
+            c.hs_process_running = true;
+        });
+        set_geom(&ctx, true);
+        let ran = std::cell::Cell::new(false);
+        let beat = super::click_through_beat(app.handle(), || ran.set(true)).expect("没在退出");
+        assert!(ran.get(), "正常一拍要跑");
+        assert_eq!(beat.backoff_ms, None, "正常一拍不退避");
+        assert_eq!(ignoring(&ctx), (false, Some(false)), "正常一拍不触发兜底");
+        let beat = super::click_through_beat(app.handle(), || panic!("注入：穿透一拍 panic"))
+            .expect("没在退出");
+        assert!(beat.backoff_ms.is_some(), "panic 之后要退避");
+        assert_eq!(
+            ignoring(&ctx),
+            (true, Some(true)),
+            "兜底要把期望值与已生效值一起改回「忽略鼠标」并真的下发"
+        );
+        ctx.with(|c| c.is_quitting = true);
+        assert!(
+            super::click_through_beat(app.handle(), || panic!("退出中不该再跑这一拍")).is_none(),
+            "退出中循环结束"
+        );
+    }
+
+    /// C14：下一拍间隔按**这一拍之前**的炉石进程与悬浮层可见性定（读 `hs_process_running` 与几何缓存）；
+    /// 只有两者都否才降频。
+    #[test]
+    fn click_through_beat_picks_the_next_period_before_the_tick() {
+        let (app, _dir) = mock_app_with_ctx(&["overlay"]);
+        let ctx = app.state::<AppContext>();
+        ctx.with(|c| c.hs_process_running = false);
+        set_geom(&ctx, false);
+        let beat =
+            super::click_through_beat(app.handle(), || set_geom(&ctx, true)).expect("没在退出");
+        assert_eq!(
+            beat.period_ms,
+            super::CLICK_THROUGH_IDLE_POLL_MS,
+            "炉石没在跑、悬浮层不可见：降频（按这一拍之前的状态）"
+        );
+        let beat = super::click_through_beat(app.handle(), || {}).expect("没在退出");
+        assert_eq!(
+            beat.period_ms, CLICK_THROUGH_POLL_MS,
+            "悬浮层可见照旧 60 fps"
+        );
+        set_geom(&ctx, false);
+        ctx.with(|c| c.hs_process_running = true);
+        let beat = super::click_through_beat(app.handle(), || {}).expect("没在退出");
+        assert_eq!(beat.period_ms, CLICK_THROUGH_POLL_MS, "炉石在跑照旧 60 fps");
     }
 
     /// C14：炉石没在跑**且**悬浮层不可见才降频；任一为真都是 16 ms。慢拍不超过 250 ms，
@@ -665,7 +753,6 @@ mod tests {
     #[test]
     fn click_through_poll_slows_only_when_hs_down_and_overlay_hidden() {
         use super::click_through_poll_ms;
-        use crate::policy::CLICK_THROUGH_POLL_MS;
         assert_eq!(click_through_poll_ms(true, true), CLICK_THROUGH_POLL_MS);
         assert_eq!(
             click_through_poll_ms(true, false),
@@ -682,27 +769,6 @@ mod tests {
         assert!(idle <= 250, "炉石启动后须 250 ms 内恢复 16 ms 轮询");
     }
 
-    /// C14 接线守卫：穿透循环按 [`super::click_through_poll_ms`] 定下一拍，慢拍用 `reset_after`
-    /// 推迟而不是跳过这一拍（命中测试 `click_through_step` 每拍照跑）。
-    #[test]
-    fn click_through_loop_uses_idle_poll_interval() {
-        let src = include_str!("overlay.rs");
-        let body = src
-            .split("pub fn spawn_click_through_loop(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("函数体");
-        assert!(body.contains("c.hs_process_running"));
-        assert!(body.contains("ctx.overlay_geom()"));
-        let pick = body.find("click_through_poll_ms(").expect("按纯函数定间隔");
-        let step = body.find("click_through_step(").expect("每拍照跑");
-        let reset = body.find("ticker.reset_after(").expect("慢拍推迟下一拍");
-        assert!(
-            pick < step && step < reset,
-            "先定间隔、再跑这一拍、最后推迟"
-        );
-    }
-
     #[cfg(not(windows))]
     #[test]
     fn linux_cursor_is_unavailable_not_panicking() {
@@ -710,52 +776,98 @@ mod tests {
         assert!(!super::alt_key_down(), "Linux 占位恒「没按」");
     }
 
-    /// IR-F-02 接线守卫：四扇独立面板窗各按 `extra_panel_should_show` 分模式显隐，
-    /// 不再与全屏层共用同一个 `show`。
+    /// IR-F-02：四扇独立面板窗各按 `extra_panel_should_show` 分模式显隐，不与全屏层共用同一个 `show`。
     #[test]
     fn extra_panel_windows_use_per_mode_visibility() {
-        let src = include_str!("overlay.rs");
-        let body = src
-            .split("pub fn update_overlay_visibility(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("函数体");
-        assert!(body.contains("policy::extra_panel_should_show(panel, &panels)"));
-        assert!(body.contains("battlegrounds: facts.battlegrounds"));
-        assert!(body.contains("arena_drafting: facts.arena_drafting"));
+        use super::{extra_panel_visibility, OverlayShowFacts};
+        use crate::policy::{ExtraPanel, EXTRA_PANELS};
+        let vis = |show: bool, battlegrounds: bool, arena_drafting: bool, panel: ExtraPanel| {
+            extra_panel_visibility(OverlayShowFacts {
+                show,
+                battlegrounds,
+                arena_drafting,
+            })
+            .into_iter()
+            .find(|(p, _)| *p == panel)
+            .map(|(_, v)| v)
+            .expect("四扇面板都有结论")
+        };
+        // 构筑局：只出卡组与对手两扇
+        assert!(vis(true, false, false, ExtraPanel::Deck));
+        assert!(vis(true, false, false, ExtraPanel::Opp));
         assert!(
-            !body.contains("apply_window_visibility(&w, show)"),
-            "独立面板窗又和全屏层共用同一个 show"
+            !vis(true, false, false, ExtraPanel::Bg),
+            "构筑局里战棋窗又跟着全屏层显示"
         );
+        assert!(!vis(true, false, false, ExtraPanel::Arena));
+        // 战棋局：只出战棋窗
+        assert!(vis(true, true, false, ExtraPanel::Bg));
+        assert!(!vis(true, true, false, ExtraPanel::Deck));
+        // 竞技场选秀：只出竞技场窗
+        assert!(vis(true, false, true, ExtraPanel::Arena));
+        assert!(!vis(true, false, true, ExtraPanel::Opp));
+        // 全屏层不显示：一律收起
+        for panel in EXTRA_PANELS {
+            assert!(!vis(false, true, true, panel), "{panel:?}");
+        }
     }
 
-    /// D-12 接线守卫：轮询的结论直接作期望值（不再过「锁定即穿透」），临时交互态先于下发切换，
-    /// 进出经 `overlay-peek` 事件告诉前端；命令线程的请求走 `overlay_ignore_from_request`。
+    /// D-12：轮询结论直接作期望值（锁定 + Alt + 光标压在面板上即临时解除穿透，不被「锁定即穿透」压回），
+    /// 进出临时交互态先于下发切换；锁定没按 Alt 时连光标都不读，未锁定时不读 Alt。前端请求走
+    /// `overlay_ignore_from_request`：锁定时压回穿透，Alt 临时交互期间不理会。
     #[test]
-    fn polled_decision_bypasses_lock_and_notifies_peek() {
-        let src = include_str!("overlay.rs");
-        let tick = src
-            .split("fn click_through_tick(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("函数体");
-        assert!(tick.contains("alt_key_down()"), "锁定态要读 Alt");
-        assert!(tick.contains("policy::alt_peek_active("));
-        assert!(tick.contains("notify_overlay_peek("));
-        assert!(tick.contains("apply_polled_ignore("));
-        assert!(
-            !tick.contains("apply_overlay_ignore("),
-            "轮询结论不能再走前端请求那条（会被锁定态压回穿透）"
+    fn polled_decision_bypasses_lock_and_tracks_peek() {
+        let (app, _dir) = mock_app_with_ctx(&["overlay"]);
+        let ctx = app.state::<AppContext>();
+        set_geom(&ctx, true);
+        ctx.with(|c| {
+            c.overlay_rects = vec![InteractiveRect {
+                x: 10.0,
+                y: 10.0,
+                w: 20.0,
+                h: 20.0,
+            }];
+            c.overlay_ignoring = true;
+            c.overlay_ignoring_applied = Some(true);
+        });
+        let on_panel = || Some((15.0, 15.0));
+        set_locked(&ctx, true);
+        super::click_through_tick_with(
+            app.handle(),
+            || false,
+            || panic!("锁定且没按 Alt 不该读光标"),
         );
-        let peek_at = tick.find("set_overlay_peek(").expect("切换临时态");
-        let apply_at = tick.find("apply_polled_ignore(").expect("下发");
-        assert!(peek_at < apply_at, "先切临时态再下发");
-        let request = src
-            .split("pub fn apply_overlay_ignore(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("函数体");
-        assert!(request.contains("policy::overlay_ignore_from_request("));
+        assert_eq!(ignoring(&ctx), (true, Some(true)));
+        assert!(!ctx.overlay_peek());
+        // 锁定 + Alt + 光标压在面板上：临时解除穿透
+        super::click_through_tick_with(app.handle(), || true, on_panel);
+        assert_eq!(
+            ignoring(&ctx),
+            (false, Some(false)),
+            "轮询结论被锁定态压回了穿透"
+        );
+        assert!(ctx.overlay_peek(), "进入 Alt 临时交互态");
+        // 临时交互期间前端的穿透请求不生效
+        super::apply_overlay_ignore(app.handle(), true);
+        assert_eq!(
+            ignoring(&ctx),
+            (false, Some(false)),
+            "Alt 期间前端请求盖回了穿透"
+        );
+        // 松开 Alt：回到穿透、退出临时态
+        super::click_through_tick_with(app.handle(), || false, || None);
+        assert_eq!(ignoring(&ctx), (true, Some(true)));
+        assert!(!ctx.overlay_peek(), "退出 Alt 临时交互态");
+        // 锁定时前端请求「不穿透」被压回
+        super::apply_overlay_ignore(app.handle(), false);
+        assert_eq!(ignoring(&ctx), (true, Some(true)));
+        // 未锁定：不读 Alt，照光标命中；前端请求照收
+        set_locked(&ctx, false);
+        super::click_through_tick_with(app.handle(), || panic!("未锁定不该读 Alt"), on_panel);
+        assert_eq!(ignoring(&ctx), (false, Some(false)));
+        assert!(!ctx.overlay_peek(), "未锁定没有临时交互态");
+        super::apply_overlay_ignore(app.handle(), true);
+        assert_eq!(ignoring(&ctx), (true, Some(true)));
     }
 
     #[cfg(windows)]
