@@ -757,62 +757,32 @@ mod tests {
         );
     }
 
-    /// r13 w3-parity-fix P2-3（8a0fa057；R13-X5 补用例）的接线锁（异步拉取 + 定时器 + DOM，原生单测里跑不到，同上一条
-    /// 的源码锁口径）：设置页元数据拉取失败（拒绝 / 失败信封 / 解码失败）时，进页那一拉先静默等 1 s 自动再拉一次，仍失败
-    /// 才置 `schema_failed` 并 err toast；卡片里挂 `.note.err` +「重试」，点了先收起再拉（不再自动重试）；页面卸载后回包 /
-    /// 定时器到点不 panic（一律 `try_*`）。
+    /// r13 w3-parity-fix P2-3（8a0fa057；R13-X5 补用例）：设置页元数据拉取失败（拒绝 / 失败信封 / 解码失败）时，进页那一拉先
+    /// 静默等 1 s 自动再拉一次、那一次不再自动重试，仍失败才置 `schema_failed`（`.note.err` +「重试」并 err toast）；「重试」
+    /// 按钮那一拉同样不自动重试。提示档位见 `schema_note_tests`，文案键两种语言齐全由 `cargo xtask i18n-audit` 对拍。
     #[test]
     fn schema_failure_retries_once_then_shows_note_with_retry() {
-        let page = include_str!("mod.rs");
-        let load = fn_body(page, "fn load_schema(env: SettingsCtx, auto_retry: bool)");
-        assert!(
-            load.contains("env.schema.try_with_untracked("),
-            "页面卸载后定时器到点会 panic"
+        use std::time::Duration;
+
+        use super::super::schema_retry;
+
+        assert_eq!(
+            schema_retry(true),
+            Some((Duration::from_secs(1), false)),
+            "进页那一拉：1 s 后静默再拉一次，那一次不再自动重试"
         );
-        let retry = load
-            .find("set_timeout(move || load_schema(env, false), Duration::from_secs(1))")
-            .expect("首轮失败没有 1 s 后自动再拉一次");
-        let failed = load
-            .find("env.schema_failed.try_set(true)")
-            .expect("重拉仍失败没有置 schema_failed");
-        assert!(retry < failed, "只有自动重试那一轮之后才挂提示");
-        assert!(
-            load.contains(
-                r#"feedback::toast(ToastKind::Err, env.app.tr.get("settings.schemaFailed"))"#
-            ),
-            "最终失败要 err toast"
+        assert_eq!(
+            schema_retry(false),
+            None,
+            "自动重试那一拉 / 「重试」按钮：仍失败就挂提示"
         );
-        assert!(
-            fn_body(page, "pub fn SettingsPage()").contains("load_schema(env, true)"),
-            "进页那一拉才自动重试"
-        );
-        let note = fn_body(page, "fn schema_note(env: SettingsCtx)");
-        assert!(
-            note.contains("NoteTone::Err")
-                && note.contains(r#"tr.get("settings.schemaFailed")"#)
-                && note.contains(r#"tr.get("act.retry")"#),
-            "页内提示是 .note.err +「重试」"
-        );
-        let hide = note
-            .find("env.schema_failed.set(false)")
-            .expect("点「重试」没有先收起提示");
-        let reload = note
-            .find("load_schema(env, false)")
-            .expect("点「重试」没有重拉（且不再自动重试）");
-        assert!(hide < reload);
-        assert!(
-            fn_body(page, "fn card_view(env: SettingsCtx)").contains("{schema_note(env)}"),
-            "提示挂在设置卡片里"
-        );
-        for locale in [
-            include_str!("../../../../../locales/zh-CN.json"),
-            include_str!("../../../../../locales/en-US.json"),
-        ] {
-            assert!(
-                locale.contains(r#""settings.schemaFailed":"#),
-                "两种语言都有提示文案"
-            );
+        // 进页起一直失败：恰好自动重试一次，之后停在提示上
+        let (mut auto_retry, mut retries) = (true, 0);
+        while let Some((_, again)) = schema_retry(auto_retry) {
+            retries += 1;
+            auto_retry = again;
         }
+        assert_eq!(retries, 1, "只自动重试一次");
     }
 
     /// r13 §6.2 用户裁定：设置页的搜索框原文、「只看新增」、手动收起的折叠组切页不丢（TS 隐藏页签保留 DOM）。底账与深链

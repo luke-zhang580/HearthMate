@@ -308,12 +308,18 @@ fn load_schema(env: SettingsCtx, auto_retry: bool) {
             Ok(IpcReply::Failed(refused)) => report_refused(SCHEMA_CMD, refused.error.as_deref()),
             Err(err) => bridge::report_error(SCHEMA_CMD, &err),
         }
-        if auto_retry {
-            set_timeout(move || load_schema(env, false), Duration::from_secs(1));
+        if let Some((delay, again)) = schema_retry(auto_retry) {
+            set_timeout(move || load_schema(env, again), delay);
         } else if env.schema_failed.try_set(true).is_none() {
             feedback::toast(ToastKind::Err, env.app.tr.get("settings.schemaFailed"));
         }
     });
+}
+
+/// 元数据拉取失败后的下一步（[`load_schema`]）：进页那一拉（`auto_retry`）静默等 1 s 再拉一次、那一次不再自动重试，
+/// 回 `Some((等待, 下一拉的 auto_retry))`；否则 `None`——置 `schema_failed` 挂页内提示并 err toast。
+fn schema_retry(auto_retry: bool) -> Option<(Duration, bool)> {
+    auto_retry.then_some((Duration::from_secs(1), false))
 }
 
 /* ───────────────────────── 页面 ───────────────────────── */
