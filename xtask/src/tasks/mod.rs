@@ -31,3 +31,6 @@ pub mod verify_restore;
 pub mod de_npm_check;
 pub mod min_tests;
 pub mod pre_push;
+
+// WP-2C（r15）：业务下沉与解环的防回退，同样没有 JS 版
+pub mod mod_cycles;

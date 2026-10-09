@@ -220,6 +220,11 @@ jobs:
       # 去 npm 后只剩这里与 pre-push；现在两边并跑，删 npm 时不用动
       - name: Lint attributes (xtask)
         run: cargo xtask lint-attrs
+      # WP-2C P0-1：模块环棘轮（外审 A1 / A2 防回退）。各 crate 的成环模块数 / 最大 SCC / 成环模块只降不升、降了也红
+      # （按报错回写 xtask/mod-cycles.json）；measured.at 为 "pending" 的 crate 只报实测、不判红。只读源码、不编译；
+      # 本地 pre-push 的 mod-cycles 步骤同一条命令（ci_gates_are_covered 锁两边都有）。删 npm 时不用动
+      - name: Module cycles ratchet (xtask)
+        run: cargo xtask mod-cycles --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       # r15-ci-steps（§3.3 步骤 5 的用例数下限，不依赖删 TS）：cargo test 改由 xtask min-tests 跑。它照
       # xtask/min-tests.json 的 workspace 套登记的命令（与原来这一步逐字相同：test --locked --workspace --all-features）

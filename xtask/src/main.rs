@@ -3,7 +3,7 @@
 //!
 //! 用法：`cargo xtask <任务> [参数…]`（别名在 `.cargo/config.toml`）；`cargo xtask help` 列出全部任务。
 //! 每个任务与对应的 JS 脚本同输入同退出码、同报错文本（迁移期两版并存，编排者对跑比较；CI 暂不切换）。
-//! 列表末尾几项（min-tests 等）是去 npm 时新加的，没有 JS 版。
+//! 列表末尾几项（min-tests、mod-cycles 等）是去 npm 之后新加的，没有 JS 版。
 //! 对跑时直接执行构建出的二进制（`cargo run` 自己会往 stderr 打 Compiling / Running 行）。
 
 mod bundle_guard;
@@ -134,12 +134,18 @@ const TASKS: &[Task] = &[
     Task {
         names: &["pre-push"],
         run: tasks::pre_push::run,
-        about: "推送前的 Rust 门禁组合：fmt → clippy（含 hm-ui wasm32）→ lint-attrs → i18n-audit → golden-diff → notices → min-tests；重型步骤经 $HM_HEAVY",
+        about: "推送前的 Rust 门禁组合：fmt → clippy（含 hm-ui wasm32）→ lint-attrs → mod-cycles → i18n-audit → golden-diff → notices → min-tests；重型步骤经 $HM_HEAVY",
     },
     Task {
         names: &["de-npm-check", "no-npm"],
         run: tasks::de_npm_check::run,
         about: "去 npm 判据：受控 *.ts / *.mjs / package*.json / tsconfig*.json 计数与工作流里的 npm 调用（r15 期间预期为红）",
+    },
+    // WP-2C P0-1：模块环棘轮（没有 JS 版）
+    Task {
+        names: &["mod-cycles"],
+        run: tasks::mod_cycles::run,
+        about: "crate 内模块依赖环棘轮（xtask/mod-cycles.json，只降不升、降了也要回写）；--check 校验 / --write 按实测回写（只给编排者用）",
     },
 ];
 
