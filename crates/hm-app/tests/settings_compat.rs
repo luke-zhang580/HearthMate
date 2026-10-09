@@ -16,12 +16,12 @@
 //!
 //! 它锁住三件事：
 //!
-//! 1. **字段集合**：`hm_core::types::AppSettings` 与 TS `AppSettings` 一键不差（102 键；D-5 删 showBgSim、WP-4C 追加置顶三键、WP-4F 加 `cnCardsFallback`、r14 加隐藏键 `overlayEngine`）；
+//! 1. **字段集合**：`hm_core::types::AppSettings` 与 TS `AppSettings` 一键不差（103 键；D-5 删 showBgSim、WP-4C 追加置顶三键、WP-4F 加 `cnCardsFallback`、r14 加隐藏键 `overlayEngine`、r15 U3 加 `trayResident`）；
 //! 2. **出厂值**：每一项与 `defaultSettings('en-US')` 逐值相同——`uiMode:'normal'`、
 //!    `minimizeToTray:true`（2026-09-19 裁决）、`counterModes` 57 项全 auto 这些口径
 //!    一旦漂移，全新安装的用户拿到的就不是产品定下的那套；
 //! 3. **读老文件不丢键**：v1 形态的 settings.json（没有 `settingsVersion`）读完之后，
-//!    用户写过的值原样保留、迁移副作用生效、新键补默认值，总键数仍是 102。
+//!    用户写过的值原样保留、迁移副作用生效、新键补默认值，总键数仍是 103。
 
 use std::collections::BTreeSet;
 
@@ -80,8 +80,8 @@ fn field_set_matches_ts_default_settings() {
     );
     assert_eq!(
         ts.len(),
-        102,
-        "出厂键数变了，夹具要同步（WP-4C 追加置顶三键、WP-4F 加 cnCardsFallback、r14 加 overlayEngine）"
+        103,
+        "出厂键数变了，夹具要同步（WP-4C 追加置顶三键、WP-4F 加 cnCardsFallback、r14 加 overlayEngine、r15 U3 加 trayResident）"
     );
 }
 
@@ -178,6 +178,8 @@ fn reading_a_v1_settings_file_loses_nothing() {
         "bgPinsRemember",
         // r14-ovl-trial 的悬浮层引擎试用开关：老文件里没有
         "overlayEngine",
+        // r15 U3 托盘常驻：老文件里没有（不升版本，靠缺省值迁移）
+        "trayResident",
     ] {
         old.remove(k);
     }
@@ -238,12 +240,18 @@ fn reading_a_v1_settings_file_loses_nothing() {
     // r14-ovl-trial：老文件没有 overlayEngine，补缺省 "ts"（悬浮层仍是出货的 TS 悬浮层）
     assert_eq!(store.text("overlayEngine"), "ts");
 
-    // 3. 一键不丢：内存里仍是 102 键，落盘体同样
-    assert_eq!(store.raw().len(), 102);
+    // r15 U3：老文件没有 trayResident，补缺省 true——托盘还在；老用户的 minimizeToTray=false 照留，关窗仍退出
+    assert!(
+        store.flag("trayResident"),
+        "老文件缺 trayResident 按出厂值常驻"
+    );
+
+    // 3. 一键不丢：内存里仍是 103 键，落盘体同样
+    assert_eq!(store.raw().len(), 103);
     let on_disk: Value =
         serde_json::from_str(&std::fs::read_to_string(&file).expect("读回")).expect("合法 JSON");
     let on_disk = on_disk.as_object().expect("对象");
-    assert_eq!(on_disk.len(), 102, "落盘体丢了键");
+    assert_eq!(on_disk.len(), 103, "落盘体丢了键");
     let ts = ts_defaults();
     let missing: Vec<&String> = ts.keys().filter(|k| !on_disk.contains_key(*k)).collect();
     assert!(missing.is_empty(), "落盘体缺这些键：{missing:?}");

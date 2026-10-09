@@ -98,22 +98,25 @@ fn every_schema_key_has_exactly_one_row_or_is_registered_hidden() {
     assert_eq!(with_key + hidden.len(), SETTING_SCHEMA.len());
     assert_eq!(
         SETTING_SCHEMA.len(),
-        102,
+        103,
         "SETTING_SCHEMA 键数变了：先给新键行或隐藏登记"
     );
 }
 
-/// 行数：TS `SETTING_ROWS` 72 行 + 手写 / 普通模式专属 4 行（扫描面不作数时红，同 TS「≥50 行」守卫）。
+/// 行数：TS `SETTING_ROWS` 73 行 + 手写 / 普通模式专属 4 行（扫描面不作数时红，同 TS「≥50 行」守卫）。
 #[test]
 fn row_table_ports_all_ts_rows_plus_four_host_rows() {
     let schema = schema();
-    assert_eq!(schema.rows.len(), 76);
+    assert_eq!(schema.rows.len(), 77);
     let ts_rows = schema
         .rows
         .iter()
         .filter(|r| !NON_TS_ROWS.contains(&r.id.as_str()))
         .count();
-    assert_eq!(ts_rows, 72, "TS SETTING_ROWS 是 72 行");
+    assert_eq!(
+        ts_rows, 73,
+        "TS SETTING_ROWS 是 73 行（r15 U3 加 set-tray-resident）"
+    );
     for id in NON_TS_ROWS {
         row(&schema, id);
     }
@@ -403,9 +406,9 @@ fn hotkey_and_secret_rows_cover_the_host_key_sets() {
 
 /* ─────────────────────────────── 依赖规则 ─────────────────────────────── */
 
-/// 11 条规则逐条照抄 TS `DEP_RULES`；布尔规则落在布尔键上，等值规则的值在宿主枚举值域里。
+/// 12 条规则逐条照抄 TS `DEP_RULES`；布尔规则落在布尔键上，等值规则的值在宿主枚举值域里。
 #[test]
-fn dep_rules_port_the_eleven_ts_rules() {
+fn dep_rules_port_the_twelve_ts_rules() {
     let schema = schema();
     let got: Vec<(&str, &str, Option<&str>)> = schema
         .dep_rules
@@ -421,6 +424,7 @@ fn dep_rules_port_the_eleven_ts_rules() {
             ("dep-http", "httpOverlayEnabled", None),
             ("dep-turn-sound", "turnSound", None),
             ("dep-cloud", "cloudStatsEnabled", None),
+            ("dep-tray-resident", "trayResident", None),
             ("dep-tray", "minimizeToTray", None),
             ("dep-streamer", "streamerMode", None),
             ("dep-proxy-manual", "proxyMode", Some("manual")),
@@ -428,7 +432,7 @@ fn dep_rules_port_the_eleven_ts_rules() {
             ("dep-skin-image", "skinBgMode", Some("image")),
         ]
     );
-    assert_eq!(DEP_RULES.len(), 11);
+    assert_eq!(DEP_RULES.len(), 12);
     for rule in &schema.dep_rules {
         match &rule.equals {
             None => assert_eq!(
@@ -566,6 +570,9 @@ fn dep_rules_gate_the_rows_they_guard() {
         "set-start-minimized",
         json!({ "minimizeToTray": true })
     ));
+    // r15 U3：关窗最小化依赖托盘常驻
+    assert!(!enabled("set-tray", json!({ "trayResident": false })));
+    assert!(enabled("set-tray", json!({ "trayResident": true })));
     for (id, key) in [
         ("set-obs-url", "obsEnabled"),
         ("set-obs-password", "obsEnabled"),
@@ -627,6 +634,7 @@ fn normal_mode_layout_ports_normal_rows() {
         vec![
             "set-lang",
             "set-autolaunch",
+            "set-tray-resident",
             "set-tray",
             "set-overlay",
             "set-clickthrough",

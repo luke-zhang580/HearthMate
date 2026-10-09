@@ -293,6 +293,7 @@
   "hotkeyPanelBg": "",
   "hotkeyPanelArena": "",
   "hotkeyNextDeck": "",
+  "trayResident": true,
   "minimizeToTray": true,
   "startMinimized": false,
   "autoLaunch": false,

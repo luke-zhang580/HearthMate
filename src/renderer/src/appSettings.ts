@@ -2184,7 +2184,9 @@ const DEP_RULES: { cls: string; on: (s: AppSettings) => boolean }[] = [
   { cls: 'dep-http', on: (s) => s.httpOverlayEnabled },
   { cls: 'dep-turn-sound', on: (s) => s.turnSound },
   { cls: 'dep-cloud', on: (s) => s.cloudStatsEnabled },
-  // 「启动时最小化到托盘」只在有托盘时才有意义
+  // 「关闭窗口时最小化到托盘」只在托盘常驻时才有意义（r15 U3）
+  { cls: 'dep-tray-resident', on: (s) => s.trayResident },
+  // 「启动时最小化到托盘」只在关窗最小化到托盘时才有意义
   { cls: 'dep-tray', on: (s) => s.minimizeToTray },
   { cls: 'dep-streamer', on: (s) => s.streamerMode },
   // 代理地址只在「出网代理 = 手动指定」时生效（宿主只在 manual 时读它，IR2-G-17）
@@ -2934,7 +2936,8 @@ function syncExpertActiveUi(): void {
 const NORMAL_ROWS: readonly string[] = [
   '#set-lang', // 语言
   '#set-autolaunch', // 开机自启动
-  '#set-tray', // 最小化到托盘
+  '#set-tray-resident', // 常驻托盘图标
+  '#set-tray', // 关闭窗口时最小化到托盘
   '#set-overlay', // 显示悬浮层
   '#set-clickthrough', // 锁定悬浮层：锁上之后普通模式也得能在这里解（F2-02）
   '#set-opacity', // 悬浮层不透明度

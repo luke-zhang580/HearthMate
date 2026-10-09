@@ -619,6 +619,9 @@ pub(crate) fn on_main_window_closed<R: tauri::Runtime>(app: &AppHandle<R>) {
     // 主窗的状态流 Channel 随窗口作废（w0-channel）；悬浮层 / 面板的各在自己的 Destroyed 里摘
     crate::app::forget_frame_channel(app, MAIN_LABEL);
     if let Some(ctx) = app.try_state::<AppContext>() {
+        // r15 U3：主窗真的销毁（关窗没拦成隐藏）就是要退出——主窗建不回来。托盘常驻但关窗不最小化
+        // 时托盘还在，不置这一位 `exit_request_plan` 会走 StayAliveForTray，留下只剩托盘的僵尸进程
+        ctx.with(|c| c.is_quitting = true);
         // 守卫在销毁之前放掉：destroy 随后派发的 Destroyed 也要拿这把锁
         let mut recovery = ctx.recovery();
         recovery.cancel_all();

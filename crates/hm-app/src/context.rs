@@ -969,6 +969,8 @@ impl AppContext {
         let _io = self.settings_io();
         let staged = self.with(|c| {
             order.drop_stale(patch, seq);
+            // r15 U3：「不常驻托盘 + 关窗最小化」自动纠正；补上的键随补丁一起记账、算副作用
+            crate::settings::couple_tray_patch(c.settings.raw(), patch);
             if patch.is_empty() {
                 return None;
             }

@@ -211,6 +211,16 @@ fn main_window_destroyed_tears_down_overlay_and_panels() {
             .on_lost(LostWindow::Panel(ExtraPanel::Deck), false, true, now),
         RecoveryPlan::Skip(SKIP_OWNED)
     );
+    // r15 U3：主窗真的没了就是在退出（建不回来）。托盘常驻 + 关窗不最小化时托盘还在，
+    // 随后窗口全关的 ExitRequested 必须清理退出，不能驻留成只剩托盘的僵尸进程
+    assert!(ctx.with(|c| c.is_quitting), "主窗销毁要置退出中");
+    ctx.with(|c| c.tray_present = true);
+    let fx = RecordedExit::default();
+    assert_eq!(
+        crate::app::handle_exit_request(&ctx, None, false, &fx),
+        crate::policy::ExitRequestPlan::Shutdown
+    );
+    assert_eq!(fx.take(), vec!["shutdown"]);
 }
 
 /// AR-01：set-setting 的「读旧值 → 写 → 按旧值跑副作用」整段串行——第二条非几何补丁要等第一条的
