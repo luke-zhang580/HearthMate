@@ -40,6 +40,8 @@ use super::layout;
 const RECT_MIN_INTERVAL_MS: f64 = 16.0;
 /// rAF 对齐后的间隔抖动余量（[`gap_ok`]）。
 const FRAME_JITTER_MS: f64 = 4.0;
+/// 上报被宿主拒绝后连续立刻补排采样的上限（[`settle_record`]）：一直拒绝时不每帧重试刷日志。
+const MAX_RESENDS: u8 = 3;
 /// 面板根（落位引擎的四块面板，`ctx::panel_root_class` 恒带 `panel`）：内部变更交给尺寸观察。
 const PANEL_SEL: &str = ".panel";
 /// 观察的属性（TS `attributeFilter`）：`data-locked` 翻转时拖柄进出上报集合（D-8），必须重采一次。
@@ -88,8 +90,11 @@ struct HitState {
     last_pointer: Option<(f64, f64)>,
     /// 上报器：最近一次 `setIgnore` 的结论（缺省穿透）
     ignore: bool,
+    /// 上一次发出的内容（去重记录，全模块只此一份；宿主拒绝时作废，W4）
     last_sent: Option<RectKey>,
     last_sent_at: f64,
+    /// 宿主连续拒绝后已立刻补排采样的次数（成功即清零，[`settle_record`]）
+    resends: u8,
     scheduled: bool,
     observing: bool,
     /// 命中节点表（文档序；`None` = 要重查：首次、新增命中节点、锁定翻转）
@@ -108,6 +113,7 @@ impl Default for HitState {
             ignore: true,
             last_sent: None,
             last_sent_at: 0.0,
+            resends: 0,
             scheduled: false,
             observing: false,
             nodes: None,
@@ -257,7 +263,8 @@ fn gap_ok(elapsed: f64) -> bool {
     elapsed >= RECT_MIN_INTERVAL_MS - FRAME_JITTER_MS
 }
 
-/// 采样并发送（TS `send`，rAF 回调）：与上次发送的内容相同就不发（静止时零流量，拖拽时逐帧跟手）。
+/// 采样并发送（TS `send`，rAF 回调）：与上次发送的内容相同就不发（静止时零流量，拖拽时逐帧跟手）。落定结局回到
+/// [`on_report_settled`]：宿主拒绝就作废去重记录重发（W4）。
 fn send() {
     if crate::fatal::panicked() {
         return;
@@ -280,12 +287,13 @@ fn send() {
         h.last_sent_at = js_sys::Date::now();
         Some(key)
     });
-    let Some((ignore, rects)) = key else {
+    let Some(key) = key else {
         return;
     };
     let req = OverlayIgnoreRequest {
-        ignore,
-        rects: rects
+        ignore: key.0,
+        rects: key
+            .1
             .iter()
             .map(|r| OverlayRectVM {
                 x: r[0],
@@ -295,7 +303,38 @@ fn send() {
             })
             .collect(),
     };
-    super::host::report_ignore(&req);
+    super::host::report_ignore(&req, move |resend| on_report_settled(&key, resend));
+}
+
+/// 一次上报落定（`host::report_ignore` 的回调，W4）：宿主拒绝、且去重记录还是这次的内容，就作废记录——下一次采样
+/// 必然重发——并立刻补排一次采样（静止画面不会再有别的触发）。改前去重记录发送前就写好、失败不清（`host.rs` 还另记
+/// 一份），IPC 失败一次宿主就一直用旧矩形。无宿主时 `resend` 恒为 `false`：记录留着、同内容采样照旧挡住，不会每帧空转。
+fn on_report_settled(key: &RectKey, resend: bool) {
+    if crate::fatal::panicked() {
+        return;
+    }
+    if HIT.with_borrow_mut(|h| settle_record(h, key, resend)) {
+        schedule();
+    }
+}
+
+/// [`on_report_settled`] 的记账（原生单测），返回要不要立刻补排一次采样。
+///
+/// - 不用重发（成功；无宿主 / 编码 / 解码这类重发无益的失败）：连续补排计数清零，记录不动。
+/// - 宿主拒绝，但之后已发过别的内容：不动记录（那次自己回报成败）。
+/// - 宿主拒绝、记录还是这次的内容：作废记录；连续补排至多 [`MAX_RESENDS`] 次——宿主每次都拒（ACL / 命令未登记）时
+///   不每帧重试刷日志，之后只作废、等正常触发（变更 / 尺寸 / 穿透结论翻转）重发。
+fn settle_record(h: &mut HitState, key: &RectKey, resend: bool) -> bool {
+    if !resend {
+        h.resends = 0;
+        return false;
+    }
+    if h.last_sent.as_ref() != Some(key) {
+        return false;
+    }
+    h.last_sent = None;
+    h.resends = h.resends.saturating_add(1);
+    h.resends <= MAX_RESENDS
 }
 
 /// TS `collectOverlayRects`：按选择器逐个命中节点取视口矩形（零尺寸 / 已摘下的跳过）。节点表缓存着（r15-ovl-perf-s2：
@@ -824,13 +863,13 @@ mod tests {
     }
 
     /// 源码锁（NEW-r14-ovl-shell-01）：panic 后（trap 后 JS 回调仍会重入 wasm）采样入口第一句就早退——rAF 回调 `send`、
-    /// MutationObserver 回调 `on_mutations`、ResizeObserver 与 `resize` 共用的 `schedule`（最终发 IPC 的
-    /// `host::report_ignore` 由它自己的用例锁）。
+    /// MutationObserver 回调 `on_mutations`、ResizeObserver 与 `resize` 共用的 `schedule`、上报落定回调
+    /// `on_report_settled`（最终发 IPC 的 `host::report_ignore` 由它自己的用例锁）。
     #[test]
     fn sampling_entries_stop_after_panic() {
         let src = include_str!("hit.rs");
         let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
-        for name in ["send", "on_mutations", "schedule"] {
+        for name in ["send", "on_mutations", "schedule", "on_report_settled"] {
             let first = prod
                 .split(&format!("\nfn {name}("))
                 .nth(1)
@@ -843,8 +882,40 @@ mod tests {
             "on_mutations(&records)",
             "move |_: JsValue| schedule()",
             "\"resize\", |_| schedule()",
+            "move |resend| on_report_settled(&key, resend)",
         ] {
             assert!(prod.contains(wiring), "{wiring}");
         }
+    }
+
+    /// W4：上报被宿主拒绝后去重记录作废（下一次采样必然重发）并立刻补排；旧内容的失败落在新内容发出之后不动记录；
+    /// 一直拒绝时补排至多 `MAX_RESENDS` 次、之后仍作废记录；成功 / 无宿主不动记录（同内容照旧挡住）并清零计数。
+    #[test]
+    fn rejected_report_is_resent_on_next_sample() {
+        let a: RectKey = (false, vec![[1.0, 2.0, 3.0, 4.0]]);
+        let b: RectKey = (true, Vec::new());
+        let mut h = HitState {
+            last_sent: Some(a.clone()),
+            ..HitState::default()
+        };
+        assert!(!settle_record(&mut h, &a, false), "成功 / 无宿主：不补排");
+        assert_eq!(h.last_sent, Some(a.clone()), "记录留着，同内容照旧挡住");
+        assert!(settle_record(&mut h, &a, true), "宿主拒绝：立刻补排");
+        assert_eq!(h.last_sent, None, "记录作废，下一次采样必然重发");
+        h.last_sent = Some(b.clone());
+        assert!(!settle_record(&mut h, &a, true), "旧内容的失败");
+        assert_eq!(h.last_sent, Some(b), "不动新内容的记录");
+
+        let mut h = HitState::default();
+        for _ in 0..MAX_RESENDS {
+            h.last_sent = Some(a.clone());
+            assert!(settle_record(&mut h, &a, true));
+        }
+        h.last_sent = Some(a.clone());
+        assert!(!settle_record(&mut h, &a, true), "一直拒绝：不再每帧补排");
+        assert_eq!(h.last_sent, None, "仍作废：正常触发照样重发");
+        assert!(!settle_record(&mut h, &a, false));
+        h.last_sent = Some(a.clone());
+        assert!(settle_record(&mut h, &a, true), "成功一次后计数清零");
     }
 }
