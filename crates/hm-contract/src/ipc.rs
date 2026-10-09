@@ -2680,3 +2680,133 @@ mod w2_host_status_tests {
         assert_eq!(failed, IpcReply::failed("write"));
     }
 }
+
+/* ───────────────────────────── `twitch-auth`（外部审阅 U6：Device Code 授权） ───────────────────────────── */
+
+/// `twitch-auth` 的动作（通道入参 `payload.action`）。
+///
+/// 授权流程本身在宿主跑（申请设备码、按 `interval` 轮询、拿到令牌后写 `twitchOauth`、过期前用 refresh token 续期）；
+/// 渲染层只发起、查进度、请宿主打开授权页（宿主只开它自己从 Twitch 拿到的地址，不接受渲染层给的 URL）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum TwitchAuthAction {
+    /// 申请设备码并开始后台轮询（已有进行中的流程时作废旧的、重新开始）
+    Start,
+    /// 只读当前进度
+    #[default]
+    Status,
+    /// 用系统浏览器打开本次流程的授权页（`verification_uri`）
+    Open,
+    /// 放弃进行中的流程（已存的令牌不动）
+    Cancel,
+    /// 断开：放弃流程、删 refresh token、清空 `twitchOauth`
+    Disconnect,
+}
+
+/// `twitch-auth` 的进度。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum TwitchAuthPhase {
+    /// 没有进行中的流程
+    #[default]
+    Idle,
+    /// 已拿到设备码，等用户在 Twitch 页面输入 `userCode`
+    Waiting,
+    /// 授权成功，令牌已写入凭据管理器
+    Success,
+    /// 设备码过期（用户没在有效期内完成）
+    Expired,
+    /// 用户在 Twitch 页面拒绝了授权
+    Denied,
+    /// 其它失败（网络 / 未配置应用 ID / Twitch 回了认不出的错误），原因码在 `error`
+    Error,
+}
+
+ipc_contract! {
+    /// `twitch-auth` 的入参（通道入参名 `payload`）。
+    pub struct TwitchAuthRequest {
+        pub action: TwitchAuthAction,
+    }
+}
+
+ipc_contract! {
+    /// `twitch-auth` 的成功回包；越权 / 入参不对走信封 `{ ok: false, error }`（`forbidden` / `invalid`）。
+    ///
+    /// `phase` 必填：失败信封没有它，`IpcReply<Self>` 不会把信封误读成数据。
+    pub struct TwitchAuthReply {
+        /// 动作本身是否办成（`open` 没开成、`start` 没拿到设备码时为 `false`，原因码在 `error`）
+        pub ok: bool,
+        pub phase: TwitchAuthPhase,
+        /// 等待中：用户要在 Twitch 页面输入的代码
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub user_code: Option<String>,
+        /// 等待中：Twitch 授权页地址（只作展示；打开走 `open` 动作）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub verification_uri: Option<String>,
+        /// 等待中：设备码剩余有效秒数
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub expires_in: Option<i64>,
+        /// 原因码：`no-client-id`（本构建没配 Twitch 应用 ID）/ `network` / `http` / `bad-reply` / `not-waiting` /
+        /// `open` / `write` / `secret`；`phase = error` 时也带
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub error: Option<String>,
+        /// 凭据管理器里有可续期的 Twitch 令牌（经本流程取得，过期前宿主自动续）
+        pub auto_refresh: bool,
+    }
+}
+
+#[cfg(test)]
+mod twitch_auth_tests {
+    use serde_json::json;
+
+    use super::{IpcReply, TwitchAuthAction, TwitchAuthPhase, TwitchAuthReply, TwitchAuthRequest};
+
+    #[test]
+    fn twitch_auth_request_reads_lowercase_actions_only() {
+        for (raw, action) in [
+            ("start", TwitchAuthAction::Start),
+            ("status", TwitchAuthAction::Status),
+            ("open", TwitchAuthAction::Open),
+            ("cancel", TwitchAuthAction::Cancel),
+            ("disconnect", TwitchAuthAction::Disconnect),
+        ] {
+            let req: TwitchAuthRequest =
+                serde_json::from_value(json!({ "action": raw })).expect("读入参");
+            assert_eq!(req.action, action);
+        }
+        assert!(serde_json::from_value::<TwitchAuthRequest>(json!({ "action": "Start" })).is_err());
+        assert!(serde_json::from_value::<TwitchAuthRequest>(json!({})).is_err());
+    }
+
+    /// 回包：等待态带代码与地址；失败信封（没有 `phase`）读成 `Failed` 而不是数据。
+    #[test]
+    fn twitch_auth_reply_is_wire_transparent() {
+        let waiting: IpcReply<TwitchAuthReply> = IpcReply::Data(TwitchAuthReply {
+            ok: true,
+            phase: TwitchAuthPhase::Waiting,
+            user_code: Some("ABCD-EFGH".to_owned()),
+            verification_uri: Some("https://www.twitch.tv/activate".to_owned()),
+            expires_in: Some(1800),
+            error: None,
+            auto_refresh: false,
+        });
+        let v = serde_json::to_value(&waiting).expect("序列化");
+        assert_eq!(
+            v,
+            json!({
+                "ok": true, "phase": "waiting", "userCode": "ABCD-EFGH",
+                "verificationUri": "https://www.twitch.tv/activate", "expiresIn": 1800,
+                "autoRefresh": false
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<IpcReply<TwitchAuthReply>>(v).expect("读回"),
+            waiting
+        );
+        let failed: IpcReply<TwitchAuthReply> =
+            serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
+        assert_eq!(failed, IpcReply::failed("forbidden"));
+    }
+}
