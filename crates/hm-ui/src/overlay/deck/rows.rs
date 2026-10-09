@@ -17,7 +17,9 @@ use hm_contract::overlay::spare_fold_key;
 use hm_contract::types::{CardVM, CreatedCardVM, SideboardGroupVM};
 use leptos::prelude::*;
 
-use super::super::ctx::{overlay_card_row, overlay_row_style, FoldHead, RowExtra};
+use super::super::ctx::{
+    overlay_card_row, overlay_card_row_at, overlay_row_style, FoldHead, RowExtra,
+};
 use super::{follow, follow_slice, DeckEnv, GainedShape};
 use crate::components::card_row::CardRowData;
 use crate::i18n::Tr;
@@ -80,13 +82,16 @@ fn meta_line(tr: Tr, lang: &str, notes: Option<&MetaNotesVM>, meta: &CardMetaVM)
     line
 }
 
-/// pct 格的悬停（TS `deckRowPct` 的 lines）：下一抽、2 / 3 抽内累计各一行，胜率行接在最后；全空时不挂。
+/// `.pct` 格（TS `deckRowPct`）：`(文本, 悬停)`。文本是下一抽概率（抽光 / 牌库空的行给空串、不写 0.0%）；悬停是下一抽、
+/// 2 / 3 抽内累计各一行，胜率行（`meta`，[`main_row`] 已算好）接在最后，全空时空串（不挂，同 `CardRow` 的 `non_empty`）。
 ///
-/// TS 每次整建 / 原位 patch 都当场算 `pctTitle` 写进 DOM（不是悬停时才算），这里同样随行 Memo 算好；只是行 Memo 的输入收窄成
-/// 本行的 `CardVM` + [`RowFlags`]，别处变了不重算（r15-ovl-perf-rows）。
-fn pct_tip(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> Option<String> {
+/// TS 每次整建 / 原位 patch 都当场算 `pctTitle` 写进 DOM（不是悬停时才算），这里同样随本行的概率 Memo 算好；抽一张牌整列
+/// `draw_odds` 都变，只重算这一格（s3-rows：不再重拼胜率行、不再重建整行 `CardRow`）。
+pub(super) fn pct_cell(tr: Tr, c: &CardVM, meta: Option<&str>) -> (String, String) {
+    let mut text = String::new();
     let mut lines = Vec::new();
     if let Some(odds) = &c.draw_odds {
+        text.clone_from(&odds.pct);
         lines.push(format!("{} {}", tr.get("overlay.drawNext"), odds.pct));
         for w in &odds.within {
             let n = w.draws.to_string();
@@ -97,10 +102,49 @@ fn pct_tip(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> Option<String> {
             ));
         }
     }
-    if let Some(meta) = &c.meta {
-        lines.push(meta_line(tr, lang, flags.notes.as_ref(), meta));
+    lines.extend(meta.map(str::to_owned));
+    (text, lines.join("\n"))
+}
+
+/// 本行除概率以外都相等（`draw_odds` 不比）：逐字段解构，契约加字段时编不过，逼着决定新字段算不算行体。
+fn same_but_odds(a: &CardVM, b: &CardVM) -> bool {
+    let CardVM {
+        card_id,
+        dbf_id,
+        name,
+        cost,
+        rarity,
+        initial,
+        remaining,
+        premium,
+        draw_odds: _,
+        meta,
+        linked,
+        hidden,
+        depleted,
+    } = a;
+    *card_id == b.card_id
+        && *dbf_id == b.dbf_id
+        && *name == b.name
+        && *cost == b.cost
+        && *rarity == b.rarity
+        && *initial == b.initial
+        && *remaining == b.remaining
+        && *premium == b.premium
+        && *meta == b.meta
+        && *linked == b.linked
+        && *hidden == b.hidden
+        && *depleted == b.depleted
+}
+
+/// 行体 Memo 的一步（s3-rows）：只有概率变了时留原值、不通知（留下的那份 `draw_odds` 是旧的，行体不读它）；其余照
+/// `memo_step` 口径——在借用上比较，变了才克隆。
+fn body_step(prev: Option<Option<CardVM>>, c: Option<&CardVM>) -> (Option<CardVM>, bool) {
+    match (prev, c) {
+        (Some(Some(p)), Some(c)) if same_but_odds(&p, c) => (Some(p), false),
+        (Some(None), None) => (None, false),
+        (_, c) => (c.cloned(), true),
     }
-    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// 主列表各行共用的面板级输入：宿主 `DeckVM` 上行数据要读的三处（污染标记、概率列开关、胜率来源注记表）。主列表建一份，
@@ -125,32 +169,32 @@ impl RowFlags {
     }
 }
 
-/// 主列表一行的渲染数据：行数据 + `.linked` 时根节点的悬停（TS `setTip(rowEl, t('overlay.linked'))`）。
+/// 主列表一行的渲染数据：行数据 + `.linked` 时根节点的悬停（TS `setTip(rowEl, t('overlay.linked'))`）+ 概率格悬停末行的
+/// 胜率行。概率列开着时 `data.pct` 恒为空槽 `Some("")`、`pct_title` 恒缺省：这一格的文本与悬停由 [`MainRow`] 经节点引用原位写
+/// （[`pct_cell`]），`CardRow` 只建空槽、原位重建时也只见到这两个常量（不会拿旧值盖掉写进去的概率）。
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) struct MainRowModel {
     pub data: CardRowData,
     pub linked_tip: Option<String>,
+    pub meta: Option<String>,
 }
 
-/// 主列表一行（TS `buildDeckBody` 的循环体 + `deckRowPct`）。概率列有无看宿主 `DeckVM.oddsColumn`：开着时每行都造
-/// `.pct`（抽光 / 牌库空的行给空串、不写 0.0%），关着时整列不造。
+/// 主列表一行（TS `buildDeckBody` 的循环体 + `deckRowPct` 的胜率行）。概率列有无看宿主 `DeckVM.oddsColumn`：开着时每行都造
+/// `.pct` 空槽，关着时整列不造（胜率行也不算——它只进概率格的悬停）。
 pub(super) fn main_row(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> MainRowModel {
     let tainted = flags.tainted;
     let linked_tip = (c.linked == Some(true)).then(|| tr.get("overlay.linked"));
-    let pct = flags.odds.then(|| {
-        c.draw_odds
-            .as_ref()
-            .map(|o| o.pct.clone())
-            .unwrap_or_default()
-    });
-    let pct_title = pct.as_ref().and_then(|_| pct_tip(tr, lang, flags, c));
+    let meta = c
+        .meta
+        .as_ref()
+        .filter(|_| flags.odds)
+        .map(|m| meta_line(tr, lang, flags.notes.as_ref(), m));
     MainRowModel {
         data: CardRowData {
             cost: cost_i32(c.cost),
             name: c.name.clone(),
             right: count_label(c.remaining, tainted),
-            pct,
-            pct_title,
+            pct: flags.odds.then(String::new),
             card_id: card_id(&c.card_id),
             rarity: c.rarity.clone(),
             depleted: c.depleted == Some(true),
@@ -160,6 +204,7 @@ pub(super) fn main_row(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> Main
             ..CardRowData::default()
         },
         linked_tip,
+        meta,
     }
 }
 
@@ -208,13 +253,15 @@ fn with_extra(base: &str, extra: &'static str) -> Cow<'static, str> {
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-fn main_row_view(m: MainRowModel) -> impl IntoView {
-    let MainRowModel { data, linked_tip } = m;
+fn main_row_view(m: MainRowModel, pct_ref: NodeRef<leptos::html::Div>) -> impl IntoView {
+    let MainRowModel {
+        data, linked_tip, ..
+    } = m;
     let mut style = overlay_row_style();
     if linked_tip.is_some() {
         style.extra_class = with_extra(&style.extra_class, "linked");
     }
-    overlay_card_row(
+    overlay_card_row_at(
         data,
         style,
         RowExtra {
@@ -223,7 +270,28 @@ fn main_row_view(m: MainRowModel) -> impl IntoView {
             tip: linked_tip,
             ..RowExtra::default()
         },
+        Some(pct_ref),
     )
+}
+
+/// 概率格的原位写（s3-rows）：文本改 `.pct` 里 tachys 建的那个文本节点（不换节点），悬停改 `data-tip` + `title`（空串两者都摘，
+/// 同 `CardRow` 的 `non_empty` 口径）。`last` 是这个节点上已有的值（新节点是 `CardRow` 建的空槽 = 两段空串），相同的部分不写
+/// （同 tachys 按值比较）。
+fn paint_pct(el: &web_sys::Element, last: &(String, String), now: &(String, String)) {
+    if last.0 != now.0 {
+        if let Some(text) = el.first_child() {
+            text.set_node_value(Some(&now.0));
+        }
+    }
+    if last.1 != now.1 {
+        for key in ["data-tip", "title"] {
+            let _ = if now.1.is_empty() {
+                el.remove_attribute(key)
+            } else {
+                el.set_attribute(key, &now.1)
+            };
+        }
+    }
 }
 
 /// 主列表（DECK_ORDER.main = 0）：结构 Memo 是可见行在 `deck.cards` 里的下标，以它为键的 `<For>`——隐藏档里一张牌抽光
@@ -246,22 +314,50 @@ pub(super) fn MainRows(env: DeckEnv, keys: Memo<Vec<usize>>) -> impl IntoView {
     }
 }
 
-/// 主列表一行：窄 Memo（本行的 `CardVM`，在借用上比较，别的行 / 别的区块变了不通知）→ 行级 Memo（只在本行的卡、
-/// 面板级输入或语言变了时重拼，内容不变不通知）→ 原位重建（tachys 按值比较，只改变了的文本 / 属性）。
+/// 主列表一行：窄 Memo（本行的 `CardVM`，在借用上比较，别的行 / 别的区块变了不通知）→ 行体 Memo（除概率外相等就不通知）→
+/// 行级 Memo（只在行体、面板级输入或语言变了时重拼，内容不变不通知）→ 原位重建（tachys 按值比较，只改变了的文本 / 属性）。
+///
+/// 概率格单列（s3-rows）：抽一张牌整列 `draw_odds` 都变，改前每行都重拼行数据（含胜率行的 `ui_text::render`）并整行重建
+/// `CardRow`；改后行体相等、行级 Memo 不重算，只有本行的概率 Memo（`pct_cell`）变，由 Effect 经节点引用改那一格的文本与
+/// 悬停。Effect 随行组件建一次（不随 `CardRow` 重建换新），记着写进哪个节点、写了什么：节点换了（概率列关了又开）按空槽重写，
+/// 没换只写变了的部分。行重建时 `CardRow` 只见到空槽常量，不会写这一格。
 #[component]
 fn MainRow(env: DeckEnv, flags: Memo<RowFlags>, src: usize) -> impl IntoView {
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
     let card = follow_slice(env, move |d| d.cards.get(src));
+    let body = Memo::new_owning(move |prev| card.with(|c| body_step(prev, c.as_ref())));
     let row = follow(live, move || {
         ctx.frame.lang.with(|lang| {
-            card.with(|c| flags.with(|f| c.as_ref().map(|c| main_row(tr, lang, f, c))))
+            body.with(|c| flags.with(|f| c.as_ref().map(|c| main_row(tr, lang, f, c))))
         })
     });
+    let pct = follow(live, move || {
+        row.with(|r| {
+            card.with(|c| match (r, c) {
+                (Some(r), Some(c)) if r.data.pct.is_some() => pct_cell(tr, c, r.meta.as_deref()),
+                _ => Default::default(),
+            })
+        })
+    });
+    let pct_ref = NodeRef::<leptos::html::Div>::new();
+    Effect::new(
+        move |prev: Option<Option<(web_sys::Element, (String, String))>>| {
+            let el: web_sys::Element = pct_ref.get()?.into();
+            let now = pct.get();
+            let last = prev
+                .flatten()
+                .filter(|(at, _)| *at == el)
+                .map(|(_, v)| v)
+                .unwrap_or_default();
+            paint_pct(&el, &last, &now);
+            Some((el, now))
+        },
+    );
     move || {
         // 订阅字典：CardRow 体内的品质名 / 卡名 tooltip 随换语言原位换新（组件体不跟踪信号）
         let _dict = tr.tracked();
-        row.get().map(main_row_view)
+        row.get().map(|m| main_row_view(m, pct_ref))
     }
 }
 
@@ -485,6 +581,20 @@ mod tests {
         }
     }
 
+    /// 一行的概率格（行组件的口径：列开着才算，胜率行取行数据里算好的那份）。
+    fn cell(tr: Tr, flags: &RowFlags, c: &CardVM) -> Option<(String, String)> {
+        let row = main_row(tr, "zh-CN", flags, c);
+        assert_eq!(row.data.pct_title, None, "概率格悬停不进行数据");
+        assert!(
+            row.data.pct.as_ref().is_none_or(String::is_empty),
+            "概率格只给空槽"
+        );
+        row.data
+            .pct
+            .is_some()
+            .then(|| pct_cell(tr, c, row.meta.as_deref()))
+    }
+
     /// overlayDeckDom ①③④：灰显档抽光行 `.depleted`、`×n`、下一抽概率与 2 / 3 抽内累计在 pct 悬停里。
     #[test]
     fn main_rows_carry_count_odds_and_dimming() {
@@ -498,10 +608,13 @@ mod tests {
         a.draw_odds = Some(odds("66.7%", &[(2, "100.0%"), (3, "100.0%")]));
         let row = main_row(tr, "zh-CN", &RowFlags::of(&deck), &a);
         assert_eq!(row.data.right, "×2");
-        assert_eq!(row.data.pct.as_deref(), Some("66.7%"));
+        assert_eq!(row.data.pct.as_deref(), Some(""));
         assert_eq!(
-            row.data.pct_title.as_deref(),
-            Some("下一抽 66.7%\n2 抽内 100.0%\n3 抽内 100.0%")
+            cell(tr, &RowFlags::of(&deck), &a),
+            Some((
+                "66.7%".to_owned(),
+                "下一抽 66.7%\n2 抽内 100.0%\n3 抽内 100.0%".to_owned()
+            ))
         );
         assert!(!row.data.depleted);
         assert_eq!(row.data.card_id.as_deref(), Some("A"));
@@ -512,8 +625,7 @@ mod tests {
         b.depleted = Some(true);
         let row = main_row(tr, "zh-CN", &RowFlags::of(&deck), &b);
         assert_eq!(row.data.right, "×0");
-        assert_eq!(row.data.pct.as_deref(), Some(""));
-        assert_eq!(row.data.pct_title, None);
+        assert_eq!(cell(tr, &RowFlags::of(&deck), &b), Some(Default::default()));
         assert!(row.data.depleted);
 
         // ⑤ 概率列关掉：整列不造
@@ -522,6 +634,7 @@ mod tests {
             main_row(tr, "zh-CN", &RowFlags::of(&off), &a).data.pct,
             None
         );
+        assert_eq!(cell(tr, &RowFlags::of(&off), &a), None);
     }
 
     /// overlayDeckDom ⑧（B2-16）：污染后张数写上界、抽光写空串、不压暗（宿主不标 depleted）、无概率列。
@@ -537,6 +650,7 @@ mod tests {
         let row = main_row(zh(), "zh-CN", &RowFlags::of(&deck), &card("C", "炎爆术", 1));
         assert_eq!(row.data.right, "≤1");
         assert_eq!(row.data.pct, None);
+        assert_eq!(row.meta, None);
     }
 
     /// overlayDeckArenaWrDom：胜率行接在概率之后；来源注记换行接、样本数 ` · ` 接在最后；竞技场样本不足行不挂注记。
@@ -558,10 +672,10 @@ mod tests {
             note: Some(MetaNoteKind::Sample),
             sample_n: Some(40),
         });
-        let row = main_row(tr, "zh-CN", &RowFlags::of(&deck), &c);
+        let flags = RowFlags::of(&deck);
         assert_eq!(
-            row.data.pct_title.as_deref(),
-            Some("下一抽 10.0%\n胜率 58%\n（示例数据） · 样本 40")
+            cell(tr, &flags, &c).map(|c| c.1),
+            Some("下一抽 10.0%\n胜率 58%\n（示例数据） · 样本 40".to_owned())
         );
         // 竞技场表外：只有「胜率 —（竞技场样本不足）」，注记缺省时不出第二行
         c.meta = Some(CardMetaVM {
@@ -570,11 +684,9 @@ mod tests {
             sample_n: None,
         });
         c.draw_odds = None;
-        let row = main_row(tr, "zh-CN", &RowFlags::of(&deck), &c);
-        assert_eq!(row.data.pct.as_deref(), Some(""));
         assert_eq!(
-            row.data.pct_title.as_deref(),
-            Some("胜率 —（竞技场样本不足）")
+            cell(tr, &flags, &c),
+            Some((String::new(), "胜率 —（竞技场样本不足）".to_owned()))
         );
         // 注记种类在本帧注记表里缺：不出注记行（TS metaSampleSuffix 取不到来源时回空串）
         c.meta = Some(CardMetaVM {
@@ -583,11 +695,8 @@ mod tests {
             sample_n: None,
         });
         assert_eq!(
-            main_row(tr, "zh-CN", &RowFlags::of(&deck), &c)
-                .data
-                .pct_title
-                .as_deref(),
-            Some("胜率 50%")
+            cell(tr, &flags, &c).map(|c| c.1),
+            Some("胜率 50%".to_owned())
         );
     }
 
@@ -712,6 +821,77 @@ mod tests {
                 main_row(tr, "zh-CN", &RowFlags::of(&base), &c)
             );
         }
+    }
+
+    /// s3-rows：只有概率变了时行体留原值、不通知（行级 Memo 不重拼、`CardRow` 不重建）；其余任一字段变了照常通知。
+    #[test]
+    fn body_step_ignores_only_the_odds() {
+        let mut base = card("A", "奥术飞弹", 2);
+        base.draw_odds = Some(odds("10.0%", &[]));
+        let mut odds_only = base.clone();
+        odds_only.draw_odds = Some(odds("12.5%", &[(2, "23.4%")]));
+        assert_eq!(
+            body_step(Some(Some(base.clone())), Some(&odds_only)),
+            (Some(base.clone()), false)
+        );
+        let flips: [fn(&mut CardVM); 12] = [
+            |c| c.card_id.push('x'),
+            |c| c.dbf_id = Some(1),
+            |c| c.name.push('x'),
+            |c| c.cost += 1,
+            |c| c.rarity = Some("EPIC".to_owned()),
+            |c| c.initial += 1,
+            |c| c.remaining -= 1,
+            |c| c.premium = Some(1),
+            |c| {
+                c.meta = Some(CardMetaVM {
+                    line: UiText::raw("胜率 50%"),
+                    note: None,
+                    sample_n: None,
+                });
+            },
+            |c| c.linked = Some(true),
+            |c| c.hidden = Some(true),
+            |c| c.depleted = Some(true),
+        ];
+        for flip in flips {
+            let mut next = odds_only.clone();
+            flip(&mut next);
+            assert_eq!(
+                body_step(Some(Some(base.clone())), Some(&next)),
+                (Some(next.clone()), true)
+            );
+        }
+        assert_eq!(body_step(Some(None), None), (None, false));
+        assert_eq!(body_step(Some(Some(base.clone())), None), (None, true));
+        assert_eq!(body_step(None, Some(&base)), (Some(base), true));
+    }
+
+    /// s3-rows 源码锁：主列表行的行级 Memo 读行体（概率变了不重拼），概率格是本行单独的 Memo，由行组件里建一次的 Effect
+    /// 经 `pct_ref` 原位写；`CardRow` 经 `overlay_card_row_at` 拿到这个节点引用。
+    #[test]
+    fn main_row_paints_odds_in_place() {
+        let src = include_str!("rows.rs");
+        let part = |f: &str| {
+            src.split(f)
+                .nth(1)
+                .and_then(|b| b.split("\n}\n").next())
+                .unwrap_or_default()
+        };
+        let row = part("fn MainRow(");
+        for needle in [
+            "body_step(prev, c.as_ref())",
+            "body.with(|c| flags.with(",
+            "pct_cell(tr, c, r.meta.as_deref())",
+            "Effect::new(",
+            "paint_pct(&el, &last, &now)",
+            "main_row_view(m, pct_ref)",
+        ] {
+            assert!(row.contains(needle), "{needle}");
+        }
+        assert!(part("fn main_row_view(").contains("Some(pct_ref)"));
+        let card_row = include_str!("../../components/card_row.rs");
+        assert!(card_row.contains("node_ref=at>{text}</div>"));
     }
 
     /// overlayDeckDom (1)(3)：衍生行 `×count`；备牌行 `×剩余`、抽光灰显；分组标题「主人 · 备牌」+ 组内剩余合计。

@@ -346,6 +346,11 @@ pub fn CardRow(
     /// 行根 class 与品质卡名 tooltip 口径；缺省为主窗卡组页 / 竞技场的 `deck-row hm-cardrow`
     #[prop(optional)]
     style: CardRowStyle,
+    /// `.pct` 槽的节点引用（悬浮层卡组主列表，s3-rows）：概率格的文本与悬停由调用方经它原位写，行数据只给空槽（`pct:
+    /// Some("")`、`pct_title` 缺省）——整列概率变时不必重建整行，行重建时这里也只见到空槽常量、不会盖掉写进去的值。
+    /// 主窗与悬浮层其余行缺省（槽内容照旧按行数据原位重建）。
+    #[prop(optional_no_strip)]
+    pct_ref: Option<NodeRef<leptos::html::Div>>,
 ) -> impl IntoView {
     let tr = super::use_tr();
     let CardRowStyle {
@@ -407,7 +412,8 @@ pub fn CardRow(
     let pct_view = d.pct.map(|text| {
         let cls = pct_class(&d.pct_class, d.pct_unreliable);
         let tip = non_empty(d.pct_title.as_deref()).map(str::to_owned);
-        view! { <div class=cls data-tip=tip.clone() title=tip>{text}</div> }
+        let at = pct_ref.unwrap_or_default();
+        view! { <div class=cls data-tip=tip.clone() title=tip node_ref=at>{text}</div> }
     });
 
     view! {
