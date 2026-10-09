@@ -628,31 +628,6 @@ fn update_banner(
     }
 }
 
-/* ───────────────────────── 页面 ───────────────────────── */
-
-/// 批 1 还没迁的页：沿用 TS 页容器（`section#tab-<key>.tab` + 页头），正文写明在哪一批迁移。
-fn placeholder_page(tab: Tab, tr: Tr) -> impl IntoView {
-    let batch = tab.pending_batch().unwrap_or_default();
-    let title_key = tab.title_key();
-    view! {
-        <section id=tab.section_id() class="tab">
-            <div class="page-head">
-                <h1 data-i18n=title_key>{tr.t(title_key)}</h1>
-                <div class="page-tools"></div>
-            </div>
-            <div class="empty-state col-12" data-hm-pending=batch.to_string()>
-                <svg class="ic" aria-hidden="true">
-                    <use href=tab.icon()></use>
-                </svg>
-                <div class="title">{format!("该页在批 {batch} 迁移")}</div>
-                <div class="desc">
-                    "WASM 重写进行中：批 1 只迁卡组页与竞技场页（ir2/raw/C.md §5.1），其余页暂用 TS 构建。"
-                </div>
-            </div>
-        </section>
-    }
-}
-
 /* ───────────────────────── 根组件 ───────────────────────── */
 
 /// 主窗根组件（`?page=main` / Tauri 窗口 label `main`）。`has_host` = 有 `window.__TAURI__`；
@@ -748,10 +723,10 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
         Tab::Status => view! { <crate::pages::status_page::StatusPage/> }.into_any(),
         Tab::Deck => view! { <DeckPage/> }.into_any(),
         Tab::Arena => view! { <ArenaPage/> }.into_any(),
-        Tab::DeckLib => view! { <DeckLibPage/> }.into_any(),
+        // `page()` 已把组卡器映射成卡组库，这里写全只为不留 `_ =>` 兜底（新增页签忘了接页面会编不过）
+        Tab::DeckLib | Tab::Builder => view! { <DeckLibPage/> }.into_any(),
         Tab::Matches => view! { <MatchesPage/> }.into_any(),
         Tab::Settings => view! { <crate::pages::settings::SettingsPage/> }.into_any(),
-        other => placeholder_page(other, tr).into_any(),
     };
 
     view! {

@@ -145,27 +145,6 @@ impl Tab {
             Tab::DeckLib | Tab::Builder => "nav.decklib",
         }
     }
-
-    /// 页头 h1 的文案键（`index.html` 各页 `.page-head h1[data-i18n]`）。
-    fn title_key(self) -> &'static str {
-        match self.page() {
-            Tab::Status => "status.title",
-            Tab::Deck => "deck.title",
-            Tab::Matches => "matches.title",
-            Tab::Arena => "arena.title",
-            Tab::Settings => "settings.title",
-            Tab::DeckLib | Tab::Builder => "nav.decklib",
-        }
-    }
-
-    /// 还没迁到 WASM 的页在哪一批迁（占位页上写明）；批 1 已迁的返回 `None`。
-    fn pending_batch(self) -> Option<u8> {
-        match self.page() {
-            Tab::Deck | Tab::Arena => None,
-            Tab::Settings => Some(3),
-            Tab::Status | Tab::Matches | Tab::DeckLib | Tab::Builder => Some(2),
-        }
-    }
 }
 
 /// 普通模式保留的侧栏页（TS `NORMAL_NAV_TABS`，白名单：新增页默认只给专家）。
@@ -256,15 +235,6 @@ mod tests {
         assert_eq!(Tab::Builder.section_id(), "tab-decklib");
         assert_eq!(Tab::Builder.anchor(), Some("builder-section"));
         assert_eq!(Tab::DeckLib.anchor(), None);
-    }
-
-    #[test]
-    fn only_deck_and_arena_are_migrated_in_batch_1() {
-        assert_eq!(Tab::Deck.pending_batch(), None);
-        assert_eq!(Tab::Arena.pending_batch(), None);
-        assert_eq!(Tab::Status.pending_batch(), Some(2));
-        assert_eq!(Tab::Builder.pending_batch(), Some(2));
-        assert_eq!(Tab::Settings.pending_batch(), Some(3));
     }
 
     #[test]
