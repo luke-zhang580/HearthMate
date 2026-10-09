@@ -802,7 +802,7 @@ function rebuildDeckLibList(list: HTMLElement, empty: HTMLElement | null): void 
     onAsync(btnDel, 'click', async () => {
       const ok = await confirmModal({
         title: t('decklib.delete'),
-        body: t('decklib.deleteConfirm'),
+        body: fmt('decklib.deleteConfirm', { name: d.name }),
         danger: true,
       });
       if (!ok) return;
@@ -819,7 +819,7 @@ function rebuildDeckLibList(list: HTMLElement, empty: HTMLElement | null): void 
         toast('err', t('decklib.err.delete'));
         return;
       }
-      toast('ok', t('toast.cleared'));
+      toast('ok', t('decklib.deleted'));
       if (editingDeckId === d.id) editingDeckId = null;
       // 收起态也可能留有该卡组的草稿，一并清理
       if (deckEditDraft?.id === d.id) deckEditDraft = null;
