@@ -1066,11 +1066,21 @@ fn schema_round_trips_and_keeps_the_wire_shape() {
         wire["groups"][0],
         json!({ "group": "appearance", "labelKey": "settings.group.appearance", "icon": "i-palette" })
     );
+    // 按 id 找（新增依赖规则会挪动下标，r15 U3 加了 dep-tray-resident）
     assert_eq!(
-        wire["depRules"][8],
-        json!({ "id": "dep-proxy-manual", "key": "proxyMode", "equals": "manual" })
+        wire["depRules"]
+            .as_array()
+            .and_then(|rules| rules.iter().find(|r| r["id"] == "dep-proxy-manual"))
+            .cloned(),
+        Some(json!({ "id": "dep-proxy-manual", "key": "proxyMode", "equals": "manual" }))
     );
-    assert_eq!(wire["normalOrder"][15], json!("set-ui-mode"));
+    // 按值找（新增设置行会挪动下标，r15 U3 加了 set-tray-resident）
+    assert!(
+        wire["normalOrder"]
+            .as_array()
+            .is_some_and(|order| order.iter().any(|id| id == "set-ui-mode")),
+        "普通模式顺序表里要有 set-ui-mode"
+    );
     let back: SettingsUiSchema = serde_json::from_value(wire).expect("读回");
     assert_eq!(back, schema);
 }

@@ -977,8 +977,9 @@ mod tests {
         OnboardToggleVM {
             key: key.to_owned(),
             id: format!("onboard-{key}"),
-            label_key: format!("onboard.privacy.{key}"),
-            hint_key: format!("onboard.privacy.{key}Hint"),
+            // 用例只按设置键找值，文案键给字面量（拼前缀会被 i18n 审计当成未登记的动态键族）
+            label_key: "onboard.privacy.memory".to_owned(),
+            hint_key: "onboard.privacy.memoryHint".to_owned(),
             on,
         }
     }

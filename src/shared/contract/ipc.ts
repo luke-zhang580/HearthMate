@@ -882,3 +882,36 @@ applyErrors?: Array<string>,
  * 快照里的 `skinAdvancedJson` 没过宿主皮肤闸、被摘掉的原因（该键没写，同 `IpcApplied.skinIssues`）；缺省 = 没摘
  */
 skinIssues?: Array<SkinIssueVM>, };
+
+export type TwitchAuthAction = "start" | "status" | "open" | "cancel" | "disconnect";
+
+export type TwitchAuthPhase = "idle" | "waiting" | "success" | "expired" | "denied" | "error";
+
+export type TwitchAuthRequest = { action: TwitchAuthAction, };
+
+export type TwitchAuthReply = { 
+/**
+ * 动作本身是否办成（`open` 没开成、`start` 没拿到设备码时为 `false`，原因码在 `error`）
+ */
+ok: boolean, phase: TwitchAuthPhase, 
+/**
+ * 等待中：用户要在 Twitch 页面输入的代码
+ */
+userCode?: string, 
+/**
+ * 等待中：Twitch 授权页地址（只作展示；打开走 `open` 动作）
+ */
+verificationUri?: string, 
+/**
+ * 等待中：设备码剩余有效秒数
+ */
+expiresIn?: number, 
+/**
+ * 原因码：`no-client-id`（本构建没配 Twitch 应用 ID）/ `network` / `http` / `bad-reply` / `not-waiting` /
+ * `open` / `write` / `secret`；`phase = error` 时也带
+ */
+error?: string, 
+/**
+ * 凭据管理器里有可续期的 Twitch 令牌（经本流程取得，过期前宿主自动续）
+ */
+autoRefresh: boolean, };
