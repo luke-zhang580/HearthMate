@@ -73,11 +73,16 @@
 //!   原文截断 200 字符后经 [`twitch::TwitchStatus::auth_error`] 透到状态页
 //!   （`AppState.hs.twitchAuthError`，i18n `status.twitchAuthFailed`）。继续重连只会再次
 //!   失败并可能触发 Twitch 侧限流。
-//! - **唯一的复活路径是用户改设置**：`start()` 收到与当前不同的 `channel`/`oauth`/`nick`
-//!   即清空 `auth_failed` 与 `auth_error` 并重新连接（TS `sync()` 同语义）。
-//! - 本应用**不做令牌刷新**：TS 版没有 refresh token，也没有 client secret；
-//!   `twitch-irc` crate 的 `refreshing-token-*` 特性要求应用注册 client id/secret，
-//!   属于产品决策而非移植，不在本包范围。
+//! - **复活路径是设置里的令牌变了**：`start()` 收到与当前不同的 `channel`/`oauth`/`nick`
+//!   即清空 `auth_failed` 与 `auth_error` 并重新连接（TS `sync()` 同语义）。令牌可以是用户手工粘贴的，
+//!   也可以是下面的 Device Code 授权 / 续期写进来的——两者都经设置写入，走同一条路径。
+//! - **令牌获取与续期**（r15 外部审阅 U6，[`twitch_auth`]）：设置页「连接 Twitch」走 OAuth Device Code
+//!   授权（公开客户端，只要构建时注入的 `HM_TWITCH_CLIENT_ID`，**不要** client secret），拿到的令牌经
+//!   宿主写设置（`crate::ipc::core::write_host_settings`）落 `twitchOauth`，refresh token 与到期时刻进
+//!   集成密钥库（[`secrets::KEY_TWITCH_REFRESH`]）；续期线程到期前 15 分钟用 refresh token 换新令牌。
+//!   用户手工换过令牌（指纹对不上）或授权被撤销时丢弃续期记录，回到上一条的「停重连、等用户改设置」。
+//!   没配应用 ID 的构建不发任何请求，只剩手工粘贴。仍不用 `twitch-irc` 的 `refreshing-token-*` 特性
+//!   （它要 client secret）。
 //! - 令牌只在内存与密钥库（[`secrets`]）里是明文，出站只出现在 `PASS` 行；日志与
 //!   状态广播一律不带令牌（`AppSettings.twitchOauth` 的脱敏由设置页 `redactedSettings` 负责）。
 //!
@@ -110,6 +115,7 @@ pub mod obs;
 pub mod secrets;
 pub mod streamer;
 pub mod twitch;
+pub mod twitch_auth;
 
 /// 今日战绩（`archive/electron-ts:src/main/matchRecord.ts:todayRecordFrom` 的返回形状 `{ w, l }`，
 /// IR-H2-04 起另带战棋名次）。

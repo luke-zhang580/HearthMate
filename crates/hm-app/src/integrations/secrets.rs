@@ -5,7 +5,7 @@
 //! | 键 | TS 出处 | 内容 |
 //! | --- | --- | --- |
 //! | [`KEY_TWITCH_OAUTH`] | `settings.json` 的 `twitchOauth`（`safeStorage:v1:` 前缀） | Twitch 聊天令牌 |
-//! | [`KEY_TWITCH_REFRESH`] | —（Rust 版新增，外部审阅 U6） | Device Code 授权拿到的 refresh token 与到期时刻（JSON；读写方 `integrations::twitch_auth` 待建，U6） |
+//! | [`KEY_TWITCH_REFRESH`] | —（Rust 版新增，外部审阅 U6） | Device Code 授权拿到的 refresh token 与到期时刻（JSON；读写方 [`super::twitch_auth`]，U6） |
 //! | [`KEY_OBS_PASSWORD`] | `settings.json` 的 `obsPassword`（同上） | obs-websocket 密码 |
 //! | [`KEY_HTTP_OVERLAY_TOKEN`] | 独立文件 `http-overlay.token` | 覆盖页访问 token |
 //!
