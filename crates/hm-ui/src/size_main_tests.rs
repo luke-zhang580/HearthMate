@@ -328,3 +328,126 @@ fn high_win_rows_use_the_shared_rank_sort() {
     assert!(body.contains("crate::pages::sort_pairs_by_key(&mut high);"));
     assert!(!body.contains("sort_by_key"));
 }
+
+/* ───────────────────────── 4. 原型库刷新回包改在树上解 ───────────────────────── */
+
+/// `bridge::archetype_refresh_from_tree` 与改前的路径（`bridge::cmd` → `decode_reply` →
+/// `ArchetypeRefreshReply::deserialize(ObjDe(..))`，即 derive 的 untagged：`Content` 缓冲 + 逐变体试）同成败、同变体、
+/// 报错文本逐字相同。
+fn same_refresh(tree: &Value) {
+    use hm_contract::ipc::ArchetypeRefreshReply;
+
+    let ours = crate::bridge::archetype_refresh_from_tree(tree).map_err(str::to_owned);
+    let theirs = ArchetypeRefreshReply::deserialize(ObjDe(tree)).map_err(|e| e.to_string());
+    assert_eq!(ours, theirs, "{tree}");
+}
+
+/// 通用形状 + 四个变体的真实形状（报告取 `archetype_matrix` 单测的 TS 样例）原样、逐键删掉、逐键换错类型；报告再
+/// 改几处嵌套值（切片 / 差异报告 / 新增 / 未收录里的字段）。不喂数组（结构体按位置读是已知口径差，见 `check_reply`）。
+#[test]
+fn archetype_refresh_replies_decode_on_the_tree_like_the_derive() {
+    for input in [
+        r#"{"ok":false,"error":"cloudDisabled"}"#,
+        r#"{"ok":false,"error":"noDraft","reason":{"key":"err.kind.other"}}"#,
+        r#"{"ok":true,"error":null}"#,
+        r#"{"ok":false}"#,
+        r#"{"error":"x"}"#,
+        "{}",
+        "null",
+        "42",
+        r#""text""#,
+        "true",
+    ] {
+        let tree: Value = serde_json::from_str(input).expect("合法 JSON");
+        same_refresh(&tree);
+    }
+    let report = json!({
+        "ok": true, "draftId": "0123abcd0123abcd", "generatedAt": 1, "source": "Firestone",
+        "slice": { "format": "standard", "rank": "legend-diamond", "time": "last-patch" },
+        "basePatch": "36.6", "upstreamPatch": "36.8", "localCount": 28, "cloudCount": 24,
+        "report": {
+            "likelyStale": [{ "id": "mage-old", "nameEn": "Old Mage" }],
+            "missingLocally": [], "unknownCoreCards": []
+        },
+        "additions": [{
+            "id": "face-hunter-cloud2", "cloudId": 2, "klass": "HUNTER", "name": "Face Hunter",
+            "coreCards": [{ "id": "H1", "name": "猎1", "perGame": 1.8 }, { "id": "H2", "perGame": 1.2 }],
+            "totalGames": 799.6
+        }],
+        "skipped": [{ "cloudId": 3, "name": "mixed", "totalGames": 10.0, "reason": "class" }],
+        "detailFailures": [7]
+    });
+    let shapes = [
+        report.clone(),
+        json!({ "ok": true, "added": 2, "count": 31 }),
+        json!({ "ok": true, "origin": "bundled" }),
+        json!({ "ok": false, "error": "stale" }),
+    ];
+    for mut shape in shapes {
+        same_refresh(&shape);
+        assert!(
+            crate::bridge::archetype_refresh_from_tree(&shape).is_ok(),
+            "真实形状解得出：{shape}"
+        );
+        let keys: Vec<String> = shape
+            .as_object()
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        for key in keys {
+            let Some(old) = shape.as_object_mut().and_then(|m| m.remove(&key)) else {
+                continue;
+            };
+            same_refresh(&shape);
+            for wrong in [
+                json!(null),
+                json!(5),
+                json!("x"),
+                json!(2.5),
+                json!({}),
+                json!(false),
+            ] {
+                if let Some(m) = shape.as_object_mut() {
+                    m.insert(key.clone(), wrong);
+                }
+                same_refresh(&shape);
+            }
+            if let Some(m) = shape.as_object_mut() {
+                m.insert(key, old);
+            }
+        }
+    }
+    // 报告里的嵌套值
+    for (pointer, wrong) in [
+        ("/slice/format", json!(1)),
+        ("/slice/rank", json!(null)),
+        ("/report/likelyStale/0/id", json!(3)),
+        ("/report/likelyStale/0/nameEn", json!(null)),
+        ("/additions/0/cloudId", json!("2")),
+        ("/additions/0/coreCards/1/perGame", json!("1.2")),
+        ("/additions/0/totalGames", json!(800)),
+        ("/skipped/0/reason", json!("nope")),
+        ("/skipped/0/reason", json!({ "class": null })),
+        ("/skipped/0/totalGames", json!(null)),
+        ("/detailFailures/0", json!(1.5)),
+    ] {
+        let mut tree = report.clone();
+        if let Some(slot) = tree.pointer_mut(pointer) {
+            *slot = wrong;
+        }
+        same_refresh(&tree);
+    }
+}
+
+/// 本包源码锁：原型库刷新的回包不回到泛型解码入口（derive 的 untagged 会把整棵报告再编一份 `Content` 后端）。
+#[test]
+fn archetype_refresh_reply_skips_the_untagged_derive() {
+    let src = include_str!("pages/matches/archetype_matrix.rs");
+    let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
+    let body = &prod[prod.find("async fn refresh_cmd(").expect("刷新命令")..];
+    let body = &body[..body.find("\n}\n").expect("函数尾")];
+    assert!(body.contains("bridge::decode_archetype_refresh(\"refresh_archetypes\", &reply)"));
+    assert!(!body.contains("bridge::cmd("));
+    assert!(
+        !prod.contains("ArchetypeRefreshReply>(") && !prod.contains("ArchetypeRefreshReply, _>")
+    );
+}

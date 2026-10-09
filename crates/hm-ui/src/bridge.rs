@@ -31,7 +31,8 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 use hm_contract::ipc::{
-    decode_stream_message, IpcReply, IpcResult, StateStreamSubscribed, StreamKind,
+    decode_stream_message, ArchetypeRefreshApplied, ArchetypeRefreshReply, ArchetypeRefreshReport,
+    ArchetypeRefreshReverted, IpcReply, IpcResult, StateStreamSubscribed, StreamKind,
     STATE_STREAM_FORMAT,
 };
 use js_sys::{Array, Function, Object, Promise, Reflect};
@@ -266,6 +267,43 @@ pub(crate) fn ipc_reply_from_tree<T: DeserializeOwned>(
     <IpcResult as serde::Deserialize>::deserialize(ObjDe(reply))
         .map(IpcReply::Failed)
         .map_err(|_| IPC_REPLY_MISMATCH)
+}
+
+/// `ArchetypeRefreshReply` 四个变体都不匹配时的报错（它 derive 的 `#[serde(untagged)]` 的原文案，逐字相同）。
+const ARCHETYPE_REFRESH_MISMATCH: &str =
+    "data did not match any variant of untagged enum ArchetypeRefreshReply";
+
+/// `refresh-archetypes` 的回包树 → `ArchetypeRefreshReply`（r15-size-main）：与它 derive 的 `#[serde(untagged)]` 同序同义
+/// ——依次试报告、已写入、已撤销、失败信封，都不是时报 untagged 原文案（成败、变体、报错文本逐例对拍，见
+/// `size_main_tests`）。区别只在路径：derive 版先把回包缓冲成 serde 的 `Content`，再用 `ContentRefDeserializer` 逐变体
+/// 试，给报告整棵（`DraftSlice` / `ArchetypeDiffReport` / `DraftAddition` / `DraftSkipped` …）编一份 `Content` 后端
+/// （twiggy @11afadb4 约 25 K raw）；回包本来就是 [`call`] 给的树，直接用 [`ObjDe`] 在同一棵树上试，不缓冲。
+/// 唯一口径差同 [`ObjDe`]：结构体只收对象（宿主序列化结构体恒为对象）。
+pub(crate) fn archetype_refresh_from_tree(
+    reply: &Value,
+) -> Result<ArchetypeRefreshReply, &'static str> {
+    use serde::Deserialize;
+
+    if let Ok(report) = ArchetypeRefreshReport::deserialize(ObjDe(reply)) {
+        return Ok(ArchetypeRefreshReply::Report(report));
+    }
+    if let Ok(applied) = ArchetypeRefreshApplied::deserialize(ObjDe(reply)) {
+        return Ok(ArchetypeRefreshReply::Applied(applied));
+    }
+    if let Ok(reverted) = ArchetypeRefreshReverted::deserialize(ObjDe(reply)) {
+        return Ok(ArchetypeRefreshReply::Reverted(reverted));
+    }
+    IpcResult::deserialize(ObjDe(reply))
+        .map(ArchetypeRefreshReply::Failed)
+        .map_err(|_| ARCHETYPE_REFRESH_MISMATCH)
+}
+
+/// [`archetype_refresh_from_tree`] + 形状不符时按命令名上报（口径同 [`decode_reply`]）。
+pub fn decode_archetype_refresh(
+    name: &str,
+    reply: &Value,
+) -> Result<ArchetypeRefreshReply, BridgeError> {
+    archetype_refresh_from_tree(reply).map_err(|detail| decode_failed(name, detail.to_owned()))
 }
 
 /// 回包解码失败：上报（[`report_decode`]）并给出 `Decode` 错误。
