@@ -85,16 +85,68 @@ pub fn poll_clipboard(app: &AppHandle) {
     let Some(main) = crate::windows::main_window(app) else {
         return;
     };
-    // 定向到主窗（AR-04）：`WebviewWindow::emit` 是全局广播
-    if let Err(e) = crate::app::emit_to_window(app, main.label(), "clipboard-deck", &code) {
-        tracing::warn!("[clipboard] 推送失败：{e}");
+    announce_deck(
+        &LiveDeckFound {
+            app,
+            ctx: &ctx,
+            main: &main,
+        },
+        &code,
+    );
+}
+
+/// 识别到新卡组码之后的副作用（U14 / A2-02）：生产实现绑 `AppHandle` / 主窗 / `Ctx`，单测用记录桩。
+trait DeckFoundEffects {
+    /// 定向推 `clipboard-deck` 给主窗的导入横幅。
+    fn emit_banner(&self, code: &str);
+    /// 主窗是否可见——调窗口 API，**在 `Ctx` 锁外调用**（A2-02）；取不到按「可见」算。
+    fn main_visible(&self) -> bool;
+    /// 在 `Ctx` 锁内按托盘 / 可见性取通知文案（[`hidden_deck_notice`]）。
+    fn notice_in_lock(&self, main_visible: bool) -> Option<(String, String)>;
+    /// 发系统通知。
+    fn show_notice(&self, title: &str, body: &str);
+}
+
+/// 推横幅 → 锁外取主窗可见性 → 锁内取文案 → 有文案才发通知。
+///
+/// U14：主窗藏在托盘时导入横幅没人看得见，另发一条系统通知把人叫回来（横幅照旧在主窗里等着）。
+/// 可见性在 `Ctx` 锁外取（A2-02：持 `Ctx` 锁调窗口 API 会与主线程互等）。
+fn announce_deck(fx: &impl DeckFoundEffects, code: &str) {
+    fx.emit_banner(code);
+    let visible = fx.main_visible();
+    if let Some((title, body)) = fx.notice_in_lock(visible) {
+        fx.show_notice(&title, &body);
     }
-    // U14：主窗藏在托盘时导入横幅没人看得见，另发一条系统通知把人叫回来（横幅照旧在主窗里等着）。
-    // 可见性在 `Ctx` 锁外取（A2-02）；取不到按「可见」算——宁可少发一条，也不在用户眼前重复打扰。
-    let visible = main.is_visible().unwrap_or(true);
-    let notice = ctx.with(|c| hidden_deck_notice(&c.i18n, c.tray_present, visible));
-    if let Some((title, body)) = notice {
-        show_notice(app, &title, &body);
+}
+
+struct LiveDeckFound<'a> {
+    app: &'a AppHandle,
+    ctx: &'a AppContext,
+    main: &'a tauri::WebviewWindow,
+}
+
+impl DeckFoundEffects for LiveDeckFound<'_> {
+    fn emit_banner(&self, code: &str) {
+        // 定向到主窗（AR-04）：`WebviewWindow::emit` 是全局广播
+        if let Err(e) =
+            crate::app::emit_to_window(self.app, self.main.label(), "clipboard-deck", code)
+        {
+            tracing::warn!("[clipboard] 推送失败：{e}");
+        }
+    }
+
+    fn main_visible(&self) -> bool {
+        // 取不到按「可见」算——宁可少发一条，也不在用户眼前重复打扰
+        self.main.is_visible().unwrap_or(true)
+    }
+
+    fn notice_in_lock(&self, main_visible: bool) -> Option<(String, String)> {
+        self.ctx
+            .with(|c| hidden_deck_notice(&c.i18n, c.tray_present, main_visible))
+    }
+
+    fn show_notice(&self, title: &str, body: &str) {
+        show_notice(self.app, title, body);
     }
 }
 
@@ -359,29 +411,55 @@ mod tests {
         );
     }
 
-    /// A10 待裁：「锁外取可见性」防 Ctx 持锁调窗口 API 的死锁，B 需效果 trait 记录调用序（WP-2C §3.1），暂留。
-    /// U14 接线守卫：`clipboard-deck` 照旧发；主窗可见性在 `Ctx` 锁外取（A2-02），再按它决定发不发通知。
-    /// 真实链路绑死 `AppHandle<Wry>`、剪贴板与通知插件，只能在源码上钉住顺序。
+    /// U14 / A2-02：识别到卡组码后先推 `clipboard-deck` 横幅，再在 `Ctx` 锁外取主窗可见性，
+    /// 然后才进锁取文案（可见性当参数传进去）；有文案才发通知。记录桩记下调用序与「取可见性时是否在锁内」。
     #[test]
     fn poll_emits_banner_then_notices_outside_the_lock() {
-        let src = include_str!("clipboard.rs");
-        let body = src
-            .split("pub fn poll_clipboard(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("poll_clipboard 的函数体");
-        let emit = body
-            .find("\"clipboard-deck\"")
-            .expect("照旧推 clipboard-deck");
-        let visible = body.find("main.is_visible()").expect("通知前取主窗可见性");
-        let decide = body
-            .find("ctx.with(|c| hidden_deck_notice(")
-            .expect("按托盘 / 可见性决定发不发");
-        assert!(
-            emit < visible && visible < decide,
-            "顺序：推横幅 → 锁外取可见性 → 锁内取文案"
+        use std::cell::{Cell, RefCell};
+        struct Rec {
+            visible: bool,
+            in_lock: Cell<bool>,
+            log: RefCell<Vec<String>>,
+        }
+        impl super::DeckFoundEffects for Rec {
+            fn emit_banner(&self, code: &str) {
+                self.log.borrow_mut().push(format!("banner:{code}"));
+            }
+            fn main_visible(&self) -> bool {
+                assert!(!self.in_lock.get(), "主窗可见性必须在 Ctx 锁外取");
+                self.log.borrow_mut().push("visible".to_string());
+                self.visible
+            }
+            fn notice_in_lock(&self, main_visible: bool) -> Option<(String, String)> {
+                self.in_lock.set(true);
+                self.log.borrow_mut().push(format!("lock:{main_visible}"));
+                let out = (!main_visible).then(|| ("T".to_string(), "B".to_string()));
+                self.in_lock.set(false);
+                out
+            }
+            fn show_notice(&self, title: &str, body: &str) {
+                self.log.borrow_mut().push(format!("notice:{title}/{body}"));
+            }
+        }
+        let run = |visible| {
+            let rec = Rec {
+                visible,
+                in_lock: Cell::new(false),
+                log: RefCell::new(Vec::new()),
+            };
+            super::announce_deck(&rec, "AAECODE");
+            rec.log.into_inner()
+        };
+        assert_eq!(
+            run(false),
+            ["banner:AAECODE", "visible", "lock:false", "notice:T/B"],
+            "藏在托盘：推横幅 → 锁外取可见性 → 锁内取文案 → 发通知"
         );
-        assert!(body.contains("show_notice(app,"), "取到文案后发通知");
+        assert_eq!(
+            run(true),
+            ["banner:AAECODE", "visible", "lock:true"],
+            "主窗可见：横幅照推、不发通知"
+        );
     }
 
     /// 形状对但解不开的串不通知——这正是本包原先自写的形状判定挡不住的那一类。

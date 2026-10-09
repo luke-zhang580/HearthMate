@@ -185,24 +185,19 @@ pub trait IntegrationHost: std::fmt::Debug + Send + Sync + 'static {
     fn in_game(&self) -> bool;
 
     /// 本局已有结果（胜 / 负 / 平）。
-    fn game_has_result(&self) -> bool {
-        false
-    }
+    ///
+    /// 这条与下面三条**没有默认实现**（A10）：每个宿主都得逐条写——`hs_process_running` 若有
+    /// 「恒真」默认，真实现漏写就等于「炉石没开也录像」回归，漏写现在直接编不过。
+    fn game_has_result(&self) -> bool;
 
     /// 炉石进程在跑（`hsPath.ts:hsProcessAllowsAction` 的输入之一）。
-    fn hs_process_running(&self) -> bool {
-        true
-    }
+    fn hs_process_running(&self) -> bool;
 
     /// 正在等一帧全新的对局状态（重连 / 冷启动后的闩）。
-    fn awaiting_fresh_game_state(&self) -> bool {
-        false
-    }
+    fn awaiting_fresh_game_state(&self) -> bool;
 
     /// i18n 取串；缺 key 时回退 `fallback`（TS `ctx.i18n.t(key, fallback)`）。
-    fn text(&self, _key: &str, fallback: &str) -> String {
-        fallback.to_owned()
-    }
+    fn text(&self, key: &str, fallback: &str) -> String;
 
     /// 某个集成的状态变了（连上 / 断开 / 认证熔断 / 他人录像…，C1-01）。
     ///
@@ -614,6 +609,18 @@ pub(crate) mod test_host {
         fn game_has_result(&self) -> bool {
             self.has_result.load(Ordering::Relaxed)
         }
+
+        fn hs_process_running(&self) -> bool {
+            true
+        }
+
+        fn awaiting_fresh_game_state(&self) -> bool {
+            false
+        }
+
+        fn text(&self, _key: &str, fallback: &str) -> String {
+            fallback.to_owned()
+        }
     }
 }
 
@@ -725,6 +732,18 @@ mod tests {
         }
         fn in_game(&self) -> bool {
             false
+        }
+        fn game_has_result(&self) -> bool {
+            false
+        }
+        fn hs_process_running(&self) -> bool {
+            true
+        }
+        fn awaiting_fresh_game_state(&self) -> bool {
+            false
+        }
+        fn text(&self, _key: &str, fallback: &str) -> String {
+            fallback.to_owned()
         }
         fn status_changed(&self) {
             self.changed

@@ -1519,6 +1519,15 @@ mod tests {
         fn in_game(&self) -> bool {
             false
         }
+        fn game_has_result(&self) -> bool {
+            false
+        }
+        fn hs_process_running(&self) -> bool {
+            true
+        }
+        fn awaiting_fresh_game_state(&self) -> bool {
+            false
+        }
         fn text(&self, key: &str, fallback: &str) -> String {
             self.i18n.t(key, fallback).to_owned()
         }
@@ -1671,6 +1680,15 @@ mod tests {
             }
             fn in_game(&self) -> bool {
                 self.0.in_game()
+            }
+            fn game_has_result(&self) -> bool {
+                self.0.game_has_result()
+            }
+            fn hs_process_running(&self) -> bool {
+                self.0.hs_process_running()
+            }
+            fn awaiting_fresh_game_state(&self) -> bool {
+                self.0.awaiting_fresh_game_state()
             }
             fn text(&self, key: &str, fallback: &str) -> String {
                 match key {

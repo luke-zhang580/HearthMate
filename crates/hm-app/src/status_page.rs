@@ -3404,7 +3404,7 @@ mod tests {
         assert_eq!(row.tone, StatusTone::Info);
     }
 
-    /// A10 待裁：锁的是跨 crate 字面量与设置 schema 的一致性（深链落空的行为风险真实存在），按 WP-2C §3.1 宜挪 xtask 作 lint；暂留。
+    /// A10 白名单：K2 crate 级 lint：宿主两文件与 hm-ui 全目录的 `"set-…"` 深链锚点字面量都必须是设置 schema 的行 id（schema 只在 hm-app 里能取到，挪不进 xtask）。
     /// NEW-w2-status-04：状态页 / 首启 / 结论条深链用到的设置行锚点，宿主这边（本文件与 `onboarding.rs` 里的
     /// `"set-…"` 字面量）与 hm-ui 那边（`go_settings` / `go_settings_action` / `deep_link(…, Tab::Settings, …)` 的实参、
     /// 测试夹具里的 `anchor`）都得是设置页元数据（`settings::ui_schema`）里的行 id——设置行改 id 时这里红，不再静默

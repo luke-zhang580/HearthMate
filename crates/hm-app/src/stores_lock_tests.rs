@@ -466,37 +466,57 @@ fn arena_rows_conform_to_contract() {
     assert!(first.get("highWinRank").is_none());
 }
 
-/// A10 待裁：flush 一拍不得 await 云刷新（真实停摆风险），B 需效果 trait 驱动 `store_flush_tick`（WP-2C §3.1），暂留。
-/// A2-08 接线守卫：存储 flush 循环（写盘防抖 / 竞技场静默窗 / 重试队列）每拍经 supervisor
-/// 隔离 panic，且**不在循环里 await 云刷新**——一轮云统计 7+ 个端点顺序出网（单端点超时
-/// 15 s），内联等待期间静默窗不提交、脏数据不落盘、重试队列不重投。
-/// `spawn_flush_loop` 绑死 `AppHandle<Wry>` 起不了单测，只能在源码上钉住这两点。
+/// A2-08：存储 flush 一拍（写盘防抖 / 竞技场静默窗 / 重试队列）**不 await 云刷新**——一轮云统计
+/// 7+ 个端点顺序出网（单端点超时 15 s），内联等待期间静默窗不提交、脏数据不落盘、重试队列不重投。
+/// 一拍只拿得到 [`super::FlushHost`]：云刷新只能经同步的 `spawn_constructed_cloud_refresh`「另起」
+/// （类型上就没有可 await 的云 future）。这里用记录桩驱动真 `store_flush_tick`：合并窗到期且开着云统计
+/// 才另起一轮、到期即消费；关着云统计不起；一拍照常走完（`since_retry` 计数）。
+/// 每拍经 supervisor 隔离 panic 的行为见 `supervise.rs` 的 `async_tick_catches_a_panic_after_an_await_point`。
 #[test]
-fn store_flush_loop_is_supervised_and_never_awaits_the_cloud_round() {
-    let src = include_str!("stores.rs");
-    let body_of = |sig: &str| -> &str {
-        src.split(sig)
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .unwrap_or_else(|| panic!("找不到 {sig}"))
+fn store_flush_tick_spawns_the_cloud_round_and_never_awaits_it() {
+    struct Host {
+        cloud: bool,
+        spawned: AtomicU64,
+    }
+    impl super::FlushHost for Host {
+        fn cloud_stats_enabled(&self) -> bool {
+            self.cloud
+        }
+        fn spawn_constructed_cloud_refresh(&self) {
+            self.spawned.fetch_add(1, Ordering::SeqCst);
+        }
+        fn broadcast(&self) {}
+    }
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let mut since_retry = 0u32;
+    let on = Host {
+        cloud: true,
+        spawned: AtomicU64::new(0),
     };
-    let spawn = body_of("pub fn spawn_flush_loop(");
-    assert!(
-        spawn.contains("tick_async(") && spawn.contains("LoopId::StoreFlush"),
-        "flush 循环每拍要经 supervisor.tick_async（LoopId::StoreFlush）"
+    stores.constructed_due.store(1, Ordering::SeqCst);
+    tauri::async_runtime::block_on(super::store_flush_tick(&on, &stores, &mut since_retry));
+    assert_eq!(
+        on.spawned.load(Ordering::SeqCst),
+        1,
+        "合并窗到期：另起一轮云刷新"
     );
-    let tick = body_of("async fn store_flush_tick(");
-    assert!(
-        !tick.contains("refresh_cloud_stats("),
-        "flush 循环里不许直接（await）跑云刷新"
+    assert_eq!(since_retry, 1, "一拍照常走完，不等云刷新");
+    tauri::async_runtime::block_on(super::store_flush_tick(&on, &stores, &mut since_retry));
+    assert_eq!(
+        on.spawned.load(Ordering::SeqCst),
+        1,
+        "到期即消费，下一拍不再起"
     );
-    assert!(tick.contains("spawn_constructed_cloud_refresh("));
-    let spawner = body_of("fn spawn_constructed_cloud_refresh(");
-    assert!(
-        spawner.contains("tauri::async_runtime::spawn(")
-            && spawner.contains("refresh_cloud_stats("),
-        "构筑刷新要另起任务跑"
-    );
+    assert_eq!(since_retry, 2);
+
+    let off = Host {
+        cloud: false,
+        spawned: AtomicU64::new(0),
+    };
+    stores.constructed_due.store(1, Ordering::SeqCst);
+    tauri::async_runtime::block_on(super::store_flush_tick(&off, &stores, &mut since_retry));
+    assert_eq!(off.spawned.load(Ordering::SeqCst), 0, "云统计关着不起");
 }
 
 /// 一条待重投的战绩（`on_match` 落库失败时入队的形态）。
