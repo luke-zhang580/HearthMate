@@ -220,12 +220,21 @@ test('NEW-ui-css-03：内容区 ≤949（出厂 1000 宽）选牌行胜率格只
       );
       // 参考榜没有评分列，胜率是唯一的数字：不收
       assert.equal(usedValue(pct('ref'), 'width', at(w)), '40px', `@${w}：参考榜胜率格被误收`);
-      assert.equal(usedValue(pct('ref'), 'font-size', at(w)), '11px');
+      // 夹具的 <html> 没有 lang：--hm-fs-min-zh 取 :root 缺省 0px，即原 11px（UI10 只在中文主窗兜底）
+      assert.equal(usedValue(pct('ref'), 'font-size', at(w)), 'max(11px, 0px)');
     }
     // 1280 宽（≈1084）与 ≥1100：E-32 口径不变
     for (const w of [1084, 1500]) {
       assert.equal(usedValue(pct('pick'), 'width', at(w)), '40px', `@${w}：1280 口径被改了`);
-      assert.equal(usedValue(pct('pick'), 'font-size', at(w)), '11px');
+      assert.equal(usedValue(pct('pick'), 'font-size', at(w)), 'max(11px, 0px)');
     }
+    // UI10 方案 2：中文主窗把 <12px 的字号兜底到 12px；收窄档的字号 0（只留形状）不受兜底影响
+    document.documentElement.setAttribute('lang', 'zh-CN');
+    assert.equal(usedValue(pct('ref'), 'font-size', at(1500)), 'max(11px, 12px)');
+    assert.equal(
+      usedValue(pct('pick'), 'font-size', at(794)),
+      '0',
+      '中文下收窄档的百分比数字又占宽了',
+    );
   });
 });

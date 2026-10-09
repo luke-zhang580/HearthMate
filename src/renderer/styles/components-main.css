@@ -97,7 +97,7 @@
   gap: 6px;
   padding: 0 10px;
   border-radius: var(--hm-radius-pill);
-  font: 500 11px/1 var(--hm-font);
+  font: 500 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   background: var(--st-soft, var(--hm-surface-1));
   color: var(--st-text, var(--hm-text-2));
   border: 1px solid var(--st-line, var(--hm-line));
@@ -105,7 +105,7 @@
 }
 .readiness {
   margin: 12px 8px;
-  font: 500 11px/14px var(--hm-font);
+  font: 500 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   color: var(--hm-text-2);
 }
 .readiness-bar {
@@ -129,7 +129,7 @@
   padding: 0 8px;
 }
 #version {
-  font: 400 11px/1 var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   color: var(--hm-text-3);
   font-variant-numeric: tabular-nums;
   /* 版本号是「关于」的入口（F2-14）：按钮外观归零，只留文字 */
@@ -393,7 +393,7 @@ select option {
   display: inline-flex;
   flex-direction: column;
   gap: 2px;
-  font: 500 11px/14px var(--hm-font);
+  font: 500 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   color: var(--hm-text-3);
 }
 .filter-bar select,
@@ -626,7 +626,7 @@ select option {
   color: var(--hm-text-2);
 }
 .st-group > h2 .normal {
-  font: 400 11px/1 var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   color: var(--hm-text-3);
 }
 /* 健康总览结论条（§5.2 ②）：28px 图标 + 结论文案 + 右侧主动作（最多 3 颗 +「更多」，D2-30 #7）。
@@ -720,7 +720,7 @@ select option {
   align-items: center;
   justify-content: center;
   border: 1px solid var(--hm-line-strong);
-  font: 600 11px/1 var(--hm-font);
+  font: 600 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   color: var(--hm-text-2);
 }
 /* IR-E2-05-r1：白色图标 / 数字压在实底上按文字算（≥4.5:1）；--hm-ok / --hm-err 本身压白字
@@ -893,7 +893,7 @@ dialog.hm-modal.hm-info .actions {
   z-index: 2;
   text-align: left;
   padding: 8px 10px;
-  font: 500 11px/14px var(--hm-font);
+  font: 500 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   letter-spacing: 0.02em;
   color: var(--hm-text-2);
   border-top: 1px solid var(--hm-line-strong);
@@ -961,7 +961,7 @@ tr.match-row:focus-visible > td:last-child {
   border-radius: var(--hm-radius-lg);
 }
 .metric .label {
-  font: 400 11px/14px var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   color: var(--hm-text-3);
 }
 .metric .value {
@@ -1041,7 +1041,7 @@ tr.match-row:focus-visible > td:last-child {
   border-top: 1px solid var(--hm-grid);
 }
 .chart .tick {
-  font: 400 11px/1 var(--hm-font); /* 规范最小标注字号 11（UI-12） */
+  font: 400 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font); /* 规范最小标注字号 11（UI-12）；中文主窗 12（UI10） */
   color: var(--hm-text-3);
 }
 .chart .cols {
@@ -1052,7 +1052,7 @@ tr.match-row:focus-visible > td:last-child {
 .chart .legend {
   display: flex;
   gap: 12px;
-  font: 400 11px/1 var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   color: var(--hm-text-2);
 }
 .chart .legend i {
@@ -1345,7 +1345,7 @@ tr.match-row:focus-visible > td:last-child {
 .hm-cardrow .pct,
 .deck-row .pct {
   width: 40px;
-  font-size: 11px;
+  font-size: max(11px, var(--hm-fs-min-zh));
 }
 .hm-cardrow.two-line {
   --row-h: 44px;
@@ -1396,7 +1396,7 @@ tr.match-row:focus-visible > td:last-child {
   height: 20px;
   display: flex;
   align-items: center;
-  font: 600 11px/1 var(--hm-font);
+  font: 600 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   color: var(--hm-text-2);
   border-top: 1px solid var(--hm-line);
   margin-top: 6px;
