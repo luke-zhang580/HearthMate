@@ -199,7 +199,9 @@ fn pill_view(p: Pill) -> impl IntoView {
 pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let pills = Memo::new(move |_| -> Option<Vec<Pill>> {
+    // r15-ovl-perf-s4：胶囊的输入是十来个整数（`HpInput`，`Copy`），先按值记忆——`game` / `counters` / `opp` / `secrets`
+    // 回放里几乎每帧都在变，但这些数没变时不重拼胶囊（改前每次都 `build_pills` 拼文案 / 键值表再整份比较）
+    let input = Memo::new(move |_| -> Option<HpInput> {
         let input: Option<HpInput> = ctx.frame.game.with(|g| {
             g.as_ref().filter(|g| g.in_game).map(|g| match side {
                 Side::Mine => HpInput {
@@ -241,8 +243,9 @@ pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
             input.deck_count = deck;
             input.secret_count = ctx.frame.secrets.with(|s| s.as_ref().map(|s| s.count));
         }
-        Some(build_pills(tr, &input))
+        Some(input)
     });
+    let pills = Memo::new(move |_| input.get().map(|i| build_pills(tr, &i)));
     let attrs = Memo::new(move |_| pills.with(|p| host_attrs(p.as_deref())));
     let count = Memo::new(move |_| pills.with(|p| p.as_ref().map_or(0, Vec::len)));
     let panel = side.refit();
@@ -392,5 +395,19 @@ mod tests {
             Some(format!("{hp} 10\n{armor} 2\n{mana} 1/1").as_str())
         );
         assert!(a.kv.as_deref().is_some_and(|kv| kv.starts_with("[[")));
+    }
+
+    /// 源码锁（r15-ovl-perf-s4）：胶囊只在输入的几个数（或字典）变了时重拼；输入按值记忆。
+    #[test]
+    fn pills_rebuild_only_when_inputs_change() {
+        let src = include_str!("hp.rs");
+        let body = src
+            .split("fn HeroHpPills(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(body.contains("let input = Memo::new(move |_| -> Option<HpInput> {"));
+        assert!(body.contains("input.get().map(|i| build_pills(tr, &i))"));
+        assert_eq!(body.matches("build_pills(").count(), 1);
     }
 }
