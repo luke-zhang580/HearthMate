@@ -247,6 +247,45 @@ const TYPED_COMMANDS: [&str; 68] = [
     "bg_pin",
 ];
 
+/// AC-S12（A7 缓解）：hm-ui 源码里 `cmd("…")` / `call("…")` / `cmd_reply("…")` 的字面量通道名
+/// （kebab 转 snake 后）都必须在 `IPC_COMMANDS` 里，拼错的通道名在编译期查不出，只会在运行时回 unknown command。
+#[test]
+fn hm_ui_command_literals_are_registered_ipc_commands() {
+    let commands = read("crates/hm-app/src/ipc/commands.rs");
+    let table = &commands[commands.find("IPC_COMMANDS").unwrap()..];
+    let table = &table[..table.find("];").unwrap()];
+    let registered: Vec<String> = re(r#"(?m)^\s*"([a-z_]+)","#)
+        .captures_iter(table)
+        .map(|c| c[1].to_string())
+        .collect();
+    assert!(
+        registered.len() >= 60,
+        "只解析出 {} 条命令",
+        registered.len()
+    );
+
+    let mut sources = Vec::new();
+    rust_sources(&root().join("crates/hm-ui/src"), &mut sources);
+    // `bridge::cmd(` / 裸 `call(`；`.call(`（方法）与 `foo::call(` 之外的路径不算
+    let literal =
+        re(r#"(?:bridge::|[^.\w:])(?:cmd|call|cmd_reply)(?:::<[^>]*>)?\(\s*"([a-z0-9_-]+)""#);
+    let (mut seen, mut unknown) = (0usize, Vec::new());
+    for (rel, src) in &sources {
+        for c in literal.captures_iter(src) {
+            seen += 1;
+            let name = c[1].replace('-', "_");
+            if !registered.contains(&name) {
+                unknown.push(format!("{rel}: {}", &c[1]));
+            }
+        }
+    }
+    assert!(seen >= 20, "只扫到 {seen} 处命令字面量，解析口径可能坏了");
+    assert!(
+        unknown.is_empty(),
+        "hm-ui 调用了不在 IPC_COMMANDS 里的命令：{unknown:?}"
+    );
+}
+
 /// IR2-A-04：命令回包类型化棘轮——`Result<Value, ()>` 只减不增，已类型化的命令不回退。
 #[test]
 fn ipc_commands_stay_typed() {

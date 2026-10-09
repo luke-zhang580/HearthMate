@@ -84,6 +84,16 @@ fn arena_view_cloud_shard_and_cloud_writer_do_not_deadlock() {
     }
 }
 
+/// AC-S5（C9）：慢机 / CI 的时间放大系数，读 `HM_TEST_TIME_SCALE`（正数，缺省 1）。
+/// 乘到压测的 `run_for` 与 `stall` 上，两者同比放大，判死锁的相对口径不变。
+fn time_scale() -> f64 {
+    std::env::var("HM_TEST_TIME_SCALE")
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(1.0)
+}
+
 /// 压测里的一个动作：名字 + 循环体。
 type Worker = (&'static str, Box<dyn Fn() + Send>);
 
@@ -97,6 +107,8 @@ fn stress(
     stall: Duration,
     keep_alive: tempfile::TempDir,
 ) -> Vec<u64> {
+    let scale = time_scale();
+    let (run_for, stall) = (run_for.mul_f64(scale), stall.mul_f64(scale));
     let stop = Arc::new(AtomicBool::new(false));
     let counters: Arc<Vec<AtomicU64>> =
         Arc::new((0..workers.len()).map(|_| AtomicU64::new(0)).collect());
