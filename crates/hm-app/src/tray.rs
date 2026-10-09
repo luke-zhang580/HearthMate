@@ -317,7 +317,7 @@ impl TrayToggle {
 pub(crate) trait TrayToggleEffects {
     /// 读、取反、改内存一次持锁（A2-10，[`AppContext::toggle_setting_flag`]）。`Ok(None)` = 此刻已有
     /// 更晚到达的写生效，不切换；`Err` = 设置落盘失败（内存已回滚）。
-    fn toggle_flag(&self, key: &str) -> Result<Option<bool>, String>;
+    fn toggle_flag(&self, key: &str) -> Result<Option<bool>, crate::settings::SettingsError>;
     /// 锁定开关翻转后立即把穿透态下发到悬浮层。
     fn apply_click_through(&self, locked: bool);
     /// 按实际设置重建托盘菜单（[`sync_tray_menu`]）。
@@ -352,8 +352,8 @@ struct TauriTrayToggle<'a> {
 }
 
 impl TrayToggleEffects for TauriTrayToggle<'_> {
-    fn toggle_flag(&self, key: &str) -> Result<Option<bool>, String> {
-        self.ctx.toggle_setting_flag(key).map_err(|e| e.to_string())
+    fn toggle_flag(&self, key: &str) -> Result<Option<bool>, crate::settings::SettingsError> {
+        self.ctx.toggle_setting_flag(key)
     }
 
     fn apply_click_through(&self, locked: bool) {
@@ -467,9 +467,11 @@ mod tests {
     }
 
     impl super::TrayToggleEffects for ToggleRecorder {
-        fn toggle_flag(&self, key: &str) -> Result<Option<bool>, String> {
+        fn toggle_flag(&self, key: &str) -> Result<Option<bool>, crate::settings::SettingsError> {
             self.steps.borrow_mut().push(format!("toggle {key}"));
-            self.result.clone()
+            self.result
+                .clone()
+                .map_err(crate::settings::SettingsError::Write)
         }
 
         fn apply_click_through(&self, locked: bool) {

@@ -1028,13 +1028,18 @@ pub enum AutoLaunchSource {
     UserToggle,
 }
 
+/// 两个自启入口的失败原因（平台不支持 / 写失败的原文；同一句已写进 `autoLaunchError` 供状态页提示）。
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct AutoLaunchError(String);
+
 /// 启动期的自启例行对账（[`AutoLaunchSource::Boot`]，IR2-J-06）：只修 Run 值，不改任务管理器里的「已禁用」。
 ///
 /// # Errors
 ///
-/// 平台不支持 / 写失败时返回错误串，同时写进 `autoLaunchError` 供状态页提示。
-pub fn apply_auto_launch_on_boot(app: &AppHandle) -> Result<(), String> {
-    auto_launch_on_boot(|source| apply_auto_launch(app, source))
+/// 平台不支持 / 写失败时返回 [`AutoLaunchError`]。
+pub fn apply_auto_launch_on_boot(app: &AppHandle) -> Result<(), AutoLaunchError> {
+    auto_launch_on_boot(|source| apply_auto_launch(app, source)).map_err(AutoLaunchError)
 }
 
 /// 设置页主动改了「开机自启」（[`AutoLaunchSource::UserToggle`]，IR2-J-06）：打开时连同任务管理器的
@@ -1042,9 +1047,9 @@ pub fn apply_auto_launch_on_boot(app: &AppHandle) -> Result<(), String> {
 ///
 /// # Errors
 ///
-/// 平台不支持 / 写失败时返回错误串，同时写进 `autoLaunchError` 供状态页提示。
-pub fn apply_auto_launch_user_toggle(app: &AppHandle) -> Result<(), String> {
-    auto_launch_user_toggle(|source| apply_auto_launch(app, source))
+/// 平台不支持 / 写失败时返回 [`AutoLaunchError`]。
+pub fn apply_auto_launch_user_toggle(app: &AppHandle) -> Result<(), AutoLaunchError> {
+    auto_launch_user_toggle(|source| apply_auto_launch(app, source)).map_err(AutoLaunchError)
 }
 
 /// 两个入口各自定死来源（A10：替掉钉 `boot` 与 `ipc::core` 实参的源码锁）：调用方不再传
