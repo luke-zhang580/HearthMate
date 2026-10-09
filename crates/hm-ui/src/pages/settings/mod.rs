@@ -514,20 +514,37 @@ fn card_view(env: SettingsCtx) -> impl IntoView {
     }
 }
 
-/// 元数据拉取失败的页内提示（[`load_schema`]）：`.note.err` +「重试」；点了先收起再重拉，成功后不再出现。
+/// 卡片顶上那行元数据提示挂哪一档：失败优先（`.note.err` +「重试」）；没失败、元数据还没到时挂中性的「正在加载设置…」
+/// （外部审阅 UI8：此前首拉回包前、以及首轮失败后静默等 1 s 重拉那段，卡片是空的、没有任何提示）；到了就不挂。
+fn schema_note_tone(failed: bool, loaded: bool) -> Option<NoteTone> {
+    if failed {
+        Some(NoteTone::Err)
+    } else if loaded {
+        None
+    } else {
+        Some(NoteTone::Info)
+    }
+}
+
+/// 元数据的页内提示（[`load_schema`]，档位见 [`schema_note_tone`]）：拉取失败挂 `.note.err` +「重试」，点了先收起再重拉
+/// （重拉期间回到「正在加载设置…」）；元数据未到挂 `.note.info`；成功后不再出现。
 fn schema_note(env: SettingsCtx) -> impl IntoView {
     let tr = env.app.tr;
     move || {
-        env.schema_failed.get().then(|| {
-            let retry = move || {
-                env.schema_failed.set(false);
-                load_schema(env, false);
-            };
-            note(
-                NoteTone::Err,
-                tr.get("settings.schemaFailed"),
-                Some((tr.get("act.retry"), Box::new(retry) as Box<dyn Fn()>)),
-            )
+        let loaded = env.schema.with(Option::is_some);
+        schema_note_tone(env.schema_failed.get(), loaded).map(|tone| match tone {
+            NoteTone::Err => {
+                let retry = move || {
+                    env.schema_failed.set(false);
+                    load_schema(env, false);
+                };
+                note(
+                    NoteTone::Err,
+                    tr.get("settings.schemaFailed"),
+                    Some((tr.get("act.retry"), Box::new(retry) as Box<dyn Fn()>)),
+                )
+            }
+            tone => note(tone, tr.get("settings.schemaLoading"), None),
         })
     }
 }
@@ -811,3 +828,50 @@ fn filter_note() -> impl IntoView {
 
 #[cfg(test)]
 mod port_tests;
+
+#[cfg(test)]
+mod schema_note_tests {
+    use super::{schema_note_tone, NoteTone};
+
+    /// 外部审阅 UI8：元数据未到且未失败（首拉回包前、首轮失败后静默等 1 s 重拉那段）挂中性的「正在加载设置…」；失败挂
+    /// `.note.err` +「重试」（与改前一致，失败优先）；元数据到了不挂。
+    #[test]
+    fn loading_note_until_schema_arrives_and_failure_wins() {
+        assert_eq!(
+            schema_note_tone(false, false),
+            Some(NoteTone::Info),
+            "未到且未失败：正在加载设置…"
+        );
+        assert_eq!(schema_note_tone(false, true), None, "元数据到了不挂");
+        assert_eq!(
+            schema_note_tone(true, false),
+            Some(NoteTone::Err),
+            "拉取失败：.note.err +「重试」"
+        );
+        assert_eq!(
+            schema_note_tone(true, true),
+            Some(NoteTone::Err),
+            "失败优先"
+        );
+        // 只看 `schema_note` 函数体（本用例自己的字面量也在 mod.rs 里，不能整文件 contains）
+        let page = include_str!("mod.rs");
+        let start = page
+            .find("fn schema_note(env: SettingsCtx)")
+            .expect("源码里找不到 schema_note");
+        let body = &page[start..];
+        let body = &body[..body.find("\n}\n").expect("schema_note 没有收尾")];
+        assert!(
+            body.contains(r#"note(tone, tr.get("settings.schemaLoading"), None)"#),
+            "加载中提示没有接到 schema_note"
+        );
+        for locale in [
+            include_str!("../../../../../locales/zh-CN.json"),
+            include_str!("../../../../../locales/en-US.json"),
+        ] {
+            assert!(
+                locale.contains(r#""settings.schemaLoading":"#),
+                "两种语言都有加载中文案"
+            );
+        }
+    }
+}
