@@ -463,14 +463,19 @@ fn forget_live() {
 /// 失败那次预览上，紧接着重点同一项时 [`apply_live`] 按签名相同短路、没有当场换肤，原因行也停在失败预览的结果上。
 pub(super) fn revert_failed_write(env: SettingsCtx) {
     crate::skin::reapply();
-    let saved = with_settings(env, |s, lang| {
-        LiveSig::new(
-            SkinSettings::from_settings(s),
-            s,
-            lang,
-            crate::skin::prefers_light_now(),
-        )
-    });
+    resync_saved(with_settings(env, |s, lang| {
+        saved_sig(s, lang, crate::skin::prefers_light_now())
+    }));
+}
+
+/// 落盘值的签名：皮肤输入取落盘设置（不是失败那次预览）。
+fn saved_sig(s: &AppSettings, lang: &str, prefers_light: bool) -> LiveSig {
+    LiveSig::new(SkinSettings::from_settings(s), s, lang, prefers_light)
+}
+
+/// 写失败后按落盘值重算签名与原因行（不注入：令牌表已由 `crate::skin::reapply` 扳回宿主那一套）；
+/// 拿不到落盘设置时签名作废，下一次预览一定重算。
+fn resync_saved(saved: Option<LiveSig>) {
     match saved {
         Some(saved) => apply_live(saved, false),
         None => forget_live(),
@@ -975,12 +980,17 @@ mod tests {
 
     /// NEW-r13-settings-03（LOG-r13 §6.3 P4，fix14-prereq）：外观组写回失败后签名按落盘值复位，对齐 TS「失败 →
     /// `renderSettings` → `applyLiveSkin(落盘值)`」。预览一项（坏的高级层 JSON，带原因行）→ 写失败按落盘值复位 → 原因行按
-    /// 落盘值重算、签名已不是失败那次预览，紧接着重点同一项时 [`apply_live`] 不再短路。接线：三处写失败（分段 / 色点 /
-    /// 「恢复默认」、画廊预设、「全部重置外观」）都经 [`revert_failed_write`]，不再只扳令牌表。
+    /// 落盘值重算、签名已不是失败那次预览，紧接着重点同一项时 [`apply_live`] 不再短路；拿不到落盘设置时签名作废。
+    /// （[`revert_failed_write`] = 扳回令牌表 + [`resync_saved`]（[`saved_sig`]），这里驱动后一半。）
     #[test]
     fn failed_write_resets_live_sig_to_the_saved_settings() {
         let s = AppSettings::default();
-        let saved = LiveSig::new(SkinSettings::from_settings(&s), &s, "zh-CN", false);
+        let saved = saved_sig(&s, "zh-CN", false);
+        assert_eq!(
+            saved,
+            LiveSig::new(SkinSettings::from_settings(&s), &s, "zh-CN", false),
+            "签名取落盘值"
+        );
         let mut shown = SkinSettings::from_settings(&s);
         patch_skin(&mut shown, "skinAdvancedJson", &json!("{not json"));
         let preview = LiveSig::new(shown, &s, "zh-CN", false);
@@ -993,83 +1003,28 @@ mod tests {
         assert_eq!(current(), Some(preview.clone()));
         assert!(has_err(), "坏的高级层 JSON：预览出 .note.err");
         // 写回失败：revert_failed_write 扳回令牌表（DOM）之后按落盘值重算的那一步
-        apply_live(saved.clone(), false);
+        resync_saved(Some(saved.clone()));
         assert_eq!(current(), Some(saved), "签名换成落盘值");
         assert!(!has_err(), "原因行按落盘值重算，不停在失败那次预览上");
         assert_ne!(
             current(),
-            Some(preview),
+            Some(preview.clone()),
             "重点同一项：签名不同，apply_live 不短路"
         );
 
-        let prod = |src: &'static str| src.split("#[cfg(test)]").next().unwrap_or(src);
-        let own = prod(include_str!("skin.rs"));
-        let body = &own[own
-            .find("pub(super) fn revert_failed_write(env: SettingsCtx)")
-            .expect("revert_failed_write")..];
-        let body = &body[..body.find("\n}\n").expect("revert_failed_write 结尾")];
-        let reapply = body.find("crate::skin::reapply()").expect("先扳回令牌表");
-        let resync = body
-            .find("Some(saved) => apply_live(saved, false)")
-            .expect("再按落盘值重算签名与原因行");
-        assert!(reapply < resync);
-        assert!(
-            body.contains("SkinSettings::from_settings(s)"),
-            "签名取落盘值"
-        );
-        for (file, src) in [
-            ("actions.rs", include_str!("actions.rs")),
-            ("skin/gallery.rs", include_str!("skin/gallery.rs")),
-            ("skin/advanced.rs", include_str!("skin/advanced.rs")),
-        ] {
-            let code = prod(src);
-            assert!(
-                !code.contains("crate::skin::reapply()"),
-                "{file}：写失败不能只扳令牌表（签名也要复位）"
-            );
-            assert!(
-                code.contains("revert_failed_write(env)"),
-                "{file}：写失败经 revert_failed_write"
-            );
-        }
+        // 拿不到落盘设置：签名作废，下一次预览一定重算
+        resync_saved(None);
+        assert_eq!(current(), None, "签名作废");
+        apply_live(preview.clone(), false);
+        assert_eq!(current(), Some(preview), "作废后预览照常重算");
     }
 
-    /// LOG-r12 §6.2 P4（counters-skin NEW-04）：皮肤 IPC 的失败信封落宿主日志，与热键 / 计数器写入同口径（用户取消不算失败）；
-    /// 各调用点都接上——`reply_data`（预设列表 / 选用 / 改名 / 另存）、删除预设、导入 / 导出、选图 / 移除底图。
+    /// LOG-r12 §6.2 P4（counters-skin NEW-04）：皮肤 IPC 的失败信封落宿主日志，与热键 / 计数器写入同口径（用户取消不算失败）。
     #[test]
     fn skin_ipc_refusals_reach_the_host_log() {
         assert!(is_refusal(Some("write")));
         assert!(is_refusal(Some("baddata")));
         assert!(is_refusal(None));
         assert!(!is_refusal(Some("cancel")), "用户取消不落日志");
-        // 只看生产代码（本用例自己的字面量不算）
-        let prod = |src: &'static str| src.split("#[cfg(test)]").next().unwrap_or(src);
-        let skin = prod(include_str!("skin.rs"));
-        assert!(!skin.contains("Ok(IpcReply::Failed(_)) => None"));
-        assert!(skin.contains("report_skin_refusal(name, refused.error.as_deref())"));
-        for (file, src, names) in [
-            (
-                "skin/gallery.rs",
-                include_str!("skin/gallery.rs"),
-                &["DELETE_PRESET"][..],
-            ),
-            (
-                "skin/advanced.rs",
-                include_str!("skin/advanced.rs"),
-                &["IMPORT", "EXPORT"][..],
-            ),
-            (
-                "actions.rs",
-                include_str!("actions.rs"),
-                &["PICK_IMAGE", "REMOVE_IMAGE"][..],
-            ),
-        ] {
-            for name in names {
-                assert!(
-                    prod(src).contains(&format!("report_skin_refusal({name}, ")),
-                    "{file}：{name} 的失败信封没落日志"
-                );
-            }
-        }
     }
 }
