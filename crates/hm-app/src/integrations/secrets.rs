@@ -1,10 +1,11 @@
 //! 密钥存储（`archive/electron-ts:src/main/mainIntegrations.ts` 的 safeStorage 编解码段 → `keyring`）。
 //!
-//! 需要长期保存的三个密钥：
+//! 需要长期保存的四个密钥：
 //!
 //! | 键 | TS 出处 | 内容 |
 //! | --- | --- | --- |
 //! | [`KEY_TWITCH_OAUTH`] | `settings.json` 的 `twitchOauth`（`safeStorage:v1:` 前缀） | Twitch 聊天令牌 |
+//! | [`KEY_TWITCH_REFRESH`] | —（Rust 版新增，外部审阅 U6） | Device Code 授权拿到的 refresh token 与到期时刻（JSON；读写方 `integrations::twitch_auth` 待建，U6） |
 //! | [`KEY_OBS_PASSWORD`] | `settings.json` 的 `obsPassword`（同上） | obs-websocket 密码 |
 //! | [`KEY_HTTP_OVERLAY_TOKEN`] | 独立文件 `http-overlay.token` | 覆盖页访问 token |
 //!
@@ -45,13 +46,22 @@ use super::IntegrationError;
 
 /// Twitch 聊天令牌。
 pub const KEY_TWITCH_OAUTH: &str = "twitchOauth";
+/// Twitch Device Code 授权的续期记录（refresh token + 到期时刻 + 对应访问令牌的指纹，JSON）。
+///
+/// 只由 Device Code 授权模块（`integrations::twitch_auth`，待建）读写；不进 settings.json（不是设置键），卸载钩子照样删（`twitchRefresh.HearthMate`）。
+pub const KEY_TWITCH_REFRESH: &str = "twitchRefresh";
 /// obs-websocket 密码。
 pub const KEY_OBS_PASSWORD: &str = "obsPassword";
 /// OBS 浏览器源访问 token。
 pub const KEY_HTTP_OVERLAY_TOKEN: &str = "httpOverlayToken";
 
 /// 所有登记在册的密钥键（用于诊断导出时的「有 / 无」列举，绝不导出值）。
-pub const ALL_SECRET_KEYS: &[&str] = &[KEY_TWITCH_OAUTH, KEY_OBS_PASSWORD, KEY_HTTP_OVERLAY_TOKEN];
+pub const ALL_SECRET_KEYS: &[&str] = &[
+    KEY_TWITCH_OAUTH,
+    KEY_TWITCH_REFRESH,
+    KEY_OBS_PASSWORD,
+    KEY_HTTP_OVERLAY_TOKEN,
+];
 
 /// 凭据管理器里的服务名。Windows 凭据的 Target Name 是 **`<键名>.<服务名>`**（keyring 3 windows-native：
 /// `format!("{user}.{service}")`，user = 键名），即 `twitchOauth.HearthMate` 这种**后缀**形态
@@ -503,7 +513,7 @@ mod tests {
         assert_eq!(s.get(KEY_TWITCH_OAUTH).expect("get"), None);
         // 删不存在的键视为成功
         s.delete(KEY_OBS_PASSWORD).expect("删不存在");
-        assert_eq!(ALL_SECRET_KEYS.len(), 3);
+        assert_eq!(ALL_SECRET_KEYS.len(), 4);
     }
 
     #[test]

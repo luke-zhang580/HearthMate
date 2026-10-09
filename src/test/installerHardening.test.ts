@@ -228,7 +228,7 @@ test('IR-D-24：勾「删除应用程序数据」时一并删凭据管理器里�
       assert.ok(value, `读不到 ${name}`);
       return value;
     });
-  assert.equal(keys.length, 3, 'ALL_SECRET_KEYS 应为三个密钥');
+  assert.equal(keys.length, 4, 'ALL_SECRET_KEYS 应为四个密钥（含 U6 的 twitchRefresh）');
   for (const key of keys) {
     assert.ok(
       guarded.includes(`System::Call 'advapi32::CredDeleteW(w "${key}.${service}", i 1, i 0)'`),
