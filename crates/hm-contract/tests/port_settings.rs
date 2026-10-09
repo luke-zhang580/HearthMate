@@ -103,6 +103,8 @@ fn ui_mode_falls_back_to_normal_and_is_always_on_the_wire() {
     );
 }
 
+/// A10 白名单：K2 crate 级 lint：扫 hm-ui / hm-contract 全部源码、样式表与 locale，已删功能（helpLevel / 关键牌 / 抽牌统计）不得回流。
+///
 /// uiMode.test「helpLevel 已彻底删除」「关键牌（gameChangers）已彻底移除」「抽牌概率只回来『每行下一抽 %』」三条删除锁，
 /// 外加关键牌退场时一起删掉的三枚图标。TS 扫 `src/shared` + `src/renderer/src`；批 3 起主窗渲染层是 hm-ui，扫描面换成
 /// hm-ui 源码与两张页面骨架、契约层源码（悬浮层数据面在这里），两份 locale 与 hm-ui 原样拷用的样式表照扫。

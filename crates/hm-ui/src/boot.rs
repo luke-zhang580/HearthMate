@@ -43,7 +43,7 @@ impl Page {
     /// 与 TS 两份 HTML 的 `<link rel="stylesheet">` 同序。
     fn stylesheets(self) -> [&'static str; 3] {
         match self {
-            Self::Overlay => ["tokens.css", "components-overlay.css", "overlay.css"],
+            Self::Overlay => hm_contract::overlay::OVERLAY_STYLESHEETS,
             Self::Main | Self::Status => ["tokens.css", "components-main.css", "main.css"],
         }
     }

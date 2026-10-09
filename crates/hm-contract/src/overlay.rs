@@ -17,6 +17,12 @@
 
 use serde::{Deserialize, Serialize};
 
+/// 悬浮层页（`hm-ui` 的 `Page::Overlay`，悬浮层窗与独立面板窗）按序加载的样式表，`src/renderer/styles/` 下的文件名，
+/// 与 TS `overlay.html` 的 `<link rel="stylesheet">` 同序。层叠结果取决于这个顺序：`hm-ui` 的引导按它插 `<link>`，
+/// hm-contract 的 CSS 层叠 / 对比度用例（`tests/css_locks.rs`）按它算级联——放在契约里两边共用一份（A10：此前用例
+/// 读 `hm-ui/src/boot.rs` 的源码取表）。不含业务计算，同本模块的折叠键命名规则。
+pub const OVERLAY_STYLESHEETS: [&str; 3] = ["tokens.css", "components-overlay.css", "overlay.css"];
+
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`）。
 macro_rules! overlay_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {

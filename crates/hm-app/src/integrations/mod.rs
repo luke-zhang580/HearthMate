@@ -929,6 +929,8 @@ mod tests {
         integrations.stop_all();
     }
 
+    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/`，要求 Tokio 上下文的调用只许落在异步上下文 / 白名单函数里（同步路径上即 panic，A2-01）。
+    ///
     /// A2-01 源码守卫（IR-D-16 补齐）：要求调用线程自带 Tokio 上下文的写法分两类。
     ///
     /// 1. 裸 `tokio::spawn` / `tokio::task::spawn` / `Handle::current()` / `TcpListener::from_std`：

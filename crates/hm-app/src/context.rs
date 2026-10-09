@@ -1257,6 +1257,8 @@ mod tests {
         assert!(c.now_ms() > 1_700_000_000_000);
     }
 
+    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/`，持锁闭包里不许调窗口 getter（持锁等主线程回包即死锁，A2-02）。
+    ///
     /// A2-02 源码守卫：持锁闭包（`ctx.with(|c| ..)`、`IntegrationsState::with`、`Stores::with_*`、
     /// `update_overlay_geom`）里不许调窗口 getter。
     ///
@@ -1395,6 +1397,8 @@ mod tests {
         );
     }
 
+    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/` 生产代码，设置写盘不许绕开锁外 / 到达序路径（C1-06 锁内 IO、IR-D-17-r1 不记账）。
+    ///
     /// C1-06 的回归守卫（WP-2B 核对「Settings 锁外写」：2A 已把设置写盘全部挪出 `Ctx` 锁）。
     ///
     /// 生产代码不许再直接调 `settings.set(` / `settings.flush(`——它们在调用处同步做文件与凭据 IO，

@@ -539,27 +539,13 @@ fn matches(selector: &str, el: &El<'_>) -> bool {
     compounds(selector).is_some_and(|parts| match_from(&parts, el))
 }
 
-/// 悬浮层宿主按序加载的样式表：hm-ui `boot.rs` 的 `Self::Overlay => [ … ]`（TS 读 overlay.html 的 `<link>`）。
+/// 悬浮层宿主按序加载的样式表（TS 读 overlay.html 的 `<link>`）：hm-ui 引导与本文件共用契约常量
+/// [`hm_contract::overlay::OVERLAY_STYLESHEETS`]（A10：此前读 hm-ui `boot.rs` 源码取表）。
 fn overlay_sheets() -> Vec<String> {
-    let boot = read("crates/hm-ui/src/boot.rs");
-    let head = "Self::Overlay => [";
-    let at = boot.find(head).expect("boot.rs 里找不到悬浮层样式表");
-    let end = boot[at..]
-        .find(']')
-        .map(|i| at + i)
-        .expect("悬浮层样式表的 [ 没有闭合");
-    let hrefs: Vec<String> = boot[at + head.len()..end]
-        .split('"')
-        .skip(1)
-        .step_by(2)
+    hm_contract::overlay::OVERLAY_STYLESHEETS
+        .iter()
         .map(|n| format!("src/renderer/styles/{n}"))
-        .collect();
-    assert!(
-        hrefs.len() >= 3,
-        "悬浮层只找到 {} 张样式表，扫描不作数",
-        hrefs.len()
-    );
-    hrefs
+        .collect()
 }
 
 /// 剔除 `@media` / `@supports` 整块（按花括号配对）。

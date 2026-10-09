@@ -345,6 +345,8 @@ mod tests {
         assert_eq!(*g, 8);
     }
 
+    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/` 生产代码，锁毒化不许「放弃」（IR2-J-09）。
+    ///
     /// IR2-J-09 源码守卫：hm-app 生产代码里不再有「锁毒化即放弃」的写法——`lock() else`、
     /// `if let Ok(..) = x.lock()`、`lock().map(..)` / `.ok()` / `.is_ok()`（`smoke.rs` 探针与测试文件除外）。
     #[test]
