@@ -422,7 +422,11 @@ pub(super) fn group_rows(
         .map(|(idx, r)| {
             let before = r.before.iter().map(|a| aside_view(tr, a)).collect_view();
             let after = r.after.iter().map(|a| aside_view(tr, a)).collect_view();
+            // 主播组「连接 Twitch」是手写块（宿主行表里没有这一行），排在手工粘贴令牌行之前
+            let connect =
+                (r.id == super::twitch::ANCHOR_ROW).then(|| super::twitch::connect_row(env));
             view! {
+                {connect}
                 {before}
                 {fold_slot(env, schema, idx)}
                 {after}
