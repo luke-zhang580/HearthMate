@@ -319,7 +319,8 @@
   "decklib.copy": "Copy code",
   "decklib.edit": "Edit",
   "decklib.delete": "Delete",
-  "decklib.deleteConfirm": "Delete this deck?",
+  "decklib.deleteConfirm": "Delete the deck “{name}”?",
+  "decklib.deleted": "Deck deleted",
   "decklib.notes": "Notes",
   "decklib.tags": "Tags (comma-separated)",
   "decklib.editName": "Name",
@@ -1854,6 +1855,7 @@
   "status.net.cnReason.payload": "the official site’s data format changed",
   "status.restoreFailedWhy": "Restore failed: {err}",
   "settings.schemaFailed": "Failed to load the settings list; please retry. If this keeps happening, check the logs folder",
+  "settings.schemaLoading": "Loading settings…",
   "fatal.stalled": "The interface has stopped responding; reload to continue.",
   "fatal.reload": "Reload",
   "err.kind.otherToast": "System error (details are in the log)"

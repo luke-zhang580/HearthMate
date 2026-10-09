@@ -319,7 +319,8 @@
   "decklib.copy": "复制卡组码",
   "decklib.edit": "编辑",
   "decklib.delete": "删除",
-  "decklib.deleteConfirm": "确定删除该卡组？",
+  "decklib.deleteConfirm": "确定删除卡组「{name}」？",
+  "decklib.deleted": "已删除卡组",
   "decklib.notes": "备注",
   "decklib.tags": "标签（逗号分隔）",
   "decklib.editName": "名称",
@@ -1854,6 +1855,7 @@
   "status.net.cnReason.payload": "官网数据格式有变",
   "status.restoreFailedWhy": "恢复失败：{err}",
   "settings.schemaFailed": "设置项加载失败，请重试；若持续出现，请查看日志目录",
+  "settings.schemaLoading": "正在加载设置…",
   "fatal.stalled": "界面已停止响应，请重新载入。",
   "fatal.reload": "重新载入",
   "err.kind.otherToast": "发生系统错误（详情已记入日志）"
