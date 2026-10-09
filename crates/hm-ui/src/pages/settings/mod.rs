@@ -297,7 +297,7 @@ fn load_schema(env: SettingsCtx, auto_retry: bool) {
     spawn_local(async move {
         match bridge::call(SCHEMA_CMD, Value::Null)
             .await
-            .and_then(|v| bridge::decode_reply::<IpcReply<SettingsUiSchema>>(SCHEMA_CMD, &v))
+            .and_then(|v| bridge::decode_ipc_reply::<SettingsUiSchema>(SCHEMA_CMD, &v))
         {
             Ok(IpcReply::Data(schema)) => {
                 let schema = Arc::new(schema);

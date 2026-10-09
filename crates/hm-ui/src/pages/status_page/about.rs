@@ -43,15 +43,15 @@ fn fallback_version(ctx: AppCtx) -> String {
 /// 打开「关于」（TS `openAbout`）：宿主取不到信息时按帧里的版本号降级出框，其余标「—」。
 pub(crate) fn open_about(ctx: AppCtx) {
     spawn_local(async move {
-        let info =
-            match bridge::cmd::<Value, IpcReply<AboutInfo>>("get-about-info", &Value::Null).await {
-                Ok(IpcReply::Data(info)) => info,
-                Ok(IpcReply::Failed(_)) => AboutInfo::default(),
-                Err(err) => {
-                    bridge::report_error("get-about-info", &err);
-                    AboutInfo::default()
-                }
-            };
+        let info = match bridge::cmd_reply::<Value, AboutInfo>("get-about-info", &Value::Null).await
+        {
+            Ok(IpcReply::Data(info)) => info,
+            Ok(IpcReply::Failed(_)) => AboutInfo::default(),
+            Err(err) => {
+                bridge::report_error("get-about-info", &err);
+                AboutInfo::default()
+            }
+        };
         show(ctx, &info);
     });
 }
