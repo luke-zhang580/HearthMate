@@ -406,7 +406,7 @@ fn size_keys(ctx: OverlayCtx, vm: Memo<Option<OppHandMarkersVM>>) -> Memo<Vec<St
                         let slot = Slot { ix, n, drop: None };
                         size_key(&chip_row(tr, lang, slot, chip, None))
                     })
-                    .collect()
+                    .collect::<Vec<String>>()
             })
         })
     })
