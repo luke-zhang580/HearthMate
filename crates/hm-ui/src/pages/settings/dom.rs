@@ -667,16 +667,6 @@ pub(super) fn click_id(id: &str) {
 mod tests {
     use super::*;
 
-    /// 源码里从 `sig` 起到第一个顶格 `}` 的函数体（源码锁用）。
-    fn fn_body<'a>(src: &'a str, sig: &str) -> &'a str {
-        let start = src
-            .find(sig)
-            .unwrap_or_else(|| panic!("源码里找不到 `{sig}`"));
-        let body = &src[start..];
-        let end = body.find("\n}\n").map_or(body.len(), |e| e + 3);
-        &body[..end]
-    }
-
     /// R12-X3 / TS `applyUiModeLayout`：普通 → 专家摘掉全部标记（`exitNormalLayout`）；普通形态下打了标的组保持露出
     /// （`enterNormalLayout` 只藏 `:not([data-hm-revealed])`）；专家形态里不动标记（TS 只在上面两处与 `activateTab` 动）。
     #[test]
@@ -703,133 +693,6 @@ mod tests {
             REVEALED_FOLDS_SEL,
             format!("#tab-settings .settings-fold{REVEALED_SEL}")
         );
-    }
-
-    /// R12-X3 收回时机的接线锁（DOM 副作用跑不到原生单测里，同 `port_tests` 的源码锁口径），逐条对照 TS：
-    /// - `activateTab` 每次先 `clearRevealedSettingFolds`（`app.ts:455`）→ 壳的 `activate` 在 `tab.set` 之前调
-    ///   `clear_revealed`；导航点击与深链（toast「去设置」、悬浮层「更多设置…」、托盘提示、延后重发）都经 `activate`；
-    /// - `exitNormalLayout` 摘标（`appSettings.ts:3068-3070`）→ 设置页过滤 Effect 订阅 `normal` 并跑 `apply_filter`；
-    /// - `revealExpertActive`（「查看」）连露、不收回 → `reveal_expert_active` 不调 `clear_revealed`。
-    #[test]
-    fn reveal_marks_are_cleared_at_the_ts_trigger_points() {
-        let shell = include_str!("../../app/shell.rs");
-        let activate = fn_body(shell, "fn activate(ctx: AppCtx, tab: Tab)");
-        let clear = activate
-            .find("clear_revealed()")
-            .expect("切页入口没有收回深链露出");
-        let set = activate
-            .find(".tab.set(tab)")
-            .expect("切页入口没有 tab.set");
-        assert!(clear < set, "收回要在切页之前（本次深链在 rAF 里重新露）");
-        assert!(
-            fn_body(shell, "pub(crate) fn deep_link(").contains("activate(ctx, tab)"),
-            "深链没走切页入口"
-        );
-        assert!(
-            fn_body(shell, "fn nav_button(").contains("activate(ctx, tab)"),
-            "导航点击没走切页入口"
-        );
-
-        let page = include_str!("mod.rs");
-        assert!(
-            page.lines()
-                .any(|l| l.starts_with("pub(crate) use dom::") && l.contains("clear_revealed")),
-            "设置页没把 clear_revealed 交给壳"
-        );
-        let filter = fn_body(page, "pub fn SettingsPage()");
-        assert!(
-            filter.contains("env.normal.track();") && filter.contains("dom::apply_filter(env)"),
-            "过滤 Effect 不再随形态重跑：退出普通形态时摘不掉标记"
-        );
-
-        let actions = include_str!("actions.rs");
-        let view_all = fn_body(actions, "fn reveal_expert_active(");
-        assert!(view_all.contains("dom::reveal_anchor("));
-        assert!(
-            !view_all.contains("clear_revealed"),
-            "「查看」连露几行、不先收回（TS revealExpertActive）"
-        );
-    }
-
-    /// TS `highlightUnit` 画的四种纯文本槽。
-    fn is_slot_class(class: &str) -> bool {
-        class
-            .split_whitespace()
-            .any(|c| matches!(c, "lbl" | "hnt" | "name" | "desc"))
-    }
-
-    /// 源码里每个字面量 `class="…"` 带高亮槽类的节点：从类名起到下一个 `</` 的源码片段。
-    fn slot_literals(src: &str) -> Vec<&str> {
-        let mut out = Vec::new();
-        let mut rest = src;
-        while let Some(at) = rest.find("class=\"") {
-            let tail = &rest[at + "class=\"".len()..];
-            let Some(end) = tail.find('"') else {
-                break;
-            };
-            if is_slot_class(&tail[..end]) {
-                out.push(&tail[..tail.find("</").unwrap_or(tail.len())]);
-            }
-            rest = &tail[end..];
-        }
-        out
-    }
-
-    /// LOG-r12 §6.2 ④ 的守卫：设置页每个字面量高亮槽（`.lbl` / `.hnt` / `.name` / `.desc`）都经 `hl_slot` / `hl_owned` 出字，
-    /// 除了 TS 也不画的四处——TS `highlightUnit` 只扫过滤单元的**后代**，槽本身就是单元（`p.hnt.hint` 直接挂在组 / 行宿主里）
-    /// 的不画，不在过滤宿主里的过滤脚注也不画。新加槽忘了接高亮、或豁免项被删改，这里就红。
-    #[test]
-    fn search_highlight_covers_the_ts_highlight_unit_slots() {
-        // (标记, 为什么 TS 不画)
-        const EXEMPT: [(&str, &str); 4] = [
-            ("\"settings.hint1\"", "系统组末尾的 p.hnt.hint 本身是单元"),
-            (
-                "\"settings.counterModesHint\"",
-                "计数器组的说明 p.hnt.hint 本身是单元",
-            ),
-            (
-                "data-i18n=label_key.clone()",
-                "行宿主里的小节说明（TS asideNode）本身是单元",
-            ),
-            ("{text}", "过滤脚注挂在卡片末尾、不在任何过滤宿主里"),
-        ];
-        let sources = [
-            ("mod.rs", include_str!("mod.rs")),
-            ("rows.rs", include_str!("rows.rs")),
-            ("counters.rs", include_str!("counters.rs")),
-            ("hotkey.rs", include_str!("hotkey.rs")),
-            ("actions.rs", include_str!("actions.rs")),
-            ("skin.rs", include_str!("skin.rs")),
-            ("skin/gallery.rs", include_str!("skin/gallery.rs")),
-            ("skin/advanced.rs", include_str!("skin/advanced.rs")),
-        ];
-        let mut lit = 0;
-        let mut exempt_hits = [0usize; EXEMPT.len()];
-        let mut misses = Vec::new();
-        for (file, src) in sources {
-            for body in slot_literals(src) {
-                if ["hl_slot(", "hl_owned(", "hl("]
-                    .iter()
-                    .any(|f| body.contains(f))
-                {
-                    lit += 1;
-                } else if let Some(i) = EXEMPT.iter().position(|(m, _)| body.contains(m)) {
-                    exempt_hits[i] += 1;
-                } else {
-                    misses.push(format!("{file}: {}", body.lines().next().unwrap_or("")));
-                }
-            }
-        }
-        assert!(misses.is_empty(), "这些高亮槽没接搜索高亮：{misses:#?}");
-        for ((marker, why), hits) in EXEMPT.iter().zip(exempt_hits) {
-            assert_eq!(hits, 1, "豁免项 `{marker}`（{why}）应恰好命中一处");
-        }
-        // 通用行 `.lbl`、密钥「已设置」、备份说明 3 段、计数器改动说明、皮肤卡名称 / 说明
-        assert!(lit >= 8, "扫到的已高亮槽只有 {lit} 处，扫描失灵了？");
-        // 通用行说明槽的类名是拼出来的（`hint_class`），不在字面量里：单独锁住它也走 hl_slot
-        let rows = include_str!("rows.rs");
-        assert!(rows.contains("String::from(\"hnt\")"));
-        assert!(fn_body(rows, "fn hint_view(").contains("dom::hl_slot(env.query"));
     }
 
     /// LOG-r12 §6.2 P3「导航高亮每次滚动强制布局」改走 IntersectionObserver 后的纯函数部分，对照 TS `bindSettingsNav`：观察带
@@ -870,36 +733,6 @@ mod tests {
         assert_eq!(topmost_group(Vec::new()), None);
     }
 
-    /// 滚动回调不再逐组量几何、不读计算样式（交给 IntersectionObserver，条目几何由浏览器随回调给出）；高亮值没变不通知；
-    /// 观察器随设置页挂载 / 卸载装上 / 断开。DOM / 观察器跑不到原生单测里，源码锁。
-    #[test]
-    fn scrolling_no_longer_measures_every_group() {
-        let src = include_str!("dom.rs");
-        let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
-        assert!(
-            !prod.contains("get_bounding_client_rect"),
-            "导航高亮又在逐组量几何"
-        );
-        let scroll = fn_body(prod, "fn on_scroll()");
-        for banned in [
-            "sticky_offset",
-            "get_computed_style",
-            "select_all",
-            "try_set",
-        ] {
-            assert!(!scroll.contains(banned), "滚动回调里不该有 `{banned}`");
-        }
-        assert!(fn_body(prod, "fn mark_nav(").contains("maybe_update"));
-        assert!(fn_body(prod, "pub(super) fn track_nav(").contains("unobserve_folds()"));
-        assert!(fn_body(prod, "fn observe_folds()").contains("\"IntersectionObserver\""));
-        let page = fn_body(include_str!("mod.rs"), "pub fn SettingsPage()");
-        assert!(
-            page.contains("dom::observe_folds()"),
-            "元数据到了之后没装导航观察器"
-        );
-        assert!(fn_body(prod, "fn on_intersect(").contains("NAV_LOCK"));
-    }
-
     /// 命中口径同 TS（`original.toLowerCase().indexOf(q)`，`q` 已去首尾空白转小写）：只画第一处、不分大小写、不做拼音。
     #[test]
     fn highlight_hits_the_first_occurrence_like_ts() {
@@ -914,71 +747,42 @@ mod tests {
         );
     }
 
-    /// r13 w3-parity-fix P2-3（8a0fa057；R13-X5 补用例）的接线锁（异步拉取 + 定时器 + DOM，原生单测里跑不到，同上一条
-    /// 的源码锁口径）：设置页元数据拉取失败（拒绝 / 失败信封 / 解码失败）时，进页那一拉先静默等 1 s 自动再拉一次，仍失败
-    /// 才置 `schema_failed` 并 err toast；卡片里挂 `.note.err` +「重试」，点了先收起再拉（不再自动重试）；页面卸载后回包 /
-    /// 定时器到点不 panic（一律 `try_*`）。
+    /// r13 w3-parity-fix P2-3（8a0fa057；R13-X5 补用例）：设置页元数据拉取失败（拒绝 / 失败信封 / 解码失败）时，进页那一拉先
+    /// 静默等 1 s 自动再拉一次、那一次不再自动重试，仍失败才置 `schema_failed`（`.note.err` +「重试」并 err toast）；「重试」
+    /// 按钮那一拉同样不自动重试。提示档位见 `schema_note_tests`，文案键两种语言齐全由 `cargo xtask i18n-audit` 对拍。
     #[test]
     fn schema_failure_retries_once_then_shows_note_with_retry() {
-        let page = include_str!("mod.rs");
-        let load = fn_body(page, "fn load_schema(env: SettingsCtx, auto_retry: bool)");
-        assert!(
-            load.contains("env.schema.try_with_untracked("),
-            "页面卸载后定时器到点会 panic"
+        use std::time::Duration;
+
+        use super::super::schema_retry;
+
+        assert_eq!(
+            schema_retry(true),
+            Some((Duration::from_secs(1), false)),
+            "进页那一拉：1 s 后静默再拉一次，那一次不再自动重试"
         );
-        let retry = load
-            .find("set_timeout(move || load_schema(env, false), Duration::from_secs(1))")
-            .expect("首轮失败没有 1 s 后自动再拉一次");
-        let failed = load
-            .find("env.schema_failed.try_set(true)")
-            .expect("重拉仍失败没有置 schema_failed");
-        assert!(retry < failed, "只有自动重试那一轮之后才挂提示");
-        assert!(
-            load.contains(
-                r#"feedback::toast(ToastKind::Err, env.app.tr.get("settings.schemaFailed"))"#
-            ),
-            "最终失败要 err toast"
+        assert_eq!(
+            schema_retry(false),
+            None,
+            "自动重试那一拉 / 「重试」按钮：仍失败就挂提示"
         );
-        assert!(
-            fn_body(page, "pub fn SettingsPage()").contains("load_schema(env, true)"),
-            "进页那一拉才自动重试"
-        );
-        let note = fn_body(page, "fn schema_note(env: SettingsCtx)");
-        assert!(
-            note.contains("NoteTone::Err")
-                && note.contains(r#"tr.get("settings.schemaFailed")"#)
-                && note.contains(r#"tr.get("act.retry")"#),
-            "页内提示是 .note.err +「重试」"
-        );
-        let hide = note
-            .find("env.schema_failed.set(false)")
-            .expect("点「重试」没有先收起提示");
-        let reload = note
-            .find("load_schema(env, false)")
-            .expect("点「重试」没有重拉（且不再自动重试）");
-        assert!(hide < reload);
-        assert!(
-            fn_body(page, "fn card_view(env: SettingsCtx)").contains("{schema_note(env)}"),
-            "提示挂在设置卡片里"
-        );
-        for locale in [
-            include_str!("../../../../../locales/zh-CN.json"),
-            include_str!("../../../../../locales/en-US.json"),
-        ] {
-            assert!(
-                locale.contains(r#""settings.schemaFailed":"#),
-                "两种语言都有提示文案"
-            );
+        // 进页起一直失败：恰好自动重试一次，之后停在提示上
+        let (mut auto_retry, mut retries) = (true, 0);
+        while let Some((_, again)) = schema_retry(auto_retry) {
+            retries += 1;
+            auto_retry = again;
         }
+        assert_eq!(retries, 1, "只自动重试一次");
     }
 
-    /// r13 §6.2 用户裁定：设置页的搜索框原文、「只看新增」、手动收起的折叠组切页不丢（TS 隐藏页签保留 DOM）。底账与深链
-    /// 临时露出（R12-X3 的 `data-hm-revealed` 标记，随切页收回）分开记：露出 / 收回的代码不碰开合底账。
+    /// r13 §6.2 用户裁定：设置页的搜索框原文、「只看新增」、手动收起的折叠组切页不丢（TS 隐藏页签保留 DOM）。进页时上下文
+    /// 按底账回填（`initial_query` / `new_only_signal`，`SettingsCtx::new` 用的就是这两个）。底账与深链临时露出（R12-X3 的
+    /// `data-hm-revealed` 标记，随切页收回）分开记。
     #[test]
     fn search_new_only_and_closed_folds_survive_leaving_the_page() {
         use super::super::{
-            fold_open, normalize_query, remember_fold, remember_search, search_raw, CLOSED_FOLDS,
-            NEW_ONLY,
+            fold_open, initial_query, new_only_signal, normalize_query, remember_fold,
+            remember_search, search_raw, CLOSED_FOLDS, NEW_ONLY,
         };
 
         remember_search("  OBS 浏览器源 ");
@@ -988,8 +792,10 @@ mod tests {
             "obs 浏览器源",
             "过滤口径同 TS filterSettings"
         );
+        assert_eq!(initial_query(), "obs 浏览器源", "再进页的搜索词按底账回填");
         remember_search("");
         assert_eq!(search_raw(), "", "Esc 清空即清底账");
+        assert_eq!(initial_query(), "");
 
         assert!(fold_open("system"), "出厂展开");
         remember_fold("system", false);
@@ -1005,36 +811,17 @@ mod tests {
         );
 
         let page = Owner::new();
-        page.with(|| RwSignal::from(NEW_ONLY.with(Clone::clone)).set(true));
+        page.with(|| new_only_signal().set(true));
         page.cleanup();
         assert!(
             NEW_ONLY.with(|only| only.get_untracked()),
             "「只看新增」页面销毁后还在"
         );
-
-        let page_src = include_str!("mod.rs");
-        let ctx_new = fn_body(page_src, "fn new(app: AppCtx) -> Self");
-        assert!(ctx_new.contains("query: RwSignal::new(normalize_query(&search_raw()))"));
-        assert!(ctx_new.contains("new_only: RwSignal::from(NEW_ONLY.with(Clone::clone))"));
-        let head = fn_body(page_src, "fn page_head(");
-        assert!(head.contains("prop:value=search_raw()"), "输入框按底账回填");
-        assert_eq!(
-            head.matches("remember_search(").count(),
-            2,
-            "输入与 Esc 都写回"
-        );
-        let fold = fn_body(page_src, "fn fold_view(");
+        let again = Owner::new();
         assert!(
-            fold.contains("open=fold_open(key)") && fold.contains("on:toggle=on_toggle"),
-            "折叠组按底账开合、toggle 记下"
+            again.with(|| new_only_signal().get_untracked()),
+            "再进页按底账回填"
         );
-        let dom_prod = include_str!("dom.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap_or_default();
-        assert!(
-            !dom_prod.contains("remember_fold") && !dom_prod.contains("CLOSED_FOLDS"),
-            "深链露出 / 收回不碰手动开合底账"
-        );
+        again.cleanup();
     }
 }

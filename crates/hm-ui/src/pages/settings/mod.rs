@@ -171,7 +171,7 @@ impl SettingsCtx {
                         .is_some_and(|mode| mode != "expert")
                 })
             }),
-            query: RwSignal::new(normalize_query(&search_raw())),
+            query: RwSignal::new(initial_query()),
             row_errors: RwSignal::new(HashMap::new()),
             skin_issues: RwSignal::new(None),
             frame,
@@ -179,7 +179,7 @@ impl SettingsCtx {
             update_src: Memo::new(move |_| hs.with(|h| h.update_src)),
             expert_active,
             book,
-            new_only: RwSignal::from(NEW_ONLY.with(Clone::clone)),
+            new_only: new_only_signal(),
             note: RwSignal::new((false, 0, 0)),
             nav: RwSignal::new(String::new()),
             http_url: http_overlay_url(app),
@@ -266,6 +266,16 @@ fn normalize_query(raw: &str) -> String {
     raw.trim().to_lowercase()
 }
 
+/// 进页时的搜索词：按底账里的原文回填后的过滤口径（[`SettingsCtx::new`]）。
+fn initial_query() -> String {
+    normalize_query(&search_raw())
+}
+
+/// 进页时「只看新增」的句柄：与页外底账是同一个信号，页面销毁后值还在（[`SettingsCtx::new`]）。
+fn new_only_signal() -> RwSignal<bool> {
+    RwSignal::from(NEW_ONLY.with(Clone::clone))
+}
+
 /// 折叠组进页时展开与否（用户收起过的保持收起）。
 fn fold_open(key: &str) -> bool {
     CLOSED_FOLDS.with_borrow(|closed| !closed.contains(&key))
@@ -308,12 +318,18 @@ fn load_schema(env: SettingsCtx, auto_retry: bool) {
             Ok(IpcReply::Failed(refused)) => report_refused(SCHEMA_CMD, refused.error.as_deref()),
             Err(err) => bridge::report_error(SCHEMA_CMD, &err),
         }
-        if auto_retry {
-            set_timeout(move || load_schema(env, false), Duration::from_secs(1));
+        if let Some((delay, again)) = schema_retry(auto_retry) {
+            set_timeout(move || load_schema(env, again), delay);
         } else if env.schema_failed.try_set(true).is_none() {
             feedback::toast(ToastKind::Err, env.app.tr.get("settings.schemaFailed"));
         }
     });
+}
+
+/// 元数据拉取失败后的下一步（[`load_schema`]）：进页那一拉（`auto_retry`）静默等 1 s 再拉一次、那一次不再自动重试，
+/// 回 `Some((等待, 下一拉的 auto_retry))`；否则 `None`——置 `schema_failed` 挂页内提示并 err toast。
+fn schema_retry(auto_retry: bool) -> Option<(Duration, bool)> {
+    auto_retry.then_some((Duration::from_secs(1), false))
 }
 
 /* ───────────────────────── 页面 ───────────────────────── */
