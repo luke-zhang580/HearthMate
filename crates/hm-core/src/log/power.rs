@@ -3715,4 +3715,88 @@ mod tests {
         assert!(events.is_empty());
         assert!(p.parse_error_report().is_none());
     }
+
+    /// AC-S13（C4 部分）：确定性伪随机（xorshift64，固定种子、不加依赖）拼出的日志行喂给解析器，
+    /// 不得 panic。行取自真实形态的片段，随机地截断 / 拼接 / 插入杂字节，覆盖畸形输入路径。
+    #[test]
+    fn pseudo_random_lines_never_panic() {
+        struct Rng(u64);
+        impl Rng {
+            fn next(&mut self) -> u64 {
+                self.0 ^= self.0 << 13;
+                self.0 ^= self.0 >> 7;
+                self.0 ^= self.0 << 17;
+                self.0
+            }
+            fn below(&mut self, n: usize) -> usize {
+                (self.next() % n as u64) as usize
+            }
+        }
+        const FRAGMENTS: &[&str] = &[
+            "D 10:00:00.0000000 GameState.DebugPrintPower() - ",
+            "CREATE_GAME",
+            "    GameEntity EntityID=",
+            "    Player EntityID=2 PlayerID=",
+            "        tag=",
+            "CARDTYPE",
+            "value=",
+            "FULL_ENTITY - Creating ID=",
+            " CardID=",
+            "SHOW_ENTITY - Updating Entity=[entityName=x id=",
+            "TAG_CHANGE Entity=",
+            "BLOCK_START BlockType=PLAY Entity=",
+            "BLOCK_END",
+            " zone=HAND zonePos=",
+            " cardId=",
+            " player=",
+            "[hi=1 lo=2]",
+            "]",
+            "[",
+            "=",
+            "-",
+            "99999999999999999999",
+            "-1",
+            "0",
+            "\u{e9}\u{4e2d}\u{6587}\u{1f600}",
+            "\t",
+            " ",
+            "\r",
+        ];
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut parser = PowerLogParser::new();
+        let mut sink = Vec::new();
+        for _ in 0..3_000 {
+            let mut line = String::new();
+            for _ in 0..1 + rng.below(8) {
+                line.push_str(FRAGMENTS[rng.below(FRAGMENTS.len())]);
+                if rng.below(3) == 0 {
+                    line.push_str(&(rng.next() % 1_000).to_string());
+                }
+            }
+            // 随机在字符边界上截断，模拟被截的半行
+            if rng.below(4) == 0 {
+                let cut = rng.below(line.len() + 1);
+                let cut = (0..=cut)
+                    .rev()
+                    .find(|&i| line.is_char_boundary(i))
+                    .unwrap_or(0);
+                line.truncate(cut);
+            }
+            parser.handle_line_into(&line, &mut sink);
+            if sink.len() > 4_096 {
+                sink.clear();
+            }
+        }
+        // 解析器收了这些畸形行之后仍能正常开局
+        sink.clear();
+        feed(
+            &mut parser,
+            &[
+                "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+                "D 10:00:00.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1",
+            ],
+        );
+        let _ = parser.parse_error_report();
+        let _ = parser.malformed_lines_total();
+    }
 }
