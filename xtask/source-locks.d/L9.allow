@@ -1,9 +1,2 @@
-crates/hm-app/src/clipboard.rs::poll_emits_banner_then_notices_outside_the_lock  # 待裁（非 K）：锁外取可见性防死锁，B 需效果 trait 记录调用序
-crates/hm-app/src/integrations/host.rs::app_host_source_implements_all_seven_methods  # 待裁（非 K）：建议 T，去掉 IntegrationHost 四条默认体
-crates/hm-app/src/memory.rs::window_tracking_is_decoupled_from_the_memory_reader_switch  # 待裁（非 K）：B 需把跟窗一拍的门控抽成纯函数
 crates/hm-app/src/settings.rs::keyring_entries_are_built_in_one_place  # K：凭据只有一个构造点（按整个 crate 扫描）
-crates/hm-app/src/status_page.rs::settings_anchors_are_rows_of_the_settings_schema  # 待裁（非 K）：深链锚点 ↔ schema 一致性，宜挪 xtask lint
-crates/hm-app/src/stores_lock_tests.rs::store_flush_loop_is_supervised_and_never_awaits_the_cloud_round  # 待裁（非 K）：B 需效果 trait 驱动 store_flush_tick
 crates/hm-app/src/tls.rs::run_installs_provider_before_builder_and_obs_no_longer_installs_lazily  # K：TLS 加密实现单一来源、建 Builder 前装好
-crates/hm-contract/tests/settings_ui_de_tables.rs::checker_reports_each_kind_of_drift  # 待裁（非 K）：手写反序列化表对照 lint，建议 D 或挪 xtask
-crates/hm-contract/tests/settings_ui_de_tables.rs::handwritten_tables_follow_the_serde_attributes  # 待裁（非 K）：同上

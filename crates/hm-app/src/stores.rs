@@ -5487,12 +5487,17 @@ pub fn spawn_flush_loop(app: &AppHandle) {
             if ctx.with(|c| c.is_quitting) {
                 return;
             }
+            let stores = ctx.stores();
+            let host = LiveFlushHost {
+                handle: &handle,
+                ctx: &ctx,
+            };
             let tick = ctx
                 .supervisor()
                 .tick_async(
                     LoopId::StoreFlush,
                     crate::logging::now_ms,
-                    store_flush_tick(&handle, &mut since_retry),
+                    store_flush_tick(&host, &stores, &mut since_retry),
                 )
                 .await;
             if let Tick::Panicked { backoff_ms } = tick {
@@ -5504,35 +5509,61 @@ pub fn spawn_flush_loop(app: &AppHandle) {
     });
 }
 
+/// flush 一拍对宿主的依赖（A2-08）。构筑云刷新只能经同步的
+/// [`FlushHost::spawn_constructed_cloud_refresh`]「另起」：一拍里没有可 await 的云刷新 future，
+/// 也拿不到 `AppHandle` 去直接跑 [`refresh_cloud_stats`]。生产实现是 [`LiveFlushHost`]，单测用记录桩。
+trait FlushHost {
+    /// 设置里开着云统计吗（`cloudStatsEnabled`）。
+    fn cloud_stats_enabled(&self) -> bool;
+    /// 另起任务跑一轮构筑云刷新，**同步返回**、不等它（A2-08）。
+    fn spawn_constructed_cloud_refresh(&self);
+    /// 推一帧。
+    fn broadcast(&self);
+}
+
+/// [`FlushHost`] 的生产实现：`AppHandle` + `AppContext`。
+struct LiveFlushHost<'a> {
+    handle: &'a AppHandle,
+    ctx: &'a AppContext,
+}
+
+impl FlushHost for LiveFlushHost<'_> {
+    fn cloud_stats_enabled(&self) -> bool {
+        self.ctx.with(|c| c.settings.flag("cloudStatsEnabled"))
+    }
+
+    fn spawn_constructed_cloud_refresh(&self) {
+        spawn_constructed_cloud_refresh(self.handle);
+    }
+
+    fn broadcast(&self) {
+        crate::app::broadcast(self.handle);
+    }
+}
+
 /// 存储 flush 循环的一拍。
-async fn store_flush_tick(handle: &AppHandle, since_retry: &mut u32) {
-    let Some(ctx) = handle.try_state::<AppContext>() else {
-        return;
-    };
-    let stores = ctx.stores();
+async fn store_flush_tick(host: &impl FlushHost, stores: &Arc<Stores>, since_retry: &mut u32) {
     // 构筑卡组刷新的 500 ms 合并窗：到期另起任务跑，不在本循环里 await（A2-08）
-    if stores.constructed_refresh_due(Clock::System.now_ms())
-        && ctx.with(|c| c.settings.flag("cloudStatsEnabled"))
-    {
-        spawn_constructed_cloud_refresh(handle);
+    if stores.constructed_refresh_due(Clock::System.now_ms()) && host.cloud_stats_enabled() {
+        host.spawn_constructed_cloud_refresh();
     }
     let flushed = stores.flush_arena_contains();
     // 卡库下载进度变了：推一帧（C2-06；本循环 250 ms 一拍，下载期间最多 4 帧/s）
     let cards_progress = stores.take_cards_progress_dirty();
     // 离线快照模式 / 国服兜底可用性翻转：推一帧，状态页「网络」行跟上（WP-4F）
     let net_changed = stores.take_net_health_dirty();
-    let stores_bg = Arc::clone(&stores);
+    let stores_bg = Arc::clone(stores);
     let _ = tauri::async_runtime::spawn_blocking(move || stores_bg.flush_dirty()).await;
     *since_retry += 1;
     // 每 ~30 s 试一次重投（磁盘恢复后队列要能自己走完）
     if *since_retry >= 120 {
         *since_retry = 0;
-        let stores_bg = Arc::clone(&stores);
+        let stores_bg = Arc::clone(stores);
         let _ =
             tauri::async_runtime::spawn_blocking(move || stores_bg.retry_pending_matches()).await;
     }
     if flushed || cards_progress || net_changed {
-        crate::app::broadcast(handle);
+        host.broadcast();
     }
 }
 

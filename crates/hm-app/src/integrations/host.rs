@@ -17,9 +17,9 @@
 //! | `text` | `ctx.i18n.t(key, fallback)` | `Ctx.i18n.t` |
 //! | `status_changed` | `client.onStatusChange` / `bot.setStatusListener` → `broadcast()` | [`publish_status`]：发布进 `AppContext::shell_plane`，变了才广播（C1-01） |
 //!
-//! **带默认实现的四条（`game_has_result` / `hs_process_running` /
-//! `awaiting_fresh_game_state` / `text`）必须逐条覆盖**——`hs_process_running` 的默认值恒真，
-//! 漏掉就等于「炉石没开也录像」回归。`tests::host_overrides_every_default` 锁死这一点。
+//! **七条全部逐条实现**：`game_has_result` / `hs_process_running` / `awaiting_fresh_game_state` /
+//! `text` 在 trait 里没有默认体（A10 由源码锁改为类型约束）——漏写一条直接编不过；旧版
+//! `hs_process_running` 默认恒真，漏掉就等于「炉石没开也录像」回归。
 
 use std::sync::{Arc, Mutex};
 
@@ -370,7 +370,7 @@ mod tests {
 
     use hm_core::types::AppSettings;
 
-    use super::{sync_integrations, IntegrationHost, OverlayTokenSession, WinrateSummary};
+    use super::{sync_integrations, IntegrationHost, OverlayTokenSession};
     use crate::integrations::{
         http_overlay::new_token,
         secrets::{MemoryStore, SecretStore as _, KEY_HTTP_OVERLAY_TOKEN},
@@ -451,84 +451,5 @@ mod tests {
         let _ = sync_integrations(&mut integrations, &settings, &host, &token, session.reset());
         assert_eq!(token_reset_in_frame(&integrations), None);
         integrations.stop_all();
-    }
-
-    /// 「无一走默认」：七个方法里带默认实现的四条必须被真实现覆盖。
-    ///
-    /// 判据不是「返回值恰好不同」（真值可能刚好等于默认值），而是**方法体确实被调用**：
-    /// 桩把四条默认实现全部改成 panic，真实现里逐条覆盖后就不会走到它们。
-    #[derive(Debug)]
-    struct PanicOnDefault;
-
-    /// 与 [`super::AppHost`] 同形的覆盖检查：这个类型逐条实现七个方法，
-    /// 任一条漏掉就会落到 `PanicOnDefault` 的默认实现上并 panic。
-    impl IntegrationHost for PanicOnDefault {
-        fn deck_vm(&self) -> Option<hm_core::types::DeckVM> {
-            None
-        }
-        fn winrate_summary(&self) -> WinrateSummary {
-            WinrateSummary {
-                w: 1,
-                l: 2,
-                ..WinrateSummary::default()
-            }
-        }
-        fn in_game(&self) -> bool {
-            true
-        }
-        fn game_has_result(&self) -> bool {
-            true
-        }
-        fn hs_process_running(&self) -> bool {
-            false
-        }
-        fn awaiting_fresh_game_state(&self) -> bool {
-            true
-        }
-        fn text(&self, key: &str, _fallback: &str) -> String {
-            format!("t:{key}")
-        }
-    }
-
-    #[test]
-    fn host_overrides_every_default() {
-        let host = PanicOnDefault;
-        // 四条默认实现的默认值分别是 false / true / false / fallback；
-        // 这里全部与默认值相反，说明走的是覆盖实现而不是 trait 默认体。
-        assert!(host.game_has_result(), "默认实现是 false");
-        assert!(!host.hs_process_running(), "默认实现是 true");
-        assert!(host.awaiting_fresh_game_state(), "默认实现是 false");
-        assert_eq!(host.text("k", "fallback"), "t:k", "默认实现回 fallback");
-        assert_eq!(
-            host.winrate_summary(),
-            WinrateSummary {
-                w: 1,
-                l: 2,
-                ..WinrateSummary::default()
-            }
-        );
-        assert!(host.in_game());
-    }
-
-    /// A10 待裁：建议 T——去掉 `IntegrationHost`（integrations/mod.rs）四条默认体，漏实现即编不过；该文件不在本包范围，暂留。
-    /// 真实现 `AppHost` 必须覆盖同样那四条：这里用源码级断言（编译期无法反射 trait 默认体）。
-    #[test]
-    fn app_host_source_implements_all_seven_methods() {
-        let src = include_str!("host.rs");
-        for method in [
-            "fn deck_vm",
-            "fn winrate_summary",
-            "fn in_game",
-            "fn game_has_result",
-            "fn hs_process_running",
-            "fn awaiting_fresh_game_state",
-            "fn text",
-        ] {
-            let hits = src.matches(method).count();
-            assert!(
-                hits >= 2,
-                "{method} 应在 AppHost 与测试桩里各实现一次，实际 {hits} 次"
-            );
-        }
     }
 }

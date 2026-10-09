@@ -114,7 +114,7 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
     });
     // pid 解析比跟窗贵得多（进程快照 + 模块扫描）：复用进程探测循环 2 s 一次的结果
     // （AR-07：探测独立于本开关；此前这里自己每 13 拍解析一次）
-    let Some(pid) = ctx.with(|c| c.hs_pid) else {
+    let Some(pid) = ctx.with(|c| window_tracking_pid(c)) else {
         // 炉石没在跑：与上面同理，清掉上一帧
         let had = ctx.with(clear_window_frame);
         if had {
@@ -145,6 +145,13 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
         // 窗口真变了（移动 / 缩放 / 前后台 / 全屏切换）：推一帧（C1-12）
         crate::app::broadcast(handle);
     }
+}
+
+/// 跟窗一拍的门控（D-19）：只看进程探测循环给的 `hs_pid`，**不看 `memoryReaderEnabled`**——
+/// 关掉内存读取只停内存读取线程，跟窗 / 失焦隐藏照常（F2-07）。跟窗要加任何门控都加在这里，
+/// 由 `window_tracking_is_decoupled_from_the_memory_reader_switch` 钉住。
+pub(crate) fn window_tracking_pid(c: &crate::context::Ctx) -> Option<u32> {
+    c.hs_pid
 }
 
 /// 一帧跟窗结果写进 `Ctx`；返回 `hs.hsWindow` 的内容是否变了（变了调用方 `broadcast()`，C1-12）。
@@ -218,18 +225,10 @@ fn refresh_hs_window_timestamp(vm: &mut Option<hm_core::types::HsWindowVM>, now:
 /// **不打开进程、不枚举模块、不读内存**，所以关掉内存读取后进程探测与跟窗仍在，也不再每 2 s
 /// 以 `PROCESS_VM_READ` 打开一次游戏进程。旧实现走 `find_hearthstone`（附着判定：OpenProcess +
 /// 模块枚举），只是为了拿 pid。闪屏期（mono 还没加载）同样给出 pid。
-#[cfg(windows)]
-#[must_use]
-pub fn hearthstone_pid() -> Option<u32> {
-    hm_memory::proc::find_hearthstone_pid()
-}
-
-/// Linux 占位：返回「找不到」而非 panic（规格 §2.4）。
-#[cfg(not(windows))]
-#[must_use]
-pub fn hearthstone_pid() -> Option<u32> {
-    None
-}
+///
+/// 直接是它的别名（A10：不再写一层函数体，拿 pid 就不可能改走附着判定）；非 Windows 上
+/// hm-memory 的占位实现返回「找不到」而非 panic（规格 §2.4）。
+pub use hm_memory::proc::find_hearthstone_pid as hearthstone_pid;
 
 /* ─────────────────────── 内存读取线程 ─────────────────────── */
 
@@ -801,28 +800,33 @@ pub fn sync_memory_reader(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    /// A10 待裁：跟窗一拍绑死 `AppHandle<Wry>` / Win32，B 需先把一拍的门控决策抽成纯函数（改生产结构），暂留。
-    /// D-19 接线守卫：跟窗一拍不读 `memoryReaderEnabled`（关掉内存读取仍能跟窗 / 失焦隐藏），
-    /// pid 走不打开进程的 `find_hearthstone_pid`。两处都绑死 `AppHandle<Wry>` / Win32，钉在源码上。
+    /// D-19：跟窗一拍的门控只看进程探测给的 pid，与 `memoryReaderEnabled` 解耦——关掉内存读取
+    /// 仍能跟窗 / 失焦隐藏（F2-07）；pid 来源 `hearthstone_pid` 就是 hm-memory 不打开进程的
+    /// `find_hearthstone_pid` 的别名（`pub use`，没有函数体可漂移；该函数体由 hm-memory
+    /// `pid_lookup_never_opens_the_process` 守着）。
     #[test]
     fn window_tracking_is_decoupled_from_the_memory_reader_switch() {
-        let src = include_str!("memory.rs");
-        let tick = src
-            .split("fn window_tracker_tick(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("window_tracker_tick 的函数体");
-        assert!(
-            !tick.contains(r#"flag("memoryReaderEnabled")"#),
-            "跟窗不得受内存读取开关门控"
+        let dir = tempfile::tempdir().expect("临时目录");
+        let app = crate::context::test_context(dir.path());
+        let mut off = serde_json::Map::new();
+        off.insert(
+            "memoryReaderEnabled".to_string(),
+            serde_json::Value::Bool(false),
         );
-        let pid = src
-            .split("pub fn hearthstone_pid() -> Option<u32> {")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("hearthstone_pid 的函数体");
-        assert!(pid.contains("hm_memory::proc::find_hearthstone_pid()"));
-        assert!(!pid.contains("find_hearthstone()"), "拿 pid 不该走附着判定");
+        app.with(|c| c.settings.set(&off)).expect("关掉内存读取");
+        assert!(!app.with(|c| c.settings.flag("memoryReaderEnabled")));
+        app.with(|c| c.hs_pid = Some(4242));
+        assert_eq!(
+            app.with(|c| super::window_tracking_pid(c)),
+            Some(4242),
+            "关掉内存读取仍跟窗"
+        );
+        app.with(|c| c.hs_pid = None);
+        assert_eq!(
+            app.with(|c| super::window_tracking_pid(c)),
+            None,
+            "炉石没在跑才停"
+        );
     }
 
     /// IR-D-03：进程内采样周期与侧车逐值一致（`sched::full_interval_ms`：疑点 5 s / 热态 200 ms /

@@ -1,4 +1,6 @@
-//! A10 待裁：手写反序列化表 ↔ serde 属性的文本对照（含变异自测），属 lint；行为侧由 settings_ui.rs 的 `structs_deserialize_like_the_derived_versions` 等覆盖。建议 D 或挪 xtask，暂留。
+//! 仓库级 lint（A10 自 `crates/hm-contract/tests/` 挪来）：手写反序列化表 ↔ serde 属性的文本对照（含变异自测）。
+//! 行为侧由 hm-contract `settings_ui.rs` 的 `structs_deserialize_like_the_derived_versions` 等覆盖，但那边的 `derived`
+//! 镜像同样是手抄的，所以这份对照仍要留着，只是归到 xtask（源码文本检查的归处）。
 //! 设置页 schema 的**手写反序列化表**与类型声明上的 serde 属性一致（LOG-r12 NEW-r12-mainstate-02）。
 //!
 //! `src/settings_ui.rs` 的结构体与两个内部打标枚举不 derive `Deserialize`（体积规约 W-9 / W-12），反序列化按字段手写：
@@ -16,7 +18,7 @@
 //!
 //! 纯文本对照（不编译、不反序列化），口径与模块头「手写反序列化」一节的说明一致；末尾的变异自测证明它真能抓到漂移。
 
-const SRC: &str = include_str!("../src/settings_ui.rs");
+const SRC: &str = include_str!("../../crates/hm-contract/src/settings_ui.rs");
 
 /* ───────────────────────── 文本工具 ───────────────────────── */
 
