@@ -704,6 +704,30 @@ pub(crate) fn write_setting_patch<'a>(
     }
 }
 
+/// 宿主自己发起的设置写（U6：Twitch 授权落令牌 / 断开清令牌，[`crate::integrations::twitch_auth`]）。
+///
+/// 与 `set-setting` 同一把串行闸：取 [`AppContext::settings_serial`] → 读旧热键 → 按「此刻到达」领号写
+/// （[`AppContext::write_settings`]）→ 按旧值算副作用并跑完，守卫持到副作用结束。补丁由宿主拼好，不经渲染层的
+/// 净化 / 角色裁剪。返回失败的副作用步骤名（设置已落盘，副作用失败不等于保存失败）。
+///
+/// **只在非主线程调**：副作用里有要同步等主线程的步骤。
+pub(crate) fn write_host_settings(
+    app: &AppHandle,
+    patch: &Map<String, Value>,
+) -> Result<Vec<String>, SettingsError> {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return Err(SettingsError::Write("宿主上下文未装配".to_string()));
+    };
+    let _serial = ctx.settings_serial();
+    let prev_hotkey = ctx.with(|c| c.settings.text("hotkeyToggleOverlay").to_string());
+    ctx.write_settings(patch)?;
+    Ok(run_side_effects(
+        app,
+        &ctx,
+        &side_effects_for(patch, &prev_hotkey),
+    ))
+}
+
 /// `set-setting` 的命令名（Tauri 把渲染层的 `set-setting` 换成下划线形式分发）。
 pub const SET_SETTING_COMMAND: &str = "set_setting";
 /// `set-lang` 的命令名。
