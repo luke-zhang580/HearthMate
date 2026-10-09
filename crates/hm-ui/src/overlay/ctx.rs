@@ -119,6 +119,8 @@ pub(crate) struct OverlayFrame {
     pub expert: Memo<bool>,
     /// `overlay.matchKey`（新一局复位用；首帧前空串）
     pub match_key: Memo<String>,
+    /// `overlay` 里决定面板显隐的五个开关（首帧前 `None`）：[`OverlayCtx::panel_shown`] 读它，`overlay` 其余字段变了不重跑
+    pub panel_flags: Memo<Option<PanelFlags>>,
 }
 
 /// 子树记忆的一步（`Memo::new_owning` 的函数体）：上一份与本帧子树相等就原样留下（不克隆、不通知读者），不等才克隆一份
@@ -133,8 +135,9 @@ pub(crate) fn memo_step<T: Clone + PartialEq>(
     }
 }
 
-/// 子树记忆（[`memo_step`]）：直接订阅整帧信号，每帧都重算、都比一遍。`OverlayFrame` 的段记忆改走 [`FrameSplit`]；
-/// 这里只留给壳在根上另派生的子树（`mod.rs` 的皮肤分片）。`pick` 用函数指针——每种子树类型只单态化一份（体积规约 W-11）。
+/// 单独一段的子树记忆：自带一个只管这一段的分段器（[`FrameSplit`]），给壳在根上另派生的子树用（`mod.rs` 的皮肤分片）。
+/// 改前它直接订阅整帧信号，每帧都重算、深比较、把下游（皮肤注入 / 阶段记账）全部唤醒；现在每帧只在分段器里比一次，
+/// 段没变不标脏、下游不唤醒（r15-s4-fanout）。`pick` 用函数指针——每种子树类型只单态化一份（体积规约 W-11）。
 pub(crate) fn subtree<T>(
     state: FrameSignal<OverlayState>,
     pick: fn(&OverlayState) -> Option<&T>,
@@ -142,9 +145,10 @@ pub(crate) fn subtree<T>(
 where
     T: Clone + PartialEq + Send + Sync + 'static,
 {
-    Memo::new_owning(move |prev: Option<Option<T>>| {
-        state.with(|s| memo_step(prev, s.as_deref().and_then(pick)))
-    })
+    let mut split = FrameSplit::default();
+    let memo = split.subtree(state, pick);
+    split.install(state);
+    memo
 }
 
 /* ───────────────────────── 分段器（r15-s4-fanout） ───────────────────────── */
@@ -195,7 +199,7 @@ pub(crate) fn split_step<T: Clone + PartialEq>(
 /// 路径上，不挪进解码 / `prepare`）。换帧时把每个有人读过的段「上一帧 / 本帧」比一次，不等才涨该段版本。
 ///
 /// 改前每帧整帧信号把 20 多个段记忆全部标脏，它们下游的 Memo / Effect 全部被唤醒、各自回头重算段记忆再深比较；现在整帧
-/// 信号只剩 `seq` / 分段器 / 皮肤分片三个订阅者，没变的段不标脏、下游不唤醒。比较总数不增（每段每帧仍至多一次深比较），
+/// 信号只剩 `seq` 与两个分段器（这里 + 皮肤分片的 [`subtree`]）三个订阅者，没变的段不标脏、下游不唤醒。比较总数不增（每段每帧仍至多一次深比较），
 /// 变了的段在段记忆里不再比第二遍（[`split_step`]）。
 ///
 /// 不少更新：段内任一字段变了，`same` 就不等（它就是段记忆原来用的同一个 `PartialEq`），版本必涨，段记忆必被标脏并在下次
@@ -333,6 +337,7 @@ impl OverlayFrame {
             match_key: Memo::new(move |_| {
                 overlay.with(|o| o.as_ref().map(|o| o.match_key.clone()).unwrap_or_default())
             }),
+            panel_flags: Memo::new(move |_| overlay.with(|o| o.as_ref().map(PanelFlags::of))),
         };
         split.install(state);
         frame
@@ -441,8 +446,8 @@ impl OverlayCtx {
         let solo = self.solo;
         let base = self
             .frame
-            .overlay
-            .with(|o| o.as_ref().is_some_and(|vm| panel_visible(solo, p, vm)));
+            .panel_flags
+            .with(|f| f.is_some_and(|f| panel_visible_by(solo, p, f)));
         base && !self.ui.panel_hidden_by_hotkey(p)
     }
 }
@@ -458,18 +463,45 @@ pub(crate) fn use_overlay() -> OverlayCtx {
 /// - 独立面板窗：只有本窗口那一块可能显示——卡组 / 对手两扇窗本面板恒显（TS `layoutPanels` 的 solo 分支），
 ///   战棋 / 竞技场窗看 `solo.bg` / `solo.arena`；其余面板留在 DOM 里带 `hidden`。
 pub(crate) fn panel_visible(solo: Option<PanelName>, p: PanelName, vm: &OverlayVM) -> bool {
+    panel_visible_by(solo, p, PanelFlags::of(vm))
+}
+
+/// `OverlayVM` 里 [`panel_visible`] 读的全部五项（r15-s4-fanout）：四块面板的显隐只随这五项变，面板根 class / 阶段记账
+/// 读这份窄记忆（[`OverlayFrame::panel_flags`]），`overlay` 别的字段（留牌建议、阶段标记、对局键……）变了不重跑。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PanelFlags {
+    deck: bool,
+    opp: bool,
+    bg: bool,
+    solo_bg: bool,
+    solo_arena: bool,
+}
+
+impl PanelFlags {
+    fn of(vm: &OverlayVM) -> Self {
+        Self {
+            deck: vm.panels.deck,
+            opp: vm.panels.opp,
+            bg: vm.panels.bg,
+            solo_bg: vm.solo.bg,
+            solo_arena: vm.solo.arena,
+        }
+    }
+}
+
+fn panel_visible_by(solo: Option<PanelName>, p: PanelName, f: PanelFlags) -> bool {
     match solo {
         None => match p {
-            PanelName::Deck => vm.panels.deck,
-            PanelName::Opp => vm.panels.opp,
-            PanelName::Bg => vm.panels.bg,
+            PanelName::Deck => f.deck,
+            PanelName::Opp => f.opp,
+            PanelName::Bg => f.bg,
             PanelName::Arena => false,
         },
         Some(own) if own != p => false,
         Some(_) => match p {
             PanelName::Deck | PanelName::Opp => true,
-            PanelName::Bg => vm.solo.bg,
-            PanelName::Arena => vm.solo.arena,
+            PanelName::Bg => f.solo_bg,
+            PanelName::Arena => f.solo_arena,
         },
     }
 }
@@ -637,6 +669,38 @@ mod tests {
             solo,
             ..OverlayVM::default()
         }
+    }
+
+    /// r15-s4-fanout：面板显隐的窄记忆只随五个开关变——`overlay` 其余字段变了开关相等（读者不重跑）；任一开关变了就不等
+    /// （读者照旧收到通知）。`panel_shown` 读窄记忆、不再读整份 `overlay`。
+    #[test]
+    fn panel_flags_change_only_with_the_five_switches() {
+        let base = vm(OverlayPanelsVM::default(), OverlaySoloVM::default());
+        let other = OverlayVM {
+            match_key: "另一局".to_owned(),
+            ..base.clone()
+        };
+        assert_ne!(base, other);
+        assert_eq!(PanelFlags::of(&base), PanelFlags::of(&other));
+        let flips: [fn(&mut OverlayVM); 5] = [
+            |v| v.panels.deck = !v.panels.deck,
+            |v| v.panels.opp = !v.panels.opp,
+            |v| v.panels.bg = !v.panels.bg,
+            |v| v.solo.bg = !v.solo.bg,
+            |v| v.solo.arena = !v.solo.arena,
+        ];
+        for flip in flips {
+            let mut changed = base.clone();
+            flip(&mut changed);
+            assert_ne!(PanelFlags::of(&base), PanelFlags::of(&changed));
+        }
+        let src = include_str!("ctx.rs");
+        let shown = src
+            .split(concat!("fn panel_shown(self, p: ", "PanelName) -> bool {"))
+            .nth(1)
+            .and_then(|rest| rest.split("\n    }\n").next())
+            .expect("panel_shown 在");
+        assert!(shown.contains(".panel_flags") && !shown.contains(".overlay"));
     }
 
     /// 全屏层：三块列表面板照宿主结论；竞技场列表面板恒隐藏（全屏层选秀走卡下舞台）。
