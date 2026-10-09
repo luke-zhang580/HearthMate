@@ -77,6 +77,20 @@ pub(crate) fn js_round(x: f64) -> f64 {
 /// NEW-r10-panels-03）。恰好一半取大、`mul_add` 判平局的说明与逐值用例都在那边；本模块的用例照旧锁调用口径。
 pub(crate) use hm_contract::jsfmt::js_to_fixed as to_fixed;
 
+/* ───────────────────────── 小表排序 ───────────────────────── */
+
+/// 按 `.0` 升序的稳定排序（同 `sort_by_key(|p| p.0)`：只在前一项**严格**更大时后移，同键保持原序）。手写插入排序，
+/// 只给竞技场「高胜场次」这类小表用；省掉该元素类型一份 driftsort（twiggy @11afadb4 约 4 K raw，r15-size-main）。
+pub(crate) fn sort_pairs_by_key<T>(v: &mut [(i64, T)]) {
+    for i in 1..v.len() {
+        let mut j = i;
+        while j > 0 && v[j - 1].0 > v[j].0 {
+            v.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+}
+
 /* ───────────────────────── 宿主新字段的线上读法 ───────────────────────── */
 
 /// 按线上 JSON 读一个宿主字段（w1-host 批 1 新增的 VM 字段一律经这里读）：字段的 Rust 类型（`Option<T>` /

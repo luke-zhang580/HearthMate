@@ -1311,7 +1311,7 @@ fn high_win_rows(
         .iter()
         .filter_map(|r| host::high_win_rank(r).map(|rank| (rank, r)))
         .collect();
-    high.sort_by_key(|(rank, _)| *rank);
+    crate::pages::sort_pairs_by_key(&mut high);
     high.into_iter()
         .map(|(_, run)| {
             let parts = [

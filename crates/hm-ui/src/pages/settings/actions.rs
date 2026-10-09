@@ -1108,7 +1108,7 @@ pub(super) async fn restore_snapshot(env: SettingsCtx, kind: SettingsSnapshotKin
     };
     let reply = match bridge::call(RESTORE_PREV, restore_args(kind))
         .await
-        .and_then(|v| bridge::decode_reply::<IpcReply<RestorePrevSettingsReply>>(RESTORE_PREV, &v))
+        .and_then(|v| bridge::decode_ipc_reply::<RestorePrevSettingsReply>(RESTORE_PREV, &v))
     {
         Ok(IpcReply::Data(reply)) => Some(reply),
         Ok(IpcReply::Failed(refused)) => {
@@ -1163,9 +1163,9 @@ async fn rotate_http(env: SettingsCtx, btn: web_sys::Element) {
         return;
     }
     let was = dom::loading(&btn, true, false);
-    let res = bridge::call(ROTATE_TOKEN, Value::Null).await.and_then(|v| {
-        bridge::decode_reply::<IpcReply<RotateHttpOverlayTokenReply>>(ROTATE_TOKEN, &v)
-    });
+    let res = bridge::call(ROTATE_TOKEN, Value::Null)
+        .await
+        .and_then(|v| bridge::decode_ipc_reply::<RotateHttpOverlayTokenReply>(ROTATE_TOKEN, &v));
     dom::loading(&btn, false, was);
     let refused = match res {
         Ok(IpcReply::Data(reply)) if reply.ok => {
@@ -1236,7 +1236,7 @@ async fn clear_matches(env: SettingsCtx, btn: web_sys::Element) {
     let was = dom::loading(&btn, true, false);
     let res = bridge::call(CLEAR_MATCHES, Value::Null)
         .await
-        .and_then(|v| bridge::decode_reply::<IpcReply<ClearMatchesReply>>(CLEAR_MATCHES, &v));
+        .and_then(|v| bridge::decode_ipc_reply::<ClearMatchesReply>(CLEAR_MATCHES, &v));
     dom::loading(&btn, false, was);
     let dict = tr.now();
     let reply = match res {
@@ -1350,7 +1350,7 @@ async fn backup(tr: Tr, btn: web_sys::Element) {
     let was = dom::loading(&btn, true, false);
     let res = bridge::call(BACKUP_DATA, Value::Null)
         .await
-        .and_then(|v| bridge::decode_reply::<IpcReply<BackupDataReply>>(BACKUP_DATA, &v));
+        .and_then(|v| bridge::decode_ipc_reply::<BackupDataReply>(BACKUP_DATA, &v));
     dom::loading(&btn, false, was);
     let dict = tr.now();
     let reply = match res {
@@ -1483,7 +1483,7 @@ async fn pick_image(env: SettingsCtx, btn: web_sys::Element) {
     let was = dom::loading(&btn, true, false);
     let res = bridge::call(PICK_IMAGE, Value::Null)
         .await
-        .and_then(|v| bridge::decode_reply::<IpcReply<SkinPickImageReply>>(PICK_IMAGE, &v));
+        .and_then(|v| bridge::decode_ipc_reply::<SkinPickImageReply>(PICK_IMAGE, &v));
     dom::loading(&btn, false, was);
     let dict = tr.now();
     match res {

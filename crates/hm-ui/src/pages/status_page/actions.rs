@@ -15,7 +15,7 @@ use hm_contract::types::{StatusActionKind, StatusActionVM, StatusPageRowVM, Stat
 use js_sys::{Array, Promise, Reflect};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -26,6 +26,7 @@ use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
 use crate::pages::{go_settings, lang_or_default};
 use crate::ui_text;
+use crate::value_de::ObjDe;
 
 /// 状态页各处动作共用的句柄（全是 `Copy`）：上下文 + 三颗结论条常驻按钮的 loading 态（行上的同类动作
 /// 也让对应的常驻按钮转圈，同 TS `runRefreshCards` 按 id 取 `#btn-refresh-cards`）。
@@ -92,6 +93,20 @@ async fn call<Resp: serde::de::DeserializeOwned>(
     args: Value,
 ) -> Result<Resp, BridgeError> {
     let res = bridge::cmd::<Value, Resp>(name, &args).await;
+    if let Err(err) = &res {
+        bridge::report_error(name, err);
+    }
+    res
+}
+
+/// 同 [`call`]，回包是「数据或失败信封」：在回包树上按变体试（[`bridge::cmd_reply`]），不把 `IpcReply` 交给 [`call`]——
+/// 那会经 `IpcReply` 手写的 `Deserialize`，给 `T` 连同 `IpcResult` / `UiText` 再编一份 serde_json `&Value` 后端
+/// （r15-size-main，同悬浮层 r15 s3-size）。成败、变体、报错文本不变（`bridge` 单测对拍）。
+async fn call_reply<T: serde::de::DeserializeOwned>(
+    name: &str,
+    args: Value,
+) -> Result<IpcReply<T>, BridgeError> {
+    let res = bridge::cmd_reply::<Value, T>(name, &args).await;
     if let Err(err) = &res {
         bridge::report_error(name, err);
     }
@@ -249,7 +264,7 @@ pub(crate) fn refresh_cards(env: Env) {
     busy.set(true);
     let tr = env.ctx.tr;
     spawn_local(async move {
-        let res = call::<IpcReply<()>>(REFRESH_CARDS, Value::Null).await;
+        let res = call_reply::<()>(REFRESH_CARDS, Value::Null).await;
         busy.set(false);
         let short = match res {
             Ok(IpcReply::Data(())) => return,
@@ -421,7 +436,7 @@ async fn repick_hs_path(tr: Tr) {
 async fn recheck(ctx: AppCtx) {
     let tr = ctx.tr;
     // 重算失败不挡住后面的刷新（TS 同）；失败已落宿主日志
-    let _rechecked = call::<IpcReply<RecheckLogConfigReply>>(RECHECK_LOG_CONFIG, Value::Null).await;
+    let _rechecked = call_reply::<RecheckLogConfigReply>(RECHECK_LOG_CONFIG, Value::Null).await;
     let snapshot = match call::<Value>("get-state", Value::Null).await {
         Ok(v) if v.get("hs").is_some() => v,
         Ok(_) | Err(_) => {
@@ -457,12 +472,16 @@ async fn recheck(ctx: AppCtx) {
 }
 
 /// 快照（`get-state` 回包 JSON）里 `status.page.rows` 的某一行。
+///
+/// 在树上解（[`ObjDe`]，同整帧解码），不 `serde_json::from_value(row.clone())`：那会给 `StatusPageRowVM` 连同
+/// `UiText` / `StatusActionVM` 整套再编一份 serde_json 所有权 `Value` 后端（twiggy @11afadb4 约 14 K raw，
+/// r15-size-main）。找到的行必是对象（`row["id"]` 取得到串），两种后端在对象上同解（单测对拍）。
 fn snapshot_row(snapshot: &Value, id: &str) -> Option<StatusPageRowVM> {
     snapshot["status"]["page"]["rows"]
         .as_array()?
         .iter()
         .find(|row| row["id"].as_str() == Some(id))
-        .and_then(|row| serde_json::from_value(row.clone()).ok())
+        .and_then(|row| StatusPageRowVM::deserialize(ObjDe(row)).ok())
 }
 
 /// log.config 的缺省位置：回包没带路径时（非 Windows 宿主）给用户看的写法（TS `LOG_CONFIG_PATH_HINT`）。
@@ -470,8 +489,7 @@ const LOG_CONFIG_PATH_HINT: &str = "%LOCALAPPDATA%\\Blizzard\\Hearthstone\\log.c
 
 /// 「复制配置」（TS `copyLogConfig`）：向宿主要所需配置全文与路径，放进剪贴板并告诉用户粘贴到哪。
 async fn copy_log_config(tr: Tr) {
-    let reply = match call::<IpcReply<RecheckLogConfigReply>>(RECHECK_LOG_CONFIG, Value::Null).await
-    {
+    let reply = match call_reply::<RecheckLogConfigReply>(RECHECK_LOG_CONFIG, Value::Null).await {
         Ok(IpcReply::Data(reply)) if !reply.config.is_empty() => Some(reply),
         Ok(_) | Err(_) => None,
     };
@@ -531,7 +549,7 @@ struct UiModeArgs {
 pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) -> bool {
     let failed_key = ui_mode_failed_key(payload.source);
     let args = UiModeArgs { payload };
-    let res = bridge::cmd::<UiModeArgs, IpcReply<SetUiModeReply>>(SET_UI_MODE, &args).await;
+    let res = bridge::cmd_reply::<UiModeArgs, SetUiModeReply>(SET_UI_MODE, &args).await;
     match res {
         Ok(IpcReply::Data(reply)) => {
             // 「恢复上次设置」快照放不下：这次不可回滚，要让用户知道（TS `toast.snapshotTooLarge`）

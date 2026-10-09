@@ -609,12 +609,14 @@ fn reply_error(reply: &ArchetypeRefreshReply) -> Option<&str> {
     }
 }
 
+/// 回包在树上按变体试（[`bridge::decode_archetype_refresh`]，不经 derive 的 untagged 缓冲，r15-size-main）。
 async fn refresh_cmd(payload: serde_json::Value) -> Result<ArchetypeRefreshReply, BridgeError> {
-    bridge::cmd(
+    let reply = bridge::call(
         "refresh_archetypes",
-        &serde_json::json!({ "payload": payload }),
+        serde_json::json!({ "payload": payload }),
     )
-    .await
+    .await?;
+    bridge::decode_archetype_refresh("refresh_archetypes", &reply)
 }
 
 /// 桥本身失败（宿主拒绝 / 回包解不开）：落日志 + 通用失败提示（TS 这里是未处理的 Promise 拒绝，静默）。
