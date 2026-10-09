@@ -5,7 +5,7 @@ crates/hm-app/src/integrations/mod.rs::runtime_bound_calls_only_in_allowlisted_a
 crates/hm-app/src/ipc/mod.rs::command_args_match_real_signatures  # K2 crate 级 lint：扫整个 src/ipc，命令真实形参名与 IPC_CHANNEL_POLICY.args 一致（改名后静默缺参，IR-G-02）
 crates/hm-app/src/ipc/mod.rs::every_command_is_async  # K2 crate 级 lint：扫整个 src/ipc，tauri 命令一律 async（同步命令在主线程内联卡界面，AR-01）
 crates/hm-app/src/ipc/mod.rs::i18n_keys_exist_in_locales  # K2 crate 级 lint：扫整个 hm-app src，字面量 i18n 键都在 locales 里
-crates/hm-app/src/settings/ui_schema_tests.rs::hm_ui_click_dispatch_ids_exist  # 待裁（非 K）：跨工作区按钮 id 对拍读 hm-ui click_button 原文；建议 B（hm-ui 抽 button_of + 宿主导出按钮 id JSON 向量）
+crates/hm-app/src/settings/ui_schema_tests.rs::hm_ui_click_dispatch_ids_exist  # K2 crate 级 lint：扫整个 hm-ui 的按钮 dispatch id，与宿主设置 schema 跨工作区对拍（编排者 10-09 裁定 K2）
 crates/hm-app/src/supervise.rs::production_locks_never_give_up_on_poison  # K2 crate 级 lint：扫整个 hm-app src 生产代码，锁毒化不放弃（IR2-J-09）
 crates/hm-contract/tests/port_settings.rs::retired_features_stay_retired  # K2 crate 级 lint：扫 hm-ui / hm-contract 全部源码与样式表、locale，已删功能不回流
 crates/hm-core/src/log/power.rs::cognitive_complexity_expect_sites_do_not_grow_silently  # K2 crate 级 lint：clippy::cognitive_complexity 豁免站点只降不升（IR-G2-04）
