@@ -1744,8 +1744,10 @@ impl Stores {
         f(&mut lock_or_recover(&self.arena))
     }
 
-    pub fn with_deck_lib<R>(&self, f: impl FnOnce(&mut DeckLibrary) -> R) -> R {
-        f(&mut lock_or_recover(&self.deck_lib))
+    /// 只读访问卡组库（N3）：拿的是 `&DeckLibrary`，写库只能走 [`Self::with_deck_lib_mut`]——
+    /// 此前这里给的是 `&mut`，经它写库不会抬卡组库版本号，查表面就一直读旧的 `libDeckId`。
+    pub fn with_deck_lib<R>(&self, f: impl FnOnce(&DeckLibrary) -> R) -> R {
+        f(&lock_or_recover(&self.deck_lib))
     }
 
     /// 改卡组库（存 / 改 / 删，r14）：改完（锁已放开）抬卡组库版本号，下一帧的查表面据此重取

@@ -832,7 +832,7 @@ mod tests {
     fn deck_lib_list_reply_is_the_bare_array() {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = test_stores(dir.path());
-        s.with_deck_lib(|lib| {
+        s.with_deck_lib_mut(|lib| {
             lib.save(&DeckPatch {
                 name: Some("甲".to_string()),
                 code: Some("AAECAQcGkAI=".to_string()),
@@ -1034,7 +1034,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = test_stores(dir.path());
         let saved = s
-            .with_deck_lib(|lib| {
+            .with_deck_lib_mut(|lib| {
                 lib.save(&DeckPatch {
                     name: Some("测试卡组".to_string()),
                     code: Some("AAECAQcGkAI=".to_string()),
@@ -1049,7 +1049,7 @@ mod tests {
 
         // patch 里只出现的键才改：这里只改名字，tags / notes 必须原样保留
         let updated = s
-            .with_deck_lib(|lib| {
+            .with_deck_lib_mut(|lib| {
                 lib.update(
                     &saved.id,
                     &DeckPatch {
@@ -1067,13 +1067,16 @@ mod tests {
 
         // id 不存在 → Ok(None) → 命令回 notfound
         assert!(s
-            .with_deck_lib(|lib| lib.update("no-such-id", &DeckPatch::default()))
+            .with_deck_lib_mut(|lib| lib.update("no-such-id", &DeckPatch::default()))
             .expect("更新")
             .is_none());
 
-        assert!(s.with_deck_lib(|lib| lib.remove(&saved.id)).expect("删除"));
+        assert!(s
+            .with_deck_lib_mut(|lib| lib.remove(&saved.id))
+            .expect("删除"));
         assert!(
-            !s.with_deck_lib(|lib| lib.remove(&saved.id)).expect("删除"),
+            !s.with_deck_lib_mut(|lib| lib.remove(&saved.id))
+                .expect("删除"),
             "删不到时命令回 ok:false / error:null"
         );
         assert_eq!(s.with_deck_lib(|lib| lib.len()), 0);
@@ -1085,7 +1088,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         {
             let s = test_stores(dir.path());
-            s.with_deck_lib(|lib| {
+            s.with_deck_lib_mut(|lib| {
                 lib.save(&DeckPatch {
                     name: Some("持久".to_string()),
                     code: Some("AAECAQcGkAI=".to_string()),
