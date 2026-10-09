@@ -396,18 +396,4 @@ mod tests {
         );
         assert!(a.kv.as_deref().is_some_and(|kv| kv.starts_with("[[")));
     }
-
-    /// 源码锁（r15-ovl-perf-s4）：胶囊只在输入的几个数（或字典）变了时重拼；输入按值记忆。
-    #[test]
-    fn pills_rebuild_only_when_inputs_change() {
-        let src = include_str!("hp.rs");
-        let body = src
-            .split("fn HeroHpPills(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(body.contains("let input = Memo::new(move |_| -> Option<HpInput> {"));
-        assert!(body.contains("input.get().map(|i| build_pills(tr, &i))"));
-        assert_eq!(body.matches("build_pills(").count(), 1);
-    }
 }

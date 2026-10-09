@@ -227,6 +227,11 @@ fn stat_view(c: StatCell) -> impl IntoView {
     }
 }
 
+/// `span.sample` 的子节点：没有样本量时不写文本节点（审计 C-49：TS 无子节点；模型里仍是空串，三格行高一致）。
+fn sample_text(sample: String) -> Option<String> {
+    (!sample.is_empty()).then_some(sample)
+}
+
 fn widget_view(w: Widget) -> impl IntoView {
     let Widget {
         class: widget_class,
@@ -250,7 +255,7 @@ fn widget_view(w: Widget) -> impl IntoView {
         view! {
             <div class="arena-draft-card-head">
                 // 没有样本量时不留空文本节点（审计 C-49：TS `span.sample` 无子节点）
-                <span class="sample">{(!h.sample.is_empty()).then_some(h.sample)}</span>
+                <span class="sample">{sample_text(h.sample)}</span>
                 {low}
             </div>
         }
@@ -798,15 +803,11 @@ mod tests {
         assert!(!body.contains("last == Some(g)"), "不按上次写入值去重");
     }
 
-    /// C-49（P4）：本张没有样本量时 `span.sample` 不写文本节点（TS 无子节点；模型里仍是空串，三格行高一致）。
+    /// C-49（P4，A10 由源码锁改行为）：本张没有样本量时 `span.sample` 不写文本节点（TS 无子节点）。
     #[test]
     fn empty_sample_writes_no_text_node() {
-        let src = include_str!("stage.rs");
-        let view = &src[src.find("fn widget_view(").expect("widget_view")..];
-        let view = &view[..view.find("\n}\n").expect("widget_view 结尾")];
-        assert!(view.contains(
-            r#"<span class="sample">{(!h.sample.is_empty()).then_some(h.sample)}</span>"#
-        ));
+        assert_eq!(sample_text(String::new()), None);
+        assert_eq!(sample_text("12 局".to_owned()), Some("12 局".to_owned()));
     }
 
     /// 几何写法同 TS 模板串 `${n}px`：整数不带小数点、负数照写（舞台默认居中可为负）。

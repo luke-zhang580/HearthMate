@@ -601,18 +601,23 @@ fn or_zero(v: f64) -> f64 {
 /// 都排在本帧全部读之后（一次微任务检查点、一次排版），也少几次 `requestAnimationFrame` 登记与 JS 闭包。回调执行中
 /// 再登记的任务进下一帧（同 rAF 语义）；队列先整条取出再执行，不在 `RefCell` 借用里跑任务。
 pub(super) fn on_frame(job: impl FnOnce() + 'static) {
-    push_frame_job(Box::new(job));
+    push_frame_job(Box::new(job), arm_frame);
 }
 
-/// [`on_frame`] 的非泛型部分（各调用点只单态化装箱，入队与排 rAF 只有一份代码）。
-fn push_frame_job(job: Box<dyn FnOnce()>) {
+/// [`on_frame`] 的非泛型部分（各调用点只单态化装箱，入队与排 rAF 只有一份代码）。`arm` 只在本帧第一个任务入队时调
+/// （生产 = [`arm_frame`] 排一次 rAF；原生单测换成计数函数）。
+fn push_frame_job(job: Box<dyn FnOnce()>, arm: fn()) {
     let first = FRAME_JOBS.with_borrow_mut(|q| {
         q.push(job);
         q.len() == 1
     });
     if first {
-        request_animation_frame(run_frame);
+        arm();
     }
+}
+
+fn arm_frame() {
+    request_animation_frame(run_frame);
 }
 
 fn run_frame() {
@@ -926,8 +931,9 @@ fn fit_zoom(ctx: OverlayCtx, g: &Geo, env: &Env) {
         }
         Some(PanelName::Bg | PanelName::Arena) => {}
         None => {
-            let deck_h = g.size_deck.h > 0.0;
-            let opp_h = g.size_opp.h > 0.0;
+            // 与 [`counters_refit`] 同一口径（[`load_explicit_h`]，非独立窗 = 设置高度 > 0）
+            let deck_h = load_explicit_h(None, PanelName::Deck, g.size_deck.h, g.size_opp.h);
+            let opp_h = load_explicit_h(None, PanelName::Opp, g.size_deck.h, g.size_opp.h);
             let (deck, opp) = (PanelName::Deck, PanelName::Opp);
             enqueue_zoom(deck, dirty[deck as usize], deck_h, g, env, &mut jobs);
             enqueue_zoom(opp, dirty[opp as usize], opp_h, g, env, &mut jobs);
@@ -956,33 +962,54 @@ fn counters_refit(solo: Option<PanelName>, g: &Geo, env: &Env) -> Vec<(PanelName
     let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
         return Vec::new();
     };
+    // 量在借用外做（不在 RefCell 借用里碰 DOM）：整组格子先取出、判完再放回
+    let mut slots = LAYOUT.with_borrow_mut(|st| std::mem::take(&mut st.counters));
+    let out = counters_refit_with(
+        solo,
+        (g.size_deck.h, g.size_opp.h),
+        &mut slots,
+        |id| {
+            doc.get_element_by_id(id)
+                .and_then(|el| el.dyn_into::<HtmlElement>().ok())
+        },
+        |host: &HtmlElement| counter_sig(host, env),
+        |host: &HtmlElement| {
+            (
+                host.child_element_count() as usize,
+                f64::from(host.offset_height()),
+            )
+        },
+    );
+    LAYOUT.with_borrow_mut(|st| st.counters = slots);
+    out
+}
+
+/// [`counters_refit`] 去掉 DOM 的部分（A10：原生单测用记录读次的替身驱动）：`host_of` 按元素 id 取宿主，`sig_of` 算输入
+/// 签名（只读文本 / 属性），`read` 读 (子元素数, `offsetHeight`)——只在 [`CounterSlot::refit`] 判定签名变了时调。
+/// `explicit_h` = (卡组, 对手) 面板的设置高度。
+fn counters_refit_with<H>(
+    solo: Option<PanelName>,
+    explicit_h: (f64, f64),
+    slots: &mut [CounterSlot; 4],
+    host_of: impl Fn(&'static str) -> Option<H>,
+    sig_of: impl Fn(&H) -> String,
+    read: impl Fn(&H) -> (usize, f64),
+) -> Vec<(PanelName, bool)> {
     let mut out = Vec::with_capacity(COUNTER_HOSTS.len());
     for (p, id) in COUNTER_HOSTS {
-        if !load_explicit_h(solo, p, g.size_deck.h, g.size_opp.h) {
-            LAYOUT.with_borrow_mut(|st| st.counters[p as usize] = CounterSlot::default());
+        let slot = &mut slots[p as usize];
+        if !load_explicit_h(solo, p, explicit_h.0, explicit_h.1) {
+            *slot = CounterSlot::default();
             continue;
         }
         let skip = matches!(
             (solo, p),
             (Some(PanelName::Opp), PanelName::Deck) | (Some(PanelName::Deck), PanelName::Opp)
         );
-        let Some(host) = (!skip)
-            .then(|| doc.get_element_by_id(id))
-            .flatten()
-            .and_then(|el| el.dyn_into::<HtmlElement>().ok())
-        else {
+        let Some(host) = (!skip).then(|| host_of(id)).flatten() else {
             continue;
         };
-        let sig = counter_sig(&host, env);
-        // 量在借用外做（不在 RefCell 借用里碰 DOM）
-        let mut slot = LAYOUT.with_borrow_mut(|st| std::mem::take(&mut st.counters[p as usize]));
-        let refit = slot.refit(sig, || {
-            (
-                host.child_element_count() as usize,
-                f64::from(host.offset_height()),
-            )
-        });
-        LAYOUT.with_borrow_mut(|st| st.counters[p as usize] = slot);
+        let refit = slot.refit(sig_of(&host), || read(&host));
         out.push((p, refit));
     }
     out
@@ -1545,96 +1572,111 @@ mod tests {
         }
     }
 
-    /// r15（布局抖动，源码锁）：计数徽章宿主的 `offsetHeight` 只在 [`CounterSlot::refit`] 的量闭包里读，先算签名。
+    /// r15（布局抖动）+ s3（A10 由源码锁改行为）：计数徽章宿主先算签名、签名变了才读高（`read` = `offsetHeight`，强制
+    /// 布局）；自动高的面板不算签名、不读高，格子清回首帧态（切成固定高后第一次量必重测）；独立窗不看另一侧徽章。
     #[test]
-    fn counter_height_is_read_only_behind_the_signature() {
-        let src = include_str!("layout.rs");
-        let body = src
-            .split("fn counters_refit(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .unwrap_or_default();
-        let sig = body.find("counter_sig(&host, env)");
-        let refit = body.find("slot.refit(sig, ||");
-        let read = body.find("host.offset_height()");
-        assert!(sig.is_some() && refit.is_some() && read.is_some());
-        assert!(sig < refit && refit < read, "签名 → refit → 量闭包里读");
-        assert_eq!(body.matches("offset_height()").count(), 1);
+    fn counter_reads_happen_only_behind_the_signature() {
+        let log = RefCell::new(Vec::<String>::new());
+        let content = Cell::new("a");
+        let run =
+            |solo: Option<PanelName>, explicit_h: (f64, f64), slots: &mut [CounterSlot; 4]| {
+                counters_refit_with(
+                    solo,
+                    explicit_h,
+                    slots,
+                    Some,
+                    |id| {
+                        log.borrow_mut().push(format!("sig {id}"));
+                        format!("{id}:{}", content.get())
+                    },
+                    |id| {
+                        log.borrow_mut().push(format!("read {id}"));
+                        (2, 40.0)
+                    },
+                )
+            };
+        let (deck, opp) = (PanelName::Deck, PanelName::Opp);
+        let fixed = (300.0, 300.0);
+        let mut slots: [CounterSlot; 4] = Default::default();
+        assert_eq!(run(None, fixed, &mut slots), [(deck, true), (opp, true)]);
+        assert_eq!(
+            log.take(),
+            [
+                "sig deck-counters",
+                "read deck-counters",
+                "sig opp-counters",
+                "read opp-counters"
+            ],
+            "签名 → 量闭包里读"
+        );
+        assert_eq!(run(None, fixed, &mut slots), [(deck, false), (opp, false)]);
+        assert_eq!(
+            log.take(),
+            ["sig deck-counters", "sig opp-counters"],
+            "签名不变不读高"
+        );
+        content.set("b");
+        assert_eq!(run(None, fixed, &mut slots), [(deck, false), (opp, false)]);
+        assert_eq!(log.take().len(), 4, "签名变了才读，高没变不重测");
+        // 卡组面板切成自动高：不算签名、不读高、格子清回首帧态
+        assert_eq!(run(None, (0.0, 300.0), &mut slots), [(opp, false)]);
+        assert_eq!(log.take(), ["sig opp-counters"]);
+        assert!(slots[deck as usize].key.is_none() && slots[deck as usize].sig.is_empty());
+        // 切回固定高后第一次量必重测
+        assert_eq!(run(None, fixed, &mut slots), [(deck, true), (opp, false)]);
+        assert_eq!(
+            log.take(),
+            [
+                "sig deck-counters",
+                "read deck-counters",
+                "sig opp-counters"
+            ]
+        );
+        // 独立对手窗：不看我方徽章（也不清它的格子）
+        assert_eq!(run(Some(opp), (0.0, 0.0), &mut slots), [(opp, false)]);
+        assert_eq!(log.take(), ["sig opp-counters"]);
+        assert!(slots[deck as usize].key.is_some());
+        // 判定口径同 `fit_zoom` 排缩放任务（同一个 `load_explicit_h`）
+        assert!(load_explicit_h(Some(opp), opp, 0.0, 0.0));
+        assert!(!load_explicit_h(None, deck, 0.0, 300.0));
+        assert!(load_explicit_h(None, opp, 0.0, 300.0));
     }
 
-    /// r15 s3（源码锁）：自动高的面板不算计数徽章签名、不读高（重测判定只会落成空 `--body-zoom`），且把格子清回首帧态
-    /// （切成固定高后第一次量必重测）；判定口径与 `fit_zoom` 排缩放任务用的是同一个 `load_explicit_h`。
-    #[test]
-    fn auto_height_panels_skip_counter_reads() {
-        let src = include_str!("layout.rs");
-        let body = src
-            .split("fn counters_refit(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .unwrap_or_default();
-        let gate = body.find("if !load_explicit_h(solo, p, g.size_deck.h, g.size_opp.h) {");
-        let reset = body.find("st.counters[p as usize] = CounterSlot::default()");
-        let sig = body.find("counter_sig(&host, env)");
-        assert!(gate.is_some() && reset.is_some() && sig.is_some());
-        assert!(gate < reset && reset < sig, "先判自动高、清格子，再算签名");
-        let fit = src
-            .split("fn fit_zoom(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(fit.contains("counters_refit(ctx.solo, g, env)"));
-        assert!(fit.contains("let deck_h = g.size_deck.h > 0.0;"));
-        // 清回首帧态的格子第一次量必重测
-        assert!(CounterSlot::default().refit("s".to_owned(), || (2, 30.0)));
-        assert!(load_explicit_h(
-            Some(PanelName::Opp),
-            PanelName::Opp,
-            0.0,
-            0.0
-        ));
-        assert!(!load_explicit_h(None, PanelName::Deck, 0.0, 300.0));
-        assert!(load_explicit_h(None, PanelName::Opp, 0.0, 300.0));
-    }
-
-    /// r15 s3（源码锁）：悬浮层自己的 rAF 读写都经 [`on_frame`] 合进一个回调——全仓只此一处排 `request_animation_frame`
-    /// 给这几类任务，落位轮次与量宽同队、按登记先后执行（#11）。
+    /// r15 s3（A10 由源码锁改行为）：[`on_frame`] 同一帧登记的任务只排一次 rAF、在一个回调里按登记先后执行（#11
+    /// 「先落位、再量宽」）；队列先整条取出再执行（回调里再登记不撞 `RefCell` 借用），回调里登记的进下一帧、另排一次。
+    /// 各调用点（落位 / 命中采样 / 错排 / 副标题量宽）经 `on_frame` 排而不各自排 rAF 是写法约束，不再锁源码文本。
     #[test]
     fn frame_jobs_share_one_animation_frame() {
-        for (file, src, needle) in [
-            ("layout.rs", include_str!("layout.rs"), "on_frame(run_pass)"),
-            ("hit.rs", include_str!("hit.rs"), "on_frame(send)"),
-            (
-                "stage/hand_markers.rs",
-                include_str!("stage/hand_markers.rs"),
-                "on_frame(move || {",
-            ),
-            (
-                "deck/header.rs",
-                include_str!("deck/header.rs"),
-                "on_frame(move || {",
-            ),
-            (
-                "opp/header.rs",
-                include_str!("opp/header.rs"),
-                "on_frame(move || paint_chips(&host, &list))",
-            ),
-        ] {
-            let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
-            assert!(prod.contains(needle), "{file}");
-            let rafs = prod.matches("request_animation_frame(").count();
-            let want = usize::from(file == "layout.rs");
-            assert_eq!(rafs, want, "{file}：rAF 只在 on_frame 里排");
+        thread_local! {
+            static ARMED: Cell<u32> = const { Cell::new(0) };
+            static RAN: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
         }
-        let src = include_str!("layout.rs");
-        let run = src
-            .split("fn run_frame(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(
-            run.contains("FRAME_JOBS.with_borrow_mut(std::mem::take)"),
-            "先整条取出再执行"
+        fn arm() {
+            ARMED.set(ARMED.get() + 1);
+        }
+        fn job(name: &'static str) -> Box<dyn FnOnce()> {
+            Box::new(move || RAN.with_borrow_mut(|r| r.push(name)))
+        }
+        push_frame_job(job("落位"), arm);
+        push_frame_job(job("错排"), arm);
+        push_frame_job(
+            Box::new(|| {
+                RAN.with_borrow_mut(|r| r.push("量宽"));
+                push_frame_job(job("下一帧"), arm);
+            }),
+            arm,
         );
+        assert_eq!(ARMED.get(), 1, "同一帧只排一次 rAF");
+        run_frame();
+        assert_eq!(RAN.with_borrow(Clone::clone), ["落位", "错排", "量宽"]);
+        assert_eq!(ARMED.get(), 2, "回调里登记的任务进下一帧、另排一次");
+        run_frame();
+        assert_eq!(
+            RAN.with_borrow(Clone::clone),
+            ["落位", "错排", "量宽", "下一帧"]
+        );
+        assert!(FRAME_JOBS.with_borrow(Vec::is_empty));
+        assert_eq!(ARMED.get(), 2);
     }
 
     /// r15 ②（源码锁）：量 chip 宽（卡组 / 对手副标题）与对手手牌错排的三处 Effect 都订阅就绪纪元。

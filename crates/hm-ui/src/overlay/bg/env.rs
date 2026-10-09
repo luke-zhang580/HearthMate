@@ -294,28 +294,4 @@ mod tests {
         assert_eq!(shop_chip_class(false, true), "bg-env-trinket pinned");
         assert_eq!(shop_chip_class(true, true), "bg-env-trinket want pinned");
     }
-
-    /// 源码锁（r15-ovl-perf-s4）：环境区各行字段借用上比较（`bg_field` / `env_field` 走 `memo_step`），不再每帧克隆再比较；
-    /// 饰品 / 三连行的外壳只随「有没有」重建。
-    #[test]
-    fn env_rows_compare_before_clone() {
-        let src = include_str!("env.rs");
-        let body = src
-            .split("fn env_block(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(!body.contains(".clone())"), "字段记忆不在比较前克隆");
-        assert_eq!(body.matches("bg_field(ctx,").count(), 3);
-        assert_eq!(body.matches("env_field(ctx,").count(), 3);
-        assert!(body.contains("trinkets_on") && body.contains("triples_on"));
-        for f in ["fn bg_field<", "fn env_field<"] {
-            let helper = src
-                .split(f)
-                .nth(1)
-                .and_then(|b| b.split("\n}\n").next())
-                .unwrap_or_default();
-            assert!(helper.contains("memo_step(prev,"), "{f}");
-        }
-    }
 }
