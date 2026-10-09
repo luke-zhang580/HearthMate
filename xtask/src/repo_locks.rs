@@ -21,6 +21,10 @@
 //! 断言文本的用例都登记在 `xtask/source-locks.d/*.allow`（口径见该目录的 README），以及接第一轮 L7 删掉的源码锁的
 //! 三条 hm-app crate 级 lint（常驻计时器不补拍、热键插件调用点、主线程回调经 `guard_main`）。
 //!
+//! 最末是 WP-2C P0-2 的三条：hm-domain 依赖白名单（`hm_domain_dependencies_stay_on_the_allowlist`）、
+//! hm-ui 依赖链里没有 hm-domain（`hm_ui_never_depends_on_hm_domain`）、hm-domain 的 clippy.toml 带齐根目录配置
+//! （`hm_domain_clippy_toml_carries_the_root_config`）。只读 Cargo.toml / clippy.toml，不读 `.rs`。
+//!
 //! 新文件放在 `xtask/src/` 下而不是 `xtask/tests/`：后者是 r15-css-locks 的领地；锁只读仓库文本，不需要集成测试的形态。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1817,4 +1821,183 @@ fn guard_main_lint_checks_main_thread_callbacks() {
         found[1].contains("lib.rs:6 on_page_load(… 回调里没有 guard_main("),
         "{found:?}"
     );
+}
+
+// ── WP-2C P0-2：hm-domain 的纯度边界与 hm-ui 的体积边界（只读 Cargo.toml / clippy.toml，不读 `.rs`，不算源码锁）──
+
+/// 一份 Cargo.toml 里各依赖表的依赖名：表头（`dependencies`、`dev-dependencies`、`build-dependencies`、
+/// `target.'cfg(…)'.dependencies`）→ 依赖名。`[dependencies.x]` 子表写法记在 `dependencies` 下；
+/// 改名依赖（`x = { package = "y", … }`）按真实包名 `y` 记，换个别名绕不过白名单。行尾 `#` 注释先去掉。
+fn dependency_tables(cargo_toml: &str) -> BTreeMap<String, BTreeSet<String>> {
+    let table = re(r"^\[((?:target\..+\.)?(?:dev-|build-)?dependencies)\]$");
+    let sub_table = re(r"^\[((?:target\..+\.)?(?:dev-|build-)?dependencies)\.([\w-]+)\]$");
+    let key = re(r"^([\w-]+)\s*(?:\.\s*workspace\s*)?=");
+    let package = re(r#"\bpackage\s*=\s*"([\w-]+)""#);
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut current: Option<String> = None;
+    for raw in cargo_toml.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            current = None;
+            if let Some(c) = table.captures(line) {
+                current = Some(c[1].to_string());
+            } else if let Some(c) = sub_table.captures(line) {
+                out.entry(c[1].to_string())
+                    .or_default()
+                    .insert(c[2].to_string());
+            }
+            continue;
+        }
+        let Some(header) = &current else { continue };
+        if let Some(c) = key.captures(line) {
+            let name = package
+                .captures(line)
+                .map_or_else(|| c[1].to_string(), |p| p[1].to_string());
+            out.entry(header.clone()).or_default().insert(name);
+        }
+    }
+    out
+}
+
+/// WP-2C P0-2（方案 §2.3 第 3 条）：hm-domain 的非 dev 依赖只许这 6 个——tokio / tauri / reqwest / hm-data /
+/// hm-memory 进不来，它就碰不到异步运行时、窗口、网络与数据层 IO；`std::fs` / `std::net` / `std::thread`
+/// 另由 `crates/hm-domain/clippy.toml` 拦。A10 起 crates/ 下不许新增源码文本锁，所以不扫 hm-domain 的 `.rs`。
+#[test]
+fn hm_domain_dependencies_stay_on_the_allowlist() {
+    const ALLOWED: [&str; 6] = [
+        "hm-contract",
+        "hm-core",
+        "serde",
+        "serde_json",
+        "indexmap",
+        "regex",
+    ];
+    let tables = dependency_tables(&read("crates/hm-domain/Cargo.toml"));
+    // 解析器自检：两个工作区 crate 必须读得到，否则下面的断言可能是假绿
+    let deps = tables.get("dependencies").cloned().unwrap_or_default();
+    for name in ["hm-contract", "hm-core"] {
+        assert!(
+            deps.contains(name),
+            "[dependencies] 没读到 {name}：{deps:?}"
+        );
+    }
+    for (table, names) in &tables {
+        if table.ends_with("dev-dependencies") {
+            continue;
+        }
+        let extra: Vec<&String> = names
+            .iter()
+            .filter(|n| !ALLOWED.contains(&n.as_str()))
+            .collect();
+        assert!(
+            extra.is_empty(),
+            "crates/hm-domain/Cargo.toml [{table}] 有白名单外的依赖 {extra:?}（只许 {ALLOWED:?}；\
+             要 IO / 线程 / 窗口的逻辑留在 hm-app）"
+        );
+    }
+    // 解析口径自检：`.workspace` 写法、行尾注释、改名依赖、子表、target 表、dev 表
+    let sample = "[package]\nname = \"x\"\n\n[dependencies]\nserde.workspace = true # tokio = \"1\"\n\
+                  net = { package = \"reqwest\", version = \"0.13\" }\n\n[dependencies.tauri]\nversion = \"2\"\n\n\
+                  [target.'cfg(windows)'.dependencies]\ntokio = \"1\"\n\n[dev-dependencies]\nhm-data = { path = \"../hm-data\" }\n";
+    let parsed: Vec<(String, Vec<String>)> = dependency_tables(sample)
+        .into_iter()
+        .map(|(t, n)| (t, n.into_iter().collect()))
+        .collect();
+    let owned = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        parsed,
+        [
+            (
+                "dependencies".to_string(),
+                owned(&["reqwest", "serde", "tauri"])
+            ),
+            ("dev-dependencies".to_string(), owned(&["hm-data"])),
+            (
+                "target.'cfg(windows)'.dependencies".to_string(),
+                owned(&["tokio"])
+            ),
+        ]
+    );
+}
+
+/// WP-2C P0-2（方案 §2.3 第 6 条、§5「体积」）：hm-ui（WASM 渲染层）不得依赖 hm-domain，宿主业务规则不进 wasm 包。
+/// 顺着 hm-ui 的工作区内依赖（`crates/<名>/Cargo.toml` 存在的那些）逐层往下找，间接依赖也算；
+/// hm-ui 自己的 dev 依赖也查，下游 crate 的 dev 依赖不参与 hm-ui 的构建，不跟。
+#[test]
+fn hm_ui_never_depends_on_hm_domain() {
+    let crates_dir = root().join("crates");
+    let mut seen = BTreeSet::new();
+    let mut pending = vec!["hm-ui".to_string()];
+    while let Some(name) = pending.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let manifest = util::read_text(&crates_dir.join(&name).join("Cargo.toml")).unwrap();
+        for (table, names) in dependency_tables(&manifest) {
+            if name != "hm-ui" && table.ends_with("dev-dependencies") {
+                continue;
+            }
+            pending.extend(
+                names
+                    .into_iter()
+                    .filter(|n| crates_dir.join(n).join("Cargo.toml").is_file()),
+            );
+        }
+    }
+    // 自检：hm-ui 经 hm-contract 取契约类型，走不到它说明解析失灵、下面那条是假绿
+    assert!(seen.contains("hm-contract"), "从 hm-ui 只走到 {seen:?}");
+    assert!(
+        !seen.contains("hm-domain"),
+        "hm-ui 的依赖链里出现了 hm-domain：{seen:?}（宿主业务规则不得进 wasm 包）"
+    );
+}
+
+/// WP-2C P0-2：clippy 只认离 crate 最近的那份 clippy.toml、不与上层合并。hm-domain 自带一份（纯度守卫），
+/// 它必须逐项带上根目录 clippy.toml 的配置——否则根目录改 msrv / 复杂度阈值时 hm-domain 悄悄停在旧值；
+/// 同时确认禁用项真的在（`std::fs` / `std::net` / `std::thread` 各抽查几个）。
+#[test]
+fn hm_domain_clippy_toml_carries_the_root_config() {
+    let kv = re(r"^([\w-]+)\s*=\s*(.+?)\s*$");
+    let entries = |text: &str| -> BTreeMap<String, String> {
+        text.lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| kv.captures(l))
+            .map(|c| (c[1].to_string(), c[2].to_string()))
+            .collect()
+    };
+    let root_cfg = entries(&read("clippy.toml"));
+    // 解析器自检：根目录那份至少有 msrv 与复杂度阈值
+    for key in ["msrv", "cognitive-complexity-threshold"] {
+        assert!(
+            root_cfg.contains_key(key),
+            "根目录 clippy.toml 没读到 {key}：{root_cfg:?}"
+        );
+    }
+    let domain_text = read("crates/hm-domain/clippy.toml");
+    let domain_cfg = entries(&domain_text);
+    for (key, value) in &root_cfg {
+        assert_eq!(
+            domain_cfg.get(key),
+            Some(value),
+            "crates/hm-domain/clippy.toml 的 {key} 与根目录不同（根目录 = {value}）"
+        );
+    }
+    for path in [
+        "std::fs::read_to_string",
+        "std::fs::write",
+        "std::fs::File",
+        "std::path::Path::exists",
+        "std::net::TcpStream",
+        "std::thread::spawn",
+        "std::thread::Builder",
+    ] {
+        assert!(
+            domain_text.contains(&format!("path = \"{path}\"")),
+            "crates/hm-domain/clippy.toml 没禁 {path}"
+        );
+    }
 }

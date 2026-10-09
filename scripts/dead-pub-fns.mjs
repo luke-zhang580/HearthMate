@@ -1,5 +1,5 @@
 /**
- * 生产不可达的 `pub fn` 棘轮（IR2-B-09）：扫 `hm-core` / `hm-data` / `hm-memory` 的生产代码里定义的
+ * 生产不可达的 `pub fn` 棘轮（IR2-B-09）：扫 `hm-core` / `hm-data` / `hm-memory` / `hm-domain` 的生产代码里定义的
  * `pub fn` / `pub(crate) fn`，统计它的名字在**全工作区生产代码**里另有几处出现；0 处即「生产不可达」——
  * 再按测试代码里有没有出现分成「仅测试引用」与「零引用」。
  *
@@ -43,8 +43,11 @@ const projectRoot = fileURLToPath(new URL('..', import.meta.url));
  */
 export const DEAD_PUB_FN_MAX = 45;
 
-/** 定义方：这三个 crate 的生产 `pub fn`（hm-app 是二进制装配层，另有 rustc 的死代码告警兜着）。 */
-const DEF_CRATES = new Set(['hm-core', 'hm-data', 'hm-memory']);
+/**
+ * 定义方：这四个 crate 的生产 `pub fn`（hm-app 是二进制装配层，另有 rustc 的死代码告警兜着）。
+ * hm-domain（WP-2C P0-2）：从 hm-app 下沉的 `pub fn` 一出 hm-app 就没有 rustc 死代码告警兜着，不登记就静默漏数。
+ */
+const DEF_CRATES = new Set(['hm-core', 'hm-data', 'hm-memory', 'hm-domain']);
 const SKIP_NAMES = new Set(['new', 'default', 'fmt', 'from']);
 
 /** 不在根工作区里的 crate（根 Cargo.toml `exclude`）：既不定义也不引用生产 `pub fn`。 */
@@ -174,7 +177,8 @@ export function scanDeadPubFns(root = projectRoot) {
  * 一并收口；此后仍只许减少。
  */
 export const STRING_ERROR_RESULT_MAX = 51;
-const STRING_ERROR_CRATES = new Set(['hm-core', 'hm-data', 'hm-app']);
+/** hm-domain（WP-2C P0-2）：hm-app 的 `Result<_, String>` 随模块下沉搬过去时仍计数；新 crate 起步计 0，上限不变。 */
+const STRING_ERROR_CRATES = new Set(['hm-core', 'hm-data', 'hm-app', 'hm-domain']);
 
 /**
  * 一行（已掩码）里 `Result<…>` 的最后一个顶层泛型参数恰为 `String` 的次数；`<` 没在本行闭合的不算。

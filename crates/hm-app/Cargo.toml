@@ -39,6 +39,8 @@ tauri-build = { workspace = true, features = [] }
 
 [dependencies]
 hm-core = { path = "../hm-core" }
+# 下沉出去的纯业务规则（WP-2C）：搬走的模块在本 crate 原位留垫片 `pub use hm_domain::X::*;`
+hm-domain = { path = "../hm-domain" }
 hm-data = { path = "../hm-data" }
 # 手动代理需要直接构造 reqwest client（阻塞档，与 hm-data 的 HttpClient 同一棵树）
 reqwest = { workspace = true, optional = true }
