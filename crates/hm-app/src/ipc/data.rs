@@ -751,11 +751,11 @@ fn png_size(bytes: &[u8]) -> Option<(f64, f64)> {
     Some((f64::from(w), f64::from(h)))
 }
 
-/// 通道 `save-share-image`：把渲染层画好的分享图落盘。
+/// 通道 `save-share-image`：把渲染层画好的分享图落盘，写成之后再复制进剪贴板。
 ///
-/// **已知差异（待真机复验）**：TS 在保存成功后还会把图写进剪贴板
-/// （`clipboard.writeImage`）。Tauri 的剪贴板插件没有写图片的 API，这一步没有移植；
-/// 落盘与错误码口径不变。
+/// 复制对位 TS `clipboard.writeImage`（M1）：剪贴板插件的 `write_image` 收 `tauri::image::Image`，
+/// PNG 经 tauri `image-png` 特性解码。复制失败不算失败（图已经在盘上），只记 warn，回包仍是成功形状，
+/// 另带 `error: "clipboard"`（见 `share_saved_reply`）供渲染层区分；落盘与错误码口径不变。
 #[tauri::command]
 pub async fn save_share_image(
     app: AppHandle,
@@ -781,9 +781,10 @@ pub async fn save_share_image(
     let Some(path) = pick_save_file(&app, &name, "PNG", &["png"]).await else {
         return Ok(IpcSavedPath::failure("cancel"));
     };
-    crate::ipc::blocking_reply(app, move |_app| {
+    crate::ipc::blocking_reply(app, move |app| {
         match hm_data::fs::write_file_atomic(&path, &png, hm_data::fs::AtomicWriteOptions::fast()) {
-            Ok(()) => IpcSavedPath::saved(&path.to_string_lossy()),
+            // 先落盘后复制：落盘失败就不碰剪贴板
+            Ok(()) => share_saved_reply(&path, copy_share_image(&app, &png)),
             Err(e) => {
                 tracing::warn!("[share] 保存失败：{e}");
                 // TS 这一条的兜底码是 'error' 而不是 'write'
@@ -792,6 +793,36 @@ pub async fn save_share_image(
         }
     })
     .await
+}
+
+/// 分享图已落盘、但没能复制进剪贴板时，成功回包上附带的标记（不是失败码，`ok` 仍为 `true`）。
+const SHARE_CLIPBOARD_FAILED: &str = "clipboard";
+
+/// 分享图落盘成功的回包：`{ ok: true, path }`；没复制进剪贴板时另带 `error: "clipboard"`（M1）。
+///
+/// 两个渲染层都先认 `ok && path`，这个附注不改变现有分支；文案 `matches.share.ok` 只说「已保存」，
+/// 复制成功时的 `matches.share.okCopied` 由渲染层按「没有这个附注」挑。
+fn share_saved_reply(path: &std::path::Path, copied: bool) -> IpcSavedPath {
+    let mut reply = IpcSavedPath::saved(&path.to_string_lossy());
+    if !copied {
+        reply.error = Some(SHARE_CLIPBOARD_FAILED.to_string());
+    }
+    reply
+}
+
+/// 把分享图写进系统剪贴板（TS `clipboard.writeImage`）：写成回 `true`；解码或写入失败只记 warn。
+fn copy_share_image(app: &AppHandle, png: &[u8]) -> bool {
+    use tauri_plugin_clipboard_manager::ClipboardExt as _;
+    let copied = tauri::image::Image::from_bytes(png)
+        .map_err(|e| e.to_string())
+        .and_then(|img| app.clipboard().write_image(&img).map_err(|e| e.to_string()));
+    match copied {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!("[share] 分享图已保存，复制到剪贴板失败：{e}");
+            false
+        }
+    }
 }
 
 /// 标准 base64 解码（分享图 dataURL 的正文；非法字符一律判失败）。
@@ -1122,7 +1153,9 @@ pub async fn export_diagnostics(
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_base64, filter_of, find_match_record, png_size, run_backup};
+    use super::{
+        decode_base64, filter_of, find_match_record, png_size, run_backup, share_saved_reply,
+    };
     use crate::ipc::validate;
     use crate::stores::{test_stores, Stores};
     use hm_core::ipc::{
@@ -1146,6 +1179,20 @@ mod tests {
             include_str!("shell.rs").matches(needle).count(),
             0,
             "shell.rs 的对话框须走 crate::ipc::data::file_dialog / message_dialog"
+        );
+    }
+
+    /// M1：分享图落盘成功即成功形状；没复制进剪贴板只多一个 `error: "clipboard"` 附注，`ok` / `path` 不变。
+    #[test]
+    fn share_saved_reply_marks_clipboard_failure_only() {
+        let path = std::path::Path::new("/tmp/hm-share.png");
+        assert_eq!(
+            wire(&share_saved_reply(path, true)),
+            json!({ "ok": true, "path": "/tmp/hm-share.png" })
+        );
+        assert_eq!(
+            wire(&share_saved_reply(path, false)),
+            json!({ "ok": true, "path": "/tmp/hm-share.png", "error": "clipboard" })
         );
     }
 

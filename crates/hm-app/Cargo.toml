@@ -47,7 +47,9 @@ hm-memory = { path = "../hm-memory" }
 # protocol-asset：`app.security.assetProtocol` 打开后 tauri-build 会校验这个 feature
 #   （自定义底图经 convertFileSrc 走 asset: 协议读 `<userData>/skins/**`；放行根由 boot 时
 #   `asset_protocol_scope().allow_directory` 动态加，见 paths::skins_dir / EN-02）。
-tauri = { workspace = true, features = ["tray-icon", "protocol-asset"] }
+# image-png：分享图落盘后经 `tauri::image::Image::from_bytes` 解 PNG 写剪贴板（M1）；
+#   依赖的 image / png 已因剪贴板插件（arboard）在锁里，不新增 crate。
+tauri = { workspace = true, features = ["tray-icon", "protocol-asset", "image-png"] }
 tauri-plugin-autostart.workspace = true
 tauri-plugin-clipboard-manager.workspace = true
 tauri-plugin-dialog.workspace = true
