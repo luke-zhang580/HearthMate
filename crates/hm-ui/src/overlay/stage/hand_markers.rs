@@ -1381,19 +1381,19 @@ mod tests {
         let estimate = |_: &usize| (1.0, 1.0);
         let keys = ["a", "b", "a"].map(str::to_owned);
         let mut cache = ChipSizeCache::default();
-        let first = chip_sizes(&mut cache, chip_gen(12.0, 0), &keys, 0..3, &read, &estimate);
+        let first = chip_sizes(&mut cache, chip_gen(12.0, 0), &keys, 0..3, read, estimate);
         assert_eq!(
             first,
             [(40.0, 18.0), (52.0, 18.0), (40.0, 18.0)],
             "第三枚与第一枚同种，沿用首次读数"
         );
         assert_eq!(*reads.borrow(), [0, 1], "同种只读一次");
-        let again = chip_sizes(&mut cache, chip_gen(12.0, 0), &keys, 0..3, &read, &estimate);
+        let again = chip_sizes(&mut cache, chip_gen(12.0, 0), &keys, 0..3, read, estimate);
         assert_eq!(again, first);
         assert_eq!(reads.borrow().len(), 2, "同代全命中，不读 DOM");
-        let _ = chip_sizes(&mut cache, chip_gen(12.0, 1), &keys, 0..3, &read, &estimate);
+        let _ = chip_sizes(&mut cache, chip_gen(12.0, 1), &keys, 0..3, read, estimate);
         assert_eq!(*reads.borrow(), [0, 1, 0, 1], "字体就绪纪元变了先换代再量");
-        let _ = chip_sizes(&mut cache, chip_gen(14.0, 1), &keys, 0..3, &read, &estimate);
+        let _ = chip_sizes(&mut cache, chip_gen(14.0, 1), &keys, 0..3, read, estimate);
         assert_eq!(reads.borrow().len(), 6, "字号变了重量");
         let short = chip_sizes(
             &mut ChipSizeCache::default(),
@@ -1401,7 +1401,7 @@ mod tests {
             &keys,
             0..2,
             |_: &usize| None,
-            &estimate,
+            estimate,
         );
         assert_eq!(
             short,

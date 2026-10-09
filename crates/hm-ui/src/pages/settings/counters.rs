@@ -308,7 +308,8 @@ where
     T: PartialEq + Send + Sync + 'static,
 {
     Memo::new(move |_| {
-        frame.track();
+        // 读一次而不是 `track()`：`track()` 只登记订阅、不先求值，`frame` 若还没人读过就没订阅上游，落盘设置变了传不到这里
+        frame.with(|_| ());
         also();
         state.with_untracked(&build)
     })
