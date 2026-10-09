@@ -550,6 +550,8 @@ select option {
 .card-grid {
   display: grid;
   gap: 16px;
+  /* 行按内容高堆在顶部：栏被同行另一栏拉高时，剩余高度不再平分给各行（空 #arena-list 曾因此被撑高） */
+  align-content: start;
 }
 
 /* ---- 键值行 .kv（状态页 36px）---- */
