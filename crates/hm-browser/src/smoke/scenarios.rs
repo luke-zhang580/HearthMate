@@ -642,6 +642,7 @@ fn locale_file(lang: &str) -> &'static str {
 
 /// 场景名：modal | logconfig-error | matches-table | matches-bg | matches-export | status-ok | status-err-many
 /// | arena-ladder | settings-expert | matches-fail | matches-mixed | arena-runs | decklib-long
+/// | settings-normal | skin-write-fail | skin-refusals | skin-pick-cancel（A10 W-main）
 /// | ovl-constructed | ovl-mulligan | ovl-waiting（悬浮层）。`settings` 只作用于悬浮层场景。
 pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
     let i18n = load_json(repo, locale_file(lang))?;
@@ -769,6 +770,33 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
         "decklib-long" => {
             let mut sc = wrap("main", expert(&state));
             sc.set("deckLib", build_deck_lib(now));
+            sc
+        }
+        // A10 W-main（见 [`super::wmain`]）：样例帧本身就是普通模式
+        "settings-normal" => wrap("main", state),
+        "skin-write-fail" => {
+            let mut sc = wrap("main", expert(&state));
+            sc.set(
+                "fail",
+                jobj! { "set_setting" => jobj! { "ok" => false, "error" => "mock-refused" } },
+            );
+            sc
+        }
+        "skin-refusals" | "skin-pick-cancel" => {
+            // 取图按钮依赖 skinBgMode=image，否则禁用
+            let settings = state
+                .get("settings")
+                .spread(jobj! { "uiMode" => "expert", "skinBgMode" => "image" });
+            let mut sc = wrap("main", state.spread(jobj! { "settings" => settings }));
+            let fail = if name == "skin-refusals" {
+                jobj! {
+                    "skin_preset_list" => jobj! { "ok" => false, "error" => "mock-list-refused" },
+                    "skin_pick_image" => jobj! { "ok" => false, "error" => "baddata" },
+                }
+            } else {
+                jobj! { "skin_pick_image" => jobj! { "ok" => false, "error" => "cancel" } }
+            };
+            sc.set("fail", fail);
             sc
         }
         other => return Err(format!("unknown scenario: {other}")),
