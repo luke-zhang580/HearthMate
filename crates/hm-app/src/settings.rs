@@ -155,6 +155,7 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("hotkeyPanelArena", SettingKind::Str),
     ("hotkeyNextDeck", SettingKind::Str),
     ("startMinimized", SettingKind::Bool),
+    ("trayResident", SettingKind::Bool),
     ("minimizeToTray", SettingKind::Bool),
     ("autoLaunch", SettingKind::Bool),
     ("clipboardWatch", SettingKind::Bool),
@@ -908,6 +909,34 @@ pub const SETTINGS_TWITCH_SYNC_KEYS: [&str; 4] = [
     "twitchOauth",
 ];
 pub const SETTINGS_HTTP_OVERLAY_SYNC_KEYS: [&str; 2] = ["httpOverlayEnabled", "httpOverlayPort"];
+/// 托盘两项的耦合（r15 U3）：`trayResident = false` 时托盘不建，`minimizeToTray = true` 会让关窗把
+/// 主窗藏进一个不存在的托盘——无处可回。这个非法组合**自动纠正、不拒绝**：
+///
+/// - 补丁里明确把 `minimizeToTray` 设成 true（且没带 `trayResident`）→ 跟着补 `trayResident = true`；
+/// - 其余情况（关常驻、两键同在一个补丁、读盘遗留）→ 补 `minimizeToTray = false`。
+///
+/// `current` 是改之前的整份设置（读盘时传空表，`patch` 即整份数据）；两边都缺键时按出厂值 true。
+/// 非 bool 值视同缺键（补丁已过 `sanitize_settings_patch`，正常走不到）。
+pub fn couple_tray_patch(current: &Map<String, Value>, patch: &mut Map<String, Value>) {
+    fn effective(current: &Map<String, Value>, patch: &Map<String, Value>, key: &str) -> bool {
+        patch
+            .get(key)
+            .and_then(Value::as_bool)
+            .or_else(|| current.get(key).and_then(Value::as_bool))
+            .unwrap_or(true)
+    }
+    if effective(current, patch, "trayResident") || !effective(current, patch, "minimizeToTray") {
+        return;
+    }
+    let turning_on_minimize = patch.get("minimizeToTray").and_then(Value::as_bool) == Some(true)
+        && !patch.contains_key("trayResident");
+    if turning_on_minimize {
+        patch.insert("trayResident".to_string(), Value::Bool(true));
+    } else {
+        patch.insert("minimizeToTray".to_string(), Value::Bool(false));
+    }
+}
+
 /// 托盘菜单里有勾选态的键（改一项要整表重建）。
 pub const SETTINGS_TRAY_MENU_KEYS: [&str; 3] = ["overlayEnabled", "clickThroughLocked", "lang"];
 /// 任一热键改动都要整组重注册。
@@ -1624,6 +1653,8 @@ impl SettingsStore {
         for (k, v) in clean {
             data.insert(k, v);
         }
+        // r15 U3：读盘遗留的「不常驻 + 关窗最小化」（手改文件 / 回退旧构建再升级）同样纠正
+        couple_tray_patch(&Map::new(), &mut data);
         data.insert("settingsVersion".to_string(), Value::from(migrated.version));
         store.data = data;
         // B4-18（D-14：R2 补充）：同版本的未知键也原样保留。本项目新增设置键不升版本，
@@ -2368,13 +2399,13 @@ mod tests {
 
     use super::{
         auto_launch_login_settings, auto_launch_needs_write, clamp_setting_num,
-        collect_unknown_settings, counter_modes_setting_value, default_settings_map,
-        hs_path_shape_valid, migrate_stored_settings, normalize_lang, overlay_setting_key_writable,
-        read_settings_version, redact_settings, restrict_settings_patch_to_overlay_keys,
-        sanitize_hs_path, sanitize_ratio_pos, sanitize_settings_patch, sanitize_stored_settings,
-        settings_patch_is_geometry_only, win32_normalize, FileSecretStore, LoginItemSettings,
-        SecretIssueKind, SettingsStore, CURRENT_SETTINGS_VERSION, SECRET_PLACEHOLDER,
-        SETTING_SCHEMA,
+        collect_unknown_settings, counter_modes_setting_value, couple_tray_patch,
+        default_settings_map, hs_path_shape_valid, migrate_stored_settings, normalize_lang,
+        overlay_setting_key_writable, read_settings_version, redact_settings,
+        restrict_settings_patch_to_overlay_keys, sanitize_hs_path, sanitize_ratio_pos,
+        sanitize_settings_patch, sanitize_stored_settings, settings_patch_is_geometry_only,
+        win32_normalize, FileSecretStore, LoginItemSettings, SecretIssueKind, SettingsStore,
+        CURRENT_SETTINGS_VERSION, SECRET_PLACEHOLDER, SETTING_SCHEMA,
     };
     use serde_json::{json, Map, Value};
 
@@ -3041,6 +3072,97 @@ mod tests {
         )
     }
 
+    /// r15 U3：托盘两项的四种组合。只有「不常驻 + 关窗最小化」非法，按补丁意图纠正。
+    #[test]
+    fn couple_tray_patch_fixes_only_the_hidden_window_without_tray_combo() {
+        let run = |cur: Value, p: Value| {
+            let Value::Object(cur) = cur else {
+                unreachable!("夹具是对象")
+            };
+            let mut p = patch(p);
+            couple_tray_patch(&cur, &mut p);
+            p
+        };
+        // 1. 关常驻（关窗最小化原本开着）→ 补 minimizeToTray = false
+        assert_eq!(
+            run(
+                json!({"trayResident": true, "minimizeToTray": true}),
+                json!({"trayResident": false})
+            ),
+            patch(json!({"trayResident": false, "minimizeToTray": false}))
+        );
+        // 2. 不常驻时打开关窗最小化 → 跟着补 trayResident = true
+        assert_eq!(
+            run(
+                json!({"trayResident": false, "minimizeToTray": false}),
+                json!({"minimizeToTray": true})
+            ),
+            patch(json!({"trayResident": true, "minimizeToTray": true}))
+        );
+        // 3. 两键同在一个补丁且非法 → 以关常驻为准
+        assert_eq!(
+            run(
+                json!({"trayResident": true, "minimizeToTray": true}),
+                json!({"trayResident": false, "minimizeToTray": true})
+            ),
+            patch(json!({"trayResident": false, "minimizeToTray": false}))
+        );
+        // 4. 合法组合原样不动：常驻 + 退出、常驻 + 最小化、不常驻 + 退出、无关键
+        for (cur, p) in [
+            (
+                json!({"trayResident": true, "minimizeToTray": true}),
+                json!({"minimizeToTray": false}),
+            ),
+            (
+                json!({"trayResident": true, "minimizeToTray": false}),
+                json!({"minimizeToTray": true}),
+            ),
+            (
+                json!({"trayResident": true, "minimizeToTray": false}),
+                json!({"trayResident": false}),
+            ),
+            (
+                json!({"trayResident": false, "minimizeToTray": false}),
+                json!({"showGrave": false}),
+            ),
+        ] {
+            let expected = patch(p.clone());
+            assert_eq!(run(cur, p), expected, "合法组合不该被改");
+        }
+        // 两边都缺键按出厂值（都开）：只关常驻也要连带关关窗最小化
+        assert_eq!(
+            run(json!({}), json!({"trayResident": false})),
+            patch(json!({"trayResident": false, "minimizeToTray": false}))
+        );
+    }
+
+    /// r15 U3：读盘遗留的非法组合（手改文件 / 回退旧构建）加载时同样纠正，不出现无处可回的隐藏窗口。
+    #[test]
+    fn load_corrects_stored_tray_combo_without_resident_tray() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::write(
+            dir.path().join("settings.json"),
+            serde_json::to_string_pretty(&json!({
+                "settingsVersion": CURRENT_SETTINGS_VERSION,
+                "trayResident": false,
+                "minimizeToTray": true,
+                "startMinimized": true
+            }))
+            .expect("序列化"),
+        )
+        .expect("写夹具");
+        let s = store_in(dir.path());
+        assert!(!s.flag("trayResident"), "用户关掉的常驻原样保留");
+        assert!(
+            !s.flag("minimizeToTray"),
+            "无托盘时关窗最小化被纠正为 false"
+        );
+        assert!(
+            s.flag("startMinimized"),
+            "startMinimized 原值保留，运行期因关窗最小化为 false 不生效"
+        );
+    }
+
     #[test]
     fn fresh_install_writes_defaults_once() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -3209,6 +3331,11 @@ mod tests {
         // 用户显式写过的值原样保留
         assert_eq!(s.text("lang"), "en-US");
         assert!(!s.flag("minimizeToTray"), "老用户的 false 不被新缺省覆盖");
+        // r15 U3：不升版本，老文件缺 trayResident 就按出厂值常驻——托盘还在，关窗仍然退出
+        assert!(
+            s.flag("trayResident"),
+            "老文件缺 trayResident 按出厂值 true"
+        );
         assert_eq!(s.get("overlayOpacity"), Some(&json!(0.7)));
         // v1→v3 的副作用生效
         assert!(s.flag("onboardingDone"));

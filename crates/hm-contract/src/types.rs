@@ -3191,7 +3191,7 @@ pub fn default_counter_modes() -> CounterModes {
 }
 
 contract_custom_default! {
-    /// 应用设置。字段与 TS `AppSettings` 逐条对应（102 项，全部必填；D-5 删 showBgSim、WP-4C 追加三项置顶键、WP-4F 加 cnCardsFallback、r14 加隐藏键 overlayEngine）。
+    /// 应用设置。字段与 TS `AppSettings` 逐条对应（103 项，全部必填；D-5 删 showBgSim、WP-4C 追加三项置顶键、WP-4F 加 cnCardsFallback、r14 加隐藏键 overlayEngine、r15 U3 加 trayResident）。
     ///
     /// [`Default`] 实现照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`
     /// （皮肤段来自 `src/shared/skin.ts` 的 `SKIN_SETTING_DEFAULTS`）。
@@ -3264,9 +3264,11 @@ contract_custom_default! {
         pub hotkey_panel_arena: String,
         /// 切换到卡组库里的下一套卡组；空字符串=禁用
         pub hotkey_next_deck: String,
-        /// 关闭主窗口时最小化到托盘而非退出
+        /// 常驻托盘图标（r15 U3）；false 时不建托盘，`minimize_to_tray` 随之被纠正为 false
+        pub tray_resident: bool,
+        /// 关闭主窗口时最小化到托盘而非退出（需同时开启 trayResident）
         pub minimize_to_tray: bool,
-        /// 启动时直接最小化到托盘（需同时开启 minimizeToTray）
+        /// 启动时直接最小化到托盘（需同时开启关窗最小化到托盘 minimizeToTray）
         pub start_minimized: bool,
         /// 开机自启
         pub auto_launch: bool,
@@ -3501,6 +3503,7 @@ impl Default for AppSettings {
             hotkey_panel_bg: String::new(),
             hotkey_panel_arena: String::new(),
             hotkey_next_deck: String::new(),
+            tray_resident: true,
             minimize_to_tray: true,
             start_minimized: false,
             auto_launch: false,

@@ -774,11 +774,23 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
       browse: { id: 'btn-hspath-browse', labelKey: 'settings.hsPath.browse' },
     },
   },
+  // r15 U3：托盘常驻与关窗行为拆成两项（关窗最小化依赖常驻，宿主 couple_tray_patch 兜底纠正）
+  {
+    key: 'trayResident',
+    id: 'set-tray-resident',
+    group: 'system',
+    labelKey: 'settings.trayResident',
+    hintKey: 'settings.trayResidentHint',
+    tag: 'label',
+    control: { kind: 'switch' },
+  },
   {
     key: 'minimizeToTray',
     id: 'set-tray',
     group: 'system',
     labelKey: 'settings.tray',
+    hintKey: 'settings.trayHint',
+    rowClass: 'dep dep-tray-resident',
     tag: 'label',
     control: { kind: 'switch' },
   },

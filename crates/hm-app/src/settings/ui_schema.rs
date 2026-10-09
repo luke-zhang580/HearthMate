@@ -8,7 +8,7 @@
 //! | `shared/settingsMeta.ts` `SETTING_ROWS`（72 行，审阅台账写的「59 行」是 index.html 手写时代的行数） | [`ROWS`] 中 `mode != normalOnly` 且非手写的 72 行 |
 //! | `index.html` 手写的模式开关行 `[data-ui-mode-row]`、备份行 `#set-data-backup-row` | [`ROWS`] 的 `set-ui-mode` / `set-data-backup-row` |
 //! | `appSettings.ts` 现场建的「显示内容」`#set-detail-level`、「正在生效的专家设置」`#set-expert-active` | [`ROWS`] 的两条 `normalOnly` 行 |
-//! | `appSettings.ts` `DEP_RULES`（11 条）与 `syncDepDisabled` 的 AND | [`DEP_RULES`] + `hm_core::settings_ui::deps_on` |
+//! | `appSettings.ts` `DEP_RULES`（12 条）与 `syncDepDisabled` 的 AND | [`DEP_RULES`] + `hm_core::settings_ui::deps_on` |
 //! | `appSettings.ts` `NORMAL_ROWS` / `NORMAL_RELABEL` / `normalRowWanted` | [`NORMAL_ORDER`] + 行的 `normalLabelKey` / `normalWhen` |
 //! | `appSettings.ts` `DETAIL_KEYS` / `DETAIL_ON` / `DETAIL_LABELS` | `detailLevel` 控件（键与「标准」档取 `onboarding::ui_mode_show_patch(normal)`） |
 //! | `appSettings.ts` `EXPERT_ACTIVE` | [`EXPERT_ACTIVE`]（出厂值取 `AppSettings::default()`） |
@@ -177,6 +177,7 @@ const D_TWITCH: &str = "dep-twitch";
 const D_HTTP: &str = "dep-http";
 const D_TURN_SOUND: &str = "dep-turn-sound";
 const D_CLOUD: &str = "dep-cloud";
+const D_TRAY_RESIDENT: &str = "dep-tray-resident";
 const D_TRAY: &str = "dep-tray";
 const D_STREAMER: &str = "dep-streamer";
 const D_PROXY_MANUAL: &str = "dep-proxy-manual";
@@ -184,14 +185,16 @@ const D_SKIN_COLOR: &str = "dep-skin-color";
 const D_SKIN_IMAGE: &str = "dep-skin-image";
 
 /// 依赖规则（TS `appSettings.DEP_RULES`，顺序照抄）：`(id, 键, 等于)`，`等于` 缺省 = 布尔键为真。
-pub const DEP_RULES: [(&str, &str, Option<&str>); 11] = [
+pub const DEP_RULES: [(&str, &str, Option<&str>); 12] = [
     (D_OVERLAY, "overlayEnabled", None),
     (D_OBS, "obsEnabled", None),
     (D_TWITCH, "twitchEnabled", None),
     (D_HTTP, "httpOverlayEnabled", None),
     (D_TURN_SOUND, "turnSound", None),
     (D_CLOUD, "cloudStatsEnabled", None),
-    // 「启动时最小化到托盘」只在有托盘时才有意义
+    // 「关闭窗口时最小化到托盘」只在托盘常驻时才有意义（r15 U3；宿主 `couple_tray_patch` 兜底纠正）
+    (D_TRAY_RESIDENT, "trayResident", None),
+    // 「启动时最小化到托盘」只在关窗最小化到托盘时才有意义
     (D_TRAY, "minimizeToTray", None),
     (D_STREAMER, "streamerMode", None),
     // 代理地址只在「出网代理 = 手动指定」时生效（宿主只在 manual 时读它，IR2-G-17）
@@ -799,10 +802,22 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
+        // r15 U3：托盘常驻与关窗行为拆成两项
+        id: "set-tray-resident",
+        key: Some("trayResident"),
+        group: SettingGroup::System,
+        label_key: Some("settings.trayResident"),
+        hint_key: Some("settings.trayResidentHint"),
+        mode: SettingRowMode::Both,
+        ..BASE
+    },
+    RowDef {
         id: "set-tray",
         key: Some("minimizeToTray"),
         group: SettingGroup::System,
         label_key: Some("settings.tray"),
+        hint_key: Some("settings.trayHint"),
+        deps: &[D_TRAY_RESIDENT],
         mode: SettingRowMode::Both,
         ..BASE
     },
@@ -1146,9 +1161,10 @@ const ROWS: &[RowDef] = &[
 ];
 
 /// 普通模式平铺的行顺序（TS `NORMAL_ROWS`）；专家模式开关固定收尾。
-pub const NORMAL_ORDER: [&str; 16] = [
+pub const NORMAL_ORDER: [&str; 17] = [
     "set-lang",
     "set-autolaunch",
+    "set-tray-resident",
     "set-tray",
     "set-overlay",
     "set-clickthrough",

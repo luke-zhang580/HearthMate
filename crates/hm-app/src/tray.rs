@@ -331,7 +331,8 @@ pub fn toggle_click_through_lock(app: &AppHandle) {
     crate::app::broadcast(app);
 }
 
-/// 按 `minimizeToTray` 建 / 拆托盘（TS `syncTray`）。
+/// 按 `trayResident` 建 / 拆托盘（TS `syncTray`；r15 U3 起与「关窗最小化」`minimizeToTray` 分开，
+/// 后者只管关窗行为，依赖常驻托盘）。
 ///
 /// # Errors
 ///
@@ -340,7 +341,7 @@ pub fn sync_tray(app: &AppHandle) -> Result<(), String> {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err("上下文未装配".to_string());
     };
-    if ctx.with(|c| c.settings.flag("minimizeToTray")) {
+    if ctx.with(|c| c.settings.flag("trayResident")) {
         let r = create_tray(app);
         if r.is_err() {
             // 没有托盘宿主：关窗照常退出，不做成「窗口没了、托盘也没有」的僵尸进程（M-02）

@@ -875,7 +875,7 @@ pub fn side_effects_for(patch: &Map<String, Value>, prev_hotkey: &str) -> Vec<Si
     if has_any(&settings::SETTINGS_TRAY_MENU_KEYS) {
         steps.push(SideEffect::SyncTrayMenu);
     }
-    if has("minimizeToTray") {
+    if has("minimizeToTray") || has("trayResident") {
         steps.push(SideEffect::SyncTray);
     }
     if has("autoLaunch") {
@@ -1378,6 +1378,22 @@ mod tests {
         );
         let s2 = steps(json!({"hotkeyPanelBg": "Alt+B"}), "Alt+H");
         assert!(s2.contains(&SideEffect::RegisterHotkeys));
+    }
+
+    /// r15 U3：托盘建 / 拆看 `trayResident`，两键任一改动都要重同步托盘（各推一次）。
+    #[test]
+    fn tray_resident_or_minimize_change_syncs_tray_once() {
+        let count = |s: Vec<SideEffect>| s.iter().filter(|x| **x == SideEffect::SyncTray).count();
+        assert_eq!(count(steps(json!({"trayResident": false}), "")), 1);
+        assert_eq!(count(steps(json!({"minimizeToTray": true}), "")), 1);
+        assert_eq!(
+            count(steps(
+                json!({"trayResident": false, "minimizeToTray": false}),
+                ""
+            )),
+            1
+        );
+        assert_eq!(count(steps(json!({"showGrave": false}), "")), 0);
     }
 
     #[test]

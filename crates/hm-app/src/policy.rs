@@ -809,7 +809,7 @@ pub fn second_instance_plan(is_quitting: bool, smoke: bool) -> SecondInstancePla
     }
 }
 
-/// 关掉「最小化到托盘」时要不要把主窗拉回来（TS `trayDisabledShouldRevealMain`）。
+/// 关掉「常驻托盘图标」（托盘被拆）时要不要把主窗拉回来（TS `trayDisabledShouldRevealMain`；r15 U3 前挂在「最小化到托盘」上）。
 #[must_use]
 pub fn tray_disabled_should_reveal_main(window_open: bool, visible: bool, smoke: bool) -> bool {
     window_open && !visible && !smoke
@@ -864,10 +864,11 @@ pub fn clipboard_poll_interval_ms(hidden_to_tray: bool, hs_running: bool) -> u64
     }
 }
 
-/// TS `clipboardHiddenToTray`。
+/// TS `clipboardHiddenToTray`。首参是「托盘此刻在」（r15 U3：托盘建拆改看 `trayResident`，
+/// 主窗藏着且托盘在才算藏进托盘）。
 #[must_use]
-pub fn clipboard_hidden_to_tray(minimize_to_tray: bool, window_open: bool, visible: bool) -> bool {
-    minimize_to_tray && window_open && !visible
+pub fn clipboard_hidden_to_tray(tray_present: bool, window_open: bool, visible: bool) -> bool {
+    tray_present && window_open && !visible
 }
 
 /// TS `updateCheckShouldSchedule`。
