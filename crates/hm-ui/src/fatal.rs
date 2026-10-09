@@ -911,36 +911,19 @@ mod tests {
     }
 
     /// A10 白名单：K（wasm 中止后安全）——悬浮层致命行的收起回调须是交给 `timeout_js` 的纯 JS 绑定函数（计时可能在 trap
-    /// 之后到点，不能回 wasm），原生测不到；附带 W 接线（`#overlay-fatal` 骨架，待 hm-browser 场景替代）。
-    /// 审计 a #7（源码锁）：悬浮层模式在画通栏横幅之前分流；致命行同 TS 骨架（`#overlay-fatal`、`role="alert"`、追加到
-    /// body 末尾、不造按钮），收起回调是纯 JS 绑定函数。
+    /// 之后到点，不能回 wasm），原生测不到。
+    /// 审计 a #7 的 DOM 骨架一半（悬浮层不画通栏横幅、`#overlay-fatal[role=alert]` 挂在 body 下、不造按钮、8 s 后收起）
+    /// 由 hm-browser cascade-smoke `A10-W-02` 在真页面里断言，这里只留收起回调不经 wasm 的那一半。
     #[test]
     fn overlay_mode_paints_ts_overlay_line() {
-        let raise = fn_body("raise");
-        let branch = raise.find("(mode.paint)(");
-        let banner = raise.find("paint_banner(");
-        assert!(
-            matches!((branch, banner), (Some(b), Some(p)) if b < p),
-            "悬浮层分支须在通栏横幅之前 return"
-        );
-        assert_eq!(OVERLAY_FATAL_ID, "overlay-fatal");
-        let host = fn_body("set_overlay_host");
-        assert!(host.contains("paint: overlay_line"));
-        let line = fn_body("overlay_line");
-        assert!(line.contains("overlay_fatal_text(") && line.contains("overlay_auto_hide(kind)"));
         let paint = fn_body("paint_overlay_line");
         for needle in [
-            "OVERLAY_FATAL_ID",
-            "\"role\", \"alert\"",
-            "body.append_child",
-            "remove_1(\"hidden\")",
             "js_bound(&list, \"add\"",
             "crate::timers::timeout_js(&hide",
             "handle.clear()",
         ] {
             assert!(paint.contains(needle), "{needle}");
         }
-        assert!(!paint.contains("\"button\""), "悬浮层致命行不造按钮");
     }
 
     /// A10 白名单：K（wasm 中止后安全）——panic hook 里先置位、再同步发空矩形放开穿透、再画提示，trap 之后命中上报早退、

@@ -1,4 +1,4 @@
-//! 20 条断言（逐项平移 `scripts/cascade-smoke/run.mjs` 的 `checks`）：页面里执行的量取脚本逐字照抄，
+//! 20 条断言（逐项平移 `scripts/cascade-smoke/run.mjs` 的 `checks`）+ A10 W-ovl 的 WASM 悬浮层接线场景（[`super::wovl`]，JS 版没有）：页面里执行的量取脚本逐字照抄，
 //! 判定与 detail 的键序照 JS，便于与 JS 版的 `summary.json` 逐条对拍。
 
 use crate::browser::{Tab, R};
@@ -51,6 +51,9 @@ pub enum CheckFn {
     F04,
     F05,
     F06,
+    W01,
+    W02,
+    W03,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -114,6 +117,25 @@ pub const CHECKS: &[Check] = &[
     Check { id: "IR2-F-04", title: "留牌评分格不压两侧面板（16:10 / 4:3 / 1080p × 1.4）", needs_settings_schema: false, run: CheckFn::F04 },
     Check { id: "IR2-F-05", title: "我方面板缺省落位不压结束回合按钮估算区（1366×768 / 1280×800）", needs_settings_schema: false, run: CheckFn::F05 },
     Check { id: "IR2-F-06", title: "独立卡组窗（300×640）不放大、只在装不下且缩得下时缩小；头部 ≤50px", needs_settings_schema: false, run: CheckFn::F06 },
+    // A10 W-ovl：hm-ui 悬浮层（WASM overlay.html）的 DOM 接线，替代悬浮层源码锁的 W 类（见 [`super::wovl`]）
+    Check {
+        id: "A10-W-01",
+        title: "WASM 悬浮层留牌格：评分块的 closest('[data-card-id]') 是格根 section，卡牌 id 与宿主一致（G23）",
+        needs_settings_schema: false,
+        run: CheckFn::W01,
+    },
+    Check {
+        id: "A10-W-02",
+        title: "WASM 悬浮层运行期错误：#overlay-fatal 一行 role=alert、无按钮、不画通栏横幅，8 s 后收起",
+        needs_settings_schema: false,
+        run: CheckFn::W02,
+    },
+    Check {
+        id: "A10-W-03",
+        title: "WASM 悬浮层留牌舞台 / 对手手牌标记层拖开：宿主不回显时超时弹回、回显时不弹回，拖动中只随指针",
+        needs_settings_schema: false,
+        run: CheckFn::W03,
+    },
 ];
 
 impl Smoke {
@@ -139,6 +161,9 @@ impl Smoke {
             CheckFn::F04 => self.f04().await,
             CheckFn::F05 => self.f05().await,
             CheckFn::F06 => self.f06().await,
+            CheckFn::W01 => self.w01().await,
+            CheckFn::W02 => self.w02().await,
+            CheckFn::W03 => self.w03().await,
         }
     }
 
