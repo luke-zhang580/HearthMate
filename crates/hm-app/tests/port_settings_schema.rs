@@ -446,3 +446,15 @@ fn settings_filter_note_keys_exist_and_retired_advanced_key_is_gone() {
         );
     }
 }
+
+/// 冒烟夹具导出（不进常规跑）：把宿主 `settings_ui_schema()` 的回包原样写到 `HM_SMOKE_SCHEMA_OUT`，交给
+/// hm-browser / JS cascade-smoke 的 `HM_SMOKE_SETTINGS_SCHEMA`——WASM 设置页的行由宿主下发，替身没有这份回包时
+/// 设置页几条冒烟只能记 SKIP。用法：`HM_SMOKE_SCHEMA_OUT=<路径> cargo test -p hm-app --test port_settings_schema
+/// -- --ignored export_settings_ui_schema_for_smoke`。
+#[test]
+#[ignore = "冒烟夹具导出，门禁按需跑"]
+fn export_settings_ui_schema_for_smoke() {
+    let out = std::env::var_os("HM_SMOKE_SCHEMA_OUT").expect("要设 HM_SMOKE_SCHEMA_OUT=<输出路径>");
+    let wire = serde_json::to_string(&settings_ui_schema()).expect("序列化");
+    std::fs::write(&out, wire).unwrap_or_else(|e| panic!("写 {out:?} 失败：{e}"));
+}
