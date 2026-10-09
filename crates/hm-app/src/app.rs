@@ -2689,6 +2689,8 @@ pub fn spawn_hs_process_check(app: &AppHandle) {
         let mut ticker = tokio::time::interval(std::time::Duration::from_millis(
             crate::hs_path::HS_PROCESS_CHECK_MS,
         ));
+        // 休眠唤醒 / 退避后不补拍（C6）：连探一串进程快照只会得到同一个结论
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
             let Some(ctx) = handle.try_state::<AppContext>() else {

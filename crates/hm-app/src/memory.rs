@@ -73,6 +73,8 @@ pub fn spawn_window_tracker(app: &AppHandle) {
         let mut tracker = hm_memory::WindowTracker::new();
         let mut ticker =
             tokio::time::interval(std::time::Duration::from_millis(policy::HS_WINDOW_POLL_MS));
+        // 休眠唤醒 / 退避后不补拍（C6）：默认 Burst 会一口气连采一串过期的窗口帧
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
             let Some(ctx) = handle.try_state::<AppContext>() else {

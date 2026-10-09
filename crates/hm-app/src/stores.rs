@@ -5445,6 +5445,9 @@ pub fn spawn_flush_loop(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut ticker =
             tokio::time::interval(std::time::Duration::from_millis(STORE_FLUSH_TICK_MS));
+        // 退避 / 休眠后不补拍（C6）。用 Delay：每拍至少隔满一个节拍，
+        // `since_retry` 按拍数折算的重试间隔不被补拍压短
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut since_retry = 0u32;
         loop {
             ticker.tick().await;
@@ -6095,6 +6098,8 @@ pub fn spawn_leaderboard_loop(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut ticker =
             tokio::time::interval(std::time::Duration::from_millis(LEADERBOARD_TICK_MS));
+        // 退避 / 休眠后不补拍（C6）：休眠唤醒后只补一拍，不连发一串刷榜
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
             let Some(ctx) = handle.try_state::<AppContext>() else {

@@ -1704,6 +1704,8 @@ pub fn spawn_engine_timers(app: &tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut ticker =
             tokio::time::interval(std::time::Duration::from_millis(ENGINE_TIMER_TICK_MS));
+        // 休眠唤醒 / 退避后不补拍（C6）：定时器按墙钟判到期，补拍只会空转
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
             let Some(ctx) = handle.try_state::<crate::context::AppContext>() else {

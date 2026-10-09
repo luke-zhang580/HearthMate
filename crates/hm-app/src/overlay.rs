@@ -396,6 +396,8 @@ pub fn spawn_click_through_loop(app: &AppHandle) {
         let mut ticker = tokio::time::interval(std::time::Duration::from_millis(
             policy::CLICK_THROUGH_POLL_MS,
         ));
+        // 退避 / 休眠唤醒后不补拍（C6）：默认 Burst 会以 0 间隔连打一串命中测试
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
             let Some(ctx) = handle.try_state::<AppContext>() else {
@@ -586,6 +588,41 @@ mod tests {
         assert!(body.contains("click_through_step("));
         assert!(body.contains("|| click_through_tick(&handle)"));
         assert!(body.contains("|| force_click_through(&handle)"));
+    }
+
+    /// C6 接线守卫：hm-app 里这几处常驻 tokio interval 每处都设了 `MissedTickBehavior`。
+    /// 默认 Burst 在退避 sleep / 系统休眠唤醒后会以 0 间隔连补一串拍（16 ms 穿透一次能补上千拍）。
+    #[test]
+    fn resident_intervals_set_missed_tick_behavior() {
+        // 拆开写，免得本文件自己的字面量被算进去
+        let interval = concat!("tokio::time::", "interval(");
+        let missed = concat!(".set_missed_", "tick_behavior(");
+        for (name, src) in [
+            ("overlay.rs", include_str!("overlay.rs")),
+            ("engine.rs", include_str!("engine.rs")),
+            ("stores.rs", include_str!("stores.rs")),
+            ("memory.rs", include_str!("memory.rs")),
+            ("app.rs", include_str!("app.rs")),
+            ("clipboard.rs", include_str!("clipboard.rs")),
+        ] {
+            let mut rest = src;
+            let mut seen = 0;
+            while let Some(at) = rest.find(interval) {
+                rest = &rest[at + interval.len()..];
+                // 紧跟在 interval 构造之后（同一条语句结束后的下一条）
+                let next = rest.split(';').nth(1).unwrap_or_default();
+                assert!(
+                    next.contains(missed),
+                    "{name} 第 {} 处 interval 没紧跟 set_missed_tick_behavior（C6）",
+                    seen + 1
+                );
+                seen += 1;
+            }
+            assert!(
+                seen > 0,
+                "{name} 里没找到常驻 interval：守卫失效，改名了要同步"
+            );
+        }
     }
 
     #[cfg(not(windows))]

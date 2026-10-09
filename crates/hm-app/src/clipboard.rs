@@ -170,6 +170,8 @@ pub fn sync_clipboard_watch(app: &AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_millis(want));
+        // 休眠唤醒后不补拍（C6）：连读一串剪贴板只会得到同一份内容
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
             let Some(ctx) = handle.try_state::<AppContext>() else {
