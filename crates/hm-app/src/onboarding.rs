@@ -34,7 +34,7 @@ use serde_json::{Map, Value};
 
 use crate::status::{flag_on, text_on, StatusInput};
 use crate::status_page::{
-    cards_downloading_text, hs_path_act, hs_path_missing_text, user_err, StatusPageSettings,
+    cards_downloading_text, hs_path_act, hs_path_missing_text, user_err_toast, StatusPageSettings,
 };
 
 /* ───────────────────────────── 模式补丁（`src/shared/uiMode.ts`） ───────────────────────────── */
@@ -180,7 +180,7 @@ fn log_config_step(input: &StatusInput<'_>) -> OnboardStepVM {
     let changed = flag_on(hs.log_config_changed);
     let silent = err.is_none() && !changed && flag_on(hs.logs_silent);
     let text = match err {
-        Some(e) => UiText::with_vars("logConfig.error", [("err", user_err(e))]),
+        Some(e) => UiText::with_vars("logConfig.error", [("err", user_err_toast(e))]),
         None if changed => UiText::key("onboard.hint.logConfigChanged"),
         None if silent => UiText::key("logConfig.silent"),
         None => UiText::key("logConfig.ok"),
@@ -220,7 +220,7 @@ fn cards_step(input: &StatusInput<'_>) -> OnboardStepVM {
         CardsDbStatus::Downloading => cards_downloading_text(db),
         CardsDbStatus::Error => UiText::with_vars(
             "cards.error",
-            [("err", user_err(db.error.as_deref().unwrap_or("?")))],
+            [("err", user_err_toast(db.error.as_deref().unwrap_or("?")))],
         ),
         // 尚未开始：说这一步会做什么，不复述下方状态行的「尚未加载」
         CardsDbStatus::Idle => UiText::key("onboard.hint.cards"),
@@ -772,6 +772,15 @@ mod tests {
         assert!(err.err && !err.done);
         assert_eq!(render(&err.text), "logConfig.error|err=err.kind.perm");
         assert_eq!(err.action.expect("按钮").label_key, "act.retry");
+        let weird = step2(HsVM {
+            log_config_error: Some("weird failure at D:\\data\\log.config".into()),
+            ..healthy_hs()
+        });
+        assert_eq!(
+            render(&weird.text),
+            "logConfig.error|err=err.kind.otherToast",
+            "U12：引导步骤不说「悬停查看详情」"
+        );
         let changed = step2(HsVM {
             log_config_changed: Some(true),
             ..healthy_hs()
@@ -808,6 +817,13 @@ mod tests {
         });
         assert!(failed.err);
         assert_eq!(render(&failed.text), "cards.error|err=?");
+        // U12：引导步骤没有悬停，认不出的系统错误串落 toast 口径「详情已记入日志」，不出现「（悬停查看详情）」
+        let weird = step3(CardsDbVM {
+            status: CardsDbStatus::Error,
+            error: Some("EWEIRD: something".into()),
+            ..CardsDbVM::default()
+        });
+        assert_eq!(render(&weird.text), "cards.error|err=err.kind.otherToast");
         assert_eq!(
             failed.action.expect("按钮").kind,
             StatusActionKind::RefreshCards

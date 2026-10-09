@@ -398,6 +398,17 @@ static ASCII_PRINTABLE: LazyLock<Regex> = LazyLock::new(|| compile(r"^[\x20-\x7E
 /// `userErrText`（`errText.ts:57-63`）：认得出的换成短因键，认不出但像系统错误串的换成 `err.kind.other`，
 /// 其余原样（去首尾空白）。
 pub(crate) fn user_err(raw: &str) -> UiText {
+    user_err_or(raw, "err.kind.other")
+}
+
+/// 没地方悬停看原文的位置（首启引导步骤 `OnboardStepVM` 没有 tip）用的 `user_err`：认不出的系统错误串落成
+/// toast 口径的 `err.kind.otherToast`（「详情已记入日志」），不出现「（悬停查看详情）」（U12）；其余同 `user_err`。
+pub(crate) fn user_err_toast(raw: &str) -> UiText {
+    user_err_or(raw, "err.kind.otherToast")
+}
+
+/// `user_err` / `user_err_toast` 共用：`other` 是认不出但像系统错误串时的兜底键。
+fn user_err_or(raw: &str, other: &str) -> UiText {
     let text = js_trim(raw);
     if text.is_empty() {
         return UiText::raw("");
@@ -406,7 +417,7 @@ pub(crate) fn user_err(raw: &str) -> UiText {
         return k(key);
     }
     if SYSTEM_ERROR_SHAPE.is_match(text) {
-        k("err.kind.other")
+        k(other)
     } else {
         UiText::raw(text)
     }
@@ -3083,6 +3094,23 @@ mod tests {
         assert_eq!(r("  HTTP 503  "), "HTTP 503");
         assert_eq!(r("宿主已本地化的原因"), "宿主已本地化的原因");
         assert_eq!(r("   "), "");
+    }
+
+    /// U12：`user_err_toast` 只把兜底的「（悬停查看详情）」换成 toast 口径的 `err.kind.otherToast`，短因 / 原样分支同 `user_err`。
+    #[test]
+    fn user_err_toast_swaps_only_the_generic_fallback() {
+        let r = |raw: &str| render(&user_err_toast(raw));
+        assert_eq!(r("weird failure at D:\\data\\x"), "err.kind.otherToast");
+        assert_eq!(r("EWEIRD: something"), "err.kind.otherToast");
+        for raw in [
+            "getaddrinfo ENOTFOUND api.hearthstonejson.com",
+            "EBUSY: resource busy or locked, rename matches.json",
+            "  HTTP 503  ",
+            "宿主已本地化的原因",
+            "   ",
+        ] {
+            assert_eq!(r(raw), render(&user_err(raw)), "{raw}");
+        }
     }
 
     /// `ui/errText.ts` 的 `cnFallbackErrText`。
