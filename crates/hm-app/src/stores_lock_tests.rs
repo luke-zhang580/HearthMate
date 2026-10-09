@@ -466,6 +466,7 @@ fn arena_rows_conform_to_contract() {
     assert!(first.get("highWinRank").is_none());
 }
 
+/// A10 待裁：flush 一拍不得 await 云刷新（真实停摆风险），B 需效果 trait 驱动 `store_flush_tick`（WP-2C §3.1），暂留。
 /// A2-08 接线守卫：存储 flush 循环（写盘防抖 / 竞技场静默窗 / 重试队列）每拍经 supervisor
 /// 隔离 panic，且**不在循环里 await 云刷新**——一轮云统计 7+ 个端点顺序出网（单端点超时
 /// 15 s），内联等待期间静默窗不提交、脏数据不落盘、重试队列不重投。

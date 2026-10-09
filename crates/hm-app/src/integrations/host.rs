@@ -510,6 +510,7 @@ mod tests {
         assert!(host.in_game());
     }
 
+    /// A10 待裁：建议 T——去掉 `IntegrationHost`（integrations/mod.rs）四条默认体，漏实现即编不过；该文件不在本包范围，暂留。
     /// 真实现 `AppHost` 必须覆盖同样那四条：这里用源码级断言（编译期无法反射 trait 默认体）。
     #[test]
     fn app_host_source_implements_all_seven_methods() {

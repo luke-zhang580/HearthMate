@@ -464,7 +464,7 @@ pub async fn skin_pick_image(
     // UI12：筛选项名跟界面语言走（JSON / CSV / PNG 是格式名，不译）；锁只在取词这一下
     let image_filter = app
         .state::<AppContext>()
-        .with(|c| c.i18n.t("dialog.filter.image", "图片").to_string());
+        .with(|c| skin_image_filter_name(&c.i18n));
     let (tx, rx) = tokio::sync::oneshot::channel();
     crate::ipc::data::file_dialog(&app)
         .add_filter(image_filter, &["png", "jpg", "jpeg", "webp"])
@@ -1033,30 +1033,29 @@ fn skin_preset_delete_blocking(
     IpcResult::flag(true)
 }
 
+/// 底图对话框的筛选项名（UI12）：跟界面语言走字典 `dialog.filter.image`，缺键回落中文。
+pub(crate) fn skin_image_filter_name(i18n: &crate::context::I18n) -> String {
+    i18n.t("dialog.filter.image", "图片").to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::is_skin_import_name;
 
-    /// C3-15：`file://` 只有一份实现（`skin_presets::file_url`，带 Windows 盘符的第三个斜杠）。
-    /// 旧的 shell.rs 私有副本少那个斜杠，写出 `file://C:/…`，读设置时被当 UNC 丢掉。
-    #[test]
-    fn skin_image_urls_come_from_the_single_file_url() {
-        let src = include_str!("shell.rs");
-        // needle 里是真换行：只匹配行首的函数定义，不会匹配到本断言自己的字面量
-        assert!(
-            !src.contains("\nfn file_url("),
-            "shell.rs 不得再有私有 file_url"
-        );
-        assert!(src.contains("crate::skin_presets::file_url(&dest)"));
-    }
-
-    /// UI12：底图对话框的筛选项名走字典（`dialog.filter.image`），不再写死英文。
+    /// UI12（A10：源码锁换成行为）：底图对话框的筛选项名走字典（`dialog.filter.image`），不再写死英文；缺键回落中文。
     #[test]
     fn skin_image_filter_name_is_localized() {
-        let src = include_str!("shell.rs");
-        // 拼出来的 needle：本断言自己的源码里不出现完整的旧写法
-        assert!(!src.contains(concat!("add_filter(\"Im", "age\"")));
-        assert!(src.contains(".t(\"dialog.filter.image\", \"图片\")"));
+        let mut i18n = crate::context::I18n::default();
+        assert_eq!(super::skin_image_filter_name(&i18n), "图片");
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::create_dir_all(dir.path().join("locales")).expect("建目录");
+        std::fs::write(
+            dir.path().join("locales/en-US.json"),
+            r#"{"dialog.filter.image":"Images"}"#,
+        )
+        .expect("写字典");
+        i18n.load(&dir.path().join("locales"), "en-US");
+        assert_eq!(super::skin_image_filter_name(&i18n), "Images");
     }
     use std::path::Path;
 

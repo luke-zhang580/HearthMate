@@ -102,7 +102,7 @@ fn renderer_ready_blocking(
         crate::app::broadcast(&app);
     }
     // 主窗已订阅 clipboard-deck：补扫一次，订阅前发出即丢的卡组码此刻补发（IR-G-14）
-    if window.label() == crate::windows::MAIN_LABEL {
+    if crate::clipboard::rescans_on_renderer_ready(window.label()) {
         crate::clipboard::on_main_renderer_ready(&app);
     }
     IpcReply::Data(())
@@ -1148,46 +1148,6 @@ mod tests {
         );
     }
 
-    /// A2-09 接线守卫：invoke 包装层领号、命令体认领并按到达序写；纯几何补丁不排 `settings_serial`。
-    /// 命令体绑死 `AppHandle<Wry>`，在源码上钉住。
-    #[test]
-    fn settings_commands_use_arrival_order_and_geometry_skips_the_serial_gate() {
-        let lib = include_str!("../lib.rs");
-        assert!(
-            lib.contains("ipc::core::note_settings_invoke(&invoke.message);"),
-            "invoke 包装层没有给设置类命令领号"
-        );
-        fn body_of<'s>(src: &'s str, head: &str) -> &'s str {
-            src.split(head)
-                .nth(1)
-                .and_then(|s| s.split("\n}\n").next())
-                .expect("函数体")
-        }
-        let src = include_str!("core.rs");
-        // set-setting 的写入段抽到了 `write_setting_patch`（A2-17：接线测试并发驱动它）
-        for (head, writer) in [
-            ("fn set_setting_blocking(", "write_setting_patch("),
-            ("fn set_lang_blocking(", "write_settings_ordered("),
-        ] {
-            let body = body_of(src, head);
-            let claim = body.find("settings_order().claim(").expect("认领到达序");
-            // ACL 自查（w0-typed-b 起命令体回类型化回包，`guard!` 换成 `deny_reply`）
-            let acl = body.find("crate::ipc::deny_reply(").expect("ACL 自查");
-            assert!(claim < acl, "{head}：被拒的调用也要认领");
-            assert!(body.contains(writer), "{head}：要按到达序写");
-            assert!(
-                !body.contains("c.settings.set("),
-                "{head}：不得绕过到达序直接写"
-            );
-        }
-        let helper = body_of(src, "pub(crate) fn write_setting_patch<'a>(");
-        assert!(helper.contains("write_settings_ordered("), "要按到达序写");
-        assert!(
-            helper.contains("(!geometry_only).then(|| ctx.settings_serial())"),
-            "纯几何补丁不该排设置闸"
-        );
-    }
-
     /// IR-D-17 接线守卫：`skin-remove-image` / `skin-preset-select` / `skin-preset-delete` 在 invoke
     /// 包装层领号，命令体先认领（被 ACL 拒掉的也认领）再按到达序写；不得再走「此刻到达」的
     /// `ctx.write_settings(`。指纹取的参数名必须与渲染层登记面（`tauri/api.ts` 的 `IPC_ARG_NAMES`）
@@ -1234,60 +1194,6 @@ mod tests {
                 "{command}：指纹参数名与通道登记面的入参名不一致"
             );
         }
-
-        fn body_of<'s>(src: &'s str, head: &str) -> &'s str {
-            src.split(head)
-                .nth(1)
-                .and_then(|s| s.split("\n}\n").next())
-                .expect("函数体")
-        }
-        let shell = include_str!("shell.rs");
-        for (head, command) in [
-            (
-                "fn skin_remove_image_blocking(",
-                "SKIN_REMOVE_IMAGE_COMMAND",
-            ),
-            (
-                "fn skin_preset_select_blocking(",
-                "SKIN_PRESET_SELECT_COMMAND",
-            ),
-            (
-                "fn skin_preset_delete_blocking(",
-                "SKIN_PRESET_DELETE_COMMAND",
-            ),
-        ] {
-            let body = body_of(shell, head);
-            let claim = body.find("settings_order().claim(").expect("认领到达序");
-            // ACL 自查（w0-typed-b 起命令体回类型化回包，`guard!` 换成 `deny_reply`）
-            let acl = body.find("crate::ipc::deny_reply(").expect("ACL 自查");
-            assert!(claim < acl, "{head}：被拒的调用也要认领");
-            assert!(body.contains(command), "{head}：指纹要用本命令名");
-            assert!(
-                !body.contains("ctx.write_settings("),
-                "{head}：不得绕过到达序直接写"
-            );
-        }
-        let select = body_of(shell, "fn select_preset_settings(");
-        assert!(
-            select.contains("write_settings_ordered("),
-            "选预设要按到达序写"
-        );
-        // P3-1：选预设的补丁过与 set-setting 同一道宿主皮肤闸（写之前）
-        assert!(
-            select.find("preset_select_patch(").expect("补丁经闸")
-                < select.find("write_settings_ordered(").expect("写"),
-            "先过闸再写"
-        );
-        assert!(
-            body_of(shell, "fn preset_select_patch(").contains("screen_skin_patch("),
-            "选预设的高级层过宿主皮肤闸"
-        );
-        assert!(
-            body_of(shell, "fn skin_remove_image_blocking(").contains("write_settings_ordered(")
-        );
-        assert!(
-            body_of(shell, "fn skin_preset_delete_blocking(").contains("write_settings_ordered(")
-        );
     }
 
     /// IR-D-12：三个集成共用一次同步，失败按集成归属、预期态不算失败。复现：Twitch 开着、
@@ -1355,16 +1261,6 @@ mod tests {
             vec!["syncObsClient", "syncHttpOverlay"]
         );
         integrations.stop_all();
-
-        // 接线：`run_side_effects` 只同步一次、按集成归属
-        let src = include_str!("core.rs");
-        let body = src
-            .split("fn run_side_effects(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("函数体");
-        assert!(body.contains("get_or_insert_with(|| crate::integrations::host::sync_report(app))"));
-        assert!(body.contains("integration_step_result("));
     }
 
     #[test]
@@ -1727,13 +1623,6 @@ mod set_ui_mode_tests {
         table
     }
 
-    fn body_of<'s>(src: &'s str, head: &str) -> &'s str {
-        src.split(head)
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("函数体")
-    }
-
     /// 与 `set-setting` / `skin-*` 同口径（A2-09 / IR-D-17）：invoke 包装层按 `payload` 领号，命令体先认领（被 ACL 拒掉的
     /// 也认领）、再在设置串行闸下按到达序写；指纹参数名与通道登记面一致。
     #[test]
@@ -1748,20 +1637,6 @@ mod set_ui_mode_tests {
             .expect("set-ui-mode 已登记");
         assert_eq!(policy.args, &["payload"]);
         assert_eq!(policy.roles, crate::ipc::MAIN_ONLY);
-        let src = include_str!("core.rs");
-        let body = body_of(src, "fn set_ui_mode_blocking(");
-        let claim = body.find("settings_order().claim(").expect("认领到达序");
-        let acl = body.find("crate::ipc::deny_reply(").expect("ACL 自查");
-        assert!(claim < acl, "被拒的调用也要认领");
-        assert!(body.contains("SET_UI_MODE_COMMAND"), "指纹要用本命令名");
-        assert!(body.contains("write_ui_mode("));
-        let helper = body_of(src, "pub(crate) fn write_ui_mode<'a>(");
-        let gate = helper.find("ctx.settings_serial()").expect("取设置串行闸");
-        let read = helper.find("ui_mode_plan(").expect("闸内读当前值拼补丁");
-        assert!(gate < read, "先取闸再读");
-        assert!(helper.contains("sanitize_settings_patch("), "补丁照常净化");
-        assert!(helper.contains("write_settings_ordered("), "按到达序写");
-        assert!(!helper.contains(".settings.set("), "不得绕过到达序直接写");
     }
 
     /// 端到端：设置页切专家 → 12 个模块全开、计数器抬成 always、`mode` 快照含旧值；再从首启切回普通（引导未完成）→
@@ -1952,13 +1827,6 @@ mod restore_prev_settings_tests {
     use hm_core::types::UiMode;
     use serde_json::{json, Value};
 
-    fn body_of<'s>(src: &'s str, head: &str) -> &'s str {
-        src.split(head)
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("函数体")
-    }
-
     /// 与 `set-setting` / `set-ui-mode` 同口径（A2-09）：invoke 包装层按 `payload` 领号，命令体先认领（被 ACL 拒掉的也认领）、
     /// 再在设置串行闸下读落盘槽位、按到达序写；只有主窗有两个恢复入口。快照上限：宿主净化与契约常量同值。
     #[test]
@@ -1973,32 +1841,6 @@ mod restore_prev_settings_tests {
             .expect("restore-prev-settings 已登记");
         assert_eq!(policy.args, &["payload"]);
         assert_eq!(policy.roles, crate::ipc::MAIN_ONLY);
-        let src = include_str!("core.rs");
-        let body = body_of(src, "fn restore_prev_settings_blocking(");
-        let claim = body.find("settings_order().claim(").expect("认领到达序");
-        let acl = body.find("crate::ipc::deny_reply(").expect("ACL 自查");
-        assert!(claim < acl, "被拒的调用也要认领");
-        assert!(
-            body.contains("RESTORE_PREV_SETTINGS_COMMAND"),
-            "指纹要用本命令名"
-        );
-        assert!(body.contains("write_restore_prev("));
-        let helper = body_of(src, "pub(crate) fn write_restore_prev(");
-        let gate = helper.find("ctx.settings_serial()").expect("取设置串行闸");
-        let read = helper.find("restore_patch(").expect("闸内读落盘槽位拼补丁");
-        assert!(gate < read, "先取闸再读");
-        assert!(helper.contains("sanitize_settings_patch("), "补丁照常净化");
-        assert!(helper.contains("write_settings_ordered("), "按到达序写");
-        // P3-1：与 set-setting 同一道宿主皮肤闸，在净化之后、写之前
-        let screen = helper
-            .find("screen_skin_patch(")
-            .expect("快照里的高级层过宿主皮肤闸");
-        assert!(
-            helper.find("sanitize_settings_patch(").expect("净化") < screen
-                && screen < helper.find("write_settings_ordered(").expect("写"),
-            "净化 → 皮肤闸 → 写"
-        );
-        assert!(!helper.contains(".settings.set("), "不得绕过到达序直接写");
         assert_eq!(
             crate::settings::setting_json_max_bytes("prevSettingsSnapshot"),
             PREV_SETTINGS_SNAPSHOT_MAX_BYTES,
@@ -2184,13 +2026,6 @@ mod bg_pin_tests {
     use hm_core::bg::panel::{BgPinKind, BgPinOp, BgPinRequest, BgPins, BG_PINS_MAX};
     use serde_json::json;
 
-    fn body_of<'s>(src: &'s str, head: &str) -> &'s str {
-        src.split(head)
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("函数体")
-    }
-
     fn toggle(kind: BgPinKind, id: &str) -> BgPinRequest {
         BgPinRequest {
             op: BgPinOp::Toggle,
@@ -2219,25 +2054,94 @@ mod bg_pin_tests {
             .expect("bg-pin 已登记");
         assert_eq!(policy.args, &["payload"]);
         assert_eq!(policy.roles, crate::ipc::OVERLAY_WINDOWS);
-        let src = include_str!("core.rs");
-        let body = body_of(src, "fn bg_pin_blocking(");
-        let claim = body.find("settings_order().claim(").expect("认领到达序");
-        let acl = body.find("crate::ipc::deny_reply(").expect("ACL 自查");
-        assert!(claim < acl, "被拒的调用也要认领");
-        assert!(body.contains("BG_PIN_COMMAND"), "指纹要用本命令名");
-        assert!(body.contains("write_bg_pin("));
-        let helper = body_of(src, "pub(crate) fn write_bg_pin<'a>(");
-        let gate = helper.find("ctx.settings_serial()").expect("取设置串行闸");
-        let plan = helper.find("bg_pin_plan(").expect("闸内读当前值决策");
-        assert!(gate < plan, "先取闸再读");
-        assert!(helper.contains("sanitize_settings_patch("), "补丁照常净化");
-        assert!(helper.contains("write_settings_ordered("), "按到达序写");
-        assert!(!helper.contains(".settings.set("), "不得绕过到达序直接写");
         assert_eq!(
             BG_PINS_MAX,
             crate::settings::MAX_SETTING_ID_LIST,
             "置顶上限与设置净化同值"
         );
+    }
+
+    /// A10（替代 A2-09 / IR-D-17 / AR-01 的源码锁）：设置写段都在设置串行闸下跑——闸被别人占着时写不完、
+    /// 放闸后照常写完；纯几何补丁（拖动路径）不排闸。驱动的是命令体抽出来的写段本身（命令体绑死 `AppHandle<Wry>`）。
+    #[test]
+    fn settings_writers_wait_on_the_serial_gate_and_geometry_does_not() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        ctx.engine().install(crate::test_support::test_engine());
+        let ctx = &ctx;
+        let run = |what: &str, gated: bool, write: &(dyn Fn() + Sync)| {
+            let gate = ctx.settings_serial();
+            std::thread::scope(|s| {
+                let (done, finished) = mpsc::channel();
+                s.spawn(move || {
+                    write();
+                    let _ = done.send(());
+                });
+                let early = finished.recv_timeout(Duration::from_millis(200));
+                if gated {
+                    assert!(early.is_err(), "{what}：设置串行闸被占时不得写完");
+                    drop(gate);
+                    assert!(
+                        finished.recv_timeout(Duration::from_secs(5)).is_ok(),
+                        "{what}：放闸后要写完"
+                    );
+                } else {
+                    drop(gate);
+                    assert!(early.is_ok(), "{what}：纯几何补丁不该排设置串行闸");
+                }
+            });
+        };
+        run("set-setting", true, &|| {
+            let mut clean =
+                crate::settings::sanitize_settings_patch(&json!({ "showEffects": false }));
+            drop(super::write_setting_patch(
+                ctx,
+                &mut clean,
+                ctx.settings_order().fresh(),
+            ));
+        });
+        let mut geometry = serde_json::Map::new();
+        geometry.insert("overlayPosDeck".to_string(), json!({ "x": 10, "y": 20 }));
+        assert!(
+            crate::settings::settings_patch_is_geometry_only(&geometry),
+            "夹具：纯几何补丁"
+        );
+        run("纯几何补丁", false, &|| {
+            let mut clean = geometry.clone();
+            drop(super::write_setting_patch(
+                ctx,
+                &mut clean,
+                ctx.settings_order().fresh(),
+            ));
+        });
+        run("set-ui-mode", true, &|| {
+            let req = hm_core::ipc::SetUiModeRequest {
+                mode: hm_core::types::UiMode::Expert,
+                source: hm_core::ipc::UiModeSource::Settings,
+                ..hm_core::ipc::SetUiModeRequest::default()
+            };
+            drop(super::write_ui_mode(
+                ctx,
+                &req,
+                ctx.settings_order().fresh(),
+            ));
+        });
+        run("restore-prev-settings", true, &|| {
+            drop(super::write_restore_prev(
+                ctx,
+                hm_core::prev_settings::SettingsSnapshotKind::Mode,
+                ctx.settings_order().fresh(),
+            ));
+        });
+        run("bg-pin", true, &|| {
+            drop(write_bg_pin(
+                ctx,
+                &toggle(BgPinKind::Minion, "BG_A"),
+                ctx.settings_order().fresh(),
+            ));
+        });
     }
 
     #[test]

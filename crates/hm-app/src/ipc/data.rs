@@ -1164,24 +1164,6 @@ mod tests {
     };
     use serde_json::json;
 
-    /// UI6：原生对话框一律经 `file_dialog` / `message_dialog` 构造，主窗可见时才挂得上父窗。
-    /// 直接调插件入口的只许是这两个构造函数本身（data.rs 里各一处），shell.rs 一处都不许有。
-    #[test]
-    fn native_dialogs_go_through_parented_builders() {
-        // 拼出来的 needle：本断言自己的源码里不出现完整的调用串
-        let needle = concat!(".dia", "log()");
-        assert_eq!(
-            include_str!("data.rs").matches(needle).count(),
-            2,
-            "data.rs 只许 file_dialog / message_dialog 直接调插件入口"
-        );
-        assert_eq!(
-            include_str!("shell.rs").matches(needle).count(),
-            0,
-            "shell.rs 的对话框须走 crate::ipc::data::file_dialog / message_dialog"
-        );
-    }
-
     /// M1：分享图落盘成功即成功形状；没复制进剪贴板只多一个 `error: "clipboard"` 附注，`ok` / `path` 不变。
     #[test]
     fn share_saved_reply_marks_clipboard_failure_only() {

@@ -166,6 +166,12 @@ pub(crate) fn rearm_for_renderer_ready(last_text: &mut String) {
     last_text.clear();
 }
 
+/// 哪个窗口的 `renderer-ready` 要补扫剪贴板（IR-G-14）：只有主窗订阅 `clipboard-deck`，悬浮层 / 独立面板就绪不补扫。
+#[must_use]
+pub(crate) fn rescans_on_renderer_ready(label: &str) -> bool {
+    label == crate::windows::MAIN_LABEL
+}
+
 /// 主窗显示之后（TS `mainWin.on('show')`，A2-12）：开着监听就立即扫一次，再按新的可见性重算节拍——
 /// 隐藏到托盘期间降到 8 s 的节拍，主窗回来后要回到 2 s；显示期间复制的卡组码也不用等下一拍。
 ///
@@ -280,25 +286,15 @@ mod tests {
         assert!(w.is_current(a3) && !w.is_current(a2));
     }
 
-    /// IR-G-14 接线守卫：主窗渲染层就绪（`renderer-ready`）时补扫一次剪贴板。`clipboard-deck` 是
-    /// 单播事件，主窗订阅之前发出即丢，而发出前已记账——冷启动前复制好的卡组码永远等不到横幅。
-    /// 命令体绑死 `AppHandle<Wry>` 与真实剪贴板插件，只能在源码上钉住这一跳。
+    /// IR-G-14（A10：源码锁换成判定）：只有主窗就绪时补扫剪贴板（`renderer-ready` 命令体按这条判定调
+    /// `on_main_renderer_ready`）；悬浮层 / 独立面板不收 `clipboard-deck`，就绪时不补扫。补扫本身的效果见下一条。
     #[test]
     fn main_renderer_ready_rescans_the_clipboard() {
-        let src = include_str!("ipc/core.rs");
-        let body = src
-            .split("fn renderer_ready_blocking(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("renderer_ready_blocking 的函数体");
-        assert!(
-            body.contains("crate::clipboard::on_main_renderer_ready(&app)"),
-            "主窗就绪后没有补扫剪贴板"
-        );
-        assert!(
-            body.contains("crate::windows::MAIN_LABEL"),
-            "只在主窗就绪时补扫（悬浮层 / 面板不收 clipboard-deck）"
-        );
+        assert!(super::rescans_on_renderer_ready(crate::windows::MAIN_LABEL));
+        assert!(!super::rescans_on_renderer_ready(
+            crate::windows::OVERLAY_LABEL
+        ));
+        assert!(!super::rescans_on_renderer_ready(""));
     }
 
     /// IR-G-14：首拍扫到卡组码、通知却在主窗订阅前发出而丢失（文本已记账）——之后同一段剪贴板不再
@@ -363,6 +359,7 @@ mod tests {
         );
     }
 
+    /// A10 待裁：「锁外取可见性」防 Ctx 持锁调窗口 API 的死锁，B 需效果 trait 记录调用序（WP-2C §3.1），暂留。
     /// U14 接线守卫：`clipboard-deck` 照旧发；主窗可见性在 `Ctx` 锁外取（A2-02），再按它决定发不发通知。
     /// 真实链路绑死 `AppHandle<Wry>`、剪贴板与通知插件，只能在源码上钉住顺序。
     #[test]

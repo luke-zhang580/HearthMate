@@ -1,3 +1,4 @@
+//! A10 待裁：手写反序列化表 ↔ serde 属性的文本对照（含变异自测），属 lint；行为侧由 settings_ui.rs 的 `structs_deserialize_like_the_derived_versions` 等覆盖。建议 D 或挪 xtask，暂留。
 //! 设置页 schema 的**手写反序列化表**与类型声明上的 serde 属性一致（LOG-r12 NEW-r12-mainstate-02）。
 //!
 //! `src/settings_ui.rs` 的结构体与两个内部打标枚举不 derive `Deserialize`（体积规约 W-9 / W-12），反序列化按字段手写：

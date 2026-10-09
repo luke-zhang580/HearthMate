@@ -73,6 +73,7 @@ mod tests {
         assert_eq!(process_crypto_provider_name(), TLS_PROVIDER_AWS_LC_RS);
     }
 
+    /// A10 白名单：TLS 加密实现单一来源（进程级 aws-lc-rs 在任何 reqwest / wss 客户端建出之前装好、OBS 不再懒装）属安全不变量；`run()` 起真事件循环，单测驱动不了。
     /// IR2-J-07：`run()` 在建 `tauri::Builder` 之前装进程默认（此后所有 reqwest 客户端与 `wss://`
     /// 都用同一套）；OBS 的 `wss://` 路径不再懒装（生产代码里没有 `install_default`）。
     #[test]

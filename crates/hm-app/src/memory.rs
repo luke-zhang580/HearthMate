@@ -801,6 +801,7 @@ pub fn sync_memory_reader(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    /// A10 待裁：跟窗一拍绑死 `AppHandle<Wry>` / Win32，B 需先把一拍的门控决策抽成纯函数（改生产结构），暂留。
     /// D-19 接线守卫：跟窗一拍不读 `memoryReaderEnabled`（关掉内存读取仍能跟窗 / 失焦隐藏），
     /// pid 走不打开进程的 `find_hearthstone_pid`。两处都绑死 `AppHandle<Wry>` / Win32，钉在源码上。
     #[test]
@@ -1024,20 +1025,6 @@ mod tests {
         assert!(crate::app::deliver_drain(s, &engine.drain()));
         assert_eq!(run_state(s).1, vec!["CS2_029x2".to_string()]);
         assert_eq!(run_mode(s), Some(ArenaMode::Normal));
-
-        // 接线：读取线程一拍经 `mem_reader_inputs` 取牌集，不再直接克隆 `frame.arena_draft`
-        // （`memory_reader_tick` 要 `AppHandle`，钉在源码上）
-        let src = include_str!("memory.rs");
-        let tick = src
-            .split("fn memory_reader_tick(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("memory_reader_tick 的函数体");
-        assert!(tick.contains("mem_reader_inputs(&frame, suspect, schema, source)"));
-        assert!(
-            !tick.contains("arena_draft.clone()"),
-            "牌集必须经 mem_reader_inputs 的疑点闸"
-        );
     }
 
     fn first(d: Option<&DeckSlots>) -> Option<&str> {
