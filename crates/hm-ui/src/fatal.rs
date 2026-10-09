@@ -847,7 +847,8 @@ mod tests {
         );
     }
 
-    /// 本文件里某个函数的源码（`fn name(` 到下一个顶格 `}`），源码锁用。
+    /// 本文件里某个函数的源码（`fn name(` 到下一个顶格 `}`），源码锁用（只给下面四条 A10 白名单用例用；守卫按调用它的
+    /// 用例归属，白名单不单列本助手）。
     fn fn_body(name: &str) -> &'static str {
         const SRC: &str = include_str!("fatal.rs");
         let head = format!("fn {name}(");
@@ -909,6 +910,8 @@ mod tests {
         assert!(!hide_timer_live(10_000.0, 12_000.0));
     }
 
+    /// A10 白名单：K（wasm 中止后安全）——悬浮层致命行的收起回调须是交给 `timeout_js` 的纯 JS 绑定函数（计时可能在 trap
+    /// 之后到点，不能回 wasm），原生测不到；附带 W 接线（`#overlay-fatal` 骨架，待 hm-browser 场景替代）。
     /// 审计 a #7（源码锁）：悬浮层模式在画通栏横幅之前分流；致命行同 TS 骨架（`#overlay-fatal`、`role="alert"`、追加到
     /// body 末尾、不造按钮），收起回调是纯 JS 绑定函数。
     #[test]
@@ -940,6 +943,8 @@ mod tests {
         assert!(!paint.contains("\"button\""), "悬浮层致命行不造按钮");
     }
 
+    /// A10 白名单：K（wasm 中止后安全）——panic hook 里先置位、再同步发空矩形放开穿透、再画提示，trap 之后命中上报早退、
+    /// 不回 wasm；通道 / 载荷与 `report_ignore` 同形。panic = abort 的 hook 原生测不到。
     /// 审计 a #8（源码锁）：panic hook 在全屏穿透层先发空矩形的 `overlay-set-ignore`、再画提示；通道与载荷形状同
     /// `overlay/host.rs` 的 `report_ignore`（`{ payload: { ignore, rects } }`）。
     #[test]
@@ -981,6 +986,8 @@ mod tests {
         );
     }
 
+    /// A10 白名单：K（wasm 中止后安全）——panic hook 里不同步 `close()`（同步派发焦点事件会重入 wasm），关框 / 再滚回交给
+    /// `setTimeout` + 纯 JS 绑定函数；悬浮层分支先 return。
     /// R13-X5：panic 横幅挂出之后（只在 panic 时）`#content` 滚回顶部、打开着的 `<dialog>` 经 `setTimeout` + 纯 JS 绑定
     /// 函数关掉——hook 里不同步 `close()`（会同步派发焦点事件重入 wasm）。DOM 行为原生单测里跑不到，锁接线（真机核对
     /// 见报告）：用户下滚后 panic 能看到「重新载入」，模态框开着时 panic 也点得到。
@@ -1105,6 +1112,8 @@ mod tests {
         }
     }
 
+    /// A10 白名单：K（CSP / wasm 中止后安全）——悬浮层 panic 的自动重载是 `location.reload` 原生绑定函数交给 `setTimeout`，
+    /// 不经 Rust 闭包；生产代码无 `eval` / `Function::new` / 字符串计时（CSP 无 unsafe-eval）。
     /// W1（源码锁）：hook 里置位 → 放开命中矩形 → 藏内容 → 画提示；自动重载只在 panic 时排，重载函数是
     /// `location.reload` 的原生绑定函数交给 `setTimeout`（不经 Rust 闭包；不用 eval / new Function / 字符串计时），
     /// 记账走 sessionStorage；主窗「重新载入」钮不变。
