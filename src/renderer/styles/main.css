@@ -286,7 +286,7 @@ h2 {
 }
 .metric[data-metric='session'] .kv .k {
   width: auto;
-  font: 400 11px/14px var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   color: var(--hm-text-3);
 }
 .metric[data-metric='session'] #st-session {
@@ -426,7 +426,7 @@ h2 {
   background: var(--hm-chip-bg-strong);
   border: 1px solid var(--hm-line);
   font-weight: 700;
-  font-size: 11px;
+  font-size: max(11px, var(--hm-fs-min-zh));
   color: var(--hm-text);
   font-variant-numeric: tabular-nums;
 }
@@ -513,7 +513,7 @@ select:focus {
   display: inline-flex;
   flex-direction: column;
   gap: 2px;
-  font: 500 11px/14px var(--hm-font);
+  font: 500 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   color: var(--hm-text-3);
 }
 
@@ -566,7 +566,7 @@ select:focus {
   gap: 2px;
   flex: 1;
   min-width: 0;
-  font: 500 11px/14px var(--hm-font);
+  font: 500 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   color: var(--hm-text-3);
 }
 
@@ -608,7 +608,7 @@ select:focus {
 .bar-row .bar-text {
   color: var(--hm-text-2);
   white-space: nowrap;
-  font: 400 11px/1 var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   text-align: right;
   font-variant-numeric: tabular-nums;
   /* IR-E2-02：.bar-text 同时挂 .shape（tokens.css，display:inline-flex），
@@ -655,7 +655,7 @@ select:focus {
   color: var(--hm-text-3);
 }
 .mulligan-low-sample {
-  font: 400 11px/1 var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   color: var(--hm-text-3);
   white-space: nowrap;
 }
@@ -789,7 +789,7 @@ select:focus {
 .rank-spark-label {
   position: absolute;
   transform: translate(-100%, -100%);
-  font: 400 11px/1 var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   /* 11px 文字按正文 4.5:1 算：原先继承 .rank-chart 的 --hm-accent（图标 / 线色口径只保 3:1），
      石板 + 浅色基底下只有 2.87（IR2-E-06）；折线与末点圆仍走 --hm-accent */
   color: var(--hm-accent-text);
@@ -840,7 +840,7 @@ select:focus {
 
 .trend-label {
   margin-top: 6px;
-  font: 400 11px/14px var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   color: var(--hm-text-3);
   font-variant-numeric: tabular-nums;
 }
@@ -995,7 +995,7 @@ tr.match-detail-row td {
   position: sticky;
   top: 0;
   padding: 6px 10px 2px;
-  font: 600 11px/14px var(--hm-font);
+  font: 600 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   letter-spacing: 0.02em;
   color: var(--hm-text-2);
   background: var(--hm-base-elevated);
@@ -1024,7 +1024,7 @@ tr.match-detail-row td {
   height: 16px;
   padding: 0 6px;
   border-radius: var(--hm-radius-xs);
-  font: 500 11px/1 var(--hm-font);
+  font: 500 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   color: var(--hm-text-2);
   background: var(--hm-surface-hover);
 }
@@ -1162,7 +1162,7 @@ tr.match-detail-row td {
   justify-content: flex-end;
   gap: 2px;
   min-width: 0;
-  font: 400 11px/14px var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   color: var(--hm-text-3);
 }
 
@@ -1305,7 +1305,7 @@ tr.match-detail-row td {
 }
 /* 样本标记是注脚，不该比胜率数字还醒目 */
 .decklib-record .shape.sample {
-  font: 400 11px/1 var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   color: var(--hm-text-3);
 }
 
@@ -1380,7 +1380,7 @@ tr.match-detail-row td {
 }
 
 .deck-analysis-label {
-  font: 600 11px/14px var(--hm-font);
+  font: 600 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   color: var(--hm-text-3);
   margin-bottom: 4px;
 }
@@ -1418,7 +1418,7 @@ tr.match-detail-row td {
 }
 
 .deck-analysis-bar-lab {
-  font: 400 10px/1 var(--hm-font);
+  font: 400 max(10px, var(--hm-fs-min-zh))/1 var(--hm-font);
   color: var(--hm-text-3);
   font-variant-numeric: tabular-nums;
 }
@@ -1750,7 +1750,7 @@ tr.match-detail-row td {
 
 #main-card-pop .pop-rel-more {
   color: var(--hm-text-2);
-  font: 400 11px/14px var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   text-align: center;
   padding: 1px 0 2px;
 }
@@ -2014,7 +2014,7 @@ tr.match-detail-row td {
 
 .arena-run-time {
   color: var(--hm-text-3);
-  font: 400 11px/14px var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2069,7 +2069,7 @@ tr.match-detail-row td {
   height: 18px;
   padding: 0 6px;
   border-radius: var(--hm-radius-xs);
-  font: 600 11px/1 var(--hm-font);
+  font: 600 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   background: var(--hm-info-soft);
   color: var(--hm-info-text);
 }
@@ -2102,7 +2102,7 @@ tr.match-detail-row td {
 }
 
 .arena-mode-label {
-  font: 400 11px/14px var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   color: var(--hm-text-3);
 }
 
@@ -2139,7 +2139,7 @@ tr.match-detail-row td {
 
 .arena-offer-package-mark {
   margin-left: 6px;
-  font: 400 11px/14px var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   color: var(--hm-text-3);
 }
 
@@ -2169,7 +2169,7 @@ tr.match-detail-row td {
 }
 
 .arena-ref-sub {
-  font: 400 11px/14px var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   color: var(--hm-text-3);
 }
 
@@ -2183,7 +2183,7 @@ tr.match-detail-row td {
 }
 
 .arena-picks-title {
-  font: 600 11px/14px var(--hm-font);
+  font: 600 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   letter-spacing: 0.02em;
   color: var(--hm-text-2);
   margin-bottom: 6px;
@@ -2229,7 +2229,7 @@ tr.match-detail-row td {
    百分比数字收进悬停键值表（appArena 的 setTipKv 本就有「牌组胜率 52%」），格宽 40 + 左右距 8 → 12 + 4，
    省出约 32px 给卡名；评分数字照旧可见。1280 宽（内容区约 1084px）不进这一档，E-32 的 1280 口径不变。
    参考榜（.arena-ref-list）没有评分列、胜率是行上唯一的数字，不收。
-   font-size:0 只作用于数字本身：形状由 .shape::after 以 8px 绝对字号画（tokens.css），不受影响；
+   font-size:0 只作用于数字本身：形状由 .shape::after 画（tokens.css；主窗是 8px 宽的 CSS 图形，UI10），不受影响；
    gap 归零——字号 0 的数字仍是一个零宽弹性项，2px 间距会把 8px 形状挤出 12px 格（内距 2 + 2）。 */
 @container (max-width: 949px) {
   .arena-picks:not(.arena-ref-list) .deck-row .pct {
@@ -2436,7 +2436,7 @@ tr.match-detail-row td {
 
 /* 竞技场三选一的 mini stat：悬浮层版在 tokens.css（vh 单位），主窗这份用 px */
 .arena-offer-stat {
-  font: 400 11px/1 var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   color: var(--hm-text-3);
   font-variant-numeric: tabular-nums;
 }
@@ -2484,7 +2484,7 @@ tr.match-detail-row td {
 .skin-user-actions .btn {
   min-height: 24px;
   padding: 2px 7px;
-  font-size: 11px;
+  font-size: max(11px, var(--hm-fs-min-zh));
 }
 
 /* 缩略图里的五个色块（父级 .thumb 已是 position:relative） */
@@ -2700,7 +2700,7 @@ tr.match-detail-row td {
 .arena-ladder-rank {
   flex: none;
   width: 16px;
-  font-size: 11px;
+  font-size: max(11px, var(--hm-fs-min-zh));
   color: var(--hm-text-3);
 }
 
@@ -2739,7 +2739,7 @@ tr.match-detail-row td {
 .arena-stat-n {
   margin-left: 3px;
   font-style: normal;
-  font-size: 9px;
+  font-size: max(9px, var(--hm-fs-min-zh));
   color: var(--hm-text-3);
   font-variant-numeric: tabular-nums;
 }

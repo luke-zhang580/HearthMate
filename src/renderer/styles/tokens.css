@@ -95,6 +95,9 @@
     -apple-system, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC',
     'Microsoft YaHei UI', sans-serif;
   --hm-font-num: 'SF Pro Display', 'Segoe UI Variable Display', var(--hm-font); /* ≥24px 指标数字 */
+  /* 中文主窗正文 / 标签的最小字号（UI10 方案 2）：主窗三份样式里 <12px 的字号写成 max(原值, var(--hm-fs-min-zh))；
+     这里缺省 0px = 不兜底（英文界面、悬浮层原样），只在 A''段的中文主窗取 12px。必须带单位：max() 里裸 0 是数字不是长度 */
+  --hm-fs-min-zh: 0px;
 
   /* ---- 2.1.3 强调与状态（-soft 14% 底 / -line 45% 边 / -text 提亮字） ---- */
   --hm-accent: #3b8de0; /* 5.3:1；可交互 / 当前 / 关联；primary 底；预算条 normal 段 */
@@ -259,6 +262,28 @@ body.solo-panel,
    --------------------------------------------------------------------- */
 html[data-host='overlay'] {
   --hm-surface-rgb: 15 16 22;
+}
+
+/* ---------------------------------------------------------------------
+   A''段 · 中文界面覆盖（UI10 方案 2，用户 10-09 裁定）
+   <html lang> 由宿主写成 zh-CN / en-US（TS app.ts / overlay.ts、hm-ui app/shell.rs / boot.rs），按属性前缀选；
+   不用 :lang()——单测的层叠夹具（happy-dom）不认 :lang()，会静默命不中。
+   字体栈两窗都生效：微软雅黑 UI 提到 Segoe UI 系列之前，汉字、中文标点与西文数字混排同一字族；
+   --hm-font-num（≥24px 指标数字）钉回 A 段的西文栈，不跟着换——A 段写的是 var(--hm-font)，
+   不在这里钉住的话 Win10（没有 Segoe UI Variable）的大号数字会落到雅黑。英文界面不进本段。
+   --------------------------------------------------------------------- */
+html[lang^='zh'] {
+  --hm-font:
+    -apple-system, 'SF Pro Text', 'Microsoft YaHei UI', 'Segoe UI Variable Text', 'Segoe UI',
+    'PingFang SC', sans-serif;
+  --hm-font-num:
+    'SF Pro Display', 'Segoe UI Variable Display', -apple-system, 'SF Pro Text',
+    'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+}
+/* 最小字号只抬主窗（没有 data-host="overlay"）：悬浮层按 --overlay-scale 缩放、另有 9px 兜底公式，暂不抬（方案 3 统一）。
+   主窗在这里取 12px 后，tokens.css 两窗共用组件里写了 max(…, var(--hm-fs-min-zh)) 的那几条在悬浮层仍取 0px，原值不变 */
+html[lang^='zh']:not([data-host='overlay']) {
+  --hm-fs-min-zh: 12px;
 }
 
 /* ---------------------------------------------------------------------
@@ -455,7 +480,7 @@ a:hover {
 /* ---- 字体阶 utility（§2.2 主窗 px 表；其余字阶从未被任何 DOM 使用，2026-09-23 D1-15 删除，
    组件直接写 font 简写） ---- */
 .t-meta {
-  font: 500 11px/14px var(--hm-font);
+  font: 500 max(11px, var(--hm-fs-min-zh))/14px var(--hm-font);
   letter-spacing: 0.02em;
   text-transform: none;
 }
@@ -507,7 +532,7 @@ a:hover {
   --st-line: var(--hm-unknown-line);
 }
 
-/* ---- 数据语义形状 ▲ ▼ ● ? ○（§2.4 / §3.8 / §8）：8px 字形，随语义 token 上色，
+/* ---- 数据语义形状 ▲ ▼ ● ? ○（§2.4 / §3.8 / §8）：8px 字形（主窗除「?」外改 CSS 画，见本段末 UI10），随语义 token 上色，
         默认 ::after 紧跟数字后 2px（规范）；.pre 变体用 ::before 前置（图例行 / 徽章前） ---- */
 .shape {
   display: inline-flex;
@@ -552,6 +577,45 @@ a:hover {
 .shape.pre.sample::before {
   content: '○';
   color: var(--hm-sample);
+}
+/* UI10 方案 2：主窗（没有 data-host="overlay"）的 ▲ ▼ ● ○ 改用 CSS 画，不再取 8px 字形——字形随字体栈回退
+   （中文界面雅黑提前后字面、基线都会变），8px 下发虚。颜色仍是上面各档的 color（currentColor），「?」仍是字形；
+   盒子照旧 8px 宽（全局 border-box：边框计入 width），收窄档 12px 格与 cascade-smoke 量的形状宽都不变。
+   悬浮层照旧用字形，方案 3 再统一。.pre 变体的 ::after 由文末 FIX-shape-pre 的 !important 清掉，这里不必排除 */
+html:not([data-host='overlay']) .shape.good::after,
+html:not([data-host='overlay']) .shape.pre.good::before,
+html:not([data-host='overlay']) .shape.bad::after,
+html:not([data-host='overlay']) .shape.pre.bad::before {
+  content: '';
+  height: 7px;
+  border-right: 4px solid transparent;
+  border-left: 4px solid transparent;
+}
+html:not([data-host='overlay']) .shape.good::after,
+html:not([data-host='overlay']) .shape.pre.good::before {
+  border-bottom: 7px solid currentColor; /* ▲ 上升 */
+}
+html:not([data-host='overlay']) .shape.bad::after,
+html:not([data-host='overlay']) .shape.pre.bad::before {
+  border-top: 7px solid currentColor; /* ▼ 下降 */
+}
+/* ● / ○：8px 盒子 1px 透明边，圆画在内侧 6px 里（与三角目测同重）；● 实底只铺内边距盒，○ 用内阴影描 1px 圈 */
+html:not([data-host='overlay']) .shape.neutral::after,
+html:not([data-host='overlay']) .shape.pre.neutral::before,
+html:not([data-host='overlay']) .shape.sample::after,
+html:not([data-host='overlay']) .shape.pre.sample::before {
+  content: '';
+  height: 8px;
+  border: 1px solid transparent;
+  border-radius: 50%;
+}
+html:not([data-host='overlay']) .shape.neutral::after,
+html:not([data-host='overlay']) .shape.pre.neutral::before {
+  background: currentColor padding-box;
+}
+html:not([data-host='overlay']) .shape.sample::after,
+html:not([data-host='overlay']) .shape.pre.sample::before {
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 /* 胜率三档快捷：wrTone(rate) 输出的类 */
 .wr-high {
@@ -877,7 +941,11 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   line-height: 1;
   color: var(--hm-text);
   --fs: 0.846em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1))); /* 13px 下 11px；禁 px 字号 */
+  font-size: max(
+    var(--fs),
+    calc(9px / var(--overlay-scale, 1)),
+    var(--hm-fs-min-zh)
+  ); /* 13px 下 11px（中文主窗兜底到 12px，UI10）；禁 px 字号 */
   background: color-mix(in srgb, var(--rune) 22%, transparent);
   border: 1px solid color-mix(in srgb, var(--rune) 55%, transparent);
 }
@@ -1019,7 +1087,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   border-radius: var(--hm-radius-xs);
   background: var(--hm-base-elevated);
   border: 1px solid var(--hm-line);
-  font: 500 11px/1 var(--hm-font);
+  font: 500 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   color: var(--hm-text-2);
   white-space: nowrap;
 }
@@ -1056,7 +1124,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   height: 18px;
   padding: 0 6px;
   border-radius: var(--hm-radius-xs);
-  font: 600 11px/1 var(--hm-font);
+  font: 600 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   background: var(--st-soft, var(--hm-surface-1));
   color: var(--st-text, var(--hm-text-2));
   white-space: nowrap;
@@ -1074,7 +1142,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   border-radius: var(--hm-radius-pill);
   background: var(--hm-surface-1);
   border: 1px solid var(--hm-line);
-  font: 600 11px/1 var(--hm-font);
+  font: 600 max(11px, var(--hm-fs-min-zh))/1 var(--hm-font);
   font-variant-numeric: tabular-nums;
 }
 .pill.ok,
@@ -1209,7 +1277,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   gap: 2px 10px;
 }
 .tip .kv-tbl .key {
-  font: 400 11px/16px var(--hm-font);
+  font: 400 max(11px, var(--hm-fs-min-zh))/16px var(--hm-font);
   color: var(--hm-text-3);
 }
 .tip .kv-tbl .val {
@@ -1402,7 +1470,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
   border: 1px solid var(--hm-line);
   font-weight: 700;
   --fs: 0.885em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)), var(--hm-fs-min-zh));
   color: var(--hm-text);
   font-variant-numeric: tabular-nums;
 }
@@ -1422,7 +1490,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
   font-weight: 700;
   color: var(--hm-text);
   --fs: 0.885em;
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)), var(--hm-fs-min-zh));
   font-variant-numeric: tabular-nums;
 }
 .row .pct:not(:empty),
@@ -1592,7 +1660,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
 }
 .pop-title {
   font-weight: 600;
-  font-size: 0.885em;
+  font-size: max(0.885em, var(--hm-fs-min-zh));
   margin: 6px 0 4px;
   display: flex;
   align-items: center;
@@ -1607,7 +1675,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
   border-radius: var(--hm-radius-pill);
   background: var(--hm-accent-soft);
   color: var(--hm-accent-text);
-  font-size: 0.77em;
+  font-size: max(0.77em, var(--hm-fs-min-zh));
   font-weight: 600;
   pointer-events: auto;
   margin-left: auto;
@@ -1651,7 +1719,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
 .pop-rel-card .pop-fallback {
   min-height: 0;
   padding: 8px 4px;
-  font-size: 0.75em;
+  font-size: max(0.75em, var(--hm-fs-min-zh));
 }
 .pop-cost-chips {
   display: flex;
@@ -1663,7 +1731,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
   height: 20px;
   padding: 0 8px;
   border-radius: var(--hm-radius-pill);
-  font-size: 0.81em;
+  font-size: max(0.81em, var(--hm-fs-min-zh));
   font-weight: 600;
   background: var(--hm-chip-bg);
   border: 1px solid var(--hm-line);
@@ -1679,7 +1747,7 @@ html[data-tile-tone='light'] .deck-row.unknown .gem {
   width: 100%;
 }
 .pop-meta {
-  font-size: 0.81em;
+  font-size: max(0.81em, var(--hm-fs-min-zh));
   color: var(--hm-text-3);
   margin-top: 4px;
 }
@@ -1931,6 +1999,13 @@ body.has-bg-image::after {
   }
   .row.secret-known {
     border-left: 2px solid CanvasText;
+  }
+  /* UI10：主窗 CSS 画的 ▲ ▼ ● ○ 在强制配色下透明边会被换成系统色（三角变方块、▲▼分不出）、● 的底被换成
+     Canvas（消失）、○ 的内阴影被丢弃；退出强制配色，统一用 CanvasText 自绘（「?」字形同色） */
+  html:not([data-host='overlay']) .shape::after,
+  html:not([data-host='overlay']) .shape.pre::before {
+    forced-color-adjust: none;
+    color: CanvasText;
   }
 }
 
