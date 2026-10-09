@@ -57,12 +57,18 @@ pub(crate) fn filter_overlay_patch(mut patch: Map<String, Value>) -> Option<Map<
 }
 
 /// 悬浮层设置写入：只透传白名单键，全部被滤掉时不发命令、回 `None`（TS 回 `undefined`）。
+///
+/// 本文件三个「数据或失败信封」回包（`set-setting` / `deck-lib-list` / `bg-pin`）一律经 [`bridge::decode_ipc_reply`] /
+/// [`bridge::cmd_reply`] 解（r15 s3-size）：不经 `IpcReply` 手写的 `Deserialize`——那一路先把回包树拷成一份新
+/// `Value`，再按 `serde_json` 的 `&Value` 后端逐变体试，悬浮层包因此给 `IpcResult` / `UiText` / 皮肤问题 / 卡面详情等
+/// 回包类型整套多编一份 `&Value` 解码（W-9）。两路成败、变体、报错文本逐例相同（`bridge` 单测
+/// `ipc_reply_from_tree_matches_the_contract_impl`）。
 pub(crate) async fn set_setting(
     patch: Map<String, Value>,
 ) -> Option<Result<IpcReply<IpcApplied>, BridgeError>> {
     let patch = filter_overlay_patch(patch)?;
     let reply = bridge::call("set-setting", json!({ "patch": Value::Object(patch) })).await;
-    Some(reply.and_then(|r| bridge::decode_reply("set-setting", &r)))
+    Some(reply.and_then(|r| bridge::decode_ipc_reply("set-setting", &r)))
 }
 
 /// 不等回包的设置写入（拖拽 / 拉伸提交、工具条档位）：失败只落日志；宿主拒收（`ok: false`）同样只记一条。
@@ -83,7 +89,7 @@ pub(crate) fn set_setting_detached(patch: Map<String, Value>) {
 
 /// 卡组库全部卡组（TS `deckLibList`）：失败信封（越权等）按 `Rejected` 交回。
 pub(crate) async fn deck_lib_list() -> Result<Vec<SavedDeck>, BridgeError> {
-    match bridge::cmd::<_, IpcReply<Vec<SavedDeck>>>("deck-lib-list", &()).await? {
+    match bridge::cmd_reply::<_, Vec<SavedDeck>>("deck-lib-list", &()).await? {
         IpcReply::Data(decks) => Ok(decks),
         IpcReply::Failed(r) => Err(BridgeError::Rejected(r.error.unwrap_or_default())),
     }
@@ -156,7 +162,7 @@ pub(crate) fn notify_main(kind: &str, key: &str) {
 
 /// 战棋置顶（`bg-pin`，WP-4C）：回包带提交后的置顶快照。
 pub(crate) async fn bg_pin(req: BgPinRequest) -> Result<IpcReply<BgPinReply>, BridgeError> {
-    bridge::cmd("bg-pin", &json!({ "payload": req })).await
+    bridge::cmd_reply("bg-pin", &json!({ "payload": req })).await
 }
 
 /// 穿透上报（`overlay-set-ignore`，TS `createIgnoreReporter` 的发送端）：与上一次发出的内容（`ignore` + 全部矩形）相同就
