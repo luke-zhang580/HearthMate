@@ -351,7 +351,7 @@ pub fn boot_runtime(app: &AppHandle) {
 }
 
 /// 第二阶段里挪出事件循环主线程的那一半（IR2-H-09）：独立面板建窗（从阻塞线程建窗由 Tauri 转交
-/// 主线程，主线程此刻空着）、`log.config` 自检（读改写炉石配置）、三个集成的同步。做完广播一次。
+/// 主线程，主线程此刻空着）、`log.config` 自检（读改写炉石配置）、三个集成的同步、起 Twitch 令牌续期线程（U6）。做完广播一次。
 fn boot_runtime_background(app: &AppHandle, smoke: bool) {
     let started = std::time::Instant::now();
     tracing::debug!("[boot] 独立面板");
@@ -366,6 +366,10 @@ fn boot_runtime_background(app: &AppHandle, smoke: bool) {
     }
     if let Err(e) = crate::integrations::host::sync(app) {
         tracing::warn!("[boot] 集成同步：{e}");
+    }
+    // U6：Twitch 令牌续期线程（没配应用 ID 的构建不起；首查在 30 s 后，不拖启动）
+    if !smoke {
+        crate::integrations::twitch_auth::spawn_refresher(app);
     }
     tracing::info!(
         "[boot] 后台启动项完成，用时 {} ms",
@@ -3744,6 +3748,7 @@ mod tests {
             "crate::windows::sync_extra_windows(app)",
             "crate::log_config::run_hs_log_config(smoke)",
             "crate::integrations::host::sync(app)",
+            "crate::integrations::twitch_auth::spawn_refresher(app)",
         ] {
             assert!(background.contains(step), "后台启动项缺 {step}");
         }
