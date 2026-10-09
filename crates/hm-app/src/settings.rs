@@ -908,8 +908,15 @@ pub const SETTINGS_TWITCH_SYNC_KEYS: [&str; 4] = [
     "twitchOauth",
 ];
 pub const SETTINGS_HTTP_OVERLAY_SYNC_KEYS: [&str; 2] = ["httpOverlayEnabled", "httpOverlayPort"];
-/// 托盘菜单里有勾选态的键（改一项要整表重建）。
-pub const SETTINGS_TRAY_MENU_KEYS: [&str; 3] = ["overlayEnabled", "clickThroughLocked", "lang"];
+/// 托盘菜单里有勾选态的键（改一项要整表重建）。`overlayPreview` / `onboardingDone` 决定首启预览的临时解锁
+/// （U2，[`SettingsStore::click_through_locked`]），「锁定鼠标穿透」的勾选跟着变。
+pub const SETTINGS_TRAY_MENU_KEYS: [&str; 5] = [
+    "overlayEnabled",
+    "clickThroughLocked",
+    "lang",
+    "overlayPreview",
+    "onboardingDone",
+];
 /// 任一热键改动都要整组重注册。
 pub const SETTINGS_HOTKEY_KEYS: [&str; 7] = [
     "hotkeyToggleOverlay",
@@ -1515,6 +1522,9 @@ pub struct SettingsStore {
     revision: u64,
     /// 脱敏副本的记忆化：`(revision, 副本)`，见 [`SettingsStore::redacted_shard`]
     redacted_memo: Option<(u64, std::sync::Arc<Value>)>,
+    /// U2：本会话里首启预览临时解锁期间有人显式写过 `clickThroughLocked`（托盘 / 热键 / 悬浮层锁定按钮 /
+    /// 设置页），之后不再临时解锁、以落盘值为准。只在内存里，不落盘。见 [`SettingsStore::onboarding_preview_unlocked`]
+    preview_unlock_released: bool,
     /// 加载时 `settings.json` 是否不存在（全新安装 / 被清空重建）。
     ///
     /// IR-D-05：`data` 在 `load()` 里先铺 `default_settings_map()`（`lang` 非空）再叠盘上的值，
@@ -1562,6 +1572,7 @@ impl SettingsStore {
             deferred_pending: false,
             revision: 1,
             redacted_memo: None,
+            preview_unlock_released: false,
             is_fresh: fresh,
         };
         let loaded = store.read_json_object_safe(fresh, now_ms);
@@ -1754,6 +1765,29 @@ impl SettingsStore {
         self.data.get(key).and_then(Value::as_bool).unwrap_or(false)
     }
 
+    /// U2（外审 review-41c644fd，用户裁定 §10）：首启引导第 4 步预览悬浮层期间**临时解锁**穿透，好让新用户
+    /// 拖动 / 调整面板（新装出厂锁定，D-6）。
+    ///
+    /// 条件：落盘值是锁定、引导未完成（`onboardingDone` 假）、总开关与预览都开着、本会话没有显式写过锁定键。
+    /// **只在读侧生效、从不写盘**：预览关掉、引导完成或「不再显示」、总开关关掉，同一次写入之后条件即不成立，
+    /// 恢复原锁定态；应用退出 / 崩溃 / 强退时盘上始终是原来的 `clickThroughLocked: true`，不会留成解锁。
+    /// 读穿透的各处（窗口穿透下发、穿透轮询、悬浮层阶段机开关、状态页、托盘勾选、下发渲染层的设置分片）
+    /// 一律经 [`SettingsStore::click_through_locked`]，两种悬浮层引擎（TS / WASM）读的都是分片里的生效值。
+    #[must_use]
+    pub fn onboarding_preview_unlocked(&self) -> bool {
+        self.flag("clickThroughLocked")
+            && !self.preview_unlock_released
+            && !self.flag("onboardingDone")
+            && self.flag("overlayEnabled")
+            && self.flag("overlayPreview")
+    }
+
+    /// 生效的穿透锁定态：落盘的 `clickThroughLocked` 叠首启预览的临时解锁（[`Self::onboarding_preview_unlocked`]）。
+    #[must_use]
+    pub fn click_through_locked(&self) -> bool {
+        self.flag("clickThroughLocked") && !self.onboarding_preview_unlocked()
+    }
+
     /// 读字符串键。
     #[must_use]
     pub fn text(&self, key: &str) -> &str {
@@ -1853,6 +1887,10 @@ impl SettingsStore {
             if patch.contains_key(key) {
                 self.dirty_secrets.insert(key.to_string(), ());
             }
+        }
+        // U2：临时解锁期间显式写锁定键 = 用户自己定了，此后按落盘值（写的是与落盘相同的 true 也算）
+        if patch.contains_key("clickThroughLocked") && self.onboarding_preview_unlocked() {
+            self.preview_unlock_released = true;
         }
         let version = self.data.get("settingsVersion").cloned();
         let mut keys = Vec::with_capacity(patch.len());
@@ -2059,7 +2097,15 @@ impl SettingsStore {
                 return (*rev, std::sync::Arc::clone(value));
             }
         }
-        let value = std::sync::Arc::new(self.redacted());
+        let mut value = self.redacted();
+        // U2：分片里给生效值（两种悬浮层引擎都读 `settings.clickThroughLocked`）；条件只随设置写入变，
+        // 每次写入都会递增 revision，记忆化照常成立
+        if self.onboarding_preview_unlocked() {
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("clickThroughLocked".to_string(), Value::Bool(false));
+            }
+        }
+        let value = std::sync::Arc::new(value);
         self.redacted_memo = Some((self.revision, std::sync::Arc::clone(&value)));
         (self.revision, value)
     }
@@ -3109,6 +3155,66 @@ mod tests {
             super::first_run_overrides().get("clickThroughLocked"),
             Some(&json!(true))
         );
+    }
+
+    /// U2：首启引导预览期间临时解锁——只改读侧（生效值 / 下发分片），盘上始终是锁定；预览关掉 / 引导完成 /
+    /// 总开关关掉即恢复；重启（含崩溃 / 强退）后盘上仍是锁定；临时解锁期间显式写锁定键后以落盘值为准。
+    #[test]
+    fn onboarding_preview_unlocks_temporarily_without_touching_disk() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut s = store_in(dir.path());
+        let disk = |d: &std::path::Path| -> Value {
+            serde_json::from_str(&std::fs::read_to_string(d.join("settings.json")).expect("已落盘"))
+                .expect("合法 JSON")
+        };
+        let shard_locked =
+            |s: &mut SettingsStore| s.redacted_shard().1["clickThroughLocked"].clone();
+        assert!(s.click_through_locked(), "新装锁定（D-6）");
+        assert!(!s.flag("onboardingDone"));
+        s.set(&patch(
+            json!({"overlayEnabled": true, "overlayPreview": true}),
+        ))
+        .expect("写盘");
+        assert!(s.onboarding_preview_unlocked());
+        assert!(!s.click_through_locked(), "预览期间临时解锁");
+        assert_eq!(shard_locked(&mut s), json!(false), "下发分片给生效值");
+        assert!(s.flag("clickThroughLocked"), "落盘值不动");
+        assert_eq!(disk(dir.path())["clickThroughLocked"], json!(true));
+        // 强退 / 崩溃：不经任何收尾直接重读，盘上仍锁定；预览位还开着时下次启动照样只是临时解锁
+        let reopened = store_in(dir.path());
+        assert!(reopened.flag("clickThroughLocked"));
+        // 关掉预览：恢复锁定
+        s.set(&patch(json!({"overlayPreview": false})))
+            .expect("写盘");
+        assert!(s.click_through_locked());
+        assert_eq!(shard_locked(&mut s), json!(true));
+        // 引导完成 / 不再显示：即使预览还开着也恢复锁定
+        s.set(&patch(json!({"overlayPreview": true})))
+            .expect("写盘");
+        assert!(!s.click_through_locked());
+        s.set(&patch(json!({"onboardingDone": true})))
+            .expect("写盘");
+        assert!(s.click_through_locked());
+        // 总开关关掉同样恢复
+        s.set(&patch(json!({"onboardingDone": false})))
+            .expect("写盘");
+        assert!(!s.click_through_locked());
+        s.set(&patch(json!({"overlayEnabled": false})))
+            .expect("写盘");
+        assert!(s.click_through_locked());
+        // 临时解锁期间显式锁定（值与落盘相同也算）：此后以落盘值为准，不再临时解锁
+        s.set(&patch(json!({"overlayEnabled": true})))
+            .expect("写盘");
+        assert!(!s.click_through_locked());
+        s.set(&patch(json!({"clickThroughLocked": true})))
+            .expect("写盘");
+        assert!(s.click_through_locked(), "用户显式锁定生效");
+        assert_eq!(shard_locked(&mut s), json!(true));
+        // 老用户自己解过锁：不受影响
+        s.set(&patch(json!({"clickThroughLocked": false})))
+            .expect("写盘");
+        assert!(!s.click_through_locked());
+        assert!(!s.onboarding_preview_unlocked());
     }
 
     /// IR2-J-12：全新安装不注册任何全局热键（整层开关热键首启为空并随首次回写落盘）；已有文件里的

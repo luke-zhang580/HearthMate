@@ -343,7 +343,8 @@ pub fn apply_overlay_ignore(app: &AppHandle, ignore: bool) {
     };
     let peek = ctx.overlay_peek();
     ctx.with(|c| {
-        let locked = c.settings.flag("clickThroughLocked");
+        // U2：生效值（首启预览期间临时解锁）
+        let locked = c.settings.click_through_locked();
         c.overlay_ignoring =
             policy::overlay_ignore_from_request(locked, peek, ignore, c.overlay_ignoring);
     });
@@ -487,7 +488,7 @@ fn click_through_tick(handle: &AppHandle) {
     if !geom.is_some_and(|g| g.visible) {
         return;
     }
-    let locked = ctx.with(|c| c.settings.flag("clickThroughLocked"));
+    let locked = ctx.with(|c| c.settings.click_through_locked());
     // D-12：锁定态只在按住 Alt 时才需要光标；没按就连 GetCursorPos 都省掉
     let alt = locked && alt_key_down();
     let cursor = if locked && !alt {
