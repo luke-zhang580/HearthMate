@@ -632,9 +632,15 @@ fn byte_of(n: f64) -> Option<u8> {
 
 /// 一条 Channel 字节消息 → [`FrameMsg`]（1 字节流标签 + 与事件载荷逐字节相同的 JSON，
 /// `hm_contract::ipc::decode_stream_message`）。空消息 / 未知标签 / 坏 JSON 返回 `None`（整条丢弃）。
+///
+/// 先 `str::from_utf8` 再 `from_str`，不用 `from_slice`（r15 s3-size）：wasm 里 JSON 文本解析只留 `StrRead` 一份
+/// （`call` / 事件回落 / 回包都走 `from_str`），`from_slice` 会把 `SliceRead` 整套解析器再编一份（twiggy @30915638
+/// 约 9 K raw）。成败与结果不变：`SliceRead` 对字符串里的非法 UTF-8 本来就报错（`InvalidUnicodeCodePoint`），
+/// 字符串外的非 ASCII 字节在 JSON 里本来就是语法错，所以「整段是合法 UTF-8」正是 `from_slice` 能成功的前提；
+/// 合法 UTF-8 上两种读法逐字节同解（单测 `frame_bytes_decode_same_as_from_slice`）。
 pub fn decode_frame_bytes(bytes: &[u8]) -> Option<FrameMsg> {
     let (kind, body) = decode_stream_message(bytes)?;
-    let value = serde_json::from_slice::<Value>(body).ok()?;
+    let value = serde_json::from_str::<Value>(std::str::from_utf8(body).ok()?).ok()?;
     Some(match kind {
         StreamKind::I18n => FrameMsg::I18n(value),
         StreamKind::Shard => FrameMsg::Shard(value),
@@ -727,7 +733,7 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
 /// `audience`：订阅 Channel 时向宿主声明的受众（`crate::state::Frame::AUDIENCE`，r14-frame-keys）；`None` = 不声明，宿主按
 /// 窗口 label 定受众。回落到事件时不起作用（全局事件没法按窗口给不同载荷）。
 ///
-/// 先走每窗 Channel（原始字节 → `serde_json::from_slice`，不再过一遍 JS 对象）；没有 `core.Channel`
+/// 先走每窗 Channel（原始字节 → [`decode_frame_bytes`]，不再过一遍 JS 对象）；没有 `core.Channel`
 /// （D2 / cascade 替身）或订阅失败时回落 `event.listen`（载荷是 JS 对象，先 `JSON.stringify` 再
 /// `serde_json`），与 TS `tauri/api.ts` 的 `subscribeStateStreams` 同口径。两条路产出同样的 [`FrameMsg`]。
 pub async fn subscribe_frames(
@@ -905,6 +911,46 @@ mod tests {
         assert_eq!(decode_frame_bytes(b""), None, "空消息");
         assert_eq!(decode_frame_bytes(br#"x{"seq":3}"#), None, "未知标签");
         assert_eq!(decode_frame_bytes(b"s{not json"), None, "坏 JSON");
+    }
+
+    /// r15 s3-size：[`decode_frame_bytes`] 由 `from_slice` 改为 `from_utf8` + `from_str` 后，成败与结果逐例同
+    /// `from_slice`（合法 / 非法 UTF-8 在字符串内外、截断、代理对、BOM、尾随垃圾、整帧样例）。
+    #[test]
+    fn frame_bytes_decode_same_as_from_slice() {
+        const SAMPLE: &[u8] = include_bytes!("../../hm-core/tests/fixtures/appstate.sample.json");
+        let bodies: [&[u8]; 18] = [
+            br#"{"seq":3}"#,
+            "{\"name\":\"火球术 Fireball ☃ 😀\"}".as_bytes(),
+            br#"{"e":"\u00e9\ud83d\ude00\n\t\"","n":[1,-2,3.5,1e3,-0.0,12345678901234567890]}"#,
+            b"{\"s\":\"\xff\"}",
+            b"{\"s\":\"\xc0\xaf\"}",
+            b"{\"s\":\"\xed\xa0\x80\"}",
+            b"{\"s\":\"\xe4\xb8\"}",
+            b"\xff",
+            b"{}\xff",
+            b"\xef\xbb\xbf{}",
+            b" {\"a\":null} \n",
+            b"{\"a\":1} x",
+            b"[1e400]",
+            b"\"\\ud800\"",
+            b"",
+            b"null",
+            b"{\"a\":",
+            SAMPLE,
+        ];
+        for body in bodies {
+            let mut msg = vec![b's'];
+            msg.extend_from_slice(body);
+            let want = serde_json::from_slice::<Value>(body)
+                .ok()
+                .map(FrameMsg::State);
+            assert_eq!(
+                decode_frame_bytes(&msg),
+                want,
+                "{:?}",
+                String::from_utf8_lossy(body)
+            );
+        }
     }
 
     #[test]
