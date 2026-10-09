@@ -2198,11 +2198,11 @@ mod tests {
         assert!(setting_num_value(0.94).is_f64());
     }
 
+    /// A10 白名单：凭据只有一个构造点（安全不变量，按整个 crate 扫描、不写死文件名；§3.1 建议日后挪 xtask / clippy `disallowed-methods`）。
     /// IR2-J-17：`keyring::Entry` 在 hm-app 里只有一个构造点（`integrations::secrets::KeyringStore`），
-    /// 设置那一侧委托过去；凭据 Target Name 的注释写对形态（`<key>.HearthMate`，keyring 3 的
-    /// `format!("{user}.{service}")`）。
+    /// 设置那一侧委托过去；两侧服务名同源。（原「Target Name 注释写对形态」的注释文本锁 A10 已删。）
     #[test]
-    fn keyring_entries_are_built_in_one_place_with_the_documented_target_name() {
+    fn keyring_entries_are_built_in_one_place() {
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(dir).expect("读 src").flatten() {
                 let path = entry.path();
@@ -2231,12 +2231,6 @@ mod tests {
             .collect();
         assert_eq!(hits.len(), 1, "keyring::Entry 的构造点：{hits:?}");
         assert!(hits[0].contains("secrets.rs×1"), "{hits:?}");
-        let secrets = include_str!("integrations/secrets.rs");
-        assert!(secrets.contains("Target Name = `<key>.HearthMate`"));
-        assert!(
-            !secrets.contains(concat!("Target Name = `HearthMate", ".<key>`")),
-            "旧的（写反的）形态"
-        );
         assert_eq!(
             crate::paths::PRODUCT_NAME,
             crate::integrations::secrets::KEYRING_SERVICE,

@@ -2083,31 +2083,6 @@ mod tests {
         }
     }
 
-    /// C1-07：日志轮询跑在专用 OS 线程上（一拍 `block_on` 就地驱动），不再是 tokio 任务——
-    /// 追赶期的整读 / 定位反扫 / 逐块回放都是同步 IO，占着工作线程会让穿透、广播、跟窗排队。
-    /// 编排函数绑死 `AppHandle<Wry>`，单测起不了真循环，这里按源码守住接线。
-    #[test]
-    fn log_watcher_runs_on_a_dedicated_thread() {
-        let src = include_str!("watcher.rs");
-        let body = |head: &str| -> String {
-            src.split(head)
-                .nth(1)
-                .and_then(|s| s.split("\n}\n").next())
-                .unwrap_or_else(|| panic!("找不到 {head}"))
-                .to_string()
-        };
-        let spawn = body("pub fn spawn_log_watcher(");
-        assert!(spawn.contains("std::thread::Builder::new()"), "专用线程");
-        assert!(
-            !spawn.contains("async_runtime::spawn("),
-            "不得再作为 tokio 任务起"
-        );
-        let run = body("fn run_log_watcher(");
-        assert!(run.contains("tauri::async_runtime::block_on("));
-        assert!(run.contains("LoopId::LogWatcher"), "仍登记在监督器里");
-        assert!(run.contains("std::thread::sleep"), "节拍在本线程上睡");
-    }
-
     /// CR-07：Power 追赶中途读失败时，已取走的 Decks 行必须整份放回（重试从头回放），
     /// 否则已发出的那部分永久丢失、重试时前面的对局绑不上卡组。
     ///
@@ -2781,37 +2756,6 @@ mod tests {
             super::first_timed_line_after(&mut cur, 5, straddle.len() as u64).expect("读"),
             None
         );
-    }
-
-    /// IR-A-02-r2 / r3 接线：`replay_spectate_marker` 交回场景交错的时间边界（重放的标记行 / 挂守卫时
-    /// 反扫窗口下界那一行），`catchup_power` 原样交给回放。这几个方法绑死 `AppHandle<Wry>` 起不了单测，
-    /// 只能在源码上钉住；边界的行为由 `catchup_first_own_game_after_pre_replay_spectating_is_recorded` /
-    /// `catchup_guard_is_released_by_a_self_queued_game_inside_the_scanned_window`（驱动与生产同序）锁住。
-    #[test]
-    fn catchup_hands_the_spectate_boundary_to_the_replay() {
-        let src = include_str!("watcher.rs");
-        let method = |head: &str| -> String {
-            src.split(head)
-                .nth(1)
-                .and_then(|s| s.split("\n    }\n").next())
-                .unwrap_or_else(|| panic!("找不到 {head}"))
-                .to_string()
-        };
-        let marker = method("async fn replay_spectate_marker(");
-        assert!(marker.contains("Result<Option<String>, CatchupError>"));
-        assert!(
-            marker.contains("first_timed_line_after(file, floor, line_start)"),
-            "挂守卫：取反扫窗口下界那一行"
-        );
-        assert!(marker.contains("Some(line)"), "重放的观战标记行即边界");
-        let power = method("async fn catchup_power(");
-        assert!(power.contains("let scene_boundary = self"));
-        assert!(
-            power.contains("scene_boundary.as_deref()"),
-            "边界原样交给回放"
-        );
-        let replay = method("async fn replay_power(");
-        assert!(replay.contains("boundary: scene_boundary"));
     }
 
     /// B1-14（CR-03 那一半）：mtime 是 epoch、行内时刻是本地墙钟。UTC+8 下 mtime = 本地 22:31，

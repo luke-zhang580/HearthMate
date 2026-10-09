@@ -375,28 +375,6 @@ mod tests {
         assert_eq!(LockRank::ALL.len(), 30);
     }
 
-    /// 锁序表（`stores.rs` 模块头 §3）与 [`LockRank::ALL`] 逐项一致：改了一边另一边要跟上。
-    #[test]
-    fn stores_doc_table_matches_rank_order() {
-        let src = include_str!("stores.rs");
-        let header = src
-            .split("<!-- lock-order:begin -->")
-            .nth(1)
-            .and_then(|s| s.split("<!-- lock-order:end -->").next())
-            .expect("stores.rs 模块头要有锁序表（lock-order 标记）");
-        let listed: Vec<&str> = header
-            .lines()
-            .filter_map(|l| {
-                let cells: Vec<&str> = l.trim_start_matches("//!").split('|').collect();
-                // | 秩 | `字段` | … |
-                let field = cells.get(2)?.trim().trim_matches('`');
-                cells.get(1)?.trim().parse::<u32>().ok().map(|_| field)
-            })
-            .collect();
-        let expected: Vec<&str> = LockRank::ALL.iter().map(|r| r.field()).collect();
-        assert_eq!(listed, expected, "锁序表与 LockRank 不一致");
-    }
-
     #[test]
     fn ascending_acquisition_is_fine_and_release_order_is_free() {
         let a = OrderedMutex::new(LockRank::Matches, 1);
