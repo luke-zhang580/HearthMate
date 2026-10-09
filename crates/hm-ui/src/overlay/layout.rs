@@ -601,8 +601,13 @@ fn or_zero(v: f64) -> f64 {
 /// 都排在本帧全部读之后（一次微任务检查点、一次排版），也少几次 `requestAnimationFrame` 登记与 JS 闭包。回调执行中
 /// 再登记的任务进下一帧（同 rAF 语义）；队列先整条取出再执行，不在 `RefCell` 借用里跑任务。
 pub(super) fn on_frame(job: impl FnOnce() + 'static) {
+    push_frame_job(Box::new(job));
+}
+
+/// [`on_frame`] 的非泛型部分（各调用点只单态化装箱，入队与排 rAF 只有一份代码）。
+fn push_frame_job(job: Box<dyn FnOnce()>) {
     let first = FRAME_JOBS.with_borrow_mut(|q| {
-        q.push(Box::new(job));
+        q.push(job);
         q.len() == 1
     });
     if first {
