@@ -1,0 +1,5 @@
+crates/hm-app/src/app.rs::auto_launch_sources_are_wired_boot_and_user_toggle  # 待裁：自启来源接线实参（Boot / UserToggle）无行为替身，apply_auto_launch 绑 Wry + Windows winreg
+crates/hm-app/src/lib.rs::critical_error_dialogs_are_suppressed_first_thing  # 待裁：run() 第一步 + Win32 错误模式位仅 Windows 目标存在，无行为替身
+crates/hm-app/src/lib.rs::every_unsafe_block_has_a_safety_comment  # unsafe 安全不变量（SAFETY 注释），Windows 分支 Linux clippy 看不到；已改扫整个 src
+crates/hm-app/src/lib.rs::main_thread_entry_points_are_guarded  # 主线程回调 panic 不得越过事件循环（越过即 abort），MockRuntime 不派发这些事件
+crates/hm-app/src/wiring_tests.rs::process_check_tick_keeps_file_io_off_the_async_worker  # 待裁：IO 不占 tokio 工作线程无运行期替身（MockRuntime 跑不起进程探测）
