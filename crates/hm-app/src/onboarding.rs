@@ -34,7 +34,7 @@ use serde_json::{Map, Value};
 
 use crate::status::{flag_on, text_on, StatusInput};
 use crate::status_page::{
-    cards_downloading_text, hs_path_act, hs_path_missing_text, user_err, StatusPageSettings,
+    cards_downloading_text, hs_path_act, hs_path_missing_text, user_err_toast, StatusPageSettings,
 };
 
 /* ───────────────────────────── 模式补丁（`src/shared/uiMode.ts`） ───────────────────────────── */
@@ -148,7 +148,7 @@ fn step_action(kind: StatusActionKind, label_key: &str, anchor: Option<&str>) ->
     }
 }
 
-/// 第 1 步：安装目录（`app.ts:1045-1057`，IR-H2-08 / IR2-G-11）。
+/// 第 1 步：安装目录（`app.ts:1045-1057`，IR-H2-08 / IR2-G-11；U11 起没找到时也给就地选目录）。
 fn hs_path_step(input: &StatusInput<'_>, s: &StatusPageSettings) -> OnboardStepVM {
     let hs = input.hs;
     let ok = text_on(hs.hs_path.as_deref());
@@ -159,13 +159,14 @@ fn hs_path_step(input: &StatusInput<'_>, s: &StatusPageSettings) -> OnboardStepV
         // 手填的目录被拒：说原因并给「重新选择」，不再叫人再去指定一次
         (hs_path_missing_text(hs, s), Some(hs_path_act(hs)))
     } else {
-        // 只是没找到时说这一步要做什么，不复述下方状态行的「未找到」
+        // 只是没找到时说这一步要做什么，不复述下方状态行的「未找到」；「手动指定」就地弹选目录框
+        // （和被拒时同一动作），不再深链去设置页安装目录行——首启里跳走还得再找回来（U11）
         (
             UiText::key("onboard.hint.hsPath"),
             Some(step_action(
-                StatusActionKind::DeepLink,
+                StatusActionKind::RepickHsPath,
                 "onboard.act.manualPath",
-                Some("set-hspath"),
+                None,
             )),
         )
     };
@@ -179,7 +180,7 @@ fn log_config_step(input: &StatusInput<'_>) -> OnboardStepVM {
     let changed = flag_on(hs.log_config_changed);
     let silent = err.is_none() && !changed && flag_on(hs.logs_silent);
     let text = match err {
-        Some(e) => UiText::with_vars("logConfig.error", [("err", user_err(e))]),
+        Some(e) => UiText::with_vars("logConfig.error", [("err", user_err_toast(e))]),
         None if changed => UiText::key("onboard.hint.logConfigChanged"),
         None if silent => UiText::key("logConfig.silent"),
         None => UiText::key("logConfig.ok"),
@@ -219,7 +220,7 @@ fn cards_step(input: &StatusInput<'_>) -> OnboardStepVM {
         CardsDbStatus::Downloading => cards_downloading_text(db),
         CardsDbStatus::Error => UiText::with_vars(
             "cards.error",
-            [("err", user_err(db.error.as_deref().unwrap_or("?")))],
+            [("err", user_err_toast(db.error.as_deref().unwrap_or("?")))],
         ),
         // 尚未开始：说这一步会做什么，不复述下方状态行的「尚未加载」
         CardsDbStatus::Idle => UiText::key("onboard.hint.cards"),
@@ -703,7 +704,8 @@ mod tests {
         );
     }
 
-    /// statusR5Dom「IR-H2-08：首启第 1 步同口径」：被拒说原因 +「重新选择」；没找到给提示 +「手动指定」。
+    /// statusR5Dom「IR-H2-08：首启第 1 步同口径」：被拒说原因 +「重新选择」；没找到给提示 +「手动指定」
+    /// （U11：两者都是就地选目录的 `RepickHsPath`，不再深链设置页）。
     #[test]
     fn hs_path_step_states() {
         let (db, game) = (ready_db(), GameVM::default());
@@ -738,8 +740,13 @@ mod tests {
         assert_eq!(render(&step1.text), "onboard.hint.hsPath");
         let act = step1.action.expect("按钮");
         assert_eq!(
-            (act.label_key.as_str(), act.anchor.as_deref()),
-            ("onboard.act.manualPath", Some("set-hspath"))
+            (act.kind, act.label_key.as_str(), act.anchor.as_deref()),
+            (
+                StatusActionKind::RepickHsPath,
+                "onboard.act.manualPath",
+                None
+            ),
+            "U11：没找到也就地弹选目录框，不深链设置页"
         );
         let ok = vm(&healthy_hs(), &db, &game, overlay_on(), &pending(0))
             .steps
@@ -765,6 +772,15 @@ mod tests {
         assert!(err.err && !err.done);
         assert_eq!(render(&err.text), "logConfig.error|err=err.kind.perm");
         assert_eq!(err.action.expect("按钮").label_key, "act.retry");
+        let weird = step2(HsVM {
+            log_config_error: Some("weird failure at D:\\data\\log.config".into()),
+            ..healthy_hs()
+        });
+        assert_eq!(
+            render(&weird.text),
+            "logConfig.error|err=err.kind.otherToast",
+            "U12：引导步骤不说「悬停查看详情」"
+        );
         let changed = step2(HsVM {
             log_config_changed: Some(true),
             ..healthy_hs()
@@ -801,6 +817,13 @@ mod tests {
         });
         assert!(failed.err);
         assert_eq!(render(&failed.text), "cards.error|err=?");
+        // U12：引导步骤没有悬停，认不出的系统错误串落 toast 口径「详情已记入日志」，不出现「（悬停查看详情）」
+        let weird = step3(CardsDbVM {
+            status: CardsDbStatus::Error,
+            error: Some("EWEIRD: something".into()),
+            ..CardsDbVM::default()
+        });
+        assert_eq!(render(&weird.text), "cards.error|err=err.kind.otherToast");
         assert_eq!(
             failed.action.expect("按钮").kind,
             StatusActionKind::RefreshCards
