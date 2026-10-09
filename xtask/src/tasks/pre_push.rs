@@ -284,7 +284,8 @@ mod tests {
             .unwrap();
         let mut seen = 0;
         for c in gate.captures_iter(&ci) {
-            let line = c[1].to_string();
+            // --no-fail-fast 只改「红了之后接着跑」的运行方式，不是另一道门禁（windows 作业用它一次列全失败）
+            let line = c[1].replace(" --no-fail-fast", "");
             seen += 1;
             assert!(
                 local.contains(&line) || ci_only.iter().any(|(l, _)| *l == line),

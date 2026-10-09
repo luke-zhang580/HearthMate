@@ -170,9 +170,6 @@ fn counter_mode_sanitizer_has_a_single_definition() {
     );
 }
 
-/// 仍返回 `Result<Value, ()>`（手拼 JSON）的命令上限：WASM 批 0 ① 起全部类型化，归零。
-const UNTYPED_COMMANDS_MAX: usize = 0;
-
 /// 已改为具名回包类型的命令（同 TS 版 `TYPED_COMMANDS`）：不许退回 `Result<Value, ()>`（改名 / 删除命令时同步这里）。
 const TYPED_COMMANDS: [&str; 68] = [
     "get_archetype_matrix",
@@ -285,9 +282,10 @@ fn ipc_commands_stay_typed() {
             "{name} 的回包已类型化，不能退回 Result<Value, ()>"
         );
     }
+    // 仍返回 `Result<Value, ()>`（手拼 JSON）的命令：WASM 批 0 ① 起全部类型化，上限归零
     assert!(
-        untyped.len() <= UNTYPED_COMMANDS_MAX,
-        "仍返回 Result<Value, ()> 的命令 {} 条，超过上限 {UNTYPED_COMMANDS_MAX}：新命令请直接用具名回包类型（{untyped:?}）",
+        untyped.is_empty(),
+        "仍返回 Result<Value, ()> 的命令 {} 条，上限 0：新命令请直接用具名回包类型（{untyped:?}）",
         untyped.len()
     );
 }

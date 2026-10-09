@@ -1134,6 +1134,7 @@ fn ir_e2_05_win_rate_text_tokens_reach_aa_on_row_surfaces() {
 /// - `gained`（overlay.css `.sep .sep-count.gained`）、`stolen`（tokens.css `.row.stolen`）：TS 的来源只是类型字面量
 ///   `'gained'` / `'stolen'`（`shared/overlay/panel.ts`），从不当类名挂到 DOM 上；
 /// - `pop-tip`（tokens.css `.pop-tip` 键值表段）：唯一产出点是生产零调用的 `shared/cardPopText.ts` `showKvPop`。
+///
 /// 修掉（删 CSS 或 hm-ui 补产出）后必须从表里删除（下面「已解决」断言会红）。
 const PENDING_DEAD: [&str; 3] = ["gained", "pop-tip", "stolen"];
 
