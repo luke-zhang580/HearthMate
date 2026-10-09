@@ -42,6 +42,8 @@ use crate::pages::icon;
 use crate::pages::status_page::write_setting;
 use crate::ui_text;
 
+use super::SettingsMap;
+
 thread_local! {
     /// 五个小节的展开位（bit i = `COUNTER_SECTIONS[i]`）；`None` = 还没按首帧设置定过（TS `toneFoldsInitialized`）。
     /// 窗口级：TS 的折叠是常驻 DOM，切页再回来保持用户手动开合；这里页面卸掉后照样记得。
@@ -293,6 +295,25 @@ fn fold_view(
     }
 }
 
+/// 只随落盘设置重算的记忆（LOG-r12 §6.2 P4）：订阅 `frame`（按值去重的落盘设置，热帧里设置没变就不通知）与 `also`
+/// （页内别的依赖，如待确认层修订号），整帧只经 `with_untracked` 交给 `build`——热帧不重建、不克隆、不解析。
+pub(super) fn settled_memo<S, T>(
+    frame: Memo<SettingsMap>,
+    state: RwSignal<S>,
+    also: impl Fn() + Send + Sync + 'static,
+    build: impl Fn(&S) -> T + Send + Sync + 'static,
+) -> Memo<T>
+where
+    S: Send + Sync + 'static,
+    T: PartialEq + Send + Sync + 'static,
+{
+    Memo::new(move |_| {
+        frame.track();
+        also();
+        state.with_untracked(&build)
+    })
+}
+
 /// 计数器组（见模块头）。数据只读帧里的 `settings.counterModes` / `settings.uiMode`。
 #[component]
 pub(crate) fn CountersSection() -> impl IntoView {
@@ -306,10 +327,11 @@ pub(crate) fn CountersSection() -> impl IntoView {
 
     // 整张表：先按帧里的落盘值撤掉已追平的格，再派生（TS 同一轮 `syncCounterModesUi` 里先撤层再 `syncToneFolds`）。
     // 只随落盘设置（`env.frame` 按值去重）与待确认层修订号重算——LOG-r12 §6.2 P4：此前订阅整帧，每个热帧都重建 57 行
-    let table = Memo::new(move |_| {
-        rev.track();
-        env.frame.track();
-        ctx.state.with_untracked(|s| {
+    let table = settled_memo(
+        env.frame,
+        ctx.state,
+        move || rev.track(),
+        move |s| {
             let s = s.as_deref();
             let empty = CounterModes::default();
             let (saved, mode) = match s {
@@ -326,8 +348,8 @@ pub(crate) fn CountersSection() -> impl IntoView {
                 init_folds(&table);
             }
             table
-        })
-    });
+        },
+    );
 
     let note = move || table.with(|t| ui_text::render(tr, &t.note, ""));
     // `#counter-modes-changed` 在 `.counter-modes-wrap` 单元里，是 TS `highlightUnit` 会画的 `.hnt` 槽（LOG-r12 §6.2 ④）
@@ -578,24 +600,57 @@ mod tests {
         &rest[..rest.find(to).unwrap_or(rest.len())]
     }
 
-    /// LOG-r12 §6.2 P4「若干 Memo 每热帧重算」：计数器表、皮肤原因行签名、画廊三个标记只随输入变化重算——订阅 `env.frame`
-    /// （按值去重的落盘设置，热帧里设置没变就不通知），整帧只 `with_untracked` 读；「恢复上一个」可用态从快照槽位 Memo 派生、
-    /// 不再自己读帧。于是热帧不再重建 57 行（57 次 `format!`）、不克隆 ≤64 KB 的高级层、不解析 ≤16 KB 的快照 JSON。
-    /// 响应式图在原生单测里跑不到，同 `port_tests` 的源码锁口径。
+    /// LOG-r12 §6.2 P4（A10 计数器表部分由源码锁改行为）：[`settled_memo`] 热帧（整帧换了、设置没变）不重算；落盘设置
+    /// 变了、待确认层修订号变了才重算，且读到的是最新一帧。
     #[test]
     fn hot_frames_do_not_rerun_settings_memos() {
-        let table = between(
-            include_str!("counters.rs"),
-            "let table = Memo::new(",
-            "let note =",
-        );
-        assert!(
-            table.contains("env.frame.track();"),
-            "计数器表没订阅落盘设置"
-        );
-        assert!(table.contains("ctx.state.with_untracked("));
-        assert!(!table.contains("ctx.state.with(|"), "计数器表又订阅整帧了");
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
 
+        let owner = Owner::new();
+        owner.with(|| {
+            let saved = RwSignal::new(SettingsMap::default());
+            let frame = Memo::new(move |_| saved.get());
+            let state = RwSignal::new(Some(Arc::new(1_u32)));
+            let rev = RwSignal::new(0_u64);
+            let runs = Arc::new(AtomicUsize::new(0));
+            let memo = settled_memo(frame, state, move || rev.track(), {
+                let runs = Arc::clone(&runs);
+                move |s: &Option<Arc<u32>>| {
+                    runs.fetch_add(1, Ordering::Relaxed);
+                    s.as_deref().copied()
+                }
+            });
+            let runs = move || runs.load(Ordering::Relaxed);
+
+            assert_eq!((memo.get(), runs()), (Some(1), 1));
+            state.set(Some(Arc::new(2)));
+            assert_eq!((memo.get(), runs()), (Some(1), 1), "热帧：设置没变不重算");
+            let mut changed = serde_json::Map::new();
+            changed.insert("uiMode".to_owned(), json!("expert"));
+            saved.set(Arc::new(changed.clone()));
+            assert_eq!(
+                (memo.get(), runs()),
+                (Some(2), 2),
+                "落盘设置变：重算、读最新帧"
+            );
+            saved.set(Arc::new(changed));
+            assert_eq!(
+                (memo.get(), runs()),
+                (Some(2), 2),
+                "同内容的落盘设置（按值去重）不重算"
+            );
+            rev.update(|r| *r += 1);
+            state.set(None);
+            assert_eq!((memo.get(), runs()), (None, 3), "待确认层修订号变：重算");
+        });
+    }
+
+    /// A10 待裁（非 K）：B 需把 skin.rs / gallery.rs 的记忆改用 [`settled_memo`]（不在 R2 范围）。
+    /// LOG-r12 §6.2 P4 余下两处：
+    /// 皮肤原因行签名、画廊三个标记只订阅落盘设置，整帧只 `with_untracked` 读；「恢复上一个」从快照槽位派生。
+    #[test]
+    fn skin_memos_follow_only_settled_settings() {
         let notes = between(
             include_str!("skin.rs"),
             "fn install_live_notes(",

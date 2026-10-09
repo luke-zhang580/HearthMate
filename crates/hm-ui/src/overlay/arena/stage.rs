@@ -209,6 +209,22 @@ fn style_writes(g: StageGeom, current: impl Fn(&str) -> String) -> Vec<(&'static
         .collect()
 }
 
+/// 一轮落位要改写的行内样式（TS `layoutArenaDraftStage`，C-57）：先问 `held`（拖动 / 拉伸中整轮不碰，也不动待回显；
+/// 生产 = [`pointer_held`]，顺带订阅拖拽纪元），再按 `pending(设置值)` 落位（松手到回显之间用提交值；生产 =
+/// [`pending_pixel_untracked`]，首帧前没有设置值时不问），最后与 `current` 当前值比、相同不写（[`style_writes`]）。
+fn stage_layout(
+    (vw, vh, saved): (f64, f64, Option<OverlayPixelPos>),
+    held: impl FnOnce() -> bool,
+    pending: impl FnOnce(OverlayPixelPos) -> OverlayPixelPos,
+    current: impl Fn(&str) -> String,
+) -> Vec<(&'static str, String)> {
+    if held() {
+        return Vec::new();
+    }
+    let pos = saved.map(pending);
+    style_writes(stage_geom(vw, vh, pos.as_ref()), current)
+}
+
 /* ───────────────────────── 视图 ───────────────────────── */
 
 fn stat_view(c: StatCell) -> impl IntoView {
@@ -377,20 +393,19 @@ pub(super) fn stage_root() -> impl IntoView {
     // （`pointer_held` 早退，同时订阅拖拽纪元：松手提交、待回显超时都会再排一次）；松手到回显之间用提交值，宿主拒写 /
     // 夹取时超时后回到设置值（TS `resolvePendingPos`，1.5 s）；与行内样式当前值比，相同不写
     Effect::new(move |_| {
-        let Some((vw, vh, saved)) = input.get() else {
+        let Some(input) = input.get() else {
             return;
         };
         let Some(el) = stage_ref.get() else {
             return;
         };
-        if pointer_held(&el) {
-            return;
-        }
-        let pos = saved.map(|s| pending_pixel_untracked(&el, s));
         let style = web_sys::HtmlElement::style(&el);
-        let writes = style_writes(stage_geom(vw, vh, pos.as_ref()), |prop| {
-            style.get_property_value(prop).unwrap_or_default()
-        });
+        let writes = stage_layout(
+            input,
+            || pointer_held(&el),
+            |s| pending_pixel_untracked(&el, s),
+            |prop| style.get_property_value(prop).unwrap_or_default(),
+        );
         for (prop, value) in writes {
             if let Err(err) = style.set_property(prop, &value) {
                 leptos::logging::warn!("[hm-ui] 竞技场舞台落位 {prop} 失败：{err:?}");
@@ -785,22 +800,75 @@ mod tests {
         );
     }
 
-    /// C-57 接线锁（DOM / 拖拽纪元跑不到原生单测里）：落位 Effect 先问 `pointer_held`、再过待回显，不再按上次写入值去重。
+    /// C-57（A10 由源码锁改行为）：落位先问指针——拖动中整轮不写、也不消费待回显；松手到回显之间按提交值落位；首帧前
+    /// 不问待回显、按缺省居中；与节点当前值比（不按上次写入值去重：拖到别处、设置没变时写回设置值）。
     #[test]
     fn stage_layout_waits_for_pointer_and_pending_echo() {
-        let src = include_str!("stage.rs");
-        let body = &src[src.find("pub(super) fn stage_root()").expect("stage_root")..];
-        let body = &body[..body.find("\n}\n").expect("stage_root 结尾")];
-        let held = body.find("pointer_held(&el)").expect("拖动中早退");
-        let pending = body
-            .find("pending_pixel_untracked(&el, s)")
-            .expect("松手到回显之间用提交值");
-        let write = body.find("style_writes(").expect("与当前值比");
-        assert!(
-            held < pending && pending < write,
-            "顺序同 TS layoutArenaDraftStage"
+        let saved = OverlayPixelPos {
+            x: 10.0,
+            y: 20.0,
+            anchor: None,
+        };
+        let committed = OverlayPixelPos {
+            x: 640.0,
+            y: 40.0,
+            anchor: None,
+        };
+        let blank = |_: &str| String::new();
+        let input = || (1920.0, 1080.0, Some(saved.clone()));
+
+        let asked = std::cell::Cell::new(0);
+        let held = stage_layout(
+            input(),
+            || true,
+            |s| {
+                asked.set(asked.get() + 1);
+                s
+            },
+            blank,
         );
-        assert!(!body.contains("last == Some(g)"), "不按上次写入值去重");
+        assert!(held.is_empty(), "拖动中不写");
+        assert_eq!(asked.get(), 0, "拖动中不消费待回显");
+
+        let target = style_writes(stage_geom(1920.0, 1080.0, Some(&committed)), blank);
+        let echo = stage_layout(
+            input(),
+            || false,
+            |s| {
+                assert_eq!(s, saved, "问待回显时带的是设置值");
+                committed.clone()
+            },
+            blank,
+        );
+        assert_eq!(echo, target, "松手到回显之间用提交值");
+
+        let on_screen = |prop: &str| {
+            target
+                .iter()
+                .find(|(p, _)| *p == prop)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default()
+        };
+        assert!(
+            stage_layout(input(), || false, |_| committed.clone(), on_screen).is_empty(),
+            "当前值已是目标：不写"
+        );
+        assert_eq!(
+            stage_layout(input(), || false, |s| s, on_screen),
+            style_writes(stage_geom(1920.0, 1080.0, Some(&saved)), on_screen),
+            "回显后 / 超时：按设置值、与当前值比后写回"
+        );
+
+        assert_eq!(
+            stage_layout(
+                (1920.0, 1080.0, None),
+                || false,
+                |_| unreachable!("首帧前不问待回显"),
+                blank
+            ),
+            style_writes(stage_geom(1920.0, 1080.0, None), blank),
+            "首帧前按缺省居中"
+        );
     }
 
     /// C-49（P4，A10 由源码锁改行为）：本张没有样本量时 `span.sample` 不写文本节点（TS 无子节点）。

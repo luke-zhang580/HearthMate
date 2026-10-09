@@ -328,14 +328,7 @@ fn fit_sub_chips(
         /// 上一轮刚记过摘除数（下一轮是它引起的回声）
         static ECHO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
-    let echo = ECHO.replace(false)
-        && chips
-            .try_with_untracked(|c| dropped.try_with_untracked(|(key, n)| *n > 0 && key == c))
-            .flatten()
-            .unwrap_or(false);
-    if echo {
-        return;
-    }
+    let armed = ECHO.replace(false);
     let Some(Some(el)) = host.try_get_untracked() else {
         return;
     };
@@ -343,55 +336,91 @@ fn fit_sub_chips(
         let width = el.client_width();
         width > 0 && el.scroll_width() > width
     };
-    if !overflows() {
-        return;
-    }
-    let Some(Some((key, base))) = chips.try_with_untracked(|c| {
-        let n = dropped
-            .try_with_untracked(|(key, n)| if key == c { *n } else { 0 })
-            .unwrap_or(0);
-        (n < c.len()).then(|| (c.clone(), n))
-    }) else {
-        return;
-    };
-    let shown = sub_visible(&key, base);
-    let mut nodes = Vec::with_capacity(shown.len());
-    let mut next = el.first_element_child();
-    while let Some(node) = next {
-        next = node.next_element_sibling();
-        nodes.push(node);
-    }
-    if nodes.len() != shown.len() {
-        return;
-    }
-    let mut hidden: Vec<web_sys::HtmlElement> = Vec::new();
-    for i in drop_order(&shown) {
-        if !overflows() {
-            break;
+    let children = || {
+        let mut nodes = Vec::new();
+        let mut next = el.first_element_child();
+        while let Some(node) = next {
+            next = node.next_element_sibling();
+            nodes.push(node);
         }
-        let Some(node) = nodes
-            .get(i)
-            .and_then(|n| n.dyn_ref::<web_sys::HtmlElement>())
-        else {
-            break;
+        nodes
+    };
+    let mut hidden: Vec<web_sys::HtmlElement> = Vec::new();
+    let hide = |node: &web_sys::Element| {
+        let Some(node) = node.dyn_ref::<web_sys::HtmlElement>() else {
+            return false;
         };
         if web_sys::HtmlElement::style(node)
             .set_property("display", "none")
             .is_err()
         {
-            break;
+            return false;
         }
         hidden.push(node.clone());
-    }
-    let extra = hidden.len();
+        true
+    };
+    let record = chips
+        .try_with_untracked(|c| {
+            dropped
+                .try_with_untracked(|d| {
+                    fit_round(armed, c, d, overflows, children, hide).map(|n| (c.to_vec(), n))
+                })
+                .flatten()
+        })
+        .flatten();
     for node in hidden {
         // 胶囊本来没有行内样式：整条摘掉，不留空 `style=""`
         let _restored = node.remove_attribute("style");
     }
-    if extra > 0 {
+    if let Some(next) = record {
         ECHO.set(true);
-        dropped.set((key, base + extra));
+        dropped.set(next);
     }
+}
+
+/// [`fit_sub_chips`] 的一轮（量宽 / 取节点 / 临时隐藏注入，原生单测直接驱动）：`armed` = 上一轮刚记过账。
+///
+/// 回声（`armed` 且胶囊仍是记账的那一组）不读宽、回 `None`；放得下、已全摘、屏上节点数与模型对不上也回 `None`。
+/// 否则同一轮里按 [`drop_order`] 逐枚 `hide`、每摘一枚重量，放得下或 `hide` 失败即停；摘了 ≥1 枚回
+/// `Some(新摘除数)`，调用方据此**一次**记账（复原临时样式、置回声标记都在调用方）。
+fn fit_round<N>(
+    armed: bool,
+    chips: &[SubChip],
+    (key, n): &(Vec<SubChip>, usize),
+    mut overflows: impl FnMut() -> bool,
+    nodes: impl FnOnce() -> Vec<N>,
+    mut hide: impl FnMut(&N) -> bool,
+) -> Option<usize> {
+    let same = key.as_slice() == chips;
+    if armed && *n > 0 && same {
+        return None;
+    }
+    if !overflows() {
+        return None;
+    }
+    let base = if same { *n } else { 0 };
+    if base >= chips.len() {
+        return None;
+    }
+    let shown = sub_visible(chips, base);
+    let nodes = nodes();
+    if nodes.len() != shown.len() {
+        return None;
+    }
+    let mut extra = 0;
+    for i in drop_order(&shown) {
+        if !overflows() {
+            break;
+        }
+        let Some(node) = nodes.get(i) else {
+            break;
+        };
+        if !hide(node) {
+            break;
+        }
+        extra += 1;
+    }
+    (extra > 0).then_some(base + extra)
 }
 
 /* ───────────────────────── 共用小件 ───────────────────────── */
@@ -833,28 +862,89 @@ mod tests {
         );
     }
 
-    /// C-06 接线锁（量宽跑不到原生单测里）：一个 rAF 里循环量完、只记一次摘除数，临时样式整条摘掉。
+    /// C-06 / r15 s3（A10 由源码锁改行为）：一轮里逐枚摘、每摘一枚重量，放得下即停、只回一次摘除数；回声那一轮不读宽；
+    /// 节点数对不上 / 已全摘 / 放得下 / 隐藏失败都不多摘。
     #[test]
     fn fit_sub_chips_drops_all_in_one_frame() {
-        let src = include_str!("mod.rs");
-        let body = &src[src.find("fn fit_sub_chips(").expect("fit_sub_chips")..];
-        let body = &body[..body.find("\n}\n").expect("fit_sub_chips 结尾")];
-        assert!(
-            body.contains("for i in drop_order(&shown)"),
-            "同一帧里逐枚量"
+        use std::cell::{Cell, RefCell};
+        let chips = vec![
+            chip(BgSubChipKind::Gold, 3),
+            chip(BgSubChipKind::Turn, 1),
+            chip(BgSubChipKind::Tier, 2),
+        ];
+        let fresh = (Vec::new(), 0);
+        // 量宽：隐藏到 `fits_at` 枚就放得下；记读宽次数
+        let reads = Cell::new(0);
+        let hidden = RefCell::new(Vec::<usize>::new());
+        let round = |armed: bool, d: &(Vec<SubChip>, usize), nodes: usize, fits_at: usize| {
+            reads.set(0);
+            hidden.borrow_mut().clear();
+            fit_round(
+                armed,
+                &chips,
+                d,
+                || {
+                    reads.set(reads.get() + 1);
+                    hidden.borrow().len() < fits_at
+                },
+                || (0..nodes).collect(),
+                |i: &usize| {
+                    hidden.borrow_mut().push(*i);
+                    true
+                },
+            )
+        };
+
+        assert_eq!(round(false, &fresh, 3, 2), Some(2), "要摘两枚：同一轮摘完");
+        assert_eq!(*hidden.borrow(), [1, 2], "按优先级从小到大（回合、酒馆）");
+        assert_eq!(reads.get(), 4, "先量一次、每摘前重量、放得下即停");
+
+        let echo = (chips.clone(), 2);
+        assert_eq!(round(true, &echo, 1, 0), None, "回声那一轮");
+        assert_eq!(reads.get(), 0, "回声那一轮不读宽");
+
+        assert_eq!(
+            round(false, &(chips.clone(), 1), 2, 1),
+            Some(2),
+            "非回声（文案变宽等别的触发）：接着已记的摘除数再摘"
         );
-        assert!(body.contains(".set_property(\"display\", \"none\")"));
-        assert!(body.contains(".remove_attribute(\"style\")"), "量完复原");
-        assert_eq!(body.matches("dropped.set(").count(), 1, "只记一次");
-        assert!(!body.contains("n + 1"), "不再每帧只多摘一枚");
-        // r15 s3：记账引起的那一轮回声不读宽——先判回声、再读 clientWidth；回声标记只在记账处置位
-        let echo = body.find("let echo = ECHO.replace(false)");
-        let read = body.find("el.client_width()");
-        assert!(echo.is_some() && read.is_some() && echo < read);
-        let set = body.find("ECHO.set(true);");
-        let record = body.find("dropped.set(");
-        assert!(set.is_some() && set < record);
-        assert_eq!(body.matches("ECHO.set(true)").count(), 1);
+        assert_eq!(*hidden.borrow(), [1], "屏上剩（金币、酒馆），再摘酒馆");
+        let changed = vec![chip(BgSubChipKind::Gold, 3)];
+        assert_eq!(
+            round(true, &(changed, 2), 3, 1),
+            Some(1),
+            "胶囊换了一组（键对不上）：不算回声，从零摘"
+        );
+        assert_eq!(
+            round(true, &(chips.clone(), 0), 3, 1),
+            Some(1),
+            "上一轮没摘：不算回声"
+        );
+
+        assert_eq!(round(false, &fresh, 3, 0), None, "本来放得下");
+        assert_eq!((reads.get(), hidden.borrow().len()), (1, 0));
+        assert_eq!(
+            round(false, &fresh, 2, 3),
+            None,
+            "屏上节点数与模型对不上：等下一次"
+        );
+        assert!(hidden.borrow().is_empty());
+        assert_eq!(round(false, &(chips.clone(), 3), 0, 9), None, "已全摘");
+        assert_eq!(round(false, &fresh, 3, 9), Some(3), "永远放不下：摘完为止");
+
+        let tried = Cell::new(0);
+        let failed = fit_round(
+            false,
+            &chips,
+            &fresh,
+            || true,
+            || vec![(); 3],
+            |_: &()| {
+                tried.set(tried.get() + 1);
+                false
+            },
+        );
+        assert_eq!((failed, tried.get()), (None, 1), "隐藏失败即停、不记账");
     }
 
     /// `ui/tip.ts`：setTip 空串不写；setTipKv 空表不写、有标题才写 data-tip-title；先 setTip 再 setTipKv 时 title 被改写。

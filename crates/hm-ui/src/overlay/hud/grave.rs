@@ -480,18 +480,12 @@ mod tests {
         );
     }
 
-    /// 源码锁（#103）：复位挂在常驻的卡组面板根组件里，`GraveSection` 体内不再自带按 matchKey 复位的 Effect。
+    /// A10 白名单：W 待 hm-browser 场景替代：墓地区块卸下期间换局，重新挂上时两侧墓地回到展开。
+    /// 源码锁（#103）：复位挂在常驻的卡组面板根组件里（区块可能跨局未挂；换局判定本身见 `grave_reset_only_on_a_new_match`）。
     #[test]
     fn grave_reset_is_installed_by_the_resident_deck_panel() {
         let deck = include_str!("../deck/mod.rs");
         let panel = deck.split("fn DeckPanel(").nth(1).unwrap_or_default();
         assert!(panel.contains("install_grave_reset();"));
-        let src = include_str!("grave.rs");
-        let section = src
-            .split("fn GraveSection(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(!section.contains("match_key"));
     }
 }
