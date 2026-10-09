@@ -184,8 +184,12 @@ pub(super) fn chips_to_drop(
     if client_w <= 0.0 {
         return drop;
     }
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by_key(|&i| prios[i]);
+    // 插入排序（插到同档最后一枚之后 = 稳定）：至多四枚 chip，不链标准库稳定排序的整套单态化（r15 s3，体积约 −2.8 KB）
+    let mut order: Vec<usize> = Vec::with_capacity(n);
+    for i in 0..n {
+        let at = order.partition_point(|&j| prios[j] <= prios[i]);
+        order.insert(at, i);
+    }
     let mut content = scroll_w;
     let mut left = n;
     for i in order {
@@ -443,6 +447,15 @@ mod tests {
         assert_eq!(
             chips_to_drop(&[4, 3, 1, 2], &widths, 4.0, 172.0, 130.0),
             [false, false, true, false]
+        );
+        // 同档按 DOM 先后摘（稳定）：可视 130 只摘一枚，摘的是同为 1 档里靠前的那枚
+        assert_eq!(
+            chips_to_drop(&[2, 1, 3, 1], &widths, 4.0, 172.0, 130.0),
+            [false, true, false, false]
+        );
+        assert_eq!(
+            chips_to_drop(&[2, 1, 3, 1], &widths, 4.0, 172.0, 80.0),
+            [true, true, false, true]
         );
     }
 

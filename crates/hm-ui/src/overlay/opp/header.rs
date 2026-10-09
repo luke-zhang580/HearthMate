@@ -178,9 +178,15 @@ pub(super) fn chip_models(tr: Tr, chips: &[OppSubChipVM]) -> Vec<ChipModel> {
 }
 
 /// 放不下时的删除次序：按 `prio` 升序，同 `prio` 保持 DOM 先后（TS `Array#sort` 是稳定排序）。
+///
+/// 插入排序（插到同 `prio` 的最后一枚之后 = 稳定）：只有几枚 chip，不必为一个比较闭包链进标准库稳定排序的整套单态化
+/// （r15 s3，体积：`sort_by_key` 的 quicksort + drift 两段约 2.8 KB）。
 pub(super) fn drop_order(prios: &[i64]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..prios.len()).collect();
-    order.sort_by_key(|&i| prios.get(i).copied().unwrap_or_default());
+    let mut order: Vec<usize> = Vec::with_capacity(prios.len());
+    for (i, p) in prios.iter().enumerate() {
+        let at = order.partition_point(|&j| prios.get(j) <= Some(p));
+        order.insert(at, i);
+    }
     order
 }
 
