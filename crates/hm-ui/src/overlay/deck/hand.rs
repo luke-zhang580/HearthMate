@@ -11,6 +11,7 @@ use hm_contract::types::OwnHandCardVM;
 use leptos::prelude::*;
 
 use super::super::ctx::{overlay_card_row, overlay_row_style, FoldHead, RowExtra};
+use super::super::opp::{row_keys, RowKey};
 use super::rows::{card_id, cost_i32};
 use super::{follow, follow_slice, DeckEnv};
 use crate::components::card_row::{CardRowData, CostDelta, RowMark};
@@ -118,13 +119,39 @@ pub(super) fn hand_row(tr: Tr, lang: &str, c: &OwnHandCardVM) -> CardRowData {
     }
 }
 
+/// 行键表的一步（`Memo::new_owning` 的函数体，r15-s4-chips）：卡 id 序列没变就原样留下（不分配、不通知）；变了按
+/// [`row_keys`] 重算（卡 id + 同 id 第几张，重复的牌也唯一）。`nth` 只由卡 id 序列决定，序列相同则逐个相同，不必再数。
+fn hand_keys_step(prev: Option<Vec<RowKey>>, hand: &[OwnHandCardVM]) -> (Vec<RowKey>, bool) {
+    match prev {
+        Some(prev)
+            if prev.len() == hand.len() && prev.iter().zip(hand).all(|(k, c)| k.0 == c.card_id) =>
+        {
+            (prev, false)
+        }
+        _ => (row_keys(hand.iter().map(|c| c.card_id.as_str())), true),
+    }
+}
+
 /// 手牌分区（DECK_ORDER.hand = -1）：折叠头 `.sep.deck-hand-head`（「手牌 N 张」+ 键值表说明）+ 逐行；没有手牌整段不出。
 #[component]
 pub(super) fn HandSection(env: DeckEnv, count: Memo<usize>) -> impl IntoView {
-    let DeckEnv { ctx, .. } = env;
+    let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
     let present = Memo::new(move |_| count.get() > 0);
     let collapsed = Memo::new(move |_| ctx.ui.collapsed(OverlayFoldKey::MyHand.as_str()));
+    // 行键表（同 [`follow`]：面板不可见时冻结、不订阅卡组，与 `count` 同一份快照）
+    let keys = Memo::new_owning(move |prev: Option<Vec<RowKey>>| {
+        if !live.get() {
+            return (prev.unwrap_or_default(), false);
+        }
+        ctx.frame.deck.with(|d| {
+            let hand = d
+                .as_ref()
+                .and_then(|d| d.hand.as_deref())
+                .unwrap_or_default();
+            hand_keys_step(prev, hand)
+        })
+    });
     move || {
         present.get().then(|| {
             let label = move || {
@@ -135,14 +162,14 @@ pub(super) fn HandSection(env: DeckEnv, count: Memo<usize>) -> impl IntoView {
                 tip_kv_attrs(&[(tr.get("overlay.hand"), tr.get("overlay.myHandTip"))])
                     .unwrap_or_default()
             });
-            // 按下标的带键 `<For>`：我方抽一张只在末尾加一行、打出一张只卸末行（其后各行按值原位改），不整段重建
-            // （w4-parity-audit-b §8 R1）
-            let shown_n = Memo::new(move |_| if collapsed.get() { 0 } else { count.get() });
+            // 按牌身份（卡 id + 同 id 第几张）的带键 `<For>`（r15-s4-chips；w4-parity-audit-b §8 R1）：抽一张只加那一行、
+            // 打出一张只卸那一行，其后各行跟着身份挪位、DOM 原样留着（改前按下标：打出第 k 张，k 之后每行都换成别的牌、
+            // 整行重拼重建）
             let rows = view! {
                 <For
-                    each={move || 0..shown_n.get()}
-                    key={|ix: &usize| *ix}
-                    children={move |ix: usize| view! { <HandRow env=env ix=ix/> }.into_any()}
+                    each={move || if collapsed.get() { Vec::new() } else { keys.get() }}
+                    key={|k: &RowKey| k.clone()}
+                    children={move |k: RowKey| view! { <HandRow env=env keys=keys card_key=k/> }.into_any()}
                 />
             };
             view! {
@@ -162,11 +189,17 @@ pub(super) fn HandSection(env: DeckEnv, count: Memo<usize>) -> impl IntoView {
 }
 
 #[component]
-fn HandRow(env: DeckEnv, ix: usize) -> impl IntoView {
+fn HandRow(env: DeckEnv, keys: Memo<Vec<RowKey>>, card_key: RowKey) -> impl IntoView {
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
-    // 窄订阅：本张手牌（在借用上比较，卡组别处变了不通知）；行数据只在它或语言变了时重拼（r15-ovl-perf-rows）
-    let card = follow_slice(env, move |d| d.hand.as_ref().and_then(|h| h.get(ix)));
+    // 本张此刻的下标（行键表变了才重找）：打出前面的牌后跟着身份挪位，行本身不换新
+    let at = Memo::new(move |_| keys.with(|ks| ks.iter().position(|k| *k == card_key)));
+    // 窄订阅：本张手牌（在借用上比较，卡组别处变了不通知）；行数据只在它或语言变了时重拼（r15-ovl-perf-rows）。
+    // 下标在卡组借用里读：行键表若要重算会再借一次卡组——同一 Memo 的读借用可叠，卡组此刻已是新值、不会重算写入
+    let card = follow_slice(env, move |d| {
+        let ix = at.get()?;
+        d.hand.as_ref()?.get(ix)
+    });
     let row = follow(live, move || {
         ctx.frame
             .lang
@@ -224,7 +257,8 @@ mod tests {
         ])
     }
 
-    /// 源码锁（w4-parity-audit-b §8 R1）：我方手牌行是按下标的带键 `<For>`（抽一张只加一行），不再整段 `collect_view`。
+    /// 源码锁（w4-parity-audit-b §8 R1 + r15-s4-chips）：我方手牌行是按牌身份的带键 `<For>`（抽 / 打一张只增删那一行），
+    /// 不再整段 `collect_view`，也不再按下标（打出前面的牌时其后各行整行换新）。
     #[test]
     fn hand_rows_are_keyed_for() {
         let src = include_str!("hand.rs");
@@ -234,7 +268,57 @@ mod tests {
             .and_then(|b| b.split("\n}\n").next())
             .unwrap_or_default();
         assert!(body.contains("<For"));
+        assert!(body.contains("key={|k: &RowKey| k.clone()}"));
+        assert!(!body.contains(concat!("key={|ix: &usize|", " *ix}")));
         assert!(!body.contains(concat!(".collect", "_view()")));
+        let row = src
+            .split("fn HandRow(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(row.contains("let ix = at.get()?;"));
+        assert!(!row.contains(concat!(".clon", "ed()")));
+    }
+
+    /// r15-s4-chips：行键 = 卡 id + 同 id 第几张；打出中间一张时其余牌的键不变（DOM 跟着挪），卡 id 序列不变（费用 /
+    /// 回合等变了）不分配、不通知。
+    #[test]
+    fn hand_keys_follow_card_identity() {
+        let hand = |ids: &[&str]| -> Vec<OwnHandCardVM> {
+            ids.iter()
+                .map(|id| OwnHandCardVM {
+                    card_id: (*id).to_owned(),
+                    ..OwnHandCardVM::default()
+                })
+                .collect()
+        };
+        let (keys, changed) = hand_keys_step(None, &hand(&["A", "B", "A", "C"]));
+        assert!(changed);
+        assert_eq!(
+            keys,
+            [
+                ("A".to_owned(), 0),
+                ("B".to_owned(), 0),
+                ("A".to_owned(), 1),
+                ("C".to_owned(), 0),
+            ]
+        );
+        // 打出中间的 B：其余三张的键原样留着，只少一行
+        let (after, changed) = hand_keys_step(Some(keys.clone()), &hand(&["A", "A", "C"]));
+        assert!(changed);
+        assert!(after.iter().all(|k| keys.contains(k)));
+        assert_eq!(after.len(), 3);
+        // 卡 id 序列没变（只有费用变了）：原样留下、不通知
+        let mut same = hand(&["A", "A", "C"]);
+        same[2].cost = 9;
+        let (kept, changed) = hand_keys_step(Some(after.clone()), &same);
+        assert!(!changed);
+        assert_eq!(kept, after);
+        // 抽一张：末尾多一个键
+        let (drawn, changed) = hand_keys_step(Some(kept), &hand(&["A", "A", "C", "D"]));
+        assert!(changed);
+        assert_eq!(drawn.last(), Some(&("D".to_owned(), 0)));
+        assert!(hand_keys_step(None, &[]).0.is_empty());
     }
 
     /// overlayHandHighlightDom 的渲染半边：减费行「现费←原费」+ 角标，生成 / 锻造两枚标记，键值表逐行。
