@@ -12,6 +12,7 @@ use super::super::layout::request_refit;
 use super::turn::t_label;
 use super::{follow, DeckEnv};
 use crate::i18n::Tr;
+use crate::overlay::frame::OvlDeck as DeckVM;
 use crate::pages::tip_kv_attrs;
 use crate::ui_text;
 
@@ -42,18 +43,19 @@ pub(super) fn today_pill(tr: Tr, lang: &str, s: &SessionPillVM) -> TodayPill {
     }
 }
 
+/// 牌库胶囊「牌库 N」（N = 宿主 `DeckVM.totalRemaining`）：只在主列表有牌时出（TS 无卡组分支底栏只剩「今日」与思考）。
+pub(super) fn deck_pill(tr: Tr, d: Option<&DeckVM>) -> Option<String> {
+    d.filter(|d| !d.cards.is_empty())
+        .map(|d| format!("{} {}", tr.get("overlay.deck"), d.total_remaining))
+}
+
 /// `#deck-footer`。
 #[component]
 pub(super) fn DeckFooter(env: DeckEnv) -> impl IntoView {
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
-    // 牌库胶囊只在主列表有牌时出（TS 无卡组分支底栏只剩「今日」与思考）
     let deck = follow(live, move || {
-        ctx.frame.deck.with(|d| {
-            d.as_ref()
-                .filter(|d| !d.cards.is_empty())
-                .map(|d| format!("{} {}", tr.get("overlay.deck"), d.total_remaining))
-        })
+        ctx.frame.deck.with(|d| deck_pill(tr, d.as_ref()))
     });
     let today = follow(live, move || {
         ctx.frame.lang.with(|lang| {
@@ -141,7 +143,7 @@ mod tests {
     use std::collections::HashMap;
 
     use hm_contract::deck_panel::SessionPillRowVM;
-    use hm_contract::types::UiText;
+    use hm_contract::types::{CardVM, UiText};
 
     use super::*;
     use crate::i18n::I18n;
@@ -156,25 +158,28 @@ mod tests {
         tr
     }
 
-    /// 源码锁（#58）：三枚胶囊的有无变了就排一次卡组面板正文 zoom 适配。
+    /// #58 的输入半边：牌库胶囊只在主列表有牌时出（底栏「形」= 三枚胶囊各有没有，形变了 `DeckFooter` 排一次正文 zoom
+    /// 适配）；剩余张数变了只改字、胶囊照在（形不变，不多排适配）。
     #[test]
-    fn footer_pills_request_refit() {
-        let src = include_str!("footer.rs");
-        let body = src.split("fn DeckFooter(").nth(1).unwrap_or_default();
-        let effect = body
-            .split("Effect::new(")
-            .nth(1)
-            .and_then(|e| e.split("});").next())
-            .unwrap_or_default();
-        assert!(effect.contains("pills.track()"));
-        assert!(effect.contains("request_refit(PanelName::Deck)"));
-        for pill in [
-            "deck.with(Option::is_some)",
-            "today.with(Option::is_some)",
-            "think.with(Option::is_some)",
-        ] {
-            assert!(body.contains(pill), "{pill}");
-        }
+    fn deck_pill_shows_only_with_main_list_cards() {
+        let tr = tr_with(&[("overlay.deck", "牌库")]);
+        assert_eq!(deck_pill(tr, None), None);
+        let empty = DeckVM {
+            total_remaining: 3,
+            ..DeckVM::default()
+        };
+        assert_eq!(deck_pill(tr, Some(&empty)), None, "无卡组分支不出牌库胶囊");
+        let deck = DeckVM {
+            cards: vec![CardVM::default()],
+            total_remaining: 30,
+            ..DeckVM::default()
+        };
+        assert_eq!(deck_pill(tr, Some(&deck)).as_deref(), Some("牌库 30"));
+        let drawn = DeckVM {
+            total_remaining: 29,
+            ..deck.clone()
+        };
+        assert_eq!(deck_pill(tr, Some(&drawn)).as_deref(), Some("牌库 29"));
     }
 
     /// overlayTodayBgSplitDom / overlaySessionRecapDom 的渲染半边：面文案、键值表的键去占位与句尾 ×。

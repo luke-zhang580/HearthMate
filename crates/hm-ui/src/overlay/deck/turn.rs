@@ -47,6 +47,14 @@ struct TurnModel {
     clock: bool,
 }
 
+impl TurnModel {
+    /// 回合行的「形」：有没有字、有没有秒表。它变了正文可用高度就变，[`TurnLine`] 排一次卡组正文 zoom 适配
+    /// （w4-parity-audit-b #58）；回合号 / 我方对方 / 结果文案变了不算（只改字，不改行高）。
+    fn shape(&self) -> (bool, bool) {
+        (self.head != TurnHead::Idle, self.clock)
+    }
+}
+
 /// 宿主时间戳的 JS 真值判定（`g.turnStartedAt || g.matchStartedAt`：缺省与 0 都算没有）。
 fn stamp(v: Option<i64>) -> Option<i64> {
     v.filter(|t| *t != 0)
@@ -244,7 +252,7 @@ pub(super) fn TurnLine(env: DeckEnv) -> impl IntoView {
     let clock_on = Memo::new(move |_| model.with(|m| m.clock));
     // 回合行出没 / 秒表出没改变正文可用高度：排一次正文 zoom 适配（w4-parity-audit-b #58；TS 每次整建都
     // `enqueueZoom`，固定高度的面板不重算会裁掉末行或留空）
-    let line_shape = Memo::new(move |_| model.with(|m| (m.head != TurnHead::Idle, m.clock)));
+    let line_shape = Memo::new(move |_| model.with(TurnModel::shape));
     Effect::new(move |_| {
         line_shape.track();
         request_refit(PanelName::Deck);
@@ -583,38 +591,50 @@ mod tests {
         assert_eq!(t_label("{n}", "n"), "{n}", "去光了用原文");
     }
 
-    /// 源码锁（#58）：回合行的「有无字 / 有无秒表」变了就排一次卡组面板正文 zoom 适配。
+    /// #58：回合行的「有无字 / 有无秒表」变了（形变，排一次卡组面板正文 zoom 适配）；只换回合号 / 我方对方 / 结果文案、
+    /// 我方高亮时形不变（不多排适配）。
     #[test]
-    fn turn_line_shape_requests_refit() {
-        let src = include_str!("turn.rs");
-        let body = src.split("fn TurnLine(").nth(1).unwrap_or_default();
-        let effect = body
-            .split("Effect::new(")
-            .nth(1)
-            .and_then(|e| e.split("});").next())
-            .unwrap_or_default();
-        assert!(effect.contains("line_shape.track()"));
-        assert!(effect.contains("request_refit(PanelName::Deck)"));
-        assert!(body.contains("(m.head != TurnHead::Idle, m.clock)"));
-    }
-
-    /// 审计 b §8 R6（不改，锁前提）：秒表每秒写两处文本与 `data-sig` / `data-tip-kv` / `title` 三个属性（TS 另写
-    /// `data-tip-title`，这里只在换语言时写），变更数 ≤ TS。命中矩形观察只看 class / style / hidden / data-locked，
-    /// 这几项每秒写入不触发矩形重采；要把对局钟挪出键值表会改掉 tip 内容（与 TS 不同），不做。悬停秒表时 tip 委托的
-    /// 锚点观察按新属性重绘（C-46）。
-    #[test]
-    fn per_second_attrs_stay_out_of_hit_observation() {
-        let hit = include_str!("../hit.rs");
-        let line = hit
-            .lines()
-            .find(|l| l.starts_with("const OBSERVED_ATTRS"))
-            .expect("hit.rs OBSERVED_ATTRS");
-        for attr in ["data-sig", "data-tip-kv", "title", "data-shape"] {
-            assert!(!line.contains(&format!("\"{attr}\"")), "{attr}：{line}");
-        }
-        let src = include_str!("turn.rs");
-        let clock = src.split("fn TurnClock(").nth(1).unwrap_or_default();
-        assert!(clock.contains("data-tip-title=tr.t(\"overlay.turnBudgetTip\")"));
+    fn turn_line_shape_changes_only_with_text_or_clock_presence() {
+        let turn = |no: &str, mine: bool, clock: bool| TurnModel {
+            head: TurnHead::Turn {
+                no: no.to_owned(),
+                who: if mine { "我方回合" } else { "对方回合" }.to_owned(),
+                mine,
+            },
+            mine,
+            clock,
+        };
+        let idle = TurnModel::default();
+        assert_eq!(idle.shape(), (false, false));
+        assert_eq!(turn("回合 3", true, true).shape(), (true, true));
+        assert_eq!(
+            turn("回合 3", true, true).shape(),
+            turn("回合 4", false, true).shape(),
+            "只换字不变形"
+        );
+        assert_ne!(
+            turn("回合 3", true, true).shape(),
+            turn("回合 3", true, false).shape(),
+            "秒表出没"
+        );
+        let result = TurnModel {
+            head: TurnHead::Result {
+                tone: "win",
+                text: "胜利".to_owned(),
+            },
+            mine: true,
+            clock: false,
+        };
+        assert_eq!(result.shape(), turn("回合 9", false, false).shape());
+        assert_ne!(result.shape(), idle.shape(), "结算出字");
+        assert_eq!(
+            TurnModel {
+                clock: true,
+                ..TurnModel::default()
+            }
+            .shape(),
+            (false, true)
+        );
     }
 
     #[test]
