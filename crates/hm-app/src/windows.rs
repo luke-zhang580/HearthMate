@@ -849,6 +849,9 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     .title(title)
     .decorations(false)
     .resizable(true)
+    // ext UI3 / UI4：无框面板双击拖动区 / 拖到屏幕顶边不该最大化；Windows 上无框窗默认的阴影会画出 1 px 白边
+    .maximizable(false)
+    .shadow(false)
     .skip_taskbar(false)
     // 显示不激活（IR2-J-03）；仍可聚焦，理由见函数文档
     .focused(false)
