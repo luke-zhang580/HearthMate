@@ -141,12 +141,18 @@ async fn share_image(env: Env, summary: &MatchSummary, lang: &str) {
     } else {
         Ok(IpcSavedPath::failure("baddata"))
     };
+    // 宿主落盘后再写剪贴板；只有写剪贴板失败时回包才带 `error: "clipboard"`（落盘仍算成功）
+    let ok = if matches!(&res, Ok(r) if r.ok && r.error.as_deref() != Some("clipboard")) {
+        "matches.share.okCopied"
+    } else {
+        "matches.share.ok"
+    };
     announce_saved(
         env,
         res,
         "save-share-image",
         SavedKeys {
-            ok: "matches.share.ok",
+            ok,
             toast_ok: "toast.shared",
             cancel: "matches.share.cancel",
             err: "matches.share.err",

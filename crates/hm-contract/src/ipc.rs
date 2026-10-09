@@ -117,6 +117,7 @@ ipc_contract! {
 ipc_contract! {
     /// 存盘类命令的结论（`export-matches-csv` / `export-match-replay` / `save-share-image` /
     /// `skin-export`，TS `ipcSavedPath`）：成功 `{ ok: true, path }`；失败沿用 `{ ok: false, error }`。
+    /// 例外：`save-share-image` 落盘成功但写剪贴板失败时回 `{ ok: true, path, error: "clipboard" }`（外审 M1）。
     pub struct IpcSavedPath {
         pub ok: bool,
         #[serde(skip_serializing_if = "Option::is_none")]

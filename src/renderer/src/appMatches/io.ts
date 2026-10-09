@@ -82,7 +82,9 @@ export function bindMatchesIoButtons(): void {
         host.api.saveShareImage(buildShareImageDataUrl(summary)),
       );
       if (res.ok && res.path) {
-        setIoMsg('ok', fmt('matches.share.ok', { path: res.path }));
+        // 宿主落盘后再写剪贴板；只有写剪贴板失败时回包才带 error: 'clipboard'（落盘仍算成功）
+        const key = res.error === 'clipboard' ? 'matches.share.ok' : 'matches.share.okCopied';
+        setIoMsg('ok', fmt(key, { path: res.path }));
         toastOk(t('toast.shared'));
       } else if (res.error === 'cancel') {
         setIoMsg('info', t('matches.share.cancel'));
