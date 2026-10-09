@@ -36,9 +36,7 @@ r13 `w3-switch`（2026-10-07，基线 int/r12 `49745b13`）：出货的主窗从
 
 ### 2.1 装配口径
 
-- **排除表**（`scripts/lib/mainWindow.mjs` 的 `HM_UI_SKIP`，其余整棵装配）：悬浮层页 `overlay.html`（r14 起是正式实现，经 `overlayEngine: "wasm"` 试用开关启用，出厂仍 TS） 与悬浮层包
-  `hm-ui-overlay.js` / `hm-ui-overlay_bg.wasm`（本波没有窗口加载它们，也绝不能覆盖 TS 的 `renderer/overlay.html`）、
-  `fixtures/`（测试夹具）、`samples/`（无宿主时的样例整帧）、`locales/`（有宿主时字典随 `get-state` 来）、隐藏文件。
+- **排除表**（`scripts/lib/mainWindow.mjs` 的 `HM_UI_SKIP`，其余整棵装配；悬浮层页 `overlay.html` 与悬浮层包 `hm-ui-overlay.js` / `hm-ui-overlay_bg.wasm` 已不在表内，会装到 `dist/tauri` 根，由设置 `overlayEngine: "wasm"` 时 `windows.rs` 的 `OVERLAY_PAGE_WASM` 载入，出厂仍载 TS 的 `renderer/overlay.html`，两者不同名、互不覆盖）：`fixtures/`（测试夹具）、`samples/`（无宿主时的样例整帧）、`locales/`（有宿主时字典随 `get-state` 来）、隐藏文件。
 - **主窗页过 `stageHtml`**：与 TS 两页同一做法，源码 meta 追加 Tauri 专属来源（`ipc:` / `*.localhost` / `asset:` 等），装配后
   的 CSP 必须与 `tauri.conf.json` 的 `app.security.csp` **逐字相同**，否则构建红（页面 meta 与响应头同时生效、取交集）。
 - **装配自检**（`hmUiPageProblems`）：`data-hm-boot` 引导脚本恰好一个、它的 `src` / `data-js` / `data-wasm` 指向在位的主窗包

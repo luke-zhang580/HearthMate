@@ -310,7 +310,7 @@ r5 推送前后，验收会话 work-8c 开 10 路只读代理对 `4fe3aac` 做�
 
 ### 1.14 第九波 r11（2026-10-07，体积三项 + w-d2b 修复 + 批 3 前置 + r10 收尾）
 
-数字取 `impl/r11/INT-r11.md`。基线 `1c364234`（r10）→ 集成分支 `int/r11`，头 `6ae058a9`（含 r10 收尾 @ `9d14439e` 的合并）。**未合进 `feat/rust-rewrite`**：待 r10 推送、r11 独立验收后快进。实现代理未编译（测量代理 w-size-apply 除外），编排者集中门禁。
+数字取 `impl/r11/INT-r11.md`。基线 `1c364234`（r10）→ 集成分支 `int/r11`，头 `6ae058a9`（含 r10 收尾 @ `9d14439e` 的合并）。**已合入 `feat/rust-rewrite`**：r10 @ `9d14439e` 先推送，本批 `6ae058a9` 经 r11 独立验收后随 r13 落地合并 `2bdf4c96` 进主线（`git merge-base --is-ancestor 6ae058a9 feat/rust-rewrite` 成立）。实现代理未编译（测量代理 w-size-apply 除外），编排者集中门禁。
 
 | 头                                         | cargo                   | npm  | hm-ui 原生单测 | 主窗 gz（gzip -9 -n） | 悬浮层 gz |
 | ------------------------------------------ | ----------------------- | ---- | -------------- | --------------------- | --------- |
@@ -335,7 +335,7 @@ clippy / windows-gnu 交叉 clippy 均 0、bless 零差、金标审计 142 提�
 
 ### 1.15 第十波 r12（2026-10-07，WASM 批 3：设置页 + 皮肤单源 + 主窗投影）
 
-数字取 `impl/r12/INT-r12.md`。基线 `d19e0e53` → 集成分支 `int/r12`，头 **`49745b13`**（含 int/r11 @ `6ae058a9` 的合并 `ec7af8a3`）。**未合进 `feat/rust-rewrite`**：顺序是 r10 推送 → r11 验收后快进 → r12 验收后快进。测量代理 w3-ui-proj / w3-size-settings / w3-d2 均经 `heavy.sh`、每步单独持锁；首次合入的 hm-ui 设置页约 1.3 万行，trunk / wasm32 clippy 首编即过。
+数字取 `impl/r12/INT-r12.md`。基线 `d19e0e53` → 集成分支 `int/r12`，头 **`49745b13`**（含 int/r11 @ `6ae058a9` 的合并 `ec7af8a3`）。**已合入 `feat/rust-rewrite`**：顺序是 r10 推送 → r11 验收后快进 → r12 验收后快进，`49745b13` 随 r13 落地合并 `2bdf4c96` 进主线（`git merge-base --is-ancestor 49745b13 feat/rust-rewrite` 成立）。测量代理 w3-ui-proj / w3-size-settings / w3-d2 均经 `heavy.sh`、每步单独持锁；首次合入的 hm-ui 设置页约 1.3 万行，trunk / wasm32 clippy 首编即过。
 
 | 头                                           | cargo                   | npm  | hm-ui 原生单测 | 主窗 gz（gzip -9 -n） | 悬浮层 gz | cascade-smoke |
 | -------------------------------------------- | ----------------------- | ---- | -------------- | --------------------- | --------- | ------------- |

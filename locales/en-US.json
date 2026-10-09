@@ -394,7 +394,7 @@
   "settings.notifyTurnFlash": "Flash taskbar on your turn",
   "settings.turnSound": "Play chime on your turn",
   "settings.hotkey": "Toggle overlay hotkey",
-  "settings.tray": "Minimize to tray on close",
+  "settings.tray": "Minimize to tray on close (turn off to hide the tray icon)",
   "settings.autoLaunch": "Launch at system startup",
   "settings.clipboardWatch": "Watch clipboard for deck codes",
   "settings.checkUpdates": "Check for updates on launch",
