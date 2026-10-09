@@ -37,7 +37,6 @@ use hm_core::ipc::{
 };
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
-use tauri_plugin_dialog::DialogExt as _;
 use tauri_plugin_opener::OpenerExt as _;
 
 use crate::context::AppContext;
@@ -134,7 +133,7 @@ fn open_logs_dir_blocking(app: AppHandle) -> IpcOpenResult {
                 .to_string()
         });
         // 非阻塞：blocking_show 会把命令线程钉住
-        app.dialog().message(msg).show(|_| {});
+        crate::ipc::data::message_dialog(&app, msg).show(|_| {});
         return reply::open_dir_result(false, None);
     }
     let opened = app.opener().open_path(&dir, None::<&str>);
@@ -462,10 +461,13 @@ pub async fn skin_pick_image(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-pick-image") {
         return Ok(IpcReply::Failed(denied));
     }
+    // UI12：筛选项名跟界面语言走（JSON / CSV / PNG 是格式名，不译）；锁只在取词这一下
+    let image_filter = app
+        .state::<AppContext>()
+        .with(|c| c.i18n.t("dialog.filter.image", "图片").to_string());
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .file()
-        .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
+    crate::ipc::data::file_dialog(&app)
+        .add_filter(image_filter, &["png", "jpg", "jpeg", "webp"])
         .pick_file(move |p| {
             let _ = tx.send(p);
         });
@@ -664,8 +666,7 @@ pub async fn skin_import(app: AppHandle, window: Window) -> Result<IpcReply<Skin
         return Ok(IpcReply::Failed(denied));
     }
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .file()
+    crate::ipc::data::file_dialog(&app)
         .add_filter("JSON", &["json"])
         .pick_file(move |p| {
             let _ = tx.send(p);
@@ -1047,6 +1048,15 @@ mod tests {
             "shell.rs 不得再有私有 file_url"
         );
         assert!(src.contains("crate::skin_presets::file_url(&dest)"));
+    }
+
+    /// UI12：底图对话框的筛选项名走字典（`dialog.filter.image`），不再写死英文。
+    #[test]
+    fn skin_image_filter_name_is_localized() {
+        let src = include_str!("shell.rs");
+        // 拼出来的 needle：本断言自己的源码里不出现完整的旧写法
+        assert!(!src.contains(concat!("add_filter(\"Im", "age\"")));
+        assert!(src.contains(".t(\"dialog.filter.image\", \"图片\")"));
     }
     use std::path::Path;
 

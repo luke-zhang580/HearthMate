@@ -509,6 +509,37 @@ fn arena_mode_reply(result: hm_data::arena::store::SetRunModeResult) -> ArenaMod
 
 /* ─────────────────────────── 文件对话框 ─────────────────────────── */
 
+/// 原生对话框的父窗（UI6）：主窗在、可见且没最小化时返回主窗。
+///
+/// 挂了父窗，对话框才会压在主窗之上、模态挡住主窗，不会掉到主窗背后让人以为程序卡住。
+/// 主窗藏在托盘或最小化时不挂：挂到看不见的窗口上，对话框可能跟着看不见。
+/// 取窗与两个取值都不碰 `Ctx` 锁，调用方也都不在锁内。
+fn dialog_parent(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    crate::windows::main_window(app)
+        .filter(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
+}
+
+/// 文件对话框的唯一构造入口：主窗可见时设为父窗（UI6）。
+pub(crate) fn file_dialog(app: &AppHandle) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
+    let dialog = app.dialog().file();
+    match dialog_parent(app) {
+        Some(main) => dialog.set_parent(&main),
+        None => dialog,
+    }
+}
+
+/// 消息框的唯一构造入口：主窗可见时设为父窗（UI6）。
+pub(crate) fn message_dialog(
+    app: &AppHandle,
+    message: impl Into<String>,
+) -> tauri_plugin_dialog::MessageDialogBuilder<tauri::Wry> {
+    let dialog = app.dialog().message(message);
+    match dialog_parent(app) {
+        Some(main) => dialog.parent(&main),
+        None => dialog,
+    }
+}
+
 /// 保存对话框；取消返回 `None`。
 ///
 /// 用异步回调 + oneshot 而不是 `blocking_*`：`blocking_save_file` 在主线程上调用会死锁，
@@ -520,8 +551,7 @@ pub(crate) async fn pick_save_file(
     extensions: &[&str],
 ) -> Option<std::path::PathBuf> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .file()
+    file_dialog(app)
         .set_file_name(default_name)
         .add_filter(filter_name, extensions)
         .save_file(move |p| {
@@ -541,7 +571,7 @@ pub(crate) async fn pick_folder_from(
     start: Option<&std::path::Path>,
 ) -> Option<std::path::PathBuf> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let mut dialog = app.dialog().file();
+    let mut dialog = file_dialog(app);
     if let Some(dir) = start {
         dialog = dialog.set_directory(dir);
     }
@@ -721,11 +751,11 @@ fn png_size(bytes: &[u8]) -> Option<(f64, f64)> {
     Some((f64::from(w), f64::from(h)))
 }
 
-/// 通道 `save-share-image`：把渲染层画好的分享图落盘。
+/// 通道 `save-share-image`：把渲染层画好的分享图落盘，写成之后再复制进剪贴板。
 ///
-/// **已知差异（待真机复验）**：TS 在保存成功后还会把图写进剪贴板
-/// （`clipboard.writeImage`）。Tauri 的剪贴板插件没有写图片的 API，这一步没有移植；
-/// 落盘与错误码口径不变。
+/// 复制对位 TS `clipboard.writeImage`（M1）：剪贴板插件的 `write_image` 收 `tauri::image::Image`，
+/// PNG 经 tauri `image-png` 特性解码。复制失败不算失败（图已经在盘上），只记 warn，回包仍是成功形状，
+/// 另带 `error: "clipboard"`（见 `share_saved_reply`）供渲染层区分；落盘与错误码口径不变。
 #[tauri::command]
 pub async fn save_share_image(
     app: AppHandle,
@@ -751,9 +781,10 @@ pub async fn save_share_image(
     let Some(path) = pick_save_file(&app, &name, "PNG", &["png"]).await else {
         return Ok(IpcSavedPath::failure("cancel"));
     };
-    crate::ipc::blocking_reply(app, move |_app| {
+    crate::ipc::blocking_reply(app, move |app| {
         match hm_data::fs::write_file_atomic(&path, &png, hm_data::fs::AtomicWriteOptions::fast()) {
-            Ok(()) => IpcSavedPath::saved(&path.to_string_lossy()),
+            // 先落盘后复制：落盘失败就不碰剪贴板
+            Ok(()) => share_saved_reply(&path, copy_share_image(&app, &png)),
             Err(e) => {
                 tracing::warn!("[share] 保存失败：{e}");
                 // TS 这一条的兜底码是 'error' 而不是 'write'
@@ -762,6 +793,36 @@ pub async fn save_share_image(
         }
     })
     .await
+}
+
+/// 分享图已落盘、但没能复制进剪贴板时，成功回包上附带的标记（不是失败码，`ok` 仍为 `true`）。
+const SHARE_CLIPBOARD_FAILED: &str = "clipboard";
+
+/// 分享图落盘成功的回包：`{ ok: true, path }`；没复制进剪贴板时另带 `error: "clipboard"`（M1）。
+///
+/// 两个渲染层都先认 `ok && path`，这个附注不改变现有分支；文案 `matches.share.ok` 只说「已保存」，
+/// 复制成功时的 `matches.share.okCopied` 由渲染层按「没有这个附注」挑。
+fn share_saved_reply(path: &std::path::Path, copied: bool) -> IpcSavedPath {
+    let mut reply = IpcSavedPath::saved(&path.to_string_lossy());
+    if !copied {
+        reply.error = Some(SHARE_CLIPBOARD_FAILED.to_string());
+    }
+    reply
+}
+
+/// 把分享图写进系统剪贴板（TS `clipboard.writeImage`）：写成回 `true`；解码或写入失败只记 warn。
+fn copy_share_image(app: &AppHandle, png: &[u8]) -> bool {
+    use tauri_plugin_clipboard_manager::ClipboardExt as _;
+    let copied = tauri::image::Image::from_bytes(png)
+        .map_err(|e| e.to_string())
+        .and_then(|img| app.clipboard().write_image(&img).map_err(|e| e.to_string()));
+    match copied {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!("[share] 分享图已保存，复制到剪贴板失败：{e}");
+            false
+        }
+    }
 }
 
 /// 标准 base64 解码（分享图 dataURL 的正文；非法字符一律判失败）。
@@ -1008,8 +1069,7 @@ async fn confirm_dialog(
 ) -> bool {
     use tauri_plugin_dialog::MessageDialogButtons;
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .message(message)
+    message_dialog(app, message)
         .title(title)
         .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
@@ -1093,7 +1153,9 @@ pub async fn export_diagnostics(
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_base64, filter_of, find_match_record, png_size, run_backup};
+    use super::{
+        decode_base64, filter_of, find_match_record, png_size, run_backup, share_saved_reply,
+    };
     use crate::ipc::validate;
     use crate::stores::{test_stores, Stores};
     use hm_core::ipc::{
@@ -1101,6 +1163,38 @@ mod tests {
         IpcReply, IpcSavedPath, MatchPageReply, RestoreDataReply,
     };
     use serde_json::json;
+
+    /// UI6：原生对话框一律经 `file_dialog` / `message_dialog` 构造，主窗可见时才挂得上父窗。
+    /// 直接调插件入口的只许是这两个构造函数本身（data.rs 里各一处），shell.rs 一处都不许有。
+    #[test]
+    fn native_dialogs_go_through_parented_builders() {
+        // 拼出来的 needle：本断言自己的源码里不出现完整的调用串
+        let needle = concat!(".dia", "log()");
+        assert_eq!(
+            include_str!("data.rs").matches(needle).count(),
+            2,
+            "data.rs 只许 file_dialog / message_dialog 直接调插件入口"
+        );
+        assert_eq!(
+            include_str!("shell.rs").matches(needle).count(),
+            0,
+            "shell.rs 的对话框须走 crate::ipc::data::file_dialog / message_dialog"
+        );
+    }
+
+    /// M1：分享图落盘成功即成功形状；没复制进剪贴板只多一个 `error: "clipboard"` 附注，`ok` / `path` 不变。
+    #[test]
+    fn share_saved_reply_marks_clipboard_failure_only() {
+        let path = std::path::Path::new("/tmp/hm-share.png");
+        assert_eq!(
+            wire(&share_saved_reply(path, true)),
+            json!({ "ok": true, "path": "/tmp/hm-share.png" })
+        );
+        assert_eq!(
+            wire(&share_saved_reply(path, false)),
+            json!({ "ok": true, "path": "/tmp/hm-share.png", "error": "clipboard" })
+        );
+    }
 
     /// 回包的线上形状（命令经 Tauri 序列化出去的就是它）。
     fn wire<T: serde::Serialize>(x: &T) -> serde_json::Value {
