@@ -427,13 +427,15 @@ prepare_xtask() {
   if [ -n "${XTASK_BIN:-}" ]; then
     XTASK=$XTASK_BIN
   else
-    log "[xtask-parity] 构建 xtask（经 heavy.sh）"
-    "$HEAVY" cargo build -p xtask || die "cargo build -p xtask 失败"
     heavy_capture "$PREP/metadata" cargo metadata --format-version 1 --no-deps
     local target_dir
     target_dir=$(grep -o '"target_directory":"[^"]*"' "$PREP/metadata.stdout" | head -n 1 | sed 's/^"target_directory":"//; s/"$//')
     [ -n "$target_dir" ] || die "cargo metadata 读不出 target_directory（见 $PREP/metadata.stderr）"
-    XTASK=$target_dir/debug/xtask
+    # 构建与拷贝在同一次持锁里做，之后只用拷贝：target 目录常被多个检出共用（本机 /data/build/hm-target），
+    # 别的检出在两步之间构建 xtask 会覆盖 debug/xtask——r15 门禁曾因此后半程用了 r14 的二进制
+    log "[xtask-parity] 构建 xtask 并拷贝到 $PREP/xtask（经 heavy.sh）"
+    "$HEAVY" bash -c 'cargo build -p xtask && cp "$1/debug/xtask" "$2"' _ "$target_dir" "$PREP/xtask" || die "cargo build -p xtask 失败"
+    XTASK=$PREP/xtask
   fi
   [ -x "$XTASK" ] || die "xtask 二进制不存在或不可执行：$XTASK"
   log "[xtask-parity] xtask = $XTASK"
