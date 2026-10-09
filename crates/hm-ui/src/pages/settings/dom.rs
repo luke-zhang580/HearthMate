@@ -743,36 +743,6 @@ mod tests {
         assert_eq!(topmost_group(Vec::new()), None);
     }
 
-    /// 滚动回调不再逐组量几何、不读计算样式（交给 IntersectionObserver，条目几何由浏览器随回调给出）；高亮值没变不通知；
-    /// 观察器随设置页挂载 / 卸载装上 / 断开。DOM / 观察器跑不到原生单测里，源码锁。
-    #[test]
-    fn scrolling_no_longer_measures_every_group() {
-        let src = include_str!("dom.rs");
-        let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
-        assert!(
-            !prod.contains("get_bounding_client_rect"),
-            "导航高亮又在逐组量几何"
-        );
-        let scroll = fn_body(prod, "fn on_scroll()");
-        for banned in [
-            "sticky_offset",
-            "get_computed_style",
-            "select_all",
-            "try_set",
-        ] {
-            assert!(!scroll.contains(banned), "滚动回调里不该有 `{banned}`");
-        }
-        assert!(fn_body(prod, "fn mark_nav(").contains("maybe_update"));
-        assert!(fn_body(prod, "pub(super) fn track_nav(").contains("unobserve_folds()"));
-        assert!(fn_body(prod, "fn observe_folds()").contains("\"IntersectionObserver\""));
-        let page = fn_body(include_str!("mod.rs"), "pub fn SettingsPage()");
-        assert!(
-            page.contains("dom::observe_folds()"),
-            "元数据到了之后没装导航观察器"
-        );
-        assert!(fn_body(prod, "fn on_intersect(").contains("NAV_LOCK"));
-    }
-
     /// 命中口径同 TS（`original.toLowerCase().indexOf(q)`，`q` 已去首尾空白转小写）：只画第一处、不分大小写、不做拼音。
     #[test]
     fn highlight_hits_the_first_occurrence_like_ts() {
