@@ -461,9 +461,13 @@ pub async fn skin_pick_image(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-pick-image") {
         return Ok(IpcReply::Failed(denied));
     }
+    // UI12：筛选项名跟界面语言走（JSON / CSV / PNG 是格式名，不译）；锁只在取词这一下
+    let image_filter = app
+        .state::<AppContext>()
+        .with(|c| c.i18n.t("dialog.filter.image", "图片").to_string());
     let (tx, rx) = tokio::sync::oneshot::channel();
     crate::ipc::data::file_dialog(&app)
-        .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
+        .add_filter(image_filter, &["png", "jpg", "jpeg", "webp"])
         .pick_file(move |p| {
             let _ = tx.send(p);
         });
@@ -1044,6 +1048,15 @@ mod tests {
             "shell.rs 不得再有私有 file_url"
         );
         assert!(src.contains("crate::skin_presets::file_url(&dest)"));
+    }
+
+    /// UI12：底图对话框的筛选项名走字典（`dialog.filter.image`），不再写死英文。
+    #[test]
+    fn skin_image_filter_name_is_localized() {
+        let src = include_str!("shell.rs");
+        // 拼出来的 needle：本断言自己的源码里不出现完整的旧写法
+        assert!(!src.contains(concat!("add_filter(\"Im", "age\"")));
+        assert!(src.contains(".t(\"dialog.filter.image\", \"图片\")"));
     }
     use std::path::Path;
 

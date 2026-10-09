@@ -34,6 +34,7 @@
   "dialog.restore.undoClear.title": "Undo clearing matches",
   "dialog.restore.undoClear.message": "Undo the “Clear all matches” you just did? Your matches will be brought back from the backup taken right before clearing, and HearthMate will restart automatically to finish.",
   "dialog.restore.undoClear.confirm": "Undo and restart",
+  "dialog.filter.image": "Images",
   "status.hsWindow.tracking": "Tracking ({mode} {w}×{h})",
   "status.hsWindow.background": "Tracking; Hearthstone is not in the foreground (overlay hidden)",
   "status.hsWindow.minimized": "Hearthstone is minimized (overlay hidden)",
