@@ -61,6 +61,7 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'OnboardingVM.allDone': 'WASM 页面读（TS 不读）',
   'OnboardingVM.previewMarkDue': 'WASM 页面读（TS 不读）',
   'OnboardingVM.previewStepValue': 'WASM 页面读（TS 不读）',
+  'OnboardingVM.toggles': 'WASM 页面读（TS 不读）',
   'SetUiModeRequest.previewDone': 'WASM 页面读（TS 不读）',
   'SetUiModeReply.snapshotSkipped': 'WASM 页面读（TS 不读）',
   // ── r10-gaps-a：批 2 宿主补缺（hm-ui 战绩页 / 卡组库读宿主口径；TS 渲染层照旧本地算） ──

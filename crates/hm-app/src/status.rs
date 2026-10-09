@@ -73,7 +73,7 @@ impl StatusFlags {
     pub fn from_settings(settings: &crate::settings::SettingsStore) -> Self {
         StatusFlags {
             overlay_enabled: settings.flag("overlayEnabled"),
-            click_through_locked: settings.flag("clickThroughLocked"),
+            click_through_locked: settings.click_through_locked(),
             obs_enabled: settings.flag("obsEnabled"),
             twitch_enabled: settings.flag("twitchEnabled"),
             http_overlay_enabled: settings.flag("httpOverlayEnabled"),

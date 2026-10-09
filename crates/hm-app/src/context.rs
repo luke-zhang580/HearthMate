@@ -1006,7 +1006,13 @@ impl AppContext {
         let order = &self.settings_order;
         let _io = self.settings_io();
         let staged = self.with(|c| {
-            let next = !c.settings.flag(key);
+            // U2：锁定键按生效值翻转（与托盘勾选、悬浮层看到的同一个值），写入后临时解锁让位于落盘值
+            let current = if key == "clickThroughLocked" {
+                c.settings.click_through_locked()
+            } else {
+                c.settings.flag(key)
+            };
+            let next = !current;
             let mut patch = Map::new();
             patch.insert(key.to_string(), Value::from(next));
             order.drop_stale(&mut patch, seq);

@@ -753,6 +753,30 @@ select option {
   font: 500 13px/1 var(--hm-font);
   color: var(--hm-text-2);
 }
+/* 外审 U4：卡片底部两行就地开关（内存读取 / 云统计；hm-ui 主窗，TS 回退主窗仍是 #onboard-memory-note）。
+   说明沿用全局 .hint；开关沿用 .switch / .switch-knob */
+#onboard-card .onboard-privacy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+#onboard-card .privacy-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+#onboard-card .privacy-row .txt {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+#onboard-card .privacy-row .title {
+  font: 500 13px/18px var(--hm-font);
+  color: var(--hm-text);
+}
 
 /* ---- toast ---- */
 #toast-host {

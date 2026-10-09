@@ -7,7 +7,9 @@
 //!   随 `set-ui-mode` 的 `previewDone` 带给宿主；
 //! - 五步全绿 400 ms 后折叠成「已就绪 · 重看引导」一行并写 `onboardingDone`（TS `collapseOnboardCard`）；
 //!   `onboardingDone` 从 true 变回 false（设置页「重新显示引导」）时复位全部会话记忆（D1-11）；
-//! - 「不再显示」先就地收起再写设置。
+//! - 「不再显示」先就地收起再写设置；
+//! - 卡片底部两行就地开关（外审 U4：内存读取 / 云统计，宿主 `OnboardingVM.toggles`）的乐观勾选：切换后先照用户的值
+//!   显示，`set-setting` 写失败扳回宿主值。
 //!
 //! TS 的 `renderStatus` 不论当前页签每帧都跑，所以记忆与计时器由常驻侧栏装一次（[`install_session`]），
 //! 卡片本体（[`onboard_card`]）只在状态页挂载时渲染。第 5 步选档走类型化命令 `set-ui-mode`（计数器待确认层随请求带上，
@@ -17,7 +19,7 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use hm_contract::ipc::{IpcApplied, UiModeSource};
-use hm_contract::types::{OnboardStepVM, OnboardingVM, StatusActionVM, UiMode};
+use hm_contract::types::{OnboardStepVM, OnboardToggleVM, OnboardingVM, StatusActionVM, UiMode};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{json, Value};
@@ -467,6 +469,118 @@ fn ui_mode_seg(env: Env, vm: CardMemo) -> impl IntoView {
     }
 }
 
+/// 就地开关的宿主当前值（按设置键找；帧里没有这一项为 `None`）。
+fn toggle_on(toggles: &[OnboardToggleVM], key: &str) -> Option<bool> {
+    toggles.iter().find(|t| t.key == key).map(|t| t.on)
+}
+
+/// 开关显示的勾选态：有乐观值照乐观值，否则照宿主。
+fn shown_checked(local: Option<bool>, host: bool) -> bool {
+    local.unwrap_or(host)
+}
+
+/// 写完 `wrote` 后的乐观值：写失败且乐观值仍是这次写的值 → 扳回宿主值（`None`）；写成、或已被后一次切换覆盖 → 不动
+/// （写成后等宿主回流的 `on` 变化再清，免得回流前先闪回旧值）。
+fn settle_toggle(local: Option<bool>, wrote: bool, saved: bool) -> Option<bool> {
+    if !saved && local == Some(wrote) {
+        None
+    } else {
+        local
+    }
+}
+
+/// 卡片底部一行就地开关（外审 U4）：`div.privacy-row[data-toggle=<key>]` > `span.txt`（`.title#<id>-lbl` +
+/// `.hint#<id>-hint`）+ `span.switch > input#<id> + .switch-knob`。不写 `data-setting`：设置页的委托监听按它认行。
+/// 写入走设置页同一个 `set-setting`（[`write_setting`]，失败自带 err toast）。
+fn privacy_row(tr: Tr, vm: CardMemo, t: OnboardToggleVM) -> impl IntoView {
+    let local = RwSignal::new(None::<bool>);
+    let host = {
+        let (key, init) = (t.key.clone(), t.on);
+        Memo::new(move |_| {
+            vm.with(|v| v.as_ref().and_then(|(ob, _)| toggle_on(&ob.toggles, &key)))
+                .unwrap_or(init)
+        })
+    };
+    // 宿主回流的值变了（本次写成、或设置页改了）：乐观值作废，照宿主
+    Effect::new(move |prev: Option<bool>| {
+        let now = host.get();
+        if prev.is_some_and(|p| p != now) {
+            local.set(None);
+        }
+        now
+    });
+    let (key, id) = (t.key.clone(), t.id.clone());
+    let (lbl_id, hint_id) = (format!("{id}-lbl"), format!("{id}-hint"));
+    let (labelled_by, described_by) = (lbl_id.clone(), hint_id.clone());
+    let (label_key, hint_key) = (t.label_key.clone(), t.hint_key.clone());
+    let label = {
+        let k = label_key.clone();
+        move || tr.get(&k)
+    };
+    let hint = {
+        let k = hint_key.clone();
+        move || tr.get(&k)
+    };
+    let on_change = move |ev: web_sys::Event| {
+        let v = event_target_checked(&ev);
+        local.set(Some(v));
+        let patch = t.patch(v);
+        spawn_local(async move {
+            let saved = write_setting(tr, patch).await;
+            // 卡片已卸载时信号已释放：try_update 返回 None，不 panic
+            let _ = local.try_update(|l| *l = settle_toggle(*l, v, saved));
+        });
+    };
+    view! {
+        <div class="privacy-row" data-toggle=key>
+            <span class="txt">
+                <span class="title" id=lbl_id data-i18n=label_key>
+                    {label}
+                </span>
+                <span class="hint" id=hint_id data-i18n=hint_key>
+                    {hint}
+                </span>
+            </span>
+            <span class="switch">
+                <input
+                    type="checkbox"
+                    id=id
+                    aria-labelledby=labelled_by
+                    aria-describedby=described_by
+                    prop:checked=move || shown_checked(local.get(), host.get())
+                    on:change=on_change
+                />
+                <span class="switch-knob"></span>
+            </span>
+        </div>
+    }
+}
+
+/// `#onboard-privacy`：卡片底部的就地开关（宿主恒给两项、页面顺序：内存读取、云统计）。替换原 `#onboard-memory-note`
+///（TS 回退主窗仍是那条说明 + 「去设置」）；跳过引导不另弹窗，设置页照旧可改。
+fn privacy_toggles(tr: Tr, vm: CardMemo, collapsed: RwSignal<bool>) -> impl IntoView {
+    let toggles = Memo::new(move |_| {
+        vm.with(|v| {
+            v.as_ref()
+                .map(|(ob, _)| ob.toggles.clone())
+                .unwrap_or_default()
+        })
+    });
+    view! {
+        <div
+            class="onboard-privacy"
+            id="onboard-privacy"
+            class:hidden=move || collapsed.get() || toggles.with(Vec::is_empty)
+        >
+            <For
+                each=move || toggles.get()
+                key=|t: &OnboardToggleVM| t.key.clone()
+                children=move |t: OnboardToggleVM| privacy_row(tr, vm, t)
+            />
+        </div>
+    }
+}
+
 /// `#onboard-card`（index.html「① 就绪旅程」1:1）。展开 = 引导未完成且没点「不再显示」；折叠后整卡保留为
 /// 「已就绪 · 重看引导」一行（本会话内，TS 同）。
 pub(crate) fn onboard_card(env: Env, lang: Memo<String>) -> impl IntoView {
@@ -555,19 +669,8 @@ pub(crate) fn onboard_card(env: Env, lang: Memo<String>) -> impl IntoView {
                     {tr.t("onboard.uiMode.expertDesc")}
                 </p>
             </div>
-            // 首启告知内存读取的作用与 EULA 风险（D-19：默认仍开，可关）
-            <p class="note info" id="onboard-memory-note" class:hidden=move || collapsed.get()>
-                {icon("i-info-f", "ic")}
-                <span data-i18n="onboard.memoryNote">{tr.t("onboard.memoryNote")}</span>
-                <button
-                    type="button"
-                    id="btn-onboard-memory"
-                    class="btn ghost xs"
-                    on:click=move |_| super::go_settings(ctx, "set-memory-reader")
-                >
-                    <span data-i18n="act.goSettings">{tr.t("act.goSettings")}</span>
-                </button>
-            </p>
+            // 内存读取 / 云统计就地开关（外审 U4；D-19：默认仍开，可关）
+            {privacy_toggles(tr, vm, collapsed)}
             {collapsed_row}
         </section>
     }
@@ -868,5 +971,48 @@ mod tests {
         for key in ["a", "Enter", " ", "Tab", "Escape"] {
             assert_eq!(seg_target(key, UiMode::Normal), None, "{key}");
         }
+    }
+
+    fn toggle(key: &str, on: bool) -> OnboardToggleVM {
+        OnboardToggleVM {
+            key: key.to_owned(),
+            id: format!("onboard-{key}"),
+            label_key: format!("onboard.privacy.{key}"),
+            hint_key: format!("onboard.privacy.{key}Hint"),
+            on,
+        }
+    }
+
+    /// 外审 U4：按设置键找宿主当前值，补丁只动被切换的那一项。
+    #[test]
+    fn privacy_toggle_reads_host_value_by_key() {
+        let toggles = [
+            toggle("memoryReaderEnabled", true),
+            toggle("cloudStatsEnabled", false),
+        ];
+        assert_eq!(toggle_on(&toggles, "memoryReaderEnabled"), Some(true));
+        assert_eq!(toggle_on(&toggles, "cloudStatsEnabled"), Some(false));
+        assert_eq!(toggle_on(&toggles, "overlayEnabled"), None, "帧里没有的键");
+        assert_eq!(toggle_on(&[], "cloudStatsEnabled"), None);
+        assert_eq!(toggles[1].patch(true), json!({ "cloudStatsEnabled": true }));
+    }
+
+    /// 外审 U4：勾选乐观——切换后照用户的值显示；写失败扳回宿主值；写成或已被后一次切换覆盖都不动。
+    #[test]
+    fn privacy_toggle_is_optimistic_and_reverts_on_failure() {
+        assert!(shown_checked(None, true), "没切过：照宿主");
+        assert!(!shown_checked(Some(false), true), "切过：照乐观值");
+        // 关掉（宿主仍是开）：写失败 → 扳回宿主
+        assert_eq!(settle_toggle(Some(false), false, false), None);
+        assert!(shown_checked(
+            settle_toggle(Some(false), false, false),
+            true
+        ));
+        // 写成：保留乐观值，等宿主回流再清（不闪回旧值）
+        assert_eq!(settle_toggle(Some(false), false, true), Some(false));
+        // 连点两下：先发的那次失败时乐观值已是后一次的值，不动
+        assert_eq!(settle_toggle(Some(true), false, false), Some(true));
+        // 宿主回流已清掉乐观值后才失败：保持照宿主
+        assert_eq!(settle_toggle(None, false, false), None);
     }
 }

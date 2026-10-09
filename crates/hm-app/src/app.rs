@@ -1359,7 +1359,7 @@ fn overlay_flags_of(
         overlay_preview: settings.flag("overlayPreview"),
         extra_windows: settings.flag("extraWindows"),
         expert: settings.text("uiMode") == "expert",
-        click_through_locked: settings.flag("clickThroughLocked"),
+        click_through_locked: settings.click_through_locked(),
         show_opponent_panel: settings.flag("showOpponentPanel"),
         show_secrets: settings.flag("showSecrets"),
         show_opp_hand_markers: settings.flag("showOppHandMarkers"),

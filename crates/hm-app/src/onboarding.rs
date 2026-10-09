@@ -27,7 +27,7 @@ use hm_core::counters::sanitize_counter_modes;
 use hm_core::ipc::{CounterSide, SetUiModeRequest, UiModeSource};
 use hm_core::prev_settings::{compose_snapshot, SettingsSnapshotKind, PREV_SETTINGS_SNAPSHOT_KEY};
 use hm_core::types::{
-    default_counter_modes, CardsDbStatus, CounterVis, OnboardStepVM, OnboardingVM,
+    default_counter_modes, CardsDbStatus, CounterVis, OnboardStepVM, OnboardToggleVM, OnboardingVM,
     SpecialCounterId, StatusActionKind, StatusActionVM, UiMode, UiText,
 };
 use serde_json::{Map, Value};
@@ -282,6 +282,36 @@ fn ui_mode_step(s: &StatusPageSettings, flags: OnboardFlags) -> OnboardStepVM {
     step(flags.mode, false, false, text, None)
 }
 
+/// 卡片底部的就地开关（外审 U4，用户裁定 10-09：首启**在引导中提示**内存读取与云统计）：照实显示设置当前值，
+/// 渲染层切换时经 `set-setting` 写 [`OnboardToggleVM::patch`]。**不改默认值**——新装与老用户的出厂值都不动，
+/// 跳过引导也不另弹窗（状态页的相关行照旧）。云统计只从 Firestone 下载公开统计（`hm-data` 的 `cloud/*` 只有
+/// GET 静态文件），文案照此写、不夸大。
+fn onboard_toggles(input: &StatusInput<'_>) -> Vec<OnboardToggleVM> {
+    let toggle = |key: &str, id: &str, label: &str, hint: &str, on: bool| OnboardToggleVM {
+        key: key.to_string(),
+        id: id.to_string(),
+        label_key: label.to_string(),
+        hint_key: hint.to_string(),
+        on,
+    };
+    vec![
+        toggle(
+            "memoryReaderEnabled",
+            "onboard-memory-reader",
+            "onboard.privacy.memory",
+            "onboard.privacy.memoryHint",
+            input.flags.memory_reader_enabled,
+        ),
+        toggle(
+            "cloudStatsEnabled",
+            "onboard-cloud-stats",
+            "onboard.privacy.cloud",
+            "onboard.privacy.cloudHint",
+            input.flags.cloud_stats_enabled,
+        ),
+    ]
+}
+
 /// 首启引导卡（`StatusVM.onboarding`）。
 #[must_use]
 pub fn onboarding_vm(input: &StatusInput<'_>, s: &StatusPageSettings) -> OnboardingVM {
@@ -306,6 +336,7 @@ pub fn onboarding_vm(input: &StatusInput<'_>, s: &StatusPageSettings) -> Onboard
             preview: true,
             mode: flags.mode,
         }),
+        toggles: onboard_toggles(input),
     }
 }
 
@@ -756,6 +787,93 @@ mod tests {
     }
 
     /// 第 2 / 3 步：日志配置的四态与按钮、卡牌数据的四态（`app.ts:1058-1089`）。
+    /// 外审 U4：引导里恒两个就地开关（内存读取、云统计，页面顺序），勾选照实读设置当前值；不计入五步。
+    #[test]
+    fn privacy_toggles_show_the_current_settings() {
+        let (hs, db, game) = (healthy_hs(), ready_db(), GameVM::default());
+        let ons = |ob: &OnboardingVM| {
+            ob.toggles
+                .iter()
+                .map(|t| (t.key.clone(), t.on))
+                .collect::<Vec<_>>()
+        };
+        let off = vm(&hs, &db, &game, StatusFlags::default(), &pending(0));
+        assert_eq!(
+            ons(&off),
+            [
+                ("memoryReaderEnabled".to_string(), false),
+                ("cloudStatsEnabled".to_string(), false)
+            ]
+        );
+        let ids: Vec<_> = off.toggles.iter().map(|t| t.id.clone()).collect();
+        assert_eq!(ids, ["onboard-memory-reader", "onboard-cloud-stats"]);
+        assert_eq!(off.steps.len(), 5, "开关不算一步");
+        let memory_only = StatusFlags {
+            memory_reader_enabled: true,
+            ..StatusFlags::default()
+        };
+        let mixed = vm(&hs, &db, &game, memory_only, &pending(0));
+        assert_eq!(
+            ons(&mixed),
+            [
+                ("memoryReaderEnabled".to_string(), true),
+                ("cloudStatsEnabled".to_string(), false)
+            ]
+        );
+    }
+
+    /// 外审 U4：新装默认值不变（两项都开）；引导里切换写 `{ <key>: on }`，走设置写入路径后设置值变了、
+    /// 引导开关随之变，只动被切换的那一项，重读盘仍是新值。
+    #[test]
+    fn toggling_a_privacy_switch_writes_the_setting() {
+        use crate::settings::{sanitize_settings_patch, FileSecretStore, SettingsStore};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let open = || {
+            SettingsStore::load(
+                dir.path().join("settings.json"),
+                Box::new(FileSecretStore::new(dir.path())),
+                1_700_000_000_000,
+            )
+        };
+        let (hs, db, game) = (healthy_hs(), ready_db(), GameVM::default());
+        let toggles = |store: &SettingsStore| {
+            vm(
+                &hs,
+                &db,
+                &game,
+                StatusFlags::from_settings(store),
+                &StatusPageSettings::from_settings(store),
+            )
+            .toggles
+        };
+        let ons = |ts: &[OnboardToggleVM]| ts.iter().map(|t| t.on).collect::<Vec<_>>();
+        let mut store = open();
+        let fresh = toggles(&store);
+        assert_eq!(
+            ons(&fresh),
+            [true, true],
+            "新装默认值不变：内存读取与云统计都开"
+        );
+        let memory = fresh.first().expect("内存读取开关");
+        assert_eq!(memory.patch(false), json!({ "memoryReaderEnabled": false }));
+        store
+            .set(&sanitize_settings_patch(&memory.patch(false)))
+            .expect("写盘");
+        assert!(!store.flag("memoryReaderEnabled"));
+        let after = toggles(&store);
+        assert_eq!(ons(&after), [false, true], "只动被切换的那一项");
+        assert!(!open().flag("memoryReaderEnabled"), "已落盘");
+        let cloud = after.get(1).expect("云统计开关");
+        store
+            .set(&sanitize_settings_patch(&cloud.patch(false)))
+            .expect("写盘");
+        store
+            .set(&sanitize_settings_patch(&memory.patch(true)))
+            .expect("写盘");
+        assert_eq!(ons(&toggles(&store)), [true, false]);
+        assert!(!store.flag("cloudStatsEnabled"));
+    }
+
     #[test]
     fn log_config_and_cards_steps() {
         let game = GameVM::default();

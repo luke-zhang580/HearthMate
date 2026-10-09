@@ -228,7 +228,7 @@ pub fn sync_tray_menu(app: &AppHandle) {
                 .to_string(),
             c.i18n.t("tray.quit", "退出").to_string(),
             c.settings.flag("overlayEnabled"),
-            c.settings.flag("clickThroughLocked"),
+            c.settings.click_through_locked(),
         )
     });
     let build = || -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
