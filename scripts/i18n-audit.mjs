@@ -265,6 +265,18 @@ export function rustProductionText(text) {
   return out + noComments.slice(i);
 }
 
+/**
+ * Rust 的复数调用——hm-ui 的 `tr.fmt_plural("<key>", n, …)` 与 hm-app / hm-core / hm-contract 的
+ * `UiText::plural("<key>", …)`——第一个实参是字面量时取出键（r15-ext-i18n-plural）。只认这两种调用名；
+ * 键是变量（`tr.fmt_plural(key, …)`）的不算。调用点按 `<key>.<类别>` 隐式引用复数变体键，与 TS 的
+ * fmtPlural 同口径。xtask 版（`rust_plural_call_keys`）同一正则。
+ */
+const RUST_PLURAL_CALL_RE = /\b(?:fmt_plural|UiText::plural)\(\s*"([a-zA-Z][a-zA-Z0-9_.-]*)"/g;
+
+export function rustPluralCallKeys(text) {
+  return [...text.matchAll(RUST_PLURAL_CALL_RE)].map((m) => m[1]);
+}
+
 /** 占位符对拍（C2-18）：同一键两种语言的 `{name}` 集合必须一致 */
 export function placeholderMismatches(zh, en) {
   const names = (s) =>
@@ -451,6 +463,17 @@ export function analyzeI18n() {
         // 生产引用只数去掉注释与 #[cfg(test)] 之后还在的；其余记作测试引用
         const inProd = !isTestFile(file) && prod.includes(`"${match[1]}"`);
         addUse(uses, match[1], inProd ? file : path.join(projectRoot, 'crates/test', rel(file)));
+      }
+      // fmt_plural / UiText::plural 的复数变体键（`<key>.one` 等）由调用点隐式引用；调用在去掉注释与
+      // #[cfg(test)] 之后还在的算生产引用，其余记作测试引用
+      const prodPlural = new Set(rustPluralCallKeys(prod));
+      for (const key of rustPluralCallKeys(text)) {
+        const inProd = !isTestFile(file) && prodPlural.has(key);
+        for (const cat of PLURAL_CATEGORIES) {
+          const variant = `${key}.${cat}`;
+          if (localeKeySet.has(variant))
+            addUse(uses, variant, inProd ? file : path.join(projectRoot, 'crates/test', rel(file)));
+        }
       }
       for (const match of prod.matchAll(/\.t\(\s*"([a-zA-Z][a-zA-Z0-9_.-]*)"/g)) {
         if (!isTestFile(file) && !localeKeySet.has(match[1])) {
