@@ -571,6 +571,11 @@ fn modules() -> Vec<Module> {
                 SettingsSnapshotKind,
                 RestorePrevSettingsRequest,
                 RestorePrevSettingsReply,
+                // r15 外部审阅 U6：twitch-auth（Device Code 授权）的入参与回包
+                TwitchAuthAction,
+                TwitchAuthPhase,
+                TwitchAuthRequest,
+                TwitchAuthReply,
             ],
         },
         Module {

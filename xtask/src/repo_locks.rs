@@ -171,7 +171,7 @@ fn counter_mode_sanitizer_has_a_single_definition() {
 }
 
 /// 已改为具名回包类型的命令（同 TS 版 `TYPED_COMMANDS`）：不许退回 `Result<Value, ()>`（改名 / 删除命令时同步这里）。
-const TYPED_COMMANDS: [&str; 68] = [
+const TYPED_COMMANDS: [&str; 69] = [
     "get_archetype_matrix",
     "get_deck_stats",
     "refresh_archetypes",
@@ -245,6 +245,8 @@ const TYPED_COMMANDS: [&str; 68] = [
     "restore_prev_settings",
     "get_settings_ui_schema",
     "bg_pin",
+    // r15 外部审阅 U6：Twitch Device Code 授权，直接回契约类型 IpcReply<TwitchAuthReply>
+    "twitch_auth",
 ];
 
 /// AC-S12（A7 缓解）：hm-ui 源码里 `cmd("…")` / `call("…")` / `cmd_reply("…")` 的字面量通道名
