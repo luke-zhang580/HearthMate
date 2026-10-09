@@ -2,10 +2,12 @@
 //! `#hm-perf` 打点，`apply` 把下一条回放帧写进 `ctx.state`（不经合帧器：[`Cursor`] 在计时窗口外累积出整帧）。
 //!
 //! 回放帧来源依次是：
-//! 1. `fixtures/overlay-replay.json`（w4-d2 产出：数组，已按宿主装饰；第 0 项是完整 AppState 帧，其余每项只带相对上一帧
-//!    变了的顶层键，[`Cursor`] 按顶层键覆盖累积成整帧，循环回第 0 项时重置。不能改喂 `state::FrameMerger`：合帧器只沿用
-//!    7 个低频分片键，热键缺了不沿用上一帧——w4-d2 报告 §3.4）；
-//! 2. 没有 / 读不出 / 空数组时拿样例快照 `samples/appstate.sample.json` 做两帧交替（改 `game.turn` 与第一张牌的
+//! 1. `fixtures/overlay-replay.ndjson`（w4-d2 产出，已按宿主装饰；NDJSON 一行一帧，W8 起由单行 JSON 数组拆行而来，
+//!    每行就是原数组元素的 `JSON.stringify` 文本、帧序与帧内键序都不变——键序是生成器的 serde 字段序 / IndexMap
+//!    插入序，带语义，不能按字母重排。第 0 行是完整 AppState 帧，其余每行只带相对上一帧变了的顶层键，[`Cursor`]
+//!    按顶层键覆盖累积成整帧，循环回第 0 帧时重置。不能改喂 `state::FrameMerger`：合帧器只沿用 7 个低频分片键，热键
+//!    缺了不沿用上一帧——w4-d2 报告 §3.4）；
+//! 2. 没有 / 读不出 / 没有帧时拿样例快照 `samples/appstate.sample.json` 做两帧交替（改 `game.turn` 与第一张牌的
 //!    `remaining`），至少有一行文本与一个计数器在变。
 //!
 //! 帧号 `seq` 每帧递增（下游按帧到达做事的 Memo / Effect 照常触发）。模式（`?mode=`）：`fine`（缺省）在计时窗口外
@@ -25,17 +27,21 @@ use crate::bridge;
 use crate::perf::{self, FrameHooks};
 use crate::state::{decode_frame, FrameSignal};
 
-const REPLAY_URL: &str = "./fixtures/overlay-replay.json";
+const REPLAY_URL: &str = "./fixtures/overlay-replay.ndjson";
 const SAMPLE_URL: &str = "./samples/appstate.sample.json";
 
-/// 回放帧文件 → 帧序列：必须是非空数组，每项是对象（不是的整份不用）。
+/// 回放帧文件（NDJSON）→ 帧序列：每个非空行必须是一个 JSON 对象（有一行不是的整份不用），至少一帧。空白行跳过，
+/// `\r\n` 行尾与末行缺换行照读。旧的单行数组格式不再认（整行是数组不是对象），落到样例快照。
 pub(crate) fn replay_frames(text: &str) -> Option<Vec<Value>> {
-    match serde_json::from_str::<Value>(text).ok()? {
-        Value::Array(frames) if !frames.is_empty() && frames.iter().all(Value::is_object) => {
-            Some(frames)
-        }
-        _ => None,
-    }
+    let frames = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| match serde_json::from_str::<Value>(line).ok()? {
+            frame @ Value::Object(_) => Some(frame),
+            _ => None,
+        })
+        .collect::<Option<Vec<Value>>>()?;
+    (!frames.is_empty()).then_some(frames)
 }
 
 /// 样例快照 → 两帧交替：第二帧 `game.turn + 1`、第一张牌的 `remaining` 少一张（已为 0 时多一张）。
@@ -142,12 +148,15 @@ impl Replay {
 }
 
 async fn load_frames() -> Option<Vec<Value>> {
-    if let Some(frames) = bridge::fetch_text_async(REPLAY_URL)
-        .await
-        .ok()
-        .and_then(|t| replay_frames(&t))
-    {
-        return Some(frames);
+    if let Ok(text) = bridge::fetch_text_async(REPLAY_URL).await {
+        if let Some(frames) = replay_frames(&text) {
+            return Some(frames);
+        }
+        // 读到了却解不出（比如还是旧的单行数组、或被 SPA 回退成了 HTML）：照旧落样例快照，但留一条告警，
+        // 免得量到的是样例两帧交替还当成回放帧（measure.mjs 把 console.warning 列进场景的 errors）
+        leptos::logging::warn!(
+            "[hm-ui] {REPLAY_URL} 不是 NDJSON 回放帧（一行一个 JSON 对象），改用样例快照两帧交替"
+        );
     }
     let text = bridge::fetch_text_async(SAMPLE_URL).await.ok()?;
     let sample = serde_json::from_str::<Value>(&text).ok()?;
@@ -194,15 +203,37 @@ mod tests {
 
     const SAMPLE: &str = include_str!("../../../hm-core/tests/fixtures/appstate.sample.json");
 
+    /// NDJSON：一行一帧、每行是对象，至少一帧；有一行坏的整份不用。
     #[test]
-    fn replay_file_must_be_a_non_empty_array_of_frames() {
+    fn replay_file_is_ndjson_one_object_frame_per_line() {
+        assert_eq!(replay_frames(""), None);
+        assert_eq!(replay_frames("\n \n"), None);
         assert_eq!(replay_frames("[]"), None);
-        assert_eq!(replay_frames("{}"), None);
-        assert_eq!(replay_frames("[1, 2]"), None);
+        assert_eq!(replay_frames("1\n2\n"), None);
         assert_eq!(replay_frames("not json"), None);
         assert_eq!(
-            replay_frames(r#"[{"seq":1},{"seq":2}]"#).map(|f| f.len()),
+            replay_frames("{\"seq\":1}\nnot json\n"),
+            None,
+            "有一行坏的整份不用"
+        );
+        assert_eq!(
+            replay_frames("{\"seq\":1,\n\"a\":2}\n"),
+            None,
+            "一帧不许跨行"
+        );
+        assert_eq!(
+            replay_frames(r#"[{"seq":1},{"seq":2}]"#),
+            None,
+            "旧的单行数组格式不再认"
+        );
+        assert_eq!(
+            replay_frames("{\"seq\":1}\n{\"seq\":2}\n").map(|f| f.len()),
             Some(2)
+        );
+        assert_eq!(
+            replay_frames("{\"seq\":1}\r\n\r\n{\"seq\":2,\"b\":1,\"a\":0}"),
+            Some(vec![json!({"seq": 1}), json!({"seq": 2, "b": 1, "a": 0})]),
+            "\\r\\n 行尾、空白行、末行缺换行照读"
         );
     }
 
@@ -258,11 +289,17 @@ mod tests {
     }
 
     /// 仓库里的回放帧（w4-d2，首帧完整 + 部分帧）：累积后每一帧都解得进投影——否则 perf 量到的是解码失败后的空转。
+    /// 文件形态（W8）：一行一帧、没有空行、以换行结尾（重生成时 diff 按帧逐行可审）。
     #[test]
     fn repo_replay_fixture_accumulates_into_decodable_frames() {
-        let frames =
-            replay_frames(include_str!("../../fixtures/overlay-replay.json")).expect("回放帧文件");
+        const FIXTURE: &str = include_str!("../../fixtures/overlay-replay.ndjson");
+        let frames = replay_frames(FIXTURE).expect("回放帧文件");
         let n = frames.len();
+        assert_eq!(n, FIXTURE.lines().count(), "一行一帧，不该有空行");
+        assert!(
+            FIXTURE.ends_with('\n') && !FIXTURE.contains('\r'),
+            "LF 行尾、末行带换行"
+        );
         let mut c = Cursor::new(frames);
         for i in 0..=n {
             let frame = c.advance().expect("帧");

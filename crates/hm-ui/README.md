@@ -48,7 +48,7 @@ stage 把主窗包装进 `dist/tauri` 根；7 个 CI 作业装 wasm32 + trunk 0.
 | `src/overlay/`                             | w4-shell 等  | 悬浮层（批 4 / 5）：壳 `mod` / `frame` / `ctx` / `phase` / `route` / `host` / `hotkey` / `chime` / `replay`，面板分包                |
 | `src/status.rs`                            | PoC          | 悬浮层包：状态页结论条（`?page=status`，帧耗时打点页）                                                                               |
 | `src/perf.rs`                              | PoC          | 帧驱动与打点，结果写 `#hm-perf` 隐藏节点（状态页 PoC 与悬浮层回放 `overlay/replay.rs` 共用）                                         |
-| `fixtures/*.json`                          | PoC / w4-d2  | 状态页样例帧 `status-frame.json`；悬浮层回放帧 `overlay-replay.json`（w4-d2 产出；没有时用样例快照两帧交替）                         |
+| `fixtures/*`                               | PoC / w4-d2  | 状态页样例帧 `status-frame.json`；悬浮层回放帧 `overlay-replay.ndjson`（w4-d2 产出，一行一帧；没有时用样例快照两帧交替）             |
 | `tools/measure.mjs`                        | PoC          | 实测驱动：体积 + Chromium 读帧耗时 + 每帧 DOM 变更数                                                                                 |
 
 无宿主时主窗的样例整帧是 `crates/hm-core/tests/fixtures/appstate.sample.json`（契约往返测试那份），由 `index.html`
@@ -248,7 +248,7 @@ HM_CHROMIUM=$HOME/.cache/ms-playwright/chromium-1228/chrome-linux/chrome \
   不含打点节点）与 `window.__HM_BOOT__.initMs`（取胶水 JS + wasm + 编译实例化 + `main()` 同步部分）。
 - 对照指标（台账 §5.1 批 4 ⚑）：**帧应用耗时 p95 ≤ 2 ms**；每帧 DOM 变更数 ≤ TS 版（TS 版需用同一 MutationObserver
   在 D2 的悬浮层场景上另量）。`rebuild` 模式是「整表重建」对照组，预期明显慢于 `fine`。
-- 手动读法：打开 `http://<服务>/overlay.html?mode=fine&frames=300`（悬浮层回放 `fixtures/overlay-replay.json`），CDP / devtools 里
+- 手动读法：打开 `http://<服务>/overlay.html?mode=fine&frames=300`（悬浮层回放 `fixtures/overlay-replay.ndjson`），CDP / devtools 里
   `document.getElementById('hm-perf').dataset`。
 
 ### 5. 截图对拍（可选）
