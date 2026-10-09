@@ -267,8 +267,12 @@ mod tests {
         assert!(stage_style_writes(&next, true, dom(&same)).is_empty());
     }
 
+    /// A10 白名单：W 待 hm-browser 场景替代：留牌舞台 / 标记层各拖一次、宿主不回显，拖动中只写自定义属性，松手停在
+    /// 拖到处，1.5 s 超时后 left / top 弹回设置值。
+    ///
     /// 源码锁：样式写入先问 `pointer_held`（同时订阅拖拽纪元：松手 / 超时再跑），位置过 `pending_pixel_untracked`；
-    /// 两块舞台都经 [`stage_pos`] 取位置，不直接读设置坐标。
+    /// 两块舞台都经 [`stage_pos`] 取位置，不直接读设置坐标。写入层（[`stage_style_writes`]）由上面三条行为用例覆盖；
+    /// 拖拽纪元与待回显表按节点记账（`web_sys::Element`），原生测试驱动不了。
     #[test]
     fn stage_style_is_wired_to_pending_echo() {
         let src = include_str!("mod.rs");
