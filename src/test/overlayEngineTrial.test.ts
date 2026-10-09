@@ -94,7 +94,7 @@ function fakeDist(dir: string, overrides: Record<string, string | null> = {}) {
     'styles/overlay.css': 'body{}',
     'icons.svg': '<svg></svg>',
     'assets/skins/texture-1.jpg': 'jpg',
-    'fixtures/overlay-replay.json': '{}',
+    'fixtures/overlay-replay.ndjson': '{}',
     ...overrides,
   };
   for (const [rel, body] of Object.entries(files)) {

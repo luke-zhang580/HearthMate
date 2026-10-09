@@ -355,6 +355,11 @@ pub(super) fn fold_block(
 ///
 /// 换支前焦点若在旧块里（键盘操作的折叠头），下一帧按 `data-focus-key` 找回新节点（TS `rerenderKeepingFocus` /
 /// `refocusKey`）；结构变了（含区块出现 / 消失）给 `refit` 里的面板排一次正文 zoom 适配（`request_refit`，排队、不在这里量）。
+///
+/// 外层泛型只装一步「取模型 → 比结构键 → 画」（装箱成 [`SwapStep`]），交给非泛型的 [`swap_view`] 包成视图闭包（r15
+/// s3-size）：六个调用点（奥秘 / 候选浮窗 / 墓地 / 持续物 / 入场序 / 发现）从此共用同一个视图闭包类型，tachys 的
+/// 建 / 改 / 挂属性 / `into_any` 只单态化一份（改前每个 `<M, S, R>` 各一份，twiggy @30915638 约 10 K raw）。逻辑、
+/// 订阅（`model.get()` 仍在视图 Effect 的追踪域里调）与求值次序不变：先更新结构键与左右支，再画。
 pub(super) fn swap_block<M, S, R>(
     model: Memo<Option<M>>,
     shape: S,
@@ -368,7 +373,7 @@ where
 {
     let mut last: Option<String> = None;
     let mut left = false;
-    move || {
+    swap_view(Box::new(move || {
         let current = model.get();
         let key = current.as_ref().map(&shape);
         if key != last {
@@ -385,6 +390,18 @@ where
         }
         current.map(|m| {
             let view = render(m);
+            (left, view)
+        })
+    }))
+}
+
+/// [`swap_block`] 装箱后的一步：`None` = 区块不出；`Some((left, view))` = 画在哪一支（结构变了就换支）与这次的块。
+type SwapStep = Box<dyn FnMut() -> Option<(bool, AnyView)> + Send>;
+
+/// [`swap_block`] 的非泛型视图壳：全部区块共用这一个闭包类型（见 [`swap_block`]）。
+fn swap_view(mut step: SwapStep) -> impl IntoView {
+    move || {
+        step().map(|(left, view)| {
             if left {
                 Either::Left(view)
             } else {
@@ -413,6 +430,24 @@ pub(super) mod test_util {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// r15 s3-size 源码锁：[`swap_block`] 只装箱一步、视图闭包由非泛型的 [`swap_view`] 给出——六个区块共用一个视图
+    /// 闭包类型（tachys 建 / 改 / 挂属性只单态化一份）。`swap_view` 一旦变泛型或 `swap_block` 直接返回自己的闭包，
+    /// 每个 `<M, S, R>` 又各编一份。
+    #[test]
+    fn swap_block_view_shell_is_monomorphic() {
+        let src = include_str!("mod.rs");
+        let src = src.split("#[cfg(test)]").next().unwrap_or_default();
+        assert!(src.contains("fn swap_view(mut step: SwapStep) -> impl IntoView {"));
+        assert!(src.contains("type SwapStep = Box<dyn FnMut() -> Option<(bool, AnyView)> + Send>;"));
+        let body = src
+            .split("pub(super) fn swap_block<M, S, R>(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(body.contains("swap_view(Box::new(move || {"), "外层只装箱");
+        assert!(!body.contains("Either::"), "左右支在非泛型壳里选");
+    }
 
     #[test]
     fn row_class_order_matches_ts_class_list_adds() {

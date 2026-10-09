@@ -10,14 +10,33 @@ use hm_contract::types::BgCardRefVM;
 use leptos::prelude::*;
 
 use super::{bg_memo, kv_tip, opt, panel_memo, ui, Tip};
-use crate::overlay::ctx::{use_overlay, OverlayCtx};
+use crate::overlay::ctx::{memo_step, use_overlay, OverlayCtx};
+use crate::overlay::frame::OvlBg;
 
-/// 环境区里一行的数据（`BgPanelVM.env` 的一部分；没有环境区时取缺省）。
-fn env_memo<T>(ctx: OverlayCtx, f: impl Fn(&BgEnvVM) -> T + Send + Sync + 'static) -> Memo<T>
+/// 原样战棋数据 `bg` 的一个字段（r15-ovl-perf-s4）：借用上比较（[`memo_step`]），没变不克隆、不通知；没有 `bg` 或该字段
+/// 缺省时 `None`。改前 `bg_memo` 在 `bg` 每次变（回放里几乎每帧）时都把异常 / 我方饰品 / 差一张三连整份克隆一次再比较。
+fn bg_field<T>(ctx: OverlayCtx, pick: fn(&OvlBg) -> Option<&T>) -> Memo<Option<T>>
 where
-    T: Default + PartialEq + Send + Sync + 'static,
+    T: Clone + PartialEq + Send + Sync + 'static,
 {
-    panel_memo(ctx, move |p| p.env.as_ref().map(&f).unwrap_or_default())
+    Memo::new_owning(move |prev| {
+        ctx.frame
+            .bg
+            .with(|b| memo_step(prev, b.as_ref().and_then(pick)))
+    })
+}
+
+/// 环境区（`BgPanelVM.env`）的一个字段，同 [`bg_field`]：改前 `env_memo` 每次 `bgPanel` 变都克隆部落 / 商店 / MMR 再比较。
+fn env_field<T>(ctx: OverlayCtx, pick: fn(&BgEnvVM) -> Option<&T>) -> Memo<Option<T>>
+where
+    T: Clone + PartialEq + Send + Sync + 'static,
+{
+    Memo::new_owning(move |prev| {
+        ctx.frame.bg_panel.with(|p| {
+            let env = p.as_ref().and_then(|p| p.env.as_ref());
+            memo_step(prev, env.and_then(pick))
+        })
+    })
 }
 
 /// `.bg-env`：宿主判定环境区该出（异常 / 饰品 / 部落 / 三连 / 血线 / 商店 / MMR 任一有数据）时才建。
@@ -31,12 +50,19 @@ pub(super) fn EnvRow() -> impl IntoView {
 /// 环境区各行，顺序同 TS：异常 → 我方饰品 → 部落 → 差一张三连 → 商店 → 对手 MMR。
 fn env_block(ctx: OverlayCtx) -> impl IntoView {
     let tr = ctx.tr;
-    let anomaly = bg_memo(ctx, |bg| bg.anomaly.clone());
-    let trinkets = bg_memo(ctx, |bg| bg.my_trinkets.clone().unwrap_or_default());
-    let triples = bg_memo(ctx, |bg| bg.triples_near.clone().unwrap_or_default());
-    let tribes = env_memo(ctx, |e| e.tribes.clone());
-    let shop = env_memo(ctx, |e| e.shop.clone());
-    let mmr = env_memo(ctx, |e| e.opp_mmr.clone());
+    // 各行字段借用上比较（r15-ovl-perf-s4）；饰品 / 三连两行的外壳（标签、说明）只随「有没有」翻转重建，名单变了只重建 chip
+    let anomaly = bg_field(ctx, |bg| bg.anomaly.as_ref());
+    let trinkets = bg_field(ctx, |bg| bg.my_trinkets.as_ref());
+    let trinkets_on = bg_memo(ctx, |bg| {
+        bg.my_trinkets.as_ref().is_some_and(|l| !l.is_empty())
+    });
+    let triples = bg_field(ctx, |bg| bg.triples_near.as_ref());
+    let triples_on = bg_memo(ctx, |bg| {
+        bg.triples_near.as_ref().is_some_and(|l| !l.is_empty())
+    });
+    let tribes = env_field(ctx, |e| e.tribes.as_ref());
+    let shop = env_field(ctx, |e| Some(&e.shop));
+    let mmr = env_field(ctx, |e| e.opp_mmr.as_ref());
     view! {
         <div class="bg-env">
             {move || {
@@ -52,21 +78,21 @@ fn env_block(ctx: OverlayCtx) -> impl IntoView {
                     })
             }}
             {move || {
-                let list = trinkets.get();
-                (!list.is_empty())
+                trinkets_on
+                    .get()
                     .then(|| {
                         view! {
                             <div class="bg-chip bg-env-trinkets">
                                 <span class="bg-env-label">{tr.get("bg.trinkets")}</span>
-                                {ref_chips(list)}
+                                {move || ref_chips(trinkets.get().unwrap_or_default())}
                             </div>
                         }
                     })
             }}
             {move || tribes.get().map(|t| tribes_row(ctx, &t))}
             {move || {
-                let list = triples.get();
-                (!list.is_empty())
+                triples_on
+                    .get()
                     .then(|| {
                         let hint = opt(tr.get("bg.tripleNearHint"));
                         view! {
@@ -74,13 +100,13 @@ fn env_block(ctx: OverlayCtx) -> impl IntoView {
                                 <span class="bg-env-label" data-tip=hint.clone() title=hint.clone()>
                                     {tr.get("bg.tripleNear")}
                                 </span>
-                                {ref_chips(list)}
+                                {move || ref_chips(triples.get().unwrap_or_default())}
                             </div>
                         }
                     })
             }}
             {move || {
-                let list = shop.get();
+                let list = shop.get().unwrap_or_default();
                 (!list.is_empty()).then(|| shop_row(ctx, list))
             }}
             {move || {
@@ -267,5 +293,29 @@ mod tests {
         assert_eq!(shop_chip_class(true, false), "bg-env-trinket want");
         assert_eq!(shop_chip_class(false, true), "bg-env-trinket pinned");
         assert_eq!(shop_chip_class(true, true), "bg-env-trinket want pinned");
+    }
+
+    /// 源码锁（r15-ovl-perf-s4）：环境区各行字段借用上比较（`bg_field` / `env_field` 走 `memo_step`），不再每帧克隆再比较；
+    /// 饰品 / 三连行的外壳只随「有没有」重建。
+    #[test]
+    fn env_rows_compare_before_clone() {
+        let src = include_str!("env.rs");
+        let body = src
+            .split("fn env_block(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(!body.contains(".clone())"), "字段记忆不在比较前克隆");
+        assert_eq!(body.matches("bg_field(ctx,").count(), 3);
+        assert_eq!(body.matches("env_field(ctx,").count(), 3);
+        assert!(body.contains("trinkets_on") && body.contains("triples_on"));
+        for f in ["fn bg_field<", "fn env_field<"] {
+            let helper = src
+                .split(f)
+                .nth(1)
+                .and_then(|b| b.split("\n}\n").next())
+                .unwrap_or_default();
+            assert!(helper.contains("memo_step(prev,"), "{f}");
+        }
     }
 }

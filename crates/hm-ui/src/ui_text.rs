@@ -12,6 +12,8 @@
 //!
 //! 取词经 [`Tr`]（在响应式闭包里调用即订阅字典）；「字典缺键」按键在不在判定（[`Tr::has`]，同 `pages::t_or`）。
 
+use std::cell::RefCell;
+
 use hm_contract::types::{UiText, UiTextFormat};
 use wasm_bindgen::JsValue;
 
@@ -66,20 +68,59 @@ pub(crate) fn render(tr: Tr, t: &UiText, lang: &str) -> String {
     }
 }
 
-/// 本地化数值（规则 4）。时间两档走 `js_sys::Date`（只在 wasm 里调用）；字节数是纯函数。
+/// 本地化数值（规则 4）。时间两档走 `js_sys::Date`（只在 wasm 里调用），结果按键缓存（[`cached_local`]）；字节数是纯函数。
 fn format_num(format: UiTextFormat, num: f64, lang: &str) -> String {
-    match format {
-        UiTextFormat::Bytes => format_byte_count(num),
-        UiTextFormat::LocalTime => {
-            let date = js_sys::Date::new(&JsValue::from_f64(num));
-            String::from(date.to_locale_string(&lang_or_default(lang), &JsValue::UNDEFINED))
-        }
-        UiTextFormat::Clock => {
-            let date = js_sys::Date::new(&JsValue::from_f64(num));
-            let opts = js_options(&[("hour", "2-digit"), ("minute", "2-digit")]);
-            String::from(date.to_locale_time_string_with_options(&lang_or_default(lang), &opts))
-        }
+    if format == UiTextFormat::Bytes {
+        return format_byte_count(num);
     }
+    let date = js_sys::Date::new(&JsValue::from_f64(num));
+    // 该时刻的时区偏移进键：系统时区 / 夏令时中途变了不会拿到旧文案（不带时区名的本地时间只由偏移决定）
+    let key = LocalKey {
+        format,
+        num: num.to_bits(),
+        tz: date.get_timezone_offset().to_bits(),
+    };
+    cached_local(key, lang, || {
+        let lang = lang_or_default(lang);
+        if format == UiTextFormat::LocalTime {
+            String::from(date.to_locale_string(&lang, &JsValue::UNDEFINED))
+        } else {
+            let opts = js_options(&[("hour", "2-digit"), ("minute", "2-digit")]);
+            String::from(date.to_locale_time_string_with_options(&lang, &opts))
+        }
+    })
+}
+
+/// 本地化时间缓存的条数上限（满了整表清空，不做淘汰）。
+const LOCAL_CACHE_MAX: usize = 128;
+
+/// 本地化时间的缓存键（语言另比）：格式 + 数值位型 + 该时刻的时区偏移位型。
+#[derive(Clone, Copy, PartialEq)]
+struct LocalKey {
+    format: UiTextFormat,
+    num: u64,
+    tz: u64,
+}
+
+thread_local! {
+    /// 本地化时间缓存（r15-ovl-perf-s2）：`toLocaleString` / `toLocaleTimeString` 每次都经 JS 走 ICU 格式化，悬浮层
+    /// 每帧重渲染时同一批时间戳反复格式化。线性表，至多 [`LOCAL_CACHE_MAX`] 条。
+    static LOCAL_CACHE: RefCell<Vec<(LocalKey, String, String)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 键与语言都相同就给上次的文案，否则调 `make`（JS 格式化）并记下；满了先整表清空。
+fn cached_local(key: LocalKey, lang: &str, make: impl FnOnce() -> String) -> String {
+    LOCAL_CACHE.with_borrow_mut(|cache| {
+        if let Some((_, _, out)) = cache.iter().find(|(k, l, _)| *k == key && l == lang) {
+            return out.clone();
+        }
+        if cache.len() >= LOCAL_CACHE_MAX {
+            cache.clear();
+        }
+        let out = make();
+        cache.push((key, lang.to_owned(), out.clone()));
+        out
+    })
 }
 
 /// 字节单位阶梯（1024 进位，同 TS `BYTE_UNITS`）。
@@ -357,6 +398,50 @@ mod tests {
         assert_eq!(format_byte_count(12_345_678.0), "11.8 MB");
         assert_eq!(format_byte_count(41_943_040.0), "40.0 MB");
         assert_eq!(format_byte_count(1_073_741_824.0), "1.0 GB");
+    }
+
+    /// r15-ovl-perf-s2：本地化时间按（格式, 数值, 时区偏移, 语言）缓存——同键只格式化一次，任一项不同都重算；满 128 条整表清空。
+    #[test]
+    fn local_time_cache_formats_each_key_once() {
+        LOCAL_CACHE.with_borrow_mut(Vec::clear);
+        let calls = std::cell::Cell::new(0);
+        let key = |format, num: f64, tz: f64| LocalKey {
+            format,
+            num: num.to_bits(),
+            tz: tz.to_bits(),
+        };
+        let fmt = |k: LocalKey, lang: &str| {
+            cached_local(k, lang, || {
+                calls.set(calls.get() + 1);
+                format!("{lang}:{}", calls.get())
+            })
+        };
+        let base = key(UiTextFormat::LocalTime, 1.0e12, -480.0);
+        assert_eq!(fmt(base, "zh-CN"), "zh-CN:1");
+        assert_eq!(fmt(base, "zh-CN"), "zh-CN:1");
+        assert_eq!(calls.get(), 1);
+        assert_eq!(fmt(base, "en-US"), "en-US:2");
+        assert_eq!(
+            fmt(key(UiTextFormat::Clock, 1.0e12, -480.0), "zh-CN"),
+            "zh-CN:3"
+        );
+        assert_eq!(
+            fmt(key(UiTextFormat::LocalTime, 1.0e12 + 1.0, -480.0), "zh-CN"),
+            "zh-CN:4"
+        );
+        assert_eq!(
+            fmt(key(UiTextFormat::LocalTime, 1.0e12, 0.0), "zh-CN"),
+            "zh-CN:5"
+        );
+        assert_eq!(calls.get(), 5);
+        for i in 0..LOCAL_CACHE_MAX {
+            let _ = fmt(key(UiTextFormat::Clock, i as f64, 0.0), "x");
+        }
+        assert!(LOCAL_CACHE.with_borrow(Vec::len) <= LOCAL_CACHE_MAX);
+        // 满表清空后旧键重新格式化
+        let before = calls.get();
+        assert_eq!(fmt(base, "zh-CN"), format!("zh-CN:{}", before + 1));
+        LOCAL_CACHE.with_borrow_mut(Vec::clear);
     }
 
     #[test]

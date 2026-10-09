@@ -8,6 +8,11 @@
 //!   4. 回调里再读一次 `body.offsetHeight` 强制样式 / 布局，t2 − t1 记为**布局耗时**（单列，不混进应用耗时）；
 //!   5. `prepare()` 在计时窗口之外生成下一帧（改数据、`json` 模式的序列化）。
 //!
+//! 渲染探针（r15 s3-probe，只多记不改窗口）：每个计时帧在 t0 **之前**注册一个 rAF，回调只记时刻 tr（不读布局）；
+//! 另记 `apply()` 同步返回时刻。汇总多出 `syncMs`（同步段 = 返回时刻 − t0）、`rafInWindowShare`（rAF 落进
+//! (t0, t1] 的帧占比，落窗即本帧样式 / 布局 / 绘制整段计进了应用耗时）、`rafLagMs`（落窗帧的 tr − t0）、
+//! `applyMsRaf` / `applyMsNoRaf`（落窗 / 未落窗两组的应用耗时），见 [`raf_lag`] / [`RafSplit`]。
+//!
 //! 结果写进隐藏节点 `#hm-perf`（`data-state` = off / waiting / warmup / running / done，统计值在 data-*
 //! 与 textContent 的 JSON 里）并打到 console，供 CDP / playwright 读取（`tools/measure.mjs`）。
 
@@ -47,9 +52,17 @@ struct Driver {
     done: Cell<bool>,
     seen: Cell<u32>,
     t0: Cell<f64>,
+    /// `apply()` 同步返回的时刻（渲染探针）
+    sync_at: Cell<f64>,
+    /// 最近一次探针 rAF 回调的时刻（从没回调过是 NaN）
+    raf_at: Cell<f64>,
     started_at: Cell<f64>,
     apply_ms: RefCell<Vec<f64>>,
     layout_ms: RefCell<Vec<f64>>,
+    /// 逐帧同步段（返回时刻 − t0）
+    sync_ms: RefCell<Vec<f64>>,
+    /// 逐帧 rAF 落窗时的 tr − t0（未落窗 `None`），与 `apply_ms` 逐项对齐
+    raf_lag: RefCell<Vec<Option<f64>>>,
     interval: Cell<Option<crate::timers::Timer>>,
 }
 
@@ -115,9 +128,14 @@ pub fn start(params: &Params, ready: Rc<Ready>, hooks: FrameHooks) {
         done: Cell::new(false),
         seen: Cell::new(0),
         t0: Cell::new(0.0),
+        sync_at: Cell::new(0.0),
+        raf_at: Cell::new(f64::NAN),
         started_at: Cell::new(0.0),
         apply_ms: RefCell::new(Vec::with_capacity(params.frames as usize)),
         layout_ms: RefCell::new(Vec::with_capacity(params.frames as usize)),
+        // 探针两列不预留：扩容只发生在 on_message 的 t2 之后，不进窗口
+        sync_ms: RefCell::new(Vec::new()),
+        raf_lag: RefCell::new(Vec::new()),
         interval: Cell::new(None),
     });
 
@@ -131,9 +149,17 @@ pub fn start(params: &Params, ready: Rc<Ready>, hooks: FrameHooks) {
     // 端口与回调伴随页面整个生命周期
     on_message.forget();
 
+    // 渲染探针的 rAF 回调：只记时刻，不读布局。整页只建这一个，交给 JS GC（同 `timers::interval_boxed`），
+    // finish 后仍在途的那次 rAF 不会调到已释放的闭包
+    let on_raf: js_sys::Function = {
+        let driver = Rc::clone(&driver);
+        Closure::<dyn FnMut()>::new(move || driver.raf_at.set(driver.perf.now()))
+            .into_js_value()
+            .unchecked_into()
+    };
     let tick = {
         let driver = Rc::clone(&driver);
-        move || driver.tick()
+        move || driver.tick(&on_raf)
     };
     match crate::timers::interval(tick, Duration::from_millis(u64::from(params.interval_ms))) {
         Ok(handle) => driver.interval.set(Some(handle)),
@@ -145,7 +171,7 @@ pub fn start(params: &Params, ready: Rc<Ready>, hooks: FrameHooks) {
 }
 
 impl Driver {
-    fn tick(&self) {
+    fn tick(&self, on_raf: &js_sys::Function) {
         if self.done.get() || self.pending.get() {
             return;
         }
@@ -162,6 +188,8 @@ impl Driver {
             (hooks.prepare)();
             return;
         }
+        // 渲染探针：每个计时帧注册一次 rAF，放在 t0 之前（注册本身不进窗口）
+        let _handle = web_sys::window().map(|w| w.request_animation_frame(on_raf));
         let t0 = self.perf.now();
         self.t0.set(t0);
         if self.seen.get() == self.warmup {
@@ -173,6 +201,7 @@ impl Driver {
             let mut hooks = self.hooks.borrow_mut();
             (hooks.apply)();
         }
+        self.sync_at.set(self.perf.now());
         self.pending.set(true);
         if let Err(err) = self.port.post_message(&JsValue::from(0)) {
             leptos::logging::warn!("[hm-ui] postMessage 失败：{err:?}");
@@ -192,8 +221,13 @@ impl Driver {
         let seen = self.seen.get() + 1;
         self.seen.set(seen);
         if seen > self.warmup {
-            self.apply_ms.borrow_mut().push(t1 - self.t0.get());
+            let t0 = self.t0.get();
+            self.apply_ms.borrow_mut().push(t1 - t0);
             self.layout_ms.borrow_mut().push(t2 - t1);
+            self.sync_ms.borrow_mut().push(self.sync_at.get() - t0);
+            self.raf_lag
+                .borrow_mut()
+                .push(raf_lag(t0, self.raf_at.get(), t1));
         }
         let measured = self.apply_ms.borrow().len() as u32;
         if measured >= self.frames {
@@ -214,18 +248,28 @@ impl Driver {
         }
         let apply = Stats::of(&self.apply_ms.borrow());
         let layout = Stats::of(&self.layout_ms.borrow());
+        let sync = Stats::of(&self.sync_ms.borrow());
+        let split = RafSplit::of(&self.apply_ms.borrow(), &self.raf_lag.borrow());
         let wall = now - self.started_at.get();
-        let summary = serde_json::json!({
-            "page": self.page,
-            "mode": self.mode,
-            "frames": apply.count,
-            "warmup": self.warmup,
-            "intervalMs": self.interval_ms,
-            "wallMs": round3(wall),
-            "applyMs": apply.to_json(),
-            "layoutMs": layout.to_json(),
-        });
-        let text = summary.to_string();
+        // 键值表一次收成对象（比逐键 `json!` 省码，s3-probe 的体积账）；键与取值同原 `json!` 写法
+        let fields: [(&str, serde_json::Value); 13] = [
+            ("page", self.page.into()),
+            ("mode", self.mode.into()),
+            ("frames", apply.count.into()),
+            ("warmup", self.warmup.into()),
+            ("intervalMs", self.interval_ms.into()),
+            ("wallMs", round3(wall).into()),
+            ("applyMs", apply.to_json()),
+            ("layoutMs", layout.to_json()),
+            ("syncMs", sync.to_json()),
+            ("rafInWindowShare", round3(split.share()).into()),
+            ("rafLagMs", Stats::of(&split.lag).to_json()),
+            ("applyMsRaf", Stats::of(&split.raf).to_json()),
+            ("applyMsNoRaf", Stats::of(&split.no_raf).to_json()),
+        ];
+        let text =
+            serde_json::Value::Object(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+                .to_string();
         let node = &self.node;
         set_data(node, "data-frames", &apply.count.to_string());
         set_data(node, "data-avg-ms", &format!("{:.3}", apply.avg));
@@ -237,6 +281,48 @@ impl Driver {
         node.set_text_content(Some(&text));
         set_data(node, "data-state", "done");
         leptos::logging::log!("[hm-ui perf] {text}");
+    }
+}
+
+/// 渲染落窗判定：探针 rAF 最近一次回调时刻 `tr` 落在测量窗口 (t0, t1] 内时返回 `tr − t0`，否则 `None`。
+/// 落窗即本帧的 rAF 回调连同其后的样式 / 布局 / 绘制（同一个渲染任务）整段计进了应用耗时。左端开：上一帧遗留的
+/// 回调（tr ≤ t0，粗化时钟下可能与 t0 同值）不算；从没回调过（NaN）不算。
+fn raf_lag(t0: f64, tr: f64, t1: f64) -> Option<f64> {
+    (t0 < tr && tr <= t1).then_some(tr - t0)
+}
+
+/// 按 rAF 是否落窗分组（输入与 `apply_ms` / `raf_lag` 逐项对齐）。
+struct RafSplit {
+    /// 落窗帧的应用耗时
+    raf: Vec<f64>,
+    /// 未落窗帧的应用耗时
+    no_raf: Vec<f64>,
+    /// 落窗帧的 tr − t0
+    lag: Vec<f64>,
+}
+
+impl RafSplit {
+    fn of(apply: &[f64], lag: &[Option<f64>]) -> Self {
+        let mut split = Self {
+            raf: Vec::new(),
+            no_raf: Vec::new(),
+            lag: Vec::new(),
+        };
+        for (&ms, &l) in apply.iter().zip(lag) {
+            match l {
+                Some(l) => {
+                    split.raf.push(ms);
+                    split.lag.push(l);
+                }
+                None => split.no_raf.push(ms),
+            }
+        }
+        split
+    }
+
+    /// 落窗帧占比（无样本时 0）
+    fn share(&self) -> f64 {
+        self.raf.len() as f64 / (self.raf.len() + self.no_raf.len()).max(1) as f64
     }
 }
 
@@ -286,5 +372,66 @@ impl Stats {
             "p95": round3(self.p95),
             "max": round3(self.max),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 落窗判定（r15 s3-probe）：窗口 (t0, t1] 左开右闭；上一帧遗留、窗口后、从没回调都不算。
+    #[test]
+    fn raf_lag_counts_only_callbacks_inside_window() {
+        assert_eq!(raf_lag(10.0, 13.5, 18.0), Some(3.5));
+        assert_eq!(raf_lag(10.0, 18.0, 18.0), Some(8.0));
+        assert_eq!(raf_lag(10.0, 10.0, 18.0), None);
+        assert_eq!(raf_lag(10.0, 4.0, 18.0), None);
+        assert_eq!(raf_lag(10.0, 18.5, 18.0), None);
+        assert_eq!(raf_lag(10.0, f64::NAN, 18.0), None);
+    }
+
+    /// 分组统计：两组按帧序各自收集，滞后只收落窗帧；占比按总帧数；分组后照旧走 `Stats`。
+    #[test]
+    fn raf_split_groups_apply_by_window() {
+        let apply = [2.0, 7.5, 3.0, 9.0, 2.5];
+        let lag = [None, Some(4.0), None, Some(5.5), None];
+        let split = RafSplit::of(&apply, &lag);
+        assert_eq!(split.raf, vec![7.5, 9.0]);
+        assert_eq!(split.no_raf, vec![2.0, 3.0, 2.5]);
+        assert_eq!(split.lag, vec![4.0, 5.5]);
+        assert_eq!(split.share(), 0.4);
+        let no_raf = Stats::of(&split.no_raf);
+        assert_eq!((no_raf.p50, no_raf.p95, no_raf.max), (2.5, 3.0, 3.0));
+        let empty = RafSplit::of(&[], &[]);
+        assert_eq!(empty.share(), 0.0);
+        assert_eq!(Stats::of(&empty.raf).count, 0);
+    }
+
+    /// 源码锁：探针不改窗口——rAF 在 t0 之前注册、回调只记时刻（不读布局），t1 仍是消息回调第一句，
+    /// 同步返回时刻在 apply 之后、postMessage 之前记。
+    #[test]
+    fn probe_keeps_window_definition() {
+        let src = include_str!("perf.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
+        let tick = prod.split("fn tick(").nth(1).unwrap_or_default();
+        let at = |needle: &str| tick.find(needle);
+        let raf = at("request_animation_frame(on_raf)");
+        let t0 = at("let t0 = self.perf.now();");
+        let apply = at("(hooks.apply)();");
+        let sync = at("self.sync_at.set(self.perf.now());");
+        let post = at("self.port.post_message(");
+        assert!(
+            raf.is_some() && raf < t0 && t0 < apply,
+            "{raf:?} {t0:?} {apply:?}"
+        );
+        assert!(apply < sync && sync < post, "{sync:?} {post:?}");
+        assert!(prod
+            .contains("Closure::<dyn FnMut()>::new(move || driver.raf_at.set(driver.perf.now()))"));
+        let first = prod
+            .split("fn on_message(")
+            .nth(1)
+            .and_then(|b| b.lines().nth(1))
+            .map(str::trim);
+        assert_eq!(first, Some("let t1 = self.perf.now();"));
     }
 }

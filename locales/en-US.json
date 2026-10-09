@@ -1060,6 +1060,8 @@
   "slice.past-20": "Past 20 days",
   "overlay.fatalBoot": "HearthMate overlay failed to start",
   "overlay.fatalUnhandled": "HearthMate overlay error",
+  "overlay.fatalReloading": "Recovering: reloading the overlay in {sec} s…",
+  "overlay.fatalStopped": "The overlay kept failing, so automatic recovery has stopped. Restart HearthMate (right-click the tray icon, choose Quit, then open it again).",
   "fatal.init": "HearthMate failed to initialize: {err}. Restart the app; if it persists, check the logs folder.",
   "fatal.unhandled": "Unexpected error: {err}",
   "banner.updateView": "View update",

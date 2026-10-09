@@ -346,6 +346,11 @@ pub fn CardRow(
     /// 行根 class 与品质卡名 tooltip 口径；缺省为主窗卡组页 / 竞技场的 `deck-row hm-cardrow`
     #[prop(optional)]
     style: CardRowStyle,
+    /// `.pct` 槽的节点引用（悬浮层卡组主列表，s3-rows）：概率格的文本与悬停由调用方经它原位写，行数据只给空槽（`pct:
+    /// Some("")`、`pct_title` 缺省）——整列概率变时不必重建整行，行重建时这里也只见到空槽常量、不会盖掉写进去的值。
+    /// 主窗与悬浮层其余行缺省（槽内容照旧按行数据原位重建）。
+    #[prop(optional_no_strip)]
+    pct_ref: Option<NodeRef<leptos::html::Div>>,
 ) -> impl IntoView {
     let tr = super::use_tr();
     let CardRowStyle {
@@ -385,10 +390,13 @@ pub fn CardRow(
         }
     });
     let gem = gem_class(d.rarity.as_deref(), p, d.cost_delta);
+    // 组件体不在追踪上下文里（`untrack_with_diagnostics`）：字典按快照读（`now()`，不订阅），与改前取到的值相同，只是
+    // 不再走追踪读——debug 构建里每次行重建都会打一条「outside a reactive tracking context」（r15：300 帧回放 200 ms）。
+    let i18n = tr.now();
     // setTip(name, 卡名)；品质卡改挂「卡名（品质）」（两窗键不同，经 style 注入）
-    let quality = (p > 0).then(|| tr.fmt(&format!("quality.{p}"), &[]));
+    let quality = (p > 0).then(|| i18n.format(&format!("quality.{p}"), &[]));
     let name_tip = match &quality {
-        Some(q) => Some(tr.fmt(
+        Some(q) => Some(i18n.format(
             premium_title_key,
             &[
                 (premium_name_var, d.name.as_str()),
@@ -397,14 +405,15 @@ pub fn CardRow(
         )),
         None => non_empty(Some(d.name.as_str())).map(str::to_owned),
     };
-    let linked_label = d.linked.then(|| tr.t("legend.mark.linked")());
+    let linked_label = d.linked.then(|| i18n.text("legend.mark.linked"));
     let marks = merged_marks(p, quality, linked_label, &d.marks);
     let marks_view = (!marks.is_empty()).then(|| marks_slot(marks));
     let cnt = cnt_class(d.cnt_upper, d.best);
     let pct_view = d.pct.map(|text| {
         let cls = pct_class(&d.pct_class, d.pct_unreliable);
         let tip = non_empty(d.pct_title.as_deref()).map(str::to_owned);
-        view! { <div class=cls data-tip=tip.clone() title=tip>{text}</div> }
+        let at = pct_ref.unwrap_or_default();
+        view! { <div class=cls data-tip=tip.clone() title=tip node_ref=at>{text}</div> }
     });
 
     view! {

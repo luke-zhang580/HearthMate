@@ -315,11 +315,27 @@ fn drop_order(shown: &[(BgSubChipKind, i64)]) -> Vec<usize> {
 /// 胶囊节点归 leptos 管，这里不删节点：同一个动画帧里把要摘的逐枚临时 `display:none` 再量，量完复原、一次记下摘除数；
 /// 记账引起的重绘在微任务里落地、赶在这一帧绘制之前（审计 C-06：此前每个 rAF 只多摘一枚，要摘 ≥2 枚时多出 1–2 帧溢出态）。
 /// 量不到宽度（面板隐藏）时全留给 CSS 裁切；屏上节点数与模型对不上（重绘还没落地）时不量，等下一次。
+///
+/// 回声不量（r15 s3）：本函数记了摘除数 → `visible` 变 → Effect 又排一轮。这一轮若胶囊仍是记账的那一组，屏上正是刚才
+/// 量到「放得下」的状态（临时 `display:none` 与 leptos 摘掉节点是同一个布局，[`drop_order`] 与 [`sub_visible`] 对拍），
+/// 再读宽必然放得下，跳过；只跳紧接着的那一轮，胶囊变了（键对不上）或之后别的触发照量。
 fn fit_sub_chips(
     host: NodeRef<leptos::html::Span>,
     chips: Memo<Vec<SubChip>>,
     dropped: RwSignal<(Vec<SubChip>, usize)>,
 ) {
+    thread_local! {
+        /// 上一轮刚记过摘除数（下一轮是它引起的回声）
+        static ECHO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    let echo = ECHO.replace(false)
+        && chips
+            .try_with_untracked(|c| dropped.try_with_untracked(|(key, n)| *n > 0 && key == c))
+            .flatten()
+            .unwrap_or(false);
+    if echo {
+        return;
+    }
     let Some(Some(el)) = host.try_get_untracked() else {
         return;
     };
@@ -373,6 +389,7 @@ fn fit_sub_chips(
         let _restored = node.remove_attribute("style");
     }
     if extra > 0 {
+        ECHO.set(true);
         dropped.set((key, base + extra));
     }
 }
@@ -590,24 +607,122 @@ where
     })
 }
 
-/// 第 `ix` 个英雄：原样行 `bg.heroes[ix]` 与派生行 `bgPanel.heroes[ix]`（逐下标对齐）的一部分；越界时 `None`。
+/// 一行英雄的宿主数据：原样行 `bg.heroes[ix]` + 派生行 `bgPanel.heroes[ix]`（逐下标对齐）。
+type HeroSrc = (BgHeroVM, BgHeroRowVM);
+
+/// 英雄行与交手阵容各读本行的哪一半（r15-ovl-perf-s2）：[`hero_src`] 只比较、只克隆这一半，另一半留缺省。改前两块都
+/// 每帧整份比较两份行（含阵容快照里的全部卡牌），不带阵容的行也照比。两半合起来正好是两份行的全部字段（用例锁）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum HeroPart {
+    /// 英雄行（身份 / 名次 / 等级 / 血量 / 场均 / 饰品）：不含阵容
+    Row,
+    /// 交手阵容（`bg.heroes[i].boards` / `lastBoard` + `bgPanel.heroes[i].board`）
+    Board,
+}
+
+/// 上一份的这一半与本帧相同（借用上比较，不克隆）。
+fn same_part(part: HeroPart, (ph, pr): &HeroSrc, h: &BgHeroVM, r: &BgHeroRowVM) -> bool {
+    match part {
+        HeroPart::Row => {
+            ph.hero_card_id == h.hero_card_id
+                && ph.name == h.name
+                && ph.tech_level == h.tech_level
+                && ph.place == h.place
+                && ph.is_mine == h.is_mine
+                && ph.is_next_opponent == h.is_next_opponent
+                && ph.is_teammate == h.is_teammate
+                && pr.hero_card_id == r.hero_card_id
+                && pr.place == r.place
+                && pr.hp_text == r.hp_text
+                && pr.hp_low == r.hp_low
+                && pr.tier == r.tier
+                && pr.cloud == r.cloud
+                && pr.trinkets == r.trinkets
+        }
+        HeroPart::Board => {
+            ph.boards == h.boards && ph.last_board == h.last_board && pr.board == r.board
+        }
+    }
+}
+
+/// 克隆这一半（另一半缺省）。
+fn take_part(part: HeroPart, h: &BgHeroVM, r: &BgHeroRowVM) -> HeroSrc {
+    match part {
+        HeroPart::Row => (
+            BgHeroVM {
+                hero_card_id: h.hero_card_id.clone(),
+                name: h.name.clone(),
+                tech_level: h.tech_level,
+                place: h.place,
+                is_mine: h.is_mine,
+                is_next_opponent: h.is_next_opponent,
+                is_teammate: h.is_teammate,
+                ..BgHeroVM::default()
+            },
+            BgHeroRowVM {
+                hero_card_id: r.hero_card_id.clone(),
+                place: r.place.clone(),
+                hp_text: r.hp_text.clone(),
+                hp_low: r.hp_low,
+                tier: r.tier.clone(),
+                cloud: r.cloud.clone(),
+                trinkets: r.trinkets.clone(),
+                ..BgHeroRowVM::default()
+            },
+        ),
+        HeroPart::Board => (
+            BgHeroVM {
+                last_board: h.last_board.clone(),
+                boards: h.boards.clone(),
+                ..BgHeroVM::default()
+            },
+            BgHeroRowVM {
+                board: r.board.clone(),
+                ..BgHeroRowVM::default()
+            },
+        ),
+    }
+}
+
+/// [`hero_src`] 的一步（r15-ovl-perf-rows）：这一半在借用上与上一份比较，相等就原样留下（不克隆、不通知），不等才克隆。
+fn hero_step(
+    part: HeroPart,
+    prev: Option<Option<HeroSrc>>,
+    next: Option<(&BgHeroVM, &BgHeroRowVM)>,
+) -> (Option<HeroSrc>, bool) {
+    match (prev, next) {
+        (Some(Some(p)), Some((h, r))) if same_part(part, &p, h, r) => (Some(p), false),
+        (Some(None), None) => (None, false),
+        (_, next) => (next.map(|(h, r)| take_part(part, h, r)), true),
+    }
+}
+
+/// 本帧下标 `at`（行键找到的位置，见 `heroes::row_at`）处的英雄的两份行的一半（[`HeroSrc`] / [`HeroPart`]）；行已移出
+/// 或越界时 `None`。一个块组件建一份，各块 [`hero_memo`] 都读它：改前每块各自订阅整份 `bg` + `bgPanel`、每帧各克隆一次
+/// 自己那块再比较（一行六块），改后每帧只在借用上比较一次本行的这一半，没变各块都不重算（r15-ovl-perf-rows / s2）。
+fn hero_src(ctx: OverlayCtx, at: Memo<Option<usize>>, part: HeroPart) -> Memo<Option<HeroSrc>> {
+    Memo::new_owning(move |prev| {
+        let ix = at.get();
+        ctx.frame.bg.with(|bg| {
+            ctx.frame.bg_panel.with(|p| {
+                let next = ix.and_then(|ix| {
+                    Some((bg.as_ref()?.heroes.get(ix)?, p.as_ref()?.heroes.get(ix)?))
+                });
+                hero_step(part, prev, next)
+            })
+        })
+    })
+}
+
+/// 本行英雄（[`hero_src`]）的一部分；行已移出或越界时 `None`。重排只改 `at`，内容没变则不通知。
 fn hero_memo<T>(
-    ctx: OverlayCtx,
-    ix: usize,
+    src: Memo<Option<HeroSrc>>,
     f: impl Fn(&BgHeroVM, &BgHeroRowVM) -> T + Send + Sync + 'static,
 ) -> Memo<Option<T>>
 where
     T: PartialEq + Send + Sync + 'static,
 {
-    Memo::new(move |_| {
-        ctx.frame.bg.with(|bg| {
-            ctx.frame.bg_panel.with(|p| {
-                let h = bg.as_ref()?.heroes.get(ix)?;
-                let r = p.as_ref()?.heroes.get(ix)?;
-                Some(f(h, r))
-            })
-        })
-    })
+    Memo::new(move |_| src.with(|s| s.as_ref().map(|(h, r)| f(h, r))))
 }
 
 #[cfg(test)]
@@ -732,6 +847,14 @@ mod tests {
         assert!(body.contains(".remove_attribute(\"style\")"), "量完复原");
         assert_eq!(body.matches("dropped.set(").count(), 1, "只记一次");
         assert!(!body.contains("n + 1"), "不再每帧只多摘一枚");
+        // r15 s3：记账引起的那一轮回声不读宽——先判回声、再读 clientWidth；回声标记只在记账处置位
+        let echo = body.find("let echo = ECHO.replace(false)");
+        let read = body.find("el.client_width()");
+        assert!(echo.is_some() && read.is_some() && echo < read);
+        let set = body.find("ECHO.set(true);");
+        let record = body.find("dropped.set(");
+        assert!(set.is_some() && set < record);
+        assert_eq!(body.matches("ECHO.set(true)").count(), 1);
     }
 
     /// R-8：告警行的输入是 Memo（每帧告警没变时等值不通知），不是每读一次就克隆一份的 `Signal::derive`。
@@ -804,5 +927,131 @@ mod tests {
         assert_eq!(plain.card_id.as_deref(), Some("BG_A"));
         assert_eq!(plain.pct, None, "不造 pct 列");
         assert_eq!(BoardCard::with_stats(&card).row_data().right, "3/4");
+    }
+
+    /// r15-ovl-perf-rows：一行英雄的两份行在借用上比较——相等不克隆、不通知；任一份变了、行出现 / 消失才通知。
+    #[test]
+    fn hero_step_skips_equal_rows() {
+        let h = BgHeroVM {
+            hero_card_id: "BG_A".to_owned(),
+            ..BgHeroVM::default()
+        };
+        let r = BgHeroRowVM {
+            hero_card_id: "BG_A".to_owned(),
+            hp_text: "30".to_owned(),
+            ..BgHeroRowVM::default()
+        };
+        let row = HeroPart::Row;
+        let (first, changed) = hero_step(row, None, Some((&h, &r)));
+        assert!(changed);
+        let (same, changed) = hero_step(row, Some(first), Some((&h, &r)));
+        assert!(!changed);
+        let mut r2 = r.clone();
+        r2.hp_text = "25".to_owned();
+        let (next, changed) = hero_step(row, Some(same), Some((&h, &r2)));
+        assert!(changed);
+        assert_eq!(next.as_ref().map(|s| s.1.hp_text.as_str()), Some("25"));
+        let (gone, changed) = hero_step(row, Some(next), None);
+        assert!(changed);
+        assert_eq!(gone, None);
+        let (_, changed) = hero_step(row, Some(gone), None);
+        assert!(!changed);
+    }
+
+    /// 全字段的一份英雄（两份行逐字段写全：契约加字段时这里编不过，逼着决定新字段归哪一半）。
+    fn full_hero() -> HeroSrc {
+        use hm_contract::bg_panel::{
+            BgHeroBoardVM, BgHeroCloudVM, BgHeroTierVM, BgPlaceTone, BgPlaceVM,
+        };
+        use hm_contract::types::BgBoardSnapVM;
+        let card = BgBoardCardVM {
+            card_id: "BG_M".to_owned(),
+            name: "M".to_owned(),
+            ..BgBoardCardVM::default()
+        };
+        let h = BgHeroVM {
+            hero_card_id: "BG_A".to_owned(),
+            name: "A".to_owned(),
+            tech_level: Some(4),
+            place: Some(2),
+            is_mine: Some(true),
+            is_next_opponent: Some(false),
+            last_board: Some(vec![card.clone()]),
+            boards: Some(vec![BgBoardSnapVM {
+                turn: 1,
+                cards: vec![card],
+            }]),
+            is_teammate: Some(false),
+        };
+        let r = BgHeroRowVM {
+            hero_card_id: "BG_A".to_owned(),
+            place: Some(BgPlaceVM {
+                tone: BgPlaceTone::Top4,
+                ..BgPlaceVM::default()
+            }),
+            hp_text: "30".to_owned(),
+            hp_low: true,
+            tier: Some(BgHeroTierVM::default()),
+            cloud: Some(BgHeroCloudVM::default()),
+            trinkets: Some("T".to_owned()),
+            board: Some(BgHeroBoardVM {
+                latest: Some(0),
+                ..BgHeroBoardVM::default()
+            }),
+        };
+        (h, r)
+    }
+
+    /// r15-ovl-perf-s2：两半合起来正好是两份行的全部字段——英雄行一半不含阵容、阵容一半只含阵容；各自只在自己那一半变了时通知。
+    #[test]
+    fn hero_parts_split_the_rows_exactly() {
+        let (h, r) = full_hero();
+        let (rh, rr) = take_part(HeroPart::Row, &h, &r);
+        let (bh, br) = take_part(HeroPart::Board, &h, &r);
+        let merged_h = BgHeroVM {
+            last_board: bh.last_board.clone(),
+            boards: bh.boards.clone(),
+            ..rh.clone()
+        };
+        let merged_r = BgHeroRowVM {
+            board: br.board.clone(),
+            ..rr.clone()
+        };
+        assert_eq!((merged_h, merged_r), (h.clone(), r.clone()));
+        assert_eq!(
+            (
+                rh.last_board.as_ref(),
+                rh.boards.as_ref(),
+                rr.board.as_ref()
+            ),
+            (None, None, None)
+        );
+        assert_eq!(
+            (bh, br),
+            (
+                BgHeroVM {
+                    last_board: h.last_board.clone(),
+                    boards: h.boards.clone(),
+                    ..BgHeroVM::default()
+                },
+                BgHeroRowVM {
+                    board: r.board.clone(),
+                    ..BgHeroRowVM::default()
+                }
+            )
+        );
+        // 血量变了：英雄行通知、阵容不通知；阵容变了：反过来
+        let mut hp = r.clone();
+        hp.hp_text = "12".to_owned();
+        let row = take_part(HeroPart::Row, &h, &r);
+        let board = take_part(HeroPart::Board, &h, &r);
+        assert!(!same_part(HeroPart::Row, &row, &h, &hp));
+        assert!(same_part(HeroPart::Board, &board, &h, &hp));
+        let mut snap = h.clone();
+        snap.last_board = None;
+        assert!(same_part(HeroPart::Row, &row, &snap, &r));
+        assert!(!same_part(HeroPart::Board, &board, &snap, &r));
+        assert!(same_part(HeroPart::Row, &row, &h, &r));
+        assert!(same_part(HeroPart::Board, &board, &h, &r));
     }
 }

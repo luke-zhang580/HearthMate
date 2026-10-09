@@ -725,7 +725,7 @@ fake_verify_ui_dist() {
   for f in tokens components-main main components-overlay overlay; do printf ':root{}\n' >"$d/styles/$f.css"; done
   printf '<svg></svg>\n' >"$d/icons.svg"
   printf 'jpg' >"$d/assets/skins/texture-1.jpg"
-  printf '{}' >"$d/fixtures/overlay-replay.json"
+  printf '{}' >"$d/fixtures/overlay-replay.ndjson"
   printf '{}' >"$d/locales/zh-CN.json"
 }
 

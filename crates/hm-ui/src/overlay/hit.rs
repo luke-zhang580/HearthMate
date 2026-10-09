@@ -8,19 +8,27 @@
 //! = `overlay_rect_selector(true)`）：webview 认为「可点」而宿主没收到矩形，点击就会穿到游戏里；反之多出一块黑洞。
 //!
 //! 上报触发面同 TS（风险 7：不每帧采样，采样会强制布局）：首次 `setIgnore` 起观察 `<html>` 子树的
-//! `class` / `style` / `hidden` / `data-locked` 属性与增删节点、`resize`；同一帧合并成一次采样（≥16ms 间隔），
-//! 结果与上次相同不发。命中元素**内部**的 style 写入（回合计时器每秒写 `--p`、卡条回填背景图）不挪外框，不触发。
+//! `class` / `style` / `hidden` / `data-locked` 属性与增删节点、`resize`；同一帧合并成一次采样（一律在 rAF 里、一帧至多
+//! 一次，两次上报仍隔约 16 ms），结果与上次相同不发。命中元素**内部**的 style 写入（回合计时器每秒写 `--p`、卡条回填背景图）
+//! 不挪外框，不触发。
+//!
+//! r15-ovl-perf-s2：命中节点表缓存着，只在新增命中节点 / 锁定翻转后重查（改前每次采样整棵树 `querySelectorAll`）；
+//! 面板**内部**的增删 / 改类 / 显隐（数据帧的行）不再排采样，改由 ResizeObserver 在面板尺寸真变了时排（[`impact`]）。
 //!
 //! 独立面板窗不走穿透：[`install_hit_testing`] 直接返回，`set_ignore` 也早退（TS `ui.soloPanel`）。
+//!
+//! panic 之后（`panic = "abort"`，trap 后观察器 / rAF / `resize` 回调仍会重入 wasm）采样入口一律先看
+//! `fatal::panicked()` 早退：panic hook 已经发过一条空矩形让宿主整窗穿透，再报非空矩形会把它盖掉（NEW-r14-ovl-shell-01）。
 
 use std::cell::RefCell;
-use std::time::Duration;
 
 use hm_contract::overlay::{OverlayIgnoreRequest, OverlayRectVM};
 use leptos::prelude::*;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{Document, Element, MutationObserver, MutationObserverInit, MutationRecord, Node};
+use web_sys::{
+    Document, Element, MutationObserver, MutationObserverInit, MutationRecord, ResizeObserver,
+};
 
 use super::ctx::use_overlay;
 use super::geometry::{
@@ -30,6 +38,12 @@ use super::layout;
 
 /// 两次上报之间的最小间隔（~60 fps，TS `OVERLAY_RECT_MIN_INTERVAL_MS`）。
 const RECT_MIN_INTERVAL_MS: f64 = 16.0;
+/// rAF 对齐后的间隔抖动余量（[`gap_ok`]）。
+const FRAME_JITTER_MS: f64 = 4.0;
+/// 上报被宿主拒绝后连续立刻补排采样的上限（[`settle_record`]）：一直拒绝时不每帧重试刷日志。
+const MAX_RESENDS: u8 = 3;
+/// 面板根（落位引擎的四块面板，`ctx::panel_root_class` 恒带 `panel`）：内部变更交给尺寸观察。
+const PANEL_SEL: &str = ".panel";
 /// 观察的属性（TS `attributeFilter`）：`data-locked` 翻转时拖柄进出上报集合（D-8），必须重采一次。
 const OBSERVED_ATTRS: [&str; 4] = ["class", "style", "hidden", "data-locked"];
 
@@ -76,10 +90,19 @@ struct HitState {
     last_pointer: Option<(f64, f64)>,
     /// 上报器：最近一次 `setIgnore` 的结论（缺省穿透）
     ignore: bool,
+    /// 上一次发出的内容（去重记录，全模块只此一份；宿主拒绝时作废，W4）
     last_sent: Option<RectKey>,
     last_sent_at: f64,
+    /// 宿主连续拒绝后已立刻补排采样的次数（成功即清零，[`settle_record`]）
+    resends: u8,
     scheduled: bool,
     observing: bool,
+    /// 命中节点表（文档序；`None` = 要重查：首次、新增命中节点、锁定翻转）
+    nodes: Option<Vec<Element>>,
+    /// 命中节点的尺寸观察器（节点表重查时整份换新）
+    sizes: Option<ResizeObserver>,
+    /// 面板内部的变更可交给尺寸观察（有观察器、且没有命中节点嵌在面板里；节点表作废时一并作废）
+    exempt: bool,
 }
 
 impl Default for HitState {
@@ -90,8 +113,12 @@ impl Default for HitState {
             ignore: true,
             last_sent: None,
             last_sent_at: 0.0,
+            resends: 0,
             scheduled: false,
             observing: false,
+            nodes: None,
+            sizes: None,
+            exempt: false,
         }
     }
 }
@@ -212,36 +239,46 @@ fn document() -> Option<Document> {
 
 /* ───────────────────────── 矩形上报器 ───────────────────────── */
 
-/// TS `IgnoreReporter.report`：记下结论，开始观察（幂等），排一次采样。
+/// TS `IgnoreReporter.report`：记下结论，开始观察（幂等），排一次采样（穿透结论变了照 TS 重量一次矩形）。
 fn report(ignore: bool) {
     HIT.with_borrow_mut(|h| h.ignore = ignore);
     observe();
     schedule();
 }
 
-/// 排一次采样：距上次发送不足 16ms 就等到点，否则下一帧（rAF）；已排的不重复排。
+/// 排一次采样：下一帧（rAF）；已排的不重复排——一帧至多量一次（r15-ovl-perf-s2：改前距上次发送不足 16 ms 时另起
+/// `setTimeout`，那一轮落在帧外、多强制一次布局）。
 fn schedule() {
-    let wait = HIT.with_borrow_mut(|h| {
-        if std::mem::replace(&mut h.scheduled, true) {
-            return None;
-        }
-        Some(RECT_MIN_INTERVAL_MS - (js_sys::Date::now() - h.last_sent_at))
-    });
-    let Some(wait) = wait else {
+    if crate::fatal::panicked() {
         return;
-    };
-    if wait > 0.0 {
-        set_timeout(send, Duration::from_millis(wait.ceil() as u64));
-    } else {
-        request_animation_frame(send);
+    }
+    if !HIT.with_borrow_mut(|h| std::mem::replace(&mut h.scheduled, true)) {
+        layout::on_frame(send);
     }
 }
 
-/// 采样并发送（TS `send`）：与上次发送的内容相同就不发（静止时零流量，拖拽时 60 fps 跟手）。
+/// 距上次真发 IPC 过了 `elapsed` 毫秒，这一帧能不能发（TS 两次上报至少隔 16 ms）。rAF 按显示刷新对齐、`Date.now()`
+/// 取整到毫秒，60 Hz 下相邻两帧量出来是 15–18 ms：留 [`FRAME_JITTER_MS`] 的抖动，60 Hz 不跳帧，高刷屏上压回约 60 次 / 秒。
+fn gap_ok(elapsed: f64) -> bool {
+    elapsed >= RECT_MIN_INTERVAL_MS - FRAME_JITTER_MS
+}
+
+/// 采样并发送（TS `send`，rAF 回调）：与上次发送的内容相同就不发（静止时零流量，拖拽时逐帧跟手）。落定结局回到
+/// [`on_report_settled`]：宿主拒绝就作废去重记录重发（W4）。
 fn send() {
+    if crate::fatal::panicked() {
+        return;
+    }
+    let soon = HIT.with_borrow_mut(|h| {
+        h.scheduled = false;
+        !gap_ok(js_sys::Date::now() - h.last_sent_at)
+    });
+    if soon {
+        schedule();
+        return;
+    }
     let rects = collect_rects();
     let key = HIT.with_borrow_mut(|h| {
-        h.scheduled = false;
         let key: RectKey = (h.ignore, rects);
         if h.last_sent.as_ref() == Some(&key) {
             return None;
@@ -250,12 +287,13 @@ fn send() {
         h.last_sent_at = js_sys::Date::now();
         Some(key)
     });
-    let Some((ignore, rects)) = key else {
+    let Some(key) = key else {
         return;
     };
     let req = OverlayIgnoreRequest {
-        ignore,
-        rects: rects
+        ignore: key.0,
+        rects: key
+            .1
             .iter()
             .map(|r| OverlayRectVM {
                 x: r[0],
@@ -265,10 +303,43 @@ fn send() {
             })
             .collect(),
     };
-    super::host::report_ignore(&req);
+    super::host::report_ignore(&req, move |resend| on_report_settled(&key, resend));
 }
 
-/// TS `collectOverlayRects`：按选择器逐个命中节点取视口矩形（零尺寸跳过）。
+/// 一次上报落定（`host::report_ignore` 的回调，W4）：宿主拒绝、且去重记录还是这次的内容，就作废记录——下一次采样
+/// 必然重发——并立刻补排一次采样（静止画面不会再有别的触发）。改前去重记录发送前就写好、失败不清（`host.rs` 还另记
+/// 一份），IPC 失败一次宿主就一直用旧矩形。无宿主时 `resend` 恒为 `false`：记录留着、同内容采样照旧挡住，不会每帧空转。
+fn on_report_settled(key: &RectKey, resend: bool) {
+    if crate::fatal::panicked() {
+        return;
+    }
+    if HIT.with_borrow_mut(|h| settle_record(h, key, resend)) {
+        schedule();
+    }
+}
+
+/// [`on_report_settled`] 的记账（原生单测），返回要不要立刻补排一次采样。
+///
+/// - 不用重发（成功；无宿主 / 编码 / 解码这类重发无益的失败）：连续补排计数清零，记录不动。
+/// - 宿主拒绝，但之后已发过别的内容：不动记录（那次自己回报成败）。
+/// - 宿主拒绝、记录还是这次的内容：作废记录；连续补排至多 [`MAX_RESENDS`] 次——宿主每次都拒（ACL / 命令未登记）时
+///   不每帧重试刷日志，之后只作废、等正常触发（变更 / 尺寸 / 穿透结论翻转）重发。
+fn settle_record(h: &mut HitState, key: &RectKey, resend: bool) -> bool {
+    if !resend {
+        h.resends = 0;
+        return false;
+    }
+    if h.last_sent.as_ref() != Some(key) {
+        return false;
+    }
+    h.last_sent = None;
+    h.resends = h.resends.saturating_add(1);
+    h.resends <= MAX_RESENDS
+}
+
+/// TS `collectOverlayRects`：按选择器逐个命中节点取视口矩形（零尺寸 / 已摘下的跳过）。节点表缓存着（r15-ovl-perf-s2：
+/// 改前每次 `querySelectorAll` 整棵树），只在新增命中节点 / 锁定翻转后重查；退出白名单的节点（改类、锁定后的拖柄）
+/// 这里按当前选择器 `matches` 滤掉，结果与现查一遍相同。
 fn collect_rects() -> Vec<[f64; 4]> {
     let Some(doc) = document() else {
         return Vec::new();
@@ -276,23 +347,50 @@ fn collect_rects() -> Vec<[f64; 4]> {
     let locked_attr = doc
         .document_element()
         .and_then(|root| root.get_attribute("data-locked"));
-    let Ok(list) = doc.query_selector_all(rect_selector(locked_attr.as_deref())) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for i in 0..list.length() {
-        let Some(el) = list.item(i).and_then(|n| n.dyn_into::<Element>().ok()) else {
-            continue;
-        };
-        let r = el.get_bounding_client_rect();
-        if let Some(rect) = rounded_rect(r.left(), r.top(), r.width(), r.height()) {
-            out.push(rect);
-        }
+    let sel = rect_selector(locked_attr.as_deref());
+    if HIT.with_borrow(|h| h.nodes.is_none()) {
+        requery(&doc);
     }
-    out
+    HIT.with_borrow(|h| {
+        h.nodes
+            .iter()
+            .flatten()
+            .filter(|el| el.matches(sel).unwrap_or(false))
+            .filter_map(|el| {
+                let r = el.get_bounding_client_rect();
+                rounded_rect(r.left(), r.top(), r.width(), r.height())
+            })
+            .collect()
+    })
 }
 
-/// TS `observe`：MutationObserver（属性 + 子树）与 `resize`，从第一次 `report()` 起（独立面板窗从不报，不自启）。
+/// 重查命中节点表（整张白名单，锁定态的拖柄由 [`collect_rects`] 滤掉），尺寸观察器整份换成新表；并判面板内部的变更能不能
+/// 交给尺寸观察（`HitState.exempt`：有观察器、且没有命中节点嵌在某块面板里——嵌着的话面板内的增删可能只挪它不改面板尺寸）。
+fn requery(doc: &Document) {
+    let nodes: Vec<Element> = match doc.query_selector_all(OVERLAY_IGNORE_CLOSEST_SEL) {
+        Ok(list) => (0..list.length())
+            .filter_map(|i| list.item(i)?.dyn_into::<Element>().ok())
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    let nested = nodes.iter().any(|n| {
+        n.parent_element()
+            .is_some_and(|p| matches!(p.closest(PANEL_SEL), Ok(Some(_))))
+    });
+    HIT.with_borrow_mut(|h| {
+        if let Some(sizes) = &h.sizes {
+            sizes.disconnect();
+            for n in &nodes {
+                sizes.observe(n);
+            }
+        }
+        h.exempt = h.sizes.is_some() && !nested;
+        h.nodes = Some(nodes);
+    });
+}
+
+/// TS `observe`：MutationObserver（属性 + 子树）与 `resize`，从第一次 `report()` 起（独立面板窗从不报，不自启）；
+/// 另挂尺寸观察器（命中节点的尺寸变了就排一次采样：面板内容增删撑高 / 缩矮面板走这条，见 [`impact`]）。
 fn observe() {
     if HIT.with_borrow_mut(|h| std::mem::replace(&mut h.observing, true)) {
         return;
@@ -321,32 +419,186 @@ fn observe() {
     }
     // 观察器与回调与页面同寿
     cb.forget();
+    let sized = Closure::<dyn FnMut(JsValue)>::new(move |_: JsValue| schedule());
+    match ResizeObserver::new(sized.as_ref().unchecked_ref()) {
+        // 节点表在首次采样时查（`requery` 挂观察）
+        Ok(sizes) => HIT.with_borrow_mut(|h| h.sizes = Some(sizes)),
+        // 无 ResizeObserver：面板内部的变更照 TS 一律重采（`exempt` 恒假）
+        Err(err) => leptos::logging::warn!("[hm-ui] 命中节点尺寸观察不可用：{err:?}"),
+    }
+    sized.forget();
     let _resize = window_event_listener_untyped("resize", |_| schedule());
 }
 
-/// TS `onMutations`：只要有一条不是「命中元素内部的 style 写入」就排一次采样。
+/// TS `onMutations`：逐条看会不会挪动命中矩形（[`impact`]），有一条会就排一次采样；有新增命中节点时节点表作废。
 fn on_mutations(records: &JsValue) {
+    if crate::fatal::panicked() {
+        return;
+    }
     let Some(list) = records.dyn_ref::<js_sys::Array>() else {
+        HIT.with_borrow_mut(|h| {
+            h.nodes = None;
+            h.exempt = false;
+        });
         schedule();
         return;
     };
-    for rec in list.iter() {
-        let rec: MutationRecord = rec.unchecked_into();
-        let style_only =
-            rec.type_() == "attributes" && rec.attribute_name().as_deref() == Some("style");
-        if !style_only || rec.target().is_none_or(|t| style_moves_rects(&t)) {
-            schedule();
-            return;
+    let total = HIT.with_borrow(|h| {
+        let nodes = h.nodes.as_deref().unwrap_or_default();
+        let mut total = Impact::default();
+        for rec in list.iter() {
+            let rec: MutationRecord = rec.unchecked_into();
+            let one = match rec.target().and_then(|t| t.dyn_into::<Element>().ok()) {
+                Some(el) => impact(&DomRec { rec, el, nodes }, h.exempt),
+                None => Impact {
+                    moves: true,
+                    stale: true,
+                },
+            };
+            total.moves |= one.moves;
+            total.stale |= one.stale;
+            if total.moves && total.stale {
+                break;
+            }
         }
+        total
+    });
+    if total.stale {
+        HIT.with_borrow_mut(|h| {
+            h.nodes = None;
+            h.exempt = false;
+        });
+    }
+    if total.moves {
+        schedule();
+    }
+}
+
+/// 变更记录的种类（`attributeFilter` 之外的属性观察不到）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum RecKind {
+    /// 增删子节点
+    Children,
+    /// `style`
+    Style,
+    /// `class`
+    Class,
+    /// `hidden`
+    Hidden,
+    /// `data-locked`（窗壳 html 上，锁定翻转）
+    Locked,
+}
+
+/// 一条变更记录的影响：`moves` = 命中矩形可能变了（排一次采样），`stale` = 可能新增了命中节点（节点表重查）。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Impact {
+    moves: bool,
+    stale: bool,
+}
+
+/// 分类要问 DOM 的几件事（每件都是 JS 调用，[`impact`] 按需短路着问）；原生单测用假实现锁规则。
+trait RecFacts {
+    fn kind(&self) -> RecKind;
+    /// 目标节点本身在白名单里
+    fn target_is_hit(&self) -> bool;
+    /// 目标节点已在缓存的节点表里
+    fn target_cached(&self) -> bool;
+    /// 目标节点的后代里有白名单节点
+    fn holds_hit(&self) -> bool;
+    /// 新增节点（或其后代）里有白名单节点
+    fn added_hit(&self) -> bool;
+    /// 目标节点在某块 `.panel` 里（含面板根本身）
+    fn in_panel(&self) -> bool;
+    /// style 写在命中元素或其祖先上（[`style_moves_rects`]）
+    fn style_moves(&self) -> bool;
+}
+
+/// 一条变更记录的影响（r15-ovl-perf-s2）。与 TS `onMutations` 的差别只有一处：`exempt` 时（有尺寸观察、面板里没嵌命中节点），
+/// **面板内部**不涉及命中节点的增删 / 改类 / 显隐不排采样——它们只可能改面板自己的尺寸，尺寸真变了由 ResizeObserver 排；
+/// 面板根本身的 class / style / hidden（显隐、折叠、落位）照旧排。数据帧的行增删、行类名都落在面板内部，不再每帧整轮重量。
+/// 新增命中节点（增删或改类让节点进白名单，含 `.ohm-chips .ohm-chip` 这类按祖先类名命中的）作废节点表。
+fn impact(r: &impl RecFacts, exempt: bool) -> Impact {
+    let kind = r.kind();
+    match kind {
+        RecKind::Locked => Impact {
+            moves: true,
+            stale: true,
+        },
+        RecKind::Style => Impact {
+            moves: r.style_moves(),
+            stale: false,
+        },
+        RecKind::Children => {
+            let stale = r.added_hit();
+            Impact {
+                moves: stale || !(exempt && r.in_panel()),
+                stale,
+            }
+        }
+        RecKind::Class | RecKind::Hidden => {
+            let hit = r.target_is_hit();
+            let stale = kind == RecKind::Class && (r.holds_hit() || (hit && !r.target_cached()));
+            Impact {
+                moves: hit || stale || !(exempt && r.in_panel()),
+                stale,
+            }
+        }
+    }
+}
+
+/// [`RecFacts`] 的 DOM 实现：`nodes` = 缓存的节点表（没查过时为空）。
+struct DomRec<'a> {
+    rec: MutationRecord,
+    el: Element,
+    nodes: &'a [Element],
+}
+
+fn has_hit(el: &Element) -> bool {
+    matches!(el.query_selector(OVERLAY_IGNORE_CLOSEST_SEL), Ok(Some(_)))
+}
+
+impl RecFacts for DomRec<'_> {
+    fn kind(&self) -> RecKind {
+        if self.rec.type_() != "attributes" {
+            return RecKind::Children;
+        }
+        match self.rec.attribute_name().as_deref() {
+            Some("style") => RecKind::Style,
+            Some("class") => RecKind::Class,
+            Some("hidden") => RecKind::Hidden,
+            _ => RecKind::Locked,
+        }
+    }
+    fn target_is_hit(&self) -> bool {
+        self.el.matches(OVERLAY_IGNORE_CLOSEST_SEL).unwrap_or(true)
+    }
+    fn target_cached(&self) -> bool {
+        self.nodes.contains(&self.el)
+    }
+    fn holds_hit(&self) -> bool {
+        has_hit(&self.el)
+    }
+    fn added_hit(&self) -> bool {
+        let added = self.rec.added_nodes();
+        (0..added.length()).any(|i| {
+            added.item(i).is_some_and(|n| {
+                n.dyn_ref::<Element>().is_some_and(|el| {
+                    el.matches(OVERLAY_IGNORE_CLOSEST_SEL).unwrap_or(true) || has_hit(el)
+                })
+            })
+        })
+    }
+    fn in_panel(&self) -> bool {
+        matches!(self.el.closest(PANEL_SEL), Ok(Some(_)))
+    }
+    fn style_moves(&self) -> bool {
+        style_moves_rects(&self.el)
     }
 }
 
 /// 这条 style 变更会不会改动命中矩形（TS `styleMovesRects`，IR2-H-17）：只有命中元素自己、或它的祖先（舞台 / 浮窗
 /// 宿主、窗壳 html / body）上的样式写入才可能挪动矩形。拿不准一律按「会」。
-fn style_moves_rects(target: &Node) -> bool {
-    let Some(el) = target.dyn_ref::<Element>() else {
-        return true;
-    };
+fn style_moves_rects(el: &Element) -> bool {
     if let Some(doc) = document() {
         let is_root = doc.document_element().is_some_and(|r| r == *el);
         let is_body = doc
@@ -422,5 +674,248 @@ mod tests {
     #[test]
     fn observed_attributes_match_ts_filter() {
         assert_eq!(OBSERVED_ATTRS, ["class", "style", "hidden", "data-locked"]);
+    }
+
+    /// 假的变更记录：每件事直接给答案，`asked` 记下问过哪些（锁「按需短路」：面板外的记录不问在不在面板里）。
+    #[derive(Default)]
+    struct Fake {
+        kind: Option<RecKind>,
+        hit: bool,
+        cached: bool,
+        holds: bool,
+        added: bool,
+        panel: bool,
+        style: bool,
+        asked: std::cell::RefCell<Vec<&'static str>>,
+    }
+
+    impl Fake {
+        fn of(kind: RecKind) -> Self {
+            Self {
+                kind: Some(kind),
+                ..Self::default()
+            }
+        }
+        fn ask(&self, what: &'static str, v: bool) -> bool {
+            self.asked.borrow_mut().push(what);
+            v
+        }
+    }
+
+    impl RecFacts for Fake {
+        fn kind(&self) -> RecKind {
+            self.kind.unwrap_or(RecKind::Children)
+        }
+        fn target_is_hit(&self) -> bool {
+            self.ask("hit", self.hit)
+        }
+        fn target_cached(&self) -> bool {
+            self.ask("cached", self.cached)
+        }
+        fn holds_hit(&self) -> bool {
+            self.ask("holds", self.holds)
+        }
+        fn added_hit(&self) -> bool {
+            self.ask("added", self.added)
+        }
+        fn in_panel(&self) -> bool {
+            self.ask("panel", self.panel)
+        }
+        fn style_moves(&self) -> bool {
+            self.ask("style", self.style)
+        }
+    }
+
+    const MOVES: Impact = Impact {
+        moves: true,
+        stale: false,
+    };
+    const BOTH: Impact = Impact {
+        moves: true,
+        stale: true,
+    };
+    const NONE: Impact = Impact {
+        moves: false,
+        stale: false,
+    };
+
+    /// r15-ovl-perf-s2：面板内部的行增删 / 行类名 / 显隐交给尺寸观察；面板外、面板根自身、新增命中节点照 TS 排采样。
+    #[test]
+    fn panel_inner_changes_wait_for_the_size_observer() {
+        for kind in [RecKind::Children, RecKind::Class, RecKind::Hidden] {
+            let inner = Fake {
+                panel: true,
+                ..Fake::of(kind)
+            };
+            assert_eq!(impact(&inner, true), NONE, "{kind:?}");
+            // 没有尺寸观察（或面板里嵌着命中节点）：照 TS 一律重采
+            assert_eq!(impact(&inner, false), MOVES, "{kind:?}");
+            // 面板外：照 TS
+            assert_eq!(impact(&Fake::of(kind), true), MOVES, "{kind:?}");
+        }
+        // 面板根自身改类（显隐 / 折叠 / 淡入）：照排；已在表里不重查
+        let root = Fake {
+            hit: true,
+            cached: true,
+            panel: true,
+            ..Fake::of(RecKind::Class)
+        };
+        assert_eq!(impact(&root, true), MOVES);
+        let shown = Fake {
+            hit: true,
+            panel: true,
+            ..Fake::of(RecKind::Hidden)
+        };
+        assert_eq!(impact(&shown, true), MOVES);
+    }
+
+    #[test]
+    fn new_hit_nodes_invalidate_the_node_table() {
+        // 新增节点里有命中节点：面板里也要重查 + 重采
+        let added = Fake {
+            added: true,
+            panel: true,
+            ..Fake::of(RecKind::Children)
+        };
+        assert_eq!(impact(&added, true), BOTH);
+        // 改类后新进白名单（不在表里）
+        let joined = Fake {
+            hit: true,
+            ..Fake::of(RecKind::Class)
+        };
+        assert_eq!(impact(&joined, true), BOTH);
+        // 祖先改类让后代按 `.ohm-chips .ohm-chip` 命中
+        let ancestor = Fake {
+            holds: true,
+            panel: true,
+            ..Fake::of(RecKind::Class)
+        };
+        assert_eq!(impact(&ancestor, true), BOTH);
+        // hidden 不改匹配：不重查
+        let hidden = Fake {
+            hit: true,
+            holds: true,
+            ..Fake::of(RecKind::Hidden)
+        };
+        assert_eq!(impact(&hidden, true), MOVES);
+        // 锁定翻转：拖柄进出白名单
+        assert_eq!(impact(&Fake::of(RecKind::Locked), true), BOTH);
+    }
+
+    #[test]
+    fn style_records_keep_the_ts_rule() {
+        let moves = Fake {
+            style: true,
+            panel: true,
+            ..Fake::of(RecKind::Style)
+        };
+        assert_eq!(impact(&moves, true), MOVES);
+        assert_eq!(impact(&Fake::of(RecKind::Style), false), NONE);
+        assert_eq!(*moves.asked.borrow(), ["style"]);
+    }
+
+    /// 按需短路：不需要尺寸观察时（`exempt` 假）不问在不在面板里；面板外的增删只问一次新增节点。
+    #[test]
+    fn facts_are_asked_lazily() {
+        let outside = Fake::of(RecKind::Children);
+        let _ = impact(&outside, false);
+        assert_eq!(*outside.asked.borrow(), ["added"]);
+        let row = Fake {
+            panel: true,
+            ..Fake::of(RecKind::Class)
+        };
+        let _ = impact(&row, true);
+        assert_eq!(*row.asked.borrow(), ["hit", "holds", "panel"]);
+    }
+
+    /// 一帧至多一次、两次上报隔约 16 ms：60 Hz 相邻帧（Date.now 取整后 15–18 ms）不跳帧，144 Hz（≈7 ms）隔帧发。
+    #[test]
+    fn rect_gap_tolerates_frame_jitter() {
+        for elapsed in [15.0, 16.0, 17.0, 18.0, 1_000.0] {
+            assert!(gap_ok(elapsed), "{elapsed}");
+        }
+        for elapsed in [0.0, 6.9, 7.0, 11.9] {
+            assert!(!gap_ok(elapsed), "{elapsed}");
+        }
+        assert!(gap_ok(13.9));
+    }
+
+    /// 源码锁（r15-ovl-perf-s2）：采样只在 rAF 里（不另起 setTimeout）；整树查询只在节点表重查里。
+    #[test]
+    fn sampling_is_raf_only_and_queries_are_cached() {
+        let src = include_str!("hit.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
+        assert!(!prod.contains("set_timeout("));
+        assert_eq!(prod.matches("query_selector_all(").count(), 1);
+        let requery = prod
+            .split("fn requery(")
+            .nth(1)
+            .and_then(|b| b.split("\nfn ").next())
+            .unwrap_or_default();
+        assert!(requery.contains("query_selector_all("));
+        let collect = prod
+            .split("fn collect_rects(")
+            .nth(1)
+            .and_then(|b| b.split("\nfn ").next())
+            .unwrap_or_default();
+        assert!(collect.contains("requery(&doc)"));
+        assert!(!collect.contains("query_selector_all("));
+    }
+
+    /// 源码锁（NEW-r14-ovl-shell-01）：panic 后（trap 后 JS 回调仍会重入 wasm）采样入口第一句就早退——rAF 回调 `send`、
+    /// MutationObserver 回调 `on_mutations`、ResizeObserver 与 `resize` 共用的 `schedule`、上报落定回调
+    /// `on_report_settled`（最终发 IPC 的 `host::report_ignore` 由它自己的用例锁）。
+    #[test]
+    fn sampling_entries_stop_after_panic() {
+        let src = include_str!("hit.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
+        for name in ["send", "on_mutations", "schedule", "on_report_settled"] {
+            let first = prod
+                .split(&format!("\nfn {name}("))
+                .nth(1)
+                .and_then(|b| b.lines().nth(1))
+                .map(str::trim);
+            assert_eq!(first, Some("if crate::fatal::panicked() {"), "{name}");
+        }
+        for wiring in [
+            "layout::on_frame(send)",
+            "on_mutations(&records)",
+            "move |_: JsValue| schedule()",
+            "\"resize\", |_| schedule()",
+            "move |resend| on_report_settled(&key, resend)",
+        ] {
+            assert!(prod.contains(wiring), "{wiring}");
+        }
+    }
+
+    /// W4：上报被宿主拒绝后去重记录作废（下一次采样必然重发）并立刻补排；旧内容的失败落在新内容发出之后不动记录；
+    /// 一直拒绝时补排至多 `MAX_RESENDS` 次、之后仍作废记录；成功 / 无宿主不动记录（同内容照旧挡住）并清零计数。
+    #[test]
+    fn rejected_report_is_resent_on_next_sample() {
+        let a: RectKey = (false, vec![[1.0, 2.0, 3.0, 4.0]]);
+        let b: RectKey = (true, Vec::new());
+        let mut h = HitState {
+            last_sent: Some(a.clone()),
+            ..HitState::default()
+        };
+        assert!(!settle_record(&mut h, &a, false), "成功 / 无宿主：不补排");
+        assert_eq!(h.last_sent, Some(a.clone()), "记录留着，同内容照旧挡住");
+        assert!(settle_record(&mut h, &a, true), "宿主拒绝：立刻补排");
+        assert_eq!(h.last_sent, None, "记录作废，下一次采样必然重发");
+        h.last_sent = Some(b.clone());
+        assert!(!settle_record(&mut h, &a, true), "旧内容的失败");
+        assert_eq!(h.last_sent, Some(b), "不动新内容的记录");
+
+        let mut h = HitState::default();
+        for _ in 0..MAX_RESENDS {
+            h.last_sent = Some(a.clone());
+            assert!(settle_record(&mut h, &a, true));
+        }
+        h.last_sent = Some(a.clone());
+        assert!(!settle_record(&mut h, &a, true), "一直拒绝：不再每帧补排");
+        assert_eq!(h.last_sent, None, "仍作废：正常触发照样重发");
+        assert!(!settle_record(&mut h, &a, false));
+        h.last_sent = Some(a.clone());
+        assert!(settle_record(&mut h, &a, true), "成功一次后计数清零");
     }
 }

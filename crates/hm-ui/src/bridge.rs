@@ -632,9 +632,15 @@ fn byte_of(n: f64) -> Option<u8> {
 
 /// 一条 Channel 字节消息 → [`FrameMsg`]（1 字节流标签 + 与事件载荷逐字节相同的 JSON，
 /// `hm_contract::ipc::decode_stream_message`）。空消息 / 未知标签 / 坏 JSON 返回 `None`（整条丢弃）。
+///
+/// 先 `str::from_utf8` 再 `from_str`，不用 `from_slice`（r15 s3-size）：wasm 里 JSON 文本解析只留 `StrRead` 一份
+/// （`call` / 事件回落 / 回包都走 `from_str`），`from_slice` 会把 `SliceRead` 整套解析器再编一份（twiggy @30915638
+/// 约 9 K raw）。成败与结果不变：`SliceRead` 对字符串里的非法 UTF-8 本来就报错（`InvalidUnicodeCodePoint`），
+/// 字符串外的非 ASCII 字节在 JSON 里本来就是语法错，所以「整段是合法 UTF-8」正是 `from_slice` 能成功的前提；
+/// 合法 UTF-8 上两种读法逐字节同解（单测 `frame_bytes_decode_same_as_from_slice`）。
 pub fn decode_frame_bytes(bytes: &[u8]) -> Option<FrameMsg> {
     let (kind, body) = decode_stream_message(bytes)?;
-    let value = serde_json::from_slice::<Value>(body).ok()?;
+    let value = serde_json::from_str::<Value>(std::str::from_utf8(body).ok()?).ok()?;
     Some(match kind {
         StreamKind::I18n => FrameMsg::I18n(value),
         StreamKind::Shard => FrameMsg::Shard(value),
@@ -708,9 +714,12 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
         Ok(promise) => promise_future(&promise).await,
         Err(err) => Err(JsValue::from_str(&err.to_string())),
     };
+    // 同 `decode_value` 解 `IpcReply`（JSON 文本 → 树 → 解码），只是树上直接按变体试（[`ipc_reply_from_tree`]）、
+    // 不经 `IpcReply` 手写的 `Deserialize`：那一路会给 `IpcResult` / `UiText` 多编一份 `serde_json` `&Value` 后端（r15 s3-size）
     let accepted = reply
         .ok()
-        .and_then(|v| decode_value::<IpcReply<StateStreamSubscribed>>(&v).ok())
+        .and_then(|v| serde_json::from_str::<Value>(&reply_text(&v)).ok())
+        .and_then(|tree| ipc_reply_from_tree::<StateStreamSubscribed>(&tree).ok())
         .is_some_and(|r| channel_accepted(&r));
     if !accepted {
         active.set(false);
@@ -724,7 +733,7 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
 /// `audience`：订阅 Channel 时向宿主声明的受众（`crate::state::Frame::AUDIENCE`，r14-frame-keys）；`None` = 不声明，宿主按
 /// 窗口 label 定受众。回落到事件时不起作用（全局事件没法按窗口给不同载荷）。
 ///
-/// 先走每窗 Channel（原始字节 → `serde_json::from_slice`，不再过一遍 JS 对象）；没有 `core.Channel`
+/// 先走每窗 Channel（原始字节 → [`decode_frame_bytes`]，不再过一遍 JS 对象）；没有 `core.Channel`
 /// （D2 / cascade 替身）或订阅失败时回落 `event.listen`（载荷是 JS 对象，先 `JSON.stringify` 再
 /// `serde_json`），与 TS `tauri/api.ts` 的 `subscribeStateStreams` 同口径。两条路产出同样的 [`FrameMsg`]。
 pub async fn subscribe_frames(
@@ -904,6 +913,46 @@ mod tests {
         assert_eq!(decode_frame_bytes(b"s{not json"), None, "坏 JSON");
     }
 
+    /// r15 s3-size：[`decode_frame_bytes`] 由 `from_slice` 改为 `from_utf8` + `from_str` 后，成败与结果逐例同
+    /// `from_slice`（合法 / 非法 UTF-8 在字符串内外、截断、代理对、BOM、尾随垃圾、整帧样例）。
+    #[test]
+    fn frame_bytes_decode_same_as_from_slice() {
+        const SAMPLE: &[u8] = include_bytes!("../../hm-core/tests/fixtures/appstate.sample.json");
+        let bodies: [&[u8]; 18] = [
+            br#"{"seq":3}"#,
+            "{\"name\":\"火球术 Fireball ☃ 😀\"}".as_bytes(),
+            br#"{"e":"\u00e9\ud83d\ude00\n\t\"","n":[1,-2,3.5,1e3,-0.0,12345678901234567890]}"#,
+            b"{\"s\":\"\xff\"}",
+            b"{\"s\":\"\xc0\xaf\"}",
+            b"{\"s\":\"\xed\xa0\x80\"}",
+            b"{\"s\":\"\xe4\xb8\"}",
+            b"\xff",
+            b"{}\xff",
+            b"\xef\xbb\xbf{}",
+            b" {\"a\":null} \n",
+            b"{\"a\":1} x",
+            b"[1e400]",
+            b"\"\\ud800\"",
+            b"",
+            b"null",
+            b"{\"a\":",
+            SAMPLE,
+        ];
+        for body in bodies {
+            let mut msg = vec![b's'];
+            msg.extend_from_slice(body);
+            let want = serde_json::from_slice::<Value>(body)
+                .ok()
+                .map(FrameMsg::State);
+            assert_eq!(
+                decode_frame_bytes(&msg),
+                want,
+                "{:?}",
+                String::from_utf8_lossy(body)
+            );
+        }
+    }
+
     #[test]
     fn channel_reply_needs_ok_and_known_format() {
         let ok = IpcReply::Data(StateStreamSubscribed {
@@ -1012,6 +1061,24 @@ mod tests {
             same::<Vec<i64>>(input);
             same::<bool>(input);
             same::<Value>(input);
+            // r15 s3-size：悬浮层包改走树上解码的四个回包类型（`set-setting` / `deck-lib-list` / `bg-pin` /
+            // `get-card-details`）
+            same::<hm_contract::ipc::IpcApplied>(input);
+            same::<Vec<hm_contract::types::SavedDeck>>(input);
+            same::<hm_contract::bg_panel::BgPinReply>(input);
+            same::<Option<hm_contract::types::CardDetailVM>>(input);
+        }
+        // 上面四个类型的真实形状（成功 / 部分生效 / 失败信封带短因）
+        for input in [
+            r#"{"ok":true,"error":null,"applyErrors":["hotkeys"]}"#,
+            r#"{"ok":false,"error":"invalid","reason":{"key":"err.kind.other"}}"#,
+            r#"{"ok":true,"pins":{}}"#,
+            r#"{"ok":true,"pins":{"minions":["BG_1"]},"unknownCount":2}"#,
+        ] {
+            same::<hm_contract::ipc::IpcApplied>(input);
+            same::<hm_contract::bg_panel::BgPinReply>(input);
+            same::<Option<hm_contract::types::CardDetailVM>>(input);
+            same::<Vec<hm_contract::types::SavedDeck>>(input);
         }
         let tree: Value =
             serde_json::from_str(r#"{"ok":false,"error":"forbidden"}"#).expect("JSON");
@@ -1020,5 +1087,39 @@ mod tests {
             Ok(IpcReply::failed("forbidden")),
             "失败信封落 Failed"
         );
+    }
+
+    /// r15 s3-size 源码锁：悬浮层包里「数据或失败信封」回包一律在树上按变体试（[`cmd_reply`] / [`decode_ipc_reply`] /
+    /// [`ipc_reply_from_tree`]），不把 `IpcReply` 交给泛型解码入口（`cmd` / `decode_reply` / `decode_value` /
+    /// `decode_text`）——那会经 `IpcReply` 手写的 `Deserialize`，给该类型连同 `IpcResult` / `UiText` 整套多编一份
+    /// `serde_json` `&Value` 后端（twiggy @30915638：`&Value` 后端合计约 28 K raw，全部来自这几处）。
+    #[test]
+    fn overlay_ipc_replies_skip_the_contract_deserialize() {
+        fn prod(src: &str) -> &str {
+            src.split("#[cfg(test)]").next().unwrap_or_default()
+        }
+        for (file, src) in [
+            ("bridge.rs", prod(include_str!("bridge.rs"))),
+            ("overlay/host.rs", prod(include_str!("overlay/host.rs"))),
+            (
+                "components/card_zoom.rs",
+                prod(include_str!("components/card_zoom.rs")),
+            ),
+        ] {
+            for entry in ["cmd", "decode_reply", "decode_value", "decode_text"] {
+                for ty in ["IpcReply<", "_, IpcReply<"] {
+                    let bad = format!("{entry}::<{ty}");
+                    assert!(!src.contains(&bad), "{file} 生产代码里有 `{bad}`");
+                }
+            }
+        }
+        let host = prod(include_str!("overlay/host.rs"));
+        assert!(host.contains(r#"bridge::decode_ipc_reply("set-setting", &r)"#));
+        assert!(host.contains(r#"bridge::cmd_reply::<_, Vec<SavedDeck>>("deck-lib-list""#));
+        assert!(host.contains(r#"bridge::cmd_reply("bg-pin""#));
+        let zoom = prod(include_str!("components/card_zoom.rs"));
+        assert!(zoom.contains("bridge::cmd_reply::<_, Option<CardDetailVM>>(DETAILS_CMD"));
+        let bridge = prod(include_str!("bridge.rs"));
+        assert!(bridge.contains("ipc_reply_from_tree::<StateStreamSubscribed>(&tree)"));
     }
 }
