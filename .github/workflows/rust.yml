@@ -230,15 +230,22 @@ jobs:
       # xtask/min-tests.json 的 workspace 套登记的命令（与原来这一步逐字相同：test --locked --workspace --all-features）
       # 跑一遍、输出原样转打，再数 libtest 的 `test result:` 行：零匹配、有失败 / 被过滤、二进制数或通过数低于下限、
       # 下限落后实测 10% 以上都红（接替 run-tests.mjs 的 MIN_TESTS，防「门禁零匹配静默全绿」）。下限由编排者按门禁
-      # 实测回写，落后时报错里直接给出该回写的数。只接 workspace 套：hm-ui 原生单测 CI 从来没跑过，要不要加进 CI 另议。
+      # 实测回写，落后时报错里直接给出该回写的数。hm-ui 套在下面单列一步（A4）。
       # pre_push.rs 的 ci_gates_are_covered 要求 CI 里有一条逐字的 cargo test 门禁行，由 windows 作业那一步满足。
       # 删 npm 时不用动。
       - name: cargo test + test floor (xtask min-tests)
         run: cargo xtask min-tests --run --suite workspace
+      # r15 ext A4 / C2：hm-ui 是独立工作区（根 Cargo.toml 的 exclude），根上的 clippy / cargo test 都不覆盖它，原先
+      # 只有本地 pre-push 的 clippy-hm-ui 与 min-tests 的 hm-ui 套在查。clippy 按 wasm32（出货目标；本作业已装该
+      # target），命令与 xtask/src/tasks/pre_push.rs 的 clippy-hm-ui 逐字相同（ci_gates_are_covered 锁）；原生单测
+      # 照 xtask/min-tests.json 的 hm-ui 套登记的命令跑并判用例数下限，口径同上一步。
+      - run: cargo clippy --locked --manifest-path crates/hm-ui/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings
+      - name: hm-ui native tests + floor (xtask min-tests)
+        run: cargo xtask min-tests --run --suite hm-ui
       # EN-13c：Rust 覆盖率只作 artifact、不设阈值、不参与判绿（同 ci.yml 的 TS 覆盖率口径）。
       # 放在 cargo test 之后单独跑而不是替换它：llvm-cov 缺省不跑 doctest，替换会悄悄缩小门禁面。
       # 产物写进 target/（已 .gitignore），不影响下面的「工作区必须干净」。
-      # continue-on-error：测试已由上一步判过，这一步只可能因插桩 / 工具链出问题而失败，不该染红作业
+      # continue-on-error：测试已由前面的 min-tests 判过，这一步只可能因插桩 / 工具链出问题而失败，不该染红作业
       - name: Coverage (cargo llvm-cov, lcov, no threshold)
         continue-on-error: true
         run: cargo llvm-cov --locked --workspace --all-features --lcov --output-path target/lcov.info
