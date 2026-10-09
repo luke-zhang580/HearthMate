@@ -11,7 +11,7 @@
 //! | CR-53 主窗销毁 → 悬浮层 / 面板一并销毁 | [`main_window_destroyed_tears_down_overlay_and_panels`]（事件那一跳见 `windows::tests` 的源码守卫） |
 //! | AR-01 set-setting 同键读改写串行 | [`set_setting_read_modify_write_is_serialized_but_geometry_is_not`] |
 //! | AR-05 穿透循环 panic 兜底 | [`click_through_panic_falls_back_to_force_click_through`] |
-//! | CR-54 进程探测随拍查显示器 | [`process_check_tick_polls_display_changes`]（源码守卫：探测一拍要起 `spawn_blocking`） |
+//! | CR-54 / IR-D-07 进程探测随拍查显示器、安装目录变了要广播 | [`process_check_tick_polls_display_changes`]（[`crate::app::ProcessIoEffects`]；IO 交 `spawn_blocking` 见白名单源码守卫 [`process_check_tick_keeps_file_io_off_the_async_worker`]） |
 //! | 广播：引擎写入 → 每扇窗收到热帧 + FrameHub | [`deliver_frame_carries_engine_writes_to_every_window`] |
 //! | 广播走每窗 Channel（w0-channel）：订阅了的窗口经 Channel 收热帧、其余收事件 | [`deliver_frame_writes_subscribed_windows_through_their_channel`] |
 //! | 按窗口裁剪（r10-gaps-b）：悬浮层 / 面板的 Channel 帧无 `status.page` / `.onboarding`，主窗的无 `overlay`，`get-state` 全量 | [`channel_frames_are_trimmed_per_window_class`] |
@@ -329,29 +329,83 @@ fn click_through_panic_falls_back_to_force_click_through() {
     assert!(!fired.load(Ordering::SeqCst), "正常一拍不触发兜底");
 }
 
-/// CR-54：Tauri 没有 screen 事件，显示器增删 / 缩放变化随进程探测那一拍轮询。探测一拍要起
-/// `spawn_blocking`、查 Win32 进程，MockRuntime 下跑不起来，在源码上钉住这一跳。
+/// 记录型 [`crate::app::ProcessIoEffects`]：按调用顺序记下每一步，`install_dir_changed` 决定重算安装目录的结论。
+#[derive(Default)]
+struct ProcessIoRecorder {
+    calls: Mutex<Vec<&'static str>>,
+    install_dir_changed: bool,
+}
+
+impl ProcessIoRecorder {
+    fn push(&self, step: &'static str) {
+        self.calls.lock().expect("记录").push(step);
+    }
+
+    fn take(&self) -> Vec<&'static str> {
+        std::mem::take(&mut *self.calls.lock().expect("记录"))
+    }
+}
+
+impl crate::app::ProcessIoEffects for ProcessIoRecorder {
+    fn rerun_log_config(&self) -> bool {
+        self.push("log_config");
+        false
+    }
+    fn refresh_logs(&self) -> bool {
+        self.push("logs");
+        false
+    }
+    fn refresh_install_dir(&self) -> bool {
+        self.push("install_dir");
+        self.install_dir_changed
+    }
+    fn refit_on_display_change(&self) {
+        self.push("refit");
+    }
+}
+
+/// CR-54：Tauri 没有 screen 事件，显示器增删 / 缩放变化随进程探测那一拍轮询——阻塞池那一半
+/// （[`crate::app::process_io_steps`]）每拍都查显示器；炉石刚退出时先重跑 `log.config` 自检（F2-01）。
+/// A10：经效果替身断言调用序列，替掉钉 `hs_process_io_tick` 函数体的源码锁。
 #[test]
 fn process_check_tick_polls_display_changes() {
-    let src = include_str!("app.rs");
-    let body = |head: &str| {
-        src.split(head)
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .unwrap_or_else(|| panic!("找不到 {head}"))
-    };
-    // IR2-J-08：文件 IO 与窗口 getter 整体在阻塞池里的 hs_process_io_tick
+    let fx = ProcessIoRecorder::default();
     assert!(
-        body("async fn hs_process_check_tick(")
-            .contains("hs_process_io_tick(&io_handle, exited, smoke)"),
-        "进程探测一拍没有把 IO 交给阻塞池"
+        !crate::app::process_io_steps(false, &fx),
+        "什么都没变：不广播"
     );
-    assert!(
-        body("fn hs_process_io_tick(").contains("crate::windows::refit_on_display_change(handle);"),
-        "进程探测一拍没有检查显示器变化（CR-54）"
+    assert_eq!(fx.take(), ["logs", "install_dir", "refit"]);
+    assert!(!crate::app::process_io_steps(true, &fx));
+    assert_eq!(
+        fx.take(),
+        ["log_config", "logs", "install_dir", "refit"],
+        "炉石刚退出：先重跑 log.config 自检"
     );
 }
 
+/// IR-D-07：进程探测一拍重算安装目录后，目录或 F2-05 拒绝原因变了就要广播——炉石没开时
+/// 跟窗 / 内存读取 / watcher 都不推帧，旧实现只写进 `Ctx`，设置页的拒绝原因永远到不了渲染层。
+/// 重算本身报不报变化见 `app::tests` 的 `refresh_hs_install_dir_reports_reject_changes`；
+/// A10：经效果替身驱动 [`crate::app::process_io_steps`]，替掉源码锁。
+#[test]
+fn process_check_tick_broadcasts_install_dir_changes() {
+    let fx = ProcessIoRecorder {
+        install_dir_changed: true,
+        ..ProcessIoRecorder::default()
+    };
+    assert!(
+        crate::app::process_io_steps(false, &fx),
+        "安装目录 / 拒绝原因变了：要广播（IR-D-07）"
+    );
+    assert_eq!(
+        fx.take(),
+        ["logs", "install_dir", "refit"],
+        "变了也照样查显示器"
+    );
+}
+
+/// A10 白名单：待编排者裁——「IO 不占 tokio 工作线程」无运行期替身（MockRuntime 跑不起 Win32 进程探测）。
+///
 /// IR2-J-08：进程探测的 async 拍体里不直接做文件 IO（安装目录候选 / log.config / Logs 探测都在
 /// `spawn_blocking` 里的 `hs_process_io_tick`），tokio 工作线程不会被断开的网络盘挂住。
 #[test]
@@ -371,24 +425,10 @@ fn process_check_tick_keeps_file_io_off_the_async_worker() {
         assert!(!tick.contains(io), "async 拍体里直接调了 {io}");
     }
     assert!(tick.contains("spawn_blocking(move ||"));
-}
-
-/// IR-D-07：进程探测一拍重算安装目录后，目录或 F2-05 拒绝原因变了就要广播——炉石没开时
-/// 跟窗 / 内存读取 / watcher 都不推帧，旧实现只写进 `Ctx`，设置页的拒绝原因永远到不了渲染层。
-/// 探测一拍要起 `spawn_blocking`、查 Win32 进程，MockRuntime 下跑不起来，在源码上钉住这一跳；
-/// 重算本身报不报变化见 `app::tests` 的 `refresh_hs_install_dir_reports_reject_changes`。
-#[test]
-fn process_check_tick_broadcasts_install_dir_changes() {
-    let src = include_str!("app.rs");
-    // IR2-J-08 起重算在阻塞池里的 hs_process_io_tick，结论并回拍体后广播
-    let body = src
-        .split("fn hs_process_io_tick(")
-        .nth(1)
-        .and_then(|s| s.split("\n}\n").next())
-        .expect("hs_process_io_tick 的函数体");
+    // 自 `process_check_tick_polls_display_changes` 并入：文件 IO 与窗口 getter 整体交阻塞池里的 hs_process_io_tick
     assert!(
-        body.contains("should_broadcast |= refresh_hs_install_dir(handle);"),
-        "进程探测一拍重算安装目录后没有按结果广播（IR-D-07）"
+        tick.contains("hs_process_io_tick(&io_handle, exited, smoke)"),
+        "进程探测一拍没有把 IO 交给阻塞池"
     );
 }
 

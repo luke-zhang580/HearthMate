@@ -313,40 +313,96 @@ pub fn boot_runtime(app: &AppHandle) {
     }
 
     let started = std::time::Instant::now();
-    // 6. 悬浮层（主线程上建，建完即可下发穿透态）
-    tracing::debug!("[boot] 悬浮层");
-    crate::overlay::update_overlay_visibility(app);
-
-    // 7. 常驻服务：这里只起线程 / 排任务（都是非阻塞的 spawn）
-    tracing::debug!("[boot] 常驻服务");
-    // 日志轮询 / 内存读取 / 引擎定时器
-    crate::watcher::spawn_log_watcher(app);
-    crate::engine::spawn_engine_timers(app);
-    crate::memory::spawn_memory_reader(app);
-    crate::memory::spawn_window_tracker(app);
-    crate::overlay::spawn_click_through_loop(app);
-    crate::clipboard::sync_clipboard_watch(app);
-    spawn_hs_process_check(app);
-    crate::update::schedule_update_check(app);
-    // 上次退出时 spill 的战绩重投（`Stores::on_match` 的接线此刻已完成）：交持久化线程，与落库链
-    // 同一条 FIFO，投完由它广播（IR2-H-09：旧实现在这个回调里逐条 WAL fsync，主窗 / 托盘跟着卡住）
-    schedule_pending_replay(app);
-    crate::stores::spawn_store_tasks(app);
-    // 文件 IO 与建窗挪出 Ready 回调（IR2-H-09）：log.config 读改写、独立面板建窗（每扇一个 webview）、
-    // 集成同步（读凭据管理器）都在阻塞池里做，事件循环先把主窗与悬浮层亮出来
-    let background = app.clone();
-    tauri::async_runtime::spawn_blocking(move || boot_runtime_background(&background, smoke));
+    ready_steps(&ctx, &TauriReady { app, smoke });
     tracing::info!(
         "[boot] 就绪（Ready 回调用时 {} ms）",
         started.elapsed().as_millis()
     );
-    broadcast(app);
+}
+
+/// `RunEvent::Ready` 回调在事件循环主线程上做的事（IR2-H-09 / A2-06）。生产接 [`TauriReady`]，
+/// 测试接记录型替身（A10：替掉钉 `boot_runtime` 函数体的源码锁）：回调里只有这几步，文件 IO、
+/// 独立面板建窗、集成同步都在 `spawn_background` 交出去的阻塞池里。
+pub(crate) trait ReadyEffects {
+    /// 悬浮层显隐 + 起常驻服务（只起线程 / 排任务，都是非阻塞的 spawn）。
+    fn start_services(&self);
+    /// 上次 spill 的战绩重投交持久化线程（[`schedule_pending_replay`]）。
+    fn schedule_pending_replay(&self);
+    /// 存储的后台任务（[`crate::stores::spawn_store_tasks`]）。
+    fn start_store_tasks(&self);
+    /// 面板建窗 / `log.config` 自检 / 集成同步交阻塞池（[`boot_runtime_background`]）。
+    fn spawn_background(&self);
+    /// 广播一帧。
+    fn broadcast(&self);
+    /// 显示主窗。
+    fn show_main_window(&self);
+}
+
+/// Ready 回调的可测主体：按序走 [`ReadyEffects`]；「启动时最小化到托盘」时不显示主窗（A2-06）。
+pub(crate) fn ready_steps(ctx: &AppContext, fx: &impl ReadyEffects) {
+    fx.start_services();
+    fx.schedule_pending_replay();
+    fx.start_store_tasks();
+    fx.spawn_background();
+    fx.broadcast();
     // 主窗在 tauri.conf 里 visible=false，等事件循环 Ready 后再 show：
     // 建窗阶段就 visible 会在 WebView 导航完成前闪一帧空白。
     // 「启动时最小化到托盘」时不显示（A2-06，TS `if (!smoke && !startHidden()) show()`）：
     // 第一阶段已按同一判定 hide，这里再 show 会让每次登录都弹出主窗并抢焦点。
-    if !start_hidden_now(&ctx) {
-        crate::windows::show_main_window(app);
+    if !start_hidden_now(ctx) {
+        fx.show_main_window();
+    }
+}
+
+/// 生产的 [`ReadyEffects`]。
+struct TauriReady<'a> {
+    app: &'a AppHandle,
+    smoke: bool,
+}
+
+impl ReadyEffects for TauriReady<'_> {
+    fn start_services(&self) {
+        let app = self.app;
+        // 6. 悬浮层（主线程上建，建完即可下发穿透态）
+        tracing::debug!("[boot] 悬浮层");
+        crate::overlay::update_overlay_visibility(app);
+        // 7. 常驻服务：这里只起线程 / 排任务（都是非阻塞的 spawn）
+        tracing::debug!("[boot] 常驻服务");
+        // 日志轮询 / 内存读取 / 引擎定时器
+        crate::watcher::spawn_log_watcher(app);
+        crate::engine::spawn_engine_timers(app);
+        crate::memory::spawn_memory_reader(app);
+        crate::memory::spawn_window_tracker(app);
+        crate::overlay::spawn_click_through_loop(app);
+        crate::clipboard::sync_clipboard_watch(app);
+        spawn_hs_process_check(app);
+        crate::update::schedule_update_check(app);
+    }
+
+    fn schedule_pending_replay(&self) {
+        // 上次退出时 spill 的战绩重投（`Stores::on_match` 的接线此刻已完成）：交持久化线程，与落库链
+        // 同一条 FIFO，投完由它广播（IR2-H-09：旧实现在这个回调里逐条 WAL fsync，主窗 / 托盘跟着卡住）
+        schedule_pending_replay(self.app);
+    }
+
+    fn start_store_tasks(&self) {
+        crate::stores::spawn_store_tasks(self.app);
+    }
+
+    fn spawn_background(&self) {
+        // 文件 IO 与建窗挪出 Ready 回调（IR2-H-09）：log.config 读改写、独立面板建窗（每扇一个 webview）、
+        // 集成同步（读凭据管理器）都在阻塞池里做，事件循环先把主窗与悬浮层亮出来
+        let background = self.app.clone();
+        let smoke = self.smoke;
+        tauri::async_runtime::spawn_blocking(move || boot_runtime_background(&background, smoke));
+    }
+
+    fn broadcast(&self) {
+        broadcast(self.app);
+    }
+
+    fn show_main_window(&self) {
+        crate::windows::show_main_window(self.app);
     }
 }
 
@@ -1016,6 +1072,8 @@ pub fn apply_auto_launch(app: &AppHandle, source: AutoLaunchSource) -> Result<()
     result
 }
 
+/// 只在非 Windows 目标上编（A10 类型约束，替掉 `windows_autostart_never_goes_through_the_plugin`
+/// 源码锁）：Windows 分支调它编不过，只能走 [`apply_windows_auto_launch`]（E1-07）。
 #[cfg(not(windows))]
 fn apply_plugin_auto_launch(app: &AppHandle, want: bool) -> Result<(), String> {
     use tauri_plugin_autostart::ManagerExt as _;
@@ -2765,25 +2823,74 @@ fn hs_process_io_tick(handle: &AppHandle, exited: bool, smoke: bool) -> bool {
     let Some(ctx) = handle.try_state::<AppContext>() else {
         return false;
     };
+    process_io_steps(
+        exited,
+        &TauriProcessIo {
+            handle,
+            ctx: &ctx,
+            smoke,
+        },
+    )
+}
+
+/// 进程探测一拍里阻塞池那一半的四步（A10：生产接 [`TauriProcessIo`]，接线测试接记录型替身）。
+pub(crate) trait ProcessIoEffects {
+    /// 炉石刚退出：重跑 `log.config` 自检并落账，返回结论是否变了（F2-01）。
+    fn rerun_log_config(&self) -> bool;
+    /// 静默重探 Logs 目录，返回是否变了。
+    fn refresh_logs(&self) -> bool;
+    /// 重算安装目录，返回目录或 F2-05 拒绝原因是否变了（IR-D-07）。
+    fn refresh_install_dir(&self) -> bool;
+    /// 显示器增删 / 缩放变化时重新贴合窗口（CR-54）。
+    fn refit_on_display_change(&self);
+}
+
+/// [`hs_process_io_tick`] 的可测主体；返回是否该广播。
+pub(crate) fn process_io_steps(exited: bool, fx: &impl ProcessIoEffects) -> bool {
     let mut should_broadcast = false;
-    // 炉石退出时会重写 log.config：刚退出就重跑一遍自检，下次启动前把配置补回来（F2-01）。
-    // 读改写在 `Ctx` 锁外（C1-06），结论回锁落账
+    // 炉石退出时会重写 log.config：刚退出就重跑一遍自检，下次启动前把配置补回来（F2-01）
     if exited {
-        let log_config = crate::log_config::run_hs_log_config(smoke);
+        should_broadcast |= fx.rerun_log_config();
+    }
+    should_broadcast |= fx.refresh_logs();
+    // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）；目录或 F2-05 拒绝原因变了要推帧
+    // （IR-D-07：炉石没开时跟窗 / 内存读取 / watcher 都不广播，不在这里推就到不了设置页）
+    should_broadcast |= fx.refresh_install_dir();
+    // 显示器增删 / 缩放变化：Tauri 没有 screen 事件，随这一拍轮询（CR-54）
+    fx.refit_on_display_change();
+    should_broadcast
+}
+
+/// 生产的 [`ProcessIoEffects`]（阻塞池线程上）。
+struct TauriProcessIo<'a> {
+    handle: &'a AppHandle,
+    ctx: &'a AppContext,
+    smoke: bool,
+}
+
+impl ProcessIoEffects for TauriProcessIo<'_> {
+    fn rerun_log_config(&self) -> bool {
+        // 读改写在 `Ctx` 锁外（C1-06），结论回锁落账
+        let log_config = crate::log_config::run_hs_log_config(self.smoke);
         let now = crate::logging::now_ms();
-        should_broadcast |= ctx.with(|c| {
+        self.ctx.with(|c| {
             let before = (c.log_config_changed, c.log_config_error.clone());
             crate::log_config::apply_hs_log_config(c, log_config, now);
             before != (c.log_config_changed, c.log_config_error.clone())
-        });
+        })
     }
-    should_broadcast |= refresh_hs_logs_silent(&ctx);
-    // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）；目录或 F2-05 拒绝原因变了要推帧
-    // （IR-D-07：炉石没开时跟窗 / 内存读取 / watcher 都不广播，不在这里推就到不了设置页）
-    should_broadcast |= refresh_hs_install_dir(handle);
-    // 显示器增删 / 缩放变化：Tauri 没有 screen 事件，随这一拍轮询（CR-54）
-    crate::windows::refit_on_display_change(handle);
-    should_broadcast
+
+    fn refresh_logs(&self) -> bool {
+        refresh_hs_logs_silent(self.ctx)
+    }
+
+    fn refresh_install_dir(&self) -> bool {
+        refresh_hs_install_dir(self.handle)
+    }
+
+    fn refit_on_display_change(&self) {
+        crate::windows::refit_on_display_change(self.handle);
+    }
 }
 
 /// 进程探测一拍的结果写进 `Ctx`，返回是否该广播（TS `checkHsProcess` 的回调体）。
@@ -3058,34 +3165,91 @@ impl ExitEffects for TauriExit<'_> {
 
 /// 退出清理（TS `shutdown`）。只跑一次；每一步都兜底，不让一个失败挡住后面的。
 pub fn shutdown(app: &AppHandle) {
-    // 只跑一次（AR-15：闸门在上下文里；上下文都没装配上时没有可重复的清理，照跑一遍无害）
-    if let Some(ctx) = app.try_state::<AppContext>() {
-        if !ctx.runtime().claim_shutdown() {
-            return;
-        }
+    shutdown_steps(&TauriShutdown { app });
+}
+
+/// 退出清理的各步（A2-13 / A10：生产接 [`TauriShutdown`]，测试接记录型替身断言顺序）。
+pub(crate) trait ShutdownEffects {
+    /// 抢「只跑一次」的闸门（AR-15）；`false` = 已有人清理过。
+    fn claim_shutdown(&self) -> bool;
+    /// 置退出中、几何补丁落盘、取消补建、排空落库链、存储检查点。
+    fn checkpoint_state(&self);
+    /// 集成停机（OBS 的「我们开的才停」收尾在这一步里）。
+    fn stop_integrations(&self);
+    /// 面板几何先收齐再一次原子写（M-16）并销毁独立面板。
+    fn destroy_extra_windows(&self);
+    /// 热键注销（投到主线程，IR2-J-01）。
+    fn unregister_hotkeys(&self);
+    /// 销毁托盘。
+    fn destroy_tray(&self);
+    /// 关滚动日志文件（[`close_logger`]）。
+    fn close_logger(&self);
+}
+
+/// [`shutdown`] 的可测主体。日志最后关（A2-13）：上面各步的告警与「清理完成」都要进文件。
+pub(crate) fn shutdown_steps(fx: &impl ShutdownEffects) {
+    if !fx.claim_shutdown() {
+        return;
     }
     tracing::info!("[shutdown] 开始清理");
-    if let Some(ctx) = app.try_state::<AppContext>() {
-        ctx.with(|c| c.is_quitting = true);
-        // 待写的几何补丁同步落盘（丢一次面板位置无所谓，但既然要退出就顺手写掉）；写盘在 `Ctx` 锁外（C1-06）
-        ctx.flush_settings();
-        // 退出中不补建任何窗口（AR-10）
-        ctx.recovery().cancel_all();
-        // 落库链先排空（AR-08），再做存储检查点：竞技场 / 品质的写盘防抖与重试队列一并落盘
-        flush_drains(app, std::time::Duration::from_secs(3));
-        ctx.stores().shutdown();
-    }
-    // 集成停机（OBS 的「我们开的才停」收尾在这一步里）
-    crate::integrations::host::stop_all(app);
-    // 面板几何先收齐再一次原子写（M-16）
-    crate::windows::destroy_extra_windows(app);
-    // 热键注销投到主线程（IR2-J-01）：`SettleObsThenExit` 在 tokio 线程上走到这里，旧实现在此
-    // 持插件锁等主线程，期间按一下热键进程就挂在退出途中
-    crate::hotkeys::unregister_overlay_hotkeys(app);
-    crate::tray::destroy_tray(app);
+    fx.checkpoint_state();
+    fx.stop_integrations();
+    fx.destroy_extra_windows();
+    fx.unregister_hotkeys();
+    fx.destroy_tray();
     tracing::info!("[shutdown] 清理完成");
-    // 日志最后关（A2-13）：上面各步的告警与「清理完成」都要进文件
-    close_logger(app);
+    fx.close_logger();
+}
+
+/// 生产的 [`ShutdownEffects`]。
+struct TauriShutdown<'a> {
+    app: &'a AppHandle,
+}
+
+impl ShutdownEffects for TauriShutdown<'_> {
+    fn claim_shutdown(&self) -> bool {
+        // 闸门在上下文里（AR-15）；上下文都没装配上时没有可重复的清理，照跑一遍无害
+        match self.app.try_state::<AppContext>() {
+            Some(ctx) => ctx.runtime().claim_shutdown(),
+            None => true,
+        }
+    }
+
+    fn checkpoint_state(&self) {
+        if let Some(ctx) = self.app.try_state::<AppContext>() {
+            ctx.with(|c| c.is_quitting = true);
+            // 待写的几何补丁同步落盘（丢一次面板位置无所谓，但既然要退出就顺手写掉）；写盘在 `Ctx` 锁外（C1-06）
+            ctx.flush_settings();
+            // 退出中不补建任何窗口（AR-10）
+            ctx.recovery().cancel_all();
+            // 落库链先排空（AR-08），再做存储检查点：竞技场 / 品质的写盘防抖与重试队列一并落盘
+            flush_drains(self.app, std::time::Duration::from_secs(3));
+            ctx.stores().shutdown();
+        }
+    }
+
+    fn stop_integrations(&self) {
+        crate::integrations::host::stop_all(self.app);
+    }
+
+    fn destroy_extra_windows(&self) {
+        crate::windows::destroy_extra_windows(self.app);
+    }
+
+    fn unregister_hotkeys(&self) {
+        // `SettleObsThenExit` 在 tokio 线程上走到这里，旧实现在此持插件锁等主线程，期间按一下热键
+        // 进程就挂在退出途中（IR2-J-01）
+        let app = self.app;
+        crate::hotkeys::unregister_overlay_hotkeys(app);
+    }
+
+    fn destroy_tray(&self) {
+        crate::tray::destroy_tray(self.app);
+    }
+
+    fn close_logger(&self) {
+        close_logger(self.app);
+    }
 }
 
 /// 关滚动日志文件（结算折叠计数、刷盘）。关闭后 `admit` 恒拒，所以只能是退出清理的最后一步。
@@ -3148,65 +3312,95 @@ mod tests {
         build_frame(c, seq, data).to_state_map()
     }
 
-    /// NEW-integ-04（= IR2-A-08-r1）：生产代码里不再有经 `c.tracker` 在 `Ctx` 内现取引擎的入口。旧的
-    /// `pub fn build_state_map / build_frame / build_hs_vm` 只有测试在用，但它们是 `pub`：将来有人在
-    /// `AppContext::with` 闭包里调，debug 构建 panic、release 是真实的 `Ctx` → 引擎反序嵌套。
+    /// NEW-integ-04（= IR2-A-08-r1）：`Ctx` 锁内现取引擎（`AppContext::with` 闭包里进引擎锁）是反序，
+    /// debug 构建当场 panic（带秩锁，引擎秩在 `Ctx` 之前）。A10：替掉「生产代码里不得出现
+    /// `pub fn build_state_map(` / `collect(&c.tracker)`」的源码锁——那几个适配器之所以危险，正是因为
+    /// 它们在 `Ctx` 内取引擎；这里直接断言这条嵌套会被锁序拦下。
+    #[cfg(debug_assertions)]
     #[test]
-    fn production_code_has_no_ctx_to_engine_adapters() {
-        let src = include_str!("app.rs");
-        let prod = src
-            .split("#[path = \"app_drain_tests.rs\"]")
-            .next()
-            .expect("生产段");
-        for gone in [
-            "pub fn build_state_map(",
-            "pub fn build_frame(",
-            "pub fn build_hs_vm(",
-        ] {
-            assert!(
-                !prod.contains(gone),
-                "{gone} 已删：生产只走 serial_frame 的三段（引擎锁外先取、Ctx 锁内只抄）"
-            );
+    fn engine_lock_inside_ctx_panics_in_debug_builds() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let nested = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ctx.with(|_c| ctx.engine().with(|_e| ()))
+        }));
+        let msg = nested
+            .expect_err("Ctx 锁内取引擎锁必须报反序")
+            .downcast::<String>()
+            .map(|m| *m)
+            .unwrap_or_default();
+        assert!(msg.contains("engine") && msg.contains("ctx"), "{msg}");
+    }
+
+    /// 记录型效果替身：按调用顺序记下每一步。
+    #[derive(Default)]
+    struct Recorder {
+        calls: std::cell::RefCell<Vec<&'static str>>,
+        refuse_claim: bool,
+    }
+
+    impl Recorder {
+        fn push(&self, step: &'static str) {
+            self.calls.borrow_mut().push(step);
         }
-        assert!(
-            !prod.contains("collect(&c.tracker)"),
-            "生产代码不得在 Ctx 内经 c.tracker 现取引擎"
-        );
+
+        fn take(&self) -> Vec<&'static str> {
+            std::mem::take(&mut *self.calls.borrow_mut())
+        }
+    }
+
+    impl super::ShutdownEffects for Recorder {
+        fn claim_shutdown(&self) -> bool {
+            self.push("claim");
+            !self.refuse_claim
+        }
+        fn checkpoint_state(&self) {
+            self.push("checkpoint");
+        }
+        fn stop_integrations(&self) {
+            self.push("integrations");
+        }
+        fn destroy_extra_windows(&self) {
+            self.push("panels");
+        }
+        fn unregister_hotkeys(&self) {
+            self.push("hotkeys");
+        }
+        fn destroy_tray(&self) {
+            self.push("tray");
+        }
+        fn close_logger(&self) {
+            self.push("close_logger");
+        }
     }
 
     /// A2-13：退出清理里**关日志是最后一步**。旧实现先关日志再停集成 / 收面板几何 / 销毁托盘，
     /// 这些步骤的告警和「清理完成」全被丢掉（`admit` 在关闭后恒 false），排查「退出后面板位置
-    /// 没存」「OBS 录像没停」时日志是空的。`shutdown` 绑死 `AppHandle<Wry>`，在源码上钉住顺序。
+    /// 没存」「OBS 录像没停」时日志是空的。A10：经 [`super::ShutdownEffects`] 记录调用序列断言顺序；
+    /// 闸门没抢到（AR-15 已清理过）时一步都不做。
     #[test]
     fn shutdown_closes_the_log_file_last() {
-        let src = include_str!("app.rs");
-        let body = src
-            .split("pub fn shutdown(app: &AppHandle) {")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("shutdown 的函数体");
-        assert!(
-            !body.contains(".close()"),
-            "shutdown 里不许中途关日志（统一走末尾的 close_logger）"
+        let fx = Recorder::default();
+        super::shutdown_steps(&fx);
+        assert_eq!(
+            fx.take(),
+            [
+                "claim",
+                "checkpoint",
+                "integrations",
+                "panels",
+                "hotkeys",
+                "tray",
+                "close_logger"
+            ],
+            "关日志必须是最后一步"
         );
-        let last_stmt = body
-            .lines()
-            .map(str::trim)
-            .rfind(|l| !l.is_empty() && !l.starts_with("//"))
-            .unwrap_or_default();
-        assert_eq!(last_stmt, "close_logger(app);", "关日志必须是最后一步");
-        for step in [
-            "integrations::host::stop_all(app)",
-            "destroy_extra_windows(app)",
-            "destroy_tray(app)",
-            "[shutdown] 清理完成",
-        ] {
-            let at = body.find(step).unwrap_or_else(|| panic!("缺步骤 {step}"));
-            assert!(
-                at < body.rfind("close_logger(app)").unwrap_or(0),
-                "{step} 要在关日志之前"
-            );
-        }
+        let again = Recorder {
+            refuse_claim: true,
+            ..Recorder::default()
+        };
+        super::shutdown_steps(&again);
+        assert_eq!(again.take(), ["claim"], "只跑一次：闸门没抢到就不再清理");
     }
 
     /// A2-06（= F2-06）：「启动时最小化到托盘」三项同时满足才隐藏（TS `startHidden`）；
@@ -3223,28 +3417,57 @@ mod tests {
         );
     }
 
-    /// A2-06 接线守卫：第二阶段末尾只在「非启动隐藏」时显示主窗。旧实现无条件
-    /// `show_main_window`，第一阶段刚按设置 hide 的主窗在每次登录时又弹出来并抢焦点。
-    /// `boot_runtime` 绑死 `AppHandle<Wry>`，在源码上钉住。
+    impl super::ReadyEffects for Recorder {
+        fn start_services(&self) {
+            self.push("services");
+        }
+        fn schedule_pending_replay(&self) {
+            self.push("replay");
+        }
+        fn start_store_tasks(&self) {
+            self.push("store_tasks");
+        }
+        fn spawn_background(&self) {
+            self.push("background");
+        }
+        fn broadcast(&self) {
+            self.push("broadcast");
+        }
+        fn show_main_window(&self) {
+            self.push("show_main");
+        }
+    }
+
+    /// A2-06 + IR2-H-09：Ready 回调（事件循环主线程）只做 [`super::ReadyEffects`] 这几步——战绩重投
+    /// 交持久化线程、面板建窗 / `log.config` / 集成同步整体交阻塞池（`background`），不在回调里同步做；
+    /// 末尾只在「非启动隐藏」时显示主窗（旧实现无条件 `show_main_window`，第一阶段刚按设置 hide 的
+    /// 主窗在每次登录时又弹出来并抢焦点）。A10：替掉钉 `boot_runtime` 函数体的两条源码锁。
     #[test]
     fn boot_runtime_only_shows_main_window_when_not_start_hidden() {
-        let src = include_str!("app.rs");
-        let body = src
-            .split("pub fn boot_runtime(app: &AppHandle) {")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("boot_runtime 的函数体");
-        let show = body
-            .find("crate::windows::show_main_window(app)")
-            .expect("第二阶段仍要负责显示主窗");
-        let gate = body
-            .find("if !start_hidden_now(&ctx)")
-            .expect("显示主窗前要判 start_hidden");
-        assert!(gate < show, "判定要在显示之前");
-        assert!(
-            !body[gate..show].contains('}'),
-            "show_main_window 必须在 start_hidden 判定的分支里"
-        );
+        const READY: [&str; 5] = [
+            "services",
+            "replay",
+            "store_tasks",
+            "background",
+            "broadcast",
+        ];
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let fx = Recorder::default();
+        super::ready_steps(&ctx, &fx);
+        let mut shown = READY.to_vec();
+        shown.push("show_main");
+        assert_eq!(fx.take(), shown, "常态：Ready 末尾显示主窗");
+        let mut patch = serde_json::Map::new();
+        patch.insert("startMinimized".to_string(), serde_json::json!(true));
+        patch.insert("minimizeToTray".to_string(), serde_json::json!(true));
+        ctx.write_settings(&patch).expect("写盘");
+        ctx.with(|c| c.tray_present = true);
+        super::ready_steps(&ctx, &fx);
+        assert_eq!(fx.take(), READY, "启动隐藏：不显示主窗");
+        ctx.with(|c| c.tray_present = false);
+        super::ready_steps(&ctx, &fx);
+        assert_eq!(fx.take(), shown, "托盘没建起来：照常显示主窗");
     }
 
     /// E1-07：Windows 自启按「Run 值是否**逐字**等于带引号的当前 exe」判定要不要重写。
@@ -3324,7 +3547,13 @@ mod tests {
             plan(Some(cmd), true, false, Some(cmd), S::UserToggle),
             P::Delete
         );
-        // 设置页那条副作用走 UserToggle，启动走 Boot（接线）
+    }
+
+    /// A10 白名单：待编排者裁——自启来源的接线实参（启动期 `Boot` / 设置页 `UserToggle`，IR2-J-06）
+    /// 无行为替身：`apply_auto_launch` 绑 `AppHandle<Wry>`，Windows 分支走 winreg；判定本身见
+    /// `boot_reconcile_respects_task_manager_disabled`。
+    #[test]
+    fn auto_launch_sources_are_wired_boot_and_user_toggle() {
         let core = include_str!("ipc/core.rs");
         assert!(core.contains(
             "SideEffect::ApplyAutoLaunch => {\n            crate::app::apply_auto_launch(app, crate::app::AutoLaunchSource::UserToggle)"
@@ -3350,24 +3579,6 @@ mod tests {
             !disabled(&[0x03]),
             "长度不够：按启用（不因读不懂就改用户设置）"
         );
-    }
-
-    /// E1-07 接线守卫：Windows 上不再调插件的 enable()（它写不带引号的 Run 值），一律走 winreg。
-    #[test]
-    fn windows_autostart_never_goes_through_the_plugin() {
-        let src = include_str!("app.rs");
-        let body = src
-            .split("pub fn apply_auto_launch(app: &AppHandle, source: AutoLaunchSource) -> Result<(), String> {")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("apply_auto_launch 的函数体");
-        let win = body
-            .split("#[cfg(windows)]")
-            .nth(1)
-            .and_then(|s| s.split("#[cfg(not(windows))]").next())
-            .expect("Windows 分支");
-        assert!(win.contains("apply_windows_auto_launch("));
-        assert!(!win.contains("apply_plugin_auto_launch("));
     }
 
     #[test]
@@ -3594,14 +3805,6 @@ mod tests {
             T,
         );
         assert!(c.log_config_error.is_none(), "读改写成功清掉错误");
-        // 落账那一半不得再碰文件：源码里只调结论落账，不调读改写
-        let src = include_str!("log_config.rs");
-        let body = src
-            .split("pub fn apply_hs_log_config(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .expect("apply_hs_log_config 函数体");
-        assert!(!body.contains("ensure_log_config("), "落账里不得做 IO");
     }
 
     /// F2-01：「我已重启」重跑发现文件已合规，不再等于「已生效」——只有炉石进程真换过
@@ -3710,55 +3913,6 @@ mod tests {
         assert_eq!(ctx.with(|c| c.onboard.hs_path_reject), None);
     }
 
-    /// IR2-H-09 接线守卫：`RunEvent::Ready` 回调（事件循环主线程）里不再同步做待写队列重投（逐条
-    /// fsync）、`log.config` 读改写、独立面板建窗与集成同步——重投交持久化线程，其余进阻塞池；
-    /// `setup()` 里的分段耗时进日志。
-    #[test]
-    fn ready_callback_keeps_file_io_and_panel_creation_off_the_main_thread() {
-        let src = include_str!("app.rs");
-        let body = |head: &str| {
-            src.split(head)
-                .nth(1)
-                .and_then(|s| s.split("\n}\n").next())
-                .unwrap_or_else(|| panic!("找不到 {head}"))
-        };
-        let ready = body("pub fn boot_runtime(app: &AppHandle) {");
-        for forbidden in [
-            "replay_pending_matches(",
-            "run_hs_log_config(",
-            "sync_extra_windows(",
-            "integrations::host::sync(",
-        ] {
-            assert!(
-                !ready.contains(forbidden),
-                "Ready 回调里直接做了 {forbidden}"
-            );
-        }
-        assert!(ready.contains("schedule_pending_replay(app);"));
-        assert!(
-            ready.contains("spawn_blocking(move || boot_runtime_background(&background, smoke))")
-        );
-        let replay = body("fn schedule_pending_replay(app: &AppHandle) {");
-        assert!(
-            replay.contains("persister.run_job(job)"),
-            "重投要交持久化线程"
-        );
-        let background = body("fn boot_runtime_background(app: &AppHandle, smoke: bool) {");
-        for step in [
-            "crate::windows::sync_extra_windows(app)",
-            "crate::log_config::run_hs_log_config(smoke)",
-            "crate::integrations::host::sync(app)",
-            "crate::integrations::twitch_auth::spawn_refresher(app)",
-        ] {
-            assert!(background.contains(step), "后台启动项缺 {step}");
-        }
-        let boot = body("pub fn boot(app: &AppHandle, smoke: bool) {");
-        assert!(
-            boot.contains("started.elapsed().as_millis()"),
-            "setup 分段耗时要进日志"
-        );
-    }
-
     /// IR2-D-03：主窗收在托盘里（没有任务栏按钮）时「我方回合」改闪炉石窗口；主窗在任务栏上照旧闪主窗；
     /// 炉石没在跑 / 窗口不在时不拿句柄（旧实现只闪主窗，出厂设置下提醒不可见）。
     #[test]
@@ -3792,18 +3946,11 @@ mod tests {
         assert_eq!(super::hs_window_handle(&c), None, "炉石没在跑");
         with_window(&mut c, true, false);
         assert_eq!(super::hs_window_handle(&c), None, "窗口不在");
-        let src = include_str!("app.rs");
-        let body = src
-            .split("pub fn maybe_flash_turn(app: &AppHandle) {")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("maybe_flash_turn 的函数体");
-        assert!(body.contains("crate::policy::turn_flash_target(main_on_taskbar, hs_hwnd)"));
-        assert!(body.contains("crate::windows::flash_window_handle(hwnd, true)"));
     }
 
     /// IR2-J-13：退出途中收到第二实例 → 计划为「收尾完重启」并记下标记；常态只拉主窗、不记标记；
-    /// 冒烟从不重启。接线（单实例回调 → `on_second_instance`，Exit 分支末尾按标记重启）在源码上钉住。
+    /// 冒烟从不重启。接线（单实例回调 → `on_second_instance`，Exit 分支先清理后按标记重启）随 lib.rs 的
+    /// 主线程入口一起钉在 `crate::tests::main_thread_entry_points_are_guarded`（A10 白名单）。
     #[test]
     fn second_instance_during_quit_restarts_after_exit() {
         use crate::policy::SecondInstancePlan as P;
@@ -3822,19 +3969,6 @@ mod tests {
             P::ShowMain,
             "冒烟从不重启"
         );
-        let lib = include_str!("lib.rs");
-        assert!(
-            lib.contains("supervise::guard_main(\"单实例回调\", || app::on_second_instance(app))")
-        );
-        let exit = lib
-            .split("tauri::RunEvent::Exit => {")
-            .nth(1)
-            .and_then(|s| s.split("\n        }\n").next())
-            .expect("Exit 分支");
-        let cleanup = exit.find("app::shutdown(app)").expect("先清理");
-        let restart = exit.find("tauri::process::restart(").expect("按标记重启");
-        assert!(cleanup < restart, "清理之后才重启");
-        assert!(exit.contains("app::restart_after_exit_requested(app)"));
     }
 
     /// IR2-J-09：进程探测在持安装目录缓存锁期间 panic 过（监督器已重启循环、锁已毒化），之后的重算

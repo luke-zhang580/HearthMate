@@ -461,9 +461,12 @@ fn spawn_smoke_exit(
 mod tests {
     use super::startup_failure_text;
 
+    /// A10 白名单：`unsafe` 安全不变量（禁未注明前置条件的 `unsafe`），Windows 专属分支 Linux 上的 clippy 看不到。
+    ///
     /// IR-G3-08：hm-app 的每个 `unsafe` 块都要紧挨一条 clippy 认得的 `// SAFETY:` 注释（半角冒号；
     /// 全角「SAFETY：」或「SAFETY 前置条件：」`undocumented_unsafe_blocks` 认不出），工作区 lint 表
     /// 开着这条。Win32 分支只在 Windows 目标上编译，Linux 上的 clippy 看不到，这里在源码上补一道。
+    /// 扫整个 `src/`（WP-2C P0-2）：旧版写死 6 个文件名，新增 / 搬走的含 `unsafe` 文件会静默漏扫。
     #[test]
     fn every_unsafe_block_has_a_safety_comment() {
         let manifest = include_str!("../../../Cargo.toml");
@@ -471,21 +474,29 @@ mod tests {
             manifest.contains("undocumented_unsafe_blocks = \"warn\""),
             "工作区 lint 表没开 undocumented_unsafe_blocks"
         );
-        let sources = [
-            ("app.rs", include_str!("app.rs")),
-            ("hs_path.rs", include_str!("hs_path.rs")),
-            ("overlay.rs", include_str!("overlay.rs")),
-            ("lib.rs", include_str!("lib.rs")),
-            ("windows.rs", include_str!("windows.rs")),
-            // IR2-D-02 的 WinHTTP FFI 只在 Windows 目标上编（NEW-integ-shell-perf-07）
-            (
-                "system_proxy/winhttp.rs",
-                include_str!("system_proxy/winhttp.rs"),
-            ),
-        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut pending = vec![root.clone()];
+        let mut sources = Vec::new();
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).expect("读 src 目录") {
+                let path = entry.expect("目录项").path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let name = path
+                        .strip_prefix(&root)
+                        .expect("src 内")
+                        .display()
+                        .to_string();
+                    sources.push((name, std::fs::read_to_string(&path).expect("读源码")));
+                }
+            }
+        }
+        sources.sort();
         let needle = concat!("unsafe", " {");
         let mut blocks = 0;
-        for (name, src) in sources {
+        for (name, src) in &sources {
+            let src = src.as_str();
             let prod = src.split("\n#[cfg(test)]\nmod tests").next().unwrap_or(src);
             let lines: Vec<&str> = prod.lines().collect();
             for (i, line) in lines.iter().enumerate() {
@@ -518,6 +529,8 @@ mod tests {
         );
     }
 
+    /// A10 白名单：待编排者裁——`run()` 第一步与 Win32 错误模式位只在 Windows 目标上存在，无行为替身。
+    ///
     /// IR2-J-08：进程最早处就设好错误模式（此后任何文件探测都不弹「驱动器中没有磁盘」），
     /// Windows 实现确实设了 `SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX`。
     #[test]
@@ -545,6 +558,8 @@ mod tests {
         assert!(win.contains("SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX)"));
     }
 
+    /// A10 白名单：主线程回调里的 panic 不得越过事件循环（越过即 abort），MockRuntime 不派发这些事件、无行为替身。
+    ///
     /// IR2-J-10 接线守卫：事件循环主线程上的入口（托盘菜单 / 托盘图标、全局热键、窗口事件、
     /// `RunEvent` 各分支、单实例回调）一律经 `supervise::guard_main` 进入。MockRuntime 不派发这些
     /// 事件，只能在源码上钉住；`guard_main` 本身的行为见 `supervise::tests`。
@@ -561,6 +576,20 @@ mod tests {
         ] {
             assert!(lib.contains(entry), "lib.rs 缺主线程入口守卫：{entry}");
         }
+        // IR2-J-13（自 `app::tests::second_instance_during_quit_restarts_after_exit` 并入）：单实例回调
+        // 交 `on_second_instance`；Exit 分支先清理、再按标记重启（`restart` 不返回，放前面清理就不跑了）
+        assert!(
+            lib.contains("supervise::guard_main(\"单实例回调\", || app::on_second_instance(app))")
+        );
+        let exit = lib
+            .split("tauri::RunEvent::Exit => {")
+            .nth(1)
+            .and_then(|s| s.split("\n        }\n").next())
+            .expect("Exit 分支");
+        let cleanup = exit.find("app::shutdown(app)").expect("先清理");
+        let restart = exit.find("tauri::process::restart(").expect("按标记重启");
+        assert!(cleanup < restart, "清理之后才重启");
+        assert!(exit.contains("app::restart_after_exit_requested(app)"));
         let windows = include_str!("windows.rs");
         let prod = windows
             .split("\n#[cfg(test)]\nmod tests")
