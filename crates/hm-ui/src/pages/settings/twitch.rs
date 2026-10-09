@@ -658,7 +658,7 @@ mod tests {
             0.0,
         );
         assert_eq!(
-            (g.phase, g.error),
+            (g.phase, g.error.clone()),
             (P::Waiting, None),
             "open 没开成：阶段照回包、不显示失败"
         );

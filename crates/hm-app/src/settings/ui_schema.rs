@@ -827,7 +827,7 @@ const ROWS: &[RowDef] = &[
         group: SettingGroup::System,
         label_key: Some("settings.startMinimized"),
         hint_key: Some("settings.startMinimizedHint"),
-        deps: &[D_TRAY],
+        deps: &[D_TRAY, D_TRAY_RESIDENT],
         ..BASE
     },
     RowDef {

@@ -357,9 +357,7 @@ pub fn verification_uri_is_trusted(uri: &str) -> bool {
     else {
         return false;
     };
-    let end = rest
-        .find(|c: char| matches!(c, '/' | '?' | '#'))
-        .unwrap_or(rest.len());
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let host = rest.get(..end).unwrap_or_default();
     TRUSTED_HOSTS.iter().any(|h| host.eq_ignore_ascii_case(h))
 }

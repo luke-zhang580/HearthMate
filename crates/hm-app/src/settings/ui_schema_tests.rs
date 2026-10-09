@@ -1066,9 +1066,13 @@ fn schema_round_trips_and_keeps_the_wire_shape() {
         wire["groups"][0],
         json!({ "group": "appearance", "labelKey": "settings.group.appearance", "icon": "i-palette" })
     );
+    // 按 id 找（新增依赖规则会挪动下标，r15 U3 加了 dep-tray-resident）
     assert_eq!(
-        wire["depRules"][8],
-        json!({ "id": "dep-proxy-manual", "key": "proxyMode", "equals": "manual" })
+        wire["depRules"]
+            .as_array()
+            .and_then(|rules| rules.iter().find(|r| r["id"] == "dep-proxy-manual"))
+            .cloned(),
+        Some(json!({ "id": "dep-proxy-manual", "key": "proxyMode", "equals": "manual" }))
     );
     assert_eq!(wire["normalOrder"][15], json!("set-ui-mode"));
     let back: SettingsUiSchema = serde_json::from_value(wire).expect("读回");

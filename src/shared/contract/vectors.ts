@@ -7630,6 +7630,12 @@ export const CONTRACT_VECTORS = {
       [
         "payload"
       ]
+    ],
+    [
+      "twitch-auth",
+      [
+        "payload"
+      ]
     ]
   ],
   "contractTypeNames": [
@@ -8028,6 +8034,10 @@ export const CONTRACT_VECTORS = {
     "StreakVM",
     "TrackedMechanic",
     "TrendTickVM",
+    "TwitchAuthAction",
+    "TwitchAuthPhase",
+    "TwitchAuthReply",
+    "TwitchAuthRequest",
     "UiMode",
     "UiModeSource",
     "UiText",

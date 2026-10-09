@@ -800,7 +800,7 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     group: 'system',
     labelKey: 'settings.startMinimized',
     hintKey: 'settings.startMinimizedHint',
-    rowClass: 'dep dep-tray',
+    rowClass: 'dep dep-tray dep-tray-resident',
     tag: 'label',
     control: { kind: 'switch' },
   },
