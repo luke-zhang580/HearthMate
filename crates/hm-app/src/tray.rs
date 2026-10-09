@@ -298,6 +298,8 @@ pub fn toggle_overlay_enabled(app: &AppHandle) {
         Ok(None) => return,
         Err(e) => {
             tracing::warn!("[tray] 切换悬浮层失败：{e}");
+            // U9：勾选项点下去时系统已自行翻转；设置没写成（内存已回滚）就按实际值重建菜单扳回来
+            sync_tray_menu(app);
             return;
         }
     }
@@ -317,6 +319,8 @@ pub fn toggle_click_through_lock(app: &AppHandle) {
         Ok(None) => return,
         Err(e) => {
             tracing::warn!("[tray] 切换锁定失败：{e}");
+            // U9：勾选项点下去时系统已自行翻转；设置没写成（内存已回滚）就按实际值重建菜单扳回来
+            sync_tray_menu(app);
             return;
         }
     };
@@ -382,6 +386,29 @@ mod tests {
             assert!(
                 !body.contains("!c.settings.flag("),
                 "{head}：不得在锁外取反"
+            );
+        }
+    }
+
+    /// U9 接线守卫：两个开关写设置失败时也要 `sync_tray_menu`——勾选项点击时系统已自行翻转勾选态，
+    /// 不重建菜单就和（已回滚的）设置对不上。
+    #[test]
+    fn tray_toggle_failures_resync_the_menu() {
+        let src = include_str!("tray.rs");
+        for head in [
+            "pub fn toggle_overlay_enabled(",
+            "pub fn toggle_click_through_lock(",
+        ] {
+            let err_arm = src
+                .split(head)
+                .nth(1)
+                .and_then(|s| s.split("\n}\n").next())
+                .and_then(|body| body.split("Err(e) => {").nth(1))
+                .and_then(|arm| arm.split("return;").next())
+                .expect("Err 分支");
+            assert!(
+                err_arm.contains("sync_tray_menu(app);"),
+                "{head}：写设置失败后没有扳回勾选态"
             );
         }
     }

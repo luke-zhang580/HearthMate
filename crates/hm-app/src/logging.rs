@@ -934,12 +934,37 @@ pub fn install_panic_hook(handle: Option<LogHandle>) {
             .location()
             .map_or_else(|| "<unknown>".to_string(), std::string::ToString::to_string);
         let payload = panic_payload_text(info.payload());
-        let body = format!("[panic] {location}: {payload}");
         if let Some(h) = handle.as_ref() {
+            // C13：带上堆栈。只在有文件日志时才抓（stderr 那份由上一个 hook 按 RUST_BACKTRACE 决定）；
+            // `force_capture` 不看环境变量，`{}` 是短格式、已跳过抓取本身那几帧。
+            let backtrace = std::backtrace::Backtrace::force_capture().to_string();
+            let body = panic_log_body(&location, &payload, &backtrace);
             let _ = log_panic_line(h, &body);
         }
         previous(info);
     }));
+}
+
+/// panic 日志里堆栈文本的上限（C13）。release 档 strip 之后只剩地址，8 KiB 足够看清调用链，
+/// 又不至于让一条 panic 把脱敏扫描拖长；整条仍受 [`LOG_MAX_ENTRY`] 截断。
+pub const PANIC_BACKTRACE_MAX_BYTES: usize = 8 * 1024;
+
+/// panic 那一条的正文：首行 `[panic] 位置: 载荷`（`early_logging` 等处按它找），其后接堆栈。
+/// 堆栈截到前 [`PANIC_BACKTRACE_MAX_BYTES`] 字节（落在字符边界上），截过的末尾标出来。
+pub(crate) fn panic_log_body(location: &str, payload: &str, backtrace: &str) -> String {
+    let head = format!("[panic] {location}: {payload}");
+    let bt = backtrace.trim_end();
+    if bt.is_empty() {
+        return head;
+    }
+    if bt.len() <= PANIC_BACKTRACE_MAX_BYTES {
+        return format!("{head}\nbacktrace:\n{bt}");
+    }
+    let mut end = PANIC_BACKTRACE_MAX_BYTES;
+    while !bt.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{head}\nbacktrace:\n{}\n…[backtrace truncated]", &bt[..end])
 }
 
 /// panic 时取 logger 的重试次数与间隔：别的线程正在写一行时稍等，同线程持锁（panic 发生在
@@ -984,8 +1009,9 @@ pub(crate) fn panic_payload_text(payload: &(dyn std::any::Any + Send)) -> String
 mod tests {
     use super::{
         dedup_key, format_log_body, format_log_line, home_variants, iso_ms, log_panic_line,
-        redact_home_paths, redact_log_text, rotated_log_name, rotation_plan, LogLevel,
-        RollingFileLogger, LOG_DEDUP_SLOTS, LOG_DEDUP_WINDOW_MS,
+        panic_log_body, redact_home_paths, redact_log_text, rotated_log_name, rotation_plan,
+        LogLevel, RollingFileLogger, LOG_DEDUP_SLOTS, LOG_DEDUP_WINDOW_MS,
+        PANIC_BACKTRACE_MAX_BYTES,
     };
 
     #[test]
@@ -1416,6 +1442,31 @@ mod tests {
         let text = std::fs::read_to_string(file).expect("读日志");
         assert!(text.contains("[ERROR] [panic] free"));
         assert!(!text.contains("held"));
+    }
+
+    /// C13：panic 正文首行不变，其后接堆栈；堆栈超 8 KiB 按字节截在字符边界上并标出。
+    #[test]
+    fn panic_body_appends_backtrace_capped_at_8k() {
+        assert_eq!(
+            panic_log_body("a.rs:1:2", "boom", ""),
+            "[panic] a.rs:1:2: boom"
+        );
+        assert_eq!(
+            panic_log_body("a.rs:1:2", "boom", "   0: f\n   1: g\n"),
+            "[panic] a.rs:1:2: boom\nbacktrace:\n   0: f\n   1: g"
+        );
+        // 3 字节的汉字铺满，8 KiB 不是 3 的倍数 → 必须往回退到字符边界，不能 panic
+        let long = "栈".repeat(PANIC_BACKTRACE_MAX_BYTES);
+        let body = panic_log_body("a.rs:1:2", "boom", &long);
+        let (head, rest) = body.split_once('\n').expect("多行");
+        assert_eq!(head, "[panic] a.rs:1:2: boom");
+        let bt = rest
+            .strip_prefix("backtrace:\n")
+            .and_then(|r| r.strip_suffix("\n…[backtrace truncated]"))
+            .expect("截断标记");
+        assert!(bt.len() <= PANIC_BACKTRACE_MAX_BYTES);
+        assert!(bt.len() > PANIC_BACKTRACE_MAX_BYTES - 3);
+        assert!(bt.chars().all(|c| c == '栈'));
     }
 
     /// 毒化的锁照样能写（上一个持锁线程 panic 退出）。
