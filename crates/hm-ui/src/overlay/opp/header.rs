@@ -360,6 +360,7 @@ mod tests {
         assert_eq!(n, 4);
     }
 
+    /// A10 白名单：W 待 hm-browser 场景替代：拉宽 / 缩放对手面板或改客户区后，副标题 chip 按新宽度重删。
     /// 源码锁（w4-parity-audit-b #66）：重删的 Effect 跟客户区与「对手面板尺寸」，量宽前先排落位轮次。
     #[test]
     fn chips_retrim_on_viewport_and_panel_size() {

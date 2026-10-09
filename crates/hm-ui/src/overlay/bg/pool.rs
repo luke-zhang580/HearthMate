@@ -530,6 +530,7 @@ mod tests {
         assert_eq!(find_minion(Some(&p), 1, "BG_NONE"), None);
     }
 
+    /// A10 白名单：W 待 hm-browser 场景替代：酒馆池行滚进视口才挂卡图背景，行卸载后观察器不再观察它。
     /// C-41 接线锁（观察器跑不到原生单测里）：行背景不再随行同步写，挂上后交懒加载器、卸下时停止观察。
     #[test]
     fn pool_row_tiles_go_through_lazy_loader() {
