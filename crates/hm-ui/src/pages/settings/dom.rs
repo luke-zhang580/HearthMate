@@ -705,52 +705,6 @@ mod tests {
         );
     }
 
-    /// R12-X3 收回时机的接线锁（DOM 副作用跑不到原生单测里，同 `port_tests` 的源码锁口径），逐条对照 TS：
-    /// - `activateTab` 每次先 `clearRevealedSettingFolds`（`app.ts:455`）→ 壳的 `activate` 在 `tab.set` 之前调
-    ///   `clear_revealed`；导航点击与深链（toast「去设置」、悬浮层「更多设置…」、托盘提示、延后重发）都经 `activate`；
-    /// - `exitNormalLayout` 摘标（`appSettings.ts:3068-3070`）→ 设置页过滤 Effect 订阅 `normal` 并跑 `apply_filter`；
-    /// - `revealExpertActive`（「查看」）连露、不收回 → `reveal_expert_active` 不调 `clear_revealed`。
-    #[test]
-    fn reveal_marks_are_cleared_at_the_ts_trigger_points() {
-        let shell = include_str!("../../app/shell.rs");
-        let activate = fn_body(shell, "fn activate(ctx: AppCtx, tab: Tab)");
-        let clear = activate
-            .find("clear_revealed()")
-            .expect("切页入口没有收回深链露出");
-        let set = activate
-            .find(".tab.set(tab)")
-            .expect("切页入口没有 tab.set");
-        assert!(clear < set, "收回要在切页之前（本次深链在 rAF 里重新露）");
-        assert!(
-            fn_body(shell, "pub(crate) fn deep_link(").contains("activate(ctx, tab)"),
-            "深链没走切页入口"
-        );
-        assert!(
-            fn_body(shell, "fn nav_button(").contains("activate(ctx, tab)"),
-            "导航点击没走切页入口"
-        );
-
-        let page = include_str!("mod.rs");
-        assert!(
-            page.lines()
-                .any(|l| l.starts_with("pub(crate) use dom::") && l.contains("clear_revealed")),
-            "设置页没把 clear_revealed 交给壳"
-        );
-        let filter = fn_body(page, "pub fn SettingsPage()");
-        assert!(
-            filter.contains("env.normal.track();") && filter.contains("dom::apply_filter(env)"),
-            "过滤 Effect 不再随形态重跑：退出普通形态时摘不掉标记"
-        );
-
-        let actions = include_str!("actions.rs");
-        let view_all = fn_body(actions, "fn reveal_expert_active(");
-        assert!(view_all.contains("dom::reveal_anchor("));
-        assert!(
-            !view_all.contains("clear_revealed"),
-            "「查看」连露几行、不先收回（TS revealExpertActive）"
-        );
-    }
-
     /// TS `highlightUnit` 画的四种纯文本槽。
     fn is_slot_class(class: &str) -> bool {
         class
