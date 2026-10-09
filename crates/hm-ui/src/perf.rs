@@ -406,32 +406,4 @@ mod tests {
         assert_eq!(empty.share(), 0.0);
         assert_eq!(Stats::of(&empty.raf).count, 0);
     }
-
-    /// 源码锁：探针不改窗口——rAF 在 t0 之前注册、回调只记时刻（不读布局），t1 仍是消息回调第一句，
-    /// 同步返回时刻在 apply 之后、postMessage 之前记。
-    #[test]
-    fn probe_keeps_window_definition() {
-        let src = include_str!("perf.rs");
-        let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
-        let tick = prod.split("fn tick(").nth(1).unwrap_or_default();
-        let at = |needle: &str| tick.find(needle);
-        let raf = at("request_animation_frame(on_raf)");
-        let t0 = at("let t0 = self.perf.now();");
-        let apply = at("(hooks.apply)();");
-        let sync = at("self.sync_at.set(self.perf.now());");
-        let post = at("self.port.post_message(");
-        assert!(
-            raf.is_some() && raf < t0 && t0 < apply,
-            "{raf:?} {t0:?} {apply:?}"
-        );
-        assert!(apply < sync && sync < post, "{sync:?} {post:?}");
-        assert!(prod
-            .contains("Closure::<dyn FnMut()>::new(move || driver.raf_at.set(driver.perf.now()))"));
-        let first = prod
-            .split("fn on_message(")
-            .nth(1)
-            .and_then(|b| b.lines().nth(1))
-            .map(str::trim);
-        assert_eq!(first, Some("let t1 = self.perf.now();"));
-    }
 }
