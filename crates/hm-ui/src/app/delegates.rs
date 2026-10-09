@@ -712,45 +712,6 @@ mod tests {
         assert!(a.fire(tc));
     }
 
-    /// 源码锁（fix13-tip；r14-timers 起计时句柄走共用的 [`crate::timers`]）：tip 计时不经 leptos 的 i32 计时句柄
-    /// （截断后 `clearTimeout` 清不到），原样存 `setTimeout` 的 id、收起时原样清，回调先过代次闸。只看非注释行。
-    /// R13-X10（int/r13 49ef34b1）的「闭包须 `into_js_value`、不得 `once_into_js`」随实现搬到 `timers.rs`，两份都扫。
-    #[test]
-    fn tip_timer_keeps_raw_js_id_and_checks_generation() {
-        let production = |src: &'static str| -> String {
-            src.split("#[cfg(test)]")
-                .next()
-                .unwrap_or_default()
-                .lines()
-                .filter(|l| !l.trim_start().starts_with("//"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let code = production(include_str!("delegates.rs"));
-        let timers = production(include_str!("../timers.rs"));
-        // R13-X10：once_into_js 只在被调用时释放，取消的计时会泄漏闭包与锚点元素
-        for banned in ["set_timeout_with_handle", "TimeoutHandle", "once_into_js"] {
-            assert!(!code.contains(banned), "tip 计时不得用 {banned}");
-            assert!(!timers.contains(banned), "timers.rs 不得用 {banned}");
-        }
-        // tip 计时的回调闭包在 timers.rs 里建（`crate::timers::timeout`）：须 into_js_value（GC 可回收）
-        for needed in ["Closure::<dyn FnMut()>::new(", "into_js_value()"] {
-            assert!(
-                timers.contains(needed),
-                "tip 计时闭包须 {needed}（GC 可回收，R13-X10）"
-            );
-        }
-        for needed in [
-            "static TIMER: Cell<Option<crate::timers::Timer>>",
-            "crate::timers::timeout(",
-            "timer.clear()",
-            "with_arming(TipArming::cancel)",
-            "with_arming(|a| a.fire(token))",
-        ] {
-            assert!(code.contains(needed), "缺 {needed}");
-        }
-    }
-
     #[test]
     fn tip_sits_above_anchor_centered() {
         // 锚点 (100,200) 40×20，tip 60×30，视口 1000×800

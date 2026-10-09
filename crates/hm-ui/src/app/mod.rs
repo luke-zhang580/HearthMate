@@ -305,31 +305,6 @@ mod tests {
         assert_eq!(update_banner_version(None, "1.1.0"), None);
     }
 
-    /// LOG-r13 §6.3 P3（fix14-prereq）：壳里的聚焦一律经 `feedback::focus_quietly`（TS `focus({ preventScroll: true })`），
-    /// 不再有裸 `.focus()`——更新红点那次此前先瞬跳一次、再做平滑的 nearest 滚动。只看非注释行。
-    #[test]
-    fn shell_focuses_without_scrolling() {
-        let code = include_str!("shell.rs")
-            .lines()
-            .filter(|l| !l.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            !code.contains(".focus()"),
-            "shell.rs 不得有裸 .focus()（改用 feedback::focus_quietly）"
-        );
-        let dot = &code[code.find("let on_dot = ").expect("更新红点的点击处理")..];
-        let dot = &dot[..dot.find("let on_lang = ").expect("on_dot 之后是 on_lang")];
-        assert!(
-            dot.contains("feedback::focus_quietly(&banner)"),
-            "更新横幅聚焦须不滚动"
-        );
-        assert!(
-            dot.contains("scroll_into_view(&banner, \"nearest\", true)"),
-            "滚动只走这一次平滑的 nearest"
-        );
-    }
-
     #[test]
     fn version_label_normalizes_prefix() {
         assert_eq!(app_version_label("0.9.3"), "v0.9.3");

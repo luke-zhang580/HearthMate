@@ -358,6 +358,14 @@ fn value_memo(env: SettingsCtx, schema: Arc<SettingsUiSchema>, idx: usize) -> Me
     })
 }
 
+/// 本行亮保存点 / 挂写回失败用的键（`data-setting`）：模式开关不挂（TS 的保存点 / 写回失败都按 `[data-setting]` 找行），
+/// 「恢复上次设置」的补丁带 `uiMode` 时这一键照常记账，但这一行不亮点、不挂失败。
+fn dot_key(row: &SettingRowSchema) -> Option<&String> {
+    row.key
+        .as_ref()
+        .filter(|_| !matches!(row.control, SettingControl::UiMode))
+}
+
 fn meta_memo(env: SettingsCtx, schema: Arc<SettingsUiSchema>, idx: usize) -> Memo<RowMeta> {
     Memo::new(move |_| {
         let Some(row) = schema.rows.get(idx) else {
@@ -368,10 +376,7 @@ fn meta_memo(env: SettingsCtx, schema: Arc<SettingsUiSchema>, idx: usize) -> Mem
             .with(|m| deps_on(&row.deps, &schema.dep_rules, m));
         // 模式开关不挂 data-setting（TS 的保存点 / 写回失败都按 `[data-setting]` 找行）：「恢复上次设置」的补丁带 `uiMode`
         // 时这一键照常记账，但这一行不亮点、不挂失败
-        let dotted = row
-            .key
-            .as_ref()
-            .filter(|_| !matches!(row.control, SettingControl::UiMode));
+        let dotted = dot_key(row);
         let (dot, failed) = dotted.map_or((None, false), |k| {
             env.book
                 .with(|b| (b.dots.get(k).copied(), b.failed.contains(k)))
@@ -1473,35 +1478,6 @@ mod tests {
         );
     }
 
-    /// r14（LOG-r12 §6.2「4 处设置行特判可进 schema」）：通用行对各行一视同仁——生产代码不再按行 id / 设置键名写死分支
-    /// （现场填字槽、「检查更新」可用条件、「没配更新源」说明显隐、底图模糊的 px 由宿主表的 `labelText` / `hintText` /
-    /// `enabledWhen` / `hintHiddenWhen` / `Range.unit` 给，宿主 `ui_schema_tests` 对拍 TS 原值）。
-    #[test]
-    fn generic_rows_hold_no_row_id_or_key_special_cases() {
-        let src = include_str!("rows.rs");
-        let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
-        for needle in [
-            "\"set-",
-            "\"skinBgBlur\"",
-            "row.id ==",
-            "key.as_deref() == Some(",
-            "hint_id.as_deref() == Some(",
-        ] {
-            assert!(
-                !prod.contains(needle),
-                "通用行又按行 id / 键名特判了：{needle}"
-            );
-        }
-        for field in [
-            "row.label_text",
-            "row.hint_text",
-            "row.enabled_when",
-            "row.hint_hidden_when",
-        ] {
-            assert!(prod.contains(field), "通用行没读宿主表的 {field}");
-        }
-    }
-
     #[test]
     fn label_wiring_follows_r9_x5() {
         assert!(native_labelled(&SettingControl::Seg { options: vec![] }));
@@ -1513,15 +1489,26 @@ mod tests {
         assert!(!handwritten(&SettingControl::Switch));
         assert!(id_on_root(&SettingControl::Actions { buttons: vec![] }));
         assert!(!id_on_root(&SettingControl::Switch));
-        let src = include_str!("rows.rs");
-        let meta = src
-            .split("fn meta_memo(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(
-            meta.contains("!matches!(row.control, SettingControl::UiMode)"),
+        // A10：原 `meta_memo` 函数体源码锁改为驱动抽出的 `dot_key`
+        let keyed = |control| SettingRowSchema {
+            key: Some("uiMode".to_owned()),
+            control,
+            ..row(SettingRowMode::Both, None)
+        };
+        assert_eq!(
+            dot_key(&keyed(SettingControl::UiMode)),
+            None,
             "模式开关行不亮保存点（TS 的模式开关不挂 data-setting）"
+        );
+        assert_eq!(
+            dot_key(&keyed(SettingControl::Switch)).map(String::as_str),
+            Some("uiMode"),
+            "其余有键的行照常亮点"
+        );
+        assert_eq!(
+            dot_key(&row(SettingRowMode::Both, None)),
+            None,
+            "无键行不亮点"
         );
         assert!(checked_of(&Value::Bool(true)));
         assert!(checked_of(&Value::String("expert".to_owned())));

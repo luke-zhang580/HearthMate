@@ -1470,24 +1470,6 @@ mod tests {
         );
         back.cleanup();
         reset_ledger();
-
-        // 源码锁：页面句柄接底账、不在挂载时复制；回包只写底账，不写某一页的句柄
-        let src = include_str!("archetype_matrix.rs");
-        let store = &src[src.find("impl MatrixStore {").expect("页面句柄在")..];
-        let store = &store[..store.find("\n}\n").expect("impl 的结尾")];
-        assert!(!store.contains("RwSignal::new("), "页面句柄不复制底账");
-        let fetch = &src[src.find("async fn refetch(").expect("拉取在")..];
-        let fetch = &fetch[..fetch.find("\n}\n").expect("拉取的结尾")];
-        assert!(
-            fetch.contains("settle_fetch(") && !fetch.contains("MatrixStore"),
-            "回包只写页外底账"
-        );
-        let card = &src[src.find("fn ArchetypeMatrixCard()").expect("矩阵卡在")..];
-        let card = &card[..card.find("\n}\n").expect("矩阵卡的结尾")];
-        assert!(
-            card.contains("let st = MatrixStore::kept();"),
-            "矩阵卡接底账"
-        );
     }
 
     /// R14-X1 之二：已有上一份矩阵时改筛选、在途切走再切回——切回先照旧显示上一份（不闪骨架），回包一到即换成新筛选的

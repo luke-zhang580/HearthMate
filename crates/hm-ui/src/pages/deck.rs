@@ -1644,34 +1644,23 @@ mod tests {
         });
         again.cleanup();
 
-        let src = include_str!("deck.rs");
-        let page_fn = &src[src.find("pub fn DeckPage()").expect("DeckPage 在")..];
-        assert!(
-            page_fn.contains("let mine = ImportForm::mine();")
-                && page_fn.contains("let opp = ImportForm::opp();"),
-            "卡组页的两张表单都要接底账"
-        );
-        for (submit, draft) in [
-            ("fn import_mine(", "clear_draft(&IMPORT_TEXT)"),
-            ("fn import_opp(", "clear_draft(&OPP_TEXT)"),
-        ] {
-            let body = &src[src.find(submit).expect("提交函数在")..];
-            let body = &body[..body.find("\n}\n").expect("提交函数的结尾")];
-            assert!(body.contains(draft), "{submit} 提交成功要清底账");
-        }
-        for (submit, ledger) in [
-            ("fn import_mine(", "show_import_msg("),
-            ("fn clear_mine(", "show_import_msg("),
-            ("fn import_opp(", "show_opp_msg("),
-            ("fn clear_opp(", "show_opp_msg("),
-        ] {
-            let body = &src[src.find(submit).expect("提交函数在")..];
-            let body = &body[..body.find("\n}\n").expect("提交函数的结尾")];
-            // 合并 r13 × r14：两张表单的提示都在页外底账，回包可能在切页之后才到——不写页面的 form.msg 句柄
-            assert!(
-                body.contains(ledger) && !body.contains("form.msg.set("),
-                "{submit} 的结果须写页外底账（{ledger}）"
+        // A10：原「DeckPage 接底账 / 提交函数写 show_*_msg」的源码锁改为底账往返——回包在切页之后才到时只写页外底账，
+        // 重挂的页面读得到（提交函数的异步接线原生跑不到，见 a10-cleanup.md L2）
+        show_import_msg(true, "已导入".to_owned());
+        show_opp_msg(false, "对手失败".to_owned());
+        let last = Owner::new();
+        last.with(|| {
+            assert_eq!(
+                ImportForm::mine().msg.get_untracked(),
+                Some((true, "已导入".to_owned())),
+                "我方结果写页外底账"
             );
-        }
+            assert_eq!(
+                ImportForm::opp().msg.get_untracked(),
+                Some((false, "对手失败".to_owned())),
+                "对手结果写页外底账"
+            );
+        });
+        last.cleanup();
     }
 }

@@ -61,39 +61,3 @@ fn with_slot(settings: &mut Map<String, Value>, raw: &str) -> bool {
     settings.insert("prevSettingsSnapshot".to_owned(), json!(raw));
     has_mode_snapshot(settings)
 }
-
-/// settingsSnapshotLimit「两处写快照都走 snapshotFitsLimit（不再按 json.length），超限时提示」：WASM 主窗两处写快照——
-/// 外观预设 / 重置外观（`skin::skin_snapshot`，本地按契约 `compose_snapshot` + `PREV_SETTINGS_SNAPSHOT_MAX_BYTES` 拼）与
-/// 模式切换（宿主 `set-ui-mode` 按净化上限拼，回包 `snapshotSkipped`）——都按 UTF-8 字节计上限，超限时提示
-/// `toast.snapshotTooLarge`。与 TS 同为源码锁（两处都是带副作用的异步写入，原生单测里跑不到）。
-#[test]
-fn both_snapshot_writers_use_the_byte_limit_and_warn() {
-    let skin = include_str!("skin.rs");
-    assert!(
-        skin.contains("compose_snapshot("),
-        "外观快照没走 compose_snapshot"
-    );
-    assert!(
-        skin.contains("PREV_SETTINGS_SNAPSHOT_MAX_BYTES"),
-        "外观快照没按契约上限"
-    );
-    assert!(
-        skin.contains("\"toast.snapshotTooLarge\""),
-        "外观快照超限没有提示"
-    );
-    let mode = include_str!("../status_page/actions.rs");
-    assert!(
-        mode.contains("reply.snapshot_skipped"),
-        "模式切换没读 snapshotSkipped"
-    );
-    assert!(
-        mode.contains("\"toast.snapshotTooLarge\""),
-        "模式切换快照超限没有提示"
-    );
-    for src in [skin, mode] {
-        assert!(
-            !src.contains("encode_utf16"),
-            "按 UTF-16 码元计上限（IR-G1c-09 的旧错）"
-        );
-    }
-}

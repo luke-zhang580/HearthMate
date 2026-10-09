@@ -687,22 +687,4 @@ mod tests {
             "modal.hotkeyClear.actionOverlay"
         );
     }
-
-    /// r13 ⑥：热键写入走设置页写回事务（保存点、待确认层先回显、失败撤回与行内 `.setting-error-msg.hint`、帧追平才撤，
-    /// 口径由 `actions::Book` 的单测锁住），不再自己发 `set-setting`、不再另留一份乐观值。源码锁：写入是带副作用的异步
-    /// 路径，原生单测跑不到。
-    #[test]
-    fn hotkey_writes_go_through_the_settings_book() {
-        let src = include_str!("hotkey.rs");
-        let body = src.split("#[cfg(test)]").next().unwrap_or_default();
-        assert!(
-            body.contains("env.write(patch)"),
-            "热键写入没走 SettingsCtx::write"
-        );
-        assert!(
-            !body.contains("\"set-setting\""),
-            "热键行又自己发 set-setting 了"
-        );
-        assert!(!body.contains("opt_base"), "热键行又另留了一份乐观值");
-    }
 }

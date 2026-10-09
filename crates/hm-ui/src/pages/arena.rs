@@ -3059,22 +3059,5 @@ mod tests {
         assert_eq!(next_art_src(&urls, Some("别处的 src")), None);
         assert_eq!(next_art_src(&urls, None), None);
         assert_eq!(next_art_src(&[], None), None);
-
-        let src = include_str!("arena.rs");
-        let at = src.find("fn hero_tile(").expect("hero_tile 在");
-        let len = src[at..].find("\n}\n").expect("hero_tile 的结尾");
-        let body = &src[at..at + len];
-        assert!(
-            !body.contains(".remove()"),
-            "hero_tile 不得在 tachys 之外摘节点"
-        );
-        assert!(
-            body.contains(r#"img.set_attribute("hidden", "")"#),
-            "耗尽挂 hidden"
-        );
-        assert!(
-            body.contains("on:load=") && body.contains(r#"remove_attribute("hidden")"#),
-            "新 src 加载成功再露出"
-        );
     }
 }

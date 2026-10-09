@@ -90,17 +90,26 @@ fn toggle_edit(id: &str) {
     bump(Tick::Rows);
 }
 
+/// 删除的二次确认框（外部审阅 U13）：danger，正文点名卡组。
+fn delete_confirm_spec(tr: Tr, name: &str) -> ConfirmSpec {
+    ConfirmSpec {
+        title: tr.get("decklib.delete"),
+        body: tr.fmt("decklib.deleteConfirm", &[("name", name)]),
+        // 没有 modal.deleteDeck.* 键：确认键用通用「确定」（同 TS confirmModal 不传 confirmLabel）
+        confirm_label: String::new(),
+        danger: true,
+    }
+}
+
+/// 删除成功的提示：「已删除卡组」，不是通用的「已清除」（外部审阅 U13）。
+fn deleted_toast_text(tr: Tr) -> String {
+    tr.get("decklib.deleted")
+}
+
 /// 「删除」：danger + 二次确认（§4.3），确认框点名卡组（外部审阅 U13）；成功后清掉该卡组的编辑 / 展开态并强制重载。
 fn delete_deck(tr: Tr, id: String, name: String) {
     spawn_local(async move {
-        let spec = ConfirmSpec {
-            title: tr.get("decklib.delete"),
-            body: tr.fmt("decklib.deleteConfirm", &[("name", name.as_str())]),
-            // 没有 modal.deleteDeck.* 键：确认键用通用「确定」（同 TS confirmModal 不传 confirmLabel）
-            confirm_label: String::new(),
-            danger: true,
-        };
-        if !confirm(spec).await {
+        if !confirm(delete_confirm_spec(tr, &name)).await {
             return;
         }
         let res: Result<IpcResult, _> =
@@ -113,7 +122,7 @@ fn delete_deck(tr: Tr, id: String, name: String) {
             fail(tr.get("decklib.err.delete"));
             return;
         }
-        toast(ToastKind::Ok, tr.get("decklib.deleted"));
+        toast(ToastKind::Ok, deleted_toast_text(tr));
         with_lib_mut(|m| m.forget_deck(&id));
         bump(Tick::Rows);
         reload(tr, true).await;
@@ -581,28 +590,34 @@ pub(super) fn deck_item(env: Env, row: DeckRow) -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    /// 外部审阅 U13（小的一半）的接线锁（确认框 / toast 走异步 + DOM，原生单测里跑不到，按源码锁）：删除确认框点名卡组，
-    /// 成功提示是「已删除卡组」而不是通用的「已清除」。只看用例模块之前的源码（本用例的字面量也在 row.rs 里）。
+    use super::{delete_confirm_spec, deleted_toast_text};
+    use crate::i18n::{I18n, Tr};
+
+    /// 外部审阅 U13（小的一半）：删除确认框点名卡组，成功提示是「已删除卡组」而不是通用的「已清除」。A10 起由源码锁改为
+    /// 驱动抽出的 `delete_confirm_spec` / `deleted_toast_text`（确认框与 toast 本身走异步 + DOM，原生跑不到）。
     #[test]
     fn delete_confirm_names_the_deck_and_toast_says_deleted() {
-        let src = include_str!("row.rs");
-        let src = &src[..src.find("#[cfg(test)]\nmod tests").expect("找不到用例模块")];
-        let start = src
-            .find("fn delete_deck(tr: Tr, id: String, name: String)")
-            .expect("源码里找不到 delete_deck");
-        let body = &src[start..];
-        let body = &body[..body.find("\n}\n").expect("delete_deck 没有收尾")];
-        assert!(
-            body.contains(r#"tr.fmt("decklib.deleteConfirm", &[("name", name.as_str())])"#),
-            "确认框正文没有点名卡组"
-        );
-        assert!(
-            body.contains(r#"tr.get("decklib.deleted")"#) && !body.contains("toast.cleared"),
+        let tr = Tr::default();
+        tr.set(I18n::new(
+            "zh-CN".to_owned(),
+            [
+                ("decklib.delete", "删除卡组"),
+                ("decklib.deleteConfirm", "确定删除「{name}」？"),
+                ("decklib.deleted", "已删除卡组"),
+                ("toast.cleared", "已清除"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        ));
+        let spec = delete_confirm_spec(tr, "快攻贼");
+        assert_eq!(spec.body, "确定删除「快攻贼」？", "确认框正文没有点名卡组");
+        assert_eq!(spec.title, "删除卡组");
+        assert!(spec.danger, "删除走 danger 确认");
+        assert_eq!(
+            deleted_toast_text(tr),
+            "已删除卡组",
             "成功提示应为「已删除卡组」"
-        );
-        assert!(
-            src.contains("delete_deck(tr, id.clone(), name.clone())"),
-            "调用点没有把卡组名传进来"
         );
         for locale in [
             include_str!("../../../../../locales/zh-CN.json"),
