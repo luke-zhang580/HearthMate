@@ -285,3 +285,46 @@ fn snapshot_row_skips_from_value() {
     );
     assert!(prod.contains("StatusPageRowVM::deserialize(ObjDe(row)).ok()"));
 }
+
+/* ───────────────────────── 3. 竞技场高胜场次排序 ───────────────────────── */
+
+/// `pages::sort_pairs_by_key` 与改前的 `sort_by_key(|(rank, _)| *rank)` 逐项同排列（含同名次保序）：0～9 项的
+/// 各种名次组合（升序、降序、全同、交错、负数、`i64` 两端），第二元记原下标以核稳定性。
+#[test]
+fn rank_sort_matches_stable_sort_by_key() {
+    let mut cases: Vec<Vec<i64>> = vec![
+        vec![],
+        vec![1],
+        vec![2, 1],
+        vec![1, 1],
+        vec![3, 1, 2, 1, 3, 2],
+        vec![5, 4, 3, 2, 1, 0, -1, -2, -3],
+        vec![7, 7, 7, 7, 7],
+        vec![i64::MAX, i64::MIN, 0, i64::MAX, i64::MIN],
+        vec![1, 2, 3, 4, 5, 6, 7, 8, 9],
+        vec![2, 1, 2, 1, 2, 1, 2, 1],
+    ];
+    // 小范围名次的全部 4 项组合（0..3 的 81 种）
+    for n in 0..81 {
+        cases.push(vec![n % 3, n / 3 % 3, n / 9 % 3, n / 27 % 3]);
+    }
+    for ranks in cases {
+        let pairs: Vec<(i64, usize)> = ranks.iter().copied().zip(0..).collect();
+        let mut ours = pairs.clone();
+        crate::pages::sort_pairs_by_key(&mut ours);
+        let mut theirs = pairs;
+        theirs.sort_by_key(|(rank, _)| *rank);
+        assert_eq!(ours, theirs, "{ranks:?}");
+    }
+}
+
+/// 本包源码锁：「高胜场次」走手写稳定排序（不回到 `sort_by_key`，那会给 `(i64, &ArenaRunVM)` 再编一份 driftsort）。
+#[test]
+fn high_win_rows_use_the_shared_rank_sort() {
+    let src = include_str!("pages/arena.rs");
+    let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
+    let body = &prod[prod.find("fn high_win_rows(").expect("高胜场次")..];
+    let body = &body[..body.find("\n}\n").expect("函数尾")];
+    assert!(body.contains("crate::pages::sort_pairs_by_key(&mut high);"));
+    assert!(!body.contains("sort_by_key"));
+}
