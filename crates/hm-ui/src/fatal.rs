@@ -29,6 +29,15 @@
 //! panic 时先发一条空矩形的 `overlay-set-ignore`（宿主对空矩形恒穿透），再画提示：trap 之后命中矩形不再上报，
 //! 宿主若沿用最后一次的矩形，面板区域会一直吞掉游戏点击。独立面板窗不走穿透，不发。trap 之后观察器 / rAF / 事件回调
 //! 仍会重入 wasm，命中矩形的采样与上报都先看 [`panicked`] 早退，免得报出非空矩形盖掉这条（NEW-r14-ovl-shell-01）。
+//!
+//! **悬浮层 panic 的恢复**（外部审阅 W1）：悬浮层上没有可点的「重新载入」，r15 切换后也没有 TS 回退，panic 一次整层就
+//! 冻到重启。所以悬浮层 panic 时 hook 里（trap 之前）先把 `<body>` 下除 `#overlay-fatal` 外的节点全部藏起
+//! （[`conceal_overlay`]：过期的牌表 / 计数不能继续挂在游戏画面上），再按退避排一次 `location.reload`
+//! （[`schedule_overlay_reload`]）：重载函数是 `location.reload.bind(location)` 交给 `setTimeout`——纯 JS 绑定函数，
+//! trap 之后由浏览器自己执行、不回 wasm；CSP 没有 `unsafe-eval`，不用 `eval` / `new Function` / 字符串 setTimeout。
+//! 退避记账在 sessionStorage（同窗口重载后还在）：5 分钟内第 1 / 2 / 3 次分别等 1 s / 5 s / 30 s，再多就不重载，
+//! 致命行第二行改写「已停止自动恢复，请重启 HearthMate」（[`plan_overlay_reload`] / [`overlay_recovery_text`]）。
+//! 主窗分支不变（横幅上有「重新载入」）。
 
 use std::cell::{Cell, RefCell};
 
@@ -78,16 +87,28 @@ const OVERLAY_FATAL_ID: &str = "overlay-fatal";
 /// 运行期错误提示的自动收起（TS `setTimeout(…, 8000)`：「不长期挡住游戏画面」）。
 const OVERLAY_HIDE_MS: i32 = 8000;
 
-/// 悬浮层模式（[`set_overlay_host`]）。两段悬浮层专属代码走函数指针、只经 [`set_overlay_host`] 装进来：主窗包不调它，
-/// 这两段不在主窗包的调用图里，链接期剥掉（同 `card_zoom` 的 `OPS` 做法）。
+/// panic 后自动重载的退避（W1）：本窗口统计窗内第 1 / 2 / 3 次分别等 1 s / 5 s / 30 s，再有就不重载。
+const OVERLAY_RELOAD_BACKOFF_MS: [u32; 3] = [1_000, 5_000, 30_000];
+/// 自动重载的统计窗（W1）：只数最近 5 分钟内的。
+const OVERLAY_RELOAD_WINDOW_MS: f64 = 300_000.0;
+/// 自动重载的记账（W1）：sessionStorage 键，值是统计窗内各次重载的时刻（epoch ms，逗号分隔）。sessionStorage 跟着
+/// 窗口走：同窗口 `location.reload` 之后还在，重启应用 / 宿主重建窗口后清零。键名不带点（不像文案键）。
+const OVERLAY_RELOAD_KEY: &str = "hmOverlayPanicReloads";
+/// panic 时要藏的节点（W1）：`<body>` 下除致命行以外的全部子节点（面板、校准区、主播遮罩、大图、tooltip）。
+const OVERLAY_CONCEAL_SELECTOR: &str = "body > :not(#overlay-fatal)";
+
+/// 悬浮层模式（[`set_overlay_host`]）。悬浮层专属代码走函数指针、只经 [`set_overlay_host`] 装进来：主窗包不调它，
+/// 这几段（含 W1 的藏内容与自动重载）不在主窗包的调用图里，链接期剥掉（同 `card_zoom` 的 `OPS` 做法）。
 #[derive(Clone, Copy)]
 struct OverlayFatal {
     /// 全屏穿透层（非独立面板窗）：panic 时要先放开宿主的命中矩形
     click_through: bool,
-    /// 画悬浮层致命行（[`overlay_line`]）
+    /// 画悬浮层致命行（[`overlay_line`]；panic 时顺带排自动重载）
     paint: fn(&I18n, FatalKind, &str),
     /// 放开命中矩形（[`release_click_through`]）
     release: fn(),
+    /// panic 时藏起悬浮层内容（[`conceal_overlay`]，W1）
+    conceal: fn(),
 }
 
 thread_local! {
@@ -179,6 +200,52 @@ fn panic_texts(dict: &I18n) -> (String, String) {
         ),
         dict.text_or("fatal.reload", "Reload · 重新载入"),
     )
+}
+
+/// 本窗口记账里还在统计窗内的重载时刻（W1）：解不出的数丢掉；离现在超过统计窗的丢掉——两个方向都算，时钟回拨后
+/// 「未来」很远的旧账也丢，免得一次回拨把自动重载封死。
+fn recent_reloads(ledger: &str, now_ms: f64) -> Vec<f64> {
+    ledger
+        .split(',')
+        .filter_map(|s| s.trim().parse::<f64>().ok())
+        .filter(|t| t.is_finite() && (now_ms - t).abs() < OVERLAY_RELOAD_WINDOW_MS)
+        .collect()
+}
+
+/// 这次 panic 要不要自动重载（W1，纯函数）：统计窗内已重载 n 次，n 还在档内就按第 n 档等待，并把这次记进账；
+/// 满档返回 `None`（不再重载，致命行常驻）。返回 (等待毫秒, 写回 sessionStorage 的新账)。
+fn plan_overlay_reload(ledger: &str, now_ms: f64) -> Option<(u32, String)> {
+    let mut recent = recent_reloads(ledger, now_ms);
+    let delay = *OVERLAY_RELOAD_BACKOFF_MS.get(recent.len())?;
+    recent.push(now_ms);
+    let next = recent
+        .iter()
+        .map(|t| format!("{t:.0}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    Some((delay, next))
+}
+
+/// 悬浮层 panic 致命行的第二行（W1）：排了重载写「n 秒后自动重新载入」，放弃了写怎么手动恢复。字典里没有这两个键
+/// （panic 早于首个字典、借用冲突退回空字典）时用内置双语，英文在前、中文在后（同 [`panic_texts`]）。托盘的「悬浮层」
+/// 开关只改设置、不重建窗口，冻住的页面不会因它恢复，所以只说重启应用。
+fn overlay_recovery_text(dict: &I18n, delay_ms: Option<u32>) -> String {
+    match delay_ms {
+        Some(ms) => {
+            let sec = (ms / 1000).max(1).to_string();
+            dict.format_or(
+                "overlay.fatalReloading",
+                "Recovering: reloading the overlay in {sec} s… · 正在自动恢复：{sec} 秒后重新载入悬浮层…",
+                &[("sec", sec.as_str())],
+            )
+        }
+        None => dict.text_or(
+            "overlay.fatalStopped",
+            "The overlay kept failing, so automatic recovery has stopped. Restart HearthMate (right-click the \
+tray icon, choose Quit, then open it again). 悬浮层反复出错，已停止自动恢复。请重启 HearthMate（右键托盘图标选\
+「退出」，再重新打开）。",
+        ),
+    }
 }
 
 /// 一条异常的上报正文（TS `rendererLogText`）：`[hm-ui] <种类>: <正文>`，截到 [`RENDERER_LOG_MAX_CHARS`]。
@@ -371,16 +438,69 @@ pub fn set_overlay_host(click_through: bool) {
         click_through,
         paint: overlay_line,
         release: release_click_through,
+        conceal: conceal_overlay,
     };
     let _set = OVERLAY.try_with(|o| o.set(Some(mode)));
 }
 
-/// 悬浮层致命行：文案（[`overlay_fatal_text`]）+ 落 DOM，运行期错误 8 s 收起（审计 a #7）。
+/// 悬浮层致命行：文案（[`overlay_fatal_text`]）+ 落 DOM，运行期错误 8 s 收起（审计 a #7）。panic 时（只从
+/// [`on_panic`] 来）先按退避排自动重载，第二行写重载倒数或放弃后的手动恢复说明（W1；`#overlay-fatal` 是 `pre-wrap`）。
 fn overlay_line(dict: &I18n, kind: FatalKind, detail: &str) {
-    paint_overlay_line(
-        &overlay_fatal_text(dict, kind, detail),
-        overlay_auto_hide(kind),
-    );
+    let mut text = overlay_fatal_text(dict, kind, detail);
+    if kind == FatalKind::Panic {
+        text.push('\n');
+        text.push_str(&overlay_recovery_text(dict, schedule_overlay_reload()));
+    }
+    paint_overlay_line(&text, overlay_auto_hide(kind));
+}
+
+/// panic 时藏起悬浮层内容（W1；hook 里、trap 之前、画致命行之前调）：trap 之后帧不再更新，过期的牌表 / 计数 / 奥秘
+/// 候选不能继续盖在游戏画面上。`<body>` 下除 `#overlay-fatal` 外的子节点一律内联 `display: none !important`——内联
+/// `!important` 压得过面板自己的 `display` 规则（`hidden` 属性压不住 `.panel { display: flex }`），整棵子树一起藏。
+/// 同步、只写样式，不派发事件；样式变动触发的命中观察器回调重入 wasm 后先看 [`panicked`] 早退。还没造的
+/// `#overlay-fatal` 随后追加在 body 末尾，不受影响。
+fn conceal_overlay() {
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        return;
+    };
+    let Ok(nodes) = doc.query_selector_all(OVERLAY_CONCEAL_SELECTOR) else {
+        return;
+    };
+    for i in 0..nodes.length() {
+        let Some(node) = nodes.item(i) else {
+            continue;
+        };
+        if let Some(el) = node.dyn_ref::<web_sys::HtmlElement>() {
+            let _hidden = el
+                .style()
+                .set_property_with_priority("display", "none", "important");
+        } else if let Some(el) = node.dyn_ref::<web_sys::Element>() {
+            // 顶层 SVG 等非 HTML 元素：整条内联样式换掉（页面已冻，不必保留原样式）
+            let _hidden = el.set_attribute("style", "display:none !important");
+        }
+    }
+}
+
+/// 按退避排一次自动重载（W1；只从悬浮层 panic 的 [`overlay_line`] 调）。返回等待毫秒，`None` = 不再自动重载。
+/// - 记账：sessionStorage 的 [`OVERLAY_RELOAD_KEY`]，经 `Reflect` 取、`getItem` / `setItem` 读写（异常都收成
+///   `Err`，不 panic）。存储不可用 / 读写失败按放弃处理：记不了账就可能 1 s 一次无限刷；
+/// - 重载：`location.reload.bind(location)` 得到的原生绑定函数交给 `setTimeout`——trap 之后由浏览器自己执行，不回
+///   wasm（不用 Rust 闭包）；CSP 无 `unsafe-eval`，不用 `eval` / `new Function` / 字符串 setTimeout。
+fn schedule_overlay_reload() -> Option<u32> {
+    let win = web_sys::window()?;
+    let storage = Reflect::get(win.as_ref(), &JsValue::from_str("sessionStorage")).ok()?;
+    let key = JsValue::from_str(OVERLAY_RELOAD_KEY);
+    let ledger = crate::bridge::call_js_method(&storage, "getItem", &Array::of1(&key))
+        .ok()?
+        .as_string()
+        .unwrap_or_default();
+    let (delay, next) = plan_overlay_reload(&ledger, js_sys::Date::now())?;
+    let write = Array::of2(&key, &JsValue::from_str(&next));
+    crate::bridge::call_js_method(&storage, "setItem", &write).ok()?;
+    let location: JsValue = win.location().into();
+    let reload = js_bound(&location, "reload", &[])?;
+    crate::timers::timeout_js(&reload, f64::from(delay)).ok()?;
+    Some(delay)
 }
 
 fn overlay_mode() -> Option<OverlayFatal> {
@@ -591,9 +711,13 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
         // 同一实例第二次 panic（或 TLS 不可用）：不再碰 DOM
         return;
     }
-    // 全屏穿透层（审计 a #8）：trap 后命中矩形不再上报——先报一条空矩形让宿主整窗穿透，再画提示
-    if let Some(mode) = overlay_mode().filter(|m| m.click_through) {
-        (mode.release)();
+    if let Some(mode) = overlay_mode() {
+        // 全屏穿透层（审计 a #8）：trap 后命中矩形不再上报——先报一条空矩形让宿主整窗穿透，再画提示
+        if mode.click_through {
+            (mode.release)();
+        }
+        // W1：先藏旧数据（两种悬浮层窗都藏），自动重载随后在画致命行时排（`overlay_line`）
+        (mode.conceal)();
     }
     let detail = panic_message(info.payload());
     raise(FatalKind::Panic, &detail, &info.to_string());
@@ -827,7 +951,7 @@ mod tests {
             matches!((release, paint), (Some(r), Some(p)) if r < p),
             "先放开命中矩形再画提示"
         );
-        assert!(hook.contains("m.click_through"), "独立面板窗不发");
+        assert!(hook.contains("if mode.click_through {"), "独立面板窗不发");
         // NEW-r14-ovl-shell-01：先置位再放开（之后的命中上报一律早退），空矩形本身直发、不经 `panicked()` 门
         let set = hook.find("p.replace(true)");
         assert!(
@@ -899,6 +1023,154 @@ mod tests {
             reach_fn.contains(r#""scrollTo""#),
             "关框还焦点后再滚回顶部一次"
         );
+    }
+
+    /// W1：退避 1 s / 5 s / 30 s，5 分钟内第 4 次放弃（账不变）；每次重载把时刻追加进账；出了统计窗的旧账不算。
+    #[test]
+    fn overlay_reload_backs_off_then_gives_up() {
+        assert_eq!(OVERLAY_RELOAD_BACKOFF_MS, [1_000, 5_000, 30_000]);
+        assert!((OVERLAY_RELOAD_WINDOW_MS - 300_000.0).abs() < 1.0);
+        // 一串连续 panic：每次重载后没多久又 panic
+        let t0 = 1_700_000_000_000.0;
+        let mut ledger = String::new();
+        let mut delays = Vec::new();
+        for dt in [0.0, 2_000.0, 10_000.0, 45_000.0] {
+            let plan = plan_overlay_reload(&ledger, t0 + dt);
+            delays.push(plan.as_ref().map(|(delay, _)| *delay));
+            if let Some((_, next)) = plan {
+                ledger = next;
+            }
+        }
+        assert_eq!(delays, [Some(1_000), Some(5_000), Some(30_000), None]);
+        assert_eq!(ledger, "1700000000000,1700000002000,1700000010000");
+        // 最早那次滑出 5 分钟统计窗：还剩两次，按第 3 档再重载一次
+        assert_eq!(
+            plan_overlay_reload(&ledger, t0 + 300_001.0),
+            Some((
+                30_000,
+                "1700000002000,1700000010000,1700000300001".to_owned()
+            ))
+        );
+        // 全部滑出：从第 1 档重来
+        assert_eq!(
+            plan_overlay_reload(&ledger, t0 + 400_000.0),
+            Some((1_000, "1700000400000".to_owned()))
+        );
+    }
+
+    /// W1：记账容错——坏数丢掉；正好 5 分钟前的不算；时钟回拨后「未来」统计窗内的照算（宁可少重载），很远的丢掉。
+    #[test]
+    fn recent_reloads_tolerates_garbage_and_clock_skew() {
+        let now = 1_000_000.0;
+        assert_eq!(recent_reloads("", now), Vec::<f64>::new());
+        assert_eq!(recent_reloads("x, NaN,inf,,999000", now), vec![999_000.0]);
+        assert_eq!(recent_reloads("700000,700001", now), vec![700_001.0]);
+        assert_eq!(recent_reloads("1060000,9000000", now), vec![1_060_000.0]);
+        assert_eq!(
+            plan_overlay_reload("garbage", now),
+            Some((1_000, "1000000".to_owned()))
+        );
+    }
+
+    /// W1：致命行第二行——字典有键用译文（`{sec}` 填秒数），没有用内置双语；两语文案键都在、占位符一致；放弃时只说
+    /// 重启应用（托盘「悬浮层」开关不重建窗口，救不回冻住的页面），退出项的叫法同托盘菜单。
+    #[test]
+    fn overlay_recovery_text_uses_locale_or_bilingual_fallback() {
+        let empty = I18n::default();
+        let reloading = overlay_recovery_text(&empty, Some(5_000));
+        assert!(reloading.contains("in 5 s") && reloading.contains("5 秒后"));
+        assert!(overlay_recovery_text(&empty, Some(1_000)).contains("1 秒后"));
+        let stopped = overlay_recovery_text(&empty, None);
+        assert!(stopped.contains("Restart HearthMate") && stopped.contains("choose Quit"));
+        assert!(stopped.contains("已停止自动恢复") && stopped.contains("选「退出」"));
+        let zh = dict(&[
+            ("overlay.fatalReloading", "{sec} 秒后重新载入"),
+            ("overlay.fatalStopped", "已停止自动恢复"),
+        ]);
+        assert_eq!(overlay_recovery_text(&zh, Some(30_000)), "30 秒后重新载入");
+        assert_eq!(overlay_recovery_text(&zh, None), "已停止自动恢复");
+        let locales = [
+            (include_str!("../../../locales/zh-CN.json"), "「退出」"),
+            (include_str!("../../../locales/en-US.json"), "Quit"),
+        ];
+        for (src, quit) in locales {
+            let map: serde_json::Value = serde_json::from_str(src).unwrap_or_default();
+            let reloading = map["overlay.fatalReloading"].as_str().unwrap_or_default();
+            assert!(reloading.contains("{sec}"), "{reloading:?}");
+            let stopped = map["overlay.fatalStopped"].as_str().unwrap_or_default();
+            assert!(
+                stopped.contains("HearthMate") && stopped.contains(quit),
+                "{stopped:?}"
+            );
+        }
+    }
+
+    /// W1（源码锁）：hook 里置位 → 放开命中矩形 → 藏内容 → 画提示；自动重载只在 panic 时排，重载函数是
+    /// `location.reload` 的原生绑定函数交给 `setTimeout`（不经 Rust 闭包；不用 eval / new Function / 字符串计时），
+    /// 记账走 sessionStorage；主窗「重新载入」钮不变。
+    #[test]
+    fn overlay_panic_conceals_then_reloads_without_wasm() {
+        let hook = fn_body("on_panic");
+        let order = [
+            hook.find("p.replace(true)"),
+            hook.find("(mode.release)()"),
+            hook.find("(mode.conceal)()"),
+            hook.find("raise(FatalKind::Panic"),
+        ];
+        assert!(
+            matches!(order, [Some(s), Some(r), Some(c), Some(p)] if s < r && r < c && c < p),
+            "置位 → 放开命中矩形 → 藏内容 → 画提示：{order:?}"
+        );
+        assert!(fn_body("set_overlay_host").contains("conceal: conceal_overlay"));
+
+        assert_eq!(OVERLAY_CONCEAL_SELECTOR, "body > :not(#overlay-fatal)");
+        let conceal = fn_body("conceal_overlay");
+        for needle in [
+            "query_selector_all(OVERLAY_CONCEAL_SELECTOR)",
+            r#"set_property_with_priority("display", "none", "important")"#,
+        ] {
+            assert!(conceal.contains(needle), "{needle}");
+        }
+
+        let line = fn_body("overlay_line");
+        let gate = line.find("if kind == FatalKind::Panic {");
+        let sched = line.find("schedule_overlay_reload()");
+        assert!(
+            matches!((gate, sched), (Some(g), Some(s)) if g < s),
+            "只在 panic 时排重载"
+        );
+
+        let reload = fn_body("schedule_overlay_reload");
+        for needle in [
+            r#""sessionStorage""#,
+            r#""getItem""#,
+            r#""setItem""#,
+            "plan_overlay_reload(",
+            r#"js_bound(&location, "reload", &[])"#,
+            "crate::timers::timeout_js(&reload",
+        ] {
+            assert!(reload.contains(needle), "{needle}");
+        }
+        for forbidden in [
+            "eval",
+            "Function::new",
+            "Closure",
+            "timers::timeout(",
+            "set_timeout_with_str",
+            ".reload()",
+        ] {
+            assert!(!reload.contains(forbidden), "重载路径不许出现 {forbidden}");
+        }
+        // 整个文件的生产代码（去掉注释行）也不许有 eval / new Function / 字符串计时（CSP 无 unsafe-eval）
+        const SRC: &str = include_str!("fatal.rs");
+        let prod = SRC.split("#[cfg(test)]\nmod tests").next().unwrap_or(SRC);
+        for line in prod.lines().filter(|l| !l.trim_start().starts_with("//")) {
+            for forbidden in ["eval(", "Function::new", "set_timeout_with_str"] {
+                assert!(!line.contains(forbidden), "{forbidden}：{line}");
+            }
+        }
+        // 主窗分支不变：「重新载入」钮仍是 `location.reload` 的绑定函数
+        assert!(fn_body("reload_button").contains(r#"js_bound(&location, "reload", &[])"#));
     }
 
     #[test]
