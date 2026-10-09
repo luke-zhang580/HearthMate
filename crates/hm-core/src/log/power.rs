@@ -3722,14 +3722,14 @@ mod tests {
     fn pseudo_random_lines_never_panic() {
         struct Rng(u64);
         impl Rng {
-            fn next(&mut self) -> u64 {
+            fn next_u64(&mut self) -> u64 {
                 self.0 ^= self.0 << 13;
                 self.0 ^= self.0 >> 7;
                 self.0 ^= self.0 << 17;
                 self.0
             }
             fn below(&mut self, n: usize) -> usize {
-                (self.next() % n as u64) as usize
+                (self.next_u64() % n as u64) as usize
             }
         }
         const FRAGMENTS: &[&str] = &[
@@ -3770,7 +3770,7 @@ mod tests {
             for _ in 0..1 + rng.below(8) {
                 line.push_str(FRAGMENTS[rng.below(FRAGMENTS.len())]);
                 if rng.below(3) == 0 {
-                    line.push_str(&(rng.next() % 1_000).to_string());
+                    line.push_str(&(rng.next_u64() % 1_000).to_string());
                 }
             }
             // 随机在字符边界上截断，模拟被截的半行
