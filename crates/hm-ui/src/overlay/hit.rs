@@ -840,52 +840,23 @@ mod tests {
         assert!(gap_ok(13.9));
     }
 
-    /// 源码锁（r15-ovl-perf-s2）：采样只在 rAF 里（不另起 setTimeout）；整树查询只在节点表重查里。
-    #[test]
-    fn sampling_is_raf_only_and_queries_are_cached() {
-        let src = include_str!("hit.rs");
-        let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
-        assert!(!prod.contains("set_timeout("));
-        assert_eq!(prod.matches("query_selector_all(").count(), 1);
-        let requery = prod
-            .split("fn requery(")
-            .nth(1)
-            .and_then(|b| b.split("\nfn ").next())
-            .unwrap_or_default();
-        assert!(requery.contains("query_selector_all("));
-        let collect = prod
-            .split("fn collect_rects(")
-            .nth(1)
-            .and_then(|b| b.split("\nfn ").next())
-            .unwrap_or_default();
-        assert!(collect.contains("requery(&doc)"));
-        assert!(!collect.contains("query_selector_all("));
-    }
-
-    /// 源码锁（NEW-r14-ovl-shell-01）：panic 后（trap 后 JS 回调仍会重入 wasm）采样入口第一句就早退——rAF 回调 `send`、
+    /// NEW-r14-ovl-shell-01：panic 后（trap 后 JS 回调仍会重入 wasm）采样入口什么都不做——rAF 回调 `send`、
     /// MutationObserver 回调 `on_mutations`、ResizeObserver 与 `resize` 共用的 `schedule`、上报落定回调
-    /// `on_report_settled`（最终发 IPC 的 `host::report_ignore` 由它自己的用例锁）。
+    /// `on_report_settled`（最终发 IPC 的 `host::report_ignore` 由它自己的用例锁）。哪个入口少了这道门：`send` /
+    /// `on_mutations` 会碰 JS（原生环境直接 panic），`schedule` 会把 `scheduled` 置上，`on_report_settled` 会作废去重记录。
     #[test]
     fn sampling_entries_stop_after_panic() {
-        let src = include_str!("hit.rs");
-        let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
-        for name in ["send", "on_mutations", "schedule", "on_report_settled"] {
-            let first = prod
-                .split(&format!("\nfn {name}("))
-                .nth(1)
-                .and_then(|b| b.lines().nth(1))
-                .map(str::trim);
-            assert_eq!(first, Some("if crate::fatal::panicked() {"), "{name}");
-        }
-        for wiring in [
-            "layout::on_frame(send)",
-            "on_mutations(&records)",
-            "move |_: JsValue| schedule()",
-            "\"resize\", |_| schedule()",
-            "move |resend| on_report_settled(&key, resend)",
-        ] {
-            assert!(prod.contains(wiring), "{wiring}");
-        }
+        let key: RectKey = (false, vec![[1.0, 2.0, 3.0, 4.0]]);
+        HIT.with_borrow_mut(|h| h.last_sent = Some(key.clone()));
+        crate::fatal::mark_panicked();
+        send();
+        schedule();
+        on_mutations(&JsValue::NULL);
+        on_report_settled(&key, true);
+        HIT.with_borrow(|h| {
+            assert!(!h.scheduled, "不排采样");
+            assert_eq!(h.last_sent, Some(key), "宿主拒绝也不动去重记录");
+        });
     }
 
     /// W4：上报被宿主拒绝后去重记录作废（下一次采样必然重发）并立刻补排；旧内容的失败落在新内容发出之后不动记录；

@@ -59,6 +59,29 @@ struct ChipCut {
     drop: Vec<bool>,
 }
 
+/// 本轮实际画的 chip：删减结果还对得上这组 chip，就摘掉标了 `drop` 的那几枚、其余原样按序；chip 内容变了（删减作废）
+/// 就全画。
+fn shown_chips(all: Vec<SubChip>, cut: &ChipCut) -> Vec<SubChip> {
+    let mask = (cut.chips == all).then_some(cut.drop.as_slice());
+    all.into_iter()
+        .enumerate()
+        .filter(|(i, _)| !mask.is_some_and(|d| d.get(*i).copied().unwrap_or(false)))
+        .map(|(_, chip)| chip)
+        .collect()
+}
+
+/// 副标题 `<For>` 的键（审计 b §8 R4）：（档位, 文案）。删减 / 复原时其余 chip 键不变、节点不动；文案变了的那枚换新键。
+fn chip_key(c: &SubChip) -> (u8, String) {
+    (c.prio, c.text.clone())
+}
+
+/// #11：先排落位轮次（`refit`）、再登记量宽（`measure`）。`on_frame` 按登记先后执行（layout.rs
+/// `frame_jobs_share_one_animation_frame`），落位排在量宽之前，量到的是本帧写好的面板宽，不是旧宽。
+fn refit_then(refit: impl FnOnce(), measure: impl FnOnce()) {
+    refit();
+    measure();
+}
+
 /// 卡组名展示（TS `displayDeckName(deck?.name, game.gameType, t('overlay.myDeck'))`）：有字用原名（去首尾空白）；
 /// 竞技场局（宿主 `GameVM.isArena`）无名时用模式名 `gt.<gameType>`（缺译回原文）；否则「我的卡组」。
 /// 主窗 `pages::deck` 有同口径的一份私有函数，悬浮层包不链主窗页面，故在此另写（报告已列）。
@@ -340,36 +363,33 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
         }
         // 先排落位轮次、再排量宽（#11）：`on_frame` 按登记先后执行，落位引擎（w4-frame `run_pass`）本帧若还没排，
         // `request_refit` 现在排上、排在量宽之前；已排的本就更早——量到的是本帧写好的面板宽，不是旧宽
-        request_refit(PanelName::Deck);
-        on_frame(move || {
-            // 组件在这一帧之前被卸下：NodeRef 已销毁，不量（`try_*` 不 panic）
-            let Some(host) = sub.try_get_untracked().flatten() else {
-                return;
-            };
-            let Some(mask) = measure_cut(&host, &all) else {
-                return;
-            };
-            if mask.iter().any(|d| *d) {
-                cut.set(ChipCut {
-                    chips: all,
-                    drop: mask,
+        refit_then(
+            || request_refit(PanelName::Deck),
+            move || {
+                on_frame(move || {
+                    // 组件在这一帧之前被卸下：NodeRef 已销毁，不量（`try_*` 不 panic）
+                    let Some(host) = sub.try_get_untracked().flatten() else {
+                        return;
+                    };
+                    let Some(mask) = measure_cut(&host, &all) else {
+                        return;
+                    };
+                    if mask.iter().any(|d| *d) {
+                        cut.set(ChipCut {
+                            chips: all,
+                            drop: mask,
+                        });
+                    }
                 });
-            }
-        });
+            },
+        );
     });
 
     // 以（档位, 文案）为键的 `<For>`（审计 b §8 R4）：量完删减只卸被摘的那几枚，回到全画只插回它们，其余 chip 节点不动
     // （原写法删减 / 复原都整组重建一遍）；文案变了的那枚换新节点
     let shown = move || {
         let all = chips.get();
-        cut.with(|c| {
-            let mask = (c.chips == all).then_some(c.drop.as_slice());
-            all.into_iter()
-                .enumerate()
-                .filter(|(i, _)| !mask.is_some_and(|d| d.get(*i).copied().unwrap_or(false)))
-                .map(|(_, chip)| chip)
-                .collect::<Vec<SubChip>>()
-        })
+        cut.with(|c| shown_chips(all, c))
     };
     let runes_tip = move || {
         header.with(|h| {
@@ -396,7 +416,7 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
             <span class="panel-sub" id="deck-sub" node_ref=sub>
                 <For
                     each=shown
-                    key={|c: &SubChip| (c.prio, c.text.clone())}
+                    key=chip_key
                     children={|SubChip { text, prio }: SubChip| {
                         view! { <span class="sub-chip" data-prio=prio.to_string()>{text}</span> }.into_any()
                     }}
@@ -503,36 +523,59 @@ mod tests {
         assert_eq!(chip_metrics(&[(0, 40), (10, 40)]), (vec![40.0, 40.0], 0.0));
     }
 
-    /// 源码锁（#11）：量宽前先 `request_refit(PanelName::Deck)`——rAF 按登记先后执行，落位轮次排在量宽之前；量宽用
-    /// offsetWidth，不再用 getBoundingClientRect。
+    /// #11：量宽登记在落位之后（`on_frame` 按登记先后执行，由 layout.rs `frame_jobs_share_one_animation_frame` 锁）。
+    /// 量宽读 offsetLeft / offsetWidth（i32 布局盒，不受面板 transform 缩放影响）由 `chip_metrics` 的入参类型与
+    /// `chip_cut_uses_layout_pixels_under_panel_scale` 锁。
     #[test]
     fn chip_measure_runs_after_the_layout_pass() {
-        let src = include_str!("header.rs");
-        let body = src.split("fn DeckSubRow(").nth(1).unwrap_or_default();
-        let refit = body.find("request_refit(PanelName::Deck)");
-        let raf = body.find("on_frame(");
-        assert!(refit.is_some() && raf.is_some() && refit < raf);
-        let measure = src
-            .split("fn measure_cut(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(measure.contains("offset_width()"));
-        assert!(!measure.contains(concat!("get_bounding", "_client_rect")));
+        let order = std::cell::RefCell::new(Vec::new());
+        refit_then(
+            || order.borrow_mut().push("落位"),
+            || order.borrow_mut().push("量宽"),
+        );
+        assert_eq!(order.into_inner(), ["落位", "量宽"]);
     }
 
-    /// 源码锁（审计 b §8 R4）：副标题 chip 是以（档位, 文案）为键的 `<For>`，删减 / 复原只增删被摘的那几枚，
-    /// 不再是整组 `collect_view()` 重建。
+    /// 审计 b §8 R4：副标题删减 / 复原只增删被摘的那几枚——量完后其余 chip 原样按序、键不变（`<For>` 不动它们的节点）；
+    /// chip 内容一变删减作废、全画；文案变了的那枚换新键。
     #[test]
-    fn sub_chips_are_a_keyed_for() {
-        let src = include_str!("header.rs");
-        let body = src.split("fn DeckSubRow(").nth(1).unwrap_or_default();
-        let body = body.split("\n}\n").next().unwrap_or_default();
-        assert!(body.contains("<For"), "{body}");
-        assert!(body.contains("key={|c: &SubChip| (c.prio, c.text.clone())}"));
-        let shown = body.split("let shown = ").nth(1).unwrap_or_default();
-        let shown = shown.split("};").next().unwrap_or_default();
-        assert!(!shown.contains("collect_view()"), "{shown}");
+    fn sub_chips_cut_keeps_the_rest_and_expires_with_content() {
+        let chip = |prio: u8, text: &str| SubChip {
+            text: text.to_owned(),
+            prio,
+        };
+        let all = vec![
+            chip(1, "法师"),
+            chip(2, "标准"),
+            chip(3, "5-3（63%）"),
+            chip(4, "先手"),
+        ];
+        let cut = ChipCut {
+            chips: all.clone(),
+            drop: vec![false, true, false, true],
+        };
+        let shown = shown_chips(all.clone(), &cut);
+        assert_eq!(shown, [all[0].clone(), all[2].clone()]);
+        let keys = |v: &[SubChip]| v.iter().map(chip_key).collect::<Vec<_>>();
+        assert_eq!(
+            keys(&shown),
+            [chip_key(&all[0]), chip_key(&all[2])],
+            "留下的键与全画时相同"
+        );
+        // 没量过 / 删减后复原：全画
+        assert_eq!(shown_chips(all.clone(), &ChipCut::default()), all);
+        // chip 内容变了：旧删减作废、全画；变了的那枚换新键，其余键不变
+        let mut changed = all.clone();
+        changed[2].text = "6-3（67%）".to_owned();
+        assert_eq!(shown_chips(changed.clone(), &cut), changed);
+        assert_ne!(chip_key(&changed[2]), chip_key(&all[2]));
+        assert_eq!(chip_key(&changed[0]), chip_key(&all[0]));
+        // 掩码比 chip 短（不该出现）：缺的按不摘
+        let short = ChipCut {
+            chips: all.clone(),
+            drop: vec![true],
+        };
+        assert_eq!(shown_chips(all.clone(), &short), &all[1..]);
     }
 
     /// deck.ts 的 subChips：职业 / 格式走枚举翻译，战绩走 `decklib.record`，先后手两档；空文案不出。

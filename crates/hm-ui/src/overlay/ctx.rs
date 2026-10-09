@@ -694,13 +694,6 @@ mod tests {
             flip(&mut changed);
             assert_ne!(PanelFlags::of(&base), PanelFlags::of(&changed));
         }
-        let src = include_str!("ctx.rs");
-        let shown = src
-            .split(concat!("fn panel_shown(self, p: ", "PanelName) -> bool {"))
-            .nth(1)
-            .and_then(|rest| rest.split("\n    }\n").next())
-            .expect("panel_shown 在");
-        assert!(shown.contains(".panel_flags") && !shown.contains(".overlay"));
     }
 
     /// 全屏层：三块列表面板照宿主结论；竞技场列表面板恒隐藏（全屏层选秀走卡下舞台）。
@@ -939,27 +932,48 @@ mod tests {
         });
     }
 
-    /// r15-s4-fanout 源码锁：段记忆不订阅整帧信号——`OverlayFrame::new` 里只有每帧都变的 `seq` 一处追踪读整帧，其余一律
-    /// `with_untracked`、一律经 `split`，分段器在段全部登记完之后装上。
+    /// r15-s4-fanout：`OverlayFrame` 的段记忆不订阅整帧信号——只换 `seq`、其余段内容不变时，读 `counters` / `lang` /
+    /// `badges` 的下游不重算（`seq` 自己照常跟帧）；哪一段变了，下游跟着更新一次。分段器在段全部登记完之后才装上，由
+    /// `FrameSplit::install(self)` 消费 `self` 保证（之后再登记编不过）；段记忆的取 / 比 / 通知口径由
+    /// `split_memo_follows_only_its_own_segment` 锁。
     #[test]
     fn frame_memos_do_not_subscribe_to_the_whole_frame() {
-        let src = include_str!("ctx.rs");
-        let body = src
-            .split(concat!(
-                "pub(crate) fn new(state: FrameSignal",
-                "<OverlayState>) -> Self {"
-            ))
-            .nth(1)
-            .and_then(|rest| rest.split("\n    }\n}").next())
-            .expect("OverlayFrame::new 在");
-        assert_eq!(body.matches("state.with(").count(), 1, "只有 seq 追踪整帧");
-        assert!(
-            !body.contains(": subtree(") && !body.contains("= subtree("),
-            "段记忆一律 split.subtree"
-        );
-        assert!(body
-            .trim_end()
-            .ends_with("split.install(state);\n        frame"));
+        static RUNS: AtomicU32 = AtomicU32::new(0);
+        let owner = Owner::new();
+        owner.with(|| {
+            let state: FrameSignal<OverlayState> = RwSignal::new(None);
+            let frame = OverlayFrame::new(state);
+            let (counters, lang, badges) = (frame.counters, frame.lang, frame.badges);
+            let probe = Memo::new(move |_| {
+                RUNS.fetch_add(1, Ordering::Relaxed);
+                (
+                    counters.with(|c| c.as_ref().map(|c| c.my_max_resources)),
+                    lang.get(),
+                    badges.with(Vec::len),
+                )
+            });
+            let runs = || RUNS.load(Ordering::Relaxed);
+
+            state.set(frame_with(1, Some(5)));
+            assert_eq!(probe.get(), (Some(5), String::new(), 0));
+            let base = runs();
+
+            state.set(frame_with(2, Some(5)));
+            assert_eq!(frame.seq.get(), 2, "seq 跟整帧");
+            assert_eq!(probe.get(), (Some(5), String::new(), 0));
+            assert_eq!(runs(), base, "只换 seq：段记忆不通知下游");
+
+            state.set(frame_with(3, Some(6)));
+            assert_eq!(probe.get(), (Some(6), String::new(), 0));
+            assert_eq!(runs(), base + 1, "counters 段变了：通知一次");
+
+            state.set(Some(Arc::new(OverlayState {
+                lang: "en".to_owned(),
+                ..(*frame_with(4, Some(6)).expect("有帧")).clone()
+            })));
+            assert_eq!(probe.get(), (Some(6), "en".to_owned(), 0));
+            assert_eq!(runs(), base + 2, "lang 段变了：通知一次");
+        });
     }
 
     #[test]

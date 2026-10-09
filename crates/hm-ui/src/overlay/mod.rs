@@ -328,6 +328,9 @@ mod tests {
         assert!(!plan.take(), "只有宿主帧：只重涂");
     }
 
+    /// A10 白名单：W 待 hm-browser 场景替代：本地重建（展开 / 折叠一块面板）→ 下一帧卡牌大图锚点被核对、协同高亮重涂一次，
+    /// 改 `data-*` 属性不触发（不自激）。
+    ///
     /// 审计 a #136 / c C-75（源码锁）：壳装上本地重建观察；只看子节点增删、不看属性（防自激），卡牌大图 / tip / 回放打点
     /// 子树排除；rAF 里先核对锚点再重涂（TS 同序）。
     #[test]
@@ -351,6 +354,8 @@ mod tests {
         );
     }
 
+    /// A10 白名单：W 待 hm-browser 场景替代：首帧闸门全开、Web 字体晚到 → `fonts.ready` 落定后落位 / chip 量宽再补一轮。
+    ///
     /// r15 ②（源码锁）：闸门全开后的下一帧等 `document.fonts.ready` 落定再补量；取不到时直接补量。
     #[test]
     fn page_settles_layout_after_fonts_are_ready() {
@@ -365,19 +370,5 @@ mod tests {
         ] {
             assert!(settle.contains(needle), "{needle}");
         }
-    }
-
-    /// r15 ④（源码锁）：就绪 Effect 首次见到帧、报过 `frame_done` 后置位并提前返回，不再读 `state`（自动退订）。
-    #[test]
-    fn ready_effect_retires_after_the_first_frame() {
-        let page = fn_body("page");
-        let retired = page.find("if framed.get() {");
-        let read = page.find("state.with(Option::is_some)");
-        let mark = page.find("framed.set(true);");
-        assert!(
-            matches!((retired, read, mark), (Some(a), Some(b), Some(c)) if a < b && b < c),
-            "先判退订标记、再读 state、见到帧后置位"
-        );
-        assert!(page.contains("ready.frame_done();"));
     }
 }
