@@ -426,8 +426,8 @@ pub(crate) fn overlay_card_row_at(
         custom_attribute("data-tip", tip),
         inline_style(("order", order)),
     );
-    // `style={…}` 必须带花括号：`style=style {..attrs}` 会被 rstml 读成结构体字面量 `style { ..attrs }`
-    view! { <CardRow data=data style={style} pct_ref=pct_ref {..attrs} /> }
+    // `style={…}` / `pct_ref={…}` 必须带花括号：`style=style {..attrs}` 会被 rstml 读成结构体字面量 `style { ..attrs }`
+    view! { <CardRow data=data style={style} pct_ref={pct_ref} {..attrs} /> }
 }
 
 /// 折叠区块头（TS `chevronize` + `bindOverlayFold` + `makeKeyboardClickable`）：单一根元素 `<div class=… role="button"
