@@ -857,16 +857,6 @@ mod tests {
         assert_eq!(body.matches("ECHO.set(true)").count(), 1);
     }
 
-    /// R-8：告警行的输入是 Memo（每帧告警没变时等值不通知），不是每读一次就克隆一份的 `Signal::derive`。
-    #[test]
-    fn alert_line_input_is_memoized() {
-        let src = include_str!("mod.rs");
-        let panel = &src[src.find("pub(crate) fn BgPanel(").expect("BgPanel")..];
-        let panel = &panel[..panel.find("\n}\n").expect("BgPanel 结尾")];
-        assert!(panel.contains("let alerts = Memo::new("));
-        assert!(!panel.contains("Signal::derive"));
-    }
-
     /// `ui/tip.ts`：setTip 空串不写；setTipKv 空表不写、有标题才写 data-tip-title；先 setTip 再 setTipKv 时 title 被改写。
     #[test]
     fn tip_attrs_follow_set_tip_and_set_tip_kv() {

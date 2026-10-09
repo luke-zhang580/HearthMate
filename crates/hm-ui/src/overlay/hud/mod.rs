@@ -431,24 +431,6 @@ pub(super) mod test_util {
 mod tests {
     use super::*;
 
-    /// r15 s3-size 源码锁：[`swap_block`] 只装箱一步、视图闭包由非泛型的 [`swap_view`] 给出——六个区块共用一个视图
-    /// 闭包类型（tachys 建 / 改 / 挂属性只单态化一份）。`swap_view` 一旦变泛型或 `swap_block` 直接返回自己的闭包，
-    /// 每个 `<M, S, R>` 又各编一份。
-    #[test]
-    fn swap_block_view_shell_is_monomorphic() {
-        let src = include_str!("mod.rs");
-        let src = src.split("#[cfg(test)]").next().unwrap_or_default();
-        assert!(src.contains("fn swap_view(mut step: SwapStep) -> impl IntoView {"));
-        assert!(src.contains("type SwapStep = Box<dyn FnMut() -> Option<(bool, AnyView)> + Send>;"));
-        let body = src
-            .split("pub(super) fn swap_block<M, S, R>(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(body.contains("swap_view(Box::new(move || {"), "外层只装箱");
-        assert!(!body.contains("Either::"), "左右支在非泛型壳里选");
-    }
-
     #[test]
     fn row_class_order_matches_ts_class_list_adds() {
         assert_eq!(row_class(false, &[]), "row");

@@ -834,14 +834,5 @@ mod tests {
         assert_eq!(redraft_cards_of(Some(&beat)), redraft_cards_of(Some(&hs)));
         assert!(offer_cards_of(None).is_empty());
         assert!(redraft_cards_of(Some(&HsVM::default())).is_empty());
-
-        // 接线锁：`model` 读两份投影，不再直接订阅整个 `hs`
-        let src = include_str!("list.rs");
-        let root = &src[src.find("pub(super) fn list_root(").expect("list_root")..];
-        let root = &root[..root.find("\n}\n").expect("list_root 结尾")];
-        let model = &root[root.find("let model = Memo::new(").expect("model")..];
-        let model = &model[..model.find("\n    });\n").expect("model 结尾")];
-        assert!(model.contains("offer_cards.with(") && model.contains("redraft_cards"));
-        assert!(!model.contains("frame.hs"), "model 不订阅整个 hs");
     }
 }

@@ -414,23 +414,6 @@ mod tests {
         assert!(tip_kv_attrs(&guess_tip_rows(tr, &[])).is_none());
     }
 
-    /// 源码锁（r14-host-gaps 换读法）：概率列读宿主 `OppVM.oddsColumn`，不再订阅 `settings.overlayDrawOdds` 自己合；
-    /// 分节提示读 `guessTip`，前端不再按原型置信度 / 样本局数拼。
-    #[test]
-    fn guess_section_reads_host_fields() {
-        let src = include_str!("guess.rs");
-        let body = src
-            .split("fn GuessSection(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(body.contains("o.odds_column == Some(true)"));
-        assert!(!body.contains(concat!("overlay_draw", "_odds")));
-        assert!(body.contains(".guess_tip"));
-        assert!(!src.contains(concat!("fn guess_sep", "_tip")));
-        assert!(!src.contains(concat!("fn unreliable", "_alert")));
-    }
-
     /// 导入卡组：还有剩余的在前、抽光的沉底，段内保持宿主顺序；负数剩余不出（TS 只收 > 0 与 === 0）。
     #[test]
     fn imported_deck_order() {

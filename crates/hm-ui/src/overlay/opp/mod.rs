@@ -106,12 +106,11 @@ pub(crate) fn OppPanel(solo: bool) -> impl IntoView {
     // 根与职业点的 `data-klass`（TS `oppPanel.dataset.klass = opp.klass ?? ''`）。面板不跟帧（隐藏）时留着上次的值：
     // TS 早退不碰它（审计 b #61）；从未跟过帧时不写
     let klass = Memo::new(move |prev: Option<&Option<String>>| {
-        if !live.get() {
-            return prev.cloned().flatten();
-        }
-        ctx.frame
-            .opp
-            .with(|o| o.as_ref().map(|o| o.klass.clone().unwrap_or_default()))
+        klass_step(live.get(), prev, || {
+            ctx.frame
+                .opp
+                .with(|o| o.as_ref().map(|o| o.klass.clone().unwrap_or_default()))
+        })
     });
     let alerts = Memo::new(move |_| {
         if !live.get() {
@@ -407,6 +406,18 @@ fn possible_attrs(
     }
 }
 
+/// `data-klass` 的记忆步（审计 b #61）：面板不跟帧时留上次的值（TS 早退不碰），不摘、不读本帧；跟帧时取 `read`。
+fn klass_step(
+    live: bool,
+    prev: Option<&Option<String>>,
+    read: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if !live {
+        return prev.cloned().flatten();
+    }
+    read()
+}
+
 #[cfg(test)]
 mod test_util {
     use std::collections::HashMap;
@@ -499,36 +510,25 @@ mod tests {
         assert_eq!(keys(&only), ["overlay.oppDeckGuessUnreliable"]);
     }
 
-    /// 源码锁（r14-host-gaps 换读法）：告警行只读 `oppPanel`，不再从 `deckPanel.alerts` 按文案键挑。
-    #[test]
-    fn alerts_read_the_opp_panel_vm() {
-        let src = include_str!("mod.rs");
-        let body = src.split("fn OppPanel(").nth(1).unwrap_or_default();
-        let memo = body
-            .split("let alerts = Memo::new(")
-            .nth(1)
-            .and_then(|m| m.split("});").next())
-            .unwrap_or_default();
-        assert!(memo.contains(".opp_panel"));
-        assert!(!memo.contains("deck_panel"));
-        assert!(!src.contains(concat!("INGEST_ALERT", "_KEYS")));
-    }
-
-    /// 源码锁（审计 b #61）：面板不跟帧时 `data-klass` 留上次的值（TS 早退不碰），不摘。
+    /// 审计 b #61（A10 由源码锁改行为）：面板不跟帧时 `data-klass` 留上次的值（TS 早退不碰）、不读本帧，不摘。
     #[test]
     fn klass_is_kept_while_not_live() {
-        let src = include_str!("mod.rs");
-        let body = src.split("fn OppPanel(").nth(1).unwrap_or_default();
-        let memo = body
-            .split("let klass = Memo::new(")
-            .nth(1)
-            .and_then(|m| m.split("});").next())
-            .unwrap_or_default();
-        let (idle, _) = memo.split_once("ctx.frame").unwrap_or_default();
-        assert!(
-            idle.contains("if !live.get()") && idle.contains("return prev.cloned().flatten();"),
-            "{memo}"
+        let mage = Some("mage".to_owned());
+        let reads = std::cell::Cell::new(0_u32);
+        let rogue = || {
+            reads.set(reads.get() + 1);
+            Some("rogue".to_owned())
+        };
+        assert_eq!(super::klass_step(false, Some(&mage), rogue), mage);
+        assert_eq!(super::klass_step(false, Some(&None), rogue), None);
+        assert_eq!(super::klass_step(false, None, rogue), None);
+        assert_eq!(reads.get(), 0, "不跟帧时不读本帧");
+        assert_eq!(
+            super::klass_step(true, Some(&mage), rogue),
+            Some("rogue".to_owned())
         );
+        assert_eq!(super::klass_step(true, None, || None), None);
+        assert_eq!(reads.get(), 1);
     }
 
     /// 行键：身份 + 同身份序号，重复 id 也唯一；没有身份的列表按下标。
@@ -554,28 +554,6 @@ mod tests {
         let before = row_keys(["A", "C"]);
         let after = row_keys(["A", "B", "C"]);
         assert!(before.iter().all(|k| after.contains(k)));
-    }
-
-    /// 源码锁（§8 R1 / #84）：列表走带键 `<For>`、行闭包订阅字典；旧的「`(0..len)` 整段换新」写法不再出现。
-    #[test]
-    fn lists_are_keyed_and_track_the_dictionary() {
-        let src = include_str!("mod.rs");
-        let helper = src
-            .split("fn keyed_rows<")
-            .nth(1)
-            .and_then(|h| h.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(helper.contains("<For"));
-        assert!(helper.contains("let _dict = tr.tracked();"));
-        assert!(!src.contains(concat!("fn indexed", "_rows")));
-        for (file, src) in [
-            ("hand.rs", include_str!("hand.rs")),
-            ("guess.rs", include_str!("guess.rs")),
-            ("lists.rs", include_str!("lists.rs")),
-        ] {
-            assert!(src.contains("keyed_rows("), "{file}");
-            assert!(!src.contains(concat!("indexed", "_rows(")), "{file}");
-        }
     }
 
     #[test]

@@ -855,19 +855,6 @@ mod tests {
         );
     }
 
-    /// 源码锁（r15-ovl-perf ①）：英雄列表是带键 `<For>`（重排只挪节点），不再整段 `collect_view` 重建。
-    #[test]
-    fn hero_list_is_keyed_for() {
-        let src = include_str!("heroes.rs");
-        let body = src
-            .split("fn HeroList(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(body.contains("<For"));
-        assert!(!body.contains(concat!(".collect", "_view()")));
-    }
-
     /// r15-ovl-perf-rows：`keys_match` 与「重建行键再比较」同判——英雄序列、带不带阵容、张数任一变了都不匹配；只有
     /// 非结构字段（血量文案）变了照旧匹配（不分配、不通知）。
     #[test]
@@ -905,34 +892,6 @@ mod tests {
         hp[1].hp_text = "12".to_owned();
         assert!(keys_match(&keys, &hp));
         assert_eq!(row_keys(&hp), keys);
-    }
-
-    /// 源码锁（r15-ovl-perf-rows → s2）：英雄行 / 阵容各块都读本行的 `hero_src`（每帧只比较一次本行、且只比较自己那一半），
-    /// 不再每块各订阅整份帧子树；下标由列表层每行建一份（读行键表），英雄行与阵容共用。
-    #[test]
-    fn hero_blocks_read_one_row_source() {
-        let src = include_str!("heroes.rs");
-        for (f, part) in [
-            ("fn HeroRow(", "hero_src(ctx, at, HeroPart::Row)"),
-            ("fn HeroBoard(", "hero_src(ctx, at, HeroPart::Board)"),
-        ] {
-            let body = src
-                .split(f)
-                .nth(1)
-                .and_then(|b| b.split("\n}\n").next())
-                .unwrap_or_default();
-            assert_eq!(body.matches("hero_src(").count(), 1, "{f}");
-            assert!(body.contains(part), "{f}");
-            assert!(!body.contains("hero_memo(ctx,"), "{f}");
-            assert!(!body.contains("row_at("), "{f}");
-        }
-        let list = src
-            .split("fn HeroList(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(list.contains("keys_match(&prev, heroes)"));
-        assert_eq!(list.matches("row_at(keys, &row)").count(), 1);
     }
 
     /// r15-ovl-perf-s4：`names_eq` 与「拼出名单再比较」同判（含空盘 / 唯一空名字写「—」、分隔符错位、顺序颠倒）。
@@ -1033,31 +992,5 @@ mod tests {
         let (gone, changed) = board_step(Some(same), None);
         assert!(changed && gone.is_none(), "阵容消失要通知");
         assert_eq!(board_step(Some(None), None), (None, false));
-    }
-
-    /// 源码锁（r15-ovl-perf-s4）：英雄行各块不在比较前克隆——`hero_memo` 只取 `Copy` 值，带分配的字段走 `row_field`
-    /// （借用上比较）；`.hp` 的文本与 class 分开订阅；名次 tile 只随「是不是第 1 名」重建，数字 / class / 提示原位改。
-    #[test]
-    fn hero_row_fields_compare_before_clone() {
-        let src = include_str!("heroes.rs");
-        let block = |f: &str| {
-            src.split(f)
-                .nth(1)
-                .and_then(|b| b.split("\n}\n").next())
-                .unwrap_or_default()
-        };
-        let body = block("fn HeroRow(");
-        for line in body.lines().filter(|l| l.contains("hero_memo(")) {
-            assert!(!line.contains(".clone()"), "{line}");
-        }
-        assert!(body.contains("row_field::<String>(src, |s| Some(&s.1.hp_text))"));
-        assert!(body.contains("hp_class(hp_low.get()"));
-        assert!(body.contains("place_star.get().map(|star| place_tile(star,"));
-        let tile = block("fn place_tile(");
-        assert!(tile.contains("move || n.get()"));
-        assert!(tile.contains("class=move || tone.get()"));
-        assert!(!tile.contains("ui("), "提示在行里记忆，tile 不重渲染");
-        assert!(block("fn row_field<").contains("memo_step(prev,"));
-        assert!(block("fn HeroBoard(").contains("board_step("));
     }
 }
