@@ -375,6 +375,8 @@ fn sources() -> Vec<(String, String)> {
     out
 }
 
+/// A10 白名单：K2 crate 级 lint：扫整个 hm-ui `src/`，字面量 i18n 键在两份 locale 里都有（LOG-r12 §6.2）。
+///
 /// 门禁：hm-ui 生产代码里的字面量文案键在两份 locale 里都有。
 #[test]
 fn every_literal_i18n_key_exists_in_both_locales() {
@@ -545,6 +547,8 @@ fn bare_gt_lines(src: &str) -> (usize, Vec<usize>) {
     (bodies, out)
 }
 
+/// A10 白名单：K2 crate 级 lint：扫整个 hm-ui `src/`，`view!` 开标签属性里没有被当成标签结束的裸 `>`。
+///
 /// 门禁：hm-ui 全部源码（含测试代码）的 `view!` 开标签里没有被当成标签结束的运算符 `>`。
 #[test]
 fn view_attributes_have_no_bare_gt() {

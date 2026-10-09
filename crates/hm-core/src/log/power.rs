@@ -3166,6 +3166,8 @@ mod tests {
     use crate::events::PowerEvent;
     use indexmap::IndexMap;
 
+    /// A10 白名单：K2 crate 级 lint：`clippy::cognitive_complexity` 豁免站点数只降不升（IR-G2-04）。
+    ///
     /// IR-G2-04：`#[expect(clippy::cognitive_complexity)]` 站点数只登记「降」不登记「升」——
     /// `Cargo.toml` 的 `[workspace.lints.clippy]` 注释里手写了「目前是 2」，本用例把它变成会
     /// 红的机械断言。新增第 3 处超标函数时，这条用例会先红，逼着一并去改 `Cargo.toml` 那段

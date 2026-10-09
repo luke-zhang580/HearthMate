@@ -170,12 +170,14 @@ fn opp_hand_markers_are_registered_on_every_surface() {
 
 /* ───────────────────────── rendererSettingsRows ───────────────────────── */
 
-/// rendererSettingsRows「D1-03：『复位悬浮层布局』补丁覆盖全部 overlayPos* / overlaySize* 键，值等于出厂值」。TS 读
-/// `settings.rs` 原文取布局键；这里布局键取自 `SETTING_SCHEMA`（新位置键只登记在宿主也要红），复位补丁读 hm-ui
-/// `pages/settings/actions.rs` 的 `layout_reset_patch`（私有函数，按原文取键与两个复位字面量），出厂值对照宿主默认值与
-/// TS 冻结夹具。hm-ui 自己的用例只数了 10 个键。
+/// rendererSettingsRows「D1-03：『复位悬浮层布局』补丁覆盖全部 overlayPos* / overlaySize* 键，值等于出厂值」的宿主半边：
+/// 布局键取自 `SETTING_SCHEMA`（新位置键只登记在宿主也要红），与 TS 冻结夹具 `fixtures/ts-default-settings.json` 的布局键
+/// 逐一相同，宿主出厂值与夹具值都等于复位值（位置键 `{-1,-1}`、尺寸键 `{w:280,h:-1}`）。补丁那半边在 hm-ui
+/// `pages/settings/actions.rs` 的 `layout_reset_patch_covers_every_layout_key`：`layout_reset_patch()` 整份等于同一夹具的
+/// 布局键与值。两段经夹具传递，等价于「补丁覆盖 `SETTING_SCHEMA` 的全部布局键、值等于出厂值」（A10：此前这里按原文读
+/// hm-ui 私有函数 `layout_reset_patch` 的源码取键）。
 #[test]
-fn overlay_layout_reset_patch_covers_every_layout_key_with_factory_values() {
+fn overlay_layout_keys_match_the_ts_fixture_with_factory_values() {
     let is_layout = |key: &str| key.starts_with("overlayPos") || key.starts_with("overlaySize");
     let layout: BTreeSet<&str> = SETTING_SCHEMA
         .iter()
@@ -187,40 +189,26 @@ fn overlay_layout_reset_patch_covers_every_layout_key_with_factory_values() {
         "只从 SETTING_SCHEMA 取到 {} 个布局键",
         layout.len()
     );
-    let src = read_repo("crates/hm-ui/src/pages/settings/actions.rs");
-    let head = "fn layout_reset_patch() -> Value {";
-    let at = src.find(head).expect("hm-ui 缺 layout_reset_patch");
-    let rest = &src[at..];
-    let body = &rest[..rest.find("\n}\n").expect("layout_reset_patch 的函数体")];
-    let in_patch: BTreeSet<&str> = body
-        .split('"')
-        .skip(1)
-        .step_by(2)
+    let fixture = ts_defaults();
+    let in_fixture: BTreeSet<&str> = fixture
+        .keys()
+        .map(String::as_str)
         .filter(|&key| is_layout(key))
         .collect();
-    let missing: Vec<&str> = layout.difference(&in_patch).copied().collect();
+    let missing: Vec<&str> = layout.difference(&in_fixture).copied().collect();
     assert!(
         missing.is_empty(),
-        "这些布局键复位不到（对手手牌标记层误拖后只能手改 settings.json）：{missing:?}"
+        "TS 夹具缺这些布局键（hm-ui 复位补丁按夹具对拍，对手手牌标记层这类误拖后会复位不到）：{missing:?}"
     );
-    let extra: Vec<&str> = in_patch.difference(&layout).copied().collect();
+    let extra: Vec<&str> = in_fixture.difference(&layout).copied().collect();
     assert!(
         extra.is_empty(),
-        "复位补丁写了 SETTING_SCHEMA 里没有的键：{extra:?}"
+        "TS 夹具的布局键 SETTING_SCHEMA 里没有：{extra:?}"
     );
-    // hm-ui 的两个复位字面量：位置键一律 {-1,-1}，尺寸键 {w:280,h:-1}
-    assert!(
-        body.contains(r#"json!({ "x": -1, "y": -1 })"#),
-        "位置键的复位值变了"
-    );
-    assert!(
-        body.contains(r#"json!({ "w": 280, "h": -1 })"#),
-        "尺寸键的复位值变了"
-    );
+    // hm-ui 复位补丁的两个复位值：位置键一律 {-1,-1}，尺寸键 {w:280,h:-1}
     let pos = json!({ "x": -1, "y": -1 });
     let size = json!({ "w": 280, "h": -1 });
     let defaults = default_settings_map();
-    let fixture = ts_defaults();
     for key in &layout {
         let want = if key.starts_with("overlaySize") {
             &size

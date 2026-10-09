@@ -972,6 +972,8 @@ mod tests {
         }
     }
 
+    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/`，字面量 i18n 键都在 locales 里（缺键静默回落中文）。
+    ///
     /// `i18n.t(key, fallback)` 的 key 必须真的在 `locales/` 里（IR-G-06：这份文档注释此前
     /// 错贴了入参名对拍用例的说明，两条用例各自的注释已拆开；那条用例 r7-wasm0a 起移到 TS 侧）。
     ///
@@ -1031,6 +1033,8 @@ mod tests {
         );
     }
 
+    /// A10 白名单：K2 crate 级 lint：扫整个 `src/ipc/`，`#[tauri::command]` 一律 async（同步命令在主线程内联、抢 Ctx 锁卡界面，AR-01）。
+    ///
     /// AR-01：**没有一条**命令跑在 UI 主线程上。
     ///
     /// Tauri v2 的非 async `#[tauri::command]` 在主线程内联执行；而命令体要抢被追赶解析、
@@ -1185,6 +1189,8 @@ mod tests {
         out
     }
 
+    /// A10 白名单：K2 crate 级 lint：扫整个 `src/ipc/`，命令真实形参名与 `IPC_CHANNEL_POLICY.args` 一致（形参改名后命令静默缺参，IR-G-02）。
+    ///
     /// IR-G-02：扫描 `#[tauri::command]` 函数的真实形参名，剔除框架注入的 `AppHandle` /
     /// `Window` / `State<..>`，按 snake_case→camelCase 换算后与 `IPC_CHANNEL_POLICY.args`
     /// 逐条比对。入参名对拍（对拍向量 `ipcArgNames`，`src/test/tauriBridge.test.ts`）只比两份手抄的

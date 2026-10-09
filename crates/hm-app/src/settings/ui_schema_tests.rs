@@ -1170,6 +1170,9 @@ fn former_frontend_special_cases_live_in_the_table() {
     );
 }
 
+/// A10 白名单：待编排者裁（非 K）——跨工作区按钮 id 对拍（hm-app schema ↔ hm-ui `click_button` 分派），hm-app 调不到 hm-ui；
+/// 建议 B：hm-ui 抽 `fn button_of(id) -> Option<SettingsButton>`，宿主把 schema 按钮 id 导出成 JSON 向量给 hm-ui 用例读。
+///
 /// LOG-r12 core §2-1 的风险项：hm-ui 设置页按按钮 id 分派动作（`actions::click_button`），宿主改了表里的按钮 id 时前端不报错、
 /// 按钮照样渲染却点了没反应。扫 hm-ui 的分派表：每个 `"btn-…" =>` 分支要么是表里某行的按钮（「浏览…」/ 底图选 · 移 /
 /// 备份三件套 / 「查看」），要么是 hm-ui 照 index.html 手写的按钮（设置页 `mod.rs` 里有同名字面量）；表里的按钮也都接了。

@@ -1893,17 +1893,22 @@ mod tests {
         );
     }
 
-    /// TS `OVERLAY_LAYOUT_RESET_PATCH`（D1-03）：8 个位置键 + 2 个尺寸键。
+    /// TS `OVERLAY_LAYOUT_RESET_PATCH`（D1-03）：补丁整份等于 TS 冻结夹具（`hm-app/tests/fixtures/ts-default-settings.json`）
+    /// 里的全部 `overlayPos*` / `overlaySize*` 键与出厂值——漏键（误拖后只能手改 settings.json）、多键、复位值不是出厂值都红。
+    /// 夹具布局键与宿主 `SETTING_SCHEMA` 逐一相同、宿主出厂值一致，由 hm-app `tests/port_settings_schema.rs` 的
+    /// `overlay_layout_keys_match_the_ts_fixture_with_factory_values` 钉住（A10：取代那边按原文读本函数源码的对拍）。
     #[test]
     fn layout_reset_patch_covers_every_layout_key() {
-        let patch = layout_reset_patch();
-        let map = patch.as_object().map(Map::len);
-        assert_eq!(map, Some(10));
-        assert_eq!(
-            patch["overlayPosOppHandMarkers"],
-            json!({ "x": -1, "y": -1 })
-        );
-        assert_eq!(patch["overlaySizeOpp"], json!({ "w": 280, "h": -1 }));
+        let fixture: Map<String, Value> = serde_json::from_str(include_str!(
+            "../../../../hm-app/tests/fixtures/ts-default-settings.json"
+        ))
+        .expect("夹具是 JSON 对象");
+        let want: Map<String, Value> = fixture
+            .into_iter()
+            .filter(|(key, _)| key.starts_with("overlayPos") || key.starts_with("overlaySize"))
+            .collect();
+        assert!(want.len() >= 10, "夹具里只有 {} 个布局键", want.len());
+        assert_eq!(layout_reset_patch(), Value::Object(want));
     }
 
     #[test]
