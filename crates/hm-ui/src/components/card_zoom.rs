@@ -1574,12 +1574,25 @@ fn branch_label(tr: Tr, label: &str) -> String {
 }
 
 /// 一枚筛选 chip（TS `appendChip`）：再点一次取消。
+///
+/// 回调装箱后交给非泛型的 [`pool_chip_view`]（r15 s3-size）：六个调用点的按钮视图（含 `on:click` 闭包类型）只单态化
+/// 一份；调用方本来就 `.into_any()`，这里直接给 `AnyView`（`AnyView::into_any` 原样返回），DOM 与事件逐项不变。
 fn pool_chip(
     label: String,
     key: String,
     selected: Option<String>,
     on_pick: impl Fn(Option<String>) + 'static,
-) -> impl IntoView {
+) -> AnyView {
+    pool_chip_view(label, key, selected, Box::new(on_pick))
+}
+
+/// [`pool_chip`] 的非泛型本体。
+fn pool_chip_view(
+    label: String,
+    key: String,
+    selected: Option<String>,
+    on_pick: Box<dyn Fn(Option<String>)>,
+) -> AnyView {
     let active = selected.as_deref() == Some(key.as_str());
     let class = if active {
         "pop-cost-chip active"
@@ -1599,6 +1612,7 @@ fn pool_chip(
             {label}
         </button>
     }
+    .into_any()
 }
 
 /// 分支页签（TS：点当前页签回到第 0 个分支；换分支清掉费用 / 类型 / 身材 / 机制筛选与页码，保留搜索词）。
@@ -2478,6 +2492,15 @@ mod tests {
         assert!(!attr_value_safe(""));
         assert!(!attr_value_safe("a\"]"));
         assert!(!attr_value_safe("a b"));
+    }
+
+    /// r15 s3-size 源码锁：筛选 chip 的按钮视图在非泛型的 `pool_chip_view` 里建（回调装箱），六个调用点不各编一份。
+    #[test]
+    fn pool_chip_view_is_monomorphic() {
+        let src = include_str!("card_zoom.rs");
+        let src = src.split("#[cfg(test)]").next().unwrap_or_default();
+        assert!(src.contains("    pool_chip_view(label, key, selected, Box::new(on_pick))\n}"));
+        assert!(src.contains("    on_pick: Box<dyn Fn(Option<String>)>,\n) -> AnyView {"));
     }
 
     /// r15 s3-size：`pool_types`（二分有序插入）与 `pool_mech_chips`（手写稳定插入排序）同改前的
