@@ -3,6 +3,7 @@
 //! 轮询剪贴板文本，发现**新的**卡组码就给主窗发 `clipboard-deck` 事件。
 //! 节拍由 [`crate::policy::clipboard_poll_interval_ms`] 决定：托盘隐藏且炉石未运行时降频
 //! （8 s），否则 2 s。窗口重新显示时立即扫一次，避免漏掉卡组码。
+//! 主窗藏在托盘时（U14）另发一条系统通知把人叫回来，通知不点名卡组码（[`hidden_deck_notice`]）。
 //!
 //! | TS | Rust |
 //! | --- | --- |
@@ -87,6 +88,52 @@ pub fn poll_clipboard(app: &AppHandle) {
     // 定向到主窗（AR-04）：`WebviewWindow::emit` 是全局广播
     if let Err(e) = crate::app::emit_to_window(app, main.label(), "clipboard-deck", &code) {
         tracing::warn!("[clipboard] 推送失败：{e}");
+    }
+    // U14：主窗藏在托盘时导入横幅没人看得见，另发一条系统通知把人叫回来（横幅照旧在主窗里等着）。
+    // 可见性在 `Ctx` 锁外取（A2-02）；取不到按「可见」算——宁可少发一条，也不在用户眼前重复打扰。
+    let visible = main.is_visible().unwrap_or(true);
+    let notice = ctx.with(|c| hidden_deck_notice(&c.i18n, c.tray_present, visible));
+    if let Some((title, body)) = notice {
+        show_notice(app, &title, &body);
+    }
+}
+
+/// U14：主窗藏在托盘时识别到卡组码的系统通知文案（标题、正文）；不该发时 `None`。
+///
+/// 判据与降频节拍共用 [`crate::policy::clipboard_hidden_to_tray`]：有托盘图标可回、主窗不可见。
+/// 通知**不点名卡组码**：系统通知会留在通知中心里，卡组码只交给主窗的导入横幅。
+pub(crate) fn hidden_deck_notice(
+    i18n: &crate::context::I18n,
+    tray_present: bool,
+    main_visible: bool,
+) -> Option<(String, String)> {
+    if !crate::policy::clipboard_hidden_to_tray(tray_present, true, main_visible) {
+        return None;
+    }
+    Some((
+        i18n.t("clipboard.notifyTitle", "检测到卡组码").to_string(),
+        i18n.t(
+            "clipboard.notifyBody",
+            "双击托盘图标打开 HearthMate，即可导入为当前卡组",
+        )
+        .to_string(),
+    ))
+}
+
+/// 发一条系统通知（`tauri-plugin-notification`，只在 Rust 侧调用）。
+///
+/// 插件没注册（mock 宿主）就跳过，`try_state` 不会 panic；发送失败只记日志。插件只在 Windows 注册（见 lib.rs）。
+#[cfg(not(windows))]
+fn show_notice(_app: &AppHandle, _title: &str, _body: &str) {}
+
+#[cfg(windows)]
+fn show_notice(app: &AppHandle, title: &str, body: &str) {
+    let Some(notification) = app.try_state::<tauri_plugin_notification::Notification<tauri::Wry>>()
+    else {
+        return;
+    };
+    if let Err(e) = notification.builder().title(title).body(body).show() {
+        tracing::warn!("[clipboard] 系统通知发送失败：{e}");
     }
 }
 
@@ -282,6 +329,62 @@ mod tests {
         assert!(clipboard_deck_if_changed(CODE, &last, Some(CODE))
             .notify
             .is_none());
+    }
+
+    /// U14：只有「有托盘图标可回、主窗不可见」时才发系统通知；文案走字典，缺键回落中文。
+    #[test]
+    fn system_notice_only_when_hidden_to_tray() {
+        let mut i18n = crate::context::I18n::default();
+        assert_eq!(
+            super::hidden_deck_notice(&i18n, true, true),
+            None,
+            "主窗可见：横幅就在眼前"
+        );
+        assert_eq!(
+            super::hidden_deck_notice(&i18n, false, false),
+            None,
+            "没有托盘图标：无处可回"
+        );
+        let (title, body) = super::hidden_deck_notice(&i18n, true, false).expect("藏在托盘");
+        assert_eq!(title, "检测到卡组码");
+        assert!(body.contains("托盘"), "{body}");
+
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::create_dir_all(dir.path().join("locales")).expect("建目录");
+        std::fs::write(
+            dir.path().join("locales/en-US.json"),
+            r#"{"clipboard.notifyTitle":"T","clipboard.notifyBody":"B"}"#,
+        )
+        .expect("写字典");
+        i18n.load(&dir.path().join("locales"), "en-US");
+        assert_eq!(
+            super::hidden_deck_notice(&i18n, true, false),
+            Some(("T".to_string(), "B".to_string()))
+        );
+    }
+
+    /// U14 接线守卫：`clipboard-deck` 照旧发；主窗可见性在 `Ctx` 锁外取（A2-02），再按它决定发不发通知。
+    /// 真实链路绑死 `AppHandle<Wry>`、剪贴板与通知插件，只能在源码上钉住顺序。
+    #[test]
+    fn poll_emits_banner_then_notices_outside_the_lock() {
+        let src = include_str!("clipboard.rs");
+        let body = src
+            .split("pub fn poll_clipboard(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("poll_clipboard 的函数体");
+        let emit = body
+            .find("\"clipboard-deck\"")
+            .expect("照旧推 clipboard-deck");
+        let visible = body.find("main.is_visible()").expect("通知前取主窗可见性");
+        let decide = body
+            .find("ctx.with(|c| hidden_deck_notice(")
+            .expect("按托盘 / 可见性决定发不发");
+        assert!(
+            emit < visible && visible < decide,
+            "顺序：推横幅 → 锁外取可见性 → 锁内取文案"
+        );
+        assert!(body.contains("show_notice(app,"), "取到文案后发通知");
     }
 
     /// 形状对但解不开的串不通知——这正是本包原先自写的形状判定挡不住的那一类。

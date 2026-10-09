@@ -447,6 +447,8 @@
   "clipboard.banner": "Deck code detected: {code}",
   "clipboard.import": "Import as current deck",
   "clipboard.dismiss": "Dismiss",
+  "clipboard.notifyTitle": "Deck code detected",
+  "clipboard.notifyBody": "Double-click the tray icon to open HearthMate and import it as the current deck",
   "tray.show": "Show main window",
   "tray.quit": "Quit",
   "tray.hint.stillRunning": "HearthMate is still running in the tray: closing the window only hides it, and the overlay and memory reader keep working. To quit, right-click the tray icon and choose “{quit}”, or turn off “{setting}” in Settings.",

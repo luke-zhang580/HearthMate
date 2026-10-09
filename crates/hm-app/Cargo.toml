@@ -99,6 +99,10 @@ tauri-plugin-single-instance.workspace = true
 # 明文文件回落（目标平台只有 Windows；Linux 的 secret-service 需要 DBus，无头开发机上必然失败，
 # 还会拖进十余个只在 Linux 有意义的依赖）。
 [target.'cfg(windows)'.dependencies]
+# 系统通知（U14）只在 Windows 注册：插件注入的 init 脚本在非 Windows 上会调 `is_permission_granted`，而各窗口 capability
+# 按 IPC 最小权限不给任何插件权限（ipc::tests::capabilities_match_policy）——会变成未处理的 Promise 拒绝；
+# 只出 Windows 包，Linux 上也省掉 notify-rust 的 zbus / D-Bus 依赖树。
+tauri-plugin-notification.workspace = true
 # Win32_Globalization：首启语言取 GetUserDefaultLocaleName（CR-43，app.rs::platform_locale）。
 # Win32_System_Threading：安装目录由运行中炉石进程的映像路径兜底（B1-04，hs_path::process_image_path）。
 # Win32_UI_Input_KeyboardAndMouse：锁定态「按住 Alt 临时交互」读全局键态 GetAsyncKeyState（D-12，overlay.rs）。
