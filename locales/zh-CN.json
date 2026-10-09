@@ -393,7 +393,7 @@
   "settings.notifyTurnFlash": "我方回合开始时任务栏闪烁提醒",
   "settings.turnSound": "我方回合开始时播放提示音",
   "settings.hotkey": "切换悬浮层全局热键",
-  "settings.tray": "关闭窗口时最小化到托盘",
+  "settings.tray": "关闭窗口时最小化到托盘（关掉后不显示托盘图标）",
   "settings.autoLaunch": "开机自动启动",
   "settings.clipboardWatch": "监听剪贴板卡组码",
   "settings.checkUpdates": "启动时检查更新",
