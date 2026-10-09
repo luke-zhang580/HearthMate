@@ -38,27 +38,24 @@ use crate::pages::{icon, t_enum, wire_str};
 
 /* ───────────────────────── 拉取 ───────────────────────── */
 
-/// 页内底账（TS 模块级 `mx`）：切走再切回先显示上一份矩阵；拉不拉见 [`matrix_due`]。
+/// 页外底账的非响应式部分（TS 模块级 `mx.seq`）：拉不拉见 [`matrix_due`]。
 struct MatrixMemory {
-    data: Option<Arc<ArchetypeMatrix>>,
     /// 拉取序号：筛选连改时丢弃乱序到达的旧结果
     seq: u64,
-    loading: bool,
-    failed: bool,
     /// 矩阵上一次对齐到的（战绩版本, 筛选, 含归档）；`None` = 本页还没挂载过
     synced: Option<MatrixKey>,
 }
 
 thread_local! {
     static MEMORY: RefCell<MatrixMemory> = const {
-        RefCell::new(MatrixMemory {
-            data: None,
-            seq: 0,
-            loading: false,
-            failed: false,
-            synced: None,
-        })
+        RefCell::new(MatrixMemory { seq: 0, synced: None })
     };
+    /// 矩阵 / 在途 / 失败三项（TS `mx.data` / `loading` / `failed`；TS 的 DOM 常驻，回包随时落到卡上）：放页外底账、
+    /// 不挂页面 Owner，页面直接读它（[`MatrixStore::kept`]，同 deck.rs `OPP_MSG`）。R14-X1：此前挂载时把底账复制进页内
+    /// 信号，在途时切走再切回、回包晚于重挂才到，只写进底账与旧页已释放的信号，新页卡在骨架或上一次的筛选。
+    static DATA: ArcRwSignal<Option<Arc<ArchetypeMatrix>>> = ArcRwSignal::new(None);
+    static LOADING: ArcRwSignal<bool> = ArcRwSignal::new(false);
+    static FAILED: ArcRwSignal<bool> = ArcRwSignal::new(false);
 }
 
 /// 决定矩阵要不要重拉的三项：`MatchesCtx.rev`（首页每成功一次 +1）、十项筛选、「含归档」。
@@ -82,7 +79,7 @@ fn matrix_due(synced: &mut Option<MatrixKey>, now: MatrixKey) -> bool {
     due
 }
 
-/// 页面信号（`Copy`）；初值取 [`MatrixMemory`]。
+/// 页面句柄（`Copy`）：接页外底账 `DATA` / `LOADING` / `FAILED`（不复制），切页只销毁句柄、状态留在底账里。
 #[derive(Clone, Copy)]
 struct MatrixStore {
     data: RwSignal<Option<Arc<ArchetypeMatrix>>>,
@@ -93,14 +90,39 @@ struct MatrixStore {
 }
 
 impl MatrixStore {
-    fn restore() -> Self {
-        let (data, loading, failed) = MEMORY.with_borrow(|m| (m.data.clone(), m.loading, m.failed));
+    fn kept() -> Self {
         Self {
-            data: RwSignal::new(data),
-            loading: RwSignal::new(loading),
-            failed: RwSignal::new(failed),
+            data: DATA.with(|s| RwSignal::from(s.clone())),
+            loading: LOADING.with(|s| RwSignal::from(s.clone())),
+            failed: FAILED.with(|s| RwSignal::from(s.clone())),
         }
     }
+}
+
+/// 发起一次拉取：序号 +1、底账置在途；返回本次序号。
+fn begin_fetch() -> u64 {
+    let seq = MEMORY.with_borrow_mut(|m| {
+        m.seq += 1;
+        m.seq
+    });
+    LOADING.with(|s| s.set(true));
+    seq
+}
+
+/// 落一次回包（`fresh` = 拿到的矩阵，`None` = 失败；失败保留上一份）。只写页外底账：此刻挂着的页面——哪怕是在途时切走
+/// 再切回、新挂的那一页——直接读它（R14-X1）。被更新的请求取代时什么都不写、返回 `false`（同 TS
+/// `if (mySeq !== mx.seq) return`）。
+fn settle_fetch(seq: u64, fresh: Option<Arc<ArchetypeMatrix>>) -> bool {
+    if MEMORY.with_borrow(|m| m.seq != seq) {
+        return false;
+    }
+    let failed = fresh.is_none();
+    if !failed {
+        DATA.with(|s| s.set(fresh));
+    }
+    FAILED.with(|s| s.set(failed));
+    LOADING.with(|s| s.set(false));
+    true
 }
 
 /// `get-archetype-matrix` 的 `query`：十项筛选平铺 + `includeArchived`（同 `get-match-summary`）。
@@ -117,14 +139,10 @@ struct MatrixArgs<'a> {
     query: MatrixQuery<'a>,
 }
 
-/// 拉一份矩阵（`refreshArchetypeMatrix`）。底账先写（页面可能已切走），再写信号（已释放的信号写入是空操作）。
-async fn refetch(st: MatrixStore, filter: MatchQuery, include_archived: bool) {
-    let seq = MEMORY.with_borrow_mut(|m| {
-        m.seq += 1;
-        m.loading = true;
-        m.seq
-    });
-    st.loading.set(true);
+/// 拉一份矩阵（`refreshArchetypeMatrix`）。结果只写页外底账（[`settle_fetch`]）：回包到时页面可能已切走、或已重挂成
+/// 新的一页，不写任何一页的句柄。
+async fn refetch(filter: MatchQuery, include_archived: bool) {
+    let seq = begin_fetch();
     let args = MatrixArgs {
         query: MatrixQuery {
             filter: &filter,
@@ -142,29 +160,13 @@ async fn refetch(st: MatrixStore, filter: MatchQuery, include_archived: bool) {
         ),
         Err(err) => (None, Some(err)),
     };
-    let applied = MEMORY.with_borrow_mut(|m| {
-        if m.seq != seq {
-            return None;
-        }
-        m.failed = fresh.is_none();
-        if fresh.is_some() {
-            m.data.clone_from(&fresh);
-        }
-        m.loading = false;
-        Some(m.failed)
-    });
-    // 被更新的请求取代：既不改数据也不报错（同 TS `if (mySeq !== mx.seq) return`）
-    let Some(failed) = applied else {
+    // 被更新的请求取代：既不改数据也不报错
+    if !settle_fetch(seq, fresh) {
         return;
-    };
+    }
     if let Some(err) = error {
         bridge::report_error("get_archetype_matrix", &err);
     }
-    if fresh.is_some() {
-        st.data.set(fresh);
-    }
-    st.failed.set(failed);
-    st.loading.set(false);
 }
 
 /// 按页面当前的筛选重拉（重试 / 写入 / 恢复之后）；页面已切走（信号已释放）时不拉。
@@ -175,7 +177,7 @@ async fn refetch_current(env: Env) {
     ) else {
         return;
     };
-    refetch(env.st, filter, include_archived).await;
+    refetch(filter, include_archived).await;
 }
 
 /* ───────────────────────── 纯函数：矩阵模型 ───────────────────────── */
@@ -625,7 +627,6 @@ fn bridge_failed(env: Env, err: &BridgeError) {
 struct Env {
     tr: Tr,
     mc: MatchesCtx,
-    st: MatrixStore,
     refresh_busy: RwSignal<bool>,
     revert_busy: RwSignal<bool>,
 }
@@ -845,11 +846,11 @@ pub(crate) fn ArchetypeMatrixCard() -> impl IntoView {
     let ctx = use_app();
     let tr = ctx.tr;
     let mc = expect_context::<MatchesCtx>();
-    let st = MatrixStore::restore();
+    // 接页外底账：在途时切走再切回，回包晚到也落在这一页上（R14-X1）
+    let st = MatrixStore::kept();
     let env = Env {
         tr,
         mc,
-        st,
         refresh_busy: RwSignal::new(false),
         revert_busy: RwSignal::new(false),
     };
@@ -864,7 +865,7 @@ pub(crate) fn ArchetypeMatrixCard() -> impl IntoView {
         };
         let (filter, include_archived) = (now.filter.clone(), now.include_archived);
         if MEMORY.with_borrow_mut(|m| matrix_due(&mut m.synced, now)) {
-            spawn_local(refetch(st, filter, include_archived));
+            spawn_local(refetch(filter, include_archived));
         }
     });
 
@@ -1428,5 +1429,123 @@ mod tests {
         let mut synced = None;
         assert!(matrix_due(&mut synced, key(3, "", false)));
         assert_eq!(synced, Some(key(3, "", false)), "基准记成本轮");
+    }
+
+    /// 挂一次矩阵卡 = 一个页面 Owner；`cleanup` = 切走（页内句柄随之销毁，底账留着）。
+    fn mount() -> (Owner, MatrixStore) {
+        let page = Owner::new();
+        let st = page.with(MatrixStore::kept);
+        (page, st)
+    }
+
+    fn reset_ledger() {
+        DATA.with(|s| s.set(None));
+        LOADING.with(|s| s.set(false));
+        FAILED.with(|s| s.set(false));
+    }
+
+    /// R14-X1：手上没有矩阵时在途切走、回包到达前切回——回包落到新挂的这一页，骨架收起。此前挂载时把底账复制进页内
+    /// 信号，回包只写进底账与旧页已释放的信号，新页停在骨架（TS 的 DOM 常驻，回包随时落到卡上）。
+    #[test]
+    fn reply_landing_after_remount_reaches_the_new_page() {
+        reset_ledger();
+        let (page, _) = mount();
+        let seq = begin_fetch();
+        page.cleanup();
+        let (back, st) = mount();
+        assert!(
+            st.loading.get_untracked() && st.data.get_untracked().is_none(),
+            "切回时仍在途：骨架"
+        );
+        assert!(settle_fetch(seq, Some(Arc::new(matrix()))), "回包落账");
+        assert_eq!(
+            st.data.get_untracked().as_deref(),
+            Some(&matrix()),
+            "新页拿到回包"
+        );
+        assert_eq!(
+            (st.loading.get_untracked(), st.failed.get_untracked()),
+            (false, false),
+            "骨架与错误态都收起"
+        );
+        back.cleanup();
+        reset_ledger();
+
+        // 源码锁：页面句柄接底账、不在挂载时复制；回包只写底账，不写某一页的句柄
+        let src = include_str!("archetype_matrix.rs");
+        let store = &src[src.find("impl MatrixStore {").expect("页面句柄在")..];
+        let store = &store[..store.find("\n}\n").expect("impl 的结尾")];
+        assert!(!store.contains("RwSignal::new("), "页面句柄不复制底账");
+        let fetch = &src[src.find("async fn refetch(").expect("拉取在")..];
+        let fetch = &fetch[..fetch.find("\n}\n").expect("拉取的结尾")];
+        assert!(
+            fetch.contains("settle_fetch(") && !fetch.contains("MatrixStore"),
+            "回包只写页外底账"
+        );
+        let card = &src[src.find("fn ArchetypeMatrixCard()").expect("矩阵卡在")..];
+        let card = &card[..card.find("\n}\n").expect("矩阵卡的结尾")];
+        assert!(
+            card.contains("let st = MatrixStore::kept();"),
+            "矩阵卡接底账"
+        );
+    }
+
+    /// R14-X1 之二：已有上一份矩阵时改筛选、在途切走再切回——切回先照旧显示上一份（不闪骨架），回包一到即换成新筛选的
+    /// 结果。此前停在上一次的筛选，直到再换筛选、首页成功或再切一次页。
+    #[test]
+    fn remounted_page_with_an_old_matrix_shows_the_new_filter_reply() {
+        reset_ledger();
+        let old = Arc::new(matrix());
+        let (page, _) = mount();
+        assert!(
+            settle_fetch(begin_fetch(), Some(Arc::clone(&old))),
+            "筛选 A 的矩阵"
+        );
+        let seq = begin_fetch();
+        page.cleanup();
+        let (back, st) = mount();
+        assert_eq!(st.data.get_untracked(), Some(old), "切回先显示上一份");
+        assert!(st.loading.get_untracked(), "筛选 B 仍在途");
+        let fresh = ArchetypeMatrix {
+            total: 3,
+            identified: 1,
+            ..matrix()
+        };
+        assert!(settle_fetch(seq, Some(Arc::new(fresh.clone()))));
+        assert_eq!(
+            st.data.get_untracked().as_deref(),
+            Some(&fresh),
+            "换成筛选 B 的结果"
+        );
+        assert_eq!(
+            (st.loading.get_untracked(), st.failed.get_untracked()),
+            (false, false)
+        );
+        back.cleanup();
+        reset_ledger();
+    }
+
+    /// 序号丢弃乱序到达的旧回包；失败保留上一份、只亮失败位（同 TS `mx.failed`）。
+    #[test]
+    fn stale_replies_are_dropped_and_failures_keep_the_last_matrix() {
+        reset_ledger();
+        let (page, st) = mount();
+        let first = begin_fetch();
+        let second = begin_fetch();
+        assert!(
+            !settle_fetch(first, Some(Arc::new(matrix()))),
+            "被取代的回包不落账"
+        );
+        assert!(st.data.get_untracked().is_none() && st.loading.get_untracked());
+        assert!(settle_fetch(second, Some(Arc::new(matrix()))));
+        assert!(settle_fetch(begin_fetch(), None), "这一次失败");
+        assert!(
+            st.data.get_untracked().is_some()
+                && st.failed.get_untracked()
+                && !st.loading.get_untracked(),
+            "失败保留上一份"
+        );
+        page.cleanup();
+        reset_ledger();
     }
 }
