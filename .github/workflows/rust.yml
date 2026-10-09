@@ -113,7 +113,8 @@ jobs:
     # 30 → 45 分钟。WP-0B：私有仓库标准 runner 是 2 核，冷缓存下 clippy + test + 插桩再编一遍估 40 分钟上下，
     # 45 分钟没有余量；超时的运行存不下缓存，下一次照样冷——45 → 60，超时只是止损上限
     # r13 w3-switch：前端产物多了 hm-ui（trunk debug 档），冷缓存再加 10 分钟上下（源码装 trunk + hm-ui 依赖）——60 → 75
-    timeout-minutes: 75
+    # r15 外审 A4：本作业加跑 hm-ui wasm32 clippy 与原生测试（再编一遍 hm-ui 的 wasm32 check 档与原生测试档），冷缓存约再加 10–15 分钟——75 → 90
+    timeout-minutes: 90
     env:
       # 磁盘：clippy 产物 + 几十个各自静态链接 tauri / reqwest / aws-lc 的测试二进制（全量 debuginfo）
       # + llvm-cov 的插桩再编一遍，ubuntu runner 自带的空闲盘撑不住——run 13 在 cargo test 链接
