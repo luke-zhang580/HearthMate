@@ -3,7 +3,8 @@
 //!
 //! 原样数据（身份 / 名字 / 名次数字 / 等级数字 / 阵容卡牌）读 `bg.heroes[i]`，派生（名次色档、血量文案、升本回合、云端胶囊、
 //! 饰品名、阵容取哪份）读与之逐下标对齐的 `bgPanel.heroes[i]`。结构 = 以 [`RowKey`]（cardId + 同 cardId 第几个 + 带不带阵容）
-//! 为键的 `<For>`：宿主每帧按名次重排时只挪行节点，不整段新建 + 卸旧（r15-ovl-perf ①）；每行按行键找本帧下标（`row_at`）。
+//! 为键的 `<For>`：宿主每帧按名次重排时只挪行节点，不整段新建 + 卸旧（r15-ovl-perf ①）；每行按行键在行键表里找本帧下标
+//! （`row_at`，只在行键表变了时重找），英雄行与阵容各读本行的一半（`HeroPart`，各自只比较自己那一半）。
 //! 行内每块各有 `Memo`：战斗阶段每帧只有各行 `.hp` 的文本 / class 在变，名次 / 等级 / 场均 / 阵容只在自己变了时重建那一小块。
 
 use hm_contract::bg_panel::{
@@ -12,7 +13,9 @@ use hm_contract::bg_panel::{
 use hm_contract::types::{BgBoardCardVM, UiText};
 use leptos::prelude::*;
 
-use super::{follow_tip, hero_memo, hero_src, kv_tip, opt, panel_memo, ui, BoardCard, Tip, LINGER};
+use super::{
+    follow_tip, hero_memo, hero_src, kv_tip, opt, ui, BoardCard, HeroPart, HeroSrc, Tip, LINGER,
+};
 use crate::components::card_art_tile_css;
 use crate::components::card_row::CardRow;
 use crate::i18n::Tr;
@@ -41,10 +44,12 @@ pub(super) fn HeroList() -> impl IntoView {
             each={move || keys.get()}
             key={|k: &RowKey| k.clone()}
             children={move |row: RowKey| {
+                // 每行一个下标 Memo（行键表变了才重找），英雄行与阵容共用
+                let at = row_at(keys, &row);
                 if row.grouped {
-                    view! { <HeroGroup row=row/> }.into_any()
+                    view! { <HeroGroup at=at/> }.into_any()
                 } else {
-                    view! { <HeroRow row=row/> }.into_any()
+                    view! { <HeroRow at=at/> }.into_any()
                 }
             }}
         />
@@ -86,20 +91,17 @@ fn keys_match(prev: &[RowKey], heroes: &[BgHeroRowVM]) -> bool {
             .all(|(k, h)| k.card_id == h.hero_card_id && k.grouped == h.board.is_some())
 }
 
-/// 行键在本帧派生行里的下标：第 `nth` 个 cardId 为 `card_id` 的那行；已不在列表里时 `None`。
-fn row_index(heroes: &[BgHeroRowVM], card_id: &str, nth: usize) -> Option<usize> {
-    heroes
-        .iter()
-        .enumerate()
-        .filter(|(_, h)| h.hero_card_id == card_id)
-        .nth(nth)
-        .map(|(i, _)| i)
+/// 行键在本帧行键表里的下标 = 本帧派生行里第 `nth` 个 cardId 为 `card_id` 的那行（`grouped` 不看）；已不在列表里时 `None`。
+fn key_index(keys: &[RowKey], card_id: &str, nth: usize) -> Option<usize> {
+    keys.iter()
+        .position(|k| k.card_id == card_id && k.nth == nth)
 }
 
-/// 一行的本帧下标（`hero_memo` 的输入）：重排后跟着走，内容不变的行各块 `Memo` 不通知。
-fn row_at(ctx: OverlayCtx, row: RowKey) -> Memo<Option<usize>> {
-    let RowKey { card_id, nth, .. } = row;
-    panel_memo(ctx, move |p| row_index(&p.heroes, &card_id, nth))
+/// 一行的本帧下标（`hero_src` 的输入）：重排后跟着走。读的是列表层的行键表（r15-ovl-perf-s2）——只在英雄序列 / 带不带
+/// 阵容变了时重找；改前每行（带阵容的行两份）每帧订阅整份 `bgPanel`、按 cardId 扫一遍 heroes。
+fn row_at(keys: Memo<Vec<RowKey>>, row: &RowKey) -> Memo<Option<usize>> {
+    let (card_id, nth) = (row.card_id.clone(), row.nth);
+    Memo::new(move |_| keys.with(|ks| key_index(ks, &card_id, nth)))
 }
 
 /// 空态（刚进战棋、英雄列表还没解析出来）：图标 + 标题 + 状态行。
@@ -120,8 +122,7 @@ fn waiting_card(tr: Tr) -> impl IntoView {
 /// 英雄行与阵容浮层的 hover 容器（P2-21）：展开由 CSS `.bg-hero-group:hover` 驱动，JS 只留 150 ms 的 `.linger` 宽限
 /// （斜向滑出 / 短暂越界不闪没）。同一时刻至多一个计时器，组件卸载时清掉。
 #[component]
-fn HeroGroup(row: RowKey) -> impl IntoView {
-    let board_row = row.clone();
+fn HeroGroup(at: Memo<Option<usize>>) -> impl IntoView {
     let linger = RwSignal::new(false);
     let timer = StoredValue::new(None::<crate::timers::Timer>);
     let clear = move || {
@@ -154,8 +155,8 @@ fn HeroGroup(row: RowKey) -> impl IntoView {
     };
     view! {
         <div class=move || group_class(linger.get()) on:mouseenter=enter on:mouseleave=leave>
-            <HeroRow row=row/>
-            <HeroBoard row=board_row/>
+            <HeroRow at=at/>
+            <HeroBoard at=at/>
         </div>
     }
 }
@@ -187,6 +188,24 @@ impl HeroIdent {
             teammate: h.is_teammate == Some(true),
             next: h.is_next_opponent == Some(true),
         }
+    }
+
+    /// 与 [`HeroIdent::of`]`(h)` 相等（借用上比较，不分配）。
+    fn same(&self, h: &BgHeroVM) -> bool {
+        self.card_id == h.hero_card_id
+            && self.name == h.name
+            && self.mine == (h.is_mine == Some(true))
+            && self.teammate == (h.is_teammate == Some(true))
+            && self.next == (h.is_next_opponent == Some(true))
+    }
+}
+
+/// [`HeroRow`] 身份块的一步（r15-ovl-perf-s2）：与上一份在借用上相等就原样留下（不克隆两段字符串、不通知）。
+fn ident_step(prev: Option<Option<HeroIdent>>, s: Option<&HeroSrc>) -> (Option<HeroIdent>, bool) {
+    match (prev, s) {
+        (Some(Some(p)), Some((h, _))) if p.same(h) => (Some(p), false),
+        (Some(None), None) => (None, false),
+        (_, s) => (s.map(|(h, _)| HeroIdent::of(h)), true),
     }
 }
 
@@ -222,13 +241,13 @@ const fn hp_class(low: bool) -> &'static str {
     }
 }
 
-/// 一个英雄行 `.bg-hero-row`（行键 `row` 的英雄，本帧下标见 `row_at`）。
+/// 一个英雄行 `.bg-hero-row`（本帧下标 `at`，见 `row_at`）。
 #[component]
-fn HeroRow(row: RowKey) -> impl IntoView {
+fn HeroRow(at: Memo<Option<usize>>) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let src = hero_src(ctx, row_at(ctx, row));
-    let ident = hero_memo(src, |h, _| HeroIdent::of(h));
+    let src = hero_src(ctx, at, HeroPart::Row);
+    let ident = Memo::new_owning(move |prev| src.with(|s| ident_step(prev, s.as_ref())));
     let trinkets = hero_memo(src, |_, r| r.trinkets.clone());
     let place = hero_memo(src, |h, r| {
         r.place.clone().map(|p| (h.place.unwrap_or_default(), p))
@@ -434,10 +453,10 @@ fn board_view(h: &BgHeroVM, b: &BgHeroBoardVM) -> BoardView {
 
 /// `.bg-last-board`：标题 + 最近一次阵容（卡牌行）+ 最近 2–3 次历史（标题 + 随从名）+ 交手次数。显隐全交给 CSS。
 #[component]
-fn HeroBoard(row: RowKey) -> impl IntoView {
+fn HeroBoard(at: Memo<Option<usize>>) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    let src = hero_src(ctx, row_at(ctx, row));
+    let src = hero_src(ctx, at, HeroPart::Board);
     let board = hero_memo(src, |h, r| r.board.as_ref().map(|b| board_view(h, b)));
     view! {
         <div class="bg-last-board">
@@ -594,6 +613,73 @@ mod tests {
         }
     }
 
+    /// 行键表里的下标（`row_at` 的口径）。
+    fn index_in(heroes: &[BgHeroRowVM], card_id: &str, nth: usize) -> Option<usize> {
+        key_index(&row_keys(heroes), card_id, nth)
+    }
+
+    /// r15-ovl-perf-s2：在行键表里找下标与改前「在派生行里数第 nth 个同 cardId」同判。
+    #[test]
+    fn key_index_matches_scanning_the_rows() {
+        let scan = |heroes: &[BgHeroRowVM], card_id: &str, nth: usize| {
+            heroes
+                .iter()
+                .enumerate()
+                .filter(|(_, h)| h.hero_card_id == card_id)
+                .nth(nth)
+                .map(|(i, _)| i)
+        };
+        let lists = [
+            vec![
+                hero_row("P", false),
+                hero_row("Q", true),
+                hero_row("P", true),
+            ],
+            vec![hero_row("A", false)],
+            vec![],
+        ];
+        for heroes in &lists {
+            for id in ["P", "Q", "A", "Z"] {
+                for nth in 0..3 {
+                    assert_eq!(
+                        index_in(heroes, id, nth),
+                        scan(heroes, id, nth),
+                        "{id} {nth}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// r15-ovl-perf-s2：身份块在借用上比较——只有名字 / cardId / 三个标记变了才通知。
+    #[test]
+    fn ident_step_skips_equal_idents() {
+        let h = BgHeroVM {
+            hero_card_id: "BG_A".to_owned(),
+            name: "A".to_owned(),
+            is_mine: Some(true),
+            ..BgHeroVM::default()
+        };
+        let src: HeroSrc = (h.clone(), BgHeroRowVM::default());
+        let (first, changed) = ident_step(None, Some(&src));
+        assert!(changed);
+        assert_eq!(first, Some(HeroIdent::of(&h)));
+        let mut hp = src.clone();
+        hp.0.place = Some(3);
+        hp.1.hp_text = "12".to_owned();
+        let (same, changed) = ident_step(Some(first), Some(&hp));
+        assert!(!changed);
+        let mut next = hp.clone();
+        next.0.is_next_opponent = Some(true);
+        let (moved, changed) = ident_step(Some(same), Some(&next));
+        assert!(changed);
+        assert!(moved.as_ref().is_some_and(|i| i.next));
+        assert!(moved.as_ref().is_some_and(|i| i.same(&next.0)));
+        let (gone, changed) = ident_step(Some(moved), None);
+        assert!(changed && gone.is_none());
+        assert!(!ident_step(Some(None), None).1);
+    }
+
     fn key(id: &str, nth: usize, grouped: bool) -> RowKey {
         RowKey {
             card_id: id.to_owned(),
@@ -602,7 +688,7 @@ mod tests {
         }
     }
 
-    /// r15-ovl-perf ①：选人前占位英雄 cardId 重复时靠 `nth` 区分，键两两不同；`row_index` 按 (cardId, nth) 找回各自下标。
+    /// r15-ovl-perf ①：选人前占位英雄 cardId 重复时靠 `nth` 区分，键两两不同；`key_index` 按 (cardId, nth) 找回各自下标。
     #[test]
     fn hero_row_keys_unique_with_duplicate_card_ids() {
         let heroes = [
@@ -623,14 +709,14 @@ mod tests {
         );
         for (i, k) in keys.iter().enumerate() {
             assert!(keys[..i].iter().all(|prev| prev != k), "键重复：{k:?}");
-            assert_eq!(row_index(&heroes, &k.card_id, k.nth), Some(i));
+            assert_eq!(index_in(&heroes, &k.card_id, k.nth), Some(i));
         }
-        assert_eq!(row_index(&heroes, "TB_P", 3), None);
-        assert_eq!(row_index(&heroes, "H9", 0), None);
+        assert_eq!(index_in(&heroes, "TB_P", 3), None);
+        assert_eq!(index_in(&heroes, "H9", 0), None);
         assert!(row_keys(&[]).is_empty());
     }
 
-    /// 宿主按名次重排：键集合不变、只换顺序（`<For>` 只挪节点），各键的 `row_index` 跟到新位置。
+    /// 宿主按名次重排：键集合不变、只换顺序（`<For>` 只挪节点），各键的 `key_index` 跟到新位置。
     #[test]
     fn hero_row_keys_follow_reorder() {
         let before = [
@@ -646,19 +732,19 @@ mod tests {
         let kb = row_keys(&before);
         let ka = row_keys(&after);
         assert_eq!(ka, [kb[2].clone(), kb[0].clone(), kb[1].clone()]);
-        assert_eq!(row_index(&after, "A", 0), Some(1));
-        assert_eq!(row_index(&after, "B", 0), Some(2));
-        assert_eq!(row_index(&after, "C", 0), Some(0));
+        assert_eq!(index_in(&after, "A", 0), Some(1));
+        assert_eq!(index_in(&after, "B", 0), Some(2));
+        assert_eq!(index_in(&after, "C", 0), Some(0));
         // 重复 cardId 换位：nth 按显示顺序重编，同 (cardId, nth) 仍是唯一一行
         let dup = [
             hero_row("P", false),
             hero_row("Q", false),
             hero_row("P", false),
         ];
-        assert_eq!(row_index(&dup, "P", 1), Some(2));
+        assert_eq!(index_in(&dup, "P", 1), Some(2));
     }
 
-    /// 带不带交手阵容翻转 = 键变（整行换新、外面包 / 不包 `.bg-hero-group`，同改前）；`row_index` 不看 grouped。
+    /// 带不带交手阵容翻转 = 键变（整行换新、外面包 / 不包 `.bg-hero-group`，同改前）；`key_index` 不看 grouped。
     #[test]
     fn hero_row_key_changes_when_grouped_flips() {
         let plain = row_keys(&[hero_row("A", false), hero_row("B", false)]);
@@ -667,8 +753,8 @@ mod tests {
         assert_eq!(grouped[0], key("A", 0, true));
         assert_eq!(plain[1], grouped[1], "没翻转的行键不变");
         assert_eq!(
-            row_index(&[hero_row("A", true)], "A", 0),
-            row_index(&[hero_row("A", false)], "A", 0)
+            index_in(&[hero_row("A", true)], "A", 0),
+            index_in(&[hero_row("A", false)], "A", 0)
         );
     }
 
@@ -724,22 +810,24 @@ mod tests {
         assert_eq!(row_keys(&hp), keys);
     }
 
-    /// r15-ovl-perf-rows 源码锁：英雄行 / 阵容各块都读本行的 `hero_src`（每帧只比较一次本行），不再每块各订阅整份帧子树。
+    /// 源码锁（r15-ovl-perf-rows → s2）：英雄行 / 阵容各块都读本行的 `hero_src`（每帧只比较一次本行、且只比较自己那一半），
+    /// 不再每块各订阅整份帧子树；下标由列表层每行建一份（读行键表），英雄行与阵容共用。
     #[test]
     fn hero_blocks_read_one_row_source() {
         let src = include_str!("heroes.rs");
-        for f in ["fn HeroRow(", "fn HeroBoard("] {
+        for (f, part) in [
+            ("fn HeroRow(", "hero_src(ctx, at, HeroPart::Row)"),
+            ("fn HeroBoard(", "hero_src(ctx, at, HeroPart::Board)"),
+        ] {
             let body = src
                 .split(f)
                 .nth(1)
                 .and_then(|b| b.split("\n}\n").next())
                 .unwrap_or_default();
-            assert_eq!(
-                body.matches("hero_src(ctx, row_at(ctx, row))").count(),
-                1,
-                "{f}"
-            );
+            assert_eq!(body.matches("hero_src(").count(), 1, "{f}");
+            assert!(body.contains(part), "{f}");
             assert!(!body.contains("hero_memo(ctx,"), "{f}");
+            assert!(!body.contains("row_at("), "{f}");
         }
         let list = src
             .split("fn HeroList(")
@@ -747,5 +835,6 @@ mod tests {
             .and_then(|b| b.split("\n}\n").next())
             .unwrap_or_default();
         assert!(list.contains("keys_match(&prev, heroes)"));
+        assert_eq!(list.matches("row_at(keys, &row)").count(), 1);
     }
 }
