@@ -423,6 +423,7 @@ roundtrip_default!(
     StatusToastVM,
     StatusPageVM,
     OnboardStepVM,
+    OnboardToggleVM,
     OnboardingVM,
     StoreIssue,
     StreakVM,

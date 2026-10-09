@@ -5565,6 +5565,34 @@ contract! {
 }
 
 contract! {
+    /// 首启引导卡里的一个就地开关（`OnboardingVM.toggles`，外审 U4：内存读取 / 云统计）。渲染层画成
+    /// `span.switch > input#<id>`，勾选读 `on`；切换时经 `set-setting` 写 [`OnboardToggleVM::patch`]
+    ///（与设置页同一写入路径）。只照实显示设置当前值，不改任何默认值。
+    pub struct OnboardToggleVM {
+        /// 设置键（`memoryReaderEnabled` / `cloudStatsEnabled`）
+        pub key: String,
+        /// 开关 `input` 的 id；标签 id 为 `<id>-lbl`、说明 id 为 `<id>-hint`
+        pub id: String,
+        /// 标签文案键（开关叫什么、用来做什么）
+        pub label_key: String,
+        /// 说明文案键（读取 / 下载什么、关掉少什么）
+        pub hint_key: String,
+        /// 设置当前值
+        pub on: bool,
+    }
+}
+
+impl OnboardToggleVM {
+    /// 把开关切到 `on` 要写的设置补丁 `{ <key>: on }`。
+    #[must_use]
+    pub fn patch(&self, on: bool) -> serde_json::Value {
+        let mut patch = serde_json::Map::new();
+        patch.insert(self.key.clone(), serde_json::Value::Bool(on));
+        serde_json::Value::Object(patch)
+    }
+}
+
+contract! {
     /// 首启引导卡（`StatusVM.onboarding`，WASM 批 2，M-02；TS `onboardStepModels`）。
     pub struct OnboardingVM {
         /// 引导未完成（`!settings.onboardingDone`）：卡片展开、侧栏胶囊让位给就绪进度
@@ -5583,5 +5611,7 @@ contract! {
         pub preview_mark_due: bool,
         /// 第 4 步落盘时要写的 `onboardingStep`（保留已选档那一位，IR-E-06 的位编码由宿主算）
         pub preview_step_value: i64,
+        /// 卡片底部的就地开关（外审 U4，恒两项、页面顺序：内存读取、云统计）。跳过引导不另弹窗，状态页照旧
+        pub toggles: Vec<OnboardToggleVM>,
     }
 }

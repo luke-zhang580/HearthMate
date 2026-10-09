@@ -360,6 +360,7 @@ fn modules() -> Vec<Module> {
                 StatusToastVM,
                 StatusPageVM,
                 OnboardStepVM,
+                OnboardToggleVM,
                 OnboardingVM,
                 AppState,
             ],

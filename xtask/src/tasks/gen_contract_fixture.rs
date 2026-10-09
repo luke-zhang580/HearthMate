@@ -2167,7 +2167,16 @@ const STATE_TEMPLATE: &str = r##"{
       "allDone": false,
       "uiModePick": "normal",
       "previewMarkDue": false,
-      "previewStepValue": 0
+      "previewStepValue": 0,
+      "toggles": [
+        {
+          "key": "memoryReaderEnabled",
+          "id": "onboard-memory-reader",
+          "labelKey": "onboard.privacy.memory",
+          "hintKey": "onboard.privacy.memoryHint",
+          "on": true
+        }
+      ]
     }
   },
   "cloud": {
