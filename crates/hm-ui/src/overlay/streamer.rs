@@ -117,6 +117,14 @@ fn timer_stale(prev: Option<TimerKey>, key: TimerKey, wanted: bool) -> bool {
     !wanted || prev.is_some_and(|p| p != key)
 }
 
+/// 计时 Effect 一轮的动作（纯函数）：`(先清旧计时器, 再挂一只新的)`。`armed` = 进来时已挂着一只。先按换代清旧
+/// （[`timer_stale`]），清过或本来没挂、且仍需要时才挂——到点后计时器已自清（`armed = false`），同键仍需要就再挂一只
+/// （审计 a #113 的自愈重挂；`tick` 驱动这一轮）。
+fn timer_plan(prev: Option<TimerKey>, key: TimerKey, wanted: bool, armed: bool) -> (bool, bool) {
+    let clear = timer_stale(prev, key, wanted);
+    (clear, wanted && (clear || !armed))
+}
+
 /// 把一片遮罩落到位（TS `positionMaskTile`）：拖动中整片不碰；松手后到回显之前用已提交的比例；
 /// 非法比例只告警一次；与行内样式相同就不写。
 fn position_tile(
@@ -209,10 +217,11 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
         let i = inputs.get();
         let key = timer_key(&i);
         let wanted = timer_wanted(show_main, &i);
-        if timer_stale(prev, key, wanted) {
+        let (clear, arm) = timer_plan(prev, key, wanted, MASK_TIMER.get().is_some());
+        if clear {
             clear_mask_timer();
         }
-        if !wanted || MASK_TIMER.get().is_some() {
+        if !arm {
             return key;
         }
         let Some(until) = i.until else {
@@ -412,25 +421,37 @@ mod tests {
         assert!(timer_stale(Some(key), key, false), "不再需要");
     }
 
-    /// 审计 a #113（源码锁）：计时 Effect 直接跟 `tick`（到点后显隐没变也回来自愈重挂），先按换代清旧计时器再挂。
+    /// 审计 a #113：计时 Effect 先按换代清旧计时器再挂；到点后（计时器已自清）同键仍需要就再挂一只自愈。
     #[test]
-    fn mask_timer_effect_tracks_tick_and_rekeys() {
-        const SRC: &str = include_str!("streamer.rs");
-        let head = ["Effect::new(move |prev: Option<", "TimerKey>| {"].concat();
-        let Some(start) = SRC.find(&head) else {
-            panic!("找不到计时 Effect");
-        };
-        let body = &SRC[start..];
-        let body = &body[..body.find("\n    });\n").unwrap_or(body.len())];
-        let track = body.find("tick.track()");
-        let stale = body.find("timer_stale(prev, key, wanted)");
-        let clear = body.find("clear_mask_timer()");
-        let arm = body.find("crate::timers::timeout(");
-        assert!(track.is_some());
-        assert!(
-            matches!((stale, clear, arm), (Some(s), Some(c), Some(a)) if s < c && c < a),
-            "先判换代、清旧，再挂新"
+    fn mask_timer_plan_clears_before_rearming() {
+        let key = (true, Some(1_020_000));
+        let other = (true, Some(1_000_000));
+        assert_eq!(
+            timer_plan(None, key, true, false),
+            (false, true),
+            "首轮挂一只"
         );
+        assert_eq!(
+            timer_plan(Some(key), key, true, true),
+            (false, false),
+            "同键已挂着：不动"
+        );
+        assert_eq!(
+            timer_plan(Some(key), key, true, false),
+            (false, true),
+            "到点自清后仍需要：再挂"
+        );
+        assert_eq!(
+            timer_plan(Some(other), key, true, true),
+            (true, true),
+            "换代：先清旧再挂新"
+        );
+        assert_eq!(
+            timer_plan(Some(key), key, false, true),
+            (true, false),
+            "不再需要：只清"
+        );
+        assert_eq!(timer_plan(None, key, false, false), (true, false));
     }
 
     /// TS ratioPosState（O-12）：负值用默认、0–1 合法、> 1 非法。

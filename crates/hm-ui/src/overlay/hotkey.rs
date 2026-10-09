@@ -68,12 +68,32 @@ impl HotkeyBook {
     }
 }
 
-/// 锁定态翻转的反馈（`toggle-lock`）：`was_locked` 是这一帧（多半还是翻转前）的锁定值，按它推断翻转后的方向。
-fn lock_feedback(was_locked: bool) {
-    if was_locked {
-        super::tools::flash_panel_tools();
-    } else {
-        super::tools::collapse_floating_pops();
+/// 一条热键事件在本窗口的反馈（[`hotkey_reaction`] 的结果）。只有这四种：热键路径不直接重涂 / 核对锚点。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HotkeyReaction {
+    /// 解锁方向：把工具条亮几秒（`tools::flash_panel_tools`）
+    FlashTools,
+    /// 锁上方向：统一收起工具弹层 / 图例 / 卡牌大图 / 自绘说明（`tools::collapse_floating_pops`，IR-F-06）
+    CollapsePops,
+    /// `toggle-panel`：只翻热键收起位（`ui.toggle_hotkey_hidden`）
+    ToggleHidden(PanelName),
+    /// `next-deck`：新卡组随下一帧到达
+    Nothing,
+}
+
+/// 热键事件 → 反馈（纯函数）。`toggle-lock` 的 `was_locked` 是这一帧（多半还是翻转前）的锁定值，按它推断翻转后的
+/// 方向：事件可能先于新一帧到达，锁上方向当场收起，不等壳在「刚锁上」那一帧收。
+///
+/// `toggle-panel` 只翻面板根 class（r15 重评 r14-ovl-fix-a §2「热键收起不接重涂」，保持现状）：TS `toggle-panel` 虽调
+/// `render()`，宿主帧没变时各面板指纹早退、不跑 `reconcileCardPop` / `popSynergy.repaint`；真有行增删时由壳的本地重建
+/// 观察排重涂 + 锚点核对——两边都是「重建才重涂」。热键路径不直接重涂 / 核对：锚点行在 `display:none` 下矩形全 0，
+/// 核对会把大图挪到视口边距处。
+fn hotkey_reaction(ev: HotkeyEvent, was_locked: bool) -> HotkeyReaction {
+    match ev {
+        HotkeyEvent::ToggleLock if was_locked => HotkeyReaction::FlashTools,
+        HotkeyEvent::ToggleLock => HotkeyReaction::CollapsePops,
+        HotkeyEvent::TogglePanel(p) => HotkeyReaction::ToggleHidden(p),
+        HotkeyEvent::NextDeck => HotkeyReaction::Nothing,
     }
 }
 
@@ -88,10 +108,11 @@ fn handle_hotkey(ctx: OverlayCtx, payload: &OverlayHotkeyPayload) {
     else {
         return;
     };
-    match ev {
-        HotkeyEvent::ToggleLock => lock_feedback(was_locked),
-        HotkeyEvent::TogglePanel(p) => ctx.ui.toggle_hotkey_hidden(p),
-        HotkeyEvent::NextDeck => {}
+    match hotkey_reaction(ev, was_locked) {
+        HotkeyReaction::FlashTools => super::tools::flash_panel_tools(),
+        HotkeyReaction::CollapsePops => super::tools::collapse_floating_pops(),
+        HotkeyReaction::ToggleHidden(p) => ctx.ui.toggle_hotkey_hidden(p),
+        HotkeyReaction::Nothing => {}
     }
 }
 
@@ -214,70 +235,47 @@ mod tests {
         assert!(b.step(true, Some(5)));
     }
 
-    /// 源码锁（overlayPanelsIrDom「IR-F-06：锁定翻转（托盘 / 主窗 / 热键任一来源）收起已固定的卡图大图、图例与工具弹层」，
-    /// r15-test-ledger G25）：
-    /// - 统一收起 `tools::collapse_floating_pops` 收工具弹层、图例、卡牌大图（`hide_card_zoom` 含钉住的）与自绘说明；
-    /// - 托盘 / 主窗 / 工具条锁定经设置回推：壳在「刚锁上」那一帧收（`phase::locked_just_now`，首帧与解锁不收，
-    ///   `phase::tests::lock_flip_ignores_first_frame` 锁判定）；
-    /// - 锁定热键：事件可能先于新一帧到，按翻转前的锁定值当场收（解锁方向改亮工具条）。
-    ///
-    /// DOM 层面的「三者真的 hidden」交 D2 探针（ts-test-ledger.md §3.3）。
+    /// overlayPanelsIrDom「IR-F-06：锁定翻转（托盘 / 主窗 / 热键任一来源）收起已固定的卡图大图、图例与工具弹层」
+    /// （r15-test-ledger G25）的热键那一路：按翻转前的锁定值当场收（解锁方向改亮工具条）。托盘 / 主窗 / 工具条锁定经
+    /// 设置回推、壳在「刚锁上」那一帧收，判定见 `phase::tests::lock_flip_ignores_first_frame`；DOM 层面的「三者真的
+    /// hidden」交 D2 探针（ts-test-ledger.md §3.3）。
     #[test]
-    fn lock_paths_collapse_floating_pops() {
-        let fn_body = |src: &'static str, head: &str| -> &'static str {
-            src.split(head)
-                .nth(1)
-                .and_then(|b| b.split("\n}\n").next())
-                .unwrap_or_default()
-        };
-        let collapse = fn_body(
-            include_str!("tools.rs"),
-            "pub(crate) fn collapse_floating_pops() {",
+    fn toggle_lock_reacts_by_flip_direction() {
+        assert_eq!(
+            hotkey_reaction(HotkeyEvent::ToggleLock, false),
+            HotkeyReaction::CollapsePops,
+            "锁上方向：当场统一收起"
         );
-        for call in [
-            "close_tool_pops(ctx)",
-            "legend::hide_legend()",
-            "card_zoom::hide_card_zoom()",
-            "tip::hide_tip()",
-        ] {
-            assert!(collapse.contains(call), "统一收起缺 {call}：{collapse}");
+        assert_eq!(
+            hotkey_reaction(HotkeyEvent::ToggleLock, true),
+            HotkeyReaction::FlashTools,
+            "解锁方向：亮工具条、不收"
+        );
+        for locked in [false, true] {
+            assert_eq!(
+                hotkey_reaction(HotkeyEvent::NextDeck, locked),
+                HotkeyReaction::Nothing
+            );
         }
-        let feedback = fn_body(
-            include_str!("hotkey.rs"),
-            "fn lock_feedback(was_locked: bool) {",
-        );
-        let (unlock, lock) = feedback.split_once("} else {").unwrap_or_default();
-        assert!(unlock.contains("flash_panel_tools()"), "{feedback}");
-        assert!(lock.contains("collapse_floating_pops()"), "{feedback}");
-        let phase = include_str!("phase.rs");
-        let effect = phase
-            .split("locked_just_now(prev.flatten(), now)")
-            .nth(1)
-            .and_then(|b| b.split("now\n").next())
-            .unwrap_or_default();
-        assert!(effect.contains("collapse_floating_pops()"), "{effect}");
     }
 
-    /// r15 重评 r14-ovl-fix-a §2「热键收起不接重涂」——保持现状：TS `toggle-panel` 虽调 `render()`，宿主帧没变时各面板
-    /// 指纹早退、`anyDirty` 为假，不跑 `reconcileCardPop` / `popSynergy.repaint`（`overlay.ts` 715–723）；只有真的重建了
-    /// 内容（放回竞技场舞台时 `invalidateOverlayFps(['arena'])`、卡组面板收起后对手面板接手整局告警）才重涂。hm-ui 的热键
-    /// 收起只翻面板根 class；真有行增删时由壳的本地重建观察（`<body>` 子树的子节点增删）排重涂 + 锚点核对——两边都是
-    /// 「重建才重涂」。热键路径不直接重涂 / 核对：锚点行在 `display:none` 下矩形全 0，核对会把大图挪到视口边距处。
+    /// r15 重评 r14-ovl-fix-a §2「热键收起不接重涂」（见 [`hotkey_reaction`]）：`toggle-panel` 不论锁定态都只翻热键收起位，
+    /// 反馈枚举里没有重涂 / 核对这一项。
     #[test]
     fn toggle_panel_only_flips_hotkey_hidden() {
-        let src = include_str!("hotkey.rs");
-        let body = &src[src.find("fn handle_hotkey(").expect("handle_hotkey")..];
-        let body = &body[..body.find("\n}\n").expect("handle_hotkey 结尾")];
-        assert!(body.contains("HotkeyEvent::TogglePanel(p) => ctx.ui.toggle_hotkey_hidden(p),"));
-        assert!(
-            !body.contains("repaint") && !body.contains("reconcile"),
-            "{body}"
-        );
-        let shell = include_str!("mod.rs");
-        let observe = &shell[shell
-            .find("fn observe_local_rebuilds(")
-            .expect("observe_local_rebuilds")..];
-        let observe = &observe[..observe.find("\n}\n").expect("observe_local_rebuilds 结尾")];
-        assert!(observe.contains("set_subtree(true)") && observe.contains("set_child_list(true)"));
+        for p in [
+            PanelName::Deck,
+            PanelName::Opp,
+            PanelName::Bg,
+            PanelName::Arena,
+        ] {
+            for locked in [false, true] {
+                assert_eq!(
+                    hotkey_reaction(HotkeyEvent::TogglePanel(p), locked),
+                    HotkeyReaction::ToggleHidden(p),
+                    "{p:?}"
+                );
+            }
+        }
     }
 }

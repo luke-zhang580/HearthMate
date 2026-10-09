@@ -1,6 +1,6 @@
 //! O-07c 图例（TS `overlay.ts` 1380–1468 的 §6.5：工具条 i-question → `#card-pop` 文字模式）。
 //!
-//! `#card-pop` 只由 w4-zoom 一家管（编排者裁定）：图例经 `zoom::show_text_pop_custom(title, rows, anchor, place)`
+//! `#card-pop` 只由 w4-zoom 一家管（编排者裁定）：图例经 `zoom::show_text_pop_custom(凭据, title, rows, anchor, place)`
 //! 进文字模式，与卡牌大图互斥也由它负责；这里只给内容（[`legend_rows`]）与落位（[`place_legend`]）。
 //!
 //! DOM（TS `showLegend`）：`#card-pop.text-mode > .pop-text > .t(图例) + 17 × .legend-row`，每行前导依次是
@@ -154,13 +154,13 @@ fn legend_rows() -> AnyView {
 
 /// 打开图例（TS `showLegend`），锚在被点的图例按钮上。先完整收起卡牌大图会话（TS `cardPopCtl.hide()` → `onHide`
 /// → `popSynergy.clear()`，审计 a #110）：文字模式本身只清卡图会话、不发 `onHide`，不先收的话悬停 / 钉住那张牌的
-/// 协同描边会一直亮到图例收起。
+/// 协同描边会一直亮到图例收起。顺序由类型保证：[`super::zoom::show_text_pop_custom`] 要 `hide_card_zoom_session` 交回的凭据。
 fn show_legend(tr: Tr, anchor: &web_sys::HtmlElement) {
-    crate::components::card_zoom::hide_card_zoom();
+    let zoom_hidden = super::zoom::hide_card_zoom_session();
     LEGEND_TR.set(Some(tr));
     LEGEND_OPEN.set(true);
     let title = tr.now().text("legend.title");
-    super::zoom::show_text_pop_custom(&title, legend_rows, anchor, place_legend);
+    super::zoom::show_text_pop_custom(zoom_hidden, &title, legend_rows, anchor, place_legend);
 }
 
 /// 收起图例（TS `hideLegend`）：图例没开着时什么也不做（不碰计数徽章的文字浮窗、也不碰卡牌大图）。
@@ -212,25 +212,6 @@ mod tests {
             assert!(tone.is_some(), "{class}");
             assert_eq!(key.strip_prefix("legend.shape."), tone);
         }
-    }
-
-    /// 审计 a #110（源码锁）：打开图例前先完整收起卡牌大图（含 `onHide` 清协同高亮），再进文字模式——同 TS `showLegend`
-    /// 的 `cardPopCtl.hide()` 在前。
-    #[test]
-    fn show_legend_hides_card_zoom_first() {
-        const SRC: &str = include_str!("legend.rs");
-        let head = ["fn show_legend", "(tr: Tr"].concat();
-        let Some(start) = SRC.find(&head) else {
-            panic!("找不到 show_legend");
-        };
-        let body = &SRC[start..];
-        let body = &body[..body.find("\n}\n").unwrap_or(body.len())];
-        let hide = body.find("card_zoom::hide_card_zoom()");
-        let open = body.find("show_text_pop_custom(");
-        assert!(
-            matches!((hide, open), (Some(h), Some(o)) if h < o),
-            "先 hide_card_zoom 再 show_text_pop_custom"
-        );
     }
 
     #[test]

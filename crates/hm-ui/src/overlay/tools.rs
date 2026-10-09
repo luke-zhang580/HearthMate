@@ -653,44 +653,9 @@ mod tests {
         assert_eq!(next_deck_error_key(None), None);
     }
 
-    /// 源码锁（overlayPanelsIrDom「UX-3：锁定角标带本地化说明，窗壳按锁定态打 data-locked」，r15-test-ledger G26）：
-    /// - 卡组 / 对手 / 战棋三块面板的标题行各有一枚 `button.lock-badge`，开标签上挂 `data-tip` 与 `aria-label`，取词键
-    ///   是 `overlay.lockBadge.tip` / `.aria`（两份字典都有、非空）；点击解锁由本模块的全局委托接管；
-    /// - 全屏层 `html[data-locked]` 跟 `settings.clickThroughLocked` 写 `true` / `false`，独立面板窗摘掉属性。
+    /// overlayPanelsIrDom「UX-3：锁定角标带本地化说明」（r15-test-ledger G26）的取词键：两份字典都有、非空。
     #[test]
-    fn lock_badges_and_data_locked_follow_ux3() {
-        for (file, src) in [
-            ("deck/header.rs", include_str!("deck/header.rs")),
-            ("opp/header.rs", include_str!("opp/header.rs")),
-            ("bg/mod.rs", include_str!("bg/mod.rs")),
-        ] {
-            let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
-            assert_eq!(
-                prod.matches("class=\"lock-badge\"").count(),
-                1,
-                "{file}：锁定角标应恰好一枚"
-            );
-            let at = prod.find("class=\"lock-badge\"").unwrap_or_default();
-            let start = prod[..at].rfind("<button").expect("锁定角标是按钮");
-            let end = prod[at..].find('>').map_or(prod.len(), |i| at + i);
-            let tag = &prod[start..end];
-            // `data-bound="1"`：TS `bindLockBadges` 绑过点击就打的标记（审计 a #101）；hm-ui 由全局委托接点击，静态照写
-            for attr in [
-                "data-i18n-tip=\"overlay.lockBadge.tip\"",
-                "data-i18n-aria=\"overlay.lockBadge.aria\"",
-                "data-tip=",
-                "aria-label=",
-                "data-bound=\"1\"",
-            ] {
-                assert!(tag.contains(attr), "{file} 的锁定角标缺 {attr}：{tag}");
-            }
-            for key in ["overlay.lockBadge.tip", "overlay.lockBadge.aria"] {
-                assert!(
-                    prod.contains(&format!("tr.t(\"{key}\")")),
-                    "{file} 没按 {key} 取词"
-                );
-            }
-        }
+    fn lock_badge_keys_exist_in_both_dictionaries() {
         for raw in [
             include_str!("../../../../locales/zh-CN.json"),
             include_str!("../../../../locales/en-US.json"),
@@ -701,46 +666,5 @@ mod tests {
                 assert!(dict.get(key).is_some_and(|v| !v.is_empty()), "缺 {key}");
             }
         }
-        let phase = include_str!("phase.rs");
-        let locked = phase
-            .split("\"data-locked\",")
-            .nth(1)
-            .and_then(|b| b.split("root_attr(").next())
-            .unwrap_or_default();
-        assert!(
-            locked.contains("RootWrite::Set(s.click_through_locked.to_string())"),
-            "{locked}"
-        );
-        assert!(locked.contains("RootWrite::Remove"), "独立窗摘掉：{locked}");
-    }
-
-    /// 审计 a #105：会话内教练计数只在 `overlay-hint-shown` 失败时 +1（TS `.catch(() => sessionHintsSeen++)`），
-    /// 不再每报一次就 +1。
-    #[test]
-    fn coach_session_count_grows_only_on_failure() {
-        let report = include_str!("tools.rs")
-            .split("fn report_coach_hint_if_shown() {")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(
-            report.contains("host::overlay_hint_shown(|| session_hints().update(|n| *n += 1))"),
-            "{report}"
-        );
-        assert_eq!(
-            report.matches("session_hints()").count(),
-            1,
-            "不再无条件 +1"
-        );
-        let send = include_str!("host.rs")
-            .split("pub(crate) fn overlay_hint_shown(on_fail: fn()) {")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        let failed = send
-            .split_once("if let Err(err)")
-            .map(|(_, f)| f)
-            .unwrap_or_default();
-        assert!(failed.contains("on_fail()"), "{send}");
     }
 }

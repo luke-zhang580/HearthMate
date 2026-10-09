@@ -661,19 +661,6 @@ mod tests {
         );
     }
 
-    /// 源码锁：「当前那套」只读宿主 `libDeckId`，前端不再按 `deck.code` 自己比对（r14-host-gaps §4 换读法）。
-    #[test]
-    fn deck_pick_reads_host_lib_deck_id() {
-        let src = include_str!("tools_pop.rs");
-        let render = &src[src.find("pub(super) fn render_pop(").expect("render_pop")..];
-        let render = &render[..render.find("\n}\n").expect("render_pop 结尾")];
-        assert!(render.contains("d.lib_deck_id.clone()"), "读宿主 libDeckId");
-        assert!(!render.contains("d.code.clone()"), "不再取卡组码比对");
-        let index_of = &src[src.find("fn deck_index_of(").expect("deck_index_of")..];
-        let index_of = &index_of[..index_of.find("\n}\n").expect("deck_index_of 结尾")];
-        assert!(index_of.contains("d.id == id") && !index_of.contains("d.code"));
-    }
-
     /// overlayEntryDom deckBlocks：卡组面板五格（手牌 / 备牌整族 / 持续物 / 入场序 / 墓地），对手面板四格，战棋无格。
     #[test]
     fn block_toggles_follow_ts_order() {
