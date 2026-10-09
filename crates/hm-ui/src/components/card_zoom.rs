@@ -25,7 +25,6 @@
 mod overlay_host;
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -442,13 +441,21 @@ fn pool_cost_chips(cards: &[CardLiteVM]) -> Vec<(String, usize)> {
 }
 
 /// 类型 chip：去重、字典序（TS `[...new Set(types)].sort()`）。
+///
+/// 二分有序插入，不经 `BTreeSet` 收集（r15 s3-size）：结果逐项相同（`String` 的 `Ord` 就是 `str::cmp` 的字节字典序，
+/// 已有的不再插入即去重），但不为它单态化 `String` 的稳定排序与 B 树批量建树（twiggy @30915638 约 5.6 K raw）。
+/// 类型只有几种，逐张二分的开销可忽略，还省了每张牌一次 `clone`。
 fn pool_types(cards: &[CardLiteVM]) -> Vec<String> {
-    cards
-        .iter()
-        .filter_map(|c| c.card_type.clone().filter(|t| !t.is_empty()))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
+    let mut out: Vec<String> = Vec::new();
+    for t in cards.iter().filter_map(|c| c.card_type.as_deref()) {
+        if t.is_empty() {
+            continue;
+        }
+        if let Err(at) = out.binary_search_by(|x| x.as_str().cmp(t)) {
+            out.insert(at, t.to_owned());
+        }
+    }
+    out
 }
 
 /// 身材 chip（攻 / 血）：去重值多于 1 个才出；`< 6` 的逐个升序，另有 `6+` 一档（TS atks / hps 段）。
@@ -476,7 +483,16 @@ fn pool_mech_chips(cards: &[CardLiteVM]) -> Vec<(String, usize)> {
             None => counts.push((mech.clone(), 1)),
         }
     }
-    counts.sort_by_key(|a| std::cmp::Reverse(a.1));
+    // 次数降序、同数保持首次出现顺序 = `sort_by_key(|a| Reverse(a.1))`。手写插入排序：只在前一项次数严格更少时前移，
+    // 同数永不互换（稳定），排出的次序与稳定排序逐项相同；机制只有十几种，不值得为它单态化一份
+    // `(String, usize)` 的稳定排序（r15 s3-size，twiggy @30915638 约 4.2 K raw）。
+    for i in 1..counts.len() {
+        let mut j = i;
+        while j > 0 && counts[j - 1].1 < counts[j].1 {
+            counts.swap(j - 1, j);
+            j -= 1;
+        }
+    }
     counts.truncate(8);
     counts
 }
@@ -2462,6 +2478,64 @@ mod tests {
         assert!(!attr_value_safe(""));
         assert!(!attr_value_safe("a\"]"));
         assert!(!attr_value_safe("a b"));
+    }
+
+    /// r15 s3-size：`pool_types`（二分有序插入）与 `pool_mech_chips`（手写稳定插入排序）同改前的
+    /// `BTreeSet` 收集 / `sort_by_key(Reverse)` 逐项相同（含空串、重复、非 ASCII、同数并列、超过 8 种截断）。
+    #[test]
+    fn pool_types_and_mech_chips_match_btreeset_and_stable_sort() {
+        fn old_types(cards: &[CardLiteVM]) -> Vec<String> {
+            cards
+                .iter()
+                .filter_map(|c| c.card_type.clone().filter(|t| !t.is_empty()))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        }
+        fn old_mech(cards: &[CardLiteVM]) -> Vec<(String, usize)> {
+            let mut counts: Vec<(String, usize)> = Vec::new();
+            for mech in cards.iter().filter_map(|c| c.mechanics.as_ref()).flatten() {
+                match counts.iter_mut().find(|(k, _)| k == mech) {
+                    Some((_, n)) => *n += 1,
+                    None => counts.push((mech.clone(), 1)),
+                }
+            }
+            counts.sort_by_key(|a| std::cmp::Reverse(a.1));
+            counts.truncate(8);
+            counts
+        }
+        let types = [
+            "SPELL", "MINION", "", "WEAPON", "MINION", "HERO", "LOCATION", "Spell", "随从",
+            "SPELL", "A", "",
+        ];
+        let mechs: [&[&str]; 9] = [
+            &["TAUNT", "DAMAGE"],
+            &["BATTLECRY"],
+            &["DEATHRATTLE", "TAUNT", "RUSH"],
+            &[],
+            &["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"],
+            &["RUSH", "BATTLECRY", "RUSH"],
+            &["J", "I"],
+            &["DAMAGE"],
+            &["战吼"],
+        ];
+        for n in 0..=types.len() {
+            let cards: Vec<CardLiteVM> = (0..n)
+                .map(|i| {
+                    let mut c = card(&format!("C{i}"), 0);
+                    c.card_type = (i % 5 != 4).then(|| types[i].to_owned());
+                    c.mechanics = (i % 4 != 3).then(|| {
+                        mechs[i % mechs.len()]
+                            .iter()
+                            .map(|m| (*m).to_owned())
+                            .collect()
+                    });
+                    c
+                })
+                .collect();
+            assert_eq!(pool_types(&cards), old_types(&cards), "前 {n} 张");
+            assert_eq!(pool_mech_chips(&cards), old_mech(&cards), "前 {n} 张");
+        }
     }
 
     #[test]
