@@ -522,7 +522,7 @@ impl RecFacts for DomRec<'_> {
         self.el.matches(OVERLAY_IGNORE_CLOSEST_SEL).unwrap_or(true)
     }
     fn target_cached(&self) -> bool {
-        self.nodes.iter().any(|n| *n == self.el)
+        self.nodes.contains(&self.el)
     }
     fn holds_hit(&self) -> bool {
         has_hit(&self.el)
