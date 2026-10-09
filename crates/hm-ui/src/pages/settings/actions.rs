@@ -1286,6 +1286,26 @@ fn is_generic_reason(reason: &UiText) -> bool {
     reason.key.as_deref() == Some("err.kind.other") && reason.vars.is_none()
 }
 
+/// restore-data 失败 toast 的正文（`error` 不是 `cancel` / `empty`）：有短因写 `status.restoreFailedWhy{err}`——通用短因换
+/// toast 措辞（见 [`is_generic_reason`]），其余交 `render`（`ui_text::render`）；没有短因照旧 `status.restoreFailed`。
+fn restore_failed_text(
+    dict: &I18n,
+    reason: Option<&UiText>,
+    render: impl FnOnce(&UiText) -> String,
+) -> String {
+    match reason {
+        Some(reason) => {
+            let err = if is_generic_reason(reason) {
+                dict.text("err.kind.otherToast")
+            } else {
+                render(reason)
+            };
+            dict.format("status.restoreFailedWhy", &[("err", err.as_str())])
+        }
+        None => dict.text("status.restoreFailed"),
+    }
+}
+
 /// 从备份恢复（TS `runRestoreData`：宿主选目录、确认、只暂存并写标记，随即自动重启）。
 async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
     let was = btn.as_ref().map(|b| dom::loading(b, true, false));
@@ -1312,17 +1332,9 @@ async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
                 // r13 b2-09：`write` 失败时宿主给 IO 原文的短因（`RestoreDataReply.reason`，TS `userErrText` 口径），
                 // 写 `status.restoreFailedWhy{err}`（TS `runRestoreData` 有短因时的句子）；没有短因照旧 `restoreFailed`。
                 // 短因只有「键 / 原文」两种形状、不含本地化数值，`lang` 用不上。通用短因换 toast 措辞（见 [`is_generic_reason`]）
-                let text = match reply.reason.as_ref() {
-                    Some(reason) => {
-                        let err = if is_generic_reason(reason) {
-                            dict.text("err.kind.otherToast")
-                        } else {
-                            crate::ui_text::render(tr, reason, "")
-                        };
-                        dict.format("status.restoreFailedWhy", &[("err", err.as_str())])
-                    }
-                    None => dict.text("status.restoreFailed"),
-                };
+                let text = restore_failed_text(&dict, reply.reason.as_ref(), |reason| {
+                    crate::ui_text::render(tr, reason, "")
+                });
                 feedback::toast(ToastKind::Err, text);
             }
         },
@@ -2052,15 +2064,6 @@ mod tests {
                 json!({ "payload": serde_json::to_value(req).expect("序列化") })
             );
         }
-        let actions = include_str!("actions.rs");
-        let prod = actions.split("#[cfg(test)]").next().unwrap_or(actions);
-        assert!(prod.contains("restore_snapshot(env, SettingsSnapshotKind::Mode)"));
-        let gallery = include_str!("skin/gallery.rs");
-        assert!(gallery.contains("actions::restore_snapshot(env, SettingsSnapshotKind::Skin)"));
-        assert!(
-            !gallery.contains("\"restore-prev-settings\""),
-            "画廊又自己发恢复命令了（不亮保存点）"
-        );
     }
 
     #[test]
@@ -2078,13 +2081,36 @@ mod tests {
         assert!(!is_generic_reason(&UiText::key("err.kind.perm")));
         assert!(!is_generic_reason(&UiText::default()));
 
-        let src = include_str!("actions.rs");
-        let at = src.find("async fn restore_data(").expect("restore_data 在");
-        let body = &src[at..at + src[at..].find("\n}\n").expect("restore_data 的结尾")];
-        assert!(
-            body.contains("is_generic_reason(reason)")
-                && body.contains(r#"dict.text("err.kind.otherToast")"#),
+        // A10：原「restore_data 函数体含 is_generic_reason / otherToast」的源码锁改为驱动抽出的 `restore_failed_text`
+        let dict = I18n::new(
+            "en-US".to_owned(),
+            [
+                ("err.kind.otherToast", "details in log"),
+                ("status.restoreFailedWhy", "Restore failed: {err}"),
+                ("status.restoreFailed", "Restore failed"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        );
+        assert_eq!(
+            restore_failed_text(&dict, Some(&UiText::key("err.kind.other")), |_| {
+                unreachable!("通用短因不走渲染")
+            }),
+            "Restore failed: details in log",
             "失败 toast 的通用短因换 toast 措辞"
+        );
+        assert_eq!(
+            restore_failed_text(&dict, Some(&UiText::key("err.kind.perm")), |_| {
+                "no access".to_owned()
+            }),
+            "Restore failed: no access",
+            "其余短因照旧渲染"
+        );
+        assert_eq!(
+            restore_failed_text(&dict, None, |_| unreachable!("没有短因不渲染")),
+            "Restore failed",
+            "没有短因照旧 restoreFailed"
         );
 
         for (locale, hover) in [

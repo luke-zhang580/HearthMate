@@ -900,15 +900,9 @@ fn place_pop(pop: &HtmlElement, anchor: AnchorBox, prefer_left: bool) {
     // 位置没变就不写（悬浮层每帧 reconcile 都会走到这里；写同值也算一条 style 变更，`#card-pop` 的 style 变更又让命中
     // 矩形重采）。按上次写入的数值比、不回读 CSSOM（审计 a #127）：锚点在 transform: scale 的面板里，坐标多是小数，
     // 回读按 6 位有效数字序列化，与写入串比较恒不等
-    let prev = with_session(|s| s.placed.replace((x, y)));
+    let writes = with_session(|s| place_step(&mut s.placed, (x, y)));
     let style = pop.style();
-    for ((prop, value), changed) in [("left", x), ("top", y)]
-        .into_iter()
-        .zip(place_changes(prev, (x, y)))
-    {
-        if !changed {
-            continue;
-        }
+    for (prop, value) in writes.into_iter().flatten() {
         // JS `${n}px` 同口径（W-7：不链 Rust 浮点格式化）
         let mut value = super::js_number_text(value);
         value.push_str("px");
@@ -927,18 +921,28 @@ fn place_changes(prev: Option<(f64, f64)>, next: (f64, f64)) -> [bool; 2] {
     }
 }
 
+/// 本次落位要写哪几条（`left` / `top` 与数值，审计 a #127）：按 [`place_changes`] 与上次写入的数值逐轴比，并把本次记成
+/// 「上次」（会话里的 `placed`）。
+fn place_step(placed: &mut Option<(f64, f64)>, at: (f64, f64)) -> [Option<(&'static str, f64)>; 2] {
+    let [left, top] = place_changes(placed.replace(at), at);
+    [left.then_some(("left", at.0)), top.then_some(("top", at.1))]
+}
+
+/// 会话里与锚点有关的几项清空（[`clear_card_session`]）：之后可能有别人写 left / top（图例的自定义落位），落位记忆
+/// `placed` 一并作废，下次落位两条都写。
+fn forget_anchor(s: &mut Session) {
+    s.hover_card_id = None;
+    s.anchor = None;
+    s.anchor_box = None;
+    s.anchor_card_id = None;
+    s.placed = None;
+}
+
 /// 会话与卡牌态清空（TS `hide` 去掉 `onHide` 的那部分）：清定时器与会话、摘固定态、收起卡图内容。
 /// 悬浮层打开文字浮窗时也走它（卡图与文字模式互斥，文字浮窗收起时才走完整的 [`zoom_hide`]）。
 fn clear_card_session() -> Option<ZoomStore> {
     clear_hover_timer();
-    with_session(|s| {
-        s.hover_card_id = None;
-        s.anchor = None;
-        s.anchor_box = None;
-        s.anchor_card_id = None;
-        // 之后可能有别人写 left / top（图例的自定义落位）：下次落位两条都写
-        s.placed = None;
-    });
+    with_session(forget_anchor);
     let st = store()?;
     set_if_ne(st.pinned, false);
     set_if_ne(st.shown, None);
@@ -2181,25 +2185,34 @@ mod tests {
         assert_eq!(place_changes(None, at), [true, true]);
     }
 
-    /// 审计 a #127（源码锁）：`place_pop` 不再回读 `getPropertyValue` 比较、也不走 Rust 浮点 `format!`；会话清空时作废记忆。
+    /// 审计 a #127：落位记忆（A10 由源码锁改为行为）——首次两条都写、同值不写、只变一轴只写那一轴；会话清空
+    /// （[`forget_anchor`]）后记忆作废、两条都写。
     #[test]
-    fn place_pop_uses_numeric_memo() {
-        const SRC: &str = include_str!("card_zoom.rs");
-        let body_of = |name: &str| -> &'static str {
-            let head = format!("fn {name}(");
-            let Some(start) = SRC.find(&head) else {
-                panic!("找不到 {head}");
-            };
-            let rest = &SRC[start..];
-            &rest[..rest.find("\n}\n").unwrap_or(rest.len())]
+    fn place_step_writes_changed_axes_and_session_clear_forgets() {
+        let mut placed = None;
+        let at = (123.456, 40.25);
+        assert_eq!(
+            place_step(&mut placed, at),
+            [Some(("left", at.0)), Some(("top", at.1))],
+            "首次两条都写"
+        );
+        assert_eq!(place_step(&mut placed, at), [None, None], "同值不写");
+        assert_eq!(
+            place_step(&mut placed, (at.0, 41.5)),
+            [None, Some(("top", 41.5))],
+            "只变一轴只写那一轴"
+        );
+        let mut s = Session {
+            placed,
+            ..Session::default()
         };
-        let body = body_of("place_pop");
-        assert!(body.contains("s.placed.replace((x, y))"));
-        assert!(body.contains("place_changes(prev, (x, y))"));
-        assert!(body.contains("js_number_text(value)"));
-        assert!(!body.contains("get_property_value"), "不回读 CSSOM");
-        assert!(!body.contains("format!("), "不链 Rust 浮点格式化（W-7）");
-        assert!(body_of("clear_card_session").contains("s.placed = None"));
+        forget_anchor(&mut s);
+        assert_eq!(s.placed, None, "会话清空作废落位记忆");
+        assert_eq!(
+            place_step(&mut s.placed, (at.0, 41.5)),
+            [Some(("left", at.0)), Some(("top", 41.5))],
+            "清空后两条都写"
+        );
     }
 
     #[test]
@@ -2492,15 +2505,6 @@ mod tests {
         assert!(!attr_value_safe(""));
         assert!(!attr_value_safe("a\"]"));
         assert!(!attr_value_safe("a b"));
-    }
-
-    /// r15 s3-size 源码锁：筛选 chip 的按钮视图在非泛型的 `pool_chip_view` 里建（回调装箱），六个调用点不各编一份。
-    #[test]
-    fn pool_chip_view_is_monomorphic() {
-        let src = include_str!("card_zoom.rs");
-        let src = src.split("#[cfg(test)]").next().unwrap_or_default();
-        assert!(src.contains("    pool_chip_view(label, key, selected, Box::new(on_pick))\n}"));
-        assert!(src.contains("    on_pick: Box<dyn Fn(Option<String>)>,\n) -> AnyView {"));
     }
 
     /// r15 s3-size：`pool_types`（二分有序插入）与 `pool_mech_chips`（手写稳定插入排序）同改前的

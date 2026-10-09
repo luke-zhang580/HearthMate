@@ -546,6 +546,14 @@ fn schema_note_tone(failed: bool, loaded: bool) -> Option<NoteTone> {
     }
 }
 
+/// 每档元数据提示取哪个词条：失败「加载设置失败」（另带「重试」），其余「正在加载设置…」。
+fn schema_note_key(tone: NoteTone) -> &'static str {
+    match tone {
+        NoteTone::Err => "settings.schemaFailed",
+        NoteTone::Info | NoteTone::Unknown => "settings.schemaLoading",
+    }
+}
+
 /// 元数据的页内提示（[`load_schema`]，档位见 [`schema_note_tone`]）：拉取失败挂 `.note.err` +「重试」，点了先收起再重拉
 /// （重拉期间回到「正在加载设置…」）；元数据未到挂 `.note.info`；成功后不再出现。
 fn schema_note(env: SettingsCtx) -> impl IntoView {
@@ -560,11 +568,11 @@ fn schema_note(env: SettingsCtx) -> impl IntoView {
                 };
                 note(
                     NoteTone::Err,
-                    tr.get("settings.schemaFailed"),
+                    tr.get(schema_note_key(NoteTone::Err)),
                     Some((tr.get("act.retry"), Box::new(retry) as Box<dyn Fn()>)),
                 )
             }
-            tone => note(tone, tr.get("settings.schemaLoading"), None),
+            tone => note(tone, tr.get(schema_note_key(tone)), None),
         })
     }
 }
@@ -851,7 +859,7 @@ mod port_tests;
 
 #[cfg(test)]
 mod schema_note_tests {
-    use super::{schema_note_tone, NoteTone};
+    use super::{schema_note_key, schema_note_tone, NoteTone};
 
     /// 外部审阅 UI8：元数据未到且未失败（首拉回包前、首轮失败后静默等 1 s 重拉那段）挂中性的「正在加载设置…」；失败挂
     /// `.note.err` +「重试」（与改前一致，失败优先）；元数据到了不挂。
@@ -873,16 +881,16 @@ mod schema_note_tests {
             Some(NoteTone::Err),
             "失败优先"
         );
-        // 只看 `schema_note` 函数体（本用例自己的字面量也在 mod.rs 里，不能整文件 contains）
-        let page = include_str!("mod.rs");
-        let start = page
-            .find("fn schema_note(env: SettingsCtx)")
-            .expect("源码里找不到 schema_note");
-        let body = &page[start..];
-        let body = &body[..body.find("\n}\n").expect("schema_note 没有收尾")];
-        assert!(
-            body.contains(r#"note(tone, tr.get("settings.schemaLoading"), None)"#),
-            "加载中提示没有接到 schema_note"
+        // A10：原 `schema_note` 函数体源码锁改为断言抽出的 `schema_note_key`
+        assert_eq!(
+            schema_note_key(NoteTone::Info),
+            "settings.schemaLoading",
+            "加载中提示"
+        );
+        assert_eq!(
+            schema_note_key(NoteTone::Err),
+            "settings.schemaFailed",
+            "失败提示"
         );
         for locale in [
             include_str!("../../../../../locales/zh-CN.json"),
