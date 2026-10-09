@@ -322,6 +322,10 @@ static RUST_TEXT_RE: LazyLock<Regex> =
     LazyLock::new(|| util::js_re(r#"\.text\(<ws>*"([a-zA-Z][a-zA-Z0-9_-]*\.[a-zA-Z0-9_.-]+)""#));
 static RUST_FORMAT_RE: LazyLock<Regex> =
     LazyLock::new(|| util::js_re(r#"format!\(<ws>*"([a-zA-Z][a-zA-Z0-9_.-]*\.)\{"#));
+/// `tr.fmt_plural("<key>", …)` / `UiText::plural("<key>", …)`（JS 版 RUST_PLURAL_CALL_RE；`\b` 按 JS 取 ASCII）。
+static RUST_PLURAL_CALL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    util::js_re(r#"(?-u:\b)(?:fmt_plural|UiText::plural)\(<ws>*"([a-zA-Z][a-zA-Z0-9_.-]*)""#)
+});
 
 fn group1<'h>(re: &Regex, text: &'h str) -> Vec<&'h str> {
     re.captures_iter(text)
@@ -488,6 +492,13 @@ fn rust_production_text(text: &str) -> String {
     out
 }
 
+/// Rust 的复数调用（hm-ui 的 `tr.fmt_plural` 与 hm-app / hm-core / hm-contract 的 `UiText::plural`）
+/// 第一个实参是字面量时的键（r15-ext-i18n-plural）；只认这两种调用名，键是变量的不算。
+/// 调用点按 `<key>.<类别>` 隐式引用复数变体键，与 TS 的 fmtPlural 同口径。
+fn rust_plural_call_keys(text: &str) -> Vec<&str> {
+    group1(&RUST_PLURAL_CALL_RE, text)
+}
+
 fn placeholder_names(v: &Value) -> String {
     let text = util::js_value_string(v);
     let mut names: Vec<&str> = group1(&PLACEHOLDER_RE, &text);
@@ -646,6 +657,23 @@ impl Scan<'_> {
                 format!("crates/test/{rel}")
             };
             self.add_use(key, &file);
+        }
+        // fmt_plural / UiText::plural 的复数变体键（`<key>.one` 等）由调用点隐式引用；调用在去掉注释与
+        // #[cfg(test)] 之后还在的算生产引用，其余记作测试引用
+        let prod_plural: HashSet<&str> = rust_plural_call_keys(&prod).into_iter().collect();
+        for key in rust_plural_call_keys(text) {
+            let in_prod = !test && prod_plural.contains(key);
+            for cat in PLURAL_CATEGORIES {
+                let variant = format!("{key}.{cat}");
+                if self.locale_keys.contains(&variant) {
+                    let file = if in_prod {
+                        rel.to_string()
+                    } else {
+                        format!("crates/test/{rel}")
+                    };
+                    self.add_use(&variant, &file);
+                }
+            }
         }
         // integrations 的 host.text("…") 也取文案；设置取值同名方法的键不带点，只核对带点的
         for re in [&*RUST_T_RE, &*RUST_TEXT_RE] {
@@ -1057,6 +1085,73 @@ mod tests {
         for gone in ["status.comment", "status.block", "status.testonly"] {
             assert!(!prod.contains(gone), "{gone} 不该留在生产文本里");
         }
+    }
+
+    /// r15-ext-i18n-plural（平移 `src/test/i18nAudit.test.ts` 同名用例）：Rust 的
+    /// `tr.fmt_plural("…")` / `UiText::plural("…")` 取第一个实参的字面键（实参换行也算）；键是变量、
+    /// 名字只是后缀相同（`my_fmt_plural`）、局部 `plural(…)`、`fmt_plural_num(…)` 都不算。
+    #[test]
+    fn rust_plural_calls_pick_literal_first_arg() {
+        let src = [
+            "let a = tr.fmt_plural(\"deck.cards\", n, &[]);",
+            "let b = tr.fmt_plural(",
+            "    \"settings.streamer.twitchConnectWaiting\",",
+            "    minutes_left(d, now_ms),",
+            "    &vars,",
+            ");",
+            "let c = hm_contract::UiText::plural(\"status.loopRestarts\", r, no_vars());",
+            "let d = tr.fmt_plural(key, n, &[]);",
+            "let e = fmt_plural_num(tr, \"x.num\", 1.0, &[]);",
+            "let f = plural(\"x.local\", 1);",
+            "let g = my_fmt_plural(\"x.prefixed\", 1);",
+        ]
+        .join("\n");
+        assert_eq!(
+            rust_plural_call_keys(&src),
+            [
+                "deck.cards",
+                "settings.streamer.twitchConnectWaiting",
+                "status.loopRestarts"
+            ]
+        );
+    }
+
+    /// r15-ext-i18n-plural：Rust 复数调用隐式引用 `<key>.<类别>`；`#[cfg(test)]` 里的调用只算测试引用。
+    #[test]
+    fn rust_plural_calls_reference_variant_keys() {
+        let zh_keys: Vec<String> = ["a.n", "a.n.one", "b.n", "b.n.one", "c.n", "c.n.few"]
+            .iter()
+            .map(|k| (*k).to_string())
+            .collect();
+        let locale_keys: HashSet<String> = zh_keys.iter().cloned().collect();
+        let mut scan = Scan {
+            locale_keys: &locale_keys,
+            zh_keys: &zh_keys,
+            uses: HashMap::new(),
+            missing_static: Vec::new(),
+            dynamic: Vec::new(),
+        };
+        let src = [
+            "fn live() { tr.fmt_plural(\"a.n\", 1, &[]); UiText::plural(\"c.n\", 2, v); }",
+            "#[cfg(test)]",
+            "mod tests {",
+            "    fn t() { tr.fmt_plural(\"b.n\", 1, &[]); }",
+            "}",
+        ]
+        .join("\n");
+        scan.scan_rust("crates/hm-ui/src/x.rs", &src);
+        let files = |key: &str| -> Vec<String> {
+            let mut v: Vec<String> = scan
+                .uses
+                .get(key)
+                .map(|s| s.iter().cloned().collect())
+                .unwrap_or_default();
+            v.sort();
+            v
+        };
+        assert_eq!(files("a.n.one"), ["crates/hm-ui/src/x.rs"]);
+        assert_eq!(files("c.n.few"), ["crates/hm-ui/src/x.rs"]);
+        assert_eq!(files("b.n.one"), ["crates/test/crates/hm-ui/src/x.rs"]);
     }
 
     /// ⑥：两种语言同键的占位符集合对拍。

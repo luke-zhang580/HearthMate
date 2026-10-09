@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 
 interface AuditModule {
   rustProductionText(text: string): string;
+  rustPluralCallKeys(text: string): string[];
   placeholderMismatches(zh: Record<string, string>, en: Record<string, string>): string[];
   familyDomainProblems(prefix: string, domain: string[], keys: string[]): string[];
   isTestFile(file: string): boolean;
@@ -44,6 +45,28 @@ test('i18n-audit ①：Rust 的注释与 #[cfg(test)] 条目从生产文本里�
   assert.match(prod, /"http:\/\/x"/, '字符串里的 // 不是注释');
   for (const gone of ['status.comment', 'status.block', 'status.testonly'])
     assert.ok(!prod.includes(gone), `${gone} 不该留在生产文本里`);
+});
+
+test('r15-ext-i18n-plural：Rust 的 fmt_plural / UiText::plural 取第一个实参的字面键（换行也算），变量键与同后缀名不算', async () => {
+  const { rustPluralCallKeys } = await load();
+  const src = [
+    'let a = tr.fmt_plural("deck.cards", n, &[]);',
+    'let b = tr.fmt_plural(',
+    '    "settings.streamer.twitchConnectWaiting",',
+    '    minutes_left(d, now_ms),',
+    '    &vars,',
+    ');',
+    'let c = hm_contract::UiText::plural("status.loopRestarts", r, no_vars());',
+    'let d = tr.fmt_plural(key, n, &[]);',
+    'let e = fmt_plural_num(tr, "x.num", 1.0, &[]);',
+    'let f = plural("x.local", 1);',
+    'let g = my_fmt_plural("x.prefixed", 1);',
+  ].join('\n');
+  assert.deepEqual(rustPluralCallKeys(src), [
+    'deck.cards',
+    'settings.streamer.twitchConnectWaiting',
+    'status.loopRestarts',
+  ]);
 });
 
 test('i18n-audit ⑥：两种语言同键的占位符集合对拍', async () => {
