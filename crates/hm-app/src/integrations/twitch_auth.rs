@@ -1328,4 +1328,764 @@ fn refresh_tick(app: &AppHandle, client_id: &str, store: &AppAuthStore) {
     }
 }
 
-// 单测（纯函数 + 脚本桩走完整流程）待接线时补：见 r15 reports/ext-fixes.md ## ext-twitch-host。
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::VecDeque;
+
+    fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+        m.lock().expect("测试锁")
+    }
+
+    fn reply(status: u16, body: Value) -> Result<(u16, String), &'static str> {
+        Ok((status, body.to_string()))
+    }
+
+    fn device_body() -> Value {
+        json!({
+            "device_code": "dev-123",
+            "user_code": "ABCD-EFGH",
+            "verification_uri": "https://www.twitch.tv/activate?device-code=ABCD-EFGH",
+            "expires_in": 1800,
+            "interval": 5
+        })
+    }
+
+    fn record_json(refresh_token: &str, expires_at: i64, oauth: &str) -> String {
+        RefreshRecord {
+            refresh_token: refresh_token.to_owned(),
+            expires_at,
+            access_fp: access_fp(oauth),
+        }
+        .to_json()
+    }
+
+    /// 脚本桩：按顺序吐预设回包（吐完回 `network`），记下每次发出的请求；`cancel_at = (n, flow)` 时在第 n 次
+    /// POST 返回之前取消流程（模拟「令牌已到手、用户先点了取消」）。
+    #[derive(Debug, Default)]
+    struct ScriptHttp {
+        posts: Mutex<VecDeque<Result<(u16, String), &'static str>>>,
+        validate: Mutex<Option<(u16, String)>>,
+        sent: Mutex<Vec<String>>,
+        cancel_at: Option<(usize, Arc<AuthFlow>)>,
+    }
+
+    impl ScriptHttp {
+        fn new(replies: Vec<Result<(u16, String), &'static str>>) -> Self {
+            Self {
+                posts: Mutex::new(replies.into()),
+                ..Self::default()
+            }
+        }
+
+        fn sent(&self) -> Vec<String> {
+            lock(&self.sent).clone()
+        }
+    }
+
+    impl TokenHttp for ScriptHttp {
+        fn post_form(
+            &self,
+            url: &str,
+            form: &[(&str, &str)],
+        ) -> Result<(u16, String), &'static str> {
+            let n = {
+                let mut sent = lock(&self.sent);
+                sent.push(format!("{url} {}", form_urlencode(form)));
+                sent.len()
+            };
+            if let Some((at, flow)) = &self.cancel_at {
+                if *at == n {
+                    flow.reset();
+                }
+            }
+            lock(&self.posts).pop_front().unwrap_or(Err(ERR_NETWORK))
+        }
+
+        fn get_oauth(&self, url: &str, _access_token: &str) -> Result<(u16, String), &'static str> {
+            assert_eq!(url, VALIDATE_URL);
+            lock(&self.validate).clone().ok_or(ERR_NETWORK)
+        }
+    }
+
+    /// 内存 store：`pause` 推进时钟（不真睡）；设置写成功即落到身份上（同生产：之后读到新值）。
+    #[derive(Debug, Default)]
+    struct MemStore {
+        now: Mutex<i64>,
+        identity: Mutex<TwitchIdentity>,
+        record: Mutex<Option<String>>,
+        writes: Mutex<Vec<Map<String, Value>>>,
+        fail_settings: Mutex<bool>,
+    }
+
+    impl MemStore {
+        fn with(oauth: &str, record: Option<String>, now: i64) -> Self {
+            let store = Self::default();
+            lock(&store.identity).oauth = oauth.to_owned();
+            *lock(&store.record) = record;
+            *lock(&store.now) = now;
+            store
+        }
+
+        fn record(&self) -> Option<RefreshRecord> {
+            lock(&self.record).as_deref().and_then(RefreshRecord::parse)
+        }
+
+        fn writes(&self) -> Vec<Map<String, Value>> {
+            lock(&self.writes).clone()
+        }
+    }
+
+    impl AuthStore for MemStore {
+        fn now_ms(&self) -> i64 {
+            *lock(&self.now)
+        }
+
+        fn pause(&self, step: Duration) {
+            *lock(&self.now) += i64::try_from(step.as_millis()).expect("步长");
+        }
+
+        fn identity(&self) -> TwitchIdentity {
+            lock(&self.identity).clone()
+        }
+
+        fn write_settings(&self, patch: &Map<String, Value>) -> Result<(), &'static str> {
+            if *lock(&self.fail_settings) {
+                return Err(ERR_WRITE);
+            }
+            lock(&self.writes).push(patch.clone());
+            let mut id = lock(&self.identity);
+            for (key, value) in patch {
+                let value = value.as_str().unwrap_or_default().to_owned();
+                match key.as_str() {
+                    "twitchOauth" => id.oauth = value,
+                    "twitchChannel" => id.channel = value,
+                    "twitchNick" => id.nick = value,
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+
+        fn read_record(&self) -> Result<Option<String>, &'static str> {
+            Ok(lock(&self.record).clone())
+        }
+
+        fn write_record(&self, raw: &str) -> Result<(), &'static str> {
+            *lock(&self.record) = Some(raw.to_owned());
+            Ok(())
+        }
+
+        fn delete_record(&self) -> Result<(), &'static str> {
+            *lock(&self.record) = None;
+            Ok(())
+        }
+    }
+
+    /* ── 纯函数 ── */
+
+    #[test]
+    fn form_urlencode_escapes_everything_but_unreserved() {
+        assert_eq!(
+            form_urlencode(&[("client_id", "abc123"), ("scopes", SCOPES)]),
+            "client_id=abc123&scopes=chat%3Aread+chat%3Aedit"
+        );
+        assert_eq!(
+            form_urlencode(&[("k", "a&b=c/d?é")]),
+            "k=a%26b%3Dc%2Fd%3F%C3%A9"
+        );
+        assert_eq!(form_urlencode(&[("x", "A-z_0.9*~")]), "x=A-z_0.9*%7E");
+        assert_eq!(form_urlencode(&[]), "");
+    }
+
+    #[test]
+    fn device_start_needs_every_field_and_a_trusted_page() {
+        let ok = parse_device_start(200, &device_body().to_string()).expect("合法回包");
+        assert_eq!(
+            ok,
+            DeviceStart {
+                device_code: "dev-123".to_owned(),
+                user_code: "ABCD-EFGH".to_owned(),
+                verification_uri: "https://www.twitch.tv/activate?device-code=ABCD-EFGH".to_owned(),
+                expires_in_s: 1800,
+                interval_s: 5,
+            }
+        );
+        let mut body = device_body();
+        body.as_object_mut().expect("对象").remove("interval");
+        let parsed = parse_device_start(200, &body.to_string()).expect("缺 interval 用缺省");
+        assert_eq!(parsed.interval_s, 5);
+        body["interval"] = json!(600);
+        let parsed = parse_device_start(200, &body.to_string()).expect("interval 封顶");
+        assert_eq!(parsed.interval_s, 60);
+
+        assert_eq!(
+            parse_device_start(400, &device_body().to_string()),
+            Err(ERR_HTTP)
+        );
+        assert_eq!(parse_device_start(200, "not json"), Err(ERR_BAD_REPLY));
+        assert_eq!(parse_device_start(200, "[]"), Err(ERR_BAD_REPLY));
+        for key in ["device_code", "user_code", "verification_uri", "expires_in"] {
+            let mut body = device_body();
+            body.as_object_mut().expect("对象").remove(key);
+            assert_eq!(
+                parse_device_start(200, &body.to_string()),
+                Err(ERR_BAD_REPLY),
+                "缺 {key}"
+            );
+        }
+        for (key, bad) in [
+            ("user_code", json!("   ")),
+            ("expires_in", json!(0)),
+            ("expires_in", json!("1800")),
+            (
+                "verification_uri",
+                json!("https://twitch.tv.evil.com/activate"),
+            ),
+            ("verification_uri", json!("http://www.twitch.tv/activate")),
+        ] {
+            let mut body = device_body();
+            body[key] = bad.clone();
+            assert_eq!(
+                parse_device_start(200, &body.to_string()),
+                Err(ERR_BAD_REPLY),
+                "{key} = {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn token_replies_are_classified() {
+        assert_eq!(
+            classify_token_reply(
+                200,
+                r#"{"access_token":"abc123","refresh_token":"r1","expires_in":14000}"#
+            ),
+            PollOutcome::Granted(TokenGrant {
+                access_token: "abc123".to_owned(),
+                refresh_token: Some("r1".to_owned()),
+                expires_in_s: 14000,
+            })
+        );
+        assert_eq!(
+            classify_token_reply(200, r#"{"access_token":"abc"}"#),
+            PollOutcome::Granted(TokenGrant {
+                access_token: "abc".to_owned(),
+                refresh_token: None,
+                expires_in_s: 3600,
+            }),
+            "缺 expires_in 按 1 小时算"
+        );
+        assert_eq!(
+            classify_token_reply(200, r#"{"access_token":"a b"}"#),
+            PollOutcome::Failed(ERR_BAD_REPLY),
+            "令牌只认字母数字"
+        );
+        assert_eq!(
+            classify_token_reply(200, "{}"),
+            PollOutcome::Failed(ERR_BAD_REPLY)
+        );
+        for (status, body, want) in [
+            (
+                400,
+                r#"{"status":400,"message":"authorization_pending"}"#,
+                PollOutcome::Pending,
+            ),
+            (400, r#"{"message":"slow_down"}"#, PollOutcome::SlowDown),
+            (429, "Too Many Requests", PollOutcome::SlowDown),
+            (400, r#"{"message":"expired_token"}"#, PollOutcome::Expired),
+            (
+                400,
+                r#"{"message":"invalid device code"}"#,
+                PollOutcome::Expired,
+            ),
+            (400, r#"{"message":"access_denied"}"#, PollOutcome::Denied),
+            (503, "upstream", PollOutcome::Transient),
+            (
+                400,
+                r#"{"message":"invalid client"}"#,
+                PollOutcome::Failed(ERR_HTTP),
+            ),
+        ] {
+            assert_eq!(classify_token_reply(status, body), want, "{status} {body}");
+        }
+    }
+
+    #[test]
+    fn refresh_replies_are_classified() {
+        assert!(matches!(
+            classify_refresh_reply(
+                200,
+                r#"{"access_token":"new1","refresh_token":"r2","expires_in":14000}"#
+            ),
+            RefreshOutcome::Granted(TokenGrant { ref access_token, .. }) if access_token == "new1"
+        ));
+        assert_eq!(classify_refresh_reply(200, "{}"), RefreshOutcome::Retry);
+        assert_eq!(
+            classify_refresh_reply(400, r#"{"status":400,"message":"Invalid refresh token"}"#),
+            RefreshOutcome::Revoked
+        );
+        assert_eq!(classify_refresh_reply(500, "oops"), RefreshOutcome::Retry);
+        assert_eq!(
+            classify_refresh_reply(401, r#"{"message":"invalid client"}"#),
+            RefreshOutcome::Retry
+        );
+    }
+
+    #[test]
+    fn slow_down_adds_five_seconds_up_to_a_minute() {
+        assert_eq!(slowed_interval(5), 10);
+        assert_eq!(slowed_interval(58), 60);
+        assert_eq!(slowed_interval(60), 60);
+    }
+
+    #[test]
+    fn needs_refresh_fires_fifteen_minutes_early() {
+        let expires = 10_000_000;
+        assert!(!needs_refresh(expires - REFRESH_LEAD_MS - 1, expires));
+        assert!(needs_refresh(expires - REFRESH_LEAD_MS, expires));
+        assert!(needs_refresh(expires, expires));
+        assert!(needs_refresh(0, i64::MIN), "下溢饱和");
+    }
+
+    #[test]
+    fn verification_uri_whitelist() {
+        for good in [
+            "https://www.twitch.tv/activate",
+            "https://twitch.tv/activate?device-code=X",
+            "HTTPS://ID.TWITCH.TV/oauth2",
+            "https://www.twitch.tv",
+            "https://www.twitch.tv#frag",
+        ] {
+            assert!(verification_uri_is_trusted(good), "{good}");
+        }
+        for bad in [
+            "http://www.twitch.tv/activate",
+            "https://twitch.tv.evil.com/activate",
+            "https://evil.twitch.tv/activate",
+            "https://evil.com@twitch.tv/",
+            "https://www.twitch.tv@evil.com/",
+            "https://www.twitch.tv:8443/activate",
+            "https://www.twitch.tv /activate",
+            "https://",
+            "",
+            "javascript:alert(1)",
+        ] {
+            assert!(!verification_uri_is_trusted(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn access_fingerprint_is_fnv1a_of_the_bare_token() {
+        assert_eq!(access_fp(""), "cbf29ce484222325");
+        assert_eq!(access_fp("oauth:"), "cbf29ce484222325");
+        assert_eq!(access_fp("oauth:abc"), access_fp("abc"));
+        assert_eq!(access_fp("  OAuth:abc "), access_fp("abc"));
+        assert_ne!(access_fp("abc"), access_fp("abd"));
+    }
+
+    #[test]
+    fn refresh_plan_cases() {
+        let now = 1_000_000;
+        let far = now + REFRESH_LEAD_MS + 1;
+        let near = now + REFRESH_LEAD_MS;
+        assert_eq!(refresh_plan(None, "oauth:tok1", now), RefreshPlan::Idle);
+        assert_eq!(
+            refresh_plan(Some("garbage"), "oauth:tok1", now),
+            RefreshPlan::Drop
+        );
+        assert_eq!(
+            refresh_plan(
+                Some(record_json("", near, "oauth:tok1").as_str()),
+                "oauth:tok1",
+                now
+            ),
+            RefreshPlan::Drop,
+            "空 refresh token"
+        );
+        assert_eq!(
+            refresh_plan(
+                Some(record_json("r1", near, "oauth:tok1").as_str()),
+                "oauth:manual",
+                now
+            ),
+            RefreshPlan::Drop,
+            "用户手工换过令牌"
+        );
+        assert_eq!(
+            refresh_plan(
+                Some(record_json("r1", near, "oauth:tok1").as_str()),
+                "",
+                now
+            ),
+            RefreshPlan::Drop,
+            "令牌已清空"
+        );
+        assert_eq!(
+            refresh_plan(
+                Some(record_json("r1", far, "oauth:tok1").as_str()),
+                "oauth:tok1",
+                now
+            ),
+            RefreshPlan::Idle,
+            "还没到续期窗口"
+        );
+        let RefreshPlan::Refresh(record) = refresh_plan(
+            Some(record_json("r1", near, "oauth:tok1").as_str()),
+            "tok1",
+            now,
+        ) else {
+            panic!("该续期");
+        };
+        assert_eq!(
+            (record.refresh_token.as_str(), record.expires_at),
+            ("r1", near)
+        );
+    }
+
+    #[test]
+    fn grant_patch_cases() {
+        let only_token = grant_patch("tok", "", "", None);
+        assert_eq!(
+            Value::Object(only_token),
+            json!({ "twitchOauth": "oauth:tok" })
+        );
+        assert_eq!(
+            Value::Object(grant_patch("tok", "", "", Some("streamer"))),
+            json!({ "twitchOauth": "oauth:tok", "twitchChannel": "streamer" }),
+            "频道为空用登录名填"
+        );
+        assert_eq!(
+            Value::Object(grant_patch("tok", "Streamer", "", Some("streamer"))),
+            json!({ "twitchOauth": "oauth:tok" }),
+            "频道即登录身份（不分大小写）"
+        );
+        assert_eq!(
+            Value::Object(grant_patch("tok", "streamer", "botname", Some("streamer"))),
+            json!({ "twitchOauth": "oauth:tok", "twitchNick": "streamer" }),
+            "昵称与实际登录身份不一致时改写"
+        );
+        assert_eq!(
+            Value::Object(grant_patch("tok", "otherchannel", "", Some("me"))),
+            json!({ "twitchOauth": "oauth:tok", "twitchNick": "me" }),
+            "替别人的频道发言：频道不动，昵称写实际身份"
+        );
+    }
+
+    #[test]
+    fn reply_carries_the_code_only_while_waiting() {
+        let waiting = FlowView {
+            phase: TwitchAuthPhase::Waiting,
+            user_code: Some("ABCD".to_owned()),
+            verification_uri: Some("https://www.twitch.tv/activate".to_owned()),
+            expires_in_s: Some(120),
+            error: None,
+        };
+        let wire = serde_json::to_value(reply_of(&waiting, true, None, false)).expect("序列化");
+        assert_eq!(
+            wire,
+            json!({
+                "ok": true,
+                "phase": "waiting",
+                "userCode": "ABCD",
+                "verificationUri": "https://www.twitch.tv/activate",
+                "expiresIn": 120,
+                "autoRefresh": false
+            })
+        );
+        let done = FlowView {
+            phase: TwitchAuthPhase::Success,
+            ..waiting
+        };
+        let wire = serde_json::to_value(reply_of(&done, true, None, true)).expect("序列化");
+        assert_eq!(
+            wire,
+            json!({ "ok": true, "phase": "success", "autoRefresh": true })
+        );
+        let failed = FlowView {
+            phase: TwitchAuthPhase::Error,
+            error: Some(ERR_NETWORK),
+            ..FlowView::default()
+        };
+        assert_eq!(
+            reply_of(&failed, true, None, false).error.as_deref(),
+            Some(ERR_NETWORK)
+        );
+        assert_eq!(
+            reply_of(&failed, false, Some(ERR_OPEN), false)
+                .error
+                .as_deref(),
+            Some(ERR_OPEN),
+            "本次动作的原因码优先"
+        );
+        assert_eq!(
+            serde_json::to_value(refusal_reply(ERR_NO_CLIENT_ID, false)).expect("序列化"),
+            json!({ "ok": false, "phase": "error", "error": "no-client-id", "autoRefresh": false })
+        );
+    }
+
+    /* ── 脚本桩走完整流程 ── */
+
+    #[test]
+    fn device_flow_pending_slow_down_then_granted_persists_token_and_record() {
+        let flow = AuthFlow::new();
+        let http = ScriptHttp::new(vec![
+            reply(200, device_body()),
+            reply(400, json!({ "message": "authorization_pending" })),
+            reply(400, json!({ "message": "slow_down" })),
+            reply(
+                200,
+                json!({ "access_token": "tok1", "refresh_token": "r1", "expires_in": 14400 }),
+            ),
+        ]);
+        *lock(&http.validate) = Some((200, json!({ "login": "Streamer" }).to_string()));
+        let store = MemStore::default();
+        let job = begin(&flow, "cid", &http, &store).expect("申请设备码");
+        assert_eq!(job.deadline_ms, 1_800_000);
+        let view = flow.view(store.now_ms());
+        assert_eq!(view.phase, TwitchAuthPhase::Waiting);
+        assert_eq!(view.user_code.as_deref(), Some("ABCD-EFGH"));
+        assert_eq!(view.expires_in_s, Some(1800));
+
+        let phase = poll_until_done(&flow, &job, "cid", &http, &store);
+        assert_eq!(phase, TwitchAuthPhase::Success);
+        assert_eq!(flow.view(store.now_ms()).phase, TwitchAuthPhase::Success);
+        // 5 s（pending）+ 5 s（slow_down）+ 10 s（间隔加了 5 s）
+        assert_eq!(store.now_ms(), 20_000);
+        let writes = store.writes();
+        assert_eq!(writes.len(), 1, "设置只写一次");
+        assert_eq!(
+            Value::Object(writes[0].clone()),
+            json!({ "twitchOauth": "oauth:tok1", "twitchChannel": "streamer" })
+        );
+        let record = store.record().expect("续期记录落盘");
+        assert_eq!(record.refresh_token, "r1");
+        assert_eq!(record.expires_at, 20_000 + 14_400_000);
+        assert_eq!(record.access_fp, access_fp("oauth:tok1"));
+        assert!(auto_refresh_of(&store));
+        let sent = http.sent();
+        assert_eq!(sent.len(), 4, "设备码 1 次 + 换令牌 3 次");
+        assert!(sent[0].starts_with(DEVICE_URL));
+        assert!(sent[3].starts_with(TOKEN_URL));
+        assert!(sent[3].contains("device_code=dev-123"));
+        assert!(
+            sent[3].contains("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code")
+        );
+    }
+
+    #[test]
+    fn denied_flow_writes_nothing() {
+        let flow = AuthFlow::new();
+        let http = ScriptHttp::new(vec![
+            reply(200, device_body()),
+            reply(400, json!({ "message": "authorization_pending" })),
+            reply(400, json!({ "message": "access_denied" })),
+        ]);
+        let store = MemStore::default();
+        let job = begin(&flow, "cid", &http, &store).expect("申请设备码");
+        assert_eq!(
+            poll_until_done(&flow, &job, "cid", &http, &store),
+            TwitchAuthPhase::Denied
+        );
+        assert_eq!(flow.view(store.now_ms()).phase, TwitchAuthPhase::Denied);
+        assert!(store.writes().is_empty());
+        assert!(store.record().is_none());
+    }
+
+    #[test]
+    fn flow_expires_by_the_clock() {
+        let flow = AuthFlow::new();
+        let mut body = device_body();
+        body["expires_in"] = json!(6);
+        let http = ScriptHttp::new(vec![
+            reply(200, body),
+            reply(400, json!({ "message": "authorization_pending" })),
+        ]);
+        let store = MemStore::default();
+        let job = begin(&flow, "cid", &http, &store).expect("申请设备码");
+        assert_eq!(flow.view(5_999).phase, TwitchAuthPhase::Waiting);
+        assert_eq!(
+            flow.view(6_000).phase,
+            TwitchAuthPhase::Expired,
+            "过了期限按过期显示"
+        );
+        assert_eq!(
+            poll_until_done(&flow, &job, "cid", &http, &store),
+            TwitchAuthPhase::Expired
+        );
+        assert_eq!(http.sent().len(), 2, "过期后不再换令牌");
+        assert!(store.writes().is_empty());
+    }
+
+    #[test]
+    fn cancel_before_the_grant_lands_writes_nothing() {
+        let flow = Arc::new(AuthFlow::new());
+        let mut http = ScriptHttp::new(vec![
+            reply(200, device_body()),
+            reply(400, json!({ "message": "authorization_pending" })),
+            reply(
+                200,
+                json!({ "access_token": "tok1", "refresh_token": "r1" }),
+            ),
+        ]);
+        http.cancel_at = Some((3, Arc::clone(&flow)));
+        let store = MemStore::default();
+        let job = begin(&flow, "cid", &http, &store).expect("申请设备码");
+        assert_eq!(
+            poll_until_done(&flow, &job, "cid", &http, &store),
+            TwitchAuthPhase::Idle
+        );
+        assert_eq!(flow.view(store.now_ms()).phase, TwitchAuthPhase::Idle);
+        assert!(store.writes().is_empty(), "取消后拿到的令牌不落");
+        assert!(store.record().is_none());
+
+        // 等待期间取消：轮询立刻收手，不再发请求
+        let http = ScriptHttp::new(vec![reply(200, device_body())]);
+        let job = begin(&flow, "cid", &http, &store).expect("申请设备码");
+        flow.reset();
+        assert_eq!(
+            poll_until_done(&flow, &job, "cid", &http, &store),
+            TwitchAuthPhase::Idle
+        );
+        assert_eq!(http.sent().len(), 1);
+    }
+
+    #[test]
+    fn begin_failures_and_repeated_transient_errors_end_in_error() {
+        let flow = AuthFlow::new();
+        let store = MemStore::default();
+        let http = ScriptHttp::new(vec![reply(400, json!({ "message": "invalid client" }))]);
+        assert_eq!(begin(&flow, "cid", &http, &store), Err(ERR_HTTP));
+        let view = flow.view(0);
+        assert_eq!(
+            (view.phase, view.error),
+            (TwitchAuthPhase::Error, Some(ERR_HTTP))
+        );
+        let http = ScriptHttp::new(Vec::new());
+        assert_eq!(begin(&flow, "cid", &http, &store), Err(ERR_NETWORK));
+
+        let mut replies = vec![reply(200, device_body())];
+        replies.extend((0..5).map(|_| reply(503, json!({ "message": "unavailable" }))));
+        let http = ScriptHttp::new(replies);
+        let job = begin(&flow, "cid", &http, &store).expect("申请设备码");
+        assert_eq!(
+            poll_until_done(&flow, &job, "cid", &http, &store),
+            TwitchAuthPhase::Error
+        );
+        assert_eq!(flow.view(store.now_ms()).error, Some(ERR_NETWORK));
+        assert_eq!(http.sent().len(), 6, "连续 5 次暂时失败后放弃");
+    }
+
+    #[test]
+    fn refresh_rotates_token_and_record() {
+        let expires = 10_000_000;
+        let store = MemStore::with(
+            "oauth:tok1",
+            Some(record_json("r1", expires, "oauth:tok1")),
+            expires - REFRESH_LEAD_MS - 1,
+        );
+        let http = ScriptHttp::new(vec![reply(
+            200,
+            json!({ "access_token": "tok2", "refresh_token": "r2", "expires_in": 14400 }),
+        )]);
+        assert_eq!(refresh_once("cid", &http, &store), RefreshStep::Idle);
+        assert!(http.sent().is_empty(), "还没到续期窗口不发请求");
+
+        *lock(&store.now) = expires - REFRESH_LEAD_MS;
+        assert_eq!(refresh_once("cid", &http, &store), RefreshStep::Refreshed);
+        let sent = http.sent();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].contains("grant_type=refresh_token"));
+        assert!(sent[0].contains("refresh_token=r1"));
+        assert_eq!(store.identity().oauth, "oauth:tok2");
+        let record = store.record().expect("新记录");
+        assert_eq!(record.refresh_token, "r2");
+        assert_eq!(record.access_fp, access_fp("oauth:tok2"));
+        assert_eq!(record.expires_at, expires - REFRESH_LEAD_MS + 14_400_000);
+        assert!(auto_refresh_of(&store));
+    }
+
+    #[test]
+    fn refresh_keeps_the_new_refresh_token_when_the_settings_write_fails() {
+        let now = 5_000_000;
+        let store = MemStore::with(
+            "oauth:tok1",
+            Some(record_json("r1", now, "oauth:tok1")),
+            now,
+        );
+        *lock(&store.fail_settings) = true;
+        let http = ScriptHttp::new(vec![
+            reply(
+                200,
+                json!({ "access_token": "tok2", "refresh_token": "r2", "expires_in": 14400 }),
+            ),
+            reply(
+                200,
+                json!({ "access_token": "tok3", "refresh_token": "r3", "expires_in": 14400 }),
+            ),
+        ]);
+        assert_eq!(refresh_once("cid", &http, &store), RefreshStep::Retry);
+        assert_eq!(store.identity().oauth, "oauth:tok1", "设置没写成");
+        let interim = store.record().expect("新 refresh token 先存下");
+        assert_eq!(interim.refresh_token, "r2");
+        assert_eq!(interim.access_fp, access_fp("oauth:tok1"), "仍挂在旧令牌上");
+        assert_eq!(interim.expires_at, now, "下一拍立刻再续");
+
+        *lock(&store.fail_settings) = false;
+        assert_eq!(refresh_once("cid", &http, &store), RefreshStep::Refreshed);
+        assert!(
+            http.sent()[1].contains("refresh_token=r2"),
+            "用新 refresh token 续"
+        );
+        assert_eq!(store.identity().oauth, "oauth:tok3");
+        assert_eq!(store.record().expect("记录").refresh_token, "r3");
+    }
+
+    #[test]
+    fn revoked_or_replaced_tokens_drop_the_record() {
+        let now = 5_000_000;
+        let store = MemStore::with(
+            "oauth:tok1",
+            Some(record_json("r1", now, "oauth:tok1")),
+            now,
+        );
+        let http = ScriptHttp::new(vec![reply(
+            400,
+            json!({ "status": 400, "message": "Invalid refresh token" }),
+        )]);
+        assert_eq!(refresh_once("cid", &http, &store), RefreshStep::Dropped);
+        assert!(store.record().is_none());
+        assert_eq!(store.identity().oauth, "oauth:tok1", "令牌本身不动");
+        assert!(store.writes().is_empty());
+
+        // 用户手工换过令牌：不发请求直接作废
+        let store = MemStore::with(
+            "oauth:manual",
+            Some(record_json("r1", now, "oauth:tok1")),
+            now,
+        );
+        let http = ScriptHttp::new(Vec::new());
+        assert_eq!(refresh_once("cid", &http, &store), RefreshStep::Dropped);
+        assert!(http.sent().is_empty());
+        assert!(store.record().is_none());
+        assert!(!auto_refresh_of(&store));
+    }
+
+    #[test]
+    fn disconnect_clears_the_token_and_the_record() {
+        let store = MemStore::with("oauth:tok1", Some(record_json("r1", 1, "oauth:tok1")), 0);
+        assert!(auto_refresh_of(&store));
+        assert_eq!(disconnect_with(&store), Ok(()));
+        assert!(store.record().is_none());
+        assert_eq!(
+            store.writes().last().cloned().map(Value::Object),
+            Some(json!({ "twitchOauth": "" }))
+        );
+        assert!(!auto_refresh_of(&store));
+
+        let store = MemStore::with("oauth:tok1", Some(record_json("r1", 1, "oauth:tok1")), 0);
+        *lock(&store.fail_settings) = true;
+        assert_eq!(disconnect_with(&store), Err(ERR_WRITE));
+    }
+}
