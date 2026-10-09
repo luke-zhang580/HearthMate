@@ -14,10 +14,12 @@
 #   reordered（r13-xtask ⑤）：path 精确指向一个数组，只放行「元素多重集合不变、只是换了顺序」；
 #   元素内容有任何变化（加字段 / 改值 / 长度变化）都不算重排，照常交给别的规则判。
 #
-# 本轮：r13-host-p3（int/r13）——tracker_vm 金标两处语义变动
-#   - ①：`effects.*[].atkDurability` 从裸串改为 UiText（有攻击时 `{raw:"攻/耐久"}`；只有耐久时
-#     `{key:"overlay.weaponDurability", vars:{n}}`）——2 份 case 的 `effects.mine[0].atkDurability` 变形状；
-#   - ⑤（IR-F-07 / NEW-r10-panels-06）：战棋面板下沉告警行 `bgPanel.alerts`——2 份本地玩家未解析的战棋 case 新增。
-# 4 份 power/<case>/vm.json 由 `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --all-features --test tracker_vm`（int/r13 门禁 @ 336ecda3 写回）。
-changed:effects.mine[*].atkDurability
-added:bgPanel.alerts
+# 本轮：r14-host-gaps（int/r14）——tracker_vm 金标三处新增字段（只增不改，宿主补字段供 WASM 悬浮层换读法）
+#   - `deckPanel.turnNo`：构筑面板回合数（226 份）；
+#   - `overlay.handMarkers.chips[].round`：手牌标记 chip 的回合号（31 份）；
+#   - `oppPanel.ingestAlerts`：对手面板下沉的入库告警（19 份）。
+# 245 份 power/<case>/vm.json 由 `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --all-features --test tracker_vm`（int/r14 gate4 @ 46d90b2b 写回），
+# 逐文件核对：只有上述三类 added，无 changed / removed。
+added:deckPanel.turnNo
+added:overlay.handMarkers.chips[*].round
+added:oppPanel.ingestAlerts

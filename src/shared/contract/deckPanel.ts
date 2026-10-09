@@ -104,4 +104,9 @@ session?: SessionPillVM,
 /**
  * 底栏思考时间胶囊（`counter.think`，`{my}` / `{opp}` 为 `m:ss`）；设置关掉、局外无结算或局外双 0 时不给
  */
-think?: UiText, };
+think?: UiText, 
+/**
+ * 回合行的「回合 N」（r14，TS `deck.ts` `renderTurnLine` 的 `turn` 档：`overlay.turn`，`{n}` = 游戏回合，日志
+ * TURN 半回合已折算）：没有结算结果、对局中且 TURN > 0 时才给（TS `turnLineMode` 为 `turn`）；结算态与局外缺省
+ */
+turnNo?: UiText, };

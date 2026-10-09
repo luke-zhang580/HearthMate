@@ -1889,12 +1889,15 @@ mod tests {
         // 没算裁剪版的帧：按全量取，同样按键裁
         let bare = StateFrame::from_state_map(&state(3, 1, json!({"a":1})));
         assert!(bare.views.is_empty());
-        let keys: Vec<String> = bare
+        let mut keys: Vec<String> = bare
             .to_state_map_for(FrameAudience::MainProjection)
             .keys()
             .cloned()
             .collect();
-        assert_eq!(keys, ["seq", "lang", "game", "settings"]);
+        // seq 恒在首位；其余键的先后随 serde_json Map 的实现（preserve_order 是否经 feature 合并打开）而变，不比顺序
+        assert_eq!(keys.first().map(String::as_str), Some("seq"));
+        keys.sort();
+        assert_eq!(keys, ["game", "lang", "seq", "settings"]);
         assert_eq!(
             bare.to_state_map_for(FrameAudience::Main),
             bare.to_state_map()

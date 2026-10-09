@@ -13,7 +13,9 @@
  *   `gzip --version` 首行是 `gzip <版本>`（BusyBox / Apple / FreeBSD gzip 都不认）。Windows 在 Git Bash 里跑（自带 GNU gzip）。
  * - **路径未映射即不作数**：wasm 里搜到仓库根 / `$CARGO_HOME` / `$RUSTUP_HOME` 的绝对路径（`scripts/build-ui.mjs` 的
  *   `remapPrefixes`，即 release 档 `--remap-path-prefix` 的源路径）就红——说明产物没经 `npm run build:ui` 的 release 档构建，
- *   体积含随 worktree / 机器浮动的路径噪声。
+ *   体积含随 worktree / 机器浮动的路径噪声。本机三前缀之外另扫**通用的构建机绝对路径特征**（R13-X7 余项）：`/home/`
+ *   `/Users/` `/data/` `/root/` `/tmp/` 与盘符 `X:\` / `X:/`，防误报的判定规则见 {@link genericLeaks}（只认「路径起点」、
+ *   特征后至少一段目录名再接分隔符；URL / URL 协议 / `file:///C:/` / MIME / crate 源码树里的同名子目录都不算）。
  * - **超上限**（gz > max）红；**gz ≥ warnRatio × max** 预警；比预算文件里登记的上次实测（`last`）涨了超过 `step` 也预警。
  * - **棘轮（只降不升）**：max − gz > step 时提示可下调；`--update` 时自动下调到
  *   `floor((gz + margin) / roundTo) × roundTo`，并在 `history` 追加一条下调。预算文件要求 `roundTo ≤ margin ≤ step`：
@@ -38,21 +40,25 @@
  *   上一条的 `to`，第一条 `from` 为 null）；上调 / 初设的条目必须写 `reason`（至少 8 个字）与 `approvedBy`（谁批准的）。
  *   `--base <提交>` 再把预算文件与该提交里的那份比：`history` 只许追加（既有条目一字不改）、包不许删，并列出上限的变化
  *   ——补上「新旧上限比较」，改旧条目洗白上调也会红。
+ * - **跟主窗开关走（R13-X1）**：`crates/hm-app/tauri.conf.json` 主窗 url 是 TS 主窗（回退）时 hm-ui 不出货、`build:ui` 也跳过
+ *   （没有产物可量），校验完预算文件即打印跳过并退出 0，不量体积（`--base` / `--update` 也不生效）；`--force` 照量（同
+ *   `build-ui.mjs --force`）。开关判定用 `scripts/lib/mainWindow.mjs` 的 `mainBuild`，所以回退只改那一行、CI 的体积步骤不用动。
  *
  * `--update`（编排者在门禁放行后跑一次并提交预算文件）：没有不通过项时，按上面的规则下调，并把每包的 `last` 改成本次实测
  * （gz / raw / 日期 / 提交）；写回前先自检一遍。写回格式 = `JSON.stringify(…, null, 2)` + 换行（与 prettier 对这份文件的
  * 排版一致：只用对象、对象数组与标量）。
  *
  * 用法：node scripts/check-ui-size.mjs [--dist <目录>] [--budget <文件>] [--base <提交>]
- *         [--update [--date YYYY-MM-DD] [--commit <短哈希>]]
- * 退出码：0 通过（可有预警 / 可下调提示）；1 不通过（超上限、产物断言、路径未映射、预算文件不合法、新旧比较违规）；
- *         2 参数 / 环境（未知参数、缺值、找不到 GNU gzip、--base 不是提交）。
+ *         [--update [--date YYYY-MM-DD] [--commit <短哈希>]] [--force]
+ * 退出码：0 通过（可有预警 / 可下调提示），或主窗为 TS 时跳过；1 不通过（超上限、产物断言、路径未映射、预算文件不合法、
+ *         新旧比较违规）；2 参数 / 环境（未知参数、缺值、找不到 GNU gzip、--base 不是提交）。
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { remapPrefixes } from './build-ui.mjs';
+import { MAIN_PAGES, TAURI_CONF, mainBuild } from './lib/mainWindow.mjs';
 
 const projectRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -289,7 +295,91 @@ export function countOccurrences(bytes, needle) {
   return n;
 }
 
-/** wasm 里残留的构建机绝对路径（`prefixes` 来自 build-ui 的 remapPrefixes，搜「源路径 + 分隔符」）。 */
+/** 通用构建机绝对路径特征的 POSIX 部分（{@link genericLeaks}；xtask `ui_size.rs` 同名常量对拍）。 */
+export const POSIX_BUILD_ROOTS = ['/home/', '/Users/', '/data/', '/root/', '/tmp/'];
+
+const isAlpha = (b) => (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a);
+const isAlnum = (b) => isAlpha(b) || (b >= 0x30 && b <= 0x39);
+/** 路径 / URL 字符（「路径起点」判定）：ASCII 字母数字，加上这些（xtask 同名常量对拍）。 */
+const PATH_PUNCT_CHARS = '-._~%+@$:/\\';
+/** 目录名字符：ASCII 字母数字，加上这些（xtask 同名常量对拍）。 */
+const SEGMENT_PUNCT_CHARS = '._~$+@-';
+const codes = (chars) => new Set([...chars].map((c) => c.charCodeAt(0)));
+const PATH_PUNCT = codes(PATH_PUNCT_CHARS);
+const SEGMENT_PUNCT = codes(SEGMENT_PUNCT_CHARS);
+const SLASH = 0x2f;
+const BACKSLASH = 0x5c;
+
+/** `bytes` 在 `at` 处是否以 ASCII 串 `text` 开头。 */
+function startsAt(bytes, at, text) {
+  if (at + text.length > bytes.length) return false;
+  for (let k = 0; k < text.length; k += 1) if (bytes[at + k] !== text.charCodeAt(k)) return false;
+  return true;
+}
+
+/** `at` 处的通用特征（不判起点）：命中返回聚合键（特征 + 第一段目录名 + 分隔符）的结束位置，否则 -1。 */
+function genericRootEnd(bytes, at) {
+  let i;
+  let seps;
+  const root = POSIX_BUILD_ROOTS.find((r) => startsAt(bytes, at, r));
+  if (root) {
+    i = at + root.length;
+    seps = [SLASH];
+  } else if (
+    isAlpha(bytes[at]) &&
+    bytes[at + 1] === 0x3a &&
+    (bytes[at + 2] === BACKSLASH || bytes[at + 2] === SLASH)
+  ) {
+    i = at + 3;
+    seps = [BACKSLASH, SLASH];
+  } else {
+    return -1;
+  }
+  const start = i;
+  while (i < bytes.length && (isAlnum(bytes[i]) || SEGMENT_PUNCT.has(bytes[i]))) i += 1;
+  if (i === start || i >= bytes.length || !seps.includes(bytes[i])) return -1;
+  return i + 1;
+}
+
+/**
+ * wasm 里**通用的**构建机绝对路径特征（R13-X7 余项；本机映射表只认本机三个前缀，别的机器的家目录、没映射的
+ * CARGO_TARGET_DIR / OUT_DIR 之类会漏过去）。返回 `[[聚合键, 次数], …]`，按首次出现的位置排列。
+ *
+ * - 特征：POSIX 的 {@link POSIX_BUILD_ROOTS}，或盘符 `X:\` / `X:/`（X 为 ASCII 字母）；
+ * - **只认「路径起点」**：在缓冲区开头，或前一个字节不是路径 / URL 字符（ASCII 字母数字与 `-._~%+@$:/\`）。rustc 把 panic
+ *   位置的文件名以 NUL 结尾逐个排进数据段，真泄漏的路径前一个字节是 NUL。于是 URL 里的路径段（`https://x/v1/data/a/`，
+ *   前一个字节是 `1`）、URL 协议（`https:` 的 `s` 前是字母）、`file:///C:/`（盘符前是 `/`）、crate 源码树里恰好叫
+ *   data / tmp 的子目录（`…/src/data/x/`，前一个字节是路径字符）都不算；
+ * - **特征之后至少一段目录名再接分隔符**：目录名是 ASCII 字母数字与 `._~$+@-`（至少 1 个），分隔符 POSIX 只认 `/`、
+ *   盘符认 `\` 或 `/`，如 `/data/build/`、`C:\Users\`。单独一个 `/tmp/`、`https://` 的 `s:/`（之后还是 `/`）不算；MIME
+ *   （`image/png`）与 `data:` URI 不含这些段；
+ * - 起点处正好是本机映射表的前缀（`from + sep`）的跳过：本机那条已经报过，不重复报；
+ * - 命中后从聚合键末尾接着扫（不重叠）。
+ */
+export function genericLeaks({ bytes, prefixes, sep }) {
+  const local = prefixes.map(({ from }) => Buffer.from(`${from}${sep}`, 'utf8'));
+  const found = new Map();
+  let at = 0;
+  while (at < bytes.length) {
+    const start = at === 0 || !(isAlnum(bytes[at - 1]) || PATH_PUNCT.has(bytes[at - 1]));
+    const end = start ? genericRootEnd(bytes, at) : -1;
+    if (end < 0) {
+      at += 1;
+      continue;
+    }
+    if (!local.some((needle) => bytes.subarray(at, at + needle.length).equals(needle))) {
+      const key = bytes.subarray(at, end).toString('latin1');
+      found.set(key, (found.get(key) ?? 0) + 1);
+    }
+    at = end;
+  }
+  return [...found];
+}
+
+/**
+ * wasm 里残留的构建机绝对路径：先按本机映射表（`prefixes` 来自 build-ui 的 remapPrefixes，搜「源路径 + 分隔符」），
+ * 再按通用特征（{@link genericLeaks}）。
+ */
 export function leakProblems({ label, file, bytes, prefixes, sep }) {
   const out = [];
   for (const { from } of prefixes) {
@@ -301,6 +391,12 @@ export function leakProblems({ label, file, bytes, prefixes, sep }) {
           '（release 档 --remap-path-prefix）构建的产物，体积含路径噪声，不作数',
       );
     }
+  }
+  for (const [root, n] of genericLeaks({ bytes, prefixes, sep })) {
+    out.push(
+      `${label} ${file} 内嵌了构建机绝对路径「${root}」${n} 处（通用特征，不在本机映射表里）：不是经 scripts/build-ui.mjs` +
+        '（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数',
+    );
   }
   return out;
 }
@@ -558,11 +654,23 @@ export function parseCli(argv) {
     ['--date', 'date'],
     ['--commit', 'commit'],
   ]);
-  const opts = { dist: null, budget: null, base: null, update: false, date: null, commit: null };
+  const opts = {
+    dist: null,
+    budget: null,
+    base: null,
+    update: false,
+    date: null,
+    commit: null,
+    force: false,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === '--update') {
       opts.update = true;
+      continue;
+    }
+    if (flag === '--force') {
+      opts.force = true;
       continue;
     }
     const key = valued.get(flag);
@@ -573,6 +681,18 @@ export function parseCli(argv) {
   }
   if (opts.date !== null && !isIsoDate(opts.date)) return { error: '--date 应是 YYYY-MM-DD' };
   return { opts };
+}
+
+/**
+ * R13-X1：主窗开关（`mainBuild` 的 `'wasm'` / `'ts'`）→ 要不要量。主窗是 TS（回退）且没带 `--force` 时返回跳过说明（一行，
+ * 不带 `[ui-size]` 前缀）；否则 null（照常量）。跨语言向量 `ui-size-vectors.json` 的 `mainWindow` 组锁文案与判定。
+ */
+export function mainWindowSkip(build, { force = false } = {}) {
+  if (build === 'wasm' || force) return null;
+  return (
+    `主窗是 TS（${TAURI_CONF} 主窗 url = ${MAIN_PAGES.ts}）：hm-ui 不出货、build:ui 也跳过，` +
+    '体积门禁跳过（预算文件已校验；--base / --update 不生效，--force 照量）'
+  );
 }
 
 /** `gzip --version` 首行（GNU gzip 才有 `gzip <版本>`）；不是 GNU gzip / 起不来返回 null。 */
@@ -663,6 +783,13 @@ function main(argv) {
     for (const p of invalid) console.error(`${TAG} 预算文件 ${budgetShown}：${p}`);
     console.error(`${TAG} 不通过：预算文件有 ${invalid.length} 处问题`);
     return 1;
+  }
+
+  // R13-X1：跟主窗开关走（同 build-ui.mjs）——回退到 TS 主窗时 build:ui 跳过、没有产物，这里也跳过且不红
+  const skip = mainWindowSkip(mainBuild(projectRoot), opts);
+  if (skip !== null) {
+    console.log(`${TAG} ${skip}`);
+    return 0;
   }
 
   const gzipVersion = gnuGzipVersion();

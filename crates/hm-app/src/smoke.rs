@@ -465,7 +465,8 @@ mod tests {
         );
         // 没有结果文件时只看退出码
         assert_eq!(finish(None, true, None), 0);
-        // 写不进去（目录不存在且建不出来）一律算失败
-        assert_eq!(finish(Some(Path::new("/proc/nope/x")), true, None), 1);
+        // 写不进去（父路径是普通文件，目录建不出来）一律算失败。不用 `/proc/nope/x`：Windows 上它落到
+        // 当前盘根 `D:\proc\nope\x`，建得出来、写得进去，用例在 Windows 上恒红还往盘根留垃圾
+        assert_eq!(finish(Some(&file.join("x")), true, None), 1);
     }
 }

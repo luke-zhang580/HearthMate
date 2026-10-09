@@ -368,6 +368,44 @@
       "label": "主窗包",
       "file": "w.wasm",
       "problems": []
+    },
+    {
+      "name": "R13-X7 余项·命中：本机三前缀之外的通用特征（没映射的 CARGO_TARGET_DIR、别的机器的盘符路径），本机前缀处不重复报",
+      "bytes": "\u0000asm\u0000/hm/crates/a.rs\u0000/data/build/hm-ui-target/wasm32-unknown-unknown/release/build/x-1/out/gen.rs\u0000/data/build/hm-ui-target/y.rs\u0000C:\\Users\\ci\\.cargo\\registry\\z.rs\u0000/home/me/repo/crates/b.rs",
+      "prefixes": [{ "from": "/home/me/repo", "to": "/hm" }],
+      "sep": "/",
+      "label": "主窗包",
+      "file": "w.wasm",
+      "problems": [
+        "主窗包 w.wasm 内嵌了构建机绝对路径「/home/me/repo/」1 处：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，体积含路径噪声，不作数",
+        "主窗包 w.wasm 内嵌了构建机绝对路径「/data/build/」2 处（通用特征，不在本机映射表里）：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数",
+        "主窗包 w.wasm 内嵌了构建机绝对路径「C:\\Users\\」1 处（通用特征，不在本机映射表里）：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数"
+      ]
+    },
+    {
+      "name": "R13-X7 余项·命中（Windows）：正斜杠盘符也算、引号后的盘符路径是起点，本机前缀 D:\\a\\repo\\ 处不重复报",
+      "bytes": "\u0000D:\\a\\repo\\crates\\x.rs\u0000E:/build/target/y.rs\u0000\"F:\\tmp\\z.rs",
+      "prefixes": [{ "from": "D:\\a\\repo", "to": "/hm" }],
+      "sep": "\\",
+      "label": "悬浮层包",
+      "file": "o.wasm",
+      "problems": [
+        "悬浮层包 o.wasm 内嵌了构建机绝对路径「D:\\a\\repo\\」1 处：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，体积含路径噪声，不作数",
+        "悬浮层包 o.wasm 内嵌了构建机绝对路径「E:/build/」1 处（通用特征，不在本机映射表里）：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数",
+        "悬浮层包 o.wasm 内嵌了构建机绝对路径「F:\\tmp\\」1 处（通用特征，不在本机映射表里）：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数"
+      ]
+    },
+    {
+      "name": "R13-X7 余项·不误报：URL 路径段 / URL 协议 / file:///C:/ / MIME / data: URI / 单独的 /tmp/ / crate 源码树里的 data 子目录 / 已映射路径",
+      "bytes": "\u0000asm https://art.hearthstonejson.com/v1/data/tiles/x.png http://www.w3.org/2000/svg file:///C:/u/skins/bg.png card-art://localhost/pop image/png application/json data:image/png;base64,AAAA /tmp/ \u0000/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/foo-1.0/src/data/tables/x.rs\u0000/rustc/48a2/library/core/src/x.rs\u0000https://example.com/home/user/x A:/ ab:/x/y/",
+      "prefixes": [
+        { "from": "/r", "to": "/hm" },
+        { "from": "/c", "to": "/cargo" }
+      ],
+      "sep": "/",
+      "label": "主窗包",
+      "file": "w.wasm",
+      "problems": []
     }
   ],
   "evaluate": [
@@ -893,7 +931,8 @@
         "base": "HEAD~1",
         "update": true,
         "date": "2026-10-09",
-        "commit": "abc"
+        "commit": "abc",
+        "force": false
       }
     },
     {
@@ -904,8 +943,31 @@
         "base": null,
         "update": false,
         "date": null,
-        "commit": null
+        "commit": null,
+        "force": false
+      }
+    },
+    {
+      "argv": ["--force", "--update"],
+      "opts": {
+        "dist": null,
+        "budget": null,
+        "base": null,
+        "update": true,
+        "date": null,
+        "commit": null,
+        "force": true
       }
     }
+  ],
+  "mainWindow": [
+    {
+      "build": "ts",
+      "force": false,
+      "skip": "主窗是 TS（crates/hm-app/tauri.conf.json 主窗 url = renderer/index.html）：hm-ui 不出货、build:ui 也跳过，体积门禁跳过（预算文件已校验；--base / --update 不生效，--force 照量）"
+    },
+    { "build": "ts", "force": true, "skip": null },
+    { "build": "wasm", "force": false, "skip": null },
+    { "build": "wasm", "force": true, "skip": null }
   ]
 }

@@ -364,7 +364,7 @@ fmt / clippy 0（0 警告）、windows-gnu 交叉 clippy 0、golden-audit 142 �
 
 ### 1.16 第十一波 r13（2026-10-08，WASM 批 3 收尾：验收缺口 + 主窗切到 WASM 发布）
 
-数字取 `impl/r13/INT-r13.md` 与 `ir2/ACCEPT-REQUEST-r13.md` §0。基线 `49745b13`（r12）→ 集成分支 `int/r13`，头 **`50be8a06`**（最终门禁跑在 `c87c334d`，`50be8a06` 只多一次预算文件 `last` 刷新）。**未合进 `feat/rust-rewrite`**：r11 + r12 已放行，`feat/rust-rewrite` 本地在 `0d1ae8a2`，待用户推送；r13 放行后从 `0d1ae8a2` 快进到 `int/r13`。**验收状态：work-18 验收中**（结论与退回编号 `R13-X*` 发编排者 work-8f，产出 `ACCEPTANCE-LOG-r13`）。
+数字取 `impl/r13/INT-r13.md`、`ir2/ACCEPT-REQUEST-r13.md` §0 与 `ir2/ACCEPTANCE-LOG-r13.md`。基线 `49745b13`（r12）→ 集成分支 `int/r13`，头 **`50be8a06`**（最终门禁跑在 `c87c334d`，`50be8a06` 只多一次预算文件 `last` 刷新），其后为验收退回项的追加提交（`484519a4` 起，至 `49ef34b1`）。**验收状态**：work-18 验收退回 `R13-X1`～`X6`（修后快进），`X7` / `X8` 见 LOG 状态栏；追加提交经独立审阅 work-42 放行，放行头 `int/r13` @ `49ef34b1`。合进 `feat/rust-rewrite` 走落地分支 `land/r13` @ `2bdf4c96`（`feat/rust-rewrite` 在 `0d1ae8a2` 之后另有 3 个 CI 修复 `78df5e9c` / `8fbd99a7` / `d3e0f02e`，不能快进），`int/r14` 已并入该分支。
 
 | 头                         | cargo                   | npm        | hm-ui 原生单测 | 主窗 gz（gzip -9 -n） | 悬浮层 gz | cascade-smoke（WASM 主窗） |
 | -------------------------- | ----------------------- | ---------- | -------------- | --------------------- | --------- | -------------------------- |
@@ -378,6 +378,10 @@ fmt / clippy / windows-gnu 交叉 clippy 0、ts-bless / golden-bless 零差、go
 - 主窗 URL：`tauri.conf.json` 的 `app.windows[0].url = "index.html"`（label 仍是 `main`），`build.rs` 入口判据跟这个 url 走。**回退只改 `tauri.conf.json` 第 20 行为 `"renderer/index.html"`。**
 - CSP：宿主 `script-src` 只加 `'wasm-unsafe-eval'`；hm-ui 页过 `stageHtml` 后与 `tauri.conf.json` 逐字相同，`verify-production-build` 断言。CI 7 个作业装 wasm32 + trunk 0.21.14。真机核对清单见 `docs/rust/main-window-switch.md`。
 - **主窗侧 TS 不删**，放 r15、真机之后。
+
+**回退**：只改主窗 url 一行为 `renderer/index.html`。这一条在 `50be8a06` 上**不成立**（R13-X1）：r13-size-ratchet 之后加的 `rust.yml` windows 作业「hm-ui size budget」步骤不读开关，回退后 `build:ui` 跳过、`check-ui-size` 因产物不存在退出 1，作业红、`release.yml` ci-gate 拦发版；fix13-ci-docs 让 `check-ui-size` / `cargo xtask ui-size` 跟开关走（主窗为 TS 时跳过且退出 0，`--force` 照量），并在本地演练回退（三步全绿）。
+
+**验收退回（`ACCEPTANCE-LOG-r13` §6.1）**：R13-X1 一行回退（CI 体积步骤）；R13-X2 浅色皮肤冷启动先深后浅；R13-X3 CardRow 悬停中提示变空时旧 title 装回；R13-X4 竞技场英雄卡图回退耗尽后永久丢图；R13-X5 panic 横幅不吸顶 / 对话框打开时 inert；R13-X6 真机清单与文档未跟上切换（本节、ROADMAP、两份 README、真机验收计划 §3.9 / §3.10、main-window-switch §7）；R13-X9 主窗页入口扫描在 trunk dev 档误判（`484519a4` 已修）；另有 R13-X8 tip 残留（fix13-tip）、R13-X10 tip 计时闭包用 `once_into_js`、取消的计时泄漏（`49ef34b1`；r14 的 r14-timers 把计时收进 `timers.rs`，同一写法），R13-X7 `--base` 守卫补全在 r14（r14-ratchet）。「恢复上次设置」/ 设置页模式开关写失败 toast 已与 TS 对齐为 `toast.settingFailed`（LOG §6.2）。
 
 **R12-X1 / R12-X3 与 r12 LOG §6.2「切换前必收」的落点**：
 
@@ -418,7 +422,7 @@ R12-X1：预算进仓库 `crates/hm-ui/size-budget.json`，`scripts/check-ui-siz
 
 **改变出货行为**：① 主窗由 TS 换成 WASM（设计目标视觉 / 行为对等，已知有意差异仅导航高亮）；② 悬浮层皮肤分片形状不对时回落设置派生（正常路径不可达，零变化）。
 
-**待办（进 r14 / r15）**：Windows 真机核对（托盘 / 单实例 / 深链 / 首帧）；二级投影（主窗再省约 35 KB，r14 已做，见 §1.17）；合帧器只拷本窗口要解码的键、宿主给主窗摘 7 个不读的热帧键（约 9.7 KB/帧）；work-aa r11 / r12 P3 / P4（LOG §6.2）；`vectors.ts` 随安装包发布（P4）；remap 的 rust-cache 键；Windows CI 上 gzip / 映射实测。
+**待办（进 r14 / r15）**：Windows 真机核对（托盘 / 单实例 / 深链 / 首帧，[真机验收计划 §3.10](Windows真机验收计划-2026-09-22.md)，含回退包）；`ACCEPTANCE-LOG-r13` §6.2 三项已由用户 10-08 裁定（卡组页导入框文字与设置页搜索 / 只看新增 / 手动折叠切页保留，同 TS；restore-data 失败显示宿主短因为有意差异），真机核对见 M34–M36；LOG-r13 §6.3 的 P3 / P4 登记进 r14；二级投影（主窗再省约 35 KB，r14 已做，见 §1.17）；合帧器只拷本窗口要解码的键、宿主给主窗摘 7 个不读的热帧键（约 9.7 KB/帧）；work-aa r11 / r12 P3 / P4（LOG §6.2）；`vectors.ts` 随安装包发布（P4）；remap 的 rust-cache 键；Windows CI 上 gzip / 映射实测。
 
 ### 1.17 第十二波 r14（2026-10-08，进行中：批 3 余项 + WASM 批 4 / 批 5 悬浮层正式实现）
 

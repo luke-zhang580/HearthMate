@@ -139,6 +139,12 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'BgPinRequest.op': 'WASM 页面读（TS 不读）',
   // r13-host-p3 ②：今日战棋一行的「键 + 值」与卡组面板「今日」胶囊统一形状（labelTemplate），TS 悬浮层照旧自己裁剪
   'BgSessionMetricVM.labelTemplate': 'WASM 页面读（TS 不读）',
+  // ── r14-host-gaps（WASM 批 4 / 批 5 悬浮层换读法）：hm-ui 悬浮层读宿主新补字段；出货 TS 悬浮层照旧自己算 ──
+  'DeckVM.libDeckId': 'WASM 页面读（TS 不读）',
+  'OppVM.oddsColumn': 'WASM 页面读（TS 不读）',
+  'OppPanelVM.ingestAlerts': 'WASM 页面读（TS 不读）',
+  'OppPanelVM.guessTip': 'WASM 页面读（TS 不读）',
+  'DeckPanelVM.turnNo': 'WASM 页面读（TS 不读）',
   // ── WASM 批 3（w3-host-schema，M-08）：hm-ui 设置页读宿主元数据 get-settings-ui-schema；TS 渲染层照旧读 settingsMeta.SETTING_ROWS ──
   'SettingControl.thumbId': 'WASM 页面读（TS 不读）',
   'SettingControl.levels': 'WASM 页面读（TS 不读）',

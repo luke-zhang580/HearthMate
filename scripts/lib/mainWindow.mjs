@@ -6,8 +6,11 @@
  *                             `public_url = "/"` 与之对应）；
  *   - `renderer/index.html` → TS 主窗（回退）。
  * `scripts/build-ui.mjs`（要不要跑 trunk）、`scripts/stage-tauri-frontend.mjs`（要不要装配 hm-ui）、
- * `scripts/verify-production-build.mjs`（要不要核 hm-ui 产物）、`crates/hm-app/build.rs`（编译期核哪个入口）、
- * `scripts/cascade-smoke`（缺省开哪个主窗）都从这一行推出来——回退只改这一行（docs/rust/main-window-switch.md）。
+ * `scripts/verify-production-build.mjs`（要不要核 hm-ui 产物）、`scripts/check-ui-size.mjs` / `cargo xtask ui-size`（要不要
+ * 量体积，R13-X1）、`crates/hm-app/build.rs`（编译期核哪个入口）、`scripts/cascade-smoke`（缺省开哪个主窗）都从这一行推出来，
+ * 所以回退只改这一行、CI 工作流不用动。这一条成立的前提是**凡读 hm-ui 产物的脚本 / CI 步骤都先经本模块判开关**：r13 首版
+ * `rust.yml` windows 作业的「hm-ui size budget」步骤没接开关，回退后 build:ui 跳过、该步骤因产物不存在退出 1，作业红、
+ * release.yml 的 ci-gate 拦发版（R13-X1，已修）。以后新加读 hm-ui 产物的地方同样要判开关（docs/rust/main-window-switch.md §4）。
  *
  * 悬浮层 / 独立面板出货仍是 TS（`crates/hm-app/src/windows.rs` 的 `OVERLAY_PAGE`），不受主窗开关影响。
  * r14-ovl-trial：主窗是 WASM 时 hm-ui 悬浮层页 `overlay.html` 与悬浮层包也装配进 `dist/tauri` 根（与 TS 的

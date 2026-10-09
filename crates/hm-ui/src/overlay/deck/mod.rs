@@ -43,7 +43,7 @@ use std::collections::HashMap;
 use hm_contract::deck_panel::PanelAlertVM;
 use hm_contract::ipc::CounterSide;
 use hm_contract::overlay::{overlay_fold_family, OverlayFoldKey};
-use hm_contract::types::{DeckVM, StatusTone};
+use hm_contract::types::StatusTone;
 use leptos::prelude::*;
 
 use super::badges::CounterBadges;
@@ -51,6 +51,7 @@ use super::ctx::{panel_root_class, panel_visible, use_overlay, OverlayCtx, Panel
 use super::hud::{install_grave_reset, Side};
 use super::layout::{bind_panel, request_refit};
 use super::tools::PanelToolPops;
+use crate::overlay::frame::OvlDeck as DeckVM;
 use crate::ui_text;
 
 use self::footer::DeckFooter;

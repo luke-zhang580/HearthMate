@@ -22,7 +22,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use hm_contract::types::{AppSettings, OverlayPixelPos, OverlaySize};
+use hm_contract::types::{OverlayPixelPos, OverlaySize};
 use leptos::prelude::*;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -426,7 +426,7 @@ struct Geo {
 }
 
 impl Geo {
-    fn of(s: &AppSettings) -> Self {
+    fn of(s: &crate::overlay::frame::OvlSettings) -> Self {
         Self {
             user_scale: s.overlay_scale,
             font_scale: s.overlay_font_scale,

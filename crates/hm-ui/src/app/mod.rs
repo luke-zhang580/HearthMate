@@ -20,8 +20,9 @@ use leptos::prelude::*;
 
 use crate::i18n::Tr;
 
-// 反应式原生 title 经 tip 委托写（hover 中的锚点只改暂存值，NEW-hmui-b1-15）
-pub(crate) use delegates::set_native_title;
+// 反应式原生 title 经 tip 委托写（hover 中的锚点只改暂存值，NEW-hmui-b1-15；是不是 hover 锚点见 is_tip_anchor，R13-X3）；
+// 悬浮层经 set_tip_host 登记自己的 tip 委托，共用部件（CardRow）在那里认的是悬浮层的锚点（fix14-prereq）
+pub(crate) use delegates::{is_tip_anchor, set_native_title, set_tip_host, TipHost};
 // 深链入口（切页 + 锚点高亮；页面经它跳设置行 / 状态页按钮，r10-gaps-b）
 pub(crate) use shell::deep_link;
 // 主窗整帧的解码类型（`AppState` 的主窗投影，体积规约 W-10）：页面里要写帧类型时用它；`hs` 子树是主窗精简结构
@@ -332,6 +333,31 @@ mod tests {
         assert_eq!(update_banner_version(Some("1.2.0"), "1.2.0"), None);
         assert_eq!(update_banner_version(Some(""), ""), None);
         assert_eq!(update_banner_version(None, "1.1.0"), None);
+    }
+
+    /// LOG-r13 §6.3 P3（fix14-prereq）：壳里的聚焦一律经 `feedback::focus_quietly`（TS `focus({ preventScroll: true })`），
+    /// 不再有裸 `.focus()`——更新红点那次此前先瞬跳一次、再做平滑的 nearest 滚动。只看非注释行。
+    #[test]
+    fn shell_focuses_without_scrolling() {
+        let code = include_str!("shell.rs")
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !code.contains(".focus()"),
+            "shell.rs 不得有裸 .focus()（改用 feedback::focus_quietly）"
+        );
+        let dot = &code[code.find("let on_dot = ").expect("更新红点的点击处理")..];
+        let dot = &dot[..dot.find("let on_lang = ").expect("on_dot 之后是 on_lang")];
+        assert!(
+            dot.contains("feedback::focus_quietly(&banner)"),
+            "更新横幅聚焦须不滚动"
+        );
+        assert!(
+            dot.contains("scroll_into_view(&banner, \"nearest\", true)"),
+            "滚动只走这一次平滑的 nearest"
+        );
     }
 
     #[test]

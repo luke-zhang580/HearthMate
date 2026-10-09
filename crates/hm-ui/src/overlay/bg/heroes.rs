@@ -6,7 +6,7 @@
 //! 战斗阶段每帧只有各行 `.hp` 的文本 / class 在变，名次 / 等级 / 场均 / 阵容只在自己变了时重建那一小块。
 
 use hm_contract::bg_panel::{BgHeroBoardVM, BgHeroCloudVM, BgHeroTierVM, BgPlaceTone, BgPlaceVM};
-use hm_contract::types::{BgBoardCardVM, BgHeroVM, UiText};
+use hm_contract::types::{BgBoardCardVM, UiText};
 use leptos::prelude::*;
 
 use super::{hero_memo, kv_tip, opt, panel_memo, ui, BoardCard, Tip, LINGER};
@@ -14,6 +14,7 @@ use crate::components::card_art_tile_css;
 use crate::components::card_row::CardRow;
 use crate::i18n::Tr;
 use crate::overlay::ctx::{overlay_row_style, use_overlay, OverlayCtx};
+use crate::overlay::frame::OvlBgHero as BgHeroVM;
 
 /// `#bg-main` 的英雄段：英雄列表还没解析出来时是等待卡（§6.13 `.waiting-card`），否则逐个英雄一行 / 一组。
 #[component]

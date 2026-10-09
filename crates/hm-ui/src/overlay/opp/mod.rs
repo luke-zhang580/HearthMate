@@ -39,7 +39,7 @@ use std::borrow::Cow;
 use hm_contract::deck_panel::PanelAlertVM;
 use hm_contract::ipc::CounterSide;
 use hm_contract::opp_panel::{OppPanelSectionsVM, OppPanelVM};
-use hm_contract::types::{OppVM, PossibleCardVM, UiText};
+use hm_contract::types::{PossibleCardVM, UiText};
 use leptos::prelude::*;
 
 use self::guess::GuessSection;
@@ -57,6 +57,7 @@ use super::layout::{bind_panel, request_refit};
 use super::tools::PanelToolPops;
 use crate::components::card_row::CardRowStyle;
 use crate::i18n::Tr;
+use crate::overlay::frame::OvlOpp as OppVM;
 
 /// 对手面板各区块的 flex `order`（TS `ui.ts` 的 `OPP_ORDER`）：与 `overlay.css` 的类级 order 同一坐标系，同档内按
 /// DOM 先后。TS 用 `el.style.order = String(n)` 写在节点上，这里同样写内联 `order`（§5.4：与 TS 相同的内联 style）。

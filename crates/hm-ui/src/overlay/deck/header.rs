@@ -10,7 +10,7 @@
 //! `transform: scale(..)`，`getBoundingClientRect` 是缩放后的屏上像素，混算会在 scale ≠ 1 时少删 / 多删
 //! （w4-parity-audit-b #10）。量在落位引擎写好面板宽之后（同一帧里先排落位轮次、再排量宽，#11）。
 
-use hm_contract::types::{CoinPlay, DeckRunes, DeckVM, GameVM};
+use hm_contract::types::{CoinPlay, DeckRunes};
 use leptos::prelude::*;
 
 use wasm_bindgen::JsCast;
@@ -21,6 +21,7 @@ use super::super::layout::{request_refit, use_viewport};
 use super::super::tools::PanelTools;
 use super::{follow, DeckEnv};
 use crate::i18n::Tr;
+use crate::overlay::frame::{OvlDeck as DeckVM, OvlGame as GameVM};
 use crate::pages::t_or;
 
 /// 头部的一次渲染结果（标题行 + 符文；chip 另有 Memo，变了要重新量宽）。

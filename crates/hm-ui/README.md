@@ -3,11 +3,14 @@
 HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR + trunk + 手写 wasm-bindgen 桥（仍经
 `window.__TAURI__`），依赖宿主共用的契约 crate `hm-contract`。批 0（r7-wasm0b）是骨架 + PoC 实测；**批 1**
 （WASM-BRIEF-w1）起是正式实现：主窗壳 M-00 + 反馈 M-09 + 公共卡牌部件 + 卡组页 M-03 / 竞技场页 M-07 /
-分享图 M-10（台账 `ir2/raw/C.md` §5.1）；**批 2**（r9）已完成状态页 M-01 / 首启 M-02 / 卡组库 M-04 / 组卡器 M-05 / 战绩页 M-06。批 1–2 均不切发布；**批 3**（r12）已合入设置页 / 皮肤单源 / 主窗投影，主窗切换接线在 r13。
+分享图 M-10（台账 `ir2/raw/C.md` §5.1）；**批 2**（r9）已完成状态页 M-01 / 首启 M-02 / 卡组库 M-04 / 组卡器 M-05 / 战绩页 M-06。批 1–2 均不切发布；**批 3**（r12）已合入设置页 / 皮肤单源 / 主窗投影；**r13 起主窗已切到本 crate 出货**（悬浮层 / 独立面板仍是 TS）。
 
-**不接入现有构建、发布与 CI，产品行为零变化**：本 crate 被根 `Cargo.toml` 的 `exclude` 排除，是自带
-`[workspace]` 的独立工作区；根 `Cargo.lock`、`cargo test --workspace`、各 CI 工作流、`tauri.conf.json`
-一概不变（理由见 `Cargo.toml` 头注释）。批 1–2 期间出货的仍是 TS 主窗，批 3 末主窗整窗切换。
+**已接入构建、发布与 CI**（r13 w3-switch，[docs/rust/main-window-switch.md](../../docs/rust/main-window-switch.md)）：`tauri.conf.json`
+主窗 url 是 `index.html`，`beforeBuildCommand` / `beforeDevCommand` 第一步 `npm run build:ui`（`scripts/build-ui.mjs` 调 trunk），
+stage 把主窗包装进 `dist/tauri` 根；7 个 CI 作业装 wasm32 + trunk 0.21.14 并先出本 crate 的产物，`rust.yml` windows 作业另跑
+两包体积门禁。主窗 url 改回 `renderer/index.html` 即回退到 TS 主窗（`build:ui` 与体积门禁都自动跳过，R13-X1）。本 crate 仍被根
+`Cargo.toml` 的 `exclude` 排除，是自带 `[workspace]` 的独立工作区：根 `Cargo.lock` 与 `cargo test --workspace` 不含它（理由见
+`Cargo.toml` 头注释）。
 
 ## 结构
 
@@ -83,7 +86,7 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
 - **设置页**（`src/pages/settings/`，`#tab-settings`）：7 组 / 导航 / 普通专家显隐；**76 行由宿主 `get-settings-ui-schema` 驱动的通用行**（`rows.rs`，行 / 控件 / 依赖灰显 / 普通模式排布全来自宿主元数据，前端不另存清单）；`set-setting` 每键保存点 + `skinIssues`；动作行（`actions.rs`：恢复上一个、恢复默认、布局复位等）。三个子组件：
   - `CountersSection`（`counters.rs`）：`counter_table` 五小节 / 三态格 / 待确认层 `counter_pending`；
   - `HotkeyRow`（`hotkey.rs`）：`capture_keydown` / `hotkey_clash` / 注册失败提示；
-  - `SkinEditor(children)`（`skin.rs` / `skin/`）：画廊 / 简单层即时预览 / 高级层校验导入导出 / 用户预设（命名暂用 `window.prompt`，缺带输入框的确认框）。
+  - `SkinEditor(children)`（`skin.rs` / `skin/`）：画廊 / 简单层即时预览 / 高级层校验导入导出 / 用户预设（命名走页内取名框 `feedback::prompt`，r13 w3-feedback-prompt；`window.prompt` 只在缺 `#hm-modal` 宿主节点时作退路）。
 - **主窗投影 `MainState`**（`src/app/frame.rs`）：主窗整帧解码只保留 14 个顶层字段——`seq` / `arena_revision` / `matches_revision` / `lang` / `settings` / `hs` / `cards_db` / `deck` / `opp` / `game` / `session` / `cloud` / `status` / `skin`；悬浮层 / 对局态的 18 个子树不解码（主窗包 gz 1 013 628 → 919 230 B）。页面要读投影外的字段时先在 `frame.rs` 加。
 - **两包体积门禁口径**（R12-X1 起进仓库）：上限、量法、步长 / 余量 / 预警比例、上次实测与每次改上限的理由都在 [`size-budget.json`](size-budget.json)（唯一来源，当前值以文件为准），校验 `node scripts/check-ui-size.mjs`（同口径 `cargo xtask ui-size`；CI 在 rust.yml 的 windows 作业、release 档构建之后跑）：量法 GNU `gzip -9 -n` 的输出字节数；断言主窗 wasm 恰好一个、`overlay.html` 与悬浮层 JS / wasm 在位；超上限红、≥ 90% 预警、比登记的上次实测涨超步长预警；实测比上限低超过步长时 `--update` 自动下调，上调只能手改预算文件并在 `history` 追加 reason + approvedBy（`--base <提交>` 核 history 只许追加）。产物须经 `npm run build:ui` 构建（release 档带 `--remap-path-prefix`，消掉随 worktree / 机器浮动的构建路径）；直调 trunk 的产物会被判「路径未映射、不作数」。
 - **`--base` 守卫（R13-X7）**：`--base <上一放行头>` 比较时除各包 `last`、`history` 追加与随 history 改动的 `max` 外**一字不许改**（`step` / `margin` / `roundTo` / `warnRatio` / 正则 / `companions` / `method` / 说明文字 / 新增包都算），逐处报改动路径；确需改规则在顶层 `ruleChanges` 追加 `{ date, path, reason, approvedBy }`（只许追加；path 写改动处或其上级）。基线提交里没有预算文件时明说「跳过 --base 比较」并记一条预警。静态校验 `max − last.gz > step` 记预警「应 --update 下调」。CI（rust.yml windows 作业）的上一放行头：推 `feat/rust-rewrite` 取推送前的分支头，其余取与 `origin/feat/rust-rewrite` 的 merge-base。**噪声**：同源、同映射的 release 构建主窗包 gz 仍浮动约 ±0.7 KB（r13 验收三份 1 114 846 / 1 115 444 / 1 114 771 B），远小于 margin / step；几百字节的涨落不能当作代码变化的证据。

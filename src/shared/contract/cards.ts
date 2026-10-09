@@ -148,7 +148,13 @@ oddsColumn?: boolean,
 /**
  * 行内胜率引用到的来源注记（WASM 批 4 O-01，见 `CardMetaVM.note`）；没有行引用时缺省
  */
-metaNotes?: MetaNotesVM, };
+metaNotes?: MetaNotesVM, 
+/**
+ * 当前卡组是卡组库里的哪一套（r14，`SavedDeck.id`；TS `overlay.ts` `currentDeckIndex` → `deckIndexOf`：先认
+ * 卡组码文本相同的第一套，认不出再按牌表指纹认第一套）。悬浮层切换卡组弹层据此给那一行标 `.on`；
+ * 没有卡组码、或库里没有同牌表的一套时缺省
+ */
+libDeckId?: string, };
 
 export type DeckAnalysisTypes = { minion: number, spell: number, weapon: number, location: number, };
 

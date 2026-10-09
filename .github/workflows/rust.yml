@@ -114,7 +114,21 @@ jobs:
     # 45 分钟没有余量；超时的运行存不下缓存，下一次照样冷——45 → 60，超时只是止损上限
     # r13 w3-switch：前端产物多了 hm-ui（trunk debug 档），冷缓存再加 10 分钟上下（源码装 trunk + hm-ui 依赖）——60 → 75
     timeout-minutes: 75
+    env:
+      # 磁盘：clippy 产物 + 几十个各自静态链接 tauri / reqwest / aws-lc 的测试二进制（全量 debuginfo）
+      # + llvm-cov 的插桩再编一遍，ubuntu runner 自带的空闲盘撑不住——run 13 在 cargo test 链接
+      # hm-golden 的 mulligan 时只剩 57 MB，ld 以 Bus error 崩掉。只留行号表：panic 回溯照样有
+      # 文件:行号，target/ 体积与链接时间都大幅下降。只作用于本作业（windows 作业的 D: 盘够用）
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
+      # 同上：删掉 runner 镜像里本作业用不到的大件（.NET / Android SDK / GHC / CodeQL / Swift，约 30 GB），
+      # 给 target/ 腾地方。放在第一步，后面的缓存恢复 / 依赖安装都受益
+      - name: Free runner disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # r15-de-npm 删（§3.3 步骤 4）：连同下面的 Install node deps
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -421,6 +435,8 @@ jobs:
       # cargo xtask ui-size 同一份）。挑本作业：CI 里只有它（与 release.yml）出 release 档 hm-ui，debug 档不代表体积；
       # 上一步经 build:ui 构建（release 档带 --remap-path-prefix），wasm 里残留构建机路径时脚本直接红。
       # 量法是 GNU gzip -9 -n 的输出字节数：Windows runner 用 Git Bash 自带的 GNU gzip，所以走 bash。
+      # R13-X1：跟主窗开关走——tauri.conf.json 主窗 url 回退为 renderer/index.html 时上一步 build:ui 跳过、没有产物，
+      # 脚本自己打印跳过并退出 0（不在这里加 if:，开关判定只在 scripts/lib/mainWindow.mjs 一处）。
       - name: hm-ui size budget
         shell: bash
         env:
@@ -476,8 +492,10 @@ jobs:
       # （tauri.conf.json 由 r15-del-ovl-ts 改成 xtask），所以安装包本身仍出自 JS 装配。r15-de-npm 收尾：本步保留。
       - name: Verify + stage frontendDist (xtask)
         run: cargo xtask verify-production-build && cargo xtask stage-tauri
-      # 侧车（crates/hm-memory）的 Win32 分支只有这里才真的参与编译
-      - run: cargo test --locked --workspace --all-features
+      # 侧车（crates/hm-memory）的 Win32 分支只有这里才真的参与编译。
+      # --no-fail-fast：一个测试二进制红了也接着跑完其余的，一次运行列出全部 Windows 专属失败
+      # （缺省遇到第一个红的二进制就停，2x 计费的作业每轮只暴露一处）；任一失败照样判红
+      - run: cargo test --locked --workspace --all-features --no-fail-fast
       # EN-10：精确版本 + --locked（原先 `^2` 每次源码编译且版本浮动）。Cargo.lock 里是 tauri 2.11.6
       # （E1-06：GHSA-w28w-mhc8-qvjv），tauri-cli 2.x 的最新稳定版仍是 2.11.5（同一小版本线）；
       # 升级 tauri 时一并核对这里。rust-cache 默认缓存 ~/.cargo/bin，

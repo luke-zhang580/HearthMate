@@ -422,11 +422,15 @@ fn json_kind(v: &Value) -> &'static str {
 }
 
 /// Node 的 `err.code` 口径（TS 里 `issues` 记的就是它）。
+///
+/// 按 `ErrorKind` 而不是 `raw_os_error` 判：原先的 2 / 13 / 21 是 Unix errno，Windows 上目录不存在是
+/// os error 3（ERROR_PATH_NOT_FOUND），13 是 ERROR_INVALID_DATA，留痕会变成本地化的系统报错原文。
 fn io_code(err: &std::io::Error) -> String {
-    match err.raw_os_error() {
-        Some(2) => "ENOENT".to_owned(),
-        Some(13) => "EACCES".to_owned(),
-        Some(21) => "EISDIR".to_owned(),
+    use std::io::ErrorKind;
+    match err.kind() {
+        ErrorKind::NotFound => "ENOENT".to_owned(),
+        ErrorKind::PermissionDenied => "EACCES".to_owned(),
+        ErrorKind::IsADirectory => "EISDIR".to_owned(),
         _ => err.to_string(),
     }
 }

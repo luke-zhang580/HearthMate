@@ -974,7 +974,8 @@ const STATE_TEMPLATE: &str = r##"{
         "format": "clock",
         "num": 1.5
       }
-    }
+    },
+    "libDeckId": "18f0a1b2c3d000000000001"
   },
   "opp": {
     "klass": "MAGE",
@@ -1258,7 +1259,8 @@ const STATE_TEMPLATE: &str = r##"{
           }
         ]
       }
-    ]
+    ],
+    "oddsColumn": true
   },
   "game": {
     "inGame": true,
@@ -2336,6 +2338,28 @@ const STATE_TEMPLATE: &str = r##"{
             "sep": " · ",
             "format": "clock",
             "num": 1.5
+          },
+          "tip": {
+            "key": "status.row.text",
+            "vars": {
+              "n": {
+                "num": 2.5
+              }
+            },
+            "plural": 3,
+            "fallback": {
+              "raw": "fallback"
+            },
+            "raw": "raw",
+            "parts": [
+              {
+                "key": "misc.part"
+              }
+            ],
+            "sepKey": "misc.sep",
+            "sep": " · ",
+            "format": "clock",
+            "num": 1.5
           }
         }
       ],
@@ -2372,7 +2396,8 @@ const STATE_TEMPLATE: &str = r##"{
           "cost": 4,
           "name": "暴风城勇…",
           "buffs": 2,
-          "aged": true
+          "aged": true,
+          "round": 2
         }
       ]
     }
@@ -3060,7 +3085,109 @@ const STATE_TEMPLATE: &str = r##"{
       },
       "demo": false,
       "floatReady": true
-    }
+    },
+    "alerts": [
+      {
+        "tone": "unknown",
+        "text": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
+      }
+    ],
+    "ingestAlerts": [
+      {
+        "tone": "err",
+        "text": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
+      }
+    ],
+    "guessTip": [
+      {
+        "key": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        },
+        "value": {
+          "key": "status.row.text",
+          "vars": {
+            "n": {
+              "num": 2.5
+            }
+          },
+          "plural": 3,
+          "fallback": {
+            "raw": "fallback"
+          },
+          "raw": "raw",
+          "parts": [
+            {
+              "key": "misc.part"
+            }
+          ],
+          "sepKey": "misc.sep",
+          "sep": " · ",
+          "format": "clock",
+          "num": 1.5
+        }
+      }
+    ]
   },
   "deckPanel": {
     "alerts": [
@@ -3122,6 +3249,28 @@ const STATE_TEMPLATE: &str = r##"{
       ]
     },
     "think": {
+      "key": "status.row.text",
+      "vars": {
+        "n": {
+          "num": 2.5
+        }
+      },
+      "plural": 3,
+      "fallback": {
+        "raw": "fallback"
+      },
+      "raw": "raw",
+      "parts": [
+        {
+          "key": "misc.part"
+        }
+      ],
+      "sepKey": "misc.sep",
+      "sep": " · ",
+      "format": "clock",
+      "num": 1.5
+    },
+    "turnNo": {
       "key": "status.row.text",
       "vars": {
         "n": {

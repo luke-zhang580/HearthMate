@@ -213,7 +213,9 @@ HearthMate 与暴雪娱乐没有任何关联；卡牌数据、卡图、Firestone
 ### 快速开始
 
 开发/打包要求：Node.js `26.8.1`（`.nvmrc`；`engines` 为 `>=26.8.1`）、npm `11.19.0`、Rust 工具链
-（[rustup](https://rustup.rs)，版本钉在 `rust-toolchain.toml`；Windows 上用 `x86_64-pc-windows-msvc` 目标）。正式安装包在 Windows
+（[rustup](https://rustup.rs)，版本钉在 `rust-toolchain.toml`；Windows 上用 `x86_64-pc-windows-msvc` 目标）。r13 起主窗是 WASM
+（`crates/hm-ui`，见 [docs/rust/main-window-switch.md](docs/rust/main-window-switch.md)）：另需 `rustup target add wasm32-unknown-unknown`
+与 `cargo install trunk --version 0.21.14 --locked`（`crates/hm-ui/README.md`「工具链」）。正式安装包在 Windows
 上由 `npm run tauri:build` 产出 msi / nsis；内存读取随 `hm-app` 一起编进主程序（`hm-memory` 作 lib），
 不再有单独的侧车 exe 要随包分发。外部工具用的 `HmReader.exe` 可在 Linux/macOS 开发机上交叉编译
 `x86_64-pc-windows-gnu`（需 mingw-w64，`rustup target add x86_64-pc-windows-gnu`），见下方 `build:sidecar`。
@@ -222,13 +224,15 @@ HearthMate 与暴雪娱乐没有任何关联；卡牌数据、卡图、Firestone
 npm install
 
 npm test               # 单元测试（递归 .test-dist/test/**/*.test.js；只写 .test-dist/，不碰生产 dist/）
-npm run build          # 编 src/shared + src/renderer 到 dist/，构建自检，末步装配 dist/tauri
+npm run build:ui       # trunk 出 hm-ui 主窗包到 crates/hm-ui/dist（release 档；-- --dev 为 debug 档）——必须先于 build
+npm run build          # 编 src/shared + src/renderer 到 dist/，构建自检，末步装配 dist/tauri（主窗为 WASM 时要上一步的产物，否则自检红）
 npm run stage:tauri    # 单独重新装配 dist/tauri（tauri.conf.json 的 frontendDist）；build 已含这一步
-npm run tauri:dev      # Tauri 壳开发模式（beforeDevCommand 会先 build）
+npm run tauri:dev      # Tauri 壳开发模式（beforeDevCommand 会先 build:ui -- --dev、build、stage:tauri）
 npm run tauri:build    # Tauri 壳打包（Windows 上出 msi / nsis）
 ```
 
-`hm-app` 在**编译期**内嵌 `dist/tauri`：干净检出上先 `npm run build` 再编 Rust；只手工跑了 `tsc` 而没重新装配时，
+`hm-app` 在**编译期**内嵌 `dist/tauri`：干净检出上先 `npm run build:ui && npm run build` 再编 Rust（主窗 url 回退为
+`renderer/index.html` 时 `build:ui` 自动跳过）；只手工跑了 `tsc` 而没重新装配时，
 `cargo build` 会给出 `cargo:warning` 提示内嵌的是旧前端。
 
 Rust 工作区的其余脚本：
@@ -364,9 +368,9 @@ HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainme
 
 ### Development
 
-Requires Node.js `26.8.1` (`.nvmrc`; `engines` is `>=26.8.1`), npm `11.19.0`, and a Rust toolchain pinned by `rust-toolchain.toml` (`x86_64-pc-windows-msvc` on Windows; a `x86_64-pc-windows-gnu` cross build with mingw-w64 elsewhere covers the standalone `HmReader.exe` from `crates/hm-memory/`, kept for external tools only). The app itself links `hm-memory` as a library and reads memory on an in-process thread; no sidecar executable ships with the installer.
+Requires Node.js `26.8.1` (`.nvmrc`; `engines` is `>=26.8.1`), npm `11.19.0`, and a Rust toolchain pinned by `rust-toolchain.toml` (`x86_64-pc-windows-msvc` on Windows; a `x86_64-pc-windows-gnu` cross build with mingw-w64 elsewhere covers the standalone `HmReader.exe` from `crates/hm-memory/`, kept for external tools only). Since r13 the main window is WebAssembly (`crates/hm-ui`, see `docs/rust/main-window-switch.md`), which also needs `rustup target add wasm32-unknown-unknown` and `cargo install trunk --version 0.21.14 --locked`. The app itself links `hm-memory` as a library and reads memory on an in-process thread; no sidecar executable ships with the installer.
 
-`npm install && npm run build && npm run tauri:dev` runs the app (`npm run build` also stages `dist/tauri`, which `hm-app` embeds at compile time); `npm run tauri:build` produces the Windows installers. CI: `.github/workflows/ci.yml` runs lint / format / i18n audit / test / build for the TypeScript side on Ubuntu; `.github/workflows/rust.yml` runs a per-commit golden bless audit, fmt / clippy / test / coverage on Ubuntu, a `x86_64-pc-windows-gnu` cross clippy, and on Windows the tests plus `cargo tauri build` (msi + nsis) followed by a silent NSIS install, `--smoke`, a golden `--replay` and a silent uninstall; `.github/workflows/release.yml` checks that CI passed on the tagged commit and re-runs the golden bless audit over the full history before building a draft release; `.github/workflows/windows-verify.yml` adds real-machine unit tests and the standalone `HmReader.exe` artifact (manual / weekly / `v*` tags). An optional local pre-push hook is enabled with `git config core.hooksPath scripts/githooks`. Update checks stay off unless `update-repo` under `[package.metadata.hearthmate]` in `crates/hm-app/Cargo.toml` or the `HEARTHMATE_UPDATE_REPO` env var names an `owner/repo`. After dependency changes, regenerate `THIRD-PARTY-NOTICES.txt` with `npm run notices:third-party` (needs `cargo install cargo-about --locked --features cli`). Patch-day maintenance is described in `docs/rust/03-补丁日与规则维护.md`.
+`npm install && npm run build:ui && npm run build && npm run tauri:dev` runs the app: `npm run build:ui` builds the WASM main window into `crates/hm-ui/dist` and must run before `npm run build`, whose verify / stage step needs it while the main window is WASM (it skips itself when `tauri.conf.json` points the main window back at `renderer/index.html`); `npm run build` also stages `dist/tauri`, which `hm-app` embeds at compile time; `npm run tauri:build` produces the Windows installers. CI: `.github/workflows/ci.yml` runs lint / format / i18n audit / test / build for the TypeScript side on Ubuntu; `.github/workflows/rust.yml` runs a per-commit golden bless audit, fmt / clippy / test / coverage on Ubuntu, a `x86_64-pc-windows-gnu` cross clippy, and on Windows the tests plus `cargo tauri build` (msi + nsis) followed by a silent NSIS install, `--smoke`, a golden `--replay` and a silent uninstall; `.github/workflows/release.yml` checks that CI passed on the tagged commit and re-runs the golden bless audit over the full history before building a draft release; `.github/workflows/windows-verify.yml` adds real-machine unit tests and the standalone `HmReader.exe` artifact (manual / weekly / `v*` tags). An optional local pre-push hook is enabled with `git config core.hooksPath scripts/githooks`. Update checks stay off unless `update-repo` under `[package.metadata.hearthmate]` in `crates/hm-app/Cargo.toml` or the `HEARTHMATE_UPDATE_REPO` env var names an `owner/repo`. After dependency changes, regenerate `THIRD-PARTY-NOTICES.txt` with `npm run notices:third-party` (needs `cargo install cargo-about --locked --features cli`). Patch-day maintenance is described in `docs/rust/03-补丁日与规则维护.md`.
 
 ### License
 

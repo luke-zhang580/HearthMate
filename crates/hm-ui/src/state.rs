@@ -31,7 +31,7 @@
 //! 定义自己的投影并实现 [`Frame`]（含自己的 [`Frame::KEYS`]）即可复用同一套合帧与接线。
 //!
 //! 帧来源经 [`crate::bridge::subscribe_frames`]（w0-channel 的每窗 Channel，替身 / 订阅失败时回落事件；
-//! 两条路给出同样的消息，合帧器不区分）。
+//! 两条路给出同样的消息，合帧器不区分；两条都挂不上时挂「未处理的错误」横幅，同 TS）。
 //! 无宿主（普通浏览器预览 / 截图）时读内置样例：`locales/<lang>.json` + `samples/appstate.sample.json`
 //! （即 `crates/hm-core/tests/fixtures/appstate.sample.json`，契约往返测试用的那份完整快照）。
 
@@ -319,9 +319,11 @@ impl FrameMerger {
     }
 }
 
-/// 合好的整帧 → 本窗口的解码类型（`&Value` 直接当 Deserializer，不再拷一份；帧里本窗口不读的键按未知字段跳过）。
+/// 合好的整帧 → 本窗口的解码类型（在 `&Value` 上就地解，不再拷一份；帧里本窗口不读的键按未知字段跳过）。后端是只认
+/// 对象形态结构体的 [`crate::value_de::ObjDe`]（与 `serde_json` 的 `&Value` 后端同口径，只少了「数组按位置读成结构体」
+/// 那一路的代码，w4-size）；回包解码（`bridge`）用同一个后端，契约类型在 wasm 里只编一份。
 pub fn decode_frame<F: Frame>(frame: &Value) -> Result<F, serde_json::Error> {
-    F::deserialize(frame)
+    F::deserialize(crate::value_de::ObjDe(frame))
 }
 
 /// 把一次合帧交付写进信号：先换字典 / 语言，再换整帧。交付的帧解不出契约时返回解码错误（调用方据此
@@ -390,7 +392,8 @@ fn snapshot_args(audience: Option<&str>) -> Value {
 /// `get-state` 失败即初始化失败（TS `main().catch(showFatalBanner(err, 'init'))`），交给 `on_init_error`
 /// 落致命横幅；`get-state` 的完整快照合帧后仍解不进本窗口的解码类型（契约漂移，不是「分片还没到」）同样交给它
 /// （横幅 + `renderer-log`；r13 w3-parity-fix P3，此前只进控制台、整窗停在空壳）。热帧解码失败维持只 warn、等下一帧。
-/// 订阅失败时不发 `renderer-ready`（同 TS：`ready` 拒绝则补发请求不出）。
+/// 订阅失败（Channel 与事件回落都没挂上）时不发 `renderer-ready`（同 TS：`ready` 拒绝则补发请求不出），改挂「未处理的
+/// 错误」横幅（[`stream_failure_detail`]；LOG-r13 §6.3 P3，此前只进控制台，窗口停在首帧快照上、用户无从知道）。
 fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(String)>) {
     let merger = Rc::new(RefCell::new(FrameMerger::with_keys(F::KEYS)));
     leptos::task::spawn_local(async move {
@@ -405,29 +408,48 @@ fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(
         let subscribed = match bridge::subscribe_frames(F::AUDIENCE, feed).await {
             Ok(transport) => {
                 leptos::logging::log!("[hm-ui] 状态流经 {transport:?} 订阅");
-                true
+                Ok(())
             }
             Err(err) => {
                 leptos::logging::warn!("[hm-ui] 订阅状态流失败：{err}");
-                false
+                Err(stream_failure_detail(&err))
             }
         };
-        match bridge::call("get-state", snapshot_args(F::AUDIENCE)).await {
+        let snapshot_ok = match bridge::call("get-state", snapshot_args(F::AUDIENCE)).await {
             Ok(snapshot) => {
                 let delivery = merger.borrow_mut().on_snapshot(snapshot);
                 if let Some(err) = deliver_to(&merger, state, tr, delivery) {
                     on_init_error(bridge::BridgeError::Decode(err.to_string()).to_string());
                 }
+                true
             }
             Err(err) => {
                 leptos::logging::warn!("[hm-ui] get-state 失败：{err}");
                 on_init_error(err.to_string());
+                false
             }
-        }
-        if subscribed {
-            bridge::fire("renderer-ready");
+        };
+        match subscribed {
+            Ok(()) => bridge::fire("renderer-ready"),
+            // TS：订阅没成时 `rendererReady()` 的 `ready.then(…)` 拒绝没人接 → 全局 `unhandledrejection` →
+            // `showFatalBanner(reason, 'unhandled')`（主窗通栏 / 悬浮层左上一行，同时落 renderer-log）。走到这一步的前提是
+            // `getState` 已成（`main()` 没在它那里抛）；`get-state` 失败时只留初始化失败那条横幅。字典此时已随快照到了
+            Err(detail) if snapshot_ok => {
+                crate::fatal::remember_dict(tr.now());
+                crate::fatal::show_fatal(crate::fatal::FatalKind::Unhandled, &detail);
+            }
+            Err(_) => {}
         }
     });
+}
+
+/// 状态流订阅失败时横幅里的原文：宿主拒绝的就是拒绝值本身（TS 横幅是 `errorText(e.reason)`，不带「host rejected」前缀），
+/// 其余（没有宿主桥等）照 [`bridge::BridgeError`] 的说明。
+fn stream_failure_detail(err: &bridge::BridgeError) -> String {
+    match err {
+        bridge::BridgeError::Rejected(text) => text.clone(),
+        other => other.to_string(),
+    }
 }
 
 /// 无宿主：先读字典再读样例快照（字典先到，首帧不闪键名）；样例以 URL 的 `lang` 为准。
@@ -553,6 +575,44 @@ mod tests {
         assert!(
             m.on_snapshot(sample()).frame.is_none(),
             "同一帧不再重复交付"
+        );
+    }
+
+    /// r13 w3-parity-fix P3（a9a46a2e；R13-X5 补用例）：`get-state` 的完整快照合帧后仍解不进本窗口的类型（契约漂移，
+    /// 不是「分片还没到」）——`deliver_to` 把解码错误交回、帧不上屏、退回合帧闸门（之后契约完整的同 seq 快照照常交付）；
+    /// `start_host` 的快照分支据此经 `on_init_error` 挂 `fatal.init` 横幅并落 `renderer-log`（热帧分支仍只 warn）。
+    #[test]
+    fn drifted_snapshot_reports_decode_error_and_rearms_the_gate() {
+        let merger = RefCell::new(FrameMerger::default());
+        let state: FrameSignal<MainState> = RwSignal::new(None);
+        let tr = Tr::default();
+        let mut drifted = sample();
+        drifted["hs"] = json!("not an HsVM");
+        let delivery = merger.borrow_mut().on_snapshot(drifted);
+        assert!(
+            deliver_to(&merger, state, tr, delivery).is_some(),
+            "契约漂移：交回解码错误"
+        );
+        assert!(state.get_untracked().is_none(), "解不出的帧不上屏");
+        let delivery = merger.borrow_mut().on_snapshot(sample());
+        assert!(deliver_to(&merger, state, tr, delivery).is_none());
+        assert_eq!(
+            state.get_untracked().map(|s| s.seq),
+            Some(17),
+            "闸门已退回：同 seq 的完整快照照常交付"
+        );
+
+        let src = include_str!("state.rs");
+        let at = src.find("fn start_host<F: Frame>(").expect("start_host 在");
+        let host = &src[at..at + src[at..].find("\n}\n").expect("start_host 的结尾")];
+        let snapshot = host.find("Ok(snapshot) =>").expect("get-state 快照分支");
+        let report = host
+            .find("on_init_error(bridge::BridgeError::Decode(")
+            .expect("快照解不进契约要交给 on_init_error（fatal.init 横幅 + renderer-log）");
+        assert!(snapshot < report);
+        assert!(
+            host.contains("let _rejected = deliver_to("),
+            "热帧解码失败只退回闸门、不挂横幅"
         );
     }
 
@@ -813,6 +873,57 @@ mod tests {
         assert!(
             !start_host.contains("bridge::call(\"get-state\", Value::Null)"),
             "首帧不得再发不带受众的 get-state"
+        );
+    }
+
+    /// LOG-r13 §6.3 P3（fix14-prereq）：状态流订阅失败（Channel 与事件回落都没挂上）挂「未处理的错误」横幅，同 TS——
+    /// `rendererReady()` 的 `ready.then(…)` 拒绝没人接 → 全局 `unhandledrejection` → `showFatalBanner(reason, 'unhandled')`，
+    /// 横幅原文是拒绝值本身。此前只进控制台：窗口停在首帧快照上不再更新，用户无从知道。
+    #[test]
+    fn stream_subscribe_failure_raises_the_unhandled_banner() {
+        use crate::bridge::BridgeError;
+        use crate::fatal::{banner_text, FatalKind};
+        let detail = stream_failure_detail(&BridgeError::Rejected(
+            "event.listen not allowed".to_owned(),
+        ));
+        assert_eq!(
+            detail, "event.listen not allowed",
+            "原文同 TS errorText(e.reason)：不带 host rejected 前缀"
+        );
+        assert_eq!(
+            banner_text(&I18n::default(), FatalKind::Unhandled, &detail),
+            "Unexpected error: event.listen not allowed"
+        );
+        assert_eq!(
+            stream_failure_detail(&BridgeError::NoHost),
+            BridgeError::NoHost.to_string()
+        );
+
+        // 接线：订阅失败把原文带下去；get-state 之后（字典已到）在发 renderer-ready 的位置改挂横幅；get-state 失败时不挂
+        // （TS 的 main() 已在 getState 处抛、走不到 rendererReady，只留初始化失败那条）
+        let src = include_str!("state.rs");
+        let host = src
+            .split("fn start_host<")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("start_host 函数体");
+        assert!(host.contains("Err(stream_failure_detail(&err))"));
+        let get_state = host
+            .find("bridge::call(\"get-state\"")
+            .expect("首帧 get-state");
+        let ready = host
+            .find("Ok(()) => bridge::fire(\"renderer-ready\")")
+            .expect("订阅成了才发 renderer-ready");
+        let banner = host
+            .find("Err(detail) if snapshot_ok =>")
+            .expect("订阅失败且 get-state 已成：挂横幅");
+        let show = host
+            .find("crate::fatal::show_fatal(crate::fatal::FatalKind::Unhandled, &detail)")
+            .expect("unhandled 档横幅");
+        assert!(get_state < ready && ready < banner && banner < show);
+        assert!(
+            host[banner..show].contains("crate::fatal::remember_dict(tr.now())"),
+            "横幅文案用已到的字典"
         );
     }
 

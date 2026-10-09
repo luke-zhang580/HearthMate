@@ -6,13 +6,17 @@
  *   （r15-xtask-finish 从 src/test/fixtures 搬到 xtask 侧：删 src/test 之后向量随 Rust 用例留下）；
  * - 仓库里的预算文件 `crates/hm-ui/size-budget.json` 合法、写回格式与提交的字节一致；
  * - `scripts/build-ui.mjs` 的路径前缀映射（只在 release 档、追加不覆盖已有 RUSTFLAGS）与 cargo 配置无 rustflags 的前提；
- * - `crates/hm-ui/tools/measure.mjs` 不再自带 600 KB 的旧口径。
+ * - `crates/hm-ui/tools/measure.mjs` 不再自带 600 KB 的旧口径；
+ * - R13-X1：跟主窗开关走——主窗为 TS（回退）时校验完预算即跳过、退出 0（`--force` 照量）；判定 / 文案走同一份向量的
+ *   `mainWindow` 组，另在临时目录里用子进程跑真脚本锁退出码。
  *
- * 只用字符串 / 内存夹具，不跑 gzip / trunk（windows-verify 也在 Windows 上跑本文件）。CI 作业的锁在 ciWorkflows.test.ts。
+ * 只用字符串 / 内存夹具与临时目录，不跑 gzip / trunk（windows-verify 也在 Windows 上跑本文件）。CI 作业的锁在 ciWorkflows.test.ts。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -86,6 +90,7 @@ interface CheckLib {
   jsonEqual(a: unknown, b: unknown): boolean;
   compareWithBase(base: unknown, cur: Json, rev: string): { errors: string[]; infos: string[] };
   parseCli(argv: string[]): { opts?: Record<string, string | boolean | null>; error?: string };
+  mainWindowSkip(build: 'wasm' | 'ts', opts?: { force?: boolean }): string | null;
 }
 interface BuildUiLib {
   REMAP_REPO: string;
@@ -158,6 +163,7 @@ interface Vectors {
     infos: string[];
   }[];
   cli: { argv: string[]; error?: string; opts?: Record<string, string | boolean | null> }[];
+  mainWindow: { build: 'wasm' | 'ts'; force: boolean; skip: string | null }[];
 }
 const VECTORS = JSON.parse(read('xtask/fixtures/ui-size-vectors.json')) as Vectors;
 const budgetOf = (patch: Json | undefined) => mergePatch(VECTORS.budget, patch ?? {});
@@ -273,12 +279,75 @@ test('R12-X1 向量：--base 新旧比较（history 只许追加、包不许删�
   assert.ok(!jsonEqual({ a: [] }, { a: {} }));
 });
 
-test('R12-X1 向量：命令行（未知参数 / 缺值 / --date 格式）', async () => {
+test('R12-X1 向量：命令行（未知参数 / 缺值 / --date 格式 / R13-X1 --force）', async () => {
   const { parseCli } = await check();
   for (const v of VECTORS.cli) {
     const r = parseCli(v.argv);
     if (v.error !== undefined) assert.deepEqual(r, { error: v.error }, v.argv.join(' '));
     else assert.deepEqual(r, { opts: v.opts }, v.argv.join(' '));
+  }
+});
+
+test('R13-X1 向量：主窗为 TS 时跳过（文案与 xtask 同一份），WASM 或 --force 照量', async () => {
+  const { mainWindowSkip } = await check();
+  assert.ok(VECTORS.mainWindow.some((v) => v.skip !== null));
+  for (const v of VECTORS.mainWindow)
+    assert.equal(
+      mainWindowSkip(v.build, { force: v.force }),
+      v.skip,
+      `${v.build} force=${v.force}`,
+    );
+  assert.equal(mainWindowSkip('wasm'), null);
+  assert.ok(mainWindowSkip('ts'));
+});
+
+test('R13-X1：主窗为 TS（回退）时体积门禁跳过且退出 0——临时目录里子进程跑真脚本、没有 hm-ui 产物', () => {
+  // 脚本按自身位置定仓库根：把它与依赖的两份模块拷进临时树，配一份 TS 主窗的 tauri.conf.json 与仓库里的预算文件，
+  // 不建 crates/hm-ui/dist（同 CI 新检出、build:ui 已跳过）。跳过发生在找 gzip 之前，所以不依赖本机有没有 GNU gzip
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-ui-size-switch-'));
+  try {
+    for (const rel of [
+      'scripts/check-ui-size.mjs',
+      'scripts/build-ui.mjs',
+      'scripts/lib/mainWindow.mjs',
+    ]) {
+      fs.mkdirSync(path.dirname(path.join(tmp, rel)), { recursive: true });
+      fs.copyFileSync(path.join(ROOT, rel), path.join(tmp, rel));
+    }
+    fs.mkdirSync(path.join(tmp, 'crates/hm-ui'), { recursive: true });
+    fs.copyFileSync(
+      path.join(ROOT, 'crates/hm-ui/size-budget.json'),
+      path.join(tmp, 'crates/hm-ui/size-budget.json'),
+    );
+    const conf = JSON.parse(read('crates/hm-app/tauri.conf.json')) as {
+      app: { windows: { label: string; url?: string }[] };
+    };
+    const writeConf = (url: string) => {
+      for (const w of conf.app.windows) if (w.label === 'main') w.url = url;
+      fs.mkdirSync(path.join(tmp, 'crates/hm-app'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'crates/hm-app/tauri.conf.json'), JSON.stringify(conf));
+    };
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [path.join(tmp, 'scripts/check-ui-size.mjs'), ...args], {
+        cwd: tmp,
+        encoding: 'utf8',
+      });
+    const skip = VECTORS.mainWindow.find((v) => v.build === 'ts' && !v.force)!.skip!;
+
+    writeConf('renderer/index.html');
+    const ts = run();
+    assert.equal(ts.status, 0, `${ts.stdout}\n${ts.stderr}`);
+    assert.equal(ts.stdout, `[ui-size] ${skip}\n`);
+    assert.doesNotMatch(ts.stderr, /\[ui-size\]/);
+    // --force 照量：没有产物 → 不通过（有 GNU gzip 时 1「产物目录不存在」，没有时 2「找不到 GNU gzip」）
+    assert.notEqual(run('--force').status, 0);
+    // 对照：主窗为 WASM 时同一棵树照常量，缺产物即红（回退前 CI 的 windows 作业就是这样红的）
+    writeConf('index.html');
+    const wasm = run();
+    assert.notEqual(wasm.status, 0);
+    assert.doesNotMatch(wasm.stdout, /主窗是 TS/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 

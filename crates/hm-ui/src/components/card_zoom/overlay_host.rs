@@ -240,7 +240,7 @@ fn possible_cards(raw: &str) -> Option<Vec<CardLiteVM>> {
     Some(
         items
             .iter()
-            .filter_map(|v| CardLiteVM::deserialize(v).ok())
+            .filter_map(|v| CardLiteVM::deserialize(crate::value_de::ObjDe(v)).ok())
             .collect(),
     )
 }

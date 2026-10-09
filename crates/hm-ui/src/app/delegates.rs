@@ -148,6 +148,26 @@ thread_local! {
     static TIMER: Cell<Option<crate::timers::Timer>> = const { Cell::new(None) };
     static ARMING: Cell<TipArming> = const { Cell::new(TipArming::new()) };
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
+    /// 本窗口另登记的 tip 委托（[`set_tip_host`]；主窗不登记，走本模块）
+    static TIP_HOST: Cell<Option<TipHost>> = const { Cell::new(None) };
+}
+
+/// 共用部件（`CardRow`）认锚点 / 改原生 `title` 所走的 tip 委托（fix14-prereq，合并报告 merge-r13-into-r14 风险点 5：
+/// R13-X3 在悬浮层的同类）。[`is_tip_anchor`] / [`set_native_title`] 先看本窗口登记的这一份：主窗不登记、走本模块；悬浮层
+/// `overlay::tip::install_tips` 登记自己那份——此前悬浮层里的 `CardRow` 读的是本模块的锚点（悬浮层里恒为空），悬停中提示
+/// 变空时 R13-X3 的短路照样生效，暂存的旧 `title` 移开时被悬浮层 tip 装回。函数指针（同 `fatal::set_overlay_host`）：
+/// 主窗包不链接悬浮层代码。
+#[derive(Clone, Copy)]
+pub(crate) struct TipHost {
+    /// `el` 正是本窗口 hover 中的 tip 锚点
+    pub(crate) is_anchor: fn(&web_sys::Element) -> bool,
+    /// 反应式改原生 `title`（锚点上只改暂存值）
+    pub(crate) set_title: fn(&web_sys::Element, Option<&str>),
+}
+
+/// 登记本窗口的 tip 委托（悬浮层 `install_tips` 调一次；主窗不调）。
+pub(crate) fn set_tip_host(host: TipHost) {
+    TIP_HOST.set(Some(host));
 }
 
 /// 代次闸的读改写（`Cell` 里存的是 `Copy` 值）。
@@ -329,12 +349,24 @@ fn stash_native_title(target: &web_sys::Element) {
     }
 }
 
+/// `el` 正是 hover 中的 tip 锚点（350 ms 计时中或 tip 已显示）：它的原生 `title` 归委托管（已摘下暂存或即将摘下）。
+/// 本窗口另登记了 tip 委托（悬浮层）时问它（[`TipHost`]）。
+pub(crate) fn is_tip_anchor(el: &web_sys::Element) -> bool {
+    if let Some(host) = TIP_HOST.get() {
+        return (host.is_anchor)(el);
+    }
+    ANCHOR.with_borrow(|a| a.as_ref().is_some_and(|a| is_same(a, el)))
+}
+
 /// 反应式改原生 `title` 的入口（NEW-hmui-b1-15，卡牌行等「行数据会变」的锚点用）：元素正是 hover 中的 tip 锚点时
 /// 只改暂存值、属性保持摘掉——自绘 tip 期间不冒系统气泡，移开时 [`hide_tip`] 装回的是新值而不是 hover 前的旧值；
-/// 其余照常写 / 删属性。
+/// 其余照常写 / 删属性。本窗口另登记了 tip 委托（悬浮层）时交给它（[`TipHost`]）。
 pub(crate) fn set_native_title(el: &web_sys::Element, title: Option<&str>) {
-    let hovered = ANCHOR.with_borrow(|a| a.as_ref().is_some_and(|a| is_same(a, el)));
-    if hovered {
+    if let Some(host) = TIP_HOST.get() {
+        (host.set_title)(el, title);
+        return;
+    }
+    if is_tip_anchor(el) {
         STASHED_TITLE.with_borrow_mut(|s| *s = title.map(str::to_owned));
         let _removed = el.remove_attribute("title");
         return;
@@ -682,19 +714,31 @@ mod tests {
 
     /// 源码锁（fix13-tip；r14-timers 起计时句柄走共用的 [`crate::timers`]）：tip 计时不经 leptos 的 i32 计时句柄
     /// （截断后 `clearTimeout` 清不到），原样存 `setTimeout` 的 id、收起时原样清，回调先过代次闸。只看非注释行。
+    /// R13-X10（int/r13 49ef34b1）的「闭包须 `into_js_value`、不得 `once_into_js`」随实现搬到 `timers.rs`，两份都扫。
     #[test]
     fn tip_timer_keeps_raw_js_id_and_checks_generation() {
-        let code: String = include_str!("delegates.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap_or_default()
-            .lines()
-            .filter(|l| !l.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let production = |src: &'static str| -> String {
+            src.split("#[cfg(test)]")
+                .next()
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let code = production(include_str!("delegates.rs"));
+        let timers = production(include_str!("../timers.rs"));
         // R13-X10：once_into_js 只在被调用时释放，取消的计时会泄漏闭包与锚点元素
         for banned in ["set_timeout_with_handle", "TimeoutHandle", "once_into_js"] {
             assert!(!code.contains(banned), "tip 计时不得用 {banned}");
+            assert!(!timers.contains(banned), "timers.rs 不得用 {banned}");
+        }
+        // tip 计时的回调闭包在 timers.rs 里建（`crate::timers::timeout`）：须 into_js_value（GC 可回收）
+        for needed in ["Closure::<dyn FnMut()>::new(", "into_js_value()"] {
+            assert!(
+                timers.contains(needed),
+                "tip 计时闭包须 {needed}（GC 可回收，R13-X10）"
+            );
         }
         for needed in [
             "static TIMER: Cell<Option<crate::timers::Timer>>",

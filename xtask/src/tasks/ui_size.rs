@@ -2,9 +2,12 @@
 //!
 //! 读同一份预算 `crates/hm-ui/size-budget.json` 与产物目录 `crates/hm-ui/dist`，规则、输出文本与退出码照抄 JS 版
 //! （规则全文见 JS 版头注释）：产物断言（各包 wasm 与伴随文件恰好一个）、量法 GNU `gzip -9 -n -c` 的输出字节数、
-//! wasm 里残留构建机绝对路径即不作数、超上限红 / ≥ warnRatio 预警 / 较 last 涨超步长预警、低于上限超过步长时
+//! wasm 里残留构建机绝对路径即不作数（本机三前缀，外加通用特征 `/home/` `/Users/` `/data/` `/root/` `/tmp/` 与盘符
+//! `X:\` / `X:/`，只认「路径起点」、特征后至少一段目录名再接分隔符，见 [`generic_leaks`]；R13-X7 余项）、
+//! 超上限红 / ≥ warnRatio 预警 / 较 last 涨超步长预警、低于上限超过步长时
 //! 提示下调（`--update` 自动下调并改写 last）、max 只能经 history 追加条目改动（上调须 reason + approvedBy）、
-//! `--base <提交>` 核 history 只许追加。
+//! `--base <提交>` 核 history 只许追加；跟主窗开关走（R13-X1）：主窗是 TS（回退）时校验完预算即跳过、退出 0，`--force`
+//! 照量（开关判定见 [`crate::main_window`]）。
 //!
 //! R13-X7（`--base` 守卫补全，同 JS 版头注释）：`--base` 比较时除各包 `last`、`history` / `ruleChanges` 追加与随 history
 //! 改动的 `max` 外一字不许改（改动逐处报路径，确需改规则须在 `ruleChanges` 追加登记），上限变了的包必须有追加的
@@ -404,7 +407,92 @@ fn count_occurrences(hay: &[u8], needle: &[u8]) -> usize {
     n
 }
 
-/// wasm 里残留的构建机绝对路径（搜「源路径 + 分隔符」）。
+/// 通用构建机绝对路径特征的 POSIX 部分（[`generic_leaks`]；JS 版同名常量对拍）。
+const POSIX_BUILD_ROOTS: [&str; 5] = ["/home/", "/Users/", "/data/", "/root/", "/tmp/"];
+/// 路径 / URL 字符（「路径起点」判定）：ASCII 字母数字，加上这些（JS 版同名常量对拍）。
+const PATH_PUNCT_CHARS: &str = "-._~%+@$:/\\";
+/// 目录名字符：ASCII 字母数字，加上这些（JS 版同名常量对拍）。
+const SEGMENT_PUNCT_CHARS: &str = "._~$+@-";
+
+fn is_path_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || PATH_PUNCT_CHARS.as_bytes().contains(&b)
+}
+
+fn is_segment_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || SEGMENT_PUNCT_CHARS.as_bytes().contains(&b)
+}
+
+/// `at` 处的通用特征（不判起点）：命中返回聚合键（特征 + 第一段目录名 + 分隔符）的结束位置。
+fn generic_root_end(bytes: &[u8], at: usize) -> Option<usize> {
+    let rest = &bytes[at..];
+    let (mut i, seps): (usize, &[u8]) = if let Some(root) = POSIX_BUILD_ROOTS
+        .iter()
+        .find(|r| rest.starts_with(r.as_bytes()))
+    {
+        (at + root.len(), b"/".as_slice())
+    } else if rest.len() >= 3
+        && rest[0].is_ascii_alphabetic()
+        && rest[1] == b':'
+        && matches!(rest[2], b'\\' | b'/')
+    {
+        (at + 3, b"\\/".as_slice())
+    } else {
+        return None;
+    };
+    let start = i;
+    while i < bytes.len() && is_segment_char(bytes[i]) {
+        i += 1;
+    }
+    (i > start && i < bytes.len() && seps.contains(&bytes[i])).then_some(i + 1)
+}
+
+/// wasm 里**通用的**构建机绝对路径特征（R13-X7 余项；规则全文同 JS 版 `genericLeaks` 的注释）：本机映射表只认本机
+/// 三个前缀，别的机器的家目录、没映射的 CARGO_TARGET_DIR / OUT_DIR 之类会漏过去。返回（聚合键, 次数），按首次出现排列。
+///
+/// - 特征：[`POSIX_BUILD_ROOTS`]，或盘符 `X:\` / `X:/`（X 为 ASCII 字母）；
+/// - 只认「路径起点」：在缓冲区开头，或前一个字节不是路径 / URL 字符（ASCII 字母数字与 [`PATH_PUNCT_CHARS`]）——rustc 把
+///   panic 位置的文件名以 NUL 结尾逐个排进数据段，真泄漏的路径前一个字节是 NUL；URL 里的路径段、URL 协议、`file:///C:/`、
+///   crate 源码树里恰好叫 data / tmp 的子目录前一个字节都是路径字符，不算；
+/// - 特征之后至少一段目录名（ASCII 字母数字与 [`SEGMENT_PUNCT_CHARS`]）再接分隔符（POSIX 只认 `/`，盘符认 `\` 或 `/`），
+///   如 `/data/build/`、`C:\Users\`；单独一个 `/tmp/`、`https://` 的 `s:/`（之后还是 `/`）不算，MIME 与 `data:` URI 不含这些段；
+/// - 起点处正好是本机映射表的前缀（`from + sep`）的跳过（本机那条已报过）；命中后从聚合键末尾接着扫（不重叠）。
+fn generic_leaks(
+    bytes: &[u8],
+    prefixes: &[(String, &'static str)],
+    sep: &str,
+) -> Vec<(String, usize)> {
+    let local: Vec<String> = prefixes
+        .iter()
+        .map(|(from, _)| format!("{from}{sep}"))
+        .collect();
+    let mut found: Vec<(String, usize)> = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let end = if at == 0 || !is_path_char(bytes[at - 1]) {
+            generic_root_end(bytes, at)
+        } else {
+            None
+        };
+        let Some(end) = end else {
+            at += 1;
+            continue;
+        };
+        if !local
+            .iter()
+            .any(|needle| bytes[at..].starts_with(needle.as_bytes()))
+        {
+            let key = String::from_utf8_lossy(&bytes[at..end]).into_owned();
+            match found.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, n)) => *n += 1,
+                None => found.push((key, 1)),
+            }
+        }
+        at = end;
+    }
+    found
+}
+
+/// wasm 里残留的构建机绝对路径：先按本机映射表（搜「源路径 + 分隔符」），再按通用特征（[`generic_leaks`]）。
 fn leak_problems(
     label: &str,
     file: &str,
@@ -422,6 +510,12 @@ fn leak_problems(
                  （release 档 --remap-path-prefix）构建的产物，体积含路径噪声，不作数"
             ));
         }
+    }
+    for (root, n) in generic_leaks(bytes, prefixes, sep) {
+        out.push(format!(
+            "{label} {file} 内嵌了构建机绝对路径「{root}」{n} 处（通用特征，不在本机映射表里）：不是经 scripts/build-ui.mjs\
+             （release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数"
+        ));
     }
     out
 }
@@ -920,6 +1014,7 @@ struct Opts {
     update: bool,
     date: Option<String>,
     commit: Option<String>,
+    force: bool,
 }
 
 fn parse_cli(args: &[String]) -> Result<Opts, String> {
@@ -929,6 +1024,11 @@ fn parse_cli(args: &[String]) -> Result<Opts, String> {
         let flag = args[i].as_str();
         if flag == "--update" {
             opts.update = true;
+            i += 1;
+            continue;
+        }
+        if flag == "--force" {
+            opts.force = true;
             i += 1;
             continue;
         }
@@ -952,6 +1052,19 @@ fn parse_cli(args: &[String]) -> Result<Opts, String> {
         }
     }
     Ok(opts)
+}
+
+/// R13-X1：主窗开关 → 要不要量（JS 版 `mainWindowSkip`）。主窗是 TS（回退）且没带 `--force` 时返回跳过说明（一行，
+/// 不带 `[ui-size]` 前缀）；否则 None（照常量）。跨语言向量 `ui-size-vectors.json` 的 `mainWindow` 组锁文案与判定。
+fn main_window_skip(build: crate::main_window::MainBuild, force: bool) -> Option<String> {
+    use crate::main_window::{MainBuild, MAIN_PAGE_TS, TAURI_CONF};
+    if build == MainBuild::Wasm || force {
+        return None;
+    }
+    Some(format!(
+        "主窗是 TS（{TAURI_CONF} 主窗 url = {MAIN_PAGE_TS}）：hm-ui 不出货、build:ui 也跳过，\
+         体积门禁跳过（预算文件已校验；--base / --update 不生效，--force 照量）"
+    ))
 }
 
 /// `gzip --version` 首行（GNU gzip 才有 `gzip <版本>`）；不是 GNU gzip / 起不来返回 None。
@@ -1129,7 +1242,11 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
             return Ok(ExitCode::from(2));
         }
     };
-    let root = util::repo_root()?;
+    check(&util::repo_root()?, &opts)
+}
+
+/// [`run`] 解析完命令行之后的主体；仓库根由调用方给（单测在临时树里跑）。
+fn check(root: &Path, opts: &Opts) -> crate::Result<ExitCode> {
     let resolve = |given: Option<&str>, default: &str| -> crate::Result<PathBuf> {
         match given {
             Some(p) if !p.is_empty() => util::resolve_path(p),
@@ -1145,6 +1262,11 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         Ok(budget) => budget,
         Err(code) => return Ok(code),
     };
+    // R13-X1：跟主窗开关走（同 build-ui）——回退到 TS 主窗时 build:ui 跳过、没有产物，这里也跳过且不红
+    if let Some(skip) = main_window_skip(crate::main_window::main_build(root)?, opts.force) {
+        println!("{TAG} {skip}");
+        return Ok(ExitCode::SUCCESS);
+    }
     let Some(gzip_version) = gnu_gzip_version() else {
         eprintln!(
             "{TAG} 找不到 GNU gzip（量法是 gzip -9 -n 的输出字节数；Windows 上在 Git Bash 里跑）"
@@ -1158,7 +1280,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     let mut errors = 0;
     let mut warnings = 0;
     if let Some(rev) = &opts.base {
-        match read_base_budget(&root, rev) {
+        match read_base_budget(root, rev) {
             BaseRead::NotCommit => {
                 eprintln!("{TAG} --base {rev} 不是可用的提交");
                 return Ok(ExitCode::from(2));
@@ -1195,7 +1317,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         eprintln!("{TAG} 不通过：{} 项", errors + 1);
         return Ok(ExitCode::from(1));
     }
-    let (measured, dist_errors) = measure_dist(&root, &dist_path, &budget)?;
+    let (measured, dist_errors) = measure_dist(root, &dist_path, &budget)?;
     errors += dist_errors;
     for (level, text) in evaluate(&budget, &measured) {
         if level == Level::Error {
@@ -1213,14 +1335,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         if errors > 0 {
             eprintln!("{TAG} 有不通过项，不写回 {budget_shown}");
         } else {
-            errors += write_update(
-                &opts,
-                &root,
-                &budget_path,
-                &budget_shown,
-                &budget,
-                &measured,
-            )?;
+            errors += write_update(opts, root, &budget_path, &budget_shown, &budget, &measured)?;
         }
     }
 
@@ -1254,6 +1369,16 @@ mod tests {
         assert_eq!(
             js_consts::integer(&js, "MIN_REASON_CHARS"),
             MIN_REASON_CHARS as u64
+        );
+        // R13-X7 余项：通用构建机绝对路径特征的三张字符表
+        assert_eq!(
+            js_consts::string_list(&js, "POSIX_BUILD_ROOTS"),
+            POSIX_BUILD_ROOTS
+        );
+        assert_eq!(js_consts::string(&js, "PATH_PUNCT_CHARS"), PATH_PUNCT_CHARS);
+        assert_eq!(
+            js_consts::string(&js, "SEGMENT_PUNCT_CHARS"),
+            SEGMENT_PUNCT_CHARS
         );
     }
 
@@ -1572,9 +1697,79 @@ mod tests {
                 update: o["update"].as_bool().unwrap(),
                 date: field("date"),
                 commit: field("commit"),
+                force: o["force"].as_bool().unwrap(),
             };
             assert_eq!(got, Ok(expected), "{argv:?}");
         }
+    }
+
+    /// R13-X1：主窗为 TS 时跳过（文案与 JS 版同一份向量），WASM 或 `--force` 照量。
+    #[test]
+    fn vectors_main_window() {
+        use crate::main_window::MainBuild;
+        let v = vectors();
+        let all = cases(&v, "mainWindow");
+        assert!(all.iter().any(|c| !c["skip"].is_null()));
+        for case in all {
+            let build = match case["build"].as_str().unwrap() {
+                "wasm" => MainBuild::Wasm,
+                "ts" => MainBuild::Ts,
+                other => panic!("未知 build {other}"),
+            };
+            let force = case["force"].as_bool().unwrap();
+            assert_eq!(
+                main_window_skip(build, force),
+                case["skip"].as_str().map(str::to_string),
+                "{case}"
+            );
+        }
+    }
+
+    /// R13-X1：主窗为 TS（回退）时体积门禁跳过且退出 0——临时树里只有 TS 主窗的 tauri.conf.json 与仓库里的预算文件、
+    /// 没有 hm-ui 产物（同 CI 新检出、build:ui 已跳过）；对照：主窗为 WASM 或带 `--force` 时照常量，缺产物即不通过。
+    /// 跳过发生在找 gzip 之前，不依赖本机有没有 GNU gzip（有时缺产物退出 1，没有时退出 2，都不是 0）。
+    #[test]
+    fn ts_main_window_skips_and_exits_zero() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let tmp = std::env::temp_dir().join(format!(
+            "hm-ui-size-switch-{}-{nanos:x}",
+            std::process::id()
+        ));
+        let repo = util::repo_root().unwrap();
+        std::fs::create_dir_all(tmp.join("crates/hm-ui")).unwrap();
+        std::fs::create_dir_all(tmp.join("crates/hm-app")).unwrap();
+        std::fs::copy(repo.join(BUDGET_FILE), tmp.join(BUDGET_FILE)).unwrap();
+        let mut conf: Value = serde_json::from_str(
+            &util::read_text(&repo.join(crate::main_window::TAURI_CONF)).unwrap(),
+        )
+        .unwrap();
+        let mut write_conf = |url: &str| {
+            for w in conf["app"]["windows"].as_array_mut().unwrap() {
+                if w["label"] == "main" {
+                    w["url"] = Value::String(url.to_string());
+                }
+            }
+            std::fs::write(tmp.join(crate::main_window::TAURI_CONF), conf.to_string()).unwrap();
+        };
+        let success = format!("{:?}", ExitCode::SUCCESS);
+        let code = |opts: &Opts| format!("{:?}", check(&tmp, opts).unwrap());
+
+        write_conf("renderer/index.html");
+        assert_eq!(code(&Opts::default()), success);
+        let forced = Opts {
+            force: true,
+            ..Opts::default()
+        };
+        assert_ne!(code(&forced), success, "--force 照量：没有产物应不通过");
+        write_conf("index.html");
+        assert_ne!(
+            code(&Opts::default()),
+            success,
+            "主窗为 WASM 时缺产物应不通过"
+        );
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     /// 仓库里的预算文件合法，且 Rust 写回与提交的字节一致（与 JS `JSON.stringify(…, null, 2)` 同格式）。

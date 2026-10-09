@@ -430,6 +430,43 @@ fn release_click_through() {
     let _sent = crate::bridge::invoke_detached("overlay-set-ignore", &args);
 }
 
+/// panic 横幅挂出后让它看得见、点得到（R13-X5）。只在 panic 时做：trap 之后整窗冻住，只剩横幅上的纯 JS 按钮能点；
+/// TS 的异常不冻界面，横幅同位（`#content` 顶端）、不吸顶、也不关框，hm-ui 普通错误同 TS 不动。
+/// - 主窗横幅在 `#content` 滚动区顶端：用户下滚过就看不到「界面已停止响应 / 重新载入」——同步滚回顶部（只写
+///   `scrollTop`，`scroll` 事件异步派发，不重入 wasm）；
+/// - 模态框（`showModal()`）开着时框外是 inert 的，横幅上的按钮点不到——把打开着的 `<dialog>` 关掉。`close()` 会同步
+///   派发焦点事件（委托的 focusout 在 wasm 里），hook 里不能重入，所以交给 `setTimeout` + 纯 JS 绑定函数
+///   （`dialog.close.bind(dialog)`），trap 之后由 JS 自己执行，与按 Esc 走原生 `cancel` 相同；关框还焦点之后再滚回顶部一次
+///   （同样是绑定函数 `content.scrollTo.bind(content, 0, 0)`）。
+fn bring_banner_into_reach(doc: &web_sys::Document) {
+    let content = doc.get_element_by_id("content");
+    if let Some(content) = &content {
+        content.set_scroll_top(0);
+    }
+    let Some(win) = web_sys::window() else {
+        return;
+    };
+    let selector = Array::new();
+    selector.push(&JsValue::from_str("dialog[open]"));
+    let Ok(open) = crate::bridge::call_js_method(doc.as_ref(), "querySelectorAll", &selector)
+    else {
+        return;
+    };
+    let mut closing = false;
+    for dialog in Array::from(&open).iter() {
+        if let Some(close) = js_bound(&dialog, "close", &[]) {
+            closing |= win.set_timeout_with_callback(&close).is_ok();
+        }
+    }
+    let zero = JsValue::from_f64(0.0);
+    let rescroll = content
+        .filter(|_| closing)
+        .and_then(|c| js_bound(c.as_ref(), "scrollTo", &[zero.clone(), zero]));
+    if let Some(rescroll) = rescroll {
+        let _timer = win.set_timeout_with_callback(&rescroll);
+    }
+}
+
 /// 经 `renderer-log` 落主进程日志（同步发出、不等回包；无宿主时什么都不做）。
 fn report(message: &str) {
     let payload = Object::new();
@@ -477,6 +514,11 @@ fn raise(kind: FatalKind, detail: &str, log: &str) {
         &dict.text_or("fatal.dismiss", "Dismiss"),
         reload.as_deref(),
     );
+    if kind == FatalKind::Panic {
+        if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+            bring_banner_into_reach(&doc);
+        }
+    }
 }
 
 /// 页面主动报致命错误（壳的入口初始化失败等）。
@@ -792,6 +834,50 @@ mod tests {
         assert!(
             page.contains("crate::fatal::set_overlay_host(solo.is_none())"),
             "悬浮层壳登记悬浮层模式（全屏层才穿透）"
+        );
+    }
+
+    /// R13-X5：panic 横幅挂出之后（只在 panic 时）`#content` 滚回顶部、打开着的 `<dialog>` 经 `setTimeout` + 纯 JS 绑定
+    /// 函数关掉——hook 里不同步 `close()`（会同步派发焦点事件重入 wasm）。DOM 行为原生单测里跑不到，锁接线（真机核对
+    /// 见报告）：用户下滚后 panic 能看到「重新载入」，模态框开着时 panic 也点得到。
+    #[test]
+    fn panic_banner_is_brought_into_view_and_out_of_inert() {
+        let raise = fn_body("raise");
+        let paint = raise.find("paint_banner(").expect("raise 挂横幅");
+        let reach = raise
+            .find("bring_banner_into_reach(&doc)")
+            .expect("panic 横幅挂出后没有滚回 / 关框");
+        assert!(paint < reach, "先挂横幅，再滚回 / 关框");
+        let gate = raise[..reach]
+            .rfind("if kind == FatalKind::Panic {")
+            .expect("只在 panic 时做（普通错误界面照常可用，同 TS 不动）");
+        assert!(paint < gate);
+        // r14 悬浮层分支（审计 a #7）在这之前就 return：悬浮层 panic 不滚 `#content`、不关框
+        let overlay = raise.find("(mode.paint)(").expect("悬浮层分支");
+        assert!(
+            overlay < paint && raise[overlay..paint].contains("return;"),
+            "悬浮层分支须在主窗横幅（及滚回 / 关框）之前 return"
+        );
+
+        let reach_fn = fn_body("bring_banner_into_reach");
+        assert!(
+            reach_fn.contains(r#"get_element_by_id("content")"#)
+                && reach_fn.contains("set_scroll_top(0)"),
+            "#content 滚回顶部"
+        );
+        assert!(reach_fn.contains(r#""dialog[open]""#), "关掉所有打开着的框");
+        assert!(
+            reach_fn.contains(r#"js_bound(&dialog, "close", &[])"#)
+                && reach_fn.contains("set_timeout_with_callback(&close)"),
+            "关框交给 setTimeout + 纯 JS 绑定函数"
+        );
+        assert!(
+            !reach_fn.contains(".close()"),
+            "hook 里不同步 close()（同步派发焦点事件会重入 wasm）"
+        );
+        assert!(
+            reach_fn.contains(r#""scrollTo""#),
+            "关框还焦点后再滚回顶部一次"
         );
     }
 
