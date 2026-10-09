@@ -1,0 +1,1 @@
+crates/hm-ui/src/timers.rs::hm_ui_source_has_no_i32_timer_handles  # K2 crate 级 lint：扫 hm-ui 全部生产源码禁 i32 计时句柄 / i32 清除入口 / once_into_js（D2 假时钟 id 截断清不掉、取消的计时泄漏闭包）

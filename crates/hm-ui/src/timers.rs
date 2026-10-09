@@ -14,7 +14,9 @@
 //! 调用经 [`bridge::call_js_method`]（`Reflect.get` + `Reflect.apply`，不新增 wasm-bindgen 导入）。
 //!
 //! 只挂不清的「一次性」计时（leptos `set_timeout`、web-sys `set_timeout_with_callback`）不存句柄，不受截断影响，不必改。
-//! 源码锁见本文件测试：hm-ui 源码里不再出现 leptos 的 i32 计时句柄与 web-sys 的 i32 清除入口。
+//! 本文件测试守两层：id 不经 i32 由 `Timer::from_id` / `Timer::id` 的 `f64` 签名与 `Timer: Copy`（不持有 `Closure`）
+//! 在编译期锁住；hm-ui 全部生产源码里不出现 leptos 的 i32 计时句柄、web-sys 的 i32 清除入口与 `once_into_js`
+//! 由 crate 级扫描用例守（A10 白名单 K2）。
 
 use std::time::Duration;
 
@@ -164,6 +166,10 @@ mod tests {
     fn timer_is_a_drop_in_for_leptos_handles() {
         fn drop_in<T: Copy + Send + Sync + Eq + std::hash::Hash + std::fmt::Debug + 'static>() {}
         drop_in::<Timer>();
+        // A10（原 `timers_module_uses_raw_js_methods` 源码锁改 T）：id 进出都是 JS 数值原数，签名改成 i32 在这里编不过；
+        // `Copy` 已排除句柄持有 `Closure`（clear 时 drop 闭包会砸掉正在执行的回调）
+        let _: fn(f64, bool) -> Timer = Timer::from_id;
+        let _: fn(Timer) -> f64 = Timer::id;
     }
 
     #[test]
@@ -212,6 +218,8 @@ mod tests {
         out
     }
 
+    /// A10 白名单：K2 crate 级 lint：扫 hm-ui 全部生产源码，禁 leptos 的 i32 计时句柄 / 挂计时入口、web-sys 的 i32
+    /// 清除入口与 `once_into_js`（不写死某函数某段写法；原生测试无 JS 计时器可驱动行为）。
     /// 源码锁（r14-timers）：hm-ui 生产代码里不再出现 leptos 的 i32 计时句柄 / 挂计时入口与 web-sys 的 i32 清除入口，
     /// 要存句柄的计时一律经本模块（[`timeout`] / [`interval`] / [`timeout_js`]）。
     #[test]
@@ -247,27 +255,5 @@ mod tests {
             .filter(|(_, code)| code.contains("crate::timers::"))
             .count();
         assert!(users >= 10, "只有 {users} 个文件经 crate::timers 挂计时");
-    }
-
-    /// 本模块自己：挂 / 清走 JS 原名方法、id 按数值收，不经 i32。
-    #[test]
-    fn timers_module_uses_raw_js_methods() {
-        let code = production_code(include_str!("timers.rs"));
-        for needed in [
-            "\"setTimeout\"",
-            "\"clearTimeout\"",
-            "\"setInterval\"",
-            "\"clearInterval\"",
-            "id.as_f64()",
-            "JsValue::from_f64(self.id())",
-            // R13-X10：回调闭包同 leptos closure_once，交给 JS GC
-            "Closure::<dyn FnMut()>::new(",
-            ".into_js_value()",
-        ] {
-            assert!(code.contains(needed), "缺 {needed}");
-        }
-        assert!(!code.contains("i32"), "计时 id 不得经 i32");
-        // 句柄只存 id、不持有 `Closure`（clear 时 drop 闭包会砸掉正在执行的回调；`Timer: Copy` 另由编译期断言锁住）
-        assert!(!code.contains("Closure<"), "Timer 不得持有 Closure");
     }
 }
