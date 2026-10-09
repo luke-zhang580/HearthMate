@@ -928,7 +928,8 @@ async function classProducers(): Promise<{
     };
     visit(sf);
   }
-  for (const f of walk('crates/hm-app/src', '.rs'))
+  // hm-ui（主窗 / 悬浮层 WASM 页面）的 view! 里同样写 class="…"；r15 起有只在 hm-ui 里产出的类（外审 U4 引导开关等）
+  for (const f of [...walk('crates/hm-app/src', '.rs'), ...walk('crates/hm-ui/src', '.rs')])
     for (const m of fs.readFileSync(path.join(ROOT, f), 'utf8').matchAll(/class=\\?"([^"\\]*)/g))
       add(m[1]!);
   return { tokens, prefixes, suffixes };

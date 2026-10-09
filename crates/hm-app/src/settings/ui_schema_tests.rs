@@ -1074,7 +1074,13 @@ fn schema_round_trips_and_keeps_the_wire_shape() {
             .cloned(),
         Some(json!({ "id": "dep-proxy-manual", "key": "proxyMode", "equals": "manual" }))
     );
-    assert_eq!(wire["normalOrder"][15], json!("set-ui-mode"));
+    // 按值找（新增设置行会挪动下标，r15 U3 加了 set-tray-resident）
+    assert!(
+        wire["normalOrder"]
+            .as_array()
+            .is_some_and(|order| order.iter().any(|id| id == "set-ui-mode")),
+        "普通模式顺序表里要有 set-ui-mode"
+    );
     let back: SettingsUiSchema = serde_json::from_value(wire).expect("读回");
     assert_eq!(back, schema);
 }

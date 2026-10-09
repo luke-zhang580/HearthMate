@@ -2211,7 +2211,8 @@ export const CONTRACT_VECTORS = {
       "hintKey": "settings.startMinimizedHint",
       "col": false,
       "deps": [
-        "dep-tray"
+        "dep-tray",
+        "dep-tray-resident"
       ],
       "tag": "label",
       "control": {
