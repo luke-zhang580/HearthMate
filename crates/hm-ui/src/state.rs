@@ -415,32 +415,73 @@ fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(
                 Err(stream_failure_detail(&err))
             }
         };
-        let snapshot_ok = match bridge::call("get-state", snapshot_args(F::AUDIENCE)).await {
-            Ok(snapshot) => {
-                let delivery = merger.borrow_mut().on_snapshot(snapshot);
-                if let Some(err) = deliver_to(&merger, state, tr, delivery) {
-                    on_init_error(bridge::BridgeError::Decode(err.to_string()).to_string());
-                }
-                true
-            }
-            Err(err) => {
-                leptos::logging::warn!("[hm-ui] get-state 失败：{err}");
-                on_init_error(err.to_string());
-                false
-            }
-        };
-        match subscribed {
-            Ok(()) => bridge::fire("renderer-ready"),
-            // TS：订阅没成时 `rendererReady()` 的 `ready.then(…)` 拒绝没人接 → 全局 `unhandledrejection` →
-            // `showFatalBanner(reason, 'unhandled')`（主窗通栏 / 悬浮层左上一行，同时落 renderer-log）。走到这一步的前提是
-            // `getState` 已成（`main()` 没在它那里抛）；`get-state` 失败时只留初始化失败那条横幅。字典此时已随快照到了
-            Err(detail) if snapshot_ok => {
+        let (cmd, args) = snapshot_request::<F>();
+        let (snapshot_ok, init_error) =
+            land_snapshot(&merger, state, tr, bridge::call(cmd, args).await);
+        if let Some(message) = init_error {
+            on_init_error(message);
+        }
+        match ready_step(subscribed, snapshot_ok) {
+            ReadyStep::Ready => bridge::fire("renderer-ready"),
+            // 字典此时已随快照到了
+            ReadyStep::Banner(detail) => {
                 crate::fatal::remember_dict(tr.now());
                 crate::fatal::show_fatal(crate::fatal::FatalKind::Unhandled, &detail);
             }
-            Err(_) => {}
+            ReadyStep::Quiet => {}
         }
     });
+}
+
+/// 首帧请求：`get-state` 带本窗口的受众（[`snapshot_args`]`(F::AUDIENCE)`）。
+fn snapshot_request<F: Frame>() -> (&'static str, Value) {
+    ("get-state", snapshot_args(F::AUDIENCE))
+}
+
+/// 首帧 `get-state` 回包落地，返回（`get-state` 成了没有, 要交给 `on_init_error` 的文案）。完整快照合帧后仍解不进本窗口的
+/// 解码类型（契约漂移）按 `Decode` 交出、`get-state` 仍算成了；`get-state` 本身失败原文交出、不算成。
+fn land_snapshot<F: Frame>(
+    merger: &RefCell<FrameMerger>,
+    state: FrameSignal<F>,
+    tr: Tr,
+    reply: Result<Value, bridge::BridgeError>,
+) -> (bool, Option<String>) {
+    match reply {
+        Ok(snapshot) => {
+            let delivery = merger.borrow_mut().on_snapshot(snapshot);
+            let rejected = deliver_to(merger, state, tr, delivery);
+            (
+                true,
+                rejected.map(|err| bridge::BridgeError::Decode(err.to_string()).to_string()),
+            )
+        }
+        Err(err) => {
+            leptos::logging::warn!("[hm-ui] get-state 失败：{err}");
+            (false, Some(err.to_string()))
+        }
+    }
+}
+
+/// 订阅与首帧之后的收尾（[`ready_step`]）。
+#[derive(Debug, PartialEq, Eq)]
+enum ReadyStep {
+    /// 订阅成了：发 `renderer-ready`（宿主据此把整份快照补发进这条订阅）
+    Ready,
+    /// TS：订阅没成时 `rendererReady()` 的 `ready.then(…)` 拒绝没人接 → 全局 `unhandledrejection` →
+    /// `showFatalBanner(reason, 'unhandled')`（主窗通栏 / 悬浮层左上一行，同时落 renderer-log）。前提是 `getState` 已成
+    /// （`main()` 没在它那里抛）；原文是拒绝值（[`stream_failure_detail`]）
+    Banner(String),
+    /// 订阅没成、`get-state` 也失败：只留初始化失败那条横幅
+    Quiet,
+}
+
+/// 订阅结局 + `get-state` 成败 → 收尾动作（[`ReadyStep`]）。
+fn ready_step(subscribed: Result<(), String>, snapshot_ok: bool) -> ReadyStep {
+    match subscribed {
+        Ok(()) => ReadyStep::Ready,
+        Err(detail) if snapshot_ok => ReadyStep::Banner(detail),
+        Err(_) => ReadyStep::Quiet,
+    }
 }
 
 /// 状态流订阅失败时横幅里的原文：宿主拒绝的就是拒绝值本身（TS 横幅是 `errorText(e.reason)`，不带「host rejected」前缀），
@@ -602,17 +643,22 @@ mod tests {
             "闸门已退回：同 seq 的完整快照照常交付"
         );
 
-        let src = include_str!("state.rs");
-        let at = src.find("fn start_host<F: Frame>(").expect("start_host 在");
-        let host = &src[at..at + src[at..].find("\n}\n").expect("start_host 的结尾")];
-        let snapshot = host.find("Ok(snapshot) =>").expect("get-state 快照分支");
-        let report = host
-            .find("on_init_error(bridge::BridgeError::Decode(")
-            .expect("快照解不进契约要交给 on_init_error（fatal.init 横幅 + renderer-log）");
-        assert!(snapshot < report);
-        assert!(
-            host.contains("let _rejected = deliver_to("),
-            "热帧解码失败只退回闸门、不挂横幅"
+        // 首帧快照分支（`start_host` 经 `land_snapshot` 落地）：解不进契约 → 文案交给 on_init_error（fatal.init 横幅 +
+        // renderer-log）、get-state 仍算成了、闸门退回；契约完整的同 seq 快照照常交付、不交文案；get-state 本身失败原文交出
+        let merger = RefCell::new(FrameMerger::default());
+        let mut drifted = sample();
+        drifted["hs"] = json!("not an HsVM");
+        let (ok, init_error) = land_snapshot(&merger, state, tr, Ok(drifted));
+        assert!(ok && init_error.is_some(), "契约漂移：交 on_init_error");
+        assert_eq!(
+            land_snapshot(&merger, state, tr, Ok(sample())),
+            (true, None)
+        );
+        assert_eq!(state.get_untracked().map(|s| s.seq), Some(17));
+        assert_eq!(
+            land_snapshot(&merger, state, tr, Err(bridge::BridgeError::NoHost)),
+            (false, Some(bridge::BridgeError::NoHost.to_string())),
+            "get-state 失败：初始化失败、不算成"
         );
     }
 
@@ -848,7 +894,7 @@ mod tests {
     /* ─────────── r14-getstate-audience：首帧 `get-state` 带受众 ─────────── */
 
     /// 首帧 `get-state` 带本窗口声明的受众：主窗是 `{"audience":"mainProjection"}`；不声明的窗口不带参数（`null`），同改造前。
-    /// 接线：`start_host` 那次调用传的就是 `F::AUDIENCE`。
+    /// 接线：`start_host` 发的就是 [`snapshot_request`]`::<F>()`。
     #[test]
     fn first_snapshot_request_declares_the_window_audience() {
         assert_eq!(
@@ -860,20 +906,15 @@ mod tests {
             Value::Null,
             "不声明：不带参数"
         );
-        let src = include_str!("state.rs");
-        let start_host = src
-            .split("fn start_host<")
-            .nth(1)
-            .and_then(|rest| rest.split("\n}\n").next())
-            .expect("start_host 函数体");
-        assert!(
-            start_host.contains("bridge::call(\"get-state\", snapshot_args(F::AUDIENCE))"),
+        assert_eq!(
+            snapshot_request::<MainState>(),
+            (
+                "get-state",
+                json!({ "audience": hm_contract::ipc::STATE_STREAM_AUDIENCE_MAIN })
+            ),
             "首帧 get-state 必须带 F::AUDIENCE"
         );
-        assert!(
-            !start_host.contains("bridge::call(\"get-state\", Value::Null)"),
-            "首帧不得再发不带受众的 get-state"
-        );
+        assert_eq!(snapshot_request::<Whole>(), ("get-state", Value::Null));
     }
 
     /// LOG-r13 §6.3 P3（fix14-prereq）：状态流订阅失败（Channel 与事件回落都没挂上）挂「未处理的错误」横幅，同 TS——
@@ -899,32 +940,15 @@ mod tests {
             BridgeError::NoHost.to_string()
         );
 
-        // 接线：订阅失败把原文带下去；get-state 之后（字典已到）在发 renderer-ready 的位置改挂横幅；get-state 失败时不挂
-        // （TS 的 main() 已在 getState 处抛、走不到 rendererReady，只留初始化失败那条）
-        let src = include_str!("state.rs");
-        let host = src
-            .split("fn start_host<")
-            .nth(1)
-            .and_then(|rest| rest.split("\n}\n").next())
-            .expect("start_host 函数体");
-        assert!(host.contains("Err(stream_failure_detail(&err))"));
-        let get_state = host
-            .find("bridge::call(\"get-state\"")
-            .expect("首帧 get-state");
-        let ready = host
-            .find("Ok(()) => bridge::fire(\"renderer-ready\")")
-            .expect("订阅成了才发 renderer-ready");
-        let banner = host
-            .find("Err(detail) if snapshot_ok =>")
-            .expect("订阅失败且 get-state 已成：挂横幅");
-        let show = host
-            .find("crate::fatal::show_fatal(crate::fatal::FatalKind::Unhandled, &detail)")
-            .expect("unhandled 档横幅");
-        assert!(get_state < ready && ready < banner && banner < show);
-        assert!(
-            host[banner..show].contains("crate::fatal::remember_dict(tr.now())"),
-            "横幅文案用已到的字典"
+        // 收尾（`start_host` 经 `ready_step`）：订阅成了才发 renderer-ready；订阅失败且 get-state 已成改挂横幅、原文带下去；
+        // get-state 也失败时不挂（TS 的 main() 已在 getState 处抛、走不到 rendererReady，只留初始化失败那条）
+        assert_eq!(ready_step(Ok(()), true), ReadyStep::Ready);
+        assert_eq!(ready_step(Ok(()), false), ReadyStep::Ready);
+        assert_eq!(
+            ready_step(Err(detail.clone()), true),
+            ReadyStep::Banner(detail)
         );
+        assert_eq!(ready_step(Err("x".to_owned()), false), ReadyStep::Quiet);
     }
 
     /// 宿主按主窗投影裁过的 `get-state` 回包（14 键 + 字典）：字典照收、首帧不闪键名；合出的帧与整份快照合出的逐键相同。
