@@ -444,6 +444,8 @@
   "clipboard.banner": "检测到卡组码：{code}",
   "clipboard.import": "导入为当前卡组",
   "clipboard.dismiss": "忽略",
+  "clipboard.notifyTitle": "检测到卡组码",
+  "clipboard.notifyBody": "双击托盘图标打开 HearthMate，即可导入为当前卡组",
   "tray.show": "显示主窗口",
   "tray.quit": "退出",
   "tray.hint.stillRunning": "HearthMate 仍在托盘运行：关窗只是隐藏，悬浮层与内存读取照常工作。要退出请右键托盘图标选「{quit}」，或在设置里关掉「{setting}」。",
