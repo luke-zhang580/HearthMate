@@ -886,7 +886,7 @@ fn fit_zoom(ctx: OverlayCtx, g: &Geo, env: &Env) {
             std::mem::take(&mut st.load_dirty),
         )
     });
-    for (p, refit) in counters_refit(ctx.solo, env) {
+    for (p, refit) in counters_refit(ctx.solo, g, env) {
         dirty[p as usize] |= refit;
     }
     let mut jobs: Vec<(PanelName, bool)> = Vec::new();
@@ -917,12 +917,21 @@ fn fit_zoom(ctx: OverlayCtx, g: &Geo, env: &Env) {
 /// 计数徽章宿主的 refit 判定（TS `patchCounters` 返回的 `{ deck, opp }`）：独立对手窗不看我方徽章、独立卡组窗
 /// 不看对手徽章；宿主不在 DOM 里的不算。读 `offsetHeight` 会强制布局——只在输入签名变了时读（[`CounterSlot::refit`]，
 /// r15：改前每轮都读，300 帧回放里这一处强制布局占 244 ms），且放在本轮写完落位之后、测缩放之前，与测缩放共用一次布局。
-fn counters_refit(solo: Option<PanelName>, env: &Env) -> Vec<(PanelName, bool)> {
+///
+/// 自动高的面板（非独立窗、未拖成固定高，[`load_explicit_h`] 为假）不测正文缩放：重测判定落到 [`fit_bodies_zoom`] 只写
+/// 空 `--body-zoom`，而自动高下它本就是空（切成自动高那一轮缩放指纹变了、已写过空值）——判定用不上，签名（宿主
+/// `outerHTML` + 各级祖先属性）也不算、高也不读（r15 s3）。格子清回首帧态：切成固定高后第一次量按「必重测」算，不拿
+/// 自动高期间过期的读数比，不会少测。
+fn counters_refit(solo: Option<PanelName>, g: &Geo, env: &Env) -> Vec<(PanelName, bool)> {
     let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
         return Vec::new();
     };
     let mut out = Vec::with_capacity(COUNTER_HOSTS.len());
     for (p, id) in COUNTER_HOSTS {
+        if !load_explicit_h(solo, p, g.size_deck.h, g.size_opp.h) {
+            LAYOUT.with_borrow_mut(|st| st.counters[p as usize] = CounterSlot::default());
+            continue;
+        }
         let skip = matches!(
             (solo, p),
             (Some(PanelName::Opp), PanelName::Deck) | (Some(PanelName::Deck), PanelName::Opp)
@@ -1521,6 +1530,40 @@ mod tests {
         assert!(sig.is_some() && refit.is_some() && read.is_some());
         assert!(sig < refit && refit < read, "签名 → refit → 量闭包里读");
         assert_eq!(body.matches("offset_height()").count(), 1);
+    }
+
+    /// r15 s3（源码锁）：自动高的面板不算计数徽章签名、不读高（重测判定只会落成空 `--body-zoom`），且把格子清回首帧态
+    /// （切成固定高后第一次量必重测）；判定口径与 `fit_zoom` 排缩放任务用的是同一个 `load_explicit_h`。
+    #[test]
+    fn auto_height_panels_skip_counter_reads() {
+        let src = include_str!("layout.rs");
+        let body = src
+            .split("fn counters_refit(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .unwrap_or_default();
+        let gate = body.find("if !load_explicit_h(solo, p, g.size_deck.h, g.size_opp.h) {");
+        let reset = body.find("st.counters[p as usize] = CounterSlot::default()");
+        let sig = body.find("counter_sig(&host, env)");
+        assert!(gate.is_some() && reset.is_some() && sig.is_some());
+        assert!(gate < reset && reset < sig, "先判自动高、清格子，再算签名");
+        let fit = src
+            .split("fn fit_zoom(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .unwrap_or_default();
+        assert!(fit.contains("counters_refit(ctx.solo, g, env)"));
+        assert!(fit.contains("let deck_h = g.size_deck.h > 0.0;"));
+        // 清回首帧态的格子第一次量必重测
+        assert!(CounterSlot::default().refit("s".to_owned(), || (2, 30.0)));
+        assert!(load_explicit_h(
+            Some(PanelName::Opp),
+            PanelName::Opp,
+            0.0,
+            0.0
+        ));
+        assert!(!load_explicit_h(None, PanelName::Deck, 0.0, 300.0));
+        assert!(load_explicit_h(None, PanelName::Opp, 0.0, 300.0));
     }
 
     /// r15 ②（源码锁）：量 chip 宽（卡组 / 对手副标题）与对手手牌错排的三处 Effect 都订阅就绪纪元。
