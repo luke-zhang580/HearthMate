@@ -11,7 +11,7 @@
  * 有登记时该种类的上限 = 实测 × (1 + headroom)（缺省 20%），且不超过 40 MiB 总闸；日志逐个打印与基线的差值。
  * 没有登记（首批实测之前）时仍按 40 MiB，并提示回填基线。
  *
- * 主窗切到 WASM（r13 w3-switch）后的估计：frontendDist 多出 hm-ui 主窗包——wasm 原始约 2.8 MB（gzip -9 -n 上限 1 130 000 B，
+ * 主窗切到 WASM（r13 w3-switch）后的估计：frontendDist 多出 hm-ui 主窗包——wasm 原始约 2.8 MB（gzip -9 -n 上限 r13 时 1 130 000 B、r14 起降到 1 050 000 B，
  * 见 crates/hm-ui/size-budget.json）、胶水 JS 约 66 KB、styles/ 约 0.3 MB、icons.svg 36 KB、内置纹理 13 KB。tauri-codegen 把 frontendDist
  * 以 brotli 压进 exe（wasm 的 brotli 约为 gzip 的 0.75–0.85 倍），NSIS LZMA / MSI CAB 对已压缩数据几乎再压不动，
  * 所以每个安装包预计 **+0.9～1.2 MB**；本波 TS 主窗仍随包（r14 删），fixtures / samples / locales 不装配（stage 的
@@ -19,9 +19,9 @@
  * installer-size-baseline.json。
  *
  * r14-ovl-trial：hm-ui 悬浮层页 `overlay.html` 与悬浮层包（`hm-ui-overlay_bg.wasm` + 胶水 JS）也随包（隐藏设置键
- * `overlayEngine = "wasm"` 的真机试用；样式表 / 图标 / 纹理与主窗共用，不重复）。悬浮层包 gz 上限 580 000 B（批 4 + 5 估算
- * 约 477～572 KB，见 crates/hm-ui/size-budget.json），brotli 内嵌后约 0.75–0.85 倍，胶水 JS 与页面再加约 0.02 MB →
- * 每个安装包再 **+0.4～0.5 MB**（合计较 r12 约 +1.3～1.7 MB）。TS 悬浮层仍随包，切发布后随 TS 一起删时回收。
+ * `overlayEngine = "wasm"` 的真机试用；样式表 / 图标 / 纹理与主窗共用，不重复）。悬浮层包 gz 上限 760 000 B（r14 实测 750 518 B，见
+ * crates/hm-ui/size-budget.json；旧估 +0.4～0.5 MB 是按 580 000 上限估的，已作废）：悬浮层包 gz 750 518 B / raw 1 973 267 B 随包，
+ * 安装包实测以推送后 Windows CI 产物为准。TS 悬浮层仍随包，切发布后随 TS 一起删时回收。
  * 只在试用构建里装的替代做法见 impl/r14/reports/r14-ovl-trial.md（交编排者定）；常量与基线规则不变。
  *
  * 用法：node scripts/check-installer-size.mjs [bundle 目录，缺省 target/release/bundle]

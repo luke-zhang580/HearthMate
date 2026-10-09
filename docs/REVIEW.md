@@ -426,7 +426,7 @@ R12-X1：预算进仓库 `crates/hm-ui/size-budget.json`，`scripts/check-ui-siz
 
 ### 1.17 第十二波 r14（2026-10-08，进行中：批 3 余项 + WASM 批 4 / 批 5 悬浮层正式实现）
 
-数字取 `impl/r14/` 各包报告与 `impl/agents.md`「r14」节。基线 `int/r13` @ `50be8a06` → 集成分支 `int/r14`，当前头 **`c249ce0b`**。规约：A 组 `IMPL-BRIEF-r14.md`，B 组 `WASM-BRIEF-w4.md`（含 §10 变更登记）。**状态：进行中**，B 组集成编译修复（fix14/compile）与审计 P2 修复（r14-ovl-fix-a/b/c）在途，全量门禁、D2 对拍、悬浮层实测体积均**待门禁**。
+数字取 `impl/r14/` 各包报告与 `impl/agents.md`「r14」节。基线 `int/r13` @ `50be8a06` → 集成分支 `int/r14`，最终头 **`dc175c12`**。规约：A 组 `IMPL-BRIEF-r14.md`，B 组 `WASM-BRIEF-w4.md`（含 §10 变更登记）。**状态：门禁已全绿（int/r14 @ `dc175c12`），work-24 验收中**；B 组集成编译修复（fix14/compile）、审计 P2 修复（r14-ovl-fix-a/b/c）与 fix14-prereq 均已合入。悬浮层包实测 **750 518 B gz**、主窗包 **1 041 706 B gz**（`22d19c08`）。
 
 **A 组（批 3 余项，5 包已合）**：
 
@@ -438,7 +438,7 @@ R12-X1：预算进仓库 `crates/hm-ui/size-budget.json`，`scripts/check-ui-siz
 | r14-p3-settings | `366832db` | 设置页 P3                                                                                                                                                                                                        |
 | r14-p3-misc     | `9e8cffad` | 其余 P3                                                                                                                                                                                                          |
 
-主窗体积：ui-gate @ `306e6cb7` 的 ui 段全绿，主窗 **1 079 979 B**（相对 r13 的 1 115 444 B 少 35 465 B，A 组已合部分合计；上限仍 1 130 000）。A 组全量门禁 @ `9e8cffad` 排锁中，**待门禁**。
+主窗体积：ui-gate @ `306e6cb7` 的 ui 段全绿，主窗 **1 079 979 B**（相对 r13 的 1 115 444 B 少 35 465 B，A 组已合部分合计；上限仍 1 130 000）。此为 A 组合入时的中间数；r14 最终门禁（`22d19c08`）主窗 **1 041 706 B**，上限已只降到 1 050 000；全量门禁已全绿，work-24 验收中。
 
 **B 组（悬浮层，12 包已合入 `int/r14`，集成编译修复中）**：悬浮层 TS 渲染层（`overlay.ts` 等）按 `overlay/**` 模块树平移为 Rust → WASM，**本波不切发布，出货仍是 TS 悬浮层**。合入顺序与提交：
 
@@ -446,7 +446,7 @@ R12-X1：预算进仓库 `crates/hm-ui/size-budget.json`，`scripts/check-ui-siz
 - 其后：w4-tools `85999c61`、w4-opp-b `e36f05df`、w4-opp-a `ddc2c58f`、w4-badges `ae1bdc74`、w4-stage `a1c139ef`、w5-bg `39c16a06`、w5-arena `8b38f9ea`、w4-deck `36bd2599`；
 - 编排者：NodeList 去重 `963b2b24`。
 
-w4-d2（对拍 / 性能 / 体积测量）仍在做，测量结果**待门禁**。
+w4-d2（对拍 / 性能 / 体积测量）已并入最终门禁：悬浮层包实测 750 518 B gz（raw 1 973 267 B），结果见 `impl/r14/INT-r14.md`，work-24 验收中。
 
 **三份对等审计**（w4-parity-audit-a/b/c，只读；TS 悬浮层 → hm-ui 逐条对照）：
 
@@ -459,9 +459,9 @@ w4-d2（对拍 / 性能 / 体积测量）仍在做，测量结果**待门禁**�
 
 P2 四条：a-7 运行期异常横幅在悬浮层应落 TS 同形 `#overlay-fatal` 且 Unhandled 8 s 后收起（现为常驻通栏、命中白名单外按钮点不到）；a-8 panic 后命中矩形停摆致穿透失效（panic hook 先发空矩形）；b-10 副标题 chip 溢出删减把缩放后的 bounding rect 与布局像素混算；b-125 留牌格提示缺来源 / 切片说明（宿主 `MulliganStageCardVM` 需补 `tip`）。P3 约 15 条（各面板局部重绘不触发协同高亮重涂、拖动待回显守卫、`title`/`data-tip` 等）。四条 P2 的修复包已派（r14-ovl-fix-a/b/c，规约 `FIX-BRIEF-r14-ovl.md`，基线 `fix14/compile`；宿主缺字段另派 r14-host-gaps），P3 择要处理、其余进 r15。
 
-**阈值决定**：**悬浮层包上限 150 000 → 580 000 B gz**（`c249ce0b`，按 `size-budget.json` 规则追加 history；批准人记「编排者 work-8f（10-08，已告用户，用户可改）」）。理由：r13 末悬浮层仅 143 389 B 且含约 20–25 KB 将被删的 PoC；WASM-BRIEF-w4 §7 按 TS 行数折算，批 4（壳 / 构筑 / 留牌 / 计数徽章 / 卡牌大图悬浮层版，约 477 KB）加批 5（战棋约 1 450 行 TS + 竞技场，约 572 KB）同波落地，各包自估合计净增约 300–400 KB；悬浮层最多 5 个 webview 各实例化一次，冷启动另列真机项。主窗上限不变（1 130 000）。**集成实测后按棘轮下调**；r15 计划做悬浮层二级投影（预计 −30～45 KB，目标回到 ≤ 520 000）；若实测超 580 000，先看 twiggy top（投影解码、`AppSettings` / `HsVM` 反序列化、view 泛型），不得靠砍功能。
+**阈值决定**：**悬浮层包上限 150 000 → 580 000 B gz（r14 初值，已被下文最终结论取代）**（`c249ce0b`，按 `size-budget.json` 规则追加 history；批准人记「编排者 work-8f（10-08，已告用户，用户可改）」）。理由：r13 末悬浮层仅 143 389 B 且含约 20–25 KB 将被删的 PoC；WASM-BRIEF-w4 §7 按 TS 行数折算，批 4（壳 / 构筑 / 留牌 / 计数徽章 / 卡牌大图悬浮层版，约 477 KB）加批 5（战棋约 1 450 行 TS + 竞技场，约 572 KB）同波落地，各包自估合计净增约 300–400 KB；悬浮层最多 5 个 webview 各实例化一次，冷启动另列真机项。**最终结论**：集成实测悬浮层包 **750 518 B gz**，超过 580 000，已按用户 U2「压完按实测上调」于 `44aca984` 把上限改为 **760 000**（history 已追加；580 000 作废）；主窗上限只降不升，由 1 130 000 降到 **1 050 000**，实测 **1 041 706**（`22d19c08`）。r15 计划做悬浮层再压缩，超限时先看 twiggy top，不得靠砍功能。
 
-**待办**：fix14/compile 合入后跑全量门禁、悬浮层体积实测；r14-ovl-fix 与 fix13-tip 验收；r14-getstate-audience（get-state 按窗口受众）、r14-xtask-port；真机项（悬浮层跟窗 / 失焦隐藏 / 多 webview 冷启动）；主窗侧 TS 删除（r15-del-main-ts，准备分支，真机后才合）。
+**待办**：（全量门禁、悬浮层体积实测、r14-ovl-fix 与 fix14-prereq 已完成，r14 整体由 work-24 验收中）fix13-tip 验收；r14-getstate-audience（get-state 按窗口受众）、r14-xtask-port；真机项（悬浮层跟窗 / 失焦隐藏 / 多 webview 冷启动）；主窗侧 TS 删除（r15-del-main-ts，准备分支，真机后才合）。
 
 ## 2. 未修复的问题
 

@@ -61,8 +61,8 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
 ### 批 1 模块约定（WASM-BRIEF-w1 §2）
 
 - 页面用 `crate::app::use_app()` 取 `AppCtx { state, tr, tab }`：`state` 是合帧后的整帧
-  `Option<Arc<crate::app::MainState>>`——`AppState` 的主窗投影（r12：只含主窗读的 14 个顶层字段，字段名 / 类型与
-  `AppState` 相同，清单与读点见 `src/app/frame.rs`；页面要读投影里没有的字段时先在那里加），不含 `i18n`——取词一律走
+  `Option<Arc<crate::app::MainState>>`——`AppState` 的主窗投影（r12：只含主窗读的 14 个顶层字段，字段名与 `AppState`
+  相同；r14 起 `hs` / `opp` / `game` / `cards_db` 四个子树是二级投影精简结构 `MainHs` / `MainOpp` / `MainGame` / `MainCardsDb`，类型不再与 `AppState` 相同，其余字段类型相同；清单与读点见 `src/app/frame.rs` 与 `src/app/frame/slim.rs`；页面要读投影里没有的字段时先在那里加），不含 `i18n`——取词一律走
   `tr`；`tab.set(..)` 切页，切到当前模式下不可见的竞技场 / 卡组库等于「点名」，壳会就地露出（同 TS `activateTab`）。
 - 页面组件的根节点是与 `src/renderer/index.html` 相同的 `<section id="tab-<key>" class="tab">`；壳只挂当前页，并在它
   上屏后按 id 给 `.tab` 补 `.active`，页面自己写 `class:active` 也不冲突。
@@ -124,7 +124,7 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
 
 ### 体积预算
 
-悬浮层包上限由 150 000 B 放宽到 **580 000 B gz**（r14，`size-budget.json` history 已追加；批准人编排者 work-8f，已告用户）：批 4 + 批 5 悬浮层正式实现同波合入，规约 §7 估算约 477 KB（批 4 后）/ 约 572 KB（批 4 + 5），集成实测前先按估算放宽，**实测后按棘轮下调**；r15 计划做悬浮层二级投影，目标 ≤ 520 000。超限时先看 twiggy top，不得靠砍功能。主窗上限 1 130 000 B 不变（r14 二级投影后实测 1 079 979 B）。
+悬浮层包上限由 150 000 B 放宽到 **760 000 B gz**（r14：初值 580 000 按规约 §7 估算，集成实测 750 518 B 超出，按用户 U2「压完按实测上调」于 `44aca984` 改为 760 000，`size-budget.json` history 已追加；批准人编排者 work-8f，已告用户）。主窗上限只降不升：1 130 000 → **1 050 000**，实测 1 041 706（`22d19c08`）。上限随棘轮下调；r15 计划再压悬浮层包。超限时先看 twiggy top，不得靠砍功能。安装包增量：悬浮层包 gz 750 518 B / raw 1 973 267 B 随包，安装包实测以推送后 Windows CI 产物为准。
 
 ## PoC 覆盖范围（批 0，保留作打点页）
 
