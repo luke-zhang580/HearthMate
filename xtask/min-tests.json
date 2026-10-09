@@ -5,22 +5,22 @@
       "name": "workspace",
       "cargo": ["test", "--locked", "--workspace", "--all-features"],
       "measured": {
-        "tests": 2686,
-        "binaries": 56,
-        "at": "int/r13 5d086cb2 门禁实测（impl/test-runs/r13/test.log，cargo test --workspace --all-features：56 个 test result 行 / 2686 passed / 9 ignored）"
+        "tests": 2962,
+        "binaries": 60,
+        "at": "wp15/r15-unified ff50649e 门禁实测（impl/test-runs/r15/final-ff50649e/test.log，cargo test --locked --workspace --all-features：60 个 test result 行 / 2962 passed / 9 ignored）"
       },
-      "minTests": 2686,
-      "minBinaries": 56
+      "minTests": 2813,
+      "minBinaries": 57
     },
     {
       "name": "hm-ui",
       "cargo": ["test", "--locked", "--manifest-path", "crates/hm-ui/Cargo.toml"],
       "measured": {
-        "tests": 407,
+        "tests": 848,
         "binaries": 3,
-        "at": "int/r14 9e8cffad hm-ui 原生单测实测（impl/test-runs/r14/ui/test-native.log：3 个 test result 行 / 407 passed）"
+        "at": "wp15/r15-unified ff50649e hm-ui 原生单测实测（impl/test-runs/r15/final-ff50649e/ui/test-native.log：3 个 test result 行 / 848 passed）"
       },
-      "minTests": 407,
+      "minTests": 805,
       "minBinaries": 3
     }
   ]
