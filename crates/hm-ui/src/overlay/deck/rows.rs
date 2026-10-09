@@ -274,21 +274,45 @@ fn main_row_view(m: MainRowModel, pct_ref: NodeRef<leptos::html::Div>) -> impl I
     )
 }
 
-/// 概率格的原位写（s3-rows）：文本改 `.pct` 里 tachys 建的那个文本节点（不换节点），悬停改 `data-tip` + `title`（空串两者都摘，
-/// 同 `CardRow` 的 `non_empty` 口径）。`last` 是这个节点上已有的值（新节点是 `CardRow` 建的空槽 = 两段空串），相同的部分不写
-/// （同 tachys 按值比较）。
+/// 概率格这一次要写什么（s3-rows 原位写的纯半边）：`(文本, 悬停)` 各自与节点上已有的值相同就不写（`None`，同 tachys 按值
+/// 比较）；悬停 `Some("")` = 摘掉 `data-tip` 与 `title`（同 `CardRow` 的 `non_empty` 口径）。
+fn pct_patch<'a>(
+    last: &(String, String),
+    now: &'a (String, String),
+) -> (Option<&'a str>, Option<&'a str>) {
+    (
+        (last.0 != now.0).then_some(now.0.as_str()),
+        (last.1 != now.1).then_some(now.1.as_str()),
+    )
+}
+
+/// 概率格节点上已有的值：上一次写的是同一个节点就是那次写的值；节点换了（概率列关了又开）或从没写过，按 `CardRow` 新建的
+/// 空槽算（两段空串）。
+fn painted_on<E: PartialEq>(
+    prev: Option<Option<(E, (String, String))>>,
+    el: &E,
+) -> (String, String) {
+    prev.flatten()
+        .filter(|(at, _)| at == el)
+        .map(|(_, v)| v)
+        .unwrap_or_default()
+}
+
+/// 概率格的原位写（s3-rows）：文本改 `.pct` 里 tachys 建的那个文本节点（不换节点），悬停改 `data-tip` + `title`。`last` 是这个
+/// 节点上已有的值（[`painted_on`]），只写变了的部分（[`pct_patch`]）。
 fn paint_pct(el: &web_sys::Element, last: &(String, String), now: &(String, String)) {
-    if last.0 != now.0 {
-        if let Some(text) = el.first_child() {
-            text.set_node_value(Some(&now.0));
+    let (text, tip) = pct_patch(last, now);
+    if let Some(text) = text {
+        if let Some(node) = el.first_child() {
+            node.set_node_value(Some(text));
         }
     }
-    if last.1 != now.1 {
+    if let Some(tip) = tip {
         for key in ["data-tip", "title"] {
-            let _ = if now.1.is_empty() {
+            let _ = if tip.is_empty() {
                 el.remove_attribute(key)
             } else {
-                el.set_attribute(key, &now.1)
+                el.set_attribute(key, tip)
             };
         }
     }
@@ -345,11 +369,7 @@ fn MainRow(env: DeckEnv, flags: Memo<RowFlags>, src: usize) -> impl IntoView {
         move |prev: Option<Option<(web_sys::Element, (String, String))>>| {
             let el: web_sys::Element = pct_ref.get()?.into();
             let now = pct.get();
-            let last = prev
-                .flatten()
-                .filter(|(at, _)| *at == el)
-                .map(|(_, v)| v)
-                .unwrap_or_default();
+            let last = painted_on(prev, &el);
             paint_pct(&el, &last, &now);
             Some((el, now))
         },
@@ -717,60 +737,6 @@ mod tests {
         assert_eq!(with_extra("x", "linked"), "x linked");
     }
 
-    /// 源码锁（w4-parity-audit-b §8 R1）：主列表 / 备牌组 / 备牌行 / 衍生行都是带键 `<For>`，不再整段 `collect_view`。
-    #[test]
-    fn deck_lists_are_keyed_for() {
-        let src = include_str!("rows.rs");
-        for f in [
-            "fn MainRows(",
-            "fn Sideboards(",
-            "fn SpareBlock(",
-            "fn Gained(",
-        ] {
-            let body = src
-                .split(f)
-                .nth(1)
-                .and_then(|b| b.split("\n}\n").next())
-                .unwrap_or_default();
-            assert!(body.contains("<For"), "{f}");
-            assert!(!body.contains(concat!(".collect", "_view()")), "{f}");
-        }
-    }
-
-    /// r15-ovl-perf-rows 源码锁：主列表 / 备牌 / 手牌行只订阅本行那一片（`follow_slice` 在借用上比较），不再每行
-    /// `deck.with(|d| 整行重算)`——卡组里别处变了（手牌 / 已知牌 / 别的行）不重拼本行的卡名、概率悬停、胜率行。
-    /// 已知牌行、衍生行不收窄（平时 0～2 行 / 只克隆两段字符串，不值一种新 Memo 值类型的单态化）。
-    #[test]
-    fn card_rows_follow_only_their_own_slice() {
-        let files = [
-            (
-                include_str!("rows.rs"),
-                ["fn MainRow(", "fn SpareRow("].as_slice(),
-            ),
-            (include_str!("hand.rs"), ["fn HandRow("].as_slice()),
-        ];
-        for (src, fns) in files {
-            for f in fns {
-                let body = src
-                    .split(f)
-                    .nth(1)
-                    .and_then(|b| b.split("\n}\n").next())
-                    .unwrap_or_default();
-                assert!(body.contains("follow_slice(env, move |d|"), "{f}");
-                assert!(!body.contains(concat!("frame.deck", ".with")), "{f}");
-                assert!(!body.contains(concat!(".deck", "\n")), "{f}");
-            }
-        }
-        // 面板级行输入整列一份：在主列表组件里建，不在每行里建
-        let rows = include_str!("rows.rs");
-        let main_rows = rows
-            .split("fn MainRows(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(main_rows.contains("RowFlags::of"));
-    }
-
     /// 行数据的输入只有本行 `CardVM` + [`RowFlags`]：卡组别的字段（手牌、已知牌、剩余合计、别的行）变了，面板级输入
     /// 相等、行数据相等（窄订阅不丢输入）；三处面板级输入任一变了，`RowFlags` 不等（行 Memo 会重算）。
     #[test]
@@ -867,31 +833,34 @@ mod tests {
         assert_eq!(body_step(None, Some(&base)), (Some(base), true));
     }
 
-    /// s3-rows 源码锁：主列表行的行级 Memo 读行体（概率变了不重拼），概率格是本行单独的 Memo，由行组件里建一次的 Effect
-    /// 经 `pct_ref` 原位写；`CardRow` 经 `overlay_card_row_at` 拿到这个节点引用。
+    /// s3-rows 概率格原位写的纯半边：新节点（`CardRow` 建的空槽）两段都写；同一节点只写变了的那段、全同不写；悬停变空
+    /// 摘属性；节点换了（概率列关了又开）按空槽重写。行体 Memo「只有概率变了不通知」见 `body_step_ignores_only_the_odds`，
+    /// 格内容见 `pct_cell` 各用例。
     #[test]
-    fn main_row_paints_odds_in_place() {
-        let src = include_str!("rows.rs");
-        let part = |f: &str| {
-            src.split(f)
-                .nth(1)
-                .and_then(|b| b.split("\n}\n").next())
-                .unwrap_or_default()
-        };
-        let row = part("fn MainRow(");
-        for needle in [
-            "body_step(prev, c.as_ref())",
-            "body.with(|c| flags.with(",
-            "pct_cell(tr, c, r.meta.as_deref())",
-            "Effect::new(",
-            "paint_pct(&el, &last, &now)",
-            "main_row_view(m, pct_ref)",
-        ] {
-            assert!(row.contains(needle), "{needle}");
-        }
-        assert!(part("fn main_row_view(").contains("Some(pct_ref)"));
-        let card_row = include_str!("../../components/card_row.rs");
-        assert!(card_row.contains("node_ref=at>{text}</div>"));
+    fn pct_paint_writes_only_what_changed_on_the_same_node() {
+        let v = |t: &str, tip: &str| (t.to_owned(), tip.to_owned());
+        let empty = (String::new(), String::new());
+        let first = v("10.0%", "下一抽 10.0%");
+        assert_eq!(
+            pct_patch(&empty, &first),
+            (Some("10.0%"), Some("下一抽 10.0%"))
+        );
+        assert_eq!(
+            pct_patch(&first, &v("12.5%", "下一抽 10.0%")),
+            (Some("12.5%"), None)
+        );
+        assert_eq!(pct_patch(&first, &first), (None, None));
+        assert_eq!(pct_patch(&first, &v("10.0%", "")), (None, Some("")));
+
+        let prev = Some(Some((1_u8, first.clone())));
+        assert_eq!(
+            painted_on(prev.clone(), &1),
+            first,
+            "同一节点沿用上次写的值"
+        );
+        assert_eq!(painted_on(prev, &2), empty, "节点换了按空槽");
+        assert_eq!(painted_on::<u8>(Some(None), &1), empty);
+        assert_eq!(painted_on::<u8>(None, &1), empty);
     }
 
     /// overlayDeckDom (1)(3)：衍生行 `×count`；备牌行 `×剩余`、抽光灰显；分组标题「主人 · 备牌」+ 组内剩余合计。

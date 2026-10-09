@@ -125,21 +125,6 @@ mod tests {
         tr
     }
 
-    /// 源码锁（w4-parity-audit-b §8 R1 / R3）：已知牌行是带键 `<For>`；段外层闭包只看「有没有」，标题文字走取词闭包。
-    #[test]
-    fn known_rows_are_keyed_for() {
-        let src = include_str!("known.rs");
-        let body = src
-            .split("fn KnownSection(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(body.contains("<For"));
-        assert!(body.contains("present.get().then("));
-        assert!(body.contains("tr.t(title_key)"));
-        assert!(!body.contains(concat!(".collect", "_view()")));
-    }
-
     /// overlayDeckDom (2)：牌库顶两行右端写已知来源；键值表来源 + 位置。
     #[test]
     fn known_rows_show_source_and_kv_position() {

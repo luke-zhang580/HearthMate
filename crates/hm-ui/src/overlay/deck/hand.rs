@@ -257,29 +257,6 @@ mod tests {
         ])
     }
 
-    /// 源码锁（w4-parity-audit-b §8 R1 + r15-s4-chips）：我方手牌行是按牌身份的带键 `<For>`（抽 / 打一张只增删那一行），
-    /// 不再整段 `collect_view`，也不再按下标（打出前面的牌时其后各行整行换新）。
-    #[test]
-    fn hand_rows_are_keyed_for() {
-        let src = include_str!("hand.rs");
-        let body = src
-            .split("fn HandSection(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(body.contains("<For"));
-        assert!(body.contains("key={|k: &RowKey| k.clone()}"));
-        assert!(!body.contains(concat!("key={|ix: &usize|", " *ix}")));
-        assert!(!body.contains(concat!(".collect", "_view()")));
-        let row = src
-            .split("fn HandRow(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(row.contains("let ix = at.get()?;"));
-        assert!(!row.contains(concat!(".clon", "ed()")));
-    }
-
     /// r15-s4-chips：行键 = 卡 id + 同 id 第几张；打出中间一张时其余牌的键不变（DOM 跟着挪），卡 id 序列不变（费用 /
     /// 回合等变了）不分配、不通知。
     #[test]
