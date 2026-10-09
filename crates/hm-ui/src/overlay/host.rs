@@ -161,7 +161,14 @@ pub(crate) async fn bg_pin(req: BgPinRequest) -> Result<IpcReply<BgPinReply>, Br
 
 /// 穿透上报（`overlay-set-ignore`，TS `createIgnoreReporter` 的发送端）：与上一次发出的内容（`ignore` + 全部矩形）相同就
 /// 不发。采样 / 合帧 / 节流（MutationObserver + rAF、16 ms 下限）在调用方（w4-frame `hit.rs`）。
+///
+/// 已 panic（[`crate::fatal::panicked`]）就什么都不做：trap 之后观察器 / rAF 仍会重入 wasm，报出的非空矩形会盖掉 panic
+/// hook 发的空矩形、悬浮层重新挡住游戏点击（NEW-r14-ovl-shell-01）。`bridge::call` 在异步段首次轮询时才真发，panic 之前
+/// 排下、还没发出的那次在发之前再看一眼。
 pub(crate) fn report_ignore(req: &OverlayIgnoreRequest) {
+    if crate::fatal::panicked() {
+        return;
+    }
     let same = LAST_IGNORE.with_borrow(|last| last.as_ref() == Some(req));
     if same {
         return;
@@ -169,6 +176,9 @@ pub(crate) fn report_ignore(req: &OverlayIgnoreRequest) {
     LAST_IGNORE.with_borrow_mut(|last| *last = Some(req.clone()));
     let args = json!({ "payload": req });
     leptos::task::spawn_local(async move {
+        if crate::fatal::panicked() {
+            return;
+        }
         if let Err(err) = bridge::call("overlay-set-ignore", args).await {
             if ignore_error_worth_logging(&err, &NO_HOST_LOGGED) {
                 bridge::report_error("overlay-set-ignore", &err);
@@ -272,6 +282,45 @@ mod tests {
         assert!(!ignore_error_worth_logging(&BridgeError::NoHost, &SAID));
         assert!(!ignore_error_worth_logging(&BridgeError::NoHost, &SAID));
         assert!(ignore_error_worth_logging(&rejected, &SAID), "其余失败照报");
+    }
+
+    /// NEW-r14-ovl-shell-01：已 panic 时上报函数什么都不做（不记去重、不排发送）；源码锁同步段开头、异步段真发之前
+    /// 各有一道 `panicked()` 早退。
+    #[test]
+    fn report_ignore_is_silent_after_panic() {
+        assert!(!crate::fatal::panicked());
+        crate::fatal::mark_panicked();
+        let req = OverlayIgnoreRequest {
+            ignore: false,
+            rects: vec![hm_contract::overlay::OverlayRectVM {
+                x: 1.0,
+                y: 2.0,
+                w: 3.0,
+                h: 4.0,
+            }],
+        };
+        report_ignore(&req);
+        assert!(
+            LAST_IGNORE.with_borrow(Option::is_none),
+            "已 panic：不记去重、不排发送"
+        );
+        let body = include_str!("host.rs")
+            .split("fn report_ignore(")
+            .nth(1)
+            .and_then(|b| b.split("\n}\n").next())
+            .unwrap_or_default();
+        assert_eq!(
+            body.lines().nth(1).map(str::trim),
+            Some("if crate::fatal::panicked() {"),
+            "同步段第一句就早退（不碰去重表）"
+        );
+        let spawn = body.find("spawn_local(").expect("异步发送");
+        let gate = body[spawn..].find("crate::fatal::panicked()");
+        let call = body[spawn..].find("bridge::call(");
+        assert!(
+            matches!((gate, call), (Some(g), Some(c)) if g < c),
+            "异步段真发之前再看一眼"
+        );
     }
 
     #[test]

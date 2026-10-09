@@ -27,7 +27,8 @@
 //! 样式在 `overlay.css`：`pointer-events: none`，不挡游戏点击），运行期错误（`Unhandled`）8 s 后自动收起，启动失败与
 //! panic 常驻；不复用主窗的通栏 `#fatal-banner`（44 px 整宽、不在命中白名单里、锁定时点不到「关闭」）。全屏穿透层
 //! panic 时先发一条空矩形的 `overlay-set-ignore`（宿主对空矩形恒穿透），再画提示：trap 之后命中矩形不再上报，
-//! 宿主若沿用最后一次的矩形，面板区域会一直吞掉游戏点击。独立面板窗不走穿透，不发。
+//! 宿主若沿用最后一次的矩形，面板区域会一直吞掉游戏点击。独立面板窗不走穿透，不发。trap 之后观察器 / rAF / 事件回调
+//! 仍会重入 wasm，命中矩形的采样与上报都先看 [`panicked`] 早退，免得报出非空矩形盖掉这条（NEW-r14-ovl-shell-01）。
 
 use std::cell::{Cell, RefCell};
 
@@ -100,6 +101,18 @@ thread_local! {
     /// `#overlay-fatal` 的自动收起计时：(setTimeout 句柄, 到点时刻 epoch ms)。句柄存 JS 原样的 id（[`crate::timers`]，
     /// 不经 i32）；到点时刻用来判断句柄是否还活着（回调是纯 JS 绑定函数，到点后不回 wasm 清这一格）
     static OVERLAY_HIDE_TIMER: Cell<Option<(crate::timers::Timer, f64)>> = const { Cell::new(None) };
+}
+
+/// 本实例已经 panic 过（[`on_panic`] 第一步置位；TLS 不可用按已 panic）。悬浮层命中矩形的采样与上报据此早退
+/// （`overlay/hit.rs`、`overlay/host.rs` `report_ignore`）；panic 那条空矩形走 [`release_click_through`] 直发，不经这道门。
+pub(crate) fn panicked() -> bool {
+    PANICKED.try_with(Cell::get).unwrap_or(true)
+}
+
+/// 单测：把本线程标成已 panic（libtest 每个用例一条线程，互不串）。
+#[cfg(test)]
+pub(crate) fn mark_panicked() {
+    PANICKED.with(|p| p.set(true));
 }
 
 /* ───────────────────────── 纯函数（原生单测） ───────────────────────── */
@@ -489,7 +502,7 @@ fn report(message: &str) {
 /// `detail` 是给人看的原文（会再按 TS `errorText` 折空白、截 200 字），`log` 是日志正文（可带栈）。
 fn raise(kind: FatalKind, detail: &str, log: &str) {
     if kind != FatalKind::Panic {
-        if PANICKED.try_with(Cell::get).unwrap_or(true) {
+        if panicked() {
             return;
         }
         leptos::logging::error!("[hm-ui] fatal {}: {detail}", kind.label());
@@ -815,6 +828,12 @@ mod tests {
             "先放开命中矩形再画提示"
         );
         assert!(hook.contains("m.click_through"), "独立面板窗不发");
+        // NEW-r14-ovl-shell-01：先置位再放开（之后的命中上报一律早退），空矩形本身直发、不经 `panicked()` 门
+        let set = hook.find("p.replace(true)");
+        assert!(
+            matches!((set, release), (Some(s), Some(r)) if s < r),
+            "先置位再放开"
+        );
         assert!(fn_body("set_overlay_host").contains("release: release_click_through"));
         let body = fn_body("release_click_through");
         for needle in [
@@ -827,6 +846,7 @@ mod tests {
         ] {
             assert!(body.contains(needle), "{needle}");
         }
+        assert!(!body.contains("panicked()"), "空矩形不经早退门");
         let host = include_str!("overlay/host.rs");
         assert!(host.contains("bridge::call(\"overlay-set-ignore\""));
         assert!(host.contains("\"payload\": req"));

@@ -16,6 +16,9 @@
 //! 面板**内部**的增删 / 改类 / 显隐（数据帧的行）不再排采样，改由 ResizeObserver 在面板尺寸真变了时排（[`impact`]）。
 //!
 //! 独立面板窗不走穿透：[`install_hit_testing`] 直接返回，`set_ignore` 也早退（TS `ui.soloPanel`）。
+//!
+//! panic 之后（`panic = "abort"`，trap 后观察器 / rAF / `resize` 回调仍会重入 wasm）采样入口一律先看
+//! `fatal::panicked()` 早退：panic hook 已经发过一条空矩形让宿主整窗穿透，再报非空矩形会把它盖掉（NEW-r14-ovl-shell-01）。
 
 use std::cell::RefCell;
 
@@ -240,6 +243,9 @@ fn report(ignore: bool) {
 /// 排一次采样：下一帧（rAF）；已排的不重复排——一帧至多量一次（r15-ovl-perf-s2：改前距上次发送不足 16 ms 时另起
 /// `setTimeout`，那一轮落在帧外、多强制一次布局）。
 fn schedule() {
+    if crate::fatal::panicked() {
+        return;
+    }
     if !HIT.with_borrow_mut(|h| std::mem::replace(&mut h.scheduled, true)) {
         request_animation_frame(send);
     }
@@ -253,6 +259,9 @@ fn gap_ok(elapsed: f64) -> bool {
 
 /// 采样并发送（TS `send`，rAF 回调）：与上次发送的内容相同就不发（静止时零流量，拖拽时逐帧跟手）。
 fn send() {
+    if crate::fatal::panicked() {
+        return;
+    }
     let soon = HIT.with_borrow_mut(|h| {
         h.scheduled = false;
         !gap_ok(js_sys::Date::now() - h.last_sent_at)
@@ -384,6 +393,9 @@ fn observe() {
 
 /// TS `onMutations`：逐条看会不会挪动命中矩形（[`impact`]），有一条会就排一次采样；有新增命中节点时节点表作废。
 fn on_mutations(records: &JsValue) {
+    if crate::fatal::panicked() {
+        return;
+    }
     let Some(list) = records.dyn_ref::<js_sys::Array>() else {
         HIT.with_borrow_mut(|h| {
             h.nodes = None;
@@ -809,5 +821,30 @@ mod tests {
             .unwrap_or_default();
         assert!(collect.contains("requery(&doc)"));
         assert!(!collect.contains("query_selector_all("));
+    }
+
+    /// 源码锁（NEW-r14-ovl-shell-01）：panic 后（trap 后 JS 回调仍会重入 wasm）采样入口第一句就早退——rAF 回调 `send`、
+    /// MutationObserver 回调 `on_mutations`、ResizeObserver 与 `resize` 共用的 `schedule`（最终发 IPC 的
+    /// `host::report_ignore` 由它自己的用例锁）。
+    #[test]
+    fn sampling_entries_stop_after_panic() {
+        let src = include_str!("hit.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or_default();
+        for name in ["send", "on_mutations", "schedule"] {
+            let first = prod
+                .split(&format!("\nfn {name}("))
+                .nth(1)
+                .and_then(|b| b.lines().nth(1))
+                .map(str::trim);
+            assert_eq!(first, Some("if crate::fatal::panicked() {"), "{name}");
+        }
+        for wiring in [
+            "request_animation_frame(send)",
+            "on_mutations(&records)",
+            "move |_: JsValue| schedule()",
+            "\"resize\", |_| schedule()",
+        ] {
+            assert!(prod.contains(wiring), "{wiring}");
+        }
     }
 }
