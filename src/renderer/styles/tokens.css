@@ -262,6 +262,23 @@ html[data-host='overlay'] {
 }
 
 /* ---------------------------------------------------------------------
+   A''段 · 中文界面覆盖（UI10 方案 2，用户 10-09 裁定）
+   <html lang> 由宿主写成 zh-CN / en-US（TS app.ts / overlay.ts、hm-ui app/shell.rs / boot.rs），按属性前缀选；
+   不用 :lang()——单测的层叠夹具（happy-dom）不认 :lang()，会静默命不中。
+   字体栈两窗都生效：微软雅黑 UI 提到 Segoe UI 系列之前，汉字、中文标点与西文数字混排同一字族；
+   --hm-font-num（≥24px 指标数字）钉回 A 段的西文栈，不跟着换——A 段写的是 var(--hm-font)，
+   不在这里钉住的话 Win10（没有 Segoe UI Variable）的大号数字会落到雅黑。英文界面不进本段。
+   --------------------------------------------------------------------- */
+html[lang^='zh'] {
+  --hm-font:
+    -apple-system, 'SF Pro Text', 'Microsoft YaHei UI', 'Segoe UI Variable Text', 'Segoe UI',
+    'PingFang SC', sans-serif;
+  --hm-font-num:
+    'SF Pro Display', 'Segoe UI Variable Display', -apple-system, 'SF Pro Text',
+    'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+}
+
+/* ---------------------------------------------------------------------
    B 段 · 浅色覆盖 html[data-base="light"]（只覆盖 §2.1 表「浅」列有值的 token）
    --------------------------------------------------------------------- */
 html[data-base='light'] {
