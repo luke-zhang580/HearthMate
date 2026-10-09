@@ -232,13 +232,13 @@ fn rust_str_list(src: &str, head: &str, what: &str) -> Vec<String> {
     items
 }
 
-/// hm-ui 悬浮层页按序挂的三张样式表（`crates/hm-ui/src/boot.rs` 的 `Page::stylesheets`；hm-ui 的 `overlay.html`
-/// 不挂静态样式表，由 `prepare_document` 按页插入）。TS 宿主页 `src/renderer/overlay.html` 的 `<link>` 顺序随批 5 删除，
-/// 加载顺序的前提改锚这里。
+/// hm-ui 悬浮层页按序挂的三张样式表（契约常量 `hm_contract::overlay::OVERLAY_STYLESHEETS`，`crates/hm-ui/src/boot.rs`
+/// 的 `Page::stylesheets` 直接用它；hm-ui 的 `overlay.html` 不挂静态样式表，由 `prepare_document` 按页插入）。TS 宿主页
+/// `src/renderer/overlay.html` 的 `<link>` 顺序随批 5 删除，加载顺序的前提改锚这里。
 fn overlay_sheet_names() -> Vec<String> {
     let names = rust_str_list(
-        &read("crates/hm-ui/src/boot.rs"),
-        "Self::Overlay => [",
+        &read("crates/hm-contract/src/overlay.rs"),
+        "pub const OVERLAY_STYLESHEETS",
         "悬浮层样式表",
     );
     assert!(
