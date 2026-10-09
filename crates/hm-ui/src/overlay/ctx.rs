@@ -399,6 +399,17 @@ pub(crate) fn overlay_card_row(
     style: CardRowStyle,
     extra: RowExtra,
 ) -> impl IntoView {
+    overlay_card_row_at(data, style, extra, None)
+}
+
+/// 同 [`overlay_card_row`]，另给 `.pct` 槽的节点引用（卡组主列表：概率格由行组件经它原位写，见 `deck::rows::MainRow`）。
+/// 两者是同一个 `CardRow` 视图类型（不多单态化）。
+pub(crate) fn overlay_card_row_at(
+    data: CardRowData,
+    style: CardRowStyle,
+    extra: RowExtra,
+    pct_ref: Option<NodeRef<leptos::html::Div>>,
+) -> impl IntoView {
     use leptos::tachys::html::attribute::custom::custom_attribute;
     use leptos::tachys::html::style::style as inline_style;
     let RowExtra {
@@ -415,8 +426,8 @@ pub(crate) fn overlay_card_row(
         custom_attribute("data-tip", tip),
         inline_style(("order", order)),
     );
-    // `style={…}` 必须带花括号：`style=style {..attrs}` 会被 rstml 读成结构体字面量 `style { ..attrs }`
-    view! { <CardRow data=data style={style} {..attrs} /> }
+    // `style={…}` / `pct_ref={…}` 必须带花括号：`style=style {..attrs}` 会被 rstml 读成结构体字面量 `style { ..attrs }`
+    view! { <CardRow data=data style={style} pct_ref={pct_ref} {..attrs} /> }
 }
 
 /// 折叠区块头（TS `chevronize` + `bindOverlayFold` + `makeKeyboardClickable`）：单一根元素 `<div class=… role="button"
