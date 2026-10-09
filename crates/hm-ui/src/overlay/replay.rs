@@ -148,12 +148,15 @@ impl Replay {
 }
 
 async fn load_frames() -> Option<Vec<Value>> {
-    if let Some(frames) = bridge::fetch_text_async(REPLAY_URL)
-        .await
-        .ok()
-        .and_then(|t| replay_frames(&t))
-    {
-        return Some(frames);
+    if let Ok(text) = bridge::fetch_text_async(REPLAY_URL).await {
+        if let Some(frames) = replay_frames(&text) {
+            return Some(frames);
+        }
+        // 读到了却解不出（比如还是旧的单行数组、或被 SPA 回退成了 HTML）：照旧落样例快照，但留一条告警，
+        // 免得量到的是样例两帧交替还当成回放帧（measure.mjs 把 console.warning 列进场景的 errors）
+        leptos::logging::warn!(
+            "[hm-ui] {REPLAY_URL} 不是 NDJSON 回放帧（一行一个 JSON 对象），改用样例快照两帧交替"
+        );
     }
     let text = bridge::fetch_text_async(SAMPLE_URL).await.ok()?;
     let sample = serde_json::from_str::<Value>(&text).ok()?;
