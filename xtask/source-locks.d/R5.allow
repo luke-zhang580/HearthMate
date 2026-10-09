@@ -1,3 +1,0 @@
-# R5（overlay/stage/{hand_markers, mod, mulligan}.rs）：W 条目待 hm-browser 冒烟场景替代后删除，场景见 impl/r15/reports/a10-cleanup.md 的 R5 节
-crates/hm-ui/src/overlay/stage/mod.rs::stage_style_is_wired_to_pending_echo  # W 待 hm-browser 场景替代：留牌舞台 / 标记层拖开后宿主不回显，超时 left/top 弹回设置值，拖动中只写自定义属性
-crates/hm-ui/src/overlay/stage/mulligan.rs::widget_root_carries_card_id_around_the_stats  # W 待 hm-browser 场景替代：悬停 .mulligan-card-stats 时 closest('[data-card-id]') 是格根且值为该格卡牌 id

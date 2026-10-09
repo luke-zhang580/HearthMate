@@ -267,34 +267,6 @@ mod tests {
         assert!(stage_style_writes(&next, true, dom(&same)).is_empty());
     }
 
-    /// A10 白名单：W 待 hm-browser 场景替代：留牌舞台 / 标记层各拖一次、宿主不回显，拖动中只写自定义属性，松手停在
-    /// 拖到处，1.5 s 超时后 left / top 弹回设置值。
-    ///
-    /// 源码锁：样式写入先问 `pointer_held`（同时订阅拖拽纪元：松手 / 超时再跑），位置过 `pending_pixel_untracked`；
-    /// 两块舞台都经 [`stage_pos`] 取位置，不直接读设置坐标。写入层（[`stage_style_writes`]）由上面三条行为用例覆盖；
-    /// 拖拽纪元与待回显表按节点记账（`web_sys::Element`），原生测试驱动不了。
-    #[test]
-    fn stage_style_is_wired_to_pending_echo() {
-        let src = include_str!("mod.rs");
-        let install = src
-            .split("fn install_stage_style(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(install.contains("pointer_held(node)"));
-        assert!(install.contains("if !shown.get()"));
-        for (file, src) in [
-            ("mulligan.rs", include_str!("mulligan.rs")),
-            ("hand_markers.rs", include_str!("hand_markers.rs")),
-        ] {
-            assert!(src.contains("stage_pos(el,"), "{file} 位置要过待回显");
-            assert!(
-                src.contains("install_stage_style(stage_ref, shown,"),
-                "{file}"
-            );
-        }
-    }
-
     #[test]
     fn sticky_keeps_last_value_while_hidden() {
         let prev = Some(Some(3_usize));
