@@ -26,7 +26,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{DomRect, Element, HtmlElement, Node};
 
 use super::ctx::{use_overlay, OverlayCtx, PanelName};
-use super::frame::MetaLite;
+use super::frame::{MetaLite, OverlayState};
 use super::geometry::OVERLAY_HOVER_CONTAINERS;
 use crate::components::card_zoom::{
     self, OverlayCardZoomHost, OverlayZoomCfg, TextBody, TextPlace, ZoomEnv, ZoomHostKind,
@@ -370,18 +370,25 @@ fn meta_line_text(
     )
 }
 
-/// `OverlayZoomCfg::meta_line`：读本窗口帧（不订阅）的 `metaStats` / `metaStatsSample` / `game.isArena`（竞技场判定
-/// 读宿主结论，不在渲染层按 `gameType` 重判）。
+/// 一帧里某张牌的 meta 行：查 `metaStats`、带 `metaStatsSample`，竞技场判定读宿主结论 `game.isArena`（不在渲染层按
+/// `gameType` 重判）。
+fn meta_line_of_frame(
+    s: &OverlayState,
+    card_id: &str,
+    i18n: &I18n,
+    num: &dyn Fn(f64) -> String,
+) -> Option<String> {
+    let meta = meta_of(s.meta_stats.as_ref()?, card_id)?;
+    let arena = s.game.is_arena == Some(true);
+    meta_line_text(meta, s.meta_stats_sample, arena, i18n, num)
+}
+
+/// `OverlayZoomCfg::meta_line`：读本窗口帧（不订阅），交 [`meta_line_of_frame`]。
 fn meta_line_for(card_id: &str) -> Option<String> {
     let ctx = zoom_ctx()?;
     let i18n = ctx.tr.now();
     ctx.state
-        .try_with_untracked(|s| {
-            let s = s.as_ref()?;
-            let meta = meta_of(s.meta_stats.as_ref()?, card_id)?;
-            let arena = s.game.is_arena == Some(true);
-            meta_line_text(meta, s.meta_stats_sample, arena, &i18n, &meta_num)
-        })
+        .try_with_untracked(|s| meta_line_of_frame(s.as_ref()?, card_id, &i18n, &meta_num))
         .flatten()
 }
 
@@ -417,9 +424,23 @@ pub(crate) fn show_text_pop(title: &str, body: &str, anchor: &HtmlElement) {
     );
 }
 
+/// 卡牌大图会话已完整收起（含钉住的、含 `onHide` 清协同高亮）的凭据：只能经 [`hide_card_zoom_session`] 拿到，
+/// [`show_text_pop_custom`] 要它——文字模式本身只清卡图会话、不发 `onHide`，图例「先收卡图再进文字模式」
+/// （TS `showLegend` 的 `cardPopCtl.hide()` 在前，审计 a #110）由类型保证。
+#[must_use]
+pub(crate) struct CardZoomHidden(());
+
+/// 完整收起卡牌大图会话（`card_zoom::hide_card_zoom`），交回 [`CardZoomHidden`] 凭据。
+pub(crate) fn hide_card_zoom_session() -> CardZoomHidden {
+    card_zoom::hide_card_zoom();
+    CardZoomHidden(())
+}
+
 /// 文字浮窗（自定义正文与落位，工具条图例用）：渲染 `.pop-text > (.t，仅 title 非空) + rows()`；`rows` 在卡牌大图
 /// 宿主的 owner 下执行（可 `use_context::<Tr>()`）；内容上屏后调 `place(pop, &anchor.getBoundingClientRect())` 落位。
+/// 第一个参数是先收起卡牌大图的凭据（[`hide_card_zoom_session`]）。
 pub(crate) fn show_text_pop_custom(
+    _zoom_hidden: CardZoomHidden,
     title: &str,
     rows: fn() -> AnyView,
     anchor: &HtmlElement,
@@ -489,38 +510,6 @@ mod tests {
 
     fn keys(ids: &[&str]) -> HashSet<String> {
         ids.iter().map(|s| (*s).to_owned()).collect()
-    }
-
-    /// r15-ovl-host-gaps §3.1 / §3.2 换读锁：cardId 归一取 `hm_contract::card_id`（与宿主同一份，D-17；本文件不留副本，
-    /// 逐值用例在 hm-contract `card_id::tests`）；meta 行的竞技场判定读宿主 `game.isArena`，不按 `gameType` 重判。
-    #[test]
-    fn card_id_and_arena_come_from_the_host() {
-        let src = include_str!("zoom.rs");
-        let prod = &src[..src.find("#[cfg(test)]").expect("tests 模块")];
-        assert!(prod.contains("use hm_contract::card_id::{card_id_lookup_keys, strip_set_prefix};"));
-        assert!(!prod.contains("fn strip_set_prefix("), "本地副本已删");
-        assert!(!prod.contains("fn card_id_lookup_keys("), "本地副本已删");
-        let meta = &prod[prod.find("fn meta_line_for(").expect("meta_line_for")..];
-        let meta = &meta[..meta.find("\n}\n").expect("meta_line_for 结尾")];
-        assert!(meta.contains("s.game.is_arena == Some(true)"), "{meta}");
-        assert!(!meta.contains("game_type"), "{meta}");
-    }
-
-    /// 审计 b §8 R7（不改，锁前提）：`CardRow` 行根 class 是按行数据算好的静态值，tachys 只在串变了时整串覆写（会抹掉
-    /// `.synergy*`）；行数据只随宿主帧变，壳在每个宿主帧排一只 rAF 重涂——覆写（帧到达后的微任务）与补涂（同一渲染帧、
-    /// 绘制前）落在同一帧，不闪。行根 class 一旦改成订阅不经宿主帧的信号，这里要重评（改 `classList.toggle` 写法）。
-    #[test]
-    fn row_class_rewrites_are_repainted_in_the_same_frame() {
-        let row = include_str!("../components/card_row.rs");
-        assert!(row.contains("let root_class = row_class(&style_class, &extra_class, &d);"));
-        assert!(row.contains("class=root_class"));
-        let shell = include_str!("mod.rs");
-        let install = &shell[shell
-            .find("fn install_synergy_repaint(")
-            .expect("install_synergy_repaint")..];
-        let install = &install[..install.find("\n}\n").expect("install_synergy_repaint 结尾")];
-        assert!(install.contains("seq.track()") && install.contains("request_repaint(false)"));
-        assert!(shell.contains("request_animation_frame(run_repaint)"));
     }
 
     // overlayFp.test.ts「synergyKeySet / synergyLinked：CORE_/VAN_ 归一；缓存键集合足以重涂」
@@ -697,6 +686,49 @@ mod tests {
             line(&low_bare, true, true).as_deref(),
             Some("胜率 —（竞技场样本不足） · 示例数据（非实时统计）"),
             "样本数 0 不写；竞技场那句即使没有留牌率也出"
+        );
+    }
+
+    /// r15-ovl-host-gaps §3.2：meta 行的竞技场判定读宿主 `game.isArena`，不按 `gameType` 重判；卡 id 多键回查
+    /// （`CORE_` 前缀归一取 `hm_contract::card_id`，逐值用例在 hm-contract `card_id::tests`）。
+    #[test]
+    fn meta_line_reads_arena_from_the_host_flag() {
+        let d = zh();
+        let num = |n: f64| crate::pages::js_num(meta_num_value(n));
+        let mut s = OverlayState::default();
+        let low = MetaLite {
+            wr_reliable: Some(false),
+            mull_keep: Some(50.0),
+            ..MetaLite::default()
+        };
+        s.meta_stats = Some(HashMap::from([("EX1_609".to_owned(), low)]));
+        s.game.game_type = Some("GT_ARENA".to_owned());
+        assert_eq!(
+            meta_line_of_frame(&s, "CORE_EX1_609", &d, &num).as_deref(),
+            Some("数据：胜率 —% · 留牌率 50%"),
+            "宿主没标 isArena：不按 gameType 重判"
+        );
+        s.game.is_arena = Some(true);
+        s.game.game_type = Some("GT_RANKED".to_owned());
+        assert_eq!(
+            meta_line_of_frame(&s, "CORE_EX1_609", &d, &num).as_deref(),
+            Some("胜率 —（竞技场样本不足） · 留牌率 50%")
+        );
+        s.meta_stats_sample = true;
+        assert_eq!(
+            meta_line_of_frame(&s, "EX1_609", &d, &num).as_deref(),
+            Some("胜率 —（竞技场样本不足） · 留牌率 50% · 示例数据（非实时统计）")
+        );
+        assert_eq!(
+            meta_line_of_frame(&s, "EX1_610", &d, &num),
+            None,
+            "表里没有"
+        );
+        s.meta_stats = None;
+        assert_eq!(
+            meta_line_of_frame(&s, "EX1_609", &d, &num),
+            None,
+            "没有 metaStats"
         );
     }
 

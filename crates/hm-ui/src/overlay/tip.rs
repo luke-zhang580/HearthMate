@@ -91,6 +91,35 @@ fn int_px(v: f64) -> String {
     format!("{}px", v as i64)
 }
 
+/// 收起时装回哪个原生 `title`（[`hide_tip`]）：有暂存且锚点此刻没有 `title` 才装回。原位 patch 的锚点在 hover 期间
+/// 可能已被写上新 `title`——那份才是当前的，不拿旧值盖回去（见模块头）。
+fn title_to_restore(stashed: Option<String>, anchor_has_title: bool) -> Option<String> {
+    stashed.filter(|_| !anchor_has_title)
+}
+
+/// `data-tip-overflow` 的判定（[`hidden_unless_truncated`]）：挂了该属性且内容没溢出（`scrollWidth <= clientWidth`）时
+/// 不出自绘 tip；没挂属性的锚点不受影响。
+fn truncation_hides(overflow_attr: bool, scroll_width: i32, client_width: i32) -> bool {
+    overflow_attr && scroll_width <= client_width
+}
+
+/// 共用部件改原生 `title` 的一笔怎么落（[`set_native_title`]）。
+#[derive(Debug, PartialEq, Eq)]
+enum TitleWrite<'a> {
+    /// 元素正是当前锚点：新值只进暂存（`None` = 提示变空、清空暂存），属性保持摘掉——不叠系统气泡
+    Stash(Option<&'a str>),
+    /// 其余元素：照常写（`Some`）/ 删（`None`）属性
+    Attr(Option<&'a str>),
+}
+
+fn title_write(on_anchor: bool, title: Option<&str>) -> TitleWrite<'_> {
+    if on_anchor {
+        TitleWrite::Stash(title)
+    } else {
+        TitleWrite::Attr(title)
+    }
+}
+
 /* ───────────────────────── 会话状态 ───────────────────────── */
 
 thread_local! {
@@ -138,9 +167,8 @@ pub(crate) fn hide_tip() {
     }
     let anchor = ANCHOR.with_borrow_mut(Option::take);
     let stashed = STASHED_TITLE.with_borrow_mut(Option::take);
-    if let (Some(anchor), Some(title)) = (anchor, stashed) {
-        // 原位 patch 的锚点在 hover 期间可能已被写上新 title：那份才是当前的，不拿旧值盖回去（见模块头）
-        if !anchor.has_attribute("title") {
+    if let Some(anchor) = anchor {
+        if let Some(title) = title_to_restore(stashed, anchor.has_attribute("title")) {
             let _restored = anchor.set_attribute("title", &title);
         }
     }
@@ -252,7 +280,11 @@ fn place(el: &web_sys::HtmlElement, target: &web_sys::Element) {
 
 /// `data-tip-overflow`：内容没被截断时不出 tip（TS `hiddenUnlessTruncated`，D2-28）。
 fn hidden_unless_truncated(target: &web_sys::Element) -> bool {
-    target.has_attribute("data-tip-overflow") && target.scroll_width() <= target.client_width()
+    truncation_hides(
+        target.has_attribute("data-tip-overflow"),
+        target.scroll_width(),
+        target.client_width(),
+    )
 }
 
 /// `data-tip-when-iconic`：按钮文案（直接子 span）可见时不出 tip（TS `hiddenWhileLabelShown`，IR2-E-11）。
@@ -279,14 +311,13 @@ fn stash_native_title(target: &web_sys::Element) {
 /// `crate::app::set_tip_host` 登记（见模块头）。元素正是当前锚点（计时中或 tip 已显示）时新值只进暂存、属性保持摘掉——
 /// 不叠系统气泡；提示变空即清空暂存，移开时 [`hide_tip`] 不再装回 hover 前的旧值。其余照常写 / 删属性。
 fn set_native_title(el: &web_sys::Element, title: Option<&str>) {
-    if is_anchor(el) {
-        STASHED_TITLE.with_borrow_mut(|s| *s = title.map(str::to_owned));
-        let _removed = el.remove_attribute("title");
-        return;
-    }
-    let _written = match title {
-        Some(t) => el.set_attribute("title", t),
-        None => el.remove_attribute("title"),
+    let _written = match title_write(is_anchor(el), title) {
+        TitleWrite::Stash(t) => {
+            STASHED_TITLE.with_borrow_mut(|s| *s = t.map(str::to_owned));
+            el.remove_attribute("title")
+        }
+        TitleWrite::Attr(Some(t)) => el.set_attribute("title", t),
+        TitleWrite::Attr(None) => el.remove_attribute("title"),
     };
 }
 
@@ -617,56 +648,18 @@ mod tests {
         assert_eq!(int_px(8.0), "8px");
     }
 
-    /// fix14-prereq（merge-r13-into-r14 风险点 5，R13-X3 在悬浮层的同类）的接线锁（tip 委托与 DOM 跑不到原生单测里）。
-    /// 复现路径（修前）：悬浮层里悬停一行 `CardRow`（350 ms 后本委托摘下 `title` 暂存）→ 行数据原位重建、提示变空 →
-    /// `CardRow` 问 `crate::app::is_tip_anchor`，读的是主窗委托的锚点（悬浮层恒为空）→ `title_write_needed(false, None,
-    /// None)` 短路不写 → 移开时 [`hide_tip`] 见锚点没有 `title`，把暂存的旧值装回。现在：回退开关之外 [`install_tips`]
-    /// 把本模块的锚点与 [`set_native_title`] 登记给 `crate::app`，那两个入口先走登记的这一份；锚点上新值只进暂存。
+    /// fix14-prereq（merge-r13-into-r14 风险点 5，R13-X3 在悬浮层的同类）：共用部件改原生 `title` 时，元素正是当前锚点
+    /// 就只进暂存（提示变空即清空暂存，移开时 [`hide_tip`] 不再装回 hover 前的旧值）；其余元素照常写 / 删属性。
     #[test]
-    fn card_rows_ask_the_overlay_tip_delegate() {
-        fn body<'a>(prod: &'a str, head: &str) -> &'a str {
-            let at = &prod[prod.find(head).unwrap_or_else(|| panic!("缺 {head}"))..];
-            &at[..at.find("\n}\n").expect("函数结尾")]
-        }
-        let src = include_str!("tip.rs");
-        let prod = &src[..src.find("#[cfg(test)]").expect("测试段")];
-        let install = body(prod, "pub(crate) fn install_tips()");
-        let legacy = install.find("legacy()").expect("回退开关");
-        let hook = install
-            .find("crate::app::set_tip_host(crate::app::TipHost {")
-            .expect("登记本窗口的 tip 委托");
-        assert!(legacy < hook, "回退开关开着时不登记（原生 title 照常直写）");
-        assert!(install[hook..].contains("set_title: set_native_title"));
-
-        let set = body(
-            prod,
-            "fn set_native_title(el: &web_sys::Element, title: Option<&str>)",
+    fn native_title_writes_on_the_anchor_only_restash() {
+        assert_eq!(title_write(true, Some("新")), TitleWrite::Stash(Some("新")));
+        assert_eq!(
+            title_write(true, None),
+            TitleWrite::Stash(None),
+            "变空即清空暂存"
         );
-        let anchor = set.find("if is_anchor(el)").expect("先认锚点");
-        let stash = set
-            .find("STASHED_TITLE.with_borrow_mut(|s| *s = title.map(str::to_owned))")
-            .expect("锚点上新值只进暂存（变空即清空）");
-        let strip = set
-            .find("el.remove_attribute(\"title\")")
-            .expect("属性保持摘掉");
-        let done = set.find("return;").expect("锚点上不直写属性");
-        assert!(anchor < stash && stash < strip && strip < done);
-
-        let delegates = include_str!("../app/delegates.rs");
-        for head in [
-            "pub(crate) fn is_tip_anchor(",
-            "pub(crate) fn set_native_title(",
-        ] {
-            let at = &delegates[delegates.find(head).expect(head)..];
-            let first = at.lines().nth(1).unwrap_or_default();
-            assert!(
-                first.contains("if let Some(host) = TIP_HOST.get()"),
-                "{head} 先走本窗口登记的 tip 委托"
-            );
-        }
-        let card_row = include_str!("../components/card_row.rs");
-        assert!(card_row.contains("let hovered = crate::app::is_tip_anchor(&el);"));
-        assert!(card_row.contains("crate::app::set_native_title(&el, native.as_deref());"));
+        assert_eq!(title_write(false, Some("新")), TitleWrite::Attr(Some("新")));
+        assert_eq!(title_write(false, None), TitleWrite::Attr(None));
     }
 
     /// 锚点选择器与 TS `tipTarget` 逐字相同（四个属性，顺序无关）。
@@ -683,57 +676,26 @@ mod tests {
         assert_eq!(TIP_SELECTOR.matches('[').count(), 4);
     }
 
-    /// 源码锁（cardRowTipDom「卡名 tip：没截断不出（原生 title 也暂摘），截断了才出完整卡名」，r15-test-ledger G27）：
-    /// - 卡牌行卡名 `.name` 同时挂 `data-tip`、`title`、`data-tip-overflow`（`CardRow` 与悬浮层自绘的四种卡名行同写法）；
-    /// - `show_for` 遇 `data-tip-overflow` 且内容没溢出（`scrollWidth <= clientWidth`）时只摘原生 `title`、不亮 `#hm-tip`，
-    ///   要出 tip 的那支同样摘 `title`；
-    /// - `hide_tip` 把暂存的 `title` 装回锚点（锚点在 `show_for` 之前已登记，两支都装得回）。
-    ///
-    /// 量宽是 DOM 行为，长名 / 短名两行的悬停实测交 D2 探针（ts-test-ledger.md §3.3）。
+    /// cardRowTipDom「卡名 tip：没截断不出，截断了才出完整卡名」（r15-test-ledger G27）的两处判定：
+    /// `data-tip-overflow` 只在内容真被截断时放行；移开时暂存的原生 `title` 只在锚点此刻没有 `title` 时装回。
+    /// 量宽与悬停是 DOM 行为，长名 / 短名两行的实测交 D2 探针（ts-test-ledger.md §3.3）。
     #[test]
-    fn name_tip_only_when_truncated_and_title_is_stashed() {
-        for (file, src) in [
-            (
-                "components/card_row.rs",
-                include_str!("../components/card_row.rs"),
-            ),
-            ("opp/hand.rs", include_str!("opp/hand.rs")),
-            ("hud/mod.rs", include_str!("hud/mod.rs")),
-            ("bg/pool.rs", include_str!("bg/pool.rs")),
-            ("arena/list.rs", include_str!("arena/list.rs")),
-        ] {
-            let ok = src.lines().any(|l| {
-                l.contains("<div class=\"name\"")
-                    && l.contains("data-tip=")
-                    && l.contains("title=")
-                    && l.contains("data-tip-overflow")
-            });
-            assert!(ok, "{file}：卡名缺 data-tip / title / data-tip-overflow");
-        }
-        let me = include_str!("tip.rs");
-        let body = |head: &str| -> &'static str {
-            me.split(head)
-                .nth(1)
-                .and_then(|b| b.split("\n}\n").next())
-                .unwrap_or_default()
-        };
-        let truncated = body("fn hidden_unless_truncated(target: &web_sys::Element) -> bool {");
+    fn name_tip_only_when_truncated_and_title_is_restored() {
+        assert!(truncation_hides(true, 80, 80), "没截断：不出");
+        assert!(truncation_hides(true, 40, 80));
+        assert!(!truncation_hides(true, 81, 80), "截断了：出完整卡名");
         assert!(
-            truncated.contains("has_attribute(\"data-tip-overflow\")")
-                && truncated.contains("scroll_width() <= target.client_width()"),
-            "{truncated}"
+            !truncation_hides(false, 40, 80),
+            "没挂 data-tip-overflow 的锚点不受影响"
         );
-        let show = body("fn show_for(target: &web_sys::Element) {");
-        let (hidden, shown) = show.split_once("el.set_hidden(false);").unwrap_or_default();
-        assert!(
-            hidden.contains("hidden_unless_truncated(target)")
-                && hidden.contains("stash_native_title(target);")
-                && hidden.contains("return;"),
-            "{hidden}"
+        let s = |v: &str| Some(v.to_owned());
+        assert_eq!(title_to_restore(s("旧名"), false), s("旧名"));
+        assert_eq!(
+            title_to_restore(s("旧名"), true),
+            None,
+            "hover 期间已被写上新 title：不拿旧值盖回"
         );
-        assert!(shown.contains("stash_native_title(target)"), "{shown}");
-        let hide = body("pub(crate) fn hide_tip() {");
-        assert!(hide.contains("set_attribute(\"title\", &title)"), "{hide}");
+        assert_eq!(title_to_restore(None, false), None);
     }
 
     /// C-46：锚点被改写后暂存的 `title` 怎么变——有 `title` 记录取节点上的新值（含被清成没有）；没有 `title` 记录但提示
@@ -752,64 +714,23 @@ mod tests {
         assert_eq!(restash(false, None, false), Some(None), "提示整条清空");
     }
 
-    /// C-46 接线锁（MutationObserver 与 DOM 跑不到原生单测里）：
-    /// - 只盯当前锚点的 `title` 与四种提示属性（属性过滤，不看子树）；
-    /// - `show_for` 两支都在摘完原生 `title` 之后才挂观察（P-G27 的「悬停期间摘 title」不变）；`hide_tip` 先断开再装回；
-    /// - 回调：按 `restash` 定暂存 → 摘节点上的新 `title` 并丢掉自己那条记录 → 写暂存 → 已显示才重绘、没内容就收起；
-    /// - 面板不再逐处知会（r14 fix-c 的 `follow_tip` / `anchor_retitled` 已删，避免同一次改写处理两遍）。
+    /// C-46：锚点观察器盯原生 `title` 与 [`render_tip`] 读的每一种模板属性（[`TIP_SELECTOR`] 的四个），一个不漏、
+    /// 不多盯别的。观察器挂接 / 回调顺序是 DOM 行为（交 D2 探针），暂存怎么变由上一条 `restash` 用例锁定。
     #[test]
-    fn anchor_observer_restashes_and_redraws() {
-        let me = include_str!("tip.rs");
-        let prod = &me[..me.find("#[cfg(test)]").expect("tests 模块")];
-        let body = |head: &str| -> &'static str {
-            let from = prod.find(head).unwrap_or_else(|| panic!("缺 {head}"));
-            let rest = &prod[from..];
-            &rest[..rest.find("\n}\n").unwrap_or(rest.len())]
-        };
-        for attr in ["\"title\"", "\"data-tip\"", "\"data-tip-kv\""] {
-            assert!(body("const WATCHED_ATTRS").contains(attr), "{attr}");
-        }
-        let watch = body("fn watch_anchor(");
-        assert!(watch.contains("set_attributes(true)") && watch.contains("set_attribute_filter("));
-        assert!(!watch.contains("set_subtree(true)") && !watch.contains("set_child_list(true)"));
-        let show = body("fn show_for(");
-        assert_eq!(show.matches("watch_anchor(target)").count(), 2, "两支都挂");
-        for part in show
-            .split("return;")
-            .filter(|p| p.contains("watch_anchor(target)"))
-        {
-            let stash = part.find("stash_native_title(target)").expect("先摘 title");
-            assert!(
-                stash < part.find("watch_anchor(target)").unwrap_or(0),
-                "{part}"
-            );
-        }
-        let hide = body("pub(crate) fn hide_tip() {");
-        let unwatch = hide.find("unwatch_anchor()").expect("hide_tip 断开观察");
-        assert!(unwatch < hide.find("set_attribute(\"title\"").unwrap_or(0));
-        let cb = body("fn on_anchor_mutations(");
-        let order = [
-            "restash(retitled",
-            "anchor.remove_attribute(\"title\")",
-            "take_records()",
-            "STASHED_TITLE.with_borrow_mut(|s| *s = stash)",
-            "if tip.hidden()",
-            "render_tip(&tip, &anchor)",
-            "hide_tip()",
-        ];
-        let at: Vec<usize> = order
-            .iter()
-            .map(|p| cb.find(p).unwrap_or_else(|| panic!("缺 {p}")))
+    fn watched_attrs_cover_title_and_every_tip_template() {
+        assert!(WATCHED_ATTRS.contains(&"title"));
+        let templates: Vec<&str> = TIP_SELECTOR
+            .split(", ")
+            .map(|sel| sel.trim_start_matches('[').trim_end_matches(']'))
             .collect();
-        assert!(at.windows(2).all(|w| w[0] < w[1]), "{at:?}");
-        for (file, src) in [
-            ("bg/mod.rs", include_str!("bg/mod.rs")),
-            ("bg/env.rs", include_str!("bg/env.rs")),
-            ("bg/heroes.rs", include_str!("bg/heroes.rs")),
-            ("bg/pool.rs", include_str!("bg/pool.rs")),
-        ] {
-            assert!(!src.contains("follow_tip("), "{file} 仍逐处知会");
+        assert_eq!(templates.len(), 4, "{templates:?}");
+        for attr in &templates {
+            assert!(WATCHED_ATTRS.contains(attr), "{attr}");
         }
-        assert!(!prod.contains("fn anchor_retitled("));
+        assert_eq!(
+            WATCHED_ATTRS.len(),
+            templates.len() + 1,
+            "{WATCHED_ATTRS:?}"
+        );
     }
 }
