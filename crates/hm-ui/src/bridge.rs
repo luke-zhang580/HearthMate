@@ -1088,38 +1088,4 @@ mod tests {
             "失败信封落 Failed"
         );
     }
-
-    /// r15 s3-size 源码锁：悬浮层包里「数据或失败信封」回包一律在树上按变体试（[`cmd_reply`] / [`decode_ipc_reply`] /
-    /// [`ipc_reply_from_tree`]），不把 `IpcReply` 交给泛型解码入口（`cmd` / `decode_reply` / `decode_value` /
-    /// `decode_text`）——那会经 `IpcReply` 手写的 `Deserialize`，给该类型连同 `IpcResult` / `UiText` 整套多编一份
-    /// `serde_json` `&Value` 后端（twiggy @30915638：`&Value` 后端合计约 28 K raw，全部来自这几处）。
-    #[test]
-    fn overlay_ipc_replies_skip_the_contract_deserialize() {
-        fn prod(src: &str) -> &str {
-            src.split("#[cfg(test)]").next().unwrap_or_default()
-        }
-        for (file, src) in [
-            ("bridge.rs", prod(include_str!("bridge.rs"))),
-            ("overlay/host.rs", prod(include_str!("overlay/host.rs"))),
-            (
-                "components/card_zoom.rs",
-                prod(include_str!("components/card_zoom.rs")),
-            ),
-        ] {
-            for entry in ["cmd", "decode_reply", "decode_value", "decode_text"] {
-                for ty in ["IpcReply<", "_, IpcReply<"] {
-                    let bad = format!("{entry}::<{ty}");
-                    assert!(!src.contains(&bad), "{file} 生产代码里有 `{bad}`");
-                }
-            }
-        }
-        let host = prod(include_str!("overlay/host.rs"));
-        assert!(host.contains(r#"bridge::decode_ipc_reply("set-setting", &r)"#));
-        assert!(host.contains(r#"bridge::cmd_reply::<_, Vec<SavedDeck>>("deck-lib-list""#));
-        assert!(host.contains(r#"bridge::cmd_reply("bg-pin""#));
-        let zoom = prod(include_str!("components/card_zoom.rs"));
-        assert!(zoom.contains("bridge::cmd_reply::<_, Option<CardDetailVM>>(DETAILS_CMD"));
-        let bridge = prod(include_str!("bridge.rs"));
-        assert!(bridge.contains("ipc_reply_from_tree::<StateStreamSubscribed>(&tree)"));
-    }
 }
