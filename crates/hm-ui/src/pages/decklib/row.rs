@@ -90,12 +90,12 @@ fn toggle_edit(id: &str) {
     bump(Tick::Rows);
 }
 
-/// 「删除」：danger + 二次确认（§4.3）；成功后清掉该卡组的编辑 / 展开态并强制重载。
-fn delete_deck(tr: Tr, id: String) {
+/// 「删除」：danger + 二次确认（§4.3），确认框点名卡组（外部审阅 U13）；成功后清掉该卡组的编辑 / 展开态并强制重载。
+fn delete_deck(tr: Tr, id: String, name: String) {
     spawn_local(async move {
         let spec = ConfirmSpec {
             title: tr.get("decklib.delete"),
-            body: tr.get("decklib.deleteConfirm"),
+            body: tr.fmt("decklib.deleteConfirm", &[("name", name.as_str())]),
             // 没有 modal.deleteDeck.* 键：确认键用通用「确定」（同 TS confirmModal 不传 confirmLabel）
             confirm_label: String::new(),
             danger: true,
@@ -113,7 +113,7 @@ fn delete_deck(tr: Tr, id: String) {
             fail(tr.get("decklib.err.delete"));
             return;
         }
-        toast(ToastKind::Ok, tr.get("toast.cleared"));
+        toast(ToastKind::Ok, tr.get("decklib.deleted"));
         with_lib_mut(|m| m.forget_deck(&id));
         bump(Tick::Rows);
         reload(tr, true).await;
@@ -311,8 +311,8 @@ fn actions_view(
         move || toggle_edit(&id)
     };
     let delete = {
-        let id = row.id.clone();
-        move || delete_deck(tr, id.clone())
+        let (id, name) = (row.id.clone(), row.name.clone());
+        move || delete_deck(tr, id.clone(), name.clone())
     };
     let item = |glyph: &'static str,
                 label_key: &'static str,
@@ -576,5 +576,47 @@ pub(super) fn deck_item(env: Env, row: DeckRow) -> impl IntoView {
                 {form}
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// 外部审阅 U13（小的一半）的接线锁（确认框 / toast 走异步 + DOM，原生单测里跑不到，按源码锁）：删除确认框点名卡组，
+    /// 成功提示是「已删除卡组」而不是通用的「已清除」。只看用例模块之前的源码（本用例的字面量也在 row.rs 里）。
+    #[test]
+    fn delete_confirm_names_the_deck_and_toast_says_deleted() {
+        let src = include_str!("row.rs");
+        let src = &src[..src.find("#[cfg(test)]\nmod tests").expect("找不到用例模块")];
+        let start = src
+            .find("fn delete_deck(tr: Tr, id: String, name: String)")
+            .expect("源码里找不到 delete_deck");
+        let body = &src[start..];
+        let body = &body[..body.find("\n}\n").expect("delete_deck 没有收尾")];
+        assert!(
+            body.contains(r#"tr.fmt("decklib.deleteConfirm", &[("name", name.as_str())])"#),
+            "确认框正文没有点名卡组"
+        );
+        assert!(
+            body.contains(r#"tr.get("decklib.deleted")"#) && !body.contains("toast.cleared"),
+            "成功提示应为「已删除卡组」"
+        );
+        assert!(
+            src.contains("delete_deck(tr, id.clone(), name.clone())"),
+            "调用点没有把卡组名传进来"
+        );
+        for locale in [
+            include_str!("../../../../../locales/zh-CN.json"),
+            include_str!("../../../../../locales/en-US.json"),
+        ] {
+            let line = locale
+                .lines()
+                .find(|l| l.contains(r#""decklib.deleteConfirm":"#))
+                .expect("缺 decklib.deleteConfirm");
+            assert!(line.contains("{name}"), "确认文案没有 {{name}} 占位");
+            assert!(
+                locale.contains(r#""decklib.deleted":"#),
+                "缺 decklib.deleted"
+            );
+        }
     }
 }
