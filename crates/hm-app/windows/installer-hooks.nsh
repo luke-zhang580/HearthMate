@@ -39,6 +39,7 @@
     SetShellVarContext current
     RmDir /r "$APPDATA\HearthMate"
     System::Call 'advapi32::CredDeleteW(w "twitchOauth.HearthMate", i 1, i 0)'
+    System::Call 'advapi32::CredDeleteW(w "twitchRefresh.HearthMate", i 1, i 0)'
     System::Call 'advapi32::CredDeleteW(w "obsPassword.HearthMate", i 1, i 0)'
     System::Call 'advapi32::CredDeleteW(w "httpOverlayToken.HearthMate", i 1, i 0)'
   ${EndIf}

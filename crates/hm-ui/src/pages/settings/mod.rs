@@ -25,6 +25,7 @@ mod dom;
 mod hotkey;
 mod rows;
 mod skin;
+mod twitch;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -104,6 +105,8 @@ pub(crate) struct SettingsCtx {
     http_url: RwSignal<Option<String>>,
     /// 「清除全部战绩」旁的行内结果（只放失败原因，IR2-E-41）
     clear_msg: RwSignal<String>,
+    /// 主播组「连接 Twitch」的流程快照（外部审阅 U6，见 [`twitch`]）
+    twitch: twitch::TwitchUi,
 }
 
 /// 取设置页上下文（须在 [`SettingsPage`] 之下调用；皮肤 / 计数器两包的组件同样可用）。
@@ -181,6 +184,7 @@ impl SettingsCtx {
             nav: RwSignal::new(String::new()),
             http_url: http_overlay_url(app),
             clear_msg: RwSignal::new(String::new()),
+            twitch: twitch::TwitchUi::new(),
         }
     }
 

@@ -244,6 +244,11 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'MemReaderVM.sidecarImpl': '诊断',
   'MemReaderVM.offsetsSource': '诊断',
   'LoopHealthEntryVM.lastTickAt': '诊断',
+  // ── r15 外部审阅 U6：twitch-auth（Device Code 授权）只有 hm-ui 设置页调；TS 主窗只在回退包里、照旧手工粘贴令牌 ──
+  'TwitchAuthReply.userCode': 'WASM 页面读（TS 不读）',
+  'TwitchAuthReply.verificationUri': 'WASM 页面读（TS 不读）',
+  'TwitchAuthReply.expiresIn': 'WASM 页面读（TS 不读）',
+  'TwitchAuthReply.autoRefresh': 'WASM 页面读（TS 不读）',
 };
 
 /** 生成物里全部对象类型的顶层字段：`类型.字段`（`__` 起头的品牌字段只在编译期存在，不算）。 */

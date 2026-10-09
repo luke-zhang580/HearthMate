@@ -552,7 +552,11 @@ fn ir_d_24_uninstall_deletes_credentials() {
             .unwrap_or_else(|| panic!("读不到 {name}"))
         })
         .collect();
-    assert_eq!(keys.len(), 3, "ALL_SECRET_KEYS 应为三个密钥");
+    assert_eq!(
+        keys.len(),
+        4,
+        "ALL_SECRET_KEYS 应为四个密钥（含 U6 的 twitchRefresh）"
+    );
     for key in &keys {
         assert!(
             guarded.contains(&format!(

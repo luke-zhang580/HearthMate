@@ -10,7 +10,7 @@
 
 /// 全部应用命令名（snake_case），顺序照抄 `archive/electron-ts:src/main/ipcSchema.ts` 的
 /// `IPC_CHANNEL_POLICY`。
-pub const IPC_COMMANDS: [&str; 68] = [
+pub const IPC_COMMANDS: [&str; 69] = [
     "get_state",
     "renderer_ready",
     "set_lang",
@@ -87,4 +87,6 @@ pub const IPC_COMMANDS: [&str; 68] = [
     "get_settings_ui_schema",
     // WASM 批 5（w5-host-bg，O-05）：战棋随从 / 种族置顶与「记住置顶」的宿主写入（本局置顶在宿主内存）
     "bg_pin",
+    // r15 外部审阅 U6：Twitch Device Code 授权（连接 / 查进度 / 打开授权页 / 取消 / 断开），只限主窗
+    "twitch_auth",
 ];

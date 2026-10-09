@@ -5318,14 +5318,36 @@ pub fn build_http_client(settings: &SettingsSnapshot) -> Arc<dyn HttpClient> {
     build_http_client_from(&config)
 }
 
+/// 按设置里的代理口径建一个**原始** reqwest 阻塞客户端（不跟随重定向；手动 / 直连两路不改写诊断摘要，
+/// 跟随系统一路由 [`crate::system_proxy::system_mode_proxy`] 照常写——同一份设置，写的内容与取数客户端一致）。
+///
+/// 给要自己读 4xx 响应体的调用方用（Twitch 授权，[`crate::integrations::twitch_auth`]）；
+/// 取数一律走 [`build_http_client`]。建不起来把 reqwest 的错误原样交回，由调用方决定怎么降级。
 #[cfg(feature = "reqwest-net")]
-fn build_http_client_from(config: &hm_data::net::policy::ProxyConfig) -> Arc<dyn HttpClient> {
-    use hm_data::net::http_client::ReqwestHttpClient;
+pub fn build_raw_http_client(
+    settings: &SettingsSnapshot,
+) -> Result<reqwest::blocking::Client, reqwest::Error> {
+    let config = resolve_proxy_config(Some(&settings.proxy_mode), Some(&settings.proxy_url));
+    reqwest_builder_from(&config, false).build()
+}
+
+/// 按代理口径配好 reqwest 构建器（不跟随重定向）。`report` 为真时手动 / 直连两路改写诊断摘要
+/// [`crate::system_proxy::proxy_route_report`]（取数客户端报；旁路客户端不覆盖它）。
+#[cfg(feature = "reqwest-net")]
+fn reqwest_builder_from(
+    config: &hm_data::net::policy::ProxyConfig,
+    report: bool,
+) -> reqwest::blocking::ClientBuilder {
+    let set_report = |text: String| {
+        if report {
+            crate::system_proxy::set_proxy_route_report(text);
+        }
+    };
     let mut builder =
         reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none());
     if config.mode == Some("direct") {
         builder = builder.no_proxy();
-        crate::system_proxy::set_proxy_route_report("direct".to_string());
+        set_report("direct".to_string());
     } else if let Some(rules) = &config.proxy_rules {
         // CR-37：socks 需要 reqwest 的 `socks` 特性（工作区 Cargo.toml）；绕过串要换成
         // reqwest 的逗号口径，否则分号串整条被当成一个域名、本机地址也走代理。
@@ -5335,11 +5357,11 @@ fn build_http_client_from(config: &hm_data::net::policy::ProxyConfig) -> Arc<dyn
                     config.proxy_bypass_rules.as_deref().unwrap_or_default(),
                 );
                 builder = builder.proxy(proxy.no_proxy(reqwest::NoProxy::from_string(&bypass)));
-                crate::system_proxy::set_proxy_route_report(format!("manual {rules}"));
+                set_report(format!("manual {rules}"));
             }
             Err(e) => {
                 tracing::warn!("[net] 手动代理地址不可用，回落 reqwest 的系统代理口径：{e}");
-                crate::system_proxy::set_proxy_route_report(format!(
+                set_report(format!(
                     "manual {rules} rejected by reqwest, fell back to reqwest system proxy"
                 ));
             }
@@ -5349,7 +5371,13 @@ fn build_http_client_from(config: &hm_data::net::policy::ProxyConfig) -> Arc<dyn
         // 自带的系统代理匹配器，由解析器管全部来源）；`None` = 沿用 reqwest（其它平台 / 环境变量优先）
         builder = builder.proxy(proxy);
     }
-    match builder.build() {
+    builder
+}
+
+#[cfg(feature = "reqwest-net")]
+fn build_http_client_from(config: &hm_data::net::policy::ProxyConfig) -> Arc<dyn HttpClient> {
+    use hm_data::net::http_client::ReqwestHttpClient;
+    match reqwest_builder_from(config, true).build() {
         Ok(client) => Arc::new(ReqwestHttpClient::with_client(client)),
         Err(e) => {
             tracing::error!("[net] 取数客户端构建失败，本次会话离线：{e}");

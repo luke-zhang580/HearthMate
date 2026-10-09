@@ -525,6 +525,8 @@ const TYPED_COMMANDS = [
   'get_settings_ui_schema',
   // w5-host-bg（WASM 批 5，O-05）：新命令直接回契约类型 IpcReply<BgPinReply>
   'bg_pin',
+  // r15 外部审阅 U6：Twitch Device Code 授权，直接回契约类型 IpcReply<TwitchAuthReply>
+  'twitch_auth',
 ];
 
 test('IR2-A-04：命令回包类型化棘轮——`Result<Value, ()>` 只减不增，已类型化的命令不回退', () => {

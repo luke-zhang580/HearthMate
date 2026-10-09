@@ -402,6 +402,11 @@ fn click_button(env: SettingsCtx, ev: &web_sys::MouseEvent, btn: web_sys::Elemen
         "btn-settings-restore" => spawn_local(restore_data(tr, Some(btn), Value::Null)),
         "btn-settings-open-backups" => spawn_local(open_backups(tr)),
         "btn-expert-active-view" => reveal_expert_active(env),
+        "btn-twitch-connect"
+        | "btn-twitch-open"
+        | "btn-twitch-cancel"
+        | "btn-twitch-disconnect"
+        | "btn-twitch-copy-code" => super::twitch::click(env, &id, btn),
         "btn-skin-bg-pick" => spawn_local(pick_image(env, btn)),
         "btn-skin-bg-remove" => spawn_local(remove_image(env, btn)),
         "btn-hspath-browse" => {
@@ -994,7 +999,7 @@ pub(super) fn has_mode_snapshot(settings: &Map<String, Value>) -> bool {
 }
 
 /// 破坏性 / 需确认动作的确认框（TS `confirmByKey(id, danger)`：确认键 danger 时取 `modal.<id>.confirm`，否则通用「确定」）。
-fn confirm_spec(tr: Tr, id: &str, danger: bool) -> ConfirmSpec {
+pub(super) fn confirm_spec(tr: Tr, id: &str, danger: bool) -> ConfirmSpec {
     let dict = tr.now();
     ConfirmSpec {
         title: dict.text(&format!("modal.{id}.title")),
