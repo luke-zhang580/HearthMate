@@ -104,6 +104,32 @@ const FALLBACK_CSS =
   'border-bottom:1px solid var(--hm-err-line,transparent);' +
   'font:13px/1.4 var(--hm-font,sans-serif)';
 
+// 横幅上的「打开日志目录」（外部审阅 U7）：经 open_app_dir { kind: 'logs' } 打开应用自己的日志目录（上面那条
+// renderer_log 与 panic 记录都落在那里；open_logs_dir 开的是炉石日志目录，不是这里要的）。只在主窗包且有 Tauri 宿主
+// 时加——宿主只对主窗放行 open-app-dir（IPC_CHANNEL_POLICY），悬浮层窗口点了也是越权。调用失败（越权 / 打开失败 /
+// 同步抛）一律吞掉。按钮形状同 fatal.rs reload_button（.btn.secondary + CSSOM 写 margin-left:auto），插在「关闭」之前；
+// 已经有就不再加。两语写死，同横幅文案。
+function addLogsButton(banner) {
+  if (overlayPackage || typeof window.__TAURI__?.core?.invoke !== 'function') return;
+  if (document.getElementById('fatal-banner-logs')) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.id = 'fatal-banner-logs';
+  button.className = 'btn secondary';
+  button.textContent = 'Open logs folder / 打开日志目录';
+  button.style.setProperty('margin-left', 'auto');
+  button.addEventListener('click', () => {
+    try {
+      window.__TAURI__?.core?.invoke?.('open_app_dir', { kind: 'logs' })?.catch?.(() => {});
+    } catch {
+      // 宿主桥本身失败：吞掉
+    }
+  });
+  const dismiss = document.getElementById('fatal-banner-dismiss');
+  if (dismiss?.parentNode === banner) banner.insertBefore(button, dismiss);
+  else banner.append(button);
+}
+
 function bootFailed(err) {
   console.error('[hm-ui] boot failed', err);
   let detail = String(err?.message ?? err ?? '')
@@ -132,6 +158,12 @@ function bootFailed(err) {
   (document.getElementById('fatal-banner-text') ?? banner).textContent =
     `HearthMate failed to start: ${shown}. Restart the app; if this keeps happening, check the logs folder. ` +
     'HearthMate 界面启动失败，请重启应用；若持续出现，请查看日志目录。';
+  // 写文案之后再加（新造的横幅文案直接写在外框上，先加的钮会被 textContent 冲掉）
+  try {
+    addLogsButton(banner);
+  } catch {
+    // 加钮失败不影响横幅本身
+  }
   banner.classList.remove('hidden');
 }
 

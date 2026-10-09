@@ -9,6 +9,8 @@
  *   悬浮层包不预写。
  * - r13 w3-parity-fix P2-2（da22d716，R13-X5 补用例）：wasm 起不来（胶水 JS / wasm 加载、编译、实例化失败）时经
  *   `renderer_log` 落日志并写双语致命横幅；页面已有隐藏的静态横幅就复用；wasm 的 panic 兜底已挂出可见横幅时不覆盖。
+ * - 外部审阅 U7（r15 UI-S6）：主窗包有 Tauri 宿主时横幅带「打开日志目录」钮，点击调 `open_app_dir { kind: 'logs' }`，
+ *   失败吞掉；无宿主 / 悬浮层包不加。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -244,6 +246,30 @@ test('r13 w3-parity-fix P2-2（da22d716）：wasm 起不来时落 renderer_log �
     assert.equal(cmd, 'renderer_log');
     assert.equal(args.payload.level, 'error');
     assert.match(args.payload.message, /^\[hm-ui\] boot: glue 404 not found/);
+    // 「打开日志目录」：写完文案之后才加（没被 textContent 冲掉），点击经 open_app_dir 开应用日志目录
+    const logs = ctx.byId('fatal-banner-logs');
+    assert.equal(logs.parentElement, banner);
+    assert.ok(logs.classList.contains('btn') && logs.classList.contains('secondary'));
+    assert.match(logs.textContent ?? '', /Open logs folder/);
+    assert.match(logs.textContent ?? '', /打开日志目录/);
+    logs.click();
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1], ['open_app_dir', { kind: 'logs' }] as unknown);
+    // 宿主拒绝（越权 / 打开失败）或桥同步抛：吞掉，横幅原样
+    const win = ctx.window as unknown as Record<string, unknown>;
+    win.__TAURI__ = { core: { invoke: () => Promise.reject(new Error('forbidden')) } };
+    logs.click();
+    win.__TAURI__ = {
+      core: {
+        invoke: (): never => {
+          throw new Error('bridge gone');
+        },
+      },
+    };
+    logs.click();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(!banner.classList.contains('hidden'));
+    assert.equal(ctx.document.querySelectorAll('#fatal-banner-logs').length, 1);
   });
   // ② 主窗壳 / 状态页照 index.html 渲染的隐藏静态横幅：文案写进 #fatal-banner-text，摘掉 hidden
   await withDom(STATIC_BANNER('', true) + bootTag(BROKEN_GLUE), async (ctx) => {
@@ -252,6 +278,7 @@ test('r13 w3-parity-fix P2-2（da22d716）：wasm 起不来时落 renderer_log �
     assert.equal(ctx.document.querySelectorAll('#fatal-banner').length, 1, '复用，不再造一个');
     assert.ok(!ctx.byId('fatal-banner').classList.contains('hidden'));
     assert.match(ctx.byId('fatal-banner-text').textContent ?? '', /HearthMate failed to start/);
+    assert.equal(ctx.byId('fatal-banner-logs').parentElement, ctx.byId('fatal-banner'));
   });
   // ③ main() 同步段 panic：wasm 的 panic 兜底已挂出可见横幅（init 随 trap 拒绝）——只补日志、不覆盖它
   await withDom(
@@ -261,6 +288,23 @@ test('r13 w3-parity-fix P2-2（da22d716）：wasm 起不来时落 renderer_log �
       await runFailingBoot();
       assert.equal(ctx.byId('fatal-banner-text').textContent, 'Unexpected error: boom');
       assert.equal(calls.length, 1, '日志照落');
+      assert.equal(
+        ctx.document.getElementById('fatal-banner-logs'),
+        null,
+        '不往 wasm 的横幅里加钮',
+      );
     },
   );
+  // ④ 没有 Tauri 宿主（浏览器预览）/ 悬浮层包（宿主只对主窗放行 open-app-dir）：横幅照写，不加「打开日志目录」
+  await withDom(bootTag(BROKEN_GLUE), async (ctx) => {
+    await runFailingBoot();
+    assert.ok(!ctx.byId('fatal-banner').classList.contains('hidden'));
+    assert.equal(ctx.document.getElementById('fatal-banner-logs'), null);
+  });
+  await withDom(bootTag(BROKEN_GLUE, 'overlay'), async (ctx) => {
+    stubTauriLog(ctx);
+    await runFailingBoot();
+    assert.ok(!ctx.byId('fatal-banner').classList.contains('hidden'));
+    assert.equal(ctx.document.getElementById('fatal-banner-logs'), null);
+  });
 });
