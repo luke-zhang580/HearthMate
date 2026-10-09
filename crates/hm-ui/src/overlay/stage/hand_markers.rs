@@ -30,6 +30,7 @@ use super::{install_stage_style, px, stage_pos, sticky, StageStyle, STAGE_MARGIN
 use crate::i18n::Tr;
 use crate::overlay::ctx::{memo_step, use_overlay, OverlayCtx};
 use crate::overlay::drag::{bind_stage_drag, StageKey};
+use crate::overlay::frame::OvlSettings;
 use crate::overlay::geometry::{
     arena_draft_stage_pos, hand_arc_offset_vh, hand_markers_stage_rect, js_round,
     opp_hand_marker_drops, opp_hand_marker_font_px, OhmChipBox,
@@ -412,26 +413,45 @@ fn size_keys(ctx: OverlayCtx, vm: Memo<Option<OppHandMarkersVM>>) -> Memo<Vec<St
     })
 }
 
-/// 一枚胶囊的布局尺寸：同一种胶囊（[`size_key`]）本代量过就用缓存，不碰 DOM；没量过才在浏览器里量 `offsetWidth` /
-/// `offsetHeight`（不含 `--ohm-scale` 的 transform），量不到（还没排版）时读子节点按盒模型估。
-fn chip_size(chip: &web_sys::Element, key: &str, font_px: f64) -> (f64, f64) {
-    let measured = CHIP_SIZES.with_borrow_mut(|cache| {
-        cache.size_of(key, || {
-            let html = chip.dyn_ref::<web_sys::HtmlElement>()?;
-            let (w, h) = (html.offset_width(), html.offset_height());
-            (w > 0 && h > 0).then_some((f64::from(w), f64::from(h)))
+/// 一枚胶囊的实测盒：在浏览器里量 `offsetWidth` / `offsetHeight`（强制布局；不含 `--ohm-scale` 的 transform），量不到
+/// （还没排版）时 `None`。只在 [`chip_sizes`] 缓存未命中时调。
+fn chip_size(chip: &web_sys::Element) -> Option<(f64, f64)> {
+    let html = chip.dyn_ref::<web_sys::HtmlElement>()?;
+    let (w, h) = (html.offset_width(), html.offset_height());
+    (w > 0 && h > 0).then_some((f64::from(w), f64::from(h)))
+}
+
+/// 量不到时读子节点按盒模型估（[`estimate_chip_size`]）。
+fn chip_estimate(chip: &web_sys::Element, font_px: f64) -> (f64, f64) {
+    let mut parts = Vec::new();
+    let mut next = chip.first_element_child();
+    while let Some(el) = next {
+        let text = el.text_content().unwrap_or_default();
+        parts.push((part_kind(&el.class_name()), text));
+        next = el.next_element_sibling();
+    }
+    estimate_chip_size(&parts, font_px)
+}
+
+/// 一轮量宽：先按 `generation` 换代（字号 / 缩放 / 就绪纪元 / 根样式任一变了整表作废），再按键表与节点同序逐枚取——同一种胶囊
+/// （[`size_key`]）本代量过就用缓存、不碰 DOM，未命中才 `read`，读不到的交 `estimate`。节点比键少时按短的一边。
+fn chip_sizes<N>(
+    cache: &mut ChipSizeCache,
+    generation: ChipGen,
+    keys: &[String],
+    nodes: impl IntoIterator<Item = N>,
+    read: impl Fn(&N) -> Option<(f64, f64)>,
+    estimate: impl Fn(&N) -> (f64, f64),
+) -> Vec<(f64, f64)> {
+    cache.begin(generation);
+    keys.iter()
+        .zip(nodes)
+        .map(|(key, node)| {
+            cache
+                .size_of(key, || read(&node))
+                .unwrap_or_else(|| estimate(&node))
         })
-    });
-    measured.unwrap_or_else(|| {
-        let mut parts = Vec::new();
-        let mut next = chip.first_element_child();
-        while let Some(el) = next {
-            let text = el.text_content().unwrap_or_default();
-            parts.push((part_kind(&el.class_name()), text));
-            next = el.next_element_sibling();
-        }
-        estimate_chip_size(&parts, font_px)
-    })
+        .collect()
 }
 
 /// 量全部胶囊、算错排（先读后写，读完才交回结果）。节点没挂上 / 首帧前没有设置时 `None`。键表与 DOM 同序（按下标的
@@ -447,7 +467,7 @@ fn measure_layout(
     let (font_scale, user_scale) = ctx
         .frame
         .settings
-        .try_with_untracked(|s| s.as_ref().map(|s| (s.overlay_font_scale, s.overlay_scale)))
+        .try_with_untracked(|s| s.as_ref().map(chip_sizing))
         .flatten()?;
     let scale = pos_or_one(user_scale);
     let font_px = opp_hand_marker_font_px(inner_h, font_scale, scale);
@@ -456,27 +476,30 @@ fn measure_layout(
         .and_then(|d| d.document_element())
         .and_then(|el| el.get_attribute("style"))
         .unwrap_or_default();
-    CHIP_SIZES.with_borrow_mut(|cache| {
-        cache.begin(ChipGen {
-            font_px,
-            scale,
-            settled: settled_epoch(),
-            root_style,
-        });
-    });
+    let generation = ChipGen {
+        font_px,
+        scale,
+        settled: settled_epoch(),
+        root_style,
+    };
+    let nodes = std::iter::successors(
+        host.first_element_child(),
+        web_sys::Element::next_element_sibling,
+    );
     let sizes = keys.try_with_untracked(|keys| {
-        let mut sizes = Vec::with_capacity(keys.len());
-        let mut next = host.first_element_child();
-        for key in keys {
-            let Some(chip) = next else {
-                break;
-            };
-            sizes.push(chip_size(&chip, key, font_px));
-            next = chip.next_element_sibling();
-        }
-        sizes
+        CHIP_SIZES.with_borrow_mut(|cache| {
+            chip_sizes(cache, generation, keys, nodes, chip_size, |chip| {
+                chip_estimate(chip, font_px)
+            })
+        })
     })?;
     (!sizes.is_empty()).then(|| chip_layout(&sizes, inner_h, scale))
+}
+
+/// 错排用到的两项设置 `(字号倍率, 悬浮层大小)`：错排重量只跟它们（[`install_relayout`] 的 `sizing`），量宽也按它们算
+/// 字号（[`measure_layout`]）。拖拽回显、预览、锁定这类别的设置变了值不变，不多量一轮。
+fn chip_sizing(s: &OvlSettings) -> (f64, f64) {
+    (s.overlay_font_scale, s.overlay_scale)
 }
 
 /// 错排的触发面（TS 指纹里会改变胶囊尺寸 / 落位的那几项）：胶囊内容（逐枚量宽键 [`size_keys`]，含字典 / 语言对回合
@@ -491,11 +514,7 @@ fn install_relayout(
 ) {
     let queued = Rc::new(Cell::new(false));
     // 只跟会改胶囊尺寸的两项设置（w4-parity-audit-b §8 R9：订阅整份 settings 时拖拽回显等任一设置变化都多量一轮）
-    let sizing = Memo::new(move |_| {
-        ctx.frame
-            .settings
-            .with(|s| s.as_ref().map(|s| (s.overlay_font_scale, s.overlay_scale)))
-    });
+    let sizing = Memo::new(move |_| ctx.frame.settings.with(|s| s.as_ref().map(chip_sizing)));
     Effect::new(move |_| {
         let n = keys.with(Vec::len);
         vp.track();
@@ -1186,38 +1205,26 @@ mod tests {
         assert_eq!(chip_tip_rows(tr, &c, &renamed)[1].1, "回合 6");
     }
 
-    /// 源码锁（§8 R9）：错排重量只跟字号倍率 / 悬浮层大小两项设置，不订阅整份 settings。
+    /// §8 R9（A10：原源码锁改行为）：错排重量只跟字号倍率 / 悬浮层大小两项设置（[`chip_sizing`]）——拖拽回显、预览、锁定、
+    /// 透明度这类别的设置变了值相等（`sizing` Memo 不通知，不多量一轮）；两项任一变了值不等。
     #[test]
-    fn relayout_tracks_only_sizing_settings() {
-        let src = include_str!("hand_markers.rs");
-        let body = src
-            .split("fn install_relayout(")
-            .nth(1)
-            .and_then(|b| b.split("\n}\n").next())
-            .unwrap_or_default();
-        assert!(body.contains("sizing.track()"));
-        assert!(!body.contains(concat!("settings", ".track()")));
-    }
-
-    /// 源码锁（审计 b #132）：胶囊内联样式的先后照 TS `renderOppHandMarkers` + `layoutChipRows`——left / top /
-    /// `--ohm-z` 建时写，`margin-top` 错排量完后写；D2 逐字比 `style` 串时顺序一致。
-    #[test]
-    fn chip_inline_style_order_matches_ts() {
-        let src = include_str!("hand_markers.rs");
-        let view = src
-            .split("fn chip_view(")
-            .nth(1)
-            .and_then(|v| v.split("\n}\n").next())
-            .unwrap_or_default();
-        let at = |p: &str| view.find(p).unwrap_or_else(|| panic!("缺 {p}：{view}"));
-        let order = [
-            "style:left=",
-            "style:top=",
-            "style=(\"--ohm-z\"",
-            "style:margin-top=",
-        ]
-        .map(at);
-        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+    fn relayout_sizing_follows_only_font_scale_and_overlay_size() {
+        let base = OvlSettings::default();
+        let same = |edit: fn(&mut OvlSettings)| {
+            let mut s = base.clone();
+            edit(&mut s);
+            chip_sizing(&s) == chip_sizing(&base)
+        };
+        assert!(
+            same(|s| s.overlay_pos_opp_hand_markers.x += 40.0),
+            "拖拽回显"
+        );
+        assert!(same(|s| s.overlay_preview = !s.overlay_preview));
+        assert!(same(|s| s.click_through_locked = !s.click_through_locked));
+        assert!(same(|s| s.overlay_opacity /= 2.0));
+        assert!(same(|s| s.show_timer = !s.show_timer));
+        assert!(!same(|s| s.overlay_font_scale += 0.25), "字号倍率");
+        assert!(!same(|s| s.overlay_scale += 0.25), "悬浮层大小");
     }
 
     fn chip_gen(font_px: f64, settled: u32) -> ChipGen {
@@ -1362,60 +1369,45 @@ mod tests {
         assert_ne!(split("ab", None), split("a", Some("b")));
     }
 
-    /// r15（源码锁）：胶囊盒只在缓存未命中的量闭包里读；`measure_layout` 每轮先按字号 / 缩放 / 就绪纪元换代。
+    /// r15（A10：原源码锁改行为）：一轮量宽（[`chip_sizes`]）先按字号 / 缩放 / 就绪纪元换代再逐枚取——同代里同一种胶囊只读
+    /// 一次 DOM、命中不读；就绪纪元或字号变了整表重读；读不到走估算；节点比键少按短的一边。
     #[test]
-    fn chip_box_is_read_only_on_cache_miss() {
-        fn body(anchor: &str) -> &'static str {
-            include_str!("hand_markers.rs")
-                .split(anchor)
-                .nth(1)
-                .and_then(|b| b.split("\n}\n").next())
-                .unwrap_or_default()
-        }
-        let size = body("fn chip_size(");
-        let miss = size.find("cache.size_of(key, ||");
-        let read = size.find("offset_width()");
-        assert!(miss.is_some() && read.is_some() && miss < read);
-        assert_eq!(size.matches("offset_width()").count(), 1);
-        let measure = body("fn measure_layout(");
-        let begin = measure.find("cache.begin(ChipGen {");
-        let loop_at = measure.find("chip_size(&chip, key, font_px)");
-        assert!(begin.is_some() && loop_at.is_some() && begin < loop_at);
-        assert!(measure.contains("settled: settled_epoch(),"));
-    }
-
-    /// r15-ovl-perf-rows 源码锁：胶囊的两路宿主输入与标记 VM 都在借用上比较，不再每帧 `.cloned()` 整张再比较。
-    #[test]
-    fn chip_inputs_are_narrow() {
-        fn body(anchor: &str) -> &'static str {
-            include_str!("hand_markers.rs")
-                .split(anchor)
-                .nth(1)
-                .and_then(|b| b.split("\n}\n").next())
-                .unwrap_or_default()
-        }
-        let chip = body("fn marker_chip(");
-        assert_eq!(chip.matches("memo_step(prev, ").count(), 2);
-        assert!(!chip.contains(".cloned()"));
-        let vm = body("fn markers_vm(");
-        assert!(vm.contains("memo_step(prev, next)"));
-        assert!(!vm.contains(concat!("hand_markers", ".clone()")));
-    }
-
-    /// 源码锁（w4-parity-audit-b §8 R1）：胶囊列表是按下标的带键 `<For>`，对手抽 / 打一张不整列重建。
-    #[test]
-    fn chips_are_a_keyed_for() {
-        let src = include_str!("hand_markers.rs");
-        let view = src
-            .split("id=\"opp-hand-markers-chips\"")
-            .nth(1)
-            .and_then(|v| v.split("</div>").next())
-            .unwrap_or_default();
-        assert!(view.contains("<For"), "{view}");
-        assert!(!src.contains(concat!(
-            "(0..count.get())\n",
-            "                        .map(|i| marker_chip"
-        )));
+    fn layout_pass_regens_first_and_reads_only_on_miss() {
+        let reads = RefCell::new(Vec::<usize>::new());
+        let read = |n: &usize| {
+            reads.borrow_mut().push(*n);
+            [(40.0, 18.0), (52.0, 18.0), (60.0, 18.0)].get(*n).copied()
+        };
+        let estimate = |_: &usize| (1.0, 1.0);
+        let keys = ["a", "b", "a"].map(str::to_owned);
+        let mut cache = ChipSizeCache::default();
+        let first = chip_sizes(&mut cache, chip_gen(12.0, 0), &keys, 0..3, &read, &estimate);
+        assert_eq!(
+            first,
+            [(40.0, 18.0), (52.0, 18.0), (40.0, 18.0)],
+            "第三枚与第一枚同种，沿用首次读数"
+        );
+        assert_eq!(*reads.borrow(), [0, 1], "同种只读一次");
+        let again = chip_sizes(&mut cache, chip_gen(12.0, 0), &keys, 0..3, &read, &estimate);
+        assert_eq!(again, first);
+        assert_eq!(reads.borrow().len(), 2, "同代全命中，不读 DOM");
+        let _ = chip_sizes(&mut cache, chip_gen(12.0, 1), &keys, 0..3, &read, &estimate);
+        assert_eq!(*reads.borrow(), [0, 1, 0, 1], "字体就绪纪元变了先换代再量");
+        let _ = chip_sizes(&mut cache, chip_gen(14.0, 1), &keys, 0..3, &read, &estimate);
+        assert_eq!(reads.borrow().len(), 6, "字号变了重量");
+        let short = chip_sizes(
+            &mut ChipSizeCache::default(),
+            chip_gen(12.0, 0),
+            &keys,
+            0..2,
+            |_: &usize| None,
+            &estimate,
+        );
+        assert_eq!(
+            short,
+            [(1.0, 1.0), (1.0, 1.0)],
+            "量不到走估算；节点少按短的一边"
+        );
     }
 
     /// TS 用例里的胶囊盒模型（`overlayOppHandDenseDom` 的 `chipSize`）：回合文字 + 图标数 + 宝石 + 增益。

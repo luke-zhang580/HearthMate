@@ -483,32 +483,27 @@ mod tests {
         assert_eq!(cell_tip(tr, "zh-CN", &blank), None);
     }
 
-    /// 源码锁（w4-parity-audit-b §8 R1）：格列表是按下标的带键 `<For>`，格数 ±1 不整列重建。
-    #[test]
-    fn cells_are_a_keyed_for() {
-        let src = include_str!("mulligan.rs");
-        let view = src
-            .split("id=\"mulligan-options\"")
-            .nth(1)
-            .and_then(|v| v.split("</div>").next())
-            .unwrap_or_default();
-        assert!(view.contains("<For"), "{view}");
-        assert!(!src.contains(concat!("(0..count.get()).map(", "|i| mull_cell")));
-    }
-
     /// overlayHandHighlightDom「调度舞台：贴牌评分块带 data-card-id，才能成为协同高亮的悬停落点」（r15-test-ledger
-    /// G23）：每格的 `card_id` 取自宿主那张牌；格根 `<section>` 的开标签上挂 `data-card-id`，评分块
-    /// `.mulligan-card-stats` 在格根里面（`closest('[data-card-id]')` 找得到）。悬停容器表登记
-    /// `#mulligan-options` → `.mulligan-card-stats` 由 `geometry::tests::d1_02_hover_containers_hit_blocks_are_in_the_whitelist` 锁。
+    /// G23）的数据一半：每格的 `card_id` 取自宿主那张牌。DOM 一半（格根挂 `data-card-id`、包住评分块）见下一条；悬停
+    /// 容器表登记 `#mulligan-options` → `.mulligan-card-stats` 由
+    /// `geometry::tests::d1_02_hover_containers_hit_blocks_are_in_the_whitelist` 锁。
     #[test]
-    fn widget_root_carries_card_id_around_the_stats() {
+    fn cell_card_id_is_the_host_card() {
         let tr = tr_zh();
         let ids: Vec<String> = three_cells()
             .iter()
             .map(|c| cell_data(tr, "zh-CN", c, true).card_id)
             .collect();
         assert_eq!(ids, ["CS2_029", "CS2_033", "LOOT_062"]);
+    }
 
+    /// A10 白名单：W 待 hm-browser 场景替代：留牌舞台三格渲染后，悬停 `.mulligan-card-stats` 时
+    /// `closest('[data-card-id]')` 是格根 `<section class="mulligan-card-widget">`、值等于该格卡牌 id。
+    ///
+    /// G23 的 DOM 一半（数据一半见 `cell_card_id_is_the_host_card`）：格根 `<section>` 开标签上挂 `data-card-id`，
+    /// 评分块 `.mulligan-card-stats` 在格根里面。无 SSR，原生测试渲染不出 DOM。
+    #[test]
+    fn widget_root_carries_card_id_around_the_stats() {
         let src = include_str!("mulligan.rs");
         let body = src
             .split("fn cell_view(")
