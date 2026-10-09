@@ -204,7 +204,7 @@ test('NEW-ui-css-03：内容区 ≤949（出厂 1000 宽）选牌行胜率格只
       `<div class="deck-list arena-picks arena-ref-list">${row('ref')}</div>`;
     const pct = (id: string): Element => document.querySelector(`#${id} .pct`)!;
     const at = (w: number): CascadeEnv => ({ rules, containerWidth: w });
-    // 出厂 1000 宽（≈794）：胜率格 12px、数字字号 0（形状由 .shape::after 以 8px 绝对字号画）
+    // 出厂 1000 宽（≈794）：胜率格 12px、数字字号 0（形状由 .shape::after 画：主窗是 8px 宽的 CSS 图形，UI10）
     for (const w of [794, 614]) {
       assert.equal(usedValue(pct('pick'), 'width', at(w)), '12px', `@${w}：选牌胜率格没收窄`);
       assert.equal(usedValue(pct('pick'), 'font-size', at(w)), '0', `@${w}：百分比数字仍占宽`);

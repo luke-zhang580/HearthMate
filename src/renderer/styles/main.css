@@ -2229,7 +2229,7 @@ tr.match-detail-row td {
    百分比数字收进悬停键值表（appArena 的 setTipKv 本就有「牌组胜率 52%」），格宽 40 + 左右距 8 → 12 + 4，
    省出约 32px 给卡名；评分数字照旧可见。1280 宽（内容区约 1084px）不进这一档，E-32 的 1280 口径不变。
    参考榜（.arena-ref-list）没有评分列、胜率是行上唯一的数字，不收。
-   font-size:0 只作用于数字本身：形状由 .shape::after 以 8px 绝对字号画（tokens.css），不受影响；
+   font-size:0 只作用于数字本身：形状由 .shape::after 画（tokens.css；主窗是 8px 宽的 CSS 图形，UI10），不受影响；
    gap 归零——字号 0 的数字仍是一个零宽弹性项，2px 间距会把 8px 形状挤出 12px 格（内距 2 + 2）。 */
 @container (max-width: 949px) {
   .arena-picks:not(.arena-ref-list) .deck-row .pct {
