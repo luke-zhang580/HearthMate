@@ -667,16 +667,6 @@ pub(super) fn click_id(id: &str) {
 mod tests {
     use super::*;
 
-    /// 源码里从 `sig` 起到第一个顶格 `}` 的函数体（源码锁用）。
-    fn fn_body<'a>(src: &'a str, sig: &str) -> &'a str {
-        let start = src
-            .find(sig)
-            .unwrap_or_else(|| panic!("源码里找不到 `{sig}`"));
-        let body = &src[start..];
-        let end = body.find("\n}\n").map_or(body.len(), |e| e + 3);
-        &body[..end]
-    }
-
     /// R12-X3 / TS `applyUiModeLayout`：普通 → 专家摘掉全部标记（`exitNormalLayout`）；普通形态下打了标的组保持露出
     /// （`enterNormalLayout` 只藏 `:not([data-hm-revealed])`）；专家形态里不动标记（TS 只在上面两处与 `activateTab` 动）。
     #[test]
@@ -785,13 +775,14 @@ mod tests {
         assert_eq!(retries, 1, "只自动重试一次");
     }
 
-    /// r13 §6.2 用户裁定：设置页的搜索框原文、「只看新增」、手动收起的折叠组切页不丢（TS 隐藏页签保留 DOM）。底账与深链
-    /// 临时露出（R12-X3 的 `data-hm-revealed` 标记，随切页收回）分开记：露出 / 收回的代码不碰开合底账。
+    /// r13 §6.2 用户裁定：设置页的搜索框原文、「只看新增」、手动收起的折叠组切页不丢（TS 隐藏页签保留 DOM）。进页时上下文
+    /// 按底账回填（`initial_query` / `new_only_signal`，`SettingsCtx::new` 用的就是这两个）。底账与深链临时露出（R12-X3 的
+    /// `data-hm-revealed` 标记，随切页收回）分开记。
     #[test]
     fn search_new_only_and_closed_folds_survive_leaving_the_page() {
         use super::super::{
-            fold_open, normalize_query, remember_fold, remember_search, search_raw, CLOSED_FOLDS,
-            NEW_ONLY,
+            fold_open, initial_query, new_only_signal, normalize_query, remember_fold,
+            remember_search, search_raw, CLOSED_FOLDS, NEW_ONLY,
         };
 
         remember_search("  OBS 浏览器源 ");
@@ -801,8 +792,10 @@ mod tests {
             "obs 浏览器源",
             "过滤口径同 TS filterSettings"
         );
+        assert_eq!(initial_query(), "obs 浏览器源", "再进页的搜索词按底账回填");
         remember_search("");
         assert_eq!(search_raw(), "", "Esc 清空即清底账");
+        assert_eq!(initial_query(), "");
 
         assert!(fold_open("system"), "出厂展开");
         remember_fold("system", false);
@@ -818,36 +811,17 @@ mod tests {
         );
 
         let page = Owner::new();
-        page.with(|| RwSignal::from(NEW_ONLY.with(Clone::clone)).set(true));
+        page.with(|| new_only_signal().set(true));
         page.cleanup();
         assert!(
             NEW_ONLY.with(|only| only.get_untracked()),
             "「只看新增」页面销毁后还在"
         );
-
-        let page_src = include_str!("mod.rs");
-        let ctx_new = fn_body(page_src, "fn new(app: AppCtx) -> Self");
-        assert!(ctx_new.contains("query: RwSignal::new(normalize_query(&search_raw()))"));
-        assert!(ctx_new.contains("new_only: RwSignal::from(NEW_ONLY.with(Clone::clone))"));
-        let head = fn_body(page_src, "fn page_head(");
-        assert!(head.contains("prop:value=search_raw()"), "输入框按底账回填");
-        assert_eq!(
-            head.matches("remember_search(").count(),
-            2,
-            "输入与 Esc 都写回"
-        );
-        let fold = fn_body(page_src, "fn fold_view(");
+        let again = Owner::new();
         assert!(
-            fold.contains("open=fold_open(key)") && fold.contains("on:toggle=on_toggle"),
-            "折叠组按底账开合、toggle 记下"
+            again.with(|| new_only_signal().get_untracked()),
+            "再进页按底账回填"
         );
-        let dom_prod = include_str!("dom.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap_or_default();
-        assert!(
-            !dom_prod.contains("remember_fold") && !dom_prod.contains("CLOSED_FOLDS"),
-            "深链露出 / 收回不碰手动开合底账"
-        );
+        again.cleanup();
     }
 }

@@ -171,7 +171,7 @@ impl SettingsCtx {
                         .is_some_and(|mode| mode != "expert")
                 })
             }),
-            query: RwSignal::new(normalize_query(&search_raw())),
+            query: RwSignal::new(initial_query()),
             row_errors: RwSignal::new(HashMap::new()),
             skin_issues: RwSignal::new(None),
             frame,
@@ -179,7 +179,7 @@ impl SettingsCtx {
             update_src: Memo::new(move |_| hs.with(|h| h.update_src)),
             expert_active,
             book,
-            new_only: RwSignal::from(NEW_ONLY.with(Clone::clone)),
+            new_only: new_only_signal(),
             note: RwSignal::new((false, 0, 0)),
             nav: RwSignal::new(String::new()),
             http_url: http_overlay_url(app),
@@ -264,6 +264,16 @@ fn remember_search(raw: &str) {
 /// 搜索词的过滤口径（TS `filterSettings`：去首尾空白、转小写）。
 fn normalize_query(raw: &str) -> String {
     raw.trim().to_lowercase()
+}
+
+/// 进页时的搜索词：按底账里的原文回填后的过滤口径（[`SettingsCtx::new`]）。
+fn initial_query() -> String {
+    normalize_query(&search_raw())
+}
+
+/// 进页时「只看新增」的句柄：与页外底账是同一个信号，页面销毁后值还在（[`SettingsCtx::new`]）。
+fn new_only_signal() -> RwSignal<bool> {
+    RwSignal::from(NEW_ONLY.with(Clone::clone))
 }
 
 /// 折叠组进页时展开与否（用户收起过的保持收起）。
