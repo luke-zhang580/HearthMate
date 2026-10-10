@@ -949,6 +949,53 @@ test('矩形上报：同一帧合并；集合不变不重发，ignore 或矩形�
   });
 });
 
+test('矩形上报（W4、R15）：invoke 被拒或回失败信封时按 50 / 200 / 800 ms 退避重发同一组矩形，收下即停；一直被拒补发三次后同内容不再发', async () => {
+  await withDom('<div class="panel" id="a"></div>', async (ctx) => {
+    const host = fakeTauri();
+    const original = host.tauri.core.invoke.bind(host.tauri.core);
+    const sentAt: number[] = [];
+    const payloads: unknown[] = [];
+    const replies: unknown[] = [];
+    let refuseRest = false;
+    host.tauri.core.invoke = (cmd, args) => {
+      if (cmd !== 'overlay_set_ignore') return original(cmd, args);
+      sentAt.push(Date.now());
+      payloads.push(args?.payload);
+      const next = replies.length > 0 ? replies.shift() : refuseRest ? new Error('busy') : null;
+      return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+    };
+    const api = (await loadApi()).createTauriOverlayApi(host.tauri);
+    const a = ctx.byId('a');
+    stubRect(a, { x: 0, y: 0, w: 100, h: 100 });
+    const gap = (i: number): number => sentAt[i]! - sentAt[i - 1]!;
+
+    // 先被拒（Promise reject），再回失败信封 { ok: false }，第三次收下
+    replies.push(new Error('busy'), { ok: false, error: 'forbidden' });
+    void call<Promise<void>>(api, 'overlaySetIgnore', false);
+    await waitFor(() => sentAt.length === 1);
+    await delay(25);
+    assert.equal(sentAt.length, 1, '被拒后不立刻补发（退避）');
+    await waitFor(() => sentAt.length === 3, 1000);
+    assert.ok(gap(1) >= 45, `第一次补发约等 50 ms，实际 ${gap(1)} ms`);
+    assert.ok(gap(2) >= 190, `第二次补发约等 200 ms，实际 ${gap(2)} ms`);
+    assert.deepEqual(payloads[1], payloads[0], '重发的是同一组矩形');
+    assert.deepEqual(payloads[2], payloads[0]);
+    await delay(100);
+    assert.equal(sentAt.length, 3, '收下后不再重发');
+
+    // 内容变了照常发；之后一直被拒：补发三次（计数已因收下清零）后停，同内容的自然触发不再发
+    refuseRest = true;
+    stubRect(a, { x: 40, y: 0, w: 100, h: 100 });
+    a.setAttribute('style', 'left:40px');
+    await waitFor(() => sentAt.length === 7, 2000);
+    assert.ok(gap(6) >= 790, `第三次补发约等 800 ms，实际 ${gap(6)} ms`);
+    await delay(100);
+    a.setAttribute('style', 'left:40px;top:0');
+    await delay(100);
+    assert.equal(sentAt.length, 7, '补发用尽：同内容不再重发');
+  });
+});
+
 test('矩形上报（D-8）：锁定态不报三枚舞台拖柄，锁定翻转即重采一次', async () => {
   await withDom(
     '<div class="panel" id="p"></div><div class="mulligan-handle" id="h1"></div>' +

@@ -626,6 +626,13 @@ export const OVERLAY_RECT_SEL: string = OVERLAY_IGNORE_CLOSEST_SEL;
 export const OVERLAY_RECT_MIN_INTERVAL_MS = 16;
 
 /**
+ * 上报被宿主拒绝后补发的递增退避（毫秒，第 n 次补发等第 n 项，项数即补发上限；W4、R15）：与 WASM 悬浮层
+ * `overlay/hit.rs` 的 `RESEND_BACKOFF_MS` 同口径。宿主短暂繁忙时撑过约 1 s；一直拒绝（ACL / 命令未登记）时用尽
+ * 即停，同内容不再重发，内容变了照常发。
+ */
+const OVERLAY_RECT_RESEND_BACKOFF_MS: readonly number[] = [50, 200, 800];
+
+/**
  * 悬浮层 / 独立面板 `setSetting` 的前端白名单（与宿主 `crates/hm-app/src/settings.rs` 的同名常量
  * 构成纵深：前端先滤、宿主再滤）。不在表里的键**静默丢弃、回 `undefined`**——宿主那边加了可写键而
  * 这里没跟，悬浮层点了没反应也不报错（IR2-A-11），所以 `tauriBridge.test.ts` 读 settings.rs 逐项对拍。
@@ -689,6 +696,9 @@ interface IgnoreReporter {
  * 所以这里额外挂 MutationObserver（属性 + 子树）与 window.resize，用 rAF 合并到每帧一次，
  * 再按去重键判断是否真发 IPC——静止时零流量，拖拽时 60 fps 跟手。
  *
+ * 去重按发送结果记账（W4）：invoke 被拒、或回包是失败信封 `{ ok: false }`，退避后作废去重键重发（见
+ * `settled`）；改前先记键再发、结果不看，失败一次宿主就一直用旧矩形，穿透区停在旧位置挡住游戏点击。
+ *
  * 观察从第一次 `report()` 起。全屏悬浮层首帧由 overlayFrame.syncClickThroughLock 主动报一次
  * （IR-F-01：宿主对空矩形恒穿透、穿透态收不到指针事件，只等指针事件会死锁）；独立面板窗不走
  * 穿透、从不报——所以这里不在构造时自启（那会让面板窗的矩形盖掉全屏层的）。
@@ -697,6 +707,8 @@ function createIgnoreReporter(g: TauriGlobal): IgnoreReporter {
   let lastIgnore = true;
   let lastKey = '';
   let lastSentAt = 0;
+  /** 宿主连续拒绝后已排下的补发次数（成功即清零） */
+  let resends = 0;
   let scheduled = false;
   let observing = false;
 
@@ -710,10 +722,32 @@ function createIgnoreReporter(g: TauriGlobal): IgnoreReporter {
     lastKey = key;
     lastSentAt = now();
     const payload: OverlayIgnorePayload = { ignore: lastIgnore, rects };
-    void g.core.invoke(
-      ipcCommandName('overlay-set-ignore'),
-      ipcArgs('overlay-set-ignore', [payload]),
-    );
+    g.core
+      .invoke(ipcCommandName('overlay-set-ignore'), ipcArgs('overlay-set-ignore', [payload]))
+      .then(
+        (reply) => settled(key, (reply as { ok?: unknown } | null | undefined)?.ok === false),
+        () => settled(key, true),
+      );
+  };
+
+  /**
+   * 一次上报落定（W4、R15）：成功清零补发计数；被拒且去重键还是这次的内容，就按
+   * `OVERLAY_RECT_RESEND_BACKOFF_MS` 退避，到点时键仍是这次的内容才作废并排一次采样（静止画面不会再有别的
+   * 触发）。退避期内同内容的自然触发照旧被去重挡住，不提前把补发用光；其间发过别的内容就不动（那次自己回报）。
+   */
+  const settled = (key: string, refused: boolean): void => {
+    if (!refused) {
+      resends = 0;
+      return;
+    }
+    const wait: number | undefined = OVERLAY_RECT_RESEND_BACKOFF_MS[resends];
+    if (key !== lastKey || wait === undefined) return;
+    resends += 1;
+    setTimeout(() => {
+      if (key !== lastKey) return;
+      lastKey = '';
+      schedule();
+    }, wait);
   };
 
   const schedule = (): void => {
