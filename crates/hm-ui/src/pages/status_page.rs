@@ -31,6 +31,8 @@ use wasm_bindgen::JsCast;
 
 pub(crate) use self::about::open_about;
 pub(crate) use self::actions::{action_button, report_refused, set_ui_mode, write_setting, Env};
+// 「打开日志目录」不带按钮 loading 态（壳的「战绩没能保存」toast 动作，C8）
+pub(crate) use self::actions::open_logs_dir;
 // 浏览器源地址脱敏（设置页主播组同用）
 pub(crate) use self::model::masked_http_overlay_url;
 pub(crate) use self::sidebar::sidebar_status;

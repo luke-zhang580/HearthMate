@@ -16,10 +16,11 @@
 
 use hm_contract::types::{
     ArenaOfferVM, ArenaRedraftVM, ArenaSeasonVM, CardsDbStatus, HotkeyRegisterFailure,
+    LostMatchesVM,
 };
 use serde::Deserialize;
 
-/// `hs` 的主窗精简结构（契约 `HsVM` 46 个字段里的 11 个）。状态页的运行状态行已改读宿主 `status.page`，
+/// `hs` 的主窗精简结构（契约 `HsVM` 47 个字段里的 12 个）。状态页的运行状态行已改读宿主 `status.page`，
 /// 不再读 `hs` 的子 VM。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
@@ -48,6 +49,8 @@ pub struct MainHs {
     pub arena_redraft: Option<ArenaRedraftVM>,
     /// 设置页热键行内错误（`pages/settings/hotkey.rs:104`）
     pub hotkey_register_failures: Option<Vec<HotkeyRegisterFailure>>,
+    /// 壳的「刚才那局战绩没能保存」toast（C8，`app/lost_matches.rs`）
+    pub lost_matches: Option<LostMatchesVM>,
 }
 
 /// `opp` 的主窗精简结构（契约 `OppVM` 16 个字段里的 2 个）。

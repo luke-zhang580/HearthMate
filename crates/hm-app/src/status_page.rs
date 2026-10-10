@@ -798,27 +798,40 @@ fn store_issue_text(issue: &StoreIssue) -> UiText {
 }
 
 /// `#st-pending-matches`（`app.ts:1832-1853`，T-02）：有挂起才露出；永久失败 / spill 异常 err，其余 warn。
+///
+/// C8：本次运行有对局没能保存（`hs.lostMatches`）时同一行也露出（err），句末接「本次运行有 N 局没能保存」；
+/// 只有这一句（重试队列空着，丢在投递 panic 上）时动作是导出诊断包（详情在日志里），同追踪线程行。
 fn pending_matches_line(hs: &HsVM) -> Option<Line> {
-    let p = hs.pending_match_writes.as_ref()?;
+    let lost = hs
+        .lost_matches
+        .as_ref()
+        .filter(|l| l.count > 0)
+        .map(|l| UiText::plural("status.lostMatches", l.count, no_vars()));
+    let Some(p) = hs.pending_match_writes.as_ref() else {
+        return lost.map(|text| Line::new(StatusTone::Err, text).act(diagnostics_act()));
+    };
     let detail = UiText::with_vars(
         "status.pendingMatchesDetail",
         [("retrying", num(p.retrying)), ("failed", num(p.failed))],
     );
     let spill = p.spill_error.as_deref().filter(|e| !e.is_empty());
-    let text = match spill {
-        Some(err) => UiText::join(
-            vec![
-                detail,
-                UiText::with_vars("status.pendingMatchesSpillError", [("err", user_err(err))]),
-            ],
-            "; ",
-        ),
-        None => detail,
-    };
-    let tone = if p.failed != 0 || spill.is_some() {
+    let mut parts = vec![detail];
+    if let Some(err) = spill {
+        parts.push(UiText::with_vars(
+            "status.pendingMatchesSpillError",
+            [("err", user_err(err))],
+        ));
+    }
+    let tone = if p.failed != 0 || spill.is_some() || lost.is_some() {
         StatusTone::Err
     } else {
         StatusTone::Warn
+    };
+    parts.extend(lost);
+    let text = if parts.len() == 1 {
+        parts.remove(0)
+    } else {
+        UiText::join(parts, "; ")
     };
     Some(
         Line::new(tone, text)
@@ -1932,8 +1945,8 @@ mod tests {
     use super::*;
     use hm_core::types::{
         ArenaDeckFrameStat, CardsDbRelatedError, CatchupVM, DipRect, HsWindowVM, IngestIssue,
-        LoopHealthVM, NetHealthVM, PendingMatchWritesVM, RestoreNoticeVM, StatusPageRowVM,
-        StatusVM,
+        LoopHealthVM, LostMatchesVM, NetHealthVM, PendingMatchWritesVM, RestoreNoticeVM,
+        StatusPageRowVM, StatusVM,
     };
 
     /// 一切正常的底（照 `src/test/fixtures/entry.ts` 的 `baseState`）：找到炉石与日志目录、炉石在跑、卡库就绪、
@@ -3224,6 +3237,55 @@ mod tests {
             labels(&row.actions),
             vec![(StatusActionKind::OpenDataDir, "act.openDataDir", None)]
         );
+    }
+
+    /// C8：本次运行有对局没能保存——重试队列空着时同一行单独露出（err、复数句、动作导出诊断包）；与挂起 / 失败
+    /// 并存时句末接上、动作仍是打开数据目录；计数 0 当作没丢。
+    #[test]
+    fn pending_matches_row_reports_lost_matches() {
+        let mut fx = Fx::healthy();
+        fx.hs.lost_matches = Some(LostMatchesVM {
+            count: 2,
+            last_at: 1_700_000_000_000,
+        });
+        let row = fx.row("st-pending-matches").expect("丢了局就露出");
+        assert_eq!(render(&row.text), "status.lostMatches|n=2");
+        assert_eq!(row.tone, StatusTone::Err);
+        assert_eq!(
+            labels(&row.actions),
+            vec![(
+                StatusActionKind::ExportDiagnostics,
+                "btn.exportDiagnostics",
+                None
+            )]
+        );
+
+        fx.hs.lost_matches = Some(LostMatchesVM {
+            count: 1,
+            last_at: 1_700_000_000_000,
+        });
+        fx.hs.pending_match_writes = Some(PendingMatchWritesVM {
+            retrying: 1,
+            ..PendingMatchWritesVM::default()
+        });
+        let row = fx.row("st-pending-matches").expect("露出");
+        assert_eq!(
+            render(&row.text),
+            "status.pendingMatchesDetail|retrying=1,failed=0; status.lostMatches|n=1"
+        );
+        assert_eq!(
+            row.tone,
+            StatusTone::Err,
+            "只是重试中本该 warn，丢了局升 err"
+        );
+        assert_eq!(
+            labels(&row.actions),
+            vec![(StatusActionKind::OpenDataDir, "act.openDataDir", None)]
+        );
+
+        fx.hs.pending_match_writes = None;
+        fx.hs.lost_matches = Some(LostMatchesVM::default());
+        assert!(fx.row("st-pending-matches").is_none(), "计数 0 当作没丢");
     }
 
     /// 冷启动追赶（C2-08）：info，阶段 / MB / 百分比。

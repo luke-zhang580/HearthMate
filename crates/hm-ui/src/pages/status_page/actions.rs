@@ -337,6 +337,17 @@ pub(crate) fn open_logs(tr: Tr, busy: RwSignal<bool>) {
     ));
 }
 
+/// 「打开日志目录」，不挂按钮 loading 态（C8：壳的「刚才那局战绩没能保存」toast 动作）；失败同 [`open_logs`] 弹 err toast。
+pub(crate) fn open_logs_dir(tr: Tr) {
+    spawn_local(open_dir(
+        tr,
+        "open-logs-dir",
+        Value::Null,
+        ("status.openLogsFailed", "Could not open logs folder"),
+        None,
+    ));
+}
+
 /// 打开目录类命令（`open-logs-dir` / `open-backups-dir` / `open-app-dir`）：`{ok:false}` 给本地化说法，
 /// 桥拒绝给原文（TS `errorText(err)`）。
 async fn open_dir(

@@ -658,6 +658,8 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
     if has_host {
         bind_host_events(ctx, clip);
     }
+    // C8：宿主报本次运行又有对局没存上（`hs.lostMatches` 涨了）：弹 warn toast，页面首帧只记基线
+    super::lost_matches::install(ctx);
 
     let update_version = Memo::new(move |_| {
         state.with(|s| {

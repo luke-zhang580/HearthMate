@@ -342,6 +342,10 @@ const STATE_TEMPLATE: &str = r##"{
       "failed": 1,
       "spillError": "EACCES"
     },
+    "lostMatches": {
+      "count": 1,
+      "lastAt": 1700000000000
+    },
     "storeIssues": [
       {
         "store": "matches",

@@ -2356,6 +2356,17 @@ contract! {
 }
 
 contract! {
+    /// 本次运行里没能保存的对局（`HsVM.lostMatches`，C8）：落库线程投递 panic 时那份 drain 里带的已完成对局、
+    /// 落库重试队列判永久失败（`invalid`）放弃的对局。只增不减，进程重启归零。
+    pub struct LostMatchesVM {
+        /// 累计局数（本次运行）
+        pub count: i64,
+        /// 最近一次判定的时刻（epoch ms）
+        pub last_at: i64,
+    }
+}
+
+contract! {
     /// 本赛季本地竞技场摘要（`HsVM.arenaSeason`）。
     pub struct ArenaSeasonVM {
         pub games: i64,
@@ -2462,6 +2473,9 @@ contract! {
         /// 战绩落库受控重试队列（T-02/T-04）。i18n: status.pendingMatches
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pending_match_writes: Option<PendingMatchWritesVM>,
+        /// 本次运行没能保存的对局（C8）；一局没丢时缺省。i18n: status.lostMatches / lostMatch.toast
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub lost_matches: Option<LostMatchesVM>,
         /// 战绩 / 卡组库 / 品质档案的存档问题。i18n: status.storeIssue.*
         #[serde(skip_serializing_if = "Option::is_none")]
         pub store_issues: Option<Vec<StoreIssue>>,

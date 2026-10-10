@@ -841,6 +841,17 @@ pub struct MatchLanded {
     pub failed: bool,
 }
 
+/// 本次运行没能保存的对局（`HsVM.lostMatches`，C8）：只增不减，进程重启归零。
+///
+/// 两个来源都记在这里：持久化线程投递 panic 时那份 drain 里带的对局（[`Stores::note_lost_matches`]，
+/// 由 `app.rs` 的健康回调调用）、重试队列判永久失败（`invalid`）放弃的对局（`Stores::enqueue_failure`）。
+/// 不是锁、不进锁序表：两个原子量各自读写，帧里偶尔读到「计数已涨、时刻还是上一次」无妨。
+#[derive(Debug, Default)]
+struct LostMatches {
+    count: AtomicI64,
+    last_at: AtomicI64,
+}
+
 /* ───────────────────────── 品质档案桥 ───────────────────────── */
 
 /// `hm_core::tracker::QualityStore`（Tracker 要的那一面）→ [`Stores::with_quality`]。
@@ -1001,6 +1012,8 @@ pub struct Stores {
     matches_clear_epoch: std::sync::atomic::AtomicU64,
     memo: OrderedMutex<StateMemo>,
     revisions: Revisions,
+    /// 本次运行没能保存的对局（C8，`hs.lostMatches`）。
+    lost_matches: LostMatches,
     /// 竞技场 contains 静默窗到期时刻；0 = 没有在跑的窗口。
     arena_contains_due: AtomicI64,
     /// 卡库加载者之间的互斥（AR-02）：`load` / `refresh_*` 分段执行、写锁只在换索引时短持，
@@ -1440,6 +1453,7 @@ impl Stores {
             matches_clear_epoch: std::sync::atomic::AtomicU64::new(0),
             memo: OrderedMutex::new(LockRank::Memo, StateMemo::default()),
             revisions: Revisions::default(),
+            lost_matches: LostMatches::default(),
             arena_contains_due: AtomicI64::new(0),
             cards_load_gate: OrderedMutex::new(LockRank::CardsLoadGate, ()),
             cards_loading: AtomicBool::new(false),
@@ -2447,11 +2461,19 @@ impl Stores {
         let mut queue = lock_or_recover(&self.queue);
         let now = Clock::System.now_ms();
         if outcome == MatchDeliverOutcome::Permanent {
+            let reason = reason.unwrap_or(FailedMatchReason::Invalid);
             queue.failed.push(FailedMatchWrite {
                 record: record.clone(),
-                reason: reason.unwrap_or(FailedMatchReason::Invalid),
+                reason,
                 at: now,
             });
+            drop(queue);
+            // C8：`invalid` 是真放弃了（`hs.pendingMatchWrites.failed` 加一）；exhausted 只是暂停重试，
+            // 写盘恢复 / 下次启动还会重投，不算丢
+            if !reason.is_retryable() {
+                tracing::error!("[matches] 战绩判永久失败、放弃落库（ts={}）", record.ts);
+                self.note_lost_matches(1, now);
+            }
             return;
         }
         let key = pending_match_key(record);
@@ -2516,6 +2538,28 @@ impl Stores {
             retrying: i64::try_from(queue.pending.len() + parked).unwrap_or(i64::MAX),
             failed: i64::try_from(queue.failed.len() - parked).unwrap_or(i64::MAX),
             spill_error: queue.spill_error.clone(),
+        })
+    }
+
+    /// 记下 `n` 局没能保存的对局（C8）：持久化线程投递 panic 时那份 drain 里的对局数（`app.rs` 健康回调），
+    /// 以及重试队列判永久失败放弃的一局（`Stores::enqueue_failure`）。`n == 0` 不记。
+    pub fn note_lost_matches(&self, n: u32, now: i64) {
+        if n == 0 {
+            return;
+        }
+        self.lost_matches.last_at.store(now, Ordering::Relaxed);
+        self.lost_matches
+            .count
+            .fetch_add(i64::from(n), Ordering::Relaxed);
+    }
+
+    /// `HsVM.lostMatches`（C8）：本次运行一局没丢时缺省。
+    #[must_use]
+    pub fn lost_matches_vm(&self) -> Option<hm_core::types::LostMatchesVM> {
+        let count = self.lost_matches.count.load(Ordering::Relaxed);
+        (count > 0).then(|| hm_core::types::LostMatchesVM {
+            count,
+            last_at: self.lost_matches.last_at.load(Ordering::Relaxed),
         })
     }
 
@@ -6718,6 +6762,49 @@ mod tests {
         assert_eq!(s.matches_revision(), 0);
         assert_eq!(s.with_matches(|m| m.len()), 0);
         assert!(s.pending_match_writes_vm().is_none());
+    }
+
+    /// C8：本次运行没能保存的对局——重试队列判 `invalid` 永久失败（`pendingMatchWrites.failed` 加一）记一局；
+    /// exhausted（暂停重试，写盘恢复 / 下次启动还会重投）不算；持久化线程投递 panic 报来的局数照加，0 局不记。
+    #[test]
+    fn lost_matches_count_abandoned_writes_and_dropped_drains() {
+        use hm_data::matches::pending::{FailedMatchReason, MatchDeliverOutcome};
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        assert!(s.lost_matches_vm().is_none(), "一局没丢时缺省");
+        let rec = hm_core::types::MatchRecord {
+            ts: 1,
+            result: "WON".to_string(),
+            ..hm_core::types::MatchRecord::default()
+        };
+        s.enqueue_failure(
+            &rec,
+            false,
+            5,
+            MatchDeliverOutcome::Permanent,
+            Some(FailedMatchReason::Exhausted),
+        );
+        assert!(s.lost_matches_vm().is_none(), "exhausted 还会重投，不算丢");
+        s.enqueue_failure(
+            &rec,
+            false,
+            1,
+            MatchDeliverOutcome::Permanent,
+            Some(FailedMatchReason::Invalid),
+        );
+        let vm = s.lost_matches_vm().expect("放弃了一局");
+        assert_eq!(vm.count, 1);
+        assert!(vm.last_at > 0, "记下判定时刻");
+        assert_eq!(
+            s.pending_match_writes_vm().expect("有失败").failed,
+            1,
+            "与状态页的永久失败数同步涨"
+        );
+        s.note_lost_matches(0, 5);
+        assert_eq!(s.lost_matches_vm().expect("仍在").count, 1, "0 局不记");
+        s.note_lost_matches(2, 1_700_000_000_000);
+        let vm = s.lost_matches_vm().expect("仍在");
+        assert_eq!((vm.count, vm.last_at), (3, 1_700_000_000_000));
     }
 
     #[test]
