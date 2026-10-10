@@ -51,7 +51,7 @@ jobs:
   # 作业改名 / 增删时同步下面的清单（src/test/ciWorkflows.test.ts 会拦）。
   ci-gate:
     name: CI must be green on the tagged commit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       # GET /repos/{owner}/{repo}/commits/{ref}（解析 tag）与 …/check-runs
@@ -104,19 +104,21 @@ jobs:
   # 已推送的越界提交只能在 fixtures/golden/AUDIT.waive 登记豁免（见 golden-diff-check.mjs）。
   golden-audit:
     name: golden bless audit (full history)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # 逐提交审计要完整历史；令牌不留在 .git/config
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
+          # setup-node v5+ 见 package.json 的 packageManager 字段就自动开依赖缓存；本步原本不读写缓存，显式关掉保持原样
+          package-manager-cache: false
       - name: golden-diff-check --audit --full
         run: node scripts/golden-diff-check.mjs --audit --full
       # r15-ci-steps：本作业暂不并跑 xtask 版。ciWorkflows 的 IR2-B-01 锁断言这一作业只装 Node、不出现任何构建工具
@@ -134,15 +136,17 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # 令牌不写进 .git/config（checkout 缺省会留到作业结束），后面跑的构建代码读不到
           persist-credentials: false
       # 不开 cache: npm：发版作业不读写任何缓存（缓存可能由别的作业写入）
       # r15-de-npm 删（§3.3 步骤 4）：连同下面的 JS 版本断言与 Install node deps
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
+          # setup-node v5+ 见 package.json 的 packageManager 字段就自动开依赖缓存；本步原本不读写缓存，显式关掉保持原样
+          package-manager-cache: false
       # 最先断言：版本不一致（含 MSI 不收的预发行号，E1-03）时不值得花二十分钟编译
       # r15-de-npm 删本步：由装好工具链之后的「(xtask)」版接替（那时它就是作业里第一个跑的检查）
       - name: Verify tag == package.json == Cargo == tauri.conf
@@ -213,7 +217,7 @@ jobs:
           Get-Content $sums | Write-Host
           "dir=$out" >> $env:GITHUB_OUTPUT
       - name: Upload release assets (workflow artifact)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: hearthmate-${{ github.ref_name }}
           path: ${{ steps.collect.outputs.dir }}
@@ -225,13 +229,13 @@ jobs:
   publish:
     name: draft release
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       # gh release create 要写 Release。本作业不检出代码、不跑任何构建脚本
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: hearthmate-${{ github.ref_name }}
           path: release

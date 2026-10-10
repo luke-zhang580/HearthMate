@@ -200,7 +200,7 @@ test('R12-X1 向量：wasm 里残留构建机绝对路径即不作数（POSIX / 
   assert.equal(countOccurrences(Buffer.from('aaaa'), Buffer.from('aa')), 2, '不重叠计数');
 });
 
-test('R12-X1 向量：超上限红、≥ warnRatio 预警、较 last 涨超步长预警、低于上限超过步长提示下调', async () => {
+test('R12-X1 向量：超上限红、余量 < warnRatio × margin 预警、较 last 涨超步长预警、低于上限超过步长提示下调', async () => {
   const { evaluate, lowerTarget } = await check();
   for (const v of VECTORS.evaluate) {
     const r = evaluate(budgetOf(v.budget), v.measured);
@@ -375,7 +375,8 @@ test('R12-X1：仓库里的预算文件合法；两包 / 量法 / 阈值口径�
   );
   assert.deepEqual(Object.keys(budget.packages), ['main', 'overlay']);
   assert.equal(budget.method.id, lib.METHOD_ID);
-  assert.equal(budget.warnRatio, 0.9, '90% 预警');
+  // 预警按余量：余量 < warnRatio × 该包 margin（棘轮把上限定在实测 + margin，按到上限的百分比预警会常驻）
+  assert.equal(budget.warnRatio, 0.5, '余量不足 margin 一半才预警');
   // 两包的 wasm 正则互不误配，主窗包与 mainWindow.mjs 的主窗 wasm 口径一致
   const main = new RegExp(budget.packages.main!.wasm);
   const overlay = new RegExp(budget.packages.overlay!.wasm);

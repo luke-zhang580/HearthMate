@@ -60,16 +60,18 @@ jobs:
   # 多装钉版 Rust 工具链 + 编 xtask（rust-cache 命中后约半分钟，冷编 1–2 分钟）——10 → 15，超时只是止损上限
   golden-audit:
     name: golden bless audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # 要 PR base 的对象与完整历史（push 审全部历史），浅克隆拿不到
           fetch-depth: 0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
+          # setup-node v5+ 见 package.json 的 packageManager 字段就自动开依赖缓存；本步原本不读写缓存，显式关掉保持原样
+          package-manager-cache: false
       # 范围由脚本按事件推（golden-diff-check.mjs 的 resolveAuditExcludes）：PR 排除 base 分支的提交
       # （快速反馈）；push（含首推）审**全部历史**（IR2-B-01）——原先排除远端其它分支已有的提交，
       # 越界 bless 先推到分支 X、再合进 Y 推送即可洗绿；清单引入之前的提交按历史 bless 跳过、合并
@@ -108,7 +110,7 @@ jobs:
 
   linux:
     name: fmt + clippy + test (ubuntu)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # EN-13c：覆盖率要再编一遍插桩版工作区（cargo-llvm-cov 用独立的 target/llvm-cov-target），
     # 30 → 45 分钟。WP-0B：私有仓库标准 runner 是 2 核，冷缓存下 clippy + test + 插桩再编一遍估 40 分钟上下，
     # 45 分钟没有余量；超时的运行存不下缓存，下一次照样冷——45 → 60，超时只是止损上限
@@ -129,9 +131,9 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
             /opt/hostedtoolcache/CodeQL /usr/share/swift
           df -h /
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # r15-de-npm 删（§3.3 步骤 4）：连同下面的 Install node deps
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -239,7 +241,7 @@ jobs:
         run: cargo llvm-cov --locked --workspace --all-features --lcov --output-path target/lcov.info
       - name: Upload Rust coverage (lcov)
         if: ${{ !cancelled() && hashFiles('target/lcov.info') != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: rust-coverage-lcov
           path: target/lcov.info
@@ -278,13 +280,13 @@ jobs:
   # （含前端构建与装 mingw），命中缓存后 2–4 分钟。
   windows-clippy:
     name: clippy (x86_64-pc-windows-gnu, cross)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # r13 w3-switch：前端产物多了 hm-ui（trunk debug 档），冷缓存再加 10 分钟上下——30 → 45
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # r15-de-npm 删（§3.3 步骤 4）：连同下面的 Install node deps
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -350,7 +352,7 @@ jobs:
     # r13 w3-switch：多了 trunk（源码装，rust-cache 命中后跳过）与 hm-ui release 构建（fat LTO + wasm-opt）——100 → 120
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # R13-X7：hm-ui 体积门禁带 --base（上一放行头），要放行分支的历史（merge-base）与基线提交里的预算文件
           #（git show），浅克隆拿不到。仓库打包约 32 MB，全量检出多几秒
@@ -391,7 +393,7 @@ jobs:
           echo "上一放行头：${base:-（无）} ${how}"
           echo "base=$base" >> "$GITHUB_OUTPUT"
       # r15-de-npm 删（§3.3 步骤 4）：连同下面的 Install node deps
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -515,7 +517,7 @@ jobs:
       # EN-14：只在出包成功后上传（原先 always() 会在编译失败时再报一条「找不到文件」的噪声）。
       # 放在装包 smoke 之前：smoke 红了也留得下安装包供下载复现。
       - name: Upload installers
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: hearthmate-windows-installers
           path: |

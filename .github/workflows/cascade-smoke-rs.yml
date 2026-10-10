@@ -76,17 +76,17 @@ env:
 jobs:
   cascade-smoke-rs:
     name: cascade smoke (hm-browser, optional)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # JS 版的 45 分钟（hm-ui release 构建 + 源码装 trunk）之上，再加 hm-browser 冷编（chromiumoxide 的 CDP 生成代码，
     # 2 核估 5–10 分钟，rust-cache 命中后约 1 分钟）与装字体——45 → 60，超时只是止损上限
     timeout-minutes: 60
     # 转正前的作业级开关（见头注释「转正条件」）；转正时只删这一行
     continue-on-error: true
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # 下面两步与两个 JS 构建步骤：TS 渲染层还在，frontendDist 仍要 TS 那两棵树（悬浮层几何五条开的是 TS 悬浮层页）。
       # r15-de-npm 删（换法见头注释）
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -167,7 +167,7 @@ jobs:
         run: crates/hm-browser/target/debug/hm-browser cascade-smoke summarize --out target/cascade-smoke
       - name: Upload smoke output (summary.json)
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cascade-smoke-rs-${{ github.run_id }}
           path: target/cascade-smoke/
