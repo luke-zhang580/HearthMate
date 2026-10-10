@@ -37,7 +37,7 @@
 //! | [`status_page`] | `status_page.rs`（`from_settings` 改泛型 `S: SettingsView`；热键行 id 暂用过渡表、W4 改查 [`settings_ui_schema`]；深链锚点用例留 hm-app） | W3 / P3-1，已下沉 |
 //! | [`onboarding`] | `onboarding.rs`（去掉 ui_mode 部分；走真实 `SettingsStore` 落盘的引导开关用例留 hm-app） | W3 / P3-1，已下沉 |
 //! | [`ui_mode`] | `onboarding.rs` 拆出的 `ui_mode_show_patch` / `UI_MODE_SHOW_KEYS` / `NORMAL_MODULE_OFF`（及计数器表口径的转出） | W3 / P3-1，已下沉 |
-//! | [`ipc_validate`] | `ipc/validate.rs`（调 `hm_data::normalize_meta_format` 的函数留 hm-app） | W3 / P3-3 |
+//! | [`ipc_validate`] | `ipc/validate.rs`（调 `hm_data::normalize_meta_format` 的函数留 hm-app；卡面外联限流器在 hm-app 的 `card_art::CardArtLimiter`） | W3 / P3-3，已下沉 |
 //! | [`settings_ui_schema`] | `settings/ui_schema.rs` + `settings/ui_schema_tests.rs` | W4 / P4-1 |
 //! | [`window_geometry`] | `windows.rs` 的窗口几何（可选） | W5 |
 

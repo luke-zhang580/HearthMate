@@ -2243,7 +2243,7 @@ pub enum RankTier {
 
 contract! {
     /// 可读段位（WASM 批 2；TS `src/shared/matches.ts` 的 `rankMedalParts`，口径源
-    /// `hm_data::matches::record::rank_label`）：传说给 `legend`，否则给 `tier` + `n`（钻石 5 =
+    /// `hm_core::rank::rank_label`，WP-2C W3 / P3-1 从 hm-data 下沉，`hm_data::matches::record` 留再导出）：传说给 `legend`，否则给 `tier` + `n`（钻石 5 =
     /// `{ tier: "diamond", n: 5 }`）。线上形状与 TS 函数的返回值相同；读不出段位时整项缺省。
     pub struct RankLabelVM {
         /// 传说名次（> 0）
