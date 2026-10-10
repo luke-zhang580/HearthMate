@@ -1,20 +1,14 @@
-//! `scripts/i18n-audit.mjs` 的移植：i18n 使用审计。
+//! i18n 使用审计（原 `scripts/i18n-audit.mjs` 的移植，r15 去 npm 起 JS 版删除，本任务是唯一实现）：
 //!   - 对拍 locales/zh-CN.json 与 en-US.json（键集与 `{占位符}` 集合）；
-//!   - 扫描 src/（.ts / .html）与 crates/（.rs，含 hm-ui）中的静态引用；
-//!   - 用显式登记表覆盖模板串 / enum helper / Rust `format!` 产生的动态键族（可登记值域）；
-//!   - 区分生产引用、仅测试引用与真正未引用，不自动删除任何键。
+//!   - 扫描 crates/（.rs，含 hm-ui）中的静态引用与复数调用；
+//!   - 用显式登记表覆盖 Rust `format!` / 按值域选键产生的动态键族（可登记值域）；
+//!   - 区分生产引用、仅测试引用与真正未引用，不自动删除任何键（未引用键是门禁问题，见 `gate_problems`）。
 //!
 //! 用法：`cargo xtask i18n-audit [--json] [--check]`；`--check` 有门禁问题时退出码 1。
 //!
-//! JS 版用 TypeScript 编译器 API 解析 .ts；这里用 `ts_scan` 的词法扫描取同样的字面量与调用
-//! （见该模块头注释）。`DYNAMIC_I18N_FAMILIES` 与 JS 版逐条相同，两边一起改。
-//!
-//! 去 TS 口径（r15-xtask-finish）：动态键族的证据文件改指 hm-ui / 宿主 Rust 源码（TS 文件仍列在前面，
-//! 还在时两者都算），值域改读 hm-contract 的 serde 枚举（TS 常量还在时取并集并对拍）。`src/` 整棵
-//! 删掉之后扫描面只剩 `crates/**/*.rs`，本任务照常可用；届时 TS 扫描段（`ts_scan`、`.ts` / `.html`
-//! 分支）与 FAMILIES 里的 `.ts` 证据由 r15-de-npm 一并清掉。
-
-mod ts_scan;
+//! 去 TS（r15）：TS 渲染层（主窗、悬浮层、共享层）全部删除后，`src/` 下的 `.ts` / `.html` 扫描段（原 `ts_scan`
+//! 词法扫描、`data-i18n*` 属性）、动态键族里的 `.ts` 证据与 TS 值域读法（原与 Rust 值域取并集对拍）随之删除：
+//! 动态键族的证据只认 hm-ui / 宿主 Rust 源码，值域只读 hm-contract 的 serde 枚举。
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -25,44 +19,25 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use crate::util;
-use ts_scan::{Callee, FirstArg, Kind};
 
-/// Intl.PluralRules 的非 other 类别：fmtPlural(key, n) 会按类别查 `<key>.<类别>`。
+/// Intl.PluralRules 的非 other 类别：复数调用（`fmt_plural` 等）会按类别查 `<key>.<类别>`。
 const PLURAL_CATEGORIES: [&str; 5] = ["zero", "one", "two", "few", "many"];
-
-/// TS 侧要识别的调用名（静态键 / 复数 / 动态前缀三类的并集）。
-const CALL_NAMES: [&str; 8] = [
-    "t",
-    "fmt",
-    "tOr",
-    "fmtOr",
-    "fmtPlural",
-    "plural",
-    "tEnum",
-    "tEnumOr",
-];
 
 /// 整份文件都是测试代码、但靠 lib.rs 上的 `#[cfg(any(test, feature = "test-support"))]` 挡住生产
 /// 构建的模块（IR-G1c-12②），只能显式登记。
 const TEST_SUPPORT_GATED_FILES: [&str; 1] = ["crates/hm-core/src/test_support.rs"];
 
 type DomainFn = fn(&Path) -> crate::Result<Vec<String>>;
-/// 去 npm 之前的 TS 值域读法：文件不在了返回 `None`（不算错）。
-type TsDomainFn = fn(&Path) -> crate::Result<Option<Vec<String>>>;
 
-/// 动态键族登记（与 JS 版 `DYNAMIC_I18N_FAMILIES` 逐条相同）。
+/// 动态键族登记（原 JS 版 `DYNAMIC_I18N_FAMILIES`）。
 ///
-/// `sources` 是生产代码证据，任一存在即可；r15-xtask-finish 起每族都是「TS 渲染层文件在前、Rust 文件在后」
-/// 的列表（Rust 以 hm-ui 为主，键在宿主 / 契约里拼的指到那里），并且 **Rust 证据至少要有一份在**——
-/// 去 npm 删掉 TS 之后门禁不会因证据全失而红，Rust 证据改名 / 挪走在删 TS 之前就先红。
-/// `domain` 是 Rust 真源的值域读法；`ts_domain` 是同一值域的 TS 读法，TS 文件还在时两边取并集
-///（TS 序在前，与 JS 版输出相同），集合不一致另报一条门禁问题。
+/// `sources` 是生产代码证据（hm-ui 为主，键在宿主 / 契约里拼的指到那里），任一存在即可；r15 起只认 Rust 源码
+/// （`.rs`，TS 证据随 TS 渲染层删除）。`domain` 是 Rust 真源的值域读法（hm-contract 的 serde 枚举）。
 struct Family {
     prefix: &'static str,
     sources: &'static [&'static str],
     keys: Option<&'static [&'static str]>,
     domain: Option<DomainFn>,
-    ts_domain: Option<TsDomainFn>,
 }
 
 const fn fam(prefix: &'static str, sources: &'static [&'static str]) -> Family {
@@ -71,165 +46,51 @@ const fn fam(prefix: &'static str, sources: &'static [&'static str]) -> Family {
         sources,
         keys: None,
         domain: None,
-        ts_domain: None,
     }
 }
 
 const FAMILIES: &[Family] = &[
-    fam(
-        "arena.synergy.",
-        &[
-            "src/shared/overlay/panel.ts",
-            "crates/hm-ui/src/pages/arena.rs",
-        ],
-    ),
+    fam("arena.synergy.", &["crates/hm-ui/src/pages/arena.rs"]),
     Family {
         domain: Some(bg_pool_remaining_doubt_domain),
         ..fam(
             "bg.poolRemainingDoubt.",
-            &[
-                "src/renderer/src/overlayBg/pool.ts",
-                "crates/hm-ui/src/overlay/bg/pool.rs",
-            ],
+            &["crates/hm-ui/src/overlay/bg/pool.rs"],
         )
     },
-    fam(
-        "class.",
-        &[
-            "src/renderer/src/appBuilder.ts",
-            "crates/hm-ui/src/pages/builder.rs",
-        ],
-    ),
+    fam("class.", &["crates/hm-ui/src/pages/builder.rs"]),
     fam(
         "counter.",
         &[
-            "src/renderer/src/app.ts",
-            "src/renderer/src/settingsCounters.ts",
             "crates/hm-ui/src/overlay/badges.rs",
             "crates/hm-contract/src/counters_ui.rs",
         ],
     ),
-    fam(
-        "counterTip.",
-        &[
-            "src/renderer/src/overlayHud.ts",
-            "crates/hm-core/src/counters/badges.rs",
-        ],
-    ),
-    fam(
-        "ft.",
-        &[
-            "src/renderer/src/appDeck.ts",
-            "crates/hm-ui/src/pages/deck.rs",
-        ],
-    ),
-    fam(
-        "grave.pool.",
-        &[
-            "src/renderer/src/overlayHud.ts",
-            "crates/hm-ui/src/overlay/hud/grave.rs",
-        ],
-    ),
-    fam(
-        "gt.",
-        &[
-            "src/renderer/src/appMatches.ts",
-            "crates/hm-ui/src/pages/matches/table.rs",
-        ],
-    ),
+    fam("counterTip.", &["crates/hm-core/src/counters/badges.rs"]),
+    fam("ft.", &["crates/hm-ui/src/pages/deck.rs"]),
+    fam("grave.pool.", &["crates/hm-ui/src/overlay/hud/grave.rs"]),
+    fam("gt.", &["crates/hm-ui/src/pages/matches/table.rs"]),
     Family {
         domain: Some(marker_domain),
-        ts_domain: Some(marker_ts_domain),
-        ..fam(
-            "marker.",
-            &[
-                "src/shared/cardMarkers.ts",
-                "crates/hm-ui/src/overlay/opp/hand.rs",
-            ],
-        )
+        ..fam("marker.", &["crates/hm-ui/src/overlay/opp/hand.rs"])
     },
-    fam(
-        "modal.",
-        &[
-            "src/renderer/src/ui/modal.ts",
-            "crates/hm-ui/src/pages/settings/actions.rs",
-        ],
-    ),
-    fam(
-        "onboard.uiMode.",
-        &[
-            "src/renderer/src/app.ts",
-            "crates/hm-ui/src/pages/onboarding.rs",
-        ],
-    ),
+    fam("modal.", &["crates/hm-ui/src/pages/settings/actions.rs"]),
+    fam("onboard.uiMode.", &["crates/hm-ui/src/pages/onboarding.rs"]),
     fam(
         "overlay.unsupported.",
-        &[
-            "src/renderer/src/overlayConstructed/deck.ts",
-            "crates/hm-core/src/deck_panel.rs",
-        ],
+        &["crates/hm-core/src/deck_panel.rs"],
     ),
-    fam(
-        "pool.",
-        &[
-            "src/renderer/src/overlayConstructed/opp.ts",
-            "crates/hm-ui/src/overlay/opp/hand.rs",
-        ],
-    ),
-    fam(
-        "pop.pool_",
-        &[
-            "src/renderer/src/shared/cardPop.ts",
-            "crates/hm-ui/src/components/card_zoom.rs",
-        ],
-    ),
-    fam(
-        "quality.",
-        &[
-            "src/renderer/src/shared/cardRow.ts",
-            "crates/hm-ui/src/components/card_row.rs",
-        ],
-    ),
-    fam(
-        "race.",
-        &[
-            "src/renderer/src/overlayBg/pool.ts",
-            "crates/hm-ui/src/pages/arena.rs",
-        ],
-    ),
-    fam(
-        "result.",
-        &[
-            "src/renderer/src/appMatches.ts",
-            "crates/hm-ui/src/pages/matches/table.rs",
-        ],
-    ),
-    fam(
-        "scene.",
-        &[
-            "src/shared/overlay/panel.ts",
-            "crates/hm-ui/src/overlay/deck/waiting.rs",
-        ],
-    ),
-    fam(
-        "school.",
-        &[
-            "src/renderer/src/overlayHud.ts",
-            "crates/hm-core/src/counters/badges.rs",
-        ],
-    ),
-    fam(
-        "secretTrig.",
-        &[
-            "src/renderer/src/overlayHud.ts",
-            "crates/hm-ui/src/overlay/hud/secrets.rs",
-        ],
-    ),
+    fam("pool.", &["crates/hm-ui/src/overlay/opp/hand.rs"]),
+    fam("pop.pool_", &["crates/hm-ui/src/components/card_zoom.rs"]),
+    fam("quality.", &["crates/hm-ui/src/components/card_row.rs"]),
+    fam("race.", &["crates/hm-ui/src/pages/arena.rs"]),
+    fam("result.", &["crates/hm-ui/src/pages/matches/table.rs"]),
+    fam("scene.", &["crates/hm-ui/src/overlay/deck/waiting.rs"]),
+    fam("school.", &["crates/hm-core/src/counters/badges.rs"]),
+    fam("secretTrig.", &["crates/hm-ui/src/overlay/hud/secrets.rs"]),
     fam(
         "settings.counter.",
         &[
-            "src/renderer/src/app.ts",
-            "src/renderer/src/settingsCounters.ts",
             "crates/hm-ui/src/pages/settings/counters.rs",
             "crates/hm-contract/src/counters_ui.rs",
         ],
@@ -239,89 +100,40 @@ const FAMILIES: &[Family] = &[
     fam(
         "settings.expertActive.hint.",
         &[
-            "src/renderer/src/appSettings.ts",
             "crates/hm-ui/src/pages/settings/rows.rs",
             "crates/hm-domain/src/settings_ui_schema.rs",
         ],
     ),
     fam(
         "settings.hsPath.reject.",
-        &[
-            "src/renderer/src/appSettings.ts",
-            "crates/hm-ui/src/pages/settings/actions.rs",
-        ],
+        &["crates/hm-ui/src/pages/settings/actions.rs"],
     ),
     Family {
         domain: Some(rank_tier_domain),
-        ts_domain: Some(rank_tier_ts_domain),
-        ..fam(
-            "rank.",
-            &[
-                "src/renderer/src/ui/rankText.ts",
-                "crates/hm-ui/src/pages/matches/trend.rs",
-            ],
-        )
+        ..fam("rank.", &["crates/hm-ui/src/pages/matches/trend.rs"])
     },
     Family {
         keys: Some(&["skin.badExt", "skin.empty", "skin.tooBig"]),
-        ..fam(
-            "skin.",
-            &[
-                "src/renderer/src/appSettings.ts",
-                "crates/hm-ui/src/pages/settings/actions.rs",
-            ],
-        )
+        ..fam("skin.", &["crates/hm-ui/src/pages/settings/actions.rs"])
     },
     Family {
         domain: Some(skin_issue_domain),
-        ts_domain: Some(skin_issue_ts_domain),
-        ..fam(
-            "skin.issue.",
-            &[
-                "src/renderer/src/appSettings.ts",
-                "crates/hm-ui/src/pages/settings/skin.rs",
-            ],
-        )
+        ..fam("skin.issue.", &["crates/hm-ui/src/pages/settings/skin.rs"])
     },
     fam(
         "skin.preset.",
-        &[
-            "src/renderer/src/appSettings.ts",
-            "crates/hm-ui/src/pages/settings/skin/gallery.rs",
-        ],
+        &["crates/hm-ui/src/pages/settings/skin/gallery.rs"],
     ),
-    // TS 卡组库按字面量引用；hm-ui 卡组库按 `format!("slice.{value}")` 拼（r13 起 hm-ui 计入引用来源）
+    // hm-ui 卡组库按 `format!("slice.{value}")` 拼（r13 起 hm-ui 计入引用来源）
     fam("slice.", &["crates/hm-ui/src/pages/decklib/model.rs"]),
-    fam(
-        "status.catchup.",
-        &[
-            "src/renderer/src/app.ts",
-            "crates/hm-domain/src/status_page.rs",
-        ],
-    ),
-    fam(
-        "status.store.",
-        &[
-            "src/renderer/src/app.ts",
-            "crates/hm-domain/src/status_page.rs",
-        ],
-    ),
-    fam(
-        "tools.",
-        &[
-            "src/renderer/src/overlay.ts",
-            "crates/hm-ui/src/overlay/tools.rs",
-        ],
-    ),
+    fam("status.catchup.", &["crates/hm-domain/src/status_page.rs"]),
+    fam("status.store.", &["crates/hm-domain/src/status_page.rs"]),
+    fam("tools.", &["crates/hm-ui/src/overlay/tools.rs"]),
 ];
 
-static QUOTED_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"'([^']+)'"));
 static RENAME_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r#"rename<ws>*=<ws>*"([^"]+)""#));
-static TS_TEST_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"\.test\.[cm]?[jt]s$"));
 static CFG_TEST_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"#\[cfg\(test\)\]"));
 static PLACEHOLDER_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"\{([A-Za-z0-9_]+)\}"));
-static HTML_KEY_RE: LazyLock<Regex> =
-    LazyLock::new(|| util::js_re(r#"(?-u:\b)data-i18n(?:-placeholder|-aria|-tip)?="([^"]+)""#));
 static RUST_KEY_RE: LazyLock<Regex> =
     LazyLock::new(|| util::js_re(r#""([a-zA-Z][a-zA-Z0-9_.-]*\.[a-zA-Z0-9_.-]+)""#));
 static RUST_T_RE: LazyLock<Regex> =
@@ -331,7 +143,7 @@ static RUST_TEXT_RE: LazyLock<Regex> =
 static RUST_FORMAT_RE: LazyLock<Regex> =
     LazyLock::new(|| util::js_re(r#"format!\(<ws>*"([a-zA-Z][a-zA-Z0-9_.-]*\.)\{"#));
 /// `tr.fmt_plural("<key>", …)` / `i18n.format_plural("<key>", …)` / `fmt_plural_num(tr, "<key>", …)` /
-/// `UiText::plural("<key>", …)`（JS 版 RUST_PLURAL_CALL_RE；`\b` 按 JS 取 ASCII）。
+/// `UiText::plural("<key>", …)`（原 JS 版 RUST_PLURAL_CALL_RE；`\b` 按 JS 取 ASCII）。
 static RUST_PLURAL_CALL_RE: LazyLock<Regex> = LazyLock::new(|| {
     util::js_re(
         r#"(?-u:\b)(?:(?:fmt_plural|format_plural|UiText::plural)\(|fmt_plural_num\(<ws>*[A-Za-z_][A-Za-z0-9_.]*<ws>*,)<ws>*"([a-zA-Z][a-zA-Z0-9_.-]*)""#,
@@ -343,30 +155,6 @@ fn group1<'h>(re: &Regex, text: &'h str) -> Vec<&'h str> {
         .filter_map(|c| c.get(1))
         .map(|m| m.as_str())
         .collect()
-}
-
-/// 从一段 TS 源码里取 `NAME = [ 'a', 'b' ] as const` 的字符串字面量（TS 值域读法的公共部分）。
-/// 文件不在（去 npm 之后）返回 `None`。
-fn ts_const_string_array(
-    root: &Path,
-    file: &str,
-    name: &str,
-) -> crate::Result<Option<Vec<String>>> {
-    let path = root.join(file);
-    if !path.exists() {
-        return Ok(None);
-    }
-    let text = util::read_text(&path)?;
-    let re = util::js_re(&format!(r"{name}<ws>*=<ws>*\[([\s\S]*?)\]"));
-    let Some(body) = re.captures(&text).and_then(|c| c.get(1)) else {
-        return Ok(Some(Vec::new()));
-    };
-    Ok(Some(
-        group1(&QUOTED_RE, body.as_str())
-            .into_iter()
-            .map(String::from)
-            .collect(),
-    ))
 }
 
 /// Rust 真源的值域：`enum NAME { … }`（到行首 `}`）里各变体的 serde `rename` 值，按声明序。
@@ -388,29 +176,14 @@ fn rank_tier_domain(root: &Path) -> crate::Result<Vec<String>> {
     serde_enum_renames(root, "crates/hm-contract/src/types.rs", "RankTier")
 }
 
-/// rank.<tier> 的 TS 读法：shared/matches.RANK_TIERS
-fn rank_tier_ts_domain(root: &Path) -> crate::Result<Option<Vec<String>>> {
-    ts_const_string_array(root, "src/shared/matches.ts", "RANK_TIERS")
-}
-
 /// skin.issue.<code>：hm-contract `SkinIssueCode`（`SKIN_ISSUE_CODES` 是全集）
 fn skin_issue_domain(root: &Path) -> crate::Result<Vec<String>> {
     serde_enum_renames(root, "crates/hm-contract/src/skin.rs", "SkinIssueCode")
 }
 
-/// skin.issue.<code> 的 TS 读法：shared/skin.SKIN_ISSUE_CODES
-fn skin_issue_ts_domain(root: &Path) -> crate::Result<Option<Vec<String>>> {
-    ts_const_string_array(root, "src/shared/skin.ts", "SKIN_ISSUE_CODES")
-}
-
 /// marker.<mechanic>：hm-contract `TrackedMechanic`（IR-G1c-12；`TRACKED_MECHANICS` 与它同序同集）
 fn marker_domain(root: &Path) -> crate::Result<Vec<String>> {
     serde_enum_renames(root, "crates/hm-contract/src/types.rs", "TrackedMechanic")
-}
-
-/// marker.<mechanic> 的 TS 读法：shared/cardMarkers.TRACKED_MECHANICS
-fn marker_ts_domain(root: &Path) -> crate::Result<Option<Vec<String>>> {
-    ts_const_string_array(root, "src/shared/cardMarkers.ts", "TRACKED_MECHANICS")
 }
 
 /// bg.poolRemainingDoubt.<v>：hm-contract 里 `enum BgPoolRemainingDoubt` 的 serde rename 值域。
@@ -422,41 +195,12 @@ fn bg_pool_remaining_doubt_domain(root: &Path) -> crate::Result<Vec<String>> {
     )
 }
 
-/// TS 值域（还在时）与 Rust 值域取并集：TS 序在前（与 JS 版逐值相同），Rust 独有的追加在后。
-/// 两边集合不一致时第二项给出门禁问题。
-fn merge_domains(
-    prefix: &str,
-    ts: Option<Vec<String>>,
-    rust: Vec<String>,
-) -> (Vec<String>, Option<String>) {
-    let Some(ts) = ts else {
-        return (rust, None);
-    };
-    let only_ts: Vec<&str> = ts
-        .iter()
-        .filter(|v| !rust.contains(v))
-        .map(String::as_str)
-        .collect();
-    let only_rust: Vec<String> = rust.iter().filter(|v| !ts.contains(v)).cloned().collect();
-    let drift = (!only_ts.is_empty() || !only_rust.is_empty()).then(|| {
-        format!(
-            "{prefix}: 值域 TS 与 Rust 不一致（只在 TS：{}；只在 Rust：{}）",
-            only_ts.join(", "),
-            only_rust.join(", ")
-        )
-    });
-    let mut merged = ts;
-    merged.extend(only_rust);
-    (merged, drift)
-}
-
 /// 整份文件都算测试代码的路径（相对仓库根，`/` 分隔）。
 fn is_test_file(rel: &str) -> bool {
     rel.starts_with("test/")
         || rel.starts_with("tests/")
         || rel.contains("/test/")
         || rel.contains("/tests/")
-        || TS_TEST_RE.is_match(rel)
         || rel.starts_with("crates/hm-golden/")
         || TEST_SUPPORT_GATED_FILES.contains(&rel)
         || rel.ends_with("_tests.rs")
@@ -485,7 +229,7 @@ fn skip_cfg_item(b: &[u8], from: usize) -> usize {
 
 /// Rust 源码去注释（r15b NEW-ci-02）：最小词法，按「代码 / 行注释 / 块注释 / 字符串」走一遍；此前的两条
 /// 正则会把 `///` 文档注释里的 `/*`（如 hm-domain onboarding.rs 的「cloud/*」）当成块注释开头，一直吞到
-/// 后面的 `*/`。规则与 JS 版 `stripRustComments` 逐条相同：
+/// 后面的 `*/`。规则与原 JS 版 `stripRustComments` 逐条相同：
 /// - 代码里的 `//`（含 `///`、`//!`）起行注释，删到行尾、换行保留；行注释里的 `/*` 不起块注释；
 /// - 代码里的 `/*` 起块注释，按 Rust 语义可嵌套，整段换成一个空格；
 /// - `"…"`（含 `b"…"`）按 `\` 转义走到配对引号；raw 串 `r"…"` / `r#"…"#` / `br#"…"#`（`r` 前不是标识符
@@ -598,8 +342,8 @@ fn rust_production_text(text: &str) -> String {
 /// Rust 的复数调用（hm-ui 的 `tr.fmt_plural`、`I18n` 字典的 `.format_plural`、辅助函数
 /// `fmt_plural_num(tr, "<key>", …)` 与 hm-app / hm-core / hm-contract 的 `UiText::plural`）键是字面量时的键
 /// （r15-ext-i18n-plural；format_plural / fmt_plural_num 是 r15b NEW-ci-03 补的）；键是变量的不算——调用点改成
-/// 每个分支各写字面键，经契约数据传键的登记进 FAMILIES。调用点按 `<key>.<类别>` 隐式引用复数变体键，与 TS 的
-/// fmtPlural 同口径；生产代码里的这些键也核对缺键。
+/// 每个分支各写字面键，经契约数据传键的登记进 FAMILIES。调用点按 `<key>.<类别>` 隐式引用复数变体键（原 TS
+/// fmtPlural 的口径）；生产代码里的这些键也核对缺键。
 fn rust_plural_call_keys(text: &str) -> Vec<&str> {
     group1(&RUST_PLURAL_CALL_RE, text)
 }
@@ -696,57 +440,6 @@ impl Scan<'_> {
         self.zh_keys.iter().any(|k| k.starts_with(prefix))
     }
 
-    fn scan_ts(&mut self, rel: &str, text: &str) {
-        let toks = ts_scan::tokenize(text);
-        for t in &toks {
-            if matches!(t.kind, Kind::Str | Kind::Template) && self.locale_keys.contains(&t.text) {
-                self.add_use(&t.text, rel);
-            }
-        }
-        for call in ts_scan::find_calls(&toks, &CALL_NAMES) {
-            if let FirstArg::Literal(key) = &call.first {
-                self.ts_literal_call(rel, &call.name, call.callee, key);
-            }
-            // 空前缀（`t(`${x}`)`）在 JS 里是假值，不算候选
-            let prefix = dynamic_prefix(&call.name, &call.first)
-                .filter(|p| !p.is_empty() && self.has_zh_prefix(p));
-            if let Some(prefix) = prefix {
-                self.dynamic.push((rel.to_string(), prefix));
-            }
-        }
-    }
-
-    /// 第一个实参是字面量的调用：复数变体键的隐式引用（fmtPlural / plural）与缺键核对（静态调用）。
-    fn ts_literal_call(&mut self, rel: &str, name: &str, callee: Callee, key: &str) {
-        if matches!(name, "fmtPlural" | "plural") {
-            for cat in PLURAL_CATEGORIES {
-                let variant = format!("{key}.{cat}");
-                if self.locale_keys.contains(&variant) {
-                    self.add_use(&variant, rel);
-                }
-            }
-        }
-        let static_name = matches!(name, "t" | "fmt" | "tOr" | "fmtOr" | "fmtPlural" | "plural");
-        if static_name
-            && callee != Callee::Member
-            && key.contains('.')
-            && !is_test_file(rel)
-            && !self.locale_keys.contains(key)
-        {
-            self.missing_static.push((rel.to_string(), key.to_string()));
-        }
-    }
-
-    fn scan_html(&mut self, rel: &str, text: &str) {
-        for key in group1(&HTML_KEY_RE, text) {
-            if self.locale_keys.contains(key) {
-                self.add_use(key, rel);
-            } else {
-                self.missing_static.push((rel.to_string(), key.to_string()));
-            }
-        }
-    }
-
     fn scan_rust(&mut self, rel: &str, text: &str) {
         let prod = rust_production_text(text);
         let test = is_test_file(rel);
@@ -781,8 +474,8 @@ impl Scan<'_> {
                 }
             }
         }
-        // 复数调用的字面键也核对缺键（r15b NEW-ci-03）；与 TS 静态调用同口径，只核对带点的。按出现顺序走，
-        // 重复项由 dedup_pairs 去掉（与 JS 版遍历 Set 的顺序相同）
+        // 复数调用的字面键也核对缺键（r15b NEW-ci-03）；与原 TS 静态调用同口径，只核对带点的。按出现顺序走，
+        // 重复项由 dedup_pairs 去掉（与原 JS 版遍历 Set 的顺序相同）
         if !test {
             for key in prod_plural_keys {
                 if key.contains('.') && !self.locale_keys.contains(key) {
@@ -803,15 +496,6 @@ impl Scan<'_> {
                 self.dynamic.push((rel.to_string(), prefix.to_string()));
             }
         }
-    }
-}
-
-/// `t` / `fmt` / `tOr` / `fmtOr` 的模板头，或 `tEnum` / `tEnumOr` 的字面量 + `.`。
-fn dynamic_prefix(name: &str, first: &FirstArg) -> Option<String> {
-    match (name, first) {
-        ("t" | "fmt" | "tOr" | "fmtOr", FirstArg::Template(head)) => Some(head.clone()),
-        ("tEnum" | "tEnumOr", FirstArg::Literal(text)) => Some(format!("{text}.")),
-        _ => None,
     }
 }
 
@@ -858,23 +542,21 @@ fn dedup_pairs(items: Vec<(String, String)>) -> Vec<(String, String)> {
         .collect()
 }
 
+/// 引用来源：`crates/` 下全部 `.rs`（r15 起 TS 渲染层已删，`src/` 不再扫）。hm-ui 自 r13 主窗切到 WASM 起是出货代码，
+/// 算引用来源（R7-X3 时它还是不进构建的 PoC，曾整目录排除）。
 fn source_files(root: &Path) -> crate::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
-    walk(&root.join("src"), &[".ts", ".html"], &mut files)?;
-    let mut rust = Vec::new();
-    walk(&root.join("crates"), &[".rs"], &mut rust)?;
-    // hm-ui 自 r13 主窗切到 WASM 起是出货代码，算引用来源（R7-X3 时它还是不进构建的 PoC，曾整目录排除）
-    files.extend(rust);
+    walk(&root.join("crates"), &[".rs"], &mut files)?;
     Ok(files)
 }
 
-/// 族证据里的 Rust 文件（不是 TS 的那几份）。
+/// 族证据里的 Rust 文件（r15 起证据只认 `.rs`；非 Rust 的证据由 `every_family_has_rust_evidence_on_disk` 拦）。
 fn rust_sources(family: &Family) -> impl Iterator<Item = &'static str> {
     family
         .sources
         .iter()
         .copied()
-        .filter(|s| !s.ends_with(".ts"))
+        .filter(|s| s.ends_with(".rs"))
 }
 
 fn family_reports(
@@ -922,12 +604,7 @@ fn family_reports(
             ));
         }
         if let Some(domain) = family.domain {
-            let ts = match family.ts_domain {
-                Some(read) => read(root)?,
-                None => None,
-            };
-            let (values, drift) = merge_domains(family.prefix, ts, domain(root)?);
-            invalid.extend(drift);
+            let values = domain(root)?;
             // 子族（skin.issue. 挂在 skin. 之下）的键不算父族的
             invalid.extend(family_domain_problems(family.prefix, &values, &keys));
         }
@@ -990,13 +667,7 @@ fn analyze(root: &Path) -> crate::Result<Report> {
     for file in source_files(root)? {
         let rel = util::rel_slash(root, &file);
         let text = util::read_text(&file)?;
-        if rel.ends_with(".ts") {
-            scan.scan_ts(&rel, &text);
-        } else if rel.ends_with(".html") {
-            scan.scan_html(&rel, &text);
-        } else {
-            scan.scan_rust(&rel, &text);
-        }
+        scan.scan_rust(&rel, &text);
     }
     let mut invalid_families = Vec::new();
     let families = family_reports(root, &zh_keys, &locale_keys, &mut invalid_families)?;
@@ -1033,7 +704,7 @@ fn analyze(root: &Path) -> crate::Result<Report> {
     })
 }
 
-/// 门禁问题（`--check` 有任一条即退出码 1；JS 版 `gateProblems` 同序同措辞）。r15b NEW-ci-04 起「生产与
+/// 门禁问题（`--check` 有任一条即退出码 1；与原 JS 版 `gateProblems` 同序同措辞）。r15b NEW-ci-04 起「生产与
 /// 测试都不引用的键」也算：这条锁此前只在 npm 用例 IR2-D-15，去 npm 后由本任务（pre-push 与 CI 都跑
 /// `i18n-audit --check`）接住。
 fn gate_problems(r: &Report) -> Vec<String> {
@@ -1095,7 +766,7 @@ fn render_report(r: &Report) -> String {
     lines.join("\n")
 }
 
-/// `--json`：与 JS 版 `JSON.stringify(report, null, 2)` 同字段、同顺序。
+/// `--json`：与原 JS 版 `JSON.stringify(report, null, 2)` 同字段、同顺序。
 fn report_json(r: &Report) -> Value {
     let key_files = |items: &[(String, Vec<String>)]| -> Vec<Value> {
         items
@@ -1136,55 +807,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
 mod tests {
     use super::*;
 
-    /// r13-xtask ③：复数类别、显式登记的测试文件、动态键族登记表与 JS 版逐条相同（前缀、证据文件列表、
-    /// 收窄的键、是否有值域读法；值域读法本身各有用例）。
-    #[test]
-    fn constants_match_js() {
-        use crate::js_consts;
-        let js = js_consts::script("i18n-audit.mjs");
-        assert_eq!(
-            js_consts::string_list(&js, "PLURAL_CATEGORIES"),
-            PLURAL_CATEGORIES
-        );
-        assert_eq!(
-            js_consts::string_list(&js, "TEST_SUPPORT_GATED_FILES"),
-            TEST_SUPPORT_GATED_FILES
-        );
-        let objects = js_consts::object_list(&js, "DYNAMIC_I18N_FAMILIES");
-        assert_eq!(objects.len(), FAMILIES.len(), "族的条数");
-        for (object, fam) in objects.iter().zip(FAMILIES) {
-            let prefix = js_consts::field_string(object, "prefix");
-            assert_eq!(prefix.as_deref(), Some(fam.prefix), "{object}");
-            // r15-xtask-finish：每族的证据都写成列表（TS 在前、Rust 在后）
-            assert_eq!(
-                js_consts::field_list(object, "source").as_deref(),
-                Some(
-                    fam.sources
-                        .iter()
-                        .map(|s| (*s).to_string())
-                        .collect::<Vec<_>>()
-                        .as_slice()
-                ),
-                "{} 的 source",
-                fam.prefix
-            );
-            assert_eq!(
-                js_consts::field_list(object, "keys"),
-                fam.keys
-                    .map(|keys| keys.iter().map(|k| (*k).to_string()).collect::<Vec<_>>()),
-                "{} 的 keys",
-                fam.prefix
-            );
-            assert_eq!(
-                object.contains("domain:"),
-                fam.domain.is_some(),
-                "{} 的 domain",
-                fam.prefix
-            );
-        }
-    }
-
-    /// 平移 `src/test/i18nAudit.test.ts` ①：Rust 的注释与 #[cfg(test)] 条目从生产文本里剥掉。
+    /// 原 `src/test/i18nAudit.test.ts` ① 平移（TS 用例已删，本条是唯一实现）：Rust 的注释与 #[cfg(test)] 条目从生产文本里剥掉。
     #[test]
     fn rust_production_text_strips_comments_and_cfg_test() {
         let src = [
@@ -1206,7 +829,7 @@ mod tests {
         }
     }
 
-    /// r15b NEW-ci-02（与 `src/test/i18nAudit.test.ts` 同名用例同输入）：行注释 / 字符串 / 字符字面量里的
+    /// r15b NEW-ci-02（原与 `src/test/i18nAudit.test.ts` 同名用例同输入，TS 用例已删）：行注释 / 字符串 / 字符字面量里的
     /// `/*` 不开块注释，块注释可嵌套，raw 串原样保留，生命周期不开字符字面量。
     #[test]
     fn rust_comment_lexer_ignores_block_openers_in_line_comments_and_strings() {
@@ -1253,7 +876,7 @@ mod tests {
         assert_eq!(strip_rust_comments("“x”/*注*/'😀'é//尾"), "“x” '😀'é");
     }
 
-    /// r15-ext-i18n-plural（平移 `src/test/i18nAudit.test.ts` 同名用例）：Rust 的
+    /// r15-ext-i18n-plural（原 `src/test/i18nAudit.test.ts` 同名用例平移，TS 用例已删）：Rust 的
     /// `tr.fmt_plural("…")` / `UiText::plural("…")` / `.format_plural("…")` 取第一个实参的字面键（实参换行也算），
     /// `fmt_plural_num(<句柄>, "…")` 取第二个（r15b NEW-ci-03）；键是变量、名字只是后缀相同（`my_fmt_plural`）、
     /// 局部 `plural(…)`、`fmt_plural_num` 的定义都不算。
@@ -1424,7 +1047,8 @@ mod tests {
         );
     }
 
-    /// IR-G1c-12：`_tests.rs` 与登记的 test-support 文件算测试文件，生产文件不误伤。
+    /// IR-G1c-12：`_tests.rs`、`tests/` 目录与登记的 test-support 文件算测试文件，生产文件不误伤（r15 起只扫
+    /// `.rs`，原 `.test.ts` 那条规则与输入随 TS 删除）。
     #[test]
     fn test_file_rules() {
         for f in [
@@ -1432,7 +1056,7 @@ mod tests {
             "crates/hm-app/src/wiring_tests.rs",
             "crates/hm-data/src/matches/store_archetype_tests.rs",
             "crates/hm-core/src/test_support.rs",
-            "src/test/i18nAudit.test.ts",
+            "crates/hm-app/tests/wiring.rs",
             "crates/test/crates/hm-app/src/x.rs",
         ] {
             assert!(is_test_file(f), "{f}");
@@ -1441,7 +1065,7 @@ mod tests {
         assert!(!is_test_file("crates/hm-core/src/markers.rs"));
     }
 
-    /// r15-xtask-finish：每族都有至少一份 Rust 证据（hm-ui 为主），删 TS 之后门禁不会因证据全失而红。
+    /// r15-xtask-finish：每族都有 Rust 证据（hm-ui 为主）且在盘上；r15 起证据只认 Rust 源码（`.rs`）。
     #[test]
     fn every_family_has_rust_evidence_on_disk() {
         let root = util::repo_root().unwrap();
@@ -1454,21 +1078,18 @@ mod tests {
                 family.prefix,
                 rust.join(" / ")
             );
-            // 列表里 TS 在前、Rust 在后（删 TS 时整段裁掉前缀即可）
-            let first_rust = family.sources.iter().position(|s| !s.ends_with(".ts"));
             assert!(
-                family.sources[first_rust.unwrap()..]
-                    .iter()
-                    .all(|s| !s.ends_with(".ts")),
-                "{} 的证据顺序",
-                family.prefix
+                family.sources.iter().all(|s| s.ends_with(".rs")),
+                "{} 的证据里还有非 Rust 文件：{}",
+                family.prefix,
+                family.sources.join(" / ")
             );
         }
     }
 
-    /// r15-xtask-finish：值域改读 hm-contract 的 serde 枚举（不依赖 TS），TS 还在时与它取并集并对拍。
+    /// r15-xtask-finish：值域读 hm-contract 的 serde 枚举（不依赖 TS；r15 起与 TS 常量取并集那一段随 TS 删除）。
     #[test]
-    fn domains_read_rust_enums_and_merge_with_ts() {
+    fn domains_read_rust_enums() {
         let root = util::repo_root().unwrap();
         assert_eq!(
             rank_tier_domain(&root).unwrap(),
@@ -1479,50 +1100,11 @@ mod tests {
         assert_eq!(markers.len(), 18);
         assert_eq!(markers.first().map(String::as_str), Some("TAUNT"));
         assert_eq!(bg_pool_remaining_doubt_domain(&root).unwrap(), ["duo"]);
-        // TS 文件还在时与 Rust 同序同集（仓库实物）
-        for (ts, rust) in [
-            (rank_tier_ts_domain(&root), rank_tier_domain(&root)),
-            (skin_issue_ts_domain(&root), skin_issue_domain(&root)),
-            (marker_ts_domain(&root), marker_domain(&root)),
-        ] {
-            if let Some(ts) = ts.unwrap() {
-                assert_eq!(ts, rust.unwrap());
-            }
-        }
-        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert_eq!(merge_domains("x.", None, s(&["a"])), (s(&["a"]), None));
-        assert_eq!(
-            merge_domains("x.", Some(s(&["b", "a"])), s(&["a", "b"])),
-            (s(&["b", "a"]), None)
-        );
-        assert_eq!(
-            merge_domains("x.", Some(s(&["a", "t"])), s(&["a", "r"])),
-            (
-                s(&["a", "t", "r"]),
-                Some("x.: 值域 TS 与 Rust 不一致（只在 TS：t；只在 Rust：r）".to_string())
-            )
-        );
-        // TS 文件不在：读法返回 None，不算错
-        assert_eq!(
-            ts_const_string_array(&root, "src/shared/__gone__.ts", "X").unwrap(),
-            None
-        );
     }
 
+    /// 复数变体按基键算（值域对拍里用）；原与 TS 动态前缀用例同一条，r15 起 TS 扫描删除后单列。
     #[test]
-    fn dynamic_prefixes() {
-        assert_eq!(
-            dynamic_prefix("t", &FirstArg::Template("gt.".into())).as_deref(),
-            Some("gt.")
-        );
-        assert_eq!(
-            dynamic_prefix("tEnum", &FirstArg::Literal("class".into())).as_deref(),
-            Some("class.")
-        );
-        assert_eq!(
-            dynamic_prefix("plural", &FirstArg::Template("x.".into())),
-            None
-        );
+    fn strip_plural_keeps_the_base_key() {
         assert_eq!(strip_plural("a.b.one"), "a.b");
         assert_eq!(strip_plural("a.bone"), "a.bone");
     }
