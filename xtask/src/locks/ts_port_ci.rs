@@ -538,12 +538,16 @@ fn ui_size_budget_warns_below_half_margin() {
 /// sharedModules「IR-G3-02：密钥占位符 TS ↔ Rust 同值，安装目录形状校验拒 UNC / 设备路径 / 盘符相对路径」的占位符
 /// 一半。TS 一侧（`src/shared/settingsMeta.ts`）随删，渲染层改锚 hm-ui：hm-ui 自抄的副本与宿主
 /// `hm-domain` 的 `SECRET_PLACEHOLDER` 必须同值（不一致时渲染层回写的占位值会被宿主当成新密码存下，丢真密钥）。
-/// hm-ui 改成引用 hm-contract 的单一定义后这里只剩宿主一份，用例照样成立。
+/// hm-ui 侧的副本份数也锁住（审阅 work-fe：只数宿主时 hm-ui 两份一处都匹配不到也能过，同值比较形同虚设）：
+/// 现有 `pages/settings/actions.rs` 与 `pages/status_page/model.rs` 两份。hm-ui 改成引用 hm-contract 的单一定义
+/// 时把 `HM_UI_COPIES` 一并改掉（hm-contract 那份同样进同值比较）。
 #[test]
 fn secret_placeholder_same_in_host_and_hm_ui() {
+    const HM_UI_COPIES: usize = 2;
     let expected = "\u{2022}".repeat(6);
     let def = js_re(r#"(?m)^\s*(pub(\([a-z]+\))? )?const SECRET_PLACEHOLDER: &str = "([^"]*)";"#);
     let mut host = 0;
+    let mut ui = 0;
     for dir in [
         "crates/hm-domain/src",
         "crates/hm-contract/src",
@@ -558,11 +562,21 @@ fn secret_placeholder_same_in_host_and_hm_ui() {
                     "{} 的 SECRET_PLACEHOLDER 与宿主不同值",
                     path.display()
                 );
-                if dir == "crates/hm-domain/src" {
-                    host += 1;
+                match dir {
+                    "crates/hm-domain/src" => host += 1,
+                    "crates/hm-ui/src" => ui += 1,
+                    _ => {}
                 }
             }
         }
     }
     assert_eq!(host, 1, "hm-domain 应恰有一处 SECRET_PLACEHOLDER 定义");
+    assert!(
+        ui >= 1,
+        "hm-ui 一处 SECRET_PLACEHOLDER 副本都没匹配到，同值比较没有对象"
+    );
+    assert_eq!(
+        ui, HM_UI_COPIES,
+        "hm-ui 的 SECRET_PLACEHOLDER 副本份数变了：增删副本时同步改 HM_UI_COPIES"
+    );
 }
