@@ -45,6 +45,12 @@
   let listenerSeq = 1;
 
   function emit(event, payload) {
+    // 宿主的状态 = 最后广播的那一帧（A10-W-25 定位，10-10）：场景经 __HM_MOCK__.emit 推的整帧也要成为替身的现状，
+    // 否则替身处理 set_setting 时把补丁合进开局那份旧状态、用旧序号回显，hm-ui 按序号丢弃（state.rs「seq ≥ last_seq
+    // 才收」），等不到位置回显、之后以该旧帧为底稿的推帧也一并被丢。真宿主的 seq 单调递增，不会这样。
+    if (event === 'state' && payload && typeof payload === 'object' && (payload.seq || 0) >= (state.seq || 0)) {
+      state = clone(payload);
+    }
     for (const l of listeners.slice()) {
       if (l.event !== event) continue;
       if (l.target && l.target.kind === 'WebviewWindow' && l.target.label !== label) continue;
