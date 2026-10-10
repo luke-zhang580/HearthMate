@@ -45,8 +45,7 @@ use hm_core::match_views::PlaceTone;
 use hm_core::types::{
     BgOfferKind, CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchBgOfferPick, MatchMulligan,
     MatchMulliganCard, MatchOppArchetype, MatchPlayedCard, MatchRecord, MatchSide,
-    MatchTimelinePlay, MulliganAdvice, RankLabelVM, RankMedal, RankTier, StreakResult, StreakVM,
-    WrTone,
+    MatchTimelinePlay, MulliganAdvice, RankMedal, StreakResult, StreakVM, WrTone,
 };
 use serde_json::{json, Map, Value};
 
@@ -167,8 +166,9 @@ fn sanitize_timeline(value: Option<&Value>) -> Option<Vec<MatchTimelinePlay>> {
     Some(out)
 }
 
-/// StarLevel 的上界：1 = 青铜 10 … 50 = 钻石 1（IR2-C-01）。也是 [`RankMedal::star_scale`] 唯一认的值。
-pub const RANK_STAR_LEVEL_MAX: i64 = 50;
+/// StarLevel 的上界与段位换算（`rankMedalParts`）在 `hm-core` 的 [`hm_core::rank`]（WP-2C W3 / P3-1 下沉，
+/// `hm-domain` 状态页共用）；这里转出，`hm_data::matches::record::{rank_label, RANK_STAR_LEVEL_MAX}` 路径不变。
+pub use hm_core::rank::{rank_label, RANK_STAR_LEVEL_MAX};
 
 /// 段位徽章清洗（TS `sanitizeMatchRank`）：`league` / `stars` / `legend` 三项全缺即 `None`。
 ///
@@ -206,48 +206,6 @@ pub const MATCH_RANK_LEGEND_MAX: i64 = 20_000;
 /// 段位折线的传说分基数（TS `MATCH_RANK_LEGEND_BASE`，P2-31）：传说分 = 基数 − 名次，恒 ≥ 51，
 /// 严格高于任何非传说分（StarLevel 1–50）。
 pub const MATCH_RANK_LEGEND_BASE: i64 = MATCH_RANK_LEGEND_MAX + RANK_STAR_LEVEL_MAX + 1;
-
-/// 段位徽章是否不可靠（TS `rankMedalUnreliable`，IR2-C-01 的 R2 只读兼容）：旧版本落库把 `stars` 夹到
-/// 0–10，本版起写入时带量程标记 `starScale = 50`。没有传说名次、`stars == 10` 且没有量程标记——分不清
-/// 真青铜 1 与被夹过的更高段位，不按它编段位。旧记录的 1–9 没被夹过，照常可信。
-fn rank_medal_unreliable(rank: &RankMedal) -> bool {
-    if rank.legend.is_some_and(|legend| legend > 0) {
-        return false;
-    }
-    rank.stars == Some(10) && rank.star_scale != Some(RANK_STAR_LEVEL_MAX)
-}
-
-/// 段位徽章 → 可读段位（TS `src/shared/matches.ts` 的 `rankMedalParts`，D1-20 / D2-10；WASM 批 2 起
-/// 由宿主算好随战绩摘要下发）：传说名次优先；StarLevel 1 = 青铜 10 … 50 = 钻石 1。缺值 / 越界（含
-/// 「传说但没名次」的 51）/ 不可靠的旧记录返回 `None`，不凭空编段位。
-#[must_use]
-pub fn rank_label(rank: &RankMedal) -> Option<RankLabelVM> {
-    if let Some(legend) = rank.legend.filter(|legend| *legend > 0) {
-        return Some(RankLabelVM {
-            legend: Some(legend),
-            tier: None,
-            n: None,
-        });
-    }
-    if rank_medal_unreliable(rank) {
-        return None;
-    }
-    let level = rank
-        .stars
-        .filter(|level| (1..=RANK_STAR_LEVEL_MAX).contains(level))?;
-    let tier = match (level - 1) / 10 {
-        0 => RankTier::Bronze,
-        1 => RankTier::Silver,
-        2 => RankTier::Gold,
-        3 => RankTier::Platinum,
-        _ => RankTier::Diamond,
-    };
-    Some(RankLabelVM {
-        legend: None,
-        tier: Some(tier),
-        n: Some(10 - (level - 1) % 10),
-    })
-}
 
 /// 段位折线的打分（TS `matchRankScore`，IR2-C-01 / P2-31）：传说 = [`MATCH_RANK_LEGEND_BASE`] − 名次
 /// （名次越小越高；超出上限的脏值先夹到上限，不掉出传说域）；非传说按 StarLevel 单调（越高越好）。
@@ -1039,6 +997,8 @@ pub use hm_core::game_type::is_battlegrounds_type;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hm_core::rank::rank_medal_unreliable;
+    use hm_core::types::{RankLabelVM, RankTier};
 
     fn rec(ts: i64) -> MatchRecord {
         MatchRecord {
