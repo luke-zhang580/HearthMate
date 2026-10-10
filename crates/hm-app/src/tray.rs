@@ -425,7 +425,7 @@ impl TrayToggleEffects for TauriTrayToggle<'_> {
     }
 
     fn broadcast(&self) {
-        crate::app::broadcast(self.app);
+        crate::bus::broadcast(self.app);
     }
 }
 
@@ -484,7 +484,7 @@ pub fn sync_tray(app: &AppHandle) -> Result<(), String> {
     }
     destroy_tray(app);
     let smoke = ctx.smoke();
-    if let Some(w) = crate::windows::main_window(app) {
+    if let Some(w) = crate::window_handles::main_window(app) {
         let visible = w.is_visible().unwrap_or(false);
         if crate::policy::tray_disabled_should_reveal_main(true, visible, smoke) {
             let _ = w.show();

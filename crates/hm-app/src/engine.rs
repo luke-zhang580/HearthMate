@@ -60,7 +60,7 @@
 //!
 //! # 与数据层（`crate::stores`）的接线
 //!
-//! 出口全部经 [`Engine::drain`]，由 [`crate::app::drain_engine`] 在 **`Ctx` 锁之外**投递
+//! 出口全部经 [`Engine::drain`]，由 [`crate::drain::drain_engine`] 在 **`Ctx` 锁之外**投递
 //! （存储调用会读写磁盘）。锁内只做一次纯内存的队列搬运。
 //!
 //! | 本模块产出 | 消费点 |
@@ -68,7 +68,7 @@
 //! | [`Engine::take_matches`] → `Vec<(MatchRecord, bool)>` | `Stores::on_match(&to_value(rec), catchup)`（重试队列 / spill 在那边） |
 //! | [`Engine::take_arena_events`] → `Vec<(ArenaEvent, bool)>` | `Stores::on_arena_event(&ev, catchup)` |
 //! | [`Engine::take_deck_blocks`] → `Vec<DeckBlock>` | `Stores::bind_arena_queue_deck` + `flush_arena_queue_codes`（只认 `queue_kind == Arena`） |
-//! | [`Engine::take_memory_arena_deck`] → `ArenaDraft` | `crate::memory::apply_memory_arena_deck` → `Stores::apply_memory_arena_deck` |
+//! | [`Engine::take_memory_arena_deck`] → `ArenaDraft` | `crate::arena_mem_deck::apply_memory_arena_deck` → `Stores::apply_memory_arena_deck` |
 //! | [`Engine::arena_has_draft_choices`] | `crate::overlay::overlay_should_show` 的 `arena_drafting` |
 //! | [`Engine::mem_reader`] 的三选一候选 | `Stores::build_arena_offer`（`hs.arenaOffer` / `get-arena-runs` 的 `offer`） |
 //! | [`crate::watcher`] 换会话目录时 | `Stores::cancel_arena_contains()` |
@@ -116,7 +116,7 @@ const MATCH_QUEUE_MAX: usize = 256;
 const ARENA_QUEUE_MAX: usize = 4096;
 /// 竞技场事件队列的**硬**上限（CR-29）。
 ///
-/// 正常情况下永远碰不到：[`crate::app::drain_engine`] 每拍按 [`ARENA_DRAIN_CHUNK`] 分块把积压投完，
+/// 正常情况下永远碰不到：[`crate::drain::drain_engine`] 每拍按 [`ARENA_DRAIN_CHUNK`] 分块把积压投完，
 /// 追赶期整读的 Arena.log 至多 8 MiB（约十万行）。只有投递长时间停摆才会触顶，此时按
 /// [`push_arena_event_bounded`] 的口径整份丢最旧的，并在 `hs.logIngestError` 标降级。
 pub const ARENA_QUEUE_HARD_MAX: usize = 131_072;
@@ -403,9 +403,9 @@ pub struct Engine {
     catchup: Option<CatchupVM>,
     /// 内存读取快照（`hs.memReader`）。
     mem: Option<MemReaderVM>,
-    /// 内存读到的竞技场牌集，等 [`crate::app::drain_engine`] 取走。
+    /// 内存读到的竞技场牌集，等 [`crate::drain::drain_engine`] 取走。
     mem_arena_deck: Option<hm_memory::protocol::ArenaDraft>,
-    /// Arena.log 事件与它的 `catchup` 旗标，等 [`crate::app::drain_engine`] 分块取走（CR-29）。
+    /// Arena.log 事件与它的 `catchup` 旗标，等 [`crate::drain::drain_engine`] 分块取走（CR-29）。
     arena_events: VecDeque<(ArenaEvent, bool)>,
     /// 队列触顶后整份丢弃的事件数（降级标记，进 `hs.logIngestError`）。
     arena_dropped: usize,
@@ -414,7 +414,7 @@ pub struct Engine {
     /// 上次交给驱动方的 `hs.logIngestError`（IR-D-01：翻转即要广播，见
     /// [`Engine::take_ingest_changed_at`]）。
     ingest_published: Option<String>,
-    /// Decks.log 解析出的卡组块，等 [`crate::app::drain_engine`] 取走（竞技场开局码绑定）。
+    /// Decks.log 解析出的卡组块，等 [`crate::drain::drain_engine`] 取走（竞技场开局码绑定）。
     deck_blocks: Vec<DeckBlock>,
     /// `Arena.log` 的 `SetDraftMode`（`hs.arenaDraftMode`）。
     arena_draft_mode: Option<String>,
@@ -428,7 +428,7 @@ pub struct Engine {
     /// `bgPool` 分片的记忆化（C1-08）：池 VM 身份 → 上次给出的分片（同一个 `Arc`）。
     bg_pool_shard: Option<(u64, crate::state::ShardValue)>,
     /// 本局 Power.log 片段截取（WP-4E / F1-10）：`feed_power` 逐行喂，`drain` 按战绩来源键取走，
-    /// 由 [`crate::app::deliver_drain`] 在锁外写进 `<userData>/replays/`。
+    /// 由 [`crate::drain::deliver_drain`] 在锁外写进 `<userData>/replays/`。
     snippets: hm_data::matches::snippet::SnippetCapture,
     /// 主播遮罩主贴片的窗口起点（WASM 批 4 O-07g）：设置下发时记「对局中途打开」的沿，出快照时只做比较
     /// （`GameVM.streamerMaskUntil`；组帧不读时钟）。
@@ -456,7 +456,7 @@ impl TruncationResets {
 }
 
 /// 引擎一拍的产出（[`Engine::drain`]）。投进数据层的那一步是
-/// [`crate::app::deliver_drain`]，在 `Ctx` 锁**之外**做。
+/// [`crate::drain::deliver_drain`]，在 `Ctx` 锁**之外**做。
 #[derive(Debug, Default)]
 pub struct EngineDrain {
     /// 待落库的战绩与各自的 `catchup` 旗标。
@@ -909,7 +909,7 @@ impl Engine {
         }
     }
 
-    /// Arena.log：解析出的事件攒着，[`crate::app::drain_engine`] 每拍
+    /// Arena.log：解析出的事件攒着，[`crate::drain::drain_engine`] 每拍
     /// [`Engine::take_arena_events`] 取走投给 `Stores::on_arena_event`。
     pub fn feed_arena(&mut self, lines: &[String], catchup: bool, now_ms: i64) {
         for line in lines {
@@ -1090,7 +1090,7 @@ impl Engine {
         self.arena_events.drain(..n).collect()
     }
 
-    /// 还有多少条竞技场事件没取走（[`crate::app::drain_engine`] 据此继续分块投递）。
+    /// 还有多少条竞技场事件没取走（[`crate::drain::drain_engine`] 据此继续分块投递）。
     #[must_use]
     pub fn arena_backlog(&self) -> usize {
         self.arena_events.len()
@@ -1101,7 +1101,7 @@ impl Engine {
         std::mem::take(&mut self.deck_blocks)
     }
 
-    /// 取走内存读到的竞技场牌集快照（→ `crate::memory::apply_memory_arena_deck`）。
+    /// 取走内存读到的竞技场牌集快照（→ `crate::arena_mem_deck::apply_memory_arena_deck`）。
     pub fn take_memory_arena_deck(&mut self) -> Option<hm_memory::protocol::ArenaDraft> {
         self.mem_arena_deck.take()
     }
@@ -1162,7 +1162,7 @@ impl Engine {
         ))
     }
 
-    /// 一拍的全部产出，一次取齐（[`crate::app::drain_engine`] 在 `Ctx` 锁内只做这一下）。
+    /// 一拍的全部产出，一次取齐（[`crate::drain::drain_engine`] 在 `Ctx` 锁内只做这一下）。
     #[must_use]
     pub fn drain(&mut self) -> EngineDrain {
         let matches = self.take_matches();

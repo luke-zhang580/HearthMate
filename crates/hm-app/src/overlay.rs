@@ -130,7 +130,7 @@ fn overlay_placement_target(app: &AppHandle) -> policy::OverlayPlacement {
 /// Resized / ScaleFactorChanged 事件把真实几何写回缓存，下一拍比对不等就再按物理像素贴一次（同屏
 /// 内不再换 DPI，一拍收敛）。
 pub fn apply_overlay_geometry(app: &AppHandle) {
-    let Some(win) = crate::windows::overlay_window(app) else {
+    let Some(win) = crate::window_handles::overlay_window(app) else {
         return;
     };
     let placement = overlay_placement_target(app);
@@ -245,7 +245,7 @@ pub fn update_overlay_visibility(app: &AppHandle) {
         }
     }
     let overlay_show = policy::fullscreen_overlay_should_show(false, false, show);
-    let Some(win) = crate::windows::overlay_window(app) else {
+    let Some(win) = crate::window_handles::overlay_window(app) else {
         if overlay_show {
             request_overlay_rebuild(app, overlay_show);
         }
@@ -264,7 +264,7 @@ pub fn update_overlay_visibility(app: &AppHandle) {
 
 /// r15 R13：把引擎发布的「真实对局进行中」报给设置（[`crate::settings::SettingsStore::note_real_game`]）。
 /// 开局收回首启预览的临时解锁时，生效锁定态变了：重建托盘勾选、重发一次设置分片（悬浮层两种引擎读的是分片里的
-/// 生效值）；窗口穿透由穿透轮询每拍读生效值跟上。每次广播之后都会走到这里（[`crate::app::broadcast`]），
+/// 生效值）；窗口穿透由穿透轮询每拍读生效值跟上。每次广播之后都会走到这里（[`crate::bus::broadcast`]），
 /// 电平没变是空操作。
 fn retire_preview_unlock_on_real_game(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
@@ -273,7 +273,7 @@ fn retire_preview_unlock_on_real_game(app: &AppHandle) {
     let in_game = ctx.engine().facts().in_game;
     if ctx.with(|c| c.settings.note_real_game(in_game)) {
         crate::tray::sync_tray_menu(app);
-        crate::app::broadcast(app);
+        crate::bus::broadcast(app);
     }
 }
 
@@ -321,7 +321,8 @@ pub fn request_overlay_rebuild(app: &AppHandle, should_show: bool) {
                     return;
                 };
                 ctx.recovery().fire_overlay();
-                if is_quitting(&handle) || crate::windows::overlay_window(&handle).is_some() {
+                if is_quitting(&handle) || crate::window_handles::overlay_window(&handle).is_some()
+                {
                     return;
                 }
                 if !overlay_should_show(&handle) {
@@ -386,7 +387,7 @@ fn apply_polled_ignore<R: tauri::Runtime>(app: &AppHandle<R>, ignore: bool) {
 ///
 /// 对 `R: Runtime` 泛型（C1-09）：AR-05 的兜底下发要能在 MockRuntime 下接线测试。
 pub fn sync_overlay_ignore_after_show<R: tauri::Runtime>(app: &AppHandle<R>) {
-    let Some(win) = crate::windows::overlay_window(app) else {
+    let Some(win) = crate::window_handles::overlay_window(app) else {
         return;
     };
     let Some(ctx) = app.try_state::<AppContext>() else {
@@ -451,7 +452,7 @@ pub fn spawn_click_through_loop(app: &AppHandle) {
                 return;
             };
             if let Some(backoff_ms) = beat.backoff_ms {
-                crate::app::broadcast(&handle);
+                crate::bus::broadcast(&handle);
                 tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
             }
             // 慢拍：下一拍推到 period_ms 之后，此后 interval 仍按 16 ms 走——
@@ -566,9 +567,9 @@ fn click_through_tick_with<R: tauri::Runtime>(
 /// 告诉悬浮层 Alt 临时交互的进出（D-12）。退出时 webview 已收不到鼠标事件，
 /// Alt 唤出的说明 / 卡牌大图只能靠这条事件收起。
 fn notify_overlay_peek<R: tauri::Runtime>(app: &AppHandle<R>, peek: bool) {
-    if let Err(e) = crate::app::emit_to_window(
+    if let Err(e) = crate::bus::emit_to_window(
         app,
-        crate::windows::OVERLAY_LABEL,
+        hm_domain::labels::OVERLAY_LABEL,
         policy::OVERLAY_PEEK_CHANNEL,
         peek,
     ) {

@@ -103,7 +103,7 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
     // UI-01：前台是自家悬浮层 / 面板时按「炉石在前台」算。先于跟窗帧更新——
     // 炉石失焦（被用户点中的独立面板抢走）的那一帧和这个结论要在同一次显隐刷新里生效
     let own_fg = policy::foreground_is_own_overlay(
-        crate::windows::foreground_window_handle(),
+        crate::window_handles::foreground_window_handle(),
         &ctx.own_overlay_hwnds(),
     );
     let own_fg_changed = ctx.with(|c| {
@@ -120,7 +120,7 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
             if had {
                 tracker.reset();
                 crate::overlay::update_overlay_visibility(handle);
-                crate::app::broadcast(handle);
+                crate::bus::broadcast(handle);
             }
             return;
         }
@@ -144,7 +144,7 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
     crate::overlay::update_overlay_visibility(handle);
     if changed {
         // 窗口真变了（移动 / 缩放 / 前后台 / 全屏切换）：推一帧（C1-12）
-        crate::app::broadcast(handle);
+        crate::bus::broadcast(handle);
     }
 }
 
@@ -219,8 +219,8 @@ pub(crate) fn clear_window_frame(c: &mut crate::context::Ctx) -> bool {
 
 /// 悬浮层所在显示器的缩放系数（物理 → 逻辑）。读不到按 1.0。
 fn overlay_scale_factor(app: &AppHandle) -> f64 {
-    crate::windows::overlay_window(app)
-        .or_else(|| crate::windows::main_window(app))
+    crate::window_handles::overlay_window(app)
+        .or_else(|| crate::window_handles::main_window(app))
         .and_then(|w| w.scale_factor().ok())
         .filter(|s| *s > 0.0)
         .unwrap_or(1.0)
@@ -318,7 +318,7 @@ fn memory_reader_loop(app: &AppHandle) {
             Tick::Panicked { backoff_ms } => {
                 reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
                 cadence = ReaderCadence::new();
-                crate::app::broadcast(app);
+                crate::bus::broadcast(app);
                 backoff_ms
             }
         };
@@ -472,7 +472,7 @@ fn memory_reader_tick(
                 .with(|e| e.set_mem_reader(None, None))
                 .is_some();
             if changed {
-                crate::app::broadcast(app);
+                crate::bus::broadcast(app);
             }
         }
         return DISABLED_IDLE_MS;
@@ -495,13 +495,13 @@ fn memory_reader_tick(
     let changed = ctx
         .engine()
         .with(|e| {
-            // 牌集由 `crate::app::drain_engine` 在锁外取走投给 `ArenaStore`
+            // 牌集由 `crate::drain::drain_engine` 在锁外取走投给 `ArenaStore`
             e.set_mem_reader(Some(vm), arena_deck);
             e.take_changed()
         })
         .unwrap_or(false);
     if changed {
-        crate::app::broadcast(app);
+        crate::bus::broadcast(app);
     }
 
     cadence.note_sample(now, facts);
@@ -716,7 +716,7 @@ mod tests {
     /// IR-B-10-r1：偏移疑点期间（当帧 `diag` 或锁存）侧车牌集不交给引擎——进行中轮次的牌组与模式
     /// 都不被改写（`decks` 会整表替换牌组并落盘，`underground_active` 会回写模式）；疑点放掉后
     /// 可信读取照常写入。走生产那一串：`mem_reader_inputs` → `Engine::set_mem_reader` →
-    /// `Engine::drain` → `app::deliver_drain` → `ArenaStore`。
+    /// `Engine::drain` → `drain::deliver_drain` → `ArenaStore`。
     #[test]
     fn offsets_suspect_arena_deck_never_reaches_the_arena_store() {
         use hm_memory::protocol::{ArenaDraft, DIAG_OFFSETS_SUSPECT};
@@ -757,7 +757,7 @@ mod tests {
             engine.set_mem_reader(Some(vm), deck);
             let drain = engine.drain();
             assert!(drain.memory_deck.is_none());
-            let _ = crate::app::deliver_drain(s, &drain);
+            let _ = crate::drain::deliver_drain(s, &drain);
         }
         assert!(
             run_state(s).1.is_empty(),
@@ -771,7 +771,7 @@ mod tests {
         assert_eq!(vm.offsets_suspect, None);
         assert!(deck.is_some());
         engine.set_mem_reader(Some(vm), deck);
-        assert!(crate::app::deliver_drain(s, &engine.drain()));
+        assert!(crate::drain::deliver_drain(s, &engine.drain()));
         assert_eq!(run_state(s).1, vec!["CS2_029x2".to_string()]);
         assert_eq!(run_mode(s), Some(ArenaMode::Normal));
     }

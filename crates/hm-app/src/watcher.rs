@@ -598,7 +598,7 @@ impl LogWatcher {
         self.progress_at = now;
         let p = self.progress.clone();
         with_engine(app, |e| e.set_catchup(p));
-        crate::app::broadcast(app);
+        crate::bus::broadcast(app);
     }
 
     fn tail(&mut self, idx: usize) -> &mut TailState {
@@ -628,7 +628,7 @@ impl LogWatcher {
             e.arm_detach(crate::logging::now_ms());
         });
         ctx_set_logs_dir(app, None);
-        crate::app::broadcast(app);
+        crate::bus::broadcast(app);
     }
 
     /// 切到新的会话目录（TS `initSession`）。
@@ -669,7 +669,7 @@ impl LogWatcher {
             self.tz = tz;
         }
         ctx_set_logs_dir(app, Some(key));
-        crate::app::broadcast(app);
+        crate::bus::broadcast(app);
     }
 
     /// 作废在途追赶并配对观战守卫（TS `cancelCatchup` + `catchupPowerLog` 的 finally）。
@@ -764,7 +764,7 @@ impl LogWatcher {
             })
             .unwrap_or(false);
             if changed {
-                crate::app::broadcast(app);
+                crate::bus::broadcast(app);
             }
             return;
         }
@@ -783,9 +783,9 @@ impl LogWatcher {
         })
         .unwrap_or(false);
         // 落库链在锁外（战绩 / 竞技场事件 / 开局码都在这一步真正进存储）
-        let drained = crate::app::drain_engine(app);
+        let drained = crate::drain::drain_engine(app);
         if changed || drained {
-            crate::app::broadcast(app);
+            crate::bus::broadcast(app);
         }
     }
 
@@ -840,7 +840,7 @@ impl LogWatcher {
                 Ok(lines) => {
                     if !lines.is_empty() {
                         with_engine(app, |e| e.feed_arena(&lines, true, now));
-                        crate::app::drain_engine(app);
+                        crate::drain::drain_engine(app);
                     }
                     self.slots[ARENA].pending = false;
                 }
@@ -1115,9 +1115,9 @@ impl LogWatcher {
             e.finish_power_catchup();
         });
         // 追赶期攒下的战绩 / 竞技场事件一次投完（`catchup = true`，去重靠 sourceKey）
-        crate::app::drain_engine(app);
+        crate::drain::drain_engine(app);
         self.progress_at = 0;
-        crate::app::broadcast(app);
+        crate::bus::broadcast(app);
     }
 }
 
@@ -1566,7 +1566,7 @@ pub fn arena_session_anchor(session_dir: &Path) -> hm_core::log::arena::SessionA
 ///
 /// 给两处用：`--replay <Power.log>` 开发参数，以及 `tests/replay_e2e.rs`
 /// （所以它不碰 `AppHandle`，纯同步）。**落库不在这里**：重放完由调用方走
-/// [`crate::app::drain_engine`]，测试里则直接 `take_*` 断言。
+/// [`crate::drain::drain_engine`]，测试里则直接 `take_*` 断言。
 ///
 /// **按实时行喂**（`catchup = false`）而不是追赶：追赶末尾的 `finish_power_catchup`
 /// 会把刚重放出的已结束对局清掉，状态页就看不到那一局了。
@@ -1702,7 +1702,7 @@ fn run_log_watcher(handle: &AppHandle) {
             }
             sleep(backoff_ms);
             w = LogWatcher::new();
-            crate::app::broadcast(handle);
+            crate::bus::broadcast(handle);
         }
     }
 }

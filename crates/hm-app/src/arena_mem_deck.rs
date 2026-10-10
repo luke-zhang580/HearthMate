@@ -311,7 +311,7 @@ fn arena_deck_frame_key(
     )
 }
 
-/// [`crate::app::drain_engine`] 的入口：把内存侧车读到的牌集投给 `ArenaStore`。
+/// [`crate::drain::drain_engine`] 的入口：把内存侧车读到的牌集投给 `ArenaStore`。
 ///
 /// 去重状态（TS 里挂在 `AppContext` 上的 `arenaMemoryDeckApply`）与帧计数的已发布快照住在
 /// [`crate::stores::Stores`] 里（C1-10）：原先是两个进程级 `static`，同进程的多份存储

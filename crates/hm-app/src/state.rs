@@ -416,7 +416,7 @@ impl StateFrame {
 /// 热帧的受众（见模块头「按窗口裁剪」「订阅时声明受众」）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameAudience {
-    /// 主窗（label [`crate::windows::MAIN_LABEL`]），订阅时没声明受众（TS 桥；含一行回退后的 TS 主窗）
+    /// 主窗（label [`hm_domain::labels::MAIN_LABEL`]），订阅时没声明受众（TS 桥；含一行回退后的 TS 主窗）
     Main,
     /// 悬浮层与独立面板（都加载 `overlay.html`，同一套渲染层）
     Overlay,
@@ -439,7 +439,7 @@ impl FrameAudience {
     /// 窗口 label → 受众：主窗之外一律按悬浮层。
     #[must_use]
     pub fn of_label(label: &str) -> Self {
-        if label == crate::windows::MAIN_LABEL {
+        if label == hm_domain::labels::MAIN_LABEL {
             FrameAudience::Main
         } else {
             FrameAudience::Overlay
@@ -1190,7 +1190,7 @@ impl FrameChannels {
         self.subs.iter().any(|s| s.label == label)
     }
 
-    /// 按顺序把一批消息写进各窗的 Channel（[`crate::app::dispatch`] 在广播锁内调：写出顺序与 seq 同序）。
+    /// 按顺序把一批消息写进各窗的 Channel（[`crate::bus::dispatch`] 在广播锁内调：写出顺序与 seq 同序）。
     ///
     /// - [`EmitTarget::All`]：写给每个订阅；
     /// - [`EmitTarget::Window`]：只写给那扇窗的订阅（没有订阅时 `routed[i]` 为假，调用方走事件）；

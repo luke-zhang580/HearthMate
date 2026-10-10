@@ -46,6 +46,10 @@ pub enum WindowError {
 /// `crate::windows::MAIN_LABEL` 等调用路径不变。
 pub use hm_domain::labels::{MAIN_LABEL, OVERLAY_LABEL};
 
+/// 取窗口句柄的小函数已搬到 [`crate::window_handles`]（WP-2C W3 / P3-2a，切法 B2），此处 `pub use`，
+/// `crate::windows::main_window` 等调用路径不变。
+pub use crate::window_handles::{foreground_window_handle, main_window, overlay_window};
+
 /// 悬浮层 / 独立面板加载的页面，**相对 `build.frontendDist`**。
 ///
 /// 前端产物布局（`scripts/stage-tauri-frontend.mjs`）：TS 渲染层在 `dist/tauri/renderer/{index,overlay}.html`，
@@ -588,18 +592,6 @@ pub fn live_labels(app: &AppHandle) -> Vec<String> {
     app.webview_windows().keys().cloned().collect()
 }
 
-/// 主窗（TS `mainWin`）。
-#[must_use]
-pub fn main_window<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
-    app.get_webview_window(MAIN_LABEL)
-}
-
-/// 全屏悬浮层。
-#[must_use]
-pub fn overlay_window<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
-    app.get_webview_window(OVERLAY_LABEL)
-}
-
 /// 开始或停止主窗任务栏闪烁。非 Windows 是安全 no-op，不因占位实现 panic。
 #[cfg(windows)]
 pub fn set_main_taskbar_flashing(app: &AppHandle, flashing: bool) -> Result<(), WindowError> {
@@ -681,7 +673,7 @@ impl TitleThemeGate {
 static MAIN_TITLE_THEME: Mutex<TitleThemeGate> = Mutex::new(TitleThemeGate { applied: None });
 
 /// 主窗原生标题栏跟皮肤的有效基底走（UI5）：深 / 浅钉死，跟随系统传 `None`（判定见
-/// [`crate::skin_vm::title_bar_theme`]）。每次推帧之后调（[`crate::app::flush_now`]）：设置分片与皮肤分片都按
+/// [`crate::skin_vm::title_bar_theme`]）。每次推帧之后调（[`crate::bus::flush_now`]）：设置分片与皮肤分片都按
 /// 修订号记忆化，这里只是查两个字段，明暗没变不碰窗口——换皮肤 / 选预设 / 导入哪条路改的皮肤都会走到。
 /// 独立面板与悬浮层是无边框窗，不设。
 ///
@@ -779,7 +771,7 @@ pub fn attach_main_window(app: &AppHandle) {
                 MainWindowEventPlan::CloseRequested(api) => {
                     // 外审 UI2：关窗（藏进托盘或真关）前记下主窗几何；真关时随退出清理落盘
                     if record_main_bounds(&handle) {
-                        crate::app::schedule_settings_flush(&handle);
+                        crate::bus::schedule_settings_flush(&handle);
                     }
                     let Some(ctx) = handle.try_state::<AppContext>() else {
                         return;
@@ -795,7 +787,7 @@ pub fn attach_main_window(app: &AppHandle) {
                         api.prevent_close();
                         if let Some(w) = main_window(&handle) {
                             let _ = w.hide();
-                            if let Err(e) = crate::app::emit_to_window(
+                            if let Err(e) = crate::bus::emit_to_window(
                                 &handle,
                                 w.label(),
                                 MAIN_HIDDEN_TO_TRAY_EVENT,
@@ -852,7 +844,7 @@ fn main_window_event_plan(event: &tauri::WindowEvent) -> MainWindowEventPlan<'_>
 /// `windows::tests::main_window_destroyed_event_routes_to_teardown` 断言（MockRuntime 不派发窗口事件）。
 pub(crate) fn on_main_window_closed<R: tauri::Runtime>(app: &AppHandle<R>) {
     // 主窗的状态流 Channel 随窗口作废（w0-channel）；悬浮层 / 面板的各在自己的 Destroyed 里摘
-    crate::app::forget_frame_channel(app, MAIN_LABEL);
+    crate::bus::forget_frame_channel(app, MAIN_LABEL);
     if let Some(ctx) = app.try_state::<AppContext>() {
         // r15 U3：主窗真的销毁（关窗没拦成隐藏）就是要退出——主窗建不回来。托盘常驻但关窗不最小化
         // 时托盘还在，不置这一位 `exit_request_plan` 会走 StayAliveForTray，留下只剩托盘的僵尸进程
@@ -1227,7 +1219,7 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
             },
             tauri::WindowEvent::Destroyed => {
                 // 状态流 Channel 随窗口作废（w0-channel）：宿主不再往已死的 Channel 写
-                crate::app::forget_frame_channel(&handle, &label);
+                crate::bus::forget_frame_channel(&handle, &label);
                 if let Some(ctx) = handle.try_state::<AppContext>() {
                     // 广播不再按窗口记账（D-4）：窗口销毁不必清账，主线程也不再碰广播锁
                     ctx.set_own_overlay_hwnd(&label, None);
@@ -1238,7 +1230,7 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
                     }
                     // 独立卡组面板没了：全屏悬浮层收回回合提示音（C2-02）
                     if crate::app::note_extra_deck_window(&ctx, &label, false) {
-                        crate::app::broadcast(&handle);
+                        crate::bus::broadcast(&handle);
                     }
                 }
                 // 补建经 policy::WindowRecovery（AR-10）：400 ms 防抖、60 s 内至多 5 次；
@@ -1460,23 +1452,6 @@ fn native_handle(win: &WebviewWindow) -> Option<isize> {
 
 #[cfg(not(windows))]
 fn native_handle(_win: &WebviewWindow) -> Option<isize> {
-    None
-}
-
-/// 当前前台窗口的原生句柄（`GetForegroundWindow`）；没有 / 非 Windows 为 `None`。
-#[cfg(windows)]
-#[must_use]
-pub fn foreground_window_handle() -> Option<isize> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-    // SAFETY: GetForegroundWindow 无参数、无前置条件，只返回一个句柄值（可能为空），
-    // 这里只把它当整数比较，不解引用。
-    let h = unsafe { GetForegroundWindow() };
-    (!h.is_null()).then_some(h as isize)
-}
-
-#[cfg(not(windows))]
-#[must_use]
-pub fn foreground_window_handle() -> Option<isize> {
     None
 }
 
@@ -1759,7 +1734,7 @@ impl BoundsSaveEffects for TauriBoundsSave<'_> {
 /// 立即把面板当前几何写进设置（合并写 + 排一次落盘）。窗口已不在就什么也不做。
 ///
 /// 也在面板的 `CloseRequested` 里（主线程）同步调一次：窗口 getter 在主线程上直接执行、
-/// 不经事件循环往返；写盘本身仍由 [`crate::app::schedule_settings_flush`] 在锁外排队。
+/// 不经事件循环往返；写盘本身仍由 [`crate::bus::schedule_settings_flush`] 在锁外排队。
 fn save_panel_bounds_now(app: &AppHandle, panel: ExtraPanel) {
     let Some(win) = app.get_webview_window(panel.label()) else {
         return;
@@ -1771,7 +1746,7 @@ fn save_panel_bounds_now(app: &AppHandle, panel: ExtraPanel) {
         return;
     };
     if record_panel_bounds(&ctx, panel, b, Some(anchor)) {
-        crate::app::schedule_settings_flush(app);
+        crate::bus::schedule_settings_flush(app);
     }
 }
 
