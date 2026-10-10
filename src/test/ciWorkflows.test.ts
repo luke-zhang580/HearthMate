@@ -176,8 +176,9 @@ test('跑 cargo 的作业都先显式装 rust-toolchain.toml 钉的工具链（w
   // rust.yml 的 linux / windows-clippy / windows、release 的 build、windows-verify 的 test、bench 的 bench（IR2-H-08），
   // ci.yml 的 check 与 cascade-smoke 的 cascade-smoke（r13 w3-switch：先出 hm-ui 产物），
   // windows-verify 的 deps-audit（r15 U6：cargo deny 替代 npm audit），
-  // rust.yml 的 golden-audit（r15-ci-steps：并跑 xtask golden-diff）与 cascade-smoke-rs 的 cascade-smoke-rs（r15 U3：hm-browser）
-  assert.equal(jobsWithCargo, 11);
+  // rust.yml 的 golden-audit（r15-ci-steps：并跑 xtask golden-diff）与 cascade-smoke-rs 的 cascade-smoke-rs（r15 U3：hm-browser），
+  // cascade-smoke-rs 的 hm-browser（外部审阅 R3：hm-browser 的 fmt / clippy / test 门禁）
+  assert.equal(jobsWithCargo, 12);
 });
 
 test('r13 w3-switch：先装配 dist/tauri 的作业都装 wasm32 目标与钉版 trunk，并先出 hm-ui 产物', () => {

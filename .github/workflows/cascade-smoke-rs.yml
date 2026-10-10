@@ -1,10 +1,18 @@
 # 真层叠冒烟的 Rust 版（可选，r15 用户裁定 U3 = B：cascade-smoke 改写成 Rust——crates/hm-browser，无头 Chrome 经 CDP
-# 驱动，chromiumoxide =0.9.1）。与 cascade-smoke.yml（JS 版，playwright-core）并跑、互不依赖：同一组触发路径、
-# 同一套前端构建步骤（同一个 frontendDist 形状：WASM 主窗 + TS 悬浮层 renderer/overlay.html），换成
+# 驱动，chromiumoxide =0.9.1）。与 cascade-smoke.yml（JS 版，playwright-core）并跑、互不依赖：同一组触发路径
+#（R3 / M8 起本文件另多 crates/hm-app/**、rust-toolchain.toml、rustfmt.toml）、同一套前端构建步骤（同一个
+# frontendDist 形状：WASM 主窗 + TS 悬浮层 renderer/overlay.html），换成
 # `hm-browser cascade-smoke` 跑同样的 20 项断言（主窗 15 + 悬浮层几何 5），summary.json 与 JS 版同构（键序相同）。
 # 单开一个文件：JS 版那份原样不动（r15-rebase-main 也在改它），删 npm 时整份删掉即可。
 #
-# 可选、不阻塞：不进 release.yml 的 ci-gate 清单（只认 ci.yml / rust.yml），不挡合并 / 发版。转正之前另加作业级
+# 两个作业（r15 外部审阅 R3 / M8，k2-ci-b 拆分）：
+#   · hm-browser —— **门禁**：hm-browser 的 `cargo fmt --check` / `cargo clippy -D warnings` / `cargo test`（17 例，
+#     不起浏览器）。它是自带 [workspace] 的独立工作区（根 Cargo.toml 的 exclude），rust.yml 根上的 fmt / clippy /
+#     test 都管不到它（同 hm-ui）。三步都不设 continue-on-error，红了本工作流就红；
+#   · cascade-smoke-rs —— 下面说的真 Chrome 冒烟，仍可选（作业级 continue-on-error，理由见下）。冒烟前用 hm-app 的
+#     ignored 导出用例现生成设置页 schema（HM_SMOKE_SETTINGS_SCHEMA），设置页四条不再因缺夹具记 SKIP（M8）。
+# 两个作业都不进 release.yml 的 ci-gate 清单（只认 ci.yml / rust.yml；本工作流按路径触发，tag 指向的提交上不一定跑过）。
+# 冒烟作业可选、不阻塞：转正之前另加作业级
 # continue-on-error: true（编排者 r15-ci-steps 派包要求）——hm-browser 与运行器 Chrome 的组合没在 CI 上跑过，
 # 编不过 / 起不来都不该染红工作流。断言失败照 JS 版的做法看得见：「Run」与「Summarize」两步各自 continue-on-error，
 # Summarize 把每条 PASS / FAIL / SKIP 写进作业摘要、每条 FAIL 发一条 ::error 注解。
@@ -41,11 +49,15 @@ on:
       - 'crates/hm-ui/**'
       - 'crates/hm-contract/**'
       - 'crates/hm-browser/**'
-      - 'crates/hm-app/tauri.conf.json'
+      # 设置页 schema 由 hm-app 的 settings_ui_schema() 现导（M8），整个 crate 都算
+      - 'crates/hm-app/**'
       - 'scripts/build-ui.mjs'
       - 'scripts/stage-tauri-frontend.mjs'
       - 'scripts/lib/mainWindow.mjs'
       - 'scripts/cascade-smoke/**'
+      # hm-browser 门禁（R3）的口径：钉版工具链（clippy 新 lint）与 fmt 配置
+      - 'rust-toolchain.toml'
+      - 'rustfmt.toml'
       - '.github/workflows/cascade-smoke-rs.yml'
   pull_request:
     paths:
@@ -55,11 +67,15 @@ on:
       - 'crates/hm-ui/**'
       - 'crates/hm-contract/**'
       - 'crates/hm-browser/**'
-      - 'crates/hm-app/tauri.conf.json'
+      # 设置页 schema 由 hm-app 的 settings_ui_schema() 现导（M8），整个 crate 都算
+      - 'crates/hm-app/**'
       - 'scripts/build-ui.mjs'
       - 'scripts/stage-tauri-frontend.mjs'
       - 'scripts/lib/mainWindow.mjs'
       - 'scripts/cascade-smoke/**'
+      # hm-browser 门禁（R3）的口径：钉版工具链（clippy 新 lint）与 fmt 配置
+      - 'rust-toolchain.toml'
+      - 'rustfmt.toml'
       - '.github/workflows/cascade-smoke-rs.yml'
 
 permissions:
@@ -74,12 +90,41 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
+  # R3：hm-browser 的格式 / lint / 单测门禁（见头注释）。命令与 rust.yml 里 hm-ui 那条 fmt 同形（--manifest-path 指独立
+  # 工作区）。单测是纯函数与本地回环，不要 Chrome、不要 dist/tauri，所以不装浏览器、不构建前端，与冒烟作业并行。
+  # 本地对应：`cargo fmt --manifest-path crates/hm-browser/Cargo.toml --all -- --check` 等三条原样可跑（本机门禁
+  # gate-final2.sh 目前只跑其中的 cargo test）。
+  hm-browser:
+    name: hm-browser (fmt + clippy + test)
+    runs-on: ubuntu-latest
+    # 冷缓存：chromiumoxide 的 CDP 生成代码 + tokio，clippy 与 test 各编一遍，2 核估 10–15 分钟；命中后 1–2 分钟
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: 'crates/hm-browser -> target'
+          cache-on-failure: true
+      - run: cargo fmt --manifest-path crates/hm-browser/Cargo.toml --all -- --check
+      - run: cargo clippy --locked --manifest-path crates/hm-browser/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --locked --manifest-path crates/hm-browser/Cargo.toml
+
   cascade-smoke-rs:
     name: cascade smoke (hm-browser, optional)
     runs-on: ubuntu-latest
     # JS 版的 45 分钟（hm-ui release 构建 + 源码装 trunk）之上，再加 hm-browser 冷编（chromiumoxide 的 CDP 生成代码，
-    # 2 核估 5–10 分钟，rust-cache 命中后约 1 分钟）与装字体——45 → 60，超时只是止损上限
-    timeout-minutes: 60
+    # 2 核估 5–10 分钟，rust-cache 命中后约 1 分钟）与装字体——45 → 60，超时只是止损上限。
+    # M8 再加 hm-app 冷编（导设置页 schema：Tauri + reqwest 一整棵依赖树的 dev 档，2 核估 15–25 分钟，缓存命中后
+    # 只编 hm-app 自身约 2–3 分钟）——60 → 90
+    timeout-minutes: 90
     # 转正前的作业级开关（见头注释「转正条件」）；转正时只删这一行
     continue-on-error: true
     steps:
@@ -102,10 +147,12 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          # hm-ui 与 hm-browser 都是自带 [workspace] 的独立工作区（根 Cargo.toml 的 exclude），target 各在 crate 目录下
+          # hm-ui 与 hm-browser 都是自带 [workspace] 的独立工作区（根 Cargo.toml 的 exclude），target 各在 crate 目录下；
+          # 根工作区一行是 M8 导 schema 编的 hm-app（dev 档，只为它的一个 ignored 用例）
           workspaces: |
             crates/hm-ui -> target
             crates/hm-browser -> target
+            . -> target
           # trunk 首次构建时从 GitHub Releases 下载的 wasm-bindgen-cli / binaryen
           cache-directories: ~/.cache/trunk
           # r14-infra 同口径：release 档 hm-ui 带 --remap-path-prefix（RUSTFLAGS 进 cargo 指纹），映射口径变了就改这个
@@ -153,6 +200,32 @@ jobs:
           echo "$version（$chrome）"
           echo "HM_CHROMIUM=$chrome" >> "$GITHUB_ENV"
           echo "浏览器：$version（\`$chrome\`）" >> "$GITHUB_STEP_SUMMARY"
+      # M8：设置页四条冒烟要宿主 settings_ui_schema() 的真实产出（WASM 设置页的行由宿主下发）。用 hm-app 的 ignored
+      # 导出用例现编现导（93cd5374；本机门禁 gate-final2.sh 末段同一条命令）。编 hm-app 要 Tauri 的 Linux 依赖（同
+      # rust.yml linux 作业那一组），且 generate_context! 编译期读已装配的 dist/tauri，所以排在前端构建之后。
+      # 导出失败不挡冒烟：其余各条照跑，设置页四条记 SKIP（Summarize 逐条 ::warning）；本步另发 ::error 并标红，不静默。
+      # 输出写绝对路径：cargo test 的工作目录是 crates/hm-app，相对路径会落到那里
+      - name: Install Tauri Linux deps (hm-app, for schema export)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
+            libayatana-appindicator3-dev libssl-dev patchelf
+      - name: Export settings UI schema (hm-app, ignored test)
+        id: schema
+        continue-on-error: true
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/settings-schema.json"
+          rm -f "$out"
+          if HM_SMOKE_SCHEMA_OUT="$out" cargo test --locked -p hm-app --all-features --test port_settings_schema \
+               -- --ignored export_settings_ui_schema_for_smoke && [ -s "$out" ]; then
+            echo "HM_SMOKE_SETTINGS_SCHEMA=$out" >> "$GITHUB_ENV"
+            echo "设置页 schema：hm-app settings_ui_schema() 现导，$(wc -c < "$out") B" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error title=cascade-smoke-rs::设置页 schema 导出失败（hm-app export_settings_ui_schema_for_smoke），设置页四条冒烟将记 SKIP"
+            exit 1
+          fi
       - name: Run cascade smoke (hm-browser)
         id: smoke
         continue-on-error: true
