@@ -44,10 +44,12 @@ fn push_ui_mode(mode: &str, bump: u32) -> String {
     )
 }
 
-/// 状态页深链（`#st-hspath` 的修复动作跳到 `set-hspath`），等到设置页打上露出标记。
+/// 状态页深链（`#st-hspath` 所在行的修复动作跳到 `set-hspath`），等到设置页打上露出标记。
 async fn follow_hspath_deeplink(tab: &Tab) -> R<()> {
     goto_tab(tab, "status").await?;
-    tab.click("#st-hspath .kv-act button", false).await?;
+    // `#st-hspath` 是行里的值 `<span>`，修复动作 `.kv-act` 是它的兄弟，按所在 `.kv` 行取
+    tab.click(".kv:has(> #st-hspath) .kv-act button", false)
+        .await?;
     tab.wait_for("!!document.querySelector('[data-hm-revealed]')", 3_000)
         .await?;
     tab.settle(200).await
