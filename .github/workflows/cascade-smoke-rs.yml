@@ -1,34 +1,46 @@
-# 真层叠冒烟的 Rust 版（可选，r15 用户裁定 U3 = B：cascade-smoke 改写成 Rust——crates/hm-browser，无头 Chrome 经 CDP
-# 驱动，chromiumoxide =0.9.1）。与 cascade-smoke.yml（JS 版，playwright-core）并跑、互不依赖：同一组触发路径
-#（R3 / M8 起本文件另多 crates/hm-app/**、rust-toolchain.toml、rustfmt.toml）、同一套前端构建步骤（同一个
-# frontendDist 形状：WASM 主窗 + TS 悬浮层 renderer/overlay.html），换成
+# 真层叠冒烟的 Rust 版（**必过**：r15 用户裁定 U3 = B 改写成 Rust——crates/hm-browser，无头 Chrome 经 CDP 驱动，
+# chromiumoxide =0.9.1；2026-10-10 用户裁定转必过）。与 cascade-smoke.yml（JS 版，playwright-core，仍可选）并跑、
+# 互不依赖：同一组触发路径（R3 / M8 起本文件另多 crates/hm-app/**、rust-toolchain.toml、rustfmt.toml）、同一套前端
+# 构建步骤（同一个 frontendDist 形状：WASM 主窗 + TS 悬浮层 renderer/overlay.html），换成
 # `hm-browser cascade-smoke` 跑同样的 20 项断言（主窗 15 + 悬浮层几何 5），summary.json 与 JS 版同构（键序相同）。
-# 单开一个文件：JS 版那份原样不动（r15-rebase-main 也在改它），删 npm 时整份删掉即可。
+# 单开一个文件：JS 版那份原样不动，删 npm 时整份删掉即可。
 #
-# 两个作业（r15 外部审阅 R3 / M8，k2-ci-b 拆分）：
-#   · hm-browser —— **门禁**：hm-browser 的 `cargo fmt --check` / `cargo clippy -D warnings` / `cargo test`（17 例，
+# 两个作业（r15 外部审阅 R3 / M8，k2-ci-b 拆分）**都是门禁**，都在 release.yml ci-gate 的必需清单里：
+#   · hm-browser —— hm-browser 的 `cargo fmt --check` / `cargo clippy -D warnings` / `cargo test`（17 例，
 #     不起浏览器）。它是自带 [workspace] 的独立工作区（根 Cargo.toml 的 exclude），rust.yml 根上的 fmt / clippy /
-#     test 都管不到它（同 hm-ui）。三步都不设 continue-on-error，红了本工作流就红；
-#   · cascade-smoke-rs —— 下面说的真 Chrome 冒烟，仍可选（作业级 continue-on-error，理由见下）。冒烟前用 hm-app 的
-#     ignored 导出用例现生成设置页 schema（HM_SMOKE_SETTINGS_SCHEMA），设置页四条不再因缺夹具记 SKIP（M8）。
-# 两个作业都不进 release.yml 的 ci-gate 清单（只认 ci.yml / rust.yml；本工作流按路径触发，tag 指向的提交上不一定跑过）。
-# 冒烟作业可选、不阻塞：转正之前另加作业级
-# continue-on-error: true（编排者 r15-ci-steps 派包要求）——hm-browser 与运行器 Chrome 的组合没在 CI 上跑过，
-# 编不过 / 起不来都不该染红工作流。断言失败照 JS 版的做法看得见：「Run」与「Summarize」两步各自 continue-on-error，
-# Summarize 把每条 PASS / FAIL / SKIP 写进作业摘要、每条 FAIL 发一条 ::error 注解。
-# 转正条件（满足后删掉作业级 continue-on-error，结构即与 JS 版相同）：
-#   1. r15-smoke-rs 已合入，其报告的本机对拍（dump-scenario 与 summary.json 对 JS 版）通过；
-#   2. CI 上连续 3 次（不同提交）本作业 summary.json 每条的 {id, pass, skip} 与同一提交上 JS 版的逐条相同
-#     （两边 artifact：cascade-smoke-<run_id> 的 summary.json 对本作业的 cascade-smoke-rs-<run_id>）；
-#     detail 里量到的数值因浏览器版本不同允许有差，判定不许有差；
-#   3. 期间没有与断言无关的红（编不过、Chrome 起不来、超时）。
+#     test 都管不到它（同 hm-ui）；
+#   · cascade-smoke-rs —— 下面说的真 Chrome 冒烟。冒烟前用 hm-app 的 ignored 导出用例现生成设置页 schema
+#     （HM_SMOKE_SETTINGS_SCHEMA），设置页四条不因缺夹具记 SKIP（M8）。
+# 本工作流按路径触发：发版提交改 crates/hm-app/tauri.conf.json 的版本号，落在触发路径里，tag 指向的提交自然跑过；
+# 不改这些路径的提交上没有这两项检查（ci-gate 会报「这个提交上没有这项检查」，同 rust.yml 对纯文档提交）。
 #
-# 浏览器：用 ubuntu runner 镜像自带的 Google Chrome stable（HM_CHROMIUM 指过去），不经 Playwright 装 Chromium——
-# 去 npm 后后者没有来源。字体补齐 playwright-core `install --with-deps chromium` 在 Ubuntu 上装的同一组（JS 版的
-# 文字度量来自它们，CJK 是 fonts-wqy-zenhei），两边排版条件一致。Chrome 版本写进作业摘要，对拍有差时先看版本。
+# 转必过（2026-10-10 用户裁定，不等原定的「CI 上连续 3 次与 JS 版逐条对拍」；审阅登记 NEW-GW-01：删锁后的替代覆盖
+# 原先只在编排者本地门禁硬性，CI 上冒烟红了不拦）：作业与步骤都不设 continue-on-error，任何一步红作业就红，
+# ci-gate 与分支保护据此拦。红了照样看得见：Summarize 与上传 summary.json 用 always()；schema 导出红了冒烟照跑
+# （其余各条结果照出），但作业仍红（设置页四条 SKIP 不算过）。
+# 红了先看什么（按顺序）：
+#   1. 作业摘要：首行浏览器版本，下面逐条 PASS / FAIL / SKIP；每条 FAIL 另有一条 ::error 注解（期望 / 实测）；
+#   2. 哪一步红：Build hm-browser（编不过）/ Install Chrome for Testing（下载失败或 sha256 不符：先核实官方包是否
+#      被替换，不要只改 sha256 了事）/ Export settings UI schema（hm-app 导出用例坏了，设置页四条记 SKIP）/
+#      Run（断言 FAIL；summary.json 缺失＝套件中途崩了或浏览器没起来，看本步日志）；
+#   3. artifact cascade-smoke-rs-<run_id> 的 summary.json，对同一提交上 JS 版 cascade-smoke-<run_id> 逐条比
+#      {id, pass, skip}：两版同红多半是产物（前端 / 宿主）回归，只有本作业红多半是 hm-browser 驱动或 CDP 的问题；
+#   4. 本机复现：`cargo build --manifest-path crates/hm-browser/Cargo.toml` 后
+#      `HM_CHROMIUM=<chrome> crates/hm-browser/target/debug/hm-browser cascade-smoke --out target/cascade-smoke`
+#      （设置页四条另设 HM_SMOKE_SETTINGS_SCHEMA，导法同下面的 schema 步骤）。
+#
+# 浏览器：钉 Chrome for Testing（CfT）linux64 149.0.7827.55，下载地址与 sha256 写死在「Install Chrome for Testing」
+# 步骤，先校验再设 HM_CHROMIUM；不用 runner 镜像自带的 Google Chrome stable（版本随镜像漂移）。选这一版：JS 版
+# cascade-smoke.yml 钉的 playwright-core 1.61.1 → chromium 1228，在 x64 上下的就是 CfT 149.0.7827.55（两版对拍同一
+# 浏览器）；编排者本机冒烟（aarch64，Playwright chromium-1228 自编版，报 149.0.7827.0）同一主版本。运行库按
+# playwright-core 1.61.1 nativeDeps 的 ubuntu24.04-x64 chromium 段装（t64 包名）；字体补齐同一表的 tools 段（JS 版
+# 的文字度量来自它们，CJK 是 fonts-wqy-zenhei），两边排版条件一致。Chrome 版本写进作业摘要。
+# 升版本：步骤里 CFT_VERSION / CFT_URL / CFT_SHA256 三处一起改（sha256 自己下包算），并与 cascade-smoke.yml 的
+# playwright-core 版本对齐（对拍要同一浏览器）。
 #
 # 删 npm 时（r15-de-npm，S2 之后）的收尾：
-#   · 删 cascade-smoke.yml 整份（以及 scripts/cascade-smoke/ 的 JS），本文件可改名为 cascade-smoke.yml；
+#   · 删 cascade-smoke.yml 整份（以及 scripts/cascade-smoke/ 的 JS），本文件可改名为 cascade-smoke.yml（改名时同步
+#     src/test/ciWorkflows.test.ts 的 CI_GATE_WORKFLOWS 与 release.yml ci-gate 的注释；作业 name: 不动则 check-run 名不变）；
 #   · 删 setup-node / Install node deps；两个 JS 构建步骤换成「Build xtask」（cargo build --locked -p xtask）加
 #     `cargo xtask build-ui && cargo xtask stage-tauri`（release 档，与出货同口径）；S2 之后没有 TS 悬浮层，
 #     hm-browser 的 OVERLAY_PAGE 随 r15-del-ovl-ts 改指 hm-ui 悬浮层页；
@@ -118,15 +130,14 @@ jobs:
       - run: cargo test --locked --manifest-path crates/hm-browser/Cargo.toml
 
   cascade-smoke-rs:
-    name: cascade smoke (hm-browser, optional)
+    name: cascade smoke (hm-browser)
     runs-on: ubuntu-24.04
     # JS 版的 45 分钟（hm-ui release 构建 + 源码装 trunk）之上，再加 hm-browser 冷编（chromiumoxide 的 CDP 生成代码，
     # 2 核估 5–10 分钟，rust-cache 命中后约 1 分钟）与装字体——45 → 60，超时只是止损上限。
     # M8 再加 hm-app 冷编（导设置页 schema：Tauri + reqwest 一整棵依赖树的 dev 档，2 核估 15–25 分钟，缓存命中后
     # 只编 hm-app 自身约 2–3 分钟）——60 → 90
     timeout-minutes: 90
-    # 转正前的作业级开关（见头注释「转正条件」）；转正时只删这一行
-    continue-on-error: true
+    # 必过（2026-10-10 用户裁定，见头注释）：作业与步骤都不设 continue-on-error
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # 下面两步与两个 JS 构建步骤：TS 渲染层还在，frontendDist 仍要 TS 那两棵树（悬浮层几何五条开的是 TS 悬浮层页）。
@@ -166,6 +177,50 @@ jobs:
       - name: Build hm-browser
         id: build
         run: cargo build --locked --manifest-path crates/hm-browser/Cargo.toml
+      # 浏览器与字体（见头注释「浏览器」）：排在 hm-browser 之后、前端构建之前——钉的包取不到或 sha256 不符时几分钟内就红，
+      # 不白跑前端构建。包名照 playwright-core 1.61.1 nativeDeps 的 ubuntu24.04-x64 一节：字体是 tools 段（去掉 xvfb，
+      # 冒烟是无头），运行库是 chromium 段（24.04 的 t64 包名；CfT 包里的 deb.deps 列的是改名前的旧名，不照它装）
+      - name: Install fonts and Chrome runtime libs
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fonts-liberation fonts-noto-color-emoji fonts-unifont fonts-ipafont-gothic fonts-wqy-zenhei \
+            fonts-tlwg-loma-otf fonts-freefont-ttf xfonts-cyrillic xfonts-scalable libfontconfig1 libfreetype6
+          sudo apt-get install -y --no-install-recommends \
+            libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 \
+            libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 \
+            libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 unzip
+      # 钉版 CfT：地址与 sha256 写死，先校验再解包；--version 再核一次版本（防只改了地址没改版本）。
+      # HM_CHROMIUM 写进作业环境，版本与 sha256 进作业摘要
+      - name: Install Chrome for Testing (pinned, sha256-verified)
+        id: chrome
+        shell: bash
+        env:
+          CFT_VERSION: 149.0.7827.55
+          CFT_URL: https://storage.googleapis.com/chrome-for-testing-public/149.0.7827.55/linux64/chrome-linux64.zip
+          CFT_SHA256: 13113b963ac22fffdad898a677591028e4397c46c1daa9e61811258eed6e35b5
+        run: |
+          zip="$RUNNER_TEMP/chrome-linux64.zip"
+          curl -fsSL --retry 3 -o "$zip" "$CFT_URL"
+          if ! echo "$CFT_SHA256  $zip" | sha256sum -c -; then
+            echo "::error title=cascade-smoke-rs::Chrome for Testing $CFT_VERSION 的 sha256 不符（期望 $CFT_SHA256，实得 $(sha256sum "$zip" | cut -d' ' -f1)）"
+            exit 1
+          fi
+          rm -rf "$RUNNER_TEMP/chrome-linux64"
+          unzip -q "$zip" -d "$RUNNER_TEMP"
+          chrome="$RUNNER_TEMP/chrome-linux64/chrome"
+          version="$("$chrome" --version)"
+          echo "$version（$chrome）"
+          case "$version" in
+            *" $CFT_VERSION"*) ;;
+            *)
+              echo "::error title=cascade-smoke-rs::解出来的 Chrome 报「$version」，与钉的 $CFT_VERSION 不符"
+              exit 1
+              ;;
+          esac
+          echo "HM_CHROMIUM=$chrome" >> "$GITHUB_ENV"
+          echo "浏览器：$version（Chrome for Testing linux64，sha256 \`$CFT_SHA256\`）" >> "$GITHUB_STEP_SUMMARY"
       - name: Install trunk
         shell: bash
         run: |
@@ -179,31 +234,11 @@ jobs:
         run: npm run build:ui
       - name: Build renderer (frontendDist)
         run: npm run build && npm run stage:tauri
-      # 浏览器：runner 镜像自带 Google Chrome stable；没有时装 Google 官方 stable 包。字体包名按 Ubuntu 24.04 上
-      # playwright-core 的 nativeDeps（tools 一段）列，首跑核对 apt 日志。HM_CHROMIUM 写进作业环境，Chrome 版本进摘要
-      - name: Install Chrome and fonts
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            fonts-liberation fonts-noto-color-emoji fonts-unifont fonts-ipafont-gothic fonts-wqy-zenhei \
-            fonts-tlwg-loma-otf fonts-freefont-ttf xfonts-cyrillic xfonts-scalable
-          chrome="$(command -v google-chrome || command -v google-chrome-stable || true)"
-          if [ -z "$chrome" ]; then
-            echo "::warning title=cascade-smoke-rs::runner 镜像里没有 google-chrome，改装 Google 官方 stable 包"
-            curl -fsSL -o "$RUNNER_TEMP/google-chrome.deb" \
-              https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-            sudo apt-get install -y --no-install-recommends "$RUNNER_TEMP/google-chrome.deb"
-            chrome="$(command -v google-chrome)"
-          fi
-          version="$("$chrome" --version)"
-          echo "$version（$chrome）"
-          echo "HM_CHROMIUM=$chrome" >> "$GITHUB_ENV"
-          echo "浏览器：$version（\`$chrome\`）" >> "$GITHUB_STEP_SUMMARY"
       # M8：设置页四条冒烟要宿主 settings_ui_schema() 的真实产出（WASM 设置页的行由宿主下发）。用 hm-app 的 ignored
       # 导出用例现编现导（93cd5374；本机门禁 gate-final2.sh 末段同一条命令）。编 hm-app 要 Tauri 的 Linux 依赖（同
       # rust.yml linux 作业那一组），且 generate_context! 编译期读已装配的 dist/tauri，所以排在前端构建之后。
-      # 导出失败不挡冒烟：其余各条照跑，设置页四条记 SKIP（Summarize 逐条 ::warning）；本步另发 ::error 并标红，不静默。
+      # 导出失败不挡冒烟：其余各条照跑（Run 的 if 放行这一种失败），设置页四条记 SKIP（Summarize 逐条 ::warning）；
+      # 本步另发 ::error 并标红，作业随之为红（必过之后 SKIP 掉四条不算过）。
       # 输出写绝对路径：cargo test 的工作目录是 crates/hm-app，相对路径会落到那里
       - name: Install Tauri Linux deps (hm-app, for schema export)
         run: |
@@ -213,7 +248,6 @@ jobs:
             libayatana-appindicator3-dev libssl-dev patchelf
       - name: Export settings UI schema (hm-app, ignored test)
         id: schema
-        continue-on-error: true
         shell: bash
         run: |
           out="$RUNNER_TEMP/settings-schema.json"
@@ -226,15 +260,16 @@ jobs:
             echo "::error title=cascade-smoke-rs::设置页 schema 导出失败（hm-app export_settings_ui_schema_for_smoke），设置页四条冒烟将记 SKIP"
             exit 1
           fi
+      # 前面全绿才跑；唯一例外是 schema 导出红（它有默认的 success() 条件，outcome 为 failure 即说明此前各步都绿）
       - name: Run cascade smoke (hm-browser)
         id: smoke
-        continue-on-error: true
+        if: ${{ success() || (!cancelled() && steps.schema.outcome == 'failure') }}
         run: crates/hm-browser/target/debug/hm-browser cascade-smoke --out target/cascade-smoke
-      # 失败可见（同 JS 版）：作业摘要逐条 PASS / FAIL / SKIP + 每条 FAIL 一条 ::error 注解；有失败时本步标红。
-      # summary.json 缺失（套件中途崩了 / 浏览器没起来）也按失败报；hm-browser 没编出来时没有可跑的，跳过
+      # 失败可见（同 JS 版）：作业摘要逐条 PASS / FAIL / SKIP + 每条 FAIL 一条 ::error 注解；有失败时本步标红（作业已因
+      # Run 红而红，这里只是把结论写清楚）。summary.json 缺失（套件中途崩了 / 浏览器没起来 / 超时被取消）也按失败报；
+      # Run 根本没跑（hm-browser 没编出来、装浏览器或前端构建红了）时没有可汇总的，跳过
       - name: Summarize cascade smoke (job summary + annotations)
-        if: ${{ always() && steps.build.outcome == 'success' }}
-        continue-on-error: true
+        if: ${{ always() && steps.build.outcome == 'success' && steps.smoke.outcome != 'skipped' }}
         env:
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
         run: crates/hm-browser/target/debug/hm-browser cascade-smoke summarize --out target/cascade-smoke

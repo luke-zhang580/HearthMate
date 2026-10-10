@@ -155,7 +155,10 @@
   依赖悬浮层键盘或滚轮事件的交互前，先确认这两条边界是否适用。
 - **cascade-smoke 真层叠冒烟怎么跑**（IR-E2-08-r1，r5-infra `dd00d9f`）：不在 `npm test` / `cargo test` 门禁路径上，
   单独的 CI 工作流 `.github/workflows/cascade-smoke.yml`（step 级 `continue-on-error`，不进 `ci.yml`/`rust.yml`，不算
-  `release.yml` 的 ci-gate 清单）。本机手动跑：先 `npm run build && npm run stage:tauri`，再软链审阅工具的
+  `release.yml` 的 ci-gate 清单）。Rust 版 `.github/workflows/cascade-smoke-rs.yml`（hm-browser 驱动同样 20 项断言）
+  2026-10-10 用户裁定转**必过**：无 `continue-on-error`、钉 Chrome for Testing 149.0.7827.55（校验 sha256），作业
+  `cascade smoke (hm-browser)` 与同文件的 `hm-browser (fmt + clippy + test)` 都进 ci-gate 必需清单（红了先看什么见
+  该文件头注释）。下面是 JS 版的本机跑法。本机手动跑：先 `npm run build && npm run stage:tauri`，再软链审阅工具的
   `playwright-core`（`ln -sfn <审阅工具>/D2/node_modules scripts/cascade-smoke/node_modules`，其中 `<审阅工具>` 指本机仓库外的审阅截图工具目录 `hm-review-shots`，
   `.gitignore` 的无斜杠 `node_modules` 会忽略它，**不要**往主仓共享 `node_modules` 里 `npm install`），
   `HM_CHROMIUM=$HOME/.cache/ms-playwright/chromium-1228/chrome-linux/chrome nice -n 10 node

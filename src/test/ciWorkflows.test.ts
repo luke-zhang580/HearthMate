@@ -287,7 +287,15 @@ test('R13-X7：package 作业的体积门禁带 --base <上一放行头>（推�
   assert.doesNotMatch(read('crates/hm-ui/size-budget.json'), /releasedAt/);
 });
 
-test('E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml 全部作业已绿，清单与作业名同步', () => {
+// ci-gate 必需项来自这几份工作流的全部作业。cascade-smoke-rs.yml：2026-10-10 用户裁定 Rust 版真层叠冒烟转必过，
+// 连同同文件的 hm-browser 门禁一起进清单（NEW-GW-01）
+const CI_GATE_WORKFLOWS = [
+  '.github/workflows/ci.yml',
+  '.github/workflows/rust.yml',
+  '.github/workflows/cascade-smoke-rs.yml',
+];
+
+test('E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml / cascade-smoke-rs.yml 全部作业已绿，清单与作业名同步', () => {
   const release = read('.github/workflows/release.yml');
   const jobs = jobBlocks(release);
   const gate = jobs.get('ci-gate');
@@ -300,7 +308,7 @@ test('E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml 全部作
     /\n\s+needs:\s*\[ci-gate, golden-audit\]\n/,
     'CI 不绿就不开 windows 出包',
   );
-  // 必需项清单 = ci.yml 与 rust.yml 全部作业的 check-run 名（有 name: 取 name，否则取作业 id）
+  // 必需项清单 = CI_GATE_WORKFLOWS 全部作业的 check-run 名（有 name: 取 name，否则取作业 id）
   const listed = /done <<'EOF'\n([\s\S]*?)\n\s*EOF\n/.exec(gate)?.[1];
   assert.ok(listed, '找不到必需项清单');
   const required = listed
@@ -309,7 +317,7 @@ test('E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml 全部作
     .filter(Boolean)
     .sort();
   const expected: string[] = [];
-  for (const rel of ['.github/workflows/ci.yml', '.github/workflows/rust.yml']) {
+  for (const rel of CI_GATE_WORKFLOWS) {
     for (const [id, job] of jobBlocks(read(rel))) {
       expected.push(/^ {4}name:\s*(.+?)\s*$/m.exec(job)?.[1] ?? id);
     }
@@ -319,6 +327,78 @@ test('E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml 全部作
     expected.sort(),
     '作业改名 / 增删后要同步 release.yml 的 ci-gate 清单',
   );
+  // 两个冒烟相关的 check-run 名写死在这里：改名要同步 GitHub 分支保护的必需检查
+  assert.ok(required.includes('cascade smoke (hm-browser)'), required.join(' | '));
+  assert.ok(required.includes('hm-browser (fmt + clippy + test)'), required.join(' | '));
+  // 必需作业不许作业级 continue-on-error（否则「必需」形同虚设）；cascade-smoke-rs.yml 连步骤级也不许
+  // （转必过前 Run / Summarize / schema 三步各自 continue-on-error，断言红了不拦）。rust.yml linux 作业的覆盖率
+  // 那一步是有意的步骤级例外（测试已由 min-tests 判过）
+  for (const rel of CI_GATE_WORKFLOWS) {
+    for (const [id, job] of jobBlocks(read(rel))) {
+      const live = job
+        .split('\n')
+        .filter((line) => !/^\s*#/.test(line))
+        .join('\n');
+      assert.doesNotMatch(
+        live,
+        rel.endsWith('/cascade-smoke-rs.yml') ? /continue-on-error/ : /^ {4}continue-on-error:/m,
+        `${rel} ${id}：必需作业不许 continue-on-error`,
+      );
+      assert.doesNotMatch(
+        live,
+        /^ {4}name:.*\boptional\b/m,
+        `${rel} ${id}：必需作业名不该带 optional`,
+      );
+    }
+  }
+});
+
+test('NEW-GW-01：Rust 版真层叠冒烟必过——钉 Chrome for Testing（sha256 校验），红了照样出摘要与 artifact', () => {
+  const job =
+    jobBlocks(read('.github/workflows/cascade-smoke-rs.yml')).get('cascade-smoke-rs') ?? '';
+  assert.match(job, /^ {4}name: cascade smoke \(hm-browser\)$/m);
+  const steps = stepBlocks(job);
+  const find = (name: string) => {
+    const i = steps.findIndex((b) => b.includes(`- name: ${name}\n`));
+    assert.ok(i >= 0, `找不到步骤「${name}」`);
+    return i;
+  };
+  // 钉版 CfT：版本、地址、sha256 写死，地址里的版本与 CFT_VERSION 一致；先 sha256sum -c 再解包，再设 HM_CHROMIUM
+  const cftAt = find('Install Chrome for Testing (pinned, sha256-verified)');
+  const cft = steps[cftAt]!;
+  const version = /\n\s+CFT_VERSION: (\d+\.\d+\.\d+\.\d+)\n/.exec(cft)?.[1];
+  assert.ok(version, '缺 CFT_VERSION');
+  assert.ok(
+    cft.includes(
+      `CFT_URL: https://storage.googleapis.com/chrome-for-testing-public/${version}/linux64/chrome-linux64.zip\n`,
+    ),
+    'CFT_URL 要是 CfT 官方 linux64 包，且与 CFT_VERSION 同版本',
+  );
+  assert.match(cft, /\n\s+CFT_SHA256: [0-9a-f]{64}\n/);
+  const verify = cft.indexOf('sha256sum -c');
+  const unzip = cft.indexOf('unzip ');
+  const env = cft.indexOf('HM_CHROMIUM=$chrome');
+  assert.ok(verify > 0 && unzip > verify && env > unzip, '先校验 sha256，再解包，再设 HM_CHROMIUM');
+  assert.match(cft, />> "\$GITHUB_STEP_SUMMARY"/, 'Chrome 版本写进作业摘要');
+  // 不再用 runner 镜像自带的 Google Chrome stable（版本随镜像漂移）
+  assert.doesNotMatch(job, /google-chrome|dl\.google\.com\/linux/);
+  // 字体与运行库在 CfT 之前装；整套都在冒烟之前
+  const libs = find('Install fonts and Chrome runtime libs');
+  assert.match(steps[libs]!, /fonts-wqy-zenhei/);
+  assert.match(steps[libs]!, /libnss3/);
+  const run = find('Run cascade smoke (hm-browser)');
+  assert.ok(libs < cftAt && cftAt < run);
+  // schema 导出红时冒烟照跑（其余各条照出结果），但作业照红（不设 continue-on-error，见上一用例）
+  assert.match(
+    steps[run]!,
+    /\n\s+if: \$\{\{ success\(\) \|\| \(!cancelled\(\) && steps\.schema\.outcome == 'failure'\) \}\}\n/,
+  );
+  // 红了照样出摘要、传 summary.json
+  assert.match(
+    steps[find('Summarize cascade smoke (job summary + annotations)')]!,
+    /\n\s+if: \$\{\{ always\(\)/,
+  );
+  assert.match(steps[find('Upload smoke output (summary.json)')]!, /\n\s+if: always\(\)\n/);
 });
 
 test('IR2-B-01：发版前独立按全部历史重跑金标审计（不信历史检查结论），build 等它；push 审计要完整历史', () => {
