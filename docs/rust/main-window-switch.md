@@ -1,7 +1,7 @@
 # 主窗切换到 WASM（hm-ui）
 
 r13 `w3-switch`（2026-10-07，基线 int/r12 `49745b13`）：出货的主窗从 TS 渲染层（`src/renderer/index.html`）换成 hm-ui
-的主窗包（Leptos CSR → wasm，`crates/hm-ui`）。悬浮层与独立面板窗本波**仍是 TS**；TS 主窗本波不删（r14 真机验收之后再删），
+的主窗包（Leptos CSR → wasm，`crates/hm-ui`）。悬浮层与独立面板窗出厂**仍是 TS**（r14 起 hm-ui 另有悬浮层页 `overlay.html`，见 §2.1，由设置 `overlayEngine` 切换，真机通过后切默认）；TS 主窗本波不删（r14 真机验收之后再删），
 所以随时可以一行回退。
 
 ## 1. 切换了什么
@@ -18,8 +18,8 @@ r13 `w3-switch`（2026-10-07，基线 int/r12 `49745b13`）：出货的主窗从
 
 宿主侧没有任何按 URL 判断的逻辑：帧裁剪（`state.rs` 的 `FrameAudience`，`label == MAIN_LABEL` 即主窗投影）、托盘双击 /
 菜单「显示」、单实例唤起、`focus-main` 深链、关窗藏托盘、渲染进程崩溃后的 `reload()`、capability（`capabilities/main.json`
-按窗口 label）全部按 label `main` 找窗，切换不用改。悬浮层 / 面板窗按 `windows.rs` 的 `OVERLAY_PAGE`
-（`renderer/overlay.html`）在运行期建，不受影响。
+按窗口 label）全部按 label `main` 找窗，切换不用改。悬浮层 / 面板窗按 `windows.rs` 的 `overlay_page_choice` 在运行期建：出厂（`overlayEngine` 缺省 / `"ts"`）载 `OVERLAY_PAGE`
+（`renderer/overlay.html`），设为 `"wasm"` 且包里有 hm-ui 悬浮层页时载 `OVERLAY_PAGE_WASM`（根下 `overlay.html`），不受主窗切换影响。
 
 ## 2. 构建与装配
 
