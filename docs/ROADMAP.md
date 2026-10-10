@@ -40,7 +40,7 @@
 3. **全面审阅改进批次**（2026-09-22）：[改进计划-2026-09-22.md](改进计划-2026-09-22.md) §9 的四批工作包，第 1 批（正确性止血）与本条同时启动；不依赖真机，可与第 1 项并行。§8 的 D-1～D-10 待用户拍板。
 4. **第二轮审阅改进批次**（2026-09-23）：[改进计划-2026-09-23.md](改进计划-2026-09-23.md)。15 路审阅新查实 226 条（P0 × 1、P1 × 18），§12 分批 0–5；批 0～批 4 已合入（`int/batch234` @ `53a877a`），独立审阅 P2 第二波（PA～PE）已集成到 `int/p2wave` @ `ab666e1`（未推送），状态与门禁见该文 §12 状态表。两轮拍板（D-1～D-22）记在该文 §11，下表 §4 已同步要点。
    - 批 1 遗留的 B3-11 Duo 汇总桶渲染层展示，已由批 4（WP-4B 主窗 + WP-3A 悬浮层）补齐（独立审阅 IR-B-06，P1）。
-   - **批 2C（业务下沉，S6）用户决定顺延未开工**：壳层代码下沉（体量按外部审阅 2026-10-09 重估：不碰 IO 的纯逻辑约 9.6k 行，status_page / policy / settings / ui_schema / validate / log_config / onboarding 等，VM 组装分散在三个 crate，远大于原估的约 2 800 行）、C2-11/12/13、C3-08/13/20 等条目仍未做，不阻塞后续批次，待重新排期。
+   - **批 2C（业务下沉，S6）**：原由用户决定顺延；外部审阅 2026-10-09 A1 / A2 后改在 r15 分波做（WP-2C，W0–W4，新 crate `hm-domain`）。壳层代码下沉的体量按 WP-2C 方案（审阅归档 `impl/r15/WP-2C-PLAN.md` §2.2）重估：下沉到 hm-domain 的生产代码约 7.8k 行、测试约 5.5k 行（非空行，含注释；status_page / policy / settings / ui_schema / validate / log_config / onboarding 等），远大于原估的约 2 800 行（外审另估不碰 IO 的纯逻辑约 9.6k 行），**以下沉后实测为准**。C2-11/12/13、C3-08/13/20 等条目不阻塞后续批次，销项以 r15 验收为准。
    - **批 3 视觉余项已由独立审阅第二波 PD 完成**（原移交 3B，3B 未开工）：D2-07（对手手牌拥挤态错层，阈值待真机）、UI-07（悬浮层去 backdrop-filter、低不透明度文字光晕）、UX-3（锁定角标）、UI-18（forced-colors 兜底；主窗专有组件未覆盖，登记 UI-18-r1）；D2-30（设计稿结构偏差）已逐项评估，8 项提请清单见 PD 报告 §7，待拍板。
    - 独立审阅（work-df，与编排会话互不隶属）在批 2–4 合并后复核 366 个提交，查实 194 条（P1 × 6，全部修复并正式验收通过；P2 × 39，两波全部处理，验收方分层抽查 16/39 全部通过并同意 `ab666e1` 推送，其中 IR-E2-08 部分完成），详见 [独立审阅-2026-09-23.md](独立审阅-2026-09-23.md)；102 条未覆盖（均为 P3），另有第二波登记的 7 条 r1 残留（P3）未修，留作后续排期。
 5. **第二轮完整独立审阅 IR2 + 第五波 r7**（2026-09-24）：批 0～4 合入后 15 条 r1/r2 残留与 §4「未覆盖」十组已由第三波 r5、第四波 r6 逐条收口（[REVIEW.md §1.8/§1.9](REVIEW.md)）；验收会话随后做 IR2（第二轮完整独立审阅），交付 180 条（P1 7 / P2 52 / P3 121，[独立审阅IR2-2026-09-24.md](独立审阅IR2-2026-09-24.md)）。P1 已随 r5 收尾包修复；P2/P3 交第五波 r7（12 包 + FIX-r7 五个修复包 + r7b-pac）处理，第 6 轮门禁 @ `ae7dcbc4` 全绿（cargo 2078/0、npm 973/972 仅 IR2-G-20、cascade-smoke 20/20），第 8 轮（终轮，全清）@ `f92e8ae3` 全绿（cargo 2108/0/8、npm 976/976、clippy/winclippy 0、ts-bless/golden-bless 零差、cascade-smoke 20/20）；**work-f4 放行（ACCEPTANCE-LOG-r7），已推送 f92e8ae3**；用户已就其中 11 条拍板最终口径（I-05/G-03/G-05/D-03/G-13/E-23/F-13/F-05/F-03/F-01/D-02/I-08/J-12），详见 [REVIEW.md §1.11](REVIEW.md)。用户裁决的渲染层 Rust→WASM 重写方向与 WASM 批 0 前置工程已同步起步，见本文 §6「WASM 重写批次概览」。
@@ -176,7 +176,8 @@ scripts/cascade-smoke/run.mjs`，最后 `node scripts/cascade-smoke/summarize.mj
   `src/renderer/src/**`/`src/test/**` 等）。每批验收底线：`cargo test --workspace --all-features` 全绿、
   `cargo clippy -D warnings`（native + wasm32）、D2 全矩阵重截与上一批零解释外像素差、对比度扫描 CSV 前后对比。
   WP-2C（业务下沉）与 IR2 C 组的 npm 残留台账（158 行）不再单独排期，随这一批次一次性迁移（见改进计划 §11.4
-  D-IR2-1/D-IR2-2）。**批 0 前置工程已随第五波 r7 起步**（r7-wasm0a/r7-wasm0b，基线 `b2bcb1a`）：新 crate
+  D-IR2-1/D-IR2-2；WP-2C 后经外部审阅 2026-10-09 A1 / A2 改在 r15 单独分波做，体量按 WP-2C 方案 §2.2 估生产约 7.8k 行、
+  测试约 5.5k 行，以下沉后实测为准，见本文 §2 第 4 项）。**批 0 前置工程已随第五波 r7 起步**（r7-wasm0a/r7-wasm0b，基线 `b2bcb1a`）：新 crate
   `hm-contract`（`hm-core` `pub use` 重导出保持旧路径兼容，62 命令 3 条完成返回类型化）、Rust 侧 4 组契约向量脱离
   TS 源码、更新源改走 `Cargo.toml [package.metadata.hearthmate]` + build.rs；新 crate `hm-ui`（Leptos 0.8.20 CSR +
   trunk，独立工作区 `exclude`、自带 `Cargo.lock`）搭好 overlay / status 两页 PoC，尚未接入现有构建与发布链，

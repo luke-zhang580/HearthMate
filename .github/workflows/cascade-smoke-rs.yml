@@ -167,7 +167,7 @@ jobs:
           # trunk 首次构建时从 GitHub Releases 下载的 wasm-bindgen-cli / binaryen
           cache-directories: ~/.cache/trunk
           # r14-infra 同口径：release 档 hm-ui 带 --remap-path-prefix（RUSTFLAGS 进 cargo 指纹），映射口径变了就改这个
-          # 后缀换键（与 cascade-smoke.yml、rust.yml windows 作业三处一起改），映射定义见 scripts/build-ui.mjs 的 REMAP_*。
+          # 后缀换键（与 cascade-smoke.yml、rust.yml package 作业三处一起改），映射定义见 scripts/build-ui.mjs 的 REMAP_*。
           # hm-browser 不另加后缀：它的依赖与 profile 都写在 crates/hm-browser/Cargo.{toml,lock}，rust-cache 的自动键
           # 本就按仓库里全部 Cargo.toml / Cargo.lock 的哈希换；只有改了构建口径而这两个文件没变时才需要动这里
           key: hm-ui-remap-v1

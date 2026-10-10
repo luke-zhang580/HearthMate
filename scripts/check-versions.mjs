@@ -79,7 +79,7 @@ export function msiVersionProblem(version) {
 
 /**
  * 纯函数：给定各文件文本（与可选 tag），返回不一致清单（空 = 一致）。
- * 版本号本身还要过 MSI 口径（msiVersionProblem）：tauri.conf 与 package.json 一致，windows 作业出 msi
+ * 版本号本身还要过 MSI 口径（msiVersionProblem）：tauri.conf 与 package.json 一致，rust.yml package 作业出 msi
  * 时用的就是它——不收的版本在这里（npm run build 末步 / 发版第一步）先红，而不是编译 20 多分钟后。
  *
  * @param {{ packageJson: string, cargoToml: string, cargoLock: string, tauriConf: string, tag?: string }} src

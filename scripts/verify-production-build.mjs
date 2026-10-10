@@ -24,7 +24,7 @@ import { execFileSync } from 'node:child_process';
  *
  * 2026-09-22：Electron 主进程归档到 archive/electron-ts 后，打包面（E-02）与打包布局（E-14）
  * 两节随 electron-builder 配置一并删除——Tauri 的出包与装卸验证在 .github/workflows/rust.yml
- * 的 windows 作业（cargo tauri build，msi + nsis）。
+ * 的 package 作业（cargo tauri build，msi + nsis；r15 从 windows 测试作业拆出）。
  */
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
