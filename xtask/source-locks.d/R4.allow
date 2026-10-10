@@ -1,4 +1,4 @@
-crates/hm-ui/src/fatal.rs::overlay_mode_paints_ts_overlay_line  # K wasm 中止后安全：悬浮层致命行收起回调是交给 timeout_js 的纯 JS 绑定函数（到点可能已 trap，不能回 wasm）；overlay-fatal 骨架的 W 半段已由 hm-browser cascade-smoke A10-W-02 替代
-crates/hm-ui/src/fatal.rs::overlay_panic_conceals_then_reloads_without_wasm  # K CSP / wasm 中止后安全：悬浮层 panic 自动重载是 location.reload 原生绑定函数交 setTimeout、不经 Rust 闭包；fatal.rs 生产代码无 eval / Function::new / 字符串计时；hook 内顺序 置位→放开→藏内容→画提示
-crates/hm-ui/src/fatal.rs::panic_banner_is_brought_into_view_and_out_of_inert  # K wasm 中止后安全：panic hook 里不同步 dialog.close()（同步派发焦点事件会重入 wasm），关框 / 再滚回走 setTimeout + 纯 JS 绑定函数；悬浮层分支先 return
-crates/hm-ui/src/fatal.rs::panic_releases_click_through_before_painting  # K wasm 中止后安全：panic hook 先置位 panicked、再同步发空矩形 overlay-set-ignore（不等回包、不回 wasm）、再画提示；载荷形状同 host.rs report_ignore
+crates/hm-ui/src/fatal.rs::overlay_mode_paints_ts_overlay_line  1  # K wasm 中止后安全：悬浮层致命行收起回调是交给 timeout_js 的纯 JS 绑定函数（到点可能已 trap，不能回 wasm）；overlay-fatal 骨架的 W 半段已由 hm-browser cascade-smoke A10-W-02 替代
+crates/hm-ui/src/fatal.rs::overlay_panic_conceals_then_reloads_without_wasm  2  # K CSP / wasm 中止后安全：悬浮层 panic 自动重载是 location.reload 原生绑定函数交 setTimeout、不经 Rust 闭包；fatal.rs 生产代码无 eval / Function::new / 字符串计时；hook 内顺序 置位→放开→藏内容→画提示
+crates/hm-ui/src/fatal.rs::panic_banner_is_brought_into_view_and_out_of_inert  1  # K wasm 中止后安全：panic hook 里不同步 dialog.close()（同步派发焦点事件会重入 wasm），关框 / 再滚回走 setTimeout + 纯 JS 绑定函数；悬浮层分支先 return
+crates/hm-ui/src/fatal.rs::panic_releases_click_through_before_painting  3  # K wasm 中止后安全：panic hook 先置位 panicked、再同步发空矩形 overlay-set-ignore（不等回包、不回 wasm）、再画提示；载荷形状同 host.rs report_ignore

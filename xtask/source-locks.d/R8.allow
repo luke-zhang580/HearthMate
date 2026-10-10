@@ -1,2 +1,2 @@
-crates/hm-app/src/status_page.rs::settings_anchors_are_rows_of_the_settings_schema  # K2 crate 级 lint：深链锚点字面量（宿主 + hm-ui 全目录）都是设置 schema 的行 id
-crates/hm-memory/src/proc.rs::pid_lookup_never_opens_the_process  # K：关掉内存读取时 pid 查找不打开游戏进程（D-19 合规），Windows 专属驱动不了
+crates/hm-app/src/status_page.rs::settings_anchors_are_rows_of_the_settings_schema  3  # K2 crate 级 lint：深链锚点字面量（宿主 + hm-ui 全目录）都是设置 schema 的行 id
+crates/hm-memory/src/proc.rs::pid_lookup_never_opens_the_process  1  # K：关掉内存读取时 pid 查找不打开游戏进程（D-19 合规），Windows 专属驱动不了

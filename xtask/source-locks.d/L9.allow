@@ -1,2 +1,2 @@
-crates/hm-app/src/settings.rs::keyring_entries_are_built_in_one_place  # K：凭据只有一个构造点（按整个 crate 扫描）
-crates/hm-app/src/tls.rs::run_installs_provider_before_builder_and_obs_no_longer_installs_lazily  # K：TLS 加密实现单一来源、建 Builder 前装好
+crates/hm-app/src/settings.rs::keyring_entries_are_built_in_one_place  1  # K：凭据只有一个构造点（按整个 crate 扫描）
+crates/hm-app/src/tls.rs::run_installs_provider_before_builder_and_obs_no_longer_installs_lazily  2  # K：TLS 加密实现单一来源、建 Builder 前装好

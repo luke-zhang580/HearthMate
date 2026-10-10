@@ -18,8 +18,9 @@
 //! accepted 逐条相同、CI 的 deps-audit 作业对两份 Cargo.lock 都跑。
 //!
 //! 文件尾部是 A10 守卫（r15 第二轮 G）：`source_text_locks_are_allowlisted` 要求 `crates/**/*.rs` 里读 `.rs` 源码
-//! 断言文本的用例都登记在 `xtask/source-locks.d/*.allow`（口径见该目录的 README），以及接第一轮 L7 删掉的源码锁的
-//! 三条 hm-app crate 级 lint（常驻计时器不补拍、热键插件调用点、主线程回调经 `guard_main`）。
+//! 断言文本的用例都按「用例 + 站点数」登记在 `xtask/source-locks.d/*.allow`、总量等于同目录 `baseline.txt`
+//! （口径见该目录的 README），以及接第一轮 L7 删掉的源码锁的三条 hm-app crate 级 lint（常驻计时器不补拍、
+//! 热键插件调用点、主线程回调经 `guard_main`）。
 //!
 //! 最末是 WP-2C P0-2 的三条：hm-domain 依赖白名单（`hm_domain_dependencies_stay_on_the_allowlist`）、
 //! hm-ui 依赖链里没有 hm-domain（`hm_ui_never_depends_on_hm_domain`）、hm-domain 的 clippy.toml 带齐根目录配置
@@ -27,6 +28,7 @@
 //!
 //! 新文件放在 `xtask/src/` 下而不是 `xtask/tests/`：后者是 r15-css-locks 的领地；锁只读仓库文本，不需要集成测试的形态。
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -612,9 +614,14 @@ fn deny_toml_follows_the_license_policy() {
 // - 归属用例：最内层函数是 `#[test]` / `#[…::test]` / `#[wasm_bindgen_test]` 用例 → 它；内嵌在别的函数里 → 按外层算
 //   （同名的内嵌助手不串到兄弟用例）；顶层助手 → 本文件里调用它的函数逐层上溯；不在函数里（模块级
 //   `const` / `static`）→ 本文件整词引用该名的函数上溯；上溯不到 → 记助手 / 常量自己的名字。
+// - 登记（r15b，审阅 @3ca1fbe6 实验 (a)：已登记用例里再加一处读取原来看不出）：白名单按「用例 + 站点数」登记，
+//   实测站点数多于登记红、少于登记也红并提示回写；全部条目数与站点数之和恰等于总量基线
+//   `xtask/source-locks.d/baseline.txt`，高了红（只降不升）、低了也红（回写），同 min-tests / mod-cycles。
 
 /// 白名单片段目录（相对仓库根）。
 const SOURCE_LOCKS_DIR: &str = "xtask/source-locks.d";
+/// 总量基线（相对仓库根）：全部白名单条目数与站点数之和，只降不升。
+const SOURCE_LOCKS_BASELINE: &str = "xtask/source-locks.d/baseline.txt";
 
 static FN_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\bfn\s+([A-Za-z_]\w*)"));
 static TEST_ATTR_RE: LazyLock<Regex> =
@@ -1078,12 +1085,23 @@ fn source_locks_in(src: &str) -> BTreeMap<String, LockSites> {
     out
 }
 
-/// 解析白名单片段（片段文件名, 内容）：键 → (片段文件, 行号)；格式错 / 缺理由 / 理由为空 / 重复各记一条。
+/// 白名单一行的写法（报错提示用）。
+const ALLOW_SYNTAX: &str = "<相对仓库根的 .rs 路径>::<用例名>  <站点数>  # <理由>";
+
+/// 白名单的一条：所在片段文件、行号、登记的站点数（该用例里源码读取站点的个数，口径同 [`source_locks_in`]）。
+struct AllowEntry {
+    file: String,
+    line: usize,
+    sites: usize,
+}
+
+/// 解析白名单片段（片段文件名, 内容）：键 → 条目；格式错 / 缺站点数 / 站点数非正整数 / 缺理由 / 理由为空 /
+/// 重复各记一条。
 fn parse_allow_fragments(
     fragments: &[(String, String)],
     errors: &mut Vec<String>,
-) -> BTreeMap<String, (String, usize)> {
-    let mut entries: BTreeMap<String, (String, usize)> = BTreeMap::new();
+) -> BTreeMap<String, AllowEntry> {
+    let mut entries: BTreeMap<String, AllowEntry> = BTreeMap::new();
     for (file, text) in fragments {
         for (n, line) in text.lines().enumerate() {
             let at = format!("{file}:{}", n + 1);
@@ -1091,39 +1109,118 @@ fn parse_allow_fragments(
             if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
-            let Some((key, reason)) = line.split_once('#') else {
+            let Some((head, reason)) = line.split_once('#') else {
+                errors.push(format!("  {at} 缺理由（应为 `{ALLOW_SYNTAX}`）：{line}"));
+                continue;
+            };
+            let mut cols = head.split_whitespace();
+            let key = cols.next().unwrap_or_default();
+            let count = cols.next();
+            if head.starts_with(char::is_whitespace)
+                || !ALLOW_KEY_RE.is_match(key)
+                || cols.next().is_some()
+            {
+                errors.push(format!("  {at} 格式错（应为 `{ALLOW_SYNTAX}`）：{line}"));
+                continue;
+            }
+            let Some(count) = count else {
                 errors.push(format!(
-                    "  {at} 缺理由（应为 `<路径>::<用例名>  # <理由>`）：{line}"
+                    "  {at} 缺站点数（应为 `{ALLOW_SYNTAX}`，站点数按守卫口径数该用例的源码读取站点）：{key}"
                 ));
                 continue;
             };
-            let key = key.trim_end();
-            if !ALLOW_KEY_RE.is_match(key) {
-                errors.push(format!(
-                    "  {at} 格式错（应为 `<相对仓库根的 .rs 路径>::<用例名>  # <理由>`）：{line}"
-                ));
-            } else if reason.trim().is_empty() {
+            let sites = match count.parse::<usize>() {
+                Ok(sites) if sites > 0 => sites,
+                _ => {
+                    errors.push(format!("  {at} 站点数不是正整数（{count}）：{key}"));
+                    continue;
+                }
+            };
+            if reason.trim().is_empty() {
                 errors.push(format!("  {at} 理由为空：{key}"));
-            } else if let Some((first, first_line)) = entries.get(key) {
+            } else if let Some(first) = entries.get(key) {
                 errors.push(format!(
-                    "  {at} 重复登记 {key}（首次见 {first}:{first_line}）"
+                    "  {at} 重复登记 {key}（首次见 {}:{}）",
+                    first.file, first.line
                 ));
             } else {
-                entries.insert(key.to_string(), (file.clone(), n + 1));
+                entries.insert(
+                    key.to_string(),
+                    AllowEntry {
+                        file: file.clone(),
+                        line: n + 1,
+                        sites,
+                    },
+                );
             }
         }
     }
     entries
 }
 
+/// 源码文本锁的总量：(条目数, 站点数)；站点数是各条目站点数之和（一处站点归属几个用例就算几次）。
+type LockTotals = (usize, usize);
+
+/// 解析总量基线 [`SOURCE_LOCKS_BASELINE`]：`entries = <条目数>`、`sites = <站点数>` 各一行（`#` 注释、空行忽略）。
+/// 格式错 / 重复 / 缺行记进 `errors` 并返回 `None`。
+fn parse_lock_baseline(text: &str, errors: &mut Vec<String>) -> Option<LockTotals> {
+    let before = errors.len();
+    let (mut entries, mut sites) = (None, None);
+    for (n, line) in text.lines().enumerate() {
+        let at = format!("{SOURCE_LOCKS_BASELINE}:{}", n + 1);
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let parsed = trimmed
+            .split_once('=')
+            .map(|(name, value)| (name.trim(), value.trim().parse::<usize>()));
+        let (slot, name, value) = match parsed {
+            Some(("entries", Ok(value))) => (&mut entries, "entries", value),
+            Some(("sites", Ok(value))) => (&mut sites, "sites", value),
+            _ => {
+                errors.push(format!(
+                    "  {at} 格式错（应为 `entries = <条目数>` 或 `sites = <站点数>`）：{line}"
+                ));
+                continue;
+            }
+        };
+        if slot.replace(value).is_some() {
+            errors.push(format!("  {at} 重复的 {name}"));
+        }
+    }
+    if entries.is_none() || sites.is_none() {
+        errors.push(format!(
+            "  {SOURCE_LOCKS_BASELINE} 缺 `entries = …` 或 `sites = …` 行"
+        ));
+    }
+    if errors.len() > before {
+        return None;
+    }
+    entries.zip(sites)
+}
+
+/// 站点列表的人话：`第 N 行 <种类>`，顿号分隔。
+fn describe_sites(sites: &[(usize, String)]) -> String {
+    let at: Vec<String> = sites
+        .iter()
+        .map(|(line, kind)| format!("第 {line} 行 {kind}"))
+        .collect();
+    at.join("、")
+}
+
 /// A10 守卫判定：`sources`（相对仓库根的路径, 源码）里的每个源码文本锁 `<文件>::<用例>` 都在白名单片段
-/// （片段文件名, 内容）的并集里，白名单条目也都还对得上一处锁。通过时返回锁的键数。
+/// （片段文件名, 内容）的并集里、站点数与登记的恰好相等，白名单条目也都还对得上一处锁；全部条目数与站点数
+/// 之和恰等于总量基线 `baseline`（[`SOURCE_LOCKS_BASELINE`] 的内容）——多了是回退，少了要回写（只降不升，
+/// 同 min-tests / mod-cycles）。通过时返回实测总量。
 fn check_source_locks(
     sources: &[(String, String)],
     allow_files: &[(String, String)],
-) -> Result<usize, String> {
+    baseline: &str,
+) -> Result<LockTotals, String> {
     let mut errors = Vec::new();
     let allow = parse_allow_fragments(allow_files, &mut errors);
+    let baseline = parse_lock_baseline(baseline, &mut errors);
     let mut found: BTreeMap<String, LockSites> = BTreeMap::new();
     for (path, src) in sources {
         for (case, sites) in source_locks_in(src) {
@@ -1136,30 +1233,43 @@ fn check_source_locks(
     let missing: Vec<String> = found
         .iter()
         .filter(|(key, _)| !allow.contains_key(*key))
-        .map(|(key, sites)| {
-            let at: Vec<String> = sites
-                .iter()
-                .map(|(line, kind)| format!("第 {line} 行 {kind}"))
-                .collect();
-            format!("  {key}（{}）", at.join("、"))
-        })
+        .map(|(key, sites)| format!("  {key}（{}）", describe_sites(sites)))
         .collect();
     let dangling: Vec<String> = allow
         .iter()
         .filter(|(key, _)| !found.contains_key(*key))
-        .map(|(key, (file, line))| format!("  {file}:{line} {key}"))
+        .map(|(key, e)| format!("  {}:{} {key}", e.file, e.line))
         .collect();
+    let (mut grew, mut shrank) = (Vec::new(), Vec::new());
+    for (key, sites) in &found {
+        let Some(e) = allow.get(key) else {
+            continue;
+        };
+        let at = format!(
+            "  {}:{} {key}：登记 {} 处、实测 {} 处",
+            e.file,
+            e.line,
+            e.sites,
+            sites.len()
+        );
+        match sites.len().cmp(&e.sites) {
+            Ordering::Greater => grew.push(format!("{at}（{}）", describe_sites(sites))),
+            Ordering::Less => shrank.push(format!("{at}——把登记数回写成 {}", sites.len())),
+            Ordering::Equal => {}
+        }
+    }
+    let totals: LockTotals = (found.len(), found.values().map(Vec::len).sum());
     let mut report = Vec::new();
     if !errors.is_empty() {
         report.push(format!(
-            "白名单片段格式问题（{SOURCE_LOCKS_DIR}/*.allow）：\n{}",
+            "白名单片段 / 总量基线格式问题（{SOURCE_LOCKS_DIR}/*.allow 与 {SOURCE_LOCKS_BASELINE}）：\n{}",
             errors.join("\n")
         ));
     }
     if !missing.is_empty() {
         report.push(format!(
             "{} 个用例读 .rs 源码断言文本、没登记白名单——改成行为测试，或确属安全 / 合规不变量（A10 K 类）才登记进 \
-             {SOURCE_LOCKS_DIR}/<包>.allow：\n{}",
+             {SOURCE_LOCKS_DIR}/<包>.allow（同时上调总量基线 {SOURCE_LOCKS_BASELINE}，提交信息写理由、由审阅确认）：\n{}",
             missing.len(),
             missing.join("\n")
         ));
@@ -1171,15 +1281,48 @@ fn check_source_locks(
             dangling.join("\n")
         ));
     }
+    if !grew.is_empty() {
+        report.push(format!(
+            "{} 个已登记用例的源码读取站点比登记的多——只降不升：新加的读取改成行为测试；确属 K 类不变量才同时上调\
+             该条站点数与总量基线 {SOURCE_LOCKS_BASELINE}（提交信息写理由、由审阅确认）：\n{}",
+            grew.len(),
+            grew.join("\n")
+        ));
+    }
+    if !shrank.is_empty() {
+        report.push(format!(
+            "{} 个已登记用例的源码读取站点比登记的少——登记数只单向下降、始终等于实测，请回写（总量基线 \
+             {SOURCE_LOCKS_BASELINE} 一并下调）：\n{}",
+            shrank.len(),
+            shrank.join("\n")
+        ));
+    }
+    if let Some((base_entries, base_sites)) = baseline {
+        let (entries, sites) = totals;
+        if entries > base_entries || sites > base_sites {
+            report.push(format!(
+                "源码文本锁总量超基线：实测 {entries} 条 / {sites} 处，基线 {base_entries} 条 / {base_sites} 处\
+                 （{SOURCE_LOCKS_BASELINE}）——只降不升；新增条目或站点必须在同一提交上调基线，提交信息写理由、\
+                 由审阅确认"
+            ));
+        } else if totals != (base_entries, base_sites) {
+            report.push(format!(
+                "源码文本锁总量低于基线：实测 {entries} 条 / {sites} 处，基线 {base_entries} 条 / {base_sites} 处\
+                 ——基线只单向下降、始终等于实测，请把 {SOURCE_LOCKS_BASELINE} 回写成 entries = {entries}、\
+                 sites = {sites}"
+            ));
+        }
+    }
     if report.is_empty() {
-        Ok(found.len())
+        Ok(totals)
     } else {
         Err(report.join("\n\n"))
     }
 }
 
-/// A10 守卫（r15 第二轮 G）：`crates/**/*.rs` 里读 `.rs` 源码断言文本的用例都登记在
-/// `xtask/source-locks.d/*.allow` 的并集里，白名单条目也都对得上；口径与 K 类准入见该目录的 README。
+/// A10 守卫（r15 第二轮 G；r15b 按站点数登记 + 总量棘轮）：`crates/**/*.rs` 里读 `.rs` 源码断言文本的用例都登记在
+/// `xtask/source-locks.d/*.allow` 的并集里、站点数对得上，白名单条目也都对得上，总量等于
+/// `xtask/source-locks.d/baseline.txt`；口径与 K 类准入见该目录的 README。
 #[test]
 fn source_text_locks_are_allowlisted() {
     let mut sources = Vec::new();
@@ -1194,7 +1337,8 @@ fn source_text_locks_are_allowlisted() {
             (rel, text)
         })
         .collect();
-    if let Err(report) = check_source_locks(&sources, &fragments) {
+    let baseline = read(SOURCE_LOCKS_BASELINE);
+    if let Err(report) = check_source_locks(&sources, &fragments, &baseline) {
         panic!("{report}");
     }
 }
@@ -1603,22 +1747,26 @@ mod tests {
 }
 "##;
 
-/// [`FAKE_LOCKS`] 里应当找到的全部用例。
-const FAKE_LOCK_CASES: [&str; 7] = [
-    "direct_include",
-    "nested_helper_a",
-    "scans_a_directory",
-    "through_reader_closure",
-    "through_reader_fn",
-    "uses_module_const",
-    "via_top_helper",
+/// [`FAKE_LOCKS`] 里应当找到的全部用例与各自的站点数（`through_reader_closure` 两处：闭包里路径经变量的
+/// `read_to_string` 与以 `.rs` 字面量调闭包）。
+const FAKE_LOCK_CASES: [(&str, usize); 7] = [
+    ("direct_include", 1),
+    ("nested_helper_a", 1),
+    ("scans_a_directory", 1),
+    ("through_reader_closure", 2),
+    ("through_reader_fn", 1),
+    ("uses_module_const", 1),
+    ("via_top_helper", 1),
 ];
 
-/// 把 `crates/demo/src/lib.rs` 的这些用例登记成一个白名单片段（带注释行与空行）。
-fn demo_allow(cases: &[&str], extra: &str) -> Vec<(String, String)> {
+/// [`FAKE_LOCK_CASES`] 全部登记时的总量基线：7 条 / 8 处。
+const FAKE_BASELINE: &str = "# 注释行\n\nentries = 7\nsites = 8\n";
+
+/// 把 `crates/demo/src/lib.rs` 的这些用例按给定站点数登记成一个白名单片段（带注释行与空行）。
+fn demo_allow(cases: &[(&str, usize)], extra: &str) -> Vec<(String, String)> {
     let lines: Vec<String> = cases
         .iter()
-        .map(|case| format!("crates/demo/src/lib.rs::{case}  # 假锁"))
+        .map(|(case, sites)| format!("crates/demo/src/lib.rs::{case}  {sites}  # 假锁"))
         .collect();
     vec![(
         "xtask/source-locks.d/demo.allow".to_string(),
@@ -1646,7 +1794,10 @@ let b = r#"t"#; /* /* z */ " */ let c = '{'; let d: &'static str = "q\"";"##;
 #[test]
 fn source_lock_scan_finds_sites_and_their_owning_cases() {
     let locks = source_locks_in(FAKE_LOCKS);
-    let cases: Vec<&str> = locks.keys().map(String::as_str).collect();
+    let cases: Vec<(&str, usize)> = locks
+        .iter()
+        .map(|(case, sites)| (case.as_str(), sites.len()))
+        .collect();
     assert_eq!(cases, FAKE_LOCK_CASES, "{locks:?}");
     assert_eq!(
         locks["uses_module_const"],
@@ -1679,11 +1830,12 @@ fn source_lock_guard_reports_unlisted_and_dangling_entries() {
         ),
     ]);
     assert_eq!(
-        check_source_locks(&tree, &demo_allow(&FAKE_LOCK_CASES, "")),
-        Ok(7)
+        check_source_locks(&tree, &demo_allow(&FAKE_LOCK_CASES, ""), FAKE_BASELINE),
+        Ok((7, 8))
     );
 
-    let err = check_source_locks(&tree, &demo_allow(&FAKE_LOCK_CASES[1..], "")).unwrap_err();
+    let err = check_source_locks(&tree, &demo_allow(&FAKE_LOCK_CASES[1..], ""), FAKE_BASELINE)
+        .unwrap_err();
     assert!(
         err.contains("1 个用例读 .rs 源码断言文本、没登记白名单"),
         "{err}"
@@ -1697,9 +1849,9 @@ fn source_lock_guard_reports_unlisted_and_dangling_entries() {
     let mut allow = demo_allow(&FAKE_LOCK_CASES, "");
     allow.push((
         "xtask/source-locks.d/other.allow".to_string(),
-        "crates/demo/src/lib.rs::gone  # 锁早删了\n".to_string(),
+        "crates/demo/src/lib.rs::gone  1  # 锁早删了\n".to_string(),
     ));
-    let err = check_source_locks(&tree, &allow).unwrap_err();
+    let err = check_source_locks(&tree, &allow, FAKE_BASELINE).unwrap_err();
     assert!(err.contains("1 条白名单悬空"), "{err}");
     assert!(
         err.contains("  xtask/source-locks.d/other.allow:1 crates/demo/src/lib.rs::gone"),
@@ -1712,18 +1864,131 @@ fn source_lock_guard_reports_unlisted_and_dangling_entries() {
 fn source_lock_guard_rejects_malformed_allow_entries() {
     let tree = fake_tree(&[("crates/demo/src/lib.rs", FAKE_LOCKS)]);
     // 第 1–2 行是注释与空行，登记的 4 条占第 3–6 行，下面几行从第 7 行起
-    let extra = "crates/demo/src/lib.rs::direct_include\n\
-                 crates/demo/src/lib.rs::uses_module_const  #   \n\
-                 /abs/path.rs::case  # 绝对路径\n\
-                 crates/demo/src/lib.rs::via_top_helper  # 第一次\n\
-                 crates/demo/src/lib.rs::via_top_helper  # 第二次\n";
-    let err = check_source_locks(&tree, &demo_allow(&FAKE_LOCK_CASES[1..5], extra)).unwrap_err();
+    let extra = "crates/demo/src/lib.rs::direct_include  1\n\
+                 crates/demo/src/lib.rs::uses_module_const  1  #   \n\
+                 /abs/path.rs::case  1  # 绝对路径\n\
+                 crates/demo/src/lib.rs::via_top_helper  1  # 第一次\n\
+                 crates/demo/src/lib.rs::via_top_helper  1  # 第二次\n\
+                 crates/demo/src/lib.rs::plain_behaviour  # 没写站点数\n\
+                 crates/demo/src/lib.rs::plain_behaviour  0  # 零处\n\
+                 crates/demo/src/lib.rs::plain_behaviour  1 2  # 多一列\n";
+    let err = check_source_locks(
+        &tree,
+        &demo_allow(&FAKE_LOCK_CASES[1..5], extra),
+        "entries = 7\nsites = x\n",
+    )
+    .unwrap_err();
     for needle in [
         "xtask/source-locks.d/demo.allow:7 缺理由",
         "xtask/source-locks.d/demo.allow:8 理由为空：crates/demo/src/lib.rs::uses_module_const",
         "xtask/source-locks.d/demo.allow:9 格式错",
         "xtask/source-locks.d/demo.allow:11 重复登记 crates/demo/src/lib.rs::via_top_helper（首次见 xtask/source-locks.d/demo.allow:10）",
+        "xtask/source-locks.d/demo.allow:12 缺站点数",
+        "xtask/source-locks.d/demo.allow:13 站点数不是正整数（0）：crates/demo/src/lib.rs::plain_behaviour",
+        "xtask/source-locks.d/demo.allow:14 格式错",
+        "xtask/source-locks.d/baseline.txt:2 格式错",
+        "xtask/source-locks.d/baseline.txt 缺 `entries = …` 或 `sites = …` 行",
         "2 个用例读 .rs 源码断言文本",
+    ] {
+        assert!(err.contains(needle), "缺「{needle}」：\n{err}");
+    }
+}
+
+/// [`FAKE_LOCKS`] 的 `direct_include` 里再加一处 `include_str!("app.rs")`（第 29 行；审阅方 @3ca1fbe6 实验 (a)
+/// 的写法：在已登记的用例里多读一个源文件）。
+fn fake_locks_with_extra_site() -> String {
+    let anchor = "assert!(include_str!(\"direct.rs\").contains('x'));";
+    assert!(FAKE_LOCKS.contains(anchor));
+    FAKE_LOCKS.replace(
+        anchor,
+        &format!("{anchor}\n        assert!(include_str!(\"app.rs\").contains('x'));"),
+    )
+}
+
+#[test]
+fn source_lock_guard_rejects_extra_sites_in_a_listed_case() {
+    let src = fake_locks_with_extra_site();
+    let tree = fake_tree(&[("crates/demo/src/lib.rs", src.as_str())]);
+    // 总量基线已按 9 处给足，只看逐条登记数这一道
+    let raised = "entries = 7\nsites = 9\n";
+    let err = check_source_locks(&tree, &demo_allow(&FAKE_LOCK_CASES, ""), raised).unwrap_err();
+    for needle in [
+        "1 个已登记用例的源码读取站点比登记的多——只降不升",
+        "  xtask/source-locks.d/demo.allow:3 crates/demo/src/lib.rs::direct_include：登记 1 处、实测 2 处\
+         （第 28 行 include_str!、第 29 行 include_str!）",
+    ] {
+        assert!(err.contains(needle), "缺「{needle}」：\n{err}");
+    }
+    for absent in ["没登记", "悬空", "比登记的少", "总量超基线", "总量低于基线"]
+    {
+        assert!(!err.contains(absent), "不该有「{absent}」：\n{err}");
+    }
+    // 只上调总量基线不够；登记数与基线一起上调才绿
+    let mut cases = FAKE_LOCK_CASES;
+    cases[0].1 = 2;
+    assert_eq!(
+        check_source_locks(&tree, &demo_allow(&cases, ""), raised),
+        Ok((7, 9))
+    );
+}
+
+#[test]
+fn source_lock_guard_wants_fewer_sites_written_back() {
+    let tree = fake_tree(&[("crates/demo/src/lib.rs", FAKE_LOCKS)]);
+    // through_reader_closure（片段第 6 行）实测 2 处，登记成 3 处；总量基线也跟着多写了 1 处
+    let mut cases = FAKE_LOCK_CASES;
+    cases[3].1 = 3;
+    let err =
+        check_source_locks(&tree, &demo_allow(&cases, ""), "entries = 7\nsites = 9\n").unwrap_err();
+    for needle in [
+        "1 个已登记用例的源码读取站点比登记的少——登记数只单向下降、始终等于实测，请回写",
+        "  xtask/source-locks.d/demo.allow:6 crates/demo/src/lib.rs::through_reader_closure：登记 3 处、实测 2 处\
+         ——把登记数回写成 2",
+        "源码文本锁总量低于基线：实测 7 条 / 8 处，基线 7 条 / 9 处",
+        "请把 xtask/source-locks.d/baseline.txt 回写成 entries = 7、sites = 8",
+    ] {
+        assert!(err.contains(needle), "缺「{needle}」：\n{err}");
+    }
+    for absent in ["没登记", "悬空", "比登记的多", "总量超基线"] {
+        assert!(!err.contains(absent), "不该有「{absent}」：\n{err}");
+    }
+}
+
+#[test]
+fn source_lock_guard_holds_the_total_baseline() {
+    let tree = fake_tree(&[("crates/demo/src/lib.rs", FAKE_LOCKS)]);
+    let allow = demo_allow(&FAKE_LOCK_CASES, "");
+    // 逐条都对得上，但条目与站点总量超了基线（新增登记没上调基线）：红
+    let err = check_source_locks(&tree, &allow, "entries = 6\nsites = 7\n").unwrap_err();
+    assert!(
+        err.contains(
+            "源码文本锁总量超基线：实测 7 条 / 8 处，基线 6 条 / 7 处\
+             （xtask/source-locks.d/baseline.txt）——只降不升"
+        ),
+        "{err}"
+    );
+    for absent in ["没登记", "悬空", "比登记的", "格式"] {
+        assert!(!err.contains(absent), "不该有「{absent}」：\n{err}");
+    }
+    // 条目数没超、站点总数超了也红；一升一降仍算超
+    for baseline in ["entries = 7\nsites = 7\n", "entries = 8\nsites = 7\n"] {
+        let err = check_source_locks(&tree, &allow, baseline).unwrap_err();
+        assert!(
+            err.contains("源码文本锁总量超基线：实测 7 条 / 8 处"),
+            "{err}"
+        );
+    }
+    // 基线写高了：红，并提示回写
+    let err = check_source_locks(&tree, &allow, "entries = 8\nsites = 8\n").unwrap_err();
+    assert!(
+        err.contains("总量低于基线") && err.contains("回写成 entries = 7、sites = 8"),
+        "{err}"
+    );
+    // 基线自身的格式：重复、缺行
+    let err = check_source_locks(&tree, &allow, "entries = 7\nentries = 7\n").unwrap_err();
+    for needle in [
+        "xtask/source-locks.d/baseline.txt:2 重复的 entries",
+        "xtask/source-locks.d/baseline.txt 缺 `entries = …` 或 `sites = …` 行",
     ] {
         assert!(err.contains(needle), "缺「{needle}」：\n{err}");
     }
