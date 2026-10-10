@@ -181,7 +181,7 @@ slowSince?: number,
  */
 cnFallbackError?: string, };
 
-export type IngestIssueKind = "catchup-skipped" | "read-failing" | "parse-errors" | "power-silent" | "arena-dropped";
+export type IngestIssueKind = "catchup-skipped" | "read-failing" | "parse-errors" | "power-silent" | "arena-dropped" | "lines-skipped";
 
 export type IngestIssue = { kind: IngestIssueKind, 
 /**

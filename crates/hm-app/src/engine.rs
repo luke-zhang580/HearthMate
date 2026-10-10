@@ -106,6 +106,8 @@ use hm_core::types::{
     MemReaderVM, RankDetail, RankMedal,
 };
 
+use crate::line_guard::{LineGuard, LineSource};
+
 /// 战绩投递队列上限：追赶期可能一次重放上百局，超出即丢最旧的（TS 的 `MAX_PENDING` 同理）。
 const MATCH_QUEUE_MAX: usize = 256;
 /// 竞技场事件队列上限（同上；数据面每拍取走）。
@@ -431,6 +433,9 @@ pub struct Engine {
     /// 主播遮罩主贴片的窗口起点（WASM 批 4 O-07g）：设置下发时记「对局中途打开」的沿，出快照时只做比较
     /// （`GameVM.streamerMaskUntil`；组帧不读时钟）。
     streamer_mask: hm_core::overlay_stage::StreamerMaskClock,
+    /// 毒行跳过（外审 C5）：四个逐行入口经它记在途行、跳过毒行；日志循环 panic 后经
+    /// [`Engine::note_line_panic`] 记账。不随 `reset_session` 清（毒行与计数保留到进程退出）。
+    line_guard: LineGuard,
 }
 
 /// 截断重置动作（[`Engine::apply_truncation`]；`watcher::truncation_resets` 由各 tail 的截断标志得出）。
@@ -657,6 +662,7 @@ impl Engine {
             bg_pool_shard: None,
             snippets: hm_data::matches::snippet::SnippetCapture::new(),
             streamer_mask: hm_core::overlay_stage::StreamerMaskClock::default(),
+            line_guard: LineGuard::default(),
         };
         engine.preheat_secret_pools();
         engine
@@ -806,6 +812,9 @@ impl Engine {
     /// 标志，或撤掉追赶守卫（IR-A-02-r3）。
     fn note_catchup_scenes(&mut self, lines: &[String]) {
         for line in lines {
+            if !self.line_guard.enter(LineSource::Loading, line) {
+                continue;
+            }
             let prev = self.catchup_scenes.scene().map(str::to_owned);
             let Some(scene) = self.catchup_scenes.handle_line(line) else {
                 continue;
@@ -820,6 +829,7 @@ impl Engine {
                 );
             }
         }
+        self.line_guard.leave();
     }
 
     /// 追赶期场景兜底的状态复位（新会话 / 重放 / 收口）。
@@ -840,11 +850,17 @@ impl Engine {
             let mut p = lock_power(&self.power);
             let session = self.tracker.log_session_key.as_str();
             for line in lines {
+                // C5：毒行跳过；其余行先记在途，panic 时日志循环据此归因到这一行
+                if !self.line_guard.enter(LineSource::Power, line) {
+                    continue;
+                }
                 let before = events.len();
                 p.handle_line_into(line, &mut events);
                 // 本局片段（WP-4E）：原文 + 这一行解析出的事件；纯内存（流式压缩），不做 IO
                 self.snippets.observe_line(line, &events[before..], session);
             }
+            // 批尾与投给 Tracker 的事件不归因到某一行
+            self.line_guard.leave();
             let before = events.len();
             p.end_batch_into(&mut events);
             self.snippets.observe_events(&events[before..], session);
@@ -891,7 +907,15 @@ impl Engine {
     pub fn feed_decks(&mut self, lines: &[String]) {
         // 行直接进 `Tracker`：它逐行调 [`DecksBridge::handle_line`]，产出 `queue` / `edit`
         // 块时自己触发 `syncDeck`（`library` 块不触发，口径在 hm-core 那一侧）。
-        self.tracker.feed_decks(lines.iter().map(String::as_str));
+        // C5：Tracker 逐行拉取，过滤器在交出每一行之前记在途、跳过毒行
+        let guard = &mut self.line_guard;
+        self.tracker.feed_decks(
+            lines
+                .iter()
+                .map(String::as_str)
+                .filter(|l| guard.enter(LineSource::Decks, l)),
+        );
+        self.line_guard.leave();
         // 桥顺带攒下的块搬到出口队列（`Stores::bind_arena_queue_deck` 的入料）
         let blocks = std::mem::take(&mut *lock_keep(
             &self.deck_block_sink,
@@ -910,6 +934,9 @@ impl Engine {
     pub fn feed_loading(&mut self, lines: &[String]) {
         let mut changed = false;
         for line in lines {
+            if !self.line_guard.enter(LineSource::Loading, line) {
+                continue;
+            }
             let prev = self.loading.scene().map(str::to_owned);
             if let Some(scene) = self.loading.handle_line(line) {
                 // IR-A-02：自己排队进对局时清掉陈旧的观战标志（解析器的锁随语句结束放掉，
@@ -926,6 +953,7 @@ impl Engine {
                 changed = true;
             }
         }
+        self.line_guard.leave();
         if changed {
             self.arm_timers();
         }
@@ -935,6 +963,9 @@ impl Engine {
     /// [`Engine::take_arena_events`] 取走投给 `Stores::on_arena_event`。
     pub fn feed_arena(&mut self, lines: &[String], catchup: bool, now_ms: i64) {
         for line in lines {
+            if !self.line_guard.enter(LineSource::Arena, line) {
+                continue;
+            }
             for ev in self.arena.handle_line(line, catchup, now_ms) {
                 if let ArenaEvent::Mode { mode, .. } = &ev {
                     self.arena_draft_mode = Some(mode.clone());
@@ -954,6 +985,7 @@ impl Engine {
                 }
             }
         }
+        self.line_guard.leave();
     }
 
     /* ────────────────────── 会话生命周期 ────────────────────── */
@@ -1232,6 +1264,15 @@ impl Engine {
             let note = tail::power_silence_text(lines);
             text = Some(text.map_or_else(|| note.clone(), |t| format!("{t}; {note}")));
         }
+        // C5：判为毒行、此后跳过的行（英文诊断串，同上只进悬停与日志）
+        for (src, n) in self.line_guard.skipped() {
+            let note = format!(
+                "{}: skipped {n} corrupt line(s) that crashed the parser {} times in a row",
+                src.file(),
+                crate::line_guard::POISON_STRIKES
+            );
+            text = Some(text.map_or_else(|| note.clone(), |t| format!("{t}; {note}")));
+        }
         if self.arena_dropped == 0 {
             return text;
         }
@@ -1283,7 +1324,22 @@ impl Engine {
                 detail: None,
             });
         }
+        for (src, n) in self.line_guard.skipped() {
+            out.push(IngestIssue {
+                kind: IngestIssueKind::LinesSkipped,
+                n: i64::from(n),
+                file: Some(src.file().to_string()),
+                detail: None,
+            });
+        }
         out
+    }
+
+    /// 日志循环一拍 panic、监督器接住之后调（外审 C5，见 [`crate::line_guard`]）：panic 落在某一行的
+    /// 处理里就给它记一次，同一行连续 [`crate::line_guard::POISON_STRIKES`] 次判为毒行、此后跳过。
+    /// 返回 `Some(文件)` 表示这一次新判了一行。
+    pub fn note_line_panic(&mut self) -> Option<LineSource> {
+        self.line_guard.note_panic()
     }
 
     /// watcher 侧的降级文案。
@@ -2007,6 +2063,47 @@ mod tests {
         poison(&e.deck_block_sink);
         e.feed_decks(&["D 10:00:00.0000000 Decks.Note() - noise".to_string()]);
         assert!(!e.deck_block_sink.is_poisoned());
+    }
+
+    /// 外审 C5：某一行让解析器确定性 panic 时，日志循环每次重启都整段重放、又撞上它，追踪永久失效。
+    /// 现在同一行连续 3 次 panic 即判毒行：再重放时跳过它，后面的正常行照常解析（建出一局），
+    /// 状态页的日志摄入行报「已跳过 1 行」。panic 由测试注入点在这一行上触发（解析器持锁形态）。
+    #[test]
+    fn deterministic_panic_line_is_skipped_after_three_strikes() {
+        use crate::line_guard::{LineSource, POISON_STRIKES};
+        use hm_core::types::IngestIssueKind;
+        let mut e = engine();
+        let trap = "D 00:00:00.0000000 HM-C5-TRAP".to_string();
+        let mut lines = real_log_head(400);
+        lines.insert(10, trap.clone());
+        e.line_guard.set_trap_for_test(&trap);
+        for strike in 1..=POISON_STRIKES {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                e.feed_power(&lines, false);
+            }));
+            assert!(r.is_err(), "第 {strike} 次重放仍撞上这一行");
+            assert_eq!(
+                e.note_line_panic(),
+                (strike == POISON_STRIKES).then_some(LineSource::Power),
+                "第 {strike} 次"
+            );
+        }
+        e.feed_power(&lines, false);
+        assert!(
+            e.state_snapshot().game.in_game,
+            "毒行之后的正常行必须照常解析"
+        );
+        let skipped: Vec<_> = e
+            .log_ingest_issues_at(0)
+            .into_iter()
+            .filter(|i| i.kind == IngestIssueKind::LinesSkipped)
+            .collect();
+        assert_eq!(skipped.len(), 1, "状态页要有「已跳过」提示");
+        assert_eq!(skipped[0].n, 1);
+        assert_eq!(skipped[0].file.as_deref(), Some("Power.log"));
+        assert!(e
+            .log_ingest_error_at(0)
+            .is_some_and(|t| t.contains("Power.log: skipped 1 corrupt")));
     }
 
     #[test]

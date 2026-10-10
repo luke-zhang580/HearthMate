@@ -2570,7 +2570,8 @@ contract! {
 
 /// `IngestIssue.kind`（IR-E-05）：`catchup-skipped` 冷启动追赶读文件连续失败、已跳过追赶只做增量；
 /// `read-failing` 增量读连续失败；`parse-errors` 本局 Power.log 解析异常超阈值；`power-silent`
-/// 对局中 Power.log 有行无事件（日志格式可能变了）；`arena-dropped` 竞技场事件积压触顶、整份丢弃最旧的。
+/// 对局中 Power.log 有行无事件（日志格式可能变了）；`arena-dropped` 竞技场事件积压触顶、整份丢弃最旧的；
+/// `lines-skipped` 同一行连续让解析器 panic、已判为损坏日志跳过（外审 C5，`n` = 行数）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum IngestIssueKind {
@@ -2585,6 +2586,8 @@ pub enum IngestIssueKind {
     PowerSilent,
     #[serde(rename = "arena-dropped")]
     ArenaDropped,
+    #[serde(rename = "lines-skipped")]
+    LinesSkipped,
 }
 
 contract! {

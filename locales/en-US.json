@@ -1787,6 +1787,8 @@
   "status.ingest.powerSilent.one": "{n} {file} line during the game produced no events (log format changed?)",
   "status.ingest.arenaDropped": "Arena event backlog: dropped the {n} oldest events",
   "status.ingest.arenaDropped.one": "Arena event backlog: dropped {n} oldest event",
+  "status.ingest.linesSkipped": "{file}: skipped {n} corrupt lines that kept crashing the parser",
+  "status.ingest.linesSkipped.one": "{file}: skipped {n} corrupt line that kept crashing the parser",
   "status.ingest.unknown": "Log ingestion problem (hover for details)",
   "settings.counterTone.summary": "{tone} ({total})",
   "settings.counterTone.summaryChanged": "{tone} ({total}) · {n} changed",

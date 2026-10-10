@@ -12,7 +12,7 @@ import { fmt, fmtPlural, t } from '../shared/i18n.js';
 
 /** 一条日志摄入故障 → 本地化短句（原始诊断 `detail` 不进正文，见 {@link ingestTip}） */
 function ingestIssueText(issue: IngestIssue): string {
-  // 五句都带计数 {n}：走 fmtPlural，英文 n = 1 取 `.one`（「1 line」而不是「1 lines」，D1-10）
+  // 六句都带计数 {n}：走 fmtPlural，英文 n = 1 取 `.one`（「1 line」而不是「1 lines」，D1-10）
   const vars = { file: issue.file ?? '' };
   switch (issue.kind) {
     case 'catchup-skipped':
@@ -25,6 +25,8 @@ function ingestIssueText(issue: IngestIssue): string {
       return fmtPlural('status.ingest.powerSilent', issue.n, vars);
     case 'arena-dropped':
       return fmtPlural('status.ingest.arenaDropped', issue.n, vars);
+    case 'lines-skipped':
+      return fmtPlural('status.ingest.linesSkipped', issue.n, vars);
   }
 }
 

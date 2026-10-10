@@ -1787,6 +1787,8 @@
   "status.ingest.powerSilent.one": "对局中读到 {n} 行 {file}，却没有识别出任何事件（日志格式可能变了）",
   "status.ingest.arenaDropped": "竞技场事件积压，已丢弃 {n} 条最旧事件",
   "status.ingest.arenaDropped.one": "竞技场事件积压，已丢弃 {n} 条最旧事件",
+  "status.ingest.linesSkipped": "{file} 有 {n} 行损坏日志反复导致解析出错，已跳过这些行",
+  "status.ingest.linesSkipped.one": "{file} 有 {n} 行损坏日志反复导致解析出错，已跳过这一行",
   "status.ingest.unknown": "日志读取异常（悬停查看诊断）",
   "settings.counterTone.summary": "{tone}（{total}）",
   "settings.counterTone.summaryChanged": "{tone}（{total}）· 已改动 {n} 项",

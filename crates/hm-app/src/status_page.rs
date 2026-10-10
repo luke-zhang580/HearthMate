@@ -974,7 +974,7 @@ fn catchup_line(hs: &HsVM) -> Option<Line> {
     ))
 }
 
-/// 一条日志摄入故障（`ui/hostIssues.ts:247-262` 的 `ingestIssueText`）：五句都带计数，走复数。
+/// 一条日志摄入故障（`ui/hostIssues.ts:247-262` 的 `ingestIssueText`）：六句都带计数，走复数。
 /// 每个分支都以字面键调 `UiText::plural`：i18n 审计按调用点认 `<键>.one` 等复数变体（r15b NEW-ci-03）。
 fn ingest_issue_text(issue: &IngestIssue) -> UiText {
     let n = issue.n;
@@ -985,6 +985,7 @@ fn ingest_issue_text(issue: &IngestIssue) -> UiText {
         IngestIssueKind::ParseErrors => UiText::plural("status.ingest.parseErrors", n, file),
         IngestIssueKind::PowerSilent => UiText::plural("status.ingest.powerSilent", n, file),
         IngestIssueKind::ArenaDropped => UiText::plural("status.ingest.arenaDropped", n, file),
+        IngestIssueKind::LinesSkipped => UiText::plural("status.ingest.linesSkipped", n, file),
     }
 }
 
