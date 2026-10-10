@@ -25,6 +25,10 @@ use crate::json::J;
 #[path = "wovl_ovlpre1.rs"]
 mod ovlpre1;
 
+/// 台账 §3.3 两条 D2 探针 P-G27 / P-G25 的真 DOM 场景（A10-W-29 / 30，NEW-a10L-02）：子模块，同样复用本模块私有助手。
+#[path = "wovl_pg.rs"]
+mod pg;
+
 /// WASM 悬浮层页（相对 frontendDist）。r15 删 TS 悬浮层后它就是唯一的悬浮层页 [`super::OVERLAY_PAGE`]，这里留同名别名，
 /// A10 W-ovl 各场景的写法不变。
 pub const OVERLAY_PAGE_WASM: &str = super::OVERLAY_PAGE;
