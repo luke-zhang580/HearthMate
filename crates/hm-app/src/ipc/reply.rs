@@ -55,6 +55,7 @@ pub fn ok_applied(failed: &[String]) -> IpcApplied {
         error: None,
         apply_errors: (!failed.is_empty()).then(|| failed.to_vec()),
         skin_issues: None,
+        reason: None,
     }
 }
 

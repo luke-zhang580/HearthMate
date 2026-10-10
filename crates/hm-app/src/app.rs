@@ -334,6 +334,8 @@ pub(crate) trait ReadyEffects {
     fn spawn_background(&self);
     /// 广播一帧。
     fn broadcast(&self);
+    /// 按工作区夹取 / 复位主窗几何（外审 UI2，[`crate::windows::place_main_window`]）。
+    fn place_main_window(&self);
     /// 显示主窗。
     fn show_main_window(&self);
 }
@@ -345,6 +347,8 @@ pub(crate) fn ready_steps(ctx: &AppContext, fx: &impl ReadyEffects) {
     fx.start_store_tasks();
     fx.spawn_background();
     fx.broadcast();
+    // 外审 UI2：显示之前先摆好主窗（启动隐藏时也摆：之后从托盘拉出来就在对的位置）
+    fx.place_main_window();
     // 主窗在 tauri.conf 里 visible=false，等事件循环 Ready 后再 show：
     // 建窗阶段就 visible 会在 WebView 导航完成前闪一帧空白。
     // 「启动时最小化到托盘」时不显示（A2-06，TS `if (!smoke && !startHidden()) show()`）：
@@ -399,6 +403,10 @@ impl ReadyEffects for TauriReady<'_> {
 
     fn broadcast(&self) {
         broadcast(self.app);
+    }
+
+    fn place_main_window(&self) {
+        crate::windows::place_main_window(self.app);
     }
 
     fn show_main_window(&self) {
@@ -3345,6 +3353,8 @@ impl ShutdownEffects for TauriShutdown<'_> {
     fn checkpoint_state(&self) {
         if let Some(ctx) = self.app.try_state::<AppContext>() {
             ctx.with(|c| c.is_quitting = true);
+            // 外审 UI2：托盘「退出」等不经关窗的退出也记下主窗几何（主窗已销毁时什么也不做），随下一行落盘
+            crate::windows::record_main_bounds(self.app);
             // 待写的几何补丁同步落盘（丢一次面板位置无所谓，但既然要退出就顺手写掉）；写盘在 `Ctx` 锁外（C1-06）
             ctx.flush_settings();
             // 退出中不补建任何窗口（AR-10）
@@ -3560,6 +3570,9 @@ mod tests {
         fn broadcast(&self) {
             self.push("broadcast");
         }
+        fn place_main_window(&self) {
+            self.push("place_main");
+        }
         fn show_main_window(&self) {
             self.push("show_main");
         }
@@ -3571,12 +3584,14 @@ mod tests {
     /// 主窗在每次登录时又弹出来并抢焦点）。A10：替掉钉 `boot_runtime` 函数体的两条源码锁。
     #[test]
     fn boot_runtime_only_shows_main_window_when_not_start_hidden() {
-        const READY: [&str; 5] = [
+        // 外审 UI2：启动隐藏时也先摆好主窗（place_main），只是不显示
+        const READY: [&str; 6] = [
             "services",
             "replay",
             "store_tasks",
             "background",
             "broadcast",
+            "place_main",
         ];
         let dir = tempfile::tempdir().expect("临时目录");
         let ctx = crate::context::test_context(dir.path());

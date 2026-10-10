@@ -19,7 +19,12 @@ export type IpcApplied = { ok: boolean, error: string | null, applyErrors?: Arra
 /**
  * 被宿主皮肤闸摘掉的 `skinAdvancedJson` 的原因（该键没写）；缺省 = 没摘
  */
-skinIssues?: Array<SkinIssueVM>, };
+skinIssues?: Array<SkinIssueVM>, 
+/**
+ * 设置没写成（`error: "write"`）时的短因（外审 U5，口径同 [`IpcResult::reason`]）：落盘 IO 错误原文换成
+ * `err.kind.*` 键，启动时读失败、本次会话拒写为 `err.kind.readOnly`；缺省不写，线上字节与旧版相同
+ */
+reason?: UiText, };
 
 export type IpcSavedPath = { ok: boolean, path?: string, error?: string, };
 

@@ -3208,7 +3208,7 @@ pub fn default_counter_modes() -> CounterModes {
 }
 
 contract_custom_default! {
-    /// 应用设置。字段与 TS `AppSettings` 逐条对应（104 项，全部必填；D-5 删 showBgSim、WP-4C 追加三项置顶键、WP-4F 加 cnCardsFallback、r14 加隐藏键 overlayEngine、r15 U3 加 trayResident、r15 R14 加 clipboardNotify）。
+    /// 应用设置。字段与 TS `AppSettings` 逐条对应（105 项，全部必填；D-5 删 showBgSim、WP-4C 追加三项置顶键、WP-4F 加 cnCardsFallback、r14 加隐藏键 overlayEngine、r15 U3 加 trayResident、r15 R14 加 clipboardNotify、r15 UI2 加隐藏键 mainWinBounds）。
     ///
     /// [`Default`] 实现照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`
     /// （皮肤段来自 `src/shared/skin.ts` 的 `SKIN_SETTING_DEFAULTS`）。
@@ -3441,6 +3441,11 @@ contract_custom_default! {
         /// 悬浮层 / 独立面板窗的渲染层：`ts`（出厂，出货 TS 悬浮层）/ `wasm`（hm-ui 悬浮层包，真机验收用）。
         /// 下次建悬浮层 / 面板窗时生效；包里没有 hm-ui 悬浮层页时宿主回落 `ts` 并告警
         pub overlay_engine: OverlayEngine,
+
+        // ───── r15 外审 UI2：主窗几何（隐藏键，宿主专用） ─────
+        /// 主窗位置与内尺寸（逻辑像素；x/y=-1 表示按主屏工作区居中）。宿主另存外框左上角物理像素 px / py
+        /// 与显示器布局指纹 sig（契约不列）；布局变了退回居中
+        pub main_win_bounds: ExtraWinBounds,
     }
 }
 
@@ -3608,6 +3613,12 @@ impl Default for AppSettings {
             bg_pins_remember: false,
             settings_version: CURRENT_SETTINGS_VERSION,
             overlay_engine: OverlayEngine::Ts,
+            main_win_bounds: ExtraWinBounds {
+                x: -1.0,
+                y: -1.0,
+                w: 1000.0,
+                h: 700.0,
+            },
         }
     }
 }

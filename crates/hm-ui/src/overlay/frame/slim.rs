@@ -32,7 +32,7 @@ use hm_contract::types::{
 };
 use serde::Deserialize;
 
-/// `settings` 的悬浮层精简结构（契约 `AppSettings` 104 个字段里的 26 个）。
+/// `settings` 的悬浮层精简结构（契约 `AppSettings` 105 个字段里的 26 个）。
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "camelCase")]

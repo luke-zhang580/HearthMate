@@ -385,7 +385,17 @@ fn deck_lib_save_blocking(
 
 /// 卡组库写失败的信封：`{ ok: false, error: <decklib_error_code> }`。
 fn decklib_failure(err: &hm_data::decklib::DeckLibraryError) -> IpcResult {
-    IpcResult::failure(&decklib_error_code(err))
+    let reply = IpcResult::failure(&decklib_error_code(err));
+    // 外审 U5：写盘失败 / 启动读失败拒写带短因（[`IpcResult::reason`]），删除失败的 toast 拼进句子；错误码不变
+    match err {
+        hm_data::decklib::DeckLibraryError::LoadFailed => {
+            reply.with_reason(hm_core::types::UiText::key("err.kind.readOnly"))
+        }
+        hm_data::decklib::DeckLibraryError::Fs(e) => {
+            reply.with_reason(crate::status_page::user_err_toast(&e.to_string()))
+        }
+        _ => reply,
+    }
 }
 
 /// `DeckLibraryError` → 面向渲染层的稳定错误码。
@@ -816,9 +826,15 @@ mod tests {
             wire(&super::import_reply(Some("badcode"))),
             r#"{"ok":false,"error":"badcode"}"#
         );
+        // 外审 U5：错误码不变，末尾追加短因（读失败拒写 → `err.kind.readOnly`）
         assert_eq!(
             wire(&super::decklib_failure(&DeckLibraryError::LoadFailed)),
-            r#"{"ok":false,"error":"deck-library-load-failed"}"#
+            r#"{"ok":false,"error":"deck-library-load-failed","reason":{"key":"err.kind.readOnly"}}"#
+        );
+        // 限额 / 坏卡组是业务码，渲染层各有专句，不带短因
+        assert_eq!(
+            wire(&super::decklib_failure(&DeckLibraryError::LimitReached)),
+            r#"{"ok":false,"error":"limit"}"#
         );
         // 删不到：`{ ok: false, error: null }`（TS `ipcOkFlag`）
         assert_eq!(
