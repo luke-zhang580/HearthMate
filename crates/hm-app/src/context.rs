@@ -985,6 +985,24 @@ impl AppContext {
         Ok(())
     }
 
+    /// 宿主自发的设置写段（U6，[`write_host_settings`]；WP-2C W4 / P4-3 自 `ipc::core` 搬来）：取
+    /// [`Self::settings_serial`] → 读旧热键 → 按「此刻到达」领号写（[`Self::write_settings`]）→ 以旧热键调
+    /// `effects` 跑副作用，串行闸**持到副作用跑完**。与 `set-setting` 同一把闸、同一顺序（AR-01）。
+    ///
+    /// # Errors
+    ///
+    /// 设置落盘失败（此时不跑副作用）。
+    pub fn write_host_settings_gated(
+        &self,
+        patch: &Map<String, Value>,
+        effects: impl FnOnce(&str) -> Vec<String>,
+    ) -> Result<Vec<String>, crate::settings::SettingsError> {
+        let _serial = self.settings_serial();
+        let prev_hotkey = self.with(|c| c.settings.text("hotkeyToggleOverlay").to_string());
+        self.write_settings(patch)?;
+        Ok(effects(&prev_hotkey))
+    }
+
     /// 把待写的几何合并结果落盘（C1-06；无待写时空操作，失败只记账）：IO 在 `Ctx` 锁外。
     pub fn flush_settings(&self) {
         let _io = self.settings_io();
@@ -1188,6 +1206,58 @@ pub fn apply_log_config_result(
             ctx.log_config_changed = false;
         }
     }
+}
+
+/* ─────────── 宿主自发的设置写（从 ipc/core.rs 搬来，WP-2C W4 / P4-3：Twitch 授权落令牌不再向上引用命令面） ─────────── */
+
+/// 设置副作用执行器：入参是**已落盘**的补丁与写前的 `hotkeyToggleOverlay`，返回失败的步骤名。
+///
+/// 副作用清单与执行器在命令面（`ipc::core`：语言 / 托盘 / 热键 / 窗口 / 集成同步……都在上层），由 `lib::run`
+/// 启动时经 [`register_host_settings_effects`] 挂进来；本模块对它们没有静态依赖（同 `bus` 的建帧钩子）。
+pub type HostSettingsEffectsFn =
+    fn(&tauri::AppHandle, &AppContext, &Map<String, Value>, &str) -> Vec<String>;
+
+static HOST_SETTINGS_EFFECTS: std::sync::OnceLock<HostSettingsEffectsFn> =
+    std::sync::OnceLock::new();
+
+/// 没注册执行器时报的失败步骤名（设置已落盘、副作用全部跳过）。
+pub const HOST_SETTINGS_EFFECTS_UNREGISTERED: &str = "hostSettingsEffects";
+
+/// 注册设置副作用执行器（`lib::run` 启动时调；进程里只有一份实现，重复注册是空操作）。
+pub fn register_host_settings_effects(run: HostSettingsEffectsFn) {
+    let _ = HOST_SETTINGS_EFFECTS.set(run);
+}
+
+/// 宿主自己发起的设置写（U6：Twitch 授权落令牌 / 断开清令牌，[`crate::integrations::twitch_auth`]）。
+///
+/// 写段见 [`AppContext::write_host_settings_gated`]（与 `set-setting` 同一把串行闸）；副作用走注册进来的
+/// [`HostSettingsEffectsFn`]。补丁由宿主拼好，不经渲染层的净化 / 角色裁剪。返回失败的副作用步骤名
+/// （设置已落盘，副作用失败不等于保存失败）。
+///
+/// **只在非主线程调**：副作用里有要同步等主线程的步骤。
+///
+/// # Errors
+///
+/// 宿主上下文未装配，或设置落盘失败。
+pub(crate) fn write_host_settings(
+    app: &tauri::AppHandle,
+    patch: &Map<String, Value>,
+) -> Result<Vec<String>, crate::settings::SettingsError> {
+    use tauri::Manager as _;
+    let Some(state) = app.try_state::<AppContext>() else {
+        return Err(crate::settings::SettingsError::Write(
+            "宿主上下文未装配".to_string(),
+        ));
+    };
+    let ctx: &AppContext = &state;
+    ctx.write_host_settings_gated(patch, |prev_hotkey| {
+        if let Some(run) = HOST_SETTINGS_EFFECTS.get().copied() {
+            run(app, ctx, patch, prev_hotkey)
+        } else {
+            tracing::error!("[settings] 宿主写设置：副作用执行器未注册，设置已落盘、副作用跳过");
+            vec![HOST_SETTINGS_EFFECTS_UNREGISTERED.to_string()]
+        }
+    })
 }
 
 /// 测试用的完整上下文（空引擎宿主、临时目录里的设置与存储）。

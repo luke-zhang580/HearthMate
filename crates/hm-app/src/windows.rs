@@ -1140,6 +1140,18 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     Ok(())
 }
 
+/// 独立卡组面板的存活（C2-02，TS `extraDeckWindowReady()`）：`panel-deck` 的渲染层
+/// `renderer-ready` 置真、窗口 `Destroyed` 置假；别的窗口不动。返回是否真的变了
+/// （变了要 `broadcast()`：全屏悬浮层据此让出回合提示音，否则每回合响两次）。
+///
+/// 只改 [`AppContext`] 的壳层状态（WP-2C W4 / P4-3：自 app.rs 搬来，`Destroyed` 回调不再向上引用 app）。
+pub(crate) fn note_extra_deck_window(ctx: &AppContext, label: &str, ready: bool) -> bool {
+    if label != ExtraPanel::Deck.label() {
+        return false;
+    }
+    ctx.update_shell_plane(|p| p.extra_deck_window_ready = ready)
+}
+
 /// 四个独立面板窗当前语言的标题（设置键 → 字典，缺失回落内置中文）。
 pub(crate) fn extra_panel_titles(ctx: &AppContext) -> Vec<(ExtraPanel, String)> {
     ctx.with(|c| {
@@ -1229,7 +1241,7 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
                         Some(p) => ctx.runtime().note_panel_visibility(p, None),
                     }
                     // 独立卡组面板没了：全屏悬浮层收回回合提示音（C2-02）
-                    if crate::app::note_extra_deck_window(&ctx, &label, false) {
+                    if note_extra_deck_window(&ctx, &label, false) {
                         crate::bus::broadcast(&handle);
                     }
                 }

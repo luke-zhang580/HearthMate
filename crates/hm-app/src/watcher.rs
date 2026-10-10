@@ -111,15 +111,10 @@ pub fn poll_interval_ms(hs_running: bool) -> u64 {
     }
 }
 
-/// 文件 mtime（epoch 毫秒）；取不到按 0（= TS 里 stat 失败的分支）。
-#[must_use]
-pub fn mtime_ms(meta: &std::fs::Metadata) -> i64 {
-    meta.modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|d| i64::try_from(d.as_millis()).ok())
-        .unwrap_or(0)
-}
+// 文件 mtime / 伴随日志 / Arena 会话锚已搬到 `crate::hs_path`（WP-2C W4 / P4-3）；`mtime_ms` 与
+// `arena_session_anchor` 在这里重导出，旧路径照旧可用。
+use crate::hs_path::sibling_log;
+pub use crate::hs_path::{arena_session_anchor, mtime_ms};
 
 /* ─────────────────────────────── Tail ─────────────────────────────── */
 
@@ -1534,28 +1529,6 @@ pub fn resolve_logs_dir(app: &AppHandle) -> Option<PathBuf> {
     p.is_dir().then_some(p)
 }
 
-/// `Arena.log` 的会话锚（TS `arenaParser.reset(sessionDir)` 里建立的那一束）。
-#[must_use]
-pub fn arena_session_anchor(session_dir: &Path) -> hm_core::log::arena::SessionAnchor {
-    let name = session_dir
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let session_start_ms = hm_core::log::arena::parse_hearthstone_session_dir_start_ms(&name);
-    let arena = sibling_log(session_dir, "Arena.log", "arena.log");
-    let session_anchor_ms = std::fs::metadata(&arena).map(|m| mtime_ms(&m)).unwrap_or(0);
-    // 全文预扫（跨日回绕）；超 8 MiB 的 Arena.log 不存在，直接整读
-    let scan = std::fs::read_to_string(&arena).ok().and_then(|text| {
-        let tod = session_start_ms.rem_euclid(24 * 60 * 60 * 1000);
-        hm_core::log::arena::scan_catchup_day_rollbacks(&text, tod)
-    });
-    hm_core::log::arena::SessionAnchor {
-        session_start_ms,
-        session_anchor_ms,
-        scan,
-    }
-}
-
 /* ─────────────────────── --replay（开发自检） ─────────────────────── */
 
 /// 把一份 `Power.log`（及同目录的 `Decks.log` / `LoadingScreen.log` / `Arena.log`）
@@ -1623,23 +1596,6 @@ pub fn replay_log_file(
         arena_lines.len()
     );
     Ok(())
-}
-
-/// 同目录的伴随日志：先按炉石的文件名找，找不到再按**金标夹具**的小写名找。
-///
-/// `fixtures/golden/power/<case>/` 里是 `input.log` / `decks.log` / `arena.log`
-/// （dump 工具起的名），Linux 文件名区分大小写，不兜一下 `--replay <夹具>/input.log`
-/// 就绑不上卡组。
-fn sibling_log(dir: &Path, canonical: &str, fixture: &str) -> PathBuf {
-    let p = dir.join(canonical);
-    if p.is_file() {
-        return p;
-    }
-    let alt = dir.join(fixture);
-    if alt.is_file() {
-        return alt;
-    }
-    p
 }
 
 /// 起日志轮询线程（TS `watcher.start()`）。

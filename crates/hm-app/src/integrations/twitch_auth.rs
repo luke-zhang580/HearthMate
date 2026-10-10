@@ -17,7 +17,7 @@
 //! - 传输经 [`TokenHttp`]：生产是 [`ReqwestTokenHttp`]（`reqwest-net` 特性；代理口径与取数客户端一致，见
 //!   [`crate::stores::build_raw_http_client`]；与 `hm_data::net::HttpClient` 不同，**4xx 的响应体也读回来**——Twitch 的
 //!   「等待授权 / 过期 / 拒绝」都是 400 + JSON 体）；单测用脚本桩；
-//! - 宿主读写经 [`AuthStore`]：生产是 [`AppAuthStore`]（设置写走 [`crate::ipc::core::write_host_settings`]，续期记录走集成密钥库）。
+//! - 宿主读写经 [`AuthStore`]：生产是 [`AppAuthStore`]（设置写走 [`crate::context::write_host_settings`]，续期记录走集成密钥库）。
 //!
 //! # 手工令牌优先
 //!
@@ -1114,7 +1114,7 @@ pub fn disconnect_with(store: &dyn AuthStore) -> Result<(), &'static str> {
 /// 进程内唯一的流程槽。
 static FLOW: AuthFlow = AuthFlow::new();
 
-/// [`AuthStore`] 的生产实现：设置走 [`crate::ipc::core::write_host_settings`]，续期记录走集成密钥库
+/// [`AuthStore`] 的生产实现：设置走 [`crate::context::write_host_settings`]（副作用经命令面注册的执行器），续期记录走集成密钥库
 /// （[`super::host::IntegrationsState::secrets`]）。**只在非主线程用**（设置副作用会同步等主线程）。
 #[derive(Debug, Clone)]
 pub struct AppAuthStore {
@@ -1166,7 +1166,7 @@ impl AuthStore for AppAuthStore {
     }
 
     fn write_settings(&self, patch: &Map<String, Value>) -> Result<(), &'static str> {
-        match crate::ipc::core::write_host_settings(&self.app, patch) {
+        match crate::context::write_host_settings(&self.app, patch) {
             Ok(failed) => {
                 if !failed.is_empty() {
                     tracing::warn!("[twitch-auth] 令牌已保存，副作用失败：{failed:?}");

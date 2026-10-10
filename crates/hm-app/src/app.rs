@@ -2059,15 +2059,8 @@ impl DataPlane {
     }
 }
 
-/// 独立卡组面板的存活（C2-02，TS `extraDeckWindowReady()`）：`panel-deck` 的渲染层
-/// `renderer-ready` 置真、窗口 `Destroyed` 置假；别的窗口不动。返回是否真的变了
-/// （变了要 `broadcast()`：全屏悬浮层据此让出回合提示音，否则每回合响两次）。
-pub(crate) fn note_extra_deck_window(ctx: &AppContext, label: &str, ready: bool) -> bool {
-    if label != crate::policy::ExtraPanel::Deck.label() {
-        return false;
-    }
-    ctx.update_shell_plane(|p| p.extra_deck_window_ready = ready)
-}
+// 独立卡组面板的存活记账（C2-02）已搬到 `crate::windows::note_extra_deck_window`（WP-2C W4 / P4-3：
+// windows 的 `Destroyed` 回调不再向上引用 app）。
 
 /// `SettingsIssue.kind`（`&'static str`）→ 契约枚举。
 fn settings_issue_kind(kind: &str) -> hm_core::types::StoreIssueKind {
@@ -5566,6 +5559,7 @@ mod tests {
     /// 提示音）；窗口销毁 → false。别的窗口不影响；同值重复上报不算变化（不重复广播）。
     #[test]
     fn extra_deck_window_ready_follows_panel_lifecycle() {
+        use crate::windows::note_extra_deck_window;
         let dir = tempfile::tempdir().expect("临时目录");
         let app = crate::context::test_context(dir.path());
         // [lock-order] `hs_json` / `build_hs_vm`（本模块的测试入口）只收裸 `Ctx`（未经 `AppContext::with`
@@ -5583,15 +5577,15 @@ mod tests {
             serde_json::json!(false),
             "没开面板就是 false"
         );
-        assert!(!super::note_extra_deck_window(&app, "overlay", true));
+        assert!(!note_extra_deck_window(&app, "overlay", true));
         assert_eq!(frame_flag(&app), serde_json::json!(false));
-        assert!(super::note_extra_deck_window(&app, "panel-deck", true));
+        assert!(note_extra_deck_window(&app, "panel-deck", true));
         assert!(
-            !super::note_extra_deck_window(&app, "panel-deck", true),
+            !note_extra_deck_window(&app, "panel-deck", true),
             "同值不算变化"
         );
         assert_eq!(frame_flag(&app), serde_json::json!(true));
-        assert!(super::note_extra_deck_window(&app, "panel-deck", false));
+        assert!(note_extra_deck_window(&app, "panel-deck", false));
         assert_eq!(frame_flag(&app), serde_json::json!(false));
     }
 

@@ -374,7 +374,7 @@ pub fn run_deferred_store_boot(app: &AppHandle) {
 
 /// 一次性历史修复（`arena-repaired-v3` 标记幂等，TS `repairArenaFromLogsAsync`）。
 ///
-/// 每个会话：Arena.log 按与实时 catchup **同一份会话锚**（`watcher::arena_session_anchor`：目录名 +
+/// 每个会话：Arena.log 按与实时 catchup **同一份会话锚**（`hs_path::arena_session_anchor`：目录名 +
 /// mtime + 跨日预扫，P2-13）重放，再读同会话的 Decks.log 把竞技场开局码重绑到轮次上（D3，A1-07）。
 pub(crate) fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
     let flag = stores.paths().arena_repair_flag.clone();
@@ -398,7 +398,7 @@ pub(crate) fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
             .with_local_offset(LocalTz::System.local_offset());
         // 与实时 catchup 同一份会话锚（含跨日预扫 `scan_catchup_day_rollbacks`，A1-07）：
         // 多日会话的历史轮次时间不再偏早，同一条选牌两边算出同一个时刻（B3-15 按事件去重靠它）
-        parser.reset_with_anchor(Some(crate::watcher::arena_session_anchor(&dir)));
+        parser.reset_with_anchor(Some(crate::hs_path::arena_session_anchor(&dir)));
         let now = Clock::System.now_ms();
         let events: Vec<CoreArenaEvent> = text
             .lines()
