@@ -54,6 +54,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt as _, Shortcut, ShortcutSta
 use hm_core::types::{HotkeyFailureReason, HotkeyRegisterFailure};
 
 use crate::context::AppContext;
+use crate::deck_switch::NextDeckOutcome;
 use crate::policy::{self, OverlayHotkeyAction, OverlayHotkeyPayload, OVERLAY_HOTKEY_BINDINGS};
 
 /// 整层开关热键的设置键（其余六个在 [`OVERLAY_HOTKEY_BINDINGS`]）。
@@ -374,15 +375,13 @@ fn run_hotkey(
 }
 
 /// 切换到卡组库里的下一套（O5）：与悬浮层工具条的 `deck-lib-next` 同走
-/// [`crate::ipc::deck::switch_to_next_deck`]（IR2-C-06，「下一套卡组」只剩宿主这一份实现）；
-/// 库为空 / 库里没有别的牌表时什么也不做。
+/// [`crate::deck_switch::switch_to_next_deck`]（IR2-C-06，「下一套卡组」只剩宿主这一份实现；WP-2C P4-2
+/// 从命令面 `ipc::deck` 抽到同层服务，热键不再向上引用 ipc）；库为空 / 库里没有别的牌表时什么也不做。
 fn switch_to_next_deck(app: &AppHandle) -> Result<(), String> {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err("上下文未装配".to_string());
     };
-    if let crate::ipc::deck::NextDeckOutcome::Failed(e) =
-        crate::ipc::deck::switch_to_next_deck(app, &ctx)
-    {
+    if let NextDeckOutcome::Failed(e) = crate::deck_switch::switch_to_next_deck(app, &ctx) {
         return Err(e);
     }
     Ok(())
