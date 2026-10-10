@@ -14,7 +14,7 @@ use serde::de::{
     DeserializeSeed, EnumAccess, Error as _, Expected, IntoDeserializer, MapAccess, SeqAccess,
     Unexpected, VariantAccess, Visitor,
 };
-use serde::Deserializer;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Error, Map, Value};
 
 /// 只认对象形态结构体的 `&Value` 反序列化器（见模块文档）。
@@ -69,6 +69,124 @@ fn visit_object<'de, V: Visitor<'de>>(
         Ok(out)
     } else {
         Err(Error::invalid_length(len, &"fewer elements in map"))
+    }
+}
+
+/// 结构体名作 `Expected`：与 derive 的 `expecting`（`struct Name`）同文，供 [`Fields::of`] 报非对象。
+struct StructName(&'static str);
+
+impl Expected for StructName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "struct {}", self.0)
+    }
+}
+
+/// 树上手写结构体解码的逐字段读取器（main-size2）：替代 derive 的逐字段 `visit_map`（每个字段一段键匹配、重复检查、
+/// `Option` 暂存、缺失检查与出错时的逐字段析构），每个字段只剩一次「按键取值 + 解码」调用；字段值仍经 [`ObjDe`]
+/// 解（嵌套类型照旧用 derive）。
+///
+/// 与 derive 经 [`ObjDe`] 同成败、同值、同报错：derive 按对象键序逐键解，第一个解不出的值即报错（未知键跳过）；
+/// 键都解得出时再按声明序报第一个缺失的必填字段。这里按声明序逐字段取值，解不出时记下该键在对象里的位置，
+/// 最后报位置最靠前的那个；没有解不出的再报声明序第一个缺失字段——报错与 derive 逐字相同（只在出错时多解几个字段）。
+pub(crate) struct Fields<'de> {
+    obj: &'de Map<String, Value>,
+    bad: Option<(usize, Error)>,
+    missing: Option<&'static str>,
+}
+
+impl<'de> Fields<'de> {
+    /// 结构体入口：不是对象时与 derive 同文报 `invalid type: …, expected struct {name}`。
+    pub(crate) fn of(v: &'de Value, name: &'static str) -> Result<Self, Error> {
+        match v {
+            Value::Object(obj) => Ok(Self {
+                obj,
+                bad: None,
+                missing: None,
+            }),
+            other => Err(invalid_type(other, &StructName(name))),
+        }
+    }
+
+    /// 整个对象（`#[serde(flatten)]` 的「其余键」由调用方按键表筛）。
+    pub(crate) fn obj(&self) -> &'de Map<String, Value> {
+        self.obj
+    }
+
+    /// 必填字段：缺键记缺失（只留声明序第一个），解不出记错（见类型文档）；两种情况都先给缺省值，由 [`Self::finish`] 报错。
+    pub(crate) fn req<T: Deserialize<'de> + Default>(&mut self, key: &'static str) -> T {
+        match self.obj.get(key) {
+            Some(v) => self.val(key, T::deserialize(ObjDe(v))),
+            None => {
+                self.miss(key);
+                T::default()
+            }
+        }
+    }
+
+    /// 缺键取缺省值的字段：`Option<T>`（derive 缺键即 `None`，有无 `#[serde(default)]` 同义）与 `#[serde(default)]` 字段。
+    pub(crate) fn opt<T: Deserialize<'de> + Default>(&mut self, key: &'static str) -> T {
+        match self.obj.get(key) {
+            Some(v) => self.val(key, T::deserialize(ObjDe(v))),
+            None => T::default(),
+        }
+    }
+
+    /// 必填字段，值用手写解码 `f`（嵌套的手写结构体）。
+    pub(crate) fn req_with<T: Default>(
+        &mut self,
+        key: &'static str,
+        f: fn(&'de Value) -> Result<T, Error>,
+    ) -> T {
+        match self.obj.get(key) {
+            Some(v) => self.val(key, f(v)),
+            None => {
+                self.miss(key);
+                T::default()
+            }
+        }
+    }
+
+    fn val<T: Default>(&mut self, key: &str, r: Result<T, Error>) -> T {
+        r.unwrap_or_else(|e| {
+            self.fail(key, e);
+            T::default()
+        })
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn fail(&mut self, key: &str, e: Error) {
+        let at = self.obj.keys().position(|k| k == key).unwrap_or(usize::MAX);
+        if self.bad.as_ref().is_none_or(|(first, _)| at < *first) {
+            self.bad = Some((at, e));
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn miss(&mut self, key: &'static str) {
+        self.missing.get_or_insert(key);
+    }
+
+    /// 已解码的值（缺失 / 出错的字段是缺省值）→ 结果：先报位置最靠前的解不出的值，再报声明序第一个缺失字段。
+    pub(crate) fn finish<T>(self, out: T) -> Result<T, Error> {
+        match (self.bad, self.missing) {
+            (Some((_, e)), _) => Err(e),
+            (None, Some(key)) => Err(Error::missing_field(key)),
+            (None, None) => Ok(out),
+        }
+    }
+}
+
+/// 数组 → `Vec<T>`，元素用手写解码 `f`：与 `Vec<T>` 的 `Deserialize` 经 [`ObjDe`] 同成败、同报错（非数组报
+/// `expected a sequence`，元素按序第一个出错即报）。
+pub(crate) fn seq_with<'de, T>(
+    v: &'de Value,
+    f: fn(&'de Value) -> Result<T, Error>,
+) -> Result<Vec<T>, Error> {
+    match v {
+        Value::Array(items) => items.iter().map(f).collect(),
+        other => Err(invalid_type(other, &"a sequence")),
     }
 }
 

@@ -242,6 +242,20 @@ where
     decode_ipc_reply(name, &reply)
 }
 
+/// [`cmd_reply`] 的手写解码版（main-size2）：数据形状交给 `data`（树上手写的解码，见 `tree_de`），其余同 [`cmd_reply`]。
+pub async fn cmd_reply_with<Req, T>(
+    name: &str,
+    req: &Req,
+    data: fn(&Value) -> Result<T, serde_json::Error>,
+) -> Result<IpcReply<T>, BridgeError>
+where
+    Req: Serialize + ?Sized,
+{
+    let args = serde_json::to_value(req).map_err(|e| BridgeError::Encode(e.to_string()))?;
+    let reply = call(name, args).await?;
+    ipc_reply_from_tree_with(&reply, data).map_err(|detail| decode_failed(name, detail.to_owned()))
+}
+
 /// `IpcReply` 两个变体都不匹配时的报错（`hm_contract::ipc::IpcReply` 手写 `Deserialize` 的原文案，逐字相同）。
 const IPC_REPLY_MISMATCH: &str = "data did not match any variant of untagged enum IpcReply";
 
@@ -261,7 +275,15 @@ pub fn decode_ipc_reply<T: DeserializeOwned>(
 pub(crate) fn ipc_reply_from_tree<T: DeserializeOwned>(
     reply: &Value,
 ) -> Result<IpcReply<T>, &'static str> {
-    if let Ok(data) = T::deserialize(ObjDe(reply)) {
+    ipc_reply_from_tree_with(reply, |v| T::deserialize(ObjDe(v)))
+}
+
+/// [`ipc_reply_from_tree`]，数据形状用 `data` 解（[`cmd_reply_with`]）：同序同义，先试数据、再试失败信封。
+pub(crate) fn ipc_reply_from_tree_with<T>(
+    reply: &Value,
+    data: impl FnOnce(&Value) -> Result<T, serde_json::Error>,
+) -> Result<IpcReply<T>, &'static str> {
+    if let Ok(data) = data(reply) {
         return Ok(IpcReply::Data(data));
     }
     <IpcResult as serde::Deserialize>::deserialize(ObjDe(reply))
