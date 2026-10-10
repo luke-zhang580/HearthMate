@@ -79,6 +79,10 @@ pub enum CheckFn {
     W22,
     W23,
     W24,
+    W25,
+    W26,
+    W27,
+    W28,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -315,6 +319,30 @@ pub const CHECKS: &[Check] = &[
         title: "WASM 悬浮层工具弹层（O12 / IR-F-06）：至多一个弹层、再点收起、点面板外收起、图例开关、锁定那一刻收起弹层与图例、锁定按钮点两次才锁",
         needs_settings_schema: false,
         run: CheckFn::W24,
+    // hb-hit-panic：命中矩形上报与 panic 自动恢复（真机清单 O01 / O02 / O04 / O25 / O30 / O32 的浏览器半段，见 [`super::wovl_hit`]）
+    Check {
+        id: "A10-W-25",
+        title: "WASM 悬浮层命中矩形：首帧即发；面板关 / 开、拖动中、松手、锁定 / 解锁后宿主收到的矩形 = DOM，锁定态拖柄不上报，同内容不重发",
+        needs_settings_schema: false,
+        run: CheckFn::W25,
+    },
+    Check {
+        id: "A10-W-26",
+        title: "WASM 悬浮层命中矩形被宿主拒绝：同内容按 50 / 200 / 800 ms 退避补排、用尽后不再发；内容变了照常发，成功后补排从头再来",
+        needs_settings_schema: false,
+        run: CheckFn::W26,
+    },
+    Check {
+        id: "A10-W-27",
+        title: "WASM 悬浮层 panic 自动恢复：藏内容 + 空矩形穿透 + 致命行倒数 1 / 5 秒，按退避自动重载、重载账递增，重载后恢复",
+        needs_settings_schema: false,
+        run: CheckFn::W27,
+    },
+    Check {
+        id: "A10-W-28",
+        title: "WASM 悬浮层 panic 退避用尽：第 3 次倒数 30 秒，第 4 次停在「已停止自动恢复」、不再重载、致命行常驻",
+        needs_settings_schema: false,
+        run: CheckFn::W28,
     },
 ];
 
@@ -369,6 +397,10 @@ impl Smoke {
             CheckFn::W22 => self.w22().await,
             CheckFn::W23 => self.w23().await,
             CheckFn::W24 => self.w24().await,
+            CheckFn::W25 => self.w25().await,
+            CheckFn::W26 => self.w26().await,
+            CheckFn::W27 => self.w27().await,
+            CheckFn::W28 => self.w28().await,
         }
     }
 
@@ -1544,6 +1576,7 @@ mod tests {
         // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条、W-main2 3 条（R15b1-X2）、
         // W-09 补强 3 条（w0910：A10-W-14 ~ 16）；再后 r15 删 TS 前补锁 tsport-b 4 条（TSPORT-B-01 ~ 04）
         // W-09 补强 3 条（w0910：A10-W-14 ~ 16）、hb-lock-l5 4 条（A10-W-21 ~ 24）
+        // W-09 补强 3 条（w0910：A10-W-14 ~ 16）、命中矩形 / panic 恢复 4 条（hb-hit-panic：A10-W-25 ~ 28）
         assert_eq!(CHECKS.len(), 40);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),

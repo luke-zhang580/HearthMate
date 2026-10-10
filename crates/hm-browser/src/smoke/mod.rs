@@ -17,6 +17,7 @@ pub mod tsport_b;
 pub mod wmain;
 pub mod wovl;
 pub mod wovl_lock;
+pub mod wovl_hit;
 
 use std::path::{Path, PathBuf};
 
