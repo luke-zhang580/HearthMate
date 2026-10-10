@@ -250,8 +250,23 @@ pub async fn run(args: &Args) -> R<i32> {
         schema,
     };
     println!("[cascade-smoke] 主窗：{build}（{main_page}），悬浮层：{OVERLAY_PAGE}");
+    // 只跑指定场景（定位单条失败用）：`HM_SMOKE_ONLY=A10-W-25,IR-H-01`，逗号分隔、按 id 精确匹配；未设或空串跑全部。
+    // 用了它时 summary 只含选中的几条，退出码照常（选中的有 FAIL 即非 0），不能拿来顶整套门禁。
+    let only: Vec<String> = std::env::var("HM_SMOKE_ONLY")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if !only.is_empty() {
+        println!("[cascade-smoke] HM_SMOKE_ONLY：只跑 {}", only.join(", "));
+    }
     let mut results = Vec::new();
     for check in checks::CHECKS {
+        if !only.is_empty() && !only.iter().any(|id| id == check.id) {
+            continue;
+        }
         if check.needs_settings_schema && smoke.schema.is_none() {
             results.push(jobj! {
                 "id" => check.id,
