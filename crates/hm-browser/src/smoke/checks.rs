@@ -83,6 +83,8 @@ pub enum CheckFn {
     W26,
     W27,
     W28,
+    W29,
+    W30,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -347,6 +349,18 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::W28,
     },
+    Check {
+        id: "A10-W-29",
+        title: "WASM 悬浮层卡名 tip 只在截断时出（P-G27）：短名不出 tip、悬停摘 title 移开装回，长名出 tip 含完整卡名，普通 data-tip 照常",
+        needs_settings_schema: false,
+        run: CheckFn::W29,
+    },
+    Check {
+        id: "A10-W-30",
+        title: "WASM 悬浮层锁定翻转收起浮层（P-G25）：图例 / 工具弹层 / 钉住大图逢锁定帧收起，锁定热键当场收大图，未翻转的帧不收",
+        needs_settings_schema: false,
+        run: CheckFn::W30,
+    },
 ];
 
 impl Smoke {
@@ -388,11 +402,28 @@ impl Smoke {
             CheckFn::W14 => self.w14().await,
             CheckFn::W15 => self.w15().await,
             CheckFn::W16 => self.w16().await,
-            late => self.run_late_check(late).await,
+            CheckFn::TspB01
+            | CheckFn::TspB02
+            | CheckFn::TspB03
+            | CheckFn::TspB04
+            | CheckFn::W17
+            | CheckFn::W18
+            | CheckFn::W19
+            | CheckFn::W20
+            | CheckFn::W21
+            | CheckFn::W22
+            | CheckFn::W23
+            | CheckFn::W24
+            | CheckFn::W25
+            | CheckFn::W26
+            | CheckFn::W27
+            | CheckFn::W28
+            | CheckFn::W29
+            | CheckFn::W30 => self.run_late_check(which).await,
         }
     }
 
-    /// r15 删 TS 前补锁（tsport-b）与切默认 WASM 悬浮层前补的场景（A10-W-17 ~ 28）：从 [`Self::run_check`] 拆出来，
+    /// r15 删 TS 前补锁（tsport-b）与切默认 WASM 悬浮层前补的场景（A10-W-17 ~ 30）：从 [`Self::run_check`] 拆出来，
     /// 压住单个 match 的认知复杂度（clippy cognitive_complexity 上限 40）。
     async fn run_late_check(&self, which: CheckFn) -> R<Outcome> {
         match which {
@@ -412,6 +443,8 @@ impl Smoke {
             CheckFn::W26 => self.w26().await,
             CheckFn::W27 => self.w27().await,
             CheckFn::W28 => self.w28().await,
+            CheckFn::W29 => self.w29().await,
+            CheckFn::W30 => self.w30().await,
             other => Err(format!(
                 "run_late_check 收到前段场景 {other:?}（应由 run_check 派发）"
             )),
@@ -1590,8 +1623,9 @@ mod tests {
         // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条、W-main2 3 条（R15b1-X2）、
         // W-09 补强 3 条（w0910：A10-W-14 ~ 16）；再后 r15 删 TS 前补锁 tsport-b 4 条（TSPORT-B-01 ~ 04）；
         // 切默认 WASM 悬浮层前补场景：ovl-pre-1 4 条（A10-W-17 ~ 20）、锁定角标 / 切语言 / 折叠 / 工具弹层 4 条
-        // （hb-lock-l5：A10-W-21 ~ 24）、命中矩形 / panic 恢复 4 条（hb-hit-panic：A10-W-25 ~ 28）
-        assert_eq!(CHECKS.len(), 52);
+        // （hb-lock-l5：A10-W-21 ~ 24）、命中矩形 / panic 恢复 4 条（hb-hit-panic：A10-W-25 ~ 28）、台账 D2 探针
+        // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）
+        assert_eq!(CHECKS.len(), 54);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
             10
@@ -1600,5 +1634,7 @@ mod tests {
         assert!(CHECKS[20..36].iter().all(|c| c.id.starts_with("A10-W-")));
         assert!(CHECKS[36..40].iter().all(|c| c.id.starts_with("TSPORT-B-")));
         assert!(CHECKS[40..].iter().all(|c| c.id.starts_with("A10-W-")));
+        assert_eq!(CHECKS[52].id, "A10-W-29");
+        assert_eq!(CHECKS[53].id, "A10-W-30");
     }
 }
