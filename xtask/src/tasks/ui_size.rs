@@ -15,6 +15,12 @@
 //! 同源映射构建的主窗包 gz 仍有约 ±0.7 KB 噪声（r13 验收三份构建 1 114 846 / 1 115 444 / 1 114 771 B），远小于
 //! margin / step，判据不会被它来回翻。
 //!
+//! W-7（r15 w7-guard，ovl-float 报告 §6；JS 版没有这条）：悬浮层包（[`FLOAT_FREE_PACKAGES`]）不许链入 Rust 浮点格式化
+//! （core flt2dec）与浮点解析（core dec2flt），按字节认两张常量表（grisu `CACHED_POW10` 前两项尾数相隔 16 B、dec2flt
+//! `POWER_OF_FIVE_128[0].hi`，见 [`float_code_problems`]），命中即判红；主窗包不查（设置页确实要用浮点）。不认符号名：
+//! wasm-bindgen 处理后没有 name 段，`strings | grep grisu` 必然 0 命中。与路径残留同处检查、同样计入不通过项；测量包
+//! （`build-ui --measure`，体积本就不作数）不另开口径。
+//!
 //! JS 版删除后判定逻辑只剩这一份，原先保证两版一致的常量对拍与两版对跑随之删除。判定 / 文案仍走向量
 //! `xtask/fixtures/ui-size-vectors.json`（r15-xtask-finish 从 `src/test/fixtures/` 搬来，由本文件的单测读）。
 //!
@@ -539,6 +545,50 @@ fn leak_problems(
         out.push(format!(
             "{label} {file} 内嵌了构建机绝对路径「{root}」{n} 处（通用特征，不在本机映射表里）：不是经 scripts/build-ui.mjs\
              （release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数"
+        ));
+    }
+    out
+}
+
+// ── W-7：悬浮层包不许链入 Rust 浮点格式化 / 解析 ─────────────────────────────────
+
+/// 受 W-7 约束的包（预算 `packages` 的键）：只有悬浮层包；主窗包不查（设置页确实要用浮点）。
+const FLOAT_FREE_PACKAGES: [&str; 1] = ["overlay"];
+/// core `flt2dec::strategy::grisu::CACHED_POW10[0]` 的尾数 `0xe61acf033d1a45df`（小端 `df 45 1a 3d 03 cf 1a e6`）。
+const GRISU_POW10_0: [u8; 8] = 0xe61a_cf03_3d1a_45df_u64.to_le_bytes();
+/// `CACHED_POW10[1]` 的尾数 `0xab70fe17c79ac6ca`（小端 `ca c6 9a c7 17 fe 70 ab`）：表项是 `(u64, i16, i16)`，占
+/// [`GRISU_POW10_STRIDE`] 字节，第二段须正好在第一段起点后这么远，两段都对上才算命中（防误报：主窗包里第一段单独
+/// 出现过一次）。
+const GRISU_POW10_1: [u8; 8] = 0xab70_fe17_c79a_c6ca_u64.to_le_bytes();
+const GRISU_POW10_STRIDE: usize = 16;
+/// core `dec2flt` 的 `POWER_OF_FIVE_128[0].hi` `0xeef453d6923bd65a`（小端 `5a d6 3b 92 d6 53 f4 ee`）。
+const DEC2FLT_POW5_0: [u8; 8] = 0xeef4_53d6_923b_d65a_u64.to_le_bytes();
+
+/// W-7（ovl-float 报告 §6）：wasm 里 Rust 浮点格式化（core flt2dec，认 grisu 的 `CACHED_POW10` 表）与浮点解析（core
+/// dec2flt，认 `POWER_OF_FIVE_128` 表）的按字节特征，命中即报。只认常量表的字节、不认符号名：wasm-bindgen 处理后没有
+/// name 段，`strings | grep grisu` 必然 0 命中。只对 [`FLOAT_FREE_PACKAGES`] 调用。
+fn float_code_problems(label: &str, file: &str, bytes: &[u8]) -> Vec<String> {
+    let grisu = bytes
+        .windows(GRISU_POW10_0.len())
+        .enumerate()
+        .filter(|&(i, w)| {
+            let second = i + GRISU_POW10_STRIDE;
+            w == GRISU_POW10_0.as_slice()
+                && bytes.get(second..second + GRISU_POW10_1.len()) == Some(GRISU_POW10_1.as_slice())
+        })
+        .count();
+    let dec2flt = count_occurrences(bytes, DEC2FLT_POW5_0.as_slice());
+    let mut out = Vec::new();
+    if grisu > 0 {
+        out.push(format!(
+            "{label} {file} 含 core flt2dec 的 grisu CACHED_POW10 表 {grisu} 处：W-7：悬浮层包链入了 Rust 浮点格式化\
+             （f32 / f64 的 Display / Debug / format!），见 ovl-float 报告"
+        ));
+    }
+    if dec2flt > 0 {
+        out.push(format!(
+            "{label} {file} 含 core dec2flt 的 POWER_OF_FIVE_128 表 {dec2flt} 处：W-7：悬浮层包链入了 Rust 浮点解析\
+             （str::parse::<f32 / f64> 等），见 ovl-float 报告"
         ));
     }
     out
@@ -1189,7 +1239,7 @@ fn dist_names(dist: &Path) -> crate::Result<Vec<String>> {
     Ok(names)
 }
 
-/// 产物断言 + 路径残留 + 量体积；返回（实测, 不通过项数）。
+/// 产物断言 + 路径残留 + W-7 浮点代码（只查悬浮层包）+ 量体积；返回（实测, 不通过项数）。
 fn measure_dist(
     root: &Path,
     dist: &Path,
@@ -1210,7 +1260,10 @@ fn measure_dist(
         let label = pkg.map_or("", |p| str_of(p, "label"));
         let full = dist.join(&file);
         let bytes = std::fs::read(&full)?;
-        let leaks = leak_problems(label, &file, &bytes, &prefixes, MAIN_SEPARATOR_STR);
+        let mut leaks = leak_problems(label, &file, &bytes, &prefixes, MAIN_SEPARATOR_STR);
+        if FLOAT_FREE_PACKAGES.contains(&name.as_str()) {
+            leaks.extend(float_code_problems(label, &file, &bytes));
+        }
         for p in &leaks {
             eprintln!("{TAG} {p}");
         }
@@ -1507,6 +1560,114 @@ mod tests {
         }
         assert_eq!(count_occurrences(b"aaaa", b"aa"), 2, "不重叠计数");
         assert_eq!(count_occurrences(b"abc", b""), 0);
+    }
+
+    /// W-7 的字节特征与 ovl-float 报告 §6 给的十六进制逐字节一致。
+    #[test]
+    fn w7_float_signatures_match_report() {
+        assert_eq!(
+            GRISU_POW10_0,
+            [0xdf, 0x45, 0x1a, 0x3d, 0x03, 0xcf, 0x1a, 0xe6]
+        );
+        assert_eq!(
+            GRISU_POW10_1,
+            [0xca, 0xc6, 0x9a, 0xc7, 0x17, 0xfe, 0x70, 0xab]
+        );
+        assert_eq!(
+            DEC2FLT_POW5_0,
+            [0x5a, 0xd6, 0x3b, 0x92, 0xd6, 0x53, 0xf4, 0xee]
+        );
+    }
+
+    /// W-7：内存里拼的字节驱动——grisu 两段都对上才命中、dec2flt 一段即命中、干净无问题。
+    #[test]
+    fn w7_float_code_problems() {
+        let check = |bytes: &[u8]| float_code_problems("悬浮层包", "hm-ui-overlay_bg.wasm", bytes);
+        // grisu 表头两项：(尾数 u64, e = -1087 i16, k = -308 i16, 4 B 填充)，第二项尾数换成 `second`
+        let grisu_table = |second: &[u8]| -> Vec<u8> {
+            let mut b = vec![0x11; 5];
+            b.extend_from_slice(&GRISU_POW10_0);
+            b.extend_from_slice(&[0xc1, 0xfb, 0xcc, 0xfe, 0, 0, 0, 0]);
+            b.extend_from_slice(second);
+            b.extend_from_slice(&[0x22; 3]);
+            b
+        };
+        let none: Vec<String> = Vec::new();
+
+        assert_eq!(check(b""), none, "空");
+        assert_eq!(check(b"\0asm\x01\0\0\0 clean 1.5 2.25\0"), none, "干净");
+
+        assert_eq!(
+            check(&grisu_table(&[0u8; 8])),
+            none,
+            "只有前一段 grisu 特征、后一段不对：不命中"
+        );
+        assert_eq!(
+            check(&[GRISU_POW10_0, GRISU_POW10_1].concat()),
+            none,
+            "两段紧挨（相隔 8 B 而非 16 B）：不命中"
+        );
+        let mut truncated = vec![0x11; 3];
+        truncated.extend_from_slice(&GRISU_POW10_0);
+        truncated.extend_from_slice(&[0; 4]);
+        assert_eq!(
+            check(&truncated),
+            none,
+            "前一段后不足 16 + 8 B：不命中、不越界"
+        );
+
+        let grisu = check(&grisu_table(&GRISU_POW10_1));
+        assert_eq!(grisu.len(), 1, "{grisu:?}");
+        assert!(
+            grisu[0].starts_with("悬浮层包 hm-ui-overlay_bg.wasm 含 core flt2dec"),
+            "{grisu:?}"
+        );
+        assert!(
+            grisu[0].contains(" 1 处：W-7：悬浮层包链入了 Rust 浮点格式化"),
+            "{grisu:?}"
+        );
+        assert!(grisu[0].ends_with("见 ovl-float 报告"), "{grisu:?}");
+
+        let dec2flt = check(&[b"\0\0".as_slice(), &DEC2FLT_POW5_0, b"\x3f\x3b"].concat());
+        assert_eq!(dec2flt.len(), 1, "{dec2flt:?}");
+        assert!(dec2flt[0].contains("core dec2flt"), "{dec2flt:?}");
+        assert!(
+            dec2flt[0].contains(" 1 处：W-7：悬浮层包链入了 Rust 浮点解析"),
+            "{dec2flt:?}"
+        );
+
+        let both = check(
+            &[
+                grisu_table(&GRISU_POW10_1),
+                DEC2FLT_POW5_0.to_vec(),
+                vec![0],
+                DEC2FLT_POW5_0.to_vec(),
+            ]
+            .concat(),
+        );
+        assert_eq!(both.len(), 2, "{both:?}");
+        assert!(both[0].contains("浮点格式化"), "先报格式化：{both:?}");
+        assert!(
+            both[1].contains(" 2 处：W-7：悬浮层包链入了 Rust 浮点解析"),
+            "{both:?}"
+        );
+    }
+
+    /// W-7 只查的包名必须是仓库预算里真有的包（改了包名而这里没跟，检查会静默失效）。
+    #[test]
+    fn w7_float_free_packages_exist_in_repo_budget() {
+        let path = util::repo_root().unwrap().join(BUDGET_FILE);
+        let budget: Value = serde_json::from_str(&util::read_text(&path).unwrap()).unwrap();
+        for name in FLOAT_FREE_PACKAGES {
+            assert!(
+                budget["packages"].get(name).is_some(),
+                "预算里没有包 {name}"
+            );
+        }
+        assert!(
+            !FLOAT_FREE_PACKAGES.contains(&"main"),
+            "主窗包不查 W-7（设置页确实要用浮点）"
+        );
     }
 
     #[test]
