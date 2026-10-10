@@ -234,6 +234,10 @@ autoLaunch: boolean,
  */
 clipboardWatch: boolean, 
 /**
+ * 主窗藏在托盘时识别到卡组码发系统通知（r15 R14；默认开，同一卡组码只发一次）
+ */
+clipboardNotify: boolean, 
+/**
  * 启动后检查 GitHub Releases 更新
  */
 checkUpdates: boolean, 

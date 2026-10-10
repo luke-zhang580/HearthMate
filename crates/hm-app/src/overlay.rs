@@ -235,6 +235,7 @@ pub(crate) fn current_physical_geom(win: &tauri::WebviewWindow) -> Option<policy
 /// 全屏层该显示却不存在时经补建闸门处理（AR-10，[`request_overlay_rebuild`]）——
 /// 窗口崩过之后不靠用户重启应用，WebView2 反复崩溃时也不会每拍建一次窗。
 pub fn update_overlay_visibility(app: &AppHandle) {
+    retire_preview_unlock_on_real_game(app);
     let facts = overlay_show_facts(app);
     let show = facts.show;
     // 独立面板窗按对局模式分窗显隐（IR-F-02）：非本模式的那几扇收起，不留空白置顶窗
@@ -258,6 +259,21 @@ pub fn update_overlay_visibility(app: &AppHandle) {
     // show 之后窗口才 realize，此刻才能安全地下发穿透态（见 apply_overlay_ignore 的注释）
     if overlay_show {
         sync_overlay_ignore_after_show(app);
+    }
+}
+
+/// r15 R13：把引擎发布的「真实对局进行中」报给设置（[`crate::settings::SettingsStore::note_real_game`]）。
+/// 开局收回首启预览的临时解锁时，生效锁定态变了：重建托盘勾选、重发一次设置分片（悬浮层两种引擎读的是分片里的
+/// 生效值）；窗口穿透由穿透轮询每拍读生效值跟上。每次广播之后都会走到这里（[`crate::app::broadcast`]），
+/// 电平没变是空操作。
+fn retire_preview_unlock_on_real_game(app: &AppHandle) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let in_game = ctx.engine().facts().in_game;
+    if ctx.with(|c| c.settings.note_real_game(in_game)) {
+        crate::tray::sync_tray_menu(app);
+        crate::app::broadcast(app);
     }
 }
 

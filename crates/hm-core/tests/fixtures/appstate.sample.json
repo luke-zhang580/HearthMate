@@ -337,6 +337,7 @@
     "startMinimized": false,
     "autoLaunch": false,
     "clipboardWatch": false,
+    "clipboardNotify": true,
     "checkUpdates": false,
     "recordFriendlyMatches": true,
     "extraWindows": false,

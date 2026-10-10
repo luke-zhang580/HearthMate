@@ -3897,6 +3897,7 @@ mod tests {
             hotkey_register_failures: Vec::new(),
             auto_launch_error: None,
             last_clipboard_text: String::new(),
+            last_announced_deck: String::new(),
             clipboard_watch: crate::clipboard::ClipboardWatch::default(),
             overlay_ignoring: true,
             overlay_ignoring_applied: None,

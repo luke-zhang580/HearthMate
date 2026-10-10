@@ -846,6 +846,15 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
+        // r15 R14：识别到卡组码的系统通知可关（主播频繁复制卡组码）
+        id: "set-clipboard-notify",
+        key: Some("clipboardNotify"),
+        group: SettingGroup::System,
+        label_key: Some("settings.clipboardNotify"),
+        hint_key: Some("settings.clipboardNotifyHint"),
+        ..BASE
+    },
+    RowDef {
         // 说明槽默认藏着，没配更新源时由页面填字露出；普通模式只在配了更新源时出这一行（IR2-G-15）
         id: "set-updates",
         key: Some("checkUpdates"),

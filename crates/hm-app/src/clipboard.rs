@@ -4,6 +4,9 @@
 //! 节拍由 [`crate::policy::clipboard_poll_interval_ms`] 决定：托盘隐藏且炉石未运行时降频
 //! （8 s），否则 2 s。窗口重新显示时立即扫一次，避免漏掉卡组码。
 //! 主窗藏在托盘时（U14）另发一条系统通知把人叫回来，通知不点名卡组码（[`hidden_deck_notice`]）。
+//! r15 R14：通知有开关（`clipboardNotify`，默认开）；同一卡组码只发一次，主窗就绪补扫不重复发（[`deck_notice_once`]）。
+//! 点通知不唤起主窗：`tauri-plugin-notification` 2.4 桌面端经 notify-rust 发完即弃，没有点击 / 激活回调
+//! （动作类型只在移动端），通知正文因此仍指路托盘。
 //!
 //! | TS | Rust |
 //! | --- | --- |
@@ -101,8 +104,8 @@ trait DeckFoundEffects {
     fn emit_banner(&self, code: &str);
     /// 主窗是否可见——调窗口 API，**在 `Ctx` 锁外调用**（A2-02）；取不到按「可见」算。
     fn main_visible(&self) -> bool;
-    /// 在 `Ctx` 锁内按托盘 / 可见性取通知文案（[`hidden_deck_notice`]）。
-    fn notice_in_lock(&self, main_visible: bool) -> Option<(String, String)>;
+    /// 在 `Ctx` 锁内记下这段卡组码，按去重 / 开关 / 托盘 / 可见性取通知文案（[`deck_notice_once`]）。
+    fn notice_in_lock(&self, code: &str, main_visible: bool) -> Option<(String, String)>;
     /// 发系统通知。
     fn show_notice(&self, title: &str, body: &str);
 }
@@ -114,7 +117,7 @@ trait DeckFoundEffects {
 fn announce_deck(fx: &impl DeckFoundEffects, code: &str) {
     fx.emit_banner(code);
     let visible = fx.main_visible();
-    if let Some((title, body)) = fx.notice_in_lock(visible) {
+    if let Some((title, body)) = fx.notice_in_lock(code, visible) {
         fx.show_notice(&title, &body);
     }
 }
@@ -140,14 +143,46 @@ impl DeckFoundEffects for LiveDeckFound<'_> {
         self.main.is_visible().unwrap_or(true)
     }
 
-    fn notice_in_lock(&self, main_visible: bool) -> Option<(String, String)> {
-        self.ctx
-            .with(|c| hidden_deck_notice(&c.i18n, c.tray_present, main_visible))
+    fn notice_in_lock(&self, code: &str, main_visible: bool) -> Option<(String, String)> {
+        self.ctx.with(|c| {
+            let notify_on = c.settings.flag("clipboardNotify");
+            deck_notice_once(
+                &c.i18n,
+                &mut c.last_announced_deck,
+                code,
+                notify_on,
+                c.tray_present,
+                main_visible,
+            )
+        })
     }
 
     fn show_notice(&self, title: &str, body: &str) {
         show_notice(self.app, title, body);
     }
+}
+
+/// r15 R14 / NEW-tray-01：锁内那一步。先记下这段卡组码（不论发不发通知），与上次宣告过的相同就不再发——
+/// 主窗就绪补扫（[`on_main_renderer_ready`]）只清 `last_clipboard_text` 好让横幅重推，同一卡组码不会再弹一次通知；
+/// 冷启动最小化时首拍发过、补扫再来，或主窗可见时已见过横幅、藏起来后页面重载，都只算一次。
+/// 头一回见到、开关 `clipboardNotify` 开着，才按托盘 / 可见性取文案（[`hidden_deck_notice`]）。
+pub(crate) fn deck_notice_once(
+    i18n: &crate::context::I18n,
+    last_announced: &mut String,
+    code: &str,
+    notify_on: bool,
+    tray_present: bool,
+    main_visible: bool,
+) -> Option<(String, String)> {
+    if last_announced.as_str() == code {
+        return None;
+    }
+    last_announced.clear();
+    last_announced.push_str(code);
+    if !notify_on {
+        return None;
+    }
+    hidden_deck_notice(i18n, tray_present, main_visible)
 }
 
 /// U14：主窗藏在托盘时识别到卡组码的系统通知文案（标题、正文）；不该发时 `None`。
@@ -412,6 +447,43 @@ mod tests {
         );
     }
 
+    /// r15 R14 / NEW-tray-01：同一卡组码只发一次系统通知——冷启动最小化时首拍发过，主窗就绪补扫（忘掉文本记账、
+    /// 横幅重推）不再发；主窗可见时已见过横幅，藏到托盘后补扫也不发；换了卡组码照常发。开关 `clipboardNotify` 关着
+    /// 一律不发，但照样记下，免得打开开关后补扫把旧码再弹一次。
+    #[test]
+    fn deck_notice_once_per_code_and_respects_switch() {
+        let i18n = crate::context::I18n::default();
+        let mut announced = String::new();
+        let mut once = |code: &str, notify_on: bool, main_visible: bool| {
+            super::deck_notice_once(&i18n, &mut announced, code, notify_on, true, main_visible)
+                .is_some()
+        };
+        // 1. 冷启动最小化：首拍发；主窗就绪补扫（文本记账已清）同一码不再发
+        let mut last = clipboard_deck_if_changed(CODE, "", None).last_text;
+        assert!(once(CODE, true, false), "藏在托盘、头一回：发");
+        super::rearm_for_renderer_ready(&mut last);
+        let rescan = clipboard_deck_if_changed(CODE, &last, None).notify;
+        assert_eq!(rescan.as_deref(), Some(CODE), "补扫照样重推横幅");
+        assert!(!once(CODE, true, false), "补扫不重复弹通知");
+        // 2. 换一个码照常发；回到旧码也算新宣告
+        assert!(once("AAECAOTHER", true, false));
+        assert!(once(CODE, true, false));
+        // 3. 主窗可见时见过横幅：藏起来后页面重载补扫，不再发
+        assert!(!once("AAECVISIBLE", true, true), "主窗可见：不发");
+        assert!(!once("AAECVISIBLE", true, false), "同一码已宣告过");
+        // 4. 开关关着：不发，但记下；打开后补扫同一码也不发，新码照常发
+        assert!(!once("AAECMUTED", false, false), "开关关着不发");
+        assert!(!once("AAECMUTED", true, false));
+        assert!(once("AAECNEXT", true, false));
+        // 没有托盘图标：开关开着也不发（无处可回）
+        let mut fresh = String::new();
+        assert_eq!(
+            super::deck_notice_once(&i18n, &mut fresh, CODE, true, false, false),
+            None
+        );
+        assert_eq!(fresh, CODE, "不发也记下");
+    }
+
     /// U14 / A2-02：识别到卡组码后先推 `clipboard-deck` 横幅，再在 `Ctx` 锁外取主窗可见性，
     /// 然后才进锁取文案（可见性当参数传进去）；有文案才发通知。记录桩记下调用序与「取可见性时是否在锁内」。
     #[test]
@@ -431,9 +503,11 @@ mod tests {
                 self.log.borrow_mut().push("visible".to_string());
                 self.visible
             }
-            fn notice_in_lock(&self, main_visible: bool) -> Option<(String, String)> {
+            fn notice_in_lock(&self, code: &str, main_visible: bool) -> Option<(String, String)> {
                 self.in_lock.set(true);
-                self.log.borrow_mut().push(format!("lock:{main_visible}"));
+                self.log
+                    .borrow_mut()
+                    .push(format!("lock:{code}:{main_visible}"));
                 let out = (!main_visible).then(|| ("T".to_string(), "B".to_string()));
                 self.in_lock.set(false);
                 out
@@ -453,12 +527,17 @@ mod tests {
         };
         assert_eq!(
             run(false),
-            ["banner:AAECODE", "visible", "lock:false", "notice:T/B"],
+            [
+                "banner:AAECODE",
+                "visible",
+                "lock:AAECODE:false",
+                "notice:T/B"
+            ],
             "藏在托盘：推横幅 → 锁外取可见性 → 锁内取文案 → 发通知"
         );
         assert_eq!(
             run(true),
-            ["banner:AAECODE", "visible", "lock:true"],
+            ["banner:AAECODE", "visible", "lock:AAECODE:true"],
             "主窗可见：横幅照推、不发通知"
         );
     }
