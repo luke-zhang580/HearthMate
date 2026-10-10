@@ -5,9 +5,9 @@
 //! | 步骤 | 命令 | 对应的 CI |
 //! | --- | --- | --- |
 //! | fmt | `cargo fmt --all -- --check` | rust.yml linux |
-//! | fmt-hm-ui | `cargo fmt --manifest-path crates/hm-ui/Cargo.toml --all -- --check` | （hm-ui 是独立工作区，根 fmt 不覆盖） |
+//! | fmt-hm-ui | `cargo fmt --manifest-path crates/hm-ui/Cargo.toml --all -- --check` | rust.yml linux（hm-ui 是独立工作区，根 fmt 不覆盖；U5 起单列） |
 //! | clippy | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`（含 xtask） | rust.yml linux |
-//! | clippy-hm-ui | hm-ui 按 `wasm32-unknown-unknown` 的 clippy `-D warnings` | 编排者 ui 门禁 |
+//! | clippy-hm-ui | hm-ui 按 `wasm32-unknown-unknown` 的 clippy `-D warnings` | rust.yml linux（外审 A4 起） |
 //! | lint-attrs | `cargo xtask lint-attrs` | （TS 时代由 npm test 的 rustLintAttrs 跑） |
 //! | mod-cycles | `cargo xtask mod-cycles --check`（模块环棘轮，`xtask/mod-cycles.json`；WP-2C P0-1） | rust.yml linux |
 //! | i18n-audit | `cargo xtask i18n-audit --check` | ci.yml |
