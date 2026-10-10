@@ -1913,5 +1913,8 @@
   "settings.schemaLoading": "正在加载设置…",
   "fatal.stalled": "界面已停止响应，请重新载入。",
   "fatal.reload": "重新载入",
+  "fatal.autoReload": "{sec} 秒后自动重新载入。",
+  "fatal.autoReloadEditing": "{sec} 秒后自动重新载入，未保存的输入会丢失，请先复制或点「取消自动重载」。",
+  "fatal.cancelReload": "取消自动重载",
   "err.kind.otherToast": "发生系统错误（详情已记入日志）"
 }

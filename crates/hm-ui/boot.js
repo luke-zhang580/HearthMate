@@ -104,30 +104,81 @@ const FALLBACK_CSS =
   'border-bottom:1px solid var(--hm-err-line,transparent);' +
   'font:13px/1.4 var(--hm-font,sans-serif)';
 
-// 横幅上的「打开日志目录」（外部审阅 U7）：经 open_app_dir { kind: 'logs' } 打开应用自己的日志目录（上面那条
-// renderer_log 与 panic 记录都落在那里；open_logs_dir 开的是炉石日志目录，不是这里要的）。只在主窗包且有 Tauri 宿主
-// 时加——宿主只对主窗放行 open-app-dir（IPC_CHANNEL_POLICY），悬浮层窗口点了也是越权。调用失败（越权 / 打开失败 /
-// 同步抛）一律吞掉。按钮形状同 fatal.rs reload_button（.btn.secondary + CSSOM 写 margin-left:auto），插在「关闭」之前；
-// 已经有就不再加。两语写死，同横幅文案。
-function addLogsButton(banner) {
-  if (overlayPackage || typeof window.__TAURI__?.core?.invoke !== 'function') return;
-  if (document.getElementById('fatal-banner-logs')) return;
+// 横幅上的「打开日志目录」「导出诊断」（外部审阅 U7）：「打开日志目录」经 open_app_dir { kind: 'logs' } 打开应用自己的
+// 日志目录（上面那条 renderer_log 与 panic 记录都落在那里；open_logs_dir 开的是炉石日志目录，不是这里要的）；「导出诊断」
+// 经 export_diagnostics 让用户选目录落诊断包（同状态页「导出诊断包」）。只在主窗包且有 Tauri 宿主时加——宿主只对主窗
+// 放行这两个通道（IPC_CHANNEL_POLICY），悬浮层窗口点了也是越权。按钮形状同 fatal.rs reload_button（.btn.secondary，
+// 第一颗经 CSSOM 写 margin-left:auto），插在「关闭」之前；已经有就不再加。
+// 结果写成横幅里的一句短话（#fatal-banner-note，插在按钮前）：打开日志目录失败（{ ok: false } / 拒绝 / 桥同步抛）时说明
+// 失败并给出日志路径（经 get_about_info 取 logsDir，取不到就不带路径）；导出诊断成功给落地目录，失败说一句，用户取消
+// 不提示。wasm 没起来、没有字典，文案两语写死，同横幅文案。
+const LOGS_FAILED = 'Could not open the logs folder. 无法打开日志目录。';
+const DIAG_FAILED = 'Could not export diagnostics. 导出诊断失败。';
+
+function bannerNote(banner, text) {
+  let note = document.getElementById('fatal-banner-note');
+  if (!note) {
+    note = document.createElement('span');
+    note.id = 'fatal-banner-note';
+    const first = document.getElementById('fatal-banner-logs');
+    if (first?.parentNode === banner) banner.insertBefore(note, first);
+    else banner.append(note);
+  }
+  note.textContent = text;
+}
+
+async function openLogs(banner) {
+  try {
+    const res = await window.__TAURI__.core.invoke('open_app_dir', { kind: 'logs' });
+    if (res?.ok !== false) return;
+  } catch {
+    // 越权 / 打开失败 / 桥同步抛：一样按失败说
+  }
+  let dir = '';
+  try {
+    const info = await window.__TAURI__.core.invoke('get_about_info');
+    if (typeof info?.logsDir === 'string') dir = info.logsDir;
+  } catch {
+    // 取不到路径就只说失败
+  }
+  bannerNote(banner, dir ? `${LOGS_FAILED} Logs / 日志：${dir}` : LOGS_FAILED);
+}
+
+async function exportDiagnostics(banner) {
+  let res;
+  try {
+    res = await window.__TAURI__.core.invoke('export_diagnostics');
+  } catch {
+    // 桥失败：按导出失败说
+  }
+  if (res?.ok && res.path) bannerNote(banner, `Diagnostics saved / 诊断包已导出：${res.path}`);
+  else if (res?.error !== 'cancel') bannerNote(banner, DIAG_FAILED);
+}
+
+function addHostButton(banner, id, label, onClick) {
+  if (document.getElementById(id)) return null;
   const button = document.createElement('button');
   button.type = 'button';
-  button.id = 'fatal-banner-logs';
+  button.id = id;
   button.className = 'btn secondary';
-  button.textContent = 'Open logs folder / 打开日志目录';
-  button.style.setProperty('margin-left', 'auto');
-  button.addEventListener('click', () => {
-    try {
-      window.__TAURI__?.core?.invoke?.('open_app_dir', { kind: 'logs' })?.catch?.(() => {});
-    } catch {
-      // 宿主桥本身失败：吞掉
-    }
-  });
+  button.textContent = label;
+  button.addEventListener('click', () => onClick(banner));
   const dismiss = document.getElementById('fatal-banner-dismiss');
   if (dismiss?.parentNode === banner) banner.insertBefore(button, dismiss);
   else banner.append(button);
+  return button;
+}
+
+function addHostButtons(banner) {
+  if (overlayPackage || typeof window.__TAURI__?.core?.invoke !== 'function') return;
+  const logs = addHostButton(
+    banner,
+    'fatal-banner-logs',
+    'Open logs folder / 打开日志目录',
+    openLogs,
+  );
+  logs?.style.setProperty('margin-left', 'auto');
+  addHostButton(banner, 'fatal-banner-diag', 'Export diagnostics / 导出诊断', exportDiagnostics);
 }
 
 function bootFailed(err) {
@@ -160,7 +211,7 @@ function bootFailed(err) {
     'HearthMate 界面启动失败，请重启应用；若持续出现，请查看日志目录。';
   // 写文案之后再加（新造的横幅文案直接写在外框上，先加的钮会被 textContent 冲掉）
   try {
-    addLogsButton(banner);
+    addHostButtons(banner);
   } catch {
     // 加钮失败不影响横幅本身
   }

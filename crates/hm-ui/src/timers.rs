@@ -42,8 +42,9 @@ impl Timer {
         }
     }
 
-    /// 当初 `setTimeout` / `setInterval` 返回的那个数。
-    fn id(self) -> f64 {
+    /// 当初 `setTimeout` / `setInterval` 返回的那个数（[`crate::fatal`] 主窗 panic 的「取消自动重载」要把它绑进
+    /// `clearTimeout`，trap 之后由 JS 自己撤）。
+    pub(crate) fn id(self) -> f64 {
         f64::from_bits(self.bits)
     }
 

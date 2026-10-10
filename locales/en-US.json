@@ -1913,5 +1913,8 @@
   "settings.schemaLoading": "Loading settings…",
   "fatal.stalled": "The interface has stopped responding; reload to continue.",
   "fatal.reload": "Reload",
+  "fatal.autoReload": "Reloading automatically in {sec} s.",
+  "fatal.autoReloadEditing": "Reloading automatically in {sec} s. Unsaved input will be lost; copy it first or choose Cancel auto-reload.",
+  "fatal.cancelReload": "Cancel auto-reload",
   "err.kind.otherToast": "System error (details are in the log)"
 }
