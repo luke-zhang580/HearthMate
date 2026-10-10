@@ -88,8 +88,8 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
   - `HotkeyRow`（`hotkey.rs`）：`capture_keydown` / `hotkey_clash` / 注册失败提示；
   - `SkinEditor(children)`（`skin.rs` / `skin/`）：画廊 / 简单层即时预览 / 高级层校验导入导出 / 用户预设（命名走页内取名框 `feedback::prompt`，r13 w3-feedback-prompt；`window.prompt` 只在缺 `#hm-modal` 宿主节点时作退路）。
 - **主窗投影 `MainState`**（`src/app/frame.rs`）：主窗整帧解码只保留 14 个顶层字段——`seq` / `arena_revision` / `matches_revision` / `lang` / `settings` / `hs` / `cards_db` / `deck` / `opp` / `game` / `session` / `cloud` / `status` / `skin`；悬浮层 / 对局态的 18 个子树不解码（主窗包 gz 1 013 628 → 919 230 B）。页面要读投影外的字段时先在 `frame.rs` 加。
-- **两包体积门禁口径**（R12-X1 起进仓库）：上限、量法、步长 / 余量 / 预警比例、上次实测与每次改上限的理由都在 [`size-budget.json`](size-budget.json)（唯一来源，当前值以文件为准），校验 `cargo xtask ui-size`（JS 版 `check-ui-size.mjs` 已随 r15 去 npm 删除；CI 在 rust.yml 的 `package` 作业（tauri build + installer smoke (windows)）、release 档构建之后跑）：量法 GNU `gzip -9 -n` 的输出字节数；断言主窗 wasm 恰好一个、`overlay.html` 与悬浮层 JS / wasm 在位；超上限红、余量（上限 − 实测）不足 warnRatio × 该包 margin 时预警（当前 0.5：主窗 < 5 000 B、悬浮层 < 2 500 B）、比登记的上次实测涨超步长预警；实测比上限低超过步长时 `--update` 自动下调，上调只能手改预算文件并在 `history` 追加 reason + approvedBy（`--base <提交>` 核 history 只许追加）。产物须经 `npm run build:ui` 构建（release 档带 `--remap-path-prefix`，消掉随 worktree / 机器浮动的构建路径）；直调 trunk 的产物会被判「路径未映射、不作数」。
-- **`--base` 守卫（R13-X7）**：`--base <上一放行头>` 比较时除各包 `last`、`history` 追加与随 history 改动的 `max` 外**一字不许改**（`step` / `margin` / `roundTo` / `warnRatio` / 正则 / `companions` / `method` / 说明文字 / 新增包都算），逐处报改动路径；确需改规则在顶层 `ruleChanges` 追加 `{ date, path, reason, approvedBy }`（只许追加；path 写改动处或其上级）。基线提交里没有预算文件时明说「跳过 --base 比较」并记一条预警。静态校验 `max − last.gz > step` 记预警「应 --update 下调」。CI（rust.yml windows 作业）的上一放行头：推 `feat/rust-rewrite` 取推送前的分支头，其余取与 `origin/feat/rust-rewrite` 的 merge-base。**噪声**：同源、同映射的 release 构建主窗包 gz 仍浮动约 ±0.7 KB（r13 验收三份 1 114 846 / 1 115 444 / 1 114 771 B），远小于 margin / step；几百字节的涨落不能当作代码变化的证据。
+- **两包体积门禁口径**（R12-X1 起进仓库）：上限、量法、步长 / 余量 / 预警比例、上次实测与每次改上限的理由都在 [`size-budget.json`](size-budget.json)（唯一来源，当前值以文件为准），校验 `cargo xtask ui-size`（JS 版 `check-ui-size.mjs` 已随 r15 去 npm 删除；CI 在 rust.yml 的 `package` 作业（tauri build + installer smoke (windows)）、release 档构建之后跑）：量法 GNU `gzip -9 -n` 的输出字节数；断言主窗 wasm 恰好一个、`overlay.html` 与悬浮层 JS / wasm 在位；超上限红、余量（上限 − 实测）不足 warnRatio × 该包 margin 时预警（当前 0.5：主窗 < 5 000 B、悬浮层 < 2 500 B）、比登记的上次实测涨超步长预警；实测比上限低超过步长时 `--update` 自动下调，上调只能手改预算文件并在 `history` 追加 reason + approvedBy（`--base <提交>` 核 history 只许追加）。产物须经 `cargo xtask build-ui` 构建（release 档带 `--remap-path-prefix`，消掉随 worktree / 机器浮动的构建路径）；直调 trunk 的产物会被判「路径未映射、不作数」。
+- **`--base` 守卫（R13-X7）**：`--base <上一放行头>` 比较时除各包 `last`、`history` 追加与随 history 改动的 `max` 外**一字不许改**（`step` / `margin` / `roundTo` / `warnRatio` / 正则 / `companions` / `method` / 说明文字 / 新增包都算），逐处报改动路径；确需改规则在顶层 `ruleChanges` 追加 `{ date, path, reason, approvedBy }`（只许追加；path 写改动处或其上级）。基线提交里没有预算文件时明说「跳过 --base 比较」并记一条预警。静态校验 `max − last.gz > step` 记预警「应 --update 下调」。CI（rust.yml 的 `package` 作业，r15b 起从 windows 测试作业拆出）的上一放行头：推 `feat/rust-rewrite` 取推送前的分支头，其余取与 `origin/feat/rust-rewrite` 的 merge-base。**噪声**：同源、同映射的 release 构建主窗包 gz 仍浮动约 ±0.7 KB（r13 验收三份 1 114 846 / 1 115 444 / 1 114 771 B），远小于 margin / step；几百字节的涨落不能当作代码变化的证据。
 
 ## 批 4 / 5 悬浮层（r14，WASM-BRIEF-w4）
 
@@ -215,8 +215,9 @@ HM_UI_TARGET_DIR=<大盘>/hm-ui-target $HM_HEAVY cargo xtask build-ui --measure
 # 直调 trunk 则是 trunk build --release --features replay
 ```
 
-测量包同样落 `dist/`，悬浮层包体积不作数（多出回放 / 打点，`check-ui-size` 会超限）；量体积、`stage-tauri` 出货前不带
-`--measure` 重建一次。
+测量包同样落 `dist/`，体积不作数：多出回放 / 状态页 / 打点，只供 `hm-browser measure` 量帧耗时，不拿来对体积预算。
+`cargo xtask ui-size` 与 `stage-tauri` 都不识别测量包（没有机器判定），门禁过与不过取决于当时的上限，都不说明出货包大小；
+量体积、`stage-tauri` 出货前不带 `--measure` 重建一次。
 
 - `crates/hm-ui/Cargo.lock` 已提交（批 0 首次实测生成）。批 1 加了 `hm-contract` path 依赖，首次构建时 cargo 会重写
   这份锁文件（新增 `hm-contract` 一项；它的 serde / serde_json / indexmap 版本都已在锁里），**构建后请提交**。

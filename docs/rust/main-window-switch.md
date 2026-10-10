@@ -128,12 +128,13 @@ build-ui / stage / verify / `build.rs` / cascade-smoke 里的这些分支随 r15
 | --------------------------------- | ---------- | -------------------------------------------------------------------------- |
 | `ci.yml` check                    | `--dev`    | xtask 的 verify / stage 要产物                                             |
 | `rust.yml` linux / windows-clippy | `--dev`    | `generate_context!` 编译期内嵌 frontendDist                                |
-| `rust.yml` windows                | release    | 出包；`cargo tauri build` 的 beforeBuildCommand 再跑一遍（增量）           |
+| `rust.yml` windows                | `--dev`    | 只跑测试（`cargo test`）；出包 r15b 起拆到 `package` 作业                  |
+| `rust.yml` package                | release    | 出包（`needs: windows`）；体积门禁紧跟 release 档 build-ui，`cargo tauri build` 的 beforeBuildCommand 再跑一遍（增量） |
 | `release.yml` build               | release    | 由 beforeBuildCommand 构建；不读写缓存（E1-01）                            |
 | `windows-verify.yml` test         | `--dev`    | `cargo xtask build-ui --dev` 后 verify / stage                             |
 | `cascade-smoke-rs.yml`            | release    | 冒烟开 WASM 主窗与 hm-ui 悬浮层页，与出货同口径；2026-10-10 起必过、进 ci-gate |
 
-- release 档 hm-ui 带 `--remap-path-prefix`（经 `CARGO_ENCODED_RUSTFLAGS` 进 cargo 指纹）：`rust.yml` windows 与
+- release 档 hm-ui 带 `--remap-path-prefix`（经 `CARGO_ENCODED_RUSTFLAGS` 进 cargo 指纹）：`rust.yml` package 与
   `cascade-smoke-rs.yml` 的 rust-cache 加 `key: hm-ui-remap-v1`，映射口径变了就改后缀换键。JS 版 `cascade-smoke.yml` 已随去 npm 删除。
 - 工具链按 `rust-toolchain.toml` 装并加 `targets: wasm32-unknown-unknown`。
 - trunk 钉 **0.21.14**（`Trunk.toml` 的 `trunk-version = ">=0.21.14"` 实际所用版本），`cargo install trunk --version 0.21.14 --locked`
