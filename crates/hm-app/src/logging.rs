@@ -652,8 +652,13 @@ impl RollingFileLogger {
 
     /// 写一条（自带时间戳、级别、脱敏与截断；窗口内重复的折叠掉）。
     pub fn write(&mut self, level: LogLevel, body: &str) {
+        self.write_capped(level, body, self.max_entry);
+    }
+
+    /// 同 [`Self::write`]，但单条上限由调用方给（panic 那一条带堆栈，见 [`PANIC_LOG_MAX_ENTRY`]）。
+    pub fn write_capped(&mut self, level: LogLevel, body: &str, max_entry: usize) {
         let now = (self.clock)();
-        let body = format_log_body(body, self.max_entry);
+        let body = format_log_body(body, max_entry);
         let key = format!("[{}] {body}", level.as_upper());
         if !self.admit(&key, now) {
             return;
@@ -945,9 +950,13 @@ pub fn install_panic_hook(handle: Option<LogHandle>) {
     }));
 }
 
-/// panic 日志里堆栈文本的上限（C13）。release 档 strip 之后只剩地址，8 KiB 足够看清调用链，
-/// 又不至于让一条 panic 把脱敏扫描拖长；整条仍受 [`LOG_MAX_ENTRY`] 截断。
-pub const PANIC_BACKTRACE_MAX_BYTES: usize = 8 * 1024;
+/// panic 日志里堆栈文本的上限（C13）。发布版保留 PDB（10-10 用户裁定）后每帧带函数名与
+/// `at 文件:行`，一帧约 150–250 字节；28 KiB 约够 120 帧，panic 罕见，脱敏扫描多扫几十 KiB 无碍。
+pub const PANIC_BACKTRACE_MAX_BYTES: usize = 28 * 1024;
+
+/// panic 那一条的单条上限（普通条目是 [`LOG_MAX_ENTRY`]）：首行 + 堆栈（[`PANIC_BACKTRACE_MAX_BYTES`]）
+/// + 截断标记都装得下。
+pub const PANIC_LOG_MAX_ENTRY: usize = 32 * 1024;
 
 /// panic 那一条的正文：首行 `[panic] 位置: 载荷`（`early_logging` 等处按它找），其后接堆栈。
 /// 堆栈截到前 [`PANIC_BACKTRACE_MAX_BYTES`] 字节（落在字符边界上），截过的末尾标出来。
@@ -977,12 +986,13 @@ pub fn log_panic_line(handle: &LogHandle, body: &str) -> bool {
     for attempt in 0..PANIC_LOCK_ATTEMPTS {
         match handle.try_lock() {
             Ok(mut lg) => {
-                lg.write(LogLevel::Error, body);
+                lg.write_capped(LogLevel::Error, body, PANIC_LOG_MAX_ENTRY);
                 return true;
             }
             // 毒化：上一个持锁者已经 panic 退出，数据仍可用
             Err(std::sync::TryLockError::Poisoned(p)) => {
-                p.into_inner().write(LogLevel::Error, body);
+                p.into_inner()
+                    .write_capped(LogLevel::Error, body, PANIC_LOG_MAX_ENTRY);
                 return true;
             }
             Err(std::sync::TryLockError::WouldBlock) => {
@@ -1010,8 +1020,8 @@ mod tests {
     use super::{
         dedup_key, format_log_body, format_log_line, home_variants, iso_ms, log_panic_line,
         panic_log_body, redact_home_paths, redact_log_text, rotated_log_name, rotation_plan,
-        LogLevel, RollingFileLogger, LOG_DEDUP_SLOTS, LOG_DEDUP_WINDOW_MS,
-        PANIC_BACKTRACE_MAX_BYTES,
+        LogLevel, RollingFileLogger, LOG_DEDUP_SLOTS, LOG_DEDUP_WINDOW_MS, LOG_MAX_ENTRY,
+        PANIC_BACKTRACE_MAX_BYTES, PANIC_LOG_MAX_ENTRY,
     };
 
     #[test]
@@ -1444,9 +1454,9 @@ mod tests {
         assert!(!text.contains("held"));
     }
 
-    /// C13：panic 正文首行不变，其后接堆栈；堆栈超 8 KiB 按字节截在字符边界上并标出。
+    /// C13：panic 正文首行不变，其后接堆栈；堆栈超上限按字节截在字符边界上并标出。
     #[test]
-    fn panic_body_appends_backtrace_capped_at_8k() {
+    fn panic_body_appends_backtrace_capped() {
         assert_eq!(
             panic_log_body("a.rs:1:2", "boom", ""),
             "[panic] a.rs:1:2: boom"
@@ -1455,7 +1465,7 @@ mod tests {
             panic_log_body("a.rs:1:2", "boom", "   0: f\n   1: g\n"),
             "[panic] a.rs:1:2: boom\nbacktrace:\n   0: f\n   1: g"
         );
-        // 3 字节的汉字铺满，8 KiB 不是 3 的倍数 → 必须往回退到字符边界，不能 panic
+        // 3 字节的汉字铺满，上限不是 3 的倍数 → 必须往回退到字符边界，不能 panic
         let long = "栈".repeat(PANIC_BACKTRACE_MAX_BYTES);
         let body = panic_log_body("a.rs:1:2", "boom", &long);
         let (head, rest) = body.split_once('\n').expect("多行");
@@ -1484,6 +1494,26 @@ mod tests {
         .join();
         assert!(handle.is_poisoned());
         assert!(log_panic_line(&handle, "[panic] after poison"));
+    }
+
+    /// C13：panic 那一条按 [`PANIC_LOG_MAX_ENTRY`] 截，不受普通条目 [`LOG_MAX_ENTRY`] 的限制
+    /// （发布版保留 PDB 后，带函数名与行号的堆栈常超过 8 KiB）。
+    #[test]
+    fn panic_line_is_not_cut_at_the_regular_entry_cap() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let handle: super::LogHandle = std::sync::Arc::new(std::sync::Mutex::new(
+            RollingFileLogger::with_options(dir.path(), "t.log", 1 << 20, 2),
+        ));
+        let bt = "   0: hm_app::f\n             at crates/hm-app/src/f.rs:1:1\n"
+            .repeat(LOG_MAX_ENTRY / 32);
+        let body = panic_log_body("a.rs:1:2", "boom", &bt);
+        assert!(body.chars().count() > LOG_MAX_ENTRY);
+        assert!(body.chars().count() <= PANIC_LOG_MAX_ENTRY);
+        assert!(log_panic_line(&handle, &body));
+        let file = handle.lock().expect("持锁").file();
+        let text = std::fs::read_to_string(file).expect("读日志");
+        assert!(text.contains(bt.trim_end()), "堆栈被截断");
+        assert!(!text.contains("…[truncated]"));
     }
 
     /// IR2-J-09：logger 锁毒化之后，`tracing` 的每一行（经 `LineWriter`）照样落盘，毒化标记随之清掉。
