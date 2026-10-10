@@ -815,11 +815,11 @@ test('WP-4C：悬浮层 setSetting 放行战棋置顶三键（随从池里点选
   ]);
 });
 
-/** Rust `crates/hm-app/src/settings.rs` 里一张 `[&str; N]` 常量表（按源码文本读）。 */
+/** Rust `crates/hm-domain/src/settings_rules.rs` 里一张 `[&str; N]` 常量表（按源码文本读）。 */
 function rustSettingsStrTable(name: string): string[] {
-  const src = fs.readFileSync(path.join(ROOT, 'crates/hm-app/src/settings.rs'), 'utf8');
+  const src = fs.readFileSync(path.join(ROOT, 'crates/hm-domain/src/settings_rules.rs'), 'utf8');
   const m = new RegExp(`const ${name}: \\[&str; (\\d+)\\] = \\[([\\s\\S]*?)\\];`).exec(src);
-  assert.ok(m, `settings.rs 里找不到 ${name}`);
+  assert.ok(m, `settings_rules.rs 里找不到 ${name}`);
   const items = [...m[2]!.matchAll(/"([A-Za-z]+)"/g)].map((x) => x[1]!);
   assert.equal(items.length, Number(m[1]), `${name} 解析出的项数与声明长度不符`);
   return items;

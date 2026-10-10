@@ -1,6 +1,6 @@
 /**
  * IR-G1c-09：`prevSettingsSnapshot` 的 16 KB 上限按 **UTF-8 字节**计，与 Rust 净化
- * （`crates/hm-app/src/settings.rs` 的 `sanitize_setting_json`，单测
+ * （`crates/hm-domain/src/settings_rules.rs` 的 `sanitize_setting_json`，单测
  * `json_setting_limit_counts_utf8_bytes`）同口径。
  *
  * 旧实现渲染层按 `json.length`（UTF-16 码元）判：中文值少算约两倍，渲染层以为没超、Rust 按字节

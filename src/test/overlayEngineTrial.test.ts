@@ -148,7 +148,7 @@ test('r14-ovl-trial：开关关闭时页面不变——宿主出货页仍是 ren
 });
 
 test('r14-ovl-trial：隐藏键只走设置登记面（SETTING_SCHEMA 末尾追加、值域 ts / wasm、隐藏登记），TS 设置页不露出', () => {
-  const settings = read('crates/hm-app/src/settings.rs');
+  const settings = read('crates/hm-domain/src/settings_rules.rs');
   const schema = /pub const SETTING_SCHEMA: &\[\(&str, SettingKind\)\] = &\[([\s\S]*?)\n\];/.exec(
     settings,
   )?.[1];
