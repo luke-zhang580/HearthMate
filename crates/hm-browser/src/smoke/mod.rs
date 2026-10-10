@@ -1,7 +1,7 @@
 //! `hm-browser cascade-smoke`：主窗「真层叠」冒烟套件（替代 `scripts/cascade-smoke/{run,harness,server,summarize,measure}.mjs`）。
 //!
 //! 起真实 Chromium 加载**已构建**的渲染层（`dist/tauri`），替身 Tauri 的 IPC 面（`scripts/cascade-smoke/tauri-mock.js`，
-//! 原样注入、不改），核对 happy-dom 量不到的层叠 / 布局回归：主窗 15 条 + 悬浮层几何 5 条，共 20 项（清单见 [`checks`]）；另有 A10 W-ovl 的 WASM 悬浮层（`overlay.html`）接线场景（[`wovl`]）。
+//! 原样注入、不改），核对 happy-dom 量不到的层叠 / 布局回归：主窗 15 条 + 悬浮层几何 5 条，共 20 项（清单见 [`checks`]）；另有 A10 W-ovl 的 WASM 悬浮层（`overlay.html`）接线场景（[`wovl`]）与 W-main 的主窗设置页接线场景（[`wmain`]）。
 //!
 //! 主窗（r13 w3-switch）：缺省开 `crates/hm-app/tauri.conf.json` 的主窗（现为 WASM 主窗 `index.html`），`--main ts`（或
 //! `HM_SMOKE_MAIN=ts`）开 TS 主窗 `renderer/index.html` 作对照；悬浮层几何五条始终开 `renderer/overlay.html`。
@@ -13,6 +13,7 @@
 pub mod checks;
 pub mod scenarios;
 pub mod summary;
+pub mod wmain;
 pub mod wovl;
 
 use std::path::{Path, PathBuf};

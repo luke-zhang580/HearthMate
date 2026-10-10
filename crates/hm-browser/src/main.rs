@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! hm-browser cascade-smoke [--repo <仓库根>] [--dist <frontendDist>] [--out <输出目录>] [--main wasm|ts]
-//!     WASM 主窗 / 悬浮层真层叠冒烟，20 项断言（替代 scripts/cascade-smoke/run.mjs）；<out>/summary.json
+//!     WASM 主窗 / 悬浮层真层叠冒烟，20 项断言（替代 scripts/cascade-smoke/run.mjs）+ A10 W 类接线场景 6 项；<out>/summary.json
 //! hm-browser cascade-smoke summarize [--out <输出目录>]
 //!     summary.json → 作业摘要（$GITHUB_STEP_SUMMARY）+ ::error / ::warning 注解（替代 summarize.mjs）
 //! hm-browser cascade-smoke probe <scenario> <lang> <w> <h> <theme> '<js 表达式>' [actions]

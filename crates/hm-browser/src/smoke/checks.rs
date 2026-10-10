@@ -1,4 +1,4 @@
-//! 20 条断言（逐项平移 `scripts/cascade-smoke/run.mjs` 的 `checks`）+ A10 W-ovl 的 WASM 悬浮层接线场景（[`super::wovl`]，JS 版没有）：页面里执行的量取脚本逐字照抄，
+//! 20 条断言（逐项平移 `scripts/cascade-smoke/run.mjs` 的 `checks`）+ A10 W-ovl 的 WASM 悬浮层接线场景（[`super::wovl`]）与 W-main 的主窗接线场景（[`super::wmain`]，JS 版都没有）：页面里执行的量取脚本逐字照抄，
 //! 判定与 detail 的键序照 JS，便于与 JS 版的 `summary.json` 逐条对拍。
 
 use crate::browser::{Tab, R};
@@ -54,6 +54,9 @@ pub enum CheckFn {
     W01,
     W02,
     W03,
+    W04,
+    W05,
+    W06,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -136,6 +139,25 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::W03,
     },
+    // A10 W-main：hm-ui 主窗（WASM）设置页的 DOM 接线，替代 A10 清理删掉的主窗源码锁（见 [`super::wmain`]）
+    Check {
+        id: "A10-W-04",
+        title: "WASM 主窗深链露出收回（IR-A10-L1）：再点设置导航或宿主切专家时摘掉露出标记，回到普通模式整组都藏着",
+        needs_settings_schema: true,
+        run: CheckFn::W04,
+    },
+    Check {
+        id: "A10-W-05",
+        title: "WASM 主窗皮肤写失败（IR-A10-R1a）：退回原色后再点同一预设仍当场换肤",
+        needs_settings_schema: true,
+        run: CheckFn::W05,
+    },
+    Check {
+        id: "A10-W-06",
+        title: "WASM 主窗皮肤失败信封（IR-A10-R1b）：拒列预设 / 取图失败落宿主日志，用户取消不落",
+        needs_settings_schema: true,
+        run: CheckFn::W06,
+    },
 ];
 
 impl Smoke {
@@ -164,6 +186,9 @@ impl Smoke {
             CheckFn::W01 => self.w01().await,
             CheckFn::W02 => self.w02().await,
             CheckFn::W03 => self.w03().await,
+            CheckFn::W04 => self.w04().await,
+            CheckFn::W05 => self.w05().await,
+            CheckFn::W06 => self.w06().await,
         }
     }
 
@@ -1335,9 +1360,11 @@ mod tests {
     }
 
     #[test]
-    fn twenty_checks_in_js_order() {
-        assert_eq!(CHECKS.len(), 20);
-        assert_eq!(CHECKS.iter().filter(|c| c.needs_settings_schema).count(), 4);
+    fn js_checks_keep_their_order_then_a10_scenarios() {
+        // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条
+        assert_eq!(CHECKS.len(), 26);
+        assert_eq!(CHECKS.iter().filter(|c| c.needs_settings_schema).count(), 7);
         assert_eq!(CHECKS[14].id, "IR2-E-12/32");
+        assert!(CHECKS[20..].iter().all(|c| c.id.starts_with("A10-W-")));
     }
 }
