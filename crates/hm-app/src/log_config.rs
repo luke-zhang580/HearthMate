@@ -12,7 +12,9 @@
 //! | `clipLogConfigError` | [`clip_log_config_error`] |
 //! | `LOG_CONFIG_NO_LOCALAPPDATA` | [`LOG_CONFIG_NO_LOCALAPPDATA`] |
 
-use crate::context::Ctx;
+// `apply_hs_log_config` / `apply_log_config_result`（锁内落账，要 `Ctx`）已搬到 `crate::context`（WP-2C B7），
+// 旧路径保留，调用方后续改调 context。
+pub use crate::context::{apply_hs_log_config, apply_log_config_result};
 
 /// 炉石日志大小上限键（`[Log]` 节）。用户裁定上限 1 G；单位按 KB 写，1 G = 1048576。
 ///
@@ -394,7 +396,7 @@ pub fn ensure_log_config(local_app_data: &str) -> std::io::Result<(String, bool)
 }
 
 /// 一次 `log.config` 自检的 IO 结论（C1-06）：[`run_hs_log_config`] 在 `Ctx` 锁**外**跑出，
-/// 再由 [`apply_hs_log_config`] 落进 [`Ctx`]（纯内存）。旧入口在 `Ctx` 锁内读改写炉石的配置文件。
+/// 再由 [`apply_hs_log_config`] 落进 [`Ctx`](crate::context::Ctx)（纯内存）。旧入口在 `Ctx` 锁内读改写炉石的配置文件。
 #[derive(Debug)]
 pub enum HsLogConfigRun {
     /// `--smoke`：冒烟不该改用户的炉石配置
@@ -418,55 +420,10 @@ pub fn run_hs_log_config(smoke: bool) -> HsLogConfigRun {
     HsLogConfigRun::Done(ensure_log_config(&local))
 }
 
-/// 锁内那一半：把 [`run_hs_log_config`] 的结论写进 [`Ctx`]（纯内存，随 `state` 下发）。
-pub fn apply_hs_log_config(ctx: &mut Ctx, run: HsLogConfigRun, now_ms: i64) {
-    match run {
-        HsLogConfigRun::Skipped => {}
-        HsLogConfigRun::NoLocalAppData => {
-            // 状态页显示「日志配置不可用」而不是假装成功
-            ctx.log_config_error = Some(LOG_CONFIG_NO_LOCALAPPDATA.to_string());
-            ctx.log_config_changed = false;
-        }
-        HsLogConfigRun::Done(result) => apply_log_config_result(ctx, result, now_ms),
-    }
-}
-
 /// `%LOCALAPPDATA%`；读不到（非 Windows 开发宿主）为 `None`。
 #[must_use]
 pub fn local_app_data() -> Option<String> {
     std::env::var("LOCALAPPDATA").ok().filter(|s| !s.is_empty())
-}
-
-/// 把一次 [`ensure_log_config`] 的结果落进 [`Ctx`]（F2-01）。
-///
-/// 「真的改写了」才记一笔 [`LogConfigWrite`]；文件本来就合规（含「我已重启」重跑时发现已合规）
-/// **不清**那一笔——此前 `changed=false` 直接把「需要重启」清掉，玩家没重启、点一下就绿，
-/// 第一局静默不记录。「需要重启」只由 [`log_config_restart_pending`] 按进程创建时间判定。
-pub fn apply_log_config_result(
-    ctx: &mut Ctx,
-    result: std::io::Result<(String, bool)>,
-    now_ms: i64,
-) {
-    match result {
-        Ok((_, changed)) => {
-            if changed {
-                let hs = ctx.onboard.hs_launch;
-                ctx.onboard.log_config_write = Some(LogConfigWrite {
-                    at_ms: now_ms,
-                    probe: hs.probed.then_some(hs.pid),
-                });
-            }
-            ctx.log_config_error = None;
-            ctx.log_config_changed = log_config_restart_pending(
-                ctx.onboard.log_config_write.as_ref(),
-                &ctx.onboard.hs_launch,
-            );
-        }
-        Err(e) => {
-            ctx.log_config_error = Some(clip_log_config_error(&e.to_string(), 300));
-            ctx.log_config_changed = false;
-        }
-    }
 }
 
 /* ─────────────── 「需要重启炉石」的客观判定（F2-01） ─────────────── */

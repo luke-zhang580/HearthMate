@@ -1084,6 +1084,56 @@ impl AppContext {
     }
 }
 
+/* ─────────── log.config 自检的锁内落账（从 log_config.rs 搬来，WP-2C B7：log_config 不再向上引用 context） ─────────── */
+
+/// 锁内那一半：把 [`run_hs_log_config`](crate::log_config::run_hs_log_config) 的结论写进 [`Ctx`]（纯内存，随 `state` 下发）。
+pub fn apply_hs_log_config(ctx: &mut Ctx, run: crate::log_config::HsLogConfigRun, now_ms: i64) {
+    use crate::log_config::{HsLogConfigRun, LOG_CONFIG_NO_LOCALAPPDATA};
+    match run {
+        HsLogConfigRun::Skipped => {}
+        HsLogConfigRun::NoLocalAppData => {
+            // 状态页显示「日志配置不可用」而不是假装成功
+            ctx.log_config_error = Some(LOG_CONFIG_NO_LOCALAPPDATA.to_string());
+            ctx.log_config_changed = false;
+        }
+        HsLogConfigRun::Done(result) => apply_log_config_result(ctx, result, now_ms),
+    }
+}
+
+/// 把一次 [`ensure_log_config`](crate::log_config::ensure_log_config) 的结果落进 [`Ctx`]（F2-01）。
+///
+/// 「真的改写了」才记一笔 [`LogConfigWrite`](crate::log_config::LogConfigWrite)；文件本来就合规（含「我已重启」重跑时发现已合规）
+/// **不清**那一笔——此前 `changed=false` 直接把「需要重启」清掉，玩家没重启、点一下就绿，
+/// 第一局静默不记录。「需要重启」只由
+/// [`log_config_restart_pending`](crate::log_config::log_config_restart_pending) 按进程创建时间判定。
+pub fn apply_log_config_result(
+    ctx: &mut Ctx,
+    result: std::io::Result<(String, bool)>,
+    now_ms: i64,
+) {
+    use crate::log_config::{clip_log_config_error, log_config_restart_pending, LogConfigWrite};
+    match result {
+        Ok((_, changed)) => {
+            if changed {
+                let hs = ctx.onboard.hs_launch;
+                ctx.onboard.log_config_write = Some(LogConfigWrite {
+                    at_ms: now_ms,
+                    probe: hs.probed.then_some(hs.pid),
+                });
+            }
+            ctx.log_config_error = None;
+            ctx.log_config_changed = log_config_restart_pending(
+                ctx.onboard.log_config_write.as_ref(),
+                &ctx.onboard.hs_launch,
+            );
+        }
+        Err(e) => {
+            ctx.log_config_error = Some(clip_log_config_error(&e.to_string(), 300));
+            ctx.log_config_changed = false;
+        }
+    }
+}
+
 /// 测试用的完整上下文（空引擎宿主、临时目录里的设置与存储）。
 #[cfg(test)]
 pub(crate) fn test_context(dir: &std::path::Path) -> AppContext {

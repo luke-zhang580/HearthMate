@@ -576,6 +576,86 @@ pub fn hs_process_state_should_broadcast(
     running != last_running || had_detection_error
 }
 
+/* ─────────── 会话目录（从 watcher.rs 搬来，WP-2C B7：log_config 探测会话日志不再经 watcher） ─────────── */
+
+/// 会话目录名的前缀（`Logs/Hearthstone_2026_09_19_10_11_12`）。
+const SESSION_PREFIX: &str = "Hearthstone_";
+
+/// `Logs` 下的一个候选目录：名字 + 目录创建时间（epoch ms；平台 / 文件系统给不出时 `None`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionDirEntry {
+    pub name: String,
+    pub created_ms: Option<i64>,
+}
+
+/// 是不是炉石的会话目录：完整时间戳 `Hearthstone_YYYY_MM_DD_HH_MM_SS`（B1-10）。
+///
+/// 只看前缀时，残留的 `Hearthstone_backup` 之类按字典序恒胜，实时追踪整场失效。
+#[must_use]
+pub fn is_session_dir_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(SESSION_PREFIX) else {
+        return false;
+    };
+    let b = rest.as_bytes();
+    // YYYY_MM_DD_HH_MM_SS = 4 + 5×3 = 19 字节
+    b.len() == 19
+        && b.iter().enumerate().all(|(i, c)| {
+            if i >= 4 && (i - 4) % 3 == 0 {
+                *c == b'_'
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+}
+
+/// 从 `Logs` 目录里挑最新的会话目录（纯函数，便于单测）。
+///
+/// 只收完整时间戳命名的目录（B1-10）；候选都有创建时间时按**创建时间**取最新、名字只作平局
+/// 裁决（HDT 用 CreationTime）：目录名是本地墙钟，秋季夏令时回拨 / 向西改时区后新会话的名字
+/// 反而更小，按字典序会整场盯着旧目录。拿不到创建时间时退回字典序。不看 mtime：
+/// 杀毒 / 备份软件会改它。
+#[must_use]
+pub fn newest_session_dir(entries: &[SessionDirEntry]) -> Option<String> {
+    let sessions: Vec<&SessionDirEntry> = entries
+        .iter()
+        .filter(|e| is_session_dir_name(&e.name))
+        .collect();
+    let by_created = sessions.iter().all(|e| e.created_ms.is_some());
+    sessions
+        .into_iter()
+        .max_by(|a, b| {
+            let key = |e: &SessionDirEntry| {
+                if by_created {
+                    e.created_ms.unwrap_or(i64::MIN)
+                } else {
+                    0
+                }
+            };
+            key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name))
+        })
+        .map(|e| e.name.clone())
+}
+
+/// 读目录并挑最新会话目录。读不到返回 `None`（不 panic）。
+#[must_use]
+pub fn find_newest_session_dir(logs_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let entries: Vec<SessionDirEntry> = std::fs::read_dir(logs_dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| SessionDirEntry {
+            name: e.file_name().to_string_lossy().into_owned(),
+            created_ms: e
+                .metadata()
+                .ok()
+                .and_then(|m| m.created().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .and_then(|d| i64::try_from(d.as_millis()).ok()),
+        })
+        .collect();
+    newest_session_dir(&entries).map(|n| logs_dir.join(n))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
