@@ -2,7 +2,7 @@
 //!
 //! - `$GITHUB_STEP_SUMMARY`：每条断言一行 PASS / **FAIL** / SKIP，失败的附期望与实测；
 //! - 每条 FAIL 发一条 `::error` 注解；`summary.json` 缺失（套件中途崩了 / 浏览器没起来）同样按失败报；
-//! - 每条 SKIP（CI 没有宿主 settings schema 时设置页四条）发一条 `::warning` 注解，摘要顶部与「SKIP」一节单列；
+//! - 每条 SKIP（CI 没有宿主 settings schema 时设置页 10 条）发一条 `::warning` 注解，摘要顶部与「SKIP」一节单列；
 //! - 退出码：有失败 → 1；全过 → 0。
 
 use crate::json::{js_slice_utf16, J};

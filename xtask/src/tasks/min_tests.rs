@@ -12,6 +12,7 @@
 //! - 下限落后实测 10% 以上（比下限多 1 个以内不算，照顾只有两三个二进制的小套）**只预警、不判红**：打印该回写的
 //!   `measured` 与下限（CI 上另发 `::warning::`），由编排者按门禁实测回写。外审 R4（10-10）：原来判红，新增测试
 //!   就会把 CI 变红、每次都得手工回写，与「守住下限」的本意相反。
+//! - 兜底：下限落后实测 **25% 以上即红**（work-fe r15b1 建议）——预警可以一直不理，但不能落后到删掉大批用例也不报。
 //!
 //! json 自身的口径（`--check`，以及每次判之前先查）：`floor(measured × 0.95) ≤ 下限 ≤ measured`。调低
 //! 必须是一次有意的、写进提交信息的决定。数字由编排者按门禁实测回写（实现包不改）。
@@ -41,6 +42,9 @@ use crate::util;
 const FLOOR_RATIO: f64 = 0.95;
 /// 实测超过「下限 ÷ 0.9」即算下限过时，只预警（同 run-tests.mjs 的 `STALE_RATIO`）。
 const STALE_RATIO: f64 = 0.9;
+/// 兜底红线：实测超过「下限 ÷ 0.8」（下限落后实测 25% 以上）即红。R4 把「过时」改成预警后，下限可以一直不回写，
+/// 删用例只要还在旧下限之上就不报——work-fe r15b1 验收建议加这道线，保证下限不会落后到形同虚设。
+const LAG_RED_RATIO: f64 = 0.8;
 /// 下限文件（相对仓库根）。
 pub(crate) const FLOOR_FILE: &str = "xtask/min-tests.json";
 
@@ -106,6 +110,11 @@ fn is_stale(actual: u64, min: u64) -> bool {
     actual as f64 * STALE_RATIO > min as f64 && actual > min + 1
 }
 
+/// 实测比下限多出 25% 以上（且多出 3 个以上——两三个二进制的小套多两个就过 25%，不算）：下限落后到兜底红线。
+fn lags_too_far(actual: u64, min: u64) -> bool {
+    actual as f64 * LAG_RED_RATIO > min as f64 && actual > min + 2
+}
+
 /// 判一套的汇总，返回问题清单（空 = 达标）。
 pub(crate) fn violations(suite: &Suite, t: &Tally) -> Vec<String> {
     let name = &suite.name;
@@ -134,6 +143,24 @@ pub(crate) fn violations(suite: &Suite, t: &Tally) -> Vec<String> {
         out.push(format!(
             "{name}：通过的用例 {} 个，少于下限 {}（真删了用例就在 {FLOOR_FILE} 调低并在提交信息里写明）",
             t.passed, suite.min_tests
+        ));
+    }
+    if lags_too_far(t.passed, suite.min_tests) {
+        out.push(format!(
+            "{name}：用例数下限落后实测 25% 以上（兜底红线）——实测 {}、下限 {}；{FLOOR_FILE} 里 measured.tests 回写 {}，minTests 调到 {}",
+            t.passed,
+            suite.min_tests,
+            t.passed,
+            floor_of(t.passed)
+        ));
+    }
+    if lags_too_far(t.binaries, suite.min_binaries) {
+        out.push(format!(
+            "{name}：测试二进制数下限落后实测 25% 以上（兜底红线）——实测 {}、下限 {}；{FLOOR_FILE} 里 measured.binaries 回写 {}，minBinaries 调到 {}",
+            t.binaries,
+            suite.min_binaries,
+            t.binaries,
+            floor_of(t.binaries)
         ));
     }
     out
@@ -527,6 +554,11 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             violations(&s, &t(56, grown)).is_empty(),
             "过时只预警、不判红"
         );
+        // 兜底：落后 25% 以上即红
+        let far = (s.min_tests as f64 / LAG_RED_RATIO).ceil() as u64 + 1;
+        let red = violations(&s, &t(56, far));
+        assert_eq!(red.len(), 1, "{red:?}");
+        assert!(red[0].contains("兜底红线"), "{red:?}");
         let stale = stale_notes(&s, &t(56, grown));
         assert_eq!(stale.len(), 1, "{stale:?}");
         assert!(stale[0].contains(&format!("minTests 调到 {}", floor_of(grown))));

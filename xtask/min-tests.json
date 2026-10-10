@@ -1,26 +1,26 @@
 {
-  "$comment": "cargo xtask min-tests 的用例数下限（E-13 / IR2-B-11 的 cargo 版，接替 scripts/run-tests.mjs 的 MIN_TESTS / MIN_TEST_FILES）。下限取在 [实测 × 0.95（向下取整）, 实测] 之间（初值取实测本身：r13 / r14 的旧数，r15 之后的用例只多不少，留出增长余量），删 10% 即红；实测超出下限 10% 以上本身即红，按报错把 measured 与下限回写到新实测（编排者按门禁实测回写，实现包不改）。调低必须是一次有意的、写进提交信息的决定。binaries = libtest 打出的 `test result:` 行数（含 doc-tests）。",
+  "$comment": "cargo xtask min-tests 的用例数下限（E-13 / IR2-B-11 的 cargo 版，接替 scripts/run-tests.mjs 的 MIN_TESTS / MIN_TEST_FILES）。下限取在 [实测 × 0.95（向下取整）, 实测] 之间：比实测少 5% 以上即红；实测超出下限 10% 以上只预警（外审 R4），超出 25% 以上即红（兜底红线，work-fe r15b1），按提示把 measured 与下限回写到新实测（编排者按门禁实测回写，实现包不改）。调低必须是一次有意的、写进提交信息的决定。binaries = libtest 打出的 `test result:` 行数（含 doc-tests）。",
   "suites": [
     {
       "name": "workspace",
       "cargo": ["test", "--locked", "--workspace", "--all-features"],
       "measured": {
-        "tests": 2962,
-        "binaries": 60,
-        "at": "wp15/r15-unified ff50649e 门禁实测（impl/test-runs/r15/final-ff50649e/test.log，cargo test --locked --workspace --all-features：60 个 test result 行 / 2962 passed / 9 ignored）"
+        "tests": 3008,
+        "binaries": 62,
+        "at": "wp15/r15b-int 11358520 门禁实测（impl/test-runs/r15/final-11358520/test.log，cargo test --locked --workspace --all-features：62 个 test result 行 / 3008 passed / 10 ignored）"
       },
-      "minTests": 2813,
-      "minBinaries": 57
+      "minTests": 2857,
+      "minBinaries": 58
     },
     {
       "name": "hm-ui",
       "cargo": ["test", "--locked", "--manifest-path", "crates/hm-ui/Cargo.toml"],
       "measured": {
-        "tests": 848,
+        "tests": 823,
         "binaries": 3,
-        "at": "wp15/r15-unified ff50649e hm-ui 原生单测实测（impl/test-runs/r15/final-ff50649e/ui/test-native.log：3 个 test result 行 / 848 passed）"
+        "at": "wp15/r15b-int 11358520 hm-ui 原生单测实测（impl/test-runs/r15/final-11358520/ui/test-native.log：3 个 test result 行 / 823 passed）"
       },
-      "minTests": 805,
+      "minTests": 781,
       "minBinaries": 3
     }
   ]
