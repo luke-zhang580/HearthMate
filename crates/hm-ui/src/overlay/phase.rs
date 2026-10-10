@@ -285,7 +285,11 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
             }
             if let Err(err) = root.set_attribute("lang", l) {
                 leptos::logging::warn!("[hm-ui] 写 html[lang] 失败：{err:?}");
+                return;
             }
+            // 字体栈换了、文本没变：量文本宽度的读者（胶囊量宽缓存 / 错排、头部胶囊、计数徽章、正文 zoom）换代重量
+            // （NEW-r15a-ovl-perf-1-01）。写完再换代：重量都排在 rAF / 之后的 Effect 里，读到的是新 lang
+            super::layout::restyle();
         });
     });
     // html[data-locked]：独立面板窗常显工具条（摘掉属性）

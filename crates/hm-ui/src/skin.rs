@@ -518,25 +518,29 @@ fn probe_bg_image(css_value: &str) {
     }
 }
 
-/// `matchMedia('(prefers-color-scheme: light)')`。
-fn media_query() -> Option<JsValue> {
+/// 系统浅色偏好的媒体查询。
+const LIGHT_QUERY: &str = "(prefers-color-scheme: light)";
+
+/// `matchMedia(query)`。
+fn media_query(query: &str) -> Option<JsValue> {
     let win: JsValue = web_sys::window()?.into();
     let args = Array::new();
-    args.push(&JsValue::from_str("(prefers-color-scheme: light)"));
+    args.push(&JsValue::from_str(query));
     bridge::call_js_method(&win, "matchMedia", &args).ok()
 }
 
 /// 系统此刻是否偏好浅色（取不到按深色，同 TS `prefersLightScheme`）。
 fn media_prefers_light() -> bool {
-    media_query()
+    media_query(LIGHT_QUERY)
         .and_then(|mql| js_sys::Reflect::get(&mql, &JsValue::from_str("matches")).ok())
         .and_then(|v| v.as_bool())
         .unwrap_or(false)
 }
 
-/// 系统深浅色切换时回调（`skinBase = auto` 靠它跟随，同 TS `onSystemSchemeChange`）。
-fn on_system_scheme_change(cb: impl Fn() + 'static) {
-    let Some(mql) = media_query() else {
+/// 媒体查询结果翻转时回调（`matchMedia(query)` 的 `change`，监听与页面同寿）：系统深浅色（`skinBase = auto` 靠它跟随，
+/// 同 TS `onSystemSchemeChange`）；悬浮层的强制配色开关（量宽换代，`overlay/mod.rs`）。
+pub(crate) fn on_media_change(query: &str, cb: impl Fn() + 'static) {
+    let Some(mql) = media_query(query) else {
         return;
     };
     let handler = Closure::<dyn FnMut(JsValue)>::new(move |_ev: JsValue| cb());
@@ -578,7 +582,7 @@ fn install_core(
     let scheme = SCHEME.with(Clone::clone);
     scheme.set(media_prefers_light());
     let writer = scheme.clone();
-    on_system_scheme_change(move || writer.set(media_prefers_light()));
+    on_media_change(LIGHT_QUERY, move || writer.set(media_prefers_light()));
     Effect::new(move |_| {
         let light = scheme.get();
         read(&mut |frame: &SkinFrameVM| {

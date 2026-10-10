@@ -274,6 +274,9 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
     // 样式表 / 字体就绪后补量一次（chip 宽、正文 zoom、对手手牌错排；r15 ②）：TS 的样式表是阻塞渲染的静态 `<link>`，
     // resize 时 `scheduleRender` 整体重量；这里闸门全开后的下一帧再等 `document.fonts.ready` 落定
     ready.on_all(|| request_animation_frame(settle_after_fonts));
+    // 对局中开 / 关 Windows 高对比（`@media (forced-colors)`：胶囊已知态左边框 1px → 3px 等）：文本不变、盒子变了，
+    // 换一代样式让量宽读者重量（NEW-r15a-ovl-perf-1-01）
+    crate::skin::on_media_change("(forced-colors: active)", layout::restyle);
     replay::start(&params, ready, state);
 
     let deck_solo = solo == Some(PanelName::Deck);

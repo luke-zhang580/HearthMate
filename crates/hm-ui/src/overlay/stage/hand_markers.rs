@@ -289,14 +289,16 @@ fn drop_margin(d: u32, row_step: f64) -> Option<String> {
     (d > 0).then(|| px(js_round(f64::from(d) * row_step)))
 }
 
-/// 量宽缓存的「代」：胶囊字号、悬浮层大小（`--ohm-scale` 进字号下限）、样式表 / 字体就绪纪元、`html` 行内样式（皮肤
-/// 变量 / 字号倍率）。任一变了整表作废。
+/// 量宽缓存的「代」：胶囊字号、悬浮层大小（`--ohm-scale` 进字号下限）、样式纪元（样式表落定 / 换语言 / 强制配色开关，
+/// `layout::restyle`）、`html` 行内样式（皮肤变量 / 字号倍率）、`html[lang]`（UI10 按 `html[lang^='zh']` 换字体栈；纪元
+/// 之外再直接比一次，换语言不论经哪条路都作废）。任一变了整表作废。
 #[derive(PartialEq)]
 struct ChipGen {
     font_px: f64,
     scale: f64,
     settled: u32,
     root_style: String,
+    lang: String,
 }
 
 /// 缓存条数上限：一代里胶囊种类（回合 × 角标 × 宝石 × 卡名）是几十种，超了整表清掉重来，防无界增长。线性表而不是
@@ -311,7 +313,7 @@ struct ChipSizeCache {
 }
 
 impl ChipSizeCache {
-    /// 换代：字号 / 缩放 / 就绪纪元 / 根样式任一变了就清空。
+    /// 换代：字号 / 缩放 / 样式纪元 / 根样式 / 语言任一变了就清空。
     fn begin(&mut self, next: ChipGen) {
         if self.current.as_ref() != Some(&next) {
             self.sizes.clear();
@@ -433,7 +435,7 @@ fn chip_estimate(chip: &web_sys::Element, font_px: f64) -> (f64, f64) {
     estimate_chip_size(&parts, font_px)
 }
 
-/// 一轮量宽：先按 `generation` 换代（字号 / 缩放 / 就绪纪元 / 根样式任一变了整表作废），再按键表与节点同序逐枚取——同一种胶囊
+/// 一轮量宽：先按 `generation` 换代（字号 / 缩放 / 样式纪元 / 根样式 / 语言任一变了整表作废），再按键表与节点同序逐枚取——同一种胶囊
 /// （[`size_key`]）本代量过就用缓存、不碰 DOM，未命中才 `read`，读不到的交 `estimate`。节点比键少时按短的一边。
 fn chip_sizes<N>(
     cache: &mut ChipSizeCache,
@@ -471,16 +473,20 @@ fn measure_layout(
         .flatten()?;
     let scale = pos_or_one(user_scale);
     let font_px = opp_hand_marker_font_px(inner_h, font_scale, scale);
-    let root_style = web_sys::window()
+    let root = web_sys::window()
         .and_then(|w| w.document())
-        .and_then(|d| d.document_element())
-        .and_then(|el| el.get_attribute("style"))
-        .unwrap_or_default();
+        .and_then(|d| d.document_element());
+    let root_attr = |name: &str| {
+        root.as_ref()
+            .and_then(|el| el.get_attribute(name))
+            .unwrap_or_default()
+    };
     let generation = ChipGen {
         font_px,
         scale,
         settled: settled_epoch(),
-        root_style,
+        root_style: root_attr("style"),
+        lang: root_attr("lang"),
     };
     let nodes = std::iter::successors(
         host.first_element_child(),
@@ -503,7 +509,7 @@ fn chip_sizing(s: &OvlSettings) -> (f64, f64) {
 }
 
 /// 错排的触发面（TS 指纹里会改变胶囊尺寸 / 落位的那几项）：胶囊内容（逐枚量宽键 [`size_keys`]，含字典 / 语言对回合
-/// 文案的影响）、客户区、字号倍率 / 悬浮层大小、样式表 / 字体就绪。任一变化就排一次 `request_animation_frame`（同一时刻
+/// 文案的影响）、客户区、字号倍率 / 悬浮层大小、样式纪元（样式表落定 / 换语言 / 强制配色开关）。任一变化就排一次 `request_animation_frame`（同一时刻
 /// 至多一个；经 [`on_frame`] 与落位 / 采样同一个回调），在回调里量、写回 [`ChipLayout`]。层收起时清空。
 fn install_relayout(
     ctx: OverlayCtx,
@@ -519,7 +525,8 @@ fn install_relayout(
         let n = keys.with(Vec::len);
         vp.track();
         sizing.track();
-        // 样式表 / 字体就绪后重排一次（胶囊尺寸按文本量，首轮量的可能是回退字体，r15 ②）
+        // 样式环境换代后重排一次（胶囊尺寸按文本量：样式表落定前量的是 UA 缺省样式，r15 ②；换语言换字体栈、强制配色
+        // 改边框宽时文本不变、键不变，只能靠纪元，NEW-r15a-ovl-perf-1-01）
         track_settled();
         if n == 0 {
             if layout.with_untracked(|l| !l.drops.is_empty()) {
@@ -1233,6 +1240,7 @@ mod tests {
             scale: 1.0,
             settled,
             root_style: String::new(),
+            lang: "zh-CN".to_owned(),
         }
     }
 
@@ -1291,6 +1299,35 @@ mod tests {
         styled.root_style = "--overlay-font-scale: 1.2".to_owned();
         cache.begin(styled);
         assert_eq!(cache.size_of("a", || None), None, "根样式变了也作废");
+    }
+
+    /// NEW-r15a-ovl-perf-1-01：换语言（UI10 换字体栈）后，文本与语言无关的胶囊（未知牌）键不变，也得作废重量——
+    /// `html[lang]` 进代；纪元换了（换语言 / 强制配色开关经 `layout::restyle`）同样作废。换回原语言同样重量（上一代已清）。
+    #[test]
+    fn chip_size_cache_clears_on_lang_or_restyle() {
+        let mut cache = ChipSizeCache::default();
+        cache.begin(chip_gen(12.0, 1));
+        assert!(cache.size_of("?", || Some((30.0, 18.0))).is_some());
+        let mut en = chip_gen(12.0, 1);
+        en.lang = "en-US".to_owned();
+        cache.begin(en);
+        assert_eq!(
+            cache.size_of("?", || Some((28.0, 18.0))),
+            Some((28.0, 18.0)),
+            "换语言：同键重量"
+        );
+        cache.begin(chip_gen(12.0, 1));
+        assert_eq!(
+            cache.size_of("?", || Some((30.0, 18.0))),
+            Some((30.0, 18.0)),
+            "换回中文：上一代已清，再量"
+        );
+        cache.begin(chip_gen(12.0, 2));
+        assert_eq!(
+            cache.size_of("?", || Some((32.0, 18.0))),
+            Some((32.0, 18.0)),
+            "强制配色开关（纪元换代）：重量"
+        );
     }
 
     /// r15：缓存条数到上限整表清掉（防无界增长）。

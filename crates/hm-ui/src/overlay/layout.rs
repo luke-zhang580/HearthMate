@@ -143,27 +143,36 @@ pub(crate) fn request_refit(p: PanelName) {
     schedule_pass();
 }
 
-/// 订阅样式表 / 字体就绪纪元（chip 量宽、对手手牌错排这类按文本宽度量的 Effect 里调：就绪后重跑一次）。
+/// 订阅样式纪元（chip 量宽、对手手牌错排这类按文本宽度量的 Effect 里调：样式环境每换一代重跑一次，见 [`restyle`]）。
 pub(super) fn track_settled() {
     SETTLED.with(|s| s.track());
 }
 
-/// 样式表 / 字体就绪纪元的当前值（不订阅；rAF 回调里给量宽缓存换代用）。
+/// 样式纪元的当前值（不订阅；rAF 回调里给量宽缓存换代用）。
 pub(super) fn settled_epoch() -> u32 {
     SETTLED.with(|s| s.get_untracked())
 }
 
-/// 样式表与字体都就绪后补量一次（r15 ②）：纪元加一（订阅 [`track_settled`] 的量宽 Effect 重跑），并让卡组 / 对手
-/// 正文 zoom 重测。TS 的样式表是阻塞渲染的静态 `<link>`（`overlay.html` 16–18），首次测量就是真字体；这里样式表
-/// 异步插、Web 字体随后才到，首轮量的是回退字体，之后若没有别的输入变化就不再重量。只有第一次调用生效。
-pub(super) fn settle_once() {
-    let settled = SETTLED.with(Clone::clone);
-    if settled.get_untracked() != 0 {
-        return;
-    }
-    settled.update(|n| *n += 1);
+/// 样式环境换代：文本不变、同一段文本量出来的宽高却会变的那几样变了——样式表落定（[`settle_once`]）、`html[lang]`
+/// 换值（UI10 按 `html[lang^='zh']` 换 `--hm-font`，`phase.rs` 写 lang 时调）、强制配色开 / 关（`@media (forced-colors)`
+/// 改胶囊 / 头部边框宽，`mod.rs` 的 `matchMedia` 监听）。纪元加一：订阅 [`track_settled`] 的量宽 Effect 重跑、胶囊量宽
+/// 缓存整表作废、计数徽章签名变；并让卡组 / 对手正文 zoom 重测（NEW-r15a-ovl-perf-1-01）。
+pub(super) fn restyle() {
+    SETTLED.with(|s| s.update(|n| *n = n.wrapping_add(1)));
     request_refit(PanelName::Deck);
     request_refit(PanelName::Opp);
+}
+
+/// 样式表落定后补量一次（r15 ②）：换一代样式（[`restyle`]）。TS 的样式表是阻塞渲染的静态 `<link>`（`overlay.html`
+/// 16–18），首次测量就是成品样式；这里样式表由 `boot::prepare_document` 异步插入，落定前量的是 UA 缺省样式下的文本盒
+/// （没有 `--hm-font`、胶囊内边距与字号规则），之后若没有别的输入变化就不再重量。悬浮层没有 `@font-face`（CSP 禁外部
+/// 字体，`--hm-font` 只是系统字体栈），不存在「Web 字体晚到」。只有第一次调用生效；与 [`restyle`] 的其它触发互不吞
+/// （首帧换语言先换过代，样式表落定照样补这一次）。
+pub(super) fn settle_once() {
+    if SETTLE_DONE.replace(true) {
+        return;
+    }
+    restyle();
 }
 
 /* ───────────────────────── 模块状态 ───────────────────────── */
@@ -257,8 +266,10 @@ thread_local! {
     /// 客户区尺寸（`resize` 监听只挂一次，见 [`window_size`]）
     static WIN_SIZE: ArcRwSignal<(f64, f64)> = ArcRwSignal::new((0.0, 0.0));
     static SIZE_LISTENING: Cell<bool> = const { Cell::new(false) };
-    /// 样式表 / 字体就绪纪元（[`settle_once`] 只加一次；量文本宽度的 Effect 经 [`track_settled`] 订阅，就绪后重量一次）
+    /// 样式纪元（[`restyle`] 每次加一；量文本宽度的 Effect 经 [`track_settled`] 订阅，换代后重量一次）
     static SETTLED: ArcRwSignal<u32> = ArcRwSignal::new(0);
+    /// 样式表落定的补量做过了（[`settle_once`] 只做一次）
+    static SETTLE_DONE: Cell<bool> = const { Cell::new(false) };
     /// 下一动画帧要执行的任务（[`on_frame`]；非空 = 已排 rAF）
     static FRAME_JOBS: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
 }
@@ -1522,6 +1533,37 @@ mod tests {
             "第二次起不再排重测"
         );
         assert_eq!(settled.get_untracked(), 1);
+        LAYOUT.with_borrow_mut(|st| st.scheduled = false);
+    }
+
+    /// NEW-r15a-ovl-perf-1-01：换语言 / 强制配色开关经 `restyle` 每次都换一代——订阅纪元的量宽读者重跑（这里用 Memo
+    /// 代 Effect）、卡组 / 对手正文 zoom 排重测；与「样式表落定只补一次」互不吞：首帧先换过语言，落定照样再换一代。
+    #[test]
+    fn restyle_bumps_every_time_and_settle_once_still_fires() {
+        LAYOUT.with_borrow_mut(|st| {
+            st.scheduled = true;
+            st.zoom_dirty = [false; 4];
+        });
+        let owner = Owner::new();
+        owner.with(|| {
+            let runs = Memo::new(move |prev: Option<&u32>| {
+                track_settled();
+                prev.map_or(0, |n| n + 1)
+            });
+            assert_eq!(runs.get(), 0);
+            restyle();
+            assert_eq!(settled_epoch(), 1);
+            assert_eq!(runs.get(), 1, "换语言：量宽读者重跑");
+            let dirty = LAYOUT.with_borrow(|st| st.zoom_dirty);
+            assert!(dirty[PanelName::Deck as usize] && dirty[PanelName::Opp as usize]);
+            settle_once();
+            assert_eq!(settled_epoch(), 2, "样式表落定不因先换过代被吞");
+            settle_once();
+            assert_eq!(settled_epoch(), 2, "落定只补一次");
+            restyle();
+            assert_eq!(settled_epoch(), 3, "强制配色开关：再换一代");
+            assert_eq!(runs.get(), 2, "中间没人读：脏了只重跑一次");
+        });
         LAYOUT.with_borrow_mut(|st| st.scheduled = false);
     }
 
