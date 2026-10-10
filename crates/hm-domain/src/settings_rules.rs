@@ -988,9 +988,11 @@ pub fn auto_launch_login_settings(
     }
 }
 
-/// 登录项是否需要改写（TS `autoLaunchNeedsWrite`）：值没变就别写注册表 Run 项。
+/// 登录项是否需要改写（TS `autoLaunchNeedsWrite`）：值没变就别写注册表 Run 项。生产路径在 hm-app 的自启写入里
+/// 直接比，这里只留给对位用例（WP-2C W2：下沉后进 dead-pub-fns 计数，故只在测试里编）。
+#[cfg(test)]
 #[must_use]
-pub fn auto_launch_needs_write(
+pub(crate) fn auto_launch_needs_write(
     current: Option<&LoginItemSettings>,
     desired: &LoginItemSettings,
 ) -> bool {

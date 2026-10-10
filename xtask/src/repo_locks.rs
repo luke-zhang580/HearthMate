@@ -173,7 +173,8 @@ fn counter_mode_sanitizer_has_a_single_definition() {
         assert_eq!(defs(pattern), Vec::<String>::new(), "{pattern} 又出现了");
     }
     // hm-app 的设置净化调 hm-core 那份
-    let settings = read("crates/hm-app/src/settings.rs");
+    // WP-2C W2：设置净化规则下沉到 hm-domain settings_rules.rs（hm-app settings.rs 只剩 IO 与垫片）
+    let settings = read("crates/hm-domain/src/settings_rules.rs");
     assert!(settings.contains("hm_core::counters::sanitize_counter_modes(Some(value))"));
     assert!(
         re(r"SettingKind::CounterModes => counter_modes_setting_value\(value\)")

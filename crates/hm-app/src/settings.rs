@@ -12,7 +12,7 @@
 //! | `settingsSchema.redactSettings` / `SECRET_PLACEHOLDER` | [`redact_settings`] / [`SECRET_PLACEHOLDER`] |
 //! | `settingsSchema.restrictSettingsPatchToOverlayKeys` | [`restrict_settings_patch_to_overlay_keys`] |
 //! | `settingsSchema.settingsPatchIsGeometryOnly` 与各 `SETTINGS_*_KEYS` | [`settings_patch_is_geometry_only`] / 本模块同名常量 |
-//! | `settingsSchema.autoLaunchLoginSettings` / `autoLaunchNeedsWrite` | [`auto_launch_login_settings`] / [`auto_launch_needs_write`] |
+//! | `settingsSchema.autoLaunchLoginSettings` / `autoLaunchNeedsWrite` | [`auto_launch_login_settings`] / `auto_launch_needs_write`（hm-domain，只在测试里编） |
 //! | `settingsMigrate.*` | [`migrate_stored_settings`] 及同名自由函数 |
 //! | `settings.SettingsStore` | [`SettingsStore`] |
 //! | `settings.ENCRYPTED_SECRET_PREFIX`（Electron safeStorage） | [`ENCRYPTED_SECRET_PREFIX`] + [`SecretStore`] |

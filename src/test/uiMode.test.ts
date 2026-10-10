@@ -41,7 +41,8 @@ test('uiMode：默认值 / 迁移 / 枚举值已归 Rust 设置层（源码锁�
   // TS 主进程 2026-09-22 归档到 archive/electron-ts 后，settings / settingsSchema / settingsMigrate
   // 三个模块随之消失，这三条口径由 crates/hm-app/src/settings.rs 独占（行为断言在
   // `cargo test -p hm-app settings`）。这里留一条源码锁，免得渲染层两档界面与设置层悄悄分叉。
-  const rust = read('crates/hm-app/src/settings.rs');
+  // WP-2C W2：SETTING_SCHEMA / 枚举值 / 迁移下沉到 hm-domain settings_rules.rs
+  const rust = read('crates/hm-domain/src/settings_rules.rs');
   assert.ok(rust.includes('("uiMode", SettingKind::Enum)'), 'Rust SETTING_SCHEMA 缺 uiMode');
   assert.match(rust, /"uiMode" => &\["normal", "expert"\]/, 'Rust 侧 uiMode 枚举值变了');
   // 升级不得把老用户习惯的完整界面悄悄砍简（沿用 v1→v2「不得被改现状」口径）
