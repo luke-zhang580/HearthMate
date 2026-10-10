@@ -249,6 +249,9 @@ const UNREAD_CONTRACT_FIELDS: Readonly<Record<string, Category>> = {
   'TwitchAuthReply.verificationUri': 'WASM 页面读（TS 不读）',
   'TwitchAuthReply.expiresIn': 'WASM 页面读（TS 不读）',
   'TwitchAuthReply.autoRefresh': 'WASM 页面读（TS 不读）',
+  // ── r15b C8（用户 10-10 裁定）：「对局没存上」提示只在 hm-ui 主窗（toast）与宿主（状态页文案 / 系统通知）；TS 主窗随 r15b 删 ──
+  'HsVM.lostMatches': 'WASM 页面读（TS 不读）',
+  'LostMatchesVM.lastAt': '诊断',
 };
 
 /** 生成物里全部对象类型的顶层字段：`类型.字段`（`__` 起头的品牌字段只在编译期存在，不算）。 */

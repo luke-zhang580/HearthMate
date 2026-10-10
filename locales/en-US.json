@@ -473,6 +473,7 @@
   "clipboard.notifyBody": "Double-click the tray icon to open HearthMate and import it as the current deck",
   "lostMatch.toast": "The last game couldn't be saved. Details are in the log.",
   "lostMatch.toastMany": "{n} recent games couldn't be saved. Details are in the log.",
+  "lostMatch.toastMany.one": "{n} recent game couldn't be saved. Details are in the log.",
   "lostMatch.notifyTitle": "Game not saved",
   "tray.show": "Show main window",
   "tray.quit": "Quit",

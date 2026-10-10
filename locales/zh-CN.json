@@ -473,6 +473,7 @@
   "clipboard.notifyBody": "双击托盘图标打开 HearthMate，即可导入为当前卡组",
   "lostMatch.toast": "刚才那局战绩没能保存，详情已记入日志。",
   "lostMatch.toastMany": "刚才有 {n} 局战绩没能保存，详情已记入日志。",
+  "lostMatch.toastMany.one": "刚才有 {n} 局战绩没能保存，详情已记入日志。",
   "lostMatch.notifyTitle": "战绩没能保存",
   "tray.show": "显示主窗口",
   "tray.quit": "退出",

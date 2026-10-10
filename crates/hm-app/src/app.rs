@@ -3815,6 +3815,11 @@ mod tests {
             arena_draft_mode: Some("DRAFTING".to_string()),
             arena_offer: Some(hm_core::types::ArenaOfferVM::default()),
             pending_match_writes: Some(hm_core::types::PendingMatchWritesVM::default()),
+            // r15b C8：本次运行丢了局（计数为 0 时缺省，夹具要点亮）
+            lost_matches: Some(hm_core::types::LostMatchesVM {
+                count: 1,
+                last_at: 5,
+            }),
             cloud_stats_updated_at: Some(1),
             cloud_stats_fetched_at: Some(2),
             cloud_stats_stale_at: Some(3),
