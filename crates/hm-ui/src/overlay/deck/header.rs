@@ -10,10 +10,13 @@
 //! `transform: scale(..)`，`getBoundingClientRect` 是缩放后的屏上像素，混算会在 scale ≠ 1 时少删 / 多删
 //! （w4-parity-audit-b #10）。量在落位引擎写好面板宽之后（同一帧里先排落位轮次、再排量宽，#11）。
 
+use std::cell::RefCell;
+
 use hm_contract::types::{CoinPlay, DeckRunes};
 use leptos::prelude::*;
 
-use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, JsValue};
 
 use super::super::ctx::{use_overlay, PanelName};
 use super::super::hud::{HeroHpPills, Side};
@@ -23,6 +26,39 @@ use super::{follow, DeckEnv};
 use crate::i18n::Tr;
 use crate::overlay::frame::{OvlDeck as DeckVM, OvlGame as GameVM};
 use crate::pages::t_or;
+
+thread_local! {
+    /// `#deck-sub` 的实际宽度（取整 px，[`observe_sub_width`] 的 ResizeObserver 写入）。同对手副标题（44217760）：只跟
+    /// 「卡组面板尺寸」设置时量在新宽落位之前，拉宽后摘掉的 chip 补不回来（NEW-GW-02，A10-W-14 280 → 420）。
+    static SUB_WIDTH: ArcRwSignal<i32> = ArcRwSignal::new(0);
+    static SUB_RO: RefCell<Option<web_sys::ResizeObserver>> = const { RefCell::new(None) };
+}
+
+/// 观察 `#deck-sub` 的宽度：宽度真变了才写 [`SUB_WIDTH`]（`.panel-sub` 宽由所在行定、与 chip 无关，重删不会自激）。
+/// 观察器全页一个；头部重挂时先断开旧节点再观察新节点。没有 ResizeObserver 时退回只跟设置 / 视口。
+fn observe_sub_width(host: &web_sys::Element) {
+    SUB_RO.with_borrow_mut(|ro| {
+        if ro.is_none() {
+            let cb = Closure::<dyn FnMut(JsValue)>::new(|_: JsValue| {
+                let w = document()
+                    .get_element_by_id("deck-sub")
+                    .map_or(0, |e| e.client_width());
+                SUB_WIDTH.with(|s| {
+                    if s.get_untracked() != w {
+                        s.set(w);
+                    }
+                });
+            });
+            *ro = web_sys::ResizeObserver::new(cb.as_ref().unchecked_ref()).ok();
+            // 观察器与回调与页面同寿
+            cb.forget();
+        }
+        if let Some(ro) = ro.as_ref() {
+            ro.disconnect();
+            ro.observe(host);
+        }
+    });
+}
 
 /// 头部的一次渲染结果（标题行 + 符文；chip 另有 Memo，变了要重新量宽）。
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -344,12 +380,20 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
             .settings
             .with(|s| s.as_ref().map(|s| s.overlay_size_deck.clone()))
     });
+    let sub_width = SUB_WIDTH.with(Clone::clone);
+    Effect::new(move |_| {
+        if let Some(host) = sub.get() {
+            observe_sub_width(&host);
+        }
+    });
 
     // chip 变了 / 面板宽度、缩放、客户区变了 / 面板重新跟帧：先回到全画，下一帧量一次再删（TS 每次整建都重删一遍）
     Effect::new(move |_| {
         let all = chips.get();
         crate::state::track_value(&viewport);
         crate::state::track_value(&size);
+        // 宿主实际宽度变了（新宽已落位）再重删一次：拉宽后补回先前摘掉的 chip（源信号，直接 track）
+        sub_width.track();
         // 样式环境换代后重量一次（样式表落定前量的是 UA 缺省样式，r15 ②；换语言 / 强制配色开关同理，`layout::restyle`）
         track_settled();
         if !live.get() {

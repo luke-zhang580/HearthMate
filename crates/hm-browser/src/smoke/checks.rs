@@ -64,6 +64,9 @@ pub enum CheckFn {
     W11,
     W12,
     W13,
+    W14,
+    W15,
+    W16,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -180,13 +183,13 @@ pub const CHECKS: &[Check] = &[
     },
     Check {
         id: "A10-W-09",
-        title: "WASM 悬浮层对手副标题：只改对手面板宽（overlaySizeOpp）也按新宽度重删 chip，不溢出（#66）",
+        title: "WASM 悬浮层对手副标题：只改对手面板宽（overlaySizeOpp）280 → 420 → 280，面板实宽到位、拉宽后补回 chip（同当场重画）、不溢出（#66）",
         needs_settings_schema: false,
         run: CheckFn::W09,
     },
     Check {
         id: "A10-W-10",
-        title: "WASM 悬浮层字体就绪：fonts.ready 落定后卡组 / 对手副标题 chip 与对手手牌标记按新字宽重量一次（r15 ②）",
+        title: "WASM 悬浮层字体就绪：fonts.ready 落定后卡组 / 对手副标题 chip 与 9 张对手手牌标记按新字宽重量一次（标记须先构成压盖，r15 ②）",
         needs_settings_schema: false,
         run: CheckFn::W10,
     },
@@ -208,6 +211,25 @@ pub const CHECKS: &[Check] = &[
         title: "WASM 主窗皮肤失败信封的其余调用点（IR-A10-R1b）：删除预设 / 导入 / 导出 / 移除底图被拒落宿主日志，导入导出取消不落",
         needs_settings_schema: true,
         run: CheckFn::W13,
+    },
+    // W-09 补强（ACCEPTANCE-LOG-r15b1 §5 / NEW-GW-02）：卡组副标题拉宽、窗口缩放、面板显隐三路（见 [`super::wovl`]）
+    Check {
+        id: "A10-W-14",
+        title: "WASM 悬浮层卡组副标题：只改卡组面板宽（overlaySizeDeck）280 → 420 → 280，拉宽后补回 chip、改回窄后再删（NEW-GW-02）",
+        needs_settings_schema: false,
+        run: CheckFn::W14,
+    },
+    Check {
+        id: "A10-W-15",
+        title: "WASM 悬浮层窗口缩放：1920×1080 → 1280×720 → 1920×1080，卡组 / 对手副标题每步不溢出、chip 数同当场重画（#66 viewport 一路）",
+        needs_settings_schema: false,
+        run: CheckFn::W15,
+    },
+    Check {
+        id: "A10-W-16",
+        title: "WASM 悬浮层面板显隐：隐藏期间两面板 280 → 420，重新显示后副标题按新宽补回 chip、同当场重画（#66 visible 一路）",
+        needs_settings_schema: false,
+        run: CheckFn::W16,
     },
 ];
 
@@ -247,6 +269,9 @@ impl Smoke {
             CheckFn::W11 => self.w11().await,
             CheckFn::W12 => self.w12().await,
             CheckFn::W13 => self.w13().await,
+            CheckFn::W14 => self.w14().await,
+            CheckFn::W15 => self.w15().await,
+            CheckFn::W16 => self.w16().await,
         }
     }
 
@@ -1419,8 +1444,9 @@ mod tests {
 
     #[test]
     fn js_checks_keep_their_order_then_a10_scenarios() {
-        // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条、W-main2 3 条（R15b1-X2）
-        assert_eq!(CHECKS.len(), 33);
+        // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条、W-main2 3 条（R15b1-X2）、
+        // W-09 补强 3 条（w0910：A10-W-14 ~ 16）
+        assert_eq!(CHECKS.len(), 36);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
             10
