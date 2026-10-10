@@ -53,7 +53,7 @@ pub fn summarize(
     run_outcome: &str,
 ) -> Summary {
     let mut lines: Vec<String> = vec![
-        "## Cascade smoke（可选作业，不阻塞 ci-gate）".to_owned(),
+        "## Cascade smoke（必过作业，进 release ci-gate）".to_owned(),
         String::new(),
     ];
     let mut annotations = Vec::new();
