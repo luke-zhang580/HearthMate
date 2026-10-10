@@ -12,7 +12,8 @@
 //! - 移开时装回的原生 `title` 只在锚点**此刻没有** `title` 时才写：Rust 版的行是原位 patch 的（TS 每帧整建、
 //!   旧锚点早已脱离文档），hover 期间行数据变了、`CardRow` 已经写上新 `title` 时不能拿 hover 前的旧值盖回去；
 //! - 同一原因，出 tip 后用一只 MutationObserver 盯住**当前锚点**的 `title` / `data-tip*`（审计 C-46）：面板悬停中原位
-//!   改写提示时，新 `title` 收进暂存、已显示的 tip 按新属性重绘（[`on_anchor_mutations`]），面板不必逐处知会。
+//!   改写提示时，新 `title` 收进暂存、已显示的 tip 按新属性重绘（[`on_anchor_mutations`]），面板不必逐处知会；
+//! - 锚点整个被带键 `<For>` 挪位 / 摘掉时没有属性记录：重涂轮里 [`follow_anchor`] 按锚点矩形跟到新位置或收起。
 //!
 //! 共用部件（`CardRow`）认锚点、改原生 `title` 走的是 `crate::app::is_tip_anchor` / `set_native_title`：[`install_tips`]
 //! 经 `crate::app::set_tip_host` 把本模块的锚点与 [`set_native_title`] 登记过去（fix14-prereq，合并报告 merge-r13-into-r14
@@ -131,6 +132,8 @@ thread_local! {
     static TIMER: Cell<Option<crate::timers::Timer>> = const { Cell::new(None) };
     /// 委托已装（[`install_tips`] 幂等）
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
+    /// 上次落位时锚点的矩形 `[x, y, w, h]`（`None` = tip 没显示）：重涂轮据此判断锚点挪没挪（[`follow_anchor`]）
+    static PLACED_AT: Cell<Option<[f64; 4]>> = const { Cell::new(None) };
 }
 
 fn document() -> Option<web_sys::Document> {
@@ -162,6 +165,7 @@ fn is_anchor(el: &web_sys::Element) -> bool {
 /// 锁定翻转 / 点锁定角标 / Alt 窥视退出 / 收起浮层时由别的模块调用。
 pub(crate) fn hide_tip() {
     unwatch_anchor();
+    PLACED_AT.set(None);
     if let Some(handle) = TIMER.take() {
         handle.clear();
     }
@@ -261,16 +265,23 @@ fn viewport() -> (f64, f64) {
     (read(win.inner_width()), read(win.inner_height()))
 }
 
-/// 贴着锚点定位（TS `place`：先临时显形量自身尺寸；left / top 走 CSSOM，CSP 安全）。
-fn place(el: &web_sys::HtmlElement, target: &web_sys::Element) {
+/// 锚点此刻的视口矩形 `[x, y, w, h]`。
+fn rect_of(target: &web_sys::Element) -> [f64; 4] {
     let r = target.get_bounding_client_rect();
+    [r.x(), r.y(), r.width(), r.height()]
+}
+
+/// 贴着锚点定位（TS `place`：先临时显形量自身尺寸；left / top 走 CSSOM，CSP 安全）。记下锚点矩形（[`follow_anchor`]）。
+fn place(el: &web_sys::HtmlElement, target: &web_sys::Element) {
+    let at = rect_of(target);
+    PLACED_AT.set(Some(at));
     let style = el.style();
     let _l = style.set_property("left", "0px");
     let _t = style.set_property("top", "0px");
     let _shown = el.class_list().add_1("show");
     let b = el.get_bounding_client_rect();
     let (left, top) = place_tip(
-        (r.x(), r.y(), r.width(), r.height()),
+        (at[0], at[1], at[2], at[3]),
         (b.width(), b.height()),
         viewport(),
     );
@@ -581,6 +592,56 @@ fn on_anchor_mutations(records: &JsValue) {
     }
 }
 
+/* ───────────────────────── 锚点挪位 / 脱离（NEW-r15a-ovl-perf-2-03） ───────────────────────── */
+
+/// 重涂轮里 tip 怎么跟锚点。
+#[derive(Debug, PartialEq)]
+enum Follow {
+    Stay,
+    /// 锚点挪了位：按新矩形重新落位（内容不变——锚点是同一个节点，属性改写另由观察器管）
+    Place,
+    /// 锚点已摘出文档（行没了）或不再渲染（面板被热键收起，矩形全 0）：收起（脱离时含计时中的）
+    Hide,
+}
+
+/// 纯函数：`connected` = 锚点还在文档里；`placed` = 上次落位时锚点的矩形（`None` = 没显示：计时中 / 截断判定没出）；
+/// `now` 取锚点此刻的矩形，只在显示中才调（不白强制布局）。
+fn follow(connected: bool, placed: Option<[f64; 4]>, now: impl FnOnce() -> [f64; 4]) -> Follow {
+    if !connected {
+        return Follow::Hide;
+    }
+    let Some(at) = placed else {
+        return Follow::Stay;
+    };
+    let now = now();
+    if now[2] <= 0.0 && now[3] <= 0.0 {
+        Follow::Hide
+    } else if now != at {
+        Follow::Place
+    } else {
+        Follow::Stay
+    }
+}
+
+/// 重涂轮（宿主帧 / 本地增删行之后的 rAF，`mod.rs` 的 `run_repaint`）核对 tip 锚点。属性观察器（C-46）只看锚点属性：
+/// 带键 `<For>` 把悬停行整个挪位（打出前面一张，行跟着身份上移）时没有属性记录，tip 停在旧位置，要等鼠标再动；行被
+/// 摘掉时 tip 也一直挂着。这里搭重涂轮的便车（不另挂观察器、不轮询）：挪了位就按新矩形重落位，脱离文档就收起。
+/// 选「跟随」不选「挪位即收起」：探测代价相同（tip 显示中每轮多读一次锚点矩形，没显示不读），跟随不打断正在看的提示。
+pub(super) fn follow_anchor() {
+    let Some(anchor) = ANCHOR.with_borrow(Clone::clone) else {
+        return;
+    };
+    match follow(anchor.is_connected(), PLACED_AT.get(), || rect_of(&anchor)) {
+        Follow::Stay => {}
+        Follow::Hide => hide_tip(),
+        Follow::Place => {
+            if let Some(el) = tip_el() {
+                place(&el, &anchor);
+            }
+        }
+    }
+}
+
 /* ───────────────────────── 计数徽章文字浮窗（转调 w4-zoom） ───────────────────────── */
 
 /// 计数徽章的文字浮窗（TS `showTextPop(title, body, anchor)`）：`#card-pop` 的文字模式，由 w4-zoom 实现。
@@ -596,6 +657,44 @@ pub(crate) fn hide_text_pop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEW-r15a-ovl-perf-2-03：悬停行被带键 `<For>` 挪位时 tip 跟到新位置，没挪不重排；行被摘掉时收起（计时中的
+    /// 一并收）；没显示 / 已脱离都不读锚点矩形。
+    #[test]
+    fn tip_follows_a_moved_anchor_and_hides_a_detached_one() {
+        let row = [10.0, 200.0, 180.0, 24.0];
+        let moved_up = [10.0, 176.0, 180.0, 24.0];
+        let reads = Cell::new(0_u32);
+        let at = |r: [f64; 4]| {
+            reads.set(reads.get() + 1);
+            r
+        };
+        assert_eq!(follow(true, Some(row), || at(row)), Follow::Stay, "没挪");
+        assert_eq!(
+            follow(true, Some(row), || at(moved_up)),
+            Follow::Place,
+            "打出前面一张：行上移一格"
+        );
+        assert_eq!(
+            follow(true, Some(row), || at([10.0, 200.0, 200.0, 24.0])),
+            Follow::Place,
+            "变宽也重排"
+        );
+        assert_eq!(
+            follow(true, Some(row), || at([0.0; 4])),
+            Follow::Hide,
+            "面板被热键收起（display:none）：不贴到左上角"
+        );
+        assert_eq!(reads.get(), 4);
+        assert_eq!(follow(true, None, || at(moved_up)), Follow::Stay, "没显示");
+        assert_eq!(follow(false, Some(row), || at(row)), Follow::Hide, "行没了");
+        assert_eq!(
+            follow(false, None, || at(row)),
+            Follow::Hide,
+            "计时中行没了：连计时一起收"
+        );
+        assert_eq!(reads.get(), 4, "没显示 / 已脱离不读布局");
+    }
 
     #[test]
     fn tip_pairs_accepts_pairs_and_ignores_garbage() {

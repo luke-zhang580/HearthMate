@@ -124,7 +124,8 @@ fn request_repaint(local: bool) {
     }
 }
 
-/// TS 同序：先核对卡牌大图锚点（跟随 / 找回 / 锚点丢了收起），再按缓存键重涂协同高亮与内存读卡悬停。
+/// TS 同序：先核对卡牌大图锚点（跟随 / 找回 / 锚点丢了收起），再按缓存键重涂协同高亮与内存读卡悬停；最后核对自绘 tip
+/// 的锚点（悬停行被带键 `<For>` 挪位就跟、被摘掉就收，NEW-r15a-ovl-perf-2-03）。
 fn run_repaint() {
     let mut plan = REPAINT.get();
     let reconcile = plan.take();
@@ -133,6 +134,7 @@ fn run_repaint() {
         zoom::reconcile_card_pop();
     }
     zoom::synergy_repaint();
+    tip::follow_anchor();
 }
 
 /// 每帧到达后重涂协同高亮（锚点核对由卡牌大图宿主按同一 seq 做）。
