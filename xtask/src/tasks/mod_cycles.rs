@@ -701,7 +701,8 @@ fn render_groups_prop(key: &str, groups: &[Vec<String>], indent: usize, comma: &
             }
         })
         .collect();
-    format!("{head}[\n{}\n{pad}]{comma}", lines.join(",\n"))
+    // 每项自带逗号（`sep`），这里只换行；旧写法 `join(",\n")` 会写出 `,,`，--write 写出的基线读不回
+    format!("{head}[\n{}\n{pad}]{comma}", lines.join("\n"))
 }
 
 /// 写出整份基线（两格缩进，排版同 prettier，见 [`render_groups_prop`]；对象一律展开，prettier 保留展开；
