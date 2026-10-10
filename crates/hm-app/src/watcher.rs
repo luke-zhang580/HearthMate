@@ -93,9 +93,7 @@ const ARENA: usize = 3;
 const TAIL_NAMES: [&str; 4] = ["Power.log", "LoadingScreen.log", "Decks.log", "Arena.log"];
 
 // 会话目录的枚举与挑选已搬到 `crate::hs_path`（WP-2C B7）；旧路径保留，调用方后续改调 hs_path。
-pub use crate::hs_path::{
-    find_newest_session_dir, is_session_dir_name, newest_session_dir, SessionDirEntry,
-};
+use crate::hs_path::find_newest_session_dir;
 
 /// 文件是否被截断（TS `logWatcher` 的同名判定）：当前长度 < 已读偏移。
 #[must_use]
@@ -1710,13 +1708,14 @@ fn run_log_watcher(handle: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
-        error_label, find_newest_session_dir, is_truncated, newest_session_dir, poll_interval_ms,
-        LogWatcher, TailState, WATCHED_FILES,
+        error_label, find_newest_session_dir, is_truncated, poll_interval_ms, LogWatcher,
+        TailState, WATCHED_FILES,
     };
+    use crate::hs_path::newest_session_dir;
     use std::io::Write as _;
 
-    fn dir(name: &str, created_ms: Option<i64>) -> super::SessionDirEntry {
-        super::SessionDirEntry {
+    fn dir(name: &str, created_ms: Option<i64>) -> crate::hs_path::SessionDirEntry {
+        crate::hs_path::SessionDirEntry {
             name: name.to_string(),
             created_ms,
         }
@@ -1751,10 +1750,10 @@ mod tests {
             newest_session_dir(&dirs).as_deref(),
             Some("Hearthstone_2026_09_19_08_30_00")
         );
-        assert!(super::is_session_dir_name(
+        assert!(crate::hs_path::is_session_dir_name(
             "Hearthstone_2026_11_01_01_10_00"
         ));
-        assert!(!super::is_session_dir_name(
+        assert!(!crate::hs_path::is_session_dir_name(
             "Hearthstone_2026_11_01_01_10_0x"
         ));
     }

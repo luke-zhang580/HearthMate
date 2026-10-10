@@ -515,7 +515,7 @@ fn arena_mode_reply(result: hm_data::arena::store::SetRunModeResult) -> ArenaMod
 /// 主窗藏在托盘或最小化时不挂：挂到看不见的窗口上，对话框可能跟着看不见。
 /// 取窗与两个取值都不碰 `Ctx` 锁，调用方也都不在锁内。
 fn dialog_parent(app: &AppHandle) -> Option<tauri::WebviewWindow> {
-    crate::windows::main_window(app)
+    crate::window_handles::main_window(app)
         .filter(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
 }
 

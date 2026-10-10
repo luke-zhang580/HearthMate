@@ -256,7 +256,7 @@ pub fn run() {
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 supervise::guard_main("页面加载", || {
-                    app::forget_frame_channel(tauri::Manager::app_handle(webview), webview.label());
+                    bus::forget_frame_channel(tauri::Manager::app_handle(webview), webview.label());
                 });
             }
         })
@@ -411,7 +411,7 @@ fn spawn_smoke_exit(
             tracing::error!("[smoke] 悬浮层建窗失败：{e}");
         }
         windows::show_main_window(&handle);
-        if let Some(w) = windows::overlay_window(&handle) {
+        if let Some(w) = window_handles::overlay_window(&handle) {
             let _ = w.show();
         }
     }) {

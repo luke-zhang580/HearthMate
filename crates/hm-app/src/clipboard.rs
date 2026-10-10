@@ -30,7 +30,6 @@ use crate::context::AppContext;
 
 // 轮询调度状态 `ClipboardWatch`（纯数据、住在 `Ctx` 里）搬到 `crate::context`（WP-2C B4：context 不向上引用 clipboard）；
 // 旧路径保留。
-pub use crate::context::ClipboardWatch;
 
 /// 扫一次剪贴板（TS `pollClipboard`）。读失败静默忽略。
 pub fn poll_clipboard(app: &AppHandle) {
@@ -246,7 +245,7 @@ pub fn on_main_window_shown(app: &AppHandle) {
 /// 按设置启停轮询（TS `syncClipboardWatch`）。
 ///
 /// 节拍变了要重建定时器；没变则什么都不做（避免无谓重建）。
-/// 定时器本身是一个 `spawn` 的循环，靠 [`ClipboardWatch`] 的代际自行退出。
+/// 定时器本身是一个 `spawn` 的循环，靠 [`crate::context::ClipboardWatch`] 的代际自行退出。
 ///
 /// **主窗可见性在进 `Ctx` 锁之前取**（A2-02）：非主线程上的 `is_visible()` 要投递到事件循环、
 /// 阻塞等回包，而主线程处理托盘 / 热键 / 关窗 / 窗口销毁时也要取 `Ctx`——持着锁问主线程
@@ -326,7 +325,7 @@ mod tests {
     /// 与新起的 A 循环并存，重复轮询（重复 OpenClipboard）逐次累积。
     #[test]
     fn retune_back_to_an_old_interval_retires_the_old_loop() {
-        let mut w = super::ClipboardWatch::default();
+        let mut w = crate::context::ClipboardWatch::default();
         let a = w.retune(2_000).expect("起 A 循环");
         assert!(w.is_current(a));
         assert_eq!(w.retune(2_000), None, "节拍没变不重起");

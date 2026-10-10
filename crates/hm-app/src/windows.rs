@@ -46,9 +46,9 @@ pub enum WindowError {
 /// `crate::windows::MAIN_LABEL` 等调用路径不变。
 pub use hm_domain::labels::{MAIN_LABEL, OVERLAY_LABEL};
 
-/// 取窗口句柄的小函数已搬到 [`crate::window_handles`]（WP-2C W3 / P3-2a，切法 B2），此处 `pub use`，
-/// `crate::windows::main_window` 等调用路径不变。
-pub use crate::window_handles::{foreground_window_handle, main_window, overlay_window};
+/// 取窗口句柄的小函数已搬到 [`crate::window_handles`]（WP-2C W3 / P3-2a，切法 B2），调用方已直引（W3 收尾）；
+/// 这里只是本模块自用的 `use`。
+use crate::window_handles::{main_window, overlay_window};
 
 /// 悬浮层 / 独立面板加载的页面，**相对 `build.frontendDist`**。
 ///

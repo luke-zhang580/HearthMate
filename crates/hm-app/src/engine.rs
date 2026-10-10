@@ -480,8 +480,8 @@ pub struct EngineDrain {
 }
 
 // WP-2C W1 / P1-3（切法 B6）：`ConstructedCloudKeys` 是广播帧（`state::StateFrame::cloud_keys`）的字段类型，
-// 已搬进 `state.rs`，帧层不再反向依赖引擎。这里暂留 `pub use`，调用方不改。
-pub use crate::state::ConstructedCloudKeys;
+// 已搬进 `state.rs`，帧层不再反向依赖引擎（W3 收尾：旧路径垫片已删，这里只是本模块自用的 `use`）。
+use crate::state::ConstructedCloudKeys;
 
 /// [`Engine::set_session_rows`] 的入参（`SessionMatchRow` 的 owned 版）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1696,9 +1696,7 @@ fn rank_detail(rank: &hm_memory::protocol::Rank) -> Option<RankDetail> {
 /* ═════════════════════════ 定时器 ═════════════════════════ */
 
 // WP-2C W1 / P1-3（切法 B6）：定时器任务要取 `AppContext`、调 `app::drain_engine` / `app::broadcast`，
-// 已搬到 `engine_timers.rs`，引擎不再反向依赖 app / context。这里暂留 `pub use`，调用方不改；
-// 后续调用点包改成直接引用 `crate::engine_timers` 后删掉。
-pub use crate::engine_timers::{engine_timers_step, spawn_engine_timers, ENGINE_TIMER_TICK_MS};
+// 已搬到 `engine_timers.rs`，引擎不再反向依赖 app / context（W3 调用点改直引后旧路径垫片已删）。
 
 #[cfg(test)]
 mod tests {

@@ -510,12 +510,8 @@ fn memory_reader_tick(
 
 /* ─────────────────── 内存侧车的竞技场权威牌集 ─────────────────── */
 
-// 侧车牌集的挑选、帧计数与套用已搬到 [`crate::arena_mem_deck`]（WP-2C W1 / P1-4，切法 B5）；
-// 这里留 `pub use` 垫片，`crate::memory::…` 的其余调用方（app.rs 等）暂不动；stores.rs 已改走新路径。
-pub use crate::arena_mem_deck::{
-    apply_memory_arena_deck, arena_deck_frame_stats_should_log, format_arena_deck_frame_stats,
-    pick_arena_memory_deck, ArenaDeckFrameStats, ArenaMemoryDeckApply, ARENA_DECK_FRAME_LOG_MS,
-};
+// 侧车牌集的挑选、帧计数与套用已搬到 [`crate::arena_mem_deck`]（WP-2C W1 / P1-4，切法 B5；W3 调用点改直引后
+// 旧路径垫片已删）。
 
 /// `memoryReaderEnabled` 改动时的钩子（TS `syncMemoryReader`）。
 ///

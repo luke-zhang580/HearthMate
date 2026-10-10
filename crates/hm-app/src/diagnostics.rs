@@ -237,7 +237,7 @@ pub fn diagnostics_state_json(state: &DiagnosticsState) -> Value {
 fn collect_state(ctx: &AppContext, iso: &str) -> Value {
     let data = crate::app::DataPlane::collect(ctx);
     // 限流闸与帧计数都住在上下文 / 存储里（C1-10），锁外先取好
-    // 直接借上下文里的闸取快照（同 `ipc::renderer_log::renderer_log_stats`），diagnostics 不向上引用 ipc（WP-2C B4）
+    // 直接借上下文里的闸取快照，diagnostics 不向上引用 ipc（WP-2C B4）
     let renderer_log = ctx.renderer_log_gate(|g| g.stats());
     let arena_deck_frame_stats = data
         .arena_deck_frame_stats

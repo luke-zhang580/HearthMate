@@ -6,7 +6,7 @@
 //! | `onAppReady()`（store → 窗口 → 托盘 → 热键 → 服务） | [`boot`] |
 //! | `buildState()` | [`serial_frame`]（[`EngineFrameInput::collect`] → [`ShellFrameInput::collect`] → [`compose_frame`]） |
 //! | `broadcast()`（80 ms 去抖） | [`broadcast`] |
-//! | `flushState()` | [`flush_now`] + [`dispatch`] |
+//! | `flushState()` | [`crate::bus::flush_now`] + [`crate::bus::dispatch`] |
 //! | `maybeFlashTurn()` | [`maybe_flash_turn`] |
 //! | `checkHsProcess()` | [`spawn_hs_process_check`] |
 //! | `shutdown()` | [`shutdown`] |
@@ -551,10 +551,10 @@ fn maybe_replay(app: &AppHandle) {
 /* ─────────────────── 引擎 → 存储的落库链 ─────────────────── */
 
 // 落库编排（drain_engine / deliver_drain / flush_drains / 今日战绩回喂）在 `crate::drain`（WP-2C 切法 B1，P2-2），
-// 与持久化线程同住；这里留 `pub use`，调用方在 W3 / P3-2 改路径。持久化线程的装配与 C8 通知要碰窗口 / 系统通知
+// 与持久化线程同住（W3 收尾：调用方已直引 `crate::drain`，这里只是本模块自用的 `use`）。持久化线程的装配与 C8 通知要碰窗口 / 系统通知
 // （L3 服务），属启动装配，留在本模块。
 use crate::drain::sync_session_rows;
-pub use crate::drain::{deliver_drain, drain_engine, flush_drains};
+use crate::drain::{deliver_drain, drain_engine, flush_drains};
 
 /// 起落库链的单一持久化线程并挂进 `app.manage`（AR-08）。
 fn spawn_drain_persister(app: &AppHandle) {
@@ -651,7 +651,7 @@ fn notify_lost_matches(
     let last_sent = std::sync::Arc::clone(&notice.last_sent);
     tauri::async_runtime::spawn_blocking(move || {
         use std::sync::atomic::Ordering::Relaxed;
-        let visible = crate::windows::main_window(&app)
+        let visible = crate::window_handles::main_window(&app)
             .is_some_and(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false));
         let now = crate::logging::now_ms();
         let prev = last_sent.load(Relaxed);
@@ -832,7 +832,7 @@ fn start_hidden_now(ctx: &AppContext) -> bool {
 
 /// 启动可见性：`startMinimized` 且有托盘时不显示主窗（TS `startHidden`）。
 fn apply_start_visibility(app: &AppHandle) {
-    let Some(win) = crate::windows::main_window(app) else {
+    let Some(win) = crate::window_handles::main_window(app) else {
         return;
     };
     let Some(ctx) = app.try_state::<AppContext>() else {
@@ -2200,15 +2200,11 @@ pub fn build_hs_vm_with(c: &Ctx, engine: &EngineHsInput, data: &DataPlane) -> hm
 
 /* ─────────────────────────────── 广播 ─────────────────────────────── */
 
-// 投递 / 分发 / 去抖广播 / 设置合并写在 `crate::bus`（WP-2C 切法 B1，P2-2）：这里留 `pub use`，调用方在
-// W3 / P3-2 改路径。建帧（`serial_frame`）与 flush 之后的上层副作用仍在本模块，经 [`install_bus_hooks`] 挂到总线上。
-pub(crate) use crate::bus::forget_frame_channel;
-pub use crate::bus::{
-    broadcast, deliver_frame, dispatch, dispatch_via, emit_to_window, flush_now,
-    schedule_settings_flush, SerialFrame,
-};
+// 投递 / 分发 / 去抖广播 / 设置合并写在 `crate::bus`（WP-2C 切法 B1，P2-2；W3 收尾：调用方已直引，
+// 这里只是本模块自用的 `use`）。建帧（`serial_frame`）与 flush 之后的上层副作用仍在本模块，经 [`install_bus_hooks`] 挂到总线上。
+use crate::bus::{broadcast, dispatch_via, SerialFrame};
 
-/// 把本模块的实现挂到总线上（B1：bus 不反向依赖 app）：建帧用 [`serial_frame`]；[`flush_now`] 投完一帧后跑
+/// 把本模块的实现挂到总线上（B1：bus 不反向依赖 app）：建帧用 [`serial_frame`]；[`crate::bus::flush_now`] 投完一帧后跑
 /// `after_flush_now`；[`broadcast`] 去抖到点后刷新悬浮层显隐。
 ///
 /// [`boot`] 在托管 `AppContext` 之前调，此后任何广播都落得到；重复调是空操作。
@@ -2223,7 +2219,7 @@ pub fn install_bus_hooks(app: &AppHandle) {
     );
 }
 
-/// [`flush_now`] 投完一帧之后的上层副作用（总线的 `after_flush` 钩子；顺序与搬迁前相同）。
+/// [`crate::bus::flush_now`] 投完一帧之后的上层副作用（总线的 `after_flush` 钩子；顺序与搬迁前相同）。
 fn after_flush_now(
     app: &AppHandle,
     ctx: &AppContext,
@@ -2429,7 +2425,7 @@ pub fn maybe_flash_turn(app: &AppHandle) {
         return;
     }
     // 窗口 getter 在 `Ctx` 锁外问（要往返主线程）；最小化的主窗仍算「在任务栏上」
-    let main_on_taskbar = crate::windows::main_window(app)
+    let main_on_taskbar = crate::window_handles::main_window(app)
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false);
     match crate::policy::turn_flash_target(main_on_taskbar, hs_hwnd) {

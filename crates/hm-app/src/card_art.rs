@@ -533,14 +533,53 @@ fn error_response(status: StatusCode) -> Response<Vec<u8>> {
 /// 限的只是外联那一段：本地卡牌数据照常返回，超额时 UI 退化成无插画。
 ///
 /// 启动装配（`app::boot`）把它挂进 `AppHandle` 的托管状态（每进程一份），`get-card-details` 取额度。
-/// WP-2C W3 / P3-2b 从 `ipc::cards` 搬来：装配层（L4）不再向上引用命令面（L5）。缺省窗口
-/// （`CARD_DETAILS_FETCH_WINDOW_MS` / `CARD_DETAILS_FETCH_MAX`）由 crate 内 `RateLimiter` 的 `Default` 实现给。
-#[derive(Debug, Default)]
+/// WP-2C W3 / P3-2b 从 `ipc::cards` 搬来：装配层（L4）不再向上引用命令面（L5）。缺省窗口是
+/// [`hm_domain::ipc_validate::CARD_DETAILS_FETCH_WINDOW_MS`] / [`hm_domain::ipc_validate::CARD_DETAILS_FETCH_MAX`]
+/// （原先经 `ipc::validate` 里给 `RateLimiter` 补的 `Default` 取，W3 收尾改在这里装配）。
+#[derive(Debug)]
 pub struct CardArtLimiter(pub std::sync::Mutex<crate::renderer_log_gate::RateLimiter>);
+
+impl Default for CardArtLimiter {
+    fn default() -> Self {
+        Self(std::sync::Mutex::new(
+            crate::renderer_log_gate::RateLimiter::new(
+                hm_domain::ipc_validate::CARD_DETAILS_FETCH_WINDOW_MS,
+                hm_domain::ipc_validate::CARD_DETAILS_FETCH_MAX,
+            ),
+        ))
+    }
+}
 
 #[cfg(test)]
 mod tests {
-    use super::{cache_key_from_path, content_type_for};
+    use super::{cache_key_from_path, content_type_for, CardArtLimiter};
+    use crate::renderer_log_gate::RateLimiter;
+    use hm_domain::ipc_validate::{CARD_DETAILS_FETCH_MAX, CARD_DETAILS_FETCH_WINDOW_MS};
+
+    #[test]
+    fn rate_limiter_slides_and_does_not_self_extend() {
+        let mut rl = RateLimiter::new(1000, 2);
+        assert!(rl.allow(0));
+        assert!(rl.allow(100));
+        assert!(!rl.allow(200), "超额");
+        assert_eq!(rl.pending(), 2, "超额不记账，窗口不会被顶满");
+        assert!(rl.allow(1100), "第一次已滑出窗口");
+    }
+
+    /// 卡面外联缺省窗口：`CardArtLimiter::default()` 取下沉后的 `CARD_DETAILS_FETCH_*`。
+    #[test]
+    fn card_art_limiter_default_uses_card_details_window() {
+        let limiter = CardArtLimiter::default();
+        let mut rl = limiter.0.lock().expect("未中毒");
+        for i in 0..CARD_DETAILS_FETCH_MAX {
+            assert!(
+                rl.allow(i64::try_from(i).expect("小整数")),
+                "第 {i} 次应放行"
+            );
+        }
+        assert!(!rl.allow(0), "窗口内超额");
+        assert!(rl.allow(CARD_DETAILS_FETCH_WINDOW_MS + 1), "整窗滑出后恢复");
+    }
 
     const PNG: [u8; 16] = [
         0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R',

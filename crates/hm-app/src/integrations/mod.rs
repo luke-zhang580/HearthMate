@@ -350,8 +350,8 @@ impl IntegrationsStatus {
 }
 
 // 进帧快照 `IntegrationsFrame` 的定义搬到 `crate::context`（WP-2C B4：`ShellPlane` 持有它，context 不向上引用
-// integrations）；旧路径保留。按开关套 `whenEnabled` 的 `hs_fields` 仍在下面（同 crate 内给它补的 impl）。
-pub use crate::context::IntegrationsFrame;
+// integrations）；调用方已直引（W3 收尾），这里只是本模块自用的 `use`。按开关套 `whenEnabled` 的 `hs_fields` 仍在下面（同 crate 内给它补的 impl）。
+use crate::context::IntegrationsFrame;
 
 /// 三个集成的开关（`obsEnabled` / `twitchEnabled` / `httpOverlayEnabled`）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
