@@ -820,6 +820,16 @@ export const SETTING_ROWS: readonly SettingRowMeta[] = [
     tag: 'label',
     control: { kind: 'switch' },
   },
+  // r15 R14：识别到卡组码的系统通知可关（主播频繁复制卡组码）
+  {
+    key: 'clipboardNotify',
+    id: 'set-clipboard-notify',
+    group: 'system',
+    labelKey: 'settings.clipboardNotify',
+    hintKey: 'settings.clipboardNotifyHint',
+    tag: 'label',
+    control: { kind: 'switch' },
+  },
   {
     key: 'checkUpdates',
     id: 'set-updates',

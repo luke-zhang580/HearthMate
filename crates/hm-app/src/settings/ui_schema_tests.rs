@@ -98,24 +98,24 @@ fn every_schema_key_has_exactly_one_row_or_is_registered_hidden() {
     assert_eq!(with_key + hidden.len(), SETTING_SCHEMA.len());
     assert_eq!(
         SETTING_SCHEMA.len(),
-        103,
+        104,
         "SETTING_SCHEMA 键数变了：先给新键行或隐藏登记"
     );
 }
 
-/// 行数：TS `SETTING_ROWS` 73 行 + 手写 / 普通模式专属 4 行（扫描面不作数时红，同 TS「≥50 行」守卫）。
+/// 行数：TS `SETTING_ROWS` 74 行 + 手写 / 普通模式专属 4 行（扫描面不作数时红，同 TS「≥50 行」守卫）。
 #[test]
 fn row_table_ports_all_ts_rows_plus_four_host_rows() {
     let schema = schema();
-    assert_eq!(schema.rows.len(), 77);
+    assert_eq!(schema.rows.len(), 78);
     let ts_rows = schema
         .rows
         .iter()
         .filter(|r| !NON_TS_ROWS.contains(&r.id.as_str()))
         .count();
     assert_eq!(
-        ts_rows, 73,
-        "TS SETTING_ROWS 是 73 行（r15 U3 加 set-tray-resident）"
+        ts_rows, 74,
+        "TS SETTING_ROWS 是 74 行（r15 U3 加 set-tray-resident、r15 R14 加 set-clipboard-notify）"
     );
     for id in NON_TS_ROWS {
         row(&schema, id);

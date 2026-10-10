@@ -187,6 +187,9 @@ pub struct Ctx {
     pub hotkey_register_failures: Vec<hm_core::types::HotkeyRegisterFailure>,
     pub auto_launch_error: Option<String>,
     pub last_clipboard_text: String,
+    /// 最近一次宣告过（推横幅 / 判过要不要发通知）的剪贴板卡组码（r15 R14 / NEW-tray-01）。主窗就绪补扫只清
+    /// `last_clipboard_text`、不清这个：补扫重推横幅，但同一卡组码不再发系统通知。
+    pub last_announced_deck: String,
     /// 剪贴板轮询的节拍与循环代际（写：`clipboard::sync_clipboard_watch`）
     pub clipboard_watch: crate::clipboard::ClipboardWatch,
 
@@ -627,6 +630,7 @@ impl AppContext {
                     hotkey_register_failures: Vec::new(),
                     auto_launch_error: None,
                     last_clipboard_text: String::new(),
+                    last_announced_deck: String::new(),
                     clipboard_watch: crate::clipboard::ClipboardWatch::default(),
                     // 建窗时就是忽略鼠标的（createOverlayWindow 里 setIgnoreMouseEvents(true)）
                     overlay_ignoring: true,

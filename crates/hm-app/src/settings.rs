@@ -159,6 +159,7 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("minimizeToTray", SettingKind::Bool),
     ("autoLaunch", SettingKind::Bool),
     ("clipboardWatch", SettingKind::Bool),
+    ("clipboardNotify", SettingKind::Bool),
     ("checkUpdates", SettingKind::Bool),
     ("recordFriendlyMatches", SettingKind::Bool),
     ("extraWindows", SettingKind::Bool),

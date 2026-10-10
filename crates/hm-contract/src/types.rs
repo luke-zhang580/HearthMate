@@ -3205,7 +3205,7 @@ pub fn default_counter_modes() -> CounterModes {
 }
 
 contract_custom_default! {
-    /// 应用设置。字段与 TS `AppSettings` 逐条对应（103 项，全部必填；D-5 删 showBgSim、WP-4C 追加三项置顶键、WP-4F 加 cnCardsFallback、r14 加隐藏键 overlayEngine、r15 U3 加 trayResident）。
+    /// 应用设置。字段与 TS `AppSettings` 逐条对应（104 项，全部必填；D-5 删 showBgSim、WP-4C 追加三项置顶键、WP-4F 加 cnCardsFallback、r14 加隐藏键 overlayEngine、r15 U3 加 trayResident、r15 R14 加 clipboardNotify）。
     ///
     /// [`Default`] 实现照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`
     /// （皮肤段来自 `src/shared/skin.ts` 的 `SKIN_SETTING_DEFAULTS`）。
@@ -3288,6 +3288,8 @@ contract_custom_default! {
         pub auto_launch: bool,
         /// 监听剪贴板中的卡组码
         pub clipboard_watch: bool,
+        /// 主窗藏在托盘时识别到卡组码发系统通知（r15 R14；默认开，同一卡组码只发一次）
+        pub clipboard_notify: bool,
         /// 启动后检查 GitHub Releases 更新
         pub check_updates: bool,
         /// 好友挑战（GT_VS_FRIEND）对局是否计入战绩；默认记录
@@ -3522,6 +3524,7 @@ impl Default for AppSettings {
             start_minimized: false,
             auto_launch: false,
             clipboard_watch: false,
+            clipboard_notify: true,
             check_updates: false,
             record_friendly_matches: true,
             extra_windows: false,

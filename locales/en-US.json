@@ -402,6 +402,8 @@
   "settings.trayResidentHint": "Turn off to hide the tray icon; closing the window quits",
   "settings.autoLaunch": "Launch at system startup",
   "settings.clipboardWatch": "Watch clipboard for deck codes",
+  "settings.clipboardNotify": "Notify when a deck code is found",
+  "settings.clipboardNotifyHint": "Only while the window is in the tray; once per deck code",
   "settings.checkUpdates": "Check for updates on launch",
   "settings.cloudStats": "Cloud stats",
   "settings.cloudStatsHint": "Data from Firestone’s public stats API, on by default. Thanks to Firestone / Zero-to-Heroes.",

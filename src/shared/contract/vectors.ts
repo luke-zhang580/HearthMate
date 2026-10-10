@@ -2253,6 +2253,22 @@ export const CONTRACT_VECTORS = {
       "mode": "expertOnly"
     },
     {
+      "id": "set-clipboard-notify",
+      "key": "clipboardNotify",
+      "group": "system",
+      "labelKey": "settings.clipboardNotify",
+      "hintKey": "settings.clipboardNotifyHint",
+      "col": false,
+      "deps": [],
+      "tag": "label",
+      "control": {
+        "kind": "switch"
+      },
+      "before": [],
+      "after": [],
+      "mode": "expertOnly"
+    },
+    {
       "id": "set-updates",
       "key": "checkUpdates",
       "group": "system",
