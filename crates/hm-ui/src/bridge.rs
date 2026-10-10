@@ -1120,6 +1120,74 @@ mod tests {
             same::<Option<hm_contract::types::CardDetailVM>>(input);
             same::<Vec<hm_contract::types::SavedDeck>>(input);
         }
+        // NEW-r15a-ovl-perf-2-01：两类成功形状——`get-card-details` 的 `CardDetailVM` 对象（主窗 `card_zoom` 也走这条）
+        // 与非空的 `Vec<SavedDeck>`（带 `#[serde(flatten)]` 的额外键）。由真值序列化而来，形状与宿主写出的一致
+        {
+            use hm_contract::types::{CardDetailVM, CardLiteVM, DynamicRelatedVM, SavedDeck};
+            let lite = |id: &str| CardLiteVM {
+                card_id: id.to_owned(),
+                name: format!("N{id}"),
+                cost: 3,
+                card_type: Some("MINION".to_owned()),
+                rarity: Some("RARE".to_owned()),
+                attack: Some(2),
+                health: Some(4),
+                mechanics: Some(vec!["TAUNT".to_owned()]),
+                ..CardLiteVM::default()
+            };
+            let detail = CardDetailVM {
+                card: Some(lite("A")),
+                parents: vec![lite("P")],
+                related: vec![lite("R1"), lite("R2")],
+                gold_image: Some("g.png".to_owned()),
+                dynamic: Some(DynamicRelatedVM {
+                    cards: vec![lite("D")],
+                    unknown_count: Some(2),
+                    ..DynamicRelatedVM::default()
+                }),
+                ..CardDetailVM::default()
+            };
+            let mut first = SavedDeck {
+                id: "d1".to_owned(),
+                name: "Deck".to_owned(),
+                code: "AAECAf0E".to_owned(),
+                klass: Some("MAGE".to_owned()),
+                tags: vec!["ladder".to_owned()],
+                notes: "n".to_owned(),
+                created_at: 1,
+                updated_at: 2,
+                ..SavedDeck::default()
+            };
+            first
+                .extra
+                .insert("source".to_owned(), Value::from("import"));
+            let decks = vec![
+                first,
+                SavedDeck {
+                    id: "d2".to_owned(),
+                    ..SavedDeck::default()
+                },
+            ];
+            let detail_json = serde_json::to_string(&detail).expect("序列化");
+            let decks_json = serde_json::to_string(&decks).expect("序列化");
+            for input in [detail_json.as_str(), decks_json.as_str()] {
+                same::<hm_contract::ipc::IpcApplied>(input);
+                same::<hm_contract::bg_panel::BgPinReply>(input);
+                same::<Option<CardDetailVM>>(input);
+                same::<Vec<SavedDeck>>(input);
+            }
+            // 对拍不是两边一起失败：成功形状确实落 Data，取值与原值相同
+            let tree: Value = serde_json::from_str(&detail_json).expect("JSON");
+            assert_eq!(
+                ipc_reply_from_tree::<Option<CardDetailVM>>(&tree),
+                Ok(IpcReply::Data(Some(detail)))
+            );
+            let tree: Value = serde_json::from_str(&decks_json).expect("JSON");
+            assert_eq!(
+                ipc_reply_from_tree::<Vec<SavedDeck>>(&tree),
+                Ok(IpcReply::Data(decks))
+            );
+        }
         let tree: Value =
             serde_json::from_str(r#"{"ok":false,"error":"forbidden"}"#).expect("JSON");
         assert_eq!(
