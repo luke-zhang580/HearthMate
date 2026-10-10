@@ -13,7 +13,7 @@
 //! | `tracker.ts` 的 `loading.onChange` → `onScene` | [`Engine::feed_loading`] |
 //! | `arenaStore` 的 `ArenaLogParser.handleLine` 接线 | [`Engine::feed_arena`]（事件经 `take_arena_chunk` 交给 `Stores::on_arena_event`） |
 //! | `main.ts:buildState` 的对局态那一半（`game`/`deck`/`opp`/…） | [`Engine::state_snapshot`] |
-//! | `postGameTimer` / `detachTimer` / `matchRetryTimer` | [`spawn_engine_timers`] |
+//! | `postGameTimer` / `detachTimer` / `matchRetryTimer` | [`crate::engine_timers::spawn_engine_timers`] |
 //! | `memoryReader.ts` 的 `lineToMemState` | [`frame_to_mem_reader`] |
 //!
 //! # 线程与锁模型
@@ -23,7 +23,7 @@
 //! | [`crate::watcher::spawn_log_watcher`] | 专用 OS 线程 `hm-log-watcher`（400 / 1800 ms 节拍，C1-07） | 文件 IO 在锁外做完，只把**行**带进引擎锁里喂 [`Engine`] |
 //! | [`crate::memory::spawn_window_tracker`] | tokio 任务（150 ms） | 只写 `Ctx::hs_window*`（不碰引擎） |
 //! | [`crate::memory::spawn_memory_reader`] | 独立 OS 线程（`hm_memory` 的读是同步阻塞调用） | 采样在锁外，只把 [`hm_memory::Frame`] 换算后的快照写进 [`Engine`] |
-//! | [`spawn_engine_timers`] | tokio 任务（250 ms 扫描） | 到点调 `fire_post_game_clear` / `detach_session` |
+//! | [`crate::engine_timers::spawn_engine_timers`] | tokio 任务（250 ms 扫描） | 到点调 `fire_post_game_clear` / `detach_session` |
 //! | IPC 命令 | Tauri 命令线程 | `import_deck` / `toggle_secret` / … |
 //!
 //! 上面每一行都只取**引擎锁**（[`crate::engine_host::EngineHost::with`]），不进 `Ctx`（S5）；
@@ -56,7 +56,7 @@
 //! 另有两条不经 `Tracker`：卡库就绪 / 换快照后先调一次
 //! `CardsDb::secrets_of_class_ruled` 预热奥秘池（[`Engine::preheat_secret_pools`]，
 //! 与 trait 的 `secrets_of_class` 共用缓存，先调哪条哪条的结果被缓存）；
-//! 定时器仍归宿主（[`spawn_engine_timers`]）。
+//! 定时器仍归宿主（[`crate::engine_timers::spawn_engine_timers`]）。
 //!
 //! # 与数据层（`crate::stores`）的接线
 //!
@@ -479,59 +479,9 @@ pub struct EngineDrain {
     pub snippets: Vec<hm_data::matches::snippet::CapturedSnippet>,
 }
 
-/// [`Engine::constructed_cloud_keys`] 的产出。
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ConstructedCloudKeys {
-    /// 当前卡组的 `(cardId, initial)`。
-    pub deck_cards: Vec<(String, i64)>,
-    /// 当前卡组的英雄 dbfId（对局外反查职业用）。
-    pub deck_hero_dbf: Option<i64>,
-    /// `coin` / `play`。
-    pub coin_play: Option<&'static str>,
-    pub opp_class: Option<String>,
-    pub in_game: bool,
-    pub game_type: Option<String>,
-    pub format_type: Option<String>,
-    pub my_class: Option<String>,
-}
-
-impl ConstructedCloudKeys {
-    /// 从本帧快照取（C1-05）：与 [`Engine::constructed_cloud_keys`] 同口径，只是复用
-    /// 快照里已经算好的 `game` / `deck` / `opp`，不再在 `Ctx` 内重算一遍。
-    #[must_use]
-    pub fn from_snapshot(snapshot: &AppState) -> Self {
-        Self::from_parts(
-            &snapshot.game,
-            snapshot.deck.as_ref(),
-            snapshot.opp.klass.clone(),
-        )
-    }
-
-    fn from_parts(
-        game: &hm_core::types::GameVM,
-        deck: Option<&hm_core::types::DeckVM>,
-        opp_class: Option<String>,
-    ) -> Self {
-        ConstructedCloudKeys {
-            deck_cards: deck.map_or_else(Vec::new, |d| {
-                d.cards
-                    .iter()
-                    .map(|c| (c.card_id.clone(), c.initial))
-                    .collect()
-            }),
-            deck_hero_dbf: deck.and_then(|d| d.hero_dbf),
-            coin_play: game.coin_play.map(|c| match c {
-                hm_core::types::CoinPlay::Coin => "coin",
-                hm_core::types::CoinPlay::Play => "play",
-            }),
-            opp_class,
-            in_game: game.in_game,
-            game_type: game.game_type.clone(),
-            format_type: game.format_type.clone(),
-            my_class: game.my_class.clone(),
-        }
-    }
-}
+// WP-2C W1 / P1-3（切法 B6）：`ConstructedCloudKeys` 是广播帧（`state::StateFrame::cloud_keys`）的字段类型，
+// 已搬进 `state.rs`，帧层不再反向依赖引擎。这里暂留 `pub use`，调用方不改。
+pub use crate::state::ConstructedCloudKeys;
 
 /// [`Engine::set_session_rows`] 的入参（`SessionMatchRow` 的 owned 版）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1077,7 +1027,7 @@ impl Engine {
         self.detach_due = None;
     }
 
-    /// 定时器到点扫描（由 [`spawn_engine_timers`] 每 250 ms 调一次）。返回是否有状态变化。
+    /// 定时器到点扫描（由 [`crate::engine_timers::spawn_engine_timers`] 每 250 ms 调一次）。返回是否有状态变化。
     pub fn tick_timers(&mut self, now_ms: i64) -> bool {
         let mut fired = false;
         if self.post_game_due.is_some_and(|due| now_ms >= due) {
@@ -1745,67 +1695,10 @@ fn rank_detail(rank: &hm_memory::protocol::Rank) -> Option<RankDetail> {
 
 /* ═════════════════════════ 定时器 ═════════════════════════ */
 
-/// 扫描节拍：`postGameTimer`（10 s）与 `detachTimer`（3 s）都不需要毫秒级精度。
-pub const ENGINE_TIMER_TICK_MS: u64 = 250;
-
-/// 驱动 `fire_post_game_clear` / `detach_session` 与落库链（[`crate::app::drain_engine`]）的
-/// tokio 任务。
-///
-/// 每拍经 [`crate::supervise::Supervisor::tick`] 隔离 panic（AR-05），panic 后按退避继续。
-/// 本循环没有私有状态要重建：定时器状态住在引擎里（引擎锁毒化按「继续使用」处理）。
-pub fn spawn_engine_timers(app: &tauri::AppHandle) {
-    use crate::supervise::{LoopId, Tick};
-    use tauri::Manager as _;
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let mut ticker =
-            tokio::time::interval(std::time::Duration::from_millis(ENGINE_TIMER_TICK_MS));
-        // 休眠唤醒 / 退避后不补拍（C6）：定时器按墙钟判到期，补拍只会空转
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            ticker.tick().await;
-            let Some(ctx) = handle.try_state::<crate::context::AppContext>() else {
-                continue;
-            };
-            if ctx.with(|c| c.is_quitting) {
-                return;
-            }
-            let now = ctx.now_ms();
-            let tick = ctx.supervisor().tick(LoopId::EngineTimers, now, || {
-                if engine_timers_step(&handle, &ctx) {
-                    crate::app::broadcast(&handle);
-                }
-            });
-            if let Tick::Panicked { backoff_ms } = tick {
-                crate::app::broadcast(&handle);
-                tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
-            }
-        }
-    });
-}
-
-/// 引擎定时器的一拍：到点的清场 / 解绑在引擎锁内做（S5：不进 `Ctx`），落库链在锁外
-/// （存储调用会读写磁盘）。返回是否该广播。
-///
-/// C1-09：对 `R: Runtime` 泛型、时刻取自上下文注入的时钟（[`crate::context::AppContext::now_ms`]），
-/// MockRuntime 下可以直接驱动（`wiring_tests`）。
-pub fn engine_timers_step<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    ctx: &crate::context::AppContext,
-) -> bool {
-    let now = ctx.now_ms();
-    let fired = ctx
-        .engine()
-        .with(|e| {
-            let fired = e.tick_timers(now);
-            // IR-D-01：日志告警按注入时钟到点翻转也算变化
-            let changed = e.take_changed_at(now);
-            fired || changed
-        })
-        .unwrap_or(false);
-    let drained = crate::app::drain_engine(app);
-    fired || drained
-}
+// WP-2C W1 / P1-3（切法 B6）：定时器任务要取 `AppContext`、调 `app::drain_engine` / `app::broadcast`，
+// 已搬到 `engine_timers.rs`，引擎不再反向依赖 app / context。这里暂留 `pub use`，调用方不改；
+// 后续调用点包改成直接引用 `crate::engine_timers` 后删掉。
+pub use crate::engine_timers::{engine_timers_step, spawn_engine_timers, ENGINE_TIMER_TICK_MS};
 
 #[cfg(test)]
 mod tests {
