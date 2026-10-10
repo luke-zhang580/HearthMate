@@ -18,16 +18,16 @@
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
 use hm_core::ipc::IpcResult;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tauri::{AppHandle, Manager as _, Window};
 
 use crate::context::AppContext;
-use crate::ipc::validate::RateLimiter;
+// 限流闸 `RendererLogGate` 与它的窗口常量搬到 L0 叶子 `crate::renderer_log_gate`（WP-2C B4：`context` 持有它，
+// 不能向上引用 ipc）；旧路径保留。
+pub use crate::renderer_log_gate::{
+    RendererLogGate, RENDERER_LOG_MAX_PER_WINDOW, RENDERER_LOG_WINDOW_MS,
+};
 
-/// 限流窗口。
-pub const RENDERER_LOG_WINDOW_MS: i64 = 1000;
-/// 每个窗口最多放行几条。
-pub const RENDERER_LOG_MAX_PER_WINDOW: usize = 20;
 /// 单条正文上限（字符）；前端先截一次，这里再兜底。
 pub const RENDERER_LOG_MAX_CHARS: usize = 4000;
 
@@ -75,46 +75,6 @@ pub fn parse_renderer_log(raw: Option<&Value>) -> Option<RendererLogEntry> {
     }
     let message = message.trim_end().to_string();
     (!message.is_empty()).then_some(RendererLogEntry { level, message })
-}
-
-/// 限流闸 + 计数。
-#[derive(Debug)]
-pub struct RendererLogGate {
-    limiter: RateLimiter,
-    accepted: u64,
-    dropped: u64,
-    dropped_since_accept: u64,
-}
-
-impl Default for RendererLogGate {
-    fn default() -> Self {
-        RendererLogGate {
-            limiter: RateLimiter::new(RENDERER_LOG_WINDOW_MS, RENDERER_LOG_MAX_PER_WINDOW),
-            accepted: 0,
-            dropped: 0,
-            dropped_since_accept: 0,
-        }
-    }
-}
-
-impl RendererLogGate {
-    /// 放行返回 `Some(自上一条放行以来丢了几条)`；超额返回 `None` 并计一次 `dropped`。
-    pub fn admit(&mut self, now_ms: i64) -> Option<u64> {
-        if self.limiter.allow(now_ms) {
-            self.accepted += 1;
-            Some(std::mem::take(&mut self.dropped_since_accept))
-        } else {
-            self.dropped += 1;
-            self.dropped_since_accept += 1;
-            None
-        }
-    }
-
-    /// `{ accepted, dropped }`（诊断包用）。
-    #[must_use]
-    pub fn stats(&self) -> Value {
-        json!({ "accepted": self.accepted, "dropped": self.dropped })
-    }
 }
 
 /// 当前计数快照（`state.redacted.json` 的 `rendererLog`）。

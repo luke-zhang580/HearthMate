@@ -618,45 +618,9 @@ pub fn parse_overlay_notice(raw: Option<&Value>) -> Option<Value> {
 
 /* ───────────────────────────── 限流 ───────────────────────────── */
 
-/// 滑动窗口限流（TS `RateLimiter`）。
-///
-/// 卡面详情对所有窗口角色开放，且品质卡会触发官网插画外联。悬浮层 hover 一路划过去
-/// 就能打出几十次请求。这里只限**外联**那一段：本地卡牌数据照常返回。
-#[derive(Debug)]
-pub struct RateLimiter {
-    hits: Vec<i64>,
-    window_ms: i64,
-    max: usize,
-}
-
-impl RateLimiter {
-    #[must_use]
-    pub fn new(window_ms: i64, max: usize) -> Self {
-        RateLimiter {
-            hits: Vec::new(),
-            window_ms,
-            max,
-        }
-    }
-
-    /// 允许则记一次并返回 `true`；超额返回 `false`（**不记**，避免把窗口一直顶满）。
-    pub fn allow(&mut self, now: i64) -> bool {
-        let from = now - self.window_ms;
-        if self.hits.first().is_some_and(|t| *t < from) {
-            self.hits.retain(|t| *t >= from);
-        }
-        if self.hits.len() >= self.max {
-            return false;
-        }
-        self.hits.push(now);
-        true
-    }
-
-    #[must_use]
-    pub fn pending(&self) -> usize {
-        self.hits.len()
-    }
-}
+// 滑动窗口限流器本体搬到 L0 叶子 `crate::renderer_log_gate`（WP-2C B4：渲染层日志闸要用它，
+// 不能反向引用 ipc）；旧路径保留。卡面外联那组缺省窗口仍在这里（同 crate 内给它补 `Default`）。
+pub use crate::renderer_log_gate::RateLimiter;
 
 impl Default for RateLimiter {
     fn default() -> Self {

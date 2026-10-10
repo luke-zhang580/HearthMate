@@ -191,7 +191,7 @@ pub struct Ctx {
     /// `last_clipboard_text`、不清这个：补扫重推横幅，但同一卡组码不再发系统通知。
     pub last_announced_deck: String,
     /// 剪贴板轮询的节拍与循环代际（写：`clipboard::sync_clipboard_watch`）
-    pub clipboard_watch: crate::clipboard::ClipboardWatch,
+    pub clipboard_watch: ClipboardWatch,
 
     // --- 悬浮层（写：overlay.rs / ipc::shell） ---
     /// **期望的**「忽略鼠标」状态（前端请求 + 锁定态算出来的那个）
@@ -355,9 +355,65 @@ fn panel_slot(panel: crate::policy::ExtraPanel) -> usize {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShellPlane {
     /// OBS / Twitch / HTTP 覆盖页的进帧状态（不含带 token 的地址）
-    pub integrations: crate::integrations::IntegrationsFrame,
+    pub integrations: IntegrationsFrame,
     /// `panel-deck` 窗口存在且渲染层已 `renderer-ready`（TS `extraDeckWindowReady()`）
     pub extra_deck_window_ready: bool,
+}
+
+/* ─────────── 住在上下文里的纯数据状态（从 integrations / clipboard 搬来，WP-2C B4：context 不向上引用它们） ─────────── */
+
+/// 三个集成进帧的状态快照（`AppState.hs` 的 8 个字段的原料，C1-01）。
+///
+/// 发布在 [`AppContext::shell_plane`] 上，帧装配在 `Ctx` 锁外取；
+/// 「开关没开就不下发」的 `whenEnabled` 口径在 [`IntegrationsFrame::hs_fields`] 里套。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IntegrationsFrame {
+    pub obs_connected: bool,
+    pub obs_foreign_recording: bool,
+    /// OBS 认证熔断（缺密码 / 错密码）
+    pub obs_auth_failed: bool,
+    pub obs_remote_blocked: bool,
+    pub twitch_connected: bool,
+    /// Twitch 登录失败原文（截断 200 字符）
+    pub twitch_auth_error: Option<String>,
+    pub http_overlay_ready: bool,
+    pub http_overlay_token_reset: bool,
+}
+
+/// 剪贴板轮询循环的调度状态（住在 `Ctx` 里）。
+///
+/// 代际是**单调递增的计数**，不是节拍值（A2-12）：旧实现拿节拍当代际，节拍 A → B → A
+/// 在旧循环的一个周期内翻转（隐藏到托盘 ↔ 炉石起停）时，旧 A 循环醒来看到节拍又等于 A
+/// 便接着跑，与新起的 A 循环并存，重复轮询逐次累积。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClipboardWatch {
+    /// 当前节拍（ms）；0 = 停
+    pub interval: u64,
+    /// 最新那条循环的代际；每起一条新循环 +1
+    pub generation: u64,
+}
+
+impl ClipboardWatch {
+    /// 按期望节拍重排：没变 → `None`；变了 → 该起一条新循环，返回它的代际。
+    pub fn retune(&mut self, want: u64) -> Option<u64> {
+        if self.interval == want {
+            return None;
+        }
+        self.interval = want;
+        self.generation += 1;
+        Some(self.generation)
+    }
+
+    /// 关掉监听：在跑的循环全部退场。
+    pub fn stop(&mut self) {
+        self.interval = 0;
+    }
+
+    /// `generation` 这条循环还该不该跑。
+    #[must_use]
+    pub fn is_current(&self, generation: u64) -> bool {
+        self.interval != 0 && self.generation == generation
+    }
 }
 
 /* ───────────────────────────── 设置到达序 ───────────────────────────── */
@@ -581,7 +637,7 @@ pub struct AppContext {
     /// 锁序：本锁 → `Ctx`；**`Ctx` 锁内不得取本锁**。
     overlay_ignore_apply: Mutex<()>,
     /// 渲染层日志限流闸（C1-10，原 `ipc::renderer_log` 的进程级 `static GATE`）。**叶子锁**。
-    renderer_log_gate: Mutex<crate::ipc::renderer_log::RendererLogGate>,
+    renderer_log_gate: Mutex<crate::renderer_log_gate::RendererLogGate>,
     /// WP-3A（D-12）：锁定态「按住 Alt 临时交互」是否生效中。原子量、锁外：
     /// 60 fps 穿透轮询写，`overlay-set-ignore` 命令线程读（见 [`AppContext::overlay_peek`]）。
     overlay_peek: AtomicBool,
@@ -631,7 +687,7 @@ impl AppContext {
                     auto_launch_error: None,
                     last_clipboard_text: String::new(),
                     last_announced_deck: String::new(),
-                    clipboard_watch: crate::clipboard::ClipboardWatch::default(),
+                    clipboard_watch: ClipboardWatch::default(),
                     // 建窗时就是忽略鼠标的（createOverlayWindow 里 setIgnoreMouseEvents(true)）
                     overlay_ignoring: true,
                     overlay_ignoring_applied: None,
@@ -671,7 +727,7 @@ impl AppContext {
             shell: Mutex::new(ShellPlane::default()),
             settings_order: SettingsSequencer::default(),
             overlay_ignore_apply: Mutex::new(()),
-            renderer_log_gate: Mutex::new(crate::ipc::renderer_log::RendererLogGate::default()),
+            renderer_log_gate: Mutex::new(crate::renderer_log_gate::RendererLogGate::default()),
             overlay_peek: AtomicBool::new(false),
         }
     }
@@ -1074,7 +1130,7 @@ impl AppContext {
     /// 借出渲染层日志限流闸（C1-10）。叶子锁：闭包里只做计数，不取别的锁。
     pub fn renderer_log_gate<T>(
         &self,
-        f: impl FnOnce(&mut crate::ipc::renderer_log::RendererLogGate) -> T,
+        f: impl FnOnce(&mut crate::renderer_log_gate::RendererLogGate) -> T,
     ) -> T {
         let mut gate = self
             .renderer_log_gate

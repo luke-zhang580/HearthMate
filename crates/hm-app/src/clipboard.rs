@@ -28,41 +28,9 @@ use tauri_plugin_clipboard_manager::ClipboardExt as _;
 
 use crate::context::AppContext;
 
-/// 剪贴板轮询循环的调度状态（住在 `Ctx` 里）。
-///
-/// 代际是**单调递增的计数**，不是节拍值（A2-12）：旧实现拿节拍当代际，节拍 A → B → A
-/// 在旧循环的一个周期内翻转（隐藏到托盘 ↔ 炉石起停）时，旧 A 循环醒来看到节拍又等于 A
-/// 便接着跑，与新起的 A 循环并存，重复轮询逐次累积。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ClipboardWatch {
-    /// 当前节拍（ms）；0 = 停
-    pub interval: u64,
-    /// 最新那条循环的代际；每起一条新循环 +1
-    pub generation: u64,
-}
-
-impl ClipboardWatch {
-    /// 按期望节拍重排：没变 → `None`；变了 → 该起一条新循环，返回它的代际。
-    pub fn retune(&mut self, want: u64) -> Option<u64> {
-        if self.interval == want {
-            return None;
-        }
-        self.interval = want;
-        self.generation += 1;
-        Some(self.generation)
-    }
-
-    /// 关掉监听：在跑的循环全部退场。
-    pub fn stop(&mut self) {
-        self.interval = 0;
-    }
-
-    /// `generation` 这条循环还该不该跑。
-    #[must_use]
-    pub fn is_current(&self, generation: u64) -> bool {
-        self.interval != 0 && self.generation == generation
-    }
-}
+// 轮询调度状态 `ClipboardWatch`（纯数据、住在 `Ctx` 里）搬到 `crate::context`（WP-2C B4：context 不向上引用 clipboard）；
+// 旧路径保留。
+pub use crate::context::ClipboardWatch;
 
 /// 扫一次剪贴板（TS `pollClipboard`）。读失败静默忽略。
 pub fn poll_clipboard(app: &AppHandle) {
