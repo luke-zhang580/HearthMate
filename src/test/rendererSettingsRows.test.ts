@@ -809,7 +809,10 @@ test('IR-G1c-06：SETTING_ROWS 的 min/max 与选项值域，与 Rust SETTING_NU
   )) {
     numRanges.set(m[1]!, { min: Number(m[2]), max: Number(m[3]) });
   }
-  assert.ok(numRanges.size >= 5, `只从 settings_rules.rs 解析出 ${numRanges.size} 条 SETTING_NUM_RANGES`);
+  assert.ok(
+    numRanges.size >= 5,
+    `只从 settings_rules.rs 解析出 ${numRanges.size} 条 SETTING_NUM_RANGES`,
+  );
 
   /** `fn <name>` 的函数体里 `"key" => &[...]` 这类 match 分支，取出 key → 值列表。 */
   function parseMatchArms(fnName: string): Map<string, string[]> {
