@@ -9,15 +9,14 @@
 //! | clippy | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`（含 xtask） | rust.yml linux |
 //! | clippy-hm-ui | hm-ui 按 `wasm32-unknown-unknown` 的 clippy `-D warnings` | rust.yml linux（外审 A4 起） |
 //! | lint-attrs | `cargo xtask lint-attrs` | rust.yml linux |
+//! | de-npm-check | `cargo xtask de-npm-check`（去 npm 判据：仓库里不许再有 JS 工具链的入口；r15 删 TS / 去 npm 后转绿才进本地） | rust.yml linux |
 //! | mod-cycles | `cargo xtask mod-cycles --check`（模块环棘轮，`xtask/mod-cycles.json`；WP-2C P0-1） | rust.yml linux |
 //! | i18n-audit | `cargo xtask i18n-audit --check` | ci.yml |
 //! | golden-diff | `cargo xtask golden-diff --audit --full`（push 审全部历史，同 CI push 口径） | rust.yml golden-audit |
 //! | notices | `cargo xtask notices --check`（cargo metadata，不编译） | rust.yml linux |
 //! | tests | `cargo xtask min-tests --run`（根工作区 + hm-ui 原生的 cargo test，再判用例数下限） | rust.yml linux（test） |
 //!
-//! CI 专属、本地不跑的：windows-gnu 交叉 clippy（要 mingw-w64）、覆盖率、出包与体积（要 release 产物）、去 npm 判据
-//! `cargo xtask de-npm-check`（rust.yml linux；r15 收尾期仓库里还有 TS 残留时它是红的，放进本地会挡住所有推送，
-//! 判据转绿后再议）。
+//! CI 专属、本地不跑的：windows-gnu 交叉 clippy（要 mingw-w64）、覆盖率、出包与体积（要 release 产物）。
 //! 「CI 有的门禁本地也要有」由本文件的 `ci_gates_are_covered` 用例锁住（接替 toolchainConfig 的 Q1 锁）。
 //!
 //! **重型任务**：clippy 与 cargo test 要编译整个工作区。共享开发机上先 `export HM_HEAVY=<全机锁脚本的路径>`：设了它，每个重型步骤（clippy、cargo test 的每一套）各自经它
@@ -110,6 +109,7 @@ pub(crate) const STEPS: &[Step] = &[
         true,
     ),
     xtask("lint-attrs", &["lint-attrs"]),
+    xtask("de-npm-check", &["de-npm-check"]),
     xtask("mod-cycles", &["mod-cycles", "--check"]),
     xtask("i18n-audit", &["i18n-audit", "--check"]),
     xtask("golden-diff", &["golden-diff", "--audit", "--full"]),
@@ -254,7 +254,7 @@ mod tests {
     /// 接替 toolchainConfig「Q1：pre-push 与 CI 的门禁口径逐条一致」：rust.yml / ci.yml（push / PR 门禁）里
     /// 每一条 `cargo fmt|clippy|test` 都要么与本地某一步逐字相同，要么登记成 CI 专属并写明原因；
     /// CI 里的 i18n 审计、金标审计、第三方声明核对、lint 属性守卫、模块环棘轮（只认 xtask 写法）本地都有对应步骤；
-    /// 去 npm 判据 de-npm-check 是 CI 专属（见模块头注释），这里只锁 rust.yml 确实在跑它。
+    /// 去 npm 判据 de-npm-check 本地也跑，且 rust.yml 必须在跑它（不许从 CI 里悄悄消失）。
     #[test]
     fn ci_gates_are_covered() {
         let root = util::repo_root().unwrap();
@@ -310,6 +310,7 @@ mod tests {
             ),
             (r"xtask (?:rust-)?lint-attrs", "lint-attrs"),
             (r"xtask mod-cycles", "mod-cycles"),
+            (r"xtask (?:de-npm-check|no-npm)", "de-npm-check"),
         ] {
             if Regex::new(ci_pattern).unwrap().is_match(&ci) {
                 assert!(
@@ -318,7 +319,7 @@ mod tests {
                 );
             }
         }
-        // 去 npm 判据（r15 ci-denpm 接入 rust.yml linux 作业）：CI 专属，但不许从 CI 里悄悄消失
+        // 去 npm 判据（r15 ci-denpm 接入 rust.yml linux 作业）：本地有对应步骤，CI 里也不许悄悄消失
         assert!(
             ci.contains("run: cargo xtask de-npm-check\n"),
             "rust.yml 要跑 `cargo xtask de-npm-check`（去 npm 判据）"
@@ -341,6 +342,7 @@ mod tests {
                 "clippy",
                 "clippy-hm-ui",
                 "lint-attrs",
+                "de-npm-check",
                 "mod-cycles",
                 "i18n-audit",
                 "golden-diff",
@@ -358,8 +360,8 @@ mod tests {
             describe(&STEPS[2]),
             "cargo clippy --locked --workspace --all-targets --all-features -- -D warnings（重型，经 $HM_HEAVY）"
         );
-        assert_eq!(describe(&STEPS[5]), "cargo xtask mod-cycles --check");
-        assert_eq!(describe(&STEPS[9]), "cargo xtask min-tests --run");
+        assert_eq!(describe(&STEPS[6]), "cargo xtask mod-cycles --check");
+        assert_eq!(describe(&STEPS[10]), "cargo xtask min-tests --run");
     }
 
     #[test]

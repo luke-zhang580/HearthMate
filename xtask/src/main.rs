@@ -130,7 +130,7 @@ const TASKS: &[Task] = &[
     Task {
         names: &["pre-push"],
         run: tasks::pre_push::run,
-        about: "推送前的 Rust 门禁组合：fmt → clippy（含 hm-ui wasm32）→ lint-attrs → mod-cycles → i18n-audit → golden-diff → notices → min-tests；重型步骤经 $HM_HEAVY",
+        about: "推送前的 Rust 门禁组合：fmt → clippy（含 hm-ui wasm32）→ lint-attrs → de-npm-check → mod-cycles → i18n-audit → golden-diff → notices → min-tests；重型步骤经 $HM_HEAVY",
     },
     Task {
         names: &["de-npm-check", "no-npm"],
