@@ -119,6 +119,8 @@ pub mod engine_host;
 pub mod engine_timers;
 pub mod hotkeys;
 pub mod hs_path;
+/// 集成共享错误类型（OBS / Twitch / HTTP 覆盖页 / 密钥库，WP-2C P3-4 自 `integrations` 拆出的 L0 叶子）。
+pub mod integration_error;
 pub mod ipc;
 /// 毒行跳过（外审 C5）：同一行让解析器连续 panic 3 次即跳过，不再无限次整段重放。
 pub mod line_guard;

@@ -1,5 +1,5 @@
 //! Twitch Device Code 授权（外部审阅 U6）：申请设备码 → 用户在 Twitch 页面输入代码 → 宿主按 `interval` 轮询拿令牌 →
-//! 写 `twitchOauth`（经设置写入凭据管理器）与续期记录（[`super::secrets::KEY_TWITCH_REFRESH`]）→ 过期前用 refresh token 续期。
+//! 写 `twitchOauth`（经设置写入凭据管理器）与续期记录（[`crate::secrets::KEY_TWITCH_REFRESH`]）→ 过期前用 refresh token 续期。
 //!
 //! # 应用 ID
 //!
@@ -1130,7 +1130,7 @@ impl AppAuthStore {
 
     fn with_secrets<R>(
         &self,
-        op: impl FnOnce(&dyn super::secrets::SecretStore) -> Result<R, super::IntegrationError>,
+        op: impl FnOnce(&dyn crate::secrets::SecretStore) -> Result<R, super::IntegrationError>,
     ) -> Result<R, &'static str> {
         let state = self
             .app
@@ -1181,15 +1181,15 @@ impl AuthStore for AppAuthStore {
     }
 
     fn read_record(&self) -> Result<Option<String>, &'static str> {
-        self.with_secrets(|s| s.get(super::secrets::KEY_TWITCH_REFRESH))
+        self.with_secrets(|s| s.get(crate::secrets::KEY_TWITCH_REFRESH))
     }
 
     fn write_record(&self, raw: &str) -> Result<(), &'static str> {
-        self.with_secrets(|s| s.set(super::secrets::KEY_TWITCH_REFRESH, raw))
+        self.with_secrets(|s| s.set(crate::secrets::KEY_TWITCH_REFRESH, raw))
     }
 
     fn delete_record(&self) -> Result<(), &'static str> {
-        self.with_secrets(|s| s.delete(super::secrets::KEY_TWITCH_REFRESH))
+        self.with_secrets(|s| s.delete(crate::secrets::KEY_TWITCH_REFRESH))
     }
 }
 

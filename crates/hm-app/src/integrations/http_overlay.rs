@@ -67,8 +67,11 @@ pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 pub const CONNECTION_TIMEOUT: Duration = Duration::from_secs(15);
 /// 并发连接上限（Node 的 `server.maxConnections`）。
 pub const MAX_CONNECTIONS: usize = 32;
-/// token 的十六进制长度（16 字节随机数）。
-pub const TOKEN_HEX_LEN: usize = 32;
+// 覆盖页 token 的四个函数与长度常量已下沉（WP-2C W3 / P3-4），让 L1 的 `crate::secrets` 不再引用本模块：
+// 纯判据（长度常量、形状校验、是否需要写回）进 `hm_domain::text`，要随机数的两个（生成、归一）进
+// `crate::secrets`（覆盖页 token 的读取 / 轮换本就在那里）。这里留 `pub use`，老路径照常解析。
+pub use crate::secrets::{new_token, normalize_or_new_token};
+pub use hm_domain::text::{http_overlay_token_needs_persist, token_is_well_formed, TOKEN_HEX_LEN};
 
 /* ═════════════════════════════════ 下发 JSON ═════════════════════════════════ */
 
@@ -201,13 +204,6 @@ pub fn http_overlay_listen_port(raw: i64) -> u16 {
         .unwrap_or(DEFAULT_HTTP_OVERLAY_PORT)
 }
 
-/// 磁盘上的 token 与内存不一致才重写，避免每次 sync 都打盘
-/// （`httpOverlay.ts:78 httpOverlayTokenNeedsPersist`）。
-#[must_use]
-pub fn http_overlay_token_needs_persist(has_store: bool, persisted: &str, current: &str) -> bool {
-    has_store && persisted != current
-}
-
 /// 未启用 / 启动失败 / 尚未监听时不下发 URL（token 不进广播）
 /// （`httpOverlay.ts:87 httpOverlayUrlIfReady`）。
 #[must_use]
@@ -216,29 +212,6 @@ pub fn http_overlay_url_if_ready(enabled: bool, failed: bool, url: Option<&str>)
         return None;
     }
     url.filter(|u| !u.is_empty()).map(str::to_owned)
-}
-
-/// token 合法形状：32 位十六进制（大小写不限）。
-#[must_use]
-pub fn token_is_well_formed(token: &str) -> bool {
-    token.len() == TOKEN_HEX_LEN && token.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-/// 生成 / 归一 token：合法的 32 hex 转小写沿用，否则重新随机
-/// （`httpOverlay.ts:403` 构造函数与 `421 rotateToken` 同一口径）。
-#[must_use]
-pub fn normalize_or_new_token(candidate: Option<&str>) -> String {
-    match candidate {
-        Some(t) if token_is_well_formed(t) => t.to_ascii_lowercase(),
-        _ => new_token(),
-    }
-}
-
-/// 新的随机 token（16 字节 → 32 hex）。
-#[must_use]
-pub fn new_token() -> String {
-    let bytes: [u8; 16] = rand::random();
-    hex::encode(bytes)
 }
 
 /// 常量时间比较 token：先各自 SHA-256 对齐长度，长度差异不泄露时序
@@ -572,7 +545,7 @@ pub struct HttpOverlayConfig {
     pub port: u16,
     /// 页面语言
     pub lang: Lang,
-    /// 跨 start/stop 稳定的访问 token（由 [`super::secrets`] 持久化）
+    /// 跨 start/stop 稳定的访问 token（由 [`crate::secrets`] 持久化）
     pub token: String,
 }
 
@@ -897,7 +870,7 @@ impl HttpOverlayIntegration {
 
     /// 轮换 token：旧地址立即失效，新地址可用（`httpOverlay.ts:421 rotateToken`）。
     ///
-    /// 返回新 token（调用方负责落盘，见 [`super::secrets`]）。
+    /// 返回新 token（调用方负责落盘，见 [`crate::secrets`]）。
     ///
     /// # Errors
     ///

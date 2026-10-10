@@ -28,7 +28,7 @@
 //! | `httpOverlay.ts:buildDeckHtml` / `escapeHtml` | [`http_overlay::build_deck_html`] / [`http_overlay::escape_html`] | HTML/CSS/JS 模板整段搬 |
 //! | `httpOverlay.ts:deckToOverlayJson` | [`http_overlay::OverlayDeckJson::from_deck_vm`] | |
 //! | `httpOverlay.ts:HttpOverlayServer` | [`http_overlay::HttpOverlayIntegration`] | `axum` |
-//! | `mainIntegrations.ts:encryptSecretForDisk` / `decryptSecretFromDisk` | [`secrets`] 整模块 | `safeStorage` → `keyring`，见 §4 |
+//! | `mainIntegrations.ts:encryptSecretForDisk` / `decryptSecretFromDisk` | [`crate::secrets`] 整模块 | `safeStorage` → `keyring`，见 §4 |
 //! | `streamerMode.ts` + `shared/streamer.ts` | [`streamer`] 整模块 | 纯函数 |
 //!
 //! 未搬（属于别的包）：`mainIntegrations.ts` 里的 `MemoryReaderService` 编排（→ `hm-memory` /
@@ -79,11 +79,11 @@
 //! - **令牌获取与续期**（r15 外部审阅 U6，[`twitch_auth`]）：设置页「连接 Twitch」走 OAuth Device Code
 //!   授权（公开客户端，只要构建时注入的 `HM_TWITCH_CLIENT_ID`，**不要** client secret），拿到的令牌经
 //!   宿主写设置（`crate::ipc::core::write_host_settings`）落 `twitchOauth`，refresh token 与到期时刻进
-//!   集成密钥库（[`secrets::KEY_TWITCH_REFRESH`]）；续期线程到期前 15 分钟用 refresh token 换新令牌。
+//!   集成密钥库（[`crate::secrets::KEY_TWITCH_REFRESH`]）；续期线程到期前 15 分钟用 refresh token 换新令牌。
 //!   用户手工换过令牌（指纹对不上）或授权被撤销时丢弃续期记录，回到上一条的「停重连、等用户改设置」。
 //!   没配应用 ID 的构建不发任何请求，只剩手工粘贴。仍不用 `twitch-irc` 的 `refreshing-token-*` 特性
 //!   （它要 client secret）。
-//! - 令牌只在内存与密钥库（[`secrets`]）里是明文，出站只出现在 `PASS` 行；日志与
+//! - 令牌只在内存与密钥库（[`crate::secrets`]）里是明文，出站只出现在 `PASS` 行；日志与
 //!   状态广播一律不带令牌（`AppSettings.twitchOauth` 的脱敏由设置页 `redactedSettings` 负责）。
 //!
 //! ## 4. 为什么 Twitch 不用 `twitch-irc` crate
@@ -117,8 +117,8 @@ pub mod twitch;
 pub mod twitch_auth;
 
 // 密钥存储已提到顶层 `crate::secrets`（WP-2C W2 / P2-3，切法 B8）。垫片：老路径
-// `crate::integrations::secrets::…`（`settings.rs`、本目录的 `host.rs` / `twitch_auth.rs`）照常解析；
-// W3 调用点包把调用方改到 `crate::secrets` 后删。
+// `crate::integrations::secrets::…` 照常解析。本目录的 `host.rs` / `twitch_auth.rs` 已由 W3 / P3-4 改直引，
+// 只剩 `settings.rs`（W3 / P3-1）；它合入后删。
 pub use crate::secrets;
 
 /// 今日战绩（`archive/electron-ts:src/main/matchRecord.ts:todayRecordFrom` 的返回形状 `{ w, l }`，
@@ -250,67 +250,10 @@ pub fn runtime_handle() -> tokio::runtime::Handle {
         .unwrap_or_else(|_| tauri::async_runtime::handle().inner().clone())
 }
 
-/// 三个集成共享的错误类型。
-///
-/// 运行期一律 `Result`，不 `unwrap`（规格 §2.4）。
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum IntegrationError {
-    /// OBS 地址不是本机且未 opt-in `obsAllowRemote`（A-18）。
-    #[error("OBS 地址非本机且未开启 obsAllowRemote：{0}")]
-    ObsRemoteBlocked(String),
-    /// OBS 地址不是合法的 `ws://host:port` / `wss://host:port`（`wss` 走 TLS，IR-D-14）。
-    #[error("OBS 地址无法解析为 ws/wss 端点：{0}")]
-    ObsBadUrl(String),
-    /// Twitch 频道 / 昵称 / 令牌没通过白名单。
-    #[error(
-        "Twitch 配置未通过白名单校验（channel/nick 需 ^[a-z0-9_]{{1,25}}$，oauth 需字母数字）"
-    )]
-    TwitchBadConfig,
-    /// rustls 客户端配置构建失败（协议版本集合非法等）。
-    #[error("Twitch TLS 配置失败：{0}")]
-    TwitchTls(String),
-    /// 监听 127.0.0.1:port 失败（端口被占用等）。
-    #[error("HTTP 覆盖页监听 127.0.0.1:{port} 失败：{source}")]
-    HttpOverlayListen {
-        /// 监听端口
-        port: u16,
-        /// 底层 IO 错误
-        #[source]
-        source: std::io::Error,
-    },
-    /// 密钥库读写失败。
-    #[error("密钥库操作失败（{op}）：{detail}")]
-    Secret {
-        /// 操作名（get / set / delete）
-        op: &'static str,
-        /// 后端给的原因
-        detail: String,
-    },
-    /// 集成尚未 `start()`。
-    #[error("集成未启动")]
-    NotStarted,
-}
-
-impl IntegrationError {
-    /// 「预期态」（IR-D-12）：已经经 `AppState.hs` 的字段呈现给用户，不算设置副作用失败。
-    ///
-    /// | 变体 | 呈现在 |
-    /// | --- | --- |
-    /// | `ObsRemoteBlocked`（非本机地址且未 opt-in） | `hs.obsRemoteBlocked` |
-    /// | `TwitchBadConfig`（频道 / 令牌还没填，或没过白名单） | `hs.twitchConnected = false` |
-    /// | `HttpOverlayListen`（端口被占用等） | `hs.httpOverlayReady = false` |
-    ///
-    /// TS 的三个 `sync*` 用 try/catch 吞掉这些情形、只打 warn。Rust 旧实现让它们把整次同步标成
-    /// 失败：刚打开 Twitch、还没填频道时，每改一次集成设置都弹「已保存，但部分功能未生效」。
-    #[must_use]
-    pub fn is_expected_state(&self) -> bool {
-        matches!(
-            self,
-            Self::ObsRemoteBlocked(_) | Self::TwitchBadConfig | Self::HttpOverlayListen { .. }
-        )
-    }
-}
+// 三个集成共享的错误类型已提到顶层叶子模块 `crate::integration_error`（WP-2C W3 / P3-4），让 L1 的
+// `crate::secrets` 不再经本模块取错误类型。这里留 `pub use`，本目录与外部的 `crate::integrations::IntegrationError`
+// / `super::IntegrationError` 照常解析。
+pub use crate::integration_error::IntegrationError;
 
 /// 三个集成之一（IR-D-12：同步失败按集成归属到设置副作用的步骤名）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
