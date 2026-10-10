@@ -280,8 +280,7 @@ const FONT_GATE_JS: &str = r"(() => {
 /// 「真字体到了」：副标题 chip 与对手手牌标记胶囊的字号突然变大（加一张样式表，不经任何宿主帧 / 视口变化）。
 /// 走 CSSOM 的可构造样式表（`adoptedStyleSheets`）：悬浮层页 CSP 是 `style-src 'self'`，插 `<style>` 元素会被拦下、
 /// 字号根本不变（wsmoke @0ccbd988 实测 W-10「放行前改大字号没有溢出」）；CSSOM 不受 style-src 管。
-const LATE_FONT_JS: &str =
-    "(() => { const sh = new CSSStyleSheet(); \
+const LATE_FONT_JS: &str = "(() => { const sh = new CSSStyleSheet(); \
      sh.replaceSync('#opp-sub .sub-chip, #deck-sub .sub-chip { font-size: 40px !important; } \
      #opp-hand-markers-chips .ohm-chip { font-size: 30px !important; }'); \
      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sh]; return true; })()";
