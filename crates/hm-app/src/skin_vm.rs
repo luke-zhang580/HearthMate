@@ -29,7 +29,9 @@
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use hm_core::skin::{advanced_json_issues, skin_frame_vm, SkinIssue, SkinIssueVM, SkinSettings};
+use hm_core::skin::{
+    advanced_json_issues, skin_frame_vm, SkinIssue, SkinIssueVM, SkinSettings, SkinTone,
+};
 use hm_core::types::AppSettings;
 use serde_json::{Map, Value};
 
@@ -218,6 +220,25 @@ pub fn skin_shard(settings_rev: u64, settings: &Arc<Value>) -> ShardValue {
     shard
 }
 
+/// 主窗原生标题栏该用的明暗（UI5）：入参是 [`skin_shard`] 的值（`SkinFrameVM` 的 JSON），按**有效基底**判。
+///
+/// - 基底「跟随系统」（分片带 `autoLight`）→ `None`，标题栏跟系统走。不能按其中一套的明暗钉死：Windows 上
+///   `set_theme` 会连 WebView2 的 `prefers-color-scheme` 一起改，钉死后渲染层按系统偏好挑 `main` / `autoLight`
+///   就永远挑同一套；
+/// - 其余按主窗**真实底色**的明暗（`main.base`，IR-E2-06，不是名义基底——深色基底配浅色自定义底色时是浅）；
+/// - 形状不对（序列化失败兜底的 `null` 等）→ `None`，退回跟系统，不乱钉。
+#[must_use]
+pub fn title_bar_theme(skin: &Value) -> Option<tauri::Theme> {
+    if skin.get("autoLight").is_some_and(|v| !v.is_null()) {
+        return None;
+    }
+    let base = skin.get("main")?.get("base")?;
+    match serde_json::from_value::<SkinTone>(base.clone()).ok()? {
+        SkinTone::Dark => Some(tauri::Theme::Dark),
+        SkinTone::Light => Some(tauri::Theme::Light),
+    }
+}
+
 /// `set-setting` 写入闸：补丁里的 `skinAdvancedJson` 没过皮肤校验就摘掉（其余键照写），回摘掉的原因。
 ///
 /// `None` = 没摘（补丁里没有这个键，或它过了闸）；`Some(原因)`（非空）= 摘掉了，调用方把原因随回包回给渲染层
@@ -288,6 +309,58 @@ mod tests {
             *v,
             serde_json::to_value(skin_frame_vm(&inputs, opacity)).expect("序列化")
         );
+    }
+
+    /// UI5：主窗标题栏按有效基底定明暗——深 / 浅基底钉死，跟随系统交还系统（`None`）。
+    #[test]
+    fn title_bar_theme_follows_effective_base() {
+        let theme = |patch: Value| title_bar_theme(&shard_of(41, patch).value);
+        assert_eq!(theme(json!({})), Some(tauri::Theme::Dark), "出厂深色");
+        assert_eq!(
+            theme(json!({ "skinBase": "dark" })),
+            Some(tauri::Theme::Dark)
+        );
+        assert_eq!(
+            theme(json!({ "skinBase": "light" })),
+            Some(tauri::Theme::Light)
+        );
+        // 用户自挑的浅底色压过深色基底（D2-01）：真实底色浅，标题栏也浅
+        assert_eq!(
+            theme(json!({ "skinBase": "dark", "skinBgMode": "color", "skinBgColor": "#fafaf0" })),
+            Some(tauri::Theme::Light)
+        );
+        assert_eq!(theme(json!({ "skinBase": "auto" })), None, "跟随系统");
+    }
+
+    /// 判的是真实底色（`main.base`），不是名义基底；`autoLight` 只要在就交还系统；形状不对不乱钉。
+    #[test]
+    fn title_bar_theme_reads_the_real_surface_tone() {
+        // 名义深色、真实底色浅（浅色自定义底色）：分片里 main.base 已是 light
+        assert_eq!(
+            title_bar_theme(&json!({ "main": { "base": "light" } })),
+            Some(tauri::Theme::Light)
+        );
+        // auto 下两套明暗哪怕一样也不钉（钉了会改掉 WebView2 的 prefers-color-scheme）
+        assert_eq!(
+            title_bar_theme(&json!({
+                "main": { "base": "dark" },
+                "autoLight": { "main": { "base": "dark" } },
+            })),
+            None
+        );
+        assert_eq!(
+            title_bar_theme(&json!({ "main": { "base": "dark" }, "autoLight": null })),
+            Some(tauri::Theme::Dark),
+            "autoLight 为 null 视同缺省"
+        );
+        for bad in [
+            Value::Null,
+            json!({}),
+            json!({ "main": {} }),
+            json!({ "main": { "base": "dim" } }),
+        ] {
+            assert_eq!(title_bar_theme(&bad), None, "{bad}");
+        }
     }
 
     /// 版本号 = 皮肤输入指纹：改别的设置键不变（不重发），改皮肤键 / overlayOpacity 才变。

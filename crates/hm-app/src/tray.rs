@@ -8,7 +8,9 @@
 //! | `trayIcon.encodePng` / `trayIconDataUrl` | **不需要**：Tauri 的 [`tauri::image::Image`] 直接吃 RGBA，省掉 PNG 编码 |
 //!
 //! 图形与 `src/renderer/icons.svg` 的 `i-deck` 同一语义：一张带顶部色带的卡牌轮廓，
-//! 4× 超采样后降采样，16/32 px 下边缘干净，且随包零资源文件。
+//! 4× 超采样后降采样，按主屏缩放出 16–48 px 各档（UI11），边缘干净，且随包零资源文件。
+
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
@@ -18,8 +20,15 @@ use tauri::{AppHandle, Manager as _};
 use crate::blocking::OnBlockingPool;
 use crate::context::AppContext;
 
-/// 托盘图标尺寸：Windows 托盘按 DPI 取 16/20/24/32，给 32 让系统自己缩。
+/// 托盘图标的兜底尺寸：读不到主屏缩放时用它（给 32 让系统自己缩，UI11 之前的唯一一档）。
 pub const TRAY_ICON_SIZE: usize = 32;
+/// 托盘图标的设计尺寸（100% 缩放下 Windows 托盘的小图标边长 `SM_CXSMICON`）。
+const TRAY_ICON_BASE: f64 = 16.0;
+/// 按 DPI 出图的档位（UI11）：100% / 125% / 150% / 200% / 300% 各一档；中间缩放取不小于需求的那档，
+/// 交给系统往下缩（往上放大发糊）。
+pub const TRAY_ICON_TIERS: [u32; 5] = [16, 20, 24, 32, 48];
+/// 当前托盘上那张图的边长（0 = 没有托盘）。缩放没变就不重设图标。
+static TRAY_ICON_SIDE: AtomicU32 = AtomicU32::new(0);
 /// 托盘实例 id。
 pub const TRAY_ID: &str = "hearthmate";
 
@@ -161,12 +170,56 @@ pub fn draw_tray_icon_bitmap(size: usize, scale: usize) -> Vec<u8> {
     downsample(&c, size, scale)
 }
 
-/// 托盘图标（Tauri 的 `Image` 直接吃 RGBA，不必编码成 PNG）。
+/// 主屏缩放 → 托盘图标边长（UI11）：`16 × 缩放` 取 [`TRAY_ICON_TIERS`] 里不小于它的最小一档（容差半个像素，
+/// 125% 的 20.0 不会因浮点误差跳到 24）；超过最大档取最大档；读不到 / 非法缩放回 [`TRAY_ICON_SIZE`]。
 #[must_use]
-pub fn tray_icon_image() -> Image<'static> {
-    let rgba = draw_tray_icon_bitmap(TRAY_ICON_SIZE, TRAY_SUPERSAMPLE);
-    let side = u32::try_from(TRAY_ICON_SIZE).unwrap_or(32);
+pub fn tray_icon_side_for_scale(scale: Option<f64>) -> u32 {
+    const FALLBACK: u32 = TRAY_ICON_SIZE as u32;
+    let Some(scale) = scale.filter(|s| s.is_finite() && *s > 0.0) else {
+        return FALLBACK;
+    };
+    let need = TRAY_ICON_BASE * scale - 0.5;
+    TRAY_ICON_TIERS
+        .iter()
+        .copied()
+        .find(|&side| f64::from(side) >= need)
+        .unwrap_or(TRAY_ICON_TIERS[TRAY_ICON_TIERS.len() - 1])
+}
+
+/// 托盘图标（Tauri 的 `Image` 直接吃 RGBA，不必编码成 PNG）；`side` 见 [`tray_icon_side_for_scale`]。
+#[must_use]
+pub fn tray_icon_image(side: u32) -> Image<'static> {
+    let rgba = draw_tray_icon_bitmap(side as usize, TRAY_SUPERSAMPLE);
     Image::new_owned(rgba, side, side)
+}
+
+/// 主屏此刻该用的托盘图标边长（托盘在主屏任务栏上）。问的是主线程：**不得在 [`AppContext::with`] 闭包里调**。
+fn primary_tray_icon_side(app: &AppHandle) -> u32 {
+    let scale = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| m.scale_factor());
+    tray_icon_side_for_scale(scale)
+}
+
+/// 显示器缩放变了：按主屏新缩放重出托盘图标（UI11；挂在 [`crate::windows::refit_on_display_change`] 上，
+/// 没有托盘或档位没变时什么也不做）。
+pub fn sync_tray_icon_scale(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    let side = primary_tray_icon_side(app);
+    if TRAY_ICON_SIDE.load(Ordering::Relaxed) == side {
+        return;
+    }
+    match tray.set_icon(Some(tray_icon_image(side))) {
+        Ok(()) => {
+            TRAY_ICON_SIDE.store(side, Ordering::Relaxed);
+            tracing::info!("[tray] 主屏缩放变化，托盘图标改用 {side} px");
+        }
+        Err(e) => tracing::warn!("[tray] 重设托盘图标失败：{e}"),
+    }
 }
 
 /// 建托盘（TS `createTray`）。已存在时是空操作。
@@ -180,8 +233,9 @@ pub fn create_tray(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let handle = app.clone();
+    let side = primary_tray_icon_side(app);
     let tray = TrayIconBuilder::with_id(TRAY_ID)
-        .icon(tray_icon_image())
+        .icon(tray_icon_image(side))
         .tooltip("HearthMate")
         .on_tray_icon_event(move |_tray: &TrayIcon, event| {
             crate::supervise::guard_main("托盘图标事件", || {
@@ -194,6 +248,7 @@ pub fn create_tray(app: &AppHandle) -> Result<(), String> {
         .build(app)
         .map_err(|e| e.to_string())?;
     let _ = tray;
+    TRAY_ICON_SIDE.store(side, Ordering::Relaxed);
     if let Some(ctx) = app.try_state::<AppContext>() {
         ctx.with(|c| c.tray_present = true);
     }
@@ -204,6 +259,7 @@ pub fn create_tray(app: &AppHandle) -> Result<(), String> {
 /// 拆托盘（TS `destroyTray`）。
 pub fn destroy_tray(app: &AppHandle) {
     if app.remove_tray_by_id(TRAY_ID).is_some() {
+        TRAY_ICON_SIDE.store(0, Ordering::Relaxed);
         if let Some(ctx) = app.try_state::<AppContext>() {
             ctx.with(|c| c.tray_present = false);
         }
@@ -442,8 +498,8 @@ mod tests {
     use std::cell::RefCell;
 
     use super::{
-        draw_tray_icon_bitmap, tray_toggle_steps, TrayToggle, TRAY_BAND, TRAY_BG, TRAY_CARD,
-        TRAY_ICON_SIZE,
+        draw_tray_icon_bitmap, tray_icon_side_for_scale, tray_toggle_steps, TrayToggle, TRAY_BAND,
+        TRAY_BG, TRAY_CARD, TRAY_ICON_SIZE, TRAY_ICON_TIERS,
     };
 
     /// 记录型 [`super::TrayToggleEffects`]：`result` 是注入的写设置结论。
@@ -552,9 +608,54 @@ mod tests {
         assert!(br > bb, "色带应当偏暖（R > B），实得 R={br} B={bb}");
     }
 
+    /// UI11：常见缩放各落到对应的那档（Windows 小图标边长 = 16 × 缩放）。
+    #[test]
+    fn tray_icon_side_follows_primary_scale() {
+        for (scale, side) in [
+            (1.0, 16),
+            (1.25, 20),
+            (1.5, 24),
+            (2.0, 32),
+            (3.0, 48),
+            // 中间缩放取不小于需求的那档，交给系统往下缩
+            (1.75, 32),
+            (2.5, 48),
+            // 比 100% 还小（远程桌面等）不再往下出图
+            (0.75, 16),
+            // 超过最大档封顶
+            (4.0, 48),
+        ] {
+            assert_eq!(tray_icon_side_for_scale(Some(scale)), side, "缩放 {scale}");
+        }
+    }
+
+    /// 浮点误差不跳档：125% 的 20.000001 仍是 20，不是 24。
+    #[test]
+    fn tray_icon_side_tolerates_float_noise() {
+        assert_eq!(tray_icon_side_for_scale(Some(1.250_000_1)), 20);
+        assert_eq!(tray_icon_side_for_scale(Some(1.499_999_9)), 24);
+        assert_eq!(tray_icon_side_for_scale(Some(1.26)), 20);
+    }
+
+    /// 读不到 / 非法缩放回兜底 32（UI11 之前的那一档）。
+    #[test]
+    fn tray_icon_side_falls_back_without_a_scale() {
+        let fallback = u32::try_from(TRAY_ICON_SIZE).unwrap();
+        for scale in [
+            None,
+            Some(0.0),
+            Some(-1.0),
+            Some(f64::NAN),
+            Some(f64::INFINITY),
+        ] {
+            assert_eq!(tray_icon_side_for_scale(scale), fallback, "{scale:?}");
+        }
+        assert!(TRAY_ICON_TIERS.contains(&fallback));
+    }
+
     #[test]
     fn small_sizes_still_render() {
-        for size in [16usize, 20, 24, 32] {
+        for size in TRAY_ICON_TIERS.map(|s| s as usize) {
             let px = draw_tray_icon_bitmap(size, 4);
             assert_eq!(px.len(), size * size * 4);
             assert!(px.chunks(4).any(|p| p[3] > 0), "{size} px 画空了");

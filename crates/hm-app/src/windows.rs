@@ -21,6 +21,7 @@
 //!    [`crate::policy::OVERLAY_ALWAYS_ON_TOP`]）。独占全屏下两者都画不上去（O4）。
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 
 use hm_core::types::DipRect;
 use serde_json::{json, Value};
@@ -528,6 +529,61 @@ fn flash_hwnd(hwnd: windows_sys::Win32::Foundation::HWND, flashing: bool) {
     // - FlashWindowEx 不持有传入指针。其 BOOL 返回值表示调用前窗口是否活跃，不是错误码。
     unsafe {
         let _ = FlashWindowEx(&info);
+    }
+}
+
+/// 主窗原生标题栏「上一次设了什么」（UI5）：按设置修订号认新旧——两条推帧路径（去抖广播 / 主播模式立即推）
+/// 并发时，读到旧设置的那一路后到也不覆盖新的；明暗没变不碰窗口。
+#[derive(Debug, Default)]
+pub(crate) struct TitleThemeGate {
+    /// （设置修订号，设下去的明暗）；`None` = 还没设过
+    applied: Option<(u64, Option<tauri::Theme>)>,
+}
+
+impl TitleThemeGate {
+    /// 设置修订号 `rev` 那一帧想要 `wanted`：要不要真去设。比上次设的还旧 → 不设；与上次相同 → 只记修订号。
+    pub(crate) fn admit(&mut self, rev: u64, wanted: Option<tauri::Theme>) -> bool {
+        match self.applied {
+            Some((last_rev, _)) if rev < last_rev => false,
+            Some((_, last)) if last == wanted => {
+                self.applied = Some((rev, wanted));
+                false
+            }
+            _ => true,
+        }
+    }
+
+    /// 设成功了才记（失败下一帧重试）。
+    pub(crate) fn note_applied(&mut self, rev: u64, wanted: Option<tauri::Theme>) {
+        self.applied = Some((rev, wanted));
+    }
+}
+
+/// 主窗只有一扇（`tauri.conf.json` 声明、不重建），记账跟着进程走。叶子锁：持锁期间只调 `set_theme`（跨线程是投递）。
+static MAIN_TITLE_THEME: Mutex<TitleThemeGate> = Mutex::new(TitleThemeGate { applied: None });
+
+/// 主窗原生标题栏跟皮肤的有效基底走（UI5）：深 / 浅钉死，跟随系统传 `None`（判定见
+/// [`crate::skin_vm::title_bar_theme`]）。每次推帧之后调（[`crate::app::flush_now`]）：设置分片与皮肤分片都按
+/// 修订号记忆化，这里只是查两个字段，明暗没变不碰窗口——换皮肤 / 选预设 / 导入哪条路改的皮肤都会走到。
+/// 独立面板与悬浮层是无边框窗，不设。
+///
+/// 要取 `Ctx` 锁：**不得在 [`AppContext::with`] 闭包里调**。
+pub fn sync_main_title_theme(app: &AppHandle, ctx: &AppContext) {
+    let Some(win) = main_window(app) else {
+        return;
+    };
+    let (rev, settings) = ctx.with(|c| c.settings.redacted_shard());
+    let wanted = crate::skin_vm::title_bar_theme(&crate::skin_vm::skin_shard(rev, &settings).value);
+    let mut gate = crate::supervise::lock_recover(&MAIN_TITLE_THEME).0;
+    if !gate.admit(rev, wanted) {
+        return;
+    }
+    match win.set_theme(wanted) {
+        Ok(()) => {
+            gate.note_applied(rev, wanted);
+            tracing::info!("[windows] 主窗标题栏明暗：{wanted:?}（None = 跟随系统）");
+        }
+        Err(e) => tracing::warn!("[windows] 主窗标题栏明暗设置失败：{e}"),
     }
 }
 
@@ -1743,6 +1799,8 @@ pub fn refit_on_display_change(app: &AppHandle) {
         tracing::info!("[windows] 显示器布局变化，重贴悬浮层并重排独立面板");
         crate::overlay::apply_overlay_geometry(app);
         refit_extra_windows_to_displays(app);
+        // 主屏缩放变了托盘图标按新档位重出（UI11；档位没变是空操作）
+        crate::tray::sync_tray_icon_scale(app);
     }
 }
 
@@ -1872,9 +1930,35 @@ fn note_visibility(ctx: Option<&AppContext>, label: &str, visible: bool) {
 mod tests {
     use super::{
         extra_panel_requested_size, fit_bounds_to_work_area, resolve_extra_panel_bounds,
-        resolve_extra_panel_bounds_on_displays, taskbar_flash_spec, SavedBounds,
+        resolve_extra_panel_bounds_on_displays, taskbar_flash_spec, SavedBounds, TitleThemeGate,
         EXTRA_WIN_MIN_HEIGHT, EXTRA_WIN_MIN_WIDTH,
     };
+    use tauri::Theme;
+
+    /// UI5：标题栏明暗只在变了时设；设失败不记账（下一帧重试）；读到旧设置的那一路后到不覆盖新的。
+    #[test]
+    fn title_theme_gate_sets_only_on_change_and_never_goes_back() {
+        let mut gate = TitleThemeGate::default();
+        // 第一次总要设（哪怕是「跟随系统」）
+        assert!(gate.admit(1, None));
+        gate.note_applied(1, None);
+        // 明暗没变：不设，只记修订号
+        assert!(!gate.admit(2, None));
+        // 换成深色：设
+        assert!(gate.admit(3, Some(Theme::Dark)));
+        // 设失败（没 note）：下一帧同样的愿望照样放行
+        assert!(gate.admit(4, Some(Theme::Dark)));
+        gate.note_applied(4, Some(Theme::Dark));
+        assert!(!gate.admit(5, Some(Theme::Dark)));
+        // 并发的另一路读到的是更旧的设置（修订号 3 < 5）：不回退
+        assert!(!gate.admit(3, Some(Theme::Light)));
+        assert!(!gate.admit(3, None));
+        // 同修订号、不同愿望（同一份设置不会出现，按「不比上次旧」放行）
+        assert!(gate.admit(5, Some(Theme::Light)));
+        gate.note_applied(5, Some(Theme::Light));
+        // 回到跟随系统
+        assert!(gate.admit(6, None));
+    }
     use crate::policy::{ExtraPanel, MonitorArea};
     use hm_core::types::DipRect;
     use serde_json::json;
