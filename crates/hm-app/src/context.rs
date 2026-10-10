@@ -1249,7 +1249,8 @@ mod tests {
     /// 同进程别的上下文也跟着被限流、计数也串在一起）。
     #[test]
     fn renderer_log_gate_is_per_context() {
-        use crate::ipc::renderer_log::{renderer_log_stats, RENDERER_LOG_MAX_PER_WINDOW};
+        use crate::renderer_log_gate::RENDERER_LOG_MAX_PER_WINDOW;
+        let stats = |c: &super::AppContext| c.renderer_log_gate(|g| g.stats());
         let d1 = tempfile::tempdir().expect("临时目录");
         let d2 = tempfile::tempdir().expect("临时目录");
         let (a, b) = (ctx(d1.path()), ctx(d2.path()));
@@ -1262,9 +1263,9 @@ mod tests {
             Some(0),
             "b 不受 a 影响"
         );
-        assert_eq!(renderer_log_stats(&a)["dropped"], 1);
-        assert_eq!(renderer_log_stats(&b)["dropped"], 0);
-        assert_eq!(renderer_log_stats(&b)["accepted"], 1);
+        assert_eq!(stats(&a)["dropped"], 1);
+        assert_eq!(stats(&b)["dropped"], 0);
+        assert_eq!(stats(&b)["accepted"], 1);
     }
 
     #[test]

@@ -83,7 +83,7 @@ pub enum LoopId {
     /// 落库链的单一持久化线程（[`crate::drain::DrainPersister`]，A2-05）：一份投递 panic
     /// 只丢那一份、线程继续，不退避（[`Supervisor::note_skipped`]）
     DrainPersister,
-    /// 存储 flush 循环（写盘防抖 / 竞技场静默窗 / 重试队列，[`crate::stores::spawn_flush_loop`]，A2-08）
+    /// 存储 flush 循环（写盘防抖 / 竞技场静默窗 / 重试队列，[`crate::store_tasks::spawn_flush_loop`]，A2-08）
     StoreFlush,
 }
 

@@ -85,7 +85,7 @@ fn concurrent_drains_reach_the_persister_in_take_order() {
                         );
                     });
                     assert!(
-                        !crate::app::drain_engine(&handle),
+                        !crate::drain::drain_engine(&handle),
                         "交给持久化线程后调用方不必立刻广播"
                     );
                 }
@@ -432,7 +432,7 @@ fn deliver_frame_carries_engine_writes_to_every_window() {
     };
     let ctx = app.state::<AppContext>();
     ctx.engine().install(test_engine());
-    let _ = crate::app::deliver_frame(app.handle(), &ctx);
+    let _ = crate::bus::deliver_frame(app.handle(), &ctx);
     for label in labels {
         assert_eq!(crate::test_support::count(&counts, label), 1, "{label}");
     }
@@ -444,7 +444,7 @@ fn deliver_frame_carries_engine_writes_to_every_window() {
     ctx.engine()
         .with(|e| e.feed_power(&real_arena_log_head(400), false))
         .expect("已装配");
-    let _ = crate::app::deliver_frame(app.handle(), &ctx);
+    let _ = crate::bus::deliver_frame(app.handle(), &ctx);
     for label in labels {
         assert_eq!(crate::test_support::count(&counts, label), 2, "{label}");
     }
@@ -474,7 +474,7 @@ fn deliver_frame_writes_subscribed_windows_through_their_channel() {
     let (overlay, got) = capture_channel();
     ctx.frame_channels().subscribe("overlay", overlay);
     ctx.engine().install(test_engine());
-    let _ = crate::app::deliver_frame(app.handle(), &ctx);
+    let _ = crate::bus::deliver_frame(app.handle(), &ctx);
     let hot = |frames: &[(StreamKind, serde_json::Value)]| {
         frames
             .iter()
@@ -502,7 +502,7 @@ fn deliver_frame_writes_subscribed_windows_through_their_channel() {
     ctx.engine()
         .with(|e| e.feed_power(&real_arena_log_head(400), false))
         .expect("已装配");
-    let _ = crate::app::deliver_frame(app.handle(), &ctx);
+    let _ = crate::bus::deliver_frame(app.handle(), &ctx);
     let second = decode_frames(&got);
     assert!(second.len() > first.len(), "写入之后再收一帧");
     let frame = hot(second.as_slice());
@@ -535,7 +535,7 @@ fn channel_frames_are_trimmed_per_window_class() {
     ctx.frame_channels().subscribe("overlay", overlay);
     ctx.frame_channels().subscribe("panel-deck", panel);
     ctx.engine().install(test_engine());
-    let _ = crate::app::deliver_frame(app.handle(), &ctx);
+    let _ = crate::bus::deliver_frame(app.handle(), &ctx);
     let hot = |got: &CapturedFrames| {
         decode_frames(got)
             .into_iter()
@@ -585,18 +585,21 @@ fn engine_timers_step_follows_the_injected_clock() {
     ctx.set_clock(Clock::Fixed(500));
     // 启动那几拍：今日战绩首拍必回喂（随后置变化标志），先吸收掉
     for _ in 0..3 {
-        let _ = crate::engine::engine_timers_step(app.handle(), &ctx);
+        let _ = crate::engine_timers::engine_timers_step(app.handle(), &ctx);
     }
-    assert!(!crate::engine::engine_timers_step(app.handle(), &ctx));
+    assert!(!crate::engine_timers::engine_timers_step(
+        app.handle(),
+        &ctx
+    ));
     ctx.engine().with(|e| e.arm_detach(1_000)).expect("已装配");
     ctx.set_clock(Clock::Fixed(1_500));
     assert!(
-        !crate::engine::engine_timers_step(app.handle(), &ctx),
+        !crate::engine_timers::engine_timers_step(app.handle(), &ctx),
         "按注入时钟：宽限未到不触发"
     );
     ctx.set_clock(Clock::Fixed(1_000 + 3_000));
     assert!(
-        crate::engine::engine_timers_step(app.handle(), &ctx),
+        crate::engine_timers::engine_timers_step(app.handle(), &ctx),
         "按注入时钟：到点解绑"
     );
 }
@@ -629,21 +632,21 @@ fn engine_timers_broadcast_when_the_ingest_alert_flips() {
     ctx.set_clock(Clock::Fixed(t0));
     // 场景变化 / 今日战绩首拍回喂：先吸收掉
     for _ in 0..3 {
-        let _ = crate::engine::engine_timers_step(app.handle(), &ctx);
+        let _ = crate::engine_timers::engine_timers_step(app.handle(), &ctx);
     }
     assert!(
-        !crate::engine::engine_timers_step(app.handle(), &ctx),
+        !crate::engine_timers::engine_timers_step(app.handle(), &ctx),
         "未满 60 s：不广播"
     );
     ctx.set_clock(Clock::Fixed(
         t0 + hm_core::log::tail::POWER_SILENCE_ALERT_MS + 5_000,
     ));
     assert!(
-        crate::engine::engine_timers_step(app.handle(), &ctx),
+        crate::engine_timers::engine_timers_step(app.handle(), &ctx),
         "告警成立的那一拍要广播"
     );
     assert!(
-        !crate::engine::engine_timers_step(app.handle(), &ctx),
+        !crate::engine_timers::engine_timers_step(app.handle(), &ctx),
         "同一条告警只广播一次"
     );
 }

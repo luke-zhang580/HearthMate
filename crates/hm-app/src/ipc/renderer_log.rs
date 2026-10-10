@@ -5,7 +5,8 @@
 //! （随即经 [`crate::logging`] 的脱敏、截断与同消息折叠）。
 //!
 //! 所有窗口角色可用，因此必须限流：一个死循环里抛错的面板每帧都会来一条。
-//! 每个上下文一只滑动窗口（[`RENDERER_LOG_MAX_PER_WINDOW`] 条 / [`RENDERER_LOG_WINDOW_MS`]，
+//! 每个上下文一只滑动窗口（[`RENDERER_LOG_MAX_PER_WINDOW`](crate::renderer_log_gate::RENDERER_LOG_MAX_PER_WINDOW) 条 /
+//! [`RENDERER_LOG_WINDOW_MS`](crate::renderer_log_gate::RENDERER_LOG_WINDOW_MS)，
 //! 闸住在 [`crate::context::AppContext::renderer_log_gate`]，C1-10），
 //! 超额只计数（`dropped`），下一条放行的日志尾部带上「此前丢弃 N 条」，
 //! 累计数进诊断包的 `state.redacted.json`。
@@ -22,11 +23,8 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager as _, Window};
 
 use crate::context::AppContext;
-// 限流闸 `RendererLogGate` 与它的窗口常量搬到 L0 叶子 `crate::renderer_log_gate`（WP-2C B4：`context` 持有它，
-// 不能向上引用 ipc）；旧路径保留。
-pub use crate::renderer_log_gate::{
-    RendererLogGate, RENDERER_LOG_MAX_PER_WINDOW, RENDERER_LOG_WINDOW_MS,
-};
+// 限流闸 `RendererLogGate` 与它的窗口常量在 L0 叶子 `crate::renderer_log_gate`（WP-2C B4：`context` 持有它，
+// 不能向上引用 ipc）；W3 / P3-2b 起旧路径垫片已删，一律直引新位置。
 
 /// 单条正文上限（字符）；前端先截一次，这里再兜底。
 pub const RENDERER_LOG_MAX_CHARS: usize = 4000;
@@ -77,14 +75,6 @@ pub fn parse_renderer_log(raw: Option<&Value>) -> Option<RendererLogEntry> {
     (!message.is_empty()).then_some(RendererLogEntry { level, message })
 }
 
-/// 当前计数快照（`state.redacted.json` 的 `rendererLog`）。
-///
-/// 闸住在上下文里（C1-10，原进程级 `static GATE`）：同进程的多个 `AppContext`（测试）各数各的。
-#[must_use]
-pub fn renderer_log_stats(ctx: &AppContext) -> Value {
-    ctx.renderer_log_gate(|g| g.stats())
-}
-
 /// 通道 `renderer-log`：渲染层异常 / 警告落主进程日志。
 ///
 /// 返回 `{ ok: true, error: null }`；被限流时 `{ ok: false, error: 'rate' }`；入参不合法 `invalid`
@@ -130,9 +120,9 @@ fn renderer_log_blocking(app: &AppHandle, window: Window, payload: Option<Value>
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        parse_renderer_log, RendererLogGate, RendererLogLevel, RENDERER_LOG_MAX_CHARS,
-        RENDERER_LOG_MAX_PER_WINDOW, RENDERER_LOG_WINDOW_MS,
+    use super::{parse_renderer_log, RendererLogLevel, RENDERER_LOG_MAX_CHARS};
+    use crate::renderer_log_gate::{
+        RendererLogGate, RENDERER_LOG_MAX_PER_WINDOW, RENDERER_LOG_WINDOW_MS,
     };
     use serde_json::json;
 

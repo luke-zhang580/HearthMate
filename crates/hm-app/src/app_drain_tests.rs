@@ -1,9 +1,9 @@
-//! [`super::deliver_drain`] 的接线测试（CR-21 起）。
+//! [`crate::drain::deliver_drain`] 的接线测试（CR-21 起）。
 //!
 //! 全部走真 `Stores`（临时 userData），不起 Tauri：`deliver_drain` 本来就是
 //! 「无 `Ctx`、无 `AppHandle`」的那一半。
 
-use super::deliver_drain;
+use crate::drain::deliver_drain;
 use crate::engine::EngineDrain;
 use crate::stores::test_stores;
 use hm_core::types::{MatchRecord, MemReaderVM};
@@ -421,7 +421,7 @@ fn frame_stats_ride_on_the_mem_reader_vm() {
     };
     let json = serde_json::to_value(super::with_arena_deck_frame_stats(&vm, None)).expect("序列化");
     assert!(json.get("arenaDeckFrameStats").is_none());
-    let mut stats = crate::memory::ArenaDeckFrameStats::new();
+    let mut stats = crate::arena_mem_deck::ArenaDeckFrameStats::new();
     stats.insert(
         "run/nonEmpty/scene10".to_string(),
         hm_core::types::ArenaDeckFrameStat {

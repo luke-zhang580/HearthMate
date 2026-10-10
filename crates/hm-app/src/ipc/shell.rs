@@ -210,10 +210,10 @@ fn recheck_log_config_blocking(
     let log_config = crate::log_config::run_hs_log_config(smoke);
     let now = crate::logging::now_ms();
     let (changed, error) = ctx.with(|c| {
-        crate::log_config::apply_hs_log_config(c, log_config, now);
+        crate::context::apply_hs_log_config(c, log_config, now);
         (c.log_config_changed, c.log_config_error.clone())
     });
-    crate::app::broadcast(&app);
+    crate::bus::broadcast(&app);
     let path =
         crate::log_config::local_app_data().map(|local| crate::log_config::log_config_path(&local));
     IpcReply::Data(recheck_reply(changed, error, path))
@@ -293,7 +293,7 @@ fn apply_picked_hs_dir(app: &AppHandle, raw: &str) -> PickHsInstallDirReply {
         }
     }
     crate::app::refresh_hs_install_dir(app);
-    crate::app::broadcast(app);
+    crate::bus::broadcast(app);
     PickHsInstallDirReply::picked(dir)
 }
 
@@ -434,7 +434,7 @@ fn rotate_http_overlay_token_blocking(
     let _serial = ctx.settings_serial();
     let rotated = crate::integrations::host::rotate_overlay_token(&app);
     if rotated.is_ok() {
-        crate::app::broadcast(&app);
+        crate::bus::broadcast(&app);
     }
     rotate_reply(rotated)
 }
@@ -517,7 +517,7 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> IpcReply<Ski
         return IpcReply::failed("write");
     }
     cleanup_skins_except(&current_dir, Some(&dest));
-    crate::app::broadcast(app);
+    crate::bus::broadcast(app);
     // 成功返回 { ok:true, url }（**没有 error 字段**，与 TS 同）
     IpcReply::Data(SkinPickImageReply { ok: true, url })
 }
@@ -584,7 +584,7 @@ fn skin_remove_image_blocking(
             None,
         );
     }
-    crate::app::broadcast(&app);
+    crate::bus::broadcast(&app);
     IpcResult::flag(true)
 }
 
@@ -949,7 +949,7 @@ fn skin_preset_select_blocking(
             if let Err(failed) = select_preset_settings(&ctx, &id, &selection, seq) {
                 return IpcReply::Failed(failed);
             }
-            crate::app::broadcast(&app);
+            crate::bus::broadcast(&app);
             IpcReply::Data(preset_selection_reply(selection))
         }
         Err(e) => IpcReply::Failed(skin_error_reply("选择预设", &e)),
@@ -1029,7 +1029,7 @@ fn skin_preset_delete_blocking(
         }
         return skin_error_reply("删除预设", &e);
     }
-    crate::app::broadcast(&app);
+    crate::bus::broadcast(&app);
     IpcResult::flag(true)
 }
 
