@@ -75,6 +75,10 @@ pub enum CheckFn {
     W18,
     W19,
     W20,
+    W21,
+    W22,
+    W23,
+    W24,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -287,6 +291,30 @@ pub const CHECKS: &[Check] = &[
         title: "WASM 悬浮层 tip 跟随锚点（ovl-pre-1 ④）：悬停手牌第 3 行，打出第 1 张后 tip 按新矩形落位；行被摘 / 面板关掉后 tip 收起",
         needs_settings_schema: false,
         run: CheckFn::W20,
+    // hb-lock-l5：TS 悬浮层删除前补的真 DOM 覆盖（G26 锁定角标、L5 切语言、O21 折叠、O12 工具弹层，见 [`super::wovl_lock`]）
+    Check {
+        id: "A10-W-21",
+        title: "WASM 悬浮层锁定角标（G26 DOM 半边）：锁定后卡组 / 对手各露一枚 button.lock-badge、说明随语言、html[data-locked]、工具条隐藏；点角标解锁，解锁后复原",
+        needs_settings_schema: false,
+        run: CheckFn::W21,
+    },
+    Check {
+        id: "A10-W-22",
+        title: "WASM 悬浮层对手面板切语言（L5）：zh → en 后手牌 / 已使用行不丢、行文案换英文且同当场重建，切回中文复原",
+        needs_settings_schema: false,
+        run: CheckFn::W22,
+    },
+    Check {
+        id: "A10-W-23",
+        title: "WASM 悬浮层区块折叠（O21）：对手墓地 / 卡组手牌区头键盘折叠 → 行卸下、正文变矮、焦点留在区头；展开复原行数与尺寸",
+        needs_settings_schema: false,
+        run: CheckFn::W23,
+    },
+    Check {
+        id: "A10-W-24",
+        title: "WASM 悬浮层工具弹层（O12 / IR-F-06）：至多一个弹层、再点收起、点面板外收起、图例开关、锁定那一刻收起弹层与图例、锁定按钮点两次才锁",
+        needs_settings_schema: false,
+        run: CheckFn::W24,
     },
 ];
 
@@ -337,6 +365,10 @@ impl Smoke {
             CheckFn::W18 => self.w18().await,
             CheckFn::W19 => self.w19().await,
             CheckFn::W20 => self.w20().await,
+            CheckFn::W21 => self.w21().await,
+            CheckFn::W22 => self.w22().await,
+            CheckFn::W23 => self.w23().await,
+            CheckFn::W24 => self.w24().await,
         }
     }
 
@@ -1511,6 +1543,7 @@ mod tests {
     fn js_checks_keep_their_order_then_a10_scenarios() {
         // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条、W-main2 3 条（R15b1-X2）、
         // W-09 补强 3 条（w0910：A10-W-14 ~ 16）；再后 r15 删 TS 前补锁 tsport-b 4 条（TSPORT-B-01 ~ 04）
+        // W-09 补强 3 条（w0910：A10-W-14 ~ 16）、hb-lock-l5 4 条（A10-W-21 ~ 24）
         assert_eq!(CHECKS.len(), 40);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
