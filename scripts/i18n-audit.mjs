@@ -663,6 +663,12 @@ export function analyzeI18n() {
   };
 }
 
+/**
+ * 门禁问题（`--check` 有任一条即退出码 1）。r15b NEW-ci-04 起「生产与测试都不引用的键」也算：这条锁此前只在
+ * npm 用例 IR2-D-15（src/test/i18nAudit.test.ts），去 npm 后要靠 `cargo xtask i18n-audit --check`
+ *（pre-push 与 CI 都跑）接住；处理办法是删掉这些键，或补上引用点（动态拼接的登记进 DYNAMIC_I18N_FAMILIES）。
+ * xtask 版 `gate_problems` 同序同措辞。
+ */
 export function gateProblems(report) {
   return [
     ...report.localeMismatch.onlyZh.map((key) => `en-US 缺键 ${key}`),
@@ -673,6 +679,7 @@ export function gateProblems(report) {
     ),
     ...report.invalidFamilies,
     ...(report.placeholderMismatch ?? []).map((item) => `占位符不一致 ${item}`),
+    ...(report.unused ?? []).map((key) => `未引用键 ${key}`),
   ];
 }
 

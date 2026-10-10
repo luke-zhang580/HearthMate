@@ -1033,6 +1033,9 @@ fn analyze(root: &Path) -> crate::Result<Report> {
     })
 }
 
+/// 门禁问题（`--check` 有任一条即退出码 1；JS 版 `gateProblems` 同序同措辞）。r15b NEW-ci-04 起「生产与
+/// 测试都不引用的键」也算：这条锁此前只在 npm 用例 IR2-D-15，去 npm 后由本任务（pre-push 与 CI 都跑
+/// `i18n-audit --check`）接住。
 fn gate_problems(r: &Report) -> Vec<String> {
     let mut out = Vec::new();
     out.extend(r.only_zh.iter().map(|k| format!("en-US 缺键 {k}")));
@@ -1051,6 +1054,7 @@ fn gate_problems(r: &Report) -> Vec<String> {
             .iter()
             .map(|item| format!("占位符不一致 {item}")),
     );
+    out.extend(r.unused.iter().map(|k| format!("未引用键 {k}")));
     out
 }
 
@@ -1360,6 +1364,31 @@ mod tests {
                 (file, "b.gone".to_string())
             ]
         );
+    }
+
+    /// r15b NEW-ci-04（接替 npm 用例 IR2-D-15）：生产与测试都不引用的键进门禁，排在其余问题之后。
+    #[test]
+    fn unused_keys_are_gate_problems() {
+        let report = Report {
+            total_keys: 3,
+            placeholder_mismatch: Vec::new(),
+            only_zh: vec!["a.zhOnly".to_string()],
+            only_en: Vec::new(),
+            missing_static: Vec::new(),
+            unregistered_dynamic: Vec::new(),
+            invalid_families: Vec::new(),
+            families: Vec::new(),
+            used_production: vec![("a.used".to_string(), vec!["crates/x.rs".to_string()])],
+            test_only: Vec::new(),
+            unused: vec!["a.orphan".to_string()],
+        };
+        assert_eq!(
+            gate_problems(&report),
+            ["en-US 缺键 a.zhOnly", "未引用键 a.orphan"]
+        );
+        let text = render_report(&report);
+        assert!(text.contains("门禁问题 2"), "{text}");
+        assert!(text.contains("  ✖ 未引用键 a.orphan"), "{text}");
     }
 
     /// ⑥：两种语言同键的占位符集合对拍。

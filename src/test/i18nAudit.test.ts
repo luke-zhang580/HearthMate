@@ -165,6 +165,21 @@ test('IR2-D-15：本仓库没有生产与测试都不引用的文案键（C2-18 
   );
 });
 
+test('r15b NEW-ci-04：生产与测试都不引用的键也进门禁（接替上面的 IR2-D-15，xtask gate_problems 同序同措辞）', async () => {
+  const { gateProblems } = await load();
+  assert.deepEqual(
+    gateProblems({
+      localeMismatch: { onlyZh: ['a.zhOnly'], onlyEn: [] },
+      missingStatic: [],
+      unregisteredDynamic: [],
+      invalidFamilies: [],
+      placeholderMismatch: [],
+      unused: ['a.orphan'],
+    }),
+    ['en-US 缺键 a.zhOnly', '未引用键 a.orphan'],
+  );
+});
+
 test('IR-G1c-12：#[path="…_tests.rs"] 挂进来的整份测试文件与外部 cfg(test-support) 登记的文件都判定为测试文件', async () => {
   const { isTestFile } = await load();
   const abs = (rel: string) => path.resolve(__dirname, '../..', rel);
