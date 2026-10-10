@@ -134,6 +134,10 @@ impl Smoke {
         f: impl AsyncFnOnce(&Tab) -> R<T>,
     ) -> R<T> {
         let mut sc = scenarios::scenario(name, &self.repo, &opts.lang, &opts.settings)?;
+        // 全屏悬浮层窗口跟炉石客户区：帧里的 `hs.hsWindow` 按本次视口写（独立面板窗不动，见 `follow_viewport`）
+        if opts.page_overlay && opts.query.is_none() {
+            scenarios::follow_viewport(&mut sc, opts.width, opts.height);
+        }
         if let Some(schema) = &self.schema {
             sc.set("settingsUiSchema", schema.clone());
         }
@@ -158,7 +162,8 @@ impl Smoke {
                     // toast，盖住底部的按钮（gate @0e4dc802 W-04 / W-06「命中的是别的元素」）。冒烟当作已提示过
                     LEGACY_SECRET_SHOWN_JS.to_owned(),
                 ],
-                collect_logs: false,
+                // 悬浮层页收日志：IR2-F 各条据此认出「宿主帧不符合契约」/ fatal init 的空页面（防假绿，hb-irf）
+                collect_logs: opts.page_overlay,
             })
             .await?;
         let html = if opts.page_overlay {
