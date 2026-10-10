@@ -182,7 +182,7 @@ pub struct Ready {
     css_pending: Cell<u32>,
     icons: Cell<bool>,
     frame: Cell<bool>,
-    /// 闸门全开时各跑一次的回调（[`Ready::on_all`]；悬浮层据此在样式表 / 字体就绪后补量一次，r15 ②）
+    /// 闸门全开时各跑一次的回调（[`Ready::on_all`]；悬浮层据此在异步插入的样式表落定后补量一次，r15 ②）
     waiters: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
 

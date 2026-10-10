@@ -36,7 +36,7 @@ use wasm_bindgen::JsCast;
 
 use super::ctx::{panel_root_class, use_overlay, OverlayCtx, PanelName};
 use super::deck::AlertLine;
-use super::layout::bind_panel;
+use super::layout::{bind_panel, settled_epoch, track_settled};
 use super::tools::{PanelToolPops, PanelTools};
 use crate::components::card_row::CardRowData;
 use crate::i18n::Tr;
@@ -253,18 +253,20 @@ fn SubChips(show: Memo<bool>) -> impl IntoView {
             .filter(|t| !t.is_empty())
     });
     let dropped = RwSignal::new((Vec::<SubChip>::new(), 0_usize));
-    let visible = Memo::new(move |_| {
-        chips.with(|c| {
-            let n = dropped.with(|(key, n)| if key == c { *n } else { 0 });
-            sub_visible(c, n)
-        })
-    });
+    let visible = Memo::new(move |_| chips.with(|c| dropped.with(|d| sub_shown(c, d))));
     let host = NodeRef::<leptos::html::Span>::new();
-    // 文案变了（哪怕留下的仍是那几枚）也要重量：金币从一位数变两位数就可能放不下（TS 每次重写后都量）
-    Effect::new(move |_| {
+    // 文案变了（哪怕留下的仍是那几枚）也要重量：金币从一位数变两位数就可能放不下（TS 每次重写后都量）。样式环境换代
+    // （样式表落定、换语言换字体栈、强制配色开关，`layout::restyle`）同样重量，且旧摘除数作废（NEW-r15a-ovl-perf-1-02）
+    Effect::new(move |seen: Option<u32>| {
         chips.track();
         visible.track();
+        track_settled();
+        let now = settled_epoch();
+        if stale_drops(seen, now, dropped.with_untracked(|d| d.1)) {
+            dropped.set((Vec::new(), 0));
+        }
         request_animation_frame(move || fit_sub_chips(host, chips, dropped));
+        now
     });
     let chip_text = move |kind: BgSubChipKind| {
         chips.with(|c| {
@@ -308,6 +310,18 @@ fn drop_order(shown: &[(BgSubChipKind, i64)]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..shown.len()).collect();
     order.sort_by_key(|&i| shown.get(i).map_or(0, |c| c.1));
     order
+}
+
+/// 屏上留下的胶囊：摘除数按胶囊文案记账（`(那一组胶囊, 摘除数)`），胶囊换了一组从 0 算（同 TS 每次重写后重量）。
+fn sub_shown(chips: &[SubChip], (key, n): &(Vec<SubChip>, usize)) -> Vec<(BgSubChipKind, i64)> {
+    sub_visible(chips, if key.as_slice() == chips { *n } else { 0 })
+}
+
+/// 样式纪元换了（`seen` = 上一轮看到的纪元，首轮为空）且记着摘除数时，摘除数作废、从全画重量（纯函数）：旧账是按旧
+/// 样式量的（样式表落定前的 UA 缺省样式、换语言前的字体栈），而 [`fit_round`] 同一组胶囊只摘不补，按旧样式多摘的
+/// 不会自己放回来。
+fn stale_drops(seen: Option<u32>, now: u32, dropped: usize) -> bool {
+    dropped > 0 && seen.is_some_and(|e| e != now)
 }
 
 /// 量 `#bg-sub` 并一次摘够（TS `renderSubChips`：同步循环里按保留优先级逐枚摘、每摘一枚重量 `scrollWidth > clientWidth`）。
@@ -945,6 +959,45 @@ mod tests {
             },
         );
         assert_eq!((failed, tried.get()), (None, 1), "隐藏失败即停、不记账");
+    }
+
+    /// NEW-r15a-ovl-perf-1-02：样式纪元换了（样式表落定 / 换语言 / 强制配色开关，`layout::restyle`）且记着摘除数时，
+    /// 旧账作废、从全画重量；首轮、同代、没摘过都不动。场景：样式表落定前按 UA 缺省样式摘了两枚，落定后成品样式三枚
+    /// 放得下——不清账时 `fit_round` 只摘不补，屏上一直只剩金币；清账后三枚全回来。Owner + 信号照组件的接法驱动。
+    #[test]
+    fn sub_chips_remeasure_from_scratch_after_restyle() {
+        assert!(!stale_drops(None, 1, 2), "首轮");
+        assert!(
+            !stale_drops(Some(1), 1, 2),
+            "同代（文案 / 摘除数变了的那几轮）"
+        );
+        assert!(!stale_drops(Some(0), 1, 0), "没摘过不必清");
+        assert!(stale_drops(Some(0), 1, 2));
+        let owner = Owner::new();
+        owner.with(|| {
+            let all = vec![
+                chip(BgSubChipKind::Turn, 1),
+                chip(BgSubChipKind::Tier, 2),
+                chip(BgSubChipKind::Gold, 3),
+            ];
+            let chips = RwSignal::new(all.clone());
+            let dropped = RwSignal::new((all.clone(), 2_usize));
+            let visible = Memo::new(move |_| chips.with(|c| dropped.with(|d| sub_shown(c, d))));
+            assert_eq!(
+                visible.get(),
+                vec![(BgSubChipKind::Gold, 3)],
+                "按旧样式摘了两枚"
+            );
+            let fits = dropped.with_untracked(|d| {
+                fit_round(false, &all, d, || false, Vec::<()>::new, |_: &()| true)
+            });
+            assert_eq!(fits, None, "成品样式放得下：fit_round 不补回");
+            assert_eq!(visible.get().len(), 1, "不清账就一直缺两枚");
+            if stale_drops(Some(0), 1, dropped.with_untracked(|d| d.1)) {
+                dropped.set((Vec::new(), 0));
+            }
+            assert_eq!(visible.get().len(), 3, "清账后全画，下一轮按新样式量");
+        });
     }
 
     /// `ui/tip.ts`：setTip 空串不写；setTipKv 空表不写、有标题才写 data-tip-title；先 setTip 再 setTipKv 时 title 被改写。

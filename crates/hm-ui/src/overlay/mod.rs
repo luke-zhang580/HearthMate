@@ -124,7 +124,8 @@ fn request_repaint(local: bool) {
     }
 }
 
-/// TS 同序：先核对卡牌大图锚点（跟随 / 找回 / 锚点丢了收起），再按缓存键重涂协同高亮与内存读卡悬停。
+/// TS 同序：先核对卡牌大图锚点（跟随 / 找回 / 锚点丢了收起），再按缓存键重涂协同高亮与内存读卡悬停；最后核对自绘 tip
+/// 的锚点（悬停行被带键 `<For>` 挪位就跟、被摘掉就收，NEW-r15a-ovl-perf-2-03）。
 fn run_repaint() {
     let mut plan = REPAINT.get();
     let reconcile = plan.take();
@@ -133,6 +134,7 @@ fn run_repaint() {
         zoom::reconcile_card_pop();
     }
     zoom::synergy_repaint();
+    tip::follow_anchor();
 }
 
 /// 每帧到达后重涂协同高亮（锚点核对由卡牌大图宿主按同一 seq 做）。
@@ -204,8 +206,10 @@ fn self_managed(node: &Node) -> bool {
     el.is_some_and(|el| matches!(el.closest(SELF_MANAGED_SEL), Ok(Some(_))))
 }
 
-/// `document.fonts.ready` 落定后补量一次（[`layout::settle_once`]）。经 `Reflect` 取，不新增 web-sys 的
-/// `FontFaceSet` 特性；取不到 `fonts`（不支持 CSS Font Loading）或 `ready` 不是 Promise 时直接补量。
+/// `document.fonts.ready` 落定后补量一次（[`layout::settle_once`]）。悬浮层没有 `@font-face`（CSP 禁外部字体，
+/// `--hm-font` 只是系统字体栈），`ready` 实际随即落定；真正晚到的是 `boot::prepare_document` 异步插入的样式表（闸门
+/// 全开才调这里）。留着这一拍只为日后引入 Web 字体时不漏量。经 `Reflect` 取，不新增 web-sys 的 `FontFaceSet` 特性；
+/// 取不到 `fonts`（不支持 CSS Font Loading）或 `ready` 不是 Promise 时直接补量。
 fn settle_after_fonts() {
     let fonts_ready = web_sys::window()
         .and_then(|w| w.document())
@@ -271,9 +275,13 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
             }
         });
     }
-    // 样式表 / 字体就绪后补量一次（chip 宽、正文 zoom、对手手牌错排；r15 ②）：TS 的样式表是阻塞渲染的静态 `<link>`，
-    // resize 时 `scheduleRender` 整体重量；这里闸门全开后的下一帧再等 `document.fonts.ready` 落定
+    // 样式表落定后补量一次（胶囊宽、头部胶囊摘除、正文 zoom、对手手牌错排、计数徽章；r15 ②）：TS 的样式表是阻塞渲染的
+    // 静态 `<link>`，resize 时 `scheduleRender` 整体重量；这里样式表由 `prepare_document` 异步插入，闸门全开（样式表
+    // 落定 + 图标注入 + 首帧上屏）后的下一帧补量（`document.fonts.ready` 见 [`settle_after_fonts`]）
     ready.on_all(|| request_animation_frame(settle_after_fonts));
+    // 对局中开 / 关 Windows 高对比（`@media (forced-colors)`：胶囊已知态左边框 1px → 3px 等）：文本不变、盒子变了，
+    // 换一代样式让量宽读者重量（NEW-r15a-ovl-perf-1-01）
+    crate::skin::on_media_change("(forced-colors: active)", layout::restyle);
     replay::start(&params, ready, state);
 
     let deck_solo = solo == Some(PanelName::Deck);

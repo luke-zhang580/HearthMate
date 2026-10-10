@@ -194,6 +194,12 @@ impl FoldBook {
     }
 }
 
+/// `html[lang]` 这一帧要不要改写（纯函数）：`current` = `<html>` 上此刻的值，`next` = 帧里的语言。首帧前 / 宿主没给
+/// （空串）不碰；与现值相同不写（boot.rs 已按 URL 参数写过缺省 zh-CN，中文用户首帧不多一次写）。
+fn lang_change(current: Option<&str>, next: &str) -> bool {
+    !next.is_empty() && current != Some(next)
+}
+
 /* ───────────────────────── DOM ───────────────────────── */
 
 /// 根节点上一项属性 / 变量该怎么写。
@@ -266,20 +272,26 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
         }
     }
 
-    // html[lang]
+    // html[lang] 跟帧里的 `state.lang`（TS `applyFrameChrome` / `overlay.ts:346`；首帧前是 boot.rs 按 URL 参数写的缺省）。
+    // UI10 按 `html[lang^='zh']` 换 `--hm-font`：英文用户首帧到达即改成 en-US，对局中切语言即时跟（NEW-r15a-mainui-01）
     let lang = ctx.frame.lang;
-    root_attr(
-        "lang",
-        Memo::new(move |_| {
-            lang.with(|l| {
-                if l.is_empty() {
-                    RootWrite::Keep
-                } else {
-                    RootWrite::Set(l.clone())
-                }
-            })
-        }),
-    );
+    Effect::new(move |_| {
+        lang.with(|l| {
+            let Some(root) = root_el() else {
+                return;
+            };
+            if !lang_change(root.get_attribute("lang").as_deref(), l) {
+                return;
+            }
+            if let Err(err) = root.set_attribute("lang", l) {
+                leptos::logging::warn!("[hm-ui] 写 html[lang] 失败：{err:?}");
+                return;
+            }
+            // 字体栈换了、文本没变：量文本宽度的读者（胶囊量宽缓存 / 错排、头部胶囊、计数徽章、正文 zoom）换代重量
+            // （NEW-r15a-ovl-perf-1-01）。写完再换代：重量都排在 rAF / 之后的 Effect 里，读到的是新 lang
+            super::layout::restyle();
+        });
+    });
     // html[data-locked]：独立面板窗常显工具条（摘掉属性）
     root_attr(
         "data-locked",
@@ -507,6 +519,65 @@ mod tests {
         assert_eq!(font_scale_var(1.15), 1.15);
         assert_eq!(font_scale_var(f64::NAN), 1.0);
         assert_eq!(font_scale_var(f64::INFINITY), 1.0);
+    }
+
+    /// 推一帧、按 [`lang_change`] 决定写不写，写了就更新模拟的 `html[lang]`；回「这一帧写了」。
+    fn push_lang(
+        state: crate::state::FrameSignal<crate::overlay::frame::OverlayState>,
+        lang: Memo<String>,
+        html: &mut Option<String>,
+        frame_lang: Option<&str>,
+    ) -> bool {
+        state.set(frame_lang.map(|l| {
+            std::sync::Arc::new(crate::overlay::frame::OverlayState {
+                lang: l.to_owned(),
+                ..Default::default()
+            })
+        }));
+        let next = lang.get();
+        let wrote = lang_change(html.as_deref(), &next);
+        if wrote {
+            *html = Some(next);
+        }
+        wrote
+    }
+
+    /// NEW-r15a-mainui-01：WASM 悬浮层的 `html[lang]` 跟帧里的 `state.lang`（经 `OverlayFrame.lang` 段记忆），不是恒为
+    /// boot 写的 zh-CN——英文用户首帧即改成 en-US（UI10 的 `html[lang^='zh']` 字体栈不再命中），对局中切语言即时跟。
+    #[test]
+    fn html_lang_follows_the_frame_lang() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let state: crate::state::FrameSignal<crate::overlay::frame::OverlayState> =
+                RwSignal::new(None);
+            let lang = crate::overlay::ctx::OverlayFrame::new(state).lang;
+            // boot.rs 按 URL 参数写的缺省（悬浮层窗口 URL 不带 lang）
+            let mut html = Some("zh-CN".to_owned());
+            assert!(!push_lang(state, lang, &mut html, None), "首帧前不碰");
+            assert!(
+                push_lang(state, lang, &mut html, Some("en-US")),
+                "英文用户首帧"
+            );
+            assert_eq!(html.as_deref(), Some("en-US"));
+            assert!(
+                !push_lang(state, lang, &mut html, Some("en-US")),
+                "同值不重写"
+            );
+            assert!(
+                push_lang(state, lang, &mut html, Some("zh-CN")),
+                "对局中切回中文"
+            );
+            assert!(
+                !push_lang(state, lang, &mut html, Some("")),
+                "宿主没给语言不碰"
+            );
+            assert_eq!(html.as_deref(), Some("zh-CN"));
+        });
+        assert!(
+            !lang_change(Some("zh-CN"), "zh-CN"),
+            "中文用户首帧不多写一次"
+        );
+        assert!(lang_change(None, "en-US"), "html 上没有 lang");
     }
 
     #[test]
