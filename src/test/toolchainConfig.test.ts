@@ -441,7 +441,10 @@ test('IR2-B-02：「生产走 A、单测护副本 B」的副本已删，计数�
   }
   // hm-app 的设置净化调 hm-core 那份
   // WP-2C W2：设置净化规则下沉到 hm-domain settings_rules.rs
-  const settings = fs.readFileSync(path.join(REPO_ROOT, 'crates/hm-domain/src/settings_rules.rs'), 'utf8');
+  const settings = fs.readFileSync(
+    path.join(REPO_ROOT, 'crates/hm-domain/src/settings_rules.rs'),
+    'utf8',
+  );
   assert.match(settings, /hm_core::counters::sanitize_counter_modes\(Some\(value\)\)/);
   assert.match(settings, /SettingKind::CounterModes => counter_modes_setting_value\(value\)/);
 });
