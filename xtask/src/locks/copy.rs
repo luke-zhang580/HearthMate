@@ -530,7 +530,7 @@ fn ir_d_24_uninstall_deletes_credentials() {
         "找不到「勾选删除数据且非升级」的条件块"
     );
     // 目标名与宿主的写入端同源：keyring 3（windows-native）的 Target Name = `<键>.<服务名>`
-    let secrets = read_raw("crates/hm-app/src/integrations/secrets.rs");
+    let secrets = read_raw("crates/hm-app/src/secrets.rs");
     let service = js_re(r#"pub const KEYRING_SERVICE: &str = "([^"]+)";"#)
         .captures(&secrets)
         .map(|c| c[1].to_string())

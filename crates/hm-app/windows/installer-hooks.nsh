@@ -10,7 +10,7 @@
 ; 本钩子再设一次，不依赖模板内部顺序。
 ;
 ; IR-D-24：OBS 密码、Twitch OAuth 令牌、覆盖页 token 不在数据目录里，而在 Windows 凭据管理器
-; （crates/hm-app/src/integrations/secrets.rs：keyring 3 windows-native，普通凭据，
+; （crates/hm-app/src/secrets.rs：keyring 3 windows-native，普通凭据，
 ; Target Name = <键>.<服务名 HearthMate>）。同一条件下逐条 CredDeleteW(…, CRED_TYPE_GENERIC=1, 0)；
 ; 条目不存在时 API 只返回失败（ERROR_NOT_FOUND），不影响卸载。凭据按用户存放：卸载程序以当前
 ; 用户身份运行时删的就是写入它们的那个账户的条目。
