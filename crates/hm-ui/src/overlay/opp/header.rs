@@ -10,8 +10,12 @@
 //! 删减次序与判停是纯函数 [`trim_chips`]（原生单测），量与摘在 [`paint_chips`]。chip 节点由这里直接建（同 TS
 //! `replaceChildren` + `createElement`），`#opp-sub` 在视图里不挂子节点，tachys 不会碰它们。
 
+use std::cell::RefCell;
+
 use hm_contract::opp_panel::{OppSubChipKind, OppSubChipVM};
 use leptos::prelude::*;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, JsValue};
 
 use super::super::ctx::{use_overlay, PanelName};
 use super::super::hud::{HeroHpPills, Side};
@@ -21,6 +25,40 @@ use super::ui;
 use crate::i18n::Tr;
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
+
+thread_local! {
+    /// `#opp-sub` 的实际宽度（取整 px，[`observe_sub_width`] 的 ResizeObserver 写入）。落位引擎改面板宽的路径不止
+    /// 「对手面板尺寸」设置一条（推帧、拖拽、缩放、客户区），且量宽必须在新宽落位之后：只跟设置时先量后落位，
+    /// 拉宽后摘掉的 chip 补不回来（A10-W-09 实测 280 → 420 仍 2 枚；TS 每次整建都重删所以没这个问题，#66）。
+    static SUB_WIDTH: ArcRwSignal<i32> = ArcRwSignal::new(0);
+    static SUB_RO: RefCell<Option<web_sys::ResizeObserver>> = const { RefCell::new(None) };
+}
+
+/// 观察 `#opp-sub` 的宽度：宽度真变了才写 [`SUB_WIDTH`]（重删只改子节点，不改宿主宽，不会自激）。
+/// 观察器全页一个；头部重挂时先断开旧节点再观察新节点。没有 ResizeObserver 时退回只跟设置 / 视口。
+fn observe_sub_width(host: &web_sys::Element) {
+    SUB_RO.with_borrow_mut(|ro| {
+        if ro.is_none() {
+            let cb = Closure::<dyn FnMut(JsValue)>::new(|_: JsValue| {
+                let w = document()
+                    .get_element_by_id("opp-sub")
+                    .map_or(0, |e| e.client_width());
+                SUB_WIDTH.with(|s| {
+                    if s.get_untracked() != w {
+                        s.set(w);
+                    }
+                });
+            });
+            *ro = web_sys::ResizeObserver::new(cb.as_ref().unchecked_ref()).ok();
+            // 观察器与回调与页面同寿
+            cb.forget();
+        }
+        if let Some(ro) = ro.as_ref() {
+            ro.disconnect();
+            ro.observe(host);
+        }
+    });
+}
 
 /// 头部两行（整块 `.panel-header`）。`live` = 面板在屏上且有数据；`klass` = `opp.klass ?? ''`（无数据时 `None`）。
 #[component]
@@ -86,11 +124,19 @@ pub(super) fn OppHeader(live: Memo<bool>, klass: Memo<Option<String>>) -> impl I
             .with(|s| s.as_ref().map(|s| s.overlay_size_opp.clone()))
     });
     let sub = NodeRef::<leptos::html::Span>::new();
+    let sub_width = SUB_WIDTH.with(Clone::clone);
+    Effect::new(move |_| {
+        if let Some(host) = sub.get() {
+            observe_sub_width(&host);
+        }
+    });
     Effect::new(move |_| {
         let list = chips.get();
         visible.track();
         viewport.track();
         size.track();
+        // 宿主实际宽度变了（新宽已落位）再重删一次：拉宽后补回先前摘掉的 chip
+        sub_width.track();
         // 样式表 / 字体就绪后重量一次（首轮量的可能是回退字体，r15 ②）
         track_settled();
         if let Some(host) = sub.get() {
