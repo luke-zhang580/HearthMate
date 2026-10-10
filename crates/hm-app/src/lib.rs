@@ -200,6 +200,9 @@ pub fn run() {
         "[boot] TLS 加密实现：{}",
         tls::install_process_crypto_provider()
     );
+    // 宿主自发设置写（Twitch 落令牌，`context::write_host_settings`）的副作用执行器在命令面：根在任何写设置之前
+    // 挂上（WP-2C W4 / P4-3：integrations 不再向上引用 ipc；进程级，重复注册是空操作）
+    context::register_host_settings_effects(ipc::core::host_settings_effects);
     let smoke_result = smoke::parse_smoke_result_file(&argv);
     // EN-06：冒烟判定要知道哪些窗口的页面真的跑到了 `renderer-ready`
     let smoke_probe = smoke::SmokeProbe::default();

@@ -96,7 +96,7 @@ fn renderer_ready_blocking(
         return IpcReply::Failed(denied);
     }
     // 独立卡组面板就绪（C2-02）：先记下，它自己的首帧就带上；再广播给全屏悬浮层让出提示音
-    let deck_panel_changed = crate::app::note_extra_deck_window(&ctx, window.label(), true);
+    let deck_panel_changed = crate::windows::note_extra_deck_window(&ctx, window.label(), true);
     crate::app::push_renderer_ready(&app, &ctx, window.label());
     if deck_panel_changed {
         crate::bus::broadcast(&app);
@@ -714,28 +714,17 @@ pub(crate) fn write_setting_patch<'a>(
     }
 }
 
-/// 宿主自己发起的设置写（U6：Twitch 授权落令牌 / 断开清令牌，[`crate::integrations::twitch_auth`]）。
-///
-/// 与 `set-setting` 同一把串行闸：取 [`AppContext::settings_serial`] → 读旧热键 → 按「此刻到达」领号写
-/// （[`AppContext::write_settings`]）→ 按旧值算副作用并跑完，守卫持到副作用结束。补丁由宿主拼好，不经渲染层的
-/// 净化 / 角色裁剪。返回失败的副作用步骤名（设置已落盘，副作用失败不等于保存失败）。
-///
-/// **只在非主线程调**：副作用里有要同步等主线程的步骤。
-pub(crate) fn write_host_settings(
+/// 宿主自发设置写的副作用（WP-2C W4 / P4-3）：[`crate::context::write_host_settings`] 的执行器，`lib::run` 启动时经
+/// [`crate::context::register_host_settings_effects`] 注册。写段（串行闸 → 读旧热键 → 落盘）随宿主写设置搬到了
+/// context（Twitch 授权落令牌不再向上引用命令面）；这里只按写前的旧热键算清单、逐步隔离执行，返回失败的步骤名。
+/// 调用时串行闸仍在写段手里（持到副作用跑完）。
+pub(crate) fn host_settings_effects(
     app: &AppHandle,
+    ctx: &AppContext,
     patch: &Map<String, Value>,
-) -> Result<Vec<String>, SettingsError> {
-    let Some(ctx) = app.try_state::<AppContext>() else {
-        return Err(SettingsError::Write("宿主上下文未装配".to_string()));
-    };
-    let _serial = ctx.settings_serial();
-    let prev_hotkey = ctx.with(|c| c.settings.text("hotkeyToggleOverlay").to_string());
-    ctx.write_settings(patch)?;
-    Ok(run_side_effects(
-        app,
-        &ctx,
-        &side_effects_for(patch, &prev_hotkey),
-    ))
+    prev_hotkey: &str,
+) -> Vec<String> {
+    run_side_effects(app, ctx, &side_effects_for(patch, prev_hotkey))
 }
 
 /// `set-setting` 的命令名（Tauri 把渲染层的 `set-setting` 换成下划线形式分发）。
@@ -962,11 +951,7 @@ pub fn side_effects_for(patch: &Map<String, Value>, prev_hotkey: &str) -> Vec<Si
 ///
 /// 设置此刻**已经落盘**，此后任何副作用失败都不等于「保存失败」：逐个执行、逐个兜底，
 /// 单步失败只记名字并继续后续步骤，返回失败的步骤名。
-fn run_side_effects(
-    app: &AppHandle,
-    ctx: &State<'_, AppContext>,
-    steps: &[SideEffect],
-) -> Vec<String> {
+fn run_side_effects(app: &AppHandle, ctx: &AppContext, steps: &[SideEffect]) -> Vec<String> {
     // `Tracker::settings` 由宿主推（TS 里是每次 `getSettings()` 现读）。
     // 设置此刻已落盘，先同步再跑副作用，免得副作用里读到旧值。`Ctx` 与引擎依次取、不嵌套（S5）
     let typed = ctx.with(|c| c.settings.typed());
@@ -1003,7 +988,7 @@ pub(crate) fn integration_step_result(
     }
 }
 
-fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> Result<(), String> {
+fn run_one(app: &AppHandle, ctx: &AppContext, step: &SideEffect) -> Result<(), String> {
     match step {
         SideEffect::ApplyLanguage(lang) => {
             let dir = ctx.paths().locales.clone();
@@ -2073,10 +2058,21 @@ mod bg_pin_tests {
 
     /// A10（替代 A2-09 / IR-D-17 / AR-01 的源码锁）：设置写段都在设置串行闸下跑——闸被别人占着时写不完、
     /// 放闸后照常写完；纯几何补丁（拖动路径）不排闸。驱动的是命令体抽出来的写段本身（命令体绑死 `AppHandle<Wry>`）。
+    /// 宿主自发的设置写（Twitch 落令牌，WP-2C W4 / P4-3 搬到 context）同样排闸。
+    ///
+    /// NEW-a10L-04：等写完的两段墙钟按 `HM_TEST_TIME_SCALE` 放大（口径同 `stores_lock_tests::time_scale`），
+    /// 机器负载高时「纯几何补丁 200 ms 内写完」不误红。
     #[test]
     fn settings_writers_wait_on_the_serial_gate_and_geometry_does_not() {
         use std::sync::mpsc;
         use std::time::Duration;
+        let scale = std::env::var("HM_TEST_TIME_SCALE")
+            .ok()
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(1.0);
+        let early_wait = Duration::from_millis(200).mul_f64(scale);
+        let done_wait = Duration::from_secs(5).mul_f64(scale);
         let dir = tempfile::tempdir().expect("临时目录");
         let ctx = crate::context::test_context(dir.path());
         ctx.engine().install(crate::test_support::test_engine());
@@ -2089,12 +2085,12 @@ mod bg_pin_tests {
                     write();
                     let _ = done.send(());
                 });
-                let early = finished.recv_timeout(Duration::from_millis(200));
+                let early = finished.recv_timeout(early_wait);
                 if gated {
                     assert!(early.is_err(), "{what}：设置串行闸被占时不得写完");
                     drop(gate);
                     assert!(
-                        finished.recv_timeout(Duration::from_secs(5)).is_ok(),
+                        finished.recv_timeout(done_wait).is_ok(),
                         "{what}：放闸后要写完"
                     );
                 } else {
@@ -2151,6 +2147,10 @@ mod bg_pin_tests {
                 &toggle(BgPinKind::Minion, "BG_A"),
                 ctx.settings_order().fresh(),
             ));
+        });
+        run("宿主写设置", true, &|| {
+            let patch = crate::settings::sanitize_settings_patch(&json!({ "showEffects": true }));
+            drop(ctx.write_host_settings_gated(&patch, |_| Vec::new()));
         });
     }
 
