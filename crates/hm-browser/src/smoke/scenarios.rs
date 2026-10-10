@@ -643,6 +643,7 @@ fn locale_file(lang: &str) -> &'static str {
 /// 场景名：modal | logconfig-error | matches-table | matches-bg | matches-export | status-ok | status-err-many
 /// | arena-ladder | settings-expert | matches-fail | matches-mixed | arena-runs | decklib-long
 /// | settings-normal | skin-write-fail | skin-refusals | skin-pick-cancel（A10 W-main）
+/// | schema-fail | skin-write-fail-custom | skin-refusals-more（R15b1-X2，A10-W-11 起）
 /// | ovl-constructed | ovl-mulligan | ovl-waiting（悬浮层）。`settings` 只作用于悬浮层场景。
 pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
     let i18n = load_json(repo, locale_file(lang))?;
@@ -797,6 +798,63 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
                 jobj! { "skin_pick_image" => jobj! { "ok" => false, "error" => "cancel" } }
             };
             sc.set("fail", fail);
+            sc
+        }
+        // R15b1-X2（见 [`super::wmain`] 的 A10-W-11 起）：设置页元数据拉取失败；W-11 在页内撤掉 fail 模拟宿主恢复
+        "schema-fail" => {
+            let mut sc = wrap("main", state);
+            sc.set(
+                "fail",
+                jobj! { "get_settings_ui_schema" => jobj! { "ok" => false, "error" => "mock-schema-refused" } },
+            );
+            sc
+        }
+        "skin-write-fail-custom" => {
+            // 外观不在出厂值（强调色洋红），「全部重置外观」的预览才看得出变化；帧里宿主那一套 VM 同步换成洋红
+            let accent = "#d94f9a";
+            let settings = state
+                .get("settings")
+                .spread(jobj! { "uiMode" => "expert", "skinAccent" => accent });
+            let skin = state.get("skin");
+            let vars = skin
+                .at(&["main", "cssVars"])
+                .spread(jobj! { "--hm-accent" => accent });
+            let main = skin.get("main").spread(jobj! { "cssVars" => vars });
+            let skin = skin.spread(jobj! { "main" => main });
+            let mut sc = wrap(
+                "main",
+                state.spread(jobj! { "settings" => settings, "skin" => skin }),
+            );
+            sc.set(
+                "fail",
+                jobj! { "set_setting" => jobj! { "ok" => false, "error" => "mock-refused" } },
+            );
+            sc
+        }
+        "skin-refusals-more" => {
+            // 移除底图要 skinBgMode=image 且已有底图；删除预设要列表里有一个用户槽（fail 回成功信封当固定回包）
+            let settings = state.get("settings").spread(jobj! {
+                "uiMode" => "expert",
+                "skinBgMode" => "image",
+                "skinBgImage" => "C:\\Users\\player\\Pictures\\hm-smoke-bg.png",
+            });
+            let mut sc = wrap("main", state.spread(jobj! { "settings" => settings }));
+            let user_preset = jobj! {
+                "id" => "smoke-user-1",
+                "name" => "Smoke preset",
+                "createdAt" => now - HOUR,
+                "updatedAt" => now - HOUR,
+            };
+            sc.set(
+                "fail",
+                jobj! {
+                    "skin_preset_list" => jobj! { "schemaVersion" => 1, "presets" => J::Arr(vec![user_preset]), "ok" => true },
+                    "skin_preset_delete" => jobj! { "ok" => false, "error" => "mock-delete-refused" },
+                    "skin_import" => jobj! { "ok" => false, "error" => "mock-import-refused" },
+                    "skin_export" => jobj! { "ok" => false, "error" => "mock-export-refused" },
+                    "skin_remove_image" => jobj! { "ok" => false, "error" => "mock-remove-refused" },
+                },
+            );
             sc
         }
         other => return Err(format!("unknown scenario: {other}")),

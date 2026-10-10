@@ -1,11 +1,11 @@
 //! `hm-browser cascade-smoke`：主窗「真层叠」冒烟套件（替代 `scripts/cascade-smoke/{run,harness,server,summarize,measure}.mjs`）。
 //!
 //! 起真实 Chromium 加载**已构建**的渲染层（`dist/tauri`），替身 Tauri 的 IPC 面（`scripts/cascade-smoke/tauri-mock.js`，
-//! 原样注入、不改），核对 happy-dom 量不到的层叠 / 布局回归：主窗 15 条 + 悬浮层几何 5 条，共 20 项（清单见 [`checks`]）；另有 A10 W-ovl 的 WASM 悬浮层（`overlay.html`）接线场景（[`wovl`]）与 W-main 的主窗设置页接线场景（[`wmain`]）。
+//! 原样注入、不改），核对 happy-dom 量不到的层叠 / 布局回归：主窗 15 条 + 悬浮层几何 5 条，共 20 项（清单见 [`checks`]）；另有 A10 W-ovl 的 WASM 悬浮层（`overlay.html`）接线场景（[`wovl`]）与 W-main / W-main2 的主窗设置页接线场景（[`wmain`]），A10 W 类共 13 项。
 //!
 //! 主窗（r13 w3-switch）：缺省开 `crates/hm-app/tauri.conf.json` 的主窗（现为 WASM 主窗 `index.html`），`--main ts`（或
 //! `HM_SMOKE_MAIN=ts`）开 TS 主窗 `renderer/index.html` 作对照；悬浮层几何五条始终开 `renderer/overlay.html`。
-//! WASM 设置页的行由宿主 `get-settings-ui-schema` 下发：设置页四条要 `HM_SMOKE_SETTINGS_SCHEMA=<settings_ui_schema() 产出的
+//! WASM 设置页的行由宿主 `get-settings-ui-schema` 下发：设置页 10 条（IR2-E 4 条 + A10-W-04 ~ 06、11 ~ 13）要 `HM_SMOKE_SETTINGS_SCHEMA=<settings_ui_schema() 产出的
 //! JSON>`，没给时记 SKIP（`skip: true`，不算失败；汇总时每条发 `::warning`）。
 //! 输出：`<out>/summary.json`（与 JS 版同构，键序相同）+ 控制台逐条 PASS / FAIL / SKIP；退出码：任一断言未过 → 1，
 //! 产物缺页 → 2。`summarize` 子命令把 summary.json 写成作业摘要 + 注解（同 summarize.mjs）。
