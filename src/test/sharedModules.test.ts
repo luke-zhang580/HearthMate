@@ -361,9 +361,9 @@ test('IR-G3-02：对局回放「截至第 N 步」的出牌切片与按卡计数
 test('IR-G3-02：密钥占位符 TS ↔ Rust 同值，安装目录形状校验拒 UNC / 设备路径 / 盘符相对路径', () => {
   // 回退：两边占位符不一致时，渲染层回写的占位值会被宿主当成新密码存下（丢真密钥）
   assert.equal(SECRET_PLACEHOLDER, '\u2022'.repeat(6));
-  const rust = read('crates/hm-app/src/settings.rs');
+  const rust = read('crates/hm-domain/src/settings_rules.rs');
   const m = /pub const SECRET_PLACEHOLDER: &str = "([^"]*)";/.exec(rust);
-  assert.ok(m, 'settings.rs 里找不到 SECRET_PLACEHOLDER');
+  assert.ok(m, 'settings_rules.rs 里找不到 SECRET_PLACEHOLDER');
   assert.equal(m[1], SECRET_PLACEHOLDER, 'Rust 占位符与 TS 不一致');
 
   // 逐条与 Rust 对拍在 contractVectors「hsPathShapeValid」；这里补 JS 侧才有的输入形状

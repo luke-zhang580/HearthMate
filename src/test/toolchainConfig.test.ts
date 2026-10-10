@@ -565,10 +565,10 @@ test('IR2-A-04：命令回包类型化棘轮——`Result<Value, ()>` 只减不�
 });
 
 test('IR2-A-11：渲染层抄的上限 / 范围常量与宿主同值（TS 在前先拦、Rust 在后净化，两边不同值就有一边是死分支）', () => {
-  const settings = readText('crates/hm-app/src/settings.rs');
+  const settings = readText('crates/hm-domain/src/settings_rules.rs');
   // 回合提示音量：宿主 SETTING_NUM_RANGES 的 turnSoundVolume 下沿 / 上沿
   const vol = /\("turnSoundVolume",\s*([\d.]+),\s*([\d.]+),/.exec(settings);
-  assert.ok(vol, 'settings.rs 里找不到 turnSoundVolume 的范围');
+  assert.ok(vol, 'settings_rules.rs 里找不到 turnSoundVolume 的范围');
   assert.equal(TURN_CHIME_VOLUME_MIN, Number(vol[1]));
   assert.equal(turnChimeVolume(0), Number(vol[1]), '低于下沿夹到宿主下沿（原先 0.05 是死分支）');
   assert.equal(turnChimeVolume(5), Number(vol[2]));
@@ -590,7 +590,7 @@ test('IR2-A-11：渲染层抄的上限 / 范围常量与宿主同值（TS 在前
   const body = /fn setting_json_max_bytes\(key: &str\) -> usize \{([\s\S]*?)\n\}/.exec(
     settings,
   )?.[1];
-  assert.ok(body, 'settings.rs 里找不到 setting_json_max_bytes');
+  assert.ok(body, 'settings_rules.rs 里找不到 setting_json_max_bytes');
   const kb = (re: RegExp) => {
     const m = re.exec(body);
     assert.ok(m, `setting_json_max_bytes 里找不到 ${re}`);

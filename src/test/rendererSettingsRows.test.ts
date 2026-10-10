@@ -735,11 +735,11 @@ test('D2-01：外观「基底」点浅色时，出厂深色背景色连同基底
 
 test('D1-03：「复位悬浮层布局」补丁覆盖全部 overlayPos* / overlaySize* 键，值等于出厂值', async () => {
   // 对照面是 Rust 设置 schema（新位置键只登记在那边也要红）与出厂设置夹具
-  const rust = fs.readFileSync(path.join(REPO, 'crates/hm-app/src/settings.rs'), 'utf8');
+  const rust = fs.readFileSync(path.join(REPO, 'crates/hm-domain/src/settings_rules.rs'), 'utf8');
   const layoutKeys = [...rust.matchAll(/\("(overlay(?:Pos|Size)[A-Za-z]+)", SettingKind::/g)].map(
     (m) => m[1]!,
   );
-  assert.ok(layoutKeys.length >= 10, `只从 settings.rs 解析出 ${layoutKeys.length} 个布局键`);
+  assert.ok(layoutKeys.length >= 10, `只从 settings_rules.rs 解析出 ${layoutKeys.length} 个布局键`);
   const defaults = JSON.parse(
     fs.readFileSync(
       path.join(REPO, 'crates/hm-app/tests/fixtures/ts-default-settings.json'),
@@ -799,7 +799,7 @@ test('IR-G1c-06：SETTING_ROWS 的 min/max 与选项值域，与 Rust SETTING_NU
   // 两侧的范围 / 值域改一边忘一边没有任何测试能拦住。这里按 rendererSettingsRows.test.ts
   // 已有的「TS 读 Rust 源码文本」惯例（见上面 D1-03 用例），对 SETTING_ROWS 里
   // range/number/select/seg 这几类控件与 Rust 的三张表逐键对拍。
-  const rust = fs.readFileSync(path.join(REPO, 'crates/hm-app/src/settings.rs'), 'utf8');
+  const rust = fs.readFileSync(path.join(REPO, 'crates/hm-domain/src/settings_rules.rs'), 'utf8');
 
   const numRangesBody =
     /SETTING_NUM_RANGES: &\[[^\]]*\] = &\[([\s\S]*?)\n\];/.exec(rust)?.[1] ?? '';
@@ -809,7 +809,7 @@ test('IR-G1c-06：SETTING_ROWS 的 min/max 与选项值域，与 Rust SETTING_NU
   )) {
     numRanges.set(m[1]!, { min: Number(m[2]), max: Number(m[3]) });
   }
-  assert.ok(numRanges.size >= 5, `只从 settings.rs 解析出 ${numRanges.size} 条 SETTING_NUM_RANGES`);
+  assert.ok(numRanges.size >= 5, `只从 settings_rules.rs 解析出 ${numRanges.size} 条 SETTING_NUM_RANGES`);
 
   /** `fn <name>` 的函数体里 `"key" => &[...]` 这类 match 分支，取出 key → 值列表。 */
   function parseMatchArms(fnName: string): Map<string, string[]> {
@@ -825,8 +825,8 @@ test('IR-G1c-06：SETTING_ROWS 的 min/max 与选项值域，与 Rust SETTING_NU
   }
   const enumValues = parseMatchArms('setting_enum_values');
   const whitelist = parseMatchArms('str_whitelist');
-  assert.ok(enumValues.size >= 5, `只从 settings.rs 解析出 ${enumValues.size} 条 enum 值域`);
-  assert.ok(whitelist.size >= 3, `只从 settings.rs 解析出 ${whitelist.size} 条白名单`);
+  assert.ok(enumValues.size >= 5, `只从 settings_rules.rs 解析出 ${enumValues.size} 条 enum 值域`);
+  assert.ok(whitelist.size >= 3, `只从 settings_rules.rs 解析出 ${whitelist.size} 条白名单`);
 
   // 不是每个 Rust 侧的键都在设置页有一行控件（如 uiMode / onboardingStep 与云统计切片键
   // 是内部状态，不是用户可改的设置行），所以只对拍两边都有的键；扫描面本身另外断言非空，

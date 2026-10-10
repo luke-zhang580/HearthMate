@@ -340,7 +340,7 @@ test('对手手牌标记层两档都出 —— 不进 NORMAL_MODULE_OFF，也不
   assert.equal(uiModeShowPatch('expert').showOppHandMarkers, true);
 
   // 两个设置键在三处登记面上齐全（Rust SETTING_SCHEMA / 设置行 / 模式补丁）
-  const rustSchema = read('crates/hm-app/src/settings.rs');
+  const rustSchema = read('crates/hm-domain/src/settings_rules.rs');
   for (const [key, kind] of [
     ['showOppHandMarkers', 'Bool'],
     ['overlayPosOppHandMarkers', 'PosPx'],

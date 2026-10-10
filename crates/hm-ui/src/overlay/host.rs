@@ -270,11 +270,11 @@ mod tests {
             .collect()
     }
 
-    /// A10 白名单：IPC 能力最小化——悬浮层可写设置键白名单必须与宿主 `settings.rs` 同表（hm-app 下沉后改 T：常量放进
+    /// A10 白名单：IPC 能力最小化——悬浮层可写设置键白名单必须与宿主 `hm-domain/src/settings_rules.rs` 同表（hm-app 下沉后改 T：常量放进
     /// hm-contract 两侧共用）。
     #[test]
     fn whitelist_matches_host_constants() {
-        const HOST_SETTINGS: &str = include_str!("../../../hm-app/src/settings.rs");
+        const HOST_SETTINGS: &str = include_str!("../../../hm-domain/src/settings_rules.rs");
         assert_eq!(
             host_const(HOST_SETTINGS, "OVERLAY_SETTING_KEY_PREFIXES"),
             OVERLAY_SETTING_KEY_PREFIXES
