@@ -250,7 +250,7 @@ pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
     let count = Memo::new(move |_| pills.with(|p| p.as_ref().map_or(0, Vec::len)));
     let panel = side.refit();
     Effect::new(move |_| {
-        count.track();
+        crate::state::track_value(&count);
         for p in panel {
             request_refit(*p);
         }

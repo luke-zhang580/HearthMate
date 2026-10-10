@@ -8,7 +8,8 @@
 //!   4. 回调里再读一次 `body.offsetHeight` 强制样式 / 布局，t2 − t1 记为**布局耗时**（单列，不混进应用耗时）；
 //!   5. `prepare()` 在计时窗口之外生成下一帧（改数据、`json` 模式的序列化）。
 //!
-//! 渲染探针（r15 s3-probe，只多记不改窗口）：每个计时帧在 t0 **之前**注册一个 rAF，回调只记时刻 tr（不读布局）；
+//! 渲染探针（r15 s3-probe，只多记不改窗口）：计时帧在 t0 **之前**确保有一个探针 rAF 在途——上一个还没回调就复用它，
+//! 不再叠注册（NEW-r15a-ovl-perf-2-02，[`arm_raf`]），回调只记时刻 tr（不读布局）；
 //! 另记 `apply()` 同步返回时刻。汇总多出 `syncMs`（同步段 = 返回时刻 − t0）、`rafInWindowShare`（rAF 落进
 //! (t0, t1] 的帧占比，落窗即本帧样式 / 布局 / 绘制整段计进了应用耗时）、`rafLagMs`（落窗帧的 tr − t0）、
 //! `applyMsRaf` / `applyMsNoRaf`（落窗 / 未落窗两组的应用耗时），见 [`raf_lag`] / [`RafSplit`]。
@@ -56,6 +57,8 @@ struct Driver {
     sync_at: Cell<f64>,
     /// 最近一次探针 rAF 回调的时刻（从没回调过是 NaN）
     raf_at: Cell<f64>,
+    /// 探针 rAF 在途（已注册、还没回调）：在途时计时帧复用它，不再注册（[`arm_raf`]）
+    raf_armed: Cell<bool>,
     started_at: Cell<f64>,
     apply_ms: RefCell<Vec<f64>>,
     layout_ms: RefCell<Vec<f64>>,
@@ -130,6 +133,7 @@ pub fn start(params: &Params, ready: Rc<Ready>, hooks: FrameHooks) {
         t0: Cell::new(0.0),
         sync_at: Cell::new(0.0),
         raf_at: Cell::new(f64::NAN),
+        raf_armed: Cell::new(false),
         started_at: Cell::new(0.0),
         apply_ms: RefCell::new(Vec::with_capacity(params.frames as usize)),
         layout_ms: RefCell::new(Vec::with_capacity(params.frames as usize)),
@@ -153,9 +157,12 @@ pub fn start(params: &Params, ready: Rc<Ready>, hooks: FrameHooks) {
     // finish 后仍在途的那次 rAF 不会调到已释放的闭包
     let on_raf: js_sys::Function = {
         let driver = Rc::clone(&driver);
-        Closure::<dyn FnMut()>::new(move || driver.raf_at.set(driver.perf.now()))
-            .into_js_value()
-            .unchecked_into()
+        Closure::<dyn FnMut()>::new(move || {
+            driver.raf_at.set(driver.perf.now());
+            driver.raf_armed.set(false);
+        })
+        .into_js_value()
+        .unchecked_into()
     };
     let tick = {
         let driver = Rc::clone(&driver);
@@ -188,8 +195,11 @@ impl Driver {
             (hooks.prepare)();
             return;
         }
-        // 渲染探针：每个计时帧注册一次 rAF，放在 t0 之前（注册本身不进窗口）
-        let _handle = web_sys::window().map(|w| w.request_animation_frame(on_raf));
+        // 渲染探针：t0 之前确保有一个 rAF 在途（注册本身不进窗口）；上一个还没回调就复用，不叠注册
+        if arm_raf(&self.raf_armed) {
+            let registered = web_sys::window().and_then(|w| w.request_animation_frame(on_raf).ok());
+            self.raf_armed.set(registered.is_some());
+        }
         let t0 = self.perf.now();
         self.t0.set(t0);
         if self.seen.get() == self.warmup {
@@ -282,6 +292,14 @@ impl Driver {
         set_data(node, "data-state", "done");
         leptos::logging::log!("[hm-ui perf] {text}");
     }
+}
+
+/// 探针 rAF 要不要新注册（NEW-r15a-ovl-perf-2-02）：已有一个在途（注册了、还没回调）就复用它、返回 `false`；否则记为
+/// 在途、返回 `true`。改前每个计时帧都注册一次：计时拍比渲染机会密（间隔短于刷新周期、窗口被遮挡 rAF 暂停而
+/// setInterval 照走）时回调成串叠在同一个渲染机会上，探针自己多要渲染，`rafInWindowShare` / `applyMsRaf` 偏高。
+/// 在途的那个落进哪一帧的窗口就算哪一帧（落窗判定只看回调时刻 tr，与在哪一拍注册无关）。
+fn arm_raf(armed: &Cell<bool>) -> bool {
+    !armed.replace(true)
 }
 
 /// 渲染落窗判定：探针 rAF 最近一次回调时刻 `tr` 落在测量窗口 (t0, t1] 内时返回 `tr − t0`，否则 `None`。
@@ -388,6 +406,39 @@ mod tests {
         assert_eq!(raf_lag(10.0, 4.0, 18.0), None);
         assert_eq!(raf_lag(10.0, 18.5, 18.0), None);
         assert_eq!(raf_lag(10.0, f64::NAN, 18.0), None);
+    }
+
+    /// NEW-r15a-ovl-perf-2-02：探针 rAF 至多一个在途——回调前的计时拍复用在途的那个、不叠注册；回调后下一拍再注册。
+    /// 复用的那个落进哪一帧的窗口就记给哪一帧。
+    #[test]
+    fn probe_keeps_at_most_one_raf_in_flight() {
+        let armed = Cell::new(false);
+        let mut registered = 0;
+        let mut tr = f64::NAN;
+        let mut lags = Vec::new();
+        // (t0, 这一拍之后到下一拍之前的 rAF 回调时刻, t1)：第 2、3 拍落在同一个渲染机会之前（拍比刷新密）
+        for (t0, fired, t1) in [
+            (0.0, None, 1.0),
+            (8.0, None, 9.0),
+            (12.0, Some(16.5), 17.0),
+            (20.0, None, 21.0),
+        ] {
+            if arm_raf(&armed) {
+                registered += 1;
+            }
+            if let Some(at) = fired {
+                tr = at;
+                armed.set(false);
+            }
+            lags.push(raf_lag(t0, tr, t1));
+        }
+        assert_eq!(
+            registered, 2,
+            "第 1 拍注册、第 2 / 3 拍复用、回调后第 4 拍再注册"
+        );
+        assert_eq!(lags, [None, None, Some(4.5), None]);
+        assert!(armed.get(), "第 4 拍注册的那个回调前仍在途");
+        assert!(!arm_raf(&armed));
     }
 
     /// 分组统计：两组按帧序各自收集，滞后只收落窗帧；占比按总帧数；分组后照旧走 `Stats`。

@@ -88,9 +88,9 @@ pub(super) fn OppHeader(live: Memo<bool>, klass: Memo<Option<String>>) -> impl I
     let sub = NodeRef::<leptos::html::Span>::new();
     Effect::new(move |_| {
         let list = chips.get();
-        visible.track();
-        viewport.track();
-        size.track();
+        crate::state::track_value(&visible);
+        crate::state::track_value(&viewport);
+        crate::state::track_value(&size);
         // 样式环境换代后重量一次（样式表落定前量的是 UA 缺省样式，r15 ②；换语言 / 强制配色开关同理，`layout::restyle`）
         track_settled();
         if let Some(host) = sub.get() {

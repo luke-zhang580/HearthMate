@@ -883,7 +883,7 @@ pub(crate) fn OverlayCardZoomHost(env: ZoomEnv, cfg: OverlayZoomCfg) -> impl Int
     // 不经宿主帧的本地重建由壳另排（`overlay::observe_local_rebuilds` → `reconcile_card_zoom`），同一帧时让给这里
     let tick = env.frame_tick;
     Effect::new(move |prev: Option<()>| {
-        tick.track();
+        crate::state::track_value(&tick);
         if prev.is_some() {
             request_animation_frame(zoom_reconcile);
         }

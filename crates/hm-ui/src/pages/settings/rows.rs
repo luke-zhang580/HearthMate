@@ -1221,7 +1221,7 @@ fn color_view(
     // 只有背景色行带 hex 回显槽，也只有它要算「让位给基底」
     let echo = hex_id.is_some().then(|| {
         Memo::new(move |_| {
-            env.frame.track();
+            crate::state::track_value(&env.frame);
             env.app.state.with_untracked(|s| {
                 s.as_deref()
                     .map(|s| bg_echo(&s.settings, crate::skin::prefers_light()))

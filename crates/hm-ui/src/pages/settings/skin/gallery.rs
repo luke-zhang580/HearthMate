@@ -74,7 +74,7 @@ pub(super) fn gallery(env: SettingsCtx) -> impl IntoView {
         query: env.query,
     };
     let cards = move || {
-        slot.track();
+        crate::state::track_value(&slot);
         let dict = tr.tracked();
         let users = sto(|s| s.presets.get());
         build_cards(env, &dict, &users, marks)
@@ -82,7 +82,7 @@ pub(super) fn gallery(env: SettingsCtx) -> impl IntoView {
     // IR2-E-33：选中项滚进画廊可视区（选中项变了、或画廊重建后再看一次；DOM 落定后的下一帧量）
     Effect::new(move |_| {
         marks.selected.track();
-        slot.track();
+        crate::state::track_value(&slot);
         sto(|s| s.presets.track());
         request_animation_frame(reveal_selected);
     });

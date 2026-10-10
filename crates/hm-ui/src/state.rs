@@ -543,6 +543,14 @@ pub fn start_frames<F: Frame>(
     }
 }
 
+/// 订阅一个派生值，并保证它求过值（hm-ui `.track()` 审计，与 10-09 `settled_memo` 同因）。`Memo::track()` 只登记
+/// 订阅、不先求值：从没被读过值的 Memo 还没订阅它自己的上游，上游变了它不会通知，只 `track()` 它的 Effect 也就永远
+/// 不因它重跑。读一次值（`with`）既求值、也照常登记订阅。只被订阅、别处不读（或只在条件分支里读）值的 Memo /
+/// 派生 `Signal` 一律走这里；`RwSignal` / `ArcRwSignal` 这类源信号没有这个问题，照用 `track()`。
+pub(crate) fn track_value(source: &impl With) {
+    source.with(|_| ());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -968,5 +976,55 @@ mod tests {
             .expect("整份快照");
         assert_eq!(frame, full, "与整份快照合出的帧相同");
         assert_eq!(decode(&frame).expect("契约反序列化").seq, 17);
+    }
+
+    /// hm-ui `.track()` 审计：没人读过值的 Memo 只 `track()` 订不上上游，订阅它的 Effect 不重跑；[`track_value`] 读一次
+    /// 值再订阅，上游每变一次（且派生值真变了）就重跑一次。
+    #[test]
+    fn track_value_follows_a_memo_nobody_reads() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static TRACK_ONLY: AtomicU32 = AtomicU32::new(0);
+        static READ_FIRST: AtomicU32 = AtomicU32::new(0);
+        let owner = Owner::new();
+        owner.with(|| {
+            let src = RwSignal::new(0_u32);
+            let only_tracked = Memo::new(move |_| src.get() / 2);
+            let read_first = Memo::new(move |_| src.get() / 2);
+            ImmediateEffect::new_scoped(move || {
+                only_tracked.track();
+                TRACK_ONLY.fetch_add(1, Ordering::Relaxed);
+            });
+            ImmediateEffect::new_scoped(move || {
+                track_value(&read_first);
+                READ_FIRST.fetch_add(1, Ordering::Relaxed);
+            });
+            assert_eq!(TRACK_ONLY.load(Ordering::Relaxed), 1);
+            assert_eq!(READ_FIRST.load(Ordering::Relaxed), 1);
+            src.set(2);
+            assert_eq!(
+                TRACK_ONLY.load(Ordering::Relaxed),
+                1,
+                "只 track()：上游变了也不重跑"
+            );
+            assert_eq!(READ_FIRST.load(Ordering::Relaxed), 2, "先读值：跟上游");
+            src.set(3);
+            assert_eq!(
+                READ_FIRST.load(Ordering::Relaxed),
+                2,
+                "派生值没变（3 / 2 == 1）：不重跑"
+            );
+            src.set(4);
+            assert_eq!(READ_FIRST.load(Ordering::Relaxed), 3);
+            // 派生 Signal 包着的 Memo 同理（卡牌大图宿主的 `frame_tick`）
+            let wrapped: Signal<u32> = Memo::new(move |_| src.get() + 1).into();
+            let runs = std::sync::Arc::new(AtomicU32::new(0));
+            let counted = std::sync::Arc::clone(&runs);
+            ImmediateEffect::new_scoped(move || {
+                track_value(&wrapped);
+                counted.fetch_add(1, Ordering::Relaxed);
+            });
+            src.set(5);
+            assert_eq!(runs.load(Ordering::Relaxed), 2);
+        });
     }
 }

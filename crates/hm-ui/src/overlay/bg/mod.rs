@@ -663,64 +663,107 @@ enum HeroPart {
     Board,
 }
 
-/// 上一份的这一半与本帧相同（借用上比较，不克隆）。
+/// 上一份的这一半与本帧相同（借用上比较，不克隆）。本帧两份行穷尽解构（不带 `..`）：两份行加了字段这里编不过，逼着
+/// 决定新字段归哪一半、并写进比较（NEW-r15a-ovl-perf-1-05；[`take_part`] 同）。
 fn same_part(part: HeroPart, (ph, pr): &HeroSrc, h: &BgHeroVM, r: &BgHeroRowVM) -> bool {
+    let BgHeroVM {
+        hero_card_id,
+        name,
+        tech_level,
+        place,
+        is_mine,
+        is_next_opponent,
+        last_board,
+        boards,
+        is_teammate,
+    } = h;
+    let BgHeroRowVM {
+        hero_card_id: row_hero_card_id,
+        place: row_place,
+        hp_text,
+        hp_low,
+        tier,
+        cloud,
+        trinkets,
+        board,
+    } = r;
     match part {
         HeroPart::Row => {
-            ph.hero_card_id == h.hero_card_id
-                && ph.name == h.name
-                && ph.tech_level == h.tech_level
-                && ph.place == h.place
-                && ph.is_mine == h.is_mine
-                && ph.is_next_opponent == h.is_next_opponent
-                && ph.is_teammate == h.is_teammate
-                && pr.hero_card_id == r.hero_card_id
-                && pr.place == r.place
-                && pr.hp_text == r.hp_text
-                && pr.hp_low == r.hp_low
-                && pr.tier == r.tier
-                && pr.cloud == r.cloud
-                && pr.trinkets == r.trinkets
+            ph.hero_card_id == *hero_card_id
+                && ph.name == *name
+                && ph.tech_level == *tech_level
+                && ph.place == *place
+                && ph.is_mine == *is_mine
+                && ph.is_next_opponent == *is_next_opponent
+                && ph.is_teammate == *is_teammate
+                && pr.hero_card_id == *row_hero_card_id
+                && pr.place == *row_place
+                && pr.hp_text == *hp_text
+                && pr.hp_low == *hp_low
+                && pr.tier == *tier
+                && pr.cloud == *cloud
+                && pr.trinkets == *trinkets
         }
         HeroPart::Board => {
-            ph.boards == h.boards && ph.last_board == h.last_board && pr.board == r.board
+            ph.boards == *boards && ph.last_board == *last_board && pr.board == *board
         }
     }
 }
 
-/// 克隆这一半（另一半缺省）。
+/// 克隆这一半（另一半缺省）。两份行穷尽解构，理由同 [`same_part`]。
 fn take_part(part: HeroPart, h: &BgHeroVM, r: &BgHeroRowVM) -> HeroSrc {
+    let BgHeroVM {
+        hero_card_id,
+        name,
+        tech_level,
+        place,
+        is_mine,
+        is_next_opponent,
+        last_board,
+        boards,
+        is_teammate,
+    } = h;
+    let BgHeroRowVM {
+        hero_card_id: row_hero_card_id,
+        place: row_place,
+        hp_text,
+        hp_low,
+        tier,
+        cloud,
+        trinkets,
+        board,
+    } = r;
     match part {
         HeroPart::Row => (
             BgHeroVM {
-                hero_card_id: h.hero_card_id.clone(),
-                name: h.name.clone(),
-                tech_level: h.tech_level,
-                place: h.place,
-                is_mine: h.is_mine,
-                is_next_opponent: h.is_next_opponent,
-                is_teammate: h.is_teammate,
+                hero_card_id: hero_card_id.clone(),
+                name: name.clone(),
+                tech_level: *tech_level,
+                place: *place,
+                is_mine: *is_mine,
+                is_next_opponent: *is_next_opponent,
+                is_teammate: *is_teammate,
                 ..BgHeroVM::default()
             },
             BgHeroRowVM {
-                hero_card_id: r.hero_card_id.clone(),
-                place: r.place.clone(),
-                hp_text: r.hp_text.clone(),
-                hp_low: r.hp_low,
-                tier: r.tier.clone(),
-                cloud: r.cloud.clone(),
-                trinkets: r.trinkets.clone(),
+                hero_card_id: row_hero_card_id.clone(),
+                place: row_place.clone(),
+                hp_text: hp_text.clone(),
+                hp_low: *hp_low,
+                tier: tier.clone(),
+                cloud: cloud.clone(),
+                trinkets: trinkets.clone(),
                 ..BgHeroRowVM::default()
             },
         ),
         HeroPart::Board => (
             BgHeroVM {
-                last_board: h.last_board.clone(),
-                boards: h.boards.clone(),
+                last_board: last_board.clone(),
+                boards: boards.clone(),
                 ..BgHeroVM::default()
             },
             BgHeroRowVM {
-                board: r.board.clone(),
+                board: board.clone(),
                 ..BgHeroRowVM::default()
             },
         ),
@@ -1186,5 +1229,77 @@ mod tests {
         assert!(!same_part(HeroPart::Board, &board, &snap, &r));
         assert!(same_part(HeroPart::Row, &row, &h, &r));
         assert!(same_part(HeroPart::Board, &board, &h, &r));
+    }
+
+    /// NEW-r15a-ovl-perf-1-05：逐字段变异——两份行每次只改一个字段，`same_part` 的结论都等于「`take_part` 前后两份
+    /// 相等」，且正好一半察觉（每个字段归且只归一半）。变异表覆盖全部线上字段（按序列化后的键数核对：加字段漏写变异
+    /// 用例会失败）。
+    #[test]
+    fn same_part_notices_every_field() {
+        type Mutate = fn(&mut BgHeroVM, &mut BgHeroRowVM);
+        let mutations: [(&str, Mutate); 17] = [
+            ("heroCardId", |h, _| h.hero_card_id = "BG_B".to_owned()),
+            ("name", |h, _| h.name = "B".to_owned()),
+            ("techLevel", |h, _| h.tech_level = Some(5)),
+            ("place", |h, _| h.place = Some(3)),
+            ("isMine", |h, _| h.is_mine = Some(false)),
+            ("isNextOpponent", |h, _| h.is_next_opponent = Some(true)),
+            ("lastBoard", |h, _| h.last_board = None),
+            ("boards", |h, _| h.boards = None),
+            ("isTeammate", |h, _| h.is_teammate = Some(true)),
+            ("row.heroCardId", |_, r| r.hero_card_id = "BG_B".to_owned()),
+            ("row.place", |_, r| r.place = None),
+            ("row.hpText", |_, r| r.hp_text = "12".to_owned()),
+            ("row.hpLow", |_, r| r.hp_low = false),
+            ("row.tier", |_, r| r.tier = None),
+            ("row.cloud", |_, r| r.cloud = None),
+            ("row.trinkets", |_, r| r.trinkets = None),
+            ("row.board", |_, r| r.board = None),
+        ];
+        let (h, r) = full_hero();
+        let keys = |v: serde_json::Value| -> Vec<(String, serde_json::Value)> {
+            v.as_object()
+                .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default()
+        };
+        let wire = |h: &BgHeroVM, r: &BgHeroRowVM| {
+            let mut all = keys(serde_json::to_value(h).unwrap_or_default());
+            all.extend(
+                keys(serde_json::to_value(r).unwrap_or_default())
+                    .into_iter()
+                    .map(|(k, v)| (format!("row.{k}"), v)),
+            );
+            all
+        };
+        let base = wire(&h, &r);
+        assert_eq!(
+            base.len(),
+            mutations.len(),
+            "变异表要覆盖两份行的全部线上字段"
+        );
+        for (field, mutate) in mutations {
+            let (mut h1, mut r1) = (h.clone(), r.clone());
+            mutate(&mut h1, &mut r1);
+            let after = wire(&h1, &r1);
+            let changed: Vec<&str> = base
+                .iter()
+                .filter(|(k, v)| !after.iter().any(|(k1, v1)| k1 == k && v1 == v))
+                .map(|(k, _)| k.as_str())
+                .collect();
+            assert_eq!(changed, [field], "变异只改 {field} 一个字段");
+            let mut noticed = 0;
+            for part in [HeroPart::Row, HeroPart::Board] {
+                let prev = take_part(part, &h, &r);
+                let same = same_part(part, &prev, &h1, &r1);
+                assert_eq!(
+                    same,
+                    prev == take_part(part, &h1, &r1),
+                    "{field} / {part:?}：same_part 与 take_part 不一致"
+                );
+                assert!(same_part(part, &prev, &h, &r));
+                noticed += usize::from(!same);
+            }
+            assert_eq!(noticed, 1, "{field} 要归且只归一半");
+        }
     }
 }

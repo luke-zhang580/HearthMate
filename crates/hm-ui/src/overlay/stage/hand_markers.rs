@@ -523,8 +523,8 @@ fn install_relayout(
     let sizing = Memo::new(move |_| ctx.frame.settings.with(|s| s.as_ref().map(chip_sizing)));
     Effect::new(move |_| {
         let n = keys.with(Vec::len);
-        vp.track();
-        sizing.track();
+        crate::state::track_value(&vp);
+        crate::state::track_value(&sizing);
         // 样式环境换代后重排一次（胶囊尺寸按文本量：样式表落定前量的是 UA 缺省样式，r15 ②；换语言换字体栈、强制配色
         // 改边框宽时文本不变、键不变，只能靠纪元，NEW-r15a-ovl-perf-1-01）
         track_settled();
