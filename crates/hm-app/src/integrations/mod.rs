@@ -116,10 +116,7 @@ pub mod streamer;
 pub mod twitch;
 pub mod twitch_auth;
 
-// 密钥存储已提到顶层 `crate::secrets`（WP-2C W2 / P2-3，切法 B8）。垫片：老路径
-// `crate::integrations::secrets::…` 照常解析。本目录的 `host.rs` / `twitch_auth.rs` 已由 W3 / P3-4 改直引，
-// 只剩 `settings.rs`（W3 / P3-1）；它合入后删。
-pub use crate::secrets;
+// 密钥存储已提到顶层 `crate::secrets`（WP-2C W2 / P2-3，切法 B8；W3 调用点全部直引后旧路径垫片已删）。
 
 /// 今日战绩（`archive/electron-ts:src/main/matchRecord.ts:todayRecordFrom` 的返回形状 `{ w, l }`，
 /// IR-H2-04 起另带战棋名次）。

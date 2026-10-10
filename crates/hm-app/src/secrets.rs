@@ -1,9 +1,7 @@
 //! 密钥存储（`archive/electron-ts:src/main/mainIntegrations.ts` 的 safeStorage 编解码段 → `keyring`）。
 //!
 //! WP-2C 分层归 L1 存储：W2 / P2-3（切法 B8）从 `src/integrations/secrets.rs` 整文件 `git mv` 到顶层，
-//! 老路径 `crate::integrations::secrets::…` 经 `integrations/mod.rs` 的 `pub use` 垫片照常解析，
-//! 调用方里 `integrations/{host,twitch_auth}.rs` 已由 W3 / P3-4 改到 `crate::secrets`，`settings.rs` 归 W3 / P3-1；
-//! 两边合入后删垫片。
+//! 调用方（`integrations/{host,twitch_auth}.rs`、`settings.rs`）已在 W3 改直引 `crate::secrets`，老路径垫片已删。
 //! W3 / P3-4 切掉了本模块对 `integrations` 的两条出边：错误类型 [`IntegrationError`] 提到 L0 叶子
 //! [`crate::integration_error`]；覆盖页 token 的四个函数里，纯判据（`TOKEN_HEX_LEN`、
 //! [`token_is_well_formed`]、[`http_overlay_token_needs_persist`]）下沉到 [`hm_domain::text`]，
