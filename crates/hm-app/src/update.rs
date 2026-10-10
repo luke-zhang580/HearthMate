@@ -317,7 +317,7 @@ pub fn schedule_update_check(app: &AppHandle) {
                 c.update_available = Some(tag);
             }
         });
-        crate::app::broadcast(&handle);
+        crate::bus::broadcast(&handle);
     });
 }
 

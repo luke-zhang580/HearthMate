@@ -47,8 +47,10 @@ pub const SMOKE_RENDERER_TIMEOUT_MS: u64 = 30_000;
 pub const SMOKE_POLL_INTERVAL_MS: u64 = 100;
 
 /// 冒烟必须到齐的窗口（label）：主窗 + 悬浮层。
-pub const SMOKE_REQUIRED_WINDOWS: [&str; 2] =
-    [crate::windows::MAIN_LABEL, crate::windows::OVERLAY_LABEL];
+pub const SMOKE_REQUIRED_WINDOWS: [&str; 2] = [
+    hm_domain::labels::MAIN_LABEL,
+    hm_domain::labels::OVERLAY_LABEL,
+];
 
 /// 渲染层就绪那条 IPC 的**命令名**（`generate_handler!` 里的函数名，通道名是 `renderer-ready`）。
 pub const RENDERER_READY_COMMAND: &str = "renderer_ready";

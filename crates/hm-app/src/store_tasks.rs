@@ -168,7 +168,7 @@ impl FlushHost for LiveFlushHost<'_> {
     }
 
     fn broadcast(&self) {
-        crate::app::broadcast(self.handle);
+        crate::bus::broadcast(self.handle);
     }
 }
 
@@ -231,7 +231,7 @@ pub fn load_cards_on_ready(app: &AppHandle) {
             // 冷启动那一份快照已经由 `app::install_engine` 装上，这里不必再推；
             // 竞技场挂起的开局码 / 稀有度折叠照样要补一轮（C2-03 / C2-10）
             if stores_bg.retry_pending_arena_decks() {
-                crate::app::broadcast(&handle);
+                crate::bus::broadcast(&handle);
             }
         });
         return;
@@ -255,14 +255,14 @@ pub fn load_cards_on_ready(app: &AppHandle) {
         push_cards_snapshot(&handle, &locale);
         // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10）
         stores.retry_pending_arena_decks();
-        crate::app::broadcast(&handle);
+        crate::bus::broadcast(&handle);
     });
 }
 
 /// 补丁日自检（B2-09 / F2-15）：游戏客户端 build 高于卡库 build 时后台刷新卡库。
 ///
 /// 旧实现卡库只在启动与手动「刷新卡库」时探 build：常驻托盘 / 开机自启时整天不会再探，
-/// 新卡以 `#dbf`、0 费出现，状态页仍是绿的。这里每帧（[`crate::app::flush_now`]）问一次，
+/// 新卡以 `#dbf`、0 费出现，状态页仍是绿的。这里每帧（[`crate::bus::flush_now`]）问一次，
 /// 真正出网由 [`Stores::claim_cards_catchup`] 节流；HearthstoneJSON 还没跟上时这一轮只探 build、
 /// 不下载，30 min 后再探（为同一个游戏 build 等过 12 h 后改 3 h，IR-C-09-r1）。数据源一有更新的
 /// build 就按它的 build 目录下载（[`hm_data::cards::db::load_cards_phased`]）。界面经
@@ -308,7 +308,7 @@ pub fn ensure_cards_current(app: &AppHandle) {
             // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10，卡库刷新入口之一）
             stores.retry_pending_arena_decks();
         }
-        crate::app::broadcast(&handle);
+        crate::bus::broadcast(&handle);
     });
 }
 
@@ -367,7 +367,7 @@ pub fn run_deferred_store_boot(app: &AppHandle) {
             if repaired {
                 stores.bump_arena_revision();
             }
-            crate::app::broadcast(&handle);
+            crate::bus::broadcast(&handle);
         }
     });
 }
@@ -445,7 +445,7 @@ pub fn sync_cloud_stats(app: &AppHandle) {
     // 关云统计也要让旧循环退出，故在判开关之前起新代际
     let epoch = stores.revisions.begin_cloud_loop();
     if !settings.cloud_stats_enabled {
-        crate::app::broadcast(app);
+        crate::bus::broadcast(app);
         return;
     }
     let handle = app.clone();
@@ -563,7 +563,7 @@ pub fn ensure_arena_class_stats(app: &AppHandle) {
         });
         if committed == Some(true) {
             stores.bump_arena_revision();
-            crate::app::broadcast(&handle);
+            crate::bus::broadcast(&handle);
         }
     });
 }
@@ -591,7 +591,7 @@ pub async fn refresh_cloud_stats(app: &AppHandle) {
             ctx.engine()
                 .with(|e| apply_arena_discover(e, discover.as_deref()));
         }
-        crate::app::broadcast(app);
+        crate::bus::broadcast(app);
     }
 }
 
@@ -642,7 +642,7 @@ pub fn spawn_leaderboard_loop(app: &AppHandle) {
             .await
             .unwrap_or(false);
             if ok {
-                crate::app::broadcast(&handle);
+                crate::bus::broadcast(&handle);
             }
         }
     });

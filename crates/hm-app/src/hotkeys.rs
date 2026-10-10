@@ -391,17 +391,17 @@ fn switch_to_next_deck(app: &AppHandle) -> Result<(), String> {
 /// 把热键事件推给悬浮层与独立面板（TS `sendOverlayHotkey`）。
 ///
 /// 主窗不在收件人里：它自己有完整界面，用不着热键事件。
-/// 每扇窗**定向**发一份（[`crate::app::emit_to_window`]，AR-04）：旧实现逐窗 `win.emit`
+/// 每扇窗**定向**发一份（[`crate::bus::emit_to_window`]，AR-04）：旧实现逐窗 `win.emit`
 /// 实为全局广播，「悬浮层 + k 个面板」时悬浮层收 k+1 份，偶数次 toggle-panel 等于没翻。
 pub fn send_overlay_hotkey<R: tauri::Runtime>(app: &AppHandle<R>, payload: OverlayHotkeyPayload) {
-    let mut targets = vec![crate::windows::OVERLAY_LABEL.to_string()];
+    let mut targets = vec![hm_domain::labels::OVERLAY_LABEL.to_string()];
     targets.extend(policy::EXTRA_PANELS.iter().map(|p| p.label().to_string()));
     for label in targets {
         if app.get_webview_window(&label).is_none() {
             continue;
         }
         if let Err(e) =
-            crate::app::emit_to_window(app, &label, policy::OVERLAY_HOTKEY_CHANNEL, payload)
+            crate::bus::emit_to_window(app, &label, policy::OVERLAY_HOTKEY_CHANNEL, payload)
         {
             tracing::warn!("[hotkey] 推送失败 {label}：{e}");
         }
@@ -414,7 +414,7 @@ fn set_hotkey_register_failures(app: &AppHandle, failed: Vec<HotkeyRegisterFailu
         return;
     };
     if ctx.with(|c| note_hotkey_register_failures(c, failed)) {
-        crate::app::broadcast(app);
+        crate::bus::broadcast(app);
     }
 }
 

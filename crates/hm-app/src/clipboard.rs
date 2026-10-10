@@ -53,7 +53,7 @@ pub fn poll_clipboard(app: &AppHandle) {
         result.notify
     });
     let Some(code) = notify else { return };
-    let Some(main) = crate::windows::main_window(app) else {
+    let Some(main) = crate::window_handles::main_window(app) else {
         return;
     };
     announce_deck(
@@ -100,7 +100,7 @@ impl DeckFoundEffects for LiveDeckFound<'_> {
     fn emit_banner(&self, code: &str) {
         // 定向到主窗（AR-04）：`WebviewWindow::emit` 是全局广播
         if let Err(e) =
-            crate::app::emit_to_window(self.app, self.main.label(), "clipboard-deck", code)
+            crate::bus::emit_to_window(self.app, self.main.label(), "clipboard-deck", code)
         {
             tracing::warn!("[clipboard] 推送失败：{e}");
         }
@@ -225,7 +225,7 @@ pub(crate) fn rearm_for_renderer_ready(last_text: &mut String) {
 /// 哪个窗口的 `renderer-ready` 要补扫剪贴板（IR-G-14）：只有主窗订阅 `clipboard-deck`，悬浮层 / 独立面板就绪不补扫。
 #[must_use]
 pub(crate) fn rescans_on_renderer_ready(label: &str) -> bool {
-    label == crate::windows::MAIN_LABEL
+    label == hm_domain::labels::MAIN_LABEL
 }
 
 /// 主窗显示之后（TS `mainWin.on('show')`，A2-12）：开着监听就立即扫一次，再按新的可见性重算节拍——
@@ -255,7 +255,7 @@ pub fn sync_clipboard_watch(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    let visible = crate::windows::main_window(app)
+    let visible = crate::window_handles::main_window(app)
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false);
     let spawn = ctx.with(|c| {
@@ -346,9 +346,11 @@ mod tests {
     /// `on_main_renderer_ready`）；悬浮层 / 独立面板不收 `clipboard-deck`，就绪时不补扫。补扫本身的效果见下一条。
     #[test]
     fn main_renderer_ready_rescans_the_clipboard() {
-        assert!(super::rescans_on_renderer_ready(crate::windows::MAIN_LABEL));
+        assert!(super::rescans_on_renderer_ready(
+            hm_domain::labels::MAIN_LABEL
+        ));
         assert!(!super::rescans_on_renderer_ready(
-            crate::windows::OVERLAY_LABEL
+            hm_domain::labels::OVERLAY_LABEL
         ));
         assert!(!super::rescans_on_renderer_ready(""));
     }
