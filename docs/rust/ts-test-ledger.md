@@ -10,6 +10,12 @@
 > - Rust 行号按本包头提交。
 >
 > 用例名比行号可靠：r15-rebase-main 合并 prep 后行号会动，核对时以用例名为准。
+>
+> **r15 现状（2026-10-10，wp15/ledger，基线 `d207e510`）：TS 用例已于 r15 全部删除。** 预备栈先删 / 收窄主窗与悬浮层专用用例
+> （`5ba26201` / `3240f9fa`，悬浮层那一半的删除记录见 §9），de-npm 第 0 步 `69dee951` 删掉其余 44 个用例文件（删前 45 个文件、
+> grep 词法计数约 429 条顶层 `test(`），npm 清单随 `3b299438` 删除，`src/test/**` 已无法运行。唯一残留
+> `src/test/hmUiBootJs.test.ts`：r15b 新增、不在 `69dee951` 的删除清单里，它引的 `./fixtures/dom` 已删；4 条用例已由 hm-browser
+> TSPORT-B-01～03 接替（§10），文件待删。§0 的条数是删前的规约口径，保留作历史；`a559ba34` 之后改动的 16 个文件逐用例去向见 §10。
 
 ## 0. 结论
 
@@ -54,6 +60,17 @@
 ### 0.3 本包新增的 Rust 用例：16 条
 
 hm-ui 14 条、hm-core 2 条。全部只追加在已有 `#[cfg(test)] mod tests` 的末尾，生产代码零改动。清单见 §5。
+
+### 0.4 r15 删除之后（2026-10-10 补）
+
+- TS 用例总数：0（删前口径见上；残留文件 `hmUiBootJs.test.ts` 已无法运行，见文首）。
+- `a559ba34` 之后改动的 16 个文件（审阅切换闸门 A1）：逐用例 37 条，(a) 有理由删除 7、(b) 已有等价 17、(c) 新移植 13（xtask
+  `locks::ts_port_ci` 8 条用例承接 8 条、hm-browser 场景 TSPORT-B-01～04 承接 5 条），另有 1 处只改注释不计。明细见 §10。
+- 删前仍「待迁·xtask」、删后**没有落点**的工作流锁（不在 A1 范围：`a559ba34` 之后没改过）：ciWorkflows 8 条（§4.2 表里仍标
+  「待迁·xtask」的行）、toolchainConfig Q1 / IR-G2-03 / Q2 3 条、installerHardening E1-11 183 / IR2-J-16 240 2 条（grep `xtask/src` 未见对应）。TS 已删，这 13 条
+  现在是丢锁，需另开包补到 xtask（可并进 `locks::ts_port_ci`）。
+- 悬浮层引擎开关 `overlayEngine` 的宿主侧删除（§4.2 overlayEngineTrial、§9）不在本分支：`wp15/ovl-engine-rm` `030ce782` 待合入；
+  本分支 `crates/hm-app/src/windows.rs:62` 的 `OVERLAY_PAGE` 仍指已删的 `renderer/overlay.html`。
 
 ## 1. 记号
 
@@ -374,7 +391,7 @@ xtask 侧只有纯函数单测、没有端到端用例的地方，原来靠 `scr
 | 409   | R12-X1：映射经环境变量传，`.cargo/config.toml` 无 rustflags | 已有 | `repo_locks.rs` `cargo_config_has_no_rustflags`（r15-xtask-finish 迁）                                                                                |
 | 422   | R12-X1：measure.mjs 不再自带 600 KB 预算                    | 随删 | `measure.mjs` 退场；U3 = B 改写成 Rust smoke 时注意不要再自带体积预算                                                                                 |
 
-#### `ciWorkflows.test.ts`（13，int/r14 行号）→ 工作流锁（待迁）
+#### `ciWorkflows.test.ts`（13，int/r14 行号）→ 工作流锁（6 条已迁 `xtask/src/locks/ts_port_ci.rs`，8 条未迁）
 
 13 条全读 `.github/workflows/*.yml` / `.github/dependabot.yml`，与 TS 渲染层无关。xtask 侧现在没有工作流锁。规约 §2.5 定的去向是「新的 `xtask no-npm` / 工作流锁」，r15-xtask-finish 新建，r15-de-npm 改工作流时同步改判据。
 
@@ -386,13 +403,16 @@ xtask 侧只有纯函数单测、没有端到端用例的地方，原来靠 `scr
 | 71    | A3-02：windows 装包不传 /D=，安装目录读注册表                  | 待迁·xtask |                                                           |
 | 101   | E1-05：cfg(windows) 代码进 lint 门禁（交叉 clippy）            | 待迁·xtask |                                                           |
 | 123   | E1-01：release 拆成只读 build 与 publish                       | 待迁·xtask |                                                           |
-| 152   | 跑 cargo 的作业先装 rust-toolchain.toml 钉的工具链             | 待迁·xtask |                                                           |
-| 181   | r13 w3-switch：装配前先装 wasm32 与钉版 trunk，先出 hm-ui 产物 | 待迁·xtask | CI 步骤 2 后措辞从 `build:ui` 改为 `cargo xtask build-ui` |
-| 231   | R12-X1：windows 作业在 release 档 build:ui 后跑体积门禁        | 待迁·xtask | 同上                                                      |
-| 249   | R13-X7：体积门禁带 --base                                      | 待迁·xtask |                                                           |
-| 284   | E1-04：发版先断言 ci / rust 全部作业已绿                       | 待迁·xtask |                                                           |
+| 152   | 跑 cargo 的作业先装 rust-toolchain.toml 钉的工具链             | 已有       | `ts_port_ci.rs:124 cargo_jobs_install_pinned_toolchain_first`（tsport-a，§10.1） |
+| 181   | r13 w3-switch：装配前先装 wasm32 与钉版 trunk，先出 hm-ui 产物 | 已有       | `ts_port_ci.rs:176 ui_assembling_jobs_install_wasm32_and_pinned_trunk_first`（npm / xtask 两种写法都认） |
+| 231   | R12-X1：windows 作业在 release 档 build:ui 后跑体积门禁        | 已有       | `ts_port_ci.rs:254 package_job_size_gate_runs_after_release_build_ui`（r15b 起在 package 作业） |
+| 249   | R13-X7：体积门禁带 --base                                      | 已有       | `ts_port_ci.rs:279 package_job_size_gate_compares_with_previous_release_head` |
+| 284   | E1-04：发版先断言 ci / rust 全部作业已绿                       | 已有       | `ts_port_ci.rs:353 release_ci_gate_lists_every_gate_workflow_job`（r15b 加 cascade-smoke-rs.yml） |
 | 318   | IR2-B-01：发版前按全部历史重跑金标审计                         | 待迁·xtask |                                                           |
 | 334   | IR2-H-08：#[ignore] 基准有工作流跑且不进门禁                   | 待迁·xtask |                                                           |
+
+r15b 另加 1 条「NEW-GW-01：Rust 版真层叠冒烟必过——钉 Chrome for Testing」→ `ts_port_ci.rs:443 rust_cascade_smoke_pins_chrome_for_testing`（§10.1）。
+仍标「待迁·xtask」的 8 条（20 / 48 / 58 / 71 / 101 / 123 / 318 / 334）随 `69dee951` 删除时没有 xtask 落点，是丢锁（§0.4）。
 
 #### `licenseNotices.test.ts`（11）→ `xtask/src/tasks/notices.rs`
 
@@ -428,32 +448,36 @@ xtask 侧只有纯函数单测、没有端到端用例的地方，原来靠 `scr
 #### `mainWindowSwitch.test.ts`（8）→ `xtask/src/main_window.rs` / `build_ui.rs` / `stage_tauri.rs` / hm-app `windows::tests`
 
 行号按 prep。①③ 两条在 int/r14 改过名（加了「r14 起悬浮层页随包」），②④⑦ 三条在 prep 改过名，r15-rebase-main 合并后两边的改名都留。
+r15-rebase-main 同步了 xtask 移植件（去掉 TS 主窗分支、补 r14-ovl-trial 的悬浮层试用页）；下表 Rust 行号按 wp15/ledger `d207e510`
+重核（预备分支 `8c8a2551` 的改写，按现状补行号）。
 
-| TS 行 | TS 用例                                                    | 状态       | Rust 落点 / 说明                                                                                   |
-| ----- | ---------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------- |
-| 131   | w3-switch ④ / r15：主窗页只认 index.html                   | 已有       | `main_window.rs:393 main_switch_accepts_only_the_two_pages`；r15-rebase-main 要把它收成只认一种    |
-| 157   | w3-switch ②④ / r15：tauri.conf.json 只有主窗一扇窗         | 已有       | `crates/hm-app/src/windows.rs:1729 tauri_conf_main_window_is_one_of_the_two_pages`；同上，收成一种 |
-| 185   | w3-switch ①：build:ui 的 trunk 参数 / 环境                 | 已有       | `build_ui.rs:276 trunk_args_and_options_follow_js`、`:343 trunk_env_maps_target_dir_and_rustflags` |
-| 211   | w3-switch ①③：hm-ui 产物的排除清单                         | 已有       | `main_window.rs:538 stage_plan_skips_samples_locales_and_hidden`                                   |
-| 254   | w3-switch ⑤：主窗页入口解析兼容去引号写法                  | 已有       | `main_window.rs:518 entry_refs_and_page_problems`、`:473 tag_attr_and_dist_rel_follow_js`          |
-| 325   | w3-switch ①③：stageHmUi 装到根，CSP 与宿主逐字相同         | 已有       | `stage_tauri.rs:653 hm_ui_is_staged_at_root_with_host_csp`                                         |
-| 387   | w3-switch ⑦ / r15：cascade-smoke 开 tauri.conf.json 的主窗 | 待迁·xtask | U3 = B：Rust `cargo xtask smoke`（chromiumoxide）重写时由该包锁                                    |
-| 404   | w3-switch ⑤：verify 接 hm-ui 产物自检与三份 CSP 同源       | 部分       | wp14/r14-xtask-verify `main_page_problems_follow_js`、`repo_csps_are_one_source`，待合入           |
+| TS 行 | TS 用例                                                    | 状态 | Rust 落点 / 说明                                                                                                                       |
+| ----- | ---------------------------------------------------------- | ---- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 131   | w3-switch ④ / r15：主窗页只认 index.html                   | 已有 | `main_window.rs:498 main_page_accepts_only_the_wasm_page`（r15-rebase-main 由 `main_switch_accepts_only_the_two_pages` 收成只认一种） |
+| 157   | w3-switch ②④ / r15：tauri.conf.json 只有主窗一扇窗         | 已有 | `crates/hm-app/src/windows.rs:2170 tauri_conf_main_window_is_the_wasm_page`（prep 由 `…_is_one_of_the_two_pages` 改名、收成一种）     |
+| 185   | w3-switch ①：build:ui 的 trunk 参数 / 环境                 | 已有 | `build_ui.rs:277 trunk_args_and_options_follow_js`、`:362 trunk_env_maps_target_dir_and_rustflags`                                     |
+| 211   | w3-switch ①③：hm-ui 产物的排除清单                         | 已有 | `main_window.rs:540 stage_plan_skips_samples_locales_and_hidden`（r15-rebase-main 由 `…_skips_poc_…` 改名：r14 起悬浮层页 / 包随包）  |
+| 254   | w3-switch ⑤：主窗页入口解析兼容去引号写法                  | 已有 | `main_window.rs:634 entry_refs_and_page_problems`、`:589 tag_attr_and_dist_rel_follow_js`                                              |
+| 325   | w3-switch ①③：stageHmUi 装到根，CSP 与宿主逐字相同         | 已有 | `stage_tauri.rs:646 hm_ui_is_staged_at_root_with_host_csp`（r15-rebase-main 起含悬浮层页）                                             |
+| 387   | w3-switch ⑦ / r15：cascade-smoke 开 tauri.conf.json 的主窗 | 运行期 | U3 = B 已落：`crates/hm-browser/src/smoke/mod.rs:41 conf_main_page`（只认 WASM 主窗，TS 主窗页报「一行回退已不可用」）；无单测       |
+| 404   | w3-switch ⑤：verify 接 hm-ui 产物自检与三份 CSP 同源       | 已有 | `verify_production_build.rs:707 main_page_problems_follow_js`、`:834 repo_csps_are_one_source`                                          |
 
 #### `overlayEngineTrial.test.ts`（8，int/r14 行号）
 
-U1 = B：不做 S1，r15-del-ovl-ts 直接删开关，这份用例整份随 S2 删除。和装配 / CSP 有关的四条，S2 后仍然成立，落到 xtask。
+U1 = B：不做 S1，r15-del-ovl-ts 直接删开关，这份用例整份随 S2 删除（**TS 已删**：预备栈 `3240f9fa`，见 §9）。和装配 / CSP 有关的四条，
+S2 后仍然成立，落到 xtask。宿主侧删开关在 `wp15/ovl-engine-rm` `030ce782`，**未进本分支**：116 / 150 / 180 三行写的是合入后的落点，
+本分支 hm-app 仍是开关版（`windows.rs:3045` / `:3093` / `:3138` 三条开关用例还在，`OVERLAY_PAGE` 仍指 `renderer/overlay.html`）。
 
-| TS 行 | TS 用例                                         | 状态    | Rust 落点 / 说明                                                                                                                                                      |
-| ----- | ----------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 116   | 开关关闭时出货页仍是 TS                         | 随删    | S2 删开关；hm-app `windows.rs:2613 overlay_engine_switch_keeps_the_shipped_ts_page_unless_wasm_is_packaged` 同批删                                                    |
-| 150   | 隐藏键只走设置登记面                            | 随删    | S2 删 `SETTING_SCHEMA` 那一行与隐藏登记；`windows.rs:2661` 同批删。改由 `settings_compat` 锁「老文件里的 overlayEngine 键被净化丢弃」（规约 §1.3，r15-del-ovl-ts 补） |
-| 180   | 开关打开时载 hm-ui 悬浮层页，面板拼 ?panel=     | 随删    | S2 后 `OVERLAY_PAGE = "overlay.html"` 恒定；`windows.rs:2706` 同批删，r15-del-ovl-ts 补恒定页的用例                                                                   |
-| 200   | 装配：悬浮层页与悬浮层包随包，CSP 与宿主相同    | 已有·名 | `stage_tauri.rs:653`（r14-ovl-trial 扩到悬浮层页）；S2 后保留                                                                                                         |
-| 257   | 发布：根 overlay.html 随入口最后发布            | 已有·名 | `stage_tauri.rs:587 publish_overwrites_hosts_last_and_cleans_leftovers`                                                                                               |
-| 285   | CSP 一致：hm-ui 悬浮层页与主窗页逐字相同        | 部分    | wp14/r14-xtask-verify `overlay_page_problems_follow_js`、`repo_csps_are_one_source`，待合入                                                                           |
-| 337   | verify 核悬浮层页（CSP、产物自检、wasm 文件头） | 部分    | 同上                                                                                                                                                                  |
-| 350   | 真机验收计划 §3.11 节首是可执行的切换步骤       | 随删    | U1 = B：§3.11 用试用开关验收；S2 删开关后这一节一并改写，文档锁失效                                                                                                   |
+| TS 行 | TS 用例                                         | 状态 | Rust 落点 / 说明                                                                                                                                                                                                                                   |
+| ----- | ----------------------------------------------- | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 116   | 开关关闭时出货页仍是 TS                         | 随删 | 开关随 `030ce782` 删；hm-app `windows.rs:3045 overlay_engine_switch_keeps_the_shipped_ts_page_unless_wasm_is_packaged` 同批删                                                                                                                      |
+| 150   | 隐藏键只走设置登记面                            | 已有 | 合入 `030ce782` 后：登记面那一行与 `windows.rs:3093 overlay_engine_is_a_hidden_two_value_setting_only_the_config_file_changes` 同批删；老文件里的键由 hm-app `tests/settings_compat.rs` `retired_overlay_engine_from_a_trial_build_is_dropped_silently` 锁（读入即丢、不下发、不写回）。本分支两处都还没有 |
+| 180   | 开关打开时载 hm-ui 悬浮层页，面板拼 ?panel=     | 已有 | 合入 `030ce782` 后 `OVERLAY_PAGE = "overlay.html"` 恒定：hm-app `windows::tests::overlay_and_panel_windows_always_load_the_hm_ui_overlay_page`。本分支还没有                                                                                       |
+| 200   | 装配：悬浮层页与悬浮层包随包，CSP 与宿主相同    | 已有 | `stage_tauri.rs:646 hm_ui_is_staged_at_root_with_host_csp`（fix14-compile 移植；r15 起 hm-ui 恒装配）                                                                                                                                              |
+| 257   | 发布：根 overlay.html 随入口最后发布            | 已有 | `stage_tauri.rs:560 publish_overwrites_hosts_last_and_cleans_leftovers`（r15：入口只剩根 index.html / overlay.html，r15 前装配的 TS 两棵树被清）                                                                                                  |
+| 285   | CSP 一致：hm-ui 悬浮层页与主窗页逐字相同        | 已有 | `stage_tauri.rs:537 overlay_page_csp_matches_host_and_only_adds_wasm_unsafe_eval`、`verify_production_build.rs:476 check_main_window`（TS 两份宿主页都已删，TS 基线那一比改为直接核 hm-ui 主窗页 script-src 带 `'wasm-unsafe-eval'`）         |
+| 337   | verify 核悬浮层页（CSP、产物自检、wasm 文件头） | 已有 | `verify_production_build.rs:930 verify_end_to_end_on_a_minimal_tree`、`:773 overlay_page_problems_follow_js`（r15 起恒核；TS 产物树那几节随 TS 两窗删除）                                                                                        |
+| 350   | 真机验收计划 §3.11 节首是可执行的切换步骤       | 随删 | §3.11 节首已改写为「已切换」（试用步骤留在删除前的版本 `b96b705c`），文档锁失效                                                                                                                                                                    |
 
 #### 其余工具 9 个（38 条）
 
@@ -855,12 +879,14 @@ fix-a / fix-b 的「不修项」不是 P3，不在此列：#136 的热键收起�
 
 ### 6.3 xtask 里还写着 npm 的提示文案
 
-de-npm 之后这些提示会指向不存在的命令，建议 r15-xtask-finish 或 r15-de-npm 一并改成 `cargo xtask …`：
+de-npm 之后这些提示会指向不存在的命令，建议 r15-xtask-finish 或 r15-de-npm 一并改成 `cargo xtask …`。现状（`d207e510` 重核）：
 
-- `xtask/src/tasks/notices.rs:591`：「重新生成：npm run notices:third-party」（已改 `cargo xtask notices`，JS 版同改）；
-- `xtask/src/tasks/stage_tauri.rs:321` / `:379` / `:396`：「先跑 npm run build / build:ui」。`:696` 的用例和 `:766` 的 `constants_match_js` 锚点断言的就是这几句，要同提交改；
-- `xtask/src/tasks/ui_size.rs:1193`：「先 npm run build:ui」（已改 `cargo xtask build-ui`，JS 版同改）；
-- `xtask/src/tasks/cross_win.rs:38` / `:157`：「npm run rust:cross-win」「npm run build && npm run stage:tauri」（`:38` 已改 `cargo xtask cross-win`；`:157` 查的是 TS 产物树，随 S2 一起改）。
+- `xtask/src/tasks/notices.rs`：「重新生成：npm run notices:third-party」——已改 `cargo xtask notices`；
+- `xtask/src/tasks/stage_tauri.rs` 的「先跑 npm run build / build:ui」「重跑 npm run build:ui」（`stage_ts_trees`、`warn_if_hm_ui_stale`、
+  `stage_hm_ui` 三处）——已改（`d207e510`：提示改 `cargo xtask build-ui`；`stage_ts_trees` 随 TS 两窗删除）；
+- `xtask/src/tasks/ui_size.rs`：「先 npm run build:ui」——已改 `cargo xtask build-ui`；
+- `xtask/src/tasks/cross_win.rs:38`：已改 `cargo xtask cross-win`；**`:154` 仍是**「先跑 `npm run build:ui && npm run build && npm run stage:tauri`」
+  （r15-rebase-main 已改查主窗入口 `dist/tauri/index.html`，提示文字没跟着去 npm），待改。
 
 ### 6.4 其它
 
@@ -1134,3 +1160,145 @@ NEW-overlay-03 两条，锁的是 happy-dom 层叠夹具自身的缓存语义，
 - `xtask locks::shell_fixes::utf16_window_counts_code_units`：按 UTF-16 码元截取的自测。
 - `xtask locks::copy::fill_keeps_unknown_placeholders`：模板填充自测，并检查 `PLURAL_EXEMPT` 白名单无重复键。
 - `hm-contract tests/css_locks.rs::selector_subset_matches_like_the_dom`：简单选择器匹配器的自测。
+
+## 9. 删除记录（r15-del-ovl-ts-prep，删 TS 悬浮层）
+
+> 补自预备分支提交 `d78c2da7`（摘取时冲突、保留了 r15b 版本，当时未落进来）；Rust 落点按 wp15/ledger `d207e510` 重核并补行号。
+> 预备分支 `wp15/r15-del-ovl-ts-prep`（基线 int/r15 `b96b705c` + fix14/compile `efe6f2d3`）只删悬浮层这一半：主窗 TS 由
+> r15-rebase-main（prep/r15-del-main-ts，落点见 `r15-del-main-ts.md` §4）删，两窗共用的 TS 与 npm 物件由 r15-de-npm 删（`69dee951` /
+> `3b299438`）。本分支对应提交：TS 源码 `76218c78`、用例 `3240f9fa`、构建装配 `08913d5f`。
+> 「最后一个含 TS 悬浮层的提交」= int/r15 `b96b705c`；Rust 注释里「对照 TS `overlay*.ts:行号`」一类出处按它查。
+> 下表「收窄」后留下的那一半，随 `69dee951` 整文件删除，去向按 §4 各文件那一节。
+
+### 9.1 整文件删除（57 个用例文件 + 1 个夹具）
+
+| 文件                                                                                               | 条数         | 去向                                                                                                     |
+| -------------------------------------------------------------------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------- |
+| 悬浮层 55 个：`src/test/{overlay*,bg*,cardRowTipDom,soloPanelSurfaceSkin,r7UiBOverlayDom}.test.ts` | 233 条叶用例 | §2：L / V / D / R / C / X 53 条缺口逐条见 §2.1–§2.6，表内只落 D2 的 19 条见 §2.7，其余 180 条出处见 §2.8 |
+| `overlayEngineTrial.test.ts`                                                                       | 8            | §4.2 同名一节（已按删除后的落点改写；宿主侧删开关待 `030ce782`）                                         |
+| `cssCascadeFixture.test.ts`                                                                        | 2            | §4.4 / §8：层叠夹具自检，D2                                                                              |
+| `fixtures/overlayHost.ts`                                                                          | —            | 只给悬浮层入口用例起入口（`overlay.entry.ts`），随删                                                     |
+
+### 9.2 收窄的 16 个文件：按用例名
+
+删整条的写「删」，只删依赖已删 TS 悬浮层 / `overlay.html` / 悬浮层专用 shared 模块那一半的写「收窄」，改名的写新名。
+
+| 文件                   | TS 用例                                                                          | 处置                                                    | 去向（文件:行）                                                                                                                                       |
+| ---------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cardMarkersShared`    | T-11：渲染层机制标记文案查 MARKER_I18N，不再手拼 `marker.${m}`（源码锁）         | 删                                                      | 随删：锁的是 `overlayConstructed/opp.ts`（§4.3 cardMarkersShared 26）                                                                                 |
+| `domI18n`              | 宿主页扫描面（`HOSTS`）                                                          | 收窄：只剩 `src/renderer/index.html`                    | hm-ui 两页的同类扫描在 xtask `locks::dom_i18n`（`xtask/src/locks/dom_i18n.rs`）                                                                        |
+|                        | 战棋种族白名单每一族都有 race.* 文案键                                           | 删                                                      | `xtask/src/locks/dom_i18n.rs:51 every_bg_tribe_has_race_copy`                                                                                          |
+|                        | 第 2 档新增的宿主节点都在…                                                       | 收窄：删悬浮层九个类那一半                              | `xtask/src/locks/dom_i18n.rs:351 tier_2_overlay_host_nodes_present`                                                                                    |
+| `lightTileRowStates`   | IR-H2-02：浅色皮肤下卡图行三种行态…（全部预设 × 两个宿主）                       | 改锚：悬浮层样式表改读 hm-ui `boot.rs`                  | `crates/hm-contract/tests/css_locks.rs:1091 ir_h2_02_light_tile_row_states_reach_4_5`                                                                  |
+| `r7UiBUnits`           | IR2-G-20：一次性提示按字数停留，悬浮层锁定说明走它                               | 收窄、改名「IR2-G-20：一次性提示按字数停留（≥ 字数 × 60 ms）」 | 锁定说明接线 → `crates/hm-ui/src/overlay/tools.rs:640 reading_ms_scales_with_characters`                                                       |
+| `renderShellFixes`     | P2-21：交手阵容显隐交给 CSS :hover…                                              | 收窄：删 `overlayBg/main.ts` 一半                       | `xtask/src/locks/shell_fixes.rs:42 p2_21_last_board_shown_by_css_hover`（改锚 `overlay/bg/heroes.rs`）                                                  |
+|                        | P2-22：协同标签不得手拼 arena.synergy.${s}…                                      | 收窄：只扫 `appArena.ts`                                | 悬浮层一半随删（§4.3 renderShellFixes 117）                                                                                                           |
+|                        | P2-24：生成池搜索框只在可聚焦的独立面板窗渲染                                    | 收窄：删 `overlay.ts` 接线一半                          | `crates/hm-ui/src/overlay/zoom.rs:742 gen_pool_search_only_in_solo_panels`                                                                             |
+|                        | 记牌器启用点击固定，裁高时不裁收藏式画廊                                         | 删                                                      | `crates/hm-ui/src/components/card_zoom.rs:2221 gallery_and_paging_match_ts` + D2（§4.3 renderShellFixes 145）                                          |
+|                        | P2-30：舞台有拖动手柄、被穿透白名单放行…                                         | 收窄：删 overlay.html / overlay.ts / arena.ts 一半      | `xtask/src/locks/shell_fixes.rs:314 p2_30_arena_stage_handle_and_whitelist`（改锚 `arena/stage.rs`、`drag.rs`）                                         |
+|                        | 留牌舞台：叠在展示牌上方、可拖、进入回合后由 duringMulligan 收起                 | 收窄：同上                                              | `xtask/src/locks/shell_fixes.rs:342 mulligan_stage_above_cards_and_draggable`；收起时机在 hm-core `overlay_stage`                                      |
+| `rendererDom`          | UI-19：悬浮层图标构造与 shared/dom.svgIcon 是同一个函数，四窗口不再各抄一份      | 收窄、改名「UI-19：主窗图标构造与 shared/dom.svgIcon 是同一个函数…」 | 悬浮层那一份随删（§4.3 rendererDom 536）                                                                                                  |
+|                        | UI-19：折叠箭头直出图标——标题文字里不再先拼 ▸ / ▾ 字符                           | 删                                                      | hm-ui `FoldHead` 自绘 `.chev`，D2（§4.3 rendererDom 554）                                                                                             |
+| `rendererI18nResidue`  | 悬浮层：工具条按钮与三枚拖柄的 aria-label 全部来自 locale，切语言跟着变          | 删                                                      | `crates/hm-ui/src/overlay/tools.rs:598 tool_buttons_match_overlay_html`、`overlay/stage/hand_markers.rs:1688 handle_label_follows_window_tracking`     |
+|                        | 副标题 chip：图标走 <svg><use>…；locale 里也不留字符图标                         | 收窄、改名「副标题 chip：locale 里不留 ⚔ 之类字符图标…」 | `crates/hm-ui/src/overlay/deck/header.rs:623 sub_chips_follow_deck_ts_order`；`xtask/src/locks/copy.rs:32 locales_carry_no_glyph_icons`             |
+| `rendererR5Units`      | IR-E-04：设置页计数器五小节的分类表与悬浮层 COUNTER_SPECS 的 tone 逐项一致       | 收窄、改名「IR-E-04：设置页计数器五小节每节都有计数器…」 | `crates/hm-core/src/counters.rs:228 counter_tone_matches_special_counter_tone`、`:300 badge_tables_are_the_settings_tables`                          |
+| `rendererReviewUi`     | 对手 HUD：生命 / 攻 / 法伤 / 法力与我方对称，奥秘只认权威计数                    | 删                                                      | `crates/hm-ui/src/overlay/hud/hp.rs:318 pills_order_low_hp_armor_and_opp_counts`                                                                       |
+|                        | 对手 HUD：法力上限缺省时回退 counters.oppMaxResources，无数据不造胶囊            | 删                                                      | `crates/hm-ui/src/overlay/hud/hp.rs:308 mana_line_matches_ts_mana_crystal_line`（回退在宿主）                                                          |
+|                        | 计数器 hover：复用唯一 #card-pop 的文字模式                                      | 删                                                      | `crates/hm-ui/src/overlay/badges.rs` 调 `tip::show_text_pop`；DOM D2                                                                                  |
+|                        | overlay 竞技场空态：使用 waiting-card 统一骨架                                   | 删                                                      | hm-ui `crates/hm-ui/src/overlay/arena/` 用例（w5-arena）                                                                                              |
+|                        | overlay 竞技场：地下竞技场输后重抽（REDRAFTING）仍是选秀态（B3-12）              | 删                                                      | `crates/hm-ui/src/overlay/arena/stage.rs:699 redraft_and_miss_kinds`；hm-data `arena/draft_view.rs` redraft 用例                                       |
+|                        | 战棋环境信息：每个环境项是 bg-chip，生命曲线独立于两行网格                       | 删                                                      | `crates/hm-ui/src/overlay/bg/env.rs:291 shop_chip_classes_follow_ts_order`；网格无文本层断言（§8 不迁）                                                |
+| `rendererShared`       | O-03：悬浮层不再持有 shared/overlay 的「同口径」手抄副本（源码锁）               | 收窄、改名「O-03：渲染层共用模块不再持有…」             | 悬浮层模块那部分随删（§4.3 rendererShared 251）                                                                                                       |
+|                        | L-23：本地玩家未解析在悬浮层与主窗状态区各有一行告警                             | 收窄：删 `overlayConstructed/deck.ts` 一半              | `crates/hm-core/src/deck_panel.rs:1826 alerts_rank_err_over_warn_over_unknown`                                                                         |
+| `sharedModules`        | IR-G3-02 ①：对手侧不可得 / 单例计数器表…设置页与悬浮层同表                       | 收窄：删 `overlayHud.ts` 一半                           | `crates/hm-core/src/counters.rs:200 counter_side_available_matches_the_shared_tables`                                                                  |
+|                        | IR-G3-02 ②：每个 SPECIAL_COUNTER_IDS 在悬浮层 COUNTER_SPECS 里恰好登记一次徽章   | 删                                                      | `crates/hm-core/src/counters/badges.rs:1292 every_counter_id_has_exactly_one_badge_under_always`                                                       |
+|                        | IR-G3-02：主播遮罩的起点动作、窗口期、显隐与定时器口径                           | 删（`src/shared/streamer.ts` 已删）                     | `crates/hm-core/src/overlay_stage.rs:1109 streamer_mask_start_reset_clear_keep`、`crates/hm-ui/src/overlay/streamer.rs:428 mask_timer_rekeys_on_game_or_deadline_change` |
+|                        | IR-G3-02：原型统计三级回退（精确 → 小写 → 连字符 slug）…                         | 删（`src/shared/lookup.ts` 已删）                       | `crates/hm-core/src/opp_panel.rs:1181 archetype_lookup_falls_back_three_levels`                                                                        |
+| `tauriBridge`          | 装配：publishStage 覆盖入口并清理残骸… / r13 w3-switch：根 index.html…           | 夹具改用根 `overlay.html`                               | TS 侧断言不减；Rust 侧 `xtask/src/tasks/stage_tauri.rs:560 publish_overwrites_hosts_last_and_cleans_leftovers`                                        |
+|                        | D1-19：两份 HTML 零内联 style=""…                                                | 收窄：TS 宿主页只剩 index.html                          | 「两个宿主同一份 CSP」改核 hm-ui 悬浮层页 = hm-ui 主窗页：`xtask/src/tasks/stage_tauri.rs:537 overlay_page_csp_matches_host_and_only_adds_wasm_unsafe_eval` |
+| `tokens`               | 两份 HTML 各自按 tokens → 组件层 → 自有样式的顺序加载，且不串宿主                | 收窄、改名「TS 主窗页按…」（r15b 合并后为「hm-ui 主窗页按…」） | 悬浮层一侧（含 `html[data-host="overlay"]`）→ `xtask/src/locks/tokens.rs:249 hosts_load_tokens_then_components_then_own`（改锚 `boot.rs`）    |
+|                        | 被删的 38 个变量名… / D1-15：C 段退役的 13 个旧名…                               | 收窄：扫描面去掉 overlay.html                           | xtask `locks::tokens`（`xtask/src/locks/tokens.rs`，扫描面 hm-ui 源码 + 两份 trunk 页）                                                                |
+|                        | D1-15：五份 CSS 的每个类选择器都有 DOM 来源（死样式清零；悬浮层待交接项单列）    | 删（连同 `classProducers`）                             | `xtask/src/locks/tokens.rs:1272 d1_15_every_class_selector_has_a_dom_source`                                                                           |
+| `uiMode`               | 关键牌（gameChangers）已彻底移除                                                 | 扫描面 overlay.html → `crates/hm-ui/overlay.html`       | `crates/hm-contract/tests/port_settings.rs:112 retired_features_stay_retired`                                                                          |
+|                        | 战场部件的宿主节点都在，且初始 hidden                                            | 删                                                      | 随删，D2（§4.3 uiMode 146）                                                                                                                           |
+|                        | 贴屏浮窗闸门：inGame + showSecrets，且不得再套外层指纹                           | 删                                                      | `crates/hm-core/src/opp_panel.rs:1750 live_secrets_title_count_and_float_gate`                                                                         |
+|                        | 墓地不进普通模式关掉的模块清单，简洁档也必须打开                                 | 收窄：删 overlayConstructed 一半                        | hm-ui `crates/hm-ui/src/overlay/hud/grave.rs` 用例（w4-opp-b）                                                                                        |
+|                        | 奥秘候选的「已排除」走 buildCardRow 的 excluded，不另造同义类名                  | 收窄、改名「奥秘候选的「已排除」不另造同义类名…」       | `crates/hm-ui/src/overlay/hud/mod.rs:435 row_class_order_matches_ts_class_list_adds`                                                                   |
+|                        | 对手手牌标记层两档都出…                                                          | 收窄：删 overlay.html 拖柄 / 宿主一半                   | `crates/hm-ui/src/overlay/stage/hand_markers.rs` 用例；`crates/hm-app/tests/port_settings_schema.rs:129 opp_hand_markers_are_registered_on_every_surface` |
+|                        | 回合单位单源 —— TURN tag 与 NUM_TURNS_IN_HAND 都要过 gameRound                   | 收窄：只留 `gameRound` 导出                             | `crates/hm-core/src/opp_panel.rs:789 opp_hand_turn_label_folds_half_turns`、`deck_panel.rs:1971 turn_no_only_in_game_without_result`、`overlay_stage.rs:800 marker_round_matches_the_chip_turn` |
+| `contractFieldReaders` | IR2-D-14：契约里渲染层零读取的字段都有归类                                       | 读者口径改为 TS 主窗 + 共享层 + hm-ui                   | 当时离线复算 2051 字段 / 298 零读取 = 298 登记；整文件随 `69dee951` 删，见 §10.2 contractFieldReaders                                                |
+| `mainWindowSwitch`     | w3-switch ④ / ②④ / ① / ①③（OVERLAY_PAGE、build:ui 参数、stageHmUi 夹具）         | 同步 r15 口径                                           | §4.2 mainWindowSwitch 一节（`main_window.rs` / `build_ui.rs` / `stage_tauri.rs` / `windows.rs`，行号已重核）                                         |
+
+整条删除合计 17 条（上表「删」）；整文件 57 个（§9.1）。词法计数（顶层 test + 子用例）1043 → 781。
+
+### 9.3 §7 核对步骤的现状
+
+1. §2 的 53 条：L / V / D / R 已在 r15-test-ledger 销项；C 23 条与 §2.7 的 19 条：r15-css-locks 已合入 int/r15（`ac469cb9`）；X 2 条：
+   r15-contract-rs 已合入（`f67726ae`）。
+2. §3 的 4 条必需探针（P-G16b / P-G22 / P-G24 / P-G27）：以 r15-d2-ovl 判据表为准，本节不改变探针口径。
+3. §4 的「待迁」：r15-xtask-finish 已合入（`b96b705c`）；ciWorkflows 6 条由 tsport-a 补（§10.1）；仍无落点的 13 条工作流锁见 §0.4。
+4. §6.2 四项：ui-size 向量已搬、8 条仓库锁已迁、test-floor 接替（`xtask min-tests`）；golden-diff git 端到端仍归 xtask-finish / de-npm。
+5. 宿主侧删 `overlayEngine` 开关：`wp15/ovl-engine-rm` `030ce782`，未进本分支（§4.2 overlayEngineTrial）。
+
+## 10. `a559ba34` 之后改动的 16 个 TS 测试文件（r15 删 TS 时补）
+
+> 审阅切换闸门 A1（work-fe）：`a559ba34`（prep/r15-stack 基线）之后改过的 16 个 `src/test/*.test.ts`，逐用例写去向。依据：
+> `impl/r15/reports/tsport.md` 的 tsport-a（`131f8fb4`）/ tsport-b（`cc6400bb`）两节，口径是 `git diff a559ba34 95aebce4` 的 + 行；
+> 外加 tsport 基线之后 r15 b-small `8723e4a7` 新增的 1 条（§10.1 #12）。预备栈 `5ba26201` / `3240f9fa` / `08913d5f` / `9a94b879`
+> 对这些文件的删除 / 收窄去向见 §4.2、§9 与 `r15-del-main-ts.md` §4，这里不重复。文件:行按 wp15/ledger `d207e510` 用 grep 核过。
+>
+> 类：**a** 有理由删除（断言对象随 TS / npm 消失）；**b** 已有等价 Rust / xtask 用例；**c** 删 TS 前新移植（xtask `locks::ts_port_ci`
+> 或 hm-browser 场景）。合计 37 条：a 7 / b 17 / c 13；另 settingsSnapshotLimit 只改文件头注释，不计。
+
+### 10.1 工具 / 锁类 8 个文件（tsport-a + b-small）
+
+prep `9a94b879` 在 TS 侧把 ciWorkflows 的 R12-X1 / R13-X7 / E1-04 改回 windows 作业、两份工作流的口径并删了 NEW-GW-01（摘取冲突的残留），
+工作流实物以 r15b 为准（`.github/workflows/rust.yml:448` 有 `package` 作业），xtask 版按实物锁。
+
+| #   | 类  | TS 用例（文件 · 用例名）                                                                                                        | 新用例                                                                                  | 文件:行                                                       | 说明 / 理由                                                                                                       |
+| --- | --- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| 1   | c   | ciWorkflows · 跑 cargo 的作业都先显式装 rust-toolchain.toml 钉的工具链                                                          | `xtask locks::ts_port_ci::cargo_jobs_install_pinned_toolchain_first`                    | `xtask/src/locks/ts_port_ci.rs:124`                           | 作业数 11 → 13 改为「必含」10 个 Rust 侧作业，不锁总数                                                            |
+| 2   | c   | ciWorkflows · r13 w3-switch：先装配 dist/tauri 的作业都装 wasm32 目标与钉版 trunk，并先出 hm-ui 产物                            | `…::ui_assembling_jobs_install_wasm32_and_pinned_trunk_first`                           | `xtask/src/locks/ts_port_ci.rs:176`                           | build:ui / stage:tauri 认 npm 与 `cargo xtask` 两种写法                                                           |
+| 3   | c   | ciWorkflows · R12-X1：rust.yml 的 package 作业在 release 档 build:ui 之后跑 hm-ui 体积门禁（Git Bash 的 GNU gzip）              | `…::package_job_size_gate_runs_after_release_build_ui`                                  | `xtask/src/locks/ts_port_ci.rs:254`                           | 只锁 xtask 那一步体积门禁；JS 那步（`check-ui-size.mjs` / `npm run build:ui`）随 de-npm 删，不移植                |
+| 4   | c   | ciWorkflows · R13-X7：package 作业的体积门禁带 --base <上一放行头>                                                              | `…::package_job_size_gate_compares_with_previous_release_head`                          | `xtask/src/locks/ts_port_ci.rs:279`                           | sizebase 步骤断言照搬                                                                                             |
+| 5   | c   | ciWorkflows · E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml / cascade-smoke-rs.yml 全部作业已绿，清单与作业名同步        | `…::release_ci_gate_lists_every_gate_workflow_job`                                      | `xtask/src/locks/ts_port_ci.rs:353`                           | ci.yml 不存在就跳过                                                                                               |
+| 6   | c   | ciWorkflows · NEW-GW-01：Rust 版真层叠冒烟必过——钉 Chrome for Testing（sha256 校验），红了照样出摘要与 artifact                 | `…::rust_cascade_smoke_pins_chrome_for_testing`                                         | `xtask/src/locks/ts_port_ci.rs:443`                           | 逐条照搬                                                                                                          |
+| 7   | c   | uiSizeBudget · R12-X1：仓库里的预算文件合法；两包 / 量法 / 阈值口径；写回格式与提交的字节一致（warnRatio 0.9 → 0.5 那一句）      | `…::ui_size_budget_warns_below_half_margin`                                             | `xtask/src/locks/ts_port_ci.rs:518`                           | 其余断言已有：`xtask/src/tasks/ui_size.rs:1831 repo_budget_is_valid_and_round_trips`                             |
+| 8   | b   | uiSizeBudget · R12-X1 向量：超上限红、余量 < warnRatio × margin 预警、较 last 涨超步长预警、低于上限超过步长提示下调            | `ui_size::tests::vectors_evaluate_and_lower`                                            | `xtask/src/tasks/ui_size.rs:1513`                             | 只改标题，断言体不变、向量共用                                                                                    |
+| 9   | b   | uiSizeBudget · R12-X1 向量：命令行（未知参数 / 缺值 / --date 格式 / R13-X1 --force）                                            | `ui_size::tests::vectors_cli`                                                           | `xtask/src/tasks/ui_size.rs:1736`                             | 同上                                                                                                              |
+| 10  | b   | uiSizeBudget · R13-X1 向量：主窗为 TS 时跳过（文案与 xtask 同一份），WASM 或 --force 照量                                       | `ui_size::tests::vectors_main_window`                                                   | `xtask/src/tasks/ui_size.rs:1762`                             | 同一份 `xtask/fixtures/ui-size-vectors.json`；TS 主窗已删，开关去留归 ui-size 后续                                |
+| 11  | b   | uiSizeBudget · R13-X1：主窗为 TS（回退）时体积门禁跳过且退出 0——临时目录里子进程跑真脚本、没有 hm-ui 产物                       | `ui_size::tests::ts_main_window_skips_and_exits_zero`                                   | `xtask/src/tasks/ui_size.rs:1786`                             | JS 脚本随 de-npm 删                                                                                               |
+| 12  | b   | uiSizeBudget · NEW-c13ci-03：warnRatio ≤ 1 − roundTo / margin 自检…；仓库预算两包满足（`8723e4a7`，tsport 基线之后新增）        | `ui_size::tests::warn_ratio_must_leave_room_after_ratchet`                              | `xtask/src/tasks/ui_size.rs:1597`                             | 同提交两边各加一条，断言逐句相同（含仓库预算两包那一段）                                                          |
+| 13  | b   | toolchainConfig · IR2-A-09：docs/rust 的命令数 = IPC_COMMANDS 长度，事件清单 = 宿主实际发射的全部通道（`hmAppSources` 加扫 hm-domain） | `repo_locks::ipc_command_count_and_event_list_match_docs`                        | `xtask/src/repo_locks.rs:84`                                  | 已扫 hm-domain                                                                                                    |
+| 14  | b   | toolchainConfig · IR2-B-02：计数器模式清洗只剩一份（改读 hm-domain `settings_rules.rs`）                                        | `repo_locks::counter_mode_sanitizer_has_a_single_definition`                            | `xtask/src/repo_locks.rs:150`                                 | 已读 settings_rules.rs                                                                                            |
+| 15  | b   | toolchainConfig · IR2-A-04：命令回包类型化棘轮（TYPED_COMMANDS 加 `twitch_auth`）                                               | `repo_locks::ipc_commands_stay_typed`                                                   | `xtask/src/repo_locks.rs:307`                                 | 清单已含 twitch_auth                                                                                              |
+| 16  | a   | toolchainConfig · IR2-A-11：渲染层抄的上限 / 范围常量与宿主同值（改读 settings_rules.rs）                                       | —                                                                                       | —                                                             | 断言对象是 TS 渲染层抄的常量，随 TS 删。遗留：`crates/hm-ui/src/overlay/chime.rs:20` 自抄 `TURN_CHIME_VOLUME_MIN = 0.1`，与 `crates/hm-domain/src/settings_rules.rs:218` 无跨 crate 锁，建议改引单一来源 |
+| 17  | a   | overlayEngineTrial · r14-ovl-trial：装配——悬浮层页与悬浮层包随包…（`fakeDist` 夹具 `overlay-replay.json` → `.ndjson`）         | —                                                                                       | —                                                             | 改的是夹具数据、非断言；装配断言见 `xtask/src/tasks/stage_tauri.rs:646 hm_ui_is_staged_at_root_with_host_csp`    |
+| 18  | a   | overlayEngineTrial · r14-ovl-trial：隐藏键只走设置登记面（改读 settings_rules.rs，表尾 overlayEngine 之后只许 `mainWinBounds`）  | —                                                                                       | —                                                             | 断言对象 overlayEngine 开关随 S2 删（宿主侧 `030ce782` 待合入，届时 `settings_compat` 锁老键净化，§4.2）         |
+| 19  | c   | sharedModules · IR-G3-02：密钥占位符 TS ↔ Rust 同值…（改读 settings_rules.rs）                                                  | `…::secret_placeholder_same_in_host_and_hm_ui`                                          | `xtask/src/locks/ts_port_ci.rs:533`                           | TS 一侧随删，改锚 hm-ui 两份副本与 hm-domain 同值；安装目录形状那一半未改，见 §4.3 sharedModules                  |
+| 20  | b   | installerHardening · IR-D-24：勾「删除应用程序数据」时一并删凭据管理器里的 HearthMate 凭据（secrets.rs 新路径、密钥 3 → 4）    | `locks::copy::ir_d_24_uninstall_deletes_credentials`                                    | `xtask/src/locks/copy.rs:511`                                 | 已读 hm-app/src/secrets.rs、断言 4 个                                                                             |
+| 21  | b   | tokens · D1-15：五份 CSS 的每个类选择器都有 DOM 来源（`classProducers` 加扫 hm-ui/src 的 `class="…"`）                          | `locks::tokens::d1_15_every_class_selector_has_a_dom_source`                            | `xtask/src/locks/tokens.rs:1272`                              | hm-ui 字符串字面量全收，覆盖 view! 里的 class                                                                    |
+| —   | —   | settingsSnapshotLimit · 只改文件头注释里的路径                                                                                  | —                                                                                       | —                                                             | 无断言改动，不计                                                                                                  |
+
+### 10.2 渲染层 / 共享层 8 个文件（tsport-b）
+
+| #   | 类  | TS 用例（文件 · 用例名）                                                                                                     | 新用例                                                                                                  | 文件:行                                                                                     | 说明 / 理由                                                                                   |
+| --- | --- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| 22  | c   | hmUiBootJs · R13-X2：主窗包在 import 胶水 JS 之前按 TS primeSkinFromCache 口径预写 <html>（白名单 / ≤200 字 / meta）         | hm-browser `TSPORT-B-01`（`tsp_b01` primed 段）                                                         | `crates/hm-browser/src/smoke/tsport_b.rs:134`；登记 `smoke/checks.rs:252`                  | boot.js 删 TS 后仍出货                                                                        |
+| 23  | c   | hmUiBootJs · R13-X2：皮肤关闭 / 缓存损坏 / localStorage 不可用时静默跳过；悬浮层包不预写；都照常 init                        | hm-browser `TSPORT-B-01`（`tsp_b01` 五个子场景）                                                        | `crates/hm-browser/src/smoke/tsport_b.rs:134`                                               |                                                                                               |
+| 24  | c   | hmUiBootJs · r13 w3-parity-fix P2-2（da22d716）：wasm 起不来时落 renderer_log 并写双语致命横幅；wasm 已挂出的横幅不覆盖      | hm-browser `TSPORT-B-02`（`tsp_b02`）                                                                   | `crates/hm-browser/src/smoke/tsport_b.rs:212`；登记 `smoke/checks.rs:258`                  | 新造横幅 / 复用静态横幅 / 不覆盖 wasm 横幅 / 无宿主 / 悬浮层包五段                            |
+| 25  | c   | hmUiBootJs · 外部审阅 U7：打开日志目录失败时横幅给出日志路径；「导出诊断」成功给目录、失败说一句、取消不提示                 | hm-browser `TSPORT-B-03`（`tsp_b03`）                                                                   | `crates/hm-browser/src/smoke/tsport_b.rs:331`；登记 `smoke/checks.rs:264`                  | 点击序列与回包逐条同 TS                                                                       |
+| 26  | c   | r8UiCascade · NEW-ui-css-03：内容区 ≤949 选牌行胜率格只留形状…（UI10 新增断言：无 lang 11px、zh-CN 参考榜 12px、收窄档 0）  | hm-browser `TSPORT-B-04`（`tsp_b04`）                                                                   | `crates/hm-browser/src/smoke/tsport_b.rs:422`；登记 `smoke/checks.rs:270`                  | 产物 `styles/*.css` 真算计算字号，另加 en-US 仍 11px；注释改动不计                            |
+| 27  | b   | i18nAudit · r15b NEW-ci-02：行注释 / 字符串 / 字符字面量里的 `/*` 不开块注释，块注释可嵌套，raw 串原样保留                   | `i18n_audit::tests::rust_comment_lexer_ignores_block_openers_in_line_comments_and_strings`              | `xtask/src/tasks/i18n_audit.rs:1212`                                                        | 输入逐行相同，断言是超集                                                                      |
+| 28  | b   | i18nAudit · r15-ext-i18n-plural：fmt_plural / UiText::plural / format_plural 取第一个实参的字面键…                           | `i18n_audit::tests::rust_plural_calls_pick_literal_first_arg`                                           | `xtask/src/tasks/i18n_audit.rs:1261`                                                        | 输入、期望逐项相同                                                                            |
+| 29  | b   | i18nAudit · r15b NEW-ci-04：生产与测试都不引用的键也进门禁                                                                   | `i18n_audit::tests::unused_keys_are_gate_problems`                                                      | `xtask/src/tasks/i18n_audit.rs:1371`                                                        | 同序同措辞，另核 render_report                                                                |
+| 30  | b   | tauriBridge · 矩形上报（W4、R15）：被拒或回失败信封时按 50 / 200 / 800 ms 退避重发同一组矩形，收下即停；补发三次后同内容不再发 | hm-ui `overlay::hit::tests::rejected_report_is_resent_on_next_sample`、`exhausted_resends_stop_sending_the_same_rects`；`overlay::host::tests::refused_ignore_reply_is_a_rejection`、`only_host_rejection_resends_ignore_report` | `crates/hm-ui/src/overlay/hit.rs:893`、`:943`；`crates/hm-ui/src/overlay/host.rs:344`、`:328` | TS 桥随 TS 悬浮层删，职责在 hm-ui 悬浮层                                                      |
+| 31  | a   | tauriBridge · IR2-A-11：悬浮层 setSetting 的前端白名单与宿主 OVERLAY_SETTING_KEY_PREFIXES / OVERLAY_INPANEL_KEYS 逐项相同（`rustSettingsStrTable` 改读 settings_rules.rs，仅路径） | —                                                                     | —                                                                                           | 断言对象是 TS 悬浮层 setSetting 白名单，随 TS 桥删；原断言去向见 §4.3 tauriBridge             |
+| 32  | b   | mainWindowSwitch · w3-switch ①：build:ui 的 trunk 参数 / 环境（measure 参数 `--features replay` 与 parseArgs）               | `build_ui::tests::trunk_args_and_options_follow_js`                                                     | `xtask/src/tasks/build_ui.rs:277`                                                           | measure + locked 同序、`--measure` 解析、`--dev` 时 measure=false；build-ui.mjs 随 npm 删     |
+| 33  | b   | uiMode · uiMode：默认值 / 迁移 / 枚举值已归 Rust 设置层（源码锁；改读 settings_rules.rs，仅路径）                            | `ui_mode_setting_is_a_two_value_enum_and_old_files_land_on_expert`                                      | `crates/hm-app/tests/port_settings_schema.rs:89`                                            | §4.3 uiMode 已登记                                                                            |
+| 34  | b   | uiMode · 对手手牌标记层两档都出——不进 NORMAL_MODULE_OFF，也不进「显示内容」的简洁例外（仅路径）                              | `opp_hand_markers_are_registered_on_every_surface`                                                      | `crates/hm-app/tests/port_settings_schema.rs:129`                                           | §4.3 uiMode 已登记                                                                            |
+| 35  | a   | rendererSettingsRows · D1-03：「复位悬浮层布局」补丁覆盖全部 overlayPos* / overlaySize* 键，值等于出厂值（仅路径）           | —                                                                                                       | —                                                                                           | 断言对象是 TS 渲染层的复位补丁，随 TS 删                                                      |
+| 36  | a   | rendererSettingsRows · IR-G1c-06：SETTING_ROWS 的 min/max 与选项值域，与 Rust 逐键对拍（仅路径）                             | —                                                                                                       | —                                                                                           | 断言对象是 TS `settingsMeta.SETTING_ROWS`，随 TS 删；hm-ui 设置页值域取宿主 `get-settings-ui-schema` |
+| 37  | a   | contractFieldReaders · IR2-D-14：契约里渲染层零读取的字段都有归类（UNREAD_CONTRACT_FIELDS 新增 16 项）                       | —                                                                                                       | —                                                                                           | 测的是「TS 渲染层没读的契约字段有归类」，TS 删后主体消失；日后做 hm-ui 字段读取扫描时只需带 `AppSettings.mainWinBounds`、`LostMatchesVM.lastAt` 两项，其余 14 项 hm-ui 本来就读 |
+
+残留：`src/test/hmUiBootJs.test.ts`（#22–#25 的 TS 原件）仍在本分支，见文首；它依赖的 `./fixtures/dom` 与 npm 清单都已删，删掉即可，不影响上表去向。
