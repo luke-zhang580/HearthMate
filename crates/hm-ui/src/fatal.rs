@@ -265,7 +265,8 @@ fn pick_ledger(stored: Option<String>, name: Option<String>) -> String {
 
 /// 悬浮层 panic 致命行的第二行（W1）：排了重载写「n 秒后自动重新载入」，放弃了写怎么手动恢复。字典里没有这两个键
 /// （panic 早于首个字典、借用冲突退回空字典）时用内置双语，英文在前、中文在后（同 [`panic_texts`]）。托盘的「悬浮层」
-/// 开关只改设置、不重建窗口，冻住的页面不会因它恢复，所以只说重启应用。
+/// 开关只改设置、不重建窗口，冻住的页面不会因它恢复，所以只说重启应用。r15 R11：托盘可关（`trayResident`），
+/// 退出路径不能只靠托盘——没有托盘时关主窗即退出（`main_window_close_should_hide` 看托盘在不在），再兜底任务管理器。
 fn overlay_recovery_text(dict: &I18n, delay_ms: Option<u32>) -> String {
     match delay_ms {
         Some(ms) => {
@@ -278,9 +279,11 @@ fn overlay_recovery_text(dict: &I18n, delay_ms: Option<u32>) -> String {
         }
         None => dict.text_or(
             "overlay.fatalStopped",
-            "The overlay kept failing, so automatic recovery has stopped. Restart HearthMate (right-click the \
-tray icon, choose Quit, then open it again). 悬浮层反复出错，已停止自动恢复。请重启 HearthMate（右键托盘图标选\
-「退出」，再重新打开）。",
+            "The overlay kept failing, so automatic recovery has stopped. Restart HearthMate: right-click the \
+tray icon and choose Quit; if there is no tray icon, close the main window to quit (if the main window is not \
+open, end the HearthMate process in Task Manager), then open it again. 悬浮层反复出错，已停止自动恢复。请重启 \
+HearthMate：右键托盘图标选「退出」；没有托盘图标时关闭主窗即可退出（主窗不在时可在任务管理器里结束 HearthMate \
+进程），再重新打开。",
         ),
     }
 }
@@ -1179,6 +1182,7 @@ mod tests {
 
     /// W1：致命行第二行——字典有键用译文（`{sec}` 填秒数），没有用内置双语；两语文案键都在、占位符一致；放弃时只说
     /// 重启应用（托盘「悬浮层」开关不重建窗口，救不回冻住的页面），退出项的叫法同托盘菜单。
+    /// r15 R11：托盘可关，放弃文案还得给不靠托盘的退出路径（关主窗 / 任务管理器）。
     #[test]
     fn overlay_recovery_text_uses_locale_or_bilingual_fallback() {
         let empty = I18n::default();
@@ -1188,6 +1192,8 @@ mod tests {
         let stopped = overlay_recovery_text(&empty, None);
         assert!(stopped.contains("Restart HearthMate") && stopped.contains("choose Quit"));
         assert!(stopped.contains("已停止自动恢复") && stopped.contains("选「退出」"));
+        assert!(stopped.contains("no tray icon") && stopped.contains("Task Manager"));
+        assert!(stopped.contains("没有托盘图标") && stopped.contains("任务管理器"));
         let zh = dict(&[
             ("overlay.fatalReloading", "{sec} 秒后重新载入"),
             ("overlay.fatalStopped", "已停止自动恢复"),
@@ -1195,16 +1201,27 @@ mod tests {
         assert_eq!(overlay_recovery_text(&zh, Some(30_000)), "30 秒后重新载入");
         assert_eq!(overlay_recovery_text(&zh, None), "已停止自动恢复");
         let locales = [
-            (include_str!("../../../locales/zh-CN.json"), "「退出」"),
-            (include_str!("../../../locales/en-US.json"), "Quit"),
+            (
+                include_str!("../../../locales/zh-CN.json"),
+                ["「退出」", "没有托盘图标", "关闭主窗", "任务管理器"],
+            ),
+            (
+                include_str!("../../../locales/en-US.json"),
+                [
+                    "Quit",
+                    "no tray icon",
+                    "close the main window",
+                    "Task Manager",
+                ],
+            ),
         ];
-        for (src, quit) in locales {
+        for (src, needles) in locales {
             let map: serde_json::Value = serde_json::from_str(src).unwrap_or_default();
             let reloading = map["overlay.fatalReloading"].as_str().unwrap_or_default();
             assert!(reloading.contains("{sec}"), "{reloading:?}");
             let stopped = map["overlay.fatalStopped"].as_str().unwrap_or_default();
             assert!(
-                stopped.contains("HearthMate") && stopped.contains(quit),
+                stopped.contains("HearthMate") && needles.iter().all(|n| stopped.contains(n)),
                 "{stopped:?}"
             );
         }
