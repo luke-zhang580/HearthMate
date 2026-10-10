@@ -1,4 +1,4 @@
-//! 主窗整帧投影 [`MainState`] 在帧树上按字段手写解（main-size2b）：替代 `MainState`、`AppSettings`（105 个字段）与四个主窗
+//! 主窗整帧投影 [`MainState`] 在帧树上按字段手写解（main-size2b）：替代 `MainState`、`AppSettings`（104 个字段）与四个主窗
 //! 精简结构的 derive `visit_map`（twiggy @e98c13c8 未优化字节：`AppSettings` 的 Visitor 29.5 K、`visit_object::<MainState>`
 //! 17.4 K、`MainHs` 9.1 K）。经 [`crate::state::Frame::decode`] 接进整帧解码；derive 版只留给单测对拍，生产路径不再引用。
 //!
@@ -37,7 +37,7 @@ pub(crate) fn main_state(v: &Value) -> Result<MainState, Error> {
     f.finish(out)
 }
 
-/// 应用设置（同 `AppSettings` 的 derive：105 个字段全部必填，没有字段级 serde 属性；顺序 = 声明序）。
+/// 应用设置（同 `AppSettings` 的 derive：104 个字段全部必填，没有字段级 serde 属性；顺序 = 声明序）。
 fn app_settings(v: &Value) -> Result<AppSettings, Error> {
     let mut f = Fields::of(v, "AppSettings")?;
     let out = AppSettings {
@@ -144,7 +144,6 @@ fn app_settings(v: &Value) -> Result<AppSettings, Error> {
         bg_pinned_races: f.req("bgPinnedRaces"),
         bg_pins_remember: f.req("bgPinsRemember"),
         settings_version: f.req("settingsVersion"),
-        overlay_engine: f.req("overlayEngine"),
         main_win_bounds: f.req("mainWinBounds"),
     };
     f.finish(out)
@@ -216,7 +215,7 @@ mod tests {
     use serde::de::DeserializeOwned;
     use serde_json::{json, Map};
 
-    /// hm-app 的出厂设置夹具（TS `defaultSettings('en-US')` 的产物，105 键）。
+    /// hm-app 的出厂设置夹具（TS `defaultSettings('en-US')` 的产物，104 键）。
     const TS_DEFAULTS: &str =
         include_str!("../../../hm-app/tests/fixtures/ts-default-settings.json");
 

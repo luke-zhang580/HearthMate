@@ -12,16 +12,18 @@
 //!
 //! 2026-09-22 起 TS 主进程已归档到分支 `archive/electron-ts`，上面这条生成命令只能在该分支上跑；
 //! 本夹具自此是**冻结参照**：新增设置键时按 TS 语义手工追加（WP-2 的两个悬浮层标记键即如此），
-//! 删除设置键时同样手工删（D-5 删 `showBgSim`，98 → 97 键）。
+//! 删除设置键时同样手工删（D-5 删 `showBgSim`，98 → 97 键；r15 U1 删悬浮层引擎试用键，105 → 104 键）。
 //!
 //! 它锁住三件事：
 //!
-//! 1. **字段集合**：`hm_core::types::AppSettings` 与 TS `AppSettings` 一键不差（105 键；D-5 删 showBgSim、WP-4C 追加置顶三键、WP-4F 加 `cnCardsFallback`、r14 加隐藏键 `overlayEngine`、r15 U3 加 `trayResident`、r15 R14 加 `clipboardNotify`、r15 UI2 加隐藏键 `mainWinBounds`）；
+//! 1. **字段集合**：`hm_core::types::AppSettings` 与 TS `AppSettings` 一键不差（104 键；D-5 删 showBgSim、WP-4C 追加置顶三键、WP-4F 加 `cnCardsFallback`、r15 U3 加 `trayResident`、r15 R14 加 `clipboardNotify`、r15 UI2 加隐藏键 `mainWinBounds`；r14 加、r15 U1 删隐藏键 `overlayEngine`）；
 //! 2. **出厂值**：每一项与 `defaultSettings('en-US')` 逐值相同——`uiMode:'normal'`、
 //!    `minimizeToTray:true`（2026-09-19 裁决）、`counterModes` 57 项全 auto 这些口径
 //!    一旦漂移，全新安装的用户拿到的就不是产品定下的那套；
 //! 3. **读老文件不丢键**：v1 形态的 settings.json（没有 `settingsVersion`）读完之后，
-//!    用户写过的值原样保留、迁移副作用生效、新键补默认值，总键数仍是 105。
+//!    用户写过的值原样保留、迁移副作用生效、新键补默认值，总键数仍是 104。
+//!
+//! 另锁退役键：r14 起每次落盘都写过的 `overlayEngine`（WASM 悬浮层试用开关），r15 读到时静默丢弃、不再写回。
 
 use std::collections::BTreeSet;
 
@@ -80,8 +82,8 @@ fn field_set_matches_ts_default_settings() {
     );
     assert_eq!(
         ts.len(),
-        105,
-        "出厂键数变了，夹具要同步（WP-4C 追加置顶三键、WP-4F 加 cnCardsFallback、r14 加 overlayEngine、r15 U3 加 trayResident、r15 R14 加 clipboardNotify、r15 UI2 加 mainWinBounds）"
+        104,
+        "出厂键数变了，夹具要同步（WP-4C 追加置顶三键、WP-4F 加 cnCardsFallback、r15 U3 加 trayResident、r15 R14 加 clipboardNotify、r15 UI2 加 mainWinBounds；r14 加、r15 删 overlayEngine）"
     );
 }
 
@@ -176,8 +178,6 @@ fn reading_a_v1_settings_file_loses_nothing() {
         "bgPinnedMinions",
         "bgPinnedRaces",
         "bgPinsRemember",
-        // r14-ovl-trial 的悬浮层引擎试用开关：老文件里没有
-        "overlayEngine",
         // r15 U3 托盘常驻：老文件里没有（不升版本，靠缺省值迁移）
         "trayResident",
         // r15 R14 剪贴板通知开关：老文件里没有（不升版本，靠缺省值迁移）
@@ -241,9 +241,6 @@ fn reading_a_v1_settings_file_loses_nothing() {
     // R2（WP-4F）：老文件没有 cnCardsFallback，补缺省 false（国服兜底默认关）
     assert_eq!(store.get("cnCardsFallback"), Some(&Value::from(false)));
 
-    // r14-ovl-trial：老文件没有 overlayEngine，补缺省 "ts"（悬浮层仍是出货的 TS 悬浮层）
-    assert_eq!(store.text("overlayEngine"), "ts");
-
     // r15 UI2：老文件没有 mainWinBounds，补缺省居中哨兵（主窗按工作区夹取后居中）
     assert!(
         value_eq(
@@ -267,12 +264,12 @@ fn reading_a_v1_settings_file_loses_nothing() {
         "老文件缺 clipboardNotify 按出厂值开"
     );
 
-    // 3. 一键不丢：内存里仍是 105 键，落盘体同样
-    assert_eq!(store.raw().len(), 105);
+    // 3. 一键不丢：内存里仍是 104 键，落盘体同样
+    assert_eq!(store.raw().len(), 104);
     let on_disk: Value =
         serde_json::from_str(&std::fs::read_to_string(&file).expect("读回")).expect("合法 JSON");
     let on_disk = on_disk.as_object().expect("对象");
-    assert_eq!(on_disk.len(), 105, "落盘体丢了键");
+    assert_eq!(on_disk.len(), 104, "落盘体丢了键");
     let ts = ts_defaults();
     let missing: Vec<&String> = ts.keys().filter(|k| !on_disk.contains_key(*k)).collect();
     assert!(missing.is_empty(), "落盘体缺这些键：{missing:?}");
@@ -315,4 +312,61 @@ fn a_future_settings_file_survives_a_downgrade() {
         "未来版本的未知键必须原样写回"
     );
     assert_eq!(on_disk["overlayEnabled"], Value::from(false));
+}
+
+/// r15（U1 一步到位）：WASM 悬浮层试用开关 `overlayEngine` 连同契约字段删除，悬浮层恒为 hm-ui。
+///
+/// r14 / r15 试用期的 settings.json 里都有这一键（r14 起每次落盘都写出厂值 `"ts"`，真机验收时手改成 `"wasm"`）。
+/// 本构建读到它时：照常读入、其余键不受影响；不进内存设置、不下发；下一次保存**不**当同版本未知键写回
+/// （`settings::RETIRED_SETTING_KEYS`，D-14 的例外）——不升 `settingsVersion`，不弹迁移。认不出的值同样丢弃。
+#[test]
+fn retired_overlay_engine_from_a_trial_build_is_dropped_silently() {
+    for engine in ["ts", "wasm", "electron"] {
+        let dir = tempfile::tempdir().expect("临时目录");
+        // r14 试用期的落盘体 = 当时的出厂键 + overlayEngine（现在的出厂键全集再补这一键）
+        let mut trial = ts_defaults();
+        trial.insert("overlayEngine".to_string(), Value::from(engine));
+        trial.insert("showGrave".to_string(), Value::from(false));
+        let file = dir.path().join("settings.json");
+        std::fs::write(
+            &file,
+            serde_json::to_string_pretty(&Value::Object(trial)).expect("序列化"),
+        )
+        .expect("写夹具");
+
+        let mut store = SettingsStore::load(
+            file.clone(),
+            Box::new(FileSecretStore::new(dir.path())),
+            1_700_000_000_000,
+        );
+        assert!(!store.read_failed(), "{engine}：试用期文件照常读");
+        assert!(!store.flag("showGrave"), "{engine}：其余键原样保留");
+        assert!(
+            !store.raw().contains_key("overlayEngine"),
+            "{engine}：退役键不进内存设置"
+        );
+        assert!(
+            store.redacted().get("overlayEngine").is_none(),
+            "{engine}：退役键不下发给渲染层"
+        );
+        assert_eq!(
+            store.get("settingsVersion"),
+            Some(&Value::from(CURRENT_SETTINGS_VERSION)),
+            "{engine}：不为删键升版本"
+        );
+        assert_eq!(store.raw().len(), 104, "{engine}：内存里仍是出厂键全集");
+
+        let mut patch = Map::new();
+        patch.insert("overlayEnabled".to_string(), Value::from(false));
+        store.set(&patch).expect("写盘");
+        let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&file).expect("读回"))
+            .expect("合法 JSON");
+        let on_disk = on_disk.as_object().expect("对象");
+        assert!(
+            !on_disk.contains_key("overlayEngine"),
+            "{engine}：保存后不写回退役键"
+        );
+        assert_eq!(on_disk.len(), 104, "{engine}：落盘体 = 出厂键全集");
+        assert_eq!(on_disk["overlayEnabled"], Value::from(false));
+    }
 }

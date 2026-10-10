@@ -9,7 +9,7 @@
 //! 14 K raw，`Content` 相关 80 余个符号约 48 K raw）。这里在同一棵树上直接取键：先解行自己的四个键（derive 第一遍
 //! 就报它们的错），再解 `MatchRecord` 的字段，其余键原样收进 `extra`（键序不变，与 `Content` 往返的值逐值相等）。
 //!
-//! **主窗整帧**（main-size2b，[`main_frame`]）：`MainState` / `AppSettings`（105 个字段）/ 四个主窗精简结构，经
+//! **主窗整帧**（main-size2b，[`main_frame`]）：`MainState` / `AppSettings`（104 个字段）/ 四个主窗精简结构，经
 //! `state::Frame::decode` 接进整帧解码。
 
 use hm_contract::ipc::{MatchPageReply, MatchPageRow};

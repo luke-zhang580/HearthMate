@@ -3024,21 +3024,6 @@ pub enum UiMode {
     Expert,
 }
 
-/// `AppSettings.overlayEngine`：悬浮层 / 独立面板窗载哪套渲染层（r14 悬浮层试用开关）。
-///
-/// `ts` = 出货的 TS 悬浮层（`renderer/overlay.html`，出厂值）；`wasm` = hm-ui 悬浮层包（frontendDist 根的
-/// `overlay.html`），供 Windows 真机验收批 4 / 5。宿主只在建悬浮层 / 面板窗时读一次（`hm-app` `windows.rs`），
-/// 不做热切换；设置页不露出（`hm-app` `settings::ui_schema::HIDDEN_SETTING_KEYS`），只能改配置文件。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-pub enum OverlayEngine {
-    #[default]
-    #[serde(rename = "ts")]
-    Ts,
-    #[serde(rename = "wasm")]
-    Wasm,
-}
-
 /// 计数器三态可见性（`src/shared/counters.ts` 的 `CounterVis`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -3208,7 +3193,7 @@ pub fn default_counter_modes() -> CounterModes {
 }
 
 contract_custom_default! {
-    /// 应用设置。字段与 TS `AppSettings` 逐条对应（105 项，全部必填；D-5 删 showBgSim、WP-4C 追加三项置顶键、WP-4F 加 cnCardsFallback、r14 加隐藏键 overlayEngine、r15 U3 加 trayResident、r15 R14 加 clipboardNotify、r15 UI2 加隐藏键 mainWinBounds）。
+    /// 应用设置。字段与 TS `AppSettings` 逐条对应（104 项，全部必填；D-5 删 showBgSim、WP-4C 追加三项置顶键、WP-4F 加 cnCardsFallback、r15 U3 加 trayResident、r15 R14 加 clipboardNotify、r15 UI2 加隐藏键 mainWinBounds；r14 加、r15 U1 删悬浮层引擎试用隐藏键）。
     ///
     /// [`Default`] 实现照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`
     /// （皮肤段来自 `src/shared/skin.ts` 的 `SKIN_SETTING_DEFAULTS`）。
@@ -3437,11 +3422,6 @@ contract_custom_default! {
         /// /
         pub settings_version: i64,
 
-        // ───── r14：悬浮层试用开关（隐藏键，只能改配置文件） ─────
-        /// 悬浮层 / 独立面板窗的渲染层：`ts`（出厂，出货 TS 悬浮层）/ `wasm`（hm-ui 悬浮层包，真机验收用）。
-        /// 下次建悬浮层 / 面板窗时生效；包里没有 hm-ui 悬浮层页时宿主回落 `ts` 并告警
-        pub overlay_engine: OverlayEngine,
-
         // ───── r15 外审 UI2：主窗几何（隐藏键，宿主专用） ─────
         /// 主窗位置与内尺寸（逻辑像素；x/y=-1 表示按主屏工作区居中）。宿主另存外框左上角物理像素 px / py
         /// 与显示器布局指纹 sig（契约不列）；布局变了退回居中
@@ -3612,7 +3592,6 @@ impl Default for AppSettings {
             bg_pinned_races: Vec::new(),
             bg_pins_remember: false,
             settings_version: CURRENT_SETTINGS_VERSION,
-            overlay_engine: OverlayEngine::Ts,
             main_win_bounds: ExtraWinBounds {
                 x: -1.0,
                 y: -1.0,

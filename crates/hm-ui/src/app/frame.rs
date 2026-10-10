@@ -120,7 +120,7 @@ const SETTINGS_INT_KEYS: [&str; 4] = [
 
 /// 帧里的 `settings` 对象 → `AppSettings` 序列化会给的形态：`f64` 键上写成整数字面量的数（经 JS 往返的帧——`get-state`
 /// 回包、事件回落——里 `1.0` 会变成 `1`）改成浮点数，与 `serde_json::to_value(&AppSettings)` 逐键相等（解码已保证
-/// 105 个键都在、类型都对）。
+/// 104 个键都在、类型都对）。
 fn settings_wire_map(mut settings: Map<String, Value>) -> Map<String, Value> {
     for (key, value) in &mut settings {
         if !SETTINGS_INT_KEYS.contains(&key.as_str()) {
