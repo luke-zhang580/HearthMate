@@ -28,7 +28,7 @@ pub(crate) use delegates::{is_tip_anchor, set_native_title, set_tip_host, TipHos
 pub(crate) use shell::deep_link;
 // 主窗整帧的解码类型（`AppState` 的主窗投影，体积规约 W-10）：页面里要写帧类型时用它；`hs` 子树是主窗精简结构
 // `MainHs`（二级投影，`frame/slim.rs`），设置页热键行按它取宿主报的注册失败
-pub use frame::{MainHs, MainState};
+pub use frame::{MainCardsDb, MainGame, MainHs, MainOpp, MainState};
 pub use shell::MainApp;
 
 /// 主窗上下文（WASM-BRIEF-w1 §2 约定字段）。

@@ -8,12 +8,19 @@
 //! `Content` 后端，另带一份按字节匹配字段名的 `visit_bytes`（twiggy @3ca1fbe6：`FlatMapDeserializer` 版 `MatchRecord`
 //! 14 K raw，`Content` 相关 80 余个符号约 48 K raw）。这里在同一棵树上直接取键：先解行自己的四个键（derive 第一遍
 //! 就报它们的错），再解 `MatchRecord` 的字段，其余键原样收进 `extra`（键序不变，与 `Content` 往返的值逐值相等）。
+//!
+//! **主窗整帧**（main-size2b，[`main_frame`]）：`MainState` / `AppSettings`（105 个字段）/ 四个主窗精简结构，经
+//! `state::Frame::decode` 接进整帧解码。
 
 use hm_contract::ipc::{MatchPageReply, MatchPageRow};
 use hm_contract::types::MatchRecord;
 use serde_json::{Error, Map, Value};
 
 use crate::value_de::{seq_with, Fields};
+
+mod main_frame;
+
+pub(crate) use main_frame::main_state;
 
 /// `MatchPageRow` 自己的键（线上名）：derive 第一遍按键序解它们，其余键缓冲给 `MatchRecord`。
 const ROW_OWN_KEYS: [&str; 4] = ["recordKey", "archived", "mulliganView", "bgHeroBaseId"];
