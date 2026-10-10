@@ -27,6 +27,7 @@ use crate::app::{AppCtx, MainState, Tab};
 use crate::bridge::{self, BridgeError};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
+use crate::tree_de;
 
 /* ───────────────────────── 请求形状（TS `IPC_ARG_NAMES`） ───────────────────────── */
 
@@ -265,7 +266,8 @@ async fn fetch_first_page(ctx: AppCtx, plan: FetchPlan, q: MatchQuery, archived:
             include_archived: archived,
         },
     };
-    let res = reply(bridge::cmd_reply::<_, MatchPageReply>("get-match-page", &args).await);
+    let res =
+        reply(bridge::cmd_reply_with("get-match-page", &args, tree_de::match_page_reply).await);
     let current = book(|b| b.fetch_seq == plan.seq);
     match res {
         Ok(page) => {
@@ -546,7 +548,8 @@ pub(super) async fn load_older(ctx: AppCtx, tr: Tr) {
             include_archived: archived,
         },
     };
-    let res = reply(bridge::cmd_reply::<_, MatchPageReply>("get-match-page", &args).await);
+    let res =
+        reply(bridge::cmd_reply_with("get-match-page", &args, tree_de::match_page_reply).await);
     match res {
         Ok(page) => {
             let stale = book(|b| b.fetch_seq) != seq

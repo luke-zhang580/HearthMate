@@ -94,6 +94,12 @@ impl Frame for MainState {
         &self.lang
     }
 
+    /// 在帧树上按字段手写解（main-size2b，`tree_de::main_frame`）：与本结构体的 derive 同成败、同值、同报错（单测对拍），
+    /// derive 版只留给单测。
+    fn decode(frame: &Value) -> Result<Self, serde_json::Error> {
+        crate::tree_de::main_state(frame)
+    }
+
     fn keep_raw(&mut self, frame: Value) {
         if let Value::Object(mut frame) = frame {
             if let Some(Value::Object(settings)) = frame.remove("settings") {

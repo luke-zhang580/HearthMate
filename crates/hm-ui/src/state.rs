@@ -64,6 +64,13 @@ pub trait Frame: DeserializeOwned + Send + Sync + 'static {
     /// 解码成功后把这一帧的原始 JSON 交过来（随后即丢弃，可以按值拿走子树、不必拷贝）：要保留某个子树原始形状的
     /// 窗口在这里取（主窗留 `settings`，见 `app/frame.rs`）。缺省什么也不做。
     fn keep_raw(&mut self, _frame: Value) {}
+
+    /// 合好的整帧 → 本窗口类型（[`decode_frame`] 调它）。缺省经 derive（[`crate::value_de::ObjDe`] 后端）；主窗覆写成在帧树上
+    /// 按字段手写解（main-size2b，`tree_de::main_frame`），与 derive 同成败、同值、同报错，省掉 105 个字段的 `AppSettings`
+    /// 等几份 derive `visit_map`。
+    fn decode(frame: &Value) -> Result<Self, serde_json::Error> {
+        Self::deserialize(crate::value_de::ObjDe(frame))
+    }
 }
 
 /// 某个窗口的整帧信号：首帧到达前为 `None`。
@@ -319,11 +326,11 @@ impl FrameMerger {
     }
 }
 
-/// 合好的整帧 → 本窗口的解码类型（在 `&Value` 上就地解，不再拷一份；帧里本窗口不读的键按未知字段跳过）。后端是只认
+/// 合好的整帧 → 本窗口的解码类型（[`Frame::decode`]；在 `&Value` 上就地解，不再拷一份；帧里本窗口不读的键按未知字段跳过）。后端是只认
 /// 对象形态结构体的 [`crate::value_de::ObjDe`]（与 `serde_json` 的 `&Value` 后端同口径，只少了「数组按位置读成结构体」
 /// 那一路的代码，w4-size）；回包解码（`bridge`）用同一个后端，契约类型在 wasm 里只编一份。
 pub fn decode_frame<F: Frame>(frame: &Value) -> Result<F, serde_json::Error> {
-    F::deserialize(crate::value_de::ObjDe(frame))
+    F::decode(frame)
 }
 
 /// 把一次合帧交付写进信号：先换字典 / 语言，再换整帧。交付的帧解不出契约时返回解码错误（调用方据此
