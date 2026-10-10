@@ -1,7 +1,10 @@
 //! A10 W-main：hm-ui 主窗（WASM）里只在真 DOM 里成立的接线冒烟——替代 A10 清理时删掉、原生测试写不出行为断言的
 //! 三处主窗接线（报告 `impl/r15/reports/a10-cleanup.md` 的 W-main 节，IR-A10-L1 / R1a / R1b）。
+//! A10-W-11 ~ 13（W-main2，R15b1-X2）补上同三处接线里 W-04 ~ 06 没覆盖到的部分：设置页元数据拉取失败的提示 / 重试 /
+//! 卸载后防 panic（settings/mod.rs `load_schema` / `schema_note`）、`revert_failed_write` 在 actions.rs / advanced.rs 的调用点、
+//! `report_skin_refusal` 在删除预设 / 导入导出 / 移除底图的调用点。
 //!
-//! 三条都走设置页，WASM 主窗上要 `HM_SMOKE_SETTINGS_SCHEMA`（没给记 SKIP，见 [`super::checks::CHECKS`]）。宿主替身的
+//! 六条都走设置页，WASM 主窗上要 `HM_SMOKE_SETTINGS_SCHEMA`（没给记 SKIP，见 [`super::checks::CHECKS`]）。宿主替身的
 //! `SC.fail[cmd]` 在找处理函数之前生效（任意命令回固定回包）；替身把 `renderer_log` 记进 `window.__HM_RLOG__`、全部 IPC
 //! 调用记进 `window.__HM_CALLS__`。
 
@@ -188,6 +191,303 @@ impl Smoke {
             pass,
             jobj! { "refused" => refused, "cancelled" => cancelled },
             "宿主拒列预设 / 取图回 baddata：两条都落宿主日志（命令名 + 拒绝码）；用户取消（cancel）调了取图但不落日志",
+        ))
+    }
+}
+
+/* ───────── W-main2（R15b1-X2）：A10-W-11 起 ───────── */
+
+/// 在 `core.invoke` 外包一层、按命令推迟回包落定（`window.__HM_DELAY__[cmd] = 毫秒`，0 = 不压）：替身的 `SC.fail` 与调用记录
+/// 照旧在发出那一刻生效，只把回包（含失败信封）晚些交回。hm-ui 的桥每次调用都现取 `window.__TAURI__.core.invoke`
+///（bridge.rs `call_method`），页内装上即生效。顺带打一个页面标记 `__HM_X2_MARK__`：主窗 panic 后会按退避自动重载，标记不在
+/// 即重载过（[`CRASH_PROBE`]）。
+const DELAY_JS: &str = "(() => { if (window.__HM_DELAY__) return true; window.__HM_DELAY__ = {}; window.__HM_X2_MARK__ = 1; \
+     const core = window.__TAURI__.core; const orig = core.invoke; \
+     core.invoke = function (cmd, args) { const p = orig.call(this, cmd, args); const ms = window.__HM_DELAY__[cmd]; \
+       if (!ms) return p; \
+       return p.then((v) => new Promise((ok) => setTimeout(() => ok(v), ms)), \
+         (e) => new Promise((_, no) => setTimeout(() => no(e), ms))); }; \
+     return true; })()";
+
+fn delay(cmd: &str, ms: u32) -> String {
+    format!("(() => {{ window.__HM_DELAY__['{cmd}'] = {ms}; return true; }})()")
+}
+
+/// 页面 panic 过没有：hm-ui 的 panic 钩子（fatal.rs）落一条 `[hm-ui] panic: …` 宿主日志、亮致命横幅，主窗随后按退避自动重载
+///（重载后 [`DELAY_JS`] 的标记不在、sessionStorage `hmMainPanicReloads` 记了账）。横幅只进 detail，不作判据。
+const CRASH_PROBE: &str = "(() => { const b = document.getElementById('fatal-banner'); let ledger = ''; \
+     try { ledger = sessionStorage.getItem('hmMainPanicReloads') || ''; } catch (_) {} \
+     return { panics: window.__HM_RLOG__.map((e) => JSON.stringify(e)).filter((l) => l.includes('[hm-ui] panic')).length, \
+       reloaded: window.__HM_X2_MARK__ !== 1, ledger, banner: !!b && !b.classList.contains('hidden') }; })()";
+
+fn crashed(p: &J) -> bool {
+    p.get("panics").num() > 0.0
+        || p.get("reloaded").truthy()
+        || !p.get("ledger").js_string().is_empty()
+}
+
+/// 点一个元素（`el.click()`，不做命中测试：确认框 / 折叠里的按钮、被 toast 盖住的都照点）；不在页面上记错。
+async fn js_click(tab: &Tab, selector: &str) -> R<()> {
+    let sel = J::from(selector).to_compact();
+    let hit = tab
+        .eval(&format!(
+            "(() => {{ const el = document.querySelector({sel}); if (!el) return false; el.click(); return true; }})()"
+        ))
+        .await?;
+    if hit.truthy() {
+        Ok(())
+    } else {
+        Err(format!("{selector} 不在页面上"))
+    }
+}
+
+/// 设置页元数据的宿主命令（替身里的 snake 名；hm-ui 里是 `get-settings-ui-schema`）。
+const SCHEMA_IPC: &str = "get_settings_ui_schema";
+
+/// 卡片顶上那行元数据提示（`schema_note` 是 `.card.settings` 的第一个子元素）：档位 err / info / 无、带不带按钮；折叠组数；
+/// 元数据拉取次数；落了几条拒绝日志。
+const SCHEMA_PROBE: &str = "(() => { const card = document.querySelector('#tab-settings .card.settings'); \
+     const first = card && card.firstElementChild; const note = first && first.matches('p.note') ? first : null; \
+     return { mounted: !!document.getElementById('tab-settings'), \
+       note: note ? (note.classList.contains('err') ? 'err' : note.classList.contains('info') ? 'info' : 'other') : null, \
+       retry: !!(note && note.querySelector('button')), \
+       folds: card ? card.querySelectorAll('.settings-fold').length : 0, \
+       fetches: window.__HM_CALLS__.filter((c) => c.cmd === 'get_settings_ui_schema').length, \
+       logged: window.__HM_RLOG__.filter((e) => JSON.stringify(e).includes('mock-schema-refused')).length }; })()";
+
+/// 失败提示上的「重试」（`note()` 的 ghost 按钮，无 id）。
+const SCHEMA_RETRY: &str = "#tab-settings .card.settings > p.note.err > button";
+
+fn note_is(p: &J, tone: Option<&str>) -> bool {
+    p.get("note").as_str() == tone
+}
+
+/// 根节点上的强调色与 `set_setting` 次数。
+const ACCENT_PROBE: &str =
+    "(() => ({ accent: document.documentElement.style.getPropertyValue('--hm-accent').trim(), \
+     writes: window.__HM_CALLS__.filter((c) => c.cmd === 'set_setting').length }))()";
+
+/// 「全部重置外观」一轮：点按钮 → 确认框点确定 → 写回在途（回包已由调用方压后）时量一次 → 回包落定后再量一次。
+async fn reset_round(tab: &Tab) -> R<J> {
+    let before = tab.eval(ACCENT_PROBE).await?;
+    js_click(tab, "#btn-skin-reset-all").await?;
+    tab.wait_for("!!document.getElementById('hm-modal')?.open", 3_000)
+        .await?;
+    js_click(tab, "#hm-modal-confirm").await?;
+    tab.settle(250).await?;
+    let mid = tab.eval(ACCENT_PROBE).await?;
+    tab.settle(1_200).await?;
+    let end = tab.eval(ACCENT_PROBE).await?;
+    Ok(jobj! { "before" => before, "mid" => mid, "end" => end })
+}
+
+impl Smoke {
+    /* ───────── A10-W-11（R15b1-X2 (a)：IR-A10-L1 元数据拉取失败，NEW-a10L-01）───────── */
+    pub(super) async fn w11(&self) -> R<Outcome> {
+        self.with_page(
+            "schema-fail",
+            OpenOpts::main(1000, 700, "zh-CN"),
+            async |tab: &Tab| {
+                tab.eval(DELAY_JS).await?;
+                let start = tab.eval(SCHEMA_PROBE).await?;
+                // ① 拉取中切走：首拉回包压 1.5 s，进设置页随即切回状态页——失败回包与其后 1 s 的静默重拉定时器都落在页面卸载
+                //    之后（load_schema 一律 try_*；回退成 with_untracked 即 panic）
+                tab.eval(&delay(SCHEMA_IPC, 1_500)).await?;
+                tab.click(".nav-btn[data-tab=\"settings\"]", true).await?;
+                tab.settle(150).await?;
+                let inflight = tab.eval(SCHEMA_PROBE).await?;
+                goto_tab(tab, "status").await?;
+                tab.settle(2_800).await?;
+                let away = tab.eval(SCHEMA_PROBE).await?;
+                let away_crash = tab.eval(CRASH_PROBE).await?;
+                // ② 切回：回包不再压，进页那一拉与静默重拉都失败 → 卡片顶上挂 .note.err +「重试」
+                tab.eval(&delay(SCHEMA_IPC, 0)).await?;
+                goto_tab(tab, "settings").await?;
+                tab.wait_for(&format!("!!document.querySelector('{SCHEMA_RETRY}')"), 5_000)
+                    .await?;
+                let failed = tab.eval(SCHEMA_PROBE).await?;
+                // ③ 宿主恢复（页内撤掉 fail，回落替身的 schema 处理函数），回包压 1.2 s：点「重试」→ 回包前错误提示已收起
+                //   （回到「正在加载设置…」）且已再发一拉；回包后提示消失、折叠组铺出
+                tab.eval(&format!(
+                    "(() => {{ delete window.__HM_SCENARIO__.fail.{SCHEMA_IPC}; return true; }})()"
+                ))
+                .await?;
+                tab.eval(&delay(SCHEMA_IPC, 1_200)).await?;
+                js_click(tab, SCHEMA_RETRY).await?;
+                tab.settle(300).await?;
+                let retrying = tab.eval(SCHEMA_PROBE).await?;
+                tab.settle(1_500).await?;
+                let recovered = tab.eval(SCHEMA_PROBE).await?;
+                let crash = tab.eval(CRASH_PROBE).await?;
+
+                let fetches = |p: &J| p.get("fetches").num();
+                let pass = inflight.get("mounted").truthy()
+                    && note_is(&inflight, Some("info"))
+                    && fetches(&inflight) == fetches(&start) + 1.0
+                    && !away.get("mounted").truthy()
+                    && !crashed(&away_crash)
+                    && note_is(&failed, Some("err"))
+                    && failed.get("retry").truthy()
+                    && failed.get("folds").num() == 0.0
+                    && fetches(&failed) >= fetches(&away) + 2.0
+                    && note_is(&retrying, Some("info"))
+                    && fetches(&retrying) == fetches(&failed) + 1.0
+                    && note_is(&recovered, None)
+                    && recovered.get("folds").num() > 0.0
+                    && fetches(&recovered) == fetches(&failed) + 1.0
+                    && !crashed(&crash);
+                Ok(outcome(
+                    pass,
+                    jobj! {
+                        "start" => start, "inflight" => inflight, "away" => away, "awayCrash" => away_crash,
+                        "failed" => failed, "retrying" => retrying, "recovered" => recovered, "crash" => crash,
+                    },
+                    "拉取在途时卡片挂「正在加载」；在途切走设置页，失败回包与 1 s 静默重拉都落在卸载后——无 panic 日志、页面没自动重载；\
+                     切回后进页一拉 + 静默重拉都失败 → 卡片第一个子元素是 .note.err 且带「重试」、无折叠组；宿主恢复后点「重试」，\
+                     回包前错误提示已换成「正在加载」且元数据拉取 +1，回包后提示消失、折叠组铺出、拉取不再增加",
+                ))
+            },
+        )
+        .await
+    }
+
+    /* ───────── A10-W-12（R15b1-X2 (b)：revert_failed_write 的 actions.rs / advanced.rs 调用点）───────── */
+    pub(super) async fn w12(&self) -> R<Outcome> {
+        self.with_page(
+            "skin-write-fail-custom",
+            OpenOpts::main(1000, 700, "zh-CN"),
+            async |tab: &Tab| {
+                tab.eval(DELAY_JS).await?;
+                goto_tab(tab, "settings").await?;
+                let dot = "#tab-settings .color-dot[data-color=\"#30b0c7\"]";
+                let dot_js = J::from(dot).to_compact();
+                tab.wait_for(
+                    &format!(
+                        "!!document.querySelector({dot_js}) && !!document.getElementById('btn-skin-reset-all')"
+                    ),
+                    5_000,
+                )
+                .await?;
+                // actions.rs `write_skin`（强调色色点）：同 W-05，同一段脚本里点完立刻读（预览同步落在根节点上）
+                let click_and_read = format!(
+                    "(() => {{ const read = () => document.documentElement.style.getPropertyValue('--hm-accent').trim(); \
+                     const before = read(); document.querySelector({dot_js}).click(); return {{ before, after: read() }}; }})()"
+                );
+                let first = tab.eval(&click_and_read).await?;
+                tab.settle(400).await?;
+                let again = tab.eval(&click_and_read).await?;
+                tab.settle(400).await?;
+                let dot_end = tab.eval(ACCENT_PROBE).await?;
+                // advanced.rs `reset_appearance`：确认之后才预览出厂外观，写回回包压 800 ms——在途时看预览、落定后看退回；连做两轮
+                tab.eval(&delay("set_setting", 800)).await?;
+                let reset1 = reset_round(tab).await?;
+                let reset2 = reset_round(tab).await?;
+
+                let base = first.get("before").js_string();
+                let preview = first.get("after").js_string();
+                let dot_ok = !base.is_empty()
+                    && !preview.is_empty()
+                    && preview != base
+                    && again.get("before").js_string() == base
+                    && again.get("after").js_string() == preview
+                    && dot_end.get("accent").js_string() == base
+                    && dot_end.get("writes").num() >= 2.0;
+                let round_ok = |r: &J| {
+                    let mid = r.at(&["mid", "accent"]).js_string();
+                    r.at(&["before", "accent"]).js_string() == base
+                        && !mid.is_empty()
+                        && mid != base
+                        && r.at(&["mid", "writes"]).num() >= r.at(&["before", "writes"]).num() + 1.0
+                        && r.at(&["end", "accent"]).js_string() == base
+                };
+                let pass = dot_ok && round_ok(&reset1) && round_ok(&reset2);
+                Ok(outcome(
+                    pass,
+                    jobj! { "dotFirst" => first, "dotAgain" => again, "dotEnd" => dot_end, "reset1" => reset1, "reset2" => reset2 },
+                    "宿主拒写（set_setting 回 mock-refused）。色点（actions.rs）：点青色当场换肤 → 回包后退回原色（洋红）；再点同一色点\
+                     仍当场换肤，set_setting ≥2 次。「全部重置外观」（advanced.rs）：确认后写回在途时根节点已是出厂预览、set_setting +1，\
+                     回包后退回原色；第二轮同样",
+                ))
+            },
+        )
+        .await
+    }
+
+    /* ───────── A10-W-13（R15b1-X2 (c)：report_skin_refusal 的删除预设 / 导入导出 / 移除底图调用点）───────── */
+    pub(super) async fn w13(&self) -> R<Outcome> {
+        let probe = "(() => { const n = (cmd) => window.__HM_CALLS__.filter((c) => c.cmd === cmd).length; \
+             return { rlog: window.__HM_RLOG__.map((e) => JSON.stringify(e)), \
+               calls: { delete: n('skin_preset_delete'), import: n('skin_import'), export: n('skin_export'), \
+                 remove: n('skin_remove_image') } }; })()";
+        let (refused, cancelled) = self
+            .with_page(
+                "skin-refusals-more",
+                OpenOpts::main(1000, 700, "zh-CN"),
+                async |tab: &Tab| {
+                    goto_tab(tab, "settings").await?;
+                    let del = "#tab-settings .skin-user-preset .skin-user-actions > .btn.danger";
+                    let del_js = J::from(del).to_compact();
+                    tab.wait_for(&format!("!!document.querySelector({del_js})"), 5_000)
+                        .await?;
+                    // gallery.rs `remove_user_skin`：确认框点确定后才发 skin-preset-delete
+                    js_click(tab, del).await?;
+                    tab.wait_for("!!document.getElementById('hm-modal')?.open", 3_000)
+                        .await?;
+                    js_click(tab, "#hm-modal-confirm").await?;
+                    tab.settle(400).await?;
+                    // advanced.rs `import` / `export`
+                    js_click(tab, "#btn-skin-import").await?;
+                    tab.settle(400).await?;
+                    js_click(tab, "#btn-skin-export").await?;
+                    tab.settle(400).await?;
+                    // actions.rs `remove_image`：有底图才可点
+                    tab.wait_for(
+                        "(() => { const b = document.getElementById('btn-skin-bg-remove'); return !!b && !b.disabled; })()",
+                        3_000,
+                    )
+                    .await?;
+                    js_click(tab, "#btn-skin-bg-remove").await?;
+                    tab.settle(400).await?;
+                    let refused = tab.eval(probe).await?;
+                    // 用户在文件框里取消：导入 / 导出改回 cancel，再各点一次——调了命令但不落日志
+                    tab.eval(
+                        "(() => { const f = window.__HM_SCENARIO__.fail; f.skin_import = { ok: false, error: 'cancel' }; \
+                         f.skin_export = { ok: false, error: 'cancel' }; return true; })()",
+                    )
+                    .await?;
+                    js_click(tab, "#btn-skin-import").await?;
+                    tab.settle(400).await?;
+                    js_click(tab, "#btn-skin-export").await?;
+                    tab.settle(400).await?;
+                    let cancelled = tab.eval(probe).await?;
+                    Ok((refused, cancelled))
+                },
+            )
+            .await?;
+        // 含 a 的日志行
+        let lines = |r: &J, a: &str| {
+            r.get("rlog")
+                .items()
+                .iter()
+                .map(J::js_string)
+                .filter(|l| l.contains(a))
+                .collect::<Vec<_>>()
+        };
+        let has = |r: &J, a: &str, b: &str| lines(r, a).iter().any(|l| l.contains(b));
+        let calls = |r: &J, k: &str| r.at(&["calls", k]).num();
+        let pass = has(&refused, "skin-preset-delete", "mock-delete-refused")
+            && has(&refused, "skin-import", "mock-import-refused")
+            && has(&refused, "skin-export", "mock-export-refused")
+            && has(&refused, "skin-remove-image", "mock-remove-refused")
+            && calls(&cancelled, "import") > calls(&refused, "import")
+            && calls(&cancelled, "export") > calls(&refused, "export")
+            && lines(&cancelled, "skin-import").len() == lines(&refused, "skin-import").len()
+            && lines(&cancelled, "skin-export").len() == lines(&refused, "skin-export").len();
+        Ok(outcome(
+            pass,
+            jobj! { "refused" => refused, "cancelled" => cancelled },
+            "宿主拒删除预设（确认后）/ 导入 / 导出 / 移除底图：四条各落一条宿主日志（命令名 + 拒绝码）；\
+             导入 / 导出改回 cancel 再点：命令调了，但两条命令的日志条数不增加",
         ))
     }
 }

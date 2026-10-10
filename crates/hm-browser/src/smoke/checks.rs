@@ -1,4 +1,4 @@
-//! 20 条断言（逐项平移 `scripts/cascade-smoke/run.mjs` 的 `checks`）+ A10 W-ovl 的 WASM 悬浮层接线场景（[`super::wovl`]）与 W-main 的主窗接线场景（[`super::wmain`]，JS 版都没有）：页面里执行的量取脚本逐字照抄，
+//! 20 条断言（逐项平移 `scripts/cascade-smoke/run.mjs` 的 `checks`）+ A10 W-ovl 的 WASM 悬浮层接线场景（[`super::wovl`]）与 W-main / W-main2 的主窗接线场景（[`super::wmain`]，JS 版都没有）：页面里执行的量取脚本逐字照抄，
 //! 判定与 detail 的键序照 JS，便于与 JS 版的 `summary.json` 逐条对拍。
 
 use crate::browser::{Tab, R};
@@ -61,6 +61,9 @@ pub enum CheckFn {
     W08,
     W09,
     W10,
+    W11,
+    W12,
+    W13,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -187,6 +190,25 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::W10,
     },
+    // R15b1-X2 W-main2：A10 删锁后主窗三处接线里 W-04 ~ 06 没覆盖到的调用点（见 [`super::wmain`]）
+    Check {
+        id: "A10-W-11",
+        title: "WASM 主窗设置页元数据拉取失败（IR-A10-L1）：在途切走不 panic；卡片挂失败提示 +「重试」，点了先收起再重拉，宿主恢复后复原",
+        needs_settings_schema: true,
+        run: CheckFn::W11,
+    },
+    Check {
+        id: "A10-W-12",
+        title: "WASM 主窗外观写失败的其余调用点（IR-A10-R1a）：色点（actions.rs）/「全部重置外观」（advanced.rs）预览后退回原色，再点仍当场换肤",
+        needs_settings_schema: true,
+        run: CheckFn::W12,
+    },
+    Check {
+        id: "A10-W-13",
+        title: "WASM 主窗皮肤失败信封的其余调用点（IR-A10-R1b）：删除预设 / 导入 / 导出 / 移除底图被拒落宿主日志，导入导出取消不落",
+        needs_settings_schema: true,
+        run: CheckFn::W13,
+    },
 ];
 
 impl Smoke {
@@ -222,6 +244,9 @@ impl Smoke {
             CheckFn::W08 => self.w08().await,
             CheckFn::W09 => self.w09().await,
             CheckFn::W10 => self.w10().await,
+            CheckFn::W11 => self.w11().await,
+            CheckFn::W12 => self.w12().await,
+            CheckFn::W13 => self.w13().await,
         }
     }
 
@@ -1394,9 +1419,12 @@ mod tests {
 
     #[test]
     fn js_checks_keep_their_order_then_a10_scenarios() {
-        // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条
-        assert_eq!(CHECKS.len(), 30);
-        assert_eq!(CHECKS.iter().filter(|c| c.needs_settings_schema).count(), 7);
+        // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条、W-main2 3 条（R15b1-X2）
+        assert_eq!(CHECKS.len(), 33);
+        assert_eq!(
+            CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
+            10
+        );
         assert_eq!(CHECKS[14].id, "IR2-E-12/32");
         assert!(CHECKS[20..].iter().all(|c| c.id.starts_with("A10-W-")));
     }
