@@ -1024,12 +1024,12 @@ mod tests {
             for key in ["deckPanel", "oppPanel", "overlay", "counterBadges", "skin"] {
                 assert!(st.get(key).truthy(), "{name}: 缺 {key}");
             }
-            let paths: [&[&str]; 7] = [
+            // game.turnStartedAt 是 Option（hm-contract types.rs），对局结束后的帧（ovl-waiting）宿主不下发，不在必读之列
+            let paths: [&[&str]; 6] = [
                 &["opp", "deckKnown"],
                 &["opp", "klass"],
                 &["hs", "hsWindow", "client", "width"],
                 &["cardsDb", "status"],
-                &["game", "turnStartedAt"],
                 &["game", "myTurn"],
                 &["deck", "oddsColumn"],
             ];
