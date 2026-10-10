@@ -29,14 +29,11 @@
 //!
 //! 为什么要分两段见 [`boot_runtime`] 的文档。`--smoke` 时第二阶段整段不跑。
 
-use std::sync::atomic::Ordering;
-
 use serde_json::{Map, Value};
-use tauri::{AppHandle, Emitter as _, Manager as _};
+use tauri::{AppHandle, Manager as _};
 
 use crate::context::{AppContext, AppPaths, Ctx, I18n};
 use crate::settings::SettingsStore;
-use crate::state::{Emit, EmitTarget};
 use crate::stores::StoreLookups;
 
 /// 安装版插件与便携版注册表共用同一个登录项名，切换分发形态不会留下两项。
@@ -242,6 +239,8 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         |k| std::env::var(k).ok(),
         crate::update::BUNDLED_UPDATE_REPO,
     );
+    // 5.0 总线钩子（B1）：托管上下文之前挂上，此后任何广播都落得到 app 的建帧与 flush 后续
+    install_bus_hooks(app);
     app.manage(AppContext::new(
         paths,
         settings,
@@ -551,116 +550,11 @@ fn maybe_replay(app: &AppHandle) {
 
 /* ─────────────────── 引擎 → 存储的落库链 ─────────────────── */
 
-/// 把引擎攒下的产出投进数据层（TS `bootTracker` 的 `onMatch` 体、`bootArena` 的事件体、
-/// `wireArenaQueuedDeck`、`applyMemoryArenaDeckFromReader` 四条合在一处）。
-///
-/// **必须在 [`AppContext::with`] 的闭包之外调**。引擎锁内只做两件纯内存的事：把队列搬走、
-/// 送进 [`crate::drain::DrainPersister`] 的 mpsc——**取走与入队在同一次引擎持锁内**，于是
-/// watcher / 定时器 / replay 三处并发调用时，落库顺序 == 取走顺序（AR-08）。
-/// 真正的投递（[`deliver_drain`]，读写磁盘）在单一持久化线程上 FIFO 执行，
-/// 投完由它自己做「今日战绩切片回喂 + 广播」。S5 起这一步只取引擎锁、不进 `Ctx`。
-///
-/// 顺序是有意的，与 TS 一致（每份 drain 内）：
-///
-/// 1. **战绩落库**先于一切（`Stores::on_match` 内部还有一层 T-25 的顺序约束）；
-///    好友局按「记录好友对战」过滤（不落库、不进重试队列，但照常广播）；
-///    落库前叠内存帧的 `bgRating` / `rank`，缺分的近期对局挂侧车补录队列、后续帧补写；
-/// 2. 竞技场事件（含 contains 静默窗）；追赶期积压的按块续投（CR-29），每块同样「锁内取走 + 入队」；
-/// 3. Decks.log 的竞技场开局码绑定（卡库就绪后 dbfId → cardId 才查得到，故还要 flush 一轮）；
-/// 4. 内存侧的权威牌集；
-/// 5. 今日战绩切片回喂引擎（`session` VM 的输入）。
-///
-/// 返回「调用方是否该立刻广播」：交给持久化线程后恒为 `false`（它投完自己广播）；
-/// 持久化线程不在（单测 / 启动失败）时退回同步投递，返回是否有数据变化。
-///
-/// C1-09：对 `R: Runtime` 泛型，MockRuntime 下可以直接驱动（`wiring_tests` 的并发取走用例）。
-pub fn drain_engine<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
-    let Some(ctx) = app.try_state::<AppContext>() else {
-        return false;
-    };
-    let Some(persister) = app.try_state::<crate::drain::DrainPersister>() else {
-        return drain_engine_inline(&ctx);
-    };
-    drain_engine_into(&ctx, &persister)
-}
-
-/// [`drain_engine`] 的主体：每一份都在**同一次引擎持锁**内取走并入队（AR-08）。
-fn drain_engine_into(ctx: &AppContext, persister: &crate::drain::DrainPersister) -> bool {
-    let engine = ctx.engine();
-    let mut fallback: Vec<crate::engine::EngineDrain> = Vec::new();
-    let mem = engine.with(|e| {
-        let drain = e.drain();
-        let mem = drain.mem.clone();
-        if let Err(d) = persister.send(drain) {
-            fallback.push(*d);
-        }
-        mem
-    });
-    let Some(mem) = mem else { return false };
-    // 2'. 追赶期积压的竞技场事件分块续投（CR-29）：每块在锁内取走并入队。
-    //     不再在队列里丢最旧——丢掉的恰好是快照头，剩下孤儿 `Contains` 会污染当前轮
-    loop {
-        let more = engine.with(|e| {
-            if e.arena_backlog() == 0 {
-                return false;
-            }
-            let arena_events = e.take_arena_chunk();
-            if arena_events.is_empty() {
-                return false;
-            }
-            let chunk = crate::engine::EngineDrain {
-                arena_events,
-                mem: mem.clone(),
-                ..crate::engine::EngineDrain::default()
-            };
-            if let Err(d) = persister.send(chunk) {
-                fallback.push(*d);
-            }
-            true
-        });
-        if more != Some(true) {
-            break;
-        }
-    }
-    if fallback.is_empty() {
-        return false;
-    }
-    // 持久化线程已退出（只可能是它 panic 了）：按原序同步投完，别丢数据
-    tracing::error!("[drain] 持久化线程不可用，同步投递 {} 份", fallback.len());
-    let stores = ctx.stores();
-    let mut changed = false;
-    for d in &fallback {
-        changed |= deliver_drain(&stores, d);
-    }
-    changed | sync_session_rows(ctx, &stores)
-}
-
-/// 同步投递（持久化线程不在时的退路；与 AR-08 之前的行为相同）。
-fn drain_engine_inline(ctx: &AppContext) -> bool {
-    let engine = ctx.engine();
-    let Some(drain) = engine.with(crate::engine::Engine::drain) else {
-        return false;
-    };
-    let stores = ctx.stores();
-    let mut changed = deliver_drain(&stores, &drain);
-    loop {
-        let chunk = engine
-            .with(|e| (e.arena_backlog() > 0).then(|| e.take_arena_chunk()))
-            .flatten();
-        let Some(arena_events) = chunk.filter(|c| !c.is_empty()) else {
-            break;
-        };
-        changed |= deliver_drain(
-            &stores,
-            &crate::engine::EngineDrain {
-                arena_events,
-                mem: drain.mem.clone(),
-                ..crate::engine::EngineDrain::default()
-            },
-        );
-    }
-    changed | sync_session_rows(ctx, &stores)
-}
+// 落库编排（drain_engine / deliver_drain / flush_drains / 今日战绩回喂）在 `crate::drain`（WP-2C 切法 B1，P2-2），
+// 与持久化线程同住；这里留 `pub use`，调用方在 W3 / P3-2 改路径。持久化线程的装配与 C8 通知要碰窗口 / 系统通知
+// （L3 服务），属启动装配，留在本模块。
+use crate::drain::sync_session_rows;
+pub use crate::drain::{deliver_drain, drain_engine, flush_drains};
 
 /// 起落库链的单一持久化线程并挂进 `app.manage`（AR-08）。
 fn spawn_drain_persister(app: &AppHandle) {
@@ -786,159 +680,6 @@ fn notify_lost_matches(
         });
         crate::clipboard::show_notice(&app, &title, &body);
     });
-}
-
-/// 等持久化线程把此刻之前入队的 drain 全部投完（`--replay` dump 前、退出前）。
-pub fn flush_drains(app: &AppHandle, timeout: std::time::Duration) {
-    if let Some(p) = app.try_state::<crate::drain::DrainPersister>() {
-        if !p.flush(timeout) {
-            tracing::warn!("[drain] 等持久化线程排空超时（{timeout:?}）");
-        }
-    }
-}
-
-/// [`drain_engine`] 的前四步（无 `Ctx`、无 `AppHandle`，便于端到端测试直接调）。
-///
-/// 返回是否有数据变化。
-#[must_use]
-pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::EngineDrain) -> bool {
-    use hm_data::matches::pending::{enrich_match_from_sidecar, sidecar_enrich_allowed};
-    let mut changed = false;
-    let now = hm_data::clock::system_now_ms();
-    let mem = drain.mem.as_ref();
-
-    // 1. 战绩落库
-    for (rec, catchup) in &drain.matches {
-        // 好友挑战按设置过滤（TS `shouldPersistMatch`，CR-21）：不落库、不进重试队列，
-        // 但仍要广播——对局内记牌与结果展示不受影响
-        if !hm_core::tracker::model::should_persist_match(
-            rec.game_type.as_deref(),
-            !drain.skip_friendly_matches,
-        ) {
-            changed = true;
-            continue;
-        }
-        // 落库前叠内存帧的 MMR / 段位（TS `bootTracker.onMatch`，CR-22）；
-        // 追赶重放的旧对局不叠「此刻」的分数（见 `sidecar_enrich_allowed`）
-        let mut rec = rec.clone();
-        if let Some(m) = mem.filter(|_| sidecar_enrich_allowed(rec.ts, now, *catchup)) {
-            // B3-11：Duo 局取 Duo 分（内存里是两个字段）
-            let rating = hm_data::matches::pending::bg_rating_for(
-                hm_data::matches::pending::sidecar_enrich_kind(rec.game_type.as_deref()),
-                m.bg_rating,
-                m.bg_duos_rating,
-            );
-            enrich_match_from_sidecar(&mut rec, rating, m.rank_detail.as_ref());
-        }
-        // WP-4B（F1-02）：调度建议快照（起手逐张的「建议留 / 换」）；追赶重放的旧对局
-        // 不叠「此刻」的 meta（此刻的卡组 / 切片不是那一局的，同上面的侧车口径）
-        if !*catchup {
-            stores.attach_mulligan_advice(&mut rec);
-        }
-        match serde_json::to_value(&rec) {
-            Ok(v) => {
-                let landed = stores.on_match(&v, *catchup);
-                changed |= landed.appended || landed.queued || landed.failed;
-            }
-            // 结构上不可能（MatchRecord 全是可序列化字段），但不值得为它 panic
-            Err(e) => tracing::error!("[matches] 战绩序列化失败，本条丢弃：{e}"),
-        }
-    }
-
-    // 1.5 侧车补录队列：本帧读到了 MMR / 段位就补写先前缺分的近期对局（TS `applyPendingSidecarEnrichment`）
-    // 时刻现取：上面刚登记的条目带的是登记那一刻，早于它的 `now` 会被补录窗口当成「未来」丢掉
-    if let Some(m) = mem {
-        changed |= stores.apply_pending_sidecar_enrichment(
-            m.bg_rating,
-            m.bg_duos_rating,
-            m.rank_detail.as_ref(),
-            hm_data::clock::system_now_ms(),
-        );
-    }
-
-    // 2. 竞技场事件。Pick 前按当拍内存帧设礼包面卡映射（TS `bootArena` 的 pick 分支，CR-25）：
-    //    提交传说团队面卡时带上子卡；候选不是整三张就清空，免得陈旧映射串到别的轮次
-    for (ev, catchup) in &drain.arena_events {
-        if matches!(ev, hm_core::log::arena::ArenaEvent::Pick { .. }) {
-            stores.set_arena_package_members(crate::stores::arena_package_members(
-                mem.and_then(|m| m.arena_choices.as_deref()),
-                mem.and_then(|m| m.arena_packages.as_deref()),
-            ));
-        }
-        changed |= stores.on_arena_event(ev, *catchup);
-    }
-
-    // 2.5 本机「传说 → 组卡」表（WP-4D，F1-06 c）：本拍内存候选里的传说组都记下来。
-    //     只学不广播：表只在对局里给对手提示用，选秀期间不改任何可见内容
-    if let Some(m) = mem {
-        stores.learn_arena_packages(m);
-    }
-
-    // 3. 竞技场开局码（`Decks.log` 的 queue 块里只有 arena 那一种算数）
-    for b in &drain.deck_blocks {
-        if b.queue_kind == Some(hm_core::log::decks::QueueKind::Arena) {
-            changed |= stores.bind_arena_queue_deck(&b.deck_id, &b.code);
-        }
-    }
-
-    // 4. 内存侧车的权威牌集 / 模式回写
-    if let Some(draft) = drain.memory_deck.as_ref() {
-        changed |= crate::memory::apply_memory_arena_deck(
-            stores,
-            draft,
-            mem.and_then(|m| m.scene),
-            hm_data::clock::system_now_ms(),
-        );
-    }
-
-    // 5. 本局 Power.log 片段（WP-4E / F1-10）：新文件 `<userData>/replays/`，同键已存在（追赶重放）
-    //    不重写；写盘失败只记日志，不影响战绩与广播
-    if !drain.snippets.is_empty() {
-        let dir = hm_data::matches::snippet::snippet_dir(&stores.paths().user_data);
-        for snippet in &drain.snippets {
-            if let Err(e) = hm_data::matches::snippet::save_snippet(&dir, snippet) {
-                tracing::warn!("[replay] 片段写盘失败（{}）：{e}", snippet.source_key);
-            }
-        }
-    }
-    changed
-}
-
-/// 今日战绩切片回喂引擎（TS `sessionRecapFrom(appCtx.matches.list(), now)` 的入参那一半）。
-///
-/// 战绩版本号没动就什么也不做——`MatchStore::list` 会克隆整份列表，
-/// 每 250 ms 一次的定时器上不能这么干。
-fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
-    let revision = stores.matches_revision();
-    // 版本号水位住在上下文里（AR-15，原进程级 static；初值 -1 = 启动后第一拍必喂）
-    if ctx
-        .runtime()
-        .session_rows_revision
-        .swap(revision, Ordering::Relaxed)
-        == revision
-    {
-        return false;
-    }
-    // 锁内只投影六列（B4-02：旧实现先 `list()` 深拷贝整个活动集；B3-11：Duo 分桶；
-    // IR-H2-04：今日胜负 / 连胜不数战棋）
-    let rows: Vec<crate::engine::SessionRow> = stores.with_matches(|m| {
-        m.records()
-            .iter()
-            .map(|m| crate::engine::SessionRow {
-                ts: m.ts,
-                result: m.result.clone(),
-                bg_place: m.bg_place,
-                bg_rating: m.bg_rating,
-                duo: hm_core::game_type::is_battlegrounds_duo(m.game_type.as_deref()),
-                battlegrounds: hm_core::game_type::is_battlegrounds_type(m.game_type.as_deref()),
-            })
-            .collect()
-    });
-    // 只取引擎锁（S5）；持久化线程上调，不进 `Ctx`
-    ctx.engine().with(|e| e.set_session_rows(rows));
-    // WP-4A（F1-09）：逐张推测用的本机原型历史跟着战绩版本号重建（锁外；版本号没动时立刻返回）
-    stores.refresh_archetype_history();
-    true
 }
 
 /// 核对并迁移带版本的存储（[`hm_data::fs::store_versions::migrate_user_data`]，D-2）；不阻塞启动。
@@ -2459,138 +2200,41 @@ pub fn build_hs_vm_with(c: &Ctx, engine: &EngineHsInput, data: &DataPlane) -> hm
 
 /* ─────────────────────────────── 广播 ─────────────────────────────── */
 
-/// 定向投递（AR-04）：只发给 `label` 这一扇 webview 窗口。
+// 投递 / 分发 / 去抖广播 / 设置合并写在 `crate::bus`（WP-2C 切法 B1，P2-2）：这里留 `pub use`，调用方在
+// W3 / P3-2 改路径。建帧（`serial_frame`）与 flush 之后的上层副作用仍在本模块，经 [`install_bus_hooks`] 挂到总线上。
+pub(crate) use crate::bus::forget_frame_channel;
+pub use crate::bus::{
+    broadcast, deliver_frame, dispatch, dispatch_via, emit_to_window, flush_now,
+    schedule_settings_flush, SerialFrame,
+};
+
+/// 把本模块的实现挂到总线上（B1：bus 不反向依赖 app）：建帧用 [`serial_frame`]；[`flush_now`] 投完一帧后跑
+/// `after_flush_now`；[`broadcast`] 去抖到点后刷新悬浮层显隐。
 ///
-/// **不要用 `WebviewWindow::emit`**：Tauri v2 里它是全局广播（tauri 2.11.5
-/// `webview/webview_window.rs` 的 `Emitter` 实现走 `manager.emit`，所有监听器都收），
-/// 对 N 扇窗逐个 `emit` 就是每扇窗收 N 份——热键在「悬浮层 + 1 个面板」下翻两次等于没翻。
-/// 前端 shim 的 `listen` 同样带 `{ target: { kind: 'WebviewWindow', label } }`：
-/// 目标为 Any 的监听器会吃掉**所有**定向事件（`event/listener.rs::match_any_or_filter`），两边必须同改。
-///
-/// # Errors
-///
-/// 事件名非法 / 载荷序列化失败时返回 tauri 的错误。
-pub fn emit_to_window<R: tauri::Runtime, S: serde::Serialize + Clone>(
-    app: &AppHandle<R>,
-    label: &str,
-    channel: &str,
-    payload: S,
-) -> tauri::Result<()> {
-    app.emit_to(tauri::EventTarget::webview_window(label), channel, payload)
+/// [`boot`] 在托管 `AppContext` 之前调，此后任何广播都落得到；重复调是空操作。
+pub fn install_bus_hooks(app: &AppHandle) {
+    crate::bus::register_serial_frame(serial_frame);
+    crate::bus::register_flush_hooks(
+        app,
+        crate::bus::FlushHooks::<tauri::Wry> {
+            after_flush: after_flush_now,
+            after_broadcast: crate::overlay::update_overlay_visibility,
+        },
+    );
 }
 
-/// 把算好的消息按顺序发出去（i18n → state-shard → state），返回实际投递的条数。
-///
-/// 订阅表取自托管的 [`AppContext`]（没有托管上下文时只走事件）；见 [`dispatch_via`]。
-pub fn dispatch<R: tauri::Runtime>(app: &AppHandle<R>, emits: &[Emit]) -> usize {
-    let ctx = app.try_state::<AppContext>();
-    dispatch_via(app, ctx.as_deref(), emits)
-}
-
-/// 把算好的消息按顺序发出去，返回实际投递的条数（每条消息经任一路投出即算一条）。
-///
-/// 两路（WASM 批 0 ②，w0-channel；见 [`crate::state`] 模块头「每窗 Channel」）：
-///
-/// 1. **每窗 Channel**：订阅了的窗口（`ctx` 的 [`crate::state::FrameChannels`]）经自己的 Channel 收原始字节，
-///    全局消息与发给它的定向补发都走这一路；窗口已不在 / 写失败的订阅就地摘掉，丢弃放在订阅表锁外；
-/// 2. **事件**（回落）：全局消息照旧 `emit_str` 一次——tauri 只在**有该事件 JS 监听**的 webview 里 eval，
-///    订阅了 Channel 的窗口不挂监听、不再解析；定向补发只对没订阅的窗口走 `emit_str_to`。
-///
-/// 载荷是 [`crate::state::Broadcaster`] 已经序列化好的 JSON，不再逐窗口 `to_string`（AR-06）。
-/// 调用方持着广播锁（投递顺序 = seq 顺序）；订阅表锁排在广播锁之后（正序）。
-pub fn dispatch_via<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-    ctx: Option<&AppContext>,
-    emits: &[Emit],
-) -> usize {
-    let mut routed = vec![false; emits.len()];
-    if let Some(ctx) = ctx {
-        let alive = |label: &str| app.get_webview_window(label).is_some();
-        let delivery = ctx.frame_channels().deliver(emits, &alive);
-        // 订阅表的守卫已放：换下的 Channel 在锁外析构（析构会往那扇 webview eval 一条 `end`）
-        drop(delivery.dropped);
-        routed = delivery.routed;
-    }
-    let mut sent = 0;
-    for (e, via_channel) in emits.iter().zip(routed) {
-        let result = match &e.target {
-            EmitTarget::All => app.emit_str(e.channel, e.payload.to_string()),
-            EmitTarget::Window(_) if via_channel => Ok(()),
-            EmitTarget::Window(label) => {
-                if app.get_webview_window(label).is_none() {
-                    continue;
-                }
-                let target = tauri::EventTarget::webview_window(label);
-                app.emit_str_to(target, e.channel, e.payload.to_string())
-            }
-        };
-        match result {
-            Ok(()) => sent += 1,
-            Err(err) => tracing::warn!(
-                "[broadcast] 发送 {} 失败（{:?}）：{err}",
-                e.channel,
-                e.target
-            ),
-        }
-    }
-    sent
-}
-
-/// 摘掉 `label` 这扇窗的状态流 Channel（w0-channel）：窗口销毁、页面开始（重新）加载时调，宿主不再往
-/// 已死 / 已换页的 Channel 写；新页面重新订阅即换上新的。
-///
-/// 在事件循环主线程上被调（窗口事件 / `on_page_load`）：不持任何带秩锁，只短持订阅表。被摘的 Channel
-/// 挪到阻塞池里析构——析构要往那扇 webview eval 一条 `end`，不在 WebView2 的回调里同步做。
-pub(crate) fn forget_frame_channel<R: tauri::Runtime>(app: &AppHandle<R>, label: &str) {
-    let Some(ctx) = app.try_state::<AppContext>() else {
-        return;
-    };
-    let removed = ctx.frame_channels().remove(label);
-    if let Some(channel) = removed {
-        tracing::info!("[broadcast] 窗口 {label} 关闭 / 重新加载：摘掉状态流 Channel");
-        tauri::async_runtime::spawn_blocking(move || drop(channel));
-    }
-}
-
-/// 立刻推一帧（TS `flushState`）。主播模式开关等隐私边界走这条，不排去抖。
-pub fn flush_now(app: &AppHandle) {
-    let Some(ctx) = app.try_state::<AppContext>() else {
-        return;
-    };
-    let cloud_keys = deliver_frame(app, &ctx);
+/// [`flush_now`] 投完一帧之后的上层副作用（总线的 `after_flush` 钩子；顺序与搬迁前相同）。
+fn after_flush_now(
+    app: &AppHandle,
+    ctx: &AppContext,
+    cloud_keys: crate::state::ConstructedCloudKeys,
+) {
     // 主窗原生标题栏跟皮肤的有效基底（UI5；明暗没变是空操作）
-    crate::windows::sync_main_title_theme(app, &ctx);
+    crate::windows::sync_main_title_theme(app, ctx);
     // 云侧的刷新调度挂在每次状态下发上（TS `flushState`：先 `buildState`、再按这一帧的 deck
     // 排刷新；`buildState` 里不许有网络副作用）。入参取自本帧快照（C1-05）
-    schedule_cloud_refreshes(app, &ctx, cloud_keys.unwrap_or_default());
+    schedule_cloud_refreshes(app, ctx, cloud_keys);
     maybe_flash_turn(app);
-}
-
-/// 建一帧并全局投递（[`flush_now`] 的前半段），交回本帧的构筑云统计入参。
-///
-/// 序列化在锁外；投递仍在广播锁内，保证与 seq 同序。全局投递，与窗口数无关（D-4）。
-/// C1-09：对 `R: Runtime` 泛型——MockRuntime 下能从「引擎写入」一路测到「窗口收到热帧」。
-pub fn deliver_frame<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-    ctx: &AppContext,
-) -> Option<crate::engine::ConstructedCloudKeys> {
-    let mut sf = serial_frame(ctx, false);
-    let emits = sf.broadcaster.flush(&sf.frame, &sf.i18n);
-    dispatch_via(app, Some(ctx), &emits);
-    sf.frame.cloud_keys.take()
-}
-
-/// [`serial_frame`] 的产物：广播锁仍持着（投递完再放），外加这一帧与字典。
-#[derive(Debug)]
-pub struct SerialFrame<'a> {
-    /// 广播锁（带秩，IR2-A-08）
-    pub broadcaster:
-        crate::lock_order::Ranked<std::sync::MutexGuard<'a, crate::state::Broadcaster>>,
-    pub frame: crate::state::StateFrame,
-    /// 字典 JSON（`i18n` 事件载荷）
-    pub i18n: std::sync::Arc<str>,
-    /// 整本字典（只有 `get-state` 要，`want_dict = true` 时才克隆）
-    pub dict: Option<Value>,
 }
 
 /// 串行构建一帧（AR-14 / C1-13 / S5）。
@@ -2760,54 +2404,6 @@ fn constructed_cloud_input(
         ),
         hero_class,
     }
-}
-
-/// 80 ms 去抖广播（TS `broadcast`）。
-pub fn broadcast(app: &AppHandle) {
-    let Some(ctx) = app.try_state::<AppContext>() else {
-        return;
-    };
-    if !ctx.runtime().claim_broadcast() {
-        return;
-    }
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(
-            crate::policy::BROADCAST_DEBOUNCE_MS,
-        ))
-        .await;
-        if let Some(ctx) = handle.try_state::<AppContext>() {
-            ctx.runtime().release_broadcast();
-        }
-        // 建帧 / 投递 / 显隐刷新全是同步活（取锁、序列化、emit、窗口 setter）：放进阻塞池，
-        // 不在 tokio 工作线程上同步等锁（C1-07 / S5 的遗留项）。先后仍由广播锁保证
-        tauri::async_runtime::spawn_blocking(move || {
-            flush_now(&handle);
-            crate::overlay::update_overlay_visibility(&handle);
-        });
-    });
-}
-
-/// 排一次 400 ms 的几何合并写（TS `SettingsStore.setDeferred` 里的定时器）。
-pub fn schedule_settings_flush(app: &AppHandle) {
-    let Some(ctx) = app.try_state::<AppContext>() else {
-        return;
-    };
-    if !ctx.runtime().claim_settings_flush() {
-        return;
-    }
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(
-            crate::settings::SETTINGS_WRITE_DEBOUNCE_MS,
-        ))
-        .await;
-        if let Some(ctx) = handle.try_state::<AppContext>() {
-            ctx.runtime().release_settings_flush();
-            // 写盘在 `Ctx` 锁外（C1-06）
-            ctx.flush_settings();
-        }
-    });
 }
 
 /// `inGame` 且 `myTurn` 从 false→true 时提醒（TS `maybeFlashTurn`）。
