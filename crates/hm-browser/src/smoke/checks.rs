@@ -29,7 +29,7 @@ pub struct Check {
     pub run: CheckFn,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum CheckFn {
     H01,
     H02,
@@ -271,6 +271,7 @@ pub const CHECKS: &[Check] = &[
         title: "主窗样式 UI10 中文最小字号：无 lang / 英文照原 11px，中文兜底到 12px，竞技场收窄档选牌胜率数字仍为 0",
         needs_settings_schema: false,
         run: CheckFn::TspB04,
+    },
     // ovl-pre-1 四项（r15a A 组，悬浮层切默认 WASM 前）补真 DOM 场景（见 [`super::wovl`] 的子模块 ovlpre1）
     Check {
         id: "A10-W-17",
@@ -295,6 +296,7 @@ pub const CHECKS: &[Check] = &[
         title: "WASM 悬浮层 tip 跟随锚点（ovl-pre-1 ④）：悬停手牌第 3 行，打出第 1 张后 tip 按新矩形落位；行被摘 / 面板关掉后 tip 收起",
         needs_settings_schema: false,
         run: CheckFn::W20,
+    },
     // hb-lock-l5：TS 悬浮层删除前补的真 DOM 覆盖（G26 锁定角标、L5 切语言、O21 折叠、O12 工具弹层，见 [`super::wovl_lock`]）
     Check {
         id: "A10-W-21",
@@ -319,6 +321,7 @@ pub const CHECKS: &[Check] = &[
         title: "WASM 悬浮层工具弹层（O12 / IR-F-06）：至多一个弹层、再点收起、点面板外收起、图例开关、锁定那一刻收起弹层与图例、锁定按钮点两次才锁",
         needs_settings_schema: false,
         run: CheckFn::W24,
+    },
     // hb-hit-panic：命中矩形上报与 panic 自动恢复（真机清单 O01 / O02 / O04 / O25 / O30 / O32 的浏览器半段，见 [`super::wovl_hit`]）
     Check {
         id: "A10-W-25",
@@ -385,6 +388,14 @@ impl Smoke {
             CheckFn::W14 => self.w14().await,
             CheckFn::W15 => self.w15().await,
             CheckFn::W16 => self.w16().await,
+            late => self.run_late_check(late).await,
+        }
+    }
+
+    /// r15 删 TS 前补锁（tsport-b）与切默认 WASM 悬浮层前补的场景（A10-W-17 ~ 28）：从 [`Self::run_check`] 拆出来，
+    /// 压住单个 match 的认知复杂度（clippy cognitive_complexity 上限 40）。
+    async fn run_late_check(&self, which: CheckFn) -> R<Outcome> {
+        match which {
             CheckFn::TspB01 => self.tsp_b01().await,
             CheckFn::TspB02 => self.tsp_b02().await,
             CheckFn::TspB03 => self.tsp_b03().await,
@@ -401,6 +412,9 @@ impl Smoke {
             CheckFn::W26 => self.w26().await,
             CheckFn::W27 => self.w27().await,
             CheckFn::W28 => self.w28().await,
+            other => Err(format!(
+                "run_late_check 收到前段场景 {other:?}（应由 run_check 派发）"
+            )),
         }
     }
 
@@ -1574,16 +1588,17 @@ mod tests {
     #[test]
     fn js_checks_keep_their_order_then_a10_scenarios() {
         // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条、W-main2 3 条（R15b1-X2）、
-        // W-09 补强 3 条（w0910：A10-W-14 ~ 16）；再后 r15 删 TS 前补锁 tsport-b 4 条（TSPORT-B-01 ~ 04）
-        // W-09 补强 3 条（w0910：A10-W-14 ~ 16）、hb-lock-l5 4 条（A10-W-21 ~ 24）
-        // W-09 补强 3 条（w0910：A10-W-14 ~ 16）、命中矩形 / panic 恢复 4 条（hb-hit-panic：A10-W-25 ~ 28）
-        assert_eq!(CHECKS.len(), 40);
+        // W-09 补强 3 条（w0910：A10-W-14 ~ 16）；再后 r15 删 TS 前补锁 tsport-b 4 条（TSPORT-B-01 ~ 04）；
+        // 切默认 WASM 悬浮层前补场景：ovl-pre-1 4 条（A10-W-17 ~ 20）、锁定角标 / 切语言 / 折叠 / 工具弹层 4 条
+        // （hb-lock-l5：A10-W-21 ~ 24）、命中矩形 / panic 恢复 4 条（hb-hit-panic：A10-W-25 ~ 28）
+        assert_eq!(CHECKS.len(), 52);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
             10
         );
         assert_eq!(CHECKS[14].id, "IR2-E-12/32");
         assert!(CHECKS[20..36].iter().all(|c| c.id.starts_with("A10-W-")));
-        assert!(CHECKS[36..].iter().all(|c| c.id.starts_with("TSPORT-B-")));
+        assert!(CHECKS[36..40].iter().all(|c| c.id.starts_with("TSPORT-B-")));
+        assert!(CHECKS[40..].iter().all(|c| c.id.starts_with("A10-W-")));
     }
 }
