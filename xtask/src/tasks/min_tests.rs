@@ -9,8 +9,9 @@
 //! - 一行 `test result:` 都解析不到 → 红（零匹配，或输出格式变了；解析不到不能当放行）；
 //! - 有失败 / 有被过滤掉的用例 → 红（下限只对全量跑有意义）；
 //! - 测试二进制数 < `minBinaries`、通过的用例数 < `minTests` → 红；
-//! - **下限落后实测 10% 以上本身即红**（比下限多 1 个以内不算，照顾只有两三个二进制的小套）：报错里给出
-//!   该回写的 `measured` 与下限，合并后按报错改 json，不靠下一轮审阅发现。
+//! - 下限落后实测 10% 以上（比下限多 1 个以内不算，照顾只有两三个二进制的小套）**只预警、不判红**：打印该回写的
+//!   `measured` 与下限（CI 上另发 `::warning::`），由编排者按门禁实测回写。外审 R4（10-10）：原来判红，新增测试
+//!   就会把 CI 变红、每次都得手工回写，与「守住下限」的本意相反。
 //!
 //! json 自身的口径（`--check`，以及每次判之前先查）：`floor(measured × 0.95) ≤ 下限 ≤ measured`。调低
 //! 必须是一次有意的、写进提交信息的决定。数字由编排者按门禁实测回写（实现包不改）。
@@ -36,9 +37,9 @@ use serde_json::Value;
 use super::pre_push::{cargo_program, heavy_command};
 use crate::util;
 
-/// 下限 = 实测 × 0.95（向下取整）：删 10% 用例即红（同 run-tests.mjs 的 `FLOOR_RATIO`）。
+/// 下限 = 实测 × 0.95（向下取整）：比实测少 5% 以上即红（同 run-tests.mjs 的 `FLOOR_RATIO`；外审 R4 订正旧注释「删 10%」）。
 const FLOOR_RATIO: f64 = 0.95;
-/// 实测超过「下限 ÷ 0.9」即算下限过时（同 run-tests.mjs 的 `STALE_RATIO`）。
+/// 实测超过「下限 ÷ 0.9」即算下限过时，只预警（同 run-tests.mjs 的 `STALE_RATIO`）。
 const STALE_RATIO: f64 = 0.9;
 /// 下限文件（相对仓库根）。
 pub(crate) const FLOOR_FILE: &str = "xtask/min-tests.json";
@@ -135,6 +136,13 @@ pub(crate) fn violations(suite: &Suite, t: &Tally) -> Vec<String> {
             t.passed, suite.min_tests
         ));
     }
+    out
+}
+
+/// 下限过时的预警（不判红，见模块头）：实测比下限多出 10% 以上时给出该回写的数。
+pub(crate) fn stale_notes(suite: &Suite, t: &Tally) -> Vec<String> {
+    let name = &suite.name;
+    let mut out = Vec::new();
     if is_stale(t.passed, suite.min_tests) {
         out.push(format!(
             "{name}：用例数下限过时——实测 {} 比下限 {} 多出 10% 以上；{FLOOR_FILE} 里 measured.tests 回写 {}，minTests 调到 {}",
@@ -405,6 +413,12 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
             ));
         }
         problems.extend(violations(suite, &t));
+        for note in stale_notes(suite, &t) {
+            println!("[min-tests] 预警：{note}");
+            if std::env::var_os("GITHUB_ACTIONS").is_some() {
+                println!("::warning::min-tests {note}");
+            }
+        }
     }
     if problems.is_empty() {
         println!("[min-tests] ok");
@@ -492,7 +506,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         assert!(violations(&s, &filtered)[0].contains("7 个用例被过滤掉"));
     }
 
-    /// 平移 buildManifest「IR2-B-11」：删 10% 即红；涨过 1/0.9 倍而下限没跟，报出该调到多少；
+    /// 平移 buildManifest「IR2-B-11」：少于实测 × 0.95 即红；涨过 1/0.9 倍而下限没跟，只预警（外审 R4）并报出该调到多少；
     /// 小套（两三个二进制）多 1 个不算过时。
     #[test]
     fn floors_follow_measurements() {
@@ -509,13 +523,18 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             "删 10% 即红"
         );
         let grown = (s.min_tests as f64 / STALE_RATIO).ceil() as u64 + 1;
-        let stale = violations(&s, &t(56, grown));
+        assert!(
+            violations(&s, &t(56, grown)).is_empty(),
+            "过时只预警、不判红"
+        );
+        let stale = stale_notes(&s, &t(56, grown));
         assert_eq!(stale.len(), 1, "{stale:?}");
         assert!(stale[0].contains(&format!("minTests 调到 {}", floor_of(grown))));
         // 小套：下限 2、实测 3 不算过时；实测 4 才算
         let small = suite(400, 2);
-        assert!(violations(&small, &t(3, 400)).is_empty());
-        assert!(violations(&small, &t(4, 400))[0].contains("测试二进制数下限过时"));
+        assert!(stale_notes(&small, &t(3, 400)).is_empty());
+        assert!(violations(&small, &t(4, 400)).is_empty());
+        assert!(stale_notes(&small, &t(4, 400))[0].contains("测试二进制数下限过时"));
     }
 
     #[test]
