@@ -1,22 +1,21 @@
 # 最小 CI（2026-09-09 Q3 裁决 b：GitHub Actions 免费额度内只跑 lint + test + build）。
-# 成本控制：ubuntu 作业（1x 计费，windows 才是 2x）、同一分支的旧运行自动取消、15 分钟硬上限。
-# 本工作流只管 TypeScript 侧（src/renderer、src/shared、src/test、scripts）；crates/** 的
+# 成本控制：ubuntu 作业（1x 计费，windows 才是 2x）、同一分支的旧运行自动取消、超时硬上限。
+# 本工作流只管前端构建链（hm-ui 主窗 / 悬浮层页 → 装配 frontendDist → 自检）与文案键审计；crates/** 的
 # fmt / clippy / test 与 Tauri 出包在 .github/workflows/rust.yml。
-# 2026-10-07（r13 w3-switch）：主窗切到 WASM（hm-ui）后 npm run build 末段的 verify / stage 要 hm-ui 产物，
-# 这里先用 trunk 的 debug 档出一份（见「Build hm-ui」步骤），因此本作业也装 Rust 工具链 + wasm32 + trunk。
 # 历史上的完整 Windows 双矩阵 + 打包 + smoke 版本见 `git show ca826d8:.github/workflows/ci.yml`。
 #
-# 2026-10-08（r15-ci-steps，规约 IMPL-BRIEF-r15 §3.3 步骤 1–2 的并存期）：已有 xtask 等价物的步骤，JS 与 xtask
-# 各跑一遍。JS 步骤原文不动、排在前面（TS 锁 toolchainConfig Q1 / R-01 锁着它们的原文，出包的 before*Command
-# 也仍走 JS）；xtask 步骤紧跟在后、同样阻塞，步骤名带「(xtask)」。删 npm 时（r15-de-npm）的收尾：删掉 setup-node、
-# Install 与标了「r15-de-npm 删」的 JS 步骤，「(xtask)」步骤原样留下；Build xtask 一步保留（--locked 编译的入口）。
+# 2026-10-10（r15，用户裁定删 TS、去 JS 工具链）：仓库已没有 JS 依赖清单 / TS / .mjs，JS 侧的 lint、格式检查、
+# 类型检查、单测与覆盖率上传、JS 构建链随之删除，只留 r15-ci-steps 并存期加的 xtask 步骤（步骤名去掉「(xtask)」）。
+# · U5（10-08 裁定）：格式门禁只留 cargo fmt（rust.yml linux 作业的根工作区与 hm-ui 两条），CSS / HTML / MD /
+#   YAML / JSON 不再有格式门禁；
+# · 用例数下限由 rust.yml linux 作业的 `cargo xtask min-tests` 接替；
+# · 并存期的 JS + xtask 双跑原文见 `git show d207e510:.github/workflows/ci.yml`。
 #
 # 2026-09-19（docs/12 §5 Q1）：触发范围从「只 master push / PR」扩到全部分支——feature
-# 分支推送此前零 CI，作者连续三次提交前未跑 format:check 一次都没被拦住。
+# 分支推送此前零 CI，作者连续三次提交前未跑格式检查一次都没被拦住。
 #
-# 2026-09-22：Electron 主进程归档到 archive/electron-ts，electron-node 作业（用 Electron 43
-# 内置的 Node 24.18.1 复跑一遍单测）随之删除——运行时已换成 Tauri 的 WebView + Rust 宿主，
-# Electron 内置的 Node 版本不再是任何生产口径。
+# 2026-09-22：Electron 主进程归档到 archive/electron-ts，Electron 内置运行时复跑单测的作业随之删除——
+# 运行时已换成 Tauri 的 WebView + Rust 宿主。
 #
 # E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
 name: CI
@@ -42,58 +41,15 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    # r13 w3-switch：多了 hm-ui 的 debug 构建。冷缓存（源码装 trunk 约 8–12 分钟 + hm-ui 依赖）要 25 分钟上下，
-    # 命中 rust-cache 后只多 2–4 分钟；15 → 40，超时只是止损上限
+    # hm-ui 的 debug 构建：冷缓存（源码装 trunk 约 8–12 分钟 + hm-ui 依赖）要 25 分钟上下，
+    # 命中 rust-cache 后只要几分钟；超时只是止损上限
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # r15-de-npm 删（§3.3 步骤 4）：连同下面的 Install 一步
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          # 与 .nvmrc / package.json engines 同源（26.8.1）
-          node-version-file: .nvmrc
-          cache: npm
-      # --ignore-scripts：本仓库已没有靠 postinstall 拉二进制的依赖，保留该开关是供应链习惯
-      - name: Install
-        run: npm ci --ignore-scripts
-      # r15-de-npm 删（§3.3 步骤 3，随 TS 删）：lint / lint:baseline 两步；Rust 侧由 rust.yml 的 clippy -D warnings 接替
-      - run: npm run lint
-      - run: npm run lint:baseline
-      # U5（10-08 裁定）：格式门禁只留 cargo fmt（rust.yml linux 作业的根工作区与 hm-ui 两条），CSS / HTML / MD /
-      # YAML / JSON 去 npm 后不再有格式门禁。本步是 TS 存在期的门禁，暂留；r15-de-npm 删（同提交删
-      # .prettierrc / .prettierignore，以及 toolchainConfig 里「ci.yml 自己都不跑 format:check 了？」那条 Q1 断言）
-      - run: npm run format:check
-      # EN-09：文案键审计（缺键 / 孤儿键 / 占位符不一致）——ROADMAP 写成门禁但此前 CI 从不跑
-      # 并存期：xtask 版「i18n-audit (xtask)」在后面装好 Rust 工具链之后跑；r15-de-npm 删本步
-      - run: npm run i18n:audit
-      # R-01 门禁：对项目自己的 .d.ts 用 skipLibCheck=false 查重复声明（也在 npm run build 里，这里提前快速失败）
-      # r15-de-npm 删（随 TS 删）
-      - run: npm run typecheck:dts
-      # --coverage 只产出 lcov，不设阈值、不参与判绿：渲染层现状是零执行测试（docs/12 §5 Q3），
-      # 设阈值只会逼出为达标而写的测试。artifact 供人看趋势。
-      # 口径提示：测试树不产 sourcemap，lcov 里的 SF: 指向 .test-dist 下的编译产物而非 src/。
-      # 本机实测带 --coverage 的一次完整跑约 48 s（不带约 46 s）。
-      # r15-de-npm 删（随 TS 删，连同下面的覆盖率上传）：用例数下限由 rust.yml linux 作业的 xtask min-tests 接替
-      - run: npm test -- --coverage
-      # EN-14：测试红了也照样传覆盖率（便于看是哪块掉了），但 lcov 没生成时（编译就挂了）不再报噪声
-      - name: Upload coverage (lcov, no threshold)
-        if: ${{ !cancelled() && hashFiles('coverage/lcov.info') != '' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: coverage-lcov
-          path: coverage/lcov.info
-          if-no-files-found: warn
-          retention-days: 14
-          # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
-          overwrite: true
-      # r13 w3-switch：主窗是 WASM（tauri.conf.json 主窗 url = index.html），npm run build 末段的
-      # verify-production-build / stage-tauri-frontend 要 crates/hm-ui/dist。本作业只核「产物能出、自检能过」，
-      # 用 trunk 的 debug 档（--dev：不跑 fat LTO / wasm-opt）；release 档与体积在 rust.yml 的 package 出包作业与
-      # 编排者的 ui-gate。工具链按 rust-toolchain.toml 装并加 wasm32 目标；trunk 钉 0.21.14（Trunk.toml 的
-      # trunk-version >=0.21.14 实际所用版本），装进 ~/.cargo/bin、由 rust-cache 缓存，命中即跳过源码编译。
+      # 工具链按 rust-toolchain.toml 装并加 wasm32 目标；trunk 钉 0.21.14（Trunk.toml 的 trunk-version >=0.21.14
+      # 实际所用版本），装进 ~/.cargo/bin、由 rust-cache 缓存，命中即跳过源码编译。
       # wasm-bindgen-cli 0.2.128（按 crates/hm-ui/Cargo.lock）与 binaryen version_123（Trunk.toml，debug 档不用）
       # 由 trunk 首次构建时从 GitHub Releases 下载到 ~/.cache/trunk，经 rust-cache 的 cache-directories 一并缓存。
-      # CI 环境下 build:ui 自动加 --locked：crates/hm-ui/Cargo.lock 没跟上即红，不在 runner 上悄悄改锁。
       - name: Read pinned toolchain
         id: toolchain
         shell: bash
@@ -105,8 +61,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           # hm-ui 是独立工作区（根 Cargo.toml 的 exclude），目标目录在 crates/hm-ui/target。
-          # r15-ci-steps：根工作区一行给 xtask——本作业在根 target/ 里只编 xtask 及其两个依赖（regex / serde_json），
-          # 缓存命中后「Build xtask」只剩链接。多了这一行，缓存键随之变化，首跑冷编一次
+          # 根工作区一行给 xtask——本作业在根 target/ 里只编 xtask 及其依赖，缓存命中后「Build xtask」只剩链接
           workspaces: |
             . -> target
             crates/hm-ui -> target
@@ -120,24 +75,20 @@ jobs:
           else
             cargo install trunk --version 0.21.14 --locked
           fi
-      # r15-de-npm 删（§3.3 步骤 2 / 4）：这两个 JS 构建步骤由后面的「(xtask)」构建链接替
-      - name: Build hm-ui (main window, trunk debug)
-        run: npm run build:ui -- --dev
-      - run: npm run build
-      # r15-ci-steps（§3.3 步骤 1–2 并存期）：上面 JS 步骤的 xtask 版。
-      # · 先 --locked 编好 xtask（同 scripts/pre-push.sh 的做法）：`cargo xtask` 别名是 `run --package xtask --`，自己
-      #   不带 --locked；先过这一步，Cargo.lock 没跟上就在这里红，后面的 cargo xtask 只跑已编好的二进制。
-      # · 构建链与规约 §3.3 步骤 2 的终态同形：build-ui --dev → verify-production-build → stage-tauri（verify 照 JS 的
-      #   build 脚本放在 stage 之前；它仍核 TS 两棵产物树，所以要排在 JS 的 build 之后）。三条各打 [任务名] 前缀，
-      #   日志里分得清是哪一段红的。trunk 在 CI 下自动带 --locked（CI=true）。
-      # · r15-de-npm 收尾：这三步原样保留；S2（r15-del-ovl-ts）之后 verify 的 TS 树一节整节失效，任务名届时
-      #   改成 verify-bundle（三个名字现在就是别名）。
+      # 先 --locked 编好 xtask（同 scripts/pre-push.sh 的做法）：`cargo xtask` 别名是 `run --package xtask --`，自己
+      # 不带 --locked；先过这一步，Cargo.lock 没跟上就在这里红，后面的 cargo xtask 只跑已编好的二进制。
       - name: Build xtask
         run: cargo build --locked -p xtask
-      - name: i18n-audit (xtask)
+      # EN-09：文案键审计（缺键 / 孤儿键 / 占位符不一致）；本地 pre-push 的 i18n-audit 步骤同一条命令
+      - name: i18n-audit
         run: cargo xtask i18n-audit --check
-      - name: Build hm-ui + verify + stage frontendDist (xtask, trunk debug)
-        run: cargo xtask build-ui --dev && cargo xtask verify-production-build && cargo xtask stage-tauri
+      # 主窗是 WASM（tauri.conf.json 主窗 url = index.html）。本作业只核「产物能出、装配与自检能过」，用 trunk 的
+      # debug 档（--dev：不跑 fat LTO / wasm-opt）；构建链与 tauri.conf.json 的 beforeDevCommand 逐字相同：
+      # build-ui --dev → stage-tauri → verify-bundle（verify-production-build 的别名）。三条各打 [任务名] 前缀，
+      # 日志里分得清是哪一段红的。trunk 在 CI 下自动带 --locked（CI=true）：crates/hm-ui/Cargo.lock 没跟上即红。
+      # release 档与体积在 rust.yml 的 package 出包作业与编排者的 ui-gate。
+      - name: Build hm-ui + stage + verify frontendDist (trunk debug)
+        run: cargo xtask build-ui --dev && cargo xtask stage-tauri && cargo xtask verify-bundle
       # EN-14：lint / test / build 都不该让工作区变脏（含未跟踪文件；dist 等产物已在 .gitignore）
       - name: Working tree must stay clean
         shell: bash

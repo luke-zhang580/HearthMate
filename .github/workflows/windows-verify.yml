@@ -8,7 +8,7 @@
 #（electron-builder 打包、NSIS 静默装卸、便携版与 asar 内 require(esm) 的 smoke）整体删除——
 # 出包与装卸现在是 Tauri 的事，由 .github/workflows/rust.yml 的 package 作业（tauri build + installer smoke (windows)，
 # r15 外审 C1 从 windows 测试作业拆出）出 msi + nsis。
-# 这里只剩下 rust.yml 覆盖不到的那一段：Windows 上跑一遍 TS 单测与前端构建，外加侧车
+# 这里只剩下 rust.yml 覆盖不到的那一段：Windows 上跑一遍前端构建链（debug 档），外加侧车
 #（crates/hm-memory）按发布口径的 msvc 产物与清单；以及依赖审计（deps-audit 作业，cargo deny，r15 U6）。
 #
 # 成本约束（仓库保持私有）：私有仓库的 Actions 分钟按套餐扣，且 **windows runner 按 2 倍计费**。
@@ -22,11 +22,10 @@
 #（cargo deny，1x 计费、约 1–2 分钟）；Windows 的 test 作业用作业级 if 只认上面三种事件，分支 push / PR 时跳过、
 # 不花 2 倍计费。定时任务只跑默认分支（master），feat/rust-rewrite 的依赖审计全靠这里的 push / PR。
 #
-# 2026-10-08（r15-ci-steps，规约 IMPL-BRIEF-r15 §3.3 步骤 1–2 的并存期）：前端构建链与侧车构建 JS / xtask 各跑一遍，
-# JS 在前原样保留，xtask 紧随、同样阻塞（步骤名带「(xtask)」）。这里是 xtask 唯一在 Windows 上真跑构建链的地方
-# （路径分隔符、Git Bash 之外的 pwsh 环境），去 npm 之前要在这里先见过绿。删 npm 时（r15-de-npm）的收尾：删
-# setup-node、npm ci、npm audit（U6 已由 deps-audit 作业接替）、npm test 与每个「(xtask)」步骤正上方的 JS 步骤；
-# test 作业的名字与头注释里「TS 单测」同删。
+# 2026-10-10（r15，用户裁定删 TS、去 JS 工具链）：r15-ci-steps 并存期的 JS 工具链安装、JS 依赖审计（U6 已由 deps-audit
+# 作业接替）、TS 单测与每个「(xtask)」步骤正上方的 JS 步骤一并删除，xtask 步骤留下、步骤名去掉「(xtask)」；test 作业
+# 的名字去掉 TS 单测。这里是 xtask 唯一在 Windows 上真跑前端构建链的地方（路径分隔符、Git Bash 之外的 pwsh 环境）。
+# 并存期原文见 `git show d207e510:.github/workflows/windows-verify.yml`。
 #
 # E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
 name: Windows verify
@@ -52,32 +51,18 @@ concurrency:
 
 jobs:
   test:
-    name: Windows 单测、前端构建与侧车产物
+    name: Windows 前端构建、侧车单测与产物
     # R10 起分支 push / PR 也触发本工作流（只为 deps-audit）；本作业仍只在手动 / 每周 / v* tag 上跑（windows 2 倍计费）
     if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: windows-latest
-    # r13 w3-switch：npm run build 要 hm-ui 产物，多了源码装 trunk（rust-cache 命中后跳过）与 hm-ui debug 构建——30 → 60
+    # r13 w3-switch：装配 frontendDist 要 hm-ui 产物，多了源码装 trunk（rust-cache 命中后跳过）与 hm-ui debug 构建——30 → 60
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # r15-de-npm 删（§3.3 步骤 4）：连同下面的 npm ci
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          # 与 .nvmrc / package.json engines 同源（26.8.1）。历史版本跑 22.12.0 与 24.x 双矩阵；
-          # 本工作流的目的是「真机证据」而非矩阵覆盖，收成单版本以省一半计费。
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci --ignore-scripts
-      # 生产依赖为零（TD-04：node_modules 不进 Tauri 安装包，reference-data 已降为开发依赖）；
-      # 保留这一步作阻塞门禁，防止有人把运行时依赖加回 dependencies。
-      # r15-de-npm 删（U6：依赖审计已由下面的 deps-audit 作业 cargo deny 接替，两者现在并跑）
-      - run: npm audit --omit=dev
-      # r15-de-npm 删（§3.3 步骤 3，随 TS 删）
-      - run: npm test
       # 工具链与 rust.yml 同一种装法（A3 未覆盖提示）：EN-10 起版本只在 rust-toolchain.toml 写一处，原先这里
       # 只 `rustup target add`，工具链本身靠 rustup 对 toolchain 文件的自动安装，行为随 runner 镜像的 rustup
       # 版本而定（1.28.0 关掉过自动安装）。现在读出版本显式装上；host 即 msvc，targets 写明，不回落 gnu。
-      # r13 w3-switch：主窗是 WASM，npm run build 末段的 verify / stage 要 hm-ui 产物，所以工具链挪到它前面并加
+      # r13 w3-switch：主窗是 WASM，stage-tauri / verify-bundle 要 hm-ui 产物，所以工具链放在构建链前面并加
       # wasm32 目标（原先只在侧车两步前装）。
       - name: Read pinned toolchain
         id: toolchain
@@ -103,29 +88,20 @@ jobs:
           else
             cargo install trunk --version 0.21.14 --locked
           fi
-      # 本工作流只核前端构建与装配自检，hm-ui 用 trunk 的 debug 档（--dev）；release 档在 rust.yml 的 package 出包作业
-      # r15-de-npm 删这两个 JS 步骤，由后面的「(xtask)」构建链接替
-      - name: Build hm-ui (main window, trunk debug)
-        run: npm run build:ui -- --dev
-      - run: npm run build
-      # r15-ci-steps（§3.3 步骤 2 并存期）：上面两步的 xtask 版（build-ui --dev → verify-production-build → stage-tauri，
-      # 与 rust.yml 各作业同形）。先按 --locked 编 xtask（cargo xtask 别名不带 --locked）。本作业的 rust-cache 只缓存
-      # hm-ui，xtask 每次冷编（只有 regex / serde_json 两个依赖，约 1–2 分钟）；每周一次，不为它加缓存。
-      # r15-de-npm 收尾：这两步保留。
+      # 本工作流只核前端构建与装配自检，hm-ui 用 trunk 的 debug 档（--dev）；release 档在 rust.yml 的 package 出包作业。
+      # 构建链与 tauri.conf.json 的 beforeDevCommand 逐字相同（build-ui --dev → stage-tauri → verify-bundle，与 rust.yml
+      # 各作业同形）。先按 --locked 编 xtask（cargo xtask 别名不带 --locked）。本作业的 rust-cache 只缓存 hm-ui，xtask
+      # 每次冷编（只有 regex / serde_json 两个依赖，约 1–2 分钟）；每周一次，不为它加缓存。
       - name: Build xtask
         run: cargo build --locked -p xtask
-      - name: Build hm-ui + verify + stage frontendDist (xtask, trunk debug)
-        run: cargo xtask build-ui --dev && cargo xtask verify-production-build && cargo xtask stage-tauri
+      - name: Build hm-ui + stage + verify frontendDist (trunk debug)
+        run: cargo xtask build-ui --dev && cargo xtask stage-tauri && cargo xtask verify-bundle
       # crates/hm-memory：应用本体按 lib 进程内调用（REVIEW §3.1），这里单独跑它的单测，并按 msvc 目标
       # 出外部工具用的 HmReader.exe——Win32 分支只有 Windows 能真编真跑。
       - name: Sidecar unit tests
         run: cargo test --locked -p hm-memory --manifest-path crates/hm-memory/Cargo.toml
-      # r15-de-npm 删本步（由下一步 xtask 版接替）
-      - run: npm run build:sidecar
-      # r15-ci-steps（§3.3 步骤 1 并存期）：上一步的 xtask 版，参数同 package.json 的 build:sidecar（--out-dir
-      # build/sidecar-dist）。产物名按二进制哈希取，两版逐字节相同时同名覆盖；不同则旧件被本步清掉，只上传 xtask 版的
-      # 产物与 current.json。r15-de-npm 收尾：本步保留。
-      - name: Build sidecar (xtask)
+      # 产物名按二进制哈希取，旧件被本步清掉，只上传本次的产物与 current.json。
+      - name: Build sidecar
         run: cargo xtask build-sidecar --out-dir build/sidecar-dist
       # EN-14：HmReader.<hash>.exe + current.json 作真机证据上传（安装包不带它，current.json 在仓库内无消费者）
       - name: Upload sidecar
@@ -137,7 +113,7 @@ jobs:
           retention-days: 14
           # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
           overwrite: true
-  # r15 用户裁定 U6：`npm audit --omit=dev`（上面 test 作业）的替代。去 npm 后那一步随 npm 作业删掉，依赖审计改由
+  # r15 用户裁定 U6：原 test 作业里 JS 依赖审计的替代（那一步已随 JS 工具链删除），依赖审计由
   # cargo-deny 做：RustSec 公告（advisories）+ 许可证（licenses，口径同 scripts/licenses/about.toml 的 accepted），
   # 配置在仓库根 deny.toml（范围限出货平台、排除开发依赖）。
   # 外部审阅 R10：再加 bans（通配版本红、重复版本告警）与 sources（只认 crates.io，git / 未知 registry 红）；
