@@ -146,6 +146,8 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
 | `base`     | `light`                       | 深色                      | 浅色基底（`html[data-base=light]`）                                                                                                                                     |
 | `art`      | `cdn`                         | 不加载                    | 卡牌行背景走 HearthstoneJSON 小图（需联网）                                                                                                                             |
 
+`page=status` 与 `mode` / `frames` / `warmup` / `interval` 只在测量包里起作用（cargo feature `replay`，见「测量包（W10）」）。
+
 帧耗时口径（`src/perf.rs`）：t0 → 写信号 → `MessageChannel` 投递；消息回调开头 t1（Leptos 渲染副作用在微任务里，
 回调时本帧 DOM 已写完）→ **apply = t1 − t0**；随后读一次 `body.offsetHeight` 强制样式 / 布局，**layout = t2 − t1**
 （单列）。结果写进 `<div id="hm-perf" hidden>`：`data-state` = `off / waiting / warmup / running / done`，`data-avg-ms /
@@ -198,6 +200,22 @@ wasm-bindgen（`--target=web`）→ wasm-opt（参数相同）。两次 cargo �
 
 注意 `dist/hm-ui-*_bg.wasm` 会同时匹配两个包；量主窗包用 `hm-ui-[0-9a-f]*_bg.wasm`。
 
+#### 测量包（W10）
+
+回放驱动（`src/overlay/replay.rs`，`?frames=N`）、状态页 PoC（`src/status.rs`，`?page=status`）与帧耗时打点
+（`src/perf.rs`，`#hm-perf`）在 cargo feature `replay` 后面，缺省不开：出货包（上面的命令、`npm run build:ui`、
+`cargo xtask build-ui`）不带它们，`?frames=` / `?mode=` / `?warmup=` / `?interval=` 不起作用，`?page=status` 按悬浮层挂。
+原生单测（`cfg(test)`）照旧编译并跑它们的用例。`tools/measure.mjs` / `hm-browser measure` 量帧耗时要用测量包：
+
+```bash
+cd <worktree>
+HM_UI_TARGET_DIR=/data/build/hm-ui-target /home/ubuntu/work/hm-wt/heavy.sh node scripts/build-ui.mjs --measure --force
+# 同口径：cargo xtask build-ui --measure --force；直调 trunk 则是 trunk build --release --features replay
+```
+
+测量包同样落 `dist/`，悬浮层包体积不作数（多出回放 / 打点，`check-ui-size` 会超限）；量体积、`stage-tauri` 出货前不带
+`--measure` 重建一次。
+
 - `crates/hm-ui/Cargo.lock` 已提交（批 0 首次实测生成）。批 1 加了 `hm-contract` path 依赖，首次构建时 cargo 会重写
   这份锁文件（新增 `hm-contract` 一项；它的 serde / serde_json / indexmap 版本都已在锁里），**构建后请提交**。
   `hm-contract` 用 `*.workspace = true` 继承写法，cargo 按它所在的根工作区解析继承，hm-ui 仍是独立工作区。
@@ -232,6 +250,8 @@ node tools/measure.mjs --sizes-only                  # 逐文件 raw / gzip / br
 
 ### 4. 帧耗时
 
+先出**测量包**（上文「测量包（W10）」：`node scripts/build-ui.mjs --measure --force`）；出货包里没有回放驱动与
+`#hm-perf`，场景会一直等到超时。
 用 `scripts/cascade-smoke` 同款 playwright-core（1.61.1）与 Chromium（本机 `~/.cache/ms-playwright/chromium-1228`），
 仓库 node_modules 里没有 playwright-core，借审阅工具 D2 已装好的那份：
 

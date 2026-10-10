@@ -25,7 +25,7 @@
 //! body 直接子节点的顺序同 TS `overlay.html` 2147 行起：图标 sprite（`boot` 注入）→ `#calib-zones` → `#streamer-mask` →
 //! `#streamer-mask-bg` → `#deck-panel` → `#opp-panel` → `#arena-draft-panel` → `#arena-draft-stage` → `#mulligan-stage` →
 //! `#bg-panel` → `#opp-hand-markers` → `#secret-cands` → `#card-pop` → `#hm-tip`。独立面板窗是同一份 DOM：别的面板照样
-//! 留在 DOM 里带 `hidden`（`ctx::panel_root_class`）。`?frames=N`（N > 0）时另有回放打点节点 `#hm-perf`（`replay`）。
+//! 留在 DOM 里带 `hidden`（`ctx::panel_root_class`）。`?frames=N`（N > 0）时另有回放打点节点 `#hm-perf`（`replay`，只在测量包里：feature `replay`，W10）。
 //!
 //! 致命兜底走悬浮层分支（[`page`] 开头 `fatal::set_overlay_host`，r14 对等审计 a #7 / #8）：启动失败（`get-state` 失败 /
 //! 快照解不进投影）、运行期异常与 panic 都落 TS 同形的左上角 `#overlay-fatal` 一行（穿透、不造按钮，运行期异常 8 s 收起），
@@ -49,6 +49,8 @@ mod layout;
 mod legend;
 mod opp;
 mod phase;
+// 回放驱动只进测量包（feature `replay`，W10）与原生单测；出货包不带，生产路径不调它
+#[cfg(any(test, feature = "replay"))]
 mod replay;
 mod route;
 mod stage;
@@ -282,6 +284,8 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
     // 对局中开 / 关 Windows 高对比（`@media (forced-colors)`：胶囊已知态左边框 1px → 3px 等）：文本不变、盒子变了，
     // 换一代样式让量宽读者重量（NEW-r15a-ovl-perf-1-01）
     crate::skin::on_media_change("(forced-colors: active)", layout::restyle);
+    // 回放驱动（`?frames=N`）：只在测量包里（W10）
+    #[cfg(any(test, feature = "replay"))]
     replay::start(&params, ready, state);
 
     let deck_solo = solo == Some(PanelName::Deck);

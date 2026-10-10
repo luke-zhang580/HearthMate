@@ -340,6 +340,7 @@ cases() {
   run_case build-ui-release compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" --
   run_case build-ui-dev compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" -- --dev
   run_case build-ui-flags compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" -- --locked --force --bogus
+  run_case build-ui-measure compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" -- --measure --locked
   run_case build-ui-ci-locked compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" --env CI=true --
   run_case build-ui-ci-false compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" --env CI=FALSE --
   run_case build-ui-rustflags compare build-ui.mjs build-ui --env "$stub" "${clean[@]}" \

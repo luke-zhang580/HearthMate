@@ -10,6 +10,9 @@
  * - **档位**：缺省 `--release`（出包口径：opt-level z + LTO + wasm-opt，ui-gate 量体积的也是它）；`--dev` 走 trunk 的
  *   debug 档（不跑 LTO / wasm-opt，增量快几倍、带 debug 断言，wasm 大很多、不代表体积与帧耗时）——给
  *   beforeDevCommand 与只要「frontendDist 存在」的 CI 作业（编译 / clippy hm-app、TS 构建自检）用。
+ * - **测量包**（W10）：`--measure` 给 trunk 加 `--features replay`，把回放驱动（`?frames=N`）、状态页 PoC（`?page=status`）
+ *   与帧耗时打点 `#hm-perf` 编进悬浮层包，给 `crates/hm-ui/tools/measure.mjs` / `hm-browser measure` 用；产物同样落
+ *   `crates/hm-ui/dist`，体积不作数（`check-ui-size` 会超限），出货 / 量体积前不带 `--measure` 重建。
  * - **锁文件**：`--locked`，或环境变量 `CI` 为真（GitHub Actions 恒设）时自动加：hm-ui 是独立工作区，
  *   `crates/hm-ui/Cargo.lock` 没跟上依赖时 CI 直接红，不在 runner 上悄悄改锁。
  * - **目标目录**：环境变量 `HM_UI_TARGET_DIR` 给了就作为 trunk 子进程的 `CARGO_TARGET_DIR`（本机约定放 /data，
@@ -33,7 +36,7 @@
  * 前置工具：wasm32-unknown-unknown 目标、trunk 0.21.14（`Trunk.toml` 的 trunk-version >=0.21.14），
  * wasm-bindgen-cli / wasm-opt 由 trunk 按 hm-ui 的 Cargo.lock 与 Trunk.toml 自取（crates/hm-ui/README.md）。
  *
- * 用法：node scripts/build-ui.mjs [--dev] [--locked] [--force]
+ * 用法：node scripts/build-ui.mjs [--dev] [--measure] [--locked] [--force]
  */
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -49,20 +52,23 @@ const truthy = (v) => v !== undefined && v !== '' && v !== '0' && v.toLowerCase(
 export function parseArgs(argv, env) {
   return {
     dev: argv.includes('--dev'),
+    measure: argv.includes('--measure'),
     locked: argv.includes('--locked') || truthy(env.CI),
     force: argv.includes('--force'),
   };
 }
 
 /**
- * trunk 的参数（工作目录 `crates/hm-ui`，入口由 Trunk.toml 的 `target = "index.html"` 定）。
+ * trunk 的参数（工作目录 `crates/hm-ui`，入口由 Trunk.toml 的 `target = "index.html"` 定）。`measure`：测量包
+ * （cargo feature `replay`，见头注释）。
  * `--skip-version-check`：trunk 每次启动缺省去 crates.io 查新版本（联网、与构建无关），构建链里不要它。
  */
-export function trunkArgs({ dev = false, locked = false } = {}) {
+export function trunkArgs({ dev = false, measure = false, locked = false } = {}) {
   return [
     '--skip-version-check',
     'build',
     ...(dev ? [] : ['--release']),
+    ...(measure ? ['--features', 'replay'] : []),
     ...(locked ? ['--locked'] : []),
   ];
 }
