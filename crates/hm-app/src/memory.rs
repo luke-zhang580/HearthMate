@@ -114,15 +114,17 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
     });
     // pid 解析比跟窗贵得多（进程快照 + 模块扫描）：复用进程探测循环 2 s 一次的结果
     // （AR-07：探测独立于本开关；此前这里自己每 13 拍解析一次）
-    let Some(pid) = ctx.with(|c| window_tracking_pid(c)) else {
+    let pid = match ctx.with(window_tracker_step) {
+        TrackerStep::Poll(pid) => pid,
         // 炉石没在跑：与上面同理，清掉上一帧
-        let had = ctx.with(clear_window_frame);
-        if had {
-            tracker.reset();
-            crate::overlay::update_overlay_visibility(handle);
-            crate::app::broadcast(handle);
+        TrackerStep::Cleared { had } => {
+            if had {
+                tracker.reset();
+                crate::overlay::update_overlay_visibility(handle);
+                crate::app::broadcast(handle);
+            }
+            return;
         }
-        return;
     };
     let ts = u64::try_from(now).unwrap_or(0);
     let Some(frame) = tracker.poll(pid, ts) else {
@@ -148,10 +150,31 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
 }
 
 /// 跟窗一拍的门控（D-19）：只看进程探测循环给的 `hs_pid`，**不看 `memoryReaderEnabled`**——
-/// 关掉内存读取只停内存读取线程，跟窗 / 失焦隐藏照常（F2-07）。跟窗要加任何门控都加在这里，
-/// 由 `window_tracking_is_decoupled_from_the_memory_reader_switch` 钉住。
+/// 关掉内存读取只停内存读取线程，跟窗 / 失焦隐藏照常（F2-07）。跟窗要加任何门控都加在这里或
+/// [`window_tracker_step`]，由 `window_tracking_is_decoupled_from_the_memory_reader_switch` 钉住。
 pub(crate) fn window_tracking_pid(c: &crate::context::Ctx) -> Option<u32> {
     c.hs_pid
+}
+
+/// [`window_tracker_tick`] 在 `Ctx` 上的前半段：这拍要不要采样炉石窗口。
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TrackerStep {
+    /// 炉石在跑：按这个 pid 采样窗口
+    Poll(u32),
+    /// 炉石没在跑：上一帧已清掉；`had` = 清之前有没有帧（有才要重设跟窗器、刷显隐、广播）
+    Cleared { had: bool },
+}
+
+/// 跟窗一拍的判定与清帧（从 [`window_tracker_tick`] 抽出，不碰 `AppHandle`，可直接测）。
+/// D-19 / F2-07：与 `memoryReaderEnabled` 无关——关掉内存读取仍采样、不清帧（R15b1-X1：
+/// 行为由 `window_tracking_is_decoupled_from_the_memory_reader_switch` 驱动本函数钉住）。
+pub(crate) fn window_tracker_step(c: &mut crate::context::Ctx) -> TrackerStep {
+    match window_tracking_pid(c) {
+        Some(pid) => TrackerStep::Poll(pid),
+        None => TrackerStep::Cleared {
+            had: clear_window_frame(c),
+        },
+    }
 }
 
 /// 一帧跟窗结果写进 `Ctx`；返回 `hs.hsWindow` 的内容是否变了（变了调用方 `broadcast()`，C1-12）。
@@ -803,7 +826,8 @@ mod tests {
     /// D-19：跟窗一拍的门控只看进程探测给的 pid，与 `memoryReaderEnabled` 解耦——关掉内存读取
     /// 仍能跟窗 / 失焦隐藏（F2-07）；pid 来源 `hearthstone_pid` 就是 hm-memory 不打开进程的
     /// `find_hearthstone_pid` 的别名（`pub use`，没有函数体可漂移；该函数体由 hm-memory
-    /// `pid_lookup_never_opens_the_process` 守着）。
+    /// `pid_lookup_never_opens_the_process` 守着）。R15b1-X1：驱动 `window_tracker_tick` 的前半段
+    /// [`super::window_tracker_step`]（tick 本体要 `AppHandle`），断言关掉内存读取时仍采样、上一帧不被清。
     #[test]
     fn window_tracking_is_decoupled_from_the_memory_reader_switch() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -815,17 +839,37 @@ mod tests {
         );
         app.with(|c| c.settings.set(&off)).expect("关掉内存读取");
         assert!(!app.with(|c| c.settings.flag("memoryReaderEnabled")));
-        app.with(|c| c.hs_pid = Some(4242));
+        // 上一帧还在（跟着窗）：关掉内存读取后的这一拍仍要采样，不能清帧
+        app.with(|c| {
+            c.hs_pid = Some(4242);
+            c.hs_window = Some(hm_memory::protocol::HsWindow {
+                present: true,
+                pid: Some(4242),
+                ..Default::default()
+            });
+            c.hs_window_vm = Some(hm_core::types::HsWindowVM::default());
+        });
         assert_eq!(
-            app.with(|c| super::window_tracking_pid(c)),
-            Some(4242),
+            app.with(super::window_tracker_step),
+            super::TrackerStep::Poll(4242),
             "关掉内存读取仍跟窗"
         );
+        assert!(
+            app.with(|c| c.hs_window.is_some() && c.hs_window_vm.is_some()),
+            "仍跟窗时不清上一帧"
+        );
+        // 炉石退出才停：清帧（有过帧，调用方据此重设跟窗器、刷显隐、广播）
         app.with(|c| c.hs_pid = None);
         assert_eq!(
-            app.with(|c| super::window_tracking_pid(c)),
-            None,
+            app.with(super::window_tracker_step),
+            super::TrackerStep::Cleared { had: true },
             "炉石没在跑才停"
+        );
+        assert!(app.with(|c| c.hs_window.is_none() && c.hs_window_vm.is_none()));
+        assert_eq!(
+            app.with(super::window_tracker_step),
+            super::TrackerStep::Cleared { had: false },
+            "没帧可清就不再触发重设 / 广播"
         );
     }
 
@@ -1137,7 +1181,7 @@ mod tests {
         assert!(app.with(|c| c.hs_window_vm.is_some()), "夹具：首帧建出 VM");
         // pid 空缺的那一拍
         assert!(app.with(super::clear_window_frame), "此前有帧");
-        assert!(app.with(|c| c.hs_window_vm.is_none()));
+        assert!(app.with(|c| c.hs_window.is_none() && c.hs_window_vm.is_none()));
         // pid 恢复，窗口没动：同一几何的帧再到
         let again = HsWindow { ts: 2, ..frame };
         let changed = app.with(|c| apply_window_frame(c, again, 1.0, 10_300));
