@@ -163,9 +163,9 @@ pub(crate) async fn bg_pin(req: BgPinRequest) -> Result<IpcReply<BgPinReply>, Br
 
 /// 穿透上报（`overlay-set-ignore`，TS `createIgnoreReporter` 的发送端）：每次调用都发。去重（与上一次发出的 `ignore` +
 /// 全部矩形相同就不发）与采样 / 合帧 / 节流（MutationObserver + rAF、16 ms 下限）都在调用方（w4-frame `hit.rs`），去重
-/// 记录全模块只有那一份。落定后把「要不要重发」（`ignore_error_needs_resend`）交给 `settled`：宿主拒绝时调用方作废
-/// 去重记录，下一次采样必然重发（W4：改前这里另记一份同内容的 `LAST_IGNORE`，两层都是先记账再发、失败不清，IPC 失败
-/// 一次宿主就一直用旧矩形）。
+/// 记录全模块只有那一份。落定后把「要不要重发」（`ignore_error_needs_resend`）交给 `settled`：宿主拒绝（含回包是失败
+/// 信封，[`ignore_reply`]）时调用方退避后作废去重记录，下一次采样必然重发（W4、R15：改前这里另记一份同内容的
+/// `LAST_IGNORE`，两层都是先记账再发、失败不清，IPC 失败一次宿主就一直用旧矩形）。
 ///
 /// 无宿主（普通浏览器 / 回放测量页）不重发：去重记录留着，同内容的采样仍在调用方被挡住，不会每帧空转；日志照旧只报
 /// 第一次（`NO_HOST_LOGGED` 是独立的一格，与去重记录无关）。
@@ -193,8 +193,8 @@ where
     if crate::fatal::panicked() {
         return;
     }
-    let resend = match send().await {
-        Ok(_) => false,
+    let resend = match send().await.and_then(ignore_reply) {
+        Ok(()) => false,
         Err(err) => {
             if ignore_error_worth_logging(&err, &NO_HOST_LOGGED) {
                 bridge::report_error("overlay-set-ignore", &err);
@@ -203,6 +203,16 @@ where
         }
     };
     settled(resend);
+}
+
+/// `overlay-set-ignore` 的回包 → 成败（R15）：宿主回 `IpcReply<()>`——收下是 `null`，越权等是失败信封
+/// `{ ok: false, error }`（invoke 照常 resolve，改前当成功）。失败信封按宿主拒绝交回（调用方退避补发）；认不出的形状
+/// 当宿主已收下（同解码失败，[`ignore_error_needs_resend`]）。
+fn ignore_reply(reply: Value) -> Result<(), BridgeError> {
+    match bridge::ipc_reply_from_tree::<()>(&reply) {
+        Ok(IpcReply::Failed(r)) if !r.ok => Err(BridgeError::Rejected(r.error.unwrap_or_default())),
+        _ => Ok(()),
+    }
 }
 
 thread_local! {
@@ -326,6 +336,25 @@ mod tests {
         assert!(!ignore_error_needs_resend(&BridgeError::Decode(
             "x".to_owned()
         )));
+    }
+
+    /// R15：回包是失败信封（越权等，invoke 照常 resolve）按宿主拒绝交回——调用方退避补发；`null`（收下）与认不出的
+    /// 形状当已收下。
+    #[test]
+    fn refused_ignore_reply_is_a_rejection() {
+        assert_eq!(ignore_reply(Value::Null), Ok(()));
+        let refused = ignore_reply(json!({ "ok": false, "error": "forbidden" }));
+        assert_eq!(refused, Err(BridgeError::Rejected("forbidden".to_owned())));
+        assert!(
+            refused.is_err_and(|e| ignore_error_needs_resend(&e)),
+            "要补发"
+        );
+        assert_eq!(
+            ignore_reply(json!({ "ok": false, "error": null })),
+            Err(BridgeError::Rejected(String::new()))
+        );
+        assert_eq!(ignore_reply(json!({ "ok": true, "error": null })), Ok(()));
+        assert_eq!(ignore_reply(json!([1, 2])), Ok(()), "认不出：当已收下");
     }
 
     /// NEW-r14-ovl-shell-01：已 panic 时上报什么都不做——同步段第一句就早退（不排发送、不回调）；panic 之前排下、还没

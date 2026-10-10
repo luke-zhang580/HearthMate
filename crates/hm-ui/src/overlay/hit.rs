@@ -21,6 +21,7 @@
 //! `fatal::panicked()` 早退：panic hook 已经发过一条空矩形让宿主整窗穿透，再报非空矩形会把它盖掉（NEW-r14-ovl-shell-01）。
 
 use std::cell::RefCell;
+use std::time::Duration;
 
 use hm_contract::overlay::{OverlayIgnoreRequest, OverlayRectVM};
 use leptos::prelude::*;
@@ -40,8 +41,9 @@ use super::layout;
 const RECT_MIN_INTERVAL_MS: f64 = 16.0;
 /// rAF 对齐后的间隔抖动余量（[`gap_ok`]）。
 const FRAME_JITTER_MS: f64 = 4.0;
-/// 上报被宿主拒绝后连续立刻补排采样的上限（[`settle_record`]）：一直拒绝时不每帧重试刷日志。
-const MAX_RESENDS: u8 = 3;
+/// 上报被宿主拒绝后补排的递增退避（毫秒，第 n 次补排等第 n 项，[`settle_record`]）：宿主短暂繁忙时撑过约 1 s，不在
+/// 约 3 帧内把补排用光（R15）；项数即补排上限，用尽后一直拒绝时不再补排、不刷日志。
+const RESEND_BACKOFF_MS: [u64; 3] = [50, 200, 800];
 /// 面板根（落位引擎的四块面板，`ctx::panel_root_class` 恒带 `panel`）：内部变更交给尺寸观察。
 const PANEL_SEL: &str = ".panel";
 /// 观察的属性（TS `attributeFilter`）：`data-locked` 翻转时拖柄进出上报集合（D-8），必须重采一次。
@@ -93,7 +95,7 @@ struct HitState {
     /// 上一次发出的内容（去重记录，全模块只此一份；宿主拒绝时作废，W4）
     last_sent: Option<RectKey>,
     last_sent_at: f64,
-    /// 宿主连续拒绝后已立刻补排采样的次数（成功即清零，[`settle_record`]）
+    /// 宿主连续拒绝后已排下的补排次数（成功即清零，[`settle_record`]）
     resends: u8,
     scheduled: bool,
     observing: bool,
@@ -264,7 +266,7 @@ fn gap_ok(elapsed: f64) -> bool {
 }
 
 /// 采样并发送（TS `send`，rAF 回调）：与上次发送的内容相同就不发（静止时零流量，拖拽时逐帧跟手）。落定结局回到
-/// [`on_report_settled`]：宿主拒绝就作废去重记录重发（W4）。
+/// [`on_report_settled`]：宿主拒绝就退避后作废去重记录重发（W4、R15）。
 fn send() {
     if crate::fatal::panicked() {
         return;
@@ -295,7 +297,7 @@ fn send() {
             })
             .collect(),
     };
-    super::host::report_ignore(&req, move |resend| on_report_settled(&key, resend));
+    super::host::report_ignore(&req, move |resend| on_report_settled(key, resend));
 }
 
 /// [`send`] 的去重（原生单测）：这次采样的内容（穿透结论 + 矩形）与去重记录相同就不发（`None`：不发 IPC、也就不会
@@ -310,36 +312,56 @@ fn claim_send(h: &mut HitState, rects: Vec<[f64; 4]>, now: f64) -> Option<RectKe
     Some(key)
 }
 
-/// 一次上报落定（`host::report_ignore` 的回调，W4）：宿主拒绝、且去重记录还是这次的内容，就作废记录——下一次采样
-/// 必然重发——并立刻补排一次采样（静止画面不会再有别的触发）。改前去重记录发送前就写好、失败不清（`host.rs` 还另记
-/// 一份），IPC 失败一次宿主就一直用旧矩形。无宿主时 `resend` 恒为 `false`：记录留着、同内容采样照旧挡住，不会每帧空转。
-fn on_report_settled(key: &RectKey, resend: bool) {
+/// 一次上报落定（`host::report_ignore` 的回调，W4、R15）：宿主拒绝、且去重记录还是这次的内容，就按
+/// [`RESEND_BACKOFF_MS`] 退避；到点时记录仍是这次的内容才作废——下一次采样必然重发——并排一次采样（静止画面不会再有
+/// 别的触发）。退避期内同内容的自然触发照旧被 [`claim_send`] 挡住，不提前把补排用光；内容变了照常发。改前去重记录发送
+/// 前就写好、失败不清（`host.rs` 还另记一份），IPC 失败一次宿主就一直用旧矩形。无宿主时 `resend` 恒为 `false`：记录
+/// 留着、同内容采样照旧挡住，不会每帧空转。
+fn on_report_settled(key: RectKey, resend: bool) {
     if crate::fatal::panicked() {
         return;
     }
-    if HIT.with_borrow_mut(|h| settle_record(h, key, resend)) {
-        schedule();
-    }
+    let Some(ms) = HIT.with_borrow_mut(|h| settle_record(h, &key, resend)) else {
+        return;
+    };
+    let fire = move || {
+        if HIT.with_borrow_mut(|h| reopen_record(h, &key)) {
+            schedule();
+        }
+    };
+    // setTimeout 挂不上（实际不会）就不补：记录留着，内容变了照常发
+    let _ = crate::timers::timeout(fire, Duration::from_millis(ms));
 }
 
-/// [`on_report_settled`] 的记账（原生单测），返回要不要立刻补排一次采样。
+/// [`on_report_settled`] 的记账（原生单测），返回补排前要等的毫秒数（`None`：不补排）。
 ///
 /// - 不用重发（成功；无宿主 / 编码 / 解码这类重发无益的失败）：连续补排计数清零，记录不动。
 /// - 宿主拒绝，但之后已发过别的内容：不动记录（那次自己回报成败）。
-/// - 宿主拒绝、记录还是这次的内容：作废记录并立刻补排；连续补排至多 [`MAX_RESENDS`] 次。补排用尽（宿主每次都拒：
-///   ACL / 命令未登记）后记录留着、不再作废（回到改前的基线口径，NEW-r15a-ovl-perf-1-04）：之后同内容的自然触发被
-///   [`claim_send`] 挡住，不再每次发 IPC、打日志；内容真变了（变更 / 尺寸 / 穿透结论翻转）照常发。
-fn settle_record(h: &mut HitState, key: &RectKey, resend: bool) -> bool {
+/// - 宿主拒绝、记录还是这次的内容：计数加一，按 [`RESEND_BACKOFF_MS`] 退避（记录到点才作废，[`reopen_record`]）。
+///   补排用尽（宿主每次都拒：ACL / 命令未登记）后记录留着、不再作废（回到改前的基线口径，NEW-r15a-ovl-perf-1-04）：
+///   之后同内容的自然触发被 [`claim_send`] 挡住，不再每次发 IPC、打日志；内容真变了（变更 / 尺寸 / 穿透结论翻转）
+///   照常发。
+fn settle_record(h: &mut HitState, key: &RectKey, resend: bool) -> Option<u64> {
     if !resend {
         h.resends = 0;
-        return false;
+        return None;
     }
-    if h.last_sent.as_ref() != Some(key) || h.resends >= MAX_RESENDS {
-        return false;
+    if h.last_sent.as_ref() != Some(key) {
+        return None;
     }
-    h.last_sent = None;
+    let ms = *RESEND_BACKOFF_MS.get(usize::from(h.resends))?;
     h.resends += 1;
-    true
+    Some(ms)
+}
+
+/// 补排退避到点（原生单测）：去重记录还是被拒的那次内容就作废，返回要不要排一次采样；其间已发过别的内容就不动
+/// （那次自己回报成败）。
+fn reopen_record(h: &mut HitState, key: &RectKey) -> bool {
+    let stale = h.last_sent.as_ref() == Some(key);
+    if stale {
+        h.last_sent = None;
+    }
+    stale
 }
 
 /// TS `collectOverlayRects`：按选择器逐个命中节点取视口矩形（零尺寸 / 已摘下的跳过）。节点表缓存着（r15-ovl-perf-s2：
@@ -848,7 +870,7 @@ mod tests {
     /// NEW-r14-ovl-shell-01：panic 后（trap 后 JS 回调仍会重入 wasm）采样入口什么都不做——rAF 回调 `send`、
     /// MutationObserver 回调 `on_mutations`、ResizeObserver 与 `resize` 共用的 `schedule`、上报落定回调
     /// `on_report_settled`（最终发 IPC 的 `host::report_ignore` 由它自己的用例锁）。哪个入口少了这道门：`send` /
-    /// `on_mutations` 会碰 JS（原生环境直接 panic），`schedule` 会把 `scheduled` 置上，`on_report_settled` 会作废去重记录。
+    /// `on_mutations` 会碰 JS（原生环境直接 panic），`schedule` 会把 `scheduled` 置上，`on_report_settled` 会挂退避计时。
     #[test]
     fn sampling_entries_stop_after_panic() {
         let key: RectKey = (false, vec![[1.0, 2.0, 3.0, 4.0]]);
@@ -857,15 +879,16 @@ mod tests {
         send();
         schedule();
         on_mutations(&JsValue::NULL);
-        on_report_settled(&key, true);
+        on_report_settled(key.clone(), true);
         HIT.with_borrow(|h| {
             assert!(!h.scheduled, "不排采样");
             assert_eq!(h.last_sent, Some(key), "宿主拒绝也不动去重记录");
         });
     }
 
-    /// W4：上报被宿主拒绝后去重记录作废（下一次采样必然重发）并立刻补排；旧内容的失败落在新内容发出之后不动记录；
-    /// 一直拒绝时补排至多 `MAX_RESENDS` 次、之后记录留着（同内容不再重发）；成功 / 无宿主不动记录并清零计数。
+    /// W4、R15：上报被宿主拒绝后按 50 / 200 / 800 ms 递增退避，到点时记录还是这次的内容才作废（下一次采样必然重发）；
+    /// 旧内容的失败、或退避期内已发过别的内容，都不动新内容的记录；一直拒绝时补排至多三次、之后记录留着（同内容不再
+    /// 重发）；成功 / 无宿主不动记录并清零计数。
     #[test]
     fn rejected_report_is_resent_on_next_sample() {
         let a: RectKey = (false, vec![[1.0, 2.0, 3.0, 4.0]]);
@@ -874,25 +897,44 @@ mod tests {
             last_sent: Some(a.clone()),
             ..HitState::default()
         };
-        assert!(!settle_record(&mut h, &a, false), "成功 / 无宿主：不补排");
+        assert_eq!(
+            settle_record(&mut h, &a, false),
+            None,
+            "成功 / 无宿主：不补排"
+        );
         assert_eq!(h.last_sent, Some(a.clone()), "记录留着，同内容照旧挡住");
-        assert!(settle_record(&mut h, &a, true), "宿主拒绝：立刻补排");
+        assert_eq!(
+            settle_record(&mut h, &a, true),
+            Some(50),
+            "宿主拒绝：退避后补排"
+        );
+        assert_eq!(
+            h.last_sent,
+            Some(a.clone()),
+            "退避期内记录留着，同内容不提前重发"
+        );
+        assert!(reopen_record(&mut h, &a), "到点：排一次采样");
         assert_eq!(h.last_sent, None, "记录作废，下一次采样必然重发");
         h.last_sent = Some(b.clone());
-        assert!(!settle_record(&mut h, &a, true), "旧内容的失败");
+        assert_eq!(settle_record(&mut h, &a, true), None, "旧内容的失败");
+        assert!(!reopen_record(&mut h, &a), "退避期内发过别的内容：到点不动");
         assert_eq!(h.last_sent, Some(b), "不动新内容的记录");
 
         let mut h = HitState::default();
-        for _ in 0..MAX_RESENDS {
+        let mut waits = Vec::new();
+        for _ in 0..RESEND_BACKOFF_MS.len() {
             h.last_sent = Some(a.clone());
-            assert!(settle_record(&mut h, &a, true));
+            waits.extend(settle_record(&mut h, &a, true));
         }
-        h.last_sent = Some(a.clone());
-        assert!(!settle_record(&mut h, &a, true), "一直拒绝：不再每帧补排");
+        assert_eq!(waits, [50, 200, 800], "递增退避，不在几帧内用光");
+        assert_eq!(settle_record(&mut h, &a, true), None, "一直拒绝：不再补排");
         assert_eq!(h.last_sent, Some(a.clone()), "补排用尽：记录留着");
-        assert!(!settle_record(&mut h, &a, false));
-        h.last_sent = Some(a.clone());
-        assert!(settle_record(&mut h, &a, true), "成功一次后计数清零");
+        assert_eq!(settle_record(&mut h, &a, false), None);
+        assert_eq!(
+            settle_record(&mut h, &a, true),
+            Some(50),
+            "成功一次后计数清零"
+        );
     }
 
     /// W4（NEW-r15a-ovl-perf-1-04）：宿主一直拒绝时，补排用尽后同内容的自然触发不再发 IPC（也就不再打失败日志）；
@@ -904,16 +946,21 @@ mod tests {
             ignore: false,
             ..HitState::default()
         };
-        // 一直拒绝：首发 + MAX_RESENDS 次补排，每次都真发
+        // 一直拒绝：首发 + 三次补排，每次都真发；退避期内同内容不发，到点才放行
         let mut sent = 0;
         let mut settles = Vec::new();
-        for _ in 0..=MAX_RESENDS {
+        for _ in 0..=RESEND_BACKOFF_MS.len() {
             let key = claim_send(&mut h, rects.clone(), 0.0).expect("真发");
             sent += 1;
-            settles.push(settle_record(&mut h, &key, true));
+            let wait = settle_record(&mut h, &key, true);
+            if wait.is_some() {
+                assert_eq!(claim_send(&mut h, rects.clone(), 0.0), None, "退避期内");
+                assert!(reopen_record(&mut h, &key));
+            }
+            settles.push(wait);
         }
-        assert_eq!(sent, usize::from(MAX_RESENDS) + 1);
-        assert_eq!(settles, [true, true, true, false]);
+        assert_eq!(sent, RESEND_BACKOFF_MS.len() + 1);
+        assert_eq!(settles, [Some(50), Some(200), Some(800), None]);
         // 之后的自然触发（变更 / 尺寸观察 / 指针）：同内容一律不发
         for _ in 0..10 {
             assert_eq!(claim_send(&mut h, rects.clone(), 0.0), None);
@@ -921,16 +968,17 @@ mod tests {
         // 穿透结论翻转 = 内容变了：照常发；又被拒，不补排、同内容不再发
         h.ignore = true;
         let flipped = claim_send(&mut h, rects.clone(), 0.0).expect("内容变了照常发");
-        assert!(!settle_record(&mut h, &flipped, true));
+        assert_eq!(settle_record(&mut h, &flipped, true), None);
         assert_eq!(claim_send(&mut h, rects.clone(), 0.0), None);
         // 矩形变了：照常发；这次成功，计数清零
         let moved = vec![[5.0, 6.0, 7.0, 8.0]];
         let key = claim_send(&mut h, moved.clone(), 0.0).expect("矩形变了照常发");
-        assert!(!settle_record(&mut h, &key, false));
+        assert_eq!(settle_record(&mut h, &key, false), None);
         assert_eq!(h.resends, 0);
         // 之后再被拒又能补排
         let back = claim_send(&mut h, rects, 0.0).expect("内容变了照常发");
-        assert!(settle_record(&mut h, &back, true));
+        assert_eq!(settle_record(&mut h, &back, true), Some(50));
+        assert!(reopen_record(&mut h, &back));
         assert_eq!(h.last_sent, None);
     }
 }
