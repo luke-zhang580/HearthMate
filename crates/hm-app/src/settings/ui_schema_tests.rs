@@ -98,7 +98,7 @@ fn every_schema_key_has_exactly_one_row_or_is_registered_hidden() {
     assert_eq!(with_key + hidden.len(), SETTING_SCHEMA.len());
     assert_eq!(
         SETTING_SCHEMA.len(),
-        103,
+        104,
         "SETTING_SCHEMA 键数变了：先给新键行或隐藏登记"
     );
 }

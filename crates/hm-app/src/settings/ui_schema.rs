@@ -1236,6 +1236,7 @@ pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 29] = [
     ("extraWinOppBounds", HiddenReason::Geometry),
     ("extraWinBgBounds", HiddenReason::Geometry),
     ("extraWinArenaBounds", HiddenReason::Geometry),
+    ("mainWinBounds", HiddenReason::Geometry),
     ("bgMmrSlice", HiddenReason::Fixed),
     ("overlayPosStreamerMask", HiddenReason::Geometry),
     ("overlayPosStreamerMaskBg", HiddenReason::Geometry),

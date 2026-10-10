@@ -421,6 +421,125 @@ pub fn resolve_extra_panel_placement(
     }
 }
 
+/* ─────────────────────────── 主窗几何（外审 UI2） ─────────────────────────── */
+
+/// 主窗几何的设置键（隐藏键）：逻辑 `x / y / w / h`（`w / h` 是内尺寸）+ 外框左上角物理像素 `px / py`
+/// + 记下时的显示器布局指纹 `sig`（[`display_fingerprint`]）。
+pub const MAIN_BOUNDS_KEY: &str = "mainWinBounds";
+/// 主窗出厂内尺寸（与 `tauri.conf.json` 的 `width / height` 一致）。
+pub const MAIN_WIN_DEFAULT_WIDTH: f64 = 1000.0;
+pub const MAIN_WIN_DEFAULT_HEIGHT: f64 = 700.0;
+/// 主窗最小内尺寸（与 `tauri.conf.json` 的 `minWidth / minHeight` 一致）。minHeight 600 → 520（外审 UI2）：
+/// 1366×768@125% 的工作区约 574 逻辑像素高，扣掉标题栏后内高只剩约 535，600 的下限让窗口怎么夹都伸出工作区。
+pub const MAIN_WIN_MIN_WIDTH: f64 = 820.0;
+pub const MAIN_WIN_MIN_HEIGHT: f64 = 520.0;
+/// 读不到窗口外框时估的非客户区（逻辑像素：左右边框合计、标题栏 + 上下边框合计）。
+pub const MAIN_WIN_FRAME_FALLBACK: (f64, f64) = (16.0, 39.0);
+
+/// 显示器布局指纹（外审 UI2）：各屏物理位置 / 尺寸 / 缩放按枚举顺序做 FNV-1a 64，16 位十六进制。
+/// 不含工作区：任务栏挪动 / 自动隐藏只影响夹取，不该让主窗回到居中。没有显示器给空串（永不匹配）。
+#[must_use]
+pub fn display_fingerprint(displays: &[DisplaySig]) -> String {
+    if displays.is_empty() {
+        return String::new();
+    }
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for b in bytes {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for d in displays {
+        feed(&d.x.to_le_bytes());
+        feed(&d.y.to_le_bytes());
+        feed(&d.width.to_le_bytes());
+        feed(&d.height.to_le_bytes());
+        feed(&d.scale_bits.to_le_bytes());
+    }
+    format!("{h:016x}")
+}
+
+/// 主窗几何的落盘形状：面板同形（逻辑四项 + 物理左上角，[`panel_bounds_value`]）再加布局指纹 `sig`。
+#[must_use]
+pub fn main_bounds_value(b: SavedBounds, anchor: PhysAnchor, sig: &str) -> Value {
+    let mut v = panel_bounds_value(b, Some(anchor));
+    if !sig.is_empty() {
+        v["sig"] = json!(sig);
+    }
+    v
+}
+
+/// 主窗启动时摆在哪（外审 UI2）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum MainPlacement {
+    /// 在主屏工作区居中；内尺寸已按主屏工作区夹过
+    Center { width: f64, height: f64 },
+    /// 复位到上次的位置：夹进所在屏工作区后的外框左上角（物理像素）+ 内尺寸（逻辑）
+    At {
+        anchor: PhysAnchor,
+        width: f64,
+        height: f64,
+    },
+}
+
+/// 主窗该摆在哪（外审 UI2，纯函数）。上次记过、指纹与当前显示器布局一致时：按外框左上角的物理像素找回所在屏
+/// （混合 DPI 下不按逻辑坐标猜，同面板 IR2-J-05），把「内尺寸 + 非客户区 `frame`」的外框夹进该屏工作区。
+/// 没记过（哨兵）/ 布局变了 / 读不到显示器：按主屏工作区夹取尺寸后居中。尺寸下限是 [`MAIN_WIN_MIN_WIDTH`] /
+/// [`MAIN_WIN_MIN_HEIGHT`]，工作区更小时以工作区为准（系统仍按 minSize 兜底）。
+#[must_use]
+pub fn resolve_main_window_placement(
+    saved: SavedBounds,
+    anchor: Option<PhysAnchor>,
+    saved_sig: Option<&str>,
+    displays: &[DisplaySig],
+    primary: &DipRect,
+    frame: (f64, f64),
+) -> MainPlacement {
+    let (fw, fh) = frame;
+    let rw = if saved.w > 0.0 {
+        saved.w
+    } else {
+        MAIN_WIN_DEFAULT_WIDTH
+    };
+    let rh = if saved.h > 0.0 {
+        saved.h
+    } else {
+        MAIN_WIN_DEFAULT_HEIGHT
+    };
+    let (ow, oh) = (rw + fw, rh + fh);
+    let (min_w, min_h) = (MAIN_WIN_MIN_WIDTH + fw, MAIN_WIN_MIN_HEIGHT + fh);
+    let same_layout = saved_sig.is_some_and(|s| s == display_fingerprint(displays));
+    if let (false, true, Some(a)) = (saved.is_sentinel(), same_layout, anchor) {
+        if let Some(i) = physical_display_matching(a, ow, oh, displays) {
+            let d = &displays[i];
+            let scale = d.scale();
+            let fit = fit_bounds_to_work_area(
+                f64::from(a.x) / scale,
+                f64::from(a.y) / scale,
+                ow,
+                oh,
+                &d.monitor_area().work,
+                min_w,
+                min_h,
+            );
+            return MainPlacement::At {
+                anchor: PhysAnchor {
+                    x: px_of(fit.x * scale),
+                    y: px_of(fit.y * scale),
+                },
+                width: (fit.width - fw).max(0.0),
+                height: (fit.height - fh).max(0.0),
+            };
+        }
+    }
+    let fit = fit_bounds_to_work_area(primary.x, primary.y, ow, oh, primary, min_w, min_h);
+    MainPlacement::Center {
+        width: (fit.width - fw).max(0.0),
+        height: (fit.height - fh).max(0.0),
+    }
+}
+
 /* ─────────────────────────── 窗口操作 ─────────────────────────── */
 
 /// 一台显示器的物理几何 → 逻辑（按该屏自己的缩放，见 [`MonitorArea`]）。
@@ -603,6 +722,10 @@ pub fn attach_main_window(app: &AppHandle) {
         crate::supervise::guard_main("主窗窗口事件", || {
             match main_window_event_plan(event) {
                 MainWindowEventPlan::CloseRequested(api) => {
+                    // 外审 UI2：关窗（藏进托盘或真关）前记下主窗几何；真关时随退出清理落盘
+                    if record_main_bounds(&handle) {
+                        crate::app::schedule_settings_flush(&handle);
+                    }
                     let Some(ctx) = handle.try_state::<AppContext>() else {
                         return;
                     };
@@ -1608,15 +1731,104 @@ fn record_panel_bounds(
     b: SavedBounds,
     anchor: Option<PhysAnchor>,
 ) -> bool {
-    let mut patch = serde_json::Map::new();
-    patch.insert(
-        panel.bounds_setting_key().to_string(),
+    record_geometry(
+        ctx,
+        panel.bounds_setting_key(),
         panel_bounds_value(b, anchor),
-    );
+    )
+}
+
+/// 一个几何键的合并写（面板 / 主窗共用，见 [`record_panel_bounds`]）。返回是否写了。
+fn record_geometry(ctx: &AppContext, key: &str, value: Value) -> bool {
+    let mut patch = serde_json::Map::new();
+    patch.insert(key.to_string(), value);
     let seq = ctx.settings_order().fresh();
     // 合并写只改内存、不写盘，不会失败
     ctx.write_settings_ordered(&mut patch, seq, true)
         .unwrap_or(false)
+}
+
+/// 把主窗当前几何合并写进设置（外审 UI2；只改内存，落盘由调用方排队 / 退出清理时一并写）。返回是否写了。
+///
+/// 最小化 / 最大化 / 全屏时不记：最小化在 Windows 上报 -32000 的位置；最大化记下的是整块工作区，下次启动会恢复成
+/// 一扇铺满却不是最大化的窗。问的是主线程（窗口 getter 与显示器列表）：**不得在 [`AppContext::with`] 闭包里调**。
+pub fn record_main_bounds(app: &AppHandle) -> bool {
+    let Some(win) = main_window(app) else {
+        return false;
+    };
+    if win.is_minimized().unwrap_or(true)
+        || win.is_maximized().unwrap_or(true)
+        || win.is_fullscreen().unwrap_or(false)
+    {
+        return false;
+    }
+    let Some((b, anchor)) = current_bounds(&win) else {
+        return false;
+    };
+    let sig = display_fingerprint(&display_signature(app));
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return false;
+    };
+    record_geometry(&ctx, MAIN_BOUNDS_KEY, main_bounds_value(b, anchor, &sig))
+}
+
+/// 启动时摆主窗（外审 UI2）：主窗由 `tauri.conf.json` 建成 1000×700 居中、尚未显示；这里按上次记下的几何复位，
+/// 或按主屏工作区夹取尺寸后居中——1080p@150%、1366×768@125% 这类工作区比出厂尺寸还小的屏上不再伸出屏幕。
+/// Ready 回调（主线程）里、显示之前调；读不到显示器时不动（保持 tauri.conf 的居中）。
+pub fn place_main_window(app: &AppHandle) {
+    let Some(win) = main_window(app) else {
+        return;
+    };
+    let displays = display_signature(app);
+    if displays.is_empty() {
+        return;
+    }
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let (saved, anchor, sig) = ctx.with(|c| {
+        let v = c.settings.get(MAIN_BOUNDS_KEY);
+        (
+            SavedBounds::from_value(v),
+            PhysAnchor::from_value(v),
+            v.and_then(|v| v.get("sig"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        )
+    });
+    let frame = window_frame(&win).unwrap_or(MAIN_WIN_FRAME_FALLBACK);
+    match resolve_main_window_placement(
+        saved,
+        anchor,
+        sig.as_deref(),
+        &displays,
+        &primary_work_area(app),
+        frame,
+    ) {
+        MainPlacement::Center { width, height } => {
+            let _ = win.set_size(LogicalSize::new(width, height));
+            let _ = win.center();
+        }
+        MainPlacement::At {
+            anchor,
+            width,
+            height,
+        } => {
+            // 先按物理像素摆到原屏，再按逻辑尺寸设（换屏后按新屏缩放，同面板 IR2-J-05）
+            let _ = win.set_position(PhysicalPosition::new(anchor.x, anchor.y));
+            let _ = win.set_size(LogicalSize::new(width, height));
+        }
+    }
+}
+
+/// 窗口非客户区（外框 − 内尺寸，按窗口所在屏的缩放换成逻辑像素）；读不到或量出 0 高（无边框 / WM 不报）时 `None`。
+fn window_frame<R: tauri::Runtime>(win: &WebviewWindow<R>) -> Option<(f64, f64)> {
+    let scale = win.scale_factor().ok()?;
+    let outer = win.outer_size().ok()?;
+    let inner = win.inner_size().ok()?;
+    let fw = f64::from(outer.width.saturating_sub(inner.width)) / scale;
+    let fh = f64::from(outer.height.saturating_sub(inner.height)) / scale;
+    (fh > 0.0).then_some((fw, fh))
 }
 
 /// 窗口当前几何：逻辑四项（按窗口自己所在屏的缩放）+ 物理左上角（IR2-J-05）。
@@ -2859,5 +3071,247 @@ mod tests {
     #[test]
     fn overlay_engine_setting_key_is_stable() {
         assert_eq!(super::OVERLAY_ENGINE_KEY, "overlayEngine");
+    }
+}
+
+/// 外审 UI2：主窗按工作区夹取 / 复位的纯函数。
+#[cfg(test)]
+mod main_geometry_tests {
+    use super::{
+        display_fingerprint, main_bounds_value, resolve_main_window_placement, MainPlacement,
+        PhysAnchor, SavedBounds, MAIN_BOUNDS_KEY, MAIN_WIN_DEFAULT_HEIGHT, MAIN_WIN_DEFAULT_WIDTH,
+        MAIN_WIN_MIN_HEIGHT, MAIN_WIN_MIN_WIDTH,
+    };
+    use crate::policy::DisplaySig;
+    use serde_json::{json, Value};
+
+    const FRAME: (f64, f64) = (16.0, 39.0);
+    const SENTINEL: SavedBounds = SavedBounds {
+        x: -1.0,
+        y: -1.0,
+        w: MAIN_WIN_DEFAULT_WIDTH,
+        h: MAIN_WIN_DEFAULT_HEIGHT,
+    };
+
+    /// 单屏：物理 `w×h`、底部任务栏 `bar` 物理像素、缩放 `scale`。
+    fn screen(x: i32, w: u32, h: u32, bar: u32, scale: f64) -> DisplaySig {
+        DisplaySig {
+            x,
+            y: 0,
+            width: w,
+            height: h,
+            work_x: x,
+            work_y: 0,
+            work_width: w,
+            work_height: h - bar,
+            scale_bits: scale.to_bits(),
+        }
+    }
+
+    fn inner(p: &MainPlacement) -> (f64, f64) {
+        match *p {
+            MainPlacement::Center { width, height } | MainPlacement::At { width, height, .. } => {
+                (width, height)
+            }
+        }
+    }
+
+    /// 外审 UI2 的两块屏：1080p@150%（工作区 1280×688 逻辑）与 1366×768@125%（工作区约 1093×574 逻辑）。
+    /// 出厂 1000×700 加标题栏都伸出工作区；夹取后外框（内尺寸 + 非客户区）落在工作区内、居中。
+    /// 1366×768@125% 夹出的内高约 535：旧 minHeight 600 必然伸出屏幕，新下限 520 不挡夹取。
+    #[test]
+    fn first_run_is_clamped_into_the_primary_work_area() {
+        for d in [
+            screen(0, 1920, 1080, 48, 1.5),
+            screen(0, 1366, 768, 50, 1.25),
+        ] {
+            let displays = [d];
+            let work = d.monitor_area().work;
+            let p = resolve_main_window_placement(SENTINEL, None, None, &displays, &work, FRAME);
+            assert!(matches!(p, MainPlacement::Center { .. }), "{p:?}");
+            let (w, h) = inner(&p);
+            assert!(
+                h + FRAME.1 <= work.height + 1e-9,
+                "外框高 {} 超出工作区 {}",
+                h + FRAME.1,
+                work.height
+            );
+            assert!(w + FRAME.0 <= work.width + 1e-9);
+            assert!(h >= MAIN_WIN_MIN_HEIGHT, "内高 {h} 低于下限：下限该再降");
+            assert!(w >= MAIN_WIN_MIN_WIDTH);
+        }
+        // 大屏不放大：仍是出厂尺寸
+        let big = [screen(0, 2560, 1440, 48, 1.0)];
+        let p = resolve_main_window_placement(
+            SENTINEL,
+            None,
+            None,
+            &big,
+            &big[0].monitor_area().work,
+            FRAME,
+        );
+        assert_eq!(inner(&p), (MAIN_WIN_DEFAULT_WIDTH, MAIN_WIN_DEFAULT_HEIGHT));
+    }
+
+    /// 同一显示器布局：按上次的物理左上角复位（副屏也回副屏），伸出工作区的部分夹回来。
+    #[test]
+    fn same_layout_restores_and_clamps_saved_geometry() {
+        let displays = [
+            screen(0, 1920, 1080, 40, 1.0),
+            screen(1920, 3840, 2160, 80, 1.5),
+        ];
+        let sig = display_fingerprint(&displays);
+        let primary = displays[0].monitor_area().work;
+        // 副屏上一扇 900×600 的窗：物理 (2400, 300)
+        let saved = SavedBounds {
+            x: 1600.0,
+            y: 200.0,
+            w: 900.0,
+            h: 600.0,
+        };
+        let anchor = PhysAnchor { x: 2400, y: 300 };
+        let p = resolve_main_window_placement(
+            saved,
+            Some(anchor),
+            Some(&sig),
+            &displays,
+            &primary,
+            FRAME,
+        );
+        assert_eq!(
+            p,
+            MainPlacement::At {
+                anchor,
+                width: 900.0,
+                height: 600.0
+            },
+            "原样复位到副屏"
+        );
+        // 主屏底边伸出去的窗：夹回主屏工作区
+        let off = SavedBounds {
+            x: 200.0,
+            y: 900.0,
+            w: 1000.0,
+            h: 700.0,
+        };
+        let p = resolve_main_window_placement(
+            off,
+            Some(PhysAnchor { x: 200, y: 900 }),
+            Some(&sig),
+            &displays,
+            &primary,
+            FRAME,
+        );
+        let MainPlacement::At {
+            anchor,
+            width,
+            height,
+        } = p
+        else {
+            panic!("同布局应复位：{p:?}");
+        };
+        assert_eq!((width, height), (1000.0, 700.0));
+        assert_eq!(
+            anchor,
+            PhysAnchor {
+                x: 200,
+                y: 1040 - 739
+            },
+            "外框底边贴住工作区"
+        );
+    }
+
+    /// 显示器布局变了（拔屏 / 换分辨率 / 改缩放）或读不到显示器：不复位，夹取后居中。
+    #[test]
+    fn layout_change_falls_back_to_center() {
+        let before = [
+            screen(0, 1920, 1080, 40, 1.0),
+            screen(1920, 1920, 1080, 40, 1.0),
+        ];
+        let sig = display_fingerprint(&before);
+        let after = [screen(0, 1920, 1080, 40, 1.0)];
+        let saved = SavedBounds {
+            x: 2000.0,
+            y: 100.0,
+            w: 900.0,
+            h: 600.0,
+        };
+        let anchor = Some(PhysAnchor { x: 2000, y: 100 });
+        let primary = after[0].monitor_area().work;
+        let p = resolve_main_window_placement(saved, anchor, Some(&sig), &after, &primary, FRAME);
+        assert_eq!(
+            p,
+            MainPlacement::Center {
+                width: 900.0,
+                height: 600.0
+            }
+        );
+        let p = resolve_main_window_placement(saved, anchor, Some(&sig), &[], &primary, FRAME);
+        assert!(matches!(p, MainPlacement::Center { .. }), "读不到显示器");
+        let p = resolve_main_window_placement(saved, anchor, None, &before, &primary, FRAME);
+        assert!(
+            matches!(p, MainPlacement::Center { .. }),
+            "没有指纹（旧形状）"
+        );
+    }
+
+    /// 指纹：同布局稳定；缩放 / 分辨率变了就变；只挪任务栏（工作区）不变。
+    #[test]
+    fn fingerprint_tracks_monitors_not_work_area() {
+        let a = [screen(0, 1920, 1080, 40, 1.0)];
+        assert_eq!(display_fingerprint(&a), display_fingerprint(&a));
+        assert_eq!(display_fingerprint(&a).len(), 16);
+        assert_eq!(
+            display_fingerprint(&a),
+            display_fingerprint(&[screen(0, 1920, 1080, 0, 1.0)]),
+            "任务栏不进指纹"
+        );
+        assert_ne!(
+            display_fingerprint(&a),
+            display_fingerprint(&[screen(0, 1920, 1080, 40, 1.25)])
+        );
+        assert_ne!(
+            display_fingerprint(&a),
+            display_fingerprint(&[screen(0, 2560, 1440, 40, 1.0)])
+        );
+        assert_eq!(display_fingerprint(&[]), "");
+    }
+
+    /// 落盘形状过设置净化层（与生产同一条路径）：物理左上角与指纹都留下，坏指纹被丢掉。
+    #[test]
+    fn main_bounds_survive_settings_sanitizer() {
+        let b = SavedBounds {
+            x: 10.0,
+            y: 20.0,
+            w: 900.0,
+            h: 600.0,
+        };
+        let anchor = PhysAnchor { x: 15, y: 30 };
+        let value = main_bounds_value(b, anchor, "00ff00ff00ff00ff");
+        let stored = crate::settings::sanitize_settings_patch(&json!({ MAIN_BOUNDS_KEY: value }));
+        let stored = stored.get(MAIN_BOUNDS_KEY);
+        assert_eq!(SavedBounds::from_value(stored), b);
+        assert_eq!(PhysAnchor::from_value(stored), Some(anchor));
+        assert_eq!(
+            stored.and_then(|v| v.get("sig")).and_then(Value::as_str),
+            Some("00ff00ff00ff00ff")
+        );
+        let bad = crate::settings::sanitize_settings_patch(
+            &json!({ MAIN_BOUNDS_KEY: { "x": 1, "y": 2, "w": 3, "h": 4, "sig": "<script>" } }),
+        );
+        assert!(bad[MAIN_BOUNDS_KEY].get("sig").is_none(), "{bad:?}");
+    }
+
+    /// 常量与 `tauri.conf.json` 的主窗声明一致（出厂尺寸与下限只在两处写）。
+    #[test]
+    fn main_window_constants_match_tauri_conf() {
+        let conf: Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
+        let w = &conf["app"]["windows"][0];
+        assert_eq!(w["label"], "main");
+        assert_eq!(w["width"].as_f64(), Some(MAIN_WIN_DEFAULT_WIDTH));
+        assert_eq!(w["height"].as_f64(), Some(MAIN_WIN_DEFAULT_HEIGHT));
+        assert_eq!(w["minWidth"].as_f64(), Some(MAIN_WIN_MIN_WIDTH));
+        assert_eq!(w["minHeight"].as_f64(), Some(MAIN_WIN_MIN_HEIGHT));
     }
 }

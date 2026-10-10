@@ -220,6 +220,8 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     // r14-ovl-trial：悬浮层引擎试用开关（隐藏键，`ui_schema::HIDDEN_SETTING_KEYS`；宿主建悬浮层 / 面板窗时读，
     // `windows::overlay_page_choice`）
     ("overlayEngine", SettingKind::Enum),
+    // r15 外审 UI2：主窗几何（隐藏键；宿主在关窗 / 退出时记、启动时按工作区夹取复位，`windows::place_main_window`）
+    ("mainWinBounds", SettingKind::Bounds),
 ];
 
 /// 键 → kind；未登记返回 `None`。
@@ -732,6 +734,12 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
                         bounds["px"] = setting_num_value(px.round());
                         bounds["py"] = setting_num_value(py.round());
                     }
+                    // 主窗记下时的显示器布局指纹（外审 UI2，`windows::display_fingerprint`）：只认 1–32 位十六进制串
+                    if let Some(sig) = value.get("sig").and_then(Value::as_str).filter(|s| {
+                        (1..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+                    }) {
+                        bounds["sig"] = Value::from(sig);
+                    }
                     Some(bounds)
                 }
                 _ => None,
@@ -891,6 +899,7 @@ pub fn settings_patch_is_geometry_only(patch: &Map<String, Value>) -> bool {
         k.starts_with("overlayPos")
             || k.starts_with("overlaySize")
             || (k.starts_with("extraWin") && k.ends_with("Bounds"))
+            || k == "mainWinBounds"
     })
 }
 

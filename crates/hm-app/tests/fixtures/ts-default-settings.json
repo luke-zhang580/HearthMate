@@ -380,5 +380,11 @@
   "bgPinnedRaces": [],
   "bgPinsRemember": false,
   "settingsVersion": 3,
-  "overlayEngine": "ts"
+  "overlayEngine": "ts",
+  "mainWinBounds": {
+    "x": -1,
+    "y": -1,
+    "w": 1000,
+    "h": 700
+  }
 }
