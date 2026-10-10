@@ -4,7 +4,8 @@
 //! `?page=` 优先，其次 Tauri 窗口 label（`main` → 主窗，其余窗口 → 悬浮层），都没有时是主窗——由 `boot.js` 用来
 //! 选包（`index.html` 的 `?page=overlay|status` 改载悬浮层包），[`Params::parse`] 是同一规则的 Rust 侧（两侧读同一份向量
 //! `boot-vectors.json` 对拍）；
-//! 包内再按 [`Entry::page`] 收口：主窗包只挂主窗，悬浮层包挂悬浮层或 PoC 状态页结论条（`?page=status`，帧耗时打点页）。
+//! 包内再按 [`Entry::page`] 收口：主窗包只挂主窗，悬浮层包挂悬浮层或 PoC 状态页结论条（`?page=status`，帧耗时打点页；
+//! 只在测量包里，见 [`MEASURE`]）。
 //! 拆包依据：w-size 报告 §3.5 / §10.5（悬浮层包 gz 约 122 KB，合包时悬浮层窗要载整份主窗代码）。
 //!
 //! 主窗与悬浮层的样式表互斥（overlay.css 与 main.css 都给 body 定样式）。`index.html` 为首帧骨架静态挂着主窗三张
@@ -27,11 +28,17 @@ pub enum Page {
     Main,
     /// 悬浮层正式实现（全屏悬浮层与独立面板窗 `?panel=`，见 `overlay` 模块；WASM 批 4 / 5）
     Overlay,
-    /// 主窗状态页结论条（PoC 帧耗时打点页；正式状态页批 2 进主窗）
+    /// 主窗状态页结论条（PoC 帧耗时打点页；正式状态页批 2 进主窗）。只有测量包挂它（[`MEASURE`]）；出货包解析照旧
+    /// （与 `boot.js` 共用选包规则），挂页时收口成悬浮层（[`Entry::page`]）
     Status,
 }
 
+/// 本包带不带测量件（W10）：回放驱动、状态页 PoC 与帧耗时打点（`perf`）只在 feature `replay`（测量包）与原生单测里编译。
+pub const MEASURE: bool = cfg!(any(test, feature = "replay"));
+
 impl Page {
+    /// 页名（写进 `#hm-perf[data-page]`、与共享向量对拍）；只有测量件用
+    #[cfg(any(test, feature = "replay"))]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Main => "main",
@@ -69,18 +76,20 @@ pub enum Entry {
 }
 
 impl Entry {
-    /// 本包实际挂哪一页：主窗包只有主窗；悬浮层包是悬浮层，请求状态页 PoC 时是状态页。
+    /// 本包实际挂哪一页：主窗包只有主窗；悬浮层包是悬浮层，请求状态页 PoC 时是状态页（只在测量包里，[`MEASURE`]；
+    /// 出货包没有状态页，按悬浮层挂）。
     /// 选包在 `boot.js`，这里兜底保证每个包只挂自己链接进来的页面（`overlay.html` 不带参数时是悬浮层）。
     pub fn page(self, requested: Page) -> Page {
         match (self, requested) {
             (Self::Main, _) => Page::Main,
-            (Self::Overlay, Page::Status) => Page::Status,
-            (Self::Overlay, Page::Main | Page::Overlay) => Page::Overlay,
+            (Self::Overlay, Page::Status) if MEASURE => Page::Status,
+            (Self::Overlay, Page::Main | Page::Overlay | Page::Status) => Page::Overlay,
         }
     }
 }
 
-/// 帧驱动的更新方式（都在同一套 DOM 上跑，便于横比）。
+/// 帧驱动的更新方式（都在同一套 DOM 上跑，便于横比）。只有测量件用（[`MEASURE`]）。
+#[cfg(any(test, feature = "replay"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     /// 细粒度：只改变化的行级信号（等价于 `reactive_stores` 的 Patch；宿主帧已在内存里）
@@ -91,6 +100,7 @@ pub enum Mode {
     Rebuild,
 }
 
+#[cfg(any(test, feature = "replay"))]
 impl Mode {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -105,12 +115,17 @@ impl Mode {
 /// `page=main|overlay|status`（缺省按窗口 label，见 [`Page::for_window`]）、`mode=fine|json|rebuild`、`frames=N`（计入统计的帧数，0 = 不开帧驱动，
 /// 截图对拍用静态页）、`warmup=N`、`interval=毫秒`、`lang=zh-CN|en-US`（样例模式的字典）、
 /// `base=light`（浅色基底）、`art=cdn`（卡牌行背景走 HearthstoneJSON 小图，缺省不加载卡图）。
+/// `mode` / `frames` / `warmup` / `interval` 只给测量件（[`MEASURE`]），出货包不认这几个参数（W10）。
 #[derive(Clone, Debug)]
 pub struct Params {
     pub page: Page,
+    #[cfg(any(test, feature = "replay"))]
     pub mode: Mode,
+    #[cfg(any(test, feature = "replay"))]
     pub frames: u32,
+    #[cfg(any(test, feature = "replay"))]
     pub warmup: u32,
+    #[cfg(any(test, feature = "replay"))]
     pub interval_ms: u32,
     pub lang: String,
     pub light: bool,
@@ -134,10 +149,14 @@ impl Params {
     fn parse(search: &str, tauri: bool, window_label: Option<&str>) -> Self {
         let mut p = Self {
             page: Page::for_window(window_label),
+            #[cfg(any(test, feature = "replay"))]
             mode: Mode::Fine,
             // 接宿主时默认不开合成帧驱动：真实帧与合成帧会互相覆盖
+            #[cfg(any(test, feature = "replay"))]
             frames: if tauri { 0 } else { 600 },
+            #[cfg(any(test, feature = "replay"))]
             warmup: 30,
+            #[cfg(any(test, feature = "replay"))]
             interval_ms: 16,
             lang: "zh-CN".to_owned(),
             light: false,
@@ -157,6 +176,7 @@ impl Params {
                         _ => Page::Main,
                     }
                 }
+                #[cfg(any(test, feature = "replay"))]
                 "mode" => {
                     p.mode = match value {
                         "json" => Mode::Json,
@@ -164,8 +184,11 @@ impl Params {
                         _ => Mode::Fine,
                     }
                 }
+                #[cfg(any(test, feature = "replay"))]
                 "frames" => p.frames = value.parse().unwrap_or(p.frames),
+                #[cfg(any(test, feature = "replay"))]
                 "warmup" => p.warmup = value.parse().unwrap_or(p.warmup),
+                #[cfg(any(test, feature = "replay"))]
                 "interval" => p.interval_ms = value.parse::<u32>().unwrap_or(p.interval_ms).max(1),
                 "lang" if value == "en-US" => p.lang = "en-US".to_owned(),
                 "base" => p.light = value == "light",
@@ -236,7 +259,8 @@ impl Ready {
         }
     }
 
-    /// 写进性能节点的等待原因（排查「一直 waiting」用）。
+    /// 写进性能节点的等待原因（排查「一直 waiting」用；只有测量件用）。
+    #[cfg(any(test, feature = "replay"))]
     pub fn describe(&self) -> String {
         format!(
             "css_pending={} icons={} frame={}",

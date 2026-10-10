@@ -398,7 +398,8 @@ pub fn invoke_detached(name: &str, args: &JsValue) -> bool {
     true
 }
 
-/// `window.__TAURI__.core.invoke(cmd)`（PoC 回调式接口，只用于无参命令）。
+/// `window.__TAURI__.core.invoke(cmd)`（PoC 回调式接口，只用于无参命令；只有状态页 PoC 用，随它进测量包，W10）。
+#[cfg(any(test, feature = "replay"))]
 pub fn invoke(cmd: &str) -> Result<Promise, JsValue> {
     let args = Array::new();
     args.push(&JsValue::from_str(cmd));
@@ -811,7 +812,8 @@ pub fn json_text(value: &JsValue) -> Option<String> {
         .and_then(|s| JsValue::from(s).as_string())
 }
 
-/// 宿主载荷（JS 对象）→ JSON 文本（PoC 页面用；同 [`json_text`]）。
+/// 宿主载荷（JS 对象）→ JSON 文本（PoC 页面用；同 [`json_text`]；随状态页 PoC 进测量包，W10）。
+#[cfg(any(test, feature = "replay"))]
 pub fn to_json_text(value: &JsValue) -> Option<String> {
     json_text(value)
 }

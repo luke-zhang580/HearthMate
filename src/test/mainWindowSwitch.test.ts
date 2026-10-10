@@ -71,8 +71,8 @@ interface BuildUiLib {
   parseArgs(
     argv: string[],
     env: Record<string, string | undefined>,
-  ): { dev: boolean; locked: boolean; force: boolean };
-  trunkArgs(opts?: { dev?: boolean; locked?: boolean }): string[];
+  ): { dev: boolean; measure: boolean; locked: boolean; force: boolean };
+  trunkArgs(opts?: { dev?: boolean; measure?: boolean; locked?: boolean }): string[];
   trunkEnv(env: Record<string, string | undefined>): Record<string, string | undefined>;
 }
 interface StageLib {
@@ -197,12 +197,28 @@ test('w3-switch ①：build:ui 的 trunk 参数 / 环境（release 缺省、--de
     '--release',
     '--locked',
   ]);
-  assert.deepEqual(parseArgs(['--dev'], {}), { dev: true, locked: false, force: false });
+  // W10：测量包 = trunk --features replay（与 xtask 版同序）
+  assert.deepEqual(trunkArgs({ measure: true, locked: true }), [
+    '--skip-version-check',
+    'build',
+    '--release',
+    '--features',
+    'replay',
+    '--locked',
+  ]);
+  assert.deepEqual(parseArgs(['--dev'], {}), {
+    dev: true,
+    measure: false,
+    locked: false,
+    force: false,
+  });
   assert.deepEqual(parseArgs(['--locked', '--force'], {}), {
     dev: false,
+    measure: false,
     locked: true,
     force: true,
   });
+  assert.equal(parseArgs(['--measure'], {}).measure, true);
   assert.equal(parseArgs([], { CI: 'true' }).locked, true);
   for (const off of ['', '0', 'false', 'FALSE'])
     assert.equal(parseArgs([], { CI: off }).locked, false, off);

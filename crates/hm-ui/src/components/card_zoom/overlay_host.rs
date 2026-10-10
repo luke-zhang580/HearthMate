@@ -172,10 +172,15 @@ fn fit_pop_extra_rows(over_px: f64, row_h: f64, max_rows: f64) -> f64 {
     0_f64.max(max_rows.min((over_px / row_h).ceil()))
 }
 
-/// TS `fitMoreTotal`：「还有 N 张」累计（二次裁剪不用小数覆盖；上次值不是有限数按 0）。
-fn fit_more_total(prev: Option<f64>, trimmed_now: f64) -> f64 {
-    let prev = prev.filter(|p| p.is_finite()).unwrap_or(0.0);
-    prev.max(0.0) + trimmed_now.max(0.0)
+/// TS `fitMoreTotal`：「还有 N 张」累计（二次裁剪不用小数覆盖；上次值读不出 / 是负数按 0）。张数是整数（W-7：
+/// `data-trimmed` 只有本文件按整数写，读写都不经浮点解析 / 格式化）。
+fn fit_more_total(prev: Option<u32>, trimmed_now: u32) -> u32 {
+    prev.unwrap_or(0).saturating_add(trimmed_now)
+}
+
+/// 上次累计的 `data-trimmed`（非负整数；`NaN` / 负数 / 小数 / 空串读不出，按 TS 口径记 0）。
+fn trimmed_attr(raw: Option<&str>) -> Option<u32> {
+    raw.and_then(|v| v.trim().parse::<u32>().ok())
 }
 
 /// TS `popArtMaxHeightVh`：生成池仍超高时一次算出卡图 `max-height`（6vh 步进向下取整，下限 16vh，不超过起点）。
@@ -190,46 +195,78 @@ fn pop_art_max_height_vh(over_px: f64, art_px: f64, inner_h: f64, start_vh: f64)
 }
 
 /// JS `parseFloat`（只认十进制：前导空白、符号、整数 / 小数、指数）；没有数字时 `None`（JS 的 NaN）。
+///
+/// W-7（悬浮层包不链 Rust 的浮点解析）：不走 `str::parse::<f64>`，按十进制定点累加——尾数逐位 `×10 + d`，小数位与指数
+/// 合成一个十的幂次，再逐次 `×10` / `÷10`。读的是卡图 `max-height`（本文件自己写的整数 vh，见 [`fit_pop_to_viewport`]），
+/// 整数与一位小数精确，长小数可能差末位，不影响 6vh 步进。
 fn parse_float_prefix(raw: &str) -> Option<f64> {
-    let s = raw.trim_start();
-    let bytes = s.as_bytes();
-    let mut end = 0;
-    if matches!(bytes.first(), Some(b'+' | b'-')) {
-        end = 1;
-    }
-    let int_start = end;
-    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-        end += 1;
-    }
-    let mut digits = end - int_start;
-    if bytes.get(end) == Some(&b'.') {
-        let frac_start = end + 1;
-        let mut frac_end = frac_start;
-        while bytes.get(frac_end).is_some_and(u8::is_ascii_digit) {
-            frac_end += 1;
+    let bytes = raw.trim_start().as_bytes();
+    let mut i = 0;
+    let negative = match bytes.first() {
+        Some(b'-') => {
+            i = 1;
+            true
         }
-        digits += frac_end - frac_start;
-        if digits > 0 {
-            end = frac_end;
+        Some(b'+') => {
+            i = 1;
+            false
+        }
+        _ => false,
+    };
+    let mut mantissa = 0.0_f64;
+    let mut digits = 0_usize;
+    let mut scale = 0_i32;
+    while let Some(&d) = bytes.get(i).filter(|b| b.is_ascii_digit()) {
+        mantissa = mantissa * 10.0 + f64::from(d - b'0');
+        digits += 1;
+        i += 1;
+    }
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        while let Some(&d) = bytes.get(i).filter(|b| b.is_ascii_digit()) {
+            mantissa = mantissa * 10.0 + f64::from(d - b'0');
+            digits += 1;
+            scale -= 1;
+            i += 1;
         }
     }
     if digits == 0 {
         return None;
     }
-    if matches!(bytes.get(end), Some(b'e' | b'E')) {
-        let mut exp_end = end + 1;
-        if matches!(bytes.get(exp_end), Some(b'+' | b'-')) {
-            exp_end += 1;
+    if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        let mut j = i + 1;
+        let exp_negative = match bytes.get(j) {
+            Some(b'-') => {
+                j += 1;
+                true
+            }
+            Some(b'+') => {
+                j += 1;
+                false
+            }
+            _ => false,
+        };
+        let exp_start = j;
+        let mut exp = 0_i32;
+        while let Some(&d) = bytes.get(j).filter(|b| b.is_ascii_digit()) {
+            exp = exp.saturating_mul(10).saturating_add(i32::from(d - b'0'));
+            j += 1;
         }
-        let exp_digits_start = exp_end;
-        while bytes.get(exp_end).is_some_and(u8::is_ascii_digit) {
-            exp_end += 1;
-        }
-        if exp_end > exp_digits_start {
-            end = exp_end;
+        // `7e` / `7e+`：指数没有数字，JS 只认到 `7`
+        if j > exp_start {
+            scale = scale.saturating_add(if exp_negative { -exp } else { exp });
         }
     }
-    s.get(..end).and_then(|n| n.parse::<f64>().ok())
+    // 超出 f64 范围的幂次早已是 0 / ∞，封顶免得长串指数空转
+    let mut value = mantissa;
+    for _ in 0..scale.unsigned_abs().min(400) {
+        if scale > 0 {
+            value *= 10.0;
+        } else {
+            value /= 10.0;
+        }
+    }
+    Some(if negative { -value } else { value })
 }
 
 /// 锚点 `data-possible-json`（TS `JSON.parse` 后 `Array.isArray && length > 0` 才用）：解不出 / 不是非空数组为
@@ -282,10 +319,11 @@ fn point_in_rect(x: f64, y: f64, left: f64, right: f64, top: f64, bottom: f64) -
     x >= left && x <= right && y >= top && y <= bottom
 }
 
-/// 网格列数（TS `colsOf`：`data-cols` 是正的有限数就用它，否则 `.two-col` 2、其余 1）。
+/// 网格列数（TS `colsOf`：`data-cols` 是正数就用它，否则 `.two-col` 2、其余 1）。`data-cols` 由
+/// `card_zoom::pop_rel_gallery_cols` 按整数写，这里按正整数读（W-7：不链 Rust 的浮点解析）。
 fn grid_cols(data_cols: Option<&str>, two_col: bool) -> f64 {
-    match data_cols.and_then(|v| v.trim().parse::<f64>().ok()) {
-        Some(n) if n.is_finite() && n > 0.0 => n,
+    match data_cols.and_then(|v| v.trim().parse::<u32>().ok()) {
+        Some(n) if n > 0 => f64::from(n),
         _ if two_col => 2.0,
         _ => 1.0,
     }
@@ -486,10 +524,8 @@ fn note_trimmed(pop: &HtmlElement, trimmed: u32, tr: Tr) {
             more
         }
     };
-    let prev = more
-        .get_attribute("data-trimmed")
-        .and_then(|v| v.trim().parse::<f64>().ok());
-    let total = js_number_text(fit_more_total(prev, f64::from(trimmed)));
+    let prev = trimmed_attr(more.get_attribute("data-trimmed").as_deref());
+    let total = fit_more_total(prev, trimmed).to_string();
     let _attr = more.set_attribute("data-trimmed", &total);
     let text = tr.fmt("pop.more", &[("n", total.as_str())]);
     more.set_text_content(Some(text.as_str()));
@@ -954,11 +990,16 @@ mod tests {
     // overlayFp.test.ts「fitMoreTotal：二次裁剪累计，不用小数覆盖」
     #[test]
     fn fit_more_total_matches_ts() {
-        assert_eq!(fit_more_total(None, 5.0), 5.0);
-        assert_eq!(fit_more_total(Some(5.0), 2.0), 7.0);
-        assert_eq!(fit_more_total(Some(f64::NAN), 2.0), 2.0);
-        assert_eq!(fit_more_total(Some(-3.0), 2.0), 2.0);
-        assert_eq!(fit_more_total(Some(4.0), -1.0), 4.0);
+        assert_eq!(fit_more_total(None, 5), 5);
+        assert_eq!(fit_more_total(Some(5), 2), 7);
+        assert_eq!(fit_more_total(Some(4), 0), 4);
+        // 上次值读不出（TS 的 NaN）/ 负数按 0
+        for bad in ["NaN", "-3", "", "x", "2.5"] {
+            assert_eq!(fit_more_total(trimmed_attr(Some(bad)), 2), 2, "{bad:?}");
+        }
+        assert_eq!(trimmed_attr(None), None);
+        assert_eq!(trimmed_attr(Some(" 7 ")), Some(7));
+        assert_eq!(fit_more_total(trimmed_attr(Some("7")), 3), 10);
     }
 
     // overlayFp.test.ts「popArtMaxHeightVh：按超出像素一次算出 6vh 步进的 max-height，下限 16、上限起点」
@@ -995,6 +1036,13 @@ mod tests {
         assert_eq!(parse_float_prefix(""), None);
         assert_eq!(parse_float_prefix("vh"), None);
         assert_eq!(parse_float_prefix("-."), None);
+        // W-7 定点累加：整数 vh 与常见小数精确，指数两向、带符号指数
+        assert_eq!(parse_float_prefix("+16vh"), Some(16.0));
+        assert_eq!(parse_float_prefix("46."), Some(46.0));
+        assert_eq!(parse_float_prefix("25e-1"), Some(2.5));
+        assert_eq!(parse_float_prefix("3E+1vh"), Some(30.0));
+        assert_eq!(parse_float_prefix("1e999"), Some(f64::INFINITY));
+        assert_eq!(parse_float_prefix("e5"), None);
     }
 
     #[test]
@@ -1004,6 +1052,8 @@ mod tests {
         assert_eq!(grid_cols(Some(""), false), 1.0);
         assert_eq!(grid_cols(None, true), 2.0);
         assert_eq!(grid_cols(Some("x"), false), 1.0);
+        assert_eq!(grid_cols(Some(" 4 "), false), 4.0);
+        assert_eq!(grid_cols(Some("-2"), true), 2.0);
     }
 
     // overlayCardPopPoolDom.test.ts 的池子：两张候选都铺出来；损坏 / 空数组不算池子

@@ -4,13 +4,15 @@
 //! 规则照抄 JS 版（全文见其头注释）：
 //! - **跟开关走**：tauri.conf.json 的主窗 url 是 TS 主窗（回退）时直接跳过（`--force` 照跑）；
 //! - **档位**：缺省 `--release`；`--dev` 走 trunk 的 debug 档；
+//! - **测量包**（W10）：`--measure` 给 trunk 加 `--features replay`（回放驱动 / 状态页 PoC / `#hm-perf` 打点进悬浮层包，
+//!   给 `measure.mjs` / `hm-browser measure` 用；产物同落 `crates/hm-ui/dist`，体积不作数）；
 //! - **锁文件**：`--locked`，或环境变量 `CI` 为真（未设、空串、`0`、`false` 为假）时自动加；
 //! - **目标目录**：`HM_UI_TARGET_DIR` 给了就作为 trunk 子进程的 `CARGO_TARGET_DIR`；
 //! - **路径前缀映射（只在 release 档）**：仓库根 → `/hm`、`$CARGO_HOME` → `/cargo`、`$RUSTUP_HOME` → `/rustup`，经
 //!   `CARGO_ENCODED_RUSTFLAGS` 追加 `--remap-path-prefix`（已有的 `CARGO_ENCODED_RUSTFLAGS` / `RUSTFLAGS` 原样保留在前，
 //!   并删掉 `RUSTFLAGS`）。`ui-size` 的「未映射」断言共用这里的映射表（[`local_prefixes`]）。
 //!
-//! 用法：`cargo xtask build-ui [--dev] [--locked] [--force]`（未知参数忽略，同 JS 版）。
+//! 用法：`cargo xtask build-ui [--dev] [--measure] [--locked] [--force]`（未知参数忽略，同 JS 版）。
 //! 与 JS 版的差别：trunk 退出码超出 0–255（只在 Windows 上可能）时退出码记 1；主窗开关读不出时报
 //! `[xtask build-ui] …`（JS 是未捕获异常的栈）。
 
@@ -30,6 +32,8 @@ pub(crate) const REMAP_RUSTUP_HOME: &str = "/rustup";
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Opts {
     dev: bool,
+    /// 测量包：trunk `--features replay`
+    measure: bool,
     locked: bool,
     force: bool,
 }
@@ -44,6 +48,7 @@ fn parse_args(argv: &[String], ci: Option<&str>) -> Opts {
     let has = |flag: &str| argv.iter().any(|a| a == flag);
     Opts {
         dev: has("--dev"),
+        measure: has("--measure"),
         locked: has("--locked") || truthy(ci),
         force: has("--force"),
     }
@@ -54,6 +59,9 @@ fn trunk_args(opts: Opts) -> Vec<&'static str> {
     let mut out = vec!["--skip-version-check", "build"];
     if !opts.dev {
         out.push("--release");
+    }
+    if opts.measure {
+        out.extend(["--features", "replay"]);
     }
     if opts.locked {
         out.push("--locked");
@@ -294,9 +302,26 @@ mod tests {
             ["--skip-version-check", "build", "--release", "--locked"]
         );
         assert_eq!(
+            trunk_args(Opts {
+                measure: true,
+                locked: true,
+                ..default
+            }),
+            [
+                "--skip-version-check",
+                "build",
+                "--release",
+                "--features",
+                "replay",
+                "--locked",
+            ],
+            "测量包（W10）：同 JS 版参数顺序"
+        );
+        assert_eq!(
             parse_args(&argv(&["--dev"]), None),
             Opts {
                 dev: true,
+                measure: false,
                 locked: false,
                 force: false
             }
@@ -305,10 +330,12 @@ mod tests {
             parse_args(&argv(&["--locked", "--force", "--bogus"]), None),
             Opts {
                 dev: false,
+                measure: false,
                 locked: true,
                 force: true
             }
         );
+        assert!(parse_args(&argv(&["--measure"]), None).measure);
         assert!(parse_args(&[], Some("true")).locked);
         assert!(parse_args(&[], Some("1")).locked);
         for off in ["", "0", "false", "FALSE"] {

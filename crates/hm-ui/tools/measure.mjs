@@ -9,7 +9,9 @@
  *   3. 页面外挂一个 MutationObserver，只在 `data-state="running"` 期间数 DOM 变更记录（不含 #hm-perf 自身），
  *      给出「每帧 DOM 变更数」（台账 §5.1 批 4 的对照指标）。
  *
- * 前置：`trunk build --release` 产出 crates/hm-ui/dist（见 README.md）。
+ * 前置：**测量包**产出 crates/hm-ui/dist——`node scripts/build-ui.mjs --measure --force`（或 `cargo xtask build-ui
+ *   --measure --force`，即 trunk `--release --features replay`，见 README.md「测量包（W10）」）。回放驱动、状态页 PoC 与
+ *   `#hm-perf` 打点在 cargo feature `replay` 后面，出货包里没有，拿出货包量会一直等到超时；测量包的体积列不作数。
  * playwright-core：先按包名解析；本机没装进仓库 node_modules 时用
  *   HM_PLAYWRIGHT_CORE=<审阅工具>/D2/node_modules/playwright-core（审阅归档里的 hm-review-shots，仓库外；目录或 index.mjs 均可，
  *   与 scripts/cascade-smoke 同为 1.61.1）。Chromium：HM_CHROMIUM=<可执行文件>，缺省按 playwright 注册表找。

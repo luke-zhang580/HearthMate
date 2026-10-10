@@ -101,6 +101,14 @@ console_error_panic_hook = "=0.1.7"
 # 继承写法：cargo 按它自己所在的工作区（仓库根 Cargo.toml）解析继承，本 crate 仍是独立工作区。
 hm-contract = { path = "../hm-contract" }
 
+# 测量包（W10 / A13）：回放驱动（`overlay/replay.rs`，`?frames=N`）、状态页 PoC（`status.rs`，`?page=status`）与帧耗时
+# 打点（`perf.rs`，`#hm-perf`）只在开了 `replay` 时编进包；出货包（缺省不开）不带，悬浮层包的生产路径不调它们。原生单测
+# （`cfg(test)`）照旧编它们、跑它们的用例。测量包 = `node scripts/build-ui.mjs --measure` / `cargo xtask build-ui --measure`
+# （trunk `--features replay`），见 README.md「测量包」。
+[features]
+default = []
+replay = []
+
 # 独立工作区，下面两档只作用于本 crate（根工作区的 [profile.*] 不受影响）。
 #
 # panic = "abort"（两档都写）：wasm32-unknown-unknown 本来就是 abort；显式写出后 wasm-bindgen 0.2.12x

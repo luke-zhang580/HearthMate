@@ -8,14 +8,15 @@
 //! - [`run_main_window`]（bin `hm-ui`，`index.html`）：主窗壳 [`app::MainApp`]——侧栏导航、页签路由（`pages`）、
 //!   横幅栈、反馈宿主（[`feedback`]）、卡牌大图宿主；
 //! - [`run_overlay_window`]（bin `hm-ui-overlay`，`overlay.html`）：悬浮层卡组面板 PoC（[`overlay`]，批 4 正式实现）；
-//!   `?page=status` 时是状态页结论条 PoC（[`status`]，帧耗时打点页）。
+//!   `?page=status` 时是状态页结论条 PoC（`status`，帧耗时打点页；只在测量包里，feature `replay`，W10）。
 //!
 //! 选包在 `boot.js`（`index.html` 的 `?page=overlay|status` 或窗口 label ≠ `main` 时改载悬浮层包，规则同
 //! [`boot::Params`]），包内选页见 [`boot::Entry`]。构建与产物文件名见 `README.md`。
 //!
 //! 模块归属（WASM-BRIEF-w1 §2）：`app` / `state` / `bridge` / `i18n` / `skin` / `feedback` 归 w1-shell，
 //! `components`（公共卡牌行 + 卡牌大图）归 w1-cards，`pages`（卡组 / 竞技场 / 分享图）归 w1-pages；
-//! `overlay` / `status` / `perf` 是 PoC 与性能打点（批 2 / 4 再替换）。URL 参数见 [`boot::Params`]。
+//! `overlay` 是悬浮层正式实现；`status` / `perf`（与 `overlay::replay`）是 PoC 与性能打点，只在测量包（feature
+//! `replay`，W10）与原生单测里编译，出货包不带。URL 参数见 [`boot::Params`]。
 //! [`fatal`] 是全局致命兜底（window error / unhandledrejection / panic → 顶部致命横幅 + `renderer-log`）。
 
 mod app;
@@ -27,9 +28,11 @@ mod feedback;
 mod i18n;
 mod overlay;
 mod pages;
+#[cfg(any(test, feature = "replay"))]
 mod perf;
 mod skin;
 mod state;
+#[cfg(any(test, feature = "replay"))]
 mod status;
 mod timers;
 mod ui_text;
@@ -40,6 +43,8 @@ mod value_de;
 mod size_main_tests;
 #[cfg(test)]
 mod source_gate_tests;
+
+use std::rc::Rc;
 
 use leptos::prelude::*;
 
@@ -67,12 +72,24 @@ pub fn run_main_window() {
     );
 }
 
-/// 悬浮层包入口（bin `hm-ui-overlay`）：悬浮层 PoC，`?page=status` 时是状态页 PoC。
+/// 悬浮层包入口（bin `hm-ui-overlay`）：悬浮层；测量包（feature `replay`）里 `?page=status` 时是状态页 PoC。
 pub fn run_overlay_window() {
     let params = start(boot::Entry::Overlay);
     let ready = boot::prepare_document(&params);
-    leptos::mount::mount_to_body(move || match params.page {
+    leptos::mount::mount_to_body(move || overlay_window_page(params, ready));
+}
+
+/// 悬浮层包挂哪一页（测量包 / 原生单测）：`?page=status` 是状态页 PoC，其余是悬浮层。
+#[cfg(any(test, feature = "replay"))]
+fn overlay_window_page(params: boot::Params, ready: Rc<boot::Ready>) -> AnyView {
+    match params.page {
         boot::Page::Status => status::page(params, ready).into_any(),
         boot::Page::Main | boot::Page::Overlay => overlay::page(params, ready).into_any(),
-    });
+    }
+}
+
+/// 悬浮层包挂哪一页（出货包，W10）：没有状态页 PoC，一律悬浮层（[`boot::Entry::page`] 已把 `?page=status` 收口成悬浮层）。
+#[cfg(not(any(test, feature = "replay")))]
+fn overlay_window_page(params: boot::Params, ready: Rc<boot::Ready>) -> AnyView {
+    overlay::page(params, ready).into_any()
 }
