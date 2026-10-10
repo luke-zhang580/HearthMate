@@ -4,7 +4,7 @@
 //! （规则全文见 JS 版头注释）：产物断言（各包 wasm 与伴随文件恰好一个）、量法 GNU `gzip -9 -n -c` 的输出字节数、
 //! wasm 里残留构建机绝对路径即不作数（本机三前缀，外加通用特征 `/home/` `/Users/` `/data/` `/root/` `/tmp/` 与盘符
 //! `X:\` / `X:/`，只认「路径起点」、特征后至少一段目录名再接分隔符，见 [`generic_leaks`]；R13-X7 余项）、
-//! 超上限红 / ≥ warnRatio 预警 / 较 last 涨超步长预警、低于上限超过步长时
+//! 超上限红 / 余量 < warnRatio × margin 预警 / 较 last 涨超步长预警、低于上限超过步长时
 //! 提示下调（`--update` 自动下调并改写 last）、max 只能经 history 追加条目改动（上调须 reason + approvedBy）、
 //! `--base <提交>` 核 history 只许追加；跟主窗开关走（R13-X1）：主窗是 TS（回退）时校验完预算即跳过、退出 0，`--force`
 //! 照量（开关判定见 [`crate::main_window`]）。
@@ -646,11 +646,11 @@ fn evaluate(budget: &Value, measured: &HashMap<String, Measure>) -> Vec<(Level, 
                     gz - max
                 ),
             ));
-        } else if gz as f64 >= warn_ratio * max as f64 {
+        } else if ((max - gz) as f64) < warn_ratio * margin as f64 {
             lines.push((
                 Level::Warn,
                 format!(
-                    "预警：{label} 已到上限的 {share}%（≥ {ratio_pct}%），余量 {} B",
+                    "预警：{label} 余量 {} B，已不足余量基准 {margin} B 的 {ratio_pct}%（已到上限的 {share}%）",
                     max - gz
                 ),
             ));

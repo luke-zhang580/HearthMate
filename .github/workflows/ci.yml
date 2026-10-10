@@ -41,14 +41,14 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # r13 w3-switch：多了 hm-ui 的 debug 构建。冷缓存（源码装 trunk 约 8–12 分钟 + hm-ui 依赖）要 25 分钟上下，
     # 命中 rust-cache 后只多 2–4 分钟；15 → 40，超时只是止损上限
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # r15-de-npm 删（§3.3 步骤 4）：连同下面的 Install 一步
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           # 与 .nvmrc / package.json engines 同源（26.8.1）
           node-version-file: .nvmrc
@@ -78,7 +78,7 @@ jobs:
       # EN-14：测试红了也照样传覆盖率（便于看是哪块掉了），但 lcov 没生成时（编译就挂了）不再报噪声
       - name: Upload coverage (lcov, no threshold)
         if: ${{ !cancelled() && hashFiles('coverage/lcov.info') != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: coverage-lcov
           path: coverage/lcov.info
