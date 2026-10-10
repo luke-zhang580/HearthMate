@@ -1,2 +1,2 @@
 crates/hm-app/src/lib.rs::every_unsafe_block_has_a_safety_comment  1  # unsafe 安全不变量（SAFETY 注释），Windows 分支 Linux clippy 看不到；已改扫整个 src
-crates/hm-app/src/lib.rs::main_thread_entry_points_are_guarded  4  # 主线程回调 panic 不得越过事件循环（越过即 abort），MockRuntime 不派发这些事件；托盘图标 / 全局热键回调由 R7 并入
+crates/hm-app/src/lib.rs::main_thread_entry_points_are_guarded  1  # 主线程回调 panic 不得越过事件循环（越过即 abort），MockRuntime 不派发这些事件；只读 lib.rs 守 RunEvent 分支与 Exit 顺序，窗口事件 / 托盘图标 / 全局热键三段与 crate 级 lint 重复已删（NEW-GW-03）

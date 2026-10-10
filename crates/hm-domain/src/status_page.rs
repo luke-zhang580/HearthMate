@@ -1453,31 +1453,13 @@ fn mem_arena_line(input: &StatusInput<'_>, s: &StatusPageSettings) -> Option<Lin
 
 /* ───────────────────────────── 系统组 ───────────────────────────── */
 
-/// 七个热键设置键在设置页上那一行的控件 id（[`hotkey_row_id`] 的过渡表）。
-///
-/// WP-2C W3 / P3-1：状态页下沉到 hm-domain 时，设置页元数据（hm-app `settings::ui_schema` 的行表）还在 hm-app
-/// （W4 / P4-1 才下沉为 [`crate::settings_ui_schema`]），hm-domain 引不到它，只好先列在这里。**不会静默漂移**：hm-app
-/// `status_page.rs` 的 `settings_anchors_are_rows_of_the_settings_schema` 对 `SETTINGS_HOTKEY_KEYS` 逐键断言
-/// [`hotkey_row_id`] 等于 `ui_schema::row_id_of_key`，设置行改 id 即红。W4 设置页元数据下沉后改回直接查行表、删本表。
-const HOTKEY_ROW_IDS: [(&str, &str); 7] = [
-    ("hotkeyToggleOverlay", "set-hotkey"),
-    ("hotkeyToggleLock", "set-hotkey-lock"),
-    ("hotkeyPanelDeck", "set-hotkey-panel-deck"),
-    ("hotkeyPanelOpp", "set-hotkey-panel-opp"),
-    ("hotkeyPanelBg", "set-hotkey-panel-bg"),
-    ("hotkeyPanelArena", "set-hotkey-panel-arena"),
-    ("hotkeyNextDeck", "set-hotkey-next-deck"),
-];
-
 /// 热键设置键 → 设置页那一行的控件 id（`ui/hostIssues.ts:68-70` 的 `hotkeyRowId`：`SETTING_ROWS.find(key)?.id`）。
-/// 行 id 与宿主设置页元数据（`settings::ui_schema`，与 `SETTING_SCHEMA` 同源、表驱动测试对拍 TS）逐键对拍
-/// （NEW-w2-status-04，见 [`HOTKEY_ROW_IDS`]）；登记面外的键回落到「显示 / 隐藏悬浮层」。
+/// 直接查同 crate 的设置页行表 `settings_ui_schema::row_id_of_key`（与 `SETTING_SCHEMA` 同源、表驱动测试对拍 TS，
+/// NEW-w2-status-04：设置行改 id 时深链跟着走、不再静默漂移）；登记面外的键回落到「显示 / 隐藏悬浮层」。
+/// WP-2C W4 / P4-1：设置页元数据下沉后删掉了 W3 / P3-1 留下的过渡表 `HOTKEY_ROW_IDS`。
 #[must_use]
 pub fn hotkey_row_id(key: &str) -> &'static str {
-    HOTKEY_ROW_IDS
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map_or("set-hotkey", |(_, id)| *id)
+    crate::settings_ui_schema::row_id_of_key(key).unwrap_or("set-hotkey")
 }
 
 /// 注册失败的热键清单（`ui/hostIssues.ts:290-298` 的 `hotkeyFailuresOf`）：旧宿主只给 `hotkeyRegisterError` 时

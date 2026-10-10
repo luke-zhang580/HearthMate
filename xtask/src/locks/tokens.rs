@@ -9,8 +9,9 @@
 //!   （`crates/hm-ui/src/**/*.rs`、两份 trunk 页、`boot.js`）；
 //! - 「D1-15 每个类选择器都有 DOM 来源」的来源：去掉 TS 源码与 `overlay.html`，留 hm-ui（字符串字面量、`format!`
 //!   占位符前后缀、`class:` 开关、两份 trunk 页、`boot.js`）与 hm-app 的 `class="…"`；另加宿主设置行表
-//!   `hm-app/src/settings/ui_schema.rs` 的字符串（依赖规则 id 即行类名 `dep-*`，由 hm-ui `row_class` 原样拼进
-//!   class；TS 时代由 `src/shared/settingsMeta.ts` 产出）。只剩 TS 碰巧产出的三个类登记进交接表。
+//!   `hm-domain/src/settings_ui_schema.rs`（WP-2C W4 从 hm-app `settings/ui_schema.rs` 下沉）的字符串（依赖规则 id
+//!   即行类名 `dep-*`，由 hm-ui `row_class` 原样拼进 class；TS 时代由 `src/shared/settingsMeta.ts` 产出）。
+//!   只剩 TS 碰巧产出的三个类登记进交接表。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -1228,7 +1229,7 @@ fn class_producers() -> Producers {
         }
     }
     // 宿主设置行表：依赖规则 id（`dep-*`）即设置行类名，hm-ui `pages/settings/rows.rs` 的 `row_class` 原样拼进 class
-    for s in rust_lex(&read_raw("crates/hm-app/src/settings/ui_schema.rs")).strings {
+    for s in rust_lex(&read_raw("crates/hm-domain/src/settings_ui_schema.rs")).strings {
         p.add(&s);
     }
     // hm-ui：字符串字面量照 TS 的口径全收；`format!` 的 `{…}` 占位符当模板插值，切出动态前后缀
