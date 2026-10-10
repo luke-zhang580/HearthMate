@@ -1894,6 +1894,7 @@ dependencies = [
 name = "hm-domain"
 version = "0.9.0"
 dependencies = [
+ "base64 0.22.1",
  "hm-contract",
  "hm-core",
  "indexmap 2.14.2",

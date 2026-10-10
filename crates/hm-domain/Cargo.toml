@@ -23,3 +23,7 @@ serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
 regex.workspace = true
+
+[dev-dependencies]
+# policy 的「下一套卡组」用例按 base64 拼卡组码（W1 P1-1 随 policy.rs 搬来）；只进测试，不在依赖白名单内
+base64 = "0.22"
