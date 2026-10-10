@@ -234,7 +234,13 @@ jobs:
       # 实测回写，落后时报错里直接给出该回写的数。hm-ui 套在下面单列一步（A4）。
       # pre_push.rs 的 ci_gates_are_covered 要求 CI 里有一条逐字的 cargo test 门禁行，由 windows 作业那一步满足。
       # 删 npm 时不用动。
+      # r15 外审 C9：HM_TEST_TIME_SCALE 是测试里靠墙钟的时长（stores_lock_tests 压测的 run_for / stall 与排先后的
+      # 等待）的放大系数，缺省 1、读取处见 crates/hm-app/src/stores_lock_tests.rs 的 time_scale()。2 核 ubuntu
+      # runner 上几十个测试二进制并发跑，线程被挤时 200 ms 不一定够让前一个线程走到锁前——取 3，只放大等待、
+      # 不改判死锁的相对口径（run_for 与 stall 同比放大），代价是这几个用例各多几秒。
       - name: cargo test + test floor (xtask min-tests)
+        env:
+          HM_TEST_TIME_SCALE: '3'
         run: cargo xtask min-tests --run --suite workspace
       # r15 ext A4 / C2：hm-ui 是独立工作区（根 Cargo.toml 的 exclude），根上的 clippy / cargo test 都不覆盖它，原先
       # 只有本地 pre-push 的 clippy-hm-ui 与 min-tests 的 hm-ui 套在查。clippy 按 wasm32（出货目标；本作业已装该
@@ -249,6 +255,9 @@ jobs:
       # continue-on-error：测试已由前面的 min-tests 判过，这一步只可能因插桩 / 工具链出问题而失败，不该染红作业
       - name: Coverage (cargo llvm-cov, lcov, no threshold)
         continue-on-error: true
+        env:
+          # 同上一步（C9）；插桩二进制更慢，但这一步不判绿，沿用 3
+          HM_TEST_TIME_SCALE: '3'
         run: cargo llvm-cov --locked --workspace --all-features --lcov --output-path target/lcov.info
       - name: Upload Rust coverage (lcov)
         if: ${{ !cancelled() && hashFiles('target/lcov.info') != '' }}
@@ -422,7 +431,12 @@ jobs:
       # 侧车（crates/hm-memory）的 Win32 分支只有这里才真的参与编译。
       # --no-fail-fast：一个测试二进制红了也接着跑完其余的，一次运行列出全部 Windows 专属失败
       # （缺省遇到第一个红的二进制就停，2x 计费的作业每轮只暴露一处）；任一失败照样判红
-      - run: cargo test --locked --workspace --all-features --no-fail-fast
+      - name: cargo test (windows)
+        env:
+          # r15 外审 C9：墙钟时长放大系数（口径见 linux 作业的 cargo test 步骤）。Windows runner 同为 2 核，线程调度与
+          # 文件系统（Defender 实时扫描临时目录）都比 ubuntu 慢，取 4
+          HM_TEST_TIME_SCALE: '4'
+        run: cargo test --locked --workspace --all-features --no-fail-fast
 
   # r15 外审 C1 / N1 / R8：出包段（从 windows 作业拆出）。needs: windows——Windows 测试红了就不开本作业，
   # 不白跑 2x 计费 runner 上最贵的 release LTO 出包；拆开后体积门禁红也不会再把测试结论挡掉。

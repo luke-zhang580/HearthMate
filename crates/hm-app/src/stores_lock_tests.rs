@@ -60,21 +60,21 @@ fn arena_view_cloud_shard_and_cloud_writer_do_not_deadlock() {
             let _ = s.arena_runs_payload(true);
             let _ = tx_b.send("arena_runs_payload");
         });
-        std::thread::sleep(Duration::from_millis(200));
+        settle();
         // T_a：cloud_shard
         let (s, tx_a) = (Arc::clone(&stores), tx.clone());
         std::thread::spawn(move || {
             let _ = s.cloud_shard_enabled(true);
             let _ = tx_a.send("cloud_shard");
         });
-        std::thread::sleep(Duration::from_millis(200));
+        settle();
         // W：cloud_state 写者（生产里是每帧的 schedule_constructed_refresh）
         let (s, tx_w) = (Arc::clone(&stores), tx.clone());
         std::thread::spawn(move || {
             s.with_cloud_state_mut_for_test(|st| st.degraded = !st.degraded);
             let _ = tx_w.send("cloud_state writer");
         });
-        std::thread::sleep(Duration::from_millis(200));
+        settle();
     });
     // 放开 matches：旧实现里 T_b 接着读 cloud_state → 被排队的 W 挡住 → 成环
     let done = wait_for(&rx, 3, DEADLOCK_TIMEOUT);
@@ -85,7 +85,8 @@ fn arena_view_cloud_shard_and_cloud_writer_do_not_deadlock() {
 }
 
 /// AC-S5（C9）：慢机 / CI 的时间放大系数，读 `HM_TEST_TIME_SCALE`（正数，缺省 1）。
-/// 乘到压测的 `run_for` 与 `stall` 上，两者同比放大，判死锁的相对口径不变。
+/// 乘到压测的 `run_for` 与 `stall` 上，两者同比放大，判死锁的相对口径不变；也乘到 [`settle`] 上。
+/// CI 在 rust.yml 的测试步骤上设（ubuntu 3、windows 4）。
 fn time_scale() -> f64 {
     std::env::var("HM_TEST_TIME_SCALE")
         .ok()
@@ -93,6 +94,15 @@ fn time_scale() -> f64 {
         .filter(|v| v.is_finite() && *v > 0.0)
         .unwrap_or(1.0)
 }
+
+/// 测试线程「排先后」的墙钟等待：给刚起的线程留时间走到锁前（[`SETTLE`] × [`time_scale`]）。
+/// 只影响排序是否到位，不影响判定上限：等得不够时回归可能漏报，不会误报。
+fn settle() {
+    std::thread::sleep(SETTLE.mul_f64(time_scale()));
+}
+
+/// [`settle`] 的基准时长（系数 1 时）。
+const SETTLE: Duration = Duration::from_millis(200);
 
 /// 压测里的一个动作：名字 + 循环体。
 type Worker = (&'static str, Box<dyn Fn() + Send>);
@@ -552,7 +562,7 @@ fn persist_queue_last_writer_has_latest_snapshot() {
             let _ = tx1.send("persist_queue");
         });
         // 给 T1 足够时间走到 spill 锁前（旧实现此时已经取完快照）
-        std::thread::sleep(Duration::from_millis(200));
+        settle();
         // 落库线程的入队（生产里是 deliver_match 写盘失败）；持 spill（秩 4）取 queue（秩 5）是正序
         stores.queue.lock().pending.push(pending_write(7));
     }
