@@ -1,0 +1,25 @@
+[package]
+name = "hm-domain"
+description = "HearthMate 宿主业务规则层：从 hm-app 下沉的纯逻辑（策略 / 设置规则 / 状态页 / 引导 / IPC 校验，无 IO）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# 依赖白名单（WP-2C 方案 §2.3 第 3 条）：只许下面这 6 个。tokio / tauri / reqwest / hm-data / hm-memory
+# 一律不许进来——要 IO / 线程 / 窗口的逻辑留在 hm-app。白名单由 xtask 用例
+# `repo_locks::hm_domain_dependencies_stay_on_the_allowlist` 锁住，改这里要同时改那条用例。
+# std::fs / std::net / std::thread 由本目录的 clippy.toml（disallowed-methods / disallowed-types）挡。
+[dependencies]
+# 渲染契约（VM / 设置 / IPC 回包的纯类型）
+hm-contract.workspace = true
+# 日志→VM 纯引擎（规则表、计数器口径等）
+hm-core = { path = "../hm-core" }
+serde.workspace = true
+serde_json.workspace = true
+indexmap.workspace = true
+regex.workspace = true

@@ -103,16 +103,20 @@
 #![deny(missing_debug_implementations)]
 
 pub mod app;
+pub mod arena_mem_deck;
 /// 阻塞池凭证（IR2-J-08 / IR2-J-11）：托盘开关、热键动作、进程探测的文件 IO 只在 `spawn_blocking` 里调得到。
 pub mod blocking;
+pub mod bus;
 pub mod card_art;
 pub mod clipboard;
 pub mod context;
+pub mod deck_switch;
 pub mod diagnostics;
 pub mod drain;
 pub mod engine;
 /// 引擎宿主（S5 / D-3）：`Engine` 移出 `Ctx`，单写者 + 发布快照（FrameHub）。
 pub mod engine_host;
+pub mod engine_timers;
 pub mod hotkeys;
 pub mod hs_path;
 pub mod ipc;
@@ -126,6 +130,8 @@ pub mod onboarding;
 pub mod overlay;
 pub mod paths;
 pub mod policy;
+pub mod renderer_log_gate;
+pub mod secrets;
 pub mod settings;
 pub mod skin_presets;
 /// 宿主皮肤 VM（`AppState.skin` 低频分片，WASM 批 3，M-08）与 `set-setting` / `skin-import` 的皮肤校验闸；
@@ -137,6 +143,7 @@ pub mod state;
 pub mod status;
 /// 状态页整页的宿主 VM（`StatusVM.page`，WASM 批 2，M-01）：每行文案 / 色档 / 显隐 / 修复动作、结论条、会话条。
 pub mod status_page;
+pub mod store_tasks;
 /// 数据层装配与编排：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / 云统计 / 卡图缓存，
 /// 以及给引擎的落库链与竞技场事件入口。本体在 `src/stores.rs`。
 pub mod stores;
@@ -149,6 +156,7 @@ pub mod tls;
 pub mod tray;
 pub mod update;
 pub mod watcher;
+pub mod window_handles;
 pub mod windows;
 
 /// 测试夹具：MockRuntime 应用 + 按窗口计数的事件监听（AR-04 定向投递回归）、

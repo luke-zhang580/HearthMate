@@ -1,3 +1,6 @@
+# 注意：crates/hm-domain/clippy.toml 是本文件三项的副本外加纯度禁用项（clippy 只认最近的一份、不合并上层），
+# 改这里要同步改那边（xtask 用例 `repo_locks::hm_domain_clippy_toml_carries_the_root_config` 逐项对拍）。
+#
 # `clippy::cognitive_complexity` 的阈值。该 lint 默认不开，由 Cargo.toml 的
 # `[workspace.lints.clippy]` 显式开成 warn（C3-10；CI 以 -D warnings 跑）。契约类型里有大量
 # 「一屏平铺的字段拷贝」，25 的默认阈值会把机械翻译代码全判红，放宽到 40。

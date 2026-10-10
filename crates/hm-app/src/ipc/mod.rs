@@ -972,7 +972,10 @@ mod tests {
         }
     }
 
-    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/`，字面量 i18n 键都在 locales 里（缺键静默回落中文）。
+    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/` 与 hm-domain `src/`，字面量 i18n 键都在 locales 里（缺键静默回落中文）。
+    ///
+    /// WP-2C P0-2：状态页 / 引导 / 设置规则下沉到 hm-domain 后文案随之搬走，只扫 hm-app 会让这批键静默脱离检查，
+    /// 所以扫描根一并加上 `crates/hm-domain/src`（W0 时它只有空模块，扫出 0 个键也不报错；下限按两个根合计算）。
     ///
     /// `i18n.t(key, fallback)` 的 key 必须真的在 `locales/` 里（IR-G-06：这份文档注释此前
     /// 错贴了入参名对拍用例的说明，两条用例各自的注释已拆开；那条用例 r7-wasm0a 起移到 TS 侧）。
@@ -988,7 +991,10 @@ mod tests {
         )
         .expect("解析 zh-CN.json");
         let mut keys: Vec<(String, String)> = Vec::new();
-        let mut stack = vec![root.join("crates/hm-app/src")];
+        let mut stack = vec![
+            root.join("crates/hm-app/src"),
+            root.join("crates/hm-domain/src"),
+        ];
         while let Some(dir) = stack.pop() {
             for entry in std::fs::read_dir(&dir).expect("读目录").flatten() {
                 let path = entry.path();

@@ -1,7 +1,7 @@
 //! `scripts/dead-pub-fns.mjs` 的移植：生产不可达的 `pub fn` 棘轮（IR2-B-09）与 `Result<_, String>`
 //! 棘轮（IR2-B-04）。
 //!
-//! 扫 `hm-core` / `hm-data` / `hm-memory` 生产代码里定义的 `pub fn` / `pub(crate) fn`，统计名字在
+//! 扫 `hm-core` / `hm-data` / `hm-memory` / `hm-domain` 生产代码里定义的 `pub fn` / `pub(crate) fn`，统计名字在
 //! **全工作区生产代码**里另有几处出现；0 处即「生产不可达」，再按测试代码里有没有出现分成
 //! 「仅测试引用」与「零引用」。口径（词法级、只会少报）见 JS 版头注释，这里逐项照抄：
 //!   - 生产代码 = 去掉注释 / 字符串、去掉 `#[cfg(test)]` / `#[cfg(all(test, …))]` 条目后的源码；
@@ -43,13 +43,15 @@ static DEF_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static RESULT_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"(?-u:\b)Result<"));
 
-/// 定义方：这三个 crate 的生产 `pub fn`（hm-app 是二进制装配层，另有 rustc 的死代码告警兜着）。
+/// 定义方：这四个 crate 的生产 `pub fn`（hm-app 是二进制装配层，另有 rustc 的死代码告警兜着）。
+/// hm-domain（WP-2C P0-2）：从 hm-app 下沉的 `pub fn` 一出 hm-app 就没有 rustc 死代码告警兜着，不登记就静默漏数。
 /// 与 JS 版 `DEF_CRATES` 同值（单测对拍）。
-const DEF_CRATES: [&str; 3] = ["hm-core", "hm-data", "hm-memory"];
+const DEF_CRATES: [&str; 4] = ["hm-core", "hm-data", "hm-memory", "hm-domain"];
 /// 不计引用的通用方法名（JS 版 `SKIP_NAMES`）。
 const SKIP_NAMES: [&str; 4] = ["new", "default", "fmt", "from"];
-/// 字符串错误棘轮统计的 crate（JS 版 `STRING_ERROR_CRATES`）。
-const STRING_ERROR_CRATES: [&str; 3] = ["hm-core", "hm-data", "hm-app"];
+/// 字符串错误棘轮统计的 crate（JS 版 `STRING_ERROR_CRATES`）。hm-domain（WP-2C P0-2）：hm-app 的
+/// `Result<_, String>` 随模块下沉搬过去时仍计数，不会从棘轮里静默消失；新 crate 起步计 0，上限不变。
+const STRING_ERROR_CRATES: [&str; 4] = ["hm-core", "hm-data", "hm-app", "hm-domain"];
 
 fn is_def_crate(name: &str) -> bool {
     DEF_CRATES.contains(&name)
@@ -272,7 +274,7 @@ fn string_error_results_in(line: &str) -> usize {
         .count()
 }
 
-/// 扫 `hm-core` / `hm-data` / `hm-app` 生产代码里的 `Result<_, String>`：`(文件, 行号)`，同一行两处记两条。
+/// 扫 `hm-core` / `hm-data` / `hm-app` / `hm-domain` 生产代码里的 `Result<_, String>`：`(文件, 行号)`，同一行两处记两条。
 fn scan_string_error_results(root: &Path) -> crate::Result<Vec<(String, usize)>> {
     let mut out = Vec::new();
     for rel in list_rust_files(root)? {
