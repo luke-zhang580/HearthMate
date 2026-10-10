@@ -90,7 +90,8 @@ jobs:
           golden bless audit
           fmt + clippy + test (ubuntu)
           clippy (x86_64-pc-windows-gnu, cross)
-          test + tauri build (windows)
+          test (windows)
+          tauri build + installer smoke (windows)
           EOF
           if [ "$bad" != 0 ]; then
             echo "::error::$sha 上的 CI 没有全绿，不出包。CI 跑完变绿后在 Actions 页面 Re-run 本工作流"
@@ -190,7 +191,7 @@ jobs:
       # （crates/hm-app/src/integrations/twitch_auth.rs），仓库里不放。这里取仓库 Actions 的同名 variable（首选：Device
       # Code 流程用 public client，ID 不是机密，本来就原样编进 exe）或 secret，经 GITHUB_ENV 交给下一步的编译。
       # 去掉空白（含换行，防止往 GITHUB_ENV 多写一行）。缺值不挡发版（不变红），只发 ::warning 并写进作业摘要。
-      # rust.yml 的 windows 出包作业同口径注入（那份文件另行改）。
+      # rust.yml 的 package 出包作业同口径注入。
       - name: Twitch client id (R2 / U6)
         shell: bash
         env:

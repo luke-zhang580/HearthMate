@@ -379,9 +379,9 @@ jobs:
     # 冷缓存估 50–60 分钟——120 → 90
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # r15-de-npm 删（§3.3 步骤 4）：连同下面的 Install node deps
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -600,6 +600,20 @@ jobs:
           fi
       # tauri.conf.json 的 beforeBuildCommand 会再跑一遍 `npm run build:ui && npm run build && npm run stage:tauri`；
       # `--` 之后的参数原样交给 cargo build
+      # 外部审阅 R2 / U6：同 release.yml 的「Twitch client id」步——取仓库 Actions 的 variable / secret
+      # HM_TWITCH_CLIENT_ID，经 GITHUB_ENV 交给 tauri build 编进 hm-app；缺值只发 ::warning，不挡出包。
+      - name: Twitch client id (R2 / U6)
+        shell: bash
+        env:
+          TWITCH_ID_IN: ${{ vars.HM_TWITCH_CLIENT_ID || secrets.HM_TWITCH_CLIENT_ID }}
+        run: |
+          id="$(printf '%s' "$TWITCH_ID_IN" | tr -d '[:space:]')"
+          if [ -z "$id" ]; then
+            echo "::warning title=HM_TWITCH_CLIENT_ID 未配置::本包「连接 Twitch」不可用（点了回 no-client-id），只能手工粘贴令牌"
+            exit 0
+          fi
+          echo "HM_TWITCH_CLIENT_ID=$id" >> "$GITHUB_ENV"
+          echo "已注入 HM_TWITCH_CLIENT_ID（${#id} 字符）"
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
       # C13（用户裁定 2026-10-10）：发布档保留 PDB（根 Cargo.toml [profile.release] 的 strip = "none" +

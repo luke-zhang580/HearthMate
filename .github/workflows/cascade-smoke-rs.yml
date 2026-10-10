@@ -96,11 +96,11 @@ jobs:
   # gate-final2.sh 目前只跑其中的 cargo test）。
   hm-browser:
     name: hm-browser (fmt + clippy + test)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # 冷缓存：chromiumoxide 的 CDP 生成代码 + tokio，clippy 与 test 各编一遍，2 核估 10–15 分钟；命中后 1–2 分钟
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Read pinned toolchain
         id: toolchain
         shell: bash

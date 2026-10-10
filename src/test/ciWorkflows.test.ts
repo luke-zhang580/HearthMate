@@ -173,12 +173,13 @@ test('跑 cargo 的作业都先显式装 rust-toolchain.toml 钉的工具链（w
       assert.ok(install < firstCargo, `${rel} ${id}：cargo 跑在装工具链之前`);
     }
   }
-  // rust.yml 的 linux / windows-clippy / windows、release 的 build、windows-verify 的 test、bench 的 bench（IR2-H-08），
+  // rust.yml 的 linux / windows-clippy / windows / package（r15 外审 C1：出包从 windows 拆出）、release 的 build、
+  // windows-verify 的 test、bench 的 bench（IR2-H-08），
   // ci.yml 的 check 与 cascade-smoke 的 cascade-smoke（r13 w3-switch：先出 hm-ui 产物），
   // windows-verify 的 deps-audit（r15 U6：cargo deny 替代 npm audit），
   // rust.yml 的 golden-audit（r15-ci-steps：并跑 xtask golden-diff）与 cascade-smoke-rs 的 cascade-smoke-rs（r15 U3：hm-browser），
   // cascade-smoke-rs 的 hm-browser（外部审阅 R3：hm-browser 的 fmt / clippy / test 门禁）
-  assert.equal(jobsWithCargo, 12);
+  assert.equal(jobsWithCargo, 13);
 });
 
 test('r13 w3-switch：先装配 dist/tauri 的作业都装 wasm32 目标与钉版 trunk，并先出 hm-ui 产物', () => {
@@ -215,9 +216,9 @@ test('r13 w3-switch：先装配 dist/tauri 的作业都装 wasm32 目标与钉�
       }
     }
   }
-  // ci.yml check、rust.yml linux / windows-clippy / windows、release build、windows-verify test、cascade-smoke、
+  // ci.yml check、rust.yml linux / windows-clippy / windows / package、release build、windows-verify test、cascade-smoke、
   // cascade-smoke-rs（r15 U3：hm-browser 版冒烟，与 JS 版同一套前端构建）
-  assert.equal(jobs, 8);
+  assert.equal(jobs, 9);
   // 出包的 beforeBuildCommand 第一步就是 build:ui（主窗为 TS 时脚本自己跳过）
   const conf = JSON.parse(read('crates/hm-app/tauri.conf.json')) as {
     build: { beforeBuildCommand: string; beforeDevCommand: { script: string } };
@@ -232,12 +233,13 @@ test('r13 w3-switch：先装配 dist/tauri 的作业都装 wasm32 目标与钉�
   );
 });
 
-test('R12-X1：rust.yml 的 windows 作业在 release 档 build:ui 之后跑 hm-ui 体积门禁（Git Bash 的 GNU gzip）', () => {
-  const steps = stepBlocks(jobBlocks(read('.github/workflows/rust.yml')).get('windows') ?? '');
+test('R12-X1：rust.yml 的 package 作业在 release 档 build:ui 之后跑 hm-ui 体积门禁（Git Bash 的 GNU gzip）', () => {
+  // r15 外审 C1：release 档 hm-ui、体积门禁与出包从 windows（测试）作业拆到 package 作业
+  const steps = stepBlocks(jobBlocks(read('.github/workflows/rust.yml')).get('package') ?? '');
   // release 档：`npm run build:ui` 后面不带 `-- --dev`（debug 档不代表体积）
   const build = steps.findIndex((b) => /\n\s+run: npm run build:ui[ \t]*(\n|$)/.test(b));
   const size = steps.findIndex((b) => /\n\s+- name: hm-ui size budget\n/.test(`\n${b}`));
-  assert.ok(build >= 0, 'windows 作业没有 release 档的 npm run build:ui');
+  assert.ok(build >= 0, 'package 作业没有 release 档的 npm run build:ui');
   assert.ok(size > build, 'hm-ui 体积门禁要跑在 release 档 build:ui 之后');
   assert.match(
     steps[size]!,
@@ -250,16 +252,16 @@ test('R12-X1：rust.yml 的 windows 作业在 release 档 build:ui 之后跑 hm-
   );
 });
 
-test('R13-X7：windows 作业的体积门禁带 --base <上一放行头>（推放行分支取 before，其余取与放行分支的 merge-base）', () => {
-  const job = jobBlocks(read('.github/workflows/rust.yml')).get('windows') ?? '';
+test('R13-X7：package 作业的体积门禁带 --base <上一放行头>（推放行分支取 before，其余取与放行分支的 merge-base）', () => {
+  const job = jobBlocks(read('.github/workflows/rust.yml')).get('package') ?? '';
   const steps = stepBlocks(job);
   // merge-base 与 git show 基线提交里的预算文件都要完整历史
   const checkout = steps.find((b) => /uses:\s*actions\/checkout@/.test(b));
-  assert.ok(checkout, 'windows 作业没有 checkout');
+  assert.ok(checkout, 'package 作业没有 checkout');
   assert.match(
     checkout,
     /\n\s+fetch-depth:\s*0\n/,
-    'windows 作业要 fetch-depth: 0（--base 要历史）',
+    'package 作业要 fetch-depth: 0（--base 要历史）',
   );
   const resolve = steps.findIndex((b) => /\n\s+id: sizebase\n/.test(b));
   const size = steps.findIndex((b) => /- name: hm-ui size budget\n/.test(b));
