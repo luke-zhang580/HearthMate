@@ -18,7 +18,7 @@ use hm_contract::types::{UiText, UiTextFormat};
 use wasm_bindgen::JsValue;
 
 use crate::i18n::{I18n, Tr};
-use crate::pages::{js_num, js_options, js_round, lang_or_default, to_fixed};
+use crate::pages::{js_num, js_options, js_round, lang_or_default};
 
 /// 渲染一段宿主文案（规则见模块头）。`lang` 只给本地化数值用（时间 / 字节数）。
 pub(crate) fn render(tr: Tr, t: &UiText, lang: &str) -> String {
@@ -68,7 +68,7 @@ pub(crate) fn render(tr: Tr, t: &UiText, lang: &str) -> String {
     }
 }
 
-/// 本地化数值（规则 4）。时间两档走 `js_sys::Date`（只在 wasm 里调用），结果按键缓存（[`cached_local`]）；字节数是纯函数。
+/// 本地化数值（规则 4）。时间两档走 `js_sys::Date`（只在 wasm 里调用），结果按键缓存（[`cached_local`]）；字节数是纯函数（一位小数在 wasm 里交给 JS `toFixed`，W-7）。
 /// 失败句拼宿主短因（`IpcResult.reason` / `IpcApplied.reason`；r13 b2-09、外审 U5）：有短因写 `why_key{err}`——通用短因
 /// `err.kind.other` 的「（悬停查看详情）」是给状态行写的，toast 没法悬停，换 toast 专用的 `err.kind.otherToast`（详情在宿主
 /// 日志）；其余交 `render`（`render(tr, reason, "")`：短因只有「键 / 原文」两种形状）。没有短因回 `plain()`（笼统那一句）。
@@ -151,7 +151,7 @@ const BYTE_UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
 /// 自动换单位、保留 1 位小数；按「保留 1 位之后」判进位（1023.96 KB 写 1.0 MB）。
 ///
 /// 数字格式照 `Intl.NumberFormat(locale)`：界面只有 zh-CN / en-US 两种语言，两者都是 `,` 千分位、`.` 小数点；
-/// 一位小数的舍入是精确十进制展开、平局取大（halfExpand），与 `toFixed` 同口径（[`to_fixed`]）。
+/// 一位小数的舍入是精确十进制展开、平局取大（halfExpand），与 `toFixed` 同口径（[`to_fixed1`]）。
 pub(crate) fn format_byte_count(bytes: f64) -> String {
     let value = if bytes.is_finite() {
         bytes.floor().max(0.0)
@@ -167,7 +167,23 @@ pub(crate) fn format_byte_count(bytes: f64) -> String {
         n /= 1024.0;
         unit += 1;
     }
-    format!("{} {}", group_thousands(&to_fixed(n, 1)), BYTE_UNITS[unit])
+    format!("{} {}", group_thousands(&to_fixed1(n)), BYTE_UNITS[unit])
+}
+
+/// `n.toFixed(1)`（wasm）：交给 JS `Number#toFixed`。W-7：`hm_contract::jsfmt::js_to_fixed` 走 Rust 的 `{:.*}`，会把
+/// flt2dec 链进悬浮层包（宿主文案经 [`render`] 进悬浮层）；位数 1 合法，JS 不会抛。
+#[cfg(target_arch = "wasm32")]
+fn to_fixed1(n: f64) -> String {
+    js_sys::Number::from(n)
+        .to_fixed(1)
+        .map(String::from)
+        .unwrap_or_default()
+}
+
+/// `n.toFixed(1)`（原生单测）：JS 不在，用逐位仿 JS 的 `js_to_fixed`（与宿主同一份，只编进原生目标）。
+#[cfg(not(target_arch = "wasm32"))]
+fn to_fixed1(n: f64) -> String {
+    crate::pages::to_fixed(n, 1)
 }
 
 /// 十进制串的整数部分加 `,` 千分位（`1023` → `1,023`、`1000.5` → `1,000.5`）。

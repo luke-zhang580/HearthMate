@@ -132,14 +132,10 @@ fn display_deck_name(tr: Tr, name: &str, game_type: Option<&str>, is_arena: bool
     arena.unwrap_or_else(|| tr.get("overlay.myDeck"))
 }
 
-/// JS `String(n)`（W-7：不链 Rust 浮点格式化）：整数直接按整数写；非整数交给 JS `Number#toString`。
-/// `DeckRecord.rate` 是宿主 `round(w / decided * 100)`，恒为整数。
+/// JS `String(n)`（W-7：不链 Rust 浮点格式化）：整数直接按整数写；非整数交给 JS `Number#toString`（全 crate 同一份
+/// [`crate::pages::js_num`]）。`DeckRecord.rate` 是宿主 `round(w / decided * 100)`，恒为整数。
 fn js_number(n: f64) -> String {
-    if n.is_finite() && n.fract() == 0.0 && n.abs() < 1e15 {
-        // 整数且在 i64 精度内：与 JS 同串（含 -0 → "0"）
-        return (n as i64).to_string();
-    }
-    crate::components::js_number_text(n)
+    crate::pages::js_num(n)
 }
 
 fn non_empty(s: Option<&str>) -> Option<&str> {

@@ -572,18 +572,20 @@ pub(crate) struct ZoomKeyInput<'a> {
     pub inner_h: f64,
 }
 
-/// 正文 zoom 的去重键：`explicit|fontScale|overlayScale|width|height|innerWxinnerH`。
-/// 数字用 Rust `Display`（整数值不带小数点，同 JS `String(1)`）。
+/// 正文 zoom 的去重键：`explicit|fontScale|overlayScale|width|height|innerWxinnerH`（TS 键的字段与顺序）。
+/// 只拿来与上一次的键比相等（`layout::enqueue_zoom`），不上 DOM、不跟 TS 比串：四个浮点按位（`to_bits`）写成整数——
+/// 不链 Rust 的 f64 格式化（W-7，同 `layout.rs` 的布局签名）。最短往返的 `Display` 本就与值一一对应，按位比相等与按串比
+/// 只差在 NaN 载荷（不同载荷的 NaN 按位算变了，多重算一次缩放，无害）。
 pub(crate) fn overlay_panel_zoom_key(i: &ZoomKeyInput<'_>) -> String {
     format!(
         "{}|{}|{}|{}|{}|{}x{}",
         u8::from(i.explicit_h),
-        i.font_scale,
-        i.overlay_scale,
+        i.font_scale.to_bits(),
+        i.overlay_scale.to_bits(),
         i.width,
         i.height,
-        i.inner_w,
-        i.inner_h
+        i.inner_w.to_bits(),
+        i.inner_h.to_bits()
     )
 }
 
@@ -1891,7 +1893,7 @@ mod tests {
 
     #[test]
     fn zoom_key_format() {
-        let k = overlay_panel_zoom_key(&ZoomKeyInput {
+        let base = ZoomKeyInput {
             explicit_h: true,
             font_scale: 1.0,
             overlay_scale: 1.5,
@@ -1899,8 +1901,67 @@ mod tests {
             height: "",
             inner_w: 1920.0,
             inner_h: 1080.0,
+        };
+        let k = overlay_panel_zoom_key(&base);
+        // 字段顺序同 TS 键；浮点按位写整数（W-7：不经 f64 格式化）
+        assert_eq!(
+            k,
+            format!(
+                "1|{}|{}|280px||{}x{}",
+                1.0_f64.to_bits(),
+                1.5_f64.to_bits(),
+                1920.0_f64.to_bits(),
+                1080.0_f64.to_bits()
+            )
+        );
+        let again = base;
+        assert_eq!(overlay_panel_zoom_key(&again), k, "同输入同键");
+        // 去重语义：任一字段变了键就变（含 ±0 之分，同改前 `Display` 的 "0" / "-0"）
+        let variants = [
+            ZoomKeyInput {
+                explicit_h: false,
+                ..base
+            },
+            ZoomKeyInput {
+                font_scale: 1.15,
+                ..base
+            },
+            // 相邻的下一个 f64：改前 `Display` 也能区分的最小改动
+            ZoomKeyInput {
+                overlay_scale: f64::from_bits(1.5_f64.to_bits() + 1),
+                ..base
+            },
+            ZoomKeyInput {
+                width: "281px",
+                ..base
+            },
+            ZoomKeyInput {
+                height: "300px",
+                ..base
+            },
+            ZoomKeyInput {
+                inner_w: 1919.5,
+                ..base
+            },
+            ZoomKeyInput {
+                inner_h: 1081.0,
+                ..base
+            },
+            ZoomKeyInput {
+                inner_w: 0.0,
+                ..base
+            },
+        ];
+        let mut keys: Vec<String> = variants.iter().map(overlay_panel_zoom_key).collect();
+        assert!(keys.iter().all(|v| *v != k), "{keys:?}");
+        let neg_zero = overlay_panel_zoom_key(&ZoomKeyInput {
+            inner_w: -0.0,
+            ..base
         });
-        assert_eq!(k, "1|1|1.5|280px||1920x1080");
+        assert_ne!(neg_zero, keys[7]);
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), variants.len(), "各变体互不相同");
     }
 
     /// overlayFp「turnProgressScale：0–100 → 0–1 并夹紧，非有限数归 0」逐点（r15-test-ledger G09：`small_helpers` 只取了
