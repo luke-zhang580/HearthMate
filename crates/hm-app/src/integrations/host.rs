@@ -35,7 +35,7 @@ pub struct IntegrationsState {
     /// OBS / Twitch / HTTP 覆盖页
     pub inner: Mutex<Integrations>,
     /// 覆盖页 token 的密钥库（Windows 凭据管理器 / 非 Windows 的明文回落）
-    pub secrets: Box<dyn super::secrets::SecretStore>,
+    pub secrets: Box<dyn crate::secrets::SecretStore>,
     /// 注入给集成的真值宿主
     pub host: Arc<dyn IntegrationHost>,
     /// Electron 版覆盖页 token 文件（`userData/http-overlay.token`，CR-38 迁移源）
@@ -64,10 +64,10 @@ impl OverlayTokenSession {
     /// 启动时覆盖页关着、之后再打开的用户则根本看不到这条提示。TS 只在创建实例时算一次。
     pub fn refresh(
         &mut self,
-        store: &dyn super::secrets::SecretStore,
+        store: &dyn crate::secrets::SecretStore,
         legacy_file: Option<&std::path::Path>,
     ) -> String {
-        let loaded = super::secrets::load_overlay_token(store, legacy_file, self.token.as_deref());
+        let loaded = crate::secrets::load_overlay_token(store, legacy_file, self.token.as_deref());
         if let Some(e) = &loaded.persist_error {
             // CR-40：写不进密钥库也沿用这一份（下次同步作为 in_memory 传回），不换新
             tracing::warn!("[integrations] 覆盖页 token 落盘失败，本会话沿用内存值：{e}");
@@ -96,9 +96,9 @@ impl IntegrationsState {
     pub fn new(app: &AppHandle, user_data: &std::path::Path) -> Self {
         Self {
             inner: Mutex::new(Integrations::default()),
-            secrets: super::secrets::open_default(user_data),
+            secrets: crate::secrets::open_default(user_data),
             host: Arc::new(AppHost { app: app.clone() }),
-            legacy_token_file: user_data.join(super::secrets::LEGACY_OVERLAY_TOKEN_FILE),
+            legacy_token_file: user_data.join(crate::secrets::LEGACY_OVERLAY_TOKEN_FILE),
             overlay_token: Mutex::new(OverlayTokenSession::default()),
         }
     }
@@ -222,7 +222,7 @@ pub fn publish_status(app: &AppHandle) -> bool {
     let frame = state.with(|i| i.status().frame());
     let changed = ctx.update_shell_plane(|p| p.integrations = frame);
     if changed {
-        crate::app::broadcast(app);
+        crate::bus::broadcast(app);
     }
     changed
 }
@@ -339,7 +339,7 @@ pub fn rotate_overlay_token(app: &AppHandle) -> Result<Option<String>, &'static 
     }
     if let Err(e) = state
         .secrets
-        .set(super::secrets::KEY_HTTP_OVERLAY_TOKEN, &token)
+        .set(crate::secrets::KEY_HTTP_OVERLAY_TOKEN, &token)
     {
         tracing::warn!("[integrations] token 落盘失败，回滚内存值：{e}");
         state.with(|i| {
@@ -372,11 +372,9 @@ mod tests {
 
     use super::{sync_integrations, IntegrationHost, OverlayTokenSession};
     use crate::integrations::{
-        http_overlay::new_token,
-        secrets::{MemoryStore, SecretStore as _, KEY_HTTP_OVERLAY_TOKEN},
-        test_host::StubHost,
-        Integrations, IntegrationsEnabled,
+        http_overlay::new_token, test_host::StubHost, Integrations, IntegrationsEnabled,
     };
+    use crate::secrets::{MemoryStore, SecretStore as _, KEY_HTTP_OVERLAY_TOKEN};
 
     fn free_port() -> u16 {
         std::net::TcpListener::bind(("127.0.0.1", 0))

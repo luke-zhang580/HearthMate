@@ -2,10 +2,13 @@
 //!
 //! WP-2C 分层归 L1 存储：W2 / P2-3（切法 B8）从 `src/integrations/secrets.rs` 整文件 `git mv` 到顶层，
 //! 老路径 `crate::integrations::secrets::…` 经 `integrations/mod.rs` 的 `pub use` 垫片照常解析，
-//! 调用方（`settings.rs`、`integrations/{host,twitch_auth}.rs`）由 W3 调用点包改到 `crate::secrets` 后删垫片。
-//! 本模块对 `integrations` 仍有出边：错误类型 [`IntegrationError`] 与覆盖页 token 的四个纯函数
-//! （`http_overlay::{new_token, normalize_or_new_token, token_is_well_formed, http_overlay_token_needs_persist}`）；
-//! 这两处不下沉，settings → secrets → integrations 照样成环，B8 切不断。
+//! 调用方里 `integrations/{host,twitch_auth}.rs` 已由 W3 / P3-4 改到 `crate::secrets`，`settings.rs` 归 W3 / P3-1；
+//! 两边合入后删垫片。
+//! W3 / P3-4 切掉了本模块对 `integrations` 的两条出边：错误类型 [`IntegrationError`] 提到 L0 叶子
+//! [`crate::integration_error`]；覆盖页 token 的四个函数里，纯判据（`TOKEN_HEX_LEN`、
+//! [`token_is_well_formed`]、[`http_overlay_token_needs_persist`]）下沉到 [`hm_domain::text`]，
+//! 要随机数的 [`new_token`] / [`normalize_or_new_token`] 搬进本模块（`http_overlay` 留 `pub use`）。
+//! 此后本模块只向下引用 L0（`integration_error`、`supervise`）与外部 crate。
 //!
 //! 需要长期保存的四个密钥：
 //!
@@ -49,7 +52,9 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use crate::integrations::IntegrationError;
+use hm_domain::text::{http_overlay_token_needs_persist, token_is_well_formed};
+
+use crate::integration_error::IntegrationError;
 
 /// Twitch 聊天令牌。
 pub const KEY_TWITCH_OAUTH: &str = "twitchOauth";
@@ -382,6 +387,27 @@ pub struct LoadedOverlayToken {
     pub read_error: Option<String>,
 }
 
+/// 生成 / 归一覆盖页 token：合法的 32 hex 转小写沿用，否则重新随机
+/// （`httpOverlay.ts:403` 构造函数与 `421 rotateToken` 同一口径）。
+///
+/// WP-2C W3 / P3-4 自 `integrations/http_overlay.rs` 搬来（那边留 `pub use`）。
+#[must_use]
+pub fn normalize_or_new_token(candidate: Option<&str>) -> String {
+    match candidate {
+        Some(t) if token_is_well_formed(t) => t.to_ascii_lowercase(),
+        _ => new_token(),
+    }
+}
+
+/// 新的随机覆盖页 token（16 字节 → 32 hex）。
+///
+/// WP-2C W3 / P3-4 自 `integrations/http_overlay.rs` 搬来（那边留 `pub use`）。
+#[must_use]
+pub fn new_token() -> String {
+    let bytes: [u8; 16] = rand::random();
+    hex::encode(bytes)
+}
+
 /// 取出（必要时生成并落盘）覆盖页 token。
 ///
 /// 对应 TS `mainIntegrations.ts:212 syncHttpOverlay` 的前半段：
@@ -390,8 +416,8 @@ pub struct LoadedOverlayToken {
 /// | --- | --- |
 /// | 读 `http-overlay.token` 文件 | [`SecretStore::get`]；密钥库里没有时回读 `legacy_file`（CR-38） |
 /// | `safeStorage:v1:` 密文解不开 → 重新生成 + `httpOverlayTokenReset` | 同（Electron 密文一律解不开，见模块头） |
-/// | 形状不合法 → 重新生成 | [`crate::integrations::http_overlay::normalize_or_new_token`] |
-/// | 内容变了才写盘 | [`crate::integrations::http_overlay::http_overlay_token_needs_persist`] |
+/// | 形状不合法 → 重新生成 | [`normalize_or_new_token`] |
+/// | 内容变了才写盘 | [`http_overlay_token_needs_persist`] |
 ///
 /// 取值优先级：密钥库里的合法 token → Electron 版旧文件 `userData/http-overlay.token`
 /// 里的合法明文（CR-38：迁进密钥库沿用，老用户 OBS 浏览器源地址不变；旧文件原样保留，
@@ -410,9 +436,6 @@ pub fn load_overlay_token(
     legacy_file: Option<&std::path::Path>,
     in_memory: Option<&str>,
 ) -> LoadedOverlayToken {
-    use crate::integrations::http_overlay::{
-        http_overlay_token_needs_persist, normalize_or_new_token, token_is_well_formed,
-    };
     let usable_of = |raw: Option<&str>| {
         raw.map(str::trim)
             .and_then(decode_settings_secret)
@@ -473,7 +496,7 @@ pub fn load_overlay_token(
 ///
 /// 写密钥库失败。
 pub fn rotate_overlay_token(store: &dyn SecretStore) -> Result<String, IntegrationError> {
-    let token = crate::integrations::http_overlay::new_token();
+    let token = new_token();
     store.set(KEY_HTTP_OVERLAY_TOKEN, &token)?;
     Ok(token)
 }
@@ -486,7 +509,7 @@ mod tests {
         KEY_HTTP_OVERLAY_TOKEN, KEY_OBS_PASSWORD, KEY_TWITCH_OAUTH,
     };
     use super::{IntegrationError, LEGACY_OVERLAY_TOKEN_FILE};
-    use crate::integrations::http_overlay::token_is_well_formed;
+    use hm_domain::text::token_is_well_formed;
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 

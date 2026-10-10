@@ -3,10 +3,14 @@
 //! - `has_windows_drive_prefix`、`decode_file_url`：自 hm-app `skin_presets.rs` 下沉（设置层升级旧
 //!   `file://C:/…`、皮肤预设与 IPC 校验的 `file://` 形状关共用）；
 //! - `url_userinfo_at` 及其两个私有判据：自 hm-app `logging.rs` 下沉（写入剥离、诊断包打码、日志脱敏
-//!   三道共用）。
+//!   三道共用）；
+//! - HTTP 覆盖页 token 的纯判据 `TOKEN_HEX_LEN`、`token_is_well_formed`、
+//!   `http_overlay_token_needs_persist`：自 hm-app `integrations/http_overlay.rs` 下沉（W3 / P3-4，
+//!   让 L1 的 `secrets` 不再引用 `integrations`）；要随机数的生成 / 归一进 hm-app `secrets.rs`。
 //!
-//! 原处改 `pub use`，`crate::skin_presets::…` / `crate::logging::…` 路径不变。`log_config.rs` 剩下的
-//! 函数都碰环境变量或文件（纯文本部分 W1 已进 `log_config_text`），这里没有要搬的。
+//! 原处改 `pub use`，`crate::skin_presets::…` / `crate::logging::…` / `crate::integrations::http_overlay::…`
+//! 路径不变。`log_config.rs` 剩下的函数都碰环境变量或文件（纯文本部分 W1 已进 `log_config_text`），
+//! 这里没有要搬的。
 
 use std::path::PathBuf;
 
@@ -150,4 +154,20 @@ fn starts_with_host_port(s: &str) -> bool {
 /// 主机名里可能出现的字节：字母数字、`-._~`、百分号编码，以及国际化域名的非 ASCII 字节。
 fn is_host_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'%') || b >= 0x80
+}
+
+/// HTTP 覆盖页 token 的十六进制长度（16 字节随机数）。
+pub const TOKEN_HEX_LEN: usize = 32;
+
+/// HTTP 覆盖页 token 合法形状：32 位十六进制（大小写不限）。
+#[must_use]
+pub fn token_is_well_formed(token: &str) -> bool {
+    token.len() == TOKEN_HEX_LEN && token.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// 磁盘上的 token 与内存不一致才重写，避免每次 sync 都打盘
+/// （`httpOverlay.ts:78 httpOverlayTokenNeedsPersist`）。
+#[must_use]
+pub fn http_overlay_token_needs_persist(has_store: bool, persisted: &str, current: &str) -> bool {
+    has_store && persisted != current
 }
