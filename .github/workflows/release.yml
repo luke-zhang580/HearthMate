@@ -1,10 +1,8 @@
 # 发布流水线（EN-11）：推 `v*` tag → 断言版本一致 → 出 msi + nsis → SHA256SUMS → draft Release。
 #
-# - 版本号：tag（去掉 v）== package.json == Cargo 工作区 == crates/hm-app/tauri.conf.json，
-#   由 scripts/check-versions.mjs 断言（三方一致平时也由 npm run build 末步的
-#   verify-production-build 锁住，这里只多一条 tag）；
-#   r15-ci-steps 起 build 作业另跑 `cargo xtask versions --tag`（真源只认 Cargo 工作区，package.json 在时一并对拍），
-#   两版并存到 r15-de-npm，届时删 JS 那一步与 package.json 一起退场；
+# - 版本号：tag（去掉 v）== Cargo 工作区 == crates/hm-app/tauri.conf.json，由 `cargo xtask versions --tag` 断言
+#   （三方一致平时也由构建链末步 verify-bundle 锁住，这里只多一条 tag）；2026-10-10（r15）起 JS 版断言与
+#   JS 依赖清单一起退场；
 # - 只建 **draft**：人看过产物与校验和再手动发布。更新检查读的是 `releases/latest`，
 #   draft 不算 latest，所以流水线跑完不会立刻把用户推到新版本；
 # - 签名维持非目标（ROADMAP §5）：安装包未签名，SmartScreen 会提示，发布说明里写明；
@@ -15,12 +13,11 @@
 #   几秒钟，不重跑任何门禁）。所以要**先推分支、等 CI 全绿，再打 tag**；rust.yml 对纯文档提交不触发、
 #   cascade-smoke-rs.yml 只按路径触发，tag 要打在跑过它们的提交上（发版提交改了版本号——含
 #   crates/hm-app/tauri.conf.json，在两者的触发范围里——自然会触发）。CI 没跑完就打了 tag：等它绿了
-#   在 Actions 页面 Re-run 本工作流即可。windows-verify.yml 也在 v* tag 上触发，与发版并行，不在断言里；
-#   cascade-smoke.yml（JS 版冒烟）仍可选，也不在断言里。
+#   在 Actions 页面 Re-run 本工作流即可。windows-verify.yml 也在 v* tag 上触发，与发版并行，不在断言里。
 # - E1-01：写权限与构建代码隔离。build 作业只读令牌、检出不留凭据（persist-credentials: false）、
 #   不读写任何缓存（不复用缓存里的 cargo-tauri 与依赖产物），出包 + SHA256SUMS 后只传 workflow
 #   artifact；publish 作业才有 contents: write，它不检出代码、不跑任何构建脚本，只下载 artifact、
-#   核对 SHA256SUMS、gh release create。600 多个 crate 的 build.rs / proc-macro、npm 构建脚本、
+#   核对 SHA256SUMS、gh release create。600 多个 crate 的 build.rs / proc-macro、trunk / xtask 构建任务、
 #   tauri-cli 任何一个被投毒，都拿不到能改 Release 的令牌。
 # - tag 名一律经 env 交给脚本（E1-02），不把 `${{ github.ref_name }}` 直接内插进 shell。
 #
@@ -107,12 +104,13 @@ jobs:
   # IR2-B-01：发版前自己把金标审计按**全部历史**跑一遍，与分支拓扑、「哪次推送的检查最新」无关。
   # ci-gate 只认 tag 提交上每个检查名最新的一次：越界 bless 若在别的分支推送时红过、又经合并推送
   # 在另一次检查里判绿（IR-G2-02 之后 push 口径排除远端其它分支，合并即可洗绿），ci-gate 看到的是
-  # 绿的那次。这里不看任何历史检查结论，直接逐提交重审；只要 Node + git 历史，不装 Rust、不跑构建。
-  # 已推送的越界提交只能在 fixtures/golden/AUDIT.waive 登记豁免（见 golden-diff-check.mjs）。
+  # 绿的那次。这里不看任何历史检查结论，直接逐提交重审；只装钉版 Rust 工具链 + 编 xtask（只 regex / serde_json 两个
+  # 依赖），不跑构建、不读写缓存（同 build 作业的 E1-01 口径，冷编 1–2 分钟）——10 → 15，超时只是止损上限。
+  # 已推送的越界提交只能在 fixtures/golden/AUDIT.waive 登记豁免（见 xtask/src/tasks/golden_diff.rs）。
   golden-audit:
     name: golden bless audit (full history)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -121,17 +119,18 @@ jobs:
           # 逐提交审计要完整历史；令牌不留在 .git/config
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - name: Read pinned toolchain
+        id: toolchain
+        shell: bash
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master @ 2026-09-12
         with:
-          node-version-file: .nvmrc
-          # setup-node v5+ 见 package.json 的 packageManager 字段就自动开依赖缓存；本步原本不读写缓存，显式关掉保持原样
-          package-manager-cache: false
-      - name: golden-diff-check --audit --full
-        run: node scripts/golden-diff-check.mjs --audit --full
-      # r15-ci-steps：本作业暂不并跑 xtask 版。ciWorkflows 的 IR2-B-01 锁断言这一作业只装 Node、不出现任何构建工具
-      # 调用（作业块按原文匹配，注释也算）；push 期的同一审计已在 rust.yml golden-audit 作业里并跑 xtask 版。
-      # r15-de-npm（收尾）：随该 TS 锁一起，把 setup-node 与本步换成「Read pinned toolchain」+ dtolnay 工具链 +
-      # `xtask golden-diff --audit --full`（不读写缓存，同 build 作业的 E1-01 口径），本作业的头注释同改。
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      # 先按 --locked 编（cargo xtask 别名不带 --locked）
+      - name: Build xtask
+        run: cargo build --locked -p xtask
+      - name: golden-diff --audit --full
+        run: cargo xtask golden-diff --audit --full
 
   build:
     name: build installers (windows)
@@ -147,22 +146,7 @@ jobs:
         with:
           # 令牌不写进 .git/config（checkout 缺省会留到作业结束），后面跑的构建代码读不到
           persist-credentials: false
-      # 不开 cache: npm：发版作业不读写任何缓存（缓存可能由别的作业写入）
-      # r15-de-npm 删（§3.3 步骤 4）：连同下面的 JS 版本断言与 Install node deps
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .nvmrc
-          # setup-node v5+ 见 package.json 的 packageManager 字段就自动开依赖缓存；本步原本不读写缓存，显式关掉保持原样
-          package-manager-cache: false
-      # 最先断言：版本不一致（含 MSI 不收的预发行号，E1-03）时不值得花二十分钟编译
-      # r15-de-npm 删本步：由装好工具链之后的「(xtask)」版接替（那时它就是作业里第一个跑的检查）
-      - name: Verify tag == package.json == Cargo == tauri.conf
-        shell: bash
-        env:
-          TAG: ${{ github.ref_name }}
-        run: node scripts/check-versions.mjs --tag "$TAG"
-      - name: Install node deps
-        run: npm ci --ignore-scripts
+      # 发版作业不读写任何缓存（缓存可能由别的作业写入）
       - name: Read pinned toolchain
         id: toolchain
         shell: bash
@@ -172,21 +156,20 @@ jobs:
           toolchain: ${{ steps.toolchain.outputs.channel }}
           # hm-ui 主窗包（r13 w3-switch）
           targets: wasm32-unknown-unknown
-      # r15-ci-steps（§3.3 步骤 1 并存期）：版本断言的 xtask 版，紧跟工具链之后、仍在源码装 trunk / tauri-cli 之前，
-      # 版本不一致照样在花大钱之前红。xtask 冷编（本作业不读写缓存，E1-01）在 2 核 Windows 上约 1–2 分钟，只有
-      # regex / serde_json 两个依赖；先按 --locked 编（cargo xtask 别名不带 --locked）。tag 名照旧只经 env 传。
-      # r15-de-npm 收尾：这两步保留（步骤名里的 package.json 届时去掉）。
+      # 最先断言：版本不一致（含 MSI 不收的预发行号，E1-03）时不值得花二十分钟编译。紧跟工具链之后、在源码装
+      # trunk / tauri-cli 之前，是作业里第一个跑的检查。xtask 冷编（本作业不读写缓存，E1-01）在 2 核 Windows 上约
+      # 1–2 分钟，只有 regex / serde_json 两个依赖；先按 --locked 编（cargo xtask 别名不带 --locked）。tag 名只经 env 传。
       - name: Build xtask
         run: cargo build --locked -p xtask
-      - name: Verify tag == package.json == Cargo == tauri.conf (xtask)
+      - name: Verify tag == Cargo == tauri.conf
         shell: bash
         env:
           TAG: ${{ github.ref_name }}
         run: cargo xtask versions --tag "$TAG"
-      # r13 w3-switch：主窗是 WASM，beforeBuildCommand 第一步 npm run build:ui 要 trunk（钉 0.21.14 = Trunk.toml 的
+      # r13 w3-switch：主窗是 WASM，beforeBuildCommand 第一步 cargo xtask build-ui 要 trunk（钉 0.21.14 = Trunk.toml 的
       # trunk-version >=0.21.14 实际所用版本）。本作业不读写缓存（E1-01），每次按 --locked 从 crates.io 源码装；
       # wasm-bindgen-cli 0.2.128 / binaryen version_123 由 trunk 构建时从 GitHub Releases 现下（同样不缓存）。
-      # CI 环境下 build:ui 自动加 --locked（crates/hm-ui/Cargo.lock 没跟上即红）。
+      # CI 环境下 build-ui 自动加 --locked（crates/hm-ui/Cargo.lock 没跟上即红）。
       - name: Install trunk
         run: cargo install trunk --version 0.21.14 --locked
       # 版本与 rust.yml 同一处（升级 tauri 时两处一起改；tauri 2.11.6 配 tauri-cli 2.11.5，后者是 2.x 最新稳定版）；
@@ -215,7 +198,7 @@ jobs:
           fi
           echo "HM_TWITCH_CLIENT_ID=$id" >> "$GITHUB_ENV"
           echo "已注入 HM_TWITCH_CLIENT_ID（${#id} 字符）"
-      # beforeBuildCommand 会先跑 `npm run build:ui && npm run build && npm run stage:tauri`（含 verify-production-build）
+      # beforeBuildCommand 会先跑 `cargo xtask build-ui && cargo xtask stage-tauri && cargo xtask verify-bundle`
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
       # C13（用户裁定 2026-10-10）：发布档保留 PDB（根 Cargo.toml [profile.release] 的 strip = "none" +
@@ -237,13 +220,8 @@ jobs:
             throw "$exe 里没有指向 hearthmate.pdb 的调试目录（被 strip 了？）"
           }
           Write-Host ("PDB：{0}，{1:N1} MiB（{2} 字节）" -f $pdb, ($len / 1MB), $len)
-      # E1-11：安装包体积预算（上限与理由见脚本头注释），超标不发版
-      # r15-de-npm 删本步（由下一步 xtask 版接替）
+      # E1-11：安装包体积预算（上限与理由见 xtask/src/tasks/installer_size.rs 头注释），超标不发版
       - name: Installer size budget
-        run: node scripts/check-installer-size.mjs target/release/bundle
-      # r15-ci-steps（§3.3 步骤 1 并存期）：上一步的 xtask 版，同一目录、同一份基线。r15-de-npm 收尾：本步保留；
-      # installerHardening 的 E1-11 断言按 JS 脚本路径找，随 TS 锁删或改锁本步
-      - name: Installer size budget (xtask)
         run: cargo xtask installer-size target/release/bundle
       # 收集产物 + SHA256SUMS（`sha256sum -c` 兼容格式：小写十六进制、两个空格、LF、无 BOM）
       - name: Collect installers and SHA256SUMS

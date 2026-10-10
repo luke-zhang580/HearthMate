@@ -8,14 +8,16 @@
 //! | fmt-hm-ui | `cargo fmt --manifest-path crates/hm-ui/Cargo.toml --all -- --check` | rust.yml linux（hm-ui 是独立工作区，根 fmt 不覆盖；U5 起单列） |
 //! | clippy | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`（含 xtask） | rust.yml linux |
 //! | clippy-hm-ui | hm-ui 按 `wasm32-unknown-unknown` 的 clippy `-D warnings` | rust.yml linux（外审 A4 起） |
-//! | lint-attrs | `cargo xtask lint-attrs` | （TS 时代由 npm test 的 rustLintAttrs 跑） |
+//! | lint-attrs | `cargo xtask lint-attrs` | rust.yml linux |
 //! | mod-cycles | `cargo xtask mod-cycles --check`（模块环棘轮，`xtask/mod-cycles.json`；WP-2C P0-1） | rust.yml linux |
 //! | i18n-audit | `cargo xtask i18n-audit --check` | ci.yml |
 //! | golden-diff | `cargo xtask golden-diff --audit --full`（push 审全部历史，同 CI push 口径） | rust.yml golden-audit |
 //! | notices | `cargo xtask notices --check`（cargo metadata，不编译） | rust.yml linux |
 //! | tests | `cargo xtask min-tests --run`（根工作区 + hm-ui 原生的 cargo test，再判用例数下限） | rust.yml linux（test） |
 //!
-//! CI 专属、本地不跑的：windows-gnu 交叉 clippy（要 mingw-w64）、覆盖率、出包与体积（要 release 产物）。
+//! CI 专属、本地不跑的：windows-gnu 交叉 clippy（要 mingw-w64）、覆盖率、出包与体积（要 release 产物）、去 npm 判据
+//! `cargo xtask de-npm-check`（rust.yml linux；r15 收尾期仓库里还有 TS 残留时它是红的，放进本地会挡住所有推送，
+//! 判据转绿后再议）。
 //! 「CI 有的门禁本地也要有」由本文件的 `ci_gates_are_covered` 用例锁住（接替 toolchainConfig 的 Q1 锁）。
 //!
 //! **重型任务**：clippy 与 cargo test 要编译整个工作区。共享开发机上先 `export HM_HEAVY=<全机锁脚本的路径>`：设了它，每个重型步骤（clippy、cargo test 的每一套）各自经它
@@ -251,7 +253,8 @@ mod tests {
 
     /// 接替 toolchainConfig「Q1：pre-push 与 CI 的门禁口径逐条一致」：rust.yml / ci.yml（push / PR 门禁）里
     /// 每一条 `cargo fmt|clippy|test` 都要么与本地某一步逐字相同，要么登记成 CI 专属并写明原因；
-    /// CI 里的 i18n 审计、金标审计、第三方声明核对、lint 属性守卫（JS 或 xtask 写法都认）、模块环棘轮本地都有对应步骤。
+    /// CI 里的 i18n 审计、金标审计、第三方声明核对、lint 属性守卫、模块环棘轮（只认 xtask 写法）本地都有对应步骤；
+    /// 去 npm 判据 de-npm-check 是 CI 专属（见模块头注释），这里只锁 rust.yml 确实在跑它。
     #[test]
     fn ci_gates_are_covered() {
         let root = util::repo_root().unwrap();
@@ -315,6 +318,11 @@ mod tests {
                 );
             }
         }
+        // 去 npm 判据（r15 ci-denpm 接入 rust.yml linux 作业）：CI 专属，但不许从 CI 里悄悄消失
+        assert!(
+            ci.contains("run: cargo xtask de-npm-check\n"),
+            "rust.yml 要跑 `cargo xtask de-npm-check`（去 npm 判据）"
+        );
         // fmt / clippy / test 三条 CI 主门禁必须逐字对上（不靠 CI 专属清单放过）
         for step in ["fmt", "clippy"] {
             assert!(ci.contains(&format!("run: {}", cargo_line(step))), "{step}");
