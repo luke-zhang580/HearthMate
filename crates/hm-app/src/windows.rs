@@ -42,10 +42,9 @@ pub enum WindowError {
     Tauri(#[from] tauri::Error),
 }
 
-/// 主窗 label（与 `tauri.conf.json` 一致）。
-pub const MAIN_LABEL: &str = "main";
-/// 全屏悬浮层 label（与 `capabilities/overlay.json` 一致）。
-pub const OVERLAY_LABEL: &str = "overlay";
+/// 主窗 / 全屏悬浮层 label：常量已下沉到 `hm_domain::labels`（WP-2C W1 / P1-1），此处 `pub use`，
+/// `crate::windows::MAIN_LABEL` 等调用路径不变。
+pub use hm_domain::labels::{MAIN_LABEL, OVERLAY_LABEL};
 
 /// 悬浮层 / 独立面板加载的页面，**相对 `build.frontendDist`**。
 ///
