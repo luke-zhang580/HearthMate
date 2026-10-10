@@ -1230,7 +1230,7 @@ pub enum HiddenReason {
 }
 
 /// 没有设置行的 `SETTING_SCHEMA` 键（表驱动测试：每个键恰好一行或在这里登记）。
-pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 29] = [
+pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 30] = [
     ("overlayPreview", HiddenReason::OtherSurface),
     ("counterModes", HiddenReason::OtherSurface),
     ("overlayPosDeck", HiddenReason::Geometry),
