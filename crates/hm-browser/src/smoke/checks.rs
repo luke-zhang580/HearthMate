@@ -57,6 +57,10 @@ pub enum CheckFn {
     W04,
     W05,
     W06,
+    W07,
+    W08,
+    W09,
+    W10,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -158,6 +162,31 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: true,
         run: CheckFn::W06,
     },
+    // A10 W-ovl2：悬浮层（WASM overlay.html）里余下 5 条 W 类锁的场景替代（见 [`super::wovl`]，W-10 一条替两条锁）
+    Check {
+        id: "A10-W-07",
+        title: "WASM 悬浮层战棋随从池：行进可见区才挂卡图背景、滚进来补上，行卸下后观察器不留脱离文档的行（C-41）",
+        needs_settings_schema: false,
+        run: CheckFn::W07,
+    },
+    Check {
+        id: "A10-W-08",
+        title: "WASM 悬浮层墓地：区块卸下期间换局（matchKey 变），重新挂上时两侧墓地回到展开；同局卸下再挂仍折叠（#103）",
+        needs_settings_schema: false,
+        run: CheckFn::W08,
+    },
+    Check {
+        id: "A10-W-09",
+        title: "WASM 悬浮层对手副标题：只改对手面板宽（overlaySizeOpp）也按新宽度重删 chip，不溢出（#66）",
+        needs_settings_schema: false,
+        run: CheckFn::W09,
+    },
+    Check {
+        id: "A10-W-10",
+        title: "WASM 悬浮层字体就绪：fonts.ready 落定后卡组 / 对手副标题 chip 与对手手牌标记按新字宽重量一次（r15 ②）",
+        needs_settings_schema: false,
+        run: CheckFn::W10,
+    },
 ];
 
 impl Smoke {
@@ -189,6 +218,10 @@ impl Smoke {
             CheckFn::W04 => self.w04().await,
             CheckFn::W05 => self.w05().await,
             CheckFn::W06 => self.w06().await,
+            CheckFn::W07 => self.w07().await,
+            CheckFn::W08 => self.w08().await,
+            CheckFn::W09 => self.w09().await,
+            CheckFn::W10 => self.w10().await,
         }
     }
 
@@ -1361,8 +1394,8 @@ mod tests {
 
     #[test]
     fn js_checks_keep_their_order_then_a10_scenarios() {
-        // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条
-        assert_eq!(CHECKS.len(), 26);
+        // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条
+        assert_eq!(CHECKS.len(), 30);
         assert_eq!(CHECKS.iter().filter(|c| c.needs_settings_schema).count(), 7);
         assert_eq!(CHECKS[14].id, "IR2-E-12/32");
         assert!(CHECKS[20..].iter().all(|c| c.id.starts_with("A10-W-")));

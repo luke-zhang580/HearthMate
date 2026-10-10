@@ -1,4 +1,0 @@
-crates/hm-ui/src/overlay/bg/pool.rs::pool_row_tiles_go_through_lazy_loader  # W 待 hm-browser 场景替代：酒馆池行滚进视口才挂卡图背景，行卸载后观察器不再观察它
-crates/hm-ui/src/overlay/hud/grave.rs::grave_reset_is_installed_by_the_resident_deck_panel  # W 待 hm-browser 场景替代：墓地区块卸下期间换局，重新挂上时两侧墓地回到展开
-crates/hm-ui/src/overlay/layout.rs::text_measuring_effects_track_the_settled_epoch  # W 待 hm-browser 场景替代：Web 字体晚到后卡组 / 对手副标题 chip 与对手手牌错排按真字体重量一次
-crates/hm-ui/src/overlay/opp/header.rs::chips_retrim_on_viewport_and_panel_size  # W 待 hm-browser 场景替代：拉宽 / 缩放对手面板或改客户区后，副标题 chip 按新宽度重删

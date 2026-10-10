@@ -353,22 +353,4 @@ mod tests {
             "先核对锚点再重涂"
         );
     }
-
-    /// A10 白名单：W 待 hm-browser 场景替代：首帧闸门全开、Web 字体晚到 → `fonts.ready` 落定后落位 / chip 量宽再补一轮。
-    ///
-    /// r15 ②（源码锁）：闸门全开后的下一帧等 `document.fonts.ready` 落定再补量；取不到时直接补量。
-    #[test]
-    fn page_settles_layout_after_fonts_are_ready() {
-        assert!(fn_body("page")
-            .contains("ready.on_all(|| request_animation_frame(settle_after_fonts))"));
-        let settle = fn_body("settle_after_fonts");
-        for needle in [
-            "\"fonts\"",
-            "\"ready\"",
-            "bridge::on_settle(",
-            "None => layout::settle_once()",
-        ] {
-            assert!(settle.contains(needle), "{needle}");
-        }
-    }
 }

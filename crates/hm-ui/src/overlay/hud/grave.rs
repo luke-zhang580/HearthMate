@@ -479,13 +479,4 @@ mod tests {
             "回到局外也是换局（TS 比 matchKey）"
         );
     }
-
-    /// A10 白名单：W 待 hm-browser 场景替代：墓地区块卸下期间换局，重新挂上时两侧墓地回到展开。
-    /// 源码锁（#103）：复位挂在常驻的卡组面板根组件里（区块可能跨局未挂；换局判定本身见 `grave_reset_only_on_a_new_match`）。
-    #[test]
-    fn grave_reset_is_installed_by_the_resident_deck_panel() {
-        let deck = include_str!("../deck/mod.rs");
-        let panel = deck.split("fn DeckPanel(").nth(1).unwrap_or_default();
-        assert!(panel.contains("install_grave_reset();"));
-    }
 }
