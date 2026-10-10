@@ -31,7 +31,8 @@
 //! 串行：它只在本模块取，取它之后才进设置串行闸；没有任何持着设置串行闸的路径会取它，不成环。两把都不进锁秩系统
 //! （[`crate::lock_order`] 模块头：只读 / 只换的叶子锁与「只在本模块最外层取」的闸不入秩）。
 //!
-//! 持着 `STORE_GATE` 不发网络请求（外部审阅 R5）：授权落盘先取登录名再取闸；续期先持闸读记录与令牌、放闸发请求（至多 15 s，
+//! 持着 `STORE_GATE` 不发网络请求（外部审阅 R5）：授权落盘先取登录名（至多 15 s）再取闸，取闸后核一次代号（持闸只短取流程槽
+//! 这把叶子锁），这期间已被取消 / 重新开始 / 断开就什么也不写（NEW-twitch-02）；续期先持闸读记录与令牌、放闸发请求（至多 15 s，
 //! 期间「断开」/ 授权落盘不被卡住），回来再取闸核对令牌与记录都没变才落盘，变了（断开 / 重新授权 / 手工换令牌）就丢掉这次结果。
 //! 续期线程发现的授权故障（[`ERR_REVOKED`] / [`ERR_REFRESH_LOST`]）记进流程槽（[`AuthFlow::flag`]），`status` 回包带出来，
 //! 设置页据此提示重新连接。
@@ -96,7 +97,8 @@ pub const ERR_NETWORK: &str = "network";
 pub const ERR_HTTP: &str = "http";
 /// 原因码：回包形状不对（缺字段、授权页不在白名单、令牌字符不合法、体过大）
 pub const ERR_BAD_REPLY: &str = "bad-reply";
-/// 原因码：当前没有等待中的流程（`open`）或流程已被新的 `start` 取代
+/// 原因码：当前没有等待中的流程（`open`）或流程已被新的 `start` / `cancel` / `disconnect` 取代（被顶掉的那次 `start`
+/// 一律回它，设置页显示「已被取消，或被新的连接请求取代」，外部审阅 R12）
 pub const ERR_NOT_WAITING: &str = "not-waiting";
 /// 原因码：系统浏览器打不开
 pub const ERR_OPEN: &str = "open";
@@ -810,7 +812,8 @@ pub struct PollJob {
 ///
 /// # Errors
 ///
-/// 原因码：[`ERR_NETWORK`] / [`ERR_HTTP`] / [`ERR_BAD_REPLY`]；申请期间又来了一次 `start` 回 [`ERR_NOT_WAITING`]。
+/// 原因码：[`ERR_NETWORK`] / [`ERR_HTTP`] / [`ERR_BAD_REPLY`]；申请期间又来了一次 `start`（或 `cancel` / `disconnect`）
+/// 回 [`ERR_NOT_WAITING`]——申请本身失败了也回它（这一轮已被取代，失败原因不再相干；外部审阅 R12）。
 pub fn begin(
     flow: &AuthFlow,
     client_id: &str,
@@ -824,7 +827,11 @@ pub fn begin(
     let device = match started {
         Ok(device) => device,
         Err(code) => {
-            flow.finish(generation, TwitchAuthPhase::Error, Some(code));
+            // 代号已变时 `finish` 不动槽、回 `Idle`
+            if flow.finish(generation, TwitchAuthPhase::Error, Some(code)) == TwitchAuthPhase::Idle
+            {
+                return Err(ERR_NOT_WAITING);
+            }
             return Err(code);
         }
     };
@@ -904,8 +911,12 @@ pub fn poll_until_done(
                 if !flow.is_current(generation) {
                     return TwitchAuthPhase::Idle;
                 }
-                return match store_grant(&grant, http, store) {
-                    Ok(()) => flow.finish(generation, TwitchAuthPhase::Success, None),
+                return match store_grant(flow, generation, &grant, http, store) {
+                    Ok(GrantStep::Stored) => {
+                        flow.finish(generation, TwitchAuthPhase::Success, None)
+                    }
+                    // 取登录名期间被取消 / 重新开始 / 断开：什么也没写，槽归新的一轮
+                    Ok(GrantStep::Superseded) => TwitchAuthPhase::Idle,
                     Err(code) => flow.finish(generation, TwitchAuthPhase::Error, Some(code)),
                 };
             }
@@ -924,19 +935,36 @@ fn fetch_login(http: &dyn TokenHttp, access_token: &str) -> Option<String> {
         .map(str::to_ascii_lowercase)
 }
 
-/// 授权成功：写令牌（与频道 / 登录名补丁）→ 写续期记录。令牌写不进回 `write`；记录写不进只记日志（令牌照用，`autoRefresh`
-/// 为假，过期后要重新连接）。
+/// 授权落盘的结论（[`store_grant`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantStep {
+    /// 令牌已写进设置（续期记录没存下只记日志）
+    Stored,
+    /// 取登录名期间（不持闸，至多 15 s）这一轮已被取消 / 新的 `start` / 断开取代：什么也不写（NEW-twitch-02）
+    Superseded,
+}
+
+/// 授权成功：取登录名（不持闸）→ 取闸 → 核 `generation` 仍是当前一轮 → 写令牌（与频道 / 登录名补丁）→ 写续期记录。
+/// 代号已变回 [`GrantStep::Superseded`]、什么也不写（同续期的 [`RefreshStep::Superseded`]）；令牌写不进回 `write`；
+/// 记录写不进只记日志（令牌照用，`autoRefresh` 为假，过期后要重新连接）。
+///
+/// 锁：`STORE_GATE` 在外；核代号时持闸短取流程槽（叶子锁，不取别的锁），放开后才写设置（设置串行闸 / 凭据库在闸内）。
 ///
 /// # Errors
 ///
 /// [`ERR_WRITE`]。
 pub fn store_grant(
+    flow: &AuthFlow,
+    generation: u64,
     grant: &TokenGrant,
     http: &dyn TokenHttp,
     store: &dyn AuthStore,
-) -> Result<(), &'static str> {
+) -> Result<GrantStep, &'static str> {
     let login = fetch_login(http, &grant.access_token);
     let _gate = store_gate();
+    if !flow.is_current(generation) {
+        return Ok(GrantStep::Superseded);
+    }
     let id = store.identity();
     let patch = grant_patch(&grant.access_token, &id.channel, &id.nick, login.as_deref());
     store.write_settings(&patch)?;
@@ -947,7 +975,7 @@ pub fn store_grant(
     if let Err(code) = saved {
         tracing::warn!("[twitch-auth] 续期记录没存下（{code}）：令牌照用，过期后需重新连接");
     }
-    Ok(())
+    Ok(GrantStep::Stored)
 }
 
 /* ───────────────────────────── 续期 ───────────────────────────── */
@@ -1454,13 +1482,15 @@ mod tests {
     }
 
     /// 脚本桩：按顺序吐预设回包（吐完回 `network`），记下每次发出的请求；`cancel_at = (n, flow)` 时在第 n 次
-    /// POST 返回之前取消流程（模拟「令牌已到手、用户先点了取消」）。
+    /// POST 返回之前取消流程（模拟「令牌已到手、用户先点了取消」）；`reset_on_validate` 时在取登录名返回之前取消流程
+    /// （模拟「`fetch_login` 那至多 15 s 里用户取消 / 重新开始」，NEW-twitch-02）。
     #[derive(Debug, Default)]
     struct ScriptHttp {
         posts: Mutex<VecDeque<Result<(u16, String), &'static str>>>,
         validate: Mutex<Option<(u16, String)>>,
         sent: Mutex<Vec<String>>,
         cancel_at: Option<(usize, Arc<AuthFlow>)>,
+        reset_on_validate: Option<Arc<AuthFlow>>,
     }
 
     impl ScriptHttp {
@@ -1497,6 +1527,9 @@ mod tests {
 
         fn get_oauth(&self, url: &str, _access_token: &str) -> Result<(u16, String), &'static str> {
             assert_eq!(url, VALIDATE_URL);
+            if let Some(flow) = &self.reset_on_validate {
+                flow.reset();
+            }
             lock(&self.validate).clone().ok_or(ERR_NETWORK)
         }
     }
@@ -2093,6 +2126,83 @@ mod tests {
             TwitchAuthPhase::Idle
         );
         assert_eq!(http.sent().len(), 1);
+    }
+
+    /// NEW-twitch-02：令牌到手后取登录名（不持闸、至多 15 s）期间用户取消 / 重新开始——取闸后核代号已过期，旧一轮的令牌与
+    /// 续期记录都不落盘、结论为被取代，槽留给新的一轮；代号仍是当前的才照写。
+    #[test]
+    fn grant_superseded_while_fetching_login_writes_nothing() {
+        let flow = Arc::new(AuthFlow::new());
+        let mut http = ScriptHttp::new(vec![
+            reply(200, device_body()),
+            reply(
+                200,
+                json!({ "access_token": "tok1", "refresh_token": "r1", "expires_in": 14400 }),
+            ),
+        ]);
+        *lock(&http.validate) = Some((200, json!({ "login": "Streamer" }).to_string()));
+        http.reset_on_validate = Some(Arc::clone(&flow));
+        let store = MemStore::default();
+        let job = begin(&flow, "cid", &http, &store).expect("申请设备码");
+        assert_eq!(
+            poll_until_done(&flow, &job, "cid", &http, &store),
+            TwitchAuthPhase::Idle
+        );
+        assert_eq!(
+            flow.view(store.now_ms()).phase,
+            TwitchAuthPhase::Idle,
+            "不把新一轮的槽记成成功"
+        );
+        assert!(store.writes().is_empty(), "被取代的一轮不写令牌");
+        assert!(store.record().is_none(), "也不写续期记录");
+
+        // 直接调：取闸后代号已过期 → 不写、回被取代；仍是当前一轮 → 照写
+        let grant = TokenGrant {
+            access_token: "tok2".to_owned(),
+            refresh_token: Some("r2".to_owned()),
+            expires_in_s: 3600,
+        };
+        let http = ScriptHttp::new(Vec::new());
+        let stale = flow.reset();
+        let current = flow.reset();
+        assert_eq!(
+            store_grant(&flow, stale, &grant, &http, &store),
+            Ok(GrantStep::Superseded)
+        );
+        assert!(store.writes().is_empty());
+        assert!(store.record().is_none());
+        assert_eq!(
+            store_grant(&flow, current, &grant, &http, &store),
+            Ok(GrantStep::Stored)
+        );
+        assert_eq!(store.identity().oauth, "oauth:tok2");
+        assert!(store.record().is_some());
+    }
+
+    /// R12：申请设备码期间被新的 `start`（或取消 / 断开）顶掉——被顶掉的一轮回 `not-waiting`（申请本身失败了也一样，
+    /// 不再报网络 / HTTP 之类的不相干原因），不动新一轮的槽；回包带这个码，设置页据此显示「已被取消，或被新的连接请求取代」。
+    #[test]
+    fn superseded_begin_reports_not_waiting() {
+        let flow = Arc::new(AuthFlow::new());
+        let store = MemStore::default();
+        let mut http = ScriptHttp::new(vec![reply(200, device_body())]);
+        http.cancel_at = Some((1, Arc::clone(&flow)));
+        assert_eq!(begin(&flow, "cid", &http, &store), Err(ERR_NOT_WAITING));
+        let mut http = ScriptHttp::new(vec![reply(400, json!({ "message": "invalid client" }))]);
+        http.cancel_at = Some((1, Arc::clone(&flow)));
+        assert_eq!(
+            begin(&flow, "cid", &http, &store),
+            Err(ERR_NOT_WAITING),
+            "申请失败也按被取代报"
+        );
+        let view = flow.view(0);
+        assert_eq!(
+            (view.phase, view.error),
+            (TwitchAuthPhase::Idle, None),
+            "新一轮的槽不被旧一轮的失败盖掉"
+        );
+        let r = reply_of(&view, false, Some(ERR_NOT_WAITING), false);
+        assert_eq!((r.ok, r.error.as_deref()), (false, Some(ERR_NOT_WAITING)));
     }
 
     #[test]

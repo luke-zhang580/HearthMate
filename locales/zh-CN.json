@@ -457,6 +457,7 @@
   "settings.streamer.twitchReasonWrite": "令牌没能保存到设置",
   "settings.streamer.twitchReasonSecret": "Windows 凭据管理器读写失败",
   "settings.streamer.twitchReasonIpc": "界面没能联系上 HearthMate 后台",
+  "settings.streamer.twitchReasonSuperseded": "已被取消，或被新的连接请求取代",
   "settings.streamer.twitchReasonUnknown": "原因不明",
   "settings.streamer.httpOverlayEnabled": "启用 OBS 浏览器源服务",
   "settings.streamer.httpOverlayPort": "浏览器源端口",

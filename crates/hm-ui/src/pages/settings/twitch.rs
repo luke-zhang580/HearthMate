@@ -224,9 +224,11 @@ pub(super) fn refusal_key(action: TwitchAuthAction, error: Option<&str>) -> Opti
 }
 
 /// 原因码 → 一句短因的文案键（外部审阅 R12：原始码不直接给用户看）。宿主的原因码见契约 `TwitchAuthReply.error`；`ipc` 是本页
-/// 桥失败时自记的；认不出的（含空码、失败信封的 `forbidden` / `invalid`）给通用句。
+/// 桥失败时自记的；`not-waiting` 落到状态槽只会是被顶掉的那次 `start`（`open` / `cancel` 的这个码另走 [`refusal_key`]），
+/// 给「已被取消，或被新的连接请求取代」；认不出的（含空码、失败信封的 `forbidden` / `invalid`）给通用句。
 pub(super) fn reason_key(code: Option<&str>) -> &'static str {
     match code {
+        Some("not-waiting") => "settings.streamer.twitchReasonSuperseded",
         Some("network") => "settings.streamer.twitchReasonNetwork",
         Some("http") => "settings.streamer.twitchReasonHttp",
         Some("bad-reply") => "settings.streamer.twitchReasonBadReply",
@@ -697,6 +699,19 @@ mod tests {
             (P::Error, Some("no-client-id"))
         );
         assert_eq!(show_of(&f, false, 0.0), Show::NoClientId);
+        // R12：被顶掉的那次 start（宿主回 not-waiting，阶段 / 代码是新一轮的）按失败显示，短因是「被取代」而非「原因不明」
+        let superseded = TwitchAuthReply {
+            ok: false,
+            error: Some("not-waiting".to_owned()),
+            ..waiting(Some("NEW-CODE"), Some(1800))
+        };
+        let s = absorb(&Flow::default(), A::Start, &superseded, 0.0);
+        assert_eq!(show_of(&s, false, 0.0), Show::Failed);
+        assert_eq!(
+            reason_key(s.error.as_deref()),
+            "settings.streamer.twitchReasonSuperseded"
+        );
+        assert_eq!(s.user_code, None, "不接新一轮的代码");
         let open = TwitchAuthReply {
             error: Some("open".to_owned()),
             ..waiting(Some("C"), Some(60))
@@ -875,6 +890,7 @@ mod tests {
             ("write", "settings.streamer.twitchReasonWrite"),
             ("secret", "settings.streamer.twitchReasonSecret"),
             ("ipc", "settings.streamer.twitchReasonIpc"),
+            ("not-waiting", "settings.streamer.twitchReasonSuperseded"),
         ];
         for (code, key) in known {
             assert_eq!(reason_key(Some(code)), key, "{code}");
@@ -899,7 +915,13 @@ mod tests {
             let dict: std::collections::HashMap<String, String> =
                 serde_json::from_str(raw).expect("字典");
             let dict = crate::i18n::I18n::new(lang.to_owned(), dict);
-            for code in [Some("network"), Some("bad-reply"), Some("ipc"), None] {
+            for code in [
+                Some("network"),
+                Some("bad-reply"),
+                Some("ipc"),
+                Some("not-waiting"),
+                None,
+            ] {
                 let key = reason_key(code);
                 assert!(dict.has(key), "{lang} 缺 {key}");
                 let reason = dict.text(key);
