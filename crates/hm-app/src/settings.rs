@@ -103,9 +103,9 @@ pub trait SecretStore: std::fmt::Debug + Send + Sync {
     fn set(&self, key: &str, value: &str) -> Result<(), String>;
 }
 
-/// Windows 凭据管理器（`keyring`）：薄包装 [`crate::integrations::secrets::KeyringStore`]
+/// Windows 凭据管理器（`keyring`）：薄包装 [`crate::secrets::KeyringStore`]
 /// （E1-10 / IR2-J-17：`keyring::Entry` 只在那一处构造，两套门面不再各写一份；Target Name 形态
-/// `<key>.HearthMate` 见 [`crate::integrations::secrets::KEYRING_SERVICE`]）。
+/// `<key>.HearthMate` 见 [`crate::secrets::KEYRING_SERVICE`]）。
 #[cfg(windows)]
 #[derive(Debug, Default)]
 pub struct KeyringSecretStore;
@@ -117,18 +117,16 @@ impl SecretStore for KeyringSecretStore {
     }
 
     fn get(&self, key: &str) -> Result<Option<String>, String> {
-        use crate::integrations::secrets::SecretStore as _;
-        crate::integrations::secrets::KeyringStore
-            .get(key)
-            .map_err(|e| {
-                tracing::warn!("[settings] 读凭据失败 {key}: {e}");
-                keyring_error_detail(e)
-            })
+        use crate::secrets::SecretStore as _;
+        crate::secrets::KeyringStore.get(key).map_err(|e| {
+            tracing::warn!("[settings] 读凭据失败 {key}: {e}");
+            keyring_error_detail(e)
+        })
     }
 
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
-        use crate::integrations::secrets::SecretStore as _;
-        let store = crate::integrations::secrets::KeyringStore;
+        use crate::secrets::SecretStore as _;
+        let store = crate::secrets::KeyringStore;
         // 空串 = 删除（不存在视为成功，与旧实现同）
         if value.is_empty() {
             store.delete(key)
@@ -151,19 +149,19 @@ fn keyring_error_detail(e: crate::integrations::IntegrationError) -> String {
 /// Linux 开发宿主的回落：`<userData>/secrets.json`，**明文**。
 ///
 /// 只为让 Linux 上的端到端能跑通；生产目标平台是 Windows，那条路走凭据管理器。
-/// 文件实现与集成那一侧共用 [`crate::integrations::secrets::FileStore`]（E1-10）：同一个文件、
+/// 文件实现与集成那一侧共用 [`crate::secrets::FileStore`]（E1-10）：同一个文件、
 /// 同一把进程内互斥、`0600` 创建。旧实现自己走设置的原子写（按 umask 建文件），两套门面
 /// 各自读改写同一个文件，并发时互相覆盖对方的键。
 #[derive(Debug)]
 pub struct FileSecretStore {
-    inner: crate::integrations::secrets::FileStore,
+    inner: crate::secrets::FileStore,
 }
 
 impl FileSecretStore {
     #[must_use]
     pub fn new(user_data_dir: &Path) -> Self {
         FileSecretStore {
-            inner: crate::integrations::secrets::FileStore::in_dir(user_data_dir),
+            inner: crate::secrets::FileStore::in_dir(user_data_dir),
         }
     }
 }
@@ -174,7 +172,7 @@ impl SecretStore for FileSecretStore {
     }
 
     fn get(&self, key: &str) -> Result<Option<String>, String> {
-        use crate::integrations::secrets::SecretStore as _;
+        use crate::secrets::SecretStore as _;
         self.inner.get(key).map_err(|e| {
             tracing::warn!("[settings] 读密钥文件失败 {key}: {e}");
             e.to_string()
@@ -182,7 +180,7 @@ impl SecretStore for FileSecretStore {
     }
 
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
-        use crate::integrations::secrets::SecretStore as _;
+        use crate::secrets::SecretStore as _;
         if value.is_empty() {
             self.inner.delete(key)
         } else {
@@ -1136,6 +1134,27 @@ impl SettingsStore {
     }
 }
 
+/// 状态页 / 首启引导的设置读取口（WP-2C W3 / P3-1）：`StatusFlags::from_settings` 与
+/// `StatusPageSettings::from_settings` 下沉到 hm-domain 后改为泛型 `S: SettingsView`，这里转调同名固有方法
+/// （`click_through_locked` 是叠首启预览临时解锁后的生效值）。
+impl hm_domain::status_input::SettingsView for SettingsStore {
+    fn get(&self, key: &str) -> Option<&Value> {
+        SettingsStore::get(self, key)
+    }
+
+    fn flag(&self, key: &str) -> bool {
+        SettingsStore::flag(self, key)
+    }
+
+    fn text(&self, key: &str) -> &str {
+        SettingsStore::text(self, key)
+    }
+
+    fn click_through_locked(&self) -> bool {
+        SettingsStore::click_through_locked(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1150,7 +1169,7 @@ mod tests {
     }
 
     /// A10 白名单：凭据只有一个构造点（安全不变量，按整个 crate 扫描、不写死文件名；§3.1 建议日后挪 xtask / clippy `disallowed-methods`）。
-    /// IR2-J-17：`keyring::Entry` 在 hm-app 里只有一个构造点（`integrations::secrets::KeyringStore`），
+    /// IR2-J-17：`keyring::Entry` 在 hm-app 里只有一个构造点（`secrets::KeyringStore`），
     /// 设置那一侧委托过去；两侧服务名同源。（原「Target Name 注释写对形态」的注释文本锁 A10 已删。）
     #[test]
     fn keyring_entries_are_built_in_one_place() {
@@ -1184,7 +1203,7 @@ mod tests {
         assert!(hits[0].contains("secrets.rs×1"), "{hits:?}");
         assert_eq!(
             crate::paths::PRODUCT_NAME,
-            crate::integrations::secrets::KEYRING_SERVICE,
+            crate::secrets::KEYRING_SERVICE,
             "两侧服务名同源"
         );
     }
@@ -1310,7 +1329,7 @@ mod tests {
     #[test]
     fn settings_and_integration_secret_facades_do_not_clobber_each_other() {
         use super::SecretStore as _;
-        use crate::integrations::secrets::{FileStore, SecretStore as _};
+        use crate::secrets::{FileStore, SecretStore as _};
         let dir = tempfile::tempdir().expect("临时目录");
         let path = dir.path().to_path_buf();
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
