@@ -213,6 +213,10 @@ fn start_data(
                 });
                 match state {
                     Some(state) if !state.i18n.is_empty() => {
+                        // `<html lang>` 随宿主语言（boot.rs 只按 URL 参数写了缺省；UI10 按 `html[lang^='zh']` 换字体栈）
+                        if !state.lang.is_empty() {
+                            crate::boot::set_root_attr("lang", &state.lang);
+                        }
                         tr.set(I18n::new(state.lang, state.i18n))
                     }
                     _ => leptos::logging::warn!("[hm-ui] get_state 没有带回字典"),
