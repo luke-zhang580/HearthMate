@@ -280,7 +280,7 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
     });
     on_cleanup(clear_mask_timer);
 
-    // 落位：只给显示着的那片写；每帧都算（待回显超时要靠后续帧收敛，同 TS 每帧 render）
+    // 落位：只给显示着的那片写。TS 每帧 render 都算；这里按下面的键早退，待回显超时经拖拽纪元收敛
     let warned_main = Cell::new(false);
     let warned_bg = Cell::new(false);
     // ovl-early：显隐 / 客户区与缩放 / 两片位置 / 拖拽纪元（松手提交、待回显超时）都没变的帧不碰 DOM

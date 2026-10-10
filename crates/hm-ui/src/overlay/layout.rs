@@ -122,7 +122,8 @@ pub(crate) fn bind_panel(p: PanelName, node: NodeRef<leptos::html::Div>, resizab
             attach(p, el.unchecked_into::<HtmlElement>(), resizable, solo);
         }
     });
-    // 输入变了就排一次落位（TS 每帧 render 都落位；帧序号覆盖「隐藏 / 内容变化」这类不在下面几项里的输入）
+    // 输入变了就排一次落位（TS 每帧 render 都落位；这里订阅帧序号，但只在帧内容纪元 / 热键收起 / 客户区 / 拖拽纪元
+    // 变了时才排，见 `pass_step`）
     let size = window_size();
     Effect::new(move |prev| pass_step(prev, ctx.frame, ctx.ui.hotkey_hidden, &size, schedule_pass));
     on_cleanup(move || detach(p));

@@ -192,7 +192,10 @@ fn lock_pop_synergy(locked: bool) {
     });
 }
 
-/// 弹层收起（TS `onHide`）：摘高亮、丢缓存；内存悬停的缓存一并清空，下一帧重新取详情补涂。
+/// 弹层收起（TS `onHide`）：摘高亮、丢缓存；内存悬停的缓存一并清空，再排一次重涂重新取详情补涂。
+///
+/// 排重涂（work-fe ovl-early 预审 P3）：TS 与 06267e39 靠「下一帧」补涂内存读卡悬停；ovl-early 后只换 seq 的同内容帧
+/// 不再重涂，钉住大图 → 悬停手牌 → Ctrl / Esc 收起后面板会一直没有悬停高亮，直到下次内容变化。
 fn on_pop_hide() {
     ZOOM.with_borrow_mut(|z| {
         z.pop = None;
@@ -200,6 +203,7 @@ fn on_pop_hide() {
         z.mem_keys = None;
     });
     clear_synergy();
+    super::request_repaint(false);
 }
 
 /// 帧里的内存读卡悬停卡：`None` = 还没有帧；`Some(None)` = 帧里没有悬停卡。
