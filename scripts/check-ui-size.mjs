@@ -22,6 +22,8 @@
  * - **棘轮（只降不升）**：max − gz > step 时提示可下调；`--update` 时自动下调到
  *   `floor((gz + margin) / roundTo) × roundTo`，并在 `history` 追加一条下调。预算文件要求 `roundTo ≤ margin ≤ step`：
  *   下调后的上限 ≥ 实测（margin ≥ roundTo），且 max − gz ≤ margin ≤ step，不会立刻再触发下调。
+ *   还要求各包 `warnRatio ≤ 1 − roundTo / margin`（NEW-c13ci-03，按 `warnRatio × margin ≤ margin − roundTo` 判）：
+ *   下调后余量 max − gz 最少只有 margin − roundTo + 1，warnRatio 再大，一下调就落进预警区、每次构建都报，判配置错误。
  * - **`--base <提交>`（R13-X7：除 last 与 history 追加外一字不许改）**：把预算文件与该提交（上一放行头）里的那份比——
  *   · `history` 只许追加（既有条目一字不改）、包不许删；上限变了的包必须有追加的 history 条目（上调的 reason +
  *     approvedBy 由上面的自检管），并列出上限的变化——改旧条目洗白上调也会红；
@@ -91,7 +93,10 @@ function anchoredRegex(v) {
   }
 }
 
-function packageProblems(name, pkg, roundTo) {
+/**
+ * 一个包的字段自检。`warnRatio` 只在顶层合法（(0, 1] 之间的数）时传入，否则为 undefined、跳过与它相关的判定。
+ */
+function packageProblems(name, pkg, roundTo, warnRatio) {
   const at = `packages.${name}`;
   if (!isObject(pkg)) return [`${at} 应是对象`];
   const out = [];
@@ -117,6 +122,21 @@ function packageProblems(name, pkg, roundTo) {
   ) {
     out.push(
       `${at}.margin 应满足 roundTo ≤ margin ≤ step（下调后的上限不低于实测，也不会立刻再触发下调）`,
+    );
+  }
+  // NEW-c13ci-03：下调后余量最少 margin − roundTo + 1；预警线 warnRatio × margin 高过 margin − roundTo 就天生预警。
+  // 按乘积比（与 evaluate 的预警判据同一个表达式 warnRatio × margin），不算 1 − roundTo / margin 的小数。
+  if (
+    warnRatio !== undefined &&
+    isPosInt(pkg.margin) &&
+    isPosInt(roundTo) &&
+    pkg.margin >= roundTo &&
+    warnRatio * pkg.margin > pkg.margin - roundTo
+  ) {
+    out.push(
+      `${at}.margin 与 warnRatio、roundTo 不相容：应满足 warnRatio ≤ 1 − roundTo / margin` +
+        `（现为 ${warnRatio} > 1 − ${roundTo} / ${pkg.margin}）——--update 下调后余量可低到 margin − roundTo，` +
+        `落进预警区（余量 < warnRatio × margin），每次下调完都会预警（配置错误）`,
     );
   }
   if (pkg.last !== undefined) {
@@ -197,8 +217,8 @@ export function validateBudget(raw) {
   const out = [];
   if (!isObject(raw.method) || raw.method.id !== METHOD_ID)
     out.push(`method.id 不是 "${METHOD_ID}"（只支持这一种量法：GNU gzip -9 -n 的输出字节数）`);
-  if (typeof raw.warnRatio !== 'number' || !(raw.warnRatio > 0 && raw.warnRatio <= 1))
-    out.push('warnRatio 应是 (0, 1] 之间的数');
+  const ratioOk = typeof raw.warnRatio === 'number' && raw.warnRatio > 0 && raw.warnRatio <= 1;
+  if (!ratioOk) out.push('warnRatio 应是 (0, 1] 之间的数');
   if (!isPosInt(raw.roundTo)) out.push('roundTo 应是正整数');
   const packages = raw.packages;
   if (!isObject(packages) || Object.keys(packages).length === 0) {
@@ -206,7 +226,7 @@ export function validateBudget(raw) {
     return out;
   }
   for (const [name, pkg] of Object.entries(packages))
-    out.push(...packageProblems(name, pkg, raw.roundTo));
+    out.push(...packageProblems(name, pkg, raw.roundTo, ratioOk ? raw.warnRatio : undefined));
   out.push(...historyProblems(raw.history, packages));
   out.push(...ruleChangesProblems(raw.ruleChanges));
   return out;

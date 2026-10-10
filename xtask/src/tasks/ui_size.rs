@@ -94,7 +94,14 @@ fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
 
 // ── 预算文件校验 ─────────────────────────────────────────────────────────────────
 
-fn package_problems(name: &str, pkg: &Value, round_to: Option<u64>) -> Vec<String> {
+/// 一个包的字段自检（JS 版 `packageProblems`）。`warn_ratio` 只在顶层合法（(0, 1] 之间的数）时为 `Some`，
+/// 否则跳过与它相关的判定。
+fn package_problems(
+    name: &str,
+    pkg: &Value,
+    round_to: Option<u64>,
+    warn_ratio: Option<f64>,
+) -> Vec<String> {
     let at = format!("packages.{name}");
     let Value::Object(pkg) = pkg else {
         return vec![format!("{at} 应是对象")];
@@ -135,6 +142,20 @@ fn package_problems(name: &str, pkg: &Value, round_to: Option<u64>) -> Vec<Strin
         if !(round_to..=step).contains(&margin) {
             out.push(format!(
                 "{at}.margin 应满足 roundTo ≤ margin ≤ step（下调后的上限不低于实测，也不会立刻再触发下调）"
+            ));
+        }
+    }
+    // NEW-c13ci-03：下调后余量最少 margin − roundTo + 1；预警线 warnRatio × margin 高过 margin − roundTo 就天生预警。
+    // 按乘积比（与 evaluate 的预警判据同一个表达式 warnRatio × margin），不算 1 − roundTo / margin 的小数。
+    if let (Some(ratio), Some(margin), Some(round_to)) =
+        (warn_ratio, pos_int(pkg.get("margin")), round_to)
+    {
+        if margin >= round_to && ratio * margin as f64 > (margin - round_to) as f64 {
+            out.push(format!(
+                "{at}.margin 与 warnRatio、roundTo 不相容：应满足 warnRatio ≤ 1 − roundTo / margin\
+                 （现为 {} > 1 − {round_to} / {margin}）——--update 下调后余量可低到 margin − roundTo，\
+                 落进预警区（余量 < warnRatio × margin），每次下调完都会预警（配置错误）",
+                util::js_number_string(ratio)
             ));
         }
     }
@@ -271,9 +292,11 @@ fn validate_budget(raw: &Value) -> Vec<String> {
             "method.id 不是 \"{METHOD_ID}\"（只支持这一种量法：GNU gzip -9 -n 的输出字节数）"
         ));
     }
-    let ratio_ok = matches!(raw.get("warnRatio"), Some(Value::Number(n))
-        if n.as_f64().is_some_and(|r| r > 0.0 && r <= 1.0));
-    if !ratio_ok {
+    let warn_ratio = match raw.get("warnRatio") {
+        Some(Value::Number(n)) => n.as_f64().filter(|r| *r > 0.0 && *r <= 1.0),
+        _ => None,
+    };
+    if warn_ratio.is_none() {
         out.push("warnRatio 应是 (0, 1] 之间的数".to_string());
     }
     let round_to = pos_int(raw.get("roundTo"));
@@ -288,7 +311,12 @@ fn validate_budget(raw: &Value) -> Vec<String> {
         }
     };
     for name in util::js_object_keys(packages) {
-        out.extend(package_problems(name, &packages[name], round_to));
+        out.extend(package_problems(
+            name,
+            &packages[name],
+            round_to,
+            warn_ratio,
+        ));
     }
     out.extend(history_problems(raw.get("history"), packages));
     out.extend(rule_changes_problems(raw.get("ruleChanges")));
@@ -1589,6 +1617,62 @@ mod tests {
             assert!(
                 propose(&next, &measured).is_empty(),
                 "下调后不会立刻再提示下调"
+            );
+        }
+    }
+
+    /// NEW-c13ci-03：`warnRatio ≤ 1 − roundTo / margin` 自检（与 JS 版同名用例同口径）——满足时最差的下调也不预警，
+    /// 不满足判配置错误（照它下调完即预警）；仓库预算两包满足。
+    #[test]
+    fn warn_ratio_must_leave_room_after_ratchet() {
+        let v = vectors();
+        // 最差实测：gz + margin 比 roundTo 的整数倍少 1 B → 下调后余量只剩 margin − roundTo + 1 = 4001 B（悬浮层 5000 / 1000）
+        let worst = measured_of(&serde_json::json!({
+            "overlay": { "file": "hm-ui-overlay_bg.wasm", "gz": 135_999, "raw": 300_000 }
+        }));
+        let warns_after_update = |budget: &Value| -> Vec<String> {
+            let (next, changes) = apply_update(budget, &worst, "2026-10-10", "cccc3333");
+            assert_eq!(
+                changes,
+                ["已下调：悬浮层包 上限 150000 → 140000 B"],
+                "夹具：悬浮层按棘轮下调"
+            );
+            evaluate(&next, &worst)
+                .into_iter()
+                .filter(|(level, _)| *level == Level::Warn)
+                .map(|(_, text)| text)
+                .collect()
+        };
+        // 满足：向量夹具 warnRatio 0.8，悬浮层恰在边界（0.8 = 1 − 1000 / 5000）——校验通过，4001 B ≥ 4000 B 不预警
+        let ok = budget_of(&v, &serde_json::json!({}));
+        assert_eq!(validate_budget(&ok), Vec::<String>::new());
+        assert_eq!(warns_after_update(&ok), Vec::<String>::new());
+        // 不满足：0.9 > 1 − 1000 / 5000——校验报配置错误并说明原因；照这份配置下调，4001 B < 4500 B 立刻预警
+        let bad = budget_of(&v, &serde_json::json!({ "warnRatio": 0.9 }));
+        let problems = validate_budget(&bad);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        let p = &problems[0];
+        assert!(
+            p.starts_with("packages.overlay.margin 与 warnRatio、roundTo 不相容"),
+            "{p}"
+        );
+        assert!(p.contains("warnRatio ≤ 1 − roundTo / margin"), "{p}");
+        assert!(p.contains("（现为 0.9 > 1 − 1000 / 5000）"), "{p}");
+        assert!(p.contains("每次下调完都会预警（配置错误）"), "{p}");
+        assert_eq!(
+            warns_after_update(&bad),
+            ["预警：悬浮层包 余量 4001 B，已不足余量基准 5000 B 的 90%（已到上限的 97.1%）"]
+        );
+        // 仓库预算：warnRatio 0.5，主窗 0.5 ≤ 1 − 1000 / 10000 = 0.9，悬浮层 0.5 ≤ 1 − 1000 / 5000 = 0.8
+        let path = util::repo_root().unwrap().join(BUDGET_FILE);
+        let repo: Value = serde_json::from_str(&util::read_text(&path).unwrap()).unwrap();
+        let ratio = repo["warnRatio"].as_f64().unwrap();
+        let round_to = repo["roundTo"].as_u64().unwrap();
+        for (name, pkg) in repo["packages"].as_object().unwrap() {
+            let margin = pkg["margin"].as_u64().unwrap();
+            assert!(
+                ratio * margin as f64 <= margin as f64 - round_to as f64,
+                "{name}：warnRatio {ratio} > 1 − {round_to} / {margin}"
             );
         }
     }

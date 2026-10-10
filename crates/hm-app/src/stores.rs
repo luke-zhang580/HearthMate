@@ -7217,23 +7217,53 @@ exports.RELATED_CARDS_DATA = {
     /// 退避从写完起算：失败的写本身比首档退避（250 ms）还慢时（Windows 上 rename 撞目录是 ERROR_ACCESS_DENIED，
     /// 原子写自带 10 / 40 / 160 ms 重试），紧接着的下一拍不得再试。按写前时刻起算时这里会立刻第 2 次写，
     /// 上面那条用例在 Windows runner 上就是这样红的（10 拍里试了 2 次）。
+    ///
+    /// N4（NEW-r15b1-c13-ci-01）：旧写法第二拍走墙钟 `flush_dirty()`，赌「写完到下一拍不到 250 ms」，
+    /// 慢机调度停顿即假红。250 ms 是生产常量（[`super::FLUSH_RETRY_BASE_MS`]），`HM_TEST_TIME_SCALE`
+    /// 放大测试侧等待撑不宽它，于是改走注入时刻：读回退避点，墙钟只用来夹「写前 / 写后」，
+    /// `sleep` 只保证「至少睡够」——机器越慢夹得越松，不会假红。
     #[test]
     fn quality_flush_backoff_starts_when_the_failed_write_finishes() {
+        use std::sync::atomic::Ordering;
+        /// 探针让失败的写至少慢这么久：须明显大于首档退避，按写前时刻起算的旧实现才分得出来。
+        const SLOW_WRITE_MS: i64 = 300;
+        let base = super::FLUSH_RETRY_BASE_MS;
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
         assert!(s.with_quality(|q| q.set("deck", 1, 2)));
         std::fs::create_dir(dir.path().join("quality.json")).expect("占位目录");
         super::quality_io_probe::set(Some(Box::new(|| {
-            std::thread::sleep(std::time::Duration::from_millis(300));
+            std::thread::sleep(std::time::Duration::from_millis(SLOW_WRITE_MS as u64));
         })));
+        let before = hm_data::clock::Clock::System.now_ms();
         s.flush_dirty();
+        let after = hm_data::clock::Clock::System.now_ms();
         super::quality_io_probe::set(None);
         assert_eq!(s.with_quality(|q| q.persist_retries()), 1, "夹具：首写失败");
-        s.flush_dirty();
+        let next_at = s.flush_backoff.quality_next_at.load(Ordering::Relaxed);
+        // 下界：从写完起算 ≥ before + 慢写 + 250；按写前起算只有 ≈ before + 250。
+        // 取两者正中（各留慢写一半的余量），时钟取整 / 微调不会把对的实现判红。
+        assert!(
+            next_at > before + base + SLOW_WRITE_MS / 2,
+            "退避要从慢失败写完的时刻起算：next_at={next_at} before={before}"
+        );
+        // 上界：起算点不晚于 flush_dirty 返回
+        assert!(
+            next_at <= after + base,
+            "退避起算点不应晚于写完返回：next_at={next_at} after={after}"
+        );
+        // 行为面（注入时刻，不受调度停顿影响）：写完之后、到期之前的一拍不再试，到期那一拍照常重试
+        s.flush_dirty_at(next_at - 1);
         assert_eq!(
             s.with_quality(|q| q.persist_retries()),
             1,
             "慢失败写完后的下一拍仍在退避期内"
+        );
+        s.flush_dirty_at(next_at);
+        assert_eq!(
+            s.with_quality(|q| q.persist_retries()),
+            2,
+            "退避到期照常重试"
         );
         std::fs::remove_dir(dir.path().join("quality.json")).expect("移除占位");
     }

@@ -2,7 +2,7 @@
   "about": "hm-ui 体积门禁的跨语言判定向量（R12-X1）：src/test/uiSizeBudget.test.ts（scripts/check-ui-size.mjs）与 xtask/src/tasks/ui_size.rs（cargo xtask ui-size）读同一份，两边的判定与文案一边改了另一边没改即红。各用例的 budget 是对顶层 budget 的 JSON Merge Patch（RFC 7386：对象逐键合并，null 删键，数组整体替换）；raw / baseRaw 直接给值（不合并）。",
   "budget": {
     "method": { "id": "gnu-gzip-9n" },
-    "warnRatio": 0.9,
+    "warnRatio": 0.8,
     "roundTo": 1000,
     "packages": {
       "main": {
@@ -54,7 +54,11 @@
     ]
   },
   "validate": [
-    { "name": "合法夹具", "budget": {}, "problems": [] },
+    {
+      "name": "合法夹具（NEW-c13ci-03 边界：悬浮层 warnRatio 0.8 恰为 1 − 1000 / 5000，合法）",
+      "budget": {},
+      "problems": []
+    },
     { "name": "顶层不是对象", "raw": [], "problems": ["预算文件顶层不是对象"] },
     {
       "name": "量法不认",
@@ -67,6 +71,20 @@
       "name": "warnRatio 与 roundTo",
       "budget": { "warnRatio": 1.5, "roundTo": 0 },
       "problems": ["warnRatio 应是 (0, 1] 之间的数", "roundTo 应是正整数"]
+    },
+    {
+      "name": "NEW-c13ci-03 warnRatio > 1 − roundTo / margin 判配置错误（主窗 0.9 恰为 1 − 1000 / 10000 合法；悬浮层 0.9 > 1 − 1000 / 5000 报）",
+      "budget": { "warnRatio": 0.9 },
+      "problems": [
+        "packages.overlay.margin 与 warnRatio、roundTo 不相容：应满足 warnRatio ≤ 1 − roundTo / margin（现为 0.9 > 1 − 1000 / 5000）——--update 下调后余量可低到 margin − roundTo，落进预警区（余量 < warnRatio × margin），每次下调完都会预警（配置错误）"
+      ]
+    },
+    {
+      "name": "NEW-c13ci-03 margin < roundTo 时只报 roundTo ≤ margin ≤ step，不叠报 warnRatio",
+      "budget": { "packages": { "overlay": { "margin": 500 } } },
+      "problems": [
+        "packages.overlay.margin 应满足 roundTo ≤ margin ≤ step（下调后的上限不低于实测，也不会立刻再触发下调）"
+      ]
     },
     {
       "name": "packages 缺失时不再查 history",
@@ -423,7 +441,7 @@
         },
         {
           "level": "warn",
-          "text": "预警：主窗包 余量 5222 B，已不足余量基准 10000 B 的 90%（已到上限的 99.5%）"
+          "text": "预警：主窗包 余量 5222 B，已不足余量基准 10000 B 的 80%（已到上限的 99.5%）"
         },
         {
           "level": "info",
@@ -820,7 +838,7 @@
         }
       },
       "errors": [
-        "相对 abc123：warnRatio 被改动（0.9 → 0.95）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）",
+        "相对 abc123：warnRatio 被改动（0.8 → 0.95）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）",
         "相对 abc123：packages.main.step 被改动（25000 → 50000）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）",
         "相对 abc123：packages.main.margin 被改动（10000 → 20000）——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）",
         "相对 abc123：packages.overlay.wasm 被改动——预算文件除 last、history 追加与随 history 改动的 max 外一字不许改；确需改规则，在 ruleChanges 追加一条（path 写改动处或其上级，带 reason + approvedBy）"
