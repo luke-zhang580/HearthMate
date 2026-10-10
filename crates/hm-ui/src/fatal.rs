@@ -35,7 +35,7 @@
 //! （[`conceal_overlay`]：过期的牌表 / 计数不能继续挂在游戏画面上），再按退避排一次 `location.reload`
 //! （[`schedule_overlay_reload`]）：重载函数是 `location.reload.bind(location)` 交给 `setTimeout`——纯 JS 绑定函数，
 //! trap 之后由浏览器自己执行、不回 wasm；CSP 没有 `unsafe-eval`，不用 `eval` / `new Function` / 字符串 setTimeout。
-//! 退避记账在 sessionStorage（同窗口重载后还在）：5 分钟内第 1 / 2 / 3 次分别等 1 s / 5 s / 30 s，再多就不重载，
+//! 退避记账在 sessionStorage（同窗口重载后还在；不可用时退到 `window.name`，按首次起算）：5 分钟内第 1 / 2 / 3 次分别等 1 s / 5 s / 30 s，再多就不重载，
 //! 致命行第二行改写「已停止自动恢复，请重启 HearthMate」（[`plan_overlay_reload`] / [`overlay_recovery_text`]）。
 //! 主窗分支不变（横幅上有「重新载入」）。
 
@@ -89,11 +89,14 @@ const OVERLAY_HIDE_MS: i32 = 8000;
 
 /// panic 后自动重载的退避（W1）：本窗口统计窗内第 1 / 2 / 3 次分别等 1 s / 5 s / 30 s，再有就不重载。
 const OVERLAY_RELOAD_BACKOFF_MS: [u32; 3] = [1_000, 5_000, 30_000];
-/// 自动重载的统计窗（W1）：只数最近 5 分钟内的。
-const OVERLAY_RELOAD_WINDOW_MS: f64 = 300_000.0;
-/// 自动重载的记账（W1）：sessionStorage 键，值是统计窗内各次重载的时刻（epoch ms，逗号分隔）。sessionStorage 跟着
-/// 窗口走：同窗口 `location.reload` 之后还在，重启应用 / 宿主重建窗口后清零。键名不带点（不像文案键）。
+/// 自动重载的统计窗（W1）：只数最近 5 分钟内的。账里是整数毫秒（不链 Rust 浮点格式化 / 解析，体积规约 W-7）。
+const OVERLAY_RELOAD_WINDOW_MS: u64 = 300_000;
+/// 自动重载的记账（W1）：sessionStorage 键，值是统计窗内各次重载的时刻（epoch ms 整数，逗号分隔）。sessionStorage
+/// 跟着窗口走：同窗口 `location.reload` 之后还在，重启应用 / 宿主重建窗口后清零。键名不带点（不像文案键）。
 const OVERLAY_RELOAD_KEY: &str = "hmOverlayPanicReloads";
+/// sessionStorage 不可用时的退路（W1）：账改记在 `window.name`（同一窗口重载后也在），前缀是键名加 `=`；不带这个
+/// 前缀的 name 不是我们的，当空账。
+const OVERLAY_RELOAD_NAME_PREFIX: &str = "hmOverlayPanicReloads=";
 /// panic 时要藏的节点（W1）：`<body>` 下除致命行以外的全部子节点（面板、校准区、主播遮罩、大图、tooltip）。
 const OVERLAY_CONCEAL_SELECTOR: &str = "body > :not(#overlay-fatal)";
 
@@ -202,28 +205,62 @@ fn panic_texts(dict: &I18n) -> (String, String) {
     )
 }
 
+/// 账里的一个时刻（W1）：只认纯十进制数字（手写，不链 Rust 的数字解析，W-7）；空串、负号、小数点、溢出都不认。
+fn ledger_ms(s: &str) -> Option<u64> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    s.bytes().try_fold(0_u64, |acc, b| {
+        let digit = b.wrapping_sub(b'0');
+        if digit > 9 {
+            return None;
+        }
+        acc.checked_mul(10)?.checked_add(u64::from(digit))
+    })
+}
+
 /// 本窗口记账里还在统计窗内的重载时刻（W1）：解不出的数丢掉；离现在超过统计窗的丢掉——两个方向都算，时钟回拨后
-/// 「未来」很远的旧账也丢，免得一次回拨把自动重载封死。
-fn recent_reloads(ledger: &str, now_ms: f64) -> Vec<f64> {
-    ledger
-        .split(',')
-        .filter_map(|s| s.trim().parse::<f64>().ok())
-        .filter(|t| t.is_finite() && (now_ms - t).abs() < OVERLAY_RELOAD_WINDOW_MS)
-        .collect()
+/// 「未来」很远的旧账也丢，免得一次回拨把自动重载封死。重复的时刻只算一次：两份账（sessionStorage / `window.name`）
+/// 合起来读时同一次重载可能两边都有，而两次重载之间至少隔 1 s，不会撞在同一毫秒。
+fn recent_reloads(ledger: &str, now_ms: u64) -> Vec<u64> {
+    let mut recent = Vec::new();
+    for t in ledger.split(',').filter_map(ledger_ms) {
+        if t.abs_diff(now_ms) < OVERLAY_RELOAD_WINDOW_MS && !recent.contains(&t) {
+            recent.push(t);
+        }
+    }
+    recent
 }
 
 /// 这次 panic 要不要自动重载（W1，纯函数）：统计窗内已重载 n 次，n 还在档内就按第 n 档等待，并把这次记进账；
-/// 满档返回 `None`（不再重载，致命行常驻）。返回 (等待毫秒, 写回 sessionStorage 的新账)。
-fn plan_overlay_reload(ledger: &str, now_ms: f64) -> Option<(u32, String)> {
+/// 满档返回 `None`（不再重载，致命行常驻）。返回 (等待毫秒, 写回的新账)。整数格式化与包内其他整数共用一份实现。
+fn plan_overlay_reload(ledger: &str, now_ms: u64) -> Option<(u32, String)> {
     let mut recent = recent_reloads(ledger, now_ms);
     let delay = *OVERLAY_RELOAD_BACKOFF_MS.get(recent.len())?;
     recent.push(now_ms);
     let next = recent
         .iter()
-        .map(|t| format!("{t:.0}"))
+        .map(u64::to_string)
         .collect::<Vec<_>>()
         .join(",");
     Some((delay, next))
+}
+
+/// 这次 panic 用的账（W1，纯函数）：sessionStorage 里的（`stored`；不可用 / `getItem` 抛异常是 `None`，没记过账是
+/// 空串）与 `window.name` 里带 [`OVERLAY_RELOAD_NAME_PREFIX`] 的拼在一起（重复的由 [`recent_reloads`] 去掉）。
+/// 写账时 sessionStorage 写不进去才退到 `window.name`，所以「读得到、写不进」时次数也照样累计。两边都没有就是空账——
+/// 按首次处理，不因记不了账就把第一次 panic 说成「反复出错」。
+fn pick_ledger(stored: Option<String>, name: Option<String>) -> String {
+    let mut ledger = stored.unwrap_or_default();
+    if let Some(rest) = name
+        .as_deref()
+        .and_then(|n| n.strip_prefix(OVERLAY_RELOAD_NAME_PREFIX))
+    {
+        ledger.push(',');
+        ledger.push_str(rest);
+    }
+    ledger
 }
 
 /// 悬浮层 panic 致命行的第二行（W1）：排了重载写「n 秒后自动重新载入」，放弃了写怎么手动恢复。字典里没有这两个键
@@ -483,20 +520,33 @@ fn conceal_overlay() {
 
 /// 按退避排一次自动重载（W1；只从悬浮层 panic 的 [`overlay_line`] 调）。返回等待毫秒，`None` = 不再自动重载。
 /// - 记账：sessionStorage 的 [`OVERLAY_RELOAD_KEY`]，经 `Reflect` 取、`getItem` / `setItem` 读写（异常都收成
-///   `Err`，不 panic）。存储不可用 / 读写失败按放弃处理：记不了账就可能 1 s 一次无限刷；
+///   `Err`，不 panic）。sessionStorage 不可用 / 读写失败时退到 `window.name`（[`pick_ledger`]），按首次起算；
+///   两边都写不进去才放弃：记不了账就可能 1 s 一次无限刷；
 /// - 重载：`location.reload.bind(location)` 得到的原生绑定函数交给 `setTimeout`——trap 之后由浏览器自己执行，不回
 ///   wasm（不用 Rust 闭包）；CSP 无 `unsafe-eval`，不用 `eval` / `new Function` / 字符串 setTimeout。
 fn schedule_overlay_reload() -> Option<u32> {
     let win = web_sys::window()?;
-    let storage = Reflect::get(win.as_ref(), &JsValue::from_str("sessionStorage")).ok()?;
+    let storage = Reflect::get(win.as_ref(), &JsValue::from_str("sessionStorage"))
+        .ok()
+        .filter(|s| s.is_object());
     let key = JsValue::from_str(OVERLAY_RELOAD_KEY);
-    let ledger = crate::bridge::call_js_method(&storage, "getItem", &Array::of1(&key))
-        .ok()?
-        .as_string()
-        .unwrap_or_default();
-    let (delay, next) = plan_overlay_reload(&ledger, js_sys::Date::now())?;
+    let stored = storage.as_ref().and_then(|s| {
+        crate::bridge::call_js_method(s, "getItem", &Array::of1(&key))
+            .ok()
+            .map(|v| v.as_string().unwrap_or_default())
+    });
+    let ledger = pick_ledger(stored, win.name().ok());
+    // 时刻取整数毫秒（`as` 是饱和截断，不经浮点格式化）
+    let (delay, next) = plan_overlay_reload(&ledger, js_sys::Date::now() as u64)?;
     let write = Array::of2(&key, &JsValue::from_str(&next));
-    crate::bridge::call_js_method(&storage, "setItem", &write).ok()?;
+    let saved = storage
+        .as_ref()
+        .is_some_and(|s| crate::bridge::call_js_method(s, "setItem", &write).is_ok());
+    if !saved {
+        let mut name = String::from(OVERLAY_RELOAD_NAME_PREFIX);
+        name.push_str(&next);
+        win.set_name(&name).ok()?;
+    }
     let location: JsValue = win.location().into();
     let reload = js_bound(&location, "reload", &[])?;
     crate::timers::timeout_js(&reload, f64::from(delay)).ok()?;
@@ -1019,12 +1069,12 @@ mod tests {
     #[test]
     fn overlay_reload_backs_off_then_gives_up() {
         assert_eq!(OVERLAY_RELOAD_BACKOFF_MS, [1_000, 5_000, 30_000]);
-        assert!((OVERLAY_RELOAD_WINDOW_MS - 300_000.0).abs() < 1.0);
+        assert_eq!(OVERLAY_RELOAD_WINDOW_MS, 300_000);
         // 一串连续 panic：每次重载后没多久又 panic
-        let t0 = 1_700_000_000_000.0;
+        let t0 = 1_700_000_000_000_u64;
         let mut ledger = String::new();
         let mut delays = Vec::new();
-        for dt in [0.0, 2_000.0, 10_000.0, 45_000.0] {
+        for dt in [0, 2_000, 10_000, 45_000] {
             let plan = plan_overlay_reload(&ledger, t0 + dt);
             delays.push(plan.as_ref().map(|(delay, _)| *delay));
             if let Some((_, next)) = plan {
@@ -1035,7 +1085,7 @@ mod tests {
         assert_eq!(ledger, "1700000000000,1700000002000,1700000010000");
         // 最早那次滑出 5 分钟统计窗：还剩两次，按第 3 档再重载一次
         assert_eq!(
-            plan_overlay_reload(&ledger, t0 + 300_001.0),
+            plan_overlay_reload(&ledger, t0 + 300_001),
             Some((
                 30_000,
                 "1700000002000,1700000010000,1700000300001".to_owned()
@@ -1043,23 +1093,88 @@ mod tests {
         );
         // 全部滑出：从第 1 档重来
         assert_eq!(
-            plan_overlay_reload(&ledger, t0 + 400_000.0),
+            plan_overlay_reload(&ledger, t0 + 400_000),
             Some((1_000, "1700000400000".to_owned()))
         );
     }
 
-    /// W1：记账容错——坏数丢掉；正好 5 分钟前的不算；时钟回拨后「未来」统计窗内的照算（宁可少重载），很远的丢掉。
+    /// W1：记账容错——坏数丢掉（含小数、负号、溢出：账只记整数毫秒）；正好 5 分钟前的不算；时钟回拨后「未来」统计窗
+    /// 内的照算（宁可少重载），很远的丢掉；同一时刻只算一次。
     #[test]
     fn recent_reloads_tolerates_garbage_and_clock_skew() {
-        let now = 1_000_000.0;
-        assert_eq!(recent_reloads("", now), Vec::<f64>::new());
-        assert_eq!(recent_reloads("x, NaN,inf,,999000", now), vec![999_000.0]);
-        assert_eq!(recent_reloads("700000,700001", now), vec![700_001.0]);
-        assert_eq!(recent_reloads("1060000,9000000", now), vec![1_060_000.0]);
+        let now = 1_000_000_u64;
+        assert_eq!(recent_reloads("", now), Vec::<u64>::new());
+        assert_eq!(recent_reloads("x, NaN,inf,,999000", now), vec![999_000]);
+        assert_eq!(
+            recent_reloads("999000.5,-999000,+999000,1e6,99999999999999999999999", now),
+            Vec::<u64>::new()
+        );
+        assert_eq!(
+            recent_reloads(" 999000 ,999000,999001", now),
+            vec![999_000, 999_001]
+        );
+        assert_eq!(recent_reloads("700000,700001", now), vec![700_001]);
+        assert_eq!(recent_reloads("1060000,9000000", now), vec![1_060_000]);
+        assert_eq!(ledger_ms("18446744073709551615"), Some(u64::MAX));
+        assert_eq!(ledger_ms("18446744073709551616"), None);
         assert_eq!(
             plan_overlay_reload("garbage", now),
             Some((1_000, "1000000".to_owned()))
         );
+    }
+
+    /// W1（NEW-r15a-ovl-perf-1-03）：sessionStorage 不可用时按首次处理——第一次 panic 排 1 s 重载，不说「反复出错」；
+    /// 账改记在 `window.name`，之后照样 1 / 5 / 30 s 退避、第 4 次放弃。别人的 name（不带前缀）当空账。
+    #[test]
+    fn overlay_reload_without_session_storage_starts_at_first_tier() {
+        let t0 = 1_700_000_000_000_u64;
+        // 两边都读不到：空账，按首次
+        assert_eq!(pick_ledger(None, None), "");
+        assert_eq!(
+            plan_overlay_reload(&pick_ledger(None, None), t0),
+            Some((1_000, "1700000000000".to_owned()))
+        );
+        assert_eq!(pick_ledger(None, Some("devtools".to_owned())), "");
+        // sessionStorage 读不到也写不进：账在 window.name 里累计
+        let mut name: Option<String> = None;
+        let mut delays = Vec::new();
+        for dt in [0, 2_000, 10_000, 45_000] {
+            let plan = plan_overlay_reload(&pick_ledger(None, name.clone()), t0 + dt);
+            delays.push(plan.as_ref().map(|(delay, _)| *delay));
+            if let Some((_, next)) = plan {
+                name = Some(format!("{OVERLAY_RELOAD_NAME_PREFIX}{next}"));
+            }
+        }
+        assert_eq!(delays, [Some(1_000), Some(5_000), Some(30_000), None]);
+        // sessionStorage 读得到但写不进（账一直是空串）：window.name 里的照样算上
+        let mut name: Option<String> = None;
+        let mut delays = Vec::new();
+        for dt in [0, 2_000, 10_000, 45_000] {
+            let plan =
+                plan_overlay_reload(&pick_ledger(Some(String::new()), name.clone()), t0 + dt);
+            delays.push(plan.as_ref().map(|(delay, _)| *delay));
+            if let Some((_, next)) = plan {
+                name = Some(format!("{OVERLAY_RELOAD_NAME_PREFIX}{next}"));
+            }
+        }
+        assert_eq!(delays, [Some(1_000), Some(5_000), Some(30_000), None]);
+        // 两份账合读：同一次重载两边都有只算一次
+        let both = pick_ledger(
+            Some("1700000000000".to_owned()),
+            Some(format!(
+                "{OVERLAY_RELOAD_NAME_PREFIX}1700000000000,1700000002000"
+            )),
+        );
+        assert_eq!(
+            plan_overlay_reload(&both, t0 + 10_000),
+            Some((
+                30_000,
+                "1700000000000,1700000002000,1700000010000".to_owned()
+            ))
+        );
+        // 未满档时第二行是「n 秒后自动重新载入」，不是「反复出错」
+        let first = overlay_recovery_text(&I18n::default(), Some(1_000));
+        assert!(first.contains("1 秒后") && !first.contains("反复"));
     }
 
     /// W1：致命行第二行——字典有键用译文（`{sec}` 填秒数），没有用内置双语；两语文案键都在、占位符一致；放弃时只说
