@@ -15,6 +15,32 @@
 ; 条目不存在时 API 只返回失败（ERROR_NOT_FOUND），不影响卸载。凭据按用户存放：卸载程序以当前
 ; 用户身份运行时删的就是写入它们的那个账户的条目。
 
+; C13（用户裁定 2026-10-10）：发布版保留 PDB（根 Cargo.toml [profile.release] 的 strip = "none" +
+; debug = "line-tables-only"），装到与 hearthmate.exe 并列，崩溃堆栈经 dbghelp 解析出函数名与行号。
+; 不走 bundle.resources：tauri-build 在 hm-app 的 build.rs 阶段就校验 / 拷贝资源，那时 exe 和 PDB 都还没链接。
+;
+; 源路径：由模板的 MAINBINARYSRCPATH（tauri-bundler 2.9.4 nsis/installer.nsi 的
+; `!define MAINBINARYSRCPATH "{{main_binary_path}}"`，值是 nsis/mod.rs 的 settings.binary_path(main_binary)，
+; 即 <cargo 产物目录>/hearthmate.exe）在编译期把 .exe 换成 .pdb 得到——与模板 `File "${MAINBINARYSRCPATH}"`
+; 装 exe 用的是同一个目录，不依赖 installer.nsi 生成在哪（target/release/nsis/x64）、也不依赖 CARGO_TARGET_DIR /
+; --target。本文件在模板里 !include 得比这些 !define 早，但宏体里的 ${...} 在 !insertmacro 处才展开
+; （模板 utils.nsh 的宏同样引用后定义的 ${BUNDLEID}）。PDB 不在时 makensis 编译期就 !error，不出无 PDB 的包。
+;
+; 升级：/UPDATE（Tauri 更新器）不跑旧卸载器，File 默认覆盖同名文件；普通重装 / 升级先跑旧卸载器，
+; 它会按下面 POSTUNINSTALL 删掉旧 PDB，再由本段写入新的。
+!macro NSIS_HOOK_POSTINSTALL
+  !searchreplace HM_PDB_SRCPATH "${MAINBINARYSRCPATH}" "${MAINBINARYNAME}.exe" "${MAINBINARYNAME}.pdb"
+  !if "${HM_PDB_SRCPATH}" == "${MAINBINARYSRCPATH}"
+    !error "C13：MAINBINARYSRCPATH（${MAINBINARYSRCPATH}）里找不到 ${MAINBINARYNAME}.exe，推不出 PDB 路径"
+  !endif
+  !if /FileExists "${HM_PDB_SRCPATH}"
+  !else
+    !error "C13：找不到 ${HM_PDB_SRCPATH}——发布档须 strip = none 且带 debug（见根 Cargo.toml [profile.release]）"
+  !endif
+  SetOutPath $INSTDIR
+  File "${HM_PDB_SRCPATH}"
+!macroend
+
 ; IR2-J-16：静默卸载（/S）不显示卸载页，复选框状态恒为 0——下面这段删除从没被任何门禁真正执行过。
 ; 给一个与复选框等价的命令行开关 /DELETEAPPDATA（CI 的 Windows 装卸步骤用它真跑一遍并断言结果，
 ; 管理员静默卸载也可以用）。在 PREUNINSTALL 里置位，模板自己的删除块（identifier 目录）与下面的
@@ -34,6 +60,13 @@
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; C13：PDB 与 exe 同生同灭——不看 /UPDATE、不看复选框（模板删 exe 也是无条件的）。模板自己的
+  ; `RMDir "$INSTDIR"` 在本钩子之前就执行过，那时 PDB 还在、目录删不掉，这里删完 PDB 再补一次（不带 /r，
+  ; 只删空目录，语义同模板）。放在 POST 而不是 PRE：PRE 在模板的 CheckIfAppIsRunning 之前，应用若还开着且
+  ; dbghelp 已打开过 PDB（抓过一次堆栈），那时删不掉。
+  Delete "$INSTDIR\${MAINBINARYNAME}.pdb"
+  RMDir "$INSTDIR"
+
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
     SetShellVarContext current

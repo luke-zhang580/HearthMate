@@ -24,6 +24,13 @@
  * 安装包实测以推送后 Windows CI 产物为准。TS 悬浮层仍随包，切发布后随 TS 一起删时回收。
  * 只在试用构建里装的替代做法见 impl/r14/reports/r14-ovl-trial.md（交编排者定）；常量与基线规则不变。
  *
+ * C13（2026-10-10 用户裁定，含 PDB）：hearthmate.pdb 与 hearthmate.exe 并列装进 NSIS / MSI（release 档
+ * strip = "none" + debug = "line-tables-only"，见根 Cargo.toml）。估算：只有行表与函数名、不带类型与局部变量的
+ * PDB 约为 exe 的 1.5～2.5 倍（exe 按 Linux 同档剥离产物约 17.7 MB 估，PDB 约 25～45 MB）；内容主要是符号名、
+ * 行表 / 内联点与 MSF 页内填充，LZMA / CAB 约压到 1/4，每个安装包预计 **+6～11 MB**（中值约 8 MB）。离 40 MiB
+ * 总闸仍有余量，上限常量不变；回填 installer-size-baseline.json 时以含 PDB 的实测为准（CI「Release PDB present
+ * (C13)」步骤打印 PDB 原始体积）。
+ *
  * 用法：node scripts/check-installer-size.mjs [bundle 目录，缺省 target/release/bundle]
  * 找不到任何安装包也算失败（出包步骤悄悄没产物时不能静默放行）。
  */

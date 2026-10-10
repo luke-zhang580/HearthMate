@@ -512,6 +512,25 @@ jobs:
       # `--` 之后的参数原样交给 cargo build
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
+      # C13（用户裁定 2026-10-10）：发布档保留 PDB（根 Cargo.toml [profile.release] 的 strip = "none" +
+      # debug = "line-tables-only"），NSIS / MSI 都把它装到与 hearthmate.exe 并列。上一步里先链接、后打包，中间插不进
+      # 步骤：PDB 缺失时打包本身已经红（installer-hooks.nsh 编译期 !error、hearthmate-pdb.wxs 的 light LGHT0103）。
+      # 这里再明确断言一遍，并核对 exe 的调试目录确实指向它（strip 回退成 debuginfo / symbols 时链接参数是
+      # /DEBUG:NONE，exe 里不再有 hearthmate.pdb 这个名字），顺带打印 PDB 体积供体积预算参考。
+      - name: Release PDB present (C13)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pdb = 'target/release/hearthmate.pdb'
+          $exe = 'target/release/hearthmate.exe'
+          if (-not (Test-Path -LiteralPath $pdb)) { throw "找不到 $pdb：发布档须 strip = none 且带 debug（根 Cargo.toml [profile.release]）" }
+          $len = (Get-Item -LiteralPath $pdb).Length
+          if ($len -le 0) { throw "$pdb 是空文件" }
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $exe).Path)
+          if (-not [Text.Encoding]::ASCII.GetString($bytes).Contains('hearthmate.pdb')) {
+            throw "$exe 里没有指向 hearthmate.pdb 的调试目录（被 strip 了？）"
+          }
+          Write-Host ("PDB：{0}，{1:N1} MiB（{2} 字节）" -f $pdb, ($len / 1MB), $len)
       # EN-14：只在出包成功后上传（原先 always() 会在编译失败时再报一条「找不到文件」的噪声）。
       # 放在装包 smoke 之前：smoke 红了也留得下安装包供下载复现。
       - name: Upload installers
@@ -586,6 +605,10 @@ jobs:
           }
           Write-Host "已安装：$exe"
           "exe=$exe" >> $env:GITHUB_OUTPUT
+          # C13：PDB 与 exe 并列（installer-hooks.nsh 的 NSIS_HOOK_POSTINSTALL），dbghelp 按 exe 调试目录里的文件名在同目录找
+          $pdb = Join-Path $dir ([IO.Path]::ChangeExtension($binary, '.pdb'))
+          if (-not (Test-Path -LiteralPath $pdb)) { throw "安装目录里没有 $(Split-Path -Leaf $pdb)（C13：PDB 要与 exe 并列）" }
+          Write-Host "已安装：$pdb"
       # --smoke：主窗 + 悬浮层都发出 renderer-ready 才写 SMOKE_OK（上限 30 s，见 smoke.rs）。
       # 这里再套 120 s 外层超时，防止进程卡死把作业拖到 timeout-minutes。
       - name: Smoke (installed build)
@@ -680,9 +703,11 @@ jobs:
             Write-Host '残留：'
             Get-ChildItem -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue |
               Select-Object FullName | Format-Table -AutoSize | Out-String | Write-Host
+            # C13：PDB 由 NSIS_HOOK_POSTUNINSTALL 删（模板的 RMDir 在钩子之前，钩子删完 PDB 再补 RMDir）
+            if (Test-Path -LiteralPath (Join-Path $dir 'hearthmate.pdb')) { throw "卸载后 hearthmate.pdb 仍在：$dir" }
             throw "卸载后安装目录未删净：$dir"
           }
-          Write-Host "安装目录已删净：$dir"
+          Write-Host "安装目录已删净（含 hearthmate.pdb）：$dir"
           # IR2-J-16：数据目录与凭据（同一段卸载代码里、紧随安装目录之后执行）
           $deadline = (Get-Date).AddSeconds(30)
           while ((Test-Path -LiteralPath $data) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }

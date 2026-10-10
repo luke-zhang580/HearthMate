@@ -34,3 +34,6 @@ scripts/licenses/
 # hm-ui 回放 / 状态页夹具（r14 w4-d2）：overlay-replay.json 由 replay-build 脚本从宿主帧流导出（2 MB，JSON.stringify 排版），
 # 随 trunk copy-dir 进 dist 供 ?frames= 回放与 measure 用；prettier 一排版体积翻倍、重新导出又红，同金标 / 契约夹具按目录豁免
 crates/hm-ui/fixtures/
+# C13：WiX 片段（crates/hm-app/windows/*.wxs）是 XML。prettier 3 把 .wxs 扩展名认作微信小程序脚本（WXS，走 babel），
+# 一解析就报语法错；按扩展名整类豁免（不含斜杠的规则匹配任意层级，不是逐文件点名）。
+*.wxs

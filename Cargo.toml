@@ -115,9 +115,22 @@ opt-level = 2
 # 「续命」的范围：命令线程与常驻循环本来就隔离；事件循环主线程上的回调（托盘 / 热键 / 窗口事件 /
 # RunEvent）由 `hm_app::supervise::guard_main` 接住（IR2-J-10）——tao 会把主线程回调的 panic
 # 攒到事件循环退出时 resume_unwind，不接住就是整个进程退出。
+#
+# C13（用户裁定 2026-10-10）：发布版保留 PDB，崩溃堆栈要能看到函数名和行号。
+# - `strip = "none"`：rustc 的 MSVC 链接器参数在 strip = debuginfo / symbols（原来的 `strip = true`）时是
+#   `/DEBUG:NONE`，不出 PDB；none 时传 `/DEBUG` + `/PDBALTPATH:%_PDB%`，exe 的调试目录里只记 PDB 的文件名
+#  （hearthmate.pdb，不带构建机路径），dbghelp 按惯例在 exe 同目录找它。cargo 在 MSVC 上给可执行文件的
+#   文件名不加哈希，PDB 会被提到 target/release/hearthmate.pdb。
+# - `debug = "line-tables-only"`：只要行表与函数名（std::backtrace 在 Windows 上经 dbghelp 解析出
+#   「函数 + 文件:行」够用），不要类型与局部变量，PDB 小得多；不影响代码生成。
+# - 装法：PDB 不走 bundle.resources（tauri-build 在 hm-app 的 build.rs 阶段就校验资源，那时还没链接），
+#   NSIS 由 crates/hm-app/windows/installer-hooks.nsh、MSI 由 crates/hm-app/windows/hearthmate-pdb.wxs
+#   装到与 hearthmate.exe 并列。Linux / macOS 上 strip = none 只让产物带调试段，不进 Windows 安装包。
+# - hm-ui 是独立 workspace（crates/hm-ui/Cargo.toml 自带 [workspace] 与 [profile.release]），不受本表影响。
 [profile.release]
 opt-level = "z"
 lto = true
 codegen-units = 1
-strip = true
+strip = "none"
+debug = "line-tables-only"
 panic = "unwind"

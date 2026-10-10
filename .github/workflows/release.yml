@@ -185,6 +185,25 @@ jobs:
       # beforeBuildCommand 会先跑 `npm run build:ui && npm run build && npm run stage:tauri`（含 verify-production-build）
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
+      # C13（用户裁定 2026-10-10）：发布档保留 PDB（根 Cargo.toml [profile.release] 的 strip = "none" +
+      # debug = "line-tables-only"），NSIS / MSI 都把它装到与 hearthmate.exe 并列。上一步里先链接、后打包，中间插不进
+      # 步骤：PDB 缺失时打包本身已经红（installer-hooks.nsh 编译期 !error、hearthmate-pdb.wxs 的 light LGHT0103）。
+      # 这里再明确断言一遍，并核对 exe 的调试目录确实指向它（strip 回退成 debuginfo / symbols 时链接参数是
+      # /DEBUG:NONE，exe 里不再有 hearthmate.pdb 这个名字），顺带打印 PDB 体积供体积预算参考。
+      - name: Release PDB present (C13)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pdb = 'target/release/hearthmate.pdb'
+          $exe = 'target/release/hearthmate.exe'
+          if (-not (Test-Path -LiteralPath $pdb)) { throw "找不到 $pdb：发布档须 strip = none 且带 debug（根 Cargo.toml [profile.release]）" }
+          $len = (Get-Item -LiteralPath $pdb).Length
+          if ($len -le 0) { throw "$pdb 是空文件" }
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $exe).Path)
+          if (-not [Text.Encoding]::ASCII.GetString($bytes).Contains('hearthmate.pdb')) {
+            throw "$exe 里没有指向 hearthmate.pdb 的调试目录（被 strip 了？）"
+          }
+          Write-Host ("PDB：{0}，{1:N1} MiB（{2} 字节）" -f $pdb, ($len / 1MB), $len)
       # E1-11：安装包体积预算（上限与理由见脚本头注释），超标不发版
       # r15-de-npm 删本步（由下一步 xtask 版接替）
       - name: Installer size budget
