@@ -1266,7 +1266,9 @@ pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 30] = [
 
 /// 某个设置键在设置页上那一行的控件 id（TS `SETTING_ROWS.find((row) => row.key === key)?.id`）；没有这一行的键 `None`。
 /// 状态页热键行的深链由它定（NEW-w2-status-04：此前 `status_page::HOTKEY_ROWS` 从 `settingsMeta.ts` 手抄，设置行改
-/// id 时宿主不会红）。
+/// id 时宿主不会红）。W3 / P3-1 状态页下沉后生产代码改用 `hm_domain::status_page::hotkey_row_id` 的过渡表，本函数只给
+/// hm-app 的锚点用例逐键对拍（W4 设置页元数据下沉后过渡表删掉、改回直接查行表）。
+#[cfg(test)]
 #[must_use]
 pub(crate) fn row_id_of_key(key: &str) -> Option<&'static str> {
     ROWS.iter()

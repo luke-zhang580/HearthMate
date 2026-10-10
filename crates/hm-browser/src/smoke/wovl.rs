@@ -247,7 +247,7 @@ const TOGGLE_TIERS_JS: &str = "(() => { const heads = [...document.querySelector
 /// - `__hmOppChips(w)`：推帧给对手副标题 4 枚 chip（职业 / 昵称 / 历史交手 / 疑似套路）并把对手面板宽改成 `w`；
 /// - `__hmSubs()`：`#opp-sub` / `#deck-sub` 的可见 chip 数、`scrollWidth` / `clientWidth`、面板宽；对手手牌标记胶囊
 ///   两两重叠的最大比例（交叠面积 ÷ 较小一枚的面积）与各枚左上角（判是否重排过）；`layoutW` 是面板布局宽
-///  （`offsetWidth`，不含 transform 缩放、含 CSS max-width 夹宽），`rectW` 是屏上宽；
+///   （`offsetWidth`，不含 transform 缩放、含 CSS max-width 夹宽），`rectW` 是屏上宽；
 /// - `__hmDeckChips(w)`：推帧给卡组补一条战绩（副标题凑满 职业 / 格式 / 战绩 / 先后手 4 枚）并把卡组面板宽改成 `w`；
 /// - `__hmPanels(on)`：推帧开 / 关卡组与对手面板（宿主 `overlay.panels.deck` / `.opp`）；
 /// - `__hmRefresh(1)` / `__hmRefresh(2)`：「当场重画」——先推一帧清空对手 chip、把卡组格式 chip 换字（两处 chip 内容都变，
