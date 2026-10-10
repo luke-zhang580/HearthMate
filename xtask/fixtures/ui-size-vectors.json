@@ -972,8 +972,7 @@
         "base": "HEAD~1",
         "update": true,
         "date": "2026-10-09",
-        "commit": "abc",
-        "force": false
+        "commit": "abc"
       }
     },
     {
@@ -984,8 +983,7 @@
         "base": null,
         "update": false,
         "date": null,
-        "commit": null,
-        "force": false
+        "commit": null
       }
     },
     {
@@ -996,19 +994,8 @@
         "base": null,
         "update": true,
         "date": null,
-        "commit": null,
-        "force": true
+        "commit": null
       }
     }
-  ],
-  "mainWindow": [
-    {
-      "build": "ts",
-      "force": false,
-      "skip": "主窗是 TS（crates/hm-app/tauri.conf.json 主窗 url = renderer/index.html）：hm-ui 不出货、build:ui 也跳过，体积门禁跳过（预算文件已校验；--base / --update 不生效，--force 照量）"
-    },
-    { "build": "ts", "force": true, "skip": null },
-    { "build": "wasm", "force": false, "skip": null },
-    { "build": "wasm", "force": true, "skip": null }
   ]
 }
