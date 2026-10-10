@@ -999,11 +999,22 @@ impl Smoke {
             };
             let r = self
                 .with_page(c.scenario, opts, async |tab: &Tab| {
+                    let mounted = tab
+                        .wait_for(OVL_FIRST_FRAME_JS, OVL_FIRST_FRAME_MS)
+                        .await
+                        .is_ok();
                     tab.settle(500).await?;
-                    tab.eval(measure).await
+                    let measured = tab
+                        .eval(measure)
+                        .await
+                        .unwrap_or_else(|e| jobj! { "measureError" => e });
+                    let frame = jobj! { "mounted" => mounted, "bad" => frame_bad_logs(tab) };
+                    Ok(measured.spread(jobj! { "frame" => frame }))
                 })
                 .await?;
-            let reasons = judge(&r, c);
+            // 防假绿：空页面上量出的「没相交 / 没溢出」不算数，首帧与页面日志的判据排在各条自己的判据前面
+            let mut reasons = frame_reasons(&r);
+            reasons.extend(judge(&r, c));
             let label = format!(
                 "{} {}x{} {}",
                 c.scenario,
@@ -1231,6 +1242,8 @@ impl Smoke {
             .map(|s| {
                 let mut c = OvlCase::new(s, 300, 640);
                 c.query = Some("panel=deck");
+                // 独立面板窗只在设置开着独立窗时存在：宿主据此收起全屏层的三块面板（场景照宿主口径改 `overlay.panels`）
+                c.settings = jobj! { "extraWindows" => true };
                 c
             })
             .collect();
@@ -1239,11 +1252,23 @@ impl Smoke {
             const body = document.getElementById('deck-body');
             const head = panel.querySelector('.panel-header');
             const zoom = parseFloat(getComputedStyle(panel).getPropertyValue('--body-zoom')) || 1;
-            return { zoom, header: head.getBoundingClientRect().height, scroll: [body.scrollHeight, body.clientHeight] };
+            const rows = body.querySelectorAll('[data-deck-main]').length;
+            return { shown: !panel.classList.contains('hidden'), rows, zoom, header: head.getBoundingClientRect().height, scroll: [body.scrollHeight, body.clientHeight] };
           })()";
         let (pass, detail) = self
             .overlay_cases(&cases, measure, |r, _| {
                 let mut out = Vec::new();
+                // 防假绿（hb-irf）：面板没显示时头部高 0、zoom 缺省 1、scroll [0,0]，几条判据全都「满足」
+                if !r.get("shown").truthy() {
+                    out.push("卡组面板没显示（#deck-panel.hidden）".to_owned());
+                }
+                if r.get("header").num() <= 0.0 || r.get("rows").num() <= 0.0 {
+                    out.push(format!(
+                        "卡组面板没渲染出来（头部 {}px、主列表 {} 行）",
+                        r.get("header").js_string(),
+                        r.get("rows").js_string()
+                    ));
+                }
                 let header = r.get("header");
                 if header.num() > 50.0 {
                     out.push(format!("头部 {}px", header.js_string()));
@@ -1319,6 +1344,52 @@ const RECT_HELPERS: &str = "
   window.__r7Rect = (el) => { const x = el.getBoundingClientRect(); return { l: x.left, t: x.top, r: x.right, b: x.bottom, w: x.width, h: x.height }; };
   window.__r7Hit = (a, b) => { const ix = Math.min(a.r, b.r) - Math.max(a.l, b.l); const iy = Math.min(a.b, b.b) - Math.max(a.t, b.t); return ix > 0 && iy > 0 ? { area: ix * iy, ratio: (ix * iy) / Math.min(a.w * a.h, b.w * b.h), ix } : null; };
 ";
+
+/// 悬浮层首帧已解出契约：`html[data-calib]` 只在首帧（`settings` 到手）之后由壳写（hm-ui `overlay/phase.rs` 根属性表，
+/// 独立面板窗写 `off`）；帧解不出契约时页面停在空骨架，这个属性一直不在。
+const OVL_FIRST_FRAME_JS: &str = "document.documentElement.hasAttribute('data-calib')";
+const OVL_FIRST_FRAME_MS: u64 = 10_000;
+
+/// 悬浮层页日志里判空页面 / 崩溃的标记：hm-ui `state.rs` 的「宿主帧不符合契约」（整帧拒收）、`fatal.rs` 的 fatal init
+///（get-state 回包解不出）、`bridge.rs` 的 reply decode failed，以及 Rust panic / 未捕获异常（同 `wovl::crash_logs`）。
+const OVL_BAD_LOG_MARKS: [&str; 6] = [
+    "宿主帧不符合契约",
+    "fatal init",
+    "reply decode failed",
+    "panicked",
+    "Uncaught",
+    "RuntimeError",
+];
+
+/// 页面日志里命中 [`OVL_BAD_LOG_MARKS`] 的行（去重、最多 5 条）。
+fn frame_bad_logs(tab: &Tab) -> J {
+    let mut bad: Vec<String> = Vec::new();
+    for line in tab.logs() {
+        if OVL_BAD_LOG_MARKS.iter().any(|m| line.contains(m)) && !bad.contains(&line) {
+            bad.push(line);
+        }
+    }
+    bad.truncate(5);
+    J::Arr(bad.into_iter().map(J::from).collect())
+}
+
+/// 防假绿判据（hb-irf）：首帧没挂上、页面日志里有契约拒收 / fatal init / 崩溃、量取脚本抛错，都判该 case 失败。
+fn frame_reasons(r: &J) -> Vec<String> {
+    let frame = r.get("frame");
+    let mut out = Vec::new();
+    if !frame.get("mounted").truthy() {
+        out.push(format!(
+            "悬浮层首帧没挂上（{OVL_FIRST_FRAME_MS} ms 内 html[data-calib] 未写，空页面）"
+        ));
+    }
+    for line in frame.get("bad").items() {
+        out.push(format!("页面日志：{}", line.js_string()));
+    }
+    if let Some(err) = r.get("measureError").as_str() {
+        out.push(format!("量取脚本出错：{err}"));
+    }
+    out
+}
 
 /// IR2-E-01：结论条文案的可见性（页面里执行，逐字照抄 run.mjs 的 readHeroLead）。
 const READ_HERO_LEAD: &str = r"(() => {

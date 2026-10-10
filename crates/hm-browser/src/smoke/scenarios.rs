@@ -1,7 +1,8 @@
 //! 冒烟场景：构造起真实 Chromium 需要的 `window.__HM_SCENARIO__`（逐项平移 `scripts/cascade-smoke/scenarios.mjs`）。
 //!
 //! `state` 以 `crates/hm-core/tests/fixtures/appstate.sample.json`（契约回环测试用的「每个可选字段都有值」夹具）为底，
-//! 只覆盖每条冒烟检查需要的少数字段；`i18n` 换成仓库当前的真实词典（`locales/<lang>.json`）。
+//! 只覆盖每条冒烟检查需要的少数字段；`i18n` 换成仓库当前的真实词典（`locales/<lang>.json`）。悬浮层场景（`ovl-*`）
+//! 例外：以 hm-ui 回放夹具（宿主导出的整帧）为底，见「悬浮层场景」一节。
 //! 键序、`undefined` 键、数字都照 JS 的对象展开与 `JSON.stringify` 口径（见 [`crate::json`]），注入页面的 JSON 与 JS 版逐字相同。
 
 use std::path::Path;
@@ -30,8 +31,6 @@ const HOUR: i64 = 60 * MIN;
 const DAY: i64 = 24 * HOUR;
 /// `Date.UTC(2026, 8, 24, 12, 0, 0)`
 const NOW: i64 = 1_790_251_200_000;
-/// `Date.UTC(2026, 8, 24, 11, 50, 0)`
-const OVERLAY_MATCH_STARTED_AT: i64 = 1_790_250_600_000;
 
 pub fn load_json(repo: &Path, rel: &str) -> R<J> {
     let path = repo.join(rel);
@@ -432,8 +431,25 @@ fn build_deck_lib(now: i64) -> J {
 }
 
 /* ───────────── 悬浮层场景（IR2 r7-overlay：贴屏部件与面板的几何互避） ───────────── */
+//
+// 底稿（r15c hb-irf）：hm-ui 回放夹具 `crates/hm-ui/fixtures/overlay-replay.ndjson` 按顶层键累积到某一帧的整帧
+//（[`super::wovl::replay_frame`]）——宿主导出、契约完整，`overlay` / `deckPanel` / `oppPanel` / `counterBadges` / `skin`
+// 这些宿主 VM 都是宿主按同一帧算好的。场景只覆上自己特有的内容，被覆盖的原始字段连同由它们派生的宿主 VM 一起照宿主口径改
+//（对手手牌 → `overlay.handMarkers`、奥秘 → `oppPanel.secrets`、炉石回主界面 → `overlay.settling` / `solo.deckPhase`、
+// 独立面板窗 → `overlay.panels`）。r15b-3 前这几条开的是 TS 悬浮层页（不校验契约），那时手搭的状态缺了二十多个契约字段，
+// WASM 悬浮层整帧拒收（`missing field deckKnown`），页面全空。
+//
+// 夹具是一局地下竞技场（`GT_UNDERGROUND_ARENA`）：「构筑态」指非战棋的对局悬浮层（TS `overlayConstructed/`，宿主
+// `opp_hand_markers_should_show` 只排除战棋），竞技场局同属此类，不改对局类型（改了要连带重算卡组头、奥秘标题等宿主 VM）。
 
-/// 真实金标形态的 9 张对手手牌（下标 2 是生成、已预备、被增益的已揭示牌）。
+/// 留牌期：第 0 帧整帧 + 第 1 帧的 `game.duringMulligan`——4 格留牌评分（`overlay.mulligan`）、对手 3 张起手胶囊。
+const OVL_MULLIGAN_FRAME: usize = 1;
+/// 对局中：第 11 回合对手回合，对手 9 张手牌（夹具这一帧的入手回合与金标手牌同为 1 / 3 / 3 / 5 / 7 / 9 / 11 / 11 / 11）。
+const OVL_CONSTRUCTED_FRAME: usize = 50;
+/// 对局刚结束（`inGame=false`、`result=WON`，炉石仍在 GAMEPLAY 结算画面）；场景再把炉石切回主界面。
+const OVL_WAITING_FRAME: usize = 52;
+
+/// 真实金标形态的 9 张对手手牌（下标 2 是生成、已预备、被增益的已揭示牌）。宿主口径的四个语义字段见 [`decorate_opp_hand`]。
 fn golden_opp_hand() -> Vec<J> {
     let turns = [1, 3, 3, 5, 7, 9, 11, 11, 11];
     turns
@@ -464,100 +480,101 @@ fn golden_opp_hand() -> Vec<J> {
         .collect()
 }
 
-fn smoke_card_id(i: usize) -> String {
-    format!("SMOKE_{i:03}")
+/// 整数字段（缺省按 `or`；宿主 `Option<i64>::unwrap_or`）。
+fn int_or(v: &J, or: i64) -> i64 {
+    let n = v.num();
+    if n.is_finite() {
+        n as i64
+    } else {
+        or
+    }
 }
 
-/// n 张的构筑卡组 VM（卡图 404 时行照常排版）。
-fn smoke_deck(n: usize, extra: J) -> J {
-    let cards: Vec<J> = (0..n)
-        .map(|i| {
-            jobj! {
-                "cardId" => smoke_card_id(i),
-                "name" => format!("Smoke Card {}", i + 1),
-                "cost" => i % 8,
-                "remaining" => 1,
-                "initial" => 1,
-                "rarity" => "COMMON",
+/// 宿主 `hm_core::tracker::game_round`：TURN tag 是半回合，折成游戏回合。
+fn game_round(turn: i64) -> i64 {
+    if turn <= 0 {
+        0
+    } else {
+        (turn + 1) / 2
+    }
+}
+
+/// 宿主 `oppHandKnown`：cardId 与卡名都非空才算身份已知。
+fn opp_hand_known(c: &J) -> bool {
+    let non_empty = |k: &str| c.get(k).as_str().is_some_and(|s| !s.is_empty());
+    non_empty("cardId") && non_empty("name")
+}
+
+/// 宿主 `hm_core::opp_panel::decorate_opp_hand`：逐张补 `sourceKind` / `known` / `aged` / `turnLabel`。
+fn decorate_opp_hand(hand: Vec<J>) -> Vec<J> {
+    hand.into_iter()
+        .map(|mut c| {
+            let source = if c.get("stolen").truthy() {
+                "stolen".to_owned()
+            } else {
+                c.get("origin").js_string()
+            };
+            let label = if source == "start" {
+                jobj! { "kind" => "start" }
+            } else {
+                jobj! { "kind" => "turn", "round" => game_round(int_or(c.get("turn"), 0)) }
+            };
+            let known = opp_hand_known(&c);
+            let aged = int_or(c.get("turnsInHand"), 0) >= 4;
+            c.set("sourceKind", source);
+            if known {
+                c.set("known", true);
             }
+            if aged {
+                c.set("aged", true);
+            }
+            c.set("turnLabel", label);
+            c
+        })
+        .collect()
+}
+
+/// 宿主 `hm_core::overlay_stage::opp_hand_markers_vm` 的**拥挤态**（≥7 张）：已知牌只留回合与宝石、未知牌只留回合与
+/// 来源角标；卡名 / 预备 / 增益宿主一律不给（只用于金标 9 张，非拥挤态的卡名缩写不在这里平移）。
+fn crowded_hand_markers(hand: &[J]) -> J {
+    assert!(hand.len() >= 7, "只平移拥挤态（≥7 张）");
+    let chips = hand
+        .iter()
+        .map(|c| {
+            let start = c.get("origin").as_str() == Some("start");
+            let turn = int_or(c.get("turn"), 0);
+            let round = (!start && turn > 0).then(|| game_round(turn));
+            let mut chip = jobj! {
+                "turn" => round.map_or_else(
+                    || jobj! { "key" => "overlay.oppHandMarkMull" },
+                    |n| jobj! {
+                        "key" => "overlay.oppHandMarkTurn",
+                        "vars" => jobj! { "n" => jobj! { "raw" => n.to_string() } },
+                    },
+                ),
+            };
+            let known = opp_hand_known(c);
+            // 来源角标优先级：偷取 > 锻造 > 礼品 > 生成（拥挤态的已知牌不出）
+            let badge = ["stolen", "forged", "gift"]
+                .into_iter()
+                .find(|k| c.get(k).truthy())
+                .or_else(|| (c.get("origin").as_str() == Some("created")).then_some("created"));
+            if let (Some(b), false) = (badge, known) {
+                chip.set("badge", b);
+            }
+            if known {
+                chip.set("cost", int_or(c.get("cost"), 0));
+            }
+            if int_or(c.get("turnsInHand"), 0) >= 4 {
+                chip.set("aged", true);
+            }
+            if let Some(n) = round {
+                chip.set("round", n);
+            }
+            chip
         })
         .collect();
-    jobj! {
-        "name" => "Smoke Deck",
-        "code" => "AAA",
-        "source" => "manual",
-        "unknownCount" => 0,
-        "sideboards" => J::Arr(vec![]),
-        "createdCards" => J::Arr(vec![]),
-        "cards" => J::Arr(cards),
-        "totalRemaining" => n,
-        "handSize" => 0,
-        "hand" => J::Arr(vec![]),
-        "topKnown" => J::Arr(vec![]),
-        "bottomKnown" => J::Arr(vec![]),
-    }
-    .spread(extra)
-}
-
-fn overlay_base(repo: &Path, lang: &str, i18n: J, settings: &J) -> R<J> {
-    let defaults = load_json(
-        repo,
-        "crates/hm-app/tests/fixtures/ts-default-settings.json",
-    )?;
-    Ok(jobj! {
-        "seq" => 1,
-        "arenaRevision" => 0,
-        "matchesRevision" => 0,
-        "lang" => lang,
-        "i18n" => i18n,
-        "settings" => defaults.spread(jobj! { "lang" => lang }).spread(settings.clone()),
-        "hs" => jobj! {
-            "processRunning" => true,
-            "scene" => "GAMEPLAY",
-            "updateSourceConfigured" => false,
-            "hsWindow" => jobj! { "client" => J::obj(), "updatedAt" => 1 },
-        },
-        "cardsDb" => J::obj(),
-        "deck" => J::Null,
-        "opp" => jobj! {
-            "handSize" => 0,
-            "deckCount" => 30,
-            "played" => J::Arr(vec![]),
-            "summoned" => J::Arr(vec![]),
-            "hand" => J::Arr(vec![]),
-            "deck" => J::Arr(vec![]),
-            "mulliganCount" => 0,
-            "deckImported" => false,
-            "deckModelReliable" => false,
-        },
-        "game" => jobj! { "inGame" => false },
-        "secrets" => J::Null,
-        "grave" => J::Null,
-        "board" => J::Null,
-        "counters" => J::Null,
-        "effects" => J::Null,
-        "discover" => J::Null,
-        "session" => J::Null,
-        "bg" => J::Null,
-        "bgPool" => J::Null,
-        "metaStats" => J::Null,
-        "metaStatsSources" => J::Null,
-        "metaStatsSample" => false,
-        "cloud" => J::Null,
-    })
-}
-
-fn overlay_game() -> J {
-    jobj! {
-        "inGame" => true,
-        "turn" => 7,
-        "myTurn" => true,
-        "myThinkSec" => 0,
-        "oppThinkSec" => 0,
-        "gameType" => "GT_RANKED",
-        "formatType" => "FT_STANDARD",
-        "matchStartedAt" => OVERLAY_MATCH_STARTED_AT,
-    }
+    jobj! { "compact" => true, "chips" => J::Arr(chips) }
 }
 
 fn overlay_secrets() -> J {
@@ -570,9 +587,9 @@ fn overlay_secrets() -> J {
             "triggers" => J::Arr(vec![J::from(trigger)]),
         }
     };
+    // 宿主 `tracker::secrets`：没有已确认的奥秘时 `known` 缺省（不写空数组）
     jobj! {
         "count" => 1,
-        "known" => J::Arr(vec![]),
         "candidates" => J::Arr(vec![
             cand("EX1_287", "Counterspell", "SPELL_PLAYED"),
             cand("EX1_294", "Mirror Entity", "MINION_PLAYED"),
@@ -581,55 +598,129 @@ fn overlay_secrets() -> J {
     }
 }
 
+/// 宿主 `hm_core::opp_panel::secrets_section`（非演示）：标题「奥秘 ×n」（竞技场局加口径注）、「可能 x/y」、贴屏浮窗门
+///（场上仍有未破的奥秘且有已确认或候选的牌）。
+fn opp_secrets_vm(secrets: &J, game_type: &J) -> J {
+    let count = int_or(secrets.get("count"), 0);
+    let cands = secrets.get("candidates").items();
+    let possible = cands.iter().filter(|c| c.get("possible").truthy()).count();
+    let mut title = vec![
+        jobj! { "key" => "overlay.secrets" },
+        jobj! { "raw" => format!(" ×{count}") },
+    ];
+    if matches!(
+        game_type.as_str(),
+        Some("GT_ARENA" | "GT_UNDERGROUND_ARENA")
+    ) {
+        title.push(jobj! { "raw" => " " });
+        title.push(jobj! { "key" => "overlay.secretsArenaNote" });
+    }
+    let mut vm = jobj! { "title" => jobj! { "parts" => J::Arr(title), "sep" => "" } };
+    if !cands.is_empty() {
+        vm.set(
+            "possible",
+            jobj! {
+                "key" => "overlay.secretsPossible",
+                "vars" => jobj! {
+                    "x" => jobj! { "raw" => possible.to_string() },
+                    "y" => jobj! { "raw" => cands.len().to_string() },
+                },
+            },
+        );
+    }
+    let known = secrets.get("known").items();
+    vm.set("demo", false);
+    vm.set(
+        "floatReady",
+        count > 0 && (!known.is_empty() || !cands.is_empty()),
+    );
+    vm
+}
+
+/// ovl-constructed：对手手牌换成金标 9 张、对手亮出 1 个奥秘（3 张候选），连带重算宿主的标记层与奥秘区块 VM。
+fn overlay_constructed(st: &mut J) {
+    let hand = decorate_opp_hand(golden_opp_hand());
+    let markers = crowded_hand_markers(&hand);
+    let opp = st
+        .get("opp")
+        .spread(jobj! { "handSize" => hand.len(), "hand" => J::Arr(hand) });
+    st.set("opp", opp);
+    st.get_mut("overlay").set("handMarkers", markers);
+    let secrets = overlay_secrets();
+    let vm = opp_secrets_vm(&secrets, st.at(&["game", "gameType"]));
+    st.get_mut("oppPanel").set("secrets", vm);
+    st.set("secrets", secrets);
+}
+
+/// ovl-waiting：炉石回到主界面（HUB）。宿主 `overlay_vm`：结算态只认 GAMEPLAY → `settling=false`；全屏层预览关着不挂阶段，
+/// 卡组独立窗恒按可预览算 → `solo.deckPhase = waiting`（夹具第 52 帧已是 `scene=wait`、各贴屏部件的门都关着）。
+fn overlay_back_to_hub(st: &mut J) {
+    st.get_mut("hs").set("scene", "HUB");
+    let overlay = st.get_mut("overlay");
+    overlay.set("settling", false);
+    overlay.get_mut("solo").set("deckPhase", "waiting");
+}
+
+/// 设置开着独立面板窗（`extraWindows`）：宿主 `overlay_vm` 的 `skip_panels`——全屏层不画卡组 / 对手 / 战棋三块面板；
+/// 卡组独立窗已就绪。
+fn overlay_panels_detached(st: &mut J) {
+    let panels = st.get_mut("overlay").get_mut("panels");
+    for key in ["deck", "opp", "bg"] {
+        panels.set(key, false);
+    }
+    st.get_mut("hs").set("extraDeckWindowReady", true);
+}
+
 fn wrap(label: &str, state: J) -> J {
     jobj! { "label" => label, "state" => state, "matches" => J::Arr(vec![]), "archived" => J::Arr(vec![]) }
 }
 
-/// 悬浮层场景：ovl-constructed | ovl-mulligan | ovl-waiting；`settings` 覆盖出厂设置。
+/// 悬浮层场景：ovl-constructed | ovl-mulligan | ovl-waiting；`settings` 覆盖回放帧里的宿主设置。
 fn overlay_scenario(name: &str, repo: &Path, lang: &str, i18n: J, settings: &J) -> R<J> {
-    let mut st = overlay_base(repo, lang, i18n, settings)?;
-    if name == "ovl-waiting" {
-        st.get_mut("hs").set("scene", "HUB");
-        return Ok(wrap("overlay", st));
+    let frame = match name {
+        "ovl-mulligan" => OVL_MULLIGAN_FRAME,
+        "ovl-constructed" => OVL_CONSTRUCTED_FRAME,
+        "ovl-waiting" => OVL_WAITING_FRAME,
+        other => return Err(format!("unknown scenario: {other}")),
+    };
+    let mut st = super::wovl::replay_frame(repo, frame)?;
+    match name {
+        "ovl-constructed" => overlay_constructed(&mut st),
+        "ovl-waiting" => overlay_back_to_hub(&mut st),
+        _ => {}
     }
-    st.set("game", overlay_game());
-    st.set("deck", smoke_deck(30, J::obj()));
-    let opp = st.get("opp").spread(jobj! {
-        "klass" => "MAGE",
-        "handSize" => 9,
-        "deckCount" => 17,
-        "hand" => J::Arr(golden_opp_hand()),
-    });
-    st.set("opp", opp);
-    st.set("secrets", overlay_secrets());
-    if name == "ovl-mulligan" {
-        let game = st
-            .get("game")
-            .spread(jobj! { "turn" => 1, "myTurn" => false, "duringMulligan" => true });
-        st.set("game", game);
-        let mut hand = golden_opp_hand();
-        hand.truncate(3);
-        let opp = st
-            .get("opp")
-            .spread(jobj! { "handSize" => 3, "hand" => J::Arr(hand) });
-        st.set("opp", opp);
-        st.set("secrets", J::Null);
-        let mulligan: Vec<J> = (0..4usize)
-            .map(|i| {
-                jobj! {
-                    "cardId" => smoke_card_id(i),
-                    "name" => format!("Smoke Card {}", i + 1),
-                    "cost" => i,
-                    "pos" => i + 1,
-                }
-            })
-            .collect();
-        st.set(
-            "deck",
-            smoke_deck(30, jobj! { "mulliganHand" => J::Arr(mulligan) }),
-        );
+    st.set("lang", lang);
+    st.set("i18n", i18n);
+    // `overlayEngine` 已退役（宿主不再下发），夹具录制时还带着
+    let merged = st
+        .get("settings")
+        .spread(jobj! { "lang" => lang, "overlayEngine" => J::Undef })
+        .spread(settings.clone());
+    st.set("settings", merged);
+    if st.at(&["settings", "extraWindows"]).truthy() {
+        overlay_panels_detached(&mut st);
     }
     Ok(wrap("overlay", st))
+}
+
+/// 全屏悬浮层窗口跟炉石客户区（宿主跟窗）：把 `hs.hsWindow` 的客户区 / 工作区 / DPI 写成本次视口（设备缩放 1）。
+/// hm-ui 只看 `hsWindow` 有无（`OvlHsWindow` 是空结构，决定对手手牌标记层拖柄的文案），面板落位、校准层、标记层几何
+/// 都按页面视口（`innerWidth` / `innerHeight`）算——这里只为帧语义与视口自洽。独立面板窗（`?panel=`）不调：那时
+/// `hsWindow` 仍是炉石窗口，不是面板窗。
+pub fn follow_viewport(sc: &mut J, width: i64, height: i64) {
+    let win = sc.get_mut("state").get_mut("hs").get_mut("hsWindow");
+    if !matches!(win, J::Obj(_)) {
+        return;
+    }
+    win.set(
+        "client",
+        jobj! { "x" => 0, "y" => 0, "width" => width, "height" => height },
+    );
+    win.set(
+        "monitorWork",
+        jobj! { "x" => 0, "y" => 0, "width" => width, "height" => height - 40 },
+    );
+    win.set("dpi", 96);
 }
 
 fn locale_file(lang: &str) -> &'static str {
@@ -893,6 +984,102 @@ mod tests {
             first.ends_with(r#""durationSec":300,"coinPlay":"coin"}"#),
             "{first}"
         );
+    }
+
+    fn repo() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    /// 金标 9 张按宿主拥挤态出胶囊：入手回合折成游戏回合；已知牌（下标 2 / 6）只留宝石、不出来源角标；未知的生成牌
+    ///（下标 4 / 7）出 created 角标；预备 / 增益 / 卡名一律不给。
+    #[test]
+    fn golden_hand_markers_follow_host_crowded_rules() {
+        let hand = decorate_opp_hand(golden_opp_hand());
+        assert_eq!(hand[2].get("sourceKind").as_str(), Some("created"));
+        assert!(hand[2].get("known").truthy());
+        assert!(hand[0].get("known").is_undef());
+        assert_eq!(hand[8].at(&["turnLabel", "round"]).num(), 6.0);
+        let vm = crowded_hand_markers(&hand);
+        assert!(vm.get("compact").truthy());
+        let chips = vm.get("chips").items();
+        assert_eq!(chips.len(), 9);
+        let rounds: Vec<f64> = chips.iter().map(|c| c.get("round").num()).collect();
+        assert_eq!(rounds, [1.0, 2.0, 2.0, 3.0, 4.0, 5.0, 6.0, 6.0, 6.0]);
+        assert_eq!(
+            chips[2].to_compact(),
+            r#"{"turn":{"key":"overlay.oppHandMarkTurn","vars":{"n":{"raw":"2"}}},"cost":2,"round":2}"#
+        );
+        assert_eq!(chips[4].get("badge").as_str(), Some("created"));
+        assert_eq!(chips[6].get("cost").num(), 3.0);
+        assert!(chips[0].get("badge").is_undef() && chips[0].get("cost").is_undef());
+    }
+
+    /// 三个悬浮层场景都带齐 WASM 悬浮层按契约必读的宿主 VM 与子字段（缺一个整帧拒收），且语义与场景一致。
+    #[test]
+    fn overlay_scenarios_are_whole_host_frames() {
+        for name in ["ovl-constructed", "ovl-mulligan", "ovl-waiting"] {
+            let sc = overlay_scenario(name, &repo(), "en-US", J::obj(), &J::obj())
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let st = sc.get("state");
+            for key in ["deckPanel", "oppPanel", "overlay", "counterBadges", "skin"] {
+                assert!(st.get(key).truthy(), "{name}: 缺 {key}");
+            }
+            // game.turnStartedAt 是 Option（hm-contract types.rs），对局结束后的帧（ovl-waiting）宿主不下发，不在必读之列
+            let paths: [&[&str]; 6] = [
+                &["opp", "deckKnown"],
+                &["opp", "klass"],
+                &["hs", "hsWindow", "client", "width"],
+                &["cardsDb", "status"],
+                &["game", "myTurn"],
+                &["deck", "oddsColumn"],
+            ];
+            for path in paths {
+                assert!(!st.at(path).is_undef(), "{name}: 缺 {}", path.join("."));
+            }
+            assert_eq!(st.get("lang").as_str(), Some("en-US"));
+            assert_eq!(st.at(&["settings", "lang"]).as_str(), Some("en-US"));
+            assert!(st.at(&["settings", "overlayEngine"]).is_undef());
+        }
+        let st = overlay_scenario("ovl-constructed", &repo(), "en-US", J::obj(), &J::obj())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let st = st.get("state");
+        assert_eq!(st.at(&["overlay", "handMarkers", "chips"]).len(), 9);
+        assert_eq!(st.at(&["opp", "hand"]).len(), 9);
+        assert!(st.at(&["overlay", "panels", "secretCands"]).truthy());
+        assert!(st.at(&["oppPanel", "secrets", "floatReady"]).truthy());
+        assert_eq!(st.at(&["secrets", "count"]).num(), 1.0);
+        let st = overlay_scenario("ovl-mulligan", &repo(), "en-US", J::obj(), &J::obj())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let st = st.get("state");
+        assert!(st.at(&["overlay", "panels", "mulliganStage"]).truthy());
+        assert_eq!(st.at(&["overlay", "mulligan", "cards"]).len(), 4);
+        assert!(st.at(&["game", "duringMulligan"]).truthy());
+        let st = overlay_scenario("ovl-waiting", &repo(), "en-US", J::obj(), &J::obj())
+            .unwrap_or_else(|e| panic!("{e}"));
+        let st = st.get("state");
+        assert_eq!(st.at(&["hs", "scene"]).as_str(), Some("HUB"));
+        assert!(!st.at(&["game", "inGame"]).truthy());
+        assert!(!st.at(&["overlay", "settling"]).truthy());
+        assert_eq!(
+            st.at(&["overlay", "solo", "deckPhase"]).as_str(),
+            Some("waiting")
+        );
+    }
+
+    /// 设置开着独立窗：全屏层三块面板收起、卡组独立窗就绪；全屏层视口跟进 `hsWindow`。
+    #[test]
+    fn detached_panels_and_viewport_follow_the_host() {
+        let detached = jobj! { "extraWindows" => true };
+        let mut sc = overlay_scenario("ovl-mulligan", &repo(), "en-US", J::obj(), &detached)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let st = sc.get("state");
+        assert!(!st.at(&["overlay", "panels", "deck"]).truthy());
+        assert!(!st.at(&["overlay", "panels", "opp"]).truthy());
+        assert!(st.at(&["hs", "extraDeckWindowReady"]).truthy());
+        follow_viewport(&mut sc, 1366, 768);
+        let win = sc.at(&["state", "hs", "hsWindow"]);
+        assert_eq!(win.at(&["client", "width"]).num(), 1366.0);
+        assert_eq!(win.at(&["client", "height"]).num(), 768.0);
     }
 
     #[test]

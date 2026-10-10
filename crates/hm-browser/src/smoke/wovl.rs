@@ -122,7 +122,7 @@ const WIDE: i32 = 420;
 const FAR_PX: f64 = 200.0;
 
 /// 回放夹具第 0..=n 帧按顶层键累积成的整帧（夹具第 0 帧是整帧，其后各帧只带变了的顶层键）。
-fn replay_frame(repo: &Path, n: usize) -> R<J> {
+pub(super) fn replay_frame(repo: &Path, n: usize) -> R<J> {
     let path = repo.join(REPLAY);
     let text = std::fs::read_to_string(&path).ctx(&format!("读 {}", path.display()))?;
     let mut acc = J::obj();
