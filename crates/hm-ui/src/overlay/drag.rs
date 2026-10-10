@@ -858,8 +858,10 @@ fn commit_drag() {
     if let Target::Panel(_) = op.target {
         layout::set_pointer_op(None);
     }
-    // 单击（位移不到门槛）：没挪过，什么都不写（IR2-F-14）
+    // 单击（位移不到门槛）：没挪过，什么都不写（IR2-F-14）。但仍涨拖拽纪元：按住期间落位 / 遮罩的跟帧 Effect 因
+    // `held_untracked` / `pointer_held` 跳过了写位置，ovl-early 后同内容帧不再重排，松手要靠纪元把那一拍补回来（work-fe 预审 P3）
     if !op.moved {
+        touch_epoch();
         return;
     }
     let (vw, vh) = layout::inner_size();
