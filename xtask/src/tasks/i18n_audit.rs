@@ -296,14 +296,14 @@ const FAMILIES: &[Family] = &[
         "status.catchup.",
         &[
             "src/renderer/src/app.ts",
-            "crates/hm-app/src/status_page.rs",
+            "crates/hm-domain/src/status_page.rs",
         ],
     ),
     fam(
         "status.store.",
         &[
             "src/renderer/src/app.ts",
-            "crates/hm-app/src/status_page.rs",
+            "crates/hm-domain/src/status_page.rs",
         ],
     ),
     fam(
@@ -484,7 +484,7 @@ fn skip_cfg_item(b: &[u8], from: usize) -> usize {
 }
 
 /// Rust 源码去注释（r15b NEW-ci-02）：最小词法，按「代码 / 行注释 / 块注释 / 字符串」走一遍；此前的两条
-/// 正则会把 `///` 文档注释里的 `/*`（如 hm-app onboarding.rs 的「cloud/*」）当成块注释开头，一直吞到
+/// 正则会把 `///` 文档注释里的 `/*`（如 hm-domain onboarding.rs 的「cloud/*」）当成块注释开头，一直吞到
 /// 后面的 `*/`。规则与 JS 版 `stripRustComments` 逐条相同：
 /// - 代码里的 `//`（含 `///`、`//!`）起行注释，删到行尾、换行保留；行注释里的 `/*` 不起块注释；
 /// - 代码里的 `/*` 起块注释，按 Rust 语义可嵌套，整段换成一个空格；

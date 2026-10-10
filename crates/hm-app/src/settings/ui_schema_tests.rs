@@ -708,7 +708,7 @@ fn detail_levels_port_ir_e_17() {
     else {
         panic!("显示内容行不是档位控件");
     };
-    let ui_show: Vec<String> = crate::onboarding::UI_MODE_SHOW_KEYS
+    let ui_show: Vec<String> = hm_domain::ui_mode::UI_MODE_SHOW_KEYS
         .iter()
         .filter(|k| **k != "showSession")
         .map(|k| (*k).to_string())
@@ -737,7 +737,7 @@ fn detail_levels_port_ir_e_17() {
     }
     assert!(!lite.contains_key("showSession"), "档位不碰 showSession");
     let standard = detail_level_patch(keys, &levels[1]);
-    let normal_patch = crate::onboarding::ui_mode_show_patch(UiMode::Normal);
+    let normal_patch = hm_domain::ui_mode::ui_mode_show_patch(UiMode::Normal);
     let defaults = default_settings_map();
     for (key, on) in &normal_patch {
         assert_eq!(
@@ -749,7 +749,7 @@ fn detail_levels_port_ir_e_17() {
     }
     assert_eq!(
         standard.len(),
-        crate::onboarding::UI_MODE_SHOW_KEYS.len() - 1
+        hm_domain::ui_mode::UI_MODE_SHOW_KEYS.len() - 1
     );
     let mut off: Vec<&str> = standard
         .iter()

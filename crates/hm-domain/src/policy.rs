@@ -170,7 +170,8 @@ impl Platform {
         }
     }
 
-    /// 由 `std::env::consts::OS` 的取值得出（只认 Rust 的 `"windows"`）。只给对位用例用（同上，WP-2C W1）。
+    /// 由 `std::env::consts::OS` 的取值得出（只认 Rust 的 `"windows"`）。只给对位用例用（WP-2C W1：下沉后生产零调用、进 dead-pub-fns
+    /// 计数，故只在测试里编；同 [`overlay_click_through_ignore`]）。
     #[cfg(test)]
     #[must_use]
     pub(crate) fn from_os(os: &str) -> Self {

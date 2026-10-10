@@ -169,11 +169,11 @@ export const DYNAMIC_I18N_FAMILIES = [
   { prefix: 'slice.', source: ['crates/hm-ui/src/pages/decklib/model.rs'] },
   {
     prefix: 'status.catchup.',
-    source: ['src/renderer/src/app.ts', 'crates/hm-app/src/status_page.rs'],
+    source: ['src/renderer/src/app.ts', 'crates/hm-domain/src/status_page.rs'],
   },
   {
     prefix: 'status.store.',
-    source: ['src/renderer/src/app.ts', 'crates/hm-app/src/status_page.rs'],
+    source: ['src/renderer/src/app.ts', 'crates/hm-domain/src/status_page.rs'],
   },
   {
     prefix: 'tools.',
@@ -247,7 +247,7 @@ const isRustIdentChar = (ch) => ch !== undefined && /[A-Za-z0-9_]/.test(ch);
 
 /**
  * Rust 源码去注释（r15b NEW-ci-02）：最小词法，按「代码 / 行注释 / 块注释 / 字符串」走一遍。此前是两条
- * 正则，`///` 文档注释里的 `/*`（如 hm-app onboarding.rs 的「cloud/*」）会被当成块注释开头，一直吞到
+ * 正则，`///` 文档注释里的 `/*`（如 hm-domain onboarding.rs 的「cloud/*」）会被当成块注释开头，一直吞到
  * 后面的块注释结尾，中间的生产代码对审计不可见。规则（xtask 版 `strip_rust_comments` 逐条相同）：
  * - 代码里的 `//`（含 `///`、`//!`）起行注释，删到行尾、换行保留；行注释里的 `/*` 不起块注释；
  * - 代码里的 `/*` 起块注释，按 Rust 语义可嵌套，整段换成一个空格；

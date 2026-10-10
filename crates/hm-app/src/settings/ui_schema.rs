@@ -10,7 +10,7 @@
 //! | `appSettings.ts` 现场建的「显示内容」`#set-detail-level`、「正在生效的专家设置」`#set-expert-active` | [`ROWS`] 的两条 `normalOnly` 行 |
 //! | `appSettings.ts` `DEP_RULES`（12 条）与 `syncDepDisabled` 的 AND | [`DEP_RULES`] + `hm_core::settings_ui::deps_on` |
 //! | `appSettings.ts` `NORMAL_ROWS` / `NORMAL_RELABEL` / `normalRowWanted` | [`NORMAL_ORDER`] + 行的 `normalLabelKey` / `normalWhen` |
-//! | `appSettings.ts` `DETAIL_KEYS` / `DETAIL_ON` / `DETAIL_LABELS` | `detailLevel` 控件（键与「标准」档取 `onboarding::ui_mode_show_patch(normal)`） |
+//! | `appSettings.ts` `DETAIL_KEYS` / `DETAIL_ON` / `DETAIL_LABELS` | `detailLevel` 控件（键与「标准」档取 `ui_mode::ui_mode_show_patch(normal)`） |
 //! | `appSettings.ts` `EXPERT_ACTIVE` | [`EXPERT_ACTIVE`]（出厂值取 `AppSettings::default()`） |
 //! | `index.html` 的导航按钮 / 组标题 | [`GROUPS`] |
 //!
@@ -1191,7 +1191,7 @@ pub const NORMAL_ORDER: [&str; 17] = [
 ];
 
 /// 「显示内容」简洁档打开的键（TS `DETAIL_ON.lite`，IR-E-17：墓地 / 战棋面板 / 对手手牌标记两档都显示）。
-/// 「标准」档与档位键全集不在这里：取 `onboarding::ui_mode_show_patch(normal)`（专家切普通后必然落在「标准」）。
+/// 「标准」档与档位键全集不在这里：取 `ui_mode::ui_mode_show_patch(normal)`（专家切普通后必然落在「标准」）。
 const DETAIL_LITE_ON: [&str; 3] = ["showGrave", "showBgPanel", "showOppHandMarkers"];
 
 /// 只在专家模式露出、却在普通模式照常生效的高影响设置（TS `EXPERT_ACTIVE`）：`(键, 设置行锚点)`。
@@ -1503,7 +1503,7 @@ fn build_control(key: Option<&str>, ctl: Ctl, defaults: &Map<String, Value>) -> 
 /// 「显示内容」两档（TS `DETAIL_KEYS` / `DETAIL_ON`）：档位键与「标准」档取普通模式补丁——补丁里没有
 /// `showSession`（它也管状态页今日会话，档位不碰），值为真的即标准档打开的键。
 fn detail_level_control() -> SettingControl {
-    let normal = crate::onboarding::ui_mode_show_patch(UiMode::Normal);
+    let normal = hm_domain::ui_mode::ui_mode_show_patch(UiMode::Normal);
     let keys: Vec<String> = normal.iter().map(|(key, _)| s(key)).collect();
     let standard: Vec<String> = normal
         .iter()

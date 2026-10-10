@@ -131,6 +131,10 @@ pub mod util;
 /// 对局类型字面量与判定谓词（`isBattlegroundsType` 等）。
 pub mod game_type;
 
+/// 天梯段位徽章 → 可读段位（`rankMedalParts`；WP-2C W3 从 `hm-data` 的 `matches::record` 下沉，`hm-domain` 状态页与
+/// `hm-data` 战绩摘要共用）。
+pub mod rank;
+
 /// 本机 Power.log 片段 → 逐回合快照 + 文字战报（WP-4E / F1-10）。
 pub mod replay;
 
