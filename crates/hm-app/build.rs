@@ -76,27 +76,17 @@ fn newest_mtime(
 
 /// 前端改过却没重新装配时告警（C3-21）。
 ///
-/// `npm run build` 只刷新 `dist/{renderer,shared}`（2026-09-23 起末尾自带 stage），而 hm-app 内嵌的是
-/// `dist/tauri`：手工 `tsc` 或只跑了一半的构建之后直接 `cargo build/test -p hm-app`，内嵌的是上一次
-/// 装配的旧前端，界面对不上源码且没有任何提示。装配（`scripts/stage-tauri-frontend.mjs`）按文件复制、
-/// 不保留时间戳，所以「源树里有比 `dist/tauri` 更新的文件」即说明装配过期。
+/// `cargo xtask build-ui` 只刷新 `crates/hm-ui/dist`，而 hm-app 内嵌的是 `dist/tauri`：只跑了 build-ui
+/// 没跑 stage-tauri 就直接 `cargo build/test -p hm-app`，内嵌的是上一次装配的旧前端，界面对不上源码且没有
+/// 任何提示。装配（`cargo xtask stage-tauri`）按文件复制、不保留时间戳，所以「hm-ui 产物比 `dist/tauri`
+/// 新」即说明装配过期（r15 删 TS 后不再有 `dist/{renderer,shared}`）。
 fn warn_if_stage_is_stale(dist: &std::path::Path) {
-    // 与装配脚本的 SHARED_SKIP 同口径：声明件与增量构建缓存不进前端资产
-    let shared_skip = |p: &std::path::Path| {
-        let name = p.to_string_lossy();
-        [".d.ts", ".tsbuildinfo", ".map"]
-            .iter()
-            .any(|ext| name.ends_with(ext))
-    };
-    // hm-ui 主窗包（r13 w3-switch）：build:ui 之后没重新装配同样算过期
-    let source = newest_mtime(&dist.join("renderer"), &|_| false)
-        .max(newest_mtime(&dist.join("shared"), &shared_skip))
-        .max(newest_mtime(&dist.join("../crates/hm-ui/dist"), &|_| false));
+    let source = newest_mtime(&dist.join("../crates/hm-ui/dist"), &|_| false);
     let staged = newest_mtime(&dist.join("tauri"), &|_| false);
     if let (Some(source), Some(staged)) = (source, staged) {
         if source > staged {
             println!(
-                "cargo:warning=dist/renderer、dist/shared 或 crates/hm-ui/dist 比 dist/tauri 新：hm-app 内嵌的是上一次装配的旧前端。\
+                "cargo:warning=crates/hm-ui/dist 比 dist/tauri 新：hm-app 内嵌的是上一次装配的旧前端。\
                  请在仓库根执行 cargo xtask stage-tauri 后再编译"
             );
         }
@@ -215,12 +205,11 @@ fn main() {
     emit_build_info();
     emit_update_repo();
     // tauri-build **不会**对 `build.frontendDist` 发 rerun 指令：改完前端再 `cargo build`
-    // 会把上一次的资产原样内嵌进去，而且没有任何提示。路径由前端构建（`scripts/stage-tauri-frontend.mjs`）定
+    // 会把上一次的资产原样内嵌进去，而且没有任何提示。路径由前端装配（`cargo xtask stage-tauri`）定
     // （`../../dist/tauri`，相对本 crate），改这一行要跟着改。
     println!("cargo:rerun-if-changed=../../dist/tauri");
-    // 源树变了也要重跑本脚本，才能发现「改了前端没装配」（C3-21）
-    println!("cargo:rerun-if-changed=../../dist/renderer");
-    println!("cargo:rerun-if-changed=../../dist/shared");
+    // hm-ui 产物变了也要重跑本脚本，才能发现「build-ui 了没装配」（C3-21）。不再登记 dist/{renderer,shared}：
+    // 不存在的路径会让 cargo 每次都重跑本脚本
     println!("cargo:rerun-if-changed=../hm-ui/dist");
     // tauri-build 读 tauri.conf.json（窗口、CSP、frontendDist）
     println!("cargo:rerun-if-changed=tauri.conf.json");

@@ -151,7 +151,7 @@ pub fn run(argv: &[String]) -> crate::Result<ExitCode> {
     let index = root.join("dist").join("tauri").join("index.html");
     if !index.exists() {
         return Ok(fail(
-            "dist/tauri/index.html 不存在——先跑 `npm run build:ui && npm run build && npm run stage:tauri`\
+            "dist/tauri/index.html 不存在——先跑 `cargo xtask build-ui && cargo xtask stage-tauri`\
              （tauri.conf.json 的 frontendDist 指向 dist/tauri，主窗页是 hm-ui 产物，装配在它的根）",
         ));
     }
