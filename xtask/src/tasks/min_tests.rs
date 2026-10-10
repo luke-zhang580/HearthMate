@@ -21,8 +21,8 @@
 //!   cargo xtask min-tests --run [--suite <名>]…         # 按 json 登记的命令逐套跑 cargo test，再判
 //!   cargo xtask min-tests --suite <名> --log <文件>     # 判一份已有的 cargo test 输出（stdout）
 //!
-//! `--run` 会编译并跑整套测试，属重型任务：共享开发机上先 `export HM_HEAVY=<全机锁脚本>`（本机为
-//! `/home/ubuntu/work/hm-wt/heavy.sh`），每套 cargo test 各自经它排一次锁；或整条命令经它跑。
+//! `--run` 会编译并跑整套测试，属重型任务：共享开发机上先 `export HM_HEAVY=<全机锁脚本>`，每套 cargo test
+//! 各自经它排一次锁；或整条命令经它跑。
 //!
 //! 退出码：0 = 达标；1 = 有问题（逐条打印）；2 = 参数错。
 
