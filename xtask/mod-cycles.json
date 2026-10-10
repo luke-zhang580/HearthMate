@@ -4,10 +4,42 @@
     "hm-app": {
       "cyclicModules": 30,
       "largestScc": 28,
-      "members": [],
+      "members": [
+        [
+          "app",
+          "card_art",
+          "clipboard",
+          "context",
+          "diagnostics",
+          "drain",
+          "engine",
+          "engine_host",
+          "hotkeys",
+          "hs_path",
+          "integrations",
+          "ipc",
+          "log_config",
+          "memory",
+          "onboarding",
+          "overlay",
+          "policy",
+          "settings",
+          "skin_vm",
+          "smoke",
+          "state",
+          "status",
+          "status_page",
+          "stores",
+          "tray",
+          "update",
+          "watcher",
+          "windows"
+        ],
+        ["logging", "supervise"]
+      ],
       "allow": [["overlay", "windows"]],
       "measured": {
-        "at": "pending"
+        "at": "r15b-int ba0b7d80 实测（门禁 @c2295d9d 同值：hm-app 30 / 28，WP-2C W0 前基线）"
       }
     },
     "hm-domain": {
@@ -16,34 +48,52 @@
       "members": [],
       "allow": [],
       "measured": {
-        "at": "pending"
+        "at": "r15b-int ba0b7d80 实测（门禁 @c2295d9d 同值：hm-app 30 / 28，WP-2C W0 前基线）"
       }
     },
     "hm-core": {
-      "cyclicModules": 0,
-      "largestScc": 0,
-      "members": [],
+      "cyclicModules": 6,
+      "largestScc": 6,
+      "members": [["bg", "cards_db", "log", "opp_panel", "rules", "tracker"]],
       "allow": [],
       "measured": {
-        "at": "pending"
+        "at": "r15b-int ba0b7d80 实测（门禁 @c2295d9d 同值：hm-app 30 / 28，WP-2C W0 前基线）"
       }
     },
     "hm-data": {
-      "cyclicModules": 0,
-      "largestScc": 0,
-      "members": [],
+      "cyclicModules": 8,
+      "largestScc": 4,
+      "members": [
+        ["archetypes", "cloud", "matches", "meta"],
+        ["arena", "arena_pick_score"],
+        ["art", "cards"]
+      ],
       "allow": [],
       "measured": {
-        "at": "pending"
+        "at": "r15b-int ba0b7d80 实测（门禁 @c2295d9d 同值：hm-app 30 / 28，WP-2C W0 前基线）"
       }
     },
     "hm-contract": {
-      "cyclicModules": 0,
-      "largestScc": 0,
-      "members": [],
+      "cyclicModules": 11,
+      "largestScc": 11,
+      "members": [
+        [
+          "arena_draft",
+          "badges",
+          "bg_panel",
+          "deck_panel",
+          "ipc",
+          "match_views",
+          "opp_panel",
+          "overlay",
+          "overlay_stage",
+          "skin",
+          "types"
+        ]
+      ],
       "allow": [],
       "measured": {
-        "at": "pending"
+        "at": "r15b-int ba0b7d80 实测（门禁 @c2295d9d 同值：hm-app 30 / 28，WP-2C W0 前基线）"
       }
     },
     "hm-memory": {
@@ -52,7 +102,7 @@
       "members": [],
       "allow": [],
       "measured": {
-        "at": "pending"
+        "at": "r15b-int ba0b7d80 实测（门禁 @c2295d9d 同值：hm-app 30 / 28，WP-2C W0 前基线）"
       }
     }
   }
