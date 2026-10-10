@@ -139,9 +139,9 @@ impl SecretStore for KeyringSecretStore {
 
 /// 集成那一侧的密钥错误 → 设置这一侧的错误串（保持旧实现的文案：只要后端给的原因）。
 #[cfg(windows)]
-fn keyring_error_detail(e: crate::integrations::IntegrationError) -> String {
+fn keyring_error_detail(e: crate::integration_error::IntegrationError) -> String {
     match e {
-        crate::integrations::IntegrationError::Secret { detail, .. } => detail,
+        crate::integration_error::IntegrationError::Secret { detail, .. } => detail,
         other => other.to_string(),
     }
 }
