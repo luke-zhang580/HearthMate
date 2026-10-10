@@ -69,7 +69,7 @@ fn is_outside_workspace(rel: &str) -> bool {
 }
 
 /// 整份文件都算测试的路径（相对仓库根，`/` 分隔）。
-fn is_test_file(rel: &str) -> bool {
+pub(crate) fn is_test_file(rel: &str) -> bool {
     rel.contains("/tests/")
         || rel.ends_with("_tests.rs")
         || rel.contains("/benches/")
@@ -121,7 +121,7 @@ fn cfg_item_end(b: &[u8], from: usize) -> usize {
 }
 
 /// 逐行标出落在 `#[cfg(test)]` 条目里的行（`masked` 为 `mask_rust_source` 的输出）。
-fn cfg_test_line_mask(masked: &str) -> Vec<bool> {
+pub(crate) fn cfg_test_line_mask(masked: &str) -> Vec<bool> {
     let mut mask = vec![false; masked.split('\n').count()];
     for m in CFG_TEST_RE.find_iter(masked) {
         let end = cfg_item_end(masked.as_bytes(), m.end());

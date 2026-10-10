@@ -9,6 +9,7 @@
 //! | clippy | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`（含 xtask） | rust.yml linux |
 //! | clippy-hm-ui | hm-ui 按 `wasm32-unknown-unknown` 的 clippy `-D warnings` | 编排者 ui 门禁 |
 //! | lint-attrs | `cargo xtask lint-attrs` | （TS 时代由 npm test 的 rustLintAttrs 跑） |
+//! | mod-cycles | `cargo xtask mod-cycles --check`（模块环棘轮，`xtask/mod-cycles.json`；WP-2C P0-1） | rust.yml linux |
 //! | i18n-audit | `cargo xtask i18n-audit --check` | ci.yml |
 //! | golden-diff | `cargo xtask golden-diff --audit --full`（push 审全部历史，同 CI push 口径） | rust.yml golden-audit |
 //! | notices | `cargo xtask notices --check`（cargo metadata，不编译） | rust.yml linux |
@@ -108,6 +109,7 @@ pub(crate) const STEPS: &[Step] = &[
         true,
     ),
     xtask("lint-attrs", &["lint-attrs"]),
+    xtask("mod-cycles", &["mod-cycles", "--check"]),
     xtask("i18n-audit", &["i18n-audit", "--check"]),
     xtask("golden-diff", &["golden-diff", "--audit", "--full"]),
     xtask("notices", &["notices", "--check"]),
@@ -250,7 +252,7 @@ mod tests {
 
     /// 接替 toolchainConfig「Q1：pre-push 与 CI 的门禁口径逐条一致」：rust.yml / ci.yml（push / PR 门禁）里
     /// 每一条 `cargo fmt|clippy|test` 都要么与本地某一步逐字相同，要么登记成 CI 专属并写明原因；
-    /// CI 里的 i18n 审计、金标审计、第三方声明核对、lint 属性守卫（JS 或 xtask 写法都认）本地都有对应步骤。
+    /// CI 里的 i18n 审计、金标审计、第三方声明核对、lint 属性守卫（JS 或 xtask 写法都认）、模块环棘轮本地都有对应步骤。
     #[test]
     fn ci_gates_are_covered() {
         let root = util::repo_root().unwrap();
@@ -307,6 +309,7 @@ mod tests {
                 "notices",
             ),
             (r"rust-lint-attrs|xtask lint-attrs", "lint-attrs"),
+            (r"xtask mod-cycles", "mod-cycles"),
         ] {
             if Regex::new(ci_pattern).unwrap().is_match(&ci) {
                 assert!(
@@ -333,6 +336,7 @@ mod tests {
                 "clippy",
                 "clippy-hm-ui",
                 "lint-attrs",
+                "mod-cycles",
                 "i18n-audit",
                 "golden-diff",
                 "notices",
@@ -349,7 +353,8 @@ mod tests {
             describe(&STEPS[2]),
             "cargo clippy --locked --workspace --all-targets --all-features -- -D warnings（重型，经 $HM_HEAVY）"
         );
-        assert_eq!(describe(&STEPS[8]), "cargo xtask min-tests --run");
+        assert_eq!(describe(&STEPS[5]), "cargo xtask mod-cycles --check");
+        assert_eq!(describe(&STEPS[9]), "cargo xtask min-tests --run");
     }
 
     #[test]

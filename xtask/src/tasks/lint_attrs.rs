@@ -182,7 +182,7 @@ pub(crate) fn mask_rust_source(src: &str) -> String {
 }
 
 /// 从 `open_idx` 处的开括号找配对的闭括号下标（字节下标；括号都是 ASCII）；找不到返回 None。
-fn match_close(text: &str, open_idx: usize, open: u8, close: u8) -> Option<usize> {
+pub(crate) fn match_close(text: &str, open_idx: usize, open: u8, close: u8) -> Option<usize> {
     let mut depth = 0i64;
     for (k, &b) in text.as_bytes().iter().enumerate().skip(open_idx) {
         if b == open {
@@ -198,7 +198,7 @@ fn match_close(text: &str, open_idx: usize, open: u8, close: u8) -> Option<usize
 }
 
 /// 按顶层逗号切分（括号内的逗号不切），去掉首尾空白与空段。
-fn split_top_level(text: &str) -> Vec<String> {
+pub(crate) fn split_top_level(text: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut depth = 0i64;
     let mut from = 0;
