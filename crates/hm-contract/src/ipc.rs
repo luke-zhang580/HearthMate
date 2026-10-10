@@ -2750,7 +2750,8 @@ ipc_contract! {
         pub expires_in: Option<i64>,
         /// 原因码：`no-client-id`（本构建没配 Twitch 应用 ID）/ `network` / `http` / `bad-reply` / `not-waiting` /
         /// `open` / `write` / `secret`；`phase = error` 时也带
-        /// 续期线程记在流程槽的授权故障（`phase = error`）：`refresh-lost`（续期后记录没存下，令牌到期后要重新连接）
+        /// 续期线程记在流程槽的授权故障（`phase = error`）：`revoked`（refresh token 被撤销，令牌已清）/
+        /// `refresh-lost`（续期后记录没存下，令牌到期后要重新连接）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub error: Option<String>,
         /// 凭据管理器里有可续期的 Twitch 令牌（经本流程取得，过期前宿主自动续）

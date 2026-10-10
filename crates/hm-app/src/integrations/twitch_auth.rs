@@ -33,7 +33,7 @@
 //!
 //! 持着 `STORE_GATE` 不发网络请求（外部审阅 R5）：授权落盘先取登录名再取闸；续期先持闸读记录与令牌、放闸发请求（至多 15 s，
 //! 期间「断开」/ 授权落盘不被卡住），回来再取闸核对令牌与记录都没变才落盘，变了（断开 / 重新授权 / 手工换令牌）就丢掉这次结果。
-//! 续期线程发现的授权故障（[`ERR_REFRESH_LOST`]）记进流程槽（[`AuthFlow::flag`]），`status` 回包带出来，
+//! 续期线程发现的授权故障（[`ERR_REVOKED`] / [`ERR_REFRESH_LOST`]）记进流程槽（[`AuthFlow::flag`]），`status` 回包带出来，
 //! 设置页据此提示重新连接。
 
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -104,7 +104,9 @@ pub const ERR_OPEN: &str = "open";
 pub const ERR_WRITE: &str = "write";
 /// 原因码：凭据管理器里的续期记录读写失败
 pub const ERR_SECRET: &str = "secret";
-/// 原因码（续期线程记在流程槽，`phase = error`）：续期换上了新令牌，但新的续期记录没存下——令牌照用，到期后掉线，要重新连接
+/// 原因码（续期线程记在流程槽，`phase = error`）：refresh token 被撤销，令牌已清——要重新连接
+pub const ERR_REVOKED: &str = "revoked";
+/// 原因码（同上）：续期换上了新令牌，但新的续期记录没存下——令牌照用，到期后掉线，要重新连接
 pub const ERR_REFRESH_LOST: &str = "refresh-lost";
 
 /// 构建时注入的应用 ID（去空白后为空 = 没配）。
@@ -317,7 +319,7 @@ pub fn classify_token_reply(status: u16, body: &str) -> PollOutcome {
 pub enum RefreshOutcome {
     /// 换到新令牌
     Granted(TokenGrant),
-    /// refresh token 已作废（`Invalid refresh token`：用户撤权 / 已被用过）：删记录
+    /// refresh token 已作废（`Invalid refresh token`：用户撤权 / 已被用过）：清令牌、删记录
     Revoked,
     /// 其它失败（网络 / 5xx / 认不出）：留着记录，下一拍再试
     Retry,
@@ -625,7 +627,7 @@ impl AuthFlow {
         phase
     }
 
-    /// 续期线程报的授权故障（[`ERR_REFRESH_LOST`]）：不在等待中时把槽记成 `error` + 原因码，代号不变；
+    /// 续期线程报的授权故障（[`ERR_REVOKED`] / [`ERR_REFRESH_LOST`]）：不在等待中时把槽记成 `error` + 原因码，代号不变；
     /// 等待中不动（用户正在重新连接，新授权落盘后故障自然消失）。下一次 `start` / `cancel` / `disconnect` 复位时清掉。
     /// 返回是否记下。
     pub fn flag(&self, code: &'static str) -> bool {
@@ -955,8 +957,10 @@ pub fn store_grant(
 pub enum RefreshStep {
     /// 没有要做的（没有记录 / 没到时刻 / 读不出记录）
     Idle,
-    /// 记录作废已删（坏记录 / 手工换过令牌 / refresh token 被撤销）
+    /// 记录作废已删（坏记录 / 手工换过令牌）
     Dropped,
+    /// refresh token 被撤销：令牌已清（清不掉时记录留着，下一拍再清）——授权失效，要重新连接
+    Revoked,
     /// 已换上新令牌
     Refreshed,
     /// 已换上新令牌，但新的续期记录没存下：令牌照用，到期后掉线（下一拍记录按对不上令牌作废）
@@ -972,6 +976,7 @@ impl RefreshStep {
     #[must_use]
     pub const fn fault(self) -> Option<&'static str> {
         match self {
+            Self::Revoked => Some(ERR_REVOKED),
             Self::RecordLost => Some(ERR_REFRESH_LOST),
             Self::Idle | Self::Dropped | Self::Refreshed | Self::Superseded | Self::Retry => None,
         }
@@ -1012,7 +1017,7 @@ pub fn refresh_once(client_id: &str, http: &dyn TokenHttp, store: &dyn AuthStore
     }
     match outcome {
         RefreshOutcome::Retry => RefreshStep::Retry,
-        RefreshOutcome::Revoked => drop_record(store),
+        RefreshOutcome::Revoked => revoke(store),
         RefreshOutcome::Granted(grant) => persist_refreshed(&grant, &oauth, store),
     }
 }
@@ -1027,6 +1032,26 @@ fn unchanged_since(store: &dyn AuthStore, raw: Option<&str>, oauth: &str) -> boo
         Ok(now) => now.as_deref() == raw,
         Err(_) => true,
     }
+}
+
+/// refresh token 被撤销（用户在 Twitch 撤了授权）：访问令牌同样失效，留着会让设置页显示「已连接」而机器人其实连不上——
+/// 清空 `twitchOauth`（凭据管理器里的那条随之删掉、IRC 随之下线），再删记录。令牌没清掉时记录留着，下一拍续期仍被拒，再清一次。
+fn revoke(store: &dyn AuthStore) -> RefreshStep {
+    let mut patch = Map::new();
+    patch.insert("twitchOauth".to_owned(), Value::String(String::new()));
+    match store.write_settings(&patch) {
+        Ok(()) => {
+            if let Err(code) = store.delete_record() {
+                tracing::warn!(
+                    "[twitch-auth] 授权已被撤销，续期记录没删掉（{code}）：下一拍按对不上令牌再删"
+                );
+            }
+        }
+        Err(code) => {
+            tracing::warn!("[twitch-auth] 授权已被撤销，令牌没清掉（{code}）：下一拍再清");
+        }
+    }
+    RefreshStep::Revoked
 }
 
 fn drop_record(store: &dyn AuthStore) -> RefreshStep {
@@ -1381,9 +1406,8 @@ fn refresh_tick(app: &AppHandle, client_id: &str, store: &AppAuthStore) {
     let step = refresh_once(client_id, &*http, store);
     match step {
         RefreshStep::Refreshed => tracing::info!("[twitch-auth] 令牌已续期"),
-        RefreshStep::Dropped => {
-            tracing::info!("[twitch-auth] 续期记录已作废（手工换过令牌或授权被撤销）")
-        }
+        RefreshStep::Dropped => tracing::info!("[twitch-auth] 续期记录已作废（手工换过令牌）"),
+        RefreshStep::Revoked => tracing::warn!("[twitch-auth] 授权已被撤销：令牌已清，需重新连接"),
         RefreshStep::RecordLost => tracing::warn!("[twitch-auth] 令牌已续期，但续期记录没存下"),
         RefreshStep::Superseded => {
             tracing::info!("[twitch-auth] 续期期间授权被断开或替换，丢掉这次结果")
@@ -2162,8 +2186,9 @@ mod tests {
         assert_eq!(store.record().expect("记录").refresh_token, "r3");
     }
 
+    /// R6：refresh token 被撤销时令牌一并清掉（设置页不再显示已连接），结论带 `revoked` 故障；手工换过令牌只作废记录。
     #[test]
-    fn revoked_or_replaced_tokens_drop_the_record() {
+    fn revoked_refresh_clears_the_token_and_replaced_tokens_drop_the_record() {
         let now = 5_000_000;
         let store = MemStore::with(
             "oauth:tok1",
@@ -2174,10 +2199,30 @@ mod tests {
             400,
             json!({ "status": 400, "message": "Invalid refresh token" }),
         )]);
-        assert_eq!(refresh_once("cid", &http, &store), RefreshStep::Dropped);
+        let step = refresh_once("cid", &http, &store);
+        assert_eq!(step, RefreshStep::Revoked);
+        assert_eq!(step.fault(), Some(ERR_REVOKED));
         assert!(store.record().is_none());
-        assert_eq!(store.identity().oauth, "oauth:tok1", "令牌本身不动");
-        assert!(store.writes().is_empty());
+        assert_eq!(store.identity().oauth, "", "失效的令牌清掉");
+        assert_eq!(
+            store.writes().last().cloned().map(Value::Object),
+            Some(json!({ "twitchOauth": "" }))
+        );
+        assert!(!auto_refresh_of(&store));
+
+        // 令牌清不掉：记录留着，下一拍续期再被拒时再清
+        let store = MemStore::with(
+            "oauth:tok1",
+            Some(record_json("r1", now, "oauth:tok1")),
+            now,
+        );
+        *lock(&store.fail_settings) = true;
+        let http = ScriptHttp::new(vec![reply(
+            400,
+            json!({ "status": 400, "message": "Invalid refresh token" }),
+        )]);
+        assert_eq!(refresh_once("cid", &http, &store), RefreshStep::Revoked);
+        assert_eq!(store.record().expect("记录留着").refresh_token, "r1");
 
         // 用户手工换过令牌：不发请求直接作废
         let store = MemStore::with(
@@ -2193,7 +2238,7 @@ mod tests {
     }
 
     /// R5：续期请求不持落盘闸发——在途时点「断开」立刻办成（持闸会在这里死锁）；请求回来后发现令牌已断开 / 已换，
-    /// 新令牌一概不落盘。
+    /// 新令牌与撤销结论一概不落盘。
     #[test]
     fn refresh_request_runs_outside_the_store_gate_and_yields_to_disconnect() {
         let now = 5_000_000;
@@ -2232,6 +2277,20 @@ mod tests {
         assert!(store.writes().is_empty());
         let http = ScriptHttp::new(Vec::new());
         assert_eq!(refresh_once("cid", &http, &store), RefreshStep::Dropped);
+
+        // 撤销结论同样让位：断开之后不再清一遍、也不报故障
+        let store = MemStore::with(
+            "oauth:tok1",
+            Some(record_json("r1", now, "oauth:tok1")),
+            now,
+        );
+        let http = DuringHttp::new(
+            &store,
+            |s| assert_eq!(disconnect_with(s), Ok(())),
+            reply(400, json!({ "message": "Invalid refresh token" })),
+        );
+        let step = refresh_once("cid", &http, &store);
+        assert_eq!((step, step.fault()), (RefreshStep::Superseded, None));
     }
 
     /// R5：续期换上新令牌后记录没存下——结论带 `refresh-lost` 故障（不再只记日志）；下一拍记录按对不上令牌作废。
