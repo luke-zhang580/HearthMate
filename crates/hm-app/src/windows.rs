@@ -1743,6 +1743,8 @@ pub fn refit_on_display_change(app: &AppHandle) {
         tracing::info!("[windows] 显示器布局变化，重贴悬浮层并重排独立面板");
         crate::overlay::apply_overlay_geometry(app);
         refit_extra_windows_to_displays(app);
+        // 主屏缩放变了托盘图标按新档位重出（UI11；档位没变是空操作）
+        crate::tray::sync_tray_icon_scale(app);
     }
 }
 
