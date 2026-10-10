@@ -78,7 +78,7 @@ test('r15b NEW-ci-02：行注释 / 字符串 / 字符字面量里的 `/*` 不开
     assert.ok(!prod.includes(gone), `${gone} 不该留在生产文本里`);
 });
 
-test('r15-ext-i18n-plural：Rust 的 fmt_plural / UiText::plural 取第一个实参的字面键（换行也算），变量键与同后缀名不算', async () => {
+test('r15-ext-i18n-plural：Rust 的 fmt_plural / UiText::plural / format_plural 取第一个实参的字面键（换行也算），fmt_plural_num 取第二个，变量键与同后缀名不算', async () => {
   const { rustPluralCallKeys } = await load();
   const src = [
     'let a = tr.fmt_plural("deck.cards", n, &[]);',
@@ -92,11 +92,18 @@ test('r15-ext-i18n-plural：Rust 的 fmt_plural / UiText::plural 取第一个实
     'let e = fmt_plural_num(tr, "x.num", 1.0, &[]);',
     'let f = plural("x.local", 1);',
     'let g = my_fmt_plural("x.prefixed", 1);',
+    'let h = dict.format_plural("x.dict", n, &[]);',
+    'let i = fmt_plural_num(env.app.tr, "x.path", 2.5, &[]);',
+    'fn fmt_plural_num(tr: Tr, key: &str, n: f64) {}',
+    'let j = my_format_plural("x.mine", 1);',
   ].join('\n');
   assert.deepEqual(rustPluralCallKeys(src), [
     'deck.cards',
     'settings.streamer.twitchConnectWaiting',
     'status.loopRestarts',
+    'x.num',
+    'x.dict',
+    'x.path',
   ]);
 });
 

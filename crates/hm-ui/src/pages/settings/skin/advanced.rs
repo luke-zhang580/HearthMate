@@ -225,12 +225,9 @@ fn validate_advanced(env: SettingsCtx, save: bool) -> bool {
     }
     if res.warnings.is_empty() {
         // 带计数的键走复数（IR-H2-10：英文「Valid · 1 tokens overridden」）
-        show_msg(Tone::Ok, MsgText::Count("skin.msg.ok", res.tokens.len()));
+        show_msg(Tone::Ok, MsgText::OkCount(res.tokens.len()));
     } else {
-        show_msg(
-            Tone::Warn,
-            MsgText::Count("skin.msg.warn", res.warnings.len()),
-        );
+        show_msg(Tone::Warn, MsgText::WarnCount(res.warnings.len()));
     }
     set_notes(notes_of(&[], &res.warnings));
     if save {

@@ -132,6 +132,16 @@ export const DYNAMIC_I18N_FAMILIES = [
       'crates/hm-contract/src/counters_ui.rs',
     ],
   },
+  // 「正在生效的专家设置」说明按条数取复数，键经设置界面契约的 summaryKey 传到 hm-ui（rows.rs 的
+  // `tr.fmt_plural(key, …)`），Rust 侧没有字面键的复数调用点，变体键登记成族（r15b NEW-ci-03）
+  {
+    prefix: 'settings.expertActive.hint.',
+    source: [
+      'src/renderer/src/appSettings.ts',
+      'crates/hm-ui/src/pages/settings/rows.rs',
+      'crates/hm-app/src/settings/ui_schema.rs',
+    ],
+  },
   {
     prefix: 'settings.hsPath.reject.',
     source: ['src/renderer/src/appSettings.ts', 'crates/hm-ui/src/pages/settings/actions.rs'],
@@ -344,12 +354,15 @@ export function rustProductionText(text) {
 }
 
 /**
- * Rust 的复数调用——hm-ui 的 `tr.fmt_plural("<key>", n, …)` 与 hm-app / hm-core / hm-contract 的
- * `UiText::plural("<key>", …)`——第一个实参是字面量时取出键（r15-ext-i18n-plural）。只认这两种调用名；
- * 键是变量（`tr.fmt_plural(key, …)`）的不算。调用点按 `<key>.<类别>` 隐式引用复数变体键，与 TS 的
- * fmtPlural 同口径。xtask 版（`rust_plural_call_keys`）同一正则。
+ * Rust 的复数调用——hm-ui 的 `tr.fmt_plural("<key>", n, …)`、`I18n` 字典的 `.format_plural("<key>", n, …)`、
+ * 辅助函数 `fmt_plural_num(tr, "<key>", x, …)`（首参是取词句柄，键在第二个实参），以及 hm-app / hm-core /
+ * hm-contract 的 `UiText::plural("<key>", …)`——键是字面量时取出（r15-ext-i18n-plural；format_plural /
+ * fmt_plural_num 是 r15b NEW-ci-03 补的）。键是变量（`tr.fmt_plural(key, …)`）的不算：这种调用点改成每个
+ * 分支各写字面键，经契约数据传键的登记进 DYNAMIC_I18N_FAMILIES。调用点按 `<key>.<类别>` 隐式引用复数
+ * 变体键，与 TS 的 fmtPlural 同口径；生产代码里的这些键也核对缺键。xtask 版（`rust_plural_call_keys`）同一正则。
  */
-const RUST_PLURAL_CALL_RE = /\b(?:fmt_plural|UiText::plural)\(\s*"([a-zA-Z][a-zA-Z0-9_.-]*)"/g;
+const RUST_PLURAL_CALL_RE =
+  /\b(?:(?:fmt_plural|format_plural|UiText::plural)\(|fmt_plural_num\(\s*[A-Za-z_][A-Za-z0-9_.]*\s*,)\s*"([a-zA-Z][a-zA-Z0-9_.-]*)"/g;
 
 export function rustPluralCallKeys(text) {
   return [...text.matchAll(RUST_PLURAL_CALL_RE)].map((m) => m[1]);
@@ -551,6 +564,12 @@ export function analyzeI18n() {
           const variant = `${key}.${cat}`;
           if (localeKeySet.has(variant))
             addUse(uses, variant, inProd ? file : path.join(projectRoot, 'crates/test', rel(file)));
+        }
+      }
+      // 复数调用的字面键也核对缺键（r15b NEW-ci-03：此前打错键门禁仍是绿的）；与 TS 静态调用同口径，只核对带点的
+      for (const key of prodPlural) {
+        if (key.includes('.') && !isTestFile(file) && !localeKeySet.has(key)) {
+          missingStatic.push({ file: rel(file), key });
         }
       }
       for (const match of prod.matchAll(/\.t\(\s*"([a-zA-Z][a-zA-Z0-9_.-]*)"/g)) {

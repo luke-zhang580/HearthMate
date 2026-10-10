@@ -100,12 +100,13 @@ fn headline(s: &MatchSummary) -> Option<Head> {
 /// 战棋名次副行「前四率 67% · 3 局」（Duo 写前二率；`bgHeadlineSub`）。
 fn headline_sub(tr: Tr, head: &Head) -> String {
     let rate = head.rate.to_string();
-    let key = if head.duo {
-        "matches.bgAvgSubDuo"
+    let vars = [("rate", rate.as_str())];
+    // 两支都以字面键调 fmt_plural：i18n 审计按调用点认 `<键>.one` 等复数变体（r15b NEW-ci-03）
+    if head.duo {
+        tr.fmt_plural("matches.bgAvgSubDuo", head.n, &vars)
     } else {
-        "matches.bgAvgSub"
-    };
-    tr.fmt_plural(key, head.n, &[("rate", rate.as_str())])
+        tr.fmt_plural("matches.bgAvgSub", head.n, &vars)
+    }
 }
 
 /// 模型输入。

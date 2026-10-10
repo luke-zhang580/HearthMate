@@ -962,19 +962,17 @@ fn catchup_line(hs: &HsVM) -> Option<Line> {
 }
 
 /// 一条日志摄入故障（`ui/hostIssues.ts:247-262` 的 `ingestIssueText`）：五句都带计数，走复数。
+/// 每个分支都以字面键调 `UiText::plural`：i18n 审计按调用点认 `<键>.one` 等复数变体（r15b NEW-ci-03）。
 fn ingest_issue_text(issue: &IngestIssue) -> UiText {
-    let key = match issue.kind {
-        IngestIssueKind::CatchupSkipped => "status.ingest.catchupSkipped",
-        IngestIssueKind::ReadFailing => "status.ingest.readFailing",
-        IngestIssueKind::ParseErrors => "status.ingest.parseErrors",
-        IngestIssueKind::PowerSilent => "status.ingest.powerSilent",
-        IngestIssueKind::ArenaDropped => "status.ingest.arenaDropped",
-    };
-    UiText::plural(
-        key,
-        issue.n,
-        [("file", UiText::raw(issue.file.as_deref().unwrap_or("")))],
-    )
+    let n = issue.n;
+    let file = [("file", UiText::raw(issue.file.as_deref().unwrap_or("")))];
+    match issue.kind {
+        IngestIssueKind::CatchupSkipped => UiText::plural("status.ingest.catchupSkipped", n, file),
+        IngestIssueKind::ReadFailing => UiText::plural("status.ingest.readFailing", n, file),
+        IngestIssueKind::ParseErrors => UiText::plural("status.ingest.parseErrors", n, file),
+        IngestIssueKind::PowerSilent => UiText::plural("status.ingest.powerSilent", n, file),
+        IngestIssueKind::ArenaDropped => UiText::plural("status.ingest.arenaDropped", n, file),
+    }
 }
 
 /// 日志摄入行（`app.ts:1803-1811` + `ui/hostIssues.ts:268-284` 的 `ingestText` / `ingestTip`，IR-E-05）。
