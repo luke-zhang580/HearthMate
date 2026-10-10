@@ -25,6 +25,7 @@ mod overlay_ui;
 mod overlay_units;
 mod shell_fixes;
 mod tokens;
+mod ts_port_ci;
 
 /// 两窗共用的令牌 + 卡牌行基组。
 const TOKENS: &str = "src/renderer/styles/tokens.css";
