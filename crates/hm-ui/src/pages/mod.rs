@@ -45,8 +45,12 @@ pub(crate) struct NoArgs {}
 
 /* ───────────────────────── JS 数字口径 ───────────────────────── */
 
-/// JS `String(n)`：整数不带 `.0`、小数取最短往返表示（Rust `f64` 的 `Display` 同口径）；
-/// `-0` 写 `0`，非有限值照 JS 写 `NaN` / `Infinity`。
+/// JS `String(n)`：整数不带 `.0`、小数取最短往返表示；`-0` 写 `0`，非有限值照 JS 写 `NaN` / `Infinity`。
+///
+/// W-7（悬浮层包不链 Rust 的浮点格式化 flt2dec；悬浮层的舞台 / 手牌标记 / 字号倍率 / 大图 meta / 皮肤透明度都经这里）：
+/// `|x| < 1e15` 的整数走 `i64` 整型格式化（转 `i64` 无截断，`-0` → `0`）；其余在 wasm 里交给 JS
+/// `Number#toString`（[`crate::components::js_number_text`]，即 `String(n)` 本身），原生单测退回 Rust `Display`——
+/// 两者在 `1e-6 ≤ |x| < 1e21` 逐字相同（同为最短往返），这之外 wasm 侧按 JS 写指数（比 Rust `Display` 更贴 TS）。
 pub(crate) fn js_num(x: f64) -> String {
     if x.is_nan() {
         return "NaN".to_owned();
@@ -54,9 +58,21 @@ pub(crate) fn js_num(x: f64) -> String {
     if x.is_infinite() {
         return if x > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
     }
-    if x == 0.0 {
-        return "0".to_owned();
+    if x.fract() == 0.0 && x.abs() < 1e15 {
+        return (x as i64).to_string();
     }
+    js_num_fraction(x)
+}
+
+/// [`js_num`] 的非整数 / 超大数分支（wasm）：JS `Number#toString`，不链 Rust 浮点格式化（W-7）。
+#[cfg(target_arch = "wasm32")]
+fn js_num_fraction(x: f64) -> String {
+    crate::components::js_number_text(x)
+}
+
+/// [`js_num`] 的非整数 / 超大数分支（原生单测）：JS 不在，用同口径的 Rust `Display`（只编进原生目标）。
+#[cfg(not(target_arch = "wasm32"))]
+fn js_num_fraction(x: f64) -> String {
     format!("{x}")
 }
 
@@ -467,6 +483,20 @@ mod tests {
         assert_eq!(js_num(-0.0), "0");
         assert_eq!(js_num(55.25), "55.25");
         assert_eq!(js_num(f64::NAN), "NaN");
+    }
+
+    /// W-7：整数走 `i64` 整型格式化（wasm 里不经 JS、不链 flt2dec），与 JS `String(n)` 逐字相同——负数、大整数、
+    /// `i64` 精度内的上界；`1e15` 起与小数同走 `js_num_fraction`，非有限值照 JS。
+    #[test]
+    fn js_num_integers_take_the_integer_path() {
+        assert_eq!(js_num(-216.0), "-216");
+        assert_eq!(js_num(1512.0), "1512");
+        assert_eq!(js_num(1920.0), "1920");
+        assert_eq!(js_num(999_999_999_999_999.0), "999999999999999");
+        assert_eq!(js_num(1e15), "1000000000000000");
+        assert_eq!(js_num(-0.5), "-0.5");
+        assert_eq!(js_num(f64::INFINITY), "Infinity");
+        assert_eq!(js_num(f64::NEG_INFINITY), "-Infinity");
     }
 
     #[test]

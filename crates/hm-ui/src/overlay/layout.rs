@@ -456,14 +456,10 @@ pub(super) fn px(v: f64) -> String {
     s
 }
 
-/// 数字的 JS `String(x)`：整数走整型格式化（不链入浮点格式化，W-7），其余交给 JS `Number#toString`。
+/// 数字的 JS `String(x)`：整数走整型格式化（不链入浮点格式化，W-7），其余交给 JS `Number#toString`——全 crate
+/// 同一份 [`crate::pages::js_num`]（原生单测里非整数退回 Rust `Display`，不再碰 JS）。
 pub(super) fn css_num(v: f64) -> String {
-    if v.fract() == 0.0 && v.abs() < 1e15 {
-        // 有限整数（|v| < 1e15，转 i64 无截断；含 -0 → "0"，同 JS）
-        let n = v as i64;
-        return n.to_string();
-    }
-    crate::components::js_number_text(v)
+    crate::pages::js_num(v)
 }
 
 /// `z.toFixed(3)`（TS `--body-zoom` 的写法）。
