@@ -1554,6 +1554,12 @@ pub struct SettingsStore {
     /// U2：本会话里首启预览临时解锁期间有人显式写过 `clickThroughLocked`（托盘 / 热键 / 悬浮层锁定按钮 /
     /// 设置页），之后不再临时解锁、以落盘值为准。只在内存里，不落盘。见 [`SettingsStore::onboarding_preview_unlocked`]
     preview_unlock_released: bool,
+    /// r15 R13：本会话里有人把 `overlayPreview` 写成开（且此后还没进过真实对局）。临时解锁只认「这一次运行里
+    /// 真的开了预览」：`overlayPreview` 会落盘，重启后盘上的开不算数；真实对局开局即收回（[`SettingsStore::note_real_game`]）。
+    /// 只在内存里，不落盘。
+    preview_armed: bool,
+    /// r15 R13：宿主最近一次报来的「真实对局进行中」（[`SettingsStore::note_real_game`]）；对局中不临时解锁。
+    in_real_game: bool,
     /// 加载时 `settings.json` 是否不存在（全新安装 / 被清空重建）。
     ///
     /// IR-D-05：`data` 在 `load()` 里先铺 `default_settings_map()`（`lang` 非空）再叠盘上的值，
@@ -1602,6 +1608,8 @@ impl SettingsStore {
             revision: 1,
             redacted_memo: None,
             preview_unlock_released: false,
+            preview_armed: false,
+            in_real_game: false,
             is_fresh: fresh,
         };
         let loaded = store.read_json_object_safe(fresh, now_ms);
@@ -1800,6 +1808,9 @@ impl SettingsStore {
     /// 拖动 / 调整面板（新装出厂锁定，D-6）。
     ///
     /// 条件：落盘值是锁定、引导未完成（`onboardingDone` 假）、总开关与预览都开着、本会话没有显式写过锁定键。
+    /// r15 R13 再加两条：预览是**本次运行里**打开的（盘上遗留的 `overlayPreview: true` 不算，重启即收回），且此后
+    /// 没进过真实对局、眼下也不在对局中（[`Self::note_real_game`]）——用户关掉引导卡没点「不再显示」、从状态页开着
+    /// 预览进了对局，悬浮层不会一直解锁。
     /// **只在读侧生效、从不写盘**：预览关掉、引导完成或「不再显示」、总开关关掉，同一次写入之后条件即不成立，
     /// 恢复原锁定态；应用退出 / 崩溃 / 强退时盘上始终是原来的 `clickThroughLocked: true`，不会留成解锁。
     /// 读穿透的各处（窗口穿透下发、穿透轮询、悬浮层阶段机开关、状态页、托盘勾选、下发渲染层的设置分片）
@@ -1811,6 +1822,29 @@ impl SettingsStore {
             && !self.flag("onboardingDone")
             && self.flag("overlayEnabled")
             && self.flag("overlayPreview")
+            && self.preview_armed
+            && !self.in_real_game
+    }
+
+    /// r15 R13：宿主报「真实对局进行中」的电平（引擎发布的 `in_game`），可每拍重复调。开局（假 → 真）收回首启预览的
+    /// 临时解锁：本次预览作废，要再解锁得重新打开预览；对局中即使开预览也不解锁。
+    ///
+    /// 返回生效锁定态（[`Self::click_through_locked`]）是否因此变了——变了调用方要重建托盘勾选、重发设置分片
+    /// （这里已递增修订号）；穿透轮询每拍读生效值，自己会跟上。
+    pub fn note_real_game(&mut self, in_game: bool) -> bool {
+        if self.in_real_game == in_game {
+            return false;
+        }
+        let before = self.click_through_locked();
+        self.in_real_game = in_game;
+        if in_game {
+            self.preview_armed = false;
+        }
+        let changed = before != self.click_through_locked();
+        if changed {
+            self.touch();
+        }
+        changed
     }
 
     /// 生效的穿透锁定态：落盘的 `clickThroughLocked` 叠首启预览的临时解锁（[`Self::onboarding_preview_unlocked`]）。
@@ -1922,6 +1956,10 @@ impl SettingsStore {
         // U2：临时解锁期间显式写锁定键 = 用户自己定了，此后按落盘值（写的是与落盘相同的 true 也算）
         if patch.contains_key("clickThroughLocked") && self.onboarding_preview_unlocked() {
             self.preview_unlock_released = true;
+        }
+        // r15 R13：本次运行里打开预览才算数（关掉即撤销；写失败回滚成关时条件里的 `overlayPreview` 自然不成立）
+        if let Some(on) = patch.get("overlayPreview").and_then(Value::as_bool) {
+            self.preview_armed = on;
         }
         let version = self.data.get("settingsVersion").cloned();
         let mut keys = Vec::with_capacity(patch.len());
@@ -3296,9 +3334,11 @@ mod tests {
         assert_eq!(shard_locked(&mut s), json!(false), "下发分片给生效值");
         assert!(s.flag("clickThroughLocked"), "落盘值不动");
         assert_eq!(disk(dir.path())["clickThroughLocked"], json!(true));
-        // 强退 / 崩溃：不经任何收尾直接重读，盘上仍锁定；预览位还开着时下次启动照样只是临时解锁
+        // 强退 / 崩溃：不经任何收尾直接重读，盘上仍锁定；r15 R13：预览位还开着，但不是这次运行里打开的，不再临时解锁
         let reopened = store_in(dir.path());
         assert!(reopened.flag("clickThroughLocked"));
+        assert!(reopened.flag("overlayPreview"), "预览位照常落盘");
+        assert!(reopened.click_through_locked(), "重启收回临时解锁");
         // 关掉预览：恢复锁定
         s.set(&patch(json!({"overlayPreview": false})))
             .expect("写盘");
@@ -3331,6 +3371,60 @@ mod tests {
             .expect("写盘");
         assert!(!s.click_through_locked());
         assert!(!s.onboarding_preview_unlocked());
+    }
+
+    /// r15 R13：临时解锁只在预览真的在进行时生效——重启后盘上遗留的预览位不算，要重新打开预览；真实对局开局即收回，
+    /// 对局中开预览也不解锁，散局后要再打开一次预览。U2 原意不变：引导第 4 步打开预览就能拖。
+    #[test]
+    fn preview_unlock_ends_at_restart_and_real_game() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut s = store_in(dir.path());
+        let shard_locked =
+            |s: &mut SettingsStore| s.redacted_shard().1["clickThroughLocked"].clone();
+        s.set(&patch(
+            json!({"overlayEnabled": true, "overlayPreview": true}),
+        ))
+        .expect("写盘");
+        assert!(!s.click_through_locked(), "引导第 4 步打开预览：临时解锁");
+        assert!(!s.note_real_game(false), "电平没变是空操作");
+        // 1. 应用重启：盘上预览位还开着，但不是本次运行打开的
+        let mut reopened = store_in(dir.path());
+        assert!(reopened.flag("overlayPreview"));
+        assert!(reopened.click_through_locked(), "重启收回");
+        assert_eq!(shard_locked(&mut reopened), json!(true));
+        reopened
+            .set(&patch(json!({"overlayPreview": false})))
+            .expect("写盘");
+        reopened
+            .set(&patch(json!({"overlayPreview": true})))
+            .expect("写盘");
+        assert!(
+            !reopened.click_through_locked(),
+            "重新打开预览即恢复临时解锁"
+        );
+        // 2. 真实对局开局：收回，分片跟着变
+        assert_eq!(shard_locked(&mut s), json!(false));
+        assert!(s.note_real_game(true), "开局收回，生效值变了");
+        assert!(s.click_through_locked());
+        assert_eq!(shard_locked(&mut s), json!(true), "修订号已递增，分片重算");
+        assert!(!s.note_real_game(true), "对局中重复报不再算变化");
+        // 对局中再开预览也不解锁
+        s.set(&patch(json!({"overlayPreview": true})))
+            .expect("写盘");
+        assert!(s.click_through_locked(), "对局中不临时解锁");
+        // 3. 散局：开局前的那次预览已作废；对局中重新打开的那次在散局后生效
+        assert!(s.note_real_game(false), "对局中开过预览：散局后生效");
+        assert!(!s.click_through_locked());
+        assert!(s.note_real_game(true));
+        assert!(!s.note_real_game(false), "开局作废了预览，散局不恢复");
+        assert!(s.click_through_locked());
+        // 再打开一次预览才恢复；盘上始终锁定
+        s.set(&patch(json!({"overlayPreview": false})))
+            .expect("写盘");
+        s.set(&patch(json!({"overlayPreview": true})))
+            .expect("写盘");
+        assert!(!s.click_through_locked());
+        assert!(s.flag("clickThroughLocked"), "落盘值不动");
     }
 
     /// IR2-J-12：全新安装不注册任何全局热键（整层开关热键首启为空并随首次回写落盘）；已有文件里的
