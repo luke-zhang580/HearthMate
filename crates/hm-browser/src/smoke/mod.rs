@@ -13,6 +13,7 @@
 pub mod checks;
 pub mod scenarios;
 pub mod summary;
+pub mod tsport_b;
 pub mod wmain;
 pub mod wovl;
 
