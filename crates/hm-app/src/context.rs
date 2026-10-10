@@ -1910,6 +1910,63 @@ mod tests {
             .is_none());
     }
 
+    /// WP-2C W4 / P4-3（审阅 W4 的 P3 建议）：宿主自发写设置的副作用在串行闸**内**跑——副作用执行时
+    /// `settings_serial` 仍被这次写持着（与 `set-setting` 同一把闸、同一顺序，AR-01），副作用恰跑一次、拿到写前的
+    /// 旧热键、此刻补丁已落进内存；副作用跑完闸就放。落盘失败时不跑副作用，闸照样放。
+    ///
+    /// 生产里副作用是 `lib::run` 经 [`super::register_host_settings_effects`] 挂进来的进程级钩子，由
+    /// [`super::write_host_settings`] 包进这里的 `effects` 闭包调用；钩子签名带 `tauri::AppHandle`（Wry 运行时），
+    /// MockRuntime 驱动不了那一层，也没有测试注册入口，所以这里以测试闭包当钩子，直接驱动写段
+    /// [`super::AppContext::write_host_settings_gated`]。
+    #[test]
+    fn host_settings_effects_run_inside_the_serial_gate() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let c = ctx(dir.path());
+        let before = c.with(|x| x.settings.text("hotkeyToggleOverlay").to_string());
+        assert_ne!(before, "Alt+J", "夹具出厂热键不能与补丁同值");
+        assert!(!c.settings_serial.is_held(), "写之前闸是空的");
+        let mut calls = 0;
+        let failed = c
+            .write_host_settings_gated(
+                &patch(serde_json::json!({"hotkeyToggleOverlay": "Alt+J"})),
+                |prev_hotkey| {
+                    calls += 1;
+                    assert!(
+                        c.settings_serial.is_held(),
+                        "副作用跑的时候串行闸还被这次写持着"
+                    );
+                    assert_eq!(prev_hotkey, before, "副作用拿到写前的旧热键");
+                    c.with(|x| {
+                        assert_eq!(
+                            x.settings.text("hotkeyToggleOverlay"),
+                            "Alt+J",
+                            "跑副作用之前补丁已落盘"
+                        );
+                    });
+                    vec!["probe".to_string()]
+                },
+            )
+            .expect("写盘");
+        assert_eq!(calls, 1, "副作用恰跑一次");
+        assert_eq!(failed, ["probe"], "副作用的失败步骤原样返回");
+        assert!(!c.settings_serial.is_held(), "副作用跑完闸就放");
+
+        // 落盘失败（settings.json 被同名目录占住，原子写的 rename 必失败）：不跑副作用，闸照样放
+        let file = c.paths().settings_file.clone();
+        let _ = std::fs::remove_file(&file);
+        std::fs::create_dir(&file).expect("占位目录");
+        let mut skipped = 0;
+        let res =
+            c.write_host_settings_gated(&patch(serde_json::json!({"overlayOpacity": 0.3})), |_| {
+                skipped += 1;
+                Vec::new()
+            });
+        std::fs::remove_dir(&file).expect("移除占位");
+        assert!(res.is_err(), "落盘失败要报错");
+        assert_eq!(skipped, 0, "落盘失败不跑副作用");
+        assert!(!c.settings_serial.is_held(), "失败路径也放闸");
+    }
+
     #[test]
     fn stores_are_reachable_outside_the_lock() {
         let dir = tempfile::tempdir().expect("临时目录");

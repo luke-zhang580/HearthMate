@@ -814,7 +814,7 @@ mod tests {
         tr
     }
 
-    /// 行表与宿主 `hm_app::status_page::row_slots` 同序同组（27 个 `.v` id，index.html 的 DOM 顺序）
+    /// 行表与宿主 `hm_domain::status_page::row_slots`（WP-2C 下沉）同序同组（27 个 `.v` id，index.html 的 DOM 顺序）
     #[test]
     fn row_table_matches_host_slots() {
         let ids: Vec<(&str, StatusGroup)> = GROUPS

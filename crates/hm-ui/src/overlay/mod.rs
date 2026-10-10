@@ -156,7 +156,11 @@ fn repaint_step(prev: Option<u32>, seq: Memo<i64>, act: impl FnOnce()) -> u32 {
 }
 
 /// 自己会增删子节点、又不是面板内容的子树：卡牌大图（裁行、文字浮窗）、自绘 tip、回放打点。它们的变化由重涂 / 核对 /
-/// 悬停本身引起，不算本地重建（防自激）。
+/// 悬停本身引起，不算本地重建（防自激）。回放打点 `#hm-perf` 只在测量包里有（feature `replay`，W10），出货包的选择器
+/// 不带它（审阅 work-fe：出货悬浮层包里不留测量件的字样）。
+#[cfg(not(feature = "replay"))]
+const SELF_MANAGED_SEL: &str = "#card-pop, #hm-tip";
+#[cfg(feature = "replay")]
 const SELF_MANAGED_SEL: &str = "#card-pop, #hm-tip, #hm-perf";
 
 /// 本地重建（r14 对等审计 a #136、c C-75）：折叠头、区块弹层翻格、墓地折叠、战棋随从池档 / 切种族 / 「上次战斗」展开
@@ -361,9 +365,15 @@ mod tests {
         let observe = fn_body("observe_local_rebuilds");
         assert!(observe.contains("set_subtree(true)") && observe.contains("set_child_list(true)"));
         assert!(!observe.contains("set_attributes"), "看属性会自激");
-        for sel in ["#card-pop", "#hm-tip", "#hm-perf"] {
+        for sel in ["#card-pop", "#hm-tip"] {
             assert!(SELF_MANAGED_SEL.split(", ").any(|s| s == sel), "{sel}");
         }
+        // 回放打点节点只在测量包里有：开 `replay` 时排除它，出货包的选择器不带这个字样
+        assert_eq!(
+            SELF_MANAGED_SEL.split(", ").any(|s| s == "#hm-perf"),
+            cfg!(feature = "replay"),
+            "#hm-perf 只随 feature replay 进选择器"
+        );
         assert!(fn_body("on_local_mutations").contains("request_repaint(true)"));
         let run = fn_body("run_repaint");
         let reconcile = run.find("zoom::reconcile_card_pop()");
