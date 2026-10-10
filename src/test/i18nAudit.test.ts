@@ -47,7 +47,38 @@ test('i18n-audit ①：Rust 的注释与 #[cfg(test)] 条目从生产文本里�
     assert.ok(!prod.includes(gone), `${gone} 不该留在生产文本里`);
 });
 
-test('r15-ext-i18n-plural：Rust 的 fmt_plural / UiText::plural 取第一个实参的字面键（换行也算），变量键与同后缀名不算', async () => {
+test('r15b NEW-ci-02：行注释 / 字符串 / 字符字面量里的 `/*` 不开块注释，块注释可嵌套，raw 串原样保留', async () => {
+  const { rustProductionText } = await load();
+  const src = [
+    '/// 同步到 cloud/* 的数据（文档注释里的 /*）',
+    'fn toggles() { host.t("onboard.privacy.cloud"); }',
+    '//! 模块注释 /* 也不算',
+    'fn glob() { let g = "**/*.rs"; host.t("status.glob"); }',
+    "fn quote() { let q = '\"'; let e = '\\''; host.t(\"status.quote\"); }",
+    'fn raw() { let r = r#"say "/*" here"#; host.t("status.raw"); }',
+    "fn life<'a>(x: &'a str) -> &'a str { host.t(\"status.life\"); x }",
+    '/* 外层 /* 内层 "status.inner" */ 仍在注释 "status.outer" */',
+    'fn tail() { host.t("status.tail"); } // 行尾 */',
+    '*/ fn after() { host.t("status.end"); }',
+  ].join('\n');
+  const prod = rustProductionText(src);
+  for (const kept of [
+    'onboard.privacy.cloud',
+    'status.glob',
+    'status.quote',
+    'status.raw',
+    'status.life',
+    'status.tail',
+    'status.end',
+  ])
+    assert.ok(prod.includes(`"${kept}"`), `${kept} 应留在生产文本里`);
+  assert.ok(prod.includes('"**/*.rs"'), '字符串里的 /* 原样保留');
+  assert.ok(prod.includes('r#"say "/*" here"#'), 'raw 串原样保留');
+  for (const gone of ['cloud/*', '模块注释', 'status.inner', 'status.outer', '行尾'])
+    assert.ok(!prod.includes(gone), `${gone} 不该留在生产文本里`);
+});
+
+test('r15-ext-i18n-plural：Rust 的 fmt_plural / UiText::plural / format_plural 取第一个实参的字面键（换行也算），fmt_plural_num 取第二个，变量键与同后缀名不算', async () => {
   const { rustPluralCallKeys } = await load();
   const src = [
     'let a = tr.fmt_plural("deck.cards", n, &[]);',
@@ -61,11 +92,18 @@ test('r15-ext-i18n-plural：Rust 的 fmt_plural / UiText::plural 取第一个实
     'let e = fmt_plural_num(tr, "x.num", 1.0, &[]);',
     'let f = plural("x.local", 1);',
     'let g = my_fmt_plural("x.prefixed", 1);',
+    'let h = dict.format_plural("x.dict", n, &[]);',
+    'let i = fmt_plural_num(env.app.tr, "x.path", 2.5, &[]);',
+    'fn fmt_plural_num(tr: Tr, key: &str, n: f64) {}',
+    'let j = my_format_plural("x.mine", 1);',
   ].join('\n');
   assert.deepEqual(rustPluralCallKeys(src), [
     'deck.cards',
     'settings.streamer.twitchConnectWaiting',
     'status.loopRestarts',
+    'x.num',
+    'x.dict',
+    'x.path',
   ]);
 });
 
@@ -124,6 +162,21 @@ test('IR2-D-15：本仓库没有生产与测试都不引用的文案键（C2-18 
     report.unused,
     [],
     '这些键没有任何引用：删掉它们，或补上引用点（动态拼接的键登记进 DYNAMIC_I18N_FAMILIES）',
+  );
+});
+
+test('r15b NEW-ci-04：生产与测试都不引用的键也进门禁（接替上面的 IR2-D-15，xtask gate_problems 同序同措辞）', async () => {
+  const { gateProblems } = await load();
+  assert.deepEqual(
+    gateProblems({
+      localeMismatch: { onlyZh: ['a.zhOnly'], onlyEn: [] },
+      missingStatic: [],
+      unregisteredDynamic: [],
+      invalidFamilies: [],
+      placeholderMismatch: [],
+      unused: ['a.orphan'],
+    }),
+    ['en-US 缺键 a.zhOnly', '未引用键 a.orphan'],
   );
 });
 

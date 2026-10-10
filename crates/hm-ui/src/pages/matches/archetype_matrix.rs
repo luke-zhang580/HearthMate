@@ -210,14 +210,14 @@ fn library_text(tr: Tr, lib: Option<&ArchetypeLibraryInfo>) -> String {
     let Some(lib) = lib.filter(|l| l.count > 0) else {
         return tr.t("matrix.library.none")();
     };
-    let key = match lib.origin {
-        ArchetypeOrigin::None => return tr.t("matrix.library.none")(),
-        ArchetypeOrigin::Bundled => "matrix.library.bundled",
-        ArchetypeOrigin::User => "matrix.library.user",
-        ArchetypeOrigin::Refreshed => "matrix.library.refreshed",
-    };
-    let patch = lib.patch.as_deref().unwrap_or("—");
-    tr.fmt_plural(key, lib.count, &[("patch", patch)])
+    let vars = [("patch", lib.patch.as_deref().unwrap_or("—"))];
+    // 每个分支都以字面键调 fmt_plural：i18n 审计按调用点认 `<键>.one` 等复数变体（r15b NEW-ci-03）
+    match lib.origin {
+        ArchetypeOrigin::None => tr.t("matrix.library.none")(),
+        ArchetypeOrigin::Bundled => tr.fmt_plural("matrix.library.bundled", lib.count, &vars),
+        ArchetypeOrigin::User => tr.fmt_plural("matrix.library.user", lib.count, &vars),
+        ArchetypeOrigin::Refreshed => tr.fmt_plural("matrix.library.refreshed", lib.count, &vars),
+    }
 }
 
 /// 格说明（`cellTip`）：胜率读宿主投影，没有（没有分出胜负 / 旧宿主）写「—」。

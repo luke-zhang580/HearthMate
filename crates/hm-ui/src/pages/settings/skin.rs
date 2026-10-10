@@ -137,8 +137,10 @@ impl Tone {
 enum MsgText {
     /// 一条皮肤提示（`skin.issue.<code>`）
     Issue(SkinIssueVM),
-    /// 带计数的结论（`skin.msg.ok` / `skin.msg.warn`，复数）
-    Count(&'static str, usize),
+    /// 校验通过的结论（`skin.msg.ok`，按覆盖的变量数取复数）
+    OkCount(usize),
+    /// 带警告的结论（`skin.msg.warn`，按警告条数取复数）
+    WarnCount(usize),
     /// 校验不过却没有原因（引擎不会这样；TS `tOr('settings.saveFailed', 'Invalid')`）
     Invalid,
 }
@@ -266,7 +268,9 @@ fn issue_text(d: &I18n, issue: &SkinIssueVM) -> String {
 fn msg_text(d: &I18n, text: &MsgText) -> String {
     match text {
         MsgText::Issue(issue) => issue_text(d, issue),
-        MsgText::Count(key, n) => d.format_plural(key, *n as i64, &[]),
+        // 两种计数结论各以字面键调 format_plural：i18n 审计按调用点认 `<键>.one` 复数变体（r15b NEW-ci-03）
+        MsgText::OkCount(n) => d.format_plural("skin.msg.ok", *n as i64, &[]),
+        MsgText::WarnCount(n) => d.format_plural("skin.msg.warn", *n as i64, &[]),
         MsgText::Invalid => d.text_or("settings.saveFailed", "Invalid"),
     }
 }
@@ -874,12 +878,9 @@ mod tests {
                 ("skin.msg.warn.one", "Applied · {n} warning"),
             ],
         );
+        assert_eq!(msg_text(&en, &MsgText::WarnCount(1)), "Applied · 1 warning");
         assert_eq!(
-            msg_text(&en, &MsgText::Count("skin.msg.warn", 1)),
-            "Applied · 1 warning"
-        );
-        assert_eq!(
-            msg_text(&en, &MsgText::Count("skin.msg.warn", 2)),
+            msg_text(&en, &MsgText::WarnCount(2)),
             "Applied · 2 warnings"
         );
     }

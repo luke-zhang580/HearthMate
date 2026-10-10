@@ -119,12 +119,13 @@ impl ShareEnv<'_> {
 /// 战棋块副行（`appMatches/charts.ts` 的 `bgHeadlineSub`）。
 fn bg_headline_sub(tr: Tr, head: &BgPlaceHeadlineVM) -> String {
     let rate = head.rate.to_string();
-    let key = if head.duo {
-        "matches.bgAvgSubDuo"
+    let vars = [("rate", rate.as_str())];
+    // 两支都以字面键调 fmt_plural：i18n 审计按调用点认 `<键>.one` 等复数变体（r15b NEW-ci-03）
+    if head.duo {
+        tr.fmt_plural("matches.bgAvgSubDuo", head.n, &vars)
     } else {
-        "matches.bgAvgSub"
-    };
-    tr.fmt_plural(key, head.n, &[("rate", rate.as_str())])
+        tr.fmt_plural("matches.bgAvgSub", head.n, &vars)
+    }
 }
 
 /// 圆角矩形路径（`roundRect`）。

@@ -132,6 +132,16 @@ export const DYNAMIC_I18N_FAMILIES = [
       'crates/hm-contract/src/counters_ui.rs',
     ],
   },
+  // 「正在生效的专家设置」说明按条数取复数，键经设置界面契约的 summaryKey 传到 hm-ui（rows.rs 的
+  // `tr.fmt_plural(key, …)`），Rust 侧没有字面键的复数调用点，变体键登记成族（r15b NEW-ci-03）
+  {
+    prefix: 'settings.expertActive.hint.',
+    source: [
+      'src/renderer/src/appSettings.ts',
+      'crates/hm-ui/src/pages/settings/rows.rs',
+      'crates/hm-app/src/settings/ui_schema.rs',
+    ],
+  },
   {
     prefix: 'settings.hsPath.reject.',
     source: ['src/renderer/src/appSettings.ts', 'crates/hm-ui/src/pages/settings/actions.rs'],
@@ -233,14 +243,92 @@ export const isTestFile = (file) => {
   return /_tests\.rs$/.test(name);
 };
 
+const isRustIdentChar = (ch) => ch !== undefined && /[A-Za-z0-9_]/.test(ch);
+
+/**
+ * Rust 源码去注释（r15b NEW-ci-02）：最小词法，按「代码 / 行注释 / 块注释 / 字符串」走一遍。此前是两条
+ * 正则，`///` 文档注释里的 `/*`（如 hm-app onboarding.rs 的「cloud/*」）会被当成块注释开头，一直吞到
+ * 后面的块注释结尾，中间的生产代码对审计不可见。规则（xtask 版 `strip_rust_comments` 逐条相同）：
+ * - 代码里的 `//`（含 `///`、`//!`）起行注释，删到行尾、换行保留；行注释里的 `/*` 不起块注释；
+ * - 代码里的 `/*` 起块注释，按 Rust 语义可嵌套，整段换成一个空格；
+ * - `"…"`（含 `b"…"`）按 `\` 转义走到配对引号；raw 串 `r"…"` / `r#"…"#` / `br#"…"#`（`r` 前不是标识符
+ *   字符，或是独立的 `b`）走到同样个数的 `#`；串里的 `//`、`/*` 都不是注释，原样保留；
+ * - `'"'`、`'\''` 这类字符字面量原样保留，不开字符串；其余 `'`（生命周期 `'a`、标签）只当普通字符。
+ */
+export function stripRustComments(text) {
+  let out = '';
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (ch === '/' && next === '/') {
+      const end = text.indexOf('\n', i);
+      i = end === -1 ? n : end;
+    } else if (ch === '/' && next === '*') {
+      let depth = 1;
+      i += 2;
+      while (i < n && depth > 0) {
+        if (text[i] === '/' && text[i + 1] === '*') {
+          depth += 1;
+          i += 2;
+        } else if (text[i] === '*' && text[i + 1] === '/') {
+          depth -= 1;
+          i += 2;
+        } else i += 1;
+      }
+      out += ' ';
+    } else if (ch === '"') {
+      let j = i + 1;
+      while (j < n && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j + 1;
+    } else if (
+      ch === 'r' &&
+      (!isRustIdentChar(text[i - 1]) || (text[i - 1] === 'b' && !isRustIdentChar(text[i - 2])))
+    ) {
+      let j = i + 1;
+      while (text[j] === '#') j += 1;
+      if (text[j] === '"') {
+        const close = `"${'#'.repeat(j - i - 1)}`;
+        const end = text.indexOf(close, j + 1);
+        const stop = end === -1 ? n : end + close.length;
+        out += text.slice(i, stop);
+        i = stop;
+      } else {
+        out += ch;
+        i += 1;
+      }
+    } else if (ch === "'") {
+      let stop = -1;
+      if (next === '\\') {
+        const end = text.indexOf("'", i + 3);
+        if (end !== -1) stop = end + 1;
+      } else if (next !== undefined && next !== "'") {
+        const width = text.codePointAt(i + 1) > 0xffff ? 2 : 1;
+        if (text[i + 1 + width] === "'") stop = i + 2 + width;
+      }
+      if (stop === -1) {
+        out += ch;
+        i += 1;
+      } else {
+        out += text.slice(i, stop);
+        i = stop;
+      }
+    } else {
+      out += ch;
+      i += 1;
+    }
+  }
+  return out;
+}
+
 /**
  * Rust 源码里只保留生产部分（C2-18）：去掉注释（此前连注释里提到的键名都算引用），
  * 去掉 `#[cfg(test)]` 标注的条目（通常是 `mod tests { … }`，此前被当成生产引用）。
  */
 export function rustProductionText(text) {
-  const noComments = text
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/(^|[^:"'\\])\/\/[^\n]*/g, '$1');
+  const noComments = stripRustComments(text);
   let out = '';
   let i = 0;
   const marker = /#\[cfg\(test\)\]/g;
@@ -266,12 +354,15 @@ export function rustProductionText(text) {
 }
 
 /**
- * Rust 的复数调用——hm-ui 的 `tr.fmt_plural("<key>", n, …)` 与 hm-app / hm-core / hm-contract 的
- * `UiText::plural("<key>", …)`——第一个实参是字面量时取出键（r15-ext-i18n-plural）。只认这两种调用名；
- * 键是变量（`tr.fmt_plural(key, …)`）的不算。调用点按 `<key>.<类别>` 隐式引用复数变体键，与 TS 的
- * fmtPlural 同口径。xtask 版（`rust_plural_call_keys`）同一正则。
+ * Rust 的复数调用——hm-ui 的 `tr.fmt_plural("<key>", n, …)`、`I18n` 字典的 `.format_plural("<key>", n, …)`、
+ * 辅助函数 `fmt_plural_num(tr, "<key>", x, …)`（首参是取词句柄，键在第二个实参），以及 hm-app / hm-core /
+ * hm-contract 的 `UiText::plural("<key>", …)`——键是字面量时取出（r15-ext-i18n-plural；format_plural /
+ * fmt_plural_num 是 r15b NEW-ci-03 补的）。键是变量（`tr.fmt_plural(key, …)`）的不算：这种调用点改成每个
+ * 分支各写字面键，经契约数据传键的登记进 DYNAMIC_I18N_FAMILIES。调用点按 `<key>.<类别>` 隐式引用复数
+ * 变体键，与 TS 的 fmtPlural 同口径；生产代码里的这些键也核对缺键。xtask 版（`rust_plural_call_keys`）同一正则。
  */
-const RUST_PLURAL_CALL_RE = /\b(?:fmt_plural|UiText::plural)\(\s*"([a-zA-Z][a-zA-Z0-9_.-]*)"/g;
+const RUST_PLURAL_CALL_RE =
+  /\b(?:(?:fmt_plural|format_plural|UiText::plural)\(|fmt_plural_num\(\s*[A-Za-z_][A-Za-z0-9_.]*\s*,)\s*"([a-zA-Z][a-zA-Z0-9_.-]*)"/g;
 
 export function rustPluralCallKeys(text) {
   return [...text.matchAll(RUST_PLURAL_CALL_RE)].map((m) => m[1]);
@@ -475,6 +566,12 @@ export function analyzeI18n() {
             addUse(uses, variant, inProd ? file : path.join(projectRoot, 'crates/test', rel(file)));
         }
       }
+      // 复数调用的字面键也核对缺键（r15b NEW-ci-03：此前打错键门禁仍是绿的）；与 TS 静态调用同口径，只核对带点的
+      for (const key of prodPlural) {
+        if (key.includes('.') && !isTestFile(file) && !localeKeySet.has(key)) {
+          missingStatic.push({ file: rel(file), key });
+        }
+      }
       for (const match of prod.matchAll(/\.t\(\s*"([a-zA-Z][a-zA-Z0-9_.-]*)"/g)) {
         if (!isTestFile(file) && !localeKeySet.has(match[1])) {
           missingStatic.push({ file: rel(file), key: match[1] });
@@ -566,6 +663,12 @@ export function analyzeI18n() {
   };
 }
 
+/**
+ * 门禁问题（`--check` 有任一条即退出码 1）。r15b NEW-ci-04 起「生产与测试都不引用的键」也算：这条锁此前只在
+ * npm 用例 IR2-D-15（src/test/i18nAudit.test.ts），去 npm 后要靠 `cargo xtask i18n-audit --check`
+ *（pre-push 与 CI 都跑）接住；处理办法是删掉这些键，或补上引用点（动态拼接的登记进 DYNAMIC_I18N_FAMILIES）。
+ * xtask 版 `gate_problems` 同序同措辞。
+ */
 export function gateProblems(report) {
   return [
     ...report.localeMismatch.onlyZh.map((key) => `en-US 缺键 ${key}`),
@@ -576,6 +679,7 @@ export function gateProblems(report) {
     ),
     ...report.invalidFamilies,
     ...(report.placeholderMismatch ?? []).map((item) => `占位符不一致 ${item}`),
+    ...(report.unused ?? []).map((key) => `未引用键 ${key}`),
   ];
 }
 

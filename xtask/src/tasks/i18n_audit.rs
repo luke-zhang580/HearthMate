@@ -234,6 +234,16 @@ const FAMILIES: &[Family] = &[
             "crates/hm-contract/src/counters_ui.rs",
         ],
     ),
+    // 「正在生效的专家设置」说明按条数取复数，键经设置界面契约的 summaryKey 传到 hm-ui（rows.rs 的
+    // `tr.fmt_plural(key, …)`），Rust 侧没有字面键的复数调用点，变体键登记成族（r15b NEW-ci-03）
+    fam(
+        "settings.expertActive.hint.",
+        &[
+            "src/renderer/src/appSettings.ts",
+            "crates/hm-ui/src/pages/settings/rows.rs",
+            "crates/hm-app/src/settings/ui_schema.rs",
+        ],
+    ),
     fam(
         "settings.hsPath.reject.",
         &[
@@ -308,8 +318,6 @@ const FAMILIES: &[Family] = &[
 static QUOTED_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"'([^']+)'"));
 static RENAME_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r#"rename<ws>*=<ws>*"([^"]+)""#));
 static TS_TEST_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"\.test\.[cm]?[jt]s$"));
-static BLOCK_COMMENT_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"(?s)/\*.*?\*/"));
-static LINE_COMMENT_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r#"(^|[^:"'\\])//[^\n]*"#));
 static CFG_TEST_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"#\[cfg\(test\)\]"));
 static PLACEHOLDER_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"\{([A-Za-z0-9_]+)\}"));
 static HTML_KEY_RE: LazyLock<Regex> =
@@ -322,9 +330,12 @@ static RUST_TEXT_RE: LazyLock<Regex> =
     LazyLock::new(|| util::js_re(r#"\.text\(<ws>*"([a-zA-Z][a-zA-Z0-9_-]*\.[a-zA-Z0-9_.-]+)""#));
 static RUST_FORMAT_RE: LazyLock<Regex> =
     LazyLock::new(|| util::js_re(r#"format!\(<ws>*"([a-zA-Z][a-zA-Z0-9_.-]*\.)\{"#));
-/// `tr.fmt_plural("<key>", …)` / `UiText::plural("<key>", …)`（JS 版 RUST_PLURAL_CALL_RE；`\b` 按 JS 取 ASCII）。
+/// `tr.fmt_plural("<key>", …)` / `i18n.format_plural("<key>", …)` / `fmt_plural_num(tr, "<key>", …)` /
+/// `UiText::plural("<key>", …)`（JS 版 RUST_PLURAL_CALL_RE；`\b` 按 JS 取 ASCII）。
 static RUST_PLURAL_CALL_RE: LazyLock<Regex> = LazyLock::new(|| {
-    util::js_re(r#"(?-u:\b)(?:fmt_plural|UiText::plural)\(<ws>*"([a-zA-Z][a-zA-Z0-9_.-]*)""#)
+    util::js_re(
+        r#"(?-u:\b)(?:(?:fmt_plural|format_plural|UiText::plural)\(|fmt_plural_num\(<ws>*[A-Za-z_][A-Za-z0-9_.]*<ws>*,)<ws>*"([a-zA-Z][a-zA-Z0-9_.-]*)""#,
+    )
 });
 
 fn group1<'h>(re: &Regex, text: &'h str) -> Vec<&'h str> {
@@ -472,10 +483,102 @@ fn skip_cfg_item(b: &[u8], from: usize) -> usize {
     j
 }
 
-/// Rust 源码里只保留生产部分（C2-18）：去掉注释，去掉 `#[cfg(test)]` 标注的条目。
+/// Rust 源码去注释（r15b NEW-ci-02）：最小词法，按「代码 / 行注释 / 块注释 / 字符串」走一遍；此前的两条
+/// 正则会把 `///` 文档注释里的 `/*`（如 hm-app onboarding.rs 的「cloud/*」）当成块注释开头，一直吞到
+/// 后面的 `*/`。规则与 JS 版 `stripRustComments` 逐条相同：
+/// - 代码里的 `//`（含 `///`、`//!`）起行注释，删到行尾、换行保留；行注释里的 `/*` 不起块注释；
+/// - 代码里的 `/*` 起块注释，按 Rust 语义可嵌套，整段换成一个空格；
+/// - `"…"`（含 `b"…"`）按 `\` 转义走到配对引号；raw 串 `r"…"` / `r#"…"#` / `br#"…"#`（`r` 前不是标识符
+///   字符，或是独立的 `b`）走到同样个数的 `#`；串里的 `//`、`/*` 原样保留；
+/// - `'"'`、`'\''` 这类字符字面量原样保留，不开字符串；其余 `'`（生命周期 `'a`、标签）只当普通字符。
+///
+/// 分隔符都是 ASCII，按字节判断不会切到多字节字符中间；只有注释会打断原样拷贝的片段。
+fn strip_rust_comments(text: &str) -> String {
+    let b = text.as_bytes();
+    let n = b.len();
+    let at = |k: usize| b.get(k).copied();
+    let ident = |k: Option<usize>| {
+        k.and_then(|k| b.get(k))
+            .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+    };
+    let mut out = String::with_capacity(n);
+    let mut kept = 0;
+    let mut i = 0;
+    while i < n {
+        match (b[i], at(i + 1)) {
+            (b'/', Some(b'/')) => {
+                out.push_str(&text[kept..i]);
+                i = text[i..].find('\n').map_or(n, |k| i + k);
+                kept = i;
+            }
+            (b'/', Some(b'*')) => {
+                out.push_str(&text[kept..i]);
+                let mut depth = 1u32;
+                i += 2;
+                while i < n && depth > 0 {
+                    match (b[i], at(i + 1)) {
+                        (b'/', Some(b'*')) => {
+                            depth += 1;
+                            i += 2;
+                        }
+                        (b'*', Some(b'/')) => {
+                            depth -= 1;
+                            i += 2;
+                        }
+                        _ => i += 1,
+                    }
+                }
+                out.push(' ');
+                kept = i;
+            }
+            (b'"', _) => {
+                let mut j = i + 1;
+                while j < n && b[j] != b'"' {
+                    j += if b[j] == b'\\' { 2 } else { 1 };
+                }
+                i = (j + 1).min(n);
+            }
+            (b'r', _)
+                if !ident(i.checked_sub(1))
+                    || (i >= 1 && b[i - 1] == b'b' && !ident(i.checked_sub(2))) =>
+            {
+                let mut j = i + 1;
+                while at(j) == Some(b'#') {
+                    j += 1;
+                }
+                if at(j) == Some(b'"') {
+                    let close = format!("\"{}", "#".repeat(j - i - 1));
+                    i = text[j + 1..]
+                        .find(&close)
+                        .map_or(n, |k| j + 1 + k + close.len());
+                } else {
+                    i += 1;
+                }
+            }
+            (b'\'', next) => {
+                let stop = match next {
+                    Some(b'\\') => b
+                        .get(i + 3..)
+                        .and_then(|rest| rest.iter().position(|&c| c == b'\''))
+                        .map(|k| i + 3 + k + 1),
+                    Some(b'\'') | None => None,
+                    Some(_) => {
+                        let width = text[i + 1..].chars().next().map_or(1, char::len_utf8);
+                        (at(i + 1 + width) == Some(b'\'')).then_some(i + 2 + width)
+                    }
+                };
+                i = stop.unwrap_or(i + 1);
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(&text[kept.min(n)..]);
+    out
+}
+
+/// Rust 源码里只保留生产部分（C2-18）：去掉注释（`strip_rust_comments`），去掉 `#[cfg(test)]` 标注的条目。
 fn rust_production_text(text: &str) -> String {
-    let no_block = BLOCK_COMMENT_RE.replace_all(text, " ");
-    let no_comments = LINE_COMMENT_RE.replace_all(&no_block, "${1}");
+    let no_comments = strip_rust_comments(text);
     let src: &str = &no_comments;
     let mut out = String::new();
     let mut i = 0;
@@ -492,9 +595,11 @@ fn rust_production_text(text: &str) -> String {
     out
 }
 
-/// Rust 的复数调用（hm-ui 的 `tr.fmt_plural` 与 hm-app / hm-core / hm-contract 的 `UiText::plural`）
-/// 第一个实参是字面量时的键（r15-ext-i18n-plural）；只认这两种调用名，键是变量的不算。
-/// 调用点按 `<key>.<类别>` 隐式引用复数变体键，与 TS 的 fmtPlural 同口径。
+/// Rust 的复数调用（hm-ui 的 `tr.fmt_plural`、`I18n` 字典的 `.format_plural`、辅助函数
+/// `fmt_plural_num(tr, "<key>", …)` 与 hm-app / hm-core / hm-contract 的 `UiText::plural`）键是字面量时的键
+/// （r15-ext-i18n-plural；format_plural / fmt_plural_num 是 r15b NEW-ci-03 补的）；键是变量的不算——调用点改成
+/// 每个分支各写字面键，经契约数据传键的登记进 FAMILIES。调用点按 `<key>.<类别>` 隐式引用复数变体键，与 TS 的
+/// fmtPlural 同口径；生产代码里的这些键也核对缺键。
 fn rust_plural_call_keys(text: &str) -> Vec<&str> {
     group1(&RUST_PLURAL_CALL_RE, text)
 }
@@ -660,7 +765,8 @@ impl Scan<'_> {
         }
         // fmt_plural / UiText::plural 的复数变体键（`<key>.one` 等）由调用点隐式引用；调用在去掉注释与
         // #[cfg(test)] 之后还在的算生产引用，其余记作测试引用
-        let prod_plural: HashSet<&str> = rust_plural_call_keys(&prod).into_iter().collect();
+        let prod_plural_keys = rust_plural_call_keys(&prod);
+        let prod_plural: HashSet<&str> = prod_plural_keys.iter().copied().collect();
         for key in rust_plural_call_keys(text) {
             let in_prod = !test && prod_plural.contains(key);
             for cat in PLURAL_CATEGORIES {
@@ -672,6 +778,15 @@ impl Scan<'_> {
                         format!("crates/test/{rel}")
                     };
                     self.add_use(&variant, &file);
+                }
+            }
+        }
+        // 复数调用的字面键也核对缺键（r15b NEW-ci-03）；与 TS 静态调用同口径，只核对带点的。按出现顺序走，
+        // 重复项由 dedup_pairs 去掉（与 JS 版遍历 Set 的顺序相同）
+        if !test {
+            for key in prod_plural_keys {
+                if key.contains('.') && !self.locale_keys.contains(key) {
+                    self.missing_static.push((rel.to_string(), key.to_string()));
                 }
             }
         }
@@ -918,6 +1033,9 @@ fn analyze(root: &Path) -> crate::Result<Report> {
     })
 }
 
+/// 门禁问题（`--check` 有任一条即退出码 1；JS 版 `gateProblems` 同序同措辞）。r15b NEW-ci-04 起「生产与
+/// 测试都不引用的键」也算：这条锁此前只在 npm 用例 IR2-D-15，去 npm 后由本任务（pre-push 与 CI 都跑
+/// `i18n-audit --check`）接住。
 fn gate_problems(r: &Report) -> Vec<String> {
     let mut out = Vec::new();
     out.extend(r.only_zh.iter().map(|k| format!("en-US 缺键 {k}")));
@@ -936,6 +1054,7 @@ fn gate_problems(r: &Report) -> Vec<String> {
             .iter()
             .map(|item| format!("占位符不一致 {item}")),
     );
+    out.extend(r.unused.iter().map(|k| format!("未引用键 {k}")));
     out
 }
 
@@ -1087,9 +1206,57 @@ mod tests {
         }
     }
 
+    /// r15b NEW-ci-02（与 `src/test/i18nAudit.test.ts` 同名用例同输入）：行注释 / 字符串 / 字符字面量里的
+    /// `/*` 不开块注释，块注释可嵌套，raw 串原样保留，生命周期不开字符字面量。
+    #[test]
+    fn rust_comment_lexer_ignores_block_openers_in_line_comments_and_strings() {
+        let src = [
+            "/// 同步到 cloud/* 的数据（文档注释里的 /*）",
+            "fn toggles() { host.t(\"onboard.privacy.cloud\"); }",
+            "//! 模块注释 /* 也不算",
+            "fn glob() { let g = \"**/*.rs\"; host.t(\"status.glob\"); }",
+            "fn quote() { let q = '\"'; let e = '\\''; host.t(\"status.quote\"); }",
+            "fn raw() { let r = r#\"say \"/*\" here\"#; host.t(\"status.raw\"); }",
+            "fn life<'a>(x: &'a str) -> &'a str { host.t(\"status.life\"); x }",
+            "/* 外层 /* 内层 \"status.inner\" */ 仍在注释 \"status.outer\" */",
+            "fn tail() { host.t(\"status.tail\"); } // 行尾 */",
+            "*/ fn after() { host.t(\"status.end\"); }",
+        ]
+        .join("\n");
+        let prod = rust_production_text(&src);
+        for kept in [
+            "onboard.privacy.cloud",
+            "status.glob",
+            "status.quote",
+            "status.raw",
+            "status.life",
+            "status.tail",
+            "status.end",
+        ] {
+            assert!(
+                prod.contains(&format!("\"{kept}\"")),
+                "{kept} 应留在生产文本里"
+            );
+        }
+        assert!(prod.contains("\"**/*.rs\""), "字符串里的 /* 原样保留");
+        assert!(prod.contains("r#\"say \"/*\" here\"#"), "raw 串原样保留");
+        for gone in [
+            "cloud/*",
+            "模块注释",
+            "status.inner",
+            "status.outer",
+            "行尾",
+        ] {
+            assert!(!prod.contains(gone), "{gone} 不该留在生产文本里");
+        }
+        // 多字节字符紧挨着分隔符也不会切坏 UTF-8；字符字面量里的非 BMP 字符按一个字符算
+        assert_eq!(strip_rust_comments("“x”/*注*/'😀'é//尾"), "“x” '😀'é");
+    }
+
     /// r15-ext-i18n-plural（平移 `src/test/i18nAudit.test.ts` 同名用例）：Rust 的
-    /// `tr.fmt_plural("…")` / `UiText::plural("…")` 取第一个实参的字面键（实参换行也算）；键是变量、
-    /// 名字只是后缀相同（`my_fmt_plural`）、局部 `plural(…)`、`fmt_plural_num(…)` 都不算。
+    /// `tr.fmt_plural("…")` / `UiText::plural("…")` / `.format_plural("…")` 取第一个实参的字面键（实参换行也算），
+    /// `fmt_plural_num(<句柄>, "…")` 取第二个（r15b NEW-ci-03）；键是变量、名字只是后缀相同（`my_fmt_plural`）、
+    /// 局部 `plural(…)`、`fmt_plural_num` 的定义都不算。
     #[test]
     fn rust_plural_calls_pick_literal_first_arg() {
         let src = [
@@ -1104,6 +1271,10 @@ mod tests {
             "let e = fmt_plural_num(tr, \"x.num\", 1.0, &[]);",
             "let f = plural(\"x.local\", 1);",
             "let g = my_fmt_plural(\"x.prefixed\", 1);",
+            "let h = dict.format_plural(\"x.dict\", n, &[]);",
+            "let i = fmt_plural_num(env.app.tr, \"x.path\", 2.5, &[]);",
+            "fn fmt_plural_num(tr: Tr, key: &str, n: f64) {}",
+            "let j = my_format_plural(\"x.mine\", 1);",
         ]
         .join("\n");
         assert_eq!(
@@ -1111,7 +1282,10 @@ mod tests {
             [
                 "deck.cards",
                 "settings.streamer.twitchConnectWaiting",
-                "status.loopRestarts"
+                "status.loopRestarts",
+                "x.num",
+                "x.dict",
+                "x.path",
             ]
         );
     }
@@ -1152,6 +1326,69 @@ mod tests {
         assert_eq!(files("a.n.one"), ["crates/hm-ui/src/x.rs"]);
         assert_eq!(files("c.n.few"), ["crates/hm-ui/src/x.rs"]);
         assert_eq!(files("b.n.one"), ["crates/test/crates/hm-ui/src/x.rs"]);
+    }
+
+    /// r15b NEW-ci-03：生产代码里复数调用的字面键不在 locales 里要报缺键（此前打错键门禁仍是绿的）；
+    /// `#[cfg(test)]` 条目、`*_tests.rs` 与不带点的键不报，同键只报一次。
+    #[test]
+    fn rust_plural_call_keys_are_checked_for_missing() {
+        let zh_keys: Vec<String> = ["a.n", "a.n.one"]
+            .iter()
+            .map(|k| (*k).to_string())
+            .collect();
+        let locale_keys: HashSet<String> = zh_keys.iter().cloned().collect();
+        let mut scan = Scan {
+            locale_keys: &locale_keys,
+            zh_keys: &zh_keys,
+            uses: HashMap::new(),
+            missing_static: Vec::new(),
+            dynamic: Vec::new(),
+        };
+        let src = [
+            "fn live() { tr.fmt_plural(\"a.n\", 1, &[]); d.format_plural(\"a.typo\", 2, &[]); }",
+            "fn more() { UiText::plural(\"b.gone\", 1, v); tr.fmt_plural(\"nodot\", 1, &[]); }",
+            "fn again() { UiText::plural(\"b.gone\", 2, v); }",
+            "#[cfg(test)]",
+            "mod tests {",
+            "    fn t() { tr.fmt_plural(\"c.testonly\", 1, &[]); }",
+            "}",
+        ]
+        .join("\n");
+        scan.scan_rust("crates/hm-ui/src/x.rs", &src);
+        scan.scan_rust("crates/hm-ui/src/x_tests.rs", &src);
+        let file = "crates/hm-ui/src/x.rs".to_string();
+        assert_eq!(
+            dedup_pairs(scan.missing_static),
+            [
+                (file.clone(), "a.typo".to_string()),
+                (file, "b.gone".to_string())
+            ]
+        );
+    }
+
+    /// r15b NEW-ci-04（接替 npm 用例 IR2-D-15）：生产与测试都不引用的键进门禁，排在其余问题之后。
+    #[test]
+    fn unused_keys_are_gate_problems() {
+        let report = Report {
+            total_keys: 3,
+            placeholder_mismatch: Vec::new(),
+            only_zh: vec!["a.zhOnly".to_string()],
+            only_en: Vec::new(),
+            missing_static: Vec::new(),
+            unregistered_dynamic: Vec::new(),
+            invalid_families: Vec::new(),
+            families: Vec::new(),
+            used_production: vec![("a.used".to_string(), vec!["crates/x.rs".to_string()])],
+            test_only: Vec::new(),
+            unused: vec!["a.orphan".to_string()],
+        };
+        assert_eq!(
+            gate_problems(&report),
+            ["en-US 缺键 a.zhOnly", "未引用键 a.orphan"]
+        );
+        let text = render_report(&report);
+        assert!(text.contains("门禁问题 2"), "{text}");
+        assert!(text.contains("  ✖ 未引用键 a.orphan"), "{text}");
     }
 
     /// ⑥：两种语言同键的占位符集合对拍。
