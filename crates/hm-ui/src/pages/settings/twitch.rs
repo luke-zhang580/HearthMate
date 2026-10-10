@@ -6,8 +6,12 @@
 //!   +「取消」；之后每 2 s 查一次 `status`。回包不再是等待、状态槽 `#twitch-connect-status` 不在页面上（离开设置页）、有更新的一轮
 //!   （重新连接 / 取消 / 断开 / 重进设置页）或本地倒计时过了宽限，都停。
 //! - 「已连接」只认设置里有令牌（宿主成功后写 `twitchOauth`，频道名为空时填登录名）：手工清空令牌后不会还显示已连接。
+//! - 宿主续期线程报的授权故障记在 `status` 回包（`phase = error` + 原因码）：`refresh-lost`（续期后记录没存下，令牌到期会掉线）
+//!   显示「已连接，但到期后会掉线，请重新连接」（外部审阅 R5）；`revoked`（refresh token 被撤销，宿主已清令牌、机器人已下线）
+//!   显示「授权已失效，请重新连接」（外部审阅 R6：此前只删续期记录、令牌留着，这里仍显示已连接）。
 //! - 手工粘贴令牌行照旧留在下面，作为高级回退（本构建没配应用 ID、或想用别的账号的令牌）。
-//! - 纯逻辑（回包 → 快照、快照 → 显示态 / 按钮、倒计时、续轮询、动作失败提示）在本文件单测里。
+//! - 原因码（`network` / `http` / `bad-reply` …）不直接给用户看，经 [`reason_key`] 换成一句短因（外部审阅 R12）。
+//! - 纯逻辑（回包 → 快照、快照 → 显示态 / 按钮、倒计时、续轮询、动作失败提示、原因码 → 短因）在本文件单测里。
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -38,6 +42,10 @@ const GRACE_MS: f64 = 30_000.0;
 const DEFAULT_URI: &str = "https://www.twitch.tv/activate";
 const CONNECT_KEY: &str = "settings.streamer.twitchConnect";
 const NOT_WAITING_KEY: &str = "settings.streamer.twitchConnectNotWaiting";
+/// 宿主原因码：续期换上了新令牌、但续期记录没存下（令牌照用，到期后掉线）
+const REFRESH_LOST: &str = "refresh-lost";
+/// 宿主原因码：refresh token 被撤销，令牌已清（授权失效）
+const REVOKED: &str = "revoked";
 
 thread_local! {
     /// 轮询代号：开始 / 重进设置页续上 / 取消 / 断开都加一，旧的一轮看到代号变了就停
@@ -72,6 +80,10 @@ pub(super) enum Show {
     Waiting,
     /// 设置里有令牌（本流程或手工粘贴）
     Connected,
+    /// 有令牌，但宿主报续期记录没存下（`refresh-lost`）：到期后会掉线，要重新连接
+    RefreshLost,
+    /// 宿主报授权已被撤销（`revoked`，令牌已清）：要重新连接
+    Revoked,
     Expired,
     Denied,
     /// 本构建没配 Twitch 应用 ID（`no-client-id`）
@@ -146,6 +158,15 @@ pub(super) fn show_of(flow: &Flow, has_token: bool, now_ms: f64) -> Show {
         TwitchAuthPhase::Expired => Show::Expired,
         TwitchAuthPhase::Denied => Show::Denied,
         TwitchAuthPhase::Error if flow.error.as_deref() == Some("no-client-id") => Show::NoClientId,
+        TwitchAuthPhase::Error if flow.error.as_deref() == Some(REVOKED) => Show::Revoked,
+        // 令牌已被手工清掉时这条故障不再相干
+        TwitchAuthPhase::Error if flow.error.as_deref() == Some(REFRESH_LOST) => {
+            if has_token {
+                Show::RefreshLost
+            } else {
+                Show::Hint
+            }
+        }
         TwitchAuthPhase::Error => Show::Failed,
         TwitchAuthPhase::Idle | TwitchAuthPhase::Success if has_token => Show::Connected,
         TwitchAuthPhase::Idle | TwitchAuthPhase::Success => Show::Hint,
@@ -155,9 +176,12 @@ pub(super) fn show_of(flow: &Flow, has_token: bool, now_ms: f64) -> Show {
 pub(super) fn buttons_of(show: Show, has_token: bool) -> Buttons {
     let connect = match show {
         Show::Hint => Some(CONNECT_KEY),
-        Show::Connected | Show::Expired | Show::Denied | Show::Failed => {
-            Some("settings.streamer.twitchConnectAgain")
-        }
+        Show::Connected
+        | Show::RefreshLost
+        | Show::Revoked
+        | Show::Expired
+        | Show::Denied
+        | Show::Failed => Some("settings.streamer.twitchConnectAgain"),
         Show::Waiting | Show::NoClientId => None,
     };
     Buttons {
@@ -196,6 +220,20 @@ pub(super) fn refusal_key(action: TwitchAuthAction, error: Option<&str>) -> Opti
         (TwitchAuthAction::Cancel | TwitchAuthAction::Disconnect, _) => {
             Some("settings.streamer.twitchConnectActionFailed")
         }
+    }
+}
+
+/// 原因码 → 一句短因的文案键（外部审阅 R12：原始码不直接给用户看）。宿主的原因码见契约 `TwitchAuthReply.error`；`ipc` 是本页
+/// 桥失败时自记的；认不出的（含空码、失败信封的 `forbidden` / `invalid`）给通用句。
+pub(super) fn reason_key(code: Option<&str>) -> &'static str {
+    match code {
+        Some("network") => "settings.streamer.twitchReasonNetwork",
+        Some("http") => "settings.streamer.twitchReasonHttp",
+        Some("bad-reply") => "settings.streamer.twitchReasonBadReply",
+        Some("write") => "settings.streamer.twitchReasonWrite",
+        Some("secret") => "settings.streamer.twitchReasonSecret",
+        Some("ipc") => "settings.streamer.twitchReasonIpc",
+        _ => "settings.streamer.twitchReasonUnknown",
     }
 }
 
@@ -240,13 +278,21 @@ fn status_text(tr: Tr, flow: &Flow, show: Show, account: &str, now_ms: f64) -> S
             &[("account", account)],
         ),
         Show::Connected => tr.fmt("settings.streamer.twitchConnectOk", &[("account", account)]),
+        Show::RefreshLost => tr.fmt(
+            "settings.streamer.twitchConnectOkNoRenew",
+            &[("account", account)],
+        ),
+        Show::Revoked => tr.get("settings.streamer.twitchConnectRevoked"),
         Show::Expired => tr.get("settings.streamer.twitchConnectExpired"),
         Show::Denied => tr.get("settings.streamer.twitchConnectDenied"),
         Show::NoClientId => tr.get("settings.streamer.twitchConnectNoClientId"),
-        Show::Failed => tr.fmt(
-            "settings.streamer.twitchConnectFailed",
-            &[("code", flow.error.as_deref().unwrap_or("—"))],
-        ),
+        Show::Failed => {
+            let reason = tr.get(reason_key(flow.error.as_deref()));
+            tr.fmt(
+                "settings.streamer.twitchConnectFailed",
+                &[("reason", reason.as_str())],
+            )
+        }
     }
 }
 
@@ -332,13 +378,17 @@ fn toast_refusal(tr: Tr, action: TwitchAuthAction, code: Option<&str>, uri: &str
     let Some(key) = refusal_key(action, code) else {
         return;
     };
-    let code = code.filter(|c| !c.is_empty()).unwrap_or("—");
     let kind = if key == NOT_WAITING_KEY {
         ToastKind::Warn
     } else {
         ToastKind::Err
     };
-    feedback::toast(kind, tr.now().format(key, &[("code", code), ("uri", uri)]));
+    let dict = tr.now();
+    let reason = dict.text(reason_key(code));
+    feedback::toast(
+        kind,
+        dict.format(key, &[("reason", reason.as_str()), ("uri", uri)]),
+    );
 }
 
 fn status_shown() -> bool {
@@ -700,6 +750,26 @@ mod tests {
             show_of(&at(P::Error, Some("no-client-id")), true, 0.0),
             Show::NoClientId
         );
+        assert_eq!(
+            show_of(&at(P::Error, Some("refresh-lost")), true, 0.0),
+            Show::RefreshLost,
+            "续期记录没存下：仍连着，但要提示到期会掉线"
+        );
+        assert_eq!(
+            show_of(&at(P::Error, Some("refresh-lost")), false, 0.0),
+            Show::Hint,
+            "令牌已被手工清掉：这条故障不再相干"
+        );
+        // R6：续期被撤销后宿主清了令牌，不能再落到「没令牌 → 一句说明」，要明说授权已失效
+        assert_eq!(
+            show_of(&at(P::Error, Some("revoked")), false, 0.0),
+            Show::Revoked
+        );
+        assert_eq!(
+            show_of(&at(P::Error, Some("revoked")), true, 0.0),
+            Show::Revoked,
+            "令牌没清掉也不显示已连接"
+        );
     }
 
     /// 按钮：等待中只露代码 / 打开 / 取消；有令牌才露断开；没配应用 ID 不露连接。
@@ -720,6 +790,16 @@ mod tests {
         assert_eq!(
             buttons_of(Show::Denied, false).connect,
             Some("settings.streamer.twitchConnectAgain")
+        );
+        let b = buttons_of(Show::Revoked, false);
+        assert_eq!(
+            (b.connect, b.waiting, b.disconnect),
+            (Some("settings.streamer.twitchConnectAgain"), false, false)
+        );
+        let b = buttons_of(Show::RefreshLost, true);
+        assert_eq!(
+            (b.connect, b.waiting, b.disconnect),
+            (Some("settings.streamer.twitchConnectAgain"), false, true)
         );
     }
 
@@ -782,5 +862,56 @@ mod tests {
             refusal_key(A::Disconnect, Some("secret")),
             Some("settings.streamer.twitchConnectActionFailed")
         );
+    }
+
+    /// R12：原因码换成短因键；认不出的（空码、失败信封码、新码）给通用句。两种语言都有这些键，失败句与动作失败句填进
+    /// 短因后不留占位符。
+    #[test]
+    fn reason_codes_map_to_short_sentences() {
+        let known = [
+            ("network", "settings.streamer.twitchReasonNetwork"),
+            ("http", "settings.streamer.twitchReasonHttp"),
+            ("bad-reply", "settings.streamer.twitchReasonBadReply"),
+            ("write", "settings.streamer.twitchReasonWrite"),
+            ("secret", "settings.streamer.twitchReasonSecret"),
+            ("ipc", "settings.streamer.twitchReasonIpc"),
+        ];
+        for (code, key) in known {
+            assert_eq!(reason_key(Some(code)), key, "{code}");
+        }
+        for code in [
+            None,
+            Some(""),
+            Some("forbidden"),
+            Some("invalid"),
+            Some("新码"),
+        ] {
+            assert_eq!(
+                reason_key(code),
+                "settings.streamer.twitchReasonUnknown",
+                "{code:?}"
+            );
+        }
+        for (lang, raw) in [
+            ("zh-CN", include_str!("../../../../../locales/zh-CN.json")),
+            ("en-US", include_str!("../../../../../locales/en-US.json")),
+        ] {
+            let dict: std::collections::HashMap<String, String> =
+                serde_json::from_str(raw).expect("字典");
+            let dict = crate::i18n::I18n::new(lang.to_owned(), dict);
+            for code in [Some("network"), Some("bad-reply"), Some("ipc"), None] {
+                let key = reason_key(code);
+                assert!(dict.has(key), "{lang} 缺 {key}");
+                let reason = dict.text(key);
+                for template in [
+                    "settings.streamer.twitchConnectFailed",
+                    "settings.streamer.twitchConnectActionFailed",
+                ] {
+                    let text = dict.format(template, &[("reason", reason.as_str())]);
+                    assert!(text.contains(reason.as_str()), "{lang} {template}：{text}");
+                    assert!(!text.contains('{'), "{lang} {template} 留了占位符：{text}");
+                }
+            }
+        }
     }
 }
