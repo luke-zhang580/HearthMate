@@ -86,7 +86,7 @@ fn d2_08_bg_env_rows_wrap_past_bg_chip_height() {
         "可换行却被钉成一行高：第 5 个部落看不见",
     );
     must(rows, "min-height: 20px;", "环境行缺最小高");
-    // overlay.css 在 components-overlay.css 之后加载，同特异性后者生效（改锚 hm-ui boot.rs 的悬浮层样式表顺序）
+    // overlay.css 在 components-overlay.css 之后加载，同特异性后者生效（顺序的唯一来源是 `hm_contract::overlay::OVERLAY_STYLESHEETS`）
     let sheets = overlay_sheet_names();
     let at = |name: &str| sheets.iter().position(|s| s == name);
     assert!(

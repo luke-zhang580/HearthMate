@@ -35,7 +35,7 @@
 //!
 //! 数据层、引擎与规则 / 战棋接缝都已接上：数据层住在 [`stores::Stores`]（挂在
 //! `AppContext` 的锁外），对局追踪器是 [`engine::Engine`]（住在 [`engine_host::EngineHost`]，
-//! 同样在 `Ctx` 锁外，S5），两者的接线全在 [`app::drain_engine`]。原占位的去向见下文「原占位的去向」。
+//! 同样在 `Ctx` 锁外，S5），两者的接线全在 [`drain::drain_engine`]。原占位的去向见下文「原占位的去向」。
 //!
 //! ## 已落地
 //!
@@ -58,7 +58,7 @@
 //! | [`ipc::cards::card_art_protocol`] | 异步协议：磁盘命中即字节，未命中排后台回源（单飞 + 有界线程）并回 404 |
 //! | [`update::UnavailableFetcher`] | [`update::NetFetcher`]（`hm_data::net` 受限 fetch） |
 //! | [`overlay::overlay_should_show`] 的 `arena_drafting` | [`engine::Engine::arena_has_draft_choices`] |
-//! | 引擎 → 存储的落库链 | [`app::drain_engine`]：战绩 / 竞技场事件 / 开局码 / 内存牌集 / 今日战绩切片 |
+//! | 引擎 → 存储的落库链 | [`drain::drain_engine`]：战绩 / 竞技场事件 / 开局码 / 内存牌集 / 今日战绩切片 |
 //! | `Tracker::rules` / `bg_ops` / `decks` / `deckstring` / `on_power_reset` / `archetypes` | 真实现，逐项见 [`engine`] 模块头「注入件装配」 |
 //!
 //! ## 原占位的去向（2026-09-22 核对，TD-14）
