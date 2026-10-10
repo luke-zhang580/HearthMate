@@ -220,6 +220,62 @@ impl ShardValue {
     }
 }
 
+/// [`crate::engine::Engine::constructed_cloud_keys`] 的产出；广播帧 [`StateFrame::cloud_keys`] 的字段类型。
+///
+/// 从 `engine.rs` 搬来（WP-2C W1 / P1-3，切法 B6）：帧层不再反向依赖引擎，engine.rs 暂留 `pub use`。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ConstructedCloudKeys {
+    /// 当前卡组的 `(cardId, initial)`。
+    pub deck_cards: Vec<(String, i64)>,
+    /// 当前卡组的英雄 dbfId（对局外反查职业用）。
+    pub deck_hero_dbf: Option<i64>,
+    /// `coin` / `play`。
+    pub coin_play: Option<&'static str>,
+    pub opp_class: Option<String>,
+    pub in_game: bool,
+    pub game_type: Option<String>,
+    pub format_type: Option<String>,
+    pub my_class: Option<String>,
+}
+
+impl ConstructedCloudKeys {
+    /// 从本帧快照取（C1-05）：与 [`crate::engine::Engine::constructed_cloud_keys`] 同口径，只是复用
+    /// 快照里已经算好的 `game` / `deck` / `opp`，不再在 `Ctx` 内重算一遍。
+    #[must_use]
+    pub fn from_snapshot(snapshot: &hm_core::types::AppState) -> Self {
+        Self::from_parts(
+            &snapshot.game,
+            snapshot.deck.as_ref(),
+            snapshot.opp.klass.clone(),
+        )
+    }
+
+    pub(crate) fn from_parts(
+        game: &hm_core::types::GameVM,
+        deck: Option<&hm_core::types::DeckVM>,
+        opp_class: Option<String>,
+    ) -> Self {
+        ConstructedCloudKeys {
+            deck_cards: deck.map_or_else(Vec::new, |d| {
+                d.cards
+                    .iter()
+                    .map(|c| (c.card_id.clone(), c.initial))
+                    .collect()
+            }),
+            deck_hero_dbf: deck.and_then(|d| d.hero_dbf),
+            coin_play: game.coin_play.map(|c| match c {
+                hm_core::types::CoinPlay::Coin => "coin",
+                hm_core::types::CoinPlay::Play => "play",
+            }),
+            opp_class,
+            in_game: game.in_game,
+            game_type: game.game_type.clone(),
+            format_type: game.format_type.clone(),
+            my_class: game.my_class.clone(),
+        }
+    }
+}
+
 /// 一帧待广播的状态：热帧（不含 `seq`、不含分片）+ 分片。
 ///
 /// 热帧只以 JSON 串的形态存在（C1-08）：生产由 [`hot_frame_json`] 从类型化 `AppState`
@@ -237,7 +293,7 @@ pub struct StateFrame {
     pub shards: Vec<(&'static str, ShardValue)>,
     /// 构筑云统计的入参，取自本帧快照（C1-05：下发后据此排云侧刷新，不再在 `Ctx` 内重算三件 VM）。
     /// 只有 [`crate::app::compose_frame`] 装得出；其余构造路径为 `None`。
-    pub cloud_keys: Option<crate::engine::ConstructedCloudKeys>,
+    pub cloud_keys: Option<ConstructedCloudKeys>,
     /// 按受众裁剪过的热帧 JSON（不含 `seq`；见模块头「按窗口裁剪」）：只列与 [`Self::hot_json`] 不同的受众，
     /// 经每窗 Channel 投给该受众的窗口时代替全量。由 [`assemble_scoped`] 算出，其余构造路径为空。
     pub views: Vec<(FrameAudience, Arc<str>)>,
