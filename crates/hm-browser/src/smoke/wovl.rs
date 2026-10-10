@@ -349,7 +349,7 @@ impl Smoke {
     /// 同 [`Self::with_wasm_overlay`]，另挂 `extra_init`（排在替身与 `__hmPush` 之后、页面脚本之前执行）。
     /// `fonts_gated`：`extra_init` 里扣住了 `document.fonts.ready`（[`FONT_GATE_JS`]），起页后的稳定改走 [`raf_settle`]
     ///（[`Tab::settle`] 会等 `fonts.ready`，放行前一直等不到）。
-    async fn with_wasm_overlay_opts<T>(
+    pub(super) async fn with_wasm_overlay_opts<T>(
         &self,
         fail: J,
         extra_init: Vec<String>,

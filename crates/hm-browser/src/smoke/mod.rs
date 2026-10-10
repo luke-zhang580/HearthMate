@@ -15,6 +15,7 @@ pub mod scenarios;
 pub mod summary;
 pub mod wmain;
 pub mod wovl;
+pub mod wovl_hit;
 
 use std::path::{Path, PathBuf};
 
