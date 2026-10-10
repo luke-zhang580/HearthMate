@@ -61,6 +61,7 @@
   "status.twitch.disconnected": "未连接",
   "status.twitchAuthFailed": "登录失败（{msg}）：OAuth 令牌可能已过期或被撤销，请重新生成后填入",
   "status.twitchSecretIssue.electronCiphertext": "旧版本保存的 Twitch OAuth 令牌无法解密，请重新填写",
+  "status.legacySecretNotice": "旧版 HearthMate（Electron）加密保存的 OBS 密码 / Twitch 令牌无法迁移到新版，需要重新填写一次",
   "status.twitchSecretIssue.missing": "凭据存储里没有 Twitch OAuth 令牌，请重新填写",
   "status.twitchSecretIssue.backendError": "读取 Twitch OAuth 令牌失败，请重新填写",
   "status.obsRemoteBlocked": "已拒绝非本机地址（仅允许 127.0.0.1 / localhost）",

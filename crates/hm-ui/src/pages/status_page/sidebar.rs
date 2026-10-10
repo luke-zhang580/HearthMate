@@ -6,11 +6,13 @@
 //! - 就绪进度读 `OnboardingVM.ready`（加上第 4 步「开过又关掉预览」的会话记忆，`pages::onboarding::session_ready`，
 //!   与结论条「就绪 n / 5」同一口径）；
 //! - 首启的会话记忆与折叠计时器（[`crate::pages::onboarding::install_session`]）；
-//! - 「从备份恢复」结论 toast：按 `restoreToast.id` 去重（内存 + `sessionStorage`，主窗重载也不重复弹，B4-08）。
+//! - 「从备份恢复」结论 toast：按 `restoreToast.id` 去重（内存 + `sessionStorage`，主窗重载也不重复弹，B4-08）；
+//! - 旧版（Electron）加密凭据的一次性提示（外审 M7，`localStorage` 记已提示，跨启动只弹一次）。
 
 use std::cell::Cell;
+use std::rc::Rc;
 
-use hm_contract::types::{StatusHealthKind, StatusPillVM, StatusTone};
+use hm_contract::types::{SecretIssueKind, StatusHealthKind, StatusPillVM, StatusTone};
 use js_sys::{Array, Reflect};
 use leptos::prelude::*;
 use wasm_bindgen::JsValue;
@@ -21,13 +23,18 @@ use crate::bridge;
 use crate::components::card_zoom::hide_card_zoom;
 use crate::feedback::{toast_opts, ToastKind, ToastOpts};
 use crate::i18n::Tr;
-use crate::pages::{lang_or_default, onboarding};
+use crate::pages::{go_settings, lang_or_default, onboarding};
 use crate::ui_text;
 
 thread_local! {
     /// 已提示过的恢复结论（按 id；TS `restoreNoticeShownTs`）
     static RESTORE_SHOWN: Cell<Option<i64>> = const { Cell::new(None) };
+    /// 本窗口已弹过旧版凭据提示（存储不可用时按本次运行只弹一次）
+    static LEGACY_SECRET_SHOWN: Cell<bool> = const { Cell::new(false) };
 }
+
+/// `localStorage` 里记「旧版加密凭据已提示过」（外审 M7）：跨启动只弹一次。
+const LEGACY_SECRET_NOTICE_KEY: &str = "hm.legacySecretNoticeShown";
 
 /// `sessionStorage` 里记已提示过的恢复结论（TS `RESTORE_NOTICE_KEY`）。
 const RESTORE_NOTICE_KEY: &str = "hm.restoreNoticeShown";
@@ -101,6 +108,57 @@ fn install_restore_toast(ctx: AppCtx) {
     });
 }
 
+/// 旧版加密凭据提示要深链到哪一行（外审 M7）：Electron 版 safeStorage 加密的 OBS 密码 / Twitch 令牌本实现解不开，
+/// 用户裁定 C12 不迁移、请用户重填。OBS 优先；两项都不是旧版密文时 `None`。`HsVM.*_secret_issue` 已按集成开关下发
+/// （whenEnabled，IR-D-06）：没开的集成不打扰。
+fn legacy_secret_row(
+    obs: Option<SecretIssueKind>,
+    twitch: Option<SecretIssueKind>,
+) -> Option<&'static str> {
+    let legacy = Some(SecretIssueKind::ElectronCiphertext);
+    if obs == legacy {
+        Some("set-obs-password")
+    } else if twitch == legacy {
+        Some("set-twitch-oauth")
+    } else {
+        None
+    }
+}
+
+/// 首次检测到旧版加密凭据时主动弹一次常驻提示，带「去设置」深链到要重填的那一行（外审 M7；写法同壳的
+/// `maybe_show_tray_hint`）。已提示记进 `localStorage`，之后的启动不再弹；状态页对应行仍是 Err 并带深链。
+fn install_legacy_secret_notice(ctx: AppCtx) {
+    let row = Memo::new(move |_| {
+        ctx.state.with(|s| {
+            s.as_deref()
+                .and_then(|s| legacy_secret_row(s.hs.obs_secret_issue, s.hs.twitch_secret_issue))
+        })
+    });
+    Effect::new(move |_| {
+        let Some(row) = row.get() else {
+            return;
+        };
+        if LEGACY_SECRET_SHOWN.replace(true)
+            || bridge::storage_get(LEGACY_SECRET_NOTICE_KEY).as_deref() == Some("1")
+        {
+            return;
+        }
+        // 存储不可用：只按内存记一次
+        let _stored = bridge::storage_set(LEGACY_SECRET_NOTICE_KEY, "1");
+        let dict = ctx.tr.now();
+        let go: Rc<dyn Fn()> = Rc::new(move || go_settings(ctx, row));
+        toast_opts(
+            ToastKind::Warn,
+            dict.text("status.legacySecretNotice"),
+            Some((dict.text("act.goSettings"), go)),
+            ToastOpts {
+                sticky: true,
+                duration_ms: 0,
+            },
+        );
+    });
+}
+
 /// 胶囊文案（`StatusPillVM`：`plural` → `fmtPlural(key, n)`；有 `n` → `fmt(key, {n})`；否则 `t(key)`）。
 fn pill_text(tr: Tr, pill: &StatusPillVM) -> String {
     match (pill.plural, pill.n) {
@@ -138,6 +196,7 @@ pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
     let tr = ctx.tr;
     onboarding::install_session(ctx);
     install_restore_toast(ctx);
+    install_legacy_secret_notice(ctx);
     let frame = Memo::new(move |_| {
         ctx.state.with(|s| {
             let s = s.as_deref()?;
@@ -218,6 +277,45 @@ mod tests {
             .collect();
         tr.set(I18n::new("zh-CN".to_owned(), dict));
         tr
+    }
+
+    /// 外审 M7：只有旧版（Electron）密文的凭据才主动提示，OBS 优先、深链到要重填的那一行；缺失 / 后端错误
+    /// 不在这条提示里（状态页各有各的行）。文案两语都要说明「无法迁移、需重填」（C12）。
+    #[test]
+    fn legacy_secret_notice_targets_the_row_to_refill() {
+        let legacy = Some(SecretIssueKind::ElectronCiphertext);
+        assert_eq!(legacy_secret_row(legacy, legacy), Some("set-obs-password"));
+        assert_eq!(legacy_secret_row(None, legacy), Some("set-twitch-oauth"));
+        assert_eq!(
+            legacy_secret_row(Some(SecretIssueKind::Missing), legacy),
+            Some("set-twitch-oauth")
+        );
+        assert_eq!(
+            legacy_secret_row(
+                Some(SecretIssueKind::BackendError),
+                Some(SecretIssueKind::Missing)
+            ),
+            None
+        );
+        assert_eq!(legacy_secret_row(None, None), None);
+        for (locale, words) in [
+            (
+                include_str!("../../../../../locales/zh-CN.json"),
+                ["无法迁移", "重新填写"],
+            ),
+            (
+                include_str!("../../../../../locales/en-US.json"),
+                ["can't be migrated", "re-enter"],
+            ),
+        ] {
+            let line = locale
+                .lines()
+                .find(|l| l.contains(r#""status.legacySecretNotice":"#))
+                .expect("缺 status.legacySecretNotice");
+            for w in words {
+                assert!(line.contains(w), "提示没说「{w}」：{line}");
+            }
+        }
     }
 
     /// B4-08：同一条恢复结论本窗口只弹一次（内存记过不读存储）；主窗重载后内存清空，会话存储里记过同一 id 也不弹；

@@ -61,6 +61,7 @@
   "status.twitch.disconnected": "Disconnected",
   "status.twitchAuthFailed": "Login failed ({msg}): the OAuth token may have expired or been revoked — generate a new one",
   "status.twitchSecretIssue.electronCiphertext": "The Twitch OAuth token saved by an older version could not be decrypted — please re-enter it",
+  "status.legacySecretNotice": "The OBS password / Twitch token encrypted by the old HearthMate (Electron) can't be migrated — please re-enter it once",
   "status.twitchSecretIssue.missing": "The Twitch OAuth token is missing from the credential store — please re-enter it",
   "status.twitchSecretIssue.backendError": "Could not read the Twitch OAuth token from the credential store — please re-enter it",
   "status.obsRemoteBlocked": "Remote address blocked (only 127.0.0.1 / localhost is allowed)",
