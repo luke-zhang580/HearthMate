@@ -507,7 +507,16 @@ pub(crate) mod parity {
 
     /// 两个后端同成败：成功时值相同，失败时报错原文逐字相同。
     pub(crate) fn same<T: DeserializeOwned + PartialEq + std::fmt::Debug>(v: &Value, what: &str) {
-        let ours = T::deserialize(ObjDe(v)).map_err(|e| e.to_string());
+        same_with::<T>(v, |v| T::deserialize(ObjDe(v)), what);
+    }
+
+    /// 同 [`same`]，「我们这条路」换成解码函数 `ours`（树上手写解，main-size2b）；另一边仍是 `serde_json` 的 `&Value` 后端。
+    fn same_with<T: DeserializeOwned + PartialEq + std::fmt::Debug>(
+        v: &Value,
+        ours: fn(&Value) -> Result<T, Error>,
+        what: &str,
+    ) {
+        let ours = ours(v).map_err(|e| e.to_string());
         let theirs = T::deserialize(v).map_err(|e| e.to_string());
         assert_eq!(ours, theirs, "{what}");
     }
@@ -519,9 +528,17 @@ pub(crate) mod parity {
     pub(crate) fn check_frame_type<T: DeserializeOwned + PartialEq + std::fmt::Debug>(
         max_depth: usize,
     ) {
+        check_frame_with::<T>(max_depth, |v| T::deserialize(ObjDe(v)));
+    }
+
+    /// 同 [`check_frame_type`]，「我们这条路」换成解码函数 `ours`（主窗整帧的树上手写解，`tree_de::main_frame`）。
+    pub(crate) fn check_frame_with<T: DeserializeOwned + PartialEq + std::fmt::Debug>(
+        max_depth: usize,
+        ours: fn(&Value) -> Result<T, Error>,
+    ) {
         let mut v = sample();
-        same::<T>(&v, "样例原样");
-        assert!(T::deserialize(ObjDe(&v)).is_ok(), "样例解得出");
+        same_with(&v, ours, "样例原样");
+        assert!(ours(&v).is_ok(), "样例解得出");
         let mut paths = Vec::new();
         collect_paths(&v, String::new(), &mut paths);
         // 同一「形状路径」（数组下标记作 `*`）只核第一处：数组里同类元素逐项一样，只有某几项才有的字段仍会各核一次
@@ -555,7 +572,7 @@ pub(crate) mod parity {
             };
             for swap in swaps {
                 let old = std::mem::replace(v.pointer_mut(path).expect("路径"), swap);
-                same::<T>(&v, path);
+                same_with(&v, ours, path);
                 *v.pointer_mut(path).expect("路径") = old;
             }
             let (parent, key) = path.rsplit_once('/').expect("有父路径");
@@ -565,7 +582,7 @@ pub(crate) mod parity {
                 _ => None,
             };
             if let Some(old) = removed {
-                same::<T>(&v, &format!("删 {path}"));
+                same_with(&v, ours, &format!("删 {path}"));
                 if let Some(Value::Object(map)) = v.pointer_mut(parent) {
                     map.insert(key, old);
                 }
