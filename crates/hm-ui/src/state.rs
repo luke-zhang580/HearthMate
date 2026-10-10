@@ -979,7 +979,8 @@ mod tests {
     }
 
     /// hm-ui `.track()` 审计：没人读过值的 Memo 只 `track()` 订不上上游，订阅它的 Effect 不重跑；[`track_value`] 读一次
-    /// 值再订阅，上游每变一次（且派生值真变了）就重跑一次。
+    /// 值再订阅，上游每变一次（且派生值真变了）就重跑一次。用探针 Memo 拉取计次（同 `frame_memos_do_not_subscribe_to_the_whole_frame`）：
+    /// `ImmediateEffect` 在体内首次读 Memo 会同步重入自己而卡死（r15b 门禁 @c2295d9d 实测挂住 20 分钟），生产里的订阅者都是异步 `Effect`。
     #[test]
     fn track_value_follows_a_memo_nobody_reads() {
         use std::sync::atomic::{AtomicU32, Ordering};
@@ -990,17 +991,23 @@ mod tests {
             let src = RwSignal::new(0_u32);
             let only_tracked = Memo::new(move |_| src.get() / 2);
             let read_first = Memo::new(move |_| src.get() / 2);
-            ImmediateEffect::new_scoped(move || {
+            let tracked_probe = Memo::new(move |_| {
                 only_tracked.track();
                 TRACK_ONLY.fetch_add(1, Ordering::Relaxed);
             });
-            ImmediateEffect::new_scoped(move || {
+            let read_probe = Memo::new(move |_| {
                 track_value(&read_first);
                 READ_FIRST.fetch_add(1, Ordering::Relaxed);
             });
+            let pull = || {
+                tracked_probe.get();
+                read_probe.get();
+            };
+            pull();
             assert_eq!(TRACK_ONLY.load(Ordering::Relaxed), 1);
             assert_eq!(READ_FIRST.load(Ordering::Relaxed), 1);
             src.set(2);
+            pull();
             assert_eq!(
                 TRACK_ONLY.load(Ordering::Relaxed),
                 1,
@@ -1008,22 +1015,26 @@ mod tests {
             );
             assert_eq!(READ_FIRST.load(Ordering::Relaxed), 2, "先读值：跟上游");
             src.set(3);
+            pull();
             assert_eq!(
                 READ_FIRST.load(Ordering::Relaxed),
                 2,
                 "派生值没变（3 / 2 == 1）：不重跑"
             );
             src.set(4);
+            pull();
             assert_eq!(READ_FIRST.load(Ordering::Relaxed), 3);
             // 派生 Signal 包着的 Memo 同理（卡牌大图宿主的 `frame_tick`）
             let wrapped: Signal<u32> = Memo::new(move |_| src.get() + 1).into();
             let runs = std::sync::Arc::new(AtomicU32::new(0));
             let counted = std::sync::Arc::clone(&runs);
-            ImmediateEffect::new_scoped(move || {
+            let wrapped_probe = Memo::new(move |_| {
                 track_value(&wrapped);
                 counted.fetch_add(1, Ordering::Relaxed);
             });
+            wrapped_probe.get();
             src.set(5);
+            wrapped_probe.get();
             assert_eq!(runs.load(Ordering::Relaxed), 2);
         });
     }
