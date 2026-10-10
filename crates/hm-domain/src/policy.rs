@@ -20,7 +20,7 @@
 //! | `hsWindowToVM` | `hm_app::policy::hs_window_to_vm`（留 hm-app） |
 //! | `hsWindowFresh` / `HS_WINDOW_STALE_MS` | [`hs_window_fresh`] / [`HS_WINDOW_STALE_MS`] |
 //! | `overlayTargetBounds` | [`overlay_target_bounds`] |
-//! | `overlayClickThroughIgnore` | [`overlay_click_through_ignore`] |
+//! | `overlayClickThroughIgnore` | `overlay_click_through_ignore`（只在测试里编） |
 //! | `overlayIgnoringForceRefreshSeed` | [`overlay_ignoring_force_refresh_seed`] |
 //! | `windowVisibilityAction` | [`WindowVisibilityAction`] / [`window_visibility_action`] |
 //! | `mainWindowCloseShouldHide` | [`main_window_close_should_hide`] |
@@ -170,9 +170,10 @@ impl Platform {
         }
     }
 
-    /// 由 `std::env::consts::OS` 的取值得出（只认 Rust 的 `"windows"`）。
+    /// 由 `std::env::consts::OS` 的取值得出（只认 Rust 的 `"windows"`）。只给对位用例用（同上，WP-2C W1）。
+    #[cfg(test)]
     #[must_use]
-    pub fn from_os(os: &str) -> Self {
+    pub(crate) fn from_os(os: &str) -> Self {
         if os == "windows" {
             Platform::Windows
         } else {
@@ -347,21 +348,13 @@ pub fn overlay_placement_matches(geom: &OverlayGeom, placement: &OverlayPlacemen
     (geom.x, geom.y, geom.width, geom.height) == placement.physical_bounds(geom.scale)
 }
 
-/// 两个矩形是否已经相等（TS `overlayBoundsMatchWorkArea`）：相等就别再 `set_bounds`。
-#[must_use]
-pub fn overlay_bounds_match(current: &DipRect, target: &DipRect) -> bool {
-    // 几何量是 f64，但两边都来自同一次整数换算，位相等即可
-    current.x == target.x
-        && current.y == target.y
-        && current.width == target.width
-        && current.height == target.height
-}
-
 /* ───────────────────────────── 穿透 ───────────────────────────── */
 
-/// 锁定穿透时永远忽略鼠标；否则跟 hover 请求走（TS `overlayClickThroughIgnore`）。
+/// 锁定穿透时永远忽略鼠标；否则跟 hover 请求走（TS `overlayClickThroughIgnore`）。生产路径在 hm-app 的穿透轮询里
+/// 直接算，这里只留给对位用例（WP-2C W1：下沉后进 dead-pub-fns 计数，故只在测试里编）。
+#[cfg(test)]
 #[must_use]
-pub fn overlay_click_through_ignore(locked: bool, ignore: bool) -> bool {
+pub(crate) fn overlay_click_through_ignore(locked: bool, ignore: bool) -> bool {
     locked || ignore
 }
 
