@@ -78,7 +78,7 @@
 //!   也可以是下面的 Device Code 授权 / 续期写进来的——两者都经设置写入，走同一条路径。
 //! - **令牌获取与续期**（r15 外部审阅 U6，[`twitch_auth`]）：设置页「连接 Twitch」走 OAuth Device Code
 //!   授权（公开客户端，只要构建时注入的 `HM_TWITCH_CLIENT_ID`，**不要** client secret），拿到的令牌经
-//!   宿主写设置（`crate::ipc::core::write_host_settings`）落 `twitchOauth`，refresh token 与到期时刻进
+//!   宿主写设置（`crate::context::write_host_settings`，副作用经 ipc 注册的钩子跑）落 `twitchOauth`，refresh token 与到期时刻进
 //!   集成密钥库（[`crate::secrets::KEY_TWITCH_REFRESH`]）；续期线程到期前 15 分钟用 refresh token 换新令牌。
 //!   用户手工换过令牌（指纹对不上）或授权被撤销时丢弃续期记录，回到上一条的「停重连、等用户改设置」。
 //!   没配应用 ID 的构建不发任何请求，只剩手工粘贴。仍不用 `twitch-irc` 的 `refreshing-token-*` 特性

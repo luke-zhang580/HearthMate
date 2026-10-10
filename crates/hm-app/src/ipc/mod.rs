@@ -540,7 +540,7 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         args: &["query"],
         validators: &["parse_meta_decks_query"],
     },
-    // IR2-C-06：悬浮层 / 独立面板工具条的「下一套卡组」——与热键同走 `ipc::deck::switch_to_next_deck`，
+    // IR2-C-06：悬浮层 / 独立面板工具条的「下一套卡组」——与热键同走 `deck_switch::switch_to_next_deck`，
     // 渲染层不再自己在卡组库里定位。主窗没有这个入口
     ChannelPolicy {
         channel: "deck-lib-next",

@@ -139,7 +139,7 @@ export const DYNAMIC_I18N_FAMILIES = [
     source: [
       'src/renderer/src/appSettings.ts',
       'crates/hm-ui/src/pages/settings/rows.rs',
-      'crates/hm-app/src/settings/ui_schema.rs',
+      'crates/hm-domain/src/settings_ui_schema.rs',
     ],
   },
   {

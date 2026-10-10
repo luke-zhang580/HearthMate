@@ -1,6 +1,6 @@
 //! 主播组「连接 Twitch」（外部审阅 U6 ⑤：Device Code 授权的界面半边；流程在宿主跑，契约见 `hm_contract::ipc::TwitchAuthReply`）。
 //!
-//! - 手写块，不在宿主行表里（本包只改 hm-ui；行表 `settings/ui_schema.rs` 在 hm-app），由 `rows::group_rows` 排在手工粘贴令牌行
+//! - 手写块，不在宿主行表里（本包只改 hm-ui；行表在 hm-domain 的 `settings_ui_schema.rs`），由 `rows::group_rows` 排在手工粘贴令牌行
 //!   [`ANCHOR_ROW`] 之前，挂 `dep-twitch`：与主播组其它 Twitch 行一样只在专家模式出现、总开关关着时灰显。
 //! - 「连接 Twitch」→ `twitch-auth {action: start}` → 显示代码（点代码复制）+「打开授权页」（宿主只开它自己从 Twitch 拿到的地址）
 //!   +「取消」；之后每 2 s 查一次 `status`。回包不再是等待、状态槽 `#twitch-connect-status` 不在页面上（离开设置页）、有更新的一轮
