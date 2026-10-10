@@ -441,6 +441,7 @@
   "settings.streamer.twitchConnectWaitingNoTime": "Enter code {code} at {uri}",
   "settings.streamer.twitchConnectOk": "Connected as {account}",
   "settings.streamer.twitchConnectOkAuto": "Connected as {account} (renewed automatically before it expires)",
+  "settings.streamer.twitchConnectOkNoRenew": "Connected as {account}, but the renewal credential couldn't be saved, so the connection will drop when the token expires. Connect again.",
   "settings.streamer.twitchConnectExpired": "The code has expired. Connect again.",
   "settings.streamer.twitchConnectDenied": "Authorization was declined. To connect, start again and choose Authorize on the Twitch page.",
   "settings.streamer.twitchConnectNoClientId": "This build has no Twitch app ID, so one-click connect isn't available. Paste a token below instead.",

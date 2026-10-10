@@ -30,6 +30,11 @@
 //! 递增代号；轮询线程每 250 ms 核一次代号，代号变了就退出、什么也不写。令牌落盘（授权成功 / 续期 / 断开）另由 `STORE_GATE`
 //! 串行：它只在本模块取，取它之后才进设置串行闸；没有任何持着设置串行闸的路径会取它，不成环。两把都不进锁秩系统
 //! （[`crate::lock_order`] 模块头：只读 / 只换的叶子锁与「只在本模块最外层取」的闸不入秩）。
+//!
+//! 持着 `STORE_GATE` 不发网络请求（外部审阅 R5）：授权落盘先取登录名再取闸；续期先持闸读记录与令牌、放闸发请求（至多 15 s，
+//! 期间「断开」/ 授权落盘不被卡住），回来再取闸核对令牌与记录都没变才落盘，变了（断开 / 重新授权 / 手工换令牌）就丢掉这次结果。
+//! 续期线程发现的授权故障（[`ERR_REFRESH_LOST`]）记进流程槽（[`AuthFlow::flag`]），`status` 回包带出来，
+//! 设置页据此提示重新连接。
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -99,6 +104,8 @@ pub const ERR_OPEN: &str = "open";
 pub const ERR_WRITE: &str = "write";
 /// 原因码：凭据管理器里的续期记录读写失败
 pub const ERR_SECRET: &str = "secret";
+/// 原因码（续期线程记在流程槽，`phase = error`）：续期换上了新令牌，但新的续期记录没存下——令牌照用，到期后掉线，要重新连接
+pub const ERR_REFRESH_LOST: &str = "refresh-lost";
 
 /// 构建时注入的应用 ID（去空白后为空 = 没配）。
 #[must_use]
@@ -618,6 +625,23 @@ impl AuthFlow {
         phase
     }
 
+    /// 续期线程报的授权故障（[`ERR_REFRESH_LOST`]）：不在等待中时把槽记成 `error` + 原因码，代号不变；
+    /// 等待中不动（用户正在重新连接，新授权落盘后故障自然消失）。下一次 `start` / `cancel` / `disconnect` 复位时清掉。
+    /// 返回是否记下。
+    pub fn flag(&self, code: &'static str) -> bool {
+        let mut slot = self.lock();
+        if slot.phase == TwitchAuthPhase::Waiting {
+            return false;
+        }
+        *slot = FlowSlot {
+            generation: slot.generation,
+            phase: TwitchAuthPhase::Error,
+            error: Some(code),
+            ..FlowSlot::IDLE
+        };
+        true
+    }
+
     /// 此刻的进度：等待中且已过期限按 `Expired` 报（轮询线程下一拍才会落账）。
     #[must_use]
     pub fn view(&self, now_ms: i64) -> FlowView {
@@ -935,21 +959,39 @@ pub enum RefreshStep {
     Dropped,
     /// 已换上新令牌
     Refreshed,
+    /// 已换上新令牌，但新的续期记录没存下：令牌照用，到期后掉线（下一拍记录按对不上令牌作废）
+    RecordLost,
+    /// 续期请求在途时授权被断开 / 替换（令牌或记录变了）：丢掉这次结果，什么也不写
+    Superseded,
     /// 这一拍没续成，下一拍再试
     Retry,
 }
 
-/// 续期一拍：读记录 → 决策 → 需要时换令牌并存回（单次有效的 refresh token 换到就先存）。
+impl RefreshStep {
+    /// 要报给用户的授权故障（记进流程槽的原因码）；其余结论不打扰用户。
+    #[must_use]
+    pub const fn fault(self) -> Option<&'static str> {
+        match self {
+            Self::RecordLost => Some(ERR_REFRESH_LOST),
+            Self::Idle | Self::Dropped | Self::Refreshed | Self::Superseded | Self::Retry => None,
+        }
+    }
+}
+
+/// 续期一拍：持闸读记录与令牌 → 决策 → **放闸**发续期请求（至多 15 s，期间「断开」/ 授权落盘不被卡住）→ 再取闸核对令牌与
+/// 记录都没变（[`unchanged_since`]）→ 存回或作废（单次有效的 refresh token 换到就先存）。
 pub fn refresh_once(client_id: &str, http: &dyn TokenHttp, store: &dyn AuthStore) -> RefreshStep {
-    let _gate = store_gate();
-    let Ok(raw) = store.read_record() else {
-        return RefreshStep::Idle;
-    };
-    let oauth = store.identity().oauth;
-    let record = match refresh_plan(raw.as_deref(), &oauth, store.now_ms()) {
-        RefreshPlan::Idle => return RefreshStep::Idle,
-        RefreshPlan::Drop => return drop_record(store),
-        RefreshPlan::Refresh(record) => record,
+    let (raw, oauth, record) = {
+        let _gate = store_gate();
+        let Ok(raw) = store.read_record() else {
+            return RefreshStep::Idle;
+        };
+        let oauth = store.identity().oauth;
+        match refresh_plan(raw.as_deref(), &oauth, store.now_ms()) {
+            RefreshPlan::Idle => return RefreshStep::Idle,
+            RefreshPlan::Drop => return drop_record(store),
+            RefreshPlan::Refresh(record) => (raw, oauth, record),
+        }
     };
     let form = [
         ("client_id", client_id),
@@ -961,10 +1003,29 @@ pub fn refresh_once(client_id: &str, http: &dyn TokenHttp, store: &dyn AuthStore
         .map_or(RefreshOutcome::Retry, |(status, body)| {
             classify_refresh_reply(status, &body)
         });
+    if matches!(outcome, RefreshOutcome::Retry) {
+        return RefreshStep::Retry;
+    }
+    let _gate = store_gate();
+    if !unchanged_since(store, raw.as_deref(), &oauth) {
+        return RefreshStep::Superseded;
+    }
     match outcome {
         RefreshOutcome::Retry => RefreshStep::Retry,
         RefreshOutcome::Revoked => drop_record(store),
         RefreshOutcome::Granted(grant) => persist_refreshed(&grant, &oauth, store),
+    }
+}
+
+/// 续期请求在途（放了闸）期间令牌与记录都没变（调用方持闸）。令牌变了 = 断开 / 重新授权 / 手工换过；记录变了 = 断开时记录
+/// 已删而令牌没清掉等。记录此刻读不出时只凭令牌判断：凭据管理器一时读不出不该把已到手的新令牌丢掉（旧 refresh token 已用掉）。
+fn unchanged_since(store: &dyn AuthStore, raw: Option<&str>, oauth: &str) -> bool {
+    if store.identity().oauth != oauth {
+        return false;
+    }
+    match store.read_record() {
+        Ok(now) => now.as_deref() == raw,
+        Err(_) => true,
     }
 }
 
@@ -1004,6 +1065,7 @@ fn persist_refreshed(grant: &TokenGrant, old_oauth: &str, store: &dyn AuthStore)
     };
     if let Err(code) = saved {
         tracing::warn!("[twitch-auth] 续期后的记录没存下（{code}）：下次到期需重新连接");
+        return RefreshStep::RecordLost;
     }
     RefreshStep::Refreshed
 }
@@ -1316,13 +1378,21 @@ fn refresh_tick(app: &AppHandle, client_id: &str, store: &AppAuthStore) {
     let Some(http) = production_http(app) else {
         return;
     };
-    match refresh_once(client_id, &*http, store) {
+    let step = refresh_once(client_id, &*http, store);
+    match step {
         RefreshStep::Refreshed => tracing::info!("[twitch-auth] 令牌已续期"),
         RefreshStep::Dropped => {
             tracing::info!("[twitch-auth] 续期记录已作废（手工换过令牌或授权被撤销）")
         }
+        RefreshStep::RecordLost => tracing::warn!("[twitch-auth] 令牌已续期，但续期记录没存下"),
+        RefreshStep::Superseded => {
+            tracing::info!("[twitch-auth] 续期期间授权被断开或替换，丢掉这次结果")
+        }
         RefreshStep::Retry => tracing::debug!("[twitch-auth] 本拍没续成，稍后再试"),
         RefreshStep::Idle => {}
+    }
+    if let Some(code) = step.fault() {
+        FLOW.flag(code);
     }
 }
 
@@ -1407,6 +1477,54 @@ mod tests {
         }
     }
 
+    /// 续期请求在途时先跑 `during`（模拟此刻点了断开 / 手工换了令牌），再吐 `reply`。`during` 里取落盘闸：续期若持着闸发
+    /// 请求，这里会死锁（R5 的回归）。
+    struct DuringHttp<'a> {
+        store: &'a MemStore,
+        during: fn(&MemStore),
+        reply: Mutex<Option<Result<(u16, String), &'static str>>>,
+    }
+
+    impl std::fmt::Debug for DuringHttp<'_> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("DuringHttp")
+        }
+    }
+
+    impl<'a> DuringHttp<'a> {
+        fn new(
+            store: &'a MemStore,
+            during: fn(&MemStore),
+            reply: Result<(u16, String), &'static str>,
+        ) -> Self {
+            Self {
+                store,
+                during,
+                reply: Mutex::new(Some(reply)),
+            }
+        }
+    }
+
+    impl TokenHttp for DuringHttp<'_> {
+        fn post_form(
+            &self,
+            url: &str,
+            _form: &[(&str, &str)],
+        ) -> Result<(u16, String), &'static str> {
+            assert_eq!(url, TOKEN_URL);
+            (self.during)(self.store);
+            lock(&self.reply).take().unwrap_or(Err(ERR_NETWORK))
+        }
+
+        fn get_oauth(
+            &self,
+            _url: &str,
+            _access_token: &str,
+        ) -> Result<(u16, String), &'static str> {
+            Err(ERR_NETWORK)
+        }
+    }
+
     /// 内存 store：`pause` 推进时钟（不真睡）；设置写成功即落到身份上（同生产：之后读到新值）。
     #[derive(Debug, Default)]
     struct MemStore {
@@ -1415,6 +1533,7 @@ mod tests {
         record: Mutex<Option<String>>,
         writes: Mutex<Vec<Map<String, Value>>>,
         fail_settings: Mutex<bool>,
+        fail_record_writes: Mutex<bool>,
     }
 
     impl MemStore {
@@ -1471,6 +1590,9 @@ mod tests {
         }
 
         fn write_record(&self, raw: &str) -> Result<(), &'static str> {
+            if *lock(&self.fail_record_writes) {
+                return Err(ERR_SECRET);
+            }
             *lock(&self.record) = Some(raw.to_owned());
             Ok(())
         }
@@ -2068,6 +2190,98 @@ mod tests {
         assert!(http.sent().is_empty());
         assert!(store.record().is_none());
         assert!(!auto_refresh_of(&store));
+    }
+
+    /// R5：续期请求不持落盘闸发——在途时点「断开」立刻办成（持闸会在这里死锁）；请求回来后发现令牌已断开 / 已换，
+    /// 新令牌一概不落盘。
+    #[test]
+    fn refresh_request_runs_outside_the_store_gate_and_yields_to_disconnect() {
+        let now = 5_000_000;
+        let granted = reply(
+            200,
+            json!({ "access_token": "tok2", "refresh_token": "r2", "expires_in": 14400 }),
+        );
+        let store = MemStore::with(
+            "oauth:tok1",
+            Some(record_json("r1", now, "oauth:tok1")),
+            now,
+        );
+        let http = DuringHttp::new(
+            &store,
+            |s| assert_eq!(disconnect_with(s), Ok(()), "续期在途时断开不被卡住"),
+            granted.clone(),
+        );
+        assert_eq!(refresh_once("cid", &http, &store), RefreshStep::Superseded);
+        assert_eq!(store.identity().oauth, "", "断开后不把新令牌写回去");
+        assert!(store.record().is_none(), "也不把新记录写回去");
+        assert_eq!(store.writes().len(), 1, "只有断开那一次写");
+
+        // 在途时用户手工换了令牌：不覆盖手工令牌；旧记录留给下一拍按对不上令牌作废
+        let store = MemStore::with(
+            "oauth:tok1",
+            Some(record_json("r1", now, "oauth:tok1")),
+            now,
+        );
+        let http = DuringHttp::new(
+            &store,
+            |s| lock(&s.identity).oauth = "oauth:manual".to_owned(),
+            granted,
+        );
+        assert_eq!(refresh_once("cid", &http, &store), RefreshStep::Superseded);
+        assert_eq!(store.identity().oauth, "oauth:manual");
+        assert!(store.writes().is_empty());
+        let http = ScriptHttp::new(Vec::new());
+        assert_eq!(refresh_once("cid", &http, &store), RefreshStep::Dropped);
+    }
+
+    /// R5：续期换上新令牌后记录没存下——结论带 `refresh-lost` 故障（不再只记日志）；下一拍记录按对不上令牌作废。
+    #[test]
+    fn lost_record_after_refresh_is_reported() {
+        let now = 5_000_000;
+        let store = MemStore::with(
+            "oauth:tok1",
+            Some(record_json("r1", now, "oauth:tok1")),
+            now,
+        );
+        *lock(&store.fail_record_writes) = true;
+        let http = ScriptHttp::new(vec![reply(
+            200,
+            json!({ "access_token": "tok2", "refresh_token": "r2", "expires_in": 14400 }),
+        )]);
+        let step = refresh_once("cid", &http, &store);
+        assert_eq!(step, RefreshStep::RecordLost);
+        assert_eq!(step.fault(), Some(ERR_REFRESH_LOST));
+        assert_eq!(store.identity().oauth, "oauth:tok2", "新令牌照用");
+        assert!(!auto_refresh_of(&store));
+        *lock(&store.fail_record_writes) = false;
+        assert_eq!(refresh_once("cid", &http, &store), RefreshStep::Dropped);
+        assert_eq!(RefreshStep::Refreshed.fault(), None);
+        assert_eq!(RefreshStep::Dropped.fault(), None);
+    }
+
+    /// 授权故障记进流程槽：`status` 回包带 `phase = error` + 原因码；等待中不动；下一次复位清掉。
+    #[test]
+    fn flagged_faults_surface_in_status_until_the_next_reset() {
+        let flow = AuthFlow::new();
+        assert!(flow.flag(ERR_REFRESH_LOST));
+        let r = reply_of(&flow.view(0), true, None, false);
+        assert_eq!(
+            (r.ok, r.phase, r.error.as_deref()),
+            (true, TwitchAuthPhase::Error, Some(ERR_REFRESH_LOST))
+        );
+        assert_eq!(flow.view(0).phase, TwitchAuthPhase::Error);
+
+        let generation = flow.reset();
+        assert_eq!(
+            flow.view(0),
+            FlowView::default(),
+            "重新连接 / 取消 / 断开清掉"
+        );
+        let device = parse_device_start(200, &device_body().to_string()).expect("设备码");
+        assert!(flow.begin_waiting(generation, &device, 60_000));
+        assert!(!flow.flag(ERR_REFRESH_LOST), "正在重新连接：不打断");
+        assert_eq!(flow.view(0).phase, TwitchAuthPhase::Waiting);
+        assert!(flow.is_current(generation));
     }
 
     #[test]

@@ -441,6 +441,7 @@
   "settings.streamer.twitchConnectWaitingNoTime": "在 {uri} 输入代码 {code}",
   "settings.streamer.twitchConnectOk": "已连接：{account}",
   "settings.streamer.twitchConnectOkAuto": "已连接：{account}（过期前自动续期）",
+  "settings.streamer.twitchConnectOkNoRenew": "已连接：{account}；续期凭据没能保存，令牌到期后会掉线，请重新连接。",
   "settings.streamer.twitchConnectExpired": "代码已过期，请重新连接。",
   "settings.streamer.twitchConnectDenied": "授权被拒绝。要连接，请重新开始并在 Twitch 页面上点「授权」。",
   "settings.streamer.twitchConnectNoClientId": "这个版本没有配置 Twitch 应用 ID，无法一键连接；请在下方手工粘贴令牌。",

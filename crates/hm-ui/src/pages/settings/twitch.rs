@@ -6,6 +6,8 @@
 //!   +「取消」；之后每 2 s 查一次 `status`。回包不再是等待、状态槽 `#twitch-connect-status` 不在页面上（离开设置页）、有更新的一轮
 //!   （重新连接 / 取消 / 断开 / 重进设置页）或本地倒计时过了宽限，都停。
 //! - 「已连接」只认设置里有令牌（宿主成功后写 `twitchOauth`，频道名为空时填登录名）：手工清空令牌后不会还显示已连接。
+//! - 宿主续期线程报的授权故障记在 `status` 回包（`phase = error` + 原因码）：`refresh-lost`（续期后记录没存下，令牌到期会掉线）
+//!   显示「已连接，但到期后会掉线，请重新连接」（外部审阅 R5）。
 //! - 手工粘贴令牌行照旧留在下面，作为高级回退（本构建没配应用 ID、或想用别的账号的令牌）。
 //! - 纯逻辑（回包 → 快照、快照 → 显示态 / 按钮、倒计时、续轮询、动作失败提示）在本文件单测里。
 
@@ -38,6 +40,8 @@ const GRACE_MS: f64 = 30_000.0;
 const DEFAULT_URI: &str = "https://www.twitch.tv/activate";
 const CONNECT_KEY: &str = "settings.streamer.twitchConnect";
 const NOT_WAITING_KEY: &str = "settings.streamer.twitchConnectNotWaiting";
+/// 宿主原因码：续期换上了新令牌、但续期记录没存下（令牌照用，到期后掉线）
+const REFRESH_LOST: &str = "refresh-lost";
 
 thread_local! {
     /// 轮询代号：开始 / 重进设置页续上 / 取消 / 断开都加一，旧的一轮看到代号变了就停
@@ -72,6 +76,8 @@ pub(super) enum Show {
     Waiting,
     /// 设置里有令牌（本流程或手工粘贴）
     Connected,
+    /// 有令牌，但宿主报续期记录没存下（`refresh-lost`）：到期后会掉线，要重新连接
+    RefreshLost,
     Expired,
     Denied,
     /// 本构建没配 Twitch 应用 ID（`no-client-id`）
@@ -146,6 +152,14 @@ pub(super) fn show_of(flow: &Flow, has_token: bool, now_ms: f64) -> Show {
         TwitchAuthPhase::Expired => Show::Expired,
         TwitchAuthPhase::Denied => Show::Denied,
         TwitchAuthPhase::Error if flow.error.as_deref() == Some("no-client-id") => Show::NoClientId,
+        // 令牌已被手工清掉时这条故障不再相干
+        TwitchAuthPhase::Error if flow.error.as_deref() == Some(REFRESH_LOST) => {
+            if has_token {
+                Show::RefreshLost
+            } else {
+                Show::Hint
+            }
+        }
         TwitchAuthPhase::Error => Show::Failed,
         TwitchAuthPhase::Idle | TwitchAuthPhase::Success if has_token => Show::Connected,
         TwitchAuthPhase::Idle | TwitchAuthPhase::Success => Show::Hint,
@@ -155,7 +169,7 @@ pub(super) fn show_of(flow: &Flow, has_token: bool, now_ms: f64) -> Show {
 pub(super) fn buttons_of(show: Show, has_token: bool) -> Buttons {
     let connect = match show {
         Show::Hint => Some(CONNECT_KEY),
-        Show::Connected | Show::Expired | Show::Denied | Show::Failed => {
+        Show::Connected | Show::RefreshLost | Show::Expired | Show::Denied | Show::Failed => {
             Some("settings.streamer.twitchConnectAgain")
         }
         Show::Waiting | Show::NoClientId => None,
@@ -240,6 +254,10 @@ fn status_text(tr: Tr, flow: &Flow, show: Show, account: &str, now_ms: f64) -> S
             &[("account", account)],
         ),
         Show::Connected => tr.fmt("settings.streamer.twitchConnectOk", &[("account", account)]),
+        Show::RefreshLost => tr.fmt(
+            "settings.streamer.twitchConnectOkNoRenew",
+            &[("account", account)],
+        ),
         Show::Expired => tr.get("settings.streamer.twitchConnectExpired"),
         Show::Denied => tr.get("settings.streamer.twitchConnectDenied"),
         Show::NoClientId => tr.get("settings.streamer.twitchConnectNoClientId"),
@@ -700,6 +718,16 @@ mod tests {
             show_of(&at(P::Error, Some("no-client-id")), true, 0.0),
             Show::NoClientId
         );
+        assert_eq!(
+            show_of(&at(P::Error, Some("refresh-lost")), true, 0.0),
+            Show::RefreshLost,
+            "续期记录没存下：仍连着，但要提示到期会掉线"
+        );
+        assert_eq!(
+            show_of(&at(P::Error, Some("refresh-lost")), false, 0.0),
+            Show::Hint,
+            "令牌已被手工清掉：这条故障不再相干"
+        );
     }
 
     /// 按钮：等待中只露代码 / 打开 / 取消；有令牌才露断开；没配应用 ID 不露连接。
@@ -720,6 +748,11 @@ mod tests {
         assert_eq!(
             buttons_of(Show::Denied, false).connect,
             Some("settings.streamer.twitchConnectAgain")
+        );
+        let b = buttons_of(Show::RefreshLost, true);
+        assert_eq!(
+            (b.connect, b.waiting, b.disconnect),
+            (Some("settings.streamer.twitchConnectAgain"), false, true)
         );
     }
 
