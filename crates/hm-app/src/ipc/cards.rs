@@ -455,6 +455,26 @@ fn get_deck_stats_blocking(
     IpcReply::Data(DeckStatsReply::of(stats))
 }
 
+/// `card-art:` 协议处理器（**异步**版，AR-03）：读盘放进 `spawn_blocking`，webview / UI 线程只负责转交。
+///
+/// 从 card_art.rs 挪来（WP-2C W1 / P1-4，切法 B5）：取 `AppContext` 的这一步留在宿主侧，card_art 只剩协议
+/// 业务体 [`crate::card_art::respond`]（经 [`crate::card_art::ArtSink`] 拿存储），不再引用 context / stores。
+/// 由 `lib.rs` 的 `register_asynchronous_uri_scheme_protocol(card_art::SCHEME, …)` 注册。
+pub fn card_art_protocol<R: tauri::Runtime>(
+    ctx: tauri::UriSchemeContext<'_, R>,
+    request: tauri::http::Request<Vec<u8>>,
+    responder: tauri::UriSchemeResponder,
+) {
+    let stores = ctx
+        .app_handle()
+        .try_state::<AppContext>()
+        .map(|c| c.stores());
+    let path = request.uri().path().to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        responder.respond(crate::card_art::respond(stores.as_ref(), &path));
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::{details_payload, hero_dbf_payload};
