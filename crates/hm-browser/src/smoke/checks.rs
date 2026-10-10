@@ -67,6 +67,10 @@ pub enum CheckFn {
     W14,
     W15,
     W16,
+    TspB01,
+    TspB02,
+    TspB03,
+    TspB04,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -231,6 +235,31 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::W16,
     },
+    // r15 删 TS 前补锁（tsport-b）：TS 用例删掉后仍出货的 boot.js 与主窗样式 UI10 兜底（见 [`super::tsport_b`]）
+    Check {
+        id: "TSPORT-B-01",
+        title: "hm-ui boot.js 首屏预写皮肤（R13-X2）：主窗包在 import 胶水 JS 之前按缓存预写 <html>（白名单 / ≤200 字 / meta）；关闭 / 损坏 / 存储不可用 / 悬浮层包静默跳过，都照常 init",
+        needs_settings_schema: false,
+        run: CheckFn::TspB01,
+    },
+    Check {
+        id: "TSPORT-B-02",
+        title: "hm-ui boot.js wasm 起不来（P2-2）：落 renderer_log、写双语致命横幅（复用隐藏的静态横幅、不覆盖 wasm 已挂出的）；「打开日志目录」只在主窗包 + 有宿主时加",
+        needs_settings_schema: false,
+        run: CheckFn::TspB02,
+    },
+    Check {
+        id: "TSPORT-B-03",
+        title: "hm-ui boot.js 致命横幅「打开日志目录」失败给日志路径、「导出诊断」成功给目录 / 失败说一句 / 取消不提示（外部审阅 U7）",
+        needs_settings_schema: false,
+        run: CheckFn::TspB03,
+    },
+    Check {
+        id: "TSPORT-B-04",
+        title: "主窗样式 UI10 中文最小字号：无 lang / 英文照原 11px，中文兜底到 12px，竞技场收窄档选牌胜率数字仍为 0",
+        needs_settings_schema: false,
+        run: CheckFn::TspB04,
+    },
 ];
 
 impl Smoke {
@@ -272,6 +301,10 @@ impl Smoke {
             CheckFn::W14 => self.w14().await,
             CheckFn::W15 => self.w15().await,
             CheckFn::W16 => self.w16().await,
+            CheckFn::TspB01 => self.tsp_b01().await,
+            CheckFn::TspB02 => self.tsp_b02().await,
+            CheckFn::TspB03 => self.tsp_b03().await,
+            CheckFn::TspB04 => self.tsp_b04().await,
         }
     }
 
@@ -1445,13 +1478,14 @@ mod tests {
     #[test]
     fn js_checks_keep_their_order_then_a10_scenarios() {
         // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条、W-main2 3 条（R15b1-X2）、
-        // W-09 补强 3 条（w0910：A10-W-14 ~ 16）
-        assert_eq!(CHECKS.len(), 36);
+        // W-09 补强 3 条（w0910：A10-W-14 ~ 16）；再后 r15 删 TS 前补锁 tsport-b 4 条（TSPORT-B-01 ~ 04）
+        assert_eq!(CHECKS.len(), 40);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
             10
         );
         assert_eq!(CHECKS[14].id, "IR2-E-12/32");
-        assert!(CHECKS[20..].iter().all(|c| c.id.starts_with("A10-W-")));
+        assert!(CHECKS[20..36].iter().all(|c| c.id.starts_with("A10-W-")));
+        assert!(CHECKS[36..].iter().all(|c| c.id.starts_with("TSPORT-B-")));
     }
 }
