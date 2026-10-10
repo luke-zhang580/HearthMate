@@ -1078,13 +1078,30 @@ fn archetypes_line(input: &StatusInput<'_>) -> Option<Line> {
 
 /* ───────────────────────────── 集成组 ───────────────────────────── */
 
-fn secret_issue_text(issue: SecretIssueKind, prefix: &str) -> UiText {
-    let suffix = match issue {
-        SecretIssueKind::ElectronCiphertext => "electronCiphertext",
-        SecretIssueKind::Missing => "missing",
-        SecretIssueKind::BackendError => "backendError",
-    };
-    k(&format!("{prefix}.{suffix}"))
+/// 密钥问题行属于哪个集成（选文案键用）。
+#[derive(Debug, Clone, Copy)]
+enum SecretOwner {
+    Obs,
+    Twitch,
+}
+
+/// 密钥问题的文案键。NEW-i18n-05：键名逐个写成字面量（此前 `format!("{prefix}.{suffix}")` 拼键，i18n 审计认不到这
+/// 6 个键，删 TS 后会被报成未引用、误删就显示裸键）。
+fn secret_issue_text(issue: SecretIssueKind, owner: SecretOwner) -> UiText {
+    k(match (owner, issue) {
+        (SecretOwner::Obs, SecretIssueKind::ElectronCiphertext) => {
+            "status.obsSecretIssue.electronCiphertext"
+        }
+        (SecretOwner::Obs, SecretIssueKind::Missing) => "status.obsSecretIssue.missing",
+        (SecretOwner::Obs, SecretIssueKind::BackendError) => "status.obsSecretIssue.backendError",
+        (SecretOwner::Twitch, SecretIssueKind::ElectronCiphertext) => {
+            "status.twitchSecretIssue.electronCiphertext"
+        }
+        (SecretOwner::Twitch, SecretIssueKind::Missing) => "status.twitchSecretIssue.missing",
+        (SecretOwner::Twitch, SecretIssueKind::BackendError) => {
+            "status.twitchSecretIssue.backendError"
+        }
+    })
 }
 
 /// OBS 行（`app.ts:1632-1666`；动作 `obsRowAct` :1361-1369，IR-D-06 / IR2-G-14）。
@@ -1097,7 +1114,7 @@ fn obs_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     let foreign = flag_on(hs.obs_foreign_recording);
     let connected = flag_on(hs.obs_connected);
     let text = match hs.obs_secret_issue {
-        Some(issue) => secret_issue_text(issue, "status.obsSecretIssue"),
+        Some(issue) => secret_issue_text(issue, SecretOwner::Obs),
         None if auth => k("status.obsAuthFailed"),
         None if remote => k("status.obsRemoteBlocked"),
         None if foreign => k("status.obsForeign"),
@@ -1138,7 +1155,7 @@ fn twitch_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     let auth = hs.twitch_auth_error.as_deref().filter(|e| !e.is_empty());
     let connected = flag_on(hs.twitch_connected);
     let text = match (hs.twitch_secret_issue, auth) {
-        (Some(issue), _) => secret_issue_text(issue, "status.twitchSecretIssue"),
+        (Some(issue), _) => secret_issue_text(issue, SecretOwner::Twitch),
         (None, Some(msg)) => {
             UiText::with_vars("status.twitchAuthFailed", [("msg", UiText::raw(msg))])
         }
