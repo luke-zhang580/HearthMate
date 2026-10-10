@@ -75,7 +75,7 @@
 //! | 20 | `cloud` | `Mutex<CloudStatsService>` | — |
 //! | 21 | `cloud_state` | `RwLock<CloudState>` | — |
 //! | 22 | `art` | `Mutex<CardArtCache>` | — |
-//! | 23 | `official` | `Mutex<OfficialImagesCache>` | —（持锁出网：只让 get-card-details 排队） |
+//! | 23 | `official` | `Mutex<OfficialImagesCache>` | —（只查缓存 / 写回；出网在锁外：`lookup` → 放锁 `run` → `commit`，A15） |
 //! | 24 | `http` | `RwLock<Arc<dyn HttpClient>>` | —（只取 / 换 `Arc`） |
 //! | 25 | `arena_frame_stats` | `Mutex<Option<ArenaDeckFrameStats>>` | **叶子**：只存 / 取侧车牌集帧计数快照（C1-10：状态帧不再在 `Ctx` 内取进程级锁） |
 //! | 26 | `issue_board` | `Mutex<IssueBoard>` | **叶子**：只存 / 取存档问题快照（B4-02：广播不再取 `matches`） |
@@ -1908,6 +1908,8 @@ impl Stores {
         self.art_fetch.request(self, art)
     }
 
+    /// 官网卡图缓存。**闭包里不得出网**（外审 A15）：只做 `lookup` / `commit`，检索本身在锁外
+    /// `OfficialFetch::run`（见 `ipc::cards::official_images`）。
     pub fn with_official<R>(&self, f: impl FnOnce(&mut OfficialImagesCache) -> R) -> R {
         f(&mut lock_or_recover(&self.official))
     }
