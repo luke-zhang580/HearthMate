@@ -1678,34 +1678,4 @@ mod tests {
         assert!(FRAME_JOBS.with_borrow(Vec::is_empty));
         assert_eq!(ARMED.get(), 2);
     }
-
-    /// A10 白名单：W 待 hm-browser 场景替代：Web 字体晚到后卡组 / 对手副标题 chip 与对手手牌错排按真字体重量一次。
-    /// r15 ②（源码锁）：量 chip 宽（卡组 / 对手副标题）与对手手牌错排的三处 Effect 都订阅就绪纪元。
-    #[test]
-    fn text_measuring_effects_track_the_settled_epoch() {
-        for (file, src, anchor) in [
-            (
-                "deck/header.rs",
-                include_str!("deck/header.rs"),
-                "fn DeckSubRow(",
-            ),
-            (
-                "opp/header.rs",
-                include_str!("opp/header.rs"),
-                "fn OppHeader(",
-            ),
-            (
-                "stage/hand_markers.rs",
-                include_str!("stage/hand_markers.rs"),
-                "fn install_relayout(",
-            ),
-        ] {
-            let body = src
-                .split(anchor)
-                .nth(1)
-                .and_then(|s| s.split("\n}\n").next())
-                .unwrap_or_default();
-            assert!(body.contains("track_settled();"), "{file}");
-        }
-    }
 }

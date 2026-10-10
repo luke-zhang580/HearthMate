@@ -1,3 +1,2 @@
 crates/hm-ui/src/overlay/host.rs::whitelist_matches_host_constants  # K：IPC 能力最小化，悬浮层可写设置键白名单须与宿主 hm-app settings.rs 同表（hm-app 下沉后改 T：常量进 hm-contract 两侧共用）
 crates/hm-ui/src/overlay/mod.rs::local_rebuilds_trigger_repaint_and_reconcile  # W 待 hm-browser 场景替代：展开 / 折叠一块面板（本地重建）→ 下一帧卡牌大图锚点核对 + 协同高亮重涂各一次，改 data-* 属性不触发
-crates/hm-ui/src/overlay/mod.rs::page_settles_layout_after_fonts_are_ready  # W 待 hm-browser 场景替代：首帧闸门全开、Web 字体晚到 → fonts.ready 落定后落位 / chip 量宽再补一轮

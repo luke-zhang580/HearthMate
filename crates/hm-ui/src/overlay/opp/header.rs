@@ -360,26 +360,6 @@ mod tests {
         assert_eq!(n, 4);
     }
 
-    /// A10 白名单：W 待 hm-browser 场景替代：拉宽 / 缩放对手面板或改客户区后，副标题 chip 按新宽度重删。
-    /// 源码锁（w4-parity-audit-b #66）：重删的 Effect 跟客户区与「对手面板尺寸」，量宽前先排落位轮次。
-    #[test]
-    fn chips_retrim_on_viewport_and_panel_size() {
-        let src = include_str!("header.rs");
-        let body = src.split("fn OppHeader(").nth(1).unwrap_or_default();
-        let effect = body
-            .split("Effect::new(")
-            .nth(1)
-            .and_then(|e| e.split("});").next())
-            .unwrap_or_default();
-        for needle in ["viewport.track()", "size.track()", "visible.track()"] {
-            assert!(effect.contains(needle), "{needle}");
-        }
-        assert!(body.contains("s.overlay_size_opp.clone()"));
-        let refit = effect.find("request_refit(PanelName::Opp)");
-        let raf = effect.find("on_frame(");
-        assert!(refit.is_some() && raf.is_some() && refit < raf);
-    }
-
     /// 删除次序按 prio 升序；同 prio 保持 DOM 先后（稳定排序）。
     #[test]
     fn drop_order_is_stable_by_prio() {
