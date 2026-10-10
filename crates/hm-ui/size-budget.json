@@ -164,6 +164,12 @@
       "path": "about",
       "reason": "说明文字订正：CI 体积门禁随出包段拆到 rust.yml 的 package 作业（r15 外审 C1），不再在 windows 测试作业；规则与数值未改",
       "approvedBy": "编排者 work-9e（10-10，r15 w4-docs 派单订正审阅登记的过时说法）"
+    },
+    {
+      "date": "2026-10-10",
+      "path": "packages.overlay.companions",
+      "reason": "说明文字订正：r15 删 TS 悬浮层与试用开关 overlayEngine 后，overlay.html 是悬浮层 / 独立面板唯一的页（prep 08913d5f 随删 TS 改写，摘入 r15c 时补登记）；规则与数值未改",
+      "approvedBy": "编排者 work-9e（10-10，r15c 切换门禁 ui-size --base 报未登记改动）"
     }
   ]
 }
