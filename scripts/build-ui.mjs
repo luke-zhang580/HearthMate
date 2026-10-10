@@ -12,8 +12,8 @@
  *   beforeDevCommand 与只要「frontendDist 存在」的 CI 作业（编译 / clippy hm-app、TS 构建自检）用。
  * - **锁文件**：`--locked`，或环境变量 `CI` 为真（GitHub Actions 恒设）时自动加：hm-ui 是独立工作区，
  *   `crates/hm-ui/Cargo.lock` 没跟上依赖时 CI 直接红，不在 runner 上悄悄改锁。
- * - **目标目录**：环境变量 `HM_UI_TARGET_DIR` 给了就作为 trunk 子进程的 `CARGO_TARGET_DIR`（本机约定放 /data，
- *   如编排者门禁用的 `/data/build/hm-target-hmui`，与根工作区的目标目录分开）；没给就照常继承
+ * - **目标目录**：环境变量 `HM_UI_TARGET_DIR` 给了就作为 trunk 子进程的 `CARGO_TARGET_DIR`（建议放大盘，
+ *   如 `<大盘>/hm-target-hmui`，与根工作区的目标目录分开）；没给就照常继承
  *   `CARGO_TARGET_DIR` / cargo 配置 / 缺省的 `crates/hm-ui/target`。
  * - **路径前缀映射（R12-X1 / r11 NEW-02，只在 release 档）**：wasm 里的 panic 定位串内嵌构建机绝对路径——hm-ui
  *   工作区外的 path 依赖（`crates/hm-contract`，cargo 传绝对路径）带仓库根，crates.io 依赖带 `$CARGO_HOME/registry/src/…`；

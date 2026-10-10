@@ -29,8 +29,7 @@
  *     （例如给 reqwest 加 http3、生产依赖打开原本只有 dev 依赖才开的特性）也会红。
  *
  * cargo-about 安装：`cargo install cargo-about --locked --features cli`（0.9 起命令行入口在
- * `cli` feature 后面，不加只装库；本机装好的二进制在 /data/build/cargo-about-install/release，
- * 也已在 ~/.cargo/bin）。
+ * `cli` feature 后面，不加只装库；装好的二进制在 `~/.cargo/bin`，或你给 `cargo install --root` 的目录下的 `bin/`）。
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

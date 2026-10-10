@@ -353,7 +353,7 @@ function genericRootEnd(bytes, at) {
  *   前一个字节是 `1`）、URL 协议（`https:` 的 `s` 前是字母）、`file:///C:/`（盘符前是 `/`）、crate 源码树里恰好叫
  *   data / tmp 的子目录（`…/src/data/x/`，前一个字节是路径字符）都不算；
  * - **特征之后至少一段目录名再接分隔符**：目录名是 ASCII 字母数字与 `._~$+@-`（至少 1 个），分隔符 POSIX 只认 `/`、
- *   盘符认 `\` 或 `/`，如 `/data/build/`、`C:\Users\`。单独一个 `/tmp/`、`https://` 的 `s:/`（之后还是 `/`）不算；MIME
+ *   盘符认 `\` 或 `/`，如 `/data/work/`、`C:\Users\`。单独一个 `/tmp/`、`https://` 的 `s:/`（之后还是 `/`）不算；MIME
  *   （`image/png`）与 `data:` URI 不含这些段；
  * - 起点处正好是本机映射表的前缀（`from + sep`）的跳过：本机那条已经报过，不重复报；
  * - 命中后从聚合键末尾接着扫（不重叠）。

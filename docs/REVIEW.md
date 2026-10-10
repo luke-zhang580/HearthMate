@@ -488,7 +488,7 @@ P2 四条：a-7 运行期异常横幅在悬浮层应落 TS 同形 `#overlay-fata
 
 ## 3. Tauri 版与 Electron 版的已知差异
 
-两个壳共用 `src/renderer` / `src/shared` / `locales` / `data`，差异全部在主进程一侧。
+两个壳现在共用的是 `src/shared` / `locales` / `data`（契约、字典、数据），**不再共用渲染层**：Tauri 主窗自 r13 起是 hm-ui 的 WASM 主窗包（`crates/hm-ui`，装配在 `dist/tauri` 根的 `index.html`），`src/renderer` 只剩 TS 悬浮层 / 独立面板窗（出厂在用）和留作一行回退的 TS 主窗；归档的 Electron 版（`archive/electron-ts`）仍是整套 `src/renderer`。Tauri 悬浮层出厂仍载 TS 的 `renderer/overlay.html`；hm-ui 悬浮层页是 `dist/tauri` 根的 `overlay.html`，由设置 `overlayEngine`（`ts` / `wasm`，仅配置文件）切换，真机验收通过后再切默认。主进程一侧的差异见下。
 
 ### 3.1 有意不移植
 

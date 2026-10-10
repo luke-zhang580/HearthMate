@@ -371,14 +371,14 @@
     },
     {
       "name": "R13-X7 余项·命中：本机三前缀之外的通用特征（没映射的 CARGO_TARGET_DIR、别的机器的盘符路径），本机前缀处不重复报",
-      "bytes": "\u0000asm\u0000/hm/crates/a.rs\u0000/data/build/hm-ui-target/wasm32-unknown-unknown/release/build/x-1/out/gen.rs\u0000/data/build/hm-ui-target/y.rs\u0000C:\\Users\\ci\\.cargo\\registry\\z.rs\u0000/home/me/repo/crates/b.rs",
+      "bytes": "\u0000asm\u0000/hm/crates/a.rs\u0000/data/work/hm-ui-target/wasm32-unknown-unknown/release/build/x-1/out/gen.rs\u0000/data/work/hm-ui-target/y.rs\u0000C:\\Users\\ci\\.cargo\\registry\\z.rs\u0000/home/me/repo/crates/b.rs",
       "prefixes": [{ "from": "/home/me/repo", "to": "/hm" }],
       "sep": "/",
       "label": "主窗包",
       "file": "w.wasm",
       "problems": [
         "主窗包 w.wasm 内嵌了构建机绝对路径「/home/me/repo/」1 处：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，体积含路径噪声，不作数",
-        "主窗包 w.wasm 内嵌了构建机绝对路径「/data/build/」2 处（通用特征，不在本机映射表里）：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数",
+        "主窗包 w.wasm 内嵌了构建机绝对路径「/data/work/」2 处（通用特征，不在本机映射表里）：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数",
         "主窗包 w.wasm 内嵌了构建机绝对路径「C:\\Users\\」1 处（通用特征，不在本机映射表里）：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数"
       ]
     },

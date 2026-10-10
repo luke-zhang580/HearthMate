@@ -3,7 +3,7 @@
 Rust 测试里读 `.rs` 源码、再对源码文本做断言的用例（「源码文本锁」）默认不许有：锁的是写法而不是行为，
 重构一碰就红，又挡不住真正的回归。A10（r15，用户 10-09 裁定）把它们逐条清理成行为测试 / 类型约束 / 删除，
 只留下少数确属安全 / 合规不变量的，登记在本目录。规则出处：
-`/data/build/review-archive/hearthmate-2026-09-23/impl/r15/A10-POLICY.md`。
+审阅归档（仓库外）`hearthmate-2026-09-23/impl/r15/A10-POLICY.md`。
 
 守卫是 `xtask/src/repo_locks.rs` 的 `source_text_locks_are_allowlisted`（随 `cargo test -p xtask` 跑）：
 

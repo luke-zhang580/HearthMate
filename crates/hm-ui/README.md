@@ -154,7 +154,7 @@ console（`[hm-ui perf] {...}`）。
 
 ## 实测步骤（测试代理执行；实现代理不编译）
 
-所有编译 / 安装 / 浏览器任务经全机锁 `/home/ubuntu/work/hm-wt/heavy.sh`（全机串行、`CARGO_BUILD_JOBS` 按时段
+共享开发机上，所有编译 / 安装 / 浏览器任务经全机锁脚本（路径放环境变量 `HM_HEAVY`，下文命令里写作 `$HM_HEAVY`；全机串行、`CARGO_BUILD_JOBS` 按时段
 2 / 4、cgroup 内存上限 9.5 GB）。下面的内存 / 时长是按依赖规模估的，首次实测后请回填。
 
 ### 1. 工具链（一次性）
@@ -164,23 +164,23 @@ console（`[hm-ui perf] {...}`）。
 rustup target add wasm32-unknown-unknown --toolchain 1.98.1
 
 # trunk：源码编译约 350 个 crate（tokio / axum / reqwest / rustls 等）。
-# 估计：jobs=2 时峰值 RSS 1.5–2.5 GB、8–15 分钟；中间产物约 1.5 GB，放 /data，装完可删。
-/home/ubuntu/work/hm-wt/heavy.sh cargo install --locked trunk --version 0.21.14 \
-  --target-dir /data/build/trunk-install-target
+# 估计：jobs=2 时峰值 RSS 1.5–2.5 GB、8–15 分钟；中间产物约 1.5 GB，放大盘（<大盘> 指有空间的数据盘目录），装完可删。
+$HM_HEAVY cargo install --locked trunk --version 0.21.14 \
+  --target-dir <大盘>/trunk-install-target
 #（不想编译：GitHub releases 的 trunk-x86_64-unknown-linux-gnu.tar.gz 解压到 ~/.cargo/bin，不占 CPU）
 ```
 
 `wasm-bindgen-cli` 与 `wasm-opt` 不必手装：首次 `trunk build` 时 trunk 按 hm-ui 的 `Cargo.lock`（wasm-bindgen
 0.2.128）与 `Trunk.toml`（binaryen `version_123`）从 GitHub 下载预编译件到 `~/.cache/trunk`。离线或下载失败时：
-`heavy.sh cargo install --locked wasm-bindgen-cli --version 0.2.128`（约 1 GB 峰值），binaryen 用发行包；PATH 上有同版
+`$HM_HEAVY cargo install --locked wasm-bindgen-cli --version 0.2.128`（约 1 GB 峰值），binaryen 用发行包；PATH 上有同版
 工具时 trunk 直接用。
 
 ### 2. 构建
 
 ```bash
 cd <worktree>/crates/hm-ui
-# 独立目标目录：与根工作区产物（/data/build/hm-target）隔离，删起来也方便
-CARGO_TARGET_DIR=/data/build/hm-ui-target /home/ubuntu/work/hm-wt/heavy.sh trunk build --release
+# 独立目标目录：与根工作区产物（<大盘>/hm-target）隔离，删起来也方便
+CARGO_TARGET_DIR=<大盘>/hm-ui-target $HM_HEAVY trunk build --release
 ```
 
 一条命令出两个包：trunk 按 `index.html` 的两条 `rel="rust"` 链接各跑一遍 `cargo build --release --bin <名>` →
@@ -206,9 +206,9 @@ wasm-bindgen（`--target=web`）→ wasm-opt（参数相同）。两次 cargo �
 - 调试可用 `trunk build`（debug 档，不跑 wasm-opt，体积大很多，不用于量体积）。
 - 若 wasm-opt 报特性校验错误（rustc 新版默认开了更多 wasm 特性），在 `index.html` 的 `data-wasm-opt-params` 里补
   相应 `--enable-*`（或临时换成 `--all-features` 对照）。
-- 静态检查（批 1 验收项）：`CARGO_TARGET_DIR=/data/build/hm-ui-target heavy.sh cargo clippy --manifest-path crates/hm-ui/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings`
+- 静态检查（批 1 验收项）：`CARGO_TARGET_DIR=<大盘>/hm-ui-target $HM_HEAVY cargo clippy --manifest-path crates/hm-ui/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings`
   （库 + 两个 bin + 单测一起查）。
-- 纯函数单测（原生，不需要浏览器）：`CARGO_TARGET_DIR=/data/build/hm-ui-target heavy.sh cargo test --manifest-path crates/hm-ui/Cargo.toml`
+- 纯函数单测（原生，不需要浏览器）：`CARGO_TARGET_DIR=<大盘>/hm-ui-target $HM_HEAVY cargo test --manifest-path crates/hm-ui/Cargo.toml`
   （单测都在库里；合帧器、路由、导航可见性、i18n 复数、皮肤 token 清洗、toast 叠放、tooltip 落位等；只测不碰 DOM 的函数）。
 - 格式：hm-ui 不在根工作区，根目录的 `cargo fmt --all` 管不到它，在 `crates/hm-ui` 里单独 `cargo fmt`。
 - 全局类型擦除（Leptos `--cfg erase_components`）经用户 10-07 决定不启用（结构性重建约 2 倍耗时 / DOM 变更约
@@ -233,14 +233,14 @@ node tools/measure.mjs --sizes-only                  # 逐文件 raw / gzip / br
 ### 4. 帧耗时
 
 用 `scripts/cascade-smoke` 同款 playwright-core（1.61.1）与 Chromium（本机 `~/.cache/ms-playwright/chromium-1228`），
-仓库 node_modules 里没有 playwright-core，借审阅工具 D2 已装好的那份：
+仓库 node_modules 里没有 playwright-core，借审阅工具 D2 已装好的那份（`<审阅工具>` 指仓库外的 `hm-review-shots` 目录，`<审阅归档>` 指仓库外的审阅归档根目录）：
 
 ```bash
 cd <worktree>
-HM_PLAYWRIGHT_CORE=/data/build/hm-review-shots/D2/node_modules/playwright-core \
+HM_PLAYWRIGHT_CORE=<审阅工具>/D2/node_modules/playwright-core \
 HM_CHROMIUM=$HOME/.cache/ms-playwright/chromium-1228/chrome-linux/chrome \
-/home/ubuntu/work/hm-wt/heavy.sh node crates/hm-ui/tools/measure.mjs --runs 3 \
-  --out /data/build/review-archive/hearthmate-2026-09-23/impl/r7/hm-ui-perf.json
+$HM_HEAVY node crates/hm-ui/tools/measure.mjs --runs 3 \
+  --out <审阅归档>/hearthmate-2026-09-23/impl/r7/hm-ui-perf.json
 ```
 
 - 每个场景（page × mode）开一个新上下文（1280×800、dpr 1、深色），等 `#hm-perf[data-state="done"]`（缺省 600 帧 +
@@ -269,7 +269,7 @@ w4-d2 的 `--ovl-vm` 夹具导出），否则面板整面空白。
 - **体积**：Leptos 0.8 CSR 仍链接 `server_fn`（browser 特性），靠 LTO + wasm-opt 剥；`serde_json` 约占几十 KB gz。
   超预算时先看 `twiggy top dist/*.wasm`。
 - **API 版本漂移**：钉死 `=0.8.20`；wasm-bindgen 0.2.12x 起闭包改为 `ScopedClosure`、js-sys 大量泛型化，按记忆写的
-  旧 API 不一定编得过。实现代理不编译，API 以本机 `/data/build/cargo-registry/src/index.crates.io-*/` 源码为准。
+  旧 API 不一定编得过。实现代理不编译，API 以本机 `$CARGO_HOME/registry/src/index.crates.io-*/`（`CARGO_HOME` 若指到了别处就是那里）里的依赖源码为准。
 - **依赖白名单**：除 `hm-contract` 外不加依赖。没有 `wasm-bindgen-futures` 直接依赖：`bridge.rs` 用 Promise 回调 +
   单次信道实现 `promise_future`，`async fn` 由 `leptos::task::spawn_local` 驱动。web-sys 特性只随 §2 约定接口增补
   （`DomRect`、`HtmlDialogElement`）；`Storage` / `matchMedia` / `scrollIntoView(options)` 这类少数 API 经 `js_sys::Reflect`。
