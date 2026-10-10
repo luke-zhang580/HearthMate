@@ -86,7 +86,7 @@ pub(super) fn DeckFooter(env: DeckEnv) -> impl IntoView {
         )
     });
     Effect::new(move |_| {
-        pills.track();
+        crate::state::track_value(&pills);
         request_refit(PanelName::Deck);
     });
 

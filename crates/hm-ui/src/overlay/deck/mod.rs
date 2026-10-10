@@ -247,9 +247,9 @@ pub(crate) fn DeckPanel(solo: bool) -> impl IntoView {
     // 结构变了（行集合 / 区块出没 / 本面板的折叠翻转）排一次正文 zoom 适配（TS 整建后 `enqueueZoom(deckPanel, dirty)`）
     let folds = Memo::new(move |_| ctx.ui.folds.with(deck_folds));
     Effect::new(move |_| {
-        shape.track();
-        alerts.track();
-        folds.track();
+        crate::state::track_value(&shape);
+        crate::state::track_value(&alerts);
+        crate::state::track_value(&folds);
         request_refit(PanelName::Deck);
     });
 

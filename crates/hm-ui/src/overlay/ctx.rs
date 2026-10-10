@@ -932,6 +932,37 @@ mod tests {
         });
     }
 
+    /// hm-ui `.track()` 审计：`frame.seq` 在产品代码里只被订阅、从不读值（落位轮次 / 协同重涂 / 主播遮罩 / 工具栏 /
+    /// 卡牌大图宿主的 `frame_tick`）。经 `track_value` 订阅的 Effect 每来一帧都重跑；只 `track()` 的一帧也跟不上。
+    #[test]
+    fn frame_seq_subscribers_follow_every_frame() {
+        static FOLLOW: AtomicU32 = AtomicU32::new(0);
+        static TRACK_ONLY: AtomicU32 = AtomicU32::new(0);
+        let owner = Owner::new();
+        owner.with(|| {
+            let state: FrameSignal<OverlayState> = RwSignal::new(None);
+            let frame = OverlayFrame::new(state);
+            ImmediateEffect::new_scoped(move || {
+                crate::state::track_value(&frame.seq);
+                FOLLOW.fetch_add(1, Ordering::Relaxed);
+            });
+            let other = OverlayFrame::new(state);
+            ImmediateEffect::new_scoped(move || {
+                other.seq.track();
+                TRACK_ONLY.fetch_add(1, Ordering::Relaxed);
+            });
+            for seq in 1..=3 {
+                state.set(frame_with(seq, Some(5)));
+            }
+            assert_eq!(FOLLOW.load(Ordering::Relaxed), 4, "首跑 + 3 帧");
+            assert_eq!(
+                TRACK_ONLY.load(Ordering::Relaxed),
+                1,
+                "只 track()：一帧也跟不上"
+            );
+        });
+    }
+
     /// r15-s4-fanout：`OverlayFrame` 的段记忆不订阅整帧信号——只换 `seq`、其余段内容不变时，读 `counters` / `lang` /
     /// `badges` 的下游不重算（`seq` 自己照常跟帧）；哪一段变了，下游跟着更新一次。分段器在段全部登记完之后才装上，由
     /// `FrameSplit::install(self)` 消费 `self` 保证（之后再登记编不过）；段记忆的取 / 比 / 通知口径由

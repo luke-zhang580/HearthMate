@@ -138,7 +138,7 @@ fn run_repaint() {
 /// 每帧到达后重涂协同高亮（锚点核对由卡牌大图宿主按同一 seq 做）。
 fn install_synergy_repaint(seq: Memo<i64>) {
     Effect::new(move |_| {
-        seq.track();
+        crate::state::track_value(&seq);
         request_repaint(false);
     });
 }

@@ -570,7 +570,7 @@ pub(crate) fn install_tool_delegates() {
     }
     // 每帧（与热键收起变化）在面板渲染之后判一次：rAF 晚于本帧全部 render effect（微任务）
     Effect::new(move |_| {
-        ctx.frame.seq.track();
+        crate::state::track_value(&ctx.frame.seq);
         ctx.ui.hotkey_hidden.track();
         request_animation_frame(report_coach_hint_if_shown);
     });

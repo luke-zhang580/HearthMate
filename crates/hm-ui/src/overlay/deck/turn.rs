@@ -254,7 +254,7 @@ pub(super) fn TurnLine(env: DeckEnv) -> impl IntoView {
     // `enqueueZoom`，固定高度的面板不重算会裁掉末行或留空）
     let line_shape = Memo::new(move |_| model.with(TurnModel::shape));
     Effect::new(move |_| {
-        line_shape.track();
+        crate::state::track_value(&line_shape);
         request_refit(PanelName::Deck);
     });
     let class = move || {

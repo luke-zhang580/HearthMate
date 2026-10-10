@@ -247,7 +247,7 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
     let warned_main = Cell::new(false);
     let warned_bg = Cell::new(false);
     Effect::new(move |_| {
-        ctx.frame.seq.track();
+        crate::state::track_value(&ctx.frame.seq);
         let (show_main, show_bg) = visible.get();
         let vp = viewport.get();
         let positions = ctx.frame.settings.with(|s| {

@@ -125,7 +125,7 @@ pub(crate) fn bind_panel(p: PanelName, node: NodeRef<leptos::html::Div>, resizab
     // 输入变了就排一次落位（TS 每帧 render 都落位；帧序号覆盖「隐藏 / 内容变化」这类不在下面几项里的输入）
     let size = window_size();
     Effect::new(move |_| {
-        ctx.frame.seq.track();
+        crate::state::track_value(&ctx.frame.seq);
         ctx.frame.settings.track();
         ctx.frame.overlay.track();
         ctx.ui.hotkey_hidden.track();

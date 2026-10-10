@@ -517,8 +517,8 @@ fn install_relayout(
     let sizing = Memo::new(move |_| ctx.frame.settings.with(|s| s.as_ref().map(chip_sizing)));
     Effect::new(move |_| {
         let n = keys.with(Vec::len);
-        vp.track();
-        sizing.track();
+        crate::state::track_value(&vp);
+        crate::state::track_value(&sizing);
         // 样式表 / 字体就绪后重排一次（胶囊尺寸按文本量，首轮量的可能是回退字体，r15 ②）
         track_settled();
         if n == 0 {

@@ -348,8 +348,8 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
     // chip 变了 / 面板宽度、缩放、客户区变了 / 面板重新跟帧：先回到全画，下一帧量一次再删（TS 每次整建都重删一遍）
     Effect::new(move |_| {
         let all = chips.get();
-        viewport.track();
-        size.track();
+        crate::state::track_value(&viewport);
+        crate::state::track_value(&size);
         // 样式表 / 字体就绪后重量一次（首轮量的可能是回退字体，r15 ②）
         track_settled();
         if !live.get() {

@@ -148,7 +148,7 @@ pub(crate) fn OppPanel(solo: bool) -> impl IntoView {
         s
     });
     Effect::new(move |_| {
-        shape.track();
+        crate::state::track_value(&shape);
         request_refit(PanelName::Opp);
     });
 
