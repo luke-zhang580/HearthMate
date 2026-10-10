@@ -1728,7 +1728,8 @@ fn sibling_log(dir: &Path, canonical: &str, fixture: &str) -> PathBuf {
 /// 每拍经 [`crate::supervise::Supervisor::tick_async`] 隔离 panic（AR-05，登记为
 /// [`crate::supervise::LoopId::LogWatcher`]）：panic 后按退避等一会儿、**换一个全新的
 /// [`LogWatcher`]**（旧的可能停在追赶半途）再继续——下一拍按「会话目录变了」重新
-/// `init_session`，与冷启动同一条路。
+/// `init_session`，与冷启动同一条路。重建之前先给 panic 所在的那一行记账（外审 C5，
+/// [`crate::line_guard`]）：同一行连续 3 次即判毒行，重放时跳过。
 pub fn spawn_log_watcher(app: &AppHandle) {
     let handle = app.clone();
     let spawned = std::thread::Builder::new()
@@ -1763,6 +1764,15 @@ fn run_log_watcher(handle: &AppHandle) {
             w.tick(handle),
         ));
         if let Tick::Panicked { backoff_ms } = tick {
+            // C5：panic 落在某一行的处理里就给它记一次（引擎槽不随本循环重建）；同一行连续 3 次判为
+            // 毒行，下面重建后的冷追赶重放到它时跳过、从它之后继续——不再无限次整段重放
+            if let Some(Some(src)) = with_engine(handle, crate::engine::Engine::note_line_panic) {
+                tracing::error!(
+                    "[watcher] {} 的同一行连续 {} 次让解析器 panic，判为毒行：此后跳过这一行",
+                    src.file(),
+                    crate::line_guard::POISON_STRIKES
+                );
+            }
             sleep(backoff_ms);
             w = LogWatcher::new();
             crate::app::broadcast(handle);

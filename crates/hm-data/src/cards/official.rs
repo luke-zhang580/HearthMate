@@ -8,12 +8,15 @@
 //! | TS | Rust |
 //! | --- | --- |
 //! | 模块级 `cache` / `inflight` / `breaker` 三个单例 | [`OfficialImagesCache`] 的实例字段（可注入时钟，测试不再互相污染） |
-//! | `officialImages(dbfId, name, lang)` | [`OfficialImagesCache::images`] |
+//! | `officialImages(dbfId, name, lang)` | [`OfficialImagesCache::lookup`] → 锁外 [`OfficialFetch::run`] → [`OfficialImagesCache::commit`] |
 //! | `resolveOfficialPremiumImage` | [`resolve_official_premium_image`] |
 //! | `officialImagesBreakerStatus` | [`OfficialImagesCache::breaker_status`] |
 //!
-//! 并发单飞（TS 的 `inflight`）在 Rust 侧退化为「整表互斥锁」：本接口是悬停触发的
-//! 低频路径，锁粒度换来的是没有 async 也不需要 `Arc<Mutex<Future>>`。
+//! 出网在缓存锁外（外审 A15）：调用方持锁 [`OfficialImagesCache::lookup`]（命中 / 熔断直接给结果，
+//! 未命中交回一份 [`OfficialFetch`]），**放锁**后 [`OfficialFetch::run`] 出网，再取锁
+//! [`OfficialImagesCache::commit`] 写回。此前整个 `images` 持锁出网（至多 15 s × 重试），并发的品质卡
+//! 详情——哪怕命中缓存——都排在它后面。TS 的单飞 `inflight` 没有照搬：同一张卡的并发未命中各自出网
+//! （外联额度由宿主的限流器管），写回时核对同键是否已被并发写入，有效的命中以先到的为准。
 
 use crate::net::http_client::{HttpClient, HttpRequest};
 use indexmap::IndexMap;
@@ -124,6 +127,46 @@ struct CacheEntry {
     expires_at: Option<i64>,
 }
 
+/// [`OfficialImagesCache::lookup`] 的结果。
+#[derive(Debug)]
+pub enum OfficialLookup {
+    /// 命中缓存（含未到期的负缓存）或熔断打开：直接用，不出网
+    Ready(Option<OfficialImages>),
+    /// 未命中：调用方**放掉缓存锁**后 [`OfficialFetch::run`]，再取锁交给 [`OfficialImagesCache::commit`]
+    Fetch(OfficialFetch),
+}
+
+/// 一次待发的官网检索（在缓存锁外执行）。
+#[derive(Debug)]
+pub struct OfficialFetch {
+    key: String,
+    dbf_id: i64,
+    req: HttpRequest,
+}
+
+impl OfficialFetch {
+    /// 出网并解析（不碰缓存；调用方不得持缓存锁）。
+    #[must_use]
+    pub fn run(self, http: &dyn HttpClient) -> OfficialFetched {
+        let parsed = http
+            .fetch_json_limited(&self.req)
+            .ok()
+            .and_then(|raw| parse_official_images(&raw, self.dbf_id));
+        OfficialFetched {
+            key: self.key,
+            parsed,
+        }
+    }
+}
+
+/// 锁外检索的结果，交回 [`OfficialImagesCache::commit`] 写回。
+#[derive(Debug)]
+pub struct OfficialFetched {
+    key: String,
+    /// `None`：传输失败或载荷结构非法（计入熔断、不写负缓存）；其余同 [`parse_official_images`]
+    parsed: Option<Option<OfficialImages>>,
+}
+
 /// 官网卡图缓存（模块级单例在 Rust 侧变成可注入实例）。
 #[derive(Debug)]
 pub struct OfficialImagesCache {
@@ -207,31 +250,31 @@ impl OfficialImagesCache {
         }
     }
 
-    /// 查一张卡的官网卡图。命中缓存不打网；熔断打开直接降级返回 `None`。
-    pub fn images(
-        &mut self,
-        http: &dyn HttpClient,
-        dbf_id: i64,
-        name: &str,
-        lang: &str,
-        now_ms: i64,
-    ) -> Option<OfficialImages> {
+    /// 未过期的缓存条目（负缓存到期视同未命中）。
+    fn fresh(&self, key: &str, now_ms: i64) -> Option<&CacheEntry> {
+        self.cache
+            .get(key)
+            .filter(|e| e.expires_at.is_none_or(|exp| now_ms < exp))
+    }
+
+    /// 查一张卡的官网卡图（持缓存锁调，**不出网**）：命中缓存直接给结果并刷新 LRU；熔断打开降级给
+    /// `None`；否则交回一份待发的检索，调用方放锁后 [`OfficialFetch::run`]、再 [`Self::commit`]。
+    pub fn lookup(&mut self, dbf_id: i64, name: &str, lang: &str, now_ms: i64) -> OfficialLookup {
         let locale = if lang.to_ascii_lowercase().starts_with("zh") {
             "zh_CN"
         } else {
             "en_US"
         };
         let key = format!("{locale}:{dbf_id}");
-        if let Some(hit) = self.cache.get(&key).cloned() {
-            if hit.expires_at.is_some_and(|exp| now_ms >= exp) {
-                self.cache.shift_remove(&key); // 负缓存 TTL 到期：允许重查
-            } else {
-                self.cache_set(key, hit.clone()); // 刷新 LRU
-                return hit.images;
-            }
+        if let Some(hit) = self.fresh(&key, now_ms).cloned() {
+            let images = hit.images.clone();
+            self.cache_set(key, hit); // 刷新 LRU
+            return OfficialLookup::Ready(images);
         }
+        // 负缓存 TTL 到期：允许重查
+        self.cache.shift_remove(&key);
         if self.breaker_open_until > now_ms {
-            return None;
+            return OfficialLookup::Ready(None);
         }
         let req = HttpRequest::new(
             official_images_url(locale, name),
@@ -242,16 +285,25 @@ impl OfficialImagesCache {
             OFFICIAL_IMAGES_MAX_ATTEMPTS,
             Duration::from_millis(OFFICIAL_IMAGES_RETRY_BASE_MS),
         );
-        let Ok(raw) = http.fetch_json_limited(&req) else {
-            // 传输错误不写负缓存，下次调用重试；但计入熔断。
+        OfficialLookup::Fetch(OfficialFetch { key, dbf_id, req })
+    }
+
+    /// 写回锁外检索的结果（持缓存锁调）。
+    ///
+    /// 写回前核对并发：出网期间同键已被别的请求写进**有效命中**，就以先到的为准、不覆盖；
+    /// 已有的只是负缓存而这次查到了，以这次为准。传输失败 / 结构非法计入熔断、不写负缓存，
+    /// 有并发写进的有效条目时照样把它交回去。
+    pub fn commit(&mut self, fetched: OfficialFetched, now_ms: i64) -> Option<OfficialImages> {
+        let OfficialFetched { key, parsed } = fetched;
+        let existing = self.fresh(&key, now_ms).map(|e| e.images.clone());
+        let Some(out) = parsed else {
             self.note_failure(now_ms);
-            return None;
+            return existing.flatten();
         };
-        let Some(out) = parse_official_images(&raw, dbf_id) else {
-            // 结构非法与传输失败同档：不写负缓存。
-            self.note_failure(now_ms);
-            return None;
-        };
+        self.note_success();
+        if let Some(Some(images)) = existing {
+            return Some(images);
+        }
         let entry = match &out {
             Some(images) => CacheEntry {
                 images: Some(images.clone()),
@@ -263,8 +315,26 @@ impl OfficialImagesCache {
             },
         };
         self.cache_set(key, entry);
-        self.note_success();
         out
+    }
+
+    /// 查 → 出网 → 写回一步到位（测试用；生产调用方持锁，必须拆成三段在锁外出网）。
+    #[cfg(test)]
+    fn images(
+        &mut self,
+        http: &dyn HttpClient,
+        dbf_id: i64,
+        name: &str,
+        lang: &str,
+        now_ms: i64,
+    ) -> Option<OfficialImages> {
+        match self.lookup(dbf_id, name, lang, now_ms) {
+            OfficialLookup::Ready(images) => images,
+            OfficialLookup::Fetch(fetch) => {
+                let fetched = fetch.run(http);
+                self.commit(fetched, now_ms)
+            }
+        }
     }
 }
 
@@ -484,6 +554,44 @@ mod tests {
         assert_eq!(cache.breaker_status(0).failures, 1);
         assert!(cache.images(&stub, 1, "good", "en", 0).is_some());
         assert_eq!(cache.breaker_status(0).failures, 0);
+    }
+
+    /// 外审 A15：出网挪到缓存锁外后，同一张卡的两次未命中可能各自出网。写回时核对并发：先到的
+    /// 有效命中不被后到的覆盖；后到的失败计入熔断，但仍交回已写进的命中、不写负缓存。
+    #[test]
+    fn commit_checks_for_a_concurrent_write() {
+        let stub = StubHttpClient::new();
+        let url = official_images_url("en_US", "X");
+        stub.route_json(&url, &payload());
+        let mut cache = OfficialImagesCache::new();
+        let fetches: Vec<OfficialFetch> = (0..3)
+            .filter_map(|_| match cache.lookup(1, "X", "en", 0) {
+                OfficialLookup::Fetch(f) => Some(f),
+                OfficialLookup::Ready(_) => None,
+            })
+            .collect();
+        assert_eq!(
+            fetches.len(),
+            3,
+            "写回之前三次查询都未命中，各自交回待发检索"
+        );
+        let mut fetches = fetches.into_iter();
+        let mut next = || fetches.next().expect("还有待发检索");
+        let first = cache.commit(next().run(&stub), 0).expect("命中");
+        assert_eq!(first.image_gold.as_deref(), Some(GOLD));
+        // 后到的那份载荷不同（服务端换了图）：以先到的为准
+        stub.route_json(&url, &json!({ "cards": [{ "id": 1, "image": PLAIN }] }));
+        assert_eq!(cache.commit(next().run(&stub), 0).as_ref(), Some(&first));
+        // 后到的失败：计熔断，交回已写进的命中
+        stub.route_status(&url, 500);
+        assert_eq!(cache.commit(next().run(&stub), 0).as_ref(), Some(&first));
+        assert_eq!(cache.breaker_status(0).failures, 1);
+        assert_eq!(cache.len(), 1);
+        match cache.lookup(1, "X", "en", 0) {
+            OfficialLookup::Ready(hit) => assert_eq!(hit.as_ref(), Some(&first)),
+            OfficialLookup::Fetch(_) => panic!("写回后应命中缓存，不再出网"),
+        }
+        assert_eq!(stub.call_count(&url), 3);
     }
 
     #[test]

@@ -172,16 +172,7 @@ fn get_card_details_blocking(
         let (Some(dbf_id), Some(name), Some(quality)) = (dbf_id, name, premium) else {
             return Some(details_payload(card, parents, related, None, None, dynamic));
         };
-        let http = stores.http();
-        let images = stores.with_official(|cache| {
-            cache.images(
-                http.as_ref(),
-                dbf_id,
-                &name,
-                &lang,
-                crate::logging::now_ms(),
-            )
-        });
+        let images = official_images(&stores, dbf_id, &name, &lang);
         gold_image = images.as_ref().and_then(|i| i.image_gold.clone());
         premium_image =
             hm_data::cards::official::resolve_official_premium_image(images.as_ref(), quality);
@@ -194,6 +185,28 @@ fn get_card_details_blocking(
         premium_image,
         dynamic,
     ))
+}
+
+/// 品质卡的官网卡图（外审 A15）：`official` 锁内只查缓存 / 写回，**出网在锁外**。
+///
+/// 此前整段 `OfficialImagesCache::images` 持着 `official` 锁出网（单次至多 15 s、带重试），并发的
+/// 品质卡详情——哪怕命中缓存——都排在它后面。现在三段：锁内 `lookup`（命中 / 熔断直接给结果）→
+/// 放锁 `run` 出网 → 再取锁 `commit`（核对出网期间同键是否已被并发写入，有效命中以先到的为准）。
+fn official_images(
+    stores: &crate::stores::Stores,
+    dbf_id: i64,
+    name: &str,
+    lang: &str,
+) -> Option<hm_data::cards::official::OfficialImages> {
+    use hm_data::cards::official::OfficialLookup;
+    let now = crate::logging::now_ms();
+    match stores.with_official(|cache| cache.lookup(dbf_id, name, lang, now)) {
+        OfficialLookup::Ready(images) => images,
+        OfficialLookup::Fetch(fetch) => {
+            let fetched = fetch.run(stores.http().as_ref());
+            stores.with_official(|cache| cache.commit(fetched, crate::logging::now_ms()))
+        }
+    }
 }
 
 fn lite_list(cards: &[hm_core::cards_db::CardData]) -> Vec<CardLiteVM> {
@@ -459,6 +472,44 @@ mod tests {
     /// `search-cards` 的线上形状（回包类型化后照旧按 JSON 断言）。
     fn search_payload(s: &Stores, q: &serde_json::Value) -> serde_json::Value {
         wire(&super::search_payload(s, q))
+    }
+
+    /// 外审 A15：官网检索在途（HTTP 桩卡在闸门上）时，`official` 锁 100 ms 内取得到——以前整段持锁
+    /// 出网，并发的品质卡详情（哪怕命中缓存）都排在它后面。放行后结果照常写回，再查命中、不再出网。
+    #[test]
+    fn official_fetch_runs_outside_the_cache_lock() {
+        use crate::test_support::{within, GatedHttp};
+        use std::sync::Arc;
+        use std::time::Duration;
+        const GOLD: &str = "https://d15f34w2p8l1cc.cloudfront.net/hearthstone/g.png";
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        let body = json!({ "cards": [{ "id": 7, "imageGold": GOLD }] }).to_string();
+        let (http, entered) = GatedHttp::new(move |_| Ok(body.clone().into_bytes()));
+        stores.set_http_for_test(http.clone());
+        let miss = {
+            let stores = Arc::clone(&stores);
+            std::thread::spawn(move || super::official_images(&stores, 7, "Gilded", "en"))
+        };
+        entered
+            .recv_timeout(Duration::from_secs(10))
+            .expect("检索没发出去");
+        let probed = within(Duration::from_millis(100), {
+            let stores = Arc::clone(&stores);
+            move || stores.with_official(|c| c.len())
+        });
+        http.open();
+        let (len, _) = probed.expect("官网检索在途时 official 锁被挡住（>100 ms）");
+        assert_eq!(len, 0, "在途时还没写回");
+        let images = miss.join().expect("检索线程").expect("命中");
+        assert_eq!(images.image_gold.as_deref(), Some(GOLD));
+        assert_eq!(stores.with_official(|c| c.len()), 1, "放行后写回缓存");
+        assert!(super::official_images(&stores, 7, "Gilded", "en").is_some());
+        assert_eq!(
+            http.calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "命中缓存不再出网"
+        );
     }
 
     /// 一小撮卡：火球术（法师）、中立随从、基础法师英雄。
