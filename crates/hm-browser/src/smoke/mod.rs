@@ -111,6 +111,10 @@ pub struct Smoke {
     schema: Option<J>,
 }
 
+/// 主窗「旧版加密凭据」首启提示的已提示标记（`crates/hm-ui/src/pages/status_page/sidebar.rs` 的 `LEGACY_SECRET_NOTICE_KEY`）。
+const LEGACY_SECRET_SHOWN_JS: &str =
+    "try { localStorage.setItem('hm.legacySecretNoticeShown', '1'); } catch (_) {}";
+
 impl Smoke {
     /// run.mjs `withPage` + harness.mjs `openScenario`：新上下文、注入场景与替身、开页、等稳定、量、关页。
     pub async fn with_page<T>(
@@ -140,6 +144,9 @@ impl Smoke {
                 init_scripts: vec![
                     format!("window.__HM_SCENARIO__ = {};", sc.to_compact()),
                     MOCK_JS.to_owned(),
+                    // 外审 M7（k11 33e8bbd3）：样例快照 twitchSecretIssue = electron-ciphertext，主窗首次检测到会弹一次常驻
+                    // toast，盖住底部的按钮（gate @0e4dc802 W-04 / W-06「命中的是别的元素」）。冒烟当作已提示过
+                    LEGACY_SECRET_SHOWN_JS.to_owned(),
                 ],
                 collect_logs: false,
             })

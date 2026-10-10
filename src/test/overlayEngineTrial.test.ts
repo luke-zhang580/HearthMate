@@ -155,7 +155,14 @@ test('r14-ovl-trial：隐藏键只走设置登记面（SETTING_SCHEMA 末尾追�
   assert.ok(schema, '没解析出 SETTING_SCHEMA');
   const keys = [...schema.matchAll(/\("(\w+)", SettingKind::(\w+)\)/g)].map((m) => [m[1], m[2]]);
   assert.ok(keys.length > 100, `只解析出 ${keys.length} 个设置键`);
-  assert.deepEqual(keys.at(-1), ['overlayEngine', 'Enum'], '新键只许追加在表尾');
+  // 表只许在尾部追加：overlayEngine（r14）之后只能是之后按序追加的键（r15b 外审 UI2 加隐藏键 mainWinBounds）
+  const at = keys.findIndex(([k]) => k === 'overlayEngine');
+  assert.deepEqual(keys[at], ['overlayEngine', 'Enum']);
+  assert.deepEqual(
+    keys.slice(at + 1).map(([k]) => k),
+    ['mainWinBounds'],
+    '新键只许追加在表尾（追加了就把它补进这里）',
+  );
   assert.match(settings, /"overlayEngine" => &\["ts", "wasm"\],/);
   const uiSchema = read('crates/hm-app/src/settings/ui_schema.rs');
   assert.match(uiSchema, /\("overlayEngine", HiddenReason::ConfigFileOnly\),/);

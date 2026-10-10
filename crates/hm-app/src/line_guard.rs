@@ -212,6 +212,8 @@ mod tests {
         }
         assert!(feed(&mut g, &["bad"]));
         assert_eq!(g.note_panic(), Some(LineSource::Power));
+        // 撤掉注入（否则 `enter` 在 catch_unwind 之外照样 panic，gate @0e4dc802 红在这里）
+        g.trap = None;
         assert!(
             g.enter(LineSource::Decks, "bad"),
             "指纹分文件：别的文件里的同文本不受牵连"
