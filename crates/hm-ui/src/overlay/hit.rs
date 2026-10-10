@@ -278,15 +278,7 @@ fn send() {
         return;
     }
     let rects = collect_rects();
-    let key = HIT.with_borrow_mut(|h| {
-        let key: RectKey = (h.ignore, rects);
-        if h.last_sent.as_ref() == Some(&key) {
-            return None;
-        }
-        h.last_sent = Some(key.clone());
-        h.last_sent_at = js_sys::Date::now();
-        Some(key)
-    });
+    let key = HIT.with_borrow_mut(|h| claim_send(h, rects, js_sys::Date::now()));
     let Some(key) = key else {
         return;
     };
@@ -306,6 +298,18 @@ fn send() {
     super::host::report_ignore(&req, move |resend| on_report_settled(&key, resend));
 }
 
+/// [`send`] 的去重（原生单测）：这次采样的内容（穿透结论 + 矩形）与去重记录相同就不发（`None`：不发 IPC、也就不会
+/// 有失败日志）；不同就记下、返回要发的内容。
+fn claim_send(h: &mut HitState, rects: Vec<[f64; 4]>, now: f64) -> Option<RectKey> {
+    let key: RectKey = (h.ignore, rects);
+    if h.last_sent.as_ref() == Some(&key) {
+        return None;
+    }
+    h.last_sent = Some(key.clone());
+    h.last_sent_at = now;
+    Some(key)
+}
+
 /// 一次上报落定（`host::report_ignore` 的回调，W4）：宿主拒绝、且去重记录还是这次的内容，就作废记录——下一次采样
 /// 必然重发——并立刻补排一次采样（静止画面不会再有别的触发）。改前去重记录发送前就写好、失败不清（`host.rs` 还另记
 /// 一份），IPC 失败一次宿主就一直用旧矩形。无宿主时 `resend` 恒为 `false`：记录留着、同内容采样照旧挡住，不会每帧空转。
@@ -322,19 +326,20 @@ fn on_report_settled(key: &RectKey, resend: bool) {
 ///
 /// - 不用重发（成功；无宿主 / 编码 / 解码这类重发无益的失败）：连续补排计数清零，记录不动。
 /// - 宿主拒绝，但之后已发过别的内容：不动记录（那次自己回报成败）。
-/// - 宿主拒绝、记录还是这次的内容：作废记录；连续补排至多 [`MAX_RESENDS`] 次——宿主每次都拒（ACL / 命令未登记）时
-///   不每帧重试刷日志，之后只作废、等正常触发（变更 / 尺寸 / 穿透结论翻转）重发。
+/// - 宿主拒绝、记录还是这次的内容：作废记录并立刻补排；连续补排至多 [`MAX_RESENDS`] 次。补排用尽（宿主每次都拒：
+///   ACL / 命令未登记）后记录留着、不再作废（回到改前的基线口径，NEW-r15a-ovl-perf-1-04）：之后同内容的自然触发被
+///   [`claim_send`] 挡住，不再每次发 IPC、打日志；内容真变了（变更 / 尺寸 / 穿透结论翻转）照常发。
 fn settle_record(h: &mut HitState, key: &RectKey, resend: bool) -> bool {
     if !resend {
         h.resends = 0;
         return false;
     }
-    if h.last_sent.as_ref() != Some(key) {
+    if h.last_sent.as_ref() != Some(key) || h.resends >= MAX_RESENDS {
         return false;
     }
     h.last_sent = None;
-    h.resends = h.resends.saturating_add(1);
-    h.resends <= MAX_RESENDS
+    h.resends += 1;
+    true
 }
 
 /// TS `collectOverlayRects`：按选择器逐个命中节点取视口矩形（零尺寸 / 已摘下的跳过）。节点表缓存着（r15-ovl-perf-s2：
@@ -860,7 +865,7 @@ mod tests {
     }
 
     /// W4：上报被宿主拒绝后去重记录作废（下一次采样必然重发）并立刻补排；旧内容的失败落在新内容发出之后不动记录；
-    /// 一直拒绝时补排至多 `MAX_RESENDS` 次、之后仍作废记录；成功 / 无宿主不动记录（同内容照旧挡住）并清零计数。
+    /// 一直拒绝时补排至多 `MAX_RESENDS` 次、之后记录留着（同内容不再重发）；成功 / 无宿主不动记录并清零计数。
     #[test]
     fn rejected_report_is_resent_on_next_sample() {
         let a: RectKey = (false, vec![[1.0, 2.0, 3.0, 4.0]]);
@@ -884,9 +889,48 @@ mod tests {
         }
         h.last_sent = Some(a.clone());
         assert!(!settle_record(&mut h, &a, true), "一直拒绝：不再每帧补排");
-        assert_eq!(h.last_sent, None, "仍作废：正常触发照样重发");
+        assert_eq!(h.last_sent, Some(a.clone()), "补排用尽：记录留着");
         assert!(!settle_record(&mut h, &a, false));
         h.last_sent = Some(a.clone());
         assert!(settle_record(&mut h, &a, true), "成功一次后计数清零");
+    }
+
+    /// W4（NEW-r15a-ovl-perf-1-04）：宿主一直拒绝时，补排用尽后同内容的自然触发不再发 IPC（也就不再打失败日志）；
+    /// 内容变了照常发一次，被拒也不再补排、同内容不再重发；成功一次后计数清零，又能补排。
+    #[test]
+    fn exhausted_resends_stop_sending_the_same_rects() {
+        let rects = vec![[1.0, 2.0, 3.0, 4.0]];
+        let mut h = HitState {
+            ignore: false,
+            ..HitState::default()
+        };
+        // 一直拒绝：首发 + MAX_RESENDS 次补排，每次都真发
+        let mut sent = 0;
+        let mut settles = Vec::new();
+        for _ in 0..=MAX_RESENDS {
+            let key = claim_send(&mut h, rects.clone(), 0.0).expect("真发");
+            sent += 1;
+            settles.push(settle_record(&mut h, &key, true));
+        }
+        assert_eq!(sent, usize::from(MAX_RESENDS) + 1);
+        assert_eq!(settles, [true, true, true, false]);
+        // 之后的自然触发（变更 / 尺寸观察 / 指针）：同内容一律不发
+        for _ in 0..10 {
+            assert_eq!(claim_send(&mut h, rects.clone(), 0.0), None);
+        }
+        // 穿透结论翻转 = 内容变了：照常发；又被拒，不补排、同内容不再发
+        h.ignore = true;
+        let flipped = claim_send(&mut h, rects.clone(), 0.0).expect("内容变了照常发");
+        assert!(!settle_record(&mut h, &flipped, true));
+        assert_eq!(claim_send(&mut h, rects.clone(), 0.0), None);
+        // 矩形变了：照常发；这次成功，计数清零
+        let moved = vec![[5.0, 6.0, 7.0, 8.0]];
+        let key = claim_send(&mut h, moved.clone(), 0.0).expect("矩形变了照常发");
+        assert!(!settle_record(&mut h, &key, false));
+        assert_eq!(h.resends, 0);
+        // 之后再被拒又能补排
+        let back = claim_send(&mut h, rects, 0.0).expect("内容变了照常发");
+        assert!(settle_record(&mut h, &back, true));
+        assert_eq!(h.last_sent, None);
     }
 }
