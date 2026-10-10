@@ -250,7 +250,7 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         update_repo,
         stores,
     ));
-    app.manage(crate::ipc::cards::CardArtLimiter::default());
+    app.manage(crate::card_art::CardArtLimiter::default());
     app.manage(crate::integrations::host::IntegrationsState::new(
         app,
         &user_data_for_integrations,
@@ -327,7 +327,7 @@ pub(crate) trait ReadyEffects {
     fn start_services(&self);
     /// 上次 spill 的战绩重投交持久化线程（[`schedule_pending_replay`]）。
     fn schedule_pending_replay(&self);
-    /// 存储的后台任务（[`crate::stores::spawn_store_tasks`]）。
+    /// 存储的后台任务（[`crate::store_tasks::spawn_store_tasks`]）。
     fn start_store_tasks(&self);
     /// 面板建窗 / `log.config` 自检 / 集成同步交阻塞池（[`boot_runtime_background`]）。
     fn spawn_background(&self);
@@ -373,7 +373,7 @@ impl ReadyEffects for TauriReady<'_> {
         tracing::debug!("[boot] 常驻服务");
         // 日志轮询 / 内存读取 / 引擎定时器
         crate::watcher::spawn_log_watcher(app);
-        crate::engine::spawn_engine_timers(app);
+        crate::engine_timers::spawn_engine_timers(app);
         crate::memory::spawn_memory_reader(app);
         crate::memory::spawn_window_tracker(app);
         crate::overlay::spawn_click_through_loop(app);
@@ -389,7 +389,7 @@ impl ReadyEffects for TauriReady<'_> {
     }
 
     fn start_store_tasks(&self) {
-        crate::stores::spawn_store_tasks(self.app);
+        crate::store_tasks::spawn_store_tasks(self.app);
     }
 
     fn spawn_background(&self) {
@@ -425,7 +425,7 @@ fn boot_runtime_background(app: &AppHandle, smoke: bool) {
     let log_config = crate::log_config::run_hs_log_config(smoke);
     let now = crate::logging::now_ms();
     if let Some(ctx) = app.try_state::<AppContext>() {
-        ctx.with(|c| crate::log_config::apply_hs_log_config(c, log_config, now));
+        ctx.with(|c| crate::context::apply_hs_log_config(c, log_config, now));
     }
     if let Err(e) = crate::integrations::host::sync(app) {
         tracing::warn!("[boot] 集成同步：{e}");
@@ -474,8 +474,8 @@ fn schedule_pending_replay(app: &AppHandle) {
 ///
 /// 卡库口径与 hm-data 一致：**本地缓存 → 随包快照 → 后台下载**。这里只走前两步
 /// （同步、绝不出网，见 [`crate::stores::Stores::load_cards_offline`]）；后台下载在
-/// [`crate::stores::load_cards_on_ready`] 里，拉完后经
-/// [`crate::stores::push_cards_snapshot`] 把新快照推给引擎。
+/// [`crate::store_tasks::load_cards_on_ready`] 里，拉完后经
+/// [`crate::store_tasks::push_cards_snapshot`] 把新快照推给引擎。
 ///
 /// 引擎吃的是 `Stores` 的**不可变快照**（`Arc<CardsDb>`），不是那把 `RwLock`：
 /// `hm_core::CardsDb::get` 返回 `&CardData`，借用活不过读守卫。
@@ -498,7 +498,7 @@ fn install_engine(app: &AppHandle) {
     // 本地原型库（`opp.archetype` / 对手可能还有的核心卡）
     engine.set_archetypes(Box::new(crate::stores::ArchetypeBridge::new(&ctx.stores())));
     // 云刷新可能先于引擎装配完成：已拿到的竞技场发现池补挂上（CR-56）
-    crate::stores::sync_engine_arena_discover(&ctx.stores(), &mut engine);
+    crate::store_tasks::sync_engine_arena_discover(&ctx.stores(), &mut engine);
     ctx.engine().install(engine);
     tracing::info!("[boot] 卡库就绪：locale={locale} 张数={count}");
 }
@@ -801,7 +801,7 @@ fn apply_pending_restore(user_data: &std::path::Path) -> Option<crate::stores::R
 /// 没有计数时原样返回（不挂空字段）。
 fn with_arena_deck_frame_stats(
     vm: &hm_core::types::MemReaderVM,
-    stats: Option<crate::memory::ArenaDeckFrameStats>,
+    stats: Option<crate::arena_mem_deck::ArenaDeckFrameStats>,
 ) -> hm_core::types::MemReaderVM {
     let mut out = vm.clone();
     if let Some(stats) = stats.filter(|s| !s.is_empty()) {
@@ -1329,7 +1329,7 @@ pub fn compose_frame(
         ..
     } = engine;
     // 构筑云统计的入参就取这一份快照（C1-05；叠查表 / 脱敏之前取，与引擎口径逐字段相同）
-    let cloud_keys = crate::engine::ConstructedCloudKeys::from_snapshot(&snapshot);
+    let cloud_keys = crate::state::ConstructedCloudKeys::from_snapshot(&snapshot);
     // 存储与云端只能在锁外读，于是锁外整片取好、这里按键叠（TS 在 `buildState` 里就地读 store）
     attach_store_lookups(&mut snapshot, &data.lookups);
     // 对手传说组提示（WP-4D，F1-06 c）：本机表锁外取好，卡名取引擎手上的不可变卡库快照
@@ -1989,7 +1989,7 @@ pub struct DataPlane {
     ///
     /// C1-10：原先 `build_hs_vm` 在 `Ctx` 锁内去取进程级 static 的锁；现在住在
     /// [`crate::stores::Stores`] 里、随数据面在锁外取。
-    pub arena_deck_frame_stats: Option<crate::memory::ArenaDeckFrameStats>,
+    pub arena_deck_frame_stats: Option<crate::arena_mem_deck::ArenaDeckFrameStats>,
     // ── WP-4D（F1-06） ──
     /// `hs.arenaRedraft`：地下竞技场输后重抽的整副排序
     pub arena_redraft: Option<hm_core::types::ArenaRedraftVM>,
@@ -2353,7 +2353,7 @@ pub fn arena_offer_input(ctx: &AppContext) -> crate::stores::ArenaOfferInput {
 fn schedule_cloud_refreshes(
     app: &AppHandle,
     ctx: &AppContext,
-    keys: crate::engine::ConstructedCloudKeys,
+    keys: crate::state::ConstructedCloudKeys,
 ) {
     let stores = ctx.stores();
     let (cloud_enabled, demo_mode) = ctx.with(|c| {
@@ -2366,9 +2366,9 @@ fn schedule_cloud_refreshes(
         let input = constructed_cloud_input(keys, &stores);
         stores.schedule_constructed_refresh(input, demo_mode, crate::logging::now_ms());
     }
-    crate::stores::ensure_arena_class_stats(app);
+    crate::store_tasks::ensure_arena_class_stats(app);
     // 补丁日自检（B2-09）：游戏 build 高于卡库时后台刷新卡库（自带节流）
-    crate::stores::ensure_cards_current(app);
+    crate::store_tasks::ensure_cards_current(app);
 }
 
 /// 构筑云统计的四项入参（TS `constructedDeckCardIds` / `constructedMulliganSlice` /
@@ -2377,7 +2377,7 @@ fn schedule_cloud_refreshes(
 /// 前三项全在对局引擎里（`keys` 取自本帧快照，C1-05）；`heroClass` 在对局外要回落到当前卡组的
 /// 英雄 dbfId，那一步要查卡库——所以卡组那一份由引擎自己的快照解，`Stores` 只兜底。
 fn constructed_cloud_input(
-    keys: crate::engine::ConstructedCloudKeys,
+    keys: crate::state::ConstructedCloudKeys,
     stores: &crate::stores::Stores,
 ) -> crate::stores::ConstructedInput {
     use hm_data::cloud::parse as cloud_parse;
@@ -2606,7 +2606,7 @@ impl ProcessIoEffects for TauriProcessIo<'_> {
         let now = crate::logging::now_ms();
         self.ctx.with(|c| {
             let before = (c.log_config_changed, c.log_config_error.clone());
-            crate::log_config::apply_hs_log_config(c, log_config, now);
+            crate::context::apply_hs_log_config(c, log_config, now);
             before != (c.log_config_changed, c.log_config_error.clone())
         })
     }
@@ -3451,7 +3451,7 @@ mod tests {
             }),
             // 三个集成各自都有状态可报（连上 / 认证失败 / 已监听 / token 重生成）
             shell: crate::context::ShellPlane {
-                integrations: crate::integrations::IntegrationsFrame {
+                integrations: crate::context::IntegrationsFrame {
                     obs_connected: true,
                     obs_foreign_recording: true,
                     obs_auth_failed: true,
@@ -3511,7 +3511,7 @@ mod tests {
             auto_launch_error: None,
             last_clipboard_text: String::new(),
             last_announced_deck: String::new(),
-            clipboard_watch: crate::clipboard::ClipboardWatch::default(),
+            clipboard_watch: crate::context::ClipboardWatch::default(),
             overlay_ignoring: true,
             overlay_ignoring_applied: None,
             overlay_rects: Vec::new(),
@@ -3541,7 +3541,8 @@ mod tests {
     /// 落账那一半是纯内存：冒烟不动、拿不到 `%LOCALAPPDATA%` 记「不可用」、读改写结论照旧落进 `Ctx`。
     #[test]
     fn log_config_check_applies_an_out_of_lock_result() {
-        use crate::log_config::{apply_hs_log_config, run_hs_log_config, HsLogConfigRun};
+        use crate::context::apply_hs_log_config;
+        use crate::log_config::{run_hs_log_config, HsLogConfigRun};
         const T: i64 = 1_758_600_000_000;
         let dir = tempfile::tempdir().expect("临时目录");
         let mut c = ctx(dir.path());
@@ -3570,10 +3571,10 @@ mod tests {
         let mut c = ctx(dir.path());
         // 首启时炉石已经开着（进程创建于写入之前）
         super::note_hs_launch(&mut c, Some(7), Some(T - 60_000));
-        crate::log_config::apply_log_config_result(&mut c, Ok(("log.config".into(), true)), T);
+        crate::context::apply_log_config_result(&mut c, Ok(("log.config".into(), true)), T);
         assert!(c.log_config_changed, "炉石早于写入启动：需要重启");
         // 没重启就点「我已重启」：文件已合规（changed=false）
-        crate::log_config::apply_log_config_result(
+        crate::context::apply_log_config_result(
             &mut c,
             Ok(("log.config".into(), false)),
             T + 10_000,
@@ -3598,13 +3599,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut c = ctx(dir.path());
         super::note_hs_launch(&mut c, None, None);
-        crate::log_config::apply_log_config_result(&mut c, Ok(("log.config".into(), true)), T);
+        crate::context::apply_log_config_result(&mut c, Ok(("log.config".into(), true)), T);
         assert!(!c.log_config_changed);
         assert!(!super::note_hs_launch(&mut c, Some(9), Some(T + 30_000)));
         assert!(!c.log_config_changed);
         // 启动期写入早于第一拍探测：未探测前暂按需要，第一拍探到「没在跑」即清
         let mut boot = ctx(dir.path());
-        crate::log_config::apply_log_config_result(&mut boot, Ok(("log.config".into(), true)), T);
+        crate::context::apply_log_config_result(&mut boot, Ok(("log.config".into(), true)), T);
         assert!(boot.log_config_changed);
         assert!(super::note_hs_launch(&mut boot, None, None));
         assert!(!boot.log_config_changed);
@@ -3616,7 +3617,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut c = ctx(dir.path());
         super::note_hs_launch(&mut c, Some(7), Some(0));
-        crate::log_config::apply_log_config_result(
+        crate::context::apply_log_config_result(
             &mut c,
             Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
@@ -5475,7 +5476,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut c = ctx(dir.path());
         let mut data = DataPlane::default();
-        data.shell.integrations = crate::integrations::IntegrationsFrame {
+        data.shell.integrations = crate::context::IntegrationsFrame {
             obs_auth_failed: true,
             twitch_auth_error: Some("bad token".to_string()),
             http_overlay_ready: true,
@@ -5894,7 +5895,7 @@ mod tests {
                 .collect();
             assert_eq!(hot.len(), 1, "{} 扇窗：热帧投递次数", labels.len());
             assert_eq!(hot[0].target, crate::state::EmitTarget::All);
-            assert_eq!(super::dispatch(app.handle(), &emits), emits.len());
+            assert_eq!(crate::bus::dispatch(app.handle(), &emits), emits.len());
             for label in labels {
                 assert_eq!(
                     crate::test_support::count(&got, label),
@@ -5924,8 +5925,8 @@ mod tests {
         let mut b = Broadcaster::new();
         let dict: std::sync::Arc<str> = std::sync::Arc::from("{}");
         let frame = hot_only_frame();
-        super::dispatch(app.handle(), &b.flush(&frame, &dict));
-        super::dispatch(
+        crate::bus::dispatch(app.handle(), &b.flush(&frame, &dict));
+        crate::bus::dispatch(
             app.handle(),
             &b.on_renderer_ready("panel-deck", &frame, &dict),
         );
@@ -5942,7 +5943,7 @@ mod tests {
             );
         }
         assert_eq!(
-            super::dispatch(app.handle(), &b.on_renderer_ready("gone", &frame, &dict)),
+            crate::bus::dispatch(app.handle(), &b.on_renderer_ready("gone", &frame, &dict)),
             0,
             "窗口不在：定向补发不投递"
         );
@@ -5965,7 +5966,7 @@ mod tests {
         assert!(ctx.frame_channels().subscribe("overlay", overlay).is_none());
         let mut b = Broadcaster::new();
         let emits = b.flush(&hot_only_frame(), &std::sync::Arc::from(r#"{"k":"v"}"#));
-        assert_eq!(super::dispatch(app.handle(), &emits), emits.len());
+        assert_eq!(crate::bus::dispatch(app.handle(), &emits), emits.len());
         assert_eq!(
             crate::test_support::count(&states, "main"),
             1,
@@ -5979,7 +5980,7 @@ mod tests {
         // 同一批再发一次（热帧没变）：广播器整帧跳过，Channel 也不多写
         let again = b.flush(&hot_only_frame(), &std::sync::Arc::from(r#"{"k":"v"}"#));
         assert!(again.is_empty());
-        assert_eq!(super::dispatch(app.handle(), &again), 0);
+        assert_eq!(crate::bus::dispatch(app.handle(), &again), 0);
         assert_eq!(decode_frames(&got).len(), 2);
     }
 
@@ -6002,7 +6003,7 @@ mod tests {
         let dict: std::sync::Arc<str> = std::sync::Arc::from("{}");
         let frame = hot_only_frame();
         let replay = b.on_renderer_ready("overlay", &frame, &dict);
-        assert_eq!(super::dispatch(app.handle(), &replay), replay.len());
+        assert_eq!(crate::bus::dispatch(app.handle(), &replay), replay.len());
         assert_eq!(
             decode_frames(&got).len(),
             2,
@@ -6014,7 +6015,7 @@ mod tests {
             "订阅了 Channel：定向事件不再发"
         );
         let replay = b.on_renderer_ready("main", &frame, &dict);
-        assert_eq!(super::dispatch(app.handle(), &replay), replay.len());
+        assert_eq!(crate::bus::dispatch(app.handle(), &replay), replay.len());
         assert_eq!(
             crate::test_support::count(&states, "main"),
             1,
@@ -6042,7 +6043,7 @@ mod tests {
         ctx.frame_channels().subscribe("main", main);
         let mut b = Broadcaster::new();
         let emits = b.flush(&hot_only_frame(), &std::sync::Arc::from("{}"));
-        super::dispatch(app.handle(), &emits);
+        crate::bus::dispatch(app.handle(), &emits);
         assert!(
             got_gone.lock().expect("抓包").is_empty(),
             "窗口不在：一条不写"
@@ -6053,19 +6054,19 @@ mod tests {
         assert_eq!(calls, 1);
         let mut next = hot_only_frame();
         next.hot_key ^= 1; // 内容「变了」：广播器再发一帧
-        super::dispatch(app.handle(), &b.flush(&next, &std::sync::Arc::from("{}")));
+        crate::bus::dispatch(app.handle(), &b.flush(&next, &std::sync::Arc::from("{}")));
         assert_eq!(
             dead_calls.load(std::sync::atomic::Ordering::SeqCst),
             calls,
             "摘掉之后不再写"
         );
         assert!(ctx.frame_channels().contains("main"));
-        super::forget_frame_channel(app.handle(), "main");
+        crate::bus::forget_frame_channel(app.handle(), "main");
         assert!(
             !ctx.frame_channels().contains("main"),
             "关窗 / 重载摘掉订阅"
         );
-        super::forget_frame_channel(app.handle(), "main"); // 没有订阅：什么也不做
+        crate::bus::forget_frame_channel(app.handle(), "main"); // 没有订阅：什么也不做
     }
 
     /// w0-channel：订阅表带秩（`frame_channels`，存储锁之后、`Ctx` 之前）——投递时持广播锁取它是正序；

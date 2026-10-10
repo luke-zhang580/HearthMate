@@ -15,9 +15,8 @@
 //! 纯逻辑（文本修正、编码、F2-01 判定）在 [`hm_domain::log_config_text`]（WP-2C W1 / P1-2），这里经 `pub use`
 //! 原路径转出；本文件只剩读改写文件的 IO 与探测。
 
-// `apply_hs_log_config` / `apply_log_config_result`（锁内落账，要 `Ctx`）已搬到 `crate::context`（WP-2C B7），
-// 旧路径保留，调用方后续改调 context。
-pub use crate::context::{apply_hs_log_config, apply_log_config_result};
+// `apply_hs_log_config` / `apply_log_config_result`（锁内落账，要 `Ctx`）在 `crate::context`（WP-2C B7）；
+// W3 / P3-2b 起旧路径垫片已删，调用方一律直引 context。
 
 // 纯逻辑下沉到 hm-domain（WP-2C W1 / P1-2），旧路径不变。
 pub use hm_domain::log_config_text::{
@@ -59,7 +58,7 @@ pub fn ensure_log_config(local_app_data: &str) -> std::io::Result<(String, bool)
 }
 
 /// 一次 `log.config` 自检的 IO 结论（C1-06）：[`run_hs_log_config`] 在 `Ctx` 锁**外**跑出，
-/// 再由 [`apply_hs_log_config`] 落进 [`Ctx`](crate::context::Ctx)（纯内存）。旧入口在 `Ctx` 锁内读改写炉石的配置文件。
+/// 再由 [`apply_hs_log_config`](crate::context::apply_hs_log_config) 落进 [`Ctx`](crate::context::Ctx)（纯内存）。旧入口在 `Ctx` 锁内读改写炉石的配置文件。
 #[derive(Debug)]
 pub enum HsLogConfigRun {
     /// `--smoke`：冒烟不该改用户的炉石配置
@@ -96,7 +95,7 @@ pub fn probe_session_logs(logs_dir: &str) -> SessionLogs {
     if logs_dir.trim().is_empty() || !root.is_dir() {
         return SessionLogs::NoLogsDir;
     }
-    match crate::watcher::find_newest_session_dir(root) {
+    match crate::hs_path::find_newest_session_dir(root) {
         None => SessionLogs::NoSession,
         Some(dir) => SessionLogs::Session {
             power: dir.join("Power.log").is_file(),

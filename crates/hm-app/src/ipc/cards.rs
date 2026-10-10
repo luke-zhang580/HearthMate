@@ -16,7 +16,6 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use std::sync::Mutex;
 
 use hm_core::ipc::{DeckStatsReply, HeroDbfReply, IpcReply, SearchCardRow, SearchCardsReply};
 use hm_core::types::{CardDetailVM, CardLiteVM, DynamicRelatedVM};
@@ -25,14 +24,6 @@ use tauri::{AppHandle, Manager as _, State, Window};
 
 use crate::context::AppContext;
 use crate::ipc::validate;
-
-/// 卡面详情的**外联**限流（M10）。
-///
-/// 卡面详情对所有窗口角色开放，且品质卡会触发官网插画外联。悬浮层 hover 一路划过去
-/// 就能打出几十次请求，被注入的渲染层更可以拿它当代理刷上游。
-/// 限的只是外联那一段：本地卡牌数据照常返回，超额时 UI 退化成无插画。
-#[derive(Debug, Default)]
-pub struct CardArtLimiter(pub Mutex<validate::RateLimiter>);
 
 /// 通道 `refresh-cards`：重新拉取 / 重建卡库。成功**无返回值**（线上 `null`，TS handler 也不返回）。
 ///
@@ -75,8 +66,8 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
         let http = related_stores.http();
         let changed = related_stores.refresh_related(http.as_ref(), &related_file);
         if changed {
-            crate::stores::push_cards_snapshot(&related_app, &related_locale);
-            crate::app::broadcast(&related_app);
+            crate::store_tasks::push_cards_snapshot(&related_app, &related_locale);
+            crate::bus::broadcast(&related_app);
         }
     });
 
@@ -84,14 +75,14 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
     let http = stores.http();
     stores.load_cards(http.as_ref(), &locale, true);
     // 卡库整份换新 → 只读快照换新 → 推给 Tracker
-    crate::stores::push_cards_snapshot(&app, &locale);
+    crate::store_tasks::push_cards_snapshot(&app, &locale);
 
     // 3. 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10）
     stores.retry_pending_arena_decks();
 
     // 4. 本地 meta 重载 + 版本号
     stores.reload_local_meta(demo_mode);
-    crate::app::broadcast(&app);
+    crate::bus::broadcast(&app);
     // 本次下载失败：卡库只在成功装上新表时清 `error`（`mark_loaded`），强制下载失败时写上原文
     let failed = stores.with_cards(|db| db.error.clone());
     refresh_failed_reply(failed.as_deref())
@@ -239,7 +230,7 @@ fn details_payload(
 /// 取一次外联额度。限流器装在 `AppHandle` 的托管状态里（每进程一份）。
 fn allow_art_fetch(app: &AppHandle) -> bool {
     use tauri::Manager as _;
-    let Some(limiter) = app.try_state::<CardArtLimiter>() else {
+    let Some(limiter) = app.try_state::<crate::card_art::CardArtLimiter>() else {
         // 没装限流器就不放行外联：宁可少一张插画，也不给一条无限制的出网通道
         return false;
     };
@@ -277,7 +268,7 @@ fn toggle_secret_blocking(
     }
     // `hm_core::tracker::Tracker::toggle_secret`（经引擎宿主，只取引擎锁）
     ctx.engine().toggle_secret(&id);
-    crate::app::broadcast(&app);
+    crate::bus::broadcast(&app);
     IpcReply::Data(())
 }
 

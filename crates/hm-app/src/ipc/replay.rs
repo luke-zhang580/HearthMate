@@ -5,7 +5,7 @@
 //! | `get-match-replay` | `key`：战绩键（`source:<sourceKey>`） | `{ ok: true, error: null, replay: MatchReplayVM }`（`IpcReply<MatchReplayReply>`）；没有片段 `notfound`、片段损坏 `corrupt`、读盘失败 `io` |
 //! | `get-meta-decks` | `query`：`{ format: 'standard' \| 'wild' }` | `{ ok: true, error: null, data: MetaDecksVM }`（`IpcReply<MetaDecksReply>`）；云统计关闭 `disabled`（**不出网**，D-11）、取不到 `unavailable` |
 //!
-//! 两条都只读：片段由对局结束时的落库链写（`crate::app::deliver_drain`），这里只读回
+//! 两条都只读：片段由对局结束时的落库链写（`crate::drain::deliver_drain`），这里只读回
 //! `<userData>/replays/` 并用 hm-core 重放；环境卡组的「一键导入」走既有 `deck-lib-save`
 //! （卡组码解码与卡组库存储不另起一套）。命令体都在阻塞线程池里跑，不持 `Ctx` 锁做 IO。
 

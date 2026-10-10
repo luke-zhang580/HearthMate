@@ -526,6 +526,18 @@ fn error_response(status: StatusCode) -> Response<Vec<u8>> {
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
+/// 卡面详情的**外联**限流（M10）。
+///
+/// 卡面详情对所有窗口角色开放，且品质卡会触发官网插画外联。悬浮层 hover 一路划过去
+/// 就能打出几十次请求，被注入的渲染层更可以拿它当代理刷上游。
+/// 限的只是外联那一段：本地卡牌数据照常返回，超额时 UI 退化成无插画。
+///
+/// 启动装配（`app::boot`）把它挂进 `AppHandle` 的托管状态（每进程一份），`get-card-details` 取额度。
+/// WP-2C W3 / P3-2b 从 `ipc::cards` 搬来：装配层（L4）不再向上引用命令面（L5）。缺省窗口
+/// （`CARD_DETAILS_FETCH_WINDOW_MS` / `CARD_DETAILS_FETCH_MAX`）由 crate 内 `RateLimiter` 的 `Default` 实现给。
+#[derive(Debug, Default)]
+pub struct CardArtLimiter(pub std::sync::Mutex<crate::renderer_log_gate::RateLimiter>);
+
 #[cfg(test)]
 mod tests {
     use super::{cache_key_from_path, content_type_for};

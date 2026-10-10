@@ -108,7 +108,7 @@ fn import_deck_blocking(
 
     let err = ctx.engine().import_deck(&code);
     if err.is_none() {
-        crate::app::broadcast(&app);
+        crate::bus::broadcast(&app);
     }
     import_reply(err.as_deref())
 }
@@ -128,7 +128,7 @@ fn clear_deck_blocking(app: AppHandle, window: Window, ctx: State<'_, AppContext
     }
 
     ctx.engine().clear_manual_deck();
-    crate::app::broadcast(&app);
+    crate::bus::broadcast(&app);
     // TS handler 无返回值（undefined），线上是 null（`()` 序列化即 null）——JSON 上等价
     IpcReply::Data(())
 }
@@ -159,7 +159,7 @@ fn import_opp_deck_blocking(
 
     let err = ctx.engine().import_opponent_deck(&code);
     if err.is_none() {
-        crate::app::broadcast(&app);
+        crate::bus::broadcast(&app);
     }
     import_reply(err.as_deref())
 }
@@ -183,7 +183,7 @@ fn clear_opp_deck_blocking(
     }
 
     ctx.engine().clear_opponent_deck();
-    crate::app::broadcast(&app);
+    crate::bus::broadcast(&app);
     IpcReply::Data(())
 }
 
@@ -241,7 +241,7 @@ pub(crate) fn switch_to_next_deck(app: &AppHandle, ctx: &AppContext) -> NextDeck
         )
         .unwrap_or_else(|| NextDeckOutcome::Failed("unavailable".to_string()));
     if outcome == NextDeckOutcome::Switched {
-        crate::app::broadcast(app);
+        crate::bus::broadcast(app);
     }
     outcome
 }
@@ -335,7 +335,7 @@ pub async fn deck_lib_save(
 /// 帧时也要及时到达。存 / 改 / 删 / 存当前四条通道共用；失败（含越权、删不到）不推。
 fn broadcast_on_lib_change(app: &AppHandle, reply: &IpcResult) {
     if reply.ok {
-        crate::app::broadcast(app);
+        crate::bus::broadcast(app);
     }
 }
 

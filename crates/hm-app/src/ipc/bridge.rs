@@ -42,7 +42,7 @@ fn focus_main_blocking(app: AppHandle, window: Window, target: Option<Value>) ->
     let Some(main) = super::core::main_window(&app) else {
         return IpcResult::failure("unavailable");
     };
-    if let Err(e) = crate::app::emit_to_window(&app, main.label(), "focus-main", &parsed) {
+    if let Err(e) = crate::bus::emit_to_window(&app, main.label(), "focus-main", &parsed) {
         tracing::warn!("[bridge] focus-main 推送失败：{e}");
         return IpcResult::failure("unavailable");
     }
@@ -71,7 +71,7 @@ fn overlay_hint_shown_blocking(
     }
     let (out, changed) = record_overlay_hint_shown(&ctx);
     if changed {
-        crate::app::broadcast(&app);
+        crate::bus::broadcast(&app);
     }
     out
 }
@@ -123,7 +123,7 @@ fn overlay_notify_blocking(app: AppHandle, window: Window, notice: Option<Value>
     let Some(main) = super::core::main_window(&app) else {
         return IpcResult::failure("unavailable");
     };
-    if let Err(e) = crate::app::emit_to_window(&app, main.label(), "overlay-notify", &parsed) {
+    if let Err(e) = crate::bus::emit_to_window(&app, main.label(), "overlay-notify", &parsed) {
         tracing::warn!("[bridge] overlay-notify 推送失败：{e}");
         return IpcResult::failure("unavailable");
     }

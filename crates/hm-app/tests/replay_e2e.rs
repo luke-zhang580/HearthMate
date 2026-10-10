@@ -296,7 +296,7 @@ fn replayed_state_serializes_for_the_renderer() {
 
 /// 落库链：引擎产出 → `Stores`（战绩进 `matches.json`、竞技场事件进 `arena.json`）。
 ///
-/// 走的是 `--replay` / 实时轮询同一条投递函数 [`hm_app::app::deliver_drain`]，
+/// 走的是 `--replay` / 实时轮询同一条投递函数 [`hm_app::drain::deliver_drain`]，
 /// 只是省掉 `AppHandle`（起壳的那一路由 `xvfb-run --smoke --replay` 人工核对）。
 #[test]
 fn replayed_game_lands_in_the_stores() {
@@ -321,7 +321,7 @@ fn replayed_game_lands_in_the_stores() {
     assert!(!drain.matches.is_empty(), "该有战绩待投");
     assert!(!drain.arena_events.is_empty(), "该有竞技场事件待投");
     assert!(
-        hm_app::app::deliver_drain(&stores, &drain),
+        hm_app::drain::deliver_drain(&stores, &drain),
         "投递该报「有变化」"
     );
 
@@ -345,7 +345,7 @@ fn replayed_game_lands_in_the_stores() {
 
     // ── 幂等：同一批再投一次不重复落库（sourceKey 去重）──
     let before = rows.len();
-    let _ = hm_app::app::deliver_drain(&stores, &drain);
+    let _ = hm_app::drain::deliver_drain(&stores, &drain);
     assert_eq!(
         stores.with_matches(|m| m.list()).len(),
         before,

@@ -99,7 +99,7 @@ fn renderer_ready_blocking(
     let deck_panel_changed = crate::app::note_extra_deck_window(&ctx, window.label(), true);
     crate::app::push_renderer_ready(&app, &ctx, window.label());
     if deck_panel_changed {
-        crate::app::broadcast(&app);
+        crate::bus::broadcast(&app);
     }
     // 主窗已订阅 clipboard-deck：补扫一次，订阅前发出即丢的卡组码此刻补发（IR-G-14）
     if crate::clipboard::rescans_on_renderer_ready(window.label()) {
@@ -228,7 +228,7 @@ fn set_setting_blocking(
         }
     }
     if geometry_only {
-        crate::app::schedule_settings_flush(&app);
+        crate::bus::schedule_settings_flush(&app);
     }
     with_skin_issues(
         reply::ok_applied(&run_side_effects(
@@ -548,7 +548,7 @@ fn bg_pin_blocking(
         }
         // 只换了本局置顶 / 什么都没变 / 整份补丁已被更晚到达的写覆盖：推一帧
         None | Some(Ok(false)) => {
-            crate::app::broadcast(&app);
+            crate::bus::broadcast(&app);
             Vec::new()
         }
     };
@@ -1014,7 +1014,7 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
             crate::tray::sync_tray_menu(app);
             // 独立面板窗的标题只在建窗时取一次：任务栏 / Alt+Tab 跟着换语言（IR2-J-15）
             crate::windows::retitle_extra_panels(app);
-            crate::app::broadcast(app);
+            crate::bus::broadcast(app);
             // 卡库按新语言重载（TS `applyLanguageToCards`）：出网的那一半放后台，
             // 拉完推一份新快照给 Tracker（卡名随语言变）并再试一轮待绑定的竞技场开局码。
             let locale = hm_data::cards::CardsDb::locale_of(lang).to_string();
@@ -1030,10 +1030,10 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
                     stores_bg.load_cards(http.as_ref(), &loc, false);
                 })
                 .await;
-                crate::stores::push_cards_snapshot(&handle, &locale);
+                crate::store_tasks::push_cards_snapshot(&handle, &locale);
                 // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10）
                 stores.retry_pending_arena_decks();
-                crate::app::broadcast(&handle);
+                crate::bus::broadcast(&handle);
             });
             Ok(())
         }
@@ -1077,13 +1077,13 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
             Ok(())
         }
         SideEffect::SyncCloudStats => {
-            crate::stores::sync_cloud_stats(app);
+            crate::store_tasks::sync_cloud_stats(app);
             Ok(())
         }
         SideEffect::SyncMetaDemoMode => {
             let on = ctx.with(|c| c.settings.flag("metaDemoMode"));
             if ctx.stores().set_meta_demo_mode(on) {
-                crate::app::broadcast(app);
+                crate::bus::broadcast(app);
             }
             Ok(())
         }
@@ -1095,18 +1095,18 @@ fn run_one(app: &AppHandle, ctx: &State<'_, AppContext>, step: &SideEffect) -> R
             // 设置已落盘：缓存按 `hsPath` 失效，这里当场重算；随后的 Broadcast / StreamerFlush
             // 推的那一帧就带上新目录与拒绝原因
             if crate::app::refresh_hs_install_dir(app) {
-                crate::app::broadcast(app);
+                crate::bus::broadcast(app);
             }
             Ok(())
         }
         SideEffect::StreamerFlush => {
             // 隐私边界不走 80 ms 合并：同步推一帧已脱敏快照
-            crate::app::flush_now(app);
+            crate::bus::flush_now(app);
             crate::overlay::update_overlay_visibility(app);
             Ok(())
         }
         SideEffect::Broadcast => {
-            crate::app::broadcast(app);
+            crate::bus::broadcast(app);
             Ok(())
         }
     }

@@ -5,14 +5,14 @@
 //! | TS | Rust |
 //! | --- | --- |
 //! | `bootStores.initAppStores` | [`Stores::open`] |
-//! | `bootStores.loadCardsOnReady` | [`load_cards_on_ready`] |
-//! | `bootStores.runDeferredStoreBoot`（Arena.log 一次性修复） | [`run_deferred_store_boot`] |
+//! | `bootStores.loadCardsOnReady` | [`load_cards_on_ready`](crate::store_tasks::load_cards_on_ready) |
+//! | `bootStores.runDeferredStoreBoot`（Arena.log 一次性修复） | [`run_deferred_store_boot`](crate::store_tasks::run_deferred_store_boot) |
 //! | `bootStats.initStatsServices` | [`Stores::open`] 的 meta / 原型 / 云统计三段 |
 //! | `bootArena.initArenaParser` 的事件体 | [`Stores::on_arena_event`] |
 //! | `bootArena.flushArenaQueueDeckCodes` | [`Stores::flush_arena_queue_codes`] |
 //! | `bootTracker` 的 `onMatch` 体 | [`Stores::on_match`] |
-//! | `mainCloud.syncCloudStats` / `refreshCloudStats` | [`sync_cloud_stats`] / [`refresh_cloud_stats_blocking`] |
-//! | `mainCloud.refreshBgLeaderboard` | [`spawn_leaderboard_loop`] |
+//! | `mainCloud.syncCloudStats` / `refreshCloudStats` | [`sync_cloud_stats`](crate::store_tasks::sync_cloud_stats) / [`refresh_cloud_stats_blocking`] |
+//! | `mainCloud.refreshBgLeaderboard` | [`spawn_leaderboard_loop`](crate::store_tasks::spawn_leaderboard_loop) |
 //! | `mainIntegrations.applyProxySettings` | [`Stores::apply_proxy`] |
 //! | `main.ts:storeIssuesOf` | [`Stores::store_issues`] |
 //! | `main.ts:buildCloudState` | [`Stores::cloud_shard`] |
@@ -31,7 +31,7 @@
 //! 9. `CloudStatsService`（`<userData>/cloud-cache`，端点 = 内置 + Firestone 解包 + 用户覆盖文件）。
 //!
 //! 一次性修复（`arena-repaired-v3`）与卡库下载都**不在**这条同步链路上：
-//! 前者走 [`run_deferred_store_boot`]，后者走 [`load_cards_on_ready`]，都在开窗之后。
+//! 前者走 [`run_deferred_store_boot`](crate::store_tasks::run_deferred_store_boot)，后者走 [`load_cards_on_ready`](crate::store_tasks::load_cards_on_ready)，都在开窗之后。
 //!
 //! # 3. 锁模型
 //!
@@ -80,7 +80,7 @@
 //! | 25 | `arena_frame_stats` | `Mutex<Option<ArenaDeckFrameStats>>` | **叶子**：只存 / 取侧车牌集帧计数快照（C1-10：状态帧不再在 `Ctx` 内取进程级锁） |
 //! | 26 | `issue_board` | `Mutex<IssueBoard>` | **叶子**：只存 / 取存档问题快照（B4-02：广播不再取 `matches`） |
 //! | 27 | `memo` | `Mutex<StateMemo>` | **叶子**：只做查 / 存，构建一律在锁外 |
-//! | 28 | `frame_channels` | `Mutex<FrameChannels>`（`AppContext` 上的状态流每窗 Channel 订阅表，w0-channel） | **叶子**：只做 Channel 投递 / 换表项。投递时持着 `broadcast` 取它（`app::dispatch_via`，正序）；订阅命令 / 关窗 / 页面重载摘除时不持任何锁；排在 `ctx` 之前——`Ctx` 锁内不得碰它 |
+//! | 28 | `frame_channels` | `Mutex<FrameChannels>`（`AppContext` 上的状态流每窗 Channel 订阅表，w0-channel） | **叶子**：只做 Channel 投递 / 换表项。投递时持着 `broadcast` 取它（`bus::dispatch_via`，正序）；订阅命令 / 关窗 / 页面重载摘除时不持任何锁；排在 `ctx` 之前——`Ctx` 锁内不得碰它 |
 //! | 29 | `ctx` | `Mutex<Ctx>`（`AppContext.inner`，IR2-A-08） | **叶子**：锁内不做 IO、不取存储 / 引擎 / 广播锁 / 订阅表（设置到达序的内部小锁不进秩系统） |
 //! | 30 | `frame_hub` | `RwLock<Arc<T>>`（FrameHub 的两个发布槽，IR2-A-08） | **叶子**：只换 / 克隆 `Arc` |
 //! <!-- lock-order:end -->
@@ -88,7 +88,7 @@
 //! 为什么连「两边都只是读锁」的反序也不行（A2-04 = C1-02）：std `RwLock` 写优先，有写者排队时
 //! 新读者也要等。于是「T1 持 A 读、等 B 读」+「T2 持 B 读、等 A 读」+ A、B 上各一个排队写者
 //! 即成环；生产里写者常驻（每帧 `flush_now` 的 [`Stores::schedule_constructed_refresh`]、
-//! 竞技场期间的 [`ensure_arena_class_stats`]、卡库下载 / 切语言）。旧实现的两处反序——
+//! 竞技场期间的 [`ensure_arena_class_stats`](crate::store_tasks::ensure_arena_class_stats)、卡库下载 / 切语言）。旧实现的两处反序——
 //! `arena_runs_view` 持 `memo` 构建（构建里读 `cloud_state`）对 `cloud_shard` 持 `cloud_state`
 //! 取 `memo`、`build_arena_run_rows` 先 `cloud_state` 后 `cards` 对 `build_arena_offer` 先 `cards`
 //! 后 `cloud_state`——都已按上表改正，每帧那两个写者也改成「先读锁比较、真要改才取写锁」。
@@ -121,7 +121,7 @@
 //! | [`Stores::on_match`] | Tracker 的 `onMatch` 投递（落库 → 重试队列 → revision → 竞技场归属） |
 //! | [`Stores::replay_pending_matches`] | 上次退出时 spill 的战绩重投（接线完成后调一次） |
 //! | [`Stores::on_arena_event`] | `Arena.log` 解析器的事件入口（含 contains 静默窗口） |
-//! | [`Stores::flush_arena_contains`] | 静默窗到期时提交牌集快照（由 [`spawn_flush_loop`] 驱动） |
+//! | [`Stores::flush_arena_contains`] | 静默窗到期时提交牌集快照（由 [`spawn_flush_loop`](crate::store_tasks::spawn_flush_loop) 驱动） |
 //! | [`Stores::apply_memory_arena_deck`] | 内存侧车的权威牌集 / 礼包子卡候选 |
 //! | [`Stores::bind_arena_queue_deck`] | 竞技场开局码 → 轮次绑定（`decks.onQueued`） |
 //! | [`Stores::with_quality`] | Tracker 的品质档案 |
@@ -345,7 +345,7 @@ pub struct CloudState {
     pub degraded: bool,
     pub upstream_constructed_patch: Option<String>,
     pub arena_patch_start_ms: Option<i64>,
-    /// 最近一次拿到的竞技场发现池（非空才记；经 [`sync_engine_arena_discover`] 挂进引擎）。
+    /// 最近一次拿到的竞技场发现池（非空才记；经 [`sync_engine_arena_discover`](crate::store_tasks::sync_engine_arena_discover) 挂进引擎）。
     pub arena_discover_ids: Option<Vec<String>>,
     pub leaderboard_rows: Vec<hm_data::cloud::leaderboard::BgLeaderboardRow>,
     pub leaderboard_fetched_at: i64,
@@ -792,7 +792,7 @@ pub(crate) struct Revisions {
     /// 卡组库版本号（r14）：[`Stores::with_deck_lib_mut`] 每次改完 +1，查表面（[`Stores::state_lookups`]）据此
     /// 重取 [`StoreLookups::deck_lib`]。
     deck_lib: AtomicI64,
-    /// 云统计循环的代际（CR-30）：**只在** [`sync_cloud_stats`] 起新循环时 +1。
+    /// 云统计循环的代际（CR-30）：**只在** [`sync_cloud_stats`](crate::store_tasks::sync_cloud_stats) 起新循环时 +1。
     ///
     /// 以前循环拿 `cloud_generation` 判「自己是不是最新那条」，而每轮刷新成功都会抬
     /// `cloud_generation` → 首轮成功后循环自行退出，12 h 周期刷新与部分失败退避全部失效。
@@ -856,7 +856,7 @@ struct LostMatches {
 /// 引擎锁内（S5，此前是 `Ctx` 锁内）、存储住在锁外，所以中间隔一层 `Arc<Stores>`。
 ///
 /// **不做 IO**：`hm_data` 的 `QualityStore::set` 只置脏标，真正落盘由
-/// [`spawn_flush_loop`] 的 `flush_dirty` 驱动——否则每学一张牌就写一次盘，
+/// [`spawn_flush_loop`](crate::store_tasks::spawn_flush_loop) 的 `flush_dirty` 驱动——否则每学一张牌就写一次盘，
 /// 而且会在引擎锁内做 IO。
 #[derive(Debug)]
 pub struct QualityBridge(Arc<Stores>);
@@ -1024,7 +1024,7 @@ pub struct Stores {
     /// 卡库正文下载进度（C2-06）：已收字节 / 总字节；-1 = 没有在下载 / 总长未知。
     cards_dl_received: AtomicI64,
     cards_dl_total: AtomicI64,
-    /// 进度变了、还没广播过（[`spawn_flush_loop`] 每拍取走一次，下载期间 ≤4 帧/s）。
+    /// 进度变了、还没广播过（[`spawn_flush_loop`](crate::store_tasks::spawn_flush_loop) 每拍取走一次，下载期间 ≤4 帧/s）。
     cards_dl_dirty: AtomicBool,
     /// 竞技场 / 品质写盘失败后的退避（B4-11）。
     flush_backoff: FlushBackoff,
@@ -1598,7 +1598,7 @@ impl Stores {
     /// 可写借卡库（只有下载 / 刷新才需要）。
     ///
     /// **改完卡库要调 [`Stores::refresh_cards_snapshot`]**，否则 `Tracker` 手上那份
-    /// 只读快照还是旧的。走 [`push_cards_snapshot`] 可以一步把新快照推给引擎。
+    /// 只读快照还是旧的。走 [`push_cards_snapshot`](crate::store_tasks::push_cards_snapshot) 可以一步把新快照推给引擎。
     pub fn with_cards_mut<R>(&self, f: impl FnOnce(&mut CardsDb) -> R) -> R {
         f(&mut self.cards_write())
     }
@@ -1705,7 +1705,7 @@ impl Stores {
     /// 冷启动装卡库：**工作库**离线载入（用户缓存 → v5 缓存 → 随包快照，绝不出网），
     /// 随后整份换一份只读快照。返回新快照。
     ///
-    /// 后台下载归 [`load_cards_on_ready`]；它拉完后走 [`push_cards_snapshot`]。
+    /// 后台下载归 [`load_cards_on_ready`](crate::store_tasks::load_cards_on_ready)；它拉完后走 [`push_cards_snapshot`](crate::store_tasks::push_cards_snapshot)。
     pub fn load_cards_offline(&self, locale: &str) -> Arc<CardsDb> {
         let _ = self.load_cards(&hm_data::net::http_client::OfflineHttpClient, locale, false);
         self.refresh_cards_snapshot(locale)
@@ -2394,7 +2394,7 @@ impl Stores {
         delivered
     }
 
-    /// 重试队列里的记录再投一轮（写盘恢复后由 [`spawn_flush_loop`] 驱动）。
+    /// 重试队列里的记录再投一轮（写盘恢复后由 [`spawn_flush_loop`](crate::store_tasks::spawn_flush_loop) 驱动）。
     ///
     /// NEW-r8-data-integ-05：取批次时（`queue` 锁内）记下清除代次 `matches_clear_epoch`。批次取出后
     /// 既不在队列里、也还没落库，「清除全部战绩」只清得到队列（`on_cleared`）——旧实现清除若夹在批次中间，
@@ -2696,7 +2696,7 @@ impl Stores {
         broadcast_now
     }
 
-    /// 静默窗到期：提交牌集快照（[`spawn_flush_loop`] 每拍检查一次）。
+    /// 静默窗到期：提交牌集快照（[`spawn_flush_loop`](crate::store_tasks::spawn_flush_loop) 每拍检查一次）。
     ///
     /// 返回 `true` = 真的提交了，调用方广播。
     pub fn flush_arena_contains(&self) -> bool {
@@ -2851,7 +2851,7 @@ impl Stores {
 
     /// 三选一礼包的面卡 → 子卡映射（内存侧车 `arenaChoices` / `arenaPackages`）。
     ///
-    /// 由 [`crate::app::deliver_drain`] 在每个 `Pick` 事件前按当拍内存帧设置
+    /// 由 [`crate::drain::deliver_drain`] 在每个 `Pick` 事件前按当拍内存帧设置
     /// （[`arena_package_members`]；TS `bootArena` 的 pick 分支）。
     pub fn set_arena_package_members(
         &self,
@@ -2864,7 +2864,7 @@ impl Stores {
 
     /// TS `scheduleConstructedDeckRefresh` 的**存储侧**：写入新入参、判作废、排合并窗。
     ///
-    /// 返回 `true` = 排了一次新的刷新（500 ms 后由 [`spawn_flush_loop`] 触发）。
+    /// 返回 `true` = 排了一次新的刷新（500 ms 后由 [`spawn_flush_loop`](crate::store_tasks::spawn_flush_loop) 触发）。
     ///
     /// 作废判据是 [`hm_data::cloud::orchestrate::deck_refresh_invalidates_cloud`]：
     /// **牌表 / 环境 / 职业**变了才丢旧云数据；切片段（先后手 / 对阵）变化只重拉，
@@ -2923,7 +2923,7 @@ impl Stores {
     }
 
     /// 竞技场职业分表：当前职业缺表、且没有同键的拉取在途时认领这次拉取
-    /// （返回普通 / 地下各缺不缺），否则 `None`（[`ensure_arena_class_stats`] 每帧都问）。
+    /// （返回普通 / 地下各缺不缺），否则 `None`（[`ensure_arena_class_stats`](crate::store_tasks::ensure_arena_class_stats) 每帧都问）。
     ///
     /// 竞技场期间每帧都走：表已齐 / 拉取在途（绝大多数帧）只取读锁就返回，真要认领才取写锁
     /// 并在写锁里复核（A2-04 = C1-02：每帧一个 cloud_state 写者是锁环里常驻的那一方）。
@@ -3004,7 +3004,7 @@ impl Stores {
         changed
     }
 
-    /// 合并窗到期了吗（[`spawn_flush_loop`] 每拍问一次）。到期即消费掉。
+    /// 合并窗到期了吗（[`spawn_flush_loop`](crate::store_tasks::spawn_flush_loop) 每拍问一次）。到期即消费掉。
     pub fn constructed_refresh_due(&self, now_ms: i64) -> bool {
         let due = self.constructed_due.load(Ordering::Relaxed);
         if due == 0 || now_ms < due {
@@ -3939,7 +3939,7 @@ impl Stores {
     /// `hs.arenaOffer` 与 `get-arena-runs` 行上的 `offer`（TS `buildArenaOffer`）。
     ///
     /// **纯计算，不出网**（M-12）：职业云表缺失时的拉取归
-    /// [`ensure_arena_class_stats`]，`buildState` 的调用栈里不许有网络副作用。
+    /// [`ensure_arena_class_stats`](crate::store_tasks::ensure_arena_class_stats)，`buildState` 的调用栈里不许有网络副作用。
     ///
     /// 候选来自内存侧车（`hs.memReader` 的 `arenaChoices` / `arenaPackages` /
     /// `arenaPackagePopup`），由调用方从 [`crate::engine::Engine::mem_reader`] 取来。
@@ -5524,13 +5524,8 @@ fn build_http_client_from(_config: &hm_data::net::policy::ProxyConfig) -> Arc<dy
 }
 
 /* ═════════════════════════ 后台任务（Tauri 侧） ═════════════════════════ */
-// WP-2C W2 / P2-4（切法 B5）：`AppHandle` 编排段已搬到 `src/store_tasks.rs`。这里留 `pub use` 垫片，
-// `crate::stores::…` 的调用方（app.rs / ipc 等）暂不动；`build_http_client` 等出网装配仍在本文件。
-pub use crate::store_tasks::{
-    ensure_arena_class_stats, ensure_cards_current, load_cards_on_ready, push_cards_snapshot,
-    refresh_cloud_stats, run_deferred_store_boot, spawn_flush_loop, spawn_leaderboard_loop,
-    spawn_store_tasks, sync_cloud_stats, sync_engine_arena_discover, sync_engine_cards,
-};
+// WP-2C W2 / P2-4（切法 B5）：`AppHandle` 编排段已搬到 `src/store_tasks.rs`；W3 / P3-2b 起旧路径垫片已删，
+// 调用方一律直引 `crate::store_tasks::…`。`build_http_client` 等出网装配仍在本文件。
 // 单测经 `super::` 取的私有件（`tests` 的 Arena.log 修复用例、`lock_tests` 的 flush 一拍桩）。
 #[cfg(test)]
 use crate::store_tasks::{repair_arena_once, store_flush_tick, FlushHost};
@@ -6173,7 +6168,7 @@ mod tests {
             &stores.paths().bundled_data.join("rules"),
         );
         assert_eq!(engine.tracker().arena_discover_pool_size(), 0);
-        super::sync_engine_arena_discover(&stores, &mut engine);
+        crate::store_tasks::sync_engine_arena_discover(&stores, &mut engine);
         assert!(
             engine.tracker().arena_discover_pool_size() >= 2,
             "发现池没挂进引擎"

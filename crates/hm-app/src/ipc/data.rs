@@ -341,7 +341,7 @@ fn import_opp_from_match_blocking(
     };
     let err = ctx.engine().import_opponent_deck(&code);
     if err.is_none() {
-        crate::app::broadcast(&app);
+        crate::bus::broadcast(&app);
     }
     crate::ipc::deck::import_reply(err.as_deref())
 }
@@ -493,7 +493,7 @@ fn set_arena_mode_blocking(
     // 只有真的改了才抬版本号并广播（`unchanged` 不抬）
     if result == hm_data::arena::store::SetRunModeResult::Ok {
         stores.bump_arena_revision();
-        crate::app::broadcast(&app);
+        crate::bus::broadcast(&app);
     }
     IpcReply::Data(arena_mode_reply(result))
 }
@@ -1106,7 +1106,7 @@ pub async fn clear_matches(
             )
         });
     if out.ok {
-        crate::app::broadcast(&handle);
+        crate::bus::broadcast(&handle);
     }
     Ok(IpcReply::Data(clear_matches_reply(out)))
 }
