@@ -110,8 +110,10 @@ fn ipc_command_count_and_event_list_match_docs() {
     assert!(section.contains(&format!("合计 {declared} 条")));
 
     // docs/rust/00 §2.2：主进程 → 渲染层事件清单覆盖宿主实际发射的每个通道（通道名带数字：`i18n`）
+    // WP-2C W1 / P1-1：`OVERLAY_PEEK_CHANNEL` / `OVERLAY_HOTKEY_CHANNEL` 随 policy 下沉到 hm-domain，扫描根跟着加上
     let mut sources = Vec::new();
     rust_sources(&root().join("crates/hm-app/src"), &mut sources);
+    rust_sources(&root().join("crates/hm-domain/src"), &mut sources);
     let channel_const = re(r#"pub const \w+_CHANNEL: &str = "([a-z0-9-]+)";"#);
     let emit = re(r#"emit_to_window\([^;]*?"([a-z0-9-]+)""#);
     let mut emitted = std::collections::BTreeSet::new();

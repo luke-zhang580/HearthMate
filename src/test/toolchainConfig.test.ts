@@ -321,7 +321,10 @@ test('R-01：tsconfig.dts.json 保持 skipLibCheck=false 且只覆盖项目自�
   assert.deepEqual((cfg as { include?: string[] }).include, ['src/**/*.d.ts']);
 });
 
-/** crates/hm-app/src 下全部 .rs（递归）。 */
+/**
+ * crates/hm-app/src 与 crates/hm-domain/src 下全部 .rs（递归）。WP-2C W1 / P1-1：
+ * `OVERLAY_PEEK_CHANNEL` / `OVERLAY_HOTKEY_CHANNEL` 随 policy 下沉到 hm-domain。
+ */
 const hmAppSources = (): string[] => {
   const out: string[] = [];
   const walk = (dir: string) => {
@@ -332,6 +335,7 @@ const hmAppSources = (): string[] => {
     }
   };
   walk(path.join(REPO_ROOT, 'crates', 'hm-app', 'src'));
+  walk(path.join(REPO_ROOT, 'crates', 'hm-domain', 'src'));
   return out;
 };
 
