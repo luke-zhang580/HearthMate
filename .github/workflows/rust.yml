@@ -807,6 +807,10 @@ jobs:
             Write-Host '残留：'
             Get-ChildItem -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue |
               Select-Object FullName | Format-Table -AutoSize | Out-String | Write-Host
+            # 残留占用诊断：仍从安装目录跑着的进程（卸载器原进程 / 应用 / 子进程）
+            Get-Process -ErrorAction SilentlyContinue |
+              Where-Object { $_.Path -and $_.Path.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) } |
+              ForEach-Object { Write-Host "仍在运行：$($_.Id) $($_.Path)" }
             # C13：PDB 由 NSIS_HOOK_POSTUNINSTALL 删（模板的 RMDir 在钩子之前，钩子删完 PDB 再补 RMDir）
             if (Test-Path -LiteralPath (Join-Path $dir 'hearthmate.pdb')) { throw "卸载后 hearthmate.pdb 仍在：$dir" }
             throw "卸载后安装目录未删净：$dir"

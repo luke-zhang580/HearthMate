@@ -65,6 +65,27 @@
   ; 只删空目录，语义同模板）。放在 POST 而不是 PRE：PRE 在模板的 CheckIfAppIsRunning 之前，应用若还开着且
   ; dbghelp 已打开过 PDB（抓过一次堆栈），那时删不掉。
   Delete "$INSTDIR\${MAINBINARYNAME}.pdb"
+  ; C13 CI 首轮（3ca1fbe6）卸后只剩 uninstall.exe：NSIS 卸载器把自己拷到 %TEMP% 起子进程后不等它、直接退出
+  ; （exehead/Main.c：CreateProcess 后 CloseHandle + ExitProcess），静默模式下子进程很快走到模板的
+  ; `Delete "$INSTDIR\uninstall.exe"`，原进程映像此刻可能还没释放，Delete 失败且不重试，目录就留下了。
+  ; 这里补删：每 100 ms 一次、最多约 5 s。_?= 就地运行（安装器重装路径 ExecWait 旧卸载器）时正在跑的就是它，
+  ; 删不掉也不该删，跳过，不白等。
+  ${If} $EXEPATH != "$INSTDIR\uninstall.exe"
+    Push $R0
+    StrCpy $R0 0
+    ${Do}
+      ${IfNot} ${FileExists} "$INSTDIR\uninstall.exe"
+        ${ExitDo}
+      ${EndIf}
+      ${If} $R0 >= 50
+        ${ExitDo}
+      ${EndIf}
+      Sleep 100
+      Delete "$INSTDIR\uninstall.exe"
+      IntOp $R0 $R0 + 1
+    ${Loop}
+    Pop $R0
+  ${EndIf}
   RMDir "$INSTDIR"
 
   ${If} $DeleteAppDataCheckboxState = 1
