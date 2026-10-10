@@ -942,17 +942,24 @@ mod tests {
         owner.with(|| {
             let state: FrameSignal<OverlayState> = RwSignal::new(None);
             let frame = OverlayFrame::new(state);
-            ImmediateEffect::new_scoped(move || {
+            // 探针 Memo 拉取计次（`ImmediateEffect` 体内首次读 Memo 会同步重入卡死，见 state.rs 同名审计用例）
+            let follow = Memo::new(move |_| {
                 crate::state::track_value(&frame.seq);
                 FOLLOW.fetch_add(1, Ordering::Relaxed);
             });
             let other = OverlayFrame::new(state);
-            ImmediateEffect::new_scoped(move || {
+            let track_only = Memo::new(move |_| {
                 other.seq.track();
                 TRACK_ONLY.fetch_add(1, Ordering::Relaxed);
             });
+            let pull = || {
+                follow.get();
+                track_only.get();
+            };
+            pull();
             for seq in 1..=3 {
                 state.set(frame_with(seq, Some(5)));
+                pull();
             }
             assert_eq!(FOLLOW.load(Ordering::Relaxed), 4, "首跑 + 3 帧");
             assert_eq!(

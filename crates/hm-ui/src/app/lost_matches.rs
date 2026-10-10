@@ -52,8 +52,13 @@ pub(super) fn install(ctx: AppCtx) {
 
 fn show(ctx: AppCtx, key: &'static str, n: i64) {
     let dict = ctx.tr.now();
-    // 多局句带局数，按复数取（英文 `.one` 变体，D1-10）；单局句没有变体，同样按 n 取到基础键
-    let text = dict.format_plural(key, n, &[("n", n.to_string().as_str())]);
+    let n_text = n.to_string();
+    let vars = [("n", n_text.as_str())];
+    // 多局句带局数，按复数取（英文 `.one` 变体，D1-10）；键写字面量，两版 i18n 审计才认得出它的 `.one` 变体
+    let text = match key {
+        "lostMatch.toastMany" => dict.format_plural("lostMatch.toastMany", n, &vars),
+        _ => dict.format(key, &vars),
+    };
     let tr = ctx.tr;
     let open: Rc<dyn Fn()> = Rc::new(move || crate::pages::status_page::open_logs_dir(tr));
     feedback::toast_opts(
