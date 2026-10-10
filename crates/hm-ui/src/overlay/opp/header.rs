@@ -91,7 +91,7 @@ pub(super) fn OppHeader(live: Memo<bool>, klass: Memo<Option<String>>) -> impl I
         visible.track();
         viewport.track();
         size.track();
-        // 样式表 / 字体就绪后重量一次（首轮量的可能是回退字体，r15 ②）
+        // 样式环境换代后重量一次（样式表落定前量的是 UA 缺省样式，r15 ②；换语言 / 强制配色开关同理，`layout::restyle`）
         track_settled();
         if let Some(host) = sub.get() {
             // 面板的宽度 / 缩放由落位引擎在本帧写好之后再量：先排落位轮次（`on_frame` 按登记先后执行），再排量宽

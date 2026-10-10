@@ -350,7 +350,7 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
         let all = chips.get();
         viewport.track();
         size.track();
-        // 样式表 / 字体就绪后重量一次（首轮量的可能是回退字体，r15 ②）
+        // 样式环境换代后重量一次（样式表落定前量的是 UA 缺省样式，r15 ②；换语言 / 强制配色开关同理，`layout::restyle`）
         track_settled();
         if !live.get() {
             return;
