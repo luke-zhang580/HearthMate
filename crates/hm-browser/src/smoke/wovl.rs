@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use chromiumoxide::cdp::browser_protocol::input;
+use chromiumoxide::cdp::browser_protocol::{emulation, input};
 use serde_json::json;
 
 use super::checks::Outcome;
@@ -104,6 +104,11 @@ fn near(a: f64, b: f64) -> bool {
 const POOL_FRAME: usize = 53;
 /// 夹具里第一帧两侧墓地都有牌的帧号（对手回合，卡组 / 对手面板都开、`oppPanel.sections.grave` 开）。
 const GRAVE_FRAME: usize = 27;
+/// 夹具里对手手牌标记层有 9 枚胶囊的帧（第 50 帧，对局中、标记层开；W-10 用来构成「旧字宽下的压盖」）。
+const OHM_FRAME: usize = 50;
+/// 副标题删减场景（W-09 / W-14 ~ 16）推的面板宽：都在 CSS 夹宽范围内（原先推 640 被夹到 420）。
+const NARROW: i32 = 280;
+const WIDE: i32 = 420;
 /// 离可见区至少这么远的行算「没滚到」（懒加载器预读 120px，再留余量）。
 const FAR_PX: f64 = 200.0;
 
@@ -144,6 +149,36 @@ async fn push_frame(tab: &Tab, n: usize) -> R<J> {
         "window.__hmPush((s) => ({{ ...window.__HM_FRAMES__['{n}'], i18n: s.i18n }}))"
     ))
     .await
+}
+
+/// 副标题删减的一步：页内执行 `edit`（推帧，如 `__hmOppChips(420)`），稳定后量 `__hmSubs()`。
+async fn sub_step(tab: &Tab, edit: &str) -> R<J> {
+    tab.eval(edit).await?;
+    raf_settle(tab, 300).await?;
+    tab.eval("window.__hmSubs()").await
+}
+
+/// 「当场重画」后的 `__hmSubs()`（[`PROBES_JS`] 的 `__hmRefresh`：两处 chip 内容先变再变回，按已落定的宽重量）：
+/// 同一状态下正确删减的基准。
+async fn refreshed(tab: &Tab) -> R<J> {
+    sub_step(tab, "window.__hmRefresh(1)").await?;
+    sub_step(tab, "window.__hmRefresh(2)").await
+}
+
+/// 改窗口客户区（同起页时 [`crate::browser`] 的设备尺寸覆盖；页面收到 `resize`）。
+async fn resize(tab: &Tab, width: i64, height: i64) -> R<()> {
+    tab.send::<emulation::SetDeviceMetricsOverrideParams>(json!({
+        "mobile": false,
+        "width": width,
+        "height": height,
+        "screenWidth": width,
+        "screenHeight": height,
+        "deviceScaleFactor": 1,
+        "screenOrientation": { "angle": 0, "type": "landscapePrimary" },
+        "dontSetVisibleSize": false,
+    }))
+    .await?;
+    Ok(())
 }
 
 /// 不等 `document.fonts.ready` 的稳定：rAF 两拍 + 短等（字体闸门场景里 [`Tab::settle`] 会一直等）。
@@ -211,7 +246,12 @@ const TOGGLE_TIERS_JS: &str = "(() => { const heads = [...document.querySelector
 /// - `__hmGraveGate(on)`：推帧改墓地门（宿主派生 `oppPanel.sections.grave`，同时改 `settings.showGrave`）；
 /// - `__hmOppChips(w)`：推帧给对手副标题 4 枚 chip（职业 / 昵称 / 历史交手 / 疑似套路）并把对手面板宽改成 `w`；
 /// - `__hmSubs()`：`#opp-sub` / `#deck-sub` 的可见 chip 数、`scrollWidth` / `clientWidth`、面板宽；对手手牌标记胶囊
-///   两两重叠的最大比例（交叠面积 ÷ 较小一枚的面积）与各枚左上角（判是否重排过）。
+///   两两重叠的最大比例（交叠面积 ÷ 较小一枚的面积）与各枚左上角（判是否重排过）；`layoutW` 是面板布局宽
+///  （`offsetWidth`，不含 transform 缩放、含 CSS max-width 夹宽），`rectW` 是屏上宽；
+/// - `__hmDeckChips(w)`：推帧给卡组补一条战绩（副标题凑满 职业 / 格式 / 战绩 / 先后手 4 枚）并把卡组面板宽改成 `w`；
+/// - `__hmPanels(on)`：推帧开 / 关卡组与对手面板（宿主 `overlay.panels.deck` / `.opp`）；
+/// - `__hmRefresh(1)` / `__hmRefresh(2)`：「当场重画」——先推一帧清空对手 chip、把卡组格式 chip 换字（两处 chip 内容都变，
+///   删减作废、按已落定的宽重量），再推回原样；第 2 步之后的 chip 数就是这个宽度下的正确删减（基准）。
 const PROBES_JS: &str = r"(() => {
   window.__hmGrave = () => Object.fromEntries(['deck-panel', 'opp-panel'].map((id) => {
     const h = document.querySelector('#' + id + ' .grave-block .grave-head');
@@ -229,6 +269,19 @@ const PROBES_JS: &str = r"(() => {
   window.__hmOppChips = (w) => window.__hmPush((s) => ({ ...s,
     oppPanel: { ...s.oppPanel, chips: CHIPS },
     settings: { ...s.settings, overlaySizeOpp: { ...(s.settings.overlaySizeOpp || {}), w, h: -1 } } }));
+  window.__hmDeckChips = (w) => window.__hmPush((s) => ({ ...s,
+    deck: { ...s.deck, record: { w: 12, l: 9, rate: 57 } },
+    settings: { ...s.settings, overlaySizeDeck: { ...(s.settings.overlaySizeDeck || {}), w, h: -1 } } }));
+  window.__hmPanels = (on) => window.__hmPush((s) => ({ ...s,
+    overlay: { ...s.overlay, panels: { ...s.overlay.panels, deck: on, opp: on } } }));
+  let saved = null;
+  window.__hmRefresh = (phase) => window.__hmPush((s) => {
+    if (phase === 1) {
+      saved = { oppPanel: s.oppPanel, game: s.game };
+      return { ...s, oppPanel: { ...s.oppPanel, chips: [] }, game: { ...s.game, formatType: 'HM_REFRESH' } };
+    }
+    return { ...s, ...saved };
+  });
   const sub = (id) => {
     const el = document.getElementById(id);
     if (!el) return null;
@@ -236,6 +289,7 @@ const PROBES_JS: &str = r"(() => {
     const panel = el.closest('#deck-panel, #opp-panel');
     return { n: chips.length, sw: el.scrollWidth, cw: el.clientWidth,
       panelW: panel ? Math.round(panel.getBoundingClientRect().width) : 0,
+      layoutW: panel ? panel.offsetWidth : 0,
       text: chips.map((c) => (c.textContent || '').trim()) };
   };
   const ohm = () => {
@@ -724,10 +778,36 @@ impl Smoke {
         ))
     }
 
-    /// A10-W-09（替 opp/header.rs `chips_retrim_on_viewport_and_panel_size`，w4-parity-audit-b #66）：对手副标题给 4 枚
-    /// chip，只推帧改「对手面板尺寸」`overlaySizeOpp.w` 280 → 640 → 280 → 每一步 `#opp-sub` 不溢出（scrollWidth ≤
-    /// clientWidth），宽了以后留下的 chip 变多、改回窄后回到原数。
+    /// A10-W-09（替 opp/header.rs `chips_retrim_on_viewport_and_panel_size` 的 size 一路，w4-parity-audit-b #66）：对手副标题
+    /// 给 4 枚 chip，只推帧改「对手面板尺寸」`overlaySizeOpp.w` 280 → 420 → 280。每步面板布局宽（`offsetWidth`）须等于推的宽
+    ///（原先推 640 被 CSS 夹到 420 仍判过）、`#opp-sub` 不溢出；420 时可见 chip 须等于同宽「当场重画」的基准（拉宽后补回，
+    /// 44217760 修的缺陷），基准须多于 280 时（否则场景没构成删减）；改回 280 后回到初次的数。
     pub(super) async fn w09(&self) -> R<Outcome> {
+        let res = self.width_steps("__hmOppChips").await?;
+        let bad = judge_width_steps(&res, "opp");
+        Ok(outcome(
+            bad.is_empty(),
+            jobj! { "steps" => res, "bad" => strs(bad) },
+            "overlaySizeOpp.w 280 → 420 → 280：面板布局宽每步等于推的宽、#opp-sub 不溢出；420 时 chip 数 = 同宽当场重画（且多于 280 时）；改回 280 后同初次",
+        ))
+    }
+
+    /// A10-W-14（NEW-GW-02：卡组副标题与修复前的对手副标题同构）：卡组补一条战绩凑满 4 枚 chip，只推帧改「卡组面板尺寸」
+    /// `overlaySizeDeck.w` 280 → 420 → 280，判法同 [`Self::w09`]（`#deck-sub`）。
+    pub(super) async fn w14(&self) -> R<Outcome> {
+        let res = self.width_steps("__hmDeckChips").await?;
+        let bad = judge_width_steps(&res, "deck");
+        Ok(outcome(
+            bad.is_empty(),
+            jobj! { "steps" => res, "bad" => strs(bad) },
+            "overlaySizeDeck.w 280 → 420 → 280：面板布局宽每步等于推的宽、#deck-sub 不溢出；420 时 chip 数 = 同宽当场重画（且多于 280 时）；改回 280 后同初次",
+        ))
+    }
+
+    /// A10-W-15（#66 的 viewport 一路）：两面板都 420、副标题凑满 chip；CDP 把窗口客户区 1920×1080 → 1280×720 → 1920×1080
+    ///（面板实际缩放 1 → 0.8 → 1，见 hm-ui `overlay_base_scale`）。每步两处副标题不溢出、面板布局宽仍 420、chip 数等于
+    /// 当场重画的基准；缩放须真的变了（屏上宽 ÷ 布局宽前后差 >0.05，否则场景没走到 viewport 一路）。
+    pub(super) async fn w15(&self) -> R<Outcome> {
         let res = self
             .with_wasm_overlay_opts(
                 J::obj(),
@@ -735,70 +815,137 @@ impl Smoke {
                 false,
                 async |tab: &Tab| {
                     let mut out = J::obj();
-                    for (step, w) in [("narrow", 280), ("wide", 640), ("narrowAgain", 280)] {
-                        tab.eval(&format!("window.__hmOppChips({w})")).await?;
-                        raf_settle(tab, 300).await?;
+                    let both = format!("window.__hmOppChips({WIDE}), window.__hmDeckChips({WIDE})");
+                    out.set("big", sub_step(tab, &both).await?);
+                    for (step, fresh, (w, h)) in [
+                        ("small", "smallFresh", (1280, 720)),
+                        ("bigAgain", "bigFresh", (1920, 1080)),
+                    ] {
+                        resize(tab, w, h).await?;
+                        raf_settle(tab, 400).await?;
                         out.set(step, tab.eval("window.__hmSubs()").await?);
+                        out.set(fresh, refreshed(tab).await?);
                     }
+                    out.set("crash", strs(crash_logs(tab)));
                     Ok(out)
                 },
             )
             .await?;
         let mut bad = Vec::new();
-        let opp = |step: &str, k: &str| res.at(&[step, "opp", k]).num();
-        for step in ["narrow", "wide", "narrowAgain"] {
-            if res.at(&[step, "opp"]).is_nullish() {
-                bad.push(format!("{step}：没有 #opp-sub"));
-            } else if opp(step, "cw") <= 0.0 {
-                bad.push(format!("{step}：#opp-sub 宽 0（面板没显示）"));
-            } else if opp(step, "sw") > opp(step, "cw") + 1.0 {
+        for side in ["opp", "deck"] {
+            for step in ["big", "small", "smallFresh", "bigAgain", "bigFresh"] {
+                judge_sub_step(&mut bad, &res, step, side, WIDE);
+            }
+            same_n(&mut bad, &res, side, "small", "smallFresh");
+            same_n(&mut bad, &res, side, "bigAgain", "bigFresh");
+            let ratio = |step: &str| {
+                res.at(&[step, side, "panelW"]).num()
+                    / res.at(&[step, side, "layoutW"]).num().max(1.0)
+            };
+            if (ratio("big") - ratio("small")).abs() <= 0.05 {
                 bad.push(format!(
-                    "{step}：#opp-sub 溢出 scrollWidth {} > clientWidth {}",
-                    opp(step, "sw"),
-                    opp(step, "cw")
+                    "{side}：窗口缩放后面板缩放没变（{:.3} → {:.3}），场景没走到 viewport 一路",
+                    ratio("big"),
+                    ratio("small")
                 ));
             }
         }
-        if opp("wide", "panelW") <= opp("narrow", "panelW") + 100.0 {
-            bad.push(format!(
-                "面板没变宽：{} → {}",
-                opp("narrow", "panelW"),
-                opp("wide", "panelW")
-            ));
-        }
-        if opp("wide", "n") <= opp("narrow", "n") {
-            bad.push(format!(
-                "变宽后 chip 没变多：{} → {}",
-                opp("narrow", "n"),
-                opp("wide", "n")
-            ));
-        }
-        if opp("narrowAgain", "n") != opp("narrow", "n") {
-            bad.push(format!(
-                "改回窄后 chip 数 {} ≠ 初次窄时 {}",
-                opp("narrowAgain", "n"),
-                opp("narrow", "n")
-            ));
-        }
+        crash_bad(&mut bad, &res);
         Ok(outcome(
             bad.is_empty(),
             jobj! { "steps" => res, "bad" => strs(bad) },
-            "overlaySizeOpp.w 280 → 640 → 280：每步 #opp-sub 不溢出；640 时可见 chip 多于 280 时；改回 280 后 chip 数同初次",
+            "窗口 1920×1080 → 1280×720 → 1920×1080：面板缩放随之变、布局宽仍 420；每步卡组 / 对手副标题不溢出、chip 数 = 同状态当场重画",
         ))
     }
 
+    /// A10-W-16（#66 的 visible 一路）：两面板 280、副标题凑满 chip（量 narrow）→ 推帧关两面板（`overlay.panels`）→ 隐藏期间
+    /// 两面板改 420 → 再开。重新显示后两处副标题不溢出、面板布局宽 420、chip 数等于当场重画的基准，且基准多于 280 时
+    ///（隐藏时量不到宽、全画交给 CSS 裁切，显示后须按新宽重删 / 补回）。
+    pub(super) async fn w16(&self) -> R<Outcome> {
+        let res = self
+            .with_wasm_overlay_opts(
+                J::obj(),
+                vec![PROBES_JS.to_owned()],
+                false,
+                async |tab: &Tab| {
+                    let mut out = J::obj();
+                    let both =
+                        |w: i32| format!("window.__hmOppChips({w}), window.__hmDeckChips({w})");
+                    out.set("narrow", sub_step(tab, &both(NARROW)).await?);
+                    out.set("hidden", sub_step(tab, "window.__hmPanels(false)").await?);
+                    out.set("hiddenWide", sub_step(tab, &both(WIDE)).await?);
+                    out.set("shown", sub_step(tab, "window.__hmPanels(true)").await?);
+                    out.set("shownFresh", refreshed(tab).await?);
+                    out.set("crash", strs(crash_logs(tab)));
+                    Ok(out)
+                },
+            )
+            .await?;
+        let mut bad = Vec::new();
+        for side in ["opp", "deck"] {
+            judge_sub_step(&mut bad, &res, "narrow", side, NARROW);
+            for step in ["hidden", "hiddenWide"] {
+                if res.at(&[step, side, "cw"]).num() > 0.0 {
+                    bad.push(format!(
+                        "{step}：#{side}-sub 仍有宽度（面板没藏起来，场景不成立）：{}",
+                        res.at(&[step, side]).to_compact()
+                    ));
+                }
+            }
+            judge_sub_step(&mut bad, &res, "shown", side, WIDE);
+            judge_sub_step(&mut bad, &res, "shownFresh", side, WIDE);
+            regrow(&mut bad, &res, side, "narrow", "shownFresh");
+            same_n(&mut bad, &res, side, "shown", "shownFresh");
+        }
+        crash_bad(&mut bad, &res);
+        Ok(outcome(
+            bad.is_empty(),
+            jobj! { "steps" => res, "bad" => strs(bad) },
+            "两面板 280 → 隐藏 → 隐藏中改 420 → 显示：卡组 / 对手副标题不溢出、布局宽 420、chip 数 = 当场重画（且多于 280 时）",
+        ))
+    }
+
+    /// W-09 / W-14：只推帧改一侧面板宽（`push` = `__hmOppChips` / `__hmDeckChips`）280 → 420，420 时当场重画一次当基准，
+    /// 再改回 280；每步量 `__hmSubs()`。
+    async fn width_steps(&self, push: &'static str) -> R<J> {
+        self.with_wasm_overlay_opts(
+            J::obj(),
+            vec![PROBES_JS.to_owned()],
+            false,
+            async |tab: &Tab| {
+                let mut out = J::obj();
+                let set = |w: i32| format!("window.{push}({w})");
+                out.set("narrow", sub_step(tab, &set(NARROW)).await?);
+                out.set("wide", sub_step(tab, &set(WIDE)).await?);
+                out.set("wideFresh", refreshed(tab).await?);
+                out.set("narrowAgain", sub_step(tab, &set(NARROW)).await?);
+                out.set("crash", strs(crash_logs(tab)));
+                Ok(out)
+            },
+        )
+        .await
+    }
+
     /// A10-W-10（替 overlay/mod.rs `page_settles_layout_after_fonts_are_ready` 与 layout.rs
-    /// `text_measuring_effects_track_the_settled_epoch`，r15 ②）：init 脚本扣住 `document.fonts.ready`；起页、给对手副标题
+    /// `text_measuring_effects_track_the_settled_epoch`，r15 ②）：init 脚本扣住 `document.fonts.ready`；起页、下发夹具累积到
+    /// 第 50 帧的整帧（[`OHM_FRAME`]：对局中、对手手牌标记层 9 枚胶囊）、给对手副标题
     /// 4 枚 chip 并把对手面板拉到 640 → 量一次（base）；插样式表把副标题 chip / 对手手牌标记胶囊字号改大（模拟真字体
     /// 到达，不经宿主帧 / 视口变化）→ 放行前仍是旧删减：对手 / 卡组副标题溢出（stale）；放行 `fonts.ready` → 两帧内
-    /// 两处副标题按新字宽重删到不溢出、可见 chip 变少；对手手牌标记胶囊若 stale 时互相压盖（>10%），放行后须重排（压盖减小或位置变了）。
+    /// 两处副标题按新字宽重删到不溢出、可见 chip 变少；对手手牌标记 9 枚胶囊 stale 时须互相压盖（>10%，不构成即判失败、
+    /// 不再跳过——ACCEPTANCE-LOG-r15b1 登记的空转），放行后须重排到压盖 ≤10% 或比 stale 小。
     pub(super) async fn w10(&self) -> R<Outcome> {
-        let init = vec![FONT_GATE_JS.to_owned(), PROBES_JS.to_owned()];
+        let init = vec![
+            FONT_GATE_JS.to_owned(),
+            PROBES_JS.to_owned(),
+            frames_init(&self.repo, &[OHM_FRAME])?,
+        ];
         let res = self
             .with_wasm_overlay_opts(J::obj(), init, true, async |tab: &Tab| {
                 let held = tab
                     .eval("window.__hmFontsHeld ? window.__hmFontsHeld() : null")
                     .await?;
+                push_frame(tab, OHM_FRAME).await?;
+                raf_settle(tab, 300).await?;
                 tab.eval("window.__hmOppChips(640)").await?;
                 raf_settle(tab, 300).await?;
                 let base = tab.eval("window.__hmSubs()").await?;
@@ -821,7 +968,7 @@ impl Smoke {
         Ok(outcome(
             bad.is_empty(),
             jobj! { "probe" => res, "bad" => strs(bad) },
-            "fonts.ready 扣住期间改大 chip 字号：对手 / 卡组副标题溢出（未重量）；放行后两帧内两处都不溢出且可见 chip 变少；标记胶囊 stale 压盖 >10% 时放行后重排（压盖减小或位置变了）",
+            "第 50 帧、fonts.ready 扣住期间改大字号：对手 / 卡组副标题溢出、9 枚标记胶囊压盖 >10%（未重量）；放行后两帧内两处副标题不溢出且可见 chip 变少、标记胶囊压盖 ≤10% 或减小",
         ))
     }
 }
@@ -907,6 +1054,84 @@ fn judge_pool(res: &J) -> Vec<String> {
     bad
 }
 
+/// 副标题删减的一步站得住：有宿主、面板显示、面板布局宽（`offsetWidth`）= 推的宽（不被 CSS 夹宽）、不溢出。
+fn judge_sub_step(bad: &mut Vec<String>, res: &J, step: &str, side: &str, want_w: i32) {
+    let v = |k: &str| res.at(&[step, side, k]).num();
+    if res.at(&[step, side]).is_nullish() {
+        bad.push(format!("{step}：没有 #{side}-sub"));
+        return;
+    }
+    if v("cw") <= 0.0 {
+        bad.push(format!("{step}：#{side}-sub 宽 0（面板没显示）"));
+        return;
+    }
+    if (v("layoutW") - f64::from(want_w)).abs() > 1.0 {
+        bad.push(format!(
+            "{step}：#{side}-panel 布局宽 {} ≠ 推的 {want_w}（被夹宽或没落位，场景不成立）",
+            v("layoutW")
+        ));
+    }
+    if v("sw") > v("cw") + 1.0 {
+        bad.push(format!(
+            "{step}：#{side}-sub 溢出 scrollWidth {} > clientWidth {}",
+            v("sw"),
+            v("cw")
+        ));
+    }
+}
+
+/// 两步可见 chip 数相同（`got` 是被测路径，`want` 是基准）。
+fn same_n(bad: &mut Vec<String>, res: &J, side: &str, got: &str, want: &str) {
+    let n = |step: &str| res.at(&[step, side, "n"]).num();
+    if n(got) != n(want) {
+        bad.push(format!(
+            "{side}：{got} 可见 chip {} ≠ {want} 的 {}",
+            n(got),
+            n(want)
+        ));
+    }
+}
+
+/// 场景构成了删减：宽的基准（`wide`）可见 chip 多于窄时（`narrow`）；不多说明 280 时就没删，测不出补回。
+fn regrow(bad: &mut Vec<String>, res: &J, side: &str, narrow: &str, wide: &str) {
+    let n = |step: &str| res.at(&[step, side, "n"]).num();
+    if n(wide) <= n(narrow) {
+        bad.push(format!(
+            "{side}：{wide} 可见 chip {} 不多于 {narrow} 的 {}（场景没构成删减）",
+            n(wide),
+            n(narrow)
+        ));
+    }
+}
+
+fn crash_bad(bad: &mut Vec<String>, res: &J) {
+    if !res.get("crash").items().is_empty() {
+        bad.push(format!(
+            "页面 panic / 未捕获异常：{}",
+            res.get("crash").to_compact()
+        ));
+    }
+}
+
+/// W-09 / W-14：280 → 420 → 420 当场重画 → 280。
+fn judge_width_steps(res: &J, side: &str) -> Vec<String> {
+    let mut bad = Vec::new();
+    for (step, w) in [
+        ("narrow", NARROW),
+        ("wide", WIDE),
+        ("wideFresh", WIDE),
+        ("narrowAgain", NARROW),
+    ] {
+        judge_sub_step(&mut bad, res, step, side, w);
+    }
+    regrow(&mut bad, res, side, "narrow", "wideFresh");
+    // 拉宽后补回：量在新宽落位之后（44217760 修对手、NEW-GW-02 疑卡组的缺陷是这里仍停在窄时的数）
+    same_n(&mut bad, res, side, "wide", "wideFresh");
+    same_n(&mut bad, res, side, "narrowAgain", "narrow");
+    crash_bad(&mut bad, res);
+    bad
+}
+
 fn judge_fonts(res: &J) -> Vec<String> {
     let mut bad = Vec::new();
     if !res.at(&["held", "proxied"]).truthy() {
@@ -941,13 +1166,22 @@ fn judge_fonts(res: &J) -> Vec<String> {
             ));
         }
     }
-    let (stale_ohm, after_ohm) = (
+    // 对手手牌标记：夹具第 50 帧 9 枚胶囊，放行前改大字号须构成压盖（不构成即场景失败，不再跳过），放行后须重排到压盖减小
+    let (n_ohm, stale_ohm, after_ohm) = (
+        res.at(&["stale", "ohm", "n"]).num(),
         res.at(&["stale", "ohm", "overlap"]).num(),
         res.at(&["after", "ohm", "overlap"]).num(),
     );
-    let moved = res.at(&["stale", "ohm", "pos"]).js_string()
-        != res.at(&["after", "ohm", "pos"]).js_string();
-    if stale_ohm > 0.1 && after_ohm >= stale_ohm && !moved {
+    if n_ohm < 9.0 {
+        bad.push(format!(
+            "对手手牌标记只有 {n_ohm} 枚胶囊（应为夹具第 {OHM_FRAME} 帧的 9 枚）"
+        ));
+    } else if stale_ohm <= 0.1 {
+        bad.push(format!(
+            "放行前改大字号后标记胶囊压盖只有 {stale_ohm}（≤10%，场景没构成「旧字宽下的压盖」）：{}",
+            res.at(&["stale", "ohm"]).to_compact()
+        ));
+    } else if after_ohm > 0.1 && after_ohm >= stale_ohm {
         bad.push(format!(
             "对手手牌标记胶囊放行后没重排：压盖 {stale_ohm} → {after_ohm}"
         ));
