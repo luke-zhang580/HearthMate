@@ -454,7 +454,7 @@ fn generic_root_end(bytes: &[u8], at: usize) -> Option<usize> {
 ///   panic 位置的文件名以 NUL 结尾逐个排进数据段，真泄漏的路径前一个字节是 NUL；URL 里的路径段、URL 协议、`file:///C:/`、
 ///   crate 源码树里恰好叫 data / tmp 的子目录前一个字节都是路径字符，不算；
 /// - 特征之后至少一段目录名（ASCII 字母数字与 [`SEGMENT_PUNCT_CHARS`]）再接分隔符（POSIX 只认 `/`，盘符认 `\` 或 `/`），
-///   如 `/data/build/`、`C:\Users\`；单独一个 `/tmp/`、`https://` 的 `s:/`（之后还是 `/`）不算，MIME 与 `data:` URI 不含这些段；
+///   如 `/data/work/`、`C:\Users\`；单独一个 `/tmp/`、`https://` 的 `s:/`（之后还是 `/`）不算，MIME 与 `data:` URI 不含这些段；
 /// - 起点处正好是本机映射表的前缀（`from + sep`）的跳过（本机那条已报过）；命中后从聚合键末尾接着扫（不重叠）。
 fn generic_leaks(
     bytes: &[u8],

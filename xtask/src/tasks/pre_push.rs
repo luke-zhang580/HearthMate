@@ -18,8 +18,7 @@
 //! CI 专属、本地不跑的：windows-gnu 交叉 clippy（要 mingw-w64）、覆盖率、出包与体积（要 release 产物）。
 //! 「CI 有的门禁本地也要有」由本文件的 `ci_gates_are_covered` 用例锁住（接替 toolchainConfig 的 Q1 锁）。
 //!
-//! **重型任务**：clippy 与 cargo test 要编译整个工作区。共享开发机上先 `export HM_HEAVY=<全机锁脚本>`
-//! （本机为 `/home/ubuntu/work/hm-wt/heavy.sh`）：设了它，每个重型步骤（clippy、cargo test 的每一套）各自经它
+//! **重型任务**：clippy 与 cargo test 要编译整个工作区。共享开发机上先 `export HM_HEAVY=<全机锁脚本的路径>`：设了它，每个重型步骤（clippy、cargo test 的每一套）各自经它
 //! 排一次全机锁，不把多步捆成一次长持锁；没设就直接跑。xtask 本身的首次编译也算编译，git 钩子入口
 //! `scripts/pre-push.sh` 会先经 `$HM_HEAVY` 编好 xtask 再调本任务。
 //!

@@ -6,7 +6,7 @@
 #   2. Rust 侧：`cargo xtask pre-push`（fmt → clippy 含 hm-ui wasm32 → lint-attrs → mod-cycles --check → i18n-audit
 #      → golden-diff --audit --full → notices --check → min-tests --run；步骤与「CI 有的本地也要有」的锁见 xtask/src/tasks/pre_push.rs）。
 #
-# 重型任务（编译 / 测试）：共享开发机上先 `export HM_HEAVY=/home/ubuntu/work/hm-wt/heavy.sh`（全机锁脚本）。
+# 重型任务（编译 / 测试）：共享开发机上先 `export HM_HEAVY=<全机锁脚本的路径>`。
 # 设了它，下面每个重型步骤各自经它排一次锁（npm test、xtask 的编译、clippy、每套 cargo test），不把多步捆成
 # 一次长持锁；没设就直接跑。node 脚本（lint / format 等）同样经它。
 #

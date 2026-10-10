@@ -1,6 +1,6 @@
 /**
  * IR-E2-08-r1：Playwright 驱动的公共部分（起浏览器、按场景开页、等渲染稳定）。
- * 结构对齐审阅期间的 `measure.mjs`/`harness.mjs`（`/data/build/hm-review-shots/D2/`），
+ * 结构对齐审阅期间的 `measure.mjs`/`harness.mjs`（审阅归档里的截图工具目录 `hm-review-shots/D2/`，仓库外），
  * 不逐字复制：本仓库版本去掉了审阅专用的字体替身与截图直方图，只留冒烟套件需要的最小面。
  */
 /* global document, requestAnimationFrame -- page.evaluate 的回调被 Playwright 序列化后在浏览器页面里执行，用的是页面全局（本文件其余部分是 Node） */

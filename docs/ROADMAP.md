@@ -156,7 +156,7 @@
 - **cascade-smoke 真层叠冒烟怎么跑**（IR-E2-08-r1，r5-infra `dd00d9f`）：不在 `npm test` / `cargo test` 门禁路径上，
   单独的 CI 工作流 `.github/workflows/cascade-smoke.yml`（step 级 `continue-on-error`，不进 `ci.yml`/`rust.yml`，不算
   `release.yml` 的 ci-gate 清单）。本机手动跑：先 `npm run build && npm run stage:tauri`，再软链审阅工具的
-  `playwright-core`（`ln -sfn /data/build/hm-review-shots/D2/node_modules scripts/cascade-smoke/node_modules`，
+  `playwright-core`（`ln -sfn <审阅工具>/D2/node_modules scripts/cascade-smoke/node_modules`，其中 `<审阅工具>` 指本机仓库外的审阅截图工具目录 `hm-review-shots`，
   `.gitignore` 的无斜杠 `node_modules` 会忽略它，**不要**往主仓共享 `node_modules` 里 `npm install`），
   `HM_CHROMIUM=$HOME/.cache/ms-playwright/chromium-1228/chrome-linux/chrome nice -n 10 node
 scripts/cascade-smoke/run.mjs`，最后 `node scripts/cascade-smoke/summarize.mjs` 打印 Markdown 汇总（本机无

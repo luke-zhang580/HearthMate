@@ -11,7 +11,7 @@
  *
  * 前置：`trunk build --release` 产出 crates/hm-ui/dist（见 README.md）。
  * playwright-core：先按包名解析；本机没装进仓库 node_modules 时用
- *   HM_PLAYWRIGHT_CORE=/data/build/hm-review-shots/D2/node_modules/playwright-core（目录或 index.mjs 均可，
+ *   HM_PLAYWRIGHT_CORE=<审阅工具>/D2/node_modules/playwright-core（审阅归档里的 hm-review-shots，仓库外；目录或 index.mjs 均可，
  *   与 scripts/cascade-smoke 同为 1.61.1）。Chromium：HM_CHROMIUM=<可执行文件>，缺省按 playwright 注册表找。
  *
  * 用法：node crates/hm-ui/tools/measure.mjs [--dist <dir>] [--pages overlay,status]

@@ -9,7 +9,7 @@
  * Tauri 的 IPC 面，CSS 层叠与字体度量全部走真实渲染，不是 happy-dom 近似。
  *
  * 移植自审阅期间的一次性截图工具（同构，非逐字复制）：
- * `/data/build/hm-review-shots/D2/mock/tauri-mock.js`（IR-H / IR-E2 等条目的复现证据用的
+ * 审阅归档里截图工具目录下的 `hm-review-shots/D2/mock/tauri-mock.js`（仓库外，IR-H / IR-E2 等条目的复现证据用的
  * 就是那份脚本）。相对原版删掉了对审阅专用卡表服务（`/__mock/data/cards-<locale>.json`）
  * 的 fetch 依赖：本仓库自己的冒烟场景不需要真实卡库，`window.__HM_SCENARIO__.cardsTable`
  * 留空即可，`search_cards` / `decode_deck` / `get_card_details` 在空表下也不会抛错。

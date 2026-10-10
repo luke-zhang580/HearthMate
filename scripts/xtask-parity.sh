@@ -5,18 +5,19 @@
 # 仓库根），比较退出码、stdout、stderr 是否逐字节相同；声明了产出文件的用例，再逐字节比两侧的产出。
 # 结尾打印差异摘要；两侧原始输出、退出码与 diff -u 落在输出目录 <OUT>/<用例 id>/。
 #
-# 机器负载：**每一步单独经 heavy.sh 排队**——构建 xtask 一次、读 target 目录一次、准备卡牌夹具一次，
+# 机器负载：**每一步单独经全机锁脚本（HM_HEAVY）排队**——构建 xtask 一次、读 target 目录一次、准备卡牌夹具一次，
 # 之后每个用例的 JS 一侧、xtask 一侧各排一次；不整段持锁，别的重型任务可以在两步之间插队。
-# node 由 heavy.sh 限堆 4G。
+# 锁脚本负责限 node 堆（本脚本不管）；没设 HM_HEAVY 就不加锁，直接跑。
 #
 # 用法：
 #   scripts/xtask-parity.sh                 # 全部用例
 #   scripts/xtask-parity.sh golden lint     # 只跑 id 含 golden 或 lint 的用例
 #   scripts/xtask-parity.sh --list          # 只列用例，不跑
 # 环境变量：
-#   HEAVY=<path>           重型任务锁脚本（缺省 /home/ubuntu/work/hm-wt/heavy.sh）
+#   HM_HEAVY=<path>        重型任务的全机锁脚本（HEAVY=<path> 是同义的旧名，HM_HEAVY 优先）；没设就不加锁，直接跑；
+#                          设了但不可执行即报错退出（2）。与 scripts/pre-push.sh 同一个变量
 #   XTASK_BIN=<path>       直接用这个 xtask 二进制（跳过构建；须是本检出构建的）
-#   HM_PARITY_OUT=<dir>    输出目录（缺省 /data/build/xtask-parity/<时间戳>；/data/build 不可写时放 $TMPDIR）
+#   HM_PARITY_OUT=<dir>    输出目录（缺省 ${TMPDIR:-/tmp}/xtask-parity-<时间戳>-<pid>）
 #   HM_PARITY_CARDS=<file> build-genpool / build-rule-fixture 用的卡牌 JSON 数组（HearthstoneJSON 形状）；
 #                          缺省从 data/cards-snapshot-enUS.json.gz 取 .cards（快照不带卡牌文本，genpool 只覆盖到
 #                          「全部跳过」的报表路径）
@@ -43,7 +44,7 @@
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-HEAVY=${HEAVY:-/home/ubuntu/work/hm-wt/heavy.sh}
+HEAVY=${HM_HEAVY:-${HEAVY:-}}
 cd "$ROOT" || exit 2
 
 LIST_ONLY=0
@@ -61,8 +62,6 @@ done
 
 if [ -n "${HM_PARITY_OUT:-}" ]; then
   OUT=$HM_PARITY_OUT
-elif [ -d /data/build ] && [ -w /data/build ]; then
-  OUT=/data/build/xtask-parity/$(date +%Y%m%d-%H%M%S)-$$
 else
   OUT=${TMPDIR:-/tmp}/xtask-parity-$(date +%Y%m%d-%H%M%S)-$$
 fi
@@ -90,16 +89,25 @@ selected() {
   return 1
 }
 
-# 经 heavy.sh 跑一步（单独排一次锁）：命令自己的 stdout / stderr / 退出码分别落到 <前缀>.stdout / .stderr /
-# .code。heavy.sh 自己的「等待锁」提示打在本脚本的 stderr 上，不混进被比对的输出。
+# 经锁脚本跑一条命令（单独排一次锁；没设 HM_HEAVY 就直接跑）。
+heavy() {
+  if [ -n "$HEAVY" ]; then
+    "$HEAVY" "$@"
+  else
+    "$@"
+  fi
+}
+
+# 经锁脚本跑一步（单独排一次锁）：命令自己的 stdout / stderr / 退出码分别落到 <前缀>.stdout / .stderr /
+# .code。锁脚本自己的「等待锁」提示打在本脚本的 stderr 上，不混进被比对的输出。
 heavy_capture() {
   local prefix=$1
   shift
   rm -f "$prefix.code"
-  "$HEAVY" bash -c 'p=$1; shift; "$@" >"$p.stdout" 2>"$p.stderr"; echo $? >"$p.code"' _ "$prefix" "$@"
+  heavy bash -c 'p=$1; shift; "$@" >"$p.stdout" 2>"$p.stderr"; echo $? >"$p.code"' _ "$prefix" "$@"
   local rc=$?
   if [ ! -s "$prefix.code" ]; then
-    printf '[xtask-parity] heavy.sh 退出 %s，没有拿到命令退出码（被 OOM 杀 / 拿锁失败？）\n' "$rc" >>"$prefix.stderr"
+    printf '[xtask-parity] 锁脚本 / 命令退出 %s，没有拿到命令退出码（被 OOM 杀 / 拿锁失败？）\n' "$rc" >>"$prefix.stderr"
     echo '?' >"$prefix.code"
   fi
 }
@@ -431,10 +439,10 @@ prepare_xtask() {
     local target_dir
     target_dir=$(grep -o '"target_directory":"[^"]*"' "$PREP/metadata.stdout" | head -n 1 | sed 's/^"target_directory":"//; s/"$//')
     [ -n "$target_dir" ] || die "cargo metadata 读不出 target_directory（见 $PREP/metadata.stderr）"
-    # 构建与拷贝在同一次持锁里做，之后只用拷贝：target 目录常被多个检出共用（本机 /data/build/hm-target），
+    # 构建与拷贝在同一次持锁里做，之后只用拷贝：target 目录常被多个检出共用（共享的 CARGO_TARGET_DIR），
     # 别的检出在两步之间构建 xtask 会覆盖 debug/xtask——r15 门禁曾因此后半程用了 r14 的二进制
-    log "[xtask-parity] 构建 xtask 并拷贝到 $PREP/xtask（经 heavy.sh）"
-    "$HEAVY" bash -c 'cargo build -p xtask && cp "$1/debug/xtask" "$2"' _ "$target_dir" "$PREP/xtask" || die "cargo build -p xtask 失败"
+    log "[xtask-parity] 构建 xtask 并拷贝到 $PREP/xtask（经 HM_HEAVY 锁脚本）"
+    heavy bash -c 'cargo build -p xtask && cp "$1/debug/xtask" "$2"' _ "$target_dir" "$PREP/xtask" || die "cargo build -p xtask 失败"
     XTASK=$PREP/xtask
   fi
   [ -x "$XTASK" ] || die "xtask 二进制不存在或不可执行：$XTASK"
@@ -825,7 +833,7 @@ if [ "$LIST_ONLY" = 1 ]; then
   exit 0
 fi
 
-[ -x "$HEAVY" ] || die "找不到 heavy.sh：$HEAVY"
+[ -z "$HEAVY" ] || [ -x "$HEAVY" ] || die "HM_HEAVY 指定的锁脚本不存在或不可执行：$HEAVY"
 mkdir -p "$PREP" || die "建不了输出目录 $OUT"
 log "[xtask-parity] 仓库 $ROOT @ $(git rev-parse --short HEAD 2>/dev/null || echo '?')，输出 $OUT"
 if [ -n "$(git status --porcelain -- crates/hm-core/tests/fixtures/appstate.sample.json 2>/dev/null)" ]; then

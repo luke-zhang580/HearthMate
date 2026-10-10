@@ -27,8 +27,8 @@ r13 `w3-switch`（2026-10-07，基线 int/r12 `49745b13`）：出货的主窗从
    `crates/hm-ui/dist`。
    - `--dev`：trunk 的 debug 档（不跑 fat LTO / wasm-opt，增量快几倍，带 debug 断言；wasm 大很多，不代表体积与帧耗时）。
    - `--locked`，或环境变量 `CI` 为真时自动加：`crates/hm-ui/Cargo.lock` 没跟上即红。
-   - `HM_UI_TARGET_DIR`：给了就作为 trunk 子进程的 `CARGO_TARGET_DIR`（本机约定放 `/data`，如
-     `/data/build/hm-target-hmui`，与根工作区的目标目录分开）。
+   - `HM_UI_TARGET_DIR`：给了就作为 trunk 子进程的 `CARGO_TARGET_DIR`（本机约定放数据盘，如
+     `<大盘>/hm-target-hmui`，与根工作区的目标目录分开；`<大盘>` 指本机数据盘上放构建产物的目录）。
    - 主窗 url 是 TS 主窗时直接跳过（`--force` 照跑）。
 2. `npm run build`：TS 两棵树 + `verify-production-build`（见 §2.2）+ 装配。
 3. `npm run stage:tauri`（`scripts/stage-tauri-frontend.mjs`）：主窗 url 是 `index.html` 时把 `crates/hm-ui/dist` 装配到
@@ -98,7 +98,7 @@ beforeDevCommand 会按 debug 档重出一遍 hm-ui）。
 （要求该作业绿）拦发版，CI 也出不了 TS 对照安装包；本地门禁用 `build:ui --force` 构建，盖住了这一点（R13-X1）。修后脚本
 自己跟开关走，`src/test/uiSizeBudget.test.ts` 与 `xtask` 的 `ts_main_window_skips_and_exits_zero` 锁「主窗为 TS 时跳过且退出
 0」；本地回退演练（改 url → `build:ui` → `check-ui-size` → `npm run build`，再改回重跑）三步不红，日志在编排机
-`/data/build/hm-verify-r13/rollback-drill/`。以后新加读 hm-ui 产物的步骤同样要判开关。
+`<大盘>/hm-verify-r13/rollback-drill/`。以后新加读 hm-ui 产物的步骤同样要判开关。
 
 单测接受两种取值（`src/test/mainWindowSwitch.test.ts`、`windows.rs`），回退不必同时改测试。
 
