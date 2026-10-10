@@ -207,51 +207,48 @@ HearthMate 与暴雪娱乐没有任何关联；卡牌数据、卡图、Firestone
 
 > **2026-09-22：宿主换成 Rust / Tauri。** TypeScript 的 Electron 主进程（`src/main/`）连同
 > `npm start` / `npm run dist` / electron-builder 打包链一并归档到分支 **`archive/electron-ts`**
-> （建于 `dab45be`，代码完整可查），主线上已删除。前端仍是 `src/renderer` + `src/shared`（TS），
-> 宿主与业务逻辑在 `crates/`，出包走 `cargo tauri build`。下面的命令是现状口径。
+> （建于 `dab45be`，代码完整可查），主线上已删除。宿主与业务逻辑在 `crates/`，出包走 `cargo tauri build`。
+> 界面由 `crates/hm-ui`（Rust → WASM）出货：主窗 r13 起，悬浮层与独立面板 r15 起；TS 主窗、TS 悬浮层与全部 npm 物件
+> （`package.json`、node 脚本、TS 用例）已在 r15 删除，开发与出包只需 Rust 工具链。下面的命令是现状口径。
 
 ### 快速开始
 
-开发/打包要求：Node.js `26.8.1`（`.nvmrc`；`engines` 为 `>=26.8.1`）、npm `11.19.0`、Rust 工具链
+开发/打包要求：Rust 工具链
 （[rustup](https://rustup.rs)，版本钉在 `rust-toolchain.toml`；Windows 上用 `x86_64-pc-windows-msvc` 目标）。r13 起主窗是 WASM
 （`crates/hm-ui`，见 [docs/rust/main-window-switch.md](docs/rust/main-window-switch.md)）：另需 `rustup target add wasm32-unknown-unknown`
 与 `cargo install trunk --version 0.21.14 --locked`（`crates/hm-ui/README.md`「工具链」）。正式安装包在 Windows
-上由 `npm run tauri:build` 产出 msi / nsis；内存读取随 `hm-app` 一起编进主程序（`hm-memory` 作 lib），
+上由 `cargo tauri build` 产出 msi / nsis；内存读取随 `hm-app` 一起编进主程序（`hm-memory` 作 lib），
 不再有单独的侧车 exe 要随包分发。外部工具用的 `HmReader.exe` 可在 Linux/macOS 开发机上交叉编译
-`x86_64-pc-windows-gnu`（需 mingw-w64，`rustup target add x86_64-pc-windows-gnu`），见下方 `build:sidecar`。
+`x86_64-pc-windows-gnu`（需 mingw-w64，`rustup target add x86_64-pc-windows-gnu`），见下方 `cargo xtask build-sidecar`。
 
 ```powershell
-npm install
-
-npm test               # 单元测试（递归 .test-dist/test/**/*.test.js；只写 .test-dist/，不碰生产 dist/）
-npm run build:ui       # trunk 出 hm-ui 主窗包到 crates/hm-ui/dist（release 档；-- --dev 为 debug 档）——必须先于 build
-npm run build          # 编 src/shared + src/renderer 到 dist/，构建自检，末步装配 dist/tauri（主窗为 WASM 时要上一步的产物，否则自检红）
-npm run stage:tauri    # 单独重新装配 dist/tauri（tauri.conf.json 的 frontendDist）；build 已含这一步
-npm run tauri:dev      # Tauri 壳开发模式（beforeDevCommand 会先 build:ui -- --dev、build、stage:tauri）
-npm run tauri:build    # Tauri 壳打包（Windows 上出 msi / nsis）
+cargo xtask build-ui       # hm-ui（主窗包 + 悬浮层包，trunk + wasm32）→ crates/hm-ui/dist（release 档；--dev 为 debug 档）
+cargo xtask stage-tauri    # 把 hm-ui 产物装配进 dist/tauri（tauri.conf.json 的 frontendDist）
+cargo xtask verify-production-build   # 生产构建自检（别名 verify-bundle）
+cargo tauri dev            # Tauri 壳开发模式（beforeDevCommand：build-ui --dev → stage-tauri → verify-bundle）
+cargo tauri build          # Tauri 壳打包（beforeBuildCommand 同上但为 release 档；Windows 上出 msi / nsis）
 ```
 
-`hm-app` 在**编译期**内嵌 `dist/tauri`：干净检出上先 `npm run build:ui && npm run build` 再编 Rust（主窗 url 回退为
-`renderer/index.html` 时 `build:ui` 自动跳过）；只手工跑了 `tsc` 而没重新装配时，
+`hm-app` 在**编译期**内嵌 `dist/tauri`：干净检出上先 `cargo xtask build-ui && cargo xtask stage-tauri` 再编 Rust；hm-ui 源码比装配产物新时，
 `cargo build` 会给出 `cargo:warning` 提示内嵌的是旧前端。
 
 Rust 工作区的其余脚本：
 
 ```powershell
-npm run rust:test            # cargo test --workspace --all-features
-npm run rust:lint            # cargo fmt --check + cargo clippy -D warnings
-npm run rust:fixture         # 重新生成契约往返夹具
-npm run rust:cross-win       # Linux/macOS 上交叉编译 Windows exe（cargo-xwin，只出 exe）
-npm run build:sidecar        # 构建外部工具用的 HmReader.exe 并发布不可变产物（HmReader.<hash>.exe + current.json，应用本体不消费）
-npm run notices:third-party  # 依赖变了之后重新生成 THIRD-PARTY-NOTICES.txt（需 cargo install cargo-about --locked --features cli）
-npm run verify-restore -- "%APPDATA%\HearthMate"   # 核对用户数据目录的 JSON / JSONL 能解析、清除日志不处于中断态
+cargo test --workspace --all-features   # 全工作区测试（hm-ui / hm-browser 是独立工作区，各用 --manifest-path）
+cargo xtask pre-push                    # 本地门禁组合：fmt → clippy（含 hm-ui wasm32）→ lint-attrs → i18n-audit → golden-diff → notices → min-tests
+cargo xtask gen-contract-fixture        # 重新生成契约往返夹具
+cargo xtask cross-win                   # Linux/macOS 上交叉编译 Windows exe（cargo-xwin，只出 exe）
+cargo xtask build-sidecar               # 构建外部工具用的 HmReader.exe 并发布不可变产物（HmReader.<hash>.exe + current.json，应用本体不消费）
+cargo xtask notices                     # 依赖变了之后重新生成 THIRD-PARTY-NOTICES.txt（需 cargo install cargo-about --locked --features cli）
+cargo xtask verify-restore "%APPDATA%\HearthMate"   # 核对用户数据目录的 JSON / JSONL 能解析、清除日志不处于中断态
 ```
 
 归档前由主进程承担、现已迁到 Rust 侧的几件维护工具（原脚本在 `archive/electron-ts` 上可查）：
 
 | 归档前                                                               | 现在                                                                                                                                                                               |
 | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run dump-golden`（`src/main/tools/dumpGolden.ts`）              | 金标是 Rust 回归快照：`HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm` 重写 + `node scripts/golden-diff-check.mjs` 核对（ROADMAP R7，见 `fixtures/golden/README.md`） |
+| `npm run dump-golden`（`src/main/tools/dumpGolden.ts`）              | 金标是 Rust 回归快照：`HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm` 重写 + `cargo xtask golden-diff` 核对（ROADMAP R7，见 `fixtures/golden/README.md`） |
 | `npm run replay`（`src/main/tools/replay.ts`）                       | `crates/hm-app/tests/replay_e2e.rs` 与 `hm-golden` 的回放                                                                                                                          |
 | `npm run build:cards-snapshot`                                       | `hm-data::cards::snapshot`（读写口径同一份）                                                                                                                                       |
 | `npm run rule-diff` / `build-rule-fixture`                           | `hm-core::rules::RuleSet::all_rule_card_ids`                                                                                                                                       |
@@ -262,37 +259,34 @@ npm run verify-restore -- "%APPDATA%\HearthMate"   # 核对用户数据目录的
 
 ### 质量门禁与 CI
 
-- `npm run lint`（0 error）、`npm run lint:baseline`（各规则 warn 数不得高于 `eslint.config.mjs` 里机器生成的账本；实测下降后用 `npm run lint:baseline:write` 刷新）、`npm run format:check`、`npm test`（用例数下限守卫）、`npm run i18n:audit`（文案键缺失 / 占位符不一致即红）、`npm run build`（`scripts/verify-production-build.mjs` 断言两棵源码树 ↔ 产物树一一对应、相对 import 可解析、`dist/main` 不再生成、生产依赖为零、`tauri.conf.json` 的 `bundle.resources` 覆盖 `data/` 与 `locales/` 全部文件、`LICENSE` / `NOTICE` / `THIRD-PARTY-NOTICES.txt` 随包且第三方声明与 `Cargo.lock` 同步）。
+- 本地门禁入口 `cargo xtask pre-push`；单项另有 `cargo xtask i18n-audit --check`（文案键缺失 / 占位符不一致即红）、`cargo xtask verify-production-build`（版本号三方一致、卡库快照上限、安装器形状、`tauri.conf.json` 的 `bundle.resources` 覆盖 `data/` 与 `locales/` 全部文件、`LICENSE` / `NOTICE` / `THIRD-PARTY-NOTICES.txt` 随包且第三方声明与 `Cargo.lock` 同步、hm-ui 主窗页与悬浮层页自检）、`cargo xtask min-tests --check`（cargo 用例数下限）。
 - Rust：`cargo fmt --check`、`cargo clippy --workspace --all-targets --all-features -D warnings`（含复杂度门禁 `cognitive_complexity`，阈值见 `clippy.toml`）、`cargo test --workspace --all-features`（金标夹具缺失即失败，不会静默跳过）。
-- `.github/workflows/ci.yml`：TypeScript 侧的单个 Ubuntu 作业，全分支 push 与 PR 触发，同分支旧运行自动取消，`npm ci --ignore-scripts` 后依次跑上述门禁（含 TS 覆盖率 lcov 产物），末步断言工作区无改动（含未跟踪文件）。
+- `.github/workflows/ci.yml`：单个 Ubuntu 作业，全分支 push 与 PR 触发，同分支旧运行自动取消；跑 `cargo xtask i18n-audit --check` 与前端构建链（`cargo xtask build-ui --dev`、`verify-production-build`、`stage-tauri`），末步断言工作区无改动（含未跟踪文件）。去 npm 前的 lint / format / TS 用例与覆盖率步骤已随 r15 删除。
 - `.github/workflows/rust.yml`：除纯文档改动（`docs/**`、`*.md`、`archive/**`）外一律触发。`golden-audit` 逐提交用该提交自己的 `fixtures/golden/BLESS.allow` 核对金标改动；Ubuntu 跑 fmt / clippy / test（`--locked`）+ `cargo llvm-cov` 覆盖率产物；`windows-clippy` 用 `x86_64-pc-windows-gnu` 交叉 clippy 覆盖 `cfg(windows)` 代码；Windows 作业跑测试与 `cargo tauri build`（msi + nsis，上传 artifact），再**静默安装 NSIS 包 → `--smoke` → 金标 `--replay` → 静默卸载并核对删净**。
 - `.github/workflows/release.yml`：只在 `v*` tag 触发；先断言 tag 所在提交的 CI 作业全部成功，只读作业出 msi + nsis + `SHA256SUMS`，另一个作业建 **draft** Release。
 - `.github/workflows/windows-verify.yml`：Windows 真机上的单测、前端构建与 `HmReader.exe` 证据产物（手动 / 每周定时 / `v*` 标签）；不替代每次 PR 的 Ubuntu 门禁。
-- 本地 pre-push 钩子（不强制）：`git config core.hooksPath scripts/githooks` 启用后每次 push 前先跑 TS 侧 lint + lint:baseline + format:check + i18n:audit + typecheck:dts + test，再跑 `cargo xtask pre-push`（fmt → clippy 含 hm-ui wasm32 → lint-attrs → mod-cycles `--check` 模块环棘轮 → i18n-audit → golden-diff `--audit --full` → notices `--check` → `min-tests --run` 用例数下限）；`git push --no-verify` 可跳过一次；`scripts/pre-push.sh` 也可手动运行。共享开发机上先 `export HM_HEAVY=<全机锁脚本>`，重型步骤各自经它排锁。
-- 去 npm 进度：`cargo xtask de-npm-check` 列出仍受控的 `*.ts` / `*.mjs` / `package*.json` / `tsconfig*.json` 与工作流里的 npm 调用，全部为 0 才算完成（r15 期间预期为红）。
-- 测试树：TS 用例统一在 `src/test/`（`tsconfig.test.json` → `.test-dist/test/`），覆盖渲染层、共享层与工具链；主进程业务的用例随 `src/main` 归档到 `archive/electron-ts`。
-- 渲染层 DOM 测试：`npm run build:test` 经 `tsconfig.renderer.test.json` 把 `src/renderer/src/**` 编译为可执行 ESM 落到 `.test-dist/renderer/js/`（与生产 `dist/renderer/js` 同构），用例写在 `src/test/renderer*.test.ts`，经 `src/test/fixtures/dom.ts` 的 `withDom()` 起 happy-dom 文档、`importRenderer()` 动态加载产物、`hostBodyHtml()` 取 `index.html` / `overlay.html` 的 `<body>` 片段，对真实 DOM 结果断言；此类用例不得退化为对渲染层源码文本做正则匹配。
-- 其它检查：`npm run typecheck:renderer`（干净检出上独立检查渲染层类型，shared 声明出到测试树 `.test-dist/shared`，不写生产 `dist/`）、`npm run typecheck:dts`（对项目 `.d.ts` 用 `skipLibCheck=false` 检查重复声明；已接入 `npm run build`、CI 与 pre-push，单跑用于快速定位）、`npm run unused-exports`（按 import 图列出零消费与仅测试消费的导出，只统计不改代码）。
+- 本地 pre-push 钩子（不强制）：`git config core.hooksPath scripts/githooks` 启用后每次 push 前跑 `cargo xtask pre-push`（fmt → clippy 含 hm-ui wasm32 → lint-attrs → mod-cycles `--check` 模块环棘轮 → i18n-audit → golden-diff `--audit --full` → notices `--check` → `min-tests --run` 用例数下限）；`git push --no-verify` 可跳过一次；`scripts/pre-push.sh` 也可手动运行。共享开发机上先 `export HM_HEAVY=<全机锁脚本>`，重型步骤各自经它排锁。
+- 去 npm 进度：`cargo xtask de-npm-check` 列出仍受控的 `*.ts` / `*.mjs` / `package*.json` / `tsconfig*.json` 与工作流里的 npm 调用，全部为 0 才算完成（r15 去 npm 后应为 0）。
 
 ### 更新检查源
 
 启动后的 GitHub releases 更新检查默认关闭（仓库私有、无发行版；ROADMAP D3）。要启用，提供 `owner/repo` 形状的仓库名，二选一：
 
-- 构建期常量：`crates/hm-app/Cargo.toml` 的 `[package.metadata.hearthmate] update-repo`（hm-app 的 `build.rs` 读出后经 `HM_UPDATE_REPO` 编进二进制，随 `npm run tauri:build` 打进安装包，改后需重编；此前放在 `package.json` 的 `hearthmate.updateRepo`，2026-09-24 迁出）；
+- 构建期常量：`crates/hm-app/Cargo.toml` 的 `[package.metadata.hearthmate] update-repo`（hm-app 的 `build.rs` 读出后经 `HM_UPDATE_REPO` 编进二进制，随 `cargo tauri build` 打进安装包，改后需重编；此前放在 `package.json` 的 `hearthmate.updateRepo`，2026-09-24 迁出）；
 - 运行期覆盖：环境变量 `HEARTHMATE_UPDATE_REPO`（优先于构建期常量；填了非法值则明确关闭，不回落）。
 
 两者都为空或不合形状时维持现状：不发网、设置页更新开关呈禁用态。
 
 ### 安装包内容与体积
 
-`package.json` 已无生产依赖（`scripts/verify-production-build.mjs` 断言；2026-09-22 删除战棋模拟引擎 `@firestone-hs/simulate-bgs-battle`，`@firestone-hs/reference-data` 降为只供测试交叉核对的开发依赖）。运行时是 Tauri 的 WebView + Rust 宿主，`frontendDist` 装配（`scripts/stage-tauri-frontend.mjs`）只收 `dist/{renderer,shared}`，node_modules 不进安装包。
+仓库里已没有 `package.json` 与 node_modules（r15 去 npm；此前 2026-09-22 已删除战棋模拟引擎 `@firestone-hs/simulate-bgs-battle`）。运行时是 Tauri 的 WebView + Rust 宿主，`frontendDist`（`dist/tauri`）由 `cargo xtask stage-tauri` 只装配 hm-ui 产物（主窗页、悬浮层页与两个 WASM 包及样式 / 图标资源）。
 随包资源为 `locales/`、`data/`（其中两份卡库快照 `cards-snapshot-*.json.gz` 各有 3 MB 上限断言）与 `LICENSE` / `NOTICE` / `THIRD-PARTY-NOTICES.txt`。
-`THIRD-PARTY-NOTICES.txt` 由 `npm run notices:third-party`（cargo-about，msvc 目标的运行期依赖）生成并入库；外部依赖一变，`npm run build` 就会要求重新生成。
-WebView2 引导程序随包（`webviewInstallMode = embedBootstrapper`，约 +1.8 MB；没有 WebView2 运行时的机器装包时仍需联网下载运行时本体）。CI 出包后由 `scripts/check-installer-size.mjs` 断言 msi / nsis 各不超过 40 MiB，实际体积打印在 CI 日志里，首批实测后按实际收紧。
+`THIRD-PARTY-NOTICES.txt` 由 `cargo xtask notices`（cargo-about，msvc 目标的运行期依赖）生成并入库；外部依赖一变，`cargo xtask verify-production-build` 就会要求重新生成。
+WebView2 引导程序随包（`webviewInstallMode = embedBootstrapper`，约 +1.8 MB；没有 WebView2 运行时的机器装包时仍需联网下载运行时本体）。CI 出包后由 `cargo xtask installer-size` 断言 msi / nsis 各不超过 40 MiB，实际体积打印在 CI 日志里，首批实测后按实际收紧。
 
 ### 冒烟测试
 
-没有 `npm run smoke` 脚本；冒烟入口是安装后的可执行文件本身：`hearthmate.exe --smoke [--smoke-result=<绝对路径>]`（`crates/hm-app/src/smoke.rs`）。
+没有单独的 smoke 脚本；冒烟入口是安装后的可执行文件本身：`hearthmate.exe --smoke [--smoke-result=<绝对路径>]`（`crates/hm-app/src/smoke.rs`）。
 它在一次性临时 userData 里起主窗与悬浮层，**不**起常驻服务（托盘 / 热键 / 剪贴板 / 更新检查一律跳过，也不碰 `log.config`），
 等两个窗口的渲染层都发出 `renderer-ready`（上限 30 s）后写结果文件（`SMOKE_OK` 或 `SMOKE_FAIL <原因>`）并退出——白屏、入口脚本抛错、资源没打进包都会失败。
 CI 的 Windows 作业在出包后静默安装 NSIS 包、跑 `--smoke`、再用 `--replay` 跑一份真实竞技场金标，最后静默卸载并核对安装目录删净。
@@ -308,16 +302,16 @@ TypeScript 的 `tools/replay.ts` 随主进程归档到 `archive/electron-ts`。�
 ### 目录结构
 
 ```
-src/renderer/        主窗口 + 悬浮层界面（原生 TS，无框架；设置页的行由 shared/settingsMeta.SETTING_ROWS 生成）
-  src/tauri/api.ts   前端 → Rust 的调用桥（命令名与参数名由 hm-app 的 ipc 测试锁住）
-src/shared/          两侧共用的纯函数与类型（口径单源；overlay/ 下按 geometry / counters / bg / pop / fp 分片）
-  types.ts           唯一契约：Rust 结构体在 crates/hm-core/src/types.rs，ts_contract 测试比对字段集合
-src/test/            TS 门禁用例（渲染层 DOM / 共享层契约 / 工具链形状），编到 .test-dist/test/
+src/renderer/        只剩 hm-ui 的 trunk 原样拷用的样式表（styles/）、icons.svg 与皮肤图（assets/）；TS 渲染层 r15 已删
 crates/              Rust 工作区（见 docs/rust/00-架构与阶段.md）
   hm-core/           日志解析状态机、追踪器、视图模型、规则表
   hm-data/           卡牌库、战绩存储、云统计、竞技场与卡组库
   hm-memory/         只读内存读取（hm-app 进程内调用的 lib + 外部工具用的 bin HmReader，协议 v2，偏移表编译期内嵌）
   hm-app/            Tauri 宿主：窗口、设置、IPC 命令、悬浮层策略
+  hm-domain/         宿主侧业务逻辑（WP-2C 从 hm-app 下沉）
+  hm-contract/       宿主与 hm-ui 共用的 IPC 契约类型
+  hm-ui/             WASM 渲染层（Leptos CSR；主窗 r13、悬浮层 / 独立面板 r15 起出货；独立 cargo 工作区，trunk 构建）
+  hm-browser/        无头 Chrome 驱动的真层叠冒烟与测量（独立工作区；cascade-smoke-rs.yml）
   hm-golden/         金标回归（fixtures/golden 的整局回放对拍）
 data/rules/          外置规则表（奥秘条件 DSL、生成池等）
 fixtures/golden/     金标快照与日志原件（Rust 回归基准）
@@ -337,7 +331,7 @@ scripts/licenses/    cargo-about 的配置与模板（THIRD-PARTY-NOTICES.txt）
 
 ## English
 
-HearthMate is a local Hearthstone deck tracker for Windows, built with Rust + Tauri (renderer in plain TypeScript). The Electron/TypeScript main process was archived to the `archive/electron-ts` branch on 2026-09-22 and removed from the mainline. It parses the official game log files (`Power.log`, `Decks.log`, `LoadingScreen.log`, `Arena.log`) — the same mechanism used by HDT and Firestone — with **no Overwolf and no subscription**.
+HearthMate is a local Hearthstone deck tracker for Windows, built with Rust + Tauri (UI in Rust compiled to WebAssembly, `crates/hm-ui`). The Electron/TypeScript main process was archived to the `archive/electron-ts` branch on 2026-09-22 and removed from the mainline. It parses the official game log files (`Power.log`, `Decks.log`, `LoadingScreen.log`, `Arena.log`) — the same mechanism used by HDT and Firestone — with **no Overwolf and no subscription**.
 
 HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainment. The code is MIT-licensed ([LICENSE](LICENSE)); the license covers the code only. Card data and images are © Blizzard Entertainment, and the bundled Firestone data and online statistics endpoints are **not licensed and are for personal use only** — see [NOTICE](NOTICE).
 
@@ -368,9 +362,9 @@ HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainme
 
 ### Development
 
-Requires Node.js `26.8.1` (`.nvmrc`; `engines` is `>=26.8.1`), npm `11.19.0`, and a Rust toolchain pinned by `rust-toolchain.toml` (`x86_64-pc-windows-msvc` on Windows; a `x86_64-pc-windows-gnu` cross build with mingw-w64 elsewhere covers the standalone `HmReader.exe` from `crates/hm-memory/`, kept for external tools only). Since r13 the main window is WebAssembly (`crates/hm-ui`, see `docs/rust/main-window-switch.md`), which also needs `rustup target add wasm32-unknown-unknown` and `cargo install trunk --version 0.21.14 --locked`. The app itself links `hm-memory` as a library and reads memory on an in-process thread; no sidecar executable ships with the installer.
+Requires a Rust toolchain pinned by `rust-toolchain.toml` (`x86_64-pc-windows-msvc` on Windows; a `x86_64-pc-windows-gnu` cross build with mingw-w64 elsewhere covers the standalone `HmReader.exe` from `crates/hm-memory/`, kept for external tools only); Node.js / npm are no longer needed (removed in r15). The app itself links `hm-memory` as a library and reads memory on an in-process thread; no sidecar executable ships with the installer.
 
-`npm install && npm run build:ui && npm run build && npm run tauri:dev` runs the app: `npm run build:ui` builds the WASM main window into `crates/hm-ui/dist` and must run before `npm run build`, whose verify / stage step needs it while the main window is WASM (it skips itself when `tauri.conf.json` points the main window back at `renderer/index.html`); `npm run build` also stages `dist/tauri`, which `hm-app` embeds at compile time; `npm run tauri:build` produces the Windows installers. CI: `.github/workflows/ci.yml` runs lint / format / i18n audit / test / build for the TypeScript side on Ubuntu; `.github/workflows/rust.yml` runs a per-commit golden bless audit, fmt / clippy / test / coverage on Ubuntu, a `x86_64-pc-windows-gnu` cross clippy, and on Windows the tests plus `cargo tauri build` (msi + nsis) followed by a silent NSIS install, `--smoke`, a golden `--replay` and a silent uninstall; `.github/workflows/release.yml` checks that CI passed on the tagged commit and re-runs the golden bless audit over the full history before building a draft release; `.github/workflows/windows-verify.yml` adds real-machine unit tests and the standalone `HmReader.exe` artifact (manual / weekly / `v*` tags). An optional local pre-push hook is enabled with `git config core.hooksPath scripts/githooks`. Update checks stay off unless `update-repo` under `[package.metadata.hearthmate]` in `crates/hm-app/Cargo.toml` or the `HEARTHMATE_UPDATE_REPO` env var names an `owner/repo`. After dependency changes, regenerate `THIRD-PARTY-NOTICES.txt` with `npm run notices:third-party` (needs `cargo install cargo-about --locked --features cli`). Patch-day maintenance is described in `docs/rust/03-补丁日与规则维护.md`.
+`cargo tauri dev` runs the app (its `beforeDevCommand` runs `cargo xtask build-ui --dev`, `cargo xtask stage-tauri` and `cargo xtask verify-bundle`; `hm-app` embeds `dist/tauri` at compile time, so for a plain `cargo build` run `cargo xtask build-ui && cargo xtask stage-tauri` first — the main window and the overlay / panel windows are the two `crates/hm-ui` WASM bundles); `cargo tauri build` produces the Windows installers. CI: `.github/workflows/ci.yml` runs the i18n audit and the xtask frontend build chain on Ubuntu; `.github/workflows/rust.yml` runs a per-commit golden bless audit, fmt / clippy / test / coverage on Ubuntu, a `x86_64-pc-windows-gnu` cross clippy, and on Windows the tests plus `cargo tauri build` (msi + nsis) followed by a silent NSIS install, `--smoke`, a golden `--replay` and a silent uninstall; `.github/workflows/release.yml` checks that CI passed on the tagged commit and re-runs the golden bless audit over the full history before building a draft release; `.github/workflows/windows-verify.yml` adds real-machine unit tests and the standalone `HmReader.exe` artifact (manual / weekly / `v*` tags). An optional local pre-push hook is enabled with `git config core.hooksPath scripts/githooks`. Update checks stay off unless `update-repo` under `[package.metadata.hearthmate]` in `crates/hm-app/Cargo.toml` or the `HEARTHMATE_UPDATE_REPO` env var names an `owner/repo`. After dependency changes, regenerate `THIRD-PARTY-NOTICES.txt` with `cargo xtask notices` (needs `cargo install cargo-about --locked --features cli`). Patch-day maintenance is described in `docs/rust/03-补丁日与规则维护.md`.
 
 ### License
 

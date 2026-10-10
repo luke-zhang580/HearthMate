@@ -3,12 +3,12 @@
 HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR + trunk + 手写 wasm-bindgen 桥（仍经
 `window.__TAURI__`），依赖宿主共用的契约 crate `hm-contract`。批 0（r7-wasm0b）是骨架 + PoC 实测；**批 1**
 （WASM-BRIEF-w1）起是正式实现：主窗壳 M-00 + 反馈 M-09 + 公共卡牌部件 + 卡组页 M-03 / 竞技场页 M-07 /
-分享图 M-10（台账 `ir2/raw/C.md` §5.1）；**批 2**（r9）已完成状态页 M-01 / 首启 M-02 / 卡组库 M-04 / 组卡器 M-05 / 战绩页 M-06。批 1–2 均不切发布；**批 3**（r12）已合入设置页 / 皮肤单源 / 主窗投影；**r13 起主窗已切到本 crate 出货**（悬浮层 / 独立面板仍是 TS）。
+分享图 M-10（台账 `ir2/raw/C.md` §5.1）；**批 2**（r9）已完成状态页 M-01 / 首启 M-02 / 卡组库 M-04 / 组卡器 M-05 / 战绩页 M-06。批 1–2 均不切发布；**批 3**（r12）已合入设置页 / 皮肤单源 / 主窗投影；**r13 起主窗、r15 起悬浮层与独立面板都由本 crate 出货**，TS 主窗与 TS 悬浮层已在 r15 删除。
 
 **已接入构建、发布与 CI**（r13 w3-switch，[docs/rust/main-window-switch.md](../../docs/rust/main-window-switch.md)）：`tauri.conf.json`
-主窗 url 是 `index.html`，`beforeBuildCommand` / `beforeDevCommand` 第一步 `npm run build:ui`（`scripts/build-ui.mjs` 调 trunk），
-stage 把主窗包装进 `dist/tauri` 根；7 个 CI 作业装 wasm32 + trunk 0.21.14 并先出本 crate 的产物，`rust.yml` 的 `package` 出包作业
-（r15 从 windows 测试作业拆出）另跑两包体积门禁。主窗 url 改回 `renderer/index.html` 即回退到 TS 主窗（`build:ui` 与体积门禁都自动跳过，R13-X1）。本 crate 仍被根
+主窗 url 是 `index.html`，`beforeBuildCommand` / `beforeDevCommand` 是 `cargo xtask build-ui [--dev]`（调 trunk）→ `cargo xtask stage-tauri` →
+`cargo xtask verify-bundle`，stage 把主窗包与悬浮层包装进 `dist/tauri` 根；7 个 CI 作业装 wasm32 + trunk 0.21.14 并先出本 crate 的产物，`rust.yml` 的 `package` 出包作业
+（r15 从 windows 测试作业拆出）另跑两包体积门禁。r13 时「主窗 url 改回 `renderer/index.html` 即回退」（R13-X1）随 r15 删 TS 主窗取消，没有运行期回退。本 crate 仍被根
 `Cargo.toml` 的 `exclude` 排除，是自带 `[workspace]` 的独立工作区：根 `Cargo.lock` 与 `cargo test --workspace` 不含它（理由见
 `Cargo.toml` 头注释）。
 
@@ -49,7 +49,7 @@ stage 把主窗包装进 `dist/tauri` 根；7 个 CI 作业装 wasm32 + trunk 0.
 | `src/status.rs`                            | PoC          | 悬浮层包：状态页结论条（`?page=status`，帧耗时打点页）                                                                               |
 | `src/perf.rs`                              | PoC          | 帧驱动与打点，结果写 `#hm-perf` 隐藏节点（状态页 PoC 与悬浮层回放 `overlay/replay.rs` 共用）                                         |
 | `fixtures/*`                               | PoC / w4-d2  | 状态页样例帧 `status-frame.json`；悬浮层回放帧 `overlay-replay.ndjson`（w4-d2 产出，一行一帧；没有时用样例快照两帧交替）             |
-| `tools/measure.mjs`                        | PoC          | 实测驱动：体积 + Chromium 读帧耗时 + 每帧 DOM 变更数                                                                                 |
+| `tools/measure.mjs`                        | PoC          | 已删（r15 去 npm），由 `crates/hm-browser` 的 `hm-browser measure` 接替                                                   |
 
 无宿主时主窗的样例整帧是 `crates/hm-core/tests/fixtures/appstate.sample.json`（契约往返测试那份），由 `index.html`
 拷到 `dist/samples/`，不另存副本。
@@ -88,14 +88,14 @@ CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/
   - `HotkeyRow`（`hotkey.rs`）：`capture_keydown` / `hotkey_clash` / 注册失败提示；
   - `SkinEditor(children)`（`skin.rs` / `skin/`）：画廊 / 简单层即时预览 / 高级层校验导入导出 / 用户预设（命名走页内取名框 `feedback::prompt`，r13 w3-feedback-prompt；`window.prompt` 只在缺 `#hm-modal` 宿主节点时作退路）。
 - **主窗投影 `MainState`**（`src/app/frame.rs`）：主窗整帧解码只保留 14 个顶层字段——`seq` / `arena_revision` / `matches_revision` / `lang` / `settings` / `hs` / `cards_db` / `deck` / `opp` / `game` / `session` / `cloud` / `status` / `skin`；悬浮层 / 对局态的 18 个子树不解码（主窗包 gz 1 013 628 → 919 230 B）。页面要读投影外的字段时先在 `frame.rs` 加。
-- **两包体积门禁口径**（R12-X1 起进仓库）：上限、量法、步长 / 余量 / 预警比例、上次实测与每次改上限的理由都在 [`size-budget.json`](size-budget.json)（唯一来源，当前值以文件为准），校验 `node scripts/check-ui-size.mjs`（同口径 `cargo xtask ui-size`；CI 在 rust.yml 的 `package` 作业（tauri build + installer smoke (windows)）、release 档构建之后跑）：量法 GNU `gzip -9 -n` 的输出字节数；断言主窗 wasm 恰好一个、`overlay.html` 与悬浮层 JS / wasm 在位；超上限红、余量（上限 − 实测）不足 warnRatio × 该包 margin 时预警（当前 0.5：主窗 < 5 000 B、悬浮层 < 2 500 B）、比登记的上次实测涨超步长预警；实测比上限低超过步长时 `--update` 自动下调，上调只能手改预算文件并在 `history` 追加 reason + approvedBy（`--base <提交>` 核 history 只许追加）。产物须经 `npm run build:ui` 构建（release 档带 `--remap-path-prefix`，消掉随 worktree / 机器浮动的构建路径）；直调 trunk 的产物会被判「路径未映射、不作数」。
+- **两包体积门禁口径**（R12-X1 起进仓库）：上限、量法、步长 / 余量 / 预警比例、上次实测与每次改上限的理由都在 [`size-budget.json`](size-budget.json)（唯一来源，当前值以文件为准），校验 `cargo xtask ui-size`（JS 版 `check-ui-size.mjs` 已随 r15 去 npm 删除；CI 在 rust.yml 的 `package` 作业（tauri build + installer smoke (windows)）、release 档构建之后跑）：量法 GNU `gzip -9 -n` 的输出字节数；断言主窗 wasm 恰好一个、`overlay.html` 与悬浮层 JS / wasm 在位；超上限红、余量（上限 − 实测）不足 warnRatio × 该包 margin 时预警（当前 0.5：主窗 < 5 000 B、悬浮层 < 2 500 B）、比登记的上次实测涨超步长预警；实测比上限低超过步长时 `--update` 自动下调，上调只能手改预算文件并在 `history` 追加 reason + approvedBy（`--base <提交>` 核 history 只许追加）。产物须经 `npm run build:ui` 构建（release 档带 `--remap-path-prefix`，消掉随 worktree / 机器浮动的构建路径）；直调 trunk 的产物会被判「路径未映射、不作数」。
 - **`--base` 守卫（R13-X7）**：`--base <上一放行头>` 比较时除各包 `last`、`history` 追加与随 history 改动的 `max` 外**一字不许改**（`step` / `margin` / `roundTo` / `warnRatio` / 正则 / `companions` / `method` / 说明文字 / 新增包都算），逐处报改动路径；确需改规则在顶层 `ruleChanges` 追加 `{ date, path, reason, approvedBy }`（只许追加；path 写改动处或其上级）。基线提交里没有预算文件时明说「跳过 --base 比较」并记一条预警。静态校验 `max − last.gz > step` 记预警「应 --update 下调」。CI（rust.yml windows 作业）的上一放行头：推 `feat/rust-rewrite` 取推送前的分支头，其余取与 `origin/feat/rust-rewrite` 的 merge-base。**噪声**：同源、同映射的 release 构建主窗包 gz 仍浮动约 ±0.7 KB（r13 验收三份 1 114 846 / 1 115 444 / 1 114 771 B），远小于 margin / step；几百字节的涨落不能当作代码变化的证据。
 
 ## 批 4 / 5 悬浮层（r14，WASM-BRIEF-w4）
 
 r14 不切发布（出货 TS 悬浮层，hm-ui 悬浮层页由隐藏设置键 `overlayEngine = "wasm"` 试用）；**r15 已切换**（U1 一步到位）：
 试用开关与 TS 悬浮层（`src/renderer/overlay.html` + `overlay.entry.ts` 闭包）一并删除，悬浮层与 4 扇独立面板恒载本包的
-`overlay.html`（宿主 `windows.rs` 的 `OVERLAY_PAGE`），`build:ui` / stage / verify 不论主窗构建都构建、装配、核对本包产物。
+`overlay.html`（宿主 `windows.rs` 的 `OVERLAY_PAGE`），`cargo xtask build-ui` / `stage-tauri` / `verify-production-build` 恒构建、装配、核对本包产物。
 
 - **入口**：`overlay::page(params, ready)`（签名同 PoC，`lib.rs` 不改）。PoC 的 `DeckStore` / 宽松镜像类型 / 合成帧与
   `fixtures/deck-frame.json` 已删。模块与归属表见 `src/overlay/mod.rs` 头注释。
@@ -205,14 +205,14 @@ wasm-bindgen（`--target=web`）→ wasm-opt（参数相同）。两次 cargo �
 #### 测量包（W10）
 
 回放驱动（`src/overlay/replay.rs`，`?frames=N`）、状态页 PoC（`src/status.rs`，`?page=status`）与帧耗时打点
-（`src/perf.rs`，`#hm-perf`）在 cargo feature `replay` 后面，缺省不开：出货包（上面的命令、`npm run build:ui`、
+（`src/perf.rs`，`#hm-perf`）在 cargo feature `replay` 后面，缺省不开：出货包（上面的命令、
 `cargo xtask build-ui`）不带它们，`?frames=` / `?mode=` / `?warmup=` / `?interval=` 不起作用，`?page=status` 按悬浮层挂。
-原生单测（`cfg(test)`）照旧编译并跑它们的用例。`tools/measure.mjs` / `hm-browser measure` 量帧耗时要用测量包：
+原生单测（`cfg(test)`）照旧编译并跑它们的用例。`hm-browser measure`（替代已删的 `tools/measure.mjs`）量帧耗时要用测量包：
 
 ```bash
 cd <worktree>
-HM_UI_TARGET_DIR=<大盘>/hm-ui-target $HM_HEAVY node scripts/build-ui.mjs --measure --force
-# 同口径：cargo xtask build-ui --measure --force；直调 trunk 则是 trunk build --release --features replay
+HM_UI_TARGET_DIR=<大盘>/hm-ui-target $HM_HEAVY cargo xtask build-ui --measure
+# 直调 trunk 则是 trunk build --release --features replay
 ```
 
 测量包同样落 `dist/`，悬浮层包体积不作数（多出回放 / 打点，`check-ui-size` 会超限）；量体积、`stage-tauri` 出货前不带
@@ -241,10 +241,10 @@ cd <worktree>/crates/hm-ui
 ls -l dist/*.wasm dist/*.js
 gzip -9 -n -c dist/hm-ui-[0-9a-f]*_bg.wasm | wc -c   # 主窗包 gzip 后字节数
 gzip -9 -n -c dist/hm-ui-overlay_bg.wasm | wc -c     # 悬浮层包
-node tools/measure.mjs --sizes-only                  # 逐文件 raw / gzip / brotli
+../hm-browser/target/debug/hm-browser measure --sizes-only   # 逐文件 raw / gzip / brotli（先 cargo build --manifest-path ../hm-browser/Cargo.toml）
 ```
 
-分包后两个包各量各的（`measure.mjs` 的「wasm gzip 合计」把两个包加在一起，只作参考）；阈值由 ui-gate 按包设
+分包后两个包各量各的（测量工具（原 `measure.mjs`，现 `hm-browser measure`）的「wasm gzip 合计」把两个包加在一起，只作参考）；阈值由 ui-gate 按包设
 （w-size 报告 §10.8 与 w-size-apply 报告的实测修订），下面 600 KB 的合包预算已不适用。
 
 预算参考台账 §4.3：**wasm gz ≤ 600 KB ⚑**（估计 Leptos 基线 150–400 KB gz；serde_json 与 Leptos 自带的 server_fn
@@ -252,16 +252,16 @@ node tools/measure.mjs --sizes-only                  # 逐文件 raw / gzip / br
 
 ### 4. 帧耗时
 
-先出**测量包**（上文「测量包（W10）」：`node scripts/build-ui.mjs --measure --force`）；出货包里没有回放驱动与
+先出**测量包**（上文「测量包（W10）」：`cargo xtask build-ui --measure`）；出货包里没有回放驱动与
 `#hm-perf`，场景会一直等到超时。
-用 `scripts/cascade-smoke` 同款 playwright-core（1.61.1）与 Chromium（本机 `~/.cache/ms-playwright/chromium-1228`），
-仓库 node_modules 里没有 playwright-core，借审阅工具 D2 已装好的那份（`<审阅工具>` 指仓库外的 `hm-review-shots` 目录，`<审阅归档>` 指仓库外的审阅归档根目录）：
+用 `crates/hm-browser`（无头 Chrome 经 CDP，chromiumoxide；替代已删的 `tools/measure.mjs` 与 playwright-core），
+Chrome 由 `HM_CHROMIUM` 指定（未设时在 PATH 里找 chrome / chromium；`<审阅归档>` 指仓库外的审阅归档根目录）：
 
 ```bash
 cd <worktree>
-HM_PLAYWRIGHT_CORE=<审阅工具>/D2/node_modules/playwright-core \
-HM_CHROMIUM=$HOME/.cache/ms-playwright/chromium-1228/chrome-linux/chrome \
-$HM_HEAVY node crates/hm-ui/tools/measure.mjs --runs 3 \
+cargo build --manifest-path crates/hm-browser/Cargo.toml
+HM_CHROMIUM=<chrome 可执行文件> \
+$HM_HEAVY crates/hm-browser/target/debug/hm-browser measure --dist crates/hm-ui/dist --runs 3 \
   --out <审阅归档>/hearthmate-2026-09-23/impl/r7/hm-ui-perf.json
 ```
 

@@ -14,12 +14,12 @@ case，跑 hm-core / hm-data，与这里的 JSON 逐字节比对。
 ```text
 HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm   # 1. 把当前 Rust 产出写回 power/<case>/vm.json（meta.records 的 case 连带 records.json）
 HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test power_events # 1'. 解析器事件口径变了时写回 events.jsonl（raw 放行）
-node scripts/golden-diff-check.mjs '[kinds:]path' …           # 2. 与 HEAD 逐路径求差，只放行允许清单
+cargo xtask golden-diff '[kinds:]path' …                      # 2. 与 HEAD 逐路径求差，只放行允许清单
 cargo test -p hm-golden --test tracker_vm                     # 3. 不带开关重跑，必须全绿
 ```
 
 - 写回用 `hm_golden::canonical_json_file`，与初版导出器的 canonical JSON 逐字节同口径；
-- `golden-diff-check` 的规则写法、`added` / `removed` / `changed` / `reordered` 的含义见脚本头注释；
+- `cargo xtask golden-diff` 的规则写法、`added` / `removed` / `changed` / `reordered` 的含义见 `xtask/src/tasks/golden_diff.rs` 头注释；
   改口径（而不是加字段）的轮次必须显式写出 `changed`（缺省值的键不出现，常要连带 `removed`）；
 - **只换序的数组写 `reordered:<数组路径>`**（r13-xtask ⑤）：路径精确指向数组本身（可带 `[*]`，如
   `reordered:rows[*].cards`，不命中子树），改前改后长度相同、元素的多重集合相同（逐元素判等，对象
@@ -28,7 +28,7 @@ cargo test -p hm-golden --test tracker_vm                     # 3. 不带开关�
   或照旧显式写规则。此前换序只能写 `added+removed+changed:<数组>`，等于整棵子树任意改都放行（r10b
   的 `secrets.candidates`）。`reordered` 是新种类、不改变既有三种的口径，历史提交按各自提交里的清单
   审计结论不变，无需 `AUDIT.waive`；
-  - 两版实现（`scripts/golden-diff-check.mjs` 与 `cargo xtask golden-diff`）同口径，各有同组样本的单测；
+  - 实现只剩 `cargo xtask golden-diff`（JS 版 `scripts/golden-diff-check.mjs` 已随 r15 去 npm 删除，删前两版同口径对拍）；
 - bless 不是门禁的一部分：它跳过比对直接写工作区，由人看 `git diff` 与核对结论决定收不收，
   提交信息里写明允许清单与理由；
 - 其它 kind（deckstring / rules / matches / arena / cloud / time / counters）目前没有 bless 开关，
@@ -39,11 +39,11 @@ cargo test -p hm-golden --test tracker_vm                     # 3. 不带开关�
 `.github/workflows/rust.yml` 的 `golden-audit` 作业在每次 push / PR 上跑
 
 ```text
-node scripts/golden-diff-check.mjs --audit --pr-base <PR base> --push-before <push before> --branch <分支>
+cargo xtask golden-diff --audit --pr-base <PR base> --push-before <push before> --branch <分支>
 ```
 
 发版时 `.github/workflows/release.yml` 的 `golden-audit` 作业再独立跑一遍全部历史
-（`node scripts/golden-diff-check.mjs --audit --full`），`build` 等它通过才出包（IR2-B-01）。
+（`cargo xtask golden-diff --audit --full`），`build` 等它通过才出包（IR2-B-01）。
 
 - **范围**：PR 是 base 之后的提交（快速反馈）；push（含首推）是**全部历史**——不看 `before`、
   不排除任何分支。清单引入之前的提交按历史 bless 跳过，合并提交只审自己产生的改动，所以整段
@@ -103,7 +103,7 @@ node scripts/golden-diff-check.mjs --audit --pr-base <PR base> --push-before <pu
   ```
 
 - 每一轮 bless **覆盖重写**整份 `BLESS.allow`，只写这一轮的规则；历史看 `git log -p BLESS.allow`
-  与提交信息。本地推送前可先跑 `node scripts/golden-diff-check.mjs --audit --base origin/<目标分支>`：
+  与提交信息。本地推送前可先跑 `cargo xtask golden-diff --audit --base origin/<目标分支>`：
   逐个核对 `origin/<目标分支>..HEAD` 的提交，工作区里未提交的金标改动按「下一个提交」一并核对。
 
 ## 目录
