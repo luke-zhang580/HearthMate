@@ -67,6 +67,10 @@ pub enum CheckFn {
     W14,
     W15,
     W16,
+    W17,
+    W18,
+    W19,
+    W20,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -231,6 +235,31 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::W16,
     },
+    // ovl-pre-1 四项（r15a A 组，悬浮层切默认 WASM 前）补真 DOM 场景（见 [`super::wovl`] 的子模块 ovlpre1）
+    Check {
+        id: "A10-W-17",
+        title: "WASM 悬浮层 html[lang] 跟帧（ovl-pre-1 ①）：中文首帧不重写；推 en-US 帧后 lang / --hm-font / 文案随帧换，同值与空串不写，切回复原",
+        needs_settings_schema: false,
+        run: CheckFn::W17,
+    },
+    Check {
+        id: "A10-W-18",
+        title: "WASM 悬浮层样式换代（ovl-pre-1 ②）：开 / 关强制配色、换语言后对手手牌标记胶囊重排不压盖，卡组 / 对手副标题重删不溢出",
+        needs_settings_schema: false,
+        run: CheckFn::W18,
+    },
+    Check {
+        id: "A10-W-19",
+        title: "WASM 悬浮层战棋副标题补量（ovl-pre-1 ③）：样式表落定 / 开强制配色换代后清掉旧摘除数，chip 数同当场重画",
+        needs_settings_schema: false,
+        run: CheckFn::W19,
+    },
+    Check {
+        id: "A10-W-20",
+        title: "WASM 悬浮层 tip 跟随锚点（ovl-pre-1 ④）：悬停手牌第 3 行，打出第 1 张后 tip 按新矩形落位；行被摘 / 面板关掉后 tip 收起",
+        needs_settings_schema: false,
+        run: CheckFn::W20,
+    },
 ];
 
 impl Smoke {
@@ -272,6 +301,10 @@ impl Smoke {
             CheckFn::W14 => self.w14().await,
             CheckFn::W15 => self.w15().await,
             CheckFn::W16 => self.w16().await,
+            CheckFn::W17 => self.w17().await,
+            CheckFn::W18 => self.w18().await,
+            CheckFn::W19 => self.w19().await,
+            CheckFn::W20 => self.w20().await,
         }
     }
 

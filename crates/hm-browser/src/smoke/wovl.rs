@@ -21,6 +21,10 @@ use crate::browser::{sleep, Ctx, PageOpts, Tab, R};
 use crate::jobj;
 use crate::json::J;
 
+/// ovl-pre-1 四项的真 DOM 场景（A10-W-17 ～ 20）：子模块，复用本模块私有的起页 / 推帧 / 稳定助手与探针。
+#[path = "wovl_ovlpre1.rs"]
+mod ovlpre1;
+
 /// WASM 悬浮层页（相对 frontendDist；同 xtask `main_window::OVERLAY_PAGE_WASM`）。
 pub const OVERLAY_PAGE_WASM: &str = "overlay.html";
 const REPLAY: &str = "crates/hm-ui/fixtures/overlay-replay.ndjson";
