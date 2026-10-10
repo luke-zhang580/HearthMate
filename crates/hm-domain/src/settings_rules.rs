@@ -191,9 +191,6 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("settingsVersion", SettingKind::Version),
     // WP-4F / F1-08：国服官网卡库兜底（缺省关）
     ("cnCardsFallback", SettingKind::Bool),
-    // r14-ovl-trial：悬浮层引擎试用开关（隐藏键，`ui_schema::HIDDEN_SETTING_KEYS`；宿主建悬浮层 / 面板窗时读，
-    // `windows::overlay_page_choice`）
-    ("overlayEngine", SettingKind::Enum),
     // r15 外审 UI2：主窗几何（隐藏键；宿主在关窗 / 退出时记、启动时按工作区夹取复位，`windows::place_main_window`）
     ("mainWinBounds", SettingKind::Bounds),
 ];
@@ -235,8 +232,6 @@ pub fn setting_enum_values(key: &str) -> Option<&'static [&'static str]> {
         "skinClassScheme" => &["wow", "frame"],
         "skinSemanticScheme" => &["default", "deuteranopia", "tritanopia", "high-contrast"],
         "uiMode" => &["normal", "expert"],
-        // 契约 `OverlayEngine`（r14 悬浮层试用开关）
-        "overlayEngine" => &["ts", "wasm"],
         _ => return None,
     })
 }
@@ -1046,7 +1041,9 @@ pub fn read_settings_version(raw: &Map<String, Value>) -> i64 {
 ///
 /// - `showBgSim`：战棋战斗胜率估算开关。模拟不移植（ROADMAP R1），D-5（2026-09-23）连同
 ///   `BgVM.sim*` 契约一并删除。
-pub const RETIRED_SETTING_KEYS: &[&str] = &["showBgSim"];
+/// - `overlayEngine`：r14 的 WASM 悬浮层试用开关（`ts` / `wasm`，只能手改 settings.json）。r15 起悬浮层与独立面板
+///   恒为 hm-ui，开关连同契约 `OverlayEngine`、TS 悬浮层一并删除（U1 一步到位）；r14 起每次落盘都写过它，这里点名丢弃。
+pub const RETIRED_SETTING_KEYS: &[&str] = &["showBgSim", "overlayEngine"];
 
 /// 版本高于当前时保留的未知键（TS `collectUnknownSettings`）；[`RETIRED_SETTING_KEYS`] 一律不留。
 #[must_use]
