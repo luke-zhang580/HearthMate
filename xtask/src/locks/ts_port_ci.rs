@@ -1,0 +1,558 @@
+//! 删 TS 前补锁（r15 tsport-a）：`a559ba34`（prep/r15-stack 基线）之后在 `src/test/ciWorkflows.test.ts`、
+//! `uiSizeBudget.test.ts`、`sharedModules.test.ts` 里新增或改动、xtask / Rust 侧又没有对应的断言，赶在 TS 用例
+//! 整体删除前移到这里。每条用例的文档注释写原 TS 用例名；逐条分类见
+//! `review-archive/hearthmate-2026-09-23/impl/r15/reports/tsport.md` 的「tsport-a」节。
+//!
+//! - **工作流锁**按文本切块（同 TS：xtask 不依赖 YAML 解析器）：作业 = `jobs:` 之后两格缩进的 `<id>:` 行起的块，
+//!   步骤 = 六格缩进的 `- ` 行起的块；只锁关键行。
+//! - 一律按「去 npm 之后」仍成立来写：不断言 setup-node / npm 步骤；`build:ui` / `stage:tauri` 认 npm 与
+//!   `cargo xtask`（含别名）两种写法；体积门禁只认 xtask 那一步（JS 那步随 r15-de-npm 删，xtask 那步届时去掉
+//!   步骤名里的「(xtask)」，两种名字都认）；作业数改成「必含这些作业」的名单，不锁总数；ci.yml 在不在都成立。
+//! - 读的是工作流 / TOML / JSON；只有密钥占位符一条读 `.rs` 的常量行（跨 crate 的副本，xtask 调不到生产入口）。
+
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+
+use super::{files_with_ext, must, must_not, read_raw, root};
+use crate::util::{js_re, read_text};
+
+const RUST_YML: &str = ".github/workflows/rust.yml";
+const RELEASE_YML: &str = ".github/workflows/release.yml";
+const SMOKE_RS_YML: &str = ".github/workflows/cascade-smoke-rs.yml";
+const CI_YML: &str = ".github/workflows/ci.yml";
+
+/// ci-gate 必需项来自这几份工作流的全部作业（NEW-GW-01：2026-10-10 用户裁定 Rust 版真层叠冒烟转必过，
+/// 连同同文件的 hm-browser 门禁一起进清单）。ci.yml 去 npm 后可能整份删除：不存在就跳过，另两份必须在。
+const CI_GATE_WORKFLOWS: [&str; 3] = [CI_YML, RUST_YML, SMOKE_RS_YML];
+
+/// `.github/workflows/*.yml` / `*.yaml`（相对仓库根，排序）。
+fn workflow_files() -> Vec<String> {
+    let dir = root().join(".github/workflows");
+    let mut out: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|err| panic!("{}：{err}", dir.display()))
+        .map(|e| {
+            e.expect("目录项")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|f| f.ends_with(".yml") || f.ends_with(".yaml"))
+        .map(|f| format!(".github/workflows/{f}"))
+        .collect();
+    out.sort();
+    assert!(out.len() >= 3, "只找到 {} 份工作流，扫描不作数", out.len());
+    out
+}
+
+/// 作业块（同 TS `jobBlocks`）：`jobs:` 之后按两格缩进的 `<id>:` 行切，返回（id, 块原文）。
+fn job_blocks(text: &str) -> Vec<(String, String)> {
+    let at = text.find("\njobs:\n").expect("工作流没有顶层 jobs:");
+    let head = js_re(r"^ {2}([A-Za-z0-9_-]+):\s*$");
+    let mut jobs: Vec<(String, Vec<&str>)> = Vec::new();
+    for line in text[at + "\njobs:\n".len()..].split('\n') {
+        if let Some(c) = head.captures(line) {
+            jobs.push((c[1].to_string(), Vec::new()));
+        }
+        if let Some((_, lines)) = jobs.last_mut() {
+            lines.push(line);
+        }
+    }
+    jobs.into_iter()
+        .map(|(id, lines)| (id, lines.join("\n")))
+        .collect()
+}
+
+/// [`job_blocks`] 结果里的某个作业块；找不到就 panic（列出现有作业）。
+fn block_of<'a>(jobs: &'a [(String, String)], rel: &str, id: &str) -> &'a str {
+    if let Some((_, block)) = jobs.iter().find(|(i, _)| i == id) {
+        return block;
+    }
+    let ids: Vec<&str> = jobs.iter().map(|(i, _)| i.as_str()).collect();
+    panic!("{rel} 没有作业 {id}（现有：{}）", ids.join(", "));
+}
+
+/// 某份工作流里的某个作业块。
+fn job(rel: &str, id: &str) -> String {
+    block_of(&job_blocks(&read_raw(rel)), rel, id).to_string()
+}
+
+/// 步骤块（同 TS `stepBlocks`）：按六格缩进的 `- ` 行切；第 0 块是作业头（runs-on / permissions 等）。
+fn step_blocks(job: &str) -> Vec<String> {
+    let mut out: Vec<Vec<&str>> = vec![Vec::new()];
+    for line in job.split('\n') {
+        if line.starts_with("      - ") {
+            out.push(Vec::new());
+        }
+        if let Some(block) = out.last_mut() {
+            block.push(line);
+        }
+    }
+    out.into_iter().map(|lines| lines.join("\n")).collect()
+}
+
+/// 作业的 check-run 名：作业级 `name:`（四格缩进），没有就是作业 id。
+fn check_run_name(id: &str, job: &str) -> String {
+    js_re(r"(?m)^ {4}name:[ \t]*(.+?)[ \t]*$")
+        .captures(job)
+        .map_or_else(|| id.to_string(), |c| c[1].to_string())
+}
+
+/// 去掉整行注释（`^\s*#`）后的正文。
+fn uncommented(text: &str) -> String {
+    text.split('\n')
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `found`（`<工作流>#<作业 id>`）必须含 `want` 列出的全部作业。
+fn must_include(found: &BTreeSet<String>, want: &[(&str, &[&str])], what: &str) {
+    for (rel, ids) in want {
+        for id in *ids {
+            let key = format!("{rel}#{id}");
+            assert!(found.contains(&key), "{what}：缺 {key}（实际：{found:?}）");
+        }
+    }
+}
+
+/// ciWorkflows「跑 cargo 的作业都先显式装 rust-toolchain.toml 钉的工具链（windows-verify 原先靠 rustup 自动安装）」。
+/// a559ba34 之后作业数 11 → 13（rust.yml 的 package：外审 C1 出包从 windows 拆出；cascade-smoke-rs.yml 的
+/// hm-browser：外审 R3）。总数改成「必含」名单：ci.yml check、JS 版 cascade-smoke、windows-verify test 去 npm
+/// 时可能删除或改写，不点名，但只要还跑 cargo 就照样受这条约束。
+#[test]
+fn cargo_jobs_install_pinned_toolchain_first() {
+    // build:ui / build:sidecar（npm 写法）经 trunk / cargo 编 Rust，同样算「跑 cargo」；xtask 写法本身带 `cargo `
+    let runs_cargo = js_re(r"run:[^\n]*((?-u:\b)cargo |build:sidecar|build:ui)");
+    let action = js_re(r"uses:\s*dtolnay/rust-toolchain@");
+    let pinned = js_re(r"toolchain:\s*\$\{\{ steps\.toolchain\.outputs\.channel \}\}");
+    let mut found = BTreeSet::new();
+    for rel in workflow_files() {
+        for (id, job) in job_blocks(&read_raw(&rel)) {
+            let steps = step_blocks(&job);
+            let Some(first) = steps.iter().position(|b| runs_cargo.is_match(b)) else {
+                continue;
+            };
+            let channel = steps.iter().position(|b| b.contains("sed -n 's/^channel"));
+            let install = steps
+                .iter()
+                .position(|b| action.is_match(b) && pinned.is_match(b));
+            match (channel, install) {
+                (Some(c), Some(i)) if i > c => {
+                    assert!(i < first, "{rel} {id}：cargo 跑在装工具链之前");
+                }
+                _ => panic!("{rel} {id}：没按 rust-toolchain.toml 装工具链"),
+            }
+            found.insert(format!("{rel}#{id}"));
+        }
+    }
+    must_include(
+        &found,
+        &[
+            (
+                RUST_YML,
+                &[
+                    "golden-audit",
+                    "linux",
+                    "windows-clippy",
+                    "windows",
+                    "package",
+                ][..],
+            ),
+            (RELEASE_YML, &["build"][..]),
+            (".github/workflows/windows-verify.yml", &["deps-audit"][..]),
+            (".github/workflows/bench.yml", &["bench"][..]),
+            (SMOKE_RS_YML, &["hm-browser", "cascade-smoke-rs"][..]),
+        ],
+        "跑 cargo 的作业",
+    );
+}
+
+/// ciWorkflows「r13 w3-switch：先装配 dist/tauri 的作业都装 wasm32 目标与钉版 trunk，并先出 hm-ui 产物」。
+/// a559ba34 之后作业数 8 → 9（rust.yml 的 package）。总数改成「必含」名单（ci.yml check、JS 版 cascade-smoke、
+/// windows-verify test 不点名）；`build:ui` / `stage:tauri` 认 npm 与 `cargo xtask`（含别名）两种写法。
+/// tauri.conf.json 的 beforeBuildCommand 由 `repo_locks::bundling_stages_the_frontend` 锁，这里不重复。
+#[test]
+fn ui_assembling_jobs_install_wasm32_and_pinned_trunk_first() {
+    let trunk_toml = read_raw("crates/hm-ui/Trunk.toml");
+    let pinned = js_re(r#"(?m)^trunk-version\s*=\s*">=([0-9.]+)""#)
+        .captures(&trunk_toml)
+        .map(|c| c[1].to_string())
+        .expect("crates/hm-ui/Trunk.toml 缺 trunk-version");
+    let install_trunk = format!("cargo install trunk --version {pinned} --locked");
+    // JS `npm run build(?![:\w-])`：先行断言改写成消耗一个字符或到结尾
+    let needs_ui =
+        js_re(r"run:[^\n]*(npm run build(?:[^:A-Za-z0-9_-]|$)|stage[:-]tauri|cargo tauri build)");
+    let action = js_re(r"uses:\s*dtolnay/rust-toolchain@");
+    let wasm = js_re(r"targets:[^\n]*wasm32-unknown-unknown");
+    let build_ui = js_re(r"run:[^\n]*(npm run build:ui|cargo xtask build[-:]ui)(?-u:\b)");
+    let mut found = BTreeSet::new();
+    for rel in workflow_files() {
+        for (id, job) in job_blocks(&read_raw(&rel)) {
+            let steps = step_blocks(&job);
+            let Some(first) = steps.iter().position(|b| needs_ui.is_match(b)) else {
+                continue;
+            };
+            let before = &steps[..first];
+            assert!(
+                before
+                    .iter()
+                    .any(|b| action.is_match(b) && wasm.is_match(b)),
+                "{rel} {id}：装配前没装 wasm32-unknown-unknown 目标"
+            );
+            assert!(
+                before.iter().any(|b| b.contains(&install_trunk)),
+                "{rel} {id}：装配前没按 Trunk.toml 钉的 {pinned} 装 trunk"
+            );
+            // cargo tauri build 由 beforeBuildCommand 自己先出 hm-ui；其余装配步骤之前要先跑 build-ui
+            if !steps[first].contains("cargo tauri build") {
+                assert!(
+                    before.iter().any(|b| build_ui.is_match(b)),
+                    "{rel} {id}：装配 dist/tauri 之前没跑 build-ui"
+                );
+            }
+            found.insert(format!("{rel}#{id}"));
+        }
+    }
+    must_include(
+        &found,
+        &[
+            (
+                RUST_YML,
+                &["linux", "windows-clippy", "windows", "package"][..],
+            ),
+            (RELEASE_YML, &["build"][..]),
+            (SMOKE_RS_YML, &["cascade-smoke-rs"][..]),
+        ],
+        "先装配 dist/tauri 的作业",
+    );
+}
+
+/// rust.yml package 作业里 xtask 版「hm-ui size budget」那一步的下标（恰好一步）。
+/// 并存期名字带「(xtask)」，r15-de-npm 删 JS 那步后改回「hm-ui size budget」：两种都认，但必须跑 `cargo xtask ui-size`。
+fn xtask_size_gate(steps: &[String]) -> usize {
+    let named = js_re(r"(?m)^ {6}- name: hm-ui size budget( \(xtask\))?$");
+    let xtask = js_re(r"cargo xtask (check-)?ui-size(?-u:\b)");
+    let hits: Vec<usize> = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| named.is_match(b) && xtask.is_match(b))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(
+        hits.len(),
+        1,
+        "rust.yml package 作业应恰有一步跑 cargo xtask ui-size 的「hm-ui size budget」，找到 {hits:?}"
+    );
+    hits[0]
+}
+
+/// ciWorkflows「R12-X1：rust.yml 的 package 作业在 release 档 build:ui 之后跑 hm-ui 体积门禁（Git Bash 的 GNU gzip）」。
+/// a559ba34 之后从 windows 作业搬到 package 作业（外审 C1）；改锁 xtask 版（JS 版 `node scripts/check-ui-size.mjs`
+/// 与 `npm run build:ui` 那两步随 r15-de-npm 删）。
+#[test]
+fn package_job_size_gate_runs_after_release_build_ui() {
+    let steps = step_blocks(&job(RUST_YML, "package"));
+    // release 档：`cargo xtask build-ui` 不带 `--dev`（debug 档不代表体积）
+    let build_re = js_re(r"\n\s+run: cargo xtask build[-:]ui([^\n]*)");
+    let build = steps.iter().position(|b| {
+        build_re
+            .captures(b)
+            .is_some_and(|c| !c[1].contains("--dev"))
+    });
+    let size = xtask_size_gate(&steps);
+    let build = build.expect("package 作业没有 release 档的 cargo xtask build-ui");
+    assert!(
+        size > build,
+        "hm-ui 体积门禁要跑在 release 档 build-ui 之后"
+    );
+    must(
+        &steps[size],
+        r"\n\s+shell: bash\n",
+        "量法是 GNU gzip -9 -n：Windows runner 上走 Git Bash",
+    );
+}
+
+/// ciWorkflows「R13-X7：package 作业的体积门禁带 --base <上一放行头>（推放行分支取 before，其余取与放行分支的
+/// merge-base）」。a559ba34 之后从 windows 作业搬到 package 作业；体积那一步改锁 xtask 版。
+#[test]
+fn package_job_size_gate_compares_with_previous_release_head() {
+    let steps = step_blocks(&job(RUST_YML, "package"));
+    // merge-base 与 git show 基线提交里的预算文件都要完整历史
+    let checkout = steps
+        .iter()
+        .find(|b| js_re(r"uses:\s*actions/checkout@").is_match(b))
+        .expect("package 作业没有 checkout");
+    must(
+        checkout,
+        r"\n\s+fetch-depth:\s*0\n",
+        "package 作业要 fetch-depth: 0（--base 要历史）",
+    );
+    let resolve = steps
+        .iter()
+        .position(|b| js_re(r"\n\s+id: sizebase\n").is_match(b))
+        .expect("package 作业没有 id: sizebase 的步骤");
+    let size = xtask_size_gate(&steps);
+    assert!(size > resolve, "先算上一放行头，再跑体积门禁");
+    let r = &steps[resolve];
+    must(
+        r,
+        r"PUSH_BEFORE: \$\{\{ github\.event\.before \}\}",
+        "before 经 env 传",
+    );
+    must(r, r"rel=feat/rust-rewrite\n", "放行分支");
+    must(
+        r,
+        r#"\[ "\$BRANCH" = "\$rel" \]"#,
+        "只有推放行分支本身才取 before",
+    );
+    must(
+        r,
+        r#"git merge-base HEAD "refs/remotes/origin/\$rel""#,
+        "其余取 merge-base",
+    );
+    must(r, r#"echo "base=\$base" >> "\$GITHUB_OUTPUT""#, "输出 base");
+    must(
+        r,
+        r"::warning title=hm-ui size budget::算不出上一放行头",
+        "算不出时告警",
+    );
+    let sz = &steps[size];
+    must(
+        sz,
+        r"SIZE_BASE: \$\{\{ steps\.sizebase\.outputs\.base \}\}",
+        "SIZE_BASE 经 env 传",
+    );
+    must(sz, r#"args=\(--base "\$SIZE_BASE"\)"#, "带 --base");
+    must(
+        sz,
+        r#"cargo xtask (check-)?ui-size "\$\{args\[@\]\}""#,
+        "参数传给 xtask ui-size",
+    );
+    // 预警（含「基线无预算文件、--base 没有生效」）进注解；退出码照 xtask 的
+    must(sz, r"grep -F '预警：'", "预警进注解");
+    must(
+        sz,
+        r"::warning title=hm-ui size budget( \(xtask\))?::",
+        "注解标题",
+    );
+    must(sz, r#"\n\s+exit "\$rc"\n?"#, "退出码照 xtask 的");
+    // 事件字段只经 env 传，脚本里不直接内插表达式（分支名可被推送者控制）
+    for b in [r, sz] {
+        let at = b.find("run: |").expect("步骤没有多行 run: |");
+        must_not(&b[at..], r"\$\{\{", "run 脚本里不许直接内插 ${{ … }}");
+    }
+    // 不在预算文件里记 releasedAt（被检的改动能顺手改掉自己的基线）
+    assert!(!read_raw("crates/hm-ui/size-budget.json").contains("releasedAt"));
+}
+
+/// ciWorkflows「E1-04：发版先断言 tag 指向的提交上 ci.yml / rust.yml / cascade-smoke-rs.yml 全部作业已绿，清单与作业名同步」。
+/// a559ba34 之后：清单加 cascade-smoke-rs.yml 两个作业（NEW-GW-01），两个 check-run 名写死，必需作业不许
+/// continue-on-error、名字不带 optional。ci.yml 去 npm 后若整份删除，清单随之少「check」，本用例不必改。
+#[test]
+fn release_ci_gate_lists_every_gate_workflow_job() {
+    let release = read_raw(RELEASE_YML);
+    let jobs = job_blocks(&release);
+    let gate = block_of(&jobs, RELEASE_YML, "ci-gate");
+    must(gate, r"checks:\s*read", "ci-gate 要 checks: read");
+    must(
+        gate,
+        r#"gh api --paginate "repos/\$GH_REPO/commits/\$sha/check-runs"#,
+        "ci-gate 按 tag 指向的提交查 check-runs",
+    );
+    must_not(
+        gate,
+        r"actions/checkout@|npm |cargo ",
+        "ci-gate 只读 API，不跑门禁",
+    );
+    must(
+        block_of(&jobs, RELEASE_YML, "build"),
+        r"\n\s+needs:\s*\[ci-gate, golden-audit\]\n",
+        "CI 不绿就不开 windows 出包",
+    );
+    // 必需项清单 = CI_GATE_WORKFLOWS 全部作业的 check-run 名
+    let open = "done <<'EOF'\n";
+    let start = gate.find(open).expect("找不到必需项清单") + open.len();
+    let mut required = Vec::new();
+    let mut closed = false;
+    for line in gate[start..].split('\n') {
+        let t = line.trim();
+        if t == "EOF" {
+            closed = true;
+            break;
+        }
+        if !t.is_empty() {
+            required.push(t.to_string());
+        }
+    }
+    assert!(closed, "必需项清单没有 EOF 收尾");
+    required.sort();
+    let mut expected = Vec::new();
+    for rel in CI_GATE_WORKFLOWS {
+        if rel == CI_YML && !root().join(rel).is_file() {
+            continue;
+        }
+        for (id, job) in job_blocks(&read_raw(rel)) {
+            expected.push(check_run_name(&id, &job));
+        }
+    }
+    expected.sort();
+    assert_eq!(
+        required, expected,
+        "作业改名 / 增删后要同步 release.yml 的 ci-gate 清单"
+    );
+    // 两个冒烟相关的 check-run 名写死：改名要同步 GitHub 分支保护的必需检查
+    for name in [
+        "cascade smoke (hm-browser)",
+        "hm-browser (fmt + clippy + test)",
+    ] {
+        assert!(
+            required.iter().any(|r| r == name),
+            "清单缺「{name}」：{required:?}"
+        );
+    }
+    // 必需作业不许作业级 continue-on-error；cascade-smoke-rs.yml 连步骤级也不许（转必过前三步各自
+    // continue-on-error，断言红了不拦）。rust.yml linux 作业覆盖率那一步是有意的步骤级例外
+    for rel in CI_GATE_WORKFLOWS {
+        if rel == CI_YML && !root().join(rel).is_file() {
+            continue;
+        }
+        for (id, job) in job_blocks(&read_raw(rel)) {
+            let live = uncommented(&job);
+            let pat = if rel == SMOKE_RS_YML {
+                r"continue-on-error"
+            } else {
+                r"(?m)^ {4}continue-on-error:"
+            };
+            must_not(
+                &live,
+                pat,
+                &format!("{rel} {id}：必需作业不许 continue-on-error"),
+            );
+            must_not(
+                &live,
+                r"(?m)^ {4}name:.*(?-u:\b)optional(?-u:\b)",
+                &format!("{rel} {id}：必需作业名不该带 optional"),
+            );
+        }
+    }
+}
+
+/// ciWorkflows「NEW-GW-01：Rust 版真层叠冒烟必过——钉 Chrome for Testing（sha256 校验），红了照样出摘要与 artifact」。
+#[test]
+fn rust_cascade_smoke_pins_chrome_for_testing() {
+    let job = job(SMOKE_RS_YML, "cascade-smoke-rs");
+    must(
+        &job,
+        r"(?m)^ {4}name: cascade smoke \(hm-browser\)$",
+        "check-run 名与 ci-gate 清单一致",
+    );
+    let steps = step_blocks(&job);
+    let find = |name: &str| -> usize {
+        let head = format!("- name: {name}\n");
+        steps
+            .iter()
+            .position(|b| b.contains(&head))
+            .unwrap_or_else(|| panic!("找不到步骤「{name}」"))
+    };
+    // 钉版 CfT：版本、地址、sha256 写死，地址里的版本与 CFT_VERSION 一致；先 sha256sum -c 再解包，再设 HM_CHROMIUM
+    let cft_at = find("Install Chrome for Testing (pinned, sha256-verified)");
+    let cft = &steps[cft_at];
+    let version = js_re(r"\n\s+CFT_VERSION: ([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)\n")
+        .captures(cft)
+        .map(|c| c[1].to_string())
+        .expect("缺 CFT_VERSION");
+    assert!(
+        cft.contains(&format!(
+            "CFT_URL: https://storage.googleapis.com/chrome-for-testing-public/{version}/linux64/chrome-linux64.zip\n"
+        )),
+        "CFT_URL 要是 CfT 官方 linux64 包，且与 CFT_VERSION 同版本"
+    );
+    must(cft, r"\n\s+CFT_SHA256: [0-9a-f]{64}\n", "钉 sha256");
+    let verify = cft.find("sha256sum -c");
+    let unzip = cft.find("unzip ");
+    let env = cft.find("HM_CHROMIUM=$chrome");
+    assert!(
+        matches!((verify, unzip, env), (Some(v), Some(u), Some(e)) if v > 0 && u > v && e > u),
+        "先校验 sha256，再解包，再设 HM_CHROMIUM"
+    );
+    assert!(
+        cft.contains(">> \"$GITHUB_STEP_SUMMARY\""),
+        "Chrome 版本写进作业摘要"
+    );
+    // 不再用 runner 镜像自带的 Google Chrome stable（版本随镜像漂移）
+    must_not(
+        &job,
+        r"google-chrome|dl\.google\.com/linux",
+        "不用镜像自带的 Chrome",
+    );
+    // 字体与运行库在 CfT 之前装；整套都在冒烟之前
+    let libs = find("Install fonts and Chrome runtime libs");
+    assert!(steps[libs].contains("fonts-wqy-zenhei"), "装中文字体");
+    assert!(steps[libs].contains("libnss3"), "装 Chrome 运行库");
+    let run = find("Run cascade smoke (hm-browser)");
+    assert!(libs < cft_at && cft_at < run, "运行库 → CfT → 冒烟");
+    // schema 导出红时冒烟照跑（其余各条照出结果），但作业照红（不设 continue-on-error，见上一用例）
+    must(
+        &steps[run],
+        r"\n\s+if: \$\{\{ success\(\) \|\| \(!cancelled\(\) && steps\.schema\.outcome == 'failure'\) \}\}\n",
+        "schema 导出红时冒烟照跑",
+    );
+    // 红了照样出摘要、传 summary.json
+    must(
+        &steps[find("Summarize cascade smoke (job summary + annotations)")],
+        r"\n\s+if: \$\{\{ always\(\)",
+        "红了照样出摘要",
+    );
+    must(
+        &steps[find("Upload smoke output (summary.json)")],
+        r"\n\s+if: always\(\)\n",
+        "红了照样传 summary.json",
+    );
+}
+
+/// uiSizeBudget「R12-X1：仓库里的预算文件合法；两包 / 量法 / 阈值口径；写回格式与提交的字节一致」里 a559ba34 之后
+/// 改的一句：预警按余量——余量 < warnRatio × 该包 margin，warnRatio 0.9 → 0.5（棘轮把上限定在实测 + margin，
+/// 按到上限的百分比预警会常驻）。判定本身由 `ui_size.rs` 的 `vectors_evaluate_and_lower` 对拍跨语言向量。
+#[test]
+fn ui_size_budget_warns_below_half_margin() {
+    let budget: Value = serde_json::from_str(&read_raw("crates/hm-ui/size-budget.json"))
+        .expect("crates/hm-ui/size-budget.json 不是合法 JSON");
+    assert_eq!(
+        budget.get("warnRatio").and_then(Value::as_f64),
+        Some(0.5),
+        "余量不足 margin 一半才预警"
+    );
+}
+
+/// sharedModules「IR-G3-02：密钥占位符 TS ↔ Rust 同值，安装目录形状校验拒 UNC / 设备路径 / 盘符相对路径」的占位符
+/// 一半。TS 一侧（`src/shared/settingsMeta.ts`）随删，渲染层改锚 hm-ui：hm-ui 自抄的副本与宿主
+/// `hm-domain` 的 `SECRET_PLACEHOLDER` 必须同值（不一致时渲染层回写的占位值会被宿主当成新密码存下，丢真密钥）。
+/// hm-ui 改成引用 hm-contract 的单一定义后这里只剩宿主一份，用例照样成立。
+#[test]
+fn secret_placeholder_same_in_host_and_hm_ui() {
+    let expected = "\u{2022}".repeat(6);
+    let def = js_re(r#"(?m)^\s*(pub(\([a-z]+\))? )?const SECRET_PLACEHOLDER: &str = "([^"]*)";"#);
+    let mut host = 0;
+    for dir in [
+        "crates/hm-domain/src",
+        "crates/hm-contract/src",
+        "crates/hm-ui/src",
+    ] {
+        for path in files_with_ext(dir, "rs") {
+            let src = read_text(&path).unwrap_or_else(|err| panic!("{}：{err}", path.display()));
+            for c in def.captures_iter(&src) {
+                assert_eq!(
+                    &c[3],
+                    expected,
+                    "{} 的 SECRET_PLACEHOLDER 与宿主不同值",
+                    path.display()
+                );
+                if dir == "crates/hm-domain/src" {
+                    host += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(host, 1, "hm-domain 应恰有一处 SECRET_PLACEHOLDER 定义");
+}
