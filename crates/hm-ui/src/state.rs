@@ -558,6 +558,15 @@ pub(crate) fn track_value(source: &impl With) {
     source.with(|_| ());
 }
 
+/// 跟帧 Effect 的早退（ovl-early）：本轮输入键与上一轮（Effect 的 `prev`）相同就不做副作用、原样交回键；首跑与键变了
+/// 才做。`seq` 照旧订阅（触发源不删），只换 `seq` 的同内容帧在这里零 DOM 操作。
+pub(crate) fn on_key_change<K: PartialEq>(prev: Option<K>, key: K, act: impl FnOnce()) -> K {
+    if prev.as_ref() != Some(&key) {
+        act();
+    }
+    key
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

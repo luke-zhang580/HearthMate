@@ -139,12 +139,20 @@ fn run_repaint() {
     tip::follow_anchor();
 }
 
-/// 每帧到达后重涂协同高亮（锚点核对由卡牌大图宿主按同一 seq 做）。
+/// 每帧到达后重涂协同高亮（锚点核对由卡牌大图宿主按同一 seq 做）。ovl-early：只换 seq 的同内容帧不重涂（键 = 帧内容
+/// 纪元，与卡牌大图宿主同键，`RepaintPlan` 的「有宿主帧」两边一致；本地重建另由 [`observe_local_rebuilds`] 排）。内存
+/// 读卡悬停在 rAF 里现查整帧的 `hs.memReader`：先把 `hs` 段读一次登记进分段器，悬停换牌必涨纪元。
 fn install_synergy_repaint(seq: Memo<i64>) {
-    Effect::new(move |_| {
-        crate::state::track_value(&seq);
-        request_repaint(false);
-    });
+    if let Some(ctx) = use_context::<OverlayCtx>() {
+        ctx.frame.hs.with_untracked(|_| ());
+    }
+    Effect::new(move |prev| repaint_step(prev, seq, || request_repaint(false)));
+}
+
+/// 协同重涂 Effect 的一步：订阅 `seq`，帧内容纪元变了才 `act`。
+fn repaint_step(prev: Option<u32>, seq: Memo<i64>, act: impl FnOnce()) -> u32 {
+    crate::state::track_value(&seq);
+    crate::state::on_key_change(prev, ctx::content_epoch(), act)
 }
 
 /// 自己会增删子节点、又不是面板内容的子树：卡牌大图（裁行、文字浮窗）、自绘 tip、回放打点。它们的变化由重涂 / 核对 /
@@ -364,5 +372,45 @@ mod tests {
             matches!((reconcile, repaint), (Some(c), Some(r)) if c < r),
             "先核对锚点再重涂"
         );
+    }
+
+    /// ovl-early：协同重涂只在帧内容纪元变了时排（只换 seq 的同内容帧不排）；`hs` 段登记后内存读卡悬停换牌也涨纪元。
+    #[test]
+    fn synergy_repaint_skips_frames_with_unchanged_content() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::Arc;
+        static REPAINTS: AtomicU32 = AtomicU32::new(0);
+        let owner = Owner::new();
+        owner.with(|| {
+            let state: FrameSignal<OverlayState> = RwSignal::new(None);
+            let frame = OverlayFrame::new(state);
+            frame.hs.with_untracked(|_| ());
+            let seq = frame.seq;
+            let probe = Memo::new(move |prev: Option<&u32>| {
+                repaint_step(prev.copied(), seq, || {
+                    REPAINTS.fetch_add(1, Ordering::Relaxed);
+                })
+            });
+            let repaints = || {
+                probe.get();
+                REPAINTS.load(Ordering::Relaxed)
+            };
+            assert_eq!(repaints(), 1, "首跑");
+            state.set(ctx::epoch_test_frame(1, 5));
+            assert_eq!(repaints(), 2, "首帧");
+            let before = ctx::content_epoch();
+            state.set(ctx::epoch_test_frame(2, 5));
+            assert_eq!(ctx::content_epoch(), before, "只换 seq：纪元不涨");
+            assert_eq!(repaints(), 2, "只换 seq：不重涂");
+            let mut hover = (*ctx::epoch_test_frame(3, 5).expect("有帧")).clone();
+            hover.hs.mem_reader =
+                serde_json::from_value(serde_json::json!({ "hoverCardId": "CS2_029" })).ok();
+            state.set(Some(Arc::new(hover)));
+            assert_eq!(repaints(), 3, "内存读卡悬停换牌：重涂");
+            state.set(ctx::epoch_test_frame(4, 5));
+            assert_eq!(repaints(), 4, "悬停撤掉：重涂");
+            state.set(ctx::epoch_test_frame(5, 5));
+            assert_eq!(repaints(), 4, "同内容：不重涂");
+        });
     }
 }
