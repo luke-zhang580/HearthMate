@@ -145,61 +145,8 @@ fn image_ext(path: &Path) -> Option<String> {
         .then_some(ext)
 }
 
-/// `C:/…` 形式的盘符前缀（设置层升级旧 `file://C:/…` 也用它）。
-#[must_use]
-pub fn has_windows_drive_prefix(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\')
-}
-
-/// 本机 `file://` URL → 绝对路径（E1-08 的形状关）。**不碰文件系统。**
-///
-/// 收：`file:///C:/…`、Rust 版 C3-15 之前写出的 `file://C:/…`（少一个斜杠）、Unix 的
-/// `file:///abs/…`。拒：主机形式（`file://host/…`，UNC）、解码后以 `//` / `\\` 开头的
-/// （`file:////host`、`%2F%2F`、`\\?\` 设备路径——对它们调 `exists()` 就会发起 SMB，外泄 NTLM 哈希）、
-/// 非法百分号序列、`..` 路径段、本平台上不是绝对路径的。
-#[must_use]
-pub fn decode_file_url(url: &str) -> Option<PathBuf> {
-    let raw = url.strip_prefix("file://")?;
-    let legacy;
-    let raw = if has_windows_drive_prefix(raw) {
-        legacy = format!("/{raw}");
-        legacy.as_str()
-    } else {
-        raw
-    };
-    if !raw.starts_with('/') {
-        return None;
-    }
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    let text = String::from_utf8(out).ok()?;
-    if text.contains('\0') || text.replace('\\', "/").starts_with("//") {
-        return None;
-    }
-    // Windows 上 `file:///C:/…` 解出来是 `/C:/…`，得去掉前导斜杠；别的平台原样保留
-    let text = if cfg!(windows) && has_windows_drive_prefix(&text[1..]) {
-        &text[1..]
-    } else {
-        text.as_str()
-    };
-    let path = PathBuf::from(text);
-    let traversal = path
-        .components()
-        .any(|c| matches!(c, std::path::Component::ParentDir));
-    (path.is_absolute() && !traversal).then_some(path)
-}
+/// `has_windows_drive_prefix` / `decode_file_url` 已下沉 `hm_domain::text`（WP-2C W2 / P2-1）。
+pub use hm_domain::text::{decode_file_url, has_windows_drive_prefix};
 
 /// 路径逐段落在 `root` 之下（不碰文件系统；Windows 上不分大小写）。
 fn lexically_under(path: &Path, root: &Path) -> bool {
