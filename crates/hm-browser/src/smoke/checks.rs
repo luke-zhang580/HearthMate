@@ -67,6 +67,10 @@ pub enum CheckFn {
     W14,
     W15,
     W16,
+    W21,
+    W22,
+    W23,
+    W24,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -231,6 +235,31 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::W16,
     },
+    // hb-lock-l5：TS 悬浮层删除前补的真 DOM 覆盖（G26 锁定角标、L5 切语言、O21 折叠、O12 工具弹层，见 [`super::wovl_lock`]）
+    Check {
+        id: "A10-W-21",
+        title: "WASM 悬浮层锁定角标（G26 DOM 半边）：锁定后卡组 / 对手各露一枚 button.lock-badge、说明随语言、html[data-locked]、工具条隐藏；点角标解锁，解锁后复原",
+        needs_settings_schema: false,
+        run: CheckFn::W21,
+    },
+    Check {
+        id: "A10-W-22",
+        title: "WASM 悬浮层对手面板切语言（L5）：zh → en 后手牌 / 已使用行不丢、行文案换英文且同当场重建，切回中文复原",
+        needs_settings_schema: false,
+        run: CheckFn::W22,
+    },
+    Check {
+        id: "A10-W-23",
+        title: "WASM 悬浮层区块折叠（O21）：对手墓地 / 卡组手牌区头键盘折叠 → 行卸下、正文变矮、焦点留在区头；展开复原行数与尺寸",
+        needs_settings_schema: false,
+        run: CheckFn::W23,
+    },
+    Check {
+        id: "A10-W-24",
+        title: "WASM 悬浮层工具弹层（O12 / IR-F-06）：至多一个弹层、再点收起、点面板外收起、图例开关、锁定那一刻收起弹层与图例、锁定按钮点两次才锁",
+        needs_settings_schema: false,
+        run: CheckFn::W24,
+    },
 ];
 
 impl Smoke {
@@ -272,6 +301,10 @@ impl Smoke {
             CheckFn::W14 => self.w14().await,
             CheckFn::W15 => self.w15().await,
             CheckFn::W16 => self.w16().await,
+            CheckFn::W21 => self.w21().await,
+            CheckFn::W22 => self.w22().await,
+            CheckFn::W23 => self.w23().await,
+            CheckFn::W24 => self.w24().await,
         }
     }
 
@@ -1445,8 +1478,8 @@ mod tests {
     #[test]
     fn js_checks_keep_their_order_then_a10_scenarios() {
         // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条、W-main2 3 条（R15b1-X2）、
-        // W-09 补强 3 条（w0910：A10-W-14 ~ 16）
-        assert_eq!(CHECKS.len(), 36);
+        // W-09 补强 3 条（w0910：A10-W-14 ~ 16）、hb-lock-l5 4 条（A10-W-21 ~ 24）
+        assert_eq!(CHECKS.len(), 40);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
             10

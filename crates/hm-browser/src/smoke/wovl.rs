@@ -61,7 +61,7 @@ fn scenario(repo: &Path, fail: J) -> R<J> {
     })
 }
 
-fn outcome(pass: bool, detail: J, expect: &str) -> Outcome {
+pub(super) fn outcome(pass: bool, detail: J, expect: &str) -> Outcome {
     Outcome {
         pass,
         detail,
@@ -70,7 +70,7 @@ fn outcome(pass: bool, detail: J, expect: &str) -> Outcome {
 }
 
 /// CDP 鼠标事件（`buttons` = 当前按下的键位掩码）。
-async fn mouse(tab: &Tab, ty: &str, x: f64, y: f64, buttons: i64) -> R<()> {
+pub(super) async fn mouse(tab: &Tab, ty: &str, x: f64, y: f64, buttons: i64) -> R<()> {
     let button = if ty == "mouseMoved" && buttons == 0 {
         "none"
     } else {
@@ -135,7 +135,7 @@ fn replay_frame(repo: &Path, n: usize) -> R<J> {
 }
 
 /// init 脚本：`window.__HM_FRAMES__[n]` = 累积到第 n 帧的整帧（[`push_frame`] 下发）。
-fn frames_init(repo: &Path, ns: &[usize]) -> R<String> {
+pub(super) fn frames_init(repo: &Path, ns: &[usize]) -> R<String> {
     let mut frames = J::obj();
     for &n in ns {
         frames.set(&n.to_string(), replay_frame(repo, n)?);
@@ -144,7 +144,7 @@ fn frames_init(repo: &Path, ns: &[usize]) -> R<String> {
 }
 
 /// 把累积到第 n 帧的整帧当宿主新帧下发（词典沿用当前帧的）。
-async fn push_frame(tab: &Tab, n: usize) -> R<J> {
+pub(super) async fn push_frame(tab: &Tab, n: usize) -> R<J> {
     tab.eval(&format!(
         "window.__hmPush((s) => ({{ ...window.__HM_FRAMES__['{n}'], i18n: s.i18n }}))"
     ))
@@ -182,7 +182,7 @@ async fn resize(tab: &Tab, width: i64, height: i64) -> R<()> {
 }
 
 /// 不等 `document.fonts.ready` 的稳定：rAF 两拍 + 短等（字体闸门场景里 [`Tab::settle`] 会一直等）。
-async fn raf_settle(tab: &Tab, ms: u64) -> R<()> {
+pub(super) async fn raf_settle(tab: &Tab, ms: u64) -> R<()> {
     tab.eval(
         "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))",
     )
@@ -349,7 +349,7 @@ impl Smoke {
     /// 同 [`Self::with_wasm_overlay`]，另挂 `extra_init`（排在替身与 `__hmPush` 之后、页面脚本之前执行）。
     /// `fonts_gated`：`extra_init` 里扣住了 `document.fonts.ready`（[`FONT_GATE_JS`]），起页后的稳定改走 [`raf_settle`]
     ///（[`Tab::settle`] 会等 `fonts.ready`，放行前一直等不到）。
-    async fn with_wasm_overlay_opts<T>(
+    pub(super) async fn with_wasm_overlay_opts<T>(
         &self,
         fail: J,
         extra_init: Vec<String>,
@@ -608,12 +608,12 @@ fn judge_drag(row: &J, echo: bool) -> Vec<String> {
 
 /* ───────── W-ovl2：A10-W-07 起 ───────── */
 
-fn strs(v: Vec<String>) -> J {
+pub(super) fn strs(v: Vec<String>) -> J {
     J::Arr(v.into_iter().map(J::from).collect())
 }
 
 /// 页面日志里 Rust panic / 未捕获异常（卡图 404 之类的资源错误不算）。
-fn crash_logs(tab: &Tab) -> Vec<String> {
+pub(super) fn crash_logs(tab: &Tab) -> Vec<String> {
     tab.logs()
         .into_iter()
         .filter(|l| l.contains("panicked") || l.contains("Uncaught") || l.contains("RuntimeError"))
