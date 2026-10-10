@@ -228,6 +228,48 @@ test('R12-X1 向量：--update 下调并追加 history、改写 last，不改入
   }
 });
 
+test('NEW-c13ci-03：warnRatio ≤ 1 − roundTo / margin 自检——满足时最差的下调也不预警，不满足判配置错误（下调完即预警）；仓库预算两包满足', async () => {
+  const { validateBudget, applyUpdate, evaluate } = await check();
+  // 最差实测：gz + margin 比 roundTo 的整数倍少 1 B → 下调后余量只剩 margin − roundTo + 1 = 4001 B（悬浮层 5000 / 1000）
+  const worst: Measured = { overlay: { file: 'hm-ui-overlay_bg.wasm', gz: 135999, raw: 300000 } };
+  const warnsAfterUpdate = (budget: Json) => {
+    const r = applyUpdate(budget, worst, { date: '2026-10-10', commit: 'cccc3333' });
+    assert.deepEqual(
+      r.changes,
+      ['已下调：悬浮层包 上限 150000 → 140000 B'],
+      '夹具：悬浮层按棘轮下调',
+    );
+    return evaluate(r.budget, worst).lines.filter((l) => l.level === 'warn');
+  };
+  // 满足：向量夹具 warnRatio 0.8，悬浮层恰在边界（0.8 = 1 − 1000 / 5000）——校验通过，4001 B ≥ 4000 B 不预警
+  const ok = budgetOf({});
+  assert.deepEqual(validateBudget(ok), []);
+  assert.deepEqual(warnsAfterUpdate(ok), []);
+  // 不满足：0.9 > 1 − 1000 / 5000——校验报配置错误并说明原因；照这份配置下调，4001 B < 4500 B 立刻预警
+  const bad = budgetOf({ warnRatio: 0.9 });
+  const problems = validateBudget(bad);
+  assert.equal(problems.length, 1, problems.join('\n'));
+  assert.match(problems[0], /^packages\.overlay\.margin 与 warnRatio、roundTo 不相容/);
+  assert.ok(problems[0].includes('warnRatio ≤ 1 − roundTo / margin'), problems[0]);
+  assert.ok(problems[0].includes('（现为 0.9 > 1 − 1000 / 5000）'), problems[0]);
+  assert.ok(problems[0].includes('每次下调完都会预警（配置错误）'), problems[0]);
+  assert.deepEqual(
+    warnsAfterUpdate(bad).map((l) => l.text),
+    ['预警：悬浮层包 余量 4001 B，已不足余量基准 5000 B 的 90%（已到上限的 97.1%）'],
+  );
+  // 仓库预算：warnRatio 0.5，主窗 0.5 ≤ 1 − 1000 / 10000 = 0.9，悬浮层 0.5 ≤ 1 − 1000 / 5000 = 0.8
+  const repo = JSON.parse(read('crates/hm-ui/size-budget.json')) as {
+    warnRatio: number;
+    roundTo: number;
+    packages: Record<string, { margin: number }>;
+  };
+  for (const [name, pkg] of Object.entries(repo.packages))
+    assert.ok(
+      repo.warnRatio * pkg.margin <= pkg.margin - repo.roundTo,
+      `${name}：warnRatio ${repo.warnRatio} > 1 − ${repo.roundTo} / ${pkg.margin}`,
+    );
+});
+
 test('R13-X7 向量：静态校验 max − last.gz > step 记预警；基线无预算文件明说跳过并记预警；ruleChanges 路径覆盖', async () => {
   const { staleMaxWarnings, baseMissingLines, ruleCovers } = await check();
   assert.ok(VECTORS.stale.some((v) => v.warnings.length > 0));
