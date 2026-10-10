@@ -11,6 +11,7 @@
 //! | lint-attrs | `cargo xtask lint-attrs` | rust.yml linux |
 //! | de-npm-check | `cargo xtask de-npm-check`（去 npm 判据：仓库里不许再有 JS 工具链的入口；r15 删 TS / 去 npm 后转绿才进本地） | rust.yml linux |
 //! | mod-cycles | `cargo xtask mod-cycles --check`（模块环棘轮，`xtask/mod-cycles.json`；WP-2C P0-1） | rust.yml linux |
+//! | dead-pub-fns | `cargo xtask dead-pub-fns`（生产不可达 pub fn / `Result<_, String>` 棘轮；TS 时代随 npm test 跑，删 npm 后转到这里，R15c-X1） | rust.yml linux |
 //! | i18n-audit | `cargo xtask i18n-audit --check` | ci.yml |
 //! | golden-diff | `cargo xtask golden-diff --audit --full`（push 审全部历史，同 CI push 口径） | rust.yml golden-audit |
 //! | notices | `cargo xtask notices --check`（cargo metadata，不编译） | rust.yml linux |
@@ -111,6 +112,7 @@ pub(crate) const STEPS: &[Step] = &[
     xtask("lint-attrs", &["lint-attrs"]),
     xtask("de-npm-check", &["de-npm-check"]),
     xtask("mod-cycles", &["mod-cycles", "--check"]),
+    xtask("dead-pub-fns", &["dead-pub-fns"]),
     xtask("i18n-audit", &["i18n-audit", "--check"]),
     xtask("golden-diff", &["golden-diff", "--audit", "--full"]),
     xtask("notices", &["notices", "--check"]),
@@ -311,6 +313,7 @@ mod tests {
             (r"xtask (?:rust-)?lint-attrs", "lint-attrs"),
             (r"xtask mod-cycles", "mod-cycles"),
             (r"xtask (?:de-npm-check|no-npm)", "de-npm-check"),
+            (r"xtask dead-pub-fns", "dead-pub-fns"),
         ] {
             if Regex::new(ci_pattern).unwrap().is_match(&ci) {
                 assert!(
@@ -323,6 +326,12 @@ mod tests {
         assert!(
             ci.contains("run: cargo xtask de-npm-check\n"),
             "rust.yml 要跑 `cargo xtask de-npm-check`（去 npm 判据）"
+        );
+        // dead-pub-fns 棘轮（IR2-B-04 / B-09）：TS 时代随 npm test 在 ci.yml / windows-verify.yml 跑，删 npm 后
+        // 只剩 rust.yml 这一处，同样不许悄悄消失（R15c-X1，work-55 NEW-r15c-denpm-03）
+        assert!(
+            ci.contains("run: cargo xtask dead-pub-fns\n"),
+            "rust.yml 要跑 `cargo xtask dead-pub-fns`（pub fn / String 错误棘轮）"
         );
         // fmt / clippy / test 三条 CI 主门禁必须逐字对上（不靠 CI 专属清单放过）
         for step in ["fmt", "clippy"] {
@@ -344,6 +353,7 @@ mod tests {
                 "lint-attrs",
                 "de-npm-check",
                 "mod-cycles",
+                "dead-pub-fns",
                 "i18n-audit",
                 "golden-diff",
                 "notices",
@@ -361,7 +371,8 @@ mod tests {
             "cargo clippy --locked --workspace --all-targets --all-features -- -D warnings（重型，经 $HM_HEAVY）"
         );
         assert_eq!(describe(&STEPS[6]), "cargo xtask mod-cycles --check");
-        assert_eq!(describe(&STEPS[10]), "cargo xtask min-tests --run");
+        assert_eq!(describe(&STEPS[7]), "cargo xtask dead-pub-fns");
+        assert_eq!(describe(&STEPS[11]), "cargo xtask min-tests --run");
     }
 
     #[test]

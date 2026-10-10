@@ -198,6 +198,11 @@ jobs:
       # 本地 pre-push 的 mod-cycles 步骤同一条命令（ci_gates_are_covered 锁两边都有）
       - name: Module cycles ratchet
         run: cargo xtask mod-cycles --check
+      # IR2-B-04 / B-09：生产不可达 pub fn 与 Result<_, String> 只降不升。TS 时代随 npm test 在 ci.yml /
+      # windows-verify.yml 跑，删 npm 后只在这里（R15c-X1）；只读源码、不编译。本地 pre-push 的 dead-pub-fns 步骤
+      # 同一条命令（ci_gates_are_covered 锁两边都有）
+      - name: Dead pub fns ratchet
+        run: cargo xtask dead-pub-fns
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       # r15-ci-steps（§3.3 步骤 5 的用例数下限，不依赖删 TS）：cargo test 改由 xtask min-tests 跑。它照
       # xtask/min-tests.json 的 workspace 套登记的命令（与原来这一步逐字相同：test --locked --workspace --all-features）
