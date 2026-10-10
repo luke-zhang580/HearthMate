@@ -2,7 +2,7 @@
 //!
 //! # 为什么
 //!
-//! [`crate::app::drain_engine`] 由 watcher 的 tail / 冷启动追赶、引擎定时器（250 ms）、`--replay`
+//! [`drain_engine`] 由 watcher 的 tail / 冷启动追赶、引擎定时器（250 ms）、`--replay`
 //! 三处并发调用。以前每个调用方在 `Ctx` 锁内取走一份 [`EngineDrain`]，**出锁后各自投递**：
 //! 线程 A 先取走第 1 批、线程 B 后取走第 2 批，B 却可能先落库——跨批次的落库顺序不保证
 //! （竞技场 `ContainsBegin` / `Contains` / `Pick` 的先后、战绩与补录的先后都依赖它）。
@@ -32,6 +32,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use tauri::Manager as _;
+
+use crate::context::AppContext;
 use crate::engine::EngineDrain;
 
 /// 持久化线程报出来的健康事件（生产里接 [`crate::supervise::Supervisor`] → `hs.loopHealth`）。
@@ -96,7 +99,7 @@ impl std::fmt::Debug for DrainMsg {
 impl DrainPersister {
     /// 起持久化线程。
     ///
-    /// - `deliver`：投一份，返回是否有数据变化（生产里是 [`crate::app::deliver_drain`]）；
+    /// - `deliver`：投一份，返回是否有数据变化（生产里是 [`deliver_drain`]）；
     /// - `after`：一批消息投完（队列暂时空了）调一次，参数是这批里有没有变化；
     /// - `health`：每批的健康事件（见 [`PersistEvent`]）。
     ///
@@ -196,6 +199,277 @@ impl DrainPersister {
         }
         ack_rx.recv_timeout(timeout).is_ok()
     }
+}
+
+/* ─────────────────── 引擎 → 存储的落库链 ─────────────────── */
+
+// 落库编排（WP-2C 切法 B1 / P2-2，从 `app.rs` 搬来）：取走 + 入队（[`drain_engine`]）、投递本体（[`deliver_drain`]）、
+// 排空等待（[`flush_drains`]）、今日战绩回喂（[`sync_session_rows`]）。与上面的持久化线程是同一条落库链的两半，
+// 只向下依赖 context / engine / stores / arena_mem_deck。持久化线程的装配（`spawn_drain_persister`）与 C8 的系统通知
+// 要碰窗口与通知（L3 服务），属启动装配，留在 app。app.rs 暂留 `pub use`，调用点在 W3 / P3-2 改。
+
+/// 把引擎攒下的产出投进数据层（TS `bootTracker` 的 `onMatch` 体、`bootArena` 的事件体、
+/// `wireArenaQueuedDeck`、`applyMemoryArenaDeckFromReader` 四条合在一处）。
+///
+/// **必须在 [`AppContext::with`] 的闭包之外调**。引擎锁内只做两件纯内存的事：把队列搬走、
+/// 送进 [`DrainPersister`] 的 mpsc——**取走与入队在同一次引擎持锁内**，于是
+/// watcher / 定时器 / replay 三处并发调用时，落库顺序 == 取走顺序（AR-08）。
+/// 真正的投递（[`deliver_drain`]，读写磁盘）在单一持久化线程上 FIFO 执行，
+/// 投完由它自己做「今日战绩切片回喂 + 广播」。S5 起这一步只取引擎锁、不进 `Ctx`。
+///
+/// 顺序是有意的，与 TS 一致（每份 drain 内）：
+///
+/// 1. **战绩落库**先于一切（`Stores::on_match` 内部还有一层 T-25 的顺序约束）；
+///    好友局按「记录好友对战」过滤（不落库、不进重试队列，但照常广播）；
+///    落库前叠内存帧的 `bgRating` / `rank`，缺分的近期对局挂侧车补录队列、后续帧补写；
+/// 2. 竞技场事件（含 contains 静默窗）；追赶期积压的按块续投（CR-29），每块同样「锁内取走 + 入队」；
+/// 3. Decks.log 的竞技场开局码绑定（卡库就绪后 dbfId → cardId 才查得到，故还要 flush 一轮）；
+/// 4. 内存侧的权威牌集；
+/// 5. 今日战绩切片回喂引擎（`session` VM 的输入）。
+///
+/// 返回「调用方是否该立刻广播」：交给持久化线程后恒为 `false`（它投完自己广播）；
+/// 持久化线程不在（单测 / 启动失败）时退回同步投递，返回是否有数据变化。
+///
+/// C1-09：对 `R: Runtime` 泛型，MockRuntime 下可以直接驱动（`wiring_tests` 的并发取走用例）。
+pub fn drain_engine<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return false;
+    };
+    let Some(persister) = app.try_state::<DrainPersister>() else {
+        return drain_engine_inline(&ctx);
+    };
+    drain_engine_into(&ctx, &persister)
+}
+
+/// [`drain_engine`] 的主体：每一份都在**同一次引擎持锁**内取走并入队（AR-08）。
+fn drain_engine_into(ctx: &AppContext, persister: &DrainPersister) -> bool {
+    let engine = ctx.engine();
+    let mut fallback: Vec<crate::engine::EngineDrain> = Vec::new();
+    let mem = engine.with(|e| {
+        let drain = e.drain();
+        let mem = drain.mem.clone();
+        if let Err(d) = persister.send(drain) {
+            fallback.push(*d);
+        }
+        mem
+    });
+    let Some(mem) = mem else { return false };
+    // 2'. 追赶期积压的竞技场事件分块续投（CR-29）：每块在锁内取走并入队。
+    //     不再在队列里丢最旧——丢掉的恰好是快照头，剩下孤儿 `Contains` 会污染当前轮
+    loop {
+        let more = engine.with(|e| {
+            if e.arena_backlog() == 0 {
+                return false;
+            }
+            let arena_events = e.take_arena_chunk();
+            if arena_events.is_empty() {
+                return false;
+            }
+            let chunk = crate::engine::EngineDrain {
+                arena_events,
+                mem: mem.clone(),
+                ..crate::engine::EngineDrain::default()
+            };
+            if let Err(d) = persister.send(chunk) {
+                fallback.push(*d);
+            }
+            true
+        });
+        if more != Some(true) {
+            break;
+        }
+    }
+    if fallback.is_empty() {
+        return false;
+    }
+    // 持久化线程已退出（只可能是它 panic 了）：按原序同步投完，别丢数据
+    tracing::error!("[drain] 持久化线程不可用，同步投递 {} 份", fallback.len());
+    let stores = ctx.stores();
+    let mut changed = false;
+    for d in &fallback {
+        changed |= deliver_drain(&stores, d);
+    }
+    changed | sync_session_rows(ctx, &stores)
+}
+
+/// 同步投递（持久化线程不在时的退路；与 AR-08 之前的行为相同）。
+fn drain_engine_inline(ctx: &AppContext) -> bool {
+    let engine = ctx.engine();
+    let Some(drain) = engine.with(crate::engine::Engine::drain) else {
+        return false;
+    };
+    let stores = ctx.stores();
+    let mut changed = deliver_drain(&stores, &drain);
+    loop {
+        let chunk = engine
+            .with(|e| (e.arena_backlog() > 0).then(|| e.take_arena_chunk()))
+            .flatten();
+        let Some(arena_events) = chunk.filter(|c| !c.is_empty()) else {
+            break;
+        };
+        changed |= deliver_drain(
+            &stores,
+            &crate::engine::EngineDrain {
+                arena_events,
+                mem: drain.mem.clone(),
+                ..crate::engine::EngineDrain::default()
+            },
+        );
+    }
+    changed | sync_session_rows(ctx, &stores)
+}
+
+/// 等持久化线程把此刻之前入队的 drain 全部投完（`--replay` dump 前、退出前）。
+pub fn flush_drains(app: &tauri::AppHandle, timeout: std::time::Duration) {
+    if let Some(p) = app.try_state::<DrainPersister>() {
+        if !p.flush(timeout) {
+            tracing::warn!("[drain] 等持久化线程排空超时（{timeout:?}）");
+        }
+    }
+}
+
+/// [`drain_engine`] 的前四步（无 `Ctx`、无 `AppHandle`，便于端到端测试直接调）。
+///
+/// 返回是否有数据变化。
+#[must_use]
+pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::EngineDrain) -> bool {
+    use hm_data::matches::pending::{enrich_match_from_sidecar, sidecar_enrich_allowed};
+    let mut changed = false;
+    let now = hm_data::clock::system_now_ms();
+    let mem = drain.mem.as_ref();
+
+    // 1. 战绩落库
+    for (rec, catchup) in &drain.matches {
+        // 好友挑战按设置过滤（TS `shouldPersistMatch`，CR-21）：不落库、不进重试队列，
+        // 但仍要广播——对局内记牌与结果展示不受影响
+        if !hm_core::tracker::model::should_persist_match(
+            rec.game_type.as_deref(),
+            !drain.skip_friendly_matches,
+        ) {
+            changed = true;
+            continue;
+        }
+        // 落库前叠内存帧的 MMR / 段位（TS `bootTracker.onMatch`，CR-22）；
+        // 追赶重放的旧对局不叠「此刻」的分数（见 `sidecar_enrich_allowed`）
+        let mut rec = rec.clone();
+        if let Some(m) = mem.filter(|_| sidecar_enrich_allowed(rec.ts, now, *catchup)) {
+            // B3-11：Duo 局取 Duo 分（内存里是两个字段）
+            let rating = hm_data::matches::pending::bg_rating_for(
+                hm_data::matches::pending::sidecar_enrich_kind(rec.game_type.as_deref()),
+                m.bg_rating,
+                m.bg_duos_rating,
+            );
+            enrich_match_from_sidecar(&mut rec, rating, m.rank_detail.as_ref());
+        }
+        // WP-4B（F1-02）：调度建议快照（起手逐张的「建议留 / 换」）；追赶重放的旧对局
+        // 不叠「此刻」的 meta（此刻的卡组 / 切片不是那一局的，同上面的侧车口径）
+        if !*catchup {
+            stores.attach_mulligan_advice(&mut rec);
+        }
+        match serde_json::to_value(&rec) {
+            Ok(v) => {
+                let landed = stores.on_match(&v, *catchup);
+                changed |= landed.appended || landed.queued || landed.failed;
+            }
+            // 结构上不可能（MatchRecord 全是可序列化字段），但不值得为它 panic
+            Err(e) => tracing::error!("[matches] 战绩序列化失败，本条丢弃：{e}"),
+        }
+    }
+
+    // 1.5 侧车补录队列：本帧读到了 MMR / 段位就补写先前缺分的近期对局（TS `applyPendingSidecarEnrichment`）
+    // 时刻现取：上面刚登记的条目带的是登记那一刻，早于它的 `now` 会被补录窗口当成「未来」丢掉
+    if let Some(m) = mem {
+        changed |= stores.apply_pending_sidecar_enrichment(
+            m.bg_rating,
+            m.bg_duos_rating,
+            m.rank_detail.as_ref(),
+            hm_data::clock::system_now_ms(),
+        );
+    }
+
+    // 2. 竞技场事件。Pick 前按当拍内存帧设礼包面卡映射（TS `bootArena` 的 pick 分支，CR-25）：
+    //    提交传说团队面卡时带上子卡；候选不是整三张就清空，免得陈旧映射串到别的轮次
+    for (ev, catchup) in &drain.arena_events {
+        if matches!(ev, hm_core::log::arena::ArenaEvent::Pick { .. }) {
+            stores.set_arena_package_members(crate::stores::arena_package_members(
+                mem.and_then(|m| m.arena_choices.as_deref()),
+                mem.and_then(|m| m.arena_packages.as_deref()),
+            ));
+        }
+        changed |= stores.on_arena_event(ev, *catchup);
+    }
+
+    // 2.5 本机「传说 → 组卡」表（WP-4D，F1-06 c）：本拍内存候选里的传说组都记下来。
+    //     只学不广播：表只在对局里给对手提示用，选秀期间不改任何可见内容
+    if let Some(m) = mem {
+        stores.learn_arena_packages(m);
+    }
+
+    // 3. 竞技场开局码（`Decks.log` 的 queue 块里只有 arena 那一种算数）
+    for b in &drain.deck_blocks {
+        if b.queue_kind == Some(hm_core::log::decks::QueueKind::Arena) {
+            changed |= stores.bind_arena_queue_deck(&b.deck_id, &b.code);
+        }
+    }
+
+    // 4. 内存侧车的权威牌集 / 模式回写
+    if let Some(draft) = drain.memory_deck.as_ref() {
+        changed |= crate::arena_mem_deck::apply_memory_arena_deck(
+            stores,
+            draft,
+            mem.and_then(|m| m.scene),
+            hm_data::clock::system_now_ms(),
+        );
+    }
+
+    // 5. 本局 Power.log 片段（WP-4E / F1-10）：新文件 `<userData>/replays/`，同键已存在（追赶重放）
+    //    不重写；写盘失败只记日志，不影响战绩与广播
+    if !drain.snippets.is_empty() {
+        let dir = hm_data::matches::snippet::snippet_dir(&stores.paths().user_data);
+        for snippet in &drain.snippets {
+            if let Err(e) = hm_data::matches::snippet::save_snippet(&dir, snippet) {
+                tracing::warn!("[replay] 片段写盘失败（{}）：{e}", snippet.source_key);
+            }
+        }
+    }
+    changed
+}
+
+/// 今日战绩切片回喂引擎（TS `sessionRecapFrom(appCtx.matches.list(), now)` 的入参那一半）。
+///
+/// 战绩版本号没动就什么也不做——`MatchStore::list` 会克隆整份列表，
+/// 每 250 ms 一次的定时器上不能这么干。
+pub(crate) fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
+    let revision = stores.matches_revision();
+    // 版本号水位住在上下文里（AR-15，原进程级 static；初值 -1 = 启动后第一拍必喂）
+    if ctx
+        .runtime()
+        .session_rows_revision
+        .swap(revision, std::sync::atomic::Ordering::Relaxed)
+        == revision
+    {
+        return false;
+    }
+    // 锁内只投影六列（B4-02：旧实现先 `list()` 深拷贝整个活动集；B3-11：Duo 分桶；
+    // IR-H2-04：今日胜负 / 连胜不数战棋）
+    let rows: Vec<crate::engine::SessionRow> = stores.with_matches(|m| {
+        m.records()
+            .iter()
+            .map(|m| crate::engine::SessionRow {
+                ts: m.ts,
+                result: m.result.clone(),
+                bg_place: m.bg_place,
+                bg_rating: m.bg_rating,
+                duo: hm_core::game_type::is_battlegrounds_duo(m.game_type.as_deref()),
+                battlegrounds: hm_core::game_type::is_battlegrounds_type(m.game_type.as_deref()),
+            })
+            .collect()
+    });
+    // 只取引擎锁（S5）；持久化线程上调，不进 `Ctx`
+    ctx.engine().with(|e| e.set_session_rows(rows));
+    // WP-4A（F1-09）：逐张推测用的本机原型历史跟着战绩版本号重建（锁外；版本号没动时立刻返回）
+    stores.refresh_archetype_history();
+    true
 }
 
 #[cfg(test)]

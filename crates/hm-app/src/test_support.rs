@@ -383,6 +383,9 @@ pub fn real_arena_log_head(n: usize) -> Vec<String> {
 pub fn mock_app_with_ctx(labels: &[&str]) -> (tauri::App<MockRuntime>, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("临时目录");
     let app = mock_app(labels);
+    // 总线的建帧函数（生产在 `app::boot` 注册；进程级，重复注册是空操作）。flush 后续钩子按应用托管，
+    // 这里不挂：要测它的用例自己挂记录用的（见 `bus::tests`）
+    crate::bus::register_serial_frame(crate::app::serial_frame);
     app.manage(crate::context::test_context(dir.path()));
     (app, dir)
 }
