@@ -65,7 +65,9 @@
         "installerHooks": "windows/installer-hooks.nsh"
       },
       "wix": {
-        "language": "zh-CN"
+        "language": "zh-CN",
+        "fragmentPaths": ["windows/hearthmate-pdb.wxs"],
+        "componentRefs": ["HearthMatePdb"]
       }
     }
   },

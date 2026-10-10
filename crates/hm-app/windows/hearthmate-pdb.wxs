@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  C13（用户裁定 2026-10-10）：MSI 把 hearthmate.pdb 装到 INSTALLDIR，与 hearthmate.exe 并列（NSIS 那一半在
+  installer-hooks.nsh 的 NSIS_HOOK_POSTINSTALL）。经 tauri.conf.json 的 bundle.windows.wix.fragmentPaths 编译、
+  componentRefs 挂进模板的 External 特性（Level 1，总会装）。装 / 卸由 MSI 按组件处理；升级走模板的
+  MajorUpgrade（Schedule = afterInstallInitialize：先整体卸掉旧版再装新版），旧 PDB 随旧版删、新 PDB 随新版装。
+
+  源路径为什么写成 $(sys.CURRENTDIR)..\..\hearthmate.pdb（依据 tauri-bundler 2.9.4 src/bundle/windows/msi/mod.rs）：
+  - 片段不经 handlebars 渲染就交给 candle（渲染结果只用来找 WiX 扩展），模板 main.wxs 里 Path 组件用的
+    main_binary_path 在这里拿不到；
+  - candle 与 light 的工作目录都是 output_path = project_out_directory/wix/<arch>（即 target/release/wix/x64；
+    run_candle / run_light 都 current_dir(output_path)），模板自己的 update.xml 等相对 Source 也按这个目录解析；
+  - cargo 把 PDB 提到 project_out_directory/hearthmate.pdb（与 hearthmate.exe 同目录），所以从 CURRENTDIR 上两级。
+  文件不在时 light 报 LGHT0103 失败，不会出无 PDB 的包。
+
+  Win64 按 sys.BUILDARCH 自己定义：main.wxs 里的 Win64 预处理变量只在它自己那次 candle 里有效。
+  注意：XML 注释里不能出现两个连写的半角减号；本文件不得出现两个连写的左花括号（tauri 用 handlebars 扫一遍片段）。
+-->
+<?if $(sys.BUILDARCH)="x86"?>
+    <?define HmPdbWin64 = "no" ?>
+<?else?>
+    <?define HmPdbWin64 = "yes" ?>
+<?endif?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+    <Fragment>
+        <DirectoryRef Id="INSTALLDIR">
+            <Component Id="HearthMatePdb" Guid="08411DDA-2A1E-492A-92B6-3D875E8F9978" Win64="$(var.HmPdbWin64)">
+                <File Id="HearthMatePdb" Name="hearthmate.pdb" Source="$(sys.CURRENTDIR)..\..\hearthmate.pdb" KeyPath="yes" />
+            </Component>
+        </DirectoryRef>
+    </Fragment>
+</Wix>

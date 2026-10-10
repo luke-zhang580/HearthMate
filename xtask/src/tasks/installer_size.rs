@@ -4,6 +4,10 @@
 //! 的实测时，该种类上限 = 实测 × (1 + headroom)（缺省 20%，向下取整），且不超过总闸。为什么是这些数，
 //! 见 JS 版头注释。
 //!
+//! C13（含 PDB）：安装包里 hearthmate.pdb 与 hearthmate.exe 并列（release 档 strip = "none" +
+//! debug = "line-tables-only"）；按行表级 PDB 约为 exe 的 1.5～2.5 倍、LZMA / CAB 约压到 1/4 估，每个安装包
+//! 预计 +6～11 MB，估算依据见 JS 版头注释。总闸与基线规则不变，回填基线时以含 PDB 的实测为准。
+//!
 //! 用法：`cargo xtask installer-size [bundle 目录，缺省 target/release/bundle]`（相对当前工作目录）。
 //! 找不到任何安装包也算失败（出包步骤悄悄没产物时不能静默放行）。体积打印按 JS `toFixed(1)` 的舍入。
 
