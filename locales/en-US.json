@@ -457,6 +457,7 @@
   "settings.streamer.twitchReasonWrite": "the token couldn't be saved to settings",
   "settings.streamer.twitchReasonSecret": "Windows Credential Manager couldn't be read or written",
   "settings.streamer.twitchReasonIpc": "the window couldn't reach the HearthMate background process",
+  "settings.streamer.twitchReasonSuperseded": "it was cancelled or replaced by a newer connection request",
   "settings.streamer.twitchReasonUnknown": "unknown error",
   "settings.streamer.httpOverlayEnabled": "Enable OBS browser source server",
   "settings.streamer.httpOverlayPort": "Browser source port",
