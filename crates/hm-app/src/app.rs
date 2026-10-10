@@ -2550,6 +2550,8 @@ pub fn flush_now(app: &AppHandle) {
         return;
     };
     let cloud_keys = deliver_frame(app, &ctx);
+    // 主窗原生标题栏跟皮肤的有效基底（UI5；明暗没变是空操作）
+    crate::windows::sync_main_title_theme(app, &ctx);
     // 云侧的刷新调度挂在每次状态下发上（TS `flushState`：先 `buildState`、再按这一帧的 deck
     // 排刷新；`buildState` 里不许有网络副作用）。入参取自本帧快照（C1-05）
     schedule_cloud_refreshes(app, &ctx, cloud_keys.unwrap_or_default());
