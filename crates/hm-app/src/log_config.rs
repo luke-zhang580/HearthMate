@@ -14,7 +14,16 @@
 
 use crate::context::Ctx;
 
-/// 必须打开的四个 section 与键值（顺序即写入顺序）。
+/// 炉石日志大小上限键（`[Log]` 节）。用户裁定上限 1 G；单位按 KB 写，1 G = 1048576。
+///
+/// 注意：键名 `FileSizeLimit.Int` 与单位（KB）来自社区通行写法，仓库内无确证（全仓此前无此键），
+/// **需真机核实**（见 `docs/Windows真机验收计划-2026-09-22.md` §4）。
+const SIZE_LIMIT_KEY: &str = "FileSizeLimit.Int";
+
+/// 1 G，单位 KB。
+const SIZE_LIMIT_KB: &str = "1048576";
+
+/// 必须打开的四个 section 与键值，外加 `[Log]` 的大小上限（顺序即写入顺序）。
 const REQUIRED: &[(&str, &[(&str, &str)])] = &[
     (
         "Power",
@@ -56,6 +65,7 @@ const REQUIRED: &[(&str, &[(&str, &str)])] = &[
             ("Verbose", "true"),
         ],
     ),
+    ("Log", &[(SIZE_LIMIT_KEY, SIZE_LIMIT_KB)]),
 ];
 
 /// `%LOCALAPPDATA%\Blizzard\Hearthstone\log.config`。
@@ -260,6 +270,10 @@ pub fn edit_log_config_text(text: &str) -> (String, bool) {
                 if existing.eq_ignore_ascii_case(v) {
                     continue;
                 }
+                if *k == SIZE_LIMIT_KEY && size_limit_is_wide_enough(&existing, v) {
+                    // 已是 -1（不限）或不小于我们要的值：只放宽不收紧，不往小改
+                    continue;
+                }
                 if *k == "LogLevel" {
                     // 保留用户配置的更高 LogLevel；低于所需最小值（如 0=静默）或非数字时强制提升
                     if let (Ok(level), Ok(want)) = (existing.parse::<f64>(), v.parse::<f64>()) {
@@ -315,11 +329,24 @@ pub fn edit_log_config_text(text: &str) -> (String, bool) {
     (out, true)
 }
 
-/// `^(\w+)\s*=\s*(.+)$` 的键部分。
+/// 用户已有的大小上限是否不比 `want`（KB）更严：`-1`（不限）或数值 >= want 即视为足够宽松；
+/// 非数字、0 或其它负数按「太严 / 无效」处理，会被改成 `want`。
+fn size_limit_is_wide_enough(existing: &str, want: &str) -> bool {
+    let (Ok(have), Ok(want)) = (existing.trim().parse::<i64>(), want.parse::<i64>()) else {
+        return false;
+    };
+    have == -1 || have >= want
+}
+
+/// `^([\w.]+)\s*=\s*(.+)$` 的键部分。
 fn parse_key(s: &str) -> Option<String> {
     let eq = s.find('=')?;
     let key = s[..eq].trim_end();
-    if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+    if key.is_empty()
+        || !key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
+    {
         return None;
     }
     if s[eq + 1..].trim().is_empty() {
@@ -740,7 +767,7 @@ mod tests {
     #[test]
     fn required_text_has_the_four_sections_and_is_already_compliant() {
         let text = required_log_config_text();
-        for s in ["[Power]", "[Decks]", "[LoadingScreen]", "[Arena]"] {
+        for s in ["[Power]", "[Decks]", "[LoadingScreen]", "[Arena]", "[Log]"] {
             assert!(text.contains(s), "缺 {s}");
         }
         assert!(!edit_log_config_text(&text).1, "复制出去的配置本身要合规");
@@ -847,12 +874,40 @@ mod tests {
     }
 
     /// 并入自已删除的 `hm_core::log::config` 副本（TD-01）：全部达标（含大写 `True`、
-    /// 更高的 `LogLevel`）时一字不改。
+    /// 更高的 `LogLevel`、比要求更宽的 `[Log]` 大小上限）时一字不改。
     #[test]
     fn fully_compliant_file_is_untouched() {
-        let src = "[Power]\nLogLevel=2\nFilePrinting=True\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n[Decks]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=false\n[LoadingScreen]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n[Arena]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n";
+        let src = "[Power]\nLogLevel=2\nFilePrinting=True\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n[Decks]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=false\n[LoadingScreen]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n[Arena]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n[Log]\nFileSizeLimit.Int=2097152\n";
         let (out, changed) = edit_log_config_text(src);
         assert!(!changed, "全部达标时不得改写：\n{out}");
         assert_eq!(out, src);
+    }
+
+    #[test]
+    fn size_limit_is_added_and_never_narrowed() {
+        let (out, changed) = edit_log_config_text("");
+        assert!(changed);
+        assert!(out.contains("[Log]\r\nFileSizeLimit.Int=1048576"), "{out}");
+        // 缺键：[Log] 已存在时补进去
+        let (out, _) = edit_log_config_text("[Log]\nFoo=1\n");
+        assert!(out.contains("FileSizeLimit.Int=1048576"));
+        // 已是不限 / 更大：原样保留
+        for keep in ["-1", "2097152", "1048576"] {
+            let src = format!("[Log]\nFileSizeLimit.Int={keep}\n");
+            let (out, _) = edit_log_config_text(&src);
+            assert!(
+                out.contains(&format!("FileSizeLimit.Int={keep}\n")),
+                "{keep}: {out}"
+            );
+            assert_eq!(out.matches("FileSizeLimit.Int").count(), 1);
+        }
+        // 更小 / 无效：提到 1 G
+        for low in ["10240", "0", "-5", "big"] {
+            let src = format!("[Log]\nFileSizeLimit.Int={low}\n");
+            let (out, changed) = edit_log_config_text(&src);
+            assert!(changed, "{low}");
+            assert!(out.contains("FileSizeLimit.Int=1048576"), "{low}: {out}");
+            assert_eq!(out.matches("FileSizeLimit.Int").count(), 1);
+        }
     }
 }
