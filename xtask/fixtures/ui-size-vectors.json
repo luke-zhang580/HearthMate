@@ -395,9 +395,9 @@
       "label": "主窗包",
       "file": "w.wasm",
       "problems": [
-        "主窗包 w.wasm 内嵌了构建机绝对路径「/home/me/repo/」1 处：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，体积含路径噪声，不作数",
-        "主窗包 w.wasm 内嵌了构建机绝对路径「/data/work/」2 处（通用特征，不在本机映射表里）：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数",
-        "主窗包 w.wasm 内嵌了构建机绝对路径「C:\\Users\\」1 处（通用特征，不在本机映射表里）：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数"
+        "主窗包 w.wasm 内嵌了构建机绝对路径「/home/me/repo/」1 处：不是经 cargo xtask build-ui（release 档 --remap-path-prefix）构建的产物，体积含路径噪声，不作数",
+        "主窗包 w.wasm 内嵌了构建机绝对路径「/data/work/」2 处（通用特征，不在本机映射表里）：不是经 cargo xtask build-ui（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数",
+        "主窗包 w.wasm 内嵌了构建机绝对路径「C:\\Users\\」1 处（通用特征，不在本机映射表里）：不是经 cargo xtask build-ui（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数"
       ]
     },
     {
@@ -408,9 +408,9 @@
       "label": "悬浮层包",
       "file": "o.wasm",
       "problems": [
-        "悬浮层包 o.wasm 内嵌了构建机绝对路径「D:\\a\\repo\\」1 处：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，体积含路径噪声，不作数",
-        "悬浮层包 o.wasm 内嵌了构建机绝对路径「E:/build/」1 处（通用特征，不在本机映射表里）：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数",
-        "悬浮层包 o.wasm 内嵌了构建机绝对路径「F:\\tmp\\」1 处（通用特征，不在本机映射表里）：不是经 scripts/build-ui.mjs（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数"
+        "悬浮层包 o.wasm 内嵌了构建机绝对路径「D:\\a\\repo\\」1 处：不是经 cargo xtask build-ui（release 档 --remap-path-prefix）构建的产物，体积含路径噪声，不作数",
+        "悬浮层包 o.wasm 内嵌了构建机绝对路径「E:/build/」1 处（通用特征，不在本机映射表里）：不是经 cargo xtask build-ui（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数",
+        "悬浮层包 o.wasm 内嵌了构建机绝对路径「F:\\tmp\\」1 处（通用特征，不在本机映射表里）：不是经 cargo xtask build-ui（release 档 --remap-path-prefix）构建的产物，或有没映射的构建目录，体积含路径噪声，不作数"
       ]
     },
     {

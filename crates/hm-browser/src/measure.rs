@@ -8,7 +8,7 @@
 //!   3. 页面外挂一个 MutationObserver，只在 `data-state="running"` 期间数 DOM 变更记录（不含 #hm-perf 自身），
 //!      给出「每帧 DOM 变更数」。
 //!
-//! 前置：**测量包**（`node scripts/build-ui.mjs --measure --force` / `cargo xtask build-ui --measure --force`，trunk
+//! 前置：**测量包**（`cargo xtask build-ui --measure --force`，trunk
 //! `--features replay`）：回放驱动、状态页 PoC 与 `#hm-perf` 只在 hm-ui 的 feature `replay` 里（W10），出货包量不出帧耗时。
 //!
 //! 用法：hm-browser measure [--dist <dir>] [--pages overlay,status] [--modes fine,json,rebuild] [--frames 600]

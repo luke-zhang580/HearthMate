@@ -103,7 +103,7 @@ hm-contract = { path = "../hm-contract" }
 
 # 测量包（W10 / A13）：回放驱动（`overlay/replay.rs`，`?frames=N`）、状态页 PoC（`status.rs`，`?page=status`）与帧耗时
 # 打点（`perf.rs`，`#hm-perf`）只在开了 `replay` 时编进包；出货包（缺省不开）不带，悬浮层包的生产路径不调它们。原生单测
-# （`cfg(test)`）照旧编它们、跑它们的用例。测量包 = `node scripts/build-ui.mjs --measure` / `cargo xtask build-ui --measure`
+# （`cfg(test)`）照旧编它们、跑它们的用例。测量包 = `cargo xtask build-ui --measure`
 # （trunk `--features replay`），见 README.md「测量包」。
 [features]
 default = []
