@@ -204,6 +204,7 @@ const state = {
     ],
     autoLaunchError: 'denied',
     pendingMatchWrites: { retrying: 2, failed: 1, spillError: 'EACCES' },
+    lostMatches: { count: 1, lastAt: 1700000000000 },
     storeIssues: [
       {
         store: 'matches',

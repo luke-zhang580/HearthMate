@@ -131,6 +131,16 @@ lastTickAt?: number, restarts: number, };
 
 export type PendingMatchWritesVM = { retrying: number, failed: number, spillError?: string, };
 
+export type LostMatchesVM = { 
+/**
+ * 累计局数（本次运行）
+ */
+count: number, 
+/**
+ * 最近一次判定的时刻（epoch ms）
+ */
+lastAt: number, };
+
 export type ArenaSeasonVM = { games: number, wins: number, losses: number, avgWins?: number, avgScore?: number, highWins: number, startTs: number, 
 /**
  * 普通竞技场分列（5 胜 2 负，D-15）；本季没有该赛制的轮次时缺省
@@ -255,6 +265,10 @@ autoLaunchError?: string,
  * 战绩落库受控重试队列（T-02/T-04）。i18n: status.pendingMatches
  */
 pendingMatchWrites?: PendingMatchWritesVM, 
+/**
+ * 本次运行没能保存的对局（C8）；一局没丢时缺省。i18n: status.lostMatches / lostMatch.toast
+ */
+lostMatches?: LostMatchesVM, 
 /**
  * 战绩 / 卡组库 / 品质档案的存档问题。i18n: status.storeIssue.*
  */

@@ -175,11 +175,12 @@ pub(crate) fn hidden_deck_notice(
 /// 发一条系统通知（`tauri-plugin-notification`，只在 Rust 侧调用）。
 ///
 /// 插件没注册（mock 宿主）就跳过，`try_state` 不会 panic；发送失败只记日志。插件只在 Windows 注册（见 lib.rs）。
+/// C8 的「战绩没能保存」通知也经这里（`app.rs` 的 `notify_lost_matches`）。
 #[cfg(not(windows))]
-fn show_notice(_app: &AppHandle, _title: &str, _body: &str) {}
+pub(crate) fn show_notice(_app: &AppHandle, _title: &str, _body: &str) {}
 
 #[cfg(windows)]
-fn show_notice(app: &AppHandle, title: &str, body: &str) {
+pub(crate) fn show_notice(app: &AppHandle, title: &str, body: &str) {
     let Some(notification) = app.try_state::<tauri_plugin_notification::Notification<tauri::Wry>>()
     else {
         return;

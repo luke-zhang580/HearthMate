@@ -309,6 +309,8 @@ fn modules() -> Vec<Module> {
                 LoopHealthVM,
                 LoopHealthEntryVM,
                 PendingMatchWritesVM,
+                // C8：本次运行没能保存的对局
+                LostMatchesVM,
                 ArenaSeasonVM,
                 ArenaSeasonModeVM,
                 CatchupPhase,

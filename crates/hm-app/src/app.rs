@@ -663,6 +663,7 @@ fn spawn_drain_persister(app: &AppHandle) {
     let handle = app.clone();
     let health_handle = app.clone();
     let after_stores = std::sync::Arc::clone(&stores);
+    let mut lost_notice = LostMatchNotice::default();
     let persister = crate::drain::DrainPersister::spawn(
         move |d| deliver_drain(&stores, d),
         move |changed| {
@@ -677,6 +678,8 @@ fn spawn_drain_persister(app: &AppHandle) {
                 prewarm_frame_memos(&ctx);
                 broadcast(&handle);
             }
+            // C8：这批里又有对局没存上（投递 panic / 重试队列放弃）：主窗看不见时发系统通知
+            notify_lost_matches(&handle, &after_stores, &mut lost_notice);
         },
         // A2-05：投递 panic 只丢那一份、线程继续；计数与心跳进 `hs.loopHealth`。
         // 只记账、不广播（本回调不在 catch_unwind 里，保持最小）：投递 panic 的那批按「有变化」
@@ -690,8 +693,20 @@ fn spawn_drain_persister(app: &AppHandle) {
                 crate::drain::PersistEvent::BatchDone => {
                     ctx.supervisor().note_ok(id, crate::logging::now_ms());
                 }
-                crate::drain::PersistEvent::Panicked { what, payload } => {
+                crate::drain::PersistEvent::Panicked {
+                    what,
+                    payload,
+                    matches,
+                } => {
                     ctx.supervisor().note_skipped(id, what, payload);
+                    // C8：丢掉的那份里带已完成对局：记进 `hs.lostMatches`，主窗据此提示「没能保存」
+                    if matches > 0 {
+                        tracing::error!(
+                            "[drain] 投递 panic，丢弃的这份里有 {matches} 局战绩没能保存"
+                        );
+                        ctx.stores()
+                            .note_lost_matches(matches, crate::logging::now_ms());
+                    }
                 }
             }
         },
@@ -699,6 +714,70 @@ fn spawn_drain_persister(app: &AppHandle) {
     if let Some(p) = persister {
         app.manage(p);
     }
+}
+
+/// C8：「对局没存上」系统通知的本次运行状态。`seen` 归持久化线程的 `after` 回调独占；`last_sent` 与发通知的
+/// 阻塞任务共享（上一条真正发出的时刻，epoch ms；0 = 本次运行还没发过）。
+#[derive(Debug, Default)]
+struct LostMatchNotice {
+    seen: i64,
+    last_sent: std::sync::Arc<std::sync::atomic::AtomicI64>,
+}
+
+/// C8：每批之后看一眼 `hs.lostMatches`：累计数涨了、主窗看不见（藏在托盘 / 最小化，游戏中常见）就发一条系统
+/// 通知，同一次运行 10 分钟节流（[`crate::policy::lost_match_notice_due`]）；主窗看得见时由主窗 toast 提示。
+///
+/// 窗口可见性与发通知放进阻塞池：本回调跑在持久化线程上，退出时主线程正等它排空（[`flush_drains`]），
+/// 在这里调窗口 API 会与主线程互等到超时。窗口 API 在 `Ctx` 锁外调（A2-02）。非 Windows 不发（通知插件
+/// 只在 Windows 注册，[`crate::clipboard::show_notice`] 在别处是空实现）。
+fn notify_lost_matches(
+    app: &AppHandle,
+    stores: &crate::stores::Stores,
+    notice: &mut LostMatchNotice,
+) {
+    let Some(count) = stores.lost_matches_vm().map(|l| l.count) else {
+        return;
+    };
+    if count <= notice.seen {
+        return;
+    }
+    notice.seen = count;
+    if cfg!(not(windows)) {
+        return;
+    }
+    let app = app.clone();
+    let last_sent = std::sync::Arc::clone(&notice.last_sent);
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::sync::atomic::Ordering::Relaxed;
+        let visible = crate::windows::main_window(&app)
+            .is_some_and(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false));
+        let now = crate::logging::now_ms();
+        let prev = last_sent.load(Relaxed);
+        if !crate::policy::lost_match_notice_due(visible, (prev != 0).then_some(prev), now) {
+            return;
+        }
+        // 两批挨得很近时两个任务可能同时判「该发」：只让抢到时刻的那一个发
+        if last_sent
+            .compare_exchange(prev, now, Relaxed, Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        let Some(ctx) = app.try_state::<AppContext>() else {
+            return;
+        };
+        let (title, body) = ctx.with(|c| {
+            (
+                c.i18n
+                    .t("lostMatch.notifyTitle", "战绩没能保存")
+                    .to_string(),
+                c.i18n
+                    .t("lostMatch.toast", "刚才那局战绩没能保存，详情已记入日志。")
+                    .to_string(),
+            )
+        });
+        crate::clipboard::show_notice(&app, &title, &body);
+    });
 }
 
 /// 等持久化线程把此刻之前入队的 drain 全部投完（`--replay` dump 前、退出前）。
@@ -2130,6 +2209,8 @@ pub struct DataPlane {
     pub arena_runs_total: i64,
     /// `hs.pendingMatchWrites`
     pub pending_match_writes: Option<hm_core::types::PendingMatchWritesVM>,
+    /// `hs.lostMatches`（C8）
+    pub lost_matches: Option<hm_core::types::LostMatchesVM>,
     /// `hs.arenaDraftMode`
     pub arena_draft_mode: Option<String>,
     /// `hs.arenaOffer`（内存三选一候选 + `arena_pick_score` 评分）
@@ -2208,6 +2289,7 @@ impl DataPlane {
             arena_season: Some(arena_season),
             arena_runs_total,
             pending_match_writes: stores.pending_match_writes_vm(),
+            lost_matches: stores.lost_matches_vm(),
             arena_draft_mode: stores.with_arena(|a| a.draft_mode().map(str::to_owned)),
             arena_offer: stores.build_arena_offer(&arena_offer_input(ctx), cloud_enabled),
             cloud_stats_updated_at: updated_at,
@@ -2320,6 +2402,7 @@ pub fn build_hs_vm_with(c: &Ctx, engine: &EngineHsInput, data: &DataPlane) -> hm
         hotkey_register_error: c.hotkey_register_error.clone(),
         auto_launch_error: c.auto_launch_error.clone(),
         pending_match_writes: data.pending_match_writes.clone(),
+        lost_matches: data.lost_matches.clone(),
         store_issues: (!issues.is_empty()).then_some(issues),
         obs_connected: integrations.obs_connected,
         obs_foreign_recording: integrations.obs_foreign_recording,

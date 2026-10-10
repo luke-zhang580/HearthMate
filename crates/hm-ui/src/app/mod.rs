@@ -12,6 +12,7 @@
 
 mod delegates;
 mod frame;
+mod lost_matches;
 mod shell;
 
 use std::sync::Arc;

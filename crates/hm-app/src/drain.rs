@@ -24,6 +24,9 @@
 //! 的下一条。旧实现线程直接退出、`rx` 随之析构——已入队的 drain（追赶期常有成批的竞技场分块
 //! 与战绩）既不落库也不退回调用方，`flush` 立刻返回 `false`，之后的 `send` 才开始退回同步投递。
 //! 不重投 panic 的那一份：确定性的 panic 重投只会无限循环。
+//!
+//! C8：丢掉的那一份里带已完成对局（要落库的战绩）时，[`PersistEvent::Panicked`] 带上局数，生产里记进
+//! `hs.lostMatches`，主窗据此提示「刚才那局战绩没能保存」；只带竞技场分块 / 卡组块之类的不算。
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc;
@@ -40,7 +43,28 @@ pub enum PersistEvent<'a> {
     Panicked {
         what: &'static str,
         payload: &'a (dyn std::any::Any + Send),
+        /// 丢掉的那份 drain 里要落库的已完成对局数（C8）；杂务 / 广播回调 panic、或 drain 里没有对局时为 0
+        matches: u32,
     },
+}
+
+/// 一份 drain 里要落库的已完成对局数（C8）：好友局在「记录好友对战」关着时本来就不落库，不算。
+///
+/// 投递 panic 时整份丢弃，这些对局就没存上；panic 若发生在战绩落库之后（竞技场那一步），会多数——
+/// 投递是一个整体回调，看不到它走到了哪一步，宁可多提示一次也不漏。
+#[must_use]
+pub fn persistable_matches(drain: &EngineDrain) -> u32 {
+    let n = drain
+        .matches
+        .iter()
+        .filter(|(rec, _)| {
+            hm_core::tracker::model::should_persist_match(
+                rec.game_type.as_deref(),
+                !drain.skip_friendly_matches,
+            )
+        })
+        .count();
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 /// 交给持久化线程的一件杂务（IR2-H-09）：返回是否有数据变化（变了由 `after` 广播）。
@@ -103,6 +127,7 @@ impl DrainPersister {
                                         health(PersistEvent::Panicked {
                                             what: "投递",
                                             payload: payload.as_ref(),
+                                            matches: persistable_matches(&d),
                                         });
                                     }
                                 }
@@ -115,6 +140,7 @@ impl DrainPersister {
                                     health(PersistEvent::Panicked {
                                         what: "杂务",
                                         payload: payload.as_ref(),
+                                        matches: 0,
                                     });
                                 }
                             },
@@ -127,6 +153,7 @@ impl DrainPersister {
                         Err(payload) => health(PersistEvent::Panicked {
                             what: "广播回调",
                             payload: payload.as_ref(),
+                            matches: 0,
                         }),
                     }
                     for ack in acks.drain(..) {
@@ -375,11 +402,78 @@ mod tests {
         assert!(events.iter().any(|e| e == "batch"), "之后的批次照常报健在");
     }
 
+    /// C8：投递 panic 时上报这份 drain 里要落库的对局数——带一局战绩报 1；不带对局（只有竞技场分块之类）报 0；
+    /// 「记录好友对战」关着时的好友局本来就不落库，也报 0。杂务 panic 不带对局，报 0。
+    #[test]
+    fn a_panicking_drain_reports_the_matches_it_dropped() {
+        let reported: Arc<Mutex<Vec<(&'static str, u32)>>> = Arc::default();
+        let persister = {
+            let reported = Arc::clone(&reported);
+            DrainPersister::spawn(
+                |_| -> bool { panic!("注入：每份投递都 panic") },
+                |_| {},
+                move |e| {
+                    if let PersistEvent::Panicked { what, matches, .. } = e {
+                        reported.lock().expect("锁").push((what, matches));
+                    }
+                },
+            )
+            .expect("起线程")
+        };
+        persister.send(batch(1)).expect("入队");
+        persister.send(EngineDrain::default()).expect("入队");
+        let friendly = EngineDrain {
+            matches: vec![(
+                MatchRecord {
+                    ts: 2,
+                    game_type: Some("GT_VS_FRIEND".to_string()),
+                    ..MatchRecord::default()
+                },
+                false,
+            )],
+            skip_friendly_matches: true,
+            ..EngineDrain::default()
+        };
+        persister.send(friendly).expect("入队");
+        persister
+            .run_job(Box::new(|| -> bool { panic!("坏杂务") }))
+            .map_err(|_| "线程已退出")
+            .expect("排杂务");
+        assert!(persister.flush(Duration::from_secs(5)), "排空");
+        assert_eq!(
+            *reported.lock().expect("锁"),
+            vec![("投递", 1), ("投递", 0), ("投递", 0), ("杂务", 0)]
+        );
+    }
+
+    /// 同一份里两局战绩、一局是不记的好友局：只数要落库的那一局；好友局开着记录时两局都算。
+    #[test]
+    fn persistable_matches_skips_unrecorded_friendly_games() {
+        let mut drain = batch(1);
+        drain.matches.push((
+            MatchRecord {
+                ts: 2,
+                game_type: Some("GT_VS_FRIEND".to_string()),
+                ..MatchRecord::default()
+            },
+            false,
+        ));
+        drain.skip_friendly_matches = true;
+        assert_eq!(super::persistable_matches(&drain), 1);
+        drain.skip_friendly_matches = false;
+        assert_eq!(super::persistable_matches(&drain), 2);
+        assert_eq!(super::persistable_matches(&EngineDrain::default()), 0);
+    }
+
     fn event_text(e: &PersistEvent<'_>) -> String {
         match e {
             PersistEvent::BatchDone => "batch".to_string(),
-            PersistEvent::Panicked { what, payload } => format!(
-                "panicked {what}: {}",
+            PersistEvent::Panicked {
+                what,
+                payload,
+                matches,
+            } => format!(
+                "panicked {what} matches={matches}: {}",
                 crate::logging::panic_payload_text(*payload)
             ),
         }
