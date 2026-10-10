@@ -293,6 +293,9 @@ pub fn run() {
             });
         }
         tauri::RunEvent::Exit => {
+            // Windows 关机 / 注销也走这里（外部审阅 C7）：tao 的线程事件窗收到 `WM_ENDSESSION`（wParam 为真）时
+            // 同步派发 LoopDestroyed → `RunEvent::Exit`，返回后系统才结束进程（`ExitRequested` 不经过）。
+            // 清理只跑一次（`claim_shutdown` 闸门），托盘退出、等 OBS 收尾途中被关机也不会跑两遍
             supervise::guard_main("RunEvent::Exit", || app::shutdown(app));
             // 冒烟的临时 userData 在清理（含关日志文件）之后删；失败不覆盖冒烟结果
             if let Some((dir, parent)) = &smoke_user_data {
