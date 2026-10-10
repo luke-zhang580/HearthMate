@@ -37,7 +37,11 @@
 //! trap 之后由浏览器自己执行、不回 wasm；CSP 没有 `unsafe-eval`，不用 `eval` / `new Function` / 字符串 setTimeout。
 //! 退避记账在 sessionStorage（同窗口重载后还在；不可用时退到 `window.name`，按首次起算）：5 分钟内第 1 / 2 / 3 次分别等 1 s / 5 s / 30 s，再多就不重载，
 //! 致命行第二行改写「已停止自动恢复，请重启 HearthMate」（[`plan_overlay_reload`] / [`overlay_recovery_text`]）。
-//! 主窗分支不变（横幅上有「重新载入」）。
+//!
+//! **主窗 panic 的自动恢复**（外部审阅 UI14）：主窗复用同一套退避（[`auto_reload_main`]），账记在另一个键
+//! [`MAIN_RELOAD_KEY`]，两窗不互相计数。横幅文案后接一句倒计时，「重新载入」之后加「取消自动重载」（撤计时、删倒计时句、
+//! 删自己，都是纯 JS 绑定函数）。页面上还有看得见的未保存输入（[`MAIN_EDITING_SELECTOR`]）时至少等 15 s，倒计时句提醒先
+//! 抄走或取消。退避用尽后不再排，横幅停在原样，手动「重新载入」照旧。
 
 use std::cell::{Cell, RefCell};
 
@@ -99,6 +103,20 @@ const OVERLAY_RELOAD_KEY: &str = "hmOverlayPanicReloads";
 const OVERLAY_RELOAD_NAME_PREFIX: &str = "hmOverlayPanicReloads=";
 /// panic 时要藏的节点（W1）：`<body>` 下除致命行以外的全部子节点（面板、校准区、主播遮罩、大图、tooltip）。
 const OVERLAY_CONCEAL_SELECTOR: &str = "body > :not(#overlay-fatal)";
+
+/// 主窗 panic 后自动重载的记账（UI14）：退避与统计窗同悬浮层，键分开——两窗各数各的，不互相占档。
+const MAIN_RELOAD_KEY: &str = "hmMainPanicReloads";
+/// 主窗记账的 `window.name` 退路前缀（UI14，同 [`OVERLAY_RELOAD_NAME_PREFIX`]）。
+const MAIN_RELOAD_NAME_PREFIX: &str = "hmMainPanicReloads=";
+/// 主窗「编辑中」时自动重载至少等这么久（UI14）：留出点「取消自动重载」、把没存的输入抄走的时间。
+const MAIN_EDIT_GRACE_MS: u32 = 15_000;
+/// 主窗「编辑中」（UI14）：页面上还看得见、一重载就丢的输入。trap 之后读不了信号，只看 DOM（同步 `querySelector`，
+/// 不派发事件）：卡组 / 对手卡组导入框、卡组库新增表单里打了字（`:placeholder-shown` 不成立）；卡组库行内编辑展开着；
+/// 组卡器草稿非空；有打开着的对话框；焦点停在可输入的框里。设置页逐项即存，只按焦点算。
+const MAIN_EDITING_SELECTOR: &str = "#deck-import:not(:placeholder-shown),\
+#opp-deck-import:not(:placeholder-shown),#decklib-form [placeholder]:not(:placeholder-shown),\
+.decklib-edit-form,#builder-list>*,dialog[open],textarea:focus:not([readonly]),\
+input:focus:not([type=checkbox]):not([type=radio]):not([type=range])";
 
 /// 悬浮层模式（[`set_overlay_host`]）。悬浮层专属代码走函数指针、只经 [`set_overlay_host`] 装进来：主窗包不调它，
 /// 这几段（含 W1 的藏内容与自动重载）不在主窗包的调用图里，链接期剥掉（同 `card_zoom` 的 `OPS` 做法）。
@@ -247,16 +265,22 @@ fn plan_overlay_reload(ledger: &str, now_ms: u64) -> Option<(u32, String)> {
     Some((delay, next))
 }
 
+/// 主窗这次 panic 的重载计划（UI14，纯函数）：退避与记账同 [`plan_overlay_reload`]；「编辑中」时至少等
+/// [`MAIN_EDIT_GRACE_MS`]。满档照样不重载（编辑中也不放宽次数）。
+fn plan_main_reload(ledger: &str, now_ms: u64, editing: bool) -> Option<(u32, String)> {
+    let (delay, next) = plan_overlay_reload(ledger, now_ms)?;
+    let floor = if editing { MAIN_EDIT_GRACE_MS } else { 0 };
+    Some((delay.max(floor), next))
+}
+
 /// 这次 panic 用的账（W1，纯函数）：sessionStorage 里的（`stored`；不可用 / `getItem` 抛异常是 `None`，没记过账是
 /// 空串）与 `window.name` 里带 [`OVERLAY_RELOAD_NAME_PREFIX`] 的拼在一起（重复的由 [`recent_reloads`] 去掉）。
 /// 写账时 sessionStorage 写不进去才退到 `window.name`，所以「读得到、写不进」时次数也照样累计。两边都没有就是空账——
 /// 按首次处理，不因记不了账就把第一次 panic 说成「反复出错」。
-fn pick_ledger(stored: Option<String>, name: Option<String>) -> String {
+/// `prefix` 是本窗口账在 `window.name` 里的前缀（悬浮层 / 主窗各一个，UI14）。
+fn pick_ledger(stored: Option<String>, name: Option<String>, prefix: &str) -> String {
     let mut ledger = stored.unwrap_or_default();
-    if let Some(rest) = name
-        .as_deref()
-        .and_then(|n| n.strip_prefix(OVERLAY_RELOAD_NAME_PREFIX))
-    {
+    if let Some(rest) = name.as_deref().and_then(|n| n.strip_prefix(prefix)) {
         ledger.push(',');
         ledger.push_str(rest);
     }
@@ -282,6 +306,27 @@ fn overlay_recovery_text(dict: &I18n, delay_ms: Option<u32>) -> String {
 tray icon, choose Quit, then open it again). 悬浮层反复出错，已停止自动恢复。请重启 HearthMate（右键托盘图标选\
 「退出」，再重新打开）。",
         ),
+    }
+}
+
+/// 主窗 panic 横幅的倒计时句（UI14）：静态秒数（trap 之后不能逐秒刷新）；「编辑中」时提醒先抄走没存的输入或取消。
+/// 字典里没有这两个键时用内置双语（同 [`panic_texts`]）。
+fn main_reload_text(dict: &I18n, delay_ms: u32, editing: bool) -> String {
+    let sec = (delay_ms / 1000).max(1).to_string();
+    let vars = [("sec", sec.as_str())];
+    if editing {
+        dict.format_or(
+            "fatal.autoReloadEditing",
+            "Reloading in {sec} s; unsaved input will be lost, so copy it first or cancel. \
+{sec} 秒后自动重新载入，未保存的输入会丢失，请先复制或取消。",
+            &vars,
+        )
+    } else {
+        dict.format_or(
+            "fatal.autoReload",
+            "Reloading in {sec} s. {sec} 秒后自动重新载入。",
+            &vars,
+        )
     }
 }
 
@@ -518,39 +563,110 @@ fn conceal_overlay() {
     }
 }
 
-/// 按退避排一次自动重载（W1；只从悬浮层 panic 的 [`overlay_line`] 调）。返回等待毫秒，`None` = 不再自动重载。
-/// - 记账：sessionStorage 的 [`OVERLAY_RELOAD_KEY`]，经 `Reflect` 取、`getItem` / `setItem` 读写（异常都收成
-///   `Err`，不 panic）。sessionStorage 不可用 / 读写失败时退到 `window.name`（[`pick_ledger`]），按首次起算；
-///   两边都写不进去才放弃：记不了账就可能 1 s 一次无限刷；
+/// 悬浮层 panic 的自动重载（W1；只从 [`overlay_line`] 调）：账在 [`OVERLAY_RELOAD_KEY`]。返回等待毫秒。
+fn schedule_overlay_reload() -> Option<u32> {
+    schedule_reload(
+        OVERLAY_RELOAD_KEY,
+        OVERLAY_RELOAD_NAME_PREFIX,
+        plan_overlay_reload,
+    )
+    .map(|(delay, _)| delay)
+}
+
+/// 按退避排一次 panic 后的自动重载（W1 悬浮层 / UI14 主窗，账各记各的：`key` / `prefix`）。`plan` 给出
+/// (等待毫秒, 新账)。返回等待毫秒与计时句柄，`None` = 不再自动重载。
+/// - 记账：sessionStorage 的 `key`，经 `Reflect` 取、`getItem` / `setItem` 读写（异常都收成 `Err`，不 panic）。
+///   sessionStorage 不可用 / 读写失败时退到 `window.name`（[`pick_ledger`]），按首次起算；两边都写不进去才放弃：
+///   记不了账就可能 1 s 一次无限刷；
 /// - 重载：`location.reload.bind(location)` 得到的原生绑定函数交给 `setTimeout`——trap 之后由浏览器自己执行，不回
 ///   wasm（不用 Rust 闭包）；CSP 无 `unsafe-eval`，不用 `eval` / `new Function` / 字符串 setTimeout。
-fn schedule_overlay_reload() -> Option<u32> {
+fn schedule_reload(
+    key: &str,
+    prefix: &str,
+    plan: impl FnOnce(&str, u64) -> Option<(u32, String)>,
+) -> Option<(u32, crate::timers::Timer)> {
     let win = web_sys::window()?;
     let storage = Reflect::get(win.as_ref(), &JsValue::from_str("sessionStorage"))
         .ok()
         .filter(|s| s.is_object());
-    let key = JsValue::from_str(OVERLAY_RELOAD_KEY);
+    let key = JsValue::from_str(key);
     let stored = storage.as_ref().and_then(|s| {
         crate::bridge::call_js_method(s, "getItem", &Array::of1(&key))
             .ok()
             .map(|v| v.as_string().unwrap_or_default())
     });
-    let ledger = pick_ledger(stored, win.name().ok());
+    let ledger = pick_ledger(stored, win.name().ok(), prefix);
     // 时刻取整数毫秒（`as` 是饱和截断，不经浮点格式化）
-    let (delay, next) = plan_overlay_reload(&ledger, js_sys::Date::now() as u64)?;
+    let (delay, next) = plan(&ledger, js_sys::Date::now() as u64)?;
     let write = Array::of2(&key, &JsValue::from_str(&next));
     let saved = storage
         .as_ref()
         .is_some_and(|s| crate::bridge::call_js_method(s, "setItem", &write).is_ok());
     if !saved {
-        let mut name = String::from(OVERLAY_RELOAD_NAME_PREFIX);
+        let mut name = String::from(prefix);
         name.push_str(&next);
         win.set_name(&name).ok()?;
     }
     let location: JsValue = win.location().into();
     let reload = js_bound(&location, "reload", &[])?;
-    crate::timers::timeout_js(&reload, f64::from(delay)).ok()?;
-    Some(delay)
+    let timer = crate::timers::timeout_js(&reload, f64::from(delay)).ok()?;
+    Some((delay, timer))
+}
+
+/// 主窗 panic 后的自动重载（UI14；hook 里、横幅挂出之后、关框之前调——关框前看「编辑中」才不漏对话框里的输入）：
+/// 按退避排一次重载（账在 [`MAIN_RELOAD_KEY`]，与悬浮层分开），横幅文案后接一句倒计时（[`main_reload_text`]），
+/// 「关闭」前加「取消自动重载」。取消钮挂三只纯 JS 绑定函数：撤计时（`clearTimeout`）、删倒计时句、删自己——trap
+/// 之后照样能点（绑定函数被事件调用时多收的 event 参数这三个方法都不看）。「编辑中」（[`MAIN_EDITING_SELECTOR`]）至少等
+/// [`MAIN_EDIT_GRACE_MS`]。退避用尽 / 记不了账就不排，横幅停在原样，只有手动「重新载入」。
+fn auto_reload_main(doc: &web_sys::Document, dict: &I18n) {
+    let editing = matches!(doc.query_selector(MAIN_EDITING_SELECTOR), Ok(Some(_)));
+    let Some((delay, timer)) = schedule_reload(MAIN_RELOAD_KEY, MAIN_RELOAD_NAME_PREFIX, |l, t| {
+        plan_main_reload(l, t, editing)
+    }) else {
+        return;
+    };
+    let (Some(win), Some(banner), Some(txt)) = (
+        web_sys::window(),
+        doc.get_element_by_id("fatal-banner"),
+        doc.get_element_by_id("fatal-banner-text"),
+    ) else {
+        return;
+    };
+    let (Ok(note), Ok(cancel)) = (doc.create_element("span"), doc.create_element("button")) else {
+        return;
+    };
+    let mut sentence = String::from(" ");
+    sentence.push_str(&main_reload_text(dict, delay, editing));
+    note.set_text_content(Some(&sentence));
+    if txt.append_child(&note).is_err() {
+        return;
+    }
+    let _typed = cancel.set_attribute("type", "button");
+    cancel.set_id("fatal-banner-cancel-reload");
+    cancel.set_class_name("btn ghost");
+    cancel.set_text_content(Some(
+        &dict.text_or("fatal.cancelReload", "Cancel auto-reload · 取消自动重载"),
+    ));
+    // 撤不了计时就不给取消钮（点了也拦不住重载）
+    let Some(stop) = js_bound(
+        win.as_ref(),
+        "clearTimeout",
+        &[JsValue::from_f64(timer.id())],
+    ) else {
+        return;
+    };
+    let handlers = [
+        Some(stop),
+        js_bound(note.as_ref(), "remove", &[]),
+        js_bound(cancel.as_ref(), "remove", &[]),
+    ];
+    for handler in handlers.iter().flatten() {
+        let _bound = cancel.add_event_listener_with_callback("click", handler);
+    }
+    let dismiss = doc.get_element_by_id("fatal-banner-dismiss");
+    if banner.insert_before(&cancel, dismiss.as_deref()).is_err() {
+        let _appended = banner.append_child(&cancel);
+    }
 }
 
 fn overlay_mode() -> Option<OverlayFatal> {
@@ -699,6 +815,8 @@ fn raise(kind: FatalKind, detail: &str, log: &str) {
     );
     if kind == FatalKind::Panic {
         if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+            // UI14：按退避自动重载（横幅上倒计时 + 「取消自动重载」）；在关框之前看「编辑中」
+            auto_reload_main(&doc, &dict);
             bring_banner_into_reach(&doc);
         }
     }
@@ -1129,17 +1247,27 @@ mod tests {
     fn overlay_reload_without_session_storage_starts_at_first_tier() {
         let t0 = 1_700_000_000_000_u64;
         // 两边都读不到：空账，按首次
-        assert_eq!(pick_ledger(None, None), "");
+        assert_eq!(pick_ledger(None, None, OVERLAY_RELOAD_NAME_PREFIX), "");
         assert_eq!(
-            plan_overlay_reload(&pick_ledger(None, None), t0),
+            plan_overlay_reload(&pick_ledger(None, None, OVERLAY_RELOAD_NAME_PREFIX), t0),
             Some((1_000, "1700000000000".to_owned()))
         );
-        assert_eq!(pick_ledger(None, Some("devtools".to_owned())), "");
+        assert_eq!(
+            pick_ledger(
+                None,
+                Some("devtools".to_owned()),
+                OVERLAY_RELOAD_NAME_PREFIX
+            ),
+            ""
+        );
         // sessionStorage 读不到也写不进：账在 window.name 里累计
         let mut name: Option<String> = None;
         let mut delays = Vec::new();
         for dt in [0, 2_000, 10_000, 45_000] {
-            let plan = plan_overlay_reload(&pick_ledger(None, name.clone()), t0 + dt);
+            let plan = plan_overlay_reload(
+                &pick_ledger(None, name.clone(), OVERLAY_RELOAD_NAME_PREFIX),
+                t0 + dt,
+            );
             delays.push(plan.as_ref().map(|(delay, _)| *delay));
             if let Some((_, next)) = plan {
                 name = Some(format!("{OVERLAY_RELOAD_NAME_PREFIX}{next}"));
@@ -1150,8 +1278,14 @@ mod tests {
         let mut name: Option<String> = None;
         let mut delays = Vec::new();
         for dt in [0, 2_000, 10_000, 45_000] {
-            let plan =
-                plan_overlay_reload(&pick_ledger(Some(String::new()), name.clone()), t0 + dt);
+            let plan = plan_overlay_reload(
+                &pick_ledger(
+                    Some(String::new()),
+                    name.clone(),
+                    OVERLAY_RELOAD_NAME_PREFIX,
+                ),
+                t0 + dt,
+            );
             delays.push(plan.as_ref().map(|(delay, _)| *delay));
             if let Some((_, next)) = plan {
                 name = Some(format!("{OVERLAY_RELOAD_NAME_PREFIX}{next}"));
@@ -1164,6 +1298,7 @@ mod tests {
             Some(format!(
                 "{OVERLAY_RELOAD_NAME_PREFIX}1700000000000,1700000002000"
             )),
+            OVERLAY_RELOAD_NAME_PREFIX,
         );
         assert_eq!(
             plan_overlay_reload(&both, t0 + 10_000),
@@ -1214,7 +1349,7 @@ mod tests {
     /// 不经 Rust 闭包；生产代码无 `eval` / `Function::new` / 字符串计时（CSP 无 unsafe-eval）。
     /// W1（源码锁）：hook 里置位 → 放开命中矩形 → 藏内容 → 画提示；自动重载只在 panic 时排，重载函数是
     /// `location.reload` 的原生绑定函数交给 `setTimeout`（不经 Rust 闭包；不用 eval / new Function / 字符串计时），
-    /// 记账走 sessionStorage；主窗「重新载入」钮不变。
+    /// 记账走 sessionStorage（排重载那段 UI14 起与主窗共用 `schedule_reload`）；主窗「重新载入」钮不变。
     #[test]
     fn overlay_panic_conceals_then_reloads_without_wasm() {
         let hook = fn_body("on_panic");
@@ -1247,12 +1382,12 @@ mod tests {
             "只在 panic 时排重载"
         );
 
-        let reload = fn_body("schedule_overlay_reload");
+        let reload = fn_body("schedule_reload");
         for needle in [
             r#""sessionStorage""#,
             r#""getItem""#,
             r#""setItem""#,
-            "plan_overlay_reload(",
+            "plan(&ledger,",
             r#"js_bound(&location, "reload", &[])"#,
             "crate::timers::timeout_js(&reload",
         ] {
@@ -1276,8 +1411,100 @@ mod tests {
                 assert!(!line.contains(forbidden), "{forbidden}：{line}");
             }
         }
-        // 主窗分支不变：「重新载入」钮仍是 `location.reload` 的绑定函数
+        // 主窗「重新载入」钮仍是 `location.reload` 的绑定函数（UI14 的自动重载与悬浮层共用上面那段排重载）
         assert!(fn_body("reload_button").contains(r#"js_bound(&location, "reload", &[])"#));
+    }
+
+    /// UI14：主窗的账与悬浮层分开（键、`window.name` 前缀都不同，互不认对方的账）；退避同悬浮层 1 / 5 / 30 s、
+    /// 第 4 次放弃；「编辑中」至少等 15 s（30 s 档不变），满档照样放弃、不因编辑中多给次数。
+    #[test]
+    fn main_reload_backs_off_on_its_own_ledger() {
+        assert_ne!(MAIN_RELOAD_KEY, OVERLAY_RELOAD_KEY);
+        assert_eq!(MAIN_RELOAD_NAME_PREFIX, format!("{MAIN_RELOAD_KEY}="));
+        assert_eq!(MAIN_EDIT_GRACE_MS, 15_000);
+        let overlay_name = format!("{OVERLAY_RELOAD_NAME_PREFIX}1700000000000,1700000002000");
+        let main_name = format!("{MAIN_RELOAD_NAME_PREFIX}1700000000000");
+        // 悬浮层记满的账不占主窗的档，反之亦然
+        assert_eq!(
+            pick_ledger(None, Some(overlay_name), MAIN_RELOAD_NAME_PREFIX),
+            ""
+        );
+        assert_eq!(
+            pick_ledger(None, Some(main_name.clone()), OVERLAY_RELOAD_NAME_PREFIX),
+            ""
+        );
+        let t0 = 1_700_000_000_000_u64;
+        assert_eq!(
+            plan_main_reload(
+                &pick_ledger(None, Some(main_name), MAIN_RELOAD_NAME_PREFIX),
+                t0 + 2_000,
+                false
+            ),
+            Some((5_000, "1700000000000,1700000002000".to_owned()))
+        );
+        for (editing, want) in [
+            (false, [Some(1_000), Some(5_000), Some(30_000), None]),
+            (true, [Some(15_000), Some(15_000), Some(30_000), None]),
+        ] {
+            let mut ledger = String::new();
+            let mut delays = Vec::new();
+            for dt in [0, 2_000, 10_000, 45_000] {
+                let plan = plan_main_reload(&ledger, t0 + dt, editing);
+                delays.push(plan.as_ref().map(|(delay, _)| *delay));
+                if let Some((_, next)) = plan {
+                    ledger = next;
+                }
+            }
+            assert_eq!(delays, want, "editing = {editing}");
+            assert_eq!(ledger, "1700000000000,1700000002000,1700000010000");
+        }
+    }
+
+    /// UI14：主窗倒计时句——字典有键用译文（`{sec}` 填秒数，不足 1 s 记 1），没有用内置双语；「编辑中」那句提醒
+    /// 未保存的输入会丢；两语文案键都在、带 `{sec}`；「取消自动重载」两语都有。
+    #[test]
+    fn main_reload_text_uses_locale_or_bilingual_fallback() {
+        let empty = I18n::default();
+        let plain = main_reload_text(&empty, 5_000, false);
+        assert!(
+            plain.contains("in 5 s") && plain.contains("5 秒后自动重新载入"),
+            "{plain}"
+        );
+        assert!(!plain.contains("未保存"));
+        let editing = main_reload_text(&empty, 15_000, true);
+        assert!(
+            editing.contains("in 15 s")
+                && editing.contains("15 秒后")
+                && editing.contains("未保存的输入"),
+            "{editing}"
+        );
+        assert!(main_reload_text(&empty, 500, false).contains("1 秒后"));
+        let zh = dict(&[
+            ("fatal.autoReload", "{sec} 秒后重新载入"),
+            (
+                "fatal.autoReloadEditing",
+                "有未保存的输入，{sec} 秒后重新载入",
+            ),
+        ]);
+        assert_eq!(main_reload_text(&zh, 30_000, false), "30 秒后重新载入");
+        assert_eq!(
+            main_reload_text(&zh, 15_000, true),
+            "有未保存的输入，15 秒后重新载入"
+        );
+        for src in [
+            include_str!("../../../locales/zh-CN.json"),
+            include_str!("../../../locales/en-US.json"),
+        ] {
+            let map: serde_json::Value = serde_json::from_str(src).unwrap_or_default();
+            for key in ["fatal.autoReload", "fatal.autoReloadEditing"] {
+                let text = map[key].as_str().unwrap_or_default();
+                assert!(text.contains("{sec}"), "{key}: {text:?}");
+            }
+            assert!(!map["fatal.cancelReload"]
+                .as_str()
+                .unwrap_or_default()
+                .is_empty());
+        }
     }
 
     #[test]
