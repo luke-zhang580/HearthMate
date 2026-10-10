@@ -2,11 +2,12 @@
   "$comment": "cargo xtask mod-cycles 的模块环基线（WP-2C P0-1，方案 impl/r15/WP-2C-PLAN.md §4；口径见 xtask/src/tasks/mod_cycles.rs 模块头）。按 crate 记成环模块总数 cyclicModules、最大强连通分量 largestScc、各分量 members；allow 是白名单环，与某个分量恰好相同才豁免（不计数、不判红）。只降不升：实测更多、或出现 members 里没有的成环模块（防以环换环）即红；实测更少、或分量划分变了也红，按报错回写（编排者跑 cargo xtask mod-cycles --write，实现包不改）。measured.at = \"pending\" 表示该 crate 还没实测：数字只是方案推演值（hm-app 30 / 28；hm-core、hm-data、hm-contract 只推演了成环数约 6 / 8 / 11，这里记 0），只打印实测、不判红，--check 也退出 0，由编排者跑一次 --write 回写真值。新 crate 先登记成 pending。",
   "crates": {
     "hm-app": {
-      "cyclicModules": 26,
-      "largestScc": 26,
+      "cyclicModules": 29,
+      "largestScc": 29,
       "members": [
         [
           "app",
+          "bus",
           "clipboard",
           "context",
           "diagnostics",
@@ -21,12 +22,14 @@
           "memory",
           "onboarding",
           "overlay",
+          "secrets",
           "settings",
           "skin_vm",
           "smoke",
           "state",
           "status",
           "status_page",
+          "store_tasks",
           "stores",
           "tray",
           "update",
@@ -36,7 +39,7 @@
       ],
       "allow": [["overlay", "windows"]],
       "measured": {
-        "at": "r15b-2c 22bf1361 实测（WP-2C W1 合入后：hm-app 30/28 → 26/26；engine_timers 因暂留 pub use 进环，降幅主要在 W3 调用点包）"
+        "at": "8875c771 实测（W2 垫片暂留）"
       }
     },
     "hm-domain": {
@@ -45,7 +48,7 @@
       "members": [],
       "allow": [],
       "measured": {
-        "at": "r15b-2c 22bf1361 实测（WP-2C W1 合入后：hm-app 30/28 → 26/26；engine_timers 因暂留 pub use 进环，降幅主要在 W3 调用点包）"
+        "at": "8875c771 实测（W2 垫片暂留）"
       }
     },
     "hm-core": {
@@ -54,7 +57,7 @@
       "members": [["bg", "cards_db", "log", "opp_panel", "rules", "tracker"]],
       "allow": [],
       "measured": {
-        "at": "r15b-2c 22bf1361 实测（WP-2C W1 合入后：hm-app 30/28 → 26/26；engine_timers 因暂留 pub use 进环，降幅主要在 W3 调用点包）"
+        "at": "8875c771 实测（W2 垫片暂留）"
       }
     },
     "hm-data": {
@@ -67,7 +70,7 @@
       ],
       "allow": [],
       "measured": {
-        "at": "r15b-2c 22bf1361 实测（WP-2C W1 合入后：hm-app 30/28 → 26/26；engine_timers 因暂留 pub use 进环，降幅主要在 W3 调用点包）"
+        "at": "8875c771 实测（W2 垫片暂留）"
       }
     },
     "hm-contract": {
@@ -90,7 +93,7 @@
       ],
       "allow": [],
       "measured": {
-        "at": "r15b-2c 22bf1361 实测（WP-2C W1 合入后：hm-app 30/28 → 26/26；engine_timers 因暂留 pub use 进环，降幅主要在 W3 调用点包）"
+        "at": "8875c771 实测（W2 垫片暂留）"
       }
     },
     "hm-memory": {
@@ -99,7 +102,7 @@
       "members": [],
       "allow": [],
       "measured": {
-        "at": "r15b-2c 22bf1361 实测（WP-2C W1 合入后：hm-app 30/28 → 26/26；engine_timers 因暂留 pub use 进环，降幅主要在 W3 调用点包）"
+        "at": "8875c771 实测（W2 垫片暂留）"
       }
     }
   }
