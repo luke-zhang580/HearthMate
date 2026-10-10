@@ -18,8 +18,7 @@
 //! 必然落空，而且是「图全不显示、日志没异常」的那种落空。
 //! `hm_data::art::parse_card_art_key` 对带 / 不带前导斜杠都兼容。
 
-use tauri::http::{Request, Response, StatusCode};
-use tauri::{Manager as _, Runtime, UriSchemeContext, UriSchemeResponder};
+use tauri::http::{Response, StatusCode};
 
 /// 协议名（与渲染层的 `card-art://` 一致）。
 pub const SCHEME: &str = "card-art";
@@ -132,7 +131,8 @@ impl ArtWaiter {
 /// （TS `cardArtCache` 的口径是 await 回源、当次回图）；回源全失败记负缓存 [`ART_NEGATIVE_TTL`]，
 /// 等回源超时记短负缓存 [`ART_TIMEOUT_NEGATIVE_TTL`]（IR-C-13）。
 ///
-/// 工作线程懒启动；任务自带 `Arc<Stores>`，池本身不持有它（`Stores` 析构即关通道、线程退出）。
+/// 工作线程懒启动；任务自带 `Arc<dyn ArtSink>`（生产是 `Stores`），池本身不持有它（sink 析构即关通道、
+/// 线程退出）。
 #[derive(Debug, Default)]
 pub struct ArtFetchPool {
     inflight: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<ArtWaiter>>>,
@@ -141,33 +141,70 @@ pub struct ArtFetchPool {
     tx: std::sync::Mutex<Option<std::sync::mpsc::Sender<ArtJob>>>,
 }
 
-#[derive(Debug)]
+/// 卡图回源的宿主口子（WP-2C W1 / P1-4，切法 B5）：回源池与协议体只经它拿缓存根、取数客户端、落盘与记错，
+/// **不再引用 `crate::stores` / `crate::context`**。生产实现是 `Stores`（stores.rs，逐个转调原来的方法，
+/// 取锁与搬迁前逐处相同：回源在锁外，只有落盘 / 记错取 `art` 锁）；单测可换假 sink。
+///
+/// `Send + Sync`：任务带着 `Arc<dyn ArtSink>` 进回源工作线程。
+pub trait ArtSink: Send + Sync {
+    /// 回源池本身（任务收尾时回到这里填结果槽、记负缓存）。
+    fn art_fetch(&self) -> &ArtFetchPool;
+    /// 卡图缓存根目录（不可变，无锁）。
+    fn card_art_root(&self) -> &std::path::Path;
+    /// 当前取数客户端。
+    fn http(&self) -> std::sync::Arc<dyn hm_data::net::HttpClient>;
+    /// 单次回源超时与数据源基址（WP-4F / F1-08：卡图镜像），一次取 `art` 锁读出。
+    fn art_fetch_config(&self) -> (std::time::Duration, hm_data::net::DataSourceBases);
+    /// 锁外回源拿到的字节落盘（[`hm_data::art::cache::CardArtCache::store_fetched`]）。
+    fn store_fetched_art(&self, file: &std::path::Path, bytes: &[u8]);
+    /// 回源全失败：记一笔原因（[`hm_data::art::cache::CardArtCache::note_fetch_error`]）。
+    fn note_art_fetch_error(&self, err: String);
+    /// 国服官网卡库兜底（WP-4F / F1-08）：设置开启、中文整卡图、卡库里查得到时才试；不适用或没拿到图返回
+    /// `None`，失败由实现方如实记账（状态页「网络」行）。
+    fn cn_fallback_art(
+        &self,
+        http: &dyn hm_data::net::HttpClient,
+        art: &hm_data::art::url::NormalizedCardArt,
+    ) -> Option<Vec<u8>>;
+    /// 协议请求等一次回源的预算：离线快照模式下收紧到快超时。
+    fn art_wait_budget(&self, base: std::time::Duration) -> std::time::Duration;
+}
+
 struct ArtJob {
     key: String,
     art: hm_data::art::url::NormalizedCardArt,
-    stores: std::sync::Arc<crate::stores::Stores>,
+    sink: std::sync::Arc<dyn ArtSink>,
+}
+
+impl std::fmt::Debug for ArtJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ArtJob")
+            .field("key", &self.key)
+            .field("art", &self.art)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ArtFetchPool {
     /// 排一次回源。同键已在途返回 `false`（去重）；负缓存期内也返回 `false`。
-    pub fn request(
+    pub fn request<S: ArtSink + 'static>(
         &self,
-        stores: &std::sync::Arc<crate::stores::Stores>,
+        sink: &std::sync::Arc<S>,
         art: hm_data::art::url::NormalizedCardArt,
     ) -> bool {
-        matches!(self.enqueue(stores, art), Some((_, true)))
+        matches!(self.enqueue(sink, art), Some((_, true)))
     }
 
     /// 排（或并入）一次回源并等结果，最多 `timeout`（B4-06）。返回回源是否成功；
     /// 负缓存期内 / 超时 / 池不可用返回 `false`。
-    pub fn request_and_wait(
+    pub fn request_and_wait<S: ArtSink + 'static>(
         &self,
-        stores: &std::sync::Arc<crate::stores::Stores>,
+        sink: &std::sync::Arc<S>,
         art: hm_data::art::url::NormalizedCardArt,
         timeout: std::time::Duration,
     ) -> bool {
         let key = hm_data::art::url::card_art_cache_key(&art);
-        let Some((waiter, _)) = self.enqueue(stores, art) else {
+        let Some((waiter, _)) = self.enqueue(sink, art) else {
             return false;
         };
         match waiter.wait(timeout) {
@@ -222,9 +259,9 @@ impl ArtFetchPool {
     }
 
     /// 返回结果槽与「是否新排了任务」；负缓存期内返回 `None`。
-    fn enqueue(
+    fn enqueue<S: ArtSink + 'static>(
         &self,
-        stores: &std::sync::Arc<crate::stores::Stores>,
+        sink: &std::sync::Arc<S>,
         art: hm_data::art::url::NormalizedCardArt,
     ) -> Option<(std::sync::Arc<ArtWaiter>, bool)> {
         let key = hm_data::art::url::card_art_cache_key(&art);
@@ -243,10 +280,11 @@ impl ArtFetchPool {
             inflight.insert(key.clone(), std::sync::Arc::clone(&waiter));
             waiter
         };
+        let sink: std::sync::Arc<dyn ArtSink> = std::sync::Arc::<S>::clone(sink);
         let job = ArtJob {
             key: key.clone(),
             art,
-            stores: std::sync::Arc::clone(stores),
+            sink,
         };
         let sent = self.sender().is_some_and(|tx| tx.send(job).is_ok());
         if !sent {
@@ -338,38 +376,37 @@ fn art_worker(rx: &std::sync::Mutex<std::sync::mpsc::Receiver<ArtJob>>) {
             return; // 池已析构
         };
         let ok = run_art_job(&job);
-        job.stores.art_fetch().complete(&job.key, Some(ok));
+        job.sink.art_fetch().complete(&job.key, Some(ok));
     }
 }
 
 /// 一次回源：锁外下载，只有落盘取 `art` 锁。返回之后磁盘上有没有这张图。
 fn run_art_job(job: &ArtJob) -> bool {
-    let stores = &job.stores;
-    let Some(file) = hm_data::art::cache::card_art_file_path(stores.card_art_root(), &job.art)
-    else {
+    let sink = job.sink.as_ref();
+    let Some(file) = hm_data::art::cache::card_art_file_path(sink.card_art_root(), &job.art) else {
         return false;
     };
     // 排队期间别的请求可能已经落过盘
     if std::fs::metadata(&file).is_ok_and(|m| m.len() > 0) {
         return true;
     }
-    let http = stores.http();
+    let http = sink.http();
     // 基址取自覆盖文件（WP-4F / F1-08：卡图镜像）
-    let (timeout, bases) = stores.with_art(|cache| (cache.fetch_timeout(), cache.bases().clone()));
+    let (timeout, bases) = sink.art_fetch_config();
     match fetch_art_upstream(http.as_ref(), &job.art, &bases, timeout) {
         Ok(bytes) => {
-            stores.with_art(|cache| cache.store_fetched(&file, &bytes));
+            sink.store_fetched_art(&file, &bytes);
             true
         }
         Err(err) => {
             // WP-4F / F1-08：国服官网卡库兜底（设置开启、中文整卡图）
-            if let Some(bytes) = cn_fallback_art(stores, http.as_ref(), &job.art) {
-                stores.with_art(|cache| cache.store_fetched(&file, &bytes));
+            if let Some(bytes) = sink.cn_fallback_art(http.as_ref(), &job.art) {
+                sink.store_fetched_art(&file, &bytes);
                 return true;
             }
             tracing::debug!("[card-art] 回源未命中：{}", job.art.card_id);
             if let Some(err) = err {
-                stores.with_art(|cache| cache.note_fetch_error(err));
+                sink.note_art_fetch_error(err);
             }
             false
         }
@@ -424,58 +461,6 @@ pub fn premium_only_upstream_urls(
         .collect()
 }
 
-/// 国服官网卡库兜底（WP-4F / F1-08）：设置开启、中文整卡图、卡库里查得到 dbfId 与中文卡名时才试。
-///
-/// 检索用卡库只读快照里的中文卡名（国服接口只有中文），按 dbfId 精确匹配；失败如实记进
-/// `Stores::cn_fallback`（状态页「网络」行），这里只返回有没有拿到图。
-fn cn_fallback_art(
-    stores: &crate::stores::Stores,
-    http: &dyn hm_data::net::HttpClient,
-    art: &hm_data::art::url::NormalizedCardArt,
-) -> Option<Vec<u8>> {
-    // 品质键不走国服兜底（IR2-A-15）：国服接口缺金卡图时回的是普图，同样不能落进品质键
-    if !stores.cn_fallback_enabled()
-        || !hm_data::cards::cn_official::cn_fallback_applies(art)
-        || art.premium != hm_data::art::url::CardArtPremium::Plain
-    {
-        return None;
-    }
-    let db = stores.cards_snapshot();
-    // 卡库不是中文时按卡名检索必然落空，不白打一次
-    if db.locale != "zhCN" {
-        return None;
-    }
-    let (dbf_id, name) = db.get(&art.card_id).map(|c| (c.dbf_id, c.name.clone()))?;
-    let search_url = stores.data_sources().cn_cards_search_url();
-    let now = hm_data::clock::system_now_ms();
-    match stores
-        .cn_fallback()
-        .card_art(http, &search_url, art, dbf_id, &name, now)
-    {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            tracing::debug!("[card-art] 国服官网卡库兜底失败（{}）：{err}", art.card_id);
-            None
-        }
-    }
-}
-
-/// 协议处理器（**异步**版，AR-03）：读盘放进 `spawn_blocking`，webview / UI 线程只负责转交。
-pub fn handle_async<R: Runtime>(
-    ctx: UriSchemeContext<'_, R>,
-    request: Request<Vec<u8>>,
-    responder: UriSchemeResponder,
-) {
-    let stores = ctx
-        .app_handle()
-        .try_state::<crate::context::AppContext>()
-        .map(|c| c.stores());
-    let path = request.uri().path().to_string();
-    tauri::async_runtime::spawn_blocking(move || {
-        responder.respond(respond(stores.as_ref(), &path));
-    });
-}
-
 /// 协议的业务体（无 Tauri，便于测试）。
 ///
 /// 磁盘命中即返回字节；未命中排（或并入）一次回源并**等结果**（最多 [`ART_WAIT_TIMEOUT`]），
@@ -483,10 +468,11 @@ pub fn handle_async<R: Runtime>(
 /// 排回源，而列表行 tile 是 CSS 背景图，没有 error 事件也没有回退链，要等容器重建才补上）。
 /// 回源全失败记负缓存 [`ART_NEGATIVE_TTL`]，等满超时记短负缓存 [`ART_TIMEOUT_NEGATIVE_TTL`]
 /// （IR-C-13），期间同一张图直接 404。
-/// 本函数跑在阻塞线程池里（[`handle_async`]），等待不占 webview / tokio 工作线程。
+/// 本函数跑在阻塞线程池里（协议处理器 `ipc::cards::card_art_protocol`），等待不占 webview / tokio 工作线程。
+/// `stores` 是 [`ArtSink`]（生产是 `Stores`；`None` = 宿主还没装好存储，回 404）。
 #[must_use]
-pub fn respond(
-    stores: Option<&std::sync::Arc<crate::stores::Stores>>,
+pub fn respond<S: ArtSink + 'static>(
+    stores: Option<&std::sync::Arc<S>>,
     path: &str,
 ) -> Response<Vec<u8>> {
     // WP-4F / F1-08：离线快照模式下只等快超时（后台回源照旧跑完，落盘后下次命中）
@@ -494,8 +480,8 @@ pub fn respond(
     respond_with_wait(stores, path, wait)
 }
 
-fn respond_with_wait(
-    stores: Option<&std::sync::Arc<crate::stores::Stores>>,
+fn respond_with_wait<S: ArtSink + 'static>(
+    stores: Option<&std::sync::Arc<S>>,
     path: &str,
     wait: std::time::Duration,
 ) -> Response<Vec<u8>> {
@@ -561,6 +547,94 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    /// 假宿主：拉到的字节、记下的错误都收在内存里，不落盘（WP-2C B5：回源池只认 [`super::ArtSink`]）。
+    #[derive(Default)]
+    struct FakeSink {
+        pool: super::ArtFetchPool,
+        root: std::path::PathBuf,
+        http: std::sync::Arc<hm_data::net::http_client::StubHttpClient>,
+        stored: std::sync::Mutex<Vec<(std::path::PathBuf, Vec<u8>)>>,
+        errors: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl super::ArtSink for FakeSink {
+        fn art_fetch(&self) -> &super::ArtFetchPool {
+            &self.pool
+        }
+        fn card_art_root(&self) -> &std::path::Path {
+            &self.root
+        }
+        fn http(&self) -> std::sync::Arc<dyn hm_data::net::HttpClient> {
+            self.http.clone()
+        }
+        fn art_fetch_config(&self) -> (std::time::Duration, hm_data::net::DataSourceBases) {
+            (
+                std::time::Duration::from_secs(5),
+                hm_data::net::DataSourceBases::default(),
+            )
+        }
+        fn store_fetched_art(&self, file: &std::path::Path, bytes: &[u8]) {
+            self.stored
+                .lock()
+                .expect("假 sink 的锁")
+                .push((file.to_path_buf(), bytes.to_vec()));
+        }
+        fn note_art_fetch_error(&self, err: String) {
+            self.errors.lock().expect("假 sink 的锁").push(err);
+        }
+        fn cn_fallback_art(
+            &self,
+            _http: &dyn hm_data::net::HttpClient,
+            _art: &hm_data::art::url::NormalizedCardArt,
+        ) -> Option<Vec<u8>> {
+            None
+        }
+        fn art_wait_budget(&self, base: std::time::Duration) -> std::time::Duration {
+            base
+        }
+    }
+
+    /// WP-2C B5：`ArtFetchPool` 依赖 [`super::ArtSink`] 而不是 `Stores`——换成假 sink，回源拿到的字节经
+    /// `store_fetched_art` 写进 sink（按 sink 的缓存根算路径），收尾回到 sink 的池（在途清零）；上游全失败
+    /// 不落盘、经 `note_art_fetch_error` 记进 sink 并进负缓存。
+    #[test]
+    fn fetched_art_is_written_into_the_sink() {
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let http = Arc::new(hm_data::net::http_client::StubHttpClient::new());
+        http.route_bytes(
+            "https://art.hearthstonejson.com/v1/tiles/EX1_001.png",
+            PNG.to_vec(),
+        );
+        let sink = Arc::new(FakeSink {
+            root: dir.path().to_path_buf(),
+            http: Arc::clone(&http),
+            ..FakeSink::default()
+        });
+        let wait = std::time::Duration::from_secs(10);
+
+        let art = tile("EX1_001");
+        let file = hm_data::art::cache::card_art_file_path(dir.path(), &art).expect("缓存路径");
+        assert!(sink.pool.request_and_wait(&sink, art, wait), "回源成功");
+        assert_eq!(
+            *sink.stored.lock().expect("锁"),
+            vec![(file, PNG.to_vec())],
+            "拉到的字节写进 sink"
+        );
+        assert_eq!(sink.pool.inflight(), 0, "收尾回到 sink 的池");
+        assert!(sink.errors.lock().expect("锁").is_empty());
+
+        // 上游全失败（桩上没登记这张图 = 404）：不写 sink、记错误、进负缓存
+        assert!(!sink.pool.request_and_wait(&sink, tile("GONE_001"), wait));
+        assert_eq!(sink.stored.lock().expect("锁").len(), 1, "失败不落盘");
+        assert!(
+            !sink.errors.lock().expect("锁").is_empty(),
+            "失败原因记进 sink"
+        );
+        assert!(sink.pool.recently_failed("tile/GONE_001"));
+        assert_eq!(sink.pool.inflight(), 0);
     }
 
     /// AR-03：同一张图并发未命中只回源一次（单飞）；不同的图同时在途不超过工作线程数（有界）。

@@ -969,7 +969,7 @@ pub struct Stores {
     sidecar_enrich: OrderedMutex<Vec<PendingSidecarEnrichment>>,
     /// 内存侧车牌集的去重状态与帧计数（C1-10，原 `memory` 里的进程级 static）：
     /// 每份存储各一份，同进程的多份存储（并行单测）不再共用一份去重指纹。
-    arena_mem_deck: OrderedMutex<crate::memory::ArenaMemoryDeckApply>,
+    arena_mem_deck: OrderedMutex<crate::arena_mem_deck::ArenaMemoryDeckApply>,
     /// 竞技场档案的落盘串行闸（IR2-H-03）：写盘在 `arena` 锁外，两次落盘作业不得交错
     /// （旧作业晚于新作业落地会把盘上内容写回旧版）
     arena_io: OrderedMutex<()>,
@@ -999,7 +999,7 @@ pub struct Stores {
     issue_board: OrderedMutex<IssueBoard>,
     /// 侧车牌集帧计数的已发布快照（C1-10，原 `memory::PUBLISHED_FRAME_STATS`）：叶子。
     /// 帧装配在数据面里读它（[`crate::app::DataPlane::collect`]，`Ctx` 锁外）。
-    arena_frame_stats: OrderedMutex<Option<crate::memory::ArenaDeckFrameStats>>,
+    arena_frame_stats: OrderedMutex<Option<crate::arena_mem_deck::ArenaDeckFrameStats>>,
     /// `issue_board.matches` 对应的 [`MatchStore::issues_revision`]。
     matches_issue_rev: std::sync::atomic::AtomicU64,
     /// 「清除全部战绩」的代次（NEW-core-data-01）：[`Stores::clear_matches`] 清零轮次胜负快照时，在同一段
@@ -1288,6 +1288,96 @@ impl FirestoneRefreshOutcome {
     }
 }
 
+/// 竞技场内存卡组的存储口子（WP-2C W1 / P1-4，切法 B5）：`arena_mem_deck` 经这个 trait 拿，不再引用 stores。
+/// 逐个转调同名方法，锁序不变（`arena_mem_deck` → `arena` / `arena_frame_stats`）。
+impl crate::arena_mem_deck::ArenaDeckStore for Stores {
+    fn with_arena<R, F: FnOnce(&mut ArenaStore) -> R>(&self, f: F) -> R {
+        Stores::with_arena(self, f)
+    }
+
+    fn bump_arena_revision(&self) -> i64 {
+        Stores::bump_arena_revision(self)
+    }
+
+    fn apply_memory_arena_deck(&self, card_ids: &[String], run_id: Option<&str>) -> bool {
+        Stores::apply_memory_arena_deck(self, card_ids, run_id)
+    }
+
+    fn with_arena_mem_deck<F: FnOnce(&mut crate::arena_mem_deck::ArenaMemoryDeckApply) -> bool>(
+        &self,
+        f: F,
+    ) -> bool {
+        Stores::with_arena_mem_deck(self, f)
+    }
+}
+
+/// 卡图回源池的宿主口子（WP-2C W1 / P1-4，切法 B5）：card_art 经 [`crate::card_art::ArtSink`] 拿，不再引用
+/// stores / context。取锁与搬迁前逐处相同：回源在锁外，只有落盘 / 记错 / 读回源参数各取一次 `art` 锁。
+impl crate::card_art::ArtSink for Stores {
+    fn art_fetch(&self) -> &crate::card_art::ArtFetchPool {
+        Stores::art_fetch(self)
+    }
+
+    fn card_art_root(&self) -> &Path {
+        Stores::card_art_root(self)
+    }
+
+    fn http(&self) -> Arc<dyn HttpClient> {
+        Stores::http(self)
+    }
+
+    fn art_fetch_config(&self) -> (std::time::Duration, DataSourceBases) {
+        self.with_art(|cache| (cache.fetch_timeout(), cache.bases().clone()))
+    }
+
+    fn store_fetched_art(&self, file: &Path, bytes: &[u8]) {
+        self.with_art(|cache| cache.store_fetched(file, bytes));
+    }
+
+    fn note_art_fetch_error(&self, err: String) {
+        self.with_art(|cache| cache.note_fetch_error(err));
+    }
+
+    /// 国服官网卡库兜底（WP-4F / F1-08，从 card_art.rs 搬来）：设置开启、中文整卡图、卡库里查得到 dbfId 与
+    /// 中文卡名时才试。检索用卡库只读快照里的中文卡名（国服接口只有中文），按 dbfId 精确匹配；失败如实记进
+    /// [`Stores::cn_fallback`]（状态页「网络」行），这里只返回有没有拿到图。
+    fn cn_fallback_art(
+        &self,
+        http: &dyn HttpClient,
+        art: &hm_data::art::url::NormalizedCardArt,
+    ) -> Option<Vec<u8>> {
+        // 品质键不走国服兜底（IR2-A-15）：国服接口缺金卡图时回的是普图，同样不能落进品质键
+        if !self.cn_fallback_enabled()
+            || !hm_data::cards::cn_official::cn_fallback_applies(art)
+            || art.premium != hm_data::art::url::CardArtPremium::Plain
+        {
+            return None;
+        }
+        let db = self.cards_snapshot();
+        // 卡库不是中文时按卡名检索必然落空，不白打一次
+        if db.locale != "zhCN" {
+            return None;
+        }
+        let (dbf_id, name) = db.get(&art.card_id).map(|c| (c.dbf_id, c.name.clone()))?;
+        let search_url = self.data_sources().cn_cards_search_url();
+        let now = hm_data::clock::system_now_ms();
+        match self
+            .cn_fallback()
+            .card_art(http, &search_url, art, dbf_id, &name, now)
+        {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                tracing::debug!("[card-art] 国服官网卡库兜底失败（{}）：{err}", art.card_id);
+                None
+            }
+        }
+    }
+
+    fn art_wait_budget(&self, base: std::time::Duration) -> std::time::Duration {
+        Stores::art_wait_budget(self, base)
+    }
+}
+
 impl Stores {
     /// 按 `bootStores.ts` 的顺序打开全部存储。构造过程永不失败：坏档走 `.corrupt-*`
     /// 备份并记进 [`Stores::store_issues`]。
@@ -1422,7 +1512,7 @@ impl Stores {
             sidecar_enrich: OrderedMutex::new(LockRank::SidecarEnrich, Vec::new()),
             arena_mem_deck: OrderedMutex::new(
                 LockRank::ArenaMemDeck,
-                crate::memory::ArenaMemoryDeckApply::default(),
+                crate::arena_mem_deck::ArenaMemoryDeckApply::default(),
             ),
             arena_io: OrderedMutex::new(LockRank::ArenaIo, ()),
             arena: OrderedMutex::new(LockRank::Arena, arena),
@@ -2736,14 +2826,14 @@ impl Stores {
         changed
     }
 
-    /// 在侧车牌集的去重状态上投一帧（[`crate::memory::apply_memory_arena_deck`]，C1-10）。
+    /// 在侧车牌集的去重状态上投一帧（[`crate::arena_mem_deck::apply_memory_arena_deck`]，C1-10）。
     ///
     /// `f` 返回「有没有变化」；有变化时顺手把帧计数快照发布进叶子锁 `arena_frame_stats`，
     /// 状态帧只读那一份（不去等这把会跨 `arena` 写入的锁）。锁序：`arena_mem_deck` →
     /// `arena` / `arena_frame_stats`。
     pub fn with_arena_mem_deck(
         &self,
-        f: impl FnOnce(&mut crate::memory::ArenaMemoryDeckApply) -> bool,
+        f: impl FnOnce(&mut crate::arena_mem_deck::ArenaMemoryDeckApply) -> bool,
     ) -> bool {
         let mut state = lock_or_recover(&self.arena_mem_deck);
         let changed = f(&mut state);
@@ -2756,7 +2846,7 @@ impl Stores {
     /// 最近一次发布的侧车牌集帧计数（`hs.memReader.arenaDeckFrameStats` 的数据源，C1-10）。
     /// 还没有任何计数时为 `None`（TS `withArenaDeckFrameStats`：无数据不挂字段）。
     #[must_use]
-    pub fn arena_deck_frame_stats(&self) -> Option<crate::memory::ArenaDeckFrameStats> {
+    pub fn arena_deck_frame_stats(&self) -> Option<crate::arena_mem_deck::ArenaDeckFrameStats> {
         lock_or_recover(&self.arena_frame_stats)
             .as_ref()
             .filter(|s| !s.is_empty())
