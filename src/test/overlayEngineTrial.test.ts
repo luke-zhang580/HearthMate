@@ -164,7 +164,7 @@ test('r14-ovl-trial：隐藏键只走设置登记面（SETTING_SCHEMA 末尾追�
     '新键只许追加在表尾（追加了就把它补进这里）',
   );
   assert.match(settings, /"overlayEngine" => &\["ts", "wasm"\],/);
-  const uiSchema = read('crates/hm-app/src/settings/ui_schema.rs');
+  const uiSchema = read('crates/hm-domain/src/settings_ui_schema.rs');
   assert.match(uiSchema, /\("overlayEngine", HiddenReason::ConfigFileOnly\),/);
   assert.doesNotMatch(
     uiSchema,
