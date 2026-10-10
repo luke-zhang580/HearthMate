@@ -402,23 +402,9 @@ impl IntegrationsStatus {
     }
 }
 
-/// 三个集成进帧的状态快照（`AppState.hs` 的 8 个字段的原料，C1-01）。
-///
-/// 发布在 [`crate::context::AppContext::shell_plane`] 上，帧装配在 `Ctx` 锁外取；
-/// 「开关没开就不下发」的 `whenEnabled` 口径在 [`IntegrationsFrame::hs_fields`] 里套。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct IntegrationsFrame {
-    pub obs_connected: bool,
-    pub obs_foreign_recording: bool,
-    /// OBS 认证熔断（缺密码 / 错密码）
-    pub obs_auth_failed: bool,
-    pub obs_remote_blocked: bool,
-    pub twitch_connected: bool,
-    /// Twitch 登录失败原文（截断 200 字符）
-    pub twitch_auth_error: Option<String>,
-    pub http_overlay_ready: bool,
-    pub http_overlay_token_reset: bool,
-}
+// 进帧快照 `IntegrationsFrame` 的定义搬到 `crate::context`（WP-2C B4：`ShellPlane` 持有它，context 不向上引用
+// integrations）；旧路径保留。按开关套 `whenEnabled` 的 `hs_fields` 仍在下面（同 crate 内给它补的 impl）。
+pub use crate::context::IntegrationsFrame;
 
 /// 三个集成的开关（`obsEnabled` / `twitchEnabled` / `httpOverlayEnabled`）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
