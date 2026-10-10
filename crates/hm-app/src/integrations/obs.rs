@@ -292,10 +292,8 @@ pub fn obs_escalate_on_latch(
 }
 
 /// 退出时先等 OBS 停录；已 settle 过就不再拦（`obs.ts:170 obsShouldHoldQuit`）。
-#[must_use]
-pub fn obs_should_hold_quit(already_settled: bool, has_client: bool) -> bool {
-    !already_settled && has_client
-}
+/// 纯判定已下沉到 `hm_domain::policy`（WP-2C W1 / P1-1），此处 `pub use`，原路径不变。
+pub use hm_domain::policy::obs_should_hold_quit;
 
 /// 录像动作（`obs.ts:81 ObsRecordAction`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
