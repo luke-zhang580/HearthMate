@@ -308,8 +308,6 @@ const FAMILIES: &[Family] = &[
 static QUOTED_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"'([^']+)'"));
 static RENAME_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r#"rename<ws>*=<ws>*"([^"]+)""#));
 static TS_TEST_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"\.test\.[cm]?[jt]s$"));
-static BLOCK_COMMENT_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"(?s)/\*.*?\*/"));
-static LINE_COMMENT_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r#"(^|[^:"'\\])//[^\n]*"#));
 static CFG_TEST_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"#\[cfg\(test\)\]"));
 static PLACEHOLDER_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"\{([A-Za-z0-9_]+)\}"));
 static HTML_KEY_RE: LazyLock<Regex> =
@@ -472,10 +470,102 @@ fn skip_cfg_item(b: &[u8], from: usize) -> usize {
     j
 }
 
-/// Rust 源码里只保留生产部分（C2-18）：去掉注释，去掉 `#[cfg(test)]` 标注的条目。
+/// Rust 源码去注释（r15b NEW-ci-02）：最小词法，按「代码 / 行注释 / 块注释 / 字符串」走一遍；此前的两条
+/// 正则会把 `///` 文档注释里的 `/*`（如 hm-app onboarding.rs 的「cloud/*」）当成块注释开头，一直吞到
+/// 后面的 `*/`。规则与 JS 版 `stripRustComments` 逐条相同：
+/// - 代码里的 `//`（含 `///`、`//!`）起行注释，删到行尾、换行保留；行注释里的 `/*` 不起块注释；
+/// - 代码里的 `/*` 起块注释，按 Rust 语义可嵌套，整段换成一个空格；
+/// - `"…"`（含 `b"…"`）按 `\` 转义走到配对引号；raw 串 `r"…"` / `r#"…"#` / `br#"…"#`（`r` 前不是标识符
+///   字符，或是独立的 `b`）走到同样个数的 `#`；串里的 `//`、`/*` 原样保留；
+/// - `'"'`、`'\''` 这类字符字面量原样保留，不开字符串；其余 `'`（生命周期 `'a`、标签）只当普通字符。
+///
+/// 分隔符都是 ASCII，按字节判断不会切到多字节字符中间；只有注释会打断原样拷贝的片段。
+fn strip_rust_comments(text: &str) -> String {
+    let b = text.as_bytes();
+    let n = b.len();
+    let at = |k: usize| b.get(k).copied();
+    let ident = |k: Option<usize>| {
+        k.and_then(|k| b.get(k))
+            .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+    };
+    let mut out = String::with_capacity(n);
+    let mut kept = 0;
+    let mut i = 0;
+    while i < n {
+        match (b[i], at(i + 1)) {
+            (b'/', Some(b'/')) => {
+                out.push_str(&text[kept..i]);
+                i = text[i..].find('\n').map_or(n, |k| i + k);
+                kept = i;
+            }
+            (b'/', Some(b'*')) => {
+                out.push_str(&text[kept..i]);
+                let mut depth = 1u32;
+                i += 2;
+                while i < n && depth > 0 {
+                    match (b[i], at(i + 1)) {
+                        (b'/', Some(b'*')) => {
+                            depth += 1;
+                            i += 2;
+                        }
+                        (b'*', Some(b'/')) => {
+                            depth -= 1;
+                            i += 2;
+                        }
+                        _ => i += 1,
+                    }
+                }
+                out.push(' ');
+                kept = i;
+            }
+            (b'"', _) => {
+                let mut j = i + 1;
+                while j < n && b[j] != b'"' {
+                    j += if b[j] == b'\\' { 2 } else { 1 };
+                }
+                i = (j + 1).min(n);
+            }
+            (b'r', _)
+                if !ident(i.checked_sub(1))
+                    || (i >= 1 && b[i - 1] == b'b' && !ident(i.checked_sub(2))) =>
+            {
+                let mut j = i + 1;
+                while at(j) == Some(b'#') {
+                    j += 1;
+                }
+                if at(j) == Some(b'"') {
+                    let close = format!("\"{}", "#".repeat(j - i - 1));
+                    i = text[j + 1..]
+                        .find(&close)
+                        .map_or(n, |k| j + 1 + k + close.len());
+                } else {
+                    i += 1;
+                }
+            }
+            (b'\'', next) => {
+                let stop = match next {
+                    Some(b'\\') => b
+                        .get(i + 3..)
+                        .and_then(|rest| rest.iter().position(|&c| c == b'\''))
+                        .map(|k| i + 3 + k + 1),
+                    Some(b'\'') | None => None,
+                    Some(_) => {
+                        let width = text[i + 1..].chars().next().map_or(1, char::len_utf8);
+                        (at(i + 1 + width) == Some(b'\'')).then_some(i + 2 + width)
+                    }
+                };
+                i = stop.unwrap_or(i + 1);
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(&text[kept.min(n)..]);
+    out
+}
+
+/// Rust 源码里只保留生产部分（C2-18）：去掉注释（`strip_rust_comments`），去掉 `#[cfg(test)]` 标注的条目。
 fn rust_production_text(text: &str) -> String {
-    let no_block = BLOCK_COMMENT_RE.replace_all(text, " ");
-    let no_comments = LINE_COMMENT_RE.replace_all(&no_block, "${1}");
+    let no_comments = strip_rust_comments(text);
     let src: &str = &no_comments;
     let mut out = String::new();
     let mut i = 0;
@@ -1085,6 +1175,53 @@ mod tests {
         for gone in ["status.comment", "status.block", "status.testonly"] {
             assert!(!prod.contains(gone), "{gone} 不该留在生产文本里");
         }
+    }
+
+    /// r15b NEW-ci-02（与 `src/test/i18nAudit.test.ts` 同名用例同输入）：行注释 / 字符串 / 字符字面量里的
+    /// `/*` 不开块注释，块注释可嵌套，raw 串原样保留，生命周期不开字符字面量。
+    #[test]
+    fn rust_comment_lexer_ignores_block_openers_in_line_comments_and_strings() {
+        let src = [
+            "/// 同步到 cloud/* 的数据（文档注释里的 /*）",
+            "fn toggles() { host.t(\"onboard.privacy.cloud\"); }",
+            "//! 模块注释 /* 也不算",
+            "fn glob() { let g = \"**/*.rs\"; host.t(\"status.glob\"); }",
+            "fn quote() { let q = '\"'; let e = '\\''; host.t(\"status.quote\"); }",
+            "fn raw() { let r = r#\"say \"/*\" here\"#; host.t(\"status.raw\"); }",
+            "fn life<'a>(x: &'a str) -> &'a str { host.t(\"status.life\"); x }",
+            "/* 外层 /* 内层 \"status.inner\" */ 仍在注释 \"status.outer\" */",
+            "fn tail() { host.t(\"status.tail\"); } // 行尾 */",
+            "*/ fn after() { host.t(\"status.end\"); }",
+        ]
+        .join("\n");
+        let prod = rust_production_text(&src);
+        for kept in [
+            "onboard.privacy.cloud",
+            "status.glob",
+            "status.quote",
+            "status.raw",
+            "status.life",
+            "status.tail",
+            "status.end",
+        ] {
+            assert!(
+                prod.contains(&format!("\"{kept}\"")),
+                "{kept} 应留在生产文本里"
+            );
+        }
+        assert!(prod.contains("\"**/*.rs\""), "字符串里的 /* 原样保留");
+        assert!(prod.contains("r#\"say \"/*\" here\"#"), "raw 串原样保留");
+        for gone in [
+            "cloud/*",
+            "模块注释",
+            "status.inner",
+            "status.outer",
+            "行尾",
+        ] {
+            assert!(!prod.contains(gone), "{gone} 不该留在生产文本里");
+        }
+        // 多字节字符紧挨着分隔符也不会切坏 UTF-8；字符字面量里的非 BMP 字符按一个字符算
+        assert_eq!(strip_rust_comments("“x”/*注*/'😀'é//尾"), "“x” '😀'é");
     }
 
     /// r15-ext-i18n-plural（平移 `src/test/i18nAudit.test.ts` 同名用例）：Rust 的

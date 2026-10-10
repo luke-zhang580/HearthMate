@@ -233,14 +233,92 @@ export const isTestFile = (file) => {
   return /_tests\.rs$/.test(name);
 };
 
+const isRustIdentChar = (ch) => ch !== undefined && /[A-Za-z0-9_]/.test(ch);
+
+/**
+ * Rust 源码去注释（r15b NEW-ci-02）：最小词法，按「代码 / 行注释 / 块注释 / 字符串」走一遍。此前是两条
+ * 正则，`///` 文档注释里的 `/*`（如 hm-app onboarding.rs 的「cloud/*」）会被当成块注释开头，一直吞到
+ * 后面的块注释结尾，中间的生产代码对审计不可见。规则（xtask 版 `strip_rust_comments` 逐条相同）：
+ * - 代码里的 `//`（含 `///`、`//!`）起行注释，删到行尾、换行保留；行注释里的 `/*` 不起块注释；
+ * - 代码里的 `/*` 起块注释，按 Rust 语义可嵌套，整段换成一个空格；
+ * - `"…"`（含 `b"…"`）按 `\` 转义走到配对引号；raw 串 `r"…"` / `r#"…"#` / `br#"…"#`（`r` 前不是标识符
+ *   字符，或是独立的 `b`）走到同样个数的 `#`；串里的 `//`、`/*` 都不是注释，原样保留；
+ * - `'"'`、`'\''` 这类字符字面量原样保留，不开字符串；其余 `'`（生命周期 `'a`、标签）只当普通字符。
+ */
+export function stripRustComments(text) {
+  let out = '';
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (ch === '/' && next === '/') {
+      const end = text.indexOf('\n', i);
+      i = end === -1 ? n : end;
+    } else if (ch === '/' && next === '*') {
+      let depth = 1;
+      i += 2;
+      while (i < n && depth > 0) {
+        if (text[i] === '/' && text[i + 1] === '*') {
+          depth += 1;
+          i += 2;
+        } else if (text[i] === '*' && text[i + 1] === '/') {
+          depth -= 1;
+          i += 2;
+        } else i += 1;
+      }
+      out += ' ';
+    } else if (ch === '"') {
+      let j = i + 1;
+      while (j < n && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j + 1;
+    } else if (
+      ch === 'r' &&
+      (!isRustIdentChar(text[i - 1]) || (text[i - 1] === 'b' && !isRustIdentChar(text[i - 2])))
+    ) {
+      let j = i + 1;
+      while (text[j] === '#') j += 1;
+      if (text[j] === '"') {
+        const close = `"${'#'.repeat(j - i - 1)}`;
+        const end = text.indexOf(close, j + 1);
+        const stop = end === -1 ? n : end + close.length;
+        out += text.slice(i, stop);
+        i = stop;
+      } else {
+        out += ch;
+        i += 1;
+      }
+    } else if (ch === "'") {
+      let stop = -1;
+      if (next === '\\') {
+        const end = text.indexOf("'", i + 3);
+        if (end !== -1) stop = end + 1;
+      } else if (next !== undefined && next !== "'") {
+        const width = text.codePointAt(i + 1) > 0xffff ? 2 : 1;
+        if (text[i + 1 + width] === "'") stop = i + 2 + width;
+      }
+      if (stop === -1) {
+        out += ch;
+        i += 1;
+      } else {
+        out += text.slice(i, stop);
+        i = stop;
+      }
+    } else {
+      out += ch;
+      i += 1;
+    }
+  }
+  return out;
+}
+
 /**
  * Rust 源码里只保留生产部分（C2-18）：去掉注释（此前连注释里提到的键名都算引用），
  * 去掉 `#[cfg(test)]` 标注的条目（通常是 `mod tests { … }`，此前被当成生产引用）。
  */
 export function rustProductionText(text) {
-  const noComments = text
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/(^|[^:"'\\])\/\/[^\n]*/g, '$1');
+  const noComments = stripRustComments(text);
   let out = '';
   let i = 0;
   const marker = /#\[cfg\(test\)\]/g;
