@@ -17,7 +17,7 @@ use std::cell::RefCell;
 use hm_contract::types::{UiText, UiTextFormat};
 use wasm_bindgen::JsValue;
 
-use crate::i18n::Tr;
+use crate::i18n::{I18n, Tr};
 use crate::pages::{js_num, js_options, js_round, lang_or_default, to_fixed};
 
 /// 渲染一段宿主文案（规则见模块头）。`lang` 只给本地化数值用（时间 / 字节数）。
@@ -69,6 +69,27 @@ pub(crate) fn render(tr: Tr, t: &UiText, lang: &str) -> String {
 }
 
 /// 本地化数值（规则 4）。时间两档走 `js_sys::Date`（只在 wasm 里调用），结果按键缓存（[`cached_local`]）；字节数是纯函数。
+/// 失败句拼宿主短因（`IpcResult.reason` / `IpcApplied.reason`；r13 b2-09、外审 U5）：有短因写 `why_key{err}`——通用短因
+/// `err.kind.other` 的「（悬停查看详情）」是给状态行写的，toast 没法悬停，换 toast 专用的 `err.kind.otherToast`（详情在宿主
+/// 日志）；其余交 `render`（`render(tr, reason, "")`：短因只有「键 / 原文」两种形状）。没有短因回 `plain()`（笼统那一句）。
+pub(crate) fn failed_why_text(
+    dict: &I18n,
+    why_key: &str,
+    reason: Option<&UiText>,
+    render: impl FnOnce(&UiText) -> String,
+    plain: impl FnOnce() -> String,
+) -> String {
+    let Some(reason) = reason else {
+        return plain();
+    };
+    let err = if reason.key.as_deref() == Some("err.kind.other") && reason.vars.is_none() {
+        dict.text("err.kind.otherToast")
+    } else {
+        render(reason)
+    };
+    dict.format(why_key, &[("err", err.as_str())])
+}
+
 fn format_num(format: UiTextFormat, num: f64, lang: &str) -> String {
     if format == UiTextFormat::Bytes {
         return format_byte_count(num);

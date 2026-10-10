@@ -10,7 +10,7 @@
 //! 分析面板 / 编辑表单各自订阅，只重画变了的那一块，编辑中的输入框不会被战绩回包打断。
 
 use hm_contract::ipc::IpcResult;
-use hm_contract::types::{DeckAnalysis, DeckRunes};
+use hm_contract::types::{DeckAnalysis, DeckRunes, UiText};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -106,6 +106,18 @@ fn deleted_toast_text(tr: Tr) -> String {
     tr.get("decklib.deleted")
 }
 
+/// 删除失败的提示（外审 U5）：宿主回了短因写 `decklib.err.deleteWhy{err}`，否则照旧 `decklib.err.delete`。
+fn delete_failed_text(tr: Tr, reason: Option<&UiText>) -> String {
+    let dict = tr.now();
+    crate::ui_text::failed_why_text(
+        &dict,
+        "decklib.err.deleteWhy",
+        reason,
+        |r| crate::ui_text::render(tr, r, ""),
+        || dict.text("decklib.err.delete"),
+    )
+}
+
 /// 「删除」：danger + 二次确认（§4.3），确认框点名卡组（外部审阅 U13）；成功后清掉该卡组的编辑 / 展开态并强制重载。
 fn delete_deck(tr: Tr, id: String, name: String) {
     spawn_local(async move {
@@ -114,12 +126,17 @@ fn delete_deck(tr: Tr, id: String, name: String) {
         }
         let res: Result<IpcResult, _> =
             bridge::cmd("deck_lib_delete", &IdArgs { id: id.clone() }).await;
-        // 删不到（`{ ok: false, error: null }`）与写失败同说「删除失败」（IR-E-15）；桥失败另落宿主日志
+        // 删不到（`{ ok: false, error: null }`）与写失败同说「删除失败」（IR-E-15）；桥失败另落宿主日志。
+        // 外审 U5：宿主给了短因（写盘失败 / 启动读失败拒写）就拼进句子
         if !matches!(res, Ok(ref r) if r.ok) {
-            if let Err(err) = &res {
-                bridge::report_error("deck-lib-delete", err);
-            }
-            fail(tr.get("decklib.err.delete"));
+            let reason = match res {
+                Ok(r) => r.reason,
+                Err(err) => {
+                    bridge::report_error("deck-lib-delete", &err);
+                    None
+                }
+            };
+            fail(delete_failed_text(tr, reason.as_deref()));
             return;
         }
         toast(ToastKind::Ok, deleted_toast_text(tr));
@@ -590,8 +607,9 @@ pub(super) fn deck_item(env: Env, row: DeckRow) -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use super::{delete_confirm_spec, deleted_toast_text};
+    use super::{delete_confirm_spec, delete_failed_text, deleted_toast_text};
     use crate::i18n::{I18n, Tr};
+    use hm_contract::types::UiText;
 
     /// 外部审阅 U13（小的一半）：删除确认框点名卡组，成功提示是「已删除卡组」而不是通用的「已清除」。A10 起由源码锁改为
     /// 驱动抽出的 `delete_confirm_spec` / `deleted_toast_text`（确认框与 toast 本身走异步 + DOM，原生跑不到）。
@@ -631,6 +649,52 @@ mod tests {
             assert!(
                 locale.contains(r#""decklib.deleted":"#),
                 "缺 decklib.deleted"
+            );
+        }
+    }
+
+    /// 外审 U5：删除失败的 toast 带宿主短因（写盘失败按 IO 原文换的 `err.kind.*`、启动读失败拒写 `err.kind.readOnly`）；
+    /// 通用短因换 toast 措辞；没有短因（删不到 / 桥失败）照旧笼统一句。
+    #[test]
+    fn delete_failure_toast_carries_the_host_reason() {
+        let tr = Tr::default();
+        tr.set(I18n::new(
+            "zh-CN".to_owned(),
+            [
+                ("decklib.err.delete", "删除卡组失败"),
+                ("decklib.err.deleteWhy", "删除卡组失败：{err}"),
+                ("err.kind.perm", "权限不足"),
+                ("err.kind.other", "发生系统错误（悬停查看详情）"),
+                ("err.kind.otherToast", "发生系统错误（详情已记入日志）"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        ));
+        assert_eq!(
+            delete_failed_text(tr, Some(&UiText::key("err.kind.perm"))),
+            "删除卡组失败：权限不足"
+        );
+        assert_eq!(
+            delete_failed_text(tr, Some(&UiText::key("err.kind.other"))),
+            "删除卡组失败：发生系统错误（详情已记入日志）",
+            "toast 里没法悬停：通用短因换 toast 措辞"
+        );
+        assert_eq!(delete_failed_text(tr, None), "删除卡组失败");
+        for locale in [
+            include_str!("../../../../../locales/zh-CN.json"),
+            include_str!("../../../../../locales/en-US.json"),
+        ] {
+            for key in ["decklib.err.deleteWhy", "toast.settingFailedWhy"] {
+                let line = locale
+                    .lines()
+                    .find(|l| l.contains(&format!("\"{key}\":")))
+                    .unwrap_or_else(|| panic!("缺 {key}"));
+                assert!(line.contains("{err}"), "{key} 没有 {{err}} 占位");
+            }
+            assert!(
+                locale.contains(r#""err.kind.readOnly":"#),
+                "缺 err.kind.readOnly"
             );
         }
     }

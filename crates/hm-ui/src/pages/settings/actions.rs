@@ -187,11 +187,20 @@ fn one(key: &str, value: Value) -> Map<String, Value> {
     patch
 }
 
-/// `toast.settingFailed`（TS `flashSettingFailed` / `writeSettings` 的失败提示）。
-fn setting_failed(tr: Tr) -> String {
+/// `toast.settingFailed`（TS `flashSettingFailed` / `writeSettings` 的失败提示）；宿主回了短因（外审 U5：权限 / 占用 /
+/// 磁盘满 / 本次会话拒写，[`IpcApplied::reason`]）时写 `toast.settingFailedWhy{err}`。
+fn setting_failed(tr: Tr, reason: Option<&UiText>) -> String {
     let dict = tr.now();
-    let fallback = dict.text_or("settings.saveFailed", "Failed to save setting");
-    dict.text_or("toast.settingFailed", &fallback)
+    crate::ui_text::failed_why_text(
+        &dict,
+        "toast.settingFailedWhy",
+        reason,
+        |r| crate::ui_text::render(tr, r, ""),
+        || {
+            let fallback = dict.text_or("settings.saveFailed", "Failed to save setting");
+            dict.text_or("toast.settingFailed", &fallback)
+        },
+    )
 }
 
 /// `settings.saveFailed`（保存点 tip / 行内写回失败 / 动作失败的 toast）。
@@ -299,8 +308,8 @@ fn settle(
 ) -> bool {
     let tr = env.app.tr;
     let ok = reply.as_ref().is_some_and(|r| r.ok);
-    let (issues, applied) = reply
-        .map(|r| (r.skin_issues, r.apply_errors))
+    let (issues, applied, reason) = reply
+        .map(|r| (r.skin_issues, r.apply_errors, r.reason))
         .unwrap_or_default();
     let screened = issues.is_some();
     if let Some(list) = issues {
@@ -323,7 +332,7 @@ fn settle(
         .unwrap_or(false);
     arm_fade(env, seqs);
     if failed && !quiet {
-        feedback::toast(ToastKind::Err, setting_failed(tr));
+        feedback::toast(ToastKind::Err, setting_failed(tr, reason.as_deref()));
     }
     let saved = ok && !failed;
     if saved {
@@ -1279,31 +1288,17 @@ async fn undo_clear(env: SettingsCtx) {
     restore_data(env.app.tr, None, json!({ "opts": { "preClear": true } })).await;
 }
 
-/// 宿主短因是不是通用的 `err.kind.other`（`status_page::user_err` 认不出的系统错误）。它的「（悬停查看详情）」是给状态行
-/// 写的（行上悬停有原文），toast 没法悬停：restore-data / 撤销清除的失败 toast 改用 toast 专用的 `err.kind.otherToast`
-/// （详情在宿主日志）。显示宿主短因本身是 r13 §6.2 用户裁定的有意差异（TS 只写「恢复失败」）。
-fn is_generic_reason(reason: &UiText) -> bool {
-    reason.key.as_deref() == Some("err.kind.other") && reason.vars.is_none()
-}
-
-/// restore-data 失败 toast 的正文（`error` 不是 `cancel` / `empty`）：有短因写 `status.restoreFailedWhy{err}`——通用短因换
-/// toast 措辞（见 [`is_generic_reason`]），其余交 `render`（`ui_text::render`）；没有短因照旧 `status.restoreFailed`。
+/// restore-data 失败 toast 的正文（`error` 不是 `cancel` / `empty`）：有短因写 `status.restoreFailedWhy{err}`（通用短因换
+/// toast 措辞，见 [`crate::ui_text::failed_why_text`]）；没有短因照旧 `status.restoreFailed`。显示宿主短因本身是 r13 §6.2
+/// 用户裁定的有意差异（TS 只写「恢复失败」）。
 fn restore_failed_text(
     dict: &I18n,
     reason: Option<&UiText>,
     render: impl FnOnce(&UiText) -> String,
 ) -> String {
-    match reason {
-        Some(reason) => {
-            let err = if is_generic_reason(reason) {
-                dict.text("err.kind.otherToast")
-            } else {
-                render(reason)
-            };
-            dict.format("status.restoreFailedWhy", &[("err", err.as_str())])
-        }
-        None => dict.text("status.restoreFailed"),
-    }
+    crate::ui_text::failed_why_text(dict, "status.restoreFailedWhy", reason, render, || {
+        dict.text("status.restoreFailed")
+    })
 }
 
 /// 从备份恢复（TS `runRestoreData`：宿主选目录、确认、只暂存并写标记，随即自动重启）。
@@ -1331,7 +1326,7 @@ async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
                 report_refused(RESTORE_DATA, code);
                 // r13 b2-09：`write` 失败时宿主给 IO 原文的短因（`RestoreDataReply.reason`，TS `userErrText` 口径），
                 // 写 `status.restoreFailedWhy{err}`（TS `runRestoreData` 有短因时的句子）；没有短因照旧 `restoreFailed`。
-                // 短因只有「键 / 原文」两种形状、不含本地化数值，`lang` 用不上。通用短因换 toast 措辞（见 [`is_generic_reason`]）
+                // 短因只有「键 / 原文」两种形状、不含本地化数值，`lang` 用不上。通用短因换 toast 措辞（见 [`restore_failed_text`]）
                 let text = restore_failed_text(&dict, reply.reason.as_ref(), |reason| {
                     crate::ui_text::render(tr, reason, "")
                 });
@@ -2082,10 +2077,6 @@ mod tests {
     /// 地方仍用原键。
     #[test]
     fn generic_restore_reason_uses_toast_wording() {
-        assert!(is_generic_reason(&UiText::key("err.kind.other")));
-        assert!(!is_generic_reason(&UiText::key("err.kind.perm")));
-        assert!(!is_generic_reason(&UiText::default()));
-
         // A10：原「restore_data 函数体含 is_generic_reason / otherToast」的源码锁改为驱动抽出的 `restore_failed_text`
         let dict = I18n::new(
             "en-US".to_owned(),

@@ -111,6 +111,10 @@ ipc_contract! {
         /// 被宿主皮肤闸摘掉的 `skinAdvancedJson` 的原因（该键没写）；缺省 = 没摘
         #[serde(skip_serializing_if = "Option::is_none")]
         pub skin_issues: Option<Vec<crate::skin::SkinIssueVM>>,
+        /// 设置没写成（`error: "write"`）时的短因（外审 U5，口径同 [`IpcResult::reason`]）：落盘 IO 错误原文换成
+        /// `err.kind.*` 键，启动时读失败、本次会话拒写为 `err.kind.readOnly`；缺省不写，线上字节与旧版相同
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub reason: Option<Box<UiText>>,
     }
 }
 
@@ -279,6 +283,7 @@ mod tests {
                 error: None,
                 apply_errors: Some(vec!["syncTray".into()]),
                 skin_issues: None,
+                reason: None,
             }),
             r#"{"ok":true,"error":null,"applyErrors":["syncTray"]}"#
         );
@@ -292,6 +297,7 @@ mod tests {
                     code: crate::skin::SkinIssueCode::SchemaVersionInvalid,
                     params: None,
                 }]),
+                reason: None,
             }),
             r#"{"ok":true,"error":null,"skinIssues":[{"code":"schemaVersionInvalid"}]}"#
         );

@@ -221,9 +221,9 @@ fn set_setting_blocking(
         Ok(false) => return with_skin_issues(reply::ok_applied(&[]), skin_issues),
         Err(e) => {
             tracing::warn!("[settings] 保存失败：{e}");
-            let failed = match e {
-                SettingsError::LoadFailed | SettingsError::Write(_) => applied_failure("write"),
-            };
+            let mut failed = applied_failure("write");
+            // 外审 U5：toast 不再只说「设置保存失败」，带上短因（权限 / 占用 / 磁盘满 / 本次会话拒写）
+            failed.reason = Some(Box::new(write_failure_reason(&e)));
             return with_skin_issues(failed, skin_issues);
         }
     }
@@ -654,6 +654,16 @@ fn applied_from(result: IpcResult) -> IpcApplied {
         error: result.error,
         apply_errors: None,
         skin_issues: None,
+        reason: None,
+    }
+}
+
+/// 设置没写成的短因（外审 U5，[`IpcApplied::reason`]）：启动时读失败、本次会话一律拒写 → `err.kind.readOnly`；
+/// 落盘 IO 错误按原文换短因（toast 口径，认不出的系统错误串落 `err.kind.otherToast`）。
+pub(crate) fn write_failure_reason(e: &SettingsError) -> hm_core::types::UiText {
+    match e {
+        SettingsError::LoadFailed => hm_core::types::UiText::key("err.kind.readOnly"),
+        SettingsError::Write(raw) => crate::status_page::user_err_toast(raw),
     }
 }
 
@@ -2289,5 +2299,46 @@ mod bg_pin_tests {
         drop(w);
         assert_eq!(read("bgPinsRemember"), Some(json!(true)));
         assert_eq!(read("bgPinnedMinions"), Some(json!([])));
+    }
+}
+
+#[cfg(test)]
+mod write_reason_tests {
+    use super::{applied_failure, write_failure_reason};
+    use crate::settings::SettingsError;
+
+    /// 外审 U5：设置没写成时回包带短因——本次会话拒写与落盘 IO 错误各有一句（渲染层拼进「设置保存失败：…」），
+    /// 错误码仍是 `write`；没有短因的失败（越权 / 入参不对）与改前同字节。
+    #[test]
+    fn write_failure_reason_names_the_cause() {
+        let key = |e: SettingsError| write_failure_reason(&e).key;
+        assert_eq!(
+            key(SettingsError::LoadFailed).as_deref(),
+            Some("err.kind.readOnly")
+        );
+        assert_eq!(
+            key(SettingsError::Write(
+                "Access is denied. (os error 5)".into()
+            ))
+            .as_deref(),
+            Some("err.kind.perm")
+        );
+        assert_eq!(
+            key(SettingsError::Write(
+                "No space left on device (os error 28)".into()
+            ))
+            .as_deref(),
+            Some("err.kind.disk")
+        );
+        let mut failed = applied_failure("write");
+        failed.reason = Some(Box::new(write_failure_reason(&SettingsError::LoadFailed)));
+        assert_eq!(
+            serde_json::to_string(&failed).expect("编码"),
+            r#"{"ok":false,"error":"write","reason":{"key":"err.kind.readOnly"}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&applied_failure("invalid")).expect("编码"),
+            r#"{"ok":false,"error":"invalid"}"#
+        );
     }
 }
