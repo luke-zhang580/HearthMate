@@ -10,7 +10,8 @@
  * - r13 w3-parity-fix P2-2（da22d716，R13-X5 补用例）：wasm 起不来（胶水 JS / wasm 加载、编译、实例化失败）时经
  *   `renderer_log` 落日志并写双语致命横幅；页面已有隐藏的静态横幅就复用；wasm 的 panic 兜底已挂出可见横幅时不覆盖。
  * - 外部审阅 U7（r15 UI-S6）：主窗包有 Tauri 宿主时横幅带「打开日志目录」钮，点击调 `open_app_dir { kind: 'logs' }`，
- *   失败吞掉；无宿主 / 悬浮层包不加。
+ *   失败不抛到外面、在横幅里补一句并给出日志路径（`get_about_info` 的 `logsDir`）；另带「导出诊断」（`export_diagnostics`），
+ *   成功给落地目录、失败说一句、取消不提示；无宿主 / 悬浮层包都不加。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -255,7 +256,7 @@ test('r13 w3-parity-fix P2-2（da22d716）：wasm 起不来时落 renderer_log �
     logs.click();
     assert.equal(calls.length, 2);
     assert.deepEqual(calls[1], ['open_app_dir', { kind: 'logs' }] as unknown);
-    // 宿主拒绝（越权 / 打开失败）或桥同步抛：吞掉，横幅原样
+    // 宿主拒绝（越权 / 打开失败）或桥同步抛：不抛到外面，横幅照旧、钮不重复，补一句「无法打开日志目录」（U7）
     const win = ctx.window as unknown as Record<string, unknown>;
     win.__TAURI__ = { core: { invoke: () => Promise.reject(new Error('forbidden')) } };
     logs.click();
@@ -270,6 +271,7 @@ test('r13 w3-parity-fix P2-2（da22d716）：wasm 起不来时落 renderer_log �
     await new Promise((resolve) => setImmediate(resolve));
     assert.ok(!banner.classList.contains('hidden'));
     assert.equal(ctx.document.querySelectorAll('#fatal-banner-logs').length, 1);
+    assert.match(ctx.byId('fatal-banner-note').textContent ?? '', /无法打开日志目录/);
   });
   // ② 主窗壳 / 状态页照 index.html 渲染的隐藏静态横幅：文案写进 #fatal-banner-text，摘掉 hidden
   await withDom(STATIC_BANNER('', true) + bootTag(BROKEN_GLUE), async (ctx) => {
@@ -300,11 +302,90 @@ test('r13 w3-parity-fix P2-2（da22d716）：wasm 起不来时落 renderer_log �
     await runFailingBoot();
     assert.ok(!ctx.byId('fatal-banner').classList.contains('hidden'));
     assert.equal(ctx.document.getElementById('fatal-banner-logs'), null);
+    assert.equal(ctx.document.getElementById('fatal-banner-diag'), null);
   });
   await withDom(bootTag(BROKEN_GLUE, 'overlay'), async (ctx) => {
     stubTauriLog(ctx);
     await runFailingBoot();
     assert.ok(!ctx.byId('fatal-banner').classList.contains('hidden'));
     assert.equal(ctx.document.getElementById('fatal-banner-logs'), null);
+    assert.equal(ctx.document.getElementById('fatal-banner-diag'), null);
+  });
+});
+
+test('外部审阅 U7：打开日志目录失败时横幅给出日志路径；「导出诊断」成功给目录、失败说一句、取消不提示', async () => {
+  await withDom(bootTag(BROKEN_GLUE), async (ctx) => {
+    const calls: string[] = [];
+    let replies: Record<string, () => unknown> = {};
+    (ctx.window as unknown as Record<string, unknown>).__TAURI__ = {
+      core: {
+        invoke(cmd: string): unknown {
+          calls.push(cmd);
+          const reply = replies[cmd];
+          return reply ? reply() : Promise.resolve();
+        },
+      },
+    };
+    await runFailingBoot();
+    const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+    const note = (): string => ctx.document.getElementById('fatal-banner-note')?.textContent ?? '';
+    const banner = ctx.byId('fatal-banner');
+    const logs = ctx.byId('fatal-banner-logs');
+    const diag = ctx.byId('fatal-banner-diag');
+    assert.equal(diag.parentElement, banner);
+    assert.equal(logs.nextElementSibling, diag, '「导出诊断」紧跟「打开日志目录」');
+    assert.ok(diag.classList.contains('btn') && diag.classList.contains('secondary'));
+    assert.match(diag.textContent ?? '', /Export diagnostics/);
+    assert.match(diag.textContent ?? '', /导出诊断/);
+    // 打开成功：不提示
+    logs.click();
+    await settle();
+    assert.equal(ctx.document.getElementById('fatal-banner-note'), null);
+    // 宿主回 { ok: false }：说明失败并给出日志路径；短句在按钮之前
+    replies = {
+      open_app_dir: () => Promise.resolve({ ok: false, error: 'unavailable' }),
+      get_about_info: () => Promise.resolve({ logsDir: 'C:\\HM\\logs' }),
+    };
+    logs.click();
+    await settle();
+    assert.deepEqual(calls.slice(-2), ['open_app_dir', 'get_about_info']);
+    assert.match(note(), /Could not open the logs folder/);
+    assert.match(note(), /无法打开日志目录/);
+    assert.ok(note().includes('C:\\HM\\logs'), note());
+    assert.equal(ctx.byId('fatal-banner-note').nextElementSibling, logs);
+    // 桥同步抛、路径也取不到：只说失败
+    replies = {
+      open_app_dir: (): never => {
+        throw new Error('bridge gone');
+      },
+      get_about_info: () => Promise.reject(new Error('forbidden')),
+    };
+    logs.click();
+    await settle();
+    assert.equal(note(), 'Could not open the logs folder. 无法打开日志目录。');
+    // 导出诊断：成功给落地目录；用户取消不改提示；失败 / 拒绝说一句
+    const saved = { ok: true, path: 'D:\\diag\\hm-1', files: ['main.log'] };
+    replies = { export_diagnostics: () => Promise.resolve(saved) };
+    diag.click();
+    await settle();
+    assert.equal(calls[calls.length - 1], 'export_diagnostics');
+    assert.ok(note().includes('D:\\diag\\hm-1') && note().includes('诊断包已导出'), note());
+    replies = { export_diagnostics: () => Promise.resolve({ ok: false, error: 'cancel' }) };
+    diag.click();
+    await settle();
+    assert.ok(note().includes('D:\\diag\\hm-1'), '取消不提示');
+    replies = { export_diagnostics: () => Promise.resolve({ ok: false, error: 'write' }) };
+    diag.click();
+    await settle();
+    assert.equal(note(), 'Could not export diagnostics. 导出诊断失败。');
+    replies = { export_diagnostics: () => Promise.resolve(saved) };
+    diag.click();
+    await settle();
+    replies = { export_diagnostics: () => Promise.reject(new Error('bridge gone')) };
+    diag.click();
+    await settle();
+    assert.equal(note(), 'Could not export diagnostics. 导出诊断失败。');
+    assert.equal(ctx.document.querySelectorAll('#fatal-banner-note').length, 1);
+    assert.ok(!banner.classList.contains('hidden'));
   });
 });
