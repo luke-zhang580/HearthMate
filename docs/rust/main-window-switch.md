@@ -82,7 +82,7 @@ beforeDevCommand 会按 debug 档重出一遍 hm-ui）。
 后编 hm-app）。各环节自动跟着走（`scripts/lib/mainWindow.mjs`）：
 
 - `npm run build:ui` 打印「主窗是 TS，跳过」并退出 0（不需要 trunk / wasm32）；
-- `node scripts/check-ui-size.mjs` / `cargo xtask ui-size`（`rust.yml` windows 作业的「hm-ui size budget」步骤）校验完预算
+- `node scripts/check-ui-size.mjs` / `cargo xtask ui-size`（`rust.yml` `package` 作业的「hm-ui size budget」步骤）校验完预算
   文件即打印「主窗是 TS …体积门禁跳过」并退出 0，不量体积（`--force` 照量，配合 `build:ui --force`）；
 - `stage:tauri` 不装配 hm-ui，产物与切换前相同；上一次装配留在 `dist/tauri` 根的 hm-ui 文件由清残骸步骤删掉；
 - `verify-production-build` 不再核 hm-ui 产物（CSP 同源的源码级核对照旧）；
@@ -160,7 +160,7 @@ beforeDevCommand 会按 debug 档重出一遍 hm-ui）。
 9. **安装包**：msi / nsis 体积较 TS 主窗包 +0.9～1.2 MB 左右（`scripts/check-installer-size.mjs` 头注释的估计），回填
    `scripts/installer-size-baseline.json`；装好的包 `--smoke` 通过（主窗与悬浮层都发 `renderer-ready`）。
 10. **回退包**（§4、R13-X1）：主窗 url 改 `renderer/index.html` 出一个 TS 对照包（本地 `cargo tauri build`，或推一个分支让
-    `rust.yml` windows 作业出 `hearthmate-windows-installers`）。装上后主窗 DevTools 里 `location.pathname` 是
+    `rust.yml` `package` 作业出 `hearthmate-windows-installers`）。装上后主窗 DevTools 里 `location.pathname` 是
     `/renderer/index.html`，悬浮层 / 独立面板照旧；WASM 包与 TS 包互相覆盖安装（升级、降级各一次）后设置、战绩、竞技场、卡组库、
     用户皮肤都在；两种包 `--smoke` 都过。
 11. **文件对话框全套**（审计 §8.6-7）：选安装目录、选底图、皮肤导入 / 导出、CSV、分享图、回放、诊断包、备份、恢复（两段式重启）

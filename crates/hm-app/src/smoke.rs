@@ -14,9 +14,9 @@
 //! 结果文件：`SMOKE_OK`，或 `SMOKE_FAIL <原因>`，原因形如
 //! `timeout-15000ms renderer-not-ready=overlay` / `no-window=main`（[`smoke_verdict`]）。
 //!
-//! CI（`rust.yml` 的 windows 作业）在 `tauri build` 之后静默装 NSIS 包、跑
-//! `hearthmate.exe --smoke --smoke-result=<file>`、再带 `--replay` 跑一份金标断言
-//! `REPLAY_STATE`、最后静默卸载并检查安装目录删净。
+//! CI（`rust.yml` 的 `package` 作业「tauri build + installer smoke (windows)」，r15 从 windows 测试作业拆出）在
+//! `tauri build` 之后静默装 NSIS 包、跑 `hearthmate.exe --smoke --smoke-result=<file>`、再带 `--replay`
+//! 跑一份金标断言 `REPLAY_STATE`、最后静默卸载并检查安装目录删净。
 //!
 //! | TS | Rust |
 //! | --- | --- |

@@ -88,7 +88,7 @@ jobs:
           overwrite: true
       # r13 w3-switch：主窗是 WASM（tauri.conf.json 主窗 url = index.html），npm run build 末段的
       # verify-production-build / stage-tauri-frontend 要 crates/hm-ui/dist。本作业只核「产物能出、自检能过」，
-      # 用 trunk 的 debug 档（--dev：不跑 fat LTO / wasm-opt）；release 档与体积在 rust.yml 的 windows 出包作业与
+      # 用 trunk 的 debug 档（--dev：不跑 fat LTO / wasm-opt）；release 档与体积在 rust.yml 的 package 出包作业与
       # 编排者的 ui-gate。工具链按 rust-toolchain.toml 装并加 wasm32 目标；trunk 钉 0.21.14（Trunk.toml 的
       # trunk-version >=0.21.14 实际所用版本），装进 ~/.cargo/bin、由 rust-cache 缓存，命中即跳过源码编译。
       # wasm-bindgen-cli 0.2.128（按 crates/hm-ui/Cargo.lock）与 binaryen version_123（Trunk.toml，debug 档不用）

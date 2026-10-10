@@ -6,7 +6,8 @@
 #
 # 2026-09-22：Electron 主进程归档到 archive/electron-ts 之后，本工作流原来的 package 作业
 #（electron-builder 打包、NSIS 静默装卸、便携版与 asar 内 require(esm) 的 smoke）整体删除——
-# 出包与装卸现在是 Tauri 的事，由 .github/workflows/rust.yml 的 windows 作业出 msi + nsis。
+# 出包与装卸现在是 Tauri 的事，由 .github/workflows/rust.yml 的 package 作业（tauri build + installer smoke (windows)，
+# r15 外审 C1 从 windows 测试作业拆出）出 msi + nsis。
 # 这里只剩下 rust.yml 覆盖不到的那一段：Windows 上跑一遍 TS 单测与前端构建，外加侧车
 #（crates/hm-memory）按发布口径的 msvc 产物与清单；以及依赖审计（deps-audit 作业，cargo deny，r15 U6）。
 #
@@ -102,7 +103,7 @@ jobs:
           else
             cargo install trunk --version 0.21.14 --locked
           fi
-      # 本工作流只核前端构建与装配自检，hm-ui 用 trunk 的 debug 档（--dev）；release 档在 rust.yml 的 windows 出包作业
+      # 本工作流只核前端构建与装配自检，hm-ui 用 trunk 的 debug 档（--dev）；release 档在 rust.yml 的 package 出包作业
       # r15-de-npm 删这两个 JS 步骤，由后面的「(xtask)」构建链接替
       - name: Build hm-ui (main window, trunk debug)
         run: npm run build:ui -- --dev
