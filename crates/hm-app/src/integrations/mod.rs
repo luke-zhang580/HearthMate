@@ -112,10 +112,14 @@ use hm_core::types::DeckVM;
 pub mod host;
 pub mod http_overlay;
 pub mod obs;
-pub mod secrets;
 pub mod streamer;
 pub mod twitch;
 pub mod twitch_auth;
+
+// 密钥存储已提到顶层 `crate::secrets`（WP-2C W2 / P2-3，切法 B8）。垫片：老路径
+// `crate::integrations::secrets::…`（`settings.rs`、本目录的 `host.rs` / `twitch_auth.rs`）照常解析；
+// W3 调用点包把调用方改到 `crate::secrets` 后删。
+pub use crate::secrets;
 
 /// 今日战绩（`archive/electron-ts:src/main/matchRecord.ts:todayRecordFrom` 的返回形状 `{ w, l }`，
 /// IR-H2-04 起另带战棋名次）。

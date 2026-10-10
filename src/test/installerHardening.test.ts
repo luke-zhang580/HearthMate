@@ -215,7 +215,7 @@ test('IR-D-24：勾「删除应用程序数据」时一并删凭据管理器里�
     )?.[1] ?? '';
   assert.ok(guarded, '找不到「勾选删除数据且非升级」的条件块');
   // 目标名与宿主的写入端同源：keyring 3（windows-native）的 Target Name = `<键>.<服务名>`
-  const secrets = read('crates/hm-app/src/integrations/secrets.rs');
+  const secrets = read('crates/hm-app/src/secrets.rs');
   const service = /pub const KEYRING_SERVICE: &str = "([^"]+)";/.exec(secrets)?.[1];
   assert.ok(service, '读不到 KEYRING_SERVICE');
   const list = /pub const ALL_SECRET_KEYS: &\[&str\] = &\[([^\]]*)\];/.exec(secrets)?.[1] ?? '';

@@ -97,7 +97,7 @@ url = "2"
 tauri-plugin-single-instance.workspace = true
 
 # Win32 直调：悬浮层穿透命中测试的 GetCursorPos（overlay.rs）、首启语言 GetUserDefaultLocaleName（app.rs）。
-# 密钥：Windows 凭据管理器（Electron safeStorage 的对位物）。非 Windows 走 integrations::secrets 的
+# 密钥：Windows 凭据管理器（Electron safeStorage 的对位物）。非 Windows 走 secrets（crates/hm-app/src/secrets.rs）的
 # 明文文件回落（目标平台只有 Windows；Linux 的 secret-service 需要 DBus，无头开发机上必然失败，
 # 还会拖进十余个只在 Linux 有意义的依赖）。
 [target.'cfg(windows)'.dependencies]
