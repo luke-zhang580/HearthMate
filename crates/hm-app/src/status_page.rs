@@ -2,8 +2,8 @@
 //! 这里是垫片——`crate::status_page::…` 与 `ts_contract.rs` 的 `hm_app::status_page` 路径不变。
 //! `StatusPageSettings::from_settings` 改为泛型 `S: SettingsView`，由 [`crate::settings`] 为 `SettingsStore` 实现。
 //!
-//! 留在这里的只有深链锚点用例：它要取 hm-app 的设置页元数据（`settings::ui_schema`，W4 才下沉）并读 hm-ui 源码目录，
-//! hm-domain 两样都碰不到（不依赖 hm-app、不许读文件）。
+//! 留在这里的只有深链锚点用例：它要递归读 hm-ui 源码目录（A10 K2 登记在 `xtask/source-locks.d/R8.allow`），hm-domain
+//! 不许读文件；设置页元数据（`settings::ui_schema`）W4 / P4-1 已下沉，经垫片取。
 
 pub use hm_domain::status_page::*;
 
@@ -59,16 +59,20 @@ mod tests {
             .filter(|a| !ids.contains(a.as_str()))
             .collect();
         assert!(missing.is_empty(), "设置页没有这些行：{missing:?}");
-        // hm-domain 的热键行过渡表（`HOTKEY_ROW_IDS`，W4 设置页元数据下沉前）逐键等于设置页行表
-        for key in crate::settings::SETTINGS_HOTKEY_KEYS {
-            let row = crate::settings::ui_schema::row_id_of_key(key);
-            assert!(row.is_some(), "{key} 在设置页没有行");
-            assert_eq!(
-                Some(hotkey_row_id(key)),
-                row,
-                "{key} 的热键行 id 与设置页不一致"
-            );
-        }
+        // 热键行深链（hm-domain `hotkey_row_id`，W4 / P4-1 起直接查设置页行表、过渡表已删）：七个热键键各落到自己那一行
+        let hotkey_rows: BTreeSet<&str> = crate::settings::SETTINGS_HOTKEY_KEYS
+            .into_iter()
+            .map(hotkey_row_id)
+            .collect();
+        assert_eq!(
+            hotkey_rows.len(),
+            crate::settings::SETTINGS_HOTKEY_KEYS.len(),
+            "热键键没有各自的设置行：{hotkey_rows:?}"
+        );
+        assert!(
+            hotkey_rows.iter().all(|id| ids.contains(id)),
+            "热键行深链不在设置页：{hotkey_rows:?}"
+        );
         assert_eq!(hotkey_row_id("hotkeyPanelArena"), "set-hotkey-panel-arena");
         assert_eq!(hotkey_row_id("noSuchKey"), "set-hotkey", "登记面外回落");
     }

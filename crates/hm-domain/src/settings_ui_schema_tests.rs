@@ -1,4 +1,5 @@
-//! `settings::ui_schema` 的表驱动测试：与 `SETTING_SCHEMA` / `SETTING_NUM_RANGES` / 枚举白名单 / 出厂值同源，
+//! `settings_ui_schema`（W4 / P4-1 自 hm-app `settings::ui_schema` 下沉）的表驱动测试：与 `SETTING_SCHEMA` /
+//! `SETTING_NUM_RANGES` / 枚举白名单 / 出厂值同源，
 //! 并把 TS 原值（`settingsMeta.SETTING_ROWS`、`appSettings` 的 `DEP_RULES` / `NORMAL_ROWS` / `DETAIL_ON` /
 //! `EXPERT_ACTIVE`）逐项写死对拍；平移 `rendererSettingsRows.test.ts` 与 `settingsR5Dom.test.ts` 的结构断言。
 
@@ -16,7 +17,7 @@ use super::{
     option_values, settings_ui_schema, Ctl, DEP_RULES, EXPERT_ACTIVE, HIDDEN_SETTING_KEYS,
     NORMAL_ORDER, ROWS,
 };
-use crate::settings::{
+use crate::settings_rules::{
     default_settings_map, setting_kind, SettingKind, SECRET_KEYS, SETTINGS_HOTKEY_KEYS,
     SETTING_NUM_RANGES, SETTING_SCHEMA, SUPPORTED_LANGS,
 };
@@ -708,7 +709,7 @@ fn detail_levels_port_ir_e_17() {
     else {
         panic!("显示内容行不是档位控件");
     };
-    let ui_show: Vec<String> = hm_domain::ui_mode::UI_MODE_SHOW_KEYS
+    let ui_show: Vec<String> = crate::ui_mode::UI_MODE_SHOW_KEYS
         .iter()
         .filter(|k| **k != "showSession")
         .map(|k| (*k).to_string())
@@ -737,7 +738,7 @@ fn detail_levels_port_ir_e_17() {
     }
     assert!(!lite.contains_key("showSession"), "档位不碰 showSession");
     let standard = detail_level_patch(keys, &levels[1]);
-    let normal_patch = hm_domain::ui_mode::ui_mode_show_patch(UiMode::Normal);
+    let normal_patch = crate::ui_mode::ui_mode_show_patch(UiMode::Normal);
     let defaults = default_settings_map();
     for (key, on) in &normal_patch {
         assert_eq!(
@@ -747,10 +748,7 @@ fn detail_levels_port_ir_e_17() {
         );
         assert_eq!(defaults[*key], json!(on), "出厂 {key} 与普通模式补丁不一致");
     }
-    assert_eq!(
-        standard.len(),
-        hm_domain::ui_mode::UI_MODE_SHOW_KEYS.len() - 1
-    );
+    assert_eq!(standard.len(), crate::ui_mode::UI_MODE_SHOW_KEYS.len() - 1);
     let mut off: Vec<&str> = standard
         .iter()
         .filter(|(k, v)| **v == json!(true) && lite[k.as_str()] == json!(false))
@@ -957,6 +955,10 @@ fn data_group_rows_keep_their_shapes() {
 
 /// 文案键全部在两份 locales 里（行标签 / 说明 / ⓘ / 搜索别名 / 角标 / 夹带节点 / 选项 / 色点 / 按钮 / 档位 / 组标题）。
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "夹具读仓库 locales/*.json 核对文案键（只在测试里，生产代码不碰文件系统）"
+)]
 fn every_i18n_key_exists_in_both_locales() {
     let schema = schema();
     let mut keys: BTreeSet<String> = BTreeSet::new();
@@ -1170,13 +1172,17 @@ fn former_frontend_special_cases_live_in_the_table() {
     );
 }
 
-/// A10 白名单：K2 crate 级 lint（编排者 10-09 裁定）——跨工作区按钮 id 对拍（hm-app schema ↔ hm-ui `click_button` 分派），hm-app 调不到 hm-ui；
+/// A10 白名单：K2 crate 级 lint（编排者 10-09 裁定）——跨工作区按钮 id 对拍（宿主 schema ↔ hm-ui `click_button` 分派），hm-domain 调不到 hm-ui；只读 hm-ui 设置页 `actions.rs` 与 `mod.rs` 两份；
 /// 建议 B：hm-ui 抽 `fn button_of(id) -> Option<SettingsButton>`，宿主把 schema 按钮 id 导出成 JSON 向量给 hm-ui 用例读。
 ///
 /// LOG-r12 core §2-1 的风险项：hm-ui 设置页按按钮 id 分派动作（`actions::click_button`），宿主改了表里的按钮 id 时前端不报错、
 /// 按钮照样渲染却点了没反应。扫 hm-ui 的分派表：每个 `"btn-…" =>` 分支要么是表里某行的按钮（「浏览…」/ 底图选 · 移 /
 /// 备份三件套 / 「查看」），要么是 hm-ui 照 index.html 手写的按钮（设置页 `mod.rs` 里有同名字面量）；表里的按钮也都接了。
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "夹具读 hm-ui 设置页两份源码对拍按钮 id（只在测试里，生产代码不碰文件系统）"
+)]
 fn hm_ui_click_dispatch_ids_exist() {
     let schema = schema();
     let mut table: BTreeSet<String> = BTreeSet::new();

@@ -577,11 +577,11 @@ mod tests {
 
     /// A10 白名单：主线程回调里的 panic 不得越过事件循环（越过即 abort），MockRuntime 不派发这些事件、无行为替身。
     ///
-    /// IR2-J-10 接线守卫：事件循环主线程上的入口（托盘菜单 / 托盘图标、全局热键、窗口事件、
-    /// `RunEvent` 各分支、单实例回调）一律经 `supervise::guard_main` 进入。MockRuntime 不派发这些
-    /// 事件，只能在源码上钉住；`guard_main` 本身的行为见 `supervise::tests`。托盘图标与全局热键两个
-    /// 回调自 `tray::tests::tray_menu_toggles_run_off_the_main_thread` /
-    /// `hotkeys::tests::hotkey_callback_only_dispatches_off_the_main_thread` 并入（A10 第二轮 R7）。
+    /// IR2-J-10 接线守卫：`run()` 里 `RunEvent` 各分支与单实例 / 托盘菜单 / 页面加载回调一律经 `supervise::guard_main`
+    /// 进入。MockRuntime 不派发这些事件，只能在源码上钉住；`guard_main` 本身的行为见 `supervise::tests`。窗口事件、
+    /// 托盘图标、全局热键三处回调由 xtask 的 crate 级 lint `hm_app_main_thread_callbacks_enter_through_guard_main`
+    /// 扫全 crate 守住，这里不再重复读 windows.rs / tray.rs / hotkeys.rs（NEW-GW-03）；那条 lint 不看 `.run(` 的
+    /// `RunEvent` 分支与 Exit 分支「先清理后重启」的顺序，故本用例只留 lib.rs 这一段。
     #[test]
     fn main_thread_entry_points_are_guarded() {
         let lib = include_str!("lib.rs");
@@ -609,47 +609,6 @@ mod tests {
         let restart = exit.find("tauri::process::restart(").expect("按标记重启");
         assert!(cleanup < restart, "清理之后才重启");
         assert!(exit.contains("app::restart_after_exit_requested(app)"));
-        let windows = include_str!("windows.rs");
-        let prod = windows
-            .split("\n#[cfg(test)]\nmod tests")
-            .next()
-            .unwrap_or(windows);
-        let head = "on_window_event(move |event| {";
-        let closures: Vec<&str> = prod.split(head).skip(1).collect();
-        assert!(
-            closures.len() >= 2,
-            "夹具：主窗与悬浮层 / 面板各一个窗口事件闭包"
-        );
-        for body in closures {
-            assert!(
-                body.trim_start()
-                    .starts_with("crate::supervise::guard_main("),
-                "窗口事件闭包没有经 guard_main 进入"
-            );
-        }
-        assert!(
-            !prod.contains("on_window_event(move |event| match"),
-            "还有未经 guard_main 的窗口事件闭包"
-        );
-        for (name, src, head) in [
-            (
-                "托盘图标",
-                include_str!("tray.rs"),
-                ".on_tray_icon_event(move |_tray: &TrayIcon, event| {",
-            ),
-            (
-                "全局热键",
-                include_str!("hotkeys.rs"),
-                ".on_shortcut(shortcut, move |_app, _sc, event| {",
-            ),
-        ] {
-            let body = src.split(head).nth(1).expect("回调闭包");
-            assert!(
-                body.trim_start()
-                    .starts_with("crate::supervise::guard_main("),
-                "{name}回调没有经 guard_main 兜住 panic（IR2-J-10）"
-            );
-        }
     }
 
     /// EN-07：启动失败框写明原因、WebView2 提示与日志位置（双语，此时 i18n 未加载）。
