@@ -182,6 +182,28 @@ jobs:
       # 不走缓存，每次按 --locked 从 crates.io 源码装
       - name: Install tauri-cli
         run: cargo install tauri-cli --version 2.11.5 --locked
+      # 外部审阅 R2 / U6：Twitch 应用 ID 只在编译期由 option_env!("HM_TWITCH_CLIENT_ID") 编进 hm-app
+      # （crates/hm-app/src/integrations/twitch_auth.rs），仓库里不放。这里取仓库 Actions 的同名 variable（首选：Device
+      # Code 流程用 public client，ID 不是机密，本来就原样编进 exe）或 secret，经 GITHUB_ENV 交给下一步的编译。
+      # 去掉空白（含换行，防止往 GITHUB_ENV 多写一行）。缺值不挡发版（不变红），只发 ::warning 并写进作业摘要。
+      # rust.yml 的 windows 出包作业同口径注入（那份文件另行改）。
+      - name: Twitch client id (R2 / U6)
+        shell: bash
+        env:
+          TWITCH_ID_IN: ${{ vars.HM_TWITCH_CLIENT_ID || secrets.HM_TWITCH_CLIENT_ID }}
+        run: |
+          id="$(printf '%s' "$TWITCH_ID_IN" | tr -d '[:space:]')"
+          if [ -z "$id" ]; then
+            msg="仓库没配 HM_TWITCH_CLIENT_ID（Settings → Secrets and variables → Actions，variable 或 secret），本包「连接 Twitch」不可用：点了回 no-client-id，只能手工粘贴令牌"
+            echo "::warning title=HM_TWITCH_CLIENT_ID 未配置::$msg"
+            echo "**注意**：$msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! printf '%s' "$id" | grep -qE '^[A-Za-z0-9]+$'; then
+            echo "::warning title=HM_TWITCH_CLIENT_ID 格式异常::Twitch 应用 ID 应只含字母数字（${#id} 字符），照样注入；本包「连接 Twitch」可能不可用，请核对仓库配置"
+          fi
+          echo "HM_TWITCH_CLIENT_ID=$id" >> "$GITHUB_ENV"
+          echo "已注入 HM_TWITCH_CLIENT_ID（${#id} 字符）"
       # beforeBuildCommand 会先跑 `npm run build:ui && npm run build && npm run stage:tauri`（含 verify-production-build）
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
