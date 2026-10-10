@@ -546,8 +546,9 @@ fn toml_string_array(toml: &str, name: &str) -> Vec<String> {
         .collect()
 }
 
-/// r15 U6：cargo-deny 的许可证白名单与 cargo-about 的 accepted 逐条相同（两处一起改），范围限出货平台、
-/// 只审 advisories + licenses；CI 的 deps-audit 作业对根工作区与 hm-ui 各跑一遍。
+/// r15 U6：cargo-deny 的许可证白名单与 cargo-about 的 accepted 逐条相同（两处一起改），范围限出货平台；
+/// 外部审阅 R10 起四项全审（advisories / licenses / bans / sources，后两项只认 crates.io、通配版本红），
+/// CI 的 deps-audit 作业对根工作区、hm-ui、hm-browser 三份 lock 各跑一遍，push / PR 到 feat/rust-rewrite 也跑。
 #[test]
 fn deny_toml_follows_the_license_policy() {
     let deny = read("deny.toml");
@@ -564,18 +565,38 @@ fn deny_toml_follows_the_license_policy() {
         ["x86_64-pc-windows-msvc"],
         "about.toml 的 Windows 目标与 deny.toml 同口径"
     );
-    for line in ["exclude-dev = true", "ignore = true", "version = 2"] {
+    for line in [
+        "exclude-dev = true",
+        "ignore = true",
+        "version = 2",
+        "[bans]",
+        "wildcards = \"deny\"",
+        "[sources]",
+        "unknown-registry = \"deny\"",
+        "unknown-git = \"deny\"",
+    ] {
         assert!(
             deny.lines().any(|l| l.trim() == line),
             "deny.toml 缺 {line}"
         );
     }
     let workflow = read(".github/workflows/windows-verify.yml");
-    assert!(workflow.contains("run: cargo deny --locked check advisories licenses"));
-    assert!(workflow.contains(
-        "run: cargo deny --locked --manifest-path crates/hm-ui/Cargo.toml check --config deny.toml advisories licenses"
-    ));
+    // 整行比对：命令后面不许再接别的子命令 / 参数（如退回只查 advisories licenses）
+    let has_line = |want: &str| workflow.lines().any(|l| l.trim() == want);
+    let checks = "advisories licenses bans sources";
+    assert!(has_line(&format!(
+        "run: cargo deny --locked check {checks}"
+    )));
+    for krate in ["hm-ui", "hm-browser"] {
+        assert!(
+            has_line(&format!(
+                "run: cargo deny --locked --manifest-path crates/{krate}/Cargo.toml check --config deny.toml {checks}"
+            )),
+            "deps-audit 缺 {krate}"
+        );
+    }
     assert!(workflow.contains("tool: cargo-deny"));
+    assert!(workflow.contains("branches: ['feat/rust-rewrite']"));
 }
 
 // ── A10 守卫（r15 第二轮 G）：源码文本锁必须登记白名单 ─────────────────────────────────────────────

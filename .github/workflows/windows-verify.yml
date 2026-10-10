@@ -17,6 +17,9 @@
 #   · push tags v* —— 发版前必须绿
 # 单次约 15–25 分钟真实时长（×2 计费），每周一次约合 120–200 分钟/月，在 2000 分钟额度内。
 # 若要临时加密验证频率，用 workflow_dispatch 手动跑，不要改成 on.push。
+# 例外（外部审阅 R10，r15 k2-ci-b）：push / PR 到 feat/rust-rewrite 也触发，但只跑 ubuntu 上的 deps-audit
+#（cargo deny，1x 计费、约 1–2 分钟）；Windows 的 test 作业用作业级 if 只认上面三种事件，分支 push / PR 时跳过、
+# 不花 2 倍计费。定时任务只跑默认分支（master），feat/rust-rewrite 的依赖审计全靠这里的 push / PR。
 #
 # 2026-10-08（r15-ci-steps，规约 IMPL-BRIEF-r15 §3.3 步骤 1–2 的并存期）：前端构建链与侧车构建 JS / xtask 各跑一遍，
 # JS 在前原样保留，xtask 紧随、同样阻塞（步骤名带「(xtask)」）。这里是 xtask 唯一在 Windows 上真跑构建链的地方
@@ -34,6 +37,10 @@ on:
     - cron: '17 4 * * 1'
   push:
     tags: ['v*']
+    # R10：只为 deps-audit（见头注释）。tag 不受 branches 影响，照旧触发全部作业
+    branches: ['feat/rust-rewrite']
+  pull_request:
+    branches: ['feat/rust-rewrite']
 
 permissions:
   contents: read
@@ -45,6 +52,8 @@ concurrency:
 jobs:
   test:
     name: Windows 单测、前端构建与侧车产物
+    # R10 起分支 push / PR 也触发本工作流（只为 deps-audit）；本作业仍只在手动 / 每周 / v* tag 上跑（windows 2 倍计费）
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: windows-latest
     # r13 w3-switch：npm run build 要 hm-ui 产物，多了源码装 trunk（rust-cache 命中后跳过）与 hm-ui debug 构建——30 → 60
     timeout-minutes: 60
@@ -129,10 +138,12 @@ jobs:
           overwrite: true
   # r15 用户裁定 U6：`npm audit --omit=dev`（上面 test 作业）的替代。去 npm 后那一步随 npm 作业删掉，依赖审计改由
   # cargo-deny 做：RustSec 公告（advisories）+ 许可证（licenses，口径同 scripts/licenses/about.toml 的 accepted），
-  # 配置在仓库根 deny.toml（范围限出货平台、排除开发依赖）。根工作区与 hm-ui（独立工作区）两份 Cargo.lock 各跑一遍。
-  # 只跑 cargo metadata、不编译，用 ubuntu（1x 计费）；公告库每天在变，跟本工作流的周期（每周 / 发版 tag / 手动）跑。
+  # 配置在仓库根 deny.toml（范围限出货平台、排除开发依赖）。
+  # 外部审阅 R10：再加 bans（通配版本红、重复版本告警）与 sources（只认 crates.io，git / 未知 registry 红）；
+  # 根工作区、hm-ui、hm-browser（后两个是独立工作区）三份 Cargo.lock 各跑一遍；除每周 / 发版 tag / 手动外，push 与
+  # PR 到 feat/rust-rewrite 也跑。只跑 cargo metadata、不编译，用 ubuntu（1x 计费）。
   deps-audit:
-    name: cargo deny（advisories + licenses）
+    name: cargo deny（advisories + licenses + bans + sources）
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -146,9 +157,16 @@ jobs:
           toolchain: ${{ steps.toolchain.outputs.channel }}
       # 预编译二进制（同 rust.yml 装 cargo-llvm-cov 的方式），不走 cargo install 源码编译
       - uses: taiki-e/install-action@dfae9bf3d6f6c6f20ef4ebb3486c01a51341ff12 # v2.87.18
+        id: install-deny
         with:
           tool: cargo-deny
       - name: cargo deny (workspace)
-        run: cargo deny --locked check advisories licenses
+        run: cargo deny --locked check advisories licenses bans sources
+      # 三份各自一步、互不依赖：前一份红了后面照跑（cargo-deny 装上了就跑），一次看全三份的结论
       - name: cargo deny (hm-ui)
-        run: cargo deny --locked --manifest-path crates/hm-ui/Cargo.toml check --config deny.toml advisories licenses
+        if: ${{ !cancelled() && steps.install-deny.outcome == 'success' }}
+        run: cargo deny --locked --manifest-path crates/hm-ui/Cargo.toml check --config deny.toml advisories licenses bans sources
+      # hm-browser 不随安装包发（CI / 本机的冒烟与测量工具），但它的依赖在 CI runner 上执行，公告与来源照审
+      - name: cargo deny (hm-browser)
+        if: ${{ !cancelled() && steps.install-deny.outcome == 'success' }}
+        run: cargo deny --locked --manifest-path crates/hm-browser/Cargo.toml check --config deny.toml advisories licenses bans sources

@@ -1,8 +1,9 @@
 # cargo-deny 配置（r15 用户裁定 U6：CI 用 cargo deny 替代 `npm audit`）。
 #
-# 只用两项检查：`cargo deny check advisories licenses`。跑在 .github/workflows/windows-verify.yml 的 deps-audit 作业
-# （每周 / 发版 tag / 手动，与原 `npm audit --omit=dev` 同节奏）：根工作区与 crates/hm-ui（独立工作区）两份
-# Cargo.lock 各跑一遍，后者用 `--config deny.toml` 指回本文件。本地：`cargo install cargo-deny --locked` 后同样两条命令。
+# 四项检查全开：`cargo deny check advisories licenses bans sources`（外部审阅 R10 补上 bans / sources）。跑在
+# .github/workflows/windows-verify.yml 的 deps-audit 作业：每周 / 发版 tag / 手动之外，push 与 PR 到 feat/rust-rewrite
+# 也跑（R10）。根工作区、crates/hm-ui、crates/hm-browser（后两个是独立工作区）三份 Cargo.lock 各跑一遍，后两份用
+# `--config deny.toml` 指回本文件。本地：`cargo install cargo-deny --locked` 后同样三条命令。
 # cargo-deny 是 CI 里装的工具，不是 crate 依赖，不进任何 Cargo.lock。
 
 [graph]
@@ -50,3 +51,22 @@ unused-allowed-license = "allow"
 [licenses.private]
 # 本仓库自己的 crate（publish = false）由根目录 LICENSE 覆盖，不审（about.toml 的 private 同口径）
 ignore = true
+
+[bans]
+# 外部审阅 R10。同一 crate 多个版本只告警不红：tauri / windows-sys / gtk-rs 一族的重复版本是上游决定的，本仓库换不掉；
+# 告警清单留给升级依赖时看要不要统一。
+multiple-versions = "warn"
+# 版本要求写成 `*` 的依赖一律红（锁不住来源版本）。cargo-deny 把不带 version 的 path 依赖也算通配：本仓库各 crate 之间
+# 全是 path 依赖（workspace.dependencies 与 hm-ui → hm-contract），且全部 publish = false，用 allow-wildcard-paths
+# 放行——它只对私有 crate 生效，哪天有 crate 改成可发布，它的 path 依赖照样红。
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# 外部审阅 R10：依赖只许来自 crates.io。未知 registry、任何 git 依赖一律红。r15 时三份 Cargo.lock（根、hm-ui、
+# hm-browser）的 source 全是 registry+https://github.com/rust-lang/crates.io-index，没有 git 依赖，allow-git 为空；
+# 真要引 git 依赖时逐条登记进 allow-git 并在旁边写理由。
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
