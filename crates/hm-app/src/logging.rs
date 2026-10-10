@@ -851,10 +851,13 @@ impl Drop for LineWriter {
             return;
         }
         // 毒化的锁不该让一条日志把进程带走，也不该让此后每一行都丢掉（IR2-J-09：旧实现拿不到锁就
-        // 放弃这一行，logger 锁一旦毒化，之后的 tracing 日志全部静默丢弃）：恢复并清掉毒化标记
-        crate::supervise::lock_recover(&self.handle)
-            .0
-            .append_formatted(&self.buf);
+        // 放弃这一行，logger 锁一旦毒化，之后的 tracing 日志全部静默丢弃）：恢复并清掉毒化标记。
+        // 与 `supervise::lock_recover` 同语义，就地内联：logging 是 L0 基础设施，不向上引用 supervise（WP-2C B10）
+        let mut guard = self.handle.lock().unwrap_or_else(|poisoned| {
+            self.handle.clear_poison();
+            poisoned.into_inner()
+        });
+        guard.append_formatted(&self.buf);
     }
 }
 
