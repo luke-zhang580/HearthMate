@@ -902,6 +902,22 @@ fn side_present_now(st: ZoomStore, host: OverlayHost) -> bool {
     })
 }
 
+/// 卡牌大图跟帧核对 Effect 的一步（ovl-early）：订阅帧节拍；首跑只记键，之后帧内容纪元变了才 `act`（排核对），只换
+/// seq 的同内容帧不排（本地重建由壳另排，同一帧时让给这里——两边同键，见 `overlay::install_synergy_repaint`）。
+fn reconcile_step(
+    prev: Option<u32>,
+    tick: Signal<i64>,
+    key: fn() -> u32,
+    act: impl FnOnce(),
+) -> u32 {
+    crate::state::track_value(&tick);
+    let now = key();
+    if prev.is_some_and(|p| p != now) {
+        act();
+    }
+    now
+}
+
 /// 悬浮层卡牌大图宿主：壳在骨架 `#card-pop` 的位置放 `overlay::zoom::OverlayZoom`，由它构造 `env` / `cfg` 后挂这里。
 /// 弹层根 class：文字模式只有 `text-mode`；卡牌模式同主窗（`hidden` / `is-pinned` / `has-related`）。
 #[component]
@@ -917,12 +933,9 @@ pub(crate) fn OverlayCardZoomHost(env: ZoomEnv, cfg: OverlayZoomCfg) -> impl Int
     install_overlay_listeners();
     // 帧到达、面板更新之后跟随 / 找回锚点（TS renderOverlayFrame 末尾的 reconcileCardPop；这里按帧 seq 节拍）。
     // 不经宿主帧的本地重建由壳另排（`overlay::observe_local_rebuilds` → `reconcile_card_zoom`），同一帧时让给这里
-    let tick = env.frame_tick;
-    Effect::new(move |prev: Option<()>| {
-        crate::state::track_value(&tick);
-        if prev.is_some() {
-            request_animation_frame(zoom_reconcile);
-        }
+    let (tick, key) = (env.frame_tick, env.frame_key);
+    Effect::new(move |prev| {
+        reconcile_step(prev, tick, key, || request_animation_frame(zoom_reconcile))
     });
     let text_mode = Memo::new(move |_| host.text.with(Option::is_some));
     let pop_cls = move || {
@@ -1141,5 +1154,38 @@ mod tests {
         assert!(point_in_rect(20.0, 20.0, 10.0, 20.0, 10.0, 20.0));
         assert!(!point_in_rect(20.5, 15.0, 10.0, 20.0, 10.0, 20.0));
         assert!(!point_in_rect(15.0, 9.0, 10.0, 20.0, 10.0, 20.0));
+    }
+
+    /// ovl-early：卡牌大图跟帧核对首跑不排；之后只换 seq（帧内容纪元没变）不排，纪元变了才排一次。
+    #[test]
+    fn frame_reconcile_skips_frames_with_unchanged_content() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static EPOCH: AtomicU32 = AtomicU32::new(0);
+        static RUNS: AtomicU32 = AtomicU32::new(0);
+        fn epoch() -> u32 {
+            EPOCH.load(Ordering::Relaxed)
+        }
+        let owner = Owner::new();
+        owner.with(|| {
+            let seq = RwSignal::new(0_i64);
+            let tick: Signal<i64> = seq.into();
+            let probe = Memo::new(move |prev: Option<&u32>| {
+                reconcile_step(prev.copied(), tick, epoch, || {
+                    RUNS.fetch_add(1, Ordering::Relaxed);
+                })
+            });
+            let runs = || {
+                probe.get();
+                RUNS.load(Ordering::Relaxed)
+            };
+            assert_eq!(runs(), 0, "首跑只记键");
+            seq.set(1);
+            assert_eq!(runs(), 0, "只换 seq：不核对");
+            EPOCH.store(1, Ordering::Relaxed);
+            seq.set(2);
+            assert_eq!(runs(), 1, "帧内容变了：核对");
+            seq.set(3);
+            assert_eq!(runs(), 1, "又一帧同内容：不核对");
+        });
     }
 }

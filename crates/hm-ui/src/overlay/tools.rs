@@ -568,12 +568,25 @@ pub(crate) fn install_tool_delegates() {
         add_doc_listener(&doc, "pointerdown", on_outside_pointerdown);
         add_doc_listener(&doc, "click", on_lock_badge_click);
     }
-    // 每帧（与热键收起变化）在面板渲染之后判一次：rAF 晚于本帧全部 render effect（微任务）
-    Effect::new(move |_| {
-        crate::state::track_value(&ctx.frame.seq);
-        ctx.ui.hotkey_hidden.track();
-        request_animation_frame(report_coach_hint_if_shown);
+    // 每帧（与热键收起变化）在面板渲染之后判一次：rAF 晚于本帧全部 render effect（微任务）。ovl-early：只换 seq 的
+    // 同内容帧不判（等待卡 / 卡组面板 / `body[data-phase]` 都随段变）
+    Effect::new(move |prev| {
+        coach_step(prev, ctx.frame.seq, ctx.ui.hotkey_hidden, || {
+            request_animation_frame(report_coach_hint_if_shown);
+        })
     });
+}
+
+/// 教练提示判定 Effect 的一步：订阅 `seq` 与热键收起，键（帧内容纪元, 热键收起）变了才 `act`。
+fn coach_step(
+    prev: Option<(u32, [bool; 4])>,
+    seq: Memo<i64>,
+    hidden: RwSignal<[bool; 4]>,
+    act: impl FnOnce(),
+) -> (u32, [bool; 4]) {
+    crate::state::track_value(&seq);
+    let key = (super::ctx::content_epoch(), hidden.get());
+    crate::state::on_key_change(prev, key, act)
 }
 
 #[cfg(test)]
@@ -666,5 +679,42 @@ mod tests {
                 assert!(dict.get(key).is_some_and(|v| !v.is_empty()), "缺 {key}");
             }
         }
+    }
+
+    /// ovl-early：教练提示判定只在帧内容纪元或热键收起变了时排 rAF（只换 seq 的同内容帧不排）。
+    #[test]
+    fn coach_hint_check_skips_frames_with_unchanged_inputs() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static CHECKS: AtomicU32 = AtomicU32::new(0);
+        let owner = Owner::new();
+        owner.with(|| {
+            let state: crate::state::FrameSignal<super::super::frame::OverlayState> =
+                RwSignal::new(None);
+            let frame = super::super::ctx::OverlayFrame::new(state);
+            frame.counters.with_untracked(|_| ());
+            let hidden = RwSignal::new([false; 4]);
+            let seq = frame.seq;
+            let probe = Memo::new(move |prev: Option<&(u32, [bool; 4])>| {
+                coach_step(prev.copied(), seq, hidden, || {
+                    CHECKS.fetch_add(1, Ordering::Relaxed);
+                })
+            });
+            let checks = || {
+                probe.get();
+                CHECKS.load(Ordering::Relaxed)
+            };
+            assert_eq!(checks(), 1, "首跑");
+            state.set(super::super::ctx::epoch_test_frame(1, 5));
+            assert_eq!(checks(), 2, "首帧");
+            state.set(super::super::ctx::epoch_test_frame(2, 5));
+            assert_eq!(checks(), 2, "只换 seq：不判");
+            state.set(super::super::ctx::epoch_test_frame(3, 6));
+            assert_eq!(checks(), 3, "段内容变了：判");
+            hidden.set([true, false, false, false]);
+            assert_eq!(checks(), 4, "热键收起变了：判");
+            hidden.set([true, false, false, false]);
+            state.set(super::super::ctx::epoch_test_frame(4, 6));
+            assert_eq!(checks(), 4, "同内容、同收起：不判");
+        });
     }
 }

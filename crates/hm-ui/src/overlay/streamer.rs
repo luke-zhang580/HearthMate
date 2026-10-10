@@ -23,7 +23,7 @@ use hm_contract::types::OverlayRatioPos;
 use leptos::html::Div;
 use leptos::prelude::*;
 
-use super::ctx::use_overlay;
+use super::ctx::{use_overlay, OverlayFrame};
 use super::drag::{bind_stage_drag, pointer_held, resolve_pending_ratio, StageKey};
 use super::geometry::{mask_tile_pixel, mask_tile_ratio, ratio_pos_state, RatioPosState, Xy};
 use super::layout::{use_viewport, Viewport};
@@ -158,6 +158,43 @@ fn position_tile(
     }
 }
 
+/// 遮罩落位 Effect 的早退键（ovl-early）：（显隐, 客户区与缩放, 两片位置, 拖拽纪元）。
+type TileKey = (
+    (bool, bool),
+    Viewport,
+    Option<(OverlayRatioPos, OverlayRatioPos)>,
+    u64,
+);
+
+/// 遮罩落位 Effect 的一步：订阅照旧（`seq` + 显隐 / 客户区 / 设置，另读拖拽纪元），键变了才 `act`。
+fn tile_step(
+    prev: Option<TileKey>,
+    frame: OverlayFrame,
+    visible: Memo<(bool, bool)>,
+    viewport: Memo<Viewport>,
+    act: impl FnOnce(&TileKey),
+) -> TileKey {
+    crate::state::track_value(&frame.seq);
+    let positions = frame.settings.with(|s| {
+        s.as_ref().map(|s| {
+            (
+                s.overlay_pos_streamer_mask.clone(),
+                s.overlay_pos_streamer_mask_bg.clone(),
+            )
+        })
+    });
+    let key = (
+        visible.get(),
+        viewport.get(),
+        positions,
+        super::drag::epoch(),
+    );
+    if prev.as_ref() != Some(&key) {
+        act(&key);
+    }
+    key
+}
+
 fn mask_class(visible: bool, bg: bool) -> &'static str {
     match (visible, bg) {
         (true, false) => "panel streamer-mask",
@@ -246,27 +283,31 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
     // 落位：只给显示着的那片写；每帧都算（待回显超时要靠后续帧收敛，同 TS 每帧 render）
     let warned_main = Cell::new(false);
     let warned_bg = Cell::new(false);
-    Effect::new(move |_| {
-        crate::state::track_value(&ctx.frame.seq);
-        let (show_main, show_bg) = visible.get();
-        let vp = viewport.get();
-        let positions = ctx.frame.settings.with(|s| {
-            s.as_ref().map(|s| {
-                (
-                    s.overlay_pos_streamer_mask.clone(),
-                    s.overlay_pos_streamer_mask_bg.clone(),
-                )
-            })
-        });
-        let Some((pos_main, pos_bg)) = positions else {
-            return;
-        };
-        if show_main {
-            position_tile(main_ref, pos_main, STREAMER_MASK_DEF, &vp, &warned_main);
-        }
-        if show_bg {
-            position_tile(bg_ref, pos_bg, STREAMER_MASK_BG_DEF, &vp, &warned_bg);
-        }
+    // ovl-early：显隐 / 客户区与缩放 / 两片位置 / 拖拽纪元（松手提交、待回显超时）都没变的帧不碰 DOM
+    Effect::new(move |prev| {
+        tile_step(
+            prev,
+            ctx.frame,
+            visible,
+            viewport,
+            |(shown, vp, positions, _)| {
+                let Some((pos_main, pos_bg)) = positions else {
+                    return;
+                };
+                if shown.0 {
+                    position_tile(
+                        main_ref,
+                        pos_main.clone(),
+                        STREAMER_MASK_DEF,
+                        vp,
+                        &warned_main,
+                    );
+                }
+                if shown.1 {
+                    position_tile(bg_ref, pos_bg.clone(), STREAMER_MASK_BG_DEF, vp, &warned_bg);
+                }
+            },
+        )
     });
 
     // 整片可拖（独立窗用标题栏拖整窗，不绑；TS bindDrag 对 soloPanel 早退）
@@ -478,5 +519,55 @@ mod tests {
             mask_class(true, true),
             "panel streamer-mask streamer-mask-bg"
         );
+    }
+
+    /// ovl-early：遮罩落位只换 seq 的同内容帧不碰 DOM；位置 / 显隐 / 客户区变了才落位。
+    #[test]
+    fn mask_tiles_skip_frames_with_unchanged_inputs() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::Arc;
+        static PLACED: AtomicU32 = AtomicU32::new(0);
+        let owner = Owner::new();
+        owner.with(|| {
+            let state: crate::state::FrameSignal<super::super::frame::OverlayState> =
+                RwSignal::new(None);
+            let frame = OverlayFrame::new(state);
+            let shown = RwSignal::new((true, false));
+            let visible = Memo::new(move |_| shown.get());
+            let width = RwSignal::new(800.0);
+            let viewport = Memo::new(move |_| Viewport {
+                w: width.get(),
+                h: 600.0,
+                scale: 1.0,
+                font_scale: 1.0,
+            });
+            let probe = Memo::new(move |prev: Option<&TileKey>| {
+                tile_step(prev.cloned(), frame, visible, viewport, |_| {
+                    PLACED.fetch_add(1, Ordering::Relaxed);
+                })
+            });
+            let placed = || {
+                probe.get();
+                PLACED.load(Ordering::Relaxed)
+            };
+            let at = |seq: i64, x: f64| {
+                let mut s = (*super::super::ctx::epoch_test_frame(seq, 5).expect("有帧")).clone();
+                s.settings.overlay_pos_streamer_mask = OverlayRatioPos { x, y: 0.5 };
+                Some(Arc::new(s))
+            };
+            assert_eq!(placed(), 1, "首跑");
+            state.set(at(1, 0.25));
+            assert_eq!(placed(), 2, "首帧：有了位置");
+            state.set(at(2, 0.25));
+            assert_eq!(placed(), 2, "只换 seq：不落位");
+            state.set(at(3, 0.75));
+            assert_eq!(placed(), 3, "位置变了：落位");
+            shown.set((true, true));
+            assert_eq!(placed(), 4, "显隐变了：落位");
+            width.set(1024.0);
+            assert_eq!(placed(), 5, "客户区变了：落位");
+            state.set(at(4, 0.75));
+            assert_eq!(placed(), 5, "又一帧同内容：不落位");
+        });
     }
 }

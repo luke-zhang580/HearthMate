@@ -156,6 +156,30 @@ where
 /// 段记忆从未求值（没人读）：分段器不替它比。
 const UNSEEN: u32 = u32::MAX;
 
+thread_local! {
+    /// 帧内容纪元（ovl-early）：任一分段器比出某段「上一帧 ≠ 本帧」、或有无帧翻转时 +1；只换 `seq` 的同内容帧不涨。
+    static CONTENT_EPOCH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// 帧内容纪元的当前值（不订阅）：跟帧 Effect（落位 / 协同重涂 / 教练提示 / 卡牌大图核对）的早退键。宿主数据只经段记忆
+/// 进 DOM（`meta_stats` 在显示时现查），纪元没涨 = 本帧没有面板因宿主数据重建 / 显隐。
+pub(crate) fn content_epoch() -> u32 {
+    CONTENT_EPOCH.get()
+}
+
+/// 测试用整帧：只带 `seq` 与 `counters` 段（ovl-early 各跟帧 Effect 早退用例共用）。
+#[cfg(test)]
+pub(super) fn epoch_test_frame(seq: i64, mana: i64) -> Option<Arc<OverlayState>> {
+    Some(Arc::new(OverlayState {
+        seq,
+        counters: Some(CountersLite {
+            my_max_resources: mana,
+            opp_max_resources: 0,
+        }),
+        ..OverlayState::default()
+    }))
+}
+
 /// 「上一帧 / 本帧这一段相等吗」（缺帧按 `None` 比，与 [`memo_step`] 同口径）。
 type SameFn = Box<dyn Fn(Option<&OverlayState>, Option<&OverlayState>) -> bool + Send + Sync>;
 
@@ -257,13 +281,18 @@ impl FrameSplit {
             if matches!((&last, &cur), (Some(a), Some(b)) if Arc::ptr_eq(a, b)) {
                 return;
             }
+            let mut changed = last.is_some() != cur.is_some();
             for seg in &segs {
                 // 没人读过的段不比：它首次求值照 `memo_step` 从整帧现取，之后的相邻帧才开始比
                 if seg.seen.load(Ordering::Relaxed) != UNSEEN
                     && !(seg.same)(last.as_deref(), cur.as_deref())
                 {
                     seg.ver.update(|v| *v = v.wrapping_add(1));
+                    changed = true;
                 }
+            }
+            if changed {
+                CONTENT_EPOCH.set(CONTENT_EPOCH.get().wrapping_add(1));
             }
             last = cur;
         });

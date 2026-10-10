@@ -263,6 +263,11 @@ pub(super) fn track_epoch() {
     EPOCH.with(|e| e.track());
 }
 
+/// 拖拽纪元的当前值（读值即订阅；跟帧 Effect 的早退键，ovl-early）。
+pub(super) fn epoch() -> u64 {
+    EPOCH.with(|e| e.get())
+}
+
 fn touch_epoch() {
     EPOCH.with(|e| e.update(|n| *n = n.wrapping_add(1)));
 }

@@ -124,16 +124,32 @@ pub(crate) fn bind_panel(p: PanelName, node: NodeRef<leptos::html::Div>, resizab
     });
     // 输入变了就排一次落位（TS 每帧 render 都落位；帧序号覆盖「隐藏 / 内容变化」这类不在下面几项里的输入）
     let size = window_size();
-    Effect::new(move |_| {
-        crate::state::track_value(&ctx.frame.seq);
-        ctx.frame.settings.track();
-        ctx.frame.overlay.track();
-        ctx.ui.hotkey_hidden.track();
-        size.track();
-        drag::track_epoch();
-        schedule_pass();
-    });
+    Effect::new(move |prev| pass_step(prev, ctx.frame, ctx.ui.hotkey_hidden, &size, schedule_pass));
     on_cleanup(move || detach(p));
+}
+
+/// 落位 Effect 的早退键（ovl-early）：（帧内容纪元, 热键收起, 客户区, 拖拽纪元）。`settings` / `overlay` 与面板内容、
+/// 显隐都随段变而涨纪元；只换 `seq` 的同内容帧键不变、不排落位。
+type PassKey = (u32, [bool; 4], (f64, f64), u64);
+
+/// 落位 Effect 的一步：订阅照旧（`seq` / `settings` / `overlay` + 三个源信号读值即订阅），键变了才 `act`（排落位）。
+fn pass_step(
+    prev: Option<PassKey>,
+    frame: super::ctx::OverlayFrame,
+    hidden: RwSignal<[bool; 4]>,
+    size: &ArcRwSignal<(f64, f64)>,
+    act: impl FnOnce(),
+) -> PassKey {
+    crate::state::track_value(&frame.seq);
+    frame.settings.track();
+    frame.overlay.track();
+    let key = (
+        super::ctx::content_epoch(),
+        hidden.get(),
+        size.get(),
+        drag::epoch(),
+    );
+    crate::state::on_key_change(prev, key, act)
 }
 
 /// 内容高度变了（面板包在列表重建 / 折叠翻转 / 徽章数量或宿主高度变化后调用）：排一次正文 zoom 适配
@@ -1719,5 +1735,46 @@ mod tests {
         );
         assert!(FRAME_JOBS.with_borrow(Vec::is_empty));
         assert_eq!(ARMED.get(), 2);
+    }
+
+    /// ovl-early：落位 Effect 只换 `seq` 的同内容帧不排落位；段内容 / 热键收起 / 客户区变了才排。探针 Memo 拉取写法
+    /// （`ImmediateEffect` 体内首次读 Memo 会同步重入卡死，见 ctx.rs `frame_seq_subscribers_follow_every_frame`）。
+    #[test]
+    fn layout_pass_skips_frames_with_unchanged_inputs() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static PASSES: AtomicU32 = AtomicU32::new(0);
+        let owner = Owner::new();
+        owner.with(|| {
+            let state: crate::state::FrameSignal<super::super::frame::OverlayState> =
+                RwSignal::new(None);
+            let frame = super::super::ctx::OverlayFrame::new(state);
+            // 面板读过 `counters` 段：分段器替它比
+            frame.counters.with_untracked(|_| ());
+            let hidden = RwSignal::new([false; 4]);
+            let size = ArcRwSignal::new((800.0, 600.0));
+            let sz = size.clone();
+            let probe = Memo::new(move |prev: Option<&PassKey>| {
+                pass_step(prev.copied(), frame, hidden, &sz, || {
+                    PASSES.fetch_add(1, Ordering::Relaxed);
+                })
+            });
+            let passes = || {
+                probe.get();
+                PASSES.load(Ordering::Relaxed)
+            };
+            assert_eq!(passes(), 1, "首跑排一次");
+            state.set(super::super::ctx::epoch_test_frame(1, 5));
+            assert_eq!(passes(), 2, "首帧：有无帧翻转");
+            state.set(super::super::ctx::epoch_test_frame(2, 5));
+            assert_eq!(passes(), 2, "只换 seq：不排");
+            state.set(super::super::ctx::epoch_test_frame(3, 6));
+            assert_eq!(passes(), 3, "段内容变了：排");
+            hidden.set([true, false, false, false]);
+            assert_eq!(passes(), 4, "热键收起变了：排");
+            size.set((1024.0, 768.0));
+            assert_eq!(passes(), 5, "客户区变了：排");
+            state.set(super::super::ctx::epoch_test_frame(4, 6));
+            assert_eq!(passes(), 5, "又一帧同内容：不排");
+        });
     }
 }

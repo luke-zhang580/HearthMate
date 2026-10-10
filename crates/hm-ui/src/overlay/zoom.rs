@@ -482,6 +482,7 @@ pub(crate) fn OverlayZoom() -> impl IntoView {
         tr: ctx.tr,
         lang: ctx.frame.lang.into(),
         frame_tick: ctx.frame.seq.into(),
+        frame_key: super::ctx::content_epoch,
         kind: ZoomHostKind::Overlay,
     };
     let cfg = OverlayZoomCfg {

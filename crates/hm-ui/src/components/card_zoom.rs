@@ -521,6 +521,8 @@ pub(crate) struct ZoomEnv {
     pub lang: Signal<String>,
     /// 帧到达（seq 变化）后找回锚点 / 重新定位
     pub frame_tick: Signal<i64>,
+    /// 帧内容纪元（不订阅；只换 seq 的同内容帧不变）：跟帧核对的早退键（ovl-early，悬浮层传 `content_epoch`）
+    pub frame_key: fn() -> u32,
     pub kind: ZoomHostKind,
 }
 
