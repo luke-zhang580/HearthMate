@@ -1,4 +1,4 @@
-//! IPC 命令面：69 条通道的角色 ACL、入参校验与返回形状。
+//! IPC 命令面：70 条通道的角色 ACL、入参校验与返回形状。
 //!
 //! # 通道名 ↔ 命令名的映射
 //!
@@ -7,32 +7,30 @@
 //! `#[tauri::command]` **不支持重命名命令本身**——`rename_all` 只作用于**参数名**，
 //! 命令名恒等于函数名。因此：
 //!
-//! **函数名 = 通道名的 snake_case 形式**，前端 shim 在 `invoke()` 里把 `-` 换成 `_`：
-//!
-//! ```ts
-//! // src/renderer/src/tauri/api.ts
-//! const cmd = (channel: string) => channel.replace(/-/g, '_');
-//! export const invokeIpc = (channel: string, args?: Record<string, unknown>) =>
-//!   window.__TAURI__.core.invoke(cmd(channel), args);
-//! ```
+//! **函数名 = 通道名的 snake_case 形式**，渲染层（hm-ui）桥在 `window.__TAURI__.core.invoke()` 之前把 `-` 换成 `_`
+//!（`crates/hm-ui/src/bridge.rs` 的 `command_name`：`channel.replace('-', "_")`）。
 //!
 //! 通道名里只有小写字母与 `-`，`-`→`_` 是**单射**（`tests::channel_to_command_is_injective` 锁死）。
 //!
 //! # 契约变更：位置参数 → 具名参数
 //!
 //! Electron 的 `ipcRenderer.invoke(channel, a, b)` 是**位置**参数；Tauri 的 `invoke` 是
-//! **具名**参数（对象）。前端 shim 负责这一层转换，参数名见下表「入参」列，
+//! **具名**参数（对象）。渲染层各调用点直接传具名参数对象，参数名见下表「入参」列，
 //! 一律 camelCase（Tauri 命令参数的默认 `rename_all`；注意它只作用于**参数名**，
 //! 命令名恒等于函数名）。
 //!
-//! **唯一登记面是 `src/renderer/src/tauri/api.ts` 的 `IPC_ARG_NAMES`**
-//! （见 `docs/rust/01-前端桥.md` §2）：`#[tauri::command]` 的形参名、[`ChannelPolicy::args`]
-//! 都必须与它逐条一致。名字对不上 Tauri **不报错**——形参是 `Option<Value>`，直接收到
-//! `None`，于是命令静默按「没传参」跑（`overlay-set-ignore` 会变成整层死穿透、
-//! `get-match-summary` 会变成永不筛选）。两份登记面由对拍向量 `ipcArgNames` 锁：`tests/ts_contract.rs`
-//! 把 [`IPC_CHANNEL_POLICY`] 的 (通道, 入参名) 写进 `src/shared/contract/vectors.ts`，
-//! `src/test/tauriBridge.test.ts` 读生成物与 `IPC_ARG_NAMES` 逐条比对（r7-wasm0a 起 Rust 不再读 TS 源码；
-//! 此前是本模块的 `arg_names_match_frontend_shim` 用例读 api.ts）。
+//! **唯一登记面是 [`IPC_CHANNEL_POLICY`] 的 [`ChannelPolicy::args`]**（见 `docs/rust/01-前端桥.md` 文首的 r15 现状）：
+//! `#[tauri::command]` 的形参名（换算成 camelCase）必须与它逐条一致，由本模块的
+//! `tests::command_args_match_real_signatures` 读源码锁死。名字对不上 Tauri **不报错**——形参是 `Option<Value>`，
+//! 直接收到 `None`，于是命令静默按「没传参」跑（`overlay-set-ignore` 会变成整层死穿透、
+//! `get-match-summary` 会变成永不筛选）。
+//!
+//! 渲染层（hm-ui）没有第二份入参名表：调用点经 `bridge::cmd` / `bridge::cmd_reply` 传 serde 请求结构体，
+//! 序列化后的键就是入参名，由各调用点的原生单测断言 JSON 形状（如 `pages/builder/model.rs` 的
+//! `ipc_args_match_ts_shapes`）；通道名字面量由 xtask 的 `hm_ui_command_literals_are_registered_ipc_commands`
+//! 锁到 `IPC_COMMANDS`。TS 期的 `api.ts` `IPC_ARG_NAMES`、对拍向量 `ipcArgNames`（`tests/ts_contract.rs` →
+//! `vectors.ts` → `tauriBridge.test.ts`）已随 r15 删 TS 一并删除。
+//!
 //! 所有参数都是 `Option<Value>`：缺参等于 TS 里的 `undefined`，由校验器归一化，
 //! **不**让 Tauri 的反序列化先报错——那样渲染层拿到的是 Tauri 的英文异常而不是我们的错误码。
 //! 唯一的例外是 `subscribe-state-stream` 的 `onFrame`（tauri `Channel`，见 [`stream`]）：缺参 / 形状不对
@@ -54,7 +52,7 @@
 //!
 //! # 角色 ACL（两道，纵深）
 //!
-//! 1. **Tauri capability**：`build.rs` 用 `tauri_build::AppManifest::commands` 为 69 条命令
+//! 1. **Tauri capability**：`build.rs` 用 `tauri_build::AppManifest::commands` 为 70 条命令
 //!    各生成一对 `allow-<command>` / `deny-<command>` 权限，三份
 //!    `capabilities/{main,overlay,panel}.json` 按窗口 label 只列本角色该有的那些。
 //!    不在列表里的命令在**进入命令体之前**就被拒。
@@ -345,8 +343,8 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     ChannelPolicy {
         channel: "backup-data",
         roles: MAIN_ONLY,
-        args: &[],
-        validators: &[],
+        args: &["includeReplays"],
+        validators: &["parse_backup_include_replays"],
     },
     ChannelPolicy {
         channel: "export-diagnostics",
@@ -596,6 +594,15 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         args: &["payload"],
         validators: &["parse_twitch_auth"],
     },
+    // 审阅 A08（r16 缓解）：状态流的消费者确认。每扇收状态流的窗都要发，三档角色都放行；身份取调用窗口 label。
+    // 入参 `sub` / `received` 是非负整数，在命令体里就地取（形状不对回 invalid）；可选 `resync`（A08 复核）：
+    // 缺省 / null 即 false，true 请求整份重发（渲染层丢弃过字典 / 分片帧），不是布尔回 invalid
+    ChannelPolicy {
+        channel: "state-stream-ack",
+        roles: ALL_WINDOWS,
+        args: &["sub", "received", "resync"],
+        validators: &[],
+    },
 ];
 
 // `IPC_COMMANDS`：与 `build.rs` 共用同一份清单文件（AR-13）。
@@ -691,7 +698,7 @@ pub fn deny_reply(label: &str, channel: &str) -> Option<hm_core::ipc::IpcResult>
     Some(hm_core::ipc::IpcResult::failure("forbidden"))
 }
 
-/// 把 69 条命令交给 `tauri::Builder::invoke_handler`。
+/// 把 70 条命令交给 `tauri::Builder::invoke_handler`。
 ///
 /// 单独成函数是为了让 `generate_handler!` 的巨型展开只出现一次，
 /// 也让「注册面」与「登记面」能在测试里对齐（[`IPC_COMMANDS`]）。
@@ -766,6 +773,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         settings_ui::get_settings_ui_schema,
         core::bg_pin,
         twitch_auth::twitch_auth,
+        stream::state_stream_ack,
     ]
 }
 
@@ -803,7 +811,7 @@ mod tests {
         assert!(deny("main", "get-state").is_none());
     }
 
-    /// 69 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，
+    /// 70 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，
     /// 与 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY` 逐条对照。
     #[test]
     fn acl_matrix_matches_ipc_schema_ts() {
@@ -878,8 +886,9 @@ mod tests {
             ("get-settings-ui-schema", true, false, false),
             ("bg-pin", false, true, true),
             ("twitch-auth", true, false, false),
+            ("state-stream-ack", true, true, true),
         ];
-        assert_eq!(MATRIX.len(), 69);
+        assert_eq!(MATRIX.len(), 70);
         for (channel, main, overlay, extra) in MATRIX {
             assert_eq!(
                 channel_allows(channel, role_of("main")),
@@ -906,9 +915,9 @@ mod tests {
 
     #[test]
     fn policy_has_the_expected_number_of_unique_channels() {
-        assert_eq!(IPC_CHANNEL_POLICY.len(), 69);
+        assert_eq!(IPC_CHANNEL_POLICY.len(), 70);
         let unique: BTreeSet<_> = IPC_CHANNEL_POLICY.iter().map(|p| p.channel).collect();
-        assert_eq!(unique.len(), 69, "通道名重复");
+        assert_eq!(unique.len(), 70, "通道名重复");
     }
 
     /// 通道名 → 命令名的映射必须是单射（模块头注释的前提）。
@@ -918,7 +927,7 @@ mod tests {
             .iter()
             .map(ChannelPolicyExt::cmd)
             .collect();
-        assert_eq!(commands.len(), 69, "`-`→`_` 之后出现重名命令");
+        assert_eq!(commands.len(), 70, "`-`→`_` 之后出现重名命令");
         for p in IPC_CHANNEL_POLICY {
             assert!(
                 p.channel
@@ -1199,7 +1208,7 @@ mod tests {
     ///
     /// IR-G-02：扫描 `#[tauri::command]` 函数的真实形参名，剔除框架注入的 `AppHandle` /
     /// `Window` / `State<..>`，按 snake_case→camelCase 换算后与 `IPC_CHANNEL_POLICY.args`
-    /// 逐条比对。入参名对拍（对拍向量 `ipcArgNames`，`src/test/tauriBridge.test.ts`）只比两份手抄的
+    /// 逐条比对。TS 期的入参名对拍（对拍向量 `ipcArgNames`，已随 r15 删 TS 删除）只比两份手抄的
     /// 登记面（`ChannelPolicy::args` 与 api.ts 的 `IPC_ARG_NAMES`），两边都不读真实签名——形参改名（如 8397fb5 那类
     /// `card_id`→`id`）后 Tauri 按名字取值收不到，命令**静默**按缺参运行，前一道对拍照样
     /// 全绿（见 `ir_g_02_hand_copied_tables_miss_signature_rename` 曾经的红测）。这里直接
@@ -1237,10 +1246,11 @@ mod tests {
         assert_eq!(seen, IPC_COMMANDS.len(), "扫到的命令数与登记面不一致");
     }
 
-    // 入参名与前端 shim 登记面（api.ts 的 `IPC_ARG_NAMES`）的逐条对拍原是这里的
+    // 历史：入参名与前端 shim 登记面（api.ts 的 `IPC_ARG_NAMES`）的逐条对拍原是这里的
     // `arg_names_match_frontend_shim`（读 TS 源码）。r7-wasm0a（WASM 重写批 0）起 Rust 不再读 TS：
     // `tests/ts_contract.rs` 把 `IPC_CHANNEL_POLICY` 的 (通道, 入参名) 写进对拍向量 `ipcArgNames`，
     // `src/test/tauriBridge.test.ts` 读生成物与 `IPC_ARG_NAMES` 比对（键集相同、逐条入参名相同）。
+    // r15 删 TS 后这三样都已删除，渲染层侧入参形状改由 hm-ui 各调用点的原生单测断言（见模块文档）。
     // 真实 `#[tauri::command]` 形参名的对拍仍是上面的 `command_args_match_real_signatures`。
 
     /// 三份 capability 与登记面逐条对齐：漏一条（命令调不通）、多一条（越权）都红。

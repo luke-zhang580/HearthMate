@@ -3,7 +3,9 @@
 //! TS 的 `CsOps` 持一个 `host: CsHost` 反向引用；Rust 侧全部并进 `impl Tracker`，
 //! 方法名与 TS 同名（`onZone` → `on_zone` …），方法体逐行对照。
 //!
-//! # `ZONE_PIPELINE`（顺序即语义，回归测试见 TS 的 `zonePipeline.test.ts`）
+//! # `ZONE_PIPELINE`（顺序即语义）
+//!
+//! TS 的回归测试 `zonePipeline.test.ts` 只在 `archive/electron-ts`；主线以 hm-core 用例与 `hm-golden` 整局回放为准。
 //!
 //! 1. [`Tracker::apply_deck_zone`] —— 牌库侧扣减 / 挂账 / 销账（按**移动前**控制者分边）
 //! 2. [`Tracker::apply_hand_zone`] —— 离手清理（含非卡组牌打出计数采样，须在登记删除前）

@@ -1378,7 +1378,8 @@ impl BackupDataReply {
 
 ipc_contract! {
     /// `restore-data` 的回包（M8 / CR-44）：成功 `{ ok: true, restored, restarting: true }`（备份已暂存，宿主随即自动
-    /// 重启换入）；失败 `{ ok: false, error }`（`empty` / `cancel` / `write` / `forbidden`）。
+    /// 重启换入）；失败 `{ ok: false, error }`（`empty` / `cancel` / `write` / `invalid` / `forbidden`）。`invalid`（审阅 A01）=
+    /// 备份没通过恢复前校验（损坏 / 不完整 / 与清单不配套 / 来自更新版本），什么都没改。
     pub struct RestoreDataReply {
         pub ok: bool,
         /// 已暂存的文件名
@@ -1391,6 +1392,7 @@ ipc_contract! {
         pub error: Option<String>,
         /// `write` 失败的短因（r13，b2-09；口径同 [`IpcResult::reason`]）：暂存备份时的 IO 错误原文由宿主换成
         /// `err.kind.perm` / `busy` / `disk` / `missing` / `other` 或原文，渲染层写 `status.restoreFailedWhy{err}`；
+        /// `invalid` 的短因是缺陷类别 `restore.defect.*`（`{file}` = 问题文件名），渲染层写 `status.restoreInvalidWhy{err}`；
         /// 其余失败与认不出原文时缺省（照旧 `status.restoreFailed`）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub reason: Option<UiText>,
@@ -2450,14 +2452,57 @@ pub const MAIN_PROJECTION_KEYS: [&str; 14] = [
  */
 
 ipc_contract! {
-    /// `subscribe-state-stream` 的成功回包：`{ ok: true, format }`。`format` 是宿主写出的帧格式版本
+    /// `subscribe-state-stream` 的成功回包：`{ ok: true, format, sub }`。`format` 是宿主写出的帧格式版本
     /// （[`STATE_STREAM_FORMAT`]），渲染层不认识就退回事件路径；失败（越权 `forbidden`）走
     /// `IpcReply::Failed` 的 `{ ok: false, error }` 信封。
     pub struct StateStreamSubscribed {
         pub ok: bool,
         pub format: u32,
+        /// 这条订阅的代次（审阅 A08）：宿主全局单调递增、每次订阅分配新值，从 1 起。渲染层确认
+        /// （`state-stream-ack`）时原样带回，宿主据此拒掉上一页 / 上一条订阅的迟到确认。缺省 0 = 宿主不收确认
+        /// （老宿主 / 替身宿主），渲染层此时不发确认
+        #[serde(default)]
+        pub sub: u64,
     }
 }
+
+/* 状态流的消费者确认（审阅 A08 缓解，`state-stream-ack`）
+ *
+ * Tauri 的 `Channel::send` 成功只说明消息进了宿主侧队列（≥1024 字节的进 `ChannelDataIpcQueue`，等页面来取），
+ * 不说明渲染层已消费；渲染层卡住时宿主若照写，队列只涨不消。于是渲染层按订阅累计确认：
+ *
+ * - 入参：`invoke('state_stream_ack', { sub, received })`。`sub` = 订阅回包里的 [`StateStreamSubscribed::sub`]；
+ *   `received` = 渲染层在这条订阅上**累计已应用**的消息条数（每条 Channel 消息计 1，从 0 起，不随重发清零）。
+ *   身份取调用窗口的 label，不看载荷。回包是 [`IpcResult`]：接受 `{ ok: true, error: null }`；旧代 / 越界 /
+ *   这扇窗没有订阅时 `{ ok: false, error }`（不是故障，渲染层忽略即可）；越权 `forbidden`。
+ * - 节流：至多每 [`STATE_STREAM_ACK_THROTTLE_MS`] 一次；未确认达预算一半（条数或字节）立即发；最后一条消息后
+ *   [`STATE_STREAM_ACK_THROTTLE_MS`] 补一个尾包；另每 [`STATE_STREAM_ACK_HEARTBEAT_MS`] 心跳一次（`received`
+ *   没变也发）——宿主靠它判断渲染层还活着。
+ * - 宿主：每窗未确认至多 [`STATE_STREAM_MAX_UNACKED`] 条且 [`STATE_STREAM_MAX_UNACKED_BYTES`] 字节，超了这扇窗
+ *   停写；之后收到确认（含心跳）且在途降到一半以下，宿主给这扇窗定向整份重发（字典 → 全部分片 → 热帧），
+ *   渲染层照 `renderer-ready` 的补发处理即可。
+ * - 可选入参 `resync`（审阅 A08 复核）：`invoke('state_stream_ack', { sub, received, resync: true })` 表示渲染层
+ *   丢弃过字典 / 分片帧（解码失败）、需要整份重发；缺省 / `null` 即 `false`，不是布尔回 `invalid`。被丢弃的消息
+ *   照样计入 `received`（它只数「处理过」的条数，否则累计确认永远越不过去）。宿主先按常规处理 `received`，再对
+ *   这条订阅记下待重发；同一订阅每 2 s 至多受理一次，多余的忽略（不报错），降级的窗口不受理。渲染层侧自己限速：
+ *   同一订阅 2 s 内至多一次，连续 3 次后退避到 10 s。
+ * - 合并：每条订阅至多一份未确认完的整份重发。上一份重发写出的最后一条还没被确认越过时，新的重发请求
+ *   （`renderer-ready`、停写恢复、`resync`）不叠发，只合并成一份待发；确认越过上一份的结束序号后宿主再发这一份。
+ */
+
+/// 每窗状态流未确认消息的条数上限（审阅 A08）。广播去抖 80 ms，一秒至多约 12 条热帧；渲染层每 250 ms
+/// 确认一次时在途通常只有 3–4 条，32 条约合 2.5 s 不确认——足够区分「一时繁忙」与「卡住」。
+pub const STATE_STREAM_MAX_UNACKED: usize = 32;
+
+/// 每窗状态流未确认消息的字节上限（审阅 A08）：4 MiB。热帧通常几到几十 KB，这个量够正常收流不触发；卡住的
+/// 渲染层最多让宿主侧队列积压这么多（外加至多一份整份重发）。
+pub const STATE_STREAM_MAX_UNACKED_BYTES: u64 = 4 * 1024 * 1024;
+
+/// 渲染层确认的节流间隔与尾包延迟（毫秒）。
+pub const STATE_STREAM_ACK_THROTTLE_MS: u32 = 250;
+
+/// 渲染层确认的心跳间隔（毫秒）：`received` 没变也发，宿主据此判断渲染层活着、可以恢复停写的窗口。
+pub const STATE_STREAM_ACK_HEARTBEAT_MS: u32 = 1000;
 
 #[cfg(test)]
 mod w0_channel_tests {
@@ -2501,11 +2546,23 @@ mod w0_channel_tests {
         let ok: IpcReply<StateStreamSubscribed> = IpcReply::Data(StateStreamSubscribed {
             ok: true,
             format: STATE_STREAM_FORMAT,
+            sub: 7,
         });
         let v = serde_json::to_value(&ok).expect("序列化");
-        assert_eq!(v, json!({ "ok": true, "format": 1 }));
+        assert_eq!(v, json!({ "ok": true, "format": 1, "sub": 7 }));
         let back: IpcReply<StateStreamSubscribed> = serde_json::from_value(v).expect("读回");
         assert_eq!(back, ok);
+        // 审阅 A08：老宿主不带 `sub`——读成 0（「宿主不收确认」），不是读不出
+        let legacy: IpcReply<StateStreamSubscribed> =
+            serde_json::from_value(json!({ "ok": true, "format": 1 })).expect("读回");
+        assert_eq!(
+            legacy,
+            IpcReply::Data(StateStreamSubscribed {
+                ok: true,
+                format: STATE_STREAM_FORMAT,
+                sub: 0,
+            })
+        );
         let failed: IpcReply<StateStreamSubscribed> =
             serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
         assert_eq!(failed, IpcReply::failed("forbidden"));

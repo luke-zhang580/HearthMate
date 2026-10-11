@@ -42,6 +42,11 @@ const RESTORE_PREV: &str = "restore-prev-settings";
 const CLEAR_MATCHES: &str = "clear-matches";
 const RESTORE_DATA: &str = "restore-data";
 const BACKUP_DATA: &str = "backup-data";
+/// 「数据与备份」行的「备份」按钮 id（行里的回放复选框挂在它前面，见 `rows::backup_replays_check`）。[`click_button`] 的分派
+/// 分支照旧写字面量——hm-domain 的按钮 id 对拍用例按 `"<id>" =>` 扫分支。
+pub(super) const BACKUP_BTN: &str = "btn-settings-backup";
+/// 「备份包含回放片段」复选框的 id（审阅 A03 跟进）
+pub(super) const BACKUP_REPLAYS_ID: &str = "set-backup-replays";
 const OPEN_BACKUPS: &str = "open-backups-dir";
 const ROTATE_TOKEN: &str = "rotate-http-overlay-token";
 const PICK_IMAGE: &str = "skin-pick-image";
@@ -407,7 +412,9 @@ fn click_button(env: SettingsCtx, ev: &web_sys::MouseEvent, btn: web_sys::Elemen
         "btn-http-overlay-rotate" => spawn_local(rotate_http(env, btn)),
         "btn-clear-matches" => spawn_local(clear_matches(env, btn)),
         "btn-restore-doc" => restore_doc(tr),
-        "btn-settings-backup" => spawn_local(backup(tr, btn)),
+        "btn-settings-backup" => {
+            spawn_local(backup(tr, btn, env.backup_replays.get_untracked()));
+        }
         "btn-settings-restore" => spawn_local(restore_data(tr, Some(btn), Value::Null)),
         "btn-settings-open-backups" => spawn_local(open_backups(tr)),
         "btn-expert-active-view" => reveal_expert_active(env),
@@ -1301,6 +1308,18 @@ fn restore_failed_text(
     })
 }
 
+/// restore-data 回 `invalid`（审阅 A01：备份没通过恢复前校验，当前数据一概没动）的 toast 正文：有短因（缺陷类别
+/// `restore.defect.*`，带问题文件名）写 `status.restoreInvalidWhy{err}`；没有短因写 `status.restoreInvalid`。
+fn restore_invalid_text(
+    dict: &I18n,
+    reason: Option<&UiText>,
+    render: impl FnOnce(&UiText) -> String,
+) -> String {
+    crate::ui_text::failed_why_text(dict, "status.restoreInvalidWhy", reason, render, || {
+        dict.text("status.restoreInvalid")
+    })
+}
+
 /// 从备份恢复（TS `runRestoreData`：宿主选目录、确认、只暂存并写标记，随即自动重启）。
 async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
     let was = btn.as_ref().map(|b| dom::loading(b, true, false));
@@ -1322,6 +1341,13 @@ async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
         Ok(reply) => match reply.error.as_deref() {
             Some("cancel") => {}
             Some("empty") => feedback::toast(ToastKind::Err, dict.text("status.restoreEmpty")),
+            // 审阅 A01：备份损坏 / 不完整 / 不配套 / 来自更新版本——宿主已把细节记进日志，这里说清「没改任何数据」+ 哪类问题
+            Some("invalid") => {
+                let text = restore_invalid_text(&dict, reply.reason.as_ref(), |reason| {
+                    crate::ui_text::render(tr, reason, "")
+                });
+                feedback::toast(ToastKind::Err, text);
+            }
             code => {
                 report_refused(RESTORE_DATA, code);
                 // r13 b2-09：`write` 失败时宿主给 IO 原文的短因（`RestoreDataReply.reason`，TS `userErrText` 口径），
@@ -1340,10 +1366,23 @@ async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
     }
 }
 
-/// 立即备份（TS `runBackupData`）：成功说出落在哪个目录、toast 带「打开备份目录」。
-async fn backup(tr: Tr, btn: web_sys::Element) {
+/// 「备份包含回放片段」复选框的文字（审阅 A03 跟进）：拿到回放目录体积写 `settings.backupReplaysSize{size}`（`size` 按
+/// `formatByteCount` 口径，如「12.3 MB」），没拿到写 `settings.backupReplays`。
+pub(super) fn backup_replays_label(dict: &I18n, bytes: Option<u64>) -> String {
+    match bytes {
+        Some(n) => {
+            let size = crate::ui_text::format_byte_count(n as f64);
+            dict.format("settings.backupReplaysSize", &[("size", size.as_str())])
+        }
+        None => dict.text("settings.backupReplays"),
+    }
+}
+
+/// 立即备份（TS `runBackupData`）：成功说出落在哪个目录、toast 带「打开备份目录」。`include_replays` 即「备份包含回放
+/// 片段」复选框（审阅 A03 跟进），取消勾选时宿主只带白名单文件与皮肤树。
+async fn backup(tr: Tr, btn: web_sys::Element, include_replays: bool) {
     let was = dom::loading(&btn, true, false);
-    let res = bridge::call(BACKUP_DATA, Value::Null)
+    let res = bridge::call(BACKUP_DATA, json!({ "includeReplays": include_replays }))
         .await
         .and_then(|v| bridge::decode_ipc_reply::<BackupDataReply>(BACKUP_DATA, &v));
     dom::loading(&btn, false, was);
@@ -2124,6 +2163,103 @@ mod tests {
             assert!(!toast.is_empty(), "两种语言都有 toast 措辞");
             assert!(!toast.contains(hover), "toast 里不叫人悬停：{toast}");
             assert!(text("err.kind.other").contains(hover), "能悬停处的原键不动");
+        }
+    }
+
+    /// 审阅 A03 跟进：「备份包含回放片段」复选框的文字——有体积按 `formatByteCount` 口径写约数，没有只写开关名；
+    /// 两种语言都有这两个键、带体积的那句留了 `{size}` 槽。
+    #[test]
+    fn backup_replays_label_shows_the_size_when_known() {
+        let dict = I18n::new(
+            "en-US".to_owned(),
+            [
+                ("settings.backupReplays", "Include replays"),
+                (
+                    "settings.backupReplaysSize",
+                    "Include replays (about {size})",
+                ),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        );
+        assert_eq!(backup_replays_label(&dict, None), "Include replays");
+        assert_eq!(
+            backup_replays_label(&dict, Some(0)),
+            "Include replays (about 0 B)"
+        );
+        assert_eq!(
+            backup_replays_label(&dict, Some(12_900_000)),
+            "Include replays (about 12.3 MB)"
+        );
+        assert_eq!(
+            backup_replays_label(&dict, Some(256 * 1024 * 1024)),
+            "Include replays (about 256.0 MB)"
+        );
+        for locale in [
+            include_str!("../../../../../locales/zh-CN.json"),
+            include_str!("../../../../../locales/en-US.json"),
+        ] {
+            let dict: Map<String, Value> = serde_json::from_str(locale).expect("字典是合法 JSON");
+            let text = |key: &str| dict.get(key).and_then(Value::as_str).unwrap_or_default();
+            assert!(!text("settings.backupReplays").is_empty());
+            assert!(text("settings.backupReplaysSize").contains("{size}"));
+        }
+    }
+
+    /// 审阅 A01：恢复校验失败（`invalid`）的 toast 说清「没改任何数据」+ 宿主给的缺陷类别；没有短因落笼统那一句。
+    #[test]
+    fn invalid_restore_toast_names_the_defect() {
+        let dict = I18n::new(
+            "en-US".to_owned(),
+            [
+                (
+                    "status.restoreInvalidWhy",
+                    "Backup unusable, nothing changed: {err}",
+                ),
+                ("status.restoreInvalid", "Backup unusable, nothing changed"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        );
+        let reason = UiText::key("restore.defect.body");
+        assert_eq!(
+            restore_invalid_text(&dict, Some(&reason), |r| {
+                assert_eq!(r, &reason, "短因原样交给渲染");
+                "matches.json is corrupted".to_owned()
+            }),
+            "Backup unusable, nothing changed: matches.json is corrupted"
+        );
+        assert_eq!(
+            restore_invalid_text(&dict, None, |_| unreachable!("没有短因不渲染")),
+            "Backup unusable, nothing changed"
+        );
+
+        // 两种语言都有这组键；带文件名的三类都留了 `{file}` 槽
+        for locale in [
+            include_str!("../../../../../locales/zh-CN.json"),
+            include_str!("../../../../../locales/en-US.json"),
+        ] {
+            let dict: Map<String, Value> = serde_json::from_str(locale).expect("字典是合法 JSON");
+            let text = |key: &str| {
+                dict.get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            assert!(!text("status.restoreInvalid").is_empty());
+            assert!(text("status.restoreInvalidWhy").contains("{err}"));
+            for key in [
+                "restore.defect.missing",
+                "restore.defect.mismatch",
+                "restore.defect.body",
+            ] {
+                assert!(text(key).contains("{file}"), "{key}");
+            }
+            for key in ["restore.defect.manifest", "restore.defect.future"] {
+                assert!(!text(key).is_empty(), "{key}");
+            }
         }
     }
 }

@@ -2797,3 +2797,207 @@ tr.match-detail-row td {
   font: 400 12px/18px var(--hm-font);
   color: var(--hm-text-2);
 }
+
+/* =====================================================================
+   审阅 A09：主窗最小 480×280（窄窗 / 矮窗）
+   宿主在小工作区上把主窗最小内尺寸从 820×520 动态下调到最低 480×280。三档保证导航、
+   弹窗主动作与关闭按钮可达，字号一律不动（中文最小 12px 的 --hm-fs-min-zh 阶梯照旧）：
+     ① 视口宽 <760：侧栏收成 56px 图标轨（量视口而不是 #content——侧栏本身在容器外）；
+     ② #content 容器宽 <480：内容单列、页头换行，只有表格在自己的横滚包裹里滚；
+     ③ 视口高 <400：页头压到 44px、右栏不粘顶、侧栏可纵向滚、模态框正文滚而标题 / 按钮行常显。
+   写在文件末尾：要覆盖的 .stats-grid / .arena-picks 等规则在本文件中段，同特异性按先后定胜负。
+   ===================================================================== */
+
+/* ① 图标轨：文案视觉隐藏（同 D2-22 页头导出按钮的写法），仍是按钮的可访问名称；
+   导航项此时才出 tip（shell.rs 的 data-tip-when-iconic），健康胶囊本就带 data-tip / title。
+   当前项的 --hm-surface-active 底 + accent 图标、forced-colors 的内描边、:focus-visible 外环
+   （outline-offset 2px，落在侧栏 8px 内边距里）都不依赖文案，窄轨下照常可见。 */
+@media (max-width: 759px) {
+  #sidebar {
+    width: 56px;
+  }
+
+  #logo {
+    position: relative;
+    justify-content: center;
+    padding: 0;
+  }
+
+  #sidebar .nav-btn {
+    position: relative;
+    justify-content: center;
+    padding: 0;
+  }
+
+  #health-pill {
+    position: relative;
+    justify-content: center;
+    margin-left: 0;
+    margin-right: 0;
+    padding: 0;
+  }
+
+  #logo > span,
+  #sidebar .nav-btn > span,
+  #health-pill > .txt {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* 就绪进度只在首启引导期出现：文案保留可见，40px 宽里按空格折成两行 */
+  .readiness {
+    margin-left: 0;
+    margin-right: 0;
+    text-align: center;
+  }
+
+  /* 版本号（「关于」入口）/ 更新点 / 语言切换竖排居中；版本串放不下时折行而不是撑宽侧栏 */
+  #sidebar-footer,
+  .version-wrap {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  #sidebar-footer {
+    padding: 0;
+  }
+
+  #version {
+    max-width: 100%;
+    line-height: 14px;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* ② 内容区 <480（最小 480 宽减 56 图标轨约 424，再减滚动条）：.tab 在 ≤640 档已收成 16 20 内边距、页头不粘顶。
+   栅格项与长串一律允许压窄 / 断开，整页不出横向滚动；表格恢复 normal，仍按自己的下限在
+   .table-wrap / .table-scroll-x 里横滚（战绩表 720 下限见 ≤640 档）。 */
+@container (max-width: 479px) {
+  .tab {
+    overflow-wrap: anywhere;
+  }
+
+  /* 页头靠负外边距撑满整宽，不能吃 max-width: 100% */
+  .tab > :not(.page-head) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .tab .table {
+    overflow-wrap: normal;
+  }
+
+  /* 页头：标题与工具区放不下时换行，工具区自身也可换行（≤640 档页头已不粘顶，定高可放开） */
+  .tab > .page-head {
+    height: auto;
+    min-height: var(--hm-page-head-h);
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .tab > .page-head > .page-tools {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  #settings-search {
+    max-width: 100%;
+  }
+
+  /* 多列卡片 / 网格改单列 */
+  .stats-grid,
+  .arena-picks,
+  #builder-results,
+  .match-board-replay-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 横幅：文案与按钮放不下时按钮折到下一行，不撑出内容区 */
+  #banner-stack > .banner {
+    height: auto;
+    min-height: 44px;
+    flex-wrap: wrap;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    line-height: 1.4;
+  }
+
+  .clipboard-banner,
+  .fatal-banner {
+    flex-wrap: wrap;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+}
+
+/* ③ 矮窗：视口高 <400（最低 280）。 */
+@media (max-height: 399px) {
+  /* 侧栏：六个导航项优先排进首屏（280 高时约 262px），其余（健康胶囊 / 版本 / 语言）纵向滚到 */
+  #sidebar {
+    overflow-y: auto;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  #logo {
+    height: 28px;
+    margin-bottom: 4px;
+  }
+
+  #health-pill,
+  .readiness {
+    margin-top: 8px;
+    margin-bottom: 8px;
+  }
+
+  /* 页头 56 → 44：粘顶避让（表头 top、.is-sticky、锚点 scroll-margin、hm-ui 的 sticky_offset）都读这个变量。
+     上下内边距 24 → 12，页头的负外边距同步（与 ≤640 / ≤479 档叠加时这里只改上下两条）。 */
+  .tab {
+    --hm-page-head-h: 44px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+
+  .tab > .page-head {
+    margin-top: -12px;
+  }
+
+  /* 右栏 / 设置导航比可视区还高时粘顶会把下半截压住，矮窗一律随页滚动 */
+  .tab > .is-sticky {
+    position: static;
+  }
+
+  /* 模态框：竖排 flex，标题 / 输入框 / 按钮行（取消·确认·关闭都在这一行）不收缩，只有正文滚动 */
+  dialog.hm-modal[open] {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 16px);
+    padding: 12px 16px;
+  }
+
+  dialog.hm-modal > h2,
+  dialog.hm-modal > .hm-modal-input,
+  dialog.hm-modal > .actions {
+    flex: none;
+  }
+
+  dialog.hm-modal > p,
+  dialog.hm-modal.hm-info > .hm-info-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+    margin-bottom: 12px;
+  }
+
+  dialog.hm-modal > .hm-modal-input {
+    margin-bottom: 12px;
+  }
+}

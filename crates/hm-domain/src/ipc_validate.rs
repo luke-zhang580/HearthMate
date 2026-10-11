@@ -72,6 +72,13 @@ pub fn parse_restore_opts(raw: Option<&Value>) -> bool {
     obj(raw).and_then(|o| o.get("preClear")) == Some(&Value::Bool(true))
 }
 
+/// `backup-data` 的 `includeReplays`（审阅 A03 跟进）：备份是否带回放片段整树。缺省带；仅严格 `false` 才不带——
+/// 缺参（旧调用方）/ 非布尔一律照缺省，不让一个形状不对的入参悄悄少备份一棵树。
+#[must_use]
+pub fn parse_backup_include_replays(raw: Option<&Value>) -> bool {
+    raw != Some(&Value::Bool(false))
+}
+
 /// 悬浮层忽略鼠标：仅严格 `true` 才开启（TS `parseOverlayIgnore`）。
 #[must_use]
 pub fn parse_overlay_ignore(raw: Option<&Value>) -> bool {
@@ -628,14 +635,14 @@ pub fn parse_overlay_notice(raw: Option<&Value>) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::{
-        bounded_string, parse_arena_mode_payload, parse_card_id, parse_card_search,
-        parse_csv_export_opts, parse_deck_lib_save, parse_deck_lib_update, parse_deck_stats_query,
-        parse_deck_text, parse_encode_deck, parse_focus_main_target, parse_hero_class,
-        parse_include_archived, parse_match_filter, parse_match_key, parse_match_note_payload,
-        parse_match_page_query, parse_overlay_ignore, parse_overlay_notice, parse_overlay_rects,
-        parse_premium, parse_replay_export_opts, parse_share_image_data_url,
-        parse_skin_export_payload, share_image_size_ok, share_png_default_name, MAX_OVERLAY_RECTS,
-        SHARE_PNG_PREFIX,
+        bounded_string, parse_arena_mode_payload, parse_backup_include_replays, parse_card_id,
+        parse_card_search, parse_csv_export_opts, parse_deck_lib_save, parse_deck_lib_update,
+        parse_deck_stats_query, parse_deck_text, parse_encode_deck, parse_focus_main_target,
+        parse_hero_class, parse_include_archived, parse_match_filter, parse_match_key,
+        parse_match_note_payload, parse_match_page_query, parse_overlay_ignore,
+        parse_overlay_notice, parse_overlay_rects, parse_premium, parse_replay_export_opts,
+        parse_share_image_data_url, parse_skin_export_payload, share_image_size_ok,
+        share_png_default_name, MAX_OVERLAY_RECTS, SHARE_PNG_PREFIX,
     };
     use serde_json::json;
 
@@ -706,6 +713,17 @@ mod tests {
             &json!({"includeArchived": "true"})
         )));
         assert!(!parse_include_archived(Some(&json!([]))));
+    }
+
+    /// 审阅 A03 跟进：`includeReplays` 缺省带回放，只有严格 `false` 不带。
+    #[test]
+    fn backup_include_replays_defaults_to_true() {
+        assert!(parse_backup_include_replays(None));
+        assert!(parse_backup_include_replays(Some(&json!(true))));
+        assert!(parse_backup_include_replays(Some(&json!(null))));
+        assert!(parse_backup_include_replays(Some(&json!("false"))));
+        assert!(parse_backup_include_replays(Some(&json!(0))));
+        assert!(!parse_backup_include_replays(Some(&json!(false))));
     }
 
     #[test]

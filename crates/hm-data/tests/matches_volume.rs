@@ -510,7 +510,13 @@ fn restoring_a_backup_without_archive_does_not_duplicate_records() {
         }
         assert_eq!(s.archived_count(), 20, "20 条滚进了归档");
     }
-    stage_restore(&BACKUP_USER_DATA_FILES, &backup, &ud).expect("暂存");
+    stage_restore(
+        &BACKUP_USER_DATA_FILES,
+        &backup,
+        &ud,
+        &hm_data::restore_checks::body_checkers(),
+    )
+    .expect("暂存");
     apply_pending_restore(&ud).expect("换入");
     let mut s = MatchStore::open(&file, opts());
     assert_eq!(s.len(), 1990);

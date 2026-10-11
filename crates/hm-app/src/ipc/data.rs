@@ -860,20 +860,28 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
 ///
 /// 顺序是硬要求：先冲刷（设置合并写 / 竞技场防抖 / 品质 / 重试队列），再复制；
 /// 复制走暂存目录 `.hearthmate-backup-<pid>-<ms>.tmp`，全部就绪后 `rename` 原子发布。
+///
+/// `includeReplays`（审阅 A03 跟进，设置页「备份包含回放片段」复选框）：缺省带回放片段整树，严格 `false` 才不带
+/// （[`validate::parse_backup_include_replays`]）。
 #[tauri::command]
-pub async fn backup_data(app: AppHandle, window: Window) -> Result<IpcReply<BackupDataReply>, ()> {
+pub async fn backup_data(
+    app: AppHandle,
+    window: Window,
+    include_replays: Option<Value>,
+) -> Result<IpcReply<BackupDataReply>, ()> {
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "backup-data") {
         return Ok(IpcReply::Failed(denied));
     }
+    let include_replays = validate::parse_backup_include_replays(include_replays.as_ref());
     // AR-01：冲刷（设置 / 存储写盘）与复制都在阻塞线程池里
-    let out = crate::ipc::blocking_reply(app, |app| {
+    let out = crate::ipc::blocking_reply(app, move |app| {
         let ctx = app.state::<AppContext>();
         let stores = ctx.stores();
         ctx.flush_settings();
         stores.cancel_arena_contains();
         let user_data = ctx.paths().user_data.clone();
         let parent = hm_data::fs::backup::backups_dir(&user_data);
-        backup_stores_reply(&stores, &parent, ctx.app_version())
+        backup_stores_reply(&stores, &parent, ctx.app_version(), include_replays)
     })
     .await
     .unwrap_or_else(|()| BackupDataReply::failed("write"));
@@ -882,10 +890,12 @@ pub async fn backup_data(app: AppHandle, window: Window) -> Result<IpcReply<Back
 
 /// `backup-data` 设置冲刷之后的业务体（便于用真存储测）：先冲刷存储（失败即 `write`，B4-10），
 /// 再在各自的锁内复制（B4-03）。成功 `{ ok: true, copied, path }`，失败 `{ ok: false, copied: [], error: "write" }`。
+/// `include_replays = false` 不带回放片段整树（审阅 A03 跟进）。
 pub(crate) fn backup_stores_reply(
     stores: &crate::stores::Stores,
     parent: &std::path::Path,
     version: &str,
+    include_replays: bool,
 ) -> BackupDataReply {
     if let Err(e) = stores.flush_for_backup() {
         tracing::warn!("[backup] 冲刷失败，放弃备份：{e}");
@@ -895,7 +905,7 @@ pub(crate) fn backup_stores_reply(
         return BackupDataReply::failed("write");
     }
     let user_data = stores.paths().user_data.clone();
-    run_backup_with(parent, &user_data, version, |staging| {
+    run_backup_with(parent, &user_data, version, include_replays, |staging| {
         stores.backup_copy_into(staging, &mut |_| {})
     })
 }
@@ -907,13 +917,24 @@ pub(crate) fn backup_stores_into(
     parent: &std::path::Path,
     version: &str,
 ) -> Value {
-    serde_json::to_value(backup_stores_reply(stores, parent, version)).expect("序列化")
+    serde_json::to_value(backup_stores_reply(stores, parent, version, true)).expect("序列化")
 }
 
 #[cfg(test)]
 fn run_backup(parent: &std::path::Path, user_data: &std::path::Path, version: &str) -> Value {
+    run_backup_replays(parent, user_data, version, true)
+}
+
+/// [`run_backup`] 可选不带回放片段（`includeReplays: false`，审阅 A03 跟进）。
+#[cfg(test)]
+fn run_backup_replays(
+    parent: &std::path::Path,
+    user_data: &std::path::Path,
+    version: &str,
+    include_replays: bool,
+) -> Value {
     use hm_data::fs::backup as bk;
-    let out = run_backup_with(parent, user_data, version, |staging| {
+    let out = run_backup_with(parent, user_data, version, include_replays, |staging| {
         bk::backup_copy_user_data_files(&bk::BACKUP_USER_DATA_FILES, user_data, staging)
     });
     serde_json::to_value(out).expect("序列化")
@@ -924,12 +945,15 @@ fn run_backup_with(
     parent: &std::path::Path,
     user_data: &std::path::Path,
     version: &str,
+    include_replays: bool,
     copy_files: impl FnOnce(&std::path::Path) -> Result<Vec<String>, hm_data::fs::FsError>,
 ) -> BackupDataReply {
     let now = crate::logging::now_ms();
     let iso = crate::logging::iso_ms(now);
+    // 审阅 A03：缺省含回放片段；设置页「备份包含回放片段」取消勾选时 `includeReplays: false` 只带皮肤树
+    let trees = hm_data::fs::backup::backup_trees(include_replays);
     match hm_data::fs::backup::publish_backup(
-        parent, user_data, version, &iso, now, "", true, copy_files,
+        parent, user_data, version, &iso, now, "", trees, copy_files,
     ) {
         Ok((dir, copied)) => BackupDataReply::published(dir.to_string_lossy().into_owned(), copied),
         Err(e) => {
@@ -1040,17 +1064,39 @@ fn restore_backup_blocking(dir: &std::path::Path, user_data: &std::path::Path) -
         &hm_data::fs::backup::BACKUP_USER_DATA_FILES,
         dir,
         user_data,
+        &hm_data::restore_checks::body_checkers(),
     ) {
         Ok(names) if names.is_empty() => RestoreDataReply::failed("empty"),
         Ok(names) => {
             tracing::warn!("[restore] 已暂存备份 {} 个文件，等重启换入", names.len());
             RestoreDataReply::staged(names)
         }
+        Err(hm_data::fs::FsError::BackupInvalid(defect)) => {
+            tracing::warn!("[restore] 备份校验未通过，未做任何更改：{defect}");
+            restore_invalid(&defect)
+        }
         Err(e) => {
             tracing::warn!("[restore] 失败：{e}");
             restore_write_failed(&e)
         }
     }
+}
+
+/// 备份没通过恢复前校验的回包（审阅 A01）：`{ ok: false, error: "invalid", reason }`——`reason` 是缺陷类别的键
+/// `restore.defect.*`，带得出问题文件名的给 `{file}`（原样文本）；摘要 / 解析错误等细节只进日志（上面那条 warn）。
+/// 校验发生在暂存之后、写标记之前，不通过时暂存已清掉，当前数据一概没动。
+fn restore_invalid(defect: &hm_data::fs::backup_verify::BackupDefect) -> RestoreDataReply {
+    use hm_core::types::UiText;
+    use hm_data::fs::backup_verify::BackupDefect;
+    let with_file = |key: &str, file: &str| UiText::with_vars(key, [("file", UiText::raw(file))]);
+    let reason = match defect {
+        BackupDefect::Manifest { .. } => UiText::key("restore.defect.manifest"),
+        BackupDefect::Missing { file } => with_file("restore.defect.missing", file),
+        BackupDefect::Mismatch { file, .. } => with_file("restore.defect.mismatch", file),
+        BackupDefect::Body { file, .. } => with_file("restore.defect.body", file),
+        BackupDefect::Future { .. } => UiText::key("restore.defect.future"),
+    };
+    RestoreDataReply::failed("invalid").with_reason(reason)
 }
 
 /// 暂存失败的回包：`{ ok: false, error: "write", reason }`——`reason` 是 IO 错误原文的短因（`status_page::user_err`，
@@ -1154,7 +1200,8 @@ pub async fn export_diagnostics(
 #[cfg(test)]
 mod tests {
     use super::{
-        decode_base64, filter_of, find_match_record, png_size, run_backup, share_saved_reply,
+        decode_base64, filter_of, find_match_record, png_size, run_backup, run_backup_replays,
+        share_saved_reply,
     };
     use crate::ipc::validate;
     use crate::stores::{test_stores, Stores};
@@ -1771,7 +1818,8 @@ mod tests {
         for name in &copied {
             assert!(
                 hm_data::fs::backup::BACKUP_USER_DATA_FILES.contains(name)
-                    || name.starts_with("skins/"),
+                    || name.starts_with("skins/")
+                    || name.starts_with("replays/"),
                 "{name} 不在备份白名单里"
             );
         }
@@ -1981,7 +2029,7 @@ mod tests {
         std::fs::create_dir_all(&ud).expect("mkdir");
         std::fs::create_dir_all(&bk).expect("mkdir");
         std::fs::write(ud.join("arena.json"), "{\"current\":true}").expect("写当前");
-        std::fs::write(bk.join("arena.json"), "{\"restored\":true}").expect("写备份");
+        std::fs::write(bk.join("arena.json"), "{\"runs\":[],\"restored\":true}").expect("写备份");
         let out = restore_staged(&bk, &ud);
         assert_eq!(out["ok"], json!(true), "{out}");
         assert_eq!(out["restored"], json!(["arena.json"]));
@@ -1998,7 +2046,7 @@ mod tests {
         ));
         assert_eq!(
             std::fs::read_to_string(ud.join("arena.json")).expect("读"),
-            "{\"restored\":true}"
+            "{\"runs\":[],\"restored\":true}"
         );
         // 空目录：不暂存、不重启
         let empty = root.path().join("empty");
@@ -2345,7 +2393,7 @@ mod tests {
         let bk = root.path().join("backup");
         std::fs::create_dir_all(&ud).expect("mkdir");
         std::fs::create_dir_all(&bk).expect("mkdir");
-        std::fs::write(bk.join("arena.json"), "{}").expect("写备份");
+        std::fs::write(bk.join("arena.json"), "{\"runs\":[]}").expect("写备份");
         let staged = super::restore_backup_blocking(&bk, &ud);
         assert_eq!(
             wire_text(&staged),
@@ -2407,6 +2455,137 @@ mod tests {
         assert_eq!(
             back.reason,
             Some(hm_core::types::UiText::key("err.kind.perm"))
+        );
+    }
+
+    /// 审阅 A03 跟进：`includeReplays: false`（设置页取消勾选「备份包含回放片段」）的备份包不含 `replays/`；
+    /// 缺省（`true`）照旧带上回放片段。
+    #[test]
+    fn backup_without_replays_leaves_the_replays_tree_out() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        std::fs::create_dir_all(dir.path().join("replays")).expect("mkdir");
+        std::fs::write(dir.path().join("replays").join("a.log.gz"), b"gz-a").expect("写片段");
+        std::fs::write(dir.path().join("arena.json"), "{\"runs\":[]}").expect("写");
+        let copied = |v: &serde_json::Value| -> Vec<String> {
+            v["copied"]
+                .as_array()
+                .expect("copied")
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        };
+        let out_dir = tempfile::tempdir().expect("目标目录");
+        let without = run_backup_replays(out_dir.path(), dir.path(), "9.9.9", false);
+        assert_eq!(without["ok"], json!(true), "{without}");
+        assert!(
+            copied(&without).iter().any(|n| n == "arena.json"),
+            "{without}"
+        );
+        assert!(
+            copied(&without).iter().all(|n| !n.starts_with("replays")),
+            "不带回放片段：{without}"
+        );
+        let pkg = std::path::PathBuf::from(without["path"].as_str().expect("path"));
+        assert!(pkg.join("arena.json").is_file(), "{}", pkg.display());
+        assert!(!pkg.join("replays").exists(), "包里没有回放目录");
+        // 缺省照旧带（另起目标目录，免得同一毫秒的包名相撞）
+        let out_dir = tempfile::tempdir().expect("目标目录");
+        let with = run_backup_replays(out_dir.path(), dir.path(), "9.9.9", true);
+        assert!(
+            copied(&with).iter().any(|n| n == "replays/a.log.gz"),
+            "缺省带回放片段：{with}"
+        );
+    }
+
+    /// 审阅 A01 收尾：坏备份目录（正文解析不了 / 清单读不懂）→ `{ ok: false, error: "invalid", reason }`，不是 `write`；
+    /// `reason` 按缺陷类别给 `restore.defect.*`、带出问题文件名；不排重启、不留暂存与标记。
+    #[test]
+    fn restore_rejects_a_corrupt_backup_as_invalid() {
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        std::fs::create_dir_all(&ud).expect("mkdir");
+        std::fs::create_dir_all(&bk).expect("mkdir");
+        std::fs::write(bk.join("matches.json"), "{not json").expect("写坏正文");
+        let out = super::restore_backup_blocking(&bk, &ud);
+        assert_eq!(
+            wire(&out),
+            json!({
+                "ok": false,
+                "error": "invalid",
+                "reason": {
+                    "key": "restore.defect.body",
+                    "vars": { "file": { "raw": "matches.json" } }
+                }
+            })
+        );
+        assert_eq!(out.restarting, None, "校验不过不排重启");
+        assert!(
+            !ud.join(hm_data::fs::restore::RESTORE_MARKER_FILE).exists(),
+            "校验不过不写恢复标记"
+        );
+        assert!(
+            !ud.join(hm_data::fs::restore::RESTORE_STAGING_DIR).exists(),
+            "校验不过不留暂存"
+        );
+        let back: RestoreDataReply = serde_json::from_value(wire(&out)).expect("读回");
+        assert_eq!(back, out);
+        // 清单读不懂 → manifest 类，不带文件名
+        std::fs::write(bk.join("matches.json"), "[]").expect("改好正文");
+        std::fs::write(bk.join("manifest.json"), "not json").expect("写坏清单");
+        assert_eq!(
+            wire(&super::restore_backup_blocking(&bk, &ud)),
+            json!({ "ok": false, "error": "invalid", "reason": { "key": "restore.defect.manifest" } })
+        );
+    }
+
+    /// 五类缺陷各有各的短因键；带得出文件名的（缺失 / 不配套 / 正文损坏）都带 `{file}`。
+    #[test]
+    fn restore_invalid_reason_names_the_defect_and_the_file() {
+        use hm_data::fs::backup_verify::BackupDefect;
+        let reason = |d: BackupDefect| wire(&super::restore_invalid(&d))["reason"].clone();
+        let file = |key: &str, f: &str| json!({ "key": key, "vars": { "file": { "raw": f } } });
+        assert_eq!(
+            reason(BackupDefect::Manifest {
+                detail: "format 缺失".into()
+            }),
+            json!({ "key": "restore.defect.manifest" })
+        );
+        assert_eq!(
+            reason(BackupDefect::Missing {
+                file: "decks.json".into()
+            }),
+            file("restore.defect.missing", "decks.json")
+        );
+        assert_eq!(
+            reason(BackupDefect::Mismatch {
+                file: "skins/a/bg.png".into(),
+                detail: "sha256 不符".into()
+            }),
+            file("restore.defect.mismatch", "skins/a/bg.png")
+        );
+        assert_eq!(
+            reason(BackupDefect::Body {
+                file: "arena.json".into(),
+                detail: "顶层不是数组".into()
+            }),
+            file("restore.defect.body", "arena.json")
+        );
+        assert_eq!(
+            reason(BackupDefect::Future {
+                file: "store-versions.json".into(),
+                store: "matches".into(),
+                recorded: 9,
+                supported: 2
+            }),
+            json!({ "key": "restore.defect.future" })
+        );
+        assert_eq!(
+            wire(&super::restore_invalid(&BackupDefect::Manifest {
+                detail: String::new()
+            }))["error"],
+            "invalid"
         );
     }
 

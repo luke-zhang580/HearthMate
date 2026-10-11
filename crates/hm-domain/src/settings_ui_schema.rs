@@ -1300,6 +1300,8 @@ pub fn settings_ui_schema() -> SettingsUiSchema {
             })
             .collect(),
         normal_order: NORMAL_ORDER.iter().copied().map(s).collect(),
+        // 回放目录体积不是静态元数据：`get-settings-ui-schema` 命令回包时现场填（hm-app `ipc::settings_ui`）
+        replays_bytes: None,
     }
 }
 

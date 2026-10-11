@@ -1223,6 +1223,19 @@ tr.match-row:focus-visible > td:last-child {
   flex-wrap: wrap;
   justify-content: flex-end;
 }
+/* 审阅 A03 跟进：「备份包含回放片段（约 X MB）」复选框排在三枚按钮前；勾选框与文字不拆行，
+   窄窗时随 .ctl 整项折行 */
+#set-data-backup-row .fb-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font: 400 12px/16px var(--hm-font);
+  color: var(--hm-text-2);
+}
+#set-data-backup-row .fb-check-row > input[type='checkbox'] {
+  margin: 0;
+}
 /* IR-H2-13：全局 input[type=text/search/…] 有 10px margin-bottom（main.css，[LOCK] P2-25，
    别去改那条），`.ctl` 按 align-items:center 对齐时，这份下外边距会把输入框的视觉中心
    往上顶，「清除」「浏览…」这些同行按钮就比输入框低了 5px（44px 行高的一半差不多正好是

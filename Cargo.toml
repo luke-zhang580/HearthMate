@@ -8,7 +8,7 @@
 #   hm-domain 宿主业务规则（WP-2C：从 hm-app 下沉的纯逻辑，无 IO；依赖白名单见其 Cargo.toml，不得被 hm-ui 依赖）
 #   hm-app    Tauri v2 壳
 #   hm-golden 金标对拍（dev-only，不发布）
-# 非成员：crates/hm-ui（WASM 渲染层 PoC，独立工作区，见下方 exclude）
+# 非成员：crates/hm-ui（出货的 WASM 渲染层，主窗与悬浮层 / 独立面板两窗；独立工作区，见下方 exclude）
 #
 # 依赖方向：hm-app → hm-data → hm-core → hm-contract；hm-app → hm-memory；hm-app → hm-domain → hm-core；
 # hm-core 不依赖任何 IO crate，hm-contract 只依赖 serde / serde_json / indexmap（ts-rs 由 feature 门控）。
@@ -16,7 +16,7 @@
 resolver = "2"
 # 通配已涵盖 crates/hm-contract（2026-09-24，WASM 重写批 0）；新成员 manifest 须写 `[lints] workspace = true`
 members = ["crates/*", "xtask"]
-# hm-ui（渲染层 WASM 重写 PoC，r7-wasm0b）是自带 [workspace] 的独立工作区，不进本工作区：
+# hm-ui（WASM 渲染层，r7-wasm0b 起步、现为两窗出货渲染层）是自带 [workspace] 的独立工作区，不进本工作区：
 # 它的 Leptos 依赖树不写进本 Cargo.lock，`cargo test --workspace` / CI 在没有 wasm32 target、
 # 离线的机器上照旧能过（理由详见 crates/hm-ui/Cargo.toml 头注释）。
 exclude = ["crates/hm-ui", "crates/hm-browser"]

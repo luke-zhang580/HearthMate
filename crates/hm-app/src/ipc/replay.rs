@@ -8,12 +8,19 @@
 //! 两条都只读：片段由对局结束时的落库链写（`crate::drain::deliver_drain`），这里只读回
 //! `<userData>/replays/` 并用 hm-core 重放；环境卡组的「一键导入」走既有 `deck-lib-save`
 //! （卡组码解码与卡组库存储不另起一套）。命令体都在阻塞线程池里跑，不持 `Ctx` 锁做 IO。
+//!
+//! 回放单次就可能解压 + 重放上百 MiB（审阅 A07），`get-match-replay` 另过
+//! [`crate::replay_gate::ReplayGate`]：同一（战绩键, 界面语言）的并发请求合并成一次计算，全局同时在跑的
+//! 不超过 [`crate::replay_gate::REPLAY_MAX_CONCURRENT`]，排到时已无人等待就不开工。闸挂在 `AppContext`
+//! 上，本体在顶层叶子模块 `replay_gate`（不放 `ipc` 里，免得 context → ipc 的边把模块绕成环）。
 
 // 命令返回 `Result<回包, ()>`：失败一律走 `IpcReply::Failed` 信封，`Err` 只在阻塞体 panic 时出现。
 #![expect(
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
+use std::sync::Arc;
+
 use hm_core::ipc::{IpcReply, MatchReplayReply, MetaDecksReply};
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, Window};
@@ -30,18 +37,26 @@ pub async fn get_match_replay(
     app: AppHandle,
     window: Window,
     key: Option<Value>,
-) -> Result<IpcReply<MatchReplayReply>, ()> {
+) -> Result<SharedReply<IpcReply<MatchReplayReply>>, ()> {
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-match-replay") {
-        return Ok(IpcReply::Failed(denied));
+        return Ok(SharedReply(Arc::new(IpcReply::Failed(denied))));
     }
     let key = validate::parse_match_key(key.as_ref());
-    crate::ipc::blocking_reply(app, move |app| {
-        let ctx = app.state::<AppContext>();
-        // 界面语言的整本字典：取一份就出锁，重放与写战报都在锁外
-        let dict = ctx.with(|c| c.i18n.all());
-        match_replay_payload(&ctx.stores(), &dict, &key)
+    // 界面语言与它的整本字典：取一份就出锁（`Ctx` 锁可能被追赶解析长占，所以也放进阻塞线程池取），
+    // 重放与写战报都在锁外。语言进合并键：同一战绩不同语言的战报不能互相顶替。
+    let (lang, dict) = crate::ipc::blocking(app.clone(), |app| {
+        app.state::<AppContext>()
+            .with(|c| (c.i18n.lang().to_owned(), c.i18n.all()))
+    })
+    .await?;
+    let gate = app.state::<AppContext>().replay_gate().clone();
+    let merge_key = (key.clone(), lang);
+    gate.run(merge_key, move || {
+        let stores = app.state::<AppContext>().stores();
+        match_replay_payload(&stores, &dict, &key)
     })
     .await
+    .map(SharedReply)
 }
 
 /// `get-match-replay` 的业务体（与命令分开，便于用真存储做行为测试）。
@@ -75,6 +90,17 @@ pub(crate) fn match_replay_payload(
     let template = |key: &str| dict.get(key).and_then(Value::as_str).map(str::to_owned);
     vm.report = hm_core::replay::replay_report(&vm, &template);
     IpcReply::Data(MatchReplayReply::of(vm))
+}
+
+/// 闸（[`crate::replay_gate::ReplayGate`]）里共享出来的回包：序列化时直接借 `Arc` 里的值——同键合并的
+/// 多个调用方不各克隆一份大对象。
+#[derive(Debug)]
+pub struct SharedReply<T>(pub(crate) Arc<T>);
+
+impl<T: serde::Serialize> serde::Serialize for SharedReply<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_ref().serialize(serializer)
+    }
 }
 
 /// 通道 `get-meta-decks`：环境卡组榜（Firestone 公开统计；云统计开关下，D-11）。

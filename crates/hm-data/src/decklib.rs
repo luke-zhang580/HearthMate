@@ -575,6 +575,15 @@ impl DeckLibrary {
     }
 }
 
+/// 恢复前校验（审阅 A01，`fs::backup_verify`）用：这一行在 `replay_wal` 里算不算合法记录——同一套
+/// 「JSON 解析 + `parse_deck_wal_op`」，校验口径不会比真实重放更严或更松。
+pub(crate) fn deck_wal_line_is_valid(line: &str, now_ms: i64) -> bool {
+    serde_json::from_str::<Value>(line)
+        .ok()
+        .and_then(|value| parse_deck_wal_op(&value, now_ms))
+        .is_some()
+}
+
 fn parse_deck_wal_op(value: &Value, now_ms: i64) -> Option<DeckWalOp> {
     let obj = value.as_object()?;
     match obj.get("op")?.as_str()? {

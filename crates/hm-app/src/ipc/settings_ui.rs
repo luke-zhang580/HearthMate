@@ -6,6 +6,9 @@
 //! 为什么是一条命令而不是随 settings 分片下发：元数据是**静态**的（只随构建变），设置页打开时取一次即可；
 //! 塞进 settings 分片会让每次设置写回都多带约 25 KB 的不变内容，塞进帧更不值。只有主窗有设置页，
 //! 故 `MAIN_ONLY`。值的读写照旧走 settings 分片 + `set-setting` / `set-lang` / `set-ui-mode`。
+//!
+//! 唯一的现场值是 `replaysBytes`（审阅 A03 跟进）：回放片段目录的体积，命令回包时 stat 一遍（≤ 150 个文件、
+//! 不读内容）填进去，给「数据与备份」行的「备份包含回放片段」复选框显示约数；渲染层每次进设置页只取这个字段刷新。
 
 #![expect(
     clippy::result_unit_err,
@@ -13,12 +16,24 @@
 )]
 use hm_core::ipc::IpcReply;
 use hm_core::settings_ui::SettingsUiSchema;
-use tauri::Window;
+use tauri::{State, Window};
 
-/// 通道 `get-settings-ui-schema`：设置页的宿主元数据（只读、不碰锁，不进阻塞线程池）。
+use crate::context::AppContext;
+
+/// 通道 `get-settings-ui-schema`：设置页的宿主元数据（只读、不碰锁，不进阻塞线程池）。回放目录体积只 stat
+/// （[`hm_data::fs::backup::replays_dir_bytes`]），量级与列一次目录相当。
 #[tauri::command]
-pub async fn get_settings_ui_schema(window: Window) -> Result<IpcReply<SettingsUiSchema>, ()> {
-    Ok(settings_ui_schema_reply(window.label()))
+pub async fn get_settings_ui_schema(
+    window: Window,
+    ctx: State<'_, AppContext>,
+) -> Result<IpcReply<SettingsUiSchema>, ()> {
+    let mut reply = settings_ui_schema_reply(window.label());
+    if let IpcReply::Data(schema) = &mut reply {
+        schema.replays_bytes = Some(hm_data::fs::backup::replays_dir_bytes(
+            &ctx.paths().user_data,
+        ));
+    }
+    Ok(reply)
 }
 
 /// 命令体：ACL 自查 + 构建回包（纯函数，单测直接调）。

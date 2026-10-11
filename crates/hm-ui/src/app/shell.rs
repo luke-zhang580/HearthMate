@@ -339,6 +339,11 @@ fn nav_button(ctx: AppCtx, flags: NavFlags, tab: Tab) -> impl IntoView {
             class:hidden=hidden
             data-tab=tab.key()
             aria-current=move || active().then_some("page")
+            // 审阅 A09：主窗视口 <760 时侧栏收成图标轨（main.css），文案 span 视觉隐藏、仍是可访问名称；
+            // 这时才出 tip（`data-tip-when-iconic`：文案可见时不出，同页头导出按钮 D2-22 / IR2-E-11）
+            data-i18n-tip=key
+            data-tip=tr.t(key)
+            data-tip-when-iconic=""
             on:click=move |_| {
                 FOCUS_ON_SYNC.set(true);
                 activate(ctx, tab);

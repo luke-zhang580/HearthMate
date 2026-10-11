@@ -116,6 +116,7 @@
 use std::collections::HashMap;
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use hm_core::ipc::{encode_stream_message, StreamKind};
 use serde_json::{Map, Value};
@@ -1080,24 +1081,136 @@ impl Broadcaster {
 /// 状态流 Channel（`tauri::ipc::Channel` 的缺省载荷：原始字节 / JSON 串）。
 pub type FrameChannel = Channel<InvokeResponseBody>;
 
+/// 每窗未确认消息的条数上限（审阅 A08；取值理由见契约常量 `hm_core::ipc::STATE_STREAM_MAX_UNACKED`）。
+pub const MAX_UNACKED_MSGS: usize = hm_core::ipc::STATE_STREAM_MAX_UNACKED;
+
+/// 每窗未确认消息的字节上限（审阅 A08；取值理由见契约常量 `hm_core::ipc::STATE_STREAM_MAX_UNACKED_BYTES`）。
+pub const MAX_UNACKED_BYTES: u64 = hm_core::ipc::STATE_STREAM_MAX_UNACKED_BYTES;
+
+/// 一扇窗（按 label）跨订阅遗留的未确认字节上限（审阅 A08）：64 MiB。
+///
+/// 页面重载后旧订阅没确认的消息还留在 tauri 的 `ChannelDataIpcQueue` 里（只在关窗 / 关 webview 时清，应用侧调不到
+/// `remove_webview_entries`），每次重载至多留下一份在途预算（4 MiB）外加一份整份重发；累计超过 16 份预算还在涨，
+/// 说明这扇窗在反复重载且每次都卡住——再写只会继续堆内存，于是停写（降级），重建窗口留给 r16。
+pub const MAX_ORPHANED_BYTES: u64 = 64 * 1024 * 1024;
+
+/// 请求过整份重发之后又收到这么多次确认（含心跳，约 2–8 s）仍没发出去，就再请求一次——防重发任务异常退出后
+/// 这扇窗永远停写。
+const RESYNC_RETRY_ACKS: u64 = 8;
+
+/// 同一订阅受理渲染层 resync 请求（`state-stream-ack` 带 `resync: true`）的最短间隔（审阅 A08 复核）：2 s。
+///
+/// 界面侧自己限速（同一订阅 2 s 内至多一次、连续 3 次后退避到 10 s）；这里是宿主侧的硬上限，多余的请求只记 debug
+/// 并忽略（不报错）。
+pub const RESYNC_REQUEST_MIN_INTERVAL: Duration = Duration::from_secs(2);
+
+/// 一条已写出、渲染层还没确认的消息。
+#[derive(Debug, Clone, Copy)]
+struct Unacked {
+    /// 这条订阅上的序号（从 1 起）：渲染层确认 `received >= seq` 即已应用
+    seq: u64,
+    /// 字节数
+    len: u64,
+    /// 整份重发（定向补发）的一部分：不计入字节预算的停写判定（见 [`FrameSub::over_budget_with`]）
+    replay: bool,
+}
+
 /// 一扇窗的订阅。
 struct FrameSub {
     label: String,
+    /// 订阅代次（[`FrameChannels`] 内全局单调递增，从 1 起）：渲染层确认时带回，旧代确认据此拒掉
+    sub: u64,
     /// 这扇窗收哪一份热帧 / 分片（按 label 或订阅时的声明定，订阅时算好）
     audience: FrameAudience,
     channel: FrameChannel,
     /// 这一批里写失败过：本批其余消息不再写，批末摘掉
     failed: bool,
+    /// 这条订阅上累计写出的消息条数
+    sent: u64,
+    /// 渲染层累计确认已应用的条数（≤ `sent`）
+    acked: u64,
+    /// 已写出、未确认的消息（序号升序）
+    unacked: std::collections::VecDeque<Unacked>,
+    /// `unacked` 的字节合计
+    inflight_bytes: u64,
+    /// 其中整份重发的字节
+    replay_bytes: u64,
+    /// 停写：未确认超预算 / 渲染进程未响应。停写期间常规广播一条不写
+    stalled: bool,
+    /// 须整份重发：停写期间丢了增量，或渲染层丢弃过字典 / 分片帧（`state-stream-ack` 的 `resync: true`）
+    need_resync: bool,
+    /// 上一份整份重发写出的最后一条消息的序号（审阅 A08 复核）：渲染层确认越过它之前，这份重发算「未确认完」，
+    /// 新的重发请求只合并进 `resync_pending`、不叠发；确认越过它时清掉
+    replay_end: Option<u64>,
+    /// 上一份整份重发未确认完期间又来了重发请求（`renderer-ready` / 停写恢复 / resync）：确认越过 `replay_end`
+    /// 时再发一份——多次请求合并为一份
+    resync_pending: bool,
+    /// 上次受理渲染层 resync 请求的时刻（同一订阅每 [`RESYNC_REQUEST_MIN_INTERVAL`] 至多受理一次）
+    last_resync_request: Option<Instant>,
+    /// 这扇窗跨订阅遗留的未确认字节已超 [`MAX_ORPHANED_BYTES`]（订阅时定）：一条不写
+    degraded: bool,
+    /// 收到的有效确认次数（含心跳）
+    acks: u64,
+    /// 上次请求整份重发时的 `acks`；重发写出（或本批判定不发）后清掉
+    resync_asked_at: Option<u64>,
+    /// 本批定向补发（整份重发）的判定：`None` = 本批还没遇到定向消息；批末清掉
+    replay_gate: Option<bool>,
+    /// 停写次数（诊断）
+    stalls: u64,
 }
 
 impl FrameSub {
-    /// 写一条；失败时记下并告警（返回 `false`）。本批已失败过的直接跳过。
-    fn send(&mut self, bytes: &[u8], channel: &str) -> bool {
+    fn new(
+        label: &str,
+        sub: u64,
+        audience: FrameAudience,
+        channel: FrameChannel,
+        degraded: bool,
+    ) -> Self {
+        FrameSub {
+            label: label.to_string(),
+            sub,
+            audience,
+            channel,
+            failed: false,
+            sent: 0,
+            acked: 0,
+            unacked: std::collections::VecDeque::new(),
+            inflight_bytes: 0,
+            replay_bytes: 0,
+            stalled: false,
+            need_resync: false,
+            replay_end: None,
+            resync_pending: false,
+            last_resync_request: None,
+            degraded,
+            acks: 0,
+            resync_asked_at: None,
+            replay_gate: None,
+            stalls: 0,
+        }
+    }
+
+    /// 写一条（不看预算），写出后记进未确认环；失败时记下并告警（返回 `false`）。本批已失败过的直接跳过。
+    fn write(&mut self, bytes: &[u8], channel: &str, replay: bool) -> bool {
         if self.failed {
             return false;
         }
         match self.channel.send(InvokeResponseBody::Raw(bytes.to_vec())) {
-            Ok(()) => true,
+            Ok(()) => {
+                let len = bytes.len() as u64;
+                self.sent += 1;
+                self.unacked.push_back(Unacked {
+                    seq: self.sent,
+                    len,
+                    replay,
+                });
+                self.inflight_bytes += len;
+                if replay {
+                    self.replay_bytes += len;
+                }
+                true
+            }
             Err(err) => {
                 tracing::warn!(
                     "[broadcast] 窗口 {} 的状态流 Channel 写 {channel} 失败，摘掉订阅：{err}",
@@ -1108,15 +1221,192 @@ impl FrameSub {
             }
         }
     }
+
+    /// 常规广播的一条：降级 / 停写中不写；再写就超预算时停写（本条不写）。
+    fn send_budgeted(&mut self, bytes: &[u8], channel: &str) -> bool {
+        if self.failed || self.degraded || self.stalled {
+            return false;
+        }
+        if self.over_budget_with(bytes.len() as u64) {
+            self.stall("未确认超预算");
+            return false;
+        }
+        self.write(bytes, channel, false)
+    }
+
+    /// 再写 `len` 字节是否超预算（条数 / 字节任一）。
+    ///
+    /// - 环空时恒放行：单条超过字节上限的消息（首帧的整本字典 + 全部分片）不至于永远发不出去；
+    /// - 整份重发的字节不计入：快照本身可能接近上限，计入的话重发之后紧接的一帧又停写、又重发，循环不止
+    ///   （条数照计；重发的字节由 `replay_end` 管住——上一份没确认完不发下一份，见 [`Self::may_start_replay`]）。
+    fn over_budget_with(&self, len: u64) -> bool {
+        !self.unacked.is_empty()
+            && (self.unacked.len() >= MAX_UNACKED_MSGS
+                || self.inflight_bytes - self.replay_bytes + len > MAX_UNACKED_BYTES)
+    }
+
+    /// 在途（含整份重发的字节）已降到预算一半以下：停写的窗口可以开始整份重发。
+    fn below_resume_mark(&self) -> bool {
+        self.unacked.len() <= MAX_UNACKED_MSGS / 2 && self.inflight_bytes <= MAX_UNACKED_BYTES / 2
+    }
+
+    /// 停写并记下「恢复时须整份重发」；只在由不停写转为停写时告警一次（不刷屏）。
+    fn stall(&mut self, why: &str) {
+        self.need_resync = true;
+        if !self.stalled {
+            self.stalled = true;
+            self.stalls += 1;
+            tracing::warn!(
+                "[broadcast] 窗口 {} 的状态流停写（{why}）：未确认 {} 条 / {} 字节；等渲染层确认后整份重发",
+                self.label,
+                self.unacked.len(),
+                self.inflight_bytes
+            );
+        }
+    }
+
+    /// 处理一次确认的累计条数（`received` 已核过不越界）：按累计确认弹出已确认的条目、只扣这部分；重复 / 旧的
+    /// 确认不弹，但照样算「渲染层活着」。确认越过上一份整份重发的结束序号时，那份重发算确认完。
+    fn take_ack(&mut self, received: u64) {
+        self.acks += 1;
+        if received > self.acked {
+            while let Some(head) = self.unacked.front().copied() {
+                if head.seq > received {
+                    break;
+                }
+                self.unacked.pop_front();
+                self.inflight_bytes -= head.len;
+                if head.replay {
+                    self.replay_bytes -= head.len;
+                }
+            }
+            self.acked = received;
+        }
+        if self.replay_end.is_some_and(|end| self.acked >= end) {
+            self.replay_end = None;
+        }
+    }
+
+    /// 上一份整份重发还没确认完（渲染层的累计确认没越过它写出的最后一条）。
+    fn replay_unconfirmed(&self) -> bool {
+        self.replay_end.is_some_and(|end| self.acked < end)
+    }
+
+    /// 上一份整份重发没确认完时把这次重发请求合并进 `resync_pending`（只在由无到有时记 debug）。
+    fn defer_replay(&mut self, from: &str) {
+        if !self.resync_pending {
+            tracing::debug!(
+                "[broadcast] 窗口 {} 的上一份整份重发还没确认完（结束序号 {:?}，已确认 {}）：{from}的重发请求合并为一份待发",
+                self.label,
+                self.replay_end,
+                self.acked
+            );
+        }
+        self.resync_pending = true;
+    }
+
+    /// 渲染层丢弃过字典 / 分片帧、请求整份重发（`state-stream-ack` 的 `resync: true`，审阅 A08 复核）：降级不受理；
+    /// 同一订阅每 [`RESYNC_REQUEST_MIN_INTERVAL`] 至多受理一次，多余的只记 debug。受理即置 `need_resync`，何时发
+    /// 照合并规则（[`Self::replay_wanted`]）。
+    fn request_resync(&mut self, now: Instant) {
+        if self.degraded {
+            tracing::debug!(
+                "[broadcast] 窗口 {} 已降级：不受理状态流 resync 请求",
+                self.label
+            );
+            return;
+        }
+        if self
+            .last_resync_request
+            .is_some_and(|at| now.saturating_duration_since(at) < RESYNC_REQUEST_MIN_INTERVAL)
+        {
+            tracing::debug!(
+                "[broadcast] 窗口 {} 的状态流 resync 请求过密（{} ms 内至多一次）：忽略",
+                self.label,
+                RESYNC_REQUEST_MIN_INTERVAL.as_millis()
+            );
+            return;
+        }
+        self.last_resync_request = Some(now);
+        self.need_resync = true;
+    }
+
+    /// 现在是否该给这扇窗整份重发（调用方在订阅表锁外 `push_renderer_ready`）：
+    ///
+    /// - 降级不要；没有待办（`need_resync` / `resync_pending` 都没置）不要；
+    /// - 上一份整份重发还没确认完：不要，只置 `resync_pending`——确认越过它的结束序号时再要（合并为一份）；
+    /// - 在途还没降到预算一半以下：不要（下一次确认再看）；
+    /// - 同一请求在 [`RESYNC_RETRY_ACKS`] 次确认内不重复要。
+    fn replay_wanted(&mut self) -> bool {
+        if self.degraded || (!self.need_resync && !self.resync_pending) {
+            return false;
+        }
+        if self.replay_unconfirmed() {
+            self.defer_replay("确认触发");
+            return false;
+        }
+        if !self.below_resume_mark() {
+            return false;
+        }
+        if self
+            .resync_asked_at
+            .is_some_and(|at| self.acks < at + RESYNC_RETRY_ACKS)
+        {
+            return false;
+        }
+        self.resync_asked_at = Some(self.acks);
+        true
+    }
+
+    /// 本批第一条定向补发时判定一次（整份重发作为一个整体，只在开始前看预算）：降级不发；上一份整份重发还没确认完
+    /// 不发、合并进 `resync_pending`（审阅 A08 复核：重复的 `renderer-ready` / 积压的确认重试不叠发整份快照）；
+    /// 停写中且在途还没降到一半以下不发；其余整份发完，单份快照超预算也一次发完。
+    fn may_start_replay(&mut self) -> bool {
+        if self.degraded {
+            return false;
+        }
+        if self.replay_unconfirmed() {
+            self.defer_replay("定向补发");
+            return false;
+        }
+        !self.stalled || self.below_resume_mark()
+    }
+
+    /// 整份重发写完：恢复常规投递；记下这份重发的结束序号（本订阅已写出的最后一条），确认越过它之前不再发下一份。
+    fn finish_replay(&mut self) {
+        if self.stalled {
+            tracing::info!(
+                "[broadcast] 窗口 {} 的状态流已整份重发，恢复投递",
+                self.label
+            );
+        }
+        self.stalled = false;
+        self.need_resync = false;
+        self.resync_pending = false;
+        self.resync_asked_at = None;
+        self.replay_end = Some(self.sent);
+    }
 }
 
-/// 每窗状态流 Channel 的订阅表（见模块头「每窗 Channel」）。按窗口 label 至多一条。
+/// 一扇窗（按 label）跨订阅遗留的未确认字节（审阅 A08）。窗口销毁才清。
+#[derive(Debug, Default)]
+struct Orphaned {
+    bytes: u64,
+    /// 超上限的 ERROR 已记过（只记一次）
+    announced: bool,
+}
+
+/// 每窗状态流 Channel 的订阅表（见模块头「每窗 Channel」「消费者确认与在途预算」）。按窗口 label 至多一条。
 ///
 /// 住在 `AppContext` 上一把带秩锁里（[`crate::lock_order::LockRank::FrameChannels`]）；本类型只管表，
 /// 不碰窗口 API——「窗口还在不在」由调用方经 `alive` 回答。
 #[derive(Default)]
 pub struct FrameChannels {
     subs: Vec<FrameSub>,
+    /// 上一次分配的订阅代次（0 = 还没分配过；契约里 0 表示「宿主不收确认」）
+    last_sub: u64,
+    /// 按窗口 label 记的跨订阅遗留（审阅 A08）
+    orphaned: HashMap<String, Orphaned>,
 }
 
 impl std::fmt::Debug for FrameChannels {
@@ -1129,8 +1419,9 @@ impl std::fmt::Debug for FrameChannels {
 
 /// [`FrameChannels::deliver`] 的结论。
 pub struct ChannelDelivery {
-    /// 与 `emits` 等长：该条**定向**消息（[`EmitTarget::Window`]）已经经那扇窗的 Channel 写出，
-    /// 调用方不必再走事件。全局消息恒为 `false`（事件照发，给没订阅的窗口）。
+    /// 与 `emits` 等长：该条**定向**消息（[`EmitTarget::Window`]）已经由那扇窗的订阅接手（写出，或因停写 / 降级
+    /// 有意不写——订阅了 Channel 的窗口不挂事件监听，回落事件只会绕过限流），调用方不必再走事件。
+    /// 全局消息恒为 `false`（事件照发，给没订阅的窗口）。
     pub routed: Vec<bool>,
     /// 经 Channel 写出的份数（每扇窗每条消息算一份）
     pub sent: usize,
@@ -1149,6 +1440,19 @@ impl std::fmt::Debug for ChannelDelivery {
     }
 }
 
+/// 渲染层一次确认（`state-stream-ack`）的结论（[`FrameChannels::ack`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamAck {
+    /// 接受；`resync` 为真时调用方在订阅表锁外给这扇窗定向整份重发（`app::push_renderer_ready`）
+    Accepted { resync: bool },
+    /// 这扇窗没有订阅（已摘 / 没订阅过）
+    NotSubscribed,
+    /// 代次不是这扇窗当前的订阅（上一页 / 上一条订阅的迟到确认）
+    StaleSub,
+    /// `received` 超过这条订阅已写出的条数
+    OutOfRange,
+}
+
 impl FrameChannels {
     /// 登记 `label` 这扇窗的 Channel，受众按 label 定（没声明受众的订阅）。同一扇窗已有订阅（页面重载后重新订阅）即
     /// 替换，交回旧的（调用方在锁外丢弃）。
@@ -1163,23 +1467,50 @@ impl FrameChannels {
         audience: FrameAudience,
         channel: FrameChannel,
     ) -> Option<FrameChannel> {
-        let fresh = FrameSub {
-            label: label.to_string(),
-            audience,
-            channel,
-            failed: false,
-        };
-        match self.subs.iter_mut().find(|s| s.label == label) {
-            Some(sub) => Some(std::mem::replace(sub, fresh).channel),
+        self.subscribe_tracked(label, audience, channel).1
+    }
+
+    /// 同 [`Self::subscribe_as`]，另交回这条订阅的代次（审阅 A08：`subscribe-state-stream` 回包的 `sub`）。
+    ///
+    /// 被替换的旧订阅没确认的字节记进这扇窗的跨订阅遗留（[`MAX_ORPHANED_BYTES`]）；遗留已超上限时新订阅一登记即降级。
+    pub fn subscribe_tracked(
+        &mut self,
+        label: &str,
+        audience: FrameAudience,
+        channel: FrameChannel,
+    ) -> (u64, Option<FrameChannel>) {
+        self.last_sub += 1;
+        let sub = self.last_sub;
+        let at = self.subs.iter().position(|s| s.label == label);
+        if let Some(i) = at {
+            let left = self.subs[i].inflight_bytes;
+            self.orphan(label, left);
+        }
+        let fresh = FrameSub::new(label, sub, audience, channel, self.is_degraded(label));
+        match at {
+            Some(i) => (
+                sub,
+                Some(std::mem::replace(&mut self.subs[i], fresh).channel),
+            ),
             None => {
                 self.subs.push(fresh);
-                None
+                (sub, None)
             }
         }
     }
 
-    /// 摘掉 `label` 的订阅（窗口销毁 / 页面开始重载），交回被摘的 Channel（调用方在锁外丢弃）。
+    /// 摘掉 `label` 的订阅（页面开始重载 / 写失败），交回被摘的 Channel（调用方在锁外丢弃）。没确认的字节记进这扇窗的
+    /// 跨订阅遗留——它们还留在 tauri 的队列里，窗口销毁才清。窗口销毁走 [`Self::forget_window`]。
     pub fn remove(&mut self, label: &str) -> Option<FrameChannel> {
+        let at = self.subs.iter().position(|s| s.label == label)?;
+        let gone = self.subs.remove(at);
+        self.orphan(label, gone.inflight_bytes);
+        Some(gone.channel)
+    }
+
+    /// 窗口销毁：摘掉订阅并清掉这扇窗的跨订阅遗留（tauri 的队列随 webview 一起清；同 label 补建的新窗从零起步）。
+    pub fn forget_window(&mut self, label: &str) -> Option<FrameChannel> {
+        self.orphaned.remove(label);
         let at = self.subs.iter().position(|s| s.label == label)?;
         Some(self.subs.remove(at).channel)
     }
@@ -1190,10 +1521,125 @@ impl FrameChannels {
         self.subs.iter().any(|s| s.label == label)
     }
 
+    /// `label` 这扇窗当前订阅的代次。
+    #[must_use]
+    pub fn sub_of(&self, label: &str) -> Option<u64> {
+        self.subs.iter().find(|s| s.label == label).map(|s| s.sub)
+    }
+
+    /// `label` 这扇窗是否停写中（诊断 / 测试）。
+    #[must_use]
+    pub fn is_stalled(&self, label: &str) -> bool {
+        self.subs.iter().any(|s| s.label == label && s.stalled)
+    }
+
+    /// `label` 这扇窗跨订阅遗留的未确认字节是否已超上限（降级：一条不写，关窗重开才恢复）。
+    #[must_use]
+    pub fn is_degraded(&self, label: &str) -> bool {
+        self.orphaned
+            .get(label)
+            .is_some_and(|o| o.bytes > MAX_ORPHANED_BYTES)
+    }
+
+    /// 渲染层的一次确认（`state-stream-ack`，审阅 A08），不带 resync 请求：见 [`Self::ack_with`]。
+    pub fn ack(&mut self, label: &str, sub: u64, received: u64) -> StreamAck {
+        self.ack_with(label, sub, received, false, Instant::now())
+    }
+
+    /// 渲染层的一次确认（`state-stream-ack`，审阅 A08 / A08 复核）：`sub` 必须是这扇窗当前的订阅、`received` 不得
+    /// 超过已写出的条数；累计确认只扣已确认的那部分。
+    ///
+    /// `resync` 为真（渲染层丢弃过字典 / 分片帧）时先按常规处理 `received`，再对这条订阅置 `need_resync`
+    /// （降级不受理；同一订阅每 [`RESYNC_REQUEST_MIN_INTERVAL`] 至多受理一次，`now` 为请求时刻）。
+    ///
+    /// 结论里要求整份重发的条件（`FrameSub::replay_wanted`）：有待办（停写 / resync / 合并待发），上一份整份重发
+    /// 已确认完（确认越过它的结束序号），在途已降到预算一半以下——每条订阅至多一份未确认完的整份重发。
+    pub fn ack_with(
+        &mut self,
+        label: &str,
+        sub: u64,
+        received: u64,
+        resync: bool,
+        now: Instant,
+    ) -> StreamAck {
+        let Some(s) = self.subs.iter_mut().find(|s| s.label == label) else {
+            return StreamAck::NotSubscribed;
+        };
+        if s.sub != sub {
+            return StreamAck::StaleSub;
+        }
+        if received > s.sent {
+            return StreamAck::OutOfRange;
+        }
+        s.take_ack(received);
+        if resync {
+            s.request_resync(now);
+        }
+        StreamAck::Accepted {
+            resync: s.replay_wanted(),
+        }
+    }
+
+    /// 把 `label` 这扇窗置为停写、待整份重发（渲染进程未响应，审阅 A08）。不重载页面：恢复靠渲染层的心跳确认。
+    /// 这扇窗没有订阅时返回 `false`。
+    pub fn stall(&mut self, label: &str, why: &str) -> bool {
+        match self.subs.iter_mut().find(|s| s.label == label) {
+            Some(s) => {
+                s.stall(why);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// 诊断快照（审阅 A08）：各订阅的确认账与停写 / 降级状态，外加各 label 的跨订阅遗留。
+    #[must_use]
+    pub fn diagnostics(&self) -> Value {
+        let windows: Map<String, Value> = self
+            .subs
+            .iter()
+            .map(|s| {
+                (
+                    s.label.clone(),
+                    serde_json::json!({
+                        "sub": s.sub,
+                        "sent": s.sent,
+                        "acked": s.acked,
+                        "unacked": s.unacked.len(),
+                        "inflightBytes": s.inflight_bytes,
+                        "stalled": s.stalled,
+                        "needResync": s.need_resync,
+                        "replayEnd": s.replay_end,
+                        "resyncPending": s.resync_pending,
+                        "stalls": s.stalls,
+                        "degraded": s.degraded,
+                    }),
+                )
+            })
+            .collect();
+        let orphaned: Map<String, Value> = self
+            .orphaned
+            .iter()
+            .map(|(label, o)| {
+                (
+                    label.clone(),
+                    serde_json::json!({
+                        "bytes": o.bytes,
+                        "degraded": o.bytes > MAX_ORPHANED_BYTES,
+                    }),
+                )
+            })
+            .collect();
+        serde_json::json!({ "windows": windows, "orphaned": orphaned })
+    }
+
     /// 按顺序把一批消息写进各窗的 Channel（[`crate::bus::dispatch`] 在广播锁内调：写出顺序与 seq 同序）。
     ///
-    /// - [`EmitTarget::All`]：写给每个订阅；
-    /// - [`EmitTarget::Window`]：只写给那扇窗的订阅（没有订阅时 `routed[i]` 为假，调用方走事件）；
+    /// - [`EmitTarget::All`]：写给每个订阅，受在途预算约束（审阅 A08）：降级 / 停写中的不写，再写就超预算的就地停写；
+    /// - [`EmitTarget::Window`]：只写给那扇窗的订阅（没有订阅时 `routed[i]` 为假，调用方走事件）。这是
+    ///   `renderer-ready` / 确认触发的整份重发，作为一个整体只在本批第一条前判定一次
+    ///   （[`FrameSub::may_start_replay`]），判定发就整份写完（不看预算）并恢复投递；判定不发也算已接手（不回落事件）。
+    ///   每条订阅至多一份未确认完的整份重发：上一份没确认完时判定不发、合并成一份待发（审阅 A08 复核）；
     /// - 每个订阅按自己的受众挑字节：[`Emit::views`] 里有它的受众就写裁剪版，否则写全量（r10-gaps-b）；
     /// - 不属于状态流的消息（[`StreamKind::from_event`] 认不出）不经 Channel；
     /// - `alive(label)` 为假（窗口已不在）的订阅先整条摘掉；写失败的本批不再写、批末摘掉。
@@ -1206,7 +1652,7 @@ impl FrameChannels {
         if self.subs.is_empty() {
             return out;
         }
-        self.drop_where(|s| !alive(s.label.as_str()), &mut out.dropped);
+        self.drop_where(|s| !alive(s.label.as_str()), &mut out.dropped, false);
         for (i, e) in emits.iter().enumerate() {
             let Some(kind) = StreamKind::from_event(e.channel) else {
                 continue;
@@ -1223,32 +1669,79 @@ impl FrameChannels {
                 EmitTarget::All => {
                     for sub in &mut self.subs {
                         let bytes = bytes_for(&full, &views, sub.audience);
-                        out.sent += usize::from(sub.send(bytes, e.channel));
+                        out.sent += usize::from(sub.send_budgeted(bytes, e.channel));
                     }
                 }
                 EmitTarget::Window(label) => {
                     if let Some(sub) = self.subs.iter_mut().find(|s| s.label == *label) {
-                        let bytes = bytes_for(&full, &views, sub.audience);
-                        let ok = sub.send(bytes, e.channel);
-                        out.sent += usize::from(ok);
-                        out.routed[i] = ok;
+                        let go = if let Some(go) = sub.replay_gate {
+                            go
+                        } else {
+                            let go = sub.may_start_replay();
+                            sub.replay_gate = Some(go);
+                            go
+                        };
+                        if go {
+                            let bytes = bytes_for(&full, &views, sub.audience);
+                            let ok = sub.write(bytes, e.channel, true);
+                            out.sent += usize::from(ok);
+                            out.routed[i] = ok;
+                        } else {
+                            // 停写 / 降级 / 上一份重发没确认完：算作已投——这扇窗不挂事件监听，回落事件只会绕过限流；
+                            // 停写的由 need_resync、合并的由 resync_pending 兜底
+                            out.routed[i] = true;
+                        }
                     }
                 }
             }
         }
-        self.drop_where(|s| s.failed, &mut out.dropped);
+        for sub in &mut self.subs {
+            match sub.replay_gate.take() {
+                Some(true) if !sub.failed => sub.finish_replay(),
+                // 判定不发：清掉这次的请求标记（need_resync / resync_pending 留着），下一次确认再要
+                Some(_) => sub.resync_asked_at = None,
+                None => {}
+            }
+        }
+        self.drop_where(|s| s.failed, &mut out.dropped, true);
         out
     }
 
-    /// 摘掉满足 `pred` 的订阅（保持其余的先后），被摘的 Channel 放进 `into`。
-    fn drop_where(&mut self, pred: impl Fn(&FrameSub) -> bool, into: &mut Vec<FrameChannel>) {
+    /// 摘掉满足 `pred` 的订阅（保持其余的先后），被摘的 Channel 放进 `into`。`orphan` 为真时（写失败）没确认的字节
+    /// 记进跨订阅遗留；窗口已不在的不记（tauri 的队列随 webview 清了，同 label 补建的新窗从零起步）。
+    fn drop_where(
+        &mut self,
+        pred: impl Fn(&FrameSub) -> bool,
+        into: &mut Vec<FrameChannel>,
+        orphan: bool,
+    ) {
         let (gone, keep): (Vec<FrameSub>, Vec<FrameSub>) =
             std::mem::take(&mut self.subs).into_iter().partition(pred);
-        for sub in &gone {
-            tracing::info!("[broadcast] 摘掉窗口 {} 的状态流 Channel", sub.label);
-        }
         self.subs = keep;
-        into.extend(gone.into_iter().map(|s| s.channel));
+        for sub in gone {
+            tracing::info!("[broadcast] 摘掉窗口 {} 的状态流 Channel", sub.label);
+            if orphan {
+                self.orphan(&sub.label, sub.inflight_bytes);
+            }
+            into.push(sub.channel);
+        }
+    }
+
+    /// 把一条作废订阅没确认的字节记到 `label` 名下；首次超过 [`MAX_ORPHANED_BYTES`] 时记一条 ERROR。
+    fn orphan(&mut self, label: &str, bytes: u64) {
+        if bytes == 0 {
+            return;
+        }
+        let entry = self.orphaned.entry(label.to_string()).or_default();
+        entry.bytes = entry.bytes.saturating_add(bytes);
+        if entry.bytes > MAX_ORPHANED_BYTES && !entry.announced {
+            entry.announced = true;
+            tracing::error!(
+                "[broadcast] 窗口 {label} 跨订阅遗留的未确认状态流已达 {} 字节（上限 {MAX_ORPHANED_BYTES}）：\
+                 不再向它写状态流，关窗重开后恢复",
+                entry.bytes
+            );
+        }
     }
 }
 
@@ -2290,6 +2783,702 @@ mod channel_tests {
         let out = table.deliver(&[hotkey], &all_alive);
         assert_eq!(out.routed, vec![false]);
         assert_eq!(out.sent, 0);
+        assert!(got.lock().expect("抓包").is_empty());
+    }
+}
+
+/// 状态流消费者确认与在途预算（审阅 A08）：不起窗口，`Channel::new` 的回调直接抓包 / 计数。
+///
+/// 大消息一律写进只计数的 Channel（[`sink`]），不让抓包把测试内存撑大；单测峰值约 3 份最大载荷（≤ 20 MiB）。
+#[cfg(test)]
+mod stream_ack_tests {
+    use super::{
+        Broadcaster, Emit, EmitTarget, FrameAudience, FrameChannel, FrameChannels, StateFrame,
+        StreamAck, MAX_ORPHANED_BYTES, MAX_UNACKED_BYTES, MAX_UNACKED_MSGS,
+        RESYNC_REQUEST_MIN_INTERVAL, RESYNC_RETRY_ACKS, STATE_CHANNEL,
+    };
+    use crate::test_support::{capture_channel as capture, decode_frames as decoded};
+    use hm_core::ipc::StreamKind;
+    use serde_json::{json, Value};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    const MIB: usize = 1024 * 1024;
+
+    fn frame(seq: i64) -> StateFrame {
+        let Value::Object(state) = json!({
+            "seq": seq,
+            "lang": "zh-CN",
+            "game": { "turn": 1 },
+            "settings": { "a": 1 },
+            "bgPool": null,
+        }) else {
+            unreachable!()
+        };
+        StateFrame::from_state_map(&state)
+    }
+
+    fn dict() -> Arc<str> {
+        Arc::from(r#"{"k":"v"}"#)
+    }
+
+    /// 「窗口都还在」。
+    fn all_alive(_: &str) -> bool {
+        true
+    }
+
+    /// 一条热帧广播（载荷 `{"seq":n}`）。
+    fn hot(n: usize) -> Emit {
+        Emit::all(STATE_CHANNEL, Arc::from(format!(r#"{{"seq":{n}}}"#)))
+    }
+
+    /// 恰好 `len` 字节的 JSON 串载荷（写进 Channel 是 `len + 1` 字节：多 1 字节帧标签）。
+    fn blob(len: usize) -> Arc<str> {
+        let mut s = String::with_capacity(len);
+        s.push('"');
+        s.extend(std::iter::repeat_n('x', len - 2));
+        s.push('"');
+        Arc::from(s)
+    }
+
+    /// 定向给 `label` 的一条热帧（整份重发的形状：`renderer-ready` / 确认触发的补发都是定向消息）。
+    fn replay_to(label: &str, payload: Arc<str>) -> Emit {
+        Emit {
+            target: EmitTarget::Window(label.to_string()),
+            channel: STATE_CHANNEL,
+            payload,
+            views: Vec::new(),
+        }
+    }
+
+    /// 只计数、不留字节的 Channel。
+    fn sink() -> (FrameChannel, Arc<AtomicUsize>) {
+        let writes = Arc::new(AtomicUsize::new(0));
+        let hits = Arc::clone(&writes);
+        let channel = FrameChannel::new(move |_| {
+            hits.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        (channel, writes)
+    }
+
+    /// 前 `ok` 次写成功、之后一律失败的 Channel（渲染进程中途没了）。
+    fn flaky(ok: usize) -> FrameChannel {
+        let calls = AtomicUsize::new(0);
+        FrameChannel::new(move |_| {
+            if calls.fetch_add(1, Ordering::SeqCst) < ok {
+                Ok(())
+            } else {
+                Err(tauri::Error::WindowNotFound)
+            }
+        })
+    }
+
+    /// 按 label 定受众登记，交回代次（被替换的旧 Channel 直接丢弃）。
+    fn join(table: &mut FrameChannels, label: &str, channel: FrameChannel) -> u64 {
+        table
+            .subscribe_tracked(label, FrameAudience::of_label(label), channel)
+            .0
+    }
+
+    /// 这扇窗当前订阅的确认账（[`FrameChannels::diagnostics`]）。
+    fn diag(table: &FrameChannels, label: &str) -> Value {
+        table.diagnostics()["windows"][label].clone()
+    }
+
+    /// 这扇窗跨订阅遗留的账；没有遗留时为 `null`。
+    fn orphaned(table: &FrameChannels, label: &str) -> Value {
+        table.diagnostics()["orphaned"][label].clone()
+    }
+
+    fn accepted(resync: bool) -> StreamAck {
+        StreamAck::Accepted { resync }
+    }
+
+    /// 不确认、一批连发 `n` 条热帧（载荷 `{"seq":1}` 起），交回写出的份数。
+    fn flood(table: &mut FrameChannels, n: usize) -> usize {
+        let emits: Vec<Emit> = (1..=n).map(hot).collect();
+        table.deliver(&emits, &all_alive).sent
+    }
+
+    /// 连发 40 帧不确认：只写出前 32 条（条数预算），第 33 条起停写并记「恢复时整份重发」；停写只记一次
+    /// （`stalls` = 1，告警随之只打一次），停写期间再来的热帧一条不写。字节预算同理：1 MiB 的消息写到第 4 条超 4 MiB。
+    #[test]
+    fn forty_unacked_frames_write_at_most_the_budget_then_stall_once_a08() {
+        assert_eq!(MAX_UNACKED_MSGS, 32);
+        assert_eq!(MAX_UNACKED_BYTES, 4 * MIB as u64);
+        let mut table = FrameChannels::default();
+        let (overlay, got) = capture();
+        join(&mut table, "overlay", overlay);
+        assert_eq!(flood(&mut table, 40), MAX_UNACKED_MSGS);
+        let seqs: Vec<Value> = decoded(&got)
+            .into_iter()
+            .map(|(_, v)| v["seq"].clone())
+            .collect();
+        let want: Vec<Value> = (1..=MAX_UNACKED_MSGS).map(|n| json!(n)).collect();
+        assert_eq!(seqs, want, "写出的是前 32 条，超预算的丢弃");
+        assert!(table.is_stalled("overlay"));
+        let d = diag(&table, "overlay");
+        assert_eq!(d["sent"], json!(32));
+        assert_eq!(d["unacked"], json!(32));
+        assert_eq!(d["needResync"], json!(true));
+        assert_eq!(d["stalls"], json!(1), "40 条里 8 条撞预算，停写只记一次");
+        // 停写期间：再来一批照样不写，也不再记停写
+        assert_eq!(flood(&mut table, 5), 0);
+        assert_eq!(got.lock().expect("抓包").len(), 32);
+        assert_eq!(diag(&table, "overlay")["stalls"], json!(1));
+
+        let mut table = FrameChannels::default();
+        let (panel, writes) = sink();
+        join(&mut table, "panel-deck", panel);
+        let mib = blob(MIB);
+        let emits: Vec<Emit> = (0..5)
+            .map(|_| Emit::all(STATE_CHANNEL, Arc::clone(&mib)))
+            .collect();
+        assert_eq!(table.deliver(&emits, &all_alive).sent, 3);
+        assert_eq!(writes.load(Ordering::SeqCst), 3);
+        assert!(table.is_stalled("panel-deck"));
+        let d = diag(&table, "panel-deck");
+        assert_eq!(d["inflightBytes"], json!(3 * (MIB as u64 + 1)));
+        assert_eq!(d["stalls"], json!(1));
+    }
+
+    /// 累计确认只扣已确认的那部分：发 10 条、确认 4 → 在途 6；重复 / 更旧的确认不弹出、不回退，但都算心跳；
+    /// 确认 10 → 清零。
+    #[test]
+    fn cumulative_ack_releases_only_the_acknowledged_part_a08() {
+        let mut table = FrameChannels::default();
+        let (overlay, got) = capture();
+        let sub = join(&mut table, "overlay", overlay);
+        assert_eq!(flood(&mut table, 10), 10);
+        let lens: Vec<u64> = got
+            .lock()
+            .expect("抓包")
+            .iter()
+            .map(|m| m.len() as u64)
+            .collect();
+        let tail = |from: usize| -> u64 { lens[from..].iter().sum() };
+        assert_eq!(diag(&table, "overlay")["inflightBytes"], json!(tail(0)));
+
+        assert_eq!(table.ack("overlay", sub, 4), accepted(false));
+        let d = diag(&table, "overlay");
+        assert_eq!(d["acked"], json!(4));
+        assert_eq!(d["unacked"], json!(6));
+        assert_eq!(d["inflightBytes"], json!(tail(4)), "只扣前 4 条的字节");
+
+        // 重复确认 / 比已确认还旧的确认：不弹出、不回退
+        assert_eq!(table.ack("overlay", sub, 4), accepted(false));
+        assert_eq!(table.ack("overlay", sub, 2), accepted(false));
+        let d = diag(&table, "overlay");
+        assert_eq!(d["acked"], json!(4));
+        assert_eq!(d["unacked"], json!(6));
+        assert_eq!(d["inflightBytes"], json!(tail(4)));
+        assert_eq!(table.subs[0].acks, 3, "三次确认都算心跳");
+
+        assert_eq!(table.ack("overlay", sub, 10), accepted(false));
+        let d = diag(&table, "overlay");
+        assert_eq!(d["acked"], json!(10));
+        assert_eq!(d["unacked"], json!(0));
+        assert_eq!(d["inflightBytes"], json!(0));
+        assert_eq!(d["stalled"], json!(false));
+    }
+
+    /// 被拒的确认（`state-stream-ack` 回包：`stale-sub` / `out-of-range` / `not-subscribed`）：上一条订阅或 0 代的
+    /// 迟到确认、超过已写出条数的、没订阅的窗口；被拒的不算心跳。
+    #[test]
+    fn acks_from_another_subscription_beyond_sent_or_unsubscribed_are_rejected_a08() {
+        let mut table = FrameChannels::default();
+        let (old, _) = capture();
+        let (new, _) = capture();
+        let first = join(&mut table, "main", old);
+        assert_eq!(first, 1, "代次从 1 起（0 = 宿主不收确认）");
+        let second = join(&mut table, "main", new);
+        assert!(second > first, "同一扇窗重新订阅换新代次");
+        assert_eq!(table.sub_of("main"), Some(second));
+        assert_eq!(table.ack("main", first, 0), StreamAck::StaleSub);
+        assert_eq!(table.ack("main", 0, 0), StreamAck::StaleSub);
+        assert_eq!(
+            table.ack("main", second, 1),
+            StreamAck::OutOfRange,
+            "一条没写"
+        );
+        assert_eq!(flood(&mut table, 2), 2);
+        assert_eq!(table.ack("main", second, 3), StreamAck::OutOfRange);
+        assert_eq!(table.ack("main", second, 2), accepted(false));
+        assert_eq!(table.subs[0].acks, 1, "被拒的确认不算心跳");
+        assert_eq!(table.ack("overlay", second, 0), StreamAck::NotSubscribed);
+        assert!(table.remove("main").is_some());
+        assert_eq!(table.sub_of("main"), None);
+        assert_eq!(table.ack("main", second, 2), StreamAck::NotSubscribed);
+    }
+
+    /// 停写后的确认（含心跳）把在途降到一半（16 条）以下 → 要定向整份重发，紧接的心跳不重复要；调用方锁外
+    /// `push_renderer_ready` 的整份重发按「字典 → 分片 → 热帧」写完（不看预算），need_resync 清掉、恢复常规投递。
+    #[test]
+    fn stalled_window_asks_for_resync_once_inflight_halves_and_replay_resumes_it_a08() {
+        let mut table = FrameChannels::default();
+        let (overlay, got) = capture();
+        let sub = join(&mut table, "overlay", overlay);
+        assert_eq!(flood(&mut table, 40), 32);
+        assert!(table.is_stalled("overlay"));
+        assert_eq!(table.ack("overlay", sub, 15), accepted(false), "在途 17 条");
+        assert_eq!(table.ack("overlay", sub, 16), accepted(true), "在途 16 条");
+        assert_eq!(table.ack("overlay", sub, 16), accepted(false), "不重复要");
+        assert!(table.is_stalled("overlay"), "重发写出之前仍停写");
+        assert_eq!(flood(&mut table, 1), 0);
+
+        let mut b = Broadcaster::new();
+        let out = table.deliver(
+            &b.on_renderer_ready("overlay", &frame(41), &dict()),
+            &all_alive,
+        );
+        assert_eq!(out.routed, vec![true; 3]);
+        assert_eq!(out.sent, 3);
+        let msgs = decoded(&got);
+        assert_eq!(msgs.len(), 35);
+        let kinds: Vec<StreamKind> = msgs[32..].iter().map(|(k, _)| *k).collect();
+        assert_eq!(
+            kinds,
+            vec![StreamKind::I18n, StreamKind::Shard, StreamKind::State]
+        );
+        assert_eq!(msgs[34].1["seq"], json!(41));
+        assert!(!table.is_stalled("overlay"));
+        let d = diag(&table, "overlay");
+        assert_eq!(d["needResync"], json!(false));
+        assert_eq!(d["unacked"], json!(19), "旧的 16 条 + 重发 3 条");
+        assert_eq!(d["stalls"], json!(1));
+        assert_eq!(flood(&mut table, 1), 1, "恢复常规投递");
+        assert_eq!(table.ack("overlay", sub, 36), accepted(false));
+        assert_eq!(diag(&table, "overlay")["unacked"], json!(0));
+    }
+
+    /// 请求过整份重发后又收到 8 次确认仍没发出（重发任务异常退出），就再请求一次。
+    #[test]
+    fn resync_request_repeats_when_no_replay_follows_within_eight_acks_a08() {
+        let mut table = FrameChannels::default();
+        let (overlay, _) = sink();
+        let sub = join(&mut table, "overlay", overlay);
+        flood(&mut table, 40);
+        assert_eq!(table.ack("overlay", sub, 16), accepted(true));
+        for _ in 1..RESYNC_RETRY_ACKS {
+            assert_eq!(table.ack("overlay", sub, 16), accepted(false));
+        }
+        assert_eq!(
+            table.ack("overlay", sub, 16),
+            accepted(true),
+            "第 8 次心跳仍没等到重发：再要一次"
+        );
+        assert_eq!(table.ack("overlay", sub, 16), accepted(false));
+    }
+
+    /// 停写期间（在途还没降到一半）的定向整份重发判定不发，但三条都算已接手、不回落事件（订阅了 Channel 的窗口
+    /// 不挂事件监听，回落只会绕过限流）；常规广播一条不写；没订阅的窗口照旧回落事件。判定不发不留重发请求。
+    #[test]
+    fn stalled_window_swallows_targeted_replay_instead_of_falling_back_to_events_a08() {
+        let mut table = FrameChannels::default();
+        let (overlay, got) = capture();
+        let sub = join(&mut table, "overlay", overlay);
+        flood(&mut table, 40);
+        let mut b = Broadcaster::new();
+        let out = table.deliver(
+            &b.on_renderer_ready("overlay", &frame(41), &dict()),
+            &all_alive,
+        );
+        assert_eq!(out.routed, vec![true; 3], "已接手，调用方不再走事件");
+        assert_eq!(out.sent, 0);
+        assert_eq!(got.lock().expect("抓包").len(), 32);
+        assert!(table.is_stalled("overlay"));
+        assert_eq!(diag(&table, "overlay")["needResync"], json!(true));
+
+        let out = table.deliver(&[hot(42)], &all_alive);
+        assert_eq!(out.routed, vec![false], "全局消息本就不算定向");
+        assert_eq!(out.sent, 0);
+        assert_eq!(got.lock().expect("抓包").len(), 32);
+
+        let out = table.deliver(
+            &b.on_renderer_ready("main", &frame(43), &dict()),
+            &all_alive,
+        );
+        assert_eq!(out.routed, vec![false; 3], "没订阅的窗口回落事件");
+
+        assert_eq!(table.ack("overlay", sub, 16), accepted(true));
+    }
+
+    /// 跨订阅遗留：替换 / 摘掉（页面重载）时旧订阅没确认的字节记到 label 名下，累计超 64 MiB 后新订阅一登记即
+    /// 降级（一条不写、定向的也算已接手、不要重发），页面重载不清；窗口销毁（`forget_window`）才清零。
+    ///
+    /// 每条订阅只留一份 4 MiB 的整份重发没确认（定向补发不看预算），16 份恰过 64 MiB；载荷共用一份，写进只计数的
+    /// Channel，峰值约 12 MiB。
+    #[test]
+    fn orphaned_bytes_across_resubscriptions_degrade_the_window_until_it_is_destroyed_a08() {
+        let snapshot = blob(4 * MIB);
+        let each = snapshot.len() as u64 + 1;
+        assert!(15 * each <= MAX_ORPHANED_BYTES && 16 * each > MAX_ORPHANED_BYTES);
+        let mut table = FrameChannels::default();
+        for round in 0..16u64 {
+            if round % 2 == 1 {
+                // 页面开始重载：先摘（`forget_frame_channel`），再订阅
+                assert!(table.remove("main").is_some());
+            }
+            let (main, writes) = sink();
+            join(&mut table, "main", main);
+            let want = if round == 0 {
+                Value::Null
+            } else {
+                json!(round * each)
+            };
+            assert_eq!(orphaned(&table, "main")["bytes"], want, "第 {round} 轮");
+            assert!(!table.is_degraded("main"));
+            let out = table.deliver(&[replay_to("main", Arc::clone(&snapshot))], &all_alive);
+            assert_eq!(out.sent, 1, "第 {round} 轮");
+            assert_eq!(writes.load(Ordering::SeqCst), 1);
+        }
+
+        let (main, got) = capture();
+        let sub = join(&mut table, "main", main);
+        assert!(table.is_degraded("main"));
+        assert_eq!(
+            orphaned(&table, "main"),
+            json!({ "bytes": 16 * each, "degraded": true })
+        );
+        assert_eq!(diag(&table, "main")["degraded"], json!(true));
+        assert_eq!(table.deliver(&[hot(1)], &all_alive).sent, 0);
+        let mut b = Broadcaster::new();
+        let out = table.deliver(&b.on_renderer_ready("main", &frame(2), &dict()), &all_alive);
+        assert_eq!(out.routed, vec![true; 3], "降级：定向的也算已接手");
+        assert_eq!(out.sent, 0);
+        assert!(got.lock().expect("抓包").is_empty());
+        assert!(table.stall("main", "测试"));
+        assert_eq!(
+            table.ack("main", sub, 0),
+            accepted(false),
+            "降级的窗不要重发"
+        );
+
+        // 页面重载不清遗留
+        assert!(table.remove("main").is_some());
+        let (again, _) = capture();
+        join(&mut table, "main", again);
+        assert!(table.is_degraded("main"));
+
+        // 窗口销毁才清：同 label 补建的新窗从零起步
+        assert!(table.forget_window("main").is_some());
+        assert!(!table.contains("main"));
+        assert!(!table.is_degraded("main"));
+        assert_eq!(orphaned(&table, "main"), Value::Null);
+        let (fresh, got) = capture();
+        join(&mut table, "main", fresh);
+        assert_eq!(diag(&table, "main")["degraded"], json!(false));
+        assert_eq!(table.deliver(&[hot(3)], &all_alive).sent, 1);
+        assert_eq!(decoded(&got).len(), 1);
+    }
+
+    /// 写失败摘掉的订阅：没确认的字节记进遗留；窗口已不在（`alive` 为假）的不记（tauri 的队列随 webview 清了）。
+    #[test]
+    fn failed_writes_orphan_unacked_bytes_but_closed_windows_do_not_a08() {
+        let mut table = FrameChannels::default();
+        join(&mut table, "panel-deck", flaky(2));
+        assert_eq!(table.deliver(&[hot(1), hot(2)], &all_alive).sent, 2);
+        let inflight = diag(&table, "panel-deck")["inflightBytes"].clone();
+        assert_eq!(inflight, json!(2 * (r#"{"seq":1}"#.len() as u64 + 1)));
+        let out = table.deliver(&[hot(3)], &all_alive);
+        assert_eq!(out.sent, 0);
+        assert_eq!(out.dropped.len(), 1);
+        assert!(!table.contains("panel-deck"));
+        assert_eq!(orphaned(&table, "panel-deck")["bytes"], inflight);
+
+        let (opp, _) = capture();
+        join(&mut table, "panel-opp", opp);
+        assert_eq!(table.deliver(&[hot(4)], &all_alive).sent, 1);
+        let alive = |label: &str| label != "panel-opp";
+        let out = table.deliver(&[hot(5)], &alive);
+        assert_eq!(out.dropped.len(), 1);
+        assert_eq!(orphaned(&table, "panel-opp"), Value::Null);
+    }
+
+    /// 环空时单条超过字节上限的消息照样放行（之后再来的才停写）；整份重发的字节不计入停写判定，但计入恢复判定。
+    #[test]
+    fn oversized_message_passes_on_an_empty_ring_and_replay_bytes_do_not_stall_a08() {
+        let mut table = FrameChannels::default();
+        let (overlay, writes) = sink();
+        let sub = join(&mut table, "overlay", overlay);
+        let huge = blob(5 * MIB);
+        assert!(huge.len() as u64 > MAX_UNACKED_BYTES);
+        let huge = Emit::all(STATE_CHANNEL, huge);
+        assert_eq!(table.deliver(&[huge], &all_alive).sent, 1);
+        assert!(!table.is_stalled("overlay"));
+        assert_eq!(table.deliver(&[hot(2)], &all_alive).sent, 0);
+        assert!(table.is_stalled("overlay"));
+        assert_eq!(table.ack("overlay", sub, 1), accepted(true));
+        assert_eq!(writes.load(Ordering::SeqCst), 1);
+
+        // 3 条 1 MiB 常规帧（seq 1..=3）+ 一份 3 MiB 整份重发（seq 4）：在途已超 4 MiB，但不算重发的只有 3 MiB 出头
+        let mut table = FrameChannels::default();
+        let (overlay, writes) = sink();
+        let sub = join(&mut table, "overlay", overlay);
+        let mib = blob(MIB);
+        let frames: Vec<Emit> = (0..3)
+            .map(|_| Emit::all(STATE_CHANNEL, Arc::clone(&mib)))
+            .collect();
+        assert_eq!(table.deliver(&frames, &all_alive).sent, 3);
+        let out = table.deliver(&[replay_to("overlay", blob(3 * MIB))], &all_alive);
+        assert_eq!(out.sent, 1);
+        let inflight = diag(&table, "overlay")["inflightBytes"]
+            .as_u64()
+            .expect("字节数");
+        assert!(inflight > MAX_UNACKED_BYTES, "在途 {inflight} 已超字节上限");
+        assert_eq!(
+            table.deliver(&[hot(5)], &all_alive).sent,
+            1,
+            "重发的字节不计入停写判定"
+        );
+        assert!(!table.is_stalled("overlay"));
+        let one_more = Emit::all(STATE_CHANNEL, Arc::clone(&mib));
+        assert_eq!(table.deliver(&[one_more], &all_alive).sent, 0);
+        assert!(table.is_stalled("overlay"));
+        // 确认前 3 条：剩下的几乎全是重发（3 MiB 出头 > 2 MiB），不到恢复线
+        assert_eq!(table.ack("overlay", sub, 3), accepted(false));
+        assert_eq!(table.ack("overlay", sub, 4), accepted(true));
+        assert_eq!(writes.load(Ordering::SeqCst), 5);
+    }
+
+    /// 整份重发作为整体只在开始前看一次预算：不停写时 40 条定向一次写完；条数照计，之后的常规帧停写。
+    #[test]
+    fn replay_is_judged_once_and_written_whole_but_still_counts_a08() {
+        let mut table = FrameChannels::default();
+        let (overlay, writes) = sink();
+        join(&mut table, "overlay", overlay);
+        let replay: Vec<Emit> = (1..=40)
+            .map(|n| replay_to("overlay", Arc::from(format!(r#"{{"seq":{n}}}"#))))
+            .collect();
+        let out = table.deliver(&replay, &all_alive);
+        assert_eq!(out.sent, 40);
+        assert_eq!(out.routed, vec![true; 40]);
+        assert!(!table.is_stalled("overlay"));
+        assert_eq!(diag(&table, "overlay")["unacked"], json!(40));
+        assert_eq!(table.deliver(&[hot(41)], &all_alive).sent, 0);
+        assert!(table.is_stalled("overlay"));
+        assert_eq!(writes.load(Ordering::SeqCst), 40);
+    }
+
+    /// `stall(label)`（渲染进程未响应）：置停写与 need_resync，重复调用不重复记；停写期间常规广播不写；渲染层恢复
+    /// 后的心跳确认（没有新确认）触发整份重发，重发写完恢复投递。没订阅的窗口返回 `false`。
+    #[test]
+    fn explicit_stall_holds_writes_until_a_heartbeat_ack_triggers_resync_a08() {
+        let mut table = FrameChannels::default();
+        let (overlay, got) = capture();
+        let sub = join(&mut table, "overlay", overlay);
+        assert_eq!(flood(&mut table, 2), 2);
+        assert!(table.stall("overlay", "渲染进程未响应"));
+        assert!(!table.stall("panel-deck", "渲染进程未响应"), "没订阅的窗口");
+        assert!(table.is_stalled("overlay"));
+        let d = diag(&table, "overlay");
+        assert_eq!(d["needResync"], json!(true));
+        assert_eq!(d["stalls"], json!(1));
+        assert!(table.stall("overlay", "渲染进程未响应"));
+        assert_eq!(
+            diag(&table, "overlay")["stalls"],
+            json!(1),
+            "已停写：不重复记"
+        );
+        assert_eq!(flood(&mut table, 3), 0, "停写期间常规广播不写");
+        assert_eq!(table.ack("overlay", sub, 0), accepted(true), "心跳即恢复");
+
+        let mut b = Broadcaster::new();
+        let out = table.deliver(
+            &b.on_renderer_ready("overlay", &frame(9), &dict()),
+            &all_alive,
+        );
+        assert_eq!(out.sent, 3);
+        assert!(!table.is_stalled("overlay"));
+        assert_eq!(diag(&table, "overlay")["needResync"], json!(false));
+        assert_eq!(flood(&mut table, 1), 1);
+        assert_eq!(decoded(&got).len(), 6);
+    }
+
+    /* ───── 审阅 A08 复核：整份重发按订阅合并、未确认期间不叠发；确认可带 resync 请求 ───── */
+
+    /// 给 `label` 定向整份重发一次（字典 → 分片 → 热帧，共 3 条），交回投递结论。
+    fn ready(
+        table: &mut FrameChannels,
+        b: &mut Broadcaster,
+        label: &str,
+        seq: i64,
+    ) -> super::ChannelDelivery {
+        table.deliver(
+            &b.on_renderer_ready(label, &frame(seq), &dict()),
+            &all_alive,
+        )
+    }
+
+    /// 上一份整份重发没确认完时，再来的 `renderer-ready` 不发第二份（算已接手、不回落事件）、只置 pending；停写恢复
+    /// 的心跳确认同样等着；确认越过上一份的结束序号后恰好要一份，发完 pending / need_resync 清掉、记下新的结束序号。
+    #[test]
+    fn unconfirmed_replay_defers_renderer_ready_and_stall_recovery_until_acked_a08r2() {
+        let mut table = FrameChannels::default();
+        let (overlay, got) = capture();
+        let sub = join(&mut table, "overlay", overlay);
+        let mut b = Broadcaster::new();
+        assert_eq!(ready(&mut table, &mut b, "overlay", 1).sent, 3);
+        assert_eq!(diag(&table, "overlay")["replayEnd"], json!(3));
+
+        let out = ready(&mut table, &mut b, "overlay", 2);
+        assert_eq!(out.routed, vec![true; 3], "已接手，调用方不再走事件");
+        assert_eq!(out.sent, 0, "上一份没确认完：不发第二份");
+        assert_eq!(diag(&table, "overlay")["resyncPending"], json!(true));
+        assert_eq!(flood(&mut table, 1), 1, "常规广播照写（seq 4）");
+
+        // 停写恢复路径同样遵守：心跳确认没越过上一份的结束序号就不要
+        assert!(table.stall("overlay", "渲染进程未响应"));
+        assert_eq!(table.ack("overlay", sub, 0), accepted(false), "心跳");
+        assert_eq!(table.ack("overlay", sub, 2), accepted(false));
+        assert_eq!(table.ack("overlay", sub, 3), accepted(true), "越过结束序号");
+        assert_eq!(table.ack("overlay", sub, 3), accepted(false), "不重复要");
+        assert_eq!(diag(&table, "overlay")["replayEnd"], Value::Null);
+
+        assert_eq!(ready(&mut table, &mut b, "overlay", 3).sent, 3);
+        assert!(!table.is_stalled("overlay"));
+        let d = diag(&table, "overlay");
+        assert_eq!(d["resyncPending"], json!(false));
+        assert_eq!(d["needResync"], json!(false));
+        assert_eq!(d["replayEnd"], json!(7));
+        assert_eq!(decoded(&got).len(), 7, "两份重发 + 一条常规帧");
+        assert_eq!(
+            table.ack("overlay", sub, 7),
+            accepted(false),
+            "没有待发的了"
+        );
+        assert_eq!(diag(&table, "overlay")["replayEnd"], Value::Null);
+    }
+
+    /// 一份整份重发没确认完期间连来 5 次重发请求（`renderer-ready` ×3、resync ×2）只合并成一份：确认越过结束序号时
+    /// 要一次，发完之后再确认不再要。
+    #[test]
+    fn five_replay_requests_during_one_unconfirmed_replay_merge_into_one_a08r2() {
+        let mut table = FrameChannels::default();
+        let (overlay, writes) = sink();
+        let sub = join(&mut table, "overlay", overlay);
+        let mut b = Broadcaster::new();
+        let t0 = Instant::now();
+        assert_eq!(ready(&mut table, &mut b, "overlay", 1).sent, 3);
+        for seq in 2..=4 {
+            assert_eq!(
+                ready(&mut table, &mut b, "overlay", seq).sent,
+                0,
+                "seq {seq}"
+            );
+        }
+        assert_eq!(table.ack_with("overlay", sub, 1, true, t0), accepted(false));
+        assert_eq!(
+            table.ack_with("overlay", sub, 2, true, t0 + RESYNC_REQUEST_MIN_INTERVAL),
+            accepted(false),
+            "隔满 2 s 的 resync 受理了，但上一份没确认完：合并"
+        );
+        assert_eq!(writes.load(Ordering::SeqCst), 3);
+        assert_eq!(diag(&table, "overlay")["resyncPending"], json!(true));
+
+        assert_eq!(table.ack("overlay", sub, 3), accepted(true));
+        assert_eq!(table.ack("overlay", sub, 3), accepted(false));
+        assert_eq!(ready(&mut table, &mut b, "overlay", 5).sent, 3);
+        assert_eq!(
+            table.ack("overlay", sub, 6),
+            accepted(false),
+            "合并成的那一份发完就没有待发的了"
+        );
+        assert_eq!(writes.load(Ordering::SeqCst), 6);
+    }
+
+    /// `ack(resync = true)`：先按常规处理 received，再置 need_resync；不停写、常规广播照写；结论里要一份整份重发，
+    /// 重发写完 need_resync 清掉。
+    #[test]
+    fn ack_with_resync_marks_need_resync_and_yields_one_replay_a08r2() {
+        let mut table = FrameChannels::default();
+        let (overlay, got) = capture();
+        let sub = join(&mut table, "overlay", overlay);
+        assert_eq!(flood(&mut table, 2), 2);
+        assert_eq!(
+            table.ack_with("overlay", sub, 2, true, Instant::now()),
+            accepted(true)
+        );
+        let d = diag(&table, "overlay");
+        assert_eq!(d["needResync"], json!(true));
+        assert_eq!(d["unacked"], json!(0), "received 照常处理");
+        assert!(!table.is_stalled("overlay"), "resync 不停写");
+        assert_eq!(table.ack("overlay", sub, 2), accepted(false), "不重复要");
+        assert_eq!(flood(&mut table, 1), 1, "常规广播照写");
+
+        let mut b = Broadcaster::new();
+        assert_eq!(ready(&mut table, &mut b, "overlay", 4).sent, 3);
+        let d = diag(&table, "overlay");
+        assert_eq!(d["needResync"], json!(false));
+        assert_eq!(d["replayEnd"], json!(6));
+        let kinds: Vec<StreamKind> = decoded(&got)[3..].iter().map(|(k, _)| *k).collect();
+        assert_eq!(
+            kinds,
+            vec![StreamKind::I18n, StreamKind::Shard, StreamKind::State]
+        );
+    }
+
+    /// 同一订阅 2 s 内第二次 resync 请求只记 debug、忽略（不报错、不置 need_resync）；满 2 s 再受理。新订阅从零起步。
+    #[test]
+    fn second_resync_request_within_two_seconds_is_ignored_a08r2() {
+        assert_eq!(RESYNC_REQUEST_MIN_INTERVAL, Duration::from_secs(2));
+        let mut table = FrameChannels::default();
+        let (overlay, writes) = sink();
+        let sub = join(&mut table, "overlay", overlay);
+        let mut b = Broadcaster::new();
+        let t0 = Instant::now();
+        assert_eq!(table.ack_with("overlay", sub, 0, true, t0), accepted(true));
+        assert_eq!(ready(&mut table, &mut b, "overlay", 1).sent, 3);
+        assert_eq!(
+            table.ack("overlay", sub, 3),
+            accepted(false),
+            "这份确认完，没有待办"
+        );
+
+        let soon = t0 + RESYNC_REQUEST_MIN_INTERVAL - Duration::from_millis(1);
+        assert_eq!(
+            table.ack_with("overlay", sub, 3, true, soon),
+            accepted(false)
+        );
+        assert_eq!(diag(&table, "overlay")["needResync"], json!(false));
+        assert_eq!(
+            table.ack_with("overlay", sub, 3, true, t0 + RESYNC_REQUEST_MIN_INTERVAL),
+            accepted(true)
+        );
+        assert_eq!(writes.load(Ordering::SeqCst), 3);
+
+        let (again, _) = sink();
+        let fresh = join(&mut table, "overlay", again);
+        assert_eq!(
+            table.ack_with("overlay", fresh, 0, true, soon),
+            accepted(true),
+            "新订阅的限流从零起步"
+        );
+    }
+
+    /// 降级的窗口不受理 resync：不置 need_resync / pending、结论里不要重发；定向补发也一条不写。
+    #[test]
+    fn degraded_window_does_not_accept_resync_a08r2() {
+        let mut table = FrameChannels::default();
+        table.orphan("main", MAX_ORPHANED_BYTES + 1);
+        let (main, got) = capture();
+        let sub = join(&mut table, "main", main);
+        assert!(table.is_degraded("main"));
+        let t0 = Instant::now();
+        assert_eq!(table.ack_with("main", sub, 0, true, t0), accepted(false));
+        let d = diag(&table, "main");
+        assert_eq!(d["needResync"], json!(false));
+        assert_eq!(d["resyncPending"], json!(false));
+        let mut b = Broadcaster::new();
+        let out = ready(&mut table, &mut b, "main", 1);
+        assert_eq!(out.routed, vec![true; 3]);
+        assert_eq!(out.sent, 0);
+        assert_eq!(
+            table.ack_with("main", sub, 0, true, t0 + RESYNC_REQUEST_MIN_INTERVAL),
+            accepted(false)
+        );
         assert!(got.lock().expect("抓包").is_empty());
     }
 }

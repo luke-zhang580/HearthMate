@@ -214,6 +214,9 @@ pub struct DiagnosticsState {
     pub renderer_log: Value,
     /// 最近一次发布的 `arenaDeckFrameStats`（不随 `memReader` 断开而消失；Q6 取证用）
     pub arena_deck_frame_stats: Value,
+    /// 状态流快照（审阅 A08，[`crate::state::FrameChannels::diagnostics`]）：各窗订阅的在途 / 确认账、
+    /// 停写 / 待整份重发 / 降级，外加各窗跨订阅遗留字节。键是窗口 label，值全是计数与布尔，无隐私
+    pub state_stream: Value,
     /// 需要按原文替换的玩家名（本机 BattleTag 等）
     pub known_names: Vec<String>,
 }
@@ -228,12 +231,13 @@ pub fn diagnostics_state_json(state: &DiagnosticsState) -> Value {
         "hs": state.hs,
         "rendererLog": state.renderer_log,
         "arenaDeckFrameStats": state.arena_deck_frame_stats,
+        "stateStream": state.state_stream,
     });
     redact_state_value(raw, &state.known_names)
 }
 
-/// 采一份诊断快照（与 `get-state` 同口径）：数据面与引擎侧锁外先采（S5：引擎只取引擎锁），
-/// `HsVM` 在 `Ctx` 锁内组装。
+/// 采一份诊断快照（与 `get-state` 同口径）：数据面、引擎侧与状态流帧表锁外先采（S5：引擎只取引擎锁；
+/// 帧表锁不在 `Ctx` 锁内取），`HsVM` 在 `Ctx` 锁内组装。
 fn collect_state(ctx: &AppContext, iso: &str) -> Value {
     let data = crate::app::DataPlane::collect(ctx);
     // 限流闸与帧计数都住在上下文 / 存储里（C1-10），锁外先取好
@@ -250,6 +254,8 @@ fn collect_state(ctx: &AppContext, iso: &str) -> Value {
         .engine()
         .read(|e| (e.local_player_name(), e.tracker().opp_vm().name))
         .unwrap_or_default();
+    // 审阅 A08：状态流的在途 / 停写 / 遗留（帧表锁单独取、马上放）
+    let state_stream = ctx.frame_channels().diagnostics();
     let state = ctx.with(|c| {
         let mut known_names: Vec<String> = my_name.into_iter().collect();
         if let Some(opp) = opp_name {
@@ -263,6 +269,7 @@ fn collect_state(ctx: &AppContext, iso: &str) -> Value {
                 .unwrap_or(Value::Null),
             renderer_log,
             arena_deck_frame_stats,
+            state_stream,
             known_names,
         }
     });
@@ -651,6 +658,13 @@ mod tests {
             hs,
             renderer_log: serde_json::json!({ "accepted": 1, "dropped": 2 }),
             arena_deck_frame_stats: serde_json::json!({ "run:nonEmpty:DRAFT": { "frames": 3 } }),
+            state_stream: serde_json::json!({
+                "windows": { "overlay": {
+                    "sub": 2, "sent": 40, "acked": 12, "unacked": 28, "inflightBytes": 65_536,
+                    "stalled": true, "needResync": true, "stalls": 1, "degraded": false,
+                } },
+                "orphaned": { "panel-deck": { "bytes": 4096, "degraded": false } },
+            }),
             known_names: vec!["LocalHero".to_string()],
         };
         let files = write_diagnostics_payload(
@@ -686,6 +700,13 @@ mod tests {
         );
         assert_eq!(v["arenaDeckFrameStats"]["run:nonEmpty:DRAFT"]["frames"], 3);
         assert_eq!(v["rendererLog"]["dropped"], 2);
+        // 审阅 A08：状态流快照只有窗口 label、计数与布尔，原样进包
+        assert_eq!(
+            v["stateStream"]["windows"]["overlay"]["inflightBytes"],
+            65_536
+        );
+        assert_eq!(v["stateStream"]["windows"]["overlay"]["stalled"], true);
+        assert_eq!(v["stateStream"]["orphaned"]["panel-deck"]["bytes"], 4096);
         assert_eq!(v["streamerMode"], false);
         assert_eq!(v["hs"]["playerName"], NAME_PLACEHOLDER);
         assert_eq!(v["hs"]["obsPassword"], "***");
@@ -698,6 +719,27 @@ mod tests {
             format!("read failed for {BATTLE_TAG_PLACEHOLDER} at <HOME>/x")
         );
         assert_eq!(v["hs"]["note"], "url?token=*** color #123456");
+    }
+
+    /// 审阅 A08：诊断快照从上下文的帧表取状态流——停写中的窗口、待整份重发在包里看得见；没有订阅时是空表。
+    #[test]
+    fn collected_state_carries_state_stream_snapshot() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let ctx = crate::context::test_context(dir.path());
+        let empty = super::collect_state(&ctx, "T");
+        assert_eq!(
+            empty["stateStream"],
+            serde_json::json!({ "windows": {}, "orphaned": {} })
+        );
+        let (overlay, _got) = crate::test_support::capture_channel();
+        assert!(ctx.frame_channels().subscribe("overlay", overlay).is_none());
+        assert!(ctx.frame_channels().stall("overlay", "渲染进程未响应"));
+        let v = super::collect_state(&ctx, "T");
+        let w = &v["stateStream"]["windows"]["overlay"];
+        assert_eq!(w["stalled"], true, "{v}");
+        assert_eq!(w["needResync"], true);
+        assert_eq!(w["stalls"], 1);
+        assert_eq!(w["inflightBytes"], 0);
     }
 
     #[test]

@@ -1,13 +1,16 @@
-# hm-ui：渲染层 Rust→WASM 重写的 PoC 骨架（Leptos CSR + trunk；IR2 台账 ir2/raw/C.md §4 / §5.1 批 0 ⑤）。
+# hm-ui：出货的渲染层（Rust→WASM，Leptos CSR + trunk）——主窗（`index.html`）与悬浮层 / 独立面板窗（`overlay.html`）
+# 两窗都由它出货（r13 主窗切 WASM，r15c 悬浮层 / 独立面板切 WASM 并删除 TS 两窗）。缘起是 IR2 台账 ir2/raw/C.md
+# §4 / §5.1 批 0 ⑤ 的 PoC 骨架（r7-wasm0b）。构建经仓库根 `cargo xtask build-ui`（`trunk build`，产物落
+# `crates/hm-ui/dist`），再由 `cargo xtask stage-tauri` 装配进 `dist/tauri`；发布与 CI 的前端构建链都走这两步。
 #
-# 本 crate **不是**根工作区成员（根 Cargo.toml 的 `exclude`），而是自带 `[workspace]` 的独立工作区：
+# 本 crate 仍**不是**根工作区成员（根 Cargo.toml 的 `exclude`），而是自带 `[workspace]` 的独立工作区：
 #   · 根工作区 CI 跑 `cargo clippy/test --locked --workspace`：若 hm-ui 进了 members，Leptos 整棵依赖
-#     会写进根 Cargo.lock（`--locked` 当场失败），没有 wasm32 target / 离线的机器也会因解析不到
-#     依赖而整个工作区编不过——与「不接入现有构建、发布与 CI，产品行为零变化」冲突；
+#     会写进根 Cargo.lock，没有 wasm32 target / 离线的机器也会因解析不到依赖而整个工作区编不过；
 #   · 放在 default-members 之外也不够：`--workspace` 无视 default-members，且依赖解析是整工作区的；
 #   · 用 cfg / target 门控留在 members 里，同样改根 Cargo.lock。
-# 所以选择 exclude + 独立工作区：根工作区的 Cargo.lock、门禁、发布一概不变；hm-ui 自己的 Cargo.lock
-# 在第一次 `trunk build` 时生成（测试代理实测后提交）。批 1 接入正式构建时再决定是否并回根工作区。
+# 所以选择 exclude + 独立工作区：根工作区的 Cargo.lock 与门禁不背 Leptos 依赖树；hm-ui 自带 Cargo.lock
+# （CI 下 build-ui 自动加 `--locked`，锁文件没跟上即红）；它的 fmt / wasm32 clippy / 原生单测在 CI（rust.yml）与本地
+# pre-push 里按 `--manifest-path crates/hm-ui/Cargo.toml` 单独跑。
 #
 # 版本钉死（台账 §4.3「钉死 leptos = "=0.x.y"」）：本机 cargo 缓存里没有任何 leptos 版本，按 crates.io
 # 索引选 0.8 系最新稳定版 0.8.20（2026-06-25 发布；0.9 仍是 beta）。首次构建需联网拉取 Leptos 一系

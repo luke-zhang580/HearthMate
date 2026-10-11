@@ -1,8 +1,8 @@
 //! 整帧状态入口（WASM-BRIEF-w1 §2）：宿主三条状态流 → 合帧 → 按窗口的解码类型解出 → 整帧信号（主窗是
 //! `AppCtx.state`）。
 //!
-//! 合帧语义 [`FrameMerger`] 逐行复刻 TS `tauri/api.ts` 的 `createStateBridge`（主线由
-//! `src/test/tauriBridge.test.ts` 锁定，C3-02 / IR-G-05）：
+//! 合帧语义 [`FrameMerger`] 移植自 TS `tauri/api.ts` 的 `createStateBridge`（TS 期由 `src/test/tauriBridge.test.ts`
+//! 锁定，C3-02 / IR-G-05；两份 TS 已随 r15 删除，现由本模块的原生单测锁定）：
 //! - `state` 热帧按 `seq` 单调去旧；热帧不带低频分片（[`SHARD_KEYS`]）与字典（M-04），交付前把最近
 //!   一份分片合回去；
 //! - `state-shard` / `i18n` 推送不带 seq：到达时按「已知最新 seq + 1」记数据年龄并挂起，随后那条

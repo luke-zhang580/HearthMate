@@ -86,6 +86,9 @@ pub enum CheckFn {
     W29,
     W30,
     W31,
+    AuditA04,
+    AuditA05,
+    AuditA06,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -369,6 +372,25 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: true,
         run: CheckFn::W31,
     },
+    // 审阅 2026-10-11 A04 ~ A06：异步乱序回归，断言正确行为（产品修复合入前红，见 [`super::wmain`]）
+    Check {
+        id: "AUDIT-A04",
+        title: "WASM 主窗笔记乱序保存（审阅 A04）：A 在途时 B 只排队，A 存失败后 B 续发成功，不回滚 B、不亮失败提示，收起再展开仍是 B",
+        needs_settings_schema: false,
+        run: CheckFn::AuditA04,
+    },
+    Check {
+        id: "AUDIT-A05",
+        title: "WASM 卡组库统计错过修订（审阅 A05）：修订 42 的统计在途时推修订 43，旧回包落定后补取 43 并显示其统计",
+        needs_settings_schema: false,
+        run: CheckFn::AuditA05,
+    },
+    Check {
+        id: "AUDIT-A06",
+        title: "WASM 主窗回放快速开关（审阅 A06）：关闭再打开后旧请求的失败回包不覆盖新请求的战报",
+        needs_settings_schema: false,
+        run: CheckFn::AuditA06,
+    },
 ];
 
 impl Smoke {
@@ -428,7 +450,10 @@ impl Smoke {
             | CheckFn::W28
             | CheckFn::W29
             | CheckFn::W30
-            | CheckFn::W31 => self.run_late_check(which).await,
+            | CheckFn::W31
+            | CheckFn::AuditA04
+            | CheckFn::AuditA05
+            | CheckFn::AuditA06 => self.run_late_check(which).await,
         }
     }
 
@@ -455,6 +480,9 @@ impl Smoke {
             CheckFn::W29 => self.w29().await,
             CheckFn::W30 => self.w30().await,
             CheckFn::W31 => self.w31().await,
+            CheckFn::AuditA04 => self.audit_a04().await,
+            CheckFn::AuditA05 => self.audit_a05().await,
+            CheckFn::AuditA06 => self.audit_a06().await,
             other => Err(format!(
                 "run_late_check 收到前段场景 {other:?}（应由 run_check 派发）"
             )),
@@ -624,7 +652,7 @@ impl Smoke {
         let viewports: [((i64, i64), &[&str]); 3] = [
             ((1000, 700), &["top", "shallow", "deep"]),
             ((1000, 2600), &["top", "shallow", "deep"]),
-            ((820, 600), &["top"]),
+            ((820, 520), &["top"]),
         ];
         let mut detail = Vec::new();
         for (scenario, table, ready) in tables {
@@ -1705,8 +1733,9 @@ mod tests {
         // W-09 补强 3 条（w0910：A10-W-14 ~ 16）；再后 r15 删 TS 前补锁 tsport-b 4 条（TSPORT-B-01 ~ 04）；
         // 切默认 WASM 悬浮层前补场景：ovl-pre-1 4 条（A10-W-17 ~ 20）、锁定角标 / 切语言 / 折叠 / 工具弹层 4 条
         // （hb-lock-l5：A10-W-21 ~ 24）、命中矩形 / panic 恢复 4 条（hb-hit-panic：A10-W-25 ~ 28）、台账 D2 探针
-        // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）
-        assert_eq!(CHECKS.len(), 55);
+        // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
+        // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）
+        assert_eq!(CHECKS.len(), 58);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
             11
@@ -1714,9 +1743,11 @@ mod tests {
         assert_eq!(CHECKS[14].id, "IR2-E-12/32");
         assert!(CHECKS[20..36].iter().all(|c| c.id.starts_with("A10-W-")));
         assert!(CHECKS[36..40].iter().all(|c| c.id.starts_with("TSPORT-B-")));
-        assert!(CHECKS[40..].iter().all(|c| c.id.starts_with("A10-W-")));
+        assert!(CHECKS[40..55].iter().all(|c| c.id.starts_with("A10-W-")));
         assert_eq!(CHECKS[52].id, "A10-W-29");
         assert_eq!(CHECKS[53].id, "A10-W-30");
         assert_eq!(CHECKS[54].id, "A10-W-31");
+        let audit: Vec<&str> = CHECKS[55..].iter().map(|c| c.id).collect();
+        assert_eq!(audit, ["AUDIT-A04", "AUDIT-A05", "AUDIT-A06"]);
     }
 }

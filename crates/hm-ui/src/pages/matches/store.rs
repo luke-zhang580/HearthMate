@@ -53,13 +53,164 @@ pub(super) enum IoKind {
 /// 逐回合复盘区的状态（`boardReplay.ts` 的 `BoardReplayState`），按战绩键存。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Board {
-    Loading,
+    /// 在途；`gen` 是这次打开的代次（[`BoardCache::open`] 发号），回包只认同代次（审阅 A06）
+    Loading { gen: u64 },
     Ready {
         vm: Arc<MatchReplayVM>,
         index: usize,
     },
     /// 错误码（`notfound` / `corrupt` / 其余一律「读取失败」）
     Error(String),
+}
+
+/// 复盘 VM 缓存的软上限（审阅 A07）：一份 VM 带整局逐回合快照（双方场面 / 本回合打出 / 战棋阵容）与文字战报，
+/// 长局可到数百 KB；4 份够「来回对照最近几局」，超了先淘汰最久未用且没展开的行。
+pub(super) const BOARD_CACHE_CAP: usize = 4;
+/// 硬上限（审阅 A07 复核）：展开很多行时软上限护不住，超过它连展开中的也按最久未用淘汰，只豁免正在播放 /
+/// 方向键焦点 / 刚打开的那一格；被淘汰的复盘区收起，再点即重新加载（代次保证旧回包不串）。
+pub(super) const BOARD_CACHE_HARD_CAP: usize = 8;
+
+/// 回收 [`BoardCache`] 时的保护名单。
+#[derive(Debug, Default)]
+pub(super) struct BoardGuard {
+    /// 展开中的行：只在软上限 [`BOARD_CACHE_CAP`] 内受保护
+    pub(super) expanded: HashSet<String>,
+    /// 正在自动播放 / 方向键焦点的行：硬上限 [`BOARD_CACHE_HARD_CAP`] 也不淘汰
+    pub(super) pinned: Vec<String>,
+}
+
+impl BoardGuard {
+    fn pinned(&self, key: &str) -> bool {
+        self.pinned.iter().any(|p| p == key)
+    }
+}
+
+/// 逐回合复盘区的页内缓存：战绩键 → [`Board`]，在即「复盘区开着」。
+///
+/// - `next_gen` 是打开代次的单调计数，随底账活整个会话（组件重建、清空都不归零）：收起再开时新请求的代次总比
+///   在途旧请求大，旧回包（失败或成功）都落不进新槽位，也不会把已选回合重置回第 0 个（审阅 A06）；
+/// - `order` 是访问序（越靠后越新）：折叠行不立刻删 VM（重开仍停在原回合），交给软 / 硬上限按最久未用回收；
+///   行刷新后不在当前记录里的键删掉（审阅 A07）；
+/// - `lang` 是缓存对应的界面语言：战报是宿主按当时语言生成的，换语言整体作废（在途回包随槽位一起作废）。
+#[derive(Clone, Debug, Default)]
+pub(super) struct BoardCache {
+    slots: HashMap<String, Board>,
+    order: Vec<String>,
+    next_gen: u64,
+    lang: Option<String>,
+}
+
+impl BoardCache {
+    pub(super) fn get(&self, key: &str) -> Option<&Board> {
+        self.slots.get(key)
+    }
+
+    pub(super) fn contains_key(&self, key: &str) -> bool {
+        self.slots.contains_key(key)
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// 取一格来改（换回合）：同时记为最近使用。
+    pub(super) fn get_mut(&mut self, key: &str) -> Option<&mut Board> {
+        if self.slots.contains_key(key) {
+            self.touch(key);
+        }
+        self.slots.get_mut(key)
+    }
+
+    fn touch(&mut self, key: &str) {
+        self.order.retain(|k| k != key);
+        self.order.push(key.to_owned());
+    }
+
+    /// 打开一格：发新代次并占位 `Loading`、记为最近使用，再按上限回收（刚打开的这格不动）；返回代次。
+    pub(super) fn open(&mut self, key: &str, guard: &BoardGuard) -> u64 {
+        self.next_gen += 1;
+        let gen = self.next_gen;
+        self.slots.insert(key.to_owned(), Board::Loading { gen });
+        self.touch(key);
+        self.trim_by(
+            |k| k == key || guard.expanded.contains(k) || guard.pinned(k),
+            |k| k == key || guard.pinned(k),
+        );
+        gen
+    }
+
+    /// 收起：删格（在途回包随之作废）；返回原先开着没有。
+    pub(super) fn remove(&mut self, key: &str) -> bool {
+        self.order.retain(|k| k != key);
+        self.slots.remove(key).is_some()
+    }
+
+    /// 回包落值：只在槽位仍是这次打开的 `Loading { gen }` 时写入；返回写了没有。
+    pub(super) fn land(&mut self, key: &str, gen: u64, next: Board) -> bool {
+        let Some(slot) = self.slots.get_mut(key) else {
+            return false;
+        };
+        if !matches!(*slot, Board::Loading { gen: g } if g == gen) {
+            return false;
+        }
+        *slot = next;
+        true
+    }
+
+    /// 按上限回收：先把最久未用、没展开也没钉住的淘汰到软上限内；仍超硬上限就连展开中的也按最久未用淘汰，
+    /// 只豁免钉住的。返回删了没有。
+    pub(super) fn trim(&mut self, guard: &BoardGuard) -> bool {
+        self.trim_by(
+            |k| guard.expanded.contains(k) || guard.pinned(k),
+            |k| guard.pinned(k),
+        )
+    }
+
+    fn trim_by(&mut self, soft: impl Fn(&str) -> bool, hard: impl Fn(&str) -> bool) -> bool {
+        let a = self.evict_lru(BOARD_CACHE_CAP, soft);
+        let b = self.evict_lru(BOARD_CACHE_HARD_CAP, hard);
+        a || b
+    }
+
+    fn evict_lru(&mut self, cap: usize, protect: impl Fn(&str) -> bool) -> bool {
+        let mut removed = false;
+        while self.slots.len() > cap {
+            let Some(pos) = self.order.iter().position(|k| !protect(k)) else {
+                break;
+            };
+            let key = self.order.remove(pos);
+            self.slots.remove(&key);
+            removed = true;
+        }
+        removed
+    }
+
+    /// 行刷新后只留当前记录里的键（数据清空 / 换了一代数据时在途回包随槽位作废）；返回删了没有。
+    pub(super) fn retain_rows(&mut self, rows: &[Row]) -> bool {
+        if self.slots.is_empty() {
+            return false;
+        }
+        let live: HashSet<String> = rows.iter().map(|r| row_key(r)).collect();
+        let before = self.slots.len();
+        self.slots.retain(|k, _| live.contains(k));
+        self.order.retain(|k| live.contains(k));
+        self.slots.len() != before
+    }
+
+    /// 对齐界面语言：与上次记下的不同就清空全部格（代次不归零）；返回删了格没有。第一次只记下。
+    pub(super) fn sync_lang(&mut self, lang: &str) -> bool {
+        if self.lang.as_deref() == Some(lang) {
+            return false;
+        }
+        let switched = self.lang.replace(lang.to_owned()).is_some();
+        if !switched || self.slots.is_empty() {
+            return false;
+        }
+        self.slots.clear();
+        self.order.clear();
+        true
+    }
 }
 
 /// 界面订阅的页内状态（对照 TS `st` 中进渲染的部分 + 各分节模块的小状态）。
@@ -98,12 +249,16 @@ pub(super) struct PageStore {
     pub(super) steps: ArcRwSignal<Vec<(String, i64)>>,
     /// 正在自动播放的战绩键
     pub(super) playing: ArcRwSignal<Option<String>>,
-    pub(super) board: ArcRwSignal<HashMap<String, Board>>,
+    pub(super) board: ArcRwSignal<BoardCache>,
     /// 本会话保存过的笔记（乐观更新；TS 直接改缓存里的记录对象）
     pub(super) notes: ArcRwSignal<HashMap<String, String>>,
     /* 页头 / 归档 */
     pub(super) io_msg: ArcRwSignal<Option<(IoKind, String)>>,
     pub(super) archive: ArcRwSignal<Option<Arc<ArchiveSummaryReply>>>,
+    /* 笔记保存提示（审阅 A04） */
+    /// 各行笔记栏的保存提示（记录键 → 提示；无键即不显示）：放在这里而不是组件里，明细行收起再展开、整行重建
+    /// 后照样接得上在途保存的结局
+    pub(super) note_hint: ArcRwSignal<HashMap<String, NoteHint>>,
 }
 
 impl PageStore {
@@ -128,10 +283,11 @@ impl PageStore {
             expanded: ArcRwSignal::new(HashSet::new()),
             steps: ArcRwSignal::new(Vec::new()),
             playing: ArcRwSignal::new(None),
-            board: ArcRwSignal::new(HashMap::new()),
+            board: ArcRwSignal::new(BoardCache::default()),
             notes: ArcRwSignal::new(HashMap::new()),
             io_msg: ArcRwSignal::new(None),
             archive: ArcRwSignal::new(None),
+            note_hint: ArcRwSignal::new(HashMap::new()),
         }
     }
 }
@@ -168,6 +324,8 @@ pub(super) struct Book {
     /// 笔记编辑中被跳过重建的那一行的新内容（[`reuse_unchanged`] 的暂存）：失焦保存成功后由 [`apply_deferred_row`]
     /// 换上；下一次首页刷新整体覆盖
     pub(super) deferred_row: Option<Row>,
+    /// 笔记保存槽（记录键 → [`NoteSlot`]；代次在这里而不在组件里，重挂载不重置，审阅 A04）
+    pub(super) note_slots: HashMap<String, NoteSlot>,
 }
 
 impl Default for Book {
@@ -194,6 +352,7 @@ impl Default for Book {
             archive_seq: 0,
             replay_focus: String::new(),
             deferred_row: None,
+            note_slots: HashMap::new(),
         }
     }
 }
@@ -444,6 +603,174 @@ pub(super) fn apply_deferred_row() {
     });
 }
 
+/* ───────────────────────── 笔记自动保存（审阅 A04） ───────────────────────── */
+
+/// 笔记栏的保存提示（`setNoteHint`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum NoteHint {
+    #[default]
+    None,
+    Saving,
+    Saved,
+    Failed,
+}
+
+/// 一条记录的笔记保存槽（按记录键存于 [`Book::note_slots`]；明细行收起再展开、整行重建都不重置代次）。
+///
+/// 每次失焦保存领一个按键单调递增的代次。同键**串行**：宿主每条命令各占一个阻塞线程，同键两次写抢存储锁的
+/// 先后不保证与发出先后一致（旧值可能后落盘、盖掉新值），所以上一次回包前不发下一次，期间只记最新的待发值，
+/// 回包后合并成一次发出。
+///
+/// 不变式：显示值 = 未失败的最高代次的值（待发 / 在途 / 已成功三者取代次最高）；三者皆空（全部失败或从未保存）
+/// 时回到记录里的值。回包只动自己那一格，旧代次的结局永远盖不过更高代次。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct NoteSlot {
+    /// 最近一次领出的代次（只增不减）
+    gen: u64,
+    /// 已发出、未回包的那一次（同键至多一个）
+    wire: Option<(u64, String)>,
+    /// 在途期间攒下的最新值（只留最后一个）
+    queued: Option<(u64, String)>,
+    /// 最近一次保存成功的值
+    saved: Option<(u64, String)>,
+}
+
+impl NoteSlot {
+    /// 显示值（见不变式）；`None` = 用记录里的。
+    pub(super) fn shown(&self) -> Option<&str> {
+        [&self.queued, &self.wire, &self.saved]
+            .into_iter()
+            .flatten()
+            .max_by_key(|(gen, _)| *gen)
+            .map(|(_, text)| text.as_str())
+    }
+
+    /// 该键最新的代次：「已保存 / 保存失败」提示与其自动收起只认它。
+    pub(super) fn latest(&self) -> u64 {
+        self.gen
+    }
+}
+
+/// [`settle_note`] 的结果。
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct NoteSettled {
+    /// 这次回包是不是该键最新一次保存的结局（只有它能改提示）
+    pub(super) latest: bool,
+    /// 紧接着要发出的 `(代次, 值)`：在途期间攒下的最新值
+    pub(super) next: Option<(u64, String)>,
+}
+
+/// 记一次失焦保存：领新代次；同键没有在途请求时返回要立刻发出的 `(代次, 值)`，否则记作待发（顶掉更早的待发值）
+/// 并返回 `None`。
+pub(super) fn begin_note(slot: &mut NoteSlot, text: String) -> Option<(u64, String)> {
+    slot.gen += 1;
+    let job = (slot.gen, text);
+    if slot.wire.is_some() {
+        slot.queued = Some(job);
+        return None;
+    }
+    slot.wire = Some(job.clone());
+    Some(job)
+}
+
+/// 记一次回包：只动 `gen` 自己那一格（不是在途那一次的回包——不该出现——原样忽略）。成功且比已成功的新才记为
+/// 已成功；失败只丢掉自己，显示值自然落回剩下的最高代次。有待发值时转为在途，交给调用方发出。
+pub(super) fn settle_note(slot: &mut NoteSlot, gen: u64, ok: bool) -> NoteSettled {
+    let text = match slot.wire.take() {
+        Some((wire_gen, text)) if wire_gen == gen => text,
+        other => {
+            slot.wire = other;
+            return NoteSettled {
+                latest: false,
+                next: None,
+            };
+        }
+    };
+    if ok
+        && slot
+            .saved
+            .as_ref()
+            .is_none_or(|(saved_gen, _)| *saved_gen < gen)
+    {
+        slot.saved = Some((gen, text));
+    }
+    let next = slot.queued.take();
+    slot.wire.clone_from(&next);
+    NoteSettled {
+        latest: gen == slot.gen,
+        next,
+    }
+}
+
+/// 失焦保存的入口：记账、把显示值写进 [`PageStore::notes`]、提示「保存中」；返回要立刻发出的请求（见
+/// [`begin_note`]）。
+pub(super) fn note_begin(key: &str, text: String) -> Option<(u64, String)> {
+    let (send, shown) = book(|b| {
+        let slot = b.note_slots.entry(key.to_owned()).or_default();
+        let send = begin_note(slot, text);
+        (send, slot.shown().map(str::to_owned))
+    });
+    publish_note(key, shown);
+    set_note_hint(key, NoteHint::Saving);
+    send
+}
+
+/// 回包入口：记账并改显示值（见 [`settle_note`]）；提示由调用方按 [`NoteSettled::latest`] 定。
+pub(super) fn note_settle(key: &str, gen: u64, ok: bool) -> NoteSettled {
+    let Some((settled, shown)) = book(|b| {
+        let slot = b.note_slots.get_mut(key)?;
+        let settled = settle_note(slot, gen, ok);
+        Some((settled, slot.shown().map(str::to_owned)))
+    }) else {
+        return NoteSettled {
+            latest: false,
+            next: None,
+        };
+    };
+    publish_note(key, shown);
+    settled
+}
+
+/// 该键最新的代次（没保存过为 0）。
+pub(super) fn note_latest(key: &str) -> u64 {
+    book(|b| b.note_slots.get(key).map_or(0, NoteSlot::latest))
+}
+
+/// 把显示值写进本会话的笔记表（`None` = 删键，回到记录里的值）。
+fn publish_note(key: &str, shown: Option<String>) {
+    sto(|s| {
+        s.notes.update(|n| match shown {
+            Some(text) => {
+                n.insert(key.to_owned(), text);
+            }
+            None => {
+                n.remove(key);
+            }
+        });
+    });
+}
+
+/// 这一行笔记栏的保存提示（视图闭包里读即订阅）。
+pub(super) fn note_hint(key: &str) -> NoteHint {
+    sto(|s| {
+        s.note_hint
+            .with(|h| h.get(key).copied().unwrap_or_default())
+    })
+}
+
+/// 改这一行的保存提示（`None` 即删键）。
+pub(super) fn set_note_hint(key: &str, hint: NoteHint) {
+    sto(|s| {
+        s.note_hint.update(|h| {
+            if hint == NoteHint::None {
+                h.remove(key);
+            } else {
+                h.insert(key.to_owned(), hint);
+            }
+        });
+    });
+}
+
 /// 「加载更早」拿回的一页：去掉本地已有的键，拼到最前（`paging.ts`）。
 pub(super) fn prepend_older(cache: &[Row], page: Vec<Row>) -> Vec<Row> {
     let seen: HashSet<String> = cache.iter().map(|r| row_key(r)).collect();
@@ -650,5 +977,126 @@ mod tests {
         assert!(!is_bg_type(None));
         assert!(is_duo_type(Some("GT_BATTLEGROUNDS_DUO")));
         assert!(!is_duo_type(Some("GT_BATTLEGROUNDS")));
+    }
+
+    fn ready() -> Board {
+        Board::Ready {
+            vm: Arc::new(MatchReplayVM::default()),
+            index: 0,
+        }
+    }
+
+    fn guard(expanded: &[&str], pinned: &[&str]) -> BoardGuard {
+        BoardGuard {
+            expanded: expanded.iter().map(|k| (*k).to_owned()).collect(),
+            pinned: pinned.iter().map(|k| (*k).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn board_lru_evicts_oldest_collapsed_first_a07() {
+        let none = BoardGuard::default();
+        let mut cache = BoardCache::default();
+        for k in ["a", "b", "c", "d"] {
+            cache.open(k, &none);
+        }
+        assert_eq!(cache.len(), BOARD_CACHE_CAP);
+        // a 最久未用但仍展开：淘汰下一个没展开的 b
+        let a_open = guard(&["a"], &[]);
+        cache.open("e", &a_open);
+        assert_eq!(cache.len(), BOARD_CACHE_CAP);
+        assert!(cache.contains_key("a"), "展开中的在软上限内不淘汰");
+        assert!(!cache.contains_key("b"), "最久未用且没展开的先走");
+        // 换回合算一次使用：c 记为最新，再开 f 时淘汰 d
+        assert!(cache.get_mut("c").is_some());
+        cache.open("f", &a_open);
+        assert!(!cache.contains_key("d"));
+        for k in ["a", "c", "e", "f"] {
+            assert!(cache.contains_key(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn board_collapse_keeps_turn_until_over_cap_a07() {
+        let mut cache = BoardCache::default();
+        let gen = cache.open("a", &guard(&["a"], &[]));
+        assert!(cache.land("a", gen, ready()));
+        if let Some(Board::Ready { index, .. }) = cache.get_mut("a") {
+            *index = 2;
+        }
+        // 折叠（a 不再展开）后按上限回收：没超软上限，VM 与所在回合都留着
+        assert!(!cache.trim(&BoardGuard::default()));
+        assert!(matches!(
+            cache.get("a"),
+            Some(Board::Ready { index: 2, .. })
+        ));
+    }
+
+    #[test]
+    fn board_hard_cap_evicts_expanded_but_keeps_playing_a07() {
+        let keys: Vec<String> = (0..10).map(|i| format!("k{i}")).collect();
+        let all: Vec<&str> = keys.iter().map(String::as_str).collect();
+        // 十行全展开、复盘全开着；k0 正在播放（也是最久未用的那条）
+        let expanded = guard(&all, &["k0"]);
+        let mut cache = BoardCache::default();
+        let mut gens = Vec::new();
+        for k in &all {
+            gens.push(cache.open(k, &expanded));
+            assert!(cache.len() <= BOARD_CACHE_HARD_CAP, "任何时刻都不超硬上限");
+        }
+        assert_eq!(cache.len(), BOARD_CACHE_HARD_CAP);
+        assert!(cache.contains_key("k0"), "正在播放的那条保留");
+        assert!(cache.contains_key("k9"), "刚打开的那条保留");
+        assert!(
+            !cache.contains_key("k1") && !cache.contains_key("k2"),
+            "超硬上限时展开中的也按最久未用淘汰"
+        );
+        // 被淘汰的展开项：旧回包落不进，再点重新加载用新代次
+        assert!(!cache.land("k1", gens[1], ready()));
+        let again = cache.open("k1", &expanded);
+        assert!(again > gens[9]);
+        assert!(cache.land("k1", again, ready()));
+        assert!(cache.contains_key("k0"));
+        assert_eq!(cache.len(), BOARD_CACHE_HARD_CAP);
+        // 全部折叠后回收到软上限，播放中的仍在
+        assert!(cache.trim(&guard(&[], &["k0"])));
+        assert_eq!(cache.len(), BOARD_CACHE_CAP);
+        assert!(cache.contains_key("k0"));
+    }
+
+    #[test]
+    fn board_lang_switch_clears_and_keeps_gen_a07() {
+        let none = BoardGuard::default();
+        let mut cache = BoardCache::default();
+        assert!(!cache.sync_lang("zh-CN"), "第一次只记下");
+        let g1 = cache.open("a", &none);
+        assert!(!cache.sync_lang("zh-CN"));
+        assert!(cache.contains_key("a"));
+        assert!(cache.sync_lang("en-US"), "换语言清空");
+        assert_eq!(cache.len(), 0);
+        let g2 = cache.open("a", &none);
+        assert!(g2 > g1, "清空不让代次归零");
+        assert!(!cache.land("a", g1, ready()), "换语言前在途的旧回包不落");
+        assert!(cache.land("a", g2, ready()));
+        assert!(!cache.sync_lang("en-US"));
+        assert!(cache.contains_key("a"));
+    }
+
+    #[test]
+    fn board_retain_rows_drops_keys_outside_rows_a07() {
+        let none = BoardGuard::default();
+        let rows = vec![row(Some("r1"), None, 1), row(None, Some("s2"), 2)];
+        let mut cache = BoardCache::default();
+        cache.open("r1", &none);
+        cache.open("source:s2", &none);
+        let g3 = cache.open("r3", &none);
+        assert!(cache.retain_rows(&rows));
+        assert!(cache.contains_key("r1") && cache.contains_key("source:s2"));
+        assert!(!cache.contains_key("r3"), "行集合收缩：多余键删掉");
+        assert!(!cache.land("r3", g3, ready()), "删掉的键在途回包作废");
+        assert!(!cache.retain_rows(&rows), "没删就不通知");
+        // 数据清空：行集合为空，全部作废
+        assert!(cache.retain_rows(&[]));
+        assert_eq!(cache.len(), 0);
     }
 }
