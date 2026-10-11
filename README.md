@@ -266,7 +266,7 @@ cargo xtask verify-restore "%APPDATA%\HearthMate"   # 核对用户数据目录�
 - `.github/workflows/release.yml`：只在 `v*` tag 触发；先断言 tag 所在提交的 CI 作业全部成功，只读作业出 msi + nsis + `SHA256SUMS`，另一个作业建 **draft** Release。
 - `.github/workflows/windows-verify.yml`：Windows 真机上的单测、前端构建与 `HmReader.exe` 证据产物（手动 / 每周定时 / `v*` 标签）；不替代每次 PR 的 Ubuntu 门禁。
 - 本地 pre-push 钩子（不强制）：`git config core.hooksPath scripts/githooks` 启用后每次 push 前跑 `cargo xtask pre-push`（fmt → clippy 含 hm-ui wasm32 → lint-attrs → de-npm-check 去 npm 判据 → mod-cycles `--check` 模块环棘轮 → i18n-audit → golden-diff `--audit --full` → notices `--check` → `min-tests --run` 用例数下限）；`git push --no-verify` 可跳过一次；`scripts/pre-push.sh` 也可手动运行。共享开发机上先 `export HM_HEAVY=<全机锁脚本>`，重型步骤各自经它排锁。
-- 去 npm 进度：`cargo xtask de-npm-check` 列出仍受控的 `*.ts` / `*.mjs` / `package*.json` / `tsconfig*.json` 与工作流里的 npm 调用，全部为 0 才算完成（r15 去 npm 后应为 0）。
+- 去 npm 进度：`cargo xtask de-npm-check` 列出仍受控的 `*.ts` / `*.mjs` / `*.js` / `*.cjs` / `package*.json` / `tsconfig*.json` / JS 锁文件（运行期 JS 白名单 `crates/hm-ui/boot.js`、`crates/hm-browser/assets/tauri-mock.js` 除外，白名单文件被删报「白名单过期」）与工作流里的 npm / npx / pnpm / yarn / bun / `node <参数>` 调用，全部为 0 才算完成（r15 去 npm 后应为 0）。
 
 ### 更新检查源
 
