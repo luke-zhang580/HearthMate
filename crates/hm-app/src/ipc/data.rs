@@ -1064,6 +1064,7 @@ fn restore_backup_blocking(dir: &std::path::Path, user_data: &std::path::Path) -
         &hm_data::fs::backup::BACKUP_USER_DATA_FILES,
         dir,
         user_data,
+        &hm_data::restore_checks::body_checkers(),
     ) {
         Ok(names) if names.is_empty() => RestoreDataReply::failed("empty"),
         Ok(names) => {

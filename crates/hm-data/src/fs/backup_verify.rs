@@ -34,7 +34,9 @@
 //!   `replay_wal` / `parse_match_archive_lines` 跳过**任何**坏行（不只是尾部半行），校验同样只数不拒，跳过的
 //!   坏行数记进 [`BackupVerdict::skipped_lines`]（`stage_restore` 写 warn 日志）；判定用的是读取器自己的解析器
 //!   （`matches::store::wal_line_is_valid` / `decklib::deck_wal_line_is_valid` /
-//!   `matches::archive::parse_match_archive_line`）。例外：**有非空白字节却一行合法记录都没有** → 拒绝
+//!   `matches::archive::parse_match_archive_line`），经 [`BodyCheckers`] 由调用方注入——那几个读取器所在的
+//!   模块本身依赖 `fs`，这里直接引用就成了模块环（`cargo xtask mod-cycles`），生产组装在顶层模块
+//!   `restore_checks`。例外：**有非空白字节却一行合法记录都没有** → 拒绝
 //!   （整份坏掉的日志不能当「空数据」恢复成功）。
 //! - `http-overlay.token` 与整树文件只靠摘要（无摘要路径下不核）。
 //!
@@ -80,6 +82,21 @@ pub const BACKUP_LINE_FILES: [&str; 3] = [
     "decks.json.wal",
     "matches.archive.jsonl",
 ];
+
+/// 日志 / 归档的逐行判定器（正文校验与读取器同口径，见模块头）。
+///
+/// 读取器在战绩 / 卡组库存储里，那两个模块本身依赖 `fs`；`fs` 若反过来直接引用它们就成了模块环
+/// （`cargo xtask mod-cycles`），所以由调用方注入。生产组装是 `hm_data::restore_checks::body_checkers()`。
+#[derive(Debug, Clone, Copy)]
+pub struct BodyCheckers {
+    /// `matches.json.wal` 的一行是否合法（战绩 WAL 读取器 `replay_wal` 的逐行解析）。
+    pub match_wal_line: fn(&str) -> bool,
+    /// `decks.json.wal` 的一行是否合法；第二参是当前毫秒时间戳（同读取器传给卡组库 WAL 解析的 `now_ms`）。
+    pub deck_wal_line: fn(&str, i64) -> bool,
+    /// `matches.archive.jsonl` 的一行原始字节（已去 `\r`、非空白）能否解析出一条战绩
+    /// （归档读取器 `parse_match_archive_lines` 的逐行解析）。
+    pub archive_line: fn(&[u8]) -> bool,
+}
 
 /// 备份包为什么不能用于恢复。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -319,7 +336,7 @@ fn now_ms() -> i64 {
 }
 
 /// 按读取器口径数一份日志 / 归档：`(合法行, 坏行)`。空白行两边都不算（读取器同样略过）。
-fn count_lines(name: &str, bytes: &[u8]) -> (usize, usize) {
+fn count_lines(name: &str, bytes: &[u8], checkers: &BodyCheckers) -> (usize, usize) {
     let (mut good, mut bad) = (0usize, 0usize);
     if name == "matches.archive.jsonl" {
         // 与 `parse_match_archive_lines` 同一切法：按 '\n' 切、去 '\r'、空白行略过、逐行有损解码
@@ -328,7 +345,7 @@ fn count_lines(name: &str, bytes: &[u8]) -> (usize, usize) {
             if raw.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
-            if crate::matches::archive::parse_match_archive_line(raw).is_some() {
+            if (checkers.archive_line)(raw) {
                 good += 1;
             } else {
                 bad += 1;
@@ -347,9 +364,9 @@ fn count_lines(name: &str, bytes: &[u8]) -> (usize, usize) {
             continue;
         }
         let ok = if name == "decks.json.wal" {
-            crate::decklib::deck_wal_line_is_valid(line, now)
+            (checkers.deck_wal_line)(line, now)
         } else {
-            crate::matches::store::wal_line_is_valid(line)
+            (checkers.match_wal_line)(line)
         };
         if ok {
             good += 1;
@@ -364,7 +381,8 @@ fn count_lines(name: &str, bytes: &[u8]) -> (usize, usize) {
 ///
 /// - `backup_dir`：备份包原目录（只从这里读 `manifest.json`，它不进暂存）；
 /// - `names`：调用方要恢复的白名单文件名（清单里白名单外的文件——如 pre-restore 包带的归档索引——不核）；
-/// - `staged_files`：实际暂存了的白名单文件；`staged_tree_files`：实际暂存了的整树文件（POSIX 相对路径）。
+/// - `staged_files`：实际暂存了的白名单文件；`staged_tree_files`：实际暂存了的整树文件（POSIX 相对路径）；
+/// - `checkers`：日志 / 归档的逐行判定器（见 [`BodyCheckers`]）。
 ///
 /// # Errors
 /// 不通过返回 [`FsError::BackupInvalid`]；读清单 / 暂存副本的 I/O 失败返回 [`FsError::Io`]。
@@ -374,6 +392,7 @@ pub fn verify_staged_backup(
     names: &[&str],
     staged_files: &[String],
     staged_tree_files: &[String],
+    checkers: &BodyCheckers,
 ) -> Result<BackupVerdict, FsError> {
     // 清单本身读不懂一律拒绝；读懂了但没有摘要（无 / 空 entries）走无摘要兼容路径
     let manifest = read_manifest(backup_dir)?.filter(|m| !m.entries.is_empty());
@@ -424,7 +443,7 @@ pub fn verify_staged_backup(
             }
         }
         if line_body {
-            let (good, bad) = count_lines(name, &bytes);
+            let (good, bad) = count_lines(name, &bytes, checkers);
             if good == 0 && bad > 0 {
                 return Err(body_defect(
                     name,

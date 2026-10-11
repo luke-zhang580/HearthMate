@@ -101,4 +101,5 @@ pub mod matches;
 pub mod meta;
 pub mod net;
 pub mod quality;
+pub mod restore_checks;
 mod unknown_fields;

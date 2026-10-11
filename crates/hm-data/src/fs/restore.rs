@@ -57,7 +57,7 @@ use super::backup::{
     backup_copy_user_data_files, backup_copy_user_data_tree, backup_join, backups_dir,
     publish_backup, BACKUP_USER_DATA_FILES, BACKUP_USER_DATA_TREES,
 };
-use super::backup_verify::verify_staged_backup;
+use super::backup_verify::{verify_staged_backup, BodyCheckers};
 use super::FsError;
 
 /// 暂存目录（相对 userData）。
@@ -292,6 +292,8 @@ fn write_marker(user_data: &Path, marker: &RestoreMarker) -> Result<(), FsError>
 ///
 /// 写标记前先校验暂存副本（审阅 A01，[`verify_staged_backup`]）：清单摘要 / 正文不通过返回
 /// [`FsError::BackupInvalid`]，不留标记、不留暂存——损坏或不完整的备份不会在下次启动被换入。
+/// `checkers` 是日志 / 归档的逐行判定器（[`BodyCheckers`]，原样透传给校验；生产用
+/// `hm_data::restore_checks::body_checkers()`）。
 ///
 /// # Errors
 /// 复制、校验或写标记失败；失败时暂存目录与标记都已清掉（userData 未动）。
@@ -299,6 +301,7 @@ pub fn stage_restore(
     names: &[&str],
     backup_dir: &Path,
     user_data: &Path,
+    checkers: &BodyCheckers,
 ) -> Result<Vec<String>, FsError> {
     let staging = staging_dir(user_data);
     remove_file_if_present(&marker_path(user_data))?;
@@ -318,7 +321,8 @@ pub fn stage_restore(
         }
         // A01：校验暂存副本（换入的就是这里验过的字节），不通过不写标记；
         // 放在判空之前——清单列了文件、备份里却一个都没有，是「不完整」而不是「空」
-        let verdict = verify_staged_backup(backup_dir, &staging, names, &files, &tree_files)?;
+        let verdict =
+            verify_staged_backup(backup_dir, &staging, names, &files, &tree_files, checkers)?;
         if files.is_empty() && trees.is_empty() {
             return Ok(Vec::new());
         }
@@ -693,6 +697,11 @@ mod tests {
     use super::super::backup::discover_backup_dirs;
     use super::*;
 
+    /// 生产同款的逐行判定器（`restore_checks` 组装，见 [`BodyCheckers`]）。
+    fn checkers() -> BodyCheckers {
+        crate::restore_checks::body_checkers()
+    }
+
     fn write(dir: &Path, name: &str, text: &str) {
         fs::create_dir_all(dir).expect("mkdir");
         fs::write(dir.join(name), text).expect("write");
@@ -726,7 +735,7 @@ mod tests {
     #[test]
     fn staging_leaves_user_data_untouched() {
         let (_root, ud, bk) = fixture();
-        let staged = stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        let staged = stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         assert_eq!(staged, vec!["matches.json", "decks.json"]);
         assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"));
         assert_eq!(read(&ud, "matches.json.wal").as_deref(), Some("old-wal"));
@@ -744,7 +753,9 @@ mod tests {
         let (root, ud, _bk) = fixture();
         let empty = root.path().join("empty");
         fs::create_dir_all(&empty).expect("mkdir");
-        assert!(stage_restore(&NAMES, &empty, &ud).expect("暂存").is_empty());
+        assert!(stage_restore(&NAMES, &empty, &ud, &checkers())
+            .expect("暂存")
+            .is_empty());
         assert!(!ud.join(RESTORE_MARKER_FILE).exists());
         assert!(!ud.join(RESTORE_STAGING_DIR).exists());
     }
@@ -754,7 +765,7 @@ mod tests {
     #[test]
     fn apply_swaps_in_and_keeps_previous() {
         let (_root, ud, bk) = fixture();
-        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         let out = apply_pending_restore(&ud).expect("换入");
         let RestoreOutcome::Applied {
             files,
@@ -808,7 +819,7 @@ mod tests {
     #[test]
     fn failed_swap_rolls_back_to_the_original() {
         let (_root, ud, bk) = fixture();
-        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         // 让第二个文件的暂存副本凭空消失 → 改名失败
         fs::remove_file(ud.join(RESTORE_STAGING_DIR).join("decks.json")).expect("删暂存");
         assert!(
@@ -832,7 +843,7 @@ mod tests {
     #[test]
     fn interrupted_swap_resumes_cleanly() {
         let (_root, ud, bk) = fixture();
-        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         let rb = ud.join(RESTORE_ROLLBACK_DIR);
         fs::create_dir_all(&rb).expect("mkdir");
         fs::rename(ud.join("matches.json"), rb.join("matches.json")).expect("挪原件");
@@ -875,7 +886,7 @@ mod tests {
     fn transient_swap_failure_keeps_staging_and_retries_next_start() {
         use std::os::unix::fs::PermissionsExt;
         let (_root, ud, bk) = fixture();
-        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         let staging = ud.join(RESTORE_STAGING_DIR);
         // 暂存目录只读：从里面改名出去必失败（EACCES，可重试的那一类）
         fs::set_permissions(&staging, fs::Permissions::from_mode(0o500)).expect("chmod");
@@ -921,7 +932,7 @@ mod tests {
     #[test]
     fn deferred_session_data_is_published_as_a_pre_restore_backup() {
         let (_root, ud, bk) = fixture();
-        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         let staging = ud.join(RESTORE_STAGING_DIR);
         // 瞬时故障：第二个文件的暂存副本暂时不在 → 换入失败并延期
         fs::rename(staging.join("decks.json"), ud.join("decks.json.aside")).expect("挪开");
@@ -953,7 +964,7 @@ mod tests {
         );
         assert!(pkg.join("manifest.json").is_file());
         // 再做一次恢复：这份包不会被删
-        stage_restore(&NAMES, &bk, &ud).expect("再暂存");
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("再暂存");
         assert!(matches!(
             apply_pending_restore(&ud).expect("再换入"),
             RestoreOutcome::Applied { .. }
@@ -973,7 +984,7 @@ mod tests {
             "matches.json",
             "legacy-previous",
         );
-        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         assert!(matches!(
             apply_pending_restore(&ud).expect("换入"),
             RestoreOutcome::Applied { .. }
@@ -996,7 +1007,7 @@ mod tests {
         write(&bk.join("skins").join("a"), "bg.png", "new-bg");
         write(&ud.join("skins").join("a"), "bg.png", "old-bg");
         write(&ud.join("skins"), "index.json", "old-index");
-        let staged = stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        let staged = stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         assert!(staged.iter().any(|n| n == "skins"), "{staged:?}");
         assert_eq!(
             read(&ud.join("skins").join("a"), "bg.png").as_deref(),
@@ -1034,7 +1045,7 @@ mod tests {
         let (_root, ud, bk) = fixture();
         write(&bk.join("skins").join("a"), "bg.png", "new-bg");
         write(&ud.join("skins").join("a"), "bg.png", "old-bg");
-        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         // 暂存的整树凭空消失 → 换入这一步失败
         fs::remove_dir_all(ud.join(RESTORE_STAGING_DIR).join("skins")).expect("删暂存树");
         assert!(matches!(
@@ -1053,7 +1064,7 @@ mod tests {
     #[test]
     fn marker_without_trees_field_still_applies() {
         let (_root, ud, bk) = fixture();
-        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         let text = fs::read_to_string(ud.join(RESTORE_MARKER_FILE)).expect("读标记");
         assert!(!text.contains("trees"), "没有整树时不写这个字段：{text}");
         assert!(matches!(
@@ -1066,7 +1077,7 @@ mod tests {
     #[test]
     fn swap_gives_up_after_max_attempts() {
         let (_root, ud, bk) = fixture();
-        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         // 暂存副本凭空消失：每次都失败（永久故障）
         fs::remove_file(ud.join(RESTORE_STAGING_DIR).join("decks.json")).expect("删暂存");
         for n in 1..RESTORE_MAX_ATTEMPTS {
@@ -1100,7 +1111,7 @@ mod tests {
         let (_root, ud, bk) = fixture();
         fs::set_permissions(bk.join("matches.json"), fs::Permissions::from_mode(0o444))
             .expect("chmod");
-        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         apply_pending_restore(&ud).expect("换入");
         let mode = fs::metadata(ud.join("matches.json"))
             .expect("stat")
@@ -1122,7 +1133,7 @@ mod tests {
             "settings.json",
             "store-versions.json",
         ];
-        stage_restore(&names, &bk, &ud).expect("暂存");
+        stage_restore(&names, &bk, &ud, &checkers()).expect("暂存");
         let RestoreOutcome::Applied {
             displaced,
             previous_dir,
@@ -1148,7 +1159,7 @@ mod tests {
         let (_root2, ud2, bk2) = fixture();
         write(&ud2, "store-versions.json", r#"{"matches":2}"#);
         write(&bk2, "store-versions.json", r#"{"matches":1}"#);
-        stage_restore(&names, &bk2, &ud2).expect("暂存");
+        stage_restore(&names, &bk2, &ud2, &checkers()).expect("暂存");
         apply_pending_restore(&ud2).expect("换入");
         assert_eq!(
             read(&ud2, "store-versions.json").as_deref(),
@@ -1186,7 +1197,7 @@ mod tests {
             MATCH_CLEAR_JOURNAL_FILE,
             &serde_json::json!({ "v": 1, "phase": "mutating", "snapshotBackup": copy }).to_string(),
         );
-        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         let RestoreOutcome::Applied {
             displaced,
             previous_dir,
@@ -1228,7 +1239,7 @@ mod tests {
             r#"{"v":1,"phase":"mutating"}"#,
         );
         write(&ud, "matches.json.clear-restore-1", "[]");
-        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         assert!(matches!(
             apply_pending_restore(&ud).expect("换入"),
             RestoreOutcome::Applied { .. }
@@ -1259,7 +1270,7 @@ mod tests {
         assert!(copied.iter().any(|n| n == "replays/a.log.gz"), "{copied:?}");
         let ud = root.path().join("new-machine");
         fs::create_dir_all(&ud).expect("mkdir");
-        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &pkg, &ud).expect("暂存");
+        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &pkg, &ud, &checkers()).expect("暂存");
         assert!(staged.iter().any(|n| n == "replays"), "{staged:?}");
         assert!(matches!(
             apply_pending_restore(&ud).expect("换入"),
@@ -1282,7 +1293,7 @@ mod tests {
         let (_root, ud, bk) = fixture();
         write(&bk.join("replays"), "a.log.gz", "gz-a");
         write(&ud.join("replays"), "b.log.gz", "gz-b");
-        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud, &checkers()).expect("暂存");
         let RestoreOutcome::Applied {
             files,
             previous_dir,
@@ -1334,7 +1345,7 @@ mod tests {
         let ud = root.path().join("userData");
         write(&ud, "matches.json", "old-matches");
         write(&ud.join("replays"), "b.log.gz", "gz-b");
-        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &pkg, &ud).expect("暂存");
+        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &pkg, &ud, &checkers()).expect("暂存");
         assert!(staged.iter().any(|n| n == "replays"), "{staged:?}");
         let RestoreOutcome::Applied { previous_dir, .. } =
             apply_pending_restore(&ud).expect("换入")
@@ -1361,7 +1372,7 @@ mod tests {
     fn restoring_a_backup_without_replays_keeps_current_replays() {
         let (_root, ud, bk) = fixture();
         write(&ud.join("replays"), "b.log.gz", "gz-b");
-        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud, &checkers()).expect("暂存");
         let RestoreOutcome::Applied { files, .. } = apply_pending_restore(&ud).expect("换入")
         else {
             panic!("应已换入");
@@ -1391,7 +1402,7 @@ mod tests {
         write(&ud, "matches.json", "old-matches");
         write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
         write(&bk, "matches.json", r#"["new-matches"]"#);
-        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud, &checkers()).expect("暂存");
         assert_eq!(
             read(&ud, PENDING_MATCHES_FILE).as_deref(),
             Some(OLD_PENDING),
@@ -1448,7 +1459,7 @@ mod tests {
         write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
         write(&bk, "matches.json", r#"["new-matches"]"#);
         write(&bk, PENDING_MATCHES_FILE, NEW_PENDING);
-        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud, &checkers()).expect("暂存");
         let RestoreOutcome::Applied {
             files,
             displaced,
@@ -1482,7 +1493,7 @@ mod tests {
         write(&ud, "matches.json", "old-matches");
         write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
         write(&bk, "settings.json", r#"{"new":"settings"}"#);
-        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud, &checkers()).expect("暂存");
         let RestoreOutcome::Applied { displaced, .. } = apply_pending_restore(&ud).expect("换入")
         else {
             panic!("应已换入");
@@ -1499,7 +1510,7 @@ mod tests {
     #[test]
     fn corrupt_marker_is_discarded() {
         let (_root, ud, bk) = fixture();
-        stage_restore(&NAMES, &bk, &ud).expect("暂存");
+        stage_restore(&NAMES, &bk, &ud, &checkers()).expect("暂存");
         fs::write(ud.join(RESTORE_MARKER_FILE), "{not json").expect("写坏");
         assert!(matches!(
             apply_pending_restore(&ud).expect("丢弃"),
@@ -1587,7 +1598,7 @@ mod tests {
     /// 不留标记、不留暂存，下次启动也没有可换入的东西。
     fn assert_rejected(bk: &Path, ud: &Path) -> BackupDefect {
         let before = snapshot(ud);
-        let err = stage_restore(&BACKUP_USER_DATA_FILES, bk, ud).expect_err("应拒绝");
+        let err = stage_restore(&BACKUP_USER_DATA_FILES, bk, ud, &checkers()).expect_err("应拒绝");
         let FsError::BackupInvalid(defect) = err else {
             panic!("应是校验失败而不是 IO：{err:?}");
         };
@@ -1607,7 +1618,7 @@ mod tests {
     fn a01_published_backup_is_verified_and_applied() {
         let (root, ud, src) = a01_fixture();
         let bk = published(root.path(), &src);
-        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud, &checkers()).expect("暂存");
         assert!(staged.contains(&"decks.json.wal".to_string()), "{staged:?}");
         assert!(staged.contains(&"skins".to_string()), "{staged:?}");
         assert!(matches!(
@@ -1713,11 +1724,12 @@ mod tests {
         manifest.as_object_mut().expect("对象").remove("entries");
         fs::write(&path, manifest.to_string()).expect("写");
         let names = vec!["matches.json".to_string(), "decks.json".to_string()];
-        let verdict = verify_staged_backup(&bk, &bk, &BACKUP_USER_DATA_FILES, &names, &[])
-            .expect("无摘要也通过");
+        let verdict =
+            verify_staged_backup(&bk, &bk, &BACKUP_USER_DATA_FILES, &names, &[], &checkers())
+                .expect("无摘要也通过");
         assert!(verdict.legacy);
         assert_eq!(verdict.digests_checked, 0);
-        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud, &checkers()).expect("暂存");
         assert!(matches!(
             apply_pending_restore(&ud).expect("换入"),
             RestoreOutcome::Applied { .. }
@@ -1731,8 +1743,15 @@ mod tests {
         let names: Vec<String> = ["matches.json", "decks.json", "decks.json.wal"]
             .map(str::to_string)
             .to_vec();
-        let verdict = verify_staged_backup(&src, &src, &BACKUP_USER_DATA_FILES, &names, &[])
-            .expect("旧备份正文合法");
+        let verdict = verify_staged_backup(
+            &src,
+            &src,
+            &BACKUP_USER_DATA_FILES,
+            &names,
+            &[],
+            &checkers(),
+        )
+        .expect("旧备份正文合法");
         assert!(verdict.legacy);
         assert_eq!(
             verdict.skipped_lines,
@@ -1849,8 +1868,15 @@ mod tests {
         let mut trees: Vec<String> = ["replays/a.log.gz", "skins/a/bg.png"]
             .map(str::to_string)
             .to_vec();
-        let verdict = verify_staged_backup(&src, &src, &BACKUP_USER_DATA_FILES, &[], &trees)
-            .expect("无清单旧备份通过");
+        let verdict = verify_staged_backup(
+            &src,
+            &src,
+            &BACKUP_USER_DATA_FILES,
+            &[],
+            &trees,
+            &checkers(),
+        )
+        .expect("无清单旧备份通过");
         assert!(verdict.legacy);
         assert_eq!(verdict.digests_checked, 0);
 
@@ -1860,11 +1886,12 @@ mod tests {
         manifest["entries"] = serde_json::json!([]);
         set_manifest(&bk, &manifest);
         trees.push("replays/x.log.gz".to_string());
-        let verdict = verify_staged_backup(&bk, &bk, &BACKUP_USER_DATA_FILES, &[], &trees)
-            .expect("空 entries 按无摘要通过");
+        let verdict =
+            verify_staged_backup(&bk, &bk, &BACKUP_USER_DATA_FILES, &[], &trees, &checkers())
+                .expect("空 entries 按无摘要通过");
         assert!(verdict.legacy);
 
-        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &src, &ud).expect("暂存");
+        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &src, &ud, &checkers()).expect("暂存");
         assert!(staged.contains(&"replays".to_string()), "{staged:?}");
         assert!(matches!(
             apply_pending_restore(&ud).expect("换入"),
@@ -1894,11 +1921,18 @@ mod tests {
         let trees: Vec<String> = ["replays/a.log.gz", "skins/a/bg.png"]
             .map(str::to_string)
             .to_vec();
-        let verdict = verify_staged_backup(&bk, &bk, &BACKUP_USER_DATA_FILES, &files, &trees)
-            .expect("真实备份通过");
+        let verdict = verify_staged_backup(
+            &bk,
+            &bk,
+            &BACKUP_USER_DATA_FILES,
+            &files,
+            &trees,
+            &checkers(),
+        )
+        .expect("真实备份通过");
         assert!(!verdict.legacy);
         assert_eq!(verdict.digests_checked, files.len() + trees.len());
-        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud, &checkers()).expect("暂存");
         assert!(staged.contains(&"replays".to_string()), "{staged:?}");
         assert!(staged.contains(&"skins".to_string()), "{staged:?}");
         assert!(matches!(
