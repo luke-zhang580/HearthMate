@@ -400,6 +400,10 @@ settings_ui_contract! {
         pub dep_rules: Vec<SettingDepRule>,
         /// 普通模式平铺的行 id 顺序（模式开关行固定收尾）
         pub normal_order: Vec<String>,
+        /// 回放片段目录（`userData/replays`）当前占用的字节数（审阅 A03 跟进：「数据与备份」行「备份包含回放片段」
+        /// 复选框旁的体积）。不是静态元数据：命令回包时现场 stat 填写；纯构建（`settings_ui_schema()`）与读不到时缺省
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub replays_bytes: Option<u64>,
     }
 }
 
@@ -565,6 +569,7 @@ from_object!(SettingsUiSchema, "struct SettingsUiSchema" {
     rows: req("rows"),
     dep_rules: req("depRules"),
     normal_order: req("normalOrder"),
+    replays_bytes: dflt("replaysBytes"),
 });
 
 /// 必填字段（缺键报 missing field）。
@@ -1183,6 +1188,8 @@ mod tests {
                 rows: Vec<SettingRowSchema>,
                 dep_rules: Vec<SettingDepRule>,
                 normal_order: Vec<String>,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                replays_bytes: Option<u64>,
             }
         }
 
@@ -1443,6 +1450,15 @@ mod tests {
                 r#"{{"groups":{groups},"rows":[{row},{minimal}],"depRules":{rules},"normalOrder":["set-x"]}}"#
             ),
             format!(r#"{{"groups":{groups},"rows":[],"depRules":[],"normalOrder":[]}}"#),
+            format!(
+                r#"{{"groups":{groups},"rows":[],"depRules":[],"normalOrder":[],"replaysBytes":1048576}}"#
+            ),
+            format!(
+                r#"{{"groups":{groups},"rows":[],"depRules":[],"normalOrder":[],"replaysBytes":null}}"#
+            ),
+            format!(
+                r#"{{"groups":{groups},"rows":[],"depRules":[],"normalOrder":[],"replaysBytes":-1}}"#
+            ),
             format!(r#"{{"groups":{groups},"rows":[{minimal}],"depRules":{rules}}}"#),
             r#"{"rows":[],"depRules":[],"normalOrder":[]}"#.to_string(),
             format!(

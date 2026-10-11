@@ -343,8 +343,8 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     ChannelPolicy {
         channel: "backup-data",
         roles: MAIN_ONLY,
-        args: &[],
-        validators: &[],
+        args: &["includeReplays"],
+        validators: &["parse_backup_include_replays"],
     },
     ChannelPolicy {
         channel: "export-diagnostics",

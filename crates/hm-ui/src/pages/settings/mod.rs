@@ -107,6 +107,10 @@ pub(crate) struct SettingsCtx {
     clear_msg: RwSignal<String>,
     /// 主播组「连接 Twitch」的流程快照（外部审阅 U6，见 [`twitch`]）
     twitch: twitch::TwitchUi,
+    /// 「备份包含回放片段」复选框（审阅 A03 跟进；页外底账 [`BACKUP_REPLAYS`]，不进设置存储）
+    pub(crate) backup_replays: RwSignal<bool>,
+    /// 回放片段目录体积（元数据的现场字段 `replaysBytes`，进页刷新，见 [`refresh_replays_bytes`]）；拿到前为 `None`
+    pub(crate) replays_bytes: RwSignal<Option<u64>>,
 }
 
 /// 取设置页上下文（须在 [`SettingsPage`] 之下调用；皮肤 / 计数器两包的组件同样可用）。
@@ -185,6 +189,8 @@ impl SettingsCtx {
             http_url: http_overlay_url(app),
             clear_msg: RwSignal::new(String::new()),
             twitch: twitch::TwitchUi::new(),
+            backup_replays: RwSignal::from(BACKUP_REPLAYS.with(Clone::clone)),
+            replays_bytes: RwSignal::from(REPLAYS_BYTES.with(Clone::clone)),
         }
     }
 
@@ -250,6 +256,10 @@ thread_local! {
     static NEW_ONLY: ArcRwSignal<bool> = ArcRwSignal::new(false);
     /// 收起着的折叠组（`data-group`）；不在表里的组展开（出厂默认展开）
     static CLOSED_FOLDS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+    /// 「备份包含回放片段」（审阅 A03 跟进）：出厂勾选；只在本次运行内记住，不写设置
+    static BACKUP_REPLAYS: ArcRwSignal<bool> = ArcRwSignal::new(true);
+    /// 回放片段目录体积（`SettingsUiSchema::replays_bytes`）：元数据缓存着时它仍随进页刷新
+    static REPLAYS_BYTES: ArcRwSignal<Option<u64>> = ArcRwSignal::new(None);
 }
 
 /// 搜索框原文（进页时回填输入框）。
@@ -310,6 +320,9 @@ fn load_schema(env: SettingsCtx, auto_retry: bool) {
             .and_then(|v| bridge::decode_ipc_reply::<SettingsUiSchema>(SCHEMA_CMD, &v))
         {
             Ok(IpcReply::Data(schema)) => {
+                if schema.replays_bytes.is_some() {
+                    env.replays_bytes.try_set(schema.replays_bytes);
+                }
                 let schema = Arc::new(schema);
                 SCHEMA.with_borrow_mut(|slot| *slot = Some(schema.clone()));
                 env.schema.try_set(Some(schema));
@@ -322,6 +335,25 @@ fn load_schema(env: SettingsCtx, auto_retry: bool) {
             set_timeout(move || load_schema(env, again), delay);
         } else if env.schema_failed.try_set(true).is_none() {
             feedback::toast(ToastKind::Err, env.app.tr.get("settings.schemaFailed"));
+        }
+    });
+}
+
+/// 回放片段目录体积（`replaysBytes`，审阅 A03 跟进）是元数据里唯一的现场值：元数据已缓存时（再次进设置页）仍向宿主
+/// 再取一次回包，只读这一个字段——不整份解码、不替换缓存的元数据（行表不重铺）；元数据还没到时由 [`load_schema`] 一并带回。
+/// 拿不到（越权 / 桥失败 / 宿主没给）保留上次的值。回包到时页面可能已卸载：`try_set`。
+fn refresh_replays_bytes(env: SettingsCtx) {
+    if !schema_cached() {
+        return;
+    }
+    spawn_local(async move {
+        match bridge::call(SCHEMA_CMD, Value::Null).await {
+            Ok(reply) => {
+                if let Some(bytes) = reply.get("replaysBytes").and_then(Value::as_u64) {
+                    env.replays_bytes.try_set(Some(bytes));
+                }
+            }
+            Err(err) => bridge::report_error(SCHEMA_CMD, &err),
         }
     });
 }
@@ -341,6 +373,7 @@ pub fn SettingsPage() -> impl IntoView {
     let env = SettingsCtx::new(app);
     provide_context(env);
     load_schema(env, true);
+    refresh_replays_bytes(env);
     dom::track_nav(env.nav);
 
     // 「本版本新增」：有没有一行标了当前版本（一行都没有时 chip 整个藏起来并退出「只看新增」，TS `syncNewInUi`）
