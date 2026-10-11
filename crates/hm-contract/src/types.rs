@@ -3193,7 +3193,7 @@ pub fn default_counter_modes() -> CounterModes {
 }
 
 contract_custom_default! {
-    /// 应用设置。字段与 TS `AppSettings` 逐条对应（104 项，全部必填；D-5 删 showBgSim、WP-4C 追加三项置顶键、WP-4F 加 cnCardsFallback、r15 U3 加 trayResident、r15 R14 加 clipboardNotify、r15 UI2 加隐藏键 mainWinBounds；r14 加、r15 U1 删悬浮层引擎试用隐藏键）。
+    /// 应用设置。字段与 TS `AppSettings` 逐条对应（105 项，全部必填；D-5 删 showBgSim、WP-4C 追加三项置顶键、WP-4F 加 cnCardsFallback、r15 U3 加 trayResident、r15 R14 加 clipboardNotify、r15 UI2 加隐藏键 mainWinBounds、2026-10-11 加 backupQuotaGb；r14 加、r15 U1 删悬浮层引擎试用隐藏键）。
     ///
     /// [`Default`] 实现照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`
     /// （皮肤段来自 `src/shared/skin.ts` 的 `SKIN_SETTING_DEFAULTS`）。
@@ -3426,6 +3426,11 @@ contract_custom_default! {
         /// 主窗位置与内尺寸（逻辑像素；x/y=-1 表示按主屏工作区居中）。宿主另存外框左上角物理像素 px / py
         /// 与显示器布局指纹 sig（契约不列）；布局变了退回居中
         pub main_win_bounds: ExtraWinBounds,
+
+        // ───── 备份占用上限（用户 2026-10-11 裁定） ─────
+        /// `backups/` 下备份包的占用上限（GB，0 = 不限，0–200，步长 0.5；出厂 2）。超出时宿主先自动清理较旧的
+        /// 自动备份（清除前 / 恢复前 / 撤销恢复留下的，每类保留最新一份）；手动备份从不自动删，仍超限由主窗弹窗请用户选择删除
+        pub backup_quota_gb: f64,
     }
 }
 
@@ -3598,6 +3603,7 @@ impl Default for AppSettings {
                 w: 1000.0,
                 h: 700.0,
             },
+            backup_quota_gb: 2.0,
         }
     }
 }

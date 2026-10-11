@@ -1,4 +1,4 @@
-//! IPC 命令面：70 条通道的角色 ACL、入参校验与返回形状。
+//! IPC 命令面：72 条通道的角色 ACL、入参校验与返回形状。
 //!
 //! # 通道名 ↔ 命令名的映射
 //!
@@ -52,7 +52,7 @@
 //!
 //! # 角色 ACL（两道，纵深）
 //!
-//! 1. **Tauri capability**：`build.rs` 用 `tauri_build::AppManifest::commands` 为 70 条命令
+//! 1. **Tauri capability**：`build.rs` 用 `tauri_build::AppManifest::commands` 为 72 条命令
 //!    各生成一对 `allow-<command>` / `deny-<command>` 权限，三份
 //!    `capabilities/{main,overlay,panel}.json` 按窗口 label 只列本角色该有的那些。
 //!    不在列表里的命令在**进入命令体之前**就被拒。
@@ -603,6 +603,20 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         args: &["sub", "received", "resync"],
         validators: &[],
     },
+    // 用户 2026-10-11 裁定（备份占用上限）：查占用与包清单（无入参）、删用户勾选的备份包（入参 `names`：字符串数组，
+    // 形状不对回 invalid；包名合法性 / 路径穿越由 hm-data 拒绝后回 write）。只限主窗
+    ChannelPolicy {
+        channel: "get-backup-usage",
+        roles: MAIN_ONLY,
+        args: &[],
+        validators: &[],
+    },
+    ChannelPolicy {
+        channel: "delete-backups",
+        roles: MAIN_ONLY,
+        args: &["names"],
+        validators: &["parse_backup_names"],
+    },
 ];
 
 // `IPC_COMMANDS`：与 `build.rs` 共用同一份清单文件（AR-13）。
@@ -698,7 +712,7 @@ pub fn deny_reply(label: &str, channel: &str) -> Option<hm_core::ipc::IpcResult>
     Some(hm_core::ipc::IpcResult::failure("forbidden"))
 }
 
-/// 把 70 条命令交给 `tauri::Builder::invoke_handler`。
+/// 把 72 条命令交给 `tauri::Builder::invoke_handler`。
 ///
 /// 单独成函数是为了让 `generate_handler!` 的巨型展开只出现一次，
 /// 也让「注册面」与「登记面」能在测试里对齐（[`IPC_COMMANDS`]）。
@@ -774,6 +788,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         core::bg_pin,
         twitch_auth::twitch_auth,
         stream::state_stream_ack,
+        data::get_backup_usage,
+        data::delete_backups,
     ]
 }
 
@@ -811,7 +827,7 @@ mod tests {
         assert!(deny("main", "get-state").is_none());
     }
 
-    /// 70 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，
+    /// 72 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，
     /// 与 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY` 逐条对照。
     #[test]
     fn acl_matrix_matches_ipc_schema_ts() {
@@ -887,8 +903,10 @@ mod tests {
             ("bg-pin", false, true, true),
             ("twitch-auth", true, false, false),
             ("state-stream-ack", true, true, true),
+            ("get-backup-usage", true, false, false),
+            ("delete-backups", true, false, false),
         ];
-        assert_eq!(MATRIX.len(), 70);
+        assert_eq!(MATRIX.len(), 72);
         for (channel, main, overlay, extra) in MATRIX {
             assert_eq!(
                 channel_allows(channel, role_of("main")),
@@ -915,9 +933,9 @@ mod tests {
 
     #[test]
     fn policy_has_the_expected_number_of_unique_channels() {
-        assert_eq!(IPC_CHANNEL_POLICY.len(), 70);
+        assert_eq!(IPC_CHANNEL_POLICY.len(), 72);
         let unique: BTreeSet<_> = IPC_CHANNEL_POLICY.iter().map(|p| p.channel).collect();
-        assert_eq!(unique.len(), 70, "通道名重复");
+        assert_eq!(unique.len(), 72, "通道名重复");
     }
 
     /// 通道名 → 命令名的映射必须是单射（模块头注释的前提）。
@@ -927,7 +945,7 @@ mod tests {
             .iter()
             .map(ChannelPolicyExt::cmd)
             .collect();
-        assert_eq!(commands.len(), 70, "`-`→`_` 之后出现重名命令");
+        assert_eq!(commands.len(), 72, "`-`→`_` 之后出现重名命令");
         for p in IPC_CHANNEL_POLICY {
             assert!(
                 p.channel
