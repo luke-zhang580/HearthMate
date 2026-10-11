@@ -1771,7 +1771,8 @@ mod tests {
         for name in &copied {
             assert!(
                 hm_data::fs::backup::BACKUP_USER_DATA_FILES.contains(name)
-                    || name.starts_with("skins/"),
+                    || name.starts_with("skins/")
+                    || name.starts_with("replays/"),
                 "{name} 不在备份白名单里"
             );
         }

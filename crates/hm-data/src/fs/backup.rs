@@ -9,7 +9,8 @@
 //!   matches.json.wal
 //!   matches.archive.jsonl
 //!   …
-//!   skins/…                ← BACKUP_USER_DATA_TREES 整树复制
+//!   skins/…                ← BACKUP_USER_DATA_TREES 整树复制（皮肤底图与命名预设）
+//!   replays/…              ← 同上（逐回合回放片段 `<键>.log.gz`，审阅 A03）
 //!   manifest.json          ← { format, version, createdAt, files, entries?, note }
 //! ```
 //!
@@ -66,8 +67,17 @@ pub const BACKUP_USER_DATA_FILES: [&str; 15] = [
     "store-versions.json",
 ];
 
-/// 需要整树复制的用户资源（皮肤底图等）；相对 userData 的单层目录名。
-pub const BACKUP_USER_DATA_TREES: [&str; 1] = ["skins"];
+/// 需要整树复制的用户资源；相对 userData 的单层目录名。
+///
+/// - `skins`：皮肤底图与命名预设（IR-C-11）；
+/// - `replays`：逐回合回放片段（`matches::snippet::SNIPPET_DIR`，审阅 A03）——战绩按 `sourceKey`
+///   索引它们，不进包则换机 / 重装恢复后战绩回来、回放全是 `notfound`。目录受保留上限约束
+///   （`SNIPPET_KEEP_MAX` 个 / `SNIPPET_TOTAL_MAX_BYTES`），单包最多多出这么大。
+///
+/// 只有 `include_trees` 的 [`publish_backup`]（「备份」按钮、恢复前原文件落包）带整树；
+/// 清除前备份（[`PRE_CLEAR_BACKUP_FILES`]）不带——清除战绩不动这两棵树。
+/// 恢复时备份里有哪棵才换哪棵，没有的现存树原样保留（`restore::stage_restore`）。
+pub const BACKUP_USER_DATA_TREES: [&str; 2] = ["skins", "replays"];
 
 /// 备份清单格式版本（TS `BACKUP_MANIFEST_FORMAT`）。
 pub const BACKUP_MANIFEST_FORMAT: u32 = 2;
@@ -272,7 +282,13 @@ fn walk_tree(
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| FsError::io("mkdir", parent, e))?;
     }
-    fs::copy(&src, &dest).map_err(|e| FsError::io("copy", &src, e))?;
+    match fs::copy(&src, &dest) {
+        Ok(_) => {}
+        // 列目录之后、复制之前文件没了（回放片段的原子写临时文件改名走、保留上限淘汰旧片段，
+        // 都不持任何备份能等的锁）：与「缺文件跳过」同口径，不让整次备份失败（审阅 A03）
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(FsError::io("copy", &src, e)),
+    }
     copied.push(rel.to_string());
     Ok(())
 }
@@ -630,6 +646,55 @@ mod tests {
             latest_pre_clear_backup(&user),
             Some(parent.join("hearthmate-backup-2026-09-21T00-00-00-000Z-pre-clear"))
         );
+    }
+
+    /// 审阅 A03：整树常量里的回放目录名与片段模块一致（改名时两边一起改）。
+    #[test]
+    fn replays_tree_matches_snippet_dir() {
+        assert!(BACKUP_USER_DATA_TREES.contains(&crate::matches::snippet::SNIPPET_DIR));
+    }
+
+    /// 审阅 A03：「备份」（`include_trees`）把回放片段整树带进包，manifest 里有逐文件摘要；
+    /// 清除前备份（不带整树）不带。
+    #[test]
+    fn publish_backup_with_trees_includes_replays() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let user = dir.path().join("userData");
+        fs::create_dir_all(user.join("replays")).expect("mkdir");
+        fs::write(user.join("matches.json"), b"[]").expect("写");
+        fs::write(user.join("replays").join("a.log.gz"), b"gz-a").expect("写片段");
+        let parent = backups_dir(&user);
+        let (out, copied) = publish_backup(
+            &parent,
+            &user,
+            "9.9.9",
+            "2026-10-11T00:00:00.000Z",
+            1,
+            "",
+            true,
+            |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, &user, staging),
+        )
+        .expect("发布");
+        assert!(copied.iter().any(|n| n == "replays/a.log.gz"), "{copied:?}");
+        assert_eq!(
+            fs::read(out.join("replays").join("a.log.gz")).expect("读片段"),
+            b"gz-a"
+        );
+        let manifest = fs::read_to_string(out.join("manifest.json")).expect("manifest");
+        assert!(manifest.contains("\"replays/a.log.gz\""), "{manifest}");
+        let (pre_clear, copied) = publish_backup(
+            &parent,
+            &user,
+            "9.9.9",
+            "2026-10-11T00:00:01.000Z",
+            2,
+            PRE_CLEAR_BACKUP_SUFFIX,
+            false,
+            |staging| backup_copy_user_data_files(&PRE_CLEAR_BACKUP_FILES, &user, staging),
+        )
+        .expect("发布清除前备份");
+        assert_eq!(copied, vec!["matches.json".to_string()]);
+        assert!(!pre_clear.join("replays").exists());
     }
 
     #[test]

@@ -32,9 +32,11 @@
 //! 备份里有快照却没有 WAL 时，userData 里现存的 WAL 属于**当前**数据，留着就会被重放进
 //! 刚恢复的快照——所以一并挪进回滚目录（`displaced`）。
 //!
-//! 整树资源（[`BACKUP_USER_DATA_TREES`]，即 `skins`：皮肤底图与命名预设）同样暂存、整树换入、
-//! 失败按同一套规则撤销（IR-C-11）：以前只换白名单文件，`settings.json` 回来了、它指向的
-//! `skins/<槽>/` 底图却没回来。备份里没有这棵树时现存的原样保留。
+//! 整树资源（[`BACKUP_USER_DATA_TREES`]：`skins` 皮肤底图与命名预设、`replays` 逐回合回放片段）
+//! 同样暂存、整树换入、失败按同一套规则撤销（IR-C-11）：以前只换白名单文件，`settings.json` 回来了、
+//! 它指向的 `skins/<槽>/` 底图却没回来；回放片段不进包时战绩回来了、回放全是 `notfound`（审阅 A03）。
+//! 备份里没有这棵树时现存的原样保留（旧备份没有 `replays/`：现存片段按 `sourceKey` 索引、
+//! 对不上的只是孤儿，受片段保留上限约束，无害）。
 //!
 //! 战绩的待重投队列 `pending-matches.json` 同理（审阅 A02）：它是恢复前那一代战绩的待写记录，
 //! 启动重投会把它们写进刚恢复的另一代战绩；备份里有快照却没有它时一并挪走（随恢复前备份包留底）。
@@ -159,7 +161,7 @@ pub struct RestoreMarker {
     /// 上一次换入失败的原因。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
-    /// 整树换入的目录（`skins`，IR-C-11；旧标记没有这个字段 = 不换目录）。
+    /// 整树换入的目录（`skins` / `replays`，IR-C-11、审阅 A03；旧标记没有这个字段 = 不换目录）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trees: Vec<String>,
 }
@@ -501,7 +503,7 @@ fn publish_dir_as_backup(
     now_ms: i64,
 ) -> Result<Option<PathBuf>, FsError> {
     let names = files_in(dir);
-    // 整树（换入前的旧 `skins`，IR-C-11）一并进包
+    // 整树（换入前的旧 `skins` / `replays`，IR-C-11、审阅 A03）一并进包
     let has_trees = BACKUP_USER_DATA_TREES
         .iter()
         .any(|tree| dir.join(tree).is_dir());
@@ -1197,6 +1199,91 @@ mod tests {
         ));
         assert!(ud.join(MATCH_CLEAR_JOURNAL_FILE).is_file());
         assert!(ud.join("matches.json.clear-restore-1").is_file());
+    }
+
+    /// 审阅 A03：用真实的「备份」发布（带整树）出的包恢复到全新的空用户目录（换机 / 重装）：
+    /// 战绩快照与回放片段都回来。
+    #[test]
+    fn backup_with_replays_restores_into_an_empty_user_data() {
+        let root = tempfile::tempdir().expect("临时目录");
+        let src = root.path().join("old-machine");
+        write(&src, "matches.json", "src-matches");
+        write(&src.join("replays"), "a.log.gz", "gz-a");
+        let (pkg, copied) = publish_backup(
+            &backups_dir(&src),
+            &src,
+            "9.9.9",
+            "2026-10-11T00:00:00.000Z",
+            1,
+            "",
+            true,
+            |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, &src, staging),
+        )
+        .expect("备份");
+        assert!(copied.iter().any(|n| n == "replays/a.log.gz"), "{copied:?}");
+        let ud = root.path().join("new-machine");
+        fs::create_dir_all(&ud).expect("mkdir");
+        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &pkg, &ud).expect("暂存");
+        assert!(staged.iter().any(|n| n == "replays"), "{staged:?}");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("src-matches"));
+        assert_eq!(
+            read(&ud.join("replays"), "a.log.gz").as_deref(),
+            Some("gz-a"),
+            "回放片段随战绩回来"
+        );
+    }
+
+    /// 审阅 A03：备份带回放时整树换入，现存片段进 `-pre-restore` 包。
+    #[test]
+    fn replays_tree_is_swapped_in_and_the_old_one_kept_in_pre_restore() {
+        let (_root, ud, bk) = fixture();
+        write(&bk.join("replays"), "a.log.gz", "gz-a");
+        write(&ud.join("replays"), "b.log.gz", "gz-b");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        let RestoreOutcome::Applied {
+            files,
+            previous_dir,
+            ..
+        } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(files.iter().any(|f| f == "replays"), "{files:?}");
+        assert_eq!(
+            read(&ud.join("replays"), "a.log.gz").as_deref(),
+            Some("gz-a")
+        );
+        assert!(
+            read(&ud.join("replays"), "b.log.gz").is_none(),
+            "整树换入，旧片段不残留"
+        );
+        assert_eq!(
+            read(&previous_dir.join("replays"), "b.log.gz").as_deref(),
+            Some("gz-b"),
+            "旧片段进 pre-restore 包"
+        );
+    }
+
+    /// 审阅 A03：旧备份（没有 `replays/`）恢复后现存回放目录原样保留。
+    #[test]
+    fn restoring_a_backup_without_replays_keeps_current_replays() {
+        let (_root, ud, bk) = fixture();
+        write(&ud.join("replays"), "b.log.gz", "gz-b");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        let RestoreOutcome::Applied { files, .. } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(!files.iter().any(|f| f == "replays"), "{files:?}");
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("new-matches"));
+        assert_eq!(
+            read(&ud.join("replays"), "b.log.gz").as_deref(),
+            Some("gz-b")
+        );
     }
 
     const OLD_PENDING: &str = r#"{"v":1,"pending":[{"tag":"old"}],"failed":[]}"#;
