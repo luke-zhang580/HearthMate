@@ -323,6 +323,8 @@ fn apply_first_page(ctx: AppCtx, plan: &FetchPlan, page: MatchPageReply) {
         b.key.clear();
         b.deferred_row = deferred;
     });
+    // 逐回合复盘缓存只留当前记录里的键（数据清空 / 换了一代数据时连在途回包一起作废，审阅 A07）
+    sto(|s| s.board.maybe_update(|b| b.retain_rows(&rows)));
     sto(|s| {
         s.rows.set(Arc::new(rows));
         s.total.set(total);
