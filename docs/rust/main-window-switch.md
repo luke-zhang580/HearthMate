@@ -4,7 +4,7 @@ r13 `w3-switch`（2026-10-07，基线 int/r12 `49745b13`）：出货的主窗从
 的主窗包（Leptos CSR → wasm，`crates/hm-ui`）。r14 起 hm-ui 另有悬浮层页 `overlay.html`（当时只经隐藏设置键试用）。
 
 **r15c 现状（2026-10-10 用户裁定，`wp15/r15c-switch`）**：切默认 WASM、删 TS、去 npm 已在 r15c 一步完成，Windows 真机验收
-（§7 与 [Windows 真机验收计划](../Windows真机验收计划-2026-09-22.md) §3.10 / §3.11）移到其后。
+（§7 与 [Windows 真机验收计划](../Windows真机验收计划-2026-10-11.md) §3.10 / §3.11）移到其后。
 
 - 主窗只能是 hm-ui 主窗页 `index.html`；悬浮层与 4 扇独立面板窗恒载 hm-ui 悬浮层页（`windows.rs` 的 `OVERLAY_PAGE = "overlay.html"`）。
 - TS 主窗（`src/renderer/index.html` 与主窗专用模块、用例）、TS 悬浮层（`renderer/overlay.html` 与悬浮层专用模块、用例）、悬浮层试用
@@ -164,7 +164,7 @@ build-ui / stage / verify / `build.rs` / cascade-smoke 里的这些分支随 r15
 
 切换只能在真机上确认的项。r15c 已删 TS，用户 10-10 裁定真机验收移到切换之后；要和 TS 对照只能用删除前出的安装包（或从删除前的
 提交出包，见 §4），r13「改一行出 TS 对照包」的做法已不可用。逐条的操作步骤、
-期望与失败时收集什么在 [Windows 真机验收计划 §3.10](../Windows真机验收计划-2026-09-22.md)（设置页细项——取名框中文输入法、
+期望与失败时收集什么在 [Windows 真机验收计划 §3.10](../Windows真机验收计划-2026-10-11.md)（设置页细项——取名框中文输入法、
 普通 / 专家往返、外观即时预览与宿主回推、热键——也在那里），本节是切换本身的要点；对照来源：对等审计
 `impl/r13/reports/w3-parity-audit.md` §8.6、`w3-parity-fix.md` §8、`ir2/ACCEPTANCE-LOG-r13.md` §6.1。
 
