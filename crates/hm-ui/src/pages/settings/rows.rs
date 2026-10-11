@@ -26,7 +26,7 @@ use leptos::prelude::*;
 use serde_json::Value;
 
 use super::actions::{self, Dot};
-use super::{dom, hotkey, SettingsCtx};
+use super::{dom, hotkey, SettingsCtx, MANAGE_BACKUPS_BTN};
 use crate::i18n::Tr;
 use crate::pages::{icon, js_num, js_round, t_or};
 
@@ -871,9 +871,22 @@ fn control_view(
                 .iter()
                 .any(|b| b.id == actions::BACKUP_BTN)
                 .then(|| backup_replays_check(env, meta));
+            // 「备份」之后挂「管理备份…」（用户 10-11 裁定：随时可开备份占用弹窗；宿主表里没有这颗）
             let buttons = buttons
                 .iter()
-                .map(|b| row_button(tr, b, meta))
+                .map(|b| {
+                    let manage = (b.id == actions::BACKUP_BTN).then(|| {
+                        button_view(
+                            tr,
+                            MANAGE_BACKUPS_BTN.to_owned(),
+                            None,
+                            "backups.manage".to_owned(),
+                            "btn secondary",
+                            Signal::derive(move || meta.with(|m| m.disabled)),
+                        )
+                    });
+                    (row_button(tr, b, meta), manage)
+                })
                 .collect_view();
             (replays, buttons).into_any()
         }
