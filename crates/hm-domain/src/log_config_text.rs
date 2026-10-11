@@ -8,7 +8,7 @@
 /// 炉石日志大小上限键（`[Log]` 节）。用户裁定上限 1 G；单位按 KB 写，1 G = 1048576。
 ///
 /// 注意：键名 `FileSizeLimit.Int` 与单位（KB）来自社区通行写法，仓库内无确证（全仓此前无此键），
-/// **需真机核实**（见 `docs/Windows真机验收计划-2026-09-22.md` §4）。
+/// **需真机核实**（见 `docs/Windows真机验收计划-2026-10-11.md` §4）。
 const SIZE_LIMIT_KEY: &str = "FileSizeLimit.Int";
 
 /// 1 G，单位 KB。

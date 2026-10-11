@@ -61,7 +61,7 @@ use crate::window_handles::{main_window, overlay_window};
 ///
 /// r15（U1 一步到位）：悬浮层与 4 扇独立面板恒载 hm-ui 悬浮层页。r14 的悬浮层引擎试用开关（隐藏设置键、
 /// 选页函数与资源表探测）连同 TS 悬浮层 `renderer/overlay.html` 一并删除，运行期没有回退——回退 = 装回删除前的
-/// 安装包，或逆序 revert（`docs/Windows真机验收计划-2026-09-22.md` §3.11）。
+/// 安装包，或逆序 revert 删除提交（`docs/rust/main-window-switch.md`）。
 pub const OVERLAY_PAGE: &str = "overlay.html";
 
 /// 悬浮层 / 面板窗的建窗 URL（相对 frontendDist）：全屏悬浮层（`panel = None`）载 [`OVERLAY_PAGE`]，面板再拼
