@@ -1539,7 +1539,7 @@ mod tests {
             "2026-10-11T00:00:00.000Z",
             1,
             "",
-            true,
+            super::super::backup::backup_trees(true),
             |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, src, staging),
         )
         .expect("发布");
