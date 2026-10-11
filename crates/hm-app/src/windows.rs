@@ -1682,6 +1682,20 @@ impl BoundsSaveDebouncer {
         self.slot(panel).note_event()
     }
 
+    /// 当前代际（定时器每轮起睡前记下）。生产路径的定时器直接用 [`DebounceSlot`]（`settle_slot_timer`），
+    /// 这两个按面板的委托只给用例用。
+    #[cfg(test)]
+    pub(crate) fn generation(&self, panel: ExtraPanel) -> u64 {
+        self.slot(panel).generation()
+    }
+
+    /// 定时器睡醒的结论（[`DebounceSlot::settle`]）：`seen` 之后没有新事件 → [`BoundsSettle::Save`]；
+    /// 有新事件 → [`BoundsSettle::Wait`]（同一个定时器再睡一轮）。
+    #[cfg(test)]
+    pub(crate) fn settle(&self, panel: ExtraPanel, seen: u64) -> BoundsSettle {
+        self.slot(panel).settle(seen)
+    }
+
     /// 同步落过一次之后（关面板）：让在途定时器的这一轮作废（它醒来看到代际变了会再睡一轮，
     /// 窗口已不在就直接退场）。
     pub(crate) fn cancel(&self, panel: ExtraPanel) {
