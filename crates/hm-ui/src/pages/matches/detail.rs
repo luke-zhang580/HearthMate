@@ -4,10 +4,8 @@
 //!
 //! 单局留牌对比只读宿主行上的 `mulliganView`（起手逐张留 / 换、调度时建议、是否一致、换入、一致张次都由宿主
 //! 派生，WASM 批 2），前端不再现算 `mulliganDecisions`。笔记失焦保存（乐观更新 + 失败回滚 + 三态提示，
-//! §5.5 / §4.1）；归档行只读并说明原因（IR-E-09）。
+//! §5.5 / §4.1；按键代次 + 同键串行，旧回包不撤销新结果，审阅 A04）；归档行只读并说明原因（IR-E-09）。
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::time::Duration;
 
 use hm_contract::ipc::{IpcResult, IpcSavedPath, MatchPageRow};
@@ -18,7 +16,7 @@ use serde::Serialize;
 use wasm_bindgen::JsCast;
 
 use super::fetch::reply;
-use super::store::{self, sto, KeyArgs, Row, TABLE_COLS};
+use super::store::{self, sto, KeyArgs, NoteHint, Row, TABLE_COLS};
 use super::{board_replay, replay, Env};
 use crate::app::is_arena_game_type;
 use crate::bridge;
@@ -282,28 +280,20 @@ fn export_button(tr: Tr, key: String) -> impl IntoView {
 }
 
 /// 笔记保存提示（`setNoteHint`）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Hint {
-    None,
-    Saving,
-    Saved,
-    Failed,
-}
-
-fn hint_view(tr: Tr, hint: Hint) -> AnyView {
+fn hint_view(tr: Tr, hint: NoteHint) -> AnyView {
     match hint {
-        Hint::None => {
+        NoteHint::None => {
             view! { <span class="match-note-hint" role="status" aria-live="polite"></span> }
                 .into_any()
         }
-        Hint::Saving => view! {
+        NoteHint::Saving => view! {
             <span class="match-note-hint info" role="status" aria-live="polite">
                 {icon("i-loading", "ic sm spin")}
                 <span>{tr.get("settings.saving")}</span>
             </span>
         }
         .into_any(),
-        Hint::Saved => view! {
+        NoteHint::Saved => view! {
             <span class="match-note-hint ok" role="status" aria-live="polite">
                 {icon("i-ok-f", "ic sm f")}
                 <span>{tr.get("matches.noteSaved")}</span>
@@ -311,7 +301,7 @@ fn hint_view(tr: Tr, hint: Hint) -> AnyView {
         }
         .into_any(),
         // 失败必须打断读屏（§4.1「成功与失败永远不能长得一样」）
-        Hint::Failed => view! {
+        NoteHint::Failed => view! {
             <span class="match-note-hint err" role="alert" aria-live="assertive">
                 {icon("i-err-f", "ic sm f")}
                 <span>{tr.get("matches.noteSaveFailed")}</span>
@@ -335,68 +325,65 @@ pub(super) fn editing_note_key() -> Option<String> {
         .get_attribute("data-match-key")
 }
 
-/// 失焦保存一条笔记：乐观写进本会话的笔记表（行上的笔记标记随之更新），失败回滚并提示；连续两次失焦时
-/// 旧的结果不许覆盖新的提示（提示序号，1.6 s 自动收起也按序号判）。
-fn save_note(key: String, value: String, hint: RwSignal<Hint>, seq: Rc<Cell<u64>>) {
-    let mine = seq.get() + 1;
-    seq.set(mine);
-    hint.set(Hint::Saving);
-    let prev = sto(|s| s.notes.with_untracked(|n| n.get(&key).cloned()));
-    sto(|s| {
-        s.notes.update(|n| {
-            n.insert(key.clone(), value.clone());
-        });
-    });
-    spawn_local(async move {
+/// 失焦保存一条笔记：乐观写进本会话的笔记表（行上的笔记标记随之更新），失败回滚并提示。代次与在途状态按记录键
+/// 记在 store（[`store::NoteSlot`]），明细行重挂载不重置；同键串行——前一次在途时只记待发值，回包后合并发出。
+fn save_note(key: String, value: String) {
+    if let Some((gen, text)) = store::note_begin(&key, value) {
+        spawn_local(send_note(key, gen, text));
+    }
+}
+
+/// 发出一次 `set-match-note` 并处理回包；回包时若攒下了更新的值，接着发它（同键至多一个在途）。显示值的进退由
+/// [`store::note_settle`] 按代次定：旧代次的失败不回滚较新的值，旧代次的成功也盖不过较新的值；提示只认该键最新
+/// 代次的结局（1.6 s 自动收起同样按代次判）。
+async fn send_note(key: String, gen: u64, text: String) {
+    let mut job = (gen, text);
+    let (gen, ok, latest) = loop {
+        let gen = job.0;
         let args = PayloadArgs {
             payload: NotePayload {
                 key: key.as_str(),
-                note: value.as_str(),
+                note: job.1.as_str(),
             },
         };
         let res = reply(bridge::cmd_reply::<_, bool>("set-match-note", &args).await);
-        if !matches!(res, Ok(true)) {
-            if let Err(err) = &res {
-                bridge::report_error("set-match-note", err);
-            }
-            sto(|s| {
-                s.notes.update(|n| match prev {
-                    Some(p) => {
-                        n.insert(key, p);
-                    }
-                    None => {
-                        n.remove(&key);
-                    }
-                });
-            });
-            if seq.get() == mine {
-                hint.set(Hint::Failed);
-            }
-            return;
+        if let Err(err) = &res {
+            bridge::report_error("set-match-note", err);
         }
-        // 编辑期间被跳过的重建在此兜底补上（TS 保存成功后 `renderMatches()`；失败不换，保留「保存失败」提示）
-        store::apply_deferred_row();
-        if seq.get() != mine {
-            return;
+        let ok = matches!(res, Ok(true));
+        let settled = store::note_settle(&key, gen, ok);
+        if ok {
+            // 编辑期间被跳过的重建在此兜底补上（TS 保存成功后 `renderMatches()`；失败不换，保留「保存失败」提示）
+            store::apply_deferred_row();
         }
-        hint.set(Hint::Saved);
-        set_timeout(
-            move || {
-                if seq.get() == mine {
-                    hint.set(Hint::None);
-                }
-            },
-            Duration::from_millis(NOTE_OK_HIDE_MS),
-        );
-    });
+        match settled.next {
+            Some(next) => job = next,
+            None => break (gen, ok, settled.latest),
+        }
+    };
+    if !latest {
+        return;
+    }
+    if !ok {
+        store::set_note_hint(&key, NoteHint::Failed);
+        return;
+    }
+    store::set_note_hint(&key, NoteHint::Saved);
+    set_timeout(
+        move || {
+            if store::note_latest(&key) == gen {
+                store::set_note_hint(&key, NoteHint::None);
+            }
+        },
+        Duration::from_millis(NOTE_OK_HIDE_MS),
+    );
 }
 
 /// 笔记栏（`.match-detail-col.match-note-wrap`）。
 fn note_editor(tr: Tr, row: &MatchPageRow, key: String) -> impl IntoView {
     let archived = row.archived.unwrap_or(false);
     let initial = note_text(&key, row);
-    let hint = RwSignal::new(Hint::None);
-    let seq = Rc::new(Cell::new(0_u64));
+    let hint_key = key.clone();
     let on_blur = move |ev: web_sys::FocusEvent| {
         if archived {
             return;
@@ -407,7 +394,7 @@ fn note_editor(tr: Tr, row: &MatchPageRow, key: String) -> impl IntoView {
         else {
             return;
         };
-        save_note(key.clone(), ta.value(), hint, Rc::clone(&seq));
+        save_note(key.clone(), ta.value());
     };
     // IR-E-09：归档是只追加的文件，笔记写不进去——只读并说明原因（不挂保存）
     let (placeholder, hint_part) = if archived {
@@ -423,7 +410,7 @@ fn note_editor(tr: Tr, row: &MatchPageRow, key: String) -> impl IntoView {
     } else {
         (
             tr.get("matches.notePlaceholder"),
-            (move || hint_view(tr, hint.get())).into_any(),
+            (move || hint_view(tr, store::note_hint(&hint_key))).into_any(),
         )
     };
     view! {
@@ -597,5 +584,146 @@ mod tests {
             });
         });
         assert_eq!(note_text("detail-test-key", &row), "新");
+    }
+
+    /// 同键空闲时失焦：立刻发出，返回代次。
+    fn sent(slot: &mut store::NoteSlot, text: &str) -> u64 {
+        store::begin_note(slot, text.to_owned())
+            .expect("同键空闲时立刻发出")
+            .0
+    }
+
+    /// 该键最新一次保存的结局、且没有待发值。
+    fn last() -> store::NoteSettled {
+        store::NoteSettled {
+            latest: true,
+            next: None,
+        }
+    }
+
+    #[test]
+    fn note_newer_success_survives_older_failure() {
+        // 审阅 A04 复现：空 → A 失焦 → B 失焦（A 在途，B 待发）→ A 失败 → B 成功：始终显示 B，不回落到记录值
+        let mut slot = store::NoteSlot::default();
+        let a = sent(&mut slot, "A");
+        assert_eq!(store::begin_note(&mut slot, "B".into()), None);
+        assert_eq!(slot.shown(), Some("B"));
+        let settled = store::settle_note(&mut slot, a, false);
+        assert!(!settled.latest, "A 不是最新一次，不改提示");
+        let (b, text) = settled.next.expect("A 回包后接着发 B");
+        assert_eq!(text, "B");
+        assert_eq!(slot.shown(), Some("B"));
+        assert_eq!(store::settle_note(&mut slot, b, true), last());
+        assert_eq!(slot.shown(), Some("B"));
+        // 迟到 / 重复的旧回包原样忽略
+        let stale = store::settle_note(&mut slot, a, false);
+        assert_eq!(
+            stale,
+            store::NoteSettled {
+                latest: false,
+                next: None
+            }
+        );
+        assert_eq!(slot.shown(), Some("B"));
+    }
+
+    #[test]
+    fn note_older_success_does_not_override_newer_text() {
+        // A 在途、B 待发时 A 成功：显示仍是 B（旧回包不改较新的内容）
+        let mut slot = store::NoteSlot::default();
+        let a = sent(&mut slot, "A");
+        assert_eq!(store::begin_note(&mut slot, "B".into()), None);
+        let settled = store::settle_note(&mut slot, a, true);
+        assert!(!settled.latest);
+        assert_eq!(slot.shown(), Some("B"));
+        let (b, _) = settled.next.expect("接着发 B");
+        assert_eq!(store::settle_note(&mut slot, b, true), last());
+        assert_eq!(slot.shown(), Some("B"));
+    }
+
+    #[test]
+    fn note_earlier_success_kept_when_later_fails() {
+        // A 成功、B 后失败 → 显示 A
+        let mut slot = store::NoteSlot::default();
+        let a = sent(&mut slot, "A");
+        assert_eq!(store::settle_note(&mut slot, a, true), last());
+        let b = sent(&mut slot, "B");
+        assert_eq!(slot.shown(), Some("B"));
+        assert_eq!(store::settle_note(&mut slot, b, false), last());
+        assert_eq!(slot.shown(), Some("A"));
+    }
+
+    #[test]
+    fn note_three_saves_last_wins_despite_middle_failure() {
+        // A 成功 → B 在途时 C 失焦 → B 失败（不是最新：不报失败、不回滚）→ C 成功：显示 C
+        let mut slot = store::NoteSlot::default();
+        let a = sent(&mut slot, "A");
+        store::settle_note(&mut slot, a, true);
+        let b = sent(&mut slot, "B");
+        assert_eq!(store::begin_note(&mut slot, "C".into()), None);
+        let settled = store::settle_note(&mut slot, b, false);
+        assert!(!settled.latest);
+        assert_eq!(slot.shown(), Some("C"));
+        let (c, text) = settled.next.expect("接着发 C");
+        assert_eq!(text, "C");
+        assert_eq!(store::settle_note(&mut slot, c, true), last());
+        assert_eq!(slot.shown(), Some("C"));
+    }
+
+    #[test]
+    fn note_all_failed_falls_back_to_record() {
+        let mut slot = store::NoteSlot::default();
+        let a = sent(&mut slot, "A");
+        assert_eq!(store::begin_note(&mut slot, "B".into()), None);
+        let (b, _) = store::settle_note(&mut slot, a, false)
+            .next
+            .expect("接着发 B");
+        assert_eq!(store::settle_note(&mut slot, b, false), last());
+        assert_eq!(slot.shown(), None);
+    }
+
+    #[test]
+    fn note_queue_coalesces_to_last_value() {
+        // 在途期间多次失焦：只额外发一次，发的是最后的值；空闲后再失焦立刻发出
+        let mut slot = store::NoteSlot::default();
+        let a = sent(&mut slot, "A");
+        for text in ["B", "C", "D"] {
+            assert_eq!(store::begin_note(&mut slot, text.into()), None);
+        }
+        assert_eq!(slot.shown(), Some("D"));
+        let (d, text) = store::settle_note(&mut slot, a, true)
+            .next
+            .expect("合并成一次");
+        assert_eq!((d, text.as_str()), (slot.latest(), "D"));
+        assert_eq!(store::settle_note(&mut slot, d, true), last());
+        assert!(store::begin_note(&mut slot, "E".into()).is_some());
+    }
+
+    #[test]
+    fn note_remount_keeps_generation_in_store() {
+        // 走 store 入口（与 save_note / send_note 同一路径）：笔记栏收起再展开不带任何状态，代次与在途都在 store
+        let key = "detail-note-remount";
+        let row = MatchPageRow {
+            record: MatchRecord {
+                note: Some("记录".into()),
+                ..MatchRecord::default()
+            },
+            ..MatchPageRow::default()
+        };
+        let (a, _) = store::note_begin(key, "A".into()).expect("立刻发出");
+        assert_eq!(store::note_hint(key), NoteHint::Saving);
+        // 重挂载后再次失焦：A 仍在途 → 记作待发，代次接着涨（旧实现的组件内序号从 0 重来）
+        assert_eq!(store::note_begin(key, "B".into()), None);
+        assert!(store::note_latest(key) > a);
+        assert_eq!(note_text(key, &row), "B");
+        // 旧的 A 失败：不回滚 B、不是最新（提示仍是「保存中」），接着发 B
+        let settled = store::note_settle(key, a, false);
+        assert!(!settled.latest);
+        assert_eq!(note_text(key, &row), "B");
+        assert_eq!(store::note_hint(key), NoteHint::Saving);
+        let (b, _) = settled.next.expect("接着发 B");
+        // B 也失败：回到记录里的值
+        assert!(store::note_settle(key, b, false).latest);
+        assert_eq!(note_text(key, &row), "记录");
     }
 }
