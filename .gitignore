@@ -28,3 +28,6 @@ node_modules
 .idea/
 # IR-E2-08-r1：cascade-smoke 冒烟套件的运行产物（summary.json / 失败截图），CI 只传 artifact
 scripts/cascade-smoke/out/
+
+# 审阅 2026-10-11（Codex）的复现证据附件：用户裁定不入库，只留在本机工作区
+/docs/review-evidence-2026-10-11/
