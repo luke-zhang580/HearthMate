@@ -292,6 +292,8 @@
       setTimeout(() => emit('state', state), 0);
       return null;
     },
+    // 审阅 A08：状态流回执（Channel 路径才发；本替身没有 core.Channel，hm-ui 走事件回落、不发）
+    state_stream_ack: () => ({ ok: true }),
     get_about_info: () =>
       SC.aboutInfo ?? {
         version: '0.9.0',
