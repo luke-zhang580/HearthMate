@@ -116,6 +116,7 @@
 use std::collections::HashMap;
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use hm_core::ipc::{encode_stream_message, StreamKind};
 use serde_json::{Map, Value};
@@ -1097,6 +1098,12 @@ pub const MAX_ORPHANED_BYTES: u64 = 64 * 1024 * 1024;
 /// 这扇窗永远停写。
 const RESYNC_RETRY_ACKS: u64 = 8;
 
+/// 同一订阅受理渲染层 resync 请求（`state-stream-ack` 带 `resync: true`）的最短间隔（审阅 A08 复核）：2 s。
+///
+/// 界面侧自己限速（同一订阅 2 s 内至多一次、连续 3 次后退避到 10 s）；这里是宿主侧的硬上限，多余的请求只记 debug
+/// 并忽略（不报错）。
+pub const RESYNC_REQUEST_MIN_INTERVAL: Duration = Duration::from_secs(2);
+
 /// 一条已写出、渲染层还没确认的消息。
 #[derive(Debug, Clone, Copy)]
 struct Unacked {
@@ -1130,8 +1137,16 @@ struct FrameSub {
     replay_bytes: u64,
     /// 停写：未确认超预算 / 渲染进程未响应。停写期间常规广播一条不写
     stalled: bool,
-    /// 恢复时须整份重发（停写期间丢了增量）
+    /// 须整份重发：停写期间丢了增量，或渲染层丢弃过字典 / 分片帧（`state-stream-ack` 的 `resync: true`）
     need_resync: bool,
+    /// 上一份整份重发写出的最后一条消息的序号（审阅 A08 复核）：渲染层确认越过它之前，这份重发算「未确认完」，
+    /// 新的重发请求只合并进 `resync_pending`、不叠发；确认越过它时清掉
+    replay_end: Option<u64>,
+    /// 上一份整份重发未确认完期间又来了重发请求（`renderer-ready` / 停写恢复 / resync）：确认越过 `replay_end`
+    /// 时再发一份——多次请求合并为一份
+    resync_pending: bool,
+    /// 上次受理渲染层 resync 请求的时刻（同一订阅每 [`RESYNC_REQUEST_MIN_INTERVAL`] 至多受理一次）
+    last_resync_request: Option<Instant>,
     /// 这扇窗跨订阅遗留的未确认字节已超 [`MAX_ORPHANED_BYTES`]（订阅时定）：一条不写
     degraded: bool,
     /// 收到的有效确认次数（含心跳）
@@ -1165,6 +1180,9 @@ impl FrameSub {
             replay_bytes: 0,
             stalled: false,
             need_resync: false,
+            replay_end: None,
+            resync_pending: false,
+            last_resync_request: None,
             degraded,
             acks: 0,
             resync_asked_at: None,
@@ -1220,7 +1238,7 @@ impl FrameSub {
     ///
     /// - 环空时恒放行：单条超过字节上限的消息（首帧的整本字典 + 全部分片）不至于永远发不出去；
     /// - 整份重发的字节不计入：快照本身可能接近上限，计入的话重发之后紧接的一帧又停写、又重发，循环不止
-    ///   （条数照计；重发的字节由 [`Self::below_resume_mark`] 管住——上一份没确认完不发下一份）。
+    ///   （条数照计；重发的字节由 `replay_end` 管住——上一份没确认完不发下一份，见 [`Self::may_start_replay`]）。
     fn over_budget_with(&self, len: u64) -> bool {
         !self.unacked.is_empty()
             && (self.unacked.len() >= MAX_UNACKED_MSGS
@@ -1247,9 +1265,9 @@ impl FrameSub {
         }
     }
 
-    /// 处理一次确认（`received` 已核过不越界）：按累计确认弹出已确认的条目、只扣这部分；重复 / 旧的确认不弹，
-    /// 但照样算「渲染层活着」。返回是否该给这扇窗整份重发（同一请求在 [`RESYNC_RETRY_ACKS`] 次确认内不重复要）。
-    fn on_ack(&mut self, received: u64) -> bool {
+    /// 处理一次确认的累计条数（`received` 已核过不越界）：按累计确认弹出已确认的条目、只扣这部分；重复 / 旧的
+    /// 确认不弹，但照样算「渲染层活着」。确认越过上一份整份重发的结束序号时，那份重发算确认完。
+    fn take_ack(&mut self, received: u64) {
         self.acks += 1;
         if received > self.acked {
             while let Some(head) = self.unacked.front().copied() {
@@ -1264,7 +1282,70 @@ impl FrameSub {
             }
             self.acked = received;
         }
-        if self.degraded || !self.need_resync || !self.below_resume_mark() {
+        if self.replay_end.is_some_and(|end| self.acked >= end) {
+            self.replay_end = None;
+        }
+    }
+
+    /// 上一份整份重发还没确认完（渲染层的累计确认没越过它写出的最后一条）。
+    fn replay_unconfirmed(&self) -> bool {
+        self.replay_end.is_some_and(|end| self.acked < end)
+    }
+
+    /// 上一份整份重发没确认完时把这次重发请求合并进 `resync_pending`（只在由无到有时记 debug）。
+    fn defer_replay(&mut self, from: &str) {
+        if !self.resync_pending {
+            tracing::debug!(
+                "[broadcast] 窗口 {} 的上一份整份重发还没确认完（结束序号 {:?}，已确认 {}）：{from}的重发请求合并为一份待发",
+                self.label,
+                self.replay_end,
+                self.acked
+            );
+        }
+        self.resync_pending = true;
+    }
+
+    /// 渲染层丢弃过字典 / 分片帧、请求整份重发（`state-stream-ack` 的 `resync: true`，审阅 A08 复核）：降级不受理；
+    /// 同一订阅每 [`RESYNC_REQUEST_MIN_INTERVAL`] 至多受理一次，多余的只记 debug。受理即置 `need_resync`，何时发
+    /// 照合并规则（[`Self::replay_wanted`]）。
+    fn request_resync(&mut self, now: Instant) {
+        if self.degraded {
+            tracing::debug!(
+                "[broadcast] 窗口 {} 已降级：不受理状态流 resync 请求",
+                self.label
+            );
+            return;
+        }
+        if self
+            .last_resync_request
+            .is_some_and(|at| now.saturating_duration_since(at) < RESYNC_REQUEST_MIN_INTERVAL)
+        {
+            tracing::debug!(
+                "[broadcast] 窗口 {} 的状态流 resync 请求过密（{} ms 内至多一次）：忽略",
+                self.label,
+                RESYNC_REQUEST_MIN_INTERVAL.as_millis()
+            );
+            return;
+        }
+        self.last_resync_request = Some(now);
+        self.need_resync = true;
+    }
+
+    /// 现在是否该给这扇窗整份重发（调用方在订阅表锁外 `push_renderer_ready`）：
+    ///
+    /// - 降级不要；没有待办（`need_resync` / `resync_pending` 都没置）不要；
+    /// - 上一份整份重发还没确认完：不要，只置 `resync_pending`——确认越过它的结束序号时再要（合并为一份）；
+    /// - 在途还没降到预算一半以下：不要（下一次确认再看）；
+    /// - 同一请求在 [`RESYNC_RETRY_ACKS`] 次确认内不重复要。
+    fn replay_wanted(&mut self) -> bool {
+        if self.degraded || (!self.need_resync && !self.resync_pending) {
+            return false;
+        }
+        if self.replay_unconfirmed() {
+            self.defer_replay("确认触发");
+            return false;
+        }
+        if !self.below_resume_mark() {
             return false;
         }
         if self
@@ -1277,13 +1358,21 @@ impl FrameSub {
         true
     }
 
-    /// 本批第一条定向补发时判定一次（整份重发作为一个整体，只在开始前看预算）：降级不发；停写中且在途还没降到
-    /// 一半以下不发；其余整份发完，单份快照超预算也一次发完。
-    fn may_start_replay(&self) -> bool {
-        !self.degraded && (!self.stalled || self.below_resume_mark())
+    /// 本批第一条定向补发时判定一次（整份重发作为一个整体，只在开始前看预算）：降级不发；上一份整份重发还没确认完
+    /// 不发、合并进 `resync_pending`（审阅 A08 复核：重复的 `renderer-ready` / 积压的确认重试不叠发整份快照）；
+    /// 停写中且在途还没降到一半以下不发；其余整份发完，单份快照超预算也一次发完。
+    fn may_start_replay(&mut self) -> bool {
+        if self.degraded {
+            return false;
+        }
+        if self.replay_unconfirmed() {
+            self.defer_replay("定向补发");
+            return false;
+        }
+        !self.stalled || self.below_resume_mark()
     }
 
-    /// 整份重发写完：恢复常规投递。
+    /// 整份重发写完：恢复常规投递；记下这份重发的结束序号（本订阅已写出的最后一条），确认越过它之前不再发下一份。
     fn finish_replay(&mut self) {
         if self.stalled {
             tracing::info!(
@@ -1293,7 +1382,9 @@ impl FrameSub {
         }
         self.stalled = false;
         self.need_resync = false;
+        self.resync_pending = false;
         self.resync_asked_at = None;
+        self.replay_end = Some(self.sent);
     }
 }
 
@@ -1450,9 +1541,27 @@ impl FrameChannels {
             .is_some_and(|o| o.bytes > MAX_ORPHANED_BYTES)
     }
 
-    /// 渲染层的一次确认（`state-stream-ack`，审阅 A08）：`sub` 必须是这扇窗当前的订阅、`received` 不得超过已写出的
-    /// 条数；累计确认只扣已确认的那部分。停写的窗口收到确认（含心跳）且在途降到预算一半以下时，结论里要求整份重发。
+    /// 渲染层的一次确认（`state-stream-ack`，审阅 A08），不带 resync 请求：见 [`Self::ack_with`]。
     pub fn ack(&mut self, label: &str, sub: u64, received: u64) -> StreamAck {
+        self.ack_with(label, sub, received, false, Instant::now())
+    }
+
+    /// 渲染层的一次确认（`state-stream-ack`，审阅 A08 / A08 复核）：`sub` 必须是这扇窗当前的订阅、`received` 不得
+    /// 超过已写出的条数；累计确认只扣已确认的那部分。
+    ///
+    /// `resync` 为真（渲染层丢弃过字典 / 分片帧）时先按常规处理 `received`，再对这条订阅置 `need_resync`
+    /// （降级不受理；同一订阅每 [`RESYNC_REQUEST_MIN_INTERVAL`] 至多受理一次，`now` 为请求时刻）。
+    ///
+    /// 结论里要求整份重发的条件（`FrameSub::replay_wanted`）：有待办（停写 / resync / 合并待发），上一份整份重发
+    /// 已确认完（确认越过它的结束序号），在途已降到预算一半以下——每条订阅至多一份未确认完的整份重发。
+    pub fn ack_with(
+        &mut self,
+        label: &str,
+        sub: u64,
+        received: u64,
+        resync: bool,
+        now: Instant,
+    ) -> StreamAck {
         let Some(s) = self.subs.iter_mut().find(|s| s.label == label) else {
             return StreamAck::NotSubscribed;
         };
@@ -1462,8 +1571,12 @@ impl FrameChannels {
         if received > s.sent {
             return StreamAck::OutOfRange;
         }
+        s.take_ack(received);
+        if resync {
+            s.request_resync(now);
+        }
         StreamAck::Accepted {
-            resync: s.on_ack(received),
+            resync: s.replay_wanted(),
         }
     }
 
@@ -1496,6 +1609,8 @@ impl FrameChannels {
                         "inflightBytes": s.inflight_bytes,
                         "stalled": s.stalled,
                         "needResync": s.need_resync,
+                        "replayEnd": s.replay_end,
+                        "resyncPending": s.resync_pending,
                         "stalls": s.stalls,
                         "degraded": s.degraded,
                     }),
@@ -1523,7 +1638,8 @@ impl FrameChannels {
     /// - [`EmitTarget::All`]：写给每个订阅，受在途预算约束（审阅 A08）：降级 / 停写中的不写，再写就超预算的就地停写；
     /// - [`EmitTarget::Window`]：只写给那扇窗的订阅（没有订阅时 `routed[i]` 为假，调用方走事件）。这是
     ///   `renderer-ready` / 确认触发的整份重发，作为一个整体只在本批第一条前判定一次
-    ///   （[`FrameSub::may_start_replay`]），判定发就整份写完（不看预算）并恢复投递；判定不发也算已接手（不回落事件）；
+    ///   （[`FrameSub::may_start_replay`]），判定发就整份写完（不看预算）并恢复投递；判定不发也算已接手（不回落事件）。
+    ///   每条订阅至多一份未确认完的整份重发：上一份没确认完时判定不发、合并成一份待发（审阅 A08 复核）；
     /// - 每个订阅按自己的受众挑字节：[`Emit::views`] 里有它的受众就写裁剪版，否则写全量（r10-gaps-b）；
     /// - 不属于状态流的消息（[`StreamKind::from_event`] 认不出）不经 Channel；
     /// - `alive(label)` 为假（窗口已不在）的订阅先整条摘掉；写失败的本批不再写、批末摘掉。
@@ -1571,7 +1687,8 @@ impl FrameChannels {
                             out.sent += usize::from(ok);
                             out.routed[i] = ok;
                         } else {
-                            // 停写 / 降级：算作已投——这扇窗不挂事件监听，回落事件只会绕过限流；停写的由 need_resync 兜底
+                            // 停写 / 降级 / 上一份重发没确认完：算作已投——这扇窗不挂事件监听，回落事件只会绕过限流；
+                            // 停写的由 need_resync、合并的由 resync_pending 兜底
                             out.routed[i] = true;
                         }
                     }
@@ -1581,7 +1698,7 @@ impl FrameChannels {
         for sub in &mut self.subs {
             match sub.replay_gate.take() {
                 Some(true) if !sub.failed => sub.finish_replay(),
-                // 判定不发：清掉重发请求，下一次确认再要
+                // 判定不发：清掉这次的请求标记（need_resync / resync_pending 留着），下一次确认再要
                 Some(_) => sub.resync_asked_at = None,
                 None => {}
             }
@@ -2677,14 +2794,15 @@ mod channel_tests {
 mod stream_ack_tests {
     use super::{
         Broadcaster, Emit, EmitTarget, FrameAudience, FrameChannel, FrameChannels, StateFrame,
-        StreamAck, MAX_ORPHANED_BYTES, MAX_UNACKED_BYTES, MAX_UNACKED_MSGS, RESYNC_RETRY_ACKS,
-        STATE_CHANNEL,
+        StreamAck, MAX_ORPHANED_BYTES, MAX_UNACKED_BYTES, MAX_UNACKED_MSGS,
+        RESYNC_REQUEST_MIN_INTERVAL, RESYNC_RETRY_ACKS, STATE_CHANNEL,
     };
     use crate::test_support::{capture_channel as capture, decode_frames as decoded};
     use hm_core::ipc::StreamKind;
     use serde_json::{json, Value};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     const MIB: usize = 1024 * 1024;
 
@@ -3177,5 +3295,190 @@ mod stream_ack_tests {
         assert_eq!(diag(&table, "overlay")["needResync"], json!(false));
         assert_eq!(flood(&mut table, 1), 1);
         assert_eq!(decoded(&got).len(), 6);
+    }
+
+    /* ───── 审阅 A08 复核：整份重发按订阅合并、未确认期间不叠发；确认可带 resync 请求 ───── */
+
+    /// 给 `label` 定向整份重发一次（字典 → 分片 → 热帧，共 3 条），交回投递结论。
+    fn ready(
+        table: &mut FrameChannels,
+        b: &mut Broadcaster,
+        label: &str,
+        seq: i64,
+    ) -> super::ChannelDelivery {
+        table.deliver(
+            &b.on_renderer_ready(label, &frame(seq), &dict()),
+            &all_alive,
+        )
+    }
+
+    /// 上一份整份重发没确认完时，再来的 `renderer-ready` 不发第二份（算已接手、不回落事件）、只置 pending；停写恢复
+    /// 的心跳确认同样等着；确认越过上一份的结束序号后恰好要一份，发完 pending / need_resync 清掉、记下新的结束序号。
+    #[test]
+    fn unconfirmed_replay_defers_renderer_ready_and_stall_recovery_until_acked_a08r2() {
+        let mut table = FrameChannels::default();
+        let (overlay, got) = capture();
+        let sub = join(&mut table, "overlay", overlay);
+        let mut b = Broadcaster::new();
+        assert_eq!(ready(&mut table, &mut b, "overlay", 1).sent, 3);
+        assert_eq!(diag(&table, "overlay")["replayEnd"], json!(3));
+
+        let out = ready(&mut table, &mut b, "overlay", 2);
+        assert_eq!(out.routed, vec![true; 3], "已接手，调用方不再走事件");
+        assert_eq!(out.sent, 0, "上一份没确认完：不发第二份");
+        assert_eq!(diag(&table, "overlay")["resyncPending"], json!(true));
+        assert_eq!(flood(&mut table, 1), 1, "常规广播照写（seq 4）");
+
+        // 停写恢复路径同样遵守：心跳确认没越过上一份的结束序号就不要
+        assert!(table.stall("overlay", "渲染进程未响应"));
+        assert_eq!(table.ack("overlay", sub, 0), accepted(false), "心跳");
+        assert_eq!(table.ack("overlay", sub, 2), accepted(false));
+        assert_eq!(table.ack("overlay", sub, 3), accepted(true), "越过结束序号");
+        assert_eq!(table.ack("overlay", sub, 3), accepted(false), "不重复要");
+        assert_eq!(diag(&table, "overlay")["replayEnd"], Value::Null);
+
+        assert_eq!(ready(&mut table, &mut b, "overlay", 3).sent, 3);
+        assert!(!table.is_stalled("overlay"));
+        let d = diag(&table, "overlay");
+        assert_eq!(d["resyncPending"], json!(false));
+        assert_eq!(d["needResync"], json!(false));
+        assert_eq!(d["replayEnd"], json!(7));
+        assert_eq!(decoded(&got).len(), 7, "两份重发 + 一条常规帧");
+        assert_eq!(
+            table.ack("overlay", sub, 7),
+            accepted(false),
+            "没有待发的了"
+        );
+        assert_eq!(diag(&table, "overlay")["replayEnd"], Value::Null);
+    }
+
+    /// 一份整份重发没确认完期间连来 5 次重发请求（`renderer-ready` ×3、resync ×2）只合并成一份：确认越过结束序号时
+    /// 要一次，发完之后再确认不再要。
+    #[test]
+    fn five_replay_requests_during_one_unconfirmed_replay_merge_into_one_a08r2() {
+        let mut table = FrameChannels::default();
+        let (overlay, writes) = sink();
+        let sub = join(&mut table, "overlay", overlay);
+        let mut b = Broadcaster::new();
+        let t0 = Instant::now();
+        assert_eq!(ready(&mut table, &mut b, "overlay", 1).sent, 3);
+        for seq in 2..=4 {
+            assert_eq!(
+                ready(&mut table, &mut b, "overlay", seq).sent,
+                0,
+                "seq {seq}"
+            );
+        }
+        assert_eq!(table.ack_with("overlay", sub, 1, true, t0), accepted(false));
+        assert_eq!(
+            table.ack_with("overlay", sub, 2, true, t0 + RESYNC_REQUEST_MIN_INTERVAL),
+            accepted(false),
+            "隔满 2 s 的 resync 受理了，但上一份没确认完：合并"
+        );
+        assert_eq!(writes.load(Ordering::SeqCst), 3);
+        assert_eq!(diag(&table, "overlay")["resyncPending"], json!(true));
+
+        assert_eq!(table.ack("overlay", sub, 3), accepted(true));
+        assert_eq!(table.ack("overlay", sub, 3), accepted(false));
+        assert_eq!(ready(&mut table, &mut b, "overlay", 5).sent, 3);
+        assert_eq!(
+            table.ack("overlay", sub, 6),
+            accepted(false),
+            "合并成的那一份发完就没有待发的了"
+        );
+        assert_eq!(writes.load(Ordering::SeqCst), 6);
+    }
+
+    /// `ack(resync = true)`：先按常规处理 received，再置 need_resync；不停写、常规广播照写；结论里要一份整份重发，
+    /// 重发写完 need_resync 清掉。
+    #[test]
+    fn ack_with_resync_marks_need_resync_and_yields_one_replay_a08r2() {
+        let mut table = FrameChannels::default();
+        let (overlay, got) = capture();
+        let sub = join(&mut table, "overlay", overlay);
+        assert_eq!(flood(&mut table, 2), 2);
+        assert_eq!(
+            table.ack_with("overlay", sub, 2, true, Instant::now()),
+            accepted(true)
+        );
+        let d = diag(&table, "overlay");
+        assert_eq!(d["needResync"], json!(true));
+        assert_eq!(d["unacked"], json!(0), "received 照常处理");
+        assert!(!table.is_stalled("overlay"), "resync 不停写");
+        assert_eq!(table.ack("overlay", sub, 2), accepted(false), "不重复要");
+        assert_eq!(flood(&mut table, 1), 1, "常规广播照写");
+
+        let mut b = Broadcaster::new();
+        assert_eq!(ready(&mut table, &mut b, "overlay", 4).sent, 3);
+        let d = diag(&table, "overlay");
+        assert_eq!(d["needResync"], json!(false));
+        assert_eq!(d["replayEnd"], json!(6));
+        let kinds: Vec<StreamKind> = decoded(&got)[3..].iter().map(|(k, _)| *k).collect();
+        assert_eq!(
+            kinds,
+            vec![StreamKind::I18n, StreamKind::Shard, StreamKind::State]
+        );
+    }
+
+    /// 同一订阅 2 s 内第二次 resync 请求只记 debug、忽略（不报错、不置 need_resync）；满 2 s 再受理。新订阅从零起步。
+    #[test]
+    fn second_resync_request_within_two_seconds_is_ignored_a08r2() {
+        assert_eq!(RESYNC_REQUEST_MIN_INTERVAL, Duration::from_secs(2));
+        let mut table = FrameChannels::default();
+        let (overlay, writes) = sink();
+        let sub = join(&mut table, "overlay", overlay);
+        let mut b = Broadcaster::new();
+        let t0 = Instant::now();
+        assert_eq!(table.ack_with("overlay", sub, 0, true, t0), accepted(true));
+        assert_eq!(ready(&mut table, &mut b, "overlay", 1).sent, 3);
+        assert_eq!(
+            table.ack("overlay", sub, 3),
+            accepted(false),
+            "这份确认完，没有待办"
+        );
+
+        let soon = t0 + RESYNC_REQUEST_MIN_INTERVAL - Duration::from_millis(1);
+        assert_eq!(
+            table.ack_with("overlay", sub, 3, true, soon),
+            accepted(false)
+        );
+        assert_eq!(diag(&table, "overlay")["needResync"], json!(false));
+        assert_eq!(
+            table.ack_with("overlay", sub, 3, true, t0 + RESYNC_REQUEST_MIN_INTERVAL),
+            accepted(true)
+        );
+        assert_eq!(writes.load(Ordering::SeqCst), 3);
+
+        let (again, _) = sink();
+        let fresh = join(&mut table, "overlay", again);
+        assert_eq!(
+            table.ack_with("overlay", fresh, 0, true, soon),
+            accepted(true),
+            "新订阅的限流从零起步"
+        );
+    }
+
+    /// 降级的窗口不受理 resync：不置 need_resync / pending、结论里不要重发；定向补发也一条不写。
+    #[test]
+    fn degraded_window_does_not_accept_resync_a08r2() {
+        let mut table = FrameChannels::default();
+        table.orphan("main", MAX_ORPHANED_BYTES + 1);
+        let (main, got) = capture();
+        let sub = join(&mut table, "main", main);
+        assert!(table.is_degraded("main"));
+        let t0 = Instant::now();
+        assert_eq!(table.ack_with("main", sub, 0, true, t0), accepted(false));
+        let d = diag(&table, "main");
+        assert_eq!(d["needResync"], json!(false));
+        assert_eq!(d["resyncPending"], json!(false));
+        let mut b = Broadcaster::new();
+        let out = ready(&mut table, &mut b, "main", 1);
+        assert_eq!(out.routed, vec![true; 3]);
+        assert_eq!(out.sent, 0);
+        assert_eq!(
+            table.ack_with("main", sub, 0, true, t0 + RESYNC_REQUEST_MIN_INTERVAL),
+            accepted(false)
+        );
+        assert!(got.lock().expect("抓包").is_empty());
     }
 }

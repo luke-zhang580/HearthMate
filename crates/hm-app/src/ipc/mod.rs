@@ -595,11 +595,12 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         validators: &["parse_twitch_auth"],
     },
     // 审阅 A08（r16 缓解）：状态流的消费者确认。每扇收状态流的窗都要发，三档角色都放行；身份取调用窗口 label。
-    // 入参 `sub` / `received` 是非负整数，在命令体里就地取（形状不对回 invalid）
+    // 入参 `sub` / `received` 是非负整数，在命令体里就地取（形状不对回 invalid）；可选 `resync`（A08 复核）：
+    // 缺省 / null 即 false，true 请求整份重发（渲染层丢弃过字典 / 分片帧），不是布尔回 invalid
     ChannelPolicy {
         channel: "state-stream-ack",
         roles: ALL_WINDOWS,
-        args: &["sub", "received"],
+        args: &["sub", "received", "resync"],
         validators: &[],
     },
 ];
