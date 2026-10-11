@@ -624,7 +624,7 @@ impl Smoke {
         let viewports: [((i64, i64), &[&str]); 3] = [
             ((1000, 700), &["top", "shallow", "deep"]),
             ((1000, 2600), &["top", "shallow", "deep"]),
-            ((820, 600), &["top"]),
+            ((820, 520), &["top"]),
         ];
         let mut detail = Vec::new();
         for (scenario, table, ready) in tables {
