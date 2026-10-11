@@ -9,7 +9,11 @@
 //!   - 引用 = 名字作为小写标识符出现（一行记一次；定义那一行扣掉）；`new` / `default` / `fmt` / `from` 跳过；
 //!   - serde 属性里按字符串写的函数路径（`serialize_with = "…"` 等）算生产引用。
 //!
-//! 用法：`cargo xtask dead-pub-fns`，逐条打印；任一棘轮超上限退出码 1。参数一律忽略（同 JS 版）。
+//! 另有两道自检（r15d d-npm 从 JS 版用例 `src/test/deadPubFns.test.ts` 移植）：扫到的定义数不超过 [`MIN_DEFS`]
+//! 说明扫描坏了（棘轮会空转变绿），以及 IR2-B-09 清掉的 11 个名字（[`GONE_PUB_FNS`]）不许重新落进生产不可达。
+//! 「serde 字符串引用确实被认作生产引用」的实仓断言在单测里（`real_repo_scan_is_sane`）。
+//!
+//! 用法：`cargo xtask dead-pub-fns`，逐条打印；任一棘轮超上限、自检不过或有回流，退出码 1。参数一律忽略（同 JS 版）。
 //! 两个上限常量与 JS 版同值、同时回写（编排者合并后统一改）。
 
 use std::collections::{HashMap, HashSet};
@@ -28,6 +32,27 @@ const DEAD_PUB_FN_MAX: usize = 45;
 
 /// `Result<_, String>` 的棘轮上限（int/r7 实测 51）。只许减少。
 const STRING_ERROR_RESULT_MAX: usize = 51;
+
+/// 扫描自检：定义方 crate 里扫到的 `pub fn` 不超过这个数就说明扫描坏了（路径 / 正则失灵时棘轮会空转变绿）。
+/// 同 JS 版用例的 `defs > 500`；r15d 时实仓约 1700。
+const MIN_DEFS: usize = 500;
+
+/// IR2-B-09（审阅在 4fe3aac 数出 58 个生产不可达）那一轮删掉或改接生产入口的 11 个 `pub fn`：再落进
+/// 「零引用 / 仅测试引用」就是回流。其中几个今天仍在、由生产入口调用，所以判的是「重新成为生产不可达」，
+/// 不是「名字再出现」（同 JS 版 `deadPubFns.test.ts`）。
+const GONE_PUB_FNS: [&str; 11] = [
+    "replay_with_report",
+    "fetch_card_art_upstream",
+    "list_corrupt_backups",
+    "meta_stats_or_null",
+    "demo_mode_enabled",
+    "to_vm_map",
+    "restore_user_data_files",
+    "allows_host",
+    "apply_bacon_subset_tag",
+    "fetch_bg_leaderboard_region",
+    "match_streak_from",
+];
 
 static CFG_TEST_RE: LazyLock<Regex> =
     LazyLock::new(|| util::js_re(r"#\[cfg\((test|all\(test[^\]]*)\)\]"));
@@ -154,6 +179,8 @@ struct Def {
 struct Counts {
     prod: HashMap<String, usize>,
     test: HashMap<String, usize>,
+    /// `prod` 里有几行只靠 serde 字符串引用才计上（同一行另有同名标识符的不算）。
+    serde: HashMap<String, usize>,
 }
 
 fn scan_file(rel: &str, src: &str, counts: &mut Counts, defs: &mut Vec<Def>) {
@@ -166,7 +193,11 @@ fn scan_file(rel: &str, src: &str, counts: &mut Counts, defs: &mut Vec<Def>) {
         let is_test = test_file || mask.get(i).copied().unwrap_or(false);
         let mut words: HashSet<&str> = WORD_RE.find_iter(line).map(|m| m.as_str()).collect();
         if !is_test {
-            words.extend(serde_string_refs(raw_lines.get(i).copied().unwrap_or("")));
+            for r in serde_string_refs(raw_lines.get(i).copied().unwrap_or("")) {
+                if words.insert(r) {
+                    *counts.serde.entry(r.to_string()).or_default() += 1;
+                }
+            }
         }
         let map = if is_test {
             &mut counts.test
@@ -193,6 +224,8 @@ struct DeadScan {
     dead: Vec<Def>,
     test_only: Vec<Def>,
     defs: usize,
+    /// 只靠 serde 字符串引用（`serialize_with = "…"` 等）才可达的定义：去掉这类引用它们就会落进生产不可达。
+    serde_only: Vec<Def>,
 }
 
 fn scan_dead_pub_fns(root: &Path) -> crate::Result<DeadScan> {
@@ -206,15 +239,26 @@ fn scan_dead_pub_fns(root: &Path) -> crate::Result<DeadScan> {
         let src = util::read_text(&root.join(&rel))?;
         scan_file(&rel, &src, &mut counts, &mut defs);
     }
+    Ok(tally(&counts, defs))
+}
+
+/// 按引用计数把定义分成零引用 / 仅测试引用（另记只靠 serde 字符串引用才可达的）。
+fn tally(counts: &Counts, defs: Vec<Def>) -> DeadScan {
     let total = defs.len();
     let mut dead = Vec::new();
     let mut test_only = Vec::new();
+    let mut serde_only = Vec::new();
     for d in defs {
         if is_skip_name(&d.name) {
             continue;
         }
         // 定义那一行自己算一次：生产里另有出现（≥ 2）即可达
-        if counts.prod.get(&d.name).copied().unwrap_or(0) > 1 {
+        let prod = counts.prod.get(&d.name).copied().unwrap_or(0);
+        if prod > 1 {
+            let serde = counts.serde.get(&d.name).copied().unwrap_or(0);
+            if prod.saturating_sub(serde) <= 1 {
+                serde_only.push(d);
+            }
             continue;
         }
         if counts.test.get(&d.name).copied().unwrap_or(0) > 0 {
@@ -223,11 +267,21 @@ fn scan_dead_pub_fns(root: &Path) -> crate::Result<DeadScan> {
             dead.push(d);
         }
     }
-    Ok(DeadScan {
+    DeadScan {
         dead,
         test_only,
         defs: total,
-    })
+        serde_only,
+    }
+}
+
+/// 回流：[`GONE_PUB_FNS`] 里的名字又出现在零引用 / 仅测试引用里。
+fn reflowed(scan: &DeadScan) -> Vec<&Def> {
+    scan.dead
+        .iter()
+        .chain(&scan.test_only)
+        .filter(|d| GONE_PUB_FNS.contains(&d.name.as_str()))
+        .collect()
 }
 
 /// 从 `start`（`Result<` 之后）起，泛型参数在本行闭合且最后一个顶层参数恰为 `String`。
@@ -311,8 +365,26 @@ pub fn run(_args: &[String]) -> crate::Result<ExitCode> {
         scan.dead.len(),
         scan.test_only.len()
     );
+    println!(
+        "dead-pub-fns：serde 字符串引用（serialize_with = \"…\" 等）救回 {} 个",
+        scan.serde_only.len()
+    );
     if total > DEAD_PUB_FN_MAX {
         eprintln!("dead-pub-fns：超过上限——删掉或接上新增的生产不可达 pub fn");
+        failed = true;
+    }
+    if scan.defs <= MIN_DEFS {
+        eprintln!(
+            "dead-pub-fns：只扫到 {} 个 pub fn（自检下限 {MIN_DEFS}），扫描不作数——查 list_rust_files / DEF_RE",
+            scan.defs
+        );
+        failed = true;
+    }
+    for d in reflowed(&scan) {
+        eprintln!(
+            "dead-pub-fns：回流 {}:{} {}——IR2-B-09 删掉 / 改接生产入口的 pub fn 又成了生产不可达",
+            d.file, d.line, d.name
+        );
         failed = true;
     }
     let string_errors = scan_string_error_results(&root)?;
@@ -427,5 +499,122 @@ mod tests {
             ["f", "g"]
         );
         assert!(serde_string_refs(r#"#[serde(xwith = "f")]"#).is_empty());
+    }
+
+    fn scan_sources(files: &[(&str, &str)]) -> DeadScan {
+        let mut counts = Counts::default();
+        let mut defs = Vec::new();
+        for (rel, src) in files {
+            scan_file(rel, src, &mut counts, &mut defs);
+        }
+        tally(&counts, defs)
+    }
+
+    fn names(defs: &[Def]) -> Vec<&str> {
+        defs.iter().map(|d| d.name.as_str()).collect()
+    }
+
+    /// 平移 `deadPubFns.test.ts`「本轮删掉的不许回来」：名单里的名字重新成为生产不可达（仅测试 / 零引用）即回流；
+    /// 有生产调用的同名函数照常放行，不在名单里的生产不可达只进棘轮计数、不算回流。
+    #[test]
+    fn gone_pub_fns_must_not_become_unreachable_again() {
+        let distinct: HashSet<&str> = GONE_PUB_FNS.into_iter().collect();
+        assert_eq!(distinct.len(), 11);
+        let scan = scan_sources(&[
+            (
+                "crates/hm-data/src/net/http_client.rs",
+                "pub fn allows_host(h: &str) -> bool { true }\n\
+                 pub(crate) fn fresh_helper() {}\n\
+                 pub fn to_vm_map() {}\n",
+            ),
+            (
+                "crates/hm-app/src/stores.rs",
+                "fn wire() { hm_data::to_vm_map(); }\n",
+            ),
+            (
+                "crates/hm-data/tests/net.rs",
+                "fn t() { allows_host(\"x\"); }\n",
+            ),
+        ]);
+        assert_eq!(names(&scan.test_only), ["allows_host"]);
+        assert_eq!(names(&scan.dead), ["fresh_helper"]);
+        let back: Vec<&str> = reflowed(&scan).iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(back, ["allows_host"]);
+
+        // 零引用的也算回流
+        let scan = scan_sources(&[(
+            "crates/hm-core/src/bg/tribes.rs",
+            "pub fn apply_bacon_subset_tag() {}\n",
+        )]);
+        assert_eq!(reflowed(&scan).len(), 1);
+        // 定义方之外（hm-app）的同名定义不进清单，自然也不回流
+        let scan = scan_sources(&[(
+            "crates/hm-app/src/ipc/data.rs",
+            "pub fn restore_user_data_files() {}\n",
+        )]);
+        assert!(reflowed(&scan).is_empty());
+    }
+
+    /// serde 属性里按字符串写的路径算生产引用并单独记账；`#[cfg(test)]` 里的不算。
+    #[test]
+    fn serde_string_refs_keep_defs_reachable() {
+        let src = [
+            "struct C {",
+            "    #[serde(",
+            "        skip_serializing_if = \"Option::is_none\",",
+            "        serialize_with = \"serialize_opt_f64_compact\"",
+            "    )]",
+            "    a: Option<f64>,",
+            "    #[serde(default = \"crate::cards::dflt\")] b: u8, c: dflt_marker,",
+            "}",
+            "pub(crate) fn serialize_opt_f64_compact() {}",
+            "pub(crate) fn dflt() -> u8 { 0 }",
+            "pub(crate) fn dflt_marker() {}",
+            "pub(crate) fn plain_dead() {}",
+            "#[cfg(test)]",
+            "mod tests {",
+            "    #[derive(Serialize)]",
+            "    struct T(#[serde(serialize_with = \"test_only_ser\")] u8);",
+            "}",
+            "pub(crate) fn test_only_ser() {}",
+        ]
+        .join("\n");
+        let scan = scan_sources(&[("crates/hm-data/src/cards/mod.rs", &src)]);
+        assert_eq!(
+            names(&scan.serde_only),
+            ["serialize_opt_f64_compact", "dflt"]
+        );
+        // dflt_marker 同一行另有标识符引用：可达但不靠 serde；测试模块里的 serde 引用不救 test_only_ser
+        assert_eq!(names(&scan.dead), ["plain_dead", "test_only_ser"]);
+        assert!(scan.test_only.is_empty());
+    }
+
+    /// 平移 `deadPubFns.test.ts` 的两条实仓断言：扫描自检（`defs > 500`）与 serde 字符串引用被认作生产引用；
+    /// 顺带锁住实仓没有回流（run 里同样会红）。
+    #[test]
+    fn real_repo_scan_is_sane() {
+        let root = util::repo_root().unwrap();
+        let scan = scan_dead_pub_fns(&root).unwrap();
+        assert!(
+            scan.defs > MIN_DEFS,
+            "只扫到 {} 个 pub fn，扫描不作数",
+            scan.defs
+        );
+        let serde = names(&scan.serde_only);
+        assert!(
+            serde.contains(&"serialize_opt_f64_compact"),
+            "crates/hm-data/src/cards/mod.rs 的 serialize_with = \"serialize_opt_f64_compact\" 应把它算作生产引用，\
+             实得只靠 serde 引用可达的：{serde:?}"
+        );
+        let unreachable: Vec<&str> = names(&scan.dead)
+            .into_iter()
+            .chain(names(&scan.test_only))
+            .collect();
+        assert!(!unreachable.contains(&"serialize_opt_f64_compact"));
+        let back: Vec<String> = reflowed(&scan)
+            .iter()
+            .map(|d| format!("{}:{} {}", d.file, d.line, d.name))
+            .collect();
+        assert!(back.is_empty(), "回流：{back:?}");
     }
 }
