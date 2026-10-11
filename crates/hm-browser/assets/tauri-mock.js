@@ -33,6 +33,23 @@
   'use strict';
   const SC = window.__HM_SCENARIO__ || {};
   const label = SC.label || 'main';
+  // 备份占用上限的 mock 清单（get_backup_usage / delete_backups 共用；新的在前）
+  let mockBackupUsage = null;
+  function backupUsage() {
+    if (!mockBackupUsage) {
+      const GB = 1024 * 1024 * 1024;
+      const packages = [
+        { name: 'hearthmate-backup-20261011-090000', kind: 'manual', bytes: 300 * 1024 * 1024, createdAt: '2026-10-11T09:00:00.000Z' },
+        { name: 'hearthmate-backup-20261010-180000-pre-restore', kind: 'preRestore', bytes: 200 * 1024 * 1024, createdAt: '2026-10-10T18:00:00.000Z' },
+        { name: 'hearthmate-backup-20261009-120000-pre-clear', kind: 'preClear', bytes: 100 * 1024 * 1024, createdAt: '2026-10-09T12:00:00.000Z' },
+      ];
+      const totalBytes = packages.reduce((sum, p) => sum + p.bytes, 0);
+      mockBackupUsage = SC.backupUsage
+        ? JSON.parse(JSON.stringify(SC.backupUsage))
+        : { totalBytes, capBytes: 2 * GB, overCap: false, packages };
+    }
+    return JSON.parse(JSON.stringify(mockBackupUsage));
+  }
   const origin = location.origin;
   const calls = [];
   const rlog = [];
@@ -375,7 +392,24 @@
       ok: true,
       copied: ['settings.json', 'matches.json'],
       path: 'C:\\Users\\player\\AppData\\Roaming\\HearthMate\\backups',
+      overCap: false,
+      pruned: 0,
     }),
+    // 备份占用上限（用户 2026-10-11 裁定）：缺省 3 个包（手动 / 恢复前 / 清除前）、未超限；场景可用 SC.backupUsage 整份覆盖
+    get_backup_usage: () => ({ ok: true, error: null, ...backupUsage() }),
+    delete_backups: (a) => {
+      const names = a && a.names;
+      if (!Array.isArray(names) || names.some((n) => typeof n !== 'string')) {
+        return { ok: false, error: 'invalid' };
+      }
+      const u = backupUsage();
+      const deleted = u.packages.filter((p) => names.includes(p.name)).map((p) => p.name);
+      u.packages = u.packages.filter((p) => !deleted.includes(p.name));
+      u.totalBytes = u.packages.reduce((sum, p) => sum + p.bytes, 0);
+      u.overCap = u.capBytes > 0 && u.totalBytes > u.capBytes;
+      mockBackupUsage = u;
+      return { ok: true, error: null, deleted, usage: clone(u) };
+    },
     export_diagnostics: () => ({
       ok: true,
       path: 'C:\\Users\\player\\Desktop\\hm-diag',

@@ -194,6 +194,8 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("cnCardsFallback", SettingKind::Bool),
     // r15 外审 UI2：主窗几何（隐藏键；宿主在关窗 / 退出时记、启动时按工作区夹取复位，`windows::place_main_window`）
     ("mainWinBounds", SettingKind::Bounds),
+    // 用户 2026-10-11 裁定：备份占用上限（GB，0 = 不限）
+    ("backupQuotaGb", SettingKind::Num),
 ];
 
 /// 键 → kind；未登记返回 `None`。
@@ -225,6 +227,8 @@ pub const SETTING_NUM_RANGES: &[(&str, f64, f64, bool)] = &[
     ("skinBgBlur", 0.0, 20.0, false),
     ("onboardingStep", 0.0, 5.0, true),
     ("overlayHintsSeen", 0.0, 9.0, true),
+    // 备份占用上限（GB）：0 = 不限，上限 200；步长 0.5 只在设置页控件上（宿主不按步长取整）
+    ("backupQuotaGb", 0.0, 200.0, false),
 ];
 
 /// enum 键的合法值表（TS `SETTING_ENUM_VALUES`）。

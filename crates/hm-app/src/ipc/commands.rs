@@ -10,7 +10,7 @@
 
 /// 全部应用命令名（snake_case），顺序照抄 `archive/electron-ts:src/main/ipcSchema.ts` 的
 /// `IPC_CHANNEL_POLICY`。
-pub const IPC_COMMANDS: [&str; 70] = [
+pub const IPC_COMMANDS: [&str; 72] = [
     "get_state",
     "renderer_ready",
     "set_lang",
@@ -91,4 +91,7 @@ pub const IPC_COMMANDS: [&str; 70] = [
     "twitch_auth",
     // 审阅 A08（r16 缓解）：状态流的消费者确认（累计已应用条数 + 心跳），宿主据此限在途、停写与整份重发
     "state_stream_ack",
+    // 用户 2026-10-11 裁定：备份占用上限——查占用与包清单、删用户勾选的备份包（超限弹窗用），只限主窗
+    "get_backup_usage",
+    "delete_backups",
 ];

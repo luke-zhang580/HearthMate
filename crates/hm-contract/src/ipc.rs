@@ -1349,6 +1349,13 @@ ipc_contract! {
         pub path: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub error: Option<String>,
+        /// 备份占用上限（用户 2026-10-11 裁定）：自动清理较旧的自动备份之后仍超过 `backupQuotaGb`（只剩手动备份 /
+        /// 每类最新一份）。渲染层据此弹窗请用户勾选删除；缺省 `false`
+        #[serde(default)]
+        pub over_cap: bool,
+        /// 本次备份后被自动清理掉的自动备份个数（手动备份从不自动删）；缺省 0
+        #[serde(default)]
+        pub pruned: u32,
     }
 }
 
@@ -1361,7 +1368,17 @@ impl BackupDataReply {
             copied,
             path: Some(path),
             error: None,
+            over_cap: false,
+            pruned: 0,
         }
+    }
+
+    /// 附上备份后自动清理的结论（[`Self::over_cap`] / [`Self::pruned`]）。
+    #[must_use]
+    pub fn with_quota(mut self, over_cap: bool, pruned: u32) -> Self {
+        self.over_cap = over_cap;
+        self.pruned = pruned;
+        self
     }
 
     /// `{ ok: false, copied: [], error: <error_code> }`
@@ -1372,7 +1389,109 @@ impl BackupDataReply {
             copied: Vec::new(),
             path: None,
             error: Some(error_code.to_string()),
+            over_cap: false,
+            pruned: 0,
         }
+    }
+}
+
+ipc_contract! {
+    /// 一个备份包（`get-backup-usage` / `delete-backups` 的清单行，用户 2026-10-11 裁定的备份占用上限）。
+    pub struct BackupPackageInfo {
+        /// 包目录名（`delete-backups` 按它删；宿主只认 `backups/` 下的包名，路径穿越由 hm-data 拒绝）
+        pub name: String,
+        /// `manual`（手动备份，从不自动删）/ `preClear` / `preRestore` / `restorePrevious` / `restoreRollback`
+        pub kind: String,
+        /// 包占用字节（整棵目录树）
+        pub bytes: u64,
+        /// 创建时间，UTC ISO 8601 毫秒形（`YYYY-MM-DDTHH:MM:SS.mmmZ`；hm-data 依次取 manifest → 目录名时间戳 → mtime）
+        pub created_at: String,
+    }
+}
+
+ipc_contract! {
+    /// 备份占用统计（`get-backup-usage` 的数据部分，`delete-backups` 回包的 `usage`）。`capBytes == 0` = 不限。
+    pub struct BackupUsage {
+        pub total_bytes: u64,
+        pub cap_bytes: u64,
+        pub over_cap: bool,
+        /// 新的在前
+        pub packages: Vec<BackupPackageInfo>,
+    }
+}
+
+ipc_contract! {
+    /// `get-backup-usage` 的回包（只限主窗）：`{ ok: true, error: null, totalBytes, capBytes, overCap, packages }`。
+    /// 越权走 [`IpcReply::Failed`]。
+    pub struct BackupUsageReply {
+        pub ok: bool,
+        pub error: Option<String>,
+        #[serde(flatten)]
+        pub usage: BackupUsage,
+    }
+}
+
+impl BackupUsageReply {
+    /// `{ ok: true, error: null, ...usage }`
+    #[must_use]
+    pub fn ok(usage: BackupUsage) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            usage,
+        }
+    }
+}
+
+ipc_contract! {
+    /// `delete-backups` 的回包（只限主窗，入参 `{ names: string[] }`）：成功
+    /// `{ ok: true, error: null, deleted, usage }`（删完重新统计；个别包 I/O 失败时跳过，`deleted` 只含删成的，
+    /// 渲染层用请求名单减 `deleted` 得失败项）；入参不是字符串数组回 `{ ok: false, error: "invalid" }`；任一包名被
+    /// hm-data 拒绝（空 / 含 `/` `\` `..` / 不在当下清单，此时一个都没删）回 `{ ok: false, error: "invalid", reason }`；
+    /// 其余 hm-data 报错回 `{ ok: false, error: "write", reason }`（短因口径同 [`RestoreDataReply::reason`]）。
+    pub struct DeleteBackupsReply {
+        pub ok: bool,
+        pub error: Option<String>,
+        /// 实际删掉的包名（只在成功时出现）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub deleted: Option<Vec<String>>,
+        /// 删除后的占用统计（只在成功时出现）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub usage: Option<BackupUsage>,
+        /// `invalid`（包名被拒）/ `write` 失败的短因
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub reason: Option<UiText>,
+    }
+}
+
+impl DeleteBackupsReply {
+    /// `{ ok: true, error: null, deleted, usage }`
+    #[must_use]
+    pub fn deleted(deleted: Vec<String>, usage: BackupUsage) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            deleted: Some(deleted),
+            usage: Some(usage),
+            reason: None,
+        }
+    }
+
+    /// `{ ok: false, error: <error_code> }`
+    #[must_use]
+    pub fn failed(error_code: &str) -> Self {
+        Self {
+            ok: false,
+            error: Some(error_code.to_string()),
+            ..Self::default()
+        }
+    }
+
+    /// 附上 `write` 失败的短因。
+    #[must_use]
+    pub fn with_reason(mut self, reason: UiText) -> Self {
+        self.reason = Some(reason);
+        self
     }
 }
 

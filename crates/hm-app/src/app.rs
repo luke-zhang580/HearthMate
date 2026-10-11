@@ -230,6 +230,20 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     );
     let stores_ms = stores_started.elapsed().as_millis();
     if let Some(notice) = restore_notice {
+        // 用户 2026-10-11 裁定（备份占用上限）：换入恢复时恢复前包刚生成，按恢复后的设置清理较旧的自动备份；
+        // 只记日志、不阻塞启动（另起线程）
+        if matches!(notice.kind, crate::stores::RestoreNoticeKind::Applied) {
+            let cap = crate::ipc::data::backup_quota_cap_bytes(settings.typed().backup_quota_gb);
+            let user_data = paths.user_data.clone();
+            let spawned = std::thread::Builder::new()
+                .name("backup-quota".into())
+                .spawn(move || {
+                    crate::ipc::data::enforce_backup_quota_logged(&user_data, cap, "restore");
+                });
+            if let Err(e) = spawned {
+                tracing::warn!("[backup-quota] 启动清理线程失败：{e}");
+            }
+        }
         stores.set_restore_notice(notice);
     }
 

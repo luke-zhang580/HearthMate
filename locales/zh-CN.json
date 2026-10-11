@@ -1407,6 +1407,8 @@
   "settings.expertActive.hint.one": "有 {n} 项专家设置正在生效：{names}",
   "settings.expertActive.view": "查看",
   "settings.dataBackupHint": "备份（含战绩、设置与回放片段）存到数据目录下的 backups 文件夹；恢复前会先确认，随后自动重启",
+  "settings.backupQuotaGb": "备份占用上限（GB）",
+  "settings.backupQuotaGbHint": "超出时自动清理较旧的自动备份（撤销清除 / 撤销恢复留下的，每类保留最新一份）；手动备份不会自动删除，超出时会请你选择删除。0 表示不限",
   "settings.backupReplays": "备份包含回放片段",
   "settings.backupReplaysSize": "备份包含回放片段（约 {size}）",
   "settings.modules.deckPanel": "卡组面板",

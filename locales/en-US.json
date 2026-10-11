@@ -1407,6 +1407,8 @@
   "settings.expertActive.hint.one": "{n} expert setting is in effect: {names}",
   "settings.expertActive.view": "Show",
   "settings.dataBackupHint": "Backups (matches, settings and replay snippets) go to the backups folder in the data directory; restoring asks first, then restarts",
+  "settings.backupQuotaGb": "Backup storage limit (GB)",
+  "settings.backupQuotaGbHint": "When exceeded, older automatic backups (left by undo clear / undo restore) are removed automatically, keeping the newest of each kind; manual backups are never removed automatically — you'll be asked which to delete. 0 means no limit",
   "settings.backupReplays": "Include replay snippets in backup",
   "settings.backupReplaysSize": "Include replay snippets in backup (about {size})",
   "settings.modules.deckPanel": "Deck panel",

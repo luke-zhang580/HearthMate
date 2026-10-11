@@ -49,12 +49,13 @@ fn settings_with(patch: Value) -> Map<String, Value> {
     s
 }
 
-/// index.html 手写的两行 + 普通模式专属的两行：TS `SETTING_ROWS` 之外的 4 行。
-const NON_TS_ROWS: [&str; 4] = [
+/// index.html 手写的两行 + 普通模式专属的两行 + Rust 新增的备份占用上限（用户 2026-10-11 裁定）：TS `SETTING_ROWS` 之外的 5 行。
+const NON_TS_ROWS: [&str; 5] = [
     "set-detail-level",
     "set-expert-active",
     "set-ui-mode",
     "set-data-backup-row",
+    "set-backup-quota",
 ];
 
 /* ─────────────────────────────── 键覆盖（M-08 表驱动） ─────────────────────────────── */
@@ -99,16 +100,16 @@ fn every_schema_key_has_exactly_one_row_or_is_registered_hidden() {
     assert_eq!(with_key + hidden.len(), SETTING_SCHEMA.len());
     assert_eq!(
         SETTING_SCHEMA.len(),
-        104,
+        105,
         "SETTING_SCHEMA 键数变了：先给新键行或隐藏登记"
     );
 }
 
 /// 行数：TS `SETTING_ROWS` 74 行 + 手写 / 普通模式专属 4 行（扫描面不作数时红，同 TS「≥50 行」守卫）。
 #[test]
-fn row_table_ports_all_ts_rows_plus_four_host_rows() {
+fn row_table_ports_all_ts_rows_plus_host_rows() {
     let schema = schema();
-    assert_eq!(schema.rows.len(), 78);
+    assert_eq!(schema.rows.len(), 79);
     let ts_rows = schema
         .rows
         .iter()
@@ -228,7 +229,7 @@ fn ids_are_unique_and_groups_are_contiguous_in_nav_order() {
 fn numeric_controls_take_ranges_from_setting_num_ranges() {
     let schema = schema();
     // TS settingsMeta.SETTING_ROWS 的原值：(键, min, max, step)
-    let ts: [(&str, f64, f64, f64); 7] = [
+    let ts: [(&str, f64, f64, f64); 8] = [
         ("skinBgMask", 0.3, 0.9, 0.05),
         ("skinBgBlur", 0.0, 20.0, 1.0),
         ("overlayOpacity", 0.4, 1.0, 0.02),
@@ -236,6 +237,8 @@ fn numeric_controls_take_ranges_from_setting_num_ranges() {
         ("overlayFontScale", 0.85, 1.3, 0.05),
         ("turnSoundVolume", 0.1, 1.0, 0.05),
         ("httpOverlayPort", 1024.0, 65535.0, 1.0),
+        // 用户 2026-10-11 裁定（备份占用上限）：Rust 新增，无 TS 原值
+        ("backupQuotaGb", 0.0, 200.0, 0.5),
     ];
     let mut seen = Vec::new();
     for r in &schema.rows {
