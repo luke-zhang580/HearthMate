@@ -53,13 +53,63 @@ pub(super) enum IoKind {
 /// 逐回合复盘区的状态（`boardReplay.ts` 的 `BoardReplayState`），按战绩键存。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Board {
-    Loading,
+    /// 在途；`gen` 是这次打开的代次（[`BoardCache::open`] 发号），回包只认同代次（审阅 A06）
+    Loading { gen: u64 },
     Ready {
         vm: Arc<MatchReplayVM>,
         index: usize,
     },
     /// 错误码（`notfound` / `corrupt` / 其余一律「读取失败」）
     Error(String),
+}
+
+/// 逐回合复盘区的页内缓存：战绩键 → [`Board`]，在即「复盘区开着」。
+///
+/// `next_gen` 是打开代次的单调计数，随底账活整个会话（组件重建不清零）：收起再开时新请求的代次总比在途
+/// 旧请求大，旧回包（失败或成功）都落不进新槽位，也不会把已选回合重置回第 0 个（审阅 A06）。
+#[derive(Clone, Debug, Default)]
+pub(super) struct BoardCache {
+    slots: HashMap<String, Board>,
+    next_gen: u64,
+}
+
+impl BoardCache {
+    pub(super) fn get(&self, key: &str) -> Option<&Board> {
+        self.slots.get(key)
+    }
+
+    pub(super) fn contains_key(&self, key: &str) -> bool {
+        self.slots.contains_key(key)
+    }
+
+    pub(super) fn get_mut(&mut self, key: &str) -> Option<&mut Board> {
+        self.slots.get_mut(key)
+    }
+
+    /// 打开一格：发新代次并占位 `Loading`，返回代次。
+    pub(super) fn open(&mut self, key: &str) -> u64 {
+        self.next_gen += 1;
+        let gen = self.next_gen;
+        self.slots.insert(key.to_owned(), Board::Loading { gen });
+        gen
+    }
+
+    /// 收起：删格（在途回包随之作废）；返回原先开着没有。
+    pub(super) fn remove(&mut self, key: &str) -> bool {
+        self.slots.remove(key).is_some()
+    }
+
+    /// 回包落值：只在槽位仍是这次打开的 `Loading { gen }` 时写入；返回写了没有。
+    pub(super) fn land(&mut self, key: &str, gen: u64, next: Board) -> bool {
+        let Some(slot) = self.slots.get_mut(key) else {
+            return false;
+        };
+        if !matches!(*slot, Board::Loading { gen: g } if g == gen) {
+            return false;
+        }
+        *slot = next;
+        true
+    }
 }
 
 /// 界面订阅的页内状态（对照 TS `st` 中进渲染的部分 + 各分节模块的小状态）。
@@ -98,7 +148,7 @@ pub(super) struct PageStore {
     pub(super) steps: ArcRwSignal<Vec<(String, i64)>>,
     /// 正在自动播放的战绩键
     pub(super) playing: ArcRwSignal<Option<String>>,
-    pub(super) board: ArcRwSignal<HashMap<String, Board>>,
+    pub(super) board: ArcRwSignal<BoardCache>,
     /// 本会话保存过的笔记（乐观更新；TS 直接改缓存里的记录对象）
     pub(super) notes: ArcRwSignal<HashMap<String, String>>,
     /* 页头 / 归档 */
@@ -128,7 +178,7 @@ impl PageStore {
             expanded: ArcRwSignal::new(HashSet::new()),
             steps: ArcRwSignal::new(Vec::new()),
             playing: ArcRwSignal::new(None),
-            board: ArcRwSignal::new(HashMap::new()),
+            board: ArcRwSignal::new(BoardCache::default()),
             notes: ArcRwSignal::new(HashMap::new()),
             io_msg: ArcRwSignal::new(None),
             archive: ArcRwSignal::new(None),
