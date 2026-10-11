@@ -215,7 +215,7 @@ build-ui / stage / verify / `build.rs` / cascade-smoke 里的这些分支随 r15
 - 主窗首帧骨架（静态样式表 + 底色）、`boot.js` 起不来时的横幅、panic 后重新载入、设置页元数据失败提示由 r13
   `w3-parity-fix` 处理（对等审计 P2）。
 - 切换前的构建步骤 / 主窗 URL 已随 R13-X6 订正：`docs/rust/01-前端桥.md`（`url` 示例）、`docs/rust/02-装配现状与出包.md`
-  （构建命令）、根 `README.md`、`crates/hm-ui/README.md`（接入构建 / 发布 / CI、取名框）、`docs/REVIEW.md` §1.16 /
+  （构建命令）、根 `README.md`、`crates/hm-ui/README.md`（接入构建 / 发布 / CI、取名框）、`docs/REVIEW.md` §1.16（2026-10-11 已并入 ROADMAP 后删除）/
   `docs/ROADMAP.md` 的切换状态、Windows 真机验收计划 §3.9 / §3.10；r15 去 npm 后这些文档的构建命令再改为 `cargo xtask`。
 - `xtask/src/tasks/cross_win.rs` 编译前核 `dist/tauri/index.html`（与 `build.rs` 同口径；JS 版 `cross-build-windows.mjs` 已删）；
   它缺产物时的提示文案仍写 npm 命令，待改成 `cargo xtask build-ui && cargo xtask stage-tauri`。

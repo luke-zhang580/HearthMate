@@ -2,7 +2,7 @@
 #
 # 背景：完整的 Windows 双矩阵 + 打包 + smoke 曾存在于 `git show ca826d8:.github/workflows/ci.yml`，
 # 于 1486d9b 因 GitHub Actions 免费额度被整体砍掉，退成 ci.yml 里的单 ubuntu 作业。代价是
-# docs/REVIEW.md §8 的一整批事项失去自动化证据。
+# 当时审阅台账（docs/REVIEW.md，2026-10-11 已删除）§8 的一整批事项失去自动化证据。
 #
 # 2026-09-22：Electron 主进程归档到 archive/electron-ts 之后，本工作流原来的 package 作业
 #（electron-builder 打包、NSIS 静默装卸、便携版与 asar 内 require(esm) 的 smoke）整体删除——

@@ -248,7 +248,8 @@ pub fn pick_opp_combat_board(heroes: &[BgHeroVM]) -> Option<(i64, Vec<BgBoardCar
 /// 战绩里存的是不带 `v` 的那一份（`MatchBgCombat`）——TS 落库前也做 `const { v, ...combat }`。
 /// 补回 `v` 的是渲染层的「复制盘面」按钮（`appMatches/detail.ts`），它写的是字面量 `v: 1`，
 /// 而本模块产出的其实是 v2 形态（带附魔 / 有效生命 / 异常 / 可用部落）。那处不一致在 TS 侧
-/// 就存在，不是本模块的口径问题，登记在 `docs/REVIEW.md`。
+/// 就存在，不是本模块的口径问题。该按钮已随 WP-4C 删除，`bgLastCombat` 的去留待拍板，
+/// 见 `docs/ROADMAP.md` §3.8 R5。
 #[must_use]
 pub fn snapshot_bg_board_export(bg: &BgVM) -> Option<MatchBgCombat> {
     let mine: &[BgBoardCardVM] = bg
