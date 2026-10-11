@@ -375,7 +375,7 @@ pub const CHECKS: &[Check] = &[
     // 审阅 2026-10-11 A04 ~ A06：异步乱序回归，断言正确行为（产品修复合入前红，见 [`super::wmain`]）
     Check {
         id: "AUDIT-A04",
-        title: "WASM 主窗笔记乱序保存（审阅 A04）：A 存失败晚于 B 存成功到达，不回滚 B、不亮失败提示，收起再展开仍是 B",
+        title: "WASM 主窗笔记乱序保存（审阅 A04）：A 在途时 B 只排队，A 存失败后 B 续发成功，不回滚 B、不亮失败提示，收起再展开仍是 B",
         needs_settings_schema: false,
         run: CheckFn::AuditA04,
     },

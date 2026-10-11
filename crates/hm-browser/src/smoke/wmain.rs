@@ -626,14 +626,17 @@ impl Smoke {
                 tab.wait_for("!!document.querySelector('textarea.match-note')", 3_000)
                     .await?;
                 let start = tab.eval(NOTE_PROBE).await?;
-                // 空 → A 失焦保存（压住）→ B 失焦保存（压住）→ 先回 B 成功 → 再回 A 失败
+                // 空 → A 失焦保存（压住）→ B 失焦保存：同键串行（A04 修复：宿主写盘可能乱序，界面上一次回包前
+                // 不发下一次），B 只排队、不发 → 放 A 失败 → B 续发 → 放 B 成功。审阅原复现的「B 先成功、A 后失败」
+                // 在串行下不会再出现；这里断言等价的收敛结果：较早一次的失败不回滚、不亮提示，最终是 B
                 tab.eval(&note_fill_blur("smoke-note-A")).await?;
                 wait_calls(tab, "set_match_note", 1).await?;
                 tab.eval(&note_fill_blur("smoke-note-B")).await?;
+                tab.settle(300).await?;
+                let queued = tab.eval(NOTE_PROBE).await?;
+                release(tab, "set_match_note", 0).await?;
                 wait_calls(tab, "set_match_note", 2).await?;
                 release(tab, "set_match_note", 1).await?;
-                tab.settle(150).await?;
-                release(tab, "set_match_note", 0).await?;
                 tab.settle(200).await?;
                 let settled = tab.eval(NOTE_PROBE).await?;
                 // 收起再展开：笔记框按本会话笔记表重建
@@ -647,6 +650,7 @@ impl Smoke {
 
                 let notes = settled.get("notes").to_compact();
                 let pass = start.get("value").as_str() == Some("")
+                    && queued.get("saves").num() == 1.0
                     && notes == r#"["smoke-note-A","smoke-note-B"]"#
                     && settled.get("errHint").num() == 0.0
                     && remount.get("value").as_str() == Some("smoke-note-B")
@@ -654,9 +658,9 @@ impl Smoke {
                     && remount.get("saves").num() == 2.0;
                 Ok(outcome(
                     pass,
-                    jobj! { "start" => start, "settled" => settled, "remount" => remount },
-                    "空笔记依次失焦保存 A、B（各一次 set_match_note），先回 B 成功、再回 A 失败：不亮失败提示；收起再展开后笔记框是 B、\
-                     仍无失败提示、没有多发保存",
+                    jobj! { "start" => start, "queued" => queued, "settled" => settled, "remount" => remount },
+                    "空笔记依次失焦保存 A、B：A 在途时 B 只排队（同键串行，仍只 1 次 set_match_note）；A 回失败后 B 续发并成功：\
+                     不亮失败提示；收起再展开后笔记框是 B、仍无失败提示、共 2 次保存",
                 ))
             },
         )

@@ -1022,7 +1022,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
         // 按调用排队脚本（`script`）控制先后——hold 的那次调用压到用例 `__HM_RELEASE__(cmd, n)` 才回
         "matches-note-race" => {
             let mut sc = jobj! { "label" => "main", "state" => state, "matches" => build_race_match(now), "archived" => J::Arr(vec![]) };
-            // 第 0 次（笔记 A）宿主回 false = 保存失败；第 1 次（笔记 B）回 true = 成功。两次都压住，由用例决定先回 B
+            // 第 0 次（笔记 A）宿主回 false = 保存失败；第 1 次（笔记 B）回 true = 成功。两次都压住，由用例控制放行（界面同键串行，B 在 A 回包后才发）
             sc.set(
                 "script",
                 jobj! { "set_match_note" => J::Arr(vec![
