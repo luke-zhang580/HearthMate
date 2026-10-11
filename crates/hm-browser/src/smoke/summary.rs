@@ -3,6 +3,8 @@
 //! - `$GITHUB_STEP_SUMMARY`：每条断言一行 PASS / **FAIL** / SKIP，失败的附期望与实测；
 //! - 每条 FAIL 发一条 `::error` 注解；`summary.json` 缺失（套件中途崩了 / 浏览器没起来）同样按失败报；
 //! - 每条 SKIP（CI 没有宿主 settings schema 时设置页 10 条）发一条 `::warning` 注解，摘要顶部与「SKIP」一节单列；
+//! - 条数核对：`summary.json` 的条目要与清单（[`super::checks::CHECKS`]）逐 id 对上、条数相等，少了（场景被静默跳过、
+//!   `HM_SMOKE_ONLY` 只跑了几条）或多了都按一条失败报（`::error` + 摘要顶部一行）；
 //! - 退出码：有失败 → 1；全过 → 0。
 
 use crate::json::{js_slice_utf16, J};
@@ -45,9 +47,44 @@ pub struct Summary {
     pub failed: usize,
 }
 
-/// 纯函数：`results` 为 None 时按「套件没跑完」报（`load_error` 是原因）。
+/// `results` 与清单 `expected_ids` 对不上时的说明（条数、缺的 id、清单外的 id）；对得上为 None。
+fn coverage_gap(results: &[J], expected_ids: &[&str]) -> Option<String> {
+    let got: Vec<String> = results.iter().map(|r| r.get("id").js_string()).collect();
+    let missing: Vec<&str> = expected_ids
+        .iter()
+        .copied()
+        .filter(|id| !got.iter().any(|g| g == id))
+        .collect();
+    let extra: Vec<&str> = got
+        .iter()
+        .map(String::as_str)
+        .filter(|g| !expected_ids.contains(g))
+        .collect();
+    if results.len() == expected_ids.len() && missing.is_empty() && extra.is_empty() {
+        return None;
+    }
+    let mut parts = vec![format!(
+        "summary.json 有 {} 条，清单（crates/hm-browser/src/smoke/checks.rs 的 CHECKS）{} 条",
+        results.len(),
+        expected_ids.len()
+    )];
+    if !missing.is_empty() {
+        parts.push(format!("缺 {}", missing.join("、")));
+    }
+    if !extra.is_empty() {
+        parts.push(format!("清单外 {}", extra.join("、")));
+    }
+    if missing.is_empty() && extra.is_empty() {
+        parts.push("有重复的 id".to_owned());
+    }
+    Some(parts.join("；"))
+}
+
+/// 纯函数：`results` 为 None 时按「套件没跑完」报（`load_error` 是原因）。`expected_ids` 是清单
+/// （[`super::checks::CHECKS`] 的 id），条目对不上清单按一条失败计（见 [`coverage_gap`]）。
 pub fn summarize(
     results: Option<&[J]>,
+    expected_ids: &[&str],
     summary_label: &str,
     load_error: &str,
     run_outcome: &str,
@@ -102,6 +139,18 @@ pub fn summarize(
         }
     ));
     lines.push(String::new());
+    let gap = coverage_gap(results, expected_ids);
+    if let Some(gap) = &gap {
+        lines.push(format!(
+            "**FAIL**：条目与清单对不上（{}）——有场景没跑（被跳过 / 设了 HM_SMOKE_ONLY）或清单改了没重跑，整套不作数。",
+            cell_str(gap)
+        ));
+        lines.push(String::new());
+        annotations.push(format!(
+            "::error title=cascade-smoke::条目与清单对不上（{}）",
+            annot_str(gap)
+        ));
+    }
     lines.push(if bad.is_empty() {
         format!("已跑的 {ran} 条全部 PASS")
     } else {
@@ -198,7 +247,7 @@ pub fn summarize(
     Summary {
         md: format!("{}\n", lines.join("\n")),
         annotations,
-        failed: bad.len(),
+        failed: bad.len() + usize::from(gap.is_some()),
     }
 }
 
@@ -216,8 +265,10 @@ pub fn cli(summary_file: &std::path::Path) -> i32 {
         Ok(items) => (Some(items.as_slice()), String::new()),
         Err(e) => (None, e.clone()),
     };
+    let expected: Vec<&str> = super::checks::CHECKS.iter().map(|c| c.id).collect();
     let s = summarize(
         results,
+        &expected,
         &summary_file.display().to_string(),
         &load_error,
         &run_outcome,
@@ -250,7 +301,7 @@ mod tests {
 
     #[test]
     fn missing_summary_is_one_failure() {
-        let s = summarize(None, "out/summary.json", "ENOENT", "failure");
+        let s = summarize(None, &["A"], "out/summary.json", "ENOENT", "failure");
         assert_eq!(s.failed, 1);
         assert!(s
             .md
@@ -271,7 +322,13 @@ mod tests {
             },
             jobj! { "id" => "C", "title" => "c\nd", "main" => "wasm", "pass" => false, "detail" => jobj! { "n" => 1 }, "expect" => "50%" },
         ];
-        let s = summarize(Some(&results), "summary.json", "", "success");
+        let s = summarize(
+            Some(&results),
+            &["A", "B", "C"],
+            "summary.json",
+            "",
+            "success",
+        );
         assert_eq!(s.failed, 1);
         assert!(s.md.contains("主窗：wasm；1 条 SKIP（见表）"));
         assert!(s
@@ -288,5 +345,64 @@ mod tests {
                 "::error title=cascade-smoke C::c%0Ad（期望：50%25）".to_owned(),
             ]
         );
+    }
+
+    fn row(id: &str) -> J {
+        jobj! { "id" => id, "title" => id, "main" => "wasm", "pass" => true, "detail" => J::Arr(vec![]), "expect" => "x" }
+    }
+
+    #[test]
+    fn complete_run_has_no_coverage_failure() {
+        let results = vec![row("A"), row("B")];
+        let s = summarize(Some(&results), &["A", "B"], "summary.json", "", "success");
+        assert_eq!(s.failed, 0);
+        assert!(s.annotations.is_empty());
+        assert!(s.md.contains("已跑的 2 条全部 PASS"));
+        assert!(!s.md.contains("对不上"));
+    }
+
+    #[test]
+    fn fewer_rows_than_the_list_fail_even_if_all_pass() {
+        // 场景被静默跳过（或 HM_SMOKE_ONLY 只跑了几条）：跑了的全 PASS 也判红
+        let results = vec![row("A"), row("C")];
+        let s = summarize(
+            Some(&results),
+            &["A", "B", "C"],
+            "summary.json",
+            "",
+            "success",
+        );
+        assert_eq!(s.failed, 1);
+        assert!(s.md.contains(
+            "**FAIL**：条目与清单对不上（summary.json 有 2 条，清单（crates/hm-browser/src/smoke/checks.rs 的 CHECKS）3 条；缺 B）"
+        ));
+        assert_eq!(
+            s.annotations,
+            vec!["::error title=cascade-smoke::条目与清单对不上（summary.json 有 2 条，清单（crates/hm-browser/src/smoke/checks.rs 的 CHECKS）3 条；缺 B）".to_owned()]
+        );
+    }
+
+    #[test]
+    fn unknown_or_duplicate_rows_fail() {
+        let extra = vec![row("A"), row("Z")];
+        let s = summarize(Some(&extra), &["A", "B"], "summary.json", "", "success");
+        assert_eq!(s.failed, 1);
+        assert!(s.md.contains("；缺 B；清单外 Z）"), "{}", s.md);
+        let dup = vec![row("A"), row("A"), row("B")];
+        let s = summarize(Some(&dup), &["A", "B"], "summary.json", "", "success");
+        assert_eq!(s.failed, 1);
+        assert!(s.md.contains("3 条，清单"), "{}", s.md);
+        assert!(s.md.contains("有重复的 id"), "{}", s.md);
+    }
+
+    /// 真清单：cli 拿 CHECKS 的 id 去核；清单 id 不许重复（否则少跑一条也能凑够条数）
+    #[test]
+    fn checks_list_ids_are_unique() {
+        let ids: Vec<&str> = crate::smoke::checks::CHECKS.iter().map(|c| c.id).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), ids.len(), "checks.rs 的 CHECKS 有重复 id");
+        assert!(!ids.is_empty());
     }
 }

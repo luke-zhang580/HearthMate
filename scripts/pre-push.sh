@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
-# 本地 pre-push 门禁（与 CI 同口径；build / 出包 / 体积由 CI 兜底）：`cargo xtask pre-push`（fmt → clippy 含
-# hm-ui wasm32 → lint-attrs → de-npm-check → mod-cycles --check → i18n-audit → golden-diff --audit --full → notices --check →
-# min-tests --run；步骤与「CI 有的本地也要有」的锁见 xtask/src/tasks/pre_push.rs）。去 npm 之前的 TS 侧一段
+# 本地 pre-push 门禁（与 CI 同口径；build / 出包 / 体积由 CI 兜底）：`cargo xtask pre-push`（fmt 含
+# hm-ui / hm-browser → clippy 含 hm-ui wasm32 / hm-browser → lint-attrs → de-npm-check → mod-cycles --check → dead-pub-fns →
+# i18n-audit → golden-diff --audit --full → notices --check → min-tests --run → hm-browser cargo test；步骤以
+# `cargo xtask pre-push --list` 为准，与「CI 有的本地也要有」的锁见 xtask/src/tasks/pre_push.rs）。去 npm 之前的 TS 侧一段
 # （npm run lint / lint:baseline / format:check / i18n:audit / typecheck:dts / npm test）随 package.json 删除（r15-denpm-1）。
 #
 # 重型任务（编译 / 测试）：共享开发机上先 `export HM_HEAVY=<全机锁脚本的路径>`。

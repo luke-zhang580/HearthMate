@@ -6,8 +6,10 @@
 //! | --- | --- | --- |
 //! | fmt | `cargo fmt --all -- --check` | rust.yml linux |
 //! | fmt-hm-ui | `cargo fmt --manifest-path crates/hm-ui/Cargo.toml --all -- --check` | rust.yml linux（hm-ui 是独立工作区，根 fmt 不覆盖；U5 起单列） |
+//! | fmt-hm-browser | `cargo fmt --manifest-path crates/hm-browser/Cargo.toml --all -- --check` | cascade-smoke-rs.yml hm-browser（同为独立工作区；r15d d-ci 起单列） |
 //! | clippy | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`（含 xtask） | rust.yml linux |
 //! | clippy-hm-ui | hm-ui 按 `wasm32-unknown-unknown` 的 clippy `-D warnings` | rust.yml linux（外审 A4 起） |
+//! | clippy-hm-browser | `cargo clippy --locked --manifest-path crates/hm-browser/Cargo.toml --all-targets -- -D warnings` | cascade-smoke-rs.yml hm-browser |
 //! | lint-attrs | `cargo xtask lint-attrs` | rust.yml linux |
 //! | de-npm-check | `cargo xtask de-npm-check`（去 npm 判据：仓库里不许再有 JS 工具链的入口；r15 删 TS / 去 npm 后转绿才进本地） | rust.yml linux |
 //! | mod-cycles | `cargo xtask mod-cycles --check`（模块环棘轮，`xtask/mod-cycles.json`；WP-2C P0-1） | rust.yml linux |
@@ -16,11 +18,13 @@
 //! | golden-diff | `cargo xtask golden-diff --audit --full`（push 审全部历史，同 CI push 口径） | rust.yml golden-audit |
 //! | notices | `cargo xtask notices --check`（cargo metadata，不编译） | rust.yml linux |
 //! | tests | `cargo xtask min-tests --run`（根工作区 + hm-ui 原生的 cargo test，再判用例数下限） | rust.yml linux（test） |
+//! | test-hm-browser | `cargo test --locked --manifest-path crates/hm-browser/Cargo.toml`（纯函数与本地回环，不起浏览器；不进用例数下限） | cascade-smoke-rs.yml hm-browser |
 //!
-//! CI 专属、本地不跑的：windows-gnu 交叉 clippy（要 mingw-w64）、覆盖率、出包与体积（要 release 产物）。
+//! CI 专属、本地不跑的：windows-gnu 交叉 clippy（要 mingw-w64）、覆盖率、出包与体积（要 release 产物）、真 Chrome 层叠冒烟
+//! （要钉版 Chrome for Testing 与 release 档前端，见 cascade-smoke-rs.yml；hm-browser 自己的 fmt / clippy / test 本地照跑）。
 //! 「CI 有的门禁本地也要有」由本文件的 `ci_gates_are_covered` 用例锁住（接替 toolchainConfig 的 Q1 锁）。
 //!
-//! **重型任务**：clippy 与 cargo test 要编译整个工作区。共享开发机上先 `export HM_HEAVY=<全机锁脚本的路径>`：设了它，每个重型步骤（clippy、cargo test 的每一套）各自经它
+//! **重型任务**：clippy 与 cargo test 要编译整个工作区。共享开发机上先 `export HM_HEAVY=<全机锁脚本的路径>`：设了它，每个重型步骤（clippy、cargo test 的每一套，含 hm-browser 的两步）各自经它
 //! 排一次全机锁，不把多步捆成一次长持锁；没设就直接跑。xtask 本身的首次编译也算编译，git 钩子入口
 //! `scripts/pre-push.sh` 会先经 `$HM_HEAVY` 编好 xtask 再调本任务。
 //!
@@ -80,6 +84,18 @@ pub(crate) const STEPS: &[Step] = &[
         false,
     ),
     cargo(
+        "fmt-hm-browser",
+        &[
+            "fmt",
+            "--manifest-path",
+            "crates/hm-browser/Cargo.toml",
+            "--all",
+            "--",
+            "--check",
+        ],
+        false,
+    ),
+    cargo(
         "clippy",
         &[
             "clippy",
@@ -109,6 +125,20 @@ pub(crate) const STEPS: &[Step] = &[
         ],
         true,
     ),
+    cargo(
+        "clippy-hm-browser",
+        &[
+            "clippy",
+            "--locked",
+            "--manifest-path",
+            "crates/hm-browser/Cargo.toml",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ],
+        true,
+    ),
     xtask("lint-attrs", &["lint-attrs"]),
     xtask("de-npm-check", &["de-npm-check"]),
     xtask("mod-cycles", &["mod-cycles", "--check"]),
@@ -117,6 +147,17 @@ pub(crate) const STEPS: &[Step] = &[
     xtask("golden-diff", &["golden-diff", "--audit", "--full"]),
     xtask("notices", &["notices", "--check"]),
     xtask("tests", &["min-tests", "--run"]),
+    // hm-browser 是独立工作区，不在 min-tests 的两套里（用例数下限只管根工作区与 hm-ui）；排在最后，同 CI 作业的末步
+    cargo(
+        "test-hm-browser",
+        &[
+            "test",
+            "--locked",
+            "--manifest-path",
+            "crates/hm-browser/Cargo.toml",
+        ],
+        true,
+    ),
 ];
 
 /// 设了 `HM_HEAVY`（共享开发机的全机锁脚本）就经它跑重型命令，没设就直接跑。min-tests 的 `--run` 也用它。
@@ -253,18 +294,23 @@ mod tests {
         }
     }
 
-    /// 接替 toolchainConfig「Q1：pre-push 与 CI 的门禁口径逐条一致」：rust.yml / ci.yml（push / PR 门禁）里
-    /// 每一条 `cargo fmt|clippy|test` 都要么与本地某一步逐字相同，要么登记成 CI 专属并写明原因；
+    /// 接替 toolchainConfig「Q1：pre-push 与 CI 的门禁口径逐条一致」：rust.yml / ci.yml / cascade-smoke-rs.yml
+    /// （push / PR 门禁；最后一份的 hm-browser 作业 r15d d-ci 起纳入）里每一条单行 `run: cargo fmt|clippy|test` 都要么与
+    /// 本地某一步逐字相同，要么登记成 CI 专属并写明原因；
     /// CI 里的 i18n 审计、金标审计、第三方声明核对、lint 属性守卫、模块环棘轮（只认 xtask 写法）本地都有对应步骤；
     /// 去 npm 判据 de-npm-check 本地也跑，且 rust.yml 必须在跑它（不许从 CI 里悄悄消失）。
     #[test]
     fn ci_gates_are_covered() {
         let root = util::repo_root().unwrap();
-        let ci: String = [".github/workflows/rust.yml", ".github/workflows/ci.yml"]
-            .iter()
-            .map(|f| util::read_text(&root.join(f)).unwrap())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let ci: String = [
+            ".github/workflows/rust.yml",
+            ".github/workflows/ci.yml",
+            ".github/workflows/cascade-smoke-rs.yml",
+        ]
+        .iter()
+        .map(|f| util::read_text(&root.join(f)).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
         // CI 专属（本地不跑）的 cargo 门禁与原因
         let ci_only = [(
             "cargo clippy --locked --target x86_64-pc-windows-gnu --workspace --all-targets --all-features -- -D warnings",
@@ -333,8 +379,15 @@ mod tests {
             ci.contains("run: cargo xtask dead-pub-fns\n"),
             "rust.yml 要跑 `cargo xtask dead-pub-fns`（pub fn / String 错误棘轮）"
         );
-        // fmt / clippy / test 三条 CI 主门禁必须逐字对上（不靠 CI 专属清单放过）
-        for step in ["fmt", "clippy"] {
+        // fmt / clippy / test 三条 CI 主门禁必须逐字对上（不靠 CI 专属清单放过）；hm-browser 的三条同样（cascade-smoke-rs.yml
+        // hm-browser 作业，不许从 CI 里悄悄消失）
+        for step in [
+            "fmt",
+            "clippy",
+            "fmt-hm-browser",
+            "clippy-hm-browser",
+            "test-hm-browser",
+        ] {
             assert!(ci.contains(&format!("run: {}", cargo_line(step))), "{step}");
         }
         assert!(ci.contains(&format!("run: cargo {}", tests_suite[0].cargo.join(" "))));
@@ -348,8 +401,10 @@ mod tests {
             [
                 "fmt",
                 "fmt-hm-ui",
+                "fmt-hm-browser",
                 "clippy",
                 "clippy-hm-ui",
+                "clippy-hm-browser",
                 "lint-attrs",
                 "de-npm-check",
                 "mod-cycles",
@@ -357,22 +412,35 @@ mod tests {
                 "i18n-audit",
                 "golden-diff",
                 "notices",
-                "tests"
+                "tests",
+                "test-hm-browser"
             ]
         );
-        // 只有编译类步骤经全机锁
+        // 只有编译类步骤（clippy / cargo test）经全机锁，fmt 不经
         for s in STEPS {
             if let Action::Cargo { args, heavy } = s.action {
-                assert_eq!(heavy, args[0] == "clippy", "{}", s.name);
+                assert_eq!(heavy, matches!(args[0], "clippy" | "test"), "{}", s.name);
             }
         }
         assert_eq!(
             describe(&STEPS[2]),
+            "cargo fmt --manifest-path crates/hm-browser/Cargo.toml --all -- --check"
+        );
+        assert_eq!(
+            describe(&STEPS[3]),
             "cargo clippy --locked --workspace --all-targets --all-features -- -D warnings（重型，经 $HM_HEAVY）"
         );
-        assert_eq!(describe(&STEPS[6]), "cargo xtask mod-cycles --check");
-        assert_eq!(describe(&STEPS[7]), "cargo xtask dead-pub-fns");
-        assert_eq!(describe(&STEPS[11]), "cargo xtask min-tests --run");
+        assert_eq!(
+            describe(&STEPS[5]),
+            "cargo clippy --locked --manifest-path crates/hm-browser/Cargo.toml --all-targets -- -D warnings（重型，经 $HM_HEAVY）"
+        );
+        assert_eq!(describe(&STEPS[8]), "cargo xtask mod-cycles --check");
+        assert_eq!(describe(&STEPS[9]), "cargo xtask dead-pub-fns");
+        assert_eq!(describe(&STEPS[13]), "cargo xtask min-tests --run");
+        assert_eq!(
+            describe(&STEPS[14]),
+            "cargo test --locked --manifest-path crates/hm-browser/Cargo.toml（重型，经 $HM_HEAVY）"
+        );
     }
 
     #[test]
