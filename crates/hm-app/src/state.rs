@@ -3491,7 +3491,7 @@ mod stream_ack_tests {
         let t0 = Instant::now();
         // 第一次请求（界面 t=0 发出，宿主 t0 收到）：受理、整份重发并确认完
         assert_eq!(table.ack_with("overlay", sub, 0, true, t0), accepted(true));
-        let sent = ready(&mut table, &mut b, "overlay", 1).sent;
+        let sent = u64::try_from(ready(&mut table, &mut b, "overlay", 1).sent).expect("条数");
         assert_eq!(
             table.ack_with("overlay", sub, sent, false, t0),
             accepted(false)
