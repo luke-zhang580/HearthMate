@@ -401,7 +401,7 @@ pub fn latest_pre_clear_backup(user_data: &Path) -> Option<PathBuf> {
 /// 返回 `(备份包目录, 复制了哪些文件)`。
 ///
 /// # Errors
-/// 建暂存目录 / 复制 / 写 manifest / 改名任一失败。
+/// 建暂存目录 / 复制 / 读回算摘要 / 写 manifest / 改名任一失败。
 // IR-G2-04：改 `#[expect]`（C3-10 的口径）——8 个参数确实超过默认阈值 7，
 // 拆结构体会让调用点（备份 / 清除战绩前置备份两处）各自多包一层，暂不做。
 #[expect(
@@ -432,17 +432,20 @@ pub fn publish_backup(
                 copied.extend(backup_copy_user_data_tree(tree, user_data, &staging)?);
             }
         }
-        let entries: Vec<BackupManifestEntry> = copied
+        // A01：读不回刚复制的文件就让整次发布失败——静默漏项会写出一份「缺摘要」的清单，
+        // 恢复前校验就核不到这个文件
+        let entries = copied
             .iter()
-            .filter_map(|name| {
-                let bytes = fs::read(staging.join(name)).ok()?;
-                Some(BackupManifestEntry {
+            .map(|name| {
+                let path = staging.join(name);
+                let bytes = fs::read(&path).map_err(|e| FsError::io("read", &path, e))?;
+                Ok(BackupManifestEntry {
                     name: name.clone(),
                     bytes: bytes.len() as u64,
                     sha256: hm_core::util::sha256_hex(&bytes),
                 })
             })
-            .collect();
+            .collect::<Result<Vec<BackupManifestEntry>, FsError>>()?;
         let manifest = backup_manifest_json(version, created_at_iso, &copied, Some(&entries))?;
         super::atomic::write_file_atomic(
             &staging.join("manifest.json"),
@@ -630,6 +633,37 @@ mod tests {
             latest_pre_clear_backup(&user),
             Some(parent.join("hearthmate-backup-2026-09-21T00-00-00-000Z-pre-clear"))
         );
+    }
+
+    /// 审阅 A01：清单条目读不回（复制回调报了暂存目录里不存在的文件）时整次发布失败，
+    /// 暂存目录照旧清掉、不留半个备份包——以前 `filter_map` 静默漏项，写出缺摘要的清单。
+    #[test]
+    fn publish_fails_when_an_entry_cannot_be_read_back() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let user = dir.path().join("userData");
+        fs::create_dir_all(&user).expect("mkdir");
+        let parent = dir.path().join("out");
+        let err = publish_backup(
+            &parent,
+            &user,
+            "9.9.9",
+            "2026-10-11T00:00:00.000Z",
+            1,
+            "",
+            false,
+            |_staging| Ok(vec!["matches.json".to_string()]),
+        )
+        .expect_err("读不回的条目必须让发布失败");
+        assert!(
+            matches!(err, FsError::Io { op: "read", .. }),
+            "应是读回失败：{err:?}"
+        );
+        let left: Vec<_> = fs::read_dir(&parent)
+            .expect("父目录在")
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert!(left.is_empty(), "暂存目录已清、没有备份包：{left:?}");
     }
 
     #[test]

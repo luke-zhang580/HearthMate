@@ -3112,6 +3112,12 @@ fn add_summary_result_top(out: &mut MatchSummary, result: &str) {
     }
 }
 
+/// 恢复前校验（审阅 A01，`fs::backup_verify`）用：这一行在 `replay_wal` 里算不算合法记录——同一个解析器，
+/// 校验口径不会比真实重放更严或更松。
+pub(crate) fn wal_line_is_valid(line: &str) -> bool {
+    parse_wal_line(line).is_some()
+}
+
 /// 解析一行 WAL（TS `replayWal` 里那串 if/else）。`None` = 坏行。
 fn parse_wal_line(line: &str) -> Option<WalOp> {
     let value: Value = serde_json::from_str(line).ok()?;

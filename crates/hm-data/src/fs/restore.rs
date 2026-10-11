@@ -51,6 +51,7 @@ use super::backup::{
     backup_copy_user_data_files, backup_copy_user_data_tree, backup_join, backups_dir,
     publish_backup, BACKUP_USER_DATA_FILES, BACKUP_USER_DATA_TREES,
 };
+use super::backup_verify::verify_staged_backup;
 use super::FsError;
 
 /// 暂存目录（相对 userData）。
@@ -277,8 +278,11 @@ fn write_marker(user_data: &Path, marker: &RestoreMarker) -> Result<(), FsError>
 /// 备份里一个白名单文件、一棵树都没有时返回空列表且不留标记。
 /// 已有的待换入恢复会被这一次替换（以最后一次用户操作为准）。
 ///
+/// 写标记前先校验暂存副本（审阅 A01，[`verify_staged_backup`]）：清单摘要 / 正文不通过返回
+/// [`FsError::BackupInvalid`]，不留标记、不留暂存——损坏或不完整的备份不会在下次启动被换入。
+///
 /// # Errors
-/// 复制或写标记失败；失败时暂存目录与标记都已清掉（userData 未动）。
+/// 复制、校验或写标记失败；失败时暂存目录与标记都已清掉（userData 未动）。
 pub fn stage_restore(
     names: &[&str],
     backup_dir: &Path,
@@ -290,13 +294,27 @@ pub fn stage_restore(
     let staged = (|| -> Result<Vec<String>, FsError> {
         let files = backup_copy_user_data_files(names, backup_dir, &staging)?;
         let mut trees = Vec::new();
+        let mut tree_files = Vec::new();
         for tree in BACKUP_USER_DATA_TREES {
-            if !backup_copy_user_data_tree(tree, backup_dir, &staging)?.is_empty() {
+            let copied = backup_copy_user_data_tree(tree, backup_dir, &staging)?;
+            if !copied.is_empty() {
                 trees.push(tree.to_string());
+                tree_files.extend(copied);
             }
         }
+        // A01：校验暂存副本（换入的就是这里验过的字节），不通过不写标记；
+        // 放在判空之前——清单列了文件、备份里却一个都没有，是「不完整」而不是「空」
+        let verdict = verify_staged_backup(backup_dir, &staging, names, &files, &tree_files)?;
         if files.is_empty() && trees.is_empty() {
             return Ok(Vec::new());
+        }
+        if verdict.legacy {
+            tracing::warn!("[restore] 备份没有清单摘要（旧版备份 / 无 entries）：只做了正文校验");
+        }
+        for (file, bad) in &verdict.skipped_lines {
+            tracing::warn!(
+                "[restore] {file} 有 {bad} 行无法解析，加载时会跳过（读取器逐行容错口径）"
+            );
         }
         let displaced = displaced_for(&files);
         write_marker(
@@ -685,8 +703,8 @@ mod tests {
         write(&ud, "matches.json", "old-matches");
         write(&ud, "matches.json.wal", "old-wal");
         write(&ud, "settings.json", "old-settings");
-        write(&bk, "matches.json", "new-matches");
-        write(&bk, "decks.json", "new-decks");
+        write(&bk, "matches.json", r#"["new-matches"]"#);
+        write(&bk, "decks.json", r#"["new-decks"]"#);
         (root, ud, bk)
     }
 
@@ -702,7 +720,7 @@ mod tests {
         assert!(ud.join(RESTORE_MARKER_FILE).is_file(), "要留标记");
         assert_eq!(
             read(&ud.join(RESTORE_STAGING_DIR), "matches.json").as_deref(),
-            Some("new-matches")
+            Some(r#"["new-matches"]"#)
         );
     }
 
@@ -734,8 +752,11 @@ mod tests {
         };
         assert_eq!(files, vec!["matches.json", "decks.json"]);
         assert_eq!(displaced, vec!["matches.json.wal"]);
-        assert_eq!(read(&ud, "matches.json").as_deref(), Some("new-matches"));
-        assert_eq!(read(&ud, "decks.json").as_deref(), Some("new-decks"));
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some(r#"["new-matches"]"#)
+        );
+        assert_eq!(read(&ud, "decks.json").as_deref(), Some(r#"["new-decks"]"#));
         assert!(
             read(&ud, "matches.json.wal").is_none(),
             "旧 WAL 不得叠进恢复后的快照"
@@ -823,8 +844,11 @@ mod tests {
         else {
             panic!("应已换入");
         };
-        assert_eq!(read(&ud, "matches.json").as_deref(), Some("new-matches"));
-        assert_eq!(read(&ud, "decks.json").as_deref(), Some("new-decks"));
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some(r#"["new-matches"]"#)
+        );
+        assert_eq!(read(&ud, "decks.json").as_deref(), Some(r#"["new-decks"]"#));
         assert!(read(&ud, "matches.json.wal").is_none());
         assert_eq!(read(&prev, "matches.json").as_deref(), Some("old-matches"));
     }
@@ -862,7 +886,7 @@ mod tests {
         assert!(ud.join(RESTORE_MARKER_FILE).is_file(), "标记保留");
         assert_eq!(
             read(&staging, "matches.json").as_deref(),
-            Some("new-matches"),
+            Some(r#"["new-matches"]"#),
             "暂存保留"
         );
         // 下次启动：故障已消失
@@ -870,8 +894,11 @@ mod tests {
             apply_pending_restore(&ud).expect("重试"),
             RestoreOutcome::Applied { .. }
         ));
-        assert_eq!(read(&ud, "matches.json").as_deref(), Some("new-matches"));
-        assert_eq!(read(&ud, "decks.json").as_deref(), Some("new-decks"));
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some(r#"["new-matches"]"#)
+        );
+        assert_eq!(read(&ud, "decks.json").as_deref(), Some(r#"["new-decks"]"#));
     }
 
     /// IR-C-02：换入延期那次会话照常在旧数据上读写；下次换入成功时，被替换 / 挪走的现存文件
@@ -897,7 +924,10 @@ mod tests {
         else {
             panic!("应已换入");
         };
-        assert_eq!(read(&ud, "matches.json").as_deref(), Some("new-matches"));
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some(r#"["new-matches"]"#)
+        );
         let pkg = discover_backup_dirs(&ud)
             .into_iter()
             .find(|dir| read(dir, "matches.json").as_deref() == Some("session-matches"))
@@ -948,7 +978,7 @@ mod tests {
     #[test]
     fn skins_tree_is_staged_and_swapped_in() {
         let (_root, ud, bk) = fixture();
-        write(&bk, "settings.json", "new-settings");
+        write(&bk, "settings.json", r#"{"v":"new-settings"}"#);
         write(&bk.join("skins").join("a"), "bg.png", "new-bg");
         write(&ud.join("skins").join("a"), "bg.png", "old-bg");
         write(&ud.join("skins"), "index.json", "old-index");
@@ -972,7 +1002,10 @@ mod tests {
             read(&ud.join("skins"), "index.json").is_none(),
             "整树换入，旧树的文件不残留"
         );
-        assert_eq!(read(&ud, "settings.json").as_deref(), Some("new-settings"));
+        assert_eq!(
+            read(&ud, "settings.json").as_deref(),
+            Some(r#"{"v":"new-settings"}"#)
+        );
         assert_eq!(
             read(&previous_dir.join("skins").join("a"), "bg.png").as_deref(),
             Some("old-bg"),
@@ -1174,7 +1207,7 @@ mod tests {
         let root = tempfile::tempdir().expect("临时目录");
         let ud = root.path().join("userData");
         let bk = root.path().join("backup");
-        write(&bk, "settings.json", "new-settings");
+        write(&bk, "settings.json", r#"{"v":"new-settings"}"#);
         write(
             &ud,
             MATCH_CLEAR_JOURNAL_FILE,

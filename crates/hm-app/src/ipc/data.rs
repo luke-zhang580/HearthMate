@@ -1981,7 +1981,7 @@ mod tests {
         std::fs::create_dir_all(&ud).expect("mkdir");
         std::fs::create_dir_all(&bk).expect("mkdir");
         std::fs::write(ud.join("arena.json"), "{\"current\":true}").expect("写当前");
-        std::fs::write(bk.join("arena.json"), "{\"restored\":true}").expect("写备份");
+        std::fs::write(bk.join("arena.json"), "{\"runs\":[],\"restored\":true}").expect("写备份");
         let out = restore_staged(&bk, &ud);
         assert_eq!(out["ok"], json!(true), "{out}");
         assert_eq!(out["restored"], json!(["arena.json"]));
@@ -1998,7 +1998,7 @@ mod tests {
         ));
         assert_eq!(
             std::fs::read_to_string(ud.join("arena.json")).expect("读"),
-            "{\"restored\":true}"
+            "{\"runs\":[],\"restored\":true}"
         );
         // 空目录：不暂存、不重启
         let empty = root.path().join("empty");
@@ -2345,7 +2345,7 @@ mod tests {
         let bk = root.path().join("backup");
         std::fs::create_dir_all(&ud).expect("mkdir");
         std::fs::create_dir_all(&bk).expect("mkdir");
-        std::fs::write(bk.join("arena.json"), "{}").expect("写备份");
+        std::fs::write(bk.join("arena.json"), "{\"runs\":[]}").expect("写备份");
         let staged = super::restore_backup_blocking(&bk, &ud);
         assert_eq!(
             wire_text(&staged),
