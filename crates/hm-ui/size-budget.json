@@ -1,8 +1,8 @@
 {
-  "about": "hm-ui 两个 wasm 包（主窗 / 悬浮层）的体积预算（R12-X1），唯一来源：编排者 ui-gate、CI（rust.yml 的 package 作业，r15 从 windows 测试作业拆出）、node scripts/check-ui-size.mjs 与 cargo xtask ui-size 共读这一份。规则见 scripts/check-ui-size.mjs 头注释：gz 超 max 即红，余量（max − gz）< warnRatio × 该包 margin 预警；实测比 max 低超过 step 时，--update 把 max 下调到 floor((实测 + margin) / roundTo) × roundTo；max 只许经 history 追加条目改动，上调须手写 reason 与 approvedBy（谁批准的），--base 比较时既有条目一字不许改。",
+  "about": "hm-ui 两个 wasm 包（主窗 / 悬浮层）的体积预算（R12-X1），唯一来源：编排者 ui-gate、CI（rust.yml 的 package 作业，r15 从 windows 测试作业拆出）与 cargo xtask ui-size 共读这一份。规则见 cargo xtask ui-size（xtask/src/tasks/ui_size.rs 头注释）：gz 超 max 即红，余量（max − gz）< warnRatio × 该包 margin 预警；实测比 max 低超过 step 时，--update 把 max 下调到 floor((实测 + margin) / roundTo) × roundTo；max 只许经 history 追加条目改动，上调须手写 reason 与 approvedBy（谁批准的），--base 比较时既有条目一字不许改。",
   "method": {
     "id": "gnu-gzip-9n",
-    "description": "GNU gzip -9 -n -c <文件> 的输出字节数（= gzip -9 -n -c <文件> | wc -c）。不用 Node 的 zlib：GNU gzip 的 deflate 是自己的实现，分块时机与 zlib 不同，字节数对不上。产物须经 npm run build:ui 的 release 档构建（--remap-path-prefix 把仓库根 / CARGO_HOME / RUSTUP_HOME 映射成固定前缀），wasm 里残留构建机绝对路径即不作数。"
+    "description": "GNU gzip -9 -n -c <文件> 的输出字节数（= gzip -9 -n -c <文件> | wc -c）。不用 Node 的 zlib：GNU gzip 的 deflate 是自己的实现，分块时机与 zlib 不同，字节数对不上。产物须经 cargo xtask build-ui 的 release 档构建（--remap-path-prefix 把仓库根 / CARGO_HOME / RUSTUP_HOME 映射成固定前缀），wasm 里残留构建机绝对路径即不作数。"
   },
   "warnRatio": 0.5,
   "roundTo": 1000,
@@ -170,6 +170,18 @@
       "path": "packages.overlay.companions",
       "reason": "说明文字订正：r15 删 TS 悬浮层与试用开关 overlayEngine 后，overlay.html 是悬浮层 / 独立面板唯一的页（prep 08913d5f 随删 TS 改写，摘入 r15c 时补登记）；规则与数值未改",
       "approvedBy": "编排者 work-9e（10-10，r15c 切换门禁 ui-size --base 报未登记改动）"
+    },
+    {
+      "date": "2026-10-11",
+      "path": "about",
+      "reason": "说明文字订正：scripts/check-ui-size.mjs 已随 de-npm 删除，改指 cargo xtask ui-size（规则见 xtask/src/tasks/ui_size.rs 头注释）；规则与数值未改",
+      "approvedBy": "编排者（10-11，r15d d-size 派单，审阅 work-55 登记 NEW-r15c-b2hb-02）"
+    },
+    {
+      "date": "2026-10-11",
+      "path": "method.description",
+      "reason": "说明文字订正：npm run build:ui 已随 de-npm 删除（仓库已无 package.json），改指 cargo xtask build-ui；量法与数值未改",
+      "approvedBy": "编排者（10-11，r15d d-size 派单，与 NEW-r15c-b2hb-02 同类的过时说法顺带订正）"
     }
   ]
 }

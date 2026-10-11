@@ -15,7 +15,7 @@
 //! 与 JS 版的差别：失败时打印 `[xtask stage-tauri] <原因>`（JS 是未捕获异常的栈），退出码同为 1；源树里的符号链接
 //! 按所指内容复制（Node `cpSync` 缺省复制链接本身）。
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
@@ -98,6 +98,67 @@ const HM_UI_SOURCES: [&str; 10] = [
     "src/renderer/assets",
     "src/renderer/icons.svg",
 ];
+
+/// A4 装配文件数锁：hm-ui 产物按排除表装配进 `dist/tauri` 后应恰好是这些文件（`/` 分隔、相对装配根，已排序），多一个
+/// 少一个都红（[`staged_list_problems`]）。主窗包两个文件名带 trunk filehash（`Trunk.toml` `filehash = true`，16 位
+/// 十六进制），按 [`staged_shape`] 归一成 `{hash}`；悬浮层包文件名固定。
+/// 来源：r15c 验收装配实测 14 个（审阅 D2 快照 app-accept-0130d221，去掉审阅工具另写的
+/// `SOURCE_COMMIT`；`--measure` 包 measure-accept-0130d221 / 9303ae80 的 dist 19 个、排除 fixtures / locales / samples
+/// 5 个后同为这 14 个）。两页 + 两包各 2 个，其余是 `main_window::HM_UI_REQUIRED` 的 5 个与悬浮层两份样式、boot.js。
+/// 确需增删随包文件时同步改这里。
+const EXPECTED_STAGED: [&str; 14] = [
+    "assets/skins/texture-1.jpg",
+    "boot.js",
+    "hm-ui-{hash}.js",
+    "hm-ui-{hash}_bg.wasm",
+    "hm-ui-overlay.js",
+    "hm-ui-overlay_bg.wasm",
+    "icons.svg",
+    "index.html",
+    "overlay.html",
+    "styles/components-main.css",
+    "styles/components-overlay.css",
+    "styles/main.css",
+    "styles/overlay.css",
+    "styles/tokens.css",
+];
+
+/// 装配路径的形状：主窗包 `hm-ui-<16 位十六进制>.js` / `hm-ui-<…>_bg.wasm` 的 hash 换成 `{hash}`，其余原样。
+fn staged_shape(rel: &str) -> String {
+    util::js_re(r"^hm-ui-[0-9a-f]{16}(\.js|_bg\.wasm)$")
+        .replace(rel, "hm-ui-{hash}$1")
+        .into_owned()
+}
+
+/// A4：装配清单（`StagePlan::keep`）与 [`EXPECTED_STAGED`] 逐项比较（按形状计数，同形状出现两次——如两份不同 hash
+/// 的主窗包——也算多了）→ 问题列表（先「多了」后「少了」，各按路径排序）。
+fn staged_list_problems<S: AsRef<str>>(keep: &[S]) -> Vec<String> {
+    let mut extra: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for rel in keep {
+        let rel = rel.as_ref();
+        extra
+            .entry(staged_shape(rel))
+            .or_default()
+            .push(rel.to_string());
+    }
+    let mut missing = Vec::new();
+    for want in EXPECTED_STAGED {
+        match extra.get_mut(want) {
+            Some(hits) if !hits.is_empty() => {
+                hits.remove(0);
+            }
+            _ => missing.push(want),
+        }
+    }
+    let mut out: Vec<String> = extra
+        .into_values()
+        .flatten()
+        .map(|rel| format!("多了 {rel}"))
+        .collect();
+    out.sort();
+    out.extend(missing.into_iter().map(|rel| format!("少了 {rel}")));
+    out
+}
 
 // ── CSP ─────────────────────────────────────────────────────────────────────────
 
@@ -382,6 +443,16 @@ fn stage_hm_ui(
         return Err(format!(
             "hm-ui 悬浮层装配自检失败（{OVERLAY_PAGE}）:\n  {}",
             overlay_problems.join("\n  ")
+        )
+        .into());
+    }
+    // A4 文件数锁：放在两页自检之后，缺页 / 缺必需文件先报更具体的原因
+    let unexpected = staged_list_problems(&plan.keep);
+    if !unexpected.is_empty() {
+        return Err(format!(
+            "hm-ui 装配清单与期望（stage_tauri.rs 的 EXPECTED_STAGED，{} 个）不一致（确需增删随包文件就同步改那张表）:\n  {}",
+            EXPECTED_STAGED.len(),
+            unexpected.join("\n  ")
         )
         .into());
     }
@@ -720,5 +791,97 @@ mod tests {
         put(&dist, "renderer/x.js", "");
         assert!(err(stage_hm_ui(&dist, &tmp.0.join("next5"), None))
             .contains("hm-ui 产物里出现了 r15 已删的 TS 树目录"));
+    }
+
+    /// A4：期望清单本身——14 个、已排序无重复，含两页与主窗运行期必需文件（`HM_UI_REQUIRED`）。
+    #[test]
+    fn expected_staged_list_is_locked() {
+        assert_eq!(EXPECTED_STAGED.len(), 14, "r15c 验收装配实测 14 个");
+        let mut sorted = EXPECTED_STAGED.to_vec();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted, EXPECTED_STAGED.to_vec(), "已排序、无重复");
+        for rel in HOST_FILES {
+            assert!(EXPECTED_STAGED.contains(&rel), "{rel}");
+        }
+        for (rel, _) in main_window::HM_UI_REQUIRED {
+            assert!(EXPECTED_STAGED.contains(&rel), "{rel}");
+        }
+        assert_eq!(staged_shape(JS), "hm-ui-{hash}.js");
+        assert_eq!(staged_shape(WASM), "hm-ui-{hash}_bg.wasm");
+        assert_eq!(staged_shape("hm-ui-overlay.js"), "hm-ui-overlay.js");
+        assert_eq!(
+            staged_shape("hm-ui-341cfd74561944d.js"),
+            "hm-ui-341cfd74561944d.js",
+            "不是 16 位 hash 不归一"
+        );
+        assert_eq!(
+            staged_shape("x/hm-ui-341cfd74561944d8.js"),
+            "x/hm-ui-341cfd74561944d8.js"
+        );
+    }
+
+    /// A4：装配清单逐项比较——恰好相等无问题；多了 / 少了 / 两份主窗包各报一条。
+    #[test]
+    fn staged_list_problems_flag_extra_and_missing() {
+        let real: Vec<String> = EXPECTED_STAGED
+            .iter()
+            .map(|rel| rel.replace("{hash}", "48bab8386cfb341e"))
+            .collect();
+        assert_eq!(staged_list_problems(&real), Vec::<String>::new());
+
+        let mut more = real.clone();
+        more.push("styles/extra.css".to_string());
+        more.push("snippets/hm-ui-1/inline0.js".to_string());
+        assert_eq!(
+            staged_list_problems(&more),
+            vec![
+                "多了 snippets/hm-ui-1/inline0.js".to_string(),
+                "多了 styles/extra.css".to_string(),
+            ]
+        );
+
+        let fewer: Vec<&String> = real
+            .iter()
+            .filter(|r| !r.ends_with("overlay.css"))
+            .collect();
+        assert_eq!(
+            staged_list_problems(&fewer),
+            vec![
+                "少了 styles/components-overlay.css".to_string(),
+                "少了 styles/overlay.css".to_string(),
+            ]
+        );
+
+        // 旧构建残留第二份主窗包：形状相同也算多了
+        let mut twice = real.clone();
+        twice.push("hm-ui-0123456789abcdef.js".to_string());
+        assert_eq!(
+            staged_list_problems(&twice),
+            vec!["多了 hm-ui-0123456789abcdef.js".to_string()]
+        );
+
+        assert_eq!(
+            staged_list_problems::<&str>(&[]).len(),
+            14,
+            "空清单 14 条少了"
+        );
+    }
+
+    /// A4：stage_hm_ui 装配清单多一个文件即红（假 dist 恰好是期望的 14 个时通过，见上一条用例的 `(14, 4)`）。
+    #[test]
+    fn stage_hm_ui_rejects_unexpected_files() {
+        let (ui, host) = csps();
+        let tmp = TempDir::new("stage-a4");
+        let dist = tmp.0.join("dist");
+        fake_dist(&dist, &ui, &[]);
+        put(&dist, "styles/extra.css", ".x{}");
+        let e = stage_hm_ui(&dist, &tmp.0.join("next"), Some(&host))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("hm-ui 装配清单与期望"), "{e}");
+        assert!(e.contains("EXPECTED_STAGED，14 个"), "{e}");
+        assert!(e.contains("多了 styles/extra.css"), "{e}");
+        assert!(!e.contains("少了"), "{e}");
     }
 }
