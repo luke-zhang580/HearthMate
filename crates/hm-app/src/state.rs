@@ -1147,6 +1147,9 @@ struct FrameSub {
     resync_pending: bool,
     /// 上次受理渲染层 resync 请求的时刻（同一订阅每 [`RESYNC_REQUEST_MIN_INTERVAL`] 至多受理一次）
     last_resync_request: Option<Instant>,
+    /// 限速窗口内到达的 resync 请求（审阅 A08 最终复核）：不丢，窗口一开由后续任一确认（含心跳）受理。
+    /// 渲染层发出请求即清自己的待办，宿主按收到时刻限速——IPC 延迟会把两次相隔 > 2 s 的请求压到 < 2 s 到达
+    resync_deferred: bool,
     /// 这扇窗跨订阅遗留的未确认字节已超 [`MAX_ORPHANED_BYTES`]（订阅时定）：一条不写
     degraded: bool,
     /// 收到的有效确认次数（含心跳）
@@ -1183,6 +1186,7 @@ impl FrameSub {
             replay_end: None,
             resync_pending: false,
             last_resync_request: None,
+            resync_deferred: false,
             degraded,
             acks: 0,
             resync_asked_at: None,
@@ -1321,14 +1325,23 @@ impl FrameSub {
             .is_some_and(|at| now.saturating_duration_since(at) < RESYNC_REQUEST_MIN_INTERVAL)
         {
             tracing::debug!(
-                "[broadcast] 窗口 {} 的状态流 resync 请求过密（{} ms 内至多一次）：忽略",
+                "[broadcast] 窗口 {} 的状态流 resync 请求过密（{} ms 内至多一次）：推迟到限速窗口后受理",
                 self.label,
                 RESYNC_REQUEST_MIN_INTERVAL.as_millis()
             );
+            self.resync_deferred = true;
             return;
         }
         self.last_resync_request = Some(now);
+        self.resync_deferred = false;
         self.need_resync = true;
+    }
+
+    /// 限速窗口已过且有推迟的 resync 请求：受理它（任一确认、含心跳都会走到这里）。
+    fn promote_deferred_resync(&mut self, now: Instant) {
+        if self.resync_deferred {
+            self.request_resync(now);
+        }
     }
 
     /// 现在是否该给这扇窗整份重发（调用方在订阅表锁外 `push_renderer_ready`）：
@@ -1574,6 +1587,8 @@ impl FrameChannels {
         s.take_ack(received);
         if resync {
             s.request_resync(now);
+        } else {
+            s.promote_deferred_resync(now);
         }
         StreamAck::Accepted {
             resync: s.replay_wanted(),
@@ -1611,6 +1626,7 @@ impl FrameChannels {
                         "needResync": s.need_resync,
                         "replayEnd": s.replay_end,
                         "resyncPending": s.resync_pending,
+                        "resyncDeferred": s.resync_deferred,
                         "stalls": s.stalls,
                         "degraded": s.degraded,
                     }),
@@ -3444,9 +3460,15 @@ mod stream_ack_tests {
         );
         assert_eq!(diag(&table, "overlay")["needResync"], json!(false));
         assert_eq!(
+            diag(&table, "overlay")["resyncDeferred"],
+            json!(true),
+            "窗口内的请求推迟、不丢"
+        );
+        assert_eq!(
             table.ack_with("overlay", sub, 3, true, t0 + RESYNC_REQUEST_MIN_INTERVAL),
             accepted(true)
         );
+        assert_eq!(diag(&table, "overlay")["resyncDeferred"], json!(false));
         assert_eq!(writes.load(Ordering::SeqCst), 3);
 
         let (again, _) = sink();
@@ -3456,6 +3478,46 @@ mod stream_ack_tests {
             accepted(true),
             "新订阅的限流从零起步"
         );
+    }
+
+    /// 审阅 A08 最终复核的反例：界面两次 resync 相隔 2.1 s，第一次 IPC 晚到 0.4 s，宿主收到间隔只有 1.7 s——
+    /// 第二次不得丢：推迟到限速窗口开后，由不带 resync 的心跳确认受理并要一份整份重发。
+    #[test]
+    fn resync_arriving_inside_the_window_is_deferred_not_dropped_a08r3() {
+        let mut table = FrameChannels::default();
+        let (overlay, _writes) = sink();
+        let sub = join(&mut table, "overlay", overlay);
+        let mut b = Broadcaster::new();
+        let t0 = Instant::now();
+        // 第一次请求（界面 t=0 发出，宿主 t0 收到）：受理、整份重发并确认完
+        assert_eq!(table.ack_with("overlay", sub, 0, true, t0), accepted(true));
+        let sent = ready(&mut table, &mut b, "overlay", 1).sent;
+        assert_eq!(
+            table.ack_with("overlay", sub, sent, false, t0),
+            accepted(false)
+        );
+        // 第二次请求（界面 t=2.1 s 发出、第一次晚到 0.4 s → 宿主收到间隔 1.7 s）：推迟
+        let second = t0 + Duration::from_millis(1_700);
+        assert_eq!(
+            table.ack_with("overlay", sub, sent, true, second),
+            accepted(false)
+        );
+        assert_eq!(diag(&table, "overlay")["resyncDeferred"], json!(true));
+        // 窗口未开的心跳：仍推迟
+        let early = t0 + Duration::from_millis(1_900);
+        assert_eq!(
+            table.ack_with("overlay", sub, sent, false, early),
+            accepted(false)
+        );
+        assert_eq!(diag(&table, "overlay")["resyncDeferred"], json!(true));
+        // 窗口开后的心跳（不带 resync）：受理推迟的请求，要一份整份重发
+        let heartbeat = t0 + RESYNC_REQUEST_MIN_INTERVAL + Duration::from_millis(100);
+        assert_eq!(
+            table.ack_with("overlay", sub, sent, false, heartbeat),
+            accepted(true)
+        );
+        assert_eq!(diag(&table, "overlay")["resyncDeferred"], json!(false));
+        assert_eq!(diag(&table, "overlay")["needResync"], json!(true));
     }
 
     /// 降级的窗口不受理 resync：不置 need_resync / pending、结论里不要重发；定向补发也一条不写。
