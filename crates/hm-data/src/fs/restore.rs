@@ -36,6 +36,9 @@
 //! 失败按同一套规则撤销（IR-C-11）：以前只换白名单文件，`settings.json` 回来了、它指向的
 //! `skins/<槽>/` 底图却没回来。备份里没有这棵树时现存的原样保留。
 //!
+//! 战绩的待重投队列 `pending-matches.json` 同理（审阅 A02）：它是恢复前那一代战绩的待写记录，
+//! 启动重投会把它们写进刚恢复的另一代战绩；备份里有快照却没有它时一并挪走（随恢复前备份包留底）。
+//!
 //! 战绩归档同理（B4-04）：备份里有 `matches.json` 却没有 `matches.archive.jsonl`（旧备份 /
 //! 当时还没滚动过）时，现存归档里的记录在备份快照里多半仍在活动集——留着就是同一局两份，
 //! 之后每次滚动还会再归档一遍。归档索引 `matches.archive.index.json` 不进备份白名单，
@@ -72,10 +75,16 @@ const RESTORE_PREVIOUS_BACKUP_SUFFIX: &str = "-restore-previous";
 /// 启动时发现的换入残留 `.restore-rollback/` 被清掉前落成的备份包后缀（IR-C-02）。
 const RESTORE_ROLLBACK_BACKUP_SUFFIX: &str = "-restore-rollback";
 
-/// 快照 → 备份里缺了就要挪走的伴生文件（WAL / 归档）。
-const WAL_COMPANIONS: [(&str, &str); 3] = [
+/// 快照 → 备份里缺了就要挪走的伴生文件（WAL / 归档 / 待重投队列）。
+///
+/// `pending-matches.json`（审阅 A02）：启动时 `replay_pending_matches` 把它整份重投进战绩存储。
+/// 备份里有战绩快照却没有它（备份那一刻没有 spill 文件）时，现存的那份是**恢复前**这一代战绩的
+/// 待写记录——留着就会被重投进刚换入的另一代战绩。与 WAL 同一语义：挪进回滚目录，随
+/// `-pre-restore` 备份包留底（原队列可从那里找回）；备份里有它时照常换入。
+const WAL_COMPANIONS: [(&str, &str); 4] = [
     ("matches.json", "matches.json.wal"),
     ("matches.json", "matches.archive.jsonl"),
+    ("matches.json", "pending-matches.json"),
     ("decks.json", "decks.json.wal"),
 ];
 
@@ -141,7 +150,7 @@ pub struct RestoreMarker {
     pub phase: RestorePhase,
     /// 暂存目录里、要换进 userData 的文件名。
     pub files: Vec<String>,
-    /// 只挪走不换入的现存文件（快照恢复了、备份里却没有的 WAL）。
+    /// 只挪走不换入的现存文件（快照恢复了、备份里却没有的 WAL / 归档 / 待重投队列等）。
     #[serde(default)]
     pub displaced: Vec<String>,
     /// 已失败的换入次数（B4-08；旧标记没有这个字段 = 0）。
@@ -1188,6 +1197,124 @@ mod tests {
         ));
         assert!(ud.join(MATCH_CLEAR_JOURNAL_FILE).is_file());
         assert!(ud.join("matches.json.clear-restore-1").is_file());
+    }
+
+    const OLD_PENDING: &str = r#"{"v":1,"pending":[{"tag":"old"}],"failed":[]}"#;
+    const NEW_PENDING: &str = r#"{"v":1,"pending":[{"tag":"backup"}],"failed":[]}"#;
+
+    /// 审阅 A02：备份有战绩快照、没有待重投队列——现存队列是恢复前那一代的待写记录，
+    /// 挪进回滚目录并随 `-pre-restore` 包留底；换入后启动重投读到的是空队列。
+    #[test]
+    fn restoring_matches_without_pending_displaces_the_current_pending_spill() {
+        use crate::matches::pending::{PendingMatchSpill, PENDING_MATCHES_FILE};
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        write(&ud, "matches.json", "old-matches");
+        write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
+        write(&bk, "matches.json", "new-matches");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        assert_eq!(
+            read(&ud, PENDING_MATCHES_FILE).as_deref(),
+            Some(OLD_PENDING),
+            "暂存阶段不动 userData"
+        );
+        let RestoreOutcome::Applied {
+            displaced,
+            previous_dir,
+            ..
+        } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(
+            displaced.iter().any(|d| d == PENDING_MATCHES_FILE),
+            "现存待重投队列要挪走：{displaced:?}"
+        );
+        assert!(!ud.join(PENDING_MATCHES_FILE).exists());
+        let spill = PendingMatchSpill::new(
+            &ud.join(PENDING_MATCHES_FILE),
+            crate::clock::Clock::Fixed(1),
+        )
+        .read();
+        assert!(
+            spill.pending.is_empty() && spill.failed.is_empty() && spill.error.is_none(),
+            "启动重投读到空队列：{spill:?}"
+        );
+        assert!(
+            previous_dir
+                .to_string_lossy()
+                .ends_with(PRE_RESTORE_BACKUP_SUFFIX),
+            "{}",
+            previous_dir.display()
+        );
+        assert_eq!(
+            read(&previous_dir, PENDING_MATCHES_FILE).as_deref(),
+            Some(OLD_PENDING),
+            "原队列随恢复前备份包留底"
+        );
+        assert_eq!(
+            read(&previous_dir, "matches.json").as_deref(),
+            Some("old-matches")
+        );
+    }
+
+    /// 审阅 A02：备份里带着待重投队列时照常换入备份那份（现存的随 `-pre-restore` 包留底）。
+    #[test]
+    fn restoring_matches_with_pending_swaps_in_the_backup_spill() {
+        use crate::matches::pending::PENDING_MATCHES_FILE;
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        write(&ud, "matches.json", "old-matches");
+        write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
+        write(&bk, "matches.json", "new-matches");
+        write(&bk, PENDING_MATCHES_FILE, NEW_PENDING);
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        let RestoreOutcome::Applied {
+            files,
+            displaced,
+            previous_dir,
+        } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(files.iter().any(|f| f == PENDING_MATCHES_FILE), "{files:?}");
+        assert!(
+            !displaced.iter().any(|d| d == PENDING_MATCHES_FILE),
+            "换入的不算挪走：{displaced:?}"
+        );
+        assert_eq!(
+            read(&ud, PENDING_MATCHES_FILE).as_deref(),
+            Some(NEW_PENDING)
+        );
+        assert_eq!(
+            read(&previous_dir, PENDING_MATCHES_FILE).as_deref(),
+            Some(OLD_PENDING)
+        );
+    }
+
+    /// 审阅 A02：备份里没有战绩快照（只恢复设置）时，待重投队列属于现存战绩，原样留着。
+    #[test]
+    fn restoring_without_matches_keeps_the_pending_spill() {
+        use crate::matches::pending::PENDING_MATCHES_FILE;
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        write(&ud, "matches.json", "old-matches");
+        write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
+        write(&bk, "settings.json", "new-settings");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        let RestoreOutcome::Applied { displaced, .. } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(displaced.is_empty(), "{displaced:?}");
+        assert_eq!(
+            read(&ud, PENDING_MATCHES_FILE).as_deref(),
+            Some(OLD_PENDING)
+        );
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"));
     }
 
     /// 标记损坏：丢弃，不动 userData。
