@@ -1296,7 +1296,7 @@ fn read_process_failure(
 
 /// WebView2 渲染进程失败一次（IR2-D-01）：先落取证日志，再按窗口类别恢复
 /// （[`crate::policy::render_failure_plan`]）——主窗防抖后 reload，悬浮层 / 面板销毁后经 AR-10
-/// 补建闸门重建，崩溃风暴时停手并告警一次。
+/// 补建闸门重建，崩溃风暴时停手并告警一次；未响应只把这扇窗的状态流置停写（审阅 A08）。
 ///
 /// 在 WebView2 的回调里（主线程）被调：这里只记账、排任务，reload / 销毁都挪到回调之外做。
 pub fn on_render_process_failed<R: tauri::Runtime>(
@@ -1359,6 +1359,17 @@ pub fn on_render_process_failed<R: tauri::Runtime>(
             if announce {
                 tracing::error!("[process] 主窗渲染进程 60 s 内反复失败，不再重新载入");
                 announce_main_render_failure();
+            }
+        }
+        P::StallStream => {
+            // 审阅 A08：不 reload、不重建——页面可能只是一时繁忙；停写免得 Channel 越积越多，渲染层缓过来后
+            // 的心跳确认触发整份重发。帧表锁不与 Ctx / recovery 嵌套（上面都已放掉）
+            if ctx.frame_channels().stall(label, "渲染进程未响应") {
+                tracing::warn!(
+                    "[process] {label} 渲染进程未响应：状态流停写，等渲染层心跳确认后整份重发"
+                );
+            } else {
+                tracing::info!("[process] {label} 渲染进程未响应：没有状态流订阅，不处理");
             }
         }
         P::AlreadyPending => {}
@@ -2350,7 +2361,7 @@ mod tests {
     }
 
     /// IR2-D-01：`ProcessFailed` 的路由——Windows 回调（建窗 / 接线时挂上，COM 回调归真机清单）交给
-    /// `on_render_process_failed`；后者按窗口类别给出 reload / 重建 / 不处理（伪造事件驱动，
+    /// `on_render_process_failed`；后者按窗口类别给出 reload / 重建 / 停写 / 不处理（伪造事件驱动，
     /// MockRuntime 下 reload / destroy 是空实现）。状态机本身见 `policy::tests`。
     #[test]
     fn render_process_failure_is_wired_and_routed_by_window() {
@@ -2378,6 +2389,37 @@ mod tests {
             P::AlreadyPending
         );
         use tauri::Manager as _;
+        // 审阅 A08：未响应不 reload、不重建，只把有订阅的那扇窗的状态流置停写、待整份重发
+        let hung = crate::policy::RenderProcessFailure {
+            kind: k::RENDER_PROCESS_UNRESPONSIVE,
+            reason: Some(1),
+            exit_code: None,
+        };
+        let (overlay_channel, _got) = crate::test_support::capture_channel();
+        {
+            let ctx = app.state::<crate::context::AppContext>();
+            assert!(ctx
+                .frame_channels()
+                .subscribe("overlay", overlay_channel)
+                .is_none());
+        }
+        assert_eq!(
+            super::on_render_process_failed(app.handle(), "overlay", hung),
+            P::StallStream
+        );
+        assert_eq!(
+            super::on_render_process_failed(app.handle(), "panel-opp", hung),
+            P::StallStream,
+            "没有订阅：同样的计划，停写落空"
+        );
+        let snap = app
+            .state::<crate::context::AppContext>()
+            .frame_channels()
+            .diagnostics();
+        assert_eq!(snap["windows"]["overlay"]["stalled"], true);
+        assert_eq!(snap["windows"]["overlay"]["needResync"], true);
+        assert_eq!(snap["windows"]["overlay"]["stalls"], 1);
+        assert!(snap["windows"].get("panel-opp").is_none());
         app.state::<crate::context::AppContext>()
             .with(|c| c.is_quitting = true);
         assert_eq!(

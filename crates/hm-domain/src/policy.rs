@@ -1448,21 +1448,24 @@ pub enum RenderFailurePlan {
     AlreadyPending,
     /// 主窗崩溃风暴：不再 reload；`announce` 为真时告警一次（error 日志 + 原生错误框）
     Storm { announce: bool },
+    /// 渲染进程未响应（审阅 A08）：不 reload、不重建，只把这扇窗的状态流置停写、待整份重发
+    /// （页面一时繁忙时继续往 Channel 里灌只会越积越多）；恢复靠渲染层的心跳确认，真正退出时另有事件
+    StallStream,
     /// 不处理（附理由，进日志）
     Skip(&'static str),
 }
 
 /// WebView2 会自己重启的子进程（GPU / 工具 / 沙箱辅助 / 插件）：页面不受影响，只记日志。
 pub const SKIP_SELF_HEALING: &str = "WebView2 会自行重启这个子进程，页面不受影响";
-/// 渲染进程「未响应」：可能只是一时繁忙，先观望（Electron 版的 `render-process-gone` 同样不含未响应）。
-pub const SKIP_UNRESPONSIVE: &str = "渲染进程未响应，先观望（真正退出时另有事件）";
 /// 不是本应用登记的窗口。
 pub const SKIP_UNKNOWN_WINDOW: &str = "不是本应用登记的窗口";
 
 /// [`RenderFailurePlan`] 的判定（纯状态机，IR2-D-01）。
 ///
 /// 只有「浏览器进程退出」（整个 WebView2 环境没了，每扇 webview 各报一次）与「渲染进程退出」
-/// （崩溃 / 被杀 / OOM）需要恢复：主窗 reload，悬浮层 / 面板销毁后补建。退出中一律不动。
+/// （崩溃 / 被杀 / OOM）需要恢复：主窗 reload，悬浮层 / 面板销毁后补建。「渲染进程未响应」可能只是
+/// 一时繁忙：本应用的窗口一律只停写状态流（[`RenderFailurePlan::StallStream`]，审阅 A08），不动页面。
+/// 退出中一律不动。
 pub fn render_failure_plan(
     label: &str,
     failure: &RenderProcessFailure,
@@ -1472,12 +1475,21 @@ pub fn render_failure_plan(
 ) -> RenderFailurePlan {
     use process_failed_kind as k;
     match failure.kind {
-        k::BROWSER_PROCESS_EXITED | k::RENDER_PROCESS_EXITED => {}
-        k::RENDER_PROCESS_UNRESPONSIVE => return RenderFailurePlan::Skip(SKIP_UNRESPONSIVE),
+        k::BROWSER_PROCESS_EXITED | k::RENDER_PROCESS_EXITED | k::RENDER_PROCESS_UNRESPONSIVE => {}
         _ => return RenderFailurePlan::Skip(SKIP_SELF_HEALING),
     }
     if is_quitting {
         return RenderFailurePlan::Skip(SKIP_QUITTING);
+    }
+    if failure.kind == k::RENDER_PROCESS_UNRESPONSIVE {
+        let ours = label == crate::labels::MAIN_LABEL
+            || label == crate::labels::OVERLAY_LABEL
+            || EXTRA_PANELS.into_iter().any(|p| p.label() == label);
+        return if ours {
+            RenderFailurePlan::StallStream
+        } else {
+            RenderFailurePlan::Skip(SKIP_UNKNOWN_WINDOW)
+        };
     }
     if label == crate::labels::MAIN_LABEL {
         return recovery.on_main_render_failed(false, now_ms);
@@ -2421,13 +2433,13 @@ mod tests {
     }
 
     /// IR2-D-01：伪造 `ProcessFailed` 事件——主窗走 reload（防抖、60 s 内至多 5 次，超限停手且只告警
-    /// 一次，过了时间窗再恢复），悬浮层 / 面板走销毁重建，退出中与自愈子进程不动。
+    /// 一次，过了时间窗再恢复），悬浮层 / 面板走销毁重建，退出中与自愈子进程不动；未响应只停写状态流（审阅 A08）。
     #[test]
     fn render_process_failures_reload_main_rebuild_overlays_and_stop_on_storm() {
         use super::{
             process_failed_kind as k, render_failure_plan, LostWindow, RenderFailurePlan as P,
             RenderProcessFailure, WindowRecovery, SKIP_QUITTING, SKIP_SELF_HEALING,
-            SKIP_UNKNOWN_WINDOW, SKIP_UNRESPONSIVE,
+            SKIP_UNKNOWN_WINDOW,
         };
         let crash = RenderProcessFailure {
             kind: k::RENDER_PROCESS_EXITED,
@@ -2503,7 +2515,6 @@ mod tests {
             (k::GPU_PROCESS_EXITED, SKIP_SELF_HEALING),
             (k::UTILITY_PROCESS_EXITED, SKIP_SELF_HEALING),
             (k::FRAME_RENDER_PROCESS_EXITED, SKIP_SELF_HEALING),
-            (k::RENDER_PROCESS_UNRESPONSIVE, SKIP_UNRESPONSIVE),
             (-1, SKIP_SELF_HEALING),
         ] {
             let f = RenderProcessFailure { kind, ..crash };
@@ -2517,6 +2528,34 @@ mod tests {
             plan("overlay", &crash, true, 80_000, &mut rec),
             P::Skip(SKIP_QUITTING),
             "退出中不补建"
+        );
+        // 审阅 A08：未响应不 reload、不重建，本应用的窗口一律只停写状态流；不占主窗 reload 的配额
+        rec.fire_main_reload(); // 70 s 那次 reload 到点
+        let hung = RenderProcessFailure {
+            kind: k::RENDER_PROCESS_UNRESPONSIVE,
+            reason: Some(1),
+            exit_code: None,
+        };
+        for label in ["main", "overlay", "panel-opp", "panel-deck"] {
+            assert_eq!(
+                plan(label, &hung, false, 90_000, &mut rec),
+                P::StallStream,
+                "label={label}"
+            );
+        }
+        assert_eq!(
+            plan("devtools", &hung, false, 90_000, &mut rec),
+            P::Skip(SKIP_UNKNOWN_WINDOW)
+        );
+        assert_eq!(
+            plan("main", &hung, true, 90_000, &mut rec),
+            P::Skip(SKIP_QUITTING),
+            "退出中不停写"
+        );
+        assert_eq!(
+            plan("main", &crash, false, 90_000, &mut rec),
+            P::ReloadMain(400),
+            "未响应没有排 reload"
         );
         assert_eq!(crash.kind_name(), "render-process-exited");
         assert_eq!(crash.reason_name(), "crashed");
