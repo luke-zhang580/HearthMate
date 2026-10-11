@@ -35,7 +35,8 @@
 //! 整树资源（[`BACKUP_USER_DATA_TREES`]：`skins` 皮肤底图与命名预设、`replays` 逐回合回放片段）
 //! 同样暂存、整树换入、失败按同一套规则撤销（IR-C-11）：以前只换白名单文件，`settings.json` 回来了、
 //! 它指向的 `skins/<槽>/` 底图却没回来；回放片段不进包时战绩回来了、回放全是 `notfound`（审阅 A03）。
-//! 备份里没有这棵树时现存的原样保留（旧备份没有 `replays/`：现存片段按 `sourceKey` 索引、
+//! 备份里有这棵树就整树换入，**空目录也算**（备份那一刻确实没有回放：换入空目录，现存的进恢复前备份包）；
+//! 备份里根本没有这个目录时现存的原样保留（旧备份没有 `replays/`：现存片段按 `sourceKey` 索引、
 //! 对不上的只是孤儿，受片段保留上限约束，无害）。
 //!
 //! 战绩的待重投队列 `pending-matches.json` 同理（审阅 A02）：它是恢复前那一代战绩的待写记录，
@@ -302,7 +303,11 @@ pub fn stage_restore(
         let files = backup_copy_user_data_files(names, backup_dir, &staging)?;
         let mut trees = Vec::new();
         for tree in BACKUP_USER_DATA_TREES {
-            if !backup_copy_user_data_tree(tree, backup_dir, &staging)?.is_empty() {
+            // 审阅 A03：备份里有这棵树就整树换入，空目录也算（备份那一刻确实没有回放 / 皮肤，复制会建出
+            // 空目录）；备份里根本没有这个目录（旧备份）才保留现存的
+            if !backup_copy_user_data_tree(tree, backup_dir, &staging)?.is_empty()
+                || staging.join(tree).is_dir()
+            {
                 trees.push(tree.to_string());
             }
         }
@@ -518,7 +523,7 @@ fn publish_dir_as_backup(
         &iso_utc(now_ms),
         now_ms,
         suffix,
-        true,
+        &BACKUP_USER_DATA_TREES,
         |staging| backup_copy_user_data_files(&refs, dir, staging),
     )?;
     Ok(Some(pkg))
@@ -1216,7 +1221,7 @@ mod tests {
             "2026-10-11T00:00:00.000Z",
             1,
             "",
-            true,
+            &BACKUP_USER_DATA_TREES,
             |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, &src, staging),
         )
         .expect("备份");
@@ -1265,6 +1270,55 @@ mod tests {
             read(&previous_dir.join("replays"), "b.log.gz").as_deref(),
             Some("gz-b"),
             "旧片段进 pre-restore 包"
+        );
+    }
+
+    /// 审阅 A03：备份里有 `replays/` 但为空（备份那一刻确实没有回放）——发布时包里建出空目录，
+    /// 恢复时换入空目录，现存片段进 `-pre-restore` 包；与「备份里没有这个目录」（旧备份，保留现存）区分。
+    #[test]
+    fn empty_replays_dir_in_backup_swaps_in_an_empty_tree() {
+        let root = tempfile::tempdir().expect("临时目录");
+        let src = root.path().join("src");
+        write(&src, "matches.json", "src-matches");
+        fs::create_dir_all(src.join("replays")).expect("空回放目录");
+        let (pkg, copied) = publish_backup(
+            &backups_dir(&src),
+            &src,
+            "9.9.9",
+            "2026-10-11T00:00:00.000Z",
+            1,
+            "",
+            &BACKUP_USER_DATA_TREES,
+            |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, &src, staging),
+        )
+        .expect("备份");
+        assert!(
+            !copied.iter().any(|n| n.starts_with("replays")),
+            "{copied:?}"
+        );
+        assert!(pkg.join("replays").is_dir(), "包里建出空目录");
+        let ud = root.path().join("userData");
+        write(&ud, "matches.json", "old-matches");
+        write(&ud.join("replays"), "b.log.gz", "gz-b");
+        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &pkg, &ud).expect("暂存");
+        assert!(staged.iter().any(|n| n == "replays"), "{staged:?}");
+        let RestoreOutcome::Applied { previous_dir, .. } =
+            apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(ud.join("replays").is_dir());
+        assert!(
+            fs::read_dir(ud.join("replays"))
+                .expect("读目录")
+                .next()
+                .is_none(),
+            "换入的是空目录"
+        );
+        assert_eq!(
+            read(&previous_dir.join("replays"), "b.log.gz").as_deref(),
+            Some("gz-b"),
+            "现存片段进 pre-restore 包"
         );
     }
 

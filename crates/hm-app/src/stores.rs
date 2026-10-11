@@ -4291,7 +4291,7 @@ impl Stores {
             &crate::logging::iso_ms(now),
             now,
             bk::PRE_CLEAR_BACKUP_SUFFIX,
-            false,
+            &[],
             |staging| {
                 let _matches = lock_or_recover(&self.matches);
                 bk::backup_copy_user_data_files(&bk::PRE_CLEAR_BACKUP_FILES, &user_data, staging)
