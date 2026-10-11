@@ -1243,7 +1243,7 @@ mod tests {
     fn backup_with_replays_restores_into_an_empty_user_data() {
         let root = tempfile::tempdir().expect("临时目录");
         let src = root.path().join("old-machine");
-        write(&src, "matches.json", "src-matches");
+        write(&src, "matches.json", r#"["src-matches"]"#);
         write(&src.join("replays"), "a.log.gz", "gz-a");
         let (pkg, copied) = publish_backup(
             &backups_dir(&src),
@@ -1265,7 +1265,10 @@ mod tests {
             apply_pending_restore(&ud).expect("换入"),
             RestoreOutcome::Applied { .. }
         ));
-        assert_eq!(read(&ud, "matches.json").as_deref(), Some("src-matches"));
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some(r#"["src-matches"]"#)
+        );
         assert_eq!(
             read(&ud.join("replays"), "a.log.gz").as_deref(),
             Some("gz-a"),
@@ -1310,7 +1313,7 @@ mod tests {
     fn empty_replays_dir_in_backup_swaps_in_an_empty_tree() {
         let root = tempfile::tempdir().expect("临时目录");
         let src = root.path().join("src");
-        write(&src, "matches.json", "src-matches");
+        write(&src, "matches.json", r#"["src-matches"]"#);
         fs::create_dir_all(src.join("replays")).expect("空回放目录");
         let (pkg, copied) = publish_backup(
             &backups_dir(&src),
@@ -1364,7 +1367,10 @@ mod tests {
             panic!("应已换入");
         };
         assert!(!files.iter().any(|f| f == "replays"), "{files:?}");
-        assert_eq!(read(&ud, "matches.json").as_deref(), Some("new-matches"));
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some(r#"["new-matches"]"#)
+        );
         assert_eq!(
             read(&ud.join("replays"), "b.log.gz").as_deref(),
             Some("gz-b")
@@ -1384,7 +1390,7 @@ mod tests {
         let bk = root.path().join("backup");
         write(&ud, "matches.json", "old-matches");
         write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
-        write(&bk, "matches.json", "new-matches");
+        write(&bk, "matches.json", r#"["new-matches"]"#);
         stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
         assert_eq!(
             read(&ud, PENDING_MATCHES_FILE).as_deref(),
@@ -1440,7 +1446,7 @@ mod tests {
         let bk = root.path().join("backup");
         write(&ud, "matches.json", "old-matches");
         write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
-        write(&bk, "matches.json", "new-matches");
+        write(&bk, "matches.json", r#"["new-matches"]"#);
         write(&bk, PENDING_MATCHES_FILE, NEW_PENDING);
         stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
         let RestoreOutcome::Applied {
@@ -1475,7 +1481,7 @@ mod tests {
         let bk = root.path().join("backup");
         write(&ud, "matches.json", "old-matches");
         write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
-        write(&bk, "settings.json", "new-settings");
+        write(&bk, "settings.json", r#"{"new":"settings"}"#);
         stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
         let RestoreOutcome::Applied { displaced, .. } = apply_pending_restore(&ud).expect("换入")
         else {
