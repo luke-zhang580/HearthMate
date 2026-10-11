@@ -144,7 +144,7 @@ pub const BACKUP_MANIFEST_NOTE: &str =
     "Integration secrets are kept in the OS credential store (Windows Credential Manager) and are not included; they may need to be re-entered.";
 
 /// 备份目录名前缀（TS `BACKUP_DIR_PREFIX`）。
-const BACKUP_DIR_PREFIX: &str = "hearthmate-backup-";
+pub(crate) const BACKUP_DIR_PREFIX: &str = "hearthmate-backup-";
 
 /// ISO 时间戳改成目录名安全片段（TS `backupDirStamp`）：`:` 与 `.` 换成 `-`。
 #[must_use]

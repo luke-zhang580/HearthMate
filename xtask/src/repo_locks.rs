@@ -185,7 +185,7 @@ fn counter_mode_sanitizer_has_a_single_definition() {
 }
 
 /// 已改为具名回包类型的命令（同 TS 版 `TYPED_COMMANDS`）：不许退回 `Result<Value, ()>`（改名 / 删除命令时同步这里）。
-const TYPED_COMMANDS: [&str; 70] = [
+const TYPED_COMMANDS: [&str; 72] = [
     "get_archetype_matrix",
     "get_deck_stats",
     "refresh_archetypes",
@@ -263,6 +263,9 @@ const TYPED_COMMANDS: [&str; 70] = [
     "twitch_auth",
     // 审阅 A08：状态流确认，直接回契约类型 IpcResult
     "state_stream_ack",
+    // 用户 2026-10-11 裁定（备份占用上限）：直接回契约类型 IpcReply<BackupUsageReply> / IpcReply<DeleteBackupsReply>
+    "get_backup_usage",
+    "delete_backups",
 ];
 
 /// AC-S12（A7 缓解）：hm-ui 源码里 `cmd("…")` / `call("…")` / `cmd_reply("…")` 的字面量通道名

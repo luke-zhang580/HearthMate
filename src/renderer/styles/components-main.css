@@ -883,6 +883,57 @@ dialog.hm-modal.hm-info .hm-info-body p {
 dialog.hm-modal.hm-info .actions {
   flex-wrap: wrap;
 }
+/* 备份占用弹窗（用户 10-11 裁定，hm-ui app/backups.rs）：列表可滚，每行复选框 + 类型 + 时间 + 大小；
+   二次确认是按钮行就地换成的一行 */
+dialog.hm-modal.hm-backups {
+  width: 520px;
+}
+.hm-backups .bq-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  max-height: min(50vh, 360px);
+  overflow-y: auto;
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-sm);
+}
+.hm-backups .bq-list > li + li {
+  border-top: 1px solid var(--hm-line);
+}
+.hm-backups .fb-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font: 400 13px/18px var(--hm-font);
+}
+.hm-backups .fb-check-row > input[type='checkbox'] {
+  margin: 0;
+}
+.hm-backups .bq-time {
+  flex: 1;
+  color: var(--hm-text-2);
+}
+.hm-backups .bq-size {
+  font-variant-numeric: tabular-nums;
+  color: var(--hm-text-2);
+}
+dialog.hm-modal.hm-backups .bq-sum,
+dialog.hm-modal.hm-backups .bq-err {
+  margin: 0 0 12px;
+  font: 400 12px/16px var(--hm-font);
+}
+dialog.hm-modal.hm-backups .bq-err {
+  color: var(--hm-err-text);
+}
+.hm-backups .bq-confirm {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.hm-backups .bq-ask {
+  margin-right: auto;
+  font: 600 13px/18px var(--hm-font);
+}
 
 /* ---- 表格 .table ---- */
 /* R5-X1 / IR-E2-03：表头 `position:sticky` 相对**最近的滚动容器**计算。按 CSS Overflow 3，只有

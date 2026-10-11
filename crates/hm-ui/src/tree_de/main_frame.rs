@@ -145,6 +145,7 @@ fn app_settings(v: &Value) -> Result<AppSettings, Error> {
         bg_pins_remember: f.req("bgPinsRemember"),
         settings_version: f.req("settingsVersion"),
         main_win_bounds: f.req("mainWinBounds"),
+        backup_quota_gb: f.req("backupQuotaGb"),
     };
     f.finish(out)
 }

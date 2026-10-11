@@ -3000,4 +3000,15 @@ tr.match-detail-row td {
   dialog.hm-modal > .hm-modal-input {
     margin-bottom: 12px;
   }
+
+  /* 备份占用弹窗：说明 / 汇总 / 原因不收缩，只有备份列表滚动 */
+  dialog.hm-modal.hm-backups > p {
+    flex: none;
+  }
+
+  dialog.hm-modal.hm-backups > .bq-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+  }
 }

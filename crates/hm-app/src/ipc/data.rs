@@ -34,8 +34,9 @@
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
 use hm_core::ipc::{
-    ArchiveSummaryReply, ArenaModeSetResult, ArenaRunRow, BackupDataReply, ClearMatchesReply,
-    DiagnosticsExportReply, IpcReply, IpcResult, IpcSavedPath, MatchPageReply, RestoreDataReply,
+    ArchiveSummaryReply, ArenaModeSetResult, ArenaRunRow, BackupDataReply, BackupPackageInfo,
+    BackupUsage, BackupUsageReply, ClearMatchesReply, DeleteBackupsReply, DiagnosticsExportReply,
+    IpcReply, IpcResult, IpcSavedPath, MatchPageReply, RestoreDataReply,
 };
 use hm_core::types::MatchSummary;
 use serde_json::{json, Value};
@@ -46,6 +47,7 @@ use hm_data::matches::filter::MatchFilter;
 
 use crate::context::AppContext;
 use crate::ipc::validate;
+use crate::stores::backup_quota::{backup_quota_cap_bytes, enforce_backup_quota_logged};
 
 /// `parse_match_filter` 的产物 → [`MatchFilter`]（空串 = 不筛）。`get-archetype-matrix` 共用（WP-4A）。
 pub(crate) fn filter_of(query: &Value) -> MatchFilter {
@@ -881,7 +883,9 @@ pub async fn backup_data(
         stores.cancel_arena_contains();
         let user_data = ctx.paths().user_data.clone();
         let parent = hm_data::fs::backup::backups_dir(&user_data);
-        backup_stores_reply(&stores, &parent, ctx.app_version(), include_replays)
+        let reply = backup_stores_reply(&stores, &parent, ctx.app_version(), include_replays);
+        // 用户 2026-10-11 裁定（备份占用上限）：手动备份发布后清理较旧的自动备份，结论随回包给渲染层
+        apply_backup_quota(reply, &user_data, backup_quota_cap(&ctx))
     })
     .await
     .unwrap_or_else(|()| BackupDataReply::failed("write"));
@@ -959,6 +963,135 @@ fn run_backup_with(
         Err(e) => {
             tracing::warn!("[backup] 失败：{e}");
             BackupDataReply::failed("write")
+        }
+    }
+}
+
+/* ─────────────── 备份占用上限（用户 2026-10-11 裁定） ───────────────
+ * 默认 2 GB、用户可改（`backupQuotaGb`，0 = 不限）；手动备份从不自动删；超限先自动清理较旧的自动备份
+ * （每类保留最新一份），仍超限由主窗弹窗请用户勾选删除（`get-backup-usage` / `delete-backups`）。
+ * 清点与清理在 hm-data（`fs::backup_quota`）；GB → 字节换算与「清理 + 记日志」在 `crate::stores::backup_quota`
+ *（启动换入恢复也要调，放这里会让 app → ipc 成环），这里只取设置、挂点与回包。 */
+
+/// 当前设置的备份占用上限（字节，0 = 不限）。
+pub(crate) fn backup_quota_cap(ctx: &AppContext) -> u64 {
+    backup_quota_cap_bytes(ctx.with(|c| c.settings.typed().backup_quota_gb))
+}
+
+/// `backup-data` 成功后挂自动清理，把结论写进回包的 `overCap` / `pruned`；失败的回包原样返回（不清理）。
+pub(crate) fn apply_backup_quota(
+    reply: BackupDataReply,
+    user_data: &std::path::Path,
+    cap_bytes: u64,
+) -> BackupDataReply {
+    if !reply.ok {
+        return reply;
+    }
+    let report = enforce_backup_quota_logged(user_data, cap_bytes, "backup");
+    let pruned = u32::try_from(report.pruned.len()).unwrap_or(u32::MAX);
+    reply.with_quota(report.over_cap, pruned)
+}
+
+/// 统计 → 契约 [`BackupUsage`]（清单新的在前；`kind` 取 hm-data `BackupKind` 自己的 serde 名）。
+pub(crate) fn backup_usage_of(user_data: &std::path::Path, cap_bytes: u64) -> BackupUsage {
+    use hm_data::fs::backup_quota as bq;
+    let report = bq::backup_usage(user_data, cap_bytes);
+    let mut packages: Vec<BackupPackageInfo> = bq::list_backup_packages(user_data)
+        .into_iter()
+        .map(|p| BackupPackageInfo {
+            kind: serde_json::to_value(p.kind)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default(),
+            bytes: p.bytes,
+            created_at: p.created_at,
+            name: p.name,
+        })
+        .collect();
+    packages.sort_by(|a, b| {
+        b.created_at
+            .cmp(&a.created_at)
+            .then_with(|| b.name.cmp(&a.name))
+    });
+    BackupUsage {
+        total_bytes: report.total_bytes,
+        cap_bytes: report.cap_bytes,
+        over_cap: report.over_cap,
+        packages,
+    }
+}
+
+/// 通道 `get-backup-usage`（只限主窗，无入参）：备份占用与包清单（渲染层超限弹窗用）。
+#[tauri::command]
+pub async fn get_backup_usage(
+    app: AppHandle,
+    window: Window,
+) -> Result<IpcReply<BackupUsageReply>, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-backup-usage") {
+        return Ok(IpcReply::Failed(denied));
+    }
+    let out = crate::ipc::blocking_reply(app, move |app| {
+        let ctx = app.state::<AppContext>();
+        let user_data = ctx.paths().user_data.clone();
+        BackupUsageReply::ok(backup_usage_of(&user_data, backup_quota_cap(&ctx)))
+    })
+    .await?;
+    Ok(IpcReply::Data(out))
+}
+
+/// `delete-backups` 的入参 `names`：必须是字符串数组（可空），否则 `None`（回 `invalid`）。
+pub(crate) fn parse_backup_names(names: Option<&Value>) -> Option<Vec<String>> {
+    names?
+        .as_array()?
+        .iter()
+        .map(|v| v.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// 通道 `delete-backups`（只限主窗，入参 `{ names: string[] }`）：删用户勾选的备份包，删完重新统计。
+#[tauri::command]
+pub async fn delete_backups(
+    app: AppHandle,
+    window: Window,
+    names: Option<Value>,
+) -> Result<IpcReply<DeleteBackupsReply>, ()> {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), "delete-backups") {
+        return Ok(IpcReply::Failed(denied));
+    }
+    let Some(names) = parse_backup_names(names.as_ref()) else {
+        return Ok(IpcReply::Data(DeleteBackupsReply::failed("invalid")));
+    };
+    let out = crate::ipc::blocking_reply(app, move |app| {
+        let ctx = app.state::<AppContext>();
+        let user_data = ctx.paths().user_data.clone();
+        delete_backups_blocking(&user_data, &names, backup_quota_cap(&ctx))
+    })
+    .await
+    .unwrap_or_else(|()| DeleteBackupsReply::failed("write"));
+    Ok(IpcReply::Data(out))
+}
+
+/// `delete-backups` 的落盘那一半（无 `AppHandle`，便于单测）：任一包名被 hm-data 拒绝（空 / 含路径分隔符或 `..` /
+/// 不在当下清单，一个都没删）回 `invalid` + 短因；个别包 I/O 失败 hm-data 跳过、`deleted` 只含删成的；其余报错回 `write`。
+pub(crate) fn delete_backups_blocking(
+    user_data: &std::path::Path,
+    names: &[String],
+    cap_bytes: u64,
+) -> DeleteBackupsReply {
+    match hm_data::fs::backup_quota::delete_backup_packages(user_data, names) {
+        Ok(deleted) => {
+            tracing::info!("[backup-quota] 用户删除备份包 {deleted:?}");
+            DeleteBackupsReply::deleted(deleted, backup_usage_of(user_data, cap_bytes))
+        }
+        Err(e) => {
+            tracing::warn!("[backup-quota] 删除备份包失败：{e}");
+            let code = if matches!(e, hm_data::fs::FsError::BackupNameRejected { .. }) {
+                "invalid"
+            } else {
+                "write"
+            };
+            DeleteBackupsReply::failed(code)
+                .with_reason(crate::status_page::user_err(&e.to_string()))
         }
     }
 }
@@ -1144,13 +1277,22 @@ pub async fn clear_matches(
     }
     let stores = ctx.stores();
     let handle = app.clone();
-    let out = tauri::async_runtime::spawn_blocking(move || stores.clear_matches())
-        .await
-        .unwrap_or_else(|_| {
-            hm_data::matches::clear::ClearMatchesResult::failed(
-                hm_data::matches::clear::ClearMatchesError::Write,
-            )
-        });
+    let user_data = ctx.paths().user_data.clone();
+    let cap = backup_quota_cap(&ctx);
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        let out = stores.clear_matches();
+        // 用户 2026-10-11 裁定（备份占用上限）：清除前备份发布后清理较旧的自动备份（每类留最新一份，刚发布的这份不动）
+        if out.undo_backup.is_some() {
+            enforce_backup_quota_logged(&user_data, cap, "clear");
+        }
+        out
+    })
+    .await
+    .unwrap_or_else(|_| {
+        hm_data::matches::clear::ClearMatchesResult::failed(
+            hm_data::matches::clear::ClearMatchesError::Write,
+        )
+    });
     if out.ok {
         crate::bus::broadcast(&handle);
     }
@@ -2625,5 +2767,103 @@ mod tests {
             let back: IpcReply<ClearMatchesReply> = serde_json::from_str(&legacy).expect("读回");
             assert_eq!(back, reply);
         }
+    }
+}
+
+/// 备份占用上限（用户 2026-10-11 裁定）：入参校验、回包形状（上限换算的用例随函数在 `stores::backup_quota`）。清点 / 清理本身的用例在 hm-data。
+#[cfg(test)]
+mod quota_tests {
+    use super::{apply_backup_quota, delete_backups_blocking, parse_backup_names};
+    use hm_core::ipc::BackupDataReply;
+    use serde_json::json;
+
+    #[test]
+    fn delete_backups_names_must_be_a_string_array() {
+        assert_eq!(
+            parse_backup_names(Some(&json!(["a", "b"]))),
+            Some(vec!["a".into(), "b".into()])
+        );
+        assert_eq!(parse_backup_names(Some(&json!([]))), Some(Vec::new()));
+        for bad in [
+            json!("a"),
+            json!(null),
+            json!({ "a": 1 }),
+            json!(["a", 1]),
+            json!([null]),
+        ] {
+            assert_eq!(parse_backup_names(Some(&bad)), None, "{bad}");
+        }
+        assert_eq!(parse_backup_names(None), None);
+    }
+
+    #[test]
+    fn delete_backups_names_rejected_by_hm_data_reply_invalid() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        // 路径穿越 / 不在清单的包名：hm-data 整体拒绝、一个都不删，回 invalid + 短因
+        for name in ["../settings.json", "", "no-such-backup"] {
+            let out = delete_backups_blocking(dir.path(), &[name.to_string()], 0);
+            let v = serde_json::to_value(&out).expect("序列化");
+            assert_eq!(v["ok"], json!(false), "{name}");
+            assert_eq!(v["error"], json!("invalid"), "{name}");
+            assert!(v.get("reason").is_some(), "{name}：{v}");
+            assert!(
+                v.get("deleted").is_none() && v.get("usage").is_none(),
+                "{v}"
+            );
+        }
+        // 空名单：删 0 个，照常回统计（error: null）
+        let v = serde_json::to_value(delete_backups_blocking(dir.path(), &[], 0)).expect("序列化");
+        assert_eq!(
+            (v["ok"].clone(), v["error"].clone()),
+            (json!(true), json!(null))
+        );
+        assert_eq!(v["deleted"], json!([]));
+        assert_eq!(v["usage"]["capBytes"], json!(0));
+        assert_eq!(v["usage"]["packages"], json!([]));
+    }
+
+    #[test]
+    fn backup_reply_carries_over_cap_and_pruned() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        // 失败的回包原样返回，不清理；默认值（overCap false / pruned 0）不写出，线上字节与加字段前相同
+        let failed = apply_backup_quota(BackupDataReply::failed("write"), dir.path(), 1);
+        let v = serde_json::to_value(&failed).expect("序列化");
+        assert_eq!(v, json!({ "ok": false, "copied": [], "error": "write" }));
+        // 成功：空目录下不限额 = 不超限、没清理，同样不写这两个键
+        let ok = BackupDataReply::published("p".into(), vec!["matches.json".into()]);
+        let v = serde_json::to_value(apply_backup_quota(ok, dir.path(), 0)).expect("序列化");
+        assert_eq!(
+            v,
+            json!({ "ok": true, "copied": ["matches.json"], "path": "p" })
+        );
+        // serde 缺省：老形状（没有 overCap / pruned）照读
+        let old: BackupDataReply =
+            serde_json::from_value(json!({ "ok": true, "copied": [], "path": "p" })).expect("读回");
+        assert!(!old.over_cap && old.pruned == 0);
+    }
+
+    /// 超限：自动清理较旧的自动备份后仍超上限，回包追加 `"overCap":true,"pruned":n`（键在 `path` 之后）。
+    #[test]
+    fn backup_reply_over_cap_writes_over_cap_and_pruned() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let root = hm_data::fs::backup::backups_dir(dir.path());
+        // 三份恢复前自动备份（同一类，旧 → 新）各 10 字节；上限 1 字节：最新一份按「每类留最新」不删 → 删 2 份仍超限
+        for day in ["01", "02", "03"] {
+            let pkg = root.join(format!(
+                "hearthmate-backup-2026-10-{day}T00-00-00-000Z-pre-restore"
+            ));
+            std::fs::create_dir_all(&pkg).expect("建备份包");
+            std::fs::write(pkg.join("matches.json"), [b'x'; 10]).expect("写数据文件");
+        }
+        let ok = BackupDataReply::published("p".into(), vec!["matches.json".into()]);
+        let reply = apply_backup_quota(ok, dir.path(), 1);
+        assert!(reply.over_cap && reply.pruned == 2, "{reply:?}");
+        assert_eq!(
+            serde_json::to_string(&reply).expect("序列化"),
+            r#"{"ok":true,"copied":["matches.json"],"path":"p","overCap":true,"pruned":2}"#
+        );
+        let back: BackupDataReply =
+            serde_json::from_value(serde_json::to_value(&reply).expect("序列化")).expect("读回");
+        assert_eq!(back, reply);
     }
 }

@@ -65,6 +65,8 @@
     "allow-get-meta-decks",
     "allow-subscribe-state-stream",
     "allow-state-stream-ack",
+    "allow-get-backup-usage",
+    "allow-delete-backups",
     "allow-set-ui-mode",
     "allow-restore-prev-settings",
     "allow-get-settings-ui-schema",

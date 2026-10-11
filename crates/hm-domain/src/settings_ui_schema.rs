@@ -1171,10 +1171,24 @@ const ROWS: &[RowDef] = &[
         mode: SettingRowMode::Both,
         ..BASE
     },
+    RowDef {
+        // 用户 2026-10-11 裁定：备份占用上限（GB，0 = 不限）；超出时自动清理较旧的自动备份，手动备份请用户选
+        id: "set-backup-quota",
+        key: Some("backupQuotaGb"),
+        group: SettingGroup::Data,
+        label_key: Some("settings.backupQuotaGb"),
+        hint_key: Some("settings.backupQuotaGbHint"),
+        hint_class: Some("hint"),
+        col: true,
+        control: Ctl::Number { step: 0.5 },
+        // 与超限弹窗配套：普通模式也要能改（紧跟「数据与备份」行）
+        mode: SettingRowMode::Both,
+        ..BASE
+    },
 ];
 
 /// 普通模式平铺的行顺序（TS `NORMAL_ROWS`）；专家模式开关固定收尾。
-pub const NORMAL_ORDER: [&str; 17] = [
+pub const NORMAL_ORDER: [&str; 18] = [
     "set-lang",
     "set-autolaunch",
     "set-tray-resident",
@@ -1190,6 +1204,7 @@ pub const NORMAL_ORDER: [&str; 17] = [
     "set-memory-reader",
     "set-updates",
     "set-data-backup-row",
+    "set-backup-quota",
     "set-expert-active",
     "set-ui-mode",
 ];

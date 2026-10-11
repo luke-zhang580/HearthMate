@@ -75,9 +75,9 @@ pub const RESTORE_MAX_ATTEMPTS: u32 = 3;
 /// 换入前的原文件发布成的备份包目录名后缀（IR-C-02）：`hearthmate-backup-<stamp>-pre-restore`。
 pub const PRE_RESTORE_BACKUP_SUFFIX: &str = "-pre-restore";
 /// 旧口径 `.restore-previous/` 被替换前落成的备份包后缀（IR-C-02）。
-const RESTORE_PREVIOUS_BACKUP_SUFFIX: &str = "-restore-previous";
+pub(crate) const RESTORE_PREVIOUS_BACKUP_SUFFIX: &str = "-restore-previous";
 /// 启动时发现的换入残留 `.restore-rollback/` 被清掉前落成的备份包后缀（IR-C-02）。
-const RESTORE_ROLLBACK_BACKUP_SUFFIX: &str = "-restore-rollback";
+pub(crate) const RESTORE_ROLLBACK_BACKUP_SUFFIX: &str = "-restore-rollback";
 
 /// 快照 → 备份里缺了就要挪走的伴生文件（WAL / 归档 / 待重投队列）。
 ///
@@ -490,7 +490,7 @@ fn swap_in(user_data: &Path, marker: &RestoreMarker) -> Result<Vec<String>, FsEr
 }
 
 /// UTC ISO 8601（毫秒；与 hm-app `logging::iso_ms` 同形）：备份包目录名与 manifest 的 `createdAt`。
-fn iso_utc(epoch_ms: i64) -> String {
+pub(crate) fn iso_utc(epoch_ms: i64) -> String {
     let c = crate::clock::civil_from_ms(epoch_ms, 0);
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
