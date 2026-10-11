@@ -557,3 +557,194 @@ impl Smoke {
         ))
     }
 }
+
+/* ───────── 审阅 A04 ~ A06（2026-10-11）：异步乱序回归 ─────────
+ * 移植审阅附件 browser-repros 的三个时序，断言**正确**行为（修复合入前红是预期）。回包先后由替身的按调用排队脚本
+ * （场景 `script`，`__HM_RELEASE__(cmd, n)` 放行第 n 次调用）控制，夹具缩到单条战绩 / 单套卡组。 */
+
+/// 等某命令发出满 `n` 次。
+async fn wait_calls(tab: &Tab, cmd: &str, n: u32) -> R<()> {
+    tab.wait_for(
+        &format!("window.__HM_CALLS__.filter((c) => c.cmd === '{cmd}').length >= {n}"),
+        5_000,
+    )
+    .await
+}
+
+/// 放行某命令压住的第 `n` 次调用（还没发出 / 已放行过记错）。
+async fn release(tab: &Tab, cmd: &str, n: u32) -> R<()> {
+    if tab
+        .eval(&format!("window.__HM_RELEASE__('{cmd}', {n})"))
+        .await?
+        .truthy()
+    {
+        Ok(())
+    } else {
+        Err(format!("{cmd} 第 {n} 次调用不在压住队列里"))
+    }
+}
+
+/// 笔记框填值后失焦（焦点拿不到时补发 blur 事件，hm-ui 的 on:blur 只认事件）。
+fn note_fill_blur(text: &str) -> String {
+    format!(
+        "(() => {{ const ta = document.querySelector('textarea.match-note'); if (!ta) return false; ta.focus(); \
+         const focused = document.activeElement === ta; ta.value = '{text}'; \
+         ta.dispatchEvent(new Event('input', {{ bubbles: true }})); \
+         if (focused) ta.blur(); else ta.dispatchEvent(new FocusEvent('blur')); return true; }})()"
+    )
+}
+
+const NOTE_PROBE: &str = "(() => { const ta = document.querySelector('textarea.match-note'); \
+     const calls = window.__HM_CALLS__.filter((c) => c.cmd === 'set_match_note'); \
+     return { value: ta ? ta.value : null, errHint: document.querySelectorAll('.match-note-hint.err').length, \
+       saves: calls.length, notes: calls.map((c) => c.args && c.args.payload && c.args.payload.note) }; })()";
+
+const REPLAY_PROBE: &str = "(() => { const box = document.querySelector('.match-board-replay'); \
+     const rep = document.querySelector('.match-replay-report'); \
+     return { open: !!box, text: box ? box.innerText : null, report: rep ? rep.textContent : null, \
+       err: document.querySelectorAll('.match-board-replay .hint.err').length, \
+       requests: window.__HM_CALLS__.filter((c) => c.cmd === 'get_match_replay').length }; })()";
+
+const STATS_PROBE: &str = "(() => { const rec = document.querySelector('.decklib-record'); \
+     const pill = rec && rec.querySelector('.pill'); \
+     return { text: rec ? rec.innerText : null, title: rec ? rec.getAttribute('title') : null, \
+       pill: pill ? pill.textContent : null, loading: !!(rec && rec.querySelector('.skel')), \
+       requests: window.__HM_CALLS__.filter((c) => c.cmd === 'get_deck_stats').length, \
+       revision: window.__HM_MOCK__.getState().matchesRevision }; })()";
+
+impl Smoke {
+    /* ───────── AUDIT-A04：旧笔记保存失败不许回滚较新的成功结果 ───────── */
+    pub(super) async fn audit_a04(&self) -> R<Outcome> {
+        self.with_page(
+            "matches-note-race",
+            OpenOpts::main(1000, 700, "zh-CN"),
+            async |tab: &Tab| {
+                goto_tab(tab, "matches").await?;
+                tab.wait_for("!!document.querySelector('tr.match-row')", 5_000)
+                    .await?;
+                js_click(tab, "tr.match-row").await?;
+                tab.wait_for("!!document.querySelector('textarea.match-note')", 3_000)
+                    .await?;
+                let start = tab.eval(NOTE_PROBE).await?;
+                // 空 → A 失焦保存（压住）→ B 失焦保存（压住）→ 先回 B 成功 → 再回 A 失败
+                tab.eval(&note_fill_blur("smoke-note-A")).await?;
+                wait_calls(tab, "set_match_note", 1).await?;
+                tab.eval(&note_fill_blur("smoke-note-B")).await?;
+                wait_calls(tab, "set_match_note", 2).await?;
+                release(tab, "set_match_note", 1).await?;
+                tab.settle(150).await?;
+                release(tab, "set_match_note", 0).await?;
+                tab.settle(200).await?;
+                let settled = tab.eval(NOTE_PROBE).await?;
+                // 收起再展开：笔记框按本会话笔记表重建
+                js_click(tab, "tr.match-row").await?;
+                tab.settle(200).await?;
+                js_click(tab, "tr.match-row").await?;
+                tab.wait_for("!!document.querySelector('textarea.match-note')", 3_000)
+                    .await?;
+                tab.settle(200).await?;
+                let remount = tab.eval(NOTE_PROBE).await?;
+
+                let notes = settled.get("notes").to_compact();
+                let pass = start.get("value").as_str() == Some("")
+                    && notes == r#"["smoke-note-A","smoke-note-B"]"#
+                    && settled.get("errHint").num() == 0.0
+                    && remount.get("value").as_str() == Some("smoke-note-B")
+                    && remount.get("errHint").num() == 0.0
+                    && remount.get("saves").num() == 2.0;
+                Ok(outcome(
+                    pass,
+                    jobj! { "start" => start, "settled" => settled, "remount" => remount },
+                    "空笔记依次失焦保存 A、B（各一次 set_match_note），先回 B 成功、再回 A 失败：不亮失败提示；收起再展开后笔记框是 B、\
+                     仍无失败提示、没有多发保存",
+                ))
+            },
+        )
+        .await
+    }
+
+    /* ───────── AUDIT-A05：统计请求在途时战绩修订变了，旧回包落定后要补取最新修订 ───────── */
+    pub(super) async fn audit_a05(&self) -> R<Outcome> {
+        self.with_page(
+            "decklib-stats-race",
+            OpenOpts::main(1000, 700, "zh-CN"),
+            async |tab: &Tab| {
+                goto_tab(tab, "decklib").await?;
+                wait_calls(tab, "get_deck_stats", 1).await?;
+                let inflight = tab.eval(STATS_PROBE).await?;
+                // 修订 42 的统计压着时宿主推修订 43
+                tab.eval("(() => { const s = window.__HM_MOCK__.getState(); \
+                          window.__HM_MOCK__.patchState({ matchesRevision: (s.matchesRevision || 0) + 1 }); return true; })()")
+                    .await?;
+                tab.settle(150).await?;
+                let pushed = tab.eval(STATS_PROBE).await?;
+                // 放行修订 42（空统计）；修订 43 的补取由脚本第 1 项回 7-3
+                release(tab, "get_deck_stats", 0).await?;
+                tab.settle(1_200).await?;
+                let end = tab.eval(STATS_PROBE).await?;
+
+                let pass = inflight.get("revision").num() == 42.0
+                    && pushed.get("revision").num() == 43.0
+                    && end.get("requests").num() == 2.0
+                    && end.get("pill").as_str() == Some("7-3")
+                    && !end.get("loading").truthy();
+                Ok(outcome(
+                    pass,
+                    jobj! { "inflight" => inflight, "pushed" => pushed, "end" => end },
+                    "修订 42 的统计在途时推修订 43，放行 42 的空统计后 1.2 s 内补发第 2 次统计（共 2 次），战绩格显示 43 的 7-3、\
+                     不停在「暂无战绩」",
+                ))
+            },
+        )
+        .await
+    }
+
+    /* ───────── AUDIT-A06：回放关闭再打开，旧回包不许覆盖新结果 ───────── */
+    pub(super) async fn audit_a06(&self) -> R<Outcome> {
+        self.with_page(
+            "matches-replay-race",
+            OpenOpts::main(1000, 700, "zh-CN"),
+            async |tab: &Tab| {
+                let toggle = "[data-board-replay-toggle]";
+                goto_tab(tab, "matches").await?;
+                tab.wait_for("!!document.querySelector('tr.match-row')", 5_000)
+                    .await?;
+                js_click(tab, "tr.match-row").await?;
+                tab.wait_for(&format!("!!document.querySelector('{toggle}')"), 3_000)
+                    .await?;
+                // 打开（R1 压住）→ 关闭 → 再打开（R2 压住）
+                js_click(tab, toggle).await?;
+                wait_calls(tab, "get_match_replay", 1).await?;
+                js_click(tab, toggle).await?;
+                js_click(tab, toggle).await?;
+                wait_calls(tab, "get_match_replay", 2).await?;
+                // 先回 R2 成功，再回 R1 失败（io）
+                release(tab, "get_match_replay", 1).await?;
+                tab.wait_for("!!document.querySelector('.match-replay-report')", 3_000)
+                    .await?;
+                let before = tab.eval(REPLAY_PROBE).await?;
+                release(tab, "get_match_replay", 0).await?;
+                tab.settle(300).await?;
+                let after = tab.eval(REPLAY_PROBE).await?;
+
+                let shows_r2 = |p: &J| {
+                    p.get("report")
+                        .as_str()
+                        .is_some_and(|t| t.contains(super::scenarios::RACE_REPLAY_REPORT))
+                };
+                let pass = shows_r2(&before)
+                    && after.get("open").truthy()
+                    && shows_r2(&after)
+                    && after.get("err").num() == 0.0
+                    && after.get("requests").num() == 2.0;
+                Ok(outcome(
+                    pass,
+                    jobj! { "before" => before, "after" => after },
+                    "打开（R1）→ 关闭 → 再打开（R2），R2 成功先显示战报，之后 R1 的 io 失败回包到达：复盘区仍开着、仍是 R2 的战报、\
+                     没有「重放失败」提示，共 2 次 get_match_replay",
+                ))
+            },
+        )
+        .await
+    }
+}

@@ -404,6 +404,48 @@ fn build_arena_runs(now: i64) -> J {
     }])
 }
 
+/// 竞态回归（审阅 A04 / A06）R2 成功回包里的文字战报（[`super::wmain`] 据此认出页面停在 R2 的结果上）。
+pub(super) const RACE_REPLAY_REPORT: &str = "smoke-replay-R2-success";
+
+/// 竞态回归（审阅 A04 / A06）：单条带来源键、无笔记的天梯战绩——缩到一行，展开 / 笔记 / 回放只对应这一行，排除多行
+/// 夹具键冲突的干扰（同审阅实验）。来源键是回放按钮的前提（detail.rs 只给带来源键的战绩挂）。
+fn build_race_match(now: i64) -> J {
+    J::Arr(vec![jobj! {
+        "ts" => now - 2 * HOUR,
+        "sourceKey" => "smoke-race-0",
+        "gameType" => "GT_RANKED",
+        "formatType" => "FT_STANDARD",
+        "myClass" => "MAGE",
+        "oppClass" => "WARRIOR",
+        "myName" => "Player",
+        "oppName" => "Opp0",
+        "result" => "WON",
+        "turns" => 9,
+        "durationSec" => 480,
+        "coinPlay" => "coin",
+    }])
+}
+
+/// `get-deck-stats` 的成功回包（契约同替身的缺省处理函数，只换胜负 / 胜率与 listKey）。
+fn deck_stats_reply(list_key: &str, w: i64, l: i64, rate: i64) -> J {
+    jobj! {
+        "ok" => true,
+        "error" => J::Null,
+        "stats" => jobj! {
+            "scope" => "active",
+            "activeLimit" => 2000,
+            "listKey" => list_key,
+            "w" => w,
+            "l" => l,
+            "tied" => 0,
+            "total" => w + l,
+            "rate" => rate,
+            "byOpp" => J::obj(),
+            "byNameCount" => 0,
+        },
+    }
+}
+
 /// 卡组库长短名混排。
 fn build_deck_lib(now: i64) -> J {
     let names = [
@@ -754,6 +796,7 @@ fn locale_file(lang: &str) -> &'static str {
 /// | settings-normal | skin-write-fail | skin-refusals | skin-pick-cancel（A10 W-main）
 /// | schema-fail | skin-write-fail-custom | skin-refusals-more（R15b1-X2，A10-W-11 起）
 /// | twitch-unconfigured | twitch-configured（r15d d-twitch，A10-W-31）
+/// | matches-note-race | decklib-stats-race | matches-replay-race（审阅 A04 ~ A06 竞态回归，AUDIT-A04 ~ 06）
 /// | ovl-constructed | ovl-mulligan | ovl-waiting（悬浮层）。`settings` 只作用于悬浮层场景。
 pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
     let i18n = load_json(repo, locale_file(lang))?;
@@ -975,6 +1018,55 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             sc.set("twitchClientId", true);
             sc
         }
+        // 审阅 A04 ~ A06 竞态回归（见 [`super::wmain`] 的 AUDIT-A04 起）：夹具缩到单条战绩 / 单套卡组，回包由替身的
+        // 按调用排队脚本（`script`）控制先后——hold 的那次调用压到用例 `__HM_RELEASE__(cmd, n)` 才回
+        "matches-note-race" => {
+            let mut sc = jobj! { "label" => "main", "state" => state, "matches" => build_race_match(now), "archived" => J::Arr(vec![]) };
+            // 第 0 次（笔记 A）宿主回 false = 保存失败；第 1 次（笔记 B）回 true = 成功。两次都压住，由用例决定先回 B
+            sc.set(
+                "script",
+                jobj! { "set_match_note" => J::Arr(vec![
+                    jobj! { "hold" => true, "reply" => false },
+                    jobj! { "hold" => true, "reply" => true },
+                ]) },
+            );
+            sc
+        }
+        "matches-replay-race" => {
+            let mut sc = jobj! { "label" => "main", "state" => state, "matches" => build_race_match(now), "archived" => J::Arr(vec![]) };
+            // 第 0 次打开（R1）回 io 失败，第 1 次打开（R2）回带战报的成功；两次都压住，由用例决定先回 R2
+            let ok = jobj! {
+                "ok" => true,
+                "error" => J::Null,
+                "replay" => jobj! {
+                    "bgMode" => false,
+                    "turns" => J::Arr(vec![]),
+                    "lines" => 1,
+                    "report" => J::Arr(vec![J::from(RACE_REPLAY_REPORT)]),
+                },
+            };
+            sc.set(
+                "script",
+                jobj! { "get_match_replay" => J::Arr(vec![
+                    jobj! { "hold" => true, "reply" => jobj! { "ok" => false, "error" => "io" } },
+                    jobj! { "hold" => true, "reply" => ok },
+                ]) },
+            );
+            sc
+        }
+        "decklib-stats-race" => {
+            // 样例帧的 matchesRevision 是 42：第 0 次统计（修订 42）压住、放行时回空统计；之后（修订 43 的补取）回 7-3
+            let mut sc = wrap("main", expert(&state));
+            sc.set("deckLib", J::Arr(vec![build_deck_lib(now).idx(0).clone()]));
+            sc.set(
+                "script",
+                jobj! { "get_deck_stats" => J::Arr(vec![
+                    jobj! { "hold" => true, "reply" => deck_stats_reply("smoke-rev42", 0, 0, 0) },
+                    jobj! { "reply" => deck_stats_reply("smoke-rev43", 7, 3, 70) },
+                ]) },
+            );
+            sc
+        }
         other => return Err(format!("unknown scenario: {other}")),
     };
     Ok(sc)
@@ -1067,6 +1159,7 @@ mod tests {
             &record_keys(&build_mixed_matches(NOW)),
         );
         assert_unique("build_deck_lib", &deck_ids(&build_deck_lib(NOW)));
+        assert_unique("build_race_match", &record_keys(&build_race_match(NOW)));
     }
 
     /// 带战绩 / 卡组库的主窗场景整体也不许有重复键（替身 `get_match_page` 遇重复 recordKey 会抛错，这里在单测里先拦）。
@@ -1078,6 +1171,9 @@ mod tests {
             "matches-bg",
             "matches-mixed",
             "decklib-long",
+            "matches-note-race",
+            "matches-replay-race",
+            "decklib-stats-race",
         ] {
             let sc = scenario(name, &repo(), "zh-CN", &J::obj()).unwrap();
             let mut keys = record_keys(sc.get("matches"));
@@ -1085,6 +1181,39 @@ mod tests {
             assert_unique(name, &keys);
             assert_unique(name, &deck_ids(sc.get("deckLib")));
         }
+    }
+
+    /// 审阅 A04 ~ A06 竞态场景：单条战绩 / 单套卡组，回包脚本的先后约定与 [`super::super::wmain`] 的用例一致。
+    #[test]
+    fn race_scenarios_script_the_out_of_order_replies() {
+        let repo = repo();
+        let note = scenario("matches-note-race", &repo, "zh-CN", &J::obj()).unwrap();
+        assert_eq!(note.get("matches").len(), 1);
+        let steps = note.at(&["script", "set_match_note"]).items();
+        assert_eq!(steps.len(), 2);
+        assert!(steps.iter().all(|s| s.get("hold").truthy()));
+        assert_eq!(steps[0].get("reply"), &J::Bool(false));
+        assert_eq!(steps[1].get("reply"), &J::Bool(true));
+
+        let replay = scenario("matches-replay-race", &repo, "zh-CN", &J::obj()).unwrap();
+        assert_eq!(replay.get("matches").len(), 1);
+        let steps = replay.at(&["script", "get_match_replay"]).items();
+        assert_eq!(steps.len(), 2);
+        assert!(steps.iter().all(|s| s.get("hold").truthy()));
+        assert_eq!(steps[0].at(&["reply", "error"]).as_str(), Some("io"));
+        assert_eq!(
+            steps[1].at(&["reply", "replay", "report"]).idx(0).as_str(),
+            Some(RACE_REPLAY_REPORT)
+        );
+
+        let stats = scenario("decklib-stats-race", &repo, "zh-CN", &J::obj()).unwrap();
+        assert_eq!(stats.get("deckLib").len(), 1);
+        assert_eq!(stats.at(&["state", "matchesRevision"]).num(), 42.0);
+        let steps = stats.at(&["script", "get_deck_stats"]).items();
+        assert_eq!(steps.len(), 2);
+        assert!(steps[0].get("hold").truthy() && !steps[1].get("hold").truthy());
+        assert_eq!(steps[0].at(&["reply", "stats", "total"]).num(), 0.0);
+        assert_eq!(steps[1].at(&["reply", "stats", "total"]).num(), 10.0);
     }
 
     fn repo() -> std::path::PathBuf {
