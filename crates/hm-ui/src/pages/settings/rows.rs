@@ -865,12 +865,41 @@ fn control_view(
             let disabled = Signal::derive(move || meta.with(|m| m.disabled));
             view! { <hotkey::HotkeyRow row=row value=value disabled=disabled/> }.into_any()
         }
-        SettingControl::Actions { buttons } => buttons
-            .iter()
-            .map(|b| row_button(tr, b, meta))
-            .collect_view()
-            .into_any(),
+        SettingControl::Actions { buttons } => {
+            // 「数据与备份」行：「备份」按钮前挂「备份包含回放片段」复选框（审阅 A03 跟进）
+            let replays = buttons
+                .iter()
+                .any(|b| b.id == actions::BACKUP_BTN)
+                .then(|| backup_replays_check(env, meta));
+            let buttons = buttons
+                .iter()
+                .map(|b| row_button(tr, b, meta))
+                .collect_view();
+            (replays, buttons).into_any()
+        }
         SettingControl::ExpertActive { view: button, .. } => row_button(tr, button, meta),
+    }
+}
+
+/// 「备份包含回放片段（约 X）」复选框（审阅 A03 跟进）：出厂勾选、只在本次运行内记住（不写设置）；取消勾选时「备份」传
+/// `includeReplays: false`。外壳同战绩页「保留真实名称」：`label.fb-check-row` 包住原生复选框，可访问名称即这段文字；
+/// 随行禁用。体积取进页刷新的 `replaysBytes`，没拿到只写「备份包含回放片段」。
+fn backup_replays_check(env: SettingsCtx, meta: Memo<RowMeta>) -> impl IntoView {
+    let tr = env.app.tr;
+    let on = env.backup_replays;
+    let bytes = env.replays_bytes;
+    let label = move || actions::backup_replays_label(&tr.tracked(), bytes.get());
+    view! {
+        <label class="fb-check-row">
+            <input
+                id=actions::BACKUP_REPLAYS_ID
+                type="checkbox"
+                prop:checked=move || on.get()
+                on:change=move |ev: web_sys::Event| on.set(event_target_checked(&ev))
+                disabled=dis(meta)
+            />
+            <span>{label}</span>
+        </label>
     }
 }
 

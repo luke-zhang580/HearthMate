@@ -1407,6 +1407,8 @@
   "settings.expertActive.hint.one": "{n} expert setting is in effect: {names}",
   "settings.expertActive.view": "Show",
   "settings.dataBackupHint": "Backups (matches, settings and replay snippets) go to the backups folder in the data directory; restoring asks first, then restarts",
+  "settings.backupReplays": "Include replay snippets in backup",
+  "settings.backupReplaysSize": "Include replay snippets in backup (about {size})",
   "settings.modules.deckPanel": "Deck panel",
   "settings.modules.oppBg": "Opponent & Battlegrounds",
   "settings.counterTone.turn": "Turn",

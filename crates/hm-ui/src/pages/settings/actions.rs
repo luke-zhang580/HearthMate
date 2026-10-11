@@ -42,6 +42,11 @@ const RESTORE_PREV: &str = "restore-prev-settings";
 const CLEAR_MATCHES: &str = "clear-matches";
 const RESTORE_DATA: &str = "restore-data";
 const BACKUP_DATA: &str = "backup-data";
+/// 「数据与备份」行的「备份」按钮 id（行里的回放复选框挂在它前面，见 `rows::backup_replays_check`）。[`click_button`] 的分派
+/// 分支照旧写字面量——hm-domain 的按钮 id 对拍用例按 `"<id>" =>` 扫分支。
+pub(super) const BACKUP_BTN: &str = "btn-settings-backup";
+/// 「备份包含回放片段」复选框的 id（审阅 A03 跟进）
+pub(super) const BACKUP_REPLAYS_ID: &str = "set-backup-replays";
 const OPEN_BACKUPS: &str = "open-backups-dir";
 const ROTATE_TOKEN: &str = "rotate-http-overlay-token";
 const PICK_IMAGE: &str = "skin-pick-image";
@@ -407,7 +412,9 @@ fn click_button(env: SettingsCtx, ev: &web_sys::MouseEvent, btn: web_sys::Elemen
         "btn-http-overlay-rotate" => spawn_local(rotate_http(env, btn)),
         "btn-clear-matches" => spawn_local(clear_matches(env, btn)),
         "btn-restore-doc" => restore_doc(tr),
-        "btn-settings-backup" => spawn_local(backup(tr, btn)),
+        "btn-settings-backup" => {
+            spawn_local(backup(tr, btn, env.backup_replays.get_untracked()));
+        }
         "btn-settings-restore" => spawn_local(restore_data(tr, Some(btn), Value::Null)),
         "btn-settings-open-backups" => spawn_local(open_backups(tr)),
         "btn-expert-active-view" => reveal_expert_active(env),
@@ -1359,10 +1366,23 @@ async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
     }
 }
 
-/// 立即备份（TS `runBackupData`）：成功说出落在哪个目录、toast 带「打开备份目录」。
-async fn backup(tr: Tr, btn: web_sys::Element) {
+/// 「备份包含回放片段」复选框的文字（审阅 A03 跟进）：拿到回放目录体积写 `settings.backupReplaysSize{size}`（`size` 按
+/// `formatByteCount` 口径，如「12.3 MB」），没拿到写 `settings.backupReplays`。
+pub(super) fn backup_replays_label(dict: &I18n, bytes: Option<u64>) -> String {
+    match bytes {
+        Some(n) => {
+            let size = crate::ui_text::format_byte_count(n as f64);
+            dict.format("settings.backupReplaysSize", &[("size", size.as_str())])
+        }
+        None => dict.text("settings.backupReplays"),
+    }
+}
+
+/// 立即备份（TS `runBackupData`）：成功说出落在哪个目录、toast 带「打开备份目录」。`include_replays` 即「备份包含回放
+/// 片段」复选框（审阅 A03 跟进），取消勾选时宿主只带白名单文件与皮肤树。
+async fn backup(tr: Tr, btn: web_sys::Element, include_replays: bool) {
     let was = dom::loading(&btn, true, false);
-    let res = bridge::call(BACKUP_DATA, Value::Null)
+    let res = bridge::call(BACKUP_DATA, json!({ "includeReplays": include_replays }))
         .await
         .and_then(|v| bridge::decode_ipc_reply::<BackupDataReply>(BACKUP_DATA, &v));
     dom::loading(&btn, false, was);
@@ -2143,6 +2163,47 @@ mod tests {
             assert!(!toast.is_empty(), "两种语言都有 toast 措辞");
             assert!(!toast.contains(hover), "toast 里不叫人悬停：{toast}");
             assert!(text("err.kind.other").contains(hover), "能悬停处的原键不动");
+        }
+    }
+
+    /// 审阅 A03 跟进：「备份包含回放片段」复选框的文字——有体积按 `formatByteCount` 口径写约数，没有只写开关名；
+    /// 两种语言都有这两个键、带体积的那句留了 `{size}` 槽。
+    #[test]
+    fn backup_replays_label_shows_the_size_when_known() {
+        let dict = I18n::new(
+            "en-US".to_owned(),
+            [
+                ("settings.backupReplays", "Include replays"),
+                (
+                    "settings.backupReplaysSize",
+                    "Include replays (about {size})",
+                ),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        );
+        assert_eq!(backup_replays_label(&dict, None), "Include replays");
+        assert_eq!(
+            backup_replays_label(&dict, Some(0)),
+            "Include replays (about 0 B)"
+        );
+        assert_eq!(
+            backup_replays_label(&dict, Some(12_900_000)),
+            "Include replays (about 12.3 MB)"
+        );
+        assert_eq!(
+            backup_replays_label(&dict, Some(256 * 1024 * 1024)),
+            "Include replays (about 256.0 MB)"
+        );
+        for locale in [
+            include_str!("../../../../../locales/zh-CN.json"),
+            include_str!("../../../../../locales/en-US.json"),
+        ] {
+            let dict: Map<String, Value> = serde_json::from_str(locale).expect("字典是合法 JSON");
+            let text = |key: &str| dict.get(key).and_then(Value::as_str).unwrap_or_default();
+            assert!(!text("settings.backupReplays").is_empty());
+            assert!(text("settings.backupReplaysSize").contains("{size}"));
         }
     }
 

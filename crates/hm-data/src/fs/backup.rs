@@ -87,7 +87,7 @@ pub const BACKUP_REPLAYS_TREE: &str = "replays";
 const BACKUP_USER_DATA_TREES_WITHOUT_REPLAYS: [&str; 1] = ["skins"];
 
 /// 「备份」要带的整树（审阅 A03）：缺省含回放片段；`include_replays = false` 去掉 `replays`
-/// （留给设置页「备份不含回放」开关接线）。
+///（设置页「备份包含回放片段」取消勾选，`backup-data` 的 `includeReplays: false`）。
 #[must_use]
 pub fn backup_trees(include_replays: bool) -> &'static [&'static str] {
     if include_replays {
@@ -95,6 +95,37 @@ pub fn backup_trees(include_replays: bool) -> &'static [&'static str] {
     } else {
         &BACKUP_USER_DATA_TREES_WITHOUT_REPLAYS
     }
+}
+
+/// 回放片段目录（`userData/replays`，[`BACKUP_REPLAYS_TREE`]）当前占用的字节数（审阅 A03 跟进：设置页「备份包含回放
+/// 片段」复选框旁的体积）。只 stat、不读内容；口径同「备份」复制整树（[`walk_tree`]）：递归计普通文件，跳过原子写的
+/// 临时文件（`.<名>.<pid>.<hex>.tmp`）与非 UTF-8 文件名；目录不存在 / 读不了的项记 0。
+#[must_use]
+pub fn replays_dir_bytes(user_data: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![user_data.join(BACKUP_REPLAYS_TREE)];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if name.starts_with('.') && name.ends_with(".tmp") {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
 }
 
 /// 备份清单格式版本（TS `BACKUP_MANIFEST_FORMAT`）。
@@ -712,6 +743,20 @@ mod tests {
     #[test]
     fn replays_tree_matches_snippet_dir() {
         assert!(BACKUP_USER_DATA_TREES.contains(&crate::matches::snippet::SNIPPET_DIR));
+    }
+
+    /// 审阅 A03 跟进：回放目录体积只数普通文件（含子目录），跳过原子写临时文件；目录不存在记 0。
+    #[test]
+    fn replays_dir_bytes_counts_files_and_skips_temp() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let user = dir.path().join("userData");
+        assert_eq!(replays_dir_bytes(&user), 0, "没有回放目录");
+        let replays = user.join("replays");
+        fs::create_dir_all(replays.join("sub")).expect("mkdir");
+        fs::write(replays.join("a.log.gz"), b"gz-a").expect("写片段");
+        fs::write(replays.join("sub").join("b.log.gz"), b"gzb").expect("写子目录片段");
+        fs::write(replays.join(".c.log.gz.123.00112233.tmp"), b"half-written").expect("写临时");
+        assert_eq!(replays_dir_bytes(&user), 7);
     }
 
     /// 审阅 A03：「备份」（`include_trees`）把回放片段整树带进包，manifest 里有逐文件摘要；
