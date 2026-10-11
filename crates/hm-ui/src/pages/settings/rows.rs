@@ -866,27 +866,23 @@ fn control_view(
             view! { <hotkey::HotkeyRow row=row value=value disabled=disabled/> }.into_any()
         }
         SettingControl::Actions { buttons } => {
+            let backup_at = buttons.iter().position(|b| b.id == actions::BACKUP_BTN);
             // 「数据与备份」行：「备份」按钮前挂「备份包含回放片段」复选框（审阅 A03 跟进）
-            let replays = buttons
-                .iter()
-                .any(|b| b.id == actions::BACKUP_BTN)
-                .then(|| backup_replays_check(env, meta));
-            // 「备份」之后挂「管理备份…」（用户 10-11 裁定：随时可开备份占用弹窗；宿主表里没有这颗）
-            let buttons = buttons
-                .iter()
-                .map(|b| {
-                    let manage = (b.id == actions::BACKUP_BTN).then(|| {
-                        button_view(
-                            tr,
-                            MANAGE_BACKUPS_BTN.to_owned(),
-                            None,
-                            "backups.manage".to_owned(),
-                            "btn secondary",
-                            Signal::derive(move || meta.with(|m| m.disabled)),
-                        )
-                    });
-                    (row_button(tr, b, meta), manage)
-                })
+            let replays = backup_at.map(|_| backup_replays_check(env, meta));
+            // 「备份」之后挂「管理备份…」（用户 10-11 裁定：随时可开备份占用弹窗；宿主表里没有这颗）：插成一颗普通行按钮，
+            // 与宿主按钮同一份渲染（不另起元组 / Option 的视图类型，体积）
+            let manage = SettingButton {
+                id: MANAGE_BACKUPS_BTN.to_owned(),
+                label_key: "backups.manage".to_owned(),
+                ..SettingButton::default()
+            };
+            let mut list: Vec<&SettingButton> = buttons.iter().collect();
+            if let Some(at) = backup_at {
+                list.insert(at + 1, &manage);
+            }
+            let buttons = list
+                .into_iter()
+                .map(|b| row_button(tr, b, meta))
                 .collect_view();
             (replays, buttons).into_any()
         }

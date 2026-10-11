@@ -667,6 +667,8 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
     }
     // C8：宿主报本次运行又有对局没存上（`hs.lostMatches` 涨了）：弹 warn toast，页面首帧只记基线
     super::lost_matches::install(ctx);
+    // 备份占用弹窗记下上下文（框在第一次打开时命令式建，不进壳的视图，体积）
+    super::backups::host(ctx);
 
     let update_version = Memo::new(move |_| {
         state.with(|s| {
@@ -755,6 +757,5 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
         <div id="hm-tip" class="tip" role="tooltip" hidden></div>
         <InfoHost tr=tr/>
         <ModalHost tr=tr/>
-        {super::backups::host(ctx)}
     }
 }
