@@ -246,6 +246,9 @@ fn group_key(group: SettingGroup) -> &'static str {
 /* ───────────────────────── 宿主元数据 ───────────────────────── */
 
 const SCHEMA_CMD: &str = "get-settings-ui-schema";
+/// 「数据与备份」行「备份」之后的「管理备份…」（用户 10-11 裁定；宿主表里没有这颗，hm-ui 手写，见 `rows::control_view`
+/// 的动作行分支；点击走 `actions::click_button`）
+const MANAGE_BACKUPS_BTN: &str = "btn-settings-manage-backups";
 
 thread_local! {
     /// 整窗口一份（元数据只随构建变）：再次打开设置页不再拉取

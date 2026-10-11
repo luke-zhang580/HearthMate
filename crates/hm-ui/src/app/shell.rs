@@ -662,6 +662,8 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
     });
     if has_host {
         bind_host_events(ctx, clip);
+        // 备份占用超限：见到首帧后每个会话自动查一次（用户 10-11 裁定）
+        super::backups::install(ctx);
     }
     // C8：宿主报本次运行又有对局没存上（`hs.lostMatches` 涨了）：弹 warn toast，页面首帧只记基线
     super::lost_matches::install(ctx);
@@ -753,5 +755,6 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
         <div id="hm-tip" class="tip" role="tooltip" hidden></div>
         <InfoHost tr=tr/>
         <ModalHost tr=tr/>
+        {super::backups::host(ctx)}
     }
 }

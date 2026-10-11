@@ -417,6 +417,7 @@ fn click_button(env: SettingsCtx, ev: &web_sys::MouseEvent, btn: web_sys::Elemen
         }
         "btn-settings-restore" => spawn_local(restore_data(tr, Some(btn), Value::Null)),
         "btn-settings-open-backups" => spawn_local(open_backups(tr)),
+        "btn-settings-manage-backups" => spawn_local(crate::app::show_backups(tr, false)),
         "btn-expert-active-view" => reveal_expert_active(env),
         "btn-twitch-connect"
         | "btn-twitch-open"
@@ -1382,9 +1383,10 @@ pub(super) fn backup_replays_label(dict: &I18n, bytes: Option<u64>) -> String {
 /// 片段」复选框（审阅 A03 跟进），取消勾选时宿主只带白名单文件与皮肤树。
 async fn backup(tr: Tr, btn: web_sys::Element, include_replays: bool) {
     let was = dom::loading(&btn, true, false);
-    let res = bridge::call(BACKUP_DATA, json!({ "includeReplays": include_replays }))
-        .await
-        .and_then(|v| bridge::decode_ipc_reply::<BackupDataReply>(BACKUP_DATA, &v));
+    let res = bridge::call(BACKUP_DATA, json!({ "includeReplays": include_replays })).await;
+    // 宿主新增的 `overCap`（缺省 false）按字段名读（用户 10-11 裁定：超出备份上限后弹窗让用户选择删除）
+    let over = res.as_ref().is_ok_and(crate::app::over_cap);
+    let res = res.and_then(|v| bridge::decode_ipc_reply::<BackupDataReply>(BACKUP_DATA, &v));
     dom::loading(&btn, false, was);
     let dict = tr.now();
     let reply = match res {
@@ -1398,6 +1400,9 @@ async fn backup(tr: Tr, btn: web_sys::Element, include_replays: bool) {
             BackupDataReply::default()
         }
     };
+    if reply.ok && over {
+        spawn_local(crate::app::show_backups(tr, true));
+    }
     if reply.ok && !reply.copied.is_empty() {
         let path = reply
             .path
