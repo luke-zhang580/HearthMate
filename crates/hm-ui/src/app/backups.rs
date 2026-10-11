@@ -11,16 +11,23 @@
 //! 会话自动查一次（[`install`]，「稍后处理」后本会话不再自动弹）；③ 设置页「数据与备份」行的「管理备份…」，任何时候可开，
 //! 不超限时是「管理备份」形态（标题 / 说明换成占用读数）。
 //!
-//! 弹窗是第二个 `dialog.hm-modal`（`#hm-backups`，壳挂一次，[`host`]）：标题 / 说明经 `aria-labelledby` /
-//! `aria-describedby` 关联；列表行是 `label` 包住的原生复选框（键盘可操作，可访问名称即整行文字）；「删除所选」在框内换成
-//! 一行二次确认（不叠第二个弹窗）；删成功按回包 `usage` 刷新，不再超限时只留「完成」。Esc 与焦点陷阱由 `showModal()` 原生提供。
+//! 弹窗是第二个 `dialog.hm-modal`（`#hm-backups`）：标题 / 说明经 `aria-labelledby` / `aria-describedby` 关联；列表行是
+//! `label` 包住的原生复选框（键盘可操作，可访问名称即整行文字）；「删除所选」在框内换成一行二次确认（不叠第二个弹窗）；
+//! 删成功按回包 `usage` 刷新，不再超限时只留「完成」。Esc 与焦点陷阱由 `showModal()` 原生提供。
+//!
+//! 体积（用户 10-11：主窗体积上限不再上调）：弹窗不走 `view!`——每个元素 / 响应式闭包在 Leptos 里都是一份泛型单态化。
+//! 框在第一次打开时命令式建在 `body` 末尾（同说明框 `feedback::info` 的铺法），状态是一份 [`St`]，状态变了按需重铺：
+//! 开框 / 删除回包整块重铺（[`render`]），进出二次确认 / 删除进行中只换按钮行并禁用复选框（[`relock`]），勾选只改汇总行与
+//! 「删除所选」；点击 / 勾选 / 关闭由框上一个监听按 id 分派（[`on_event`]）。框开着时不随换字典重译（模态期间设置页不可操作）。
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde_json::{json, Value};
+use serde_json::{Map, Value};
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
+use web_sys::{Element, HtmlDialogElement};
 
 use super::AppCtx;
 use crate::bridge;
@@ -32,8 +39,14 @@ use crate::ui_text::format_byte_count;
 const GET_USAGE: &str = "get-backup-usage";
 const DELETE: &str = "delete-backups";
 const DIALOG_ID: &str = "hm-backups";
+const TITLE_ID: &str = "hm-backups-title";
+const BODY_ID: &str = "hm-backups-body";
+const LIST_ID: &str = "hm-backups-list";
+const SUM_ID: &str = "hm-backups-sum";
+const ACTIONS_ID: &str = "hm-backups-actions";
 const DELETE_BTN: &str = "hm-backups-delete";
 const CLOSE_BTN: &str = "hm-backups-close";
+const CONFIRM_BTN: &str = "hm-backups-confirm";
 const BACK_BTN: &str = "hm-backups-back";
 const DONE_BTN: &str = "hm-backups-done";
 
@@ -106,21 +119,21 @@ pub(crate) fn parse_usage(v: &Value) -> Option<Usage> {
     if !v.is_object() || v.get("ok").and_then(Value::as_bool) == Some(false) {
         return None;
     }
-    let pkgs = v
-        .get("packages")
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .map(|p| Pkg {
-                    name: str_at(p, "name"),
+    // 平铺循环（不经迭代器适配器链的 collect，体积）
+    let mut pkgs = Vec::new();
+    if let Some(list) = v.get("packages").and_then(Value::as_array) {
+        for p in list {
+            let name = str_at(p, "name");
+            if !name.is_empty() {
+                pkgs.push(Pkg {
+                    name,
                     kind: str_at(p, "kind"),
                     bytes: bytes_at(p, "bytes"),
                     created_ms: created_ms(p.get("createdAt")),
-                })
-                .filter(|p| !p.name.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
+                });
+            }
+        }
+    }
     Some(Usage {
         total: bytes_at(v, "totalBytes"),
         cap: bytes_at(v, "capBytes"),
@@ -152,9 +165,14 @@ pub(crate) fn delete_outcome(names: &[String], v: &Value) -> Result<(Usage, usiz
     }
 }
 
-/// `delete-backups` 的具名参数（`{ names }`）。
+/// `delete-backups` 的具名参数（`{ names }`）。手拼（不经 `json!` 的 `to_value` 序列化，体积）。
 pub(crate) fn delete_args(names: &[String]) -> Value {
-    json!({ "names": names })
+    let mut args = Map::new();
+    args.insert(
+        "names".to_owned(),
+        Value::Array(names.iter().cloned().map(Value::String).collect()),
+    );
+    Value::Object(args)
 }
 
 /// 类型标签键：手动 / 撤销清除 / 撤销恢复 / 恢复残留（恢复前留下的两种）；认不出的类型 `None`（显示原文）。
@@ -168,11 +186,37 @@ pub(crate) fn kind_key(kind: &str) -> Option<&'static str> {
     })
 }
 
+/// 列表行的类型文字：认得的类型取标签，认不出的显示原文。
+pub(crate) fn kind_text(dict: &I18n, kind: &str) -> String {
+    kind_key(kind).map_or_else(|| kind.to_owned(), |k| dict.text(k))
+}
+
 /// 「已选 n 个，释放约 Z」：（勾选且仍在列表里的个数, 字节和）。
 pub(crate) fn picked_sum(pkgs: &[Pkg], picked: &[String]) -> (usize, u64) {
     pkgs.iter()
         .filter(|p| picked.contains(&p.name))
         .fold((0, 0), |(n, b), p| (n + 1, b + p.bytes))
+}
+
+/// 汇总行：没有备份时写「没有备份」（列表随之不出），否则「已选 n 个，释放约 Z」。
+pub(crate) fn summary_text(dict: &I18n, u: &Usage, picked: &[String]) -> String {
+    if u.pkgs.is_empty() {
+        return dict.text("backups.empty");
+    }
+    let (n, bytes) = picked_sum(&u.pkgs, picked);
+    let size = format_byte_count(bytes as f64);
+    dict.format(
+        "backups.selected",
+        &[("n", n.to_string().as_str()), ("size", size.as_str())],
+    )
+}
+
+/// 勾选 / 取消一个备份名（不重复记）。
+pub(crate) fn toggle(picked: &mut Vec<String>, name: &str, on: bool) {
+    picked.retain(|n| n != name);
+    if on {
+        picked.push(name.to_owned());
+    }
 }
 
 /// 弹窗形态：超限（列表 + 删除 / 稍后处理）、打开时超限而现已删到上限以下（只留「完成」）、管理（列表 + 删除 / 关闭）。
@@ -220,34 +264,239 @@ impl Latch {
     }
 }
 
-/* ───────────────────────── 弹窗 ───────────────────────── */
+/* ───────────────────────── 弹窗（命令式 DOM） ───────────────────────── */
 
-#[derive(Clone, Copy)]
-struct Store {
-    usage: RwSignal<Usage>,
+/// 开着的弹窗的状态（每次开框新建，关框即丢）。
+struct St {
+    tr: Tr,
+    /// 界面语言（开框时取一次；创建时间按它本地化）
+    lang: String,
+    usage: Usage,
     /// 勾选的备份名
-    picked: RwSignal<Vec<String>>,
+    picked: Vec<String>,
     /// 打开时已超限（标题「超出上限」；删到上限以下转「已低于上限」形态）
-    opened_over: RwSignal<bool>,
+    opened_over: bool,
     /// 框内二次确认那一行露着
-    confirming: RwSignal<bool>,
-    busy: RwSignal<bool>,
+    confirming: bool,
+    busy: bool,
     /// 删除失败的原因 / 部分没删掉的提示（空 = 不显示）
-    err: RwSignal<String>,
+    err: String,
 }
 
 thread_local! {
-    static STORE: Cell<Option<Store>> = const { Cell::new(None) };
+    /// 壳挂着时的上下文（[`host`]；开框时取界面语言）
+    static CTX: Cell<Option<AppCtx>> = const { Cell::new(None) };
+    static ST: RefCell<Option<St>> = const { RefCell::new(None) };
     /// 触发点 ② 的门闩（页面生命周期内一次）
     static AUTO: Latch = const { Latch::new() };
 }
 
-fn dialog() -> Option<web_sys::HtmlDialogElement> {
-    web_sys::window()?
-        .document()?
-        .get_element_by_id(DIALOG_ID)?
-        .dyn_into()
-        .ok()
+fn by_id(id: &str) -> Option<Element> {
+    web_sys::window()?.document()?.get_element_by_id(id)
+}
+
+fn focus_id(id: &str) {
+    if let Some(el) = by_id(id) {
+        let _focused = feedback::focus_quietly(&el);
+    }
+}
+
+fn attr(el: &Element, name: &str, value: &str) {
+    let _set = el.set_attribute(name, value);
+}
+
+/// 在 `parent` 末尾建一个子元素：`id` / `class` / `text` 空串不写。
+fn add(parent: &Element, tag: &str, id: &str, class: &str, text: &str) -> Option<Element> {
+    let el = parent.owner_document()?.create_element(tag).ok()?;
+    if !id.is_empty() {
+        el.set_id(id);
+    }
+    if !class.is_empty() {
+        el.set_class_name(class);
+    }
+    if !text.is_empty() {
+        el.set_text_content(Some(text));
+    }
+    parent.append_child(&el).ok()?;
+    Some(el)
+}
+
+fn button(row: &Element, id: &str, class: &str, label: &str, disabled: bool) {
+    if let Some(b) = add(row, "button", id, class, label) {
+        attr(&b, "type", "button");
+        if disabled {
+            attr(&b, "disabled", "");
+        }
+    }
+}
+
+/// `dialog#hm-backups.hm-modal`：第一次开框时建在 `body` 末尾，框内的点击 / 勾选 / 关闭都由挂在它上面的一个监听分派。
+fn dialog() -> Option<HtmlDialogElement> {
+    if let Some(d) = by_id(DIALOG_ID) {
+        return d.dyn_into::<HtmlDialogElement>().ok();
+    }
+    let doc = web_sys::window()?.document()?;
+    let d = doc.create_element("dialog").ok()?;
+    d.set_id(DIALOG_ID);
+    d.set_class_name("hm-modal hm-backups");
+    attr(&d, "aria-labelledby", TITLE_ID);
+    attr(&d, "aria-describedby", BODY_ID);
+    // 页面生命周期内一份（交给 JS GC，同说明框的写法）
+    let cb = Closure::<dyn FnMut(web_sys::Event)>::new(on_event).into_js_value();
+    for kind in ["click", "change", "close"] {
+        let _listened = d.add_event_listener_with_callback(kind, cb.unchecked_ref());
+    }
+    doc.body()?.append_child(&d).ok()?;
+    d.dyn_into::<HtmlDialogElement>().ok()
+}
+
+/// 按钮行：超限 / 管理 =「删除所选」+「稍后处理」/「关闭」；二次确认 = 问句 +「确认」+「返回」；已低于上限 = 只留「完成」。
+fn fill_actions(row: &Element, st: &St, dict: &I18n) {
+    row.set_class_name(if st.confirming {
+        "actions bq-confirm"
+    } else {
+        "actions"
+    });
+    if phase_of(st.opened_over, st.usage.over) == Phase::Resolved {
+        button(
+            row,
+            DONE_BTN,
+            "btn primary",
+            &dict.text("backups.done"),
+            false,
+        );
+    } else if st.confirming {
+        let _ask = add(row, "span", "", "bq-ask", &dict.text("backups.confirmAsk"));
+        let confirm = dict.text("modal.confirm");
+        button(row, CONFIRM_BTN, "btn danger", &confirm, st.busy);
+        button(
+            row,
+            BACK_BTN,
+            "btn secondary",
+            &dict.text("backups.back"),
+            st.busy,
+        );
+    } else {
+        let delete = dict.text("backups.deleteSelected");
+        let off = st.busy || st.picked.is_empty();
+        button(row, DELETE_BTN, "btn danger", &delete, off);
+        let later = if st.opened_over {
+            "backups.later"
+        } else {
+            "fatal.dismiss"
+        };
+        button(row, CLOSE_BTN, "btn secondary", &dict.text(later), false);
+    }
+}
+
+/// 框内全部内容：标题、说明、列表（已低于上限 / 没有备份时不出）、汇总（已低于上限时不出）、提示行（有字才出）、按钮行。
+fn build(d: &Element, st: &St) -> Option<()> {
+    let dict = st.tr.now();
+    let u = &st.usage;
+    let phase = phase_of(st.opened_over, u.over);
+    let title = if st.opened_over {
+        "backups.overTitle"
+    } else {
+        "backups.manageTitle"
+    };
+    add(d, "h2", TITLE_ID, "", &dict.text(title))?;
+    add(d, "p", BODY_ID, "", &intro_text(&dict, phase, u))?;
+    if phase != Phase::Resolved {
+        if !u.pkgs.is_empty() {
+            let list = add(d, "ul", LIST_ID, "bq-list", "")?;
+            attr(&list, "aria-labelledby", TITLE_ID);
+            for p in &u.pkgs {
+                let row = add(
+                    &add(&list, "li", "", "", "")?,
+                    "label",
+                    "",
+                    "fb-check-row",
+                    "",
+                )?;
+                let check = add(&row, "input", "", "", "")?;
+                attr(&check, "type", "checkbox");
+                attr(&check, "value", &p.name);
+                if st.picked.contains(&p.name) {
+                    attr(&check, "checked", "");
+                }
+                if st.confirming || st.busy {
+                    attr(&check, "disabled", "");
+                }
+                let time = if p.created_ms.is_finite() {
+                    fmt_time(&st.lang, p.created_ms as i64)
+                } else {
+                    "—".to_owned()
+                };
+                for (class, text) in [
+                    ("bq-kind", kind_text(&dict, &p.kind)),
+                    ("bq-time", time),
+                    ("bq-size", format_byte_count(p.bytes as f64)),
+                ] {
+                    add(&row, "span", "", class, &text)?;
+                }
+            }
+        }
+        add(
+            d,
+            "p",
+            SUM_ID,
+            "bq-sum",
+            &summary_text(&dict, u, &st.picked),
+        )?;
+    }
+    if !st.err.is_empty() {
+        attr(&add(d, "p", "", "bq-err", &st.err)?, "role", "alert");
+    }
+    fill_actions(&add(d, "div", ACTIONS_ID, "", "")?, st, &dict);
+    Some(())
+}
+
+/// 整块重铺（开框、删除回包）；焦点给 `focus`（空串 = 不动）。
+fn render(focus: &str) {
+    let Some(d) = dialog() else {
+        return;
+    };
+    ST.with_borrow(|st| {
+        if let Some(st) = st {
+            d.set_text_content(None);
+            let _built = build(&d, st);
+        }
+    });
+    focus_id(focus);
+}
+
+/// 进出二次确认 / 删除进行中：只换按钮行、整列复选框随之禁用（列表滚动位置与提示行不动）；焦点给 `focus`（被换掉的按钮
+/// 会丢焦点）。
+fn relock(focus: &str) {
+    let Some(row) = by_id(ACTIONS_ID) else {
+        return;
+    };
+    ST.with_borrow(|st| {
+        let Some(st) = st else {
+            return;
+        };
+        row.set_text_content(None);
+        fill_actions(&row, st, &st.tr.now());
+        let inputs = by_id(LIST_ID).and_then(|l| l.query_selector_all("input").ok());
+        if let Some(inputs) = inputs {
+            for i in 0..inputs.length() {
+                if let Some(el) = inputs.item(i).and_then(|n| n.dyn_into::<Element>().ok()) {
+                    let _toggled =
+                        el.toggle_attribute_with_force("disabled", st.confirming || st.busy);
+                }
+            }
+        }
+    });
+    focus_id(focus);
+}
+
+fn set_confirming(on: bool, focus: &str) {
+    ST.with_borrow_mut(|st| {
+        if let Some(st) = st {
+            st.confirming = on;
+        }
+    });
+    relock(focus);
 }
 
 fn close() {
@@ -256,31 +505,66 @@ fn close() {
     }
 }
 
-fn reset(s: Store) {
-    s.picked.set(Vec::new());
-    s.confirming.set(false);
-    s.err.set(String::new());
-}
-
-/// 框内换行后焦点跟过去（被隐藏的按钮会丢焦点）。
-fn focus_later(id: &'static str) {
-    request_animation_frame(move || {
-        let el = web_sys::window()
-            .and_then(|w| w.document())
-            .and_then(|d| d.get_element_by_id(id));
-        if let Some(el) = el {
-            let _focused = feedback::focus_quietly(&el);
+/// 框上唯一的监听：关框丢状态；勾选只改汇总行与「删除所选」（焦点、列表滚动都留在原处）；按钮按 id 分派。
+fn on_event(ev: web_sys::Event) {
+    match ev.type_().as_str() {
+        "close" => {
+            ST.set(None);
+            if let Some(d) = by_id(DIALOG_ID) {
+                d.set_text_content(None);
+            }
         }
-    });
+        "change" => {
+            let (name, on) = (event_target_value(&ev), event_target_checked(&ev));
+            let synced = ST.with_borrow_mut(|st| {
+                let st = st.as_mut()?;
+                toggle(&mut st.picked, &name, on);
+                let sum = summary_text(&st.tr.now(), &st.usage, &st.picked);
+                Some((sum, st.busy || st.picked.is_empty()))
+            });
+            if let Some((sum, off)) = synced {
+                if let Some(el) = by_id(SUM_ID) {
+                    el.set_text_content(Some(&sum));
+                }
+                if let Some(el) = by_id(DELETE_BTN) {
+                    let _toggled = el.toggle_attribute_with_force("disabled", off);
+                }
+            }
+        }
+        _ => {
+            let id = ev
+                .target()
+                .and_then(|t| t.dyn_into::<Element>().ok())
+                .map(|el| el.id());
+            match id.as_deref() {
+                Some(DELETE_BTN) => set_confirming(true, BACK_BTN),
+                Some(BACK_BTN) => set_confirming(false, DELETE_BTN),
+                Some(CONFIRM_BTN) => spawn_local(delete_picked()),
+                Some(CLOSE_BTN | DONE_BTN) => close(),
+                _ => {}
+            }
+        }
+    }
 }
 
-fn open_with(usage: Usage) {
-    let Some(s) = STORE.get() else {
+fn open_with(tr: Tr, usage: Usage) {
+    let Some(ctx) = CTX.get() else {
         return;
     };
-    s.opened_over.set(usage.over);
-    s.usage.set(usage);
-    reset(s);
+    let lang = ctx
+        .state
+        .with_untracked(|st| lang_or_default(st.as_ref().map_or("", |st| st.lang.as_str())));
+    ST.set(Some(St {
+        tr,
+        lang,
+        opened_over: usage.over,
+        usage,
+        picked: Vec::new(),
+        confirming: false,
+        busy: false,
+        err: String::new(),
+    }));
+    render("");
     if let Some(d) = dialog() {
         if !d.open() && d.show_modal().is_err() {
             let _opened = d.set_attribute("open", "");
@@ -299,12 +583,24 @@ pub(crate) async fn show_backups(tr: Tr, only_over: bool) {
         }
     };
     match usage {
-        Some(u) if u.over || !only_over => open_with(u),
+        Some(u) if u.over || !only_over => open_with(tr, u),
         None if !only_over => {
             feedback::toast(ToastKind::Err, tr.now().text("backups.loadFailed"));
         }
         _ => {}
     }
+}
+
+/// 壳挂一次（不出视图）：记下上下文；壳卸载时连同建过的 `dialog#hm-backups` 一起拆掉。
+pub(super) fn host(ctx: AppCtx) {
+    CTX.set(Some(ctx));
+    on_cleanup(|| {
+        CTX.set(None);
+        ST.set(None);
+        if let Some(d) = by_id(DIALOG_ID) {
+            d.remove();
+        }
+    });
 }
 
 /// 触发点 ②（壳在有宿主时装）：见到首帧后查一次，超限就弹。
@@ -317,12 +613,16 @@ pub(super) fn install(ctx: AppCtx) {
     });
 }
 
-async fn delete_picked(s: Store, tr: Tr) {
-    let names = s.picked.get_untracked();
-    if names.is_empty() || s.busy.get_untracked() {
+async fn delete_picked() {
+    let names = ST.with_borrow_mut(|st| {
+        let st = st.as_mut().filter(|st| !st.busy && !st.picked.is_empty())?;
+        st.busy = true;
+        Some(st.picked.clone())
+    });
+    let Some(names) = names else {
         return;
-    }
-    s.busy.set(true);
+    };
+    relock("");
     let outcome = match bridge::call(DELETE, delete_args(&names)).await {
         Ok(v) => delete_outcome(&names, &v),
         Err(err) => {
@@ -330,208 +630,45 @@ async fn delete_picked(s: Store, tr: Tr) {
             Err(err.to_string())
         }
     };
-    // 壳可能已卸（try_*）
-    s.busy.try_set(false);
-    s.confirming.try_set(false);
-    let next = match outcome {
-        Ok((usage, kept)) => {
-            let done = phase_of(s.opened_over.get_untracked(), usage.over) == Phase::Resolved;
-            // 个别包没删掉（多半被占用）：宿主已保留，框内说一句
-            let note = if kept > 0 {
-                let n = kept.to_string();
-                tr.now().format("backups.keptSome", &[("n", n.as_str())])
-            } else {
-                String::new()
-            };
-            s.picked.try_set(Vec::new());
-            s.err.try_set(note);
-            s.usage.try_set(usage);
-            if done {
-                DONE_BTN
-            } else {
-                CLOSE_BTN
+    // 框可能已关（状态已丢）：不再动
+    let next = ST.with_borrow_mut(|st| {
+        let st = st.as_mut()?;
+        let dict = st.tr.now();
+        st.busy = false;
+        st.confirming = false;
+        Some(match outcome {
+            Ok((usage, kept)) => {
+                // 个别包没删掉（多半被占用）：宿主已保留，框内说一句
+                st.err = if kept > 0 {
+                    dict.format("backups.keptSome", &[("n", kept.to_string().as_str())])
+                } else {
+                    String::new()
+                };
+                st.picked.clear();
+                let done = phase_of(st.opened_over, usage.over) == Phase::Resolved;
+                st.usage = usage;
+                if done {
+                    DONE_BTN
+                } else {
+                    CLOSE_BTN
+                }
             }
-        }
-        Err(reason) => {
-            let text = tr
-                .now()
-                .format("backups.deleteFailed", &[("reason", reason.as_str())]);
-            s.err.try_set(text);
-            DELETE_BTN
-        }
-    };
-    focus_later(next);
-}
-
-fn toggle(s: Store, name: &str, on: bool) {
-    s.picked.update(|v| {
-        v.retain(|n| n != name);
-        if on {
-            v.push(name.to_owned());
-        }
+            Err(reason) => {
+                st.err = dict.format("backups.deleteFailed", &[("reason", reason.as_str())]);
+                DELETE_BTN
+            }
+        })
     });
-}
-
-fn pkg_row(s: Store, dict: &I18n, lang: &str, p: &Pkg) -> impl IntoView {
-    let name = p.name.clone();
-    let key = name.clone();
-    let kind = kind_key(&p.kind).map_or_else(|| p.kind.clone(), |k| dict.text(k));
-    let time = if p.created_ms.is_finite() {
-        fmt_time(lang, p.created_ms as i64)
-    } else {
-        "—".to_owned()
-    };
-    view! {
-        <li>
-            <label class="fb-check-row">
-                <input
-                    type="checkbox"
-                    prop:checked=move || s.picked.with(|v| v.contains(&key))
-                    disabled=move || s.confirming.get() || s.busy.get()
-                    on:change=move |ev: web_sys::Event| toggle(s, &name, event_target_checked(&ev))
-                />
-                <span class="bq-kind">{kind}</span>
-                <span class="bq-time">{time}</span>
-                <span class="bq-size">{format_byte_count(p.bytes as f64)}</span>
-            </label>
-        </li>
-    }
-}
-
-/// `dialog#hm-backups.hm-modal`：壳挂一次，此后 [`show_backups`] 都用它。
-pub(super) fn host(ctx: AppCtx) -> impl IntoView {
-    let tr = ctx.tr;
-    let s = Store {
-        usage: RwSignal::new(Usage::default()),
-        picked: RwSignal::new(Vec::new()),
-        opened_over: RwSignal::new(false),
-        confirming: RwSignal::new(false),
-        busy: RwSignal::new(false),
-        err: RwSignal::new(String::new()),
-    };
-    STORE.set(Some(s));
-    on_cleanup(|| STORE.set(None));
-    let phase = move || phase_of(s.opened_over.get(), s.usage.with(|u| u.over));
-    let resolved = move || phase() == Phase::Resolved;
-    let title = move || {
-        tr.get(if s.opened_over.get() {
-            "backups.overTitle"
-        } else {
-            "backups.manageTitle"
-        })
-    };
-    let intro = move || {
-        let phase = phase();
-        s.usage.with(|u| intro_text(&tr.tracked(), phase, u))
-    };
-    let rows = move || {
-        let dict = tr.tracked();
-        // 语言只在开框 / 换字典时取（换语言必换字典）；不订阅整帧
-        let lang = ctx
-            .state
-            .with_untracked(|st| lang_or_default(st.as_ref().map_or("", |st| st.lang.as_str())));
-        s.usage.with(|u| {
-            u.pkgs
-                .iter()
-                .map(|p| pkg_row(s, &dict, &lang, p))
-                .collect_view()
-        })
-    };
-    // 汇总行：没有备份时就写「没有备份」（列表随之收起）
-    let empty = move || s.usage.with(|u| u.pkgs.is_empty());
-    let summary = move || {
-        if empty() {
-            return tr.get("backups.empty");
-        }
-        let (n, bytes) = s.usage.with(|u| s.picked.with(|p| picked_sum(&u.pkgs, p)));
-        let size = format_byte_count(bytes as f64);
-        tr.fmt(
-            "backups.selected",
-            &[("n", n.to_string().as_str()), ("size", size.as_str())],
-        )
-    };
-    let later = move || {
-        tr.get(if s.opened_over.get() {
-            "backups.later"
-        } else {
-            "fatal.dismiss"
-        })
-    };
-    view! {
-        <dialog
-            id=DIALOG_ID
-            class="hm-modal hm-backups"
-            aria-labelledby="hm-backups-title"
-            aria-describedby="hm-backups-body"
-            on:close=move |_| reset(s)
-        >
-            <h2 id="hm-backups-title">{title}</h2>
-            <p id="hm-backups-body">{intro}</p>
-            <ul
-                class="bq-list"
-                class:hidden=move || resolved() || empty()
-                aria-labelledby="hm-backups-title"
-            >
-                {rows}
-            </ul>
-            <p class="bq-sum" class:hidden=resolved>
-                {summary}
-            </p>
-            <p class="bq-err" role="alert" class:hidden=move || s.err.with(String::is_empty)>
-                {move || s.err.get()}
-            </p>
-            <div class="actions" class:hidden=move || resolved() || s.confirming.get()>
-                <button
-                    type="button"
-                    id=DELETE_BTN
-                    class="btn danger"
-                    disabled=move || s.busy.get() || s.picked.with(Vec::is_empty)
-                    on:click=move |_| {
-                        s.confirming.set(true);
-                        focus_later(BACK_BTN);
-                    }
-                >
-                    {tr.t("backups.deleteSelected")}
-                </button>
-                <button type="button" id=CLOSE_BTN class="btn secondary" on:click=move |_| close()>
-                    {later}
-                </button>
-            </div>
-            <div class="actions bq-confirm" class:hidden=move || !s.confirming.get()>
-                <span class="bq-ask">{tr.t("backups.confirmAsk")}</span>
-                <button
-                    type="button"
-                    class="btn danger"
-                    disabled=move || s.busy.get()
-                    on:click=move |_| spawn_local(delete_picked(s, tr))
-                >
-                    {tr.t("modal.confirm")}
-                </button>
-                <button
-                    type="button"
-                    id=BACK_BTN
-                    class="btn secondary"
-                    disabled=move || s.busy.get()
-                    on:click=move |_| {
-                        s.confirming.set(false);
-                        focus_later(DELETE_BTN);
-                    }
-                >
-                    {tr.t("backups.back")}
-                </button>
-            </div>
-            <div class="actions" class:hidden=move || !resolved()>
-                <button type="button" id=DONE_BTN class="btn primary" on:click=move |_| close()>
-                    {tr.t("backups.done")}
-                </button>
-            </div>
-        </dialog>
+    if let Some(next) = next {
+        render(next);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+
+    use serde_json::json;
 
     use super::*;
 
@@ -565,6 +702,47 @@ mod tests {
         assert_eq!(picked_sum(&pkgs, &[]), (0, 0));
         let picked = ["a".to_owned(), "c".to_owned(), "gone".to_owned()];
         assert_eq!(picked_sum(&pkgs, &picked), (2, 107));
+    }
+
+    #[test]
+    fn toggle_adds_once_and_removes() {
+        let mut picked = Vec::new();
+        toggle(&mut picked, "a", true);
+        toggle(&mut picked, "b", true);
+        toggle(&mut picked, "a", true);
+        assert_eq!(picked, ["b", "a"], "重复勾选不重复记");
+        toggle(&mut picked, "b", false);
+        toggle(&mut picked, "gone", false);
+        assert_eq!(picked, ["a"]);
+    }
+
+    #[test]
+    fn row_kind_and_summary_texts() {
+        let dict = I18n::new(
+            "en-US".to_owned(),
+            HashMap::from([
+                ("backups.kind.manual".to_owned(), "Manual".to_owned()),
+                ("backups.empty".to_owned(), "none".to_owned()),
+                (
+                    "backups.selected".to_owned(),
+                    "{n} picked, {size}".to_owned(),
+                ),
+            ]),
+        );
+        assert_eq!(kind_text(&dict, "manual"), "Manual");
+        assert_eq!(kind_text(&dict, "weird"), "weird", "认不出的类型显示原文");
+        assert_eq!(
+            summary_text(&dict, &Usage::default(), &["a".to_owned()]),
+            "none",
+            "没有备份"
+        );
+        let u = Usage {
+            pkgs: vec![pkg("a", "manual", 100), pkg("b", "preClear", 7)],
+            ..Usage::default()
+        };
+        assert_eq!(summary_text(&dict, &u, &[]), "0 picked, 0 B");
+        let picked = ["a".to_owned(), "b".to_owned(), "gone".to_owned()];
+        assert_eq!(summary_text(&dict, &u, &picked), "2 picked, 107 B");
     }
 
     #[test]
