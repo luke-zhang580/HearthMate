@@ -1146,7 +1146,8 @@ mod tests {
             .iter()
             .filter(|r| r.get("result").as_str() == Some("WON"))
             .count();
-        assert_eq!((won, m.len() - won), (126 + 9 * 6, 34 + 9 * 4));
+        let others = CLASSES.len() - 1;
+        assert_eq!((won, m.len() - won), (126 + others * 6, 34 + others * 4));
         let ts: Vec<f64> = m.items().iter().map(|r| r.get("ts").num()).collect();
         assert!(ts.windows(2).all(|w| w[0] < w[1]), "ts 须严格递增");
         assert_eq!(
