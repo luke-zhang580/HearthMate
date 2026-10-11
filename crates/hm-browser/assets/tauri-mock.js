@@ -383,6 +383,14 @@
     focus_main: () => ({ ok: true }),
     overlay_hint_shown: () => ({ ok: true }),
     overlay_notify: () => ({ ok: true }),
+    // r15d d-twitch：Twitch Device Code 授权（契约 TwitchAuthReply）。clientIdConfigured 缺省 false，同出货包没配应用 ID
+    // （设置页不露「连接 Twitch」）；场景给 SC.twitchClientId = true 时按配了应用 ID 回（块露出）。不跑真流程：一律回 idle
+    twitch_auth: () => ({
+      ok: true,
+      phase: 'idle',
+      autoRefresh: false,
+      clientIdConfigured: SC.twitchClientId === true,
+    }),
   };
 
   function invoke(cmd, args) {

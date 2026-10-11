@@ -2762,6 +2762,11 @@ ipc_contract! {
         pub error: Option<String>,
         /// 凭据管理器里有可续期的 Twitch 令牌（经本流程取得，过期前宿主自动续）
         pub auto_refresh: bool,
+        /// 本构建配了 Twitch 应用 ID（构建期 `HM_TWITCH_CLIENT_ID`）。每个动作的回包都带；`false` 时 Device Code 授权走不通
+        ///（`start` 回 `no-client-id`），设置页不渲染「连接 Twitch」块，只留手工粘贴令牌（r15d d-twitch，用户 10-11 裁定）。
+        /// 缺省 `false`：旧宿主没有这一位时按未配置处理，宁可不露入口也不让用户点进必失败的流程
+        #[serde(default)]
+        pub client_id_configured: bool,
     }
 }
 
@@ -2799,6 +2804,7 @@ mod twitch_auth_tests {
             expires_in: Some(1800),
             error: None,
             auto_refresh: false,
+            client_id_configured: true,
         });
         let v = serde_json::to_value(&waiting).expect("序列化");
         assert_eq!(
@@ -2806,12 +2812,24 @@ mod twitch_auth_tests {
             json!({
                 "ok": true, "phase": "waiting", "userCode": "ABCD-EFGH",
                 "verificationUri": "https://www.twitch.tv/activate", "expiresIn": 1800,
-                "autoRefresh": false
+                "autoRefresh": false, "clientIdConfigured": true
             })
         );
         assert_eq!(
             serde_json::from_value::<IpcReply<TwitchAuthReply>>(v).expect("读回"),
             waiting
+        );
+        // r15d d-twitch：旧宿主的回包没有 `clientIdConfigured`，按未配置读（设置页不露「连接 Twitch」）
+        let legacy: IpcReply<TwitchAuthReply> =
+            serde_json::from_value(json!({ "ok": true, "phase": "idle", "autoRefresh": false }))
+                .expect("读回");
+        assert_eq!(
+            legacy,
+            IpcReply::Data(TwitchAuthReply {
+                ok: true,
+                client_id_configured: false,
+                ..TwitchAuthReply::default()
+            })
         );
         let failed: IpcReply<TwitchAuthReply> =
             serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");

@@ -3,6 +3,8 @@
 //! A10-W-11 ~ 13（W-main2，R15b1-X2）补上同三处接线里 W-04 ~ 06 没覆盖到的部分：设置页元数据拉取失败的提示 / 重试 /
 //! 卸载后防 panic（settings/mod.rs `load_schema` / `schema_note`）、`revert_failed_write` 在 actions.rs / advanced.rs 的调用点、
 //! `report_skin_refusal` 在删除预设 / 导入导出 / 移除底图的调用点。
+//! A10-W-31（r15d d-twitch）：主播组「连接 Twitch」块按宿主 `twitch-auth` 回包的 `clientIdConfigured` 显隐（出货包没有
+//! Twitch 应用 ID 时不露，手工粘贴令牌行照旧），替身按场景的 `twitchClientId` 回两种情况。
 //!
 //! 六条都走设置页，WASM 主窗上要 `HM_SMOKE_SETTINGS_SCHEMA`（没给记 SKIP，见 [`super::checks::CHECKS`]）。宿主替身的
 //! `SC.fail[cmd]` 在找处理函数之前生效（任意命令回固定回包）；替身把 `renderer_log` 记进 `window.__HM_RLOG__`、全部 IPC
@@ -488,6 +490,70 @@ impl Smoke {
             jobj! { "refused" => refused, "cancelled" => cancelled },
             "宿主拒删除预设（确认后）/ 导入 / 导出 / 移除底图：四条各落一条宿主日志（命令名 + 拒绝码）；\
              导入 / 导出改回 cancel 再点：命令调了，但两条命令的日志条数不增加",
+        ))
+    }
+}
+
+/* ───────── r15d d-twitch：A10-W-31 ───────── */
+
+/// 主播组 Twitch 两行：「连接 Twitch」块（`#set-twitch-connect`，含状态槽与连接按钮）在不在、手工粘贴令牌行
+/// （`#set-twitch-oauth`）在不在、块是否排在令牌行之前、设置页查过几次 `twitch_auth`。
+const TWITCH_PROBE: &str = "(() => { const c = document.getElementById('set-twitch-connect'); \
+     const o = document.getElementById('set-twitch-oauth'); \
+     return { connect: !!c, status: !!document.getElementById('twitch-connect-status'), \
+       button: !!document.getElementById('btn-twitch-connect'), oauth: !!o, \
+       before: !!c && !!o && !!(c.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING), \
+       queries: window.__HM_CALLS__.filter((x) => x.cmd === 'twitch_auth').length }; })()";
+
+impl Smoke {
+    /* ───────── A10-W-31（r15d d-twitch：出货包没有 Twitch 应用 ID，「连接 Twitch」按宿主回包显隐）───────── */
+    pub(super) async fn w31(&self) -> R<Outcome> {
+        let unconfigured = self
+            .with_page(
+                "twitch-unconfigured",
+                OpenOpts::main(1000, 700, "zh-CN"),
+                async |tab: &Tab| {
+                    goto_tab(tab, "settings").await?;
+                    // 令牌行铺出来、设置页也查过一次 twitch-auth status，再等回包落定后量
+                    tab.wait_for(
+                        "!!document.getElementById('set-twitch-oauth') && \
+                         window.__HM_CALLS__.some((c) => c.cmd === 'twitch_auth')",
+                        3_000,
+                    )
+                    .await?;
+                    tab.settle(400).await?;
+                    tab.eval(TWITCH_PROBE).await
+                },
+            )
+            .await?;
+        let configured = self
+            .with_page(
+                "twitch-configured",
+                OpenOpts::main(1000, 700, "zh-CN"),
+                async |tab: &Tab| {
+                    goto_tab(tab, "settings").await?;
+                    tab.wait_for("!!document.getElementById('set-twitch-connect')", 3_000)
+                        .await?;
+                    tab.settle(200).await?;
+                    tab.eval(TWITCH_PROBE).await
+                },
+            )
+            .await?;
+        let pass = unconfigured.get("oauth").truthy()
+            && unconfigured.get("queries").num() >= 1.0
+            && !unconfigured.get("connect").truthy()
+            && !unconfigured.get("status").truthy()
+            && !unconfigured.get("button").truthy()
+            && configured.get("oauth").truthy()
+            && configured.get("connect").truthy()
+            && configured.get("status").truthy()
+            && configured.get("button").truthy()
+            && configured.get("before").truthy();
+        Ok(outcome(
+            pass,
+            jobj! { "unconfigured" => unconfigured, "configured" => configured },
+            "twitch-auth 回包 clientIdConfigured=false：查过 status，「连接 Twitch」块（行 / 状态槽 / 连接按钮）都不在，\
+             手工粘贴令牌行照旧；=true：块与连接按钮在、排在令牌行之前",
         ))
     }
 }

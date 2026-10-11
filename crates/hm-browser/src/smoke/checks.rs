@@ -85,6 +85,7 @@ pub enum CheckFn {
     W28,
     W29,
     W30,
+    W31,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -361,6 +362,13 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::W30,
     },
+    // r15d d-twitch：出货包没有 Twitch 应用 ID 时设置页不露「连接 Twitch」（见 [`super::wmain`]）
+    Check {
+        id: "A10-W-31",
+        title: "WASM 主窗「连接 Twitch」按宿主应用 ID 显隐（r15d d-twitch）：twitch-auth 回包标未配置时整块不在、手工令牌行照旧；标已配置时块在、排在手工令牌行之前",
+        needs_settings_schema: true,
+        run: CheckFn::W31,
+    },
 ];
 
 impl Smoke {
@@ -419,11 +427,12 @@ impl Smoke {
             | CheckFn::W27
             | CheckFn::W28
             | CheckFn::W29
-            | CheckFn::W30 => self.run_late_check(which).await,
+            | CheckFn::W30
+            | CheckFn::W31 => self.run_late_check(which).await,
         }
     }
 
-    /// r15 删 TS 前补锁（tsport-b）与切默认 WASM 悬浮层前补的场景（A10-W-17 ~ 30）：从 [`Self::run_check`] 拆出来，
+    /// r15 删 TS 前补锁（tsport-b）与切默认 WASM 悬浮层前补的场景（A10-W-17 ~ 30）及其后的主窗场景（A10-W-31）：从 [`Self::run_check`] 拆出来，
     /// 压住单个 match 的认知复杂度（clippy cognitive_complexity 上限 40）。
     async fn run_late_check(&self, which: CheckFn) -> R<Outcome> {
         match which {
@@ -445,6 +454,7 @@ impl Smoke {
             CheckFn::W28 => self.w28().await,
             CheckFn::W29 => self.w29().await,
             CheckFn::W30 => self.w30().await,
+            CheckFn::W31 => self.w31().await,
             other => Err(format!(
                 "run_late_check 收到前段场景 {other:?}（应由 run_check 派发）"
             )),
@@ -1695,11 +1705,11 @@ mod tests {
         // W-09 补强 3 条（w0910：A10-W-14 ~ 16）；再后 r15 删 TS 前补锁 tsport-b 4 条（TSPORT-B-01 ~ 04）；
         // 切默认 WASM 悬浮层前补场景：ovl-pre-1 4 条（A10-W-17 ~ 20）、锁定角标 / 切语言 / 折叠 / 工具弹层 4 条
         // （hb-lock-l5：A10-W-21 ~ 24）、命中矩形 / panic 恢复 4 条（hb-hit-panic：A10-W-25 ~ 28）、台账 D2 探针
-        // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）
-        assert_eq!(CHECKS.len(), 54);
+        // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）
+        assert_eq!(CHECKS.len(), 55);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
-            10
+            11
         );
         assert_eq!(CHECKS[14].id, "IR2-E-12/32");
         assert!(CHECKS[20..36].iter().all(|c| c.id.starts_with("A10-W-")));
@@ -1707,5 +1717,6 @@ mod tests {
         assert!(CHECKS[40..].iter().all(|c| c.id.starts_with("A10-W-")));
         assert_eq!(CHECKS[52].id, "A10-W-29");
         assert_eq!(CHECKS[53].id, "A10-W-30");
+        assert_eq!(CHECKS[54].id, "A10-W-31");
     }
 }

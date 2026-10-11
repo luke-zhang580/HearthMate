@@ -746,6 +746,7 @@ fn locale_file(lang: &str) -> &'static str {
 /// | arena-ladder | settings-expert | matches-fail | matches-mixed | arena-runs | decklib-long
 /// | settings-normal | skin-write-fail | skin-refusals | skin-pick-cancel（A10 W-main）
 /// | schema-fail | skin-write-fail-custom | skin-refusals-more（R15b1-X2，A10-W-11 起）
+/// | twitch-unconfigured | twitch-configured（r15d d-twitch，A10-W-31）
 /// | ovl-constructed | ovl-mulligan | ovl-waiting（悬浮层）。`settings` 只作用于悬浮层场景。
 pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
     let i18n = load_json(repo, locale_file(lang))?;
@@ -959,6 +960,14 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             );
             sc
         }
+        // r15d d-twitch（A10-W-31）：专家模式（主播组的 Twitch 行只在专家模式铺）；替身的 `twitch_auth` 按
+        // `SC.twitchClientId` 回 `clientIdConfigured`，缺省同出货包（没配应用 ID）
+        "twitch-unconfigured" => wrap("main", expert(&state)),
+        "twitch-configured" => {
+            let mut sc = wrap("main", expert(&state));
+            sc.set("twitchClientId", true);
+            sc
+        }
         other => return Err(format!("unknown scenario: {other}")),
     };
     Ok(sc)
@@ -1099,6 +1108,26 @@ mod tests {
         let win = sc.at(&["state", "hs", "hsWindow"]);
         assert_eq!(win.at(&["client", "width"]).num(), 1366.0);
         assert_eq!(win.at(&["client", "height"]).num(), 768.0);
+    }
+
+    /// r15d d-twitch（A10-W-31）：两个 Twitch 场景都是专家模式；只有「已配置」场景告诉替身按配了应用 ID 回。
+    #[test]
+    fn twitch_scenarios_differ_only_in_the_client_id_flag() {
+        for (name, configured) in [("twitch-unconfigured", false), ("twitch-configured", true)] {
+            let sc = scenario(name, &repo(), "zh-CN", &J::obj())
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(
+                sc.at(&["state", "settings", "uiMode"]).as_str(),
+                Some("expert"),
+                "{name}"
+            );
+            assert_eq!(sc.get("twitchClientId").truthy(), configured, "{name}");
+        }
+        let mock = include_str!("../../assets/tauri-mock.js");
+        assert!(
+            mock.contains("clientIdConfigured: SC.twitchClientId === true"),
+            "替身的 twitch_auth 要按场景回 clientIdConfigured"
+        );
     }
 
     #[test]

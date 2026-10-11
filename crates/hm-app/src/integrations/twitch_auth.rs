@@ -4,7 +4,9 @@
 //! # 应用 ID
 //!
 //! 仓库里不放 client id：构建时读环境变量 `HM_TWITCH_CLIENT_ID`（[`TWITCH_CLIENT_ID`]）。为空时 `twitch-auth start`
-//! 直接回 `{ ok: false, phase: "error", error: "no-client-id" }`、**不发任何请求**，界面提示改用手工粘贴令牌，续期线程也不起。
+//! 直接回 `{ ok: false, phase: "error", error: "no-client-id" }`、**不发任何请求**，续期线程也不起。每个动作的回包都带
+//! `clientIdConfigured`（[`client_id_configured`]）：没配时设置页干脆不渲染「连接 Twitch」块，只留手工粘贴令牌
+//!（r15d d-twitch，用户 10-11 裁定；构建时配上应用 ID，入口自动回来）；`start` 的 `no-client-id` 留作兜底。
 //! 应用须在 Twitch 控制台注册为 **Public** client：Device Code 流程不需要、也不带 client secret；public client 的
 //! refresh token **只能用一次**，每次续期都要把新的存回去。
 //!
@@ -116,6 +118,12 @@ pub const ERR_REFRESH_LOST: &str = "refresh-lost";
 pub fn client_id() -> Option<&'static str> {
     let id = TWITCH_CLIENT_ID.trim();
     (!id.is_empty()).then_some(id)
+}
+
+/// 本构建配了应用 ID（回包 `clientIdConfigured`；设置页据此决定露不露「连接 Twitch」）。
+#[must_use]
+pub fn client_id_configured() -> bool {
+    client_id().is_some()
 }
 
 /* ───────────────────────────── 纯函数 ───────────────────────────── */
@@ -673,13 +681,15 @@ impl AuthFlow {
     }
 }
 
-/// 进度 → 回包。`error` 优先于进度里记下的原因码；代码 / 地址 / 剩余秒数只在等待中带。
+/// 进度 → 回包。`error` 优先于进度里记下的原因码；代码 / 地址 / 剩余秒数只在等待中带；`client_id_configured` 原样带上
+///（生产取 [`client_id_configured`]）。
 #[must_use]
 pub fn reply_of(
     view: &FlowView,
     ok: bool,
     error: Option<&'static str>,
     auto_refresh: bool,
+    client_id_configured: bool,
 ) -> TwitchAuthReply {
     let waiting = view.phase == TwitchAuthPhase::Waiting;
     TwitchAuthReply {
@@ -690,12 +700,17 @@ pub fn reply_of(
         expires_in: view.expires_in_s.filter(|_| waiting),
         error: error.or(view.error).map(str::to_owned),
         auto_refresh,
+        client_id_configured,
     }
 }
 
 /// 动作在发请求之前就办不成（没配应用 ID / 客户端建不起来）：`{ ok: false, phase: "error", error }`，流程槽不动。
 #[must_use]
-pub fn refusal_reply(code: &'static str, auto_refresh: bool) -> TwitchAuthReply {
+pub fn refusal_reply(
+    code: &'static str,
+    auto_refresh: bool,
+    client_id_configured: bool,
+) -> TwitchAuthReply {
     reply_of(
         &FlowView {
             phase: TwitchAuthPhase::Error,
@@ -704,6 +719,7 @@ pub fn refusal_reply(code: &'static str, auto_refresh: bool) -> TwitchAuthReply 
         false,
         Some(code),
         auto_refresh,
+        client_id_configured,
     )
 }
 
@@ -1313,10 +1329,10 @@ pub fn production_http(_app: &AppHandle) -> Option<Arc<dyn TokenHttp>> {
 pub fn start(app: &AppHandle) -> TwitchAuthReply {
     let store = AppAuthStore::new(app.clone());
     let Some(client_id) = client_id() else {
-        return refusal_reply(ERR_NO_CLIENT_ID, auto_refresh_of(&store));
+        return refusal_reply(ERR_NO_CLIENT_ID, auto_refresh_of(&store), false);
     };
     let Some(http) = production_http(app) else {
-        return refusal_reply(ERR_NETWORK, auto_refresh_of(&store));
+        return refusal_reply(ERR_NETWORK, auto_refresh_of(&store), true);
     };
     match begin(&FLOW, client_id, &*http, &store) {
         Ok(job) => {
@@ -1347,11 +1363,24 @@ fn spawn_poller(
 }
 
 fn status_reply(store: &dyn AuthStore, ok: bool, error: Option<&'static str>) -> TwitchAuthReply {
+    flow_reply(&FLOW, store, ok, error, client_id_configured())
+}
+
+/// 流程槽 + 宿主读写 → 回包（`status` / `open` / `cancel` / `disconnect` / 成功的 `start` 共用）；应用 ID 有无由调用方给，
+/// 单测两种都走。
+fn flow_reply(
+    flow: &AuthFlow,
+    store: &dyn AuthStore,
+    ok: bool,
+    error: Option<&'static str>,
+    client_id_configured: bool,
+) -> TwitchAuthReply {
     reply_of(
-        &FLOW.view(store.now_ms()),
+        &flow.view(store.now_ms()),
         ok,
         error,
         auto_refresh_of(store),
+        client_id_configured,
     )
 }
 
@@ -1959,7 +1988,8 @@ mod tests {
             expires_in_s: Some(120),
             error: None,
         };
-        let wire = serde_json::to_value(reply_of(&waiting, true, None, false)).expect("序列化");
+        let wire =
+            serde_json::to_value(reply_of(&waiting, true, None, false, true)).expect("序列化");
         assert_eq!(
             wire,
             json!({
@@ -1968,17 +1998,18 @@ mod tests {
                 "userCode": "ABCD",
                 "verificationUri": "https://www.twitch.tv/activate",
                 "expiresIn": 120,
-                "autoRefresh": false
+                "autoRefresh": false,
+                "clientIdConfigured": true
             })
         );
         let done = FlowView {
             phase: TwitchAuthPhase::Success,
             ..waiting
         };
-        let wire = serde_json::to_value(reply_of(&done, true, None, true)).expect("序列化");
+        let wire = serde_json::to_value(reply_of(&done, true, None, true, true)).expect("序列化");
         assert_eq!(
             wire,
-            json!({ "ok": true, "phase": "success", "autoRefresh": true })
+            json!({ "ok": true, "phase": "success", "autoRefresh": true, "clientIdConfigured": true })
         );
         let failed = FlowView {
             phase: TwitchAuthPhase::Error,
@@ -1986,20 +2017,50 @@ mod tests {
             ..FlowView::default()
         };
         assert_eq!(
-            reply_of(&failed, true, None, false).error.as_deref(),
+            reply_of(&failed, true, None, false, true).error.as_deref(),
             Some(ERR_NETWORK)
         );
         assert_eq!(
-            reply_of(&failed, false, Some(ERR_OPEN), false)
+            reply_of(&failed, false, Some(ERR_OPEN), false, true)
                 .error
                 .as_deref(),
             Some(ERR_OPEN),
             "本次动作的原因码优先"
         );
         assert_eq!(
-            serde_json::to_value(refusal_reply(ERR_NO_CLIENT_ID, false)).expect("序列化"),
-            json!({ "ok": false, "phase": "error", "error": "no-client-id", "autoRefresh": false })
+            serde_json::to_value(refusal_reply(ERR_NO_CLIENT_ID, false, false)).expect("序列化"),
+            json!({
+                "ok": false, "phase": "error", "error": "no-client-id", "autoRefresh": false,
+                "clientIdConfigured": false
+            })
         );
+    }
+
+    /// r15d d-twitch：没配应用 ID 时 `status` 回包标明未配置（`clientIdConfigured: false`），设置页据此不露「连接 Twitch」；
+    /// 配了标 `true`。生产的 `status` 取本构建的 [`client_id_configured`]。
+    #[test]
+    fn status_reply_flags_whether_the_client_id_is_configured() {
+        let flow = AuthFlow::new();
+        let store = MemStore::default();
+        let missing = flow_reply(&flow, &store, true, None, false);
+        assert_eq!(
+            serde_json::to_value(&missing).expect("序列化"),
+            json!({ "ok": true, "phase": "idle", "autoRefresh": false, "clientIdConfigured": false })
+        );
+        assert!(flow_reply(&flow, &store, true, None, true).client_id_configured);
+        // 授权故障之类的原因码照旧带，与有没有应用 ID 无关
+        assert!(flow.flag(ERR_REVOKED));
+        let r = flow_reply(&flow, &store, true, None, false);
+        assert_eq!(
+            (r.phase, r.error.as_deref(), r.client_id_configured),
+            (TwitchAuthPhase::Error, Some(ERR_REVOKED), false)
+        );
+        // 生产接线：status 回包的这一位 = 本构建有没有应用 ID（未设 HM_TWITCH_CLIENT_ID 的构建为 false）
+        assert_eq!(
+            status_reply(&store, true, None).client_id_configured,
+            !TWITCH_CLIENT_ID.trim().is_empty()
+        );
+        assert_eq!(client_id_configured(), client_id().is_some());
     }
 
     /* ── 脚本桩走完整流程 ── */
@@ -2201,7 +2262,7 @@ mod tests {
             (TwitchAuthPhase::Idle, None),
             "新一轮的槽不被旧一轮的失败盖掉"
         );
-        let r = reply_of(&view, false, Some(ERR_NOT_WAITING), false);
+        let r = reply_of(&view, false, Some(ERR_NOT_WAITING), false, true);
         assert_eq!((r.ok, r.error.as_deref()), (false, Some(ERR_NOT_WAITING)));
     }
 
@@ -2433,7 +2494,7 @@ mod tests {
     fn flagged_faults_surface_in_status_until_the_next_reset() {
         let flow = AuthFlow::new();
         assert!(flow.flag(ERR_REFRESH_LOST));
-        let r = reply_of(&flow.view(0), true, None, false);
+        let r = reply_of(&flow.view(0), true, None, false, true);
         assert_eq!(
             (r.ok, r.phase, r.error.as_deref()),
             (true, TwitchAuthPhase::Error, Some(ERR_REFRESH_LOST))

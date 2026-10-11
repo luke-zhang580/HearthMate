@@ -9,6 +9,10 @@
 //! - 宿主续期线程报的授权故障记在 `status` 回包（`phase = error` + 原因码）：`refresh-lost`（续期后记录没存下，令牌到期会掉线）
 //!   显示「已连接，但到期后会掉线，请重新连接」（外部审阅 R5）；`revoked`（refresh token 被撤销，宿主已清令牌、机器人已下线）
 //!   显示「授权已失效，请重新连接」（外部审阅 R6：此前只删续期记录、令牌留着，这里仍显示已连接）。
+//! - **只在宿主配了 Twitch 应用 ID 时渲染**（r15d d-twitch，用户 10-11 裁定：出货包暂无应用 ID）：每份回包带
+//!   `clientIdConfigured`，块按最近一份回包的这一位决定露不露（[`connect_shown`]）。`status` 还没回、查询失败、旧宿主
+//!   没这一位、静态预览没有宿主，一律不露——宁可不露入口，也不让用户点进必失败的流程。构建时配上 `HM_TWITCH_CLIENT_ID`，
+//!   入口自动回来；宿主 `start` 没应用 ID 时仍回 `no-client-id`（[`Show::NoClientId`]）兜底。隐藏期间本块的文案键照留。
 //! - 手工粘贴令牌行照旧留在下面，作为高级回退（本构建没配应用 ID、或想用别的账号的令牌）。
 //! - 原因码（`network` / `http` / `bad-reply` …）不直接给用户看，经 [`reason_key`] 换成一句短因（外部审阅 R12）。
 //! - 纯逻辑（回包 → 快照、快照 → 显示态 / 按钮、倒计时、续轮询、动作失败提示、原因码 → 短因）在本文件单测里。
@@ -70,6 +74,8 @@ pub(super) struct Flow {
     pub(super) error: Option<String>,
     /// 令牌经本流程取得、宿主会自动续期
     pub(super) auto_refresh: bool,
+    /// 宿主配了 Twitch 应用 ID（回包 `clientIdConfigured`；缺省 `false` = 还没回过 / 未配置，块不露）
+    pub(super) client_id_configured: bool,
 }
 
 /// 状态槽显示什么。
@@ -138,17 +144,24 @@ pub(super) fn absorb(
             .clone()
             .filter(|_| phase == TwitchAuthPhase::Error),
         auto_refresh: reply.auto_refresh,
+        client_id_configured: reply.client_id_configured,
     }
 }
 
-/// 宿主拒绝（失败信封）或桥失败时的快照：按失败显示原因码。
+/// 宿主拒绝（失败信封）或桥失败时的快照：按失败显示原因码（应用 ID 有无沿用上一份回包，信封里没有这一位）。
 pub(super) fn failed(prev: &Flow, code: &str) -> Flow {
     Flow {
         phase: TwitchAuthPhase::Error,
         error: Some(code.to_owned()),
         auto_refresh: prev.auto_refresh,
+        client_id_configured: prev.client_id_configured,
         ..Flow::default()
     }
+}
+
+/// 「连接 Twitch」块露不露：只认宿主回包明说配了应用 ID（还没回过 / 查询失败 / 未配置都不露）。
+pub(super) fn connect_shown(flow: &Flow) -> bool {
+    flow.client_id_configured
 }
 
 pub(super) fn show_of(flow: &Flow, has_token: bool, now_ms: f64) -> Show {
@@ -522,10 +535,12 @@ pub(super) fn click(env: SettingsCtx, id: &str, btn: web_sys::Element) {
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-/// 「Twitch 账号」一行：标签 + 状态槽 + 按钮（`rows::group_rows` 在手工粘贴令牌行之前调）。
+/// 「Twitch 账号」一行：标签 + 状态槽 + 按钮（`rows::group_rows` 在手工粘贴令牌行之前调）。宿主没配应用 ID 时整行不渲染
+///（[`connect_shown`]）；进度照查（`resume`），回包说配了才露出。
 pub(super) fn connect_row(env: SettingsCtx) -> AnyView {
     let tr = env.app.tr;
     let ui = env.twitch;
+    let shown = Memo::new(move |_| ui.flow.with(connect_shown));
     let off = Memo::new(move |_| !env.deps_on(&["dep-twitch".to_owned()]));
     let token = Memo::new(move |_| env.settings.with(|m| has_token(m)));
     let show = Memo::new(move |_| ui.flow.with(|f| show_of(f, token.get(), ui.now.get())));
@@ -613,18 +628,22 @@ pub(super) fn connect_row(env: SettingsCtx) -> AnyView {
         })
     };
     resume(env);
-    view! {
-        <div class="setting-row row dep dep-twitch" class:off=move || off.get() id="set-twitch-connect">
-            <span class="lbl" data-i18n="settings.streamer.twitchConnectLabel">
-                {dom::hl_slot(env.query, tr.t("settings.streamer.twitchConnectLabel"))}
-            </span>
-            <span class="hnt" id=STATUS_ID role="status">
-                {dom::hl_slot(env.query, text)}
-            </span>
-            <span class="ctl">{code}{connect}{open}{cancel}{disconnect}</span>
-        </div>
-    }
-    .into_any()
+    let row = move || {
+        shown.get().then(|| {
+            view! {
+                <div class="setting-row row dep dep-twitch" class:off=move || off.get() id="set-twitch-connect">
+                    <span class="lbl" data-i18n="settings.streamer.twitchConnectLabel">
+                        {dom::hl_slot(env.query, tr.t("settings.streamer.twitchConnectLabel"))}
+                    </span>
+                    <span class="hnt" id=STATUS_ID role="status">
+                        {dom::hl_slot(env.query, text)}
+                    </span>
+                    <span class="ctl">{code}{connect}{open}{cancel}{disconnect}</span>
+                </div>
+            }
+        })
+    };
+    view! { {row} }.into_any()
 }
 
 #[cfg(test)]
@@ -815,6 +834,42 @@ mod tests {
         assert_eq!(
             (b.connect, b.waiting, b.disconnect),
             (Some("settings.streamer.twitchConnectAgain"), false, true)
+        );
+    }
+
+    /// r15d d-twitch：块只在宿主回包明说配了应用 ID 时露出。还没回过（缺省快照）、回包标未配置、旧宿主没这一位都不露；
+    /// 配了才露；之后的失败信封 / 桥失败沿用上一份的判断，下一份回包说没配就收起。
+    #[test]
+    fn connect_block_shows_only_when_host_has_a_client_id() {
+        assert!(!connect_shown(&Flow::default()), "还没回过：不露");
+        let unconfigured = absorb(&Flow::default(), A::Status, &reply(true, P::Idle), 0.0);
+        assert!(!connect_shown(&unconfigured), "未配置：不露");
+        let legacy: TwitchAuthReply =
+            serde_json::from_value(json!({ "ok": true, "phase": "idle", "autoRefresh": false }))
+                .expect("旧宿主回包");
+        assert!(
+            !connect_shown(&absorb(&Flow::default(), A::Status, &legacy, 0.0)),
+            "旧宿主没这一位：按未配置"
+        );
+        let configured = TwitchAuthReply {
+            client_id_configured: true,
+            ..reply(true, P::Idle)
+        };
+        let f = absorb(&unconfigured, A::Status, &configured, 0.0);
+        assert!(connect_shown(&f), "已配置：露出");
+        assert!(connect_shown(&failed(&f, "ipc")), "桥失败沿用上一份");
+        assert!(
+            !connect_shown(&failed(&unconfigured, "ipc")),
+            "没配过的桥失败仍不露"
+        );
+        let started = TwitchAuthReply {
+            client_id_configured: true,
+            ..waiting(Some("ABCD"), Some(60))
+        };
+        assert!(connect_shown(&absorb(&f, A::Start, &started, 0.0)));
+        assert!(
+            !connect_shown(&absorb(&f, A::Status, &reply(true, P::Idle), 0.0)),
+            "下一份回包说没配：收起"
         );
     }
 
