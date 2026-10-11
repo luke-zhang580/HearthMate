@@ -928,8 +928,10 @@ fn run_backup_with(
 ) -> BackupDataReply {
     let now = crate::logging::now_ms();
     let iso = crate::logging::iso_ms(now);
+    // 审阅 A03：缺省含回放片段；设置页「备份不含回放」开关接线时改传 `backup_trees(false)`
+    let trees = hm_data::fs::backup::backup_trees(true);
     match hm_data::fs::backup::publish_backup(
-        parent, user_data, version, &iso, now, "", true, copy_files,
+        parent, user_data, version, &iso, now, "", trees, copy_files,
     ) {
         Ok((dir, copied)) => BackupDataReply::published(dir.to_string_lossy().into_owned(), copied),
         Err(e) => {
@@ -1771,7 +1773,8 @@ mod tests {
         for name in &copied {
             assert!(
                 hm_data::fs::backup::BACKUP_USER_DATA_FILES.contains(name)
-                    || name.starts_with("skins/"),
+                    || name.starts_with("skins/")
+                    || name.starts_with("replays/"),
                 "{name} 不在备份白名单里"
             );
         }
@@ -1981,7 +1984,7 @@ mod tests {
         std::fs::create_dir_all(&ud).expect("mkdir");
         std::fs::create_dir_all(&bk).expect("mkdir");
         std::fs::write(ud.join("arena.json"), "{\"current\":true}").expect("写当前");
-        std::fs::write(bk.join("arena.json"), "{\"restored\":true}").expect("写备份");
+        std::fs::write(bk.join("arena.json"), "{\"runs\":[],\"restored\":true}").expect("写备份");
         let out = restore_staged(&bk, &ud);
         assert_eq!(out["ok"], json!(true), "{out}");
         assert_eq!(out["restored"], json!(["arena.json"]));
@@ -1998,7 +2001,7 @@ mod tests {
         ));
         assert_eq!(
             std::fs::read_to_string(ud.join("arena.json")).expect("读"),
-            "{\"restored\":true}"
+            "{\"runs\":[],\"restored\":true}"
         );
         // 空目录：不暂存、不重启
         let empty = root.path().join("empty");
@@ -2345,7 +2348,7 @@ mod tests {
         let bk = root.path().join("backup");
         std::fs::create_dir_all(&ud).expect("mkdir");
         std::fs::create_dir_all(&bk).expect("mkdir");
-        std::fs::write(bk.join("arena.json"), "{}").expect("写备份");
+        std::fs::write(bk.join("arena.json"), "{\"runs\":[]}").expect("写备份");
         let staged = super::restore_backup_blocking(&bk, &ud);
         assert_eq!(
             wire_text(&staged),

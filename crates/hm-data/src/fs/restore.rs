@@ -32,9 +32,15 @@
 //! 备份里有快照却没有 WAL 时，userData 里现存的 WAL 属于**当前**数据，留着就会被重放进
 //! 刚恢复的快照——所以一并挪进回滚目录（`displaced`）。
 //!
-//! 整树资源（[`BACKUP_USER_DATA_TREES`]，即 `skins`：皮肤底图与命名预设）同样暂存、整树换入、
-//! 失败按同一套规则撤销（IR-C-11）：以前只换白名单文件，`settings.json` 回来了、它指向的
-//! `skins/<槽>/` 底图却没回来。备份里没有这棵树时现存的原样保留。
+//! 整树资源（[`BACKUP_USER_DATA_TREES`]：`skins` 皮肤底图与命名预设、`replays` 逐回合回放片段）
+//! 同样暂存、整树换入、失败按同一套规则撤销（IR-C-11）：以前只换白名单文件，`settings.json` 回来了、
+//! 它指向的 `skins/<槽>/` 底图却没回来；回放片段不进包时战绩回来了、回放全是 `notfound`（审阅 A03）。
+//! 备份里有这棵树就整树换入，**空目录也算**（备份那一刻确实没有回放：换入空目录，现存的进恢复前备份包）；
+//! 备份里根本没有这个目录时现存的原样保留（旧备份没有 `replays/`：现存片段按 `sourceKey` 索引、
+//! 对不上的只是孤儿，受片段保留上限约束，无害）。
+//!
+//! 战绩的待重投队列 `pending-matches.json` 同理（审阅 A02）：它是恢复前那一代战绩的待写记录，
+//! 启动重投会把它们写进刚恢复的另一代战绩；备份里有快照却没有它时一并挪走（随恢复前备份包留底）。
 //!
 //! 战绩归档同理（B4-04）：备份里有 `matches.json` 却没有 `matches.archive.jsonl`（旧备份 /
 //! 当时还没滚动过）时，现存归档里的记录在备份快照里多半仍在活动集——留着就是同一局两份，
@@ -51,6 +57,7 @@ use super::backup::{
     backup_copy_user_data_files, backup_copy_user_data_tree, backup_join, backups_dir,
     publish_backup, BACKUP_USER_DATA_FILES, BACKUP_USER_DATA_TREES,
 };
+use super::backup_verify::verify_staged_backup;
 use super::FsError;
 
 /// 暂存目录（相对 userData）。
@@ -72,10 +79,16 @@ const RESTORE_PREVIOUS_BACKUP_SUFFIX: &str = "-restore-previous";
 /// 启动时发现的换入残留 `.restore-rollback/` 被清掉前落成的备份包后缀（IR-C-02）。
 const RESTORE_ROLLBACK_BACKUP_SUFFIX: &str = "-restore-rollback";
 
-/// 快照 → 备份里缺了就要挪走的伴生文件（WAL / 归档）。
-const WAL_COMPANIONS: [(&str, &str); 3] = [
+/// 快照 → 备份里缺了就要挪走的伴生文件（WAL / 归档 / 待重投队列）。
+///
+/// `pending-matches.json`（审阅 A02）：启动时 `replay_pending_matches` 把它整份重投进战绩存储。
+/// 备份里有战绩快照却没有它（备份那一刻没有 spill 文件）时，现存的那份是**恢复前**这一代战绩的
+/// 待写记录——留着就会被重投进刚换入的另一代战绩。与 WAL 同一语义：挪进回滚目录，随
+/// `-pre-restore` 备份包留底（原队列可从那里找回）；备份里有它时照常换入。
+const WAL_COMPANIONS: [(&str, &str); 4] = [
     ("matches.json", "matches.json.wal"),
     ("matches.json", "matches.archive.jsonl"),
+    ("matches.json", "pending-matches.json"),
     ("decks.json", "decks.json.wal"),
 ];
 
@@ -141,7 +154,7 @@ pub struct RestoreMarker {
     pub phase: RestorePhase,
     /// 暂存目录里、要换进 userData 的文件名。
     pub files: Vec<String>,
-    /// 只挪走不换入的现存文件（快照恢复了、备份里却没有的 WAL）。
+    /// 只挪走不换入的现存文件（快照恢复了、备份里却没有的 WAL / 归档 / 待重投队列等）。
     #[serde(default)]
     pub displaced: Vec<String>,
     /// 已失败的换入次数（B4-08；旧标记没有这个字段 = 0）。
@@ -150,7 +163,7 @@ pub struct RestoreMarker {
     /// 上一次换入失败的原因。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
-    /// 整树换入的目录（`skins`，IR-C-11；旧标记没有这个字段 = 不换目录）。
+    /// 整树换入的目录（`skins` / `replays`，IR-C-11、审阅 A03；旧标记没有这个字段 = 不换目录）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trees: Vec<String>,
 }
@@ -277,8 +290,11 @@ fn write_marker(user_data: &Path, marker: &RestoreMarker) -> Result<(), FsError>
 /// 备份里一个白名单文件、一棵树都没有时返回空列表且不留标记。
 /// 已有的待换入恢复会被这一次替换（以最后一次用户操作为准）。
 ///
+/// 写标记前先校验暂存副本（审阅 A01，[`verify_staged_backup`]）：清单摘要 / 正文不通过返回
+/// [`FsError::BackupInvalid`]，不留标记、不留暂存——损坏或不完整的备份不会在下次启动被换入。
+///
 /// # Errors
-/// 复制或写标记失败；失败时暂存目录与标记都已清掉（userData 未动）。
+/// 复制、校验或写标记失败；失败时暂存目录与标记都已清掉（userData 未动）。
 pub fn stage_restore(
     names: &[&str],
     backup_dir: &Path,
@@ -290,13 +306,29 @@ pub fn stage_restore(
     let staged = (|| -> Result<Vec<String>, FsError> {
         let files = backup_copy_user_data_files(names, backup_dir, &staging)?;
         let mut trees = Vec::new();
+        let mut tree_files = Vec::new();
         for tree in BACKUP_USER_DATA_TREES {
-            if !backup_copy_user_data_tree(tree, backup_dir, &staging)?.is_empty() {
+            let copied = backup_copy_user_data_tree(tree, backup_dir, &staging)?;
+            // 审阅 A03：备份里有这棵树就整树换入，空目录也算（备份那一刻确实没有回放 / 皮肤，复制会建出
+            // 空目录）；备份里根本没有这个目录（旧备份）才保留现存的
+            if !copied.is_empty() || staging.join(tree).is_dir() {
                 trees.push(tree.to_string());
+                tree_files.extend(copied);
             }
         }
+        // A01：校验暂存副本（换入的就是这里验过的字节），不通过不写标记；
+        // 放在判空之前——清单列了文件、备份里却一个都没有，是「不完整」而不是「空」
+        let verdict = verify_staged_backup(backup_dir, &staging, names, &files, &tree_files)?;
         if files.is_empty() && trees.is_empty() {
             return Ok(Vec::new());
+        }
+        if verdict.legacy {
+            tracing::warn!("[restore] 备份没有清单摘要（旧版备份 / 无 entries）：只做了正文校验");
+        }
+        for (file, bad) in &verdict.skipped_lines {
+            tracing::warn!(
+                "[restore] {file} 有 {bad} 行无法解析，加载时会跳过（读取器逐行容错口径）"
+            );
         }
         let displaced = displaced_for(&files);
         write_marker(
@@ -492,7 +524,7 @@ fn publish_dir_as_backup(
     now_ms: i64,
 ) -> Result<Option<PathBuf>, FsError> {
     let names = files_in(dir);
-    // 整树（换入前的旧 `skins`，IR-C-11）一并进包
+    // 整树（换入前的旧 `skins` / `replays`，IR-C-11、审阅 A03）一并进包
     let has_trees = BACKUP_USER_DATA_TREES
         .iter()
         .any(|tree| dir.join(tree).is_dir());
@@ -507,7 +539,7 @@ fn publish_dir_as_backup(
         &iso_utc(now_ms),
         now_ms,
         suffix,
-        true,
+        &BACKUP_USER_DATA_TREES,
         |staging| backup_copy_user_data_files(&refs, dir, staging),
     )?;
     Ok(Some(pkg))
@@ -685,8 +717,8 @@ mod tests {
         write(&ud, "matches.json", "old-matches");
         write(&ud, "matches.json.wal", "old-wal");
         write(&ud, "settings.json", "old-settings");
-        write(&bk, "matches.json", "new-matches");
-        write(&bk, "decks.json", "new-decks");
+        write(&bk, "matches.json", r#"["new-matches"]"#);
+        write(&bk, "decks.json", r#"["new-decks"]"#);
         (root, ud, bk)
     }
 
@@ -702,7 +734,7 @@ mod tests {
         assert!(ud.join(RESTORE_MARKER_FILE).is_file(), "要留标记");
         assert_eq!(
             read(&ud.join(RESTORE_STAGING_DIR), "matches.json").as_deref(),
-            Some("new-matches")
+            Some(r#"["new-matches"]"#)
         );
     }
 
@@ -734,8 +766,11 @@ mod tests {
         };
         assert_eq!(files, vec!["matches.json", "decks.json"]);
         assert_eq!(displaced, vec!["matches.json.wal"]);
-        assert_eq!(read(&ud, "matches.json").as_deref(), Some("new-matches"));
-        assert_eq!(read(&ud, "decks.json").as_deref(), Some("new-decks"));
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some(r#"["new-matches"]"#)
+        );
+        assert_eq!(read(&ud, "decks.json").as_deref(), Some(r#"["new-decks"]"#));
         assert!(
             read(&ud, "matches.json.wal").is_none(),
             "旧 WAL 不得叠进恢复后的快照"
@@ -823,8 +858,11 @@ mod tests {
         else {
             panic!("应已换入");
         };
-        assert_eq!(read(&ud, "matches.json").as_deref(), Some("new-matches"));
-        assert_eq!(read(&ud, "decks.json").as_deref(), Some("new-decks"));
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some(r#"["new-matches"]"#)
+        );
+        assert_eq!(read(&ud, "decks.json").as_deref(), Some(r#"["new-decks"]"#));
         assert!(read(&ud, "matches.json.wal").is_none());
         assert_eq!(read(&prev, "matches.json").as_deref(), Some("old-matches"));
     }
@@ -862,7 +900,7 @@ mod tests {
         assert!(ud.join(RESTORE_MARKER_FILE).is_file(), "标记保留");
         assert_eq!(
             read(&staging, "matches.json").as_deref(),
-            Some("new-matches"),
+            Some(r#"["new-matches"]"#),
             "暂存保留"
         );
         // 下次启动：故障已消失
@@ -870,8 +908,11 @@ mod tests {
             apply_pending_restore(&ud).expect("重试"),
             RestoreOutcome::Applied { .. }
         ));
-        assert_eq!(read(&ud, "matches.json").as_deref(), Some("new-matches"));
-        assert_eq!(read(&ud, "decks.json").as_deref(), Some("new-decks"));
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some(r#"["new-matches"]"#)
+        );
+        assert_eq!(read(&ud, "decks.json").as_deref(), Some(r#"["new-decks"]"#));
     }
 
     /// IR-C-02：换入延期那次会话照常在旧数据上读写；下次换入成功时，被替换 / 挪走的现存文件
@@ -897,7 +938,10 @@ mod tests {
         else {
             panic!("应已换入");
         };
-        assert_eq!(read(&ud, "matches.json").as_deref(), Some("new-matches"));
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some(r#"["new-matches"]"#)
+        );
         let pkg = discover_backup_dirs(&ud)
             .into_iter()
             .find(|dir| read(dir, "matches.json").as_deref() == Some("session-matches"))
@@ -948,7 +992,7 @@ mod tests {
     #[test]
     fn skins_tree_is_staged_and_swapped_in() {
         let (_root, ud, bk) = fixture();
-        write(&bk, "settings.json", "new-settings");
+        write(&bk, "settings.json", r#"{"v":"new-settings"}"#);
         write(&bk.join("skins").join("a"), "bg.png", "new-bg");
         write(&ud.join("skins").join("a"), "bg.png", "old-bg");
         write(&ud.join("skins"), "index.json", "old-index");
@@ -972,7 +1016,10 @@ mod tests {
             read(&ud.join("skins"), "index.json").is_none(),
             "整树换入，旧树的文件不残留"
         );
-        assert_eq!(read(&ud, "settings.json").as_deref(), Some("new-settings"));
+        assert_eq!(
+            read(&ud, "settings.json").as_deref(),
+            Some(r#"{"v":"new-settings"}"#)
+        );
         assert_eq!(
             read(&previous_dir.join("skins").join("a"), "bg.png").as_deref(),
             Some("old-bg"),
@@ -1174,7 +1221,7 @@ mod tests {
         let root = tempfile::tempdir().expect("临时目录");
         let ud = root.path().join("userData");
         let bk = root.path().join("backup");
-        write(&bk, "settings.json", "new-settings");
+        write(&bk, "settings.json", r#"{"v":"new-settings"}"#);
         write(
             &ud,
             MATCH_CLEAR_JOURNAL_FILE,
@@ -1190,6 +1237,258 @@ mod tests {
         assert!(ud.join("matches.json.clear-restore-1").is_file());
     }
 
+    /// 审阅 A03：用真实的「备份」发布（带整树）出的包恢复到全新的空用户目录（换机 / 重装）：
+    /// 战绩快照与回放片段都回来。
+    #[test]
+    fn backup_with_replays_restores_into_an_empty_user_data() {
+        let root = tempfile::tempdir().expect("临时目录");
+        let src = root.path().join("old-machine");
+        write(&src, "matches.json", "src-matches");
+        write(&src.join("replays"), "a.log.gz", "gz-a");
+        let (pkg, copied) = publish_backup(
+            &backups_dir(&src),
+            &src,
+            "9.9.9",
+            "2026-10-11T00:00:00.000Z",
+            1,
+            "",
+            &BACKUP_USER_DATA_TREES,
+            |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, &src, staging),
+        )
+        .expect("备份");
+        assert!(copied.iter().any(|n| n == "replays/a.log.gz"), "{copied:?}");
+        let ud = root.path().join("new-machine");
+        fs::create_dir_all(&ud).expect("mkdir");
+        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &pkg, &ud).expect("暂存");
+        assert!(staged.iter().any(|n| n == "replays"), "{staged:?}");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("src-matches"));
+        assert_eq!(
+            read(&ud.join("replays"), "a.log.gz").as_deref(),
+            Some("gz-a"),
+            "回放片段随战绩回来"
+        );
+    }
+
+    /// 审阅 A03：备份带回放时整树换入，现存片段进 `-pre-restore` 包。
+    #[test]
+    fn replays_tree_is_swapped_in_and_the_old_one_kept_in_pre_restore() {
+        let (_root, ud, bk) = fixture();
+        write(&bk.join("replays"), "a.log.gz", "gz-a");
+        write(&ud.join("replays"), "b.log.gz", "gz-b");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        let RestoreOutcome::Applied {
+            files,
+            previous_dir,
+            ..
+        } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(files.iter().any(|f| f == "replays"), "{files:?}");
+        assert_eq!(
+            read(&ud.join("replays"), "a.log.gz").as_deref(),
+            Some("gz-a")
+        );
+        assert!(
+            read(&ud.join("replays"), "b.log.gz").is_none(),
+            "整树换入，旧片段不残留"
+        );
+        assert_eq!(
+            read(&previous_dir.join("replays"), "b.log.gz").as_deref(),
+            Some("gz-b"),
+            "旧片段进 pre-restore 包"
+        );
+    }
+
+    /// 审阅 A03：备份里有 `replays/` 但为空（备份那一刻确实没有回放）——发布时包里建出空目录，
+    /// 恢复时换入空目录，现存片段进 `-pre-restore` 包；与「备份里没有这个目录」（旧备份，保留现存）区分。
+    #[test]
+    fn empty_replays_dir_in_backup_swaps_in_an_empty_tree() {
+        let root = tempfile::tempdir().expect("临时目录");
+        let src = root.path().join("src");
+        write(&src, "matches.json", "src-matches");
+        fs::create_dir_all(src.join("replays")).expect("空回放目录");
+        let (pkg, copied) = publish_backup(
+            &backups_dir(&src),
+            &src,
+            "9.9.9",
+            "2026-10-11T00:00:00.000Z",
+            1,
+            "",
+            &BACKUP_USER_DATA_TREES,
+            |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, &src, staging),
+        )
+        .expect("备份");
+        assert!(
+            !copied.iter().any(|n| n.starts_with("replays")),
+            "{copied:?}"
+        );
+        assert!(pkg.join("replays").is_dir(), "包里建出空目录");
+        let ud = root.path().join("userData");
+        write(&ud, "matches.json", "old-matches");
+        write(&ud.join("replays"), "b.log.gz", "gz-b");
+        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &pkg, &ud).expect("暂存");
+        assert!(staged.iter().any(|n| n == "replays"), "{staged:?}");
+        let RestoreOutcome::Applied { previous_dir, .. } =
+            apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(ud.join("replays").is_dir());
+        assert!(
+            fs::read_dir(ud.join("replays"))
+                .expect("读目录")
+                .next()
+                .is_none(),
+            "换入的是空目录"
+        );
+        assert_eq!(
+            read(&previous_dir.join("replays"), "b.log.gz").as_deref(),
+            Some("gz-b"),
+            "现存片段进 pre-restore 包"
+        );
+    }
+
+    /// 审阅 A03：旧备份（没有 `replays/`）恢复后现存回放目录原样保留。
+    #[test]
+    fn restoring_a_backup_without_replays_keeps_current_replays() {
+        let (_root, ud, bk) = fixture();
+        write(&ud.join("replays"), "b.log.gz", "gz-b");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        let RestoreOutcome::Applied { files, .. } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(!files.iter().any(|f| f == "replays"), "{files:?}");
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("new-matches"));
+        assert_eq!(
+            read(&ud.join("replays"), "b.log.gz").as_deref(),
+            Some("gz-b")
+        );
+    }
+
+    const OLD_PENDING: &str = r#"{"v":1,"pending":[{"tag":"old"}],"failed":[]}"#;
+    const NEW_PENDING: &str = r#"{"v":1,"pending":[{"tag":"backup"}],"failed":[]}"#;
+
+    /// 审阅 A02：备份有战绩快照、没有待重投队列——现存队列是恢复前那一代的待写记录，
+    /// 挪进回滚目录并随 `-pre-restore` 包留底；换入后启动重投读到的是空队列。
+    #[test]
+    fn restoring_matches_without_pending_displaces_the_current_pending_spill() {
+        use crate::matches::pending::{PendingMatchSpill, PENDING_MATCHES_FILE};
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        write(&ud, "matches.json", "old-matches");
+        write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
+        write(&bk, "matches.json", "new-matches");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        assert_eq!(
+            read(&ud, PENDING_MATCHES_FILE).as_deref(),
+            Some(OLD_PENDING),
+            "暂存阶段不动 userData"
+        );
+        let RestoreOutcome::Applied {
+            displaced,
+            previous_dir,
+            ..
+        } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(
+            displaced.iter().any(|d| d == PENDING_MATCHES_FILE),
+            "现存待重投队列要挪走：{displaced:?}"
+        );
+        assert!(!ud.join(PENDING_MATCHES_FILE).exists());
+        let spill = PendingMatchSpill::new(
+            &ud.join(PENDING_MATCHES_FILE),
+            crate::clock::Clock::Fixed(1),
+        )
+        .read();
+        assert!(
+            spill.pending.is_empty() && spill.failed.is_empty() && spill.error.is_none(),
+            "启动重投读到空队列：{spill:?}"
+        );
+        assert!(
+            previous_dir
+                .to_string_lossy()
+                .ends_with(PRE_RESTORE_BACKUP_SUFFIX),
+            "{}",
+            previous_dir.display()
+        );
+        assert_eq!(
+            read(&previous_dir, PENDING_MATCHES_FILE).as_deref(),
+            Some(OLD_PENDING),
+            "原队列随恢复前备份包留底"
+        );
+        assert_eq!(
+            read(&previous_dir, "matches.json").as_deref(),
+            Some("old-matches")
+        );
+    }
+
+    /// 审阅 A02：备份里带着待重投队列时照常换入备份那份（现存的随 `-pre-restore` 包留底）。
+    #[test]
+    fn restoring_matches_with_pending_swaps_in_the_backup_spill() {
+        use crate::matches::pending::PENDING_MATCHES_FILE;
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        write(&ud, "matches.json", "old-matches");
+        write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
+        write(&bk, "matches.json", "new-matches");
+        write(&bk, PENDING_MATCHES_FILE, NEW_PENDING);
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        let RestoreOutcome::Applied {
+            files,
+            displaced,
+            previous_dir,
+        } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(files.iter().any(|f| f == PENDING_MATCHES_FILE), "{files:?}");
+        assert!(
+            !displaced.iter().any(|d| d == PENDING_MATCHES_FILE),
+            "换入的不算挪走：{displaced:?}"
+        );
+        assert_eq!(
+            read(&ud, PENDING_MATCHES_FILE).as_deref(),
+            Some(NEW_PENDING)
+        );
+        assert_eq!(
+            read(&previous_dir, PENDING_MATCHES_FILE).as_deref(),
+            Some(OLD_PENDING)
+        );
+    }
+
+    /// 审阅 A02：备份里没有战绩快照（只恢复设置）时，待重投队列属于现存战绩，原样留着。
+    #[test]
+    fn restoring_without_matches_keeps_the_pending_spill() {
+        use crate::matches::pending::PENDING_MATCHES_FILE;
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        write(&ud, "matches.json", "old-matches");
+        write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
+        write(&bk, "settings.json", "new-settings");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        let RestoreOutcome::Applied { displaced, .. } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(displaced.is_empty(), "{displaced:?}");
+        assert_eq!(
+            read(&ud, PENDING_MATCHES_FILE).as_deref(),
+            Some(OLD_PENDING)
+        );
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"));
+    }
+
     /// 标记损坏：丢弃，不动 userData。
     #[test]
     fn corrupt_marker_is_discarded() {
@@ -1202,5 +1501,278 @@ mod tests {
         ));
         assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"));
         assert!(!ud.join(RESTORE_STAGING_DIR).exists());
+    }
+
+    /* ───────────── 审阅 A01：恢复前校验（backup_verify） ───────────── */
+
+    use super::super::backup::BACKUP_MANIFEST_FORMAT;
+    use super::super::backup_verify::{verify_staged_backup, BackupDefect};
+
+    /// 递归列出目录下全部文件（相对路径 + 字节），用来断言「一个字节都不动」。
+    fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+            let Ok(entries) = fs::read_dir(dir) else {
+                return;
+            };
+            for e in entries.flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else {
+                    let rel = path.strip_prefix(root).expect("相对").to_string_lossy();
+                    out.push((rel.replace('\\', "/"), fs::read(&path).expect("读")));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(dir, dir, &mut out);
+        out.sort();
+        out
+    }
+
+    /// 用真实 `publish_backup` 把 `src` 发布成带清单的标准备份包。
+    fn published(root: &Path, src: &Path) -> PathBuf {
+        let (dir, _) = publish_backup(
+            &root.join("pkgs"),
+            src,
+            "9.9.9",
+            "2026-10-11T00:00:00.000Z",
+            1,
+            "",
+            true,
+            |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, src, staging),
+        )
+        .expect("发布");
+        dir
+    }
+
+    /// 当前数据合法（`matches.json` 为 `[]`），另有旧 `.restore-previous` 与一个恢复前备份包；
+    /// 备份源 `src` 全部合法（卡组库 WAL 带一行半行，读取器容忍）。
+    fn a01_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let src = root.path().join("src");
+        write(&ud, "matches.json", "[]");
+        write(&ud, "settings.json", r#"{"lang":"zh-CN"}"#);
+        write(
+            &ud.join(RESTORE_PREVIOUS_DIR),
+            "matches.json",
+            r#"["prev"]"#,
+        );
+        write(
+            &backups_dir(&ud).join("hearthmate-backup-2026-01-01T00-00-00-000Z-pre-restore"),
+            "matches.json",
+            r#"["pre"]"#,
+        );
+        write(&src, "matches.json", r#"[{"ts":1}]"#);
+        write(&src, "decks.json", "[]");
+        write(
+            &src,
+            "decks.json.wal",
+            "{\"op\":\"remove\",\"id\":\"d1\"}\n{\"op\":\"rem",
+        );
+        write(&src, "arena.json", r#"{"runs":[]}"#);
+        write(&src, "store-versions.json", r#"{"matches":1}"#);
+        write(&src.join("skins").join("a"), "bg.png", "png-bytes");
+        (root, ud, src)
+    }
+
+    /// 拒绝：返回校验错误，userData（含 `.restore-previous`、恢复前备份包）一个字节都不动，
+    /// 不留标记、不留暂存，下次启动也没有可换入的东西。
+    fn assert_rejected(bk: &Path, ud: &Path) -> BackupDefect {
+        let before = snapshot(ud);
+        let err = stage_restore(&BACKUP_USER_DATA_FILES, bk, ud).expect_err("应拒绝");
+        let FsError::BackupInvalid(defect) = err else {
+            panic!("应是校验失败而不是 IO：{err:?}");
+        };
+        assert_eq!(snapshot(ud), before, "userData 一个字节都不动");
+        assert!(!ud.join(RESTORE_MARKER_FILE).exists(), "不留标记");
+        assert!(!ud.join(RESTORE_STAGING_DIR).exists(), "不留暂存");
+        assert_eq!(
+            apply_pending_restore(ud).expect("换入"),
+            RestoreOutcome::Nothing
+        );
+        assert_eq!(read(ud, "matches.json").as_deref(), Some("[]"));
+        defect
+    }
+
+    /// 正常备份（真实 `publish_backup` 产出）：校验通过、暂存并换入。
+    #[test]
+    fn a01_published_backup_is_verified_and_applied() {
+        let (root, ud, src) = a01_fixture();
+        let bk = published(root.path(), &src);
+        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        assert!(staged.contains(&"decks.json.wal".to_string()), "{staged:?}");
+        assert!(staged.contains(&"skins".to_string()), "{staged:?}");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some(r#"[{"ts":1}]"#));
+    }
+
+    /// 复现：当前 `matches.json` 合法，备份里同名文件是 `{broken json`、清单长度与摘要也不符 → 拒绝。
+    #[test]
+    fn a01_broken_json_with_stale_manifest_is_rejected() {
+        let (root, ud, src) = a01_fixture();
+        let bk = published(root.path(), &src);
+        write(&bk, "matches.json", "{broken json");
+        let defect = assert_rejected(&bk, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Mismatch { file, .. } if file == "matches.json"),
+            "{defect:?}"
+        );
+    }
+
+    /// 截断 JSON，清单与之配套（发布时就是坏的）→ 正文校验拒绝。
+    #[test]
+    fn a01_truncated_json_is_rejected() {
+        let (root, ud, src) = a01_fixture();
+        write(&src, "matches.json", r#"[{"ts":1"#);
+        let bk = published(root.path(), &src);
+        let defect = assert_rejected(&bk, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Body { file, .. } if file == "matches.json"),
+            "{defect:?}"
+        );
+    }
+
+    /// 字节数相同、sha256 不符（白名单文件与整树文件都核）→ 拒绝。
+    #[test]
+    fn a01_digest_mismatch_is_rejected() {
+        let (root, ud, src) = a01_fixture();
+        let bk = published(root.path(), &src);
+        write(&bk, "decks.json", "{}");
+        let defect = assert_rejected(&bk, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Mismatch { file, .. } if file == "decks.json"),
+            "{defect:?}"
+        );
+        write(&bk, "decks.json", "[]");
+        write(&bk.join("skins").join("a"), "bg.png", "PNG-BYTES");
+        let defect = assert_rejected(&bk, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Mismatch { file, .. } if file == "skins/a/bg.png"),
+            "{defect:?}"
+        );
+    }
+
+    /// 清单列出、备份里缺失 → 拒绝。
+    #[test]
+    fn a01_listed_but_missing_file_is_rejected() {
+        let (root, ud, src) = a01_fixture();
+        let bk = published(root.path(), &src);
+        fs::remove_file(bk.join("decks.json")).expect("删");
+        let defect = assert_rejected(&bk, &ud);
+        assert_eq!(
+            defect,
+            BackupDefect::Missing {
+                file: "decks.json".to_string()
+            }
+        );
+    }
+
+    /// 清单 `format` 不认识 / 缺失 → 拒绝。
+    #[test]
+    fn a01_unknown_manifest_format_is_rejected() {
+        let (root, ud, src) = a01_fixture();
+        let bk = published(root.path(), &src);
+        let path = bk.join("manifest.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).expect("读清单")).expect("清单是 JSON");
+        manifest["format"] = serde_json::json!(BACKUP_MANIFEST_FORMAT + 1);
+        fs::write(&path, manifest.to_string()).expect("写");
+        let defect = assert_rejected(&bk, &ud);
+        assert!(
+            matches!(defect, BackupDefect::Manifest { .. }),
+            "{defect:?}"
+        );
+        manifest.as_object_mut().expect("对象").remove("format");
+        fs::write(&path, manifest.to_string()).expect("写");
+        let defect = assert_rejected(&bk, &ud);
+        assert!(
+            matches!(defect, BackupDefect::Manifest { .. }),
+            "{defect:?}"
+        );
+    }
+
+    /// format=2 有清单、无 entries（`backup_manifest_json(.., None)` 允许的形态）且正文合法 → 按无摘要通过。
+    #[test]
+    fn a01_manifest_without_entries_takes_the_legacy_path() {
+        let (root, ud, src) = a01_fixture();
+        let bk = published(root.path(), &src);
+        let path = bk.join("manifest.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).expect("读清单")).expect("清单是 JSON");
+        manifest.as_object_mut().expect("对象").remove("entries");
+        fs::write(&path, manifest.to_string()).expect("写");
+        let names = vec!["matches.json".to_string(), "decks.json".to_string()];
+        let verdict = verify_staged_backup(&bk, &bk, &BACKUP_USER_DATA_FILES, &names, &[])
+            .expect("无摘要也通过");
+        assert!(verdict.legacy);
+        assert_eq!(verdict.digests_checked, 0);
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+    }
+
+    /// 无清单旧备份：正文合法通过（结论标 legacy、记下 WAL 跳过的坏行）；正文坏 / 顶层类型不对拒绝。
+    #[test]
+    fn a01_legacy_backup_checks_bodies_only() {
+        let (_root, ud, src) = a01_fixture();
+        let names: Vec<String> = ["matches.json", "decks.json", "decks.json.wal"]
+            .map(str::to_string)
+            .to_vec();
+        let verdict = verify_staged_backup(&src, &src, &BACKUP_USER_DATA_FILES, &names, &[])
+            .expect("旧备份正文合法");
+        assert!(verdict.legacy);
+        assert_eq!(
+            verdict.skipped_lines,
+            vec![("decks.json.wal".to_string(), 1)]
+        );
+        write(&src, "decks.json", r#"[{"id":"#);
+        let defect = assert_rejected(&src, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Body { file, .. } if file == "decks.json"),
+            "{defect:?}"
+        );
+        write(&src, "decks.json", "[]");
+        write(&src, "matches.json", "{}");
+        let defect = assert_rejected(&src, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Body { file, .. } if file == "matches.json"),
+            "顶层应是数组：{defect:?}"
+        );
+    }
+
+    /// WAL 有字节却没有一行合法记录 → 拒绝（不能当空数据恢复成功）。
+    #[test]
+    fn a01_wal_without_any_valid_record_is_rejected() {
+        let (_root, ud, src) = a01_fixture();
+        write(&src, "decks.json.wal", "garbage\n{\"op\":\"rem");
+        let defect = assert_rejected(&src, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Body { file, .. } if file == "decks.json.wal"),
+            "{defect:?}"
+        );
+    }
+
+    /// `store-versions.json` 记的版本高于本构建 → 拒绝（来自更新版本）。
+    #[test]
+    fn a01_store_versions_from_newer_build_is_rejected() {
+        let (_root, ud, src) = a01_fixture();
+        let spec = &super::super::store_versions::VERSIONED_STORES[0];
+        write(
+            &src,
+            "store-versions.json",
+            &format!(r#"{{"{}":{}}}"#, spec.key, spec.current + 1),
+        );
+        let defect = assert_rejected(&src, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Future { store, .. } if store == spec.key),
+            "{defect:?}"
+        );
     }
 }

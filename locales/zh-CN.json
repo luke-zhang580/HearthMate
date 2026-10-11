@@ -1406,7 +1406,7 @@
   "settings.expertActive.hint": "有 {n} 项专家设置正在生效：{names}",
   "settings.expertActive.hint.one": "有 {n} 项专家设置正在生效：{names}",
   "settings.expertActive.view": "查看",
-  "settings.dataBackupHint": "备份存到数据目录下的 backups 文件夹；恢复前会先确认，随后自动重启",
+  "settings.dataBackupHint": "备份（含战绩、设置与回放片段）存到数据目录下的 backups 文件夹；恢复前会先确认，随后自动重启",
   "settings.modules.deckPanel": "卡组面板",
   "settings.modules.oppBg": "对手与战棋",
   "settings.counterTone.turn": "回合",

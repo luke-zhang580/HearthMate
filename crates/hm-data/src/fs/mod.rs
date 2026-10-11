@@ -1,17 +1,19 @@
 //! 原子写 + 安全读 + `.corrupt-<ts>` 备份口径 + 备份/恢复白名单（TS `archive/electron-ts:src/main/fsSafe.ts`）。
 //!
-//! 五个子模块各管一段：
+//! 六个子模块各管一段：
 //!
 //! | 子模块 | 管什么 | TS 对应 |
 //! | --- | --- | --- |
 //! | [`atomic`] | 原子写、fsync 档位、rename 退避、临时文件清理、带重试的读 | `writeFileAtomic*` / `cleanupStaleTempFiles` / `readTextFileWithRetry` |
 //! | [`safe_json`] | 安全读 JSON、损坏三态、`.corrupt-<ts>` 备份与轮转 | `readJson*Safe` / `backupCorrupt` / `copyCorrupt` / `pruneCorruptBackups` |
 //! | [`backup`] | 备份包白名单、清单、目录名、恢复入口 | `BACKUP_USER_DATA_FILES` / `backup*` / `restoreUserDataFiles` / `listCorruptBackups` |
+//! | [`backup_verify`] | 恢复前校验备份包：清单摘要 + 正文（审阅 A01） | —（Electron 版不校验） |
 //! | [`restore`] | 恢复备份的两段式换入：暂存 + 标记，下次启动 store 打开前原子换入（CR-44） | —（Electron 版直接覆盖） |
 //! | [`store_versions`] | 旁路版本文件 `store-versions.json` 与带版本的向前迁移（D-2） | —（Electron 版无版本） |
 
 pub mod atomic;
 pub mod backup;
+pub mod backup_verify;
 pub mod restore;
 pub mod safe_json;
 pub mod store_versions;
@@ -56,6 +58,10 @@ pub enum FsError {
         /// 出问题的路径。
         path: PathBuf,
     },
+    /// 备份包没通过恢复前校验（审阅 A01）：损坏 / 不完整 / 与清单不配套 / 来自更新版本。
+    /// 只防损坏与不配套，不是来源认证（见 [`backup_verify`] 模块头）。
+    #[error("备份校验未通过：{0}")]
+    BackupInvalid(backup_verify::BackupDefect),
     /// 用户目录下的相对路径越界（`..` / 绝对路径 / 逃出根）。
     #[error("路径越出 userData：{rel}")]
     EscapesUserData {
