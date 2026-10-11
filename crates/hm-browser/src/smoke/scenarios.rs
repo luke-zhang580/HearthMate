@@ -43,14 +43,21 @@ fn class(i: usize) -> &'static str {
 }
 
 /// 战绩：MAGE 126 胜 34 负（≥100 胜的职业桶），其余职业各 6 胜 4 负（凑 >150 行可滚动）。
+///
+/// 来源键按全局序号 `seq` 编（审阅 A11）：胜、负两个循环的 `i` 都从 0 起，旧写法 `smoke-{my}-{opp}-{i}` 让 260 条只剩
+/// 186 个不同键（真实存储按来源键去重，界面的展开 / 回放状态又按键索引，一次点击会连带另一行）。`i` 仍只决定 ts / 回合 /
+/// 时长 / 对手名 / 先后手，所以首键仍是 `smoke-MAGE-MAGE-0`，时间戳与统计分布不变。
 fn build_matches(now: i64) -> J {
     let mut records = Vec::new();
     let mut ts = now - 1000 * 60 * 60 * 24 * 90;
+    let mut seq = 0_usize;
     let mut push = |my: &str, opp: &str, result: &str, i: i64| {
         ts += 1000 * 60 * (37 + (i % 11));
+        let key = format!("smoke-{my}-{opp}-{seq}");
+        seq += 1;
         records.push(jobj! {
             "ts" => ts,
-            "sourceKey" => format!("smoke-{my}-{opp}-{i}"),
+            "sourceKey" => key,
             "gameType" => "GT_RANKED",
             "formatType" => "FT_STANDARD",
             "myClass" => my,
@@ -395,6 +402,48 @@ fn build_arena_runs(now: i64) -> J {
         "losses" => 3,
         "score" => 55.2,
     }])
+}
+
+/// 竞态回归（审阅 A04 / A06）R2 成功回包里的文字战报（[`super::wmain`] 据此认出页面停在 R2 的结果上）。
+pub(super) const RACE_REPLAY_REPORT: &str = "smoke-replay-R2-success";
+
+/// 竞态回归（审阅 A04 / A06）：单条带来源键、无笔记的天梯战绩——缩到一行，展开 / 笔记 / 回放只对应这一行，排除多行
+/// 夹具键冲突的干扰（同审阅实验）。来源键是回放按钮的前提（detail.rs 只给带来源键的战绩挂）。
+fn build_race_match(now: i64) -> J {
+    J::Arr(vec![jobj! {
+        "ts" => now - 2 * HOUR,
+        "sourceKey" => "smoke-race-0",
+        "gameType" => "GT_RANKED",
+        "formatType" => "FT_STANDARD",
+        "myClass" => "MAGE",
+        "oppClass" => "WARRIOR",
+        "myName" => "Player",
+        "oppName" => "Opp0",
+        "result" => "WON",
+        "turns" => 9,
+        "durationSec" => 480,
+        "coinPlay" => "coin",
+    }])
+}
+
+/// `get-deck-stats` 的成功回包（契约同替身的缺省处理函数，只换胜负 / 胜率与 listKey）。
+fn deck_stats_reply(list_key: &str, w: i64, l: i64, rate: i64) -> J {
+    jobj! {
+        "ok" => true,
+        "error" => J::Null,
+        "stats" => jobj! {
+            "scope" => "active",
+            "activeLimit" => 2000,
+            "listKey" => list_key,
+            "w" => w,
+            "l" => l,
+            "tied" => 0,
+            "total" => w + l,
+            "rate" => rate,
+            "byOpp" => J::obj(),
+            "byNameCount" => 0,
+        },
+    }
 }
 
 /// 卡组库长短名混排。
@@ -747,6 +796,7 @@ fn locale_file(lang: &str) -> &'static str {
 /// | settings-normal | skin-write-fail | skin-refusals | skin-pick-cancel（A10 W-main）
 /// | schema-fail | skin-write-fail-custom | skin-refusals-more（R15b1-X2，A10-W-11 起）
 /// | twitch-unconfigured | twitch-configured（r15d d-twitch，A10-W-31）
+/// | matches-note-race | decklib-stats-race | matches-replay-race（审阅 A04 ~ A06 竞态回归，AUDIT-A04 ~ 06）
 /// | ovl-constructed | ovl-mulligan | ovl-waiting（悬浮层）。`settings` 只作用于悬浮层场景。
 pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
     let i18n = load_json(repo, locale_file(lang))?;
@@ -968,6 +1018,55 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             sc.set("twitchClientId", true);
             sc
         }
+        // 审阅 A04 ~ A06 竞态回归（见 [`super::wmain`] 的 AUDIT-A04 起）：夹具缩到单条战绩 / 单套卡组，回包由替身的
+        // 按调用排队脚本（`script`）控制先后——hold 的那次调用压到用例 `__HM_RELEASE__(cmd, n)` 才回
+        "matches-note-race" => {
+            let mut sc = jobj! { "label" => "main", "state" => state, "matches" => build_race_match(now), "archived" => J::Arr(vec![]) };
+            // 第 0 次（笔记 A）宿主回 false = 保存失败；第 1 次（笔记 B）回 true = 成功。两次都压住，由用例决定先回 B
+            sc.set(
+                "script",
+                jobj! { "set_match_note" => J::Arr(vec![
+                    jobj! { "hold" => true, "reply" => false },
+                    jobj! { "hold" => true, "reply" => true },
+                ]) },
+            );
+            sc
+        }
+        "matches-replay-race" => {
+            let mut sc = jobj! { "label" => "main", "state" => state, "matches" => build_race_match(now), "archived" => J::Arr(vec![]) };
+            // 第 0 次打开（R1）回 io 失败，第 1 次打开（R2）回带战报的成功；两次都压住，由用例决定先回 R2
+            let ok = jobj! {
+                "ok" => true,
+                "error" => J::Null,
+                "replay" => jobj! {
+                    "bgMode" => false,
+                    "turns" => J::Arr(vec![]),
+                    "lines" => 1,
+                    "report" => J::Arr(vec![J::from(RACE_REPLAY_REPORT)]),
+                },
+            };
+            sc.set(
+                "script",
+                jobj! { "get_match_replay" => J::Arr(vec![
+                    jobj! { "hold" => true, "reply" => jobj! { "ok" => false, "error" => "io" } },
+                    jobj! { "hold" => true, "reply" => ok },
+                ]) },
+            );
+            sc
+        }
+        "decklib-stats-race" => {
+            // 样例帧的 matchesRevision 是 42：第 0 次统计（修订 42）压住、放行时回空统计；之后（修订 43 的补取）回 7-3
+            let mut sc = wrap("main", expert(&state));
+            sc.set("deckLib", J::Arr(vec![build_deck_lib(now).idx(0).clone()]));
+            sc.set(
+                "script",
+                jobj! { "get_deck_stats" => J::Arr(vec![
+                    jobj! { "hold" => true, "reply" => deck_stats_reply("smoke-rev42", 0, 0, 0) },
+                    jobj! { "reply" => deck_stats_reply("smoke-rev43", 7, 3, 70) },
+                ]) },
+            );
+            sc
+        }
         other => return Err(format!("unknown scenario: {other}")),
     };
     Ok(sc)
@@ -1004,6 +1103,117 @@ mod tests {
             first.ends_with(r#""durationSec":300,"coinPlay":"coin"}"#),
             "{first}"
         );
+    }
+
+    /// 替身 `recKey` 的口径（`tauri-mock.js`）：有来源键记 `source:<key>`，否则 `ts:<ts>`。
+    fn record_keys(matches: &J) -> Vec<String> {
+        matches
+            .items()
+            .iter()
+            .map(|m| match m.get("sourceKey").as_str() {
+                Some(k) if !k.is_empty() => format!("source:{k}"),
+                _ => format!("ts:{}", m.get("ts").js_string()),
+            })
+            .collect()
+    }
+
+    fn deck_ids(decks: &J) -> Vec<String> {
+        decks
+            .items()
+            .iter()
+            .map(|d| d.get("id").js_string())
+            .collect()
+    }
+
+    fn assert_unique(what: &str, keys: &[String]) {
+        let mut seen = std::collections::HashSet::new();
+        let dup: Vec<&str> = keys
+            .iter()
+            .map(String::as_str)
+            .filter(|k| !seen.insert(*k))
+            .collect();
+        assert!(dup.is_empty(), "{what}：{} 个重复键 {dup:?}", dup.len());
+    }
+
+    /// 审阅 A11：正向夹具的来源键 / 卡组 id 全局唯一（真实存储按来源键去重）。修键不许带动条数、时间序与胜负分布。
+    #[test]
+    fn fixture_source_keys_and_deck_ids_are_unique() {
+        let m = build_matches(NOW);
+        assert_unique("build_matches", &record_keys(&m));
+        assert_eq!(m.len(), 260);
+        let won = m
+            .items()
+            .iter()
+            .filter(|r| r.get("result").as_str() == Some("WON"))
+            .count();
+        assert_eq!((won, m.len() - won), (126 + 9 * 6, 34 + 9 * 4));
+        let ts: Vec<f64> = m.items().iter().map(|r| r.get("ts").num()).collect();
+        assert!(ts.windows(2).all(|w| w[0] < w[1]), "ts 须严格递增");
+        assert_eq!(
+            m.idx(259).get("sourceKey").as_str(),
+            Some("smoke-DEATHKNIGHT-MAGE-259")
+        );
+        assert_unique("build_bg_matches", &record_keys(&build_bg_matches(NOW)));
+        assert_unique(
+            "build_mixed_matches",
+            &record_keys(&build_mixed_matches(NOW)),
+        );
+        assert_unique("build_deck_lib", &deck_ids(&build_deck_lib(NOW)));
+        assert_unique("build_race_match", &record_keys(&build_race_match(NOW)));
+    }
+
+    /// 带战绩 / 卡组库的主窗场景整体也不许有重复键（替身 `get_match_page` 遇重复 recordKey 会抛错，这里在单测里先拦）。
+    #[test]
+    fn main_scenarios_have_unique_record_keys() {
+        for name in [
+            "matches-table",
+            "matches-export",
+            "matches-bg",
+            "matches-mixed",
+            "decklib-long",
+            "matches-note-race",
+            "matches-replay-race",
+            "decklib-stats-race",
+        ] {
+            let sc = scenario(name, &repo(), "zh-CN", &J::obj()).unwrap();
+            let mut keys = record_keys(sc.get("matches"));
+            keys.extend(record_keys(sc.get("archived")));
+            assert_unique(name, &keys);
+            assert_unique(name, &deck_ids(sc.get("deckLib")));
+        }
+    }
+
+    /// 审阅 A04 ~ A06 竞态场景：单条战绩 / 单套卡组，回包脚本的先后约定与 [`super::super::wmain`] 的用例一致。
+    #[test]
+    fn race_scenarios_script_the_out_of_order_replies() {
+        let repo = repo();
+        let note = scenario("matches-note-race", &repo, "zh-CN", &J::obj()).unwrap();
+        assert_eq!(note.get("matches").len(), 1);
+        let steps = note.at(&["script", "set_match_note"]).items();
+        assert_eq!(steps.len(), 2);
+        assert!(steps.iter().all(|s| s.get("hold").truthy()));
+        assert_eq!(steps[0].get("reply"), &J::Bool(false));
+        assert_eq!(steps[1].get("reply"), &J::Bool(true));
+
+        let replay = scenario("matches-replay-race", &repo, "zh-CN", &J::obj()).unwrap();
+        assert_eq!(replay.get("matches").len(), 1);
+        let steps = replay.at(&["script", "get_match_replay"]).items();
+        assert_eq!(steps.len(), 2);
+        assert!(steps.iter().all(|s| s.get("hold").truthy()));
+        assert_eq!(steps[0].at(&["reply", "error"]).as_str(), Some("io"));
+        assert_eq!(
+            steps[1].at(&["reply", "replay", "report"]).idx(0).as_str(),
+            Some(RACE_REPLAY_REPORT)
+        );
+
+        let stats = scenario("decklib-stats-race", &repo, "zh-CN", &J::obj()).unwrap();
+        assert_eq!(stats.get("deckLib").len(), 1);
+        assert_eq!(stats.at(&["state", "matchesRevision"]).num(), 42.0);
+        let steps = stats.at(&["script", "get_deck_stats"]).items();
+        assert_eq!(steps.len(), 2);
+        assert!(steps[0].get("hold").truthy() && !steps[1].get("hold").truthy());
+        assert_eq!(steps[0].at(&["reply", "stats", "total"]).num(), 0.0);
+        assert_eq!(steps[1].at(&["reply", "stats", "total"]).num(), 10.0);
     }
 
     fn repo() -> std::path::PathBuf {

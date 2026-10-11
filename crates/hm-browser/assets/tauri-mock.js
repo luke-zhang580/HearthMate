@@ -15,7 +15,8 @@
  * 留空即可，`search_cards` / `decode_deck` / `get_card_details` 在空表下也不会抛错。
  *
  * 前置：window.__HM_SCENARIO__ = { label, state, matches, archived, deckLib, analyses,
- *        arenaRuns, aboutInfo, exportPath, settingsUiSchema, fail: {cmd: 'reject'|value} }
+ *        arenaRuns, aboutInfo, exportPath, settingsUiSchema, fail: {cmd: 'reject'|value},
+ *        script: {cmd: [{ms, hold, fail, reply}, …]} }（script 见 invoke 前的「按调用排队的脚本」）
  * r13 w3-switch：同一份替身也驱动 WASM 主窗（hm-ui 的 bridge.rs 同一套命令名 / 具名参数；没有 core.Channel 时
  * 回落三个事件）。hm-ui 按契约类型严格解码回包，所以回包要合契约形状（如 coinPlay 只认 coin / play），
  * 战绩摘要另附宿主派生的 barRows / bgStats（见 summary()）。
@@ -25,7 +26,8 @@
  * 命令名 = 通道名 kebab → snake（ipcCommandName），参数 = IPC_ARG_NAMES 的具名对象
  * （见 crates/hm-app/src/ipc/mod.rs 头注释、crates/hm-ui/src/bridge.rs）。
  *
- * 调试钩子：window.__HM_CALLS__（调用记录）、window.__HM_MOCK__.emit / pushState / patchState。
+ * 调试钩子：window.__HM_CALLS__（调用记录）、window.__HM_MOCK__.emit / pushState / patchState，
+ * 竞态控制：window.__HM_SCRIPT__（按调用排队的回包脚本）/ __HM_HELD__ / __HM_RELEASE__(cmd, n)。
  */
 (() => {
   'use strict';
@@ -67,9 +69,17 @@
     emit('state', state);
   }
 
+  /* 宿主推一帧只改几个顶层字段的新状态（seq 递增）：如推战绩修订 `patchState({ matchesRevision: 43 })`。 */
+  function patchState(patch) {
+    state = { ...state, ...(patch || {}) };
+    pushState();
+    return state.seq;
+  }
+
   window.__HM_MOCK__ = {
     emit,
     pushState,
+    patchState,
     getState: () => state,
   };
 
@@ -260,8 +270,20 @@
     s.bgStats = s.bg.games > 0 ? { solo: bgBucketStats(s.bg) } : {};
     return s;
   }
+  /* 审阅 A11：真实存储按来源键去重，记录键（recordKey）在一次分页结果里必然唯一；界面的展开 / 回放状态按键索引，
+     重复键会让一次点击连带另一行。正向场景里出现重复键当场抛错（经 invoke 变成拒绝的 Promise，战绩页走失败态，
+     冒烟断言随之红），不让它静默制造假缺陷或掩盖真缺陷。 */
+  function assertUniqueKeys(recs) {
+    const seen = new Set();
+    for (const r of recs) {
+      const k = recKey(r);
+      if (seen.has(k)) throw new Error(`mock: duplicate recordKey ${k}（场景夹具的来源键须全局唯一）`);
+      seen.add(k);
+    }
+  }
   function matchPage(q = {}) {
     const recs = filterRecords(q).slice().reverse();
+    assertUniqueKeys(recs);
     const total = recs.length;
     const limit = Math.min(1000, Math.max(1, q.limit || 500));
     let end = Math.max(0, total - Math.max(0, q.offset || 0));
@@ -392,10 +414,11 @@
     }),
   };
 
-  function invoke(cmd, args) {
-    calls.push({ cmd, args: clone(args), t: Math.round(performance.now()) });
-    const fail =
-      SC.fail && Object.prototype.hasOwnProperty.call(SC.fail, cmd) ? SC.fail[cmd] : undefined;
+  const hasOwn = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
+
+  /* 现有行为：SC.fail[cmd] 优先（'reject' → 拒绝，其它值 → 固定回包），否则走处理函数，没有处理函数按未知命令拒绝。 */
+  function baseReply(cmd, args) {
+    const fail = hasOwn(SC.fail, cmd) ? SC.fail[cmd] : undefined;
     if (fail === 'reject') return Promise.reject(new Error(`mock: ${cmd} rejected`));
     if (fail !== undefined) return Promise.resolve(clone(fail));
     const h = handlers[cmd];
@@ -405,6 +428,61 @@
     } catch (err) {
       return Promise.reject(err);
     }
+  }
+
+  /* ───────── 按调用排队的脚本（审阅 A04–A06 竞态回归，见 hm-browser smoke/wmain.rs 的 AUDIT-A0x） ─────────
+     window.__HM_SCRIPT__[cmd] = [{ ms, hold, fail, reply }, …]：该命令第 n 次调用（从 0 数，开页起的全部调用都计数，
+     含脚本装上之前的）取第 n 项；取完或该命令没有脚本时回落现有行为（baseReply）。每项字段都可省：
+       fail   同 SC.fail：'reject' → 拒绝；其它值 → 当作回包（不调处理函数）
+       reply  固定回包（不调处理函数）；fail / reply 都没给时按现有行为在调用那一刻算回包
+       hold   true：回包压住，直到 __HM_RELEASE__(cmd, n) 放行，用来精确控制几个回包的先后到达
+       ms     （放行后）回包落定前再等的毫秒数
+     场景可经 SC.script 预置（开页即生效），页内也可直接改 window.__HM_SCRIPT__。调用记录（__HM_CALLS__）照旧在发出
+     那一刻记。window.__HM_HELD__：压住未放行的调用（键 `${cmd}#${n}`）；__HM_RELEASE__(cmd, n) 放行一条，返回是否放行了
+     （第 n 次调用还没发出或已放行过时回 false，调用方先等调用发出再放行）。 */
+  window.__HM_SCRIPT__ = clone(SC.script) || {};
+  const callCount = {};
+  const held = {};
+  window.__HM_HELD__ = held;
+  window.__HM_RELEASE__ = (cmd, n) => {
+    const k = `${cmd}#${n}`;
+    const go = held[k];
+    if (!go) return false;
+    delete held[k];
+    go();
+    return true;
+  };
+  function scriptedReply(cmd, args, step) {
+    if (hasOwn(step, 'fail')) {
+      return step.fail === 'reject'
+        ? Promise.reject(new Error(`mock: ${cmd} rejected (script)`))
+        : Promise.resolve(clone(step.fail));
+    }
+    if (hasOwn(step, 'reply')) return Promise.resolve(clone(step.reply));
+    return baseReply(cmd, args);
+  }
+
+  function invoke(cmd, args) {
+    calls.push({ cmd, args: clone(args), t: Math.round(performance.now()) });
+    const n = callCount[cmd] || 0;
+    callCount[cmd] = n + 1;
+    const queue = window.__HM_SCRIPT__ && window.__HM_SCRIPT__[cmd];
+    const step = Array.isArray(queue) ? queue[n] : undefined;
+    if (!step || typeof step !== 'object') return baseReply(cmd, args);
+    const p = scriptedReply(cmd, args, step);
+    const gate = step.hold
+      ? new Promise((go) => {
+          held[`${cmd}#${n}`] = go;
+        })
+      : Promise.resolve();
+    const ms = Number(step.ms) || 0;
+    const wait = () =>
+      gate.then(() => (ms > 0 ? new Promise((ok) => setTimeout(ok, ms)) : undefined));
+    // 失败也照样压住 / 延迟后再交回（p 的拒绝在这里当场接住，不会先冒成 unhandledrejection）
+    return p.then(
+      (v) => wait().then(() => v),
+      (e) => wait().then(() => Promise.reject(e)),
+    );
   }
 
   function convertFileSrc(filePath, protocol) {
