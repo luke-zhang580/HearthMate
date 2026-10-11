@@ -1145,7 +1145,7 @@ mod tests {
 
     /// IR-D-17 接线守卫：`skin-remove-image` / `skin-preset-select` / `skin-preset-delete` 在 invoke
     /// 包装层领号，命令体先认领（被 ACL 拒掉的也认领）再按到达序写；不得再走「此刻到达」的
-    /// `ctx.write_settings(`。指纹取的参数名必须与渲染层登记面（`tauri/api.ts` 的 `IPC_ARG_NAMES`）
+    /// `ctx.write_settings(`。指纹取的参数名必须与入参登记面（`IPC_CHANNEL_POLICY` 的 `args`）
     /// 一致，否则包装层与命令体的指纹对不上、号永远认领不到。
     #[test]
     fn skin_commands_are_sequenced_by_invoke_arrival() {
@@ -1170,7 +1170,7 @@ mod tests {
         assert_eq!(settings_invoke_arg("skin_preset_list"), None);
 
         // 指纹取的参数名 = 通道登记面的入参名（r7-wasm0a 起对 Rust 单源 `IPC_CHANNEL_POLICY` 比，不再读
-        // api.ts；登记面 ↔ 渲染层 `IPC_ARG_NAMES` 由对拍向量 `ipcArgNames` 在 src/test/tauriBridge.test.ts 锁）
+        // api.ts；TS 期的渲染层 `IPC_ARG_NAMES` 与对拍向量 `ipcArgNames` 已随 r15 删 TS 删除）
         for command in [
             SET_SETTING_COMMAND,
             SET_LANG_COMMAND,

@@ -17,7 +17,7 @@
 //! | `main.ts:storeIssuesOf` | [`Stores::store_issues`] |
 //! | `main.ts:buildCloudState` | [`Stores::cloud_shard`] |
 //!
-//! # 2. 打开顺序（与 `bootStores.ts` 逐行对应，顺序不能乱）
+//! # 2. 打开顺序（顺序不能乱；源自 TS `bootStores.ts`，只在 `archive/electron-ts`，以下列表为准）
 //!
 //! 1. `CardsDb`（缓存目录 `<userData>/cards`，随包快照目录 `<appPath>/data`）
 //!    → 衍生卡关系（用户目录优先）→ Firestone 包；
