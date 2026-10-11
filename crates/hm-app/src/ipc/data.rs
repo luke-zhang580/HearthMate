@@ -1048,11 +1048,32 @@ fn restore_backup_blocking(dir: &std::path::Path, user_data: &std::path::Path) -
             tracing::warn!("[restore] 已暂存备份 {} 个文件，等重启换入", names.len());
             RestoreDataReply::staged(names)
         }
+        Err(hm_data::fs::FsError::BackupInvalid(defect)) => {
+            tracing::warn!("[restore] 备份校验未通过，未做任何更改：{defect}");
+            restore_invalid(&defect)
+        }
         Err(e) => {
             tracing::warn!("[restore] 失败：{e}");
             restore_write_failed(&e)
         }
     }
+}
+
+/// 备份没通过恢复前校验的回包（审阅 A01）：`{ ok: false, error: "invalid", reason }`——`reason` 是缺陷类别的键
+/// `restore.defect.*`，带得出问题文件名的给 `{file}`（原样文本）；摘要 / 解析错误等细节只进日志（上面那条 warn）。
+/// 校验发生在暂存之后、写标记之前，不通过时暂存已清掉，当前数据一概没动。
+fn restore_invalid(defect: &hm_data::fs::backup_verify::BackupDefect) -> RestoreDataReply {
+    use hm_core::types::UiText;
+    use hm_data::fs::backup_verify::BackupDefect;
+    let with_file = |key: &str, file: &str| UiText::with_vars(key, [("file", UiText::raw(file))]);
+    let reason = match defect {
+        BackupDefect::Manifest { .. } => UiText::key("restore.defect.manifest"),
+        BackupDefect::Missing { file } => with_file("restore.defect.missing", file),
+        BackupDefect::Mismatch { file, .. } => with_file("restore.defect.mismatch", file),
+        BackupDefect::Body { file, .. } => with_file("restore.defect.body", file),
+        BackupDefect::Future { .. } => UiText::key("restore.defect.future"),
+    };
+    RestoreDataReply::failed("invalid").with_reason(reason)
 }
 
 /// 暂存失败的回包：`{ ok: false, error: "write", reason }`——`reason` 是 IO 错误原文的短因（`status_page::user_err`，
@@ -2410,6 +2431,97 @@ mod tests {
         assert_eq!(
             back.reason,
             Some(hm_core::types::UiText::key("err.kind.perm"))
+        );
+    }
+
+    /// 审阅 A01 收尾：坏备份目录（正文解析不了 / 清单读不懂）→ `{ ok: false, error: "invalid", reason }`，不是 `write`；
+    /// `reason` 按缺陷类别给 `restore.defect.*`、带出问题文件名；不排重启、不留暂存与标记。
+    #[test]
+    fn restore_rejects_a_corrupt_backup_as_invalid() {
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        std::fs::create_dir_all(&ud).expect("mkdir");
+        std::fs::create_dir_all(&bk).expect("mkdir");
+        std::fs::write(bk.join("matches.json"), "{not json").expect("写坏正文");
+        let out = super::restore_backup_blocking(&bk, &ud);
+        assert_eq!(
+            wire(&out),
+            json!({
+                "ok": false,
+                "error": "invalid",
+                "reason": {
+                    "key": "restore.defect.body",
+                    "vars": { "file": { "raw": "matches.json" } }
+                }
+            })
+        );
+        assert_eq!(out.restarting, None, "校验不过不排重启");
+        assert!(
+            !ud.join(hm_data::fs::restore::RESTORE_MARKER_FILE).exists(),
+            "校验不过不写恢复标记"
+        );
+        assert!(
+            !ud.join(hm_data::fs::restore::RESTORE_STAGING_DIR).exists(),
+            "校验不过不留暂存"
+        );
+        let back: RestoreDataReply = serde_json::from_value(wire(&out)).expect("读回");
+        assert_eq!(back, out);
+        // 清单读不懂 → manifest 类，不带文件名
+        std::fs::write(bk.join("matches.json"), "[]").expect("改好正文");
+        std::fs::write(bk.join("manifest.json"), "not json").expect("写坏清单");
+        assert_eq!(
+            wire(&super::restore_backup_blocking(&bk, &ud)),
+            json!({ "ok": false, "error": "invalid", "reason": { "key": "restore.defect.manifest" } })
+        );
+    }
+
+    /// 五类缺陷各有各的短因键；带得出文件名的（缺失 / 不配套 / 正文损坏）都带 `{file}`。
+    #[test]
+    fn restore_invalid_reason_names_the_defect_and_the_file() {
+        use hm_data::fs::backup_verify::BackupDefect;
+        let reason = |d: BackupDefect| wire(&super::restore_invalid(&d))["reason"].clone();
+        let file = |key: &str, f: &str| json!({ "key": key, "vars": { "file": { "raw": f } } });
+        assert_eq!(
+            reason(BackupDefect::Manifest {
+                detail: "format 缺失".into()
+            }),
+            json!({ "key": "restore.defect.manifest" })
+        );
+        assert_eq!(
+            reason(BackupDefect::Missing {
+                file: "decks.json".into()
+            }),
+            file("restore.defect.missing", "decks.json")
+        );
+        assert_eq!(
+            reason(BackupDefect::Mismatch {
+                file: "skins/a/bg.png".into(),
+                detail: "sha256 不符".into()
+            }),
+            file("restore.defect.mismatch", "skins/a/bg.png")
+        );
+        assert_eq!(
+            reason(BackupDefect::Body {
+                file: "arena.json".into(),
+                detail: "顶层不是数组".into()
+            }),
+            file("restore.defect.body", "arena.json")
+        );
+        assert_eq!(
+            reason(BackupDefect::Future {
+                file: "store-versions.json".into(),
+                store: "matches".into(),
+                recorded: 9,
+                supported: 2
+            }),
+            json!({ "key": "restore.defect.future" })
+        );
+        assert_eq!(
+            wire(&super::restore_invalid(&BackupDefect::Manifest {
+                detail: String::new()
+            }))["error"],
+            "invalid"
         );
     }
 

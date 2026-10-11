@@ -1301,6 +1301,18 @@ fn restore_failed_text(
     })
 }
 
+/// restore-data 回 `invalid`（审阅 A01：备份没通过恢复前校验，当前数据一概没动）的 toast 正文：有短因（缺陷类别
+/// `restore.defect.*`，带问题文件名）写 `status.restoreInvalidWhy{err}`；没有短因写 `status.restoreInvalid`。
+fn restore_invalid_text(
+    dict: &I18n,
+    reason: Option<&UiText>,
+    render: impl FnOnce(&UiText) -> String,
+) -> String {
+    crate::ui_text::failed_why_text(dict, "status.restoreInvalidWhy", reason, render, || {
+        dict.text("status.restoreInvalid")
+    })
+}
+
 /// 从备份恢复（TS `runRestoreData`：宿主选目录、确认、只暂存并写标记，随即自动重启）。
 async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
     let was = btn.as_ref().map(|b| dom::loading(b, true, false));
@@ -1322,6 +1334,13 @@ async fn restore_data(tr: Tr, btn: Option<web_sys::Element>, args: Value) {
         Ok(reply) => match reply.error.as_deref() {
             Some("cancel") => {}
             Some("empty") => feedback::toast(ToastKind::Err, dict.text("status.restoreEmpty")),
+            // 审阅 A01：备份损坏 / 不完整 / 不配套 / 来自更新版本——宿主已把细节记进日志，这里说清「没改任何数据」+ 哪类问题
+            Some("invalid") => {
+                let text = restore_invalid_text(&dict, reply.reason.as_ref(), |reason| {
+                    crate::ui_text::render(tr, reason, "")
+                });
+                feedback::toast(ToastKind::Err, text);
+            }
             code => {
                 report_refused(RESTORE_DATA, code);
                 // r13 b2-09：`write` 失败时宿主给 IO 原文的短因（`RestoreDataReply.reason`，TS `userErrText` 口径），
@@ -2124,6 +2143,62 @@ mod tests {
             assert!(!toast.is_empty(), "两种语言都有 toast 措辞");
             assert!(!toast.contains(hover), "toast 里不叫人悬停：{toast}");
             assert!(text("err.kind.other").contains(hover), "能悬停处的原键不动");
+        }
+    }
+
+    /// 审阅 A01：恢复校验失败（`invalid`）的 toast 说清「没改任何数据」+ 宿主给的缺陷类别；没有短因落笼统那一句。
+    #[test]
+    fn invalid_restore_toast_names_the_defect() {
+        let dict = I18n::new(
+            "en-US".to_owned(),
+            [
+                (
+                    "status.restoreInvalidWhy",
+                    "Backup unusable, nothing changed: {err}",
+                ),
+                ("status.restoreInvalid", "Backup unusable, nothing changed"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        );
+        let reason = UiText::key("restore.defect.body");
+        assert_eq!(
+            restore_invalid_text(&dict, Some(&reason), |r| {
+                assert_eq!(r, &reason, "短因原样交给渲染");
+                "matches.json is corrupted".to_owned()
+            }),
+            "Backup unusable, nothing changed: matches.json is corrupted"
+        );
+        assert_eq!(
+            restore_invalid_text(&dict, None, |_| unreachable!("没有短因不渲染")),
+            "Backup unusable, nothing changed"
+        );
+
+        // 两种语言都有这组键；带文件名的三类都留了 `{file}` 槽
+        for locale in [
+            include_str!("../../../../../locales/zh-CN.json"),
+            include_str!("../../../../../locales/en-US.json"),
+        ] {
+            let dict: Map<String, Value> = serde_json::from_str(locale).expect("字典是合法 JSON");
+            let text = |key: &str| {
+                dict.get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            assert!(!text("status.restoreInvalid").is_empty());
+            assert!(text("status.restoreInvalidWhy").contains("{err}"));
+            for key in [
+                "restore.defect.missing",
+                "restore.defect.mismatch",
+                "restore.defect.body",
+            ] {
+                assert!(text(key).contains("{file}"), "{key}");
+            }
+            for key in ["restore.defect.manifest", "restore.defect.future"] {
+                assert!(!text(key).is_empty(), "{key}");
+            }
         }
     }
 }

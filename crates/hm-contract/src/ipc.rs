@@ -1378,7 +1378,8 @@ impl BackupDataReply {
 
 ipc_contract! {
     /// `restore-data` 的回包（M8 / CR-44）：成功 `{ ok: true, restored, restarting: true }`（备份已暂存，宿主随即自动
-    /// 重启换入）；失败 `{ ok: false, error }`（`empty` / `cancel` / `write` / `forbidden`）。
+    /// 重启换入）；失败 `{ ok: false, error }`（`empty` / `cancel` / `write` / `invalid` / `forbidden`）。`invalid`（审阅 A01）=
+    /// 备份没通过恢复前校验（损坏 / 不完整 / 与清单不配套 / 来自更新版本），什么都没改。
     pub struct RestoreDataReply {
         pub ok: bool,
         /// 已暂存的文件名
@@ -1391,6 +1392,7 @@ ipc_contract! {
         pub error: Option<String>,
         /// `write` 失败的短因（r13，b2-09；口径同 [`IpcResult::reason`]）：暂存备份时的 IO 错误原文由宿主换成
         /// `err.kind.perm` / `busy` / `disk` / `missing` / `other` 或原文，渲染层写 `status.restoreFailedWhy{err}`；
+        /// `invalid` 的短因是缺陷类别 `restore.defect.*`（`{file}` = 问题文件名），渲染层写 `status.restoreInvalidWhy{err}`；
         /// 其余失败与认不出原文时缺省（照旧 `status.restoreFailed`）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub reason: Option<UiText>,
