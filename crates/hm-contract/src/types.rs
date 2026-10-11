@@ -3605,6 +3605,14 @@ impl Default for AppSettings {
 /// 磁盘 settings.json 的当前版本（`archive/electron-ts:src/main/settingsMigrate.ts` 的 `CURRENT_SETTINGS_VERSION`）。
 pub const CURRENT_SETTINGS_VERSION: i64 = 3;
 
+/// 回合提示音量 [`AppSettings::turn_sound_volume`] 的下限（TS `TURN_CHIME_VOLUME_MIN`）。单一来源：宿主设置净化
+/// （`hm_domain::settings_rules::SETTING_NUM_RANGES` 的 `turnSoundVolume` 行）与 `hm-ui` 悬浮层提示音夹取
+/// （`overlay/chime.rs`）都引用这里，改值两边同步生效。
+pub const TURN_CHIME_VOLUME_MIN: f64 = 0.1;
+
+/// 回合提示音量的上限（同 [`TURN_CHIME_VOLUME_MIN`] 的两处引用点）。
+pub const TURN_CHIME_VOLUME_MAX: f64 = 1.0;
+
 /* ═════════════════════════ 战绩 / 统计 / 卡组库 / 竞技场 ═════════════════════════ */
 
 contract! {

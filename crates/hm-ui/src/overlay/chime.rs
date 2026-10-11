@@ -9,6 +9,7 @@
 
 use std::cell::RefCell;
 
+use hm_contract::types::{TURN_CHIME_VOLUME_MAX, TURN_CHIME_VOLUME_MIN};
 use js_sys::{Array, Function, Reflect};
 use leptos::prelude::*;
 use wasm_bindgen::{JsCast, JsValue};
@@ -16,15 +17,13 @@ use wasm_bindgen::{JsCast, JsValue};
 use super::ctx::{OverlayCtx, PanelName};
 use crate::bridge::call_js_method;
 
-/// 音量下限（TS `TURN_CHIME_VOLUME_MIN`，宿主设置净化同口径）。
-const TURN_CHIME_VOLUME_MIN: f64 = 0.1;
-
-/// 音量（TS `turnChimeVolume`）：夹到 `[0.1, 1]`；NaN 按下限（`clamp` 不吞 NaN，单独判）。
+/// 音量（TS `turnChimeVolume`）：夹到 `[0.1, 1]`；NaN 按下限（`clamp` 不吞 NaN，单独判）。上下限取 hm-contract 的
+/// [`TURN_CHIME_VOLUME_MIN`] / [`TURN_CHIME_VOLUME_MAX`]，与宿主设置净化（`SETTING_NUM_RANGES` 的 `turnSoundVolume`）同源。
 pub(crate) fn turn_chime_volume(raw: f64) -> f64 {
     if raw.is_nan() {
         return TURN_CHIME_VOLUME_MIN;
     }
-    raw.clamp(TURN_CHIME_VOLUME_MIN, 1.0)
+    raw.clamp(TURN_CHIME_VOLUME_MIN, TURN_CHIME_VOLUME_MAX)
 }
 
 /// 本窗口该不该响（TS `ownsTurnSound`）。
@@ -163,6 +162,8 @@ mod tests {
         assert_eq!(turn_chime_volume(0.0), 0.1);
         assert_eq!(turn_chime_volume(3.0), 1.0);
         assert_eq!(turn_chime_volume(f64::NAN), 0.1);
+        // 上下限来自 hm-contract 单一来源；值不变（0.1 / 1）
+        assert_eq!((TURN_CHIME_VOLUME_MIN, TURN_CHIME_VOLUME_MAX), (0.1, 1.0));
     }
 
     /// TS `ownsTurnSound`：独立卡组窗开着时由它响，没就绪时全屏层兜底；不开独立窗只有全屏层响。
