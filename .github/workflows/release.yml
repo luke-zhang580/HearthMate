@@ -49,7 +49,8 @@ jobs:
   # 必需项 = ci.yml、rust.yml 与 cascade-smoke-rs.yml 的全部作业（check-run 名就是作业的 name:，没写 name 时是
   # 作业 id）；cascade-smoke-rs.yml 两项（hm-browser 门禁与 Rust 版冒烟）2026-10-10 起进清单（用户裁定冒烟转必过）。
   # 每项取这个提交上最新的一次（id 最大，re-run 会产生新的一次），必须 completed + success。
-  # 作业改名 / 增删时同步下面的清单（src/test/ciWorkflows.test.ts 会拦）。
+  # 作业改名 / 增删时同步下面的清单（xtask 用例 ts_port_ci::release_ci_gate_lists_every_gate_workflow_job 会拦；
+  # 原 TS 用例 src/test/ciWorkflows.test.ts 已随 r15 删 TS 删除）。
   ci-gate:
     name: CI must be green on the tagged commit
     runs-on: ubuntu-24.04

@@ -760,24 +760,67 @@ fn q2_ci_dependency_resolution_stays_locked() {
     );
 }
 
+/// 作业里的每条 shell 命令（去首尾空白，跳过空行与 `#` 注释行）：单行 `run: <命令>` 取冒号后的部分；
+/// 多行 `run: |` / `run: >`（含 `|-`、`>+` 等块标记）取其后缩进比 `run:` 键深的各行，遇到不比它深的非空行即止。
+/// 不解析 YAML，引号包起来的单行命令按原文（带引号）给出。
+fn run_commands(job: &str) -> Vec<String> {
+    let key = js_re(r"^([ \t]*(?:-[ \t]+)?)run:[ \t]*(.*?)[ \t]*$");
+    let block_marker = js_re(r"^[|>][+-]?$");
+    let mut out = Vec::new();
+    let mut block: Option<usize> = None;
+    for line in job.split('\n') {
+        let t = line.trim();
+        if let Some(col) = block {
+            if t.is_empty() {
+                continue;
+            }
+            if line.len() - line.trim_start().len() > col {
+                if !t.starts_with('#') {
+                    out.push(t.to_string());
+                }
+                continue;
+            }
+            block = None;
+        }
+        if let Some(c) = key.captures(line) {
+            let value = &c[2];
+            if block_marker.is_match(value) {
+                block = Some(c[1].len());
+            } else if !value.is_empty() && !value.starts_with('#') {
+                out.push(value.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// E1-11 的判定（纯函数）：作业里有出包命令 `cargo tauri build`（单行 `run:` 或 `run: |` 块里的一行，可在 `&&` / `;`
+/// 链后面）时，之后的某条命令必须是安装包体积预算；返回 None＝不是出包作业，Some(是否跑了体积预算)。
+fn installer_size_after_tauri_build(job: &str) -> Option<bool> {
+    let build = js_re(r"(?:^|&&|;)[ \t]*cargo tauri build(?:[ \t]|$)");
+    let size = js_re(
+        r"^(?:node scripts/check-installer-size\.mjs|cargo xtask (?:check-)?installer-size) target/release/bundle$",
+    );
+    let cmds = run_commands(job);
+    let at = cmds.iter().position(|c| build.is_match(c))?;
+    Some(cmds[at + 1..].iter().any(|c| size.is_match(c)))
+}
+
 /// installerHardening「E1-11：rust.yml / release.yml 出包之后都跑体积预算」（installerHardening.test.ts:183）。
 /// TS 按整份文本比下标；这里按作业：全部工作流里每个跑 `cargo tauri build` 的作业，之后都要跑安装包体积预算
 /// （`node scripts/check-installer-size.mjs` 或 `cargo xtask installer-size` / `check-installer-size`），rust.yml 与
-/// release.yml 都得有这种作业。
+/// release.yml 都得有这种作业。出包与体积命令写成单行 `run:` 或写在 `run: |` 多行块里都认（work-55 登记：原先只认
+/// 单行，块里的出包命令会漏查），判定见 [`installer_size_after_tauri_build`]，正反例见下一条用例。
 #[test]
 fn e1_11_installer_size_budget_runs_after_every_tauri_build() {
-    let build = js_re(r"(?m)^[ \t]*(?:-[ \t]+)?run:[ \t]*cargo tauri build\b");
-    let size = js_re(
-        r"(?m)^[ \t]*(?:-[ \t]+)?run:[ \t]*(?:node scripts/check-installer-size\.mjs|cargo xtask (?:check-)?installer-size) target/release/bundle[ \t]*$",
-    );
     let mut packaging: BTreeSet<String> = BTreeSet::new();
     for rel in workflow_files() {
         for (id, job) in job_blocks(&workflow(&rel)) {
-            let Some(b) = build.find(&job) else {
+            let Some(ok) = installer_size_after_tauri_build(&job) else {
                 continue;
             };
             assert!(
-                size.is_match(&job[b.end()..]),
+                ok,
                 "{rel}#{id} 出包（cargo tauri build）之后没跑安装包体积预算"
             );
             packaging.insert(rel.clone());
@@ -789,6 +832,64 @@ fn e1_11_installer_size_budget_runs_after_every_tauri_build() {
             "{rel} 没有出包作业（实际：{packaging:?}），扫描不作数"
         );
     }
+}
+
+/// E1-11 判定的正反例：单行 / 多行块两种写法的出包命令都要认出来，体积预算须在出包之后。
+#[test]
+fn e1_11_detects_tauri_build_in_single_line_and_block_runs() {
+    let job = |steps: &str| format!("  package:\n    runs-on: windows-2025\n    steps:\n{steps}");
+    // 单行出包 + 单行体积
+    let single = job(
+        "      - run: cargo tauri build --bundles nsis\n      - name: Size\n        run: cargo xtask installer-size target/release/bundle\n",
+    );
+    assert_eq!(installer_size_after_tauri_build(&single), Some(true));
+    // 出包写在 run: | 块里（前面有别的命令、`&&` 链），体积写在另一步的块里
+    let block = job(concat!(
+        "      - name: Build\n",
+        "        shell: bash\n",
+        "        run: |\n",
+        "          echo building\n",
+        "\n",
+        "          cargo xtask build-ui && cargo tauri build --bundles nsis\n",
+        "      - name: Size\n",
+        "        run: |\n",
+        "          # 体积预算\n",
+        "          cargo xtask check-installer-size target/release/bundle\n",
+    ));
+    assert_eq!(installer_size_after_tauri_build(&block), Some(true));
+    // 反例：块里出包、之后没有体积预算（旧口径只认单行，这种会漏查）
+    let block_no_size = job(concat!(
+        "      - name: Build\n",
+        "        run: |-\n",
+        "          cargo tauri build\n",
+        "      - name: Upload\n",
+        "        run: echo done\n",
+    ));
+    assert_eq!(
+        installer_size_after_tauri_build(&block_no_size),
+        Some(false)
+    );
+    // 反例：体积预算跑在出包之前不算
+    let size_first = job(concat!(
+        "      - run: cargo xtask installer-size target/release/bundle\n",
+        "      - run: |\n",
+        "          cargo tauri build\n",
+    ));
+    assert_eq!(installer_size_after_tauri_build(&size_first), Some(false));
+    // 块结束后的同级键不算块里的命令；块里的注释行、别的 tauri 子命令不算出包
+    let not_packaging = job(concat!(
+        "      - run: |\n",
+        "          # cargo tauri build\n",
+        "          cargo tauri info\n",
+        "        env:\n",
+        "          X: cargo tauri build\n",
+    ));
+    assert_eq!(installer_size_after_tauri_build(&not_packaging), None);
+    assert_eq!(
+        run_commands(&not_packaging),
+        ["cargo tauri info".to_owned()],
+        "块在缩进回到 run: 键这一级时结束"
+    );
 }
 
 /// installerHardening「IR2-J-16：静默卸载可经 /DELETEAPPDATA 走「删除应用程序数据」，CI 真跑一遍并断言数据目录与

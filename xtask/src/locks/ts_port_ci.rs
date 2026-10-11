@@ -580,3 +580,149 @@ fn secret_placeholder_same_in_host_and_hm_ui() {
         "hm-ui 的 SECRET_PLACEHOLDER 副本份数变了：增删副本时同步改 HM_UI_COPIES"
     );
 }
+
+/// 冒烟要编的工作区内 crate：从 `roots`（`crates/<名>`）出发，沿各自 Cargo.toml 里的本仓库依赖递归——
+/// `path = "../<名>"`，以及 `<名>.workspace = true` / `{ workspace = true, … }` 指向根 `[workspace.dependencies]` 里
+/// `path = "crates/<名>"` 的条目；不分 `[dependencies]` / `[dev-dependencies]` / `[build-dependencies]` / 平台专属段
+/// （冒烟跑的是 hm-app 的 cargo test，dev 依赖也编）。整行注释先去掉。返回 crate 目录名（含 roots 本身）。
+fn workspace_path_deps(roots: &[&str]) -> BTreeSet<String> {
+    let root_manifest = uncommented(&read_raw("Cargo.toml"));
+    let ws_paths: Vec<(String, String)> =
+        js_re(r#"(?m)^[ \t]*([A-Za-z0-9_-]+)[ \t]*=[ \t]*\{[^}\n]*path[ \t]*=[ \t]*"crates/([A-Za-z0-9_-]+)""#)
+            .captures_iter(&root_manifest)
+            .map(|c| (c[1].to_string(), c[2].to_string()))
+            .collect();
+    assert!(
+        ws_paths.iter().any(|(name, _)| name == "hm-contract"),
+        "根 Cargo.toml 的 [workspace.dependencies] 里没解析到 hm-contract 的 path 条目，口径可能坏了：{ws_paths:?}"
+    );
+    let by_path = js_re(r#"path[ \t]*=[ \t]*"\.\./([A-Za-z0-9_-]+)""#);
+    let by_workspace = js_re(
+        r"(?m)^[ \t]*([A-Za-z0-9_-]+)(?:\.workspace[ \t]*=[ \t]*true|[ \t]*=[ \t]*\{[^}\n]*workspace[ \t]*=[ \t]*true)",
+    );
+    let mut seen = BTreeSet::new();
+    let mut todo: Vec<String> = roots.iter().map(|r| (*r).to_string()).collect();
+    while let Some(krate) = todo.pop() {
+        if !seen.insert(krate.clone()) {
+            continue;
+        }
+        let manifest = uncommented(&read_raw(&format!("crates/{krate}/Cargo.toml")));
+        todo.extend(by_path.captures_iter(&manifest).map(|c| c[1].to_string()));
+        for c in by_workspace.captures_iter(&manifest) {
+            if let Some((_, dir)) = ws_paths.iter().find(|(name, _)| *name == c[1]) {
+                todo.push(dir.clone());
+            }
+        }
+    }
+    seen
+}
+
+/// 工作流 `on:` 下各事件的 `paths:` 清单（事件名, 路径集合）；整行注释跳过，引号去掉。
+fn trigger_path_lists(text: &str) -> Vec<(String, BTreeSet<String>)> {
+    let event_re = js_re(r"^ {2}([A-Za-z_]+):");
+    let item_re = js_re(r##"^ {6}-[ \t]+['"]?([^'"#]+?)['"]?[ \t]*$"##);
+    let mut out: Vec<(String, BTreeSet<String>)> = Vec::new();
+    let (mut in_on, mut collecting) = (false, false);
+    let mut event = String::new();
+    for line in text.split('\n') {
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
+        if !line.starts_with(' ') {
+            in_on = line.starts_with("on:");
+            collecting = false;
+            continue;
+        }
+        if !in_on {
+            continue;
+        }
+        if let Some(c) = event_re.captures(line) {
+            event = c[1].to_string();
+            collecting = false;
+            continue;
+        }
+        if line.trim_end() == "    paths:" {
+            out.push((event.clone(), BTreeSet::new()));
+            collecting = true;
+            continue;
+        }
+        if collecting {
+            if let (Some(c), Some((_, set))) = (item_re.captures(line), out.last_mut()) {
+                set.insert(c[1].to_string());
+                continue;
+            }
+            collecting = false;
+        }
+    }
+    out
+}
+
+/// work-55 登记（r15d d-ci）：cascade-smoke-rs.yml 按路径触发，push 与 pull_request 两份 `paths:` 都要覆盖冒烟的全部
+/// 构建输入，否则只改这些文件的提交上冒烟根本不跑（设置页 schema 的真源下沉 hm-domain 后，只改 hm-domain 曾漏触发）：
+/// - 冒烟编的三个 crate——hm-app（导设置页 schema）、hm-ui（前端）、hm-browser（驱动）——及其在本仓库里的全部依赖，
+///   按各自 Cargo.toml 推导（[`workspace_path_deps`]），每个都要有 `crates/<名>/**` 一行；
+/// - 根工作区的 `Cargo.toml` / `Cargo.lock`（依赖版本、features、profile）、构建链 `xtask/**` 与 `cargo xtask` 别名所在的
+///   `.cargo/config.toml`、钉版工具链与本文件。
+/// 按字面逐行比（`crates/**` 这类更宽的通配也要求逐个写出，读的人一眼看得到哪些 crate 会触发）。
+/// `ci_gates_are_covered`（pre_push.rs）只管 cargo 命令与本地 pre-push 对得上，不看触发路径，所以锁放这里。
+#[test]
+fn smoke_rs_paths_cover_build_inputs() {
+    let lists = trigger_path_lists(&read_raw(SMOKE_RS_YML));
+    let events: Vec<&str> = lists.iter().map(|(e, _)| e.as_str()).collect();
+    assert_eq!(
+        events,
+        ["push", "pull_request"],
+        "{SMOKE_RS_YML} 应恰有 push 与 pull_request 两份 paths（解析口径坏了也会到这里）"
+    );
+    let crates = workspace_path_deps(&["hm-app", "hm-ui", "hm-browser"]);
+    for must_have in ["hm-domain", "hm-core", "hm-data", "hm-contract"] {
+        assert!(
+            crates.contains(must_have),
+            "从 Cargo.toml 推导的依赖里没有 {must_have}，解析口径可能坏了：{crates:?}"
+        );
+    }
+    let mut want: BTreeSet<String> = crates.iter().map(|c| format!("crates/{c}/**")).collect();
+    for f in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "xtask/**",
+        ".cargo/config.toml",
+        "rust-toolchain.toml",
+        SMOKE_RS_YML,
+    ] {
+        want.insert(f.to_string());
+    }
+    for (event, paths) in &lists {
+        let missing: Vec<&String> = want.iter().filter(|w| !paths.contains(*w)).collect();
+        assert!(
+            missing.is_empty(),
+            "{SMOKE_RS_YML} 的 {event} paths 缺 {missing:?}（冒烟的构建输入；只改它们的提交上冒烟不触发）"
+        );
+    }
+    assert_eq!(
+        lists[0].1, lists[1].1,
+        "push 与 pull_request 的 paths 要一致"
+    );
+}
+
+/// work-55 登记（r15d d-ci）：任何工作流的非注释行都不许出现 `HM_SMOKE_ONLY`——它让 hm-browser 冒烟只跑指定场景，
+/// summary 只剩几条，顶不了整套门禁。hm-browser 自己在 CI 下（`CI` / `GITHUB_ACTIONS` 非空）遇到它也直接报错退出，
+/// summarize 另核条目与清单逐 id 对上；这里在工作流文本上先拦一道。
+#[test]
+fn workflows_never_set_hm_smoke_only() {
+    let files = workflow_files();
+    assert!(
+        files.iter().any(|f| f == SMOKE_RS_YML),
+        "扫描面里没有 {SMOKE_RS_YML}：{files:?}"
+    );
+    for rel in files {
+        for (n, line) in uncommented(&read_raw(&rel)).split('\n').enumerate() {
+            assert!(
+                !line.contains("HM_SMOKE_ONLY"),
+                "{rel}：工作流不许设 HM_SMOKE_ONLY（只跑指定场景，顶不了整套冒烟门禁）——第 {} 个非注释行「{}」",
+                n + 1,
+                line.trim()
+            );
+        }
+    }
+}

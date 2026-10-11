@@ -247,8 +247,9 @@ jobs:
           overwrite: true
       # 测试不该让工作区变脏——脏了说明有东西写到了别处。EN-14：`git diff --exit-code`
       # 看不见新增的未跟踪文件（恰恰是「写到了别处」最常见的形态），改用 porcelain。
-      # D-1 起契约生成物入库在 src/shared/contract/（ts_contract 只在 HM_TS_BLESS=1 时写回，门禁模式只读）；
-      # 旧的对照件目录 src/shared/generated/ 被 .gitignore 遮住，porcelain 看不见它，单独断言不存在（IR-G-13）。
+      # r15 删 TS 后 src/shared/ 整个没了，契约 TS 生成物不再入库（hm-app 的 ts_contract 只在内存里渲染、不读写文件，
+      # HM_TS_BLESS 写回随之删除）。旧的对照件目录 src/shared/generated/ 仍被 .gitignore 遮住、porcelain 看不见，
+      # 保留单独断言它不存在（IR-G-13），防旧检出残留或有测试又往那里写。
       - name: Working tree must stay clean
         shell: bash
         run: |

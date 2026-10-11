@@ -1,7 +1,7 @@
 //! `hm-browser cascade-smoke`：主窗「真层叠」冒烟套件（替代 `scripts/cascade-smoke/{run,harness,server,summarize,measure}.mjs`）。
 //!
 //! 起真实 Chromium 加载**已构建**的渲染层（`dist/tauri`），替身 Tauri 的 IPC 面（`crates/hm-browser/assets/tauri-mock.js`，
-//! 原样注入、不改），核对 happy-dom 量不到的层叠 / 布局回归：主窗 15 条 + 悬浮层几何 5 条，共 20 项（清单见 [`checks`]）；另有 A10 W-ovl 的 WASM 悬浮层（`overlay.html`）接线场景（[`wovl`] 及其子模块）、W-main / W-main2 的主窗设置页接线场景（[`wmain`]）与删 TS 前补锁场景（[`tsport_b`]）。
+//! 原样注入、不改），核对 happy-dom 量不到的层叠 / 布局回归：主窗与悬浮层几何（起于 JS 版的主窗 15 + 悬浮层 5 条），条数以 [`checks::CHECKS`] 为准、不在注释里写死；另有 A10 W-ovl 的 WASM 悬浮层（`overlay.html`）接线场景（[`wovl`] 及其子模块）、W-main / W-main2 的主窗设置页接线场景（[`wmain`]）与删 TS 前补锁场景（[`tsport_b`]）。
 //!
 //! 主窗（r13 w3-switch；r15 删 TS 主窗）：开 `crates/hm-app/tauri.conf.json` 的主窗——只能是 WASM 主窗 `index.html`；
 //! r13 的 `--main ts`（`HM_SMOKE_MAIN=ts`）对照随 TS 主窗删除（同 harness.mjs）。悬浮层几何五条开 hm-ui 悬浮层页
@@ -224,8 +224,51 @@ fn settings_schema() -> R<Option<J>> {
     }
 }
 
+/// CI 环境：`CI` 或 `GITHUB_ACTIONS` 非空（GitHub Actions 两个都设；其它 CI 多半设 `CI`）。`var` 是读环境变量的口子，
+/// 单测传假环境，不改进程环境（并行用例互相干扰）。
+fn in_ci(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    ["CI", "GITHUB_ACTIONS"]
+        .into_iter()
+        .any(|k| var(k).is_some_and(|v| !v.is_empty()))
+}
+
+/// [`in_ci`] 的真环境口子（具名函数而不是闭包：`std::env::var_os` 是泛型函数，不能直接当 `Fn(&str)` 传）。
+fn process_env(key: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(key)
+}
+
+/// 解析 `HM_SMOKE_ONLY`（`raw` 为 None＝未设）：逗号分隔、去空白、丢空项。CI 下只要设了非空值就报错——只跑几条的
+/// summary 顶不了整套门禁（summarize 另核条数，见 [`summary::summarize`]）。
+fn smoke_only_ids(raw: Option<&str>, ci: bool) -> Result<Vec<String>, String> {
+    let raw = raw.unwrap_or_default();
+    if ci && !raw.is_empty() {
+        return Err(format!(
+            "CI 下不许设 HM_SMOKE_ONLY（当前「{raw}」）：它只跑指定场景，整套冒烟是门禁；本机定位单条失败时再用"
+        ));
+    }
+    Ok(raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
 /// 跑全部断言（run.mjs `main`），返回退出码。
 pub async fn run(args: &Args) -> R<i32> {
+    // 只跑指定场景（定位单条失败用）：`HM_SMOKE_ONLY=A10-W-25,IR-H-01`，逗号分隔、按 id 精确匹配；未设或空串跑全部。
+    // 用了它时 summary 只含选中的几条，退出码照常（选中的有 FAIL 即非 0），不能拿来顶整套门禁：CI 下直接报错退出
+    // （见 [`smoke_only_ids`]；工作流里写它另由 xtask 的锁拦）。先于构建检查与起浏览器判，几秒内就红
+    let only = match smoke_only_ids(
+        std::env::var("HM_SMOKE_ONLY").ok().as_deref(),
+        in_ci(process_env),
+    ) {
+        Ok(ids) => ids,
+        Err(e) => {
+            eprintln!("[cascade-smoke] {e}");
+            return Ok(2);
+        }
+    };
     let dist = args.dist();
     let build = main_build(args.main.as_deref(), &args.repo)?;
     let main_page = MAIN_PAGE;
@@ -255,15 +298,6 @@ pub async fn run(args: &Args) -> R<i32> {
         schema,
     };
     println!("[cascade-smoke] 主窗：{build}（{main_page}），悬浮层：{OVERLAY_PAGE}");
-    // 只跑指定场景（定位单条失败用）：`HM_SMOKE_ONLY=A10-W-25,IR-H-01`，逗号分隔、按 id 精确匹配；未设或空串跑全部。
-    // 用了它时 summary 只含选中的几条，退出码照常（选中的有 FAIL 即非 0），不能拿来顶整套门禁。
-    let only: Vec<String> = std::env::var("HM_SMOKE_ONLY")
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect();
     if !only.is_empty() {
         println!("[cascade-smoke] HM_SMOKE_ONLY：只跑 {}", only.join(", "));
     }
@@ -458,4 +492,50 @@ pub async fn serve(args: &Args) -> R<i32> {
     );
     std::future::pending::<()>().await;
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> {
+        move |k: &str| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| OsString::from(*v))
+        }
+    }
+
+    #[test]
+    fn ci_detected_from_ci_or_github_actions() {
+        assert!(in_ci(env(&[("CI", "true")])));
+        assert!(in_ci(env(&[("GITHUB_ACTIONS", "true")])));
+        assert!(in_ci(env(&[("CI", ""), ("GITHUB_ACTIONS", "1")])));
+        assert!(!in_ci(env(&[])));
+        // 设成空串不算
+        assert!(!in_ci(env(&[("CI", ""), ("GITHUB_ACTIONS", "")])));
+    }
+
+    #[test]
+    fn smoke_only_parses_ids_locally() {
+        assert_eq!(smoke_only_ids(None, false), Ok(vec![]));
+        assert_eq!(smoke_only_ids(Some(""), false), Ok(vec![]));
+        assert_eq!(
+            smoke_only_ids(Some(" A10-W-25 ,,IR-H-01 "), false),
+            Ok(vec!["A10-W-25".to_owned(), "IR-H-01".to_owned()])
+        );
+    }
+
+    #[test]
+    fn smoke_only_is_an_error_in_ci() {
+        let err = smoke_only_ids(Some("IR-H-01"), true).unwrap_err();
+        assert!(err.contains("HM_SMOKE_ONLY"), "{err}");
+        // 只有逗号也算设了（CI 里写它本身就不对）
+        assert!(smoke_only_ids(Some(","), true).is_err());
+        // 未设 / 空串照常跑全部
+        assert_eq!(smoke_only_ids(None, true), Ok(vec![]));
+        assert_eq!(smoke_only_ids(Some(""), true), Ok(vec![]));
+    }
 }

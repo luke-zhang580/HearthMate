@@ -1,12 +1,14 @@
 # 真层叠冒烟的 Rust 版（**必过**：r15 用户裁定 U3 = B 改写成 Rust——crates/hm-browser，无头 Chrome 经 CDP 驱动，
-# chromiumoxide =0.9.1；2026-10-10 用户裁定转必过）。`hm-browser cascade-smoke` 跑 20 项断言（主窗 15 + 悬浮层
-# 几何 5），产物 summary.json（与原 JS 版同构、键序相同）。JS 版 cascade-smoke.yml（playwright-core）已于 3c6b28a8
+# chromiumoxide =0.9.1；2026-10-10 用户裁定转必过）。`hm-browser cascade-smoke` 跑整份场景清单（主窗、悬浮层几何、
+# 设置页与各批接线场景；清单与条数见 crates/hm-browser/src/smoke/checks.rs 的 CHECKS，注释里不写死），产物
+# summary.json（与原 JS 版同构、键序相同）；Summarize 核对条目与清单逐 id 对上，少一条即红。CI 下不许设
+# HM_SMOKE_ONLY（hm-browser 遇到即报错退出，工作流里写它由 xtask 锁拦）。JS 版 cascade-smoke.yml（playwright-core）已于 3c6b28a8
 # 整份删除，本文件是唯一的层叠冒烟；文件名暂不改回 cascade-smoke.yml（改名时同步 xtask/src/locks/ts_port_ci.rs 的
 # SMOKE_RS_YML 与 release.yml ci-gate 的注释；作业 name: 不动则 check-run 名不变）。
 #
 # 两个作业（r15 外部审阅 R3 / M8，k2-ci-b 拆分）**都是门禁**，都在 release.yml ci-gate 的必需清单里：
-#   · hm-browser —— hm-browser 的 `cargo fmt --check` / `cargo clippy -D warnings` / `cargo test`（17 例，
-#     不起浏览器）。它是自带 [workspace] 的独立工作区（根 Cargo.toml 的 exclude），rust.yml 根上的 fmt / clippy /
+#   · hm-browser —— hm-browser 的 `cargo fmt --check` / `cargo clippy -D warnings` / `cargo test`（用例数
+#     不写死；不起浏览器）。它是自带 [workspace] 的独立工作区（根 Cargo.toml 的 exclude），rust.yml 根上的 fmt / clippy /
 #     test 都管不到它（同 hm-ui）；
 #   · cascade-smoke-rs —— 下面说的真 Chrome 冒烟。冒烟前用 hm-app 的 ignored 导出用例现生成设置页 schema
 #     （HM_SMOKE_SETTINGS_SCHEMA），设置页四条不因缺夹具记 SKIP（M8）。
@@ -56,10 +58,19 @@ on:
       - 'crates/hm-ui/**'
       - 'crates/hm-contract/**'
       - 'crates/hm-browser/**'
-      # 设置页 schema 由 hm-app 的 settings_ui_schema() 现导（M8），整个 crate 都算
+      # 设置页 schema 由 hm-app 的 settings_ui_schema() 现导（M8），整个 crate 都算；连同 hm-app 在本工作区里的全部
+      # 依赖（schema 真源已下沉 hm-domain）与根工作区的 Cargo.toml / Cargo.lock（依赖版本 / features / profile）。
+      # 清单由 xtask 用例 ts_port_ci::smoke_rs_paths_cover_build_inputs 按各 crate 的 Cargo.toml 推导核对
       - 'crates/hm-app/**'
-      # 前端构建链（build-ui / stage-tauri / verify-bundle）
+      - 'crates/hm-core/**'
+      - 'crates/hm-domain/**'
+      - 'crates/hm-data/**'
+      - 'crates/hm-memory/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      # 前端构建链（build-ui / stage-tauri / verify-bundle）；`cargo xtask` 别名在 .cargo/config.toml
       - 'xtask/**'
+      - '.cargo/config.toml'
       # hm-browser 门禁（R3）的口径：钉版工具链（clippy 新 lint）与 fmt 配置
       - 'rust-toolchain.toml'
       - 'rustfmt.toml'
@@ -71,10 +82,19 @@ on:
       - 'crates/hm-ui/**'
       - 'crates/hm-contract/**'
       - 'crates/hm-browser/**'
-      # 设置页 schema 由 hm-app 的 settings_ui_schema() 现导（M8），整个 crate 都算
+      # 设置页 schema 由 hm-app 的 settings_ui_schema() 现导（M8），整个 crate 都算；连同 hm-app 在本工作区里的全部
+      # 依赖（schema 真源已下沉 hm-domain）与根工作区的 Cargo.toml / Cargo.lock（依赖版本 / features / profile）。
+      # 清单由 xtask 用例 ts_port_ci::smoke_rs_paths_cover_build_inputs 按各 crate 的 Cargo.toml 推导核对
       - 'crates/hm-app/**'
-      # 前端构建链（build-ui / stage-tauri / verify-bundle）
+      - 'crates/hm-core/**'
+      - 'crates/hm-domain/**'
+      - 'crates/hm-data/**'
+      - 'crates/hm-memory/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      # 前端构建链（build-ui / stage-tauri / verify-bundle）；`cargo xtask` 别名在 .cargo/config.toml
       - 'xtask/**'
+      - '.cargo/config.toml'
       # hm-browser 门禁（R3）的口径：钉版工具链（clippy 新 lint）与 fmt 配置
       - 'rust-toolchain.toml'
       - 'rustfmt.toml'
@@ -94,8 +114,8 @@ env:
 jobs:
   # R3：hm-browser 的格式 / lint / 单测门禁（见头注释）。命令与 rust.yml 里 hm-ui 那条 fmt 同形（--manifest-path 指独立
   # 工作区）。单测是纯函数与本地回环，不要 Chrome、不要 dist/tauri，所以不装浏览器、不构建前端，与冒烟作业并行。
-  # 本地对应：`cargo fmt --manifest-path crates/hm-browser/Cargo.toml --all -- --check` 等三条原样可跑（本机门禁
-  # gate-final2.sh 目前只跑其中的 cargo test）。
+  # 本地对应：三条逐字进了 `cargo xtask pre-push`（fmt-hm-browser / clippy-hm-browser / test-hm-browser，
+  # xtask/src/tasks/pre_push.rs 的 ci_gates_are_covered 逐字核对，改这里要同步那边）。
   hm-browser:
     name: hm-browser (fmt + clippy + test)
     runs-on: ubuntu-24.04
