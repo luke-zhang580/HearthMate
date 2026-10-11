@@ -1,11 +1,11 @@
 /*
- * HearthMate 主窗渲染层的 Tauri 宿主替身（起真实 Chromium 前，经 Playwright
- * `addInitScript` 注入，早于 index.html 的任何脚本执行）。
+ * HearthMate 渲染层（hm-ui 主窗与 WASM 悬浮层）的 Tauri 宿主替身（hm-browser 起真实 Chromium 时经 CDP
+ * `Page.addScriptToEvaluateOnNewDocument` 注入，早于页面的任何脚本执行）。
  *
  * 用途：IR-E2-08-r1（独立审阅 raw/E2.md）——主窗 217 个用例里跑层叠 / 布局的为 0
  * （`src/test/fixtures/dom.ts` 的 happy-dom 从不加载 CSS），层叠类回归（模态框不居中、
  * 结论条溢出、表头 sticky 失效、条形数值列不右对齐、页头横向溢出）全绿门禁下也能合入。
- * 本文件配合 harness.mjs 起真实浏览器加载**已构建**的渲染层（`dist/tauri`），只替身
+ * 本文件配合 hm-browser（crates/hm-browser，原 harness.mjs 的 Rust 移植）起真实浏览器加载**已构建**的渲染层（`dist/tauri`），只替身
  * Tauri 的 IPC 面，CSS 层叠与字体度量全部走真实渲染，不是 happy-dom 近似。
  *
  * 移植自审阅期间的一次性截图工具（同构，非逐字复制）：
@@ -19,11 +19,11 @@
  * r13 w3-switch：同一份替身也驱动 WASM 主窗（hm-ui 的 bridge.rs 同一套命令名 / 具名参数；没有 core.Channel 时
  * 回落三个事件）。hm-ui 按契约类型严格解码回包，所以回包要合契约形状（如 coinPlay 只认 coin / play），
  * 战绩摘要另附宿主派生的 barRows / bgStats（见 summary()）。
- * 实现 src/renderer/src/tauri/api.ts 用到的最小面：
+ * 实现 hm-ui `bridge.rs` 用到的最小面（原 TS 渲染层 api.ts 已随 r15 删除）：
  *   window.__TAURI__.core.invoke / convertFileSrc、event.listen、webviewWindow.getCurrentWebviewWindow
  *   window.__TAURI_INTERNALS__.metadata.currentWebview.label
  * 命令名 = 通道名 kebab → snake（ipcCommandName），参数 = IPC_ARG_NAMES 的具名对象
- * （见 crates/hm-app/src/ipc/mod.rs 头注释、src/renderer/src/tauri/api.ts 头注释）。
+ * （见 crates/hm-app/src/ipc/mod.rs 头注释、crates/hm-ui/src/bridge.rs）。
  *
  * 调试钩子：window.__HM_CALLS__（调用记录）、window.__HM_MOCK__.emit / pushState / patchState。
  */
@@ -284,8 +284,7 @@
   }
 
   /* ───────── 命令表（只实现本冒烟套件用到的最小面；其余按「未知命令」拒绝，
-     由调用方自己的 try/catch 兜底——现有渲染层对所有 IPC 调用都有 catch，见
-     src/renderer/src/appMatches/io.ts 等） ───────── */
+     由调用方自己兜底——hm-ui 的 bridge 调用失败都走 BridgeError 分支） ───────── */
   const ok = { ok: true, error: null };
   const handlers = {
     get_state: () => clone(state),
