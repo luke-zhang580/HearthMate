@@ -720,7 +720,8 @@ fn channel_accepted(reply: &IpcReply<StateStreamSubscribed>) -> bool {
     matches!(reply, IpcReply::Data(r) if r.ok && r.format == STATE_STREAM_FORMAT)
 }
 
-/// 状态流回执命令（审阅 A08）：入参 `{ sub, received }`，回包 `{ ok }` 不看。
+/// 状态流回执命令（审阅 A08）：入参 `{ sub, received, resync? }`（`resync: true` = 本订阅丢过坏帧、请整份重发，只在
+/// 要请求时带；限速见 `stream_ack.rs`），回包 `{ ok }` 不看。
 const STATE_STREAM_ACK: &str = "state-stream-ack";
 
 /// 一条 Channel 订阅的回执接线：节流状态机（[`AckPacer`]）+ 尾包 / 心跳两只计时（`crate::timers`，原样 id）。
@@ -756,11 +757,19 @@ thread_local! {
 
 /// 发一次回执、不等回包：失败不重试、不报错，调试构建记一条（宿主收不到时靠下一次回执 / 心跳补上）。
 fn send_ack(ack: Option<StreamAck>) {
-    let Some(StreamAck { sub, received }) = ack else {
+    let Some(StreamAck {
+        sub,
+        received,
+        resync,
+    }) = ack
+    else {
         return;
     };
     leptos::task::spawn_local(async move {
-        let args = serde_json::json!({ "sub": sub, "received": received });
+        let mut args = serde_json::json!({ "sub": sub, "received": received });
+        if resync {
+            args["resync"] = Value::Bool(true);
+        }
         if let Err(err) = call(STATE_STREAM_ACK, args).await {
             if cfg!(debug_assertions) {
                 leptos::logging::warn!("[hm-ui] {STATE_STREAM_ACK} 失败（不重试）：{err}");
@@ -808,13 +817,19 @@ fn ack_heartbeat(link: &AckCell) {
     send_ack(ack);
 }
 
-/// Channel 上一条消息处理完了（交给合帧器，或作坏帧丢弃）：计数 +1，按节流回执，有未确认的就挂尾包。
+/// Channel 上一条消息处理完了（`decoded` = 交给了合帧器；`false` = 作坏帧丢弃，记待请求重同步、由下一次回执带
+/// `resync`）：计数 +1，按节流回执，有未确认的就挂尾包。
 /// 在 `onmessage` 里调：不 panic（`try_borrow_mut`，计时 / 发命令失败都吞掉）。
-fn ack_applied(link: &AckCell) {
+fn ack_applied(link: &AckCell, decoded: bool) {
     let now = js_sys::Date::now();
     let Ok(mut l) = link.try_borrow_mut() else {
         return;
     };
+    if decoded {
+        l.pacer.note_decoded();
+    } else {
+        l.pacer.note_bad_frame();
+    }
     let ack = l.pacer.on_applied(now);
     arm_ack_tail(link, &mut l, now);
     drop(l);
@@ -881,6 +896,7 @@ fn ack_close(link: &AckCell) {
 ///
 /// 回执（审阅 A08）：每条消息处理完（交给合帧器，或作坏帧丢弃）计一条，订阅回包带非 0 的 `sub` 时按 `stream_ack.rs` 的节流
 /// 发 `state-stream-ack` 并挂 1 s 心跳；回包前到的消息照计、等回包再回。本订阅成为本页当前订阅时，旧订阅的回执停掉。
+/// 坏帧（丢的可能是字典 / 分片）另记待请求重同步，下一次回执带 `resync: true` 请宿主整份重发（限速见 `stream_ack.rs`）。
 ///
 /// `onmessage` 里**绝不能 panic 或抛 JS 异常**：tauri 的 JS Channel 先调回调再推进消息序号，抛出去序号停住，
 /// 这扇窗此后的消息全部卡在重排缓冲里。解码失败一律丢帧（`message_bytes` / `decode_frame_bytes` 都返回
@@ -908,12 +924,20 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
             if !active.get() {
                 return;
             }
-            match message_bytes(&msg).as_deref().and_then(decode_frame_bytes) {
-                Some(frame) => deliver(&sink, frame),
-                None => leptos::logging::warn!("[hm-ui] 状态流 Channel 收到坏帧，丢弃"),
-            }
-            // 处理完才计（坏帧也算：宿主按条计在途，不计会让在途预算永久少一格）
-            ack_applied(&ack);
+            let decoded = match message_bytes(&msg).as_deref().and_then(decode_frame_bytes) {
+                Some(frame) => {
+                    deliver(&sink, frame);
+                    true
+                }
+                None => {
+                    leptos::logging::warn!(
+                        "[hm-ui] 状态流 Channel 收到坏帧，丢弃（随下一次回执请求整份重同步）"
+                    );
+                    false
+                }
+            };
+            // 处理完才计（坏帧也算：宿主按条计在途，不计会让在途预算永久少一格）；坏帧另记待请求重同步
+            ack_applied(&ack, decoded);
         })
     };
     if Reflect::set(&channel, &JsValue::from_str("onmessage"), handler.as_ref()).is_err() {
