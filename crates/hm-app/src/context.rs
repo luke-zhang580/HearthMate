@@ -641,6 +641,9 @@ pub struct AppContext {
     /// WP-3A（D-12）：锁定态「按住 Alt 临时交互」是否生效中。原子量、锁外：
     /// 60 fps 穿透轮询写，`overlay-set-ignore` 命令线程读（见 [`AppContext::overlay_peek`]）。
     overlay_peek: AtomicBool,
+    /// `get-match-replay` 的请求闸（审阅 A07）：同键合并、全局限并发、无人等待不开工，见
+    /// [`crate::ipc::replay::ReplayGate`]。闸内自带叶子锁，与别的锁无嵌套。
+    replay_gate: crate::ipc::replay::MatchReplayGate,
 }
 
 impl AppContext {
@@ -729,6 +732,9 @@ impl AppContext {
             overlay_ignore_apply: Mutex::new(()),
             renderer_log_gate: Mutex::new(crate::renderer_log_gate::RendererLogGate::default()),
             overlay_peek: AtomicBool::new(false),
+            replay_gate: crate::ipc::replay::MatchReplayGate::new(
+                crate::ipc::replay::REPLAY_MAX_CONCURRENT,
+            ),
         }
     }
 
@@ -1136,6 +1142,12 @@ impl AppContext {
             self.with(|c| c.overlay_ignoring_applied = Some(next));
             next
         }))
+    }
+
+    /// `get-match-replay` 的请求闸（审阅 A07）。闸本身是 `Arc` 句柄，跨 `await` 持有时克隆一份。
+    #[must_use]
+    pub(crate) fn replay_gate(&self) -> &crate::ipc::replay::MatchReplayGate {
+        &self.replay_gate
     }
 
     /// 数据层存储。**在 [`AppContext::with`] 的闭包之外**调用：存储操作会读写磁盘，
