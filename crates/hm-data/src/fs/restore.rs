@@ -32,9 +32,15 @@
 //! 备份里有快照却没有 WAL 时，userData 里现存的 WAL 属于**当前**数据，留着就会被重放进
 //! 刚恢复的快照——所以一并挪进回滚目录（`displaced`）。
 //!
-//! 整树资源（[`BACKUP_USER_DATA_TREES`]，即 `skins`：皮肤底图与命名预设）同样暂存、整树换入、
-//! 失败按同一套规则撤销（IR-C-11）：以前只换白名单文件，`settings.json` 回来了、它指向的
-//! `skins/<槽>/` 底图却没回来。备份里没有这棵树时现存的原样保留。
+//! 整树资源（[`BACKUP_USER_DATA_TREES`]：`skins` 皮肤底图与命名预设、`replays` 逐回合回放片段）
+//! 同样暂存、整树换入、失败按同一套规则撤销（IR-C-11）：以前只换白名单文件，`settings.json` 回来了、
+//! 它指向的 `skins/<槽>/` 底图却没回来；回放片段不进包时战绩回来了、回放全是 `notfound`（审阅 A03）。
+//! 备份里有这棵树就整树换入，**空目录也算**（备份那一刻确实没有回放：换入空目录，现存的进恢复前备份包）；
+//! 备份里根本没有这个目录时现存的原样保留（旧备份没有 `replays/`：现存片段按 `sourceKey` 索引、
+//! 对不上的只是孤儿，受片段保留上限约束，无害）。
+//!
+//! 战绩的待重投队列 `pending-matches.json` 同理（审阅 A02）：它是恢复前那一代战绩的待写记录，
+//! 启动重投会把它们写进刚恢复的另一代战绩；备份里有快照却没有它时一并挪走（随恢复前备份包留底）。
 //!
 //! 战绩归档同理（B4-04）：备份里有 `matches.json` 却没有 `matches.archive.jsonl`（旧备份 /
 //! 当时还没滚动过）时，现存归档里的记录在备份快照里多半仍在活动集——留着就是同一局两份，
@@ -73,10 +79,16 @@ const RESTORE_PREVIOUS_BACKUP_SUFFIX: &str = "-restore-previous";
 /// 启动时发现的换入残留 `.restore-rollback/` 被清掉前落成的备份包后缀（IR-C-02）。
 const RESTORE_ROLLBACK_BACKUP_SUFFIX: &str = "-restore-rollback";
 
-/// 快照 → 备份里缺了就要挪走的伴生文件（WAL / 归档）。
-const WAL_COMPANIONS: [(&str, &str); 3] = [
+/// 快照 → 备份里缺了就要挪走的伴生文件（WAL / 归档 / 待重投队列）。
+///
+/// `pending-matches.json`（审阅 A02）：启动时 `replay_pending_matches` 把它整份重投进战绩存储。
+/// 备份里有战绩快照却没有它（备份那一刻没有 spill 文件）时，现存的那份是**恢复前**这一代战绩的
+/// 待写记录——留着就会被重投进刚换入的另一代战绩。与 WAL 同一语义：挪进回滚目录，随
+/// `-pre-restore` 备份包留底（原队列可从那里找回）；备份里有它时照常换入。
+const WAL_COMPANIONS: [(&str, &str); 4] = [
     ("matches.json", "matches.json.wal"),
     ("matches.json", "matches.archive.jsonl"),
+    ("matches.json", "pending-matches.json"),
     ("decks.json", "decks.json.wal"),
 ];
 
@@ -142,7 +154,7 @@ pub struct RestoreMarker {
     pub phase: RestorePhase,
     /// 暂存目录里、要换进 userData 的文件名。
     pub files: Vec<String>,
-    /// 只挪走不换入的现存文件（快照恢复了、备份里却没有的 WAL）。
+    /// 只挪走不换入的现存文件（快照恢复了、备份里却没有的 WAL / 归档 / 待重投队列等）。
     #[serde(default)]
     pub displaced: Vec<String>,
     /// 已失败的换入次数（B4-08；旧标记没有这个字段 = 0）。
@@ -151,7 +163,7 @@ pub struct RestoreMarker {
     /// 上一次换入失败的原因。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
-    /// 整树换入的目录（`skins`，IR-C-11；旧标记没有这个字段 = 不换目录）。
+    /// 整树换入的目录（`skins` / `replays`，IR-C-11、审阅 A03；旧标记没有这个字段 = 不换目录）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trees: Vec<String>,
 }
@@ -297,7 +309,9 @@ pub fn stage_restore(
         let mut tree_files = Vec::new();
         for tree in BACKUP_USER_DATA_TREES {
             let copied = backup_copy_user_data_tree(tree, backup_dir, &staging)?;
-            if !copied.is_empty() {
+            // 审阅 A03：备份里有这棵树就整树换入，空目录也算（备份那一刻确实没有回放 / 皮肤，复制会建出
+            // 空目录）；备份里根本没有这个目录（旧备份）才保留现存的
+            if !copied.is_empty() || staging.join(tree).is_dir() {
                 trees.push(tree.to_string());
                 tree_files.extend(copied);
             }
@@ -510,7 +524,7 @@ fn publish_dir_as_backup(
     now_ms: i64,
 ) -> Result<Option<PathBuf>, FsError> {
     let names = files_in(dir);
-    // 整树（换入前的旧 `skins`，IR-C-11）一并进包
+    // 整树（换入前的旧 `skins` / `replays`，IR-C-11、审阅 A03）一并进包
     let has_trees = BACKUP_USER_DATA_TREES
         .iter()
         .any(|tree| dir.join(tree).is_dir());
@@ -525,7 +539,7 @@ fn publish_dir_as_backup(
         &iso_utc(now_ms),
         now_ms,
         suffix,
-        true,
+        &BACKUP_USER_DATA_TREES,
         |staging| backup_copy_user_data_files(&refs, dir, staging),
     )?;
     Ok(Some(pkg))
@@ -1221,6 +1235,258 @@ mod tests {
         ));
         assert!(ud.join(MATCH_CLEAR_JOURNAL_FILE).is_file());
         assert!(ud.join("matches.json.clear-restore-1").is_file());
+    }
+
+    /// 审阅 A03：用真实的「备份」发布（带整树）出的包恢复到全新的空用户目录（换机 / 重装）：
+    /// 战绩快照与回放片段都回来。
+    #[test]
+    fn backup_with_replays_restores_into_an_empty_user_data() {
+        let root = tempfile::tempdir().expect("临时目录");
+        let src = root.path().join("old-machine");
+        write(&src, "matches.json", "src-matches");
+        write(&src.join("replays"), "a.log.gz", "gz-a");
+        let (pkg, copied) = publish_backup(
+            &backups_dir(&src),
+            &src,
+            "9.9.9",
+            "2026-10-11T00:00:00.000Z",
+            1,
+            "",
+            &BACKUP_USER_DATA_TREES,
+            |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, &src, staging),
+        )
+        .expect("备份");
+        assert!(copied.iter().any(|n| n == "replays/a.log.gz"), "{copied:?}");
+        let ud = root.path().join("new-machine");
+        fs::create_dir_all(&ud).expect("mkdir");
+        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &pkg, &ud).expect("暂存");
+        assert!(staged.iter().any(|n| n == "replays"), "{staged:?}");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("src-matches"));
+        assert_eq!(
+            read(&ud.join("replays"), "a.log.gz").as_deref(),
+            Some("gz-a"),
+            "回放片段随战绩回来"
+        );
+    }
+
+    /// 审阅 A03：备份带回放时整树换入，现存片段进 `-pre-restore` 包。
+    #[test]
+    fn replays_tree_is_swapped_in_and_the_old_one_kept_in_pre_restore() {
+        let (_root, ud, bk) = fixture();
+        write(&bk.join("replays"), "a.log.gz", "gz-a");
+        write(&ud.join("replays"), "b.log.gz", "gz-b");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        let RestoreOutcome::Applied {
+            files,
+            previous_dir,
+            ..
+        } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(files.iter().any(|f| f == "replays"), "{files:?}");
+        assert_eq!(
+            read(&ud.join("replays"), "a.log.gz").as_deref(),
+            Some("gz-a")
+        );
+        assert!(
+            read(&ud.join("replays"), "b.log.gz").is_none(),
+            "整树换入，旧片段不残留"
+        );
+        assert_eq!(
+            read(&previous_dir.join("replays"), "b.log.gz").as_deref(),
+            Some("gz-b"),
+            "旧片段进 pre-restore 包"
+        );
+    }
+
+    /// 审阅 A03：备份里有 `replays/` 但为空（备份那一刻确实没有回放）——发布时包里建出空目录，
+    /// 恢复时换入空目录，现存片段进 `-pre-restore` 包；与「备份里没有这个目录」（旧备份，保留现存）区分。
+    #[test]
+    fn empty_replays_dir_in_backup_swaps_in_an_empty_tree() {
+        let root = tempfile::tempdir().expect("临时目录");
+        let src = root.path().join("src");
+        write(&src, "matches.json", "src-matches");
+        fs::create_dir_all(src.join("replays")).expect("空回放目录");
+        let (pkg, copied) = publish_backup(
+            &backups_dir(&src),
+            &src,
+            "9.9.9",
+            "2026-10-11T00:00:00.000Z",
+            1,
+            "",
+            &BACKUP_USER_DATA_TREES,
+            |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, &src, staging),
+        )
+        .expect("备份");
+        assert!(
+            !copied.iter().any(|n| n.starts_with("replays")),
+            "{copied:?}"
+        );
+        assert!(pkg.join("replays").is_dir(), "包里建出空目录");
+        let ud = root.path().join("userData");
+        write(&ud, "matches.json", "old-matches");
+        write(&ud.join("replays"), "b.log.gz", "gz-b");
+        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &pkg, &ud).expect("暂存");
+        assert!(staged.iter().any(|n| n == "replays"), "{staged:?}");
+        let RestoreOutcome::Applied { previous_dir, .. } =
+            apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(ud.join("replays").is_dir());
+        assert!(
+            fs::read_dir(ud.join("replays"))
+                .expect("读目录")
+                .next()
+                .is_none(),
+            "换入的是空目录"
+        );
+        assert_eq!(
+            read(&previous_dir.join("replays"), "b.log.gz").as_deref(),
+            Some("gz-b"),
+            "现存片段进 pre-restore 包"
+        );
+    }
+
+    /// 审阅 A03：旧备份（没有 `replays/`）恢复后现存回放目录原样保留。
+    #[test]
+    fn restoring_a_backup_without_replays_keeps_current_replays() {
+        let (_root, ud, bk) = fixture();
+        write(&ud.join("replays"), "b.log.gz", "gz-b");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        let RestoreOutcome::Applied { files, .. } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(!files.iter().any(|f| f == "replays"), "{files:?}");
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("new-matches"));
+        assert_eq!(
+            read(&ud.join("replays"), "b.log.gz").as_deref(),
+            Some("gz-b")
+        );
+    }
+
+    const OLD_PENDING: &str = r#"{"v":1,"pending":[{"tag":"old"}],"failed":[]}"#;
+    const NEW_PENDING: &str = r#"{"v":1,"pending":[{"tag":"backup"}],"failed":[]}"#;
+
+    /// 审阅 A02：备份有战绩快照、没有待重投队列——现存队列是恢复前那一代的待写记录，
+    /// 挪进回滚目录并随 `-pre-restore` 包留底；换入后启动重投读到的是空队列。
+    #[test]
+    fn restoring_matches_without_pending_displaces_the_current_pending_spill() {
+        use crate::matches::pending::{PendingMatchSpill, PENDING_MATCHES_FILE};
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        write(&ud, "matches.json", "old-matches");
+        write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
+        write(&bk, "matches.json", "new-matches");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        assert_eq!(
+            read(&ud, PENDING_MATCHES_FILE).as_deref(),
+            Some(OLD_PENDING),
+            "暂存阶段不动 userData"
+        );
+        let RestoreOutcome::Applied {
+            displaced,
+            previous_dir,
+            ..
+        } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(
+            displaced.iter().any(|d| d == PENDING_MATCHES_FILE),
+            "现存待重投队列要挪走：{displaced:?}"
+        );
+        assert!(!ud.join(PENDING_MATCHES_FILE).exists());
+        let spill = PendingMatchSpill::new(
+            &ud.join(PENDING_MATCHES_FILE),
+            crate::clock::Clock::Fixed(1),
+        )
+        .read();
+        assert!(
+            spill.pending.is_empty() && spill.failed.is_empty() && spill.error.is_none(),
+            "启动重投读到空队列：{spill:?}"
+        );
+        assert!(
+            previous_dir
+                .to_string_lossy()
+                .ends_with(PRE_RESTORE_BACKUP_SUFFIX),
+            "{}",
+            previous_dir.display()
+        );
+        assert_eq!(
+            read(&previous_dir, PENDING_MATCHES_FILE).as_deref(),
+            Some(OLD_PENDING),
+            "原队列随恢复前备份包留底"
+        );
+        assert_eq!(
+            read(&previous_dir, "matches.json").as_deref(),
+            Some("old-matches")
+        );
+    }
+
+    /// 审阅 A02：备份里带着待重投队列时照常换入备份那份（现存的随 `-pre-restore` 包留底）。
+    #[test]
+    fn restoring_matches_with_pending_swaps_in_the_backup_spill() {
+        use crate::matches::pending::PENDING_MATCHES_FILE;
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        write(&ud, "matches.json", "old-matches");
+        write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
+        write(&bk, "matches.json", "new-matches");
+        write(&bk, PENDING_MATCHES_FILE, NEW_PENDING);
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        let RestoreOutcome::Applied {
+            files,
+            displaced,
+            previous_dir,
+        } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(files.iter().any(|f| f == PENDING_MATCHES_FILE), "{files:?}");
+        assert!(
+            !displaced.iter().any(|d| d == PENDING_MATCHES_FILE),
+            "换入的不算挪走：{displaced:?}"
+        );
+        assert_eq!(
+            read(&ud, PENDING_MATCHES_FILE).as_deref(),
+            Some(NEW_PENDING)
+        );
+        assert_eq!(
+            read(&previous_dir, PENDING_MATCHES_FILE).as_deref(),
+            Some(OLD_PENDING)
+        );
+    }
+
+    /// 审阅 A02：备份里没有战绩快照（只恢复设置）时，待重投队列属于现存战绩，原样留着。
+    #[test]
+    fn restoring_without_matches_keeps_the_pending_spill() {
+        use crate::matches::pending::PENDING_MATCHES_FILE;
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let bk = root.path().join("backup");
+        write(&ud, "matches.json", "old-matches");
+        write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
+        write(&bk, "settings.json", "new-settings");
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        let RestoreOutcome::Applied { displaced, .. } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应已换入");
+        };
+        assert!(displaced.is_empty(), "{displaced:?}");
+        assert_eq!(
+            read(&ud, PENDING_MATCHES_FILE).as_deref(),
+            Some(OLD_PENDING)
+        );
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"));
     }
 
     /// 标记损坏：丢弃，不动 userData。
