@@ -579,26 +579,92 @@ pub fn prune_snippets(dir: &Path, max_files: usize, max_bytes: u64) -> Vec<Strin
 
 /// 解码片段文件字节（校验魔数、版本、行数）。
 ///
+/// 内存（审阅 A07）：解压结果按块直接宽松解码进**一份** `String`（不留整段原始字节），头部行在原地剪掉、
+/// 余下即正文（不再 `body.to_string()` 另拷一份）。全程只有压缩字节 + 一份正文。
+///
 /// # Errors
 /// 不是完整有效的片段时返回 [`SnippetError::Corrupt`]。
 pub fn decode_snippet(bytes: &[u8]) -> Result<SnippetText, SnippetError> {
-    let mut out = Vec::new();
-    flate2::read::MultiGzDecoder::new(bytes)
-        .take(SNIPPET_READ_MAX_BYTES + 1)
-        .read_to_end(&mut out)
-        .map_err(|e| SnippetError::Corrupt(format!("解压失败：{e}")))?;
-    if out.len() as u64 > SNIPPET_READ_MAX_BYTES {
-        return Err(SnippetError::Corrupt("解压后超过上限".to_string()));
+    parse_snippet_text(inflate_snippet(bytes)?)
+}
+
+/// 解压时每次从解码器读出的块大小（[`read_lossy_utf8`]）。
+const INFLATE_CHUNK: usize = 64 * 1024;
+
+/// 解压片段（防解压炸弹：解压后超过 [`SNIPPET_READ_MAX_BYTES`] 判损坏），按 UTF-8 宽松解码成一份 `String`。
+fn inflate_snippet(bytes: &[u8]) -> Result<String, SnippetError> {
+    read_lossy_utf8(
+        flate2::read::MultiGzDecoder::new(bytes),
+        SNIPPET_READ_MAX_BYTES,
+        INFLATE_CHUNK,
+    )
+}
+
+/// 从 `reader` 读至多 `max` 字节，逐块宽松解码成 UTF-8。
+///
+/// 结果与「整段读进 `Vec<u8>` 再 `String::from_utf8_lossy`」逐字节相同（Power.log 按 UTF-8 写，个别坏字节
+/// 不值得丢掉整局：每段无效序列换一个 U+FFFD；块尾被切开的多字节字符留到下一块拼上再判），但不另留整段
+/// 原始字节的副本——合法输入也只有这一份 `String`。读出的原始字节超过 `max` 判损坏。
+fn read_lossy_utf8(reader: impl Read, max: u64, chunk: usize) -> Result<String, SnippetError> {
+    let mut reader = reader.take(max.saturating_add(1));
+    let mut out = String::new();
+    // 前 `carry` 个字节是上一块末尾不完整的字符（至多 3 字节）；多留 3 字节，读区恒 ≥ `chunk` ≥ 1，
+    // 于是 `read` 回 0 只可能是读完了
+    let mut buf = vec![0u8; chunk.max(1) + 3];
+    let mut carry = 0usize;
+    let mut total = 0u64;
+    loop {
+        let n = match reader.read(&mut buf[carry..]) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(SnippetError::Corrupt(format!("解压失败：{e}"))),
+        };
+        total += n as u64;
+        if total > max {
+            return Err(SnippetError::Corrupt("解压后超过上限".to_string()));
+        }
+        let filled = carry + n;
+        carry = push_lossy(&buf[..filled], &mut out);
+        buf.copy_within(filled - carry..filled, 0);
     }
-    let text = match String::from_utf8(out) {
-        Ok(t) => t,
-        // Power.log 按 UTF-8 写；个别坏字节不值得丢掉整局
-        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
-    };
-    let Some((first, body)) = text.split_once('\n') else {
+    if carry > 0 {
+        // 到结尾仍不完整的字符：与整段宽松解码一样换成一个 U+FFFD
+        out.push_str(&String::from_utf8_lossy(&buf[..carry]));
+    }
+    Ok(out)
+}
+
+/// 把 `bytes` 宽松解码后追加进 `out`；返回末尾「可能被切开、要等下一块」的字节数（0..=3，不写进 `out`）。
+fn push_lossy(mut bytes: &[u8], out: &mut String) -> usize {
+    loop {
+        match std::str::from_utf8(bytes) {
+            Ok(s) => {
+                out.push_str(s);
+                return 0;
+            }
+            Err(e) => {
+                let (valid, after) = bytes.split_at(e.valid_up_to());
+                // `valid_up_to` 之前一定是合法 UTF-8，这里不会落到空串
+                out.push_str(std::str::from_utf8(valid).unwrap_or_default());
+                match e.error_len() {
+                    Some(bad) => {
+                        out.push(char::REPLACEMENT_CHARACTER);
+                        bytes = &after[bad..];
+                    }
+                    None => return after.len(),
+                }
+            }
+        }
+    }
+}
+
+/// 解压后的整段文本 → 片段：校验头部行，再把头部行原地剪掉（余下字节前移，不另分配）作正文。
+fn parse_snippet_text(mut text: String) -> Result<SnippetText, SnippetError> {
+    let Some(nl) = text.find('\n') else {
         return Err(SnippetError::Corrupt("缺头部行".to_string()));
     };
-    let Some(json) = first.strip_prefix(SNIPPET_MAGIC) else {
+    let Some(json) = text[..nl].strip_prefix(SNIPPET_MAGIC) else {
         return Err(SnippetError::Corrupt("魔数不对".to_string()));
     };
     let meta: SnippetMeta = serde_json::from_str(json)
@@ -606,17 +672,15 @@ pub fn decode_snippet(bytes: &[u8]) -> Result<SnippetText, SnippetError> {
     if meta.v != SNIPPET_VERSION {
         return Err(SnippetError::Corrupt(format!("不认识的版本 {}", meta.v)));
     }
-    let lines = body.bytes().filter(|b| *b == b'\n').count() as u64;
+    text.replace_range(..=nl, "");
+    let lines = text.bytes().filter(|b| *b == b'\n').count() as u64;
     if lines != meta.lines {
         return Err(SnippetError::Corrupt(format!(
             "正文 {lines} 行，头部记 {} 行（文件被截断？）",
             meta.lines
         )));
     }
-    Ok(SnippetText {
-        meta,
-        body: body.to_string(),
-    })
+    Ok(SnippetText { meta, body: text })
 }
 
 /// 读某个来源键的片段。
@@ -634,7 +698,10 @@ pub fn read_snippet(dir: &Path, source_key: &str) -> Result<SnippetText, Snippet
         Err(e) if crate::fs::is_not_found_error(&e) => return Err(SnippetError::NotFound),
         Err(e) => return Err(SnippetError::Io(e.to_string())),
     };
-    let text = decode_snippet(&bytes)?;
+    let inflated = inflate_snippet(&bytes);
+    // 压缩字节解压完即放（审阅 A07）：校验头部 / 数行时不再与正文同在
+    drop(bytes);
+    let text = parse_snippet_text(inflated?)?;
     if text.meta.source_key != source_key {
         return Err(SnippetError::Corrupt(
             "头部的来源键与文件名不符".to_string(),
@@ -1021,6 +1088,78 @@ mod tests {
             read_snippet(&dir, &snip.source_key),
             Err(SnippetError::Corrupt(_))
         ));
+    }
+
+    /// 审阅 A07：逐块宽松解码与「整段读完再 `from_utf8_lossy`」逐字节相同——多字节字符被块边界切开、
+    /// 无效序列跨块、结尾不完整的字符，各种块大小都一样。
+    #[test]
+    fn chunked_lossy_decoding_matches_whole_buffer_lossy() {
+        let inputs: Vec<Vec<u8>> = vec![
+            Vec::new(),
+            b"plain ascii\nline two\n".to_vec(),
+            "中文行\n表情 😀 与 é\n".as_bytes().to_vec(),
+            // 孤立 0xFF / 孤立续字节 / 被 ASCII 打断的三字节前缀 / 代理区编码 / 过长编码
+            b"a\xffb\x80c\xe2\x82Ad\xed\xa0\x80e\xc0\xafz\n".to_vec(),
+            // 结尾停在不完整的四字节字符上
+            b"tail \xf0\x9f\x98".to_vec(),
+            // 连续多个坏字节、坏字节紧挨合法多字节字符
+            [
+                b"\xff\xfe".as_slice(),
+                "好".as_bytes(),
+                b"\xe5\xa5".as_slice(),
+                "x😀".as_bytes(),
+            ]
+            .concat(),
+        ];
+        for input in &inputs {
+            let want = String::from_utf8_lossy(input).into_owned();
+            for chunk in (1..=9).chain([super::INFLATE_CHUNK]) {
+                let got = super::read_lossy_utf8(input.as_slice(), input.len() as u64, chunk)
+                    .unwrap_or_else(|e| panic!("块 {chunk}：{e}"));
+                assert_eq!(got, want, "块 {chunk}，输入 {input:?}");
+            }
+        }
+    }
+
+    /// 读出的原始字节超过上限判损坏；恰好等于上限照常读完。
+    #[test]
+    fn chunked_lossy_decoding_enforces_the_read_limit() {
+        let input = [b'a'; 10];
+        for chunk in [1, 3, 64] {
+            assert!(matches!(
+                super::read_lossy_utf8(input.as_slice(), 9, chunk),
+                Err(SnippetError::Corrupt(_))
+            ));
+            assert_eq!(
+                super::read_lossy_utf8(input.as_slice(), 10, chunk).expect("恰好到上限"),
+                "a".repeat(10)
+            );
+        }
+    }
+
+    /// 正文里的坏字节换成 U+FFFD、整局照常读出（行数照数；头部行已剪掉）。
+    #[test]
+    fn decode_snippet_replaces_invalid_utf8_and_strips_the_head_line() {
+        let body: &[u8] = b"D 10:00:00.0 ok\nD 10:00:01.0 bad \xff byte\n";
+        let meta = super::SnippetMeta {
+            v: super::SNIPPET_VERSION,
+            source_key: key("10:00:00.0"),
+            game_type: None,
+            lines: 2,
+            raw_bytes: body.len() as u64,
+            truncated: false,
+        };
+        let mut gz = super::encode_head(&meta).expect("头部成员");
+        let mut enc = super::new_encoder();
+        std::io::Write::write_all(&mut enc, body).expect("压缩");
+        gz.extend_from_slice(&enc.finish().expect("收尾"));
+        let text = decode_snippet(&gz).expect("解码");
+        assert_eq!(text.meta, meta);
+        assert_eq!(
+            text.body,
+            "D 10:00:00.0 ok\nD 10:00:01.0 bad \u{FFFD} byte\n"
+        );
+        assert_eq!(text.lines().count(), 2);
     }
 
     #[test]
