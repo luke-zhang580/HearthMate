@@ -188,7 +188,7 @@ jobs:
         run: |
           id="$(printf '%s' "$TWITCH_ID_IN" | tr -d '[:space:]')"
           if [ -z "$id" ]; then
-            msg="仓库没配 HM_TWITCH_CLIENT_ID（Settings → Secrets and variables → Actions，variable 或 secret），本包「连接 Twitch」不可用：点了回 no-client-id，只能手工粘贴令牌"
+            msg="仓库没配 HM_TWITCH_CLIENT_ID（Settings → Secrets and variables → Actions，variable 或 secret），本包设置页不显示「连接 Twitch」（宿主回包 clientIdConfigured=false），只能手工粘贴令牌"
             echo "::warning title=HM_TWITCH_CLIENT_ID 未配置::$msg"
             echo "**注意**：$msg" >> "$GITHUB_STEP_SUMMARY"
             exit 0

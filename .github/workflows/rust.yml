@@ -527,7 +527,7 @@ jobs:
         run: |
           id="$(printf '%s' "$TWITCH_ID_IN" | tr -d '[:space:]')"
           if [ -z "$id" ]; then
-            echo "::warning title=HM_TWITCH_CLIENT_ID 未配置::本包「连接 Twitch」不可用（点了回 no-client-id），只能手工粘贴令牌"
+            echo "::warning title=HM_TWITCH_CLIENT_ID 未配置::本包设置页不显示「连接 Twitch」（宿主回包 clientIdConfigured=false），只能手工粘贴令牌"
             exit 0
           fi
           echo "HM_TWITCH_CLIENT_ID=$id" >> "$GITHUB_ENV"
