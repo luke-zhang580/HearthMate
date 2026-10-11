@@ -441,6 +441,16 @@ fn build_deck_lib(now: i64) -> J {
 //
 // 夹具是一局地下竞技场（`GT_UNDERGROUND_ARENA`）：「构筑态」指非战棋的对局悬浮层（TS `overlayConstructed/`，宿主
 // `opp_hand_markers_should_show` 只排除战棋），竞技场局同属此类，不改对局类型（改了要连带重算卡组头、奥秘标题等宿主 VM）。
+//
+// 三条场景的底稿：回放夹具从第 0 行起按顶层键累积到第 1 / 50 / 52 帧（下标从 0 数，即前 2 / 51 / 53 行；见下面三个
+// `OVL_*_FRAME`）。三帧同属上面那一局地下竞技场：第 1 帧留牌、第 50 帧对局中（`game.gameType = GT_UNDERGROUND_ARENA`、
+// `inGame`、第 11 回合）、第 52 帧刚结束（`result = WON`）。
+//
+// 语言混搭（有意保留，不是漏改）：冒烟用例按 en-US 起页（[`super::checks`] 的 `OvlCase` 恒为 `en-US`），
+// [`overlay_scenario`] 只改 `lang` / `settings.lang` 与词典；夹具是中文客户端录的，卡名（`deck.cards[].name`、
+// `deck.hand[].name` 及宿主据此算好的 `deckPanel` 等 VM）仍是中文，`cardsDb.locale` 仍为 `zhCN`。这只影响卡名的渲染宽度（CJK 字形比英文宽、
+// 长名更容易被省略号截断），界面文案、布局口径都是英文的；几何互避判据按实测矩形，不依赖卡名语言。对手手牌是
+// 未知牌（只有回合 / 来源，没有卡名），不受影响。
 
 /// 留牌期：第 0 帧整帧 + 第 1 帧的 `game.duringMulligan`——4 格留牌评分（`overlay.mulligan`）、对手 3 张起手胶囊。
 const OVL_MULLIGAN_FRAME: usize = 1;
@@ -691,10 +701,11 @@ fn overlay_scenario(name: &str, repo: &Path, lang: &str, i18n: J, settings: &J) 
     }
     st.set("lang", lang);
     st.set("i18n", i18n);
-    // `overlayEngine` 已退役（宿主不再下发），夹具录制时还带着
+    // 退役键 `overlayEngine`（r15c 删）r15d 已从夹具里摘掉，这里不再兜底；单测 `overlay_scenarios_are_whole_host_frames`
+    // 锁住它不再出现
     let merged = st
         .get("settings")
-        .spread(jobj! { "lang" => lang, "overlayEngine" => J::Undef })
+        .spread(jobj! { "lang" => lang })
         .spread(settings.clone());
     st.set("settings", merged);
     if st.at(&["settings", "extraWindows"]).truthy() {
@@ -1040,6 +1051,14 @@ mod tests {
             assert_eq!(st.at(&["settings", "lang"]).as_str(), Some("en-US"));
             assert!(st.at(&["settings", "overlayEngine"]).is_undef());
         }
+        // 退役键整份夹具都不该再出现（r15d 摘掉；原在第 0 / 53 行的 settings 里）
+        let replay =
+            std::fs::read_to_string(repo().join("crates/hm-ui/fixtures/overlay-replay.ndjson"))
+                .expect("读回放夹具");
+        assert!(
+            !replay.contains("\"overlayEngine\""),
+            "回放夹具仍带退役键 overlayEngine"
+        );
         let st = overlay_scenario("ovl-constructed", &repo(), "en-US", J::obj(), &J::obj())
             .unwrap_or_else(|e| panic!("{e}"));
         let st = st.get("state");

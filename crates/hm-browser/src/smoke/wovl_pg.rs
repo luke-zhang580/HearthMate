@@ -4,8 +4,8 @@
 //! - W-29（P-G27，hm-ui `overlay/tip.rs` 的 `hidden_unless_truncated` / `stash_native_title` / `hide_tip`）：卡名
 //!   `data-tip-overflow` 只在被省略号截断时出 tip；悬停期间摘掉原生 `title`，移开装回；普通 `data-tip` 照常出；
 //! - W-30（P-G25，hm-ui `overlay/phase.rs` 的 `locked_just_now` → `tools::collapse_floating_pops`、`overlay/hotkey.rs`
-//!   的 toggle-lock → `CollapsePops`）：锁上那一帧收起图例 / 工具弹层 / 钉住的大图；锁定热键当场收起钉住的大图；
-//!   未翻转的帧不收。
+//!   的 toggle-lock → `CollapsePops`）：锁上那一帧收起图例 / 工具弹层 / 钉住的大图 / 自绘 tip `#hm-tip`；锁定热键当场
+//!   收起钉住的大图与自绘 tip；未翻转的帧不收（大图、tip 各一条反例）。
 //!
 //! 起页同 wovl 各场景（回放夹具第 0 帧 + 中文词典）；本组探针 [`PG_JS`] 排在替身与 `__hmPush` 之后。
 
@@ -149,6 +149,32 @@ async fn pops_after(tab: &Tab, edit: &str) -> R<J> {
     tab.eval("window.__pgPops()").await
 }
 
+/// 页内执行 `edit`，稳定后量 `{ pops: __pgPops(), tip: __pgTip() }`。不量卡名：`__pgName` 会 `scrollIntoView`，真滚了
+/// 就触发 tip 的 scroll 收起，混淆归因。
+async fn tip_after(tab: &Tab, edit: &str) -> R<J> {
+    tab.eval(edit).await?;
+    raf_settle(tab, STEP_MS).await?;
+    Ok(jobj! {
+        "pops" => tab.eval("window.__pgPops()").await?,
+        "tip" => tab.eval("window.__pgTip()").await?,
+    })
+}
+
+/// W-30 自绘 tip 一步：移开、推解锁帧，再真鼠标悬停被截断的长名 [`LONG`]（`data-tip-overflow`，锁定后仍在、不随
+/// `.panel-tools` 一起 `display: none`，tip 不会因锚点消失而收）等 `#hm-tip` 出来。返回 `{ unlocked, before, hover }`；
+/// 长名没截断 / 中心被遮时不悬停（`hover` 缺省，判场景不成立）。
+async fn tip_shown(tab: &Tab, blank: &J) -> R<J> {
+    move_to(tab, blank).await?;
+    let mut step = jobj! { "unlocked" => pops_after(tab, "window.__pgLock(false)").await? };
+    let probe = format!("window.__pgName({})", js_str(LONG));
+    let before = tab.eval(&probe).await?;
+    step.set("before", &before);
+    if before.get("hit").truthy() && before.get("sw").num() > before.get("cw").num() {
+        step.set("hover", hover_step(tab, &before, &probe, true).await?);
+    }
+    Ok(step)
+}
+
 /// 真点卡组面板一行（[`Tab::click`]）→ 等 `#card-pop.is-pinned`。返回 `{ row, pinned }`（找不到行时 `row` 为 null）。
 async fn pin_row(tab: &Tab) -> R<J> {
     let row = tab.eval("window.__pgRow()").await?;
@@ -235,6 +261,9 @@ impl Smoke {
     /// `#deck-tool-adjust` 开 `#deck-tools-pop` / 真点卡组一行钉住大图（`#card-pop.is-pinned`），推 `clickThroughLocked: true`
     /// 帧、等两帧：对应浮层收起；锁定热键：解锁、钉住大图后替身发 `overlay-hotkey {action:"toggle-lock"}`、不推帧：大图
     /// 当场收起（`html[data-locked]` 仍 false）；反例：再钉住、推一帧仍 `clickThroughLocked: false`：大图仍钉住显示。
+    /// 自绘 tip（`collapse_floating_pops` 的 `tip::hide_tip`）：推帧把我方手牌第 1 张改成长名 [`LONG`]，解锁后真鼠标悬停
+    /// 它等 `#hm-tip` 出来 → 反例：推一帧仍未锁，tip 仍显示 → 推锁定帧：tip 收起；再解锁、悬停出 tip，替身发锁定热键
+    /// （不推帧、`data-locked` 仍 false）：tip 当场收起。指针全程停在卡名上，tip 收起只能来自收起浮层。
     pub(in crate::smoke) async fn w30(&self) -> R<Outcome> {
         let init = vec![frames_init(&self.repo, &[GAME_FRAME])?, PG_JS.to_owned()];
         let res = self
@@ -277,6 +306,26 @@ impl Smoke {
                     round.set("locked", pops_after(tab, "window.__pgLock(true)").await?);
                     out.set(key, round);
                 }
+                // 自绘 tip：改名出长名 → 悬停出 tip → 不翻转的帧不收 → 锁定翻转那一帧收
+                tab.eval(&format!(
+                    "window.__pgNames({}, {})",
+                    js_str(SHORT),
+                    js_str(LONG)
+                ))
+                .await?;
+                raf_settle(tab, STEP_MS).await?;
+                let mut tip = tip_shown(tab, &blank).await?;
+                if tip.at(&["hover", "tip", "shown"]).truthy() {
+                    tip.set("flat", tip_after(tab, "window.__pgLock(false)").await?);
+                    tip.set("locked", tip_after(tab, "window.__pgLock(true)").await?);
+                }
+                out.set("tip", tip);
+                // 自绘 tip × 锁定热键：解锁、再悬停出 tip，只发热键不推帧
+                let mut tip_hotkey = tip_shown(tab, &blank).await?;
+                if tip_hotkey.at(&["hover", "tip", "shown"]).truthy() {
+                    tip_hotkey.set("after", tip_after(tab, "window.__pgHotkey()").await?);
+                }
+                out.set("tipHotkey", tip_hotkey);
                 // 锁定热键：解锁、钉住后只发热键，不推帧
                 move_to(tab, &blank).await?;
                 let mut hotkey =
@@ -300,7 +349,7 @@ impl Smoke {
         Ok(outcome(
             bad.is_empty(),
             jobj! { "steps" => res, "bad" => strs(bad) },
-            "三轮（图例 / 工具弹层 #deck-tools-pop / 钉住的大图 #card-pop.is-pinned）各自打开后推锁定帧，对应浮层收起；解锁钉住大图后替身发 overlay-hotkey toggle-lock（不推帧），大图当场收起、data-locked 仍 false；反例：钉住后推一帧仍未锁，大图仍钉住显示；无 panic / 未捕获异常",
+            "三轮（图例 / 工具弹层 #deck-tools-pop / 钉住的大图 #card-pop.is-pinned）各自打开后推锁定帧，对应浮层收起；自绘 tip：悬停截断长名出 #hm-tip，推一帧仍未锁 tip 仍显示，推锁定帧 tip 收起；再解锁悬停出 tip 后发锁定热键（不推帧），tip 当场收起、data-locked 仍 false；解锁钉住大图后替身发 overlay-hotkey toggle-lock（不推帧），大图当场收起、data-locked 仍 false；反例：钉住后推一帧仍未锁，大图仍钉住显示；无 panic / 未捕获异常",
         ))
     }
 }
@@ -511,6 +560,7 @@ fn judge_w30(res: &J) -> Vec<String> {
             });
         }
     }
+    judge_w30_tip(&mut bad, res.get("tip"), res.get("tipHotkey"));
     let hotkey = res.get("hotkey");
     if hotkey.at(&["open", "pinned"]).truthy() {
         let after = hotkey.get("after");
@@ -556,4 +606,89 @@ fn judge_w30(res: &J) -> Vec<String> {
     }
     crash_bad(&mut bad, res);
     bad
+}
+
+/// W-30 自绘 tip 能显示（[`tip_shown`] 的一步）：解锁帧生效、长名截断且可命中、悬停后 `#hm-tip` 出来；否则判场景不成立。
+fn tip_step_ok(bad: &mut Vec<String>, key: &str, step: &J) -> bool {
+    check(
+        bad,
+        step.at(&["unlocked", "locked"]).as_str() == Some("false"),
+        || {
+            format!(
+                "{key}：推解锁帧后 html[data-locked] 不是 false：{}",
+                step.get("unlocked").to_compact()
+            )
+        },
+    );
+    let before = step.get("before");
+    if !before.get("hit").truthy() || before.get("sw").num() <= before.get("cw").num() {
+        bad.push(format!(
+            "{key}：卡组面板手牌行里找不到被截断且可命中的长名「{LONG}」（场景不成立）：{}",
+            before.to_compact()
+        ));
+        return false;
+    }
+    let hover = step.get("hover");
+    if !(hover.get("waited").truthy() && hover.at(&["tip", "shown"]).truthy()) {
+        bad.push(format!(
+            "{key}：解锁后悬停截断的长名没出 #hm-tip（场景不成立）：{}",
+            hover.to_compact()
+        ));
+        return false;
+    }
+    true
+}
+
+/// `#hm-tip` 已收起：不显示且挂着 `hidden`。
+fn tip_gone(tip: &J) -> bool {
+    !tip.get("shown").truthy() && tip.get("hidden").truthy()
+}
+
+/// W-30 自绘 tip：未翻转的帧不收（反例）、锁定翻转那一帧收、锁定热键（不推帧）当场收。
+fn judge_w30_tip(bad: &mut Vec<String>, tip: &J, hotkey: &J) {
+    if tip_step_ok(bad, "tip", tip) {
+        let flat = tip.get("flat");
+        check(bad, flat.at(&["tip", "shown"]).truthy(), || {
+            format!(
+                "tip：推一帧仍未锁（没翻转）后自绘 tip 被收起了（反例不成立，锁定那一步的收起无从归因）：{}",
+                flat.to_compact()
+            )
+        });
+        let locked = tip.get("locked");
+        check(
+            bad,
+            locked.at(&["pops", "locked"]).as_str() == Some("true"),
+            || {
+                format!(
+                    "tip：推锁定帧后 html[data-locked] 不是 true：{}",
+                    locked.to_compact()
+                )
+            },
+        );
+        check(bad, tip_gone(locked.get("tip")), || {
+            format!(
+                "tip：锁定翻转那一帧自绘 tip #hm-tip 没收起：{}",
+                locked.to_compact()
+            )
+        });
+    }
+    if tip_step_ok(bad, "tipHotkey", hotkey) {
+        let after = hotkey.get("after");
+        check(bad, tip_gone(after.get("tip")), || {
+            format!(
+                "tipHotkey：发 toggle-lock 热键后自绘 tip #hm-tip 没当场收起：{}",
+                after.to_compact()
+            )
+        });
+        check(
+            bad,
+            after.at(&["pops", "locked"]).as_str() == Some("false"),
+            || {
+                format!(
+                    "tipHotkey：热键后 html[data-locked] 应仍为 false（没推帧，收起只能来自热键）：{}",
+                    after.to_compact()
+                )
+            },
+        );
+    }
 }

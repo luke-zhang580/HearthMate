@@ -357,7 +357,7 @@ pub const CHECKS: &[Check] = &[
     },
     Check {
         id: "A10-W-30",
-        title: "WASM 悬浮层锁定翻转收起浮层（P-G25）：图例 / 工具弹层 / 钉住大图逢锁定帧收起，锁定热键当场收大图，未翻转的帧不收",
+        title: "WASM 悬浮层锁定翻转收起浮层（P-G25）：图例 / 工具弹层 / 钉住大图 / 自绘 tip 逢锁定帧收起，锁定热键当场收大图与 tip，未翻转的帧不收",
         needs_settings_schema: false,
         run: CheckFn::W30,
     },
