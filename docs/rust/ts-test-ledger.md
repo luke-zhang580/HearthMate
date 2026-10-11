@@ -86,7 +86,8 @@ hm-ui 14 条、hm-core 2 条。全部只追加在已有 `#[cfg(test)] mod tests`
     `every_bg_tribe_has_race_copy`）；卡库里可收集卡的其余种族无覆盖锁，缺键时竞技场协同标签回退原 slug
     （`crates/hm-data/src/arena/draft_view.rs:423`），不致命 → 待定（登记 r16）。
   - verify-restore 的 `EXPECTED` 清单（IR-C-10，§4.2 verifyRestore 23 / 42）：原由 `expected_files_match_js` 与 JS 版对拍锁，
-    `d942cc46` 删后 `verify_restore.rs:26` 的 5 项清单没有用例断言，只剩运行期 `cargo xtask verify-restore` → 待定（登记 r16）。
+    `d942cc46` 删后一度无用例断言；r15d（d-size `f80224e3`）已补回 → 已有：`verify_restore.rs:266 expected_list_is_locked`
+    （逐项锁清单）、`:283 expected_matches_hm_data_sources`（核对 hm-data 用户目录文件名真源）。
 - 悬浮层引擎开关 `overlayEngine` 的宿主侧删除（§4.2 overlayEngineTrial、§9）：`wp15/ovl-engine-rm` `030ce782` 已合入，
   `crates/hm-app/src/windows.rs:65` 的 `OVERLAY_PAGE` 现为 hm-ui 悬浮层页 `overlay.html`。
 
@@ -530,7 +531,7 @@ hm-app `windows.rs:65` 的 `OVERLAY_PAGE = "overlay.html"`，三条开关用例�
 |                       | 91           | IR2-B-09：生产不可达 pub fn 只降不升                      | 运行期     | `cargo xtask dead-pub-fns`（数字由编排者回写）                                                                                                                                           |
 |                       | 122          | IR2-B-04：Result<_, String> 只减不增                      | 已有       | `:413 string_error_results_per_line`；棘轮数字是运行期                                                                                                                                   |
 | `lintBaseline`        | 23 / 37 / 84 | E-06：eslint 账本解析 / 比对 / 回写                       | 随删       | 3 条，eslint 账本随 TS 删                                                                                                                                                                |
-| `verifyRestore`       | 23           | IR-C-10：只有 WAL 也算完整                                | 运行期     | 原 `verify_restore.rs:263 expected_files_match_js` 已随 `d942cc46` 删；`EXPECTED`（`verify_restore.rs:26`）现无用例锁，只剩运行期 `cargo xtask verify-restore`（§0.4） |
+| `verifyRestore`       | 23           | IR-C-10：只有 WAL 也算完整                                | 已有       | 原 `verify_restore.rs:263 expected_files_match_js` 已随 `d942cc46` 删；`EXPECTED`（`verify_restore.rs:26`）由 `:266 expected_list_is_locked` / `:283 expected_matches_hm_data_sources` 锁（r15d d-size） |
 |                       | 31           | IR-C-10：崩溃半行计 skipped                               | 已有       | `:262 jsonl_counts_half_lines_as_skipped`                                                                                                                                                |
 |                       | 42           | IR-C-10：快照与 WAL 都没有仍失败；manifest 对不上失败     | 部分       | `:267 manifest_names_join_like_node`；原 `:263 expected_files_match_js` 已删（同上） |
 | `cascadeSmokeSummary` | 35 / 72      | SKIP 发 ::warning:: 并单列；FAIL 发 ::error::             | 已有       | 2 条（int/r14 新增）。已平移到 `crates/hm-browser/src/smoke/summary.rs:252 missing_summary_is_one_failure`、`:265 skips_warn_and_list_separately_fail_errors` |
