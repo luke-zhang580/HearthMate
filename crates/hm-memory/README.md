@@ -44,18 +44,19 @@ Win32 调用只存在于 `proc.rs` 与 `window.rs` 的 `#[cfg(windows)]` 分支�
 ```bash
 # Windows（发布口径）
 rustup target add x86_64-pc-windows-msvc
-node scripts/build-sidecar.mjs --out-dir build/sidecar-dist
+cargo xtask build-sidecar --out-dir build/sidecar-dist
 
 # Linux / macOS 交叉编译（需 mingw-w64）
 rustup target add x86_64-pc-windows-gnu
-node scripts/build-sidecar.mjs --out-dir build/sidecar-dist
+cargo xtask build-sidecar --out-dir build/sidecar-dist
 
 # 仅编译 / 仅跑用例（工作区成员，加 -p 免得把 hm-app 一起编）
 cargo build -p hm-memory --release --target x86_64-pc-windows-gnu
 cargo test -p hm-memory
 ```
 
-`scripts/build-sidecar.mjs` 发布不可变产物 `HmReader.<sha256 前 16 位>.exe` 与 `current.json`
+`cargo xtask build-sidecar`（`xtask/src/tasks/build_sidecar.rs`，别名 `sidecar`；JS 版 `scripts/build-sidecar.mjs` 已随 de-npm 删除，
+参数与指纹算法照旧：`--out-dir` 缺省 `build/sidecar-dist`，`--target <triple>` 可指定目标；Windows 优先 msvc、缺工具链回落 gnu）发布不可变产物 `HmReader.<sha256 前 16 位>.exe` 与 `current.json`
 （`file` / `sourceHash` / `buildHash` / `binaryHash`），供外部工具与 `windows-verify.yml` 的证据产物使用；
 `current.json` 在仓库内没有消费者（归档分支上的 `resolveSidecarManifest` 曾对产物名与哈希前缀做硬校验，
 格式因此保持不变，不要手工改名）。低配开发机可用 `HEARTHMATE_CARGO_JOBS=2` 限制 cargo 并行度。

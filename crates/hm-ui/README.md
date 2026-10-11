@@ -54,6 +54,15 @@ HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR +
 无宿主时主窗的样例整帧是 `crates/hm-core/tests/fixtures/appstate.sample.json`（契约往返测试那份），由 `index.html`
 拷到 `dist/samples/`，不另存副本。
 
+手写 JS 的检查面（r15 去 npm 后）：仓库里剩下的两份手写 JS——本包的 `boot.js` 与冒烟替身
+`crates/hm-browser/assets/tauri-mock.js`——随 eslint / npm 退场后**没有任何静态 lint**，只靠 hm-browser 冒烟在
+Chromium 里真跑兜底（`.github/workflows/cascade-smoke-rs.yml`，必过；两个文件的路径都在触发面里）：
+`tauri-mock.js` 经 `include_str!` 作为 init script 注入主窗与 WASM 悬浮层场景（`crates/hm-browser/src/smoke/mod.rs:30` `MOCK_JS`、
+`smoke/wovl.rs`），语法错误时宿主替身 `window.__TAURI__` 不存在，依赖它回包的场景都会红；`boot.js` 是两页唯一的引导脚本
+（`index.html` 经 trunk `pattern_script`、`overlay.html` 直接引用），语法错误时 wasm 挂不上、全部页面场景红，另有
+TSPORT-B-01～03（`smoke/tsport_b.rs`）直接跑产物里的 `boot.js` 逐条断言预写皮肤、致命横幅、日志 / 诊断按钮。
+所以语法错误与被场景走到的行为有覆盖；没被任何场景走到的分支、未用变量这类 lint 级问题无人检查，改这两个文件时自己留意。
+
 CSS 零改动：`src/renderer/styles/*.css` 由 trunk 原样拷到 `dist/styles/`；DOM 结构与类名对齐 TS 渲染层
 （`index.html` 的 `#app` 与反馈宿主节点、`overlay.html` 的 `#deck-panel`、`shared/cardRow.ts` 的卡牌行槽位），
 验收靠 D2 截图对拍 TS 构建 vs WASM 构建。
