@@ -17,7 +17,8 @@
 //!
 //! W-7（r15 w7-guard，ovl-float 报告 §6；JS 版没有这条）：悬浮层包（[`FLOAT_FREE_PACKAGES`]）不许链入 Rust 浮点格式化
 //! （core flt2dec）与浮点解析（core dec2flt），按字节认两张常量表（grisu `CACHED_POW10` 前两项尾数相隔 16 B、dec2flt
-//! `POWER_OF_FIVE_128[0].hi`，见 [`float_code_problems`]），命中即判红；主窗包不查（设置页确实要用浮点）。不认符号名：
+//! `POWER_OF_FIVE_128[0].hi`，见 [`float_code_problems`]），命中即判红；主窗包（设置页确实要用浮点）反过来作正对照，
+//! 两种特征都必须命中，0 命中即判红「特征字节失效」（[`float_control_problems`]，NEW-r15c-b2hb-01）。不认符号名：
 //! wasm-bindgen 处理后没有 name 段，`strings | grep grisu` 必然 0 命中。与路径残留同处检查、同样计入不通过项；测量包
 //! （`build-ui --measure`，体积本就不作数）不另开口径。
 //!
@@ -552,8 +553,10 @@ fn leak_problems(
 
 // ── W-7：悬浮层包不许链入 Rust 浮点格式化 / 解析 ─────────────────────────────────
 
-/// 受 W-7 约束的包（预算 `packages` 的键）：只有悬浮层包；主窗包不查（设置页确实要用浮点）。
+/// 受 W-7 约束的包（预算 `packages` 的键）：只有悬浮层包；主窗包不查「不得命中」（设置页确实要用浮点）。
 const FLOAT_FREE_PACKAGES: [&str; 1] = ["overlay"];
+/// W-7 正对照的包（预算 `packages` 的键）：确实链入浮点格式化 / 解析、两种特征都必须命中（[`float_control_problems`]）。
+const FLOAT_LINKED_PACKAGES: [&str; 1] = ["main"];
 /// core `flt2dec::strategy::grisu::CACHED_POW10[0]` 的尾数 `0xe61acf033d1a45df`（小端 `df 45 1a 3d 03 cf 1a e6`）。
 const GRISU_POW10_0: [u8; 8] = 0xe61a_cf03_3d1a_45df_u64.to_le_bytes();
 /// `CACHED_POW10[1]` 的尾数 `0xab70fe17c79ac6ca`（小端 `ca c6 9a c7 17 fe 70 ab`）：表项是 `(u64, i16, i16)`，占
@@ -564,10 +567,8 @@ const GRISU_POW10_STRIDE: usize = 16;
 /// core `dec2flt` 的 `POWER_OF_FIVE_128[0].hi` `0xeef453d6923bd65a`（小端 `5a d6 3b 92 d6 53 f4 ee`）。
 const DEC2FLT_POW5_0: [u8; 8] = 0xeef4_53d6_923b_d65a_u64.to_le_bytes();
 
-/// W-7（ovl-float 报告 §6）：wasm 里 Rust 浮点格式化（core flt2dec，认 grisu 的 `CACHED_POW10` 表）与浮点解析（core
-/// dec2flt，认 `POWER_OF_FIVE_128` 表）的按字节特征，命中即报。只认常量表的字节、不认符号名：wasm-bindgen 处理后没有
-/// name 段，`strings | grep grisu` 必然 0 命中。只对 [`FLOAT_FREE_PACKAGES`] 调用。
-fn float_code_problems(label: &str, file: &str, bytes: &[u8]) -> Vec<String> {
+/// W-7 的特征计数：（grisu `CACHED_POW10` 表头两项成对命中数, dec2flt `POWER_OF_FIVE_128[0].hi` 命中数）。
+fn float_signature_counts(bytes: &[u8]) -> (usize, usize) {
     let grisu = bytes
         .windows(GRISU_POW10_0.len())
         .enumerate()
@@ -577,7 +578,14 @@ fn float_code_problems(label: &str, file: &str, bytes: &[u8]) -> Vec<String> {
                 && bytes.get(second..second + GRISU_POW10_1.len()) == Some(GRISU_POW10_1.as_slice())
         })
         .count();
-    let dec2flt = count_occurrences(bytes, DEC2FLT_POW5_0.as_slice());
+    (grisu, count_occurrences(bytes, DEC2FLT_POW5_0.as_slice()))
+}
+
+/// W-7（ovl-float 报告 §6）：wasm 里 Rust 浮点格式化（core flt2dec，认 grisu 的 `CACHED_POW10` 表）与浮点解析（core
+/// dec2flt，认 `POWER_OF_FIVE_128` 表）的按字节特征，命中即报。只认常量表的字节、不认符号名：wasm-bindgen 处理后没有
+/// name 段，`strings | grep grisu` 必然 0 命中。只对 [`FLOAT_FREE_PACKAGES`] 调用。
+fn float_code_problems(label: &str, file: &str, bytes: &[u8]) -> Vec<String> {
+    let (grisu, dec2flt) = float_signature_counts(bytes);
     let mut out = Vec::new();
     if grisu > 0 {
         out.push(format!(
@@ -590,6 +598,28 @@ fn float_code_problems(label: &str, file: &str, bytes: &[u8]) -> Vec<String> {
             "{label} {file} 含 core dec2flt 的 POWER_OF_FIVE_128 表 {dec2flt} 处：W-7：悬浮层包链入了 Rust 浮点解析\
              （str::parse::<f32 / f64> 等），见 ovl-float 报告"
         ));
+    }
+    out
+}
+
+/// W-7 正对照（NEW-r15c-b2hb-01）：[`FLOAT_LINKED_PACKAGES`]（主窗包，设置页确实链入浮点格式化与解析）必须两种特征都
+/// 命中；0 命中说明工具链换了常量表、或 wasm-opt 把数据段拆开，特征字节已对不上——此时悬浮层包「不命中」也可能是漏检，
+/// W-7 不可信，判红。与 [`float_code_problems`] 同在 [`measure_dist`] 里调用、同计不通过项。实测（r15c 0130d221 /
+/// ec7b661d 的 release 包、`--measure` 包与 `--dev` 的 debug 包）主窗包都是 grisu 成对 1 处、dec2flt 1 处，故档位与
+/// 测量包不另开口径（`--dev` 包本就因路径残留不作数，`--measure` 只往悬浮层包加料）。
+fn float_control_problems(label: &str, file: &str, bytes: &[u8]) -> Vec<String> {
+    let (grisu, dec2flt) = float_signature_counts(bytes);
+    let mut out = Vec::new();
+    for (hits, what) in [
+        (grisu, "core flt2dec 的 grisu CACHED_POW10 表（浮点格式化）"),
+        (dec2flt, "core dec2flt 的 POWER_OF_FIVE_128 表（浮点解析）"),
+    ] {
+        if hits == 0 {
+            out.push(format!(
+                "{label} {file} 未命中 {what}：W-7 正对照失败——主窗包确实链入了浮点代码却 0 命中，特征字节失效，\
+                 W-7 检查不可信，请重新取特征（ovl-float 报告 §6 的取法）"
+            ));
+        }
     }
     out
 }
@@ -1225,7 +1255,7 @@ fn dist_names(dist: &Path) -> crate::Result<Vec<String>> {
     Ok(names)
 }
 
-/// 产物断言 + 路径残留 + W-7 浮点代码（只查悬浮层包）+ 量体积；返回（实测, 不通过项数）。
+/// 产物断言 + 路径残留 + W-7 浮点代码（悬浮层包不得命中、主窗包必须命中作正对照）+ 量体积；返回（实测, 不通过项数）。
 fn measure_dist(
     root: &Path,
     dist: &Path,
@@ -1249,6 +1279,9 @@ fn measure_dist(
         let mut leaks = leak_problems(label, &file, &bytes, &prefixes, MAIN_SEPARATOR_STR);
         if FLOAT_FREE_PACKAGES.contains(&name.as_str()) {
             leaks.extend(float_code_problems(label, &file, &bytes));
+        }
+        if FLOAT_LINKED_PACKAGES.contains(&name.as_str()) {
+            leaks.extend(float_control_problems(label, &file, &bytes));
         }
         for p in &leaks {
             eprintln!("{TAG} {p}");
@@ -1634,6 +1667,95 @@ mod tests {
         );
     }
 
+    /// W-7 正对照（NEW-r15c-b2hb-01）：合成字节驱动——两种特征都在则无问题；缺任一种（模拟工具链换表 / wasm-opt 拆段）
+    /// 即逐条报红，文案点明「特征字节失效、W-7 不可信」。
+    #[test]
+    fn w7_float_control_problems() {
+        let check = |bytes: &[u8]| {
+            float_control_problems("主窗包", "hm-ui-0123456789abcdef_bg.wasm", bytes)
+        };
+        // 与真主窗包同形：grisu 表头两项相隔 16 B + 别处一段 dec2flt
+        let grisu_pair = [
+            GRISU_POW10_0.as_slice(),
+            &[0xc1, 0xfb, 0xcc, 0xfe, 0, 0, 0, 0],
+            &GRISU_POW10_1,
+        ]
+        .concat();
+        let both = [
+            b"\0asm\x01\0\0\0".as_slice(),
+            &grisu_pair,
+            &[0x33; 7],
+            &DEC2FLT_POW5_0,
+            b"\0",
+        ]
+        .concat();
+        assert_eq!(
+            check(&both),
+            Vec::<String>::new(),
+            "两种特征都命中：正对照通过"
+        );
+
+        let none = check(b"\0asm\x01\0\0\0 clean 1.5 2.25\0");
+        assert_eq!(none.len(), 2, "两种都缺报两条：{none:?}");
+        assert!(
+            none[0].contains("grisu CACHED_POW10"),
+            "先报格式化：{none:?}"
+        );
+        assert!(none[1].contains("POWER_OF_FIVE_128"), "{none:?}");
+        for line in &none {
+            assert!(
+                line.starts_with("主窗包 hm-ui-0123456789abcdef_bg.wasm 未命中 "),
+                "{line}"
+            );
+            assert!(line.contains("W-7 正对照失败"), "{line}");
+            assert!(
+                line.contains("特征字节失效，W-7 检查不可信，请重新取特征"),
+                "{line}"
+            );
+        }
+
+        let no_dec2flt = check(&grisu_pair);
+        assert_eq!(no_dec2flt.len(), 1, "{no_dec2flt:?}");
+        assert!(
+            no_dec2flt[0].contains("POWER_OF_FIVE_128"),
+            "{no_dec2flt:?}"
+        );
+
+        // grisu 只剩前一段（模拟表被改 / 拆开）：成对特征不成立，照样报红
+        let split = [GRISU_POW10_0.as_slice(), &[0u8; 24], &DEC2FLT_POW5_0].concat();
+        let no_grisu = check(&split);
+        assert_eq!(no_grisu.len(), 1, "{no_grisu:?}");
+        assert!(no_grisu[0].contains("grisu CACHED_POW10"), "{no_grisu:?}");
+
+        // 同一份字节：悬浮层口径（不得命中）与正对照口径（必须命中）恰好互补
+        assert_eq!(
+            float_code_problems("悬浮层包", "x.wasm", &both).len(),
+            2,
+            "同一份字节在悬浮层口径下两条都红"
+        );
+    }
+
+    /// W-7 正对照的包名必须是仓库预算里真有的包，且与「不得命中」的包不相交。
+    #[test]
+    fn w7_float_linked_packages_exist_in_repo_budget() {
+        let path = util::repo_root().unwrap().join(BUDGET_FILE);
+        let budget: Value = serde_json::from_str(&util::read_text(&path).unwrap()).unwrap();
+        for name in FLOAT_LINKED_PACKAGES {
+            assert!(
+                budget["packages"].get(name).is_some(),
+                "预算里没有包 {name}"
+            );
+            assert!(
+                !FLOAT_FREE_PACKAGES.contains(&name),
+                "{name} 不能既作正对照又受 W-7 约束"
+            );
+        }
+        assert!(
+            FLOAT_LINKED_PACKAGES.contains(&"main"),
+            "主窗包是 W-7 正对照（设置页确实链入浮点）"
+        );
+    }
+
     /// W-7 只查的包名必须是仓库预算里真有的包（改了包名而这里没跟，检查会静默失效）。
     #[test]
     fn w7_float_free_packages_exist_in_repo_budget() {
@@ -1906,5 +2028,17 @@ mod tests {
         let budget: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(validate_budget(&budget), Vec::<String>::new());
         assert_eq!(serialize_budget(&budget).unwrap(), text);
+    }
+
+    /// NEW-r15c-b2hb-02：预算文件的说明文字不再引用已随 de-npm 删除的 `scripts/check-ui-size.mjs` 与 `npm run build:ui`。
+    #[test]
+    fn repo_budget_about_names_xtask() {
+        let path = util::repo_root().unwrap().join(BUDGET_FILE);
+        let budget: Value = serde_json::from_str(&util::read_text(&path).unwrap()).unwrap();
+        let about = budget["about"].as_str().unwrap();
+        assert!(!about.contains("check-ui-size.mjs"), "{about}");
+        assert!(about.contains("cargo xtask ui-size"), "{about}");
+        let method = budget["method"]["description"].as_str().unwrap();
+        assert!(!method.contains("npm run"), "{method}");
     }
 }
