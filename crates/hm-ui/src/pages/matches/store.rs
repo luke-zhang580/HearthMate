@@ -104,6 +104,10 @@ pub(super) struct PageStore {
     /* 页头 / 归档 */
     pub(super) io_msg: ArcRwSignal<Option<(IoKind, String)>>,
     pub(super) archive: ArcRwSignal<Option<Arc<ArchiveSummaryReply>>>,
+    /* 笔记保存提示（审阅 A04） */
+    /// 各行笔记栏的保存提示（记录键 → 提示；无键即不显示）：放在这里而不是组件里，明细行收起再展开、整行重建
+    /// 后照样接得上在途保存的结局
+    pub(super) note_hint: ArcRwSignal<HashMap<String, NoteHint>>,
 }
 
 impl PageStore {
@@ -132,6 +136,7 @@ impl PageStore {
             notes: ArcRwSignal::new(HashMap::new()),
             io_msg: ArcRwSignal::new(None),
             archive: ArcRwSignal::new(None),
+            note_hint: ArcRwSignal::new(HashMap::new()),
         }
     }
 }
@@ -168,6 +173,8 @@ pub(super) struct Book {
     /// 笔记编辑中被跳过重建的那一行的新内容（[`reuse_unchanged`] 的暂存）：失焦保存成功后由 [`apply_deferred_row`]
     /// 换上；下一次首页刷新整体覆盖
     pub(super) deferred_row: Option<Row>,
+    /// 笔记保存槽（记录键 → [`NoteSlot`]；代次在这里而不在组件里，重挂载不重置，审阅 A04）
+    pub(super) note_slots: HashMap<String, NoteSlot>,
 }
 
 impl Default for Book {
@@ -194,6 +201,7 @@ impl Default for Book {
             archive_seq: 0,
             replay_focus: String::new(),
             deferred_row: None,
+            note_slots: HashMap::new(),
         }
     }
 }
@@ -441,6 +449,174 @@ pub(super) fn apply_deferred_row() {
             next[at] = row;
             s.rows.set(Arc::new(next));
         }
+    });
+}
+
+/* ───────────────────────── 笔记自动保存（审阅 A04） ───────────────────────── */
+
+/// 笔记栏的保存提示（`setNoteHint`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum NoteHint {
+    #[default]
+    None,
+    Saving,
+    Saved,
+    Failed,
+}
+
+/// 一条记录的笔记保存槽（按记录键存于 [`Book::note_slots`]；明细行收起再展开、整行重建都不重置代次）。
+///
+/// 每次失焦保存领一个按键单调递增的代次。同键**串行**：宿主每条命令各占一个阻塞线程，同键两次写抢存储锁的
+/// 先后不保证与发出先后一致（旧值可能后落盘、盖掉新值），所以上一次回包前不发下一次，期间只记最新的待发值，
+/// 回包后合并成一次发出。
+///
+/// 不变式：显示值 = 未失败的最高代次的值（待发 / 在途 / 已成功三者取代次最高）；三者皆空（全部失败或从未保存）
+/// 时回到记录里的值。回包只动自己那一格，旧代次的结局永远盖不过更高代次。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct NoteSlot {
+    /// 最近一次领出的代次（只增不减）
+    gen: u64,
+    /// 已发出、未回包的那一次（同键至多一个）
+    wire: Option<(u64, String)>,
+    /// 在途期间攒下的最新值（只留最后一个）
+    queued: Option<(u64, String)>,
+    /// 最近一次保存成功的值
+    saved: Option<(u64, String)>,
+}
+
+impl NoteSlot {
+    /// 显示值（见不变式）；`None` = 用记录里的。
+    pub(super) fn shown(&self) -> Option<&str> {
+        [&self.queued, &self.wire, &self.saved]
+            .into_iter()
+            .flatten()
+            .max_by_key(|(gen, _)| *gen)
+            .map(|(_, text)| text.as_str())
+    }
+
+    /// 该键最新的代次：「已保存 / 保存失败」提示与其自动收起只认它。
+    pub(super) fn latest(&self) -> u64 {
+        self.gen
+    }
+}
+
+/// [`settle_note`] 的结果。
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct NoteSettled {
+    /// 这次回包是不是该键最新一次保存的结局（只有它能改提示）
+    pub(super) latest: bool,
+    /// 紧接着要发出的 `(代次, 值)`：在途期间攒下的最新值
+    pub(super) next: Option<(u64, String)>,
+}
+
+/// 记一次失焦保存：领新代次；同键没有在途请求时返回要立刻发出的 `(代次, 值)`，否则记作待发（顶掉更早的待发值）
+/// 并返回 `None`。
+pub(super) fn begin_note(slot: &mut NoteSlot, text: String) -> Option<(u64, String)> {
+    slot.gen += 1;
+    let job = (slot.gen, text);
+    if slot.wire.is_some() {
+        slot.queued = Some(job);
+        return None;
+    }
+    slot.wire = Some(job.clone());
+    Some(job)
+}
+
+/// 记一次回包：只动 `gen` 自己那一格（不是在途那一次的回包——不该出现——原样忽略）。成功且比已成功的新才记为
+/// 已成功；失败只丢掉自己，显示值自然落回剩下的最高代次。有待发值时转为在途，交给调用方发出。
+pub(super) fn settle_note(slot: &mut NoteSlot, gen: u64, ok: bool) -> NoteSettled {
+    let text = match slot.wire.take() {
+        Some((wire_gen, text)) if wire_gen == gen => text,
+        other => {
+            slot.wire = other;
+            return NoteSettled {
+                latest: false,
+                next: None,
+            };
+        }
+    };
+    if ok
+        && slot
+            .saved
+            .as_ref()
+            .is_none_or(|(saved_gen, _)| *saved_gen < gen)
+    {
+        slot.saved = Some((gen, text));
+    }
+    let next = slot.queued.take();
+    slot.wire.clone_from(&next);
+    NoteSettled {
+        latest: gen == slot.gen,
+        next,
+    }
+}
+
+/// 失焦保存的入口：记账、把显示值写进 [`PageStore::notes`]、提示「保存中」；返回要立刻发出的请求（见
+/// [`begin_note`]）。
+pub(super) fn note_begin(key: &str, text: String) -> Option<(u64, String)> {
+    let (send, shown) = book(|b| {
+        let slot = b.note_slots.entry(key.to_owned()).or_default();
+        let send = begin_note(slot, text);
+        (send, slot.shown().map(str::to_owned))
+    });
+    publish_note(key, shown);
+    set_note_hint(key, NoteHint::Saving);
+    send
+}
+
+/// 回包入口：记账并改显示值（见 [`settle_note`]）；提示由调用方按 [`NoteSettled::latest`] 定。
+pub(super) fn note_settle(key: &str, gen: u64, ok: bool) -> NoteSettled {
+    let Some((settled, shown)) = book(|b| {
+        let slot = b.note_slots.get_mut(key)?;
+        let settled = settle_note(slot, gen, ok);
+        Some((settled, slot.shown().map(str::to_owned)))
+    }) else {
+        return NoteSettled {
+            latest: false,
+            next: None,
+        };
+    };
+    publish_note(key, shown);
+    settled
+}
+
+/// 该键最新的代次（没保存过为 0）。
+pub(super) fn note_latest(key: &str) -> u64 {
+    book(|b| b.note_slots.get(key).map_or(0, NoteSlot::latest))
+}
+
+/// 把显示值写进本会话的笔记表（`None` = 删键，回到记录里的值）。
+fn publish_note(key: &str, shown: Option<String>) {
+    sto(|s| {
+        s.notes.update(|n| match shown {
+            Some(text) => {
+                n.insert(key.to_owned(), text);
+            }
+            None => {
+                n.remove(key);
+            }
+        });
+    });
+}
+
+/// 这一行笔记栏的保存提示（视图闭包里读即订阅）。
+pub(super) fn note_hint(key: &str) -> NoteHint {
+    sto(|s| {
+        s.note_hint
+            .with(|h| h.get(key).copied().unwrap_or_default())
+    })
+}
+
+/// 改这一行的保存提示（`None` 即删键）。
+pub(super) fn set_note_hint(key: &str, hint: NoteHint) {
+    sto(|s| {
+        s.note_hint.update(|h| {
+            if hint == NoteHint::None {
+                h.remove(key);
+            } else {
+                h.insert(key.to_owned(), hint);
+            }
+        });
     });
 }
 
