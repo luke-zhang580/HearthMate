@@ -11,8 +11,11 @@
 //!
 //! - **有摘要**（`manifest.json` 带非空 `entries`，[`super::backup::publish_backup`] 写的标准备份包）：
 //!   清单列出（`files` / `entries`）的可恢复文件（调用方给的白名单 + 整树 [`BACKUP_USER_DATA_TREES`] 里的文件）
-//!   在暂存副本里缺失 → 拒绝；暂存了的白名单文件清单里没有（混进来的、不配套）→ 拒绝；`entries` 有条目的
-//!   文件字节数 / sha256 与暂存副本不符 → 拒绝。只有 `entries` 里列出的文件才核摘要。
+//!   在暂存副本里缺失 → 拒绝；**每一个将被换入的文件**（暂存的白名单文件 + 暂存的整树文件）都必须在 `entries`
+//!   里有条目：清单完全没列（混进来的、不配套，如往合法包里塞一个 `replays/x.log.gz`）或只在 `files` 里、漏了
+//!   摘要 → 拒绝；字节数 / sha256 与暂存副本不符 → 拒绝。整树文件按 POSIX 相对路径（`replays/a.log.gz`）对清单，
+//!   与 `publish_backup` 写清单、`stage_restore` 暂存整树同走 `backup_copy_user_data_tree`；原子写临时文件
+//!   （`.*.tmp`）与复制中途被淘汰的文件既不进包也不进暂存，不参与核对。
 //! - **无摘要**（没有 `manifest.json` 的旧版备份 / 用户手拷的目录，或 `manifest.json` 没有 / 空 `entries`——
 //!   [`super::backup::backup_manifest_json`] 允许这种形态）：显式兼容路径，只做正文校验，结论标
 //!   [`BackupVerdict::legacy`]，不因缺摘要拒绝。
@@ -33,7 +36,7 @@
 //!   （`matches::store::wal_line_is_valid` / `decklib::deck_wal_line_is_valid` /
 //!   `matches::archive::parse_match_archive_line`）。例外：**有非空白字节却一行合法记录都没有** → 拒绝
 //!   （整份坏掉的日志不能当「空数据」恢复成功）。
-//! - `http-overlay.token` 与整树文件只靠摘要。
+//! - `http-overlay.token` 与整树文件只靠摘要（无摘要路径下不核）。
 //!
 //! # 不是来源认证
 //!
@@ -93,7 +96,8 @@ pub enum BackupDefect {
         /// 备份包内的相对名。
         file: String,
     },
-    /// 与清单不配套：字节数 / sha256 不符，或暂存了清单里没有的白名单文件。
+    /// 与清单不配套：字节数 / sha256 不符，或暂存了（白名单 / 整树）文件却没有摘要条目
+    /// （清单完全没列，或只在 `files` 里、`entries` 漏了它）。
     #[error("{file} 与清单不符（{detail}）")]
     Mismatch {
         /// 备份包内的相对名。
@@ -245,7 +249,8 @@ fn in_tree(name: &str) -> bool {
     })
 }
 
-/// 有摘要时的配套检查：清单列出的可恢复文件都在、暂存的白名单文件都在清单里。
+/// 有摘要时的配套检查：清单列出的可恢复文件都在；每一个将被换入的文件（暂存的白名单文件 + 整树文件）
+/// 都在 `entries` 里有条目（审阅 A01 复核：整树文件同样核，漏摘要不放行）。
 fn check_listing(
     manifest: &Manifest,
     names: &[&str],
@@ -271,13 +276,19 @@ fn check_listing(
             }));
         }
     }
-    for name in staged_files {
-        if !manifest.listed.contains(name) && !manifest.entries.contains_key(name) {
-            return Err(invalid(BackupDefect::Mismatch {
-                file: name.clone(),
-                detail: "清单里没有这个文件".to_string(),
-            }));
+    for name in staged_files.iter().chain(staged_tree_files) {
+        if manifest.entries.contains_key(name) {
+            continue;
         }
+        let detail = if manifest.listed.contains(name) {
+            "清单 entries 里没有这个文件的摘要条目"
+        } else {
+            "清单里没有这个文件"
+        };
+        return Err(invalid(BackupDefect::Mismatch {
+            file: name.clone(),
+            detail: detail.to_string(),
+        }));
     }
     Ok(())
 }
@@ -372,11 +383,12 @@ pub fn verify_staged_backup(
     let mut digests_checked = 0usize;
     let mut skipped_lines = Vec::new();
     for name in staged_files.iter().chain(staged_tree_files) {
+        // 有摘要时 `check_listing` 已保证每个暂存文件都有条目；`None` 只出现在无摘要兼容路径
         let entry = manifest.as_ref().and_then(|m| m.entries.get(name));
         let json_body = BACKUP_JSON_FILES.contains(&name.as_str());
         let line_body = BACKUP_LINE_FILES.contains(&name.as_str());
         if entry.is_none() && !json_body && !line_body {
-            continue; // token / 整树文件没有清单条目时无可核（见模块头）
+            continue; // 无摘要：token / 整树文件无可核（见模块头）
         }
         let path = backup_join(staging, name)?;
         let bytes = fs::read(&path).map_err(|e| FsError::io("read", &path, e))?;

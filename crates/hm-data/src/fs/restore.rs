@@ -1781,4 +1781,134 @@ mod tests {
             "{defect:?}"
         );
     }
+
+    /// 读 / 写备份包的 `manifest.json`（测试里改清单用）。
+    fn manifest_of(bk: &Path) -> serde_json::Value {
+        serde_json::from_slice(&fs::read(bk.join("manifest.json")).expect("读清单"))
+            .expect("清单是 JSON")
+    }
+
+    fn set_manifest(bk: &Path, manifest: &serde_json::Value) {
+        fs::write(bk.join("manifest.json"), manifest.to_string()).expect("写清单");
+    }
+
+    /// 复核缺口 1：合法备份包（真实 `publish_backup`，带回放）里混进一个清单未列的回放文件 → 拒绝
+    /// （反向清单检查覆盖整树文件），userData 不变、无标记。
+    #[test]
+    fn a01_unlisted_tree_file_in_published_backup_is_rejected() {
+        let (root, ud, src) = a01_fixture();
+        write(&src.join("replays"), "a.log.gz", "gz-a");
+        let bk = published(root.path(), &src);
+        write(&bk.join("replays"), "x.log.gz", "gz-x");
+        let defect = assert_rejected(&bk, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Mismatch { file, .. } if file == "replays/x.log.gz"),
+            "{defect:?}"
+        );
+    }
+
+    /// 复核缺口 2：有摘要的清单漏了某个文件的 `entries` 条目（`files` 仍列着、正文合法）→ 拒绝；
+    /// 白名单 JSON（`settings.json`）与整树文件（`replays/a.log.gz`）一样。
+    #[test]
+    fn a01_staged_file_without_manifest_entry_is_rejected() {
+        let (root, ud, src) = a01_fixture();
+        write(&src, "settings.json", r#"{"lang":"en-US"}"#);
+        write(&src.join("replays"), "a.log.gz", "gz-a");
+        let bk = published(root.path(), &src);
+        let original = manifest_of(&bk);
+        for dropped in ["settings.json", "replays/a.log.gz"] {
+            let mut manifest = original.clone();
+            let entries = manifest["entries"].as_array_mut().expect("entries 是数组");
+            let before = entries.len();
+            entries.retain(|e| e["name"].as_str() != Some(dropped));
+            assert_eq!(entries.len() + 1, before, "删掉 {dropped} 的条目");
+            assert!(!entries.is_empty(), "其余条目还在：仍走有摘要路径");
+            assert!(
+                manifest["files"]
+                    .as_array()
+                    .expect("files 是数组")
+                    .iter()
+                    .any(|f| f.as_str() == Some(dropped)),
+                "files 仍列着 {dropped}"
+            );
+            set_manifest(&bk, &manifest);
+            let defect = assert_rejected(&bk, &ud);
+            assert!(
+                matches!(&defect, BackupDefect::Mismatch { file, .. } if file == dropped),
+                "{dropped}：{defect:?}"
+            );
+        }
+    }
+
+    /// 无摘要兼容路径不变：无清单旧备份带回放 → 照旧通过并换入；有清单但 `entries` 为空（混着清单未列的
+    /// 回放）→ 同样按无摘要通过。
+    #[test]
+    fn a01_legacy_backup_with_replays_still_passes() {
+        let (root, ud, src) = a01_fixture();
+        write(&src.join("replays"), "a.log.gz", "gz-a");
+        let mut trees: Vec<String> = ["replays/a.log.gz", "skins/a/bg.png"]
+            .map(str::to_string)
+            .to_vec();
+        let verdict = verify_staged_backup(&src, &src, &BACKUP_USER_DATA_FILES, &[], &trees)
+            .expect("无清单旧备份通过");
+        assert!(verdict.legacy);
+        assert_eq!(verdict.digests_checked, 0);
+
+        let bk = published(root.path(), &src);
+        write(&bk.join("replays"), "x.log.gz", "gz-x");
+        let mut manifest = manifest_of(&bk);
+        manifest["entries"] = serde_json::json!([]);
+        set_manifest(&bk, &manifest);
+        trees.push("replays/x.log.gz".to_string());
+        let verdict = verify_staged_backup(&bk, &bk, &BACKUP_USER_DATA_FILES, &[], &trees)
+            .expect("空 entries 按无摘要通过");
+        assert!(verdict.legacy);
+
+        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &src, &ud).expect("暂存");
+        assert!(staged.contains(&"replays".to_string()), "{staged:?}");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert_eq!(
+            read(&ud.join("replays"), "a.log.gz").as_deref(),
+            Some("gz-a")
+        );
+    }
+
+    /// 回归：带回放的真实备份（`publish_backup` 给每个白名单 / 整树文件都写摘要）→ 全部核过摘要、通过并换入。
+    #[test]
+    fn a01_published_backup_with_replays_is_verified_and_applied() {
+        let (root, ud, src) = a01_fixture();
+        write(&src.join("replays"), "a.log.gz", "gz-a");
+        let bk = published(root.path(), &src);
+        let files: Vec<String> = [
+            "matches.json",
+            "decks.json",
+            "decks.json.wal",
+            "arena.json",
+            "store-versions.json",
+        ]
+        .map(str::to_string)
+        .to_vec();
+        let trees: Vec<String> = ["replays/a.log.gz", "skins/a/bg.png"]
+            .map(str::to_string)
+            .to_vec();
+        let verdict = verify_staged_backup(&bk, &bk, &BACKUP_USER_DATA_FILES, &files, &trees)
+            .expect("真实备份通过");
+        assert!(!verdict.legacy);
+        assert_eq!(verdict.digests_checked, files.len() + trees.len());
+        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        assert!(staged.contains(&"replays".to_string()), "{staged:?}");
+        assert!(staged.contains(&"skins".to_string()), "{staged:?}");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some(r#"[{"ts":1}]"#));
+        assert_eq!(
+            read(&ud.join("replays"), "a.log.gz").as_deref(),
+            Some("gz-a")
+        );
+    }
 }
