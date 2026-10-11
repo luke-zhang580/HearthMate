@@ -8,6 +8,7 @@
 //! 本 crate 不依赖 `tracing`：净化时因超限丢弃的 JSON 键由 [`oversized_json_settings`] 列出、迁移缺步由
 //! [`SettingsMigrateResult::error`] 带出，都由 hm-app 记 `warn!`。
 
+use hm_contract::types::{TURN_CHIME_VOLUME_MAX, TURN_CHIME_VOLUME_MIN};
 use hm_core::types::AppSettings;
 use serde_json::{Map, Value};
 
@@ -212,7 +213,13 @@ pub const SETTING_NUM_RANGES: &[(&str, f64, f64, bool)] = &[
     ("overlayScale", 0.7, 1.6, false),
     ("overlayOpacity", 0.4, 1.0, false),
     ("overlayFontScale", 0.85, 1.3, false),
-    ("turnSoundVolume", 0.1, 1.0, false),
+    // 上下限与 hm-ui 悬浮层提示音夹取同源（hm-contract 常量）
+    (
+        "turnSoundVolume",
+        TURN_CHIME_VOLUME_MIN,
+        TURN_CHIME_VOLUME_MAX,
+        false,
+    ),
     ("httpOverlayPort", 1024.0, 65535.0, true),
     ("skinBgMask", 0.3, 0.9, false),
     ("skinBgBlur", 0.0, 20.0, false),
@@ -1395,6 +1402,22 @@ mod tests {
         // 非有限数整体丢弃
         assert!(clamp_setting_num("overlayScale", &json!("x")).is_none());
         assert!(patch(json!({"overlayScale": null})).is_empty());
+    }
+
+    /// 回合提示音量的上下限单一来源在 hm-contract（hm-ui 悬浮层提示音夹取引用同一对常量）；值本身不变（0.1 / 1）。
+    #[test]
+    fn turn_sound_volume_range_is_shared_with_overlay_chime() {
+        use hm_contract::types::{TURN_CHIME_VOLUME_MAX, TURN_CHIME_VOLUME_MIN};
+        assert_eq!((TURN_CHIME_VOLUME_MIN, TURN_CHIME_VOLUME_MAX), (0.1, 1.0));
+        assert_eq!(
+            clamp_setting_num("turnSoundVolume", &json!(0)),
+            Some(TURN_CHIME_VOLUME_MIN)
+        );
+        assert_eq!(
+            clamp_setting_num("turnSoundVolume", &json!(3)),
+            Some(TURN_CHIME_VOLUME_MAX)
+        );
+        assert_eq!(clamp_setting_num("turnSoundVolume", &json!(0.5)), Some(0.5));
     }
 
     #[test]
