@@ -663,6 +663,7 @@ fn trigger_path_lists(text: &str) -> Vec<(String, BTreeSet<String>)> {
 ///   按各自 Cargo.toml 推导（[`workspace_path_deps`]），每个都要有 `crates/<名>/**` 一行；
 /// - 根工作区的 `Cargo.toml` / `Cargo.lock`（依赖版本、features、profile）、构建链 `xtask/**` 与 `cargo xtask` 别名所在的
 ///   `.cargo/config.toml`、钉版工具链与本文件。
+///
 /// 按字面逐行比（`crates/**` 这类更宽的通配也要求逐个写出，读的人一眼看得到哪些 crate 会触发）。
 /// `ci_gates_are_covered`（pre_push.rs）只管 cargo 命令与本地 pre-push 对得上，不看触发路径，所以锁放这里。
 #[test]
