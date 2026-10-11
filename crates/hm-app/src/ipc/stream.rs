@@ -17,13 +17,13 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_core::ipc::{IpcReply, StateStreamSubscribed, STATE_STREAM_FORMAT};
+use hm_core::ipc::{IpcReply, IpcResult, StateStreamSubscribed, STATE_STREAM_FORMAT};
 use serde_json::Value;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, Window};
 
 use crate::context::AppContext;
-use crate::state::FrameAudience;
+use crate::state::{FrameAudience, StreamAck};
 
 /// 通道 `subscribe-state-stream`：登记本窗口的状态流 Channel（同一扇窗再订阅即替换旧的）。
 ///
@@ -53,12 +53,77 @@ fn subscribe_state_stream_blocking(
     }
     let audience = FrameAudience::of_subscription(label, audience);
     let ctx = app.state::<AppContext>();
-    let replaced = ctx.frame_channels().subscribe_as(label, audience, on_frame);
+    let (sub, replaced) = ctx
+        .frame_channels()
+        .subscribe_tracked(label, audience, on_frame);
     // 订阅表的守卫已放：同一扇窗的旧 Channel（上一页）在锁外析构
     drop(replaced);
-    tracing::info!("[broadcast] 窗口 {label} 改经 Channel 收状态流（受众 {audience:?}）");
+    tracing::info!(
+        "[broadcast] 窗口 {label} 改经 Channel 收状态流（受众 {audience:?}，代次 {sub}）"
+    );
     IpcReply::Data(StateStreamSubscribed {
         ok: true,
         format: STATE_STREAM_FORMAT,
+        sub,
     })
+}
+
+/// 通道 `state-stream-ack`（审阅 A08）：渲染层确认这条订阅上累计已应用的消息条数（契约见
+/// `hm_core::ipc::STATE_STREAM_MAX_UNACKED` 一带的说明）。
+///
+/// 入参 `sub`（订阅回包里的代次）/ `received`（累计已应用条数），照惯例是 `Option<Value>`、在命令体里取非负整数；
+/// 身份取调用窗口的 label，不看载荷。回包 `IpcResult`：接受 `{ ok: true }`；形状不对 `invalid`；旧代 `stale-sub`；
+/// 越界 `out-of-range`；这扇窗没有订阅 `not-subscribed`（都不是故障，只记 debug）。停写的窗口经此恢复时，
+/// 在订阅表锁外定向整份重发（`app::push_renderer_ready`：字典 → 全部分片 → 热帧）。
+#[tauri::command]
+pub async fn state_stream_ack(
+    app: AppHandle,
+    window: Window,
+    sub: Option<Value>,
+    received: Option<Value>,
+) -> Result<IpcResult, ()> {
+    crate::ipc::blocking_reply(app, move |app| {
+        state_stream_ack_blocking(&app, window.label(), sub.as_ref(), received.as_ref())
+    })
+    .await
+}
+
+fn state_stream_ack_blocking(
+    app: &AppHandle,
+    label: &str,
+    sub: Option<&Value>,
+    received: Option<&Value>,
+) -> IpcResult {
+    if let Some(denied) = crate::ipc::deny_reply(label, "state-stream-ack") {
+        return denied;
+    }
+    let (Some(sub), Some(received)) = (
+        sub.and_then(Value::as_u64),
+        received.and_then(Value::as_u64),
+    ) else {
+        tracing::debug!("[broadcast] 窗口 {label} 的状态流确认形状不对，忽略");
+        return IpcResult::failure("invalid");
+    };
+    let ctx = app.state::<AppContext>();
+    let outcome = ctx.frame_channels().ack(label, sub, received);
+    // 订阅表的守卫已放：整份重发要先建帧（取存储锁 / 广播锁），不能在订阅表锁里做
+    match outcome {
+        StreamAck::Accepted { resync } => {
+            if resync {
+                tracing::info!("[broadcast] 窗口 {label} 的渲染层已追上：定向整份重发状态流");
+                crate::app::push_renderer_ready(app, &ctx, label);
+            }
+            IpcResult::success()
+        }
+        rejected => {
+            tracing::debug!(
+                "[broadcast] 窗口 {label} 的状态流确认被拒（{rejected:?}，sub={sub} received={received}）"
+            );
+            IpcResult::failure(match rejected {
+                StreamAck::StaleSub => "stale-sub",
+                StreamAck::OutOfRange => "out-of-range",
+                _ => "not-subscribed",
+            })
+        }
+    }
 }

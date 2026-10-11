@@ -178,6 +178,19 @@ pub(crate) fn forget_frame_channel<R: tauri::Runtime>(app: &AppHandle<R>, label:
     }
 }
 
+/// 窗口销毁：摘掉 `label` 的状态流 Channel 并清掉这扇窗跨订阅遗留的未确认字节（审阅 A08：tauri 的队列随 webview
+/// 一起清，同 label 补建的新窗从零起步）。页面重载走 [`forget_frame_channel`]（遗留照记）。
+pub(crate) fn forget_window_frame_channel<R: tauri::Runtime>(app: &AppHandle<R>, label: &str) {
+    let Some(ctx) = app.try_state::<AppContext>() else {
+        return;
+    };
+    let removed = ctx.frame_channels().forget_window(label);
+    if let Some(channel) = removed {
+        tracing::info!("[broadcast] 窗口 {label} 销毁：摘掉状态流 Channel");
+        tauri::async_runtime::spawn_blocking(move || drop(channel));
+    }
+}
+
 /// 立刻推一帧（TS `flushState`）。主播模式开关等隐私边界走这条，不排去抖。
 ///
 /// 投完之后的主窗标题栏主题、云刷新调度、回合闪烁是 app 注册的 [`FlushHooks::after_flush`]，顺序同搬迁前；

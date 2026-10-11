@@ -19,6 +19,7 @@
     "allow-overlay-notify",
     "allow-renderer-log",
     "allow-subscribe-state-stream",
+    "allow-state-stream-ack",
     "allow-bg-pin"
   ]
 }

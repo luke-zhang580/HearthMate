@@ -12,6 +12,7 @@
 //!   先走 w0-channel 的每窗 `tauri::ipc::Channel`（`subscribe-state-stream`，1 字节流标签 + JSON 原始字节，
 //!   契约 `hm_contract::ipc::{decode_stream_message, StateStreamSubscribed, STATE_STREAM_FORMAT}`），
 //!   没有 `core.Channel` 或订阅失败时回落三个事件；两条路产出同样的 [`FrameMsg`]，`state.rs` 与页面不区分。
+//!   Channel 路径按条回执（`state-stream-ack`，审阅 A08 消费者背压；节流在 `stream_ack.rs`），事件回落不回执。
 //! - **单播事件** [`listen_event`] / [`listen_raw`]：`clipboard-deck` / `focus-main` / `overlay-notify` /
 //!   `main-hidden-to-tray`，一律只收发给本窗口的（同 TS `listenOwn`，AR-04）。
 //!
@@ -29,6 +30,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use hm_contract::ipc::{
     decode_stream_message, ArchetypeRefreshApplied, ArchetypeRefreshReply, ArchetypeRefreshReport,
@@ -42,6 +44,8 @@ use serde_json::Value;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
+use crate::stream_ack::{self, AckPacer, StreamAck, ACK_HEARTBEAT_MS};
+use crate::timers::Timer;
 use crate::value_de::ObjDe;
 
 type Settle = Box<dyn FnOnce(Result<JsValue, JsValue>)>;
@@ -716,9 +720,167 @@ fn channel_accepted(reply: &IpcReply<StateStreamSubscribed>) -> bool {
     matches!(reply, IpcReply::Data(r) if r.ok && r.format == STATE_STREAM_FORMAT)
 }
 
+/// 状态流回执命令（审阅 A08）：入参 `{ sub, received }`，回包 `{ ok }` 不看。
+const STATE_STREAM_ACK: &str = "state-stream-ack";
+
+/// 一条 Channel 订阅的回执接线：节流状态机（[`AckPacer`]）+ 尾包 / 心跳两只计时（`crate::timers`，原样 id）。
+#[derive(Default)]
+struct AckLink {
+    pacer: AckPacer,
+    tail: Option<Timer>,
+    heartbeat: Option<Timer>,
+}
+
+impl AckLink {
+    /// 停掉：此后不回执，两只计时清掉（旧订阅号不再出现）。
+    fn halt(&mut self) {
+        self.pacer.stop();
+        for timer in [self.tail.take(), self.heartbeat.take()]
+            .into_iter()
+            .flatten()
+        {
+            timer.clear();
+        }
+    }
+}
+
+type AckCell = Rc<RefCell<AckLink>>;
+
+thread_local! {
+    /// 本页当前那条 Channel 订阅的回执。重新订阅时旧的就地停掉（宿主按窗口 label 替换订阅，旧订阅号的回执已无意义），
+    /// 订阅失败 / 页面卸载时摘掉。
+    static ACK_LIVE: RefCell<Option<AckCell>> = const { RefCell::new(None) };
+    /// `pagehide` 只挂一次（页面生命期内常驻）。
+    static ACK_UNLOAD_HOOKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 发一次回执、不等回包：失败不重试、不报错，调试构建记一条（宿主收不到时靠下一次回执 / 心跳补上）。
+fn send_ack(ack: Option<StreamAck>) {
+    let Some(StreamAck { sub, received }) = ack else {
+        return;
+    };
+    leptos::task::spawn_local(async move {
+        let args = serde_json::json!({ "sub": sub, "received": received });
+        if let Err(err) = call(STATE_STREAM_ACK, args).await {
+            if cfg!(debug_assertions) {
+                leptos::logging::warn!("[hm-ui] {STATE_STREAM_ACK} 失败（不重试）：{err}");
+            }
+        }
+    });
+}
+
+/// 尾包计时没挂着、又有未确认的：挂一只，到点（最后一条消息后 `stream_ack::ACK_TAIL_MS`）补回。挂着的不动——到点时按
+/// 最新的最后一条判断，没到点就重挂（每条消息不重挂计时）。
+fn arm_ack_tail(link: &AckCell, l: &mut AckLink, now: f64) {
+    if l.tail.is_some() {
+        return;
+    }
+    let Some(due) = l.pacer.tail_due() else {
+        return;
+    };
+    let cb = {
+        let link = Rc::clone(link);
+        move || ack_tail(&link)
+    };
+    let delay = Duration::from_millis(stream_ack::delay_ms(due, now));
+    l.tail = crate::timers::timeout(cb, delay).ok();
+}
+
+fn ack_tail(link: &AckCell) {
+    let now = js_sys::Date::now();
+    let Ok(mut l) = link.try_borrow_mut() else {
+        return;
+    };
+    l.tail = None;
+    let ack = l.pacer.on_tail(now);
+    // 计时挂着期间又来了消息：按新的最后一条再挂
+    arm_ack_tail(link, &mut l, now);
+    drop(l);
+    send_ack(ack);
+}
+
+fn ack_heartbeat(link: &AckCell) {
+    let now = js_sys::Date::now();
+    let ack = link
+        .try_borrow_mut()
+        .ok()
+        .and_then(|mut l| l.pacer.on_heartbeat(now));
+    send_ack(ack);
+}
+
+/// Channel 上一条消息处理完了（交给合帧器，或作坏帧丢弃）：计数 +1，按节流回执，有未确认的就挂尾包。
+/// 在 `onmessage` 里调：不 panic（`try_borrow_mut`，计时 / 发命令失败都吞掉）。
+fn ack_applied(link: &AckCell) {
+    let now = js_sys::Date::now();
+    let Ok(mut l) = link.try_borrow_mut() else {
+        return;
+    };
+    let ack = l.pacer.on_applied(now);
+    arm_ack_tail(link, &mut l, now);
+    drop(l);
+    send_ack(ack);
+}
+
+/// 订阅回包到了：按回包的 `sub` 起回执（0 = 宿主不支持 / 替身宿主，不回、不挂计时），挂心跳，回包前攒下的按节流补回。
+fn ack_start(link: &AckCell, sub: u64) {
+    let now = js_sys::Date::now();
+    let Ok(mut l) = link.try_borrow_mut() else {
+        return;
+    };
+    let ack = l.pacer.start(sub, now);
+    if l.pacer.live() {
+        let cb = {
+            let link = Rc::clone(link);
+            move || ack_heartbeat(&link)
+        };
+        l.heartbeat = crate::timers::interval(cb, Duration::from_millis(ACK_HEARTBEAT_MS)).ok();
+        arm_ack_tail(link, &mut l, now);
+    }
+    drop(l);
+    send_ack(ack);
+}
+
+fn halt_ack(link: &AckCell) {
+    if let Ok(mut l) = link.try_borrow_mut() {
+        l.halt();
+    }
+}
+
+/// 这条订阅成为本页的当前订阅：旧订阅的回执就地停掉（计时清掉、旧订阅号不再回执，新订阅从 0 计数）；
+/// 首次时挂 `pagehide`（页面卸载停回执、清计时；进往返缓存的页面还会回来，计时由浏览器冻结，不停）。
+fn ack_take_over(link: &AckCell) {
+    if let Some(old) = ACK_LIVE.with_borrow_mut(|live| live.replace(Rc::clone(link))) {
+        halt_ack(&old);
+    }
+    if !ACK_UNLOAD_HOOKED.replace(true) {
+        let _listener = leptos::prelude::window_event_listener_untyped("pagehide", |ev| {
+            let persisted =
+                Reflect::get(&ev, &JsValue::from_str("persisted")).is_ok_and(|p| p.is_truthy());
+            if !persisted {
+                if let Some(live) = ACK_LIVE.with_borrow_mut(Option::take) {
+                    halt_ack(&live);
+                }
+            }
+        });
+    }
+}
+
+/// 订阅没成（回落事件）：这条的回执停掉、从当前订阅摘下。
+fn ack_close(link: &AckCell) {
+    halt_ack(link);
+    ACK_LIVE.with_borrow_mut(|live| {
+        if live.as_ref().is_some_and(|cur| Rc::ptr_eq(cur, link)) {
+            *live = None;
+        }
+    });
+}
+
 /// 走每窗 Channel 订阅（w0-channel）：`new __TAURI__.core.Channel()`，`onmessage` 按首字节分流，
 /// `invoke('subscribe_state_stream', { onFrame, audience? })`（`audience` 见 [`subscribe_frames`]）。成功返回 `true`；
 /// 没有 `core.Channel` / 订阅失败返回 `false`（Channel 回调就地停用，调用方改挂事件）。
+///
+/// 回执（审阅 A08）：每条消息处理完（交给合帧器，或作坏帧丢弃）计一条，订阅回包带非 0 的 `sub` 时按 `stream_ack.rs` 的节流
+/// 发 `state-stream-ack` 并挂 1 s 心跳；回包前到的消息照计、等回包再回。本订阅成为本页当前订阅时，旧订阅的回执停掉。
 ///
 /// `onmessage` 里**绝不能 panic 或抛 JS 异常**：tauri 的 JS Channel 先调回调再推进消息序号，抛出去序号停住，
 /// 这扇窗此后的消息全部卡在重排缓冲里。解码失败一律丢帧（`message_bytes` / `decode_frame_bytes` 都返回
@@ -737,9 +899,11 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
         return false;
     };
     let active = Rc::new(std::cell::Cell::new(true));
+    let ack: AckCell = Rc::default();
     let handler = {
         let sink = Rc::clone(sink);
         let active = Rc::clone(&active);
+        let ack = Rc::clone(&ack);
         Closure::<dyn FnMut(JsValue)>::new(move |msg: JsValue| {
             if !active.get() {
                 return;
@@ -748,6 +912,8 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
                 Some(frame) => deliver(&sink, frame),
                 None => leptos::logging::warn!("[hm-ui] 状态流 Channel 收到坏帧，丢弃"),
             }
+            // 处理完才计（坏帧也算：宿主按条计在途，不计会让在途预算永久少一格）
+            ack_applied(&ack);
         })
     };
     if Reflect::set(&channel, &JsValue::from_str("onmessage"), handler.as_ref()).is_err() {
@@ -773,19 +939,27 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
         }
     }
     let args: JsValue = args.into();
+    ack_take_over(&ack);
     let reply = match invoke_with("subscribe_state_stream", Some(&args)) {
         Ok(promise) => promise_future(&promise).await,
         Err(err) => Err(JsValue::from_str(&err.to_string())),
     };
     // 同 `decode_value` 解 `IpcReply`（JSON 文本 → 树 → 解码），只是树上直接按变体试（[`ipc_reply_from_tree`]）、
     // 不经 `IpcReply` 手写的 `Deserialize`：那一路会给 `IpcResult` / `UiText` 多编一份 `serde_json` `&Value` 后端（r15 s3-size）
-    let accepted = reply
+    // `sub` 按 JSON 取（[`stream_ack::reply_sub`]，缺失 = 0 = 不回执），不经契约类型的字段
+    let tree = reply
         .ok()
-        .and_then(|v| serde_json::from_str::<Value>(&reply_text(&v)).ok())
-        .and_then(|tree| ipc_reply_from_tree::<StateStreamSubscribed>(&tree).ok())
+        .and_then(|v| serde_json::from_str::<Value>(&reply_text(&v)).ok());
+    let accepted = tree
+        .as_ref()
+        .and_then(|tree| ipc_reply_from_tree::<StateStreamSubscribed>(tree).ok())
         .is_some_and(|r| channel_accepted(&r));
-    if !accepted {
-        active.set(false);
+    match tree.filter(|_| accepted) {
+        Some(tree) => ack_start(&ack, stream_ack::reply_sub(&tree)),
+        None => {
+            active.set(false);
+            ack_close(&ack);
+        }
     }
     accepted
 }
@@ -1017,18 +1191,26 @@ mod tests {
         }
     }
 
+    /// 订阅回包按 JSON 树判（同 `subscribe_channel`）：`ok` + 认识的 `format` 才走 Channel；带不带 `sub` 都认（缺 `sub` 的旧宿主 /
+    /// 替身照走 Channel、只是不回执——契约给 `StateStreamSubscribed` 加 `sub` 时须 `#[serde(default)]`），`sub` 另按 JSON 取。
+    /// 不写契约结构体字面量：宿主侧加字段后本用例照样编。
     #[test]
     fn channel_reply_needs_ok_and_known_format() {
-        let ok = IpcReply::Data(StateStreamSubscribed {
-            ok: true,
-            format: STATE_STREAM_FORMAT,
-        });
-        assert!(channel_accepted(&ok));
-        let future_format = IpcReply::Data(StateStreamSubscribed {
-            ok: true,
-            format: STATE_STREAM_FORMAT + 1,
-        });
-        assert!(!channel_accepted(&future_format));
+        let accepted = |tree: &Value| {
+            ipc_reply_from_tree::<StateStreamSubscribed>(tree).is_ok_and(|r| channel_accepted(&r))
+        };
+        let ok = serde_json::json!({ "ok": true, "format": STATE_STREAM_FORMAT });
+        assert!(accepted(&ok));
+        assert_eq!(stream_ack::reply_sub(&ok), 0);
+        let with_sub = serde_json::json!({ "ok": true, "format": STATE_STREAM_FORMAT, "sub": 5 });
+        assert!(accepted(&with_sub));
+        assert_eq!(stream_ack::reply_sub(&with_sub), 5);
+        let future_format =
+            serde_json::json!({ "ok": true, "format": STATE_STREAM_FORMAT + 1, "sub": 5 });
+        assert!(!accepted(&future_format));
+        assert!(!accepted(
+            &serde_json::json!({ "ok": false, "error": "forbidden" })
+        ));
         assert!(!channel_accepted(&IpcReply::failed("forbidden")));
     }
 
