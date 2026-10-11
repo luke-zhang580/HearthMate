@@ -651,6 +651,7 @@ fn normal_mode_layout_ports_normal_rows() {
             "set-memory-reader",
             "set-updates",
             "set-data-backup-row",
+            "set-backup-quota",
             "set-expert-active",
             "set-ui-mode",
         ]

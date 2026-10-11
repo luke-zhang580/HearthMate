@@ -1181,12 +1181,14 @@ const ROWS: &[RowDef] = &[
         hint_class: Some("hint"),
         col: true,
         control: Ctl::Number { step: 0.5 },
+        // 与超限弹窗配套：普通模式也要能改（紧跟「数据与备份」行）
+        mode: SettingRowMode::Both,
         ..BASE
     },
 ];
 
 /// 普通模式平铺的行顺序（TS `NORMAL_ROWS`）；专家模式开关固定收尾。
-pub const NORMAL_ORDER: [&str; 17] = [
+pub const NORMAL_ORDER: [&str; 18] = [
     "set-lang",
     "set-autolaunch",
     "set-tray-resident",
@@ -1202,6 +1204,7 @@ pub const NORMAL_ORDER: [&str; 17] = [
     "set-memory-reader",
     "set-updates",
     "set-data-backup-row",
+    "set-backup-quota",
     "set-expert-active",
     "set-ui-mode",
 ];
