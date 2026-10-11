@@ -89,9 +89,10 @@ pub fn backups_dir(user_data: &Path) -> PathBuf {
     user_data.join(BACKUPS_DIR_NAME)
 }
 
-/// 清单末尾的固定提示（TS `BACKUP_MANIFEST_NOTE`）。
+/// 清单末尾的固定提示（TS `BACKUP_MANIFEST_NOTE`；Rust 版凭据改存系统凭据管理器，
+/// 见 `hm-app::secrets`，原文 "machine-bound safeStorage" 已不符，审阅附带项改写）。
 pub const BACKUP_MANIFEST_NOTE: &str =
-    "Integration secrets use machine-bound safeStorage and may require re-entry.";
+    "Integration secrets are kept in the OS credential store (Windows Credential Manager) and are not included; they may need to be re-entered.";
 
 /// 备份目录名前缀（TS `BACKUP_DIR_PREFIX`）。
 const BACKUP_DIR_PREFIX: &str = "hearthmate-backup-";
@@ -593,6 +594,10 @@ mod tests {
         assert!(text.contains("\"format\": 2"));
         assert!(text.contains("\"createdAt\": \"2026-09-19T12:00:00.000Z\""));
         assert!(!text.contains("\"entries\""), "entries 缺省时不出现");
+        assert!(
+            text.contains("Windows Credential Manager") && !text.contains("safeStorage"),
+            "提示与 Rust 版凭据存储一致：{text}"
+        );
     }
 
     #[test]
