@@ -135,6 +135,8 @@ pub mod overlay;
 pub mod paths;
 pub mod policy;
 pub mod renderer_log_gate;
+/// `get-match-replay` 的请求闸（审阅 A07）：同键合并、全局限并发、无人等待不开工；挂在 `AppContext` 上的叶子模块。
+pub mod replay_gate;
 pub mod secrets;
 pub mod settings;
 pub mod skin_presets;

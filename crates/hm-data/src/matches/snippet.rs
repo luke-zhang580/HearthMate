@@ -580,12 +580,15 @@ pub fn prune_snippets(dir: &Path, max_files: usize, max_bytes: u64) -> Vec<Strin
 /// 解码片段文件字节（校验魔数、版本、行数）。
 ///
 /// 内存（审阅 A07）：解压结果按块直接宽松解码进**一份** `String`（不留整段原始字节），头部行在原地剪掉、
-/// 余下即正文（不再 `body.to_string()` 另拷一份）。全程只有压缩字节 + 一份正文。
+/// 余下即正文（不再 `body.to_string()` 另拷一份）。全程只有压缩字节 + 一份正文；按值传入压缩字节时
+/// （[`read_snippet`]），解压完即放，校验头部 / 数行时不再与正文同在。
 ///
 /// # Errors
 /// 不是完整有效的片段时返回 [`SnippetError::Corrupt`]。
-pub fn decode_snippet(bytes: &[u8]) -> Result<SnippetText, SnippetError> {
-    parse_snippet_text(inflate_snippet(bytes)?)
+pub fn decode_snippet(bytes: impl AsRef<[u8]>) -> Result<SnippetText, SnippetError> {
+    let inflated = inflate_snippet(bytes.as_ref());
+    drop(bytes);
+    parse_snippet_text(inflated?)
 }
 
 /// 解压时每次从解码器读出的块大小（[`read_lossy_utf8`]）。
@@ -698,10 +701,8 @@ pub fn read_snippet(dir: &Path, source_key: &str) -> Result<SnippetText, Snippet
         Err(e) if crate::fs::is_not_found_error(&e) => return Err(SnippetError::NotFound),
         Err(e) => return Err(SnippetError::Io(e.to_string())),
     };
-    let inflated = inflate_snippet(&bytes);
-    // 压缩字节解压完即放（审阅 A07）：校验头部 / 数行时不再与正文同在
-    drop(bytes);
-    let text = parse_snippet_text(inflated?)?;
+    // 压缩字节按值交给解码：解压完即放（审阅 A07），校验头部 / 数行时不再与正文同在
+    let text = decode_snippet(bytes)?;
     if text.meta.source_key != source_key {
         return Err(SnippetError::Corrupt(
             "头部的来源键与文件名不符".to_string(),

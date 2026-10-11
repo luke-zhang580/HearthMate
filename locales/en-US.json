@@ -1918,7 +1918,7 @@
   "status.restoreInvalidWhy": "Backup failed verification; nothing was changed: {err}",
   "restore.defect.manifest": "manifest.json cannot be parsed",
   "restore.defect.missing": "{file} listed in the manifest is missing",
-  "restore.defect.mismatch": "{file} does not match the manifest",
+  "restore.defect.mismatch": "{file} doesn't match the manifest",
   "restore.defect.body": "{file} is corrupted",
   "restore.defect.future": "the backup is from a newer version; update HearthMate first",
   "settings.schemaFailed": "Failed to load the settings list; please retry. If this keeps happening, check the logs folder",
