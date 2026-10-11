@@ -1,5 +1,6 @@
 //! 悬浮层正式实现（WASM 批 4 / 批 5 悬浮层面板，WASM-BRIEF-w4）：全屏悬浮层 + 4 扇独立面板窗（`?panel=deck|opp|bg|arena`）
-//! 共用这一个入口 [`page`]。本波不切发布——出货仍是 TS 悬浮层（`src/renderer/overlay.html` + `overlay.entry.ts`）。
+//! 共用这一个入口 [`page`]。r15 起这就是出货悬浮层：TS 悬浮层（原 `src/renderer/overlay.html` + `overlay.entry.ts`）与试用开关
+//! `overlayEngine` 已删，宿主 `OVERLAY_PAGE` 恒为 hm-ui 的 `overlay.html`（`crates/hm-app/src/windows.rs`）。
 //!
 //! 壳（w4-shell，本文件 + `frame` / `ctx` / `phase` / `route` / `host` / `hotkey` / `chime` / `replay`）只做接线：
 //! 整帧 → 悬浮层投影 [`frame::OverlayState`]（合帧器只拷它的 24 个键）→ 子树记忆 [`ctx::OverlayFrame`] → 经

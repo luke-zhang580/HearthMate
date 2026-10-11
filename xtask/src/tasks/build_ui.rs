@@ -6,7 +6,7 @@
 //!   「主窗是 TS 时跳过、`--force` 照跑」随 r15 删除 TS 主窗一并去掉（`--force` 与其它未知参数一样忽略）；
 //! - **档位**：缺省 `--release`；`--dev` 走 trunk 的 debug 档；
 //! - **测量包**（W10）：`--measure` 给 trunk 加 `--features replay`（回放驱动 / 状态页 PoC / `#hm-perf` 打点进悬浮层包，
-//!   给 `measure.mjs` / `hm-browser measure` 用；产物同落 `crates/hm-ui/dist`，体积不作数）；
+//!   给 `hm-browser measure` 用（原 `measure.mjs` 已随 de-npm 删除）；产物同落 `crates/hm-ui/dist`，体积不作数）；
 //! - **锁文件**：`--locked`，或环境变量 `CI` 为真（未设、空串、`0`、`false` 为假）时自动加；
 //! - **目标目录**：`HM_UI_TARGET_DIR` 给了就作为 trunk 子进程的 `CARGO_TARGET_DIR`；
 //! - **路径前缀映射（只在 release 档）**：仓库根 → `/hm`、`$CARGO_HOME` → `/cargo`、`$RUSTUP_HOME` → `/rustup`，经
