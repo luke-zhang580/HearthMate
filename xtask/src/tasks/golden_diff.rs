@@ -1651,4 +1651,24 @@ mod tests {
             "added a[*].b[*]"
         );
     }
+
+    /// xtask-parity 的两个「信息」用例 golden-base-missing / golden-dir-missing（r15 删 parity 前 JS 与 xtask 唯一
+    /// 有差异的两条）转成断言：`--base` / `--dir` 缺值时在解析阶段就报「缺参数」（main 打成
+    /// `[xtask golden-diff] --base 缺参数`、退出码 1），不碰 git、不读金标目录。JS 版当时抛异常栈
+    /// （`git diff undefined` / 读 `undefined.replace`），退出码同为 1；报错文本的差异以 xtask 为准。
+    #[test]
+    fn missing_flag_values_fail_at_parse_time() {
+        let args = |v: &[&str]| v.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        for (argv, want) in [
+            (&["--base"][..], "--base 缺参数"),
+            (&["--dir"][..], "--dir 缺参数"),
+            (&["--audit", "--base"][..], "--base 缺参数"),
+            (&["--audit", "--full", "--dir"][..], "--dir 缺参数"),
+        ] {
+            let Err(err) = run(&args(argv)) else {
+                panic!("{argv:?} 应在解析阶段报错");
+            };
+            assert_eq!(err.to_string(), want, "{argv:?}");
+        }
+    }
 }

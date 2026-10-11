@@ -1302,3 +1302,12 @@ prep `9a94b879` 在 TS 侧把 ciWorkflows 的 R12-X1 / R13-X7 / E1-04 改回 win
 | 37  | a   | contractFieldReaders · IR2-D-14：契约里渲染层零读取的字段都有归类（UNREAD_CONTRACT_FIELDS 新增 16 项）                       | —                                                                                                       | —                                                                                           | 测的是「TS 渲染层没读的契约字段有归类」，TS 删后主体消失；日后做 hm-ui 字段读取扫描时只需带 `AppSettings.mainWinBounds`、`LostMatchesVM.lastAt` 两项，其余 14 项 hm-ui 本来就读 |
 
 残留：`src/test/hmUiBootJs.test.ts`（#22–#25 的 TS 原件）已于 `1627d598` 删除，见文首；不影响上表去向。
+
+## 11. xtask-parity 信息用例去向（r15d d-npm）
+
+`scripts/xtask-parity.sh`（`9303ae80` 时）有 6 个「信息」用例（异常输入，只看不判）。删 parity 前最后一次实跑（accept-r15b1 门禁）有差异的是下面 2 个，其余 4 个（`versions-tag-missing`、`i18n-audit-unknown-arg`、`ui-size-unknown-arg`、`stage-source-comment`）两侧一致，删 parity 后不另立用例。
+
+| parity 用例 | 输入 | JS 版 | xtask | 去向 |
+| --- | --- | --- | --- | --- |
+| `golden-base-missing` | `golden-diff --base`（缺值） | `git diff undefined` 抛异常栈，退出码 1 | `[xtask golden-diff] --base 缺参数`，退出码 1 | 转断言：`golden_diff::tests::missing_flag_values_fail_at_parse_time`（`xtask/src/tasks/golden_diff.rs`），锁住解析阶段即报错、不碰 git；报错文本以 xtask 为准 |
+| `golden-dir-missing` | `golden-diff --dir`（缺值） | 读 `undefined.replace` 抛 TypeError，退出码 1 | `[xtask golden-diff] --dir 缺参数`，退出码 1 | 同上（同一用例，另带 `--audit` / `--full` 前置的组合） |
