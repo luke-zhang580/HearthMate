@@ -188,6 +188,10 @@ pub use archetype_ops::{
     spawn_archetype_backfill,
 };
 
+/// 备份占用上限（用户 2026-10-11 裁定）：GB → 字节换算与自动清理挂点（`stores/backup_quota.rs`；只依赖 hm-data，
+/// 启动换入恢复与 `backup-data` / `clear-matches` 共用，放在这里免得 app → ipc 成环）。
+pub(crate) mod backup_quota;
+
 /* ───────────────────────────── 常量 ───────────────────────────── */
 
 /// 写盘防抖 / 竞技场静默窗的驱动节拍。

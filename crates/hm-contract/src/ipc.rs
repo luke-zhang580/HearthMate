@@ -1338,8 +1338,8 @@ pub enum ArenaModeSetResult {
 }
 
 ipc_contract! {
-    /// `backup-data` 的回包：成功 `{ ok: true, copied, path }`；失败 `{ ok: false, copied: [], error: "write" }`。
-    /// 越权是不带 `copied` 的 `{ ok: false, error: "forbidden" }`，走 [`IpcReply::Failed`]。
+    /// `backup-data` 的回包：成功 `{ ok: true, copied, path }`（超限 / 自动清理过时追加 `overCap` / `pruned`）；
+    /// 失败 `{ ok: false, copied: [], error: "write" }`。越权是不带 `copied` 的 `{ ok: false, error: "forbidden" }`，走 [`IpcReply::Failed`]。
     pub struct BackupDataReply {
         pub ok: bool,
         /// 进包的文件（白名单顺序）；失败恒为空数组
@@ -1350,13 +1350,23 @@ ipc_contract! {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub error: Option<String>,
         /// 备份占用上限（用户 2026-10-11 裁定）：自动清理较旧的自动备份之后仍超过 `backupQuotaGb`（只剩手动备份 /
-        /// 每类最新一份）。渲染层据此弹窗请用户勾选删除；缺省 `false`
-        #[serde(default)]
+        /// 每类最新一份）。渲染层据此弹窗请用户勾选删除；缺省 `false`，为 `false` 时不写出（线上字节与旧版相同）
+        #[serde(default, skip_serializing_if = "is_false")]
         pub over_cap: bool,
-        /// 本次备份后被自动清理掉的自动备份个数（手动备份从不自动删）；缺省 0
-        #[serde(default)]
+        /// 本次备份后被自动清理掉的自动备份个数（手动备份从不自动删）；缺省 0，为 0 时不写出
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
         pub pruned: u32,
     }
+}
+
+// `skip_serializing_if` 的谓词：serde 要求接引用（`trivially_copy_pass_by_ref` 属 pedantic，工作区未开）。
+// 默认值不写出，让 `backup-data` 未超限、未清理时的回包与加字段前逐字节相同。
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
 }
 
 impl BackupDataReply {

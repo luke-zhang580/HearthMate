@@ -47,6 +47,7 @@ use hm_data::matches::filter::MatchFilter;
 
 use crate::context::AppContext;
 use crate::ipc::validate;
+use crate::stores::backup_quota::{backup_quota_cap_bytes, enforce_backup_quota_logged};
 
 /// `parse_match_filter` 的产物 → [`MatchFilter`]（空串 = 不筛）。`get-archetype-matrix` 共用（WP-4A）。
 pub(crate) fn filter_of(query: &Value) -> MatchFilter {
@@ -969,50 +970,12 @@ fn run_backup_with(
 /* ─────────────── 备份占用上限（用户 2026-10-11 裁定） ───────────────
  * 默认 2 GB、用户可改（`backupQuotaGb`，0 = 不限）；手动备份从不自动删；超限先自动清理较旧的自动备份
  * （每类保留最新一份），仍超限由主窗弹窗请用户勾选删除（`get-backup-usage` / `delete-backups`）。
- * 清点与清理在 hm-data（`fs::backup_quota`），这里只换算上限、挂点与回包。 */
-
-/// 1 GB（1024³ 字节）。
-const BYTES_PER_GB: f64 = 1_073_741_824.0;
-
-/// `backupQuotaGb`（GB）→ 字节上限：× 1024³ 取整；0 / 负数 / 非有限 = 0（不限）。
-#[must_use]
-// 设置净化已把值夹进 0–200 GB（≈2.1e11 字节），取整后远在 u64 范围内、恒非负
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-pub(crate) fn backup_quota_cap_bytes(gb: f64) -> u64 {
-    if !gb.is_finite() || gb <= 0.0 {
-        return 0;
-    }
-    (gb * BYTES_PER_GB).round() as u64
-}
+ * 清点与清理在 hm-data（`fs::backup_quota`）；GB → 字节换算与「清理 + 记日志」在 `crate::stores::backup_quota`
+ *（启动换入恢复也要调，放这里会让 app → ipc 成环），这里只取设置、挂点与回包。 */
 
 /// 当前设置的备份占用上限（字节，0 = 不限）。
 pub(crate) fn backup_quota_cap(ctx: &AppContext) -> u64 {
     backup_quota_cap_bytes(ctx.with(|c| c.settings.typed().backup_quota_gb))
-}
-
-/// 自动清理挂点（手动备份后 / 清除前备份发布后 / 启动换入恢复后）：按上限清理较旧的自动备份，只记日志、不报错。
-/// `when` 只进日志（`backup` / `clear` / `restore`）。
-pub(crate) fn enforce_backup_quota_logged(
-    user_data: &std::path::Path,
-    cap_bytes: u64,
-    when: &str,
-) -> hm_data::fs::backup_quota::QuotaReport {
-    let report = hm_data::fs::backup_quota::enforce_backup_quota(user_data, cap_bytes);
-    if !report.pruned.is_empty() || report.over_cap {
-        tracing::info!(
-            "[backup-quota] {when}：自动清理 {} 个较旧的自动备份 {:?}；占用 {} / 上限 {} 字节{}",
-            report.pruned.len(),
-            report.pruned,
-            report.total_bytes,
-            report.cap_bytes,
-            if report.over_cap {
-                "，仍超限（待用户在主窗选择删除）"
-            } else {
-                ""
-            }
-        );
-    }
-    report
 }
 
 /// `backup-data` 成功后挂自动清理，把结论写进回包的 `overCap` / `pruned`；失败的回包原样返回（不清理）。
@@ -1036,7 +999,7 @@ pub(crate) fn backup_usage_of(user_data: &std::path::Path, cap_bytes: u64) -> Ba
     let mut packages: Vec<BackupPackageInfo> = bq::list_backup_packages(user_data)
         .into_iter()
         .map(|p| BackupPackageInfo {
-            kind: serde_json::to_value(&p.kind)
+            kind: serde_json::to_value(p.kind)
                 .ok()
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_default(),
@@ -2807,24 +2770,12 @@ mod tests {
     }
 }
 
-/// 备份占用上限（用户 2026-10-11 裁定）：上限换算、入参校验、回包形状。清点 / 清理本身的用例在 hm-data。
+/// 备份占用上限（用户 2026-10-11 裁定）：入参校验、回包形状（上限换算的用例随函数在 `stores::backup_quota`）。清点 / 清理本身的用例在 hm-data。
 #[cfg(test)]
 mod quota_tests {
-    use super::{
-        apply_backup_quota, backup_quota_cap_bytes, delete_backups_blocking, parse_backup_names,
-    };
+    use super::{apply_backup_quota, delete_backups_blocking, parse_backup_names};
     use hm_core::ipc::BackupDataReply;
     use serde_json::json;
-
-    #[test]
-    fn quota_gb_converts_to_bytes_and_zero_means_unlimited() {
-        assert_eq!(backup_quota_cap_bytes(2.0), 2 * 1024 * 1024 * 1024);
-        assert_eq!(backup_quota_cap_bytes(0.5), 512 * 1024 * 1024);
-        assert_eq!(backup_quota_cap_bytes(200.0), 200 * 1024 * 1024 * 1024);
-        for unlimited in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            assert_eq!(backup_quota_cap_bytes(unlimited), 0, "{unlimited} = 不限");
-        }
-    }
 
     #[test]
     fn delete_backups_names_must_be_a_string_array() {
@@ -2874,24 +2825,45 @@ mod quota_tests {
     #[test]
     fn backup_reply_carries_over_cap_and_pruned() {
         let dir = tempfile::tempdir().expect("临时目录");
-        // 失败的回包原样返回，不清理
+        // 失败的回包原样返回，不清理；默认值（overCap false / pruned 0）不写出，线上字节与加字段前相同
         let failed = apply_backup_quota(BackupDataReply::failed("write"), dir.path(), 1);
         let v = serde_json::to_value(&failed).expect("序列化");
-        assert_eq!(
-            (v["overCap"].clone(), v["pruned"].clone()),
-            (json!(false), json!(0))
-        );
-        // 成功：空目录下不限额 = 不超限、没清理
+        assert_eq!(v, json!({ "ok": false, "copied": [], "error": "write" }));
+        // 成功：空目录下不限额 = 不超限、没清理，同样不写这两个键
         let ok = BackupDataReply::published("p".into(), vec!["matches.json".into()]);
         let v = serde_json::to_value(apply_backup_quota(ok, dir.path(), 0)).expect("序列化");
-        assert_eq!(v["ok"], json!(true));
         assert_eq!(
-            (v["overCap"].clone(), v["pruned"].clone()),
-            (json!(false), json!(0))
+            v,
+            json!({ "ok": true, "copied": ["matches.json"], "path": "p" })
         );
         // serde 缺省：老形状（没有 overCap / pruned）照读
         let old: BackupDataReply =
             serde_json::from_value(json!({ "ok": true, "copied": [], "path": "p" })).expect("读回");
         assert!(!old.over_cap && old.pruned == 0);
+    }
+
+    /// 超限：自动清理较旧的自动备份后仍超上限，回包追加 `"overCap":true,"pruned":n`（键在 `path` 之后）。
+    #[test]
+    fn backup_reply_over_cap_writes_over_cap_and_pruned() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let root = hm_data::fs::backup::backups_dir(dir.path());
+        // 三份恢复前自动备份（同一类，旧 → 新）各 10 字节；上限 1 字节：最新一份按「每类留最新」不删 → 删 2 份仍超限
+        for day in ["01", "02", "03"] {
+            let pkg = root.join(format!(
+                "hearthmate-backup-2026-10-{day}T00-00-00-000Z-pre-restore"
+            ));
+            std::fs::create_dir_all(&pkg).expect("建备份包");
+            std::fs::write(pkg.join("matches.json"), [b'x'; 10]).expect("写数据文件");
+        }
+        let ok = BackupDataReply::published("p".into(), vec!["matches.json".into()]);
+        let reply = apply_backup_quota(ok, dir.path(), 1);
+        assert!(reply.over_cap && reply.pruned == 2, "{reply:?}");
+        assert_eq!(
+            serde_json::to_string(&reply).expect("序列化"),
+            r#"{"ok":true,"copied":["matches.json"],"path":"p","overCap":true,"pruned":2}"#
+        );
+        let back: BackupDataReply =
+            serde_json::from_value(serde_json::to_value(&reply).expect("序列化")).expect("读回");
+        assert_eq!(back, reply);
     }
 }
