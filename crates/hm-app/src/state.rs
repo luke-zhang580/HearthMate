@@ -1080,24 +1080,119 @@ impl Broadcaster {
 /// 状态流 Channel（`tauri::ipc::Channel` 的缺省载荷：原始字节 / JSON 串）。
 pub type FrameChannel = Channel<InvokeResponseBody>;
 
+/// 每窗未确认消息的条数上限（审阅 A08；取值理由见契约常量 `hm_core::ipc::STATE_STREAM_MAX_UNACKED`）。
+pub const MAX_UNACKED_MSGS: usize = hm_core::ipc::STATE_STREAM_MAX_UNACKED;
+
+/// 每窗未确认消息的字节上限（审阅 A08；取值理由见契约常量 `hm_core::ipc::STATE_STREAM_MAX_UNACKED_BYTES`）。
+pub const MAX_UNACKED_BYTES: u64 = hm_core::ipc::STATE_STREAM_MAX_UNACKED_BYTES;
+
+/// 一扇窗（按 label）跨订阅遗留的未确认字节上限（审阅 A08）：64 MiB。
+///
+/// 页面重载后旧订阅没确认的消息还留在 tauri 的 `ChannelDataIpcQueue` 里（只在关窗 / 关 webview 时清，应用侧调不到
+/// `remove_webview_entries`），每次重载至多留下一份在途预算（4 MiB）外加一份整份重发；累计超过 16 份预算还在涨，
+/// 说明这扇窗在反复重载且每次都卡住——再写只会继续堆内存，于是停写（降级），重建窗口留给 r16。
+pub const MAX_ORPHANED_BYTES: u64 = 64 * 1024 * 1024;
+
+/// 请求过整份重发之后又收到这么多次确认（含心跳，约 2–8 s）仍没发出去，就再请求一次——防重发任务异常退出后
+/// 这扇窗永远停写。
+const RESYNC_RETRY_ACKS: u64 = 8;
+
+/// 一条已写出、渲染层还没确认的消息。
+#[derive(Debug, Clone, Copy)]
+struct Unacked {
+    /// 这条订阅上的序号（从 1 起）：渲染层确认 `received >= seq` 即已应用
+    seq: u64,
+    /// 字节数
+    len: u64,
+    /// 整份重发（定向补发）的一部分：不计入字节预算的停写判定（见 [`FrameSub::over_budget_with`]）
+    replay: bool,
+}
+
 /// 一扇窗的订阅。
 struct FrameSub {
     label: String,
+    /// 订阅代次（[`FrameChannels`] 内全局单调递增，从 1 起）：渲染层确认时带回，旧代确认据此拒掉
+    sub: u64,
     /// 这扇窗收哪一份热帧 / 分片（按 label 或订阅时的声明定，订阅时算好）
     audience: FrameAudience,
     channel: FrameChannel,
     /// 这一批里写失败过：本批其余消息不再写，批末摘掉
     failed: bool,
+    /// 这条订阅上累计写出的消息条数
+    sent: u64,
+    /// 渲染层累计确认已应用的条数（≤ `sent`）
+    acked: u64,
+    /// 已写出、未确认的消息（序号升序）
+    unacked: std::collections::VecDeque<Unacked>,
+    /// `unacked` 的字节合计
+    inflight_bytes: u64,
+    /// 其中整份重发的字节
+    replay_bytes: u64,
+    /// 停写：未确认超预算 / 渲染进程未响应。停写期间常规广播一条不写
+    stalled: bool,
+    /// 恢复时须整份重发（停写期间丢了增量）
+    need_resync: bool,
+    /// 这扇窗跨订阅遗留的未确认字节已超 [`MAX_ORPHANED_BYTES`]（订阅时定）：一条不写
+    degraded: bool,
+    /// 收到的有效确认次数（含心跳）
+    acks: u64,
+    /// 上次请求整份重发时的 `acks`；重发写出（或本批判定不发）后清掉
+    resync_asked_at: Option<u64>,
+    /// 本批定向补发（整份重发）的判定：`None` = 本批还没遇到定向消息；批末清掉
+    replay_gate: Option<bool>,
+    /// 停写次数（诊断）
+    stalls: u64,
 }
 
 impl FrameSub {
-    /// 写一条；失败时记下并告警（返回 `false`）。本批已失败过的直接跳过。
-    fn send(&mut self, bytes: &[u8], channel: &str) -> bool {
+    fn new(
+        label: &str,
+        sub: u64,
+        audience: FrameAudience,
+        channel: FrameChannel,
+        degraded: bool,
+    ) -> Self {
+        FrameSub {
+            label: label.to_string(),
+            sub,
+            audience,
+            channel,
+            failed: false,
+            sent: 0,
+            acked: 0,
+            unacked: std::collections::VecDeque::new(),
+            inflight_bytes: 0,
+            replay_bytes: 0,
+            stalled: false,
+            need_resync: false,
+            degraded,
+            acks: 0,
+            resync_asked_at: None,
+            replay_gate: None,
+            stalls: 0,
+        }
+    }
+
+    /// 写一条（不看预算），写出后记进未确认环；失败时记下并告警（返回 `false`）。本批已失败过的直接跳过。
+    fn write(&mut self, bytes: &[u8], channel: &str, replay: bool) -> bool {
         if self.failed {
             return false;
         }
         match self.channel.send(InvokeResponseBody::Raw(bytes.to_vec())) {
-            Ok(()) => true,
+            Ok(()) => {
+                let len = bytes.len() as u64;
+                self.sent += 1;
+                self.unacked.push_back(Unacked {
+                    seq: self.sent,
+                    len,
+                    replay,
+                });
+                self.inflight_bytes += len;
+                if replay {
+                    self.replay_bytes += len;
+                }
+                true
+            }
             Err(err) => {
                 tracing::warn!(
                     "[broadcast] 窗口 {} 的状态流 Channel 写 {channel} 失败，摘掉订阅：{err}",
@@ -1108,15 +1203,119 @@ impl FrameSub {
             }
         }
     }
+
+    /// 常规广播的一条：降级 / 停写中不写；再写就超预算时停写（本条不写）。
+    fn send_budgeted(&mut self, bytes: &[u8], channel: &str) -> bool {
+        if self.failed || self.degraded || self.stalled {
+            return false;
+        }
+        if self.over_budget_with(bytes.len() as u64) {
+            self.stall("未确认超预算");
+            return false;
+        }
+        self.write(bytes, channel, false)
+    }
+
+    /// 再写 `len` 字节是否超预算（条数 / 字节任一）。
+    ///
+    /// - 环空时恒放行：单条超过字节上限的消息（首帧的整本字典 + 全部分片）不至于永远发不出去；
+    /// - 整份重发的字节不计入：快照本身可能接近上限，计入的话重发之后紧接的一帧又停写、又重发，循环不止
+    ///   （条数照计；重发的字节由 [`Self::below_resume_mark`] 管住——上一份没确认完不发下一份）。
+    fn over_budget_with(&self, len: u64) -> bool {
+        !self.unacked.is_empty()
+            && (self.unacked.len() >= MAX_UNACKED_MSGS
+                || self.inflight_bytes - self.replay_bytes + len > MAX_UNACKED_BYTES)
+    }
+
+    /// 在途（含整份重发的字节）已降到预算一半以下：停写的窗口可以开始整份重发。
+    fn below_resume_mark(&self) -> bool {
+        self.unacked.len() <= MAX_UNACKED_MSGS / 2 && self.inflight_bytes <= MAX_UNACKED_BYTES / 2
+    }
+
+    /// 停写并记下「恢复时须整份重发」；只在由不停写转为停写时告警一次（不刷屏）。
+    fn stall(&mut self, why: &str) {
+        self.need_resync = true;
+        if !self.stalled {
+            self.stalled = true;
+            self.stalls += 1;
+            tracing::warn!(
+                "[broadcast] 窗口 {} 的状态流停写（{why}）：未确认 {} 条 / {} 字节；等渲染层确认后整份重发",
+                self.label,
+                self.unacked.len(),
+                self.inflight_bytes
+            );
+        }
+    }
+
+    /// 处理一次确认（`received` 已核过不越界）：按累计确认弹出已确认的条目、只扣这部分；重复 / 旧的确认不弹，
+    /// 但照样算「渲染层活着」。返回是否该给这扇窗整份重发（同一请求在 [`RESYNC_RETRY_ACKS`] 次确认内不重复要）。
+    fn on_ack(&mut self, received: u64) -> bool {
+        self.acks += 1;
+        if received > self.acked {
+            while let Some(head) = self.unacked.front().copied() {
+                if head.seq > received {
+                    break;
+                }
+                self.unacked.pop_front();
+                self.inflight_bytes -= head.len;
+                if head.replay {
+                    self.replay_bytes -= head.len;
+                }
+            }
+            self.acked = received;
+        }
+        if self.degraded || !self.need_resync || !self.below_resume_mark() {
+            return false;
+        }
+        if self
+            .resync_asked_at
+            .is_some_and(|at| self.acks < at + RESYNC_RETRY_ACKS)
+        {
+            return false;
+        }
+        self.resync_asked_at = Some(self.acks);
+        true
+    }
+
+    /// 本批第一条定向补发时判定一次（整份重发作为一个整体，只在开始前看预算）：降级不发；停写中且在途还没降到
+    /// 一半以下不发；其余整份发完，单份快照超预算也一次发完。
+    fn may_start_replay(&self) -> bool {
+        !self.degraded && (!self.stalled || self.below_resume_mark())
+    }
+
+    /// 整份重发写完：恢复常规投递。
+    fn finish_replay(&mut self) {
+        if self.stalled {
+            tracing::info!(
+                "[broadcast] 窗口 {} 的状态流已整份重发，恢复投递",
+                self.label
+            );
+        }
+        self.stalled = false;
+        self.need_resync = false;
+        self.resync_asked_at = None;
+    }
 }
 
-/// 每窗状态流 Channel 的订阅表（见模块头「每窗 Channel」）。按窗口 label 至多一条。
+/// 一扇窗（按 label）跨订阅遗留的未确认字节（审阅 A08）。窗口销毁才清。
+#[derive(Debug, Default)]
+struct Orphaned {
+    bytes: u64,
+    /// 超上限的 ERROR 已记过（只记一次）
+    announced: bool,
+}
+
+/// 每窗状态流 Channel 的订阅表（见模块头「每窗 Channel」「消费者确认与在途预算」）。按窗口 label 至多一条。
 ///
 /// 住在 `AppContext` 上一把带秩锁里（[`crate::lock_order::LockRank::FrameChannels`]）；本类型只管表，
 /// 不碰窗口 API——「窗口还在不在」由调用方经 `alive` 回答。
 #[derive(Default)]
 pub struct FrameChannels {
     subs: Vec<FrameSub>,
+    /// 上一次分配的订阅代次（0 = 还没分配过；契约里 0 表示「宿主不收确认」）
+    last_sub: u64,
+    /// 按窗口 label 记的跨订阅遗留（审阅 A08）
+    orphaned: HashMap<String, Orphaned>,
 }
 
 impl std::fmt::Debug for FrameChannels {
@@ -1129,8 +1328,9 @@ impl std::fmt::Debug for FrameChannels {
 
 /// [`FrameChannels::deliver`] 的结论。
 pub struct ChannelDelivery {
-    /// 与 `emits` 等长：该条**定向**消息（[`EmitTarget::Window`]）已经经那扇窗的 Channel 写出，
-    /// 调用方不必再走事件。全局消息恒为 `false`（事件照发，给没订阅的窗口）。
+    /// 与 `emits` 等长：该条**定向**消息（[`EmitTarget::Window`]）已经由那扇窗的订阅接手（写出，或因停写 / 降级
+    /// 有意不写——订阅了 Channel 的窗口不挂事件监听，回落事件只会绕过限流），调用方不必再走事件。
+    /// 全局消息恒为 `false`（事件照发，给没订阅的窗口）。
     pub routed: Vec<bool>,
     /// 经 Channel 写出的份数（每扇窗每条消息算一份）
     pub sent: usize,
@@ -1149,6 +1349,19 @@ impl std::fmt::Debug for ChannelDelivery {
     }
 }
 
+/// 渲染层一次确认（`state-stream-ack`）的结论（[`FrameChannels::ack`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamAck {
+    /// 接受；`resync` 为真时调用方在订阅表锁外给这扇窗定向整份重发（`app::push_renderer_ready`）
+    Accepted { resync: bool },
+    /// 这扇窗没有订阅（已摘 / 没订阅过）
+    NotSubscribed,
+    /// 代次不是这扇窗当前的订阅（上一页 / 上一条订阅的迟到确认）
+    StaleSub,
+    /// `received` 超过这条订阅已写出的条数
+    OutOfRange,
+}
+
 impl FrameChannels {
     /// 登记 `label` 这扇窗的 Channel，受众按 label 定（没声明受众的订阅）。同一扇窗已有订阅（页面重载后重新订阅）即
     /// 替换，交回旧的（调用方在锁外丢弃）。
@@ -1163,23 +1376,50 @@ impl FrameChannels {
         audience: FrameAudience,
         channel: FrameChannel,
     ) -> Option<FrameChannel> {
-        let fresh = FrameSub {
-            label: label.to_string(),
-            audience,
-            channel,
-            failed: false,
-        };
-        match self.subs.iter_mut().find(|s| s.label == label) {
-            Some(sub) => Some(std::mem::replace(sub, fresh).channel),
+        self.subscribe_tracked(label, audience, channel).1
+    }
+
+    /// 同 [`Self::subscribe_as`]，另交回这条订阅的代次（审阅 A08：`subscribe-state-stream` 回包的 `sub`）。
+    ///
+    /// 被替换的旧订阅没确认的字节记进这扇窗的跨订阅遗留（[`MAX_ORPHANED_BYTES`]）；遗留已超上限时新订阅一登记即降级。
+    pub fn subscribe_tracked(
+        &mut self,
+        label: &str,
+        audience: FrameAudience,
+        channel: FrameChannel,
+    ) -> (u64, Option<FrameChannel>) {
+        self.last_sub += 1;
+        let sub = self.last_sub;
+        let at = self.subs.iter().position(|s| s.label == label);
+        if let Some(i) = at {
+            let left = self.subs[i].inflight_bytes;
+            self.orphan(label, left);
+        }
+        let fresh = FrameSub::new(label, sub, audience, channel, self.is_degraded(label));
+        match at {
+            Some(i) => (
+                sub,
+                Some(std::mem::replace(&mut self.subs[i], fresh).channel),
+            ),
             None => {
                 self.subs.push(fresh);
-                None
+                (sub, None)
             }
         }
     }
 
-    /// 摘掉 `label` 的订阅（窗口销毁 / 页面开始重载），交回被摘的 Channel（调用方在锁外丢弃）。
+    /// 摘掉 `label` 的订阅（页面开始重载 / 写失败），交回被摘的 Channel（调用方在锁外丢弃）。没确认的字节记进这扇窗的
+    /// 跨订阅遗留——它们还留在 tauri 的队列里，窗口销毁才清。窗口销毁走 [`Self::forget_window`]。
     pub fn remove(&mut self, label: &str) -> Option<FrameChannel> {
+        let at = self.subs.iter().position(|s| s.label == label)?;
+        let gone = self.subs.remove(at);
+        self.orphan(label, gone.inflight_bytes);
+        Some(gone.channel)
+    }
+
+    /// 窗口销毁：摘掉订阅并清掉这扇窗的跨订阅遗留（tauri 的队列随 webview 一起清；同 label 补建的新窗从零起步）。
+    pub fn forget_window(&mut self, label: &str) -> Option<FrameChannel> {
+        self.orphaned.remove(label);
         let at = self.subs.iter().position(|s| s.label == label)?;
         Some(self.subs.remove(at).channel)
     }
@@ -1190,10 +1430,100 @@ impl FrameChannels {
         self.subs.iter().any(|s| s.label == label)
     }
 
+    /// `label` 这扇窗当前订阅的代次。
+    #[must_use]
+    pub fn sub_of(&self, label: &str) -> Option<u64> {
+        self.subs.iter().find(|s| s.label == label).map(|s| s.sub)
+    }
+
+    /// `label` 这扇窗是否停写中（诊断 / 测试）。
+    #[must_use]
+    pub fn is_stalled(&self, label: &str) -> bool {
+        self.subs.iter().any(|s| s.label == label && s.stalled)
+    }
+
+    /// `label` 这扇窗跨订阅遗留的未确认字节是否已超上限（降级：一条不写，关窗重开才恢复）。
+    #[must_use]
+    pub fn is_degraded(&self, label: &str) -> bool {
+        self.orphaned
+            .get(label)
+            .is_some_and(|o| o.bytes > MAX_ORPHANED_BYTES)
+    }
+
+    /// 渲染层的一次确认（`state-stream-ack`，审阅 A08）：`sub` 必须是这扇窗当前的订阅、`received` 不得超过已写出的
+    /// 条数；累计确认只扣已确认的那部分。停写的窗口收到确认（含心跳）且在途降到预算一半以下时，结论里要求整份重发。
+    pub fn ack(&mut self, label: &str, sub: u64, received: u64) -> StreamAck {
+        let Some(s) = self.subs.iter_mut().find(|s| s.label == label) else {
+            return StreamAck::NotSubscribed;
+        };
+        if s.sub != sub {
+            return StreamAck::StaleSub;
+        }
+        if received > s.sent {
+            return StreamAck::OutOfRange;
+        }
+        StreamAck::Accepted {
+            resync: s.on_ack(received),
+        }
+    }
+
+    /// 把 `label` 这扇窗置为停写、待整份重发（渲染进程未响应，审阅 A08）。不重载页面：恢复靠渲染层的心跳确认。
+    /// 这扇窗没有订阅时返回 `false`。
+    pub fn stall(&mut self, label: &str, why: &str) -> bool {
+        match self.subs.iter_mut().find(|s| s.label == label) {
+            Some(s) => {
+                s.stall(why);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// 诊断快照（审阅 A08）：各订阅的确认账与停写 / 降级状态，外加各 label 的跨订阅遗留。
+    #[must_use]
+    pub fn diagnostics(&self) -> Value {
+        let windows: Map<String, Value> = self
+            .subs
+            .iter()
+            .map(|s| {
+                (
+                    s.label.clone(),
+                    serde_json::json!({
+                        "sub": s.sub,
+                        "sent": s.sent,
+                        "acked": s.acked,
+                        "unacked": s.unacked.len(),
+                        "inflightBytes": s.inflight_bytes,
+                        "stalled": s.stalled,
+                        "needResync": s.need_resync,
+                        "stalls": s.stalls,
+                        "degraded": s.degraded,
+                    }),
+                )
+            })
+            .collect();
+        let orphaned: Map<String, Value> = self
+            .orphaned
+            .iter()
+            .map(|(label, o)| {
+                (
+                    label.clone(),
+                    serde_json::json!({
+                        "bytes": o.bytes,
+                        "degraded": o.bytes > MAX_ORPHANED_BYTES,
+                    }),
+                )
+            })
+            .collect();
+        serde_json::json!({ "windows": windows, "orphaned": orphaned })
+    }
+
     /// 按顺序把一批消息写进各窗的 Channel（[`crate::bus::dispatch`] 在广播锁内调：写出顺序与 seq 同序）。
     ///
-    /// - [`EmitTarget::All`]：写给每个订阅；
-    /// - [`EmitTarget::Window`]：只写给那扇窗的订阅（没有订阅时 `routed[i]` 为假，调用方走事件）；
+    /// - [`EmitTarget::All`]：写给每个订阅，受在途预算约束（审阅 A08）：降级 / 停写中的不写，再写就超预算的就地停写；
+    /// - [`EmitTarget::Window`]：只写给那扇窗的订阅（没有订阅时 `routed[i]` 为假，调用方走事件）。这是
+    ///   `renderer-ready` / 确认触发的整份重发，作为一个整体只在本批第一条前判定一次
+    ///   （[`FrameSub::may_start_replay`]），判定发就整份写完（不看预算）并恢复投递；判定不发也算已接手（不回落事件）；
     /// - 每个订阅按自己的受众挑字节：[`Emit::views`] 里有它的受众就写裁剪版，否则写全量（r10-gaps-b）；
     /// - 不属于状态流的消息（[`StreamKind::from_event`] 认不出）不经 Channel；
     /// - `alive(label)` 为假（窗口已不在）的订阅先整条摘掉；写失败的本批不再写、批末摘掉。
@@ -1206,7 +1536,7 @@ impl FrameChannels {
         if self.subs.is_empty() {
             return out;
         }
-        self.drop_where(|s| !alive(s.label.as_str()), &mut out.dropped);
+        self.drop_where(|s| !alive(s.label.as_str()), &mut out.dropped, false);
         for (i, e) in emits.iter().enumerate() {
             let Some(kind) = StreamKind::from_event(e.channel) else {
                 continue;
@@ -1223,32 +1553,78 @@ impl FrameChannels {
                 EmitTarget::All => {
                     for sub in &mut self.subs {
                         let bytes = bytes_for(&full, &views, sub.audience);
-                        out.sent += usize::from(sub.send(bytes, e.channel));
+                        out.sent += usize::from(sub.send_budgeted(bytes, e.channel));
                     }
                 }
                 EmitTarget::Window(label) => {
                     if let Some(sub) = self.subs.iter_mut().find(|s| s.label == *label) {
-                        let bytes = bytes_for(&full, &views, sub.audience);
-                        let ok = sub.send(bytes, e.channel);
-                        out.sent += usize::from(ok);
-                        out.routed[i] = ok;
+                        let go = if let Some(go) = sub.replay_gate {
+                            go
+                        } else {
+                            let go = sub.may_start_replay();
+                            sub.replay_gate = Some(go);
+                            go
+                        };
+                        if go {
+                            let bytes = bytes_for(&full, &views, sub.audience);
+                            let ok = sub.write(bytes, e.channel, true);
+                            out.sent += usize::from(ok);
+                            out.routed[i] = ok;
+                        } else {
+                            // 停写 / 降级：算作已投——这扇窗不挂事件监听，回落事件只会绕过限流；停写的由 need_resync 兜底
+                            out.routed[i] = true;
+                        }
                     }
                 }
             }
         }
-        self.drop_where(|s| s.failed, &mut out.dropped);
+        for sub in &mut self.subs {
+            match sub.replay_gate.take() {
+                Some(true) if !sub.failed => sub.finish_replay(),
+                // 判定不发：清掉重发请求，下一次确认再要
+                Some(_) => sub.resync_asked_at = None,
+                None => {}
+            }
+        }
+        self.drop_where(|s| s.failed, &mut out.dropped, true);
         out
     }
 
-    /// 摘掉满足 `pred` 的订阅（保持其余的先后），被摘的 Channel 放进 `into`。
-    fn drop_where(&mut self, pred: impl Fn(&FrameSub) -> bool, into: &mut Vec<FrameChannel>) {
+    /// 摘掉满足 `pred` 的订阅（保持其余的先后），被摘的 Channel 放进 `into`。`orphan` 为真时（写失败）没确认的字节
+    /// 记进跨订阅遗留；窗口已不在的不记（tauri 的队列随 webview 清了，同 label 补建的新窗从零起步）。
+    fn drop_where(
+        &mut self,
+        pred: impl Fn(&FrameSub) -> bool,
+        into: &mut Vec<FrameChannel>,
+        orphan: bool,
+    ) {
         let (gone, keep): (Vec<FrameSub>, Vec<FrameSub>) =
             std::mem::take(&mut self.subs).into_iter().partition(pred);
-        for sub in &gone {
-            tracing::info!("[broadcast] 摘掉窗口 {} 的状态流 Channel", sub.label);
-        }
         self.subs = keep;
-        into.extend(gone.into_iter().map(|s| s.channel));
+        for sub in gone {
+            tracing::info!("[broadcast] 摘掉窗口 {} 的状态流 Channel", sub.label);
+            if orphan {
+                self.orphan(&sub.label, sub.inflight_bytes);
+            }
+            into.push(sub.channel);
+        }
+    }
+
+    /// 把一条作废订阅没确认的字节记到 `label` 名下；首次超过 [`MAX_ORPHANED_BYTES`] 时记一条 ERROR。
+    fn orphan(&mut self, label: &str, bytes: u64) {
+        if bytes == 0 {
+            return;
+        }
+        let entry = self.orphaned.entry(label.to_string()).or_default();
+        entry.bytes = entry.bytes.saturating_add(bytes);
+        if entry.bytes > MAX_ORPHANED_BYTES && !entry.announced {
+            entry.announced = true;
+            tracing::error!(
+                "[broadcast] 窗口 {label} 跨订阅遗留的未确认状态流已达 {} 字节（上限 {MAX_ORPHANED_BYTES}）：\
+                 不再向它写状态流，关窗重开后恢复",
+                entry.bytes
+            );
+        }
     }
 }
 

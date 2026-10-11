@@ -847,7 +847,7 @@ fn main_window_event_plan(event: &tauri::WindowEvent) -> MainWindowEventPlan<'_>
 /// `windows::tests::main_window_destroyed_event_routes_to_teardown` 断言（MockRuntime 不派发窗口事件）。
 pub(crate) fn on_main_window_closed<R: tauri::Runtime>(app: &AppHandle<R>) {
     // 主窗的状态流 Channel 随窗口作废（w0-channel）；悬浮层 / 面板的各在自己的 Destroyed 里摘
-    crate::bus::forget_frame_channel(app, MAIN_LABEL);
+    crate::bus::forget_window_frame_channel(app, MAIN_LABEL);
     if let Some(ctx) = app.try_state::<AppContext>() {
         // r15 U3：主窗真的销毁（关窗没拦成隐藏）就是要退出——主窗建不回来。托盘常驻但关窗不最小化
         // 时托盘还在，不置这一位 `exit_request_plan` 会走 StayAliveForTray，留下只剩托盘的僵尸进程
@@ -1166,7 +1166,7 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
             },
             tauri::WindowEvent::Destroyed => {
                 // 状态流 Channel 随窗口作废（w0-channel）：宿主不再往已死的 Channel 写
-                crate::bus::forget_frame_channel(&handle, &label);
+                crate::bus::forget_window_frame_channel(&handle, &label);
                 if let Some(ctx) = handle.try_state::<AppContext>() {
                     // 广播不再按窗口记账（D-4）：窗口销毁不必清账，主线程也不再碰广播锁
                     ctx.set_own_overlay_hwnd(&label, None);
