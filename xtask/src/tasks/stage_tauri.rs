@@ -109,10 +109,11 @@ const HM_UI_SOURCES: [&str; 10] = [
 const EXPECTED_STAGED: [&str; 14] = [
     "assets/skins/texture-1.jpg",
     "boot.js",
-    "hm-ui-{hash}.js",
-    "hm-ui-{hash}_bg.wasm",
     "hm-ui-overlay.js",
     "hm-ui-overlay_bg.wasm",
+    // `{` 的字节值大于字母，主窗包的形状排在悬浮层包之后
+    "hm-ui-{hash}.js",
+    "hm-ui-{hash}_bg.wasm",
     "icons.svg",
     "index.html",
     "overlay.html",
