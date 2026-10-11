@@ -1236,4 +1236,277 @@ mod tests {
         assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"));
         assert!(!ud.join(RESTORE_STAGING_DIR).exists());
     }
+
+    /* ───────────── 审阅 A01：恢复前校验（backup_verify） ───────────── */
+
+    use super::super::backup::BACKUP_MANIFEST_FORMAT;
+    use super::super::backup_verify::{verify_staged_backup, BackupDefect};
+
+    /// 递归列出目录下全部文件（相对路径 + 字节），用来断言「一个字节都不动」。
+    fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+            let Ok(entries) = fs::read_dir(dir) else {
+                return;
+            };
+            for e in entries.flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else {
+                    let rel = path.strip_prefix(root).expect("相对").to_string_lossy();
+                    out.push((rel.replace('\\', "/"), fs::read(&path).expect("读")));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(dir, dir, &mut out);
+        out.sort();
+        out
+    }
+
+    /// 用真实 `publish_backup` 把 `src` 发布成带清单的标准备份包。
+    fn published(root: &Path, src: &Path) -> PathBuf {
+        let (dir, _) = publish_backup(
+            &root.join("pkgs"),
+            src,
+            "9.9.9",
+            "2026-10-11T00:00:00.000Z",
+            1,
+            "",
+            true,
+            |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, src, staging),
+        )
+        .expect("发布");
+        dir
+    }
+
+    /// 当前数据合法（`matches.json` 为 `[]`），另有旧 `.restore-previous` 与一个恢复前备份包；
+    /// 备份源 `src` 全部合法（卡组库 WAL 带一行半行，读取器容忍）。
+    fn a01_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let root = tempfile::tempdir().expect("临时目录");
+        let ud = root.path().join("userData");
+        let src = root.path().join("src");
+        write(&ud, "matches.json", "[]");
+        write(&ud, "settings.json", r#"{"lang":"zh-CN"}"#);
+        write(
+            &ud.join(RESTORE_PREVIOUS_DIR),
+            "matches.json",
+            r#"["prev"]"#,
+        );
+        write(
+            &backups_dir(&ud).join("hearthmate-backup-2026-01-01T00-00-00-000Z-pre-restore"),
+            "matches.json",
+            r#"["pre"]"#,
+        );
+        write(&src, "matches.json", r#"[{"ts":1}]"#);
+        write(&src, "decks.json", "[]");
+        write(
+            &src,
+            "decks.json.wal",
+            "{\"op\":\"remove\",\"id\":\"d1\"}\n{\"op\":\"rem",
+        );
+        write(&src, "arena.json", r#"{"runs":[]}"#);
+        write(&src, "store-versions.json", r#"{"matches":1}"#);
+        write(&src.join("skins").join("a"), "bg.png", "png-bytes");
+        (root, ud, src)
+    }
+
+    /// 拒绝：返回校验错误，userData（含 `.restore-previous`、恢复前备份包）一个字节都不动，
+    /// 不留标记、不留暂存，下次启动也没有可换入的东西。
+    fn assert_rejected(bk: &Path, ud: &Path) -> BackupDefect {
+        let before = snapshot(ud);
+        let err = stage_restore(&BACKUP_USER_DATA_FILES, bk, ud).expect_err("应拒绝");
+        let FsError::BackupInvalid(defect) = err else {
+            panic!("应是校验失败而不是 IO：{err:?}");
+        };
+        assert_eq!(snapshot(ud), before, "userData 一个字节都不动");
+        assert!(!ud.join(RESTORE_MARKER_FILE).exists(), "不留标记");
+        assert!(!ud.join(RESTORE_STAGING_DIR).exists(), "不留暂存");
+        assert_eq!(
+            apply_pending_restore(ud).expect("换入"),
+            RestoreOutcome::Nothing
+        );
+        assert_eq!(read(ud, "matches.json").as_deref(), Some("[]"));
+        defect
+    }
+
+    /// 正常备份（真实 `publish_backup` 产出）：校验通过、暂存并换入。
+    #[test]
+    fn a01_published_backup_is_verified_and_applied() {
+        let (root, ud, src) = a01_fixture();
+        let bk = published(root.path(), &src);
+        let staged = stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        assert!(staged.contains(&"decks.json.wal".to_string()), "{staged:?}");
+        assert!(staged.contains(&"skins".to_string()), "{staged:?}");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+        assert_eq!(read(&ud, "matches.json").as_deref(), Some(r#"[{"ts":1}]"#));
+    }
+
+    /// 复现：当前 `matches.json` 合法，备份里同名文件是 `{broken json`、清单长度与摘要也不符 → 拒绝。
+    #[test]
+    fn a01_broken_json_with_stale_manifest_is_rejected() {
+        let (root, ud, src) = a01_fixture();
+        let bk = published(root.path(), &src);
+        write(&bk, "matches.json", "{broken json");
+        let defect = assert_rejected(&bk, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Mismatch { file, .. } if file == "matches.json"),
+            "{defect:?}"
+        );
+    }
+
+    /// 截断 JSON，清单与之配套（发布时就是坏的）→ 正文校验拒绝。
+    #[test]
+    fn a01_truncated_json_is_rejected() {
+        let (root, ud, src) = a01_fixture();
+        write(&src, "matches.json", r#"[{"ts":1"#);
+        let bk = published(root.path(), &src);
+        let defect = assert_rejected(&bk, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Body { file, .. } if file == "matches.json"),
+            "{defect:?}"
+        );
+    }
+
+    /// 字节数相同、sha256 不符（白名单文件与整树文件都核）→ 拒绝。
+    #[test]
+    fn a01_digest_mismatch_is_rejected() {
+        let (root, ud, src) = a01_fixture();
+        let bk = published(root.path(), &src);
+        write(&bk, "decks.json", "{}");
+        let defect = assert_rejected(&bk, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Mismatch { file, .. } if file == "decks.json"),
+            "{defect:?}"
+        );
+        write(&bk, "decks.json", "[]");
+        write(&bk.join("skins").join("a"), "bg.png", "PNG-BYTES");
+        let defect = assert_rejected(&bk, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Mismatch { file, .. } if file == "skins/a/bg.png"),
+            "{defect:?}"
+        );
+    }
+
+    /// 清单列出、备份里缺失 → 拒绝。
+    #[test]
+    fn a01_listed_but_missing_file_is_rejected() {
+        let (root, ud, src) = a01_fixture();
+        let bk = published(root.path(), &src);
+        fs::remove_file(bk.join("decks.json")).expect("删");
+        let defect = assert_rejected(&bk, &ud);
+        assert_eq!(
+            defect,
+            BackupDefect::Missing {
+                file: "decks.json".to_string()
+            }
+        );
+    }
+
+    /// 清单 `format` 不认识 / 缺失 → 拒绝。
+    #[test]
+    fn a01_unknown_manifest_format_is_rejected() {
+        let (root, ud, src) = a01_fixture();
+        let bk = published(root.path(), &src);
+        let path = bk.join("manifest.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).expect("读清单")).expect("清单是 JSON");
+        manifest["format"] = serde_json::json!(BACKUP_MANIFEST_FORMAT + 1);
+        fs::write(&path, manifest.to_string()).expect("写");
+        let defect = assert_rejected(&bk, &ud);
+        assert!(
+            matches!(defect, BackupDefect::Manifest { .. }),
+            "{defect:?}"
+        );
+        manifest.as_object_mut().expect("对象").remove("format");
+        fs::write(&path, manifest.to_string()).expect("写");
+        let defect = assert_rejected(&bk, &ud);
+        assert!(
+            matches!(defect, BackupDefect::Manifest { .. }),
+            "{defect:?}"
+        );
+    }
+
+    /// format=2 有清单、无 entries（`backup_manifest_json(.., None)` 允许的形态）且正文合法 → 按无摘要通过。
+    #[test]
+    fn a01_manifest_without_entries_takes_the_legacy_path() {
+        let (root, ud, src) = a01_fixture();
+        let bk = published(root.path(), &src);
+        let path = bk.join("manifest.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).expect("读清单")).expect("清单是 JSON");
+        manifest.as_object_mut().expect("对象").remove("entries");
+        fs::write(&path, manifest.to_string()).expect("写");
+        let names = vec!["matches.json".to_string(), "decks.json".to_string()];
+        let verdict = verify_staged_backup(&bk, &bk, &BACKUP_USER_DATA_FILES, &names, &[])
+            .expect("无摘要也通过");
+        assert!(verdict.legacy);
+        assert_eq!(verdict.digests_checked, 0);
+        stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud).expect("暂存");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+    }
+
+    /// 无清单旧备份：正文合法通过（结论标 legacy、记下 WAL 跳过的坏行）；正文坏 / 顶层类型不对拒绝。
+    #[test]
+    fn a01_legacy_backup_checks_bodies_only() {
+        let (_root, ud, src) = a01_fixture();
+        let names: Vec<String> = ["matches.json", "decks.json", "decks.json.wal"]
+            .map(str::to_string)
+            .to_vec();
+        let verdict = verify_staged_backup(&src, &src, &BACKUP_USER_DATA_FILES, &names, &[])
+            .expect("旧备份正文合法");
+        assert!(verdict.legacy);
+        assert_eq!(
+            verdict.skipped_lines,
+            vec![("decks.json.wal".to_string(), 1)]
+        );
+        write(&src, "decks.json", r#"[{"id":"#);
+        let defect = assert_rejected(&src, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Body { file, .. } if file == "decks.json"),
+            "{defect:?}"
+        );
+        write(&src, "decks.json", "[]");
+        write(&src, "matches.json", "{}");
+        let defect = assert_rejected(&src, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Body { file, .. } if file == "matches.json"),
+            "顶层应是数组：{defect:?}"
+        );
+    }
+
+    /// WAL 有字节却没有一行合法记录 → 拒绝（不能当空数据恢复成功）。
+    #[test]
+    fn a01_wal_without_any_valid_record_is_rejected() {
+        let (_root, ud, src) = a01_fixture();
+        write(&src, "decks.json.wal", "garbage\n{\"op\":\"rem");
+        let defect = assert_rejected(&src, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Body { file, .. } if file == "decks.json.wal"),
+            "{defect:?}"
+        );
+    }
+
+    /// `store-versions.json` 记的版本高于本构建 → 拒绝（来自更新版本）。
+    #[test]
+    fn a01_store_versions_from_newer_build_is_rejected() {
+        let (_root, ud, src) = a01_fixture();
+        let spec = &super::super::store_versions::VERSIONED_STORES[0];
+        write(
+            &src,
+            "store-versions.json",
+            &format!(r#"{{"{}":{}}}"#, spec.key, spec.current + 1),
+        );
+        let defect = assert_rejected(&src, &ud);
+        assert!(
+            matches!(&defect, BackupDefect::Future { store, .. } if store == spec.key),
+            "{defect:?}"
+        );
+    }
 }
