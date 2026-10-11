@@ -13,7 +13,7 @@ use super::build_genpool::json::{self, JsValue};
 use super::build_genpool::jsre::{js_trim, split_crlf};
 use super::build_genpool::{node, sha256};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     JsonArray,
     OptionalText,
@@ -22,7 +22,9 @@ enum Kind {
     Journal,
 }
 
-/// 名字、类型、是否必需（JS 版 `EXPECTED`）
+/// 名字、类型、是否必需（JS 版 `EXPECTED`）。真源是 hm-data 的用户目录文件名（`MATCHES_FILE_NAME` + `.wal`、
+/// `match_archive_path`、`PENDING_MATCHES_FILE`、`match_clear_journal_path`；全景见 `crates/hm-data/src/lib.rs` 头注释），
+/// 前四个也在备份白名单 `BACKUP_USER_DATA_FILES` 里；单测 `expected_matches_hm_data_sources` 逐项对源码锁住。
 const EXPECTED: [(&str, Kind, bool); 5] = [
     ("matches.json", Kind::JsonArray, false),
     ("matches.json.wal", Kind::OptionalText, false),
@@ -256,7 +258,78 @@ fn check_manifest(root: &Path) -> crate::Result<u64> {
 mod tests {
     use std::path::Path;
 
-    use super::{check_jsonl, join_like_node};
+    use super::{check_jsonl, join_like_node, Kind, EXPECTED};
+    use crate::util;
+
+    /// 删 TS 后 EXPECTED 的用例锁（原 `src/test/verifyRestore.test.ts` 随 69dee951 删除）：清单内容逐项锁死。
+    #[test]
+    fn expected_list_is_locked() {
+        assert_eq!(
+            EXPECTED,
+            [
+                ("matches.json", Kind::JsonArray, false),
+                ("matches.json.wal", Kind::OptionalText, false),
+                ("matches.archive.jsonl", Kind::Jsonl, false),
+                ("pending-matches.json", Kind::JsonObject, false),
+                ("matches.clear-journal.json", Kind::Journal, false),
+            ]
+        );
+    }
+
+    /// EXPECTED 的真源是 hm-data（xtask 不依赖 hm-data，按源码文本核对）：每个文件名都要在 hm-data 里有对应定义，
+    /// 且出现在 `lib.rs` 的「存储的文件全景」里；除清空事务日志外都在备份白名单 `BACKUP_USER_DATA_FILES` 里（日志
+    /// 只在用户目录、不进备份包）。hm-data 改了文件名而这里没跟，这条先红。
+    #[test]
+    fn expected_matches_hm_data_sources() {
+        let root = util::repo_root().unwrap();
+        let src = |rel: &str| util::read_text(&root.join(rel)).unwrap();
+        let has = |rel: &str, needle: &str| {
+            assert!(src(rel).contains(needle), "{rel} 里找不到 {needle}");
+        };
+        has(
+            "crates/hm-data/src/matches/clear.rs",
+            "pub const MATCHES_FILE_NAME: &str = \"matches.json\";",
+        );
+        has(
+            "crates/hm-data/src/matches/clear.rs",
+            "const MATCHES_WAL_SUFFIX: &str = \".wal\";",
+        );
+        has(
+            "crates/hm-data/src/matches/archive.rs",
+            "format!(\"{}.archive.jsonl\", strip_ext_ci(&text, \".json\"))",
+        );
+        has(
+            "crates/hm-data/src/matches/pending.rs",
+            "pub const PENDING_MATCHES_FILE: &str = \"pending-matches.json\";",
+        );
+        has(
+            "crates/hm-data/src/matches/store.rs",
+            "parent_dir(file).join(\"matches.clear-journal.json\")",
+        );
+        has(
+            "crates/hm-data/src/fs/restore.rs",
+            "const MATCH_CLEAR_JOURNAL_FILE: &str = \"matches.clear-journal.json\";",
+        );
+
+        let layout = src("crates/hm-data/src/lib.rs");
+        let backup = src("crates/hm-data/src/fs/backup.rs");
+        let start = backup
+            .find("pub const BACKUP_USER_DATA_FILES")
+            .expect("backup.rs 里找不到 BACKUP_USER_DATA_FILES");
+        let whitelist = &backup[start..start + backup[start..].find("];").unwrap()];
+        for (name, _, _) in EXPECTED {
+            assert!(
+                layout.contains(&format!("//!   {name} ")),
+                "hm-data lib.rs 文件全景里没有 {name}"
+            );
+            let quoted = format!("\"{name}\"");
+            assert_eq!(
+                whitelist.contains(&quoted),
+                name != "matches.clear-journal.json",
+                "{name} 与备份白名单的关系不对"
+            );
+        }
+    }
 
     #[test]
     fn jsonl_counts_half_lines_as_skipped() {
