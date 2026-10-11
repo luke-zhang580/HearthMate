@@ -16,7 +16,7 @@ use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
 use super::store::{book, can_load_older, is_bg_type, is_duo_type, row_key, sto, Row, CACHE_MAX};
-use super::{detail, fetch, filters, metrics, replay, Env, MatchQuery};
+use super::{board_replay, detail, fetch, filters, metrics, replay, Env, MatchQuery};
 use crate::i18n::Tr;
 use crate::pages::{fmt_time, icon, t_enum};
 
@@ -108,7 +108,8 @@ fn cap_text(
 
 /* ───────────────────────── 行 ───────────────────────── */
 
-/// 展开 / 折叠一行（`toggleMatchExpand`）：折叠即停它的播放、删游标（R-10）。
+/// 展开 / 折叠一行（`toggleMatchExpand`）：折叠即停它的播放、删游标（R-10）；逐回合复盘的 VM 不随折叠删
+/// （重开仍停在原回合），交给复盘缓存按上限回收（审阅 A07）。
 fn toggle_expand(key: &str) {
     let open = sto(|s| s.expanded.with_untracked(|e| e.contains(key)));
     if !open {
@@ -133,6 +134,7 @@ fn toggle_expand(key: &str) {
             b.replay_focus.clear();
         }
     });
+    board_replay::trim_cache();
 }
 
 /// 一行的七格（`buildMatchRow`）。在依赖语言的闭包里调用：切语言整行重画。

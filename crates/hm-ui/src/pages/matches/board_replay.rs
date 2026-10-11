@@ -12,7 +12,8 @@ use hm_contract::types::{MatchReplayVM, MatchSide, ReplayCardVM, ReplaySideVM, R
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use super::store::{sto, Board, BoardCache, KeyArgs};
+use super::store::{book, sto, Board, BoardCache, BoardGuard, KeyArgs};
+use crate::app::AppCtx;
 use crate::bridge;
 use crate::i18n::Tr;
 use crate::pages::icon;
@@ -69,18 +70,54 @@ fn error_text(tr: Tr, error: &str) -> String {
 
 /* ───────────────────────── 状态 ───────────────────────── */
 
-/// 开合一格（[`toggle`] 的状态部分）：开着就收起、返回 `None`；没开就以新代次占位 `Loading`、返回代次。
-fn toggle_slot(board: &mut BoardCache, key: &str) -> Option<u64> {
+/// 开合一格（[`toggle`] 的状态部分）：开着就收起、返回 `None`；没开就以新代次占位 `Loading`（顺带按上限回收
+/// 别的格）、返回代次。
+fn toggle_slot(board: &mut BoardCache, key: &str, guard: &BoardGuard) -> Option<u64> {
     if board.remove(key) {
         None
     } else {
-        Some(board.open(key))
+        Some(board.open(key, guard))
     }
+}
+
+/// 当前的回收保护名单：展开中的行；正在自动播放 / 方向键焦点的行（审阅 A07）。
+fn guard() -> BoardGuard {
+    let (expanded, playing) = sto(|s| (s.expanded.get_untracked(), s.playing.get_untracked()));
+    let focus = book(|b| b.replay_focus.clone());
+    let pinned = playing
+        .into_iter()
+        .chain((!focus.is_empty()).then_some(focus))
+        .collect();
+    BoardGuard { expanded, pinned }
+}
+
+/// 按上限回收复盘缓存（行折叠后调；没删就不通知）。
+pub(super) fn trim_cache() {
+    let guard = guard();
+    sto(|s| s.board.maybe_update(|b| b.trim(&guard)));
+}
+
+/// 进页时挂上（[`super::MatchesPage`]）：界面语言与缓存记下的不同就清空复盘缓存——战报文案是宿主按当时语言
+/// 生成的；不在本页期间换过语言，进页第一次运行即补上（审阅 A07）。没有帧 / 帧里没语言时不动。
+pub(super) fn install(ctx: AppCtx) {
+    let lang = Memo::new(move |_| {
+        ctx.state.with(|s| {
+            s.as_ref()
+                .map(|s| s.lang.clone())
+                .filter(|lang| !lang.is_empty())
+        })
+    });
+    Effect::new(move |_| {
+        if let Some(lang) = lang.get() {
+            sto(|s| s.board.maybe_update(|b| b.sync_lang(&lang)));
+        }
+    });
 }
 
 /// 展开 / 收起复盘区；展开时向宿主要一次重放结果（`toggleBoardReplay`）。
 fn toggle(key: String) {
-    let Some(gen) = sto(|s| s.board.try_update(|b| toggle_slot(b, &key))).flatten() else {
+    let guard = guard();
+    let Some(gen) = sto(|s| s.board.try_update(|b| toggle_slot(b, &key, &guard))).flatten() else {
         return;
     };
     spawn_local(async move {
@@ -426,11 +463,15 @@ mod tests {
     #[test]
     fn stale_failure_does_not_override_newer_success_a06() {
         let mut board = BoardCache::default();
-        let r1 = toggle_slot(&mut board, "k").expect("R1 打开");
+        let r1 = toggle_slot(&mut board, "k", &BoardGuard::default()).expect("R1 打开");
         assert_eq!(board.get("k"), Some(&Board::Loading { gen: r1 }));
-        assert_eq!(toggle_slot(&mut board, "k"), None, "再点一次是收起");
+        assert_eq!(
+            toggle_slot(&mut board, "k", &BoardGuard::default()),
+            None,
+            "再点一次是收起"
+        );
         assert!(!board.contains_key("k"));
-        let r2 = toggle_slot(&mut board, "k").expect("R2 重开");
+        let r2 = toggle_slot(&mut board, "k", &BoardGuard::default()).expect("R2 重开");
         assert!(r2 > r1, "重开发新代次");
         assert!(board.land("k", r2, ready(3)), "R2 成功落值");
         assert!(
@@ -443,9 +484,9 @@ mod tests {
     #[test]
     fn stale_success_neither_overrides_nor_resets_turn_a06() {
         let mut board = BoardCache::default();
-        let r1 = toggle_slot(&mut board, "k").expect("R1 打开");
-        toggle_slot(&mut board, "k");
-        let r2 = toggle_slot(&mut board, "k").expect("R2 重开");
+        let r1 = toggle_slot(&mut board, "k", &BoardGuard::default()).expect("R1 打开");
+        toggle_slot(&mut board, "k", &BoardGuard::default());
+        let r2 = toggle_slot(&mut board, "k", &BoardGuard::default()).expect("R2 重开");
         // R1 的成功先于 R2 到：槽位是 R2 的 Loading，不落
         assert!(!board.land("k", r1, ready(5)));
         assert_eq!(board.get("k"), Some(&Board::Loading { gen: r2 }));
@@ -454,8 +495,8 @@ mod tests {
         assert!(!board.land("k", r1, ready(5)));
         assert_eq!(board.get("k"), Some(&Board::Error("notfound".to_owned())));
         // 收起重开 R3 成功、用户选到第 2 回合后，R1 / R2 的旧回包都不重置回第 0 个
-        toggle_slot(&mut board, "k");
-        let r3 = toggle_slot(&mut board, "k").expect("R3 重开");
+        toggle_slot(&mut board, "k", &BoardGuard::default());
+        let r3 = toggle_slot(&mut board, "k", &BoardGuard::default()).expect("R3 重开");
         assert!(board.land("k", r3, ready(4)));
         if let Some(Board::Ready { index, .. }) = board.get_mut("k") {
             *index = 2;
@@ -468,18 +509,18 @@ mod tests {
     #[test]
     fn single_open_lands_once_and_close_drops_reply_a06() {
         let mut board = BoardCache::default();
-        let gen = toggle_slot(&mut board, "a").expect("打开");
+        let gen = toggle_slot(&mut board, "a", &BoardGuard::default()).expect("打开");
         assert!(board.land("a", gen, ready(2)));
         assert_eq!(index_of(&board, "a"), Some(0));
         assert!(!board.land("a", gen, ready(9)), "同一代次只落一次");
         assert_eq!(board.get("a"), Some(&ready(2)));
         // 在途时收起：回包丢弃，也不把格重新开出来
-        let gen_b = toggle_slot(&mut board, "b").expect("打开");
-        toggle_slot(&mut board, "b");
+        let gen_b = toggle_slot(&mut board, "b", &BoardGuard::default()).expect("打开");
+        toggle_slot(&mut board, "b", &BoardGuard::default());
         assert!(!board.land("b", gen_b, ready(2)));
         assert!(!board.contains_key("b"));
         // 代次全局单调、不按键复用：a 的代次落不进 b
-        let gen_b2 = toggle_slot(&mut board, "b").expect("重开");
+        let gen_b2 = toggle_slot(&mut board, "b", &BoardGuard::default()).expect("重开");
         assert!(!board.land("b", gen, ready(1)));
         assert!(board.land("b", gen_b2, ready(1)));
     }

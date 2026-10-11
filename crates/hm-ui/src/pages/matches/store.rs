@@ -63,14 +63,41 @@ pub(super) enum Board {
     Error(String),
 }
 
+/// 复盘 VM 缓存的软上限（审阅 A07）：一份 VM 带整局逐回合快照（双方场面 / 本回合打出 / 战棋阵容）与文字战报，
+/// 长局可到数百 KB；4 份够「来回对照最近几局」，超了先淘汰最久未用且没展开的行。
+pub(super) const BOARD_CACHE_CAP: usize = 4;
+/// 硬上限（审阅 A07 复核）：展开很多行时软上限护不住，超过它连展开中的也按最久未用淘汰，只豁免正在播放 /
+/// 方向键焦点 / 刚打开的那一格；被淘汰的复盘区收起，再点即重新加载（代次保证旧回包不串）。
+pub(super) const BOARD_CACHE_HARD_CAP: usize = 8;
+
+/// 回收 [`BoardCache`] 时的保护名单。
+#[derive(Debug, Default)]
+pub(super) struct BoardGuard {
+    /// 展开中的行：只在软上限 [`BOARD_CACHE_CAP`] 内受保护
+    pub(super) expanded: HashSet<String>,
+    /// 正在自动播放 / 方向键焦点的行：硬上限 [`BOARD_CACHE_HARD_CAP`] 也不淘汰
+    pub(super) pinned: Vec<String>,
+}
+
+impl BoardGuard {
+    fn pinned(&self, key: &str) -> bool {
+        self.pinned.iter().any(|p| p == key)
+    }
+}
+
 /// 逐回合复盘区的页内缓存：战绩键 → [`Board`]，在即「复盘区开着」。
 ///
-/// `next_gen` 是打开代次的单调计数，随底账活整个会话（组件重建不清零）：收起再开时新请求的代次总比在途
-/// 旧请求大，旧回包（失败或成功）都落不进新槽位，也不会把已选回合重置回第 0 个（审阅 A06）。
+/// - `next_gen` 是打开代次的单调计数，随底账活整个会话（组件重建、清空都不归零）：收起再开时新请求的代次总比
+///   在途旧请求大，旧回包（失败或成功）都落不进新槽位，也不会把已选回合重置回第 0 个（审阅 A06）；
+/// - `order` 是访问序（越靠后越新）：折叠行不立刻删 VM（重开仍停在原回合），交给软 / 硬上限按最久未用回收；
+///   行刷新后不在当前记录里的键删掉（审阅 A07）；
+/// - `lang` 是缓存对应的界面语言：战报是宿主按当时语言生成的，换语言整体作废（在途回包随槽位一起作废）。
 #[derive(Clone, Debug, Default)]
 pub(super) struct BoardCache {
     slots: HashMap<String, Board>,
+    order: Vec<String>,
     next_gen: u64,
+    lang: Option<String>,
 }
 
 impl BoardCache {
@@ -82,20 +109,40 @@ impl BoardCache {
         self.slots.contains_key(key)
     }
 
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// 取一格来改（换回合）：同时记为最近使用。
     pub(super) fn get_mut(&mut self, key: &str) -> Option<&mut Board> {
+        if self.slots.contains_key(key) {
+            self.touch(key);
+        }
         self.slots.get_mut(key)
     }
 
-    /// 打开一格：发新代次并占位 `Loading`，返回代次。
-    pub(super) fn open(&mut self, key: &str) -> u64 {
+    fn touch(&mut self, key: &str) {
+        self.order.retain(|k| k != key);
+        self.order.push(key.to_owned());
+    }
+
+    /// 打开一格：发新代次并占位 `Loading`、记为最近使用，再按上限回收（刚打开的这格不动）；返回代次。
+    pub(super) fn open(&mut self, key: &str, guard: &BoardGuard) -> u64 {
         self.next_gen += 1;
         let gen = self.next_gen;
         self.slots.insert(key.to_owned(), Board::Loading { gen });
+        self.touch(key);
+        self.trim_by(
+            |k| k == key || guard.expanded.contains(k) || guard.pinned(k),
+            |k| k == key || guard.pinned(k),
+        );
         gen
     }
 
     /// 收起：删格（在途回包随之作废）；返回原先开着没有。
     pub(super) fn remove(&mut self, key: &str) -> bool {
+        self.order.retain(|k| k != key);
         self.slots.remove(key).is_some()
     }
 
@@ -108,6 +155,60 @@ impl BoardCache {
             return false;
         }
         *slot = next;
+        true
+    }
+
+    /// 按上限回收：先把最久未用、没展开也没钉住的淘汰到软上限内；仍超硬上限就连展开中的也按最久未用淘汰，
+    /// 只豁免钉住的。返回删了没有。
+    pub(super) fn trim(&mut self, guard: &BoardGuard) -> bool {
+        self.trim_by(
+            |k| guard.expanded.contains(k) || guard.pinned(k),
+            |k| guard.pinned(k),
+        )
+    }
+
+    fn trim_by(&mut self, soft: impl Fn(&str) -> bool, hard: impl Fn(&str) -> bool) -> bool {
+        let a = self.evict_lru(BOARD_CACHE_CAP, soft);
+        let b = self.evict_lru(BOARD_CACHE_HARD_CAP, hard);
+        a || b
+    }
+
+    fn evict_lru(&mut self, cap: usize, protect: impl Fn(&str) -> bool) -> bool {
+        let mut removed = false;
+        while self.slots.len() > cap {
+            let Some(pos) = self.order.iter().position(|k| !protect(k)) else {
+                break;
+            };
+            let key = self.order.remove(pos);
+            self.slots.remove(&key);
+            removed = true;
+        }
+        removed
+    }
+
+    /// 行刷新后只留当前记录里的键（数据清空 / 换了一代数据时在途回包随槽位作废）；返回删了没有。
+    pub(super) fn retain_rows(&mut self, rows: &[Row]) -> bool {
+        if self.slots.is_empty() {
+            return false;
+        }
+        let live: HashSet<String> = rows.iter().map(|r| row_key(r)).collect();
+        let before = self.slots.len();
+        self.slots.retain(|k, _| live.contains(k));
+        self.order.retain(|k| live.contains(k));
+        self.slots.len() != before
+    }
+
+    /// 对齐界面语言：与上次记下的不同就清空全部格（代次不归零）；返回删了格没有。第一次只记下。
+    pub(super) fn sync_lang(&mut self, lang: &str) -> bool {
+        if self.lang.as_deref() == Some(lang) {
+            return false;
+        }
+        let switched = self.lang.replace(lang.to_owned()).is_some();
+        if !switched || self.slots.is_empty() {
+            return false;
+        }
+        self.slots.clear();
+        self.order.clear();
         true
     }
 }
@@ -700,5 +801,126 @@ mod tests {
         assert!(!is_bg_type(None));
         assert!(is_duo_type(Some("GT_BATTLEGROUNDS_DUO")));
         assert!(!is_duo_type(Some("GT_BATTLEGROUNDS")));
+    }
+
+    fn ready() -> Board {
+        Board::Ready {
+            vm: Arc::new(MatchReplayVM::default()),
+            index: 0,
+        }
+    }
+
+    fn guard(expanded: &[&str], pinned: &[&str]) -> BoardGuard {
+        BoardGuard {
+            expanded: expanded.iter().map(|k| (*k).to_owned()).collect(),
+            pinned: pinned.iter().map(|k| (*k).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn board_lru_evicts_oldest_collapsed_first_a07() {
+        let none = BoardGuard::default();
+        let mut cache = BoardCache::default();
+        for k in ["a", "b", "c", "d"] {
+            cache.open(k, &none);
+        }
+        assert_eq!(cache.len(), BOARD_CACHE_CAP);
+        // a 最久未用但仍展开：淘汰下一个没展开的 b
+        let a_open = guard(&["a"], &[]);
+        cache.open("e", &a_open);
+        assert_eq!(cache.len(), BOARD_CACHE_CAP);
+        assert!(cache.contains_key("a"), "展开中的在软上限内不淘汰");
+        assert!(!cache.contains_key("b"), "最久未用且没展开的先走");
+        // 换回合算一次使用：c 记为最新，再开 f 时淘汰 d
+        assert!(cache.get_mut("c").is_some());
+        cache.open("f", &a_open);
+        assert!(!cache.contains_key("d"));
+        for k in ["a", "c", "e", "f"] {
+            assert!(cache.contains_key(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn board_collapse_keeps_turn_until_over_cap_a07() {
+        let mut cache = BoardCache::default();
+        let gen = cache.open("a", &guard(&["a"], &[]));
+        assert!(cache.land("a", gen, ready()));
+        if let Some(Board::Ready { index, .. }) = cache.get_mut("a") {
+            *index = 2;
+        }
+        // 折叠（a 不再展开）后按上限回收：没超软上限，VM 与所在回合都留着
+        assert!(!cache.trim(&BoardGuard::default()));
+        assert!(matches!(
+            cache.get("a"),
+            Some(Board::Ready { index: 2, .. })
+        ));
+    }
+
+    #[test]
+    fn board_hard_cap_evicts_expanded_but_keeps_playing_a07() {
+        let keys: Vec<String> = (0..10).map(|i| format!("k{i}")).collect();
+        let all: Vec<&str> = keys.iter().map(String::as_str).collect();
+        // 十行全展开、复盘全开着；k0 正在播放（也是最久未用的那条）
+        let expanded = guard(&all, &["k0"]);
+        let mut cache = BoardCache::default();
+        let mut gens = Vec::new();
+        for k in &all {
+            gens.push(cache.open(k, &expanded));
+            assert!(cache.len() <= BOARD_CACHE_HARD_CAP, "任何时刻都不超硬上限");
+        }
+        assert_eq!(cache.len(), BOARD_CACHE_HARD_CAP);
+        assert!(cache.contains_key("k0"), "正在播放的那条保留");
+        assert!(cache.contains_key("k9"), "刚打开的那条保留");
+        assert!(
+            !cache.contains_key("k1") && !cache.contains_key("k2"),
+            "超硬上限时展开中的也按最久未用淘汰"
+        );
+        // 被淘汰的展开项：旧回包落不进，再点重新加载用新代次
+        assert!(!cache.land("k1", gens[1], ready()));
+        let again = cache.open("k1", &expanded);
+        assert!(again > gens[9]);
+        assert!(cache.land("k1", again, ready()));
+        assert!(cache.contains_key("k0"));
+        assert_eq!(cache.len(), BOARD_CACHE_HARD_CAP);
+        // 全部折叠后回收到软上限，播放中的仍在
+        assert!(cache.trim(&guard(&[], &["k0"])));
+        assert_eq!(cache.len(), BOARD_CACHE_CAP);
+        assert!(cache.contains_key("k0"));
+    }
+
+    #[test]
+    fn board_lang_switch_clears_and_keeps_gen_a07() {
+        let none = BoardGuard::default();
+        let mut cache = BoardCache::default();
+        assert!(!cache.sync_lang("zh-CN"), "第一次只记下");
+        let g1 = cache.open("a", &none);
+        assert!(!cache.sync_lang("zh-CN"));
+        assert!(cache.contains_key("a"));
+        assert!(cache.sync_lang("en-US"), "换语言清空");
+        assert_eq!(cache.len(), 0);
+        let g2 = cache.open("a", &none);
+        assert!(g2 > g1, "清空不让代次归零");
+        assert!(!cache.land("a", g1, ready()), "换语言前在途的旧回包不落");
+        assert!(cache.land("a", g2, ready()));
+        assert!(!cache.sync_lang("en-US"));
+        assert!(cache.contains_key("a"));
+    }
+
+    #[test]
+    fn board_retain_rows_drops_keys_outside_rows_a07() {
+        let none = BoardGuard::default();
+        let rows = vec![row(Some("r1"), None, 1), row(None, Some("s2"), 2)];
+        let mut cache = BoardCache::default();
+        cache.open("r1", &none);
+        cache.open("source:s2", &none);
+        let g3 = cache.open("r3", &none);
+        assert!(cache.retain_rows(&rows));
+        assert!(cache.contains_key("r1") && cache.contains_key("source:s2"));
+        assert!(!cache.contains_key("r3"), "行集合收缩：多余键删掉");
+        assert!(!cache.land("r3", g3, ready()), "删掉的键在途回包作废");
+        assert!(!cache.retain_rows(&rows), "没删就不通知");
+        // 数据清空：行集合为空，全部作废
+        assert!(cache.retain_rows(&[]));
+        assert_eq!(cache.len(), 0);
     }
 }

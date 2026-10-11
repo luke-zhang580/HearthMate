@@ -119,6 +119,7 @@ pub(crate) fn MatchesPage() -> impl IntoView {
 
     fetch::install(ctx);
     replay::install();
+    board_replay::install(ctx);
 
     view! {
         <section
