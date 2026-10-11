@@ -260,8 +260,20 @@
     s.bgStats = s.bg.games > 0 ? { solo: bgBucketStats(s.bg) } : {};
     return s;
   }
+  /* 审阅 A11：真实存储按来源键去重，记录键（recordKey）在一次分页结果里必然唯一；界面的展开 / 回放状态按键索引，
+     重复键会让一次点击连带另一行。正向场景里出现重复键当场抛错（经 invoke 变成拒绝的 Promise，战绩页走失败态，
+     冒烟断言随之红），不让它静默制造假缺陷或掩盖真缺陷。 */
+  function assertUniqueKeys(recs) {
+    const seen = new Set();
+    for (const r of recs) {
+      const k = recKey(r);
+      if (seen.has(k)) throw new Error(`mock: duplicate recordKey ${k}（场景夹具的来源键须全局唯一）`);
+      seen.add(k);
+    }
+  }
   function matchPage(q = {}) {
     const recs = filterRecords(q).slice().reverse();
+    assertUniqueKeys(recs);
     const total = recs.length;
     const limit = Math.min(1000, Math.max(1, q.limit || 500));
     let end = Math.max(0, total - Math.max(0, q.offset || 0));

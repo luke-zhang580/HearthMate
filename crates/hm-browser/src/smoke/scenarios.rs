@@ -43,14 +43,21 @@ fn class(i: usize) -> &'static str {
 }
 
 /// 战绩：MAGE 126 胜 34 负（≥100 胜的职业桶），其余职业各 6 胜 4 负（凑 >150 行可滚动）。
+///
+/// 来源键按全局序号 `seq` 编（审阅 A11）：胜、负两个循环的 `i` 都从 0 起，旧写法 `smoke-{my}-{opp}-{i}` 让 260 条只剩
+/// 186 个不同键（真实存储按来源键去重，界面的展开 / 回放状态又按键索引，一次点击会连带另一行）。`i` 仍只决定 ts / 回合 /
+/// 时长 / 对手名 / 先后手，所以首键仍是 `smoke-MAGE-MAGE-0`，时间戳与统计分布不变。
 fn build_matches(now: i64) -> J {
     let mut records = Vec::new();
     let mut ts = now - 1000 * 60 * 60 * 24 * 90;
+    let mut seq = 0_usize;
     let mut push = |my: &str, opp: &str, result: &str, i: i64| {
         ts += 1000 * 60 * (37 + (i % 11));
+        let key = format!("smoke-{my}-{opp}-{seq}");
+        seq += 1;
         records.push(jobj! {
             "ts" => ts,
-            "sourceKey" => format!("smoke-{my}-{opp}-{i}"),
+            "sourceKey" => key,
             "gameType" => "GT_RANKED",
             "formatType" => "FT_STANDARD",
             "myClass" => my,
@@ -1004,6 +1011,80 @@ mod tests {
             first.ends_with(r#""durationSec":300,"coinPlay":"coin"}"#),
             "{first}"
         );
+    }
+
+    /// 替身 `recKey` 的口径（`tauri-mock.js`）：有来源键记 `source:<key>`，否则 `ts:<ts>`。
+    fn record_keys(matches: &J) -> Vec<String> {
+        matches
+            .items()
+            .iter()
+            .map(|m| match m.get("sourceKey").as_str() {
+                Some(k) if !k.is_empty() => format!("source:{k}"),
+                _ => format!("ts:{}", m.get("ts").js_string()),
+            })
+            .collect()
+    }
+
+    fn deck_ids(decks: &J) -> Vec<String> {
+        decks
+            .items()
+            .iter()
+            .map(|d| d.get("id").js_string())
+            .collect()
+    }
+
+    fn assert_unique(what: &str, keys: &[String]) {
+        let mut seen = std::collections::HashSet::new();
+        let dup: Vec<&str> = keys
+            .iter()
+            .map(String::as_str)
+            .filter(|k| !seen.insert(*k))
+            .collect();
+        assert!(dup.is_empty(), "{what}：{} 个重复键 {dup:?}", dup.len());
+    }
+
+    /// 审阅 A11：正向夹具的来源键 / 卡组 id 全局唯一（真实存储按来源键去重）。修键不许带动条数、时间序与胜负分布。
+    #[test]
+    fn fixture_source_keys_and_deck_ids_are_unique() {
+        let m = build_matches(NOW);
+        assert_unique("build_matches", &record_keys(&m));
+        assert_eq!(m.len(), 260);
+        let won = m
+            .items()
+            .iter()
+            .filter(|r| r.get("result").as_str() == Some("WON"))
+            .count();
+        assert_eq!((won, m.len() - won), (126 + 9 * 6, 34 + 9 * 4));
+        let ts: Vec<f64> = m.items().iter().map(|r| r.get("ts").num()).collect();
+        assert!(ts.windows(2).all(|w| w[0] < w[1]), "ts 须严格递增");
+        assert_eq!(
+            m.idx(259).get("sourceKey").as_str(),
+            Some("smoke-DEATHKNIGHT-MAGE-259")
+        );
+        assert_unique("build_bg_matches", &record_keys(&build_bg_matches(NOW)));
+        assert_unique(
+            "build_mixed_matches",
+            &record_keys(&build_mixed_matches(NOW)),
+        );
+        assert_unique("build_deck_lib", &deck_ids(&build_deck_lib(NOW)));
+    }
+
+    /// 带战绩 / 卡组库的主窗场景整体也不许有重复键（替身 `get_match_page` 遇重复 recordKey 会抛错，这里在单测里先拦）。
+    #[test]
+    fn main_scenarios_have_unique_record_keys() {
+        for name in [
+            "matches-table",
+            "matches-export",
+            "matches-bg",
+            "matches-mixed",
+            "decklib-long",
+        ] {
+            let sc = scenario(name, &repo(), "zh-CN", &J::obj()).unwrap();
+            let mut keys = record_keys(sc.get("matches"));
+            keys.extend(record_keys(sc.get("archived")));
+            assert_unique(name, &keys);
+            assert_unique(name, &deck_ids(sc.get("deckLib")));
+        }
     }
 
     fn repo() -> std::path::PathBuf {
