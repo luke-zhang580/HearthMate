@@ -150,8 +150,10 @@ fn start_analysis(frame: Memo<DeckFrame>) {
 }
 
 /// 本套对阵的统计按需补取（TS `ensureDeckStats` 的取数半边）：缺失或 matchesRevision 过期时发一次
-/// `get-deck-stats`；回包数字没变不触发重建（IR2-H-02）。
+/// `get-deck-stats`；回包数字没变不触发重建（IR2-H-02）。在途时修订前进由回包就地追平（A05）：本 effect 只订阅
+/// 帧，统计回包不会让它重跑。组件体内调一次（挂载登记随本页卸载撤销）。
 fn start_stats(frame: Memo<DeckFrame>) {
+    analysis_cache::hold_stats();
     Effect::new(move |_| {
         let Some((code, name, rev)) = frame.with(|f| {
             let deck = f.deck.as_ref()?;

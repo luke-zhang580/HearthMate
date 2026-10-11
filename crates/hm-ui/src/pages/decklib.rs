@@ -631,7 +631,9 @@ pub fn DeckLibPage() -> impl IntoView {
         current
     });
 
-    // 统计按需补取：列表变了 / matchesRevision 变了（版本号变化本身不重建，IR2-H-02）
+    // 统计按需补取：列表变了 / matchesRevision 变了（版本号变化本身不重建，IR2-H-02）；在途被拒的那几套由回包
+    // 就地追平，本页挂着才追（A05，`analysis_cache::hold_stats`）
+    analysis_cache::hold_stats();
     let store_rev = Memo::new(move |_| frame.with(|f| f.ready.then_some(f.matches_revision)));
     Effect::new(move |_| {
         ticks.list.track();

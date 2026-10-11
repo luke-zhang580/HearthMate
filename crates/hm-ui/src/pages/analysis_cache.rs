@@ -11,7 +11,8 @@
 //!   `pages::matches::store` 的写法）。视图读账前 [`track`] 即订阅，写账后 [`touch`]——哪一页挂着就刷新哪一页，
 //!   一页发出的请求在另一页回来也照样补渲染；
 //! - **取数**：[`ensure_stats`]（一批卡组按需补取，IR2-H-02）与 [`fetch_analysis`]（一次 `analyze-deck`）两页共用：
-//!   同一套在途去重、失败记忆与 `bridge::report_error`。
+//!   同一套在途去重、失败记忆与 `bridge::report_error`。统计在途时修订前进，旧回包落账后就地按当前修订再取
+//!   （A05，在途按代次认领，见 [`StatsBook`]）；两页挂载时各调一次 [`hold_stats`]，没有页挂着就不追平。
 //!
 //! 键：统计 `卡组码\0卡组名`（U8）；分析 `卡库代次|卡组码`（D1-16；代次 = 状态线上字面量:语言:张数:build，同 TS
 //! `analysisKey`）。借用账本（[`with_cache`] / [`with_cache_mut`]）期间不要 `await`、不要 [`touch`]。
@@ -39,15 +40,27 @@ pub(crate) fn stats_key(code: &str, name: &str) -> String {
 
 /// 每套卡组的战绩统计（TS `deckStatsByCode` / `deckStatsRevOf` / `deckStatsFailed` / `deckStatsInflight` /
 /// `deckStatsStoreRev`）。
+///
+/// 在途按键记 [`Flight`]（审阅 A05）：统计在途时 matchesRevision 前进，补取的 `claim` 照旧被在途拒绝（每键至多一条
+/// 在途），旧修订的回包落账后由 [`fetch_stats`] 就地按当前修订再取一次——不靠页面 effect 重跑（卡组库的补取只订阅
+/// 列表与修订号、卡组页只订阅帧，统计回包本身不会让它们再调 [`ensure_stats`]）。
 #[derive(Debug)]
 pub(crate) struct StatsBook {
     /// 键 → (统计, 取到时的 matchesRevision)
     entries: HashMap<String, (DeckStats, i64)>,
     /// 失败的键：同一修订内不再自动重发（「统计失败」+ 重试）
     failed: HashSet<String>,
-    inflight: HashSet<String>,
+    /// 键 → 在途请求（每键至多一条）
+    inflight: HashMap<String, Flight>,
+    /// 最近发出的在途代次（单调递增；账在 `thread_local` 里，切页重建组件不清零）
+    last_gen: u64,
     /// 上次核对时的 matchesRevision（`-1` = 还没核对过）
     store_rev: i64,
+    /// 当前挂着的页最近一次补取点名的键：追平只追这些（卡组删了 / 页卸了就不追，A05）
+    wanted: HashSet<String>,
+    /// 当前点名的页的挂载代次（`0` = 没有页挂着，[`StatsBook::hold`] / [`StatsBook::release`]）
+    holder: u64,
+    last_holder: u64,
 }
 
 impl Default for StatsBook {
@@ -55,10 +68,31 @@ impl Default for StatsBook {
         Self {
             entries: HashMap::new(),
             failed: HashSet::new(),
-            inflight: HashSet::new(),
+            inflight: HashMap::new(),
+            last_gen: 0,
             store_rev: -1,
+            wanted: HashSet::new(),
+            holder: 0,
+            last_holder: 0,
         }
     }
+}
+
+/// 一条在途的 `get-deck-stats`（A05）：回包凭 `gen` 认领（对不上的重复 / 迟到回包整包丢弃），`rev` 是发请求时的
+/// matchesRevision。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Flight {
+    pub(crate) gen: u64,
+    pub(crate) rev: i64,
+}
+
+/// 回包落账的结果（[`StatsBook::settle_ok`] / [`StatsBook::settle_err`]）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Settled {
+    /// 账面变了：调用方 [`touch`]（数字没变不触发重建，IR2-H-02）
+    pub(crate) changed: bool,
+    /// 就地追平（A05）：回包属于旧修订、当前挂着的页仍点名这一键时，已按当前修订登记好的下一条在途
+    pub(crate) next: Option<Flight>,
 }
 
 /// 一套卡组统计的当前形态（卡组库 `fillDeckRecord` 的三态输入；卡组页只认 `Ready`）。
@@ -81,29 +115,96 @@ impl StatsBook {
         self.clear_failures()
     }
 
-    /// 该键要不要发请求（缺失或过期、没失败过、不在途）；要发就登记在途（TS `ensureDeckStats` 的取数半边）。
-    pub(crate) fn claim(&mut self, key: &str, rev: i64) -> bool {
-        let fresh = self.entries.get(key).is_some_and(|(_, r)| *r == rev);
-        if fresh || self.failed.contains(key) || self.inflight.contains(key) {
-            return false;
-        }
-        self.inflight.insert(key.to_owned());
-        true
+    /// 记下本次补取点名的键（整表替换：卡组库传整张列表，删掉的卡组随下一次重载落选，卡组页传当前卡组）。
+    pub(crate) fn want(&mut self, keys: impl IntoIterator<Item = String>) {
+        self.wanted.clear();
+        self.wanted.extend(keys);
     }
 
-    /// 成功回包：写入并清失败记忆；返回数字是否真变了（没变不触发重建，IR2-H-02）。
-    pub(crate) fn settle_ok(&mut self, key: &str, stats: DeckStats, rev: i64) -> bool {
-        self.inflight.remove(key);
+    /// 页挂载：登记本页的挂载代次，点名表清空等本页第一次补取重填。
+    pub(crate) fn hold(&mut self) -> u64 {
+        self.last_holder += 1;
+        self.holder = self.last_holder;
+        self.wanted.clear();
+        self.holder
+    }
+
+    /// 页卸载：只撤销自己这一代（新页可能已经挂上）。没有页挂着就不追平——旧修订的值留着当「脏」值，下次挂载的
+    /// 补取按过期重取（同 `pages::matches` 不可见只标脏、切回再拉的口径，IR2-H-05）。
+    pub(crate) fn release(&mut self, holder: u64) {
+        if self.holder == holder {
+            self.holder = 0;
+            self.wanted.clear();
+        }
+    }
+
+    /// 该键要不要发请求（缺失或过期、没失败过、不在途）；要发就登记在途并交出这条在途（TS `ensureDeckStats` 的
+    /// 取数半边）。
+    pub(crate) fn claim(&mut self, key: &str, rev: i64) -> Option<Flight> {
+        let fresh = self.entries.get(key).is_some_and(|(_, r)| *r == rev);
+        if fresh || self.failed.contains(key) || self.inflight.contains_key(key) {
+            return None;
+        }
+        self.last_gen += 1;
+        let flight = Flight {
+            gen: self.last_gen,
+            rev,
+        };
+        self.inflight.insert(key.to_owned(), flight);
+        Some(flight)
+    }
+
+    /// 认领回包：代次对得上才撤在途位、交出这条在途；对不上（重复 / 迟到的旧回包）返回 `None`。
+    fn take_flight(&mut self, key: &str, gen: u64) -> Option<Flight> {
+        if self.inflight.get(key).is_some_and(|f| f.gen == gen) {
+            self.inflight.remove(key)
+        } else {
+            None
+        }
+    }
+
+    /// 回包所属修订已不是当前修订、当前挂着的页仍点名这一键：按当前修订再登记一条在途（A05）。修订号只比相等
+    /// （同 [`StatsBook::sync_rev`]：宿主重建库后可能变小）。每个修订至多追一次：追平请求的修订就是当时的当前
+    /// 修订，它回来时修订没再变就到此为止，失败则按当前修订记失败、不再自动重发。
+    fn chase(&mut self, key: &str, flight: Flight) -> Option<Flight> {
+        if flight.rev == self.store_rev || !self.wanted.contains(key) {
+            return None;
+        }
+        self.claim(key, self.store_rev)
+    }
+
+    /// 成功回包：写入并清失败记忆（旧修订的值也写：追平期间照显旧值、不回骨架，IR2-H-02）。
+    /// 代次对不上整包丢弃。
+    pub(crate) fn settle_ok(&mut self, key: &str, gen: u64, stats: DeckStats) -> Settled {
+        let Some(flight) = self.take_flight(key, gen) else {
+            return Settled::default();
+        };
         self.failed.remove(key);
         let changed = self.entries.get(key).is_none_or(|(prev, _)| *prev != stats);
-        self.entries.insert(key.to_owned(), (stats, rev));
-        changed
+        self.entries.insert(key.to_owned(), (stats, flight.rev));
+        Settled {
+            changed,
+            next: self.chase(key, flight),
+        }
     }
 
-    /// 失败回包（信封 `ok: false` 或 IPC 拒绝）：记住失败，同一修订内不再自动重发。
-    pub(crate) fn settle_err(&mut self, key: &str) {
-        self.inflight.remove(key);
-        self.failed.insert(key.to_owned());
+    /// 失败回包（信封 `ok: false` 或 IPC 拒绝）：当前修订的失败记住，同一修订内不再自动重发；旧修订的失败不记到
+    /// 当前修订头上（旧值照显），转去追平。代次对不上整包丢弃。
+    pub(crate) fn settle_err(&mut self, key: &str, gen: u64) -> Settled {
+        let Some(flight) = self.take_flight(key, gen) else {
+            return Settled::default();
+        };
+        if flight.rev == self.store_rev {
+            self.failed.insert(key.to_owned());
+            return Settled {
+                changed: true,
+                next: None,
+            };
+        }
+        Settled {
+            changed: false,
+            next: self.chase(key, flight),
+        }
     }
 
     /// 「重试」：清掉该键的失败记忆（下一次补取重新发 IPC，TS `retryDeckStats`）。
@@ -280,18 +381,22 @@ struct DeckStatsArgs {
 
 /// 一批卡组的统计按需补取（TS `ensureDeckStats` 的取数半边；卡组库 `refreshDeckLibStats` 传整张列表，卡组页传当前
 /// 卡组）：matchesRevision 变了只作废失败记忆、旧值照显；缺失或过期、没失败过、不在途的逐套发一次
-/// `get-deck-stats`（带卡组名，U8）。卡组码为空的跳过。
+/// `get-deck-stats`（带卡组名，U8）。卡组码为空的跳过。本次点名的键记作追平对象（A05）：在途被拒的那几套，
+/// 旧回包回来后由 [`fetch_stats`] 按当前修订补取。
 pub(crate) fn ensure_stats<'a>(rev: i64, decks: impl IntoIterator<Item = (&'a str, &'a str)>) {
     let (cleared, jobs) = with_cache_mut(|c| {
         let cleared = c.stats.sync_rev(rev);
-        let jobs: Vec<(String, String, String)> = decks
+        let decks: Vec<(String, &str, &str)> = decks
             .into_iter()
             .filter(|(code, _)| !code.is_empty())
-            .filter_map(|(code, name)| {
-                let key = stats_key(code, name);
-                c.stats
-                    .claim(&key, rev)
-                    .then(|| (key, code.to_owned(), name.to_owned()))
+            .map(|(code, name)| (stats_key(code, name), code, name))
+            .collect();
+        c.stats.want(decks.iter().map(|(key, _, _)| key.clone()));
+        let jobs: Vec<(String, String, String, Flight)> = decks
+            .into_iter()
+            .filter_map(|(key, code, name)| {
+                let flight = c.stats.claim(&key, rev)?;
+                Some((key, code.to_owned(), name.to_owned(), flight))
             })
             .collect();
         (cleared, jobs)
@@ -299,32 +404,42 @@ pub(crate) fn ensure_stats<'a>(rev: i64, decks: impl IntoIterator<Item = (&'a st
     if cleared {
         touch(Part::Stats);
     }
-    for (key, code, name) in jobs {
-        spawn_local(fetch_stats(key, code, name, rev));
+    for (key, code, name, flight) in jobs {
+        spawn_local(fetch_stats(key, code, name, flight));
     }
 }
 
-/// `get-deck-stats` 一套；回包数字没变不触发重建（IR2-H-02）。失败信封与桥失败同按失败记住。
-async fn fetch_stats(key: String, code: String, name: String, rev: i64) {
-    let args = DeckStatsArgs {
-        payload: DeckStatsQuery {
-            deck_code: code,
-            deck_name: name,
-        },
-    };
-    let res: Result<IpcReply<DeckStatsReply>, _> = bridge::cmd_reply("get_deck_stats", &args).await;
-    if let Err(err) = &res {
-        bridge::report_error("get-deck-stats", err);
-    }
-    let changed = with_cache_mut(|c| match res {
-        Ok(IpcReply::Data(reply)) if reply.ok => c.stats.settle_ok(&key, reply.stats, rev),
-        _ => {
-            c.stats.settle_err(&key);
-            true
+/// 统计页挂载时调一次（组件体内）：登记「有页在看统计」，卸载时自动撤销本页这一代。没有页挂着时旧回包不追平，
+/// 只留旧值当「脏」值，下次挂载的补取按过期重取（A05，见 [`StatsBook::release`]）。
+pub(crate) fn hold_stats() {
+    let holder = with_cache_mut(|c| c.stats.hold());
+    on_cleanup(move || with_cache_mut(|c| c.stats.release(holder)));
+}
+
+/// `get-deck-stats` 一套；回包数字没变不触发重建（IR2-H-02）。失败信封与桥失败同按失败处理（当前修订记失败）。
+/// 回包属于旧修订且这套仍被点名时就地按当前修订再取（A05），直到追平或失败；同一时刻每键至多一条在途。
+async fn fetch_stats(key: String, code: String, name: String, first: Flight) {
+    let mut flight = Some(first);
+    while let Some(Flight { gen, .. }) = flight {
+        let args = DeckStatsArgs {
+            payload: DeckStatsQuery {
+                deck_code: code.clone(),
+                deck_name: name.clone(),
+            },
+        };
+        let res: Result<IpcReply<DeckStatsReply>, _> =
+            bridge::cmd_reply("get_deck_stats", &args).await;
+        if let Err(err) = &res {
+            bridge::report_error("get-deck-stats", err);
         }
-    });
-    if changed {
-        touch(Part::Stats);
+        let settled = with_cache_mut(|c| match res {
+            Ok(IpcReply::Data(reply)) if reply.ok => c.stats.settle_ok(&key, gen, reply.stats),
+            _ => c.stats.settle_err(&key, gen),
+        });
+        if settled.changed {
+            touch(Part::Stats);
+        }
+        flight = settled.next;
     }
 }
 
@@ -385,14 +500,14 @@ mod tests {
         let mut book = StatsBook::default();
         let key = stats_key("AAECAR8=", "快攻猎");
         assert!(!book.sync_rev(1));
-        assert!(book.claim(&key, 1), "首次缺失：发");
-        assert!(!book.claim(&key, 1), "在途：不重复发");
-        book.settle_err(&key);
+        let flight = book.claim(&key, 1).expect("首次缺失：发");
+        assert_eq!(book.claim(&key, 1), None, "在途：不重复发");
+        assert!(book.settle_err(&key, flight.gen).changed);
         assert_eq!(book.view(&key), StatsView::Failed);
-        assert!(!book.claim(&key, 1), "失败已记住：同一修订内不再发");
+        assert_eq!(book.claim(&key, 1), None, "失败已记住：同一修订内不再发");
         assert!(book.retry(&key));
         assert_eq!(book.view(&key), StatsView::Loading);
-        assert!(book.claim(&key, 1), "重试后重新发");
+        assert!(book.claim(&key, 1).is_some(), "重试后重新发");
     }
 
     #[test]
@@ -402,25 +517,32 @@ mod tests {
         let keys = ["a", "b", "c"].map(|n| stats_key("CODE", n));
         book.sync_rev(1);
         for key in &keys {
-            assert!(book.claim(key, 1));
-            assert!(book.settle_ok(key, stats(5, 1, 50), 1), "首次有值：变了");
+            let flight = book.claim(key, 1).expect("首次缺失：发");
+            assert!(
+                book.settle_ok(key, flight.gen, stats(5, 1, 50)).changed,
+                "首次有值：变了"
+            );
         }
         for key in &keys {
-            assert!(!book.claim(key, 1), "同一修订内不重复发");
+            assert_eq!(book.claim(key, 1), None, "同一修订内不重复发");
         }
         assert!(!book.sync_rev(2), "没有失败记忆可清：版本号变化本身不重建");
+        let mut flights = Vec::new();
         for key in &keys {
             assert!(
                 matches!(book.view(key), StatsView::Ready(s) if s.w == 5),
                 "重取期间照显旧值，不回骨架"
             );
-            assert!(book.claim(key, 2), "过期：逐套重取");
+            flights.push(book.claim(key, 2).expect("过期：逐套重取"));
         }
-        assert!(!book.settle_ok(&keys[0], stats(5, 1, 50), 2), "数字没变");
-        assert!(!book.settle_ok(&keys[1], stats(5, 1, 50), 2));
-        assert!(book.settle_ok(&keys[2], stats(6, 1, 50), 2), "数字变了");
+        let ok = |book: &mut StatsBook, i: usize, w: i64| {
+            book.settle_ok(&keys[i], flights[i].gen, stats(w, 1, 50))
+        };
+        assert!(!ok(&mut book, 0, 5).changed, "数字没变");
+        assert!(!ok(&mut book, 1, 5).changed);
+        assert!(ok(&mut book, 2, 6).changed, "数字变了");
         for key in &keys {
-            assert!(!book.claim(key, 2), "同一修订内不重复发");
+            assert_eq!(book.claim(key, 2), None, "同一修订内不重复发");
         }
     }
 
@@ -429,11 +551,11 @@ mod tests {
         let mut book = StatsBook::default();
         let key = stats_key("C", "n");
         book.sync_rev(1);
-        assert!(book.claim(&key, 1));
-        book.settle_err(&key);
+        let first = book.claim(&key, 1).expect("首次缺失：发");
+        book.settle_err(&key, first.gen);
         assert!(book.sync_rev(2), "清掉了失败记忆");
-        assert!(book.claim(&key, 2), "新修订重新发");
-        assert!(book.settle_ok(&key, stats(1, 0, 100), 2));
+        let second = book.claim(&key, 2).expect("新修订重新发");
+        assert!(book.settle_ok(&key, second.gen, stats(1, 0, 100)).changed);
         assert!(matches!(book.view(&key), StatsView::Ready(_)));
     }
 
@@ -443,13 +565,186 @@ mod tests {
         let mut book = StatsBook::default();
         let (bad, good) = (stats_key("AAE", "快攻猎"), stats_key("AAE", "控制猎"));
         book.sync_rev(1);
-        assert!(book.claim(&bad, 1) && book.claim(&good, 1));
-        book.settle_err(&bad);
-        book.settle_ok(&good, stats(3, 1, 75), 1);
+        let fb = book.claim(&bad, 1).expect("bad 发");
+        let fg = book.claim(&good, 1).expect("good 发");
+        book.settle_err(&bad, fb.gen);
+        book.settle_ok(&good, fg.gen, stats(3, 1, 75));
         assert!(book.clear_failures());
         assert_eq!(book.view(&bad), StatsView::Loading, "重载开始清失败记忆");
         assert!(matches!(book.view(&good), StatsView::Ready(s) if s.w == 3));
         assert!(!book.clear_failures(), "没东西可清");
+    }
+
+    /* ── A05：统计在途时修订前进，旧回包落账后就地追平 ── */
+
+    /// 照 [`ensure_stats`] 的账面半边走一次补取：核对修订、点名、逐键 claim；发出的请求记进 `sent`。
+    fn ensure(book: &mut StatsBook, rev: i64, keys: &[&String], sent: &mut Vec<Flight>) {
+        book.sync_rev(rev);
+        book.want(keys.iter().map(|k| (*k).clone()));
+        for key in keys {
+            sent.extend(book.claim(key, rev));
+        }
+    }
+
+    #[test]
+    fn stale_success_catches_up_to_current_revision_a05() {
+        // 复现：42 在途 → 推 43（claim 被拒）→ 42 回包；修前请求数停在 1、停在 42 的结果
+        let mut book = StatsBook::default();
+        let key = stats_key("AAE", "快攻猎");
+        let mut sent = Vec::new();
+        ensure(&mut book, 42, &[&key], &mut sent);
+        let f42 = sent[0];
+        ensure(&mut book, 43, &[&key], &mut sent);
+        assert_eq!(sent.len(), 1, "42 在途：不并发第二条");
+        let settled = book.settle_ok(&key, f42.gen, stats(5, 1, 83));
+        assert!(settled.changed, "旧修订的值先上屏（不回骨架，IR2-H-02）");
+        assert!(matches!(book.view(&key), StatsView::Ready(s) if s.w == 5));
+        let f43 = settled.next.expect("42 落后于 43：就地再取");
+        sent.push(f43);
+        assert_eq!(f43.rev, 43);
+        assert!(f43.gen > f42.gen, "代次单调");
+        ensure(&mut book, 43, &[&key], &mut sent);
+        assert_eq!(sent.len(), 2, "追平在途：页面再补取也不重复发");
+        let settled = book.settle_ok(&key, f43.gen, stats(6, 1, 86));
+        assert_eq!(settled.next, None, "已追平：到此为止");
+        assert!(settled.changed);
+        assert!(matches!(book.view(&key), StatsView::Ready(s) if s.w == 6));
+        ensure(&mut book, 43, &[&key], &mut sent);
+        assert_eq!(sent.len(), 2, "最终显示 43、请求数 2");
+    }
+
+    #[test]
+    fn stale_failure_is_not_charged_to_current_revision_a05() {
+        // 变形：42 的失败回包落在 sync_rev(43) 之后，不能把 43 记成「统计失败」
+        let mut book = StatsBook::default();
+        let key = stats_key("AAE", "快攻猎");
+        let mut sent = Vec::new();
+        ensure(&mut book, 41, &[&key], &mut sent);
+        book.settle_ok(&key, sent[0].gen, stats(4, 1, 80));
+        ensure(&mut book, 42, &[&key], &mut sent);
+        let f42 = sent[1];
+        ensure(&mut book, 43, &[&key], &mut sent);
+        let settled = book.settle_err(&key, f42.gen);
+        assert!(!settled.changed, "旧修订失败不改账面");
+        assert!(
+            matches!(book.view(&key), StatsView::Ready(s) if s.w == 4),
+            "不标 43 失败，旧值照显"
+        );
+        let f43 = settled.next.expect("再取 43");
+        assert_eq!(f43.rev, 43);
+        assert_eq!(book.claim(&key, 43), None, "追平在途：不重复发");
+        assert!(book.settle_ok(&key, f43.gen, stats(5, 1, 83)).changed);
+        assert!(matches!(book.view(&key), StatsView::Ready(s) if s.w == 5));
+    }
+
+    #[test]
+    fn consecutive_revisions_catch_up_only_to_latest_a05() {
+        // 42 → 43 → 44 连续变化：只追平到 44，在途始终 ≤ 1
+        let mut book = StatsBook::default();
+        let key = stats_key("AAE", "快攻猎");
+        let mut sent = Vec::new();
+        ensure(&mut book, 42, &[&key], &mut sent);
+        ensure(&mut book, 43, &[&key], &mut sent);
+        ensure(&mut book, 44, &[&key], &mut sent);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(book.inflight.len(), 1);
+        let next = book.settle_ok(&key, sent[0].gen, stats(5, 1, 83)).next;
+        let f44 = next.expect("直接追 44，不经 43");
+        assert_eq!(f44.rev, 44);
+        assert_eq!(book.inflight.len(), 1);
+        // 追平在途时修订又变：照样只拒绝、回来再追一次
+        ensure(&mut book, 45, &[&key], &mut sent);
+        assert_eq!(sent.len(), 1, "在途：不并发");
+        let f45 = book
+            .settle_ok(&key, f44.gen, stats(6, 1, 86))
+            .next
+            .expect("44 回来时修订已到 45：再追一次");
+        assert_eq!(f45.rev, 45);
+        assert_eq!(book.settle_ok(&key, f45.gen, stats(7, 1, 88)).next, None);
+        assert!(book.inflight.is_empty());
+    }
+
+    #[test]
+    fn mismatched_generation_reply_is_dropped_a05() {
+        let mut book = StatsBook::default();
+        let key = stats_key("AAE", "快攻猎");
+        book.sync_rev(1);
+        let f1 = book.claim(&key, 1).expect("首次缺失：发");
+        assert!(book.settle_ok(&key, f1.gen, stats(5, 1, 83)).changed);
+        book.sync_rev(2);
+        let f2 = book.claim(&key, 2).expect("过期：重取");
+        // 1 代的重复 / 迟到回包：成功、失败都整包丢弃，不动 2 代的在途位
+        assert_eq!(
+            book.settle_ok(&key, f1.gen, stats(9, 9, 50)),
+            Settled::default()
+        );
+        assert_eq!(book.settle_err(&key, f1.gen), Settled::default());
+        assert!(matches!(book.view(&key), StatsView::Ready(s) if s.w == 5));
+        assert_eq!(book.claim(&key, 2), None, "2 代仍在途");
+        assert!(book.settle_ok(&key, f2.gen, stats(6, 1, 86)).changed);
+        assert_eq!(
+            book.settle_ok(&key, f2.gen, stats(0, 0, 0)),
+            Settled::default(),
+            "同一代次第二次回包也丢弃"
+        );
+        assert!(matches!(book.view(&key), StatsView::Ready(s) if s.w == 6));
+    }
+
+    #[test]
+    fn same_revision_failure_is_not_retried_automatically_a05() {
+        let mut book = StatsBook::default();
+        let key = stats_key("AAE", "快攻猎");
+        let mut sent = Vec::new();
+        ensure(&mut book, 42, &[&key], &mut sent);
+        ensure(&mut book, 43, &[&key], &mut sent);
+        let f43 = book.settle_err(&key, sent[0].gen).next.expect("追 43");
+        let settled = book.settle_err(&key, f43.gen);
+        assert!(settled.changed);
+        assert_eq!(settled.next, None, "当前修订失败：停");
+        assert_eq!(book.view(&key), StatsView::Failed);
+        ensure(&mut book, 43, &[&key], &mut sent);
+        assert_eq!(sent.len(), 1, "同一修订内不再自动发");
+        assert!(book.retry(&key), "用户点重试");
+        ensure(&mut book, 43, &[&key], &mut sent);
+        assert_eq!(sent.len(), 2);
+        book.settle_err(&key, sent[1].gen);
+        ensure(&mut book, 44, &[&key], &mut sent);
+        assert_eq!(sent.len(), 3, "下一次修订照常重取");
+    }
+
+    #[test]
+    fn dropped_or_unmounted_keys_are_not_chased_a05() {
+        // 卡组删了（下一次补取不再点名）：旧回包照写，但不为它追平、不复活
+        let mut book = StatsBook::default();
+        let (gone, kept) = (stats_key("AAE", "删掉的"), stats_key("AAE", "留着的"));
+        let mut sent = Vec::new();
+        let page = book.hold();
+        ensure(&mut book, 42, &[&gone, &kept], &mut sent);
+        ensure(&mut book, 43, &[&kept], &mut sent);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(
+            book.settle_ok(&gone, sent[0].gen, stats(1, 0, 100)).next,
+            None
+        );
+        let f43 = book
+            .settle_ok(&kept, sent[1].gen, stats(2, 0, 100))
+            .next
+            .expect("留着的照常追平");
+        // 页卸了：不追平，旧值留作「脏」值；重新挂上后的补取按过期重取
+        book.release(page);
+        book.sync_rev(44); // 页不在时修订照样前进，但没有点名
+        assert_eq!(book.settle_ok(&kept, f43.gen, stats(3, 0, 100)).next, None);
+        assert!(matches!(book.view(&kept), StatsView::Ready(s) if s.w == 3));
+        let page = book.hold();
+        ensure(&mut book, 44, &[&kept], &mut sent);
+        assert_eq!(sent.last().map(|f| f.rev), Some(44), "挂上后按过期重取");
+        // 旧页晚卸载只撤自己这一代
+        let newer = book.hold();
+        book.want([kept.clone()]);
+        book.release(page);
+        assert!(book.wanted.contains(&kept), "新页的点名不被旧页卸载清掉");
+        book.release(newer);
+        assert!(book.wanted.is_empty());
     }
 
     #[test]
@@ -512,19 +807,20 @@ mod tests {
         let skey = stats_key("AAE", "我的卡组");
         // 卡组页发起
         assert!(with_cache_mut(|c| c.analysis.claim(&key)));
-        assert!(with_cache_mut(|c| {
+        let flight = with_cache_mut(|c| {
             c.stats.sync_rev(3);
             c.stats.claim(&skey, 3)
-        }));
+        })
+        .expect("卡组页发起统计");
         // 卡组库读到在途、不重复发
         assert!(!with_cache_mut(|c| c.analysis.claim(&key)), "在途不重复发");
         assert_eq!(with_cache(|c| c.analysis.panel(&key)), PanelState::Pending);
-        assert!(!with_cache_mut(|c| c.stats.claim(&skey, 3)));
+        assert_eq!(with_cache_mut(|c| c.stats.claim(&skey, 3)), None);
         // 回包写进同一份，两页都命中
         with_cache_mut(|c| {
             c.analysis
                 .remember(key.clone(), Some(DeckAnalysis::default()));
-            c.stats.settle_ok(&skey, stats(2, 1, 67), 3);
+            c.stats.settle_ok(&skey, flight.gen, stats(2, 1, 67));
         });
         assert!(matches!(
             with_cache(|c| c.analysis.panel(&key)),
