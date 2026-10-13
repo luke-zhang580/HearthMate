@@ -345,37 +345,58 @@ pub fn run_deferred_store_boot(app: &AppHandle) {
                 tracing::warn!("[firestone] pack refresh failed: {diagnostic}");
             }
         }
-
-        let logs_root = handle
-            .try_state::<AppContext>()
-            .map(|ctx| {
-                ctx.with(|c| {
-                    crate::hs_path::resolve_hs_logs_dir(
-                        c.watcher_logs_dir.as_deref(),
-                        &c.hs_install_dir,
-                        |p| std::path::Path::new(p).exists(),
-                    )
-                })
-            })
-            .unwrap_or_default();
-        let stores_bg = Arc::clone(&stores);
-        let repaired =
-            tauri::async_runtime::spawn_blocking(move || repair_arena_once(&stores_bg, &logs_root))
-                .await
-                .unwrap_or(false);
-        if repaired || firestone_updated {
-            if repaired {
-                stores.bump_arena_revision();
+        // 修复下面可能要等 Logs 根出现，Firestone 的结果先推出去
+        if firestone_updated {
+            crate::bus::broadcast(&handle);
+        }
+        if stores.paths().arena_repair_flag.exists() {
+            return;
+        }
+        // 缺陷 #2（A1-07）：修复扫的是 Logs **根**。旧实现取 `watcher_logs_dir`——那是 watcher 已绑定的
+        // **会话目录**，在它下面列不出 `Hearthstone_*`，空跑一遍就写了标记；watcher 还没绑定时回落安装目录，
+        // 而开窗这一刻安装目录探测（进程探测循环）常常还没跑完，于是空串直接返回、不写标记，本次运行也不再试。
+        // 现在根拿不到就隔一会再取，直到取到或应用退出
+        let logs_root = loop {
+            let Some((install, quitting)) = handle
+                .try_state::<AppContext>()
+                .map(|ctx| ctx.with(|c| (c.hs_install_dir.clone(), c.is_quitting)))
+            else {
+                return;
+            };
+            if quitting {
+                return;
             }
+            let dev = std::env::var("HEARTHMATE_LOGS_DIR").ok();
+            if let Some(root) =
+                crate::hs_path::hs_logs_root_dir(dev.as_deref(), &install, std::path::Path::is_dir)
+            {
+                break root;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(ARENA_REPAIR_ROOT_RETRY_MS)).await;
+        };
+        let stores_bg = Arc::clone(&stores);
+        let repaired = tauri::async_runtime::spawn_blocking(move || {
+            repair_arena_once(&stores_bg, &logs_root.to_string_lossy())
+        })
+        .await
+        .unwrap_or(false);
+        if repaired {
+            stores.bump_arena_revision();
             crate::bus::broadcast(&handle);
         }
     });
 }
 
+/// 一次性修复取不到 Logs 根时的重取间隔（缺陷 #2：首次安装、炉石还没建过 `Logs`，或开窗时安装目录尚未探测到）。
+const ARENA_REPAIR_ROOT_RETRY_MS: u64 = 10_000;
+
 /// 一次性历史修复（`arena-repaired-v3` 标记幂等，TS `repairArenaFromLogsAsync`）。
 ///
 /// 每个会话：Arena.log 按与实时 catchup **同一份会话锚**（`hs_path::arena_session_anchor`：目录名 +
 /// mtime + 跨日预扫，P2-13）重放，再读同会话的 Decks.log 把竞技场开局码重绑到轮次上（D3，A1-07）。
+///
+/// `logs_root` 是 Logs **根**（下面是 `Hearthstone_*` 会话目录），不是会话目录。根在、但没有可修的会话
+/// （没有会话 / 都没有 Arena.log）也照样写标记（`files=0`），之后不再每次启动扫描（缺陷 #2）。
 pub(crate) fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
     let flag = stores.paths().arena_repair_flag.clone();
     let root = (!logs_root.is_empty()).then(|| PathBuf::from(logs_root));
@@ -388,10 +409,18 @@ pub(crate) fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
         hm_data::arena::repair::DEFAULT_SESSION_LIMIT,
     );
     let mut files = 0usize;
+    let mut codes = 0usize;
     for dir in dirs {
         let arena_log = dir.join("Arena.log");
         // B4-13：炉石日志尾行可能被截在多字节字符中间，按有损解码读，别整份跳过
         let Some(text) = read_text_lossy(&arena_log) else {
+            // 缺陷 #2：没有 Arena.log 的会话照样读 Decks.log。开局码按 Deck ID 只落到 `draft:<id>` 那一轮
+            // （对不上的只挂起、不猜），能可靠对上的存量轮次也补上 deckCodes
+            if let Some(decks) = read_text_lossy(&dir.join("Decks.log")) {
+                codes += stores.with_arena(|store| {
+                    hm_data::arena::repair::replay_decks_log_text(store, &decks)
+                });
+            }
             continue;
         };
         let mut parser = hm_core::log::arena::ArenaLogParser::new()
@@ -408,12 +437,12 @@ pub(crate) fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
         // 与 Arena.log 同口径有损读 + 重试（IR-B-03）：炉石正在写的最新会话尾部常截在多字节字符中间，
         // 严格 UTF-8 会整份丢掉、该会话轮次拿不到开局码
         let decks_text = read_text_lossy(&dir.join("Decks.log"));
-        stores.with_arena(|store| {
+        codes += stores.with_arena(|store| {
             hm_data::arena::repair::replay_arena_events(store, &events, true);
             store.end_replay_session();
-            if let Some(text) = decks_text.as_deref() {
-                hm_data::arena::repair::replay_decks_log_text(store, text);
-            }
+            decks_text.as_deref().map_or(0, |text| {
+                hm_data::arena::repair::replay_decks_log_text(store, text)
+            })
         });
         files += 1;
     }
@@ -428,11 +457,11 @@ pub(crate) fn repair_arena_once(stores: &Stores, logs_root: &str) -> bool {
     // C3-12：标记写不进去只会让下次启动再修一遍（幂等），但要留痕
     if let Err(e) = std::fs::write(
         &flag,
-        format!("{}\nfiles={files}\n", Clock::System.now_ms()),
+        format!("{}\nfiles={files}\ncodes={codes}\n", Clock::System.now_ms()),
     ) {
         tracing::warn!("[arena] 一次性修复标记写入失败（下次启动会再修一遍）：{e}");
     }
-    files > 0
+    files > 0 || codes > 0
 }
 
 /* ───────────────────────── 云统计编排 ───────────────────────── */

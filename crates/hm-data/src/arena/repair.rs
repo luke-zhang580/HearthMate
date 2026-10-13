@@ -43,7 +43,8 @@ pub const ARENA_REPAIR_FLAG: &str = "arena-repaired-v3";
 pub const DEFAULT_SESSION_LIMIT: usize = 40;
 
 /// 启动门禁（TS `shouldRepairArenaFromLogs`）：标记已在则跳过；
-/// Logs 根拿不到则跳过**且不写标记**（下次再试）。
+/// Logs 根拿不到则跳过**且不写标记**（hm-app 在本次运行内隔一会再取，缺陷 #2）。
+/// 根在但没有可修的会话不算「拿不到」：照样写标记（`files=0`）。
 #[must_use]
 pub fn should_repair_arena_from_logs(flag_exists: bool, logs_root: Option<&Path>) -> bool {
     !flag_exists && logs_root.is_some()

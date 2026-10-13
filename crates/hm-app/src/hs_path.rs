@@ -543,6 +543,30 @@ pub fn resolve_hs_logs_dir(
     }
 }
 
+/// `Logs` **根**（下面是 `Hearthstone_*` 会话目录），与 `watcher::resolve_logs_dir` 同口径：
+/// `HEARTHMATE_LOGS_DIR`（`dev_override`）是目录就用它，否则安装目录下的 `Logs`；都不是目录时 `None`。
+///
+/// 一次性竞技场修复用它，不用 [`resolve_hs_logs_dir`]：后者优先取 watcher 已绑定的目录，那是**会话目录**，
+/// 在它下面列不出会话（缺陷 #2）。
+#[must_use]
+pub fn hs_logs_root_dir(
+    dev_override: Option<&str>,
+    hs_install_dir: &str,
+    is_dir: impl Fn(&std::path::Path) -> bool,
+) -> Option<std::path::PathBuf> {
+    if let Some(dev) = dev_override.map(std::path::PathBuf::from) {
+        if is_dir(&dev) {
+            return Some(dev);
+        }
+    }
+    let install = hs_install_dir.trim();
+    if install.is_empty() {
+        return None;
+    }
+    let root = std::path::Path::new(install).join("Logs");
+    is_dir(&root).then_some(root)
+}
+
 /* ---- 进程探测 ---- */
 
 /// 进程探测节拍（AR-07：独立循环，不受 `memoryReaderEnabled` 门控；旧值 8 s 且依赖跟窗）。
@@ -998,6 +1022,26 @@ G:/HearthstoneBeta\x00" as &[u8];
         assert_eq!(resolve_hs_logs_dir(None, r"C:\HS", |_| false), "");
         assert_eq!(resolve_hs_logs_dir(None, "  ", |_| true), "");
         assert_eq!(resolve_hs_logs_dir(Some("  "), "", |_| true), "");
+    }
+
+    /// 缺陷 #2：一次性竞技场修复要的是 Logs 根——开发覆盖优先、否则安装目录下的 `Logs`，
+    /// 不取 watcher 已绑定的会话目录；都不是目录时 `None`（调用方隔一会再取，不写标记）。
+    #[test]
+    fn logs_root_prefers_dev_override_then_install_logs() {
+        use std::path::{Path, PathBuf};
+        let all = |_: &Path| true;
+        assert_eq!(
+            super::hs_logs_root_dir(Some("/dev/Logs"), "/HS", all),
+            Some(PathBuf::from("/dev/Logs"))
+        );
+        // 覆盖不是目录：回落安装目录
+        assert_eq!(
+            super::hs_logs_root_dir(Some("/dev/Logs"), " /HS ", |p| !p.starts_with("/dev")),
+            Some(Path::new("/HS").join("Logs"))
+        );
+        assert_eq!(super::hs_logs_root_dir(None, "/HS", |_| false), None);
+        // 开窗时安装目录还没探测到：没有根
+        assert_eq!(super::hs_logs_root_dir(None, "  ", all), None);
     }
 
     #[test]

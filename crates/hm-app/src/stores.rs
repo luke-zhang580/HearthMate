@@ -8657,6 +8657,80 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
+    /// 缺陷 #2（A1-07）：Logs 根在、但没有可修的会话（真机 6 个会话都没有 Arena.log）时照样写 v3 标记
+    /// （`files=0`），之后不再每次启动扫描；旧实现在这条路上同样写标记，但根拿错（会话目录）或拿空时
+    /// 直接返回——这里锁住「根在就结案」。
+    #[test]
+    fn one_shot_repair_closes_out_when_no_session_has_an_arena_log() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let logs = dir.path().join("Logs");
+        std::fs::create_dir_all(logs.join("Hearthstone_2026_09_22_23_14_58")).expect("建会话目录");
+        assert!(
+            !super::repair_arena_once(&s, &logs.to_string_lossy()),
+            "没有可修的数据"
+        );
+        let flag = std::fs::read_to_string(dir.path().join("arena-repaired-v3")).expect("写了标记");
+        assert!(flag.contains("files=0"), "标记：{flag}");
+        // 空根同样结案
+        let empty_dir = tempfile::tempdir().expect("临时目录");
+        let empty = open(empty_dir.path());
+        let empty_logs = empty_dir.path().join("Logs");
+        std::fs::create_dir_all(&empty_logs).expect("建空 Logs");
+        assert!(!super::repair_arena_once(
+            &empty,
+            &empty_logs.to_string_lossy()
+        ));
+        assert!(empty_dir.path().join("arena-repaired-v3").exists());
+    }
+
+    /// 缺陷 #2（A1-07）：会话没有 Arena.log 也读 Decks.log——开局码按 Deck ID 只落到 `draft:<id>` 那一轮，
+    /// 对不上的不猜。旧实现缺 Arena.log 就整个会话跳过，存量轮次永远拿不到 deckCodes。
+    #[test]
+    fn one_shot_repair_binds_deck_codes_from_sessions_without_arena_log() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:555"), Some(1_788_053_839_771), false);
+            a.begin_run(Some("draft:556"), Some(1_788_053_853_269), false);
+            a.flush();
+        });
+        let logs = dir.path().join("Logs");
+        let session = logs.join("Hearthstone_2026_09_22_23_14_58");
+        std::fs::create_dir_all(&session).expect("建会话目录");
+        let code = deck_code(vec![(315, 2)]);
+        let stray = deck_code(vec![(316, 2)]);
+        std::fs::write(
+            session.join("Decks.log"),
+            format!(
+                "I 12:30:00.0000000 Starting Arena Game With Deck:\n\
+                 I 12:30:00.0000000 ### 竞技场\n\
+                 I 12:30:00.0000000 # Deck ID: 555\n\
+                 I 12:30:00.0000000 {code}\n\
+                 I 13:30:00.0000000 Starting Arena Game With Deck:\n\
+                 I 13:30:00.0000000 ### 竞技场\n\
+                 I 13:30:00.0000000 # Deck ID: 999\n\
+                 I 13:30:00.0000000 {stray}\n"
+            ),
+        )
+        .expect("写 Decks.log");
+        assert!(super::repair_arena_once(&s, &logs.to_string_lossy()));
+        let runs = s.with_arena(|a| a.list().to_vec());
+        let codes_of = |key: &str| {
+            runs.iter()
+                .find(|r| r.run_key.as_deref() == Some(key))
+                .and_then(|r| r.deck_codes.clone())
+        };
+        assert_eq!(
+            codes_of("draft:555"),
+            Some(vec![code]),
+            "对得上的轮次补上开局码"
+        );
+        assert_eq!(codes_of("draft:556"), None, "对不上的轮次不猜");
+        assert_eq!(runs.len(), 2, "不为对不上的码新建轮次");
+        assert!(dir.path().join("arena-repaired-v3").exists());
+    }
+
     fn deck_code(cards: Vec<(i64, i64)>) -> String {
         hm_core::deckstring::encode_deckstring(&hm_core::deckstring::DeckDefinition {
             format: 2,
