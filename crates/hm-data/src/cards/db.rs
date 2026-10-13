@@ -1791,13 +1791,24 @@ impl CardsLoadPlan {
 
     /// 线上当前 build 号：8 KB 的目录索引，一次尝试 + 短超时（**无锁**）。
     fn fetch_latest_build(&self, http: &dyn HttpClient) -> Option<i64> {
+        self.probe_latest_build(http).0
+    }
+
+    /// [`Self::fetch_latest_build`] 的完整形态：另报这次探测是否**根本没连上**（本端超时 / 传输层失败——
+    /// 断网、代理指向死端口、被阻断；服务端回了任何 HTTP 状态都不算）。
+    fn probe_latest_build(&self, http: &dyn HttpClient) -> (Option<i64>, bool) {
         let req = HttpRequest::new(
             self.sources.hsjson_latest_index_url(),
             LATEST_INDEX_MAX_BYTES,
             self.fetch_timeout.min(Duration::from_millis(8_000)),
         );
-        let body = http.fetch_bytes_limited(&req).ok()?;
-        parse_hsjson_build(&String::from_utf8_lossy(&body))
+        match http.fetch_bytes_limited(&req) {
+            Ok(body) => (parse_hsjson_build(&String::from_utf8_lossy(&body)), false),
+            Err(e) => (
+                None,
+                matches!(e, HttpError::Timeout | HttpError::Network(_)),
+            ),
+        }
     }
 
     /// 从 HearthstoneJSON 下载并裁剪为 `CardData` 列表（**无锁**）。返回卡表与它**确定**对应的 build。
@@ -2159,7 +2170,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
     force_download: bool,
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> bool {
-    let plan = db.with_db(|d| d.begin_load(locale));
+    let mut plan = db.with_db(|d| d.begin_load(locale));
 
     // IR-C-09：已按这个语言装好（Ready）时先探 build，不重读缓存、不重建索引：
     // - 线上与当前相同 / 更旧（镜像落后）/ 探测失败（离线）→ 只记 `latest_build` 返回——内存里的
@@ -2261,9 +2272,15 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
     let target = match probed {
         Some(latest) => latest,
         None => {
-            let latest = plan.fetch_latest_build(http);
+            let (latest, unreachable) = plan.probe_latest_build(http);
             if latest.is_some() {
                 db.with_db(|d| d.latest_build = latest);
+            }
+            // 真机验收 H-2（M26）：同一数据源的目录索引都没连上（断网 / 代理指向死端口 / 被阻断）时，卡表正文
+            // 大概率同样连不上——只试一次，不再按 3 次 + 退避等满；「刷新卡牌数据」尽快落到失败与短因上
+            // （旧口径断网时状态行在「正在加载卡牌数据…」停 20 s 以上）。探测有应答（含 4xx / 5xx）照旧重试
+            if unreachable {
+                plan.download_max_attempts = 1;
             }
             latest
         }
@@ -3169,6 +3186,70 @@ mod tests {
         assert_eq!(cached_build(&dir), Some(251_952));
         let cached = std::fs::read_to_string(dir.join("cards-zhCN-v6.json")).expect("缓存");
         assert!(cached.contains("NEW_1"), "落盘的也是 251952 的卡表");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 一律连不上（传输层失败），记下每次请求：看卡表正文被给了几次尝试。
+    #[derive(Debug, Default)]
+    struct DeadNet {
+        seen: Mutex<Vec<HttpRequest>>,
+    }
+
+    impl HttpClient for DeadNet {
+        fn fetch_bytes_limited(&self, req: &HttpRequest) -> Result<Vec<u8>, HttpError> {
+            self.seen.lock().expect("lock").push(req.clone());
+            Err(HttpError::Network(
+                "error sending request for url (https://api.hearthstonejson.com/v1/latest/)".into(),
+            ))
+        }
+    }
+
+    /// 真机验收 H-2（M26）：「刷新卡牌数据」（强制下载）时目录索引探测根本没连上（断网 / 代理指向死端口）——
+    /// 卡表正文只试一次，失败原文落到 `error`、保留旧库；探测有应答（404）时正文照旧按 3 次重试。
+    #[test]
+    fn forced_refresh_tries_once_when_the_source_is_unreachable() {
+        let dir = tmp_dir("dead-net");
+        let old_cards = json!([{ "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 }]);
+        seed_cache(&dir, 251_951, &old_cards);
+        let mut db = db_in(&dir);
+        // 先从缓存装好（索引 404 = 有应答但探不到 build，缓存按 mtime 算新鲜，不下载）
+        db.load(&StubHttpClient::new(), "zhCN", false);
+        assert_eq!(db.status, CardsDbStatus::Ready);
+        assert!(db.get("OLD_1").is_some());
+
+        let dead = DeadNet::default();
+        db.load(&dead, "zhCN", true);
+        let seen = dead.seen.lock().expect("lock").clone();
+        let urls: Vec<&str> = seen.iter().map(|r| r.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            vec![
+                snapshot::HSJSON_LATEST_INDEX_URL.to_string(),
+                snapshot::hsjson_cards_url("zhCN"),
+            ],
+            "先探目录索引，再取一次别名卡表"
+        );
+        assert_eq!(seen[1].max_attempts, 1, "探测没连上：正文只试一次");
+        assert_eq!(db.status, CardsDbStatus::Ready, "保留旧库");
+        assert!(db.get("OLD_1").is_some());
+        assert!(
+            db.error
+                .as_deref()
+                .is_some_and(|e| e.contains("error sending request")),
+            "{:?}",
+            db.error
+        );
+
+        // 对照：探测有应答（404）时正文照旧按配置的次数重试
+        let stub = StubHttpClient::new();
+        db.load(&stub, "zhCN", true);
+        let alias = stub
+            .last_request(&snapshot::hsjson_cards_url("zhCN"))
+            .expect("取过别名卡表");
+        assert_eq!(
+            alias.max_attempts,
+            CardsDbOptions::default().download_max_attempts
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

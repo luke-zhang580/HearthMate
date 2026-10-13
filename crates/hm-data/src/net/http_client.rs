@@ -519,7 +519,9 @@ mod reqwest_client {
     }
 
     fn map_reqwest_err(e: reqwest::Error) -> HttpError {
-        if e.is_timeout() {
+        // 建连阶段（含代理隧道 / TLS 握手）失败——包括客户端 `connect_timeout` 到点——一律算「连不上」
+        // （真机验收 H-2：代理指向死端口时短因应是「网络不可达」，不是「请求超时」）
+        if e.is_timeout() && !e.is_connect() {
             HttpError::Timeout
         } else {
             HttpError::Network(e.to_string())

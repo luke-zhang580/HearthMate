@@ -5467,8 +5467,14 @@ pub fn build_raw_http_client(
     reqwest_builder_from(&config, false).build()
 }
 
-/// 按代理口径配好 reqwest 构建器（不跟随重定向）。`report` 为真时手动 / 直连两路改写诊断摘要
-/// [`crate::system_proxy::proxy_route_report`]（取数客户端报；旁路客户端不覆盖它）。
+/// 建连（TCP + 代理隧道 + TLS 握手）的超时上限（真机验收 H-2）。此前只有每次请求的总超时：代理指向不应答的
+/// 地址 / 连接被阻断时，每次尝试都要等满总超时（卡表正文 15 s × 3 次），「刷新卡牌数据」半分钟以上没有结论。
+/// 取 8 s：与 build 探测的总超时同值，慢链路上正常的握手远不到这个数。
+#[cfg(feature = "reqwest-net")]
+pub(crate) const HTTP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// 按代理口径配好 reqwest 构建器（不跟随重定向、建连超时 [`HTTP_CONNECT_TIMEOUT`]）。`report` 为真时手动 / 直连
+/// 两路改写诊断摘要 [`crate::system_proxy::proxy_route_report`]（取数客户端报；旁路客户端不覆盖它）。
 #[cfg(feature = "reqwest-net")]
 fn reqwest_builder_from(
     config: &hm_data::net::policy::ProxyConfig,
@@ -5479,8 +5485,9 @@ fn reqwest_builder_from(
             crate::system_proxy::set_proxy_route_report(text);
         }
     };
-    let mut builder =
-        reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none());
+    let mut builder = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(HTTP_CONNECT_TIMEOUT);
     if config.mode == Some("direct") {
         builder = builder.no_proxy();
         set_report("direct".to_string());
@@ -6216,6 +6223,60 @@ mod tests {
             server.join().expect("线程"),
             Some(0x05),
             "首字节应是 SOCKS5 版本号"
+        );
+    }
+
+    /// 真机验收 H-2（M26）：代理收下连接却一直不应答（死代理 / 连接被阻断）时，到建连超时
+    /// [`super::HTTP_CONNECT_TIMEOUT`] 即失败、不等满请求的总超时；错误按「连不上」归类（状态行 / toast 的短因是
+    /// 「网络不可达」，不是「请求超时」）。
+    #[cfg(feature = "reqwest-net")]
+    #[test]
+    fn dead_proxy_fails_at_the_connect_timeout() {
+        use std::time::{Duration, Instant};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("监听");
+        let port = listener.local_addr().expect("端口").port();
+        listener.set_nonblocking(true).expect("非阻塞");
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        // 收下连接、不读不回，一直握到测试取完结果
+        let server = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut held = None;
+            while held.is_none() && Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((conn, _)) => held = Some(conn),
+                    Err(_) => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
+            let _ = done_rx.recv_timeout(Duration::from_secs(30));
+            held.is_some()
+        });
+        let settings = SettingsSnapshot {
+            proxy_mode: "manual".to_string(),
+            proxy_url: format!("http://127.0.0.1:{port}"),
+            ..SettingsSnapshot::default()
+        };
+        let http = super::build_http_client(&settings);
+        let req = hm_data::net::http_client::HttpRequest::new(
+            "https://example.invalid/",
+            1024,
+            Duration::from_secs(30),
+        );
+        let started = Instant::now();
+        let result = http.fetch_bytes_limited(&req);
+        let elapsed = started.elapsed();
+        let _ = done_tx.send(());
+        assert!(server.join().expect("线程"), "请求应先连到代理");
+        assert!(
+            matches!(
+                result,
+                Err(hm_data::net::http_client::HttpError::Network(_))
+            ),
+            "{result:?}"
+        );
+        assert!(
+            elapsed >= super::HTTP_CONNECT_TIMEOUT - Duration::from_secs(1)
+                && elapsed < Duration::from_secs(20),
+            "应在建连超时到点时失败：{elapsed:?}"
         );
     }
 

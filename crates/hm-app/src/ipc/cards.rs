@@ -27,9 +27,11 @@ use crate::ipc::validate;
 
 /// 通道 `refresh-cards`：重新拉取 / 重建卡库。成功**无返回值**（线上 `null`，TS handler 也不返回）。
 ///
-/// 副作用顺序与 TS 一致：
-/// 1. `refresh_related` 是 fire-and-forget（官网卡牌库 API，慢且可失败，完成后自己广播）；
-/// 2. 只 `await` `CardsDb::load(locale, force = true)`；
+/// 副作用顺序（基本同 TS）：
+/// 1. 只等 `CardsDb::load(locale, force = true)`；
+/// 2. `refresh_related` 是 fire-and-forget（官网卡牌库 API，慢且可失败，完成后自己广播）——真机验收 H-2 起在卡库
+///    加载**之后**才派出：它全程持 `cards_load_gate`，先派出时可能先拿到闸门，断网时卡库下载要排在它的
+///    3 次重试之后，「刷新卡牌数据」迟迟没有结论（TS 无此闸门，两者并行）；
 /// 3. 待绑定的竞技场开局码再试一轮（dbfId → cardId 现在查得到了）；
 /// 4. 重载本地 meta 并抬 `metaStatsRevision`（让 `buildState` 的记忆化失效）。
 ///
@@ -57,7 +59,13 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
     });
     let locale = hm_data::cards::CardsDb::locale_of(&lang).to_string();
 
-    // 1. 衍生卡关系：不阻塞本条命令
+    // 1. 强制重拉卡库（分段加载：下载期间读者不被挡，AR-02）
+    let http = stores.http();
+    stores.load_cards(http.as_ref(), &locale, true);
+    // 卡库整份换新 → 只读快照换新 → 推给 Tracker
+    crate::store_tasks::push_cards_snapshot(&app, &locale);
+
+    // 2. 衍生卡关系：不阻塞本条命令；卡库加载完才派出，不与它抢 `cards_load_gate`（真机验收 H-2）
     let related_stores = std::sync::Arc::clone(&stores);
     let related_app = app.clone();
     let related_file = crate::stores::user_related_file(stores.paths());
@@ -70,12 +78,6 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
             crate::bus::broadcast(&related_app);
         }
     });
-
-    // 2. 强制重拉卡库（分段加载：下载期间读者不被挡，AR-02）
-    let http = stores.http();
-    stores.load_cards(http.as_ref(), &locale, true);
-    // 卡库整份换新 → 只读快照换新 → 推给 Tracker
-    crate::store_tasks::push_cards_snapshot(&app, &locale);
 
     // 3. 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10）
     stores.retry_pending_arena_decks();
