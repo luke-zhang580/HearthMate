@@ -271,6 +271,22 @@ pub fn group_arena_matches_by_run<'a>(
     out
 }
 
+/// 单局归哪一轮：与 [`group_arena_matches_by_run`] 同一口径（开局码指纹优先、时间窗兜底，规格 D3）。
+///
+/// `runs` 须已按开始时间排好（[`sort_arena_runs_chronologically`]）；返回下标。对局回写轮次模式用它
+/// （缺陷 #2 附记 / §4.6）：只按时间窗时，W/L 按指纹归到新一轮的那一局，模式却写到时间窗算出的别的轮次。
+#[must_use]
+pub fn arena_run_index_for_match(
+    runs: &[ArenaRun],
+    m: &ArenaMatchRef<'_>,
+    fingerprint_of: Option<DeckFingerprintFn<'_>>,
+) -> Option<usize> {
+    // 时间窗 `[startTs, 下一轮 startTs)`：最后一个不晚于本局开始的轮次（同开始时刻取后者，与分组一致）
+    let window = runs.iter().rposition(|r| r.start_ts <= m.ts);
+    let by_fp = arena_run_deck_fingerprints(runs, fingerprint_of);
+    resolve_arena_run_index(m, window, &by_fp, runs, fingerprint_of)
+}
+
 /// 牌表指纹 → 用过该牌表的轮次下标（TS `arenaRunDeckFingerprints`，规格 D3）。
 fn arena_run_deck_fingerprints(
     runs: &[ArenaRun],
@@ -437,6 +453,41 @@ mod tests {
         let grouped = group_arena_matches_by_run(&runs, &matches, Some(&fp));
         assert_eq!(grouped[0].len(), 1, "指纹唯一命中应直接钉到那一轮");
         assert!(grouped[1].is_empty());
+    }
+
+    /// 缺陷 #2 附记 / §4.6：单局归轮（回写模式用）与分组逐局同口径——指纹优先、时间窗兜底、早于首轮不归。
+    #[test]
+    fn single_match_lookup_agrees_with_grouping() {
+        let runs = vec![
+            run("r0", 100, &["AAA"]),
+            run("r1", 200, &[]),
+            run("r2", 200, &[]),
+        ];
+        let fp = |code: &str| Some(format!("fp:{code}"));
+        let cases = [
+            m(50, "GT_ARENA", "WON", None),
+            m(150, "GT_ARENA", "WON", None),
+            m(250, "GT_ARENA", "WON", None),
+            m(250, "GT_ARENA", "WON", Some("AAA")),
+            m(250, "GT_ARENA", "WON", Some("BBB")),
+        ];
+        for case in &cases {
+            let grouped = group_arena_matches_by_run(&runs, std::slice::from_ref(case), Some(&fp));
+            let expected = grouped.iter().position(|g| !g.is_empty());
+            assert_eq!(
+                arena_run_index_for_match(&runs, case, Some(&fp)),
+                expected,
+                "ts {} / {:?}",
+                case.ts,
+                case.deck_code
+            );
+        }
+        assert_eq!(
+            arena_run_index_for_match(&runs, &cases[3], Some(&fp)),
+            Some(0),
+            "时间窗落在后面的轮次，开局码指纹唯一命中 r0"
+        );
+        assert_eq!(arena_run_index_for_match(&runs, &cases[0], Some(&fp)), None);
     }
 
     #[test]

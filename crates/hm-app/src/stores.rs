@@ -2487,11 +2487,20 @@ impl Stores {
                 };
             }
         };
-        // 2. 竞技场模式回写（冷启动 catchup 同样回写；setCurrentMode 按对局时间定位轮次）；
+        // 2. 竞技场模式回写（冷启动 catchup 同样回写）：按与 W/L 归轮同一口径定位轮次——开局码指纹优先、
+        //    时间窗兜底（缺陷 #2 附记 / §4.6，旧实现只按时间窗）；
         //    随后把各轮胜负固化进轮次（IR2-I-05：活动集滚动归档后旧轮次不再变成 0-0）
         let game_type = record.game_type.as_deref();
         if let Some(mode) = arena_mode_from_game_type(game_type) {
-            if self.with_arena(|a| a.set_current_mode(mode, Some(record.ts))) {
+            let m = hm_data::arena::runs::ArenaMatchRef {
+                ts: record.ts,
+                game_type,
+                result: record.result.as_str(),
+                deck_code: record.deck_code.as_deref(),
+            };
+            let fingerprint_of =
+                |code: &str| hm_core::deckstring::deck_list_fingerprint(Some(code));
+            if self.with_arena(|a| a.set_mode_for_match(mode, &m, Some(&fingerprint_of))) {
                 self.bump_arena_revision();
             }
             if self.settle_arena_run_tallies() {
@@ -2731,9 +2740,53 @@ impl Stores {
         let changed = self.with_arena(|a| a.bind_decoded_arena_deck(deck_id, code, &decoded));
         let flushed = self.flush_arena_queue_codes();
         if changed || flushed {
+            self.backfill_arena_run_modes();
             self.bump_arena_revision();
         }
         changed || flushed
+    }
+
+    /// 开局码晚于对局落库才绑上时补写轮次模式（缺陷 #2 附记 / §4.6）：冷启动追赶里战绩与 Decks.log 的
+    /// 开局码在同一份 drain 里投递，战绩先落库（当时还没有指纹可认，模式按时间窗写），开局码随后才绑上。
+    ///
+    /// 只补**模式为空、带开局码**的轮次，且归到它名下的竞技场局只有一种模式时才写（与 W/L 同一归轮口径）。
+    fn backfill_arena_run_modes(&self) -> bool {
+        use hm_data::arena::runs as runs_mod;
+        let runs = self.with_arena(|a| runs_mod::sort_arena_runs_chronologically(a.list()));
+        let pending = |r: &hm_core::types::ArenaRun| {
+            r.mode.is_none() && r.deck_codes.as_ref().is_some_and(|c| !c.is_empty())
+        };
+        if !runs.iter().any(pending) {
+            return false;
+        }
+        let records = self.arena_run_records(&runs);
+        let fills: Vec<(String, hm_core::types::ArenaMode)> = runs
+            .iter()
+            .zip(&records)
+            .filter(|(run, _)| pending(run))
+            .filter_map(|(run, rec)| {
+                let normal = rec.normal.0 + rec.normal.1 > 0;
+                let underground = rec.underground.0 + rec.underground.1 > 0;
+                let mode = match (normal, underground) {
+                    (true, false) => hm_core::types::ArenaMode::Normal,
+                    (false, true) => hm_core::types::ArenaMode::Underground,
+                    _ => return None,
+                };
+                Some((run.id.clone(), mode))
+            })
+            .collect();
+        if fills.is_empty() {
+            return false;
+        }
+        self.with_arena(|a| {
+            fills.into_iter().fold(false, |changed, (id, mode)| {
+                // 两次取锁之间界面可能刚选过模式：只补仍为空的
+                let still_empty = a.list().iter().any(|r| r.id == id && r.mode.is_none());
+                (still_empty
+                    && a.set_run_mode(&id, mode) == hm_data::arena::store::SetRunModeResult::Ok)
+                    || changed
+            })
+        })
     }
 
     /// 随包卡组模型表（`rules/deckModel.json`，IR2-I-08）；读不到按空表（备牌区照样解出，只是不知道份数）。
@@ -8792,6 +8845,85 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0]["wins"], json!(1), "第 1 轮该记这场胜：{rows:?}");
         assert_eq!(rows[1]["wins"], json!(0), "第 2 轮不该记");
+    }
+
+    /// 缺陷 #2 附记 / §4.6：落库的竞技场局按与 W/L 同一口径（开局码指纹优先）回写轮次模式。
+    /// 普通 / 地下两轮交替打：普通轮那一局时间上落在后开的地下轮窗口里，旧实现把「普通」写进地下轮、
+    /// 普通轮的模式一直空着（旧轮被污染、新轮缺模式）。
+    #[test]
+    fn arena_mode_follows_the_deck_fingerprint_not_the_time_window() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let now = hm_data::clock::system_now_ms();
+        let hour = 3_600_000;
+        let normal_code = deck_code(vec![(315, 2), (1007, 2)]);
+        let underground_code = deck_code(vec![(315, 1), (1007, 1)]);
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:1"), Some(now - 30 * hour), false);
+            a.note_queued_arena_deck_code("1", &normal_code);
+            a.begin_run(Some("draft:2"), Some(now - 20 * hour), false);
+            a.note_queued_arena_deck_code("2", &underground_code);
+        });
+        for (ts, game_type, code) in [
+            (now - 5 * hour, "GT_ARENA", &normal_code),
+            (now - 4 * hour, "GT_UNDERGROUND_ARENA", &underground_code),
+        ] {
+            let mut rec = record(ts);
+            rec["gameType"] = json!(game_type);
+            rec["deckCode"] = json!(code);
+            assert!(s.on_match(&rec, false).appended);
+        }
+        let mode_of = |key: &str| {
+            s.with_arena(|a| {
+                a.list()
+                    .iter()
+                    .find(|r| r.run_key.as_deref() == Some(key))
+                    .and_then(|r| r.mode)
+            })
+        };
+        assert_eq!(
+            mode_of("draft:1"),
+            Some(hm_core::types::ArenaMode::Normal),
+            "普通轮按指纹写上模式"
+        );
+        assert_eq!(
+            mode_of("draft:2"),
+            Some(hm_core::types::ArenaMode::Underground),
+            "地下轮不被普通局改写"
+        );
+    }
+
+    /// 缺陷 #2 附记 / §4.6：冷启动追赶里战绩先落库、Decks.log 的开局码随后才绑上（同一份 drain 的投递顺序）。
+    /// 落库那一刻既没有指纹可认、时间窗也对不上这一轮（两路日志锚定差了日期），模式没写；开局码绑上后补写。
+    #[test]
+    fn arena_mode_backfills_when_the_deck_code_binds_after_the_match() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        let now = hm_data::clock::system_now_ms();
+        let hour = 3_600_000;
+        let code = deck_code(vec![(315, 2), (1007, 2)]);
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:1000000003"), Some(now - 10 * hour), false);
+        });
+        let mut rec = record(now - 20 * hour);
+        rec["gameType"] = json!("GT_UNDERGROUND_ARENA");
+        rec["deckCode"] = json!(code);
+        assert!(s.on_match(&rec, true).appended);
+        let mode = || s.with_arena(|a| a.list().first().and_then(|r| r.mode));
+        assert_eq!(mode(), None, "落库时认不出是哪一轮");
+        assert!(s.bind_arena_queue_deck("1000000003", &code));
+        assert_eq!(
+            mode(),
+            Some(hm_core::types::ArenaMode::Underground),
+            "开局码绑上后按指纹补写模式"
+        );
+        // 已有模式（界面选过）不被补写覆盖
+        s.with_arena(|a| {
+            let id = a.list()[0].id.clone();
+            a.set_run_mode(&id, hm_core::types::ArenaMode::Normal);
+        });
+        s.bind_arena_queue_deck("1000000003", &code);
+        assert_eq!(mode(), Some(hm_core::types::ArenaMode::Normal));
     }
 
     /// IR2-I-05：竞技场轮次胜负在落库时固化进轮次；活动集滚动归档（2000 局上限）之后，

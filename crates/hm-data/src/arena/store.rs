@@ -1158,6 +1158,27 @@ impl ArenaStore {
         true
     }
 
+    /// 落库的竞技场局回写轮次模式，按与 W/L 归轮**同一口径**定位轮次
+    /// （[`super::runs::arena_run_index_for_match`]：开局码指纹优先、时间窗兜底，规格 D3）。
+    ///
+    /// 缺陷 #2 附记 / §4.6：旧路径（[`Self::set_current_mode`] 带 `match_ts`）只按时间窗——普通 / 地下两轮
+    /// 交替打、或两路日志锚定差了日期时，这一局在 W/L 里按指纹归到新一轮，模式却写进了时间窗算出的别的轮次：
+    /// 新一轮的模式一直空着，旧轮被改成另一个模式（W/L 随之按错的模式分账）。
+    pub fn set_mode_for_match(
+        &mut self,
+        mode: ArenaMode,
+        m: &super::runs::ArenaMatchRef<'_>,
+        fingerprint_of: Option<super::runs::DeckFingerprintFn<'_>>,
+    ) -> bool {
+        let ordered = super::runs::sort_arena_runs_chronologically(&self.runs);
+        let Some(index) = super::runs::arena_run_index_for_match(&ordered, m, fingerprint_of)
+        else {
+            return false;
+        };
+        let id = ordered[index].id.clone();
+        self.set_run_mode(&id, mode) == SetRunModeResult::Ok
+    }
+
     /// UI 显式选择轮次模式；以 run id 定位，避免异步点击误改后来新建的轮次（TS `setRunMode`）。
     pub fn set_run_mode(&mut self, run_id: &str, mode: ArenaMode) -> SetRunModeResult {
         let Some(index) = self.runs.iter().position(|item| item.id == run_id) else {
