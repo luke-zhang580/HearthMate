@@ -238,3 +238,52 @@ fn hero_event_carries_the_hero_class_tag() {
         ]
     );
 }
+
+/// wp17 I-1：天梯局 DebugPrintGame 只打印本地一人的 BattleTag（对手 `UNKNOWN HUMAN PLAYER`），
+/// 对手名字是调度期 `TAG_CHANGE` 引用时认领的。认领之后调度期再揭示一张对手牌库牌（开局效果等）
+/// 不是「双名局」的反证：旧口径把认领也数成双名，判冲突、整局不记且结果按对手给。
+#[test]
+fn ranked_mulligan_reveal_of_opponent_card_keeps_the_record() {
+    let meta_ranked: &[&str] = &[
+        "D 10:00:00.0000000 GameState.DebugPrintGame() - GameType=GT_RANKED",
+        "D 10:00:00.0000000 GameState.DebugPrintGame() - FormatType=FT_WILD",
+    ];
+    let names_ranked: &[&str] = &[
+        "D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=1, PlayerName=UNKNOWN HUMAN PLAYER",
+        "D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=2, PlayerName=Bob#222",
+    ];
+    let mulligan_opp: &[&str] = &[
+        MULLIGAN,
+        // 对手 BattleTag 首次出现：认领 1 号位
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=Alice#111 tag=MULLIGAN_STATE value=INPUT",
+        // 调度期揭示对手牌库里的一张牌（开局效果）
+        "D 10:00:02.0000000 GameState.DebugPrintPower() - SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=GIL_826",
+        "D 10:00:02.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+    ];
+    // 2026 真实行序（揭示先于名字）与名字先到的旧行序都要能记
+    for parts in [
+        [
+            HEAD,
+            REVEAL_P2,
+            meta_ranked,
+            names_ranked,
+            mulligan_opp,
+            TAIL,
+        ],
+        [
+            HEAD,
+            meta_ranked,
+            names_ranked,
+            REVEAL_P2,
+            mulligan_opp,
+            TAIL,
+        ],
+    ] {
+        let events = run(&parts);
+        assert_eq!(local_player(&events), 2);
+        let (result, my_name, local_resolved) = game_over(&events);
+        assert_eq!(result, "WON", "胜负按本地（Bob）给，不按被揭示的对手");
+        assert_eq!(my_name.as_deref(), Some("Bob#222"));
+        assert!(local_resolved, "对手名字是认领来的，不是双名局：照常记战绩");
+    }
+}

@@ -503,6 +503,13 @@ pub struct PowerLogParser {
     /// 双方 BattleTag 同批打印（好友局 / 观战）时按「先被命名」暂定本地玩家；调度期只有本地手牌会被
     /// `SHOW_ENTITY` 揭示，若揭示的是另一方即冲突：记下证据 pid，`gameOver` 按证据方给结果且不记战绩。
     local_conflict_pid: i64,
+    /// 本局 `DebugPrintGame` 打印出真名（非 `UNKNOWN HUMAN PLAYER`）的玩家行数。
+    ///
+    /// 「双名局」交叉校验只认这里（wp17 I-1）：天梯 / 休闲 / 竞技场只打印本地一人的 BattleTag，
+    /// 对手的名字是调度期 `TAG_CHANGE` 引用时认领来的（`claim_unnamed_opponent`），不是「先被
+    /// 命名者暂定为本地」的那种双名。旧口径按已命名的玩家槽数、认领也算进去：天梯局里
+    /// 对手认领之后调度期再揭示一张对手的手牌 / 牌库牌（开局效果等）就判冲突，整局静默不记。
+    printed_names: u32,
     /// 本局由重连快照合成（未见 `CREATE_GAME`），战绩不可信。
     synthesized_start: bool,
     /// synthesized 初始 `FULL_ENTITY` 枚举；首个真实 POWER/PLAY/TRIGGER 块开始后关闭。
@@ -1773,6 +1780,7 @@ impl PowerLogParser {
                 }
             }
             if named {
+                self.printed_names = self.printed_names.saturating_add(1);
                 self.emit(PowerEvent::PlayerName {
                     player_id: pid,
                     name,
@@ -1851,10 +1859,6 @@ impl PowerLogParser {
         }
     }
 
-    fn named_player_count(&self) -> usize {
-        self.players.values().filter(|p| p.name.is_some()).count()
-    }
-
     /// 开局 / 调度阶段手牌 / 牌库揭示只发生在本地玩家身上。
     fn note_setup_reveal(&mut self, controller: i64, zone: &str) {
         if controller == 0 || (zone != "HAND" && zone != "DECK") {
@@ -1869,10 +1873,13 @@ impl PowerLogParser {
             self.set_local_player(controller, false);
             return;
         }
+        // 只有 DebugPrintGame 同批打印了双方真名（好友局 / 观战）时「先被命名者」才是暂定的；
+        // 对手名字是调度期认领来的（天梯 / 休闲 / 竞技场）不算双名：本地已由唯一打印的 BattleTag
+        // 确认，调度期对手的牌被揭示（开局效果等）不是反证（wp17 I-1）
         if controller != self.local_player_id
             && self.local_via_names
             && self.local_conflict_pid == 0
-            && self.named_player_count() >= 2
+            && self.printed_names >= 2
             && !self.is_bg()
         {
             self.local_conflict_pid = controller;
@@ -3140,6 +3147,7 @@ impl PowerLogParser {
         self.game_over_emitted = false;
         self.local_via_names = false;
         self.local_conflict_pid = 0;
+        self.printed_names = 0;
         self.synthesized_start = false;
         self.synthesized_snapshot_active = false;
         self.pending_create_game = None;
