@@ -91,6 +91,9 @@ const UNKNOWN_PLAYER: &str = "UNKNOWN HUMAN PLAYER";
 /// 单局内 `handle_line` 吞掉的异常达到该数即视为摄入故障，经 `parse_error_report` 透出到状态页。
 pub const PARSE_ERROR_ALERT_THRESHOLD: u32 = 10;
 
+/// 「本局不记战绩」诊断待取条数上限（宿主每批取走；没人取时只留最近几局，防无界增长）。
+const UNRECORDED_NOTES_MAX: usize = 8;
+
 /// `handle_power` 里按前缀分流的结构行：前缀命中而内层正则失配 = 行格式变了（B1-13）。
 const STRUCTURAL_POWER_PREFIXES: [&str; 11] = [
     "tag=",
@@ -512,6 +515,13 @@ pub struct PowerLogParser {
     printed_names: u32,
     /// 本局由重连快照合成（未见 `CREATE_GAME`），战绩不可信。
     synthesized_start: bool,
+    /// 本局经客户端内重连快照接续（`CREATE_GAME` 定夺为 reconnect）。只供不记战绩诊断用。
+    resumed_from_snapshot: bool,
+    /// 「本局不记战绩」诊断（wp17 I-1）：[`PowerLogParser::emit_game_over`] 判
+    /// `localResolved=false` 时记一条原因，宿主经 [`PowerLogParser::take_unrecorded_notes`]
+    /// 取走写日志。每局至多一条（`game_over_emitted` 守着），有界（[`UNRECORDED_NOTES_MAX`]）；
+    /// 只含原因与模式 / 回合 / 时刻，不含玩家名等个人信息。不随局清零。
+    unrecorded_notes: Vec<String>,
     /// synthesized 初始 `FULL_ENTITY` 枚举；首个真实 POWER/PLAY/TRIGGER 块开始后关闭。
     synthesized_snapshot_active: bool,
     /// 对局中重打的 `CREATE_GAME`（客户端内断线重连，L2）。
@@ -895,6 +905,7 @@ impl PowerLogParser {
         self.reset_game();
         self.running = true;
         self.synthesized_snapshot_active = reconnect;
+        self.resumed_from_snapshot = reconnect;
         self.emit(PowerEvent::GameStart {
             synthesized: None,
             reconnect: if reconnect { Some(true) } else { None },
@@ -3098,6 +3109,9 @@ impl PowerLogParser {
             && !self.spectating
             && !self.catchup_guard
             && !self.synthesized_start;
+        if !local_resolved {
+            self.note_unrecorded(log_time);
+        }
         let spectated = if self.spectating || self.catchup_guard {
             Some(true)
         } else {
@@ -3112,6 +3126,51 @@ impl PowerLogParser {
             log_time: log_time.filter(|s| !s.is_empty()).map(str::to_owned),
             spectated,
         });
+    }
+
+    /// 记一条「本局不记战绩」的原因（与上面 `local_resolved` 的各项一一对应，可同时成立，全列）。
+    /// 附模式、回合、DebugPrintGame 真名数、是否经重连快照接续、终局时刻，供真机日志定位。
+    fn note_unrecorded(&mut self, log_time: Option<&str>) {
+        let mut why: Vec<&str> = Vec::new();
+        if self.local_player_id <= 0 {
+            why.push("未识别本地玩家");
+        } else if !self.local_via_names {
+            why.push("本地玩家仅由调度期揭示弱启发认定（未经玩家名确认）");
+        }
+        if self.local_conflict_pid != 0 {
+            why.push("双名局交叉校验冲突");
+        }
+        if self.spectating {
+            why.push("观战");
+        }
+        if self.catchup_guard {
+            why.push("追赶观战守卫未撤");
+        }
+        if self.synthesized_start {
+            why.push("重连快照合成局（未见 CREATE_GAME）");
+        }
+        if self.unrecorded_notes.len() >= UNRECORDED_NOTES_MAX {
+            self.unrecorded_notes.remove(0);
+        }
+        self.unrecorded_notes.push(format!(
+            "{}；模式={}，回合={}，真名数={}{}，终局时刻={}",
+            why.join("、"),
+            self.meta.game_type.as_deref().unwrap_or("?"),
+            self.last_turn,
+            self.printed_names,
+            if self.resumed_from_snapshot {
+                "，经重连快照接续"
+            } else {
+                ""
+            },
+            log_time.filter(|s| !s.is_empty()).unwrap_or("?"),
+        ));
+    }
+
+    /// 取走「本局不记战绩」诊断（见 `unrecorded_notes`）。hm-core 不依赖日志框架，由宿主
+    /// 在解析器锁外写日志；不取也只留最近 [`UNRECORDED_NOTES_MAX`] 条。
+    pub fn take_unrecorded_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.unrecorded_notes)
     }
 
     /* -------------------------------------------------- 局内状态复位 */
@@ -3149,6 +3208,7 @@ impl PowerLogParser {
         self.local_conflict_pid = 0;
         self.printed_names = 0;
         self.synthesized_start = false;
+        self.resumed_from_snapshot = false;
         self.synthesized_snapshot_active = false;
         self.pending_create_game = None;
         self.pending_joust_infos = 0;
@@ -3543,6 +3603,42 @@ mod tests {
     fn feed_owned(p: &mut PowerLogParser, lines: &[String]) -> Vec<PowerEvent> {
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         feed(p, &refs)
+    }
+
+    /// wp17 I-1：不记战绩的局留一条诊断（原因 + 模式 / 回合 / 时刻），不含玩家名；记战绩的局
+    /// 不留；每局至多一条、取走即清；没人取时只留最近 `UNRECORDED_NOTES_MAX` 条。
+    #[test]
+    fn unrecorded_game_leaves_one_diagnostic_note_without_names() {
+        let mut p = PowerLogParser::new();
+        let first = feed_owned(&mut p, &named_local_game("10:00:00.0000000"));
+        assert_eq!(game_over_gate(&first), Some((true, None)));
+        assert!(p.take_unrecorded_notes().is_empty(), "记战绩的局不留诊断");
+        p.reset();
+        feed(
+            &mut p,
+            &["D 10:09:59.0000000 ================== Begin Spectating 1st player =================="],
+        );
+        feed_owned(&mut p, &named_local_game("10:10:00.0000000"));
+        let notes = p.take_unrecorded_notes();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].starts_with("观战；"), "{notes:?}");
+        assert!(notes[0].contains("模式=GT_VS_FRIEND"), "{notes:?}");
+        assert!(notes[0].contains("终局时刻=10:10:00"), "{notes:?}");
+        assert!(!notes[0].contains("Friend"), "诊断不得含玩家名：{notes:?}");
+        assert!(p.take_unrecorded_notes().is_empty(), "取走即清");
+        // 追赶守卫与观战分开写（门禁同为「观战」，来源不同）
+        let mut q = PowerLogParser::new();
+        q.set_catchup_guard(true);
+        feed_owned(&mut q, &named_local_game("11:00:00.0000000"));
+        let guarded = q.take_unrecorded_notes();
+        assert_eq!(guarded.len(), 1, "{guarded:?}");
+        assert!(guarded[0].starts_with("追赶观战守卫未撤；"), "{guarded:?}");
+        // 有界：不取也只留最近几条
+        for i in 0..(super::UNRECORDED_NOTES_MAX + 3) {
+            q.reset();
+            feed_owned(&mut q, &named_local_game(&format!("12:{i:02}:00.0000000")));
+        }
+        assert_eq!(q.take_unrecorded_notes().len(), super::UNRECORDED_NOTES_MAX);
     }
 
     /// B1-02：连看同一好友两局。首局前 `Begin Spectating 1st player`，局间

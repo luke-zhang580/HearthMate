@@ -393,6 +393,11 @@ pub struct Tracker {
     pub catchup_active: bool,
     pub game_start_wall: i64,
     match_recorded: bool,
+    /// 「本局不记战绩」诊断中 Tracker 这一侧的原因（wp17 I-1）：解析器已判 `localResolved` 但仍不
+    /// 落库（模式不记战绩 / 追赶缺 sourceKey）。解析器那一侧的原因由
+    /// [`crate::log::power::PowerLogParser::take_unrecorded_notes`] 给，两边互斥，每局至多一条。
+    /// 宿主经 [`Tracker::take_unrecorded_notes`] 取走写日志；有界（见 `UNRECORDED_NOTES_MAX`）。
+    unrecorded_notes: Vec<String>,
     /// 已被对局消费掉的排队/编辑卡组 seq（乱斗守卫用）。**有意不随 `reset_session` 清零**。
     pub used_queue_seq: i64,
     /// 本轮追赶开始时的 `used_queue_seq`（[`Tracker::restart_power_catchup`] 回滚用）。
@@ -471,6 +476,7 @@ impl Tracker {
             catchup_active: false,
             game_start_wall: 0,
             match_recorded: false,
+            unrecorded_notes: Vec::new(),
             used_queue_seq: 0,
             catchup_used_queue_seq_base: 0,
             post_game_clear_ms: 10_000,
@@ -1187,12 +1193,13 @@ impl Tracker {
             self.used_queue_seq = self.used_queue_seq.max(consumed.seq);
         }
         // 战绩纯度门禁
-        let recordable =
-            *local_resolved && !is_unrecorded_game_type(self.cs.meta.game_type.as_deref());
-        if (!self.catchup || self.cs.match_source_key.is_some())
-            && !self.match_recorded
-            && recordable
-        {
+        let unrecorded_type = is_unrecorded_game_type(self.cs.meta.game_type.as_deref());
+        let recordable = *local_resolved && !unrecorded_type;
+        let source_ok = !self.catchup || self.cs.match_source_key.is_some();
+        if *local_resolved && !self.match_recorded && (unrecorded_type || !source_ok) {
+            self.note_unrecorded(unrecorded_type, source_ok, log_time.as_deref());
+        }
+        if source_ok && !self.match_recorded && recordable {
             let mut end_ts = self.log_timestamp(log_time.as_deref());
             if let (Some(end), Some(start)) = (end_ts, self.game_start_log_ts) {
                 if end < start {
@@ -1222,6 +1229,33 @@ impl Tracker {
             (self.on_match)(record, catchup);
             self.match_recorded = true;
         }
+    }
+
+    /// 记一条 Tracker 侧的「本局不记战绩」原因（见 `unrecorded_notes`；不含玩家名）。
+    fn note_unrecorded(&mut self, unrecorded_type: bool, source_ok: bool, log_time: Option<&str>) {
+        const UNRECORDED_NOTES_MAX: usize = 8;
+        let mut why: Vec<&str> = Vec::new();
+        if unrecorded_type {
+            why.push("模式不记战绩");
+        }
+        if !source_ok {
+            why.push("追赶缺 sourceKey（会话目录名或开局时刻缺失）");
+        }
+        if self.unrecorded_notes.len() >= UNRECORDED_NOTES_MAX {
+            self.unrecorded_notes.remove(0);
+        }
+        self.unrecorded_notes.push(format!(
+            "{}；模式={}，追赶={}，终局时刻={}",
+            why.join("、"),
+            self.cs.meta.game_type.as_deref().unwrap_or("?"),
+            self.catchup,
+            log_time.filter(|s| !s.is_empty()).unwrap_or("?"),
+        ));
+    }
+
+    /// 取走 Tracker 侧的「本局不记战绩」诊断（宿主写日志；hm-core 不依赖日志框架）。
+    pub fn take_unrecorded_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.unrecorded_notes)
     }
 
     /// 事件 → 构筑会话（TS `handleGameEvent` → `CsOps.handleGameEvent`）。
