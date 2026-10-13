@@ -387,3 +387,30 @@ fn d1_13_low_sample_not_faded_and_no_hardcoded_cjk_content() {
         "hm-ui 留牌格没有头行",
     );
 }
+
+/// O-8（验收 §2.2 G）：行 hover 的 1px 内描边不得盖掉协同高亮三档。`.row[data-card-id]:hover` 与
+/// `[data-card-id].synergy-src.synergy-locked` 同特异性且写在后面：指针停在刚点开钉住的来源行上时，来源行只剩 1px、
+/// 没有外发光，比「受影响 + 钉住」那档（1px + 外光）还弱。凡是会落到卡牌行上的 hover 描边规则都要避开三档。
+#[test]
+fn o_8_row_hover_outline_skips_synergy_rows() {
+    let css = strip_block_comments(&read(OVERLAY), "");
+    let mut seen = 0;
+    for (selectors, body) in flat_rules(&css) {
+        if !body.contains("box-shadow") {
+            continue;
+        }
+        for sel in selectors.split(',').map(str::trim) {
+            if !(sel.contains(":hover")
+                && (sel.contains("[data-card-id]") || sel.contains(".secret-row")))
+            {
+                continue;
+            }
+            seen += 1;
+            assert!(
+                sel.contains(":not(.synergy):not(.synergy-src):not(.synergy-locked)"),
+                "overlay.css 的 {sel} 会盖掉协同高亮三档（O-8）"
+            );
+        }
+    }
+    assert!(seen >= 2, "卡牌行 hover 描边规则不见了（命中 {seen} 条）");
+}

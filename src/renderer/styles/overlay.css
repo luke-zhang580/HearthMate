@@ -520,8 +520,9 @@ body.solo-panel .resize-grip {
   cursor: pointer;
 }
 
-/* 焦点 / hover 走通道 ⑤：1px inset 外框，不用 outline（不改布局、不与左缘线叠成双框） */
-.row.secret-row:hover {
+/* 焦点 / hover 走通道 ⑤：1px inset 外框，不用 outline（不改布局、不与左缘线叠成双框）；
+   协同高亮三档的行不吃 hover 描边（O-8，理由见下方 .row[data-card-id]:hover） */
+.row.secret-row:hover:not(.synergy):not(.synergy-src):not(.synergy-locked) {
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
 }
 
@@ -545,7 +546,7 @@ body.solo-panel .resize-grip {
 }
 
 /* 已确认奥秘：左缘 2px ok 线（通道 ① 唯一例外，恒带 i-ok-f），hover 不再叠第二道框 */
-.row.secret-row.secret-known:hover {
+.row.secret-row.secret-known:hover:not(.synergy):not(.synergy-src):not(.synergy-locked) {
   box-shadow: inset 2px 0 0 var(--hm-ok);
 }
 
@@ -631,8 +632,10 @@ body.solo-panel .resize-grip {
   padding-top: calc(4px * var(--body-zoom, 1));
 }
 
-/* 行 hover（非锁定）走通道 ⑤：1px inset accent 外框（tokens.css `.row:hover` 已给底色） */
-.row[data-card-id]:hover {
+/* 行 hover（非锁定）走通道 ⑤：1px inset accent 外框（tokens.css `.row:hover` 已给底色）。
+   O-8：协同高亮三档的行不吃 hover 描边——本条与 `[data-card-id].synergy-src.synergy-locked` 同特异性且写在后面，
+   指针停在刚点开钉住的来源行上时会把它的 2px 描边 + 外发光盖成 1px，三档颠倒 */
+.row[data-card-id]:hover:not(.synergy):not(.synergy-src):not(.synergy-locked) {
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
 }
 
