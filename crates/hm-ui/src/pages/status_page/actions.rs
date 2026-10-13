@@ -11,7 +11,7 @@ use hm_contract::ipc::{
     DiagnosticsExportReply, IpcApplied, IpcOpenResult, IpcReply, PickHsInstallDirReply,
     RecheckLogConfigReply, SetUiModeReply, SetUiModeRequest, UiModeSource,
 };
-use hm_contract::types::{StatusActionKind, StatusActionVM, StatusPageRowVM, StatusTone};
+use hm_contract::types::{StatusActionKind, StatusActionVM, StatusPageRowVM, StatusTone, UiText};
 use js_sys::{Array, Promise, Reflect};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -23,7 +23,7 @@ use super::about::open_about;
 use crate::app::AppCtx;
 use crate::bridge::{self, BridgeError};
 use crate::feedback::{toast, ToastKind};
-use crate::i18n::Tr;
+use crate::i18n::{I18n, Tr};
 use crate::pages::{go_settings, lang_or_default};
 use crate::ui_text;
 use crate::value_de::ObjDe;
@@ -255,7 +255,7 @@ pub(crate) fn action_button(
 
 /* ───────────────────────── 结论条常驻按钮 ───────────────────────── */
 
-/// 「刷新卡牌数据」（TS `runRefreshCards`）：`#btn-refresh-cards` 转圈；桥拒绝时 err toast。
+/// 「刷新卡牌数据」（TS `runRefreshCards`）：`#btn-refresh-cards` 转圈；本次下载失败 / 桥拒绝时 err toast。
 pub(crate) fn refresh_cards(env: Env) {
     let busy = env.refresh_busy;
     if busy.get_untracked() {
@@ -268,11 +268,17 @@ pub(crate) fn refresh_cards(env: Env) {
         busy.set(false);
         let short = match res {
             Ok(IpcReply::Data(())) => return,
-            // r13 b2-09：本次强制下载失败时宿主回失败信封（带短因 `IpcResult.reason`）。TS 在 Tauri 下收到的是 resolve、
-            // 不弹提示，失败只由状态行（宿主 `cardsDb.error` → `user_err` 短因）显示——这里同 TS 只落日志不 toast
-            // （编排者 r13 裁定：主窗切换保持可见行为对等；短因字段留在信封里备用）
+            // r13 b2-09：本次强制下载失败时宿主回失败信封（带短因 `IpcResult.reason`）。r13 曾同 TS 只落日志不 toast；
+            // 真机验收 M26（用户 10-08 裁定：显示宿主给的短因）起弹「卡牌数据加载失败：短因」，通用短因换 toast 措辞
+            // （不带「悬停查看详情」，见 [`ui_text::failed_why_text`]）
             Ok(IpcReply::Failed(failed)) => {
                 report_refused(REFRESH_CARDS, failed.error.as_deref());
+                let text = refresh_failed_text(&tr.now(), failed.reason.as_deref(), |reason| {
+                    ui_text::render(tr, reason, "")
+                });
+                if let Some(text) = text {
+                    toast(ToastKind::Err, text);
+                }
                 return;
             }
             // 桥拒绝（TS `userErr(errorText(err))`）：拒绝原文不经宿主，渲染层不复刻正则——原文为空时同 TS 写空，
@@ -289,6 +295,23 @@ pub(crate) fn refresh_cards(env: Env) {
             ),
         );
     });
+}
+
+/// 「刷新卡牌数据」本次下载失败的 toast 正文（真机验收 M26）：宿主短因拼进 `cards.error{err}`，通用短因换 toast 措辞；
+/// 没带短因的失败信封（窗口无权调用等）不弹，回 `None`。
+fn refresh_failed_text(
+    dict: &I18n,
+    reason: Option<&UiText>,
+    render: impl FnOnce(&UiText) -> String,
+) -> Option<String> {
+    let reason = reason?;
+    Some(ui_text::failed_why_text(
+        dict,
+        "cards.error",
+        Some(reason),
+        render,
+        String::new,
+    ))
 }
 
 /// 「导出诊断包」（TS `runExportDiagnostics`）：成功给出落地目录；取消不提示。
@@ -615,6 +638,40 @@ mod tests {
             | Dispatch::OpenAbout
             | Dispatch::TogglePreview => None,
         }
+    }
+
+    /// 真机验收 M26：「刷新卡牌数据」本次下载失败弹「卡牌数据加载失败：短因」——短因照宿主给的渲染，通用短因换 toast
+    /// 措辞（不带「悬停查看详情」）；没带短因的失败信封不弹。
+    #[test]
+    fn refresh_failure_toast_carries_the_host_reason() {
+        let dict = I18n::new(
+            "en-US".to_owned(),
+            [
+                ("err.kind.otherToast", "details in log"),
+                ("cards.error", "Failed to load card data: {err}"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        );
+        assert_eq!(
+            refresh_failed_text(&dict, Some(&UiText::key("err.kind.net")), |_| {
+                "network unreachable".to_owned()
+            })
+            .as_deref(),
+            Some("Failed to load card data: network unreachable")
+        );
+        assert_eq!(
+            refresh_failed_text(&dict, Some(&UiText::key("err.kind.other")), |_| {
+                unreachable!("通用短因不走渲染")
+            })
+            .as_deref(),
+            Some("Failed to load card data: details in log")
+        );
+        assert_eq!(
+            refresh_failed_text(&dict, None, |_| unreachable!("没有短因不渲染")),
+            None
+        );
     }
 
     /// 14 种 `StatusActionKind` 逐一落到 TS `KvAct.run` 调的那条命令（宿主报告 §1.3 对照表；命令名是通道名，
