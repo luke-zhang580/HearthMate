@@ -2154,3 +2154,34 @@ fn gate_issues_are_the_dark_base_errors_on_the_wire() {
         SkinIssueCode::TooLarge
     );
 }
+
+/// wp17 真机 U-3（冒烟 W-U3）：普通模式「外观」改过强调色，`derive_simple` 把 `accent.hover` / `accent.text`
+/// 置空交给派生；这份皮肤序列化后要能原样通过高级层校验——旧口径把空串判成非法颜色，专家模式「另存为预设」
+/// 弹「accent.hover 不是合法颜色」、预设存不进去，导出再导入同样被拦。`status.info` 空串（跟随强调色）同理。
+/// 非空的非法颜色照旧报错。
+#[test]
+fn derived_empty_colors_survive_advanced_validation() {
+    let skin = derive_simple(&accent("#e0a13a"), false);
+    assert!(
+        skin.accent.hover.is_blank() && skin.accent.text.is_blank(),
+        "简单层改强调色后 hover / text 交给派生"
+    );
+    let text = serde_json::to_string(&skin).expect("序列化");
+    let v = validate_skin_str(&text, &default_skin());
+    assert!(v.ok, "派生空串不是非法颜色：{:?}", v.errors);
+    assert!(
+        v.skin.accent.hover.is_blank() && v.skin.accent.text.is_blank(),
+        "空串原样保留"
+    );
+
+    let mut raw: Value = serde_json::from_str(&text).expect("解析");
+    raw["status"]["info"] = json!("");
+    let v = validate(raw.clone());
+    assert!(v.ok, "status.info 空串 = 跟随强调色：{:?}", v.errors);
+    raw["accent"]["hover"] = json!("not-a-color");
+    let v = validate(raw);
+    assert!(
+        has_code(&v.errors, SkinIssueCode::BadColor),
+        "非空的非法颜色照旧报错"
+    );
+}

@@ -113,6 +113,17 @@ impl Checked {
         SkinColor::from_raw(raw)
     }
 
+    /// 允许写空串的颜色字段（契约：`accent.hover` / `accent.text` 空串 = 交给派生，`status.info` 空串 = 跟随强调色）。
+    /// 空串原样保留、不进 `errors`；其余同 [`Self::color`]。普通模式「外观」改强调色时会把 hover / text 置空
+    /// （`simple.rs`），旧口径把这份皮肤自己判成非法：专家模式「另存为预设」、导出再导入都被拦下
+    /// （wp17 真机 U-3，冒烟 W-U3 实测；TS 版同样如此）。
+    fn derivable_color(&mut self, raw: Option<&Value>, path: &str) -> Option<SkinColor> {
+        if raw.and_then(Value::as_str) == Some("") {
+            return Some(SkinColor::single(""));
+        }
+        self.color(raw, path)
+    }
+
     /// `"r g b"` 三元组字段（写了就必须合法，否则进 `errors`）。
     fn triple(&mut self, raw: Option<&Value>, path: &str) -> Option<String> {
         let raw = raw?;
@@ -223,10 +234,10 @@ impl Checked {
         if let Some(c) = self.color(accent.get("color"), "accent.color") {
             self.skin.accent.color = c;
         }
-        if let Some(c) = self.color(accent.get("hover"), "accent.hover") {
+        if let Some(c) = self.derivable_color(accent.get("hover"), "accent.hover") {
             self.skin.accent.hover = c;
         }
-        if let Some(c) = self.color(accent.get("text"), "accent.text") {
+        if let Some(c) = self.derivable_color(accent.get("text"), "accent.text") {
             self.skin.accent.text = c;
         }
         if let Some(n) = num_field(accent, "softPct", 4.0, 40.0) {
@@ -248,7 +259,7 @@ impl Checked {
         if let Some(c) = self.color(status.get("err"), "status.err") {
             self.skin.status.err = c;
         }
-        if let Some(c) = self.color(status.get("info"), "status.info") {
+        if let Some(c) = self.derivable_color(status.get("info"), "status.info") {
             self.skin.status.info = c;
         }
         if let Some(c) = self.color(status.get("sample"), "status.sample") {
