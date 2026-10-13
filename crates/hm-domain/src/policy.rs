@@ -1223,8 +1223,12 @@ pub struct WindowRecovery {
     storm_logged: bool,
     /// 主窗渲染进程失败后的 reload 闸门（IR2-D-01：与补建同一套防抖 / 60 s 至多 5 次）
     main_reload_gate: LostWindowRebuildGate,
-    /// 主窗崩溃风暴只告警一次（弹框 + error 日志）
+    /// 主窗崩溃风暴只告警一次（弹框 + error 日志）；浏览器进程反复退出（不再自动重启）共用这一位
     main_storm_announced: bool,
+    /// 本进程已因 WebView2 浏览器进程退出要求过整应用重启（IR2-D-01 ②）：其余 webview 随后各报一次，只算同一次
+    browser_restart_requested: bool,
+    /// 上一个进程因浏览器进程退出而自动重启的时刻（墙钟毫秒，宿主经环境变量交下来）
+    prior_browser_restart_ms: Option<i64>,
 }
 
 /// 补建闸门拒绝时的理由（日志用）。
@@ -1360,7 +1364,35 @@ impl WindowRecovery {
     pub fn fire_main_reload(&mut self) {
         self.main_reload_gate.fire();
     }
+
+    /// 记下上一个进程因浏览器进程退出而自动重启的时刻（IR2-D-01 ②；宿主从继承的环境变量读出，没有为 `None`）。
+    pub fn set_prior_browser_restart(&mut self, at_ms: Option<i64>) {
+        self.prior_browser_restart_ms = at_ms;
+    }
+
+    /// WebView2 浏览器进程退出（IR2-D-01 ②）：主窗、悬浮层、各面板共用的 WebView2 环境已失效，reload 必然失败
+    /// （真机 `0x8007139F`），只能整应用重启一次。每扇 webview 各报一次，只有第一次要求重启；上一个进程因同一原因
+    /// 重启后不到 [`BROWSER_RESTART_COOLDOWN_MS`] 又退出 → 不再重启（免得无限重启），告警一次。
+    pub fn on_browser_process_exited(&mut self, now_ms: i64) -> RenderFailurePlan {
+        if self.browser_restart_requested {
+            return RenderFailurePlan::AlreadyPending;
+        }
+        let recent = self.prior_browser_restart_ms.is_some_and(|at| {
+            let since = now_ms.saturating_sub(at);
+            (0..BROWSER_RESTART_COOLDOWN_MS).contains(&since)
+        });
+        if recent {
+            return RenderFailurePlan::Storm {
+                announce: !std::mem::replace(&mut self.main_storm_announced, true),
+            };
+        }
+        self.browser_restart_requested = true;
+        RenderFailurePlan::RestartApp
+    }
 }
+
+/// 浏览器进程退出后自动重启的冷却（IR2-D-01 ②）：上一个进程因此重启后这么久之内又退出，就不再自动重启。
+pub const BROWSER_RESTART_COOLDOWN_MS: i64 = 60_000;
 
 /* ─────────────────────── WebView2 渲染进程失败（IR2-D-01） ─────────────────────── */
 
@@ -1446,8 +1478,12 @@ pub enum RenderFailurePlan {
     Rebuild(LostWindow),
     /// 主窗 reload 已经排上了
     AlreadyPending,
-    /// 主窗崩溃风暴：不再 reload；`announce` 为真时告警一次（error 日志 + 原生错误框）
+    /// 主窗崩溃风暴：不再 reload；`announce` 为真时告警一次（error 日志 + 原生错误框）。
+    /// 浏览器进程在自动重启后的冷却期内又退出，同样落到这里（不再重启）
     Storm { announce: bool },
+    /// WebView2 浏览器进程退出（IR2-D-01 ②）：环境已失效，reload / 原地补建都救不回来——整应用重启一次
+    /// （主窗、悬浮层、面板一并重建）。同一进程里只给一次，其余 webview 的同一事件得 [`Self::AlreadyPending`]
+    RestartApp,
     /// 渲染进程未响应（审阅 A08）：不 reload、不重建，只把这扇窗的状态流置停写、待整份重发
     /// （页面一时繁忙时继续往 Channel 里灌只会越积越多）；恢复靠渲染层的心跳确认，真正退出时另有事件
     StallStream,
@@ -1463,7 +1499,8 @@ pub const SKIP_UNKNOWN_WINDOW: &str = "不是本应用登记的窗口";
 /// [`RenderFailurePlan`] 的判定（纯状态机，IR2-D-01）。
 ///
 /// 只有「浏览器进程退出」（整个 WebView2 环境没了，每扇 webview 各报一次）与「渲染进程退出」
-/// （崩溃 / 被杀 / OOM）需要恢复：主窗 reload，悬浮层 / 面板销毁后补建。「渲染进程未响应」可能只是
+/// （崩溃 / 被杀 / OOM）需要恢复：渲染进程退出时主窗 reload，悬浮层 / 面板销毁后补建；浏览器进程退出时
+/// 环境已失效，整应用重启一次（[`WindowRecovery::on_browser_process_exited`]，真机缺陷 #1）。「渲染进程未响应」可能只是
 /// 一时繁忙：本应用的窗口一律只停写状态流（[`RenderFailurePlan::StallStream`]，审阅 A08），不动页面。
 /// 退出中一律不动。
 pub fn render_failure_plan(
@@ -1481,15 +1518,17 @@ pub fn render_failure_plan(
     if is_quitting {
         return RenderFailurePlan::Skip(SKIP_QUITTING);
     }
+    let ours = label == crate::labels::MAIN_LABEL
+        || label == crate::labels::OVERLAY_LABEL
+        || EXTRA_PANELS.into_iter().any(|p| p.label() == label);
+    if !ours {
+        return RenderFailurePlan::Skip(SKIP_UNKNOWN_WINDOW);
+    }
     if failure.kind == k::RENDER_PROCESS_UNRESPONSIVE {
-        let ours = label == crate::labels::MAIN_LABEL
-            || label == crate::labels::OVERLAY_LABEL
-            || EXTRA_PANELS.into_iter().any(|p| p.label() == label);
-        return if ours {
-            RenderFailurePlan::StallStream
-        } else {
-            RenderFailurePlan::Skip(SKIP_UNKNOWN_WINDOW)
-        };
+        return RenderFailurePlan::StallStream;
+    }
+    if failure.kind == k::BROWSER_PROCESS_EXITED {
+        return recovery.on_browser_process_exited(now_ms);
     }
     if label == crate::labels::MAIN_LABEL {
         return recovery.on_main_render_failed(false, now_ms);
@@ -2501,15 +2540,7 @@ mod tests {
             plan("main", &crash, false, 70_000, &mut rec),
             P::ReloadMain(400)
         );
-        // 浏览器进程退出（整个环境没了）同样恢复
-        let browser = RenderProcessFailure {
-            kind: k::BROWSER_PROCESS_EXITED,
-            ..crash
-        };
-        assert_eq!(
-            plan("panel-bg", &browser, false, 70_000, &mut rec),
-            P::Rebuild(LostWindow::Panel(ExtraPanel::Bg))
-        );
+        // 浏览器进程退出（整个环境没了）不走 reload / 补建，见 browser_process_exit_restarts_app_once_with_cooldown
         // 不恢复的几种
         for (kind, why) in [
             (k::GPU_PROCESS_EXITED, SKIP_SELF_HEALING),
@@ -2560,6 +2591,86 @@ mod tests {
         assert_eq!(crash.kind_name(), "render-process-exited");
         assert_eq!(crash.reason_name(), "crashed");
         assert_eq!(RenderProcessFailure::default().kind_name(), "unreadable");
+    }
+
+    /// 真机缺陷 #1（IR2-D-01 ②）：浏览器进程退出后环境已失效，reload 必然失败（`0x8007139F`）——不论哪扇窗先报，
+    /// 都只要求一次整应用重启，其余 webview 的同一事件不重复；不认识的窗口与退出中不动。上一个进程因此重启后
+    /// 60 s 内又退出 → 不再重启、只告警一次；过了冷却期照常重启。
+    #[test]
+    fn browser_process_exit_restarts_app_once_with_cooldown() {
+        use super::{
+            process_failed_kind as k, render_failure_plan, RenderFailurePlan as P,
+            RenderProcessFailure, WindowRecovery, BROWSER_RESTART_COOLDOWN_MS, SKIP_QUITTING,
+            SKIP_UNKNOWN_WINDOW,
+        };
+        let browser = RenderProcessFailure {
+            kind: k::BROWSER_PROCESS_EXITED,
+            reason: Some(0),
+            exit_code: Some(-1),
+        };
+        let t0 = 1_700_000_000_000;
+        let mut rec = WindowRecovery::new();
+        assert_eq!(
+            render_failure_plan("devtools", &browser, false, &mut rec, t0),
+            P::Skip(SKIP_UNKNOWN_WINDOW)
+        );
+        assert_eq!(
+            render_failure_plan("main", &browser, true, &mut rec, t0),
+            P::Skip(SKIP_QUITTING)
+        );
+        // 悬浮层先报也一样：整应用重启一次，主窗 / 面板随后的同一事件不再重复
+        assert_eq!(
+            render_failure_plan("overlay", &browser, false, &mut rec, t0),
+            P::RestartApp
+        );
+        for label in ["main", "panel-deck", "overlay"] {
+            assert_eq!(
+                render_failure_plan(label, &browser, false, &mut rec, t0 + 5),
+                P::AlreadyPending,
+                "label={label}"
+            );
+        }
+
+        // 重启出来的进程：冷却期内又退出 → 不再重启，告警只一次
+        let mut child = WindowRecovery::new();
+        child.set_prior_browser_restart(Some(t0));
+        let soon = t0 + BROWSER_RESTART_COOLDOWN_MS - 1;
+        assert_eq!(
+            render_failure_plan("main", &browser, false, &mut child, soon),
+            P::Storm { announce: true }
+        );
+        assert_eq!(
+            render_failure_plan("panel-opp", &browser, false, &mut child, soon),
+            P::Storm { announce: false }
+        );
+        // 过了冷却期（或时钟回拨到标记之前）：照常重启
+        let mut later = WindowRecovery::new();
+        later.set_prior_browser_restart(Some(t0));
+        assert_eq!(
+            render_failure_plan(
+                "main",
+                &browser,
+                false,
+                &mut later,
+                t0 + BROWSER_RESTART_COOLDOWN_MS
+            ),
+            P::RestartApp
+        );
+        let mut skewed = WindowRecovery::new();
+        skewed.set_prior_browser_restart(Some(t0));
+        assert_eq!(
+            render_failure_plan("main", &browser, false, &mut skewed, t0 - 1),
+            P::RestartApp
+        );
+        // 浏览器进程退出不占主窗 reload 的配额：随后的渲染进程崩溃照常 reload
+        let crash = RenderProcessFailure {
+            kind: k::RENDER_PROCESS_EXITED,
+            ..browser
+        };
+        assert_eq!(
+            render_failure_plan("main", &crash, false, &mut skewed, t0),
+            P::ReloadMain(400)
+        );
     }
 
     /// C8：战绩没存上的系统通知——主窗看得见不发；看不见时首条照发，之后 10 分钟内不再发，满 10 分钟再发。

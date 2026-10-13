@@ -382,22 +382,32 @@ fn report_startup_failure(detail: &str) {
     show_native_error(STARTUP_FAILURE_TITLE, &text);
 }
 
-/// Win32 `MessageBoxW`（无父窗口、阻塞到用户点确定）。也给渲染进程反复崩溃的告警用（IR2-D-01，
-/// 另起线程调，不占主线程）。
+/// Win32 `MessageBoxW`（无父窗口、阻塞到用户点确定）：启动失败框。
 #[cfg(windows)]
 pub(crate) fn show_native_error(title: &str, text: &str) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK};
+    native_message_box(title, text, MB_OK | MB_ICONERROR);
+}
+
+/// 原生「是 / 否」错误框（无父窗口、阻塞到用户选择），选「是」返回 `true`。渲染进程反复崩溃的告警用
+/// （IR2-D-01 / S-5，另起线程调，不占主线程）；按钮文字由系统按系统语言显示。
+#[cfg(windows)]
+pub(crate) fn ask_native_yes_no(title: &str, text: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONERROR, MB_YESNO};
+    native_message_box(title, text, MB_YESNO | MB_ICONERROR) == IDYES
+}
+
+#[cfg(windows)]
+fn native_message_box(
+    title: &str,
+    text: &str,
+    style: windows_sys::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE,
+) -> windows_sys::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
+    use windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW;
     let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
     let (title, text) = (wide(title), wide(text));
     // SAFETY: 两个缓冲都以 NUL 结尾、在调用期间存活；hwnd 为空 = 无父窗口，MessageBoxW 允许。
-    unsafe {
-        MessageBoxW(
-            std::ptr::null_mut(),
-            text.as_ptr(),
-            title.as_ptr(),
-            MB_OK | MB_ICONERROR,
-        );
-    }
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), style) }
 }
 
 /// `--smoke`：建悬浮层、显示两窗，等两者的渲染层都发出 `renderer-ready`（或超时）后写结果文件并退出。

@@ -1402,6 +1402,9 @@ pub fn on_render_process_failed<R: tauri::Runtime>(
     let now = crate::logging::now_ms();
     let plan = {
         let mut recovery = ctx.recovery();
+        if failure.kind == crate::policy::process_failed_kind::BROWSER_PROCESS_EXITED {
+            recovery.set_prior_browser_restart(prior_browser_restart_ms());
+        }
         crate::policy::render_failure_plan(label, &failure, quitting, &mut recovery, now)
     };
     match plan {
@@ -1418,13 +1421,21 @@ pub fn on_render_process_failed<R: tauri::Runtime>(
                     return;
                 }
                 if let Some(w) = main_window(&handle) {
+                    // `reload` 只把消息排进事件循环：真正执行失败（环境已失效等）只由 tauri-runtime-wry 记一条
+                    // `failed to reload`，到不了这里——浏览器进程退出因此不走 reload（RestartApp，真机缺陷 #1），
+                    // 这里只兜「排不进去」
                     if let Err(e) = w.reload() {
-                        // 浏览器进程整个没了时 reload 也救不回来：告诉用户重启
                         tracing::error!("[process] 主窗重新载入失败：{e}");
-                        announce_main_render_failure();
+                        announce_main_render_failure(&handle);
                     }
                 }
             });
+        }
+        P::RestartApp => {
+            tracing::error!(
+                "[process] WebView2 浏览器进程已退出：主窗、悬浮层与面板共用的 WebView2 环境失效，重新载入无效，重启 HearthMate"
+            );
+            restart_after_browser_exit(app, now);
         }
         P::Rebuild(which) => {
             tracing::warn!("[process] {} 渲染进程失败：销毁后补建", which.label());
@@ -1439,8 +1450,14 @@ pub fn on_render_process_failed<R: tauri::Runtime>(
         }
         P::Storm { announce } => {
             if announce {
-                tracing::error!("[process] 主窗渲染进程 60 s 内反复失败，不再重新载入");
-                announce_main_render_failure();
+                if failure.kind == crate::policy::process_failed_kind::BROWSER_PROCESS_EXITED {
+                    tracing::error!(
+                        "[process] WebView2 浏览器进程在自动重启后 60 s 内再次退出，不再自动重启"
+                    );
+                } else {
+                    tracing::error!("[process] 主窗渲染进程 60 s 内反复失败，不再重新载入");
+                }
+                announce_main_render_failure(app);
             }
         }
         P::StallStream => {
@@ -1460,26 +1477,78 @@ pub fn on_render_process_failed<R: tauri::Runtime>(
     plan
 }
 
-/// 主窗救不回来时告诉用户（Electron 版 `announceMainLoadFailure` 的对位）：Windows 上另起线程弹
-/// 原生错误框（不占主线程），文案固定双语（此刻页面可能已死，不走渲染层 i18n）。
-fn announce_main_render_failure() {
-    let text = format!(
-        "HearthMate 的界面进程反复崩溃，已停止自动恢复。请退出后重新打开 HearthMate。\n\
-         HearthMate's UI process keeps crashing; automatic recovery has stopped. Please quit and reopen HearthMate.\n\n\
+/// 浏览器进程退出后自动重启的跨进程标记（IR2-D-01 ②）：值是那次重启的墙钟毫秒。重启出来的进程经环境继承读到它，
+/// 冷却期内浏览器进程又退出就停手告警（[`crate::policy::WindowRecovery::on_browser_process_exited`]）。
+pub const BROWSER_RESTART_ENV: &str = "HEARTHMATE_WEBVIEW_RESTART_AT";
+
+/// 上一个进程因浏览器进程退出而自动重启的时刻（没有 / 读不懂为 `None`）。
+fn prior_browser_restart_ms() -> Option<i64> {
+    parse_browser_restart_marker(std::env::var(BROWSER_RESTART_ENV).ok().as_deref())
+}
+
+/// [`BROWSER_RESTART_ENV`] 的值 → 毫秒（纯函数，便于测试）。
+fn parse_browser_restart_marker(raw: Option<&str>) -> Option<i64> {
+    raw?.trim().parse().ok()
+}
+
+/// WebView2 浏览器进程退出后整应用重启一次（真机缺陷 #1）：同一个环境下的主窗、悬浮层、面板都已失效，
+/// 新进程里一并重建。走与「恢复备份后重启」同一条 `request_restart`（`ExitRequested` 拦不住 → 退出清理照常
+/// flush → `RunEvent::Exit` 之后由 Tauri 拉起新进程，单实例互斥量此前已释放）。
+///
+/// 只在 Windows 上真的重启：`ProcessFailed` 只有 WebView2 有；MockRuntime 的 `request_exit` 未实现。
+#[cfg(windows)]
+fn restart_after_browser_exit<R: tauri::Runtime>(app: &AppHandle<R>, now_ms: i64) {
+    // Windows 上 SetEnvironmentVariableW 本身线程安全；重启出来的子进程继承这个值
+    std::env::set_var(BROWSER_RESTART_ENV, now_ms.to_string());
+    let handle = app.clone();
+    // 不在 WebView2 的回调里发起退出：挪到下一拍
+    tauri::async_runtime::spawn(async move { handle.request_restart() });
+}
+
+#[cfg(not(windows))]
+fn restart_after_browser_exit<R: tauri::Runtime>(_app: &AppHandle<R>, _now_ms: i64) {}
+
+/// 主窗救不回来时的原生对话框正文（固定双语：此刻页面可能已死，不走渲染层 i18n；按钮「是 / 否」由系统按
+/// 系统语言显示）。给出路：「是」立即重启，「否」保持运行（悬浮层可能仍正常），稍后从托盘退出。
+pub(crate) fn render_failure_dialog_text(logs_dir: &std::path::Path) -> String {
+    format!(
+        "HearthMate 的界面进程反复崩溃，已停止自动恢复。\n\
+         是否立即重启 HearthMate？选择「否」则保持运行，可稍后从托盘菜单退出。\n\n\
+         HearthMate's UI process keeps crashing; automatic recovery has stopped.\n\
+         Restart HearthMate now? Choose \"No\" to keep it running; you can quit later from the tray menu.\n\n\
          日志 / Logs: {}",
-        crate::paths::early_logs_dir().display()
-    );
+        logs_dir.display()
+    )
+}
+
+/// 主窗救不回来时告诉用户（Electron 版 `announceMainLoadFailure` 的对位）：Windows 上另起线程弹
+/// 原生「是 / 否」框（不占主线程），选「是」立即重启（S-5：此前只有「确定」，没有出路）。
+fn announce_main_render_failure<R: tauri::Runtime>(app: &AppHandle<R>) {
+    let text = render_failure_dialog_text(&crate::paths::early_logs_dir());
     #[cfg(windows)]
     {
+        let handle = app.clone();
         let spawned = std::thread::Builder::new()
             .name("render-failure-dialog".to_string())
-            .spawn(move || crate::show_native_error(crate::STARTUP_FAILURE_TITLE, &text));
+            .spawn(move || {
+                if crate::ask_native_yes_no(crate::STARTUP_FAILURE_TITLE, &text) {
+                    tracing::warn!("[process] 用户在崩溃对话框里选择立即重启");
+                    // 用户主动重启：新进程重新计浏览器进程的自动重启冷却
+                    std::env::remove_var(BROWSER_RESTART_ENV);
+                    handle.request_restart();
+                } else {
+                    tracing::info!("[process] 用户在崩溃对话框里选择保持运行");
+                }
+            });
         if let Err(e) = spawned {
             tracing::warn!("[process] 弹错误框失败：{e}");
         }
     }
     #[cfg(not(windows))]
-    tracing::error!("{text}");
+    {
+        let _ = app;
+        tracing::error!("{text}");
+    }
 }
 
 /// 窗口的原生句柄（UI-01 前台比对用）：Windows 上是 `HWND` 的整数值，其它平台 `None`。
@@ -2653,12 +2722,53 @@ mod tests {
         assert_eq!(snap["windows"]["overlay"]["needResync"], true);
         assert_eq!(snap["windows"]["overlay"]["stalls"], 1);
         assert!(snap["windows"].get("panel-opp").is_none());
+        // 真机缺陷 #1：浏览器进程退出 → 整应用重启一次（不 reload、不原地补建），其余 webview 的同一事件不重复
+        // （真的重启只在 Windows 上做，MockRuntime 下只验计划）
+        let browser = crate::policy::RenderProcessFailure {
+            kind: k::BROWSER_PROCESS_EXITED,
+            reason: Some(0),
+            exit_code: Some(-1),
+        };
+        assert_eq!(
+            super::on_render_process_failed(app.handle(), "panel-opp", browser),
+            P::RestartApp
+        );
+        assert_eq!(
+            super::on_render_process_failed(app.handle(), "main", browser),
+            P::AlreadyPending
+        );
         app.state::<crate::context::AppContext>()
             .with(|c| c.is_quitting = true);
         assert_eq!(
             super::on_render_process_failed(app.handle(), "overlay", crash),
             P::Skip(crate::policy::SKIP_QUITTING)
         );
+    }
+
+    /// IR2-D-01 ②：自动重启标记只认整数毫秒（前后空白容忍），坏值当没有。
+    #[test]
+    fn browser_restart_marker_parses_only_integer_millis() {
+        assert_eq!(
+            super::parse_browser_restart_marker(Some("1700000000000")),
+            Some(1_700_000_000_000)
+        );
+        assert_eq!(
+            super::parse_browser_restart_marker(Some(" 42 \n")),
+            Some(42)
+        );
+        assert_eq!(super::parse_browser_restart_marker(Some("")), None);
+        assert_eq!(super::parse_browser_restart_marker(Some("soon")), None);
+        assert_eq!(super::parse_browser_restart_marker(None), None);
+    }
+
+    /// S-5：崩溃对话框给出路（是 = 立即重启、否 = 保持运行并指路托盘退出），双语、带日志目录。
+    #[test]
+    fn render_failure_dialog_offers_restart_and_names_logs() {
+        let text = super::render_failure_dialog_text(std::path::Path::new("C:\\hm\\logs"));
+        assert!(text.contains("是否立即重启 HearthMate"));
+        assert!(text.contains("托盘菜单退出"));
+        assert!(text.contains("Restart HearthMate now?"));
+        assert!(text.contains("C:\\hm\\logs"));
     }
 
     /// IR2-J-15：切换界面语言后，存活的独立面板窗逐个换成新语言的标题；没开的面板不动。
