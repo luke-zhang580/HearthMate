@@ -202,6 +202,21 @@ pub fn run() {
         "[boot] TLS 加密实现：{}",
         tls::install_process_crypto_provider()
     );
+    // EN-07 / E1-11：WebView2 运行时预检（真机：`WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` 指到不存在的目录）。
+    // tauri-runtime-wry 建窗时用同一个 `GetAvailableCoreWebView2BrowserVersionString`（同样认该环境变量 / 注册表覆盖）
+    // 查，查不到就弹它自带的英文框「Could not find the WebView2 Runtime.」，关框后在事件循环 Ready 里 panic——
+    // 日志没有原因，进程也不一定退出。这里在建应用之前先查：查不到就写日志、弹本应用的双语原生框、以退出码 1 退出
+    #[cfg(windows)]
+    {
+        match tauri::webview_version() {
+            Ok(version) => tracing::info!("[boot] WebView2 运行时：{version}"),
+            Err(e) => {
+                let folder = std::env::var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER").ok();
+                report_startup_failure(&webview2_missing_detail(&e.to_string(), folder.as_deref()));
+                std::process::exit(1);
+            }
+        }
+    }
     // 宿主自发设置写（Twitch 落令牌，`context::write_host_settings`）的副作用执行器在命令面：根在任何写设置之前
     // 挂上（WP-2C W4 / P4-3：integrations 不再向上引用 ipc；进程级，重复注册是空操作）
     context::register_host_settings_effects(ipc::core::host_settings_effects);
@@ -372,6 +387,23 @@ pub fn startup_failure_text(detail: &str, logs_dir: &std::path::Path) -> String 
     )
 }
 
+/// WebView2 运行时预检失败时的原因（纯函数，便于测试）：双语说明 + 加载器原文；设了
+/// `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` 时点名它（固定版运行时路径写错是最常见的来由）。
+#[must_use]
+pub fn webview2_missing_detail(error: &str, override_folder: Option<&str>) -> String {
+    let folder_line = override_folder
+        .filter(|f| !f.trim().is_empty())
+        .map_or_else(String::new, |folder| {
+            format!(
+                "\n\n环境变量 / Environment variable WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = {folder}"
+            )
+        });
+    format!(
+        "找不到可用的 Microsoft Edge WebView2 运行时。\n\
+         The Microsoft Edge WebView2 Runtime could not be found.\n({error}){folder_line}"
+    )
+}
+
 /// `Builder::build` 失败（EN-07）：写日志；Windows 上再弹原生错误框——此时没有窗口也没有
 /// webview，用户否则只会看到「双击没反应」。Linux 只有日志（与 stderr）。
 fn report_startup_failure(detail: &str) {
@@ -491,7 +523,7 @@ fn spawn_smoke_exit(
 
 #[cfg(test)]
 mod tests {
-    use super::startup_failure_text;
+    use super::{startup_failure_text, webview2_missing_detail};
 
     /// A10 白名单：`unsafe` 安全不变量（禁未注明前置条件的 `unsafe`），Windows 专属分支 Linux 上的 clippy 看不到。
     ///
@@ -637,6 +669,23 @@ mod tests {
         assert!(text.contains("failed to start"));
         assert!(text.contains("failed to create webview: WebView2 not found"));
         assert!(text.contains("WebView2 Runtime"));
+        assert!(text.ends_with("日志 / Logs: /tmp/HearthMate/logs"));
+    }
+
+    /// E1-11：WebView2 预检失败的原因双语、带加载器原文；设了固定版运行时目录的环境变量时点名它，空值不点名。
+    #[test]
+    fn webview2_missing_detail_names_runtime_and_override_folder() {
+        let plain = webview2_missing_detail("HRESULT 0x80070002", None);
+        assert!(plain.contains("找不到可用的 Microsoft Edge WebView2 运行时"));
+        assert!(plain.contains("WebView2 Runtime could not be found"));
+        assert!(plain.contains("HRESULT 0x80070002"));
+        assert!(!plain.contains("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"));
+        let with_folder = webview2_missing_detail("e", Some("C:\\no-such-webview2"));
+        assert!(with_folder.contains("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = C:\\no-such-webview2"));
+        assert!(!webview2_missing_detail("e", Some("  ")).contains("WEBVIEW2_BROWSER"));
+        // 进启动失败框：原因在正文里，日志目录在末尾
+        let text = startup_failure_text(&with_folder, std::path::Path::new("/tmp/HearthMate/logs"));
+        assert!(text.contains("C:\\no-such-webview2"));
         assert!(text.ends_with("日志 / Logs: /tmp/HearthMate/logs"));
     }
 }
