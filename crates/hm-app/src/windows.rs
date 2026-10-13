@@ -864,13 +864,18 @@ pub fn attach_main_window(app: &AppHandle) {
                         api.prevent_close();
                         if let Some(w) = main_window(&handle) {
                             let _ = w.hide();
-                            if let Err(e) = crate::bus::emit_to_window(
+                            // IR2-G-13 真机未见提示：推送成败都落日志（WM_CLOSE 与点 × 同走这里），
+                            // 是否弹、只弹一次由渲染层按 localStorage `hm.trayHintShown` 决定
+                            match crate::bus::emit_to_window(
                                 &handle,
                                 w.label(),
                                 MAIN_HIDDEN_TO_TRAY_EVENT,
                                 (),
                             ) {
-                                tracing::warn!("[windows] 托盘驻留提示推送失败：{e}");
+                                Ok(()) => tracing::info!(
+                                    "[windows] 主窗关窗改为藏进托盘，已推送托盘驻留提示事件"
+                                ),
+                                Err(e) => tracing::warn!("[windows] 托盘驻留提示推送失败：{e}"),
                             }
                         }
                         crate::clipboard::sync_clipboard_watch(&handle);

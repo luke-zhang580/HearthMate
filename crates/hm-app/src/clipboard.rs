@@ -111,17 +111,29 @@ impl DeckFoundEffects for LiveDeckFound<'_> {
     }
 
     fn notice_in_lock(&self, code: &str, main_visible: bool) -> Option<(String, String)> {
-        self.ctx.with(|c| {
+        let (notice, repeat, notify_on, tray) = self.ctx.with(|c| {
             let notify_on = c.settings.flag("clipboardNotify");
-            deck_notice_once(
+            let repeat = c.last_announced_deck == code;
+            let notice = deck_notice_once(
                 &c.i18n,
                 &mut c.last_announced_deck,
                 code,
                 notify_on,
                 c.tray_present,
                 main_visible,
-            )
-        })
+            );
+            (notice, repeat, notify_on, c.tray_present)
+        });
+        // U14 真机未见通知：判据逐项落日志（不写卡组码），下一轮一眼看出是「没发」还是「发了没出现」
+        tracing::info!(
+            "[clipboard] 识别到卡组码：{}（同一码 {repeat}，开关 {notify_on}，托盘 {tray}，主窗可见 {main_visible}）",
+            if notice.is_some() {
+                "发系统通知"
+            } else {
+                "不发系统通知"
+            }
+        );
+        notice
     }
 
     fn show_notice(&self, title: &str, body: &str) {
@@ -174,22 +186,69 @@ pub(crate) fn hidden_deck_notice(
     ))
 }
 
-/// 发一条系统通知（`tauri-plugin-notification`，只在 Rust 侧调用）。
+/// 发一条系统通知（Windows toast，只在 Rust 侧调用）；非 Windows 是空实现。
 ///
-/// 插件没注册（mock 宿主）就跳过，`try_state` 不会 panic；发送失败只记日志。插件只在 Windows 注册（见 lib.rs）。
 /// C8 的「战绩没能保存」通知也经这里（`app.rs` 的 `notify_lost_matches`）。
+///
+/// U14 真机（c95f4a75）通知库里没有这条、日志也没有失败行：原先经 `tauri-plugin-notification` 2.4 发，插件在
+/// 异步任务里 `let _ = notification.show()`，WinRT 的失败（如 AUMID 未登记）被整个吞掉，`show()` 恒回 `Ok`，
+/// 这里的失败分支从来走不到。现直调 `tauri-winrt-notification`（插件底下同一个库，依赖树里本来就有）拿到结果：
+/// 成功记 info、失败记 warn（带 HRESULT 原文）；发之前先按 `ensure_toast_aumid_registered` 登记通知来源。
 #[cfg(not(windows))]
 pub(crate) fn show_notice(_app: &AppHandle, _title: &str, _body: &str) {}
 
 #[cfg(windows)]
 pub(crate) fn show_notice(app: &AppHandle, title: &str, body: &str) {
-    let Some(notification) = app.try_state::<tauri_plugin_notification::Notification<tauri::Wry>>()
-    else {
-        return;
-    };
-    if let Err(e) = notification.builder().title(title).body(body).show() {
-        tracing::warn!("[clipboard] 系统通知发送失败：{e}");
-    }
+    // AUMID 与 NSIS / MSI 写进开始菜单快捷方式的 System.AppUserModel.ID 同值（tauri.conf.json 的 identifier）
+    let aumid = app.config().identifier.clone();
+    let display_name = app
+        .config()
+        .product_name
+        .clone()
+        .unwrap_or_else(|| "HearthMate".to_string());
+    let (title, body) = (title.to_string(), body.to_string());
+    // WinRT 调用可能阻塞片刻（首次激活工厂）：放阻塞池，不占调用方（剪贴板轮询 / 持久化线程）
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_toast_aumid_registered(&aumid, &display_name);
+        let shown = tauri_winrt_notification::Toast::new(&aumid)
+            .title(&title)
+            .text1(&body)
+            .sound(None)
+            .show();
+        match shown {
+            Ok(()) => tracing::info!("[notify] 系统通知已交给 Windows（AUMID {aumid}）"),
+            Err(e) => tracing::warn!("[notify] 系统通知发送失败（AUMID {aumid}）：{e}"),
+        }
+    });
+}
+
+/// 通知来源（AUMID）在注册表里的登记位置（`HKCU\…`）：未打包的桌面应用不靠开始菜单快捷方式、按这个键登记
+/// 显示名即可发 toast（Windows 社区工具包 `ToastNotificationManagerCompat` 同一做法）。卸载时由
+/// `windows/installer-hooks.nsh` 删掉。
+#[cfg(any(windows, test))]
+pub(crate) fn toast_aumid_registry_path(aumid: &str) -> String {
+    format!("Software\\Classes\\AppUserModelId\\{aumid}")
+}
+
+/// 本进程第一次发通知前登记一次通知来源（显示名）。快捷方式缺失（便携运行、安装时未建开始菜单项、被用户删掉）
+/// 时 `CreateToastNotifierWithId` 认不出这个 AUMID，toast 会被系统丢弃；登记失败只记日志，照常尝试发送。
+#[cfg(windows)]
+fn ensure_toast_aumid_registered(aumid: &str, display_name: &str) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+        let path = toast_aumid_registry_path(aumid);
+        let written = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(&path)
+            .and_then(|(key, _)| key.set_value("DisplayName", &display_name));
+        match written {
+            Ok(()) => {
+                tracing::info!("[notify] 已登记通知来源 HKCU\\{path}（显示名 {display_name}）")
+            }
+            Err(e) => tracing::warn!("[notify] 登记通知来源 HKCU\\{path} 失败：{e}"),
+        }
+    });
 }
 
 /// 主窗渲染层就绪（`renderer-ready`，IR-G-14）：开着监听就忘掉上次记账的剪贴板文本、补扫一次。
@@ -516,5 +575,14 @@ mod tests {
     fn shape_alone_is_not_enough() {
         let fake = "AAE".to_string() + &"A".repeat(40);
         assert!(clipboard_deck_if_changed(&fake, "", None).notify.is_none());
+    }
+
+    /// U14：通知来源按 identifier 登记在 HKCU 的 AppUserModelId 下（`installer-hooks.nsh` 卸载时删同一路径）。
+    #[test]
+    fn toast_aumid_is_registered_under_classes_app_user_model_id() {
+        assert_eq!(
+            super::toast_aumid_registry_path("com.hearthmate.app"),
+            "Software\\Classes\\AppUserModelId\\com.hearthmate.app"
+        );
     }
 }

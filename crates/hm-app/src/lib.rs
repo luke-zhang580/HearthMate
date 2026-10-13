@@ -237,7 +237,8 @@ pub fn run() {
     }
 
     // 系统通知只由 Rust 侧发（clipboard::show_notice，U14），前端 capability 不下发通知权限；只在 Windows 注册
-    // （非 Windows 上插件 init 脚本会调 is_permission_granted 而被 ACL 拒绝，见 hm-app Cargo.toml 注释）
+    // （非 Windows 上插件 init 脚本会调 is_permission_granted 而被 ACL 拒绝，见 hm-app Cargo.toml 注释）。
+    // wp17 起 show_notice 直调 tauri-winrt-notification 拿发送结果，不再经插件的 show()（它吞错误）
     #[cfg(windows)]
     {
         builder = builder.plugin(tauri_plugin_notification::init());

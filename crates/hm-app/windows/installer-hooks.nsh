@@ -88,6 +88,13 @@
   ${EndIf}
   RMDir "$INSTDIR"
 
+  ; U14：应用发第一条系统通知前在 HKCU\Software\Classes\AppUserModelId\<identifier> 登记的通知来源
+  ; （crates/hm-app/src/clipboard.rs 的 ensure_toast_aumid_registered）。与模板删开始菜单快捷方式同一条件：
+  ; /UPDATE 升级不删，普通卸载删（不看「删除应用程序数据」复选框——它不是用户数据）。
+  ${If} $UpdateMode <> 1
+    DeleteRegKey HKCU "Software\Classes\AppUserModelId\${BUNDLEID}"
+  ${EndIf}
+
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
     SetShellVarContext current
