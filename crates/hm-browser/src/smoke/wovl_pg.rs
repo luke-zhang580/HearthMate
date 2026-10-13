@@ -103,6 +103,7 @@ const PG_JS: &str = r#"(() => {
     return null;
   };
   window.__pgHotkey = () => { window.__HM_MOCK__.emit('overlay-hotkey', { action: 'toggle-lock' }); return true; };
+  window.__pgEsc = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
 })();"#;
 
 fn js_str(s: &str) -> String {
@@ -260,7 +261,8 @@ impl Smoke {
     /// 推第 27 帧（构筑对局、未锁）→ 三轮，每轮先推解锁帧、指针移开，再分别真点 `#deck-tool-legend` 开图例 /
     /// `#deck-tool-adjust` 开 `#deck-tools-pop` / 真点卡组一行钉住大图（`#card-pop.is-pinned`），推 `clickThroughLocked: true`
     /// 帧、等两帧：对应浮层收起；锁定热键：解锁、钉住大图后替身发 `overlay-hotkey {action:"toggle-lock"}`、不推帧：大图
-    /// 当场收起（`html[data-locked]` 仍 false）；反例：再钉住、推一帧仍 `clickThroughLocked: false`：大图仍钉住显示。
+    /// 当场收起（`html[data-locked]` 仍 false）；反例：再钉住、推一帧仍 `clickThroughLocked: false`：大图仍钉住显示；
+    /// 接着派发 Escape keydown：钉住的大图收起（O37，独立面板窗可获焦时的路径）。
     /// 自绘 tip（`collapse_floating_pops` 的 `tip::hide_tip`）：推帧把我方手牌第 1 张改成长名 [`LONG`]，解锁后真鼠标悬停
     /// 它等 `#hm-tip` 出来 → 反例：推一帧仍未锁，tip 仍显示 → 推锁定帧：tip 收起；再解锁、悬停出 tip，替身发锁定热键
     /// （不推帧、`data-locked` 仍 false）：tip 当场收起。指针全程停在卡名上，tip 收起只能来自收起浮层。
@@ -340,6 +342,8 @@ impl Smoke {
                 let mut same = jobj! { "pin" => pin_row(tab).await? };
                 same.set("open", tab.eval("window.__pgPops()").await?);
                 same.set("after", pops_after(tab, "window.__pgLock(false)").await?);
+                // O37：仍钉住着按 Esc（独立面板窗可获焦时的路径）→ 大图收起
+                same.set("esc", pops_after(tab, "window.__pgEsc()").await?);
                 out.set("noFlip", same);
                 out.set("crash", strs(crash_logs(tab)));
                 Ok(out)
@@ -349,7 +353,7 @@ impl Smoke {
         Ok(outcome(
             bad.is_empty(),
             jobj! { "steps" => res, "bad" => strs(bad) },
-            "三轮（图例 / 工具弹层 #deck-tools-pop / 钉住的大图 #card-pop.is-pinned）各自打开后推锁定帧，对应浮层收起；自绘 tip：悬停截断长名出 #hm-tip，推一帧仍未锁 tip 仍显示，推锁定帧 tip 收起；再解锁悬停出 tip 后发锁定热键（不推帧），tip 当场收起、data-locked 仍 false；解锁钉住大图后替身发 overlay-hotkey toggle-lock（不推帧），大图当场收起、data-locked 仍 false；反例：钉住后推一帧仍未锁，大图仍钉住显示；无 panic / 未捕获异常",
+            "三轮（图例 / 工具弹层 #deck-tools-pop / 钉住的大图 #card-pop.is-pinned）各自打开后推锁定帧，对应浮层收起；自绘 tip：悬停截断长名出 #hm-tip，推一帧仍未锁 tip 仍显示，推锁定帧 tip 收起；再解锁悬停出 tip 后发锁定热键（不推帧），tip 当场收起、data-locked 仍 false；解锁钉住大图后替身发 overlay-hotkey toggle-lock（不推帧），大图当场收起、data-locked 仍 false；反例：钉住后推一帧仍未锁，大图仍钉住显示；随后派发 Escape keydown，钉住的大图收起；无 panic / 未捕获异常",
         ))
     }
 }
@@ -598,6 +602,17 @@ fn judge_w30(res: &J) -> Vec<String> {
                 same.get("after").to_compact()
             )
         });
+        let esc = same.get("esc");
+        check(
+            &mut bad,
+            !esc.get("zoom").truthy() && !esc.get("pinned").truthy(),
+            || {
+                format!(
+                    "noFlip：钉住后按 Esc 大图没收起（O37）：{}",
+                    esc.to_compact()
+                )
+            },
+        );
     } else {
         bad.push(format!(
             "noFlip：没能再次钉住大图（场景不成立）：{}",

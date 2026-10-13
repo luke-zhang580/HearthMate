@@ -732,12 +732,20 @@ fn on_mousemove(ev: &Event) {
 }
 
 /// TS window keydown 里的 `prevCtrlKey = true`（切换本身由父模块的 keydown 监听做）。
+///
+/// Esc 收起大图（含钉住的，O37）：只有可获焦的独立面板窗收得到——全屏层 `WS_EX_NOACTIVATE`，键盘到不了，
+/// 那边只能用 Ctrl（穿透鼠标事件上的 ctrlKey，见 [`on_mousemove`]）。
 fn on_keydown(ev: &Event) {
     let Some(ke) = ev.dyn_ref::<KeyboardEvent>() else {
         return;
     };
-    if ke.key() == "Control" && !ke.repeat() && !is_editable(ev.target()) {
-        PREV_CTRL.set(true);
+    if is_editable(ev.target()) {
+        return;
+    }
+    match ke.key().as_str() {
+        "Control" if !ke.repeat() => PREV_CTRL.set(true),
+        "Escape" => zoom_hide(),
+        _ => {}
     }
 }
 
