@@ -2132,6 +2132,78 @@ mod tests {
         );
     }
 
+    /// 真机缺陷 #3（wp17 A-3）：冷启动追赶记下一局后，Power.log 被截断、又原样写回（watcher 从头按实时口径重读）。
+    /// 重读出的这一局必须与首轮那条是「同一局」：同 sourceKey、结果 / 模式 / 回合 / 职业 / 对手 / 开局码一致，
+    /// `append_unique` 才会合并而不是另发 `collision:v2` 键多记一条。断言失败时逐字段打出差异。
+    #[test]
+    fn truncated_then_rewritten_power_log_rereads_the_same_record() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(
+            root.join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log"),
+        )
+        .expect("读真实 Power.log 夹具");
+        let lines = hm_core::log::tail::split_catchup_log_lines(
+            &text,
+            hm_core::log::tail::MAX_CATCHUP_LINE_CHARS,
+        );
+        let mut e = engine();
+        const WALL_0910: i64 = 1_788_998_400_000;
+        let tz = e.tracker().local_offset.clone();
+        let mtime = tz.from_wall(WALL_0910 + (22 * 60 + 41) * 60_000);
+        e.reset_session(
+            "Logs/Hearthstone_2026_09_10_21_35_00",
+            mtime,
+            hm_core::log::arena::SessionAnchor::default(),
+        );
+        for chunk in lines.chunks(500) {
+            e.feed_power(chunk, true);
+        }
+        e.finish_power_catchup();
+        let first = e.take_matches();
+        assert_eq!(first.len(), 1, "首轮追赶记一局：{first:?}");
+        e.apply_truncation(super::TruncationResets {
+            power: true,
+            ..super::TruncationResets::default()
+        });
+        for chunk in lines.chunks(500) {
+            e.feed_power(chunk, false);
+        }
+        let second = e.take_matches();
+        assert_eq!(second.len(), 1, "写回后重读出同一局：{second:?}");
+        let a = serde_json::to_value(&first[0].0).expect("序列化首条");
+        let b = serde_json::to_value(&second[0].0).expect("序列化重读");
+        let (serde_json::Value::Object(a), serde_json::Value::Object(b)) = (a, b) else {
+            panic!("战绩应序列化成对象");
+        };
+        let mut keys: Vec<&String> = a.keys().chain(b.keys()).collect();
+        keys.sort();
+        keys.dedup();
+        let diff: Vec<String> = keys
+            .into_iter()
+            .filter(|k| a.get(*k) != b.get(*k))
+            .map(|k| format!("{k}: {:?} → {:?}", a.get(k), b.get(k)))
+            .collect();
+        eprintln!("A-3 字段差异（首轮追赶 → 截断写回重读）：{diff:#?}");
+        let stable = [
+            "sourceKey",
+            "result",
+            "gameType",
+            "formatType",
+            "turns",
+            "myClass",
+            "oppClass",
+            "oppName",
+            "deckCode",
+            "coinPlay",
+            "myName",
+        ];
+        let bad: Vec<&String> = diff
+            .iter()
+            .filter(|d| stable.iter().any(|k| d.starts_with(&format!("{k}:"))))
+            .collect();
+        assert!(bad.is_empty(), "重读与首轮应是同一局：{bad:#?}");
+    }
+
     /// WP-4E / F1-10：真实竞技场对局按轮询批次喂进引擎，结算那一拍的 drain 连同战绩带出**同键**的
     /// 本局 Power.log 片段；写盘 → 读回 → hm-core 重放，结果 / 对局类型 / 末回合与实时追踪一致。
     /// 片段接线回退（不喂 / 不认领）时这里没有片段，红。
