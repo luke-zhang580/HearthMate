@@ -464,10 +464,11 @@ pub(super) fn on_change(env: SettingsCtx, ev: &web_sys::Event) {
             cancel_range_commit();
             spawn_write(env, one(&key, Value::from(parse_f64(&value))));
         }
-        SettingControl::Number { default_value, .. } => {
-            let n = parse_int_prefix(&value).unwrap_or(*default_value as i64);
-            spawn_write(env, one(&key, Value::from(n)));
-        }
+        SettingControl::Number {
+            step,
+            default_value,
+            ..
+        } => spawn_write(env, one(&key, number_value(*step, *default_value, &value))),
         SettingControl::Text { .. } => {
             spawn_write(env, one(&key, Value::String(value.trim().to_owned())));
         }
@@ -608,6 +609,16 @@ fn arm_range_commit(env: SettingsCtx, key: String, value: f64) {
 
 fn parse_f64(raw: &str) -> f64 {
     raw.trim().parse().unwrap_or(f64::NAN)
+}
+
+/// 数字框写回值：整数步长照 TS `parseInt`（端口）；小数步长（备份占用上限 0.5 GB）按小数解析——
+/// 走 `parseInt` 会把 0.5 截成 0（= 不限，真机验收缺陷 #4）。解析不出数一律回落出厂值。
+fn number_value(step: f64, default_value: f64, raw: &str) -> Value {
+    if step.fract() == 0.0 {
+        return Value::from(parse_int_prefix(raw).unwrap_or(default_value as i64));
+    }
+    let n = parse_f64(raw);
+    Value::from(if n.is_finite() { n } else { default_value })
 }
 
 /// JS `parseInt(raw, 10)`：去前导空白、可带正负号、取最长数字前缀；一位数字都没有为 `None`。
@@ -1820,6 +1831,22 @@ mod tests {
         assert_eq!(parse_int_prefix("+7.9"), Some(7));
         assert_eq!(parse_int_prefix(""), None);
         assert_eq!(parse_int_prefix("abc"), None);
+    }
+
+    /// 真机验收缺陷 #4：小数步长的数字框不按整数截断（0.5 GB 不能变成 0 = 不限）；整数步长仍照 `parseInt`。
+    #[test]
+    fn number_value_keeps_fraction_for_fractional_step() {
+        assert_eq!(number_value(0.5, 2.0, "0.5"), Value::from(0.5));
+        assert_eq!(number_value(0.5, 2.0, "1.5"), Value::from(1.5));
+        assert_eq!(number_value(0.5, 2.0, "0"), Value::from(0.0));
+        assert_eq!(
+            number_value(0.5, 2.0, ""),
+            Value::from(2.0),
+            "清空回落出厂值"
+        );
+        assert_eq!(number_value(1.0, 9666.0, "4455"), Value::from(4455_i64));
+        assert_eq!(number_value(1.0, 9666.0, "4455.7"), Value::from(4455_i64));
+        assert_eq!(number_value(1.0, 9666.0, ""), Value::from(9666_i64));
     }
 
     /// TS `hsPathShapeValid`（sharedModules / rendererSettings 用例同组输入）。
