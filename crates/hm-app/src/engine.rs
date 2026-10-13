@@ -2213,6 +2213,79 @@ mod tests {
         assert!(bad.is_empty(), "重读与首轮应是同一局：{bad:#?}");
     }
 
+    /// wp17 I-1：冷启动追赶一份多局拼接的 Power.log（天梯：胜 / 负 / 调度期揭示了对手一张牌库牌），
+    /// 三局都落库、结果逐局对得上、都标追赶、来源键各不相同。
+    ///
+    /// 拼法：真实竞技场对局改 `GameType=GT_RANKED`；第 2 局把终局 PLAYSTATE 的双方互换成负局；
+    /// 第 3 局在对手 `MULLIGAN_STATE=INPUT` 之后插一条对手牌库实体的 `SHOW_ENTITY`（旧口径把调度期
+    /// 认领来的对手名也算「双名」，判交叉校验冲突、整局静默不记）；各局行首时刻 21: / 22: / 23:
+    /// 错开，来源键（会话目录 + CREATE_GAME 时刻）因此不同。
+    #[test]
+    fn multi_game_catchup_records_every_ranked_game() {
+        const OPP_MULLIGAN_INPUT: &str = "GameState.DebugPrintPower() - TAG_CHANGE Entity=PlayerTwo#1002 tag=MULLIGAN_STATE value=INPUT";
+        const OPP_DECK_REVEAL: [&str; 3] = [
+            "D 23:37:31.6922688 GameState.DebugPrintPower() - SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=61 zone=DECK zonePos=0 cardId= player=2] CardID=TIME_064",
+            "D 23:37:31.6922688 GameState.DebugPrintPower() -     tag=CONTROLLER value=2",
+            "D 23:37:31.6922688 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(
+            root.join("fixtures/golden/power/real-arena-underground-2026-09-10/input.log"),
+        )
+        .expect("读真实 Power.log 夹具");
+        let base = hm_core::log::tail::split_catchup_log_lines(
+            &text,
+            hm_core::log::tail::MAX_CATCHUP_LINE_CHARS,
+        );
+        let mut lines = Vec::new();
+        let mut revealed = 0;
+        for (game, hour) in [(1, "21"), (2, "22"), (3, "23")] {
+            for raw in &base {
+                let mut l = raw
+                    .replacen("D 21:", &format!("D {hour}:"), 1)
+                    .replace("GameType=GT_UNDERGROUND_ARENA", "GameType=GT_RANKED");
+                // 负局：终局 PLAYSTATE（WON / LOST / CONCEDED）双方互换
+                if game == 2 && l.contains("tag=PLAYSTATE") && !l.contains("value=PLAYING") {
+                    l = if l.contains("PlayerOne#1001") {
+                        l.replace("PlayerOne#1001", "PlayerTwo#1002")
+                    } else {
+                        l.replace("PlayerTwo#1002", "PlayerOne#1001")
+                    };
+                }
+                let reveal = game == 3 && l.contains(OPP_MULLIGAN_INPUT);
+                lines.push(l);
+                if reveal {
+                    lines.extend(OPP_DECK_REVEAL.iter().map(|s| (*s).to_owned()));
+                    revealed += 1;
+                }
+            }
+        }
+        assert_eq!(revealed, 1, "夹具里对手调度 INPUT 行（GameState）只有一条");
+        let mut e = engine();
+        // 墙钟帧 2026-09-10 00:00；系统时区不定，mtime 经引擎自己的偏移换回 epoch
+        const WALL_0910: i64 = 1_788_998_400_000;
+        let tz = e.tracker().local_offset.clone();
+        let mtime = tz.from_wall(WALL_0910 + (23 * 60 + 45) * 60_000);
+        e.reset_session(
+            "Logs/Hearthstone_2026_09_10_21_35_00",
+            mtime,
+            hm_core::log::arena::SessionAnchor::default(),
+        );
+        for chunk in lines.chunks(500) {
+            e.feed_power(chunk, true);
+        }
+        e.finish_power_catchup();
+        let matches = e.take_matches();
+        let results: Vec<&str> = matches.iter().map(|(m, _)| m.result.as_str()).collect();
+        assert_eq!(results, ["WON", "LOST", "WON"], "三局逐局落库：{matches:?}");
+        assert!(matches.iter().all(|(_, catchup)| *catchup), "都是追赶记录");
+        let keys: std::collections::HashSet<String> = matches
+            .iter()
+            .map(|(m, _)| m.source_key.clone().expect("追赶落库必有来源键"))
+            .collect();
+        assert_eq!(keys.len(), 3, "来源键各不相同：{keys:?}");
+    }
+
     /// WP-4E / F1-10：真实竞技场对局按轮询批次喂进引擎，结算那一拍的 drain 连同战绩带出**同键**的
     /// 本局 Power.log 片段；写盘 → 读回 → hm-core 重放，结果 / 对局类型 / 末回合与实时追踪一致。
     /// 片段接线回退（不喂 / 不认领）时这里没有片段，红。
