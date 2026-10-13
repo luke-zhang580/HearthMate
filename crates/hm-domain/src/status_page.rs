@@ -455,9 +455,28 @@ pub(crate) fn cn_fallback_err(raw: &str) -> UiText {
 /* ───────────────────────────── 游戏组 ───────────────────────────── */
 
 /// `#st-hspath`（`app.ts:1585-1591`）：`hs.hsPath ?? hsPathMissingText()`，有值 ok、否则 err + `hsPathAct()`。
+///
+/// IR-D-07（真机验收 H-1）：手填目录被拒、自动探测另找到了炉石时，行上照写回落到的目录，但改 warn 并说明
+/// 手填值没生效（被拒原因复述手填路径 +「已改用自动探测到的目录」），给「重新选择」——此前照常绿勾，
+/// 用户看不出设置里那条路径没被采用。
 fn hs_path_line(hs: &HsVM, s: &StatusPageSettings) -> Line {
     match hs.hs_path.as_deref() {
-        Some(path) if !path.is_empty() => Line::new(StatusTone::Ok, UiText::raw(path)),
+        Some(path) if !path.is_empty() => {
+            match hs.hs_path_rejected.as_deref().filter(|c| !c.is_empty()) {
+                Some(code) => Line::new(
+                    StatusTone::Warn,
+                    UiText::with_vars(
+                        "status.hsPathFallback",
+                        [
+                            ("path", UiText::raw(path)),
+                            ("reason", hs_path_reject_text(code, s)),
+                        ],
+                    ),
+                )
+                .act(act(StatusActionKind::RepickHsPath, "act.repick")),
+                None => Line::new(StatusTone::Ok, UiText::raw(path)),
+            }
+        }
         // 空串：`??` 不回退，照写空串（JS 语义），档位按假值 err
         Some(path) => Line::new(StatusTone::Err, UiText::raw(path)).act(hs_path_act(hs)),
         None => Line::new(StatusTone::Err, hs_path_missing_text(hs, s)).act(hs_path_act(hs)),
@@ -476,15 +495,18 @@ fn hs_path_rejected_code(hs: &HsVM) -> Option<&str> {
 pub(crate) fn hs_path_missing_text(hs: &HsVM, s: &StatusPageSettings) -> UiText {
     match hs_path_rejected_code(hs) {
         None => k("status.notFound"),
-        Some(code) => {
-            let key = match code {
-                "shape" => "status.hsPathRejected.shape",
-                "missing" => "status.hsPathRejected.missing",
-                _ => "status.hsPathRejected.notHs",
-            };
-            UiText::with_vars(key, [("path", UiText::raw(s.hs_path.as_str()))])
-        }
+        Some(code) => hs_path_reject_text(code, s),
     }
+}
+
+/// 被拒原因码 →「已指定的目录…：{手填路径}」（未知码按「不是炉石目录」说）。
+fn hs_path_reject_text(code: &str, s: &StatusPageSettings) -> UiText {
+    let key = match code {
+        "shape" => "status.hsPathRejected.shape",
+        "missing" => "status.hsPathRejected.missing",
+        _ => "status.hsPathRejected.notHs",
+    };
+    UiText::with_vars(key, [("path", UiText::raw(s.hs_path.as_str()))])
 }
 
 /// `hsPathAct`（`app.ts:234-238`）：被拒 →「重新选择」；未指定 →「手动指定」（深链设置页安装目录行）。
@@ -2729,6 +2751,42 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// 真机验收 H-1（IR-D-07）：手填目录被拒、自动探测另找到了炉石——行上照写回落目录，但改 warn、说出被拒原因与
+    /// 「已改用自动探测」，给「重新选择」；结论条按待处理复述这一行（不是 err，不挂修复按钮）。改回自动探测后恢复绿勾。
+    #[test]
+    fn rejected_hs_path_with_auto_detect_fallback_warns() {
+        let mut fx = Fx::healthy();
+        fx.hs.hs_path_rejected = Some("missing".into());
+        fx.settings.hs_path = "C:\\no-such-dir".into();
+        let want = "status.hsPathFallback|path=C:\\Hearthstone,\
+                    reason=status.hsPathRejected.missing|path=C:\\no-such-dir";
+        let vm = fx.vm();
+        let page = vm.page.expect("整页");
+        let row = page
+            .rows
+            .iter()
+            .find(|r| r.id == "st-hspath")
+            .expect("恒在");
+        assert_eq!(row.tone, StatusTone::Warn, "手填值没生效：不再绿勾");
+        assert_eq!(render(&row.text), want);
+        assert_eq!(
+            labels(&row.actions),
+            vec![(StatusActionKind::RepickHsPath, "act.repick", None)]
+        );
+        assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Warn);
+        assert_eq!(
+            render(&page.hero.lead),
+            format!("status.hero.errRow|row=status.hsPath,reason={want}")
+        );
+        assert!(page.hero.fixes.is_empty());
+        // 原因码是空串按没有算：照旧绿勾
+        fx.hs.hs_path_rejected = Some(String::new());
+        let row = fx.row("st-hspath").expect("恒在");
+        assert_eq!(row.tone, StatusTone::Ok);
+        assert_eq!(render(&row.text), "C:\\Hearthstone");
+        assert!(row.actions.is_empty());
     }
 
     /// 首启旅程卡展开时（IR2-E-16），安装目录 / 日志配置 / 卡牌数据的错误不在结论条复述，只说「就绪 n / 5」。

@@ -1849,6 +1849,7 @@
   "status.hsPathRejected.notHs": "The folder you chose is not a Hearthstone install: {path}",
   "status.hsPathRejected.missing": "The folder you chose does not exist: {path}",
   "status.hsPathRejected.shape": "The path you entered is not a full local path: {path}",
+  "status.hsPathFallback": "{path} ({reason}; using the auto-detected folder instead)",
   "act.repick": "Choose again",
   "session.off": "Today's session is turned off",
   "session.bgGamesExtra": "+{n} Battlegrounds games",

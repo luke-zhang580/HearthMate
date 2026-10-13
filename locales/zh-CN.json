@@ -1849,6 +1849,7 @@
   "status.hsPathRejected.notHs": "已指定的目录不是炉石目录：{path}",
   "status.hsPathRejected.missing": "已指定的目录不存在：{path}",
   "status.hsPathRejected.shape": "已指定的路径格式不对：{path}",
+  "status.hsPathFallback": "{path}（{reason}；已改用自动探测到的目录）",
   "act.repick": "重新选择",
   "session.off": "今日会话已关闭",
   "session.bgGamesExtra": "另有战棋 {n} 局",
