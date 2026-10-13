@@ -89,6 +89,8 @@ pub enum CheckFn {
     AuditA04,
     AuditA05,
     AuditA06,
+    WU3,
+    WO6,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -391,6 +393,19 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::AuditA06,
     },
+    // wp17 真机疑点实测定论（编排者 2026-10-13）：W-U3 见 [`super::wmain`]，W-O6 见本文件 `w_o6`
+    Check {
+        id: "W-U3",
+        title: "WASM 主窗「另存为预设」取名框（wp17 真机疑点）：真鼠标开框、CDP 按 Esc 关框后焦点回触发按钮；写 80 个 N 真点确认，交给宿主的名字截到 64、不落错误 toast",
+        needs_settings_schema: true,
+        run: CheckFn::WU3,
+    },
+    Check {
+        id: "W-O6",
+        title: "WASM 独立卡组窗 / 对手窗皮肤面一致（wp17 真机疑点，象牙 + 深色基底）：两扇窗 html[data-tile-tone] 都是 light、--hm-surface-rgb 相同、面板根节点计算背景色相同",
+        needs_settings_schema: true,
+        run: CheckFn::WO6,
+    },
 ];
 
 impl Smoke {
@@ -453,7 +468,9 @@ impl Smoke {
             | CheckFn::W31
             | CheckFn::AuditA04
             | CheckFn::AuditA05
-            | CheckFn::AuditA06 => self.run_late_check(which).await,
+            | CheckFn::AuditA06
+            | CheckFn::WU3
+            | CheckFn::WO6 => self.run_late_check(which).await,
         }
     }
 
@@ -483,6 +500,8 @@ impl Smoke {
             CheckFn::AuditA04 => self.audit_a04().await,
             CheckFn::AuditA05 => self.audit_a05().await,
             CheckFn::AuditA06 => self.audit_a06().await,
+            CheckFn::WU3 => self.w_u3().await,
+            CheckFn::WO6 => self.w_o6().await,
             other => Err(format!(
                 "run_late_check 收到前段场景 {other:?}（应由 run_check 派发）"
             )),
@@ -1335,7 +1354,116 @@ impl Smoke {
             "bodyZoom ≤ 1，且 ∈[0.9,1.1] 或内容装得下（scrollHeight ≤ clientHeight + 2）；头部 ≤ 50px",
         ))
     }
+
+    /* ───────── W-O6（wp17 真机疑点：象牙 + 深色基底时两扇独立面板窗的面色）───────── */
+    async fn w_o6(&self) -> R<Outcome> {
+        let vm = skin_vm_ivory_dark()?;
+        let measure = format!(
+            "(async () => {{ const s = window.__HM_MOCK__.getState(); \
+             window.__HM_MOCK__.emit('state', {{ ...s, seq: (s.seq || 0) + 100, skin: {} }}); {WO6_MEASURE} }})()",
+            vm.to_compact()
+        );
+        let cases: Vec<OvlCase> = [("panel=deck", "deck"), ("panel=opp", "opp")]
+            .into_iter()
+            .map(|(query, label)| {
+                let mut c = OvlCase::new("ovl-constructed", 300, 640);
+                c.query = Some(query);
+                c.label = Some(label.to_owned());
+                // 独立面板窗只在开着独立窗时存在；皮肤键同 hm-app 导出这份 VM 时的设置（两边同步改）
+                c.settings = jobj! {
+                    "extraWindows" => true,
+                    "skinPreset" => "ivory",
+                    "skinBase" => "dark",
+                    "skinAccent" => "#2468c4",
+                    "skinBgColor" => "#f2f2f5",
+                };
+                c
+            })
+            .collect();
+        let (each, windows) = self
+            .overlay_cases(&cases, &measure, |r, _| {
+                let mut out = Vec::new();
+                let which = r.get("which").js_string();
+                if !r.get("shown").truthy() {
+                    out.push(format!("#{which}-panel 没显示"));
+                }
+                if r.get("tone").as_str() != Some("light") {
+                    out.push(format!(
+                        "html[data-tile-tone] = {}（应为 light）",
+                        r.get("tone").js_string()
+                    ));
+                }
+                if r.get("surface").as_str().unwrap_or("").is_empty() {
+                    out.push("--hm-surface-rgb 为空".to_owned());
+                }
+                out
+            })
+            .await?;
+        // 两扇窗逐项对拍：实测值直接写进说明
+        let (deck, opp) = (windows.idx(0), windows.idx(1));
+        let diff: Vec<J> = ["tone", "surface", "panelBg"]
+            .into_iter()
+            .filter(|k| deck.get(k).to_compact() != opp.get(k).to_compact())
+            .map(|k| {
+                J::from(format!(
+                    "{k}：卡组窗 {} ≠ 对手窗 {}",
+                    deck.get(k).js_string(),
+                    opp.get(k).js_string()
+                ))
+            })
+            .collect();
+        let ov = vm.get("overlay");
+        let host = jobj! {
+            "base" => ov.get("base").clone(),
+            "tileTone" => ov.get("tileTone").clone(),
+            "panelAlpha" => ov.get("panelAlpha").clone(),
+            "surface" => ov.at(&["cssVars", "--hm-surface-rgb"]).clone(),
+        };
+        Ok(outcome(
+            each && windows.len() == 2 && diff.is_empty(),
+            jobj! { "diff" => J::Arr(diff), "hostVm" => host, "windows" => windows },
+            "象牙 + 深色基底（宿主 VM 由 schema 导出步顺带写）：?panel=deck / ?panel=opp 两扇 300×640 独立窗都显示面板，\
+             html[data-tile-tone] 都是 light、--hm-surface-rgb 相同、#deck-panel / #opp-panel 计算背景色相同",
+        ))
+    }
 }
+
+/// W-O6 的宿主皮肤 VM 夹具文件名：在 `HM_SMOKE_SETTINGS_SCHEMA` 同目录，由同一步导出（hm-app
+/// `tests/port_settings_schema.rs` 的 `export_settings_ui_schema_for_smoke` 顺带写，`SMOKE_SKIN_VM_FILE` 同名）。
+/// 悬浮层 / 独立面板窗的皮肤只认宿主下发的 `AppState.skin`（hm-ui 不按设置现算），光改帧里的 `skinPreset` / `skinBase`
+/// 量到的仍是回放夹具那套 slate。
+const SKIN_VM_FILE: &str = "skin-vm-ivory-dark.json";
+
+fn skin_vm_ivory_dark() -> R<J> {
+    let schema = std::env::var_os("HM_SMOKE_SETTINGS_SCHEMA")
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| "W-O6 要 HM_SMOKE_SETTINGS_SCHEMA（皮肤 VM 夹具在它同目录）".to_owned())?;
+    let path = std::path::Path::new(&schema).with_file_name(SKIN_VM_FILE);
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        format!(
+            "读 {} 失败：{e}（重跑 schema 导出步，它顺带写这份皮肤 VM）",
+            path.display()
+        )
+    })?;
+    J::parse(&text).map_err(|e| format!("解析 {} 失败：{e}", path.display()))
+}
+
+/// W-O6 的页内量取（接在推皮肤帧之后）：等两拍 rAF + 300 ms，量根节点的 tone / base / `--hm-surface-rgb` /
+/// `--panel-alpha`、本窗面板根节点（`?panel=` → `#<panel>-panel`）的计算背景色 / 背景图 / class、body 与 html 的背景色，
+/// 以及面板矩形与视口（看截图均值会不会把面板外的透明区算进去）。
+const WO6_MEASURE: &str = "await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); \
+     await new Promise((r) => setTimeout(r, 300)); \
+     const which = new URLSearchParams(location.search).get('panel'); \
+     const root = document.documentElement; const rs = getComputedStyle(root); \
+     const panel = document.getElementById(which + '-panel'); const ps = panel ? getComputedStyle(panel) : null; \
+     const rect = panel ? panel.getBoundingClientRect() : null; \
+     return { which, tone: root.getAttribute('data-tile-tone'), base: root.getAttribute('data-base'), \
+       surface: rs.getPropertyValue('--hm-surface-rgb').trim(), panelAlpha: rs.getPropertyValue('--panel-alpha').trim(), \
+       shown: !!panel && !panel.classList.contains('hidden') && panel.getClientRects().length > 0, \
+       panelBg: ps ? ps.backgroundColor : null, panelBgImage: ps ? ps.backgroundImage : null, \
+       panelClass: panel ? panel.className : null, bodyClass: document.body.className, \
+       bodyBg: getComputedStyle(document.body).backgroundColor, htmlBg: rs.backgroundColor, \
+       rect: rect ? [rect.x, rect.y, rect.width, rect.height].map(Math.round) : null, viewport: [innerWidth, innerHeight] };";
 
 /// 悬浮层用例。
 #[derive(Clone)]
@@ -1734,11 +1862,12 @@ mod tests {
         // 切默认 WASM 悬浮层前补场景：ovl-pre-1 4 条（A10-W-17 ~ 20）、锁定角标 / 切语言 / 折叠 / 工具弹层 4 条
         // （hb-lock-l5：A10-W-21 ~ 24）、命中矩形 / panic 恢复 4 条（hb-hit-panic：A10-W-25 ~ 28）、台账 D2 探针
         // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
-        // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）
-        assert_eq!(CHECKS.len(), 58);
+        // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（W-U3 / W-O6，都要设置页
+        // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）
+        assert_eq!(CHECKS.len(), 60);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
-            11
+            13
         );
         assert_eq!(CHECKS[14].id, "IR2-E-12/32");
         assert!(CHECKS[20..36].iter().all(|c| c.id.starts_with("A10-W-")));
@@ -1747,7 +1876,9 @@ mod tests {
         assert_eq!(CHECKS[52].id, "A10-W-29");
         assert_eq!(CHECKS[53].id, "A10-W-30");
         assert_eq!(CHECKS[54].id, "A10-W-31");
-        let audit: Vec<&str> = CHECKS[55..].iter().map(|c| c.id).collect();
+        let audit: Vec<&str> = CHECKS[55..58].iter().map(|c| c.id).collect();
         assert_eq!(audit, ["AUDIT-A04", "AUDIT-A05", "AUDIT-A06"]);
+        let wp17: Vec<&str> = CHECKS[58..].iter().map(|c| c.id).collect();
+        assert_eq!(wp17, ["W-U3", "W-O6"]);
     }
 }

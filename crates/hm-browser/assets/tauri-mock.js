@@ -322,6 +322,28 @@
       : { records: page, total, archived: (SC.archived || []).length };
   }
 
+  /* 用户皮肤预设槽（wp17 W-U3「另存为预设」）：存时带 id 覆盖该槽、否则新建；列表 / 选中照它回。回包同契约
+     SkinPresetSelectionReply（preset / json / image / ok）——存成后界面重拉列表并选中新槽，没有替身会落错误 toast */
+  const userPresets = [];
+  const presetReply = (slot) => ({ preset: clone(slot.preset), json: slot.json, image: slot.image, ok: true });
+  function saveUserPreset(p) {
+    const now = Date.now();
+    let slot = p.id ? userPresets.find((x) => x.preset.id === p.id) : undefined;
+    if (!slot) {
+      slot = { preset: { id: `mock-user-${userPresets.length + 1}`, name: '', createdAt: now, updatedAt: now } };
+      userPresets.push(slot);
+    }
+    slot.preset.name = String(p.name ?? '');
+    slot.preset.updatedAt = now;
+    slot.json = String(p.json ?? '');
+    slot.image = String(p.image ?? '');
+    return presetReply(slot);
+  }
+  function selectUserPreset(id) {
+    const slot = userPresets.find((x) => x.preset.id === id);
+    return slot ? presetReply(slot) : { ok: false, error: 'invalid' };
+  }
+
   /* ───────── 命令表（只实现本冒烟套件用到的最小面；其余按「未知命令」拒绝，
      由调用方自己兜底——hm-ui 的 bridge 调用失败都走 BridgeError 分支） ───────── */
   const ok = { ok: true, error: null };
@@ -433,7 +455,9 @@
         byNameCount: 0,
       },
     }),
-    skin_preset_list: () => ({ ok: true, schemaVersion: 1, presets: [] }),
+    skin_preset_list: () => ({ ok: true, schemaVersion: 1, presets: userPresets.map((x) => clone(x.preset)) }),
+    skin_preset_save: ({ payload }) => saveUserPreset(payload || {}),
+    skin_preset_select: ({ id }) => selectUserPreset(id),
     // r13 w3-switch：WASM 设置页的行由宿主下发；run.mjs 按 HM_SMOKE_SETTINGS_SCHEMA 填进场景，没有时回失败信封
     get_settings_ui_schema: () =>
       clone(SC.settingsUiSchema ?? { ok: false, error: 'mock-no-schema' }),

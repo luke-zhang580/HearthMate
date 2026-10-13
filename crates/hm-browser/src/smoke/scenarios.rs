@@ -797,6 +797,7 @@ fn locale_file(lang: &str) -> &'static str {
 /// | schema-fail | skin-write-fail-custom | skin-refusals-more（R15b1-X2，A10-W-11 起）
 /// | twitch-unconfigured | twitch-configured（r15d d-twitch，A10-W-31）
 /// | matches-note-race | decklib-stats-race | matches-replay-race（审阅 A04 ~ A06 竞态回归，AUDIT-A04 ~ 06）
+/// | skin-save-preset（wp17 真机疑点 W-U3）
 /// | ovl-constructed | ovl-mulligan | ovl-waiting（悬浮层）。`settings` 只作用于悬浮层场景。
 pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
     let i18n = load_json(repo, locale_file(lang))?;
@@ -1013,6 +1014,9 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
         // r15d d-twitch（A10-W-31）：专家模式（主播组的 Twitch 行只在专家模式铺）；替身的 `twitch_auth` 按
         // `SC.twitchClientId` 回 `clientIdConfigured`，缺省同出货包（没配应用 ID）
         "twitch-unconfigured" => wrap("main", expert(&state)),
+        // wp17 W-U3：专家模式设置页外观组「另存为预设」（取名框键盘还焦点 + 超长名截断）；`skin_preset_save` /
+        // `skin_preset_select` 走替身的用户槽（存成后重拉列表并选中，不落错误 toast）
+        "skin-save-preset" => wrap("main", expert(&state)),
         "twitch-configured" => {
             let mut sc = wrap("main", expert(&state));
             sc.set("twitchClientId", true);
@@ -1339,6 +1343,22 @@ mod tests {
             mock.contains("clientIdConfigured: SC.twitchClientId === true"),
             "替身的 twitch_auth 要按场景回 clientIdConfigured"
         );
+    }
+
+    /// wp17 W-U3：「另存为预设」场景是专家模式、不预置失败；替身对存 / 选用户预设有成功回包（否则存成后落错误 toast）。
+    #[test]
+    fn skin_save_preset_scenario_is_expert_and_mock_saves() {
+        let sc = scenario("skin-save-preset", &repo(), "zh-CN", &J::obj())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            sc.at(&["state", "settings", "uiMode"]).as_str(),
+            Some("expert")
+        );
+        assert!(sc.get("fail").is_nullish());
+        let mock = include_str!("../../assets/tauri-mock.js");
+        for handler in ["skin_preset_save: ", "skin_preset_select: "] {
+            assert!(mock.contains(handler), "替身缺 {handler}处理函数");
+        }
     }
 
     #[test]

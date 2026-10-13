@@ -5,16 +5,21 @@
 //! `report_skin_refusal` 在删除预设 / 导入导出 / 移除底图的调用点。
 //! A10-W-31（r15d d-twitch）：主播组「连接 Twitch」块按宿主 `twitch-auth` 回包的 `clientIdConfigured` 显隐（出货包没有
 //! Twitch 应用 ID 时不露，手工粘贴令牌行照旧），替身按场景的 `twitchClientId` 回两种情况。
+//! W-U3（wp17 真机疑点）：外观组「另存为预设」取名框——CDP 真鼠标开框、CDP 真按 Esc 关框后焦点回触发按钮；超长名
+//!（80 个 N）真点确认后交给宿主的名字截到 64、存成不落错误 toast。
 //!
 //! 六条都走设置页，WASM 主窗上要 `HM_SMOKE_SETTINGS_SCHEMA`（没给记 SKIP，见 [`super::checks::CHECKS`]）。宿主替身的
 //! `SC.fail[cmd]` 在找处理函数之前生效（任意命令回固定回包）；替身把 `renderer_log` 记进 `window.__HM_RLOG__`、全部 IPC
 //! 调用记进 `window.__HM_CALLS__`。
 
+use chromiumoxide::cdp::browser_protocol::input;
+use serde_json::json;
+
 use super::checks::Outcome;
 use super::{OpenOpts, Smoke};
 use crate::browser::{Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::{js_num, J};
 
 fn outcome(pass: bool, detail: J, expect: &str) -> Outcome {
     Outcome {
@@ -752,3 +757,189 @@ impl Smoke {
         .await
     }
 }
+
+/* ───────── W-U3（wp17 真机疑点：取名框 Esc 还焦点 / 超长名存不进）───────── */
+
+/// 外观组「另存为预设」（advanced.rs）。
+const SAVE_PRESET_BTN: &str = "btn-skin-save-preset";
+
+/// 取名框开着且露出输入框（modal.rs `prompt`：`#hm-modal-input` 去掉 `hidden`）。
+const PROMPT_OPEN: &str = "(() => { const d = document.getElementById('hm-modal'); \
+     const i = document.getElementById('hm-modal-input'); \
+     return !!d && d.open && !!i && !i.classList.contains('hidden'); })()";
+
+/// 取名框与焦点：框开没开、输入框露没露 / 是否焦点、焦点元素（有 id 记 id，否则记标签名）、输入框值长度与 maxlength、
+/// 错误 toast 的条数与文案。
+const PROMPT_PROBE: &str = "(() => { const d = document.getElementById('hm-modal'); \
+     const i = document.getElementById('hm-modal-input'); const a = document.activeElement; \
+     const errs = [...document.querySelectorAll('#toast-host .toast.err')]; \
+     return { open: !!d && d.open, inputShown: !!i && !i.classList.contains('hidden'), \
+       focus: a ? (a.id || a.tagName.toLowerCase()) : null, inputFocused: !!i && a === i, \
+       valueLen: i ? i.value.length : -1, maxlength: i ? i.getAttribute('maxlength') : null, \
+       errToasts: errs.length, errTexts: errs.map((t) => t.textContent.trim()) }; })()";
+
+/// 输入框程序写 80 个 N（`value` 赋值不受 maxlength 约束，同粘贴超长名），补一个 input 事件；回写入后的长度。
+const FILL_80N: &str =
+    "(() => { const i = document.getElementById('hm-modal-input'); i.value = 'N'.repeat(80); \
+     i.dispatchEvent(new Event('input', { bubbles: true })); return i.value.length; })()";
+
+/// 替身记下的 `skin_preset_save`：次数、每次 payload.name 的长度（UTF-16 码元，同 maxlength 口径）与名字；皮肤预设命令落的
+/// 宿主日志（失败信封 / 调用失败都落）。
+const SAVE_PROBE: &str = "(() => { const c = window.__HM_CALLS__.filter((x) => x.cmd === 'skin_preset_save'); \
+     const names = c.map((x) => String(((x.args || {}).payload || {}).name ?? '')); \
+     return { calls: c.length, nameLens: names.map((n) => n.length), names, \
+       selects: window.__HM_CALLS__.filter((x) => x.cmd === 'skin_preset_select').length, \
+       rlog: window.__HM_RLOG__.map((e) => JSON.stringify(e)).filter((l) => l.includes('skin-preset')) }; })()";
+
+/// CDP 真按一次 Esc（rawKeyDown + keyUp，派发到当前焦点；无文本键同 Puppeteer 的写法）——不是页内 `dispatchEvent`，
+/// `<dialog>` 的 cancel → close 走浏览器默认行为。
+async fn press_escape(tab: &Tab) -> R<()> {
+    for ty in ["rawKeyDown", "keyUp"] {
+        let ev = json!({
+            "type": ty, "key": "Escape", "code": "Escape",
+            "windowsVirtualKeyCode": 27, "nativeVirtualKeyCode": 27, "modifiers": 0,
+        });
+        tab.send::<input::DispatchKeyEventParams>(ev).await?;
+    }
+    Ok(())
+}
+
+/// 真鼠标点「另存为预设」，等取名框露出（不抛：没开记 false，由判据报出来）后稳一拍。
+async fn open_prompt(tab: &Tab) -> R<bool> {
+    tab.click(&format!("#{SAVE_PRESET_BTN}"), true).await?;
+    let opened = tab.wait_for(PROMPT_OPEN, 3_000).await.is_ok();
+    tab.settle(100).await?;
+    Ok(opened)
+}
+
+/// 判据说明（逐条，实测值写在说明里）→ 数组。
+fn lines(reasons: Vec<String>) -> J {
+    J::Arr(reasons.into_iter().map(J::from).collect())
+}
+
+/// 第一轮（开框 → Esc）的判据，实测值直接写进说明。
+fn esc_reasons(opened: bool, first: &J, after_esc: &J) -> Vec<String> {
+    let mut out = Vec::new();
+    if !opened {
+        out.push(format!(
+            "真鼠标点「另存为预设」后取名框没露出（open={}，输入框露出={}）",
+            first.get("open").js_string(),
+            first.get("inputShown").js_string()
+        ));
+    }
+    if !first.get("inputFocused").truthy() {
+        out.push(format!(
+            "开框后焦点在 {}（应为 hm-modal-input）",
+            first.get("focus").js_string()
+        ));
+    }
+    if after_esc.get("open").truthy() {
+        out.push("CDP 按 Esc 后取名框没关".to_owned());
+    }
+    if after_esc.get("focus").as_str() != Some(SAVE_PRESET_BTN) {
+        out.push(format!(
+            "Esc 关框后焦点在 {}（应为 {SAVE_PRESET_BTN}）",
+            after_esc.get("focus").js_string()
+        ));
+    }
+    out
+}
+
+impl Smoke {
+    /* ───────── W-U3：取名框 Esc 还焦点 + 超长名截到 64 存成 ───────── */
+    pub(super) async fn w_u3(&self) -> R<Outcome> {
+        self.with_page(
+            "skin-save-preset",
+            OpenOpts::main(1000, 700, "zh-CN"),
+            async |tab: &Tab| {
+                goto_tab(tab, "settings").await?;
+                tab.settle(300).await?;
+                // ① 真鼠标开框（按钮经鼠标按下拿到焦点，open 记它为还焦点目标）→ CDP 真按 Esc → 框关、焦点回按钮
+                let opened = open_prompt(tab).await?;
+                let first = tab.eval(PROMPT_PROBE).await?;
+                press_escape(tab).await?;
+                let _closed = tab
+                    .wait_for("!document.getElementById('hm-modal')?.open", 2_000)
+                    .await
+                    .is_ok();
+                tab.settle(150).await?;
+                let after_esc = tab.eval(PROMPT_PROBE).await?;
+                let mut reasons = esc_reasons(opened, &first, &after_esc);
+                if after_esc.get("open").truthy() {
+                    // 框还开着：遮罩挡住按钮，第二轮点不下去，到此为止
+                    return Ok(outcome(
+                        false,
+                        jobj! {
+                            "reasons" => lines(reasons),
+                            "first" => first,
+                            "afterEsc" => after_esc,
+                        },
+                        W_U3_EXPECT,
+                    ));
+                }
+                // ② 再真点开一次，程序写 80 个 N → 真鼠标点确认 → 等替身记下 skin_preset_save（≤2 s）
+                let reopened = open_prompt(tab).await?;
+                let before_save = tab.eval(PROMPT_PROBE).await?;
+                let filled = tab.eval(FILL_80N).await?;
+                tab.click("#hm-modal-confirm", true).await?;
+                let saved = tab
+                    .wait_for(
+                        "window.__HM_CALLS__.some((c) => c.cmd === 'skin_preset_save')",
+                        2_000,
+                    )
+                    .await
+                    .is_ok();
+                // 存成后界面重拉列表、选中新槽，错误 toast（若有）在这之后才落
+                tab.settle(500).await?;
+                let after_save = tab.eval(PROMPT_PROBE).await?;
+                let save = tab.eval(SAVE_PROBE).await?;
+                let name_len = save.get("nameLens").idx(0).num();
+                if !reopened {
+                    reasons.push("第二次真点「另存为预设」后取名框没露出".to_owned());
+                }
+                if !saved || save.get("calls").num() != 1.0 {
+                    reasons.push(format!(
+                        "确认后 2 s 内 skin_preset_save 调用 {} 次（应为 1）",
+                        save.get("calls").js_string()
+                    ));
+                } else if name_len != 64.0 {
+                    reasons.push(format!(
+                        "交给宿主的 name 长 {}（写入 {} 个 N，应截到 64）",
+                        save.get("nameLens").idx(0).js_string(),
+                        filled.js_string()
+                    ));
+                }
+                if after_save.get("open").truthy() {
+                    reasons.push("点确认后取名框没关".to_owned());
+                }
+                let new_errs =
+                    after_save.get("errToasts").num() - before_save.get("errToasts").num();
+                if new_errs > 0.0 || !save.get("rlog").items().is_empty() {
+                    reasons.push(format!(
+                        "存预设后落了错误 toast {} 条（{}）、宿主日志 {} 条",
+                        js_num(new_errs),
+                        after_save.get("errTexts").to_compact(),
+                        save.get("rlog").len()
+                    ));
+                }
+                Ok(outcome(
+                    reasons.is_empty(),
+                    jobj! {
+                        "reasons" => lines(reasons),
+                        "first" => first,
+                        "afterEsc" => after_esc,
+                        "beforeSave" => before_save,
+                        "filled" => filled,
+                        "afterSave" => after_save,
+                        "save" => save,
+                    },
+                    W_U3_EXPECT,
+                ))
+            },
+        )
+        .await
+    }
+}
+
+const W_U3_EXPECT: &str = "真鼠标点「另存为预设」→ 取名框开、焦点在 hm-modal-input；CDP 按 Esc → 框关、焦点回 btn-skin-save-preset；\
+     再开、输入框写 80 个 N、真鼠标点确认 → 框关，2 s 内替身记下 1 次 skin_preset_save、payload.name 长 64，不落错误 toast / 宿主日志";
