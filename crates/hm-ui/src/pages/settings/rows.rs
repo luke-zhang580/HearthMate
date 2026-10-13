@@ -88,6 +88,15 @@ fn handwritten(control: &SettingControl) -> bool {
     )
 }
 
+/// 这一行跟手写行一起排在宿主之后：本身是手写行，或行表里同组更靠前已有手写行——专家折叠组按行表顺序铺，
+/// 「备份占用上限」紧跟「数据与备份」（与普通模式同序；真机验收缺陷 #5：原先排进宿主、跑到备份行上面）。
+fn after_host(rows: &[SettingRowSchema], idx: usize) -> bool {
+    let group = rows[idx].group;
+    rows[..=idx]
+        .iter()
+        .any(|r| r.group == group && handwritten(&r.control))
+}
+
 /// `div` 行里 `.lbl` 要不要给 id、控件挂 `aria-labelledby`（有原生控件或分段的才挂；TS `labelNativeControl` / `labelSeg`）。
 fn native_labelled(control: &SettingControl) -> bool {
     !matches!(
@@ -419,10 +428,10 @@ pub(super) fn group_rows(
         .rows
         .iter()
         .enumerate()
-        .filter(|(_, r)| {
+        .filter(|(idx, r)| {
             r.group == group
                 && r.mode != SettingRowMode::NormalOnly
-                && handwritten(&r.control) == handwritten_rows
+                && after_host(&schema.rows, *idx) == handwritten_rows
         })
         .map(|(idx, r)| {
             let before = r.before.iter().map(|a| aside_view(tr, a)).collect_view();
@@ -1514,6 +1523,36 @@ mod tests {
             label_of(zh, Some("settings.checkUpdates"), Some(&slot)),
             "检查更新"
         );
+    }
+
+    /// 真机验收缺陷 #5：专家折叠组按行表顺序铺——同组手写行之后的通用行跟着手写行排在宿主之后
+    /// （「备份占用上限」紧跟「数据与备份」，与普通模式同序）；别组、手写行之前的通用行仍在宿主里。
+    #[test]
+    fn rows_after_a_handwritten_row_follow_it() {
+        let at = |group, control| SettingRowSchema {
+            group,
+            control,
+            ..row(SettingRowMode::Both, None)
+        };
+        let quota = SettingControl::Number {
+            min: 0.0,
+            max: 200.0,
+            step: 0.5,
+            default_value: 2.0,
+        };
+        let rows = [
+            at(SettingGroup::System, SettingControl::Switch),
+            at(SettingGroup::System, SettingControl::UiMode),
+            at(SettingGroup::Data, SettingControl::Switch),
+            at(
+                SettingGroup::Data,
+                SettingControl::Actions { buttons: vec![] },
+            ),
+            at(SettingGroup::Data, quota),
+            at(SettingGroup::Streamer, SettingControl::Switch),
+        ];
+        let pass: Vec<bool> = (0..rows.len()).map(|i| after_host(&rows, i)).collect();
+        assert_eq!(pass, [false, true, false, true, true, false]);
     }
 
     #[test]
