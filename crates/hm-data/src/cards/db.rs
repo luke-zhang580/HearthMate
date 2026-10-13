@@ -1761,6 +1761,11 @@ impl CardsLoadPlan {
                     }
                 }
             }
+            if build.is_none() {
+                if let Some(bundled) = self.bundled_over_unstamped(cards.len(), false) {
+                    return Some(bundled);
+                }
+            }
             return Some(LocalCardsRead {
                 source: CardsDbSource::Cache,
                 build,
@@ -1771,6 +1776,9 @@ impl CardsLoadPlan {
         }
         // v5 缺 attack：一律当过期，在线时升到 v6；离线仍保留这份可用索引。
         if let Some(cards) = read_cards_cache_file(&self.legacy) {
+            if let Some(bundled) = self.bundled_over_unstamped(cards.len(), true) {
+                return Some(bundled);
+            }
             return Some(LocalCardsRead {
                 source: CardsDbSource::Cache,
                 build: None,
@@ -1785,6 +1793,28 @@ impl CardsLoadPlan {
             build: Some(snapshot.build),
             upgradable: false,
             supersedes_cache: false,
+            cards: snapshot.cards,
+        })
+    }
+
+    /// 缓存说不出 build（v5 旧缓存 / meta 缺失或没盖章）时按张数与随包快照比（真机验收 H-4）：卡只增不减，张数少的
+    /// 那份是更早的 build——随包更多（v5 缺 attack，持平也换）就改用随包并落成带 build 的缓存。旧口径这类缓存一律
+    /// 压过随包（B4-09 只比得了有 build 的缓存）：实测切到英文后 35807 张的旧缓存压过 36022 张的随包快照。
+    fn bundled_over_unstamped(&self, cached: usize, legacy: bool) -> Option<LocalCardsRead> {
+        let snapshot = load_bundled_snapshot_at(self.bundled_dir.as_deref(), &self.locale)?;
+        let bundled = snapshot.cards.len();
+        if bundled < cached || (bundled == cached && !legacy) {
+            return None;
+        }
+        tracing::info!(
+            "[cards] 缓存没有 build 记录（{cached} 张），随包卡库 build {} 有 {bundled} 张，改用随包",
+            snapshot.build
+        );
+        Some(LocalCardsRead {
+            source: CardsDbSource::Bundled,
+            build: Some(snapshot.build),
+            upgradable: false,
+            supersedes_cache: true,
             cards: snapshot.cards,
         })
     }
@@ -3403,6 +3433,75 @@ mod tests {
         )
         .expect("json");
         assert_eq!(meta["build"], json!(bundled_build), "随包落成用户缓存");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 真机验收 H-4：说不出 build 的旧缓存（meta 缺失 / v5 旧缓存）张数少于随包快照时改用随包并落成带 build 的缓存——
+    /// 旧口径这类缓存一律压过随包（实测切到英文后 35807 张的旧缓存压过 36022 张的随包快照）；张数多于随包时照旧用缓存。
+    #[test]
+    fn bundled_snapshot_supersedes_smaller_cache_without_build() {
+        let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let open = |dir: &Path| {
+            CardsDb::new(
+                dir,
+                CardsDbOptions {
+                    bundled_dir: Some(bundled.clone()),
+                    ..CardsDbOptions::default()
+                },
+            )
+        };
+        let bundled_build =
+            peek_bundled_snapshot_build(Some(&bundled), "enUS").expect("随包快照头部有 build");
+        let bundled_count = load_bundled_snapshot_at(Some(&bundled), "enUS")
+            .expect("随包英文快照")
+            .cards
+            .len();
+        let old = json!([{ "id": "OLD_1", "dbfId": 1, "name": "Old", "cost": 1 }]);
+
+        // v6 缓存没有 meta：说不出 build
+        let dir = tmp_dir("unstamped-v6");
+        std::fs::write(dir.join("cards-enUS-v6.json"), old.to_string()).expect("写缓存");
+        let mut db = open(&dir);
+        db.load(&StubHttpClient::new(), "enUS", false); // 全部 404 = 离线
+        assert_eq!(db.build, Some(bundled_build));
+        assert!(db.count() > 1000, "用的是随包卡表：{}", db.count());
+        assert!(db.get("OLD_1").is_none());
+        let meta: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("cards-enUS-v6.meta.json")).expect("meta"),
+        )
+        .expect("json");
+        assert_eq!(
+            meta["build"],
+            json!(bundled_build),
+            "随包落成带 build 的缓存"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // v5 旧缓存同理：落成 v6 后删掉 v5
+        let dir = tmp_dir("unstamped-v5");
+        std::fs::write(dir.join("cards-enUS-v5.json"), old.to_string()).expect("写缓存");
+        let mut db = open(&dir);
+        db.load(&StubHttpClient::new(), "enUS", false);
+        assert_eq!(db.build, Some(bundled_build));
+        assert!(db.get("OLD_1").is_none());
+        assert!(!dir.join("cards-enUS-v5.json").exists(), "v5 遗留已清");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // 对照：张数多于随包的无 build 缓存照旧用缓存
+        let dir = tmp_dir("unstamped-bigger");
+        let rows: Vec<Value> = (1..=bundled_count + 1)
+            .map(|i| json!({ "id": format!("GEN_{i}"), "dbfId": 10_000_000 + i, "name": format!("Card {i}"), "cost": 1 }))
+            .collect();
+        std::fs::write(
+            dir.join("cards-enUS-v6.json"),
+            Value::Array(rows).to_string(),
+        )
+        .expect("写缓存");
+        let mut db = open(&dir);
+        db.load(&StubHttpClient::new(), "enUS", false);
+        assert_eq!(db.source, Some(CardsDbSource::Cache));
+        assert_eq!(db.build, None);
+        assert_eq!(db.count(), bundled_count + 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
