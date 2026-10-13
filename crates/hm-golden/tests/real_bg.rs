@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use hm_core::bg::BgSession;
 use hm_core::log::power::PowerLogParser;
+use hm_core::log::tail::{CatchupLineSplitter, MAX_CATCHUP_LINE_CHARS};
 use hm_core::rules::RuleSet;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
@@ -71,6 +72,11 @@ impl Replay {
             .split('\n')
             .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
             .collect();
+        Self::from_lines(lines)
+    }
+
+    /// 按给定的行建重放（行已由调用方切好，如追赶切行器的产出）。
+    fn from_lines(lines: Vec<String>) -> Self {
         let parser = Arc::new(Mutex::new(PowerLogParser::new()));
         let on_reset = Arc::clone(&parser);
         let records: Arc<Mutex<Vec<MatchRecord>>> = Arc::new(Mutex::new(Vec::new()));
@@ -113,6 +119,25 @@ impl Replay {
         }
         self.cursor = stop.max(self.cursor);
         self.tracker.feed_power_events(&events, false, true);
+        self
+    }
+
+    /// 按冷启动追赶的口径喂完整份：每批 `end_batch_into`、`feed_power_events(.., true, false)`，
+    /// 最后 `finish_power_catchup`（与宿主 `Engine::feed_power(chunk, true)` 同序，wp17 I-2）。
+    fn catchup_all(&mut self, batch: usize) -> &mut Self {
+        let lines = std::mem::take(&mut self.lines);
+        for chunk in lines.chunks(batch) {
+            let mut events = Vec::new();
+            {
+                let mut p = self.parser.lock().expect("解析器锁");
+                for raw in chunk {
+                    p.handle_line_into(raw, &mut events);
+                }
+                p.end_batch_into(&mut events);
+            }
+            self.tracker.feed_power_events(&events, true, false);
+        }
+        self.tracker.finish_power_catchup();
         self
     }
 
@@ -202,6 +227,63 @@ fn real_logs_record_exactly_one_match() {
         // 大厅 8 人 / Duo 4 队都没有「对手」这个概念（L-21）
         assert_eq!(recs[0].opp_name, None, "{case}");
     }
+}
+
+/// 按追赶切行器（1 MiB 一块）切整段文本，返回交出的行与续读点。
+fn catchup_split(text: &str) -> (Vec<String>, u64) {
+    const CHUNK: usize = 1 << 20;
+    let mut sp = CatchupLineSplitter::new(0, MAX_CATCHUP_LINE_CHARS);
+    let mut lines = Vec::new();
+    for (i, chunk) in text.as_bytes().chunks(CHUNK).enumerate() {
+        lines.extend(sp.push((i * CHUNK) as u64, chunk));
+    }
+    (lines, sp.line_boundary())
+}
+
+/// wp17 I-2（测法问题，非追赶缺陷）：139963 的 `input.log` 末行 `STATE=COMPLETE` 没有换行
+/// （103 字节，真实客户端每行以 CRLF 结尾）。追赶 / 实时 tail 都按「不完整行」留住它、不交给
+/// 解析器，续读点停在末行行首（= 验收记下的收口偏移 32889030）——所以原样追赶这份文件不落库。
+/// ① 锁住这条切行口径；② 补上 CRLF 后按追赶口径喂，照常落一条（第 1 名、所选英雄、带来源键）。
+#[test]
+fn catchup_holds_unterminated_last_line_until_crlf_arrives() {
+    // 缺金标目录一律失败，不当作通过（C3-01）
+    let _ = hm_golden::require_golden();
+    let text = hm_golden::read_case_text(&case_dir("real-bg-139963"), "input.log")
+        .unwrap_or_else(|e| panic!("real-bg-139963: {e}"));
+    let tail = &text[text.rfind('\n').expect("多行日志") + 1..];
+    assert_eq!(tail.len(), 103, "末行未终结：{tail:?}");
+    assert!(
+        tail.contains("TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE"),
+        "{tail:?}"
+    );
+    // ① 原文：末行不交出，续读点 = 文件长 − 103
+    let (lines, boundary) = catchup_split(&text);
+    assert_eq!(boundary, text.len() as u64 - 103, "续读点停在末行行首");
+    assert!(
+        !lines.iter().any(|l| l.contains("tag=STATE value=COMPLETE")),
+        "未终结的末行不得交给解析器"
+    );
+    // ② 补 CRLF：末行交出，追赶落一条
+    let (lines, boundary) = catchup_split(&format!("{text}\r\n"));
+    assert_eq!(boundary, text.len() as u64 + 2);
+    assert!(lines
+        .last()
+        .is_some_and(|l| l.ends_with("tag=STATE value=COMPLETE ")));
+    let mut r = Replay::from_lines(lines);
+    r.tracker
+        .reset_session("Logs/Hearthstone_2022_06_01_13_00_00");
+    r.catchup_all(2000);
+    let recs = r.records();
+    assert_eq!(recs.len(), 1, "补上换行后追赶照常落一条");
+    assert_eq!(recs[0].bg_place, Some(1));
+    assert_eq!(
+        recs[0].bg_hero_card_id.as_deref(),
+        Some("TB_BaconShop_HERO_49_SKIN_A")
+    );
+    assert!(
+        recs[0].source_key.as_deref().is_some_and(|k| !k.is_empty()),
+        "追赶落库必有来源键"
+    );
 }
 
 /// 回合号就是 GameEntity 的 TURN：139963 第 12983 行才进入 TURN 10。
