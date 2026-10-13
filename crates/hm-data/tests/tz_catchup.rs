@@ -526,15 +526,23 @@ fn utc8_catchup_mid_file_window_uses_tail_anchor() {
     assert_eq!(stale[1].ts - ts[1], -DAY);
 }
 
-/// A1-01 ③（兜底）：`sourceKey` 完全相同（含会话键与 100 ns 精度的行时刻，跨日撞键实际不可能）
-/// 时，`append_unique` 容忍 24 h 整数倍的偏差（±30 s）——追赶游标再错日也不复制战绩。
+/// A1-01 ③（兜底）/ 真机缺陷 #3（wp17 A-3）：`sourceKey` 完全相同（含会话键与 100 ns 精度的行时刻）时，
+/// `append_unique` 不再看时刻——追赶游标错日（整日偏差）、被 Power.log 修改时间钳住、截断后写回按当天折日
+/// （非整日偏差）都还是同一局，不复制战绩；时刻以原记录为准。
 #[test]
-fn same_source_key_tolerates_whole_day_offsets() {
+fn same_source_key_tolerates_any_ts_offset() {
     let dir = tempfile::tempdir().expect("临时目录");
     let mut store = match_store(dir.path());
     let t = LOCAL_0910 + 21 * HOUR;
     assert!(store.append_unique(&rec(t, Some(240), None)).expect("实时"));
-    for off in [-2 * DAY, -DAY + 25_000, DAY - 29_000] {
+    for off in [
+        -2 * DAY,
+        -DAY + 25_000,
+        DAY - 29_000,
+        -HOUR,
+        -DAY + 31_000,
+        31 * DAY + 3 * HOUR + 17 * MINUTE,
+    ] {
         assert!(
             !store
                 .append_unique(&rec(t + off, Some(0), None))
@@ -544,13 +552,13 @@ fn same_source_key_tolerates_whole_day_offsets() {
     }
     assert_eq!(store.len(), 1);
     assert_eq!(store.list()[0].ts, t, "ts 以原记录为准");
-    // 不是整日倍数（差 1 h）、或偏差超出 ±30 s：仍按不同局分流
-    assert!(store
-        .append_unique(&rec(t - HOUR, Some(0), None))
-        .expect("差 1 h"));
-    assert!(store
-        .append_unique(&rec(t - DAY + 31_000, Some(0), None))
-        .expect("差 31 s"));
+    // 同键但结果或回合不同：仍是另一局，按碰撞键分流
+    let mut other = rec(t + HOUR, Some(0), None);
+    other["turns"] = serde_json::json!(12);
+    assert!(store.append_unique(&other).expect("回合不同"));
+    let mut lost = rec(t, Some(0), None);
+    lost["result"] = serde_json::json!("LOST");
+    assert!(store.append_unique(&lost).expect("结果不同"));
     assert_eq!(store.len(), 3);
 }
 

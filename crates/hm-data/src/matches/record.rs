@@ -647,28 +647,23 @@ fn compatible<T: PartialEq>(left: Option<&T>, right: Option<&T>) -> bool {
 
 /// 同一局判定的时刻容差（TS `sameStableSourceMatch` 的 30 s）。
 const SAME_MATCH_TS_TOLERANCE_MS: i64 = 30_000;
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// 两条记录的 `ts` 是否可视为同一局。
 ///
-/// 常规口径 ±30 s。A1-01 ③ 兜底：`sourceKey` **完全相同**（不是碰撞族的分流键）时再容忍
-/// 24 h 整数倍的偏差（±30 s）——sourceKey 含会话键与 100 ns 精度的行时刻，跨日撞键实际
-/// 不可能；而冷启动追赶的日期游标一旦推错日（会话跨多日、窗口从中途起放），同一局就会
-/// 差整日，按 30 s 判就每次重启复制一条。
+/// 常规口径 ±30 s。`sourceKey` **完全相同**（不是碰撞族的分流键）时不再比时刻：sourceKey 是
+/// 会话目录名 + CREATE_GAME 行 100 ns 精度时刻串的摘要，同键而结果 / 回合 / 职业 / 对手 / 开局码都相容的
+/// 「另一局」实际不存在；同键两条的 ts 分歧只来自时刻推算——冷启动追赶的日期游标推错日（A1-01）、
+/// 被 Power.log 修改时间钳住（CR-01）、截断后写回按实时口径折到当天（真机缺陷 #3，wp17 A-3）。
+/// 这些都曾让同一局走碰撞键多记一条；A1-01 ③ 原先只容忍 24 h 整数倍（±30 s），钳位与按当天折日接不住。
+/// 合并时时刻以先落库的那条为准（`merge_replay_into`）。
 fn same_match_ts(left: &MatchRecord, right: &MatchRecord) -> bool {
-    let diff = (left.ts - right.ts).abs();
-    if diff <= SAME_MATCH_TS_TOLERANCE_MS {
+    if (left.ts - right.ts).abs() <= SAME_MATCH_TS_TOLERANCE_MS {
         return true;
     }
-    let same_key = matches!(
+    matches!(
         (left.source_key.as_deref(), right.source_key.as_deref()),
         (Some(a), Some(b)) if !a.is_empty() && a == b
-    );
-    if !same_key {
-        return false;
-    }
-    let rem = diff % DAY_MS;
-    rem <= SAME_MATCH_TS_TOLERANCE_MS || DAY_MS - rem <= SAME_MATCH_TS_TOLERANCE_MS
+    )
 }
 
 /// 同一局的稳定来源判定（TS `sameStableSourceMatch`；ts 容差另见 [`same_match_ts`]）。
