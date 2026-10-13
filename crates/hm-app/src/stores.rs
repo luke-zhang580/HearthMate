@@ -2468,7 +2468,10 @@ impl Stores {
             Err(err) => {
                 let (outcome, reason) =
                     classify_match_write_failure(&err, attempts, MAX_MATCH_WRITE_ATTEMPTS);
-                tracing::warn!("[matches] 落库失败（{outcome:?}）：{err}");
+                tracing::warn!(
+                    "[matches] 落库失败（{}）：{err}",
+                    match_write_failure_note(reason)
+                );
                 // IR-G-09：清空还原未完成的拒写不计次
                 let next_attempts = if counts_toward_attempts(&err) {
                     attempts.saturating_add(1)
@@ -4621,6 +4624,18 @@ pub(crate) mod arena_io_probe {
     }
 }
 
+/// 落库失败那条日志的措辞（真机验收 H-3）：exhausted / overflow 只是本次运行**暂停重试**——写盘恢复后或下次启动时重新
+/// 入队（IR-C-01），状态页按「待重试」计——不再照枚举名写「Permanent」；只有记录非法才是永久失败、放弃落库。
+fn match_write_failure_note(reason: Option<FailedMatchReason>) -> &'static str {
+    match reason {
+        None => "稍后重试",
+        Some(r) if r.is_retryable() => {
+            "重试次数已用尽，本次运行暂停重试；写盘恢复后或下次启动时再试"
+        }
+        Some(_) => "记录非法，永久失败、放弃落库",
+    }
+}
+
 /// 赛季摘要 → `HsVM.arenaSeason` 契约类型。
 fn arena_season_vm(
     recap: &hm_data::arena::season::ArenaSeasonRecap,
@@ -6304,6 +6319,31 @@ mod tests {
         assert_eq!(s.matches_revision(), 0);
         assert_eq!(s.with_matches(|m| m.len()), 0);
         assert!(s.pending_match_writes_vm().is_none());
+    }
+
+    /// 真机验收 H-3：重试用尽（exhausted）的日志说「暂停重试、写盘恢复后或下次启动时再试」，与状态页「待重试」、
+    /// 重启时「重新入队上次暂停重试的战绩」同口径；只有记录非法才写永久失败。
+    #[test]
+    fn match_write_failure_log_wording_matches_the_status_page() {
+        use hm_data::matches::pending::{classify_match_write_failure, FailedMatchReason};
+        let io = hm_data::matches::store::MatchStoreError::Fs(hm_data::fs::FsError::Io {
+            op: "append",
+            path: std::path::PathBuf::from("matches.json.wal"),
+            source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        });
+        let (_, exhausted) = classify_match_write_failure(&io, 39, 40);
+        assert_eq!(exhausted, Some(FailedMatchReason::Exhausted));
+        let note = super::match_write_failure_note(exhausted);
+        assert!(
+            note.contains("暂停重试") && !note.contains("永久"),
+            "{note}"
+        );
+        let (_, retry) = classify_match_write_failure(&io, 0, 40);
+        assert_eq!(super::match_write_failure_note(retry), "稍后重试");
+        let note = super::match_write_failure_note(Some(FailedMatchReason::Invalid));
+        assert!(note.contains("永久失败"), "{note}");
+        let note = super::match_write_failure_note(Some(FailedMatchReason::Overflow));
+        assert!(note.contains("暂停重试"), "{note}");
     }
 
     /// C8：本次运行没能保存的对局——重试队列判 `invalid` 永久失败（`pendingMatchWrites.failed` 加一）记一局；
