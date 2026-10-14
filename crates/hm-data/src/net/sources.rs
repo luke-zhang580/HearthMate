@@ -161,6 +161,13 @@ impl DataSourceBases {
         )
     }
 
+    /// HearthstoneJSON 原画（512 方图 JPEG，不是整卡图）：新战棋英雄本体 `render` / `bgs` 两档都没有整卡图时
+    /// 的最后一档（真机缺陷 #15），只给 [`crate::art::url::card_art_original_fallback_url`] 用。
+    #[must_use]
+    pub fn art_original_url(&self, card_id: &str) -> String {
+        format!("{}/512x/{card_id}.jpg", self.card_art)
+    }
+
     /// Firestone 品质整卡图；`file` 是 `<cardId><品质后缀>.png`。
     #[must_use]
     pub fn premium_render_url(&self, locale: &str, size: i64, file: &str) -> String {
@@ -276,6 +283,10 @@ mod tests {
         assert_eq!(
             b.art_bgs_render_url("zhCN", 512, "BG31_HERO_802pt4"),
             "https://art.hearthstonejson.com/v1/bgs/latest/zhCN/512x/BG31_HERO_802pt4.png"
+        );
+        assert_eq!(
+            b.art_original_url("BG31_HERO_802"),
+            "https://art.hearthstonejson.com/v1/512x/BG31_HERO_802.jpg"
         );
         assert_eq!(
             b.premium_render_url("enUS", 512, "CS2_029_golden.png"),

@@ -76,6 +76,19 @@ pub fn content_type_for(key: &str) -> &'static str {
     }
 }
 
+/// 按字节魔数给 `Content-Type`，认不出再按扩展名（[`content_type_for`]）。真机缺陷 #15：战棋英雄的
+/// 原画代图是 JPEG，键却是 `.png`；国服官网兜底图同理可能不是 PNG。
+#[must_use]
+pub fn content_type_of(bytes: &[u8], key: &str) -> &'static str {
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        "image/jpeg"
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "image/png"
+    } else {
+        content_type_for(key)
+    }
+}
+
 /// 回源工作线程数（AR-03：有界，2–4）。
 pub const ART_FETCH_WORKERS: usize = 3;
 /// 协议请求未命中时最多等回源多久（B4-06；IR-C-13 起与单次回源超时同为 5 s：上游不可达时
@@ -89,6 +102,11 @@ pub const ART_NEGATIVE_TTL: std::time::Duration = std::time::Duration::from_secs
 pub const ART_TIMEOUT_NEGATIVE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 /// 负缓存条数上限（超出时先剔掉已过期的）。
 const ART_NEGATIVE_MAX: usize = 2048;
+/// 战棋整卡图的原画代图（真机缺陷 #15）在内存里留多久：与 [`ART_NEGATIVE_TTL`] 同为 5 分钟——期间同键
+/// 直接回它、不再回源；到期后下一次请求从 `render` 档重新试起，上游补了整卡图即按 `render` 键落盘。
+pub const ART_FALLBACK_TTL: std::time::Duration = ART_NEGATIVE_TTL;
+/// 原画代图条数上限（一局战棋至多十来位英雄；单张约 50 KB）。
+const ART_FALLBACK_MAX: usize = 64;
 
 /// 一次回源的结果槽：工作线程填 `Some(成功与否)` 后唤醒所有等它的协议请求。
 #[derive(Debug, Default)]
@@ -138,6 +156,8 @@ pub struct ArtFetchPool {
     inflight: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<ArtWaiter>>>,
     /// 负缓存：键 → **到期时刻**（IR-C-13 起两种时长共用一张表）。
     failed: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+    /// 原画代图（真机缺陷 #15）：键 → (到期时刻, 字节)。只在内存里、不落盘，见 [`ART_FALLBACK_TTL`]。
+    held: std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Vec<u8>)>>,
     tx: std::sync::Mutex<Option<std::sync::mpsc::Sender<ArtJob>>>,
 }
 
@@ -186,7 +206,7 @@ impl std::fmt::Debug for ArtJob {
 }
 
 impl ArtFetchPool {
-    /// 排一次回源。同键已在途返回 `false`（去重）；负缓存期内也返回 `false`。
+    /// 排一次回源。同键已在途返回 `false`（去重）；负缓存期内、原画代图未到期（真机缺陷 #15）也返回 `false`。
     pub fn request<S: ArtSink + 'static>(
         &self,
         sink: &std::sync::Arc<S>,
@@ -196,7 +216,7 @@ impl ArtFetchPool {
     }
 
     /// 排（或并入）一次回源并等结果，最多 `timeout`（B4-06）。返回回源是否成功；
-    /// 负缓存期内 / 超时 / 池不可用返回 `false`。
+    /// 负缓存期内 / 原画代图未到期 / 超时 / 池不可用返回 `false`。
     pub fn request_and_wait<S: ArtSink + 'static>(
         &self,
         sink: &std::sync::Arc<S>,
@@ -258,14 +278,14 @@ impl ArtFetchPool {
         }
     }
 
-    /// 返回结果槽与「是否新排了任务」；负缓存期内返回 `None`。
+    /// 返回结果槽与「是否新排了任务」；负缓存期内、原画代图未到期时返回 `None`。
     fn enqueue<S: ArtSink + 'static>(
         &self,
         sink: &std::sync::Arc<S>,
         art: hm_data::art::url::NormalizedCardArt,
     ) -> Option<(std::sync::Arc<ArtWaiter>, bool)> {
         let key = hm_data::art::url::card_art_cache_key(&art);
-        if self.recently_failed(&key) {
+        if self.recently_failed(&key) || self.peek_held(&key, |_| ()).is_some() {
             return None;
         }
         let waiter = {
@@ -294,6 +314,44 @@ impl ArtFetchPool {
             return None;
         }
         Some((waiter, true))
+    }
+
+    /// 内存里还没到期的原画代图（真机缺陷 #15）。
+    #[must_use]
+    pub fn held_fallback(&self, key: &str) -> Option<Vec<u8>> {
+        self.peek_held(key, <[u8]>::to_vec)
+    }
+
+    fn peek_held<R>(&self, key: &str, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
+        let held = self
+            .held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        held.get(key)
+            .filter(|(until, _)| std::time::Instant::now() < *until)
+            .map(|(_, bytes)| f(bytes))
+    }
+
+    /// 记一张原画代图，[`ART_FALLBACK_TTL`] 后作废；到上限时先剔过期的，仍满则剔最早到期的一张。
+    fn hold_fallback(&self, key: &str, bytes: Vec<u8>) {
+        let mut held = self
+            .held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = std::time::Instant::now();
+        if held.len() >= ART_FALLBACK_MAX {
+            held.retain(|_, (until, _)| now < *until);
+        }
+        if held.len() >= ART_FALLBACK_MAX {
+            let oldest = held
+                .iter()
+                .min_by_key(|(_, (until, _))| *until)
+                .map(|(k, _)| k.clone());
+            if let Some(oldest) = oldest {
+                held.remove(&oldest);
+            }
+        }
+        held.insert(key.to_string(), (now + ART_FALLBACK_TTL, bytes));
     }
 
     /// 在途键数（测试 / 诊断用）。
@@ -380,7 +438,7 @@ fn art_worker(rx: &std::sync::Mutex<std::sync::mpsc::Receiver<ArtJob>>) {
     }
 }
 
-/// 一次回源：锁外下载，只有落盘取 `art` 锁。返回之后磁盘上有没有这张图。
+/// 一次回源：锁外下载，只有落盘取 `art` 锁。返回之后磁盘上（或内存原画代图里，真机缺陷 #15）有没有这张图。
 fn run_art_job(job: &ArtJob) -> bool {
     let sink = job.sink.as_ref();
     let Some(file) = hm_data::art::cache::card_art_file_path(sink.card_art_root(), &job.art) else {
@@ -403,6 +461,28 @@ fn run_art_job(job: &ArtJob) -> bool {
             if let Some(bytes) = sink.cn_fallback_art(http.as_ref(), &job.art) {
                 sink.store_fetched_art(&file, &bytes);
                 return true;
+            }
+            // 真机缺陷 #15：新战棋英雄本体 render / bgs 两档都没有整卡图，只有原画——当次回原画、只在内存里
+            // 留 ART_FALLBACK_TTL，不按 render 键落盘（算回源成功：不记负缓存，到期后从 render 档重新试起）
+            if let Some(url) = hm_data::art::url::card_art_original_fallback_url(&job.art, &bases) {
+                let req = hm_data::net::HttpRequest::new(
+                    url,
+                    hm_data::art::cache::CARD_ART_MAX_BYTES,
+                    timeout,
+                );
+                let fetched = http
+                    .fetch_bytes_limited(&req)
+                    .ok()
+                    .filter(|b| hm_data::art::cache::looks_like_image(b));
+                if let Some(bytes) = fetched {
+                    // 同键每 ART_FALLBACK_TTL 至多一行（期间直接回内存里的这张，不再回源）
+                    tracing::info!(
+                        "[card-art] 战棋整卡图 render / bgs 两档缺图，改用原画（不落盘）：{}",
+                        job.key
+                    );
+                    job.sink.art_fetch().hold_fallback(&job.key, bytes);
+                    return true;
+                }
             }
             if job.art.kind == hm_data::art::url::CardArtKind::Render
                 && hm_data::art::url::is_battlegrounds_art_id(&job.art.card_id)
@@ -508,25 +588,29 @@ fn respond_with_wait<S: ArtSink + 'static>(
         return error_response(StatusCode::BAD_REQUEST);
     };
     let file = hm_data::art::cache::card_art_file_path(stores.card_art_root(), &art);
-    // 命中刷新访问时刻：缓存淘汰按最近访问而不是写入时刻（IR-C-12）
-    let read = |file: Option<&std::path::PathBuf>| {
-        file.and_then(|f| hm_data::art::cache::read_cached_card_art(f.as_path()))
+    let pool = stores.art_fetch();
+    let held_key = hm_data::art::url::card_art_cache_key(&art);
+    // 命中刷新访问时刻：缓存淘汰按最近访问而不是写入时刻（IR-C-12）。
+    // 卡图按内容寻址（文件名带版本），可以长缓存
+    let disk = || {
+        file.as_ref()
+            .and_then(|f| hm_data::art::cache::read_cached_card_art(f.as_path()))
+            .map(|b| (b, "public, max-age=31536000, immutable"))
     };
-    let bytes = read(file.as_ref()).or_else(|| {
-        stores
-            .art_fetch()
-            .request_and_wait(stores, art, wait)
-            .then(|| read(file.as_ref()))
+    // 真机缺陷 #15：原画代图只在内存里短时持有，也不让 WebView 长缓存（到期后要能换成上游补上的整卡图）
+    let held = || pool.held_fallback(&held_key).map(|b| (b, "no-store"));
+    let hit = disk().or_else(held).or_else(|| {
+        pool.request_and_wait(stores, art, wait)
+            .then(|| disk().or_else(held))
             .flatten()
     });
-    let Some(bytes) = bytes else {
+    let Some((bytes, cache_control)) = hit else {
         return error_response(StatusCode::NOT_FOUND);
     };
     Response::builder()
         .status(StatusCode::OK)
-        .header("Content-Type", content_type_for(&key))
-        // 卡图按内容寻址（文件名带版本），可以长缓存
-        .header("Cache-Control", "public, max-age=31536000, immutable")
+        .header("Content-Type", content_type_of(&bytes, &key))
+        .header("Cache-Control", cache_control)
         .body(bytes)
         .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR))
 }
@@ -1081,6 +1165,110 @@ mod tests {
         );
     }
 
+    /// 真机缺陷 #15：新战棋英雄本体（阿塔尼斯 `BG31_HERO_802`）`render` / `bgs` 两档都 404 时，普通键当次回
+    /// 原画（`512x/{id}.jpg`，Content-Type 按字节给 JPEG、不许 WebView 长缓存），**不按 render 键落盘**、
+    /// 不记负缓存；代图期内同键不再回源；代图到期后从 `render` 档重新试起，上游补了整卡图即按 render 键落盘。
+    /// 品质键与构筑卡不碰原画档。
+    #[test]
+    fn battlegrounds_hero_without_render_serves_original_art_without_persisting() {
+        use hm_data::net::http_client::StubHttpClient;
+        const JPEG: [u8; 12] = [
+            0xff, 0xd8, 0xff, 0xe0, 0, 0x10, b'J', b'F', b'I', b'F', 0, 1,
+        ];
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        let stub = std::sync::Arc::new(StubHttpClient::new()); // 未登记的一律 404
+        let render = "https://art.hearthstonejson.com/v1/render/latest/zhCN/512x/BG31_HERO_802.png";
+        let bgs = "https://art.hearthstonejson.com/v1/bgs/latest/zhCN/512x/BG31_HERO_802.png";
+        let original = "https://art.hearthstonejson.com/v1/512x/BG31_HERO_802.jpg";
+        stub.route_bytes(original, JPEG.to_vec());
+        stores.set_http_for_test(stub.clone());
+        let path = "/render/zhCN/512/BG31_HERO_802.png";
+        let key = "render/zhCN/512/BG31_HERO_802";
+        let file = hm_data::art::cache::card_art_file_path(
+            stores.card_art_root(),
+            &hm_data::art::url::parse_card_art_key(path).expect("合法键"),
+        )
+        .expect("缓存路径");
+
+        let res = super::respond(Some(&stores), path);
+        assert_eq!(res.status(), tauri::http::StatusCode::OK, "当次回原画");
+        assert_eq!(res.body(), &JPEG.to_vec());
+        assert_eq!(
+            res.headers()
+                .get("Content-Type")
+                .and_then(|v| v.to_str().ok()),
+            Some("image/jpeg")
+        );
+        assert_eq!(
+            res.headers()
+                .get("Cache-Control")
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        assert!(
+            stub.call_count(render) >= 1 && stub.call_count(bgs) >= 1,
+            "两档仍先试"
+        );
+        assert_eq!(stub.call_count(original), 1);
+        assert!(!file.exists(), "原画不按 render 键落盘");
+        assert!(!stores.art_fetch().recently_failed(key), "回到原画不算失败");
+
+        // 代图期内：同键直接回内存里的原画，不再回源
+        let (r0, b0) = (stub.call_count(render), stub.call_count(bgs));
+        let again = super::respond(Some(&stores), path);
+        assert_eq!(again.status(), tauri::http::StatusCode::OK);
+        assert_eq!(again.body(), &JPEG.to_vec());
+        assert_eq!(
+            (
+                stub.call_count(render),
+                stub.call_count(bgs),
+                stub.call_count(original)
+            ),
+            (r0, b0, 1)
+        );
+
+        // 品质键（只收品质图）与构筑卡：不碰原画档
+        let golden = super::respond(Some(&stores), "/render/zhCN/512/BG31_HERO_802_golden.png");
+        assert_eq!(golden.status(), tauri::http::StatusCode::NOT_FOUND);
+        assert_eq!(stub.call_count(original), 1, "品质键不碰原画档");
+        let constructed = "https://art.hearthstonejson.com/v1/512x/CS2_029.jpg";
+        stub.route_bytes(constructed, JPEG.to_vec());
+        let plain = super::respond(Some(&stores), "/render/zhCN/512/CS2_029.png");
+        assert_eq!(plain.status(), tauri::http::StatusCode::NOT_FOUND);
+        assert_eq!(stub.call_count(constructed), 0, "构筑卡没有原画档");
+
+        // 代图到期（直接把到期时刻改到过去）+ 上游补上了整卡图：从 render 档重新试起、按 render 键落盘
+        stub.route_bytes(render, PNG.to_vec());
+        {
+            let mut held = stores.art_fetch().held.lock().expect("未中毒");
+            let past = std::time::Instant::now()
+                .checked_sub(std::time::Duration::from_secs(1))
+                .expect("单调时钟够大");
+            held.get_mut(key).expect("代图在内存里").0 = past;
+        }
+        assert_eq!(stores.art_fetch().held_fallback(key), None, "到期作废");
+        let upgraded = super::respond(Some(&stores), path);
+        assert_eq!(upgraded.status(), tauri::http::StatusCode::OK);
+        assert_eq!(upgraded.body(), &PNG.to_vec());
+        assert_eq!(
+            upgraded
+                .headers()
+                .get("Content-Type")
+                .and_then(|v| v.to_str().ok()),
+            Some("image/png")
+        );
+        assert_eq!(
+            upgraded
+                .headers()
+                .get("Cache-Control")
+                .and_then(|v| v.to_str().ok()),
+            Some("public, max-age=31536000, immutable")
+        );
+        assert!(file.exists(), "整卡图按 render 键落盘");
+        assert_eq!(stub.call_count(original), 1, "拿到整卡图就不再取原画");
+    }
+
     /// 两个平台的 URI 形状不同但 path 相同——这正是「只看 path」的理由。
     #[test]
     fn both_platform_uri_shapes_yield_the_same_key() {
@@ -1116,5 +1304,18 @@ mod tests {
         assert_eq!(content_type_for("tile/a.jpeg"), "image/jpeg");
         assert_eq!(content_type_for("tile/a.webp"), "image/webp");
         assert_eq!(content_type_for("tile/a"), "application/octet-stream");
+        // 真机缺陷 #15：按字节魔数优先（原画代图是 JPEG、键是 .png），认不出再按扩展名
+        assert_eq!(
+            super::content_type_of(
+                &[0xff, 0xd8, 0xff, 0xe0],
+                "render/zhCN/512/BG31_HERO_802.png"
+            ),
+            "image/jpeg"
+        );
+        assert_eq!(super::content_type_of(&PNG, "tile/a.jpg"), "image/png");
+        assert_eq!(
+            super::content_type_of(b"RIFF....WEBP", "tile/a.webp"),
+            "image/webp"
+        );
     }
 }

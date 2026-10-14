@@ -251,6 +251,24 @@ pub fn card_art_upstream_urls_with(
     urls
 }
 
+/// 战棋整卡图回源链（[`card_art_upstream_urls_with`]）全部未命中后的**原画**档（真机缺陷 #15）：
+/// `{cardArtBase}/512x/{id}.jpg`。新战棋英雄本体（如阿塔尼斯 `BG31_HERO_802`）在 HearthstoneJSON 上
+/// `render` 与 `bgs` 两档都没有整卡图，只有原画；不放进上面的回源链，是因为原画不是整卡图、
+/// **不能按 `render` 键落盘**（落了盘，上游日后补上渲染图也换不回来）——宿主拿到后只在内存里短时持有。
+///
+/// 只给普通品质的战棋整卡图键；品质键（IR2-A-15 只收品质图）、小图、构筑卡一律 `None`。请求 256 尺寸也取 512 原画
+/// （上游 256 原画同样存在，但大图按 256 CSS 像素铺、高分屏要 512 才不糊）。
+#[must_use]
+pub fn card_art_original_fallback_url(
+    art: &NormalizedCardArt,
+    bases: &DataSourceBases,
+) -> Option<String> {
+    (art.kind == CardArtKind::Render
+        && art.premium == CardArtPremium::Plain
+        && is_battlegrounds_art_id(&art.card_id))
+    .then(|| bases.art_original_url(&art.card_id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,6 +464,50 @@ mod tests {
         assert_eq!(
             card_art_upstream_urls_with(&render("BG31_HERO_802p", 0, "zhCN", 512), &bases)[1],
             "https://art.mirror.cn/hsjson/v1/bgs/latest/zhCN/512x/BG31_HERO_802p.png"
+        );
+    }
+
+    /// 真机缺陷 #15：原画档只给普通品质的战棋整卡图键（英雄本体 / 技能 / 衍生同口径），且不在可落盘的回源链里；
+    /// 品质键、小图、构筑卡没有这一档；镜像基址同样派生。
+    #[test]
+    fn original_art_fallback_only_for_plain_battlegrounds_render_keys() {
+        let bases = DataSourceBases::default();
+        let hero = render("BG31_HERO_802", 0, "zhCN", 512);
+        assert_eq!(
+            card_art_original_fallback_url(&hero, &bases).as_deref(),
+            Some("https://art.hearthstonejson.com/v1/512x/BG31_HERO_802.jpg")
+        );
+        assert!(
+            card_art_upstream_urls(&hero)
+                .iter()
+                .all(|u| u.ends_with(".png") && !u.contains("/512x/BG31_HERO_802.jpg")),
+            "原画不进可落盘的回源链"
+        );
+        // 256 尺寸、enUS 同样取 512 原画；旧版酒馆英雄卡号同样有这一档
+        assert_eq!(
+            card_art_original_fallback_url(&render("TB_BaconShop_HERO_01", 0, "enUS", 256), &bases)
+                .as_deref(),
+            Some("https://art.hearthstonejson.com/v1/512x/TB_BaconShop_HERO_01.jpg")
+        );
+        // 品质键 / 小图 / 构筑卡：没有原画档
+        assert_eq!(
+            card_art_original_fallback_url(&render("BG31_HERO_802", 1, "zhCN", 512), &bases),
+            None
+        );
+        let tile =
+            normalize_card_art("BG31_HERO_802", CardArtKind::Tile, None, None, None).expect("tile");
+        assert_eq!(card_art_original_fallback_url(&tile, &bases), None);
+        assert_eq!(
+            card_art_original_fallback_url(&render("CS2_029", 0, "zhCN", 512), &bases),
+            None
+        );
+        let mirror = DataSourceBases {
+            card_art: "https://art.mirror.cn/hsjson/v1".to_string(),
+            ..DataSourceBases::default()
+        };
+        assert_eq!(
+            card_art_original_fallback_url(&hero, &mirror).as_deref(),
+            Some("https://art.mirror.cn/hsjson/v1/512x/BG31_HERO_802.jpg")
         );
     }
 
