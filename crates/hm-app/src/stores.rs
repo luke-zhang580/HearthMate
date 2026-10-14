@@ -5763,9 +5763,8 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
         );
         // 真机缺陷 #9 诊断：本轮没拿到构筑明细（留牌舞台会出「未取得云端构筑数据」）——每个刷新键只记一次
         if !has_constructed && state.constructed_miss_logged != state.constructed_deck_key {
-            state
-                .constructed_miss_logged
-                .clone_from(&state.constructed_deck_key);
+            let key = state.constructed_deck_key.clone();
+            state.constructed_miss_logged = key;
             tracing::warn!(
                 "[cloud] 构筑云统计本轮无数据：环境 {}，职业 {}，卡组 {} 张，降级 {degraded}",
                 input.format,
