@@ -9,6 +9,8 @@
 //! - `DraftManager.OnRedraftBegin - …`（地下竞技场败后重抽，随后的快照应整体替换牌集）
 //! - `Client chooses: 名字 (CARD_ID)` 会被回显重复打印（相邻重复需去重）；
 //!   英雄技能的 id 以 `bp` 结尾（如 `HERO_06bp`），既不是英雄也不是卡组牌
+//! - 选英雄时 `Client chooses: 名字 (HERO_…)` 只是点开查看，选定是
+//!   `DraftManager.OnChosen(): hero=HERO_…`（2026 客户端；旧客户端是 `OnHeroChosen - Hero Card =`）
 //! - `SetDraftMode - IN_REWARDS / NO_ACTIVE_DRAFT` 表示本轮结束
 //!
 //! # 与 TS 的接口差异
@@ -194,6 +196,8 @@ re!(
     r"^Client chooses:\s*(.+?)\s*\((\S+)\)\s*$"
 );
 re!(RE_HERO_CARD, r"(?i)Hero Card\s*=\s*(\S+)");
+// 2026 客户端的英雄选定行：`DraftManager.OnChosen(): hero=HERO_09aa`（真机缺陷 #11 附带核查）。
+re!(RE_HERO_CHOSEN, r"DraftManager\.OnChosen\(\):\s*hero=(\S+)");
 re!(RE_CONTAINS, r"(?i)^Draft deck contains card\s+(\S+)\s*$");
 // contains 行可能带 `DraftManager.OnChoicesAndContents - ` 前缀（真实日志形态）。
 re!(RE_CONTAINS_ANY, r"(?i)Draft deck contains card\s+(\S+)\s*$");
@@ -338,6 +342,9 @@ pub struct ArenaLogParser {
     last_choose: String,
     /// 上一条（非回显的）`Client chooses` 的日内毫秒；-1 = 无时间前缀。
     last_choose_tod_ms: i64,
+    /// 选英雄时最后一次「查看」的英雄（`Client chooses: … (HERO_…)` 只是点开看信息，不算选定）。
+    /// 等 `OnChosen` / `OnHeroChosen` 定案；两者都没打就在第一张选牌前按它补一次英雄（旧日志口径）。
+    pending_hero: Option<String>,
     /// catchup 重放的日期锚（Arena.log mtime / 目录名日期）；0 = 不可用。
     session_anchor_ms: i64,
     /// 会话目录名解析出的启动时刻；>0 时 catchup 走多日前向推进。
@@ -389,6 +396,7 @@ impl ArenaLogParser {
         self.pending_begin_run_key = None;
         self.last_choose.clear();
         self.last_choose_tod_ms = -1;
+        self.pending_hero = None;
         self.last_ts = 0;
         self.live_last_ts = 0;
         self.current_line_ts = None;
@@ -563,15 +571,19 @@ impl ArenaLogParser {
                 return out; // 英雄技能选择，忽略
             }
             if card_id.starts_with("HERO_") {
-                out.push(
-                    ArenaEvent::Hero {
-                        hero_card_id: card_id,
-                        snapshot: None,
-                        ts: None,
-                    }
-                    .with_ts(ts),
-                );
+                // 只是查看：不改轮次英雄，等选定行
+                self.pending_hero = Some(card_id);
             } else {
+                if let Some(hero) = self.pending_hero.take() {
+                    out.push(
+                        ArenaEvent::Hero {
+                            hero_card_id: hero,
+                            snapshot: None,
+                            ts: None,
+                        }
+                        .with_ts(ts),
+                    );
+                }
                 out.push(
                     ArenaEvent::Pick {
                         card_id,
@@ -599,6 +611,7 @@ impl ArenaLogParser {
 
         if t.contains("DraftManager.OnBegin") {
             self.replaying = false;
+            self.pending_hero = None;
             let run_key = draft_run_key(&t);
             self.pending_begin_run_key = run_key.clone();
             out.push(ArenaEvent::Begin { run_key, ts: None }.with_ts(ts));
@@ -660,8 +673,25 @@ impl ArenaLogParser {
             return out;
         }
 
+        if let Some(hm) = RE_HERO_CHOSEN.captures(&t) {
+            self.pending_hero = None;
+            let hero = hm[1].to_owned();
+            if !is_hero_power_id(&hero) {
+                out.push(
+                    ArenaEvent::Hero {
+                        hero_card_id: hero,
+                        snapshot: None,
+                        ts: None,
+                    }
+                    .with_ts(ts),
+                );
+            }
+            return out;
+        }
+
         if t.contains("DraftManager.OnHeroChosen") || (!self.replaying && RE_HERO_CARD.is_match(&t))
         {
+            self.pending_hero = None;
             if let Some(hm) = RE_HERO_CARD.captures(&t) {
                 let hero = hm[1].to_owned();
                 if !is_hero_power_id(&hero) {
@@ -805,6 +835,56 @@ mod tests {
             now,
         );
         assert!(matches!(ev.first(), Some(ArenaEvent::Hero { .. })));
+    }
+
+    /// 真机缺陷 #11 附带核查（2026-10-14 `draft:9536685330`）：选英雄时的 `Client chooses` 只是查看，
+    /// 轮次英雄只取 `OnChosen(): hero=`；没有选定行的旧日志在第一张选牌前按最后一次查看补一次。
+    #[test]
+    fn hero_previews_wait_for_on_chosen() {
+        let now = 1_789_819_200_000;
+        let heroes = |ev: &[ArenaEvent]| -> Vec<String> {
+            ev.iter()
+                .filter_map(|e| match e {
+                    ArenaEvent::Hero { hero_card_id, .. } => Some(hero_card_id.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut p = ArenaLogParser::new();
+        p.reset();
+        let mut seen = Vec::new();
+        for line in [
+            "D 20:54:45.0479343 DraftManager.OnBegin - Got new draft deck with ID: 9536685330",
+            "D 20:54:53.4843561 Client chooses: 勇士泰兰德 (HERO_09aa)",
+            "D 20:54:55.3358714 Client chooses: 冬天爷爷麦格尼 (HERO_01q)",
+            "D 21:01:29.1911934 Client chooses: 芬利与梅森 (HERO_04bs)",
+        ] {
+            seen.extend(heroes(&p.handle_line(line, false, now)));
+        }
+        assert!(seen.is_empty(), "查看不改轮次英雄");
+        let ev = p.handle_line(
+            "D 21:02:07.6491760 DraftManager.OnChosen(): hero=HERO_09aa",
+            false,
+            now,
+        );
+        assert_eq!(heroes(&ev), vec!["HERO_09aa"]);
+        let ev = p.handle_line(
+            "D 21:03:43.2786130 Client chooses: 黑暗帝国之刃 (BE_227)",
+            false,
+            now,
+        );
+        assert!(heroes(&ev).is_empty(), "已选定，不再补");
+        assert!(matches!(ev.first(), Some(ArenaEvent::Pick { .. })));
+
+        // 旧日志没有选定行：第一张选牌前按最后一次查看补英雄
+        let mut p = ArenaLogParser::new();
+        p.reset();
+        let _ = p.handle_line("D 10:00:00.0 DraftManager.OnBegin()", false, now);
+        let _ = p.handle_line("D 10:00:01.0 Client chooses: 甲 (HERO_08)", false, now);
+        let _ = p.handle_line("D 10:00:02.0 Client chooses: 乙 (HERO_02)", false, now);
+        let ev = p.handle_line("D 10:00:05.0 Client chooses: 火球术 (CS2_029)", false, now);
+        assert_eq!(heroes(&ev), vec!["HERO_02"]);
+        assert!(matches!(ev.get(1), Some(ArenaEvent::Pick { .. })));
     }
 
     #[test]
