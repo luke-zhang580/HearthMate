@@ -799,6 +799,41 @@
       "text": "After you play a neutral card,& your next spell costs (1) less this turn."
     },
     {
+      "id": "BE_012",
+      "name": "Dark Deacon",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "PRIEST",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "EPIC",
+      "set": "BE",
+      "collectible": true,
+      "text": "Battlecry: If you've cast 2 Shadow spells while holding this, choose a C'Thun ability to trigger. ({0} left!) @ Battlecry: If you've cast 2 Shadow spells while holding this, choose a C'Thun ability to trigger. (Ready) @ Battlecry: If you've cast 2 Shadow spells while holding this, choose a C'Thun ability to trigger."
+    },
+    {
+      "id": "BE_013",
+      "name": "C'Thun, Eye of the Empire",
+      "type": "MINION",
+      "cost": 10,
+      "cardClass": "NEUTRAL",
+      "rarity": "LEGENDARY",
+      "set": "BE",
+      "collectible": true,
+      "text": "Old God. If you've triggered all 4 C'Thun abilities this game, this minion's abilities are tripled."
+    },
+    {
+      "id": "BE_014",
+      "name": "Spawn of C'Thun",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "RARE",
+      "set": "BE",
+      "collectible": true,
+      "text": "Battlecry: If C'Thun started in your deck, choose one of its abilities to trigger."
+    },
+    {
       "id": "BE_017t3",
       "name": "Call of N'Zoth",
       "type": "SPELL",
@@ -882,6 +917,18 @@
       "set": "BE",
       "collectible": true,
       "text": "Freeze an enemy. Summon a random 5-Cost minion and Freeze it."
+    },
+    {
+      "id": "BE_204",
+      "name": "Gargantuan Slitherer",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY", "TAUNT"],
+      "rarity": "COMMON",
+      "set": "BE",
+      "collectible": true,
+      "text": "Taunt Battlecry: & Choose a C'Thun ability to trigger."
     },
     {
       "id": "BE_220",
@@ -983,6 +1030,18 @@
       "text": "Deathrattle: Draw an Old God . If you can't, get a random Old God ."
     },
     {
+      "id": "BE_726",
+      "name": "Ritual of C'Thun",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "spellSchool": "SHADOW",
+      "rarity": "RARE",
+      "set": "BE",
+      "collectible": true,
+      "text": "In 2 turns, choose a C'Thun ability to trigger."
+    },
+    {
       "id": "BE_728",
       "name": "Zakajz the Corruptor",
       "type": "MINION",
@@ -1005,6 +1064,30 @@
       "set": "BE",
       "collectible": true,
       "text": "Deathrattle: Summon two random 1-Cost minions.& Give your minions +3 Attack."
+    },
+    {
+      "id": "BE_771",
+      "name": "Tentacle Lash",
+      "type": "WEAPON",
+      "cost": 5,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": ["TRIGGER_VISUAL"],
+      "rarity": "EPIC",
+      "set": "BE",
+      "collectible": true,
+      "text": "After your hero attacks, reduce the Cost of C'Thun by (1). Choose a C'Thun ability to trigger."
+    },
+    {
+      "id": "BE_778",
+      "name": "Watch Over",
+      "type": "SPELL",
+      "cost": 6,
+      "cardClass": "SHAMAN",
+      "spellSchool": "SHADOW",
+      "rarity": "COMMON",
+      "set": "BE",
+      "collectible": true,
+      "text": "Choose two different C'Thun abilities to trigger."
     },
     {
       "id": "BE_780",

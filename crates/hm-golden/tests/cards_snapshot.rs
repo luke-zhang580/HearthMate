@@ -211,19 +211,19 @@ fn bacon_ups_goldens_normalize_to_pool_cards_in_snapshot() {
         .collect();
     let want = [
         ("TB_BaconUps_045", "BG_LOE_077"),
+        ("TB_BaconUps_057", "BGS_008"),
         ("TB_BaconUps_079", "BGS_004"),
         ("TB_BaconUps_085", "BGS_018"),
-        ("TB_BaconUps_087", "BGS_012"),
         ("TB_BaconUps_089", "BGS_020"),
         ("TB_BaconUps_099", "BG_BOT_911"),
         ("TB_BaconUps_109", "BGS_041"),
-        ("TB_BaconUps_123", "BGS_071"),
+        ("TB_BaconUps_149", "BGS_034"),
+        ("TB_BaconUps_154", "BGS_040"),
         ("TB_BaconUps_156", "BGS_115"),
         ("TB_BaconUps_159", "BGS_119"),
         ("TB_BaconUps_162", "BGS_123"),
         ("TB_BaconUps_166", "BGS_126"),
         ("TB_BaconUps_167", "BGS_116"),
-        ("TB_BaconUps_201", "BGS_104"),
         ("TB_BaconUps_251", "BGS_131"),
     ];
     let want: Vec<(String, String)> = want
