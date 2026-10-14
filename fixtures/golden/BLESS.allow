@@ -14,16 +14,6 @@
 #   reordered（r13-xtask ⑤）：path 精确指向一个数组，只放行「元素多重集合不变、只是换了顺序」；
 #   元素内容有任何变化（加字段 / 改值 / 长度变化）都不算重排，照常交给别的规则判。
 #
-# 本轮：wp18 golden（新扩展「黑暗帝国的统治」/ 37.0）——随包卡库快照 251952 → 255026 后的金标写回
-# 16 份 power/<case>/vm.json 由 `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --all-features --test tracker_vm`（wp18/int2 写回），逐文件核对：
-#   - 14 份战棋 / 混合 case：只有 `bgPool.tiers[*].minions` 变（37.0 随从池轮换：增 59 / 删 67 张，其后位置顺移，
-#     随之 cardId / name / races / remaining / seen 跟着变）；
-#   - deckExtras-75d880635b24（地下竞技场）、deckExtras-b2e21f5aaefc（竞技场）：竞技场系列 36.0 → 37.0 去掉 REVENDRETH，
-#     合成奥秘 REV_SEC1 不再是候选（2 → 1），连带 possibleCount 与对手面板「可能 x / y」文案。
-# cards/snapshot-zhCN-sample.json：样本头 build 255026、generatedAt 2026-10-14（50 张样本卡不变）。
-added+changed+removed:bgPool.tiers
-changed+removed:secrets.candidates
-changed:secrets.possibleCount
-changed:oppPanel.secrets.possible.vars
-cards changed:build
-cards changed:generatedAt
+# 本轮：wp18 golden 补（新扩展 / 37.0）——cards/snapshot-zhCN-sample.json 样本头 cardCount 36022 → 36390
+#   （随包快照 255026 的卡数；上一提交只改了 build / generatedAt，50 张样本卡不变）。
+cards changed:cardCount
