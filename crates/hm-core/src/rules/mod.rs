@@ -473,7 +473,9 @@ mod tests {
         assert_eq!(rules.secrets().manual_only_ids().len(), 5);
         // IR-A2-01：generated 删自相矛盾的 TLC_479（452 → 451）；EDR_001 改精确 key
         // CORE_EDR_001（条数不变）；manual 补 EDR_001（梦境牌）与 TLC_479（邪能野兽）两条（121 → 123）
-        assert_eq!(rules.gen_pool().generated().len(), 451);
+        // 37.0：`cargo xtask build-genpool --cards`（HSJSON 255026）生成段 +8（BE_055 / 220 / 256 / 264 / 749 / 780 / 854、
+        // EDR_271），JAIL_200 改（451 → 459）
+        assert_eq!(rules.gen_pool().generated().len(), 459);
         // 37.0 黑暗帝国的统治：manual 补 BE 22 条（生成器只扫可收集卡、且解析不了的子句）（123 → 145）
         assert_eq!(rules.gen_pool().manual().len(), 145);
         assert_eq!(rules.oracles().rules().len(), 10);
