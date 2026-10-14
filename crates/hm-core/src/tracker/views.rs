@@ -202,12 +202,13 @@ pub struct BoardCombatSnap {
 #[must_use]
 pub fn board_combat_snap(cs: &ConstructedSession, entity_id: i64) -> Option<BoardCombatSnap> {
     let state = cs.board.get(&entity_id);
+    // 古神第 4 项（F1-01）与泰坦共用的 1–3 合计
     let titan_used = titan_abilities_used(
         cs.titan_used1.get(&entity_id).copied().unwrap_or(0),
         cs.titan_used2.get(&entity_id).copied().unwrap_or(0),
         cs.titan_used3.get(&entity_id).copied().unwrap_or(0),
-    ) + i64::from(cs.titan_used4.get(&entity_id).copied().unwrap_or(0) > 0); // 古神第 4 项（F1-01）
-                                                                             // health / damage 同来源同时刻，一律同进同出（缺一说明日志还没给这只随从的血量）
+    ) + i64::from(cs.titan_used4.get(&entity_id).copied().unwrap_or(0) > 0);
+    // health / damage 同来源同时刻，一律同进同出（缺一说明日志还没给这只随从的血量）
     let (health, damage) = match state.and_then(|s| s.health) {
         Some(h) => (Some(h), Some(state.and_then(|s| s.damage).unwrap_or(0))),
         None => (None, None),
