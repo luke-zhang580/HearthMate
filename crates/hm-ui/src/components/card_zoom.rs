@@ -1897,6 +1897,16 @@ fn side_view(st: ZoomStore) -> impl IntoView {
     }
 }
 
+/// 卡图全失败时的文字兜底「费用 卡名」；费用未知（锚点行没有费用：`?` / 空，如战棋排行榜行）只写卡名
+/// （真机缺陷 #15：旧口径写成「? 阿塔尼斯」）。
+fn pop_fallback_text(cost: &str, name: &str) -> String {
+    if cost.is_empty() || cost == "?" {
+        name.to_owned()
+    } else {
+        format!("{cost} {name}")
+    }
+}
+
 /// 卡图区（TS `buildPopArt` + `upgradePremiumArt`）：`.pop-art[.pq-N] > img`，回退链逐档试，全失败换文字。
 /// `async_art`：悬浮层的 `img.decoding = 'async'`（TS `asyncArt`；加载完后的重定位由悬浮层宿主的捕获监听做）。
 fn pop_art(shown: &Shown, st: ZoomStore, async_art: bool) -> impl IntoView {
@@ -1905,7 +1915,7 @@ fn pop_art(shown: &Shown, st: ZoomStore, async_art: bool) -> impl IntoView {
     let chain = RwSignal::new(card_art_pop_urls(shown.locale, &shown.card_id, premium));
     let idx = RwSignal::new(0_usize);
     let loaded = RwSignal::new(false);
-    let fallback = RwSignal::new(format!("{} {}", shown.row_cost, shown.row_name));
+    let fallback = RwSignal::new(pop_fallback_text(&shown.row_cost, &shown.row_name));
     let exhausted = Memo::new(move |_| chain.with(|urls| idx.get() >= urls.len()));
     let (row_name, row_cost) = (shown.row_name.clone(), shown.row_cost.clone());
     // 详情到达时判一次：品质卡还停在普图那一档就改挂官网品质图（官网图没有 card-art 键，WebView 直连）
@@ -1929,7 +1939,7 @@ fn pop_art(shown: &Shown, st: ZoomStore, async_art: bool) -> impl IntoView {
                 || (row_name.clone(), row_cost.clone()),
                 |c| (c.name.clone(), c.cost.to_string()),
             );
-            fallback.set(format!("{cost} {name}"));
+            fallback.set(pop_fallback_text(&cost, &name));
             let mut next: Vec<String> = official.into_iter().collect();
             next.extend(plain.iter().cloned());
             chain.set(next);
@@ -2395,6 +2405,15 @@ mod tests {
         assert_eq!(parse_int_prefix(Some("abc")), 0);
         assert_eq!(parse_int_prefix(Some("-1")), -1);
         assert_eq!(parse_int_prefix(Some("")), 0);
+    }
+
+    /// 真机缺陷 #15：卡图全失败的文字兜底——费用未知（`?` / 空）只写卡名，已知费用照旧「费用 卡名」。
+    #[test]
+    fn pop_fallback_text_omits_unknown_cost() {
+        assert_eq!(pop_fallback_text("?", "阿塔尼斯"), "阿塔尼斯");
+        assert_eq!(pop_fallback_text("", "阿塔尼斯"), "阿塔尼斯");
+        assert_eq!(pop_fallback_text("3", "火球术"), "3 火球术");
+        assert_eq!(pop_fallback_text("0", "幸运币"), "0 幸运币");
     }
 
     #[test]
