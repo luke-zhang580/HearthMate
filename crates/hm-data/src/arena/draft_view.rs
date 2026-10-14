@@ -90,6 +90,9 @@ pub fn arena_draft_vm(input: &ArenaDraftInput<'_>) -> ArenaDraftVM {
 fn stage_vm(input: &ArenaDraftInput<'_>, redraft_hint: Option<UiText>) -> ArenaDraftStageVM {
     if let Some(offer) = input.offer {
         let parents = parent_cards(&offer.cards);
+        if parents.len() == 3 && parents.iter().all(|c| c.card_id.starts_with("HERO_")) {
+            return hero_stage_vm(offer, &parents, input.cloud_stats_enabled);
+        }
         if parents.len() == 3 {
             if stats_missing(&parents) {
                 return ArenaDraftStageVM {
@@ -125,6 +128,56 @@ fn stage_vm(input: &ArenaDraftInput<'_>, redraft_hint: Option<UiText>) -> ArenaD
             SEP,
         )),
         ..ArenaDraftStageVM::default()
+    }
+}
+
+/// 选英雄三选一（真机缺陷 #11）：卡牌统计表里没有英雄，宿主按职业总表填了 `wr` / `n`（皮肤卡号按卡库 /
+/// `HERO_<两位数>` 归到职业）。每张一格「职业名 → 职业胜率」；云统计缺失时三格照画（值「—」），
+/// 原因写进注记——不再整块换成一句原因胶囊。
+fn hero_stage_vm(
+    offer: &ArenaOfferVM,
+    parents: &[&ArenaOfferCard],
+    cloud_stats_enabled: bool,
+) -> ArenaDraftStageVM {
+    let with_head = parents.iter().any(|c| c.n.is_some());
+    let cards = parents
+        .iter()
+        .map(|c| {
+            let klass =
+                crate::arena_pick_score::arena_hero_card_class(Some(c.card_id.as_str()), |_| None);
+            let label = klass.map_or_else(|| "arena.hero".to_string(), |k| format!("class.{k}"));
+            let mut tip = vec![UiText::raw(display_name(&c.name, &c.card_id))];
+            tip.extend(c.wr.map(wr_text));
+            tip.extend(c.n.map(|n| sample_text(n.to_string())));
+            ArenaDraftWidgetVM {
+                card_id: c.card_id.clone(),
+                recommended: c.recommended == Some(true),
+                low_data: false,
+                tip: UiText::join(tip, SEP),
+                sample: c
+                    .n
+                    .filter(|_| with_head)
+                    .map(|n| sample_text(compact_count(n))),
+                stats: vec![rate_cell(&label, c.wr)],
+                package: None,
+            }
+        })
+        .collect();
+    let note = if stats_missing(parents) {
+        Some(stats_miss_reason(cloud_stats_enabled))
+    } else {
+        join_present([
+            offer.stats_mode.map(mode_text),
+            Some(UiText::key("matches.byClass")),
+        ])
+    };
+    ArenaDraftStageVM {
+        kind: ArenaDraftStageKind::Offer,
+        cards,
+        with_head,
+        note,
+        redraft: None,
+        miss: None,
     }
 }
 
@@ -1144,6 +1197,75 @@ mod tests {
     }
 
     /// 礼包弹层只有子卡（父卡不足 3 张）：舞台不画评分格，退回原因胶囊；列表照常逐行。
+    /// 真机缺陷 #11（2026-10-14 `draft:9536685330`）：选英雄三选一是皮肤卡号，卡牌统计表里没有——
+    /// 舞台仍画三格「职业名 → 职业胜率」；云统计缺失时三格照画（值「—」），原因进注记，不再只剩一句胶囊。
+    #[test]
+    fn hero_choice_stage_draws_class_cells() {
+        let heroes = || {
+            vec![
+                card("HERO_01q", "冬天爷爷麦格尼"),
+                card("HERO_09aa", "勇士泰兰德"),
+                card("HERO_04bs", "芬利与梅森"),
+            ]
+        };
+        let labels = |vm: &ArenaDraftVM| -> Vec<String> {
+            vm.stage
+                .cards
+                .iter()
+                .map(|w| zh_render(&w.stats[0].label))
+                .collect()
+        };
+        // ① 云统计缺失：三格照画，值「—」，注记写原因
+        let bare = offer(heroes());
+        let vm = arena_draft_vm(&input(Some(&bare), None));
+        assert_eq!(vm.stage.kind, ArenaDraftStageKind::Offer);
+        assert_eq!(labels(&vm), vec!["战士", "牧师", "圣骑士"]);
+        assert!(vm
+            .stage
+            .cards
+            .iter()
+            .all(|w| w.stats.len() == 1 && w.stats[0].value == "—" && !w.recommended));
+        assert_eq!(
+            vm.stage.note.as_ref().map(zh_render),
+            Some(zh_key("arena.statsMissNoData"))
+        );
+        assert!(vm.stage.miss.is_none());
+        // ② 宿主按职业总表填了胜率 / 场次：格内写职业胜率，最高的挂推荐
+        let scored = ArenaOfferVM {
+            stats_mode: Some(ArenaStatsMode::Normal),
+            ..offer(
+                heroes()
+                    .into_iter()
+                    .zip([(48.2, false), (53.75, true), (50.0, false)])
+                    .map(|(c, (wr, best))| ArenaOfferCard {
+                        wr: Some(wr),
+                        n: Some(120_000),
+                        recommended: Some(best),
+                        ..c
+                    })
+                    .collect(),
+            )
+        };
+        let vm = arena_draft_vm(&input(Some(&scored), None));
+        assert_eq!(vm.stage.kind, ArenaDraftStageKind::Offer);
+        let values: Vec<&str> = vm
+            .stage
+            .cards
+            .iter()
+            .map(|w| w.stats[0].value.as_str())
+            .collect();
+        assert_eq!(values, vec!["48.2%", "53.8%", "50.0%"]);
+        assert!(vm.stage.cards[1].recommended);
+        assert_eq!(
+            vm.stage.note.as_ref().map(zh_render),
+            Some(format!(
+                "{}{SEP}{}",
+                zh_key("arena.mode.normal"),
+                zh_key("matches.byClass")
+            ))
+        );
+    }
+
     #[test]
     fn stage_needs_exactly_three_parents() {
         let offer = offer(

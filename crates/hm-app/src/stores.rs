@@ -4161,6 +4161,50 @@ impl Stores {
             })
         };
 
+        // 真机缺陷 #11：选英雄（三张都是英雄卡，含皮肤 `HERO_09aa`）——卡牌统计表里没有英雄，
+        // 按卡库 `cardClass`（皮肤按 `HERO_<两位数>` 回落）查职业总胜率；舞台按英雄三格画（`draft_view`）
+        if let Some(heroes) = input
+            .choices
+            .as_ref()
+            .filter(|c| c.len() == 3 && c.iter().all(|id| id.starts_with("HERO_")))
+        {
+            let mut list: Vec<hm_core::types::ArenaOfferCard> = heroes
+                .iter()
+                .map(|id| {
+                    let klass = score_mod::arena_hero_card_class(Some(id.as_str()), |id: &str| {
+                        cards.get(id).and_then(|c| c.card_class.clone())
+                    });
+                    let row =
+                        arena_class_row(&state, cloud_enabled, picked.stats_mode, klass.as_deref());
+                    hm_core::types::ArenaOfferCard {
+                        card_id: id.clone(),
+                        name: cards.get(id).map_or_else(|| id.clone(), |c| c.name.clone()),
+                        wr: row.map(|r| r.wr),
+                        n: row.map(|r| r.games as i64),
+                        ..hm_core::types::ArenaOfferCard::default()
+                    }
+                })
+                .collect();
+            let best = list
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| c.wr.map(|wr| (i, wr)))
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(i, _)| i);
+            for (i, c) in list.iter_mut().enumerate() {
+                c.recommended = Some(best == Some(i));
+            }
+            // 记忆化之内（候选 / 云表变了才重算）：每组英雄候选至多一行
+            tracing::info!(
+                "[arena] 选英雄三选一：{}/3 张有职业胜率（云统计{}，职业表 普通 {} / 地下 {} 行）",
+                list.iter().filter(|c| c.wr.is_some()).count(),
+                if cloud_enabled { "开" } else { "关" },
+                state.arena_class_normal.as_ref().map_or(0, IndexMap::len),
+                state.arena_class_ug.as_ref().map_or(0, IndexMap::len),
+            );
+            return offer_vm(list);
+        }
+
         let has_cards = cards.count() > 0;
         match input.choices.as_ref().filter(|c| c.len() == 3) {
             // 只有礼包弹层：整列都按「子卡」下发，不推荐任何一张
@@ -4816,6 +4860,16 @@ fn arena_class_wr(
     stats_mode: Option<hm_data::arena_pick_score::ArenaStatsMode>,
     hero_class: Option<&str>,
 ) -> Option<f64> {
+    arena_class_row(state, cloud_enabled, stats_mode, hero_class).map(|row| row.wr)
+}
+
+/// 职业总表里该职业的一行（云统计开着、有场次且胜率有限时；口径同 `arena_class_winrate`）。
+fn arena_class_row<'a>(
+    state: &'a CloudState,
+    cloud_enabled: bool,
+    stats_mode: Option<hm_data::arena_pick_score::ArenaStatsMode>,
+    hero_class: Option<&str>,
+) -> Option<&'a ArenaClassCloudStat> {
     if !cloud_enabled {
         return None;
     }
@@ -4825,7 +4879,8 @@ fn arena_class_wr(
         }
         _ => state.arena_class_normal.as_ref(),
     };
-    hm_data::cloud::parse::arena_class_winrate(overview, hero_class)
+    let row = overview?.get(&hero_class?.to_lowercase())?;
+    (row.games > 0.0 && row.wr.is_finite()).then_some(row)
 }
 
 /// 轮次行（`get-arena-runs` 的一行）→ 赛季摘要 / 高胜名次的输入行：只取 `startTs` / `wins` / `losses` /
@@ -8176,6 +8231,63 @@ exports.RELATED_CARDS_DATA = {
             "模式未知：普通表优先"
         );
         assert_eq!(offer.cards[0].wr, Some(52.0));
+    }
+
+    /// 真机缺陷 #11：选英雄三选一是皮肤卡号（卡牌统计表里没有）——按卡库 `cardClass`（缺卡时按
+    /// `HERO_<两位数>`）查职业总胜率，胜率最高的挂推荐；职业表缺该职业时不编数。
+    #[test]
+    fn hero_choice_offer_uses_class_winrates() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = open(dir.path());
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "HERO_01q", "dbfId": 1, "name": "冬天爷爷麦格尼", "cost": 0,
+                  "type": "HERO", "cardClass": "WARRIOR" },
+                { "id": "HERO_09aa", "dbfId": 2, "name": "勇士泰兰德", "cost": 0,
+                  "type": "HERO", "cardClass": "PRIEST" }
+            ]),
+        );
+        let row = |class: &str, wr: f64| hm_data::cloud::parse::ArenaClassCloudStat {
+            player_class: class.to_string(),
+            games: 2000.0,
+            wins: wr * 20.0,
+            wr,
+        };
+        s.with_cloud_state_mut_for_test(|st| {
+            st.arena_class_normal = Some(IndexMap::from([
+                ("warrior".to_string(), row("warrior", 49.5)),
+                ("priest".to_string(), row("priest", 53.1)),
+            ]));
+        });
+        s.with_arena(|a| {
+            a.begin_run(Some("draft:9536685330"), Some(1), false);
+        });
+        let offer = s
+            .build_arena_offer(
+                &ArenaOfferInput {
+                    // HERO_04bs 不在卡库：按编号归到圣骑士，职业表里没有 → 不给胜率
+                    choices: Some(vec![
+                        "HERO_01q".into(),
+                        "HERO_09aa".into(),
+                        "HERO_04bs".into(),
+                    ]),
+                    scene: Some("DRAFT".into()),
+                    ..ArenaOfferInput::default()
+                },
+                true,
+            )
+            .expect("英雄三选一也给候选");
+        let wr: Vec<Option<f64>> = offer.cards.iter().map(|c| c.wr).collect();
+        assert_eq!(wr, vec![Some(49.5), Some(53.1), None]);
+        assert_eq!(offer.cards[1].n, Some(2000));
+        assert_eq!(offer.cards[1].name, "勇士泰兰德");
+        let best: Vec<bool> = offer
+            .cards
+            .iter()
+            .map(|c| c.recommended == Some(true))
+            .collect();
+        assert_eq!(best, vec![false, true, false]);
     }
 
     /// WP-4D（F1-06 a）：传说组三选一（带礼包子卡）接上整组分——父卡挂整组均分 / 最低分，
