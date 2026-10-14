@@ -388,7 +388,9 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
     }
 
     // 2. 竞技场事件。Pick 前按当拍内存帧设礼包面卡映射（TS `bootArena` 的 pick 分支，CR-25）：
-    //    提交传说团队面卡时带上子卡；候选不是整三张就清空，免得陈旧映射串到别的轮次
+    //    提交传说团队面卡时带上子卡；候选不是整三张就清空，免得陈旧映射串到别的轮次。
+    //    传说组那一步要等下一张普通选牌才结算，那时当拍映射已是普通候选：由存储侧退回本轮最近一次见到的
+    //    传说组候选 / 本机「传说 → 组卡」表（真机缺陷 #13，`ArenaStore::commit_legendary_browse`）
     for (ev, catchup) in &drain.arena_events {
         if matches!(ev, hm_core::log::arena::ArenaEvent::Pick { .. }) {
             stores.set_arena_package_members(crate::stores::arena_package_members(

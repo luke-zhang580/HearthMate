@@ -3630,6 +3630,7 @@ impl Stores {
     /// 本帧内存三选一 + 礼包子卡记进本机「传说 → 组卡」表（WP-4D，F1-06 c）。
     ///
     /// 偏移失准（`offsetsSuspect`）的帧不学：那时读到的候选可能是垃圾串拼出的合法形状。
+    /// 同时记为本轮最近一次见到的传说组候选（[`hm_data::arena::store::ArenaStore::note_recent_packages`]）。
     /// 返回表是否有变化；表只在对局里给对手提示用，调用方**不必**为它广播。
     pub fn learn_arena_packages(&self, mem: &hm_core::types::MemReaderVM) -> bool {
         if mem.offsets_suspect == Some(true) {
@@ -3643,7 +3644,11 @@ impl Stores {
         if choices.len() != 3 || packages.len() != 3 || packages.iter().all(Vec::is_empty) {
             return false;
         }
-        self.with_arena(|a| a.learn_packages(choices, packages))
+        self.with_arena(|a| {
+            // 真机缺陷 #13：传说组那一步的结算晚于内存帧换候选，本轮最近一次见到的这组候选留作退路
+            a.note_recent_packages(choices, packages);
+            a.learn_packages(choices, packages)
+        })
     }
 
     /// 本机「传说 → 组卡」表的查表索引（WP-4D；每帧一次，`Arc` 克隆）。

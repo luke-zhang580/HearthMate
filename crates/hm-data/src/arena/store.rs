@@ -461,6 +461,9 @@ pub struct ArenaStore {
     clock: Clock,
     rarity_of: Option<Arc<dyn RarityLookup>>,
     package_members_of: Option<Arc<dyn PackageMembers>>,
+    /// 本轮最近一次见到的「传说组候选 → 子卡」（真机缺陷 #13）：`(轮次 id, 面卡 → 子卡)`。
+    /// 传说组那一步的结算要等到下一张普通选牌，那时内存帧早已换成普通候选，当拍映射查不到面卡。
+    recent_packages: Option<(String, IndexMap<String, Vec<String>>)>,
     /// 传说团队预览缓冲：连续不同传说的 `Client chooses` 先不落盘，
     /// 直到出现非传说选牌 / 快照 / 结束时，只提交最后确认的那一队。
     legendary_browse: Vec<ArenaPick>,
@@ -511,6 +514,7 @@ impl ArenaStore {
             clock: opts.clock,
             rarity_of: opts.rarity_of,
             package_members_of: None,
+            recent_packages: None,
             legendary_browse: Vec::new(),
             replaying: false,
             catching_up: false,
@@ -1082,22 +1086,47 @@ impl ArenaStore {
     }
 
     /// 把缓冲中的传说团队预览结算为「最后确认的那一队」（TS `commitLegendaryBrowse`）。
+    ///
+    /// 「最后确认」= 缓冲里最后一次 `Client chooses`：点开查看也会打这一行，确认按钮选的就是正在查看的那一组
+    /// （真机 `BE_227 → TIME_435 → BE_227` 只记 `BE_227`）。
+    ///
+    /// 真机缺陷 #13：本轮还没有选牌（传说组那一步）时，子卡依次取当拍映射 → 本轮最近一次见到的传说组候选 →
+    /// 本机「传说 → 组卡」表；只看过同一组（一次或多次）也按面卡 + 子卡结算。轮次中段的连续传说照旧只认当拍映射，
+    /// 免得后面普通选牌里再出现同一张面卡时误展开。
     pub fn commit_legendary_browse(&mut self) {
         if self.legendary_browse.is_empty() {
             return;
         }
         let buffered = std::mem::take(&mut self.legendary_browse);
         let unique: IndexSet<&str> = buffered.iter().map(|p| p.card_id.as_str()).collect();
-        if unique.len() >= 2 {
+        let first_step = self
+            .current_index()
+            .is_none_or(|i| self.runs[i].picks.is_empty());
+        let step_members = buffered
+            .last()
+            .filter(|_| first_step)
+            .and_then(|face| self.legendary_step_members(&face.card_id));
+        if unique.len() >= 2 || step_members.is_some() {
             let Some(face) = buffered.last().cloned() else {
                 return;
             };
             self.push_pick_raw(&face.card_id, &face.name, None);
-            let members = self
-                .package_members_of
-                .as_ref()
-                .and_then(|p| p.members_of(&face.card_id))
+            let members = step_members
+                .or_else(|| {
+                    self.package_members_of
+                        .as_ref()
+                        .and_then(|p| p.members_of(&face.card_id))
+                })
                 .unwrap_or_default();
+            if first_step {
+                // 每轮至多一次：传说组结算结果（下一轮真机据此判定子卡是否展开）
+                tracing::info!(
+                    "[arena] 传说组结算：面卡 {} · 子卡 {} 张 · 预览 {} 次",
+                    face.card_id,
+                    members.len(),
+                    buffered.len()
+                );
+            }
             for id in members {
                 if id.is_empty() || id == face.card_id {
                     continue;
@@ -1701,6 +1730,46 @@ impl ArenaStore {
         self.package_members_of = lookup;
     }
 
+    /// 记下本轮最近一次见到的传说组候选（真机缺陷 #13）：恰好三张候选 + 三组礼包、且至少一组有子卡的帧才算。
+    /// 记在当前轮次名下，换轮自动失效；没有轮次时不记。
+    pub fn note_recent_packages(&mut self, choices: &[String], packages: &[Vec<String>]) {
+        if choices.len() != 3 || packages.len() != 3 || packages.iter().all(Vec::is_empty) {
+            return;
+        }
+        let Some(index) = self.current_index() else {
+            return;
+        };
+        let map = choices
+            .iter()
+            .zip(packages)
+            .filter(|(_, members)| !members.is_empty())
+            .map(|(face, members)| (face.clone(), members.clone()))
+            .collect();
+        self.recent_packages = Some((self.runs[index].id.clone(), map));
+    }
+
+    /// 传说组那一步的面卡 → 子卡：当拍映射 → 本轮最近一次见到的候选 → 本机「传说 → 组卡」表；都没有 `None`。
+    fn legendary_step_members(&self, face: &str) -> Option<Vec<String>> {
+        let run_id = self.current_index().map(|i| self.runs[i].id.as_str());
+        self.package_members_of
+            .as_ref()
+            .and_then(|p| p.members_of(face))
+            .filter(|m| !m.is_empty())
+            .or_else(|| {
+                self.recent_packages
+                    .as_ref()
+                    .filter(|(id, _)| Some(id.as_str()) == run_id)
+                    .and_then(|(_, map)| map.get(face).cloned())
+            })
+            .or_else(|| {
+                self.packages
+                    .index()
+                    .members_of(face)
+                    .map(<[String]>::to_vec)
+            })
+            .filter(|m| !m.is_empty())
+    }
+
     /// 重放期读不到稀有度的轮次：卡库就绪后按同口径补折叠（TS `renormalizeRarityBlindRuns`，A-22）。
     fn renormalize_rarity_blind_runs(&mut self) -> bool {
         let Some(rarity) = self.rarity_of.clone() else {
@@ -2043,6 +2112,64 @@ mod tests {
         );
         assert!(!store.normalize_all_picks(), "规范化不再按张数裁剪");
         assert_eq!(store.current().expect("轮次").picks.len(), 6);
+    }
+
+    /// 真机缺陷 #13：传说组那一步（本轮尚无选牌）的子卡退回本轮最近一次见到的候选、再退回本机表；
+    /// 只看过一组也展开；别的轮次记下的候选不串用；轮次中段的传说不走退路。
+    #[test]
+    fn legendary_step_falls_back_to_recent_offer_then_local_book() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut store = ArenaStore::open(
+            &dir.path().join("arena.json"),
+            ArenaStoreOptions {
+                rarity_of: Some(Arc::new(Rarity)),
+                ..opts()
+            },
+        );
+        let choices: Vec<String> = vec!["LEG_A".into(), "LEG_B".into(), "LEG_C".into()];
+        let ids = |store: &ArenaStore| -> Vec<String> {
+            store
+                .current()
+                .expect("轮次")
+                .picks
+                .iter()
+                .map(|p| p.card_id.clone())
+                .collect()
+        };
+        // ① 本轮见过的候选：只看过 LEG_B 一次就确认，结算时当拍映射已清空
+        store.begin_run(Some("draft:1"), Some(100), false);
+        store.note_recent_packages(
+            &choices,
+            &[vec!["A_9".into()], vec!["B_1".into(), "B_2".into()], vec![]],
+        );
+        store.add_pick("LEG_B", "", Some(1_000));
+        store.add_pick("COM_X", "", Some(2_000));
+        assert_eq!(ids(&store), vec!["LEG_B", "B_1", "B_2", "COM_X"]);
+
+        // ② 换轮：上一轮记下的候选不串用（本机表里没有 LEG_B 的组 → 只记面卡）
+        assert!(store.learn_packages(
+            &choices,
+            &[vec!["A_1".into(), "A_2".into()], vec![], vec![]]
+        ));
+        store.begin_run(Some("draft:2"), Some(10_000), false);
+        store.add_pick("LEG_B", "", Some(11_000));
+        store.add_pick("COM_Y", "", Some(12_000));
+        assert_eq!(ids(&store), vec!["LEG_B", "COM_Y"]);
+
+        // ③ 又一轮：没见到候选帧（例如中途重启），退回本机表；看过 LEG_B 再确认 LEG_A
+        store.begin_run(Some("draft:3"), Some(20_000), false);
+        store.add_pick("LEG_B", "", Some(21_000));
+        store.add_pick("LEG_A", "", Some(22_000));
+        store.add_pick("COM_Z", "", Some(23_000));
+        assert_eq!(ids(&store), vec!["LEG_A", "A_1", "A_2", "COM_Z"]);
+
+        // ④ 轮次中段再选到同一张面卡：不走退路，照普通牌记
+        store.add_pick("LEG_A", "", Some(24_000));
+        store.add_pick("COM_W", "", Some(25_000));
+        assert_eq!(
+            ids(&store),
+            vec!["LEG_A", "A_1", "A_2", "COM_Z", "LEG_A", "COM_W"]
+        );
     }
 
     /// B3-15：防重放重复改按事件去重——同一条 `Client chooses`（同卡、同日志时刻）重放两次只记一次，

@@ -353,6 +353,111 @@ fn arena_package_members_follow_the_memory_choices() {
     assert_eq!(picks, vec!["LEG_B", "SUB_1", "SUB_2", "PLAIN"]);
 }
 
+/// 真机缺陷 #13：传说组那一步要等下一张普通选牌才结算，那时内存帧已换成普通候选（或过场时为空）——
+/// 当拍映射查不到面卡，退回本轮最近一次见到的传说组候选。查看过另一组再改回只展开最终那一组；
+/// 后面普通选牌里再出现同一张面卡不展开。
+#[test]
+fn legendary_step_members_survive_the_next_offer_frame() {
+    use hm_core::log::arena::ArenaEvent;
+    let dir = tempfile::tempdir().expect("临时目录");
+    let stores = test_stores(dir.path());
+    let card = |id: &str, rarity: &str| {
+        serde_json::json!({ "id": id, "dbfId": 0, "name": id, "cost": 1, "type": "MINION",
+            "rarity": rarity, "cardClass": "NEUTRAL", "set": "CORE", "collectible": true })
+    };
+    crate::stores::test_load_cards(
+        &stores,
+        &serde_json::json!([
+            card("LEG_A", "LEGENDARY"),
+            card("LEG_B", "LEGENDARY"),
+            card("LEG_C", "LEGENDARY"),
+            card("SUB_1", "COMMON"),
+            card("SUB_2", "COMMON"),
+            card("SUB_3", "COMMON"),
+            card("SUB_9", "COMMON"),
+            card("PLAIN", "COMMON"),
+            card("PLAIN_2", "COMMON"),
+            card("PLAIN_3", "COMMON"),
+        ]),
+    );
+    let pick = |id: &str| {
+        (
+            ArenaEvent::Pick {
+                card_id: id.to_string(),
+                name: id.to_string(),
+                ts: None,
+            },
+            false,
+        )
+    };
+    let legendary_frame = MemReaderVM {
+        attached: true,
+        arena_choices: Some(vec!["LEG_A".into(), "LEG_B".into(), "LEG_C".into()]),
+        arena_packages: Some(vec![
+            vec!["SUB_9".into()],
+            vec!["SUB_1".into(), "SUB_2".into(), "SUB_3".into()],
+            vec!["SUB_9".into()],
+        ]),
+        ..MemReaderVM::default()
+    };
+    let normal_frame = MemReaderVM {
+        attached: true,
+        arena_choices: Some(vec!["PLAIN".into(), "LEG_B".into(), "PLAIN_3".into()]),
+        arena_packages: Some(vec![vec![], vec![], vec![]]),
+        ..MemReaderVM::default()
+    };
+    let picks = || -> Vec<String> {
+        stores.with_arena(|a| {
+            a.current()
+                .map(|r| r.picks.iter().map(|p| p.card_id.clone()).collect())
+                .unwrap_or_default()
+        })
+    };
+    // 选定英雄之后：开轮 + 传说组候选帧
+    let begin = EngineDrain {
+        arena_events: vec![(
+            ArenaEvent::Begin {
+                run_key: Some("draft:9536685330".into()),
+                ts: Some(now_ms()),
+            },
+            false,
+        )],
+        mem: Some(legendary_frame.clone()),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &begin));
+    // 真机顺序：查看 LEG_B → 查看 LEG_A → 回到 LEG_B 确认（三行 Client chooses）
+    let browse = EngineDrain {
+        arena_events: vec![pick("LEG_B"), pick("LEG_A"), pick("LEG_B")],
+        mem: Some(legendary_frame),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &browse));
+    // 下一张普通选牌到达时，内存帧已是普通候选
+    let next = EngineDrain {
+        arena_events: vec![pick("PLAIN")],
+        mem: Some(normal_frame.clone()),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &next));
+    assert_eq!(
+        picks(),
+        vec!["LEG_B", "SUB_1", "SUB_2", "SUB_3", "PLAIN"],
+        "面卡 + 三张子卡，只展开最终确认的那一组"
+    );
+    // 后面普通选牌里再出现同一张面卡：照普通牌记，不再展开
+    let later = EngineDrain {
+        arena_events: vec![pick("LEG_B"), pick("PLAIN_2")],
+        mem: Some(normal_frame),
+        ..EngineDrain::default()
+    };
+    assert!(deliver_drain(&stores, &later));
+    assert_eq!(
+        picks(),
+        vec!["LEG_B", "SUB_1", "SUB_2", "SUB_3", "PLAIN", "LEG_B", "PLAIN_2"]
+    );
+}
+
 /// WP-4D（F1-06 c）：每拍的内存三选一 + 礼包子卡进本机「传说 → 组卡」表——不依赖 Pick 事件、
 /// 不广播；偏移失准的帧不学；表落在 `userData/arena-packages.json`（随写盘循环冲刷）。
 #[test]
