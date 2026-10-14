@@ -545,7 +545,10 @@ fn literal_enums_roundtrip_every_value() {
     );
     check(&[BgPoolRemainingDoubt::Duo], &["duo"]);
     check(&[CoinPlay::Coin, CoinPlay::Play], &["coin", "play"]);
-    check(&[UnsupportedMode::Mercenaries], &["mercenaries"]);
+    check(
+        &[UnsupportedMode::Mercenaries, UnsupportedMode::Duos],
+        &["mercenaries", "duos"],
+    );
     check(&[StreakResult::Won, StreakResult::Lost], &["WON", "LOST"]);
     check(
         &[

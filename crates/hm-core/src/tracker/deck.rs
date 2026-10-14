@@ -482,6 +482,30 @@ impl Tracker {
         })
     }
 
+    /// 拼装随从的显示名（F1-01）：「基础名 · 拼入名」。两个 `CRAFTABLE_*_HALF_DBID` 各指哪张尚无真实日志
+    /// （解析器每局记「拼装随从」诊断供校准）：取与实体自身卡号不同的那几半作拼入名；一半也查不到就不改名。
+    pub(super) fn assembled_name(
+        &self,
+        entity_id: i64,
+        card_id: &str,
+        base: &str,
+    ) -> Option<String> {
+        let halves = self.cs.assembled.get(&entity_id)?;
+        let own = self.cards.get_by_alias(card_id).map(|c| c.dbf_id);
+        let mut parts: Vec<&str> = Vec::new();
+        for dbf in halves {
+            if *dbf <= 0 || Some(*dbf) == own {
+                continue;
+            }
+            if let Some(c) = self.cards.get_by_dbf(*dbf) {
+                if !parts.contains(&c.name.as_str()) {
+                    parts.push(c.name.as_str());
+                }
+            }
+        }
+        (!parts.is_empty()).then(|| format!("{base} · {}", parts.join(" + ")))
+    }
+
     /// `DeckVM.hand`：我方当前手牌逐张（TS 939437e 之前的 `currentHand` 块）。
     ///
     /// 条件是「对局中且手牌非空」——不再要求 `turn > 1`：调度舞台也要能按手牌高亮
@@ -507,7 +531,13 @@ impl Tracker {
                 .unwrap_or(0);
             let mut item = OwnHandCardVM {
                 card_id: card_id.clone(),
-                name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
+                name: card.map_or_else(
+                    || card_id.clone(),
+                    |c| {
+                        self.assembled_name(*eid, card_id, &c.name)
+                            .unwrap_or_else(|| c.name.clone())
+                    },
+                ),
                 cost,
                 pos: self.cs.entity_pos.get(eid).copied(),
                 ..OwnHandCardVM::default()

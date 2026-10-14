@@ -82,6 +82,24 @@ pub fn cthun_pieces_count(eye: i64, body: i64, maw: i64, heart: i64) -> i64 {
     i64::from(eye > 0) + i64::from(body > 0) + i64::from(maw > 0) + i64::from(heart > 0)
 }
 
+/// 克苏恩技能已触发种数（F1-01）：`cthun_abilities` 位图里四种的已触发数（0–4）。
+#[must_use]
+pub fn cthun_abilities_count(mask: i64) -> i64 {
+    i64::from((mask & 0b1111).count_ones())
+}
+
+/// `CTHUN_ABILITYn_USED` → 该种在位图里的位（F1-01；解析器已把数值写法 4527 / 4760 / 4769 / 4770 统一成名字）。
+#[must_use]
+pub fn cthun_ability_bit(tag: &str) -> Option<i64> {
+    Some(match tag {
+        "CTHUN_ABILITY1_USED" => 1,
+        "CTHUN_ABILITY2_USED" => 2,
+        "CTHUN_ABILITY3_USED" => 4,
+        "CTHUN_ABILITY4_USED" => 8,
+        _ => return None,
+    })
+}
+
 /// TS `elementalStreakDisplay`。
 #[must_use]
 pub fn elemental_streak_display(completed: i64, this_turn: i64) -> i64 {
@@ -485,6 +503,8 @@ impl Tracker {
             ),
             my_herald: non_zero(my_of(&cs.herald)),
             opp_herald: non_zero(opp_of(&cs.herald)),
+            my_cthun_abilities: non_zero(cthun_abilities_count(my_of(&cs.cthun_abilities))),
+            opp_cthun_abilities: non_zero(cthun_abilities_count(opp_of(&cs.cthun_abilities))),
             my_kindred_races: non_empty(&cs.my_kindred.races_last_turn),
             opp_kindred_races: non_empty(&cs.opp_kindred.races_last_turn),
             my_kindred_schools: non_empty(&cs.my_kindred.schools_last_turn),
@@ -744,6 +764,7 @@ impl Tracker {
         vm.my_herald_synergy = only_true(touches(&my_ids, T::HeraldCounterCards));
         vm.my_kindred_synergy = only_true(touches(&my_ids, T::KindredCounterCards));
         vm.my_rafaam_synergy = only_true(touches(&my_ids, T::RafaamCounterCards));
+        vm.my_cthun_abilities_synergy = only_true(touches(&my_ids, T::CthunAbilityCounterCards));
 
         vm.opp_overload_synergy = mech(&opp_cards, "OVERLOAD");
         vm.opp_elementals_synergy = race(&opp_cards, "ELEMENTAL");
@@ -803,6 +824,7 @@ impl Tracker {
         vm.opp_herald_synergy = only_true(touches(&opp_ids, T::HeraldCounterCards));
         vm.opp_kindred_synergy = only_true(touches(&opp_ids, T::KindredCounterCards));
         vm.opp_rafaam_synergy = only_true(touches(&opp_ids, T::RafaamCounterCards));
+        vm.opp_cthun_abilities_synergy = only_true(touches(&opp_ids, T::CthunAbilityCounterCards));
 
         (my_ceaseless, opp_ceaseless)
     }

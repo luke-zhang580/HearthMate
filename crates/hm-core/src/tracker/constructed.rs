@@ -1103,6 +1103,23 @@ impl Tracker {
         if ev.tag == "TITAN_ABILITY_USED_3" {
             self.cs.titan_used3.insert(ev.entity_id, ev.value);
         }
+        // F1-01：古神第 4 项技能（1–3 与泰坦同一组标签，解析器已统一成泰坦旧名）
+        if ev.tag == "ACTIVATABLE_MINION_ABILITY_USED_4" {
+            self.cs.titan_used4.insert(ev.entity_id, ev.value);
+        }
+        // F1-01 拼装：两半 dbf 记到实体上（各指哪张待真机日志校准，见解析器的「拼装随从」诊断）
+        if ev.tag == "CRAFTABLE_FIRST_HALF_DBID" || ev.tag == "CRAFTABLE_SECOND_HALF_DBID" {
+            let half = usize::from(ev.tag == "CRAFTABLE_SECOND_HALF_DBID");
+            if let Some(slot) = self
+                .cs
+                .assembled
+                .entry(ev.entity_id)
+                .or_default()
+                .get_mut(half)
+            {
+                *slot = ev.value;
+            }
+        }
         if ev.tag == "ATTACHED" {
             let parent_in_opp_hand = self.cs.opp_hand.contains_key(&ev.value);
             self.apply_hand_attach(
@@ -1136,6 +1153,21 @@ impl Tracker {
             return;
         };
         let (player_id, value) = (*player_id, *value);
+        // F1-01：四个 CTHUN_ABILITYn_USED 并成按位记的「已触发种类」（0 值不清位，同兆示口径）
+        let value =
+            if self.rules.player_counter_tag(tag) == Some(PlayerCounterTagKind::CthunAbilities) {
+                let prev = self
+                    .cs
+                    .cthun_abilities
+                    .get(&player_id)
+                    .copied()
+                    .unwrap_or(0);
+                prev | super::counters::cthun_ability_bit(tag)
+                    .filter(|_| value > 0)
+                    .unwrap_or(0)
+            } else {
+                value
+            };
         // 兆示层数只收非零值（HDT `HeraldCounter` 同口径：清零不覆盖已兆示的层数，B2-21）
         let herald_reset =
             self.rules.player_counter_tag(tag) == Some(PlayerCounterTagKind::Herald) && value == 0;
@@ -1160,6 +1192,7 @@ impl Tracker {
                 PlayerCounterTagKind::Imbue => &mut self.cs.imbue,
                 PlayerCounterTagKind::Starship => &mut self.cs.starship_discount,
                 PlayerCounterTagKind::Herald => &mut self.cs.herald,
+                PlayerCounterTagKind::CthunAbilities => &mut self.cs.cthun_abilities,
             };
             slot.insert(player_id, value);
         }
@@ -2986,6 +3019,7 @@ impl Tracker {
         self.cs.titan_used1.shift_remove(&entity_id);
         self.cs.titan_used2.shift_remove(&entity_id);
         self.cs.titan_used3.shift_remove(&entity_id);
+        self.cs.titan_used4.shift_remove(&entity_id);
     }
 
     /// TS `applyConstructedBoardTag`。

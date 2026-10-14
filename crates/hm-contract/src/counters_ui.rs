@@ -150,7 +150,8 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
         | C::Ceaseless
         | C::LibramReduction
         | C::Herald
-        | C::Rafaam => S::Card,
+        | C::Rafaam
+        | C::CthunAbilities => S::Card,
     }
 }
 

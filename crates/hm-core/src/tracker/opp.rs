@@ -263,7 +263,13 @@ impl Tracker {
                     origin: rec.origin,
                     pos: self.cs.entity_pos.get(&rec.entity_id).copied(),
                     card_id: rec.card_id.clone(),
-                    name: known_card.map(|c| c.name.clone()),
+                    // 拼装随从组出「基础名 · 拼入名」（F1-01）
+                    name: known_card.map(|c| {
+                        rec.card_id
+                            .as_deref()
+                            .and_then(|id| self.assembled_name(rec.entity_id, id, &c.name))
+                            .unwrap_or_else(|| c.name.clone())
+                    }),
                     cost: known_card.map(|c| c.cost),
                     creator_card_id: rec.creator_card_id.clone(),
                     creator_name: rec

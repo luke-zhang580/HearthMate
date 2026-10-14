@@ -449,6 +449,8 @@ pub struct ConstructedSession {
     pub titan_used1: IndexMap<i64, i64>,
     pub titan_used2: IndexMap<i64, i64>,
     pub titan_used3: IndexMap<i64, i64>,
+    /// 古神第 4 项技能（`ACTIVATABLE_MINION_ABILITY_USED_4`；1–3 与泰坦共用 `titan_used1..3`，F1-01）。
+    pub titan_used4: IndexMap<i64, i64>,
     pub hero_vitals: IndexMap<i64, HeroVitals>,
     /// 当前写入 `hero_vitals` 的英雄实体；换英雄时整份重置。
     pub hero_entity_id: IndexMap<i64, i64>,
@@ -506,6 +508,10 @@ pub struct ConstructedSession {
     pub opp_prepared: IndexSet<i64>,
     /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，按玩家；0 值不覆盖，同 HDT，B2-21）。
     pub herald: IndexMap<i64, i64>,
+    /// 克苏恩技能已触发种类（按玩家，位 0–3 对应 `CTHUN_ABILITY1..4_USED`；0 值不清位，F1-01）。
+    pub cthun_abilities: IndexMap<i64, i64>,
+    /// 拼装随从的两半 dbf（实体 → [`CRAFTABLE_FIRST_HALF_DBID`, `CRAFTABLE_SECOND_HALF_DBID`]，F1-01）。
+    pub assembled: IndexMap<i64, [i64; 2]>,
     /// 本回合 / 上一回合打出的种族与法术学派（Kindred 的激活条件，B2-21）。
     pub my_kindred: KindredLog,
     pub opp_kindred: KindredLog,

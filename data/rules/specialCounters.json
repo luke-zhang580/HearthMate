@@ -30,6 +30,15 @@
     "CORPSE_COUNTER_CARDS": [
       "END_005"
     ],
+    "CTHUN_ABILITY_COUNTER_CARDS": [
+      "BE_012",
+      "BE_013",
+      "BE_014",
+      "BE_204",
+      "BE_726",
+      "BE_771",
+      "BE_778"
+    ],
     "CTHUN_COUNTER_CARDS": [
       "OG_131",
       "OG_162",
@@ -461,6 +470,10 @@
     "PLAYED_CTHUN_HEART": "cthunHeart",
     "IMBUES_THIS_GAME": "imbue",
     "STARSHIP_LAUNCH_COST_DISCOUNT": "starship",
-    "HERALD_COLOSSAL_AMOUNT": "herald"
+    "HERALD_COLOSSAL_AMOUNT": "herald",
+    "CTHUN_ABILITY1_USED": "cthunAbilities",
+    "CTHUN_ABILITY2_USED": "cthunAbilities",
+    "CTHUN_ABILITY3_USED": "cthunAbilities",
+    "CTHUN_ABILITY4_USED": "cthunAbilities"
   }
 }

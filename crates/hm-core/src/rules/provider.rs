@@ -155,6 +155,7 @@ fn tag_kind_out(kind: PlayerCounterTagKind) -> ApiTagKind {
         K::Imbue => ApiTagKind::Imbue,
         K::Starship => ApiTagKind::Starship,
         K::Herald => ApiTagKind::Herald,
+        K::CthunAbilities => ApiTagKind::CthunAbilities,
     }
 }
 

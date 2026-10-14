@@ -226,6 +226,8 @@ pub enum PlayerCounterTagKind {
     Starship,
     /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，B2-21）。
     Herald,
+    /// 克苏恩技能已触发种类（`CTHUN_ABILITY1..4_USED`，F1-01）。
+    CthunAbilities,
 }
 
 /// `hs/specialCounters.ts` 里 43 张 `counterTable(...)` 表 + 两张 token 表的名字。
@@ -284,6 +286,7 @@ pub enum CounterTable {
     KindredCounterCards,
     RafaamTokenIds,
     RafaamCounterCards,
+    CthunAbilityCounterCards,
 }
 
 impl CounterTable {
@@ -345,12 +348,13 @@ impl CounterTable {
             T::KindredCounterCards => "KINDRED_COUNTER_CARDS",
             T::RafaamTokenIds => "RAFAAM_TOKEN_IDS",
             T::RafaamCounterCards => "RAFAAM_COUNTER_CARDS",
+            T::CthunAbilityCounterCards => "CTHUN_ABILITY_COUNTER_CARDS",
         }
     }
 }
 
 /// 全部 [`CounterTable`]，顺序与 `COUNTER_TABLE_NAMES` 一致。
-pub const COUNTER_TABLES_ALL: [CounterTable; 50] = {
+pub const COUNTER_TABLES_ALL: [CounterTable; 51] = {
     use CounterTable as T;
     [
         T::DragonCounterCards,
@@ -403,6 +407,7 @@ pub const COUNTER_TABLES_ALL: [CounterTable; 50] = {
         T::KindredCounterCards,
         T::RafaamTokenIds,
         T::RafaamCounterCards,
+        T::CthunAbilityCounterCards,
     ]
 };
 

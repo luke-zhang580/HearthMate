@@ -452,3 +452,25 @@ fn hand_sorts_by_pos_then_cost_then_name() {
     assert_eq!(ids, vec!["A1", "A2", "OPPX"]);
     assert_eq!(list[2].pos, None, "没有 ZONE_POSITION 的牌排在最后");
 }
+
+/// F1-01 拼装：手牌里拼装过的随从组出「基础名 · 拼入名」（与自身卡号相同的那一半不重复列），来源照旧。
+#[test]
+fn assembled_minion_name_joins_donor_name() {
+    let mut t = tracker();
+    import_deck(&mut t, &[(101, 2)]);
+    start(&mut t, 3);
+    t.feed_power_events(
+        &[
+            zone_with_creator(21, "GEN", "MAKER"),
+            tag(21, "GEN", "CRAFTABLE_FIRST_HALF_DBID", 201),
+            tag(21, "GEN", "CRAFTABLE_SECOND_HALF_DBID", 203),
+        ],
+        false,
+        true,
+    );
+    let list = hand(&t);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].card_id, "GEN");
+    assert_eq!(list[0].name, "生成物 · 对手的牌");
+    assert_eq!(list[0].creator_name.as_deref(), Some("创造者"));
+}

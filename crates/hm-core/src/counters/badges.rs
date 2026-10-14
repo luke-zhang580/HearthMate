@@ -663,6 +663,13 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_rafaam_synergy, c.opp_rafaam_synergy),
             |v| format!("{v}/9"),
         ),
+        // F1-01：克苏恩技能已触发种数（4 种全触发后克苏恩，帝国之眼效果三倍）；字段缺省即 0
+        C::CthunAbilities => card_counter(
+            x,
+            s.n_opt(c.my_cthun_abilities, c.opp_cthun_abilities),
+            s.on(c.my_cthun_abilities_synergy, c.opp_cthun_abilities_synergy),
+            |v| format!("{v}/4"),
+        ),
     }
 }
 

@@ -791,9 +791,12 @@ contract! {
         pub immune: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub cant_attack: Option<bool>,
-        /// 泰坦已用技能数 0–3
+        /// 泰坦 / 古神已用技能数（泰坦 0–3，古神 0–4，F1-01）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub titan_used: Option<i64>,
+        /// 技能总数：只有古神写 4，缺省按泰坦的 3 显示（F1-01）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub titan_max: Option<i64>,
         /// 行右侧的关键词短标（嘲讽 / 圣盾 / 剧毒 … 固定顺序）；有才写（WASM 批 4 O-02）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub marks: Option<Vec<crate::opp_panel::BoardKeywordMark>>,
@@ -1351,6 +1354,15 @@ contract! {
         pub my_rafaam_synergy: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_rafaam_synergy: Option<bool>,
+        /// 克苏恩技能已触发几种（`CTHUN_ABILITY1..4_USED`，0–4；缺省即 0，F1-01）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_cthun_abilities: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_cthun_abilities: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_cthun_abilities_synergy: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_cthun_abilities_synergy: Option<bool>,
     }
 }
 
@@ -1864,6 +1876,9 @@ pub enum CoinPlay {
 pub enum UnsupportedMode {
     #[serde(rename = "mercenaries")]
     Mercenaries,
+    /// 构筑双人模式（`GT_HEARTHSTONE_DUOS_*`，37.0 预埋；只做兜底：不记战绩、告警行提示）
+    #[serde(rename = "duos")]
+    Duos,
 }
 
 contract! {
@@ -3113,10 +3128,12 @@ pub enum SpecialCounterId {
     Kindred,
     /// 时空大盗拉法姆：已打出的不同拉法姆（B2-21）
     Rafaam,
+    /// 克苏恩技能已触发种数（黑暗帝国的统治，F1-01）
+    CthunAbilities,
 }
 
 /// 与 TS `SPECIAL_COUNTER_IDS` 同序同集。
-pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 57] = {
+pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 58] = {
     use SpecialCounterId as C;
     [
         C::Fatigue,
@@ -3176,6 +3193,7 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 57] = {
         C::Herald,
         C::Kindred,
         C::Rafaam,
+        C::CthunAbilities,
     ]
 };
 

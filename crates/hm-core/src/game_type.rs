@@ -108,6 +108,14 @@ pub fn is_battlegrounds_duo(game_type: Option<&str>) -> bool {
     game_type.is_some_and(|gt| gt.contains("BATTLEGROUNDS_DUO"))
 }
 
+/// 构筑双人模式（37.0 新增 `GT_HEARTHSTONE_DUOS_RANDOMS` = 14 / `GT_HEARTHSTONE_DUOS_TEAMS` = 15，F1-01）。
+///
+/// 解析器把数值写法统一成名字；尚未支持，只做兜底（不记战绩、告警行提示），与战棋双人（`GT_BATTLEGROUNDS_DUO*`）无关。
+#[must_use]
+pub fn is_constructed_duos(game_type: Option<&str>) -> bool {
+    game_type.is_some_and(|gt| gt.starts_with("GT_HEARTHSTONE_DUOS"))
+}
+
 /// 竞技场（含地下竞技场）。
 #[must_use]
 pub fn is_arena_type(game_type: Option<&str>) -> bool {
@@ -221,6 +229,11 @@ mod tests {
         assert!(is_battlegrounds_duo(Some("GT_BATTLEGROUNDS_DUO")));
         assert!(is_battlegrounds_duo(Some("GT_BATTLEGROUNDS_DUO_FRIENDLY")));
         assert!(!is_battlegrounds_duo(Some("GT_BATTLEGROUNDS")));
+        assert!(super::is_constructed_duos(Some(
+            "GT_HEARTHSTONE_DUOS_TEAMS"
+        )));
+        assert!(!super::is_constructed_duos(Some("GT_BATTLEGROUNDS_DUO")));
+        assert!(!is_battlegrounds_type(Some("GT_HEARTHSTONE_DUOS_RANDOMS")));
         assert!(is_arena_type(Some("GT_ARENA")));
         assert!(is_arena_type(Some("GT_UNDERGROUND_ARENA")));
         assert!(!is_arena_type(Some("GT_ARENA_AI")));

@@ -120,11 +120,16 @@ pub fn is_unrecorded_game_type(game_type: Option<&str>) -> bool {
         || gt.ends_with("_AI")
         || gt.contains("_VS_AI")
         || gt.contains("_AI_VS_")
+        || crate::game_type::is_constructed_duos(Some(gt))
 }
 
 /// 日志不可完整跟踪的模式（TS `unsupportedGameMode`）。
 #[must_use]
 pub fn unsupported_game_mode(game_type: Option<&str>) -> Option<UnsupportedMode> {
+    // F1-01：构筑双人模式（37.0 预埋）只兜底——告警行提示，对手区可能混入队友
+    if crate::game_type::is_constructed_duos(game_type) {
+        return Some(UnsupportedMode::Duos);
+    }
     is_mercenaries_type(game_type).then_some(UnsupportedMode::Mercenaries)
 }
 
@@ -465,6 +470,15 @@ mod tests {
             Some(UnsupportedMode::Mercenaries)
         );
         assert_eq!(unsupported_game_mode(Some("GT_RANKED")), None);
+        // F1-01：构筑双人模式不记战绩、告警；战棋双人照旧
+        assert!(is_unrecorded_game_type(Some("GT_HEARTHSTONE_DUOS_TEAMS")));
+        assert!(is_unrecorded_game_type(Some("GT_HEARTHSTONE_DUOS_RANDOMS")));
+        assert!(!is_unrecorded_game_type(Some("GT_BATTLEGROUNDS_DUO")));
+        assert_eq!(
+            unsupported_game_mode(Some("GT_HEARTHSTONE_DUOS_RANDOMS")),
+            Some(UnsupportedMode::Duos)
+        );
+        assert_eq!(unsupported_game_mode(Some("GT_BATTLEGROUNDS_DUO")), None);
     }
 
     #[test]

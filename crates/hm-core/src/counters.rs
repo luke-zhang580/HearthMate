@@ -109,7 +109,7 @@ mod tests {
         for id in SPECIAL_COUNTER_IDS {
             assert_eq!(SpecialCounterId::from_key(id.as_str()), Some(id));
         }
-        assert_eq!(SPECIAL_COUNTER_IDS.len(), 57);
+        assert_eq!(SPECIAL_COUNTER_IDS.len(), 58);
         assert_eq!(SpecialCounterId::from_key("nope"), None);
     }
 
@@ -154,7 +154,7 @@ mod tests {
         }
         let out = sanitize_counter_modes(Some(&serde_json::Value::Object(old)))
             .expect("对象应产出模式表");
-        assert_eq!(out.len(), 57);
+        assert_eq!(out.len(), 58);
         let libram = out
             .get(&SpecialCounterId::LibramReduction)
             .expect("老键仍在");
@@ -166,6 +166,7 @@ mod tests {
             SpecialCounterId::Herald,
             SpecialCounterId::Kindred,
             SpecialCounterId::Rafaam,
+            SpecialCounterId::CthunAbilities,
         ] {
             let row = out.get(&id).expect("新键已补齐");
             assert_eq!((row.mine, row.opp), (CounterVis::Auto, CounterVis::Auto));
@@ -227,7 +228,7 @@ mod tests {
     #[test]
     fn counter_tone_matches_special_counter_tone() {
         use super::{counter_tone, CounterBadgeTone as T};
-        let want: [(&str, T); 57] = [
+        let want: [(&str, T); 58] = [
             ("fatigue", T::Resource),
             ("died", T::Match),
             ("drawn", T::Match),
@@ -285,6 +286,7 @@ mod tests {
             ("herald", T::Card),
             ("kindred", T::Tribe),
             ("rafaam", T::Card),
+            ("cthunAbilities", T::Card),
         ];
         let got: Vec<(&str, T)> = SPECIAL_COUNTER_IDS
             .iter()
@@ -330,7 +332,7 @@ mod tests {
             "dragons": { "mine": "always", "opp": "bogus" }
         })))
         .expect("对象应产出模式表");
-        assert_eq!(out.len(), 57);
+        assert_eq!(out.len(), 58);
         let row = out
             .get(&SpecialCounterId::Dragons)
             .expect("dragons 必在表内");

@@ -159,6 +159,43 @@ fn wp1c_tag_name(tag: &str) -> Option<&'static str> {
     })
 }
 
+/// 拼装随从诊断每局最多记几个实体（F1-01）。
+const ASSEMBLE_NOTES_MAX: usize = 20;
+
+/// 37.0（黑暗帝国的统治，F1-01）新标签与泰坦技能标签的规范名：名字或数值写法 → （名字，是否转发）；
+/// 不认领的返回 `None`。不转发的几项只用于「按数字收到」诊断（见 [`PowerLogParser::note_be_tag_form`]）。
+///
+/// 泰坦技能 1–3 与古神技能 1–3 是同一组 GameTag（37.0 新名 `ACTIVATABLE_MINION_ABILITY_USED_n`），统一成泰坦旧名；
+/// 第 4 项只有新名。
+fn be_tag_name(tag: &str) -> Option<(&'static str, bool)> {
+    Some(match tag {
+        "TITAN_ABILITY_USED_1" | "ACTIVATABLE_MINION_ABILITY_USED_1" | "3140" => {
+            ("TITAN_ABILITY_USED_1", true)
+        }
+        "TITAN_ABILITY_USED_2" | "ACTIVATABLE_MINION_ABILITY_USED_2" | "3141" => {
+            ("TITAN_ABILITY_USED_2", true)
+        }
+        "TITAN_ABILITY_USED_3" | "ACTIVATABLE_MINION_ABILITY_USED_3" | "3142" => {
+            ("TITAN_ABILITY_USED_3", true)
+        }
+        "ACTIVATABLE_MINION_ABILITY_USED_4" | "4790" => ("ACTIVATABLE_MINION_ABILITY_USED_4", true),
+        "CTHUN_ABILITY1_USED" | "4527" => ("CTHUN_ABILITY1_USED", true),
+        "CTHUN_ABILITY2_USED" | "4760" => ("CTHUN_ABILITY2_USED", true),
+        "CTHUN_ABILITY3_USED" | "4769" => ("CTHUN_ABILITY3_USED", true),
+        "CTHUN_ABILITY4_USED" | "4770" => ("CTHUN_ABILITY4_USED", true),
+        "CRAFTABLE_FIRST_HALF_DBID" | "4572" => ("CRAFTABLE_FIRST_HALF_DBID", true),
+        "CRAFTABLE_SECOND_HALF_DBID" | "4573" => ("CRAFTABLE_SECOND_HALF_DBID", true),
+        "ASSEMBLE_TARGET" | "4694" => ("ASSEMBLE_TARGET", true),
+        "ASSEMBLED_MINION" | "4957" => ("ASSEMBLED_MINION", true),
+        "ACTIVATABLE_MINION" | "4786" => ("ACTIVATABLE_MINION", false),
+        "OLD_GOD" | "4754" => ("OLD_GOD", false),
+        "OLD_GOD_TEXT" | "4528" => ("OLD_GOD_TEXT", false),
+        "ASSEMBLE" | "CRAFT" | "4556" => ("ASSEMBLE", false),
+        "CRAFTABLE_OUTPUT_POWER" | "4533" => ("CRAFTABLE_OUTPUT_POWER", false),
+        _ => return None,
+    })
+}
+
 /// 终态区：进入后实体不再回到对局（`SETASIDE` 不算，战棋阵容缓存会取回）。
 fn is_terminal_zone(zone: &str) -> bool {
     zone == "GRAVEYARD" || zone == "REMOVEDFROMGAME"
@@ -548,6 +585,12 @@ pub struct PowerLogParser {
     /// 其他一次性诊断（本地玩家更正等）：宿主经 [`PowerLogParser::take_diag_notes`] 取走写日志。
     /// 每局至多几条、有界（[`UNRECORDED_NOTES_MAX`]），不含玩家名。不随局清零。
     diag_notes: Vec<String>,
+    /// F1-01：本局按名字收到过的 37.0 新标签（规范名）。
+    be_named_seen: HashSet<&'static str>,
+    /// F1-01：本局已记过「按数字收到」诊断的新标签（每局每标签一次）。
+    be_numeric_noted: HashSet<&'static str>,
+    /// F1-01：本局已记过「拼装随从」诊断的实体（至多 [`ASSEMBLE_NOTES_MAX`] 个）。
+    assemble_noted: HashSet<i64>,
     /// synthesized 初始 `FULL_ENTITY` 枚举；首个真实 POWER/PLAY/TRIGGER 块开始后关闭。
     synthesized_snapshot_active: bool,
     /// 对局中重打的 `CREATE_GAME`（客户端内断线重连，L2）。
@@ -1790,7 +1833,22 @@ impl PowerLogParser {
         if let Some(m) = RE_GI_BUILD.captures(t) {
             self.meta.build_number = js_parse_int(&m[1]);
         } else if let Some(m) = RE_GI_GAMETYPE.captures(t) {
-            self.meta.game_type = Some(m[1].to_owned());
+            // F1-01：构筑双人模式（37.0）的数值写法统一成名字；类型变化时记一行「未支持的模式」
+            let gt = match &m[1] {
+                "14" => "GT_HEARTHSTONE_DUOS_RANDOMS",
+                "15" => "GT_HEARTHSTONE_DUOS_TEAMS",
+                other => other,
+            }
+            .to_owned();
+            if crate::game_type::is_constructed_duos(Some(&gt))
+                && self.meta.game_type.as_deref() != Some(gt.as_str())
+            {
+                self.push_diag_note(format!(
+                    "未支持的模式：GameType={}（构筑双人模式；本局不记战绩，对手区可能混入队友）",
+                    &m[1]
+                ));
+            }
+            self.meta.game_type = Some(gt);
         } else if let Some(m) = RE_GI_FORMAT.captures(t) {
             self.meta.format_type = Some(m[1].to_owned());
         } else if let Some(m) = RE_GI_SCENARIO.captures(t) {
@@ -2111,6 +2169,15 @@ impl PowerLogParser {
             return;
         }
 
+        // F1-01：泰坦 / 古神技能、克苏恩技能、拼装等 37.0 标签（名字与数值写法都认，统一成名字转发）
+        if let Some((name, forward)) = be_tag_name(tag) {
+            self.note_be_tag_form(id, tag, name);
+            if forward {
+                self.forward_be_tag(id, name, value);
+                return;
+            }
+        }
+
         // B3-07：`BACON_SUBSET_*` 在真实日志（2019 / 2022 / 2024）里都挂在随从上，标记随从属于哪个子集，
         // GameEntity 上从来没有；本局可用种族只能读内存（HDT 同口径），日志侧不再转发。
 
@@ -2423,10 +2490,7 @@ impl PowerLogParser {
             | "NUM_TURNS_IN_HAND"
             | "ATTACHED"
             | "TAG_SCRIPT_DATA_NUM_1"
-            | "TAG_SCRIPT_DATA_NUM_2"
-            | "TITAN_ABILITY_USED_1"
-            | "TITAN_ABILITY_USED_2"
-            | "TITAN_ABILITY_USED_3" => {
+            | "TAG_SCRIPT_DATA_NUM_2" => {
                 let ev = PowerEvent::EntityTag {
                     entity_id: id,
                     controller: self.tag_int(id, "CONTROLLER"),
@@ -2920,6 +2984,77 @@ impl PowerLogParser {
         self.emit(ev);
     }
 
+    /// 记一条一次性诊断（有界，见 `diag_notes`）。
+    fn push_diag_note(&mut self, note: String) {
+        if self.diag_notes.len() >= UNRECORDED_NOTES_MAX {
+            self.diag_notes.remove(0);
+        }
+        self.diag_notes.push(note);
+    }
+
+    /// F1-01：37.0 标签的转发（`name` 已是 [`be_tag_name`] 给的规范名）。
+    ///
+    /// | 标签 | 转发 | 用途 |
+    /// | --- | --- | --- |
+    /// | `TITAN_ABILITY_USED_1..3`（3140–3142，新名 `ACTIVATABLE_MINION_ABILITY_USED_1..3`）、`ACTIVATABLE_MINION_ABILITY_USED_4`（4790） | `EntityTag` | 泰坦 / 古神已用技能 |
+    /// | `CTHUN_ABILITY1..4_USED`（4527 / 4760 / 4769 / 4770） | `PlayerTag`（玩家实体优先，CONTROLLER 兜底：也兼容挂在克苏恩实体上） | 克苏恩技能计数 |
+    /// | `CRAFTABLE_FIRST_HALF_DBID` / `CRAFTABLE_SECOND_HALF_DBID` / `ASSEMBLE_TARGET` / `ASSEMBLED_MINION`（4572 / 4573 / 4694 / 4957） | `EntityTag` | 拼装随从显示名 |
+    fn forward_be_tag(&mut self, id: i64, name: &'static str, value: &str) {
+        if name.starts_with("CTHUN_ABILITY") {
+            let mut pid = self.player_id_of_entity(id);
+            if pid == 0 {
+                pid = self.tag_int(id, "CONTROLLER");
+            }
+            if pid != 0 {
+                self.emit(PowerEvent::PlayerTag {
+                    player_id: pid,
+                    tag: name.to_owned(),
+                    value: int_or_zero(value),
+                });
+            }
+            return;
+        }
+        self.emit_named_entity_tag(id, name, value);
+        if matches!(name, "CRAFTABLE_SECOND_HALF_DBID" | "ASSEMBLED_MINION") {
+            self.note_assembled(id);
+        }
+    }
+
+    /// F1-01 诊断：4500–5000 区间的新标签按数字收到、且本局没按名字收到过时记一次（每局每标签一次），
+    /// 用来确认 37.0 客户端把它们打印成名字还是数字。
+    fn note_be_tag_form(&mut self, id: i64, raw: &str, name: &'static str) {
+        if !raw.starts_with(|c: char| c.is_ascii_digit()) {
+            self.be_named_seen.insert(name);
+            return;
+        }
+        let in_range = raw.parse::<i64>().is_ok_and(|n| (4500..=5000).contains(&n));
+        if !in_range || self.be_named_seen.contains(name) || !self.be_numeric_noted.insert(name) {
+            return;
+        }
+        let card_id = self.card_id_of(id);
+        self.push_diag_note(format!(
+            "新标签按数字收到：tag={raw} 记作 {name}（实体 {id} 卡号 {card_id}）"
+        ));
+    }
+
+    /// F1-01 诊断：拼装随从第一次带上后半 dbf 或 `ASSEMBLED_MINION` 时记一行（每局至多 [`ASSEMBLE_NOTES_MAX`] 个实体），
+    /// 供真机校准两个 `CRAFTABLE_*_HALF_DBID` 各指哪张、拼出的实体用哪个卡号。
+    fn note_assembled(&mut self, id: i64) {
+        if self.assemble_noted.len() >= ASSEMBLE_NOTES_MAX || !self.assemble_noted.insert(id) {
+            return;
+        }
+        let get = |aliases: &[&str]| self.tag_by_alias(id, aliases).unwrap_or("?").to_owned();
+        let first = get(&["CRAFTABLE_FIRST_HALF_DBID", "4572"]);
+        let second = get(&["CRAFTABLE_SECOND_HALF_DBID", "4573"]);
+        let target = get(&["ASSEMBLE_TARGET", "4694"]);
+        let assembled = get(&["ASSEMBLED_MINION", "4957"]);
+        let creator = get(&["CREATOR", "313"]);
+        let card_id = self.card_id_of(id);
+        self.push_diag_note(format!(
+            "拼装随从：实体 {id} 卡号 {card_id} 前半 dbf {first} 后半 dbf {second} 来源 {creator}（ASSEMBLE_TARGET={target}，ASSEMBLED_MINION={assembled}）"
+        ));
+    }
+
     /// 同一标签的名字 / 数值两种写法里，实体上实际存着的那个值。
     fn tag_by_alias(&self, id: i64, aliases: &[&str]) -> Option<&str> {
         aliases.iter().find_map(|a| self.tag_of(id, a))
@@ -3302,6 +3437,9 @@ impl PowerLogParser {
 
     fn reset_game(&mut self) {
         self.entities.clear();
+        self.be_named_seen.clear();
+        self.be_numeric_noted.clear();
+        self.assemble_noted.clear();
         self.players.clear();
         self.hand_count.clear();
         self.deck_count.clear();

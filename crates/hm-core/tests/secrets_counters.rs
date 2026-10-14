@@ -970,3 +970,197 @@ fn a1_05_opponent_secret_trigger_still_marks_the_play() {
     let events = parse(&quest_log(50));
     assert_eq!(play_flag(&events), Some(true));
 }
+
+/* ─────────────────────── F1-01 黑暗帝国的统治 ─────────────────────── */
+
+/// 喂一段 TAG_CHANGE（每个标签 value=1），取出 `pick` 选中的 `PlayerTag` / `EntityTag`（实体 70 = 场上的 BE_013）。
+fn f1_01_tags(entity: &str, tags: &[&str], pick: fn(&str) -> bool) -> Vec<(i64, String, i64)> {
+    let mut lines = log_head("GT_RANKED");
+    let mut owned: Vec<String> = vec![
+        "FULL_ENTITY - Creating ID=70 CardID=BE_013".to_owned(),
+        "    tag=ZONE value=PLAY".to_owned(),
+        "    tag=CONTROLLER value=1".to_owned(),
+        "    tag=CARDTYPE value=MINION".to_owned(),
+    ];
+    owned.extend(
+        tags.iter()
+            .map(|t| format!("TAG_CHANGE Entity={entity} tag={t} value=1")),
+    );
+    let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+    push_lines(&mut lines, &refs);
+    parse(&lines)
+        .into_iter()
+        .filter_map(|e| match e {
+            PowerEvent::PlayerTag {
+                player_id,
+                tag,
+                value,
+            } if pick(&tag) => Some((player_id, tag, value)),
+            PowerEvent::EntityTag {
+                entity_id,
+                tag,
+                value,
+                ..
+            } if pick(&tag) => Some((entity_id, tag, value)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 解析器：克苏恩四技能标签名字 / 数值两种写法转发成同一组 `PlayerTag`；挂在克苏恩实体上按 CONTROLLER 归玩家。
+#[test]
+fn f1_01_parser_cthun_ability_tags_name_and_number() {
+    let pick: fn(&str) -> bool = |t| t.starts_with("CTHUN_ABILITY");
+    let named = f1_01_tags(
+        "Me#1",
+        &[
+            "CTHUN_ABILITY1_USED",
+            "CTHUN_ABILITY2_USED",
+            "CTHUN_ABILITY3_USED",
+            "CTHUN_ABILITY4_USED",
+        ],
+        pick,
+    );
+    assert_eq!(named.len(), 4, "{named:?}");
+    assert!(
+        named.iter().all(|(pid, _, v)| *pid == 1 && *v == 1),
+        "{named:?}"
+    );
+    assert_eq!(
+        named,
+        f1_01_tags("Me#1", &["4527", "4760", "4769", "4770"], pick)
+    );
+    assert_eq!(
+        named,
+        f1_01_tags("70", &["4527", "4760", "4769", "4770"], pick),
+        "挂在克苏恩实体上"
+    );
+}
+
+/// 解析器：泰坦旧名、37.0 新名 `ACTIVATABLE_MINION_ABILITY_USED_n`、数值 3140–3142 / 4790 统一成同一组 `EntityTag`。
+#[test]
+fn f1_01_parser_old_god_ability_tags_name_and_number() {
+    let pick: fn(&str) -> bool = |t| t.contains("ABILITY_USED_");
+    let old = f1_01_tags(
+        "70",
+        &[
+            "TITAN_ABILITY_USED_1",
+            "TITAN_ABILITY_USED_2",
+            "TITAN_ABILITY_USED_3",
+            "ACTIVATABLE_MINION_ABILITY_USED_4",
+        ],
+        pick,
+    );
+    assert_eq!(old.len(), 4, "{old:?}");
+    let new = f1_01_tags(
+        "70",
+        &[
+            "ACTIVATABLE_MINION_ABILITY_USED_1",
+            "ACTIVATABLE_MINION_ABILITY_USED_2",
+            "ACTIVATABLE_MINION_ABILITY_USED_3",
+            "ACTIVATABLE_MINION_ABILITY_USED_4",
+        ],
+        pick,
+    );
+    assert_eq!(old, new);
+    assert_eq!(
+        old,
+        f1_01_tags("70", &["3140", "3141", "3142", "4790"], pick)
+    );
+}
+
+/// 解析器：拼装四标签名字 / 数值写法事件一致；数值写法记「按数字收到」与「拼装随从」诊断（每局每标签一次）。
+#[test]
+fn f1_01_parser_assemble_tags_and_diag_notes() {
+    let pick: fn(&str) -> bool = |t| t.starts_with("CRAFTABLE_") || t.starts_with("ASSEMBLE");
+    let named = f1_01_tags(
+        "70",
+        &[
+            "CRAFTABLE_FIRST_HALF_DBID",
+            "CRAFTABLE_SECOND_HALF_DBID",
+            "ASSEMBLE_TARGET",
+            "ASSEMBLED_MINION",
+        ],
+        pick,
+    );
+    assert_eq!(named.len(), 4, "{named:?}");
+    assert_eq!(
+        named,
+        f1_01_tags("70", &["4572", "4573", "4694", "4957"], pick)
+    );
+
+    let mut lines = log_head("GT_RANKED");
+    push_lines(
+        &mut lines,
+        &[
+            "FULL_ENTITY - Creating ID=70 CardID=BE_013",
+            "    tag=ZONE value=HAND",
+            "    tag=CONTROLLER value=1",
+            "    tag=4572 value=132339",
+            "    tag=4573 value=128215",
+            "TAG_CHANGE Entity=70 tag=4573 value=128215",
+        ],
+    );
+    let mut parser = PowerLogParser::new();
+    let mut events = Vec::new();
+    for l in &lines {
+        parser.handle_line_into(l, &mut events);
+    }
+    let notes = parser.take_diag_notes();
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("拼装随从：实体 70 卡号 BE_013 前半 dbf 132339 后半 dbf 128215")),
+        "{notes:?}"
+    );
+    let numeric = notes.iter().filter(|n| n.contains("tag=4573")).count();
+    assert_eq!(numeric, 1, "每局每标签一次：{notes:?}");
+}
+
+/// 解析器：构筑双人模式（名字或数值 14 / 15）记「未支持的模式」，GameType 统一成名字。
+#[test]
+fn f1_01_parser_constructed_duos_noted() {
+    for raw in ["GT_HEARTHSTONE_DUOS_TEAMS", "15"] {
+        let lines = log_head(raw);
+        let mut parser = PowerLogParser::new();
+        let mut events = Vec::new();
+        for l in &lines {
+            parser.handle_line_into(l, &mut events);
+        }
+        let notes = parser.take_diag_notes();
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.starts_with("未支持的模式：GameType=")),
+            "{raw}: {notes:?}"
+        );
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                PowerEvent::GameMeta { game_type: Some(gt), .. } if gt == "GT_HEARTHSTONE_DUOS_TEAMS"
+            )),
+            "{raw}"
+        );
+    }
+}
+
+/// Tracker：克苏恩技能计数按种类去重（0 值不清位），激活牌 = BE_013 等 7 张。
+#[test]
+fn f1_01_cthun_abilities_counter_and_synergy() {
+    let mut t = started(vec![minion("BE_013", 132339, &[], &[])], "HERO_01");
+    let vm = t.counters_vm().expect("对局中");
+    assert_eq!(vm.my_cthun_abilities, None);
+    assert_eq!(vm.my_cthun_abilities_synergy, None);
+    t.deck.add(132339, 1);
+    let tag = |pid: i64, n: i64, value: i64| json!({ "type": "playerTag", "playerId": pid, "tag": format!("CTHUN_ABILITY{n}_USED"), "value": value });
+    feed(
+        &mut t,
+        vec![tag(1, 1, 1), tag(1, 3, 2), tag(1, 3, 0), tag(2, 2, 1)],
+    );
+    let vm = t.counters_vm().expect("对局中");
+    assert_eq!(vm.my_cthun_abilities, Some(2), "同种重复不重计、0 值不清位");
+    assert_eq!(vm.opp_cthun_abilities, Some(1));
+    assert_eq!(vm.my_cthun_abilities_synergy, Some(true));
+    feed(&mut t, vec![tag(1, 2, 1), tag(1, 4, 1)]);
+    assert_eq!(t.counters_vm().expect("对局中").my_cthun_abilities, Some(4));
+}

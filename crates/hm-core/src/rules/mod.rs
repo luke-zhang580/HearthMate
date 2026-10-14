@@ -486,8 +486,8 @@ mod tests {
             rules.deck_affect().copied_from_opponent_creators().len(),
             50
         );
-        assert_eq!(rules.special_counters().tables().len(), 50);
-        assert_eq!(rules.special_counters().player_counter_tags().len(), 19);
+        assert_eq!(rules.special_counters().tables().len(), 51);
+        assert_eq!(rules.special_counters().player_counter_tags().len(), 23);
         assert_eq!(rules.deck_model().sideboards().len(), 4);
         assert_eq!(rules.deck_model().taint_on_play().len(), 6);
         assert_eq!(rules.deck_model().consumed_at_start().len(), 1);

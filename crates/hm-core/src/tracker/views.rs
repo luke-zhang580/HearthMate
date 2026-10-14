@@ -206,8 +206,8 @@ pub fn board_combat_snap(cs: &ConstructedSession, entity_id: i64) -> Option<Boar
         cs.titan_used1.get(&entity_id).copied().unwrap_or(0),
         cs.titan_used2.get(&entity_id).copied().unwrap_or(0),
         cs.titan_used3.get(&entity_id).copied().unwrap_or(0),
-    );
-    // health / damage 同来源同时刻，一律同进同出（缺一说明日志还没给这只随从的血量）
+    ) + i64::from(cs.titan_used4.get(&entity_id).copied().unwrap_or(0) > 0); // 古神第 4 项（F1-01）
+                                                                             // health / damage 同来源同时刻，一律同进同出（缺一说明日志还没给这只随从的血量）
     let (health, damage) = match state.and_then(|s| s.health) {
         Some(h) => (Some(h), Some(state.and_then(|s| s.damage).unwrap_or(0))),
         None => (None, None),
@@ -226,6 +226,9 @@ pub fn board_combat_snap(cs: &ConstructedSession, entity_id: i64) -> Option<Boar
 pub fn titan_abilities_used(u1: i64, u2: i64, u3: i64) -> i64 {
     i64::from(u1 > 0) + i64::from(u2 > 0) + i64::from(u3 > 0)
 }
+
+/// 四古神（黑暗帝国的统治，F1-01）：各 4 项技能；其余可激活随从（泰坦）3 项。
+const OLD_GOD_CARD_IDS: [&str; 4] = ["BE_009", "BE_013", "BE_017", "BE_784"];
 
 /// TS `boardVMFrom`。
 #[must_use]
@@ -268,6 +271,9 @@ pub fn board_vm_from(
             immune: flags.immune.then_some(true),
             cant_attack: flags.cant_attack.then_some(true),
             titan_used: combat.and_then(|c| c.titan_used),
+            titan_max: combat
+                .and_then(|c| c.titan_used)
+                .and(OLD_GOD_CARD_IDS.contains(&m.card_id.as_str()).then_some(4)),
             ..BoardMinionVM::default()
         };
         // WASM 批 4 O-02：关键词短标与身材文字
@@ -452,5 +458,21 @@ mod tests {
         assert_eq!(titan_abilities_used(0, 0, 0), 0);
         assert_eq!(titan_abilities_used(1, 0, 2), 2);
         assert_eq!(titan_abilities_used(1, 1, 1), 3);
+    }
+
+    /// F1-01：古神第 4 项技能与 1–3 合计（1–3 与泰坦共用标签）。
+    #[test]
+    fn old_god_fourth_ability_counts() {
+        let mut cs = super::ConstructedSession::default();
+        cs.titan_used1.insert(7, 1);
+        cs.titan_used4.insert(7, 1);
+        let snap = super::board_combat_snap(&cs, 7).expect("快照");
+        assert_eq!(snap.titan_used, Some(2));
+        cs.titan_used2.insert(7, 1);
+        cs.titan_used3.insert(7, 1);
+        assert_eq!(
+            super::board_combat_snap(&cs, 7).and_then(|s| s.titan_used),
+            Some(4)
+        );
     }
 }

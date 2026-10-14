@@ -58,10 +58,12 @@ pub enum PlayerCounterTagKind {
     Starship,
     /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，B2-21）。
     Herald,
+    /// 克苏恩技能已触发种类（`CTHUN_ABILITY1..4_USED` 四个标签共用，F1-01）。
+    CthunAbilities,
 }
 
-/// 与 TS `PLAYER_COUNTER_TAG_KINDS` 同集（外加 B2-21 的 `herald`）；未知 kind 丢弃。
-pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 19] = {
+/// 与 TS `PLAYER_COUNTER_TAG_KINDS` 同集（外加 B2-21 的 `herald`、F1-01 的 `cthunAbilities`）；未知 kind 丢弃。
+pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 20] = {
     use PlayerCounterTagKind as K;
     [
         K::Corpses,
@@ -83,6 +85,7 @@ pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 19] = {
         K::Imbue,
         K::Starship,
         K::Herald,
+        K::CthunAbilities,
     ]
 };
 
@@ -111,6 +114,7 @@ impl PlayerCounterTagKind {
             K::Imbue => "imbue",
             K::Starship => "starship",
             K::Herald => "herald",
+            K::CthunAbilities => "cthunAbilities",
         }
     }
 
@@ -481,6 +485,12 @@ impl SpecialCounterTables {
                 HSJSON,
                 RuleExpect::name("(?i)^timethief rafaam$"),
             );
+            // F1-01：克苏恩，帝国之眼 + 6 张「选择触发一项克苏恩技能」（hsdata `OLD_GOD_CTHUN_TOOLTIP`）
+            push(
+                "CTHUN_ABILITY_COUNTER_CARDS",
+                HSJSON,
+                RuleExpect::text("(?i)c'thun"),
+            );
         }
         // 两张「圣契减费来源」表的 id 是代码常量（不来自 JSON），因此不走上面的闭包。
         out.push(rule_table(
@@ -513,7 +523,7 @@ impl SpecialCounterTables {
     }
 }
 
-/// 为 50 张白名单生成 snake_case 访问器（名字与 TS 导出常量一一对应）。
+/// 为 51 张白名单生成 snake_case 访问器（名字与 TS 导出常量一一对应）。
 macro_rules! counter_tables {
     ($($(#[$doc:meta])* $method:ident => $key:literal,)*) => {
         impl SpecialCounterTables {
@@ -527,7 +537,7 @@ macro_rules! counter_tables {
         }
 
         /// 全部白名单表名（与 `data/rules/specialCounters.json` 的 `tables` 键同集）。
-        pub const COUNTER_TABLE_NAMES: [&str; 50] = [$($key,)*];
+        pub const COUNTER_TABLE_NAMES: [&str; 51] = [$($key,)*];
     };
 }
 
@@ -635,6 +645,8 @@ counter_tables! {
     rafaam_token_ids => "RAFAAM_TOKEN_IDS",
     /// 拉法姆协同：时空大盗拉法姆本体。
     rafaam_counter_cards => "RAFAAM_COUNTER_CARDS",
+    /// 克苏恩技能计数的激活牌（F1-01）：`BE_013` 克苏恩，帝国之眼 + 6 张「选择触发一项克苏恩技能」。
+    cthun_ability_counter_cards => "CTHUN_ABILITY_COUNTER_CARDS",
 }
 
 /* ────────────────────────────── 纯函数与常量 ────────────────────────────── */

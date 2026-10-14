@@ -669,6 +669,7 @@ fn deck_alerts(game: &GameVM, hs: &HsVM, deck: Option<&DeckVM>) -> Vec<PanelAler
     if let Some(mode) = game.unsupported_mode {
         let key = match mode {
             UnsupportedMode::Mercenaries => "overlay.unsupported.mercenaries",
+            UnsupportedMode::Duos => "overlay.unsupported.duos",
         };
         alerts.push(alert(StatusTone::Unknown, key));
     }

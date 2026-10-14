@@ -75,6 +75,7 @@ impl SpecialCounterId {
             C::Herald => "herald",
             C::Kindred => "kindred",
             C::Rafaam => "rafaam",
+            C::CthunAbilities => "cthunAbilities",
         }
     }
 

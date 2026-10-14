@@ -14,7 +14,10 @@
 #   reordered（r13-xtask ⑤）：path 精确指向一个数组，只放行「元素多重集合不变、只是换了顺序」；
 #   元素内容有任何变化（加字段 / 改值 / 长度变化）都不算重排，照常交给别的规则判。
 #
-# 本轮：wp18 x-data（新扩展「黑暗帝国的统治」/ 37.0）——随包卡库快照 251952 → 255026
-#   `MANIFEST.json` 的 cardsSnapshot 改为 build 255026、36390 张、2026-10-14（`cargo xtask build-cards-snapshot`
-#   以 HSJSON /v1/latest = 255026 的 zhCN / enUS cards.json 生成），本提交不改任何 vm.json。
-raw MANIFEST.json
+# 本轮：wp18 x-mech（新扩展「黑暗帝国的统治」F1-01）——新增特殊计数器 cthunAbilities（克苏恩技能 n/4）
+#   counters/vectors.json：specialCounterIds 多一项、counterSideAvailable 多两项（我方 / 对手），
+#   defaultCounterModes 与 sanitizeCounterModes[*].out 多 cthunAbilities 键；其余向量不变。
+counters added+changed:specialCounterIds
+counters added+changed:counterSideAvailable
+counters added:defaultCounterModes.cthunAbilities
+counters added:sanitizeCounterModes[*].out.cthunAbilities
