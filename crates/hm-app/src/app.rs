@@ -1609,6 +1609,9 @@ fn attach_overlay_vm(
     snapshot.overlay = Some(vm);
 }
 
+/// 留牌舞台整排无留牌率诊断（真机缺陷 #9）上次记过的候选（同一组只记一次）。
+static LAST_MULLIGAN_MISS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
 /// 留牌贴牌舞台的逐格评分（WASM 批 4 O-04，[`hm_core::overlay_stage::mulligan_stage_vm`]）：`AppState.overlay.mulligan`。
 ///
 /// 只在 `overlay.panels.mulliganStage` 为真时给（门由 [`attach_overlay_vm`] 判好，这里不重判）。评分读的是下发给渲染层的
@@ -1643,6 +1646,32 @@ fn attach_mulligan_stage(snapshot: &mut hm_core::types::AppState, data: &DataPla
             // r14「留牌一句」的云统计来源句（TS `metaSampleSuffix` 读 `state.cloud.constructed`）
             cloud: Some(&*data.cloud.value),
         });
+    // 真机缺陷 #9 诊断：整排无留牌率时记一次原因与云端构筑摘要（同一组候选只记一次，热帧不重复）
+    let Some(miss) = overlay.mulligan.as_ref().and_then(|m| m.miss.as_ref()) else {
+        return;
+    };
+    let ids: Vec<&str> = hand.iter().map(|c| c.card_id.as_str()).collect();
+    let key = ids.join(",");
+    let mut last = LAST_MULLIGAN_MISS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *last == key {
+        return;
+    }
+    let constructed = data.cloud.value.get("constructed");
+    let field = |k: &str| {
+        constructed
+            .and_then(|c| c.get(k))
+            .map_or_else(|| "无".to_owned(), Value::to_string)
+    };
+    tracing::info!(
+        "[overlay] 留牌舞台整排无留牌率（{miss:?}）：构筑摘要 环境 {} 聚合 {} 原型 {}，metaStats {} 条，候选 {key}",
+        field("format"),
+        field("aggregate"),
+        field("archetypeId"),
+        data.meta.value.as_object().map_or(0, serde_json::Map::len)
+    );
+    *last = key;
 }
 
 /// 悬浮层计数徽章（WASM 批 4，O-03；[`hm_core::counters::badges`]）：`AppState.counterBadges`，宿主每帧恒给

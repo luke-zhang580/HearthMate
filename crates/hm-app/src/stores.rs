@@ -341,6 +341,8 @@ pub struct CloudState {
     pub constructed_selection: Option<ConstructedSelection>,
     /// TS `cloudConstructedDeckKey`：牌表 + 切片 + 环境 + 职业的合成键。
     pub constructed_deck_key: String,
+    /// 真机缺陷 #9 诊断：已记过「构筑云统计本轮无数据」的刷新键（同一键只记一次）。
+    pub constructed_miss_logged: String,
     /// 下一轮构筑刷新要用的入参（由引擎侧的当前卡组 / 对局推出来）。
     pub constructed_input: ConstructedInput,
     pub stats_updated_at: Option<f64>,
@@ -5759,6 +5761,18 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores, settings: &SettingsSnapshot
             &input.format,
             &input.hero_class,
         );
+        // 真机缺陷 #9 诊断：本轮没拿到构筑明细（留牌舞台会出「未取得云端构筑数据」）——每个刷新键只记一次
+        if !has_constructed && state.constructed_miss_logged != state.constructed_deck_key {
+            state
+                .constructed_miss_logged
+                .clone_from(&state.constructed_deck_key);
+            tracing::warn!(
+                "[cloud] 构筑云统计本轮无数据：环境 {}，职业 {}，卡组 {} 张，降级 {degraded}",
+                input.format,
+                input.hero_class,
+                input.preferred_card_ids.len()
+            );
+        }
         let mut merge_meta = None;
         if has_constructed {
             state.constructed_loaded = true;
