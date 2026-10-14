@@ -1,0 +1,74 @@
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft Deck ID: 9499677408, Hero Card = HERO_01q
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card CAP_106
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card CAP_103
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card CAP_105
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card CAP_107
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card EDR_456
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card EDR_459
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card TLC_427
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card EDR_254
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card END_020
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card TLC_606
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card END_034
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card TLC_600
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card CAP_407
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card EDR_459
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card EDR_454
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card END_021
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card EDR_570
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card EDR_492
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card TIME_715
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card TIME_EVENT_300
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card TIME_750
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card CAP_104
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card CATA_111
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card CAP_102
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card EDR_102
+D 20:54:32.6937975 DraftManager.OnChoicesAndContents - Draft deck contains card EDR_572
+D 20:54:32.6937975 SetDraftMode - IN_REWARDS
+D 20:54:42.2942373 SetDraftMode - NO_ACTIVE_DRAFT
+D 20:54:45.0479343 DraftManager.OnBegin - Got new draft deck with ID: 9536685330
+D 20:54:45.0479343 SetDraftMode - DRAFTING
+D 20:54:53.4843561 Client chooses: 勇士泰兰德 (HERO_09aa)
+D 20:54:55.3358714 Client chooses: 冬天爷爷麦格尼 (HERO_01q)
+D 20:54:56.8205955 Client chooses: 芬利与梅森 (HERO_04bs)
+D 20:54:57.9718827 Client chooses: 勇士泰兰德 (HERO_09aa)
+D 20:59:38.1939140 Client chooses: 勇士泰兰德 (HERO_09aa)
+D 20:59:41.1963173 Client chooses: 勇士泰兰德 (HERO_09aa)
+D 21:01:29.1911934 Client chooses: 芬利与梅森 (HERO_04bs)
+D 21:01:30.3754907 Client chooses: 冬天爷爷麦格尼 (HERO_01q)
+D 21:01:32.1277088 Client chooses: 勇士泰兰德 (HERO_09aa)
+D 21:01:36.4991765 Client chooses: 勇士泰兰德 (HERO_09aa)
+D 21:01:37.6498488 Client chooses: 勇士泰兰德 (HERO_09aa)
+D 21:02:05.8626262 Client chooses: 勇士泰兰德 (HERO_09aa)
+D 21:02:07.6491760 DraftManager.OnChosen(): hero=HERO_09aa
+D 21:03:43.2786130 Client chooses: 黑暗帝国之刃 (BE_227)
+D 21:03:46.2325760 Client chooses: 伊特努丝 (TIME_435)
+D 21:05:12.6043845 Client chooses: 黑暗帝国之刃 (BE_227)
+D 21:05:23.0490406 Client chooses: 造物协议 (TTN_430)
+D 21:05:33.3425743 Client chooses: 影叶入侵 (WW_393)
+D 21:05:37.4300947 Client chooses: 熵能裂隙 (BE_220)
+D 21:05:54.0638326 Client chooses: 泰坦猛击者 (BE_733)
+D 21:06:00.0706562 Client chooses: 血帆征兵员 (VAC_430)
+D 21:06:09.0290433 Client chooses: 悖论活体 (TIME_059)
+D 21:06:13.2170574 Client chooses: 暗言术：毁 (CORE_EX1_197)
+D 21:06:17.1545179 Client chooses: 青铜雏龙 (TIME_056)
+D 21:06:23.7612336 Client chooses: 强效治疗药水 (CORE_CFM_604)
+D 21:06:27.9653862 Client chooses: 和善的银行职员 (WW_384)
+D 21:06:37.6085205 Client chooses: 永时火焰箭 (END_025)
+D 21:06:41.0455378 Client chooses: 古言术：笞 (BE_223)
+D 21:06:43.0642957 Client chooses: 和善的银行职员 (WW_384)
+D 21:06:49.8368710 Client chooses: 神圣泉水 (WW_395)
+D 21:06:54.3088847 Client chooses: 古言术：现 (BE_222)
+D 21:07:02.1173244 Client chooses: 滑行者巨怪 (BE_204)
+D 21:07:05.2198108 Client chooses: 平心静气 (TTN_483)
+D 21:07:12.6612800 Client chooses: 纠缠宿命 (TIME_432)
+D 21:07:16.9490173 Client chooses: 心灵咒术师 (CORE_EX1_193)
+D 21:07:19.6013105 Client chooses: 机械侏儒向导 (TTN_076)
+D 21:07:23.7561098 Client chooses: 暗影升腾者 (CORE_ICC_210)
+D 21:07:28.7610022 Client chooses: 琥珀女祭司 (TIME_431)
+D 21:07:30.8130985 Client chooses: 古言术：现 (BE_222)
+D 21:07:33.1822509 Client chooses: 纠缠宿命 (TIME_432)
+D 21:07:36.4195350 Client chooses: 抹除存在 (TIME_433)
+D 21:07:38.8716632 Client chooses: 纠缠宿命 (TIME_432)
+D 21:07:39.0203721 SetDraftMode - ACTIVE_DRAFT_DECK

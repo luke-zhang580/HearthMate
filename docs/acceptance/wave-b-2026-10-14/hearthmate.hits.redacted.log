@@ -1,0 +1,191 @@
+2026-09-19T13:11:26.394Z [WARN] [cloud] firestone unpack endpoints {"applied":["arenaCardsPath","arenaDraftPath","arenaClassesPath","arenaDiscoverPath","bgHeroOverviewPath"]}
+2026-09-19T13:26:50.979Z [WARN] [cloud] firestone unpack endpoints {"applied":["arenaCardsPath","arenaDraftPath","arenaClassesPath","arenaDiscoverPath","bgHeroOverviewPath"]}
+2026-09-19T16:11:09.310Z [WARN] [cloud] firestone unpack endpoints {"applied":["arenaCardsPath","arenaDraftPath","arenaClassesPath","arenaDiscoverPath","bgHeroOverviewPath"]}
+2026-09-19T16:24:32.610Z [WARN] [cloud] firestone unpack endpoints {"applied":["arenaCardsPath","arenaDraftPath","arenaClassesPath","arenaDiscoverPath","bgHeroOverviewPath"]}
+2026-09-19T16:40:30.555Z [WARN] [stats] sidecar enrich: dropped 1 stale item(s)
+2026-10-07T07:12:00.172338Z  INFO hm_app::stores: [card-art] 启动整理：淘汰 3 张、清临时文件 0 个
+2026-10-11T05:42:18.469788Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 15 张、清临时文件 0 个
+2026-10-11T08:01:38.202212Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T08:04:35.899284Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T08:05:10.864915Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T08:06:36.116078Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T08:06:43.609673Z ERROR hm_app::windows: [process] render-process-gone window=panel-arena kind=render-process-exited reason=crashed exit=-1
+2026-10-11T08:06:43.609707Z  WARN hm_app::windows: [process] panel-arena 渲染进程失败：销毁后补建
+2026-10-11T08:06:43.610289Z  INFO hm_app::bus: [broadcast] 窗口 panel-arena 关闭 / 重新加载：摘掉状态流 Channel
+2026-10-11T08:06:43.610319Z  WARN hm_app::windows: [windows] 面板 panel-arena 丢失，400 ms 后补建
+2026-10-11T08:06:44.143029Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T08:45:46.765293Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T08:46:43.077693Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T08:46:48.742479Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:17:21.960610Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:17:46.513492Z  INFO hm_app::bus: [broadcast] 窗口 panel-arena 关闭 / 重新加载：摘掉状态流 Channel
+2026-10-11T09:17:46.513562Z  INFO hm_app::windows: [windows] 面板 panel-arena 丢失，不补建：用户关闭了这扇窗
+2026-10-11T09:17:50.037572Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:22:41.677519Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:22:47.336701Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:37:00.126539Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:38:00.620697Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:38:51.371672Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:40:22.044041Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:46:02.044448Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:46:04.151075Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:49:22.510431Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:49:24.752886Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:50:46.234633Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:51:46.296675Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:52:11.650453Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T09:53:53.583160Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T10:10:53.428399Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T10:11:20.711418Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T10:13:46.122199Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T10:44:02.489120Z  INFO hm_app::watcher: [watcher] 切换会话目录：D:\project\work\hearthmate-acceptance-2026-10-11\logs-arena-v3\Hearthstone_2026_09_10_21_35_00
+2026-10-11T10:44:02.897002Z  INFO hm_app::watcher: [watcher] 冷启动追赶：D:\project\work\hearthmate-acceptance-2026-10-11\logs-arena-v3\Hearthstone_2026_09_10_21_35_00\Power.log 从 64 起回放 1417838 字节（窗口内 1 局）
+2026-10-11T10:46:28.495551Z  INFO hm_app::watcher: [watcher] 切换会话目录：D:\project\work\hearthmate-acceptance-2026-10-11\logs-arena-v3\Hearthstone_2026_09_10_21_35_00
+2026-10-11T10:46:28.898776Z  INFO hm_app::watcher: [watcher] 冷启动追赶：D:\project\work\hearthmate-acceptance-2026-10-11\logs-arena-v3\Hearthstone_2026_09_10_21_35_00\Power.log 从 64 起回放 1417838 字节（窗口内 1 局）
+2026-10-11T10:56:49.425146Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T10:56:57.153118Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T10:59:27.465343Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T11:00:45.325307Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 4 张、清临时文件 0 个
+2026-10-11T11:00:45.736803Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T11:01:52.723719Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 23 张、清临时文件 0 个
+2026-10-11T11:01:53.141227Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T11:03:49.306696Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T11:04:57.371579Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T11:20:05.849425Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T11:22:55.467661Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T11:32:32.046658Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:33:30.876Z [INFO] [log] 上一条重复 1 次（58 秒内已折叠）：WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:33:30.876536Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:34:01.428553Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:34:32.147802Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:35:02.819045Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:35:33.659445Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:36:04.888452Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:36:35.669813Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:37:06.768038Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:37:37.755323Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:38:08.722801Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:38:40.024333Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:39:11.261054Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:39:42.213621Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:40:13.060327Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:40:43.769974Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:41:14.653932Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:41:45.680848Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:42:16.617351Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:42:47.338759Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:43:17.997800Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:43:48.576778Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:44:19.276124Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:44:50.192154Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:45:21.119137Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:45:52.101166Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:46:23.101202Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:46:53.759792Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:47:24.369021Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:47:54.870252Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:48:25.497848Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:48:56.477529Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:49:27.388264Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:49:58.049971Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:50:28.616036Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:50:59.259954Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:51:30.055172Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:52:00.994594Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:52:31.627287Z  WARN hm_app::stores: [matches] 落库失败（Permanent）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:55:36.643730Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:57:33.340559Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:58:05.940066Z  WARN hm_app::stores: [matches] 落库失败（Retry）：open <HOME>\AppData\Roaming\HearthMate\matches.json.wal 失败：拒绝访问。 (os error 5)
+2026-10-11T11:58:10.471339Z  INFO hm_app::app: [boot] 重投上次未落库的战绩 1 条
+2026-10-11T12:05:23.326293Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 1 张、清临时文件 0 个
+2026-10-11T12:12:32.291677Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:17:35.890443Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 2 张、清临时文件 0 个
+2026-10-11T12:17:36.332728Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:18:10.341222Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 31 张、清临时文件 0 个
+2026-10-11T12:18:10.775226Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:20:17.124060Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 25 张、清临时文件 0 个
+2026-10-11T12:20:17.561366Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:20:22.978598Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:20:28.368153Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:21:23.291679Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:23:36.506740Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:27:30.440187Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:27:58.677222Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 8 张、清临时文件 0 个
+2026-10-11T12:27:59.125266Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:28:44.348671Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:29:14.555543Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 1 张、清临时文件 0 个
+2026-10-11T12:29:15.076972Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:31:08.665288Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:32:49.441246Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 1 张、清临时文件 0 个
+2026-10-11T12:32:49.839668Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:43:59.819593Z  INFO hm_app::watcher: [watcher] 切换会话目录：D:\project\work\hearthmate-acceptance-2026-10-11\logs-cr-arena\Hearthstone_2026_09_10_21_35_00
+2026-10-11T12:44:00.228213Z  INFO hm_app::watcher: [watcher] 冷启动追赶：D:\project\work\hearthmate-acceptance-2026-10-11\logs-cr-arena\Hearthstone_2026_09_10_21_35_00\Power.log 从 64 起回放 1417838 字节（窗口内 1 局）
+2026-10-11T12:46:31.259959Z  INFO hm_app::watcher: [watcher] 切换会话目录：D:\project\work\hearthmate-acceptance-2026-10-11\logs-cr-arena\Hearthstone_2026_09_10_21_35_00
+2026-10-11T12:46:31.668556Z  INFO hm_app::watcher: [watcher] 冷启动追赶：D:\project\work\hearthmate-acceptance-2026-10-11\logs-cr-arena\Hearthstone_2026_09_10_21_35_00\Power.log 从 64 起回放 1417838 字节（窗口内 1 局）
+2026-10-11T12:47:05.257538Z  INFO hm_app::watcher: [watcher] 切换会话目录：D:\project\work\hearthmate-acceptance-2026-10-11\logs-cr-arena\Hearthstone_2026_09_10_21_35_00
+2026-10-11T12:47:05.666259Z  INFO hm_app::watcher: [watcher] 冷启动追赶：D:\project\work\hearthmate-acceptance-2026-10-11\logs-cr-arena\Hearthstone_2026_09_10_21_35_00\Power.log 从 64 起回放 1417838 字节（窗口内 1 局）
+2026-10-11T12:47:09.974893Z  INFO hm_app::watcher: [watcher] 切换会话目录：D:\project\work\hearthmate-acceptance-2026-10-11\logs-cr-arena\Hearthstone_2026_09_10_21_35_00
+2026-10-11T12:47:10.377969Z  INFO hm_app::watcher: [watcher] 冷启动追赶：D:\project\work\hearthmate-acceptance-2026-10-11\logs-cr-arena\Hearthstone_2026_09_10_21_35_00\Power.log 从 64 起回放 1417838 字节（窗口内 1 局）
+2026-10-11T12:47:14.662619Z  INFO hm_app::watcher: [watcher] 切换会话目录：D:\project\work\hearthmate-acceptance-2026-10-11\logs-cr-arena\Hearthstone_2026_09_10_21_35_00
+2026-10-11T12:47:15.065934Z  INFO hm_app::watcher: [watcher] 冷启动追赶：D:\project\work\hearthmate-acceptance-2026-10-11\logs-cr-arena\Hearthstone_2026_09_10_21_35_00\Power.log 从 64 起回放 1417838 字节（窗口内 1 局）
+2026-10-11T12:51:06.535308Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:52:24.313951Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 14 张、清临时文件 0 个
+2026-10-11T12:52:24.710333Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:57:19.031043Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 8 张、清临时文件 0 个
+2026-10-11T12:57:19.432926Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T12:58:05.569344Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T13:00:22.572614Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T13:01:37.969807Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T13:02:14.793074Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T13:05:28.380440Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T13:11:07.800534Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T13:11:45.205866Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 4 张、清临时文件 0 个
+2026-10-11T13:11:45.605493Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T13:13:22.288508Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T13:16:28.478250Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 17 张、清临时文件 0 个
+2026-10-11T13:19:51.892989Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T13:22:28.787043Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 3 张、清临时文件 0 个
+2026-10-11T13:22:29.183083Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T13:29:21.030354Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:01:09.303338Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:01:10.696978Z  INFO hm_app::watcher: [watcher] 切换会话目录：D:\project\work\hearthmate-acceptance-2026-10-11\logs-arena-wr\Hearthstone_2026_09_10_21_35_00
+2026-10-11T14:01:11.108754Z  INFO hm_app::watcher: [watcher] 冷启动追赶：D:\project\work\hearthmate-acceptance-2026-10-11\logs-arena-wr\Hearthstone_2026_09_10_21_35_00\Power.log 从 64 起回放 1414284 字节（窗口内 1 局）
+2026-10-11T14:03:41.748550Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 13 张、清临时文件 0 个
+2026-10-11T14:08:39.430339Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:09:54.612999Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:17:46.150814Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:18:44.724774Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:19:21.662089Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 6 张、清临时文件 0 个
+2026-10-11T14:19:22.071784Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:20:40.993469Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:21:03.083458Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 7 张、清临时文件 0 个
+2026-10-11T14:21:03.483720Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:24:12.751005Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:24:53.617992Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 1 张、清临时文件 0 个
+2026-10-11T14:24:54.029017Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:25:20.867769Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:26:27.870585Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:31:21.650442Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:33:44.109697Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:35:40.338708Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:41:14.021227Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:41:20.294731Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:41:52.956754Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 1 张、清临时文件 0 个
+2026-10-11T14:44:54.694677Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:46:43.064932Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T14:57:54.917518Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 7 张、清临时文件 0 个
+2026-10-11T15:17:51.201514Z  INFO hm_app::ipc::stream: [broadcast] 窗口 panel-arena 改经 Channel 收状态流（受众 Overlay）
+2026-10-11T15:38:25.016658Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 2 张、清临时文件 0 个
+2026-10-11T15:58:26.886327Z  INFO hm_app::watcher: [watcher] 切换会话目录：D:\project\work\hearthmate-acceptance-2026-10-11\logs-draft-miss\Hearthstone_2026_10_11_19_00_00
+2026-10-11T15:59:23.865730Z  INFO hm_app::watcher: [watcher] 切换会话目录：D:\project\work\hearthmate-acceptance-2026-10-11\logs-draft-miss\Hearthstone_2026_10_11_19_00_00
+2026-10-11T16:14:58.266307Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 31 张、清临时文件 0 个
+2026-10-11T16:18:01.853946Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 6 张、清临时文件 0 个
+2026-10-11T17:38:54.545060Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 1 张、清临时文件 0 个
+2026-10-11T17:43:29.310378Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 7 张、清临时文件 0 个
+2026-10-11T17:48:12.496975Z  INFO hm_app::watcher: [watcher] 切换会话目录：D:\project\work\hearthmate-acceptance-2026-10-11\logs-arena-matrix\Hearthstone_2026_09_10_21_35_00
+2026-10-11T17:48:12.914023Z  INFO hm_app::watcher: [watcher] 冷启动追赶：D:\project\work\hearthmate-acceptance-2026-10-11\logs-arena-matrix\Hearthstone_2026_09_10_21_35_00\Power.log 从 64 起回放 1417838 字节（窗口内 1 局）
+2026-10-11T18:05:02.116371Z  INFO hm_app::store_tasks: [card-art] 启动整理：淘汰 2 张、清临时文件 0 个
+2026-10-14T12:09:44.411382Z  INFO hm_app::engine: [power] 本局不记战绩：模式不记战绩；模式=GT_VS_AI，追赶=true，终局时刻=02:06:13.0538865
+2026-10-14T12:18:37.887168Z  INFO hm_app::store_tasks: [firestone] local pack 19.2.0 applied: related=2091, groups=70
+2026-10-14T12:18:39.714556Z  INFO hm_app::engine: [power] 本局不记战绩：模式不记战绩；模式=GT_VS_AI，追赶=true，终局时刻=02:06:13.0538865
+2026-10-14T12:31:09.833334Z  INFO hm_app::engine: [power] 本局不记战绩：本地玩家仅由调度期揭示弱启发认定（未经玩家名确认）；模式=GT_RANKED，回合=13，真名数=1，终局时刻=20:31:09.5667302

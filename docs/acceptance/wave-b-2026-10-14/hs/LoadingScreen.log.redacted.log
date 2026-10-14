@@ -1,0 +1,1651 @@
+D 20:20:26.7935260 Box.Awake()
+D 20:20:26.9567078 LoadingScreen.OnSceneLoaded() - prevMode=STARTUP currMode=LOGIN
+D 20:20:26.9567078 LoadingScreen.OnSceneLoaded() - m_assetLoadStartTimestamp=5250961790696954982
+D 20:20:26.9567078 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 20:20:52.2000339 LoadingScreen.OnScenePreUnload() - prevMode=LOGIN nextMode=HUB m_phase=INVALID
+D 20:20:53.2252039 LoadingScreen.OnSceneUnloaded() - prevMode=LOGIN nextMode=HUB m_phase=INVALID
+D 20:20:53.3621395 LoadingScreen.OnSceneLoaded() - prevMode=LOGIN currMode=HUB
+D 20:20:53.3621395 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 20:21:26.6510054 LoadingScreen.OnScenePreUnload() - prevMode=HUB nextMode=JOURNAL m_phase=INVALID
+D 20:21:26.9351202 LoadingScreen.OnSceneUnloaded() - prevMode=HUB nextMode=JOURNAL m_phase=INVALID
+D 20:21:27.3850695 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=JOURNAL
+D 20:21:27.3850695 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 20:22:12.6241627 LoadingScreen.OnScenePreUnload() - prevMode=JOURNAL nextMode=HUB m_phase=INVALID
+D 20:22:13.6165200 LoadingScreen.OnSceneUnloaded() - prevMode=JOURNAL nextMode=HUB m_phase=INVALID
+D 20:22:13.7418064 LoadingScreen.OnSceneLoaded() - prevMode=JOURNAL currMode=HUB
+D 20:22:13.7418064 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 20:22:16.0015400 LoadingScreen.OnScenePreUnload() - prevMode=HUB nextMode=LUCKY_DRAW m_phase=INVALID
+D 20:22:16.2864377 LoadingScreen.OnSceneUnloaded() - prevMode=HUB nextMode=LUCKY_DRAW m_phase=INVALID
+D 20:22:17.1030963 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=LUCKY_DRAW
+D 20:22:17.1030963 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 20:22:34.8382637 LoadingScreen.OnScenePreUnload() - prevMode=LUCKY_DRAW nextMode=HUB m_phase=INVALID
+D 20:22:35.8404363 LoadingScreen.OnSceneUnloaded() - prevMode=LUCKY_DRAW nextMode=HUB m_phase=INVALID
+D 20:22:35.9704327 LoadingScreen.OnSceneLoaded() - prevMode=LUCKY_DRAW currMode=HUB
+D 20:22:35.9704327 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 20:22:37.6072458 LoadingScreen.OnScenePreUnload() - prevMode=HUB nextMode=TOURNAMENT m_phase=INVALID
+D 20:22:37.8916649 LoadingScreen.OnSceneUnloaded() - prevMode=HUB nextMode=TOURNAMENT m_phase=INVALID
+D 20:22:38.7585658 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=TOURNAMENT
+D 20:22:38.7585658 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 20:25:01.2062777 LoadingScreen.SetTransitionAudioListener() - AudioListener (UnityEngine.AudioListener)
+D 20:25:01.2223616 LoadingScreen.OnScenePreUnload() - prevMode=TOURNAMENT nextMode=GAMEPLAY m_phase=INVALID
+D 20:25:01.2223616 LoadingScreen.OnSceneUnloaded() - prevMode=TOURNAMENT nextMode=GAMEPLAY m_phase=WAITING_FOR_SCENE_UNLOAD
+D 20:25:01.2223616 LoadingScreen.OnSceneUnloaded() - m_assetLoadEndTimestamp=5250961793439611520
+D 20:25:01.2223616 Box.OnDestroy()
+D 20:25:01.2223616 LoadingScreen.SetAssetLoadStartTimestamp() - m_assetLoadStartTimestamp=0
+D 20:25:01.2722089 Gameplay.Awake()
+D 20:25:01.2722089 Gameplay.Start()
+D 20:25:01.5807300 LoadingScreen.DisableTransitionUnfriendlyStuff() - STW(Clone) (UnityEngine.GameObject)
+D 20:25:01.6064083 LoadingScreen.DisableTransitionUnfriendlyStuff() - BoardCameras(Clone) (UnityEngine.GameObject)
+D 20:25:01.6545062 LoadingScreen.DisableTransitionUnfriendlyStuff() - BoardStandardGame(Clone) (UnityEngine.GameObject)
+D 20:25:01.6545062 Gameplay.OnPowerHistory() - powerList=233
+D 20:25:01.7148365 Gameplay.OnPowerHistory() - powerList=3
+D 20:25:01.7419313 MulliganManager.HandleGameStart() - IsPastBeginPhase()=False
+D 20:25:01.7419313 MulliganManager.WaitForHeroesAndStartAnimations()
+D 20:25:01.7419313 MulliganManager.HandleGameStart() - IsMulliganPhase()=False
+D 20:25:01.8365329 Gameplay.OnEntityChoices() - id=1
+D 20:25:01.8458333 Gameplay.OnPowerHistory() - powerList=1
+D 20:25:01.8591069 Gameplay.OnEntityChoices() - id=2
+D 20:25:03.9424047 MulliganManager.WaitForHeroesAndStartAnimations() - NotifySceneLoaded()
+D 20:25:04.0922168 LoadingScreen.OnSceneLoaded() - prevMode=TOURNAMENT currMode=GAMEPLAY
+D 20:25:08.0796389 LoadingScreen.HackWaitThenStartTransitionEffects() - START
+D 20:25:08.0796389 LoadingScreen.FadeOut()
+D 20:25:09.1134260 LoadingScreen.OnFadeOutComplete()
+D 20:25:09.1134260 LoadingScreen.FinishPreviousScene()
+D 20:25:09.1134260 LoadingScreen.ClearPreviousSceneAssets() - START m_assetLoadStartTimestamp=0 m_assetLoadEndTimestamp=5250961793439611520
+D 20:25:09.1134260 LoadingScreen.ClearPreviousSceneAssets() - END m_assetLoadStartTimestamp=5250961793439611520 m_assetLoadEndTimestamp=0
+D 20:25:09.1134260 LoadingScreen.FadeIn()
+D 20:25:10.1317775 LoadingScreen.OnFadeInComplete()
+D 20:25:32.7543663 Gameplay.OnPowerHistory() - powerList=127
+D 20:25:33.1045111 Gameplay.OnPowerHistory() - powerList=35
+D 20:25:48.9366817 Gameplay.OnPowerHistory() - powerList=69
+D 20:25:48.9881142 Gameplay.OnAllOptions() - id=2
+D 20:26:14.3141662 Gameplay.OnPowerHistory() - powerList=67
+D 20:26:17.8172613 Gameplay.OnPowerHistory() - powerList=66
+D 20:26:18.8190872 Gameplay.OnPowerHistory() - powerList=33
+D 20:26:18.8849978 Gameplay.OnEntityChoices() - id=3
+D 20:26:24.0575172 Gameplay.OnPowerHistory() - powerList=11
+D 20:26:25.5078765 Gameplay.OnPowerHistory() - powerList=72
+D 20:26:25.5597976 Gameplay.OnAllOptions() - id=6
+D 20:26:30.3976736 Gameplay.OnPowerHistory() - powerList=39
+D 20:26:30.4137714 Gameplay.OnEntityChoices() - id=4
+D 20:26:32.3325571 Gameplay.OnPowerHistory() - powerList=48
+D 20:26:32.3506112 Gameplay.OnAllOptions() - id=7
+D 20:26:35.0687803 Gameplay.OnPowerHistory() - powerList=76
+D 20:26:38.1880548 Gameplay.OnPowerHistory() - powerList=61
+D 20:26:40.6749308 Gameplay.OnPowerHistory() - powerList=44
+D 20:26:40.7411002 Gameplay.OnEntityChoices() - id=5
+D 20:26:44.4277650 Gameplay.OnPowerHistory() - powerList=26
+D 20:26:45.7629162 Gameplay.OnPowerHistory() - powerList=41
+D 20:26:47.0647102 Gameplay.OnPowerHistory() - powerList=84
+D 20:26:47.1133727 Gameplay.OnAllOptions() - id=12
+D 20:26:56.0236239 Gameplay.OnPowerHistory() - powerList=86
+D 20:26:56.0405714 Gameplay.OnAllOptions() - id=13
+D 20:26:58.6436289 Gameplay.OnPowerHistory() - powerList=27
+D 20:26:58.7111232 Gameplay.OnAllOptions() - id=14
+D 20:26:59.7774543 Gameplay.OnPowerHistory() - powerList=180
+D 20:26:59.7936549 Gameplay.OnAllOptions() - id=15
+D 20:27:08.8531737 Gameplay.OnPowerHistory() - powerList=83
+D 20:27:08.8699275 Gameplay.OnEntityChoices() - id=6
+D 20:27:10.9724373 Gameplay.OnPowerHistory() - powerList=22
+D 20:27:10.9898928 Gameplay.OnAllOptions() - id=16
+D 20:27:12.4902061 Gameplay.OnPowerHistory() - powerList=30
+D 20:27:12.5072146 Gameplay.OnEntityChoices() - id=7
+D 20:27:14.0924756 Gameplay.OnPowerHistory() - powerList=1
+D 20:27:14.1095219 Gameplay.OnEntityChoices() - id=8
+D 20:27:14.6926126 Gameplay.OnPowerHistory() - powerList=62
+D 20:27:14.7093350 Gameplay.OnAllOptions() - id=17
+D 20:27:17.8292242 Gameplay.OnPowerHistory() - powerList=194
+D 20:27:28.8073373 Gameplay.OnPowerHistory() - powerList=60
+D 20:27:32.8948956 Gameplay.OnPowerHistory() - powerList=64
+D 20:27:33.6955562 Gameplay.OnPowerHistory() - powerList=74
+D 20:27:34.6970571 Gameplay.OnPowerHistory() - powerList=40
+D 20:27:35.9980128 Gameplay.OnPowerHistory() - powerList=90
+D 20:27:36.0651336 Gameplay.OnAllOptions() - id=23
+D 20:27:40.7864976 Gameplay.OnPowerHistory() - powerList=27
+D 20:27:40.8531080 Gameplay.OnAllOptions() - id=24
+D 20:27:42.6888393 Gameplay.OnPowerHistory() - powerList=32
+D 20:27:42.7565810 Gameplay.OnAllOptions() - id=25
+D 20:27:44.2909534 Gameplay.OnPowerHistory() - powerList=40
+D 20:27:44.3411898 Gameplay.OnAllOptions() - id=26
+D 20:27:45.2906334 Gameplay.OnPowerHistory() - powerList=39
+D 20:27:45.3418821 Gameplay.OnAllOptions() - id=27
+D 20:27:47.0933406 Gameplay.OnPowerHistory() - powerList=94
+D 20:27:55.2677252 Gameplay.OnPowerHistory() - powerList=55
+D 20:28:03.5595935 Gameplay.OnPowerHistory() - powerList=56
+D 20:28:08.4318536 Gameplay.OnPowerHistory() - powerList=5
+D 20:28:08.4819939 Gameplay.OnEntityChoices() - id=9
+D 20:28:09.1816649 Gameplay.OnPowerHistory() - powerList=13
+D 20:28:09.1992111 Gameplay.OnEntityChoices() - id=10
+D 20:28:10.0662381 Gameplay.OnPowerHistory() - powerList=24
+D 20:28:10.0822410 Gameplay.OnEntityChoices() - id=11
+D 20:28:18.9088751 Gameplay.OnPowerHistory() - powerList=10
+D 20:28:22.9624167 Gameplay.OnPowerHistory() - powerList=30
+D 20:28:23.0158036 Gameplay.OnEntityChoices() - id=12
+D 20:28:28.5188982 Gameplay.OnPowerHistory() - powerList=10
+D 20:28:29.7532147 Gameplay.OnPowerHistory() - powerList=41
+D 20:28:30.5713453 Gameplay.OnPowerHistory() - powerList=37
+D 20:28:32.4742449 Gameplay.OnPowerHistory() - powerList=93
+D 20:28:32.4898842 Gameplay.OnAllOptions() - id=35
+D 20:28:36.9782498 Gameplay.OnPowerHistory() - powerList=29
+D 20:28:37.0273063 Gameplay.OnAllOptions() - id=36
+D 20:28:41.4983840 Gameplay.OnPowerHistory() - powerList=104
+D 20:28:41.5153182 Gameplay.OnAllOptions() - id=37
+D 20:28:46.8875139 Gameplay.OnPowerHistory() - powerList=61
+D 20:28:46.9039439 Gameplay.OnAllOptions() - id=38
+D 20:28:53.3440030 Gameplay.OnPowerHistory() - powerList=97
+D 20:28:53.3608416 Gameplay.OnAllOptions() - id=39
+D 20:29:01.6189603 Gameplay.OnPowerHistory() - powerList=59
+D 20:29:01.6359636 Gameplay.OnAllOptions() - id=40
+D 20:29:06.4748150 Gameplay.OnPowerHistory() - powerList=102
+D 20:29:11.0790172 Gameplay.OnPowerHistory() - powerList=92
+D 20:29:16.7852287 Gameplay.OnPowerHistory() - powerList=24
+D 20:29:16.8346197 Gameplay.OnEntityChoices() - id=13
+D 20:29:21.6407080 Gameplay.OnPowerHistory() - powerList=10
+D 20:29:23.6755337 Gameplay.OnPowerHistory() - powerList=22
+D 20:29:23.7554987 Gameplay.OnEntityChoices() - id=14
+D 20:29:31.0000705 Gameplay.OnPowerHistory() - powerList=10
+D 20:29:33.9519202 Gameplay.OnPowerHistory() - powerList=16
+D 20:29:36.1547317 Gameplay.OnPowerHistory() - powerList=71
+D 20:29:37.9740234 Gameplay.OnPowerHistory() - powerList=52
+D 20:29:46.0645302 Gameplay.OnPowerHistory() - powerList=67
+D 20:29:47.4669491 Gameplay.OnPowerHistory() - powerList=113
+D 20:29:47.4844374 Gameplay.OnAllOptions() - id=49
+D 20:29:59.5292397 Gameplay.OnPowerHistory() - powerList=51
+D 20:29:59.5956691 Gameplay.OnAllOptions() - id=50
+D 20:30:02.9331833 Gameplay.OnPowerHistory() - powerList=79
+D 20:30:02.9993089 Gameplay.OnAllOptions() - id=51
+D 20:30:05.0517871 Gameplay.OnPowerHistory() - powerList=64
+D 20:30:05.0683710 Gameplay.OnAllOptions() - id=52
+D 20:30:14.1444350 Gameplay.OnPowerHistory() - powerList=90
+D 20:30:14.1606710 Gameplay.OnEntityChoices() - id=15
+D 20:30:19.6500734 Gameplay.OnPowerHistory() - powerList=48
+D 20:30:19.6676101 Gameplay.OnEntityChoices() - id=16
+D 20:30:21.8516735 Gameplay.OnPowerHistory() - powerList=23
+D 20:30:21.8697310 Gameplay.OnAllOptions() - id=53
+D 20:30:25.8741284 Gameplay.OnPowerHistory() - powerList=36
+D 20:30:25.8901518 Gameplay.OnAllOptions() - id=54
+D 20:30:29.4263218 Gameplay.OnPowerHistory() - powerList=64
+D 20:30:29.4433484 Gameplay.OnEntityChoices() - id=17
+D 20:30:32.3459689 Gameplay.OnPowerHistory() - powerList=28
+D 20:30:32.3629785 Gameplay.OnEntityChoices() - id=18
+D 20:30:34.0477262 Gameplay.OnPowerHistory() - powerList=24
+D 20:30:34.0647836 Gameplay.OnAllOptions() - id=55
+D 20:30:36.4508318 Gameplay.OnPowerHistory() - powerList=317
+D 20:30:36.4667915 Gameplay.OnAllOptions() - id=56
+D 20:30:45.4094051 Gameplay.OnPowerHistory() - powerList=132
+D 20:30:45.4263838 Gameplay.OnAllOptions() - id=57
+D 20:30:48.2290807 Gameplay.OnPowerHistory() - powerList=5
+D 20:30:48.2968621 Gameplay.OnEntityChoices() - id=19
+D 20:30:49.3981439 Gameplay.OnPowerHistory() - powerList=20
+D 20:30:49.4143187 Gameplay.OnEntityChoices() - id=20
+D 20:30:51.2497438 Gameplay.OnPowerHistory() - powerList=34
+D 20:30:51.2662454 Gameplay.OnEntityChoices() - id=21
+D 20:31:00.1417973 Gameplay.OnPowerHistory() - powerList=25
+D 20:31:00.1584483 Gameplay.OnAllOptions() - id=58
+D 20:31:02.4948024 Gameplay.OnPowerHistory() - powerList=38
+D 20:31:02.5438876 Gameplay.OnAllOptions() - id=59
+D 20:31:03.6110827 Gameplay.OnPowerHistory() - powerList=77
+D 20:31:03.6792447 Gameplay.OnAllOptions() - id=60
+D 20:31:04.4135845 Gameplay.OnPowerHistory() - powerList=38
+D 20:31:04.4797294 Gameplay.OnAllOptions() - id=61
+D 20:31:05.3313145 Gameplay.OnPowerHistory() - powerList=39
+D 20:31:05.3977250 Gameplay.OnAllOptions() - id=62
+D 20:31:07.0497136 Gameplay.OnPowerHistory() - powerList=227
+D 20:31:09.5667302 Gameplay.OnPowerHistory() - powerList=21
+D 20:31:57.1166455 LoadingScreen.SetTransitionAudioListener() - AudioListener (UnityEngine.AudioListener)
+D 20:31:57.1166455 LoadingScreen.OnScenePreUnload() - prevMode=GAMEPLAY nextMode=TOURNAMENT m_phase=INVALID
+D 20:31:57.2675573 Gameplay.Unload()
+D 20:31:57.2675573 LoadingScreen.OnSceneUnloaded() - prevMode=GAMEPLAY nextMode=TOURNAMENT m_phase=WAITING_FOR_SCENE_UNLOAD
+D 20:31:57.2675573 LoadingScreen.OnSceneUnloaded() - m_assetLoadEndTimestamp=5250961797598554359
+D 20:31:57.2675573 Gameplay.OnDestroy()
+D 20:31:57.5102617 Box.Awake()
+D 20:31:57.5102617 LoadingScreen.DisableTransitionUnfriendlyStuff() - TheBox(Clone) (UnityEngine.GameObject)
+D 20:31:58.3850659 LoadingScreen.OnSceneLoaded() - prevMode=GAMEPLAY currMode=TOURNAMENT
+D 20:31:58.3850659 LoadingScreen.HackWaitThenStartTransitionEffects() - START
+D 20:31:58.3850659 LoadingScreen.FadeOut()
+D 20:31:59.4023085 LoadingScreen.OnFadeOutComplete()
+D 20:31:59.4023085 LoadingScreen.FinishPreviousScene()
+D 20:31:59.4023085 LoadingScreen.ClearPreviousSceneAssets() - START m_assetLoadStartTimestamp=5250961793439611520 m_assetLoadEndTimestamp=5250961797598554359
+D 20:31:59.4023085 LoadingScreen.ClearPreviousSceneAssets() - END m_assetLoadStartTimestamp=5250961797598554359 m_assetLoadEndTimestamp=0
+D 20:31:59.4023085 LoadingScreen.FadeIn()
+D 20:32:00.4027496 LoadingScreen.OnFadeInComplete()
+D 20:32:01.2049292 LoadingScreen.OnScenePreUnload() - prevMode=TOURNAMENT nextMode=HUB m_phase=INVALID
+D 20:32:02.2063636 LoadingScreen.OnSceneUnloaded() - prevMode=TOURNAMENT nextMode=HUB m_phase=INVALID
+D 20:32:02.3418421 LoadingScreen.OnSceneLoaded() - prevMode=TOURNAMENT currMode=HUB
+D 20:32:02.3418421 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 20:32:02.5389588 LoadingScreen.OnScenePreUnload() - prevMode=HUB nextMode=JOURNAL m_phase=INVALID
+D 20:32:02.8234703 LoadingScreen.OnSceneUnloaded() - prevMode=HUB nextMode=JOURNAL m_phase=INVALID
+D 20:32:03.3512217 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=JOURNAL
+D 20:32:03.3512217 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 20:32:27.5980501 LoadingScreen.OnScenePreUnload() - prevMode=JOURNAL nextMode=HUB m_phase=INVALID
+D 20:32:28.5993722 LoadingScreen.OnSceneUnloaded() - prevMode=JOURNAL nextMode=HUB m_phase=INVALID
+D 20:32:28.7438497 LoadingScreen.OnSceneLoaded() - prevMode=JOURNAL currMode=HUB
+D 20:32:28.7438497 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 20:36:43.6782242 LoadingScreen.OnScenePreUnload() - prevMode=HUB nextMode=TOURNAMENT m_phase=INVALID
+D 20:36:43.9628662 LoadingScreen.OnSceneUnloaded() - prevMode=HUB nextMode=TOURNAMENT m_phase=INVALID
+D 20:36:44.6131834 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=TOURNAMENT
+D 20:36:44.6131834 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 20:36:53.4390287 LoadingScreen.SetTransitionAudioListener() - AudioListener (UnityEngine.AudioListener)
+D 20:36:53.4551791 LoadingScreen.OnScenePreUnload() - prevMode=TOURNAMENT nextMode=GAMEPLAY m_phase=INVALID
+D 20:36:53.4551791 LoadingScreen.OnSceneUnloaded() - prevMode=TOURNAMENT nextMode=GAMEPLAY m_phase=WAITING_FOR_SCENE_UNLOAD
+D 20:36:53.4551791 LoadingScreen.OnSceneUnloaded() - m_assetLoadEndTimestamp=5250961800561939695
+D 20:36:53.4551791 Box.OnDestroy()
+D 20:36:53.4551791 LoadingScreen.SetAssetLoadStartTimestamp() - m_assetLoadStartTimestamp=0
+D 20:36:53.4921625 Gameplay.Awake()
+D 20:36:53.4921625 Gameplay.Start()
+D 20:36:53.8559595 LoadingScreen.DisableTransitionUnfriendlyStuff() - STW2(Clone) (UnityEngine.GameObject)
+D 20:36:53.8715860 LoadingScreen.DisableTransitionUnfriendlyStuff() - BoardCameras(Clone) (UnityEngine.GameObject)
+D 20:36:53.8993379 LoadingScreen.DisableTransitionUnfriendlyStuff() - BoardStandardGame(Clone) (UnityEngine.GameObject)
+D 20:36:53.9716254 Gameplay.OnPowerHistory() - powerList=197
+D 20:36:53.9716254 MulliganManager.HandleGameStart() - IsPastBeginPhase()=False
+D 20:36:53.9716254 MulliganManager.WaitForHeroesAndStartAnimations()
+D 20:36:53.9716254 MulliganManager.HandleGameStart() - IsMulliganPhase()=False
+D 20:36:54.0560547 Gameplay.OnPowerHistory() - powerList=3
+D 20:36:54.1228607 Gameplay.OnEntityChoices() - id=1
+D 20:36:54.1389968 Gameplay.OnPowerHistory() - powerList=1
+D 20:36:54.1557134 Gameplay.OnEntityChoices() - id=2
+D 20:36:56.4930879 MulliganManager.WaitForHeroesAndStartAnimations() - NotifySceneLoaded()
+D 20:36:56.6421873 LoadingScreen.OnSceneLoaded() - prevMode=TOURNAMENT currMode=GAMEPLAY
+D 20:37:00.6633441 LoadingScreen.HackWaitThenStartTransitionEffects() - START
+D 20:37:00.6633441 LoadingScreen.FadeOut()
+D 20:37:01.6808900 LoadingScreen.OnFadeOutComplete()
+D 20:37:01.6808900 LoadingScreen.FinishPreviousScene()
+D 20:37:01.6808900 LoadingScreen.ClearPreviousSceneAssets() - START m_assetLoadStartTimestamp=0 m_assetLoadEndTimestamp=5250961800561939695
+D 20:37:01.6808900 LoadingScreen.ClearPreviousSceneAssets() - END m_assetLoadStartTimestamp=5250961800561939695 m_assetLoadEndTimestamp=0
+D 20:37:01.6808900 LoadingScreen.FadeIn()
+D 20:37:02.6811777 LoadingScreen.OnFadeInComplete()
+D 20:37:07.1866146 Gameplay.OnPowerHistory() - powerList=17
+D 20:37:27.1395886 LoadingScreen.SetTransitionAudioListener() - AudioListener (UnityEngine.AudioListener)
+D 20:37:27.1395886 LoadingScreen.OnScenePreUnload() - prevMode=GAMEPLAY nextMode=TOURNAMENT m_phase=INVALID
+D 20:37:27.2901503 Gameplay.Unload()
+D 20:37:27.2901503 LoadingScreen.OnSceneUnloaded() - prevMode=GAMEPLAY nextMode=TOURNAMENT m_phase=WAITING_FOR_SCENE_UNLOAD
+D 20:37:27.2901503 LoadingScreen.OnSceneUnloaded() - m_assetLoadEndTimestamp=5250961800898783790
+D 20:37:27.2901503 Gameplay.OnDestroy()
+D 20:37:27.4839706 Box.Awake()
+D 20:37:27.4839706 LoadingScreen.DisableTransitionUnfriendlyStuff() - TheBox(Clone) (UnityEngine.GameObject)
+D 20:37:28.0573674 LoadingScreen.OnSceneLoaded() - prevMode=GAMEPLAY currMode=TOURNAMENT
+D 20:37:28.0573674 LoadingScreen.HackWaitThenStartTransitionEffects() - START
+D 20:37:28.0573674 LoadingScreen.FadeOut()
+D 20:37:29.0753168 LoadingScreen.OnFadeOutComplete()
+D 20:37:29.0753168 LoadingScreen.FinishPreviousScene()
+D 20:37:29.0753168 LoadingScreen.ClearPreviousSceneAssets() - START m_assetLoadStartTimestamp=5250961800561939695 m_assetLoadEndTimestamp=5250961800898783790
+D 20:37:29.0753168 LoadingScreen.ClearPreviousSceneAssets() - END m_assetLoadStartTimestamp=5250961800898783790 m_assetLoadEndTimestamp=0
+D 20:37:29.0753168 LoadingScreen.FadeIn()
+D 20:37:30.0760993 LoadingScreen.OnFadeInComplete()
+D 20:37:38.5178490 LoadingScreen.SetTransitionAudioListener() - AudioListener (UnityEngine.AudioListener)
+D 20:37:38.5347759 LoadingScreen.OnScenePreUnload() - prevMode=TOURNAMENT nextMode=GAMEPLAY m_phase=INVALID
+D 20:37:38.5347759 LoadingScreen.OnSceneUnloaded() - prevMode=TOURNAMENT nextMode=GAMEPLAY m_phase=WAITING_FOR_SCENE_UNLOAD
+D 20:37:38.5347759 LoadingScreen.OnSceneUnloaded() - m_assetLoadEndTimestamp=5250961801012735663
+D 20:37:38.5347759 Box.OnDestroy()
+D 20:37:38.5347759 LoadingScreen.SetAssetLoadStartTimestamp() - m_assetLoadStartTimestamp=0
+D 20:37:38.5690118 Gameplay.Awake()
+D 20:37:38.5690118 Gameplay.Start()
+D 20:37:38.8160347 LoadingScreen.DisableTransitionUnfriendlyStuff() - ICC(Clone) (UnityEngine.GameObject)
+D 20:37:38.8357034 LoadingScreen.DisableTransitionUnfriendlyStuff() - BoardCameras(Clone) (UnityEngine.GameObject)
+D 20:37:38.8601013 LoadingScreen.DisableTransitionUnfriendlyStuff() - BoardStandardGame(Clone) (UnityEngine.GameObject)
+D 20:37:39.2519743 Gameplay.OnPowerHistory() - powerList=237
+D 20:37:39.2519743 MulliganManager.HandleGameStart() - IsPastBeginPhase()=False
+D 20:37:39.2519743 MulliganManager.WaitForHeroesAndStartAnimations()
+D 20:37:39.2519743 MulliganManager.HandleGameStart() - IsMulliganPhase()=False
+D 20:37:39.3361712 Gameplay.OnPowerHistory() - powerList=3
+D 20:37:39.3857720 Gameplay.OnEntityChoices() - id=1
+D 20:37:39.4024810 Gameplay.OnPowerHistory() - powerList=1
+D 20:37:39.4186454 Gameplay.OnEntityChoices() - id=2
+D 20:37:40.8204104 MulliganManager.WaitForHeroesAndStartAnimations() - NotifySceneLoaded()
+D 20:37:40.9706801 LoadingScreen.OnSceneLoaded() - prevMode=TOURNAMENT currMode=GAMEPLAY
+D 20:37:44.9584596 LoadingScreen.HackWaitThenStartTransitionEffects() - START
+D 20:37:44.9584596 LoadingScreen.FadeOut()
+D 20:37:45.9921680 LoadingScreen.OnFadeOutComplete()
+D 20:37:45.9921680 LoadingScreen.FinishPreviousScene()
+D 20:37:45.9921680 LoadingScreen.ClearPreviousSceneAssets() - START m_assetLoadStartTimestamp=0 m_assetLoadEndTimestamp=5250961801012735663
+D 20:37:45.9921680 LoadingScreen.ClearPreviousSceneAssets() - END m_assetLoadStartTimestamp=5250961801012735663 m_assetLoadEndTimestamp=0
+D 20:37:45.9921680 LoadingScreen.FadeIn()
+D 20:37:47.0103152 LoadingScreen.OnFadeInComplete()
+D 20:38:12.3863954 Gameplay.OnPowerHistory() - powerList=28
+D 20:38:19.8775203 LoadingScreen.SetTransitionAudioListener() - AudioListener (UnityEngine.AudioListener)
+D 20:38:19.8775203 LoadingScreen.OnScenePreUnload() - prevMode=GAMEPLAY nextMode=TOURNAMENT m_phase=INVALID
+D 20:38:20.0270920 Gameplay.Unload()
+D 20:38:20.0270920 LoadingScreen.OnSceneUnloaded() - prevMode=GAMEPLAY nextMode=TOURNAMENT m_phase=WAITING_FOR_SCENE_UNLOAD
+D 20:38:20.0270920 LoadingScreen.OnSceneUnloaded() - m_assetLoadEndTimestamp=5250961801426163107
+D 20:38:20.0270920 Gameplay.OnDestroy()
+D 20:38:20.2368303 Box.Awake()
+D 20:38:20.2368303 LoadingScreen.DisableTransitionUnfriendlyStuff() - TheBox(Clone) (UnityEngine.GameObject)
+D 20:38:20.9119738 LoadingScreen.OnSceneLoaded() - prevMode=GAMEPLAY currMode=TOURNAMENT
+D 20:38:20.9119738 LoadingScreen.HackWaitThenStartTransitionEffects() - START
+D 20:38:20.9119738 LoadingScreen.FadeOut()
+D 20:38:21.9298922 LoadingScreen.OnFadeOutComplete()
+D 20:38:21.9298922 LoadingScreen.FinishPreviousScene()
+D 20:38:21.9298922 LoadingScreen.ClearPreviousSceneAssets() - START m_assetLoadStartTimestamp=5250961801012735663 m_assetLoadEndTimestamp=5250961801426163107
+D 20:38:21.9298922 LoadingScreen.ClearPreviousSceneAssets() - END m_assetLoadStartTimestamp=5250961801426163107 m_assetLoadEndTimestamp=0
+D 20:38:21.9298922 LoadingScreen.FadeIn()
+D 20:38:22.9303430 LoadingScreen.OnFadeInComplete()
+D 20:38:29.8708928 LoadingScreen.SetTransitionAudioListener() - AudioListener (UnityEngine.AudioListener)
+D 20:38:29.8869191 LoadingScreen.OnScenePreUnload() - prevMode=TOURNAMENT nextMode=GAMEPLAY m_phase=INVALID
+D 20:38:29.8869191 LoadingScreen.OnSceneUnloaded() - prevMode=TOURNAMENT nextMode=GAMEPLAY m_phase=WAITING_FOR_SCENE_UNLOAD
+D 20:38:29.8869191 LoadingScreen.OnSceneUnloaded() - m_assetLoadEndTimestamp=5250961801526257095
+D 20:38:29.8869191 Box.OnDestroy()
+D 20:38:29.8869191 LoadingScreen.SetAssetLoadStartTimestamp() - m_assetLoadStartTimestamp=0
+D 20:38:29.9207181 Gameplay.Awake()
+D 20:38:29.9207181 Gameplay.Start()
+D 20:38:30.2320613 LoadingScreen.DisableTransitionUnfriendlyStuff() - TOY(Clone) (UnityEngine.GameObject)
+D 20:38:30.2380794 LoadingScreen.DisableTransitionUnfriendlyStuff() - BoardCameras(Clone) (UnityEngine.GameObject)
+D 20:38:30.2775888 LoadingScreen.DisableTransitionUnfriendlyStuff() - BoardStandardGame(Clone) (UnityEngine.GameObject)
+D 20:38:30.7059167 Gameplay.OnPowerHistory() - powerList=234
+D 20:38:30.7059167 MulliganManager.HandleGameStart() - IsPastBeginPhase()=False
+D 20:38:30.7059167 MulliganManager.WaitForHeroesAndStartAnimations()
+D 20:38:30.7059167 MulliganManager.HandleGameStart() - IsMulliganPhase()=False
+D 20:38:30.7888951 Gameplay.OnPowerHistory() - powerList=3
+D 20:38:30.8558792 Gameplay.OnEntityChoices() - id=1
+D 20:38:30.8720581 Gameplay.OnPowerHistory() - powerList=1
+D 20:38:30.8889540 Gameplay.OnEntityChoices() - id=2
+D 20:38:32.2911510 MulliganManager.WaitForHeroesAndStartAnimations() - NotifySceneLoaded()
+D 20:38:32.4404906 LoadingScreen.OnSceneLoaded() - prevMode=TOURNAMENT currMode=GAMEPLAY
+D 20:38:36.4447642 LoadingScreen.HackWaitThenStartTransitionEffects() - START
+D 20:38:36.4447642 LoadingScreen.FadeOut()
+D 20:38:37.4622792 LoadingScreen.OnFadeOutComplete()
+D 20:38:37.4622792 LoadingScreen.FinishPreviousScene()
+D 20:38:37.4622792 LoadingScreen.ClearPreviousSceneAssets() - START m_assetLoadStartTimestamp=0 m_assetLoadEndTimestamp=5250961801526257095
+D 20:38:37.4622792 LoadingScreen.ClearPreviousSceneAssets() - END m_assetLoadStartTimestamp=5250961801526257095 m_assetLoadEndTimestamp=0
+D 20:38:37.4622792 LoadingScreen.FadeIn()
+D 20:38:38.4628039 LoadingScreen.OnFadeInComplete()
+D 20:38:45.0539698 Gameplay.OnPowerHistory() - powerList=17
+D 20:38:54.7802379 LoadingScreen.SetTransitionAudioListener() - AudioListener (UnityEngine.AudioListener)
+D 20:38:54.7802379 LoadingScreen.OnScenePreUnload() - prevMode=GAMEPLAY nextMode=TOURNAMENT m_phase=INVALID
+D 20:38:54.9305311 Gameplay.Unload()
+D 20:38:54.9305311 LoadingScreen.OnSceneUnloaded() - prevMode=GAMEPLAY nextMode=TOURNAMENT m_phase=WAITING_FOR_SCENE_UNLOAD
+D 20:38:54.9305311 LoadingScreen.OnSceneUnloaded() - m_assetLoadEndTimestamp=5250961801775190283
+D 20:38:54.9305311 Gameplay.OnDestroy()
+D 20:38:55.0838066 Box.Awake()
+D 20:38:55.0838066 LoadingScreen.DisableTransitionUnfriendlyStuff() - TheBox(Clone) (UnityEngine.GameObject)
+D 20:38:55.5647511 LoadingScreen.OnSceneLoaded() - prevMode=GAMEPLAY currMode=TOURNAMENT
+D 20:38:55.5647511 LoadingScreen.HackWaitThenStartTransitionEffects() - START
+D 20:38:55.5647511 LoadingScreen.FadeOut()
+D 20:38:56.5817100 LoadingScreen.OnFadeOutComplete()
+D 20:38:56.5817100 LoadingScreen.FinishPreviousScene()
+D 20:38:56.5817100 LoadingScreen.ClearPreviousSceneAssets() - START m_assetLoadStartTimestamp=5250961801526257095 m_assetLoadEndTimestamp=5250961801775190283
+D 20:38:56.5817100 LoadingScreen.ClearPreviousSceneAssets() - END m_assetLoadStartTimestamp=5250961801775190283 m_assetLoadEndTimestamp=0
+D 20:38:56.5817100 LoadingScreen.FadeIn()
+D 20:38:57.5829157 LoadingScreen.OnFadeInComplete()
+D 20:39:03.6892641 LoadingScreen.SetTransitionAudioListener() - AudioListener (UnityEngine.AudioListener)
+D 20:39:03.7058167 LoadingScreen.OnScenePreUnload() - prevMode=TOURNAMENT nextMode=GAMEPLAY m_phase=INVALID
+D 20:39:03.7058167 LoadingScreen.OnSceneUnloaded() - prevMode=TOURNAMENT nextMode=GAMEPLAY m_phase=WAITING_FOR_SCENE_UNLOAD
+D 20:39:03.7058167 LoadingScreen.OnSceneUnloaded() - m_assetLoadEndTimestamp=5250961801864446071
+D 20:39:03.7058167 Box.OnDestroy()
+D 20:39:03.7058167 LoadingScreen.SetAssetLoadStartTimestamp() - m_assetLoadStartTimestamp=0
+D 20:39:03.7388920 Gameplay.Awake()
+D 20:39:03.7388920 Gameplay.Start()
+D 20:39:03.9607131 LoadingScreen.DisableTransitionUnfriendlyStuff() - WW(Clone) (UnityEngine.GameObject)
+D 20:39:03.9642247 LoadingScreen.DisableTransitionUnfriendlyStuff() - BoardCameras(Clone) (UnityEngine.GameObject)
+D 20:39:03.9973264 LoadingScreen.DisableTransitionUnfriendlyStuff() - BoardStandardGame(Clone) (UnityEngine.GameObject)
+D 20:39:04.4064419 Gameplay.OnPowerHistory() - powerList=210
+D 20:39:04.4064419 MulliganManager.HandleGameStart() - IsPastBeginPhase()=False
+D 20:39:04.4064419 MulliganManager.WaitForHeroesAndStartAnimations()
+D 20:39:04.4064419 MulliganManager.HandleGameStart() - IsMulliganPhase()=False
+D 20:39:04.5087166 Gameplay.OnPowerHistory() - powerList=3
+D 20:39:04.5558785 Gameplay.OnEntityChoices() - id=1
+D 20:39:04.5739022 Gameplay.OnPowerHistory() - powerList=1
+D 20:39:04.5903594 Gameplay.OnEntityChoices() - id=2
+D 20:39:07.0430853 MulliganManager.WaitForHeroesAndStartAnimations() - NotifySceneLoaded()
+D 20:39:07.1929151 LoadingScreen.OnSceneLoaded() - prevMode=TOURNAMENT currMode=GAMEPLAY
+D 20:39:11.1972879 LoadingScreen.HackWaitThenStartTransitionEffects() - START
+D 20:39:11.1972879 LoadingScreen.FadeOut()
+D 20:39:12.2308033 LoadingScreen.OnFadeOutComplete()
+D 20:39:12.2308033 LoadingScreen.FinishPreviousScene()
+D 20:39:12.2308033 LoadingScreen.ClearPreviousSceneAssets() - START m_assetLoadStartTimestamp=0 m_assetLoadEndTimestamp=5250961801864446071
+D 20:39:12.2308033 LoadingScreen.ClearPreviousSceneAssets() - END m_assetLoadStartTimestamp=5250961801864446071 m_assetLoadEndTimestamp=0
+D 20:39:12.2308033 LoadingScreen.FadeIn()
+D 20:39:13.2489517 LoadingScreen.OnFadeInComplete()
+D 20:39:26.9463071 Gameplay.OnPowerHistory() - powerList=27
+D 20:39:32.5696418 Gameplay.OnPowerHistory() - powerList=117
+D 20:39:32.5859336 Gameplay.OnAllOptions() - id=1
+D 20:39:53.6748847 Gameplay.OnPowerHistory() - powerList=67
+D 20:39:57.8631227 Gameplay.OnPowerHistory() - powerList=30
+D 20:39:59.2469902 Gameplay.OnPowerHistory() - powerList=69
+D 20:39:59.3129958 Gameplay.OnAllOptions() - id=4
+D 20:40:30.5121864 Gameplay.OnPowerHistory() - powerList=73
+D 20:40:33.8150821 Gameplay.OnPowerHistory() - powerList=48
+D 20:40:35.0007332 Gameplay.OnPowerHistory() - powerList=73
+D 20:40:35.0661416 Gameplay.OnAllOptions() - id=7
+D 20:40:56.1384869 Gameplay.OnPowerHistory() - powerList=49
+D 20:40:56.1546768 Gameplay.OnEntityChoices() - id=3
+D 20:41:02.7293592 Gameplay.OnPowerHistory() - powerList=38
+D 20:41:02.7464395 Gameplay.OnAllOptions() - id=8
+D 20:41:04.1797175 Gameplay.OnPowerHistory() - powerList=75
+D 20:41:08.4674636 Gameplay.OnPowerHistory() - powerList=47
+D 20:41:11.5542658 Gameplay.OnPowerHistory() - powerList=78
+D 20:41:11.6212602 Gameplay.OnAllOptions() - id=11
+D 20:41:17.1269239 Gameplay.OnPowerHistory() - powerList=40
+D 20:41:17.1435614 Gameplay.OnAllOptions() - id=12
+D 20:41:23.4494218 Gameplay.OnPowerHistory() - powerList=41
+D 20:41:23.4663193 Gameplay.OnEntityChoices() - id=4
+D 20:41:25.8533191 Gameplay.OnPowerHistory() - powerList=29
+D 20:41:25.8686748 Gameplay.OnEntityChoices() - id=5
+D 20:41:28.1385104 Gameplay.OnPowerHistory() - powerList=27
+D 20:41:28.1550712 Gameplay.OnAllOptions() - id=13
+D 20:41:29.5899587 Gameplay.OnPowerHistory() - powerList=80
+D 20:41:36.0793645 Gameplay.OnPowerHistory() - powerList=26
+D 20:41:37.0811651 Gameplay.OnPowerHistory() - powerList=33
+D 20:41:41.3005563 Gameplay.OnPowerHistory() - powerList=105
+D 20:41:43.7891092 Gameplay.OnPowerHistory() - powerList=82
+D 20:41:43.8378604 Gameplay.OnAllOptions() - id=18
+D 20:41:48.3759285 Gameplay.OnPowerHistory() - powerList=20
+D 20:42:16.2706874 LoadingScreen.SetTransitionAudioListener() - AudioListener (UnityEngine.AudioListener)
+D 20:42:16.2706874 LoadingScreen.OnScenePreUnload() - prevMode=GAMEPLAY nextMode=TOURNAMENT m_phase=INVALID
+D 20:42:16.4215638 Gameplay.Unload()
+D 20:42:16.4215638 LoadingScreen.OnSceneUnloaded() - prevMode=GAMEPLAY nextMode=TOURNAMENT m_phase=WAITING_FOR_SCENE_UNLOAD
+D 20:42:16.4215638 LoadingScreen.OnSceneUnloaded() - m_assetLoadEndTimestamp=5250961803790094778
+D 20:42:16.4215638 Gameplay.OnDestroy()
+D 20:42:16.6306397 Box.Awake()
+D 20:42:16.6306397 LoadingScreen.DisableTransitionUnfriendlyStuff() - TheBox(Clone) (UnityEngine.GameObject)
+D 20:42:17.1553862 LoadingScreen.OnSceneLoaded() - prevMode=GAMEPLAY currMode=TOURNAMENT
+D 20:42:17.1553862 LoadingScreen.HackWaitThenStartTransitionEffects() - START
+D 20:42:17.1553862 LoadingScreen.FadeOut()
+D 20:42:18.1729892 LoadingScreen.OnFadeOutComplete()
+D 20:42:18.1729892 LoadingScreen.FinishPreviousScene()
+D 20:42:18.1729892 LoadingScreen.ClearPreviousSceneAssets() - START m_assetLoadStartTimestamp=5250961801864446071 m_assetLoadEndTimestamp=5250961803790094778
+D 20:42:18.1729892 LoadingScreen.ClearPreviousSceneAssets() - END m_assetLoadStartTimestamp=5250961803790094778 m_assetLoadEndTimestamp=0
+D 20:42:18.1729892 LoadingScreen.FadeIn()
+D 20:42:19.1730075 LoadingScreen.OnFadeInComplete()
+D 20:42:29.7176884 LoadingScreen.SetTransitionAudioListener() - AudioListener (UnityEngine.AudioListener)
+D 20:42:29.7346083 LoadingScreen.OnScenePreUnload() - prevMode=TOURNAMENT nextMode=GAMEPLAY m_phase=INVALID
+D 20:42:29.7346083 LoadingScreen.OnSceneUnloaded() - prevMode=TOURNAMENT nextMode=GAMEPLAY m_phase=WAITING_FOR_SCENE_UNLOAD
+D 20:42:29.7346083 LoadingScreen.OnSceneUnloaded() - m_assetLoadEndTimestamp=5250961803924733987
+D 20:42:29.7346083 Box.OnDestroy()
+D 20:42:29.7346083 LoadingScreen.SetAssetLoadStartTimestamp() - m_assetLoadStartTimestamp=0
+D 20:42:29.7672513 Gameplay.Awake()
+D 20:42:29.7672513 Gameplay.Start()
+D 20:42:30.0169881 LoadingScreen.DisableTransitionUnfriendlyStuff() - DAL(Clone) (UnityEngine.GameObject)
+D 20:42:30.0350513 LoadingScreen.DisableTransitionUnfriendlyStuff() - BoardCameras(Clone) (UnityEngine.GameObject)
+D 20:42:30.0601161 LoadingScreen.DisableTransitionUnfriendlyStuff() - BoardStandardGame(Clone) (UnityEngine.GameObject)
+D 20:42:30.2342302 Gameplay.OnPowerHistory() - powerList=190
+D 20:42:30.2342302 MulliganManager.HandleGameStart() - IsPastBeginPhase()=False
+D 20:42:30.2342302 MulliganManager.WaitForHeroesAndStartAnimations()
+D 20:42:30.2342302 MulliganManager.HandleGameStart() - IsMulliganPhase()=False
+D 20:42:30.3184073 Gameplay.OnPowerHistory() - powerList=3
+D 20:42:30.3852808 Gameplay.OnEntityChoices() - id=1
+D 20:42:30.4017661 Gameplay.OnPowerHistory() - powerList=1
+D 20:42:30.4192035 Gameplay.OnEntityChoices() - id=2
+D 20:42:32.1703835 MulliganManager.WaitForHeroesAndStartAnimations() - NotifySceneLoaded()
+D 20:42:32.3207100 LoadingScreen.OnSceneLoaded() - prevMode=TOURNAMENT currMode=GAMEPLAY
+D 20:42:36.3248916 LoadingScreen.HackWaitThenStartTransitionEffects() - START
+D 20:42:36.3248916 LoadingScreen.FadeOut()
+D 20:42:37.3425349 LoadingScreen.OnFadeOutComplete()
+D 20:42:37.3425349 LoadingScreen.FinishPreviousScene()
+D 20:42:37.3425349 LoadingScreen.ClearPreviousSceneAssets() - START m_assetLoadStartTimestamp=0 m_assetLoadEndTimestamp=5250961803924733987
+D 20:42:37.3425349 LoadingScreen.ClearPreviousSceneAssets() - END m_assetLoadStartTimestamp=5250961803924733987 m_assetLoadEndTimestamp=0
+D 20:42:37.3425349 LoadingScreen.FadeIn()
+D 20:42:38.3437603 LoadingScreen.OnFadeInComplete()
+D 20:42:58.8976701 Gameplay.OnPowerHistory() - powerList=140
+D 20:42:59.2651961 Gameplay.OnPowerHistory() - powerList=37
+D 20:42:59.3153042 Gameplay.OnAllOptions() - id=1
+D 20:43:17.5513139 Gameplay.OnPowerHistory() - powerList=42
+D 20:43:17.5671709 Gameplay.OnEntityChoices() - id=3
+D 20:43:22.7230161 Gameplay.OnPowerHistory() - powerList=24
+D 20:43:22.7399006 Gameplay.OnAllOptions() - id=2
+D 20:43:24.0727335 Gameplay.OnPowerHistory() - powerList=70
+D 20:43:29.1288223 Gameplay.OnPowerHistory() - powerList=36
+D 20:43:30.7811409 Gameplay.OnPowerHistory() - powerList=31
+D 20:43:30.8310988 Gameplay.OnEntityChoices() - id=4
+D 20:43:36.1197674 Gameplay.OnPowerHistory() - powerList=10
+D 20:43:38.6552346 Gameplay.OnPowerHistory() - powerList=36
+D 20:43:39.7731622 Gameplay.OnPowerHistory() - powerList=27
+D 20:43:42.5597405 Gameplay.OnPowerHistory() - powerList=115
+D 20:43:42.5755046 Gameplay.OnAllOptions() - id=8
+D 20:43:54.5386930 Gameplay.OnPowerHistory() - powerList=30
+D 20:43:54.5556932 Gameplay.OnAllOptions() - id=9
+D 20:43:57.8594887 Gameplay.OnPowerHistory() - powerList=73
+D 20:43:57.8761689 Gameplay.OnAllOptions() - id=10
+D 20:43:59.4106047 Gameplay.OnPowerHistory() - powerList=77
+D 20:44:03.1151630 Gameplay.OnPowerHistory() - powerList=39
+D 20:44:04.5986247 Gameplay.OnPowerHistory() - powerList=30
+D 20:44:04.6153488 Gameplay.OnEntityChoices() - id=5
+D 20:44:11.2733694 Gameplay.OnPowerHistory() - powerList=20
+D 20:44:13.0073093 Gameplay.OnPowerHistory() - powerList=108
+D 20:44:13.0244633 Gameplay.OnAllOptions() - id=14
+D 20:44:19.8821203 Gameplay.OnPowerHistory() - powerList=20
+D 20:44:19.9321198 Gameplay.OnAllOptions() - id=15
+D 20:44:21.2664572 Gameplay.OnPowerHistory() - powerList=72
+D 20:44:27.1559589 Gameplay.OnPowerHistory() - powerList=21
+D 20:44:27.8559404 Gameplay.OnPowerHistory() - powerList=40
+D 20:44:29.5418219 Gameplay.OnPowerHistory() - powerList=115
+D 20:44:29.5582804 Gameplay.OnAllOptions() - id=19
+D 20:44:37.6001753 Gameplay.OnPowerHistory() - powerList=38
+D 20:44:37.6159895 Gameplay.OnAllOptions() - id=20
+D 20:44:41.1696747 Gameplay.OnPowerHistory() - powerList=39
+D 20:44:41.1870174 Gameplay.OnAllOptions() - id=21
+D 20:44:44.6415822 Gameplay.OnPowerHistory() - powerList=30
+D 20:44:44.6592519 Gameplay.OnAllOptions() - id=22
+D 20:44:46.0753566 Gameplay.OnPowerHistory() - powerList=85
+D 20:44:53.8658992 Gameplay.OnPowerHistory() - powerList=22
+D 20:44:55.8189592 Gameplay.OnPowerHistory() - powerList=84
+D 20:44:57.4539059 Gameplay.OnPowerHistory() - powerList=36
+D 20:44:59.0385142 Gameplay.OnPowerHistory() - powerList=127
+D 20:44:59.0559696 Gameplay.OnAllOptions() - id=27
+D 20:45:08.0649061 Gameplay.OnPowerHistory() - powerList=46
+D 20:45:08.0812489 Gameplay.OnEntityChoices() - id=6
+D 20:45:12.3523200 Gameplay.OnPowerHistory() - powerList=19
+D 20:45:12.3694420 Gameplay.OnAllOptions() - id=28
+D 20:45:15.1890001 Gameplay.OnPowerHistory() - powerList=85
+D 20:45:19.1753822 Gameplay.OnPowerHistory() - powerList=62
+D 20:45:21.9784123 Gameplay.OnPowerHistory() - powerList=20
+D 20:45:23.9633807 Gameplay.OnPowerHistory() - powerList=89
+D 20:45:24.0304455 Gameplay.OnAllOptions() - id=32
+D 20:45:28.9521611 Gameplay.OnPowerHistory() - powerList=29
+D 20:45:29.0025955 Gameplay.OnAllOptions() - id=33
+D 20:45:33.0064784 Gameplay.OnPowerHistory() - powerList=5
+D 20:45:33.0224584 Gameplay.OnEntityChoices() - id=7
+D 20:45:33.6907291 Gameplay.OnPowerHistory() - powerList=11
+D 20:45:33.7072034 Gameplay.OnEntityChoices() - id=8
+D 20:45:35.7258886 Gameplay.OnPowerHistory() - powerList=29
+D 20:45:35.7431024 Gameplay.OnEntityChoices() - id=9
+D 20:45:45.0024492 Gameplay.OnPowerHistory() - powerList=25
+D 20:45:45.0190463 Gameplay.OnAllOptions() - id=34
+D 20:45:45.9703224 Gameplay.OnPowerHistory() - powerList=40
+D 20:45:46.0374378 Gameplay.OnAllOptions() - id=35
+D 20:45:47.4711620 Gameplay.OnPowerHistory() - powerList=89
+D 20:45:56.9474725 Gameplay.OnPowerHistory() - powerList=55
+D 20:45:56.9776567 Gameplay.OnEntityChoices() - id=10
+D 20:46:07.0748280 Gameplay.OnPowerHistory() - powerList=25
+D 20:46:07.0918941 Gameplay.OnEntityChoices() - id=11
+D 20:46:14.7663423 Gameplay.OnPowerHistory() - powerList=45
+D 20:46:19.1036769 Gameplay.OnPowerHistory() - powerList=103
+D 20:46:19.1202210 Gameplay.OnAllOptions() - id=38
+D 20:46:25.6271227 Gameplay.OnPowerHistory() - powerList=54
+D 20:46:25.6447985 Gameplay.OnAllOptions() - id=39
+D 20:46:29.6479270 Gameplay.OnPowerHistory() - powerList=36
+D 20:46:29.6656527 Gameplay.OnEntityChoices() - id=12
+D 20:46:39.7758887 Gameplay.OnPowerHistory() - powerList=25
+D 20:46:39.7929624 Gameplay.OnAllOptions() - id=40
+D 20:46:40.9933819 Gameplay.OnPowerHistory() - powerList=64
+D 20:46:41.0108890 Gameplay.OnAllOptions() - id=41
+D 20:46:42.4779761 Gameplay.OnPowerHistory() - powerList=91
+D 20:46:45.7827854 Gameplay.OnPowerHistory() - powerList=34
+D 20:46:45.7980931 Gameplay.OnEntityChoices() - id=13
+D 20:46:50.0531464 Gameplay.OnPowerHistory() - powerList=13
+D 20:46:52.3880024 Gameplay.OnPowerHistory() - powerList=24
+D 20:46:52.4549180 Gameplay.OnEntityChoices() - id=14
+D 20:47:02.0150795 Gameplay.OnPowerHistory() - powerList=13
+D 20:47:04.7513510 Gameplay.OnPowerHistory() - powerList=56
+D 20:47:04.8179869 Gameplay.OnEntityChoices() - id=15
+D 20:47:10.5903805 Gameplay.OnPowerHistory() - powerList=18
+D 20:47:10.6066958 Gameplay.OnEntityChoices() - id=16
+D 20:47:13.6098468 Gameplay.OnPowerHistory() - powerList=24
+D 20:47:16.3292942 Gameplay.OnPowerHistory() - powerList=70
+D 20:47:18.5318976 Gameplay.OnPowerHistory() - powerList=25
+D 20:47:18.5821100 Gameplay.OnEntityChoices() - id=17
+D 20:47:37.5179499 Gameplay.OnPowerHistory() - powerList=19
+D 20:47:45.9102540 Gameplay.OnPowerHistory() - powerList=34
+D 20:47:50.1148316 Gameplay.OnPowerHistory() - powerList=85
+D 20:47:51.1655470 Gameplay.OnPowerHistory() - powerList=65
+D 20:47:53.0842673 Gameplay.OnPowerHistory() - powerList=23
+D 20:47:55.1032288 Gameplay.OnPowerHistory() - powerList=112
+D 20:47:55.1192377 Gameplay.OnAllOptions() - id=52
+D 20:48:08.4161769 Gameplay.OnPowerHistory() - powerList=33
+D 20:48:08.4339540 Gameplay.OnAllOptions() - id=53
+D 20:48:12.9211483 Gameplay.OnPowerHistory() - powerList=37
+D 20:48:12.9385761 Gameplay.OnAllOptions() - id=54
+D 20:48:15.4404712 Gameplay.OnPowerHistory() - powerList=38
+D 20:48:15.4576048 Gameplay.OnEntityChoices() - id=18
+D 20:48:22.3806202 Gameplay.OnPowerHistory() - powerList=29
+D 20:48:22.3982015 Gameplay.OnEntityChoices() - id=19
+D 20:48:24.6841138 Gameplay.OnPowerHistory() - powerList=23
+D 20:48:24.7002634 Gameplay.OnAllOptions() - id=55
+D 20:48:28.1869281 Gameplay.OnPowerHistory() - powerList=47
+D 20:48:28.2040065 Gameplay.OnEntityChoices() - id=20
+D 20:48:39.5162384 Gameplay.OnPowerHistory() - powerList=25
+D 20:48:39.5322190 Gameplay.OnAllOptions() - id=56
+D 20:48:42.2515598 Gameplay.OnPowerHistory() - powerList=99
+D 20:48:42.2683830 Gameplay.OnAllOptions() - id=57
+D 20:48:45.5214104 Gameplay.OnPowerHistory() - powerList=103
+D 20:48:50.0090433 Gameplay.OnPowerHistory() - powerList=38
+D 20:48:55.2315956 Gameplay.OnPowerHistory() - powerList=112
+D 20:48:55.2481307 Gameplay.OnAllOptions() - id=60
+D 20:49:19.4727296 Gameplay.OnPowerHistory() - powerList=36
+D 20:49:19.4891277 Gameplay.OnEntityChoices() - id=21
+D 20:49:23.9277852 Gameplay.OnPowerHistory() - powerList=50
+D 20:49:23.9448211 Gameplay.OnAllOptions() - id=61
+D 20:49:26.1797596 Gameplay.OnPowerHistory() - powerList=30
+D 20:49:26.2310012 Gameplay.OnEntityChoices() - id=22
+D 20:49:35.3559241 Gameplay.OnPowerHistory() - powerList=41
+D 20:49:35.3731450 Gameplay.OnAllOptions() - id=62
+D 20:49:39.6453048 Gameplay.OnPowerHistory() - powerList=48
+D 20:49:39.7112477 Gameplay.OnAllOptions() - id=63
+D 20:49:40.6614609 Gameplay.OnPowerHistory() - powerList=39
+D 20:49:40.7116221 Gameplay.OnAllOptions() - id=64
+D 20:49:50.5562657 Gameplay.OnPowerHistory() - powerList=85
+D 20:49:50.5723058 Gameplay.OnAllOptions() - id=65
+D 20:49:54.7753552 Gameplay.OnPowerHistory() - powerList=105
+D 20:50:01.6670000 Gameplay.OnPowerHistory() - powerList=42
+D 20:50:08.0226166 Gameplay.OnPowerHistory() - powerList=53
+D 20:50:10.5762098 Gameplay.OnPowerHistory() - powerList=24
+D 20:50:13.7783684 Gameplay.OnPowerHistory() - powerList=67
+D 20:50:18.8845014 Gameplay.OnPowerHistory() - powerList=156
+D 20:50:18.9005374 Gameplay.OnAllOptions() - id=71
+D 20:50:31.7314130 Gameplay.OnPowerHistory() - powerList=45
+D 20:50:31.7476676 Gameplay.OnAllOptions() - id=72
+D 20:50:34.7001163 Gameplay.OnPowerHistory() - powerList=44
+D 20:50:34.7175980 Gameplay.OnAllOptions() - id=73
+D 20:50:41.3070236 Gameplay.OnPowerHistory() - powerList=62
+D 20:50:41.3236353 Gameplay.OnAllOptions() - id=74
+D 20:50:49.4987242 Gameplay.OnPowerHistory() - powerList=93
+D 20:50:49.5161592 Gameplay.OnAllOptions() - id=75
+D 20:50:55.9227393 Gameplay.OnPowerHistory() - powerList=84
+D 20:50:55.9396165 Gameplay.OnAllOptions() - id=76
+D 20:51:01.2948408 Gameplay.OnPowerHistory() - powerList=84
+D 20:51:01.3109541 Gameplay.OnAllOptions() - id=77
+D 20:51:05.3654109 Gameplay.OnPowerHistory() - powerList=133
+D 20:51:05.3817745 Gameplay.OnAllOptions() - id=78
+D 20:51:12.4059622 Gameplay.OnPowerHistory() - powerList=70
+D 20:51:12.4222806 Gameplay.OnAllOptions() - id=79
+D 20:51:16.4271305 Gameplay.OnPowerHistory() - powerList=85
+D 20:51:16.4433107 Gameplay.OnAllOptions() - id=80
+D 20:51:18.0611655 Gameplay.OnPowerHistory() - powerList=106
+D 20:51:18.0776509 Gameplay.OnAllOptions() - id=81
+D 20:51:20.7978921 Gameplay.OnPowerHistory() - powerList=36
+D 20:51:20.8647160 Gameplay.OnAllOptions() - id=82
+D 20:51:21.7154582 Gameplay.OnPowerHistory() - powerList=39
+D 20:51:21.7662382 Gameplay.OnAllOptions() - id=83
+D 20:51:22.7329580 Gameplay.OnPowerHistory() - powerList=40
+D 20:51:22.7667186 Gameplay.OnAllOptions() - id=84
+D 20:51:23.8345640 Gameplay.OnPowerHistory() - powerList=67
+D 20:51:23.8501552 Gameplay.OnAllOptions() - id=85
+D 20:51:32.3427776 Gameplay.OnPowerHistory() - powerList=125
+D 20:51:45.1058977 Gameplay.OnPowerHistory() - powerList=20
+D 20:51:45.1730736 Gameplay.OnEntityChoices() - id=23
+D 20:51:49.0599753 Gameplay.OnPowerHistory() - powerList=20
+D 20:51:52.7144812 Gameplay.OnPowerHistory() - powerList=33
+D 20:51:56.2504994 Gameplay.OnPowerHistory() - powerList=122
+D 20:51:56.2675733 Gameplay.OnAllOptions() - id=89
+D 20:52:02.2247003 Gameplay.OnPowerHistory() - powerList=39
+D 20:52:02.2406379 Gameplay.OnAllOptions() - id=90
+D 20:52:04.1425234 Gameplay.OnPowerHistory() - powerList=66
+D 20:52:04.1589399 Gameplay.OnAllOptions() - id=91
+D 20:52:05.9613234 Gameplay.OnPowerHistory() - powerList=107
+D 20:52:05.9773798 Gameplay.OnEntityChoices() - id=24
+D 20:52:10.3322767 Gameplay.OnPowerHistory() - powerList=52
+D 20:52:10.3498055 Gameplay.OnAllOptions() - id=92
+D 20:52:11.8505539 Gameplay.OnPowerHistory() - powerList=98
+D 20:52:11.8673870 Gameplay.OnAllOptions() - id=93
+D 20:52:18.6070819 Gameplay.OnPowerHistory() - powerList=48
+D 20:52:18.6245088 Gameplay.OnAllOptions() - id=94
+D 20:52:21.4780175 Gameplay.OnPowerHistory() - powerList=79
+D 20:52:36.4927266 LoadingScreen.SetTransitionAudioListener() - AudioListener (UnityEngine.AudioListener)
+D 20:52:36.4927266 LoadingScreen.OnScenePreUnload() - prevMode=GAMEPLAY nextMode=TOURNAMENT m_phase=INVALID
+D 20:52:36.6421683 Gameplay.Unload()
+D 20:52:36.6421683 LoadingScreen.OnSceneUnloaded() - prevMode=GAMEPLAY nextMode=TOURNAMENT m_phase=WAITING_FOR_SCENE_UNLOAD
+D 20:52:36.6421683 LoadingScreen.OnSceneUnloaded() - m_assetLoadEndTimestamp=5250961809992315170
+D 20:52:36.6421683 Gameplay.OnDestroy()
+D 20:52:36.9025323 Box.Awake()
+D 20:52:36.9025323 LoadingScreen.DisableTransitionUnfriendlyStuff() - TheBox(Clone) (UnityEngine.GameObject)
+D 20:52:37.4766962 LoadingScreen.OnSceneLoaded() - prevMode=GAMEPLAY currMode=TOURNAMENT
+D 20:52:37.4766962 LoadingScreen.HackWaitThenStartTransitionEffects() - START
+D 20:52:37.4766962 LoadingScreen.FadeOut()
+D 20:52:38.4947212 LoadingScreen.OnFadeOutComplete()
+D 20:52:38.4947212 LoadingScreen.FinishPreviousScene()
+D 20:52:38.4947212 LoadingScreen.ClearPreviousSceneAssets() - START m_assetLoadStartTimestamp=5250961803924733987 m_assetLoadEndTimestamp=5250961809992315170
+D 20:52:38.4947212 LoadingScreen.ClearPreviousSceneAssets() - END m_assetLoadStartTimestamp=5250961809992315170 m_assetLoadEndTimestamp=0
+D 20:52:38.4947212 LoadingScreen.FadeIn()
+D 20:52:39.4962014 LoadingScreen.OnFadeInComplete()
+D 20:54:19.8153447 LoadingScreen.OnScenePreUnload() - prevMode=TOURNAMENT nextMode=HUB m_phase=INVALID
+D 20:54:20.8165958 LoadingScreen.OnSceneUnloaded() - prevMode=TOURNAMENT nextMode=HUB m_phase=INVALID
+D 20:54:20.9594928 LoadingScreen.OnSceneLoaded() - prevMode=TOURNAMENT currMode=HUB
+D 20:54:20.9594928 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 20:54:21.1499635 LoadingScreen.OnScenePreUnload() - prevMode=HUB nextMode=JOURNAL m_phase=INVALID
+D 20:54:21.4337967 LoadingScreen.OnSceneUnloaded() - prevMode=HUB nextMode=JOURNAL m_phase=INVALID
+D 20:54:21.8342441 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=JOURNAL
+D 20:54:21.8342441 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 20:54:29.4085315 LoadingScreen.OnScenePreUnload() - prevMode=JOURNAL nextMode=HUB m_phase=INVALID
+D 20:54:30.4104952 LoadingScreen.OnSceneUnloaded() - prevMode=JOURNAL nextMode=HUB m_phase=INVALID
+D 20:54:30.5448207 LoadingScreen.OnSceneLoaded() - prevMode=JOURNAL currMode=HUB
+D 20:54:30.5448207 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 20:54:31.8112413 LoadingScreen.OnScenePreUnload() - prevMode=HUB nextMode=DRAFT m_phase=INVALID
+D 20:54:32.0960736 LoadingScreen.OnSceneUnloaded() - prevMode=HUB nextMode=DRAFT m_phase=INVALID
+D 20:54:35.1819036 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=DRAFT
+D 20:54:35.1819036 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 20:54:35.1819036 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=DRAFT
+D 20:54:35.1819036 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 21:13:42.9118905 LoadingScreen.OnScenePreUnload() - prevMode=DRAFT nextMode=HUB m_phase=INVALID
+D 21:13:43.9150553 LoadingScreen.OnSceneUnloaded() - prevMode=DRAFT nextMode=HUB m_phase=INVALID
+D 21:13:44.2341201 LoadingScreen.OnSceneLoaded() - prevMode=DRAFT currMode=HUB
+D 21:13:44.2341201 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 21:13:44.5134649 LoadingScreen.OnScenePreUnload() - prevMode=HUB nextMode=BACON m_phase=INVALID
+D 21:13:44.7975630 LoadingScreen.OnSceneUnloaded() - prevMode=HUB nextMode=BACON m_phase=INVALID
+D 21:13:46.2865840 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=BACON
+D 21:13:46.2865840 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 21:13:53.7735277 LoadingScreen.OnScenePreUnload() - prevMode=BACON nextMode=BACON_COLLECTION m_phase=INVALID
+D 21:13:54.4750952 LoadingScreen.OnSceneUnloaded() - prevMode=BACON nextMode=BACON_COLLECTION m_phase=INVALID
+D 21:13:55.1250866 LoadingScreen.OnSceneLoaded() - prevMode=BACON currMode=BACON_COLLECTION
+D 21:13:55.1250866 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 21:13:59.5957769 LoadingScreen.OnScenePreUnload() - prevMode=BACON_COLLECTION nextMode=BACON m_phase=INVALID
+D 21:14:00.2995974 LoadingScreen.OnSceneUnloaded() - prevMode=BACON_COLLECTION nextMode=BACON m_phase=INVALID
+D 21:14:01.3987259 LoadingScreen.OnSceneLoaded() - prevMode=BACON_COLLECTION currMode=BACON
+D 21:14:01.3987259 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 21:15:01.1928714 LoadingScreen.SetTransitionAudioListener() - AudioListener (UnityEngine.AudioListener)
+D 21:15:01.2095234 LoadingScreen.OnScenePreUnload() - prevMode=BACON nextMode=GAMEPLAY m_phase=INVALID
+D 21:15:01.2095234 LoadingScreen.OnSceneUnloaded() - prevMode=BACON nextMode=GAMEPLAY m_phase=WAITING_FOR_SCENE_UNLOAD
+D 21:15:01.2095234 LoadingScreen.OnSceneUnloaded() - m_assetLoadEndTimestamp=5250961823439483138
+D 21:15:01.2095234 Box.OnDestroy()
+D 21:15:01.2095234 LoadingScreen.SetAssetLoadStartTimestamp() - m_assetLoadStartTimestamp=0
+D 21:15:01.2759466 Gameplay.Awake()
+D 21:15:01.2759466 Gameplay.Start()
+D 21:15:01.5461269 LoadingScreen.DisableTransitionUnfriendlyStuff() - Bacon(Clone) (UnityEngine.GameObject)
+D 21:15:01.6642733 LoadingScreen.DisableTransitionUnfriendlyStuff() - BoardCameras(Clone) (UnityEngine.GameObject)
+D 21:15:01.7003665 LoadingScreen.DisableTransitionUnfriendlyStuff() - BoardStandardGame(Clone) (UnityEngine.GameObject)
+D 21:15:02.5599849 Gameplay.OnPowerHistory() - powerList=44
+D 21:15:02.5599849 MulliganManager.HandleGameStart() - IsPastBeginPhase()=False
+D 21:15:02.5599849 MulliganManager.WaitForHeroesAndStartAnimations()
+D 21:15:02.5599849 MulliganManager.HandleGameStart() - IsMulliganPhase()=False
+D 21:15:02.8108616 LoadingScreen.OnSceneLoaded() - prevMode=BACON currMode=GAMEPLAY
+D 21:15:02.9435820 Gameplay.OnPowerHistory() - powerList=75
+D 21:15:02.9606370 Gameplay.OnEntityChoices() - id=1
+D 21:15:03.5619109 Gameplay.OnPowerHistory() - powerList=16
+D 21:15:03.5788313 Gameplay.OnPowerHistory() - powerList=1
+D 21:15:03.5951643 Gameplay.OnPowerHistory() - powerList=15
+D 21:15:03.6116174 Gameplay.OnPowerHistory() - powerList=1
+D 21:15:06.8150724 LoadingScreen.HackWaitThenStartTransitionEffects() - START
+D 21:15:06.8150724 LoadingScreen.FadeOut()
+D 21:15:07.8330257 LoadingScreen.OnFadeOutComplete()
+D 21:15:07.8330257 LoadingScreen.FinishPreviousScene()
+D 21:15:07.8330257 LoadingScreen.ClearPreviousSceneAssets() - START m_assetLoadStartTimestamp=0 m_assetLoadEndTimestamp=5250961823439483138
+D 21:15:07.8330257 LoadingScreen.ClearPreviousSceneAssets() - END m_assetLoadStartTimestamp=5250961823439483138 m_assetLoadEndTimestamp=0
+D 21:15:07.8330257 LoadingScreen.FadeIn()
+D 21:15:08.8336084 LoadingScreen.OnFadeInComplete()
+D 21:15:10.4183721 Gameplay.OnPowerHistory() - powerList=15
+D 21:15:10.4709348 Gameplay.OnPowerHistory() - powerList=1
+D 21:15:13.4051670 Gameplay.OnPowerHistory() - powerList=15
+D 21:15:13.4650301 Gameplay.OnPowerHistory() - powerList=1
+D 21:15:16.0745455 Gameplay.OnPowerHistory() - powerList=17
+D 21:15:16.1253468 Gameplay.OnPowerHistory() - powerList=1
+D 21:15:24.9675570 Gameplay.OnPowerHistory() - powerList=17
+D 21:15:25.0169661 Gameplay.OnPowerHistory() - powerList=1
+D 21:15:25.4508670 Gameplay.OnPowerHistory() - powerList=78
+D 21:16:12.9824634 Gameplay.OnPowerHistory() - powerList=16
+D 21:16:13.0004869 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.4341161 Gameplay.OnPowerHistory() - powerList=83
+D 21:16:13.4499558 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.4673646 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.4836085 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.4999457 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.5171970 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.5338479 Gameplay.OnPowerHistory() - powerList=2
+D 21:16:13.5497559 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.5672885 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.5838705 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.6004189 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.6171608 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.6337953 Gameplay.OnPowerHistory() - powerList=2
+D 21:16:13.6503342 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.6669599 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.6840903 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.7008450 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.7177953 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.7339949 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.7500002 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.7673700 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.7843060 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.8004857 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.8173935 Gameplay.OnPowerHistory() - powerList=4
+D 21:16:13.8341637 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.8506821 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.8672058 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.8839415 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.9011488 Gameplay.OnPowerHistory() - powerList=36
+D 21:16:13.9171566 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.9343110 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.9506921 Gameplay.OnPowerHistory() - powerList=2
+D 21:16:13.9678152 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:13.9836724 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.0012735 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.0169858 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.0344779 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.0510191 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.0673118 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.0838470 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.1012091 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.1174459 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.1341844 Gameplay.OnPowerHistory() - powerList=2
+D 21:16:14.1509417 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.1673034 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.1843062 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.2014374 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.2172703 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.2343209 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.2513166 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.2677635 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.2846934 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.3004840 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.3180579 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.3343825 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.3506228 Gameplay.OnPowerHistory() - powerList=2
+D 21:16:14.3679776 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.3839736 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.4009764 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.4181419 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.4352895 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.4507640 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.4681189 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.4849183 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.5015737 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.5180264 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.5346819 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.5509403 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.5678426 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.5848904 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.6019751 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.6183730 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.6345501 Gameplay.OnPowerHistory() - powerList=3
+D 21:16:14.6519904 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.6679569 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.6847393 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.7020171 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.7185152 Gameplay.OnPowerHistory() - powerList=2
+D 21:16:14.7347649 Gameplay.OnPowerHistory() - powerList=314
+D 21:16:14.7521066 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.7682173 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.7847778 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.8015342 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.8189888 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.8346256 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.8517886 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.8679549 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.8854724 Gameplay.OnPowerHistory() - powerList=2
+D 21:16:14.9019677 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.9182661 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:14.9350539 Gameplay.OnPowerHistory() - powerList=4
+D 21:16:14.9513181 Gameplay.OnAllOptions() - id=1
+D 21:16:14.9689771 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:29.5333654 Gameplay.OnPowerHistory() - powerList=14
+D 21:16:29.6001008 Gameplay.OnPowerHistory() - powerList=1
+D 21:16:40.9964628 Gameplay.OnPowerHistory() - powerList=65
+D 21:16:41.0624015 Gameplay.OnAllOptions() - id=2
+D 21:16:44.1817707 Gameplay.OnPowerHistory() - powerList=66
+D 21:16:44.2492502 Gameplay.OnAllOptions() - id=3
+D 21:16:45.2335768 Gameplay.OnPowerHistory() - powerList=46
+D 21:16:45.2494710 Gameplay.OnAllOptions() - id=4
+D 21:16:49.3702771 Gameplay.OnPowerHistory() - powerList=63
+D 21:16:49.4035383 Gameplay.OnAllOptions() - id=5
+D 21:17:00.6830280 Gameplay.OnPowerHistory() - powerList=331
+D 21:17:00.8990384 Gameplay.OnPowerHistory() - powerList=134
+D 21:17:01.2005809 Gameplay.OnPowerHistory() - powerList=170
+D 21:17:01.2176117 Gameplay.OnPowerHistory() - powerList=3
+D 21:17:01.2341468 Gameplay.OnPowerHistory() - powerList=434
+D 21:17:01.2501425 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.2670798 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.2840523 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.2996072 Gameplay.OnPowerHistory() - powerList=22
+D 21:17:01.3163514 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.3341084 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.3503826 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.3664128 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.3836328 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.4839465 Gameplay.OnPowerHistory() - powerList=53
+D 21:17:01.5001131 Gameplay.OnPowerHistory() - powerList=2
+D 21:17:01.5166571 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.5339593 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.5502206 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.5669986 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.5842507 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.6009967 Gameplay.OnPowerHistory() - powerList=3
+D 21:17:01.6175340 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.6340483 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.6508436 Gameplay.OnPowerHistory() - powerList=224
+D 21:17:01.6659999 Gameplay.OnPowerHistory() - powerList=14
+D 21:17:01.6839904 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.8009926 Gameplay.OnPowerHistory() - powerList=23
+D 21:17:01.8681639 Gameplay.OnAllOptions() - id=6
+D 21:17:01.9343696 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:01.9845503 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:02.0011434 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:16.9999950 Gameplay.OnPowerHistory() - powerList=12
+D 21:17:17.0669234 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:20.0196372 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:20.8026005 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:27.9778239 Gameplay.OnPowerHistory() - powerList=38
+D 21:17:28.0276752 Gameplay.OnAllOptions() - id=7
+D 21:17:46.8798120 Gameplay.OnPowerHistory() - powerList=423
+D 21:17:47.0811257 Gameplay.OnPowerHistory() - powerList=139
+D 21:17:47.3976775 Gameplay.OnPowerHistory() - powerList=163
+D 21:17:47.4142919 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.4311612 Gameplay.OnPowerHistory() - powerList=3
+D 21:17:47.4475735 Gameplay.OnPowerHistory() - powerList=396
+D 21:17:47.4646313 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.4811921 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.4980011 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.5147655 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.5298460 Gameplay.OnPowerHistory() - powerList=8
+D 21:17:47.5474467 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.5644792 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.5810344 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.5975700 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.6140873 Gameplay.OnPowerHistory() - powerList=2
+D 21:17:47.6810760 Gameplay.OnPowerHistory() - powerList=47
+D 21:17:47.6978481 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.7145497 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.7308104 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.7478222 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.7645638 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.7812650 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.7978545 Gameplay.OnPowerHistory() - powerList=2
+D 21:17:47.8142627 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.8316020 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.8476818 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.8646796 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.8810151 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.8978835 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.9140215 Gameplay.OnPowerHistory() - powerList=2
+D 21:17:47.9307415 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.9477045 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.9646916 Gameplay.OnPowerHistory() - powerList=3
+D 21:17:47.9818139 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:47.9986066 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:48.0151493 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:48.0322950 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:48.0487230 Gameplay.OnPowerHistory() - powerList=272
+D 21:17:48.0652599 Gameplay.OnPowerHistory() - powerList=22
+D 21:17:48.0819214 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:48.0975072 Gameplay.OnPowerHistory() - powerList=22
+D 21:17:48.1147020 Gameplay.OnAllOptions() - id=8
+D 21:17:48.1321948 Gameplay.OnPowerHistory() - powerList=1
+D 21:17:48.3649979 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:05.3161072 Gameplay.OnPowerHistory() - powerList=12
+D 21:18:05.3653228 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:15.5938897 Gameplay.OnPowerHistory() - powerList=69
+D 21:18:15.6265143 Gameplay.OnAllOptions() - id=9
+D 21:18:33.2287534 Gameplay.OnPowerHistory() - powerList=6
+D 21:18:33.2935319 Gameplay.OnAllOptions() - id=10
+D 21:18:36.1154254 Gameplay.OnPowerHistory() - powerList=68
+D 21:18:36.1484773 Gameplay.OnAllOptions() - id=11
+D 21:18:37.6322482 Gameplay.OnPowerHistory() - powerList=43
+D 21:18:37.6495464 Gameplay.OnAllOptions() - id=12
+D 21:18:38.9006650 Gameplay.OnPowerHistory() - powerList=73
+D 21:18:38.9510537 Gameplay.OnAllOptions() - id=13
+D 21:18:41.2031783 Gameplay.OnPowerHistory() - powerList=68
+D 21:18:41.2198709 Gameplay.OnAllOptions() - id=14
+D 21:18:46.9767873 Gameplay.OnPowerHistory() - powerList=11
+D 21:18:47.0263253 Gameplay.OnAllOptions() - id=15
+D 21:18:47.9601748 Gameplay.OnPowerHistory() - powerList=10
+D 21:18:48.0266941 Gameplay.OnAllOptions() - id=16
+D 21:18:51.0644168 Gameplay.OnPowerHistory() - powerList=418
+D 21:18:51.2629059 Gameplay.OnPowerHistory() - powerList=190
+D 21:18:51.6306233 Gameplay.OnPowerHistory() - powerList=558
+D 21:18:51.6468292 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:51.6638832 Gameplay.OnPowerHistory() - powerList=3
+D 21:18:51.6806675 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:51.6973601 Gameplay.OnPowerHistory() - powerList=510
+D 21:18:51.7138835 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:51.7298247 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:51.7473110 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:51.7628406 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:51.7803850 Gameplay.OnPowerHistory() - powerList=21
+D 21:18:51.7963775 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:51.8137001 Gameplay.OnPowerHistory() - powerList=2
+D 21:18:51.8297291 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:51.9299936 Gameplay.OnPowerHistory() - powerList=55
+D 21:18:51.9465507 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:51.9639009 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:51.9803050 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:51.9970165 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:52.0136722 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:52.0302106 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:52.0468524 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:52.0633880 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:52.0805489 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:52.0969056 Gameplay.OnPowerHistory() - powerList=3
+D 21:18:52.1133746 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:52.1303909 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:52.1479812 Gameplay.OnPowerHistory() - powerList=294
+D 21:18:52.1642634 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:52.1812812 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:52.1975767 Gameplay.OnPowerHistory() - powerList=12
+D 21:18:52.2131521 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:52.2635805 Gameplay.OnPowerHistory() - powerList=22
+D 21:18:52.3144217 Gameplay.OnAllOptions() - id=17
+D 21:18:52.3803707 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:52.4313233 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:52.5975440 Gameplay.OnPowerHistory() - powerList=1
+D 21:18:52.7001927 Gameplay.OnPowerHistory() - powerList=1
+D 21:19:08.4636659 Gameplay.OnPowerHistory() - powerList=1
+D 21:19:12.5513533 Gameplay.OnPowerHistory() - powerList=12
+D 21:19:12.6015030 Gameplay.OnPowerHistory() - powerList=1
+D 21:19:16.1391603 Gameplay.OnPowerHistory() - powerList=2
+D 21:19:16.2056926 Gameplay.OnPowerHistory() - powerList=1
+D 21:19:16.2227120 Gameplay.OnPowerHistory() - powerList=1
+D 21:19:16.2391903 Gameplay.OnPowerHistory() - powerList=1
+D 21:19:16.2559082 Gameplay.OnPowerHistory() - powerList=1
+D 21:19:16.2726855 Gameplay.OnPowerHistory() - powerList=1
+D 21:19:16.2894489 Gameplay.OnPowerHistory() - powerList=1
+D 21:19:25.2147560 Gameplay.OnPowerHistory() - powerList=1
+D 21:19:25.2816894 Gameplay.OnPowerHistory() - powerList=1
+D 21:19:25.2984155 Gameplay.OnPowerHistory() - powerList=1
+D 21:19:25.3153634 Gameplay.OnPowerHistory() - powerList=1
+D 21:19:25.3314569 Gameplay.OnPowerHistory() - powerList=1
+D 21:19:25.3486414 Gameplay.OnPowerHistory() - powerList=1
+D 21:19:28.4019558 Gameplay.OnPowerHistory() - powerList=13
+D 21:19:28.4347801 Gameplay.OnAllOptions() - id=18
+D 21:19:29.5021665 Gameplay.OnPowerHistory() - powerList=64
+D 21:19:29.5529360 Gameplay.OnAllOptions() - id=19
+D 21:19:38.3786776 Gameplay.OnPowerHistory() - powerList=27
+D 21:19:38.4283647 Gameplay.OnAllOptions() - id=20
+D 21:19:41.2640167 Gameplay.OnPowerHistory() - powerList=58
+D 21:19:41.2818343 Gameplay.OnAllOptions() - id=21
+D 21:19:45.0344651 Gameplay.OnPowerHistory() - powerList=69
+D 21:19:45.1020976 Gameplay.OnAllOptions() - id=22
+D 21:19:46.2361242 Gameplay.OnPowerHistory() - powerList=42
+D 21:19:46.3035996 Gameplay.OnAllOptions() - id=23
+D 21:19:48.8226109 Gameplay.OnPowerHistory() - powerList=54
+D 21:19:48.8900094 Gameplay.OnAllOptions() - id=24
+D 21:19:54.0115153 Gameplay.OnPowerHistory() - powerList=47
+D 21:19:54.0612272 Gameplay.OnAllOptions() - id=25
+D 21:19:56.2971197 Gameplay.OnPowerHistory() - powerList=13
+D 21:19:56.3635398 Gameplay.OnAllOptions() - id=26
+D 21:19:59.6021876 Gameplay.OnPowerHistory() - powerList=8
+D 21:19:59.6509431 Gameplay.OnAllOptions() - id=27
+D 21:20:11.9799207 Gameplay.OnPowerHistory() - powerList=402
+D 21:20:12.1801155 Gameplay.OnPowerHistory() - powerList=158
+D 21:20:12.5968633 Gameplay.OnPowerHistory() - powerList=458
+D 21:20:12.6123712 Gameplay.OnPowerHistory() - powerList=1
+D 21:20:12.6307672 Gameplay.OnPowerHistory() - powerList=620
+D 21:20:12.6472762 Gameplay.OnPowerHistory() - powerList=1
+D 21:20:12.6636681 Gameplay.OnPowerHistory() - powerList=1
+D 21:20:12.6810887 Gameplay.OnPowerHistory() - powerList=1
+D 21:20:12.6974516 Gameplay.OnPowerHistory() - powerList=11
+D 21:20:12.7138583 Gameplay.OnPowerHistory() - powerList=2
+D 21:20:12.7304532 Gameplay.OnPowerHistory() - powerList=1
+D 21:20:12.8974088 Gameplay.OnPowerHistory() - powerList=60
+D 21:20:12.9144444 Gameplay.OnPowerHistory() - powerList=3
+D 21:20:12.9309629 Gameplay.OnPowerHistory() - powerList=273
+D 21:20:13.0306869 Gameplay.OnPowerHistory() - powerList=12
+D 21:20:13.0796655 Gameplay.OnPowerHistory() - powerList=1
+D 21:20:13.2128602 Gameplay.OnPowerHistory() - powerList=22
+D 21:20:13.2810596 Gameplay.OnAllOptions() - id=28
+D 21:20:13.3477419 Gameplay.OnPowerHistory() - powerList=1
+D 21:20:13.3642580 Gameplay.OnPowerHistory() - powerList=1
+D 21:20:13.4311032 Gameplay.OnPowerHistory() - powerList=1
+D 21:20:35.2373120 Gameplay.OnPowerHistory() - powerList=12
+D 21:20:35.2870895 Gameplay.OnPowerHistory() - powerList=1
+D 21:20:36.7220495 Gameplay.OnPowerHistory() - powerList=76
+D 21:20:36.7881384 Gameplay.OnAllOptions() - id=29
+D 21:20:38.4235601 Gameplay.OnPowerHistory() - powerList=1
+D 21:20:40.0258042 Gameplay.OnPowerHistory() - powerList=34
+D 21:20:40.0752278 Gameplay.OnAllOptions() - id=30
+D 21:20:41.5272835 Gameplay.OnPowerHistory() - powerList=46
+D 21:20:41.5431326 Gameplay.OnAllOptions() - id=31
+D 21:20:46.2985572 Gameplay.OnPowerHistory() - powerList=48
+D 21:20:46.3483172 Gameplay.OnAllOptions() - id=32
+D 21:20:47.3995049 Gameplay.OnPowerHistory() - powerList=64
+D 21:20:47.4497188 Gameplay.OnAllOptions() - id=33
+D 21:20:51.8200537 Gameplay.OnPowerHistory() - powerList=44
+D 21:20:51.8376293 Gameplay.OnAllOptions() - id=34
+D 21:21:47.7274224 Gameplay.OnPowerHistory() - powerList=434
+D 21:21:47.9608866 Gameplay.OnPowerHistory() - powerList=153
+D 21:21:48.4279764 Gameplay.OnPowerHistory() - powerList=102
+D 21:21:48.4455553 Gameplay.OnPowerHistory() - powerList=1
+D 21:21:48.4615948 Gameplay.OnPowerHistory() - powerList=592
+D 21:21:48.4790642 Gameplay.OnPowerHistory() - powerList=1
+D 21:21:48.4957311 Gameplay.OnPowerHistory() - powerList=1
+D 21:21:48.5122552 Gameplay.OnPowerHistory() - powerList=7
+D 21:21:49.9294265 Gameplay.OnPowerHistory() - powerList=50
+D 21:21:49.9472909 Gameplay.OnPowerHistory() - powerList=1
+D 21:21:49.9637797 Gameplay.OnPowerHistory() - powerList=1
+D 21:21:49.9797782 Gameplay.OnPowerHistory() - powerList=1
+D 21:21:49.9975952 Gameplay.OnPowerHistory() - powerList=3
+D 21:21:50.0140233 Gameplay.OnPowerHistory() - powerList=255
+D 21:21:50.0307874 Gameplay.OnEntityChoices() - id=2
+D 21:21:50.5305006 Gameplay.OnPowerHistory() - powerList=1
+D 21:21:50.7303998 Gameplay.OnPowerHistory() - powerList=1
+D 21:21:50.9642397 Gameplay.OnPowerHistory() - powerList=1
+D 21:21:51.6990665 Gameplay.OnPowerHistory() - powerList=1
+D 21:21:51.7659005 Gameplay.OnPowerHistory() - powerList=1
+D 21:22:13.8209408 Gameplay.OnPowerHistory() - powerList=127
+D 21:22:13.8389871 Gameplay.OnAllOptions() - id=35
+D 21:22:14.3392780 Gameplay.OnPowerHistory() - powerList=1
+D 21:22:14.3882255 Gameplay.OnPowerHistory() - powerList=1
+D 21:22:14.4557674 Gameplay.OnPowerHistory() - powerList=16
+D 21:22:14.4723805 Gameplay.OnPowerHistory() - powerList=1
+D 21:22:16.5259742 Gameplay.OnPowerHistory() - powerList=12
+D 21:22:16.5906667 Gameplay.OnPowerHistory() - powerList=1
+D 21:22:19.6279724 Gameplay.OnPowerHistory() - powerList=1
+D 21:22:29.6370480 Gameplay.OnPowerHistory() - powerList=1
+D 21:22:29.6881676 Gameplay.OnPowerHistory() - powerList=1
+D 21:22:33.9253316 Gameplay.OnPowerHistory() - powerList=1
+D 21:22:37.1118683 Gameplay.OnPowerHistory() - powerList=81
+D 21:22:37.1783322 Gameplay.OnAllOptions() - id=36
+D 21:22:39.9984746 Gameplay.OnPowerHistory() - powerList=75
+D 21:22:40.0155205 Gameplay.OnAllOptions() - id=37
+D 21:22:43.2356640 Gameplay.OnPowerHistory() - powerList=332
+D 21:22:43.2542133 Gameplay.OnAllOptions() - id=38
+D 21:22:54.5979596 Gameplay.OnPowerHistory() - powerList=55
+D 21:22:54.6636173 Gameplay.OnAllOptions() - id=39
+D 21:22:57.4836849 Gameplay.OnPowerHistory() - powerList=32
+D 21:22:57.5338599 Gameplay.OnAllOptions() - id=40
+D 21:23:09.9293677 Gameplay.OnPowerHistory() - powerList=65
+D 21:23:09.9965833 Gameplay.OnAllOptions() - id=41
+D 21:23:16.4196533 Gameplay.OnPowerHistory() - powerList=49
+D 21:23:16.4361632 Gameplay.OnAllOptions() - id=42
+D 21:23:28.6652083 Gameplay.OnPowerHistory() - powerList=72
+D 21:23:28.7197815 Gameplay.OnAllOptions() - id=43
+D 21:23:31.8512476 Gameplay.OnPowerHistory() - powerList=72
+D 21:23:31.9022511 Gameplay.OnAllOptions() - id=44
+D 21:23:39.9436171 Gameplay.OnPowerHistory() - powerList=18
+D 21:23:39.9939610 Gameplay.OnAllOptions() - id=45
+D 21:23:48.8025089 Gameplay.OnPowerHistory() - powerList=1
+D 21:23:48.8691948 Gameplay.OnPowerHistory() - powerList=1
+D 21:23:48.8861511 Gameplay.OnPowerHistory() - powerList=1
+D 21:23:49.2702757 Gameplay.OnPowerHistory() - powerList=616
+D 21:23:49.5204152 Gameplay.OnPowerHistory() - powerList=287
+D 21:23:49.9705993 Gameplay.OnPowerHistory() - powerList=1299
+D 21:23:49.9884360 Gameplay.OnPowerHistory() - powerList=1107
+D 21:23:50.0042568 Gameplay.OnPowerHistory() - powerList=1
+D 21:23:50.0209400 Gameplay.OnPowerHistory() - powerList=1
+D 21:23:50.0375484 Gameplay.OnPowerHistory() - powerList=1
+D 21:23:50.0707124 Gameplay.OnPowerHistory() - powerList=16
+D 21:23:50.3543455 Gameplay.OnPowerHistory() - powerList=60
+D 21:23:50.3708562 Gameplay.OnPowerHistory() - powerList=3
+D 21:23:50.3873535 Gameplay.OnPowerHistory() - powerList=294
+D 21:23:50.4705989 Gameplay.OnPowerHistory() - powerList=14
+D 21:23:50.5212397 Gameplay.OnPowerHistory() - powerList=1
+D 21:23:50.6711409 Gameplay.OnPowerHistory() - powerList=23
+D 21:23:50.7208692 Gameplay.OnAllOptions() - id=46
+D 21:23:50.7879423 Gameplay.OnPowerHistory() - powerList=1
+D 21:23:50.8721066 Gameplay.OnPowerHistory() - powerList=1
+D 21:23:51.4050956 Gameplay.OnPowerHistory() - powerList=1
+D 21:23:51.7228017 Gameplay.OnPowerHistory() - powerList=1
+D 21:23:53.0730778 Gameplay.OnPowerHistory() - powerList=1
+D 21:23:53.1404831 Gameplay.OnPowerHistory() - powerList=1
+D 21:24:20.7023238 Gameplay.OnPowerHistory() - powerList=12
+D 21:24:20.7514810 Gameplay.OnPowerHistory() - powerList=1
+D 21:24:24.9733439 Gameplay.OnPowerHistory() - powerList=76
+D 21:24:25.0240454 Gameplay.OnAllOptions() - id=47
+D 21:24:27.2586510 Gameplay.OnPowerHistory() - powerList=35
+D 21:24:27.3083313 Gameplay.OnAllOptions() - id=48
+D 21:24:29.0769565 Gameplay.OnPowerHistory() - powerList=388
+D 21:24:29.0982787 Gameplay.OnAllOptions() - id=49
+D 21:24:34.7669601 Gameplay.OnPowerHistory() - powerList=13
+D 21:24:34.8336268 Gameplay.OnAllOptions() - id=50
+D 21:24:37.1522410 Gameplay.OnPowerHistory() - powerList=32
+D 21:24:37.2188152 Gameplay.OnAllOptions() - id=51
+D 21:24:56.1890545 Gameplay.OnPowerHistory() - powerList=64
+D 21:24:56.2559217 Gameplay.OnAllOptions() - id=52
+D 21:25:00.1097086 Gameplay.OnPowerHistory() - powerList=48
+D 21:25:00.1264654 Gameplay.OnAllOptions() - id=53
+D 21:25:09.7360794 Gameplay.OnPowerHistory() - powerList=9
+D 21:25:09.8033008 Gameplay.OnAllOptions() - id=54
+D 21:25:13.0230737 Gameplay.OnPowerHistory() - powerList=29
+D 21:25:13.0898771 Gameplay.OnAllOptions() - id=55
+D 21:25:17.4102549 Gameplay.OnPowerHistory() - powerList=30
+D 21:25:17.4444668 Gameplay.OnAllOptions() - id=56
+D 21:25:20.4136190 Gameplay.OnPowerHistory() - powerList=51
+D 21:25:20.4638226 Gameplay.OnAllOptions() - id=57
+D 21:25:25.8529066 Gameplay.OnPowerHistory() - powerList=45
+D 21:25:25.8693383 Gameplay.OnAllOptions() - id=58
+D 21:25:35.0790827 Gameplay.OnPowerHistory() - powerList=159
+D 21:25:35.0959277 Gameplay.OnAllOptions() - id=59
+D 21:25:41.9199664 Gameplay.OnPowerHistory() - powerList=769
+D 21:25:42.1527042 Gameplay.OnPowerHistory() - powerList=290
+D 21:25:42.8361852 Gameplay.OnPowerHistory() - powerList=1918
+D 21:25:42.8559306 Gameplay.OnPowerHistory() - powerList=1445
+D 21:25:42.8704151 Gameplay.OnPowerHistory() - powerList=1
+D 21:25:42.8869923 Gameplay.OnPowerHistory() - powerList=1
+D 21:25:42.9381137 Gameplay.OnPowerHistory() - powerList=34
+D 21:25:42.9540793 Gameplay.OnPowerHistory() - powerList=1
+D 21:25:43.6382166 Gameplay.OnPowerHistory() - powerList=59
+D 21:25:43.6547213 Gameplay.OnPowerHistory() - powerList=1
+D 21:25:43.6713787 Gameplay.OnPowerHistory() - powerList=1
+D 21:25:43.6884027 Gameplay.OnPowerHistory() - powerList=3
+D 21:25:43.7048483 Gameplay.OnPowerHistory() - powerList=355
+D 21:25:43.7721033 Gameplay.OnPowerHistory() - powerList=16
+D 21:25:43.8374749 Gameplay.OnPowerHistory() - powerList=1
+D 21:25:44.0047890 Gameplay.OnPowerHistory() - powerList=24
+D 21:25:44.0208870 Gameplay.OnAllOptions() - id=60
+D 21:25:44.2385510 Gameplay.OnPowerHistory() - powerList=1
+D 21:25:44.3547842 Gameplay.OnPowerHistory() - powerList=1
+D 21:25:44.4053033 Gameplay.OnPowerHistory() - powerList=1
+D 21:26:22.1103905 Gameplay.OnPowerHistory() - powerList=81
+D 21:26:22.1436117 Gameplay.OnAllOptions() - id=61
+D 21:26:25.8482088 Gameplay.OnPowerHistory() - powerList=445
+D 21:26:25.8772646 Gameplay.OnAllOptions() - id=62
+D 21:26:38.7611857 Gameplay.OnPowerHistory() - powerList=520
+D 21:26:38.7981666 Gameplay.OnAllOptions() - id=63
+D 21:26:48.1209740 Gameplay.OnPowerHistory() - powerList=70
+D 21:26:48.1876422 Gameplay.OnAllOptions() - id=64
+D 21:26:49.9397336 Gameplay.OnPowerHistory() - powerList=435
+D 21:26:49.9654892 Gameplay.OnAllOptions() - id=65
+D 21:27:01.2338952 Gameplay.OnPowerHistory() - powerList=479
+D 21:27:01.2646357 Gameplay.OnAllOptions() - id=66
+D 21:27:06.5062385 Gameplay.OnPowerHistory() - powerList=74
+D 21:27:06.5719791 Gameplay.OnAllOptions() - id=67
+D 21:27:09.3584634 Gameplay.OnPowerHistory() - powerList=47
+D 21:27:09.3758215 Gameplay.OnAllOptions() - id=68
+D 21:27:15.4989734 Gameplay.OnPowerHistory() - powerList=29
+D 21:27:15.5160093 Gameplay.OnAllOptions() - id=69
+D 21:27:18.9346694 Gameplay.OnPowerHistory() - powerList=44
+D 21:27:18.9516934 Gameplay.OnAllOptions() - id=70
+D 21:27:26.7596598 Gameplay.OnPowerHistory() - powerList=1
+D 21:27:31.0489826 Gameplay.OnPowerHistory() - powerList=45
+D 21:27:31.0984556 Gameplay.OnAllOptions() - id=71
+D 21:27:36.1870299 Gameplay.OnPowerHistory() - powerList=47
+D 21:27:36.2038619 Gameplay.OnAllOptions() - id=72
+D 21:27:37.8383696 Gameplay.OnPowerHistory() - powerList=29
+D 21:27:37.8894722 Gameplay.OnAllOptions() - id=73
+D 21:27:40.7441304 Gameplay.OnPowerHistory() - powerList=44
+D 21:27:40.7591722 Gameplay.OnAllOptions() - id=74
+D 21:27:44.9124527 Gameplay.OnPowerHistory() - powerList=66
+D 21:27:44.9630235 Gameplay.OnAllOptions() - id=75
+D 21:27:46.4309031 Gameplay.OnPowerHistory() - powerList=411
+D 21:27:46.4565969 Gameplay.OnAllOptions() - id=76
+D 21:27:47.6322110 Gameplay.OnPowerHistory() - powerList=28
+D 21:27:47.7004510 Gameplay.OnAllOptions() - id=77
+D 21:27:47.9325412 Gameplay.OnPowerHistory() - powerList=12
+D 21:27:47.9657726 Gameplay.OnPowerHistory() - powerList=1
+D 21:27:48.4665810 Gameplay.OnPowerHistory() - powerList=870
+D 21:27:48.7332874 Gameplay.OnPowerHistory() - powerList=290
+D 21:27:49.3329921 Gameplay.OnPowerHistory() - powerList=1766
+D 21:27:49.3501078 Gameplay.OnPowerHistory() - powerList=1626
+D 21:27:49.3670178 Gameplay.OnPowerHistory() - powerList=1
+D 21:27:49.3839466 Gameplay.OnPowerHistory() - powerList=1
+D 21:27:49.3999873 Gameplay.OnPowerHistory() - powerList=1
+D 21:27:49.4340642 Gameplay.OnPowerHistory() - powerList=26
+D 21:27:49.4496810 Gameplay.OnPowerHistory() - powerList=1
+D 21:27:49.4662977 Gameplay.OnPowerHistory() - powerList=1
+D 21:27:49.4833414 Gameplay.OnPowerHistory() - powerList=1
+D 21:27:49.9845675 Gameplay.OnPowerHistory() - powerList=64
+D 21:27:50.0011011 Gameplay.OnPowerHistory() - powerList=1
+D 21:27:50.0181432 Gameplay.OnPowerHistory() - powerList=1
+D 21:27:50.0345046 Gameplay.OnPowerHistory() - powerList=1
+D 21:27:50.0510756 Gameplay.OnPowerHistory() - powerList=1
+D 21:27:50.0689034 Gameplay.OnPowerHistory() - powerList=1
+D 21:27:50.0865062 Gameplay.OnPowerHistory() - powerList=1
+D 21:27:50.1030804 Gameplay.OnPowerHistory() - powerList=3
+D 21:27:50.1200126 Gameplay.OnPowerHistory() - powerList=202
+D 21:27:50.1367272 Gameplay.OnEntityChoices() - id=3
+D 21:27:50.1684168 Gameplay.OnPowerHistory() - powerList=1
+D 21:27:50.5180722 Gameplay.OnPowerHistory() - powerList=1
+D 21:28:41.6371371 Gameplay.OnPowerHistory() - powerList=1
+D 21:28:41.6871819 Gameplay.OnPowerHistory() - powerList=1
+D 21:28:41.7038236 Gameplay.OnPowerHistory() - powerList=1
+D 21:29:05.6122512 Gameplay.OnPowerHistory() - powerList=196
+D 21:29:05.6290114 Gameplay.OnEntityChoices() - id=4
+D 21:29:10.8849198 Gameplay.OnPowerHistory() - powerList=71
+D 21:29:10.9504835 Gameplay.OnAllOptions() - id=78
+D 21:29:24.3315949 Gameplay.OnPowerHistory() - powerList=20
+D 21:29:24.3986035 Gameplay.OnAllOptions() - id=79
+D 21:29:25.7330998 Gameplay.OnPowerHistory() - powerList=68
+D 21:29:25.7995739 Gameplay.OnAllOptions() - id=80
+D 21:29:28.2523644 Gameplay.OnPowerHistory() - powerList=64
+D 21:29:28.3021321 Gameplay.OnAllOptions() - id=81
+D 21:29:52.9281621 Gameplay.OnPowerHistory() - powerList=32
+D 21:29:52.9946913 Gameplay.OnAllOptions() - id=82
+D 21:29:55.7479256 Gameplay.OnPowerHistory() - powerList=64
+D 21:29:55.7634526 Gameplay.OnAllOptions() - id=83
+D 21:30:01.4025935 Gameplay.OnPowerHistory() - powerList=27
+D 21:30:01.4698232 Gameplay.OnAllOptions() - id=84
+D 21:30:04.7389360 Gameplay.OnPowerHistory() - powerList=66
+D 21:30:04.7561808 Gameplay.OnAllOptions() - id=85
+D 21:30:06.1411220 Gameplay.OnPowerHistory() - powerList=29
+D 21:30:06.1753628 Gameplay.OnAllOptions() - id=86
+D 21:30:10.0288904 Gameplay.OnPowerHistory() - powerList=43
+D 21:30:10.0965470 Gameplay.OnAllOptions() - id=87
+D 21:30:11.8304093 Gameplay.OnPowerHistory() - powerList=43
+D 21:30:11.8477061 Gameplay.OnAllOptions() - id=88
+D 21:30:17.6366683 Gameplay.OnPowerHistory() - powerList=424
+D 21:30:17.6617697 Gameplay.OnAllOptions() - id=89
+D 21:30:20.2396504 Gameplay.OnPowerHistory() - powerList=70
+D 21:30:20.2901603 Gameplay.OnAllOptions() - id=90
+D 21:30:23.1423078 Gameplay.OnPowerHistory() - powerList=874
+D 21:30:23.4416059 Gameplay.OnPowerHistory() - powerList=417
+D 21:30:24.0428413 Gameplay.OnPowerHistory() - powerList=4078
+D 21:30:24.1596341 Gameplay.OnPowerHistory() - powerList=25
+D 21:30:24.1755890 Gameplay.OnPowerHistory() - powerList=2
+D 21:30:24.1926641 Gameplay.OnPowerHistory() - powerList=1
+D 21:30:24.2092296 Gameplay.OnPowerHistory() - powerList=1
+D 21:30:24.2259155 Gameplay.OnPowerHistory() - powerList=1
+D 21:30:24.4762261 Gameplay.OnPowerHistory() - powerList=67
+D 21:30:24.4937639 Gameplay.OnPowerHistory() - powerList=3
+D 21:30:24.5113115 Gameplay.OnPowerHistory() - powerList=309
+D 21:30:24.8604601 Gameplay.OnPowerHistory() - powerList=22
+D 21:30:24.8769931 Gameplay.OnAllOptions() - id=91
+D 21:30:25.1259656 Gameplay.OnPowerHistory() - powerList=1
+D 21:31:12.8438121 Gameplay.OnPowerHistory() - powerList=77
+D 21:31:12.8770442 Gameplay.OnAllOptions() - id=92
+D 21:31:15.5293984 Gameplay.OnPowerHistory() - powerList=258
+D 21:31:15.5484943 Gameplay.OnAllOptions() - id=93
+D 21:31:19.9175307 Gameplay.OnPowerHistory() - powerList=69
+D 21:31:19.9844761 Gameplay.OnAllOptions() - id=94
+D 21:31:21.8183707 Gameplay.OnPowerHistory() - powerList=63
+D 21:31:21.8690054 Gameplay.OnAllOptions() - id=95
+D 21:31:24.8222577 Gameplay.OnPowerHistory() - powerList=130
+D 21:31:24.8384259 Gameplay.OnAllOptions() - id=96
+D 21:31:29.2436023 Gameplay.OnPowerHistory() - powerList=451
+D 21:31:29.2688443 Gameplay.OnAllOptions() - id=97
+D 21:31:41.2061214 Gameplay.OnPowerHistory() - powerList=76
+D 21:31:41.2230445 Gameplay.OnAllOptions() - id=98
+D 21:31:44.0415547 Gameplay.OnPowerHistory() - powerList=47
+D 21:31:44.0590402 Gameplay.OnAllOptions() - id=99
+D 21:31:46.0439217 Gameplay.OnPowerHistory() - powerList=85
+D 21:31:46.0605074 Gameplay.OnAllOptions() - id=100
+D 21:31:48.4456819 Gameplay.OnPowerHistory() - powerList=48
+D 21:31:48.4635993 Gameplay.OnEntityChoices() - id=5
+D 21:31:50.7827530 Gameplay.OnPowerHistory() - powerList=41
+D 21:31:50.7995930 Gameplay.OnAllOptions() - id=101
+D 21:31:54.6853373 Gameplay.OnPowerHistory() - powerList=221
+D 21:31:54.7042766 Gameplay.OnAllOptions() - id=102
+D 21:31:57.5236506 Gameplay.OnPowerHistory() - powerList=105
+D 21:31:57.5395111 Gameplay.OnAllOptions() - id=103
+D 21:32:01.6104015 Gameplay.OnPowerHistory() - powerList=68
+D 21:32:01.6768718 Gameplay.OnAllOptions() - id=104
+D 21:32:05.1133551 Gameplay.OnPowerHistory() - powerList=31
+D 21:32:05.1646061 Gameplay.OnAllOptions() - id=105
+D 21:32:08.9166633 Gameplay.OnPowerHistory() - powerList=64
+D 21:32:08.9841618 Gameplay.OnAllOptions() - id=106
+D 21:32:10.2186964 Gameplay.OnPowerHistory() - powerList=31
+D 21:32:10.2686280 Gameplay.OnAllOptions() - id=107
+D 21:32:17.6096949 Gameplay.OnPowerHistory() - powerList=64
+D 21:32:17.6593045 Gameplay.OnAllOptions() - id=108
+D 21:32:31.4072050 Gameplay.OnPowerHistory() - powerList=30
+D 21:32:31.4741447 Gameplay.OnAllOptions() - id=109
+D 21:32:32.4241789 Gameplay.OnPowerHistory() - powerList=47
+D 21:32:32.4421079 Gameplay.OnAllOptions() - id=110
+D 21:32:33.6432241 Gameplay.OnPowerHistory() - powerList=49
+D 21:32:33.6597029 Gameplay.OnAllOptions() - id=111
+D 21:32:34.9105114 Gameplay.OnPowerHistory() - powerList=112
+D 21:32:34.9777630 Gameplay.OnEntityChoices() - id=6
+D 21:32:39.2152592 Gameplay.OnPowerHistory() - powerList=39
+D 21:32:39.2318620 Gameplay.OnAllOptions() - id=112
+D 21:32:42.6190109 Gameplay.OnPowerHistory() - powerList=65
+D 21:32:42.6852184 Gameplay.OnAllOptions() - id=113
+D 21:32:45.6220528 Gameplay.OnPowerHistory() - powerList=71
+D 21:32:45.6387110 Gameplay.OnAllOptions() - id=114
+D 21:32:46.5568743 Gameplay.OnPowerHistory() - powerList=1440
+D 21:32:46.8900810 Gameplay.OnPowerHistory() - powerList=529
+D 21:32:47.8920681 Gameplay.OnPowerHistory() - powerList=4109
+D 21:32:47.9227716 Gameplay.OnPowerHistory() - powerList=1
+D 21:32:47.9253670 Gameplay.OnPowerHistory() - powerList=1
+D 21:32:48.0412138 Gameplay.OnPowerHistory() - powerList=108
+D 21:32:48.0569210 Gameplay.OnPowerHistory() - powerList=1
+D 21:32:48.0747375 Gameplay.OnPowerHistory() - powerList=1
+D 21:32:48.4592529 Gameplay.OnPowerHistory() - powerList=62
+D 21:32:48.4749711 Gameplay.OnPowerHistory() - powerList=3
+D 21:32:48.4914946 Gameplay.OnPowerHistory() - powerList=493
+D 21:32:48.5077716 Gameplay.OnEntityChoices() - id=7
+D 21:32:49.1423907 Gameplay.OnPowerHistory() - powerList=1
+D 21:32:49.6762640 Gameplay.OnPowerHistory() - powerList=1
+D 21:33:43.6151604 Gameplay.OnPowerHistory() - powerList=80
+D 21:33:43.6318056 Gameplay.OnAllOptions() - id=115
+D 21:33:46.0510742 Gameplay.OnPowerHistory() - powerList=361
+D 21:33:46.0688543 Gameplay.OnAllOptions() - id=116
+D 21:33:54.0752112 Gameplay.OnPowerHistory() - powerList=82
+D 21:33:54.0928888 Gameplay.OnAllOptions() - id=117
+D 21:33:56.4453003 Gameplay.OnPowerHistory() - powerList=190
+D 21:33:56.4623570 Gameplay.OnAllOptions() - id=118
+D 21:33:59.8818140 Gameplay.OnPowerHistory() - powerList=47
+D 21:33:59.8984974 Gameplay.OnEntityChoices() - id=8
+D 21:34:03.7855731 Gameplay.OnPowerHistory() - powerList=41
+D 21:34:03.8021429 Gameplay.OnAllOptions() - id=119
+D 21:34:10.6260688 Gameplay.OnPowerHistory() - powerList=109
+D 21:34:10.6421015 Gameplay.OnEntityChoices() - id=9
+D 21:34:20.4694152 Gameplay.OnPowerHistory() - powerList=40
+D 21:34:20.4871327 Gameplay.OnAllOptions() - id=120
+D 21:34:24.1907390 Gameplay.OnPowerHistory() - powerList=48
+D 21:34:24.2070251 Gameplay.OnAllOptions() - id=121
+D 21:34:25.9748256 Gameplay.OnPowerHistory() - powerList=31
+D 21:34:26.0253737 Gameplay.OnAllOptions() - id=122
+D 21:34:29.1948900 Gameplay.OnPowerHistory() - powerList=75
+D 21:34:29.2455687 Gameplay.OnAllOptions() - id=123
+D 21:34:41.6748392 Gameplay.OnPowerHistory() - powerList=46
+D 21:34:41.6909076 Gameplay.OnAllOptions() - id=124
+D 21:34:44.5107004 Gameplay.OnPowerHistory() - powerList=65
+D 21:34:44.5613761 Gameplay.OnAllOptions() - id=125
+D 21:34:52.2856223 Gameplay.OnPowerHistory() - powerList=10
+D 21:34:52.3361271 Gameplay.OnAllOptions() - id=126
+D 21:34:56.9905993 Gameplay.OnPowerHistory() - powerList=481
+D 21:34:57.0172874 Gameplay.OnAllOptions() - id=127
+D 21:34:57.8905158 Gameplay.OnPowerHistory() - powerList=1
+D 21:35:02.2298400 Gameplay.OnPowerHistory() - powerList=70
+D 21:35:02.2794221 Gameplay.OnAllOptions() - id=128
+D 21:35:06.4837124 Gameplay.OnPowerHistory() - powerList=500
+D 21:35:06.5119933 Gameplay.OnAllOptions() - id=129
+D 21:35:08.6854809 Gameplay.OnPowerHistory() - powerList=28
+D 21:35:08.7354846 Gameplay.OnAllOptions() - id=130
+D 21:35:11.2221542 Gameplay.OnPowerHistory() - powerList=1078
+D 21:35:11.5553956 Gameplay.OnPowerHistory() - powerList=332
+D 21:35:12.3896486 Gameplay.OnPowerHistory() - powerList=1904
+D 21:35:12.4086159 Gameplay.OnPowerHistory() - powerList=2295
+D 21:35:12.4225634 Gameplay.OnPowerHistory() - powerList=1
+D 21:35:12.4397740 Gameplay.OnPowerHistory() - powerList=1
+D 21:35:12.4567569 Gameplay.OnPowerHistory() - powerList=1
+D 21:35:12.5230745 Gameplay.OnPowerHistory() - powerList=82
+D 21:35:13.0728152 Gameplay.OnPowerHistory() - powerList=66
+D 21:35:13.0903917 Gameplay.OnPowerHistory() - powerList=4
+D 21:35:13.1069909 Gameplay.OnPowerHistory() - powerList=286
+D 21:35:13.4576478 Gameplay.OnPowerHistory() - powerList=22
+D 21:35:13.4735223 Gameplay.OnAllOptions() - id=131
+D 21:36:01.2727736 Gameplay.OnPowerHistory() - powerList=1
+D 21:36:04.8938810 Gameplay.OnPowerHistory() - powerList=43
+D 21:36:04.9120538 Gameplay.OnAllOptions() - id=132
+D 21:36:07.9133580 Gameplay.OnPowerHistory() - powerList=73
+D 21:36:07.9637808 Gameplay.OnAllOptions() - id=133
+D 21:36:09.8655059 Gameplay.OnPowerHistory() - powerList=46
+D 21:36:09.8824194 Gameplay.OnAllOptions() - id=134
+D 21:36:11.3007583 Gameplay.OnPowerHistory() - powerList=34
+D 21:36:11.3174795 Gameplay.OnAllOptions() - id=135
+D 21:36:23.2466984 Gameplay.OnPowerHistory() - powerList=58
+D 21:36:23.2970828 Gameplay.OnAllOptions() - id=136
+D 21:36:30.7700851 Gameplay.OnPowerHistory() - powerList=29
+D 21:36:30.8371729 Gameplay.OnAllOptions() - id=137
+D 21:36:31.4377896 Gameplay.OnPowerHistory() - powerList=477
+D 21:36:31.4637362 Gameplay.OnAllOptions() - id=138
+D 21:36:37.9114542 Gameplay.OnPowerHistory() - powerList=80
+D 21:36:37.9605273 Gameplay.OnAllOptions() - id=139
+D 21:36:40.7638541 Gameplay.OnPowerHistory() - powerList=45
+D 21:36:40.7804762 Gameplay.OnAllOptions() - id=140
+D 21:36:45.9867149 Gameplay.OnPowerHistory() - powerList=71
+D 21:36:46.0038249 Gameplay.OnAllOptions() - id=141
+D 21:36:49.5226589 Gameplay.OnPowerHistory() - powerList=29
+D 21:36:49.5726729 Gameplay.OnAllOptions() - id=142
+D 21:36:56.5299814 Gameplay.OnPowerHistory() - powerList=213
+D 21:36:56.5473144 Gameplay.OnAllOptions() - id=143
+D 21:36:58.7318111 Gameplay.OnPowerHistory() - powerList=111
+D 21:36:58.7488875 Gameplay.OnAllOptions() - id=144
+D 21:37:01.0684316 Gameplay.OnPowerHistory() - powerList=49
+D 21:37:01.0854069 Gameplay.OnAllOptions() - id=145
+D 21:37:08.8259509 Gameplay.OnPowerHistory() - powerList=121
+D 21:37:08.8762363 Gameplay.OnEntityChoices() - id=10
+D 21:37:13.4645064 Gameplay.OnPowerHistory() - powerList=61
+D 21:37:13.4827020 Gameplay.OnAllOptions() - id=146
+D 21:37:15.1661648 Gameplay.OnPowerHistory() - powerList=37
+D 21:37:15.2328740 Gameplay.OnAllOptions() - id=147
+D 21:37:24.3757805 Gameplay.OnPowerHistory() - powerList=94
+D 21:37:24.3919522 Gameplay.OnAllOptions() - id=148
+D 21:37:27.4792518 Gameplay.OnPowerHistory() - powerList=91
+D 21:37:27.4959884 Gameplay.OnAllOptions() - id=149
+D 21:37:29.1136129 Gameplay.OnPowerHistory() - powerList=82
+D 21:37:29.1804367 Gameplay.OnAllOptions() - id=150
+D 21:37:33.0341741 Gameplay.OnPowerHistory() - powerList=8
+D 21:37:33.0847970 Gameplay.OnAllOptions() - id=151
+D 21:37:36.0376137 Gameplay.OnPowerHistory() - powerList=1095
+D 21:37:36.3706753 Gameplay.OnPowerHistory() - powerList=419
+D 21:37:37.3723495 Gameplay.OnPowerHistory() - powerList=1499
+D 21:37:37.3889081 Gameplay.OnPowerHistory() - powerList=1860
+D 21:37:37.4053906 Gameplay.OnPowerHistory() - powerList=1
+D 21:37:37.4377096 Gameplay.OnPowerHistory() - powerList=39
+D 21:37:38.1393812 Gameplay.OnPowerHistory() - powerList=64
+D 21:37:38.1563065 Gameplay.OnPowerHistory() - powerList=4
+D 21:37:38.1726237 Gameplay.OnPowerHistory() - powerList=479
+D 21:37:38.1895562 Gameplay.OnEntityChoices() - id=11
+D 21:37:39.0575332 Gameplay.OnPowerHistory() - powerList=1
+D 21:38:34.0801538 Gameplay.OnPowerHistory() - powerList=81
+D 21:38:34.0975907 Gameplay.OnAllOptions() - id=152
+D 21:38:42.7734535 Gameplay.OnPowerHistory() - powerList=18
+D 21:38:42.7894648 Gameplay.OnAllOptions() - id=153
+D 21:38:44.1063116 Gameplay.OnPowerHistory() - powerList=78
+D 21:38:44.1573238 Gameplay.OnAllOptions() - id=154
+D 21:38:52.3824531 Gameplay.OnPowerHistory() - powerList=64
+D 21:38:52.4338273 Gameplay.OnAllOptions() - id=155
+D 21:39:04.1108832 Gameplay.OnPowerHistory() - powerList=27
+D 21:39:04.1788640 Gameplay.OnAllOptions() - id=156
+D 21:39:07.4490616 Gameplay.OnPowerHistory() - powerList=70
+D 21:39:07.4654290 Gameplay.OnAllOptions() - id=157
+D 21:39:12.5867529 Gameplay.OnPowerHistory() - powerList=74
+D 21:39:12.6367098 Gameplay.OnAllOptions() - id=158
+D 21:39:17.2580312 Gameplay.OnPowerHistory() - powerList=8
+D 21:39:17.3248444 Gameplay.OnAllOptions() - id=159
+D 21:39:19.9605967 Gameplay.OnPowerHistory() - powerList=8
+D 21:39:20.0119027 Gameplay.OnAllOptions() - id=160
+D 21:39:24.6826823 Gameplay.OnPowerHistory() - powerList=137
+D 21:39:24.6993281 Gameplay.OnAllOptions() - id=161
+D 21:39:32.2405050 Gameplay.OnPowerHistory() - powerList=412
+D 21:39:32.2625464 Gameplay.OnAllOptions() - id=162
+D 21:39:34.9257341 Gameplay.OnPowerHistory() - powerList=70
+D 21:39:34.9767297 Gameplay.OnAllOptions() - id=163
+D 21:39:37.9294700 Gameplay.OnPowerHistory() - powerList=523
+D 21:39:37.9583050 Gameplay.OnAllOptions() - id=164
+D 21:39:40.2820678 Gameplay.OnPowerHistory() - powerList=70
+D 21:39:40.3488635 Gameplay.OnAllOptions() - id=165
+D 21:39:43.0352583 Gameplay.OnPowerHistory() - powerList=22
+D 21:39:43.0516272 Gameplay.OnAllOptions() - id=166
+D 21:39:44.1859239 Gameplay.OnPowerHistory() - powerList=82
+D 21:39:44.2025634 Gameplay.OnAllOptions() - id=167
+D 21:39:45.0371492 Gameplay.OnPowerHistory() - powerList=122
+D 21:39:45.0536788 Gameplay.OnAllOptions() - id=168
+D 21:39:48.2571582 Gameplay.OnPowerHistory() - powerList=101
+D 21:39:48.2737566 Gameplay.OnAllOptions() - id=169
+D 21:39:50.1253896 Gameplay.OnPowerHistory() - powerList=8
+D 21:39:50.1761400 Gameplay.OnAllOptions() - id=170
+D 21:39:53.4123643 Gameplay.OnPowerHistory() - powerList=307
+D 21:39:53.4294938 Gameplay.OnAllOptions() - id=171
+D 21:40:01.2542282 Gameplay.OnPowerHistory() - powerList=17
+D 21:40:01.2871392 Gameplay.OnAllOptions() - id=172
+D 21:40:01.9381774 Gameplay.OnPowerHistory() - powerList=1524
+D 21:40:02.2543008 Gameplay.OnPowerHistory() - powerList=697
+D 21:40:03.0886536 Gameplay.OnPowerHistory() - powerList=4312
+D 21:40:03.1209215 Gameplay.OnPowerHistory() - powerList=1
+D 21:40:03.1248096 Gameplay.OnPowerHistory() - powerList=1
+D 21:40:03.2388435 Gameplay.OnPowerHistory() - powerList=45
+D 21:40:03.7224334 Gameplay.OnPowerHistory() - powerList=67
+D 21:40:03.7728797 Gameplay.OnPowerHistory() - powerList=2
+D 21:40:04.0899026 Gameplay.OnPowerHistory() - powerList=525
+D 21:40:04.1064286 Gameplay.OnAllOptions() - id=173
+D 21:41:01.1153612 Gameplay.OnPowerHistory() - powerList=76
+D 21:41:01.1331138 Gameplay.OnAllOptions() - id=174
+D 21:41:02.8494161 Gameplay.OnPowerHistory() - powerList=79
+D 21:41:02.8667397 Gameplay.OnAllOptions() - id=175
+D 21:41:05.4202016 Gameplay.OnPowerHistory() - powerList=76
+D 21:41:05.4863400 Gameplay.OnAllOptions() - id=176
+D 21:41:07.5889713 Gameplay.OnPowerHistory() - powerList=694
+D 21:41:07.6177034 Gameplay.OnAllOptions() - id=177
+D 21:41:10.5255404 Gameplay.OnPowerHistory() - powerList=70
+D 21:41:10.5418055 Gameplay.OnAllOptions() - id=178
+D 21:41:14.7968572 Gameplay.OnPowerHistory() - powerList=733
+D 21:41:14.8267399 Gameplay.OnAllOptions() - id=179
+D 21:41:22.9379043 Gameplay.OnPowerHistory() - powerList=78
+D 21:41:22.9541279 Gameplay.OnAllOptions() - id=180
+D 21:41:24.8229860 Gameplay.OnPowerHistory() - powerList=65
+D 21:41:24.8391506 Gameplay.OnAllOptions() - id=181
+D 21:41:37.3358679 Gameplay.OnPowerHistory() - powerList=141
+D 21:41:37.3524328 Gameplay.OnAllOptions() - id=182
+D 21:41:45.6110914 Gameplay.OnPowerHistory() - powerList=240
+D 21:41:45.6611005 Gameplay.OnAllOptions() - id=183
+D 21:41:51.7006957 Gameplay.OnPowerHistory() - powerList=740
+D 21:41:51.7316539 Gameplay.OnAllOptions() - id=184
+D 21:41:56.7900676 Gameplay.OnPowerHistory() - powerList=35
+D 21:41:56.8068327 Gameplay.OnAllOptions() - id=185
+D 21:42:02.4783695 Gameplay.OnPowerHistory() - powerList=65
+D 21:42:02.5456489 Gameplay.OnAllOptions() - id=186
+D 21:42:06.3658888 Gameplay.OnPowerHistory() - powerList=50
+D 21:42:06.3825304 Gameplay.OnAllOptions() - id=187
+D 21:42:07.3657333 Gameplay.OnPowerHistory() - powerList=30
+D 21:42:07.4333185 Gameplay.OnAllOptions() - id=188
+D 21:42:08.8844679 Gameplay.OnPowerHistory() - powerList=46
+D 21:42:08.9009818 Gameplay.OnAllOptions() - id=189
+D 21:42:09.9202581 Gameplay.OnPowerHistory() - powerList=47
+D 21:42:09.9690815 Gameplay.OnAllOptions() - id=190
+D 21:42:14.3903004 Gameplay.OnPowerHistory() - powerList=47
+D 21:42:14.4070173 Gameplay.OnAllOptions() - id=191
+D 21:42:18.7615816 Gameplay.OnPowerHistory() - powerList=73
+D 21:42:18.8288142 Gameplay.OnAllOptions() - id=192
+D 21:42:21.5316672 Gameplay.OnPowerHistory() - powerList=45
+D 21:42:21.5817361 Gameplay.OnAllOptions() - id=193
+D 21:42:24.1672567 Gameplay.OnPowerHistory() - powerList=1711
+D 21:42:24.5509813 Gameplay.OnPowerHistory() - powerList=737
+D 21:42:25.6184564 Gameplay.OnPowerHistory() - powerList=3983
+D 21:42:25.6485238 Gameplay.OnPowerHistory() - powerList=1
+D 21:42:25.6857533 Gameplay.OnPowerHistory() - powerList=51
+D 21:42:26.2518888 Gameplay.OnPowerHistory() - powerList=70
+D 21:42:26.2695414 Gameplay.OnPowerHistory() - powerList=2
+D 21:42:26.2864643 Gameplay.OnPowerHistory() - powerList=726
+D 21:42:26.3026283 Gameplay.OnEntityChoices() - id=12
+D 21:43:23.4451039 Gameplay.OnPowerHistory() - powerList=78
+D 21:43:23.4613106 Gameplay.OnAllOptions() - id=194
+D 21:43:34.9236414 Gameplay.OnPowerHistory() - powerList=139
+D 21:43:34.9408565 Gameplay.OnAllOptions() - id=195
+D 21:43:44.6830797 Gameplay.OnPowerHistory() - powerList=8
+D 21:43:44.6996103 Gameplay.OnAllOptions() - id=196
+D 21:43:45.7178009 Gameplay.OnPowerHistory() - powerList=31
+D 21:43:45.7366510 Gameplay.OnAllOptions() - id=197
+D 21:43:52.5092762 Gameplay.OnPowerHistory() - powerList=77
+D 21:43:52.5579869 Gameplay.OnAllOptions() - id=198
+D 21:43:59.7165313 Gameplay.OnPowerHistory() - powerList=49
+D 21:43:59.7325164 Gameplay.OnAllOptions() - id=199
+D 21:44:00.8002198 Gameplay.OnPowerHistory() - powerList=29
+D 21:44:00.8669751 Gameplay.OnAllOptions() - id=200
+D 21:44:01.7667979 Gameplay.OnPowerHistory() - powerList=31
+D 21:44:01.8174982 Gameplay.OnAllOptions() - id=201
+D 21:44:06.4559591 Gameplay.OnPowerHistory() - powerList=50
+D 21:44:06.4723923 Gameplay.OnAllOptions() - id=202
+D 21:44:07.4236682 Gameplay.OnPowerHistory() - powerList=30
+D 21:44:07.4728777 Gameplay.OnAllOptions() - id=203
+D 21:44:08.6081449 Gameplay.OnPowerHistory() - powerList=120
+D 21:44:08.6249067 Gameplay.OnEntityChoices() - id=13
+D 21:44:17.4007686 Gameplay.OnPowerHistory() - powerList=40
+D 21:44:17.4175978 Gameplay.OnAllOptions() - id=204
+D 21:44:19.2351167 Gameplay.OnPowerHistory() - powerList=43
+D 21:44:19.2524544 Gameplay.OnAllOptions() - id=205
+D 21:44:26.7591798 Gameplay.OnPowerHistory() - powerList=11
+D 21:44:26.8100095 Gameplay.OnAllOptions() - id=206
+D 21:44:31.3146050 Gameplay.OnPowerHistory() - powerList=421
+D 21:44:31.3323250 Gameplay.OnAllOptions() - id=207
+D 21:44:35.5524262 Gameplay.OnPowerHistory() - powerList=30
+D 21:44:35.6029492 Gameplay.OnAllOptions() - id=208
+D 21:44:36.7372568 Gameplay.OnPowerHistory() - powerList=45
+D 21:44:36.7532439 Gameplay.OnAllOptions() - id=209
+D 21:44:39.3893683 Gameplay.OnPowerHistory() - powerList=841
+D 21:44:39.4222515 Gameplay.OnAllOptions() - id=210
+D 21:44:42.5766263 Gameplay.OnPowerHistory() - powerList=30
+D 21:44:42.6271440 Gameplay.OnAllOptions() - id=211
+D 21:44:45.0459874 Gameplay.OnPowerHistory() - powerList=1690
+D 21:44:45.4114938 Gameplay.OnPowerHistory() - powerList=654
+D 21:44:46.5140823 Gameplay.OnPowerHistory() - powerList=1919
+D 21:44:46.5338615 Gameplay.OnPowerHistory() - powerList=2223
+D 21:44:46.5489790 Gameplay.OnPowerHistory() - powerList=1
+D 21:44:46.6147211 Gameplay.OnPowerHistory() - powerList=75
+D 21:44:47.4633054 Gameplay.OnPowerHistory() - powerList=20
+D 21:45:31.9439470 LoadingScreen.SetTransitionAudioListener() - AudioListener (UnityEngine.AudioListener)
+D 21:45:31.9439470 LoadingScreen.OnScenePreUnload() - prevMode=GAMEPLAY nextMode=BACON m_phase=INVALID
+D 21:45:32.0947291 Gameplay.Unload()
+D 21:45:32.0947291 LoadingScreen.OnSceneUnloaded() - prevMode=GAMEPLAY nextMode=BACON m_phase=WAITING_FOR_SCENE_UNLOAD
+D 21:45:32.0947291 LoadingScreen.OnSceneUnloaded() - m_assetLoadEndTimestamp=5250961841746827374
+D 21:45:32.0947291 Gameplay.OnDestroy()
+D 21:45:32.6074355 Box.Awake()
+D 21:45:32.6074355 LoadingScreen.DisableTransitionUnfriendlyStuff() - TheBox(Clone) (UnityEngine.GameObject)
+D 21:45:33.7505908 LoadingScreen.OnSceneLoaded() - prevMode=GAMEPLAY currMode=BACON
+D 21:45:33.7505908 LoadingScreen.HackWaitThenStartTransitionEffects() - START
+D 21:45:33.7505908 LoadingScreen.FadeOut()
+D 21:45:34.7305063 LoadingScreen.OnFadeOutComplete()
+D 21:45:34.7305063 LoadingScreen.FinishPreviousScene()
+D 21:45:34.7305063 LoadingScreen.ClearPreviousSceneAssets() - START m_assetLoadStartTimestamp=5250961823439483138 m_assetLoadEndTimestamp=5250961841746827374
+D 21:45:34.7305063 LoadingScreen.ClearPreviousSceneAssets() - END m_assetLoadStartTimestamp=5250961841746827374 m_assetLoadEndTimestamp=0
+D 21:45:34.7305063 LoadingScreen.FadeIn()
+D 21:45:35.7303705 LoadingScreen.OnFadeInComplete()
+D 21:45:36.2466855 LoadingScreen.OnScenePreUnload() - prevMode=BACON nextMode=HUB m_phase=INVALID
+D 21:45:37.2495807 LoadingScreen.OnSceneUnloaded() - prevMode=BACON nextMode=HUB m_phase=INVALID
+D 21:45:37.4547512 LoadingScreen.OnSceneLoaded() - prevMode=BACON currMode=HUB
+D 21:45:37.4547512 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 21:45:39.7677191 LoadingScreen.OnScenePreUnload() - prevMode=HUB nextMode=JOURNAL m_phase=INVALID
+D 21:45:40.0519155 LoadingScreen.OnSceneUnloaded() - prevMode=HUB nextMode=JOURNAL m_phase=INVALID
+D 21:45:40.5691668 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=JOURNAL
+D 21:45:40.5691668 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 21:45:59.7046106 LoadingScreen.OnScenePreUnload() - prevMode=JOURNAL nextMode=HUB m_phase=INVALID
+D 21:46:00.7055658 LoadingScreen.OnSceneUnloaded() - prevMode=JOURNAL nextMode=HUB m_phase=INVALID
+D 21:46:00.8879157 LoadingScreen.OnSceneLoaded() - prevMode=JOURNAL currMode=HUB
+D 21:46:00.8879157 LoadingScreen.OnSceneLoaded() - END - INVALID != Phase.WAITING_FOR_SCENE_LOAD
+D 21:49:14.9989804 Box.OnDestroy()

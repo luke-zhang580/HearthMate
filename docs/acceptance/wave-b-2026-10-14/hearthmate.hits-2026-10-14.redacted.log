@@ -1,0 +1,4 @@
+2026-10-14T12:09:44.411382Z  INFO hm_app::engine: [power] 本局不记战绩：模式不记战绩；模式=GT_VS_AI，追赶=true，终局时刻=02:06:13.0538865
+2026-10-14T12:18:37.887168Z  INFO hm_app::store_tasks: [firestone] local pack 19.2.0 applied: related=2091, groups=70
+2026-10-14T12:18:39.714556Z  INFO hm_app::engine: [power] 本局不记战绩：模式不记战绩；模式=GT_VS_AI，追赶=true，终局时刻=02:06:13.0538865
+2026-10-14T12:31:09.833334Z  INFO hm_app::engine: [power] 本局不记战绩：本地玩家仅由调度期揭示弱启发认定（未经玩家名确认）；模式=GT_RANKED，回合=13，真名数=1，终局时刻=20:31:09.5667302

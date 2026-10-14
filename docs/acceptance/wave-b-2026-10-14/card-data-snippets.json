@@ -1,0 +1,36 @@
+{
+  "cardsMeta": {
+    "v": 1,
+    "build": 255026,
+    "fetchedAt": 1791979791917
+  },
+  "cardsHits": [
+    "NTMENT\",\"cardClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false},{\"id\":\"BG20_HERO_101\",\"dbfId\":70956,\"name\":\"泽瑞拉\",\"cost\":0,\"type\":\"HERO\",\"rarity\":\"FREE\",\"cardClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"health\":30},{\"",
+    "dClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"health\":30},{\"id\":\"BG20_HERO_101_Buddy\",\"dbfId\":77851,\"name\":\"幼年雷象\",\"cost\":0,\"type\":\"MINION\",\"cardClass\":\"HUNTER\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"mechanics\":[\"TRIGGER_V",
+    "\"TRIGGER_VISUAL\"],\"techLevel\":3,\"races\":[\"BEAST\"],\"attack\":4,\"health\":4},{\"id\":\"BG20_HERO_101_Buddy_e\",\"dbfId\":80995,\"name\":\"雷象之力\",\"cost\":0,\"type\":\"ENCHANTMENT\",\"cardClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false},{\"id\":\"BG20_HE",
+    "NTMENT\",\"cardClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false},{\"id\":\"BG20_HERO_101_Buddy_G\",\"dbfId\":77852,\"name\":\"幼年雷象\",\"cost\":0,\"type\":\"MINION\",\"cardClass\":\"HUNTER\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"mechanics\":[\"TRIGGER",
+    "\"TRIGGER_VISUAL\"],\"techLevel\":3,\"races\":[\"BEAST\"],\"attack\":8,\"health\":8},{\"id\":\"BG20_HERO_101_SKIN_A\",\"dbfId\":80790,\"name\":\"至高天域泽瑞拉\",\"cost\":0,\"type\":\"HERO\",\"rarity\":\"RARE\",\"cardClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"hea",
+    "dClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"health\":30},{\"id\":\"BG20_HERO_101_SKIN_B\",\"dbfId\":82076,\"name\":\"雷象驭手泽瑞拉\",\"cost\":0,\"type\":\"HERO\",\"rarity\":\"RARE\",\"cardClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"hea",
+    "dClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"health\":30},{\"id\":\"BG20_HERO_101_SKIN_C\",\"dbfId\":92182,\"name\":\"优雅来宾泽瑞拉\",\"cost\":0,\"type\":\"HERO\",\"rarity\":\"RARE\",\"cardClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"hea",
+    "dClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"health\":30},{\"id\":\"BG20_HERO_101_SKIN_D2\",\"dbfId\":94537,\"name\":\"节日守护者泽瑞拉\",\"cost\":0,\"type\":\"HERO\",\"rarity\":\"RARE\",\"cardClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"h",
+    "dClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"health\":30},{\"id\":\"BG20_HERO_101_SKIN_E4\",\"dbfId\":95317,\"name\":\"米达的勇士泽瑞拉\",\"cost\":0,\"type\":\"HERO\",\"rarity\":\"RARE\",\"cardClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"h",
+    "dClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"health\":30},{\"id\":\"BG20_HERO_101_SKIN_F\",\"dbfId\":98810,\"name\":\"圣光守卫泽瑞拉\",\"cost\":0,\"type\":\"HERO\",\"rarity\":\"EPIC\",\"cardClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"hea",
+    "dClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"health\":30},{\"id\":\"BG20_HERO_101_SKIN_G\",\"dbfId\":112477,\"name\":\"长发姑娘泽瑞拉\",\"cost\":0,\"type\":\"HERO\",\"rarity\":\"EPIC\",\"cardClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"he",
+    "dClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"health\":30},{\"id\":\"BG20_HERO_101_SKIN_H\",\"dbfId\":114039,\"name\":\"堕落者泽瑞拉\",\"cost\":0,\"type\":\"HERO\",\"rarity\":\"EPIC\",\"cardClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"hea"
+  ],
+  "relatedHits": [
+    ",113710,113711],\"122765\":[126995,124116,124108,125413],\"113171\":[113172,113732],\"118510\":[119196,119758,119760,119762,119768,119770,119960],\"103657\":[78349,78317,78324,78572],\"77482\":[84549,78469,77616,78122,83743],\"112014\":[117157],\"121687",
+    "15\":43310,\"54599\":43310,\"54600\":43310,\"54601\":43310,\"54602\":43310,\"92970\":92969,\"119196\":118510,\"92422\":92413,\"95918\":95917,\"63256\":62585,\"64040\":64038,\"46458\":43419,\"111536\":105797,\"67816\":67779,\"70520\":67779,\"79723\":79719,\"75591\":75590,\"9",
+    "\"111639\":108964,\"111640\":108964,\"111641\":108964,\"111642\":108964,\"111643\":108964,\"119760\":118510,\"106716\":106715,\"114077\":106715,\"61666\":61254,\"61667\":61254,\"40086\":39544,\"65549\":64724,\"111996\":105813,\"63\":692,\"39173\":39160,\"130885\":130884,\"",
+    "8,\"98759\":98762,\"132887\":130086,\"132649\":132634,\"132650\":132634,\"115250\":112002,\"119758\":118510,\"98868\":98867,\"115226\":112399,\"82021\":67779,\"97520\":97495,\"65160\":64900,\"60281\":60280,\"62883\":62878,\"62884\":62878,\"63608\":63128,\"63609\":63128,\"5"
+  ],
+  "firestoneHits": [
+    "{\"version\":\"19.2.0\",\"extractedAt\":1791980317384.0,\"related\":{\"BG32_891\":[\"BG28_886\"],\"BG32_891_G\":[\"BG28_886\"],\"BG34_Giant_360\":[\"BG28_886\"],\"BG34_Giant_360_G\":[",
+    "{\"version\":\"19.2.0\",\"extractedAt\":1791980317384.0,\"related\":{\"BG32_891\":[\"BG28_886\"],\"BG32_891_G\":[\"BG28_886\"],\"BG34_Giant_360\":[\"BG28_886\"],\"BG34_Giant_360_G\":[\"BG28_886\"]"
+  ],
+  "artanisHits": [
+    "\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false},{\"id\":\"BG31_HERO_802\",\"dbfId\":118510,\"name\":\"阿塔尼斯\",\"cost\":0,\"type\":\"HERO\",\"rarity\":\"FREE\",\"cardClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"health\":30},{\"id\":\"BG31_HERO_802",
+    "health\":10},{\"id\":\"BG31_HERO_802pt4\",\"dbfId\":119768,\"name\":\"不朽者\",\"cost\":0,\"type\":\"MINION\",\"cardClass\":\"PALADIN\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"mechanics\":[\"START_OF_COMBAT\",\"TRIGGER_VISUAL\"],\"techLevel\":5,\"races\":[\"MECHANICAL\"],",
+    "[\"MAGNETIC\"]},{\"id\":\"BG31_HERO_802p\",\"dbfId\":119196,\"name\":\"折跃门\",\"cost\":0,\"type\":\"HERO_POWER\",\"cardClass\":\"NEUTRAL\",\"set\":\"BATTLEGROUNDS\",\"collectible\":false,\"mechanics\":[\"TRIGGER_VISUAL\"]},{\"id\":\"BG31_HERO_802pe\",\"dbfId\":119797,\"name\":\"无法使"
+  ]
+}

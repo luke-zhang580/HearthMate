@@ -1,0 +1,335 @@
+{
+  "session": "Hearthstone_2026_10_14_20_20_21",
+  "commit": "96a80176",
+  "note": "HearthMate process was stopped before a later sidecar wait. hearthmate.log mtime stops at 21:02:21 while WAL/replay still received the BG match at 21:44:47.",
+  "powerGames": {
+    "games": [
+      {
+        "start": "20:25:01",
+        "gameType": "GT_RANKED",
+        "format": "FT_WILD",
+        "complete": "20:31:09"
+      },
+      {
+        "start": "20:36:53",
+        "gameType": "GT_RANKED",
+        "format": "FT_WILD",
+        "complete": "20:37:07"
+      },
+      {
+        "start": "20:37:39",
+        "gameType": "GT_RANKED",
+        "format": "FT_WILD",
+        "complete": "20:38:12"
+      },
+      {
+        "start": "20:38:30",
+        "gameType": "GT_RANKED",
+        "format": "FT_WILD",
+        "complete": "20:38:45"
+      },
+      {
+        "start": "20:39:04",
+        "gameType": "GT_RANKED",
+        "format": "FT_WILD",
+        "complete": "20:41:48"
+      },
+      {
+        "start": "20:42:30",
+        "gameType": "GT_RANKED",
+        "format": "FT_WILD",
+        "complete": "20:52:21"
+      },
+      {
+        "start": "21:15:02",
+        "gameType": "GT_BATTLEGROUNDS",
+        "format": "FT_WILD",
+        "complete": "21:44:47"
+      }
+    ],
+    "lines": 104
+  },
+  "walSummary": [
+    {
+      "op": "append",
+      "ts": 1791366716111,
+      "sourceKey": "f29a6e20e3ed8954176761e68f0d9ecf2e72ff5bef04fab3f901e576bbcc4ad6",
+      "gameType": "GT_RANKED",
+      "result": "LOST",
+      "turns": 19,
+      "bgPlace": null,
+      "hasBgRating": false,
+      "hasRank": false,
+      "myClass": "PRIEST",
+      "oppClass": "PRIEST",
+      "hero": null,
+      "durationSec": 497,
+      "coinPlay": "play"
+    },
+    {
+      "op": "append",
+      "ts": 1791366716111,
+      "sourceKey": "f29a6e20e3ed8954176761e68f0d9ecf2e72ff5bef04fab3f901e576bbcc4ad6",
+      "gameType": "GT_RANKED",
+      "result": "LOST",
+      "turns": 19,
+      "bgPlace": null,
+      "hasBgRating": false,
+      "hasRank": false,
+      "myClass": "PRIEST",
+      "oppClass": "PRIEST",
+      "hero": null,
+      "durationSec": 497,
+      "coinPlay": "play"
+    },
+    {
+      "op": "append",
+      "ts": 1791366716111,
+      "sourceKey": "f29a6e20e3ed8954176761e68f0d9ecf2e72ff5bef04fab3f901e576bbcc4ad6",
+      "gameType": "GT_RANKED",
+      "result": "LOST",
+      "turns": 19,
+      "bgPlace": null,
+      "hasBgRating": false,
+      "hasRank": false,
+      "myClass": "PRIEST",
+      "oppClass": "PRIEST",
+      "hero": null,
+      "durationSec": 497,
+      "coinPlay": "play"
+    },
+    {
+      "op": "append",
+      "ts": 1791366716111,
+      "sourceKey": "f29a6e20e3ed8954176761e68f0d9ecf2e72ff5bef04fab3f901e576bbcc4ad6",
+      "gameType": "GT_RANKED",
+      "result": "LOST",
+      "turns": 19,
+      "bgPlace": null,
+      "hasBgRating": false,
+      "hasRank": false,
+      "myClass": "PRIEST",
+      "oppClass": "PRIEST",
+      "hero": null,
+      "durationSec": 497,
+      "coinPlay": "play"
+    },
+    {
+      "op": "append",
+      "ts": 1791366716111,
+      "sourceKey": "f29a6e20e3ed8954176761e68f0d9ecf2e72ff5bef04fab3f901e576bbcc4ad6",
+      "gameType": "GT_RANKED",
+      "result": "LOST",
+      "turns": 19,
+      "bgPlace": null,
+      "hasBgRating": false,
+      "hasRank": false,
+      "myClass": "PRIEST",
+      "oppClass": "PRIEST",
+      "hero": null,
+      "durationSec": 497,
+      "coinPlay": "play"
+    },
+    {
+      "op": "append",
+      "ts": 1791981427186,
+      "sourceKey": "8ac8ada06c91d25d15df4d59f62cfa590cfd75521638a3cf87d3aa2ebf421323",
+      "gameType": "GT_RANKED",
+      "result": "LOST",
+      "turns": 1,
+      "bgPlace": null,
+      "hasBgRating": false,
+      "hasRank": false,
+      "myClass": "PRIEST",
+      "oppClass": "PRIEST",
+      "hero": null,
+      "durationSec": 13,
+      "coinPlay": "coin"
+    },
+    {
+      "op": "append",
+      "ts": 1791981492386,
+      "sourceKey": "3341b7cccacca628073fde254b3c352a968ccbcdf86dcc57060f1ef625ace246",
+      "gameType": "GT_RANKED",
+      "result": "LOST",
+      "turns": 1,
+      "bgPlace": null,
+      "hasBgRating": false,
+      "hasRank": false,
+      "myClass": "PRIEST",
+      "oppClass": "PRIEST",
+      "hero": null,
+      "durationSec": 33,
+      "coinPlay": "coin"
+    },
+    {
+      "op": "append",
+      "ts": 1791981525053,
+      "sourceKey": "dd04b5a2e88bdc391beb82857c41db3d27e6dcef3147f68a5fdc015e3faa1b87",
+      "gameType": "GT_RANKED",
+      "result": "LOST",
+      "turns": 1,
+      "bgPlace": null,
+      "hasBgRating": false,
+      "hasRank": false,
+      "myClass": "PRIEST",
+      "oppClass": "PRIEST",
+      "hero": null,
+      "durationSec": 14,
+      "coinPlay": "coin"
+    },
+    {
+      "op": "append",
+      "ts": 1791981708375,
+      "sourceKey": "c210ef932040b763bbcfcd5ead18dfab947a216e68aab8eb10db2ca509b8b76b",
+      "gameType": "GT_RANKED",
+      "result": "LOST",
+      "turns": 9,
+      "bgPlace": null,
+      "hasBgRating": false,
+      "hasRank": false,
+      "myClass": "PRIEST",
+      "oppClass": "WARLOCK",
+      "hero": null,
+      "durationSec": 164,
+      "coinPlay": "play"
+    },
+    {
+      "op": "append",
+      "ts": 1791982341478,
+      "sourceKey": "73b715879d22637a8b373bd15360cb9faa9bb1f476bbf078e93cebea8aaf0251",
+      "gameType": "GT_RANKED",
+      "result": "WON",
+      "turns": 21,
+      "bgPlace": null,
+      "hasBgRating": false,
+      "hasRank": false,
+      "myClass": "PRIEST",
+      "oppClass": "ROGUE",
+      "hero": null,
+      "durationSec": 591,
+      "coinPlay": "play"
+    },
+    {
+      "op": "append",
+      "ts": 1791985487463,
+      "sourceKey": "1e301f872ddfba2168358c7aad3db6c9c0225df6c1f964941ab3359c599ab6d2",
+      "gameType": "GT_BATTLEGROUNDS",
+      "result": "WON",
+      "turns": 15,
+      "bgPlace": 1,
+      "hasBgRating": false,
+      "hasRank": false,
+      "myClass": "NEUTRAL",
+      "oppClass": null,
+      "hero": null,
+      "durationSec": 1785,
+      "coinPlay": null
+    }
+  ],
+  "hmLogHits": 191,
+  "shots": [
+    "shot-opp-hand-own-cards-mulligan-2026-10-14.jpg",
+    "shot-overlay-queue-leak-202507.png",
+    "shot-postgame-unrecorded-2026-10-14.png",
+    "shot-mulligan-stats-empty-vs-2026-10-14.jpg",
+    "shot-hand-no-tracker-highlight-2026-10-14.jpg",
+    "shot-arena-hero-no-stage-2026-10-14.jpg",
+    "shot-arena-hero-select-tip-2026-10-14.jpg",
+    "shot-arena-scores-offset-2026-10-14.jpg",
+    "shot-arena-game-30-2026-10-14.jpg",
+    "shot-arena-panel-27-2026-10-14.png",
+    "shot-bg-artanis-related-fallback-2026-10-14.png"
+  ],
+  "replays": [
+    {
+      "name": "1e301f872ddfba2168358c7aad3db6c9c0225df6c1f964941ab3359c599ab6d2.log.gz",
+      "bytes": 3745931,
+      "mtime": 1791985487
+    },
+    {
+      "name": "73b715879d22637a8b373bd15360cb9faa9bb1f476bbf078e93cebea8aaf0251.log.gz",
+      "bytes": 358313,
+      "mtime": 1791982341
+    },
+    {
+      "name": "c210ef932040b763bbcfcd5ead18dfab947a216e68aab8eb10db2ca509b8b76b.log.gz",
+      "bytes": 65770,
+      "mtime": 1791981708
+    },
+    {
+      "name": "dd04b5a2e88bdc391beb82857c41db3d27e6dcef3147f68a5fdc015e3faa1b87.log.gz",
+      "bytes": 12550,
+      "mtime": 1791981525
+    },
+    {
+      "name": "3341b7cccacca628073fde254b3c352a968ccbcdf86dcc57060f1ef625ace246.log.gz",
+      "bytes": 12750,
+      "mtime": 1791981494
+    },
+    {
+      "name": "8ac8ada06c91d25d15df4d59f62cfa590cfd75521638a3cf87d3aa2ebf421323.log.gz",
+      "bytes": 10834,
+      "mtime": 1791981427
+    },
+    {
+      "name": "b973c9b636d1b620cf7d2123fbf0988e5be36b9a24e87a5463f8e208a67727cd.log.gz",
+      "bytes": 844,
+      "mtime": 1791740135
+    },
+    {
+      "name": "0b4ce8a45e5180fdb1f1b4aa60f82cb81646aaea3c3e490cf9701b13213a37e0.log.gz",
+      "bytes": 651,
+      "mtime": 1791739218
+    }
+  ],
+  "defects": {
+    "7": [
+      "shots/shot-opp-hand-own-cards-mulligan-2026-10-14.jpg",
+      "hs/Power.excerpts.redacted.log",
+      "hearthmate.hits.redacted.log"
+    ],
+    "8": [
+      "shots/shot-postgame-unrecorded-2026-10-14.png",
+      "hs/Power.excerpts.redacted.log",
+      "hearthmate.hits.redacted.log",
+      "matches.wal.summary.json"
+    ],
+    "9": [
+      "shots/shot-mulligan-stats-empty-vs-2026-10-14.jpg",
+      "hs/Power.excerpts.redacted.log"
+    ],
+    "10": [
+      "shots/shot-hand-no-tracker-highlight-2026-10-14.jpg",
+      "hs/Power.excerpts.redacted.log"
+    ],
+    "11": [
+      "shots/shot-arena-hero-no-stage-2026-10-14.jpg",
+      "hs/Arena.log.redacted.log",
+      "hs/LoadingScreen.log.redacted.log"
+    ],
+    "12": [
+      "shots/shot-arena-scores-offset-2026-10-14.jpg",
+      "hs/Arena.log.redacted.log",
+      "settings.excerpt.redacted.json"
+    ],
+    "13": [
+      "shots/shot-arena-game-30-2026-10-14.jpg",
+      "shots/shot-arena-panel-27-2026-10-14.png",
+      "arena.redacted.json",
+      "arena-packages.redacted.json"
+    ],
+    "14": [
+      "matches.wal.redacted.jsonl",
+      "matches.wal.summary.json",
+      "hs/LoadingScreen.log.redacted.log",
+      "hs/Power.excerpts.redacted.log"
+    ],
+    "15": [
+      "shots/shot-bg-artanis-related-fallback-2026-10-14.png",
+      "card-data-snippets.json",
+      "hs/Power.excerpts.redacted.log",
+      "matches.wal.redacted.jsonl"
+    ]
+  }
+}
