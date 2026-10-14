@@ -290,7 +290,10 @@ fn memory_reader_loop(app: &AppHandle) {
     let mut reader = hm_memory::runner::App::new(table);
     let mut cadence = ReaderCadence::new();
     let start = std::time::Instant::now();
-    let mut was_enabled = true;
+    let mut st = TickState {
+        was_enabled: true,
+        log: MemLog::default(),
+    };
     loop {
         let Some(ctx) = app.try_state::<AppContext>() else {
             std::thread::sleep(std::time::Duration::from_millis(DISABLED_IDLE_MS));
@@ -307,7 +310,7 @@ fn memory_reader_loop(app: &AppHandle) {
                     app,
                     &mut reader,
                     &mut cadence,
-                    &mut was_enabled,
+                    &mut st,
                     start,
                     &schema,
                     &source,
@@ -318,6 +321,7 @@ fn memory_reader_loop(app: &AppHandle) {
             Tick::Panicked { backoff_ms } => {
                 reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
                 cadence = ReaderCadence::new();
+                st.log = MemLog::default();
                 crate::bus::broadcast(app);
                 backoff_ms
             }
@@ -445,12 +449,139 @@ impl ReaderCadence {
     }
 }
 
+/// 读取线程跨拍的本地状态：开关上一拍的值 + 诊断日志的去重状态。
+struct TickState {
+    was_enabled: bool,
+    log: MemLog,
+}
+
+/// 悬停卡有无翻转每次附着最多记几行（对局里悬停翻转很频繁，只留开头几次够判断「读没读到」）。
+const HOVER_FLIP_LOG_MAX: u32 = 12;
+/// `netMiss` / `hoverMiss` 诊断串变化每次附着最多记几行（读错步长时串可能抖动）。
+const MISS_LOG_MAX: u32 = 8;
+
+/// 诊断日志比对的帧字段：（场景, 段位串, 战棋分, Duo 分）。
+type FieldFacts = (Option<i64>, Option<String>, Option<i64>, Option<i64>);
+
+/// 内存读取的诊断日志（真机缺陷 #10 / #14：此前全份应用日志里没有一行内存读取，分不清「侧车没读到」与
+/// 「读到了但宿主 / 渲染层丢了」）。附着 / 断开 / 偏移疑点翻转 / 帧字段变化时各记一行，不逐帧写；
+/// 段位与战棋分写原值（不含战网名），悬停卡只记有无。
+#[derive(Debug, Default)]
+pub(crate) struct MemLog {
+    attached: Option<u32>,
+    suspect: bool,
+    /// 上次记下的帧字段
+    fields: Option<FieldFacts>,
+    /// 上次记下的悬停（帧里有, 宿主采信）
+    hover: (bool, bool),
+    hover_flips: u32,
+    net_miss: Option<String>,
+    hover_miss: Option<String>,
+    miss_lines: u32,
+}
+
+/// 「有 / 无」与原值：`Some(v)` → `v`，`None` → `无`。
+fn or_none<T: std::fmt::Display>(v: Option<T>) -> String {
+    v.map_or_else(|| "无".to_string(), |v| v.to_string())
+}
+
+impl MemLog {
+    /// 记一拍；返回这一拍该写的日志行（调用方写 `tracing`，便于单测断言）。
+    pub(crate) fn note(
+        &mut self,
+        frame: &hm_memory::Frame,
+        vm: &hm_core::types::MemReaderVM,
+        attach: Option<(u32, String, String)>,
+        suspect: bool,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+        let pid = attach.as_ref().map(|a| a.0);
+        if pid != self.attached {
+            out.push(match &attach {
+                Some((pid, unity, offsets)) => {
+                    format!("[memory] 已附着炉石进程：pid={pid}，unity={unity}，偏移表={offsets}")
+                }
+                None => "[memory] 已断开炉石进程（未运行、权限不足或已退出）".to_string(),
+            });
+            *self = MemLog {
+                attached: pid,
+                ..MemLog::default()
+            };
+        }
+        if pid.is_none() {
+            return out;
+        }
+        if suspect != self.suspect {
+            self.suspect = suspect;
+            out.push(if suspect {
+                "[memory] 偏移疑似失配：连续多帧读不到关键数据，卡号类读数暂不采信".to_string()
+            } else {
+                "[memory] 偏移疑点解除：关键数据恢复".to_string()
+            });
+        }
+        let fields = (vm.scene, vm.rank.clone(), vm.bg_rating, vm.bg_duos_rating);
+        if self.fields.as_ref() != Some(&fields) {
+            out.push(format!(
+                "[memory] 帧字段变化：场景={}，段位={}，战棋分={}，Duo 分={}，悬停卡={}",
+                or_none(fields.0),
+                or_none(fields.1.as_deref()),
+                or_none(fields.2),
+                or_none(fields.3),
+                if vm.hover_card_id.is_some() {
+                    "有"
+                } else {
+                    "无"
+                },
+            ));
+            self.fields = Some(fields);
+        }
+        let hover = (frame.hover_card.is_some(), vm.hover_card_id.is_some());
+        if hover != self.hover {
+            self.hover = hover;
+            self.hover_flips += 1;
+            if self.hover_flips <= HOVER_FLIP_LOG_MAX {
+                let state = match hover {
+                    (true, true) => "有",
+                    (true, false) => "有（宿主未采信：卡号形状不符或偏移疑点）",
+                    _ => "无",
+                };
+                let tail = if self.hover_flips == HOVER_FLIP_LOG_MAX {
+                    "，此后本次附着不再记"
+                } else {
+                    ""
+                };
+                out.push(format!(
+                    "[memory] 悬停卡：{state}（本次附着第 {} 次变化{tail}）",
+                    self.hover_flips
+                ));
+            }
+        }
+        for (label, now, last) in [
+            ("段位 / 战棋分未读全", &frame.net_miss, &mut self.net_miss),
+            (
+                "对局中悬停卡读取未命中",
+                &frame.hover_miss,
+                &mut self.hover_miss,
+            ),
+        ] {
+            if now.is_some() && now != last {
+                last.clone_from(now);
+                if self.miss_lines < MISS_LOG_MAX {
+                    self.miss_lines += 1;
+                    out.push(format!("[memory] {label}：{}", or_none(now.as_deref())));
+                }
+            }
+        }
+        out
+    }
+}
+
 /// 内存读取的一拍；返回距下一拍该睡多久。
 fn memory_reader_tick(
     app: &AppHandle,
     reader: &mut hm_memory::runner::App,
     cadence: &mut ReaderCadence,
-    was_enabled: &mut bool,
+    st: &mut TickState,
     start: std::time::Instant,
     schema: &str,
     source: &str,
@@ -460,8 +591,9 @@ fn memory_reader_tick(
     };
     if !ctx.with(|c| c.settings.flag("memoryReaderEnabled")) {
         // 关掉时把上一帧整体丢弃（TS `setEnabled(false)` 里 `state = {attached:false}`）
-        if *was_enabled {
-            *was_enabled = false;
+        if st.was_enabled {
+            st.was_enabled = false;
+            st.log = MemLog::default();
             // D-19：同时放掉附着（关闭对炉石进程的 VM_READ 句柄）——关掉就是真的不碰游戏进程了；
             // 重新打开时从头附着，并立刻采样
             *reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
@@ -477,7 +609,7 @@ fn memory_reader_tick(
         }
         return DISABLED_IDLE_MS;
     }
-    *was_enabled = true;
+    st.was_enabled = true;
 
     let now = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     if !cadence.due(now) {
@@ -490,6 +622,9 @@ fn memory_reader_tick(
     // IR-B-10-r1：疑点期的侧车牌集不交给引擎（不写 ArenaStore）
     let (vm, arena_deck) = mem_reader_inputs(&frame, suspect, schema, source);
     let facts = SampleFacts::of(&frame, suspect);
+    for line in st.log.note(&frame, &vm, reader.attach_info(), suspect) {
+        tracing::info!("{line}");
+    }
 
     // 只取引擎锁（S5：不在 `Ctx` 里等喂行）
     let changed = ctx
@@ -942,5 +1077,97 @@ mod tests {
     #[test]
     fn linux_has_no_hearthstone_pid() {
         assert!(super::hearthstone_pid().is_none());
+    }
+
+    /// 真机缺陷 #10 / #14：内存读取诊断日志只在附着 / 断开 / 疑点 / 字段变化时写，同值不重复，悬停翻转限量。
+    #[test]
+    fn mem_log_writes_only_on_changes() {
+        use hm_core::types::MemReaderVM;
+        use hm_memory::Frame;
+        let mut log = super::MemLog::default();
+        let attach = || Some((42u32, "6000.3.11".to_string(), "6000.3".to_string()));
+        // 未附着、从未附着过：什么都不写
+        assert!(log
+            .note(&Frame::detached(None), &MemReaderVM::default(), None, false)
+            .is_empty());
+
+        let frame = Frame::attached(42);
+        let vm = MemReaderVM {
+            attached: true,
+            scene: Some(3),
+            ..MemReaderVM::default()
+        };
+        let lines = log.note(&frame, &vm, attach(), false);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(
+            lines[0],
+            "[memory] 已附着炉石进程：pid=42，unity=6000.3.11，偏移表=6000.3"
+        );
+        assert_eq!(
+            lines[1],
+            "[memory] 帧字段变化：场景=3，段位=无，战棋分=无，Duo 分=无，悬停卡=无"
+        );
+        assert!(
+            log.note(&frame, &vm, attach(), false).is_empty(),
+            "同值不重复"
+        );
+
+        let ranked = MemReaderVM {
+            rank: Some("狂野段5★3".to_string()),
+            bg_rating: Some(6400),
+            ..vm.clone()
+        };
+        let lines = log.note(&frame, &ranked, attach(), false);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains("段位=狂野段5★3，战棋分=6400"),
+            "{lines:?}"
+        );
+
+        // netMiss：出现记一次，同串不再记
+        let mut missing = frame.clone();
+        missing.net_miss = Some("valueSlots:n=3:types=A".to_string());
+        assert_eq!(
+            log.note(&missing, &ranked, attach(), false),
+            vec!["[memory] 段位 / 战棋分未读全：valueSlots:n=3:types=A".to_string()]
+        );
+        assert!(log.note(&missing, &ranked, attach(), false).is_empty());
+
+        // 悬停：帧里有且宿主采信 / 帧里有但宿主没采信，分开记
+        let mut hovering = frame.clone();
+        hovering.hover_card = Some("CORE_EX1_116".to_string());
+        let hovered_vm = MemReaderVM {
+            hover_card_id: Some("CORE_EX1_116".to_string()),
+            ..ranked.clone()
+        };
+        assert_eq!(
+            log.note(&hovering, &hovered_vm, attach(), false),
+            vec!["[memory] 悬停卡：有（本次附着第 1 次变化）".to_string()]
+        );
+        let lines = log.note(&hovering, &ranked, attach(), false);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("宿主未采信"), "{lines:?}");
+        // 翻转限量：本次附着合计不超过上限
+        let mut flips = 2;
+        for i in 0..(super::HOVER_FLIP_LOG_MAX * 2) {
+            let f = if i % 2 == 0 { &frame } else { &hovering };
+            flips += log
+                .note(f, &ranked, attach(), false)
+                .iter()
+                .filter(|l| l.starts_with("[memory] 悬停卡"))
+                .count();
+        }
+        assert_eq!(flips, super::HOVER_FLIP_LOG_MAX as usize);
+
+        // 疑点翻转与断开
+        let lines = log.note(&hovering, &ranked, attach(), true);
+        assert!(
+            lines.iter().any(|l| l.starts_with("[memory] 偏移疑似失配")),
+            "{lines:?}"
+        );
+        assert_eq!(
+            log.note(&Frame::detached(None), &MemReaderVM::default(), None, false),
+            vec!["[memory] 已断开炉石进程（未运行、权限不足或已退出）".to_string()]
+        );
     }
 }

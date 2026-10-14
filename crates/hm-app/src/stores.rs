@@ -2292,6 +2292,7 @@ impl Stores {
         bg_rating: Option<i64>,
         bg_duos_rating: Option<i64>,
         rank_detail: Option<&hm_core::types::RankDetail>,
+        scene: Option<i64>,
         now: i64,
     ) -> bool {
         let queue: Vec<PendingSidecarEnrichment> = {
@@ -2303,7 +2304,18 @@ impl Stores {
         };
         let (live, expired) = partition_sidecar_enrichment(&queue, now, SIDECAR_ENRICH_MAX_AGE_MS);
         if !expired.is_empty() {
-            tracing::warn!("[stats] 侧车补录：丢弃 {} 条过期项", expired.len());
+            // 真机缺陷 #14：带上最后一帧的有无与场景，区分「内存一直没读到」与「读到了却没补上」
+            tracing::warn!(
+                "[stats] 侧车补录：丢弃 {} 条过期项（最后一帧：场景={}，段位={}，战棋分={}）",
+                expired.len(),
+                scene.map_or_else(|| "无".to_string(), |s| s.to_string()),
+                sidecar_rank_presence(rank_detail),
+                if bg_rating.is_some_and(|r| r > 0) {
+                    "有"
+                } else {
+                    "无"
+                },
+            );
         }
         let rating = bg_rating.filter(|r| *r > 0);
         let duos_rating = bg_duos_rating.filter(|r| *r > 0);
@@ -5973,6 +5985,16 @@ pub fn test_load_cards(stores: &Stores, wire: &Value) {
 #[cfg(test)]
 #[path = "stores_lock_tests.rs"]
 mod lock_tests;
+
+/// 补录丢弃日志里的段位有无（真机缺陷 #14 的诊断）。
+fn sidecar_rank_presence(detail: Option<&hm_core::types::RankDetail>) -> &'static str {
+    match detail.map(|d| (d.standard.is_some(), d.wild.is_some())) {
+        Some((true, true)) => "有（标准 + 狂野）",
+        Some((true, false)) => "仅标准",
+        Some((false, true)) => "仅狂野",
+        _ => "无",
+    }
+}
 
 #[cfg(test)]
 mod tests {

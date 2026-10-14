@@ -383,6 +383,7 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
             m.bg_rating,
             m.bg_duos_rating,
             m.rank_detail.as_ref(),
+            m.scene,
             hm_data::clock::system_now_ms(),
         );
     }
