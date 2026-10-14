@@ -2378,7 +2378,26 @@ const STATE_TEMPLATE: &str = r##"{
       ],
       "withHead": true,
       "miss": {
-        "key": "overlay.mullMissCloud"
+        "key": "overlay.mullMissCloud",
+        "vars": {
+          "n": {
+            "num": 2.5
+          }
+        },
+        "plural": 3,
+        "fallback": {
+          "raw": "fallback"
+        },
+        "raw": "raw",
+        "parts": [
+          {
+            "key": "misc.part"
+          }
+        ],
+        "sepKey": "misc.sep",
+        "sep": " · ",
+        "format": "clock",
+        "num": 1.5
       }
     },
     "handMarkers": {

@@ -34,6 +34,19 @@ use crate::pages::js_num;
 /// 舞台拖过之后夹进视口至少留出的可抓宽度（TS `arenaDraftStagePos` 的缺省 `margin = 60`）。
 const STAGE_MARGIN: f64 = 60.0;
 
+/// 舞台里「没有可用数据」的原因胶囊 `.arena-draft-miss`（竞技场三选一舞台与留牌舞台共用一份 DOM，真机缺陷 #9）。
+pub(crate) fn miss_chip(t: String) -> AnyView {
+    view! {
+        <div class="arena-draft-miss" role="status">
+            <svg class="ic" aria-hidden="true">
+                <use href="#i-info-f"></use>
+            </svg>
+            <span>{t}</span>
+        </div>
+    }
+    .into_any()
+}
+
 /// 像素长度（TS 模板串 `` `${v}px` ``：数字按 JS `String(number)` 写）。
 fn px(v: f64) -> String {
     format!("{}px", js_num(v))

@@ -318,15 +318,7 @@ fn options_view(body: StageBody) -> AnyView {
             (widgets, note, redraft.map(redraft_line)).into_any()
         }
         StageBody::Redraft(t) => redraft_line(t).into_any(),
-        StageBody::Miss(t) => view! {
-            <div class="arena-draft-miss" role="status">
-                <svg class="ic" aria-hidden="true">
-                    <use href="#i-info-f"></use>
-                </svg>
-                <span>{t}</span>
-            </div>
-        }
-        .into_any(),
+        StageBody::Miss(t) => crate::overlay::stage::miss_chip(t),
     }
 }
 

@@ -128,19 +128,7 @@ pub(crate) fn MulliganStage() -> impl IntoView {
                     key={|i: &usize| *i}
                     children={move |i: usize| mull_cell(vm, i).into_any()}
                 />
-                {move || {
-                    miss.get()
-                        .map(|t| {
-                            view! {
-                                <div class="arena-draft-miss" role="status">
-                                    <svg class="ic" aria-hidden="true">
-                                        <use href="#i-info-f"></use>
-                                    </svg>
-                                    <span>{t}</span>
-                                </div>
-                            }
-                        })
-                }}
+                {move || miss.get().map(super::miss_chip)}
             </div>
         </div>
     }
