@@ -96,6 +96,12 @@ const TASKS: &[Task] = &[
         run: tasks::build_genpool::run,
         about: "生成 data/rules/genPool.json",
     },
+    // 2026-10 黑暗帝国的统治适配：随包卡库快照的 Rust 入口（原 npm run build:cards-snapshot 随 TS 归档）
+    Task {
+        names: &["build-cards-snapshot", "build:cards-snapshot", "cards-snapshot"],
+        run: tasks::build_cards_snapshot::run,
+        about: "由本地 HSJSON cards.json 生成随包卡库快照 data/cards-snapshot-<locale>.json.gz（离线）",
+    },
     Task {
         names: &["notices", "gen-third-party-notices"],
         run: tasks::notices::run,

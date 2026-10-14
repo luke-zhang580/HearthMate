@@ -16,6 +16,7 @@ pub mod ui_size;
 pub mod versions;
 
 // 生成 / 构建类（x0-xtask-b）
+pub mod build_cards_snapshot;
 pub mod build_genpool;
 pub mod build_rule_fixture;
 pub mod build_sidecar;

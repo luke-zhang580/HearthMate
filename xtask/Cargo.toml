@@ -16,6 +16,10 @@ workspace = true
 # cross-win / sidecar）只用 regex：JSON 按 JS 语义自解析（f64 正确舍入、整数键排序）、SHA-256 自带、
 # 联网拉取调系统 curl，不为它们引入 serde / sha2 / hex / tempfile / reqwest（reqwest 会让 xtask 的
 # 冷编译多出整棵 TLS / HTTP 依赖树）。
+# hm-data（默认 feature，不含 reqwest）/ flate2：只给 build-cards-snapshot 用——裁剪与编码直接调生产代码
+# `hm_data::cards::snapshot`，不在 xtask 另抄一份（2026-10 补 SOP §3 第 1 行缺口）；两者及其依赖都已在 Cargo.lock 里。
 [dependencies]
+hm-data = { path = "../crates/hm-data" }
+flate2.workspace = true
 regex.workspace = true
 serde_json.workspace = true
