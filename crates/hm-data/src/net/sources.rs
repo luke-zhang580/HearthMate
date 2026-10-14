@@ -7,7 +7,7 @@
 //! | 键 | 缺省 | 派生地址 |
 //! | --- | --- | --- |
 //! | `cardsApiBase` | `https://api.hearthstonejson.com/v1` | `{base}/{build}/{locale}/cards.json`（回落 `{base}/latest/{locale}/cards.json`）、`{base}/latest/` |
-//! | `cardArtBase` | `https://art.hearthstonejson.com/v1` | `{base}/tiles/{id}.png`、`{base}/render/latest/{locale}/{size}x/{id}.png` |
+//! | `cardArtBase` | `https://art.hearthstonejson.com/v1` | `{base}/tiles/{id}.png`、`{base}/render/latest/{locale}/{size}x/{id}.png`、战棋卡另有 `{base}/bgs/latest/{locale}/{size}x/{id}.png` |
 //! | `premiumArtBase` | `https://static.firestoneapp.com/cards` | `{base}/{locale}/{size}/{id}{品质后缀}.png` |
 //! | `cnCardsApiBase` | `https://webapi.blizzard.cn/hs-cards-api-server/api` | `{base}/web/cards/constructed`（国服官网卡库兜底） |
 //!
@@ -151,6 +151,16 @@ impl DataSourceBases {
         )
     }
 
+    /// HearthstoneJSON 战棋整卡图（`bgs` 渲染路径，真机缺陷 #15）：战棋英雄技能 / 衍生随从在 `render`
+    /// 路径下常常没有图。只给战棋卡号用（[`crate::art::url::is_battlegrounds_art_id`]）。
+    #[must_use]
+    pub fn art_bgs_render_url(&self, locale: &str, size: i64, card_id: &str) -> String {
+        format!(
+            "{}/bgs/latest/{locale}/{size}x/{card_id}.png",
+            self.card_art
+        )
+    }
+
     /// Firestone 品质整卡图；`file` 是 `<cardId><品质后缀>.png`。
     #[must_use]
     pub fn premium_render_url(&self, locale: &str, size: i64, file: &str) -> String {
@@ -262,6 +272,10 @@ mod tests {
         assert_eq!(
             b.art_render_url("zhCN", 256, "CS2_029"),
             "https://art.hearthstonejson.com/v1/render/latest/zhCN/256x/CS2_029.png"
+        );
+        assert_eq!(
+            b.art_bgs_render_url("zhCN", 512, "BG31_HERO_802pt4"),
+            "https://art.hearthstonejson.com/v1/bgs/latest/zhCN/512x/BG31_HERO_802pt4.png"
         );
         assert_eq!(
             b.premium_render_url("enUS", 512, "CS2_029_golden.png"),

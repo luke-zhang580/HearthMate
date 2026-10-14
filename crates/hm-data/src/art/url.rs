@@ -203,10 +203,21 @@ pub fn parse_card_art_key(pathname: &str) -> Option<NormalizedCardArt> {
     }
 }
 
+/// 战棋卡号（真机缺陷 #15）：`BG…`（含 `BGS_` / `BGDUO_` / `BG_Hero`）与 `TB_Bacon…`。
+///
+/// 回源只凭卡号判断（本模块不持卡库）；随包卡库里带这两种前缀的卡都是战棋卡（含沿用构筑扩展包
+/// `set` 的战棋版随从），`set = BATTLEGROUNDS` 而不带前缀的只有零星几张（`EBG_` 等），不补这一档。
+#[must_use]
+pub fn is_battlegrounds_art_id(card_id: &str) -> bool {
+    card_id.starts_with("BG") || card_id.starts_with("TB_Bacon")
+}
+
 /// 回源候选（按优先级），走内置基址。
 ///
 /// 品质卡先试 Firestone 的品质渲染图，再退回 HearthstoneJSON 普图——与渲染层现有的
 /// `bindImgSrcFallback` 链同一口径，只是把「逐个试」搬到了主进程。
+/// 战棋卡在最后补 HearthstoneJSON 的 `bgs` 渲染档（真机缺陷 #15：阿塔尼斯的英雄技能 / 衍生随从
+/// `render` 档 404，大图整格落成「费用 卡名」）；`render` 档仍在前，已能出图的卡不受影响。
 #[must_use]
 pub fn card_art_upstream_urls(art: &NormalizedCardArt) -> Vec<String> {
     card_art_upstream_urls_with(art, &DataSourceBases::default())
@@ -224,15 +235,20 @@ pub fn card_art_upstream_urls_with(
     }
     let plain = bases.art_render_url(art.locale, art.size, &art.card_id);
     let suffix = art.premium.suffix();
-    if suffix.is_empty() {
-        return vec![plain];
+    let mut urls = if suffix.is_empty() {
+        vec![plain]
+    } else {
+        let premium_file = format!("{}{suffix}.png", art.card_id);
+        vec![
+            bases.premium_render_url(art.locale, 512, &premium_file),
+            bases.premium_render_url(art.locale, 256, &premium_file),
+            plain,
+        ]
+    };
+    if is_battlegrounds_art_id(&art.card_id) {
+        urls.push(bases.art_bgs_render_url(art.locale, art.size, &art.card_id));
     }
-    let premium_file = format!("{}{suffix}.png", art.card_id);
-    vec![
-        bases.premium_render_url(art.locale, 512, &premium_file),
-        bases.premium_render_url(art.locale, 256, &premium_file),
-        plain,
-    ]
+    urls
 }
 
 #[cfg(test)]
@@ -369,6 +385,67 @@ mod tests {
         assert_eq!(
             card_art_upstream_urls(&tile),
             vec!["https://art.hearthstonejson.com/v1/tiles/CS2_029.png".to_string()]
+        );
+    }
+
+    /// 真机缺陷 #15：战棋卡（`BG…` / `TB_Bacon…`）整卡图在 `render` 档之后补 `bgs` 档；
+    /// 构筑卡与小图不变，品质键的普图档之后同样补上（品质键在宿主侧会把这两档一起剔掉）。
+    #[test]
+    fn upstream_urls_append_bgs_tier_for_battlegrounds_ids() {
+        assert_eq!(
+            card_art_upstream_urls(&render("BG31_HERO_802pt4", 0, "zhCN", 512)),
+            vec![
+                "https://art.hearthstonejson.com/v1/render/latest/zhCN/512x/BG31_HERO_802pt4.png"
+                    .to_string(),
+                "https://art.hearthstonejson.com/v1/bgs/latest/zhCN/512x/BG31_HERO_802pt4.png"
+                    .to_string(),
+            ]
+        );
+        // 英雄技能 / 英雄本体 / 旧版酒馆卡号同样补档
+        for id in [
+            "BG31_HERO_802p",
+            "BG31_HERO_802",
+            "TB_BaconShop_HERO_01",
+            "BGS_004",
+        ] {
+            let urls = card_art_upstream_urls(&render(id, 0, "enUS", 256));
+            assert_eq!(urls.len(), 2, "{id}: {urls:?}");
+            assert_eq!(
+                urls[1],
+                format!("https://art.hearthstonejson.com/v1/bgs/latest/enUS/256x/{id}.png")
+            );
+        }
+        // 构筑卡（含名字里碰巧有 BG 的）不变
+        assert_eq!(
+            card_art_upstream_urls(&render("CS2_029", 0, "zhCN", 512)),
+            vec![
+                "https://art.hearthstonejson.com/v1/render/latest/zhCN/512x/CS2_029.png"
+                    .to_string()
+            ]
+        );
+        assert!(!is_battlegrounds_art_id("SC_754"));
+        assert!(!is_battlegrounds_art_id("EX1_BG"));
+        assert!(!is_battlegrounds_art_id("bg31_hero_802"));
+        // 小图没有 bgs 档
+        let tile =
+            normalize_card_art("BG31_HERO_802", CardArtKind::Tile, None, None, None).expect("tile");
+        assert_eq!(
+            card_art_upstream_urls(&tile),
+            vec!["https://art.hearthstonejson.com/v1/tiles/BG31_HERO_802.png".to_string()]
+        );
+        // 品质键：Firestone 两档 → render → bgs
+        let golden = card_art_upstream_urls(&render("BG31_HERO_802pt4", 1, "zhCN", 256));
+        assert_eq!(golden.len(), 4, "{golden:?}");
+        assert!(golden[2].contains("/render/latest/zhCN/256x/BG31_HERO_802pt4.png"));
+        assert!(golden[3].contains("/bgs/latest/zhCN/256x/BG31_HERO_802pt4.png"));
+        // 镜像基址同样派生 bgs 档
+        let bases = DataSourceBases {
+            card_art: "https://art.mirror.cn/hsjson/v1".to_string(),
+            ..DataSourceBases::default()
+        };
+        assert_eq!(
+            card_art_upstream_urls_with(&render("BG31_HERO_802p", 0, "zhCN", 512), &bases)[1],
+            "https://art.mirror.cn/hsjson/v1/bgs/latest/zhCN/512x/BG31_HERO_802p.png"
         );
     }
 

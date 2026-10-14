@@ -404,7 +404,19 @@ fn run_art_job(job: &ArtJob) -> bool {
                 sink.store_fetched_art(&file, &bytes);
                 return true;
             }
-            tracing::debug!("[card-art] 回源未命中：{}", job.art.card_id);
+            if job.art.kind == hm_data::art::url::CardArtKind::Render
+                && hm_data::art::url::is_battlegrounds_art_id(&job.art.card_id)
+            {
+                // 真机缺陷 #15：战棋整卡图 render / bgs 两档都没拿到时留一行（负缓存限频：同键 5 分钟至多一次），
+                // 下一轮真机据此区分「上游两档都缺图」（末次错误为空 / 404）与「网络不通」
+                tracing::info!(
+                    "[card-art] 战棋整卡图回源未命中：{}（末次错误：{}）",
+                    hm_data::art::url::card_art_cache_key(&job.art),
+                    err.as_deref().unwrap_or("无，均为非图片响应")
+                );
+            } else {
+                tracing::debug!("[card-art] 回源未命中：{}", job.art.card_id);
+            }
             if let Some(err) = err {
                 sink.note_art_fetch_error(err);
             }
@@ -1029,6 +1041,43 @@ mod tests {
         assert_eq!(
             super::premium_only_upstream_urls(&key("tile/CS2_029.png"), &bases),
             vec!["https://art.hearthstonejson.com/v1/tiles/CS2_029.png"]
+        );
+    }
+
+    /// 真机缺陷 #15：战棋衍生随从 `render` 档 404 时，普通键经 `bgs` 档当次回图（`render` 档仍先试）；
+    /// 品质键照 IR2-A-15 只收品质图，`render` 与 `bgs` 两档都不碰。
+    #[test]
+    fn battlegrounds_render_key_falls_back_to_bgs_tier() {
+        use hm_data::net::http_client::StubHttpClient;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = crate::stores::test_stores(dir.path());
+        let stub = std::sync::Arc::new(StubHttpClient::new()); // 未登记的一律 404
+        let render =
+            "https://art.hearthstonejson.com/v1/render/latest/zhCN/512x/BG31_HERO_802pt4.png";
+        let bgs = "https://art.hearthstonejson.com/v1/bgs/latest/zhCN/512x/BG31_HERO_802pt4.png";
+        stub.route_bytes(bgs, PNG.to_vec());
+        stores.set_http_for_test(stub.clone());
+
+        let res = super::respond(Some(&stores), "/render/zhCN/512/BG31_HERO_802pt4.png");
+        assert_eq!(res.status(), tauri::http::StatusCode::OK, "bgs 档当次回图");
+        assert_eq!(res.body(), &PNG.to_vec());
+        assert!(stub.call_count(render) >= 1, "render 档仍在 bgs 之前");
+        assert_eq!(stub.call_count(bgs), 1);
+
+        let bases = hm_data::net::DataSourceBases::default();
+        let key = |k: &str| hm_data::art::url::parse_card_art_key(k).expect("合法键");
+        assert_eq!(
+            super::premium_only_upstream_urls(
+                &key("render/zhCN/512/BG31_HERO_802pt4_golden.png"),
+                &bases
+            ),
+            vec![
+                "https://static.firestoneapp.com/cards/zhCN/512/BG31_HERO_802pt4_golden.png"
+                    .to_owned(),
+                "https://static.firestoneapp.com/cards/zhCN/256/BG31_HERO_802pt4_golden.png"
+                    .to_owned(),
+            ],
+            "品质键剔掉 render 与 bgs 两个普图档"
         );
     }
 
