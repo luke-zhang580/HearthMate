@@ -1987,4 +1987,85 @@ mod tests {
             assert!(locked.contains(&sel), "锁定态不该剔掉 {sel}");
         }
     }
+
+    /// 真机缺陷 #12：舞台「拖到 P → 存设置 → 重载」的往返，与本次真机已存 `overlayPosArena` 的落点。
+    /// 量纲：`x` / `y` 与锚点都按 WebView 的 CSS 像素（`innerWidth` / `innerHeight`）——drag.rs `commit_drag` 写
+    /// `offsetLeft` / `offsetTop` + 舞台自身宽，落位读同一组 `inner_size`；150% DPI 下 2560×1344 物理像素 = 1706.67×896。
+    /// 「悬浮层大小」只进格内字号（`--arena-draft-font-scale`），不进舞台几何与锚点，所以缩放 1.0 / 1.1 同一结果。
+    #[test]
+    fn wp18_stage_drag_roundtrip_and_saved_offset() {
+        let views = [
+            (2560.0 / 1.5, 1344.0 / 1.5),
+            (2560.0, 1344.0),
+            (2560.0, 1392.0),
+            (2560.0 / 1.5, 1392.0 / 1.5),
+        ];
+        for (w, h) in views {
+            let rect = arena_draft_stage_rect(w, h);
+            let drops = [
+                (0.0, 0.0),
+                (137.0, 41.0),
+                (rect.default_x, 0.0),
+                (w - 61.0, h - 61.0),
+            ];
+            for (x, y) in drops {
+                let p = Xy { x, y };
+                let saved = OverlayPixelPos {
+                    x,
+                    y,
+                    anchor: Some(overlay_anchor_from_pixel(
+                        p,
+                        rect.width,
+                        w,
+                        h,
+                        AnchorMode::Center,
+                    )),
+                };
+                let back = arena_draft_stage_pos(Some(&saved), &rect, w, h, 60.0);
+                assert!(
+                    (back.x - x).abs() <= 1.0 && (back.y - y).abs() <= 1.0,
+                    "{w}×{h} ({x},{y}) → ({},{})",
+                    back.x,
+                    back.y
+                );
+            }
+        }
+        // 本次真机的已存值：在 2560×1392 CSS 视口下由 (1097, 76) 算出（舞台宽 1949，中线偏右 791.5 px = 0.56861 H）
+        let rect = arena_draft_stage_rect(2560.0, 1392.0);
+        assert_eq!(rect.width, 1949.0);
+        let a = overlay_anchor_from_pixel(
+            Xy { x: 1097.0, y: 76.0 },
+            rect.width,
+            2560.0,
+            1392.0,
+            AnchorMode::Center,
+        );
+        near_anchor(&a, OverlayAnchorEdge::Center, 0.56861, 0.0546);
+        let saved = OverlayPixelPos {
+            x: 1097.0,
+            y: 76.0,
+            anchor: Some(a),
+        };
+        near_xy(
+            arena_draft_stage_pos(Some(&saved), &rect, 2560.0, 1392.0, 60.0),
+            1097.0,
+            76.0,
+        );
+        // 换到本次真机的 1706.67×896：舞台宽 1254、默认左缘 226；按锚点左缘 736、上缘 49，即整块右移 510 px（56.9vh）、
+        // 下移 49 px（5.5vh）——三列评分格（列宽 80vh ÷ 3 = 26.7vh）右移两列多，与截图「偏到候选卡右下方」同量级
+        let (w, h) = (2560.0 / 1.5, 1344.0 / 1.5);
+        let rect = arena_draft_stage_rect(w, h);
+        assert_eq!((rect.width, rect.default_x), (1254.0, 226.0));
+        near_xy(
+            arena_draft_stage_pos(Some(&saved), &rect, w, h, 60.0),
+            736.0,
+            49.0,
+        );
+        // 复位（设置页「复位悬浮层布局」/ 面板「复位位置」写的 {-1,-1}，不带锚点）回默认居中
+        near_xy(
+            arena_draft_stage_pos(Some(&pos(-1.0, -1.0)), &rect, w, h, 60.0),
+            226.0,
+            0.0,
+        );
+    }
 }
