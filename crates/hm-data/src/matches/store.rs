@@ -419,6 +419,79 @@ fn replace_keeping_ts_order(
     }
 }
 
+/// 同键重放合并时指纹（[`same_match_fingerprint`] 的身份载荷 + 逐次打出）里哪几项变了，只给字段名（日志不写
+/// 对手名 / 卡组码）。牌表与逐次打出的牌和张数都相同、只差卡名时记 `*.name`——卡库语言前后不同（wp18 S-2 诊断）。
+fn identity_diff_fields(old: &MatchRecord, new: &MatchRecord) -> Vec<&'static str> {
+    fn played_ids(rows: &Option<Vec<hm_core::types::MatchPlayedCard>>) -> Option<Vec<(&str, i64)>> {
+        rows.as_ref().map(|v| {
+            let mut ids: Vec<(&str, i64)> =
+                v.iter().map(|c| (c.card_id.as_str(), c.count)).collect();
+            // 卡名换了语言，同张数同费用的排序也会变：按牌比，不按顺序比
+            ids.sort_unstable();
+            ids
+        })
+    }
+    fn timeline_ids(
+        rows: &Option<Vec<hm_core::types::MatchTimelinePlay>>,
+    ) -> Option<Vec<(i64, hm_core::types::MatchSide, &str)>> {
+        rows.as_ref().map(|v| {
+            v.iter()
+                .map(|p| (p.turn, p.side, p.card_id.as_str()))
+                .collect()
+        })
+    }
+    let mut out = Vec::new();
+    for (name, differs) in [
+        ("ts", old.ts != new.ts),
+        ("result", old.result != new.result),
+        ("turns", old.turns != new.turns),
+        ("durationSec", old.duration_sec != new.duration_sec),
+        ("gameType", old.game_type != new.game_type),
+        ("formatType", old.format_type != new.format_type),
+        ("scenarioId", old.scenario_id != new.scenario_id),
+        ("myClass", old.my_class != new.my_class),
+        ("oppClass", old.opp_class != new.opp_class),
+        ("myName", old.my_name != new.my_name),
+        ("oppName", old.opp_name != new.opp_name),
+        ("deckName", old.deck_name != new.deck_name),
+        ("deckCode", old.deck_code != new.deck_code),
+        ("bgPlace", old.bg_place != new.bg_place),
+        ("bgHeroCardId", old.bg_hero_card_id != new.bg_hero_card_id),
+        ("bgHeroName", old.bg_hero_name != new.bg_hero_name),
+    ] {
+        if differs {
+            out.push(name);
+        }
+    }
+    for (name, name_only, a, b) in [
+        ("myPlayed", "myPlayed.name", &old.my_played, &new.my_played),
+        (
+            "oppPlayed",
+            "oppPlayed.name",
+            &old.opp_played,
+            &new.opp_played,
+        ),
+    ] {
+        if a != b {
+            out.push(if played_ids(a) == played_ids(b) {
+                name_only
+            } else {
+                name
+            });
+        }
+    }
+    if old.timeline != new.timeline {
+        out.push(
+            if timeline_ids(&old.timeline) == timeline_ids(&new.timeline) {
+                "timeline.name"
+            } else {
+                "timeline"
+            },
+        );
+    }
+    out
+}
+
 /// 重放合并 / 旧记录顶替时，保留旧记录里本构建不认识的字段（IR-C-04）：重放出来的记录没有它们，
 /// 整条覆盖会把新构建写的字段剥掉。重放记录自带的同名键优先。
 fn inherit_unknown_fields(target: &mut MatchRecord, existing: &MatchRecord) {
@@ -2403,6 +2476,11 @@ impl MatchStore {
         if same_match_fingerprint(&existing, &merged) {
             return Ok(());
         }
+        // wp18 S-2：同键重放确有字段不同才会走到这里（相同的上面已返回、不写 WAL）；记下是哪几项（只记字段名）
+        tracing::info!(
+            "[matches] 同键重放与已存记录不同，覆盖写一行 WAL：{}",
+            identity_diff_fields(&existing, &merged).join(",")
+        );
         self.append_wal(&WalOp::Append(Box::new(merged.clone())))?;
         self.records[index] = merged;
         // sourceKey 沿用原记录，键通常不变；照样按整条换过同步（新键只是拼一个字符串）
@@ -3768,6 +3846,107 @@ mod tests {
             "同键第二次不应新增"
         );
         assert_eq!(store.len(), 1);
+    }
+
+    fn wal_line_count(dir: &Path) -> usize {
+        fs::read_to_string(dir.join("matches.json.wal"))
+            .expect("读 WAL")
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .count()
+    }
+
+    /// wp18 S-2（验收 §12.2）：截断写回后按实时口径重读同一局——同键、时刻折到当天（差 7 h）、时长按墙钟
+    /// （原记录有时长，以原记录为准），合并结果与已存记录相同：不写 WAL、不升修订号（不广播）、返回「不是新记录」。
+    #[test]
+    fn same_key_identical_replay_writes_no_wal_line() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let mut store = MatchStore::open(&file, opts());
+        let first = rec_json(1);
+        assert!(store.append_unique(&first).expect("首次"));
+        assert_eq!(wal_line_count(dir.path()), 1);
+        let rev = store.revision();
+        let mut replay = first.clone();
+        replay["ts"] = json!(1 + 7 * 3_600_000);
+        replay["durationSec"] = json!(2);
+        assert!(!store.append_unique(&replay).expect("重放"));
+        assert_eq!(
+            wal_line_count(dir.path()),
+            1,
+            "合并结果与已存记录相同：不写 WAL"
+        );
+        assert_eq!(store.revision(), rev, "未变化：不升修订号");
+        assert_eq!(store.len(), 1);
+        assert_eq!(store.list()[0].ts, 1, "时刻以先落库的为准");
+        assert_eq!(store.list()[0].duration_sec, 300);
+    }
+
+    /// wp18 S-2：同键但重放确有字段不同（补上了开局码）→ 照旧覆盖写一行，重开后仍是一条且带新字段。
+    #[test]
+    fn same_key_replay_with_new_field_writes_one_wal_line() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let code = "AAECAa0GAewHAoYIicMCAA==";
+        {
+            let mut store = MatchStore::open(&file, opts());
+            let first = rec_json(1);
+            assert!(store.append_unique(&first).expect("首次"));
+            let rev = store.revision();
+            let mut replay = first.clone();
+            replay["deckCode"] = json!(code);
+            assert!(!store.append_unique(&replay).expect("补字段"));
+            assert_eq!(wal_line_count(dir.path()), 2, "字段确有不同：照旧写一行");
+            assert!(store.revision() > rev);
+            assert_eq!(store.len(), 1);
+            assert_eq!(store.list()[0].deck_code.as_deref(), Some(code));
+        }
+        let store = MatchStore::open(&file, opts());
+        assert_eq!(store.len(), 1);
+        assert_eq!(store.list()[0].deck_code.as_deref(), Some(code));
+    }
+
+    /// wp18 S-2 诊断：只差卡名（卡库语言前后不同，牌与张数相同、排序随名字变）记 `*.name`；真不同的字段记字段名。
+    #[test]
+    fn identity_diff_fields_tells_locale_only_name_changes_apart() {
+        let card = |id: &str, name: &str, count: i64| hm_core::types::MatchPlayedCard {
+            card_id: id.to_string(),
+            name: name.to_string(),
+            count,
+        };
+        let play = |id: &str, name: &str| hm_core::types::MatchTimelinePlay {
+            turn: 1,
+            side: hm_core::types::MatchSide::Me,
+            card_id: id.to_string(),
+            name: name.to_string(),
+        };
+        let mut zh = sanitize_match_record(&rec_json(1)).expect("记录");
+        zh.my_played = Some(vec![
+            card("VAC_409", "鹦鹉乐园", 1),
+            card("TOY_714", "飞速离架", 1),
+        ]);
+        zh.timeline = Some(vec![play("VAC_409", "鹦鹉乐园")]);
+        let mut en = zh.clone();
+        en.my_played = Some(vec![
+            card("TOY_714", "Fly Off the Shelves", 1),
+            card("VAC_409", "Parrot Sanctuary", 1),
+        ]);
+        en.timeline = Some(vec![play("VAC_409", "Parrot Sanctuary")]);
+        assert_eq!(
+            identity_diff_fields(&zh, &en),
+            ["myPlayed.name", "timeline.name"]
+        );
+        assert!(
+            !same_match_fingerprint(&zh, &en),
+            "现行指纹含卡名：语言不同即判不同"
+        );
+        en.deck_code = Some("AAEB".to_string());
+        en.my_played = Some(vec![card("VAC_409", "Parrot Sanctuary", 2)]);
+        assert_eq!(
+            identity_diff_fields(&zh, &en),
+            ["deckCode", "myPlayed", "timeline.name"]
+        );
+        assert!(identity_diff_fields(&zh, &zh).is_empty());
     }
 
     #[test]
