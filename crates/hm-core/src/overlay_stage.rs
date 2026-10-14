@@ -91,7 +91,26 @@ pub fn mulligan_stage_vm(i: &MulliganStageInput<'_>) -> Option<MulliganStageVM> 
         .collect();
     // 样本量写进格子（D1-13）：有一格有就都出头行
     let with_head = cards.iter().any(|c| c.sample.is_some());
-    Some(MulliganStageVM { cards, with_head })
+    let miss = miss_reason(&cards, constructed.is_some());
+    Some(MulliganStageVM {
+        cards,
+        with_head,
+        miss,
+    })
+}
+
+/// 整排都没有留牌率时的原因（真机缺陷 #9：狂野自定义卡组对阵画面四格全是「无统计 + —」，读不出为什么）：
+/// 云统计分片里没有构筑摘要 = 本局环境的云端构筑数据没取到（换环境 / 换卡组后作废重拉中、拉取失败或云统计关闭）；
+/// 有摘要但这几张都不在表里 = 云端数据未收录。有一格有留牌率就不给（逐格徽章已能说明）。
+fn miss_reason(cards: &[MulliganStageCardVM], has_constructed: bool) -> Option<UiText> {
+    if cards.iter().any(|c| c.keep_pct.is_some()) {
+        return None;
+    }
+    Some(UiText::key(if has_constructed {
+        "overlay.mullMissCards"
+    } else {
+        "overlay.mullMissCloud"
+    }))
 }
 
 /// 贴在游戏展示牌上的调度候选（TS `mulliganOfferCards`）：去掉幸运币（后手币不在换牌区），按 ZONE_POSITION
@@ -704,6 +723,43 @@ mod tests {
             false,
         );
         assert!(!bare.with_head);
+    }
+
+    /// 真机缺陷 #9：整排没有留牌率时写明原因——没有构筑摘要 = 云端数据未取得；有摘要 = 未收录这几张；
+    /// 有一格有留牌率就不给（逐格徽章已能说明）。四格本身照旧按「无统计」给，收起与否归渲染层。
+    #[test]
+    fn wp18_whole_row_without_keep_names_the_reason() {
+        let empty = stage(&Value::Null, &Value::Null, false, false);
+        assert_eq!(empty.miss, Some(UiText::key("overlay.mullMissCloud")));
+        assert!(empty
+            .cards
+            .iter()
+            .all(|c| c.keep_pct.is_none() && c.advice == UiText::key("overlay.mullNoData")));
+        let cloud = json!({ "constructed": {
+            "source": "Firestone", "format": "wild", "rank": "legend", "time": "last-patch",
+            "aggregate": true,
+        }});
+        let hand = three();
+        let uncovered = mulligan_stage_vm(&MulliganStageInput {
+            hand: &hand,
+            meta: &json!({ "ZZZ_999": { "mullKeep": 50.0 } }),
+            sources: &Value::Null,
+            sample: false,
+            cloud_aggregate: true,
+            cloud: Some(&cloud),
+        })
+        .expect("三张候选应出舞台");
+        assert_eq!(uncovered.miss, Some(UiText::key("overlay.mullMissCards")));
+        let one = stage(
+            &json!({ "B2": { "mullKeep": 52.0 } }),
+            &Value::Null,
+            false,
+            false,
+        );
+        assert_eq!(one.miss, None, "有一格有留牌率就不给整排原因");
+        // 序列化：缺省时不出键（热帧与旧夹具不变）
+        let v = serde_json::to_value(&one).expect("序列化");
+        assert!(v.get("miss").is_none(), "{v}");
     }
 
     /// `metaOf` / `metaSourceOf` 的多键回查：CORE_ / 去前缀的键都能命中；来源取第一个有值的条目。

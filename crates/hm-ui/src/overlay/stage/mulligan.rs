@@ -69,7 +69,23 @@ pub(crate) fn MulliganStage() -> impl IntoView {
     let tr = ctx.tr;
     let vm = stage_vm(ctx);
     let shown = Memo::new(move |_| vm.with(Option::is_some));
-    let count = Memo::new(move |_| vm.with(|v| v.as_ref().map_or(0, |v| v.cards.len())));
+    // 整排没有留牌率（真机缺陷 #9）：收起四格占位，改出原因胶囊（复用竞技场舞台的 `.arena-draft-miss`）
+    let miss = Memo::new(move |_| {
+        ctx.frame.lang.with(|lang| {
+            vm.with(|v| {
+                v.as_ref()
+                    .and_then(|v| v.miss.as_ref())
+                    .map(|t| ui_text::render(tr, t, lang))
+            })
+        })
+    });
+    let count = Memo::new(move |_| {
+        vm.with(|v| {
+            v.as_ref()
+                .filter(|v| v.miss.is_none())
+                .map_or(0, |v| v.cards.len())
+        })
+    });
     // `data-count` 只在建格子时写（TS `options.dataset.count`），收起后原样留着
     let count_attr = Memo::new(move |prev: Option<&Option<String>>| {
         sticky(shown.get(), prev, || Some(count.get().to_string()))
@@ -112,6 +128,19 @@ pub(crate) fn MulliganStage() -> impl IntoView {
                     key={|i: &usize| *i}
                     children={move |i: usize| mull_cell(vm, i).into_any()}
                 />
+                {move || {
+                    miss.get()
+                        .map(|t| {
+                            view! {
+                                <div class="arena-draft-miss" role="status">
+                                    <svg class="ic" aria-hidden="true">
+                                        <use href="#i-info-f"></use>
+                                    </svg>
+                                    <span>{t}</span>
+                                </div>
+                            }
+                        })
+                }}
             </div>
         </div>
     }

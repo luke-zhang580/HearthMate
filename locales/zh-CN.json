@@ -666,6 +666,8 @@
   "overlay.mullSample": "示例",
   "overlay.mullAggregate": "聚合数据",
   "overlay.mullLowSample": "样本不足",
+  "overlay.mullMissCloud": "暂无留牌统计：未取得本局环境的云端构筑数据（拉取中、拉取失败或云统计已关闭）",
+  "overlay.mullMissCards": "暂无留牌统计：云端构筑数据未收录这几张卡牌",
   "meta.keep": "留牌率 {mullKeep}% · 留牌胜率 {mullWr}%",
   "meta.line": "数据：胜率 {wr}% · 留牌率 {mullKeep}%",
   "grave.discarded": "被弃",

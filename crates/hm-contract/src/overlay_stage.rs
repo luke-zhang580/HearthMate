@@ -79,6 +79,10 @@ stage_contract! {
         pub cards: Vec<MulliganStageCardVM>,
         /// 有一格有样本量：每格都出头行（没有样本量的格子头行留空，各格保持对齐）
         pub with_head: bool,
+        /// 整排都没有留牌率时的原因（真机缺陷 #9）：渲染层收起四格占位、改出一枚原因胶囊（同竞技场舞台 `.arena-draft-miss`）；
+        /// 有一格有留牌率就缺省（逐格徽章已能说明）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub miss: Option<UiText>,
     }
 }
 

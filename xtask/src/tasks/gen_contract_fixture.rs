@@ -2376,7 +2376,10 @@ const STATE_TEMPLATE: &str = r##"{
           }
         }
       ],
-      "withHead": true
+      "withHead": true,
+      "miss": {
+        "key": "overlay.mullMissCloud"
+      }
     },
     "handMarkers": {
       "compact": false,

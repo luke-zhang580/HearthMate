@@ -666,6 +666,8 @@
   "overlay.mullSample": "Sample",
   "overlay.mullAggregate": "Aggregate only",
   "overlay.mullLowSample": "Low sample",
+  "overlay.mullMissCloud": "No mulligan stats: cloud constructed data for this format is unavailable (loading, fetch failed or cloud stats off)",
+  "overlay.mullMissCards": "No mulligan stats: cloud constructed data does not cover these cards",
   "meta.keep": "Keep {mullKeep}% · Keep WR {mullWr}%",
   "meta.line": "Meta: WR {wr}% · Keep {mullKeep}%",
   "grave.discarded": "Discarded",
