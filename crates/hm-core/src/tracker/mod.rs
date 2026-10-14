@@ -1032,6 +1032,12 @@ impl Tracker {
             }
             return;
         }
+        if self.cs.my_player_id != 0 && player_id != self.cs.my_player_id {
+            // 解析器已发出弱启发结论后又按唯一真名更正（真机缺陷 #7；2026 行序下解析器先压着
+            // 弱启发、名字到了才发，这里只剩畸形行序）：此前事件已按旧本地归属、无法重建，
+            // 改用新本地继续跟踪，同时置冲突位让 GameVM 提示本局视图可能不准
+            self.cs.local_heuristic_conflict = true;
+        }
         self.cs.my_player_id = player_id;
         if name.is_some() {
             self.cs.my_name = name;
