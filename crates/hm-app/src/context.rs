@@ -241,7 +241,7 @@ pub struct RuntimeFlags {
     pub hs_dir_cache: Mutex<crate::hs_path::HsDirCache>,
     /// 退出清理只跑一次（原 `app::shutdown` 里的 `static DONE`）
     shutdown_done: AtomicBool,
-    /// 退出清理走到哪一步（[`crate::restart_guard::ShutdownStage`] 的原始值；重启看门狗读，wp18 S-1）
+    /// 退出清理走到哪一步（[`crate::shutdown_stage::ShutdownStage`] 的原始值；重启看门狗读，wp18 S-1）
     shutdown_stage: AtomicU8,
     /// 退出时已拦过一次、在等 OBS 收尾（TS `ctx.obsQuitSettled`，CR-52）
     obs_quit_settled: AtomicBool,
@@ -308,14 +308,14 @@ impl RuntimeFlags {
     }
 
     /// 记下退出清理走到的步骤（wp18 S-1）。
-    pub fn note_shutdown_stage(&self, stage: crate::restart_guard::ShutdownStage) {
+    pub fn note_shutdown_stage(&self, stage: crate::shutdown_stage::ShutdownStage) {
         self.shutdown_stage.store(stage as u8, Ordering::Release);
     }
 
     /// 退出清理此刻走到的步骤（没开始为 `NotStarted`）。
     #[must_use]
-    pub fn shutdown_stage(&self) -> crate::restart_guard::ShutdownStage {
-        crate::restart_guard::ShutdownStage::from_u8(self.shutdown_stage.load(Ordering::Acquire))
+    pub fn shutdown_stage(&self) -> crate::shutdown_stage::ShutdownStage {
+        crate::shutdown_stage::ShutdownStage::from_u8(self.shutdown_stage.load(Ordering::Acquire))
     }
 
     /// 记下「收尾完重启一次」（IR2-J-13）。

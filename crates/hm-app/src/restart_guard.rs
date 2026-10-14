@@ -13,54 +13,7 @@
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// 退出清理走到哪一步（[`crate::app::shutdown_steps`] 每步开始前记一次）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum ShutdownStage {
-    /// 还没进退出清理（事件循环没处理到退出请求）
-    NotStarted = 0,
-    /// 置退出中、设置与几何落盘、排空落库链、存储检查点
-    Checkpoint = 1,
-    Integrations = 2,
-    Panels = 3,
-    Hotkeys = 4,
-    Tray = 5,
-    CloseLogger = 6,
-    /// 清理全部完成（其后是 Tauri 自己的 `RunEvent::Exit` 收尾与拉起新进程）
-    Done = 7,
-}
-
-impl ShutdownStage {
-    /// 日志里的步骤名。
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::NotStarted => "未开始",
-            Self::Checkpoint => "检查点落盘",
-            Self::Integrations => "集成停机",
-            Self::Panels => "面板几何与销毁",
-            Self::Hotkeys => "热键注销",
-            Self::Tray => "托盘销毁",
-            Self::CloseLogger => "关日志",
-            Self::Done => "清理完成",
-        }
-    }
-
-    /// [`crate::context::RuntimeFlags`] 里存的原始值 → 步骤（越界按「清理完成」）。
-    #[must_use]
-    pub const fn from_u8(raw: u8) -> Self {
-        match raw {
-            0 => Self::NotStarted,
-            1 => Self::Checkpoint,
-            2 => Self::Integrations,
-            3 => Self::Panels,
-            4 => Self::Hotkeys,
-            5 => Self::Tray,
-            6 => Self::CloseLogger,
-            _ => Self::Done,
-        }
-    }
-}
+pub use crate::shutdown_stage::ShutdownStage;
 
 /// 发起重启后看门狗第一次检查的时刻：正常路径从发起到进程退出在 1 s 以内（真机自动重启 0.4–4 s 含新进程启动）。
 pub const RESTART_WATCHDOG_FIRST_CHECK_MS: u64 = 2_000;
@@ -180,7 +133,7 @@ fn watchdog_loop<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
                 );
                 let h = app.clone();
                 let flushed = run_bounded(RESTART_EMERGENCY_FLUSH_MS, move || {
-                    crate::app::checkpoint_data(
+                    checkpoint_data(
                         &h,
                         std::time::Duration::from_millis(RESTART_EMERGENCY_FLUSH_MS - 500),
                     );
@@ -201,9 +154,7 @@ fn watchdog_loop<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     );
     respawn_self();
     let h = app.clone();
-    let _ = run_bounded(RESTART_CLOSE_LOGGER_MS, move || {
-        crate::app::close_logger(&h)
-    });
+    let _ = run_bounded(RESTART_CLOSE_LOGGER_MS, move || close_logger(&h));
     terminate_self();
 }
 
@@ -290,6 +241,39 @@ pub fn wait_for_previous_instance() -> Option<String> {
 #[must_use]
 pub fn wait_for_previous_instance() -> Option<String> {
     None
+}
+
+/// 检查点里与窗口无关的一半：置退出中、设置补丁落盘、取消补建、排空落库链、存储检查点。
+///
+/// 重启看门狗在事件循环卡住时也走这一段（wp18 S-1）：不问窗口——窗口 getter 跨线程要等主线程。
+pub(crate) fn checkpoint_data<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    drain_timeout: std::time::Duration,
+) {
+    use tauri::Manager;
+    let Some(ctx) = app.try_state::<crate::context::AppContext>() else {
+        return;
+    };
+    ctx.with(|c| c.is_quitting = true);
+    // 待写的几何补丁同步落盘（丢一次面板位置无所谓，但既然要退出就顺手写掉）；写盘在 `Ctx` 锁外（C1-06）
+    ctx.flush_settings();
+    // 退出中不补建任何窗口（AR-10）
+    ctx.recovery().cancel_all();
+    // 落库链先排空（AR-08），再做存储检查点：竞技场 / 品质的写盘防抖与重试队列一并落盘
+    crate::drain::flush_drains(app, drain_timeout);
+    ctx.stores().shutdown();
+}
+
+/// 关滚动日志文件（结算折叠计数、刷盘）。关闭后 `admit` 恒拒，所以只能是退出清理的最后一步。
+pub(crate) fn close_logger<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Manager;
+    let Some(ctx) = app.try_state::<crate::context::AppContext>() else {
+        return;
+    };
+    if let Some(h) = ctx.logger() {
+        // 毒化也要关（IR2-J-09）：否则折叠计数不结算、最后几行不落盘
+        crate::supervise::lock_recover(h).0.close();
+    }
 }
 
 #[cfg(test)]

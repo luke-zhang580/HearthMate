@@ -141,6 +141,7 @@ pub mod replay_gate;
 pub mod restart_guard;
 pub mod secrets;
 pub mod settings;
+pub mod shutdown_stage;
 pub mod skin_presets;
 /// 宿主皮肤 VM（`AppState.skin` 低频分片，WASM 批 3，M-08）与 `set-setting` / `skin-import` 的皮肤校验闸；
 /// 引擎本体在 `hm_core::skin`。

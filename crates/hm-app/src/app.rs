@@ -2958,10 +2958,10 @@ pub(crate) trait ShutdownEffects {
     fn unregister_hotkeys(&self);
     /// 销毁托盘。
     fn destroy_tray(&self);
-    /// 关滚动日志文件（[`close_logger`]）。
+    /// 关滚动日志文件（[`crate::restart_guard::close_logger`]）。
     fn close_logger(&self);
     /// 记下清理走到的步骤（重启看门狗读，wp18 S-1）；替身缺省不记。
-    fn note_stage(&self, _stage: crate::restart_guard::ShutdownStage) {}
+    fn note_stage(&self, _stage: crate::shutdown_stage::ShutdownStage) {}
 }
 
 /// [`shutdown`] 的可测主体。日志最后关（A2-13）：上面各步的告警与「清理完成」都要进文件。
@@ -2969,7 +2969,7 @@ pub(crate) fn shutdown_steps(fx: &impl ShutdownEffects) {
     if !fx.claim_shutdown() {
         return;
     }
-    use crate::restart_guard::ShutdownStage as S;
+    use crate::shutdown_stage::ShutdownStage as S;
     let started = std::time::Instant::now();
     tracing::info!("[shutdown] 开始清理");
     // wp18 S-1：每步开始前记步骤（看门狗据此判断卡在哪），结束记用时；某步卡住时日志停在上一步的用时行
@@ -2990,7 +2990,7 @@ pub(crate) fn shutdown_steps(fx: &impl ShutdownEffects) {
 /// 退出清理的一步：先记步骤，跑完记一行用时。
 fn shutdown_step(
     fx: &impl ShutdownEffects,
-    stage: crate::restart_guard::ShutdownStage,
+    stage: crate::shutdown_stage::ShutdownStage,
     step: impl FnOnce(),
 ) {
     fx.note_stage(stage);
@@ -3023,7 +3023,7 @@ impl ShutdownEffects for TauriShutdown<'_> {
             // 外审 UI2：托盘「退出」等不经关窗的退出也记下主窗几何（主窗已销毁时什么也不做），随下面一并落盘
             crate::windows::record_main_bounds(self.app);
         }
-        checkpoint_data(self.app, std::time::Duration::from_secs(3));
+        crate::restart_guard::checkpoint_data(self.app, std::time::Duration::from_secs(3));
     }
 
     fn stop_integrations(&self) {
@@ -3046,44 +3046,13 @@ impl ShutdownEffects for TauriShutdown<'_> {
     }
 
     fn close_logger(&self) {
-        close_logger(self.app);
+        crate::restart_guard::close_logger(self.app);
     }
 
-    fn note_stage(&self, stage: crate::restart_guard::ShutdownStage) {
+    fn note_stage(&self, stage: crate::shutdown_stage::ShutdownStage) {
         if let Some(ctx) = self.app.try_state::<AppContext>() {
             ctx.runtime().note_shutdown_stage(stage);
         }
-    }
-}
-
-/// 检查点里与窗口无关的一半：置退出中、设置补丁落盘、取消补建、排空落库链、存储检查点。
-///
-/// 重启看门狗在事件循环卡住时也走这一段（wp18 S-1）：不问窗口——窗口 getter 跨线程要等主线程。
-pub(crate) fn checkpoint_data<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    drain_timeout: std::time::Duration,
-) {
-    let Some(ctx) = app.try_state::<AppContext>() else {
-        return;
-    };
-    ctx.with(|c| c.is_quitting = true);
-    // 待写的几何补丁同步落盘（丢一次面板位置无所谓，但既然要退出就顺手写掉）；写盘在 `Ctx` 锁外（C1-06）
-    ctx.flush_settings();
-    // 退出中不补建任何窗口（AR-10）
-    ctx.recovery().cancel_all();
-    // 落库链先排空（AR-08），再做存储检查点：竞技场 / 品质的写盘防抖与重试队列一并落盘
-    flush_drains(app, drain_timeout);
-    ctx.stores().shutdown();
-}
-
-/// 关滚动日志文件（结算折叠计数、刷盘）。关闭后 `admit` 恒拒，所以只能是退出清理的最后一步。
-pub(crate) fn close_logger<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    let Some(ctx) = app.try_state::<AppContext>() else {
-        return;
-    };
-    if let Some(h) = ctx.logger() {
-        // 毒化也要关（IR2-J-09）：否则折叠计数不结算、最后几行不落盘
-        crate::supervise::lock_recover(h).0.close();
     }
 }
 
@@ -3202,7 +3171,7 @@ mod tests {
     /// 「清理完成」；闸门没抢到（已清理过 / 看门狗已接手）时一步都不记。
     #[test]
     fn shutdown_notes_each_stage_before_running_it() {
-        use crate::restart_guard::ShutdownStage;
+        use crate::shutdown_stage::ShutdownStage;
         #[derive(Default)]
         struct Stages {
             log: std::cell::RefCell<Vec<String>>,
