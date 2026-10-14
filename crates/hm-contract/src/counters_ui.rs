@@ -547,7 +547,8 @@ mod tests {
         let totals: Vec<usize> = table.sections.iter().map(|s| s.total).collect();
         assert_eq!(
             totals,
-            vec![3, 16, 7, 11, 20],
+            // F1-01（37.0）：cthunAbilities 归最后一节（卡牌）（20 → 21）
+            vec![3, 16, 7, 11, 21],
             "与 TS SPECIAL_COUNTER_TONE 逐节条数一致"
         );
         // 节内行序 = SPECIAL_COUNTER_IDS 的顺序（TS 逐个 append 进所属小节）
@@ -613,7 +614,7 @@ mod tests {
         assert_eq!(table.changed, 2);
         assert_eq!(
             table.note,
-            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("55"))])
+            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("56"))])
         );
     }
 
