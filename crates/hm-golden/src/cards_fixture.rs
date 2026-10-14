@@ -28,23 +28,14 @@ use hm_core::cards_db::{
 use hm_core::collate::compare_card_name;
 use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
 use hm_core::rules::RuleSet;
-use hm_data::cards::db::ARENA_SETS_36_0;
+// 标准 / 竞技场白名单直接引用 `hm_data` 的兜底常量（原先手抄一份 `STANDARD_SETS`，
+// 两份之间没有同步测试，SOP §3 第 2 行缺口；2026-10 起只维护 `hm_data` 一处）。
+use hm_data::cards::db::{ARENA_SETS_37_0, STANDARD_SETS};
 use indexmap::IndexMap;
-
-/// `archive/electron-ts:src/main/cards.ts:215 STANDARD_SETS`（赛季轮换必改；与 TS 同步）。
-const STANDARD_SETS: [&str; 7] = [
-    "CORE",
-    "EVENT",
-    "EMERALD_DREAM",
-    "THE_LOST_CITY",
-    "TIME_TRAVEL",
-    "CATACLYSM",
-    "ESCAPEFROM_VIOLET_HOLD",
-];
 
 /// 格式裁剪（口径同 `hm_data::cards::db::CardsDb::format_allows` + `VANILLA` 规则，B2-05）：
 /// 经典只出 `VANILLA`，其余格式都不出；标准按 [`STANDARD_SETS`]；竞技场按
-/// `hm_data` 的赛季白名单回落值 [`ARENA_SETS_36_0`]（夹具库没有派生来源）。
+/// `hm_data` 的赛季白名单回落值 [`ARENA_SETS_37_0`]（夹具库没有派生来源）。
 fn fixture_format_allows(
     format: CardPoolFormat,
     set: &str,
@@ -55,7 +46,7 @@ fn fixture_format_allows(
     }
     match format {
         CardPoolFormat::Standard => is_standard_set(set),
-        CardPoolFormat::Arena => !set.is_empty() && ARENA_SETS_36_0.contains(&set),
+        CardPoolFormat::Arena => !set.is_empty() && ARENA_SETS_37_0.contains(&set),
         CardPoolFormat::Wild | CardPoolFormat::Classic => true,
         CardPoolFormat::None => false,
     }
@@ -323,7 +314,7 @@ impl FixtureCardsDb {
 /// —— `tests/cards_db_parity.rs` 就是这条口径锁：夹具若被简化过头，那条测试先红。
 ///
 /// `cache_dir` 给一个空目录即可：生产库构造时会去读 `card-sets-v1.json`，读不到就回落
-/// 内置 `STANDARD_SETS`，与夹具的同名常量一致。
+/// 内置 `STANDARD_SETS`，夹具直接引用同一常量。
 ///
 /// # Errors
 /// 快照文件读不到、gunzip 失败、或 `decodeCardsSnapshot` 拒绝（版本不符 / 结构不合法）。

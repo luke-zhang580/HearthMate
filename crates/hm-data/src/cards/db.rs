@@ -52,7 +52,7 @@ use std::time::Duration;
 /// 当前标准模式合法系列（白名单，2026 圣甲虫年 / Year of the Scarab）。
 ///
 /// 维护：每个新扩展发布时追加其 set 码；每年三月轮换时移除退环境系列。
-pub const STANDARD_SETS: [&str; 7] = [
+pub const STANDARD_SETS: [&str; 8] = [
     "CORE",                   // 当年核心系列
     "EVENT",                  // 活动/预发布卡
     "EMERALD_DREAM",          // Into the Emerald Dream（2025-03）
@@ -60,22 +60,27 @@ pub const STANDARD_SETS: [&str; 7] = [
     "TIME_TRAVEL",            // Across the Timeways（2025-11）
     "CATACLYSM",              // CATACLYSM（2026-03）
     "ESCAPEFROM_VIOLET_HOLD", // Escape from Violet Hold（2026-07）
+    "BE", // Reign of the Black Empire 黑暗帝国的统治（国际服 2026-10-20，国服 10-21；无轮换）
 ];
 
-/// 【赛季轮换必改】Patch 36.0（2026-06-30）官方 Arena / Underground 赛季七系列白名单。
-pub const ARENA_SETS_36_0: [&str; 7] = [
-    "ESCAPEFROM_VIOLET_HOLD",
+/// 【赛季轮换必改】Patch 37.0（2026-10-13）官方 Arena / Underground 赛季七系列白名单：
+/// Reign of the Black Empire、Across the Timeways、TITANS、Showdown in the Badlands、
+/// Perils in Paradise、Core、Event（10-14 真机竞技场选到的 BE / TTN / WW / VAC / TIME / CORE 卡与之吻合）。
+pub const ARENA_SETS_37_0: [&str; 7] = [
+    "BE",
     "TIME_TRAVEL",
-    "WHIZBANGS_WORKSHOP",
-    "BATTLE_OF_THE_BANDS",
-    "REVENDRETH",
+    "TITANS",
+    "WILD_WEST",
+    "ISLAND_VACATION",
     "CORE",
     "EVENT",
 ];
 
-/// 【赛季轮换必改】哨兵基线：全部已知可收藏系列码（48 个，2026-08-15 实测导出）。
-pub const KNOWN_COLLECTIBLE_SETS_2026_08: [&str; 48] = [
+/// 【赛季轮换必改】哨兵基线：全部已知可收藏系列码（49 个；2026-08-15 实测导出的 48 个，
+/// 2026-10-14 按 HSJSON build 255026 补 `BE`，该 build 无其它未知可收藏系列）。
+pub const KNOWN_COLLECTIBLE_SETS_2026_10: [&str; 49] = [
     "ALTERAC_VALLEY",
+    "BE",
     "BATTLE_OF_THE_BANDS",
     "BLACK_TEMPLE",
     "BOOMSDAY",
@@ -206,10 +211,10 @@ pub struct ArenaSetsSentinelResult {
 /// 默认已知集合：哨兵基线 ∪ 两份白名单（白名单先于基线维护时不误报）。
 #[must_use]
 pub fn sentinel_known_sets() -> IndexSet<String> {
-    KNOWN_COLLECTIBLE_SETS_2026_08
+    KNOWN_COLLECTIBLE_SETS_2026_10
         .iter()
         .chain(STANDARD_SETS.iter())
-        .chain(ARENA_SETS_36_0.iter())
+        .chain(ARENA_SETS_37_0.iter())
         .map(|s| (*s).to_string())
         .collect()
 }
@@ -1075,12 +1080,12 @@ impl CardsDb {
         set.is_some_and(|s| !s.is_empty() && self.standard_sets().contains(s))
     }
 
-    /// 当前竞技场赛季系列（由已抓取的发现池反推；失败回落 [`ARENA_SETS_36_0`]）。
+    /// 当前竞技场赛季系列（由已抓取的发现池反推；失败回落 [`ARENA_SETS_37_0`]）。
     #[must_use]
     pub fn arena_sets(&self) -> IndexSet<String> {
         self.derived_arena
             .clone()
-            .unwrap_or_else(|| ARENA_SETS_36_0.iter().map(|s| (*s).to_string()).collect())
+            .unwrap_or_else(|| ARENA_SETS_37_0.iter().map(|s| (*s).to_string()).collect())
     }
 
     /// 某系列是否在本赛季竞技场。
@@ -2095,7 +2100,7 @@ impl CardIndex {
                 .collect::<Vec<_>>()
                 .join(", ");
             tracing::warn!(
-                "[cards] 竞技场/标准白名单疑似过期：检测到未知新系列 {sets}；赛季轮换后需更新 ARENA_SETS_36_0 / STANDARD_SETS / KNOWN_COLLECTIBLE_SETS_2026_08"
+                "[cards] 竞技场/标准白名单疑似过期：检测到未知新系列 {sets}；赛季轮换后需更新 ARENA_SETS_37_0 / STANDARD_SETS / KNOWN_COLLECTIBLE_SETS_2026_10"
             );
         }
         Self {
@@ -2614,6 +2619,50 @@ mod tests {
         nc.collectible = Some(false);
         let out = arena_sets_sentinel([&c.to_core(), &nc.to_core()], &known, 1);
         assert!(!out.degraded);
+    }
+
+    /// 37.0 / 「黑暗帝国的统治」（`BE`）：HSJSON 255026 有 135 张 BE 可收集卡，真机此前一直报
+    /// 「检测到未知新系列 BE(135)」；三张常量补上 `BE` 后不再告警。
+    #[test]
+    fn sentinel_accepts_black_empire_set_37_0() {
+        let dir = tmp_dir("be-sets");
+        let mut db = db_in(&dir);
+        let cards: Vec<CardDataWire> = (0..135)
+            .map(|i| {
+                let mut c = card(&format!("BE_{i:03}"), 128_000 + i, 1.0);
+                c.set = Some("BE".into());
+                c
+            })
+            .collect();
+        db.load_from_array(cards);
+        let status = db.arena_sets_status();
+        assert!(!status.degraded, "{:?}", status.suspect_sets);
+        assert!(KNOWN_COLLECTIBLE_SETS_2026_10.contains(&"BE"));
+        // 无派生来源时回落内置常量：标准含 BE（无轮换，紫罗兰监狱仍在标准）
+        assert!(db.is_standard_set_opt(Some("BE")));
+        assert!(db.is_standard_set_opt(Some("ESCAPEFROM_VIOLET_HOLD")));
+        // 37.0 竞技场七系列：含 BE / TITANS / WILD_WEST / ISLAND_VACATION，不再含紫罗兰监狱等 36.0 系列
+        for set in [
+            "BE",
+            "TIME_TRAVEL",
+            "TITANS",
+            "WILD_WEST",
+            "ISLAND_VACATION",
+            "CORE",
+            "EVENT",
+        ] {
+            assert!(db.is_arena_set_opt(Some(set)), "{set}");
+        }
+        for set in [
+            "ESCAPEFROM_VIOLET_HOLD",
+            "WHIZBANGS_WORKSHOP",
+            "BATTLE_OF_THE_BANDS",
+            "REVENDRETH",
+        ] {
+            assert!(!db.is_arena_set_opt(Some(set)), "{set}");
+        }
+        assert_eq!(db.arena_sets().len(), ARENA_SETS_37_0.len());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
