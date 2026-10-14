@@ -73,12 +73,12 @@ fn appstate_sample_roundtrips_field_for_field() {
     assert!(diffs.is_empty(), "往返不一致：\n{}", diffs.join("\n"));
 }
 
-/// 饱和样本必须真的把 `CountersVM` 的 212 个字段都铺满——否则上面那条断言是空转。
+/// 饱和样本必须真的把 `CountersVM` 的 216 个字段都铺满——否则上面那条断言是空转。
 #[test]
 fn counters_sample_is_saturated() {
     let original: Value = serde_json::from_str(SAMPLE).expect("夹具不是合法 JSON");
     let counters = original["counters"].as_object().expect("counters 段缺失");
-    assert_eq!(counters.len(), 212, "CountersVM 字段数变了，重新生成夹具");
+    assert_eq!(counters.len(), 216, "CountersVM 字段数变了，重新生成夹具");
 }
 
 /// 可选字段缺省时不得出现在输出里（TS 的 `JSON.stringify` 会省略 undefined）。
@@ -182,7 +182,10 @@ fn counter_modes_cover_all_ids_in_order() {
     assert_eq!(keys[53], "libramReduction");
     // B2-21 的新机制计数器追加在末尾：老设置文件缺这三键时由净化器按 auto 补齐；
     // F1-01（37.0）的克苏恩技能计数同样追加在末尾
-    assert_eq!(&keys[54..], ["herald", "kindred", "rafaam", "cthunAbilities"]);
+    assert_eq!(
+        &keys[54..],
+        ["herald", "kindred", "rafaam", "cthunAbilities"]
+    );
     assert_eq!(
         obj["fatigue"],
         serde_json::json!({ "mine": "auto", "opp": "auto" })

@@ -338,7 +338,7 @@ HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainme
 ### Features
 
 - In-game overlay: your deck with live remaining counts, per-card next-draw and cumulative draw odds, a mulligan helper, opponent's played cards, per-card opponent hand tracking (turn drawn, origin, revealed cards, created-by hints with possible pools), turn indicator and timers; draggable, resizable, scalable, per-module toggles, click-through lock (fresh installs start locked; while locked, hold Alt over a panel to interact, and a small lock icon sits in each panel's title row), detached-window mode for a second monitor (one set of windows per game mode, expert mode only; mulligan / draft ratings and opponent hand markers stay on the game screen, secret candidates move to the detached Opponent window)
-- Format-aware secret helper with automatic and manual elimination, in-play effects (weapons / quest progress / locations), graveyard panels, 57 mechanic counters, opponent archetype detection (local, data-driven)
+- Format-aware secret helper with automatic and manual elimination, in-play effects (weapons / quest progress / locations), graveyard panels, 58 mechanic counters, opponent archetype detection (local, data-driven)
 - Opponent deck-code import with live remaining-cards estimation; card hover preview with related/token cards and golden-quality display
 - Automatic deck detection when queueing (Constructed / Arena / Underground Arena), manual deck-code import
 - Deck library and deck builder (expert mode); match history with filters, class charts, monthly trends, per-match played-card details and notes, rematch history hint, CSV export (follows the current filters, optionally including the archive) and backup
