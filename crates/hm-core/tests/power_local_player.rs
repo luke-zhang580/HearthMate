@@ -6,6 +6,8 @@
 
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
+use hm_core::test_support::MapCardsDb;
+use hm_core::tracker::Tracker;
 
 const HEAD: &[&str] = &[
     "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
@@ -286,4 +288,190 @@ fn ranked_mulligan_reveal_of_opponent_card_keeps_the_record() {
         assert_eq!(my_name.as_deref(), Some("Bob#222"));
         assert!(local_resolved, "对手名字是认领来的，不是双名局：照常记战绩");
     }
+}
+
+/* ───────────── 真机缺陷 #7 / #8：唯一真名压过弱启发 ───────────── */
+
+/// 开局阶段揭示一张对手（1 号位）控制的牌进手牌——假想的错锁来源（开局效果等）。
+const REVEAL_P1_OPP: &[&str] = &[
+    "D 10:00:00.0000000 GameState.DebugPrintPower() - SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=20 zone=DECK zonePos=0 cardId= player=1] CardID=GIL_826",
+    "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+];
+
+/// `CREATE_GAME` 块收尾（真实金标第 495 行 `NEXT_STEP`）：关闭最后一个揭示块，名字行在它之后。
+const NEXT_STEP: &[&str] = &[
+    "D 10:00:00.0000000 GameState.DebugPrintPower() -     TAG_CHANGE Entity=1 tag=NEXT_STEP value=BEGIN_MULLIGAN ",
+];
+
+const META_RANKED: &[&str] = &[
+    "D 10:00:00.0000000 GameState.DebugPrintGame() - BuildNumber=254477",
+    "D 10:00:00.0000000 GameState.DebugPrintGame() - GameType=GT_RANKED",
+    "D 10:00:00.0000000 GameState.DebugPrintGame() - FormatType=FT_WILD",
+];
+
+/// 天梯：只打印本地（2 号位）一人的 BattleTag。
+const NAMES_RANKED: &[&str] = &[
+    "D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=1, PlayerName=UNKNOWN HUMAN PLAYER",
+    "D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=2, PlayerName=Bob#222",
+];
+
+/// 一个解析器顺序喂完各段：返回（各段的事件、诊断）。
+fn run_parts(parts: &[&[&str]]) -> (Vec<Vec<PowerEvent>>, Vec<String>) {
+    let mut p = PowerLogParser::new();
+    let mut per_part = Vec::new();
+    for part in parts {
+        let mut out = Vec::new();
+        for line in *part {
+            p.handle_line_into(line, &mut out);
+        }
+        per_part.push(out);
+    }
+    (per_part, p.take_diag_notes())
+}
+
+fn local_players(events: &[PowerEvent]) -> Vec<(i64, Option<String>)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            PowerEvent::LocalPlayer { player_id, name } => Some((*player_id, name.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn tracker_fed(events: &[PowerEvent]) -> Tracker {
+    let mut t = Tracker::new(Box::new(MapCardsDb::from_cards(Vec::new())))
+        .with_now(Box::new(|| 1_789_819_200_000));
+    t.feed_power_events(events, false, false);
+    t
+}
+
+/// 真机缺陷 #7 / #8（2026-10-14 首局狂野天梯，本地 = 2 号位后手）：2026 行序下起手揭示先于
+/// DebugPrintGame 的名字；开局阶段若先揭示了一张对手的牌，弱启发把本地锁成 1 号位，唯一真名
+/// 却是 2 号位。旧实现名字永远纠正不回来：我方起手被画进对手手牌，终局又「仅弱启发」不记战绩。
+/// 现在唯一真名压过弱启发、`localPlayer` 压到名字到达后才发（只发一次、发的就是更正后的），
+/// tracker 从头按 2 号位归属，对手手牌里没有我方起手。
+#[test]
+fn ranked_unique_name_overrides_weak_lock_on_opponent_reveal() {
+    let mulligan: &[&str] = &[MULLIGAN];
+    let (parts, notes) = run_parts(&[
+        HEAD,
+        REVEAL_P1_OPP,
+        REVEAL_P2,
+        NEXT_STEP,
+        META_RANKED,
+        NAMES_RANKED,
+        mulligan,
+        TAIL,
+    ]);
+    let all: Vec<PowerEvent> = parts.iter().flatten().cloned().collect();
+    assert_eq!(
+        local_players(&all),
+        vec![(2, Some("Bob#222".to_owned()))],
+        "只发一次、发的是唯一真名者"
+    );
+    let named_at = all
+        .iter()
+        .position(|e| matches!(e, PowerEvent::PlayerName { player_id: 2, .. }))
+        .expect("有 2 号位 PlayerName");
+    let local_at = all
+        .iter()
+        .position(|e| matches!(e, PowerEvent::LocalPlayer { .. }))
+        .expect("有 LocalPlayer");
+    assert!(local_at > named_at, "弱启发的 localPlayer 压到名字之后才发");
+    let (result, my_name, local_resolved) = game_over(&all);
+    assert_eq!(result, "WON", "胜负按 2 号位（Bob）给");
+    assert_eq!(my_name.as_deref(), Some("Bob#222"));
+    assert!(local_resolved, "唯一真名确认后照常记战绩");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("弱启发锁定的本地玩家 1 与唯一真名玩家 2 不一致，改认后者"),
+        "{notes:?}"
+    );
+    assert!(
+        notes[0].contains("锁定来源：实体 20 GIL_826 区 HAND 阶段 setup"),
+        "{notes:?}"
+    );
+    assert!(!notes[0].contains("Bob"), "诊断不得含玩家名：{notes:?}");
+
+    // 调度期（终局前）的 tracker 视图：我方起手不在对手手牌里，本地已解析
+    let until_mulligan: Vec<PowerEvent> = parts[..7].iter().flatten().cloned().collect();
+    let t = tracker_fed(&until_mulligan);
+    let opp_hand = t.opp_vm().hand;
+    assert!(
+        opp_hand
+            .iter()
+            .all(|c| c.card_id.as_deref() != Some("CS2_029")),
+        "我方起手不得出现在对手手牌：{opp_hand:?}"
+    );
+    assert_ne!(t.game_vm().local_unresolved, Some(true));
+}
+
+/// 名字之前已打印 GameType（弱启发不压着、已先发出）时仍按唯一真名更正：补发一次
+/// `localPlayer`，诊断注明已先发出；tracker 无法重建此前的归属，置冲突位让 GameVM 提示。
+#[test]
+fn late_unique_name_correction_after_emitted_weak_lock() {
+    let mulligan: &[&str] = &[MULLIGAN];
+    let (parts, notes) = run_parts(&[
+        HEAD,
+        META_RANKED,
+        REVEAL_P1_OPP,
+        REVEAL_P2,
+        NEXT_STEP,
+        NAMES_RANKED,
+        mulligan,
+        TAIL,
+    ]);
+    let all: Vec<PowerEvent> = parts.iter().flatten().cloned().collect();
+    let locals: Vec<i64> = local_players(&all).into_iter().map(|(p, _)| p).collect();
+    assert_eq!(locals, vec![1, 2], "先发弱启发、再补发更正");
+    let (result, _, local_resolved) = game_over(&all);
+    assert_eq!(result, "WON");
+    assert!(local_resolved);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("已先发出"), "{notes:?}");
+    let until_mulligan: Vec<PowerEvent> = parts[..7].iter().flatten().cloned().collect();
+    let t = tracker_fed(&until_mulligan);
+    assert_eq!(t.game_vm().local_unresolved, Some(true), "本局视图可能不准");
+}
+
+/// 好友局（双名）的 2026 行序：第一个名字行只有 1 号位真名时不得误判「唯一」而改认，
+/// 揭示锁定的 2 号位由第二个名字确认。
+#[test]
+fn friendly_first_name_line_does_not_trigger_unique_override() {
+    let mulligan: &[&str] = &[MULLIGAN];
+    let (parts, notes) = run_parts(&[HEAD, REVEAL_P2, NEXT_STEP, META, NAMES, mulligan, TAIL]);
+    let all: Vec<PowerEvent> = parts.iter().flatten().cloned().collect();
+    let locals: Vec<i64> = local_players(&all).into_iter().map(|(p, _)| p).collect();
+    assert_eq!(locals, vec![2]);
+    let (result, my_name, local_resolved) = game_over(&all);
+    assert_eq!(result, "WON");
+    assert_eq!(my_name.as_deref(), Some("Bob#222"));
+    assert!(local_resolved);
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+/// 观战不改认：被揭示的是被观战者，唯一真名口径不适用；仍不记战绩。
+#[test]
+fn spectating_keeps_weak_lock_without_override() {
+    let spectate: &[&str] =
+        &["D 09:59:59.0000000 ================== Begin Spectating 1st player =================="];
+    let mulligan: &[&str] = &[MULLIGAN];
+    let (parts, notes) = run_parts(&[
+        spectate,
+        HEAD,
+        REVEAL_P1_OPP,
+        REVEAL_P2,
+        NEXT_STEP,
+        META_RANKED,
+        NAMES_RANKED,
+        mulligan,
+        TAIL,
+    ]);
+    let all: Vec<PowerEvent> = parts.iter().flatten().cloned().collect();
+    let locals: Vec<i64> = local_players(&all).into_iter().map(|(p, _)| p).collect();
+    assert_eq!(locals, vec![1], "开局阶段结束时按弱启发发出");
+    let (_, _, local_resolved) = game_over(&all);
+    assert!(!local_resolved);
+    assert!(notes.is_empty(), "{notes:?}");
 }
