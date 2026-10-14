@@ -3,7 +3,7 @@
 //!
 //! [`CountersSection`] 渲染计数器组 `<summary>` **之后**的三块（组的折叠外壳 / 组标题 / 导航锚点归设置页骨架）：
 //! `p.hnt.hint` 说明、`label.counter-modes-search` 搜索框、`fieldset.counter-modes-wrap`（`#counter-modes-changed`
-//! 总述、`#counter-modes` 表头、五个 `details.fold[data-tone]` 小节，57 行 × 我方 / 对手两个三态下拉）。
+//! 总述、`#counter-modes` 表头、五个 `details.fold[data-tone]` 小节，58 行 × 我方 / 对手两个三态下拉）。
 //!
 //! 规则一律调 `hm_contract::counters_ui`，前端不复刻：
 //! - 每格显示值 / 「已改动」/ 小节标题 / 总述 / 首帧展开态 = [`counter_table`]（落盘 ⊕ 待确认层）；
@@ -76,7 +76,7 @@ fn section_ids(section: CounterSection) -> impl Iterator<Item = SpecialCounterId
         .filter(move |&id| counter_section(id) == section)
 }
 
-/// 一行在搜索掩码里的位（`SPECIAL_COUNTER_IDS` 的下标；57 < 64）。
+/// 一行在搜索掩码里的位（`SPECIAL_COUNTER_IDS` 的下标；58 < 64）。
 fn row_bit(id: SpecialCounterId) -> u64 {
     SPECIAL_COUNTER_IDS
         .iter()
@@ -461,7 +461,7 @@ mod tests {
     use super::*;
 
     /// 渲染用的 `(节序, 行序)` 与 `counter_table` 的下标逐项对上（格值按下标取，错一位整列串行）；
-    /// 节内行数 3 / 16 / 7 / 11 / 20（settingsR5Dom「57 行按 tone 分进五个小节」）。
+    /// 节内行数 3 / 16 / 7 / 11 / 21（settingsR5Dom「57 行按 tone 分进五个小节」；F1-01 克苏恩技能计数进第五节，58 行）。
     #[test]
     fn render_order_matches_the_table_indices() {
         let table = counter_table(
@@ -477,10 +477,10 @@ mod tests {
             assert_eq!(table.sections[i].section, section);
             counts.push(ids.len());
         }
-        assert_eq!(counts, [3, 16, 7, 11, 20]);
+        assert_eq!(counts, [3, 16, 7, 11, 21]);
     }
 
-    /// 搜索掩码：五节的位互不相交、合起来正好 57 行。
+    /// 搜索掩码：五节的位互不相交、合起来正好 58 行。
     #[test]
     fn section_bits_partition_the_rows() {
         let mut all = 0u64;

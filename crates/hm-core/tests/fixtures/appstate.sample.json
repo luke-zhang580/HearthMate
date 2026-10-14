@@ -1623,6 +1623,7 @@
         "immune": true,
         "cantAttack": false,
         "titanUsed": 2,
+        "titanMax": 4,
         "marks": [
           "taunt",
           "poison",
@@ -1661,6 +1662,7 @@
         "immune": false,
         "cantAttack": true,
         "titanUsed": 0,
+        "titanMax": 3,
         "marks": [
           "shield",
           "reborn",
@@ -1921,7 +1923,11 @@
     "myRafaam": 201,
     "oppRafaam": 202,
     "myRafaamSynergy": false,
-    "oppRafaamSynergy": true
+    "oppRafaamSynergy": true,
+    "myCthunAbilities": 205,
+    "oppCthunAbilities": 206,
+    "myCthunAbilitiesSynergy": false,
+    "oppCthunAbilitiesSynergy": true
   },
   "effects": {
     "mine": [

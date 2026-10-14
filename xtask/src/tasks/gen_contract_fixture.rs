@@ -1481,6 +1481,7 @@ const STATE_TEMPLATE: &str = r##"{
         "immune": true,
         "cantAttack": false,
         "titanUsed": 2,
+        "titanMax": 4,
         "marks": [
           "taunt",
           "poison",
@@ -1519,6 +1520,7 @@ const STATE_TEMPLATE: &str = r##"{
         "immune": false,
         "cantAttack": true,
         "titanUsed": 0,
+        "titanMax": 3,
         "marks": [
           "shield",
           "reborn",

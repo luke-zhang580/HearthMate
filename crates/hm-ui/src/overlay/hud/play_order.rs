@@ -184,7 +184,7 @@ mod tests {
             ..minion("C", 2)
         };
         let row = play_order_row(tr, &rich);
-        let titan = tr.fmt("overlay.titanAbilities", &[("n", "1")]);
+        let titan = tr.fmt("overlay.titanAbilities", &[("n", "1"), ("max", "3")]);
         let taunt = tr.get("overlay.boardTaunt");
         let shield = tr.get("overlay.boardShield");
         assert_eq!(row.right, format!("?/5 #2 {titan} {taunt} {shield}"));
