@@ -320,7 +320,7 @@ fn drain_engine_inline(ctx: &AppContext) -> bool {
 }
 
 /// 等持久化线程把此刻之前入队的 drain 全部投完（`--replay` dump 前、退出前）。
-pub fn flush_drains(app: &tauri::AppHandle, timeout: std::time::Duration) {
+pub fn flush_drains<R: tauri::Runtime>(app: &tauri::AppHandle<R>, timeout: std::time::Duration) {
     if let Some(p) = app.try_state::<DrainPersister>() {
         if !p.flush(timeout) {
             tracing::warn!("[drain] 等持久化线程排空超时（{timeout:?}）");

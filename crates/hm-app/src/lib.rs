@@ -137,6 +137,8 @@ pub mod policy;
 pub mod renderer_log_gate;
 /// `get-match-replay` 的请求闸（审阅 A07）：同键合并、全局限并发、无人等待不开工；挂在 `AppContext` 上的叶子模块。
 pub mod replay_gate;
+/// 整应用重启的兜底（wp18 S-1）：退出清理逐步记账、发起重启后的看门狗、看门狗拉起的新进程先等旧进程退出。
+pub mod restart_guard;
 pub mod secrets;
 pub mod settings;
 pub mod skin_presets;
@@ -188,6 +190,8 @@ pub mod integrations;
 pub fn run() {
     // 最先：关掉「驱动器中没有磁盘」之类的系统模态框（IR2-J-08），之后的任何文件探测都不会弹框
     suppress_critical_error_dialogs();
+    // 重启看门狗拉起的新进程（wp18 S-1）：先等旧进程退出（单实例互斥量随之释放），再碰日志与 userData
+    let restart_wait = restart_guard::wait_for_previous_instance();
     let argv: Vec<String> = std::env::args().collect();
     let smoke = smoke::is_smoke(&argv);
     // 冒烟隔离 userData（CR-55，TS main.ts 的 smoke 段）：必须在日志初始化与任何读 userData 之前
@@ -195,6 +199,9 @@ pub fn run() {
     let logger = logging::init_logging_once(Some(paths::early_logs_dir()));
     if logger.is_none() {
         eprintln!("[boot] 文件日志不可用，只有 stderr");
+    }
+    if let Some(note) = restart_wait {
+        tracing::warn!("[boot] {note}");
     }
     // IR2-J-07：进程级 rustls 加密实现在任何出网 / wss 之前统一装好（旧实现首连 wss 才懒装 ring，
     // 此后重建的 reqwest 客户端随之换栈）。日志之后装，好把结果记下来

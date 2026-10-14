@@ -1498,7 +1498,8 @@ fn parse_browser_restart_marker(raw: Option<&str>) -> Option<i64> {
 
 /// WebView2 浏览器进程退出后整应用重启一次（真机缺陷 #1）：同一个环境下的主窗、悬浮层、面板都已失效，
 /// 新进程里一并重建。走与「恢复备份后重启」同一条 `request_restart`（`ExitRequested` 拦不住 → 退出清理照常
-/// flush → `RunEvent::Exit` 之后由 Tauri 拉起新进程，单实例互斥量此前已释放）。
+/// flush → `RunEvent::Exit` 之后由 Tauri 拉起新进程，单实例互斥量此前已释放）；这条链停住时由重启看门狗兜底
+/// （[`crate::restart_guard::request_restart`]，wp18 S-1）。
 ///
 /// 只在 Windows 上真的重启：`ProcessFailed` 只有 WebView2 有；MockRuntime 的 `request_exit` 未实现。
 #[cfg(windows)]
@@ -1507,7 +1508,9 @@ fn restart_after_browser_exit<R: tauri::Runtime>(app: &AppHandle<R>, now_ms: i64
     std::env::set_var(BROWSER_RESTART_ENV, now_ms.to_string());
     let handle = app.clone();
     // 不在 WebView2 的回调里发起退出：挪到下一拍
-    tauri::async_runtime::spawn(async move { handle.request_restart() });
+    tauri::async_runtime::spawn(async move {
+        crate::restart_guard::request_restart(&handle, "WebView2 浏览器进程退出");
+    });
 }
 
 #[cfg(not(windows))]
@@ -1540,7 +1543,8 @@ fn announce_main_render_failure<R: tauri::Runtime>(app: &AppHandle<R>) {
                     tracing::warn!("[process] 用户在崩溃对话框里选择立即重启");
                     // 用户主动重启：新进程重新计浏览器进程的自动重启冷却
                     std::env::remove_var(BROWSER_RESTART_ENV);
-                    handle.request_restart();
+                    // wp18 S-1：真机上这里发起后 5 s 不见新进程——经看门狗兜底，限时内必出新进程
+                    crate::restart_guard::request_restart(&handle, "崩溃对话框选择立即重启");
                 } else {
                     tracing::info!("[process] 用户在崩溃对话框里选择保持运行");
                 }

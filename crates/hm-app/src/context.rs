@@ -241,6 +241,8 @@ pub struct RuntimeFlags {
     pub hs_dir_cache: Mutex<crate::hs_path::HsDirCache>,
     /// 退出清理只跑一次（原 `app::shutdown` 里的 `static DONE`）
     shutdown_done: AtomicBool,
+    /// 退出清理走到哪一步（[`crate::restart_guard::ShutdownStage`] 的原始值；重启看门狗读，wp18 S-1）
+    shutdown_stage: AtomicU8,
     /// 退出时已拦过一次、在等 OBS 收尾（TS `ctx.obsQuitSettled`，CR-52）
     obs_quit_settled: AtomicBool,
     /// 显示器布局基线（CR-54：变了就重贴悬浮层、重排独立面板）
@@ -260,6 +262,7 @@ impl Default for RuntimeFlags {
             session_rows_revision: AtomicI64::new(-1),
             hs_dir_cache: Mutex::new(crate::hs_path::HsDirCache::default()),
             shutdown_done: AtomicBool::new(false),
+            shutdown_stage: AtomicU8::new(0),
             obs_quit_settled: AtomicBool::new(false),
             display_watch: Mutex::new(crate::policy::DisplayWatch::default()),
             restart_after_exit: AtomicBool::new(false),
@@ -302,6 +305,17 @@ impl RuntimeFlags {
     /// 退出清理的「只跑一次」：第一次调用返回 `true`。
     pub fn claim_shutdown(&self) -> bool {
         !self.shutdown_done.swap(true, Ordering::AcqRel)
+    }
+
+    /// 记下退出清理走到的步骤（wp18 S-1）。
+    pub fn note_shutdown_stage(&self, stage: crate::restart_guard::ShutdownStage) {
+        self.shutdown_stage.store(stage as u8, Ordering::Release);
+    }
+
+    /// 退出清理此刻走到的步骤（没开始为 `NotStarted`）。
+    #[must_use]
+    pub fn shutdown_stage(&self) -> crate::restart_guard::ShutdownStage {
+        crate::restart_guard::ShutdownStage::from_u8(self.shutdown_stage.load(Ordering::Acquire))
     }
 
     /// 记下「收尾完重启一次」（IR2-J-13）。
