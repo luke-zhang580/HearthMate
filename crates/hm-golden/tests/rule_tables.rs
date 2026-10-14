@@ -630,7 +630,7 @@ const GAME_BUILD_EXEMPT: [(&str, &str); 4] = [
     ),
     (
         "genPool.json",
-        "生成段 dry-run 与 HSJSON 09-16 一致，但手写段未逐条复核",
+        "生成段 dry-run 与 HSJSON 09-16 一致；手写段 2026-10-14 新增的 22 条 BE 按 255026 核过，其余 123 条未逐条复核",
     ),
     ("oracles.json", "10 条未按 251952 复核"),
     ("specialCounters.json", "50 张协同表未按 251952 逐 id 复核"),

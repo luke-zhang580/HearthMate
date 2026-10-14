@@ -1,9 +1,9 @@
 {
   "schema": "hearthmate.rules.deckModel/1",
-  "gameBuild": "251952",
+  "gameBuild": "255026",
   "generatedAt": "2026-09-23",
   "src": "HSJSON enUS cards.json (2026-09-16) + hearthstone.wiki.gg",
-  "verified": "2026-09-24",
+  "verified": "2026-10-14",
   "sideboards": {
     "JAIL_397": {
       "kind": "merge",

@@ -3535,6 +3535,134 @@
           "TLC_446t3",
           "TLC_446t4"
         ]
+      },
+      "BE_143": {
+        "source": "deck",
+        "type": "SPELL",
+        "spellSchool": "HOLY"
+      },
+      "BE_150": {
+        "type": "SPELL"
+      },
+      "BE_201": {
+        "anyClass": true,
+        "cost": 5,
+        "type": "MINION",
+        "excludeSelf": false
+      },
+      "BE_541": {
+        "source": "hand",
+        "anyClass": true,
+        "mechanic": "DEATHRATTLE",
+        "type": "MINION"
+      },
+      "BE_555": {
+        "type": "SPELL"
+      },
+      "BE_703": {
+        "anyClass": true,
+        "ids": [
+          "BE_009",
+          "BE_013",
+          "BE_017",
+          "BE_784"
+        ]
+      },
+      "BE_900": {
+        "anyClass": true,
+        "race": "MECHANICAL",
+        "maxCost": 4,
+        "type": "MINION",
+        "excludeSelf": false
+      },
+      "BE_997": {
+        "anyClass": true,
+        "type": "SPELL",
+        "excludeSelf": false
+      },
+      "BE_017t3": {
+        "mechanic": "DEATHRATTLE",
+        "minCost": 5,
+        "type": "MINION"
+      },
+      "BE_090t2": {
+        "anyClass": true,
+        "rarity": "LEGENDARY",
+        "type": "MINION",
+        "excludeSelf": false
+      },
+      "BE_327t": {
+        "anyClass": true,
+        "cost": 2,
+        "mechanic": "DEATHRATTLE",
+        "type": "MINION",
+        "excludeSelf": false
+      },
+      "BE_784t2": {
+        "anyClass": true,
+        "minCost": 8,
+        "type": "MINION",
+        "excludeSelf": false
+      },
+      "BE_781t1": {
+        "anyClass": true,
+        "cost": 3,
+        "type": "MINION",
+        "excludeSelf": false
+      },
+      "BE_781t8": {
+        "anyClass": true,
+        "cost": 3,
+        "type": "MINION",
+        "excludeSelf": false
+      },
+      "BE_781t12": {
+        "anyClass": true,
+        "cost": 3,
+        "type": "MINION",
+        "excludeSelf": false
+      },
+      "BE_781t14": {
+        "anyClass": true,
+        "cost": 3,
+        "type": "MINION",
+        "excludeSelf": false
+      },
+      "BE_781t17": {
+        "anyClass": true,
+        "cost": 3,
+        "type": "MINION",
+        "excludeSelf": false
+      },
+      "BE_781t18": {
+        "anyClass": true,
+        "cost": 3,
+        "type": "MINION",
+        "excludeSelf": false
+      },
+      "BE_781t9": {
+        "anyClass": true,
+        "cost": 6,
+        "type": "MINION",
+        "excludeSelf": false
+      },
+      "BE_781t16": {
+        "anyClass": true,
+        "cost": 6,
+        "type": "MINION",
+        "excludeSelf": false
+      },
+      "BE_781t19": {
+        "anyClass": true,
+        "cost": 6,
+        "type": "MINION",
+        "excludeSelf": false
+      },
+      "BE_781t10": {
+        "anyClass": true,
+        "cost": 9,
+        "type": "MINION",
+        "excludeSelf": false
       }
     }
   }

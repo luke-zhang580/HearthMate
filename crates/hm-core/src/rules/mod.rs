@@ -466,16 +466,19 @@ mod tests {
             rules.rule_data_issues()
         );
         // 全局值 = 第一份（secrets.json）文件头；逐表登记不用它（IR-A2-08）
-        assert_eq!(rules.rule_game_build(), "251952");
+        // 2026-10-14：secrets / deckModel / deckAffect 三表按 37.0（build 255026）核对后改文件头
+        assert_eq!(rules.rule_game_build(), "255026");
         assert_eq!(rules.secrets().triggers().len(), 70);
         assert_eq!(rules.secrets().conditions().len(), 45);
         assert_eq!(rules.secrets().manual_only_ids().len(), 5);
         // IR-A2-01：generated 删自相矛盾的 TLC_479（452 → 451）；EDR_001 改精确 key
         // CORE_EDR_001（条数不变）；manual 补 EDR_001（梦境牌）与 TLC_479（邪能野兽）两条（121 → 123）
         assert_eq!(rules.gen_pool().generated().len(), 451);
-        assert_eq!(rules.gen_pool().manual().len(), 123);
+        // 37.0 黑暗帝国的统治：manual 补 BE 22 条（生成器只扫可收集卡、且解析不了的子句）（123 → 145）
+        assert_eq!(rules.gen_pool().manual().len(), 145);
         assert_eq!(rules.oracles().rules().len(), 10);
-        assert_eq!(rules.deck_affect().rules().len(), 15);
+        // 37.0 黑暗帝国的统治：BE_008 / BE_094 / BE_566 / BE_728 / BE_993（15 → 20）
+        assert_eq!(rules.deck_affect().rules().len(), 20);
         // IR-A2-06-r1 / r2：「复制对手牌」的生成者（卡文「复制对手 / 敌方的牌进手牌或牌库」）
         assert_eq!(
             rules.deck_affect().copied_from_opponent_creators().len(),
@@ -490,9 +493,9 @@ mod tests {
         let (tables, bad) = rules.rule_tables_checked();
         assert!(bad.is_empty(), "登记失败：{bad:?}");
         // IR-A2-08：每张表的 gameBuild 取自己文件头，不被第一份文件的值统一覆盖——
-        // deckModel.json 按随包快照 251952 核过，登记出来就得是 251952
+        // deckModel.json 按 37.0（build 255026）核过，登记出来就得是 255026
         for t in tables.iter().filter(|t| t.name.starts_with("DECK_MODEL_")) {
-            assert_eq!(t.game_build.as_deref(), Some("251952"), "{}", t.name);
+            assert_eq!(t.game_build.as_deref(), Some("255026"), "{}", t.name);
         }
         // 逐文件：登记值 = 该文件头（文件头的值直接读 JSON，不经装表逻辑）
         for (file, t) in rules.rule_tables_by_file() {
@@ -505,7 +508,7 @@ mod tests {
                 t.name
             );
         }
-        assert_eq!(rules.file_game_build("deckModel.json"), Some("251952"));
+        assert_eq!(rules.file_game_build("deckModel.json"), Some("255026"));
         assert_eq!(rules.file_game_build("poolRules.json"), Some("244584"));
     }
 
@@ -827,5 +830,69 @@ mod tests {
             rules.pool_kind_of("DMF_002", Some("恩佐斯，深海之神"), Some("MINION")),
             None
         );
+    }
+
+    /// 37.0「黑暗帝国的统治」（BE，按 HSJSON build 255026 卡文核对）新增条目的接线：
+    /// deckAffect 5 条（手牌 / 牌库减费、加身材），genPool 手写段 22 条（古神池、牌库复制池、
+    /// 生成器不扫的衍生卡与解析不了的子句）。
+    #[test]
+    fn black_empire_rule_entries_load_from_repo_tables() {
+        let rules = RuleSet::load(&repo_rules_dir());
+        assert!(
+            rules.rule_data_issues().is_empty(),
+            "{:?}",
+            rules.rule_data_issues()
+        );
+        let affect = |id: &str| {
+            serde_json::to_value(
+                rules
+                    .deck_affect_of(id)
+                    .unwrap_or_else(|| panic!("deckAffect 缺 {id}")),
+            )
+            .expect("序列化")
+        };
+        // 虫蛀缠蟒：选一张手牌洗回牌库，费用 -1（不限类型）
+        let wriggler = affect("BE_566");
+        assert_eq!(wriggler["affect"], "costReduce");
+        assert_eq!(wriggler["source"], "hand");
+        assert!(wriggler.get("type").is_none(), "{wriggler}");
+        // 腐蚀者扎卡兹：手牌与牌库里的随从 -1（表只能挂一侧，取牌库）
+        let zakajz = affect("BE_728");
+        assert_eq!(zakajz["source"], "deck");
+        assert_eq!(zakajz["type"], "MINION");
+        assert_eq!(affect("BE_993")["spellSchool"], "SHADOW");
+        assert_eq!(affect("BE_094")["affect"], "buff");
+        assert_eq!(affect("BE_008")["type"], "SPELL");
+
+        let pool = |id: &str| {
+            serde_json::to_value(
+                rules
+                    .gen_pool_of(id)
+                    .unwrap_or_else(|| panic!("genPool 缺 {id}")),
+            )
+            .expect("序列化")
+        };
+        // 德雷阿佳丝：抽不到古神就随机获得一张——四古神固定集
+        let old_gods = pool("BE_703");
+        assert_eq!(
+            old_gods["ids"],
+            serde_json::json!(["BE_009", "BE_013", "BE_017", "BE_784"])
+        );
+        assert_eq!(old_gods["anyClass"], true);
+        // 亚煞极的子嗣：随机召唤法力值 ≥8 的随从
+        let spawn = pool("BE_784t2");
+        assert_eq!(spawn["minCost"], 8);
+        assert_eq!(spawn["type"], "MINION");
+        assert_eq!(spawn["anyClass"], true);
+        assert_eq!(spawn["excludeSelf"], false);
+        // 阿米图特：为牌库里每张神圣法术洗入复制——池取自己方牌库
+        let amitut = pool("BE_143");
+        assert_eq!(amitut["source"], "deck");
+        assert_eq!(amitut["spellSchool"], "HOLY");
+        // 腐臭吞噬者各变体：召唤两个随机 N 费随从
+        for (t, cost) in [("1", 3), ("17", 3), ("9", 6), ("10", 9)] {
+            assert_eq!(pool(&format!("BE_781t{t}"))["cost"], cost, "BE_781t{t}");
+        }
+        assert_eq!(pool("BE_541")["source"], "hand");
     }
 }
