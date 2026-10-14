@@ -57,7 +57,12 @@ pub(super) fn play_order_row(tr: Tr, m: &BoardMinionVM) -> HudRowData {
         .titan_used
         .map(|n| {
             let n = n.to_string();
-            tr.fmt("overlay.titanAbilities", &[("n", n.as_str())])
+            // 古神 4 项、泰坦 3 项（F1-01）
+            let max = m.titan_max.unwrap_or(3).to_string();
+            tr.fmt(
+                "overlay.titanAbilities",
+                &[("n", n.as_str()), ("max", max.as_str())],
+            )
         })
         .and_then(non_empty);
     let marks: Vec<String> = m
@@ -215,5 +220,22 @@ mod tests {
             board_mark_key(BoardKeywordMark::CantAttack),
             "overlay.boardCantAttack"
         );
+    }
+
+    /// F1-01：古神写 `titanMax = 4`，分母跟着变；缺省按泰坦 3。
+    #[test]
+    fn old_god_titan_max_shows_four() {
+        let tr = zh();
+        let god = BoardMinionVM {
+            titan_used: Some(2),
+            titan_max: Some(4),
+            ..minion("BE_013", 1)
+        };
+        assert!(play_order_row(tr, &god).right.contains("技能 2/4"));
+        let titan = BoardMinionVM {
+            titan_used: Some(2),
+            ..minion("TTN_1", 2)
+        };
+        assert!(play_order_row(tr, &titan).right.contains("技能 2/3"));
     }
 }

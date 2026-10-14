@@ -377,6 +377,9 @@ pub struct OvlBoardMinion {
     pub cost: i64,
     pub play_index: i64,
     pub titan_used: Option<i64>,
+    /// 技能总数（古神 4；缺省按泰坦 3，F1-01）
+    #[serde(default)]
+    pub titan_max: Option<i64>,
     #[serde(default)]
     pub marks: Option<Vec<BoardKeywordMark>>,
     #[serde(default)]

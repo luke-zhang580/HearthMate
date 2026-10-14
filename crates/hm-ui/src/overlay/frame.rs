@@ -285,6 +285,7 @@ mod tests {
             cost,
             play_index,
             titan_used,
+            titan_max,
             marks,
             atk_hp,
         })
