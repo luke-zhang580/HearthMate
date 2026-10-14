@@ -683,6 +683,27 @@ fn resolve_generic_definition<M: Mem>(
     klass: u64,
     off: &MonoOffsets,
 ) -> Option<Rc<ClassInfo>> {
+    generic_definition_where(mem, classes, klass, off, |ci| {
+        let has_size = ci
+            .fields
+            .iter()
+            .any(|f| f.name == "_size" || f.name == "m_size");
+        let has_items = ci
+            .fields
+            .iter()
+            .any(|f| f.name == "_items" || f.name == "m_items");
+        has_size && has_items
+    })
+}
+
+/// 同上，按调用方给的字段谓词认泛型定义（`List` 认 `_size`/`_items`，字典认 `_entries`/`valueSlots`，真机缺陷 #14）。
+pub fn generic_definition_where<M: Mem>(
+    mem: &M,
+    classes: &Classes,
+    klass: u64,
+    off: &MonoOffsets,
+    accept: impl Fn(&ClassInfo) -> bool,
+) -> Option<Rc<ClassInfo>> {
     for g_off in [0xF0u64, 0xE8, 0x100, 0xD8] {
         let Some(generic_class) = mem.read_ptr_nz(klass.wrapping_add(g_off)) else {
             continue;
@@ -697,15 +718,7 @@ fn resolve_generic_definition<M: Mem>(
             let Some(ci) = classes.build(mem, container, off) else {
                 continue;
             };
-            let has_size = ci
-                .fields
-                .iter()
-                .any(|f| f.name == "_size" || f.name == "m_size");
-            let has_items = ci
-                .fields
-                .iter()
-                .any(|f| f.name == "_items" || f.name == "m_items");
-            if has_size && has_items {
+            if accept(&ci) {
                 return Some(ci);
             }
         }

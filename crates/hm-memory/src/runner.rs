@@ -170,6 +170,20 @@ impl App {
         self.diag.suspect()
     }
 
+    /// 附着诊断（宿主日志用，进程内读取没有 stderr 那一行）：`(pid, unity 版本, 选表结果)`。
+    pub fn attach_info(&self) -> Option<(u32, String, String)> {
+        self.session.as_ref().map(|s| {
+            (
+                s.attached.pid,
+                s.attached
+                    .unity_version
+                    .clone()
+                    .unwrap_or_else(|| "?".to_string()),
+                s.offsets_label.clone(),
+            )
+        })
+    }
+
     fn detach(&mut self) {
         self.session = None;
     }
@@ -315,6 +329,7 @@ impl App {
             frame.rank = net.rank;
             frame.bg_rating = net.bg_rating;
             frame.bg_duos_rating = net.bg_duos_rating;
+            frame.net_miss = net.miss;
             let in_draft = frame.scene == Some(hs::SCENE_DRAFT);
             (
                 reader.read_arena_choices(),
@@ -434,9 +449,13 @@ fn finish_game_data<M: mem::Mem>(
         *has_critical = true;
         frame.arena_draft = Some(arena);
     }
-    if let Some(hover) = reader.read_hover() {
+    let hover = reader.read_hover_full();
+    if let Some(card) = hover.card {
         *has_critical = true;
-        frame.hover_card = Some(hover);
+        frame.hover_card = Some(card);
+    } else if frame.scene == Some(hs::SCENE_GAMEPLAY) {
+        // 只在对局中报：别的场景没有输入单例是常态（真机缺陷 #10）
+        frame.hover_miss = hover.miss;
     }
     if let Some(shop) = reader.read_shop().filter(|s| !s.is_empty()) {
         frame.bg_shop = Some(shop);
@@ -763,5 +782,32 @@ mod tests {
         h.scene = Some(8);
         app.compute_hot(&h);
         assert!(!app.hot);
+    }
+
+    /// 真机缺陷 #10：`hoverMiss` 只在对局场景报——别的场景没有输入单例是常态，报了只是噪声。
+    #[test]
+    fn hover_miss_is_reported_only_in_gameplay() {
+        let mem = mem::FakeMem::new();
+        let classes = Classes::empty();
+        let reader = hs::Reader::new(&mem, &classes, mono::fixture::OFF);
+        let run = |scene: i32| {
+            let mut frame = Frame::attached(1);
+            frame.scene = Some(scene);
+            let mut critical = true;
+            finish_game_data(
+                &mut frame,
+                &reader,
+                &hs::ArenaChoices::default(),
+                &hs::DraftDecks::default(),
+                false,
+                &mut critical,
+            );
+            frame.hover_miss
+        };
+        assert_eq!(
+            run(hs::SCENE_GAMEPLAY).as_deref(),
+            Some("InputManager:absent")
+        );
+        assert_eq!(run(3), None, "主界面不报");
     }
 }

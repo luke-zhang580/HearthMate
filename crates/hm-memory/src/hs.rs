@@ -14,20 +14,69 @@ use crate::protocol::{ArenaDecks, ArenaDraft, DeckSlot, DeckSlots, Rank, RankMed
 
 /// SceneMgr.Mode.DRAFT（HDT/Firestone 枚举；8 是 FRIENDLY，不能拿来判选秀）。
 pub const SCENE_DRAFT: i32 = 10;
+/// SceneMgr.Mode.GAMEPLAY（对局中；悬停读取的诊断只在这一场景报）。
+pub const SCENE_GAMEPLAY: i32 = 4;
 
 /// 每帧对象探针预算（A-11）：偏移错配时深度 3 × 512 字段的递归不能耗数分钟。
 pub const PROBE_BUDGET_PER_CAPTURE: i32 = 6000;
 
 const ARENA_CLASS_NAMES: [&str; 3] = ["DraftDisplay", "DraftManager", "ArenaDraftManager"];
 const DRAFT_MANAGER_CLASS_NAMES: [&str; 2] = ["DraftManager", "ArenaDraftManager"];
-const CARD_ID_FIELD_NAMES: [&str; 6] = [
+const CARD_ID_FIELD_NAMES: [&str; 7] = [
     "m_cardId",
     "m_cardID",
     "cardId",
     "CardId",
     "<CardId>k__BackingField",
     "m_CardId",
+    // EntityDef 的卡号字段（HearthMirror：`m_entityDef.m_cardIdInternal`），直认省掉逐字段探针
+    "m_cardIdInternal",
 ];
+/// 悬停卡的候选字段：鼠标悬停在前，拿起 / 拖动中的牌（`m_heldCard`，真机缺陷 #10「点选手牌」）在后。
+const HOVER_FIELDS: [&str; 8] = [
+    "m_mousedOverCard",
+    "m_mousedOverEntity",
+    "m_hoveredCard",
+    "m_overCard",
+    "MousedOverCard",
+    "HoveredCard",
+    "<MousedOverCard>k__BackingField",
+    "m_heldCard",
+];
+/// 段位 / 战棋分字段名：自动属性的编译器后备字段（`<X>k__BackingField`）与 protobuf 生成类的 `_X`
+/// 一并认（真机缺陷 #14；读卡号、竞技场候选早就这么兼容，NetCache 一直只认裸名）。
+const LEAGUE_FIELDS: [&str; 4] = [
+    "LeagueId",
+    "League",
+    "<LeagueId>k__BackingField",
+    "_LeagueId",
+];
+const STAR_FIELDS: [&str; 4] = [
+    "StarLevel",
+    "Stars",
+    "<StarLevel>k__BackingField",
+    "_StarLevel",
+];
+const LEGEND_FIELDS: [&str; 3] = ["LegendRank", "<LegendRank>k__BackingField", "_LegendRank"];
+const RATING_FIELDS: [&str; 5] = [
+    "Rating",
+    "m_rating",
+    "BaconRating",
+    "<Rating>k__BackingField",
+    "_Rating",
+];
+const DUOS_RATING_FIELDS: [&str; 5] = [
+    "DuosRating",
+    "m_duosRating",
+    "BaconDuosRating",
+    "<DuosRating>k__BackingField",
+    "_DuosRating",
+];
+/// `m_netCache` 上认得的两种存值数组：`Dictionary` 的 `_entries` / `entries`，炉石 `Map` 的 `valueSlots`。
+const MAP_ARRAY_FIELDS: [&str; 3] = ["_entries", "entries", "valueSlots"];
+/// `netMiss` 里最多列几个值类型 / 字段名（诊断串不宜过长）。
+const NET_MISS_TYPES_MAX: usize = 12;
+const NET_MISS_FIELDS_MAX: usize = 16;
 
 /// cardId 形状：首字符字母，其余字母数字下划线，长度 3..=80（v1 LooksLikeCardId）。
 pub fn looks_like_card_id(s: &str) -> bool {
@@ -89,6 +138,40 @@ pub struct NetCacheRead {
     pub bg_rating: Option<i32>,
     /// 战棋 Duo 分（`NetCacheBaconRatingInfo.DuosRating`，B3-11）
     pub bg_duos_rating: Option<i32>,
+    /// 段位或战棋分没读全时停在哪一步（帧的 `netMiss`，真机缺陷 #14 的诊断）
+    pub miss: Option<String>,
+}
+
+/// NetCache 遍历的累加器。
+#[derive(Default)]
+struct NetAcc {
+    std_medal: RankMedal,
+    wild_medal: RankMedal,
+    bg_rating: Option<i32>,
+    bg_duos_rating: Option<i32>,
+    /// 命中了段位 / 战棋分类型的那个对象（读不出数时列它的字段表）
+    medal_obj: Option<u64>,
+    bacon_obj: Option<u64>,
+    /// 见到的值类型名（去重、限量）
+    types: Vec<String>,
+}
+
+/// [`Reader::read_hover_full`] 的结果：`miss` 只在读到了悬停对象却解不出卡号、或找不到输入单例 / 字段时给。
+#[derive(Debug, Clone, Default)]
+pub struct HoverRead {
+    pub card: Option<String>,
+    pub miss: Option<String>,
+}
+
+/// 诊断串用的字段名表（只取前 [`NET_MISS_FIELDS_MAX`] 个实例字段）。
+fn field_names(ci: &mono::ClassInfo) -> String {
+    ci.fields
+        .iter()
+        .filter(|f| !f.is_static)
+        .take(NET_MISS_FIELDS_MAX)
+        .map(|f| f.name.as_str())
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 pub struct Reader<'a, M: Mem> {
@@ -162,53 +245,111 @@ impl<'a, M: Mem> Reader<'a, M> {
 
     /// NetCache 全量读取：段位、战棋单人分、战棋 Duo 分（B3-11：Duo 分是独立字段，
     /// HDT 口径 `IsBattlegroundsDuosMatch ? DuosRating : Rating`）。
+    ///
+    /// 真机缺陷 #14：场景照常读到、段位与战棋分一次都没读到过。读不全时把停在哪一步写进 `miss`
+    /// （帧的 `netMiss`），宿主按变化记日志，下一轮真机一次定位。
     pub fn read_net_cache_full(&self) -> NetCacheRead {
-        let Some(net_cache) = self.classes.get("NetCache") else {
-            return NetCacheRead::default();
+        let miss = |m: String| NetCacheRead {
+            miss: Some(m),
+            ..NetCacheRead::default()
         };
-        let Some(nc_inst) = mono::read_static_ptr(self.mem, &net_cache, &self.off, "s_instance")
-        else {
-            return NetCacheRead::default();
+        let Some(net_cache) = self.classes.get("NetCache") else {
+            return miss("NetCache:absent".into());
+        };
+        // 单例名与其它类同一套兼容（`<s_instance>k__BackingField`、名称含 instance 的静态字段）；旧实现只认 `s_instance`
+        let Some(nc_inst) = mono::read_singleton(self.mem, &net_cache, &self.off) else {
+            return miss("NetCache:noInst".into());
         };
         let Some(map_obj) = mono::read_instance_ptr_nz(self.mem, nc_inst, &net_cache, "m_netCache")
         else {
-            return NetCacheRead::default();
+            return miss("m_netCache:null".into());
         };
-        // 字典对象：用其 vtable 找类型，再找 _entries / entries 字段
-        let Some(map_vtable) = self.mem.read_ptr_nz(map_obj) else {
-            return NetCacheRead::default();
+        let Some(map_class) = self.map_class(map_obj) else {
+            return miss("m_netCache:noClass".into());
         };
-        let Some(map_klass) = self.mem.read_ptr_nz(map_vtable) else {
-            return NetCacheRead::default();
+        let mut acc = NetAcc::default();
+        let layout = if let Some(arr) = ["_entries", "entries"]
+            .iter()
+            .find_map(|f| mono::read_instance_ptr_nz(self.mem, map_obj, &map_class, f))
+        {
+            self.walk_dict_entries(arr, &mut acc)
+        } else if let Some(arr) =
+            mono::read_instance_ptr_nz(self.mem, map_obj, &map_class, "valueSlots")
+        {
+            self.walk_value_slots(arr, &mut acc)
+        } else {
+            return miss(format!(
+                "m_netCache:{}:fields={}",
+                map_class.name,
+                field_names(&map_class)
+            ));
         };
-        let Some(map_class) = self.classes.build(self.mem, map_klass, &self.off) else {
-            return NetCacheRead::default();
+
+        let rank = if acc.std_medal.league.is_some()
+            || acc.wild_medal.league.is_some()
+            || acc.std_medal.legend.is_some()
+            || acc.wild_medal.legend.is_some()
+        {
+            Some(Rank {
+                standard: acc.std_medal,
+                wild: acc.wild_medal,
+            })
+        } else {
+            None
         };
-        let mut entries_arr = 0u64;
-        for fname in ["_entries", "entries"] {
-            if let Some(p) = mono::read_instance_ptr_nz(self.mem, map_obj, &map_class, fname) {
-                entries_arr = p;
-                break;
+        // 两样都读到就不报；缺一样时报布局、见到的值类型，以及命中了类型却读不出数的那个类的字段表
+        let miss = (rank.is_none() || acc.bg_rating.is_none()).then(|| {
+            let mut m = format!("{layout}:types={}", acc.types.join(","));
+            let fields_of = |obj: Option<u64>| {
+                obj.and_then(|o| self.classes.class_of(self.mem, o, &self.off))
+                    .map(|ci| field_names(&ci))
+            };
+            if rank.is_none() {
+                if let Some(f) = fields_of(acc.medal_obj) {
+                    m.push_str(";medal=");
+                    m.push_str(&f);
+                }
             }
+            if acc.bg_rating.is_none() {
+                if let Some(f) = fields_of(acc.bacon_obj) {
+                    m.push_str(";bacon=");
+                    m.push_str(&f);
+                }
+            }
+            m
+        });
+        NetCacheRead {
+            rank,
+            bg_rating: acc.bg_rating,
+            bg_duos_rating: acc.bg_duos_rating,
+            miss,
         }
-        if entries_arr == 0 {
-            return NetCacheRead::default();
+    }
+
+    /// `m_netCache` 的字段表：先按对象自身类型；泛型实例的字段表扫不到时取泛型定义（同 `mono::list_contents`）。
+    fn map_class(&self, map_obj: u64) -> Option<Rc<mono::ClassInfo>> {
+        let has = |ci: &mono::ClassInfo| MAP_ARRAY_FIELDS.iter().any(|f| ci.field(f).is_some());
+        let own = self.classes.class_of(self.mem, map_obj, &self.off);
+        if own.as_deref().is_some_and(has) {
+            return own;
         }
-        // MonoArray: header 2ptr + bounds + max_length(nint) + data
-        let Some(count) = self.mem.read_i32(entries_arr.wrapping_add(PTR_SIZE * 3)) else {
-            return NetCacheRead::default();
+        let klass = self.mem.read_ptr_nz(self.mem.read_ptr_nz(map_obj)?)?;
+        mono::generic_definition_where(self.mem, self.classes, klass, &self.off, has).or(own)
+    }
+
+    /// MonoArray 的 max_length（header 2ptr + bounds 之后），超出 0..=4096 视为读错。
+    fn net_array_len(&self, arr: u64) -> Option<i32> {
+        self.mem
+            .read_i32(arr.wrapping_add(PTR_SIZE * 3))
+            .filter(|n| (0..=4096).contains(n))
+    }
+
+    /// `Dictionary` 的 `Entry[]`：hashCode(4)+next(4)+padding + key(ptr) + value(ptr) ≈ 0x18 或 0x20，步长依次试。
+    fn walk_dict_entries(&self, entries_arr: u64, acc: &mut NetAcc) -> String {
+        let Some(count) = self.net_array_len(entries_arr) else {
+            return "entries:badLen".into();
         };
-        if !(0..=4096).contains(&count) {
-            return NetCacheRead::default();
-        }
         let data_start = entries_arr.wrapping_add(PTR_SIZE * 4);
-
-        let mut std_medal = RankMedal::default();
-        let mut wild_medal = RankMedal::default();
-        let mut bg_rating: Option<i32> = None;
-        let mut bg_duos_rating: Option<i32> = None;
-
-        // Entry 布局粗估：hashCode(4)+next(4)+padding + key(ptr) + value(ptr) ≈ 0x18 或 0x20
         for stride in [0x18u64, 0x20, 0x28] {
             for i in 0..count as u64 {
                 let entry = data_start.wrapping_add(i * stride);
@@ -219,53 +360,74 @@ impl<'a, M: Mem> Reader<'a, M> {
                     continue; // 空槽
                 }
                 for val_off in [0x10u64, 0x18] {
-                    let Some(val) = self.mem.read_ptr_nz(entry.wrapping_add(val_off)) else {
-                        continue;
-                    };
-                    let Some(tname) = mono::type_name_of_object(self.mem, val, &self.off) else {
-                        continue;
-                    };
-                    if tname.is_empty() {
-                        continue;
-                    }
-                    let lower = tname.to_ascii_lowercase();
-                    if lower.contains("medalinfo") && !lower.contains("bacon") {
-                        self.read_medal(val, &mut std_medal, &mut wild_medal);
-                    } else if lower.contains("baconrating")
-                        || (lower.contains("bacon") && lower.contains("rating"))
-                    {
-                        let (solo, duos) = self.read_bg_ratings(val);
-                        if let Some(r) = solo {
-                            bg_rating = Some(r);
-                        }
-                        if let Some(r) = duos {
-                            bg_duos_rating = Some(r);
-                        }
+                    if let Some(val) = self.mem.read_ptr_nz(entry.wrapping_add(val_off)) {
+                        self.absorb_net_value(val, acc);
                     }
                 }
             }
-            if std_medal.league.is_some() || wild_medal.league.is_some() || bg_rating.is_some() {
+            if acc.std_medal.league.is_some()
+                || acc.wild_medal.league.is_some()
+                || acc.bg_rating.is_some()
+            {
                 break;
             }
         }
+        format!("entries:n={count}")
+    }
 
-        let rank = if std_medal.league.is_some()
-            || wild_medal.league.is_some()
-            || std_medal.legend.is_some()
-            || wild_medal.legend.is_some()
-        {
-            Some(Rank {
-                standard: std_medal,
-                wild: wild_medal,
-            })
-        } else {
-            None
+    /// 炉石自己的 `Map<K,V>`：旧 Mono `Dictionary` 布局，`keySlots` / `valueSlots` 两个平行数组
+    /// （HearthMirror 读 NetCache 走的就是 `m_netCache.valueSlots`）；值是对象引用，逐个按类型名分派。
+    fn walk_value_slots(&self, arr: u64, acc: &mut NetAcc) -> String {
+        let Some(count) = self.net_array_len(arr) else {
+            return "valueSlots:badLen".into();
         };
-        NetCacheRead {
-            rank,
-            bg_rating,
-            bg_duos_rating,
+        let data_start = arr.wrapping_add(PTR_SIZE * 4);
+        for i in 0..count as u64 {
+            if let Some(val) = self.mem.read_ptr_nz(data_start.wrapping_add(i * PTR_SIZE)) {
+                self.absorb_net_value(val, acc);
+            }
         }
+        format!("valueSlots:n={count}")
+    }
+
+    /// 按值对象的类型名分派：段位徽章 / 战棋分；类型名记进 `acc.types`（读不全时的诊断）。
+    fn absorb_net_value(&self, val: u64, acc: &mut NetAcc) {
+        let Some(tname) = mono::type_name_of_object(self.mem, val, &self.off) else {
+            return;
+        };
+        if tname.is_empty() {
+            return;
+        }
+        let lower = tname.to_ascii_lowercase();
+        if lower.contains("medalinfo") && !lower.contains("bacon") {
+            self.read_medal(val, &mut acc.std_medal, &mut acc.wild_medal);
+            acc.medal_obj.get_or_insert(val);
+        } else if lower.contains("baconrating")
+            || (lower.contains("bacon") && lower.contains("rating"))
+        {
+            let (solo, duos) = self.read_bg_ratings(val);
+            if solo.is_some() {
+                acc.bg_rating = solo;
+            }
+            if duos.is_some() {
+                acc.bg_duos_rating = duos;
+            }
+            acc.bacon_obj.get_or_insert(val);
+        }
+        // 只收类名形状的串（错步长读到的垃圾不进诊断）
+        let class_like = tname.len() <= 48
+            && tname
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '`' | '.'));
+        if class_like && acc.types.len() < NET_MISS_TYPES_MAX && !acc.types.contains(&tname) {
+            acc.types.push(tname);
+        }
+    }
+
+    fn first_i32(&self, obj: u64, ci: &mono::ClassInfo, names: &[&str]) -> Option<i32> {
+        names
+            .iter()
+            .find_map(|n| mono::read_instance_i32(self.mem, obj, ci, n))
     }
 
     fn read_medal(&self, medal_obj: u64, std_medal: &mut RankMedal, wild_medal: &mut RankMedal) {
@@ -281,24 +443,28 @@ impl<'a, M: Mem> Reader<'a, M> {
             });
         let Some(medal_ci) = medal_ci else { return };
 
-        // 常见字段：Standard / Wild 为嵌套对象，或扁平 StarLevel* 等
-        if let Some(p) = mono::read_instance_ptr_nz(self.mem, medal_obj, &medal_ci, "Standard") {
+        // 常见字段：Standard / Wild 为嵌套对象（自动属性的后备字段 `<Standard>k__BackingField` 一并认），或扁平 StarLevel* 等
+        let nested = |names: [&str; 2]| {
+            names
+                .iter()
+                .find_map(|n| mono::read_instance_ptr_nz(self.mem, medal_obj, &medal_ci, n))
+        };
+        if let Some(p) = nested(["Standard", "<Standard>k__BackingField"]) {
             self.read_medal_format(p, std_medal);
         }
-        if let Some(p) = mono::read_instance_ptr_nz(self.mem, medal_obj, &medal_ci, "Wild") {
+        if let Some(p) = nested(["Wild", "<Wild>k__BackingField"]) {
             self.read_medal_format(p, wild_medal);
         }
         // 扁平后备
         if std_medal.league.is_none() {
-            for n in ["StarLevel", "LeagueId", "LegendRank"] {
-                let Some(v) = mono::read_instance_i32(self.mem, medal_obj, &medal_ci, n) else {
-                    continue;
-                };
-                match n {
-                    "LeagueId" => std_medal.league = Some(v),
-                    "StarLevel" => std_medal.stars = Some(v),
-                    _ => std_medal.legend = Some(v),
-                }
+            if let Some(v) = self.first_i32(medal_obj, &medal_ci, &LEAGUE_FIELDS) {
+                std_medal.league = Some(v);
+            }
+            if let Some(v) = self.first_i32(medal_obj, &medal_ci, &STAR_FIELDS) {
+                std_medal.stars = Some(v);
+            }
+            if let Some(v) = self.first_i32(medal_obj, &medal_ci, &LEGEND_FIELDS) {
+                std_medal.legend = Some(v);
             }
         }
     }
@@ -313,17 +479,13 @@ impl<'a, M: Mem> Reader<'a, M> {
         let Some(ci) = self.classes.build(self.mem, klass, &self.off) else {
             return;
         };
-        if let Some(v) = mono::read_instance_i32(self.mem, fmt_obj, &ci, "LeagueId") {
-            out.league = Some(v);
-        } else if let Some(v) = mono::read_instance_i32(self.mem, fmt_obj, &ci, "League") {
+        if let Some(v) = self.first_i32(fmt_obj, &ci, &LEAGUE_FIELDS) {
             out.league = Some(v);
         }
-        if let Some(v) = mono::read_instance_i32(self.mem, fmt_obj, &ci, "StarLevel") {
-            out.stars = Some(v);
-        } else if let Some(v) = mono::read_instance_i32(self.mem, fmt_obj, &ci, "Stars") {
+        if let Some(v) = self.first_i32(fmt_obj, &ci, &STAR_FIELDS) {
             out.stars = Some(v);
         }
-        if let Some(v) = mono::read_instance_i32(self.mem, fmt_obj, &ci, "LegendRank") {
+        if let Some(v) = self.first_i32(fmt_obj, &ci, &LEGEND_FIELDS) {
             out.legend = Some(v);
         }
     }
@@ -337,14 +499,9 @@ impl<'a, M: Mem> Reader<'a, M> {
         }) else {
             return (None, None);
         };
-        let first = |names: &[&str]| {
-            names
-                .iter()
-                .find_map(|n| mono::read_instance_i32(self.mem, obj, &ci, n))
-        };
         (
-            first(&["Rating", "m_rating", "BaconRating"]),
-            first(&["DuosRating", "m_duosRating", "BaconDuosRating"]),
+            self.first_i32(obj, &ci, &RATING_FIELDS),
+            self.first_i32(obj, &ci, &DUOS_RATING_FIELDS),
         )
     }
 
@@ -675,31 +832,50 @@ impl<'a, M: Mem> Reader<'a, M> {
     /* ---------------- 悬停卡 / 商店 / 部落 ---------------- */
 
     pub fn read_hover(&self) -> Option<String> {
+        self.read_hover_full().card
+    }
+
+    /// 悬停卡 + 读不到时的诊断（真机缺陷 #10）：没悬停（字段为空）不算未命中；输入类有实例却一个候选字段都没有、
+    /// 或读到了对象却解不出卡号（记 `类.字段:对象类型`）才报。
+    pub fn read_hover_full(&self) -> HoverRead {
+        let mut miss: Vec<String> = Vec::new();
+        let mut any_input = false;
         for class_name in ["InputManager", "GameState", "InputMgr"] {
             let Some(ci) = self.classes.get(class_name) else {
                 continue;
             };
+            let is_input = class_name != "GameState";
+            any_input |= is_input;
             let Some(inst) = self.singleton(class_name) else {
+                if is_input {
+                    miss.push(format!("{class_name}:noInst"));
+                }
                 continue;
             };
-            for field in [
-                "m_mousedOverCard",
-                "m_mousedOverEntity",
-                "m_hoveredCard",
-                "m_overCard",
-                "MousedOverCard",
-                "HoveredCard",
-                "<MousedOverCard>k__BackingField",
-            ] {
+            if is_input && !HOVER_FIELDS.iter().any(|f| ci.field(f).is_some()) {
+                miss.push(format!("{class_name}:noField"));
+            }
+            for field in HOVER_FIELDS {
                 let Some(obj) = mono::read_instance_ptr_nz(self.mem, inst, &ci, field) else {
                     continue;
                 };
                 if let Some(id) = self.card_id_from_object(obj, 0, &mut HashSet::new()) {
-                    return Some(id);
+                    return HoverRead {
+                        card: Some(id),
+                        miss: None,
+                    };
                 }
+                let tname = mono::type_name_of_object(self.mem, obj, &self.off).unwrap_or_default();
+                miss.push(format!("{class_name}.{field}:{tname}"));
             }
         }
-        None
+        if !any_input {
+            miss.push("InputManager:absent".into());
+        }
+        HoverRead {
+            card: None,
+            miss: (!miss.is_empty()).then(|| miss.join(";")),
+        }
     }
 
     pub fn read_shop(&self) -> Option<Vec<String>> {
@@ -777,8 +953,11 @@ impl<'a, M: Mem> Reader<'a, M> {
             return Some(id);
         }
 
+        // 对局里的牌（`Card`）卡号在 `m_entity`（Entity → EntityBase 的卡号字段）上，`m_actor.m_entityDef`
+        // 多半为空；没有这条链只能靠下面逐字段探针碰运气（预算有限，真机缺陷 #10）
         for chain in [
             &["m_actor", "m_entityDef"][..],
+            &["m_entity"][..],
             &["m_entityDef"][..],
             &["m_actor"][..],
         ] {
@@ -1480,5 +1659,209 @@ mod tests {
         assert_eq!(r.card_id_from_object(obj, 0, &mut HashSet::new()), None);
         r.reset_probe_budget();
         assert_eq!(r.probe_budget.get(), PROBE_BUDGET_PER_CAPTURE);
+    }
+
+    fn field(name: &'static str, offset: i64) -> FieldSpec {
+        FieldSpec {
+            name,
+            offset,
+            is_static: false,
+        }
+    }
+
+    /// 造一个 `object[]`（MonoArray：长度 @ +0x18，元素 @ +0x20 起）。
+    fn object_array(g: &mut Game, items: &[u64]) -> u64 {
+        let arr = g.heap.alloc(0x40 + items.len() * 8);
+        g.heap.mem.put_i32(arr + PTR_SIZE * 3, items.len() as i32);
+        for (i, it) in items.iter().enumerate() {
+            g.heap
+                .mem
+                .put_u64(arr + PTR_SIZE * 4 + i as u64 * PTR_SIZE, *it);
+        }
+        arr
+    }
+
+    /// NetCache 单例 + `m_netCache` 指向一个 `Map`2{valueSlots}`，值数组给定。
+    fn net_cache_with_value_slots(g: &mut Game, values: &[u64]) {
+        let (nc_inst, _) = g.singleton_class("NetCache", vec![field("m_netCache", 0x20)]);
+        let slots = object_array(g, values);
+        let (_, map_vt) = g.plain_class("Map`2", vec![field("valueSlots", 0x28)]);
+        let map = g.heap.object(map_vt, 0x40);
+        g.heap.mem.put_u64(map + 0x28, slots);
+        g.heap.mem.put_u64(nc_inst + 0x20, map);
+    }
+
+    /// 真机缺陷 #14：炉石的 `Map<Type, object>` 是旧 Mono 字典布局（`valueSlots` 平行数组，没有 `_entries`），
+    /// 段位 / 战棋分又是自动属性（`<X>k__BackingField`）。旧实现两处都只认 `Dictionary` 的 `_entries` 与裸字段名，
+    /// 读出来恒为空。
+    #[test]
+    fn reads_rank_and_ratings_from_map_value_slots_with_backing_fields() {
+        let mut g = Game::new();
+        let (_, fmt_vt) = g.plain_class(
+            "MedalInfoData",
+            vec![
+                field("<LeagueId>k__BackingField", 0x10),
+                field("<StarLevel>k__BackingField", 0x14),
+                field("<LegendRank>k__BackingField", 0x18),
+            ],
+        );
+        let std_fmt = g.heap.object(fmt_vt, 0x40);
+        g.heap.mem.put_i32(std_fmt + 0x10, 5);
+        g.heap.mem.put_i32(std_fmt + 0x14, 32);
+        let wild_fmt = g.heap.object(fmt_vt, 0x40);
+        g.heap.mem.put_i32(wild_fmt + 0x10, 5);
+        g.heap.mem.put_i32(wild_fmt + 0x14, 51);
+        g.heap.mem.put_i32(wild_fmt + 0x18, 120);
+        let (_, medal_vt) = g.plain_class(
+            "NetCacheMedalInfo",
+            vec![
+                field("<Standard>k__BackingField", 0x10),
+                field("<Wild>k__BackingField", 0x18),
+            ],
+        );
+        let medal = g.heap.object(medal_vt, 0x40);
+        g.heap.mem.put_u64(medal + 0x10, std_fmt);
+        g.heap.mem.put_u64(medal + 0x18, wild_fmt);
+        let (_, bacon_vt) = g.plain_class(
+            "NetCacheBaconRatingInfo",
+            vec![
+                field("<Rating>k__BackingField", 0x10),
+                field("<DuosRating>k__BackingField", 0x14),
+            ],
+        );
+        let bacon = g.heap.object(bacon_vt, 0x40);
+        g.heap.mem.put_i32(bacon + 0x10, 6400);
+        g.heap.mem.put_i32(bacon + 0x14, 5100);
+        // 空槽（0）夹在中间：跳过，不影响后面的值
+        net_cache_with_value_slots(&mut g, &[medal, 0, bacon]);
+
+        let classes = g.classes();
+        let r = Reader::new(&g.heap.mem, &classes, OFF);
+        let full = r.read_net_cache_full();
+        let rank = full.rank.expect("valueSlots 布局也要读出段位");
+        assert_eq!(rank.standard.league, Some(5));
+        assert_eq!(rank.standard.stars, Some(32));
+        assert_eq!(rank.wild.stars, Some(51));
+        assert_eq!(rank.wild.legend, Some(120));
+        assert_eq!(full.bg_rating, Some(6400));
+        assert_eq!(full.bg_duos_rating, Some(5100));
+        assert_eq!(full.miss, None, "两样都读到不报诊断");
+    }
+
+    /// 真机缺陷 #14 的诊断：`netMiss` 说出停在哪一步——类 / 单例缺失、字典布局认不出（列字段表）、
+    /// 值里见到了哪些类型、命中了段位类型却读不出数（列该类字段表）。
+    #[test]
+    fn net_miss_names_where_the_net_cache_read_stopped() {
+        // 类表里没有 NetCache
+        let mut g = Game::new();
+        let classes = g.classes();
+        let r = Reader::new(&g.heap.mem, &classes, OFF);
+        assert_eq!(
+            r.read_net_cache_full().miss.as_deref(),
+            Some("NetCache:absent")
+        );
+
+        // 字典布局认不出：列出字典类的字段表
+        let mut g = Game::new();
+        let (nc_inst, _) = g.singleton_class("NetCache", vec![field("m_netCache", 0x20)]);
+        let (_, map_vt) = g.plain_class("Map`2", vec![field("m_slots", 0x10)]);
+        let map = g.heap.object(map_vt, 0x40);
+        g.heap.mem.put_u64(nc_inst + 0x20, map);
+        let classes = g.classes();
+        let r = Reader::new(&g.heap.mem, &classes, OFF);
+        let read = r.read_net_cache_full();
+        assert!(read.rank.is_none() && read.bg_rating.is_none());
+        assert_eq!(
+            read.miss.as_deref(),
+            Some("m_netCache:Map`2:fields=m_slots")
+        );
+
+        // 值里只有别的类型 + 一个字段名对不上的段位对象
+        let mut g = Game::new();
+        let (_, other_vt) = g.plain_class("NetCacheGamesPlayed", vec![field("GamesStarted", 0x10)]);
+        let other = g.heap.object(other_vt, 0x40);
+        let (_, medal_vt) = g.plain_class(
+            "NetCacheMedalInfo",
+            vec![field("<MedalData>k__BackingField", 0x10)],
+        );
+        let medal = g.heap.object(medal_vt, 0x40);
+        net_cache_with_value_slots(&mut g, &[other, medal]);
+        let classes = g.classes();
+        let r = Reader::new(&g.heap.mem, &classes, OFF);
+        let read = r.read_net_cache_full();
+        assert!(read.rank.is_none());
+        assert_eq!(
+            read.miss.as_deref(),
+            Some(
+                "valueSlots:n=2:types=NetCacheGamesPlayed,NetCacheMedalInfo;medal=<MedalData>k__BackingField"
+            )
+        );
+    }
+
+    /// 真机缺陷 #10：点选 / 拖起的手牌在 `m_heldCard`；对局里的 `Card` 卡号挂在 `m_entity` 上。
+    #[test]
+    fn hover_falls_back_to_the_held_card_through_its_entity() {
+        let mut g = Game::new();
+        let (_, entity_vt) = g.plain_class("Entity", vec![field("m_cardId", 0x10)]);
+        let entity = card_object(&mut g, entity_vt, "CORE_EX1_116");
+        let (_, card_vt) = g.plain_class("Card", vec![field("m_entity", 0x18)]);
+        let card = g.heap.object(card_vt, 0x40);
+        g.heap.mem.put_u64(card + 0x18, entity);
+        let (input_inst, _) = g.singleton_class(
+            "InputManager",
+            vec![field("m_mousedOverCard", 0x20), field("m_heldCard", 0x28)],
+        );
+        g.heap.mem.put_u64(input_inst + 0x28, card);
+        let classes = g.classes();
+        let r = Reader::new(&g.heap.mem, &classes, OFF);
+        let read = r.read_hover_full();
+        assert_eq!(read.card.as_deref(), Some("CORE_EX1_116"));
+        assert_eq!(read.miss, None);
+    }
+
+    /// 真机缺陷 #10 的诊断：没悬停（字段为空）不报；输入类没有任何候选字段、或对象解不出卡号才报。
+    #[test]
+    fn hover_miss_reports_structural_gaps_only() {
+        // 有字段、没悬停：不报
+        let mut g = Game::new();
+        let _ = g.singleton_class("InputManager", vec![field("m_mousedOverCard", 0x20)]);
+        let classes = g.classes();
+        let r = Reader::new(&g.heap.mem, &classes, OFF);
+        assert_eq!(r.read_hover_full().miss, None);
+
+        // 候选字段一个都没有（改名）
+        let mut g = Game::new();
+        let _ = g.singleton_class("InputManager", vec![field("m_somethingElse", 0x20)]);
+        let classes = g.classes();
+        let r = Reader::new(&g.heap.mem, &classes, OFF);
+        assert_eq!(
+            r.read_hover_full().miss.as_deref(),
+            Some("InputManager:noField")
+        );
+
+        // 读到了对象却解不出卡号：记对象类型
+        let mut g = Game::new();
+        let (_, widget_vt) = g.plain_class("Widget", vec![field("m_count", 0x10)]);
+        let widget = g.heap.object(widget_vt, 0x40);
+        let (input_inst, _) =
+            g.singleton_class("InputManager", vec![field("m_mousedOverCard", 0x20)]);
+        g.heap.mem.put_u64(input_inst + 0x20, widget);
+        let classes = g.classes();
+        let r = Reader::new(&g.heap.mem, &classes, OFF);
+        let read = r.read_hover_full();
+        assert_eq!(read.card, None);
+        assert_eq!(
+            read.miss.as_deref(),
+            Some("InputManager.m_mousedOverCard:Widget")
+        );
+
+        // 类表里没有任何输入类
+        let mut g = Game::new();
+        let classes = g.classes();
+        let r = Reader::new(&g.heap.mem, &classes, OFF);
+        assert_eq!(
+            r.read_hover_full().miss.as_deref(),
+            Some("InputManager:absent")
+        );
     }
 }

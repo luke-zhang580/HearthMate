@@ -242,12 +242,18 @@ pub struct Frame {
     /// 战棋 Duo 分（B3-11：与单人分是两个字段）
     #[serde(rename = "bgDuosRating", skip_serializing_if = "Option::is_none")]
     pub bg_duos_rating: Option<i32>,
+    /// 段位 / 战棋分没读全时 NetCache 停在哪一步（诊断串，真机缺陷 #14；读全了不出现）
+    #[serde(rename = "netMiss", skip_serializing_if = "Option::is_none")]
+    pub net_miss: Option<String>,
     #[serde(rename = "arenaMiss", skip_serializing_if = "Option::is_none")]
     pub arena_miss: Option<String>,
     #[serde(rename = "arenaDraft", skip_serializing_if = "Option::is_none")]
     pub arena_draft: Option<ArenaDraft>,
     #[serde(rename = "hoverCard", skip_serializing_if = "Option::is_none")]
     pub hover_card: Option<String>,
+    /// 对局中读不到悬停卡的结构性原因（输入单例 / 字段缺失、对象解不出卡号；没悬停不算），真机缺陷 #10
+    #[serde(rename = "hoverMiss", skip_serializing_if = "Option::is_none")]
+    pub hover_miss: Option<String>,
     #[serde(rename = "bgShop", skip_serializing_if = "Option::is_none")]
     pub bg_shop: Option<Vec<String>>,
     #[serde(rename = "bgRaces", skip_serializing_if = "Option::is_none")]
@@ -276,9 +282,11 @@ impl Default for Frame {
             rank: None,
             bg_rating: None,
             bg_duos_rating: None,
+            net_miss: None,
             arena_miss: None,
             arena_draft: None,
             hover_card: None,
+            hover_miss: None,
             bg_shop: None,
             bg_races: None,
             l3note: None,

@@ -142,7 +142,7 @@ bgRating/arenaMiss/arenaDraft/hoverCard/bgShop/bgRaces/l3note/diag`）名称、�
 4. **逐项读取**：`scene`（各场景枚举值）、`rank`（标准 / 狂野、传奇名次）、`bgRating`、
    `arenaDraft.choices` / `packages` / `packagePopup` / `undergroundActive` / `decks`（普通与地下）、
    `hoverCard`、`bgShop`、`bgRaces` —— 与 v1 的 C# 侧车输出逐字段对拍。
-5. **诊断**：偏移不匹配时 10 轮后出现一次 `offsets-suspect`；`arenaMiss` / `l3note` 串可读。
+5. **诊断**：偏移不匹配时 10 轮后出现一次 `offsets-suspect`；`arenaMiss` / `l3note` / `netMiss` / `hoverMiss` 串可读。
 6. **窗口跟踪**：`hsWindow.frame` / `client` 与实际窗口一致（物理像素）；移动 / 缩放 / 换显示器时
    150 ms 内出帧且静止时不刷帧。
 7. **DPI**：125% / 150% / 多显示器混合缩放下 `dpi` 与 `client` 均为物理像素；`hm-app` 的状态页按炉石
