@@ -2718,6 +2718,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// 真机缺陷 #15：战棋英雄阿塔尼斯（`BG31_HERO_802` / dbf 118510）的官方 childIds 7 张
+    /// （英雄技能 1 + 衍生随从 6，卡库 build 255026 的真实卡号 / 类型）全部留在衍生物里，
+    /// 不按「英雄技能 / 不可收藏 / 战棋」过滤；没列进 childIds 的金色版 `_G` 不被命名兜底带进来；
+    /// 列进 childIds 的魔法效果照旧剔掉。真机截图「衍生牌 ×7」与此一致（验收文字里的「×2」是误记）。
+    #[test]
+    fn battlegrounds_hero_children_are_all_kept() {
+        let dir = tmp_dir("bg-related");
+        let mut db = db_in(&dir);
+        let mk = |id: &str, dbf: i64, ty: &str, name: &str| {
+            let mut c = card(id, dbf, 0.0);
+            c.card_type = Some(ty.into());
+            c.name = name.into();
+            c.collectible = Some(false);
+            c.set = Some("BATTLEGROUNDS".into());
+            c
+        };
+        db.load_from_array(vec![
+            mk("BG31_HERO_802", 118_510, "HERO", "阿塔尼斯"),
+            mk("BG31_HERO_802p", 119_196, "HERO_POWER", "折跃门"),
+            mk("BG31_HERO_802pt", 119_758, "MINION", "巨像"),
+            mk("BG31_HERO_802pt1", 119_760, "MINION", "航母"),
+            mk("BG31_HERO_802pt1t", 119_762, "MINION", "拦截机"),
+            mk("BG31_HERO_802pt4", 119_768, "MINION", "不朽者"),
+            mk("BG31_HERO_802pt4_G", 119_769, "MINION", "不朽者"),
+            mk("BG31_HERO_802pt5", 119_770, "MINION", "虚空辉光舰"),
+            mk("BG31_HERO_802pt7", 119_960, "MINION", "母舰"),
+            mk("BG31_HERO_802e", 119_999, "ENCHANTMENT", "阿塔尼斯效果"),
+        ]);
+        let kids = vec![
+            119_196, 119_758, 119_760, 119_762, 119_768, 119_770, 119_960, 119_999,
+        ];
+        let parents = kids.iter().map(|k| (k.to_string(), 118_510)).collect();
+        db.set_related(RelatedData {
+            children: IndexMap::from([("118510".to_string(), kids)]),
+            parents,
+        });
+        let groups = db.related_groups("BG31_HERO_802");
+        let mut ids: Vec<&str> = groups.tokens.iter().map(|c| c.id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            vec![
+                "BG31_HERO_802p",
+                "BG31_HERO_802pt",
+                "BG31_HERO_802pt1",
+                "BG31_HERO_802pt1t",
+                "BG31_HERO_802pt4",
+                "BG31_HERO_802pt5",
+                "BG31_HERO_802pt7",
+            ],
+            "7 张 childIds 全留、魔法效果剔掉、金色版不进"
+        );
+        assert!(groups.parents.is_empty(), "{:?}", groups.parents);
+        // 反向：衍生随从的来源是阿塔尼斯
+        let back = db.related_groups("BG31_HERO_802pt4");
+        assert_eq!(
+            back.parents
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["BG31_HERO_802"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn secrets_pool_dedupes_by_name_and_filters_format() {
         let dir = tmp_dir("secrets");
