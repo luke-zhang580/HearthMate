@@ -397,6 +397,16 @@ struct PendingCtrl {
     to: i64,
 }
 
+/// 调度期揭示弱启发锁定本地玩家时的那张牌（真机缺陷 #7 / #8 诊断）：与唯一真名玩家不一致时
+/// 写进诊断行，下一轮真机据此确认错锁来源。只含实体 id / cardId / 区 / 阶段，不含玩家名。
+#[derive(Debug, Clone)]
+struct WeakLocalSrc {
+    entity_id: i64,
+    card_id: String,
+    zone: String,
+    phase: &'static str,
+}
+
 #[derive(Debug, Clone, Default)]
 struct PendingCreateGame {
     log_time: Option<String>,
@@ -503,6 +513,16 @@ pub struct PowerLogParser {
     spectate_marks_at_scene: u64,
     /// localPlayer 是否由玩家名解析（false = 未解析或仅靠 turn≤1 揭示的弱启发）。
     local_via_names: bool,
+    /// 弱启发已在解析器内锁定本地、`localPlayer` 事件暂未发出（真机缺陷 #7）。
+    ///
+    /// 2026 客户端行序：起手牌的 `SHOW_ENTITY` 在 `CREATE_GAME` 块内，早于 `DebugPrintGame` 的
+    /// 名字行（金标 `real-arena-underground-2026-09-10` 第 362 / 501 行）。弱启发若锁错了一方，
+    /// 名字到达时还能改认唯一真名者；事件在此之前不发，tracker 按「本地未解析」缓冲整段开局事件，
+    /// 等确认 / 更正后的 `localPlayer` 到达再按序重放，不会先把我方起手记成对手手牌。
+    /// 名字行到达且本地由名字解析、开局阶段结束（`STEP`）或终局时发出（[`PowerLogParser::flush_deferred_local`]）。
+    local_emit_deferred: bool,
+    /// 弱启发锁定来源（见 [`WeakLocalSrc`]）。
+    weak_local_src: Option<WeakLocalSrc>,
     /// 双方 BattleTag 同批打印（好友局 / 观战）时按「先被命名」暂定本地玩家；调度期只有本地手牌会被
     /// `SHOW_ENTITY` 揭示，若揭示的是另一方即冲突：记下证据 pid，`gameOver` 按证据方给结果且不记战绩。
     local_conflict_pid: i64,
@@ -513,6 +533,9 @@ pub struct PowerLogParser {
     /// 命名者暂定为本地」的那种双名。旧口径按已命名的玩家槽数、认领也算进去：天梯局里
     /// 对手认领之后调度期再揭示一张对手的手牌 / 牌库牌（开局效果等）就判冲突，整局静默不记。
     printed_names: u32,
+    /// 本局已读到的 `DebugPrintGame` 玩家行数（含 `UNKNOWN HUMAN PLAYER`）。唯一真名改认弱启发
+    /// （真机缺陷 #7 / #8）要等每个玩家槽的名字行都到齐，才知道真名是不是「唯一」。
+    name_lines_seen: usize,
     /// 本局由重连快照合成（未见 `CREATE_GAME`），战绩不可信。
     synthesized_start: bool,
     /// 本局经客户端内重连快照接续（`CREATE_GAME` 定夺为 reconnect）。只供不记战绩诊断用。
@@ -522,6 +545,9 @@ pub struct PowerLogParser {
     /// 取走写日志。每局至多一条（`game_over_emitted` 守着），有界（[`UNRECORDED_NOTES_MAX`]）；
     /// 只含原因与模式 / 回合 / 时刻，不含玩家名等个人信息。不随局清零。
     unrecorded_notes: Vec<String>,
+    /// 其他一次性诊断（本地玩家更正等）：宿主经 [`PowerLogParser::take_diag_notes`] 取走写日志。
+    /// 每局至多几条、有界（[`UNRECORDED_NOTES_MAX`]），不含玩家名。不随局清零。
+    diag_notes: Vec<String>,
     /// synthesized 初始 `FULL_ENTITY` 枚举；首个真实 POWER/PLAY/TRIGGER 块开始后关闭。
     synthesized_snapshot_active: bool,
     /// 对局中重打的 `CREATE_GAME`（客户端内断线重连，L2）。
@@ -1773,6 +1799,7 @@ impl PowerLogParser {
             let pid = js_parse_int(&m[1]).unwrap_or(0);
             let name = m[2].trim().to_owned();
             let named = !name.is_empty() && name != UNKNOWN_PLAYER;
+            self.name_lines_seen = self.name_lines_seen.saturating_add(1);
             match self.players.get_mut(&pid) {
                 Some(slot) => {
                     if named {
@@ -1798,6 +1825,9 @@ impl PowerLogParser {
                 });
             }
             self.try_resolve_local_from_names();
+            if self.local_via_names {
+                self.flush_deferred_local();
+            }
             return;
         }
         // 每局 6–10 行 DebugPrintGame，下游按快照幂等：只在 meta 真变化时发
@@ -1867,11 +1897,78 @@ impl PowerLogParser {
         // CREATE_GAME 常先揭示起手、后打印 BattleTag：弱启发已锁同一 pid 时升级为名字解析。
         if !self.local_via_names && named_pid == self.local_player_id {
             self.local_via_names = true;
+            return;
+        }
+        // 天梯 / 休闲 / 竞技场只打印本地一人的 BattleTag，唯一真名者就是本地：压过弱启发
+        // （真机缺陷 #7 / #8：弱启发锁错一方后名字永远纠正不回来，我方起手被当成对手手牌、
+        // 终局又因「仅弱启发」不记战绩）。战棋的名字口径不同、观战时被揭示的是被观战者，都不改认
+        // 名字行未到齐时「只有一个真名」还不算唯一（好友局第二个真名可能在下一行）
+        let all_name_lines = self.name_lines_seen >= self.players.len();
+        if !self.local_via_names && all_name_lines && !self.is_bg() && !self.spectating {
+            self.correct_local_to_named(named_pid);
         }
     }
 
+    /// 弱启发锁定的本地与唯一真名玩家不一致：改认后者（`local_via_names = true`）并记一条诊断。
+    /// `localPlayer` 若还压着（开局阶段内，见 `local_emit_deferred`）由随后的
+    /// [`PowerLogParser::flush_deferred_local`] 发更正后的；已发过则立即补发一次更正。
+    fn correct_local_to_named(&mut self, named_pid: i64) {
+        let weak_pid = self.local_player_id;
+        self.local_player_id = named_pid;
+        self.local_via_names = true;
+        let src = self.weak_local_src.as_ref().map_or_else(
+            || "未记录".to_owned(),
+            |s| {
+                format!(
+                    "实体 {} {} 区 {} 阶段 {}",
+                    s.entity_id,
+                    if s.card_id.is_empty() {
+                        "?"
+                    } else {
+                        &s.card_id
+                    },
+                    s.zone,
+                    s.phase
+                )
+            },
+        );
+        let note = format!(
+            "弱启发锁定的本地玩家 {weak_pid} 与唯一真名玩家 {named_pid} 不一致，改认后者；锁定来源：{src}{}",
+            if self.local_emit_deferred {
+                ""
+            } else {
+                "（localPlayer 已先发出，此前事件已按旧本地归属）"
+            }
+        );
+        if self.diag_notes.len() >= UNRECORDED_NOTES_MAX {
+            self.diag_notes.remove(0);
+        }
+        self.diag_notes.push(note);
+        if !self.local_emit_deferred {
+            let name = self.players.get(&named_pid).and_then(|p| p.name.clone());
+            self.emit(PowerEvent::LocalPlayer {
+                player_id: named_pid,
+                name,
+            });
+        }
+    }
+
+    /// 发出压着的 `localPlayer`（见 `local_emit_deferred`）。不在压着时是空操作。
+    fn flush_deferred_local(&mut self) {
+        if !self.local_emit_deferred {
+            return;
+        }
+        self.local_emit_deferred = false;
+        let player_id = self.local_player_id;
+        if player_id == 0 {
+            return;
+        }
+        let name = self.players.get(&player_id).and_then(|p| p.name.clone());
+        self.emit(PowerEvent::LocalPlayer { player_id, name });
+    }
+
     /// 开局 / 调度阶段手牌 / 牌库揭示只发生在本地玩家身上。
-    fn note_setup_reveal(&mut self, controller: i64, zone: &str) {
+    fn note_setup_reveal(&mut self, entity_id: i64, controller: i64, zone: &str) {
         if controller == 0 || (zone != "HAND" && zone != "DECK") {
             return;
         }
@@ -1881,7 +1978,25 @@ impl PowerLogParser {
             return;
         }
         if self.local_player_id == 0 {
-            self.set_local_player(controller, false);
+            self.weak_local_src = Some(WeakLocalSrc {
+                entity_id,
+                card_id: self.card_id_of(entity_id),
+                zone: zone.to_owned(),
+                phase: if self.setup_phase {
+                    "setup"
+                } else {
+                    "mulligan"
+                },
+            });
+            // 开局阶段内、DebugPrintGame 还没打印（2026 行序）：先只在解析器内锁定，`localPlayer`
+            // 等名字确认 / 更正后再发（真机缺陷 #7，见 `local_emit_deferred`）
+            if self.setup_phase && self.meta.game_type.is_none() {
+                self.local_player_id = controller;
+                self.local_via_names = false;
+                self.local_emit_deferred = true;
+            } else {
+                self.set_local_player(controller, false);
+            }
             return;
         }
         // 只有 DebugPrintGame 同批打印了双方真名（好友局 / 观战）时「先被命名者」才是暂定的；
@@ -2141,6 +2256,8 @@ impl PowerLogParser {
             "STEP" => {
                 if value == "BEGIN_MULLIGAN" {
                     self.setup_phase = false;
+                    // 开局阶段结束仍没等到能确认本地的名字：按弱启发发出（先于调度事件）
+                    self.flush_deferred_local();
                 }
                 if id == self.game_entity_id {
                     if value == "BEGIN_MULLIGAN" && !self.mulligan_phase {
@@ -2153,6 +2270,7 @@ impl PowerLogParser {
                 }
                 if self.setup_phase && (value == "MAIN_READY" || value == "MAIN_ACTION") {
                     self.setup_phase = false;
+                    self.flush_deferred_local();
                 }
                 // 额外回合：TURN 递增后 CURRENT_PLAYER 不变。MAIN_START_TRIGGERS 在正常切回合时
                 // 晚于 CURRENT_PLAYER 切换；tracker 对无翻边的 turn 事件不切思考墙钟，
@@ -2991,7 +3109,7 @@ impl PowerLogParser {
             let zone = self.tag_str(id, "ZONE");
             // 本地玩家判定兜底（弱启发）与双名局交叉校验：调度阶段只有「我」的手牌会被揭示。
             // 观战时被揭示的是「被观战者」，故弱启发解析的 local 不可用于战绩
-            self.note_setup_reveal(controller, &zone);
+            self.note_setup_reveal(id, controller, &zone);
             let ev = PowerEvent::Reveal {
                 entity_id: id,
                 card_id: self.card_id_of(id),
@@ -3030,6 +3148,8 @@ impl PowerLogParser {
         }
         self.game_over_emitted = true;
         self.running = false;
+        // 开局阶段内就终局（畸形 / 截断日志）：压着的 localPlayer 先于 gameOver 发出
+        self.flush_deferred_local();
 
         // 双名局交叉校验冲突：调度期揭示证明本地是另一方，结果 / 姓名按证据方给（胜负不反转），
         // 但下游按 localPlayerId 记的牌不可信 → localResolved=false 不记战绩
@@ -3173,6 +3293,11 @@ impl PowerLogParser {
         std::mem::take(&mut self.unrecorded_notes)
     }
 
+    /// 取走其他一次性诊断（见 `diag_notes`，如本地玩家更正）。宿主在解析器锁外写日志。
+    pub fn take_diag_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.diag_notes)
+    }
+
     /* -------------------------------------------------- 局内状态复位 */
 
     fn reset_game(&mut self) {
@@ -3205,8 +3330,11 @@ impl PowerLogParser {
         self.meta = GameMetaState::default();
         self.game_over_emitted = false;
         self.local_via_names = false;
+        self.local_emit_deferred = false;
+        self.weak_local_src = None;
         self.local_conflict_pid = 0;
         self.printed_names = 0;
+        self.name_lines_seen = 0;
         self.synthesized_start = false;
         self.resumed_from_snapshot = false;
         self.synthesized_snapshot_active = false;

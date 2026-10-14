@@ -14,12 +14,7 @@
 #   reordered（r13-xtask ⑤）：path 精确指向一个数组，只放行「元素多重集合不变、只是换了顺序」；
 #   元素内容有任何变化（加字段 / 改值 / 长度变化）都不算重排，照常交给别的规则判。
 #
-# 本轮：r14-host-gaps（int/r14）——tracker_vm 金标三处新增字段（只增不改，宿主补字段供 WASM 悬浮层换读法）
-#   - `deckPanel.turnNo`：构筑面板回合数（226 份）；
-#   - `overlay.handMarkers.chips[].round`：手牌标记 chip 的回合号（31 份）；
-#   - `oppPanel.ingestAlerts`：对手面板下沉的入库告警（19 份）。
-# 245 份 power/<case>/vm.json 由 `HM_GOLDEN_BLESS=1 cargo test -p hm-golden --all-features --test tracker_vm`（int/r14 gate4 @ 46d90b2b 写回），
-# 逐文件核对：只有上述三类 added，无 changed / removed。
-added:deckPanel.turnNo
-added:overlay.handMarkers.chips[*].round
-added:oppPanel.ingestAlerts
+# 本轮：wp18 ident（真机缺陷 #7 #8）——2026 行序下 localPlayer 事件推迟到 DebugPrintGame 名字之后才发、并带上名字
+#   （唯一真名压过调度期弱启发）。real-arena-underground-2026-09-10 的 events.jsonl 里那一行 localPlayer
+#   从首张起手揭示处挪到名字行之后、多了 name 字段；vm.json 不变（hm-golden power_events / tracker_vm 实测通过）。
+raw power/real-arena-underground-2026-09-10/events.jsonl

@@ -141,7 +141,6 @@
 {"currentPlayerId":2,"turn":1,"type":"turn"}
 {"beingPlayed":false,"cardId":"CAP_105","cardType":"SPELL","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":22,"from":"DECK","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"HAND","type":"zone"}
 {"deck":{"1":29,"2":30},"hand":{"1":1,"2":0},"type":"counts"}
-{"playerId":1,"type":"localPlayer"}
 {"cardId":"CAP_105","controller":1,"entityId":22,"premium":0,"type":"reveal","zone":"HAND"}
 {"cardId":"CAP_105","cardType":"SPELL","controller":1,"entityId":22,"tag":"COST","type":"entityTag","value":2,"zone":"HAND"}
 {"cardId":"CAP_105","cardType":"SPELL","controller":1,"entityId":22,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":1,"zone":"HAND"}
@@ -198,6 +197,7 @@
 {"buildNumber":250339,"formatType":"FT_WILD","gameType":"GT_UNDERGROUND_ARENA","type":"gameMeta"}
 {"buildNumber":250339,"formatType":"FT_WILD","gameType":"GT_UNDERGROUND_ARENA","scenarioId":5511,"type":"gameMeta"}
 {"name":"PlayerOne#1001","playerId":1,"type":"playerName"}
+{"name":"PlayerOne#1001","playerId":1,"type":"localPlayer"}
 {"active":true,"type":"mulligan"}
 {"choiceId":1,"type":"discoverEnd"}
 {"choiceId":1,"type":"discoverEnd"}

@@ -796,7 +796,7 @@ impl Engine {
         let mut events = Vec::new();
         // 解析器的锁**必须在喂事件之前放掉**：`clear_after_game` 会经
         // `Tracker::on_power_reset` 回调回来再锁一次同一把锁。
-        let unrecorded = {
+        let (unrecorded, diag) = {
             let mut p = lock_power(&self.power);
             let session = self.tracker.log_session_key.as_str();
             for line in lines {
@@ -814,8 +814,8 @@ impl Engine {
             let before = events.len();
             p.end_batch_into(&mut events);
             self.snippets.observe_events(&events[before..], session);
-            // 「本局不记战绩」诊断（wp17 I-1）：锁内只取走，锁外写日志
-            p.take_unrecorded_notes()
+            // 「本局不记战绩」诊断（wp17 I-1）与本地玩家更正等（真机缺陷 #7）：锁内只取走，锁外写日志
+            (p.take_unrecorded_notes(), p.take_diag_notes())
         };
         self.power_silence.on_power(lines.len(), events.len());
         self.tracker.feed_power_events(&events, catchup, false);
@@ -825,6 +825,9 @@ impl Engine {
             .chain(self.tracker.take_unrecorded_notes())
         {
             tracing::info!("[power] 本局不记战绩：{note}");
+        }
+        for note in diag {
+            tracing::warn!("[power] {note}");
         }
         self.arm_timers();
     }
