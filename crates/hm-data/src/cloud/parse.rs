@@ -537,14 +537,14 @@ pub fn arena_class_ladder_of(
         .collect()
 }
 
-/// 某职业的平均入组胜率。
+/// 职业总表里某职业的一行（有场次且胜率有限时）：平均入组胜率取 `.wr`，选英雄三格另用场次（真机缺陷 #11）。
 #[must_use]
-pub fn arena_class_winrate(
-    stats: Option<&IndexMap<String, ArenaClassCloudStat>>,
+pub fn arena_class_row<'a>(
+    stats: Option<&'a IndexMap<String, ArenaClassCloudStat>>,
     card_class: Option<&str>,
-) -> Option<f64> {
+) -> Option<&'a ArenaClassCloudStat> {
     let row = stats?.get(&card_class?.to_lowercase())?;
-    (row.games > 0.0 && row.wr.is_finite()).then_some(row.wr)
+    (row.games > 0.0 && row.wr.is_finite()).then_some(row)
 }
 
 /// 非法 context 回退 `global`，避免拼出不存在的 URL。
@@ -1692,8 +1692,8 @@ mod tests {
         assert_eq!(ladder[0].player_class, "mage");
         assert!((ladder[0].wr - 57.3).abs() < 1e-9, "{}", ladder[0].wr);
         assert!(arena_class_ladder_of(None).is_empty());
-        assert!(arena_class_winrate(Some(&stats), Some("MAGE")).is_some());
-        assert!(arena_class_winrate(Some(&stats), Some("priest")).is_none());
+        assert!(arena_class_row(Some(&stats), Some("MAGE")).is_some());
+        assert!(arena_class_row(Some(&stats), Some("priest")).is_none());
     }
 
     #[test]

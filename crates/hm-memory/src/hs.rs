@@ -831,10 +831,6 @@ impl<'a, M: Mem> Reader<'a, M> {
 
     /* ---------------- 悬停卡 / 商店 / 部落 ---------------- */
 
-    pub fn read_hover(&self) -> Option<String> {
-        self.read_hover_full().card
-    }
-
     /// 悬停卡 + 读不到时的诊断（真机缺陷 #10）：没悬停（字段为空）不算未命中；输入类有实例却一个候选字段都没有、
     /// 或读到了对象却解不出卡号（记 `类.字段:对象类型`）才报。
     pub fn read_hover_full(&self) -> HoverRead {
@@ -1546,7 +1542,7 @@ mod tests {
 
         let classes = g.classes();
         let r = Reader::new(&g.heap.mem, &classes, OFF);
-        assert_eq!(r.read_hover().as_deref(), Some("CS2_029"));
+        assert_eq!(r.read_hover_full().card.as_deref(), Some("CS2_029"));
         assert_eq!(
             r.read_shop().as_deref(),
             Some(&["BGS_123".to_string(), "BG20_100".into()][..])
@@ -1606,7 +1602,7 @@ mod tests {
 
         let classes = g.classes();
         let r = Reader::new(&g.heap.mem, &classes, OFF);
-        assert_eq!(r.read_hover().as_deref(), Some("CS2_029"));
+        assert_eq!(r.read_hover_full().card.as_deref(), Some("CS2_029"));
         assert_eq!(r.read_shop(), None);
     }
 

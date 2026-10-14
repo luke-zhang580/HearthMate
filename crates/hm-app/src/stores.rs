@@ -4875,7 +4875,7 @@ fn arena_class_wr(
     arena_class_row(state, cloud_enabled, stats_mode, hero_class).map(|row| row.wr)
 }
 
-/// 职业总表里该职业的一行（云统计开着、有场次且胜率有限时；口径同 `arena_class_winrate`）。
+/// 职业总表里该职业的一行（云统计开着时；有场次且胜率有限的口径在 `hm_data::cloud::parse::arena_class_row`）。
 fn arena_class_row<'a>(
     state: &'a CloudState,
     cloud_enabled: bool,
@@ -4891,8 +4891,7 @@ fn arena_class_row<'a>(
         }
         _ => state.arena_class_normal.as_ref(),
     };
-    let row = overview?.get(&hero_class?.to_lowercase())?;
-    (row.games > 0.0 && row.wr.is_finite()).then_some(row)
+    hm_data::cloud::parse::arena_class_row(overview, hero_class)
 }
 
 /// 轮次行（`get-arena-runs` 的一行）→ 赛季摘要 / 高胜名次的输入行：只取 `startTs` / `wins` / `losses` /
