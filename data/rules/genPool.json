@@ -1,76 +1,29 @@
 {
   "schema": "hearthmate.rules.genPool/1",
-  "gameBuild": "244584",
-  "generatedAt": "2026-09-19",
+  "gameBuild": "255026",
+  "generatedAt": "2026-10-14",
   "generated": {
-    "src": "HSJSON enUS cards.collectible.json via scripts/build-genpool.mjs",
-    "verified": "2026-09-09",
+    "src": "hsjson-255026-enUS-cards.json",
+    "verified": "2026-10-14",
     "rules": {
-      "AT_007": {
-        "anyClass": true,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "AT_010": {
-        "anyClass": true,
-        "race": "BEAST",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "AT_018": {
-        "anyClass": true,
-        "rarity": "LEGENDARY",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "AT_033": {
-        "source": "oppClass",
-        "classOnly": true,
-        "excludeSelf": false
-      },
+      "AT_007": { "anyClass": true, "type": "SPELL", "excludeSelf": false },
+      "AT_010": { "anyClass": true, "race": "BEAST", "type": "MINION", "excludeSelf": false },
+      "AT_018": { "anyClass": true, "rarity": "LEGENDARY", "type": "MINION", "excludeSelf": false },
+      "AT_033": { "source": "oppClass", "classOnly": true, "excludeSelf": false },
       "AT_061": {
-        "poolClasses": [
-          "HUNTER"
-        ],
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "poolClasses": ["HUNTER"],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "AT_062": {
-        "anyClass": true,
-        "race": "BEAST",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "AT_076": {
-        "anyClass": true,
-        "race": "MURLOC",
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "AT_062": { "anyClass": true, "race": "BEAST", "type": "MINION", "excludeSelf": false },
+      "AT_076": { "anyClass": true, "race": "MURLOC", "type": "MINION", "excludeSelf": false },
       "AT_118": {
-        "poolClasses": [
-          "PALADIN"
-        ],
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "poolClasses": ["PALADIN"],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "AT_127": {
-        "anyClass": true,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "AV_107": {
-        "cost": 8,
-        "type": "MINION"
-      },
+      "AT_127": { "anyClass": true, "type": "SPELL", "excludeSelf": false },
+      "AV_107": { "cost": 8, "type": "MINION" },
       "AV_264": {
         "source": "hand",
         "anyClass": true,
@@ -78,87 +31,47 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "AV_317": {
-        "source": "died",
-        "mechanic": "DEATHRATTLE",
-        "type": "MINION"
+      "AV_317": { "source": "died", "mechanic": "DEATHRATTLE", "type": "MINION" },
+      "AV_333": { "source": "died", "race": "BEAST", "type": "MINION" },
+      "AV_710": { "excludePlayerClass": true, "mechanic": "DEATHRATTLE", "type": "MINION" },
+      "BAR_022": { "classOnly": true, "type": "SPELL", "excludeSelf": false },
+      "BAR_030": {
+        "any": [
+          { "race": "BEAST", "type": "MINION" },
+          { "mechanic": "SECRET", "type": "SPELL" },
+          { "types": ["WEAPON"] }
+        ]
       },
-      "AV_333": {
-        "source": "died",
-        "race": "BEAST",
-        "type": "MINION"
-      },
-      "AV_710": {
-        "excludePlayerClass": true,
-        "mechanic": "DEATHRATTLE",
-        "type": "MINION"
-      },
-      "BAR_022": {
-        "classOnly": true,
+      "BAR_037": { "source": "deck", "race": "BEAST", "type": "MINION" },
+      "BAR_065": { "type": "SPELL" },
+      "BAR_081": { "source": "oppDeck", "types": ["MINION", "SPELL", "WEAPON"] },
+      "BAR_541": { "type": "SPELL" },
+      "BE_055": { "type": "SPELL" },
+      "BE_220": {
+        "anyClass": true,
+        "spellSchool": "SHADOW",
         "type": "SPELL",
         "excludeSelf": false
       },
-      "BAR_030": {
-        "any": [
-          {
-            "race": "BEAST",
-            "type": "MINION"
-          },
-          {
-            "mechanic": "SECRET",
-            "type": "SPELL"
-          },
-          {
-            "types": [
-              "WEAPON"
-            ]
-          }
-        ]
-      },
-      "BAR_037": {
-        "source": "deck",
-        "race": "BEAST",
-        "type": "MINION"
-      },
-      "BAR_065": {
-        "type": "SPELL"
-      },
-      "BAR_081": {
-        "source": "oppDeck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "BAR_541": {
-        "type": "SPELL"
-      },
-      "BOT_069": {
-        "source": "hand",
+      "BE_256": { "anyClass": true, "cost": 3, "type": "SPELL", "excludeSelf": false },
+      "BE_264": {
         "anyClass": true,
-        "type": "MINION",
+        "mechanic": "OUTCAST",
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
+      "BE_749": { "anyClass": true, "cost": 1, "type": "MINION", "excludeSelf": false },
+      "BE_780": { "anyClass": true, "cost": 5, "type": "MINION", "excludeSelf": false },
+      "BE_854": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "BOT_069": { "source": "hand", "anyClass": true, "type": "MINION", "excludeSelf": false },
       "BOT_084": {
         "anyClass": true,
         "mechanic": "DEATHRATTLE",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "BOT_101": {
-        "anyClass": true,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BOT_243": {
-        "mechanic": "DEATHRATTLE",
-        "type": "MINION"
-      },
+      "BOT_101": { "anyClass": true, "type": "MINION", "excludeSelf": false },
+      "BOT_243": { "mechanic": "DEATHRATTLE", "type": "MINION" },
       "BOT_267": {
         "source": "hand",
         "anyClass": true,
@@ -166,111 +79,32 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "BOT_299": {
-        "race": "MECHANICAL",
-        "type": "MINION"
-      },
+      "BOT_299": { "race": "MECHANICAL", "type": "MINION" },
       "BOT_401": {
         "anyClass": true,
         "rarity": "LEGENDARY",
         "type": "MINION",
         "excludeSelf": false
       },
-      "BOT_402": {
-        "mechanic": "SECRET",
-        "type": "SPELL"
-      },
-      "BOT_419": {
-        "type": "SPELL"
-      },
-      "BOT_438": {
-        "anyClass": true,
-        "race": "MECHANICAL",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BOT_533": {
-        "anyClass": true,
-        "race": "ELEMENTAL",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BOT_539": {
-        "minCost": 5,
-        "type": "SPELL"
-      },
-      "BRM_017": {
-        "source": "died",
-        "anyClass": true,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BRM_030": {
-        "source": "oppClass",
-        "classOnly": true,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "BT_003": {
-        "anyClass": true,
-        "cost": 4,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BT_018": {
-        "anyClass": true,
-        "race": "MURLOC",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BT_021": {
-        "poolClasses": [
-          "MAGE"
-        ],
-        "type": "MINION"
-      },
-      "BT_022": {
-        "type": "SPELL"
-      },
-      "BT_100": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BT_115": {
-        "type": "SPELL"
-      },
-      "BT_133": {
-        "anyClass": true,
-        "cost": 8,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BT_188": {
-        "excludePlayerClass": true,
-        "mechanic": "SECRET",
-        "type": "SPELL"
-      },
-      "BT_252": {
-        "type": "SPELL"
-      },
-      "BT_291": {
-        "anyClass": true,
-        "cost": 5,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BT_321": {
-        "race": "DEMON",
-        "type": "MINION"
-      },
-      "BT_481": {
-        "anyClass": true,
-        "cost": 0,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "BOT_402": { "mechanic": "SECRET", "type": "SPELL" },
+      "BOT_419": { "type": "SPELL" },
+      "BOT_438": { "anyClass": true, "race": "MECHANICAL", "type": "MINION", "excludeSelf": false },
+      "BOT_533": { "anyClass": true, "race": "ELEMENTAL", "type": "MINION", "excludeSelf": false },
+      "BOT_539": { "minCost": 5, "type": "SPELL" },
+      "BRM_017": { "source": "died", "anyClass": true, "type": "MINION", "excludeSelf": false },
+      "BRM_030": { "source": "oppClass", "classOnly": true, "type": "SPELL", "excludeSelf": false },
+      "BT_003": { "anyClass": true, "cost": 4, "type": "MINION", "excludeSelf": false },
+      "BT_018": { "anyClass": true, "race": "MURLOC", "type": "MINION", "excludeSelf": false },
+      "BT_021": { "poolClasses": ["MAGE"], "type": "MINION" },
+      "BT_022": { "type": "SPELL" },
+      "BT_100": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "BT_115": { "type": "SPELL" },
+      "BT_133": { "anyClass": true, "cost": 8, "type": "MINION", "excludeSelf": false },
+      "BT_188": { "excludePlayerClass": true, "mechanic": "SECRET", "type": "SPELL" },
+      "BT_252": { "type": "SPELL" },
+      "BT_291": { "anyClass": true, "cost": 5, "type": "MINION", "excludeSelf": false },
+      "BT_321": { "race": "DEMON", "type": "MINION" },
+      "BT_481": { "anyClass": true, "cost": 0, "type": "MINION", "excludeSelf": false },
       "BT_509": {
         "source": "hand",
         "anyClass": true,
@@ -278,44 +112,19 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "CAP_002": {
-        "mechanic": "STEALTH",
-        "type": "MINION"
-      },
-      "CAP_105": {
-        "race": "PIRATE",
-        "type": "MINION"
-      },
-      "CAP_407": {
-        "minCost": 5,
-        "type": "MINION"
-      },
-      "CATA_009": {
-        "type": "SPELL"
-      },
-      "CATA_471": {
-        "anyClass": true,
-        "cost": 4,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "CAP_002": { "mechanic": "STEALTH", "type": "MINION" },
+      "CAP_105": { "race": "PIRATE", "type": "MINION" },
+      "CAP_407": { "minCost": 5, "type": "MINION" },
+      "CATA_009": { "type": "SPELL" },
+      "CATA_471": { "anyClass": true, "cost": 4, "type": "MINION", "excludeSelf": false },
       "CATA_474": {
         "anyClass": true,
         "spellSchool": "HOLY",
         "type": "SPELL",
         "excludeSelf": false
       },
-      "CATA_484": {
-        "anyClass": true,
-        "cost": 1,
-        "type": "SPELL"
-      },
-      "CATA_499": {
-        "anyClass": true,
-        "cost": 1,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "CATA_484": { "anyClass": true, "cost": 1, "type": "SPELL" },
+      "CATA_499": { "anyClass": true, "cost": 1, "type": "MINION", "excludeSelf": false },
       "CATA_556": {
         "anyClass": true,
         "maxCost": 3,
@@ -323,169 +132,47 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "CATA_591": {
-        "source": "deck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "CATA_610": {
-        "source": "hand",
-        "anyClass": true,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "CATA_614": {
-        "classOnly": true,
-        "type": "SPELL"
-      },
-      "CATA_723": {
-        "anyClass": true,
-        "cost": 4,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "CATA_591": { "source": "deck", "types": ["MINION", "SPELL", "WEAPON"] },
+      "CATA_610": { "source": "hand", "anyClass": true, "type": "MINION", "excludeSelf": false },
+      "CATA_614": { "classOnly": true, "type": "SPELL" },
+      "CATA_723": { "anyClass": true, "cost": 4, "type": "MINION", "excludeSelf": false },
       "CFM_321": {
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
-        "poolClasses": [
-          "HUNTER",
-          "PALADIN",
-          "WARRIOR"
-        ]
+        "types": ["MINION", "SPELL", "WEAPON"],
+        "poolClasses": ["HUNTER", "PALADIN", "WARRIOR"]
       },
       "CFM_649": {
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
-        "poolClasses": [
-          "MAGE",
-          "PRIEST",
-          "WARLOCK"
-        ]
+        "types": ["MINION", "SPELL", "WEAPON"],
+        "poolClasses": ["MAGE", "PRIEST", "WARLOCK"]
       },
-      "CFM_663": {
-        "anyClass": true,
-        "race": "DEMON",
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "CFM_663": { "anyClass": true, "race": "DEMON", "type": "MINION", "excludeSelf": false },
       "CFM_852": {
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
-        "poolClasses": [
-          "DRUID",
-          "ROGUE",
-          "SHAMAN"
-        ]
+        "types": ["MINION", "SPELL", "WEAPON"],
+        "poolClasses": ["DRUID", "ROGUE", "SHAMAN"]
       },
-      "CFM_940": {
-        "mechanic": "TAUNT",
-        "type": "MINION"
-      },
-      "CS3_028": {
-        "source": "deck",
-        "type": "SPELL"
-      },
-      "DAL_049": {
-        "anyClass": true,
-        "race": "MURLOC",
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "CFM_940": { "mechanic": "TAUNT", "type": "MINION" },
+      "CORE_EDR_001": { "poolClasses": ["MAGE"], "type": "SPELL", "excludeSelf": false },
+      "CS3_028": { "source": "deck", "type": "SPELL" },
+      "DAL_049": { "anyClass": true, "race": "MURLOC", "type": "MINION", "excludeSelf": false },
       "DAL_141": {
-        "poolClasses": [
-          "PALADIN"
-        ],
+        "poolClasses": ["PALADIN"],
         "type": "SPELL",
         "mechanic": "SECRET",
         "excludeSelf": false
       },
-      "DAL_163": {
-        "poolClasses": [
-          "MAGE"
-        ],
-        "type": "MINION"
-      },
-      "DAL_173": {
-        "source": "deck",
-        "anyClass": true,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "DAL_352": {
-        "poolClasses": [
-          "DRUID"
-        ],
-        "type": "MINION"
-      },
-      "DAL_355": {
-        "poolClasses": [
-          "DRUID"
-        ],
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "DAL_371": {
-        "type": "SPELL"
-      },
-      "DAL_377": {
-        "source": "died",
-        "mechanic": "DEATHRATTLE",
-        "type": "MINION"
-      },
-      "DAL_416": {
-        "excludePlayerClass": true,
-        "type": "SPELL"
-      },
-      "DAL_553": {
-        "anyClass": true,
-        "cost": 6,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "DAL_578": {
-        "cost": 6,
-        "type": "MINION"
-      },
-      "DAL_587": {
-        "poolClasses": [
-          "HUNTER"
-        ],
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "DAL_603": {
-        "poolClasses": [
-          "MAGE"
-        ],
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "DAL_608": {
-        "maxCost": 3,
-        "type": "SPELL"
-      },
-      "DAL_609": {
-        "type": "SPELL"
-      },
-      "DAL_736": {
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
+      "DAL_163": { "poolClasses": ["MAGE"], "type": "MINION" },
+      "DAL_173": { "source": "deck", "anyClass": true, "type": "MINION", "excludeSelf": false },
+      "DAL_352": { "poolClasses": ["DRUID"], "type": "MINION" },
+      "DAL_355": { "poolClasses": ["DRUID"], "type": "SPELL", "excludeSelf": false },
+      "DAL_371": { "type": "SPELL" },
+      "DAL_377": { "source": "died", "mechanic": "DEATHRATTLE", "type": "MINION" },
+      "DAL_416": { "excludePlayerClass": true, "type": "SPELL" },
+      "DAL_553": { "anyClass": true, "cost": 6, "type": "MINION", "excludeSelf": false },
+      "DAL_578": { "cost": 6, "type": "MINION" },
+      "DAL_587": { "poolClasses": ["HUNTER"], "type": "SPELL", "excludeSelf": false },
+      "DAL_603": { "poolClasses": ["MAGE"], "type": "SPELL", "excludeSelf": false },
+      "DAL_608": { "maxCost": 3, "type": "SPELL" },
+      "DAL_609": { "type": "SPELL" },
+      "DAL_736": { "types": ["MINION", "SPELL", "WEAPON"] },
       "DAL_774": {
         "anyClass": true,
         "cost": 3,
@@ -500,16 +187,8 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "DEEP_026": {
-        "source": "deck",
-        "type": "MINION"
-      },
-      "DEEP_031": {
-        "anyClass": true,
-        "cost": 6,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "DEEP_026": { "source": "deck", "type": "MINION" },
+      "DEEP_031": { "anyClass": true, "cost": 6, "type": "MINION", "excludeSelf": false },
       "DINO_131": {
         "source": "deck",
         "anyClass": true,
@@ -517,11 +196,7 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "DINO_415": {
-        "minCost": 5,
-        "mechanic": "DEATHRATTLE",
-        "type": "MINION"
-      },
+      "DINO_415": { "minCost": 5, "mechanic": "DEATHRATTLE", "type": "MINION" },
       "DINO_422": {
         "anyClass": true,
         "cost": 3,
@@ -529,10 +204,7 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "DINO_426": {
-        "cost": 3,
-        "type": "MINION"
-      },
+      "DINO_426": { "cost": 3, "type": "MINION" },
       "DINO_431": {
         "anyClass": true,
         "minCost": 5,
@@ -540,233 +212,74 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "DMF_088": {
-        "mechanic": "SECRET",
-        "type": "SPELL"
-      },
-      "DMF_122": {
-        "mechanic": "SECRET",
-        "type": "SPELL"
-      },
-      "DMF_186": {
-        "anyClass": true,
-        "cost": 4,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "DMF_187": {
-        "type": "SPELL"
-      },
-      "DMF_195": {
-        "type": "SPELL"
-      },
+      "DMF_088": { "mechanic": "SECRET", "type": "SPELL" },
+      "DMF_122": { "mechanic": "SECRET", "type": "SPELL" },
+      "DMF_186": { "anyClass": true, "cost": 4, "type": "MINION", "excludeSelf": false },
+      "DMF_187": { "type": "SPELL" },
+      "DMF_195": { "type": "SPELL" },
       "DMF_707": {
         "anyClass": true,
         "rarity": "LEGENDARY",
         "type": "MINION",
         "excludeSelf": false
       },
-      "DMF_732": {
-        "anyClass": true,
-        "cost": 8,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "DRG_024": {
-        "anyClass": true,
-        "race": "PIRATE",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "DRG_028": {
-        "excludePlayerClass": true,
-        "rarity": "LEGENDARY",
-        "type": "MINION"
-      },
-      "DRG_072": {
-        "anyClass": true,
-        "race": "MURLOC",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "DRG_075": {
-        "classOnly": true,
-        "cost": 1,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "DRG_102": {
-        "race": "DRAGON",
-        "type": "MINION"
-      },
-      "DRG_106": {
-        "type": "SPELL"
-      },
-      "DRG_229": {
-        "race": "DRAGON",
-        "type": "MINION"
-      },
+      "DMF_732": { "anyClass": true, "cost": 8, "type": "MINION", "excludeSelf": false },
+      "DRG_024": { "anyClass": true, "race": "PIRATE", "type": "MINION", "excludeSelf": false },
+      "DRG_028": { "excludePlayerClass": true, "rarity": "LEGENDARY", "type": "MINION" },
+      "DRG_072": { "anyClass": true, "race": "MURLOC", "type": "MINION", "excludeSelf": false },
+      "DRG_075": { "classOnly": true, "cost": 1, "type": "SPELL", "excludeSelf": false },
+      "DRG_102": { "race": "DRAGON", "type": "MINION" },
+      "DRG_106": { "type": "SPELL" },
+      "DRG_229": { "race": "DRAGON", "type": "MINION" },
       "DRG_231": {
-        "poolClasses": [
-          "PALADIN"
-        ],
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "poolClasses": ["PALADIN"],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "DRG_254": {
-        "race": "DRAGON",
-        "type": "MINION"
-      },
-      "DRG_313": {
-        "race": "DRAGON",
-        "type": "MINION"
-      },
-      "DRG_320": {
+      "DRG_254": { "race": "DRAGON", "type": "MINION" },
+      "DRG_313": { "race": "DRAGON", "type": "MINION" },
+      "DRG_320": { "anyClass": true, "race": "DRAGON", "type": "MINION", "excludeSelf": false },
+      "DRG_600": { "anyClass": true, "race": "DEMON", "type": "MINION", "excludeSelf": false },
+      "DS1_184": { "source": "deck", "types": ["MINION", "SPELL", "WEAPON"] },
+      "EDR_060": { "anyClass": true, "cost": 5, "type": "MINION", "excludeSelf": false },
+      "EDR_264": { "anyClass": true, "cost": 2, "type": "MINION", "excludeSelf": false },
+      "EDR_270": { "spellSchool": "NATURE", "type": "SPELL" },
+      "EDR_271": {
         "anyClass": true,
-        "race": "DRAGON",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "DRG_600": {
-        "anyClass": true,
-        "race": "DEMON",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "DS1_184": {
-        "source": "deck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "CORE_EDR_001": {
-        "poolClasses": [
-          "MAGE"
-        ],
+        "spellSchool": "NATURE",
         "type": "SPELL",
         "excludeSelf": false
       },
-      "EDR_060": {
-        "anyClass": true,
-        "cost": 5,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "EDR_264": {
-        "anyClass": true,
-        "cost": 2,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "EDR_270": {
-        "spellSchool": "NATURE",
-        "type": "SPELL"
-      },
-      "EDR_455": {
-        "source": "died",
-        "race": "DRAGON",
-        "type": "MINION"
-      },
-      "EDR_461": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "EDR_462": {
-        "anyClass": true,
-        "race": "DRAGON",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "EDR_463": {
-        "anyClass": true,
-        "cost": 2,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "EDR_517": {
-        "type": "SPELL"
-      },
+      "EDR_455": { "source": "died", "race": "DRAGON", "type": "MINION" },
+      "EDR_461": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "EDR_462": { "anyClass": true, "race": "DRAGON", "type": "MINION", "excludeSelf": false },
+      "EDR_463": { "anyClass": true, "cost": 2, "type": "MINION", "excludeSelf": false },
+      "EDR_517": { "type": "SPELL" },
       "EDR_530": {
         "anyClass": true,
         "spellSchool": "NATURE",
         "type": "SPELL",
         "excludeSelf": false
       },
-      "EDR_781": {
-        "anyClass": true,
-        "cost": 2,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "EDR_811": {
-        "race": "UNDEAD",
-        "type": "MINION"
-      },
-      "EDR_848": {
-        "poolClasses": [
-          "DRUID"
-        ],
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "EDR_856": {
-        "source": "deck",
-        "type": "MINION"
-      },
+      "EDR_781": { "anyClass": true, "cost": 2, "type": "MINION", "excludeSelf": false },
+      "EDR_811": { "race": "UNDEAD", "type": "MINION" },
+      "EDR_848": { "poolClasses": ["DRUID"], "type": "SPELL", "excludeSelf": false },
+      "EDR_856": { "source": "deck", "type": "MINION" },
       "EDR_872": {
         "branches": [
-          {
-            "label": "mage",
-            "filter": {
-              "poolClasses": [
-                "MAGE"
-              ],
-              "type": "SPELL"
-            }
-          },
-          {
-            "label": "druid",
-            "filter": {
-              "poolClasses": [
-                "DRUID"
-              ],
-              "type": "SPELL"
-            }
-          }
+          { "label": "mage", "filter": { "poolClasses": ["MAGE"], "type": "SPELL" } },
+          { "label": "druid", "filter": { "poolClasses": ["DRUID"], "type": "SPELL" } }
         ]
       },
-      "EDR_999": {
-        "anyClass": true,
-        "race": "MURLOC",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "END_005": {
-        "anyClass": true,
-        "cost": 4,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "EDR_999": { "anyClass": true, "race": "MURLOC", "type": "MINION", "excludeSelf": false },
+      "END_005": { "anyClass": true, "cost": 4, "type": "MINION", "excludeSelf": false },
       "END_015": {
         "anyClass": true,
         "mechanic": "DEATHRATTLE",
         "type": "MINION",
         "excludeSelf": false
       },
-      "END_020": {
-        "anyClass": true,
-        "cost": 1,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "END_020": { "anyClass": true, "cost": 1, "type": "MINION", "excludeSelf": false },
       "END_029": {
         "anyClass": true,
         "spellSchool": "SHADOW",
@@ -776,49 +289,17 @@
       "ETC_077": {
         "anyClass": true,
         "mechanic": "COMBO",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "ETC_083": {
-        "race": "DEMON",
-        "type": "MINION"
-      },
-      "ETC_206": {
-        "type": "SPELL"
-      },
-      "ETC_326": {
-        "rarity": "LEGENDARY",
-        "type": "MINION"
-      },
-      "ETC_359": {
-        "source": "deck",
-        "type": "SPELL"
-      },
-      "ETC_367": {
-        "poolClasses": [
-          "SHAMAN"
-        ],
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "ETC_394": {
-        "spellSchool": "FEL",
-        "type": "SPELL"
-      },
-      "ETC_506": {
-        "cost": 5,
-        "type": "MINION"
-      },
-      "ETC_540": {
-        "anyClass": true,
-        "spellSchool": "FIRE",
-        "type": "SPELL",
-        "excludeSelf": false
-      },
+      "ETC_083": { "race": "DEMON", "type": "MINION" },
+      "ETC_206": { "type": "SPELL" },
+      "ETC_326": { "rarity": "LEGENDARY", "type": "MINION" },
+      "ETC_359": { "source": "deck", "type": "SPELL" },
+      "ETC_367": { "poolClasses": ["SHAMAN"], "type": "SPELL", "excludeSelf": false },
+      "ETC_394": { "spellSchool": "FEL", "type": "SPELL" },
+      "ETC_506": { "cost": 5, "type": "MINION" },
+      "ETC_540": { "anyClass": true, "spellSchool": "FIRE", "type": "SPELL", "excludeSelf": false },
       "ETC_832": {
         "anyClass": true,
         "cost": 1,
@@ -826,151 +307,41 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "EX1_180": {
-        "poolClasses": [
-          "MAGE"
-        ],
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "EX1_181": {
-        "anyClass": true,
-        "race": "DEMON",
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "EX1_180": { "poolClasses": ["MAGE"], "type": "SPELL", "excludeSelf": false },
+      "EX1_181": { "anyClass": true, "race": "DEMON", "type": "MINION", "excludeSelf": false },
       "EX1_182": {
         "excludePlayerClass": true,
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "EX1_188": {
-        "anyClass": true,
-        "race": "BEAST",
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "EX1_188": { "anyClass": true, "race": "BEAST", "type": "MINION", "excludeSelf": false },
       "EX1_189": {
         "anyClass": true,
         "rarity": "LEGENDARY",
         "type": "MINION",
         "excludeSelf": false
       },
-      "EX1_320": {
-        "anyClass": true,
-        "race": "DEMON",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "FIR_927": {
-        "cost": 5,
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "FIR_952": {
-        "spellSchool": "FEL",
-        "type": "SPELL"
-      },
-      "FP1_011": {
-        "anyClass": true,
-        "race": "BEAST",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "GDB_123": {
-        "anyClass": true,
-        "race": "DEMON",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "GDB_132": {
-        "race": "DEMON",
-        "type": "MINION"
-      },
-      "GDB_133": {
-        "type": "SPELL"
-      },
-      "GDB_442": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "GDB_443": {
-        "source": "deck",
-        "type": "SPELL"
-      },
-      "GDB_478": {
-        "cost": 3,
-        "mechanic": "DEATHRATTLE",
-        "type": "MINION"
-      },
-      "GDB_844": {
-        "minCost": 5,
-        "race": "BEAST",
-        "type": "MINION"
-      },
-      "GDB_846": {
-        "source": "deck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "GDB_862": {
-        "anyClass": true,
-        "spellSchool": "HOLY",
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "GDB_864": {
-        "anyClass": true,
-        "cost": 1,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "GDB_873": {
-        "mechanic": "COMBO",
-        "type": "MINION"
-      },
-      "GDB_874": {
-        "type": "SPELL"
-      },
-      "GDB_883": {
-        "anyClass": true,
-        "cost": 2,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "GIL_116": {
-        "mechanic": "SECRET",
-        "type": "SPELL"
-      },
-      "GIL_212": {
-        "anyClass": true,
-        "cost": 1,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "GIL_531": {
-        "poolClasses": [
-          "SHAMAN"
-        ],
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "GIL_543": {
-        "race": "DEMON",
-        "type": "MINION"
-      },
+      "EX1_320": { "anyClass": true, "race": "DEMON", "type": "MINION", "excludeSelf": false },
+      "FIR_927": { "cost": 5, "types": ["MINION", "SPELL", "WEAPON"] },
+      "FIR_952": { "spellSchool": "FEL", "type": "SPELL" },
+      "FP1_011": { "anyClass": true, "race": "BEAST", "type": "MINION", "excludeSelf": false },
+      "GDB_123": { "anyClass": true, "race": "DEMON", "type": "MINION", "excludeSelf": false },
+      "GDB_132": { "race": "DEMON", "type": "MINION" },
+      "GDB_133": { "type": "SPELL" },
+      "GDB_442": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "GDB_443": { "source": "deck", "type": "SPELL" },
+      "GDB_478": { "cost": 3, "mechanic": "DEATHRATTLE", "type": "MINION" },
+      "GDB_844": { "minCost": 5, "race": "BEAST", "type": "MINION" },
+      "GDB_846": { "source": "deck", "types": ["MINION", "SPELL", "WEAPON"] },
+      "GDB_862": { "anyClass": true, "spellSchool": "HOLY", "type": "SPELL", "excludeSelf": false },
+      "GDB_864": { "anyClass": true, "cost": 1, "type": "MINION", "excludeSelf": false },
+      "GDB_873": { "mechanic": "COMBO", "type": "MINION" },
+      "GDB_874": { "type": "SPELL" },
+      "GDB_883": { "anyClass": true, "cost": 2, "type": "MINION", "excludeSelf": false },
+      "GIL_116": { "mechanic": "SECRET", "type": "SPELL" },
+      "GIL_212": { "anyClass": true, "cost": 1, "type": "MINION", "excludeSelf": false },
+      "GIL_531": { "poolClasses": ["SHAMAN"], "type": "SPELL", "excludeSelf": false },
+      "GIL_543": { "race": "DEMON", "type": "MINION" },
       "GIL_571": {
         "source": "died",
         "anyClass": true,
@@ -978,18 +349,8 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "GIL_586": {
-        "anyClass": true,
-        "race": "ELEMENTAL",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "GIL_664": {
-        "anyClass": true,
-        "cost": 2,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "GIL_586": { "anyClass": true, "race": "ELEMENTAL", "type": "MINION", "excludeSelf": false },
+      "GIL_664": { "anyClass": true, "cost": 2, "type": "MINION", "excludeSelf": false },
       "GIL_677": {
         "anyClass": true,
         "rarity": "LEGENDARY",
@@ -999,87 +360,31 @@
       "GIL_696": {
         "source": "oppClass",
         "classOnly": true,
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "GIL_816": {
-        "anyClass": true,
-        "race": "DRAGON",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "GIL_819": {
-        "poolClasses": [
-          "SHAMAN"
-        ],
-        "type": "SPELL",
-        "excludeSelf": false
-      },
+      "GIL_816": { "anyClass": true, "race": "DRAGON", "type": "MINION", "excludeSelf": false },
+      "GIL_819": { "poolClasses": ["SHAMAN"], "type": "SPELL", "excludeSelf": false },
       "GIL_827": {
         "source": "oppClass",
         "classOnly": true,
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "GIL_836": {
-        "mechanic": "BATTLECRY",
-        "type": "MINION"
-      },
-      "GVG_003": {
-        "anyClass": true,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "GVG_042": {
-        "anyClass": true,
-        "race": "MURLOC",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "GVG_096": {
-        "anyClass": true,
-        "cost": 2,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "GVG_105": {
-        "anyClass": true,
-        "cost": 4,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "GIL_836": { "mechanic": "BATTLECRY", "type": "MINION" },
+      "GVG_003": { "anyClass": true, "type": "MINION", "excludeSelf": false },
+      "GVG_042": { "anyClass": true, "race": "MURLOC", "type": "MINION", "excludeSelf": false },
+      "GVG_096": { "anyClass": true, "cost": 2, "type": "MINION", "excludeSelf": false },
+      "GVG_105": { "anyClass": true, "cost": 4, "type": "MINION", "excludeSelf": false },
       "GVG_114": {
         "anyClass": true,
         "rarity": "LEGENDARY",
         "type": "MINION",
         "excludeSelf": false
       },
-      "GVG_117": {
-        "anyClass": true,
-        "race": "MECHANICAL",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "GVG_123": {
-        "anyClass": true,
-        "spellSchool": "FIRE",
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "ICC_027": {
-        "anyClass": true,
-        "race": "DRAGON",
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "GVG_117": { "anyClass": true, "race": "MECHANICAL", "type": "MINION", "excludeSelf": false },
+      "GVG_123": { "anyClass": true, "spellSchool": "FIRE", "type": "SPELL", "excludeSelf": false },
+      "ICC_027": { "anyClass": true, "race": "DRAGON", "type": "MINION", "excludeSelf": false },
       "ICC_098": {
         "source": "died",
         "anyClass": true,
@@ -1087,10 +392,7 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "ICC_213": {
-        "source": "died",
-        "type": "MINION"
-      },
+      "ICC_213": { "source": "died", "type": "MINION" },
       "ICC_405": {
         "anyClass": true,
         "rarity": "LEGENDARY",
@@ -1110,50 +412,28 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "JAIL_123": {
-        "minCost": 5,
-        "type": "SPELL"
-      },
+      "JAIL_123": { "minCost": 5, "type": "SPELL" },
       "JAIL_125": {
         "anyClass": true,
         "spellSchool": "FROST",
         "type": "SPELL",
         "excludeSelf": false
       },
-      "JAIL_200": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "JAIL_200": { "anyClass": true, "cost": 2, "type": "MINION", "excludeSelf": false },
       "JAIL_201": {
-        "poolClasses": [
-          "DRUID"
-        ],
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "poolClasses": ["DRUID"],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
       "JAIL_321": {
-        "poolClasses": [
-          "MAGE"
-        ],
+        "poolClasses": ["MAGE"],
         "type": "SPELL",
         "mechanic": "SECRET",
         "excludeSelf": false
       },
       "JAIL_328": {
-        "poolClasses": [
-          "PALADIN"
-        ],
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "poolClasses": ["PALADIN"],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
       "JAIL_407": {
@@ -1162,29 +442,10 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "JAIL_451": {
-        "cost": 5,
-        "type": "MINION"
-      },
-      "JAIL_460": {
-        "anyClass": true,
-        "types": [
-          "WEAPON"
-        ],
-        "excludeSelf": false
-      },
-      "JAIL_474": {
-        "anyClass": true,
-        "cost": 8,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "JAIL_706": {
-        "anyClass": true,
-        "cost": 4,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
+      "JAIL_451": { "cost": 5, "type": "MINION" },
+      "JAIL_460": { "anyClass": true, "types": ["WEAPON"], "excludeSelf": false },
+      "JAIL_474": { "anyClass": true, "cost": 8, "type": "MINION", "excludeSelf": false },
+      "JAIL_706": { "anyClass": true, "cost": 4, "type": "SPELL", "excludeSelf": false },
       "JAIL_732": {
         "anyClass": true,
         "cost": 1,
@@ -1192,36 +453,10 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "JAIL_734": {
-        "source": "deck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "JAIL_806": {
-        "anyClass": true,
-        "minCost": 5,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "JAIL_875": {
-        "poolClasses": [
-          "DRUID"
-        ],
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "JAIL_876": {
-        "anyClass": true,
-        "cost": 4,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "JAIL_734": { "source": "deck", "types": ["MINION", "SPELL", "WEAPON"] },
+      "JAIL_806": { "anyClass": true, "minCost": 5, "type": "SPELL", "excludeSelf": false },
+      "JAIL_875": { "poolClasses": ["DRUID"], "types": ["MINION", "SPELL", "WEAPON"] },
+      "JAIL_876": { "anyClass": true, "cost": 4, "type": "MINION", "excludeSelf": false },
       "JAIL_878": {
         "anyClass": true,
         "cost": 1,
@@ -1243,412 +478,110 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "JAIL_912": {
-        "anyClass": true,
-        "cost": 6,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "JAIL_987": {
-        "poolClasses": [
-          "SHAMAN"
-        ],
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "JAIL_EVENT_100": {
-        "type": "MINION"
-      },
-      "JAM_003": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "KAR_009": {
-        "poolClasses": [
-          "MAGE"
-        ],
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "KAR_057": {
-        "type": "SPELL"
-      },
-      "KAR_062": {
-        "race": "DRAGON",
-        "type": "MINION"
-      },
+      "JAIL_912": { "anyClass": true, "cost": 6, "type": "MINION", "excludeSelf": false },
+      "JAIL_987": { "poolClasses": ["SHAMAN"], "type": "MINION", "excludeSelf": false },
+      "JAIL_EVENT_100": { "type": "MINION" },
+      "JAM_003": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "KAR_009": { "poolClasses": ["MAGE"], "type": "SPELL", "excludeSelf": false },
+      "KAR_057": { "type": "SPELL" },
+      "KAR_062": { "race": "DRAGON", "type": "MINION" },
       "KAR_069": {
         "excludePlayerClass": true,
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "KAR_073": {
-        "anyClass": true,
-        "cost": 1,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "KAR_075": {
-        "anyClass": true,
-        "cost": 6,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "KAR_076": {
-        "anyClass": true,
-        "cost": 6,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "KAR_077": {
-        "anyClass": true,
-        "cost": 2,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "KAR_091": {
-        "anyClass": true,
-        "cost": 4,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "KAR_204": {
-        "source": "died",
-        "anyClass": true,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "LEG_CS3_028": {
-        "source": "deck",
-        "type": "SPELL"
-      },
-      "LOE_003": {
-        "type": "SPELL"
-      },
-      "LOE_006": {
-        "mechanic": "DEATHRATTLE",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "LOE_023": {
-        "cost": 1,
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "LOE_029": {
-        "cost": 3,
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "LOE_039": {
-        "race": "MECHANICAL",
-        "type": "MINION"
-      },
-      "LOE_047": {
-        "race": "BEAST",
-        "type": "MINION"
-      },
-      "LOE_050": {
-        "anyClass": true,
-        "cost": 1,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "KAR_073": { "anyClass": true, "cost": 1, "type": "MINION", "excludeSelf": false },
+      "KAR_075": { "anyClass": true, "cost": 6, "type": "MINION", "excludeSelf": false },
+      "KAR_076": { "anyClass": true, "cost": 6, "type": "MINION", "excludeSelf": false },
+      "KAR_077": { "anyClass": true, "cost": 2, "type": "MINION", "excludeSelf": false },
+      "KAR_091": { "anyClass": true, "cost": 4, "type": "MINION", "excludeSelf": false },
+      "KAR_204": { "source": "died", "anyClass": true, "type": "MINION", "excludeSelf": false },
+      "LEG_CS3_028": { "source": "deck", "type": "SPELL" },
+      "LOE_003": { "type": "SPELL" },
+      "LOE_006": { "mechanic": "DEATHRATTLE", "types": ["MINION", "SPELL", "WEAPON"] },
+      "LOE_023": { "cost": 1, "types": ["MINION", "SPELL", "WEAPON"] },
+      "LOE_029": { "cost": 3, "types": ["MINION", "SPELL", "WEAPON"] },
+      "LOE_039": { "race": "MECHANICAL", "type": "MINION" },
+      "LOE_047": { "race": "BEAST", "type": "MINION" },
+      "LOE_050": { "anyClass": true, "cost": 1, "type": "MINION", "excludeSelf": false },
       "LOE_115": {
         "branches": [
-          {
-            "label": "minion",
-            "filter": {
-              "type": "MINION"
-            }
-          },
-          {
-            "label": "spell",
-            "filter": {
-              "type": "SPELL"
-            }
-          }
+          { "label": "minion", "filter": { "type": "MINION" } },
+          { "label": "spell", "filter": { "type": "SPELL" } }
         ]
       },
-      "LOOT_103": {
-        "poolClasses": [
-          "MAGE"
-        ],
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "LOOT_106": {
-        "anyClass": true,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "LOOT_394": {
-        "anyClass": true,
-        "cost": 1,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "LOOT_506": {
-        "type": "SPELL"
-      },
-      "MAW_011": {
-        "source": "died",
-        "mechanic": "DEATHRATTLE",
-        "type": "MINION"
-      },
-      "MAW_018": {
-        "excludePlayerClass": true
-      },
-      "MEND_042": {
-        "anyClass": true,
-        "cost": 8,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "MEND_045": {
-        "anyClass": true,
-        "race": "DRAGON",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "MIS_006": {
-        "race": "UNDEAD",
-        "type": "MINION"
-      },
-      "MIS_104": {
-        "anyClass": true,
-        "race": "BEAST",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "MIS_314": {
-        "anyClass": true,
-        "cost": 1,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "MIS_705": {
-        "anyClass": true,
-        "mechanic": "TAUNT",
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "LOOT_103": { "poolClasses": ["MAGE"], "type": "SPELL", "excludeSelf": false },
+      "LOOT_106": { "anyClass": true, "type": "SPELL", "excludeSelf": false },
+      "LOOT_394": { "anyClass": true, "cost": 1, "type": "MINION", "excludeSelf": false },
+      "LOOT_506": { "type": "SPELL" },
+      "MAW_011": { "source": "died", "mechanic": "DEATHRATTLE", "type": "MINION" },
+      "MAW_018": { "excludePlayerClass": true },
+      "MEND_042": { "anyClass": true, "cost": 8, "type": "MINION", "excludeSelf": false },
+      "MEND_045": { "anyClass": true, "race": "DRAGON", "type": "MINION", "excludeSelf": false },
+      "MIS_006": { "race": "UNDEAD", "type": "MINION" },
+      "MIS_104": { "anyClass": true, "race": "BEAST", "type": "MINION", "excludeSelf": false },
+      "MIS_314": { "anyClass": true, "cost": 1, "type": "MINION", "excludeSelf": false },
+      "MIS_705": { "anyClass": true, "mechanic": "TAUNT", "type": "MINION", "excludeSelf": false },
       "MIS_708": {
         "excludePlayerClass": true,
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "NX2_003": {
-        "race": "ELEMENTAL",
-        "type": "MINION"
-      },
-      "NX2_015": {
-        "source": "deck",
-        "race": "BEAST",
-        "type": "MINION"
-      },
+      "NX2_003": { "race": "ELEMENTAL", "type": "MINION" },
+      "NX2_015": { "source": "deck", "race": "BEAST", "type": "MINION" },
       "NX2_025": {
         "anyClass": true,
         "mechanic": "OUTCAST",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "NX2_029": {
-        "mechanic": "TAUNT",
-        "type": "MINION"
-      },
-      "NX2_044": {
-        "cost": 1,
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "OG_045": {
-        "anyClass": true,
-        "race": "BEAST",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "OG_072": {
-        "mechanic": "DEATHRATTLE",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "OG_090": {
-        "poolClasses": [
-          "MAGE"
-        ],
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "OG_207": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "OG_311": {
-        "poolClasses": [
-          "PALADIN"
-        ],
-        "type": "MINION"
-      },
+      "NX2_029": { "mechanic": "TAUNT", "type": "MINION" },
+      "NX2_044": { "cost": 1, "types": ["MINION", "SPELL", "WEAPON"] },
+      "OG_045": { "anyClass": true, "race": "BEAST", "type": "MINION", "excludeSelf": false },
+      "OG_072": { "mechanic": "DEATHRATTLE", "types": ["MINION", "SPELL", "WEAPON"] },
+      "OG_090": { "poolClasses": ["MAGE"], "type": "SPELL", "excludeSelf": false },
+      "OG_207": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "OG_311": { "poolClasses": ["PALADIN"], "type": "MINION" },
       "OG_330": {
         "source": "oppClass",
         "classOnly": true,
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "ONY_022": {
-        "spellSchool": "HOLY",
-        "type": "SPELL"
-      },
-      "ONY_029": {
-        "race": "DRAGON",
-        "type": "MINION"
-      },
-      "ONY_030": {
-        "anyClass": true,
-        "cost": 1,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "ONY_032": {
-        "excludePlayerClass": true,
-        "type": "SPELL"
-      },
-      "REV_000": {
-        "type": "SPELL"
-      },
-      "REV_002": {
-        "rarity": "LEGENDARY",
-        "type": "MINION"
-      },
-      "REV_006": {
-        "types": [
-          "WEAPON"
-        ]
-      },
-      "REV_308": {
-        "anyClass": true,
-        "cost": 2,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "REV_313": {
-        "type": "SPELL"
-      },
-      "REV_945": {
-        "excludePlayerClass": true,
-        "mechanic": "SECRET",
-        "type": "SPELL"
-      },
-      "REV_947": {
-        "poolClasses": [
-          "PALADIN"
-        ],
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
+      "ONY_022": { "spellSchool": "HOLY", "type": "SPELL" },
+      "ONY_029": { "race": "DRAGON", "type": "MINION" },
+      "ONY_030": { "anyClass": true, "cost": 1, "type": "MINION", "excludeSelf": false },
+      "ONY_032": { "excludePlayerClass": true, "type": "SPELL" },
+      "REV_000": { "type": "SPELL" },
+      "REV_002": { "rarity": "LEGENDARY", "type": "MINION" },
+      "REV_006": { "types": ["WEAPON"] },
+      "REV_308": { "anyClass": true, "cost": 2, "type": "MINION", "excludeSelf": false },
+      "REV_313": { "type": "SPELL" },
+      "REV_945": { "excludePlayerClass": true, "mechanic": "SECRET", "type": "SPELL" },
+      "REV_947": { "poolClasses": ["PALADIN"], "types": ["MINION", "SPELL", "WEAPON"] },
       "RLK_210": {
         "anyClass": true,
         "mechanic": "OUTCAST",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "RLK_221": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "RLK_546": {
-        "maxCost": 3,
-        "type": "SPELL"
-      },
-      "RLK_547": {
-        "anyClass": true,
-        "type": "SPELL"
-      },
-      "RLK_817": {
-        "source": "deck",
-        "type": "SPELL"
-      },
-      "RLK_834": {
-        "type": "SPELL"
-      },
+      "RLK_221": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "RLK_546": { "maxCost": 3, "type": "SPELL" },
+      "RLK_547": { "anyClass": true, "type": "SPELL" },
+      "RLK_817": { "source": "deck", "type": "SPELL" },
+      "RLK_834": { "type": "SPELL" },
       "RLK_914": {
         "anyClass": true,
         "spellSchool": "SHADOW",
         "type": "SPELL",
         "excludeSelf": false
       },
-      "RLK_917": {
-        "race": "DRAGON",
-        "type": "MINION"
-      },
-      "SCH_158": {
-        "race": "DEMON",
-        "type": "MINION"
-      },
-      "SCH_160": {
-        "classOnly": true,
-        "cost": 1,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "SCH_230": {
-        "classOnly": true,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "SCH_233": {
-        "race": "DRAGON",
-        "type": "MINION"
-      },
-      "SCH_237": {
-        "mechanic": "RUSH",
-        "type": "MINION"
-      },
+      "RLK_917": { "race": "DRAGON", "type": "MINION" },
+      "SCH_158": { "race": "DEMON", "type": "MINION" },
+      "SCH_160": { "classOnly": true, "cost": 1, "type": "SPELL", "excludeSelf": false },
+      "SCH_230": { "classOnly": true, "type": "SPELL", "excludeSelf": false },
+      "SCH_233": { "race": "DRAGON", "type": "MINION" },
+      "SCH_237": { "mechanic": "RUSH", "type": "MINION" },
       "SCH_244": {
         "anyClass": true,
         "cost": 3,
@@ -1656,122 +589,38 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "SCH_245": {
-        "type": "SPELL"
-      },
-      "SCH_247": {
-        "anyClass": true,
-        "cost": 1,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "SCH_270": {
-        "mechanic": "SPELLPOWER",
-        "type": "MINION"
-      },
-      "SCH_300": {
-        "mechanic": "DEATHRATTLE",
-        "type": "MINION"
-      },
-      "SCH_333": {
-        "type": "SPELL"
-      },
-      "SCH_350": {
-        "poolClasses": [
-          "MAGE"
-        ],
-        "type": "SPELL"
-      },
-      "SCH_351": {
-        "anyClass": true,
-        "cost": 5,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "SCH_507": {
-        "minCost": 1,
-        "type": "SPELL"
-      },
-      "SCH_525": {
-        "anyClass": true,
-        "mechanic": "TAUNT",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "SCH_537": {
-        "anyClass": true,
-        "maxCost": 3,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "SCH_711": {
-        "anyClass": true,
-        "cost": 7,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "SW_006": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "SW_035": {
-        "cost": 1,
-        "type": "MINION"
-      },
+      "SCH_245": { "type": "SPELL" },
+      "SCH_247": { "anyClass": true, "cost": 1, "type": "MINION", "excludeSelf": false },
+      "SCH_270": { "mechanic": "SPELLPOWER", "type": "MINION" },
+      "SCH_300": { "mechanic": "DEATHRATTLE", "type": "MINION" },
+      "SCH_333": { "type": "SPELL" },
+      "SCH_350": { "poolClasses": ["MAGE"], "type": "SPELL" },
+      "SCH_351": { "anyClass": true, "cost": 5, "type": "MINION", "excludeSelf": false },
+      "SCH_507": { "minCost": 1, "type": "SPELL" },
+      "SCH_525": { "anyClass": true, "mechanic": "TAUNT", "type": "MINION", "excludeSelf": false },
+      "SCH_537": { "anyClass": true, "maxCost": 3, "type": "SPELL", "excludeSelf": false },
+      "SCH_711": { "anyClass": true, "cost": 7, "type": "MINION", "excludeSelf": false },
+      "SW_006": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "SW_035": { "cost": 1, "type": "MINION" },
       "SW_049": {
         "any": [
-          {
-            "mechanic": "SECRET",
-            "type": "SPELL"
-          },
-          {
-            "types": [
-              "WEAPON"
-            ]
-          },
-          {
-            "mechanic": "DIVINE_SHIELD",
-            "type": "MINION"
-          }
+          { "mechanic": "SECRET", "type": "SPELL" },
+          { "types": ["WEAPON"] },
+          { "mechanic": "DIVINE_SHIELD", "type": "MINION" }
         ]
       },
-      "SW_059": {
-        "race": "MECHANICAL",
-        "type": "MINION"
-      },
-      "SW_400": {
-        "type": "SPELL"
-      },
-      "SW_433": {
-        "source": "deck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "SW_440": {
-        "mechanic": "DEATHRATTLE",
-        "type": "MINION"
-      },
+      "SW_059": { "race": "MECHANICAL", "type": "MINION" },
+      "SW_400": { "type": "SPELL" },
+      "SW_433": { "source": "deck", "types": ["MINION", "SPELL", "WEAPON"] },
+      "SW_440": { "mechanic": "DEATHRATTLE", "type": "MINION" },
       "TID_931": {
         "excludePlayerClass": true,
         "minCost": 5,
         "type": "SPELL",
         "excludeSelf": false
       },
-      "TIME_000": {
-        "anyClass": true,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "TIME_002": {
-        "classOnly": true,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
+      "TIME_000": { "anyClass": true, "type": "MINION", "excludeSelf": false },
+      "TIME_002": { "classOnly": true, "type": "SPELL", "excludeSelf": false },
       "TIME_018": {
         "anyClass": true,
         "spellSchool": "HOLY",
@@ -1790,12 +639,7 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "TIME_102": {
-        "anyClass": true,
-        "cost": 8,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "TIME_102": { "anyClass": true, "cost": 8, "type": "MINION", "excludeSelf": false },
       "TIME_436": {
         "anyClass": true,
         "minCost": 5,
@@ -1803,9 +647,7 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "TIME_448": {
-        "type": "MINION"
-      },
+      "TIME_448": { "type": "MINION" },
       "TIME_602": {
         "anyClass": true,
         "cost": 3,
@@ -1813,189 +655,44 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "TIME_612": {
-        "type": "SPELL"
-      },
+      "TIME_612": { "type": "SPELL" },
       "TIME_613": {
         "anyClass": true,
         "rarity": "LEGENDARY",
         "type": "MINION",
         "excludeSelf": false
       },
-      "TIME_701": {
-        "source": "deck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "TIME_712": {
-        "anyClass": true,
-        "cost": 8,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "TIME_730": {
-        "race": "BEAST",
-        "type": "MINION"
-      },
-      "TIME_870": {
-        "source": "deck",
-        "anyClass": true,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "TIME_EVENT_997": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "TIME_EVENT_999": {
-        "anyClass": true,
-        "type": "SPELL"
-      },
-      "TLC_334": {
-        "anyClass": true,
-        "minCost": 8,
-        "type": "SPELL"
-      },
-      "TLC_434": {
-        "race": "UNDEAD",
-        "type": "MINION"
-      },
-      "TLC_442": {
-        "race": "MURLOC",
-        "type": "MINION"
-      },
-      "TLC_460": {
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "TLC_467": {
-        "anyClass": true,
-        "spellSchool": "FEL",
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "TLC_477": {
-        "anyClass": true,
-        "cost": 4,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "TLC_514": {
-        "rarity": "LEGENDARY",
-        "type": "MINION"
-      },
-      "TLC_515": {
-        "source": "deck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "TLC_516": {
-        "excludePlayerClass": true,
-        "types": [
-          "WEAPON"
-        ],
-        "excludeSelf": false
-      },
-      "TLC_815": {
-        "anyClass": true,
-        "cost": 4,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "TLC_900": {
-        "spellSchool": "FEL",
-        "type": "SPELL"
-      },
-      "TOY_006": {
-        "cost": 2,
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "TOY_037": {
-        "mechanic": "SECRET",
-        "type": "SPELL"
-      },
-      "TOY_046": {
-        "cost": 4,
-        "type": "MINION"
-      },
-      "TOY_054": {
-        "source": "deck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "TOY_372": {
-        "anyClass": true,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "TOY_514": {
-        "excludePlayerClass": true,
-        "type": "SPELL"
-      },
-      "TOY_519": {
-        "anyClass": true,
-        "cost": 4,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "TOY_520": {
-        "anyClass": true,
-        "mechanic": "SECRET",
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "TOY_652": {
-        "race": "DEMON",
-        "type": "MINION"
-      },
-      "TOY_808": {
-        "anyClass": true,
-        "cost": 6,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "TOY_851": {
-        "source": "deck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "TRL_058": {
-        "type": "SPELL"
-      },
-      "TRL_096": {
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "TRL_156": {
-        "excludePlayerClass": true,
-        "types": [
-          "WEAPON"
-        ]
-      },
+      "TIME_701": { "source": "deck", "types": ["MINION", "SPELL", "WEAPON"] },
+      "TIME_712": { "anyClass": true, "cost": 8, "type": "MINION", "excludeSelf": false },
+      "TIME_730": { "race": "BEAST", "type": "MINION" },
+      "TIME_870": { "source": "deck", "anyClass": true, "type": "MINION", "excludeSelf": false },
+      "TIME_EVENT_997": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "TIME_EVENT_999": { "anyClass": true, "type": "SPELL" },
+      "TLC_334": { "anyClass": true, "minCost": 8, "type": "SPELL" },
+      "TLC_434": { "race": "UNDEAD", "type": "MINION" },
+      "TLC_442": { "race": "MURLOC", "type": "MINION" },
+      "TLC_460": { "types": ["MINION", "SPELL", "WEAPON"] },
+      "TLC_467": { "anyClass": true, "spellSchool": "FEL", "type": "SPELL", "excludeSelf": false },
+      "TLC_477": { "anyClass": true, "cost": 4, "type": "MINION", "excludeSelf": false },
+      "TLC_514": { "rarity": "LEGENDARY", "type": "MINION" },
+      "TLC_515": { "source": "deck", "types": ["MINION", "SPELL", "WEAPON"] },
+      "TLC_516": { "excludePlayerClass": true, "types": ["WEAPON"], "excludeSelf": false },
+      "TLC_815": { "anyClass": true, "cost": 4, "type": "MINION", "excludeSelf": false },
+      "TLC_900": { "spellSchool": "FEL", "type": "SPELL" },
+      "TOY_006": { "cost": 2, "types": ["MINION", "SPELL", "WEAPON"] },
+      "TOY_037": { "mechanic": "SECRET", "type": "SPELL" },
+      "TOY_046": { "cost": 4, "type": "MINION" },
+      "TOY_054": { "source": "deck", "types": ["MINION", "SPELL", "WEAPON"] },
+      "TOY_372": { "anyClass": true, "type": "SPELL", "excludeSelf": false },
+      "TOY_514": { "excludePlayerClass": true, "type": "SPELL" },
+      "TOY_519": { "anyClass": true, "cost": 4, "type": "MINION", "excludeSelf": false },
+      "TOY_520": { "anyClass": true, "mechanic": "SECRET", "type": "SPELL", "excludeSelf": false },
+      "TOY_652": { "race": "DEMON", "type": "MINION" },
+      "TOY_808": { "anyClass": true, "cost": 6, "type": "MINION", "excludeSelf": false },
+      "TOY_851": { "source": "deck", "types": ["MINION", "SPELL", "WEAPON"] },
+      "TRL_058": { "type": "SPELL" },
+      "TRL_096": { "types": ["MINION", "SPELL", "WEAPON"] },
+      "TRL_156": { "excludePlayerClass": true, "types": ["WEAPON"] },
       "TRL_255": {
         "source": "hand",
         "anyClass": true,
@@ -2003,40 +700,14 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "TRL_305": {
-        "cost": 6,
-        "type": "MINION"
-      },
-      "TRL_317": {
-        "poolClasses": [
-          "MAGE"
-        ],
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "TRL_339": {
-        "source": "deck",
-        "type": "MINION"
-      },
-      "TRL_349": {
-        "type": "SPELL"
-      },
-      "TRL_362": {
-        "anyClass": true,
-        "race": "DRAGON",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "TRL_523": {
-        "type": "SPELL"
-      },
-      "TSC_052": {
-        "maxCost": 3,
-        "type": "SPELL"
-      },
-      "TSC_643": {
-        "type": "SPELL"
-      },
+      "TRL_305": { "cost": 6, "type": "MINION" },
+      "TRL_317": { "poolClasses": ["MAGE"], "type": "SPELL", "excludeSelf": false },
+      "TRL_339": { "source": "deck", "type": "MINION" },
+      "TRL_349": { "type": "SPELL" },
+      "TRL_362": { "anyClass": true, "race": "DRAGON", "type": "MINION", "excludeSelf": false },
+      "TRL_523": { "type": "SPELL" },
+      "TSC_052": { "maxCost": 3, "type": "SPELL" },
+      "TSC_643": { "type": "SPELL" },
       "TSC_645": {
         "anyClass": true,
         "maxCost": 3,
@@ -2046,56 +717,18 @@
       },
       "TSC_772": {
         "any": [
-          {
-            "spellSchool": "FIRE",
-            "type": "SPELL"
-          },
-          {
-            "spellSchool": "FROST",
-            "type": "SPELL"
-          },
-          {
-            "spellSchool": "NATURE",
-            "type": "SPELL"
-          }
+          { "spellSchool": "FIRE", "type": "SPELL" },
+          { "spellSchool": "FROST", "type": "SPELL" },
+          { "spellSchool": "NATURE", "type": "SPELL" }
         ]
       },
-      "TTN_039": {
-        "anyClass": true,
-        "spellSchool": "HOLY",
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "TTN_076": {
-        "type": "SPELL"
-      },
-      "TTN_477": {
-        "anyClass": true,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "TTN_487": {
-        "source": "deck",
-        "type": "MINION"
-      },
-      "TTN_700": {
-        "anyClass": true,
-        "cost": 8,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "TTN_714": {
-        "anyClass": true,
-        "types": [
-          "WEAPON"
-        ]
-      },
-      "TTN_715": {
-        "anyClass": true,
-        "race": "DRAGON",
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "TTN_039": { "anyClass": true, "spellSchool": "HOLY", "type": "SPELL", "excludeSelf": false },
+      "TTN_076": { "type": "SPELL" },
+      "TTN_477": { "anyClass": true, "type": "SPELL", "excludeSelf": false },
+      "TTN_487": { "source": "deck", "type": "MINION" },
+      "TTN_700": { "anyClass": true, "cost": 8, "type": "MINION", "excludeSelf": false },
+      "TTN_714": { "anyClass": true, "types": ["WEAPON"] },
+      "TTN_715": { "anyClass": true, "race": "DRAGON", "type": "MINION", "excludeSelf": false },
       "TTN_716": {
         "anyClass": true,
         "mechanic": "MAGNETIC",
@@ -2103,457 +736,128 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "TTN_728": {
-        "source": "deck",
-        "race": "MECHANICAL",
-        "type": "MINION"
-      },
-      "TTN_735": {
-        "source": "deck",
-        "type": "SPELL"
-      },
-      "TTN_845": {
-        "maxCost": 3,
-        "type": "SPELL"
-      },
-      "TTN_925": {
-        "excludePlayerClass": true,
-        "maxCost": 3,
-        "type": "SPELL"
-      },
-      "ULD_167": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "ULD_186": {
-        "anyClass": true,
-        "mechanic": "REBORN",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "ULD_188": {
-        "cost": 4,
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "ULD_195": {
-        "mechanic": "TAUNT",
-        "type": "MINION"
-      },
+      "TTN_728": { "source": "deck", "race": "MECHANICAL", "type": "MINION" },
+      "TTN_735": { "source": "deck", "type": "SPELL" },
+      "TTN_845": { "maxCost": 3, "type": "SPELL" },
+      "TTN_925": { "excludePlayerClass": true, "maxCost": 3, "type": "SPELL" },
+      "ULD_167": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "ULD_186": { "anyClass": true, "mechanic": "REBORN", "type": "MINION", "excludeSelf": false },
+      "ULD_188": { "cost": 4, "types": ["MINION", "SPELL", "WEAPON"] },
+      "ULD_195": { "mechanic": "TAUNT", "type": "MINION" },
       "ULD_231": {
         "anyClass": true,
         "mechanic": "COMBO",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "ULD_236": {
-        "source": "deck",
-        "type": "SPELL"
-      },
-      "ULD_268": {
-        "source": "died",
-        "anyClass": true,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "ULD_282": {
-        "anyClass": true,
-        "cost": 1,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "ULD_309": {
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "ULD_327": {
-        "excludePlayerClass": true,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "ULD_328": {
-        "excludePlayerClass": true,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "ULD_329": {
-        "poolClasses": [
-          "MAGE"
-        ],
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "ULD_727": {
-        "source": "died",
-        "type": "MINION"
-      },
-      "UNG_072": {
-        "mechanic": "TAUNT",
-        "type": "MINION"
-      },
-      "UNG_088": {
-        "type": "SPELL"
-      },
-      "UNG_816": {
-        "race": "ELEMENTAL",
-        "type": "MINION"
-      },
-      "UNG_835": {
-        "type": "SPELL"
-      },
-      "UNG_846": {
-        "poolClasses": [
-          "MAGE"
-        ],
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "UNG_854": {
-        "minCost": 8,
-        "type": "MINION"
-      },
+      "ULD_236": { "source": "deck", "type": "SPELL" },
+      "ULD_268": { "source": "died", "anyClass": true, "type": "MINION", "excludeSelf": false },
+      "ULD_282": { "anyClass": true, "cost": 1, "type": "MINION", "excludeSelf": false },
+      "ULD_309": { "types": ["MINION", "SPELL", "WEAPON"] },
+      "ULD_327": { "excludePlayerClass": true, "type": "MINION", "excludeSelf": false },
+      "ULD_328": { "excludePlayerClass": true, "type": "SPELL", "excludeSelf": false },
+      "ULD_329": { "poolClasses": ["MAGE"], "type": "MINION", "excludeSelf": false },
+      "ULD_727": { "source": "died", "type": "MINION" },
+      "UNG_072": { "mechanic": "TAUNT", "type": "MINION" },
+      "UNG_088": { "type": "SPELL" },
+      "UNG_816": { "race": "ELEMENTAL", "type": "MINION" },
+      "UNG_835": { "type": "SPELL" },
+      "UNG_846": { "poolClasses": ["MAGE"], "type": "SPELL", "excludeSelf": false },
+      "UNG_854": { "minCost": 8, "type": "MINION" },
       "UNG_856": {
         "source": "oppClass",
         "classOnly": true,
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
+        "types": ["MINION", "SPELL", "WEAPON"]
       },
-      "UNG_912": {
-        "anyClass": true,
-        "race": "BEAST",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "UNG_916": {
-        "anyClass": true,
-        "race": "BEAST",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "UNG_922": {
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "UNG_937": {
-        "race": "MURLOC",
-        "type": "MINION"
-      },
-      "UNG_941": {
-        "type": "SPELL"
-      },
-      "UNG_963": {
-        "poolClasses": [
-          "PRIEST"
-        ],
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "VAC_301": {
-        "anyClass": true,
-        "cost": 5,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "VAC_335": {
-        "excludePlayerClass": true,
-        "cost": 1,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "VAC_408": {
-        "source": "deck",
-        "type": "MINION"
-      },
-      "VAC_424": {
-        "anyClass": true,
-        "cost": 2,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "VAC_430": {
-        "race": "PIRATE",
-        "type": "MINION"
-      },
-      "VAC_438": {
-        "anyClass": true,
-        "types": [
-          "LOCATION"
-        ]
-      },
-      "VAC_506": {
-        "anyClass": true,
-        "types": [
-          "LOCATION"
-        ],
-        "excludeSelf": false
-      },
-      "VAC_517": {
-        "mechanic": "TAUNT",
-        "type": "MINION"
-      },
-      "VAC_522": {
-        "maxCost": 3,
-        "type": "SPELL"
-      },
-      "WC_803": {
-        "source": "deck",
-        "type": "SPELL"
-      },
-      "WON_021": {
-        "anyClass": true,
-        "race": "BEAST",
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "UNG_912": { "anyClass": true, "race": "BEAST", "type": "MINION", "excludeSelf": false },
+      "UNG_916": { "anyClass": true, "race": "BEAST", "type": "MINION", "excludeSelf": false },
+      "UNG_922": { "types": ["MINION", "SPELL", "WEAPON"] },
+      "UNG_937": { "race": "MURLOC", "type": "MINION" },
+      "UNG_941": { "type": "SPELL" },
+      "UNG_963": { "poolClasses": ["PRIEST"], "type": "SPELL", "excludeSelf": false },
+      "VAC_301": { "anyClass": true, "cost": 5, "type": "MINION", "excludeSelf": false },
+      "VAC_335": { "excludePlayerClass": true, "cost": 1, "type": "SPELL", "excludeSelf": false },
+      "VAC_408": { "source": "deck", "type": "MINION" },
+      "VAC_424": { "anyClass": true, "cost": 2, "type": "MINION", "excludeSelf": false },
+      "VAC_430": { "race": "PIRATE", "type": "MINION" },
+      "VAC_438": { "anyClass": true, "types": ["LOCATION"] },
+      "VAC_506": { "anyClass": true, "types": ["LOCATION"], "excludeSelf": false },
+      "VAC_517": { "mechanic": "TAUNT", "type": "MINION" },
+      "VAC_522": { "maxCost": 3, "type": "SPELL" },
+      "WC_803": { "source": "deck", "type": "SPELL" },
+      "WON_021": { "anyClass": true, "race": "BEAST", "type": "MINION", "excludeSelf": false },
       "WON_023": {
-        "poolClasses": [
-          "HUNTER"
-        ],
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "poolClasses": ["HUNTER"],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "WON_033": {
-        "anyClass": true,
-        "spellSchool": "FIRE",
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "WON_037": {
-        "poolClasses": [
-          "MAGE"
-        ],
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "WON_045": {
-        "type": "SPELL"
-      },
-      "WON_056": {
-        "mechanic": "DEATHRATTLE",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "WON_057": {
-        "source": "died",
-        "anyClass": true,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "WON_033": { "anyClass": true, "spellSchool": "FIRE", "type": "SPELL", "excludeSelf": false },
+      "WON_037": { "poolClasses": ["MAGE"], "type": "SPELL", "excludeSelf": false },
+      "WON_045": { "type": "SPELL" },
+      "WON_056": { "mechanic": "DEATHRATTLE", "types": ["MINION", "SPELL", "WEAPON"] },
+      "WON_057": { "source": "died", "anyClass": true, "type": "MINION", "excludeSelf": false },
       "WON_063": {
         "anyClass": true,
         "rarity": "LEGENDARY",
         "type": "MINION",
         "excludeSelf": false
       },
-      "WON_066": {
-        "race": "DRAGON",
-        "type": "MINION"
-      },
-      "WON_071": {
-        "source": "oppClass",
-        "classOnly": true,
-        "excludeSelf": false
-      },
-      "WON_096": {
-        "cost": 1,
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "WON_116": {
-        "mechanic": "TAUNT",
-        "type": "MINION"
-      },
+      "WON_066": { "race": "DRAGON", "type": "MINION" },
+      "WON_071": { "source": "oppClass", "classOnly": true, "excludeSelf": false },
+      "WON_096": { "cost": 1, "types": ["MINION", "SPELL", "WEAPON"] },
+      "WON_116": { "mechanic": "TAUNT", "type": "MINION" },
       "WON_130": {
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
-        "poolClasses": [
-          "MAGE",
-          "PRIEST",
-          "WARLOCK"
-        ]
+        "types": ["MINION", "SPELL", "WEAPON"],
+        "poolClasses": ["MAGE", "PRIEST", "WARLOCK"]
       },
-      "WON_143": {
-        "anyClass": true,
-        "cost": 1,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "WON_309": {
-        "anyClass": true,
-        "cost": 2,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "WON_143": { "anyClass": true, "cost": 1, "type": "MINION", "excludeSelf": false },
+      "WON_309": { "anyClass": true, "cost": 2, "type": "MINION", "excludeSelf": false },
       "WON_317": {
         "source": "oppClass",
         "classOnly": true,
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "WON_323": {
-        "anyClass": true,
-        "race": "DEMON",
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "WON_323": { "anyClass": true, "race": "DEMON", "type": "MINION", "excludeSelf": false },
       "WON_331": {
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
-        "poolClasses": [
-          "HUNTER",
-          "PALADIN",
-          "WARRIOR"
-        ]
+        "types": ["MINION", "SPELL", "WEAPON"],
+        "poolClasses": ["HUNTER", "PALADIN", "WARRIOR"]
       },
       "WON_332": {
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
-        "poolClasses": [
-          "DRUID",
-          "ROGUE",
-          "SHAMAN"
-        ]
+        "types": ["MINION", "SPELL", "WEAPON"],
+        "poolClasses": ["DRUID", "ROGUE", "SHAMAN"]
       },
-      "WON_333": {
-        "poolClasses": [
-          "PALADIN"
-        ],
-        "type": "MINION"
-      },
-      "WON_337": {
-        "anyClass": true,
-        "cost": 4,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "WON_344": {
-        "anyClass": true,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "WON_350": {
-        "mechanic": "TAUNT",
-        "type": "MINION"
-      },
-      "WORK_001": {
-        "maxCost": 5,
-        "type": "MINION"
-      },
-      "WORK_010": {
-        "anyClass": true,
-        "cost": 8,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "WORK_070": {
-        "source": "deck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "WW_080": {
-        "type": "SPELL"
-      },
-      "WW_333": {
-        "anyClass": true,
-        "race": "MURLOC",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "WW_358": {
-        "race": "UNDEAD",
-        "type": "MINION"
-      },
+      "WON_333": { "poolClasses": ["PALADIN"], "type": "MINION" },
+      "WON_337": { "anyClass": true, "cost": 4, "type": "MINION", "excludeSelf": false },
+      "WON_344": { "anyClass": true, "type": "SPELL", "excludeSelf": false },
+      "WON_350": { "mechanic": "TAUNT", "type": "MINION" },
+      "WORK_001": { "maxCost": 5, "type": "MINION" },
+      "WORK_010": { "anyClass": true, "cost": 8, "type": "MINION", "excludeSelf": false },
+      "WORK_070": { "source": "deck", "types": ["MINION", "SPELL", "WEAPON"] },
+      "WW_080": { "type": "SPELL" },
+      "WW_333": { "anyClass": true, "race": "MURLOC", "type": "MINION", "excludeSelf": false },
+      "WW_358": { "race": "UNDEAD", "type": "MINION" },
       "WW_379": {
         "anyClass": true,
         "mechanic": "QUICKDRAW",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "WW_384": {
-        "source": "deck",
-        "type": "SPELL"
-      },
-      "WW_404": {
-        "race": "NAGA",
-        "type": "MINION"
-      },
+      "WW_384": { "source": "deck", "type": "SPELL" },
+      "WW_404": { "race": "NAGA", "type": "MINION" },
       "WW_411": {
         "excludePlayerClass": true,
         "mechanic": "QUICKDRAW",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
+        "types": ["MINION", "SPELL", "WEAPON"]
       },
-      "WW_427": {
-        "anyClass": true,
-        "cost": 10,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "WW_427": { "anyClass": true, "cost": 10, "type": "MINION", "excludeSelf": false },
       "WW_432": {
-        "poolClasses": [
-          "MAGE"
-        ],
+        "poolClasses": ["MAGE"],
         "type": "SPELL",
         "mechanic": "SECRET",
         "excludeSelf": false
       },
-      "WW_433": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
+      "WW_433": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
       "WW_812": {
         "anyClass": true,
         "maxCost": 3,
@@ -2561,102 +865,33 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "WW_818": {
-        "cost": 2,
-        "type": "MINION"
-      },
-      "YOD_004": {
-        "anyClass": true,
-        "race": "MECHANICAL",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "YOD_013": {
-        "source": "deck",
-        "type": "SPELL"
-      },
-      "YOD_015": {
-        "cost": 2,
-        "type": "MINION"
-      },
-      "YOD_018": {
-        "mechanic": "BATTLECRY",
-        "type": "MINION"
-      },
-      "YOD_025": {
-        "poolClasses": [
-          "WARLOCK"
-        ],
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "YOG_410": {
-        "excludePlayerClass": true,
-        "race": "MECHANICAL",
-        "type": "MINION"
-      },
-      "YOG_507": {
-        "type": "SPELL"
-      },
-      "YOG_511": {
-        "types": [
-          "WEAPON"
-        ]
-      },
-      "YOG_514": {
-        "anyClass": true,
-        "cost": 1,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "YOG_516": {
-        "anyClass": true,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
+      "WW_818": { "cost": 2, "type": "MINION" },
+      "YOD_004": { "anyClass": true, "race": "MECHANICAL", "type": "MINION", "excludeSelf": false },
+      "YOD_013": { "source": "deck", "type": "SPELL" },
+      "YOD_015": { "cost": 2, "type": "MINION" },
+      "YOD_018": { "mechanic": "BATTLECRY", "type": "MINION" },
+      "YOD_025": { "poolClasses": ["WARLOCK"], "types": ["MINION", "SPELL", "WEAPON"] },
+      "YOG_410": { "excludePlayerClass": true, "race": "MECHANICAL", "type": "MINION" },
+      "YOG_507": { "type": "SPELL" },
+      "YOG_511": { "types": ["WEAPON"] },
+      "YOG_514": { "anyClass": true, "cost": 1, "type": "SPELL", "excludeSelf": false },
+      "YOG_516": { "anyClass": true, "type": "SPELL", "excludeSelf": false },
       "YOG_520": {
-        "poolClasses": [
-          "PRIEST"
-        ],
+        "poolClasses": ["PRIEST"],
         "type": "SPELL",
         "spellSchool": "SHADOW",
         "excludeSelf": false
       },
-      "YOP_001": {
-        "mechanic": "OUTCAST",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ]
-      },
-      "YOP_028": {
-        "anyClass": true,
-        "race": "BEAST",
-        "type": "MINION",
-        "excludeSelf": false
-      }
+      "YOP_001": { "mechanic": "OUTCAST", "types": ["MINION", "SPELL", "WEAPON"] },
+      "YOP_028": { "anyClass": true, "race": "BEAST", "type": "MINION", "excludeSelf": false }
     }
   },
   "manual": {
     "src": "HSJSON enUS cards.json",
     "verified": "2026-09-09",
     "rules": {
-      "AV_207": {
-        "source": "died",
-        "anyClass": true,
-        "mechanic": "DEATHRATTLE",
-        "type": "MINION"
-      },
-      "BAR_334": {
-        "source": "died",
-        "anyClass": true,
-        "mechanic": "FRENZY",
-        "type": "MINION"
-      },
+      "AV_207": { "source": "died", "anyClass": true, "mechanic": "DEATHRATTLE", "type": "MINION" },
+      "BAR_334": { "source": "died", "anyClass": true, "mechanic": "FRENZY", "type": "MINION" },
       "DED_008": {
         "source": "died",
         "anyClass": true,
@@ -2664,18 +899,8 @@
         "mechanic": "DEATHRATTLE",
         "type": "MINION"
       },
-      "DMF_002": {
-        "source": "died",
-        "anyClass": true,
-        "hasRace": true,
-        "type": "MINION"
-      },
-      "DAL_721": {
-        "source": "died",
-        "anyClass": true,
-        "race": "UNDEAD",
-        "type": "MINION"
-      },
+      "DMF_002": { "source": "died", "anyClass": true, "hasRace": true, "type": "MINION" },
+      "DAL_721": { "source": "died", "anyClass": true, "race": "UNDEAD", "type": "MINION" },
       "DED_512": {
         "source": "died",
         "anyClass": true,
@@ -2688,12 +913,7 @@
         "mechanic": "DEATHRATTLE",
         "type": "MINION"
       },
-      "EDR_238": {
-        "source": "died",
-        "anyClass": true,
-        "minCost": 8,
-        "type": "MINION"
-      },
+      "EDR_238": { "source": "died", "anyClass": true, "minCost": 8, "type": "MINION" },
       "EDR_491": {
         "source": "died",
         "anyClass": true,
@@ -2728,36 +948,16 @@
         "mechanic": "DEATHRATTLE",
         "type": "MINION"
       },
-      "EX1_190": {
-        "source": "died",
-        "anyClass": true,
-        "diedThisTurn": true,
-        "type": "MINION"
-      },
-      "FP1_013": {
-        "source": "died",
-        "anyClass": true,
-        "diedThisTurn": true,
-        "type": "MINION"
-      },
+      "EX1_190": { "source": "died", "anyClass": true, "diedThisTurn": true, "type": "MINION" },
+      "FP1_013": { "source": "died", "anyClass": true, "diedThisTurn": true, "type": "MINION" },
       "GDB_468": {
         "source": "died",
         "anyClass": true,
         "mechanic": "DEATHRATTLE",
         "type": "MINION"
       },
-      "CATA_002": {
-        "source": "died",
-        "anyClass": true,
-        "highestCost": true,
-        "type": "MINION"
-      },
-      "ICC_831": {
-        "source": "died",
-        "anyClass": true,
-        "race": "DEMON",
-        "type": "MINION"
-      },
+      "CATA_002": { "source": "died", "anyClass": true, "highestCost": true, "type": "MINION" },
+      "ICC_831": { "source": "died", "anyClass": true, "race": "DEMON", "type": "MINION" },
       "JAIL_940": {
         "source": "died",
         "anyClass": true,
@@ -2770,54 +970,14 @@
         "mechanic": "DEATHRATTLE",
         "type": "MINION"
       },
-      "MAW_012": {
-        "source": "died",
-        "anyClass": true,
-        "race": "DEMON",
-        "type": "MINION"
-      },
-      "MAW_012t": {
-        "source": "died",
-        "anyClass": true,
-        "race": "DEMON",
-        "type": "MINION"
-      },
-      "BT_309t": {
-        "source": "died",
-        "anyClass": true,
-        "race": "DEMON",
-        "type": "MINION"
-      },
-      "MEND_805": {
-        "source": "died",
-        "anyClass": true,
-        "diedThisTurn": true,
-        "type": "MINION"
-      },
-      "RLK_531": {
-        "source": "died",
-        "anyClass": true,
-        "race": "UNDEAD",
-        "type": "MINION"
-      },
-      "RLK_652": {
-        "source": "died",
-        "anyClass": true,
-        "maxCost": 2,
-        "type": "MINION"
-      },
-      "RLK_812": {
-        "source": "died",
-        "anyClass": true,
-        "maxCost": 3,
-        "type": "MINION"
-      },
-      "RLK_813": {
-        "source": "died",
-        "anyClass": true,
-        "race": "UNDEAD",
-        "type": "MINION"
-      },
+      "MAW_012": { "source": "died", "anyClass": true, "race": "DEMON", "type": "MINION" },
+      "MAW_012t": { "source": "died", "anyClass": true, "race": "DEMON", "type": "MINION" },
+      "BT_309t": { "source": "died", "anyClass": true, "race": "DEMON", "type": "MINION" },
+      "MEND_805": { "source": "died", "anyClass": true, "diedThisTurn": true, "type": "MINION" },
+      "RLK_531": { "source": "died", "anyClass": true, "race": "UNDEAD", "type": "MINION" },
+      "RLK_652": { "source": "died", "anyClass": true, "maxCost": 2, "type": "MINION" },
+      "RLK_812": { "source": "died", "anyClass": true, "maxCost": 3, "type": "MINION" },
+      "RLK_813": { "source": "died", "anyClass": true, "race": "UNDEAD", "type": "MINION" },
       "RLK_832": {
         "source": "died",
         "anyClass": true,
@@ -2848,25 +1008,12 @@
         "source": "died",
         "anyClass": true,
         "any": [
-          {
-            "cost": 1,
-            "type": "MINION"
-          },
-          {
-            "cost": 2,
-            "type": "MINION"
-          },
-          {
-            "cost": 3,
-            "type": "MINION"
-          }
+          { "cost": 1, "type": "MINION" },
+          { "cost": 2, "type": "MINION" },
+          { "cost": 3, "type": "MINION" }
         ]
       },
-      "TOY_383": {
-        "source": "died",
-        "anyClass": true,
-        "type": "MINION"
-      },
+      "TOY_383": { "source": "died", "anyClass": true, "type": "MINION" },
       "TOY_607": {
         "source": "died",
         "anyClass": true,
@@ -2898,12 +1045,7 @@
         "branches": [
           {
             "label": "mine",
-            "filter": {
-              "source": "died",
-              "anyClass": true,
-              "highestCost": true,
-              "type": "MINION"
-            }
+            "filter": { "source": "died", "anyClass": true, "highestCost": true, "type": "MINION" }
           },
           {
             "label": "opp",
@@ -2927,97 +1069,31 @@
         "source": "died",
         "anyClass": true,
         "any": [
-          {
-            "cost": 1,
-            "type": "MINION"
-          },
-          {
-            "cost": 2,
-            "type": "MINION"
-          },
-          {
-            "cost": 3,
-            "type": "MINION"
-          }
+          { "cost": 1, "type": "MINION" },
+          { "cost": 2, "type": "MINION" },
+          { "cost": 3, "type": "MINION" }
         ]
       },
       "AV_113": {
         "anyClass": true,
-        "ids": [
-          "AV_113t1",
-          "AV_113t2",
-          "AV_113t3",
-          "AV_113t7",
-          "AV_113t8",
-          "AV_113t9"
-        ]
+        "ids": ["AV_113t1", "AV_113t2", "AV_113t3", "AV_113t7", "AV_113t8", "AV_113t9"]
       },
-      "MAW_002": {
-        "source": "died",
-        "anyClass": true,
-        "type": "MINION"
-      },
-      "SW_310": {
-        "source": "died",
-        "anyClass": true,
-        "mechanic": "DEATHRATTLE",
-        "type": "MINION"
-      },
-      "TTN_855t": {
-        "source": "died",
-        "classOnly": true,
-        "type": "MINION"
-      },
-      "CATA_560": {
-        "source": "played",
-        "anyClass": true,
-        "cost": 1
-      },
-      "ETC_532": {
-        "source": "played",
-        "anyClass": true,
-        "type": "SPELL"
-      },
-      "MIS_102": {
-        "source": "played",
-        "anyClass": true,
-        "mechanic": "DEATHRATTLE"
-      },
-      "SW_044": {
-        "source": "played",
-        "anyClass": true,
-        "type": "SPELL",
-        "spellSchool": "FEL"
-      },
-      "TIME_103": {
-        "source": "played",
-        "anyClass": true,
-        "excludeSelf": false
-      },
+      "MAW_002": { "source": "died", "anyClass": true, "type": "MINION" },
+      "SW_310": { "source": "died", "anyClass": true, "mechanic": "DEATHRATTLE", "type": "MINION" },
+      "TTN_855t": { "source": "died", "classOnly": true, "type": "MINION" },
+      "CATA_560": { "source": "played", "anyClass": true, "cost": 1 },
+      "ETC_532": { "source": "played", "anyClass": true, "type": "SPELL" },
+      "MIS_102": { "source": "played", "anyClass": true, "mechanic": "DEATHRATTLE" },
+      "SW_044": { "source": "played", "anyClass": true, "type": "SPELL", "spellSchool": "FEL" },
+      "TIME_103": { "source": "played", "anyClass": true, "excludeSelf": false },
       "TOY_960": {
         "source": "played",
         "anyClass": true,
         "type": "MINION",
-        "any": [
-          {
-            "attack": 1
-          },
-          {
-            "health": 1
-          }
-        ]
+        "any": [{ "attack": 1 }, { "health": 1 }]
       },
-      "TRL_065": {
-        "source": "played",
-        "anyClass": true,
-        "type": "SPELL"
-      },
-      "VAC_961": {
-        "source": "played",
-        "anyClass": true,
-        "lastPlayed": true,
-        "cost": 1
-      },
+      "TRL_065": { "source": "played", "anyClass": true, "type": "SPELL" },
+      "VAC_961": { "source": "played", "anyClass": true, "lastPlayed": true, "cost": 1 },
       "DED_515": {
         "source": "played",
         "anyClass": true,
@@ -3032,101 +1108,39 @@
         "type": "MINION",
         "race": "DRAENEI"
       },
-      "BOT_434": {
-        "source": "played",
-        "anyClass": true,
-        "lastPlayed": true,
-        "type": "MINION"
-      },
-      "CS3_005": {
-        "source": "oppPlayed",
-        "anyClass": true,
-        "lastPlayed": true
-      },
-      "TTN_859": {
-        "source": "oppPlayed",
-        "anyClass": true,
-        "lastPlayed": true
-      },
-      "RLK_608": {
-        "source": "oppPlayed",
-        "anyClass": true,
-        "lastPlayed": true,
-        "type": "SPELL"
-      },
-      "DINO_407": {
-        "source": "oppPlayed",
-        "anyClass": true,
-        "lastPlayed": true,
-        "type": "MINION"
-      },
+      "BOT_434": { "source": "played", "anyClass": true, "lastPlayed": true, "type": "MINION" },
+      "CS3_005": { "source": "oppPlayed", "anyClass": true, "lastPlayed": true },
+      "TTN_859": { "source": "oppPlayed", "anyClass": true, "lastPlayed": true },
+      "RLK_608": { "source": "oppPlayed", "anyClass": true, "lastPlayed": true, "type": "SPELL" },
+      "DINO_407": { "source": "oppPlayed", "anyClass": true, "lastPlayed": true, "type": "MINION" },
       "TTN_857": {
         "branches": [
           {
             "label": "atk2",
-            "filter": {
-              "source": "died",
-              "classOnly": true,
-              "type": "MINION",
-              "attack": 2
-            }
+            "filter": { "source": "died", "classOnly": true, "type": "MINION", "attack": 2 }
           },
           {
             "label": "atk3",
-            "filter": {
-              "source": "died",
-              "classOnly": true,
-              "type": "MINION",
-              "attack": 3
-            }
+            "filter": { "source": "died", "classOnly": true, "type": "MINION", "attack": 3 }
           },
           {
             "label": "atk4",
-            "filter": {
-              "source": "died",
-              "classOnly": true,
-              "type": "MINION",
-              "attack": 4
-            }
+            "filter": { "source": "died", "classOnly": true, "type": "MINION", "attack": 4 }
           }
         ]
       },
-      "TRL_247": {
-        "source": "discarded",
-        "anyClass": true
-      },
-      "UNG_830": {
-        "source": "discarded",
-        "anyClass": true,
-        "type": "MINION"
-      },
+      "TRL_247": { "source": "discarded", "anyClass": true },
+      "UNG_830": { "source": "discarded", "anyClass": true, "type": "MINION" },
       "GIL_820": {
         "source": "played",
         "anyClass": true,
         "mechanic": "BATTLECRY",
         "type": "MINION"
       },
-      "GDB_131": {
-        "source": "played",
-        "anyClass": true,
-        "race": "DRAENEI"
-      },
-      "TOY_378": {
-        "source": "played",
-        "anyClass": true,
-        "type": "SPELL"
-      },
-      "AV_200": {
-        "source": "played",
-        "anyClass": true,
-        "type": "SPELL"
-      },
-      "DAL_558": {
-        "source": "played",
-        "anyClass": true,
-        "playedThisTurn": true,
-        "type": "SPELL"
-      },
+      "GDB_131": { "source": "played", "anyClass": true, "race": "DRAENEI" },
+      "TOY_378": { "source": "played", "anyClass": true, "type": "SPELL" },
+      "AV_200": { "source": "played", "anyClass": true, "type": "SPELL" },
+      "DAL_558": { "source": "played", "anyClass": true, "playedThisTurn": true, "type": "SPELL" },
       "TLC_430": {
         "source": "played",
         "anyClass": true,
@@ -3134,11 +1148,7 @@
         "type": "SPELL",
         "spellSchool": "HOLY"
       },
-      "JAIL_500": {
-        "source": "played",
-        "anyClass": true,
-        "playedThisTurn": true
-      },
+      "JAIL_500": { "source": "played", "anyClass": true, "playedThisTurn": true },
       "SW_115": {
         "source": "played",
         "anyClass": true,
@@ -3161,166 +1171,68 @@
       },
       "REV_311": {
         "branches": [
-          {
-            "label": "minion",
-            "filter": {
-              "source": "deck",
-              "type": "MINION"
-            }
-          },
-          {
-            "label": "spell",
-            "filter": {
-              "source": "deck",
-              "type": "SPELL"
-            }
-          }
+          { "label": "minion", "filter": { "source": "deck", "type": "MINION" } },
+          { "label": "spell", "filter": { "source": "deck", "type": "SPELL" } }
         ]
       },
-      "REV_948": {
-        "source": "deck",
-        "classOnly": true
-      },
-      "SW_045": {
-        "source": "deck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
-        "excludeSelf": false
-      },
-      "GDB_451": {
-        "source": "deck",
-        "type": "SPELL"
-      },
-      "TLC_451": {
-        "source": "deck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
-        "excludeSelf": false
-      },
-      "NX2_026": {
-        "source": "deck",
-        "type": "MINION",
-        "race": "DEMON"
-      },
+      "REV_948": { "source": "deck", "classOnly": true },
+      "SW_045": { "source": "deck", "types": ["MINION", "SPELL", "WEAPON"], "excludeSelf": false },
+      "GDB_451": { "source": "deck", "type": "SPELL" },
+      "TLC_451": { "source": "deck", "types": ["MINION", "SPELL", "WEAPON"], "excludeSelf": false },
+      "NX2_026": { "source": "deck", "type": "MINION", "race": "DEMON" },
       "CFM_605": {
         "source": "oppDeck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
       "EX1_339": {
         "source": "oppDeck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
       "ICC_207": {
         "source": "oppDeck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
       "OG_335": {
         "source": "oppDeck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
       "UNG_032": {
         "source": "oppDeck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
       "RLK_845": {
         "source": "oppDeck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
       "GDB_129": {
         "source": "oppDeck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
       "TRL_527": {
         "source": "oppDeck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
+        "types": ["MINION", "SPELL", "WEAPON"],
         "excludeSelf": false
       },
-      "EX1_345": {
-        "source": "oppDeck",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "DAL_058": {
-        "source": "oppDeck",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "FP1_009": {
-        "source": "oppDeck",
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "LOOT_353": {
-        "source": "oppDeck",
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "BAR_312": {
-        "source": "oppDeck",
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "BRM_030": {
-        "source": "oppClass",
-        "classOnly": true,
-        "type": "SPELL"
-      },
+      "EX1_345": { "source": "oppDeck", "type": "MINION", "excludeSelf": false },
+      "DAL_058": { "source": "oppDeck", "type": "MINION", "excludeSelf": false },
+      "FP1_009": { "source": "oppDeck", "type": "MINION", "excludeSelf": false },
+      "LOOT_353": { "source": "oppDeck", "type": "SPELL", "excludeSelf": false },
+      "BAR_312": { "source": "oppDeck", "type": "SPELL", "excludeSelf": false },
+      "BRM_030": { "source": "oppClass", "classOnly": true, "type": "SPELL" },
       "TIME_432": {
         "branches": [
           {
             "label": "mine",
             "filter": {
               "source": "deck",
-              "types": [
-                "MINION",
-                "SPELL",
-                "WEAPON"
-              ],
+              "types": ["MINION", "SPELL", "WEAPON"],
               "excludeSelf": false
             }
           },
@@ -3328,25 +1240,13 @@
             "label": "opp",
             "filter": {
               "source": "oppDeck",
-              "types": [
-                "MINION",
-                "SPELL",
-                "WEAPON"
-              ],
+              "types": ["MINION", "SPELL", "WEAPON"],
               "excludeSelf": false
             }
           }
         ]
       },
-      "REV_901": {
-        "source": "deck",
-        "types": [
-          "MINION",
-          "SPELL",
-          "WEAPON"
-        ],
-        "excludeSelf": false
-      },
+      "REV_901": { "source": "deck", "types": ["MINION", "SPELL", "WEAPON"], "excludeSelf": false },
       "BAR_325": {
         "source": "hand",
         "anyClass": true,
@@ -3361,75 +1261,23 @@
         "type": "MINION",
         "maxCost": 4
       },
-      "BOT_069": {
-        "source": "hand",
-        "anyClass": true,
-        "type": "MINION"
-      },
-      "BOT_099": {
-        "source": "hand",
-        "anyClass": true,
-        "type": "MINION"
-      },
-      "BT_214": {
-        "source": "hand",
-        "anyClass": true,
-        "race": "BEAST",
-        "type": "MINION"
-      },
-      "CFM_750": {
-        "source": "hand",
-        "anyClass": true,
-        "race": "DEMON",
-        "type": "MINION"
-      },
-      "WON_324": {
-        "source": "hand",
-        "anyClass": true,
-        "race": "DEMON",
-        "type": "MINION"
-      },
-      "DAL_376": {
-        "source": "hand",
-        "anyClass": true,
-        "race": "MECHANICAL",
-        "type": "MINION"
-      },
+      "BOT_069": { "source": "hand", "anyClass": true, "type": "MINION" },
+      "BOT_099": { "source": "hand", "anyClass": true, "type": "MINION" },
+      "BT_214": { "source": "hand", "anyClass": true, "race": "BEAST", "type": "MINION" },
+      "CFM_750": { "source": "hand", "anyClass": true, "race": "DEMON", "type": "MINION" },
+      "WON_324": { "source": "hand", "anyClass": true, "race": "DEMON", "type": "MINION" },
+      "DAL_376": { "source": "hand", "anyClass": true, "race": "MECHANICAL", "type": "MINION" },
       "GIL_805": {
         "source": "hand",
         "anyClass": true,
         "mechanic": "DEATHRATTLE",
         "type": "MINION"
       },
-      "LOOT_412": {
-        "source": "hand",
-        "anyClass": true,
-        "type": "MINION"
-      },
-      "LOOT_420": {
-        "source": "hand",
-        "anyClass": true,
-        "race": "DEMON",
-        "type": "MINION"
-      },
-      "TRL_542": {
-        "source": "hand",
-        "anyClass": true,
-        "race": "BEAST",
-        "type": "MINION"
-      },
-      "UNG_086": {
-        "source": "hand",
-        "anyClass": true,
-        "type": "MINION",
-        "minAttack": 5
-      },
-      "SW_109": {
-        "source": "hand",
-        "anyClass": true,
-        "type": "SPELL",
-        "highestCost": true
-      },
+      "LOOT_412": { "source": "hand", "anyClass": true, "type": "MINION" },
+      "LOOT_420": { "source": "hand", "anyClass": true, "race": "DEMON", "type": "MINION" },
+      "TRL_542": { "source": "hand", "anyClass": true, "race": "BEAST", "type": "MINION" },
+      "UNG_086": { "source": "hand", "anyClass": true, "type": "MINION", "minAttack": 5 },
+      "SW_109": { "source": "hand", "anyClass": true, "type": "SPELL", "highestCost": true },
       "AV_286": {
         "source": "hand",
         "anyClass": true,
@@ -3437,12 +1285,7 @@
         "spellSchool": "FEL",
         "highestCost": true
       },
-      "EDR_259": {
-        "source": "hand",
-        "anyClass": true,
-        "type": "SPELL",
-        "highestCost": true
-      },
+      "EDR_259": { "source": "hand", "anyClass": true, "type": "SPELL", "highestCost": true },
       "ETC_838": {
         "source": "hand",
         "anyClass": true,
@@ -3450,124 +1293,40 @@
         "type": "MINION",
         "highestCost": true
       },
-      "TOY_602": {
-        "source": "hand",
-        "anyClass": true,
-        "type": "MINION",
-        "highestCost": true
-      },
+      "TOY_602": { "source": "hand", "anyClass": true, "type": "MINION", "highestCost": true },
       "SCH_181": {
         "any": [
-          {
-            "source": "hand",
-            "anyClass": true,
-            "race": "DEMON",
-            "type": "MINION"
-          },
-          {
-            "source": "deck",
-            "type": "MINION",
-            "race": "DEMON"
-          }
+          { "source": "hand", "anyClass": true, "race": "DEMON", "type": "MINION" },
+          { "source": "deck", "type": "MINION", "race": "DEMON" }
         ]
       },
-      "FP1_022": {
-        "source": "hand",
-        "anyClass": true,
-        "race": "DEMON",
-        "type": "MINION"
-      },
-      "OG_317": {
-        "source": "hand",
-        "anyClass": true,
-        "race": "DRAGON",
-        "type": "MINION"
-      },
-      "ETC_329": {
-        "source": "hand",
-        "anyClass": true,
-        "type": "MINION"
-      },
-      "REV_370": {
-        "source": "hand",
-        "anyClass": true,
-        "type": "MINION"
-      },
+      "FP1_022": { "source": "hand", "anyClass": true, "race": "DEMON", "type": "MINION" },
+      "OG_317": { "source": "hand", "anyClass": true, "race": "DRAGON", "type": "MINION" },
+      "ETC_329": { "source": "hand", "anyClass": true, "type": "MINION" },
+      "REV_370": { "source": "hand", "anyClass": true, "type": "MINION" },
       "TIME_850": {
         "source": "hand",
         "anyClass": true,
-        "ids": [
-          "TIME_850",
-          "TIME_850t",
-          "TIME_850t1"
-        ]
+        "ids": ["TIME_850", "TIME_850t", "TIME_850t1"]
       },
       "TIME_850t": {
         "source": "hand",
         "anyClass": true,
-        "ids": [
-          "TIME_850",
-          "TIME_850t",
-          "TIME_850t1"
-        ]
+        "ids": ["TIME_850", "TIME_850t", "TIME_850t1"]
       },
       "TIME_850t1": {
         "source": "hand",
         "anyClass": true,
-        "ids": [
-          "TIME_850",
-          "TIME_850t",
-          "TIME_850t1"
-        ]
+        "ids": ["TIME_850", "TIME_850t", "TIME_850t1"]
       },
-      "EDR_001": {
-        "ids": [
-          "DREAM_01",
-          "DREAM_02",
-          "DREAM_03",
-          "DREAM_04",
-          "DREAM_05"
-        ]
-      },
-      "TLC_479": {
-        "ids": [
-          "TLC_446t2",
-          "TLC_446t3",
-          "TLC_446t4"
-        ]
-      },
-      "BE_143": {
-        "source": "deck",
-        "type": "SPELL",
-        "spellSchool": "HOLY"
-      },
-      "BE_150": {
-        "type": "SPELL"
-      },
-      "BE_201": {
-        "anyClass": true,
-        "cost": 5,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BE_541": {
-        "source": "hand",
-        "anyClass": true,
-        "mechanic": "DEATHRATTLE",
-        "type": "MINION"
-      },
-      "BE_555": {
-        "type": "SPELL"
-      },
-      "BE_703": {
-        "anyClass": true,
-        "ids": [
-          "BE_009",
-          "BE_013",
-          "BE_017",
-          "BE_784"
-        ]
-      },
+      "EDR_001": { "ids": ["DREAM_01", "DREAM_02", "DREAM_03", "DREAM_04", "DREAM_05"] },
+      "TLC_479": { "ids": ["TLC_446t2", "TLC_446t3", "TLC_446t4"] },
+      "BE_143": { "source": "deck", "type": "SPELL", "spellSchool": "HOLY" },
+      "BE_150": { "type": "SPELL" },
+      "BE_201": { "anyClass": true, "cost": 5, "type": "MINION", "excludeSelf": false },
+      "BE_541": { "source": "hand", "anyClass": true, "mechanic": "DEATHRATTLE", "type": "MINION" },
+      "BE_555": { "type": "SPELL" },
+      "BE_703": { "anyClass": true, "ids": ["BE_009", "BE_013", "BE_017", "BE_784"] },
       "BE_900": {
         "anyClass": true,
         "race": "MECHANICAL",
@@ -3575,16 +1334,8 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "BE_997": {
-        "anyClass": true,
-        "type": "SPELL",
-        "excludeSelf": false
-      },
-      "BE_017t3": {
-        "mechanic": "DEATHRATTLE",
-        "minCost": 5,
-        "type": "MINION"
-      },
+      "BE_997": { "anyClass": true, "type": "SPELL", "excludeSelf": false },
+      "BE_017t3": { "mechanic": "DEATHRATTLE", "minCost": 5, "type": "MINION" },
       "BE_090t2": {
         "anyClass": true,
         "rarity": "LEGENDARY",
@@ -3598,72 +1349,17 @@
         "type": "MINION",
         "excludeSelf": false
       },
-      "BE_784t2": {
-        "anyClass": true,
-        "minCost": 8,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BE_781t1": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BE_781t8": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BE_781t12": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BE_781t14": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BE_781t17": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BE_781t18": {
-        "anyClass": true,
-        "cost": 3,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BE_781t9": {
-        "anyClass": true,
-        "cost": 6,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BE_781t16": {
-        "anyClass": true,
-        "cost": 6,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BE_781t19": {
-        "anyClass": true,
-        "cost": 6,
-        "type": "MINION",
-        "excludeSelf": false
-      },
-      "BE_781t10": {
-        "anyClass": true,
-        "cost": 9,
-        "type": "MINION",
-        "excludeSelf": false
-      }
+      "BE_784t2": { "anyClass": true, "minCost": 8, "type": "MINION", "excludeSelf": false },
+      "BE_781t1": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "BE_781t8": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "BE_781t12": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "BE_781t14": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "BE_781t17": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "BE_781t18": { "anyClass": true, "cost": 3, "type": "MINION", "excludeSelf": false },
+      "BE_781t9": { "anyClass": true, "cost": 6, "type": "MINION", "excludeSelf": false },
+      "BE_781t16": { "anyClass": true, "cost": 6, "type": "MINION", "excludeSelf": false },
+      "BE_781t19": { "anyClass": true, "cost": 6, "type": "MINION", "excludeSelf": false },
+      "BE_781t10": { "anyClass": true, "cost": 9, "type": "MINION", "excludeSelf": false }
     }
   }
 }
