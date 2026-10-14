@@ -219,7 +219,7 @@ mod tests {
                 .iter()
                 .filter(|id| counter_side_available(**id, CounterSide::Opp))
                 .count(),
-            54
+            55
         );
     }
 

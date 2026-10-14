@@ -168,20 +168,21 @@ fn deck_position_union_roundtrips() {
     }
 }
 
-/// `CounterModes` 是 `Record<SpecialCounterId, …>`：57 项、键是 camelCase 字面量、保序。
+/// `CounterModes` 是 `Record<SpecialCounterId, …>`：58 项、键是 camelCase 字面量、保序。
 #[test]
 fn counter_modes_cover_all_ids_in_order() {
     let modes = default_counter_modes();
-    assert_eq!(modes.len(), 57);
+    assert_eq!(modes.len(), 58);
     let json = serde_json::to_value(&modes).expect("序列化");
     let obj = json.as_object().expect("对象");
-    assert_eq!(obj.len(), 57);
+    assert_eq!(obj.len(), 58);
     let keys: Vec<&str> = obj.keys().map(String::as_str).collect();
     assert_eq!(keys[0], "fatigue");
     assert_eq!(keys[7], "corpsesSpent");
     assert_eq!(keys[53], "libramReduction");
-    // B2-21 的新机制计数器追加在末尾：老设置文件缺这三键时由净化器按 auto 补齐
-    assert_eq!(&keys[54..], ["herald", "kindred", "rafaam"]);
+    // B2-21 的新机制计数器追加在末尾：老设置文件缺这三键时由净化器按 auto 补齐；
+    // F1-01（37.0）的克苏恩技能计数同样追加在末尾
+    assert_eq!(&keys[54..], ["herald", "kindred", "rafaam", "cthunAbilities"]);
     assert_eq!(
         obj["fatigue"],
         serde_json::json!({ "mine": "auto", "opp": "auto" })

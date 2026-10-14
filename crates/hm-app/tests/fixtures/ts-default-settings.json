@@ -238,6 +238,10 @@
     "rafaam": {
       "mine": "auto",
       "opp": "auto"
+    },
+    "cthunAbilities": {
+      "mine": "auto",
+      "opp": "auto"
     }
   },
   "showGrave": true,
