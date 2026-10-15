@@ -67,6 +67,13 @@ pub(crate) enum Dot {
     Err,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WriteOutcome {
+    Saved,
+    Failed,
+    Stale { saved: bool },
+}
+
 /// 写回事务（TS `shared/settingWrite.ts` 的 `SettingWriteBook` + 保存点）：每键独立序号，失败只回退最新一次，乱序回包不盖新值。
 ///
 /// 待确认值的去留（r13 ①「帧追平才撤」）：预览与在途写入一直有效；写成后帧里已是写入值就撤，否则记下此刻帧里的值，等帧里
@@ -102,11 +109,20 @@ impl Book {
         self.preview(key, value);
         self.failed.remove(key);
         self.dots.insert(key.to_owned(), Dot::Saving);
-        self.bump(key)
+        if key.starts_with("skin") {
+            self.seq[key]
+        } else {
+            self.bump(key)
+        }
     }
 
-    /// 本地预览值（滑杆拖动 / 文本输入中 / 模式开关重排）：不记序号、不亮保存点；接管这一键（不再等帧）。
+    /// 本地预览值接管这一键。皮肤预览另推进序号，旧写回不能撤销同值的新预览；其余设置沿用原语义。
     fn preview(&mut self, key: &str, value: Value) {
+        if key.starts_with("skin") {
+            self.bump(key);
+            self.dots.remove(key);
+            self.failed.remove(key);
+        }
         self.pending.insert(key.to_owned(), value);
         self.held.remove(key);
     }
@@ -259,6 +275,19 @@ pub(super) async fn write(env: SettingsCtx, patch: Map<String, Value>, quiet: bo
     }) else {
         return false;
     };
+    // 普通设置调用方沿用宿主是否写成的布尔语义；皮肤回滚 / 恢复反馈使用完整归属结果。
+    matches!(
+        perform_write(env, patch, seqs, quiet).await,
+        WriteOutcome::Saved | WriteOutcome::Stale { saved: true }
+    )
+}
+
+async fn perform_write(
+    env: SettingsCtx,
+    patch: Map<String, Value>,
+    seqs: Vec<(String, u32)>,
+    quiet: bool,
+) -> WriteOutcome {
     let lang = patch.len() == 1 && patch.contains_key("lang");
     let (name, args) = if lang {
         (SET_LANG, json!({ "lang": patch.get("lang") }))
@@ -310,31 +339,47 @@ fn settle(
     seqs: Vec<(String, u32)>,
     reply: Option<IpcApplied>,
     quiet: bool,
-) -> bool {
+) -> WriteOutcome {
     let tr = env.app.tr;
     let ok = reply.as_ref().is_some_and(|r| r.ok);
     let (issues, applied, reason) = reply
         .map(|r| (r.skin_issues, r.apply_errors, r.reason))
         .unwrap_or_default();
     let screened = issues.is_some();
-    if let Some(list) = issues {
-        env.skin_issues.try_set(Some(list));
-    }
     let (now, null) = (frame_now(env), Value::Null);
-    let failed = env
+    let (current, failed, skin_failed, advanced_current) = env
         .book
         .try_update(|b| {
             let mut failed = false;
+            let mut current = false;
+            let mut skin_failed = false;
+            let mut advanced_current = false;
             for (key, seq) in &seqs {
                 let key_ok = ok && !(screened && key == "skinAdvancedJson");
                 let written = patch.get(key).unwrap_or(&null);
                 if b.finish(key, *seq, key_ok, written, now.get(key).unwrap_or(&null)) {
+                    current = true;
                     failed |= !key_ok;
+                    skin_failed |= !key_ok && key.starts_with("skin");
+                    advanced_current |= key == "skinAdvancedJson";
                 }
             }
-            failed
+            (current, failed, skin_failed, advanced_current)
         })
-        .unwrap_or(false);
+        .unwrap_or_default();
+    if !current {
+        return WriteOutcome::Stale {
+            saved: ok && !screened,
+        };
+    }
+    if advanced_current {
+        if let Some(list) = issues {
+            env.skin_issues.try_set(Some(list));
+        }
+    }
+    if skin_failed {
+        super::skin::revert_failed_write(env);
+    }
     arm_fade(env, seqs);
     if failed && !quiet {
         feedback::toast(ToastKind::Err, setting_failed(tr, reason.as_deref()));
@@ -343,7 +388,11 @@ fn settle(
     if saved {
         note_apply_errors(tr, applied.as_deref());
     }
-    saved
+    if saved {
+        WriteOutcome::Saved
+    } else {
+        WriteOutcome::Failed
+    }
 }
 
 fn spawn_write(env: SettingsCtx, patch: Map<String, Value>) {
@@ -760,11 +809,29 @@ fn seg_pick(env: SettingsCtx, item: &web_sys::Element) {
 /// 外观组不经 input / select 的控件写回（分段 / 色点 / 「恢复默认」，r13 ⑦）：当场换肤（TS `applyLiveSkin({ ...s, ...patch })`，
 /// [`super::skin::preview_patch`]），写失败扳回宿主那一套、签名与原因行按落盘值复位（同画廊预设，
 /// [`super::skin::revert_failed_write`]）；写成后以宿主回推为准。
-fn write_skin(env: SettingsCtx, patch: Map<String, Value>) {
+pub(super) fn write_skin(env: SettingsCtx, patch: Map<String, Value>) {
     super::skin::preview_patch(env, &patch);
+    // 在同步事件中登记所有权；同一轮点击 A/B 也不能由任务调度次序倒置预览。
+    let Some(seqs) = env.book.try_update(|b| {
+        patch
+            .iter()
+            .map(|(k, v)| (k.clone(), b.begin(k, v.clone())))
+            .collect()
+    }) else {
+        return;
+    };
     spawn_local(async move {
-        if !env.write(patch).await {
-            super::skin::revert_failed_write(env);
+        perform_write(env, patch, seqs, false).await;
+    });
+}
+
+/// 预览也拥有逐键序号，同一值重新预览仍会使旧写回失效。
+pub(super) fn preview_skin_values(env: SettingsCtx, patch: &Map<String, Value>) {
+    env.book.try_update(|b| {
+        for (key, value) in patch {
+            if key.starts_with("skin") {
+                b.preview(key, value.clone());
+            }
         }
     });
 }
@@ -1150,7 +1217,9 @@ pub(super) async fn restore_snapshot(env: SettingsCtx, kind: SettingsSnapshotKin
     };
     let restored = reply.as_ref().is_some_and(|r| r.restored);
     match restore_settlement(reply) {
-        Some(applied) => settle(env, &patch, seqs, applied, false) && restored,
+        Some(applied) => {
+            settle(env, &patch, seqs, applied, false) == WriteOutcome::Saved && restored
+        }
         None => {
             env.book.try_update(|b| {
                 for (key, seq) in &seqs {
@@ -1709,6 +1778,18 @@ mod tests {
         book.finish(KEY, second, true, &json!(0.6), &json!(1.0));
         assert!(!book.reconcile(&frame(json!(1.0))));
         assert!(book.reconcile(&frame(json!(0.6))));
+    }
+
+    #[test]
+    fn skin_preview_owns_same_value_and_does_not_leave_an_old_saving_dot() {
+        let mut book = Book::default();
+        let a = book.begin("skinAccent", json!("#112233"));
+        book.preview("skinAccent", json!("#112233"));
+        assert!(!book.finish("skinAccent", a, false, &json!("#112233"), &json!("#ffffff")));
+        assert_eq!(book.pending["skinAccent"], json!("#112233"));
+        assert!(!book.failed.contains("skinAccent"));
+        assert!(!book.dots.contains_key("skinAccent"));
+        assert!(book.drop_preview("skinAccent"));
     }
 
     /// 滑杆拖动没停：在途写入回包时本地值已被更新的预览盖过——成败都不动预览（失败照旧记错、亮错点）；预览接管等帧的键。

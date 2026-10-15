@@ -650,6 +650,7 @@ pub(crate) fn decode_reply(
         .map(|&(dbf_id, count)| {
             let card = db.get_by_dbf(dbf_id);
             DecodedDeckCard {
+                standard_legal: card.and_then(|c| db.standard_legality(c.set.as_deref())),
                 dbf_id,
                 count,
                 card_id: card.map_or_else(String::new, |c| c.id.clone()),
@@ -869,6 +870,44 @@ mod tests {
                 r#"{"ok":false,"error":"baddata"}"#,
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn builder_sideboards_round_trip_through_host_validation_and_codec() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let stores = test_stores(dir.path());
+        let db = stores.cards_snapshot();
+        for format in [1, 2, 4] {
+            for sideboards in [
+                json!([]),
+                json!([{ "card": 315, "owner": 316, "count": 2 }]),
+            ] {
+                let payload = json!({ "format": format, "heroes": [637],
+                    "cards": [[315, 2], [316, 1]], "sideboards": sideboards });
+                let encoded = super::encode_reply(Some(&payload));
+                assert!(encoded.ok);
+                let decoded = super::decode_reply(
+                    encoded.code.as_deref().unwrap(),
+                    &db,
+                    stores.arena_deck_model(),
+                );
+                assert!(decoded.ok);
+                assert_eq!(decoded.format, Some(format));
+                assert_eq!(decoded.heroes, Some(vec![637]));
+                assert_eq!(
+                    serde_json::to_value(decoded.sideboards.unwrap()).unwrap(),
+                    sideboards
+                );
+                let mut cards: Vec<_> = decoded
+                    .cards
+                    .unwrap()
+                    .iter()
+                    .map(|c| (c.dbf_id, c.count))
+                    .collect();
+                cards.sort_unstable();
+                assert_eq!(cards, [(315, 2), (316, 1)]);
+            }
         }
     }
 

@@ -1501,8 +1501,8 @@ fn parse_browser_restart_marker(raw: Option<&str>) -> Option<i64> {
 /// flush → `RunEvent::Exit` 之后由 Tauri 拉起新进程，单实例互斥量此前已释放）；这条链停住时由重启看门狗兜底
 /// （[`crate::restart_guard::request_restart`]，wp18 S-1）。
 ///
-/// 只在 Windows 上真的重启：`ProcessFailed` 只有 WebView2 有；MockRuntime 的 `request_exit` 未实现。
-#[cfg(windows)]
+/// 只在 Windows 非单测构建上真的重启：MockRuntime 的 `request_exit` 未实现，测试也不得写进程级重启标记。
+#[cfg(all(windows, not(test)))]
 fn restart_after_browser_exit<R: tauri::Runtime>(app: &AppHandle<R>, now_ms: i64) {
     // Windows 上 SetEnvironmentVariableW 本身线程安全；重启出来的子进程继承这个值
     std::env::set_var(BROWSER_RESTART_ENV, now_ms.to_string());
@@ -1513,7 +1513,7 @@ fn restart_after_browser_exit<R: tauri::Runtime>(app: &AppHandle<R>, now_ms: i64
     });
 }
 
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 fn restart_after_browser_exit<R: tauri::Runtime>(_app: &AppHandle<R>, _now_ms: i64) {}
 
 /// 主窗救不回来时的原生对话框正文（固定双语：此刻页面可能已死，不走渲染层 i18n；按钮「是 / 否」由系统按

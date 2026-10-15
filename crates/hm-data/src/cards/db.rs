@@ -1080,6 +1080,17 @@ impl CardsDb {
         set.is_some_and(|s| !s.is_empty() && self.standard_sets().contains(s))
     }
 
+    /// 组卡校验只使用与当前卡库版本相符的派生卡池；内置兜底不作确定合法性结论。
+    #[must_use]
+    pub fn standard_legality(&self, set: Option<&str>) -> Option<bool> {
+        let set = set.filter(|s| !s.is_empty())?;
+        let sets = self.derived_standard.as_ref()?;
+        (self.build.is_some()
+            && self.standard_sets_build == self.build
+            && self.standard_sets_state.last_error.is_none())
+        .then(|| sets.contains(set))
+    }
+
     /// 当前竞技场赛季系列（由已抓取的发现池反推；失败回落 [`ARENA_SETS_37_0`]）。
     #[must_use]
     pub fn arena_sets(&self) -> IndexSet<String> {
@@ -2555,6 +2566,24 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).expect("mkdir");
         dir
+    }
+
+    #[test]
+    fn standard_legality_requires_current_derived_facts() {
+        let dir = tmp_dir("builder-legality");
+        let mut db = db_in(&dir);
+        assert_eq!(db.standard_legality(Some("CORE")), None);
+        db.build = Some(123);
+        db.standard_sets_build = Some(123);
+        db.derived_standard = Some(["CORE".to_owned()].into_iter().collect());
+        assert_eq!(db.standard_legality(Some("CORE")), Some(true));
+        assert_eq!(db.standard_legality(Some("OLD_SET")), Some(false));
+        assert_eq!(db.standard_legality(None), None);
+        db.standard_sets_build = Some(122);
+        assert_eq!(db.standard_legality(Some("CORE")), None);
+        db.standard_sets_build = Some(123);
+        db.standard_sets_state.last_error = Some("offline".into());
+        assert_eq!(db.standard_legality(Some("CORE")), None);
     }
 
     #[test]

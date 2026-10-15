@@ -426,29 +426,17 @@ fn apply_preset(env: SettingsCtx, id: &str) {
         return;
     }
     let tr = env.app.tr;
-    let Some((patch, sig)) = with_settings(env, |s, lang| {
+    let Some(patch) = with_settings(env, |s, _| {
         let mut patch = preset_patch(id);
         patch.insert(
             PREV_SETTINGS_SNAPSHOT_KEY.to_owned(),
             Value::from(skin_snapshot(&tr.now(), s)),
         );
-        let mut ss = SkinSettings::from_settings(s);
-        for (key, value) in &patch {
-            patch_skin(&mut ss, key, value);
-        }
-        (
-            patch,
-            LiveSig::new(ss, s, lang, crate::skin::prefers_light_now()),
-        )
+        patch
     }) else {
         return;
     };
-    spawn_local(async move {
-        if !env.write(patch).await {
-            super::revert_failed_write(env);
-        }
-    });
-    apply_live(sig, true);
+    super::super::actions::write_skin(env, patch);
 }
 
 const RENAME_PRESET: &str = "skin-preset-rename";

@@ -130,7 +130,10 @@ pub fn is_permanent_match_write_error(err: &MatchStoreError) -> bool {
 /// 被判 exhausted。
 #[must_use]
 pub fn counts_toward_attempts(err: &MatchStoreError) -> bool {
-    !matches!(err, MatchStoreError::RecoveryPending(_))
+    !matches!(
+        err,
+        MatchStoreError::RecoveryPending(_) | MatchStoreError::AmbiguousWal
+    )
 }
 
 /// 失败分类（TS `classifyMatchWriteFailure`）。
@@ -781,17 +784,21 @@ mod tests {
     /// 不得把这一局推向 exhausted。
     #[test]
     fn recovery_pending_never_exhausts() {
-        let err = MatchStoreError::RecoveryPending("journal: read: busy".into());
-        for attempts in [
-            0,
-            MAX_MATCH_WRITE_ATTEMPTS - 1,
-            MAX_MATCH_WRITE_ATTEMPTS * 10,
+        for err in [
+            MatchStoreError::RecoveryPending("journal: read: busy".into()),
+            MatchStoreError::AmbiguousWal,
         ] {
-            assert_eq!(
-                classify_match_write_failure(&err, attempts, MAX_MATCH_WRITE_ATTEMPTS),
-                (MatchDeliverOutcome::Retry, None),
-                "attempts={attempts}"
-            );
+            for attempts in [
+                0,
+                MAX_MATCH_WRITE_ATTEMPTS - 1,
+                MAX_MATCH_WRITE_ATTEMPTS * 10,
+            ] {
+                assert_eq!(
+                    classify_match_write_failure(&err, attempts, MAX_MATCH_WRITE_ATTEMPTS),
+                    (MatchDeliverOutcome::Retry, None),
+                    "attempts={attempts}"
+                );
+            }
         }
     }
 

@@ -21,23 +21,19 @@
 //! | `{"op":"note","key":"source:…","note":"…"}`（旧行可能是 `{"ts":…}`） | 改笔记 |
 //! | `{"op":"sidecar","key":"…","bgRating":7200,"rank":{…}}` | 只补写缺失的侧车分数 |
 //! | `{"op":"trim","keys":["source:…"]}` | 这些记录已进归档并移出活动集 |
-//! | `{"op":"checkpoint","v":2,"count":N,"bytes":B}` | v2 检查点（见下） |
-//! | `{"op":"checkpoint","snapshotHash":"<64 位十六进制>"}` | v1 检查点（**只读兼容**，不再产生） |
+//! | `{"op":"checkpoint","v":2,"count":N,"bytes":B}` | 旧 v2，仅识别，不能证明提交 |
+//! | `{"op":"checkpoint","snapshotHash":"<64 位十六进制>"}` | v1 内容摘要检查点 |
 //!
-//! ## 检查点 v2 的字节级判据（规格 D6）
+//! ## 检查点的内容身份（RR-01）
 //!
-//! `compact()` 把内存序列化**一次**：`payload = JSON.stringify(records, null, 1)`，
-//! 随即写下 `{"op":"checkpoint","v":2,"count":records.length,"bytes":payload 的 UTF-8 字节数}`，
-//! 再把 payload 原子写进 `matches.json`、清空 WAL。
+//! `compact()` 从同一份记录生成正文与 `records_snapshot_hash` 规范化摘要，
+//! 先同步强检查点，再原子替换快照，最后清空 WAL。读写摘要算法相同。
 //!
-//! 启动时只需一次 `stat(matches.json)`：条数与字节数都对上，就说明「磁盘快照正是这个
-//! 检查点写下的那份」，该检查点之前的 WAL 行全部可跳过。任何改动（含 `setNote` 这种
-//! 只改一个字段的）都会改变字节数；误判方向也只会是「多重放一遍 WAL」——重放本身幂等。
+//! 等长笔记修改不会改变条数或字节数，旧 v2 不能作为跳过 WAL 的依据。
+//! 没有匹配强检查点的旧 v2 会话保留原件与副本、只展示已知快照并拒写，
+//! 交由既有备份/恢复流程处理；不能假定 append/note/trim 混合日志从头重放无害。
 //!
-//! 因此 **Rust 与 TS 写出的快照字节数不同是允许的**（字段顺序不同），
-//! 两边各自 stat 自己写的文件，跨版本读写互不干扰。
-//!
-//! ## 两个拒写闸门
+//! ## 拒写闸门
 //!
 //! - `snapshot_load_failed`：本次启动没能得到「磁盘上已被安全保留」的完整活动集
 //!   → `compact()` 直接返回（只追加 WAL），绝不用不完整内存覆盖磁盘历史、
@@ -128,6 +124,9 @@ pub enum MatchStoreError {
     /// 本会话往里写的东西会丢，所以拒写——**可重试**（每次写入先重试还原，成功即放行）。
     #[error("clear-recovery pending: {0}")]
     RecoveryPending(String),
+    /// 旧 v2 无法证明提交边界；须从核验后的备份恢复。可重试，后续对局进入待写队列。
+    #[error("wal-recovery required: legacy checkpoint cannot prove snapshot identity")]
+    AmbiguousWal,
 }
 
 /// 导出用的活动集快照 + 归档读取范围（IR2-H-11，[`MatchStore::export_snapshot`]）。
@@ -673,6 +672,7 @@ pub struct MatchStore {
     wal_ops: usize,
     snapshot_load_failed: bool,
     snapshot_unprotected: bool,
+    ambiguous_wal: bool,
     issue_list: Vec<StoreIssue>,
     /// issues 每变一次 +1（hm-app 据此发布快照，B4-02）。
     issue_rev: u64,
@@ -717,6 +717,8 @@ pub struct MatchStore {
     /// 测试用：`clear_all` 成功后跳过全部清理（模拟删 journal / 删副本失败，C3-03）。
     #[cfg(test)]
     skip_clear_cleanup_for_test: bool,
+    #[cfg(test)]
+    compact_stop_after: Option<&'static str>,
 }
 
 /// 写入时重试还原的最短间隔。
@@ -836,6 +838,7 @@ impl MatchStore {
             wal_ops: 0,
             snapshot_load_failed: false,
             snapshot_unprotected: false,
+            ambiguous_wal: false,
             issue_list: Vec::new(),
             issue_rev: 0,
             revision: 0,
@@ -864,8 +867,14 @@ impl MatchStore {
             next_compact_at: MAX_WAL_OPS,
             #[cfg(test)]
             skip_clear_cleanup_for_test: false,
+            #[cfg(test)]
+            compact_stop_after: None,
         };
         store.recover_interrupted_clear();
+        // 在任何快照清洗、坏行重写、裁剪之前检查，原始文件也是恢复证据。
+        if store.protect_legacy_wal() {
+            return store;
+        }
         // L-27：清理上次崩溃遗留的原子写临时文件（只清本文件、非本进程、超龄的）
         let dir = parent_dir(file);
         let base = base_name(file);
@@ -2511,12 +2520,6 @@ impl MatchStore {
         Ok(())
     }
 
-    /// 磁盘快照的字节数；读不到（首次启动 / 刚被改名让位）返回 `None`，
-    /// 必定不匹配任何检查点（TS 的 `-1`）。
-    fn snapshot_file_bytes(&self) -> Option<u64> {
-        fs::metadata(&self.file).ok().map(|m| m.len())
-    }
-
     /// 写操作之后的压缩（IR-C-16）。本次写入已在 WAL 与内存里：压缩失败（磁盘将满——几 KB 的 WAL 行
     /// 写得进、十几 MB 的快照写不进）不影响它的成功返回，改记 `PersistFailed`（`detail` 以 `compact:`
     /// 开头），并退避 [`MAX_WAL_OPS`] 次写操作再试。旧实现整体返回 `Err`：宿主把已落库的局放进重试队列、
@@ -2555,18 +2558,24 @@ impl MatchStore {
     /// # Errors
     /// WAL 追加或原子写失败。
     fn compact(&mut self) -> Result<(), MatchStoreError> {
+        if self.ambiguous_wal {
+            return Err(MatchStoreError::AmbiguousWal);
+        }
         // 快照或 WAL 未能完整读入时只追加 WAL；绝不能用不完整内存覆盖磁盘历史，
         // 也不清空未重放的增量。下次启动读取恢复后会重放本次 WAL 并按正常阈值压缩。
         if self.snapshot_load_failed {
             return Ok(());
         }
-        // D6：只序列化一次，检查点直接记这份正文的条数与字节数
+        // 正文和既有 v1 规范化摘要来自同一份记录，不能混用原始 JSON 字节摘要。
         let payload = to_json_bytes(&self.records, Some(1))?;
-        self.append_wal(&WalOp::CheckpointV2 {
-            count: self.records.len(),
-            bytes: payload.len() as u64,
+        self.append_wal(&WalOp::CheckpointV1 {
+            snapshot_hash: records_snapshot_hash(&self.records),
         })?;
+        #[cfg(test)]
+        self.fail_compact_at("checkpoint")?;
         write_file_atomic(&self.file, &payload, AtomicWriteOptions::durable())?;
+        #[cfg(test)]
+        self.fail_compact_at("snapshot")?;
         let dir = parent_dir(&self.wal_file);
         fs::create_dir_all(&dir).map_err(|e| FsError::io("mkdir", &dir, e))?;
         write_file_atomic(&self.wal_file, b"", AtomicWriteOptions::durable())?;
@@ -2574,7 +2583,74 @@ impl MatchStore {
         Ok(())
     }
 
+    #[cfg(test)]
+    fn fail_compact_at(&self, stage: &str) -> Result<(), MatchStoreError> {
+        if self.compact_stop_after == Some(stage) {
+            return Err(FsError::io(
+                "injected compact failure",
+                &self.file,
+                std::io::Error::other(stage),
+            )
+            .into());
+        }
+        Ok(())
+    }
+
     /* ─────────────────────────── WAL 重放 ─────────────────────────── */
+
+    /// v2 的提交前后无法可靠区分，保守拒绝整个歧义会话，避免重放回滚已提交笔记。
+    fn protect_legacy_wal(&mut self) -> bool {
+        let Ok(wal) = fs::read(&self.wal_file) else {
+            return false;
+        };
+        let ops: Vec<_> = split_jsonl_lines(&wal)
+            .into_iter()
+            .flatten()
+            .filter_map(parse_wal_line)
+            .collect();
+        if !ops
+            .iter()
+            .any(|op| matches!(op, WalOp::CheckpointV2 { .. }))
+        {
+            return false;
+        }
+        let snapshot = fs::read(&self.file).ok();
+        let raw = snapshot
+            .as_deref()
+            .and_then(|b| serde_json::from_slice::<Value>(b).ok());
+        let rows = raw.as_ref().and_then(Value::as_array);
+        let records: Vec<_> = rows
+            .into_iter()
+            .flatten()
+            .filter_map(sanitize_match_record)
+            .collect();
+        let complete = rows.is_some_and(|r| r.len() == records.len());
+        if complete {
+            let hash = records_snapshot_hash(&records);
+            if ops.iter().any(
+                |op| matches!(op, WalOp::CheckpointV1 { snapshot_hash } if *snapshot_hash == hash),
+            ) {
+                return false;
+            }
+        }
+        self.records = records;
+        self.ambiguous_wal = true;
+        self.snapshot_load_failed = true;
+        let mut detail = "wal-recovery: legacy v2 checkpoint is ambiguous; writes blocked; restore a verified backup".to_owned();
+        // 固定副本名采用独占创建；已有同名副本不覆盖，原件始终不变。
+        for file in [&self.file, &self.wal_file] {
+            let mut name = file.as_os_str().to_os_string();
+            name.push(".ambiguous-v2");
+            let backup = PathBuf::from(name);
+            if let Err(error) = copy_exclusive(file, &backup) {
+                if error.kind() != std::io::ErrorKind::AlreadyExists {
+                    detail.push_str(&format!("; backup {}: {error}", base_name(file)));
+                }
+            }
+        }
+        self.note_issue(StoreIssueKind::ReadError, None, None, None, Some(detail));
+        true
+    }
 
     fn replay_wal(&mut self) {
         // CR-31：按字节读、按字节切行；截在多字节字符中间的尾行只算坏行
@@ -2614,27 +2690,15 @@ impl MatchStore {
                 Some(op) => parsed.push((line.to_string(), op)),
             }
         }
-        // D6：v2 检查点只比「条数 + 磁盘快照字节数」；只有 WAL 里还留着旧版 v1 检查点时，
-        // 才付一次全量 stableStringify + sha256 的代价。
-        let snapshot_bytes = self.snapshot_file_bytes();
+        // 只有内容摘要能证明提交边界；v2 即使条数和长度相同也不能跳过增量。
         let mut legacy_hash: Option<String> = None;
         let mut checkpoint_index: Option<usize> = None;
         for (i, (_, op)) in parsed.iter().enumerate() {
-            match op {
-                WalOp::CheckpointV2 { count, bytes } => {
-                    if *count == self.records.len() && Some(*bytes) == snapshot_bytes {
-                        checkpoint_index = Some(i);
-                    }
+            if let WalOp::CheckpointV1 { snapshot_hash } = op {
+                let hash = legacy_hash.get_or_insert_with(|| records_snapshot_hash(&self.records));
+                if snapshot_hash == hash {
+                    checkpoint_index = Some(i);
                 }
-                WalOp::CheckpointV1 { snapshot_hash } => {
-                    let hash = legacy_hash
-                        .get_or_insert_with(|| records_snapshot_hash(&self.records))
-                        .clone();
-                    if *snapshot_hash == hash {
-                        checkpoint_index = Some(i);
-                    }
-                }
-                _ => {}
             }
         }
         let start = checkpoint_index.map_or(0, |i| i + 1);
@@ -2852,6 +2916,9 @@ impl MatchStore {
     /// 写入前的闸门（A3-03）：清空中断后的还原没做完就先重试；还原成功则从盘上重载后放行，
     /// 否则拒写（上层把这一局放进重试队列，不丢）。重试按 [`RECOVERY_RETRY_MIN`] 节流。
     fn ensure_writable(&mut self) -> Result<(), MatchStoreError> {
+        if self.ambiguous_wal {
+            return Err(MatchStoreError::AmbiguousWal);
+        }
         let Some(reason) = self.recovery_blocked.clone() else {
             return Ok(());
         };
@@ -2871,7 +2938,11 @@ impl MatchStore {
         let prev_rev = self.issue_rev;
         *self = Self::open(&self.file.clone(), self.reopen_options());
         self.issue_rev += prev_rev + 1;
-        Ok(())
+        if self.ambiguous_wal {
+            Err(MatchStoreError::AmbiguousWal)
+        } else {
+            Ok(())
+        }
     }
 
     fn reopen_options(&self) -> MatchStoreOptions {
@@ -3985,6 +4056,130 @@ mod tests {
         );
         let store = MatchStore::open(&file, opts());
         assert_eq!(store.len(), 101, "快照 + 残余 WAL 必须恰好还原");
+    }
+
+    #[test]
+    fn equal_length_note_survives_interrupted_compact() {
+        for stage in ["checkpoint", "snapshot"] {
+            let dir = tempfile::tempdir().expect("临时目录");
+            let file = dir.path().join("matches.json");
+            let mut store = MatchStore::open(&file, opts());
+            let mut record = rec_json(1);
+            record["note"] = json!("aaaa");
+            record["futureField"] = json!({"kept": true});
+            store.append(&record).expect("写入");
+            store.compact().expect("旧快照");
+            let old_bytes = fs::metadata(&file).expect("快照").len();
+            store.set_note("source:m-1", "bbbb").expect("笔记 WAL");
+            assert_eq!(
+                to_json_bytes(&store.records, Some(1)).unwrap().len() as u64,
+                old_bytes
+            );
+            store.compact_stop_after = Some(stage);
+            assert!(store.compact().is_err());
+            drop(store);
+            for _ in 0..2 {
+                let restored = MatchStore::open(&file, opts());
+                assert_eq!(restored.list()[0].note.as_deref(), Some("bbbb"), "{stage}");
+                assert_eq!(
+                    serde_json::to_value(&restored.list()[0]).unwrap()["futureField"],
+                    json!({"kept": true})
+                );
+                assert_eq!(restored.len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_v2_preserves_evidence_and_blocks_every_write_until_strong_checkpoint() {
+        for source_key in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("matches.json");
+            let mut store = MatchStore::open(&file, opts());
+            let mut record = rec_json(1);
+            if !source_key {
+                record.as_object_mut().unwrap().remove("sourceKey");
+            }
+            record["note"] = json!("aaaa");
+            store.append(&record).unwrap();
+            store.compact().unwrap();
+            let key = match_record_key(&store.records[0]);
+            store.set_note(&key, "bbbb").unwrap();
+            store
+                .append_wal(&WalOp::CheckpointV2 {
+                    count: 1,
+                    bytes: fs::metadata(&file).unwrap().len(),
+                })
+                .unwrap();
+            let wal_file = store.wal_file.clone();
+            drop(store);
+            // 坏行也必须保留，不能启动时顺手清洗。
+            use std::io::Write;
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&wal_file)
+                .unwrap()
+                .write_all(b"\n{broken")
+                .unwrap();
+            let snapshot = fs::read(&file).unwrap();
+            let wal = fs::read(&wal_file).unwrap();
+            for _ in 0..2 {
+                let mut reopened = MatchStore::open(&file, opts());
+                assert_eq!(reopened.records[0].note.as_deref(), Some("aaaa"));
+                assert!(reopened.issues().iter().any(|i| i
+                    .detail
+                    .as_deref()
+                    .is_some_and(|d| d.starts_with("wal-recovery:"))));
+                assert!(matches!(
+                    reopened.append(&rec_json(2)),
+                    Err(MatchStoreError::AmbiguousWal)
+                ));
+                assert!(matches!(
+                    reopened.set_note(&key, "cccc"),
+                    Err(MatchStoreError::AmbiguousWal)
+                ));
+                assert!(matches!(
+                    reopened.clear_all(),
+                    Err(MatchStoreError::AmbiguousWal)
+                ));
+                assert_eq!(fs::read(&file).unwrap(), snapshot);
+                assert_eq!(fs::read(&wal_file).unwrap(), wal);
+                assert_eq!(
+                    fs::read(dir.path().join("matches.json.ambiguous-v2")).unwrap(),
+                    snapshot
+                );
+                assert_eq!(
+                    fs::read(dir.path().join("matches.json.wal.ambiguous-v2")).unwrap(),
+                    wal
+                );
+            }
+            // 匹配 v1 才能确定前缀已提交；v2 不再拥有跳过能力。
+            let records = vec![sanitize_match_record(&record).unwrap()];
+            let strong = WalOp::CheckpointV1 {
+                snapshot_hash: records_snapshot_hash(&records),
+            };
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&wal_file)
+                .unwrap()
+                .write_all(
+                    format!(
+                        "\n{}\n{}\n",
+                        strong.to_json(),
+                        json!({"op":"note","key":key,"note":"dddd"})
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            let mut reopened = MatchStore::open(&file, opts());
+            assert!(!reopened.ambiguous_wal);
+            assert_eq!(reopened.records[0].note.as_deref(), Some("dddd"));
+            reopened.compact().unwrap();
+            assert_eq!(
+                MatchStore::open(&file, opts()).records[0].note.as_deref(),
+                Some("dddd")
+            );
+        }
     }
 
     #[test]

@@ -3777,10 +3777,11 @@ mod tests {
             patch.insert("hsPath".to_string(), serde_json::json!(v));
             ctx.write_settings(&patch).expect("写盘");
         };
-        // 自动探测：本机（非 Windows）候选都不存在 → 目录空、无拒绝原因，与初值相同
+        // 先建立本机自动探测基线：Windows 开发机可能已安装炉石，首次探测允许改变目录。
+        super::refresh_hs_install_dir_in(&ctx);
         assert!(
             !super::refresh_hs_install_dir_in(&ctx),
-            "结论与初值相同：不报变化"
+            "自动探测缓存新鲜：不报变化"
         );
         set_path(r"C:\no-such-dir");
         assert!(

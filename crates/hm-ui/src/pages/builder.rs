@@ -39,8 +39,7 @@ use wasm_bindgen::{JsCast, JsValue};
 
 use self::model::{
     default_hero, draft_row_text, gem_class, lang_key, parse_format, ring_dasharray, ring_full,
-    save_name, BuilderMemory, EncodeArgs, EncodePayload, HeroArgs, Results, SaveArgs, SavePayload,
-    SearchArgs, TextArgs,
+    BuilderMemory, EncodeRequest, Operation, Results,
 };
 use super::{attr_selector, curve_chart, icon, scroll_to_later, t_enum};
 use crate::app::{use_app, AppCtx, Tab};
@@ -148,6 +147,8 @@ fn mount(ticks: Ticks) -> u64 {
     MOUNTED.set(Some((epoch, ticks)));
     on_cleanup(move || {
         if MOUNTED.get().is_some_and(|(e, _)| e == epoch) {
+            MOUNT_GEN.set(MOUNT_GEN.get().wrapping_add(1));
+            with_mem_mut(BuilderMemory::begin_operation);
             MOUNTED.set(None);
         }
         disconnect_prime(Some(epoch));
@@ -197,11 +198,14 @@ fn card_name_cmp(a: &str, b: &str) -> Ordering {
 async fn run_search() {
     let key = current_lang_key();
     let started = with_mem_mut(|m| m.begin_search(key));
+    let op = with_mem(BuilderMemory::operation);
     bump(&[Tick::Results, Tick::Msg]);
     let Some((seq, query)) = started else {
         return;
     };
-    let res: Result<SearchCardsReply, _> = bridge::cmd("search-cards", &SearchArgs { query }).await;
+    let res: Result<SearchCardsReply, _> = bridge::call("search-cards", query.args())
+        .await
+        .and_then(|reply| bridge::decode_reply("search-cards", &reply));
     let reply = match res {
         Ok(reply) => Some(reply),
         Err(err) => {
@@ -210,7 +214,15 @@ async fn run_search() {
         }
     };
     let i18n = i18n_now();
-    if with_mem_mut(|m| m.finish_search(seq, reply, &i18n)) {
+    if with_mem_mut(|m| {
+        let keep = (!m.is_current(op)).then(|| (m.msg.clone(), m.msg_from_search));
+        let changed = m.finish_search(seq, reply, &i18n);
+        if let Some((msg, from_search)) = keep {
+            m.msg = msg;
+            m.msg_from_search = from_search;
+        }
+        changed
+    }) {
         bump(&[Tick::Results, Tick::Msg]);
     }
 }
@@ -324,11 +336,19 @@ fn disconnect_prime(epoch: Option<u64>) {
 /// 职业变了搜索结果面也要跟着换：先等搜索跑完再写载入结果的提示（顺序反了会被搜索的「无结果」盖掉）。
 async fn load_code() {
     let i18n = i18n_now();
+    let op = with_mem_mut(BuilderMemory::begin_operation);
+    let epoch = MOUNT_GEN.get();
     let Some(text) = with_mem_mut(|m| m.begin_load(&i18n)) else {
         bump(&[Tick::Msg]);
         return;
     };
-    let res: Result<DecodeDeckReply, _> = bridge::cmd("decode-deck", &TextArgs { text }).await;
+    let res: Result<DecodeDeckReply, _> =
+        bridge::call("decode-deck", serde_json::json!({"text": text}))
+            .await
+            .and_then(|reply| bridge::decode_reply("decode-deck", &reply));
+    if !operation_current(op, epoch) {
+        return;
+    }
     let reply = match res {
         Ok(reply) => Some(reply),
         Err(err) => {
@@ -337,12 +357,18 @@ async fn load_code() {
         }
     };
     let i18n = i18n_now();
-    let Some(sideboards) = with_mem_mut(|m| m.apply_decoded(reply, &i18n, card_name_cmp)) else {
+    let Some(sideboards) =
+        with_mem_mut(|m| m.complete_load(op, &text, reply, &i18n, card_name_cmp))
+    else {
         bump(&[Tick::Msg]);
         return;
     };
+    let loaded = with_mem(BuilderMemory::operation);
     bump(&[Tick::Draft, Tick::Code, Tick::Form]);
     run_search().await;
+    if !operation_current(loaded, epoch) {
+        return;
+    }
     let i18n = i18n_now();
     with_mem_mut(|m| m.loaded_msg(sideboards, &i18n));
     bump(&[Tick::Msg]);
@@ -374,15 +400,19 @@ pub(crate) fn open_in_builder(code: String) {
 
 /// `hero-dbf-for-class`（TS `heroDbfForBuilder`）：拿到英雄 dbfId 就返回；拿不到时按错误码（`no-class` /
 /// `cards-unavailable` / 其余一律 `hero-missing`）写 err 提示并返回 `None`。
-async fn hero_dbf(klass: String) -> Option<i64> {
+async fn hero_dbf(klass: String) -> Result<i64, String> {
     let error = if klass.is_empty() {
         "no-class".to_owned()
     } else {
-        let res: Result<HeroDbfReply, _> =
-            bridge::cmd("hero-dbf-for-class", &HeroArgs { card_class: klass }).await;
+        let res: Result<HeroDbfReply, _> = bridge::call(
+            "hero-dbf-for-class",
+            serde_json::json!({"cardClass": klass}),
+        )
+        .await
+        .and_then(|reply| bridge::decode_reply("hero-dbf-for-class", &reply));
         match res {
             Ok(reply) => match reply.dbf_id {
-                Some(dbf) if reply.ok && dbf != 0 => return Some(dbf),
+                Some(dbf) if reply.ok && dbf != 0 => return Ok(dbf),
                 _ => reply.error.unwrap_or_else(|| "hero-missing".to_owned()),
             },
             Err(err) => {
@@ -391,38 +421,45 @@ async fn hero_dbf(klass: String) -> Option<i64> {
             }
         }
     };
-    let i18n = i18n_now();
-    with_mem_mut(|m| m.hero_failed(&error, &i18n));
-    bump(&[Tick::Msg]);
-    None
+    Err(error)
 }
 
-/// TS `encode()`：本地拦截（`deck_rules::encode_gate`）→ 取英雄 → `encode-deck`；成功写 `#builder-code` 并返回码。
-async fn encode() -> Option<String> {
-    let i18n = i18n_now();
-    let gate = with_mem_mut(|m| m.encode_gate_check(&i18n).map(|p| (p, m.hero.clone())));
-    let Some((problems, klass)) = gate else {
-        bump(&[Tick::Msg]);
+fn operation_current(op: Operation, epoch: u64) -> bool {
+    MOUNT_GEN.get() == epoch && with_mem(|m| m.is_current(op))
+}
+
+/// 已发出的桥请求可以完成，只有仍拥有草稿的操作可以继续编码或产生副作用。
+async fn encode(
+    mut request: Box<EncodeRequest>,
+    epoch: u64,
+) -> Option<(String, Box<EncodeRequest>)> {
+    if request.payload.heroes.is_empty() {
+        let hero = hero_dbf(request.hero.clone()).await;
+        if !operation_current(request.operation, epoch) {
+            return None;
+        }
+        match hero {
+            Ok(hero) => request.payload.heroes = vec![hero],
+            Err(error) => {
+                with_mem_mut(|m| m.hero_failed(&error, &i18n_now()));
+                bump(&[Tick::Msg]);
+                return None;
+            }
+        }
+    }
+    if !operation_current(request.operation, epoch) {
         return None;
-    };
-    let hero = hero_dbf(klass).await?;
-    let (rev, cards, format) = with_mem(|m| {
-        let (rev, cards) = m.encode_cards();
-        (rev, cards, m.format)
-    });
-    let args = EncodeArgs {
-        payload: EncodePayload {
-            format,
-            heroes: vec![hero],
-            cards,
-        },
-    };
-    let res: Result<EncodeDeckReply, _> = bridge::cmd("encode-deck", &args).await;
+    }
+    let res: Result<EncodeDeckReply, _> = bridge::call("encode-deck", request.payload.args())
+        .await
+        .and_then(|reply| bridge::decode_reply("encode-deck", &reply));
+    if !operation_current(request.operation, epoch) {
+        return None;
+    }
     let code = match res {
         Ok(reply) if reply.ok => reply.code.filter(|c| !c.is_empty()),
         Ok(_) => None,
         Err(err) => {
-            // IPC 拒绝与编码失败同一提示（R-07）
             bridge::report_error("encode-deck", &err);
             None
         }
@@ -430,10 +467,16 @@ async fn encode() -> Option<String> {
     let i18n = i18n_now();
     match code {
         Some(code) => {
-            let legal = is_legal_deck(&problems);
-            with_mem_mut(|m| m.encoded(code.clone(), rev, legal, &i18n));
+            with_mem_mut(|m| {
+                m.encoded(
+                    code.clone(),
+                    m.draft_rev,
+                    is_legal_deck(&request.problems),
+                    &i18n,
+                )
+            });
             bump(&[Tick::Code, Tick::Msg]);
-            Some(code)
+            Some((code, request))
         }
         None => {
             with_mem_mut(|m| m.encode_failed(&i18n));
@@ -443,27 +486,37 @@ async fn encode() -> Option<String> {
     }
 }
 
-/// 「生成卡组码」按钮。
-async fn encode_only() {
-    encode().await;
+fn begin_encode() -> Option<Box<EncodeRequest>> {
+    // 异步任务只搬运一个指针，整份快照不在多层 Future 的状态中重复展开。
+    let request = with_mem_mut(|m| m.begin_encode(&i18n_now()).map(Box::new));
+    bump(&[Tick::Msg]);
+    request
 }
 
-/// 「存入卡组库」：先编码，再 `deck-lib-save`（名 = 职业名）；成功后让卡组库列表重拉。
+async fn encode_only() {
+    if let Some(request) = begin_encode() {
+        encode(request, MOUNT_GEN.get()).await;
+    }
+}
+
 async fn save() {
-    let Some(code) = encode().await else {
+    let epoch = MOUNT_GEN.get();
+    let Some(request) = begin_encode() else {
         return;
     };
-    let i18n = i18n_now();
-    let name = with_mem(|m| save_name(&i18n, &m.hero));
-    let args = SaveArgs {
-        payload: SavePayload {
-            name,
-            code,
-            tags: Vec::new(),
-            notes: String::new(),
-        },
+    let Some((code, request)) = encode(request, epoch).await else {
+        return;
     };
-    let res: Result<IpcResult, _> = bridge::cmd("deck-lib-save", &args).await;
+    if !operation_current(request.operation, epoch) {
+        return;
+    }
+    // IPC 发出即为持久化提交边界；之后的编辑不能取消这份已捕获的卡组。
+    let args = serde_json::json!({"payload": {
+        "name": request.name, "code": code, "tags": [], "notes": "",
+    }});
+    let res: Result<IpcResult, _> = bridge::call("deck-lib-save", args)
+        .await
+        .and_then(|reply| bridge::decode_reply("deck-lib-save", &reply));
     let ok = match res {
         Ok(reply) => reply.ok,
         Err(err) => {
@@ -471,36 +524,57 @@ async fn save() {
             false
         }
     };
+    if ok {
+        crate::pages::decklib::request_reload();
+    }
+    if !operation_current(request.operation, epoch) {
+        return;
+    }
     let i18n = i18n_now();
     with_mem_mut(|m| m.saved(ok, &i18n));
     bump(&[Tick::Msg]);
-    if ok {
-        toast(ToastKind::Ok, i18n.text("toast.saved"));
-        // 变更后必须强制重拉（X-06）；接口由 w2-ui-decklib 提供（WASM-BRIEF-w2B §3）
-        crate::pages::decklib::request_reload();
-    } else {
-        toast(ToastKind::Err, i18n.text("builder.saveFail"));
-    }
+    toast(
+        if ok { ToastKind::Ok } else { ToastKind::Err },
+        i18n.text(if ok {
+            "toast.saved"
+        } else {
+            "builder.saveFail"
+        }),
+    );
 }
 
-/// 复制卡组码（§4.3）：有当前草稿的现成码就直接复制，否则先编码；成功 / 失败都走 toast + 行内双写。
 async fn copy_code() {
-    let code = match with_mem(BuilderMemory::reusable_code) {
-        Some(code) => code,
-        None => match encode().await {
-            Some(code) => code,
-            None => return,
-        },
+    let epoch = MOUNT_GEN.get();
+    let (op, cached) = with_mem_mut(|m| (m.begin_operation(), m.reusable_code()));
+    let (op, code) = if let Some(code) = cached {
+        (op, code)
+    } else {
+        let Some(request) = begin_encode() else {
+            return;
+        };
+        let Some((code, request)) = encode(request, epoch).await else {
+            return;
+        };
+        (request.operation, code)
     };
+    if !operation_current(op, epoch) {
+        return;
+    }
     let ok = write_clipboard(&code).await;
+    if !operation_current(op, epoch) {
+        return;
+    }
     let i18n = i18n_now();
     with_mem_mut(|m| m.copied(ok, &i18n));
     bump(&[Tick::Msg]);
-    if ok {
-        toast(ToastKind::Ok, i18n.text("toast.copied"));
-    } else {
-        toast(ToastKind::Err, i18n.text("settings.httpOverlay.copyFailed"));
-    }
+    toast(
+        if ok { ToastKind::Ok } else { ToastKind::Err },
+        i18n.text(if ok {
+            "toast.copied"
+        } else {
+            "settings.httpOverlay.copyFailed"
+        }),
+    );
 }
 
 /// `navigator.clipboard.writeText(text)`（web-sys 没开 Clipboard 特性，经 Reflect）；不可用或被拒为 `false`。
@@ -565,7 +639,8 @@ fn flash_row(ev: &web_sys::MouseEvent) {
 fn remove_card(dbf_id: i64) {
     let focus = capture_list_focus();
     if with_mem_mut(|m| m.remove_card(dbf_id)) {
-        bump(&[Tick::Draft, Tick::Code]);
+        with_mem_mut(|m| m.apply_status(&i18n_now()));
+        bump(&[Tick::Draft, Tick::Code, Tick::Msg]);
     }
     if let Some(key) = focus {
         restore_list_focus_later(key);
@@ -651,6 +726,9 @@ fn on_select(tr: Tr, ev: &web_sys::Event, field: Field) {
     let value = event_target::<web_sys::HtmlSelectElement>(ev).value();
     let i18n = tr.now();
     with_mem_mut(|m| {
+        if m.read_only && matches!(field, Field::Hero | Field::Format) {
+            return;
+        }
         match field {
             Field::Hero => {
                 m.hero = value;
@@ -723,6 +801,7 @@ fn hero_filter(tr: Tr, ticks: Ticks) -> impl IntoView {
                 <span class="klass-tile sm" data-klass=tile></span>
                 <select
                     id="builder-hero"
+                    disabled=move || { ticks.form.track(); with_mem(|m| m.read_only) }
                     on:change=move |ev: web_sys::Event| on_select(tr, &ev, Field::Hero)
                 >
                     {options}
@@ -751,10 +830,16 @@ fn toolbar(tr: Tr, ticks: Ticks) -> impl IntoView {
                     <span data-i18n="builder.format">{tr.t("builder.format")}</span>
                     <select
                         id="builder-format"
+                        disabled=move || { ticks.form.track(); with_mem(|m| m.read_only) }
                         on:change=move |ev: web_sys::Event| on_select(tr, &ev, Field::Format)
                     >
                         {i18n_option(tr, ticks, Field::Format, "2", "ft.FT_STANDARD")}
                         {i18n_option(tr, ticks, Field::Format, "1", "ft.FT_WILD")}
+                        {move || { ticks.form.track(); with_mem(|m| {
+                            (![1, 2].contains(&m.format)).then(|| view! {
+                                <option value=m.format.to_string() selected=true>{m.format.to_string()}</option>
+                            })
+                        }) }}
                     </select>
                 </label>
                 <label>
@@ -923,7 +1008,7 @@ fn draft_area(tr: Tr, ticks: Ticks) -> impl IntoView {
     };
     let full = move || {
         let (n, cap) = counts.get();
-        ring_full(n, cap)
+        ring_full(n, cap) && with_mem(|m| is_legal_deck(&m.problems()))
     };
     let dash = move || {
         let (n, cap) = counts.get();
@@ -1051,13 +1136,14 @@ fn actions(tr: Tr, ticks: Ticks) -> impl IntoView {
     let clear = move |_: web_sys::MouseEvent| {
         let i18n = tr.now();
         with_mem_mut(|m| m.clear_draft(&i18n));
-        bump(&[Tick::Draft, Tick::Code, Tick::Msg]);
+        bump(&[Tick::Draft, Tick::Code, Tick::Msg, Tick::Form]);
     };
     view! {
         <div class="btn-row">
             <button
                 type="button"
                 id="btn-builder-encode"
+                disabled=move || { ticks.draft.track(); ticks.form.track(); with_mem(|m| m.editing_problem().is_some()) }
                 class="btn primary"
                 on:click=move |_: web_sys::MouseEvent| spawn_local(encode_only())
             >
@@ -1067,6 +1153,7 @@ fn actions(tr: Tr, ticks: Ticks) -> impl IntoView {
             <button
                 type="button"
                 id="btn-builder-save"
+                disabled=move || { ticks.draft.track(); ticks.form.track(); with_mem(|m| m.editing_problem().is_some()) }
                 class="btn"
                 on:click=move |_: web_sys::MouseEvent| spawn_local(save())
             >

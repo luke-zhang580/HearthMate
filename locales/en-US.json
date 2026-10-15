@@ -1106,7 +1106,7 @@
   "builder.cardsUnavailable": "Card data is not ready yet; please retry",
   "builder.heroMissing": "No hero card for this class; cannot encode",
   "builder.classConflict": "The list contains cards from another class",
-  "builder.encodedDraft": "Draft code generated (not a complete legal deck yet)",
+  "builder.encodedDraft": "Deck code generated.",
   "builder.searchEmpty": "No matching cards",
   "builder.searchTruncated": "Results truncated; narrow the search",
   "builder.cleared": "Draft cleared",
@@ -1491,8 +1491,8 @@
   "builder.loadFail": "Deck code could not be parsed",
   "builder.loaded": "Loaded {n} cards",
   "builder.loaded.one": "Loaded {n} card",
-  "builder.loadedWithSideboard": "Loaded {n} cards; {side} sideboard cards were not loaded (the builder has no sideboard yet)",
-  "builder.loadedWithSideboard.one": "Loaded {n} card; {side} sideboard cards were not loaded (the builder has no sideboard yet)",
+  "builder.loadedWithSideboard": "Loaded {n} cards; {side} sideboard cards are preserved but cannot be edited",
+  "builder.loadedWithSideboard.one": "Loaded {n} card; {side} sideboard cards are preserved but cannot be edited",
   "builder.removeOne": "Remove one",
   "matches.export.okFiltered": "Exported to {path} using the current filters",
   "deck.matchupSampleByName": "Sample {n} games ({k} from earlier list versions)",
@@ -1957,5 +1957,10 @@
   "fatal.autoReload": "Reloading automatically in {sec} s.",
   "fatal.autoReloadEditing": "Reloading automatically in {sec} s. Unsaved input will be lost; copy it first or choose Cancel auto-reload.",
   "fatal.cancelReload": "Cancel auto-reload",
-  "err.kind.otherToast": "System error (details are in the log)"
+  "err.kind.otherToast": "System error (details are in the log)",
+  "builder.readOnlyFormat": "This format or hero configuration is read-only. Copy the original code, or clear to start a new deck.",
+  "builder.sideboardConflict": "A sideboard owner was removed or the class/format changed. Restore the relationship before saving.",
+  "builder.formatConflict": "Some cards are not allowed in this format.",
+  "builder.incompleteSize": "Deck size or expansion conditions have not passed validation.",
+  "builder.uncheckedRules": "Some game rules remain unchecked."
 }

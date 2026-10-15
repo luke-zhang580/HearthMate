@@ -332,6 +332,7 @@ pub(crate) fn search_payload(stores: &crate::stores::Stores, q: &Value) -> Searc
             .into_iter()
             .filter(|c| !standard_only || db.is_standard_set_opt(c.set.as_deref()))
             .map(|c| SearchCardRow {
+                standard_legal: db.standard_legality(c.set.as_deref()),
                 card_id: c.id.clone(),
                 name: c.name.clone(),
                 cost: c.cost,

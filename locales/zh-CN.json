@@ -1106,7 +1106,7 @@
   "builder.cardsUnavailable": "卡牌数据尚未就绪，请稍后重试",
   "builder.heroMissing": "找不到该职业的英雄卡，无法生成卡组码",
   "builder.classConflict": "当前列表含有其他职业的卡牌",
-  "builder.encodedDraft": "已生成草稿码（尚未凑满可用卡组）",
+  "builder.encodedDraft": "已生成卡组码。",
   "builder.searchEmpty": "没有符合条件的卡牌",
   "builder.searchTruncated": "结果已截断，请缩小搜索范围",
   "builder.cleared": "已清空草稿",
@@ -1491,8 +1491,8 @@
   "builder.loadFail": "卡组码无法解析",
   "builder.loaded": "已载入 {n} 张",
   "builder.loaded.one": "已载入 {n} 张",
-  "builder.loadedWithSideboard": "已载入 {n} 张；{side} 张备选卡未载入（组卡器暂不支持备选区）",
-  "builder.loadedWithSideboard.one": "已载入 {n} 张；{side} 张备选卡未载入（组卡器暂不支持备选区）",
+  "builder.loadedWithSideboard": "已载入 {n} 张；{side} 张备牌已保留但不可编辑",
+  "builder.loadedWithSideboard.one": "已载入 {n} 张；{side} 张备牌已保留但不可编辑",
   "builder.removeOne": "移除一张",
   "matches.export.okFiltered": "已按当前筛选导出到 {path}",
   "deck.matchupSampleByName": "样本 {n} 场（含同名不同牌表 {k} 场）",
@@ -1957,5 +1957,10 @@
   "fatal.autoReload": "{sec} 秒后自动重新载入。",
   "fatal.autoReloadEditing": "{sec} 秒后自动重新载入，未保存的输入会丢失，请先复制或点「取消自动重载」。",
   "fatal.cancelReload": "取消自动重载",
-  "err.kind.otherToast": "发生系统错误（详情已记入日志）"
+  "err.kind.otherToast": "发生系统错误（详情已记入日志）",
+  "builder.readOnlyFormat": "此格式或英雄配置暂不支持编辑；可复制原始代码，清空后可新建。",
+  "builder.sideboardConflict": "备牌所有者已移除或职业/格式已改变；请还原关系后保存。",
+  "builder.formatConflict": "存在不属于当前格式的卡牌。",
+  "builder.incompleteSize": "卡组张数或扩容条件尚未通过校验。",
+  "builder.uncheckedRules": "部分游戏规则尚未校验。"
 }

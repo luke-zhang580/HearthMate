@@ -5,19 +5,18 @@
 //! 在这里收成一份 [`BuilderMemory`]；TS 里散在各事件回调里的「改草稿 → 写提示 → 作废卡组码」序列
 //! 收成它的方法，页面（`builder.rs`）只负责发 IPC、刷新信号、碰 DOM。
 //!
-//! **规则一律调 `hm_contract::deck_rules`**（加牌 / 减牌 / 份数上限 / 合法性七问题 / 编码拦截 / 载入建行与
+//! **规则一律调 `hm_contract::deck_rules`**（加牌 / 减牌 / 份数上限 / 规则检查 / 编码拦截 / 载入建行与
 //! 排序 / 起查门槛 / 标准过期判定 / 曲线），这里只做 TS 里本来就在 `appBuilder.ts` 的提示选择与状态迁移。
 
 use std::cmp::Ordering;
 use std::sync::Arc;
 
 use hm_contract::deck_rules::{
-    add_one, draft_from_decoded, draft_problems, draft_total, encode_gate, is_builder_class,
-    remove_one, search_query_ready, AddVerdict, DraftCard, DraftProblem, BUILDER_CLASSES,
-    BUILDER_FORMAT_STANDARD, BUILDER_FORMAT_WILD, DECK_MAX_SIZE,
+    add_one, draft_from_decoded, draft_problems_for_format, draft_total, encode_gate,
+    is_builder_class, remove_one, search_query_ready, AddVerdict, DraftCard, DraftProblem,
+    BUILDER_CLASSES, BUILDER_FORMAT_STANDARD, BUILDER_FORMAT_WILD, DECK_MAX_SIZE,
 };
-use hm_contract::ipc::{DecodeDeckReply, SearchCardsReply};
-use serde::Serialize;
+use hm_contract::ipc::{DeckSideboardCard, DecodeDeckReply, SearchCardsReply};
 
 use crate::app::MainState;
 use crate::i18n::I18n;
@@ -98,64 +97,90 @@ impl Results {
 /* ───────────────────────── IPC 入参（形状同 TS `IPC_ARG_NAMES`） ───────────────────────── */
 
 /// `search-cards` 的查询对象（TS `searchCards({ query, cardClass, rarity, type, cost, format })`，键序相同）。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SearchQuery {
     pub(super) query: String,
     pub(super) card_class: String,
     pub(super) rarity: String,
-    #[serde(rename = "type")]
     pub(super) card_type: String,
     pub(super) cost: String,
     pub(super) format: i64,
 }
 
-/// `search-cards` 的具名参数 `{ query }`。
-#[derive(Debug, Serialize)]
-pub(super) struct SearchArgs {
-    pub(super) query: SearchQuery,
-}
-
-/// `decode-deck` 的具名参数 `{ text }`。
-#[derive(Debug, Serialize)]
-pub(super) struct TextArgs {
-    pub(super) text: String,
-}
-
-/// `hero-dbf-for-class` 的具名参数 `{ cardClass }`。
-#[derive(Debug, Serialize)]
-pub(super) struct HeroArgs {
-    #[serde(rename = "cardClass")]
-    pub(super) card_class: String,
+impl SearchQuery {
+    pub(super) fn args(self) -> serde_json::Value {
+        serde_json::json!({"query": {
+            "query": self.query, "cardClass": self.card_class, "rarity": self.rarity,
+            "type": self.card_type, "cost": self.cost, "format": self.format,
+        }})
+    }
 }
 
 /// `encode-deck` 的载荷：`cards` 是 `[dbfId, count][]`（元组序列化成二元数组）。
-#[derive(Debug, Serialize)]
+#[derive(Debug)]
 pub(super) struct EncodePayload {
     pub(super) format: i64,
     pub(super) heroes: Vec<i64>,
     pub(super) cards: Vec<(i64, i64)>,
+    pub(super) sideboards: Vec<DeckSideboardCard>,
 }
 
-/// `encode-deck` 的具名参数 `{ payload }`。
-#[derive(Debug, Serialize)]
-pub(super) struct EncodeArgs {
-    pub(super) payload: EncodePayload,
+impl EncodePayload {
+    /// 复用桥的 JSON 树入口，避免为备牌数组和外层参数再生成专用序列化器。
+    pub(super) fn args(&self) -> serde_json::Value {
+        use serde_json::{Map, Value};
+        let mut payload = Map::new();
+        payload.insert("format".into(), self.format.into());
+        payload.insert(
+            "heroes".into(),
+            Value::Array(self.heroes.iter().copied().map(Value::from).collect()),
+        );
+        payload.insert(
+            "cards".into(),
+            Value::Array(
+                self.cards
+                    .iter()
+                    .map(|&(id, count)| Value::Array(vec![id.into(), count.into()]))
+                    .collect(),
+            ),
+        );
+        if !self.sideboards.is_empty() {
+            payload.insert(
+                "sideboards".into(),
+                Value::Array(
+                    self.sideboards
+                        .iter()
+                        .map(|s| {
+                            let mut row = Map::new();
+                            row.insert("card".into(), s.card.into());
+                            row.insert("owner".into(), s.owner.into());
+                            row.insert("count".into(), s.count.into());
+                            Value::Object(row)
+                        })
+                        .collect(),
+                ),
+            );
+        }
+        let mut args = Map::new();
+        args.insert("payload".into(), Value::Object(payload));
+        Value::Object(args)
+    }
 }
 
-/// `deck-lib-save` 的载荷（TS 组卡器恒带 `tags: []` 与 `notes: ''`）。
-#[derive(Debug, Serialize)]
-pub(super) struct SavePayload {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Operation {
+    seq: u64,
+    rev: u64,
+}
+
+/// 首个 await 前捕获的完整草稿，后续查询、编码、命名和反馈只使用这一份。
+#[derive(Debug)]
+pub(super) struct EncodeRequest {
+    pub(super) operation: Operation,
+    pub(super) hero: String,
     pub(super) name: String,
-    pub(super) code: String,
-    pub(super) tags: Vec<String>,
-    pub(super) notes: String,
-}
-
-/// `deck-lib-save` 的具名参数 `{ payload }`。
-#[derive(Debug, Serialize)]
-pub(super) struct SaveArgs {
-    pub(super) payload: SavePayload,
+    pub(super) payload: EncodePayload,
+    pub(super) problems: Vec<DraftProblem>,
 }
 
 /* ───────────────────────── 页内底账 ───────────────────────── */
@@ -167,6 +192,12 @@ pub(super) struct BuilderMemory {
     pub(super) draft: Vec<DraftCard>,
     /// 草稿版本（TS `builderDraftRev`）：草稿 / 职业 / 格式一变就加一
     pub(super) draft_rev: u64,
+    op_seq: u64,
+    pub(super) heroes: Vec<i64>,
+    pub(super) sideboards: Vec<DeckSideboardCard>,
+    loaded_hero: String,
+    loaded_format: i64,
+    pub(super) read_only: bool,
     /// 现成卡组码对应的草稿版本（TS `builderCodeRev`，`-1` 记作 `None`）
     pub(super) code_rev: Option<u64>,
     /// `#builder-code` 的值
@@ -204,6 +235,12 @@ impl Default for BuilderMemory {
         Self {
             draft: Vec::new(),
             draft_rev: 0,
+            op_seq: 0,
+            heroes: Vec::new(),
+            sideboards: Vec::new(),
+            loaded_hero: String::new(),
+            loaded_format: BUILDER_FORMAT_STANDARD,
+            read_only: false,
             code_rev: None,
             code: String::new(),
             msg: Msg::default(),
@@ -224,6 +261,62 @@ impl Default for BuilderMemory {
 }
 
 impl BuilderMemory {
+    pub(super) fn begin_operation(&mut self) -> Operation {
+        self.op_seq = self.op_seq.wrapping_add(1);
+        self.operation()
+    }
+
+    pub(super) fn operation(&self) -> Operation {
+        Operation {
+            seq: self.op_seq,
+            rev: self.draft_rev,
+        }
+    }
+
+    pub(super) fn is_current(&self, op: Operation) -> bool {
+        self.operation() == op
+    }
+
+    pub(super) fn begin_encode(&mut self, i18n: &I18n) -> Option<EncodeRequest> {
+        let operation = self.begin_operation();
+        let problems = self.encode_gate_check(i18n)?;
+        Some(EncodeRequest {
+            operation,
+            hero: self.hero.clone(),
+            name: save_name(i18n, &self.hero),
+            payload: EncodePayload {
+                format: self.format,
+                heroes: if self.hero == self.loaded_hero {
+                    self.heroes.clone()
+                } else {
+                    Vec::new()
+                },
+                cards: self.encode_cards().1,
+                sideboards: self.sideboards.clone(),
+            },
+            problems,
+        })
+    }
+
+    pub(super) fn editing_problem(&self) -> Option<&'static str> {
+        if self.read_only {
+            Some("builder.readOnlyFormat")
+        } else if !self.sideboards.is_empty()
+            && (self.hero != self.loaded_hero
+                || self.format != self.loaded_format
+                || self.sideboards.iter().any(|s| {
+                    !self
+                        .draft
+                        .iter()
+                        .any(|c| c.dbf_id == s.owner && c.count > 0)
+                }))
+        {
+            Some("builder.sideboardConflict")
+        } else {
+            None
+        }
+    }
+
     /* ── 提示条 ── */
 
     /// TS `setBuilderMsg(text, tone, fromSearch)`：空文案时「来自搜索」一并清掉。
@@ -259,11 +352,15 @@ impl BuilderMemory {
 
     /// 草稿问题（职业取 `#builder-hero`）。
     pub(super) fn problems(&self) -> Vec<DraftProblem> {
-        draft_problems(&self.draft, &self.hero)
+        draft_problems_for_format(&self.draft, &self.hero, self.format)
     }
 
     /// TS `applyBuilderStatus`：只在职业冲突时写一条 warn。
     pub(super) fn apply_status(&mut self, i18n: &I18n) {
+        if let Some(key) = self.editing_problem() {
+            self.set_msg(i18n.text(key), Tone::Warn, false);
+            return;
+        }
         if self.problems().contains(&DraftProblem::ClassConflict) {
             self.set_msg(i18n.text("builder.classConflict"), Tone::Warn, false);
         }
@@ -271,6 +368,10 @@ impl BuilderMemory {
 
     /// 点搜索结果行（TS 结果行 click）：拒绝时写 err 提示、草稿不动；加上时作废卡组码、清提示、查职业冲突。
     pub(super) fn add_card(&mut self, card: &DraftCard, i18n: &I18n) -> AddVerdict {
+        if self.read_only {
+            self.apply_status(i18n);
+            return AddVerdict::Full;
+        }
         let verdict = add_one(&mut self.draft, card);
         match verdict.i18n_key() {
             // `builder.full` 带 {cap}；`builder.copiesCap` 没有占位，填了也不变
@@ -290,6 +391,9 @@ impl BuilderMemory {
 
     /// 草稿行「−」：减一张（减到 0 删行）并作废卡组码；草稿里没有这张时什么都不动。
     pub(super) fn remove_card(&mut self, dbf_id: i64) -> bool {
+        if self.read_only {
+            return false;
+        }
         let removed = remove_one(&mut self.draft, dbf_id);
         if removed {
             self.invalidate_code();
@@ -300,6 +404,13 @@ impl BuilderMemory {
     /// 「清空草稿」。
     pub(super) fn clear_draft(&mut self, i18n: &I18n) {
         self.draft.clear();
+        self.heroes.clear();
+        self.sideboards.clear();
+        self.loaded_hero.clear();
+        self.read_only = false;
+        if ![BUILDER_FORMAT_STANDARD, BUILDER_FORMAT_WILD].contains(&self.format) {
+            self.format = BUILDER_FORMAT_STANDARD;
+        }
         self.invalidate_code();
         self.set_msg(i18n.text("builder.cleared"), Tone::Ok, false);
     }
@@ -388,8 +499,27 @@ impl BuilderMemory {
         Some(text)
     }
 
+    /// 回包与原始输入同属一次载入；在途时编辑输入框不会改变可复制的原码。
+    pub(super) fn complete_load(
+        &mut self,
+        op: Operation,
+        input: &str,
+        reply: Option<DecodeDeckReply>,
+        i18n: &I18n,
+        name_cmp: impl FnMut(&str, &str) -> Ordering,
+    ) -> Option<usize> {
+        if !self.is_current(op) {
+            return None;
+        }
+        let result = self.apply_decoded(reply, i18n, name_cmp)?;
+        if self.read_only {
+            self.code = input.to_owned();
+        }
+        Some(result)
+    }
+
     /// `decode-deck` 回包（`None` = IPC 失败）→ 新草稿：失败写 err 提示、既有草稿不动，返回 `None`；成功时
-    /// 职业只在是组卡器职业时才改、格式照回包（见 [`load_format`]），草稿按 `deck_rules::draft_from_decoded`
+    /// 职业只在是组卡器职业时才改、格式原样保留，草稿按 `deck_rules::draft_from_decoded`
     /// 建行排序，作废卡组码、清空输入框，返回备选卡条数（结果提示在随后的搜索跑完再写，见 [`Self::loaded_msg`]）。
     pub(super) fn apply_decoded(
         &mut self,
@@ -399,26 +529,41 @@ impl BuilderMemory {
     ) -> Option<usize> {
         let decoded = reply.filter(|r| r.ok).and_then(|r| {
             let cards = r.cards?;
-            Some((cards, r.hero_class, r.format, r.sideboards))
+            Some((cards, r.hero_class, r.format, r.sideboards, r.heroes))
         });
-        let Some((cards, hero_class, format, sideboards)) = decoded else {
+        let Some((cards, hero_class, format, sideboards, heroes)) = decoded else {
             self.set_msg(i18n.text("builder.loadFail"), Tone::Err, false);
             return None;
         };
-        if let Some(klass) = hero_class.filter(|k| is_builder_class(k)) {
-            self.hero = klass;
+        if let Some(klass) = hero_class.as_ref().filter(|k| is_builder_class(k)) {
+            self.hero = klass.clone();
         }
-        if let Some(format) = format.filter(|&f| f != 0) {
-            self.format = load_format(format);
+        if let Some(format) = format {
+            self.format = format;
         }
         self.draft = draft_from_decoded(&cards, name_cmp);
         self.invalidate_code();
+        self.heroes = heroes.unwrap_or_default();
+        self.sideboards = sideboards.unwrap_or_default();
+        self.loaded_hero = self.hero.clone();
+        self.loaded_format = self.format;
+        self.read_only = ![BUILDER_FORMAT_WILD, BUILDER_FORMAT_STANDARD].contains(&self.format)
+            || self.heroes.len() > 1
+            || hero_class.as_deref().is_some_and(|k| !is_builder_class(k));
+        if self.read_only {
+            self.code = self.load_code.trim().to_owned();
+            self.code_rev = Some(self.draft_rev);
+        }
         self.load_code.clear();
-        Some(sideboards.map_or(0, |s| s.len()))
+        Some(self.sideboards.len())
     }
 
-    /// 载入完成的提示：带备选卡时 warn 告知未载入，否则 ok（TS `fmtPlural(builder.loaded*)`）。
+    /// 载入完成：备牌已保留但不提供编辑器；不支持的格式明确只读。
     pub(super) fn loaded_msg(&mut self, sideboards: usize, i18n: &I18n) {
+        if self.read_only {
+            self.apply_status(i18n);
+            return;
+        }
         let n = self.total();
         if sideboards > 0 {
             let side = sideboards.to_string();
@@ -441,6 +586,10 @@ impl BuilderMemory {
     /// 编码前本地拦截（`deck_rules::encode_gate`）：拦下时写 err 提示返回 `None`，放行时返回草稿问题
     /// （编码成功后据此选「已生成」还是「已生成草稿码」）。
     pub(super) fn encode_gate_check(&mut self, i18n: &I18n) -> Option<Vec<DraftProblem>> {
+        if let Some(key) = self.editing_problem() {
+            self.set_msg(i18n.text(key), Tone::Warn, false);
+            return None;
+        }
         let problems = self.problems();
         if let Some(gate) = encode_gate(&problems) {
             // 只有 `builder.tooMany` 带 {cap}
@@ -475,12 +624,15 @@ impl BuilderMemory {
 
     /// 编码成功：写 `#builder-code`、记下它对应的草稿版本；合法卡组 ok「已生成」，否则 warn「已生成草稿码」。
     pub(super) fn encoded(&mut self, code: String, rev: u64, legal: bool, i18n: &I18n) {
+        if rev != self.draft_rev {
+            return;
+        }
         self.code = code;
         self.code_rev = Some(rev);
         if legal {
             self.set_msg(i18n.text("builder.encoded"), Tone::Ok, false);
         } else {
-            self.set_msg(i18n.text("builder.encodedDraft"), Tone::Warn, false);
+            self.validation_msg("builder.encodedDraft", i18n);
         }
     }
 
@@ -497,7 +649,7 @@ impl BuilderMemory {
     /// 存入卡组库的结果提示。
     pub(super) fn saved(&mut self, ok: bool, i18n: &I18n) {
         if ok {
-            self.set_msg(i18n.text("builder.saved"), Tone::Ok, false);
+            self.validation_msg("builder.saved", i18n);
         } else {
             self.set_msg(i18n.text("builder.saveFail"), Tone::Err, false);
         }
@@ -506,7 +658,7 @@ impl BuilderMemory {
     /// 复制卡组码的结果提示（与设置页复制同一组文案）。
     pub(super) fn copied(&mut self, ok: bool, i18n: &I18n) {
         if ok {
-            self.set_msg(i18n.text("settings.httpOverlay.copied"), Tone::Ok, false);
+            self.validation_msg("settings.httpOverlay.copied", i18n);
         } else {
             self.set_msg(
                 i18n.text("settings.httpOverlay.copyFailed"),
@@ -514,6 +666,28 @@ impl BuilderMemory {
                 false,
             );
         }
+    }
+
+    fn validation_msg(&mut self, result: &str, i18n: &I18n) {
+        let problems = self.problems();
+        let key = if let Some(key) = self.editing_problem() {
+            key
+        } else if problems.contains(&DraftProblem::ClassConflict) {
+            "builder.classConflict"
+        } else if problems.contains(&DraftProblem::FormatConflict) {
+            "builder.formatConflict"
+        } else if problems.contains(&DraftProblem::CopiesExceeded) {
+            "builder.copiesCap"
+        } else if problems.contains(&DraftProblem::Incomplete) {
+            "builder.incompleteSize"
+        } else {
+            "builder.uncheckedRules"
+        };
+        self.set_msg(
+            format!("{} {}", i18n.text(result), i18n.text(key)),
+            Tone::Warn,
+            false,
+        );
     }
 }
 
@@ -544,16 +718,6 @@ pub(super) fn parse_format(value: &str) -> i64 {
         .ok()
         .filter(|&n| n != 0)
         .unwrap_or(BUILDER_FORMAT_STANDARD)
-}
-
-/// 卡组码里的格式 → 下拉值。TS 写 `format.value = String(res.format)`：下拉只有 1 / 2 两项，其余值
-/// （经典 3、幻变 4 …）让下拉落空、读回按 `|| 2` 当标准——这里直接归到标准。
-pub(super) fn load_format(format: i64) -> i64 {
-    if format == BUILDER_FORMAT_WILD {
-        BUILDER_FORMAT_WILD
-    } else {
-        BUILDER_FORMAT_STANDARD
-    }
 }
 
 /// 草稿栏 32px 环（r = 14，周长 2πr ≈ 88）的 `stroke-dasharray`（TS `syncBuilderRing`）。
@@ -619,6 +783,7 @@ mod tests {
 
     fn decoded(dbf_id: i64, count: i64, card_id: &str, name: &str, cost: i64) -> DecodedDeckCard {
         DecodedDeckCard {
+            standard_legal: None,
             dbf_id,
             count,
             card_id: card_id.to_owned(),
@@ -635,6 +800,7 @@ mod tests {
         vec![
             decoded(2, 2, "EX1_002", "雪崩", 3),
             DecodedDeckCard {
+                standard_legal: None,
                 rarity: Some("COMMON".to_owned()),
                 ..decoded(1, 1, "EX1_001", "寒冰箭", 1)
             },
@@ -659,6 +825,7 @@ mod tests {
 
     fn hit(dbf_id: i64, card_id: &str, name: &str, cost: i64) -> SearchCardRow {
         SearchCardRow {
+            standard_legal: None,
             card_id: card_id.to_owned(),
             name: name.to_owned(),
             cost,
@@ -673,6 +840,7 @@ mod tests {
 
     fn card(dbf_id: i64, cost: i64, rarity: Option<&str>, klass: Option<&str>) -> DraftCard {
         DraftCard {
+            standard_legal: None,
             card_id: format!("C{dbf_id}"),
             name: format!("卡{dbf_id}"),
             cost,
@@ -762,7 +930,7 @@ mod tests {
     fn load_with_sideboard_warns() {
         let tr = i18n(&[(
             "builder.loadedWithSideboard",
-            "已载入 {n} 张；{side} 张备选卡未载入",
+            "已载入 {n} 张；{side} 张备牌已保留但不可编辑",
         )]);
         let mut mem = BuilderMemory::default();
         let reply = DecodeDeckReply {
@@ -776,7 +944,7 @@ mod tests {
         let side = mem.apply_decoded(Some(reply), &tr, |a, b| a.cmp(b));
         assert_eq!(side, Some(1));
         mem.loaded_msg(1, &tr);
-        assert_eq!(mem.msg.text, "已载入 3 张；1 张备选卡未载入");
+        assert_eq!(mem.msg.text, "已载入 3 张；1 张备牌已保留但不可编辑");
         assert_eq!(mem.msg.tone, Tone::Warn);
     }
 
@@ -833,13 +1001,14 @@ mod tests {
         };
         mem.apply_decoded(Some(reply), &tr, |a, b| a.cmp(b));
         assert_eq!(mem.hero, "PRIEST", "NEUTRAL 不是组卡器职业");
-        assert_eq!(mem.format, 1, "格式 0 当缺省");
+        assert_eq!(mem.format, 0, "未知格式原样保留");
         let reply = DecodeDeckReply {
             format: Some(3),
             ..reply_ok(cards())
         };
         mem.apply_decoded(Some(reply), &tr, |a, b| a.cmp(b));
-        assert_eq!(mem.format, BUILDER_FORMAT_STANDARD);
+        assert_eq!(mem.format, 3);
+        assert!(mem.read_only);
     }
 
     /// rendererBuilder.test.ts:248「组卡器搜索：在途出骨架 + aria-busy；新回包先清掉上一次的「无结果 / 已截断」；
@@ -959,7 +1128,7 @@ mod tests {
             .expect("已选职业即可起查");
         assert_eq!(mem.results_lang_key, "en-US|enUS");
         assert_eq!(
-            serde_json::to_value(SearchArgs { query }).expect("序列化"),
+            query.args(),
             json!({ "query": {
                 "query": "", "cardClass": "MAGE", "rarity": "", "type": "SPELL", "cost": "7+", "format": 2
             } })
@@ -978,6 +1147,7 @@ mod tests {
         let (seq, _) = mem.begin_search("zh-CN|zhCN".to_owned()).expect("已选职业");
         assert!(!mem.prime_needed(), "骨架在 → 不首查");
         let no_dbf = SearchCardRow {
+            standard_legal: None,
             dbf_id: None,
             ..hit(0, "N", "无", 1)
         };
@@ -1068,6 +1238,7 @@ mod tests {
         assert_eq!(mem.encode_gate_check(&tr), None);
         assert_eq!(mem.msg.text, "builder.needCards");
         mem.draft = vec![DraftCard {
+            standard_legal: None,
             count: 41,
             ..card(1, 1, None, None)
         }];
@@ -1075,6 +1246,7 @@ mod tests {
         assert_eq!(mem.msg.text, "builder.encodeFail", "份数非法");
         mem.draft = (0..21)
             .map(|i| DraftCard {
+                standard_legal: None,
                 count: 2,
                 ..card(i + 1, 1, None, None)
             })
@@ -1099,7 +1271,7 @@ mod tests {
         let (rev, cards) = mem.encode_cards();
         assert_eq!(cards, [(7, 1)]);
         mem.encoded("AAEC".to_owned(), rev, false, &tr);
-        assert_eq!(mem.msg.text, "builder.encodedDraft");
+        assert_eq!(mem.msg.text, "builder.encodedDraft builder.incompleteSize");
         assert_eq!(mem.msg.tone, Tone::Warn);
         assert_eq!(mem.reusable_code().as_deref(), Some("AAEC"));
         mem.encoded("AAED".to_owned(), rev, true, &tr);
@@ -1127,7 +1299,7 @@ mod tests {
         mem.saved(true, &tr);
         assert_eq!(
             (mem.msg.text.as_str(), mem.msg.tone),
-            ("builder.saved", Tone::Ok)
+            ("builder.saved builder.incompleteSize", Tone::Warn)
         );
         mem.saved(false, &tr);
         assert_eq!(
@@ -1135,7 +1307,10 @@ mod tests {
             ("builder.saveFail", Tone::Err)
         );
         mem.copied(true, &tr);
-        assert_eq!(mem.msg.text, "settings.httpOverlay.copied");
+        assert_eq!(
+            mem.msg.text,
+            "settings.httpOverlay.copied builder.incompleteSize"
+        );
         mem.copied(false, &tr);
         assert_eq!(mem.msg.text, "settings.httpOverlay.copyFailed");
         assert_eq!(mem.msg.tone, Tone::Err);
@@ -1161,42 +1336,15 @@ mod tests {
     /// IPC 入参形状（与 TS `ipcArgs` 打包结果逐键相同）
     #[test]
     fn ipc_args_match_ts_shapes() {
-        let encode = EncodeArgs {
-            payload: EncodePayload {
-                format: 2,
-                heroes: vec![7],
-                cards: vec![(1, 2), (3, 1)],
-            },
+        let encode = EncodePayload {
+            format: 2,
+            heroes: vec![7],
+            cards: vec![(1, 2), (3, 1)],
+            sideboards: Vec::new(),
         };
         assert_eq!(
-            serde_json::to_value(encode).expect("序列化"),
+            encode.args(),
             json!({ "payload": { "format": 2, "heroes": [7], "cards": [[1, 2], [3, 1]] } })
-        );
-        let hero = HeroArgs {
-            card_class: "MAGE".to_owned(),
-        };
-        assert_eq!(
-            serde_json::to_value(hero).expect("序列化"),
-            json!({ "cardClass": "MAGE" })
-        );
-        let text = TextArgs {
-            text: "AAEC".to_owned(),
-        };
-        assert_eq!(
-            serde_json::to_value(text).expect("序列化"),
-            json!({ "text": "AAEC" })
-        );
-        let save = SaveArgs {
-            payload: SavePayload {
-                name: "法师".to_owned(),
-                code: "AAEC".to_owned(),
-                tags: Vec::new(),
-                notes: String::new(),
-            },
-        };
-        assert_eq!(
-            serde_json::to_value(save).expect("序列化"),
-            json!({ "payload": { "name": "法师", "code": "AAEC", "tags": [], "notes": "" } })
         );
     }
 
@@ -1235,8 +1383,6 @@ mod tests {
         assert_eq!(parse_format("2"), 2);
         assert_eq!(parse_format(""), 2);
         assert_eq!(parse_format("0"), 2);
-        assert_eq!(load_format(1), 1);
-        assert_eq!(load_format(4), 2);
 
         let tr = i18n(&[("class.MAGE", "法师"), ("misc.unknown", "未知")]);
         assert_eq!(save_name(&tr, "MAGE"), "法师");
@@ -1244,5 +1390,79 @@ mod tests {
         assert_eq!(save_name(&tr, ""), "未知");
         let blank = i18n(&[("misc.unknown", ""), ("builder.title", "组卡")]);
         assert_eq!(save_name(&blank, ""), "组卡");
+    }
+
+    #[test]
+    fn requests_capture_sideboards_heroes_and_invalidate_on_edits_or_new_actions() {
+        let tr = i18n(&[]);
+        let mut mem = BuilderMemory {
+            load_code: "ORIGINAL".into(),
+            ..BuilderMemory::default()
+        };
+        let sideboards = vec![DeckSideboardCard {
+            card: 9,
+            owner: 1,
+            count: 2,
+        }];
+        mem.apply_decoded(
+            Some(DecodeDeckReply {
+                heroes: Some(vec![637]),
+                hero_class: Some("MAGE".into()),
+                sideboards: Some(sideboards.clone()),
+                ..reply_ok(cards())
+            }),
+            &tr,
+            str::cmp,
+        );
+        let request = mem.begin_encode(&tr).unwrap();
+        assert_eq!(request.payload.heroes, [637]);
+        assert_eq!(request.payload.sideboards, sideboards);
+        assert_eq!(request.payload.format, 2);
+        assert!(mem.is_current(request.operation));
+        mem.begin_operation();
+        assert!(!mem.is_current(request.operation));
+        let request = mem.begin_encode(&tr).unwrap();
+        mem.remove_card(1);
+        assert!(!mem.is_current(request.operation));
+        assert_eq!(mem.editing_problem(), Some("builder.sideboardConflict"));
+        assert!(mem.begin_encode(&tr).is_none());
+        assert_eq!(mem.sideboards, sideboards, "不能静默丢弃备牌");
+        mem.clear_draft(&tr);
+        assert!(mem.sideboards.is_empty() && mem.heroes.is_empty());
+    }
+
+    #[test]
+    fn unsupported_format_is_read_only_and_original_code_can_be_copied() {
+        let tr = i18n(&[]);
+        let mut mem = BuilderMemory {
+            load_code: "ORIGINAL".into(),
+            ..BuilderMemory::default()
+        };
+        let op = mem.begin_operation();
+        mem.load_code = "NEW INPUT WHILE WAITING".into();
+        mem.complete_load(
+            op,
+            "ORIGINAL",
+            Some(DecodeDeckReply {
+                format: Some(4),
+                ..reply_ok(cards())
+            }),
+            &tr,
+            str::cmp,
+        );
+        assert!(mem
+            .complete_load(op, "STALE", Some(reply_ok(cards())), &tr, str::cmp)
+            .is_none());
+        let before = mem.draft.clone();
+        assert_eq!(mem.format, 4);
+        assert!(mem.read_only);
+        assert_eq!(mem.reusable_code().as_deref(), Some("ORIGINAL"));
+        assert!(mem.begin_encode(&tr).is_none());
+        assert!(!mem.remove_card(1));
+        mem.add_card(&card(88, 1, None, None), &tr);
+        assert_eq!(mem.draft, before);
+        mem.clear_draft(&tr);
+        assert!(!mem.read_only);
+        assert_eq!(mem.format, 2);
     }
 }

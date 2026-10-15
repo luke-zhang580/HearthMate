@@ -406,25 +406,15 @@ async fn reset_appearance(env: SettingsCtx) {
     }
     let defaults = SkinSettings::default();
     let mut patch = skin_settings_map(&defaults);
-    let sig = with_settings(env, |s, lang| {
+    with_settings(env, |s, _| {
         patch.insert(
             PREV_SETTINGS_SNAPSHOT_KEY.to_owned(),
             Value::from(skin_snapshot(&d, s)),
         );
-        LiveSig::new(defaults, s, lang, crate::skin::prefers_light_now())
-    });
-    spawn_local(async move {
-        if !env.write(patch).await {
-            // 扳回宿主那一套，签名与原因行按落盘值复位（NEW-r13-settings-03）
-            super::revert_failed_write(env);
-        }
     });
     crate::skin::clear();
     forget_live();
-    if let Some(sig) = sig {
-        apply_live(sig, true);
-    }
-    toast(ToastKind::Ok, d.text_or("toast.saved", "Saved"));
+    super::super::actions::write_skin(env, patch);
 }
 
 /// `skin-preset-save` 的载荷 `{ id?, name, json, image }`（选中的是用户槽时带 `id` 覆盖该槽，否则不带、新建）。

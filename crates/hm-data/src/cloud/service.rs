@@ -51,8 +51,10 @@ use std::time::Duration;
 const FETCH_TIMEOUT_MS: u64 = 15_000;
 /// 时钟回拨 / 快照恢复后 `fetchedAt` 落在未来时的容忍上限；超过视为损坏。
 const CLOCK_SKEW_MAX_MS: f64 = 7.0 * 24.0 * 60.0 * 60.0 * 1000.0;
-/// 单端点响应上限（实测最大明细 ≈ 3 MB；16 MB 留余量）。
+/// 普通端点响应上限（实测最大明细 ≈ 3 MB；16 MB 留余量）。
 const RESPONSE_MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// 构筑概览包含全部原型：2026-10-15 狂野正文 21,851,729 B、gzip 1,942,185 B。
+/// reqwest 会先解 Content-Encoding，再交给受限读取；概览按解压预算收，其他端点仍为 16 MiB。
 const GUNZIP_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// `cloud-cache/` 清理阈值（D-07）：mtime 超过 14×TTL（7 天）视为废弃。
 pub const CLOUD_CACHE_PRUNE_AGE_MS: f64 = 14.0 * CLOUD_CACHE_TTL_MS as f64;
@@ -355,6 +357,13 @@ impl CloudStatsService {
     }
 
     fn note_endpoint_healthy(&mut self, name: &str, kind: CloudEndpointKind, fetched_at: f64) {
+        if self
+            .endpoint_status_by_name
+            .get(name)
+            .is_some_and(|s| s.degraded)
+        {
+            tracing::info!("[cloud] 端点 {name} 已恢复");
+        }
         let persist_failed = self
             .endpoint_status_by_name
             .get(name)
@@ -380,6 +389,17 @@ impl CloudStatsService {
         stale_fetched_at: Option<f64>,
     ) {
         let prev = self.endpoint_status_by_name.get(name).cloned();
+        if prev
+            .as_ref()
+            .and_then(|p| p.last_error.as_ref())
+            .is_none_or(|e| e.reason != reason || e.detail != detail)
+        {
+            tracing::warn!(
+                "[cloud] 端点 {name} 失败：{reason:?}，{}；过期缓存回落={}",
+                detail.as_deref().unwrap_or("无详细原因"),
+                stale_fetched_at.is_some()
+            );
+        }
         let last_success_ts =
             stale_fetched_at.or_else(|| prev.as_ref().and_then(|p| p.last_success_ts));
         let now = self.now();
@@ -556,13 +576,15 @@ impl CloudStatsService {
         &self,
         http: &dyn HttpClient,
         url: &str,
+        kind: CloudEndpointKind,
     ) -> Result<Value, (CloudEndpointFailReason, Option<String>)> {
-        let req = HttpRequest::new(
-            url,
-            RESPONSE_MAX_BYTES,
-            Duration::from_millis(FETCH_TIMEOUT_MS),
-        )
-        .with_header("Accept-Encoding", "gzip, deflate, identity");
+        let response_max = if kind == CloudEndpointKind::ConstructedOverview {
+            GUNZIP_MAX_BYTES
+        } else {
+            RESPONSE_MAX_BYTES
+        };
+        let req = HttpRequest::new(url, response_max, Duration::from_millis(FETCH_TIMEOUT_MS))
+            .with_header("Accept-Encoding", "gzip, identity");
         let buf = http.fetch_bytes_limited(&req).map_err(|e| match &e {
             HttpError::Status(s) => (CloudEndpointFailReason::Http, Some(format!("HTTP {s}"))),
             HttpError::TooLarge { .. } => {
@@ -576,7 +598,8 @@ impl CloudStatsService {
 
     /// 兼容入口：结构化失败折叠为 `None`。
     pub fn fetch_json_gz(&self, http: &dyn HttpClient, url: &str) -> Option<Value> {
-        self.fetch_json_detailed(http, url).ok()
+        self.fetch_json_detailed(http, url, CloudEndpointKind::Unknown)
+            .ok()
     }
 
     /// 新鲜数据时间只累进（D-04）。
@@ -677,7 +700,7 @@ impl CloudStatsService {
                 });
             }
         }
-        let fetched = self.fetch_json_detailed(http, url);
+        let fetched = self.fetch_json_detailed(http, url, kind);
         let failure = match &fetched {
             Ok(json) if is_valid(json) => {
                 let fetched_at = self.now();
@@ -1462,6 +1485,141 @@ mod tests {
         json!({ "lastUpdated": 1_700_000_000, "heroStats": [
             { "heroCardId": "BG_HERO_A", "averagePosition": 3.42, "dataPoints": 1000 }
         ] })
+    }
+
+    fn padded_json(payload: &Value, size: usize) -> Vec<u8> {
+        let mut bytes = serde_json::to_vec(payload).expect("JSON");
+        bytes.resize(size, b' ');
+        bytes
+    }
+
+    fn gzip_json(bytes: &[u8]) -> Vec<u8> {
+        use std::io::Write as _;
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(bytes).expect("gzip write");
+        enc.finish().expect("gzip finish")
+    }
+
+    fn overview_payload() -> Value {
+        json!({ "archetypeStats": [
+            { "id": 7, "name": "priest", "winrate": 0.55, "totalGames": 1200 }
+        ] })
+    }
+
+    /// 2026-10-15 狂野概览实测 21,851,729 B：reqwest 自动解 gzip 后超过旧 16 MiB 闸门。
+    #[test]
+    fn large_constructed_overview_loads_plain_and_gzip() {
+        let plain = padded_json(&overview_payload(), 22 * 1024 * 1024);
+        for compressed in [false, true] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let mut svc = service(dir.path(), Arc::new(FixedClock::new(NOW)));
+            svc.configure_slice(&CloudSlice {
+                constructed_format: Some("wild".into()),
+                ..CloudSlice::default()
+            });
+            let url = svc.constructed_overview_url();
+            let stub = StubHttpClient::new();
+            stub.route_bytes(
+                &url,
+                if compressed {
+                    gzip_json(&plain)
+                } else {
+                    plain.clone()
+                },
+            );
+            let rows = svc
+                .constructed_archetypes(&stub)
+                .expect("large valid overview");
+            assert_eq!(rows["priest"].n, 1200.0);
+            assert!(!svc.cloud_degraded());
+            assert!(dir
+                .path()
+                .join("constructed-archetypes-wild-legend-diamond-last-patch.json")
+                .is_file());
+            let req = stub.last_request(&url).expect("request");
+            assert_eq!(
+                req.headers,
+                vec![("Accept-Encoding".into(), "gzip, identity".into())]
+            );
+            assert!(svc.constructed_archetypes(&stub).is_some());
+            assert_eq!(
+                stub.call_count(&url),
+                1,
+                "valid cached overview avoids another request"
+            );
+        }
+    }
+
+    #[test]
+    fn oversized_constructed_overview_keeps_good_cache() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let clock = Arc::new(FixedClock::new(NOW));
+        let mut svc = service(dir.path(), clock.clone());
+        let url = svc.constructed_overview_url();
+        let stub = StubHttpClient::new();
+        stub.route_json(&url, &overview_payload());
+        svc.constructed_archetypes(&stub).expect("initial overview");
+        let cache = dir
+            .path()
+            .join("constructed-archetypes-legend-diamond-last-patch.json");
+        let before = std::fs::read(&cache).expect("cache");
+        clock.advance(CLOUD_CACHE_TTL_MS as f64 + 1.0);
+        let oversized = padded_json(&overview_payload(), 64 * 1024 * 1024 + 1);
+        for compressed in [false, true] {
+            stub.route_bytes(
+                &url,
+                if compressed {
+                    gzip_json(&oversized)
+                } else {
+                    oversized.clone()
+                },
+            );
+            let rows = svc.constructed_archetypes(&stub).expect("stale fallback");
+            assert_eq!(rows["priest"].n, 1200.0);
+            assert!(svc.cloud_degraded());
+            assert_eq!(svc.updated_at, Some(NOW));
+            assert_eq!(svc.stale_updated_at, Some(NOW));
+            assert_eq!(std::fs::read(&cache).expect("cache unchanged"), before);
+            let statuses = svc.endpoint_statuses();
+            let error = statuses["constructed-archetypes-legend-diamond-last-patch"]
+                .last_error
+                .as_ref()
+                .expect("size error");
+            assert_eq!(error.reason, CloudEndpointFailReason::InvalidPayload);
+            assert!(error
+                .detail
+                .as_deref()
+                .expect("size detail")
+                .contains("67108864"));
+        }
+    }
+
+    #[test]
+    fn other_cloud_endpoints_keep_16_mib_limit() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut svc = service(dir.path(), Arc::new(FixedClock::new(NOW)));
+        let url = svc.endpoint_url(
+            EndpointField::BgHeroOverviewPath,
+            &[("mmr", "mmr-100"), ("time", "last-patch")],
+        );
+        let stub = StubHttpClient::new();
+        stub.route_bytes(&url, padded_json(&bg_payload(), 16 * 1024 * 1024 + 1));
+        assert!(svc.bg_hero_stats(&stub).is_none());
+        assert!(!dir
+            .path()
+            .join("bg-hero-stats-mmr-100-last-patch.json")
+            .exists());
+        let statuses = svc.endpoint_statuses();
+        let error = statuses["bg-hero-stats-mmr-100-last-patch"]
+            .last_error
+            .as_ref()
+            .expect("size error");
+        assert_eq!(error.reason, CloudEndpointFailReason::InvalidPayload);
+        assert!(error
+            .detail
+            .as_deref()
+            .expect("size detail")
+            .contains("16777216"));
     }
 
     #[test]

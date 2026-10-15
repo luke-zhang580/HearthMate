@@ -943,3 +943,105 @@ impl Smoke {
 
 const W_U3_EXPECT: &str = "真鼠标点「另存为预设」→ 取名框开、焦点在 hm-modal-input；CDP 按 Esc → 框关、焦点回 btn-skin-save-preset；\
      再开、输入框写 80 个 N、真鼠标点确认 → 框关，2 s 内替身记下 1 次 skin_preset_save、payload.name 长 64，不落错误 toast / 宿主日志";
+
+// RR-02～05：通过既有桥替身的 hold/release 精确控制回包顺序。
+const RR_HELPERS: &str = r#"
+ const frame = () => new Promise(requestAnimationFrame);
+ const flush = async () => { await frame(); await frame(); };
+ const until = async (p) => { const start=performance.now(); while(!p()) {
+   if(performance.now()-start>5000) throw Error('RR wait timed out'); await frame(); } };
+ const calls = cmd => window.__HM_CALLS__.filter(x=>x.cmd===cmd);
+ const queue = (cmd,steps) => {const n=calls(cmd).length; window.__HM_SCRIPT__[cmd]=[...Array(n).fill(null),...steps]; return n;};
+ const held = (cmd,n) => until(()=>!!window.__HM_HELD__[`${cmd}#${n}`]);
+ const release = async (cmd,n) => {if(!window.__HM_RELEASE__(cmd,n)) throw Error('missing held reply'); await flush();};
+ const click = id => {const el=document.getElementById(id); if(!el) throw Error(id); el.click();};
+ const input = (id,value,event='input') => {const el=document.getElementById(id); el.value=value; el.dispatchEvent(new Event(event,{bubbles:true}));};
+ const results=[]; const check=(name,pass,detail=null)=>results.push({name,pass:!!pass,detail});
+"#;
+
+impl Smoke {
+    pub(super) async fn rr_builder(&self) -> R<Outcome> {
+        self.with_page("skin-save-preset", OpenOpts::main(1200,900,"zh-CN"), async |tab: &Tab| {
+            goto_tab(tab,"decklib").await?;
+            tab.wait_for("!!document.getElementById('builder-load-code')",5000).await?;
+            let script=format!("(async () => {{ {} {} }})()",RR_HELPERS,r#"
+ const deck=(id,format=2,sideboards=[])=>({ok:true,error:null,format,heroes:[637],heroClass:'MAGE',cards:[{dbfId:id,count:1,cardId:`CARD_${id}`,name:`Card ${id}`,cost:1,rarity:'COMMON',cardClass:'NEUTRAL',standardLegal:true}],sideboards});
+ const load=text=>{input('builder-load-code',text);click('btn-builder-load');};
+ const names=()=>document.getElementById('builder-list').textContent;
+ const code=()=>document.getElementById('builder-code').value;
+ window.__rrCopied=[];
+ Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async x=>{window.__rrCopied.push(x);}}});
+ queue('decode_deck',[{reply:deck(1)}]);load('BASE');await until(()=>names().includes('Card 1'));
+ check('load passes captured text',calls('decode_deck').at(-1).args.text==='BASE');
+ const options=id=>Array.from(document.getElementById(id).options,x=>x.value);
+ check('filter option order preserved',JSON.stringify(options('builder-type'))==='["","MINION","SPELL","WEAPON","LOCATION"]'&&JSON.stringify(options('builder-rarity'))==='["","COMMON","RARE","EPIC","LEGENDARY"]'&&JSON.stringify(options('builder-cost'))==='["","0","1","2","3","4","5","6","7+"]');
+ input('builder-type','SPELL','change');input('builder-rarity','LEGENDARY','change');input('builder-cost','7+','change');
+ await until(()=>calls('search_cards').at(-1)?.args.query.cost==='7+');
+ const filter=calls('search_cards').at(-1).args.query;check('filters reach search',filter.type==='SPELL'&&filter.rarity==='LEGENDARY',filter);
+ input('builder-type','','change');input('builder-rarity','','change');input('builder-cost','','change');await flush();
+ input('builder-hero','WARRIOR','change');
+ let h=queue('hero_dbf_for_class',[{hold:true,reply:{ok:true,dbfId:7}}]);
+ const enc=calls('encode_deck').length;
+ click('btn-builder-save');await held('hero_dbf_for_class',h);
+ input('builder-hero','DRUID','change');await release('hero_dbf_for_class',h);
+ check('hero query edit cancels encode/save',calls('hero_dbf_for_class').at(-1).args.cardClass==='WARRIOR'&&calls('encode_deck').length===enc&&calls('deck_lib_save').length===0);
+ queue('hero_dbf_for_class',[{reply:{ok:true,dbfId:274}}]);
+ let n=queue('encode_deck',[{hold:true,reply:{ok:true,code:'OLD_SAVE'}}]);
+ click('btn-builder-save');await held('encode_deck',n);click('btn-builder-clear');await release('encode_deck',n);
+ check('encode clear prevents save/code',calls('deck_lib_save').length===0&&code()==='');
+ n=queue('decode_deck',[{hold:true,reply:deck(2)},{hold:true,reply:deck(3)}]);
+ load('A');await held('decode_deck',n);load('B');await held('decode_deck',n+1);
+ await release('decode_deck',n+1);await until(()=>names().includes('Card 3'));await release('decode_deck',n);
+ check('out-of-order loads keep B',names().includes('Card 3')&&!names().includes('Card 2'));
+ n=queue('decode_deck',[{hold:true,reply:deck(4)}]);load('C');await held('decode_deck',n);
+ click('btn-builder-clear');await release('decode_deck',n);check('clear invalidates load',!names().includes('Card 4'));
+ const side=[{card:9,owner:5,count:2}];queue('decode_deck',[{reply:deck(5,1,side)}]);load('SIDES');await until(()=>names().includes('Card 5'));
+ n=queue('encode_deck',[{hold:true,reply:{ok:true,code:'SIDE_CODE'}}]);click('btn-builder-copy');await held('encode_deck',n);
+ const p=calls('encode_deck').at(-1).args.payload;
+ check('preserve format heroes cards sideboards',p.format===1&&JSON.stringify(p.heroes)==='[637]'&&JSON.stringify(p.cards)==='[[5,1]]'&&JSON.stringify(p.sideboards)===JSON.stringify(side),p);
+ document.querySelector('#builder-list button').click();await release('encode_deck',n);
+ check('edit cancels clipboard and blocks orphan save',window.__rrCopied.length===0&&code()===''&&document.getElementById('btn-builder-save').disabled);
+ queue('decode_deck',[{reply:deck(6,4)}]);load('ORIGINAL_UNSUPPORTED');await until(()=>names().includes('Card 6'));
+ click('btn-builder-copy');await until(()=>window.__rrCopied.length===1);
+ check('unsupported format read-only original copy',document.getElementById('builder-format').value==='4'&&document.getElementById('btn-builder-save').disabled&&document.getElementById('btn-builder-encode').disabled&&window.__rrCopied[0]==='ORIGINAL_UNSUPPORTED');
+ check('no stale persistence',calls('deck_lib_save').length===0);
+ queue('decode_deck',[{reply:deck(7)}]);load('SAVE_ME');await until(()=>names().includes('Card 7'));
+ queue('encode_deck',[{reply:{ok:true,code:'CAPTURED_SAVE'}}]);
+ n=queue('deck_lib_save',[{hold:true,reply:{ok:true}}]);click('btn-builder-save');await held('deck_lib_save',n);
+ const saved=calls('deck_lib_save').at(-1).args.payload;
+ click('btn-builder-clear');await flush();const msg=document.getElementById('builder-msg').textContent;await release('deck_lib_save',n);
+ check('save commits captured code once and leaves newer UI alone',calls('deck_lib_save').length===1&&saved.code==='CAPTURED_SAVE'&&!!saved.name&&JSON.stringify(saved.tags)==='[]'&&saved.notes===''&&code()===''&&document.getElementById('builder-msg').textContent===msg,saved);return results;
+"#);
+            let detail=tab.eval(&script).await?;
+            Ok(outcome(detail.items().iter().all(|r|r.get("pass").truthy()),detail,"快照贯通异步操作；旧回包无副作用；备牌原样保留；不支持格式只读"))
+        }).await
+    }
+
+    pub(super) async fn rr_skin(&self) -> R<Outcome> {
+        self.with_page("skin-save-preset", OpenOpts::main(1200,900,"zh-CN"), async |tab: &Tab| {
+            goto_tab(tab,"settings").await?;
+            tab.wait_for("!!document.querySelector('#skin-presets .skin-card[data-preset=\"ivory\"]')",5000).await?;
+            let script=format!("(async () => {{ {} {} }})()",RR_HELPERS,r#"
+ const read=()=>document.documentElement.style.getPropertyValue('--hm-accent').trim();
+ const pick=id=>document.querySelector(`#skin-presets .skin-card[data-preset="${id}"]`).click();
+ const base=read();
+ let n=queue('set_setting',[{hold:true,reply:{ok:false}},{hold:true,reply:{ok:false}}]);
+ pick('charcoal-gold');await held('set_setting',n);pick('ivory');await held('set_setting',n+1);const b=read();
+ await release('set_setting',n);check('A failure preserves B',read()===b,{base,b,actual:read()});
+ await release('set_setting',n+1);check('current B failure restores host',read()===base,{base,actual:read()});
+ n=queue('set_setting',[{hold:true,reply:{ok:false}},{hold:true}]);
+ pick('charcoal-gold');await held('set_setting',n);pick('ivory');await held('set_setting',n+1);const b2=read();
+ await release('set_setting',n+1);await release('set_setting',n);
+ check('B success then A failure preserves B',read()===b2 && window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{expected:b2,actual:read(),host:window.__HM_MOCK__.getState().settings.skinPreset});
+ const previewAccent=()=>{const field=document.querySelector('input[data-setting="skinAccent"]');field.value='#9966cc';field.dispatchEvent(new Event('input',{bubbles:true}));};
+ previewAccent();await flush();const expected=read();
+ n=queue('set_setting',[{hold:true,reply:{ok:false}}]);pick('charcoal-gold');await held('set_setting',n);
+ previewAccent();await flush();previewAccent();await flush();
+ await release('set_setting',n);
+ check('multi-key failure preserves newer same-value unsubmitted preview',read()===expected&&document.querySelector('input[data-setting="skinAccent"]').value==='#9966cc'&&calls('set_setting').length===n+1&&window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{expected,actual:read()});return results;
+"#);
+            let detail=tab.eval(&script).await?;
+            Ok(outcome(detail.items().iter().all(|r|r.get("pass").truthy()),detail,"旧失败不撤新预览；最新失败正确恢复宿主外观"))
+        }).await
+    }
+}

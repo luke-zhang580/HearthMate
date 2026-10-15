@@ -123,6 +123,8 @@ pub struct DraftCard {
     /// 多职业牌的全部职业（卡库 `classes`，NEW-w2-deck-matches-01）：非空时职业冲突按它判（任一职业命中即
     /// 不冲突，与搜卡按 `classes` 命中同口径），缺省或空时按 `card_class`
     pub classes: Option<Vec<String>>,
+    /// 依据宿主现有标准卡池判断；卡池过期或卡牌信息不足时缺省。
+    pub standard_legal: Option<bool>,
 }
 
 impl DraftCard {
@@ -140,6 +142,7 @@ impl DraftCard {
             card_class: row.card_class.clone(),
             rarity: row.rarity.clone(),
             classes: row.classes.clone(),
+            standard_legal: row.standard_legal,
         })
     }
 
@@ -166,6 +169,7 @@ impl DraftCard {
             card_class: card.card_class.clone().filter(|k| !k.is_empty()),
             rarity: card.rarity.clone().filter(|r| !r.is_empty()),
             classes: card.classes.clone().filter(|v| !v.is_empty()),
+            standard_legal: card.standard_legal,
         }
     }
 }
@@ -189,6 +193,12 @@ pub enum DraftProblem {
     ClassConflict,
     /// 非空但不足 [`DECK_STANDARD_SIZE`] 张
     Incomplete,
+    /// 同一 dbfId 聚合后超过已知稀有度的副本上限。
+    CopiesExceeded,
+    /// 已知不属于所选格式的卡牌。
+    FormatConflict,
+    /// 缺少完整规则或事实，不能宣称通过全部游戏规则。
+    UncheckedRules,
 }
 
 impl DraftProblem {
@@ -203,6 +213,9 @@ impl DraftProblem {
             Self::BadCount => "badCount",
             Self::ClassConflict => "classConflict",
             Self::Incomplete => "incomplete",
+            Self::CopiesExceeded => "copiesExceeded",
+            Self::FormatConflict => "formatConflict",
+            Self::UncheckedRules => "uncheckedRules",
         }
     }
 
@@ -400,7 +413,7 @@ fn card_class_conflicts(card: &DraftCard, want: &str) -> bool {
 /// 草稿的全部问题（TS `builderDraftProblems`）：编码成功 ≠ 合法卡组，两者分开判。
 ///
 /// 顺序固定：`NoClass`（职业去空白后为空）→ 编码预检的那一条（[`encode_problem`]）→ `ClassConflict` →
-/// `Incomplete`（1..30 张）。
+/// `Incomplete`（非 30 张；扩容规则未确认）→ 副本问题 → 尚未检查的规则。
 #[must_use]
 pub fn draft_problems(cards: &[DraftCard], klass: &str) -> Vec<DraftProblem> {
     let mut problems = Vec::new();
@@ -413,8 +426,38 @@ pub fn draft_problems(cards: &[DraftCard], klass: &str) -> Vec<DraftProblem> {
     if class_conflict(cards, klass) {
         problems.push(DraftProblem::ClassConflict);
     }
-    if (1..DECK_STANDARD_SIZE).contains(&draft_total(cards)) {
+    if draft_total(cards) > 0 && draft_total(cards) != DECK_STANDARD_SIZE {
         problems.push(DraftProblem::Incomplete);
+    }
+    // 草稿至多几十张，直接合计同卡各行；不为 UI 的小表引入另一种有序树实例。
+    if cards.iter().any(|c| {
+        c.rarity.as_deref().is_some_and(|r| {
+            ["FREE", "COMMON", "RARE", "EPIC", "LEGENDARY"]
+                .contains(&r.to_ascii_uppercase().as_str())
+                && cards
+                    .iter()
+                    .filter(|other| other.dbf_id == c.dbf_id)
+                    .fold(0_i64, |total, other| total.saturating_add(other.count))
+                    > max_copies(Some(r))
+        })
+    }) {
+        problems.push(DraftProblem::CopiesExceeded);
+    }
+    // 符文、特殊卡牌与扩容条件未实现；基础检查没有违规也不代表完整合法。
+    problems.push(DraftProblem::UncheckedRules);
+    problems
+}
+
+/// 带格式事实的组卡器校验。底层编解码仍按协议处理，不受 UI 支持范围限制。
+#[must_use]
+pub fn draft_problems_for_format(
+    cards: &[DraftCard],
+    klass: &str,
+    format: i64,
+) -> Vec<DraftProblem> {
+    let mut problems = draft_problems(cards, klass);
+    if format == BUILDER_FORMAT_STANDARD && cards.iter().any(|c| c.standard_legal == Some(false)) {
+        problems.push(DraftProblem::FormatConflict);
     }
     problems
 }
@@ -425,8 +468,7 @@ pub fn can_encode(problems: &[DraftProblem]) -> bool {
     !problems.iter().any(|p| p.blocks_encoding())
 }
 
-/// 是不是合法卡组（TS `builderIsLegalDeck`）：一条问题都没有。编码成功但不合法时提示用
-/// `builder.encodedDraft`（warn），合法时 `builder.encoded`（ok）。
+/// 只有全部规则已验证且无问题才通过；`UncheckedRules` 不能显示绿色完整卡组。
 #[must_use]
 pub fn is_legal_deck(problems: &[DraftProblem]) -> bool {
     problems.is_empty()
@@ -466,13 +508,21 @@ pub fn compare_draft_cards(
         .then_with(|| name_cmp(a.name.as_str(), b.name.as_str()))
 }
 
-/// 草稿按 [`compare_draft_cards`] 稳定排序（TS `builderCards.sort(compareBuilderDraftCards)`；
-/// `Array.prototype.sort` 与 `slice::sort_by` 都稳定，费用、卡名都相同的行保持原序）。
+/// 草稿按 [`compare_draft_cards`] 稳定排序（TS `builderCards.sort(compareBuilderDraftCards)`）。
+/// 费用、卡名都相同的行保持原序。组卡草稿很小，二分插入避免在 WASM 中单态化整套稳定排序引擎，
+/// 并将跨 JS 卡名比较次数限制在 O(n log n)。
 ///
 /// 比较口径只在 [`compare_draft_cards`] 写一份（NEW-w2-deck-matches-04：此前这里另抄了一遍，那个 pub 函数
 /// 没有任何生产调用方）。
 pub fn sort_draft(cards: &mut [DraftCard], mut name_cmp: impl FnMut(&str, &str) -> Ordering) {
-    cards.sort_by(|a, b| compare_draft_cards(a, b, &mut name_cmp));
+    for i in 1..cards.len() {
+        let at = cards[..i].partition_point(|card| {
+            compare_draft_cards(card, &cards[i], &mut name_cmp) != Ordering::Greater
+        });
+        for j in (at..i).rev() {
+            cards.swap(j, j + 1);
+        }
+    }
 }
 
 /// 点搜索结果行把 `card` 加一张进草稿（TS 结果行 click 处理）。
@@ -571,6 +621,7 @@ mod tests {
     /// 只带 dbfId / 份数的草稿行（TS 用例里的 `{ dbfId, count }`）。
     fn card(dbf_id: i64, count: i64) -> DraftCard {
         DraftCard {
+            standard_legal: None,
             dbf_id,
             count,
             ..DraftCard::default()
@@ -579,6 +630,7 @@ mod tests {
 
     fn named(name: &str, cost: i64) -> DraftCard {
         DraftCard {
+            standard_legal: None,
             name: name.to_string(),
             cost,
             ..DraftCard::default()
@@ -658,6 +710,7 @@ mod tests {
     #[test]
     fn class_conflict_and_incomplete_are_encodable_but_not_legal() {
         let draft = [DraftCard {
+            standard_legal: None,
             card_class: Some("MAGE".to_string()),
             ..card(1, 2)
         }];
@@ -669,7 +722,11 @@ mod tests {
         // TS 按集合比；Rust 顺序固定为 noClass → 预检
         assert_eq!(
             draft_problems(&[], ""),
-            [DraftProblem::NoClass, DraftProblem::Empty]
+            [
+                DraftProblem::NoClass,
+                DraftProblem::Empty,
+                DraftProblem::UncheckedRules
+            ]
         );
         assert!(!can_encode(&[DraftProblem::Empty, DraftProblem::NoClass]));
     }
@@ -682,27 +739,42 @@ mod tests {
         legal[1].card_class = Some("mage".to_string());
         assert_eq!(draft_total(&legal), DECK_STANDARD_SIZE);
         let problems = draft_problems(&legal, "MAGE");
-        assert!(is_legal_deck(&problems), "{problems:?}");
-        assert!(draft_problems(&legal, " mage ").is_empty());
+        assert!(!is_legal_deck(&problems), "部分规则未校验：{problems:?}");
+        assert_eq!(
+            draft_problems(&legal, " mage "),
+            [DraftProblem::UncheckedRules]
+        );
 
         let blank = draft_problems(&legal, "   ");
-        assert_eq!(blank, [DraftProblem::NoClass]);
+        assert_eq!(blank, [DraftProblem::NoClass, DraftProblem::UncheckedRules]);
         assert!(!can_encode(&blank));
 
         let mut wrong = legal.clone();
         wrong[2].card_class = Some("ROGUE".to_string());
         wrong.push(card(99, 1));
         let problems = draft_problems(&wrong, "MAGE");
-        assert_eq!(problems, [DraftProblem::ClassConflict]);
+        assert_eq!(
+            problems,
+            [
+                DraftProblem::ClassConflict,
+                DraftProblem::Incomplete,
+                DraftProblem::UncheckedRules
+            ]
+        );
         assert!(can_encode(&problems));
 
         let short = [DraftCard {
+            standard_legal: None,
             card_class: Some("ROGUE".to_string()),
             ..card(1, 0)
         }];
         assert_eq!(
             draft_problems(&short, ""),
-            [DraftProblem::NoClass, DraftProblem::BadCount],
+            [
+                DraftProblem::NoClass,
+                DraftProblem::BadCount,
+                DraftProblem::UncheckedRules
+            ],
             "没选职业时不判职业冲突；0 张不算未完成"
         );
     }
@@ -713,6 +785,7 @@ mod tests {
     #[test]
     fn multi_class_cards_conflict_only_when_no_class_matches() {
         let fossils = |count: i64| DraftCard {
+            standard_legal: None,
             card_class: Some("HUNTER".to_string()),
             classes: Some(vec!["DEATHKNIGHT".to_string(), "HUNTER".to_string()]),
             ..card(1, count)
@@ -720,19 +793,20 @@ mod tests {
         let filler = card(2, 28);
         let deck = [fossils(2), filler.clone()];
         assert!(
-            is_legal_deck(&draft_problems(&deck, "DEATHKNIGHT")),
+            !class_conflict(&deck, "DEATHKNIGHT"),
             "{:?}",
             draft_problems(&deck, "DEATHKNIGHT")
         );
-        assert!(is_legal_deck(&draft_problems(&deck, "hunter")));
+        assert!(!class_conflict(&deck, "hunter"));
         assert_eq!(
             draft_problems(&deck, "MAGE"),
-            [DraftProblem::ClassConflict],
+            [DraftProblem::ClassConflict, DraftProblem::UncheckedRules],
             "两个职业都不是所选职业：照旧冲突"
         );
         // 多职业列表大小写不敏感、空串项忽略
         let lower = [
             DraftCard {
+                standard_legal: None,
                 card_class: Some("HUNTER".to_string()),
                 classes: Some(vec![
                     String::new(),
@@ -743,10 +817,11 @@ mod tests {
             },
             filler.clone(),
         ];
-        assert!(is_legal_deck(&draft_problems(&lower, " Mage ")));
+        assert!(!class_conflict(&lower, " Mage "));
         // 空列表 = 没有多职业信息：回到单值职业
         let empty_list = [
             DraftCard {
+                standard_legal: None,
                 card_class: Some("ROGUE".to_string()),
                 classes: Some(Vec::new()),
                 ..card(1, 2)
@@ -755,20 +830,22 @@ mod tests {
         ];
         assert_eq!(
             draft_problems(&empty_list, "MAGE"),
-            [DraftProblem::ClassConflict]
+            [DraftProblem::ClassConflict, DraftProblem::UncheckedRules]
         );
         // 列表里带中立：不冲突（与单值中立同口径）
         let neutral_listed = [
             DraftCard {
+                standard_legal: None,
                 classes: Some(vec!["NEUTRAL".to_string()]),
                 ..card(1, 2)
             },
             filler,
         ];
-        assert!(is_legal_deck(&draft_problems(&neutral_listed, "PRIEST")));
+        assert!(!class_conflict(&neutral_listed, "PRIEST"));
 
         // 搜索行 / 卡组码解码行 → 草稿行：多职业原样带上（解码行的空列表视同缺省）
         let row = SearchCardRow {
+            standard_legal: None,
             card_id: "TST_DUAL".to_string(),
             name: "错配化石".to_string(),
             cost: 2,
@@ -782,8 +859,9 @@ mod tests {
         let mut draft = vec![card(2, 28)];
         assert_eq!(add_one(&mut draft, &from_row), AddVerdict::Ok);
         assert_eq!(add_one(&mut draft, &from_row), AddVerdict::Ok);
-        assert!(is_legal_deck(&draft_problems(&draft, "DEATHKNIGHT")));
+        assert!(!class_conflict(&draft, "DEATHKNIGHT"));
         let decoded = DraftCard::from_decoded(&DecodedDeckCard {
+            standard_legal: None,
             dbf_id: 1,
             count: 2,
             card_class: Some("HUNTER".to_string()),
@@ -792,6 +870,7 @@ mod tests {
         });
         assert_eq!(decoded.classes, row.classes);
         let no_list = DraftCard::from_decoded(&DecodedDeckCard {
+            standard_legal: None,
             dbf_id: 1,
             count: 1,
             classes: Some(Vec::new()),
@@ -859,6 +938,20 @@ mod tests {
         let mut ties = [named("x", 1), named("y", 1), named("z", 0)];
         sort_draft(&mut ties, |_, _| Ordering::Equal);
         assert_eq!(names(&ties), ["z", "x", "y"]);
+        // 多个长度、重复键与反序输入逐项对照标准库的稳定排序，dbfId 锁住同键原序。
+        for n in [0, 1, 29, 40, 80, 257] {
+            let mut input: Vec<_> = (0..n)
+                .rev()
+                .map(|i| DraftCard {
+                    dbf_id: i,
+                    ..named(&format!("card{}", i % 5), i % 7)
+                })
+                .collect();
+            let mut expected = input.clone();
+            expected.sort_by(|a, b| compare_draft_cards(a, b, str::cmp));
+            sort_draft(&mut input, str::cmp);
+            assert_eq!(input, expected);
+        }
         assert_eq!(
             compare_draft_cards(&named("a", 3), &named("b", 2), |a, b| a.cmp(b)),
             Ordering::Greater
@@ -897,6 +990,7 @@ mod tests {
         assert_eq!(mana_curve_bucket(7.5), 7);
         assert_eq!(mana_curve_bucket(6.9), 6);
         let picks = [0, 1, 1, 6, 7, 25, -1].map(|cost| DraftCard {
+            standard_legal: None,
             cost,
             count: 1,
             ..DraftCard::default()
@@ -905,14 +999,17 @@ mod tests {
         assert_eq!(draft_curve(&[]), [0; 8]);
         let expanded = [
             DraftCard {
+                standard_legal: None,
                 cost: 3,
                 ..card(1, 2)
             },
             DraftCard {
+                standard_legal: None,
                 cost: 9,
                 ..card(2, 1)
             },
             DraftCard {
+                standard_legal: None,
                 cost: 3,
                 ..card(3, -1)
             },
@@ -938,6 +1035,7 @@ mod tests {
     fn decoded_cards_become_a_sorted_draft_with_fallbacks() {
         let decoded = [
             DecodedDeckCard {
+                standard_legal: None,
                 dbf_id: 2,
                 count: 2,
                 card_id: "EX1_002".to_string(),
@@ -946,6 +1044,7 @@ mod tests {
                 ..DecodedDeckCard::default()
             },
             DecodedDeckCard {
+                standard_legal: None,
                 dbf_id: 1,
                 count: 1,
                 card_id: "EX1_001".to_string(),
@@ -961,6 +1060,7 @@ mod tests {
         assert_eq!(draft[1].count, 2);
 
         let missing = DraftCard::from_decoded(&DecodedDeckCard {
+            standard_legal: None,
             dbf_id: 12345,
             count: 2,
             rarity: Some(String::new()),
@@ -977,6 +1077,7 @@ mod tests {
     #[test]
     fn add_and_remove_follow_the_builder_flow() {
         let row = |dbf: Option<i64>, rarity: Option<&str>| SearchCardRow {
+            standard_legal: None,
             card_id: "EX1_021".to_string(),
             name: "传说甲".to_string(),
             cost: 5,
@@ -993,6 +1094,7 @@ mod tests {
         assert_eq!(legend.count, 1);
 
         let mut draft = vec![DraftCard {
+            standard_legal: None,
             cost: 1,
             ..card(9, 1)
         }];
@@ -1004,6 +1106,7 @@ mod tests {
         assert_eq!(draft[1].count, 1, "拒绝时草稿不动");
 
         let common = DraftCard {
+            standard_legal: None,
             rarity: Some("COMMON".to_string()),
             ..card(9, 1)
         };
@@ -1050,7 +1153,10 @@ mod tests {
             Some(EncodeGate::EncodeFail)
         );
         let draft_only = draft_problems(&[card(1, 2)], "MAGE");
-        assert_eq!(draft_only, [DraftProblem::Incomplete]);
+        assert_eq!(
+            draft_only,
+            [DraftProblem::Incomplete, DraftProblem::UncheckedRules]
+        );
         assert_eq!(encode_gate(&draft_only), None);
         assert!(!is_legal_deck(&draft_only));
         assert_eq!(EncodeGate::TooMany.i18n_key(), "builder.tooMany");
@@ -1090,5 +1196,58 @@ mod tests {
             search_query_ready("\u{1F525}", ""),
             "星际平面字符在 JS 里长度为 2"
         );
+    }
+
+    #[test]
+    fn final_draft_validation_distinguishes_encoding_from_game_rules() {
+        for n in [29, 30, 31, 39, 40, 41] {
+            let cards: Vec<_> = (1..=n)
+                .map(|id| DraftCard {
+                    dbf_id: id,
+                    count: 1,
+                    rarity: Some("COMMON".into()),
+                    card_class: Some("NEUTRAL".into()),
+                    standard_legal: Some(true),
+                    ..DraftCard::default()
+                })
+                .collect();
+            let p = draft_problems_for_format(&cards, "MAGE", BUILDER_FORMAT_STANDARD);
+            assert_eq!(can_encode(&p), n <= 40, "{n}");
+            assert_eq!(p.contains(&DraftProblem::Incomplete), n != 30, "{n}");
+            assert!(!is_legal_deck(&p), "未覆盖的规则不得判通过：{n}");
+        }
+        for (rarity, copies) in [("COMMON", 3), ("LEGENDARY", 2)] {
+            let rows: Vec<_> = (0..copies)
+                .map(|_| DraftCard {
+                    dbf_id: 7,
+                    count: 1,
+                    rarity: Some(rarity.into()),
+                    card_class: Some("ROGUE".into()),
+                    standard_legal: Some(false),
+                    ..DraftCard::default()
+                })
+                .collect();
+            let p = draft_problems_for_format(&rows, "MAGE", BUILDER_FORMAT_STANDARD);
+            for problem in [
+                DraftProblem::CopiesExceeded,
+                DraftProblem::ClassConflict,
+                DraftProblem::FormatConflict,
+            ] {
+                assert!(p.contains(&problem), "{p:?}");
+            }
+            assert!(can_encode(&p));
+            assert!(
+                !draft_problems_for_format(&rows, "ROGUE", BUILDER_FORMAT_WILD)
+                    .contains(&DraftProblem::FormatConflict)
+            );
+        }
+        let unknown = vec![DraftCard {
+            dbf_id: 7,
+            count: 30,
+            ..DraftCard::default()
+        }];
+        assert!(!is_legal_deck(&draft_problems_for_format(
+            &unknown, "MAGE", 4
+        )));
     }
 }

@@ -467,10 +467,21 @@ fn forget_live() {
 /// `renderSettings` 的 `applyLiveSkin(落盘值)`，`lastSkinSig` 随之换成落盘值的签名。此前只扳令牌表：`LIVE_SIG` 停在
 /// 失败那次预览上，紧接着重点同一项时 [`apply_live`] 按签名相同短路、没有当场换肤，原因行也停在失败预览的结果上。
 pub(super) fn revert_failed_write(env: SettingsCtx) {
-    crate::skin::reapply();
-    resync_saved(with_settings(env, |s, lang| {
-        saved_sig(s, lang, crate::skin::prefers_light_now())
-    }));
+    // settle 已按键撤掉本次失败值；剩余 pending 属于更新的预览/成功但等帧的写入。
+    // 从落盘值叠加剩余值，只回退仍属于本次失败的字段。
+    let pending = env
+        .book
+        .try_with_untracked(|b| b.pending.clone())
+        .unwrap_or_default();
+    if pending.keys().any(|k| k.starts_with("skin")) {
+        forget_live();
+        preview_with(env, |_| {});
+    } else {
+        crate::skin::reapply();
+        resync_saved(with_settings(env, |s, lang| {
+            saved_sig(s, lang, crate::skin::prefers_light_now())
+        }));
+    }
 }
 
 /// 落盘值的签名：皮肤输入取落盘设置（不是失败那次预览）。
@@ -489,8 +500,15 @@ fn resync_saved(saved: Option<LiveSig>) {
 
 /// 按当前设置改几个皮肤键后预览（TS `applyLiveSkin({ ...s, ...patch })`）。
 fn preview_with(env: SettingsCtx, edit: impl FnOnce(&mut SkinSettings)) {
+    let pending = env
+        .book
+        .try_with_untracked(|b| b.pending.clone())
+        .unwrap_or_default();
     let sig = with_settings(env, |s, lang| {
         let mut ss = SkinSettings::from_settings(s);
+        for (key, value) in &pending {
+            patch_skin(&mut ss, key, value);
+        }
         edit(&mut ss);
         LiveSig::new(ss, s, lang, crate::skin::prefers_light_now())
     });
@@ -503,6 +521,7 @@ fn preview_with(env: SettingsCtx, edit: impl FnOnce(&mut SkinSettings)) {
 /// `applyLiveSkin({ ...s, ...patch })`，r13 ⑦）：按当前帧改补丁里的皮肤键后预览（非皮肤键不认）。宿主回推的那一套照常
 /// 按值守卫应用（以宿主为准）；写回失败由调用方 `crate::skin::reapply` 扳回。
 pub(super) fn preview_patch(env: SettingsCtx, patch: &Map<String, Value>) {
+    super::actions::preview_skin_values(env, patch);
     preview_with(env, |ss| {
         for (key, value) in patch {
             patch_skin(ss, key, value);
@@ -572,7 +591,7 @@ fn live_input(env: SettingsCtx, ev: &web_sys::Event) {
         return;
     };
     PREVIEWING.set(true);
-    preview_with(env, |ss| patch_skin(ss, &key, &value));
+    preview_patch(env, &[(key, value)].into_iter().collect());
 }
 
 /// 离开控件（TS 的 `blur`）：控件值与落盘值相同 = 预览没落盘（取色框按了取消），扳回宿主那一套并按落盘值重算原因行；

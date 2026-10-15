@@ -189,6 +189,9 @@ ipc_contract! {
 ipc_contract! {
     /// `search-cards` 的一张牌。
     pub struct SearchCardRow {
+        /// 标准卡池事实；卡池过期或信息缺失时不作确定判断。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub standard_legal: Option<bool>,
         pub card_id: String,
         pub name: String,
         pub cost: i64,
@@ -320,6 +323,7 @@ mod tests {
         );
         assert_eq!(
             s(&SearchCardRow {
+                standard_legal: None,
                 card_id: "CS2_029".into(),
                 name: "火球术".into(),
                 cost: 4,
@@ -331,6 +335,7 @@ mod tests {
         );
         // NEW-w2-deck-matches-01：多职业追加在末尾；缺省时不占位（上一条与旧字节相同）
         let dual = SearchCardRow {
+            standard_legal: None,
             card_id: "TST_DUAL".into(),
             name: "错配化石".into(),
             cost: 2,
@@ -348,6 +353,7 @@ mod tests {
         );
         assert_eq!(
             s(&DecodedDeckCard {
+                standard_legal: None,
                 dbf_id: 9,
                 count: 2,
                 classes: Some(vec!["MAGE".into(), "HUNTER".into()]),
@@ -1252,6 +1258,9 @@ ipc_contract! {
     /// `decode-deck` 的一张牌：卡组码里的 dbfId / 份数 + 宿主从卡库补的明细。卡库没就绪时 `cardId` / `name`
     /// 为空串、`cost` 为 0（渲染层按 dbfId 降级显示）；稀有度 / 职业为空时缺省。
     pub struct DecodedDeckCard {
+        /// 标准卡池事实；卡池过期或信息缺失时不作确定判断。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub standard_legal: Option<bool>,
         pub dbf_id: i64,
         pub count: i64,
         pub card_id: String,
@@ -1760,6 +1769,7 @@ mod w0_typed_a_tests {
             heroes: Some(vec![637]),
             cards: Some(vec![
                 DecodedDeckCard {
+                    standard_legal: None,
                     dbf_id: 315,
                     count: 2,
                     card_id: "CS2_029".into(),
@@ -1770,6 +1780,7 @@ mod w0_typed_a_tests {
                     classes: None,
                 },
                 DecodedDeckCard {
+                    standard_legal: None,
                     dbf_id: 9,
                     count: 1,
                     ..DecodedDeckCard::default()

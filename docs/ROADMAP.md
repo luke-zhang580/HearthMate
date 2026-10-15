@@ -113,7 +113,7 @@ REVIEW §4.1～§4.6 的正文（计划 §4）与本次整并发现的计划未�
 | IR-C-09-r2                        | P3   | HearthstoneJSON 会对同一 build 号重传卡表（观测最长滞后 17 h），卡库更新只比 build 号（`hm-data/src/cards/db.rs`、`snapshot.rs`），看不到同号重传。元数据记 ETag / Last-Modified 做条件复核，需要 `hm-data/src/net/http_client.rs` 支持自定义请求头与 304                                                                    | 未修 |
 | C1-06（残留）                     | P3   | 设置锁外写盘的丢写边界：非几何写 W（序号 s）在锁内记账后去锁外写盘；这期间到达一次序号更早（g < s）的同键几何合并写，在 `write_settings_ordered` 的 deferred 分支被 `drop_stale` 剔掉、没留底；随后 W 写盘失败，`unmark_applied` 撤销水位、`finish_write` 把内存回滚到 W 之前，那次几何写就丢了（`hm-app/src/context.rs:491`、`:1035-1064`，`settings.rs:1037`）。IR-D-17-r1（`775dd091`）只把宿主面板几何（`windows.rs:1719`）也改成领号再合并写，边界没消失。触发路径有两条：IPC 纯几何 `set-setting`（到达时领号）与同键非纯几何写并发；`destroy_extra_windows` 的同步写与防抖几何写并发。修法：deferred 分支按「挡住它的在途序号」暂存被剔的键值，W 写盘失败、撤销记账时，对水位仍低于暂存序号的键回放 `set_deferred` 并记账（W 成功则丢弃暂存）。验收：借 `settings::io_probe`（`settings.rs:441`）在 W 写盘期间注入早号同键几何写，并用占位目录让写盘失败，断言内存为几何值且 `deferred_pending` 为真 | 未修 |
 | 规则表 gameBuild（关联 IR-A2-08） | P3   | `data/rules/{genPool,poolRules,oracles,specialCounters}.json` 的 `gameBuild` 仍是 244584（genPool / poolRules 没有 `verified`；specialCounters 有 `verified 2026-09-23`，戳却没改），随包卡库快照与 deckAffect / deckModel / secrets 已是 251952。按 [rust/03](rust/03-补丁日与规则维护.md) §3 第 7 行的口径（每次核对完就改戳），这 4 张表还没按 251952 复核，`hm-golden/tests/rule_tables.rs` 的 `GAME_BUILD_EXEMPT` 为此逐表写了未复核理由：poolRules 墓地池 14 / 抽牌池 221 条、genPool 手写段、oracles 10 条、specialCounters 50 张协同表。逐表复核后改 `gameBuild` + `verified`，删对应豁免，同步改 `hm-core/src/rules/mod.rs:509` 对 poolRules 戳的断言；验收跑 `cargo test -p hm-golden --test rule_tables` 和 `cargo test -p hm-core repo_rules_load_clean`（可与 F1-01 一起做） 。**wp18（10-14）**：genPool 生成段按 255026 重生成、手写段 123 条与 HSJSON 251952 / 255026 逐张比对后删豁免；deckAffect / deckModel / secrets 头为 255026。仍未复核：poolRules、oracles、specialCounters（豁免照留） | 部分 |
-| 改进计划-0922 §2.5（网络 / 导入） | P3   | ① `hm-data/src/cloud/service.rs:565` 手写 `Accept-Encoding: gzip, deflate, identity`，而 reqwest（根 `Cargo.toml:56`）只开了 `gzip`，`parse_maybe_gz_json` 也只认明文 / gzip：端点一旦回 deflate，就会报 `InvalidPayload`。Firestone 端点是 `static.zerotoheroes.com` 的静态 `.gz.json`，实际回 deflate 的概率很低，但声明与能力不符。修法：头里去掉 `deflate`（或给 reqwest 开 `deflate` 特性），并补一条用例锁住头值。② 卡组码夹格式字符时导入失败：`hm-core/src/deckstring.rs` 的 `decode_deckstring` 与 `extract_deckstring` 只 `trim()`，剥不掉 U+200B–U+200D、U+2060、U+FEFF、U+00AD 等；hm-domain `bounded_string`、hm-app `ipc/deck.rs` 四个入口、hm-ui 组卡器 / 卡组库、剪贴板识别都没另行剥除，结果是 decode-deck 回 `baddata`、deck-lib-save 回 `badcode`。修法：在 `extract_deckstring` / `decode_deckstring` 入口统一剔除 Unicode Cf 类字符，并加金标用例（码行首尾与中间各夹一个 U+200B / U+FEFF）。是否真会出现，没有分享文本样本，可作为低成本防御直接做 | 未修 |
+| 改进计划-0922 §2.5（导入） | P3   | 卡组码夹格式字符时导入失败：`hm-core/src/deckstring.rs` 的 `decode_deckstring` 与 `extract_deckstring` 只 `trim()`，剥不掉 U+200B–U+200D、U+2060、U+FEFF、U+00AD 等；hm-domain `bounded_string`、hm-app `ipc/deck.rs` 四个入口、hm-ui 组卡器 / 卡组库、剪贴板识别都没另行剥除，结果是 decode-deck 回 `baddata`、deck-lib-save 回 `badcode`。修法：在 `extract_deckstring` / `decode_deckstring` 入口统一剔除 Unicode Cf 类字符，并加金标用例（码行首尾与中间各夹一个 U+200B / U+FEFF）。是否真会出现，没有分享文本样本，可作为低成本防御直接做 | 未修 |
 | IR2-G-17                          | P3   | 「出网代理 = 手动指定」填了非法地址：hm-ui 已有行内报错（`settings/actions.rs:981`），但宿主仍静默回落「跟随系统」。`proxyUrl` 写入不校验形状（`hm-domain/settings_rules.rs:664`），`resolve_proxy_config` 在 manual 下地址净化为空就退回 system（`hm-data/net/policy.rs:276-289`），reqwest 拒收也同样回落（`hm-app/stores.rs:5494`），`ApplyProxy` 副作用无条件 `Ok(())`（`hm-app/ipc/core.rs:1059-1063`），所以 `IpcApplied.applyErrors` 永远不含 `applyProxySettings`。修法：`apply_proxy` 返回「manual 但地址无效 / 被 reqwest 拒收」，`ApplyProxy` 分支据此回 `Err`，`applyErrors` 带上 `applyProxySettings`；诊断摘要同时写明「manual 无效，已回落 system」。验收：core 单测写 `{proxyMode: manual, proxyUrl: "http://"}`，断言回包 `applyErrors` 含 `applyProxySettings`；合法地址不报 | 未修（宿主侧） |
 | B2-20（余项）                     | P3   | 对手手牌信息比 HDT 少：「预备牌」已做（`OppHandCardVM.prepared`；身份池有意不收窄，Wanted Poster 让池不闭合），另两项没做：「由谁抽到」（按抽牌来源与创建者过滤奥秘，对标 HDT 1.48.0）、Fabled 组合卡揭示（对标 HDT 1.47.1）。位置 `hm-core/src/tracker/opp.rs`、`log/power.rs`                                           | 顺延 |
 
@@ -226,13 +226,43 @@ REVIEW §4.1～§4.6 的正文（计划 §4）与本次整并发现的计划未�
 | 编号 | 处理 | 状态 | 剩余 / 去向 |
 | ---- | ---- | ---- | ----------- |
 | 缺陷 #7 / #8 本地玩家认反 | 唯一真名压过调度期弱启发，本地玩家推迟到名字后再发；改认留诊断行 | 待真机 | 错锁的具体来源（哪张牌）要等「改认后者」那一行与对应 Power.log |
-| 缺陷 #9 留牌统计为空 | 整排无数时出原因胶囊；云统计无数据 / 舞台无数各一行诊断 | 部分 | 无数据的原因待日志；本机战绩补位待拍板（验收计划 §14.3 第 2 条） |
+| 缺陷 #9 留牌统计为空 | 10-15 真机定位狂野概览 HTTP 200、正文 21,851,729 B（gzip 1,942,185 B），被 16 MiB 响应上限拒收。当前工作区只把构筑概览响应上限对齐既有 64 MiB 解压上限，其他端点仍为 16 MiB；请求只声明 gzip / identity，并记录端点失败与恢复原因。真实响应旧实现失败；修复后生产客户端在线取得 440 个原型、788 张卡牌统计，21 个端点均正常；云服务 27 项回归与带生产网络特性的 Clippy 通过。22:06 重启，22:11 新对局已成功写入实际用户目录的狂野概览、20 份明细和聚合缓存 | 部分 | 重启后首局 22:11:36 留牌阶段仍读到旧标准摘要，狂野缓存于 22:11:48 才齐；热缓存下留牌舞台仍待上屏复验，首次切换环境的加载时序需继续验收。本机战绩补位待拍板（验收计划 §14.3 第 2 条），云端未收录卡牌不保证有统计 |
 | 缺陷 #10 悬停不高亮 | 补 `m_heldCard` 与 `Card.m_entity` 卡号链；`hoverMiss` 与 `[memory]` 诊断 | 待真机 | 按日志与 HmReader 自检定位读取或渲染层 |
-| 缺陷 #14 段位 / 战棋分 | NetCache 读取兼容 `valueSlots` / 后备字段 / `read_singleton`；`netMiss` 诊断 | 待真机 | 若 `netMiss` 指向新版 `Map<FormatType,…>` 或 ServiceManager，按采样补 |
+| 缺陷 #14 段位 / 战棋分 | NetCache 读取兼容 `valueSlots` / 后备字段 / `read_singleton`；`netMiss` 诊断。10-15 真机 Unity 6000.3.11 已附着、场景与悬停有变化，但段位仍报 `NetCache:noInst`；22:15:51 狂野天梯败局与回放正常落盘（255 秒、引擎 TURN=9），段位为空，22:16:15 侧车补录因过期丢弃 | 部分 | 段位读取真机未通过；继续采样 NetCache 单例 / ServiceManager，新版 `Map<FormatType,…>` 是否另有兼容问题仍待确认 |
 | 缺陷 #12 评分格偏移 | 判为旧落点生效（往返用例） | 待拍板 | 双击拖柄单独复位（验收计划 §14.3 第 1 条）；面板与舞台共用 `overlayPosArena` 暂不拆 |
 | 缺陷 #1 崩溃框「是」不重启 | 重启看门狗 + `[shutdown]` 逐步留痕 | 待真机 | 恢复备份后的重启是否接看门狗（§14.3 第 7 条） |
 | §12.2 WAL 同键多一行 | 判为字段确有差异（卡名语言）；补差异诊断 | 待拍板 | 指纹是否只比牌 ID（§14.3 第 4 条） |
 | 竞技场轮次中段连续两张不同传说 | 读码怀疑前一张会被当成预览吞掉，未改 | 待查 | 需构造用例证实 |
+
+### 3.12 Rust 实现审阅修复（2026-10-15，RR-01～RR-07）
+
+依据：[review-implementation-2026-10-15.md](rust/review-implementation-2026-10-15.md)。本轮代码基线为
+`feat/rust-rewrite` 的 `4340ceecd8e33d739302ed7ae8fc99213c854dbb`；下述结果对应其上的**未提交工作区改动**，不是最终合并候选或发行包验收。
+
+| 编号 | 本轮处理 | 验证与剩余边界 |
+| ---- | -------- | -------------- |
+| RR-01 | compact 恢复既有 v1 规范化内容摘要；正文与摘要取同一记录集，先持久化检查点、再换快照、最后清 WAL。旧 v2 没有匹配的强检查点时保留原件及 `.ambiguous-v2` 独占副本，展示可读快照并拒绝追加、笔记、清空和压缩；待写对局不耗尽重试次数 | 等长 `aaaa → bbbb` 在旧实现确实复现丢笔记；故障注入分别停在检查点后、快照替换后，经真实 `MatchStore::open` 重开两次验证恢复。覆盖未知字段、有/无 sourceKey、坏尾、重复打开、恢复闸门。歧义 v2 不做未经证明的自动重放，须核验备份后恢复；未操作用户真实存档 |
+| RR-02 | 编码、复制、保存使用首次 await 前捕获的操作代次、草稿版本、职业、名称、格式、英雄、牌表及备牌；载入与页面生命周期也使旧操作失效。在 `deck-lib-save` / 剪贴板调用前再次核验 | 浏览器控制真实桥替身的回包顺序，覆盖英雄查询期间换职业、编码期间清空/减牌、A/B 载入逆序、载入期间清空。保存 IPC 已发出后允许完成其捕获内容，旧回包不改新草稿反馈 |
+| RR-03 | 格式、英雄、备牌原样保留并穿过宿主参数校验与编码链。不支持格式/英雄组合只读，可复制原码；备牌所有者被移除或职业/格式改变时阻止重编码与保存 | 宿主真实编解码往返比较 format、heroes、主牌多重集、sideboards 的 card/owner/count；含无备牌、带备牌、标准/狂野/非组卡器格式。没有实现备牌编辑器 |
+| RR-04 | 编码结构检查与游戏规则判断分开；副本先按 dbfId 合计；标准可用性只采用与卡库 build 一致的派生卡池事实。31～39、未经扩容验证的 40 张及未知规则均不宣称合法 | 覆盖 29/30/31/39/40/41 张、普通/传说重复行、职业/格式冲突、缺失或过期元数据；编码、保存、复制提示具体原因。符文、扩容、特殊副本和备牌规则仍未完整实现，明确提示待游戏确认 |
+| RR-05 | 写回结果区分成功、当前失败和过期；仅当前键能撤掉预览、显示失败或更新高级层问题。回滚由宿主值叠加仍有效的预览组成；画廊和重置统一走此路径 | A 失败不撤 B，B 失败恢复宿主，B 成功后 A 失败不改 B；同值新预览也取得新序号。复跑现有预设、色点及重置失败场景，普通设置的返回语义保留 |
+| RR-06 | 保留 §3.11 及原 Windows 验收计划的未结项状态 | 未运行真实炉石对局、内存读取、首局落库、悬停、统计或多屏 DPI 复验；Chromium mock 与单测不能替代这些证据 |
+| RR-07 | 刷新远端引用并核对分叉；本机完成构建、装配、体积与代码门禁 | `origin/master=1aaa4309a537735afc597a2192df66e30f35e963`，`origin/feat/rust-rewrite=4340ceecd8e33d739302ed7ae8fc99213c854dbb`，merge-base 为 `6de11d523fe1e94afe84c1b3dbfa13b09bf4ed24`。PR #2 查询为 open / mergeable=false / dirty；只读三方预演发现 `crates/hm-app/src/smoke.rs` 冲突。未正式合并或推送；最终候选 SHA、其 CI 和安装/卸载 smoke 仍待取得 |
+
+本机验证环境：Windows、Rust 1.98.1，原生宿主 + WASM 渲染层。`build-ui --dev → stage-tauri → verify-bundle` 通过；
+根工作区 all-targets/all-features Clippy、hm-ui wasm32 Clippy（均 `-D warnings`）、三个工作区 fmt、i18n-audit、notices --check、
+de-npm-check、lint-attrs、mod-cycles --check、dead-pub-fns 均通过。`min-tests` 实跑根工作区 **3182 passed / 62 个测试二进制 / 10 ignored**，
+hm-ui **896 passed / 3 个测试二进制 / 0 ignored**；保留现有下限与忽略项，没有靠降门槛放行。hm-browser 单测 **32 passed**；
+Chromium 定向冒烟 **4/4 通过**（RR-BUILDER、RR-SKIN、A10-W-05、A10-W-12），额外覆盖保存提交后的新草稿不受旧反馈影响，以及多键失败保留新产生的同值未提交预览。
+
+验证同时修正两处 Windows 单测隔离：自动探测先建立本机实际安装基线；MockRuntime 单测不设置进程级重启标记、不发起真实重启。
+金标归档夹具的本机 CRLF 转换曾造成 730/726 B 差异，核对 Git 原文后恢复仓库字节，未重写金标预期。
+Windows 运行 `min-tests workspace` 使用 `target/rr-xtask.exe` 副本，避免运行中的 `target/debug/xtask.exe` 阻止 Cargo 覆盖自身。
+release 构建与 `ui-size` 通过：GNU gzip 1.15 / `-9 -n`，主窗 **1,022,542 B / 1,023,000 B**，悬浮层 **708,789 B / 709,000 B**；
+余量分别仅 458 B / 211 B，保留两条预警，预算未上调。为容纳修复，组卡请求复用 JSON 桥入口、快照通过指针传递、小牌表副本直接合计；
+草稿排序采用稳定二分插入，0/1/29/40/80/257 行与标准库稳定排序逐项对照通过，费用、卡名和同键原序不变。
+未做系统性能压测或发行安装包验收。日志留在忽略目录 `target/rr-*.log`，浏览器明细为 `target/rr-browser-smoke/summary.json`。
+本轮无项目依赖新增或升级；体积分析工具 Twiggy 仅安装在忽略目录 `target/rr-tools`。
 
 ## 4. 已有裁决（沿用）
 

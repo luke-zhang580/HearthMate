@@ -89,6 +89,8 @@ pub enum CheckFn {
     AuditA04,
     AuditA05,
     AuditA06,
+    RrBuilder,
+    RrSkin,
     WU3,
     WO6,
 }
@@ -406,6 +408,18 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: true,
         run: CheckFn::WO6,
     },
+    Check {
+        id: "RR-BUILDER",
+        title: "组卡快照、乱序载入、无损备牌与只读格式",
+        needs_settings_schema: false,
+        run: CheckFn::RrBuilder,
+    },
+    Check {
+        id: "RR-SKIN",
+        title: "外观旧失败不撤新预览，当前失败仍回滚",
+        needs_settings_schema: true,
+        run: CheckFn::RrSkin,
+    },
 ];
 
 impl Smoke {
@@ -469,6 +483,8 @@ impl Smoke {
             | CheckFn::AuditA04
             | CheckFn::AuditA05
             | CheckFn::AuditA06
+            | CheckFn::RrBuilder
+            | CheckFn::RrSkin
             | CheckFn::WU3
             | CheckFn::WO6 => self.run_late_check(which).await,
         }
@@ -500,6 +516,8 @@ impl Smoke {
             CheckFn::AuditA04 => self.audit_a04().await,
             CheckFn::AuditA05 => self.audit_a05().await,
             CheckFn::AuditA06 => self.audit_a06().await,
+            CheckFn::RrBuilder => self.rr_builder().await,
+            CheckFn::RrSkin => self.rr_skin().await,
             CheckFn::WU3 => self.w_u3().await,
             CheckFn::WO6 => self.w_o6().await,
             other => Err(format!(
@@ -1863,11 +1881,11 @@ mod tests {
         // （hb-lock-l5：A10-W-21 ~ 24）、命中矩形 / panic 恢复 4 条（hb-hit-panic：A10-W-25 ~ 28）、台账 D2 探针
         // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
         // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（W-U3 / W-O6，都要设置页
-        // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）
-        assert_eq!(CHECKS.len(), 60);
+        // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 2 条。
+        assert_eq!(CHECKS.len(), 62);
         assert_eq!(
             CHECKS.iter().filter(|c| c.needs_settings_schema).count(),
-            13
+            14
         );
         assert_eq!(CHECKS[14].id, "IR2-E-12/32");
         assert!(CHECKS[20..36].iter().all(|c| c.id.starts_with("A10-W-")));
@@ -1878,7 +1896,9 @@ mod tests {
         assert_eq!(CHECKS[54].id, "A10-W-31");
         let audit: Vec<&str> = CHECKS[55..58].iter().map(|c| c.id).collect();
         assert_eq!(audit, ["AUDIT-A04", "AUDIT-A05", "AUDIT-A06"]);
-        let wp17: Vec<&str> = CHECKS[58..].iter().map(|c| c.id).collect();
+        let wp17: Vec<&str> = CHECKS[58..60].iter().map(|c| c.id).collect();
         assert_eq!(wp17, ["W-U3", "W-O6"]);
+        let rr: Vec<&str> = CHECKS[60..].iter().map(|c| c.id).collect();
+        assert_eq!(rr, ["RR-BUILDER", "RR-SKIN"]);
     }
 }
