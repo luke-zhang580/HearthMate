@@ -10,9 +10,8 @@
 //! 对局内的计数值走 `power/**/vm.json`，由 `tests/tracker_vm.rs` 对拍。
 
 use hm_core::counters::{default_counter_modes, sanitize_counter_modes};
-use hm_core::rules::special_counters::{
-    bg_pool_copies_for_tier, bg_pool_remaining, cthun_pieces_count, titan_abilities_used,
-};
+use hm_core::rules::special_counters::{bg_pool_copies_for_tier, bg_pool_remaining};
+use hm_core::tracker::{counters::cthun_pieces_count, views::titan_abilities_used};
 use hm_golden::{assert_json_eq, read_golden};
 use serde_json::{json, Value};
 

@@ -16,12 +16,12 @@ hm-data = { path = "../hm-data" }
 serde_json.workspace = true
 indexmap.workspace = true
 # 随包卡库快照是 gzip（`data/cards-snapshot-*.json.gz`）；金标重放要按原样读它。
-flate2 = "1"
+flate2.workspace = true
 
 [dev-dependencies]
 # 只有 tests/ 下的对拍用 derive(Deserialize) 读夹具（TD-04）；库本体只用 serde_json::Value
 serde.workspace = true
-tempfile = "3"
+tempfile.workspace = true
 # 规则表逐表校验（tests/rule_tables.rs，B2-10）按 RuleExpect 的正则源码核对卡名 / 卡文
 regex.workspace = true
 
@@ -53,10 +53,6 @@ path = "tests/time_vectors.rs"
 [[test]]
 name = "power_events"
 path = "tests/power_events.rs"
-
-[[test]]
-name = "bg_vm"
-path = "tests/bg_vm.rs"
 
 [[test]]
 name = "tracker_vm"

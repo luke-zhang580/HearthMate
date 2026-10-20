@@ -155,6 +155,23 @@ fn vectors_decode_reencode_and_fingerprint() {
 }
 
 #[test]
+fn format_characters_in_shared_codes_are_ignored() {
+    let doc = read_golden("deckstring/vectors.json");
+    let sample = doc["vectors"][0]["code"]
+        .as_str()
+        .expect("首条向量应有 code");
+    let expected = decode_deckstring(sample).expect("合法金标码");
+    for mark in ['\u{200b}', '\u{200d}', '\u{2060}', '\u{feff}', '\u{00ad}'] {
+        let marked = format!("{mark}{}{mark}{}{mark}", &sample[..8], &sample[8..]);
+        assert_eq!(decode_deckstring(&marked), Ok(expected.clone()));
+        assert_eq!(
+            extract_deckstring(&format!("### 分享卡组\n{marked}\n#")),
+            Some(sample.into())
+        );
+    }
+}
+
+#[test]
 fn share_text_extraction_matches() {
     let doc = read_golden("deckstring/vectors.json");
     // `oversize-prefix` 的原文有 30 万字符，金标只存结果；按 TS 侧同样的构造法重建入参。

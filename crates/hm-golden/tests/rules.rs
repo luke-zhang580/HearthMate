@@ -11,8 +11,9 @@
 
 use hm_core::rules::pools::{card_matches_draw_pool, DrawPoolCard};
 use hm_core::rules::secrets::{SecretConditionRule, SecretTrigger, SecretTriggerCtx};
-use hm_core::rules::special_counters::{bg_pool_base_id, ids_touch_counter};
+use hm_core::rules::special_counters::bg_pool_base_id;
 use hm_core::rules::RuleSet;
+use hm_core::tracker::rules_api::{RulesProvider, COUNTER_TABLES_ALL};
 use hm_golden::{assert_json_eq, read_golden, rules_dir};
 use serde_json::{json, Map, Value};
 
@@ -268,12 +269,15 @@ fn counter_tables_and_touch_helpers_match() {
 
     for row in doc["idsTouchCounter"].as_array().expect("应是数组") {
         let name = as_str(row, "table");
-        let table = counters.table(&name);
+        let table = COUNTER_TABLES_ALL
+            .into_iter()
+            .find(|t| t.as_key() == name)
+            .expect("生产计数表");
         let got = json!({
             "table": name,
-            "hitsFirst": ids_touch_counter(all.iter().take(1).map(String::as_str), table),
-            "hitsNone": ids_touch_counter(["NOT_A_CARD"], table),
-            "hitsAll": ids_touch_counter(all.iter().map(String::as_str), table),
+            "hitsFirst": set.ids_touch_counter(&all.iter().take(1).map(String::as_str).collect::<Vec<_>>(), table),
+            "hitsNone": set.ids_touch_counter(&["NOT_A_CARD"], table),
+            "hitsAll": set.ids_touch_counter(&all.iter().map(String::as_str).collect::<Vec<_>>(), table),
         });
         assert_json_eq(&format!("idsTouchCounter.{name}"), &got, row);
     }
@@ -308,6 +312,9 @@ fn rule_tables_carry_the_file_game_build() {
     assert!(tables
         .iter()
         .any(|(f, t)| *f == "deckModel.json" && t.game_build.as_deref() == Some("255026")));
+    assert!(tables
+        .iter()
+        .any(|(f, t)| *f == "specialCounters.json" && t.game_build.as_deref() == Some("255026")));
 }
 
 /// `deckModel.json`（WP-1B）逐条核对随包卡库快照：每个 id 都存在、类型符合表语义，

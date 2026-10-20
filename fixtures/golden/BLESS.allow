@@ -14,6 +14,99 @@
 #   reordered（r13-xtask ⑤）：path 精确指向一个数组，只放行「元素多重集合不变、只是换了顺序」；
 #   元素内容有任何变化（加字段 / 改值 / 长度变化）都不算重排，照常交给别的规则判。
 #
-# 本轮：wp18 golden 补（新扩展 / 37.0）——cards/snapshot-zhCN-sample.json 样本头 cardCount 36022 → 36390
-#   （随包快照 255026 的卡数；上一提交只改了 build / generatedAt，50 张样本卡不变）。
-cards changed:cardCount
+# 本轮：B2-20 抽牌来源 + F1-01 亡语召唤/实际随从耗蓝。
+# 仅 6 个 VM：逐份去掉新增计数、drawer 字段和 8 个新徽章后，与旧树强相等；records 全相等。
+# counterBadges 为有序数组，插入会移动既有对手徽章下标；已另外核验每个旧元素及顺序不变。
+# 真实 arena 仅插入 7 个付款事件：我方 3+1+1+1+1=7，对手 1+5=6。
+# 删掉这 7 条后全部 955 旧事件逐条强相等，原始 input.log 不变。
+added:counters.myDeathrattleSummons
+added:counters.myMinionMana
+added:counters.oppMinionMana
+added:opp.hand[*].drawerCardId
+added:opp.hand[*].drawerName
+added+removed+changed:counterBadges
+raw power/real-arena-underground-2026-09-10/events.jsonl
+
+# 两个新增计数器的默认模式；移除这两键后全部向量与原文件相等。
+counters added:defaultCounterModes.deathrattleSummons
+counters added:sanitizeCounterModes[*].out.deathrattleSummons
+counters added:defaultCounterModes.minionMana
+counters added:sanitizeCounterModes[*].out.minionMana
+
+# H05：含归档分页统一按时间升序；只重排既有行，元素多重集合与其它字段不变。
+matches reordered:page_all_with_archive.records
+
+# 255026 卡文复核：补青玉/克苏恩重印与明确协同、完整深渊诅咒生成源。
+# 仅这三张 id 白名单增加成员；排序会移动旧成员的下标，其余 pools 向量不变。
+rules added+changed:counterTables.JADE_COUNTER_CARDS
+rules added+changed:counterTables.CTHUN_COUNTER_CARDS
+rules added+changed:counterTables.ABYSSAL_COUNTER_CARDS
+
+# 迦拉克隆：补六张卡文明确的祈求来源/协同，移除两个不相关的错 id。
+rules added+removed+changed:counterTables.GALAKROND_COUNTER_CARDS
+
+# 255026 抽取池复核：四项条件附加抽牌并集、光环精确池与腐化圣契。
+# DMF_515
+rules added+removed+changed:poolKinds[119].drawPool
+# CORE_ / VAN_ 同规则查询
+rules added+removed+changed:poolKinds[96].drawPool
+rules added+removed+changed:poolKinds[332].drawPool
+# GDB_728
+rules added+removed+changed:poolKinds[148].drawPool
+# TOY_352
+rules added+removed+changed:poolKinds[234].drawPool
+# TOY_882
+rules added+removed+changed:poolKinds[244].drawPool
+# TRL_124
+rules added+removed+changed:poolKinds[246].drawPool
+# WC_005
+rules added+removed+changed:poolKinds[335].drawPool
+# DMF_515
+rules added+removed+changed:drawPoolMatches[53].filter
+rules changed:drawPoolMatches[53].matches[*].match
+# GDB_728
+rules added+removed+changed:drawPoolMatches[81].filter
+# TOY_352
+rules added+removed+changed:drawPoolMatches[157].filter
+rules changed:drawPoolMatches[157].matches[*].match
+# TOY_882
+rules added+removed+changed:drawPoolMatches[167].filter
+# TRL_124
+rules added+removed+changed:drawPoolMatches[169].filter
+rules changed:drawPoolMatches[169].matches[*].match
+# WC_005
+rules added+removed+changed:drawPoolMatches[197].filter
+
+# 255026 counter coverage: exact supported count units, not generic keyword matches.
+rules added+changed:counterTables.EXCAVATE_COUNTER_CARDS[*]
+rules added+changed:counterTables.LIBRAM_COUNTER_CARDS[*]
+rules added+changed:counterTables.RELIC_COUNTER_CARDS[*]
+rules removed:counterTables.SCHOOL_COUNTER_CARDS[*]
+
+# Acquired/played known my-card synergy inputs: 17 individually reviewed VM cases.
+# target/review-counter-golden-audit-final.json records each input card and full-tree equality.
+# Only 24 false -> true synergy flags; 16 mine-side Auto badges inserted.
+# Every old badge retains content/order; one Holy badge moves past the six-badge visible cutoff.
+# counterBadges insertions are covered by the existing ordered-array allowance above.
+changed:counters.myElementalStreakSynergy
+changed:counters.myElementalsSynergy
+changed:counters.mySecretsSynergy
+changed:counters.myLibramReductionSynergy
+changed:counters.myLibramSynergy
+changed:counters.myHolySynergy
+changed:counters.myStarshipSynergy
+changed:counters.myPogoSynergy
+changed:counters.myComboSynergy
+
+# TD-13：扩现有发现会话夹具，旧 choiceId 结束不能清掉新会话的分批候选；最终 VM 不变。
+raw power/discover-fa2ae1869878/input.log
+raw power/discover-fa2ae1869878/events.jsonl
+raw power/discover-fa2ae1869878/meta.json
+
+# TD-13：跨局、时间戳和 BOM 三份原正向用例补完整头部续行；events.jsonl / vm.json 逐字不变。
+raw power/logWatcher-79265a7303dd/input.log
+raw power/logWatcher-79265a7303dd/meta.json
+raw power/powerLog-79553b671d06/input.log
+raw power/powerLog-79553b671d06/meta.json
+raw power/powerLog-a4c9a1ca78a8/input.log
+raw power/powerLog-a4c9a1ca78a8/meta.json

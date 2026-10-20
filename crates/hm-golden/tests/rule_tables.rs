@@ -623,14 +623,7 @@ fn every_counter_table_is_registered() {
 /// 还没按随包快照 build 逐条复核过的规则文件（IR-A2-08）。补丁日按
 /// `docs/rust/03-补丁日与规则维护.md` §3 第 7 行核对完，改文件头的 `gameBuild` / `verified`，
 /// 并从这里删掉——清单过期（文件已跟上）同样会红。
-const GAME_BUILD_EXEMPT: [(&str, &str); 3] = [
-    (
-        "poolRules.json",
-        "墓地池 14 / 抽牌池 221 条未按 251952 逐条复核（r5 只改了 GDB_728 一条）",
-    ),
-    ("oracles.json", "10 条未按 251952 复核"),
-    ("specialCounters.json", "50 张协同表未按 251952 逐 id 复核"),
-];
+const GAME_BUILD_EXEMPT: [(&str, &str); 0] = [];
 
 /// 随包卡库快照（enUS）的 build。
 fn card_snapshot_build() -> u64 {

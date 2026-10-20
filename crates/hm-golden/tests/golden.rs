@@ -49,7 +49,7 @@ fn power_cases_have_required_files() {
 
 // 逐事件 / 逐 VM 的对拍断言在各自的测试文件里：
 //   events.jsonl → tests/power_events.rs
-//   vm.json      → tests/tracker_vm.rs / tests/bg_vm.rs
+//   vm.json      → tests/tracker_vm.rs
 //   deckstring/ + rules/ → tests/deckstring.rs / tests/rules.rs
 //   cloud/       → tests/cloud_parse.rs
 //   matches/ + arena/ → tests/matches.rs / tests/arena.rs

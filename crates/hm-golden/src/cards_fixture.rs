@@ -5,7 +5,7 @@
 //!
 //! 已**统一成这一份**：原战棋包的 `cards.rs`（`GoldenCardsDb`，只实现
 //! 战棋三项、构筑面留空）与本文件功能重叠，已删除；`tests/tracker_vm.rs`、
-//! `tests/bg_vm.rs` 与 `src/power.rs`（`ConstructedStub`）现在共用 [`FixtureCardsDb`]。
+//! 生产 Tracker 的金标重放使用 [`FixtureCardsDb`]。
 //!
 //! 两种来源，对应 `fixtures/golden/power/<case>/meta.json` 的 `cardsDb`：
 //!
@@ -52,22 +52,7 @@ fn fixture_format_allows(
     }
 }
 
-/// `archive/electron-ts:src/main/hs/handPools.ts:9 SPECIAL_HAND_POOLS`（顺序即优先级）。
-const SPECIAL_HAND_POOLS: [&str; 13] = [
-    "CONCOCTIONS",
-    "DARK_GIFTS",
-    "ANIMAL_COMPANION_TOKENS",
-    "LACKEY_TOKENS",
-    "DREAM_CARDS",
-    "SPARE_PARTS",
-    "SILVER_HAND_RECRUIT_TOKEN_IDS_ALL",
-    "ADVENTURER_TOKENS",
-    "TOTEMS",
-    "WILDSEEDS",
-    "DREADSEEDS",
-    "PLAGUES",
-    "CREWMATES",
-];
+use hm_core::rules::hand_pools::SPECIAL_HAND_POOLS;
 
 /// `archive/electron-ts:src/main/cards.ts:1489 RELATED_PARENTS_MAX`。
 const RELATED_PARENTS_MAX: usize = 8;
@@ -656,7 +641,8 @@ impl CardsDb for FixtureCardsDb {
         if ids.is_empty() || self.firestone_groups.is_empty() {
             return None;
         }
-        for name in SPECIAL_HAND_POOLS {
+        for pool in SPECIAL_HAND_POOLS {
+            let name = pool.as_str();
             let set: std::collections::HashSet<String> = self
                 .firestone_groups
                 .get(name)

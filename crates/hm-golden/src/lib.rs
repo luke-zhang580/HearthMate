@@ -15,8 +15,6 @@ use std::path::{Path, PathBuf};
 
 /// 金标重放用的内存卡库（`FixtureCardsDb` / `SharedCardsDb`，两份对拍共用）。
 pub mod cards_fixture;
-/// 驱动 `BgOps` 所需的最小构筑上下文（战棋对拍用）。
-pub mod power;
 
 /// 金标根目录：仓库根的 `fixtures/golden`。
 ///

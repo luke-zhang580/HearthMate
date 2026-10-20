@@ -70,7 +70,7 @@ fn replay(case: &Path) -> Replayed {
         for line in &lines[cursor..cursor + chunk.lines] {
             parser.handle_line_into(line, &mut events);
         }
-        // 宿主每批末尾调一次（B1-03：running=false 时缓存的 CREATE_GAME 批尾定夺）
+        // 宿主每批末尾调一次；未完的 CREATE_GAME 头部跨批保留。
         parser.end_batch_into(&mut events);
         cursor += chunk.lines;
         for ev in &events[before..] {
@@ -246,7 +246,7 @@ fn real_log_case_matches_golden() {
 }
 
 /// 性能基准（`#[ignore]`，手动跑）：真实 11.5k 行日志的解析耗时。
-/// 规格要求 release 下 < 200 ms；debug 下只记录数字不设门槛。
+/// 2026-10-18 release 五次实测中位数 9.11 ms，按约两倍收为 1.6 µs/行；debug 只记数字。
 #[test]
 #[ignore = "基准：cargo test -p hm-golden --release -- --ignored real_log_parse_benchmark --nocapture"]
 fn real_log_parse_benchmark() {
@@ -282,11 +282,13 @@ fn real_log_parse_benchmark() {
         }
     );
     if !cfg!(debug_assertions) {
+        let limit = std::time::Duration::from_nanos(lines.len() as u64 * 1_600);
         assert!(
-            elapsed.as_millis() < 200,
-            "release 下解析 {} 行耗时 {:?}，超过 200 ms 门槛",
+            elapsed < limit,
+            "release 下解析 {} 行耗时 {:?}，超过 1.6 µs/行门槛 {:?}",
             lines.len(),
-            elapsed
+            elapsed,
+            limit,
         );
     }
 }

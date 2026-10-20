@@ -1,4 +1,9 @@
 {"logTime":"10:00:00.0000000","type":"gameStart"}
-{"cards":[{"cardId":"CS2_029","entityId":51}],"choiceId":3,"sourceCardId":"DS1_184","sourceEntityId":50,"type":"discover"}
-{"cards":[{"cardId":"CS2_029","entityId":51}],"choiceId":3,"sourceCardId":"DS1_184","sourceEntityId":50,"type":"discover"}
-{"choiceId":3,"type":"discoverEnd"}
+{"cards":[{"cardId":"CS2_029","entityId":51}],"choiceId":7,"sourceCardId":"DS1_184","sourceEntityId":50,"type":"discover"}
+{"choiceId":7,"type":"discoverEnd"}
+{"cards":[{"cardId":"CS2_029","entityId":51}],"choiceId":8,"sourceCardId":"DS1_184","sourceEntityId":50,"type":"discover"}
+{"choiceId":7,"type":"discoverEnd"}
+{"cards":[{"cardId":"CS2_029","entityId":51},{"cardId":"CS2_024","entityId":52}],"choiceId":8,"sourceCardId":"DS1_184","sourceEntityId":50,"type":"discover"}
+{"cards":[{"cardId":"CS2_029","entityId":51},{"cardId":"CS2_024","entityId":52},{"cardId":"CS2_023","entityId":53}],"choiceId":8,"sourceCardId":"DS1_184","sourceEntityId":50,"type":"discover"}
+{"cards":[{"cardId":"CS2_029","entityId":51},{"cardId":"CS2_024","entityId":52},{"cardId":"CS2_023","entityId":53}],"choiceId":8,"sourceCardId":"DS1_184","sourceEntityId":50,"type":"discover"}
+{"choiceId":8,"type":"discoverEnd"}

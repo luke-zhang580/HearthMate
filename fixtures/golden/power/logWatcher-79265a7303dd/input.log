@@ -14,3 +14,5 @@ D 10:00:01.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=3 tag=PLAYSTA
 D 10:00:01.1000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=PLAYSTATE value=WON
 D 10:00:01.2000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STATE value=COMPLETE
 D 10:00:04.0000000 GameState.DebugPrintPower() - CREATE_GAME
+D 10:00:05.0000000 GameState.DebugPrintPower() -     GameEntity EntityID=1
+D 10:00:05.0000000 GameState.DebugPrintPower() -     Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]

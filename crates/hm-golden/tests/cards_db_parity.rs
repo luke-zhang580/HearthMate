@@ -13,7 +13,7 @@
 //!
 //! 1. **战棋随从池**：`bg_minions_by_tier()` 全量逐桶逐卡相等（这是 `bgPool` VM 的全部输入）；
 //! 2. **战棋 VM**：抽 20 个 `bg != null` 的快照 case，用**生产库**重放，与金标
-//!    `vm.json` 的 `bg` / `bgPool` 比对（口径同 `tests/bg_vm.rs`，整棵比对）；
+//!    `vm.json` 的 `bg` / `bgPool` 比对（走生产 Tracker，整棵比对）；
 //! 3. **构筑 VM**：抽 20 个快照 case，两个库各重放一遍，11 个 VM 的 JSON 必须逐字节相等。
 //!    这里比的是 Rust↔Rust：夹具↔TS 的那一档已由 `tests/tracker_vm.rs` 锁住（413/413）。
 //!
@@ -31,7 +31,6 @@ use hm_core::events::PowerEvent;
 use hm_core::tracker::Tracker;
 use hm_core::CardsDb as CardsDbTrait;
 use hm_golden::cards_fixture::{production_snapshot_db, FixtureCardsDb, SharedCardsDb};
-use hm_golden::power::ConstructedStub;
 use hm_golden::{golden_root, json_eq_canonical, repo_root, require_file, require_golden};
 use serde_json::{json, Value};
 
@@ -180,7 +179,12 @@ fn sample(dirs: &[PathBuf], n: usize) -> Vec<&PathBuf> {
 
 fn tracker_vm(dir: &Path, cards: Box<dyn CardsDbTrait>) -> Result<Value, String> {
     let events = read_events(dir)?;
-    let mut tracker = Tracker::new(cards).with_now(Box::new(|| 0));
+    let mut tracker = Tracker::new(cards)
+        .with_bg(Box::new(BgOps::new()))
+        .with_rules(Box::new(hm_core::rules::RuleSet::load(
+            &hm_golden::rules_dir(),
+        )))
+        .with_now(Box::new(|| 0));
     tracker.feed_power_events(&events, false, true);
     Ok(json!({
         "game": tracker.game_vm(),
@@ -226,21 +230,16 @@ fn production_db_replays_bg_golden() {
     let mut checked = 0usize;
     for dir in &picked {
         let expected = read_vm(dir).expect("vm.json");
-        let events = read_events(dir).expect("events.jsonl");
-        let mut bg = BgOps::new();
-        let mut cs = ConstructedStub::new();
-        for ev in &events {
-            cs.feed(&mut bg, &db, ev);
-        }
-        let got_bg = serde_json::to_value(bg.bg_vm(&cs.ctx(&db))).expect("bg VM");
-        let got_pool = serde_json::to_value(bg.bg_pool_vm(&cs.ctx(&db))).expect("bgPool VM");
+        let actual = tracker_vm(dir, Box::new(db.clone())).expect("生产 Tracker 重放");
+        let got_bg = &actual["bg"];
+        let got_pool = &actual["bgPool"];
         let name = dir.file_name().unwrap_or_default().to_string_lossy();
         assert!(
-            json_eq_canonical(&got_bg, &expected["bg"]),
+            json_eq_canonical(got_bg, &expected["bg"]),
             "{name}: 生产卡库重放出的 bg 与金标不符"
         );
         assert!(
-            json_eq_canonical(&got_pool, &expected["bgPool"]),
+            json_eq_canonical(got_pool, &expected["bgPool"]),
             "{name}: 生产卡库重放出的 bgPool 与金标不符"
         );
         checked += 1;
